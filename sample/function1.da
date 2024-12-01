@@ -1,6 +1,6 @@
 #!dalang
 
-function foo(x, y, z){
+function foo(x, y, z=0){
   function baz() {
     name = 'baz~~'
     print(name)
