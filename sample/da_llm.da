@@ -2,7 +2,10 @@
 
 graph net(x, y) {
     z = ops.matmul(x, y)
-    return ops.add(z, z)
+    z = ops.norm(z)
+    z = ops.gelu(z)
+    z = ops.softmax(z)
+    return ops.add(ops.add(x, y), z)
 }
 
 function main() {
@@ -18,7 +21,9 @@ function main() {
     y = tensor(3)
     'x = 2
     y = 3'
-    return net(x, y)
+    net(x, y)
+    b = net(x, y)
+    return b
 }
 
 <: main() <: '\n'
