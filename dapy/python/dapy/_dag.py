@@ -1,4 +1,3 @@
-#
 # Copyright 2024 ZQH
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -20,20 +19,24 @@ import types
 from functools import wraps
 from ctypes import cdll
 
-from _dalang import DALangPy_ 
+
+_dalang_so_path = os.getcwd() + "/../build/libdalang.so"
+_dalang = cdll.LoadLibrary(_dalang_so_path)
 
 
 def dag(func):
     @wraps(func)
     def wrap_func(*args, **kwargs):
-        if DALangPy_.get_instance() is None:
+        if _dalang is None:
             return func(args, kwargs)
         fn = inspect.unwrap(func.__func__ if isinstance(func, types.MethodType) else func)
         src_lines = inspect.getsourcelines(fn)
         lines, line_offset = src_lines
         src = ''.join(lines)
-        DALangPy_.get_instance().compile(src)
-        return DALangPy_.get_instance().run(callable)
+        src = bytes(src, encoding="utf-8")
+        callable = _dalang.compile(src)
+        print(f'callable: {callable}, {type(callable)}, {dir(callable)}')
+        return _dalang.run(callable)
 
     return wrap_func
 
