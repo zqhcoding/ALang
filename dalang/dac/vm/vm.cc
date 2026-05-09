@@ -80,7 +80,7 @@ Slot VM::ConvertConstType(ConstType type, const std::string &value) {
     }
     case ConstType_tensor: {
       slot.type = SlotTensor;
-      slot.value.tensor_ = nullptr;  // TODO: convert string value to tensor value later.
+      slot.tensor_ = nullptr;  // TODO(xmoqian): convert string value to tensor value later.
       return slot;
     }
     default:
@@ -90,14 +90,14 @@ Slot VM::ConvertConstType(ConstType type, const std::string &value) {
 
 Slot VM::ConvertConstType(const Constant &cons) {
   CHECK_IF_NULL(cons.value.str);
-  return ConvertConstType(cons.type, *cons.value.str);
+  return ConvertConstType(cons.type, std::string(cons.value.str));
 }
 
 // Load the constants by index from const pool.
 void VM::InstLoadConst(ssize_t offset) {
   const auto &cons = consts()[offset];
   CHECK_IF_NULL(cons.value.str);
-  LOG_OUT << "offset: " << offset << ", value: " << *cons.value.str << " (" << cons.type << ")";
+  LOG_OUT << "offset: " << offset << ", value: " << cons.value.str << " (" << cons.type << ")";
   CurrentStack().emplace_back(std::move(ConvertConstType(cons)));
 }
 
@@ -384,9 +384,9 @@ void VM::InstCallIntrin(ssize_t offset) {
       break;
     }
     case intrinsic::IntrinsicType_tensor: {
-      auto tensor = graphExecutor_.AddTensor();
+      auto tensor = graphExecutor_.AddValueNode();
       resultSlot.type = SlotTensor;
-      resultSlot.value.addr = tensor;
+      resultSlot.tensor_ = tensor;
       break;
     }
     case intrinsic::IntrinsicType_print: {

@@ -747,7 +747,7 @@ bool Compiler::CompileLiteral(ExprConstPtr expr) {
                    .lineno = lineno};
   if (index == -1) {  // Not used before.
     Constant cons = {.type = static_cast<ConstType>(kind)};
-    cons.value.str = &value;
+    cons.value.str = value.c_str();  // Use lexer constant string temporarily, intern it in VM later.
     constantPool(CurrentCodeIndex()).emplace_back(cons);
   }
   AddInstruction(load);
@@ -766,7 +766,7 @@ ssize_t Compiler::FindGlobalSymbolIndex(const std::string &name) {
   if (iter == globalSymbolPool.cend()) {
     return -1;
   }
-  auto index = std::distance(globalSymbolPool.cbegin(), iter);
+  ssize_t index = std::distance(globalSymbolPool.cbegin(), iter);
   if (index < 0) {
     LOG_ERROR << "Not found symbol, index should not be negative " << index << ", name: " << name;
     exit(EXIT_FAILURE);
@@ -778,7 +778,7 @@ ssize_t Compiler::FindGlobalSymbolIndex(const std::string &name) {
 ssize_t Compiler::FindConstantIndex(const std::string &str) {
   auto &currentConstantPool = constantPool(CurrentCodeIndex());
   auto iter = std::find_if(currentConstantPool.cbegin(), currentConstantPool.cend(), [&str](const Constant &cons) {
-    if (cons.value.str != nullptr && *cons.value.str == str) {
+    if (cons.value.str != nullptr && cons.value.str == str.c_str()) {
       return true;
     }
     return false;
@@ -786,7 +786,7 @@ ssize_t Compiler::FindConstantIndex(const std::string &str) {
   if (iter == currentConstantPool.cend()) {
     return -1;
   }
-  auto index = std::distance(currentConstantPool.cbegin(), iter);
+  ssize_t index = std::distance(currentConstantPool.cbegin(), iter);
   if (index < 0) {
     LOG_ERROR << "Not found constant, index should not be negative " << index << ", str: " << str;
     exit(EXIT_FAILURE);
