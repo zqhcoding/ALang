@@ -17,5 +17,5 @@ function(check_debug_log_out)
 endfunction()
 
 
-add_subdirectory(${PROJECT_SOURCE_DIR}/dalang)
-add_subdirectory(${PROJECT_SOURCE_DIR}/dapy)
+add_subdirectory(${PROJECT_SOURCE_DIR}/lang)
+add_subdirectory(${PROJECT_SOURCE_DIR}/py)

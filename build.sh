@@ -8,7 +8,7 @@ set -e
 usage()
 {
   echo "Usage:"
-  echo "bash build.sh [-D] [-d [lexer,parser,compiler,vm,tensor,ops,runtime,dapy]] [-i] [-h]"
+  echo "bash build.sh [-D] [-d [lexer,parser,compiler,vm,tensor,ops,runtime,py]] [-i] [-h]"
   echo ""
   echo "Options:"
   echo "    -d Enable log print of modules, separated by comma(eg. -d parser,compiler),"
@@ -34,7 +34,7 @@ process_options()
                 export DEBUG="-DDEBUG=on";;
             d)
                 # Enable log out for modules.
-                # -d lexer,parser,compiler,vm,ir,rt,dapy
+                # -d lexer,parser,compiler,vm,ir,rt,py
                 OPTARGS=(${OPTARG//,/ })
                 for ARG in ${OPTARGS[@]}
                 do
@@ -57,8 +57,8 @@ process_options()
 
 default_options
 process_options $@
-DALANG_CMAKE_ARGS="${DALANG_CMAKE_ARGS} $DEBUG $DEBUG_LOG_OUT $RUN_TENSOR"
-DAPY_CMAKE_ARGS="${DAPY_CMAKE_ARGS} $DEBUG $DEBUG_LOG_OUT $RUN_TENSOR"
+LANG_CMAKE_ARGS="${LANG_CMAKE_ARGS} $DEBUG $DEBUG_LOG_OUT $RUN_TENSOR"
+PY_CMAKE_ARGS="${PY_CMAKE_ARGS} $DEBUG $DEBUG_LOG_OUT $RUN_TENSOR"
 
 
 ##################################################
@@ -67,7 +67,7 @@ DAPY_CMAKE_ARGS="${DAPY_CMAKE_ARGS} $DEBUG $DEBUG_LOG_OUT $RUN_TENSOR"
 CURRENT_PATH=$(pwd)
 SCRIPT_PATH=$(dirname "$0")
 
-DART_PATH=$CURRENT_PATH
+LANG_PATH=$CURRENT_PATH
 BUILD_DIR=$CURRENT_PATH/build
 
 # Make sure the build directory exists
@@ -93,7 +93,7 @@ make_sure_build_dir $BUILD_DIR
 cd $BUILD_DIR
 if [[ $INC_BUILD != 1 ]]; then
     rm $BUILD_DIR/* -rf
-    cmake $DART_PATH $DALANG_CMAKE_ARGS $DAPY_CMAKE_ARGS
+    cmake $LANG_PATH $LANG_CMAKE_ARGS $PY_CMAKE_ARGS
 fi
 make
 
@@ -105,9 +105,9 @@ make
 echo "=============================="
 echo "Run da execution test cases:"
 echo "# 1/2: ./da sample/fibonacci_20.da"
-$BUILD_DIR/dalang/da $DART_PATH/dalang/sample/fibonacci_20.da
+$BUILD_DIR/lang/da $LANG_PATH/lang/sample/fibonacci_20.da
 echo "# 2/2: ./da sample/da_llm_sample.da"
-$BUILD_DIR/dalang/da $DART_PATH/dalang/sample/da_llm_sample.da
+$BUILD_DIR/lang/da $LANG_PATH/lang/sample/da_llm_sample.da
 echo "=============================="
 
 # Run dapy test
@@ -115,6 +115,6 @@ echo "=============================="
 echo "Run dapy test case:"
 echo "python check_api.py"
 echo "=============================="
-export PYTHONPATH=$BUILD_DIR/dapy:$DART_PATH/dapy/python
+export PYTHONPATH=$BUILD_DIR/py:$LANG_PATH/py/python
 echo "PYTHONPATH=$PYTHONPATH"
-python $DART_PATH/dapy/python/check_api.py
+python $LANG_PATH/py/python/check_api.py
