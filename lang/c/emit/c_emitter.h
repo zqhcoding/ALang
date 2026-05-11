@@ -50,6 +50,9 @@ class CEmitter {
   void EmitBlock(parser::StmtConstPtr stmt);
   void EmitStdCout(parser::StmtConstPtr stmt);
   void EmitStdCin(parser::StmtConstPtr stmt);
+  void EmitBreak(parser::StmtConstPtr stmt);
+  void EmitContinue(parser::StmtConstPtr stmt);
+  void EmitPass(parser::StmtConstPtr stmt);
   void EmitExprStmt(parser::StmtConstPtr stmt);
   void EmitStmt(parser::StmtConstPtr stmt);
 

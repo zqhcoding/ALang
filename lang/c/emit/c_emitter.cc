@@ -386,6 +386,15 @@ void CEmitter::EmitStmt(StmtConstPtr stmt) {
     case StmtType_StdCin:
       EmitStdCin(stmt);
       break;
+    case StmtType_Break:
+      EmitBreak(stmt);
+      break;
+    case StmtType_Continue:
+      EmitContinue(stmt);
+      break;
+    case StmtType_Pass:
+      EmitPass(stmt);
+      break;
     case StmtType_Expr:
       EmitExprStmt(stmt);
       break;
@@ -734,6 +743,31 @@ void CEmitter::EmitStdCin(StmtConstPtr stmt) {
   } else {
     output_ << "alang_read_int(&" << MangleName(name) << ");\n";
   }
+}
+
+void CEmitter::EmitBreak(StmtConstPtr stmt) {
+  if (stmt == nullptr) {
+    return;
+  }
+  EmitIndent();
+  output_ << "break;\n";
+}
+
+void CEmitter::EmitContinue(StmtConstPtr stmt) {
+  if (stmt == nullptr) {
+    return;
+  }
+  EmitIndent();
+  output_ << "continue;\n";
+}
+
+void CEmitter::EmitPass(StmtConstPtr stmt) {
+  if (stmt == nullptr) {
+    return;
+  }
+  // Pass statement - emit as empty statement or comment
+  EmitIndent();
+  output_ << "/* pass */;\n";
 }
 
 void CEmitter::EmitExprStmt(StmtConstPtr stmt) {
