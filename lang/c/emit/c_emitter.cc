@@ -79,10 +79,13 @@ void CEmitter::EmitHeader() {
   output_ << "typedef struct { double* data; size_t len; } alang_double_array;\n";
   output_ << "typedef struct { char** data; size_t len; } alang_str_array;\n";
   output_ << "static int alang_int_array_len(alang_int_array* arr) { return arr->len; }\n";
+  output_ << "static int alang_int_array_empty(alang_int_array* arr) { return arr->len == 0; }\n";
   output_ << "static int alang_int_array_get(alang_int_array* arr, int idx) { return arr->data[idx-1]; }\n";
   output_ << "static int alang_double_array_len(alang_double_array* arr) { return arr->len; }\n";
+  output_ << "static int alang_double_array_empty(alang_double_array* arr) { return arr->len == 0; }\n";
   output_ << "static double alang_double_array_get(alang_double_array* arr, int idx) { return arr->data[idx-1]; }\n";
   output_ << "static int alang_str_array_len(alang_str_array* arr) { return arr->len; }\n";
+  output_ << "static int alang_str_array_empty(alang_str_array* arr) { return arr->len == 0; }\n";
   output_ << "static char* alang_str_array_get(alang_str_array* arr, int idx) { return arr->data[idx-1]; }\n\n";
 }
 
@@ -368,6 +371,9 @@ void CEmitter::EmitStmt(StmtConstPtr stmt) {
     case StmtType_Assign:
       EmitAssign(stmt);
       break;
+    case StmtType_AugAssign:
+      EmitAugAssign(stmt);
+      break;
     case StmtType_Return:
       EmitReturn(stmt);
       break;
@@ -633,6 +639,30 @@ void CEmitter::EmitAssign(StmtConstPtr stmt) {
     // Assignment to existing variable
     output_ << mangledName << " = " << valueExpr << ";\n";
   }
+}
+
+void CEmitter::EmitAugAssign(StmtConstPtr stmt) {
+  if (stmt == nullptr) {
+    return;
+  }
+
+  std::string name = *stmt->stmt.AugAssign.target->expr.Name.identifier;
+  std::string valueExpr = EmitExpr(stmt->stmt.AugAssign.value);
+  std::string mangledName = MangleName(name);
+
+  // Convert augmented assignment operator to C operator
+  std::string opStr;
+  switch (stmt->stmt.AugAssign.op) {
+    case OpId_AddAssign: opStr = "+"; break;
+    case OpId_SubAssign: opStr = "-"; break;
+    case OpId_MulAssign: opStr = "*"; break;
+    case OpId_DivAssign: opStr = "/"; break;
+    case OpId_ModAssign: opStr = "%"; break;
+    default: opStr = "+"; break;
+  }
+
+  EmitIndent();
+  output_ << mangledName << " " << opStr << "= " << valueExpr << ";\n";
 }
 
 void CEmitter::EmitReturn(StmtConstPtr stmt) {
@@ -947,6 +977,19 @@ std::string CEmitter::EmitCall(ExprConstPtr expr) {
       }
       if (entityType == "alang_str_array") {
         return "alang_str_array_len(&" + entityEmit + ")";
+      }
+    }
+
+    // Array empty method - no args, return the function call directly
+    if (attr == "empty") {
+      if (entityType == "alang_int_array") {
+        return "alang_int_array_empty(&" + entityEmit + ")";
+      }
+      if (entityType == "alang_double_array") {
+        return "alang_double_array_empty(&" + entityEmit + ")";
+      }
+      if (entityType == "alang_str_array") {
+        return "alang_str_array_empty(&" + entityEmit + ")";
       }
     }
 
