@@ -28,6 +28,10 @@ struct arguments {
   bool silent;
   bool interpret;
   const char *output;
+  bool emit_c;       /* Emit C code */
+  bool compile_c;    /* Compile emitted C code */
+  bool run_c;        /* Run compiled executable */
+  const char *c_output;  /* C output filename */
 };
 
 struct arguments GetOptions(int argc, char **argv);

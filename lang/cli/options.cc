@@ -94,6 +94,10 @@ static struct argp_option options[] = {
    "default"},
   {"interpret", 0, 0, OPTION_ALIAS},
   {"output", 'o', "<FILE>", 0, "Output the bytecode as FILE for later execution\n[to-be-supported]"},
+  {"emit-c", 'e', 0, 0, "Emit C code instead of VM bytecode"},
+  {"compile-c", 'C', 0, 0, "Compile emitted C code with gcc"},
+  {"run-c", 1, 0, 0, "Run compiled C executable after emit and compile"},
+  {"c-output", 'O', "<FILE>", 0, "Output C code to FILE (default: stdout)"},
   {0}};
 
 /* Parse a single option. */
@@ -127,6 +131,21 @@ static error_t ParseOption(int key, char *arg, struct argp_state *state) {
       break;
     case 'o':
       arguments->output = arg;
+      break;
+
+    case 'e':
+      arguments->emit_c = true;
+      arguments->interpret = false;  /* Disable VM when emitting C */
+      break;
+    case 'C':
+      arguments->compile_c = true;
+      break;
+    case 'O':
+      arguments->c_output = arg;
+      break;
+
+    case 1:  /* --run-c special key */
+      arguments->run_c = true;
       break;
 
     case ARGP_KEY_INIT:
@@ -173,6 +192,10 @@ struct arguments GetOptions(int argc, char **argv) {
   arguments.silent = false;
   arguments.interpret = true;
   arguments.output = "?";
+  arguments.emit_c = false;
+  arguments.compile_c = false;
+  arguments.run_c = false;
+  arguments.c_output = nullptr;
 
   argp_parse(&argp, argc, argv, 0, 0, &arguments);
   return arguments;

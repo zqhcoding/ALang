@@ -1,6 +1,10 @@
 check_debug_log_out()
 
-if(${ENABLE_RUN_TENSOR} STREQUAL "off")
+if(NOT ENABLE_RUN_TENSOR)
+    set(ENABLE_RUN_TENSOR "off")
+endif()
+
+if(ENABLE_RUN_TENSOR STREQUAL "off")
     add_definitions(-DSKIP_RUN_TENSOR)
 endif()
 
