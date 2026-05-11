@@ -65,6 +65,7 @@ class CEmitter {
   // Type inference
   std::string InferType(parser::ExprConstPtr expr);
   std::string InferReturnType(parser::StmtConstPtr funcStmt);
+  std::string FindReturnType(parser::StmtConstPtr stmt);  // Helper for recursive return type inference
   void TrackSymbolType(const std::string &name, parser::ExprConstPtr value);
   std::string GetSymbolType(const std::string &name);
 

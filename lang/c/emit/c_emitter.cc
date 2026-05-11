@@ -64,6 +64,8 @@ void CEmitter::EmitHeader() {
   output_ << "static void alang_print_float(double val) { printf(\"%.15g\", val); }\n";
   output_ << "static void alang_print_str(const char* val) { printf(\"%s\", val); }\n";
   output_ << "static void alang_print_newline(void) { printf(\"\\n\"); }\n";
+  output_ << "static void alang_read_int(int* var) { scanf(\"%d\", var); }\n";
+  output_ << "static void alang_read_float(double* var) { scanf(\"%lf\", var); }\n";
   output_ << "static char* alang_str_concat(const char* a, const char* b) {\n";
   output_ << "  size_t len_a = strlen(a), len_b = strlen(b);\n";
   output_ << "  char* result = (char*)malloc(len_a + len_b + 1);\n";
@@ -247,16 +249,63 @@ void CEmitter::EmitForwardDeclarations() {
 }
 
 std::string CEmitter::InferReturnType(StmtConstPtr funcStmt) {
-  // Look for return statement in function body
+  // Recursively look for return statement in function body
   if (funcStmt->stmt.Function.body != nullptr) {
     for (size_t i = 0; i < funcStmt->stmt.Function.len; ++i) {
-      StmtConstPtr child = funcStmt->stmt.Function.body[i];
-      if (child->type == StmtType_Return && child->stmt.Return.value != nullptr) {
-        return InferType(child->stmt.Return.value);
+      std::string type = FindReturnType(funcStmt->stmt.Function.body[i]);
+      if (!type.empty() && type != "void") {
+        return type;
       }
     }
   }
   return "void";
+}
+
+std::string CEmitter::FindReturnType(StmtConstPtr stmt) {
+  if (stmt == nullptr) {
+    return "";
+  }
+
+  switch (stmt->type) {
+    case StmtType_Return:
+      if (stmt->stmt.Return.value != nullptr) {
+        return InferType(stmt->stmt.Return.value);
+      }
+      return "void";
+    case StmtType_If:
+      // Check if body
+      for (size_t i = 0; i < stmt->stmt.If.ifLen; ++i) {
+        std::string type = FindReturnType(stmt->stmt.If.ifBody[i]);
+        if (!type.empty() && type != "void") return type;
+      }
+      // Check else body
+      for (size_t i = 0; i < stmt->stmt.If.elseLen; ++i) {
+        std::string type = FindReturnType(stmt->stmt.If.elseBody[i]);
+        if (!type.empty() && type != "void") return type;
+      }
+      break;
+    case StmtType_While:
+      for (size_t i = 0; i < stmt->stmt.While.len; ++i) {
+        std::string type = FindReturnType(stmt->stmt.While.body[i]);
+        if (!type.empty() && type != "void") return type;
+      }
+      break;
+    case StmtType_For:
+      for (size_t i = 0; i < stmt->stmt.For.len; ++i) {
+        std::string type = FindReturnType(stmt->stmt.For.body[i]);
+        if (!type.empty() && type != "void") return type;
+      }
+      break;
+    case StmtType_Block:
+      for (size_t i = 0; i < stmt->stmt.Block.len; ++i) {
+        std::string type = FindReturnType(stmt->stmt.Block.body[i]);
+        if (!type.empty() && type != "void") return type;
+      }
+      break;
+    default:
+      break;
+  }
+  return "";
 }
 
 void CEmitter::EmitStmt(StmtConstPtr stmt) {
@@ -832,13 +881,19 @@ std::string CEmitter::EmitList(ExprConstPtr expr) {
     return "";
   }
 
-  // For now, emit as a compound literal (C99 feature)
-  // TODO: Better array handling
+  // If list has only one element, treat it as a parenthesized expression
+  if (expr->expr.List.len == 1) {
+    return "(" + EmitExpr(expr->expr.List.values[0]) + ")";
+  }
+
+  // For multiple elements, emit as array initializer (C99 compound literal)
   std::string elements;
   for (size_t i = 0; i < expr->expr.List.len; ++i) {
     if (i > 0) elements += ", ";
     elements += EmitExpr(expr->expr.List.values[i]);
   }
+
+  return "{" + elements + "}";
 
   return "{" + elements + "}";
 }
