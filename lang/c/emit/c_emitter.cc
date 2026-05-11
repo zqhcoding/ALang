@@ -71,7 +71,19 @@ void CEmitter::EmitHeader() {
   output_ << "  char* result = (char*)malloc(len_a + len_b + 1);\n";
   output_ << "  strcpy(result, a); strcat(result, b);\n";
   output_ << "  return result;\n";
-  output_ << "}\n\n";
+  output_ << "}\n";
+
+  // Array runtime support
+  output_ << "/* Array runtime support */\n";
+  output_ << "typedef struct { int* data; size_t len; } alang_int_array;\n";
+  output_ << "typedef struct { double* data; size_t len; } alang_double_array;\n";
+  output_ << "typedef struct { char** data; size_t len; } alang_str_array;\n";
+  output_ << "static int alang_int_array_len(alang_int_array* arr) { return arr->len; }\n";
+  output_ << "static int alang_int_array_get(alang_int_array* arr, int idx) { return arr->data[idx-1]; }\n";
+  output_ << "static int alang_double_array_len(alang_double_array* arr) { return arr->len; }\n";
+  output_ << "static double alang_double_array_get(alang_double_array* arr, int idx) { return arr->data[idx-1]; }\n";
+  output_ << "static int alang_str_array_len(alang_str_array* arr) { return arr->len; }\n";
+  output_ << "static char* alang_str_array_get(alang_str_array* arr, int idx) { return arr->data[idx-1]; }\n\n";
 }
 
 void CEmitter::EmitIndent() {
@@ -150,21 +162,19 @@ std::string CEmitter::InferType(ExprConstPtr expr) {
       if (expr->expr.List.len == 1 && expr->expr.List.values[0] != nullptr) {
         return InferType(expr->expr.List.values[0]);
       }
-      // Multi-element list - infer common type from all elements
-      std::string commonType = InferType(expr->expr.List.values[0]);
+      // Multi-element list - infer array type from elements
+      std::string elemType = InferType(expr->expr.List.values[0]);
       for (size_t i = 1; i < expr->expr.List.len; ++i) {
-        std::string elemType = InferType(expr->expr.List.values[i]);
-        // Promote to double if mixed numeric types
-        if ((commonType == "int" && elemType == "double") ||
-            (commonType == "double" && elemType == "int")) {
-          commonType = "double";
-        }
-        // If any element is string, treat as mixed (not supported well)
-        if (elemType == "char*" || commonType == "char*") {
-          commonType = "char*";  // Will need runtime support
+        std::string t = InferType(expr->expr.List.values[i]);
+        if ((elemType == "int" && t == "double") || (elemType == "double" && t == "int")) {
+          elemType = "double";
         }
       }
-      return commonType;  // Return element type for simplicity
+      // Return array type
+      if (elemType == "int") return "alang_int_array";
+      if (elemType == "double") return "alang_double_array";
+      if (elemType == "char*") return "alang_str_array";
+      return elemType;
     }
     case ExprType_Unary:
       return InferType(expr->expr.Unary.operand);
@@ -880,6 +890,51 @@ std::string CEmitter::EmitCall(ExprConstPtr expr) {
     }
   }
 
+  // Handle array method calls: x.get(i), x.len()
+  if (funcExpr->type == ExprType_Attribute) {
+    ExprConstPtr entity = funcExpr->expr.Attribute.entity;
+    std::string attr = "";
+    if (funcExpr->expr.Attribute.attribute != nullptr &&
+        funcExpr->expr.Attribute.attribute->type == ExprType_Name) {
+      attr = *funcExpr->expr.Attribute.attribute->expr.Name.identifier;
+    }
+    std::string entityType = InferType(entity);
+    std::string entityEmit = EmitExpr(entity);
+
+    // Array len method - no args, return the function call directly
+    if (attr == "len") {
+      if (entityType == "alang_int_array") {
+        return "alang_int_array_len(&" + entityEmit + ")";
+      }
+      if (entityType == "alang_double_array") {
+        return "alang_double_array_len(&" + entityEmit + ")";
+      }
+      if (entityType == "alang_str_array") {
+        return "alang_str_array_len(&" + entityEmit + ")";
+      }
+    }
+
+    // Array get method - need to pass array pointer and index
+    if (attr == "get") {
+      std::string args;
+      if (expr->expr.Call.list != nullptr) {
+        for (size_t i = 0; i < expr->expr.Call.list->expr.List.len; ++i) {
+          if (i > 0) args += ", ";
+          args += EmitExpr(expr->expr.Call.list->expr.List.values[i]);
+        }
+      }
+      if (entityType == "alang_int_array") {
+        return "alang_int_array_get(&" + entityEmit + ", " + args + ")";
+      }
+      if (entityType == "alang_double_array") {
+        return "alang_double_array_get(&" + entityEmit + ", " + args + ")";
+      }
+      if (entityType == "alang_str_array") {
+        return "alang_str_array_get(&" + entityEmit + ", " + args + ")";
+      }
+    }
+  }
+
   // Regular function call
   std::string funcNameEmit;
   if (funcExpr->type == ExprType_Name) {
@@ -909,16 +964,22 @@ std::string CEmitter::EmitList(ExprConstPtr expr) {
     return "(" + EmitExpr(expr->expr.List.values[0]) + ")";
   }
 
-  // For multiple elements, emit as array initializer (C99 compound literal)
+  // Multi-element list - emit as array struct initializer
   std::string elements;
   for (size_t i = 0; i < expr->expr.List.len; ++i) {
     if (i > 0) elements += ", ";
     elements += EmitExpr(expr->expr.List.values[i]);
   }
 
-  return "{" + elements + "}";
+  // Determine array type and emit struct initializer
+  std::string elemType = InferType(expr->expr.List.values[0]);
+  std::string arrayType;
+  if (elemType == "int") arrayType = "alang_int_array";
+  else if (elemType == "double") arrayType = "alang_double_array";
+  else if (elemType == "char*") arrayType = "alang_str_array";
+  else arrayType = "alang_int_array";
 
-  return "{" + elements + "}";
+  return "(" + arrayType + "){(int[]){ " + elements + " }, " + std::to_string(expr->expr.List.len) + "}";
 }
 
 std::string CEmitter::EmitAttribute(ExprConstPtr expr) {
@@ -933,6 +994,7 @@ std::string CEmitter::EmitAttribute(ExprConstPtr expr) {
     attr = *expr->expr.Attribute.attribute->expr.Name.identifier;
   }
 
+  // Regular attribute access for structs
   return entity + "." + MangleName(attr);
 }
 
