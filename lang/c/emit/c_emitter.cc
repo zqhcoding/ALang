@@ -553,13 +553,49 @@ void CEmitter::EmitFor(StmtConstPtr stmt) {
   }
 
   std::string elemName = *stmt->stmt.For.element->expr.Name.identifier;
+  std::string iteratorType = InferType(stmt->stmt.For.iterator);
   std::string iterExpr = EmitExpr(stmt->stmt.For.iterator);
 
   EmitIndent();
-  output_ << "for (int " << MangleName(elemName) << " = 0; " << MangleName(elemName)
-          << " < " << iterExpr << "; ++" << MangleName(elemName) << ") {\n";
 
-  indent_++;
+  // Handle array iteration: for elem : arr
+  if (iteratorType == "alang_int_array" || iteratorType == "alang_double_array" || iteratorType == "alang_str_array") {
+    // Generate index-based loop
+    std::string idxVar = "_idx_" + elemName;
+    std::string lenFunc;
+    std::string getFunc;
+    std::string elemType;
+
+    if (iteratorType == "alang_int_array") {
+      lenFunc = "alang_int_array_len";
+      getFunc = "alang_int_array_get";
+      elemType = "int";
+    } else if (iteratorType == "alang_double_array") {
+      lenFunc = "alang_double_array_len";
+      getFunc = "alang_double_array_get";
+      elemType = "double";
+    } else {
+      lenFunc = "alang_str_array_len";
+      getFunc = "alang_str_array_get";
+      elemType = "char*";
+    }
+
+    // for (int _idx_elem = 1; _idx_elem <= len(&arr); ++_idx_elem) { elem = get(&arr, _idx_elem); ... }
+    output_ << "for (int " << idxVar << " = 1; " << idxVar << " <= " << lenFunc << "(&" << iterExpr << "); ++" << idxVar << ") {\n";
+    indent_++;
+    EmitIndent();
+    output_ << elemType << " " << MangleName(elemName) << " = " << getFunc << "(&" << iterExpr << ", " << idxVar << ");\n";
+
+    // Track element type
+    symbolTypes_[elemName] = elemType;
+    localSymbols_.insert(elemName);
+  } else {
+    // Regular numeric range iteration (simplified)
+    output_ << "for (int " << MangleName(elemName) << " = 0; " << MangleName(elemName)
+            << " < " << iterExpr << "; ++" << MangleName(elemName) << ") {\n";
+    indent_++;
+  }
+
   for (size_t i = 0; i < stmt->stmt.For.len; ++i) {
     EmitStmt(stmt->stmt.For.body[i]);
   }
