@@ -141,8 +141,31 @@ std::string CEmitter::InferType(ExprConstPtr expr) {
       }
       return "int";  // Default
     }
-    case ExprType_List:
-      return "void";  // TODO: handle arrays
+    case ExprType_List: {
+      // Infer array type from elements
+      if (expr->expr.List.len == 0) {
+        return "void";  // Empty list
+      }
+      // Single-element list used as parenthesized expression
+      if (expr->expr.List.len == 1 && expr->expr.List.values[0] != nullptr) {
+        return InferType(expr->expr.List.values[0]);
+      }
+      // Multi-element list - infer common type from all elements
+      std::string commonType = InferType(expr->expr.List.values[0]);
+      for (size_t i = 1; i < expr->expr.List.len; ++i) {
+        std::string elemType = InferType(expr->expr.List.values[i]);
+        // Promote to double if mixed numeric types
+        if ((commonType == "int" && elemType == "double") ||
+            (commonType == "double" && elemType == "int")) {
+          commonType = "double";
+        }
+        // If any element is string, treat as mixed (not supported well)
+        if (elemType == "char*" || commonType == "char*") {
+          commonType = "char*";  // Will need runtime support
+        }
+      }
+      return commonType;  // Return element type for simplicity
+    }
     case ExprType_Unary:
       return InferType(expr->expr.Unary.operand);
     default:
