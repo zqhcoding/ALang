@@ -1,12 +1,6 @@
-cmake_minimum_required(VERSION 3.11)
-project(DaPy VERSION 1.0)
+# py subdirectory - inherits settings from root CMakeLists.txt
+
 message("-- CMAKE_CURRENT_SOURCE_DIR: ${CMAKE_CURRENT_SOURCE_DIR}")
-
-set(CMAKE_CXX_STANDARD 17)
-set(CMAKE_CXX_STANDARD_REQUIRED ON)
-
-set(CC gcc)
-set(CXX g++)
 
 # Build Debug
 if("${DEBUG}" STREQUAL "on")
@@ -22,46 +16,44 @@ set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fvisibility=hidden")
 
 check_debug_log_out()
 
-# Include DALang headers
-include_directories(${PROJECT_SOURCE_DIR}/../lang)
-include_directories(${PROJECT_SOURCE_DIR}/../lang/c)
-include_directories(${PROJECT_SOURCE_DIR}/../lang/ir)
-include_directories(${PROJECT_SOURCE_DIR}/../lang/rt)
-include_directories(${PROJECT_SOURCE_DIR}/../lang/api)
+# Include DALang headers - use CMAKE_CURRENT_SOURCE_DIR for relative paths
+include_directories(${CMAKE_CURRENT_SOURCE_DIR}/../lang)
+include_directories(${CMAKE_CURRENT_SOURCE_DIR}/../lang/c)
+include_directories(${CMAKE_CURRENT_SOURCE_DIR}/../lang/ir)
+include_directories(${CMAKE_CURRENT_SOURCE_DIR}/../lang/rt)
+include_directories(${CMAKE_CURRENT_SOURCE_DIR}/../lang/api)
 
 # Include DaPy directories
-include_directories(${PROJECT_SOURCE_DIR}/lang_py)
+include_directories(${CMAKE_CURRENT_SOURCE_DIR}/lang_py)
 
-if(TARGET pybind11::headers)
-    message("-- pybind11 already included")
-else()
-    # Prepare pybind11 module
-    message("-- pybind11 not included, start including")
-    set(depname "pybind11")
-    set(PYBIND11_PATH "${PROJECT_SOURCE_DIR}/${depname}-src")
-    message("-- PYBIND11_PATH: ${PYBIND11_PATH}")
+# Prepare pybind11 module
+set(depname "pybind11")
+set(PYBIND11_PATH "${CMAKE_CURRENT_SOURCE_DIR}/${depname}-src")
 
-    # Download and copy pybind11 project if not exists
-    if(NOT EXISTS ${PYBIND11_PATH})
-        message("-- Downloading ${depname} module...")
-        include(FetchContent)
-        FetchContent_Declare(
-            ${depname}
-            # Change github repo to gitee's: https://github.com/pybind/pybind11 ==> https://gitee.com/mirrors/pybind11
-            GIT_REPOSITORY https://gitee.com/mirrors/pybind11.git
-            GIT_TAG 58c382a8e3d7081364d2f5c62e7f429f0412743b # stable
-        )
-        FetchContent_MakeAvailable(${depname})
-        message("-- pybind11_SOURCE_DIR: ${${depname}_SOURCE_DIR}")
-        message("-- pybind11_BINARY_DIR: ${${depname}_BINARY_DIR}")
-        # Find pybind11 package location, or call find_package(pybind11 REQUIRED)
-        message("-- Copying ${${depname}_SOURCE_DIR} to ${PROJECT_SOURCE_DIR}/...")
-        file(COPY ${${depname}_SOURCE_DIR} DESTINATION ${PROJECT_SOURCE_DIR})
-    endif()
-
-    # Include pybind11 directories
+# Check if pybind11 already exists in source tree
+if(EXISTS ${PYBIND11_PATH})
+    message("-- pybind11 already exists at ${PYBIND11_PATH}")
     include_directories(${PYBIND11_PATH}/include)
+    add_subdirectory(${PYBIND11_PATH})
+else()
+    # Download pybind11 using FetchContent and copy to source tree
+    message("-- Downloading ${depname} module...")
+    include(FetchContent)
+    FetchContent_Declare(
+        ${depname}
+        # Change github repo to gitee's: https://github.com/pybind/pybind11 ==> https://gitee.com/mirrors/pybind11
+        GIT_REPOSITORY https://gitee.com/mirrors/pybind11.git
+        GIT_TAG 58c382a8e3d7081364d2f5c62e7f429f0412743b # stable
+    )
+    FetchContent_MakeAvailable(${depname})
+    message("-- pybind11_SOURCE_DIR: ${${depname}_SOURCE_DIR}")
 
+    # Copy downloaded pybind11 to source tree for persistence
+    message("-- Copying ${${depname}_SOURCE_DIR} to ${CMAKE_CURRENT_SOURCE_DIR}/...")
+    file(COPY ${${depname}_SOURCE_DIR} DESTINATION ${CMAKE_CURRENT_SOURCE_DIR})
+
+    # Now use the copied version in source tree
+    include_directories(${PYBIND11_PATH}/include)
     add_subdirectory(${PYBIND11_PATH})
 endif()
 

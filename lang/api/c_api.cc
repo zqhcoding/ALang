@@ -21,7 +21,7 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
-Callable *DA_API_Compile(const char *source, bool graph, bool dump) {
+Callable *ALANG_API_Compile(const char *source, bool graph, bool dump) {
   if (source == nullptr) {
     LOG_ERROR << "error: no source code.";
     exit(EXIT_FAILURE);
@@ -56,7 +56,7 @@ Callable *DA_API_Compile(const char *source, bool graph, bool dump) {
   return vm;
 }
 
-Result DA_API_Run(Callable *callable, const std::vector<Argument> &args) {
+Result ALANG_API_Run(Callable *callable, const std::vector<Argument> &args) {
   CHECK_IF_NULL(callable);
   LOG_OUT << "Run callable: " << callable;
   return callable->Run(args);

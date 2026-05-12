@@ -71,11 +71,11 @@ fields will be defaulted to 0, and need not be specified):
 
 An options vector should be terminated by an option with all fields zero.*/
 
-const char *argp_program_version = "da-lang v0.1";
-const char *argp_program_bug_address = "<zhangqinghua3@huawei.com>";
+const char *argp_program_version = "a-lang v0.1";
+const char *argp_program_bug_address = "<zqhcoder@gmail.com>";
 
 /* Program documentation. */
-static char doc[] = "da -- a program to compile and run da-lang codes.";
+static char doc[] = "alang -- a program to compile and run a-lang codes.";
 
 /* A description of the arguments we accept. */
 static char args_doc[] = "*.da"; /* "*.da *.da ..." */
@@ -135,7 +135,7 @@ static error_t ParseOption(int key, char *arg, struct argp_state *state) {
 
     case 'e':
       arguments->emit_c = true;
-      arguments->interpret = false;  /* Disable VM when emitting C */
+      arguments->interpret = false; /* Disable VM when emitting C */
       break;
     case 'C':
       arguments->compile_c = true;
@@ -144,7 +144,7 @@ static error_t ParseOption(int key, char *arg, struct argp_state *state) {
       arguments->c_output = arg;
       break;
 
-    case 1:  /* --run-c special key */
+    case 1: /* --run-c special key */
       arguments->run_c = true;
       break;
 

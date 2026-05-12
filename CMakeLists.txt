@@ -1,5 +1,10 @@
 cmake_minimum_required(VERSION 3.11)
-project(dart VERSION 1.0)
+
+# Set compiler BEFORE project() command to avoid cache rebuild loop
+set(CMAKE_C_COMPILER "/usr/bin/gcc")
+set(CMAKE_CXX_COMPILER "/usr/bin/g++")
+
+project(alang VERSION 1.0)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)

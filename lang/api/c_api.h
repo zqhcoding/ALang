@@ -32,18 +32,18 @@ using Tensor = lang::tensor::DATensor;
 #ifdef __cplusplus
 extern "C" {
 #endif
-/// \brief Compile the source code with dalang compiler, and return a callable.
+/// \brief Compile the source code with alang compiler, and return a callable.
 /// \param[in] source The source code string.
 /// \param[in] graph If force use graph mode.
 /// \param[in] dump If dump the compiler information.
 /// \return A callable object, which should be freed by user outside.
-DA_API Callable *DA_API_Compile(const char *source, bool graph, bool dump);
+DA_API Callable *ALANG_API_Compile(const char *source, bool graph, bool dump);
 
-/// \brief Run the callable object returned from 'DA_API_Compile()'.
+/// \brief Run the callable object returned from 'ALANG_API_Compile()'.
 /// \param[in] callable The callable object.
 /// \param[in] args The arguments.
 /// \return The result of running callable.
-DA_API Result DA_API_Run(Callable *callable, const std::vector<Argument> &args);
+DA_API Result ALANG_API_Run(Callable *callable, const std::vector<Argument> &args);
 #ifdef __cplusplus
 }
 #endif

@@ -55,10 +55,10 @@ print_result() {
     fi
 }
 
-# Check if da executable exists
+# Check if alang executable exists
 check_da_executable() {
     if [ ! -f "$DA_EXEC" ]; then
-        echo -e "${RED}Error: da executable not found at $DA_EXEC${NC}"
+        echo -e "${RED}Error: alang executable not found at $DA_EXEC${NC}"
         echo "Please build the project first: bash build.sh"
         exit 1
     fi

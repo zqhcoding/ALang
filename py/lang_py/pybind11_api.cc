@@ -84,12 +84,12 @@ void DALangPy::Compile(const py::object &source, bool graph, bool dump) {
     exit(EXIT_FAILURE);
   }
   const auto srcStr = py::cast<std::string>(source);
-  callable_ = DA_API_Compile(srcStr.c_str(), graph, dump);
+  callable_ = ALANG_API_Compile(srcStr.c_str(), graph, dump);
 }
 
 py::object DALangPy::Run(const py::tuple &args) {
   CHECK_IF_NULL(callable_);
-  auto res = DA_API_Run(callable_, ConvertPyArgs(args));
+  auto res = ALANG_API_Run(callable_, ConvertPyArgs(args));
   auto pyres = ConvertPyResult(res);
   if (pyres.ptr() == nullptr) {
     return py::none();

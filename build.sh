@@ -88,7 +88,7 @@ make_sure_build_dir $BUILD_DIR
 
 
 ##################################################
-# Make da & dapy execution and shared library
+# Make alang & py execution and shared library
 ##################################################
 cd $BUILD_DIR
 if [[ $INC_BUILD != 1 ]]; then
@@ -101,18 +101,18 @@ make
 ##################################################
 # Run essential test
 ##################################################
-# Run dalang test
+# Run alang test
 echo "=============================="
-echo "Run da execution test cases:"
-echo "# 1/2: ./da sample/fibonacci_20.da"
-$BUILD_DIR/lang/da $LANG_PATH/lang/sample/fibonacci_20.da
-echo "# 2/2: ./da sample/da_llm_sample.da"
-$BUILD_DIR/lang/da $LANG_PATH/lang/sample/da_llm_sample.da
+echo "Run alang execution test cases:"
+echo "# 1/2: ./alang sample/fibonacci_20.da"
+$BUILD_DIR/lang/alang $LANG_PATH/lang/sample/fibonacci_20.da
+echo "# 2/2: ./alang sample/da_llm_sample.da"
+$BUILD_DIR/lang/alang $LANG_PATH/lang/sample/da_llm_sample.da
 echo "=============================="
 
 # Run dapy test
 echo "=============================="
-echo "Run dapy test case:"
+echo "Run py test case:"
 echo "python check_api.py"
 echo "=============================="
 export PYTHONPATH=$BUILD_DIR/py:$LANG_PATH/py/python
