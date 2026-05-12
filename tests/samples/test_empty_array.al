@@ -1,4 +1,4 @@
 #!alang
-# Empty array test
-empty_arr = []
+# Empty array test (using () syntax for arrays)
+empty_arr = ()
 print("empty")

@@ -69,7 +69,8 @@ class CEmitter {
   // Type inference
   std::string InferType(parser::ExprConstPtr expr);
   std::string InferReturnType(parser::StmtConstPtr funcStmt);
-  std::string FindReturnType(parser::StmtConstPtr stmt);  // Helper for recursive return type inference
+  std::string FindReturnTypeWithContext(parser::StmtConstPtr stmt, const std::string &funcName);
+  std::string InferTypeWithContext(parser::ExprConstPtr expr, const std::string &funcName);
   void TrackSymbolType(const std::string &name, parser::ExprConstPtr value);
   std::string GetSymbolType(const std::string &name);
 
@@ -78,6 +79,9 @@ class CEmitter {
   void EmitIndent();
   void EmitHeader();
   void EmitForwardDeclarations();
+  std::string InferParamTypeFromUsage(parser::StmtConstPtr funcStmt, const std::string &paramName);
+  std::string InferParamTypeFromStmt(parser::StmtConstPtr stmt, const std::string &paramName);
+  std::string InferParamTypeFromExpr(parser::ExprConstPtr expr, const std::string &paramName);
   void EmitMainWrapper();
 
   // Class/struct support

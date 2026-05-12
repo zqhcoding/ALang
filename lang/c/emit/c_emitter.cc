@@ -240,6 +240,123 @@ void CEmitter::TrackSymbolType(const std::string &name, ExprConstPtr value) {
   }
 }
 
+// Infer parameter type from how it's used in the function body
+std::string CEmitter::InferParamTypeFromUsage(StmtConstPtr funcStmt, const std::string &paramName) {
+  if (funcStmt == nullptr || funcStmt->type != StmtType_Function) {
+    return "int";  // Default
+  }
+
+  // Scan function body for usage of this parameter
+  if (funcStmt->stmt.Function.body != nullptr) {
+    for (size_t i = 0; i < funcStmt->stmt.Function.len; ++i) {
+      StmtConstPtr stmt = funcStmt->stmt.Function.body[i];
+      std::string type = InferParamTypeFromStmt(stmt, paramName);
+      if (type != "int") {
+        return type;  // Found a specific type from usage
+      }
+    }
+  }
+  return "int";  // Default if no usage found
+}
+
+// Helper to scan statement for parameter usage
+std::string CEmitter::InferParamTypeFromStmt(StmtConstPtr stmt, const std::string &paramName) {
+  if (stmt == nullptr) {
+    return "int";
+  }
+
+  switch (stmt->type) {
+    case StmtType_Expr:
+      return InferParamTypeFromExpr(stmt->stmt.Expr.value, paramName);
+    case StmtType_Assign:
+      return InferParamTypeFromExpr(stmt->stmt.Assign.value, paramName);
+    case StmtType_If:
+      // Check condition and body
+      {
+        std::string t = InferParamTypeFromExpr(stmt->stmt.If.condition, paramName);
+        if (t != "int") return t;
+        for (size_t i = 0; i < stmt->stmt.If.ifLen; ++i) {
+          t = InferParamTypeFromStmt(stmt->stmt.If.ifBody[i], paramName);
+          if (t != "int") return t;
+        }
+        for (size_t i = 0; i < stmt->stmt.If.elseLen; ++i) {
+          t = InferParamTypeFromStmt(stmt->stmt.If.elseBody[i], paramName);
+          if (t != "int") return t;
+        }
+      }
+      break;
+    case StmtType_While:
+      {
+        std::string t = InferParamTypeFromExpr(stmt->stmt.While.condition, paramName);
+        if (t != "int") return t;
+        for (size_t i = 0; i < stmt->stmt.While.len; ++i) {
+          t = InferParamTypeFromStmt(stmt->stmt.While.body[i], paramName);
+          if (t != "int") return t;
+        }
+      }
+      break;
+    case StmtType_Return:
+      return InferParamTypeFromExpr(stmt->stmt.Return.value, paramName);
+    default:
+      break;
+  }
+  return "int";
+}
+
+// Helper to scan expression for parameter usage
+std::string CEmitter::InferParamTypeFromExpr(ExprConstPtr expr, const std::string &paramName) {
+  if (expr == nullptr) {
+    return "int";
+  }
+
+  // Check if this is a method call on the parameter: param.method()
+  if (expr->type == ExprType_Call && expr->expr.Call.function != nullptr &&
+      expr->expr.Call.function->type == ExprType_Attribute) {
+    ExprConstPtr entity = expr->expr.Call.function->expr.Attribute.entity;
+    if (entity != nullptr && entity->type == ExprType_Name &&
+        *entity->expr.Name.identifier == paramName) {
+      std::string attr = "";
+      if (expr->expr.Call.function->expr.Attribute.attribute != nullptr &&
+          expr->expr.Call.function->expr.Attribute.attribute->type == ExprType_Name) {
+        attr = *expr->expr.Call.function->expr.Attribute.attribute->expr.Name.identifier;
+      }
+      // Infer type from method being called
+      if (attr == "len" || attr == "get" || attr == "empty") {
+        return "alang_int_array";  // Default to int array if array method is used
+      }
+    }
+  }
+
+  // Recursively check nested expressions
+  switch (expr->type) {
+    case ExprType_Binary:
+      {
+        std::string t = InferParamTypeFromExpr(expr->expr.Binary.left, paramName);
+        if (t != "int") return t;
+        return InferParamTypeFromExpr(expr->expr.Binary.right, paramName);
+      }
+    case ExprType_Unary:
+      return InferParamTypeFromExpr(expr->expr.Unary.operand, paramName);
+    case ExprType_Call:
+      if (expr->expr.Call.list != nullptr) {
+        for (size_t i = 0; i < expr->expr.Call.list->expr.List.len; ++i) {
+          std::string t = InferParamTypeFromExpr(expr->expr.Call.list->expr.List.values[i], paramName);
+          if (t != "int") return t;
+        }
+      }
+      break;
+    case ExprType_List:
+      for (size_t i = 0; i < expr->expr.List.len; ++i) {
+        std::string t = InferParamTypeFromExpr(expr->expr.List.values[i], paramName);
+        if (t != "int") return t;
+      }
+      break;
+    default:
+      break;
+  }
+  return "int";
+}
+
 // Statement emission
 void CEmitter::EmitModule(StmtConstPtr stmt) {
   if (stmt == nullptr || stmt->type != StmtType_Module) {
@@ -265,11 +382,9 @@ void CEmitter::EmitModule(StmtConstPtr stmt) {
     StmtConstPtr child = stmt->stmt.Module.body[i];
     if (child->type == StmtType_Function) {
       std::string funcName = *child->stmt.Function.name->expr.Name.identifier;
-      std::string returnType = InferReturnType(child);
       declaredFunctions_.insert(funcName);
 
-      // Build parameter types
-      std::stringstream params;
+      // First register parameter types (needed for InferReturnType)
       for (size_t j = 0; j < child->stmt.Function.argsLen; ++j) {
         StmtConstPtr arg = child->stmt.Function.args[j];
         if (arg->type == StmtType_Assign && arg->stmt.Assign.target != nullptr &&
@@ -279,20 +394,37 @@ void CEmitter::EmitModule(StmtConstPtr stmt) {
           if (arg->stmt.Assign.value != nullptr) {
             argType = InferType(arg->stmt.Assign.value);
           } else {
-            argType = "int";  // Default type
+            argType = InferParamTypeFromUsage(child, argName);
           }
           symbolTypes_[funcName + "_" + argName] = argType;
-          if (j > 0) params << ", ";
-          params << argType << " " << MangleName(argName);
         } else if (arg->type == StmtType_Expr && arg->stmt.Expr.value != nullptr &&
                    arg->stmt.Expr.value->type == ExprType_Name) {
-          // Parameter without default value
           std::string argName = *arg->stmt.Expr.value->expr.Name.identifier;
-          std::string argType = "int";  // Default type
+          std::string argType = InferParamTypeFromUsage(child, argName);
           symbolTypes_[funcName + "_" + argName] = argType;
-          if (j > 0) params << ", ";
-          params << argType << " " << MangleName(argName);
         }
+      }
+
+      // Now infer return type (after parameter types are registered)
+      std::string returnType = InferReturnType(child);
+
+      // Build parameter string for forward declaration
+      std::stringstream params;
+      for (size_t j = 0; j < child->stmt.Function.argsLen; ++j) {
+        StmtConstPtr arg = child->stmt.Function.args[j];
+        std::string argName;
+        std::string argType;
+        if (arg->type == StmtType_Assign && arg->stmt.Assign.target != nullptr &&
+            arg->stmt.Assign.target->type == ExprType_Name) {
+          argName = *arg->stmt.Assign.target->expr.Name.identifier;
+          argType = symbolTypes_[funcName + "_" + argName];
+        } else if (arg->type == StmtType_Expr && arg->stmt.Expr.value != nullptr &&
+                   arg->stmt.Expr.value->type == ExprType_Name) {
+          argName = *arg->stmt.Expr.value->expr.Name.identifier;
+          argType = symbolTypes_[funcName + "_" + argName];
+        }
+        if (j > 0) params << ", ";
+        params << argType << " " << MangleName(argName);
       }
       functionForwardDecls_.push_back(returnType + " " + MangleName(funcName) + "(" + params.str() + ");");
     }
@@ -353,10 +485,16 @@ void CEmitter::EmitForwardDeclarations() {
 }
 
 std::string CEmitter::InferReturnType(StmtConstPtr funcStmt) {
+  if (funcStmt == nullptr || funcStmt->type != StmtType_Function) {
+    return "void";
+  }
+
+  std::string funcName = *funcStmt->stmt.Function.name->expr.Name.identifier;
+
   // Recursively look for return statement in function body
   if (funcStmt->stmt.Function.body != nullptr) {
     for (size_t i = 0; i < funcStmt->stmt.Function.len; ++i) {
-      std::string type = FindReturnType(funcStmt->stmt.Function.body[i]);
+      std::string type = FindReturnTypeWithContext(funcStmt->stmt.Function.body[i], funcName);
       if (!type.empty() && type != "void") {
         return type;
       }
@@ -365,7 +503,7 @@ std::string CEmitter::InferReturnType(StmtConstPtr funcStmt) {
   return "void";
 }
 
-std::string CEmitter::FindReturnType(StmtConstPtr stmt) {
+std::string CEmitter::FindReturnTypeWithContext(StmtConstPtr stmt, const std::string &funcName) {
   if (stmt == nullptr) {
     return "";
   }
@@ -373,36 +511,28 @@ std::string CEmitter::FindReturnType(StmtConstPtr stmt) {
   switch (stmt->type) {
     case StmtType_Return:
       if (stmt->stmt.Return.value != nullptr) {
-        return InferType(stmt->stmt.Return.value);
+        return InferTypeWithContext(stmt->stmt.Return.value, funcName);
       }
       return "void";
     case StmtType_If:
-      // Check if body
       for (size_t i = 0; i < stmt->stmt.If.ifLen; ++i) {
-        std::string type = FindReturnType(stmt->stmt.If.ifBody[i]);
+        std::string type = FindReturnTypeWithContext(stmt->stmt.If.ifBody[i], funcName);
         if (!type.empty() && type != "void") return type;
       }
-      // Check else body
       for (size_t i = 0; i < stmt->stmt.If.elseLen; ++i) {
-        std::string type = FindReturnType(stmt->stmt.If.elseBody[i]);
+        std::string type = FindReturnTypeWithContext(stmt->stmt.If.elseBody[i], funcName);
         if (!type.empty() && type != "void") return type;
       }
       break;
     case StmtType_While:
       for (size_t i = 0; i < stmt->stmt.While.len; ++i) {
-        std::string type = FindReturnType(stmt->stmt.While.body[i]);
+        std::string type = FindReturnTypeWithContext(stmt->stmt.While.body[i], funcName);
         if (!type.empty() && type != "void") return type;
       }
       break;
     case StmtType_For:
       for (size_t i = 0; i < stmt->stmt.For.len; ++i) {
-        std::string type = FindReturnType(stmt->stmt.For.body[i]);
-        if (!type.empty() && type != "void") return type;
-      }
-      break;
-    case StmtType_Block:
-      for (size_t i = 0; i < stmt->stmt.Block.len; ++i) {
-        std::string type = FindReturnType(stmt->stmt.Block.body[i]);
+        std::string type = FindReturnTypeWithContext(stmt->stmt.For.body[i], funcName);
         if (!type.empty() && type != "void") return type;
       }
       break;
@@ -410,6 +540,65 @@ std::string CEmitter::FindReturnType(StmtConstPtr stmt) {
       break;
   }
   return "";
+}
+
+std::string CEmitter::InferTypeWithContext(ExprConstPtr expr, const std::string &funcName) {
+  if (expr == nullptr) {
+    return "void";
+  }
+
+  switch (expr->type) {
+    case ExprType_Name: {
+      std::string name = *expr->expr.Name.identifier;
+      // First check if it's a parameter of this function
+      std::string paramKey = funcName + "_" + name;
+      if (symbolTypes_.count(paramKey)) {
+        return symbolTypes_[paramKey];
+      }
+      return GetSymbolType(name);
+    }
+    case ExprType_Literal: {
+      switch (expr->expr.Literal.kind) {
+        case LiteralId_int: return "int";
+        case LiteralId_float: return "double";
+        case LiteralId_str: return "char*";
+        case LiteralId_bool: return "int";
+        default: return "void";
+      }
+    }
+    case ExprType_Binary: {
+      auto leftType = InferTypeWithContext(expr->expr.Binary.left, funcName);
+      auto rightType = InferTypeWithContext(expr->expr.Binary.right, funcName);
+      if (expr->expr.Binary.op == OpId_Equal || expr->expr.Binary.op == OpId_NotEqual ||
+          expr->expr.Binary.op == OpId_GreaterThan || expr->expr.Binary.op == OpId_LessThan ||
+          expr->expr.Binary.op == OpId_GreaterEqual || expr->expr.Binary.op == OpId_LessEqual) {
+        return "int";
+      }
+      if (leftType == "double" || rightType == "double") return "double";
+      return "int";
+    }
+    case ExprType_Call: {
+      // Similar to InferType but use context for nested expressions
+      if (expr->expr.Call.function != nullptr) {
+        if (expr->expr.Call.function->type == ExprType_Name) {
+          std::string funcNameCall = *expr->expr.Call.function->expr.Name.identifier;
+          return GetSymbolType(funcNameCall + "_return");
+        }
+      }
+      return "int";
+    }
+    case ExprType_List: {
+      if (expr->expr.List.len == 0) return "alang_int_array";
+      if (expr->expr.List.len == 1) return InferTypeWithContext(expr->expr.List.values[0], funcName);
+      std::string elemType = InferTypeWithContext(expr->expr.List.values[0], funcName);
+      if (elemType == "int") return "alang_int_array";
+      if (elemType == "double") return "alang_double_array";
+      if (elemType == "char*") return "alang_str_array";
+      return elemType;
+    }
+    default:
+      return InferType(expr);
+  }
 }
 
 void CEmitter::EmitStmt(StmtConstPtr stmt) {

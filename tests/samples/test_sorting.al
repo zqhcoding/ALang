@@ -26,8 +26,8 @@ function find_min(arr, start) {
   return min_val
 }
 
-# Test array operations
-numbers = [64, 34, 25, 12, 22, 11, 90]
+# Test array operations (using () syntax for arrays)
+numbers = (64, 34, 25, 12, 22, 11, 90)
 
 print("Array length:")
 len = numbers.len()
