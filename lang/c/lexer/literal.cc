@@ -88,10 +88,21 @@ int MatchBoolean(const char *start) {
 
 int MatchDecimal(const char *start) {
   int pos = 0;
+  bool has_dot = false;
   while (start[pos] != '\0') {
     char c = start[pos];
     if (c >= '0' && c <= '9') {
       ++pos;
+    } else if (c == '.' && !has_dot) {
+      // First dot encountered - could be decimal point
+      // Check if next char is digit (to distinguish from method call)
+      if (start[pos + 1] >= '0' && start[pos + 1] <= '9') {
+        has_dot = true;
+        ++pos;
+      } else {
+        // Not a float, just an integer followed by method call
+        return pos;
+      }
     } else {
       return pos;
     }
@@ -130,7 +141,7 @@ Token FindLiteral(const char *start) {
     token.name.assign(start, pos);
     return token;
   }
-  // Decimal digital
+  // Decimal digital (including floats)
   pos = MatchDecimal(start);
   if (pos != 0) {
     Token token{.type = TokenType_Literal};
@@ -138,6 +149,18 @@ Token FindLiteral(const char *start) {
     LtId li = MatchLiteralType(start + pos, &count);
     if (li == LiteralId_End) {
       return Token{.type = TokenType_InvalidString, .start = start + pos, .len = 0};
+    }
+    // Check if it contains a dot - then it's a float
+    bool has_dot = false;
+    for (int i = 0; i < pos; ++i) {
+      if (start[i] == '.') {
+        has_dot = true;
+        break;
+      }
+    }
+    if (has_dot && li == LiteralId_int) {
+      // No explicit type annotation, but has decimal point - treat as float
+      li = LiteralId_float;
     }
     token.data.lt = li;
     token.start = start;

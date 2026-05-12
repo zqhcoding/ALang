@@ -149,17 +149,41 @@ std::string CEmitter::InferType(ExprConstPtr expr) {
     }
     case ExprType_Call: {
       // Infer return type from function name
-      if (expr->expr.Call.function != nullptr &&
-          expr->expr.Call.function->type == ExprType_Name) {
-        std::string funcName = *expr->expr.Call.function->expr.Name.identifier;
-        return GetSymbolType(funcName + "_return");
+      if (expr->expr.Call.function != nullptr) {
+        // Handle array method calls
+        if (expr->expr.Call.function->type == ExprType_Attribute) {
+          ExprConstPtr funcExpr = expr->expr.Call.function;
+          ExprConstPtr entity = funcExpr->expr.Attribute.entity;
+          std::string attr = "";
+          if (funcExpr->expr.Attribute.attribute != nullptr &&
+              funcExpr->expr.Attribute.attribute->type == ExprType_Name) {
+            attr = *funcExpr->expr.Attribute.attribute->expr.Name.identifier;
+          }
+          std::string entityType = InferType(entity);
+
+          // Array get method returns element type
+          if (attr == "get") {
+            if (entityType == "alang_int_array") return "int";
+            if (entityType == "alang_double_array") return "double";
+            if (entityType == "alang_str_array") return "char*";
+          }
+          // len and empty methods return int
+          if (attr == "len" || attr == "empty") {
+            return "int";
+          }
+        }
+        // Regular function call
+        if (expr->expr.Call.function->type == ExprType_Name) {
+          std::string funcName = *expr->expr.Call.function->expr.Name.identifier;
+          return GetSymbolType(funcName + "_return");
+        }
       }
       return "int";  // Default
     }
     case ExprType_List: {
       // Infer array type from elements
       if (expr->expr.List.len == 0) {
-        return "void";  // Empty list
+        return "alang_int_array";  // Empty list defaults to int array
       }
       // Single-element list used as parenthesized expression
       if (expr->expr.List.len == 1 && expr->expr.List.values[0] != nullptr) {
@@ -251,22 +275,22 @@ void CEmitter::EmitModule(StmtConstPtr stmt) {
   // Emit forward declarations
   EmitForwardDeclarations();
 
-  // Second pass: emit function and class definitions
-  output_ << "\n/* Function and struct definitions */\n";
-  for (size_t i = 0; i < stmt->stmt.Module.len; ++i) {
-    StmtConstPtr child = stmt->stmt.Module.body[i];
-    if (child->type == StmtType_Function || child->type == StmtType_Class) {
-      EmitStmt(child);
-    }
-  }
-
-  // Emit global variables - include all tracked global symbols
+  // Emit global variables BEFORE function definitions (functions may reference them)
   output_ << "\n/* Global variables */\n";
   for (const auto &name : globalSymbols_) {
     if (!declaredFunctions_.count(name)) {
       std::string type = GetSymbolType(name);
       EmitIndent();
       output_ << type << " " << MangleName(name) << ";\n";
+    }
+  }
+
+  // Second pass: emit function and class definitions
+  output_ << "\n/* Function and struct definitions */\n";
+  for (size_t i = 0; i < stmt->stmt.Module.len; ++i) {
+    StmtConstPtr child = stmt->stmt.Module.body[i];
+    if (child->type == StmtType_Function || child->type == StmtType_Class) {
+      EmitStmt(child);
     }
   }
 
@@ -1082,6 +1106,11 @@ std::string CEmitter::EmitList(ExprConstPtr expr) {
     return "";
   }
 
+  // Empty list - return empty int array
+  if (expr->expr.List.len == 0) {
+    return "(alang_int_array){(int[]){ }, 0}";
+  }
+
   // If list has only one element, treat it as a parenthesized expression
   if (expr->expr.List.len == 1) {
     return "(" + EmitExpr(expr->expr.List.values[0]) + ")";
@@ -1097,12 +1126,22 @@ std::string CEmitter::EmitList(ExprConstPtr expr) {
   // Determine array type and emit struct initializer
   std::string elemType = InferType(expr->expr.List.values[0]);
   std::string arrayType;
-  if (elemType == "int") arrayType = "alang_int_array";
-  else if (elemType == "double") arrayType = "alang_double_array";
-  else if (elemType == "char*") arrayType = "alang_str_array";
-  else arrayType = "alang_int_array";
+  std::string dataType;
+  if (elemType == "int") {
+    arrayType = "alang_int_array";
+    dataType = "int";
+  } else if (elemType == "double") {
+    arrayType = "alang_double_array";
+    dataType = "double";
+  } else if (elemType == "char*") {
+    arrayType = "alang_str_array";
+    dataType = "char*";
+  } else {
+    arrayType = "alang_int_array";
+    dataType = "int";
+  }
 
-  return "(" + arrayType + "){(int[]){ " + elements + " }, " + std::to_string(expr->expr.List.len) + "}";
+  return "(" + arrayType + "){" + "(" + dataType + "[]){ " + elements + " }, " + std::to_string(expr->expr.List.len) + "}";
 }
 
 std::string CEmitter::EmitAttribute(ExprConstPtr expr) {

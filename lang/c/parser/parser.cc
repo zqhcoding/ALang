@@ -233,39 +233,10 @@ ExprPtr Parser::ParseList() {
 
 ExprPtr Parser::ParseTensor() {
   if (ExprPattern::TensorPattern::Match(CurrentToken())) {
-    Exprs elements;
     if (ExprPattern::TensorPattern::MatchStart(CurrentToken())) {
       TokenConstPtr start = GetToken();  // [
-      ExprPtr expr = ParseExpr();
-      if (expr != nullptr) {  // Not empty list.
-        // The first element.
-        (void)elements.emplace_back(expr);
-
-        while (ExprPattern::TensorPattern::MatchSplit(CurrentToken())) {
-          RemoveToken();  // ,
-          // The middle and last elements.
-          expr = ParseExpr();
-          if (expr != nullptr) {
-            (void)elements.emplace_back(expr);
-          } else {  // Abnormal group expression.
-            std::stringstream ss;
-            ss << "warning: invalid list. unexcepted token: ";
-            ss << (Finish() ? ToString(PreviousToken()) : ToString(CurrentToken()));
-            CompileMessage(LineString(), ss.str());
-            exit(EXIT_FAILURE);
-          }
-        }
-      }
-      if (ExprPattern::TensorPattern::MatchEnd(CurrentToken())) {
-        RemoveToken();                 // ]
-        return MakeTensorExpr(start);  // TODO: parse const tensor later.
-      } else {                         // Abnormal group expression.
-        std::stringstream ss;
-        ss << "warning: invalid list ending. unrecognized token: ";
-        ss << (Finish() ? ToString(PreviousToken()) : ToString(CurrentToken()));
-        CompileMessage(LineString(), ss.str());
-        exit(EXIT_FAILURE);
-      }
+      // Tensor expressions for graph mode - just use placeholder
+      return MakeTensorExpr(start);
     }
   }
   return nullptr;
