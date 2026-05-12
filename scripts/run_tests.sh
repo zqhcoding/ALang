@@ -35,7 +35,7 @@ echo "[Step 2] Running VM tests..."
 VM_PASS=0
 VM_FAIL=0
 
-for sample in lang/sample/*.da; do
+for sample in lang/sample/*.al; do
     if timeout 5 "${BUILD_DIR}/lang/alang" "$sample" > /tmp/vm_test_output.txt 2>&1; then
         VM_PASS=$((VM_PASS + 1))
         echo "  [VM PASS] $sample"
@@ -54,7 +54,7 @@ bash scripts/test_c_emit.sh 2>&1 | tee -a "$LOG_FILE"
 # Step 4: Run custom test samples
 echo ""
 echo "[Step 4] Running custom test samples..."
-for test_file in tests/samples/*.da; do
+for test_file in tests/samples/*.al; do
     if [ -f "$test_file" ]; then
         echo "  Testing: $test_file"
 

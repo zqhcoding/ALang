@@ -1,6 +1,6 @@
-#!da
+#!al
 
-// Just a da-lang sample code.
+// Just a a-lang sample code.
 
 function foo() {
   x = (1, 3, 5)

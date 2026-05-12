@@ -1,4 +1,4 @@
-#!dalang
+#!al
 # Test: Arithmetic and comparison operators
 
 # Arithmetic

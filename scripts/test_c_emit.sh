@@ -6,7 +6,7 @@ set -e
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
-DA_EXEC="${PROJECT_DIR}/build/lang/da"
+ALANG_EXEC="${PROJECT_DIR}/build/lang/alang"
 TEST_DIR="${PROJECT_DIR}/tests"
 SAMPLE_DIR="${PROJECT_DIR}/lang/sample"
 
@@ -56,9 +56,9 @@ print_result() {
 }
 
 # Check if alang executable exists
-check_da_executable() {
-    if [ ! -f "$DA_EXEC" ]; then
-        echo -e "${RED}Error: alang executable not found at $DA_EXEC${NC}"
+check_alang_executable() {
+    if [ ! -f "$ALANG_EXEC" ]; then
+        echo -e "${RED}Error: alang executable not found at $ALANG_EXEC${NC}"
         echo "Please build the project first: bash build.sh"
         exit 1
     fi
@@ -70,8 +70,8 @@ test_c_emit_compile() {
     local test_name="Compile: $(basename "$sample_file")"
 
     # Generate C code
-    local c_file="/tmp/alang_test_$(basename "$sample_file" .da).c"
-    $DA_EXEC -e "$sample_file" > "$c_file" 2>&1
+    local c_file="/tmp/alang_test_$(basename "$sample_file" .al).c"
+    $ALANG_EXEC -e "$sample_file" > "$c_file" 2>&1
 
     # Check C code was generated
     if [ ! -s "$c_file" ]; then
@@ -80,7 +80,7 @@ test_c_emit_compile() {
     fi
 
     # Compile with gcc
-    local exe_file="/tmp/alang_test_$(basename "$sample_file" .da)"
+    local exe_file="/tmp/alang_test_$(basename "$sample_file" .al)"
     if gcc -o "$exe_file" "$c_file" 2>&1; then
         print_result "$test_name" "PASS" ""
         return 0
@@ -97,25 +97,25 @@ test_c_emit_execution() {
 
     # Skip files that don't have meaningful output
     local base_name=$(basename "$sample_file")
-    if [[ "$base_name" == "stmt.da" ]] || \
-       [[ "$base_name" == "stmt1.da" ]] || \
-       [[ "$base_name" == "stmt2.da" ]] || \
-       [[ "$base_name" == "stmt3.da" ]] || \
-       [[ "$base_name" == "stmt4.da" ]] || \
-       [[ "$base_name" == "expr.da" ]] || \
-       [[ "$base_name" == "expr1.da" ]] || \
-       [[ "$base_name" == "expr2.da" ]] || \
-       [[ "$base_name" == "expr3.da" ]] || \
-       [[ "$base_name" == "augassign.da" ]]; then
+    if [[ "$base_name" == "stmt.al" ]] || \
+       [[ "$base_name" == "stmt1.al" ]] || \
+       [[ "$base_name" == "stmt2.al" ]] || \
+       [[ "$base_name" == "stmt3.al" ]] || \
+       [[ "$base_name" == "stmt4.al" ]] || \
+       [[ "$base_name" == "expr.al" ]] || \
+       [[ "$base_name" == "expr1.al" ]] || \
+       [[ "$base_name" == "expr2.al" ]] || \
+       [[ "$base_name" == "expr3.al" ]] || \
+       [[ "$base_name" == "augassign.al" ]]; then
         print_result "$test_name" "SKIP" "Uses undeclared variables (C emit limitation)"
         return 0
     fi
 
     # Generate C code and compile
-    local c_file="/tmp/alang_test_$(basename "$sample_file" .da).c"
-    local exe_file="/tmp/alang_test_$(basename "$sample_file" .da)"
+    local c_file="/tmp/alang_test_$(basename "$sample_file" .al).c"
+    local exe_file="/tmp/alang_test_$(basename "$sample_file" .al)"
 
-    $DA_EXEC -e "$sample_file" > "$c_file" 2>&1
+    $ALANG_EXEC -e "$sample_file" > "$c_file" 2>&1
     if ! gcc -o "$exe_file" "$c_file" 2>&1; then
         print_result "$test_name" "FAIL" "C compilation failed"
         return 1
@@ -123,7 +123,7 @@ test_c_emit_execution() {
 
     # Run VM mode
     local vm_output="/tmp/alang_vm_output.txt"
-    timeout 5 $DA_EXEC "$sample_file" > "$vm_output" 2>&1 || true
+    timeout 5 $ALANG_EXEC "$sample_file" > "$vm_output" 2>&1 || true
 
     # Run C emit mode
     local c_output="/tmp/alang_c_output.txt"
@@ -158,22 +158,22 @@ test_language_features() {
     echo ""
 
     # Test functions
-    test_c_emit_execution "${SAMPLE_DIR}/function.da"
-    test_c_emit_execution "${SAMPLE_DIR}/function1.da"
-    test_c_emit_execution "${SAMPLE_DIR}/function_recursive.da"
+    test_c_emit_execution "${SAMPLE_DIR}/function.al"
+    test_c_emit_execution "${SAMPLE_DIR}/function1.al"
+    test_c_emit_execution "${SAMPLE_DIR}/function_recursive.al"
 
     # Test recursion
-    test_c_emit_execution "${SAMPLE_DIR}/fibonacci.da"
-    test_c_emit_execution "${SAMPLE_DIR}/fibonacci_20.da"
+    test_c_emit_execution "${SAMPLE_DIR}/fibonacci.al"
+    test_c_emit_execution "${SAMPLE_DIR}/fibonacci_20.al"
 
     # Test control flow
-    test_c_emit_execution "${SAMPLE_DIR}/if.da"
-    test_c_emit_execution "${SAMPLE_DIR}/while.da"
-    test_c_emit_execution "${SAMPLE_DIR}/for.da"
-    test_c_emit_execution "${SAMPLE_DIR}/if_for_while.da"
+    test_c_emit_execution "${SAMPLE_DIR}/if.al"
+    test_c_emit_execution "${SAMPLE_DIR}/while.al"
+    test_c_emit_execution "${SAMPLE_DIR}/for.al"
+    test_c_emit_execution "${SAMPLE_DIR}/if_for_while.al"
 
     # Test arrays
-    test_c_emit_compile "${SAMPLE_DIR}/expr_inst.da"
+    test_c_emit_compile "${SAMPLE_DIR}/expr_inst.al"
 }
 
 # Run all tests
@@ -183,7 +183,7 @@ run_all_tests() {
     echo ""
 
     # Test compilation for all sample files
-    for sample in "${SAMPLE_DIR}"/*.da; do
+    for sample in "${SAMPLE_DIR}"/*.al; do
         if [ -f "$sample" ]; then
             test_c_emit_compile "$sample"
         fi
@@ -221,7 +221,7 @@ print_summary() {
 # Main
 main() {
     print_header
-    check_da_executable
+    check_alang_executable
     run_all_tests
     print_summary
 }

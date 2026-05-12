@@ -1,4 +1,4 @@
-#!dalang
+#!al
 # Test: Basic types and type inference
 
 # Integer

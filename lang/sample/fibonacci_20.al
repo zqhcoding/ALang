@@ -1,5 +1,5 @@
-#!dalang
-#perf record -g -e cpu-cycles ./da -v ../sample/fibonacci.da
+#!al
+#perf record -g -e cpu-cycles ./al -v ../sample/fibonacci.al
 
 function fibonacci(n) {
     if n <= 1 {

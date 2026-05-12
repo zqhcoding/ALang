@@ -1,4 +1,4 @@
-#!dalang
+#!al
 
 graph net(x, y) {
     z = ops.matmul(x, y)

@@ -1,4 +1,4 @@
-#!dalang
+#!al
 # Test: Function definitions and calls
 
 # Simple function

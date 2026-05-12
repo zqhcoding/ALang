@@ -1,4 +1,4 @@
-#!dalang
+#!al
 
 function foo(x, y, z=0){
   function baz() {

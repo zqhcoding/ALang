@@ -1,4 +1,4 @@
-#!dalang
+#!al
 # Test: Array operations
 
 # Create array

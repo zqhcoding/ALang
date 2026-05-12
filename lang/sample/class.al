@@ -1,6 +1,6 @@
-#!dalang
+#!al
 
-// Just a da-lang sample code.
+// Just a a-lang sample code.
 class foo(bar, baz) {
   function foo(x, y, z){
     this.x = 6

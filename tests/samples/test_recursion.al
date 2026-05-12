@@ -1,4 +1,4 @@
-#!dalang
+#!al
 # Test: Recursion
 
 # Fibonacci

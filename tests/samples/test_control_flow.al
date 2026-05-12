@@ -1,4 +1,4 @@
-#!dalang
+#!al
 # Test: Control flow statements
 
 # If-else

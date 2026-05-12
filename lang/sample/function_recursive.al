@@ -1,8 +1,8 @@
-#!dalang
+#!al
 
 function foo(x, y){
   z = x * y
-    if z > 1000000000 {
+    if z > 100 {
       return z
     }
   return foo(z, x)
@@ -10,4 +10,4 @@ function foo(x, y){
 
 x = 6
 y = 4
-<: foo(x, y) <:'\n' # Call foo function directly.
+return foo(x, y) # Call foo function directly.

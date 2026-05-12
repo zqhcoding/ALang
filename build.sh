@@ -104,10 +104,10 @@ make
 # Run alang test
 echo "=============================="
 echo "Run alang execution test cases:"
-echo "# 1/2: ./alang sample/fibonacci_20.da"
-$BUILD_DIR/lang/alang $LANG_PATH/lang/sample/fibonacci_20.da
-echo "# 2/2: ./alang sample/da_llm_sample.da"
-$BUILD_DIR/lang/alang $LANG_PATH/lang/sample/da_llm_sample.da
+echo "# 1/2: ./alang sample/fibonacci_20.al"
+$BUILD_DIR/lang/alang $LANG_PATH/lang/sample/fibonacci_20.al
+echo "# 2/2: ./alang sample/llm_sample.al"
+$BUILD_DIR/lang/alang $LANG_PATH/lang/sample/llm_sample.al
 echo "=============================="
 
 # Run dapy test

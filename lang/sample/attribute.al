@@ -1,4 +1,4 @@
-#!dalang
+#!al
 
 # Combination of call and attribute.
 foo().qux().x.y.z.__class__()

@@ -78,7 +78,7 @@ const char *argp_program_bug_address = "<zqhcoder@gmail.com>";
 static char doc[] = "alang -- a program to compile and run a-lang codes.";
 
 /* A description of the arguments we accept. */
-static char args_doc[] = "*.da"; /* "*.da *.da ..." */
+static char args_doc[] = "*.al"; /* "*.al *.al ..." */
 
 /* The options we provide. */
 static struct argp_option options[] = {
