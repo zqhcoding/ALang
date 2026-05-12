@@ -1121,14 +1121,20 @@ std::string CEmitter::EmitAttribute(ExprConstPtr expr) {
   return entity + "." + MangleName(attr);
 }
 
-// Pre-scan for variable usage tracking
+// Pre-scan for variable usage tracking (only module-level statements)
 void CEmitter::PreScanModule(StmtConstPtr stmt) {
   if (stmt == nullptr || stmt->type != StmtType_Module) {
     return;
   }
 
+  // Only scan module-level statements, don't go into function bodies
   for (size_t i = 0; i < stmt->stmt.Module.len; ++i) {
-    PreScanStmt(stmt->stmt.Module.body[i]);
+    StmtConstPtr child = stmt->stmt.Module.body[i];
+    // Skip function and class definitions - they have local scope
+    if (child->type == StmtType_Function || child->type == StmtType_Class) {
+      continue;
+    }
+    PreScanStmt(child);
   }
 }
 
@@ -1142,15 +1148,16 @@ void CEmitter::PreScanStmt(StmtConstPtr stmt) {
       if (stmt->stmt.Assign.target != nullptr &&
           stmt->stmt.Assign.target->type == ExprType_Name) {
         std::string name = *stmt->stmt.Assign.target->expr.Name.identifier;
-        // Track variable assignment
-        if (!declaredFunctions_.count(name) && !symbolTypes_.count(name)) {
+        // Track variable assignment as global
+        if (!declaredFunctions_.count(name)) {
           if (stmt->stmt.Assign.value != nullptr) {
             std::string type = InferType(stmt->stmt.Assign.value);
             symbolTypes_[name] = type;
+            globalSymbols_.insert(name);
           }
         }
       }
-      // Pre-scan the value expression
+      // Pre-scan the value expression for variable usage
       PreScanExpr(stmt->stmt.Assign.value);
       break;
     }
@@ -1161,14 +1168,6 @@ void CEmitter::PreScanStmt(StmtConstPtr stmt) {
         CollectVariableUsage(name);
       }
       PreScanExpr(stmt->stmt.AugAssign.value);
-      break;
-    }
-    case StmtType_Function: {
-      // Don't pre-scan function bodies for globals - they have local scope
-      // But scan function parameters
-      for (size_t i = 0; i < stmt->stmt.Function.argsLen; ++i) {
-        PreScanStmt(stmt->stmt.Function.args[i]);
-      }
       break;
     }
     case StmtType_If: {
@@ -1189,22 +1188,18 @@ void CEmitter::PreScanStmt(StmtConstPtr stmt) {
       break;
     }
     case StmtType_For: {
-      // Track loop variable
       if (stmt->stmt.For.element != nullptr &&
           stmt->stmt.For.element->type == ExprType_Name) {
         std::string name = *stmt->stmt.For.element->expr.Name.identifier;
         if (!symbolTypes_.count(name)) {
-          symbolTypes_[name] = "int";  // Loop variables default to int
+          symbolTypes_[name] = "int";
+          globalSymbols_.insert(name);
         }
       }
       PreScanExpr(stmt->stmt.For.iterator);
       for (size_t i = 0; i < stmt->stmt.For.len; ++i) {
         PreScanStmt(stmt->stmt.For.body[i]);
       }
-      break;
-    }
-    case StmtType_Return: {
-      PreScanExpr(stmt->stmt.Return.value);
       break;
     }
     case StmtType_Expr: {
@@ -1222,7 +1217,11 @@ void CEmitter::PreScanStmt(StmtConstPtr stmt) {
       break;
     }
     case StmtType_StdCin: {
-      PreScanExpr(stmt->stmt.StdCin.value);
+      if (stmt->stmt.StdCin.value != nullptr &&
+          stmt->stmt.StdCin.value->type == ExprType_Name) {
+        std::string name = *stmt->stmt.StdCin.value->expr.Name.identifier;
+        CollectVariableUsage(name);
+      }
       break;
     }
     default:
