@@ -80,6 +80,17 @@ class CEmitter {
   void EmitForwardDeclarations();
   void EmitMainWrapper();
 
+  // Class/struct support
+  void EmitStructDef(parser::StmtConstPtr stmt);
+  void EmitClassForwardDecls(parser::StmtConstPtr stmt);
+  void EmitClassMethods(parser::StmtConstPtr stmt);
+  void EmitClassConstructor(const std::string &className, const std::string &structName,
+                             parser::StmtConstPtr funcStmt, const std::map<std::string, std::string> &attributes);
+  void EmitClassMethod(const std::string &className, const std::string &structName,
+                        parser::StmtConstPtr funcStmt);
+  void EmitMethodStmt(parser::StmtConstPtr stmt, const std::string &structName);
+  std::string EmitMethodExpr(parser::ExprConstPtr expr, const std::string &structName);
+
   // Pre-scan for variable usage
   void PreScanModule(parser::StmtConstPtr stmt);
   void PreScanStmt(parser::StmtConstPtr stmt);

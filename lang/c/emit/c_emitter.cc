@@ -171,10 +171,25 @@ std::string CEmitter::InferType(ExprConstPtr expr) {
           if (attr == "len" || attr == "empty") {
             return "int";
           }
+
+          // Class method call - check for method return type
+          if (entityType.substr(0, 6) == "alang_" && entityType != "alang_int_array" &&
+              entityType != "alang_double_array" && entityType != "alang_str_array") {
+            std::string className = entityType.substr(6);
+            return GetSymbolType(className + "_" + attr + "_return");
+          }
         }
-        // Regular function call
+        // Regular function call or class instantiation
         if (expr->expr.Call.function->type == ExprType_Name) {
           std::string funcName = *expr->expr.Call.function->expr.Name.identifier;
+          // Check if it's a class instantiation (returns struct type)
+          if (symbolTypes_.count(funcName)) {
+            std::string registeredType = symbolTypes_[funcName];
+            // If registered type ends with _t, it's a struct type
+            if (registeredType.substr(registeredType.length() - 2) == "_t") {
+              return registeredType;
+            }
+          }
           return GetSymbolType(funcName + "_return");
         }
       }
@@ -231,6 +246,17 @@ void CEmitter::EmitModule(StmtConstPtr stmt) {
     return;
   }
 
+  // First pass: register class types (before PreScanModule)
+  for (size_t i = 0; i < stmt->stmt.Module.len; ++i) {
+    StmtConstPtr child = stmt->stmt.Module.body[i];
+    if (child->type == StmtType_Class) {
+      std::string className = *child->stmt.Class.name->expr.Name.identifier;
+      std::string structName = MangleName(className);
+      symbolTypes_[className] = structName + "_t";
+      declaredFunctions_.insert(className);
+    }
+  }
+
   // Pre-scan: collect all variable usages and assignments
   PreScanModule(stmt);
 
@@ -275,7 +301,26 @@ void CEmitter::EmitModule(StmtConstPtr stmt) {
   // Emit forward declarations
   EmitForwardDeclarations();
 
-  // Emit global variables BEFORE function definitions (functions may reference them)
+  // First pass: emit struct definitions (needed before global vars and methods)
+  output_ << "\n/* Struct definitions */\n";
+  for (size_t i = 0; i < stmt->stmt.Module.len; ++i) {
+    StmtConstPtr child = stmt->stmt.Module.body[i];
+    if (child->type == StmtType_Class) {
+      // Only emit struct definition, not methods yet
+      EmitStructDef(child);
+    }
+  }
+
+  // Emit method forward declarations (after struct defined)
+  output_ << "\n/* Method forward declarations */\n";
+  for (size_t i = 0; i < stmt->stmt.Module.len; ++i) {
+    StmtConstPtr child = stmt->stmt.Module.body[i];
+    if (child->type == StmtType_Class) {
+      EmitClassForwardDecls(child);
+    }
+  }
+
+  // Emit global variables (after structs so types are known)
   output_ << "\n/* Global variables */\n";
   for (const auto &name : globalSymbols_) {
     if (!declaredFunctions_.count(name)) {
@@ -285,12 +330,14 @@ void CEmitter::EmitModule(StmtConstPtr stmt) {
     }
   }
 
-  // Second pass: emit function and class definitions
-  output_ << "\n/* Function and struct definitions */\n";
+  // Second pass: emit function and class methods
+  output_ << "\n/* Function and method definitions */\n";
   for (size_t i = 0; i < stmt->stmt.Module.len; ++i) {
     StmtConstPtr child = stmt->stmt.Module.body[i];
-    if (child->type == StmtType_Function || child->type == StmtType_Class) {
+    if (child->type == StmtType_Function) {
       EmitStmt(child);
+    } else if (child->type == StmtType_Class) {
+      EmitClassMethods(child);
     }
   }
 
@@ -508,33 +555,465 @@ void CEmitter::EmitFunction(StmtConstPtr stmt) {
 }
 
 void CEmitter::EmitClass(StmtConstPtr stmt) {
+  // This function is no longer used directly - split into EmitStructDef, EmitClassForwardDecls, EmitClassMethods
+}
+
+void CEmitter::EmitStructDef(StmtConstPtr stmt) {
   if (stmt == nullptr) {
     return;
   }
 
   std::string className = *stmt->stmt.Class.name->expr.Name.identifier;
+  std::string structName = MangleName(className);
 
+  // Collect attributes from all this.x assignments in methods
+  std::map<std::string, std::string> attributes;
+
+  // First pass: collect all attributes from this.xxx assignments
+  for (size_t i = 0; i < stmt->stmt.Class.len; ++i) {
+    StmtConstPtr child = stmt->stmt.Class.body[i];
+    if (child->type == StmtType_Function) {
+      // Scan function body for this.xxx assignments
+      if (child->stmt.Function.body != nullptr) {
+        for (size_t j = 0; j < child->stmt.Function.len; ++j) {
+          StmtConstPtr bodyStmt = child->stmt.Function.body[j];
+          if (bodyStmt->type == StmtType_Assign && bodyStmt->stmt.Assign.target != nullptr &&
+              bodyStmt->stmt.Assign.target->type == ExprType_Attribute) {
+            ExprConstPtr target = bodyStmt->stmt.Assign.target;
+            if (target->expr.Attribute.entity != nullptr &&
+                target->expr.Attribute.entity->type == ExprType_Name &&
+                *target->expr.Attribute.entity->expr.Name.identifier == "this" &&
+                target->expr.Attribute.attribute != nullptr &&
+                target->expr.Attribute.attribute->type == ExprType_Name) {
+              std::string attrName = *target->expr.Attribute.attribute->expr.Name.identifier;
+              std::string attrType = InferType(bodyStmt->stmt.Assign.value);
+              attributes[attrName] = attrType;
+            }
+          }
+        }
+      }
+    }
+  }
+
+  // Emit struct definition
   EmitIndent();
-  output_ << "struct " << MangleName(className) << " {\n";
+  output_ << "struct " << structName << " {\n";
 
   indent_++;
 
-  // Emit attributes (from body assignments)
-  for (size_t i = 0; i < stmt->stmt.Class.len; ++i) {
-    StmtConstPtr child = stmt->stmt.Class.body[i];
-    if (child->type == StmtType_Assign && child->stmt.Assign.target != nullptr &&
-        child->stmt.Assign.target->type == ExprType_Name) {
-      std::string attrName = *child->stmt.Assign.target->expr.Name.identifier;
-      std::string attrType = InferType(child->stmt.Assign.value);
-      EmitIndent();
-      output_ << attrType << " " << MangleName(attrName) << ";\n";
-    }
+  // Emit collected attributes
+  for (const auto &attr : attributes) {
+    EmitIndent();
+    output_ << attr.second << " " << MangleName(attr.first) << ";\n";
   }
 
   indent_--;
 
   EmitIndent();
-  output_ << "};\n\n";
+  output_ << "};\n";
+  // Add typedef with _t suffix to avoid conflict with constructor function name
+  EmitIndent();
+  output_ << "typedef struct " << structName << " " << structName << "_t;\n";
+
+  // Register struct type
+  symbolTypes_[className] = structName + "_t";
+  declaredFunctions_.insert(className);
+}
+
+void CEmitter::EmitClassForwardDecls(StmtConstPtr stmt) {
+  if (stmt == nullptr) {
+    return;
+  }
+
+  std::string className = *stmt->stmt.Class.name->expr.Name.identifier;
+  std::string structName = MangleName(className);
+
+  // Collect attributes for constructor
+  std::map<std::string, std::string> attributes;
+  for (size_t i = 0; i < stmt->stmt.Class.len; ++i) {
+    StmtConstPtr child = stmt->stmt.Class.body[i];
+    if (child->type == StmtType_Function) {
+      if (child->stmt.Function.body != nullptr) {
+        for (size_t j = 0; j < child->stmt.Function.len; ++j) {
+          StmtConstPtr bodyStmt = child->stmt.Function.body[j];
+          if (bodyStmt->type == StmtType_Assign && bodyStmt->stmt.Assign.target != nullptr &&
+              bodyStmt->stmt.Assign.target->type == ExprType_Attribute) {
+            ExprConstPtr target = bodyStmt->stmt.Assign.target;
+            if (target->expr.Attribute.entity != nullptr &&
+                target->expr.Attribute.entity->type == ExprType_Name &&
+                *target->expr.Attribute.entity->expr.Name.identifier == "this" &&
+                target->expr.Attribute.attribute != nullptr &&
+                target->expr.Attribute.attribute->type == ExprType_Name) {
+              std::string attrName = *target->expr.Attribute.attribute->expr.Name.identifier;
+              std::string attrType = InferType(bodyStmt->stmt.Assign.value);
+              attributes[attrName] = attrType;
+            }
+          }
+        }
+      }
+    }
+  }
+
+  // Emit forward declarations for constructor and methods
+  for (size_t i = 0; i < stmt->stmt.Class.len; ++i) {
+    StmtConstPtr child = stmt->stmt.Class.body[i];
+    if (child->type == StmtType_Function) {
+      std::string methodName = *child->stmt.Function.name->expr.Name.identifier;
+
+      if (methodName == className) {
+        // Constructor forward decl
+        std::stringstream params;
+        for (size_t j = 0; j < child->stmt.Function.argsLen; ++j) {
+          StmtConstPtr arg = child->stmt.Function.args[j];
+          std::string argName;
+          std::string argType = "int";
+
+          if (arg->type == StmtType_Assign && arg->stmt.Assign.target != nullptr &&
+              arg->stmt.Assign.target->type == ExprType_Name) {
+            argName = *arg->stmt.Assign.target->expr.Name.identifier;
+            if (arg->stmt.Assign.value != nullptr) {
+              argType = InferType(arg->stmt.Assign.value);
+            }
+          } else if (arg->type == StmtType_Expr && arg->stmt.Expr.value != nullptr &&
+                     arg->stmt.Expr.value->type == ExprType_Name) {
+            argName = *arg->stmt.Expr.value->expr.Name.identifier;
+          }
+
+          if (j > 0) params << ", ";
+          params << argType << " " << MangleName(argName);
+        }
+        EmitIndent();
+        output_ << structName << "_t " << MangleName(className) << "(" << params.str() << ");\n";
+      } else {
+        // Method forward decl
+        std::string returnType = InferReturnType(child);
+        std::stringstream params;
+        params << structName << "_t* alang_this";
+
+        for (size_t j = 0; j < child->stmt.Function.argsLen; ++j) {
+          StmtConstPtr arg = child->stmt.Function.args[j];
+          std::string argName;
+          std::string argType = "int";
+
+          if (arg->type == StmtType_Assign && arg->stmt.Assign.target != nullptr &&
+              arg->stmt.Assign.target->type == ExprType_Name) {
+            argName = *arg->stmt.Assign.target->expr.Name.identifier;
+            if (arg->stmt.Assign.value != nullptr) {
+              argType = InferType(arg->stmt.Assign.value);
+            }
+          } else if (arg->type == StmtType_Expr && arg->stmt.Expr.value != nullptr &&
+                     arg->stmt.Expr.value->type == ExprType_Name) {
+            argName = *arg->stmt.Expr.value->expr.Name.identifier;
+          }
+
+          params << ", " << argType << " " << MangleName(argName);
+        }
+
+        EmitIndent();
+        output_ << returnType << " " << MangleName(className) << "_" << MangleName(methodName) << "(" << params.str() << ");\n";
+
+        // Register method return type
+        symbolTypes_[className + "_" + methodName + "_return"] = returnType;
+        declaredFunctions_.insert(className + "_" + methodName);
+      }
+    }
+  }
+}
+
+void CEmitter::EmitClassMethods(StmtConstPtr stmt) {
+  if (stmt == nullptr) {
+    return;
+  }
+
+  std::string className = *stmt->stmt.Class.name->expr.Name.identifier;
+  std::string structName = MangleName(className);
+
+  // Collect attributes
+  std::map<std::string, std::string> attributes;
+  for (size_t i = 0; i < stmt->stmt.Class.len; ++i) {
+    StmtConstPtr child = stmt->stmt.Class.body[i];
+    if (child->type == StmtType_Function) {
+      if (child->stmt.Function.body != nullptr) {
+        for (size_t j = 0; j < child->stmt.Function.len; ++j) {
+          StmtConstPtr bodyStmt = child->stmt.Function.body[j];
+          if (bodyStmt->type == StmtType_Assign && bodyStmt->stmt.Assign.target != nullptr &&
+              bodyStmt->stmt.Assign.target->type == ExprType_Attribute) {
+            ExprConstPtr target = bodyStmt->stmt.Assign.target;
+            if (target->expr.Attribute.entity != nullptr &&
+                target->expr.Attribute.entity->type == ExprType_Name &&
+                *target->expr.Attribute.entity->expr.Name.identifier == "this" &&
+                target->expr.Attribute.attribute != nullptr &&
+                target->expr.Attribute.attribute->type == ExprType_Name) {
+              std::string attrName = *target->expr.Attribute.attribute->expr.Name.identifier;
+              std::string attrType = InferType(bodyStmt->stmt.Assign.value);
+              attributes[attrName] = attrType;
+            }
+          }
+        }
+      }
+    }
+  }
+
+  // Emit method implementations
+  for (size_t i = 0; i < stmt->stmt.Class.len; ++i) {
+    StmtConstPtr child = stmt->stmt.Class.body[i];
+    if (child->type == StmtType_Function) {
+      std::string methodName = *child->stmt.Function.name->expr.Name.identifier;
+
+      if (methodName == className) {
+        EmitClassConstructor(className, structName, child, attributes);
+      } else {
+        EmitClassMethod(className, structName, child);
+      }
+    }
+  }
+}
+
+void CEmitter::EmitClassConstructor(const std::string &className, const std::string &structName,
+                                     StmtConstPtr funcStmt, const std::map<std::string, std::string> &attributes) {
+  // Build constructor: structName className_constructor(params)
+  std::stringstream params;
+  std::map<std::string, std::string> paramTypes;
+
+  for (size_t j = 0; j < funcStmt->stmt.Function.argsLen; ++j) {
+    StmtConstPtr arg = funcStmt->stmt.Function.args[j];
+    std::string argName;
+    std::string argType = "int";  // default
+
+    if (arg->type == StmtType_Assign && arg->stmt.Assign.target != nullptr &&
+        arg->stmt.Assign.target->type == ExprType_Name) {
+      argName = *arg->stmt.Assign.target->expr.Name.identifier;
+      if (arg->stmt.Assign.value != nullptr) {
+        argType = InferType(arg->stmt.Assign.value);
+      }
+    } else if (arg->type == StmtType_Expr && arg->stmt.Expr.value != nullptr &&
+               arg->stmt.Expr.value->type == ExprType_Name) {
+      argName = *arg->stmt.Expr.value->expr.Name.identifier;
+    }
+
+    paramTypes[argName] = argType;
+    symbolTypes_[className + "_" + argName] = argType;
+
+    if (j > 0) params << ", ";
+    params << argType << " " << MangleName(argName);
+  }
+
+  // Emit forward declaration
+  functionForwardDecls_.push_back(structName + "_t " + MangleName(className) + "(" + params.str() + ");");
+
+  // Emit function
+  output_ << structName << "_t " << MangleName(className) << "(" << params.str() << ") {\n";
+  indent_++;
+
+  // Create and initialize struct
+  EmitIndent();
+  output_ << structName << "_t obj;\n";
+
+  // Initialize all attributes (default values)
+  for (const auto &attr : attributes) {
+    EmitIndent();
+    output_ << "obj." << MangleName(attr.first) << " = 0;\n";
+  }
+
+  // Emit function body (this.x = y assignments)
+  if (funcStmt->stmt.Function.body != nullptr) {
+    for (size_t j = 0; j < funcStmt->stmt.Function.len; ++j) {
+      StmtConstPtr bodyStmt = funcStmt->stmt.Function.body[j];
+      // Handle this.xxx = value assignments
+      if (bodyStmt->type == StmtType_Assign && bodyStmt->stmt.Assign.target != nullptr &&
+          bodyStmt->stmt.Assign.target->type == ExprType_Attribute) {
+        ExprConstPtr target = bodyStmt->stmt.Assign.target;
+        if (target->expr.Attribute.entity != nullptr &&
+            target->expr.Attribute.entity->type == ExprType_Name &&
+            *target->expr.Attribute.entity->expr.Name.identifier == "this") {
+          // Convert this.x to obj.x
+          std::string attrName = *target->expr.Attribute.attribute->expr.Name.identifier;
+          std::string valueExpr = EmitExpr(bodyStmt->stmt.Assign.value);
+          EmitIndent();
+          output_ << "obj." << MangleName(attrName) << " = " << valueExpr << ";\n";
+        }
+      }
+    }
+  }
+
+  EmitIndent();
+  output_ << "return obj;\n";
+
+  indent_--;
+  output_ << "}\n\n";
+}
+
+void CEmitter::EmitClassMethod(const std::string &className, const std::string &structName,
+                                StmtConstPtr funcStmt) {
+  std::string methodName = *funcStmt->stmt.Function.name->expr.Name.identifier;
+
+  // Build method: returnType methodName(structName_t* this, params)
+  std::string returnType = InferReturnType(funcStmt);
+  std::stringstream params;
+  params << structName << "_t* alang_this";  // this pointer
+
+  for (size_t j = 0; j < funcStmt->stmt.Function.argsLen; ++j) {
+    StmtConstPtr arg = funcStmt->stmt.Function.args[j];
+    std::string argName;
+    std::string argType = "int";
+
+    if (arg->type == StmtType_Assign && arg->stmt.Assign.target != nullptr &&
+        arg->stmt.Assign.target->type == ExprType_Name) {
+      argName = *arg->stmt.Assign.target->expr.Name.identifier;
+      if (arg->stmt.Assign.value != nullptr) {
+        argType = InferType(arg->stmt.Assign.value);
+      }
+    } else if (arg->type == StmtType_Expr && arg->stmt.Expr.value != nullptr &&
+               arg->stmt.Expr.value->type == ExprType_Name) {
+      argName = *arg->stmt.Expr.value->expr.Name.identifier;
+    }
+
+    params << ", " << argType << " " << MangleName(argName);
+  }
+
+  // Emit forward declaration
+  functionForwardDecls_.push_back(returnType + " " + MangleName(className) + "_" + MangleName(methodName) + "(" + params.str() + ");");
+
+  // Register method in symbolTypes for type inference
+  symbolTypes_[methodName + "_return"] = returnType;
+  declaredFunctions_.insert(className + "_" + methodName);
+
+  // Emit function
+  output_ << returnType << " " << MangleName(className) << "_" << MangleName(methodName) << "(" << params.str() << ") {\n";
+  indent_++;
+
+  // Emit function body, converting this.xxx to alang_this->xxx
+  if (funcStmt->stmt.Function.body != nullptr) {
+    for (size_t j = 0; j < funcStmt->stmt.Function.len; ++j) {
+      EmitMethodStmt(funcStmt->stmt.Function.body[j], structName);
+    }
+  }
+
+  indent_--;
+  output_ << "}\n\n";
+}
+
+void CEmitter::EmitMethodStmt(StmtConstPtr stmt, const std::string &structName) {
+  if (stmt == nullptr) {
+    return;
+  }
+
+  switch (stmt->type) {
+    case StmtType_Return:
+      EmitIndent();
+      if (stmt->stmt.Return.value != nullptr) {
+        std::string retExpr = EmitMethodExpr(stmt->stmt.Return.value, structName);
+        output_ << "return " << retExpr << ";\n";
+      } else {
+        output_ << "return;\n";
+      }
+      break;
+
+    case StmtType_Assign: {
+      std::string name = *stmt->stmt.Assign.target->expr.Name.identifier;
+      std::string valueExpr = EmitMethodExpr(stmt->stmt.Assign.value, structName);
+      std::string mangledName = MangleName(name);
+
+      EmitIndent();
+      if (stmt->stmt.Assign.target->type == ExprType_Attribute) {
+        ExprConstPtr target = stmt->stmt.Assign.target;
+        if (target->expr.Attribute.entity != nullptr &&
+            target->expr.Attribute.entity->type == ExprType_Name &&
+            *target->expr.Attribute.entity->expr.Name.identifier == "this") {
+          std::string attrName = *target->expr.Attribute.attribute->expr.Name.identifier;
+          output_ << "alang_this->" << MangleName(attrName) << " = " << valueExpr << ";\n";
+        } else {
+          output_ << EmitMethodExpr(stmt->stmt.Assign.target, structName) << " = " << valueExpr << ";\n";
+        }
+      } else {
+        // Local variable
+        output_ << mangledName << " = " << valueExpr << ";\n";
+      }
+      break;
+    }
+
+    case StmtType_Expr:
+      EmitIndent();
+      output_ << EmitMethodExpr(stmt->stmt.Expr.value, structName) << ";\n";
+      break;
+
+    case StmtType_If:
+      EmitIndent();
+      output_ << "if (" << EmitMethodExpr(stmt->stmt.If.condition, structName) << ") {\n";
+      indent_++;
+      for (size_t i = 0; i < stmt->stmt.If.ifLen; ++i) {
+        EmitMethodStmt(stmt->stmt.If.ifBody[i], structName);
+      }
+      indent_--;
+      if (stmt->stmt.If.elseLen > 0) {
+        EmitIndent();
+        output_ << "} else {\n";
+        indent_++;
+        for (size_t i = 0; i < stmt->stmt.If.elseLen; ++i) {
+          EmitMethodStmt(stmt->stmt.If.elseBody[i], structName);
+        }
+        indent_--;
+      }
+      EmitIndent();
+      output_ << "}\n";
+      break;
+
+    case StmtType_While:
+      EmitIndent();
+      output_ << "while (" << EmitMethodExpr(stmt->stmt.While.condition, structName) << ") {\n";
+      indent_++;
+      for (size_t i = 0; i < stmt->stmt.While.len; ++i) {
+        EmitMethodStmt(stmt->stmt.While.body[i], structName);
+      }
+      indent_--;
+      EmitIndent();
+      output_ << "}\n";
+      break;
+
+    default:
+      EmitStmt(stmt);  // Use default handler for other statements
+      break;
+  }
+}
+
+std::string CEmitter::EmitMethodExpr(ExprConstPtr expr, const std::string &structName) {
+  if (expr == nullptr) {
+    return "";
+  }
+
+  // Handle this.xxx -> alang_this->xxx
+  if (expr->type == ExprType_Attribute) {
+    if (expr->expr.Attribute.entity != nullptr &&
+        expr->expr.Attribute.entity->type == ExprType_Name &&
+        *expr->expr.Attribute.entity->expr.Name.identifier == "this") {
+      std::string attrName = *expr->expr.Attribute.attribute->expr.Name.identifier;
+      return "alang_this->" + MangleName(attrName);
+    }
+  }
+
+  // Handle method calls on this: this.method() -> ClassName_method(alang_this)
+  if (expr->type == ExprType_Call && expr->expr.Call.function != nullptr &&
+      expr->expr.Call.function->type == ExprType_Attribute) {
+    ExprConstPtr funcExpr = expr->expr.Call.function;
+    if (funcExpr->expr.Attribute.entity != nullptr &&
+        funcExpr->expr.Attribute.entity->type == ExprType_Name &&
+        *funcExpr->expr.Attribute.entity->expr.Name.identifier == "this") {
+      std::string methodName = *funcExpr->expr.Attribute.attribute->expr.Name.identifier;
+      // Find class name from structName (remove "alang_" prefix)
+      std::string className = structName.substr(6);  // Skip "alang_"
+
+      std::string args = "alang_this";
+      if (expr->expr.Call.list != nullptr) {
+        for (size_t i = 0; i < expr->expr.Call.list->expr.List.len; ++i) {
+          args += ", " + EmitMethodExpr(expr->expr.Call.list->expr.List.values[i], structName);
+        }
+      }
+      return MangleName(className) + "_" + MangleName(methodName) + "(" + args + ")";
+    }
+  }
+
+  // Default emission
+  return EmitExpr(expr);
 }
 
 void CEmitter::EmitIf(StmtConstPtr stmt) {
@@ -1079,6 +1558,25 @@ std::string CEmitter::EmitCall(ExprConstPtr expr) {
       if (entityType == "alang_str_array") {
         return "alang_str_array_get(&" + entityEmit + ", " + args + ")";
       }
+    }
+
+    // Class method call: obj.method(args) -> ClassName_method(&obj, args)
+    // Check if entity type is a struct (starts with "alang_" and ends with "_t")
+    if (entityType.substr(0, 6) == "alang_" && entityType != "alang_int_array" &&
+        entityType != "alang_double_array" && entityType != "alang_str_array") {
+      // Remove "alang_" prefix and "_t" suffix to get class name
+      std::string className = entityType.substr(6);
+      if (className.substr(className.length() - 2) == "_t") {
+        className = className.substr(0, className.length() - 2);
+      }
+
+      std::string args = "&" + entityEmit;
+      if (expr->expr.Call.list != nullptr) {
+        for (size_t i = 0; i < expr->expr.Call.list->expr.List.len; ++i) {
+          args += ", " + EmitExpr(expr->expr.Call.list->expr.List.values[i]);
+        }
+      }
+      return MangleName(className) + "_" + MangleName(attr) + "(" + args + ")";
     }
   }
 
