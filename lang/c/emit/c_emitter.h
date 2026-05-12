@@ -82,6 +82,9 @@ class CEmitter {
   std::string InferParamTypeFromUsage(parser::StmtConstPtr funcStmt, const std::string &paramName);
   std::string InferParamTypeFromStmt(parser::StmtConstPtr stmt, const std::string &paramName);
   std::string InferParamTypeFromExpr(parser::ExprConstPtr expr, const std::string &paramName);
+  void PreScanFunctionCalls(parser::StmtConstPtr moduleStmt);
+  void ScanFunctionCallsInStmt(parser::StmtConstPtr stmt);
+  void ScanFunctionCallsInExpr(parser::ExprConstPtr expr);
   void EmitMainWrapper();
 
   // Class/struct support

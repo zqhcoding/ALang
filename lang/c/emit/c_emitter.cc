@@ -246,6 +246,34 @@ std::string CEmitter::InferParamTypeFromUsage(StmtConstPtr funcStmt, const std::
     return "int";  // Default
   }
 
+  std::string funcName = *funcStmt->stmt.Function.name->expr.Name.identifier;
+
+  // Find parameter position
+  int paramPos = -1;
+  for (size_t j = 0; j < funcStmt->stmt.Function.argsLen; ++j) {
+    StmtConstPtr arg = funcStmt->stmt.Function.args[j];
+    std::string argName;
+    if (arg->type == StmtType_Assign && arg->stmt.Assign.target != nullptr &&
+        arg->stmt.Assign.target->type == ExprType_Name) {
+      argName = *arg->stmt.Assign.target->expr.Name.identifier;
+    } else if (arg->type == StmtType_Expr && arg->stmt.Expr.value != nullptr &&
+               arg->stmt.Expr.value->type == ExprType_Name) {
+      argName = *arg->stmt.Expr.value->expr.Name.identifier;
+    }
+    if (argName == paramName) {
+      paramPos = j;
+      break;
+    }
+  }
+
+  // Check if we recorded type from module-level call analysis
+  if (paramPos >= 0) {
+    std::string key = funcName + "_arg" + std::to_string(paramPos);
+    if (symbolTypes_.count(key)) {
+      return symbolTypes_[key];
+    }
+  }
+
   // Scan function body for usage of this parameter
   if (funcStmt->stmt.Function.body != nullptr) {
     for (size_t i = 0; i < funcStmt->stmt.Function.len; ++i) {
@@ -257,6 +285,117 @@ std::string CEmitter::InferParamTypeFromUsage(StmtConstPtr funcStmt, const std::
     }
   }
   return "int";  // Default if no usage found
+}
+
+// Pre-scan module for function calls with string literal arguments
+void CEmitter::PreScanFunctionCalls(StmtConstPtr moduleStmt) {
+  if (moduleStmt == nullptr || moduleStmt->type != StmtType_Module) {
+    return;
+  }
+
+  // Scan module-level statements for function calls
+  for (size_t i = 0; i < moduleStmt->stmt.Module.len; ++i) {
+    StmtConstPtr stmt = moduleStmt->stmt.Module.body[i];
+    ScanFunctionCallsInStmt(stmt);
+  }
+}
+
+void CEmitter::ScanFunctionCallsInStmt(StmtConstPtr stmt) {
+  if (stmt == nullptr) {
+    return;
+  }
+
+  switch (stmt->type) {
+    case StmtType_Assign:
+      if (stmt->stmt.Assign.value != nullptr) {
+        ScanFunctionCallsInExpr(stmt->stmt.Assign.value);
+      }
+      break;
+    case StmtType_Expr:
+      if (stmt->stmt.Expr.value != nullptr) {
+        ScanFunctionCallsInExpr(stmt->stmt.Expr.value);
+      }
+      break;
+    case StmtType_If:
+      ScanFunctionCallsInExpr(stmt->stmt.If.condition);
+      for (size_t i = 0; i < stmt->stmt.If.ifLen; ++i) {
+        ScanFunctionCallsInStmt(stmt->stmt.If.ifBody[i]);
+      }
+      for (size_t i = 0; i < stmt->stmt.If.elseLen; ++i) {
+        ScanFunctionCallsInStmt(stmt->stmt.If.elseBody[i]);
+      }
+      break;
+    case StmtType_While:
+      ScanFunctionCallsInExpr(stmt->stmt.While.condition);
+      for (size_t i = 0; i < stmt->stmt.While.len; ++i) {
+        ScanFunctionCallsInStmt(stmt->stmt.While.body[i]);
+      }
+      break;
+    case StmtType_Return:
+      if (stmt->stmt.Return.value != nullptr) {
+        ScanFunctionCallsInExpr(stmt->stmt.Return.value);
+      }
+      break;
+    default:
+      break;
+  }
+}
+
+void CEmitter::ScanFunctionCallsInExpr(ExprConstPtr expr) {
+  if (expr == nullptr) {
+    return;
+  }
+
+  // Check for function calls
+  if (expr->type == ExprType_Call && expr->expr.Call.function != nullptr &&
+      expr->expr.Call.function->type == ExprType_Name && expr->expr.Call.list != nullptr) {
+    std::string funcName = *expr->expr.Call.function->expr.Name.identifier;
+
+    // Analyze argument types
+    bool hasStringArg = false;
+    for (size_t i = 0; i < expr->expr.Call.list->expr.List.len; ++i) {
+      ExprConstPtr arg = expr->expr.Call.list->expr.List.values[i];
+      if (arg != nullptr) {
+        std::string argType = InferType(arg);
+        if (argType == "char*") {
+          // Found string argument - record that param i of funcName is char*
+          symbolTypes_[funcName + "_arg" + std::to_string(i)] = "char*";
+          hasStringArg = true;
+        }
+      }
+    }
+
+    // If all arguments are strings, the return type is likely char*
+    if (hasStringArg) {
+      // Check if result is used in string context (assigned to string var, etc.)
+      symbolTypes_[funcName + "_return"] = "char*";
+    }
+  }
+
+  // Recursively scan nested expressions
+  switch (expr->type) {
+    case ExprType_Binary:
+      ScanFunctionCallsInExpr(expr->expr.Binary.left);
+      ScanFunctionCallsInExpr(expr->expr.Binary.right);
+      break;
+    case ExprType_Unary:
+      ScanFunctionCallsInExpr(expr->expr.Unary.operand);
+      break;
+    case ExprType_Call:
+      if (expr->expr.Call.list != nullptr) {
+        for (size_t i = 0; i < expr->expr.Call.list->expr.List.len; ++i) {
+          ScanFunctionCallsInExpr(expr->expr.Call.list->expr.List.values[i]);
+        }
+      }
+      break;
+    case ExprType_List:
+      for (size_t i = 0; i < expr->expr.List.len; ++i) {
+        ScanFunctionCallsInExpr(expr->expr.List.values[i]);
+      }
+      break;
+    default:
+      break;
+  }
 }
 
 // Helper to scan statement for parameter usage
@@ -309,6 +448,12 @@ std::string CEmitter::InferParamTypeFromExpr(ExprConstPtr expr, const std::strin
     return "int";
   }
 
+  // Check if this is the parameter itself
+  if (expr->type == ExprType_Name && *expr->expr.Name.identifier == paramName) {
+    // Found direct use of parameter - check context
+    return "int";  // Will be refined based on operation
+  }
+
   // Check if this is a method call on the parameter: param.method()
   if (expr->type == ExprType_Call && expr->expr.Call.function != nullptr &&
       expr->expr.Call.function->type == ExprType_Attribute) {
@@ -322,7 +467,73 @@ std::string CEmitter::InferParamTypeFromExpr(ExprConstPtr expr, const std::strin
       }
       // Infer type from method being called
       if (attr == "len" || attr == "get" || attr == "empty") {
-        return "alang_int_array";  // Default to int array if array method is used
+        return "alang_int_array";
+      }
+    }
+  }
+
+  // Check binary operations for string concatenation
+  if (expr->type == ExprType_Binary && expr->expr.Binary.op == OpId_Add) {
+    ExprConstPtr left = expr->expr.Binary.left;
+    ExprConstPtr right = expr->expr.Binary.right;
+
+    // If param is used with string literal, infer char*
+    if (left != nullptr && left->type == ExprType_Name &&
+        *left->expr.Name.identifier == paramName) {
+      if (right != nullptr && right->type == ExprType_Literal &&
+          right->expr.Literal.kind == LiteralId_str) {
+        return "char*";
+      }
+    }
+    if (right != nullptr && right->type == ExprType_Name &&
+        *right->expr.Name.identifier == paramName) {
+      if (left != nullptr && left->type == ExprType_Literal &&
+          left->expr.Literal.kind == LiteralId_str) {
+        return "char*";
+      }
+    }
+
+    // Recursively check both sides
+    std::string t = InferParamTypeFromExpr(left, paramName);
+    if (t != "int") return t;
+    t = InferParamTypeFromExpr(right, paramName);
+    if (t != "int") return t;
+
+    // Check if either side is a string type
+    if (left != nullptr) {
+      std::string leftType = InferType(left);
+      if (leftType == "char*") return "char*";
+    }
+    if (right != nullptr) {
+      std::string rightType = InferType(right);
+      if (rightType == "char*") return "char*";
+    }
+  }
+
+  // Check if param is passed to a function call
+  if (expr->type == ExprType_Call && expr->expr.Call.list != nullptr) {
+    for (size_t i = 0; i < expr->expr.Call.list->expr.List.len; ++i) {
+      ExprConstPtr arg = expr->expr.Call.list->expr.List.values[i];
+      if (arg != nullptr && arg->type == ExprType_Name &&
+          *arg->expr.Name.identifier == paramName) {
+        // Found param as argument - check if it's used with string literals elsewhere
+        // or if the function returns string type
+        std::string funcName;
+        if (expr->expr.Call.function != nullptr &&
+            expr->expr.Call.function->type == ExprType_Name) {
+          funcName = *expr->expr.Call.function->expr.Name.identifier;
+          // Check if function is known to use strings
+          // For now, we'll check other arguments for string literals
+          for (size_t j = 0; j < expr->expr.Call.list->expr.List.len; ++j) {
+            if (j != i) {
+              ExprConstPtr otherArg = expr->expr.Call.list->expr.List.values[j];
+              if (otherArg != nullptr && otherArg->type == ExprType_Literal &&
+                  otherArg->expr.Literal.kind == LiteralId_str) {
+                return "char*";
+              }
+            }
+          }
+        }
       }
     }
   }
@@ -373,6 +584,9 @@ void CEmitter::EmitModule(StmtConstPtr stmt) {
       declaredFunctions_.insert(className);
     }
   }
+
+  // Pre-scan: collect function call argument types (for parameter type inference)
+  PreScanFunctionCalls(stmt);
 
   // Pre-scan: collect all variable usages and assignments
   PreScanModule(stmt);
@@ -490,6 +704,11 @@ std::string CEmitter::InferReturnType(StmtConstPtr funcStmt) {
   }
 
   std::string funcName = *funcStmt->stmt.Function.name->expr.Name.identifier;
+
+  // First check if return type was already registered from call-site analysis
+  if (symbolTypes_.count(funcName + "_return")) {
+    return symbolTypes_[funcName + "_return"];
+  }
 
   // Recursively look for return statement in function body
   if (funcStmt->stmt.Function.body != nullptr) {
