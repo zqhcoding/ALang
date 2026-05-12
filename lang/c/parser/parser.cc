@@ -53,7 +53,7 @@ ExprPtr Parser::ParseExpr() {
 }
 
 ExprPtr Parser::ParseLogicalOr() {
-  ExprPtr left = ParseComparison();
+  ExprPtr left = ParseLogicalAnd();
   if (left == nullptr) {
     return nullptr;
   }
@@ -73,7 +73,7 @@ ExprPtr Parser::ParseLogicalAnd() {
   if (left == nullptr) {
     return nullptr;
   }
-  while (ExprPattern::LogicalPattern::Match(CurrentToken())) {
+  while (ExprPattern::LogicalPattern::MatchAnd(CurrentToken())) {
     TokenConstPtr op = GetToken();
     ExprPtr right = ParseComparison();
     if (right == nullptr) {
