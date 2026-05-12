@@ -80,6 +80,12 @@ class CEmitter {
   void EmitForwardDeclarations();
   void EmitMainWrapper();
 
+  // Pre-scan for variable usage
+  void PreScanModule(parser::StmtConstPtr stmt);
+  void PreScanStmt(parser::StmtConstPtr stmt);
+  void PreScanExpr(parser::ExprConstPtr expr);
+  void CollectVariableUsage(const std::string &name);
+
   parser::Parser *parser_;
   parser::StmtConstPtr module_;
   std::stringstream output_;

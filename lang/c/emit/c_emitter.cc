@@ -207,6 +207,9 @@ void CEmitter::EmitModule(StmtConstPtr stmt) {
     return;
   }
 
+  // Pre-scan: collect all variable usages and assignments
+  PreScanModule(stmt);
+
   // First pass: collect function signatures for forward declarations
   for (size_t i = 0; i < stmt->stmt.Module.len; ++i) {
     StmtConstPtr child = stmt->stmt.Module.body[i];
@@ -257,19 +260,13 @@ void CEmitter::EmitModule(StmtConstPtr stmt) {
     }
   }
 
-  // Emit global variables
+  // Emit global variables - include all tracked global symbols
   output_ << "\n/* Global variables */\n";
-  for (size_t i = 0; i < stmt->stmt.Module.len; ++i) {
-    StmtConstPtr child = stmt->stmt.Module.body[i];
-    if (child->type == StmtType_Assign) {
-      std::string name = *child->stmt.Assign.target->expr.Name.identifier;
-      if (!declaredFunctions_.count(name)) {
-        std::string type = InferType(child->stmt.Assign.value);
-        symbolTypes_[name] = type;
-        globalSymbols_.insert(name);
-        EmitIndent();
-        output_ << type << " " << MangleName(name) << ";\n";
-      }
+  for (const auto &name : globalSymbols_) {
+    if (!declaredFunctions_.count(name)) {
+      std::string type = GetSymbolType(name);
+      EmitIndent();
+      output_ << type << " " << MangleName(name) << ";\n";
     }
   }
 
@@ -733,6 +730,19 @@ void CEmitter::EmitStdCin(StmtConstPtr stmt) {
   std::string name = *stmt->stmt.StdCin.value->expr.Name.identifier;
   std::string type = GetSymbolType(name);
 
+  // Declare variable if not already declared
+  if (inFunction_) {
+    // Inside function - declare as local if not already
+    if (!localSymbols_.count(name)) {
+      EmitIndent();
+      output_ << type << " " << MangleName(name) << ";\n";
+      localSymbols_.insert(name);
+      symbolTypes_[name] = type;
+    }
+  } else {
+    // Module level - should be global (already handled in EmitModule)
+  }
+
   EmitIndent();
   if (type == "int") {
     output_ << "alang_read_int(&" << MangleName(name) << ");\n";
@@ -1109,6 +1119,173 @@ std::string CEmitter::EmitAttribute(ExprConstPtr expr) {
 
   // Regular attribute access for structs
   return entity + "." + MangleName(attr);
+}
+
+// Pre-scan for variable usage tracking
+void CEmitter::PreScanModule(StmtConstPtr stmt) {
+  if (stmt == nullptr || stmt->type != StmtType_Module) {
+    return;
+  }
+
+  for (size_t i = 0; i < stmt->stmt.Module.len; ++i) {
+    PreScanStmt(stmt->stmt.Module.body[i]);
+  }
+}
+
+void CEmitter::PreScanStmt(StmtConstPtr stmt) {
+  if (stmt == nullptr) {
+    return;
+  }
+
+  switch (stmt->type) {
+    case StmtType_Assign: {
+      if (stmt->stmt.Assign.target != nullptr &&
+          stmt->stmt.Assign.target->type == ExprType_Name) {
+        std::string name = *stmt->stmt.Assign.target->expr.Name.identifier;
+        // Track variable assignment
+        if (!declaredFunctions_.count(name) && !symbolTypes_.count(name)) {
+          if (stmt->stmt.Assign.value != nullptr) {
+            std::string type = InferType(stmt->stmt.Assign.value);
+            symbolTypes_[name] = type;
+          }
+        }
+      }
+      // Pre-scan the value expression
+      PreScanExpr(stmt->stmt.Assign.value);
+      break;
+    }
+    case StmtType_AugAssign: {
+      if (stmt->stmt.AugAssign.target != nullptr &&
+          stmt->stmt.AugAssign.target->type == ExprType_Name) {
+        std::string name = *stmt->stmt.AugAssign.target->expr.Name.identifier;
+        CollectVariableUsage(name);
+      }
+      PreScanExpr(stmt->stmt.AugAssign.value);
+      break;
+    }
+    case StmtType_Function: {
+      // Don't pre-scan function bodies for globals - they have local scope
+      // But scan function parameters
+      for (size_t i = 0; i < stmt->stmt.Function.argsLen; ++i) {
+        PreScanStmt(stmt->stmt.Function.args[i]);
+      }
+      break;
+    }
+    case StmtType_If: {
+      PreScanExpr(stmt->stmt.If.condition);
+      for (size_t i = 0; i < stmt->stmt.If.ifLen; ++i) {
+        PreScanStmt(stmt->stmt.If.ifBody[i]);
+      }
+      for (size_t i = 0; i < stmt->stmt.If.elseLen; ++i) {
+        PreScanStmt(stmt->stmt.If.elseBody[i]);
+      }
+      break;
+    }
+    case StmtType_While: {
+      PreScanExpr(stmt->stmt.While.condition);
+      for (size_t i = 0; i < stmt->stmt.While.len; ++i) {
+        PreScanStmt(stmt->stmt.While.body[i]);
+      }
+      break;
+    }
+    case StmtType_For: {
+      // Track loop variable
+      if (stmt->stmt.For.element != nullptr &&
+          stmt->stmt.For.element->type == ExprType_Name) {
+        std::string name = *stmt->stmt.For.element->expr.Name.identifier;
+        if (!symbolTypes_.count(name)) {
+          symbolTypes_[name] = "int";  // Loop variables default to int
+        }
+      }
+      PreScanExpr(stmt->stmt.For.iterator);
+      for (size_t i = 0; i < stmt->stmt.For.len; ++i) {
+        PreScanStmt(stmt->stmt.For.body[i]);
+      }
+      break;
+    }
+    case StmtType_Return: {
+      PreScanExpr(stmt->stmt.Return.value);
+      break;
+    }
+    case StmtType_Expr: {
+      PreScanExpr(stmt->stmt.Expr.value);
+      break;
+    }
+    case StmtType_Block: {
+      for (size_t i = 0; i < stmt->stmt.Block.len; ++i) {
+        PreScanStmt(stmt->stmt.Block.body[i]);
+      }
+      break;
+    }
+    case StmtType_StdCout: {
+      PreScanExpr(stmt->stmt.StdCout.value);
+      break;
+    }
+    case StmtType_StdCin: {
+      PreScanExpr(stmt->stmt.StdCin.value);
+      break;
+    }
+    default:
+      break;
+  }
+}
+
+void CEmitter::PreScanExpr(ExprConstPtr expr) {
+  if (expr == nullptr) {
+    return;
+  }
+
+  switch (expr->type) {
+    case ExprType_Name: {
+      std::string name = *expr->expr.Name.identifier;
+      CollectVariableUsage(name);
+      break;
+    }
+    case ExprType_Binary: {
+      PreScanExpr(expr->expr.Binary.left);
+      PreScanExpr(expr->expr.Binary.right);
+      break;
+    }
+    case ExprType_Unary: {
+      PreScanExpr(expr->expr.Unary.operand);
+      break;
+    }
+    case ExprType_Call: {
+      PreScanExpr(expr->expr.Call.function);
+      if (expr->expr.Call.list != nullptr) {
+        PreScanExpr(expr->expr.Call.list);
+      }
+      break;
+    }
+    case ExprType_List: {
+      for (size_t i = 0; i < expr->expr.List.len; ++i) {
+        PreScanExpr(expr->expr.List.values[i]);
+      }
+      break;
+    }
+    case ExprType_Attribute: {
+      PreScanExpr(expr->expr.Attribute.entity);
+      if (expr->expr.Attribute.attribute != nullptr) {
+        PreScanExpr(expr->expr.Attribute.attribute);
+      }
+      break;
+    }
+    default:
+      break;
+  }
+}
+
+void CEmitter::CollectVariableUsage(const std::string &name) {
+  // Skip if it's a declared function or already tracked
+  if (declaredFunctions_.count(name)) {
+    return;
+  }
+
+  // If variable is used but not yet tracked, add as global with default type
+  if (!symbolTypes_.count(name)) {
+    symbolTypes_[name] = "int";  // Default to int
+    globalSymbols_.insert(name);
+  }
 }
 
 }  // namespace emit
