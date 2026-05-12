@@ -110,7 +110,7 @@ echo "# 2/2: ./alang sample/llm_sample.al"
 $BUILD_DIR/lang/alang $LANG_PATH/lang/sample/llm_sample.al
 echo "=============================="
 
-# Run dapy test
+# Run apy test
 echo "=============================="
 echo "Run py test case:"
 echo "python check_api.py"

@@ -15,7 +15,7 @@
 import numpy as np
 import mindspore as ms
 from mindspore import ops
-from dapy import dag
+from apy import dag
 
 
 @dag(dump_compiler=True)

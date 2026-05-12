@@ -23,7 +23,7 @@ include_directories(${CMAKE_CURRENT_SOURCE_DIR}/../lang/ir)
 include_directories(${CMAKE_CURRENT_SOURCE_DIR}/../lang/rt)
 include_directories(${CMAKE_CURRENT_SOURCE_DIR}/../lang/api)
 
-# Include DaPy directories
+# Include apy directories
 include_directories(${CMAKE_CURRENT_SOURCE_DIR}/lang_py)
 
 # Prepare pybind11 module
