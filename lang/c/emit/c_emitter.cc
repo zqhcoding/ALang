@@ -785,6 +785,28 @@ std::string CEmitter::InferTypeWithContext(ExprConstPtr expr, const std::string 
         default: return "void";
       }
     }
+    case ExprType_Attribute: {
+      // Handle this.xxx - lookup attribute type from registered struct types
+      if (expr->expr.Attribute.entity != nullptr &&
+          expr->expr.Attribute.entity->type == ExprType_Name &&
+          *expr->expr.Attribute.entity->expr.Name.identifier == "this") {
+        // Get class name from funcName (constructor is ClassName, method is ClassName_methodName)
+        std::string className = funcName;
+        size_t underscorePos = funcName.find('_');
+        if (underscorePos != std::string::npos) {
+          className = funcName.substr(0, underscorePos);  // Extract class name from method
+        }
+        if (expr->expr.Attribute.attribute != nullptr &&
+            expr->expr.Attribute.attribute->type == ExprType_Name) {
+          std::string attrName = *expr->expr.Attribute.attribute->expr.Name.identifier;
+          std::string attrKey = className + "_" + attrName;
+          if (symbolTypes_.count(attrKey)) {
+            return symbolTypes_[attrKey];
+          }
+        }
+      }
+      return InferType(expr);  // Default to normal inference
+    }
     case ExprType_Binary: {
       auto leftType = InferTypeWithContext(expr->expr.Binary.left, funcName);
       auto rightType = InferTypeWithContext(expr->expr.Binary.right, funcName);
@@ -793,6 +815,7 @@ std::string CEmitter::InferTypeWithContext(ExprConstPtr expr, const std::string 
           expr->expr.Binary.op == OpId_GreaterEqual || expr->expr.Binary.op == OpId_LessEqual) {
         return "int";
       }
+      if (leftType == "char*" || rightType == "char*") return "char*";
       if (leftType == "double" || rightType == "double") return "double";
       return "int";
     }
@@ -977,11 +1000,49 @@ void CEmitter::EmitStructDef(StmtConstPtr stmt) {
   // Collect attributes from all this.x assignments in methods
   std::map<std::string, std::string> attributes;
 
+  // Pre-pass: scan constructor to register parameter types from call-site analysis
+  for (size_t i = 0; i < stmt->stmt.Class.len; ++i) {
+    StmtConstPtr child = stmt->stmt.Class.body[i];
+    if (child->type == StmtType_Function) {
+      std::string methodName = *child->stmt.Function.name->expr.Name.identifier;
+      if (methodName == className) {  // Constructor
+        // Infer parameter types from call site pre-scanning (using positional keys)
+        for (size_t j = 0; j < child->stmt.Function.argsLen; ++j) {
+          StmtConstPtr arg = child->stmt.Function.args[j];
+          std::string argName;
+          std::string argType = "int";  // default
+
+          // Get parameter name
+          if (arg->type == StmtType_Assign && arg->stmt.Assign.target != nullptr &&
+              arg->stmt.Assign.target->type == ExprType_Name) {
+            argName = *arg->stmt.Assign.target->expr.Name.identifier;
+            if (arg->stmt.Assign.value != nullptr) {
+              argType = InferType(arg->stmt.Assign.value);
+            }
+          } else if (arg->type == StmtType_Expr && arg->stmt.Expr.value != nullptr &&
+                     arg->stmt.Expr.value->type == ExprType_Name) {
+            argName = *arg->stmt.Expr.value->expr.Name.identifier;
+          }
+
+          // Check for pre-scanned type from call site (using positional key arg0, arg1, etc.)
+          std::string posKey = className + "_arg" + std::to_string(j);
+          if (symbolTypes_.count(posKey)) {
+            argType = symbolTypes_[posKey];
+          }
+
+          // Register parameter type for use in attribute inference
+          symbolTypes_[className + "_" + argName] = argType;
+        }
+      }
+    }
+  }
+
   // First pass: collect all attributes from this.xxx assignments
   for (size_t i = 0; i < stmt->stmt.Class.len; ++i) {
     StmtConstPtr child = stmt->stmt.Class.body[i];
     if (child->type == StmtType_Function) {
-      // Scan function body for this.xxx assignments
+      std::string methodName = *child->stmt.Function.name->expr.Name.identifier;
+      // Use registered parameter types for inference
       if (child->stmt.Function.body != nullptr) {
         for (size_t j = 0; j < child->stmt.Function.len; ++j) {
           StmtConstPtr bodyStmt = child->stmt.Function.body[j];
@@ -994,8 +1055,10 @@ void CEmitter::EmitStructDef(StmtConstPtr stmt) {
                 target->expr.Attribute.attribute != nullptr &&
                 target->expr.Attribute.attribute->type == ExprType_Name) {
               std::string attrName = *target->expr.Attribute.attribute->expr.Name.identifier;
-              std::string attrType = InferType(bodyStmt->stmt.Assign.value);
+              std::string attrType = InferTypeWithContext(bodyStmt->stmt.Assign.value, methodName);
               attributes[attrName] = attrType;
+              // Register attribute type for method type inference
+              symbolTypes_[className + "_" + attrName] = attrType;
             }
           }
         }
@@ -1085,6 +1148,12 @@ void CEmitter::EmitClassForwardDecls(StmtConstPtr stmt) {
           } else if (arg->type == StmtType_Expr && arg->stmt.Expr.value != nullptr &&
                      arg->stmt.Expr.value->type == ExprType_Name) {
             argName = *arg->stmt.Expr.value->expr.Name.identifier;
+          }
+
+          // Check for pre-scanned type from call site (using positional key arg0, arg1, etc.)
+          std::string posKey = className + "_arg" + std::to_string(j);
+          if (symbolTypes_.count(posKey)) {
+            argType = symbolTypes_[posKey];
           }
 
           if (j > 0) params << ", ";
@@ -1197,6 +1266,12 @@ void CEmitter::EmitClassConstructor(const std::string &className, const std::str
     } else if (arg->type == StmtType_Expr && arg->stmt.Expr.value != nullptr &&
                arg->stmt.Expr.value->type == ExprType_Name) {
       argName = *arg->stmt.Expr.value->expr.Name.identifier;
+    }
+
+    // Check for pre-scanned type from call site (using positional key arg0, arg1, etc.)
+    std::string posKey = className + "_arg" + std::to_string(j);
+    if (symbolTypes_.count(posKey)) {
+      argType = symbolTypes_[posKey];
     }
 
     paramTypes[argName] = argType;
@@ -1378,6 +1453,24 @@ void CEmitter::EmitMethodStmt(StmtConstPtr stmt, const std::string &structName) 
       output_ << "}\n";
       break;
 
+    case StmtType_StdCout: {
+      ExprConstPtr val = stmt->stmt.StdCout.value;
+      std::string type = InferTypeWithContext(val, structName.substr(6));
+      std::string expr = EmitMethodExpr(val, structName);
+
+      EmitIndent();
+      if (type == "int") {
+        output_ << "alang_print_int(" << expr << ");\n";
+      } else if (type == "double") {
+        output_ << "alang_print_float(" << expr << ");\n";
+      } else if (type == "char*") {
+        output_ << "alang_print_str(" << expr << ");\n";
+      } else {
+        output_ << "alang_print_int(" << expr << ");\n";  // default
+      }
+      break;
+    }
+
     default:
       EmitStmt(stmt);  // Use default handler for other statements
       break;
@@ -1418,6 +1511,53 @@ std::string CEmitter::EmitMethodExpr(ExprConstPtr expr, const std::string &struc
       }
       return MangleName(className) + "_" + MangleName(methodName) + "(" + args + ")";
     }
+  }
+
+  // Handle binary expressions with this.xxx members
+  if (expr->type == ExprType_Binary) {
+    std::string left = EmitMethodExpr(expr->expr.Binary.left, structName);
+    std::string right = EmitMethodExpr(expr->expr.Binary.right, structName);
+
+    // Get operator string
+    std::string opStr;
+    switch (expr->expr.Binary.op) {
+      case OpId_Add: opStr = "+"; break;
+      case OpId_Sub: opStr = "-"; break;
+      case OpId_Mul: opStr = "*"; break;
+      case OpId_Div: opStr = "/"; break;
+      case OpId_Mod: opStr = "%"; break;
+      case OpId_Equal: opStr = "=="; break;
+      case OpId_NotEqual: opStr = "!="; break;
+      case OpId_GreaterThan: opStr = ">"; break;
+      case OpId_LessThan: opStr = "<"; break;
+      case OpId_GreaterEqual: opStr = ">="; break;
+      case OpId_LessEqual: opStr = "<="; break;
+      case OpId_LogicalAnd: opStr = "&&"; break;
+      case OpId_LogicalOr: opStr = "||"; break;
+      default: opStr = "+"; break;
+    }
+
+    // Handle string concatenation
+    std::string leftType = InferTypeWithContext(expr->expr.Binary.left, structName.substr(6));
+    std::string rightType = InferTypeWithContext(expr->expr.Binary.right, structName.substr(6));
+    if (expr->expr.Binary.op == OpId_Add && (leftType == "char*" || rightType == "char*")) {
+      return "alang_str_concat(" + left + ", " + right + ")";
+    }
+
+    return "(" + left + " " + opStr + " " + right + ")";
+  }
+
+  // Handle call expressions recursively
+  if (expr->type == ExprType_Call) {
+    std::string func = EmitMethodExpr(expr->expr.Call.function, structName);
+    std::string args = "";
+    if (expr->expr.Call.list != nullptr) {
+      for (size_t i = 0; i < expr->expr.Call.list->expr.List.len; ++i) {
+        if (i > 0) args += ", ";
+        args += EmitMethodExpr(expr->expr.Call.list->expr.List.values[i], structName);
+      }
+    }
+    return func + "(" + args + ")";
   }
 
   // Default emission

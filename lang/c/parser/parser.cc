@@ -682,6 +682,30 @@ StmtPtr Parser::ParseWhile() {
   return nullptr;
 }
 
+StmtPtr Parser::ParseBreak() {
+  if (StmtPattern::BreakPattern::Match(CurrentToken())) {
+    RemoveToken();  // break
+    return MakeBreakStmt();
+  }
+  return nullptr;
+}
+
+StmtPtr Parser::ParseContinue() {
+  if (StmtPattern::ContinuePattern::Match(CurrentToken())) {
+    RemoveToken();  // continue/cont
+    return MakeContinueStmt();
+  }
+  return nullptr;
+}
+
+StmtPtr Parser::ParsePass() {
+  if (StmtPattern::PassPattern::Match(CurrentToken())) {
+    RemoveToken();  // pass
+    return MakePassStmt();
+  }
+  return nullptr;
+}
+
 StmtPtr Parser::ParseStdCinCout() {
   // >: or <:
   if (StmtPattern::StdCinCoutPattern::Match(CurrentToken())) {
@@ -740,6 +764,21 @@ StmtPtr Parser::ParserCode() {
   }
   // While statement.
   stmt = ParseWhile();
+  if (stmt != nullptr || Finish()) {
+    return stmt;
+  }
+  // Break statement.
+  stmt = ParseBreak();
+  if (stmt != nullptr || Finish()) {
+    return stmt;
+  }
+  // Continue statement.
+  stmt = ParseContinue();
+  if (stmt != nullptr || Finish()) {
+    return stmt;
+  }
+  // Pass statement.
+  stmt = ParsePass();
   if (stmt != nullptr || Finish()) {
     return stmt;
   }

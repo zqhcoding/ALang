@@ -385,6 +385,42 @@ static inline bool MatchBodyEnd(TokenConstPtr token) {
 }
 }  // namespace WhilePattern
 
+namespace BreakPattern {
+static inline bool Match(TokenConstPtr token) {
+  if (token == nullptr) {
+    return false;
+  }
+  if (token->type == TokenType_Keyword && token->data.kw == KwId_break) {
+    return true;
+  }
+  return false;
+}
+}  // namespace BreakPattern
+
+namespace ContinuePattern {
+static inline bool Match(TokenConstPtr token) {
+  if (token == nullptr) {
+    return false;
+  }
+  if (token->type == TokenType_Keyword && token->data.kw == KwId_continue) {
+    return true;
+  }
+  return false;
+}
+}  // namespace ContinuePattern
+
+namespace PassPattern {
+static inline bool Match(TokenConstPtr token) {
+  if (token == nullptr) {
+    return false;
+  }
+  if (token->type == TokenType_Keyword && token->data.kw == KwId_pass) {
+    return true;
+  }
+  return false;
+}
+}  // namespace PassPattern
+
 namespace StdCinCoutPattern {
 static inline bool Match(TokenConstPtr token) {
   if (token == nullptr) {
@@ -714,6 +750,24 @@ static inline StmtPtr MakeWhileStmt(ExprConstPtr cond, const Stmts &body) {
     columnEnd = cond->columnEnd;
   }
   stmt->columnEnd = columnEnd;
+  RETURN_AND_TRACE_STMT_NODE(stmt);
+}
+
+static inline StmtPtr MakeBreakStmt() {
+  StmtPtr stmt = NewStmt();
+  stmt->type = StmtType_Break;
+  RETURN_AND_TRACE_STMT_NODE(stmt);
+}
+
+static inline StmtPtr MakeContinueStmt() {
+  StmtPtr stmt = NewStmt();
+  stmt->type = StmtType_Continue;
+  RETURN_AND_TRACE_STMT_NODE(stmt);
+}
+
+static inline StmtPtr MakePassStmt() {
+  StmtPtr stmt = NewStmt();
+  stmt->type = StmtType_Pass;
   RETURN_AND_TRACE_STMT_NODE(stmt);
 }
 
