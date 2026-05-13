@@ -78,7 +78,7 @@ const char *argp_program_bug_address = "<zqhcoder@gmail.com>";
 static char doc[] = "alang -- a program to compile and run a-lang codes.";
 
 /* A description of the arguments we accept. */
-static char args_doc[] = "*.al"; /* "*.al *.al ..." */
+static char args_doc[] = "[*.al]"; /* Optional file when --code is used */
 
 /* The options we provide. */
 static struct argp_option options[] = {
@@ -98,6 +98,7 @@ static struct argp_option options[] = {
   {"compile-c", 'C', 0, 0, "Compile emitted C code with gcc"},
   {"run-c", 1, 0, 0, "Run compiled C executable after emit and compile"},
   {"c-output", 'O', "<FILE>", 0, "Output C code to FILE (default: stdout)"},
+  {"code", 2, "<CODE>", 0, "Execute program code passed as string (no .al file needed)"},
   {0}};
 
 /* Parse a single option. */
@@ -148,6 +149,10 @@ static error_t ParseOption(int key, char *arg, struct argp_state *state) {
       arguments->run_c = true;
       break;
 
+    case 2: /* --code option */
+      arguments->code_string = arg;
+      break;
+
     case ARGP_KEY_INIT:
       break;
 
@@ -164,8 +169,8 @@ static error_t ParseOption(int key, char *arg, struct argp_state *state) {
       break;
 
     case ARGP_KEY_END:
-      if (state->arg_num < 1) {
-        /* Not enough arguments. */
+      if (state->arg_num < 1 && arguments->code_string == nullptr) {
+        /* Not enough arguments and no code string provided. */
         argp_usage(state);
       }
       break;
@@ -196,6 +201,7 @@ struct arguments GetOptions(int argc, char **argv) {
   arguments.compile_c = false;
   arguments.run_c = false;
   arguments.c_output = nullptr;
+  arguments.code_string = nullptr;
 
   argp_parse(&argp, argc, argv, 0, 0, &arguments);
   return arguments;

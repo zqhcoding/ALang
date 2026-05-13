@@ -32,6 +32,7 @@ struct arguments {
   bool compile_c;    /* Compile emitted C code */
   bool run_c;        /* Run compiled executable */
   const char *c_output;  /* C output filename */
+  const char *code_string;  /* Program code passed as string */
 };
 
 struct arguments GetOptions(int argc, char **argv);
