@@ -57,18 +57,18 @@ const char *GetInstStr(Inst inst) {
   return _insts[inst];
 }
 
-Compiler::Compiler(const std::string &filename, bool singleFunctionMode, bool forceGraphMode)
+Compiler::Compiler(const std::string &filename, bool singleFunctionMode, bool forceGraphMode, bool importModule)
     : filename_{filename},
       selfManagedParser_{true},
       singleFunctionMode_{singleFunctionMode},
       forceGraphMode_{forceGraphMode},
       walker_{new CompilerNodeVisitor(this)},
       moduleLoader_{new ModuleLoader()} {
-  parser_ = new Parser(filename);
+  parser_ = new Parser(filename, importModule);  // Pass importModule flag to Parser
   Init();
 }
 
-Compiler::Compiler(Parser *parser, bool singleFunctionMode, bool forceGraphMode)
+Compiler::Compiler(Parser *parser, bool singleFunctionMode, bool forceGraphMode, bool importModule)
     : parser_{parser},
       filename_{parser_->filename()},
       selfManagedParser_{false},
@@ -76,6 +76,7 @@ Compiler::Compiler(Parser *parser, bool singleFunctionMode, bool forceGraphMode)
       forceGraphMode_{forceGraphMode},
       walker_{new CompilerNodeVisitor(this)},
       moduleLoader_{new ModuleLoader()} {
+  parser_->SetSkipPoolClear(importModule);  // Set skip pool clear flag
   Init();
 }
 
@@ -692,65 +693,109 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
   }
 
   const std::string &moduleName = *stmt->stmt.Import.module_name->expr.Name.identifier;
+  const auto lineno = stmt->lineStart;
 
   // Find module file path
   std::string moduleFile = moduleLoader_->FindModuleFile(moduleName, filename_);
 
   if (moduleFile.empty()) {
-    // Module file not found - just skip import for now
-    // This allows import syntax to be parsed without requiring the module to exist
-    LOG_OUT << "Module '" << moduleName << "' not found, skipping import";
-    return true;
+    LOG_ERROR << "Module '" << moduleName << "' not found";
+    CompileMessage(parser_->filename(), lineno, stmt->columnStart,
+                   "error: module '" + moduleName + "' not found");
+    exit(EXIT_FAILURE);
   }
 
   LOG_OUT << "Loading module: " << moduleName << " from " << moduleFile;
 
-  // For now, just add symbols from the imported module to global pool
-  // A full implementation would need to merge compiled bytecode
-  // which requires careful handling of memory and instruction offsets
+  // Compile the imported module with importModule=true to prevent pool clearing
+  Compiler moduleCompiler(moduleFile, false, false, true);
+  moduleCompiler.Compile();
 
-  // Parse the module to extract symbol names
-  Lexer lexer(moduleFile);
-  Parser parser(&lexer);
-  StmtConstPtr moduleAst = parser.ParseCode();
-
-  if (moduleAst == nullptr || moduleAst->type != StmtType_Module) {
-    LOG_OUT << "Failed to parse module '" << moduleName << "', skipping import";
+  const auto &moduleCodes = moduleCompiler.codes();
+  if (moduleCodes.empty()) {
+    LOG_OUT << "Module '" << moduleName << "' has no compiled codes";
     return true;
   }
 
-  // Extract and import symbols from module AST
-  auto &globalSymbolPool = symbolPool(0);
-  for (size_t i = 0; i < moduleAst->stmt.Module.len; ++i) {
-    StmtConstPtr child = moduleAst->stmt.Module.body[i];
-    if (child == nullptr) {
-      continue;
+  // Track the offset for merged codes
+  size_t codeOffset = codes_.size();
+
+  // Merge function/class codes from imported module into main module
+  // The first code (index 0) in moduleCodes is the module itself, which we skip
+  for (size_t i = 1; i < moduleCodes.size(); ++i) {
+    const auto &code = moduleCodes[i];
+
+    // Merge code into main module's codes_
+    Code mergedCode;
+    mergedCode.type = code.type;
+    mergedCode.name = code.name;
+
+    // Merge symbols: copy symbols directly (symbol remapping would be needed for proper offsets)
+    for (const auto &sym : code.symbols) {
+      mergedCode.symbols.emplace_back(sym);
     }
 
-    std::string symbolName;
-    if (child->type == StmtType_Assign && child->stmt.Assign.target != nullptr &&
-        child->stmt.Assign.target->type == ExprType_Name) {
-      symbolName = *child->stmt.Assign.target->expr.Name.identifier;
-    } else if (child->type == StmtType_Function && child->stmt.Function.name != nullptr &&
-               child->stmt.Function.name->type == ExprType_Name) {
-      symbolName = *child->stmt.Function.name->expr.Name.identifier;
-    } else if (child->type == StmtType_Class && child->stmt.Class.name != nullptr &&
-               child->stmt.Class.name->type == ExprType_Name) {
-      symbolName = *child->stmt.Class.name->expr.Name.identifier;
-    }
-
-    if (!symbolName.empty()) {
-      auto iter = std::find(globalSymbolPool.cbegin(), globalSymbolPool.cend(), symbolName);
-      if (iter == globalSymbolPool.cend()) {
-        globalSymbolPool.emplace_back(symbolName);
-        LOG_OUT << "Imported symbol: " << symbolName << " from " << moduleName;
+    // Deep-copy constants (string constants need persistent storage)
+    for (const auto &cons : code.constants) {
+      Constant newCons;
+      newCons.type = cons.type;
+      if (cons.type == ConstType_str) {
+        // Deep-copy string: use importedStringPool_ for stable storage
+        std::string strVal(cons.value.str);
+        const char *internedStr = importedStringPool_.emplace(strVal).first->c_str();
+        newCons.value.str = internedStr;
+      } else {
+        // int/float/bool values are stored directly in union
+        newCons.value = cons.value;
       }
+      mergedCode.constants.emplace_back(newCons);
+    }
+
+    mergedCode.insts = code.insts;  // Instructions may need symbol offset adjustment (future work)
+    mergedCode.argNames = code.argNames;
+    mergedCode.argIndexes = code.argIndexes;  // May need adjustment
+    mergedCode.argTypes = code.argTypes;
+    mergedCode.argDefaults = code.argDefaults;
+
+    size_t mergedCodeIndex = codes_.size();
+    codes_.emplace_back(std::move(mergedCode));
+
+    // For functions and classes: add symbol to global pool and define instruction
+    if (code.type == CodeFunction || code.type == CodeClass) {
+      // Extract the base name (without className:: prefix for methods)
+      std::string exportName = code.name;
+      size_t colonPos = exportName.find("::");
+      if (colonPos != std::string::npos) {
+        exportName = exportName.substr(0, colonPos);  // Just the class name for methods
+      }
+
+      // Add to global symbol pool
+      ssize_t symIndex = FindGlobalSymbolIndex(exportName);
+      if (symIndex == -1) {
+        symIndex = symbolPool(0).size();
+        symbolPool(0).emplace_back(exportName);
+      }
+
+      // Add DefineFunc/DefineClass instruction at current position (module level)
+      Inst defineInst = (code.type == CodeFunction) ? Inst_DefineFunc : Inst_DefineClass;
+      InstCall defineCall = {.inst = defineInst, .offset = static_cast<ssize_t>(mergedCodeIndex), .lineno = lineno};
+      AddInstruction(defineCall);
+
+      // Add StoreGlobal to make the symbol accessible
+      InstCall storeGlobal = {.inst = Inst_StoreGlobal, .offset = symIndex, .lineno = lineno};
+      AddInstruction(storeGlobal);
+
+      LOG_OUT << "Imported " << ToStr(code.type) << " '" << exportName << "' from " << moduleName
+              << ", codeIndex=" << mergedCodeIndex << ", symIndex=" << symIndex;
     }
   }
 
-  // Note: Full import implementation would need to compile and merge bytecode
-  // This simplified version only imports symbol names
-  // For production use, need to design proper module linking system
+  // Note: Module-level variables (like PI = 3.14159 in module_a) are not initialized yet
+  // This requires symbol pool remapping which is a future enhancement
+  // For now, imported modules can use functions/classes but not module-level variables
+
+  LOG_OUT << "Module '" << moduleName << "' imported successfully, merged " << (codes_.size() - codeOffset)
+          << " function/class codes";
 
   return true;
 }

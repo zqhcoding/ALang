@@ -92,8 +92,8 @@ typedef Code *CodePtr;
 
 class Compiler {
  public:
-  explicit Compiler(const std::string &filename, bool singleFunctionMode = false, bool forceGraphMode = false);
-  explicit Compiler(Parser *parser, bool singleFunctionMode = false, bool forceGraphMode = false);
+  explicit Compiler(const std::string &filename, bool singleFunctionMode = false, bool forceGraphMode = false, bool importModule = false);
+  explicit Compiler(Parser *parser, bool singleFunctionMode = false, bool forceGraphMode = false, bool importModule = false);
   ~Compiler();
 
   void Compile();
@@ -185,6 +185,9 @@ class Compiler {
 
   // Track class definitions
   std::set<std::string> declaredClasses_;
+
+  // String pool for imported constants (stable string storage)
+  std::set<std::string> importedStringPool_;
 };
 
 class CompilerNodeVisitor : public NodeVisitor {

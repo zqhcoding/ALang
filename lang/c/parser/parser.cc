@@ -25,13 +25,18 @@
 
 namespace lang {
 namespace parser {
-Parser::Parser(const std::string &filename) : selfManagedLexer_{true} { lexer_ = new Lexer(filename); }
+Parser::Parser(const std::string &filename, bool skipPoolClear)
+    : selfManagedLexer_{true}, skipPoolClear_{skipPoolClear} {
+  lexer_ = new Lexer(filename);
+}
 
-Parser::Parser(Lexer *lexer) : lexer_{lexer}, selfManagedLexer_{false} {}
+Parser::Parser(Lexer *lexer, bool skipPoolClear) : lexer_{lexer}, selfManagedLexer_{false}, skipPoolClear_{skipPoolClear} {}
 
 Parser::~Parser() {
-  ClearExprPool();
-  ClearStmtPool();
+  if (!skipPoolClear_) {
+    ClearExprPool();
+    ClearStmtPool();
+  }
   if (selfManagedLexer_) {
     delete lexer_;
     lexer_ = nullptr;

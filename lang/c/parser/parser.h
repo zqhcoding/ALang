@@ -27,8 +27,8 @@ namespace parser {
 using namespace lexer;
 class Parser {
  public:
-  explicit Parser(const std::string &filename);
-  explicit Parser(Lexer *lexer);
+  explicit Parser(const std::string &filename, bool skipPoolClear = false);
+  explicit Parser(Lexer *lexer, bool skipPoolClear = false);
   ~Parser();
 
   // Parse statements.
@@ -37,6 +37,9 @@ class Parser {
   const std::string &filename() const { return lexer_->filename(); }
 
   void DumpAst();
+
+  // Skip pool clearing in destructor (used for imported modules)
+  void SetSkipPoolClear(bool skip) { skipPoolClear_ = skip; }
 
  private:
   // Parse expression.
@@ -99,6 +102,7 @@ class Parser {
 
   Lexer *lexer_;
   bool selfManagedLexer_{false};
+  bool skipPoolClear_{false};  // Skip pool clearing for imported modules
 
   StmtPtr module_{nullptr};
   size_t tokenPos_{0};
