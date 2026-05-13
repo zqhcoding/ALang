@@ -78,7 +78,7 @@ const char *argp_program_bug_address = "<zqhcoder@gmail.com>";
 static char doc[] = "alang -- a program to compile and run a-lang codes.";
 
 /* A description of the arguments we accept. */
-static char args_doc[] = "[*.al]"; /* Optional file when --code is used */
+static char args_doc[] = "[*.al or 'code string']"; /* Auto-detected: .al file or code string */
 
 /* The options we provide. */
 static struct argp_option options[] = {
@@ -98,7 +98,8 @@ static struct argp_option options[] = {
   {"compile-c", 'C', 0, 0, "Compile emitted C code with gcc"},
   {"run-c", 1, 0, 0, "Run compiled C executable after emit and compile"},
   {"c-output", 'O', "<FILE>", 0, "Output C code to FILE (default: stdout)"},
-  {"code", 2, "<CODE>", 0, "Execute program code passed as string (no .al file needed)"},
+  {"code", 2, "<CODE>", 0,
+   "Explicitly pass code as string\nAuto-detect: if arg not .al file and doesn't exist, treated as code"},
   {0}};
 
 /* Parse a single option. */

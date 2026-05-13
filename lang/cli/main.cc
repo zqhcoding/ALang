@@ -39,6 +39,26 @@ int main(int argc, char **argv) {
   lexer::Lexer *lexer = nullptr;
   bool usingCodeString = (args.code_string != nullptr);
 
+  // Auto-detect: if --code not explicitly used, check if args[0] is a file
+  if (!usingCodeString) {
+    const std::string arg0 = args.args[0];
+    // If it ends with .al OR exists as a file, treat as file
+    bool isFile = (arg0.size() >= 3 && arg0.substr(arg0.size() - 3) == ".al");
+    if (!isFile) {
+      try {
+        isFile = fs::exists(arg0);
+      } catch (...) {
+        isFile = false;
+      }
+    }
+    if (!isFile) {
+      // Treat as code string
+      usingCodeString = true;
+      args.code_string = args.args[0];
+      filename = "<code-string>";
+    }
+  }
+
   if (usingCodeString) {
     // Execute program from code string
     lexer = new lexer::Lexer(args.code_string);
