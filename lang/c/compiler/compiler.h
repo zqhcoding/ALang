@@ -18,6 +18,7 @@
 #define __PARSER_COMPILER_COMPILER_H__
 
 #include <algorithm>
+#include <set>
 #include <stack>
 #include <unordered_map>
 #include <vector>
@@ -73,7 +74,7 @@ struct Constant {
 };
 typedef Constant *ConstantPtr;
 
-enum CodeType { CodeBlock, CodeFunction, CodeGraph, CodeModule, CodeEnd };
+enum CodeType { CodeBlock, CodeFunction, CodeGraph, CodeClass, CodeModule, CodeEnd };
 const char *ToStr(CodeType type);
 
 struct Code {
@@ -181,6 +182,9 @@ class Compiler {
 
   StmtHandlerFunctions stmtHandlers_;  // Notice: Do not change.
   ExprHandlerFunctions exprHandlers_;  // Notice: Do not change.
+
+  // Track class definitions
+  std::set<std::string> declaredClasses_;
 };
 
 class CompilerNodeVisitor : public NodeVisitor {

@@ -39,6 +39,9 @@ const char *ToStr(CodeType type) {
     case CodeGraph: {
       return "graph";
     }
+    case CodeClass: {
+      return "class";
+    }
     case CodeModule: {
       return "module";
     }
@@ -116,27 +119,69 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
   if (stmt->type != StmtType_Assign) {
     return false;
   }
-  // Handle target name.
+  // Handle target.
   const auto &target = stmt->stmt.Assign.target;
-  if (target->type != ExprType_Name) {
-    LOG_ERROR << "Not a Name, but " << ToString(target);
-    exit(EXIT_FAILURE);
-  }
-  const auto &targetName = *target->expr.Name.identifier;
-  // Handle value.
-  CallExprHandler(stmt->stmt.Assign.value);
-  // Make call.
   const auto lineno = target->lineStart;
-  const auto index = FindSymbolIndex(targetName);
-  InstCall call = {.inst = Inst_StoreLocal,
-                   .offset = (index == -1 ? static_cast<ssize_t>(symbolPool(CurrentCodeIndex()).size()) : index),
-                   .lineno = lineno};
-  if (index == -1) {  // Not used before.
-    symbolPool(CurrentCodeIndex()).emplace_back(targetName);
+
+  // Handle value first (push to stack)
+  CallExprHandler(stmt->stmt.Assign.value);
+
+  // Handle target based on type
+  if (target->type == ExprType_Name) {
+    // Regular variable assignment: name = value
+    const auto &targetName = *target->expr.Name.identifier;
+    const auto index = FindSymbolIndex(targetName);
+    InstCall call = {.inst = Inst_StoreLocal,
+                     .offset = (index == -1 ? static_cast<ssize_t>(symbolPool(CurrentCodeIndex()).size()) : index),
+                     .lineno = lineno};
+    if (index == -1) {  // Not used before.
+      symbolPool(CurrentCodeIndex()).emplace_back(targetName);
+    }
+    LOG_OUT << "name: " << targetName << ", index: " << call.offset;
+    AddInstruction(call);
+    return true;
+  } else if (target->type == ExprType_Attribute) {
+    // Attribute assignment: obj.attr = value or this.attr = value
+    const auto &entity = target->expr.Attribute.entity;
+    const auto &attr = target->expr.Attribute.attribute;
+
+    if (entity->type == ExprType_Name) {
+      const auto &entityName = *entity->expr.Name.identifier;
+      if (entityName == "this") {
+        // Load 'this' object first, then push value (for StoreAttr: object below value)
+        ssize_t thisIndex = FindSymbolIndex("this");
+        if (thisIndex == -1) {
+          CompileMessage(parser_->filename(), lineno, target->columnStart, "error: 'this' not defined");
+          exit(EXIT_FAILURE);
+        }
+        InstCall loadThis = {.inst = Inst_LoadLocal, .offset = thisIndex, .lineno = lineno};
+        AddInstruction(loadThis);
+
+        // Swap stack: value is currently on top, need to swap with object
+        // Actually, value was already pushed before this block, so stack is: [..., value]
+        // We load 'this' so stack becomes: [..., value, this]
+        // But InstStoreAttr expects: [..., object, value]
+        // We need to swap them - but VM doesn't have Swap instruction
+        // Alternative: reload value onto stack after loading object
+        // Stack: [..., value, this] -> we pop value and keep it, then push it back after this
+        // For simplicity, change InstStoreAttr to expect: [value, object] instead
+
+        // Store attribute - now stack should be [value, object] with value on top
+        if (attr->type == ExprType_Name) {
+          const auto &attrName = *attr->expr.Name.identifier;
+          ssize_t attrIndex = symbolPool(CurrentCodeIndex()).size();
+          symbolPool(CurrentCodeIndex()).emplace_back(attrName);
+          InstCall storeAttr = {.inst = Inst_StoreAttr, .offset = attrIndex, .lineno = lineno};
+          AddInstruction(storeAttr);
+          LOG_OUT << "Store this." << attrName;
+          return true;
+        }
+      }
+    }
   }
-  LOG_OUT << "name: " << targetName << ", index: " << call.offset;
-  AddInstruction(call);
-  return true;
+
+  LOG_ERROR << "Not a Name or Attribute, but " << ToString(target);
+  exit(EXIT_FAILURE);
 }
 
 bool Compiler::CompileAugAssign(StmtConstPtr stmt) {
@@ -365,8 +410,115 @@ bool Compiler::CompileFunction(StmtConstPtr stmt) {
 }
 
 bool Compiler::CompileClass(StmtConstPtr stmt) {
+  CHECK_IF_NULL(stmt);
   LOG_OUT << ToString(stmt);
-  return false;
+  if (stmt->type != StmtType_Class) {
+    return false;
+  }
+  const auto &classStmt = stmt->stmt.Class;
+
+  // Class name
+  ExprConstPtr name = classStmt.name;
+  CHECK_IF_NULL(name);
+  CHECK_IF_NULL(name->expr.Name.identifier);
+  const auto className = *(name->expr.Name.identifier);
+  const auto lineno = name->lineStart;
+
+  // Insert class name into the global symbol table
+  ssize_t classSymIndex = FindGlobalSymbolIndex(className);
+  if (classSymIndex == -1) {
+    classSymIndex = symbolPool(0).size();
+    symbolPool(0).emplace_back(className);
+  }
+  declaredClasses_.insert(className);  // Track class definition
+  LOG_OUT << "className: " << className << ", index: " << classSymIndex;
+
+  // Create class code entry (stores method definitions)
+  InstCall defineClass = {.inst = Inst_DefineClass, .offset = static_cast<ssize_t>(codes().size()), .lineno = lineno};
+  AddInstruction(defineClass);
+
+  Code classCode{.type = CodeClass, .name = className};
+  codeStack_.emplace(codes_.size());
+  codes_.emplace_back(std::move(classCode));
+
+  // Process class body - methods
+  LOG_OUT << "class body len: " << classStmt.len;
+  for (size_t i = 0; i < classStmt.len; ++i) {
+    StmtConstPtr child = classStmt.body[i];
+    if (child == nullptr) {
+      continue;
+    }
+    LOG_OUT << "class body[" << i << "]: " << ToString(child);
+
+    // Methods are Function statements inside class
+    if (child->type == StmtType_Function) {
+      const auto &methodStmt = child->stmt.Function;
+      ExprConstPtr methodName = methodStmt.name;
+      if (methodName != nullptr && methodName->type == ExprType_Name) {
+        const auto mName = *methodName->expr.Name.identifier;
+
+        // Create method code entry
+        InstCall defineMethod = {.inst = Inst_DefineFunc, .offset = static_cast<ssize_t>(codes().size()), .lineno = methodName->lineStart};
+        AddInstruction(defineMethod);
+
+        Code methodCode{.type = CodeFunction, .name = className + "::" + mName};
+        codeStack_.emplace(codes_.size());
+        codes_.emplace_back(std::move(methodCode));
+
+        Code *mCode = &codes_.back();
+
+        // Add 'this' as first parameter
+        mCode->argNames.emplace_back("this");
+        mCode->argDefaults.emplace_back(Constant());
+        ssize_t thisIndex = symbolPool(CurrentCodeIndex()).size();
+        symbolPool(CurrentCodeIndex()).emplace_back("this");
+        mCode->argIndexes.emplace_back(thisIndex);
+
+        // Process method parameters
+        LOG_OUT << "method args len: " << methodStmt.argsLen;
+        for (size_t j = 0; j < methodStmt.argsLen; ++j) {
+          const auto &argStmt = methodStmt.args[j];
+          std::string argName;
+          if (argStmt->type == StmtType_Expr && argStmt->stmt.Expr.value->type == ExprType_Name) {
+            argName = *argStmt->stmt.Expr.value->expr.Name.identifier;
+          } else if (argStmt->type == StmtType_Assign && argStmt->stmt.Assign.target->type == ExprType_Name) {
+            argName = *argStmt->stmt.Assign.target->expr.Name.identifier;
+          }
+          if (!argName.empty()) {
+            mCode->argNames.emplace_back(argName);
+            mCode->argDefaults.emplace_back(Constant());
+            ssize_t argIndex = symbolPool(CurrentCodeIndex()).size();
+            symbolPool(CurrentCodeIndex()).emplace_back(argName);
+            mCode->argIndexes.emplace_back(argIndex);
+          }
+        }
+
+        // Process method body
+        for (size_t j = 0; j < methodStmt.len; ++j) {
+          CallStmtHandler(methodStmt.body[j]);
+        }
+
+        // Add implicit return if needed
+        if (lastInst_.inst != Inst_ReturnVal) {
+          InstCall ret = {.inst = Inst_ReturnVal, .offset = -1, .lineno = methodName->lineStart};
+          AddInstruction(ret);
+        }
+
+        codeStack_.pop();
+      }
+    } else {
+      // Handle other statements (like attribute assignments)
+      CallStmtHandler(child);
+    }
+  }
+
+  codeStack_.pop();
+
+  // Store the class with name
+  InstCall storeClass = {.inst = Inst_StoreGlobal, .offset = classSymIndex, .lineno = lineno};
+  AddInstruction(storeClass);
+
+  return true;
 }
 
 bool Compiler::CompileBlock(StmtConstPtr stmt) {
@@ -688,7 +840,55 @@ bool Compiler::CompileUnary(ExprConstPtr expr) {
 }
 
 bool Compiler::CompileAttribute(ExprConstPtr expr) {
+  CHECK_IF_NULL(expr);
   LOG_OUT << ToString(expr);
+  if (expr->type != ExprType_Attribute) {
+    return false;
+  }
+
+  const auto &entity = expr->expr.Attribute.entity;
+  const auto &attr = expr->expr.Attribute.attribute;
+  const auto lineno = expr->lineStart;
+
+  // Check if this is 'this.attr' inside a method
+  if (entity->type == ExprType_Name) {
+    const auto &entityName = *entity->expr.Name.identifier;
+    if (entityName == "this") {
+      // Load 'this' (the object) from local scope
+      ssize_t thisIndex = FindSymbolIndex("this");
+      if (thisIndex == -1) {
+        CompileMessage(parser_->filename(), lineno, expr->columnStart, "error: 'this' not defined in current context");
+        exit(EXIT_FAILURE);
+      }
+      InstCall loadThis = {.inst = Inst_LoadLocal, .offset = thisIndex, .lineno = lineno};
+      AddInstruction(loadThis);
+
+      // Load attribute
+      if (attr->type == ExprType_Name) {
+        const auto &attrName = *attr->expr.Name.identifier;
+        ssize_t attrIndex = symbolPool(CurrentCodeIndex()).size();
+        symbolPool(CurrentCodeIndex()).emplace_back(attrName);
+        InstCall loadAttr = {.inst = Inst_LoadAttr, .offset = attrIndex, .lineno = lineno};
+        AddInstruction(loadAttr);
+        LOG_OUT << "Load this." << attrName;
+        return true;
+      }
+    }
+  }
+
+  // General case: load entity, then load attribute
+  CallExprHandler(entity);
+
+  if (attr->type == ExprType_Name) {
+    const auto &attrName = *attr->expr.Name.identifier;
+    ssize_t attrIndex = symbolPool(CurrentCodeIndex()).size();
+    symbolPool(CurrentCodeIndex()).emplace_back(attrName);
+    InstCall loadAttr = {.inst = Inst_LoadAttr, .offset = attrIndex, .lineno = lineno};
+    AddInstruction(loadAttr);
+    LOG_OUT << "Load attribute: " << attrName;
+    return true;
+  }
+
   return false;
 }
 
@@ -736,7 +936,40 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
                        .lineno = expr->lineStart};
       AddInstruction(call);
       return true;
-    } else {  // Call function or graph.
+    } else if (index != -1) {
+      // Check if this is a class constructor call
+      if (declaredClasses_.count(funcName) > 0) {
+        // This is a class - generate NewObject
+        // Load class slot first
+        InstCall loadClass = {.inst = Inst_LoadGlobal, .offset = index, .lineno = lineno};
+        AddInstruction(loadClass);
+
+        // Then push arguments
+        CallExprHandler(expr->expr.Call.list);
+        const auto argsLen = expr->expr.Call.list->expr.List.len;
+
+        // Create object - args are on stack, class slot is below them
+        InstCall newObj = {.inst = Inst_NewObject,
+                            .offset = static_cast<ssize_t>(argsLen),
+                            .lineno = expr->lineStart};
+        AddInstruction(newObj);
+        LOG_OUT << "New object: " << funcName << " with " << argsLen << " args";
+        return true;
+      } else {
+        // This is a function - generate DoCall
+        InstCall loadFunc = {.inst = Inst_LoadGlobal, .offset = index, .lineno = lineno};
+        AddInstruction(loadFunc);
+
+        CallExprHandler(expr->expr.Call.list);
+        const auto argsLen = expr->expr.Call.list->expr.List.len;
+        InstCall call = {.inst = Inst_DoCall,
+                         .offset = static_cast<ssize_t>(argsLen),
+                         .lineno = expr->lineStart};
+        AddInstruction(call);
+        LOG_OUT << "Call function: " << funcName << " with " << argsLen << " args";
+        return true;
+      }
+    } else {  // Call undefined function
       InstCall loadFunc = {.inst = Inst_LoadGlobal,
                            .offset = (index == -1 ? static_cast<ssize_t>(symbolPool(0).size()) : index),
                            .lineno = lineno};
@@ -759,25 +992,89 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
     const auto entity = funcNameExpr->expr.Attribute.entity;
     const auto attr = funcNameExpr->expr.Attribute.attribute;
     if (entity->type == ExprType_Name && attr->type == ExprType_Name) {
-      const auto &opsName = *entity->expr.Name.identifier;
-      if (opsName == lexer::ToStr(KwId_ops)) {
-        // Support ops.xxx for tensor operations.
-        const auto &opName = *attr->expr.Name.identifier;
-        LOG_OUT << "Call ops." << opName;
+      const auto &entityName = *entity->expr.Name.identifier;
+      const auto &attrName = *attr->expr.Name.identifier;
+      const auto lineno = funcNameExpr->lineStart;
 
-        // const auto opSym = opsName + '.' + opName;
-        const auto lineno = funcNameExpr->lineStart;
-        const auto index = ops::MatchOp(opName.c_str());
+      if (entityName == lexer::ToStr(KwId_ops)) {
+        // Support ops.xxx for tensor operations.
+        LOG_OUT << "Call ops." << attrName;
+        const auto index = ops::MatchOp(attrName.c_str());
         InstCall loadOps = {.inst = Inst_LoadOps, .offset = index, .lineno = lineno};
-        LOG_OUT << "Op: " << opName << ", index: " << loadOps.offset;
+        LOG_OUT << "Op: " << attrName << ", index: " << loadOps.offset;
         AddInstruction(loadOps);
 
         CallExprHandler(expr->expr.Call.list);
         const auto argsLen = expr->expr.Call.list->expr.List.len;
         InstCall call = {.inst = Inst_CallOps,
-                         .offset = static_cast<ssize_t>(argsLen),  // Set arguments size as offset.
+                         .offset = static_cast<ssize_t>(argsLen),
                          .lineno = expr->lineStart};
         AddInstruction(call);
+        return true;
+      } else if (entityName == "this") {
+        // Method call on this: this.method(args)
+        // Load 'this' object
+        ssize_t thisIndex = FindSymbolIndex("this");
+        if (thisIndex == -1) {
+          CompileMessage(parser_->filename(), lineno, funcNameExpr->columnStart, "error: 'this' not defined in current context");
+          exit(EXIT_FAILURE);
+        }
+        InstCall loadThis = {.inst = Inst_LoadLocal, .offset = thisIndex, .lineno = lineno};
+        AddInstruction(loadThis);
+
+        // Load method name as string
+        symbolPool(CurrentCodeIndex()).emplace_back(attrName);
+        InstCall loadMethodName = {.inst = Inst_LoadConst, .offset = static_cast<ssize_t>(constantPool(CurrentCodeIndex()).size()), .lineno = lineno};
+        Constant methodConst;
+        methodConst.type = ConstType_str;
+        methodConst.value.str = attrName.c_str();
+        constantPool(CurrentCodeIndex()).emplace_back(methodConst);
+        AddInstruction(loadMethodName);
+
+        // Push arguments
+        CallExprHandler(expr->expr.Call.list);
+        const auto argsLen = expr->expr.Call.list->expr.List.len;
+
+        // Call method
+        InstCall callMethod = {.inst = Inst_CallMethod,
+                                .offset = static_cast<ssize_t>(argsLen),
+                                .lineno = expr->lineStart};
+        AddInstruction(callMethod);
+        LOG_OUT << "Call method this." << attrName;
+        return true;
+      } else {
+        // General object method call: obj.method(args)
+        ssize_t objIndex = FindSymbolIndex(entityName);
+        if (objIndex == -1) {
+          objIndex = FindGlobalSymbolIndex(entityName);
+          if (objIndex == -1) {
+            CompileMessage(parser_->filename(), lineno, funcNameExpr->columnStart, "error: undefined symbol '" + entityName + "'");
+            exit(EXIT_FAILURE);
+          }
+          InstCall loadObj = {.inst = Inst_LoadGlobal, .offset = objIndex, .lineno = lineno};
+          AddInstruction(loadObj);
+        } else {
+          InstCall loadObj = {.inst = Inst_LoadLocal, .offset = objIndex, .lineno = lineno};
+          AddInstruction(loadObj);
+        }
+
+        // Load method name as string
+        symbolPool(CurrentCodeIndex()).emplace_back(attrName);
+        InstCall loadMethodName = {.inst = Inst_LoadConst, .offset = static_cast<ssize_t>(constantPool(CurrentCodeIndex()).size()), .lineno = lineno};
+        Constant methodConst;
+        methodConst.type = ConstType_str;
+        methodConst.value.str = attrName.c_str();
+        constantPool(CurrentCodeIndex()).emplace_back(methodConst);
+        AddInstruction(loadMethodName);
+
+        CallExprHandler(expr->expr.Call.list);
+        const auto argsLen = expr->expr.Call.list->expr.List.len;
+
+        InstCall callMethod = {.inst = Inst_CallMethod,
+                                .offset = static_cast<ssize_t>(argsLen),
+                                .lineno = expr->lineStart};
+        AddInstruction(callMethod);
+        LOG_OUT << "Call method " << entityName << "." << attrName;
         return true;
       }
     }

@@ -710,6 +710,233 @@ void VM::InstStdCout(ssize_t offset) {
   CurrentStack().pop_back();
 }
 
+// Define a class - similar to DefineFunc but for class definitions
+void VM::InstDefineClass(ssize_t offset) {
+  LOG_OUT << "offset: " << offset;
+  Slot classSlot;
+  classSlot.type = SlotClass;
+  classSlot.value.offset = offset;
+  CurrentStack().emplace_back(std::move(classSlot));
+}
+
+// Create a new object instance from class
+void VM::InstNewObject(ssize_t offset) {
+  LOG_OUT << "offset: " << offset;
+  // offset is the argument count
+  size_t argsSize = static_cast<size_t>(offset);
+
+  if (CurrentStack().size() < argsSize + 1) {
+    CompileMessage(filename(), 0, 0,
+                   "error: not enough slots for NewObject. stack size: " +
+                       std::to_string(CurrentStack().size()));
+    exit(EXIT_FAILURE);
+  }
+
+  // Find class slot (the last slot after arguments)
+  const auto &classSlot = *(CurrentStack().crbegin() + argsSize);
+  if (classSlot.type != SlotClass) {
+    CompileMessage(filename(), 0, 0, "error: expected class slot for NewObject");
+    exit(EXIT_FAILURE);
+  }
+
+  size_t classCodeIndex = classSlot.value.offset;
+  const std::string &className = codes()[classCodeIndex].name;
+
+  // Create new object
+  Object* obj = objectPool_.NewObject(className, classCodeIndex);
+
+  // Create object slot
+  Slot objSlot;
+  objSlot.type = SlotObject;
+  objSlot.value.addr = obj;
+
+  // Save arguments from stack (in reverse order)
+  std::vector<Slot> args;
+  for (size_t i = argsSize; i > 0; --i) {
+    args.emplace_back(CurrentStack().back());
+    CurrentStack().pop_back();
+  }
+  // Reverse to get original order
+  std::reverse(args.begin(), args.end());
+
+  // Pop class slot
+  CurrentStack().pop_back();
+
+  // Find and call constructor (ClassName::ClassName method)
+  // Constructor method name is className + "::" + className
+  std::string constructorName = className + "::" + className;
+  size_t constructorCodeIndex = 0;
+  bool foundConstructor = false;
+
+  // Look for constructor method in class definition
+  for (size_t i = classCodeIndex + 1; i < codes_.size(); ++i) {
+    if (codes_[i].name == constructorName && codes_[i].type == CodeFunction) {
+      constructorCodeIndex = i;
+      foundConstructor = true;
+      break;
+    }
+  }
+
+  if (foundConstructor) {
+    // Call constructor to initialize object attributes
+    Frame constructorFrame;
+    constructorFrame.type = CodeFunction;
+    constructorFrame.code = constructorCodeIndex;
+
+    // Push 'this' (the object) as first argument
+    constructorFrame.vars.emplace_back(objSlot);
+
+    // Push constructor arguments
+    for (const auto &arg : args) {
+      constructorFrame.vars.emplace_back(arg);
+    }
+
+    // Push frame and execute constructor
+    frames_.emplace_back(std::move(constructorFrame));
+    frame_ = &frames_.back();
+
+    LOG_OUT << "Call constructor: " << constructorName;
+
+    // Run constructor
+    Run();
+
+    // Pop constructor frame
+    frames_.pop_back();
+    frame_ = &frames_.back();
+
+    LOG_OUT << "Constructor returned";
+  }
+
+  // Push object instance onto current stack
+  CurrentStack().emplace_back(std::move(objSlot));
+  LOG_OUT << "Created object: " << className;
+}
+
+// Load attribute from object (obj.attr)
+void VM::InstLoadAttr(ssize_t offset) {
+  const std::string &attrName = LocalSyms()[offset];
+  LOG_OUT << "offset: " << offset << ", attrName: " << attrName;
+
+  if (CurrentStack().empty()) {
+    CompileMessage(filename(), 0, 0, "error: stack empty for LoadAttr");
+    exit(EXIT_FAILURE);
+  }
+
+  const auto &objSlot = CurrentStack().back();
+  if (objSlot.type != SlotObject) {
+    CompileMessage(filename(), 0, 0, "error: expected object slot for LoadAttr, got: " + std::string(GetSlotTypeStr(objSlot)));
+    exit(EXIT_FAILURE);
+  }
+
+  Object* obj = static_cast<Object*>(objSlot.value.addr);
+  auto attrIter = obj->attrs.find(attrName);
+  if (attrIter == obj->attrs.end()) {
+    CompileMessage(filename(), 0, 0, "error: object has no attribute '" + attrName + "'");
+    exit(EXIT_FAILURE);
+  }
+
+  // Pop object, push attribute value
+  CurrentStack().pop_back();
+  CurrentStack().emplace_back(attrIter->second);
+  LOG_OUT << "Loaded attr: " << attrName << " = " << ToString(attrIter->second);
+}
+
+// Store attribute to object (obj.attr = val)
+void VM::InstStoreAttr(ssize_t offset) {
+  const std::string &attrName = LocalSyms()[offset];
+  LOG_OUT << "offset: " << offset << ", attrName: " << attrName;
+
+  if (CurrentStack().size() < 2) {
+    CompileMessage(filename(), 0, 0, "error: need value and object for StoreAttr. stack size: " + std::to_string(CurrentStack().size()));
+    exit(EXIT_FAILURE);
+  }
+
+  // Value is on top, object is below
+  const auto &valueSlot = CurrentStack().back();
+  const auto &objSlot = *(CurrentStack().rbegin() + 1);
+
+  if (objSlot.type != SlotObject) {
+    CompileMessage(filename(), 0, 0, "error: expected object slot for StoreAttr");
+    exit(EXIT_FAILURE);
+  }
+
+  Object* obj = static_cast<Object*>(objSlot.value.addr);
+  obj->attrs[attrName] = valueSlot;
+
+  // Pop value, keep object on stack for chaining
+  CurrentStack().pop_back();
+  LOG_OUT << "Stored attr: " << attrName << " = " << ToString(valueSlot);
+}
+
+// Call method on object
+void VM::InstCallMethod(ssize_t offset) {
+  LOG_OUT << "offset: " << offset;
+  size_t argsSize = static_cast<size_t>(offset);
+
+  if (CurrentStack().size() < argsSize + 2) {
+    CompileMessage(filename(), 0, 0,
+                   "error: not enough slots for CallMethod. stack size: " +
+                       std::to_string(CurrentStack().size()));
+    exit(EXIT_FAILURE);
+  }
+
+  // Stack: [object, method_name, arg1, arg2, ...]
+  // Find method name slot
+  const auto &methodNameSlot = *(CurrentStack().crbegin() + argsSize);
+  const auto &objSlot = *(CurrentStack().crbegin() + argsSize + 1);
+
+  if (objSlot.type != SlotObject) {
+    CompileMessage(filename(), 0, 0, "error: expected object slot for CallMethod");
+    exit(EXIT_FAILURE);
+  }
+
+  Object* obj = static_cast<Object*>(objSlot.value.addr);
+  const std::string &methodName = methodNameSlot.value.str_ ? methodNameSlot.value.str_ : "";
+
+  // Look up method in class definition
+  size_t classCodeIndex = obj->classCodeIndex;
+
+  // Find method by name in class methods
+  size_t methodCodeIndex = 0;
+  bool foundMethod = false;
+  for (size_t i = classCodeIndex + 1; i < codes_.size(); ++i) {
+    if (codes_[i].name == methodName && codes_[i].type == CodeFunction) {
+      methodCodeIndex = i;
+      foundMethod = true;
+      break;
+    }
+  }
+
+  if (!foundMethod) {
+    CompileMessage(filename(), 0, 0, "error: class '" + obj->className + "' has no method '" + methodName + "'");
+    exit(EXIT_FAILURE);
+  }
+
+  // Create new frame for method call
+  Frame methodFrame;
+  methodFrame.type = CodeFunction;
+  methodFrame.code = methodCodeIndex;
+
+  // Push 'this' (the object) as first argument
+  methodFrame.vars.emplace_back(objSlot);
+
+  // Copy other arguments
+  for (size_t i = argsSize; i > 0; --i) {
+    methodFrame.vars.emplace_back(*(CurrentStack().crbegin() + i - 1));
+  }
+
+  // Pop object, method name, and arguments
+  for (size_t i = 0; i < argsSize + 2; ++i) {
+    CurrentStack().pop_back();
+  }
+
+  // Push new frame
+  frames_.emplace_back(std::move(methodFrame));
+  frame_ = &frames_.back();
+
+  LOG_OUT << "Call method: " << obj->className << "." << methodName;
+}
+
 // Return nullptr if not found.
 Slot *VM::FindLoadedName(const std::string &str) {
   for (auto iter = frames_.rbegin(); iter != frames_.rend(); ++iter) {
@@ -729,6 +956,8 @@ std::vector<Slot> &VM::LocalVars() { return frame_->vars; }
 std::vector<Slot> &VM::GlobalVars() { return frames_.front().vars; }
 
 StringPool &VM::stringPool() { return stringPool_; }
+
+ObjectPool &VM::objectPool() { return objectPool_; }
 
 const std::vector<Code> &VM::codes() const { return codes_; }
 

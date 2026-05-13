@@ -41,6 +41,7 @@ enum SlotType {
   SlotFunction,
   SlotGraph,
   SlotClass,
+  SlotObject,  // Object instance with attributes
 
   // Data type.
   SlotBool,
@@ -74,6 +75,14 @@ struct Slot {
   } value;
   void *tensor_;
 };
+
+// Object instance: stores attributes and reference to class definition
+struct Object {
+  std::string className;                          // Class name
+  std::unordered_map<std::string, Slot> attrs;    // Object attributes
+  size_t classCodeIndex;                          // Index to class definition in codes_
+};
+
 using Argument = Slot;  // Argument is also a Slot.
 using Result = Slot;    // Result is also a Slot.
 
@@ -108,6 +117,9 @@ inline const char *GetSlotTypeStr(const Slot &slot) {
     }
     case SlotClass: {
       return "class";
+    }
+    case SlotObject: {
+      return "object";
     }
     case SlotVoid: {
       return "void";
@@ -210,6 +222,23 @@ class StringPool {
   std::set<std::string> stringPool_;
 };
 
+class ObjectPool {
+ public:
+  Object* NewObject(const std::string& className, size_t classCodeIndex) {
+    auto obj = std::make_unique<Object>();
+    obj->className = className;
+    obj->classCodeIndex = classCodeIndex;
+    Object* ptr = obj.get();
+    objects_.emplace_back(std::move(obj));
+    return ptr;
+  }
+
+  void Clear() { objects_.clear(); }
+
+ private:
+  std::vector<std::unique_ptr<Object>> objects_;
+};
+
 class VM {
  public:
   VM() = delete;
@@ -251,6 +280,11 @@ class VM {
   void InstJump(ssize_t offset);
   void InstStdCin(ssize_t offset);
   void InstStdCout(ssize_t offset);
+  void InstDefineClass(ssize_t offset);
+  void InstNewObject(ssize_t offset);
+  void InstLoadAttr(ssize_t offset);
+  void InstStoreAttr(ssize_t offset);
+  void InstCallMethod(ssize_t offset);
 
   void PrepareArguments(Frame &topFrame, const std::vector<Argument> &args);
 
@@ -261,6 +295,7 @@ class VM {
   std::unordered_map<std::string, Slot> &names();
 
   StringPool &stringPool();
+  ObjectPool &objectPool();
 
   const std::vector<Code> &codes() const;
   const Code &code() const;
@@ -297,6 +332,7 @@ class VM {
   std::string filename_;
 
   StringPool stringPool_;
+  ObjectPool objectPool_;
 
   std::vector<Frame> frames_;  // Block, function or module stack.
 

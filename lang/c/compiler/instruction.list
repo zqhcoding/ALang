@@ -41,3 +41,8 @@ INSTRUCTION(JumpFalse)   // Jump to offset if the condition is false.
 INSTRUCTION(Jump)        // Jump by offset unconditionally.
 INSTRUCTION(StdCin)      // Input from standard input stream.
 INSTRUCTION(StdCout)     // Output to standard output stream.
+INSTRUCTION(DefineClass) // Define a new class with method definitions.
+INSTRUCTION(NewObject)   // Create a new object instance from class.
+INSTRUCTION(LoadAttr)    // Load attribute from object (obj.attr).
+INSTRUCTION(StoreAttr)   // Store attribute to object (obj.attr = val).
+INSTRUCTION(CallMethod)  // Call method on object.
