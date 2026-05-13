@@ -128,6 +128,26 @@ const char *MatchString(const char *start, char *startChar) {
   }
   return nullptr;
 }
+
+const char *MatchFString(const char *start, char *startChar) {
+  int pos = 0;
+  char c = start[pos];
+  if (c == '\0') {
+    return nullptr;
+  }
+  // Check for f prefix
+  if (c == 'f' && (start[pos + 1] == '\'' || start[pos + 1] == '\"')) {
+    *startChar = start[pos + 1];
+    pos += 2;  // Skip f and opening quote
+    while (start[pos] != '\0' && start[pos] != *startChar) {
+      ++pos;
+    }
+    if (start[pos] == *startChar) {  // Found a f-string.
+      return start + pos;
+    }
+  }
+  return nullptr;
+}
 }  // namespace
 
 Token FindLiteral(const char *start) {
@@ -168,15 +188,29 @@ Token FindLiteral(const char *start) {
     token.name.assign(start, pos);
     return token;
   }
+  // F-String wrapped by f'...' or f"..."
+  static char startFStr;
+  startFStr = '\0';
+  const char *matchEnd = MatchFString(start, &startFStr);
+  if (matchEnd != nullptr) {
+    Token token{.type = TokenType_Literal};
+    token.data.lt = LiteralId_fstr;
+    const auto strStart = start + 2;          // Skip f and opening quote
+    const auto strLen = matchEnd - strStart;  // No closing quote
+    token.start = strStart;
+    token.len = strLen;
+    token.name.assign(strStart, strLen);
+    return token;
+  }
   // String wrapped by ' or "
   static char startStr;
   startStr = '\0';
-  const char *matchEnd = MatchString(start, &startStr);
-  if (matchEnd != nullptr) {
+  const char *matchEnd2 = MatchString(start, &startStr);
+  if (matchEnd2 != nullptr) {
     Token token{.type = TokenType_Literal};
     token.data.lt = LiteralId_str;
     const auto strStart = start + 1;          // No ' or ".
-    const auto strLen = matchEnd - strStart;  // No ' or ".
+    const auto strLen = matchEnd2 - strStart;  // No ' or ".
     token.start = strStart;
     token.len = strLen;
     token.name.assign(strStart, strLen);

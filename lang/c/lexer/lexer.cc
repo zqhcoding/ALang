@@ -180,6 +180,9 @@ const Token Lexer::TokenInLine() {
       if (token.data.lt == LiteralId_str) {
         column_ += 2;  // Swallow two ' or " for string literal.
       }
+      if (token.data.lt == LiteralId_fstr) {
+        column_ += 3;  // Swallow f and two ' or " for f-string literal.
+      }
     }
     if (token.data.lt == LiteralId_str) {
       token.name = std::move(UnescapeString(token.name));
