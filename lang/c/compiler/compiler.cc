@@ -184,8 +184,87 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
 }
 
 bool Compiler::CompileAugAssign(StmtConstPtr stmt) {
+  CHECK_IF_NULL(stmt);
   LOG_OUT << ToString(stmt);
-  return false;
+  if (stmt->type != StmtType_AugAssign) {
+    return false;
+  }
+
+  const auto &target = stmt->stmt.AugAssign.target;
+  const auto op = stmt->stmt.AugAssign.op;
+  const auto &value = stmt->stmt.AugAssign.value;
+  const auto lineno = stmt->lineStart;
+
+  // Load current value of target
+  CallExprHandler(target);
+
+  // Load RHS value
+  CallExprHandler(value);
+
+  // Apply binary operation
+  switch (op) {
+    case OpId_Add: {
+      InstCall call = {.inst = Inst_BinaryAdd, .offset = 0, .lineno = lineno};
+      AddInstruction(call);
+      break;
+    }
+    case OpId_Sub: {
+      InstCall call = {.inst = Inst_BinarySub, .offset = 0, .lineno = lineno};
+      AddInstruction(call);
+      break;
+    }
+    case OpId_Mul: {
+      InstCall call = {.inst = Inst_BinaryMul, .offset = 0, .lineno = lineno};
+      AddInstruction(call);
+      break;
+    }
+    case OpId_Div: {
+      InstCall call = {.inst = Inst_BinaryDiv, .offset = 0, .lineno = lineno};
+      AddInstruction(call);
+      break;
+    }
+    default: {
+      LOG_ERROR << "Unsupported augmented assignment operator: " << op;
+      return false;
+    }
+  }
+
+  // Store result back to target
+  if (target->type == ExprType_Name) {
+    // Simple variable: StoreLocal or StoreGlobal
+    const auto &name = *target->expr.Name.identifier;
+    auto index = FindSymbolIndex(name);
+    if (index == -1) {
+      index = FindGlobalSymbolIndex(name);
+      if (index == -1) {
+        index = symbolPool(0).size();
+        symbolPool(0).emplace_back(name);
+      }
+      InstCall storeGlobal = {.inst = Inst_StoreGlobal, .offset = index, .lineno = lineno};
+      AddInstruction(storeGlobal);
+    } else {
+      InstCall storeLocal = {.inst = Inst_StoreLocal, .offset = index, .lineno = lineno};
+      AddInstruction(storeLocal);
+    }
+  } else if (target->type == ExprType_Attribute) {
+    // Attribute: StoreAttr (need object on stack)
+    const auto &obj = target->expr.Attribute.entity;
+    const auto &attr = target->expr.Attribute.attribute;
+    // Object should be loaded again for StoreAttr
+    CallExprHandler(obj);
+    if (attr->type == ExprType_Name) {
+      const auto &attrName = *attr->expr.Name.identifier;
+      ssize_t attrIndex = symbolPool(CurrentCodeIndex()).size();
+      symbolPool(CurrentCodeIndex()).emplace_back(attrName);
+      InstCall storeAttr = {.inst = Inst_StoreAttr, .offset = attrIndex, .lineno = lineno};
+      AddInstruction(storeAttr);
+    } else {
+      LOG_ERROR << "Attribute name must be a Name expression";
+      return false;
+    }
+  }
+
+  return true;
 }
 
 bool Compiler::CompileReturn(StmtConstPtr stmt) {
@@ -676,7 +755,8 @@ bool Compiler::CompileContinue(StmtConstPtr stmt) {
 
 bool Compiler::CompilePass(StmtConstPtr stmt) {
   LOG_OUT << ToString(stmt);
-  return false;
+  // Pass is a no-op statement, no bytecode needed
+  return true;
 }
 
 bool Compiler::CompileImport(StmtConstPtr stmt) {
