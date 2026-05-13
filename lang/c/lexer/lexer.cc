@@ -117,6 +117,7 @@ void Lexer::ExpandFString(const Token &fstrToken) {
       // No more expressions, just text
       if (pos < len) {
         std::string text = content.substr(pos);
+        text = UnescapeString(text);  // Unescape the text part
         // Add + operator if needed
         if (needPlus) {
           Token plusToken = TraverseOpTable("+");
@@ -146,6 +147,7 @@ void Lexer::ExpandFString(const Token &fstrToken) {
     // Add text before { if any
     if (brace_pos > pos) {
       std::string text = content.substr(pos, brace_pos - pos);
+      text = UnescapeString(text);  // Unescape the text part
       // Add + operator if needed
       if (needPlus) {
         Token plusToken = TraverseOpTable("+");
