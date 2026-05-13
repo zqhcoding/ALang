@@ -246,7 +246,7 @@ static inline bool MatchKeywordThis(TokenConstPtr token) {
   if (token == nullptr) {
     return false;
   }
-  if (token->type == TokenType_Keyword && (token->data.kw == KwId_this || token->data.kw == KwId_self)) {
+  if (token->type == TokenType_Keyword && (token->data.kw == KwId_this)) {
     return true;
   }
   return false;
