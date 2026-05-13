@@ -24,6 +24,7 @@
 
 #include "parser/ast_node.h"
 #include "parser/ast_visitor.h"
+#include "parser/module_loader.h"
 #include "parser/parser.h"
 
 namespace lang {
@@ -171,6 +172,7 @@ class Compiler {
   InstCall lastInst_;
   std::stack<size_t> codeStack_;
   ssize_t intrinsicSize_{0};
+  ModuleLoader *moduleLoader_{nullptr};  // Module loader for imports
 
   // Compile result records start.
   // Do serialization or deserialization of them for compilation reuse.

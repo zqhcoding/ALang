@@ -59,7 +59,8 @@ Compiler::Compiler(const std::string &filename, bool singleFunctionMode, bool fo
       selfManagedParser_{true},
       singleFunctionMode_{singleFunctionMode},
       forceGraphMode_{forceGraphMode},
-      walker_{new CompilerNodeVisitor(this)} {
+      walker_{new CompilerNodeVisitor(this)},
+      moduleLoader_{new ModuleLoader()} {
   parser_ = new Parser(filename);
   Init();
 }
@@ -70,7 +71,8 @@ Compiler::Compiler(Parser *parser, bool singleFunctionMode, bool forceGraphMode)
       selfManagedParser_{false},
       singleFunctionMode_{singleFunctionMode},
       forceGraphMode_{forceGraphMode},
-      walker_{new CompilerNodeVisitor(this)} {
+      walker_{new CompilerNodeVisitor(this)},
+      moduleLoader_{new ModuleLoader()} {
   Init();
 }
 
@@ -79,6 +81,7 @@ Compiler::~Compiler() {
     delete parser_;
   }
   delete walker_;
+  delete moduleLoader_;
   LOG_OUT << "Call ~Compiler";
 }
 
@@ -517,8 +520,80 @@ bool Compiler::CompilePass(StmtConstPtr stmt) {
 }
 
 bool Compiler::CompileImport(StmtConstPtr stmt) {
+  CHECK_IF_NULL(stmt);
   LOG_OUT << ToString(stmt);
-  return false;
+  if (stmt->type != StmtType_Import) {
+    return false;
+  }
+
+  // Get module name
+  if (stmt->stmt.Import.module_name == nullptr ||
+      stmt->stmt.Import.module_name->type != ExprType_Name) {
+    return false;
+  }
+
+  const std::string &moduleName = *stmt->stmt.Import.module_name->expr.Name.identifier;
+
+  // Find module file path
+  std::string moduleFile = moduleLoader_->FindModuleFile(moduleName, filename_);
+
+  if (moduleFile.empty()) {
+    // Module file not found - just skip import for now
+    // This allows import syntax to be parsed without requiring the module to exist
+    LOG_OUT << "Module '" << moduleName << "' not found, skipping import";
+    return true;
+  }
+
+  LOG_OUT << "Loading module: " << moduleName << " from " << moduleFile;
+
+  // For now, just add symbols from the imported module to global pool
+  // A full implementation would need to merge compiled bytecode
+  // which requires careful handling of memory and instruction offsets
+
+  // Parse the module to extract symbol names
+  Lexer lexer(moduleFile);
+  Parser parser(&lexer);
+  StmtConstPtr moduleAst = parser.ParseCode();
+
+  if (moduleAst == nullptr || moduleAst->type != StmtType_Module) {
+    LOG_OUT << "Failed to parse module '" << moduleName << "', skipping import";
+    return true;
+  }
+
+  // Extract and import symbols from module AST
+  auto &globalSymbolPool = symbolPool(0);
+  for (size_t i = 0; i < moduleAst->stmt.Module.len; ++i) {
+    StmtConstPtr child = moduleAst->stmt.Module.body[i];
+    if (child == nullptr) {
+      continue;
+    }
+
+    std::string symbolName;
+    if (child->type == StmtType_Assign && child->stmt.Assign.target != nullptr &&
+        child->stmt.Assign.target->type == ExprType_Name) {
+      symbolName = *child->stmt.Assign.target->expr.Name.identifier;
+    } else if (child->type == StmtType_Function && child->stmt.Function.name != nullptr &&
+               child->stmt.Function.name->type == ExprType_Name) {
+      symbolName = *child->stmt.Function.name->expr.Name.identifier;
+    } else if (child->type == StmtType_Class && child->stmt.Class.name != nullptr &&
+               child->stmt.Class.name->type == ExprType_Name) {
+      symbolName = *child->stmt.Class.name->expr.Name.identifier;
+    }
+
+    if (!symbolName.empty()) {
+      auto iter = std::find(globalSymbolPool.cbegin(), globalSymbolPool.cend(), symbolName);
+      if (iter == globalSymbolPool.cend()) {
+        globalSymbolPool.emplace_back(symbolName);
+        LOG_OUT << "Imported symbol: " << symbolName << " from " << moduleName;
+      }
+    }
+  }
+
+  // Note: Full import implementation would need to compile and merge bytecode
+  // This simplified version only imports symbol names
+  // For production use, need to design proper module linking system
+
+  return true;
 }
 
 bool Compiler::CompileStdCin(StmtConstPtr stmt) {
