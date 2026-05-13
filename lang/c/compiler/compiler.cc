@@ -720,6 +720,9 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
   // Track the offset for merged codes
   size_t codeOffset = codes_.size();
 
+  // Track imported function symbol indexes (to skip their StoreGlobal in module-level code)
+  std::set<ssize_t> importedFuncSymIndexes;
+
   // Merge function/class codes from imported module into main module
   // The first code (index 0) in moduleCodes is the module itself, which we skip
   for (size_t i = 1; i < moduleCodes.size(); ++i) {
@@ -785,17 +788,111 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
       InstCall storeGlobal = {.inst = Inst_StoreGlobal, .offset = symIndex, .lineno = lineno};
       AddInstruction(storeGlobal);
 
+      // Track this symbol index to skip its StoreGlobal in module-level code copy
+      importedFuncSymIndexes.insert(symIndex);
+
       LOG_OUT << "Imported " << ToStr(code.type) << " '" << exportName << "' from " << moduleName
               << ", codeIndex=" << mergedCodeIndex << ", symIndex=" << symIndex;
     }
   }
 
-  // Note: Module-level variables (like PI = 3.14159 in module_a) are not initialized yet
-  // This requires symbol pool remapping which is a future enhancement
-  // For now, imported modules can use functions/classes but not module-level variables
+  // Now process module-level variables with proper symbol pool remapping
+  const auto &moduleCode = moduleCodes[0];
+  auto &globalSymbolPool = symbolPool(0);
+
+  // Build symbol remapping table: old index -> new index
+  std::vector<ssize_t> symbolRemap(moduleCode.symbols.size(), -1);
+  for (size_t i = 0; i < moduleCode.symbols.size(); ++i) {
+    const auto &sym = moduleCode.symbols[i];
+    ssize_t newIndex = FindGlobalSymbolIndex(sym);
+    if (newIndex == -1) {
+      newIndex = globalSymbolPool.size();
+      globalSymbolPool.emplace_back(sym);
+    }
+    symbolRemap[i] = newIndex;
+    LOG_OUT << "Symbol remap: " << sym << " [" << i << "] -> [" << newIndex << "]";
+  }
+
+  // Build constant remapping table: old index -> new index
+  // All constants use string representations (const char* str) that need deep-copy
+  std::vector<ssize_t> constantRemap(moduleCode.constants.size(), -1);
+  for (size_t i = 0; i < moduleCode.constants.size(); ++i) {
+    const auto &cons = moduleCode.constants[i];
+    ssize_t newIndex = -1;
+
+    // Deep-copy string representation using importedStringPool_
+    std::string strVal(cons.value.str != nullptr ? cons.value.str : "");
+
+    // Search for existing constant with same type and value
+    for (size_t j = 0; j < CurrentCode().constants.size(); ++j) {
+      const auto &existingCons = CurrentCode().constants[j];
+      if (existingCons.type == cons.type && existingCons.value.str != nullptr &&
+          std::string(existingCons.value.str) == strVal) {
+        newIndex = j;
+        break;
+      }
+    }
+
+    if (newIndex == -1) {
+      // Create new constant with interned string
+      newIndex = CurrentCode().constants.size();
+      Constant newCons;
+      newCons.type = cons.type;
+      const char *internedStr = importedStringPool_.emplace(strVal).first->c_str();
+      newCons.value.str = internedStr;
+      CurrentCode().constants.emplace_back(newCons);
+      LOG_OUT << "Added constant [" << newIndex << "]: type=" << cons.type << ", value='" << strVal << "'";
+    }
+
+    constantRemap[i] = newIndex;
+  }
+
+  // Copy and remap module-level instructions
+  for (const auto &inst : moduleCode.insts) {
+    InstCall newInst = inst;
+
+    // Remap symbol offsets for instructions that reference symbols
+    switch (inst.inst) {
+      case Inst_LoadConst:
+        if (inst.offset >= 0 && inst.offset < static_cast<ssize_t>(constantRemap.size())) {
+          newInst.offset = constantRemap[inst.offset];
+        }
+        break;
+      case Inst_StoreGlobal:
+        // Skip StoreGlobal for imported function symbols (we already generated these)
+        if (inst.offset >= 0 && inst.offset < static_cast<ssize_t>(symbolRemap.size())) {
+          ssize_t newSymIndex = symbolRemap[inst.offset];
+          if (importedFuncSymIndexes.count(newSymIndex)) {
+            LOG_OUT << "Skipping StoreGlobal for imported function symbol: " << newSymIndex;
+            continue;
+          }
+          newInst.offset = newSymIndex;
+        }
+        break;
+      case Inst_StoreLocal:
+      case Inst_LoadLocal:
+      case Inst_LoadGlobal:
+      case Inst_LoadName:
+      case Inst_StoreName:
+        if (inst.offset >= 0 && inst.offset < static_cast<ssize_t>(symbolRemap.size())) {
+          newInst.offset = symbolRemap[inst.offset];
+        }
+        break;
+      case Inst_DefineFunc:
+        // DefineFunc offsets reference code indexes, which were already merged above
+        // Skip these as functions were already processed in the loop above
+        continue;
+      default:
+        // Most instructions don't need remapping (BinaryAdd, DoCall, etc.)
+        break;
+    }
+
+    AddInstruction(newInst);
+    LOG_OUT << "Remapped instruction: " << GetInstStr(inst.inst) << " [" << inst.offset << "] -> [" << newInst.offset << "]";
+  }
 
   LOG_OUT << "Module '" << moduleName << "' imported successfully, merged " << (codes_.size() - codeOffset)
-          << " function/class codes";
+          << " codes and " << moduleCode.insts.size() << " module-level instructions";
 
   return true;
 }

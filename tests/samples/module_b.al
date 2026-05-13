@@ -2,6 +2,11 @@
 
 import module_a
 
+# Use imported variable
+<: "PI = "
+<: PI
+<: "\n"
+
 # Use imported function
 result = add(10, 20)
 <: "add(10, 20) = "
@@ -9,8 +14,8 @@ result = add(10, 20)
 <: "\n"
 
 # Use imported function with calculations
-value = multiply(7, 8)
-<: "multiply(7, 8) = "
+value = multiply(PI, 2)
+<: "multiply(PI, 2) = "
 <: value
 <: "\n"
 
