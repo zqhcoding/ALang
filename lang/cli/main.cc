@@ -14,10 +14,6 @@
  * limitations under the License.
  */
 
-#define MACRO_HELPER(x) #x
-#define MACRO(x) #x "=" MACRO_HELPER(x)
-#pragma message(MACRO(__GNUC__))
-
 #include "common/common.h"
 #include "compiler/compiler.h"
 #include "emit/c_emitter.h"
@@ -26,25 +22,8 @@
 #include "parser/parser.h"
 #include "vm/vm.h"
 
-#if __has_include(<filesystem>)
-#pragma message("Using filesystem library: <filesystem>")
 #include <filesystem>
 namespace fs = std::filesystem;
-#else
-#pragma message("No filesystem library found.")
-#define NO_FILESYSTEM_LIBRARY
-namespace fs {
-std::string Canonical(const std::string &path) {
-#ifdef _MSC_VER
-#pragma message("Not make canonical path.")
-  return path;
-#else
-  char pathBuffer[PATH_MAX + 1] = {0};
-  return std::string(realpath(path.c_str(), pathBuffer));
-#endif
-}
-}  // namespace fs
-#endif
 
 using namespace lang;
 
@@ -57,9 +36,6 @@ int main(int argc, char **argv) {
 
   // Handle the source file path.
   const std::string filenameArg = args.args[0];
-#ifdef NO_FILESYSTEM_LIBRARY
-  std::string filename = fs::Canonical(filenameArg);
-#else
   const auto path = fs::path(filenameArg);
   std::string filename;
   try {
@@ -68,7 +44,6 @@ int main(int argc, char **argv) {
     std::cout << "error: wrong path: " << path << std::endl;
     exit(EXIT_FAILURE);
   }
-#endif
 
   auto lexer = lexer::Lexer(filename);
   if (args.lex && !args.silent) {
