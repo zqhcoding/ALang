@@ -72,6 +72,16 @@ void CEmitter::EmitHeader() {
   output_ << "  strcpy(result, a); strcat(result, b);\n";
   output_ << "  return result;\n";
   output_ << "}\n";
+  output_ << "static char* alang_str_from_int(int val) {\n";
+  output_ << "  char* result = (char*)malloc(32);\n";
+  output_ << "  snprintf(result, 32, \"%d\", val);\n";
+  output_ << "  return result;\n";
+  output_ << "}\n";
+  output_ << "static char* alang_str_from_float(double val) {\n";
+  output_ << "  char* result = (char*)malloc(64);\n";
+  output_ << "  snprintf(result, 64, \"%.15g\", val);\n";
+  output_ << "  return result;\n";
+  output_ << "}\n";
 
   // Array runtime support
   output_ << "/* Array runtime support */\n";
@@ -1960,7 +1970,21 @@ std::string CEmitter::EmitBinary(ExprConstPtr expr) {
   std::string rightType = InferType(expr->expr.Binary.right);
 
   if (expr->expr.Binary.op == OpId_Add && (leftType == "char*" || rightType == "char*")) {
-    return "alang_str_concat(" + left + ", " + right + ")";
+    // Convert int/float to string if needed
+    std::string leftArg = left;
+    std::string rightArg = right;
+
+    if (leftType == "int" && rightType == "char*") {
+      leftArg = "alang_str_from_int(" + left + ")";
+    } else if (leftType == "double" && rightType == "char*") {
+      leftArg = "alang_str_from_float(" + left + ")";
+    } else if (rightType == "int" && leftType == "char*") {
+      rightArg = "alang_str_from_int(" + right + ")";
+    } else if (rightType == "double" && leftType == "char*") {
+      rightArg = "alang_str_from_float(" + right + ")";
+    }
+
+    return "alang_str_concat(" + leftArg + ", " + rightArg + ")";
   }
 
   std::string opStr;

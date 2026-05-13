@@ -88,11 +88,138 @@ const std::vector<Token> &Lexer::Tokens() {
     if (token.IsSeparatorSpace()) {
       continue;
     }
-    LOG_OUT << "# token: " << token.name << "\t\t\t[" << ToStr(&token) << "]";
-    tokens_.emplace_back(std::move(token));
+    // Expand f-string into string concatenation tokens
+    if (token.type == TokenType_Literal && token.data.lt == LiteralId_fstr) {
+      ExpandFString(token);
+    } else {
+      LOG_OUT << "# token: " << token.name << "\t\t\t[" << ToStr(&token) << "]";
+      tokens_.emplace_back(std::move(token));
+    }
   }
   scanned_ = true;
   return tokens_;
+}
+
+void Lexer::ExpandFString(const Token &fstrToken) {
+  // Expand f-string into: str1 + expr1 + str2 + expr2 + ...
+  // Example: f"Hello {name}, age={age}" -> "Hello " + name + ", age=" + age
+
+  const std::string &content = fstrToken.name;
+  size_t pos = 0;
+  size_t len = content.length();
+  bool needPlus = false;  // Need + operator before next token
+
+  while (pos < len) {
+    // Find next { or end
+    size_t brace_pos = content.find('{', pos);
+
+    if (brace_pos == std::string::npos) {
+      // No more expressions, just text
+      if (pos < len) {
+        std::string text = content.substr(pos);
+        // Add + operator if needed
+        if (needPlus) {
+          Token plusToken = TraverseOpTable("+");
+          plusToken.lineStart = fstrToken.lineStart;
+          plusToken.lineEnd = fstrToken.lineEnd;
+          plusToken.columnStart = fstrToken.columnStart;
+          plusToken.columnEnd = fstrToken.columnEnd;
+          tokens_.emplace_back(std::move(plusToken));
+        }
+        // Add string literal token
+        Token textToken;
+        textToken.type = TokenType_Literal;
+        textToken.data.lt = LiteralId_str;
+        textToken.start = content.c_str() + pos;
+        textToken.len = text.length();
+        textToken.name = text;
+        textToken.lineStart = fstrToken.lineStart;
+        textToken.lineEnd = fstrToken.lineEnd;
+        textToken.columnStart = fstrToken.columnStart;
+        textToken.columnEnd = fstrToken.columnEnd;
+        tokens_.emplace_back(std::move(textToken));
+        needPlus = true;
+      }
+      break;
+    }
+
+    // Add text before { if any
+    if (brace_pos > pos) {
+      std::string text = content.substr(pos, brace_pos - pos);
+      // Add + operator if needed
+      if (needPlus) {
+        Token plusToken = TraverseOpTable("+");
+        plusToken.lineStart = fstrToken.lineStart;
+        plusToken.lineEnd = fstrToken.lineEnd;
+        plusToken.columnStart = fstrToken.columnStart;
+        plusToken.columnEnd = fstrToken.columnEnd;
+        tokens_.emplace_back(std::move(plusToken));
+      }
+      // Add string literal token
+      Token textToken;
+      textToken.type = TokenType_Literal;
+      textToken.data.lt = LiteralId_str;
+      textToken.start = content.c_str() + pos;
+      textToken.len = text.length();
+      textToken.name = text;
+      textToken.lineStart = fstrToken.lineStart;
+      textToken.lineEnd = fstrToken.lineEnd;
+      textToken.columnStart = fstrToken.columnStart;
+      textToken.columnEnd = fstrToken.columnEnd;
+      tokens_.emplace_back(std::move(textToken));
+      needPlus = true;
+    }
+
+    // Find matching }
+    size_t end_brace = content.find('}', brace_pos);
+    if (end_brace == std::string::npos) {
+      // Unmatched brace - error
+      CompileMessage(filename_, fstrToken.lineStart, fstrToken.columnStart,
+                     "error: unmatched '{' in f-string");
+      exit(EXIT_FAILURE);
+    }
+
+    // Parse expression inside {}
+    std::string expr_str = content.substr(brace_pos + 1, end_brace - brace_pos - 1);
+    if (!expr_str.empty()) {
+      // Add + operator if needed
+      if (needPlus) {
+        Token plusToken = TraverseOpTable("+");
+        plusToken.lineStart = fstrToken.lineStart;
+        plusToken.lineEnd = fstrToken.lineEnd;
+        plusToken.columnStart = fstrToken.columnStart;
+        plusToken.columnEnd = fstrToken.columnEnd;
+        tokens_.emplace_back(std::move(plusToken));
+      }
+
+      // Create a temporary lexer to tokenize the expression
+      Lexer exprLexer(expr_str.c_str());
+      const std::vector<Token> &exprTokens = exprLexer.Tokens();
+
+      // Add expression tokens (enclosed in parentheses for safety)
+      Token leftParen = TraverseSpTable("(");
+      leftParen.lineStart = fstrToken.lineStart;
+      leftParen.lineEnd = fstrToken.lineEnd;
+      leftParen.columnStart = fstrToken.columnStart;
+      leftParen.columnEnd = fstrToken.columnEnd;
+      tokens_.emplace_back(std::move(leftParen));
+
+      for (const Token &t : exprTokens) {
+        tokens_.emplace_back(t);
+      }
+
+      Token rightParen = TraverseSpTable(")");
+      rightParen.lineStart = fstrToken.lineStart;
+      rightParen.lineEnd = fstrToken.lineEnd;
+      rightParen.columnStart = fstrToken.columnStart;
+      rightParen.columnEnd = fstrToken.columnEnd;
+      tokens_.emplace_back(std::move(rightParen));
+
+      needPlus = true;
+    }
+
+    pos = end_brace + 1;
+  }
 }
 
 // If block end, return true.

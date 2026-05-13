@@ -62,6 +62,9 @@ class Lexer {
   std::string UnescapeString(const std::string &str);
   std::string EscapeString(const std::string &str);
 
+  // F-string expansion: parse f-string content into multiple tokens
+  void ExpandFString(const Token &fstrToken);
+
   // Read from file.
   std::string filename_;
   std::ifstream sourceFileStream_;
