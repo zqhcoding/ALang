@@ -695,6 +695,35 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
   const std::string &moduleName = *stmt->stmt.Import.module_name->expr.Name.identifier;
   const auto lineno = stmt->lineStart;
 
+  // Get optional symbol name and alias
+  const std::string *symbolName = nullptr;
+  if (stmt->stmt.Import.symbol_name != nullptr &&
+      stmt->stmt.Import.symbol_name->type == ExprType_Name) {
+    symbolName = stmt->stmt.Import.symbol_name->expr.Name.identifier;
+  }
+
+  const std::string *alias = nullptr;
+  if (stmt->stmt.Import.alias != nullptr &&
+      stmt->stmt.Import.alias->type == ExprType_Name) {
+    alias = stmt->stmt.Import.alias->expr.Name.identifier;
+  }
+
+  // Determine namespace name:
+  // - import module_a → namespace = "module_a"
+  // - import module_a as ma → namespace = "ma"
+  // - import module_a.PI → import single symbol (no namespace)
+  // - import module_a.PI as myPI → import single symbol with alias "myPI"
+  std::string namespaceName;
+  bool isSingleSymbolImport = (symbolName != nullptr);
+
+  if (isSingleSymbolImport) {
+    // Single symbol import - no namespace needed
+    namespaceName = "";
+  } else {
+    // Module import - use alias or module name as namespace
+    namespaceName = (alias != nullptr) ? *alias : moduleName;
+  }
+
   // Find module file path
   std::string moduleFile = moduleLoader_->FindModuleFile(moduleName, filename_);
 
@@ -717,8 +746,12 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
     return true;
   }
 
-  // Track the offset for merged codes
-  size_t codeOffset = codes_.size();
+  // Track namespace info for module-level imports
+  if (!isSingleSymbolImport) {
+    ModuleNamespaceInfo nsInfo;
+    nsInfo.moduleName = moduleName;
+    moduleNamespaces_[namespaceName] = nsInfo;
+  }
 
   // Track imported function symbol indexes (to skip their StoreGlobal in module-level code)
   std::set<ssize_t> importedFuncSymIndexes;
@@ -728,12 +761,24 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
   for (size_t i = 1; i < moduleCodes.size(); ++i) {
     const auto &code = moduleCodes[i];
 
+    // For single symbol import, only import matching function/class
+    if (isSingleSymbolImport) {
+      std::string exportName = code.name;
+      size_t colonPos = exportName.find("::");
+      if (colonPos != std::string::npos) {
+        exportName = exportName.substr(0, colonPos);
+      }
+      if (exportName != *symbolName) {
+        continue;  // Skip symbols that don't match
+      }
+    }
+
     // Merge code into main module's codes_
     Code mergedCode;
     mergedCode.type = code.type;
     mergedCode.name = code.name;
 
-    // Merge symbols: copy symbols directly (symbol remapping would be needed for proper offsets)
+    // Merge symbols: copy symbols directly
     for (const auto &sym : code.symbols) {
       mergedCode.symbols.emplace_back(sym);
     }
@@ -743,87 +788,116 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
       Constant newCons;
       newCons.type = cons.type;
       if (cons.type == ConstType_str) {
-        // Deep-copy string: use importedStringPool_ for stable storage
         std::string strVal(cons.value.str);
         const char *internedStr = importedStringPool_.emplace(strVal).first->c_str();
         newCons.value.str = internedStr;
       } else {
-        // int/float/bool values are stored directly in union
         newCons.value = cons.value;
       }
       mergedCode.constants.emplace_back(newCons);
     }
 
-    mergedCode.insts = code.insts;  // Instructions may need symbol offset adjustment (future work)
+    mergedCode.insts = code.insts;
     mergedCode.argNames = code.argNames;
-    mergedCode.argIndexes = code.argIndexes;  // May need adjustment
+    mergedCode.argIndexes = code.argIndexes;
     mergedCode.argTypes = code.argTypes;
     mergedCode.argDefaults = code.argDefaults;
 
     size_t mergedCodeIndex = codes_.size();
     codes_.emplace_back(std::move(mergedCode));
 
-    // For functions and classes: add symbol to global pool and define instruction
+    // For functions and classes: add symbol to global pool
     if (code.type == CodeFunction || code.type == CodeClass) {
-      // Extract the base name (without className:: prefix for methods)
       std::string exportName = code.name;
       size_t colonPos = exportName.find("::");
       if (colonPos != std::string::npos) {
-        exportName = exportName.substr(0, colonPos);  // Just the class name for methods
+        exportName = exportName.substr(0, colonPos);
+      }
+
+      // Determine final symbol name:
+      // - Single symbol with alias: use alias
+      // - Single symbol without alias: use symbol name
+      // - Module import: use namespace.symbol
+      std::string finalSymbolName;
+      if (isSingleSymbolImport) {
+        finalSymbolName = (alias != nullptr) ? *alias : *symbolName;
+      } else {
+        finalSymbolName = namespaceName + "." + exportName;
       }
 
       // Add to global symbol pool
-      ssize_t symIndex = FindGlobalSymbolIndex(exportName);
+      ssize_t symIndex = FindGlobalSymbolIndex(finalSymbolName);
       if (symIndex == -1) {
         symIndex = symbolPool(0).size();
-        symbolPool(0).emplace_back(exportName);
+        symbolPool(0).emplace_back(finalSymbolName);
       }
 
-      // Add DefineFunc/DefineClass instruction at current position (module level)
+      // Add DefineFunc/DefineClass instruction
       Inst defineInst = (code.type == CodeFunction) ? Inst_DefineFunc : Inst_DefineClass;
       InstCall defineCall = {.inst = defineInst, .offset = static_cast<ssize_t>(mergedCodeIndex), .lineno = lineno};
       AddInstruction(defineCall);
 
-      // Add StoreGlobal to make the symbol accessible
+      // Add StoreGlobal
       InstCall storeGlobal = {.inst = Inst_StoreGlobal, .offset = symIndex, .lineno = lineno};
       AddInstruction(storeGlobal);
 
-      // Track this symbol index to skip its StoreGlobal in module-level code copy
       importedFuncSymIndexes.insert(symIndex);
 
-      LOG_OUT << "Imported " << ToStr(code.type) << " '" << exportName << "' from " << moduleName
-              << ", codeIndex=" << mergedCodeIndex << ", symIndex=" << symIndex;
+      // Track in namespace info for module-level imports
+      if (!isSingleSymbolImport) {
+        moduleNamespaces_[namespaceName].functions[exportName] = mergedCodeIndex;
+        moduleNamespaces_[namespaceName].symbols[exportName] = symIndex;
+      }
+
+      LOG_OUT << "Imported " << ToStr(code.type) << " '" << finalSymbolName << "' from " << moduleName;
     }
   }
 
-  // Now process module-level variables with proper symbol pool remapping
+  // Process module-level variables with proper symbol pool remapping
   const auto &moduleCode = moduleCodes[0];
   auto &globalSymbolPool = symbolPool(0);
 
-  // Build symbol remapping table: old index -> new index
+  // Build symbol remapping table
   std::vector<ssize_t> symbolRemap(moduleCode.symbols.size(), -1);
   for (size_t i = 0; i < moduleCode.symbols.size(); ++i) {
     const auto &sym = moduleCode.symbols[i];
-    ssize_t newIndex = FindGlobalSymbolIndex(sym);
+
+    // For single symbol import, only remap matching symbol
+    if (isSingleSymbolImport && sym != *symbolName) {
+      continue;
+    }
+
+    // Determine final symbol name
+    std::string finalSymbolName;
+    if (isSingleSymbolImport) {
+      finalSymbolName = (alias != nullptr) ? *alias : *symbolName;
+    } else {
+      finalSymbolName = namespaceName + "." + sym;
+    }
+
+    ssize_t newIndex = FindGlobalSymbolIndex(finalSymbolName);
     if (newIndex == -1) {
       newIndex = globalSymbolPool.size();
-      globalSymbolPool.emplace_back(sym);
+      globalSymbolPool.emplace_back(finalSymbolName);
     }
     symbolRemap[i] = newIndex;
-    LOG_OUT << "Symbol remap: " << sym << " [" << i << "] -> [" << newIndex << "]";
+
+    // Track in namespace info for module-level imports
+    if (!isSingleSymbolImport) {
+      moduleNamespaces_[namespaceName].symbols[sym] = newIndex;
+    }
+
+    LOG_OUT << "Symbol remap: " << sym << " [" << i << "] -> [" << newIndex << "] (" << finalSymbolName << ")";
   }
 
-  // Build constant remapping table: old index -> new index
-  // All constants use string representations (const char* str) that need deep-copy
+  // Build constant remapping table
   std::vector<ssize_t> constantRemap(moduleCode.constants.size(), -1);
   for (size_t i = 0; i < moduleCode.constants.size(); ++i) {
     const auto &cons = moduleCode.constants[i];
     ssize_t newIndex = -1;
 
-    // Deep-copy string representation using importedStringPool_
     std::string strVal(cons.value.str != nullptr ? cons.value.str : "");
 
-    // Search for existing constant with same type and value
     for (size_t j = 0; j < CurrentCode().constants.size(); ++j) {
       const auto &existingCons = CurrentCode().constants[j];
       if (existingCons.type == cons.type && existingCons.value.str != nullptr &&
@@ -834,14 +908,12 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
     }
 
     if (newIndex == -1) {
-      // Create new constant with interned string
       newIndex = CurrentCode().constants.size();
       Constant newCons;
       newCons.type = cons.type;
       const char *internedStr = importedStringPool_.emplace(strVal).first->c_str();
       newCons.value.str = internedStr;
       CurrentCode().constants.emplace_back(newCons);
-      LOG_OUT << "Added constant [" << newIndex << "]: type=" << cons.type << ", value='" << strVal << "'";
     }
 
     constantRemap[i] = newIndex;
@@ -851,7 +923,6 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
   for (const auto &inst : moduleCode.insts) {
     InstCall newInst = inst;
 
-    // Remap symbol offsets for instructions that reference symbols
     switch (inst.inst) {
       case Inst_LoadConst:
         if (inst.offset >= 0 && inst.offset < static_cast<ssize_t>(constantRemap.size())) {
@@ -859,11 +930,13 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
         }
         break;
       case Inst_StoreGlobal:
-        // Skip StoreGlobal for imported function symbols (we already generated these)
         if (inst.offset >= 0 && inst.offset < static_cast<ssize_t>(symbolRemap.size())) {
           ssize_t newSymIndex = symbolRemap[inst.offset];
+          if (newSymIndex == -1) {
+            // Symbol not imported (filtered out)
+            continue;
+          }
           if (importedFuncSymIndexes.count(newSymIndex)) {
-            LOG_OUT << "Skipping StoreGlobal for imported function symbol: " << newSymIndex;
             continue;
           }
           newInst.offset = newSymIndex;
@@ -875,24 +948,23 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
       case Inst_LoadName:
       case Inst_StoreName:
         if (inst.offset >= 0 && inst.offset < static_cast<ssize_t>(symbolRemap.size())) {
-          newInst.offset = symbolRemap[inst.offset];
+          ssize_t newSymIndex = symbolRemap[inst.offset];
+          if (newSymIndex == -1) {
+            continue;
+          }
+          newInst.offset = newSymIndex;
         }
         break;
       case Inst_DefineFunc:
-        // DefineFunc offsets reference code indexes, which were already merged above
-        // Skip these as functions were already processed in the loop above
         continue;
       default:
-        // Most instructions don't need remapping (BinaryAdd, DoCall, etc.)
         break;
     }
 
     AddInstruction(newInst);
-    LOG_OUT << "Remapped instruction: " << GetInstStr(inst.inst) << " [" << inst.offset << "] -> [" << newInst.offset << "]";
   }
 
-  LOG_OUT << "Module '" << moduleName << "' imported successfully, merged " << (codes_.size() - codeOffset)
-          << " codes and " << moduleCode.insts.size() << " module-level instructions";
+  LOG_OUT << "Module '" << moduleName << "' imported successfully";
 
   return true;
 }
@@ -999,11 +1071,34 @@ bool Compiler::CompileAttribute(ExprConstPtr expr) {
   const auto &attr = expr->expr.Attribute.attribute;
   const auto lineno = expr->lineStart;
 
-  // Check if this is 'this.attr' inside a method
+  // Check if entity is a namespace (e.g., ma.PI where ma is an imported namespace)
   if (entity->type == ExprType_Name) {
     const auto &entityName = *entity->expr.Name.identifier;
+
+    // Check if this is a namespace
+    auto nsIter = moduleNamespaces_.find(entityName);
+    if (nsIter != moduleNamespaces_.end()) {
+      // Namespace access: load namespace.symbol directly from global pool
+      if (attr->type == ExprType_Name) {
+        const auto &attrName = *attr->expr.Name.identifier;
+        std::string fullSymbolName = entityName + "." + attrName;
+
+        ssize_t symIndex = FindGlobalSymbolIndex(fullSymbolName);
+        if (symIndex == -1) {
+          CompileMessage(parser_->filename(), lineno, expr->columnStart,
+                         "error: symbol '" + attrName + "' not found in namespace '" + entityName + "'");
+          exit(EXIT_FAILURE);
+        }
+
+        InstCall loadGlobal = {.inst = Inst_LoadGlobal, .offset = symIndex, .lineno = lineno};
+        AddInstruction(loadGlobal);
+        LOG_OUT << "Load namespace symbol: " << fullSymbolName << " [" << symIndex << "]";
+        return true;
+      }
+    }
+
+    // Check if this is 'this.attr' inside a method
     if (entityName == "this") {
-      // Load 'this' (the object) from local scope
       ssize_t thisIndex = FindSymbolIndex("this");
       if (thisIndex == -1) {
         CompileMessage(parser_->filename(), lineno, expr->columnStart, "error: 'this' not defined in current context");
@@ -1012,7 +1107,6 @@ bool Compiler::CompileAttribute(ExprConstPtr expr) {
       InstCall loadThis = {.inst = Inst_LoadLocal, .offset = thisIndex, .lineno = lineno};
       AddInstruction(loadThis);
 
-      // Load attribute
       if (attr->type == ExprType_Name) {
         const auto &attrName = *attr->expr.Name.identifier;
         ssize_t attrIndex = symbolPool(CurrentCodeIndex()).size();
@@ -1069,6 +1163,54 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
   // Not CallExprHandler(expr->expr.Call.function) to LoadLocal, but LoadGlobal
   // for function name.
   const auto &funcNameExpr = expr->expr.Call.function;
+
+  // Handle namespace function calls: ma.add(10, 20)
+  if (funcNameExpr->type == ExprType_Attribute) {
+    const auto &entity = funcNameExpr->expr.Attribute.entity;
+    const auto &attr = funcNameExpr->expr.Attribute.attribute;
+
+    // Check if this is a namespace function call
+    if (entity->type == ExprType_Name && attr->type == ExprType_Name) {
+      const auto &namespaceName = *entity->expr.Name.identifier;
+      const auto &funcName = *attr->expr.Name.identifier;
+
+      auto nsIter = moduleNamespaces_.find(namespaceName);
+      if (nsIter != moduleNamespaces_.end()) {
+        // Namespace function call
+        std::string fullFuncName = namespaceName + "." + funcName;
+        ssize_t funcIndex = FindGlobalSymbolIndex(fullFuncName);
+        if (funcIndex == -1) {
+          CompileMessage(parser_->filename(), funcNameExpr->lineStart, funcNameExpr->columnStart,
+                         "error: function '" + funcName + "' not found in namespace '" + namespaceName + "'");
+          exit(EXIT_FAILURE);
+        }
+
+        // Load function slot
+        const auto lineno = funcNameExpr->lineStart;
+        InstCall loadFunc = {.inst = Inst_LoadGlobal, .offset = funcIndex, .lineno = lineno};
+        AddInstruction(loadFunc);
+
+        // Push arguments
+        CallExprHandler(expr->expr.Call.list);
+        const auto argsLen = expr->expr.Call.list->expr.List.len;
+
+        // DoCall
+        InstCall call = {.inst = Inst_DoCall, .offset = static_cast<ssize_t>(argsLen), .lineno = expr->lineStart};
+        AddInstruction(call);
+        LOG_OUT << "Call namespace function: " << fullFuncName << " with " << argsLen << " args";
+        return true;
+      }
+    }
+
+    // Not a namespace call - handle as regular attribute call (method call)
+    CallExprHandler(funcNameExpr);  // This will push the function/method slot
+    CallExprHandler(expr->expr.Call.list);
+    const auto argsLen = expr->expr.Call.list->expr.List.len;
+    InstCall call = {.inst = Inst_DoCall, .offset = static_cast<ssize_t>(argsLen), .lineno = expr->lineStart};
+    AddInstruction(call);
+    return true;
+  }
+
   if (funcNameExpr->type == ExprType_Name) {
     const auto &funcName = *funcNameExpr->expr.Name.identifier;
     const auto lineno = funcNameExpr->lineStart;

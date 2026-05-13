@@ -800,15 +800,24 @@ static inline StmtPtr MakeModuleStmt(const Stmts &body) {
   RETURN_AND_TRACE_STMT_NODE(stmt);
 }
 
-static inline StmtPtr MakeImportStmt(ExprConstPtr module_name) {
+static inline StmtPtr MakeImportStmt(ExprConstPtr module_name, ExprConstPtr symbol_name = nullptr, ExprConstPtr alias = nullptr) {
   StmtPtr stmt = NewStmt();
   stmt->type = StmtType_Import;
   stmt->stmt.Import.module_name = module_name;
+  stmt->stmt.Import.symbol_name = symbol_name;
+  stmt->stmt.Import.alias = alias;
   if (module_name != nullptr) {
     stmt->lineStart = module_name->lineStart;
     stmt->lineEnd = module_name->lineEnd;
     stmt->columnStart = module_name->columnStart;
     stmt->columnEnd = module_name->columnEnd;
+  }
+  if (alias != nullptr) {
+    stmt->lineEnd = alias->lineEnd;
+    stmt->columnEnd = alias->columnEnd;
+  } else if (symbol_name != nullptr) {
+    stmt->lineEnd = symbol_name->lineEnd;
+    stmt->columnEnd = symbol_name->columnEnd;
   }
   RETURN_AND_TRACE_STMT_NODE(stmt);
 }

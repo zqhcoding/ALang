@@ -188,6 +188,14 @@ class Compiler {
 
   // String pool for imported constants (stable string storage)
   std::set<std::string> importedStringPool_;
+
+  // Track imported module namespaces: namespaceName -> {moduleName, symbolIndexes}
+  struct ModuleNamespaceInfo {
+    std::string moduleName;           // Original module name
+    std::map<std::string, ssize_t> symbols;  // symbolName -> globalSymbolIndex
+    std::map<std::string, size_t> functions; // functionName -> codeIndex
+  };
+  std::map<std::string, ModuleNamespaceInfo> moduleNamespaces_;
 };
 
 class CompilerNodeVisitor : public NodeVisitor {

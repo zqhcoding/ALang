@@ -714,15 +714,44 @@ StmtPtr Parser::ParsePass() {
 StmtPtr Parser::ParseImport() {
   if (StmtPattern::ImportPattern::Match(CurrentToken())) {
     RemoveToken();  // import
+
+    // Parse module name (first identifier)
     ExprConstPtr module_name = ParseIdentifier();
     if (module_name == nullptr) {
       std::stringstream ss;
-      ss << "warning: invalid import statement, expected module name: ";
+      ss << "error: invalid import statement, expected module name: ";
       ss << (Finish() ? ToString(PreviousToken()) : ToString(CurrentToken()));
       CompileMessage(LineString(), ss.str());
       exit(EXIT_FAILURE);
     }
-    return MakeImportStmt(module_name);
+
+    // Check for '.' (import module.symbol)
+    ExprConstPtr symbol_name = nullptr;
+    if (CurrentToken()->type == TokenType_Separator && CurrentToken()->data.sp == SpId_Dot) {
+      RemoveToken();  // .
+      symbol_name = ParseIdentifier();
+      if (symbol_name == nullptr) {
+        std::stringstream ss;
+        ss << "error: invalid import statement, expected symbol name after '.'";
+        CompileMessage(LineString(), ss.str());
+        exit(EXIT_FAILURE);
+      }
+    }
+
+    // Check for 'as' keyword
+    ExprConstPtr alias = nullptr;
+    if (CurrentToken()->type == TokenType_Keyword && CurrentToken()->data.kw == KwId_as) {
+      RemoveToken();  // as
+      alias = ParseIdentifier();
+      if (alias == nullptr) {
+        std::stringstream ss;
+        ss << "error: invalid import statement, expected alias name after 'as'";
+        CompileMessage(LineString(), ss.str());
+        exit(EXIT_FAILURE);
+      }
+    }
+
+    return MakeImportStmt(module_name, symbol_name, alias);
   }
   return nullptr;
 }
