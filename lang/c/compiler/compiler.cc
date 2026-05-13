@@ -142,13 +142,16 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
     return true;
   } else if (target->type == ExprType_Attribute) {
     // Attribute assignment: obj.attr = value or this.attr = value
+    // Stack order: [object, value] with value on top
     const auto &entity = target->expr.Attribute.entity;
     const auto &attr = target->expr.Attribute.attribute;
 
     if (entity->type == ExprType_Name) {
       const auto &entityName = *entity->expr.Name.identifier;
       if (entityName == "this") {
-        // Load 'this' object first, then push value (for StoreAttr: object below value)
+        // Value is already on stack from CallExprHandler(stmt->stmt.Assign.value) above
+        // Stack: [..., value]
+        // We need: [object, value] -> so load object AFTER value is on stack
         ssize_t thisIndex = FindSymbolIndex("this");
         if (thisIndex == -1) {
           CompileMessage(parser_->filename(), lineno, target->columnStart, "error: 'this' not defined");
@@ -156,17 +159,12 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
         }
         InstCall loadThis = {.inst = Inst_LoadLocal, .offset = thisIndex, .lineno = lineno};
         AddInstruction(loadThis);
+        // Now stack: [..., value, object] - wrong order!
+        // VM InstStoreAttr expects: [object, value] with value on top
+        // We need to swap, but no swap instruction
+        // Change VM InstStoreAttr to handle [value, object] order instead
 
-        // Swap stack: value is currently on top, need to swap with object
-        // Actually, value was already pushed before this block, so stack is: [..., value]
-        // We load 'this' so stack becomes: [..., value, this]
-        // But InstStoreAttr expects: [..., object, value]
-        // We need to swap them - but VM doesn't have Swap instruction
-        // Alternative: reload value onto stack after loading object
-        // Stack: [..., value, this] -> we pop value and keep it, then push it back after this
-        // For simplicity, change InstStoreAttr to expect: [value, object] instead
-
-        // Store attribute - now stack should be [value, object] with value on top
+        // Store attribute
         if (attr->type == ExprType_Name) {
           const auto &attrName = *attr->expr.Name.identifier;
           ssize_t attrIndex = symbolPool(CurrentCodeIndex()).size();
@@ -498,10 +496,19 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
           CallStmtHandler(methodStmt.body[j]);
         }
 
-        // Add implicit return if needed
-        if (lastInst_.inst != Inst_ReturnVal) {
-          InstCall ret = {.inst = Inst_ReturnVal, .offset = -1, .lineno = methodName->lineStart};
-          AddInstruction(ret);
+        // Constructors should return 'this' object
+        if (mName == className) {
+          // Load 'this' and return it
+          InstCall loadThis = {.inst = Inst_LoadLocal, .offset = thisIndex, .lineno = methodName->lineStart};
+          AddInstruction(loadThis);
+          InstCall retThis = {.inst = Inst_ReturnVal, .offset = 0, .lineno = methodName->lineStart};
+          AddInstruction(retThis);
+        } else {
+          // Add implicit return void if needed
+          if (lastInst_.inst != Inst_ReturnVal) {
+            InstCall ret = {.inst = Inst_ReturnVal, .offset = -1, .lineno = methodName->lineStart};
+            AddInstruction(ret);
+          }
         }
 
         codeStack_.pop();
