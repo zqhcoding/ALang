@@ -286,6 +286,7 @@ class VM {
   void InstNewObject(ssize_t offset);
   void InstLoadAttr(ssize_t offset);
   void InstStoreAttr(ssize_t offset);
+  void InstLoadSubscript(ssize_t offset);
   void InstCallMethod(ssize_t offset);
 
   void PrepareArguments(Frame &topFrame, const std::vector<Argument> &args);

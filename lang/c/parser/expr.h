@@ -126,6 +126,18 @@ static inline bool Match(TokenConstPtr token) {
 }
 }  // namespace AttributePattern
 
+namespace SubscriptPattern {
+static inline bool Match(TokenConstPtr token) {
+  if (token == nullptr) {
+    return false;
+  }
+  if (token->type == TokenType_Separator && token->data.sp == SpId_LeftBracket) {
+    return true;
+  }
+  return false;
+}
+}  // namespace SubscriptPattern
+
 namespace ListPattern {
 static inline bool MatchStart(TokenConstPtr token) {
   if (token == nullptr) {
@@ -389,6 +401,18 @@ static inline ExprPtr MakeAttributeExpr(ExprConstPtr entity, ExprConstPtr attrib
   expr->lineEnd = attribute->lineEnd;
   expr->columnStart = entity->columnStart;
   expr->columnEnd = attribute->columnEnd;
+  RETURN_AND_TRACE_EXPR_NODE(expr);
+}
+
+static inline ExprPtr MakeSubscriptExpr(ExprConstPtr entity, ExprConstPtr index) {
+  ExprPtr expr = NewExpr();
+  expr->type = ExprType_Subscript;
+  expr->expr.Subscript.entity = entity;
+  expr->expr.Subscript.index = index;
+  expr->lineStart = entity->lineStart;
+  expr->lineEnd = index->lineEnd;
+  expr->columnStart = entity->columnStart;
+  expr->columnEnd = index->columnEnd;
   RETURN_AND_TRACE_EXPR_NODE(expr);
 }
 }  // namespace parser

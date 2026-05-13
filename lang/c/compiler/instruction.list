@@ -47,4 +47,5 @@ INSTRUCTION(DefineClass) // Define a new class with method definitions.
 INSTRUCTION(NewObject)   // Create a new object instance from class.
 INSTRUCTION(LoadAttr)    // Load attribute from object (obj.attr).
 INSTRUCTION(StoreAttr)   // Store attribute to object (obj.attr = val).
+INSTRUCTION(LoadSubscript) // Load element from array/list (arr[index]).
 INSTRUCTION(CallMethod)  // Call method on object.

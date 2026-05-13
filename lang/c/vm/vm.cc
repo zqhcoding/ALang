@@ -864,6 +864,49 @@ void VM::InstStoreAttr(ssize_t offset) {
   LOG_OUT << "Stored attr: " << attrName << " = " << ToString(valueSlot);
 }
 
+// Load element from array/list (arr[index])
+// Stack order: [array, index] with index on top
+void VM::InstLoadSubscript(ssize_t offset) {
+  LOG_OUT << "offset: " << offset;
+
+  if (CurrentStack().size() < 2) {
+    CompileMessage(filename(), 0, 0, "error: need array and index for LoadSubscript. stack size: " + std::to_string(CurrentStack().size()));
+    exit(EXIT_FAILURE);
+  }
+
+  // Index is on top, array is below
+  const auto &indexSlot = CurrentStack().back();
+  const auto &arraySlot = *(CurrentStack().rbegin() + 1);
+
+  if (arraySlot.type != SlotObject) {
+    CompileMessage(filename(), 0, 0, "error: expected object slot for array subscript, got: " + std::string(GetSlotTypeStr(arraySlot)));
+    exit(EXIT_FAILURE);
+  }
+
+  if (indexSlot.type != SlotInt) {
+    CompileMessage(filename(), 0, 0, "error: expected integer index for subscript, got: " + std::string(GetSlotTypeStr(indexSlot)));
+    exit(EXIT_FAILURE);
+  }
+
+  Object* arrayObj = static_cast<Object*>(arraySlot.value.addr);
+  ssize_t index = indexSlot.value.int_;
+
+  // Array elements stored as numbered attributes (e.g., "0", "1", "2", ...)
+  // Use 1-based indexing (matching A-Lang .get() behavior)
+  std::string indexStr = std::to_string(index);
+  auto elemIter = arrayObj->attrs.find(indexStr);
+  if (elemIter == arrayObj->attrs.end()) {
+    CompileMessage(filename(), 0, 0, "error: array index out of bounds: " + indexStr);
+    exit(EXIT_FAILURE);
+  }
+
+  // Pop index and array, push element value
+  CurrentStack().pop_back();  // pop index
+  CurrentStack().pop_back();  // pop array
+  CurrentStack().emplace_back(elemIter->second);
+  LOG_OUT << "Loaded subscript: arr[" << index << "] = " << ToString(elemIter->second);
+}
+
 // Call method on object
 // Stack order: [object, methodName, args...] with args on top
 void VM::InstCallMethod(ssize_t offset) {

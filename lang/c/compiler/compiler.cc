@@ -1248,8 +1248,28 @@ bool Compiler::CompileAttribute(ExprConstPtr expr) {
 }
 
 bool Compiler::CompileSubscript(ExprConstPtr expr) {
+  CHECK_IF_NULL(expr);
   LOG_OUT << ToString(expr);
-  return false;
+  if (expr->type != ExprType_Subscript) {
+    return false;
+  }
+
+  const auto &entity = expr->expr.Subscript.entity;
+  const auto &index = expr->expr.Subscript.index;
+  const auto lineno = expr->lineStart;
+
+  // Load array object
+  CallExprHandler(entity);
+
+  // Load index
+  CallExprHandler(index);
+
+  // Generate subscript instruction
+  InstCall loadSubscript = {.inst = Inst_LoadSubscript, .offset = 0, .lineno = lineno};
+  AddInstruction(loadSubscript);
+  LOG_OUT << "Load subscript: arr[index]";
+
+  return true;
 }
 
 bool Compiler::CompileList(ExprConstPtr expr) {

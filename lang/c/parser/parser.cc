@@ -170,12 +170,41 @@ ExprPtr Parser::ParseCallAndAttribute() {
   ExprPtr call = expr;
   for (EVER) {
     call = ParseCall(call);
+    call = ParseSubscript(call);
     ExprPtr attr = ParseAttribute(call);
     if (attr == call) {
       return call;
     }
     call = attr;
   }
+}
+
+// Return input as output if not match any token.
+ExprPtr Parser::ParseSubscript(ExprPtr entity) {
+  if (entity == nullptr) {
+    return nullptr;
+  }
+  // Check for subscript syntax: entity[index]
+  ExprPtr sub = entity;
+  while (ExprPattern::SubscriptPattern::Match(CurrentToken())) {
+    // Expect '[' token
+    if (CurrentToken()->type == TokenType_Separator && CurrentToken()->data.sp == SpId_LeftBracket) {
+      RemoveToken();  // consume '['
+      ExprPtr index = ParseExpr();
+      if (index == nullptr) {
+        return nullptr;
+      }
+      // Expect ']' token
+      if (CurrentToken()->type != TokenType_Separator || CurrentToken()->data.sp != SpId_RightBracket) {
+        return nullptr;
+      }
+      RemoveToken();  // consume ']'
+      sub = MakeSubscriptExpr(sub, index);
+    } else {
+      break;
+    }
+  }
+  return sub;
 }
 
 // Return input as output if not match any token.

@@ -179,6 +179,10 @@ typedef struct ExprNode {
       ExprConstPtr entity{nullptr};
       ExprConstPtr attribute{nullptr};
     } Attribute;
+    struct {
+      ExprConstPtr entity{nullptr};
+      ExprConstPtr index{nullptr};
+    } Subscript;
   } expr;
   int lineStart;
   int lineEnd;

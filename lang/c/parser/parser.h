@@ -52,6 +52,7 @@ class Parser {
   ExprPtr ParseMultiplicative();
   ExprPtr ParseUnary();
   ExprPtr ParseAttribute(ExprPtr entity);
+  ExprPtr ParseSubscript(ExprPtr entity);
   ExprPtr ParseCall(ExprPtr func);
   ExprPtr ParseCallAndAttribute();
   ExprPtr ParseList();
