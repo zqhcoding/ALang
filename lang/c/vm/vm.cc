@@ -267,6 +267,10 @@ BINARY_OP(Sub, -)  // VM::InstBinarySub
 BINARY_OP(Mul, *)  // VM::InstBinaryMul
 BINARY_OP(Div, /)  // VM::InstBinaryDiv
 
+// Unary operations
+UNARY_MINUS_OP()  // VM::InstUnaryMinus
+UNARY_NOT_OP()    // VM::InstUnaryNot
+
 // Call a function or graph by function/graph slot and argument slots, and
 // create a new frame. The first(reverse stack) slot is function/graph object
 // created by DefineFunc/DefineGraph instruction. The left slot is arguments.

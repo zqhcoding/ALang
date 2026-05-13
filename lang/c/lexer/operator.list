@@ -22,6 +22,7 @@ OPERATOR(GreaterEqual) // >=
 OPERATOR(LessEqual)    // <=
 OPERATOR(LogicalOr)    // ||
 OPERATOR(LogicalAnd)   // &&
+OPERATOR(LogicalNot)   // not (keyword-based, no symbol)
 OPERATOR(ShiftRight)   // >>
 OPERATOR(ShiftLeft)    // <<
 OPERATOR(AddAssign)    // +=

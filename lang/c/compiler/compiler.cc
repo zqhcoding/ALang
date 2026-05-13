@@ -1136,8 +1136,40 @@ bool Compiler::CompileBinary(ExprConstPtr expr) {
 }
 
 bool Compiler::CompileUnary(ExprConstPtr expr) {
+  CHECK_IF_NULL(expr);
   LOG_OUT << ToString(expr);
-  return false;
+  if (expr->type != ExprType_Unary) {
+    return false;
+  }
+
+  const auto &operand = expr->expr.Unary.operand;
+  const auto op = expr->expr.Unary.op;
+  const auto lineno = expr->lineStart;
+
+  // Compile operand
+  CallExprHandler(operand);
+
+  // Generate unary instruction based on operator
+  switch (op) {
+    case OpId_Sub: {
+      // Unary minus: -x
+      InstCall call = {.inst = Inst_UnaryMinus, .offset = 0, .lineno = lineno};
+      AddInstruction(call);
+      break;
+    }
+    case OpId_LogicalNot: {
+      // Logical not: not x (need to check if this OpId exists)
+      InstCall call = {.inst = Inst_UnaryNot, .offset = 0, .lineno = lineno};
+      AddInstruction(call);
+      break;
+    }
+    default: {
+      LOG_ERROR << "Unsupported unary operator: " << op;
+      return false;
+    }
+  }
+
+  return true;
 }
 
 bool Compiler::CompileAttribute(ExprConstPtr expr) {

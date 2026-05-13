@@ -139,7 +139,18 @@ ExprPtr Parser::ParseMultiplicative() {
   return left;
 }
 
-ExprPtr Parser::ParseUnary() { return ParseCallAndAttribute(); }
+ExprPtr Parser::ParseUnary() {
+  // Check for unary operators: - (minus)
+  if (CurrentToken()->type == TokenType_Operator && CurrentToken()->data.op == OpId_Sub) {
+    TokenConstPtr op = GetToken();  // consume '-' operator
+    ExprPtr operand = ParseUnary();  // recursive for nested unary
+    if (operand == nullptr) {
+      return nullptr;
+    }
+    return MakeUnaryExpr(op, operand);
+  }
+  return ParseCallAndAttribute();
+}
 
 ExprPtr Parser::ParseCallAndAttribute() {
   ExprPtr expr = ParseIdentifier();
