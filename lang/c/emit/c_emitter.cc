@@ -904,6 +904,9 @@ void CEmitter::EmitStmt(StmtConstPtr stmt) {
     case StmtType_Pass:
       EmitPass(stmt);
       break;
+    case StmtType_Import:
+      EmitImport(stmt);
+      break;
     case StmtType_Expr:
       EmitExprStmt(stmt);
       break;
@@ -1839,6 +1842,22 @@ void CEmitter::EmitPass(StmtConstPtr stmt) {
   // Pass statement - emit as empty statement or comment
   EmitIndent();
   output_ << "/* pass */;\n";
+}
+
+void CEmitter::EmitImport(StmtConstPtr stmt) {
+  if (stmt == nullptr || stmt->type != StmtType_Import) {
+    return;
+  }
+  // Import statement - generate include or extern declarations
+  // For now, emit as comment placeholder for future module linking
+  std::string moduleName = "";
+  if (stmt->stmt.Import.module_name != nullptr &&
+      stmt->stmt.Import.module_name->type == ExprType_Name) {
+    moduleName = *stmt->stmt.Import.module_name->expr.Name.identifier;
+  }
+  EmitIndent();
+  output_ << "/* import " << moduleName << " */\n";
+  // Could generate: #include \"" << moduleName << ".h\" in future
 }
 
 void CEmitter::EmitExprStmt(StmtConstPtr stmt) {

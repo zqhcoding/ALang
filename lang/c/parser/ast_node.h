@@ -129,6 +129,9 @@ typedef struct StmtNode {
       size_t len{0};
       StmtConstPtr *body{nullptr};
     } While;
+    struct {
+      ExprConstPtr module_name{nullptr};
+    } Import;
   } stmt;
   int lineStart{-1};
   int lineEnd{-1};

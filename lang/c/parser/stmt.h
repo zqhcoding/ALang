@@ -452,6 +452,18 @@ static inline bool MatchStdCout(TokenConstPtr token) {
   return false;
 }
 }  // namespace StdCinCoutPattern
+
+namespace ImportPattern {
+static inline bool Match(TokenConstPtr token) {
+  if (token == nullptr) {
+    return false;
+  }
+  if (token->type == TokenType_Keyword && token->data.kw == KwId_import) {
+    return true;
+  }
+  return false;
+}
+}  // namespace ImportPattern
 }  // namespace StmtPattern
 
 #ifdef DEBUG
@@ -784,6 +796,19 @@ static inline StmtPtr MakeModuleStmt(const Stmts &body) {
     stmt->lineEnd = body.back()->lineEnd;
     stmt->columnStart = body.front()->columnStart;
     stmt->columnEnd = body.back()->columnEnd;
+  }
+  RETURN_AND_TRACE_STMT_NODE(stmt);
+}
+
+static inline StmtPtr MakeImportStmt(ExprConstPtr module_name) {
+  StmtPtr stmt = NewStmt();
+  stmt->type = StmtType_Import;
+  stmt->stmt.Import.module_name = module_name;
+  if (module_name != nullptr) {
+    stmt->lineStart = module_name->lineStart;
+    stmt->lineEnd = module_name->lineEnd;
+    stmt->columnStart = module_name->columnStart;
+    stmt->columnEnd = module_name->columnEnd;
   }
   RETURN_AND_TRACE_STMT_NODE(stmt);
 }

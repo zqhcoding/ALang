@@ -34,6 +34,21 @@ else
     echo "Warning: test_framework.py not found"
 fi
 
+# Run import tests
+if [ -f "test_import.py" ]; then
+    echo "Running test_import.py..."
+    python3 test_import.py
+    IMPORT_RESULT=$?
+    if [ $IMPORT_RESULT -eq 0 ]; then
+        echo
+        echo "✓ Import tests passed"
+    else
+        echo
+        echo "✗ Import tests FAILED"
+        exit 1
+    fi
+fi
+
 echo
 echo "========================================="
 echo "  C Emitter Examples"

@@ -706,6 +706,22 @@ StmtPtr Parser::ParsePass() {
   return nullptr;
 }
 
+StmtPtr Parser::ParseImport() {
+  if (StmtPattern::ImportPattern::Match(CurrentToken())) {
+    RemoveToken();  // import
+    ExprConstPtr module_name = ParseIdentifier();
+    if (module_name == nullptr) {
+      std::stringstream ss;
+      ss << "warning: invalid import statement, expected module name: ";
+      ss << (Finish() ? ToString(PreviousToken()) : ToString(CurrentToken()));
+      CompileMessage(LineString(), ss.str());
+      exit(EXIT_FAILURE);
+    }
+    return MakeImportStmt(module_name);
+  }
+  return nullptr;
+}
+
 StmtPtr Parser::ParseStdCinCout() {
   // >: or <:
   if (StmtPattern::StdCinCoutPattern::Match(CurrentToken())) {
@@ -779,6 +795,11 @@ StmtPtr Parser::ParserCode() {
   }
   // Pass statement.
   stmt = ParsePass();
+  if (stmt != nullptr || Finish()) {
+    return stmt;
+  }
+  // Import statement.
+  stmt = ParseImport();
   if (stmt != nullptr || Finish()) {
     return stmt;
   }
