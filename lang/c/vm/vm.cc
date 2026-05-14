@@ -412,12 +412,12 @@ void VM::InstCallIntrin(ssize_t offset) {
       Object* listObj = objectPool_.NewObject("list", 0);
 
       LOG_OUT << "Creating list, stack size: " << CurrentStack().size() << ", argsSize: " << argsSize;
-      // Store elements as numbered attributes (1-based for A-Lang .get() compatibility)
+      // Store elements as numbered attributes (0-based indexing, standard convention)
       // Elements are on stack in order they were pushed
       if (argsSize > 0) {
         auto argStartIndex = CurrentStack().size() - argsSize;
         for (size_t i = 0; i < argsSize; ++i) {
-          std::string indexStr = std::to_string(i + 1);  // 1-based for A-Lang .get() compatibility
+          std::string indexStr = std::to_string(i);  // 0-based indexing
           const auto& elemSlot = CurrentStack()[argStartIndex + i];
           LOG_OUT << "List elem[" << indexStr << "] type: " << GetSlotTypeStr(elemSlot) << ", value: " << ToString(elemSlot);
           listObj->attrs[indexStr] = elemSlot;
@@ -935,8 +935,7 @@ void VM::InstLoadSubscript(ssize_t offset) {
   Object* arrayObj = static_cast<Object*>(arraySlot.value.addr);
   ssize_t index = indexSlot.value.int_;
 
-  // Array elements stored as numbered attributes (e.g., "0", "1", "2", ...)
-  // Use 1-based indexing (matching A-Lang .get() behavior)
+  // Array elements stored as numbered attributes (0-based indexing)
   std::string indexStr = std::to_string(index);
   auto elemIter = arrayObj->attrs.find(indexStr);
   if (elemIter == arrayObj->attrs.end()) {
