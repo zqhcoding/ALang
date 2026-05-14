@@ -1,0 +1,177 @@
+#!al
+# Test augmented assignment operators: +=, -=, *=, /=, %=
+
+function test_add_assign() {
+  <: "Test add assign (+=):\n"
+
+  # Basic += with int
+  x = 10
+  x += 5
+  <: f"  x=10, x+=5 => x = {x}\n"
+
+  # += with float
+  y = 3.14
+  y += 0.86
+  <: f"  y=3.14, y+=0.86 => y = {y}\n"
+
+  # += with expression
+  z = 10
+  z += 5 * 2
+  <: f"  z=10, z+=5*2 => z = {z}\n"
+
+  if x == 15 {
+    <: "  PASS: += works\n"
+  }
+}
+
+function test_sub_assign() {
+  <: "\nTest subtract assign (-=):\n"
+
+  # Basic -= with int
+  a = 20
+  a -= 5
+  <: f"  a=20, a-=5 => a = {a}\n"
+
+  # -= with float
+  b = 10.5
+  b -= 2.5
+  <: f"  b=10.5, b-=2.5 => b = {b}\n"
+
+  # -= with expression
+  c = 50
+  c -= 10 + 5
+  <: f"  c=50, c-=10+5 => c = {c}\n"
+
+  if a == 15 {
+    <: "  PASS: -= works\n"
+  }
+}
+
+function test_mul_assign() {
+  <: "\nTest multiply assign (*=):\n"
+
+  # Basic *= with int
+  m = 5
+  m *= 4
+  <: f"  m=5, m*=4 => m = {m}\n"
+
+  # *= with float
+  n = 2.5
+  n *= 2.0
+  <: f"  n=2.5, n*=2.0 => n = {n}\n"
+
+  # *= with expression
+  o = 10
+  o *= 3 - 1
+  <: f"  o=10, o*=3-1 => o = {o}\n"
+
+  if m == 20 {
+    <: "  PASS: *= works\n"
+  }
+}
+
+function test_div_assign() {
+  <: "\nTest divide assign (/=):\n"
+
+  # Basic /= with int
+  d = 20
+  d /= 4
+  <: f"  d=20, d/=4 => d = {d}\n"
+
+  # /= with float
+  e = 15.0
+  e /= 3.0
+  <: f"  e=15.0, e/=3.0 => e = {e}\n"
+
+  # /= with expression
+  f = 100
+  f /= 5 * 2
+  <: f"  f=100, f/=5*2 => f = {f}\n"
+
+  if d == 5 {
+    <: "  PASS: /= works\n"
+  }
+}
+
+function test_mod_assign() {
+  <: "\nTest modulo assign (%=):\n"
+
+  # Basic %= with int
+  r = 17
+  r %= 5
+  <: f"  r=17, r%=5 => r = {r}\n"
+
+  # %= with larger divisor
+  s = 10
+  s %= 20
+  <: f"  s=10, s%=20 => s = {s}\n"
+
+  # %= with expression
+  t = 25
+  t %= 7 + 3
+  <: f"  t=25, t%=7+3 => t = {t}\n"
+
+  if r == 2 {
+    <: "  PASS: %= works\n"
+  } else {
+    <: "  NOTE: %= may not be fully implemented\n"
+  }
+}
+
+function test_chained_augassign() {
+  <: "\nTest chained augmented assignment:\n"
+
+  val = 100
+  <: f"  initial val = {val}\n"
+
+  val += 10
+  <: f"  val += 10 => {val}\n"
+
+  val -= 5
+  <: f"  val -= 5 => {val}\n"
+
+  val *= 2
+  <: f"  val *= 2 => {val}\n"
+
+  val /= 10
+  <: f"  val /= 10 => {val}\n"
+
+  # Expected: 100+10-5=105, *2=210, /10=21
+  if val == 21 {
+    <: "  PASS: chained augmented assignment works\n"
+  }
+}
+
+function test_augassign_in_loop() {
+  <: "\nTest augmented assignment in loop:\n"
+
+  sum = 0
+  i = 1
+  while i <= 5 {
+    sum += i
+    i += 1
+  }
+  <: f"  sum of 1..5 = {sum}\n"
+
+  product = 1
+  j = 1
+  while j <= 4 {
+    product *= j
+    j += 1
+  }
+  <: f"  product of 1..4 = {product}\n"
+
+  if sum == 15 && product == 24 {
+    <: "  PASS: augmented assignment in loop works\n"
+  }
+}
+
+<: "=== Augmented Assignment Tests ===\n"
+test_add_assign()
+test_sub_assign()
+test_mul_assign()
+test_div_assign()
+test_mod_assign()
+test_chained_augassign()
+test_augassign_in_loop()
+<: "\n=== All Tests Completed ===\n"

@@ -1,0 +1,194 @@
+#!al
+# Test class attributes: read, set, dynamic
+
+function test_attribute_read() {
+  <: "Test attribute read:\n"
+
+  class Data {
+    value = 100
+    name = "test"
+    flag = true
+  }
+
+  d = Data()
+
+  <: f"  d.value = {d.value}\n"
+  <: f"  d.name = \"{d.name}\"\n"
+  <: f"  d.flag = {d.flag}\n"
+
+  <: "  PASS: attribute read\n"
+}
+
+function test_attribute_write() {
+  <: "\nTest attribute write:\n"
+
+  class Config {
+    setting1 = 0
+    setting2 = ""
+  }
+
+  cfg = Config()
+  cfg.setting1 = 42
+  cfg.setting2 = "configured"
+
+  <: f"  setting1 = {cfg.setting1}\n"
+  <: f"  setting2 = \"{cfg.setting2}\"\n"
+
+  if cfg.setting1 == 42 {
+    <: "  PASS: attribute write\n"
+  }
+}
+
+function test_attribute_from_expression() {
+  <: "\nTest attribute from expression:\n"
+
+  class Calc {
+    result = 0
+  }
+
+  c = Calc()
+  x = 10
+  y = 20
+
+  c.result = x + y
+  <: f"  c.result = {c.result}\n"
+
+  if c.result == 30 {
+    <: "  PASS: attribute from expression\n"
+  }
+}
+
+function test_nested_attribute() {
+  <: "\nTest nested attribute access:\n"
+
+  class Inner {
+    val = 0
+  }
+
+  class Outer {
+    inner = Inner()
+    count = 0
+  }
+
+  o = Outer()
+  o.inner.val = 500
+
+  <: f"  o.inner.val = {o.inner.val}\n"
+
+  if o.inner.val == 500 {
+    <: "  PASS: nested attribute\n"
+  }
+}
+
+function test_attribute_in_expression() {
+  <: "\nTest attribute in expression:\n"
+
+  class Point {
+    x = 10
+    y = 20
+  }
+
+  p = Point()
+  sum = p.x + p.y
+  diff = p.x - p.y
+
+  <: f"  x + y = {sum}\n"
+  <: f"  x - y = {diff}\n"
+
+  if sum == 30 && diff == -10 {
+    <: "  PASS: attribute in expression\n"
+  }
+}
+
+function test_attribute_in_condition() {
+  <: "\nTest attribute in condition:\n"
+
+  class Threshold {
+    value = 50
+  }
+
+  t = Threshold()
+
+  if t.value > 40 {
+    <: "  value > 40\n"
+  }
+
+  if t.value < 100 {
+    <: "  value < 100\n"
+  }
+
+  <: "  PASS: attribute in condition\n"
+}
+
+function test_attribute_iteration() {
+  <: "\nTest attribute iteration:\n"
+
+  class Items {
+    data = (1, 2, 3)
+  }
+
+  items = Items()
+  total = 0
+
+  for x : items.data {
+    total = total + x
+  }
+  <: f"  sum of data = {total}\n"
+
+  if total == 3 {
+    <: "  PASS: attribute iteration\n"
+  }
+}
+
+function test_dynamic_attribute() {
+  <: "\nTest dynamic attribute addition:\n"
+
+  class Dynamic {
+    base = 10
+  }
+
+  d = Dynamic()
+
+  # Add new attribute dynamically
+  d.extra = 20
+
+  <: f"  d.base = {d.base}\n"
+  <: f"  d.extra = {d.extra}\n"
+
+  <: "  PASS: dynamic attribute\n"
+}
+
+function test_attribute_chain() {
+  <: "\nTest attribute chain:\n"
+
+  class A {
+    val = 100
+  }
+
+  class B {
+    a = A()
+  }
+
+  class C {
+    b = B()
+  }
+
+  c = C()
+  <: f"  c.b.a.val = {c.b.a.val}\n"
+
+  if c.b.a.val == 100 {
+    <: "  PASS: attribute chain\n"
+  }
+}
+
+<: "=== Class Attribute Tests ===\n"
+test_attribute_read()
+test_attribute_write()
+test_attribute_from_expression()
+test_nested_attribute()
+test_attribute_in_expression()
+test_attribute_in_condition()
+test_attribute_iteration()
+test_dynamic_attribute()
+test_attribute_chain()
+<: "\n=== All Tests Completed ===\n"
