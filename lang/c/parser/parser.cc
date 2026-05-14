@@ -140,14 +140,16 @@ ExprPtr Parser::ParseMultiplicative() {
 }
 
 ExprPtr Parser::ParseUnary() {
-  // Check for unary operators: - (minus)
-  if (CurrentToken()->type == TokenType_Operator && CurrentToken()->data.op == OpId_Sub) {
-    TokenConstPtr op = GetToken();  // consume '-' operator
-    ExprPtr operand = ParseUnary();  // recursive for nested unary
-    if (operand == nullptr) {
-      return nullptr;
+  // Check for unary operators: - (minus) and not (LogicalNot)
+  if (CurrentToken()->type == TokenType_Operator) {
+    if (CurrentToken()->data.op == OpId_Sub || CurrentToken()->data.op == OpId_LogicalNot) {
+      TokenConstPtr op = GetToken();  // consume operator
+      ExprPtr operand = ParseUnary();  // recursive for nested unary
+      if (operand == nullptr) {
+        return nullptr;
+      }
+      return MakeUnaryExpr(op, operand);
     }
-    return MakeUnaryExpr(op, operand);
   }
   return ParseCallAndAttribute();
 }

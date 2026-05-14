@@ -470,13 +470,15 @@ class VM {
     const auto &val = std::move(CurrentStack().back());                                                                  \
     CurrentStack().pop_back();                                                                                           \
     Slot result;                                                                                                         \
-    result.type = SlotInt;                                                                                               \
-    if (val.type == SlotInt) {                                                                                           \
-      result.value.int_ = (val.value.int_ == 0) ? 1 : 0;                                                                 \
+    result.type = SlotBool;                                                                                              \
+    if (val.type == SlotBool) {                                                                                          \
+      result.value.bool_ = !val.value.bool_;                                                                             \
+    } else if (val.type == SlotInt) {                                                                                    \
+      result.value.bool_ = (val.value.int_ == 0);                                                                        \
     } else if (val.type == SlotFloat) {                                                                                  \
-      result.value.int_ = (val.value.float_ == 0.0) ? 1 : 0;                                                             \
+      result.value.bool_ = (val.value.float_ == 0.0);                                                                    \
     } else {                                                                                                             \
-      CompileMessage(LineString(), "error: unary not only supports int or float, got: " + ToString(val));                \
+      CompileMessage(LineString(), "error: unary not only supports bool, int or float, got: " + ToString(val));           \
       exit(EXIT_FAILURE);                                                                                                \
     }                                                                                                                    \
     LOG_OUT << "unary not: not " << ToString(val) << " = " << ToString(result);                                          \

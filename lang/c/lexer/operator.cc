@@ -21,7 +21,8 @@ namespace lang {
 namespace lexer {
 NameToOpId _operators[] = {
   {"==", OpId_Equal},     {"!=", OpId_NotEqual},   {"<=", OpId_LessEqual},  {">=", OpId_GreaterEqual},
-  {"||", OpId_LogicalOr}, {"&&", OpId_LogicalAnd}, {">>", OpId_ShiftRight}, {"<<", OpId_ShiftLeft},
+  {"||", OpId_LogicalOr}, {"&&", OpId_LogicalAnd}, {"not", OpId_LogicalNot},
+  {">>", OpId_ShiftRight}, {"<<", OpId_ShiftLeft},
   {">:", OpId_StdCin},    {"<:", OpId_StdCout},    {"<", OpId_LessThan},    {">", OpId_GreaterThan},
   {"+=", OpId_AddAssign}, {"-=", OpId_SubAssign},  {"*=", OpId_MulAssign},  {"/=", OpId_DivAssign},
   {"%=", OpId_ModAssign}, {"=", OpId_Assign},      {"+", OpId_Add},         {"-", OpId_Sub},
@@ -32,11 +33,25 @@ Token TraverseOpTable(const char *start) {
   auto pos = FindNameIndex<NameToOpId>(start, _operators, sizeof(_operators) / sizeof(NameToOpId));
   if (pos != -1) {
     const auto &op = _operators[pos];
+    size_t opLen = strlen(op.name);
+
+    // For keyword-based operators like "not", ensure the next character is not alphanumeric
+    // This prevents matching "not" as prefix of "not1", "nothing", etc.
+    if (op.name[0] >= 'a' && op.name[0] <= 'z') {
+      // Keyword operator - check that next char is not alphanumeric
+      char nextChar = start[opLen];
+      if ((nextChar >= 'a' && nextChar <= 'z') || (nextChar >= 'A' && nextChar <= 'Z') ||
+          (nextChar >= '0' && nextChar <= '9') || nextChar == '_') {
+        // This is part of an identifier, not an operator
+        return Token{.type = TokenType_End};
+      }
+    }
+
     auto t = Token{.type = TokenType_Operator};
     t.data.op = op.id;
     t.start = start;
-    t.len = strlen(op.name);
-    t.name.assign(op.name, strlen(op.name));
+    t.len = opLen;
+    t.name.assign(op.name, opLen);
     return t;
   }
   return Token{.type = TokenType_End};

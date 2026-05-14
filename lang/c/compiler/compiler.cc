@@ -1290,9 +1290,85 @@ bool Compiler::CompileBinary(ExprConstPtr expr) {
   if (expr->type != ExprType_Binary) {
     return false;
   }
+  const auto lineno = expr->expr.Binary.left->lineStart;
+
+  switch (expr->expr.Binary.op) {
+    case OpId_LogicalAnd: {
+      // Short-circuit AND: if left is false, skip right evaluation
+      // left -> JumpFalse -> result=false -> Jump -> end
+      //        -> right -> result=right -> end
+      CallExprHandler(expr->expr.Binary.left);
+
+      // If left is false, result is false (skip right)
+      InstCall jumpFalse = {.inst = Inst_JumpFalse, .offset = 0, .lineno = lineno};  // patched later
+      size_t jumpFalseIndex = CurrentCode().insts.size();
+      AddInstruction(jumpFalse);
+
+      // Evaluate right operand
+      CallExprHandler(expr->expr.Binary.right);
+
+      // Result is on stack (right value), jump to end
+      InstCall jumpEnd = {.inst = Inst_Jump, .offset = 0, .lineno = lineno};  // patched later
+      size_t jumpEndIndex = CurrentCode().insts.size();
+      AddInstruction(jumpEnd);
+
+      // Patch jumpFalse: if left is false, push false and skip to end
+      CurrentCode().insts[jumpFalseIndex].offset = CurrentCode().insts.size();
+      InstCall pushFalse = {.inst = Inst_LoadConst, .offset = static_cast<ssize_t>(constantPool(CurrentCodeIndex()).size()), .lineno = lineno};
+      Constant falseConst;
+      falseConst.type = ConstType_bool;
+      falseConst.value.str = "false";
+      constantPool(CurrentCodeIndex()).emplace_back(falseConst);
+      AddInstruction(pushFalse);
+
+      // Patch jumpEnd
+      CurrentCode().insts[jumpEndIndex].offset = CurrentCode().insts.size();
+
+      LOG_OUT << "LogicalAnd compiled with short-circuit";
+      return true;
+    }
+    case OpId_LogicalOr: {
+      // Short-circuit OR: if left is true, skip right evaluation
+      // left -> JumpTrue -> result=true -> Jump -> end
+      //        -> right -> result=right -> end
+      CallExprHandler(expr->expr.Binary.left);
+
+      // If left is true, result is true (skip right)
+      InstCall jumpTrue = {.inst = Inst_JumpTrue, .offset = 0, .lineno = lineno};  // patched later
+      size_t jumpTrueIndex = CurrentCode().insts.size();
+      AddInstruction(jumpTrue);
+
+      // Evaluate right operand
+      CallExprHandler(expr->expr.Binary.right);
+
+      // Result is on stack (right value), jump to end
+      InstCall jumpEnd = {.inst = Inst_Jump, .offset = 0, .lineno = lineno};  // patched later
+      size_t jumpEndIndex = CurrentCode().insts.size();
+      AddInstruction(jumpEnd);
+
+      // Patch jumpTrue: if left is true, push true and skip to end
+      CurrentCode().insts[jumpTrueIndex].offset = CurrentCode().insts.size();
+      InstCall pushTrue = {.inst = Inst_LoadConst, .offset = static_cast<ssize_t>(constantPool(CurrentCodeIndex()).size()), .lineno = lineno};
+      Constant trueConst;
+      trueConst.type = ConstType_bool;
+      trueConst.value.str = "true";
+      constantPool(CurrentCodeIndex()).emplace_back(trueConst);
+      AddInstruction(pushTrue);
+
+      // Patch jumpEnd
+      CurrentCode().insts[jumpEndIndex].offset = CurrentCode().insts.size();
+
+      LOG_OUT << "LogicalOr compiled with short-circuit";
+      return true;
+    }
+    default:
+      break;
+  }
+
+  // For non-short-circuit operators, evaluate both operands first
   CallExprHandler(expr->expr.Binary.left);
   CallExprHandler(expr->expr.Binary.right);
-  const auto lineno = expr->expr.Binary.left->lineStart;
+
   switch (expr->expr.Binary.op) {
     case OpId_Add: {
       InstCall call = {.inst = Inst_BinaryAdd, .offset = 0, .lineno = lineno};
