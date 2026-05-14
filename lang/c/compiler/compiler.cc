@@ -707,7 +707,12 @@ bool Compiler::CompileWhile(StmtConstPtr stmt) {
   if (stmt->type != StmtType_While) {
     return false;
   }
-  // Handle if condition.
+
+  // Push empty vectors for break/continue tracking
+  pendingBreakJumps_.emplace_back(std::vector<size_t>());
+  pendingContinueJumps_.emplace_back(std::vector<size_t>());
+
+  // Handle while condition.
   const auto condIndex = CurrentCode().insts.size();
   const auto &cond = stmt->stmt.While.condition;
   CallExprHandler(cond);
@@ -719,7 +724,7 @@ bool Compiler::CompileWhile(StmtConstPtr stmt) {
   AddInstruction(jumpFalseInst);
   const auto pendingJumpFalseIndex = CurrentCode().insts.size() - 1;
 
-  // Handle if body.
+  // Handle while body.
   const auto len = stmt->stmt.While.len;
   const auto &body = stmt->stmt.While.body;
   for (size_t i = 0; i < len; ++i) {
@@ -734,6 +739,22 @@ bool Compiler::CompileWhile(StmtConstPtr stmt) {
 
   // Set jump-false offset just after jump-back instruction.
   CurrentCode().insts[pendingJumpFalseIndex].offset = CurrentCode().insts.size();
+
+  // Patch all break jumps to exit the loop
+  auto &breakJumps = pendingBreakJumps_.back();
+  for (size_t jumpIdx : breakJumps) {
+    CurrentCode().insts[jumpIdx].offset = CurrentCode().insts.size();
+  }
+
+  // Patch all continue jumps to jump to condition check
+  auto &continueJumps = pendingContinueJumps_.back();
+  for (size_t jumpIdx : continueJumps) {
+    CurrentCode().insts[jumpIdx].offset = condIndex;
+  }
+
+  // Pop break/continue tracking vectors
+  pendingBreakJumps_.pop_back();
+  pendingContinueJumps_.pop_back();
 
   return true;
 }
@@ -826,12 +847,17 @@ bool Compiler::CompileFor(StmtConstPtr stmt) {
   InstCall storeElem = {.inst = Inst_StoreLocal, .offset = elemIndex, .lineno = lineno};
   AddInstruction(storeElem);
 
+  // Push empty vectors for break/continue tracking
+  pendingBreakJumps_.emplace_back(std::vector<size_t>());
+  pendingContinueJumps_.emplace_back(std::vector<size_t>());
+
   // Execute body
   for (size_t i = 0; i < len; ++i) {
     CallStmtHandler(body[i]);
   }
 
-  // Increment index: idx = idx + 1
+  // Increment index: idx = idx + 1 (this is where continue jumps to)
+  const auto incrementIndex = CurrentCode().insts.size();
   InstCall loadIdx3 = {.inst = Inst_LoadLocal, .offset = idxIndex, .lineno = lineno};
   AddInstruction(loadIdx3);
   InstCall loadOne = {.inst = Inst_LoadConst, .offset = static_cast<ssize_t>(constantPool(CurrentCodeIndex()).size()), .lineno = lineno};
@@ -852,17 +878,69 @@ bool Compiler::CompileFor(StmtConstPtr stmt) {
   // Set jump-false offset (exit loop)
   CurrentCode().insts[pendingJumpFalseIndex].offset = CurrentCode().insts.size();
 
+  // Patch all break jumps to exit the loop
+  auto &breakJumps = pendingBreakJumps_.back();
+  for (size_t jumpIdx : breakJumps) {
+    CurrentCode().insts[jumpIdx].offset = CurrentCode().insts.size();
+  }
+
+  // Patch all continue jumps to jump to increment section
+  auto &continueJumps = pendingContinueJumps_.back();
+  for (size_t jumpIdx : continueJumps) {
+    CurrentCode().insts[jumpIdx].offset = incrementIndex;
+  }
+
+  // Pop break/continue tracking vectors
+  pendingBreakJumps_.pop_back();
+  pendingContinueJumps_.pop_back();
+
   return true;
 }
 
 bool Compiler::CompileBreak(StmtConstPtr stmt) {
+  CHECK_IF_NULL(stmt);
   LOG_OUT << ToString(stmt);
-  return false;
+  if (stmt->type != StmtType_Break) {
+    return false;
+  }
+
+  // Generate jump to loop exit
+  // The actual jump target will be patched by the enclosing loop (while/for)
+  // We use a placeholder offset that will be fixed up later
+  InstCall jumpToExit = {.inst = Inst_Jump, .offset = -1, .lineno = stmt->lineStart};
+  AddInstruction(jumpToExit);
+
+  // Track this jump instruction for later patching
+  // Store in a pendingBreakJumps_ list that the loop will resolve
+  if (pendingBreakJumps_.empty()) {
+    CompileMessage(parser_->filename(), stmt->lineStart, stmt->columnStart, "error: break statement not inside a loop");
+    exit(EXIT_FAILURE);
+  }
+  pendingBreakJumps_.back().emplace_back(CurrentCode().insts.size() - 1);
+
+  return true;
 }
 
 bool Compiler::CompileContinue(StmtConstPtr stmt) {
+  CHECK_IF_NULL(stmt);
   LOG_OUT << ToString(stmt);
-  return false;
+  if (stmt->type != StmtType_Continue) {
+    return false;
+  }
+
+  // Generate jump to loop condition/increment
+  // The actual jump target will be patched by the enclosing loop (while/for)
+  InstCall jumpToLoop = {.inst = Inst_Jump, .offset = -1, .lineno = stmt->lineStart};
+  AddInstruction(jumpToLoop);
+
+  // Track this jump instruction for later patching
+  if (pendingContinueJumps_.empty()) {
+    CompileMessage(parser_->filename(), stmt->lineStart, stmt->columnStart, "error: continue statement not inside a loop");
+    exit(EXIT_FAILURE);
+  }
+  pendingContinueJumps_.back().emplace_back(CurrentCode().insts.size() - 1);
+
+  return true;
 }
 
 bool Compiler::CompilePass(StmtConstPtr stmt) {

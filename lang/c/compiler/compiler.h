@@ -196,6 +196,11 @@ class Compiler {
     std::map<std::string, size_t> functions; // functionName -> codeIndex
   };
   std::map<std::string, ModuleNamespaceInfo> moduleNamespaces_;
+
+  // Track break/continue jump targets for loops
+  // Each nested loop pushes a new vector to track its break/continue jumps
+  std::vector<std::vector<size_t>> pendingBreakJumps_;
+  std::vector<std::vector<size_t>> pendingContinueJumps_;
 };
 
 class CompilerNodeVisitor : public NodeVisitor {
