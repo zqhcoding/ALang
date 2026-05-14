@@ -1560,15 +1560,33 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
       }
     }
 
-    // Not a namespace call - handle as regular attribute call (method call)
-    CallExprHandler(funcNameExpr);  // This will push the function/method slot
-    // Push arguments (iterate through list elements, not the list itself)
+    // Not a namespace call - handle as method call (obj.method(args))
+    // For method calls, we need: [object, methodName, args...] on stack, then CallMethod
+
+    // Load the object
+    CallExprHandler(entity);
+
+    // Get method name as string constant
+    const auto &attrName = *attr->expr.Name.identifier;
+    symbolPool(CurrentCodeIndex()).emplace_back(attrName);
+    ssize_t methodNameIndex = constantPool(CurrentCodeIndex()).size();
+    Constant methodConst;
+    methodConst.type = ConstType_str;
+    methodConst.value.str = attrName.c_str();
+    constantPool(CurrentCodeIndex()).emplace_back(methodConst);
+    InstCall loadMethodName = {.inst = Inst_LoadConst, .offset = methodNameIndex, .lineno = funcNameExpr->lineStart};
+    AddInstruction(loadMethodName);
+
+    // Push arguments
     const auto &argsList = expr->expr.Call.list->expr.List;
     for (size_t i = 0; i < argsList.len; ++i) {
       CallExprHandler(argsList.values[i]);
     }
-    InstCall call = {.inst = Inst_DoCall, .offset = static_cast<ssize_t>(argsList.len), .lineno = expr->lineStart};
-    AddInstruction(call);
+
+    // CallMethod instruction (stack: [object, methodName, args...])
+    InstCall callMethod = {.inst = Inst_CallMethod, .offset = static_cast<ssize_t>(argsList.len), .lineno = expr->lineStart};
+    AddInstruction(callMethod);
+    LOG_OUT << "Call method: " << attrName << " with " << argsList.len << " args";
     return true;
   }
 

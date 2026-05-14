@@ -88,13 +88,30 @@ Slot VM::ConvertConstType(ConstType type, const std::string &value) {
       slot.value.str_ = strPtr;
       return slot;
     }
+    case ConstType_fstr: {
+      // F-string constants are handled by fstr intrinsic, not as regular constants
+      slot.type = SlotString;
+      const char *strPtr = stringPool().Intern(value);
+      slot.value.str_ = strPtr;
+      return slot;
+    }
+    case ConstType_list:
+    case ConstType_set:
+    case ConstType_dict: {
+      // These types are not used as constants, they are created via intrinsics
+      CompileMessage(filename(), 0, 0, "error: unexpected constant type " + std::to_string(type));
+      slot.type = SlotInvalid;
+      return slot;
+    }
     case ConstType_tensor: {
       slot.type = SlotTensor;
       slot.tensor_ = nullptr;  // TODO(xmoqian): convert string value to tensor value later.
       return slot;
     }
     default:
-      throw std::runtime_error("Unexcepted constant");
+      CompileMessage(filename(), 0, 0, "error: unexpected constant type " + std::to_string(type));
+      slot.type = SlotInvalid;
+      return slot;
   }
 }
 
@@ -1030,6 +1047,70 @@ void VM::InstCallMethod(ssize_t offset) {
 
   Object* obj = static_cast<Object*>(objSlot.value.addr);
   const std::string &methodName = methodNameSlot.value.str_ ? methodNameSlot.value.str_ : "";
+
+  // Handle built-in list methods directly (list objects have no class definition)
+  if (obj->className == "list") {
+    Slot resultSlot{.type = SlotInvalid};
+
+    if (methodName == "len") {
+      // len() returns the number of elements in the list
+      // Use the stored "len" attribute which tracks element count
+      auto lenIter = obj->attrs.find("len");
+      if (lenIter != obj->attrs.end() && lenIter->second.type == SlotInt) {
+        resultSlot.type = SlotInt;
+        resultSlot.value.int_ = lenIter->second.value.int_;
+      } else {
+        // If no "len" attribute, calculate from element count (attrs excluding "len")
+        size_t elemCount = 0;
+        for (const auto &attr : obj->attrs) {
+          // Element keys are numeric strings like "0", "1", "2"
+          if (attr.first != "len" && attr.first.find_first_not_of("0123456789") == std::string::npos) {
+            elemCount++;
+          }
+        }
+        resultSlot.type = SlotInt;
+        resultSlot.value.int_ = static_cast<int>(elemCount);
+      }
+      LOG_OUT << "list.len() = " << resultSlot.value.int_;
+    } else if (methodName == "get") {
+      // get(index) returns element at index
+      if (argsSize < 1) {
+        CompileMessage(filename(), 0, 0, "error: list.get() requires an index argument");
+        exit(EXIT_FAILURE);
+      }
+      const auto &indexSlot = CurrentStack().back();
+      if (indexSlot.type != SlotInt) {
+        CompileMessage(filename(), 0, 0, "error: list.get() index must be integer");
+        exit(EXIT_FAILURE);
+      }
+      int index = indexSlot.value.int_;
+      std::string indexStr = std::to_string(index);
+      auto elemIter = obj->attrs.find(indexStr);
+      if (elemIter == obj->attrs.end()) {
+        CompileMessage(filename(), 0, 0, "error: list index " + std::to_string(index) + " out of bounds (size: " + std::to_string(obj->attrs.size()) + ")");
+        exit(EXIT_FAILURE);
+      }
+      resultSlot = elemIter->second;
+      LOG_OUT << "list.get(" << index << ") = " << ToString(resultSlot);
+    } else if (methodName == "empty") {
+      // empty() returns true if list has no elements
+      resultSlot.type = SlotBool;
+      resultSlot.value.bool_ = obj->attrs.empty();
+      LOG_OUT << "list.empty() = " << resultSlot.value.bool_;
+    } else {
+      CompileMessage(filename(), 0, 0, "error: list has no built-in method '" + methodName + "'");
+      exit(EXIT_FAILURE);
+    }
+
+    // Pop object, method name, and arguments
+    for (size_t i = 0; i < argsSize + 2; ++i) {
+      CurrentStack().pop_back();
+    }
+
+    // Push result
+    CurrentStack().emplace_back(resultSlot);
+    return;
+  }
 
   // Look up method in class definition
   size_t classCodeIndex = obj->classCodeIndex;
