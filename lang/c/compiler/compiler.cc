@@ -739,8 +739,120 @@ bool Compiler::CompileWhile(StmtConstPtr stmt) {
 }
 
 bool Compiler::CompileFor(StmtConstPtr stmt) {
+  CHECK_IF_NULL(stmt);
   LOG_OUT << ToString(stmt);
-  return false;
+  if (stmt->type != StmtType_For) {
+    return false;
+  }
+
+  const auto &element = stmt->stmt.For.element;  // Loop variable (e.g., "i")
+  const auto &iterator = stmt->stmt.For.iterator;  // Array or range
+  const auto len = stmt->stmt.For.len;
+  const auto &body = stmt->stmt.For.body;
+
+  // Get element name
+  if (element->type != ExprType_Name) {
+    CompileMessage(parser_->filename(), stmt->lineStart, stmt->columnStart, "error: for loop element must be a variable name");
+    exit(EXIT_FAILURE);
+  }
+  const auto &elemName = *element->expr.Name.identifier;
+  const auto lineno = element->lineStart;
+
+  // Add element variable to local symbol pool
+  ssize_t elemIndex = FindSymbolIndex(elemName);
+  if (elemIndex == -1) {
+    elemIndex = symbolPool(CurrentCodeIndex()).size();
+    symbolPool(CurrentCodeIndex()).emplace_back(elemName);
+  }
+
+  // Initialize counter index: i = 0
+  InstCall loadZero = {.inst = Inst_LoadConst, .offset = static_cast<ssize_t>(constantPool(CurrentCodeIndex()).size()), .lineno = lineno};
+  Constant zeroConst;
+  zeroConst.type = ConstType_int;
+  zeroConst.value.str = "0";
+  constantPool(CurrentCodeIndex()).emplace_back(zeroConst);
+  AddInstruction(loadZero);
+
+  // Store counter as hidden variable "__for_idx_<elemName>"
+  std::string idxVarName = "__for_idx_" + elemName;
+  ssize_t idxIndex = FindSymbolIndex(idxVarName);
+  if (idxIndex == -1) {
+    idxIndex = symbolPool(CurrentCodeIndex()).size();
+    symbolPool(CurrentCodeIndex()).emplace_back(idxVarName);
+  }
+  InstCall storeIdx = {.inst = Inst_StoreLocal, .offset = idxIndex, .lineno = lineno};
+  AddInstruction(storeIdx);
+
+  // Loop start position
+  const auto loopStartIndex = CurrentCode().insts.size();
+
+  // Check if index < array length
+  // Load index
+  InstCall loadIdx = {.inst = Inst_LoadLocal, .offset = idxIndex, .lineno = lineno};
+  AddInstruction(loadIdx);
+
+  // Load array
+  CallExprHandler(iterator);
+
+  // Get array length (stored as "len" attribute)
+  // Add "len" to symbol pool for LoadAttr offset
+  ssize_t lenSymIndex = FindSymbolIndex("len");
+  if (lenSymIndex == -1) {
+    lenSymIndex = symbolPool(CurrentCodeIndex()).size();
+    symbolPool(CurrentCodeIndex()).emplace_back("len");
+  }
+
+  // Load attribute: array.len (array is on top of stack, attr name from symbol pool)
+  InstCall loadAttr = {.inst = Inst_LoadAttr, .offset = lenSymIndex, .lineno = lineno};
+  AddInstruction(loadAttr);
+
+  // Compare: index < len (use OpId_LessThan directly, not symbol pool index)
+  InstCall compare = {.inst = Inst_Compare, .offset = OpId_LessThan, .lineno = lineno};
+  AddInstruction(compare);
+
+  // Jump false if index >= len (exit loop)
+  InstCall jumpFalseInst = {.inst = Inst_JumpFalse, .offset = 0, .lineno = lineno};
+  AddInstruction(jumpFalseInst);
+  const auto pendingJumpFalseIndex = CurrentCode().insts.size() - 1;
+
+  // Load array element: array[index]
+  CallExprHandler(iterator);  // Load array
+  InstCall loadIdx2 = {.inst = Inst_LoadLocal, .offset = idxIndex, .lineno = lineno};
+  AddInstruction(loadIdx2);  // Load index
+  InstCall loadSubscript = {.inst = Inst_LoadSubscript, .offset = 0, .lineno = lineno};
+  AddInstruction(loadSubscript);
+
+  // Store element in loop variable
+  InstCall storeElem = {.inst = Inst_StoreLocal, .offset = elemIndex, .lineno = lineno};
+  AddInstruction(storeElem);
+
+  // Execute body
+  for (size_t i = 0; i < len; ++i) {
+    CallStmtHandler(body[i]);
+  }
+
+  // Increment index: idx = idx + 1
+  InstCall loadIdx3 = {.inst = Inst_LoadLocal, .offset = idxIndex, .lineno = lineno};
+  AddInstruction(loadIdx3);
+  InstCall loadOne = {.inst = Inst_LoadConst, .offset = static_cast<ssize_t>(constantPool(CurrentCodeIndex()).size()), .lineno = lineno};
+  Constant oneConst;
+  oneConst.type = ConstType_int;
+  oneConst.value.str = "1";
+  constantPool(CurrentCodeIndex()).emplace_back(oneConst);
+  AddInstruction(loadOne);
+  InstCall addOne = {.inst = Inst_BinaryAdd, .offset = 0, .lineno = lineno};
+  AddInstruction(addOne);
+  InstCall storeIdx2 = {.inst = Inst_StoreLocal, .offset = idxIndex, .lineno = lineno};
+  AddInstruction(storeIdx2);
+
+  // Jump back to loop start
+  InstCall jumpBack = {.inst = Inst_Jump, .offset = static_cast<ssize_t>(loopStartIndex), .lineno = lineno};
+  AddInstruction(jumpBack);
+
+  // Set jump-false offset (exit loop)
+  CurrentCode().insts[pendingJumpFalseIndex].offset = CurrentCode().insts.size();
+
+  return true;
 }
 
 bool Compiler::CompileBreak(StmtConstPtr stmt) {
