@@ -1,0 +1,182 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## Build Commands
+
+Build the project:
+```bash
+bash build.sh                 # Full build (release mode)
+bash build.sh -D              # Debug build
+bash build.sh -i              # Incremental build (reuse existing build dir)
+bash build.sh -d lexer,parser # Enable debug logging for specific modules
+bash build.sh -r              # Enable RUN_TENSOR feature
+```
+
+Run the compiled executable:
+```bash
+./build/lang/alang lang/sample/fibonacci_20.al
+./build/lang/alang lang/sample/llm_sample.al
+```
+
+Run Python tests:
+```bash
+PYTHONPATH=build/py:py/python python py/python/check_api.py
+```
+
+## Code Style
+
+- Use clang-format with the project's `.clang-format` configuration (Google-based, 2-space indent, 120 column limit)
+- Format C++ code before committing: `clang-format -i <file>`
+- Do not sort includes (`SortIncludes: false` in .clang-format)
+
+## Git Commit Rules
+
+**CRITICAL: Only commit files that you actually modified.**
+
+- Never commit unrelated files (CLAUDE.md, README, etc.) unless specifically asked
+- Always check `git status` before committing to verify only relevant files are staged
+- Use `git add <specific-files>` instead of `git add -A` for precise control
+- Review staged changes with `git diff --cached` before committing
+
+## Test Development Guidelines
+
+**Tests verify language features - fix the implementation, not the tests.**
+
+- If a test fails, fix the language implementation (lexer/parser/compiler/VM), not simplify the test
+- Only delete tests for features that are explicitly NOT supported (e.g., do_while was confirmed unsupported)
+- Tests for unimplemented features should remain as "syntax parsing tests" to validate the parser
+- Run tests with timeout to prevent infinite loops: `timeout 120 bash tests/run.sh`
+
+## Language Feature Requirements
+
+**Type annotations must support both syntaxes:**
+- `a = 5 : int` (already supported)
+- `a : int = 5` (needs implementation)
+
+**Nested function scope:**
+- Nested functions should be able to access outer scope variables
+- This requires compiler/VM scope chain implementation
+
+## Architecture
+
+A-Lang is a programming language implementation with Python-like syntax, supporting both interpreted execution and tensor graph computation.
+
+### Core Components (lang/c/)
+
+**Lexer** (`lang/c/lexer/`): Tokenizes source with Python-style indent-based block detection. Reads from files or strings.
+
+**Parser** (`lang/c/parser/`): Builds AST from tokens. Handles expressions, statements, functions, graphs, classes.
+
+**Compiler** (`lang/c/compiler/`): Generates bytecode instructions with symbol pools and constant pools. Uses visitor pattern to traverse AST.
+
+**VM** (`lang/c/vm/`): Stack-based bytecode interpreter. Executes instructions via handler table. Supports function calls and graph execution.
+
+### IR/Runtime (lang/ir/, lang/rt/)
+
+**Ops** (`lang/ir/ops/`): Operation definitions (matmul, norm, gelu, softmax, add, etc.) defined via `ops.list` macro pattern.
+
+**Tensor** (`lang/ir/tensor/`): Tensor representation and data structures for graph mode execution.
+
+**Runtime** (`lang/rt/runtime/`): GraphExecutor builds and runs tensor graphs. Includes kernel library and memory pool management.
+
+### Python Bindings (py/)
+
+**apy module**: Python bindings via pybind11. Provides two decorators:
+- `@jit` - JIT compile Python functions (function mode)
+- `@dag` - Compile as tensor graph (graph mode)
+
+Entry point: `py/lang_py/pybind11_api.cc` wraps the C API (`ALANG_API_Compile`, `ALANG_API_Run`).
+
+### Key Patterns
+
+- Macro-based enums: `ops.list`, `instruction.list`, `token_type.list` define enum values via `#define`/`#undef` pattern
+- Visitor pattern: `NodeVisitor` base class for AST traversal (used by Compiler)
+- Handler tables: VM uses function pointer arrays for instruction dispatch
+- String pooling: `StringPool` class interns strings for memory efficiency
+
+### Output Artifacts
+
+- `build/lang/alang` - CLI executable for running `.al` source files
+- `build/lang/liblang.so` - Shared library with C API
+- `build/py/_py.so` - Python bindings module
+
+## Language Syntax
+
+Python-like with indentation-based blocks:
+
+```
+function fibonacci(n) {
+    if n <= 1 { return n }
+    return fibonacci(n - 1) + fibonacci(n - 2)
+}
+
+graph net(x, y) {
+    z = ops.matmul(x, y)
+    return ops.add(x, z)
+}
+```
+
+- `<:` operator prints values (like Python's print)
+- `graph` keyword defines tensor computation graphs
+- Type annotations: `n = 20 : int`
+
+## Recent Implementation Updates
+
+### Modulo Operator (%)
+
+**Files modified:**
+- `lang/c/compiler/instruction.list` - Added `BinaryMod` instruction
+- `lang/c/compiler/compiler.cc` - Added modulo handling in `CompileBinary` and `CompileAugAssign`
+- `lang/c/vm/vm.h` - Added `InstBinaryMod` declaration
+- `lang/c/vm/vm.cc` - Implemented `InstBinaryMod` with support for:
+  - Integer modulo: `10 % 3 = 1`
+  - Float modulo using `std::fmod`
+  - Mixed int/float modulo
+
+**Removed unsupported test:**
+- `tests/control_flow/test_do_while.al` (do_while not planned)
+
+### Break/Continue Implementation
+
+**Files modified:**
+- `lang/c/compiler/compiler.cc` - Implemented break/continue jump tracking and patching
+- Added `pendingBreakJumps_` and `pendingContinueJumps_` vectors for loop control
+
+**Supported:**
+- `break` in while and for loops
+- `continue` in while and for loops
+- Nested loop break/continue handling
+
+### For Loop Bytecode Compilation
+
+**Files modified:**
+- `lang/c/compiler/compiler.cc` - Implemented `CompileFor` with:
+  - Hidden index variable `__for_idx_<elemName>`
+  - Element loading via `LoadSubscript`
+  - Increment and loop back jump
+
+**Supported:**
+- `for element : array { body }` iteration
+- Array element access in loop body
+
+### Array Subscript (0-based indexing)
+
+**Files modified:**
+- `lang/c/vm/vm.cc` - Fixed `InstLoadSubscript` to use 0-based indexing
+
+### Test Organization
+
+- Organized tests/ by syntax feature (basic, operators, control_flow, functions, array, string, class, module, io, exception, graph, error, integration)
+- 89 test files created covering all syntax features
+- Tests for unimplemented features kept as "syntax parsing tests"
+
+### Known Test Failures (78 failing tests)
+
+**Major categories:**
+1. **Function parameter type annotations** - `function foo(a : int)` not supported by parser
+2. **Variable type annotation syntax** - `a : int = 5` not supported (only `a = 5 : int` works)
+3. **F-string escaped quotes** - `\"` inside f-strings causes parser errors
+4. **Nested function scope** - Inner functions cannot access outer scope variables
+5. **Parentheses for grouping** - `(expr)` parsed as array, not expression grouping (design decision)
+6. **Unimplemented features** - bitwise ops, ternary, goto, inline, static, const, yield, inheritance, exceptions
