@@ -11,6 +11,22 @@ function test_basic_for_loop() {
   <: "  PASS: for loop iterates all elements\n"
 }
 
+function test_basic_for_loop() {
+  <: "Test basic for loop:\n"
+  for x : (1, 2, 3, 4, 5) {
+    <: f"  x = {x}\n"
+  }
+  <: "  PASS: for loop iterates all elements\n"
+}
+
+function test_basic_for_loop() {
+  <: "Test basic for loop:\n"
+  for x : 1 2 3 4 5 {
+    <: f"  x = {x}\n"
+  }
+  <: "  PASS: for loop iterates all elements\n"
+}
+
 function test_for_loop_sum() {
   arr = (10, 20, 30, 40, 50)
 

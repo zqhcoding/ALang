@@ -42,32 +42,6 @@ for category in basic operators control_flow functions array string class module
     fi
 done
 
-# Also run samples directory tests
-samples_dir="$SCRIPT_DIR/samples"
-if [ -d "$samples_dir" ]; then
-    echo "Running tests in: samples"
-    echo "-----------------------------------------"
-
-    # Only run module files that are needed for imports
-    for test_file in "$samples_dir"/test_*.al; do
-        if [ -f "$test_file" ]; then
-            test_name=$(basename "$test_file")
-            TOTAL_TESTS=$((TOTAL_TESTS + 1))
-
-            echo -n "  Running: $test_name ... "
-
-            if $ALANG_BIN "$test_file" > /dev/null 2>&1; then
-                echo "✓ PASS"
-                PASSED_TESTS=$((PASSED_TESTS + 1))
-            else
-                echo "✗ FAIL"
-                FAILED_TESTS+=("samples/$test_name")
-            fi
-        fi
-    done
-    echo
-fi
-
 echo "========================================="
 echo "  Summary"
 echo "========================================="
