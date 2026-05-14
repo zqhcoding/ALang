@@ -140,6 +140,11 @@ const char *MatchFString(const char *start, char *startChar) {
     *startChar = start[pos + 1];
     pos += 2;  // Skip f and opening quote
     while (start[pos] != '\0' && start[pos] != *startChar) {
+      // Handle escaped quotes - skip escaped character
+      if (start[pos] == '\\' && start[pos + 1] == *startChar) {
+        pos += 2;  // Skip \ and escaped quote
+        continue;
+      }
       ++pos;
     }
     if (start[pos] == *startChar) {  // Found a f-string.
