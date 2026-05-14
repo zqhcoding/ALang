@@ -28,6 +28,7 @@ INSTRUCTION(BinaryAdd)   // Do binary add operation.
 INSTRUCTION(BinarySub)   // Do binary sub operation.
 INSTRUCTION(BinaryMul)   // Do binary mul operation.
 INSTRUCTION(BinaryDiv)   // Do binary div operation.
+INSTRUCTION(BinaryMod)   // Do binary modulo operation.
 INSTRUCTION(UnaryMinus)  // Do unary minus operation (negate value).
 INSTRUCTION(UnaryNot)    // Do unary logical not operation (invert boolean).
 INSTRUCTION(DoCall)      // Call function or graph in new frame.

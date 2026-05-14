@@ -273,6 +273,7 @@ class VM {
   void InstBinarySub(ssize_t offset);
   void InstBinaryMul(ssize_t offset);
   void InstBinaryDiv(ssize_t offset);
+  void InstBinaryMod(ssize_t offset);
   void InstUnaryMinus(ssize_t offset);
   void InstUnaryNot(ssize_t offset);
   void InstCompare(ssize_t offset);

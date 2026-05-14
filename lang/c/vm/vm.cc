@@ -17,6 +17,7 @@
 #include "vm/vm.h"
 
 #include <algorithm>
+#include <cmath>
 #include <functional>
 #include <string_view>
 
@@ -271,6 +272,60 @@ BINARY_OP(Add, +)  // VM::InstBinaryAdd
 BINARY_OP(Sub, -)  // VM::InstBinarySub
 BINARY_OP(Mul, *)  // VM::InstBinaryMul
 BINARY_OP(Div, /)  // VM::InstBinaryDiv
+
+// Modulo operation - special handling for float types (requires fmod)
+void VM::InstBinaryMod(ssize_t offset) {
+  const auto &rhs = std::move(CurrentStack().back());
+  CurrentStack().pop_back();
+  const auto &lhs = std::move(CurrentStack().back());
+  CurrentStack().pop_back();
+
+  Slot slot;
+  if (lhs.type == SlotInt && rhs.type == SlotInt) {
+    auto lhsVal = lhs.value.int_;
+    auto rhsVal = rhs.value.int_;
+    if (rhsVal == 0) {
+      CompileMessage(LineString(), "error: modulo by zero");
+      exit(EXIT_FAILURE);
+    }
+    slot.type = SlotInt;
+    slot.value.int_ = lhsVal % rhsVal;
+  } else if (lhs.type == SlotFloat && rhs.type == SlotFloat) {
+    auto lhsVal = lhs.value.float_;
+    auto rhsVal = rhs.value.float_;
+    if (rhsVal == 0.0) {
+      CompileMessage(LineString(), "error: modulo by zero");
+      exit(EXIT_FAILURE);
+    }
+    slot.type = SlotFloat;
+    slot.value.float_ = std::fmod(lhsVal, rhsVal);
+  } else if (lhs.type == SlotInt && rhs.type == SlotFloat) {
+    auto lhsVal = lhs.value.int_;
+    auto rhsVal = rhs.value.float_;
+    if (rhsVal == 0.0) {
+      CompileMessage(LineString(), "error: modulo by zero");
+      exit(EXIT_FAILURE);
+    }
+    slot.type = SlotFloat;
+    slot.value.float_ = std::fmod((double)lhsVal, rhsVal);
+  } else if (lhs.type == SlotFloat && rhs.type == SlotInt) {
+    auto lhsVal = lhs.value.float_;
+    auto rhsVal = rhs.value.int_;
+    if (rhsVal == 0) {
+      CompileMessage(LineString(), "error: modulo by zero");
+      exit(EXIT_FAILURE);
+    }
+    slot.type = SlotFloat;
+    slot.value.float_ = std::fmod(lhsVal, (double)rhsVal);
+  } else {
+    CompileMessage(LineString(),
+                   "error: only support int or float modulo operation, but got {" +
+                     ToString(lhs) + ", " + ToString(rhs) + "}.");
+    exit(EXIT_FAILURE);
+  }
+  LOG_OUT << "result: " << ToString(lhs) << " % " << ToString(rhs) << " = " << ToString(slot);
+  CurrentStack().emplace_back(std::move(slot));
+}
 
 // Unary operations
 UNARY_MINUS_OP()  // VM::InstUnaryMinus

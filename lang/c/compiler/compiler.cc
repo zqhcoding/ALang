@@ -223,6 +223,11 @@ bool Compiler::CompileAugAssign(StmtConstPtr stmt) {
       AddInstruction(call);
       break;
     }
+    case OpId_Mod: {
+      InstCall call = {.inst = Inst_BinaryMod, .offset = 0, .lineno = lineno};
+      AddInstruction(call);
+      break;
+    }
     default: {
       LOG_ERROR << "Unsupported augmented assignment operator: " << op;
       return false;
@@ -1306,6 +1311,11 @@ bool Compiler::CompileBinary(ExprConstPtr expr) {
     }
     case OpId_Div: {
       InstCall call = {.inst = Inst_BinaryDiv, .offset = 0, .lineno = lineno};
+      AddInstruction(call);
+      return true;
+    }
+    case OpId_Mod: {
+      InstCall call = {.inst = Inst_BinaryMod, .offset = 0, .lineno = lineno};
       AddInstruction(call);
       return true;
     }
