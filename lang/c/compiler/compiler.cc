@@ -141,6 +141,22 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
     LOG_OUT << "name: " << targetName << ", index: " << call.offset;
     AddInstruction(call);
     return true;
+  } else if (target->type == ExprType_Subscript) {
+    // Subscript assignment: arr[index] = value
+    // Stack order for InstStoreSubscript: [value, array, index] with index on top
+    const auto &entity = target->expr.Subscript.entity;
+    const auto &index = target->expr.Subscript.index;
+
+    // Value is already on stack
+    // Push array object
+    CallExprHandler(entity);
+    // Push index
+    CallExprHandler(index);
+    // Store subscript
+    InstCall storeSubscript = {.inst = Inst_StoreSubscript, .offset = 0, .lineno = lineno};
+    AddInstruction(storeSubscript);
+    LOG_OUT << "Store subscript: arr[index] = value";
+    return true;
   } else if (target->type == ExprType_Attribute) {
     // Attribute assignment: obj.attr = value or this.attr = value
     // Stack order: [object, value] with value on top
@@ -179,7 +195,7 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
     }
   }
 
-  LOG_ERROR << "Not a Name or Attribute, but " << ToString(target);
+  LOG_ERROR << "Not a Name, Attribute or Subscript, but " << ToString(target);
   exit(EXIT_FAILURE);
 }
 

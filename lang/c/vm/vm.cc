@@ -1022,6 +1022,55 @@ void VM::InstLoadSubscript(ssize_t offset) {
   LOG_OUT << "Loaded subscript: arr[" << index << "] = " << ToString(elemIter->second);
 }
 
+// Store element to array/list: arr[index] = value
+// Stack order: [value, array, index] with index on top
+void VM::InstStoreSubscript(ssize_t offset) {
+  LOG_OUT << "offset: " << offset;
+
+  if (CurrentStack().size() < 3) {
+    CompileMessage(filename(), 0, 0, "error: need value, array and index for StoreSubscript. stack size: " + std::to_string(CurrentStack().size()));
+    exit(EXIT_FAILURE);
+  }
+
+  // Stack: [value, array, index] with index on top
+  const auto &indexSlot = CurrentStack().back();
+  const auto &arraySlot = *(CurrentStack().rbegin() + 1);
+  const auto &valueSlot = *(CurrentStack().rbegin() + 2);
+
+  if (arraySlot.type != SlotObject) {
+    CompileMessage(filename(), 0, 0, "error: expected object slot for array subscript, got: " + std::string(GetSlotTypeStr(arraySlot)));
+    exit(EXIT_FAILURE);
+  }
+
+  if (indexSlot.type != SlotInt) {
+    CompileMessage(filename(), 0, 0, "error: expected integer index for subscript, got: " + std::string(GetSlotTypeStr(indexSlot)));
+    exit(EXIT_FAILURE);
+  }
+
+  Object* arrayObj = static_cast<Object*>(arraySlot.value.addr);
+  ssize_t index = indexSlot.value.int_;
+
+  // Store value at index (0-based indexing)
+  std::string indexStr = std::to_string(index);
+  arrayObj->attrs[indexStr] = valueSlot;
+
+  // Update len if index is beyond current length
+  auto lenIter = arrayObj->attrs.find("len");
+  if (lenIter != arrayObj->attrs.end() && lenIter->second.type == SlotInt) {
+    ssize_t currentLen = lenIter->second.value.int_;
+    if (index >= currentLen) {
+      lenIter->second.value.int_ = index + 1;
+    }
+  }
+
+  // Pop index, array, and value from stack
+  CurrentStack().pop_back();  // pop index
+  CurrentStack().pop_back();  // pop array
+  CurrentStack().pop_back();  // pop value
+
+  LOG_OUT << "Stored subscript: arr[" << index << "] = " << ToString(valueSlot);
+}
+
 // Call method on object
 // Stack order: [object, methodName, args...] with args on top
 void VM::InstCallMethod(ssize_t offset) {
