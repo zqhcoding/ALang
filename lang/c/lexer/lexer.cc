@@ -198,24 +198,10 @@ void Lexer::ExpandFString(const Token &fstrToken) {
       Lexer exprLexer(expr_str.c_str());
       const std::vector<Token> &exprTokens = exprLexer.Tokens();
 
-      // Add expression tokens (enclosed in parentheses for safety)
-      Token leftParen = TraverseSpTable("(");
-      leftParen.lineStart = fstrToken.lineStart;
-      leftParen.lineEnd = fstrToken.lineEnd;
-      leftParen.columnStart = fstrToken.columnStart;
-      leftParen.columnEnd = fstrToken.columnEnd;
-      tokens_.emplace_back(std::move(leftParen));
-
+      // Add expression tokens directly (no parentheses to avoid list syntax interpretation)
       for (const Token &t : exprTokens) {
         tokens_.emplace_back(t);
       }
-
-      Token rightParen = TraverseSpTable(")");
-      rightParen.lineStart = fstrToken.lineStart;
-      rightParen.lineEnd = fstrToken.lineEnd;
-      rightParen.columnStart = fstrToken.columnStart;
-      rightParen.columnEnd = fstrToken.columnEnd;
-      tokens_.emplace_back(std::move(rightParen));
 
       needPlus = true;
     }

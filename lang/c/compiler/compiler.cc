@@ -1279,9 +1279,33 @@ bool Compiler::CompileList(ExprConstPtr expr) {
     return false;
   }
   const auto &list = expr->expr.List;
+  const auto lineno = expr->lineStart;
+
+  // Load 'list' intrinsic FIRST (so it's at the bottom of args on stack)
+  ssize_t listIntrinIndex = -1;
+  for (size_t i = 0; i < static_cast<size_t>(intrinsicSize_); ++i) {
+    if (symbolPool(0)[i] == "list") {
+      listIntrinIndex = static_cast<ssize_t>(i);
+      break;
+    }
+  }
+  if (listIntrinIndex == -1) {
+    LOG_ERROR << "list intrinsic not found";
+    return false;
+  }
+  InstCall loadList = {.inst = Inst_LoadIntrin, .offset = listIntrinIndex, .lineno = lineno};
+  AddInstruction(loadList);
+
+  // Push all elements onto stack AFTER intrinsic
   for (size_t i = 0; i < list.len; ++i) {
     CallExprHandler(list.values[i]);
   }
+
+  // Call list intrinsic to create array object (argsSize = list.len)
+  InstCall callList = {.inst = Inst_CallIntrin, .offset = static_cast<ssize_t>(list.len), .lineno = lineno};
+  AddInstruction(callList);
+  LOG_OUT << "Create list object with " << list.len << " elements";
+
   return true;
 }
 
@@ -1322,23 +1346,28 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
         InstCall loadFunc = {.inst = Inst_LoadGlobal, .offset = funcIndex, .lineno = lineno};
         AddInstruction(loadFunc);
 
-        // Push arguments
-        CallExprHandler(expr->expr.Call.list);
-        const auto argsLen = expr->expr.Call.list->expr.List.len;
+        // Push arguments (iterate through list elements, not the list itself)
+        const auto &argsList = expr->expr.Call.list->expr.List;
+        for (size_t i = 0; i < argsList.len; ++i) {
+          CallExprHandler(argsList.values[i]);
+        }
 
         // DoCall
-        InstCall call = {.inst = Inst_DoCall, .offset = static_cast<ssize_t>(argsLen), .lineno = expr->lineStart};
+        InstCall call = {.inst = Inst_DoCall, .offset = static_cast<ssize_t>(argsList.len), .lineno = expr->lineStart};
         AddInstruction(call);
-        LOG_OUT << "Call namespace function: " << fullFuncName << " with " << argsLen << " args";
+        LOG_OUT << "Call namespace function: " << fullFuncName << " with " << argsList.len << " args";
         return true;
       }
     }
 
     // Not a namespace call - handle as regular attribute call (method call)
     CallExprHandler(funcNameExpr);  // This will push the function/method slot
-    CallExprHandler(expr->expr.Call.list);
-    const auto argsLen = expr->expr.Call.list->expr.List.len;
-    InstCall call = {.inst = Inst_DoCall, .offset = static_cast<ssize_t>(argsLen), .lineno = expr->lineStart};
+    // Push arguments (iterate through list elements, not the list itself)
+    const auto &argsList = expr->expr.Call.list->expr.List;
+    for (size_t i = 0; i < argsList.len; ++i) {
+      CallExprHandler(argsList.values[i]);
+    }
+    InstCall call = {.inst = Inst_DoCall, .offset = static_cast<ssize_t>(argsList.len), .lineno = expr->lineStart};
     AddInstruction(call);
     return true;
   }
@@ -1352,10 +1381,13 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
       LOG_OUT << "intrinsic name: " << funcName << ", index: " << loadIntrinsic.offset << ", size: " << intrinsicSize_;
       AddInstruction(loadIntrinsic);
 
-      CallExprHandler(expr->expr.Call.list);
-      const auto argsLen = expr->expr.Call.list->expr.List.len;
+      // Push arguments (iterate through list elements, not the list itself)
+      const auto &argsList = expr->expr.Call.list->expr.List;
+      for (size_t i = 0; i < argsList.len; ++i) {
+        CallExprHandler(argsList.values[i]);
+      }
       InstCall call = {.inst = Inst_CallIntrin,
-                       .offset = static_cast<ssize_t>(argsLen),  // Set arguments size as offset.
+                       .offset = static_cast<ssize_t>(argsList.len),  // Set arguments size as offset.
                        .lineno = expr->lineStart};
       AddInstruction(call);
       return true;
@@ -1367,29 +1399,34 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
         InstCall loadClass = {.inst = Inst_LoadGlobal, .offset = index, .lineno = lineno};
         AddInstruction(loadClass);
 
-        // Then push arguments
-        CallExprHandler(expr->expr.Call.list);
-        const auto argsLen = expr->expr.Call.list->expr.List.len;
+        // Push arguments (iterate through list elements, not the list itself)
+        const auto &argsList = expr->expr.Call.list->expr.List;
+        for (size_t i = 0; i < argsList.len; ++i) {
+          CallExprHandler(argsList.values[i]);
+        }
 
         // Create object - args are on stack, class slot is below them
         InstCall newObj = {.inst = Inst_NewObject,
-                            .offset = static_cast<ssize_t>(argsLen),
+                            .offset = static_cast<ssize_t>(argsList.len),
                             .lineno = expr->lineStart};
         AddInstruction(newObj);
-        LOG_OUT << "New object: " << funcName << " with " << argsLen << " args";
+        LOG_OUT << "New object: " << funcName << " with " << argsList.len << " args";
         return true;
       } else {
         // This is a function - generate DoCall
         InstCall loadFunc = {.inst = Inst_LoadGlobal, .offset = index, .lineno = lineno};
         AddInstruction(loadFunc);
 
-        CallExprHandler(expr->expr.Call.list);
-        const auto argsLen = expr->expr.Call.list->expr.List.len;
+        // Push arguments (iterate through list elements, not the list itself)
+        const auto &argsList = expr->expr.Call.list->expr.List;
+        for (size_t i = 0; i < argsList.len; ++i) {
+          CallExprHandler(argsList.values[i]);
+        }
         InstCall call = {.inst = Inst_DoCall,
-                         .offset = static_cast<ssize_t>(argsLen),
+                         .offset = static_cast<ssize_t>(argsList.len),
                          .lineno = expr->lineStart};
         AddInstruction(call);
-        LOG_OUT << "Call function: " << funcName << " with " << argsLen << " args";
+        LOG_OUT << "Call function: " << funcName << " with " << argsList.len << " args";
         return true;
       }
     } else {  // Call undefined function
@@ -1402,10 +1439,13 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
       LOG_OUT << "function name: " << funcName << ", index: " << loadFunc.offset;
       AddInstruction(loadFunc);
 
-      CallExprHandler(expr->expr.Call.list);
-      const auto argsLen = expr->expr.Call.list->expr.List.len;
+      // Push arguments (iterate through list elements, not the list itself)
+      const auto &argsList = expr->expr.Call.list->expr.List;
+      for (size_t i = 0; i < argsList.len; ++i) {
+        CallExprHandler(argsList.values[i]);
+      }
       InstCall call = {.inst = Inst_DoCall,
-                       .offset = static_cast<ssize_t>(argsLen),  // Set arguments size as offset.
+                       .offset = static_cast<ssize_t>(argsList.len),  // Set arguments size as offset.
                        .lineno = expr->lineStart};
       AddInstruction(call);
       return true;
@@ -1427,10 +1467,13 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
         LOG_OUT << "Op: " << attrName << ", index: " << loadOps.offset;
         AddInstruction(loadOps);
 
-        CallExprHandler(expr->expr.Call.list);
-        const auto argsLen = expr->expr.Call.list->expr.List.len;
+        // Push arguments (iterate through list elements, not the list itself)
+        const auto &argsList = expr->expr.Call.list->expr.List;
+        for (size_t i = 0; i < argsList.len; ++i) {
+          CallExprHandler(argsList.values[i]);
+        }
         InstCall call = {.inst = Inst_CallOps,
-                         .offset = static_cast<ssize_t>(argsLen),
+                         .offset = static_cast<ssize_t>(argsList.len),
                          .lineno = expr->lineStart};
         AddInstruction(call);
         return true;
@@ -1454,13 +1497,15 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
         constantPool(CurrentCodeIndex()).emplace_back(methodConst);
         AddInstruction(loadMethodName);
 
-        // Push arguments
-        CallExprHandler(expr->expr.Call.list);
-        const auto argsLen = expr->expr.Call.list->expr.List.len;
+        // Push arguments (iterate through list elements, not the list itself)
+        const auto &argsList = expr->expr.Call.list->expr.List;
+        for (size_t i = 0; i < argsList.len; ++i) {
+          CallExprHandler(argsList.values[i]);
+        }
 
         // Call method
         InstCall callMethod = {.inst = Inst_CallMethod,
-                                .offset = static_cast<ssize_t>(argsLen),
+                                .offset = static_cast<ssize_t>(argsList.len),
                                 .lineno = expr->lineStart};
         AddInstruction(callMethod);
         LOG_OUT << "Call method this." << attrName;
@@ -1490,11 +1535,14 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
         constantPool(CurrentCodeIndex()).emplace_back(methodConst);
         AddInstruction(loadMethodName);
 
-        CallExprHandler(expr->expr.Call.list);
-        const auto argsLen = expr->expr.Call.list->expr.List.len;
+        // Push arguments (iterate through list elements, not the list itself)
+        const auto &argsList = expr->expr.Call.list->expr.List;
+        for (size_t i = 0; i < argsList.len; ++i) {
+          CallExprHandler(argsList.values[i]);
+        }
 
         InstCall callMethod = {.inst = Inst_CallMethod,
-                                .offset = static_cast<ssize_t>(argsLen),
+                                .offset = static_cast<ssize_t>(argsList.len),
                                 .lineno = expr->lineStart};
         AddInstruction(callMethod);
         LOG_OUT << "Call method " << entityName << "." << attrName;
@@ -1606,11 +1654,13 @@ void Compiler::Init() {
 
 void Compiler::InitIntrinsicSymbols() {
   // Preset intrinsic symbols in global symbol pool for
-  // bool/int/float/str/tensor, and so on.
+  // bool/int/float/str/fstr/tensor, and so on.
+  // Must match enum order in intrinsic.h (generated from literal_type.list + print)
   symbolPool(0).emplace_back(lexer::ToStr(LiteralId_bool));
   symbolPool(0).emplace_back(lexer::ToStr(LiteralId_int));
   symbolPool(0).emplace_back(lexer::ToStr(LiteralId_float));
   symbolPool(0).emplace_back(lexer::ToStr(LiteralId_str));
+  symbolPool(0).emplace_back(lexer::ToStr(LiteralId_fstr));  // Added fstr to match enum
   symbolPool(0).emplace_back(lexer::ToStr(LiteralId_list));
   symbolPool(0).emplace_back(lexer::ToStr(LiteralId_set));
   symbolPool(0).emplace_back(lexer::ToStr(LiteralId_dict));

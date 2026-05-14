@@ -216,7 +216,12 @@ void VM::InstLoadIntrin(ssize_t offset) {
     case intrinsic::IntrinsicType_str: {
       break;
     }
+    case intrinsic::IntrinsicType_fstr: {
+      intrinSlot.value.intr = intrinsic::IntrinsicType_fstr;
+      break;
+    }
     case intrinsic::IntrinsicType_list: {
+      intrinSlot.value.intr = intrinsic::IntrinsicType_list;
       break;
     }
     case intrinsic::IntrinsicType_set: {
@@ -388,7 +393,46 @@ void VM::InstCallIntrin(ssize_t offset) {
     case intrinsic::IntrinsicType_str: {
       break;
     }
+    case intrinsic::IntrinsicType_fstr: {
+      // f-string intrinsic: concatenate all args into result string
+      std::stringstream ss;
+      if (argsSize > 0) {
+        auto argStartIndex = CurrentStack().size() - argsSize;
+        for (size_t i = 0; i < argsSize; ++i) {
+          ss << ToString(CurrentStack()[argStartIndex + i]);
+        }
+      }
+      resultSlot.type = SlotString;
+      const char* strPtr = stringPool().Intern(ss.str());
+      resultSlot.value.str_ = strPtr;
+      break;
+    }
     case intrinsic::IntrinsicType_list: {
+      // Create a list object with elements
+      Object* listObj = objectPool_.NewObject("list", 0);
+
+      LOG_OUT << "Creating list, stack size: " << CurrentStack().size() << ", argsSize: " << argsSize;
+      // Store elements as numbered attributes (1-based for A-Lang .get() compatibility)
+      // Elements are on stack in order they were pushed
+      if (argsSize > 0) {
+        auto argStartIndex = CurrentStack().size() - argsSize;
+        for (size_t i = 0; i < argsSize; ++i) {
+          std::string indexStr = std::to_string(i + 1);  // 1-based for A-Lang .get() compatibility
+          const auto& elemSlot = CurrentStack()[argStartIndex + i];
+          LOG_OUT << "List elem[" << indexStr << "] type: " << GetSlotTypeStr(elemSlot) << ", value: " << ToString(elemSlot);
+          listObj->attrs[indexStr] = elemSlot;
+        }
+      }
+
+      // Store length as "len" attribute
+      Slot lenSlot;
+      lenSlot.type = SlotInt;
+      lenSlot.value.int_ = static_cast<ssize_t>(argsSize);
+      listObj->attrs["len"] = lenSlot;
+
+      resultSlot.type = SlotObject;
+      resultSlot.value.addr = listObj;
+      LOG_OUT << "Created list object with " << argsSize << " elements";
       break;
     }
     case intrinsic::IntrinsicType_set: {

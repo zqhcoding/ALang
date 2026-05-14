@@ -163,6 +163,12 @@ inline void GetSlotStr(const Slot &slot, std::stringstream &ss) {
       ss << slot.value.str_;
       break;
     }
+    case SlotObject: {
+      // Object - should be handled specially when needed
+      Object* obj = static_cast<Object*>(slot.value.addr);
+      ss << "<object:" << (obj ? obj->className : "null") << ">";
+      break;
+    }
     case SlotFunction: {
       ss << "function:" << slot.value.addr;
       break;
