@@ -1117,7 +1117,7 @@ void VM::InstCallMethod(ssize_t offset) {
 }
 
 // Import and initialize module with initializer arguments
-// Analogous to InstNewObject for classes
+// Analogous to InstNewObject: create namespace object, bind initArgs, no frame execution
 void VM::InstImportModule(ssize_t offset) {
   LOG_OUT << "offset: " << offset;
   size_t argsSize = static_cast<size_t>(offset);
@@ -1151,18 +1151,20 @@ void VM::InstImportModule(ssize_t offset) {
   const Code &moduleCode = codes_[moduleCodeIndex];
   const std::string &moduleName = moduleCode.name;
 
-  // 3. Create module namespace (no frame needed, direct binding)
-  // Module namespace is a dict-like object storing exported variables
-  Slot namespaceSlot;
-  namespaceSlot.type = SlotObject;  // Use object to represent namespace
-  namespaceSlot.value.addr = objectPool_.NewObject(moduleName, moduleCodeIndex);
+  // 3. Create namespace object (analogous to NewObject creating object)
+  Object* namespaceObj = objectPool_.NewObject(moduleName, moduleCodeIndex);
 
-  Object* namespaceObj = static_cast<Object*>(namespaceSlot.value.addr);
+  // 4. Bind initArgs to namespace.attrs (skip intrinsic symbols)
+  ssize_t intrinsicSize = 0;
+  for (const auto &sym : moduleCode.symbols) {
+    if (sym == "bool" || sym == "int" || sym == "float" || sym == "str" || sym == "fstr" ||
+        sym == "list" || sym == "set" || sym == "dict" || sym == "tensor" || sym == "print") {
+      intrinsicSize++;
+    } else {
+      break;
+    }
+  }
 
-  // 4. Bind initArgs to namespace.attrs (by variable definition order)
-  //    moduleCode.symbols[i] = variable name (skip intrinsic symbols at beginning)
-  //    initArgs[i] = variable value
-  ssize_t intrinsicSize = 10;  // bool, int, float, str, fstr, list, set, dict, tensor, print
   LOG_OUT << "Binding " << argsSize << " variables to " << moduleName << " namespace";
   for (size_t i = 0; i < argsSize && (i + intrinsicSize) < moduleCode.symbols.size(); ++i) {
     const std::string &varName = moduleCode.symbols[i + intrinsicSize];
@@ -1170,9 +1172,13 @@ void VM::InstImportModule(ssize_t offset) {
     LOG_OUT << "  var[" << i << "] " << varName << " = " << ToString(initArgs[i]);
   }
 
-  // 5. Push namespace to stack
+  // 5. Push namespace object to stack
+  Slot namespaceSlot;
+  namespaceSlot.type = SlotObject;
+  namespaceSlot.value.addr = namespaceObj;
   CurrentStack().emplace_back(namespaceSlot);
-  LOG_OUT << "Created module namespace: " << moduleName << " with " << argsSize << " variables (no frame)";
+
+  LOG_OUT << "Created module namespace: " << moduleName << " with " << argsSize << " variables";
 }
 
 // Return nullptr if not found.

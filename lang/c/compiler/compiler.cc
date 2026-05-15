@@ -1051,7 +1051,7 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
   }
 
   // Get optional initializer list (e.g., import config { name="production" })
-  // TODO: Module initializer feature - currently not supported
+  ExprConstPtr initializerList = stmt->stmt.Import.initializer_list;
 
   // Determine namespace name:
   // - import module_a → namespace = "module_a"
@@ -1092,8 +1092,227 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
   }
 
   // Handle module initializer (import config { name="production", level=3 })
-  // TODO: Module initializer feature - currently skip initializer and use normal import flow
-  // Reason: Need to redesign module bytecode structure first
+  if (initializerList != nullptr && !isSingleSymbolImport) {
+    // Module initializer path: analogous to class initializer
+    // 1. Merge function/class codes from imported module
+    // 2. Merge module code itself as a "class-like" code
+    // 3. Generate: DefineClass + StoreGlobal + LoadGlobal + push args + ImportModule + StoreGlobal
+
+    // Track namespace info
+    ModuleNamespaceInfo nsInfo;
+    nsInfo.moduleName = moduleName;
+    moduleNamespaces_[namespaceName] = nsInfo;
+
+    // Merge function/class codes from imported module
+    for (size_t i = 1; i < moduleCodes.size(); ++i) {
+      const auto &code = moduleCodes[i];
+      Code mergedCode;
+      mergedCode.type = code.type;
+      mergedCode.name = code.name;
+      for (const auto &sym : code.symbols) {
+        mergedCode.symbols.emplace_back(sym);
+      }
+      for (const auto &cons : code.constants) {
+        Constant newCons;
+        newCons.type = cons.type;
+        if (cons.type == ConstType_str) {
+          std::string strVal(cons.value.str);
+          const char *internedStr = importedStringPool_.emplace(strVal).first->c_str();
+          newCons.value.str = internedStr;
+        } else {
+          newCons.value = cons.value;
+        }
+        mergedCode.constants.emplace_back(newCons);
+      }
+      mergedCode.insts = code.insts;
+      mergedCode.argNames = code.argNames;
+      mergedCode.argIndexes = code.argIndexes;
+      mergedCode.argTypes = code.argTypes;
+      mergedCode.argDefaults = code.argDefaults;
+      size_t mergedCodeIndex = codes_.size();
+      codes_.emplace_back(std::move(mergedCode));
+
+      if (code.type == CodeFunction || code.type == CodeClass) {
+        std::string exportName = code.name;
+        size_t colonPos = exportName.find("::");
+        if (colonPos != std::string::npos) {
+          exportName = exportName.substr(0, colonPos);
+        }
+        std::string finalSymbolName = namespaceName + "." + exportName;
+        ssize_t symIndex = FindGlobalSymbolIndex(finalSymbolName);
+        if (symIndex == -1) {
+          symIndex = symbolPool(0).size();
+          symbolPool(0).emplace_back(finalSymbolName);
+        }
+        Inst defineInst = (code.type == CodeFunction) ? Inst_DefineFunc : Inst_DefineClass;
+        InstCall defineCall = {.inst = defineInst, .offset = static_cast<ssize_t>(mergedCodeIndex), .lineno = lineno};
+        AddInstruction(defineCall);
+        InstCall storeGlobal = {.inst = Inst_StoreGlobal, .offset = symIndex, .lineno = lineno};
+        AddInstruction(storeGlobal);
+        moduleNamespaces_[namespaceName].functions[exportName] = mergedCodeIndex;
+        moduleNamespaces_[namespaceName].symbols[exportName] = symIndex;
+        LOG_OUT << "Imported " << ToStr(code.type) << " '" << finalSymbolName << "' from " << moduleName;
+      }
+    }
+
+    // Merge module code itself (codes[0]) into main module codes
+    const auto &moduleCode = moduleCodes[0];
+    Code mergedModuleCode;
+    mergedModuleCode.type = CodeModule;
+    mergedModuleCode.name = moduleName;
+    for (const auto &sym : moduleCode.symbols) {
+      mergedModuleCode.symbols.emplace_back(sym);
+    }
+    for (const auto &cons : moduleCode.constants) {
+      Constant newCons;
+      newCons.type = cons.type;
+      if (cons.type == ConstType_str) {
+        std::string strVal(cons.value.str);
+        const char *internedStr = importedStringPool_.emplace(strVal).first->c_str();
+        newCons.value.str = internedStr;
+      } else {
+        newCons.value = cons.value;
+      }
+      mergedModuleCode.constants.emplace_back(newCons);
+    }
+    // Module code is pure metadata (symbols + constants), no instructions needed
+    // ImportModule uses symbols to know variable names, constants for default values
+    size_t moduleCodeIndex = codes_.size();
+    codes_.emplace_back(std::move(mergedModuleCode));
+
+    // Register module code as a class-like slot (DefineClass + StoreGlobal)
+    ssize_t nsSymIndex = FindGlobalSymbolIndex(namespaceName);
+    if (nsSymIndex == -1) {
+      nsSymIndex = symbolPool(0).size();
+      symbolPool(0).emplace_back(namespaceName);
+    }
+    InstCall defineClass = {.inst = Inst_DefineClass, .offset = static_cast<ssize_t>(moduleCodeIndex), .lineno = lineno};
+    AddInstruction(defineClass);
+    InstCall storeClass = {.inst = Inst_StoreGlobal, .offset = nsSymIndex, .lineno = lineno};
+    AddInstruction(storeClass);
+
+    // Collect module variable info (skip intrinsic symbols and function/class symbols)
+    // Only collect symbols that are initialized via LoadConst+StoreLocal (variables with default values)
+    const auto &mergedCode = codes_[moduleCodeIndex];
+    ssize_t intrinsicSize = 0;
+    for (const auto &sym : mergedCode.symbols) {
+      if (sym == "bool" || sym == "int" || sym == "float" || sym == "str" || sym == "fstr" ||
+          sym == "list" || sym == "set" || sym == "dict" || sym == "tensor" || sym == "print") {
+        intrinsicSize++;
+      } else {
+        break;
+      }
+    }
+    // Collect variable names from original module code instructions (LoadConst+StoreLocal pattern)
+    std::vector<std::string> varNames;
+    std::set<std::string> funcSymbols;
+    // First, identify function symbols (DefineFunc+StoreGlobal pattern)
+    for (size_t j = 0; j + 1 < moduleCode.insts.size(); ++j) {
+      if (moduleCode.insts[j].inst == Inst_DefineFunc && moduleCode.insts[j + 1].inst == Inst_StoreGlobal) {
+        ssize_t symIdx = moduleCode.insts[j + 1].offset;
+        if (symIdx >= 0 && symIdx < static_cast<ssize_t>(moduleCode.symbols.size())) {
+          funcSymbols.insert(moduleCode.symbols[symIdx]);
+        }
+      }
+    }
+    // Then, collect variable names (StoreLocal with LoadConst, excluding function symbols)
+    for (size_t j = 0; j + 1 < moduleCode.insts.size(); ++j) {
+      if (moduleCode.insts[j].inst == Inst_LoadConst && moduleCode.insts[j + 1].inst == Inst_StoreLocal) {
+        ssize_t varIdx = moduleCode.insts[j + 1].offset;
+        if (varIdx >= intrinsicSize && varIdx < static_cast<ssize_t>(moduleCode.symbols.size())) {
+          const auto &varName = moduleCode.symbols[varIdx];
+          if (funcSymbols.find(varName) == funcSymbols.end()) {
+            varNames.emplace_back(varName);
+          }
+        }
+      }
+    }
+
+    // Collect user-specified values from initializer list
+    std::unordered_map<std::string, ExprConstPtr> userValues;
+    if (initializerList->type == ExprType_List) {
+      const auto &listExpr = initializerList->expr.List;
+      for (size_t i = 0; i < listExpr.len; ++i) {
+        // Each element is a Call expression: function=varName, list=value
+        ExprConstPtr elem = listExpr.values[i];
+        if (elem != nullptr && elem->type == ExprType_Call) {
+          const auto &callExpr = elem->expr.Call;
+          if (callExpr.function != nullptr && callExpr.function->type == ExprType_Name) {
+            const auto &varName = *callExpr.function->expr.Name.identifier;
+            userValues[varName] = callExpr.list;
+          }
+        }
+      }
+    }
+
+    // Generate: LoadGlobal namespace + push args by var order + ImportModule
+    InstCall loadModule = {.inst = Inst_LoadGlobal, .offset = nsSymIndex, .lineno = lineno};
+    AddInstruction(loadModule);
+
+    for (const auto &varName : varNames) {
+      auto userValIter = userValues.find(varName);
+      if (userValIter != userValues.end()) {
+        // User specified value
+        CallExprHandler(userValIter->second);
+      } else {
+        // Use module default value - search original module code for LoadConst+StoreLocal pattern
+        bool foundDefault = false;
+        for (size_t j = 0; j + 1 < moduleCode.insts.size(); ++j) {
+          const auto &curInst = moduleCode.insts[j];
+          const auto &nextInst = moduleCode.insts[j + 1];
+          if (curInst.inst == Inst_LoadConst && nextInst.inst == Inst_StoreLocal) {
+            ssize_t varSymIndex = nextInst.offset;
+            if (varSymIndex >= intrinsicSize && varSymIndex < static_cast<ssize_t>(moduleCode.symbols.size())) {
+              if (moduleCode.symbols[varSymIndex] == varName) {
+                // Found default value - add it to current code's constant pool
+                const auto &defaultConst = moduleCode.constants[curInst.offset];
+                ssize_t constIndex = CurrentCode().constants.size();
+                Constant newCons;
+                newCons.type = defaultConst.type;
+                if (defaultConst.type == ConstType_str) {
+                  std::string strVal(defaultConst.value.str);
+                  const char *internedStr = importedStringPool_.emplace(strVal).first->c_str();
+                  newCons.value.str = internedStr;
+                } else {
+                  newCons.value = defaultConst.value;
+                }
+                CurrentCode().constants.emplace_back(newCons);
+                InstCall loadDefault = {.inst = Inst_LoadConst, .offset = constIndex, .lineno = lineno};
+                AddInstruction(loadDefault);
+                foundDefault = true;
+                break;
+              }
+            }
+          }
+        }
+        if (!foundDefault) {
+          CompileMessage(parser_->filename(), lineno, 0,
+                         "error: initializer must provide value for variable '" + varName +
+                         "' (module '" + moduleName + "' has no default value)");
+          exit(EXIT_FAILURE);
+        }
+      }
+    }
+
+    // ImportModule instruction (analogous to NewObject)
+    InstCall importModule = {.inst = Inst_ImportModule, .offset = static_cast<ssize_t>(varNames.size()), .lineno = lineno};
+    AddInstruction(importModule);
+
+    // Store namespace object to global
+    InstCall storeNs = {.inst = Inst_StoreGlobal, .offset = nsSymIndex, .lineno = lineno};
+    AddInstruction(storeNs);
+
+    // Save module info
+    ModuleInfo moduleInfo;
+    moduleInfo.moduleCodeIndex = moduleCodeIndex;
+    for (const auto &vn : varNames) {
+      moduleInfo.varNames.emplace_back(vn);
+    }
+    moduleInfos_[moduleName] = moduleInfo;
+
+    LOG_OUT << "Module '" << moduleName << "' imported with initializer (" << varNames.size() << " vars)";
+    return true;
+  }
 
   // Track namespace info for module-level imports
   if (!isSingleSymbolImport) {
@@ -1546,16 +1765,34 @@ bool Compiler::CompileAttribute(ExprConstPtr expr) {
         std::string fullSymbolName = entityName + "." + attrName;
 
         ssize_t symIndex = FindGlobalSymbolIndex(fullSymbolName);
-        if (symIndex == -1) {
-          CompileMessage(parser_->filename(), lineno, expr->columnStart,
-                         "error: symbol '" + attrName + "' not found in namespace '" + entityName + "'");
-          exit(EXIT_FAILURE);
+        if (symIndex != -1) {
+          // Symbol found in global pool - use namespace path
+          InstCall loadGlobal = {.inst = Inst_LoadGlobal, .offset = symIndex, .lineno = lineno};
+          AddInstruction(loadGlobal);
+          LOG_OUT << "Load namespace symbol: " << fullSymbolName << " [" << symIndex << "]";
+          return true;
         }
 
-        InstCall loadGlobal = {.inst = Inst_LoadGlobal, .offset = symIndex, .lineno = lineno};
-        AddInstruction(loadGlobal);
-        LOG_OUT << "Load namespace symbol: " << fullSymbolName << " [" << symIndex << "]";
-        return true;
+        // Symbol not in global pool - check if namespace is an object (from ImportModule)
+        // Fall through to LoadAttr path: load namespace object, then load attribute
+        ssize_t nsSymIndex = FindGlobalSymbolIndex(entityName);
+        if (nsSymIndex != -1) {
+          // Load namespace object from global pool
+          InstCall loadNs = {.inst = Inst_LoadGlobal, .offset = nsSymIndex, .lineno = lineno};
+          AddInstruction(loadNs);
+
+          // Load attribute from namespace object
+          ssize_t attrIndex = symbolPool(CurrentCodeIndex()).size();
+          symbolPool(CurrentCodeIndex()).emplace_back(attrName);
+          InstCall loadAttr = {.inst = Inst_LoadAttr, .offset = attrIndex, .lineno = lineno};
+          AddInstruction(loadAttr);
+          LOG_OUT << "Load namespace object attr: " << entityName << "." << attrName;
+          return true;
+        }
+
+        CompileMessage(parser_->filename(), lineno, expr->columnStart,
+                       "error: symbol '" + attrName + "' not found in namespace '" + entityName + "'");
+        exit(EXIT_FAILURE);
       }
     }
 
