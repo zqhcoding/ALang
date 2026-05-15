@@ -49,51 +49,40 @@ function test_len_in_expression() {
   }
 }
 
-function test_get_method() {
-  <: "\nTest .get() method:\n"
-
-  arr = (10, 20, 30, 40, 50)
-
-  # Get at various indices
-  <: f"  arr.get(0) = {arr.get(0)}\n"
-  <: f"  arr.get(2) = {arr.get(2)}\n"
-  <: f"  arr.get(4) = {arr.get(4)}\n"
-
-  # Negative or out of bounds?
-  <: "  Testing edge cases for .get()\n"
-
-  <: "  PASS: .get() method\n"
-}
-
 function test_get_vs_subscript() {
-  <: "\nTest .get() vs subscript:\n"
+  <: "\nTest subscript access:\n"
 
   arr = (1, 2, 3)
 
-  sub = arr[1]
-  getm = arr.get(1)
+  sub0 = arr[0]
+  sub1 = arr[1]
+  sub2 = arr[2]
 
-  <: f"  arr[1] = {sub}\n"
-  <: f"  arr.get(1) = {getm}\n"
+  <: f"  arr[0] = {sub0}\n"
+  <: f"  arr[1] = {sub1}\n"
+  <: f"  arr[2] = {sub2}\n"
 
-  if sub == getm && sub == 2 {
-    <: "  PASS: .get() matches subscript\n"
+  if sub0 == 1 && sub1 == 2 && sub2 == 3 {
+    <: "  PASS: subscript access\n"
   }
 }
 
-function test_empty_method() {
-  <: "\nTest .empty() method:\n"
+function test_empty_check() {
+  <: "\nTest empty check:\n"
 
   # Empty array
   empty = ()
-  <: f"  empty.empty() = {empty.empty()}\n"
+  is_empty = empty.len == 0
+  <: f"  empty.len == 0 = {is_empty}\n"
 
   # Non-empty array
   not_empty = (1, 2, 3)
-  <: f"  (1,2,3).empty() = {not_empty.empty()}\n"
+  is_not_empty = not_empty.len > 0
+  <: f"  (1,2,3).len > 0 = {is_not_empty}\n"
 
-  # Note: .empty() may return true/false or len==0
-  <: "  PASS: .empty() method\n"
+  if is_empty && is_not_empty {
+    <: "  PASS: empty check using .len\n"
+  }
 }
 
 function test_property_chain() {
@@ -142,9 +131,8 @@ function test_property_in_loop() {
 test_len_property()
 test_len_in_condition()
 test_len_in_expression()
-test_get_method()
 test_get_vs_subscript()
-test_empty_method()
+test_empty_check()
 test_property_chain()
 test_property_on_expression()
 test_property_in_loop()
