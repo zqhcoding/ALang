@@ -1,8 +1,8 @@
 #!al
-# Test object initializer syntax: Config{ attr = value } or Config(attr = value)
+# Test object initializer syntax: Config(attr = value)
 
-function test_brace_initializer() {
-  <: "Test brace initializer syntax:\n"
+function test_paren_initializer() {
+  <: "Test parenthesis initializer syntax:\n"
 
   class Config {
     name = ""
@@ -10,39 +10,15 @@ function test_brace_initializer() {
     level = 0
   }
 
-  # Brace initializer (concise)
-  cfg = Config{
+  cfg = Config(
     name = "production"
     debug = false
     level = 3
-  }
+  )
 
   <: f"  name={cfg.name}, debug={cfg.debug}, level={cfg.level}\n"
 
   if cfg.name == "production" && cfg.debug == false && cfg.level == 3 {
-    <: "  PASS: brace initializer\n"
-  }
-}
-
-function test_paren_initializer() {
-  <: "\nTest parenthesis initializer syntax:\n"
-
-  class Server {
-    host = "localhost"
-    port = 8080
-    ssl = false
-  }
-
-  # Parenthesis initializer
-  srv = Server(
-    host = "api.example.com"
-    port = 443
-    ssl = true
-  )
-
-  <: f"  host={srv.host}, port={srv.port}, ssl={srv.ssl}\n"
-
-  if srv.host == "api.example.com" && srv.port == 443 && srv.ssl == true {
     <: "  PASS: paren initializer\n"
   }
 }
@@ -56,7 +32,7 @@ function test_initializer_with_comma() {
   }
 
   # With commas (optional)
-  p1 = Point{ x = 10, y = 20 }
+  p1 = Point(x = 10, y = 20)
   p2 = Point(x = 10, y = 20)
 
   <: f"  p1: ({p1.x}, {p1.y})\n"
@@ -78,10 +54,10 @@ function test_partial_initializer() {
   }
 
   # Only set some attributes, others keep defaults
-  s = Settings{
+  s = Settings(
     theme = "dark"
     lang = "zh"
-  }
+  )
 
   <: f"  theme={s.theme}, lang={s.lang}, debug={s.debug}, timeout={s.timeout}\n"
 
@@ -102,11 +78,11 @@ function test_initializer_with_expressions() {
   base = 50
   factor = 2
 
-  b = Bounds{
+  b = Bounds(
     min = base - 10
     max = base * factor
     step = 5
-  }
+  )
 
   <: f"  min={b.min}, max={b.max}, step={b.step}\n"
 
@@ -126,18 +102,18 @@ function test_nested_initializer() {
   class User {
     name = ""
     age = 0
-    contact = Contact{}
+    contact = Contact()
   }
 
   # Initialize nested object
-  u = User{
+  u = User(
     name = "Bob"
     age = 25
-    contact = Contact{
+    contact = Contact(
       email = "bob@example.com"
       phone = "123-456"
-    }
-  }
+    )
+  )
 
   <: f"  name={u.name}, age={u.age}, email={u.contact.email}, phone={u.contact.phone}\n"
 
@@ -155,10 +131,10 @@ function test_initializer_in_function() {
   }
 
   function make_record(id, val) {
-    return Record{
+    return Record(
       id = id
       value = val
-    }
+    )
   }
 
   r = make_record(42, "test")
@@ -170,7 +146,6 @@ function test_initializer_in_function() {
 }
 
 <: "=== Object Initializer Tests ===\n"
-test_brace_initializer()
 test_paren_initializer()
 test_initializer_with_comma()
 test_partial_initializer()
