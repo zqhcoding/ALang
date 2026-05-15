@@ -547,6 +547,11 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
   InstCall defineClass = {.inst = Inst_DefineClass, .offset = static_cast<ssize_t>(codes().size()), .lineno = lineno};
   AddInstruction(defineClass);
 
+  // Immediately store the class slot before processing methods
+  // (methods' DefineFunc would push SlotFunction onto stack and overwrite the class slot)
+  InstCall storeClassEarly = {.inst = Inst_StoreGlobal, .offset = classSymIndex, .lineno = lineno};
+  AddInstruction(storeClassEarly);
+
   Code classCode{.type = CodeClass, .name = className};
   codeStack_.emplace(codes_.size());
   codes_.emplace_back(std::move(classCode));
@@ -699,10 +704,6 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
     codeStack_.pop();
     LOG_OUT << "Generated default constructor for " << className << " with " << classAttrs.size() << " attributes";
   }
-
-  // Store the class with name
-  InstCall storeClass = {.inst = Inst_StoreGlobal, .offset = classSymIndex, .lineno = lineno};
-  AddInstruction(storeClass);
 
   return true;
 }
@@ -1783,23 +1784,98 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
       // Check if this is a class constructor call
       if (declaredClasses_.count(funcName) > 0) {
         // This is a class - generate NewObject
-        // Load class slot first
-        InstCall loadClass = {.inst = Inst_LoadGlobal, .offset = index, .lineno = lineno};
-        AddInstruction(loadClass);
 
-        // Push arguments (iterate through list elements, not the list itself)
-        const auto &argsList = expr->expr.Call.list->expr.List;
-        for (size_t i = 0; i < argsList.len; ++i) {
-          CallExprHandler(argsList.values[i]);
+        // Check if this is an object initializer (list contains assignments)
+        bool isInitializer = false;
+        if (expr->expr.Call.list != nullptr && expr->expr.Call.list->type == ExprType_List) {
+          const auto &listExpr = expr->expr.Call.list->expr.List;
+          // If list has elements and first element is not a normal expression,
+          // it's likely an initializer (assignments stored hackily)
+          if (listExpr.len > 0 && listExpr.values != nullptr) {
+            // Check if this is initializer pattern (hacky detection)
+            // Initializers have list stored, but function is the class name
+            isInitializer = true;  // Treat any list on class call as initializer
+          }
         }
 
-        // Create object - args are on stack, class slot is below them
-        InstCall newObj = {.inst = Inst_NewObject,
-                            .offset = static_cast<ssize_t>(argsList.len),
-                            .lineno = expr->lineStart};
-        AddInstruction(newObj);
-        LOG_OUT << "New object: " << funcName << " with " << argsList.len << " args";
-        return true;
+        if (isInitializer) {
+          // Object initializer: Class{ attr = val } or Class(attr = val)
+          // First create the object (no constructor args)
+          InstCall loadClass = {.inst = Inst_LoadGlobal, .offset = index, .lineno = lineno};
+          AddInstruction(loadClass);
+
+          // Create object
+          InstCall newObj = {.inst = Inst_NewObject, .offset = 0, .lineno = expr->lineStart};
+          AddInstruction(newObj);
+          LOG_OUT << "New object (initializer): " << funcName;
+
+          // Store object to temporary variable __init_obj__
+          std::string tempObjName = "__init_obj__";
+          ssize_t tempObjIndex = FindSymbolIndex(tempObjName);
+          if (tempObjIndex == -1) {
+            tempObjIndex = symbolPool(CurrentCodeIndex()).size();
+            symbolPool(CurrentCodeIndex()).emplace_back(tempObjName);
+          }
+          InstCall storeTemp = {.inst = Inst_StoreLocal, .offset = tempObjIndex, .lineno = expr->lineStart};
+          AddInstruction(storeTemp);
+
+          // Handle attribute assignments
+          if (expr->expr.Call.list != nullptr && expr->expr.Call.list->type == ExprType_List) {
+            const auto &listExpr = expr->expr.Call.list->expr.List;
+            for (size_t i = 0; i < listExpr.len; ++i) {
+              StmtConstPtr assignStmt = reinterpret_cast<StmtConstPtr>(listExpr.values[i]);
+              if (assignStmt != nullptr && assignStmt->type == StmtType_Assign) {
+                // Compile the assignment
+                // Value is pushed first
+                CallExprHandler(assignStmt->stmt.Assign.value);
+
+                // Load the temporary object (as the entity for attribute assignment)
+                InstCall loadTemp = {.inst = Inst_LoadLocal, .offset = tempObjIndex, .lineno = assignStmt->lineStart};
+                AddInstruction(loadTemp);
+
+                // Get attribute name from target
+                const auto &target = assignStmt->stmt.Assign.target;
+                if (target->type == ExprType_Attribute) {
+                  const auto &attr = target->expr.Attribute.attribute;
+                  const auto &attrName = *attr->expr.Name.identifier;
+                  ssize_t attrIndex = FindSymbolIndex(attrName);
+                  if (attrIndex == -1) {
+                    attrIndex = symbolPool(CurrentCodeIndex()).size();
+                    symbolPool(CurrentCodeIndex()).emplace_back(attrName);
+                  }
+                  InstCall storeAttr = {.inst = Inst_StoreAttr, .offset = attrIndex, .lineno = assignStmt->lineStart};
+                  AddInstruction(storeAttr);
+                }
+              }
+            }
+          }
+
+          // Load the object back onto stack for return/assignment
+          InstCall loadFinal = {.inst = Inst_LoadLocal, .offset = tempObjIndex, .lineno = expr->lineStart};
+          AddInstruction(loadFinal);
+
+          LOG_OUT << "Object initializer complete for " << funcName;
+          return true;
+        } else {
+          // Normal constructor call with arguments
+          // Load class slot first
+          InstCall loadClass = {.inst = Inst_LoadGlobal, .offset = index, .lineno = lineno};
+          AddInstruction(loadClass);
+
+          // Push arguments (iterate through list elements, not the list itself)
+          const auto &argsList = expr->expr.Call.list->expr.List;
+          for (size_t i = 0; i < argsList.len; ++i) {
+            CallExprHandler(argsList.values[i]);
+          }
+
+          // Create object - args are on stack, class slot is below them
+          InstCall newObj = {.inst = Inst_NewObject,
+                              .offset = static_cast<ssize_t>(argsList.len),
+                              .lineno = expr->lineStart};
+          AddInstruction(newObj);
+          LOG_OUT << "New object: " << funcName << " with " << argsList.len << " args";
+          return true;
+        }
       } else {
         // This is a function - generate DoCall
         InstCall loadFunc = {.inst = Inst_LoadGlobal, .offset = index, .lineno = lineno};

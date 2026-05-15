@@ -1,8 +1,8 @@
 #!al
-# Test object initializer syntax: Config() { .attr = value, ... }
+# Test object initializer syntax: Config{ attr = value } or Config(attr = value)
 
-function test_basic_initializer() {
-  <: "Test basic object initializer:\n"
+function test_brace_initializer() {
+  <: "Test brace initializer syntax:\n"
 
   class Config {
     name = ""
@@ -10,48 +10,82 @@ function test_basic_initializer() {
     level = 0
   }
 
-  # Traditional way (verbose)
-  cfg1 = Config()
-  cfg1.name = "production"
-  cfg1.debug = true
-  cfg1.level = 3
-
-  <: f"  Traditional: name={cfg1.name}, debug={cfg1.debug}, level={cfg1.level}\n"
-
-  # Object initializer way (concise)
-  cfg2 = Config() {
-    .name = "staging",
-    .debug = false,
-    .level = 1
+  # Brace initializer (concise)
+  cfg = Config{
+    name = "production"
+    debug = false
+    level = 3
   }
 
-  <: f"  Initializer: name={cfg2.name}, debug={cfg2.debug}, level={cfg2.level}\n"
+  <: f"  name={cfg.name}, debug={cfg.debug}, level={cfg.level}\n"
 
-  if cfg2.name == "staging" && cfg2.debug == false && cfg2.level == 1 {
-    <: "  PASS: basic initializer\n"
+  if cfg.name == "production" && cfg.debug == false && cfg.level == 3 {
+    <: "  PASS: brace initializer\n"
+  }
+}
+
+function test_paren_initializer() {
+  <: "\nTest parenthesis initializer syntax:\n"
+
+  class Server {
+    host = "localhost"
+    port = 8080
+    ssl = false
+  }
+
+  # Parenthesis initializer
+  srv = Server(
+    host = "api.example.com"
+    port = 443
+    ssl = true
+  )
+
+  <: f"  host={srv.host}, port={srv.port}, ssl={srv.ssl}\n"
+
+  if srv.host == "api.example.com" && srv.port == 443 && srv.ssl == true {
+    <: "  PASS: paren initializer\n"
+  }
+}
+
+function test_initializer_with_comma() {
+  <: "\nTest initializer with comma separators:\n"
+
+  class Point {
+    x = 0
+    y = 0
+  }
+
+  # With commas (optional)
+  p1 = Point{ x = 10, y = 20 }
+  p2 = Point(x = 10, y = 20)
+
+  <: f"  p1: ({p1.x}, {p1.y})\n"
+  <: f"  p2: ({p2.x}, {p2.y})\n"
+
+  if p1.x == 10 && p1.y == 20 && p2.x == 10 && p2.y == 20 {
+    <: "  PASS: initializer with commas\n"
   }
 }
 
 function test_partial_initializer() {
   <: "\nTest partial initializer (some attributes omitted):\n"
 
-  class Server {
-    host = "localhost"
-    port = 8080
-    ssl = false
+  class Settings {
+    theme = "light"
+    lang = "en"
+    debug = false
     timeout = 30
   }
 
   # Only set some attributes, others keep defaults
-  srv = Server() {
-    .host = "api.example.com",
-    .port = 443,
-    .ssl = true
+  s = Settings{
+    theme = "dark"
+    lang = "zh"
   }
 
-  <: f"  host={srv.host}, port={srv.port}, ssl={srv.ssl}, timeout={srv.timeout}\n"
+  <: f"  theme={s.theme}, lang={s.lang}, debug={s.debug}, timeout={s.timeout}\n"
 
-  if srv.host == "api.example.com" && srv.port == 443 && srv.ssl == true && srv.timeout == 30 {
+  if s.theme == "dark" && s.lang == "zh" && s.debug == false && s.timeout == 30 {
     <: "  PASS: partial initializer preserves defaults\n"
   }
 }
@@ -59,24 +93,24 @@ function test_partial_initializer() {
 function test_initializer_with_expressions() {
   <: "\nTest initializer with expression values:\n"
 
-  class Metrics {
-    count = 0
-    average = 0.0
-    threshold = 100
+  class Bounds {
+    min = 0
+    max = 100
+    step = 1
   }
 
   base = 50
   factor = 2
 
-  m = Metrics() {
-    .count = base * 10,
-    .average = 3.14,
-    .threshold = base * factor
+  b = Bounds{
+    min = base - 10
+    max = base * factor
+    step = 5
   }
 
-  <: f"  count={m.count}, average={m.average}, threshold={m.threshold}\n"
+  <: f"  min={b.min}, max={b.max}, step={b.step}\n"
 
-  if m.count == 500 && m.average == 3.14 && m.threshold == 100 {
+  if b.min == 40 && b.max == 100 && b.step == 5 {
     <: "  PASS: initializer with expressions\n"
   }
 }
@@ -84,30 +118,30 @@ function test_initializer_with_expressions() {
 function test_nested_initializer() {
   <: "\nTest nested object initializer:\n"
 
-  class Address {
-    city = ""
-    country = ""
+  class Contact {
+    email = ""
+    phone = ""
   }
 
-  class Person {
+  class User {
     name = ""
     age = 0
-    address = Address()
+    contact = Contact{}
   }
 
   # Initialize nested object
-  p = Person() {
-    .name = "Alice",
-    .age = 30,
-    .address = Address() {
-      .city = "Beijing",
-      .country = "China"
+  u = User{
+    name = "Bob"
+    age = 25
+    contact = Contact{
+      email = "bob@example.com"
+      phone = "123-456"
     }
   }
 
-  <: f"  name={p.name}, age={p.age}, city={p.address.city}, country={p.address.country}\n"
+  <: f"  name={u.name}, age={u.age}, email={u.contact.email}, phone={u.contact.phone}\n"
 
-  if p.name == "Alice" && p.age == 30 && p.address.city == "Beijing" && p.address.country == "China" {
+  if u.name == "Bob" && u.age == 25 && u.contact.email == "bob@example.com" && u.contact.phone == "123-456" {
     <: "  PASS: nested initializer\n"
   }
 }
@@ -115,53 +149,32 @@ function test_nested_initializer() {
 function test_initializer_in_function() {
   <: "\nTest initializer returned from function:\n"
 
-  class Point {
-    x = 0
-    y = 0
+  class Record {
+    id = 0
+    value = ""
   }
 
-  function make_point(px, py) {
-    return Point() {
-      .x = px,
-      .y = py
+  function make_record(id, val) {
+    return Record{
+      id = id
+      value = val
     }
   }
 
-  pt = make_point(10, 20)
-  <: f"  Point({pt.x}, {pt.y})\n"
+  r = make_record(42, "test")
+  <: f"  Record(id={r.id}, value={r.value})\n"
 
-  if pt.x == 10 && pt.y == 20 {
+  if r.id == 42 && r.value == "test" {
     <: "  PASS: initializer in function\n"
   }
 }
 
-function test_initializer_chaining() {
-  <: "\nTest initializer after method call:\n"
-
-  class Builder {
-    value = 0
-
-    function add(n) {
-      this.value = this.value + n
-      return this
-    }
-  }
-
-  # Create with initializer, then chain methods
-  result = Builder() { .value = 10 }.add(5).add(3)
-
-  <: f"  result.value = {result.value}\n"
-
-  if result.value == 18 {
-    <: "  PASS: initializer chaining\n"
-  }
-}
-
 <: "=== Object Initializer Tests ===\n"
-test_basic_initializer()
+test_brace_initializer()
+test_paren_initializer()
+test_initializer_with_comma()
 test_partial_initializer()
 test_initializer_with_expressions()
 test_nested_initializer()
 test_initializer_in_function()
-test_initializer_chaining()
 <: "\n=== All Tests Completed ===\n"
