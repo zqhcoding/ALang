@@ -29,6 +29,8 @@ PYTHONPATH=build/py:py/python python py/python/check_api.py
 - Use clang-format with the project's `.clang-format` configuration (Google-based, 2-space indent, 120 column limit)
 - Format C++ code before committing: `clang-format -i <file>`
 - Do not sort includes (`SortIncludes: false` in .clang-format)
+- **ALL comments must be in English only** - Never use Chinese or other non-English text in code comments
+- Before committing, verify no non-ASCII characters in comments: `git diff --cached | grep "^+" | grep -P '[^\x00-\x7F]'`
 
 ## Git Commit Rules
 
@@ -38,6 +40,25 @@ PYTHONPATH=build/py:py/python python py/python/check_api.py
 - Always check `git status` before committing to verify only relevant files are staged
 - Use `git add <specific-files>` instead of `git add -A` for precise control
 - Review staged changes with `git diff --cached` before committing
+- **Each subtask completion requires its own git commit** - do not batch multiple subtasks into one commit
+- Commit after verifying the fix works, before moving to the next subtask
+
+## Development Workflow Rules
+
+**Subtask completion workflow:**
+- Complete subtask → Verify fix works → `git commit` → Move to next subtask
+- Do NOT wait until all subtasks are done to commit everything together
+
+**Code modification rules:**
+- For speculative/guess-based code changes: if verification shows no effect, revert the change
+- Do NOT leave unverified guess-based changes in the codebase
+- All changes must have clear rationale and evidence
+
+**Test failure handling:**
+- Fix the implementation (lexer/parser/compiler/VM), NOT the test case
+- Do NOT modify test cases to avoid failures
+- If a feature is unsupported, add it to the TODO list instead of deleting the test
+- Tests for unimplemented features remain as "syntax parsing tests" to validate parser behavior
 
 ## Test Development Guidelines
 
