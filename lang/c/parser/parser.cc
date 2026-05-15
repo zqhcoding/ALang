@@ -231,11 +231,12 @@ ExprPtr Parser::ParseCall(ExprPtr func) {
     return nullptr;
   }
 
-  // Check for object initializer patterns: Class{ .attr=val } or Class(.attr=val)
+  // Check for object initializer patterns: Class{ attr=val } or Class(attr=val)
+  // Also supports empty initializer: Class{} or Class()
   bool isInitializer = false;
   bool useBraces = false;
 
-  // Try brace initializer first: Class{ attr=val }
+  // Try brace initializer first: Class{ attr=val } or Class{}
   if (StmtPattern::BlockPattern::MatchBodyStart(CurrentToken())) {
     size_t savedPos = TokenPos();
     RemoveToken();  // consume {
@@ -247,10 +248,15 @@ ExprPtr Parser::ParseCall(ExprPtr func) {
       tok = CurrentToken();
     }
 
-    // Check if content starts with identifier = pattern
+    // Check if empty initializer Class{}
     TokenConstPtr currentTok = CurrentToken();
-    if (currentTok != nullptr && currentTok->type == TokenType_Identifier) {
-      // Check next token is =
+    if (currentTok != nullptr && StmtPattern::BlockPattern::MatchBodyEnd(currentTok)) {
+      // Empty initializer: Class{}
+      isInitializer = true;
+      useBraces = true;
+      // Keep position at }, will be consumed later
+    } else if (currentTok != nullptr && currentTok->type == TokenType_Identifier) {
+      // Check next token is = (initializer pattern)
       size_t nextPos = TokenPos();
       RemoveToken();  // consume identifier
       TokenConstPtr nextTok = CurrentToken();
@@ -268,7 +274,7 @@ ExprPtr Parser::ParseCall(ExprPtr func) {
     }
   }
 
-  // Try parenthesis initializer: Class(attr=val)
+  // Try parenthesis initializer: Class(attr=val) or Class()
   if (!isInitializer && ExprPattern::ListPattern::MatchStart(CurrentToken())) {
     size_t savedPos = TokenPos();
     RemoveToken();  // consume (
@@ -280,9 +286,15 @@ ExprPtr Parser::ParseCall(ExprPtr func) {
       tok = CurrentToken();
     }
 
-    // Check if content starts with identifier = pattern
-    if (tok != nullptr && tok->type == TokenType_Identifier) {
-      // Check next token is =
+    // Check if empty initializer Class()
+    TokenConstPtr currentTok = CurrentToken();
+    if (currentTok != nullptr && ExprPattern::ListPattern::MatchEnd(currentTok)) {
+      // Empty initializer: Class()
+      isInitializer = true;
+      useBraces = false;
+      // Keep position at ), will be consumed later
+    } else if (currentTok != nullptr && currentTok->type == TokenType_Identifier) {
+      // Check next token is = (initializer pattern)
       size_t nextPos = TokenPos();
       RemoveToken();  // consume identifier
       TokenConstPtr nextTok = CurrentToken();

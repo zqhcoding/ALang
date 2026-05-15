@@ -1786,16 +1786,11 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
         // This is a class - generate NewObject
 
         // Check if this is an object initializer (list contains assignments)
+        // Any call to a class name is treated as an initializer (including empty Class{})
         bool isInitializer = false;
         if (expr->expr.Call.list != nullptr && expr->expr.Call.list->type == ExprType_List) {
-          const auto &listExpr = expr->expr.Call.list->expr.List;
-          // If list has elements and first element is not a normal expression,
-          // it's likely an initializer (assignments stored hackily)
-          if (listExpr.len > 0 && listExpr.values != nullptr) {
-            // Check if this is initializer pattern (hacky detection)
-            // Initializers have list stored, but function is the class name
-            isInitializer = true;  // Treat any list on class call as initializer
-          }
+          // Any class call is an initializer (empty or with attributes)
+          isInitializer = true;
         }
 
         if (isInitializer) {
@@ -2025,17 +2020,28 @@ bool Compiler::CompileName(ExprConstPtr expr) {
   }
   const auto &name = *expr->expr.Name.identifier;
   const auto lineno = expr->lineStart;
-  const auto index = FindSymbolIndex(name);
-  if (index == -1) {  // Not defined before.
-    CompileMessage(parser_->filename(), lineno, expr->columnStart, "error: not defined name: '" + name + "'");
-    exit(EXIT_FAILURE);
+
+  // First try local symbol pool
+  auto localIndex = FindSymbolIndex(name);
+  if (localIndex != -1) {
+    InstCall load = {.inst = Inst_LoadLocal, .offset = localIndex, .lineno = lineno};
+    LOG_OUT << "name: " << name << ", local index: " << load.offset;
+    AddInstruction(load);
+    return true;
   }
-  InstCall load = {.inst = Inst_LoadLocal,
-                   .offset = (index == -1 ? static_cast<ssize_t>(symbolPool(CurrentCodeIndex()).size()) : index),
-                   .lineno = lineno};
-  LOG_OUT << "name: " << name << ", index: " << load.offset;
-  AddInstruction(load);
-  return true;
+
+  // Then try global symbol pool
+  auto globalIndex = FindGlobalSymbolIndex(name);
+  if (globalIndex != -1) {
+    InstCall load = {.inst = Inst_LoadGlobal, .offset = globalIndex, .lineno = lineno};
+    LOG_OUT << "name: " << name << ", global index: " << load.offset;
+    AddInstruction(load);
+    return true;
+  }
+
+  // Not found in either pool
+  CompileMessage(parser_->filename(), lineno, expr->columnStart, "error: not defined name: '" + name + "'");
+  exit(EXIT_FAILURE);
 }
 
 bool Compiler::CompileLiteral(ExprConstPtr expr) {
@@ -2261,6 +2267,11 @@ void Compiler::Dump() {
         }
         case Inst_EnterBlock: {
           std::cout << inst.offset;
+          break;
+        }
+        case Inst_LoadAttr:
+        case Inst_StoreAttr: {
+          std::cout << inst.offset << " (" << symbolPool(codeIndex)[inst.offset] << ')';
           break;
         }
         default:

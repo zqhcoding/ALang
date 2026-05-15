@@ -521,6 +521,13 @@ class VM {
       LOG_OUT << "compare STR result: " << (res ? "true" : "false") << ", " << ToString(lhs) << ' '                    \
               << #CompareOpSymbol << ' ' << ToString(rhs);                                                             \
       return res;                                                                                                      \
+    } else if (lhs.type == SlotBool && rhs.type == SlotBool) {                                                         \
+      auto lhsVal = lhs.value.bool_;                                                                                   \
+      auto rhsVal = rhs.value.bool_;                                                                                   \
+      auto res = lhsVal CompareOpSymbol rhsVal;                                                                        \
+      LOG_OUT << "compare BB result: " << (res ? "true" : "false") << ", " << ToString(lhs) << ' ' << #CompareOpSymbol \
+              << ' ' << ToString(rhs);                                                                                 \
+      return res;                                                                                                      \
     } else {                                                                                                           \
       throw std::runtime_error("Unexcepted constant");                                                                 \
     }                                                                                                                  \
