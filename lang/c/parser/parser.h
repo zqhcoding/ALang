@@ -51,10 +51,11 @@ class Parser {
   ExprPtr ParseAdditive();
   ExprPtr ParseMultiplicative();
   ExprPtr ParseUnary();
-  ExprPtr ParseAttribute(ExprPtr entity);
-  ExprPtr ParseSubscript(ExprPtr entity);
-  ExprPtr ParseCall(ExprPtr func);
   ExprPtr ParseCallAndAttribute();
+  ExprPtr ParseSubscript(ExprPtr entity);
+  ExprPtr ParseAttribute(ExprPtr entity);
+  ExprPtr ParseCall(ExprPtr func);
+  ExprPtr ParseObjectInitializer(ExprPtr obj);  // Parse object initializer { .attr = val }
   ExprPtr ParseList();
   ExprPtr ParseTensor();
   ExprPtr ParsePrimary();
