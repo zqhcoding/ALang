@@ -18,7 +18,7 @@ class Player {
       this.health = 0
     }
     <: f"    {this.name} takes {amount} damage, health={this.health}\n"
-    return self
+    return this
   }
 
   function heal(amount) {
@@ -27,7 +27,7 @@ class Player {
       this.health = 100
     }
     <: f"    {this.name} heals {amount}, health={this.health}\n"
-    return self
+    return this
   }
 
   function gain_xp(amount) {
@@ -38,12 +38,12 @@ class Player {
       this.xp = 0
       <: f"    {this.name} LEVEL UP! Now level {this.level}\n"
     }
-    return self
+    return this
   }
 
   function gain_gold(amount) {
     this.gold = this.gold + amount
-    return self
+    return this
   }
 
   function status() {

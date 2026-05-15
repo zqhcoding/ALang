@@ -83,11 +83,11 @@ function test_self_keyword() {
     val = 100
 
     function double() {
-      self.val = self.val * 2
+      this.val = this.val * 2
     }
 
     function show() {
-      return self.val
+      return this.val
     }
   }
 
@@ -134,12 +134,12 @@ function test_method_chaining() {
 
     function add(x) {
       value = value + x
-      return self
+      return this
     }
 
     function multiply(x) {
       value = value * x
-      return self
+      return this
     }
 
     function get() {
@@ -147,7 +147,7 @@ function test_method_chaining() {
     }
   }
 
-  # Note: chaining requires methods to return self
+  # Note: chaining requires methods to return this
   c = Chain()
   c.add(10)
   c.multiply(2)

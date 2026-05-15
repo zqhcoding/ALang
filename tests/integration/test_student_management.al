@@ -9,22 +9,22 @@ class Student {
 
   function set_name(n) {
     this.name = n
-    return self
+    return this
   }
 
   function set_age(a) {
     this.age = a
-    return self
+    return this
   }
 
   function set_id(i) {
     this.id = i
-    return self
+    return this
   }
 
   function add_grade(g) {
     this.grades = (g)  # Simplified
-    return self
+    return this
   }
 
   function average() {

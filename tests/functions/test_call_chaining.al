@@ -41,12 +41,12 @@ function test_method_chain_in_class() {
 
     function add(x) {
       val = val + x
-      return self
+      return this
     }
 
     function multiply(x) {
       val = val * x
-      return self
+      return this
     }
 
     function get() {

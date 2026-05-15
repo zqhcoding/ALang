@@ -9,7 +9,7 @@ function test_simple_chain() {
 
     function add(x) {
       this.value = this.value + x
-      return self
+      return this
     }
 
     function get() {
@@ -33,17 +33,17 @@ function test_chain_with_returns() {
 
     function set(x) {
       this.base = x
-      return self
+      return this
     }
 
     function add(x) {
       this.base = this.base + x
-      return self
+      return this
     }
 
     function multiply(x) {
       this.base = this.base * x
-      return self
+      return this
     }
 
     function result() {
@@ -68,14 +68,14 @@ function test_chain_with_condition() {
 
     function toggle() {
       this.enabled = not this.enabled
-      return self
+      return this
     }
 
     function add_if(x) {
       if this.enabled {
         this.value = this.value + x
       }
-      return self
+      return this
     }
 
     function get() {
@@ -99,7 +99,7 @@ function test_chain_in_expression() {
 
     function append(s) {
       this.str = this.str + s
-      return self
+      return this
     }
 
     function get() {
@@ -124,7 +124,7 @@ function test_nested_chain() {
     inner = Inner()
 
     function do_inner() {
-      return self.inner
+      return this.inner
     }
   }
 
@@ -133,7 +133,7 @@ function test_nested_chain() {
 
     function set(x) {
       this.value = x
-      return self
+      return this
     }
 
     function get() {
@@ -158,12 +158,12 @@ function test_chain_with_array() {
 
     function next() {
       this.index = this.index + 1
-      return self
+      return this
     }
 
     function set(x) {
       this.items[this.index] = x
-      return self
+      return this
     }
 
     function get_arr() {
@@ -188,13 +188,13 @@ function test_chain_break() {
 
     function process(x) {
       if this.should_stop {
-        return self
+        return this
       }
       this.value = this.value + x
       if this.value > 30 {
         this.should_stop = true
       }
-      return self
+      return this
     }
 
     function get() {

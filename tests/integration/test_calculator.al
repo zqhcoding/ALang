@@ -8,19 +8,19 @@ class Calculator {
   function add(x) {
     this.result = this.result + x
     this.history = this.history + f" + {x}"
-    return self
+    return this
   }
 
   function subtract(x) {
     this.result = this.result - x
     this.history = this.history + f" - {x}"
-    return self
+    return this
   }
 
   function multiply(x) {
     this.result = this.result * x
     this.history = this.history + f" * {x}"
-    return self
+    return this
   }
 
   function divide(x) {
@@ -28,13 +28,13 @@ class Calculator {
       this.result = this.result / x
       this.history = this.history + f" / {x}"
     }
-    return self
+    return this
   }
 
   function reset() {
     this.result = 0
     this.history = "0"
-    return self
+    return this
   }
 
   function get() {
