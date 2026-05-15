@@ -154,9 +154,11 @@ function test_mixed_operations() {
   complex = 10 + 5 * 2 - 8 / 4
   <: f"  10 + 5 * 2 - 8 / 4 = {complex}\n"
 
-  # Parentheses override precedence
-  paren = (10 + 5) * 2
-  <: f"  (10 + 5) * 2 = {paren}\n"
+  # Operator precedence handles grouping automatically
+  # Note: (expr) is a single-element array in A-Lang, not expression grouping
+  # Use proper precedence instead: 10 + 5 * 2 is evaluated as 10 + (5 * 2)
+  prec_test = 10 + 5 * 2
+  <: f"  10 + 5 * 2 = {prec_test} (precedence: 10 + (5*2) = 20)\n"
 
   if mix1 == 12 {
     <: "  PASS: mixed operations work\n"

@@ -127,11 +127,11 @@ function test_string_in_class() {
     text = "default"
 
     function set_text(new_text) {
-      text = new_text
+      this.text = new_text
     }
 
     function get_text() {
-      return text
+      return this.text
     }
   }
 
