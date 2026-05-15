@@ -980,7 +980,90 @@ StmtPtr Parser::ParseImport() {
       }
     }
 
-    return MakeImportStmt(module_name, symbol_name, alias);
+    // Check for initializer list (e.g., import config { name="production" })
+    ExprConstPtr initializer_list = nullptr;
+    if (CurrentToken()->type == TokenType_Separator && CurrentToken()->data.sp == SpId_LeftBrace) {
+      TokenConstPtr startTok = CurrentToken();  // Save start token ({) without consuming
+      RemoveToken();  // consume {
+
+      // Parse initializer assignments: { name="production", level=3 }
+      Exprs elements;
+      TokenConstPtr lastTok = nullptr;
+      while (true) {
+        TokenConstPtr curTok = CurrentToken();
+        if (curTok == nullptr) {
+          std::stringstream ss;
+          ss << "error: module initializer unexpected end of tokens";
+          CompileMessage(LineString(), ss.str());
+          exit(EXIT_FAILURE);
+        }
+
+        // Check for closing brace
+        if (curTok->type == TokenType_Separator && curTok->data.sp == SpId_RightBrace) {
+          lastTok = CurrentToken();  // Save } token without consuming
+          RemoveToken();  // consume }
+          break;
+        }
+
+        // Parse variable name (identifier)
+        ExprPtr varName = ParseIdentifier();
+        if (varName == nullptr) {
+          std::stringstream ss;
+          ss << "error: module initializer expects 'var = value', got: ";
+          ss << ToString(curTok);
+          CompileMessage(LineString(), ss.str());
+          exit(EXIT_FAILURE);
+        }
+
+        // Expect = operator
+        curTok = CurrentToken();
+        if (curTok == nullptr || curTok->type != TokenType_Operator || curTok->data.op != OpId_Assign) {
+          std::stringstream ss;
+          ss << "error: module initializer expects '=' after variable name, got: ";
+          ss << ToString(curTok);
+          CompileMessage(LineString(), ss.str());
+          exit(EXIT_FAILURE);
+        }
+        RemoveToken();  // consume =
+
+        // Parse value expression
+        ExprPtr value = ParseExpr();
+        if (value == nullptr) {
+          std::stringstream ss;
+          ss << "error: module initializer expects value after '=', got: ";
+          ss << ToString(CurrentToken());
+          CompileMessage(LineString(), ss.str());
+          exit(EXIT_FAILURE);
+        }
+
+        // Create assignment expression and add to elements list
+        // Store assignment as an expression (will be converted back to stmt in compiler)
+        ExprPtr assignExpr = NewExpr();
+        assignExpr->type = ExprType_Call;  // Use Call to store assignment-like structure
+        assignExpr->expr.Call.function = varName;
+        assignExpr->expr.Call.list = value;
+        assignExpr->lineStart = varName->lineStart;
+        assignExpr->lineEnd = value->lineEnd;
+        assignExpr->columnStart = varName->columnStart;
+        assignExpr->columnEnd = value->columnEnd;
+        elements.emplace_back(assignExpr);
+
+        // Check for comma or semicolon separator (optional)
+        curTok = CurrentToken();
+        if (curTok != nullptr && curTok->type == TokenType_Separator && curTok->data.sp == SpId_Comma) {
+          RemoveToken();  // consume ,
+        } else if (curTok != nullptr && curTok->type == TokenType_Separator && curTok->data.sp == SpId_Semicolon) {
+          RemoveToken();  // consume ;
+        }
+      }
+
+      // Create list expression from elements
+      if (!elements.empty()) {
+        initializer_list = MakeListExpr(startTok, lastTok ? lastTok : startTok, elements);
+      }
+    }
+
+    return MakeImportStmt(module_name, symbol_name, alias, initializer_list);
   }
   return nullptr;
 }

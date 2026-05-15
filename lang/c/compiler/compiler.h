@@ -193,6 +193,14 @@ class Compiler {
   };
   std::map<std::string, ClassInfo> classInfos_;
 
+  // Track module variables for initializer compilation (analogous to function parameters)
+  struct ModuleInfo {
+    std::vector<std::string> varNames;      // Variable names list (in definition order)
+    std::vector<ExprConstPtr> varDefaults;  // Default value expressions (null means no default)
+    size_t moduleCodeIndex;                 // Index of module code in codes_
+  };
+  std::map<std::string, ModuleInfo> moduleInfos_;
+
   // Track nested initializer depth for unique temp variable names
   size_t initializerNestingDepth_{0};
 

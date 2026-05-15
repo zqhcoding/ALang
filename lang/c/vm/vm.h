@@ -296,6 +296,7 @@ class VM {
   void InstLoadSubscript(ssize_t offset);
   void InstStoreSubscript(ssize_t offset);
   void InstCallMethod(ssize_t offset);
+  void InstImportModule(ssize_t offset);
 
   void PrepareArguments(Frame &topFrame, const std::vector<Argument> &args);
 

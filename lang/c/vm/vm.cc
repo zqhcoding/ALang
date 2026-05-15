@@ -1116,6 +1116,65 @@ void VM::InstCallMethod(ssize_t offset) {
   LOG_OUT << "Call method: " << obj->className << "." << methodName;
 }
 
+// Import and initialize module with initializer arguments
+// Analogous to InstNewObject for classes
+void VM::InstImportModule(ssize_t offset) {
+  LOG_OUT << "offset: " << offset;
+  size_t argsSize = static_cast<size_t>(offset);
+
+  if (CurrentStack().size() < argsSize + 1) {
+    CompileMessage(filename(), 0, 0,
+                   "error: not enough slots for ImportModule. stack size: " +
+                       std::to_string(CurrentStack().size()));
+    exit(EXIT_FAILURE);
+  }
+
+  // 1. Read initialization parameters from stack (analogous to NewObject reading initArgs)
+  std::vector<Slot> initArgs(argsSize);
+  auto argStartIndex = CurrentStack().size() - argsSize;
+  for (size_t i = 0; i < argsSize; ++i) {
+    initArgs[i] = CurrentStack()[argStartIndex + i];
+  }
+  // Erase args
+  CurrentStack().erase(CurrentStack().begin() + argStartIndex, CurrentStack().end());
+
+  // 2. Pop module slot (analogous to NewObject pop class slot)
+  const Slot &moduleSlot = CurrentStack().back();
+  CurrentStack().pop_back();
+
+  if (moduleSlot.type != SlotClass) {
+    CompileMessage(filename(), 0, 0, "error: expected module slot for ImportModule, got: " + std::string(GetSlotTypeStr(moduleSlot)));
+    exit(EXIT_FAILURE);
+  }
+
+  size_t moduleCodeIndex = moduleSlot.value.offset;
+  const Code &moduleCode = codes_[moduleCodeIndex];
+  const std::string &moduleName = moduleCode.name;
+
+  // 3. Create module namespace (no frame needed, direct binding)
+  // Module namespace is a dict-like object storing exported variables
+  Slot namespaceSlot;
+  namespaceSlot.type = SlotObject;  // Use object to represent namespace
+  namespaceSlot.value.addr = objectPool_.NewObject(moduleName, moduleCodeIndex);
+
+  Object* namespaceObj = static_cast<Object*>(namespaceSlot.value.addr);
+
+  // 4. Bind initArgs to namespace.attrs (by variable definition order)
+  //    moduleCode.symbols[i] = variable name (skip intrinsic symbols at beginning)
+  //    initArgs[i] = variable value
+  ssize_t intrinsicSize = 10;  // bool, int, float, str, fstr, list, set, dict, tensor, print
+  LOG_OUT << "Binding " << argsSize << " variables to " << moduleName << " namespace";
+  for (size_t i = 0; i < argsSize && (i + intrinsicSize) < moduleCode.symbols.size(); ++i) {
+    const std::string &varName = moduleCode.symbols[i + intrinsicSize];
+    namespaceObj->attrs[varName] = initArgs[i];
+    LOG_OUT << "  var[" << i << "] " << varName << " = " << ToString(initArgs[i]);
+  }
+
+  // 5. Push namespace to stack
+  CurrentStack().emplace_back(namespaceSlot);
+  LOG_OUT << "Created module namespace: " << moduleName << " with " << argsSize << " variables (no frame)";
+}
+
 // Return nullptr if not found.
 Slot *VM::FindLoadedName(const std::string &str) {
   for (auto iter = frames_.rbegin(); iter != frames_.rend(); ++iter) {

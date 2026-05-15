@@ -133,6 +133,7 @@ typedef struct StmtNode {
       ExprConstPtr module_name{nullptr};   // Module name (e.g., "Aaa")
       ExprConstPtr symbol_name{nullptr};   // Optional symbol name (e.g., "PI" for import Aaa.PI)
       ExprConstPtr alias{nullptr};         // Optional alias (e.g., "A" for import Aaa as A, or "PI" for import Aaa.PI as PI)
+      ExprConstPtr initializer_list{nullptr}; // Optional initializer list (e.g., { name="production" } for import config { name="production" })
     } Import;
   } stmt;
   int lineStart{-1};

@@ -577,7 +577,6 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
         const auto &attrName = *assignStmt.target->expr.Name.identifier;
 
         // Add attribute name to symbols (analogous to function parameter names)
-        ssize_t attrIndex = symbolPool(CurrentCodeIndex()).size();
         symbolPool(CurrentCodeIndex()).emplace_back(attrName);
 
         // If has default value, record to constants (analogous to function parameter defaults)
@@ -1051,6 +1050,9 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
     alias = stmt->stmt.Import.alias->expr.Name.identifier;
   }
 
+  // Get optional initializer list (e.g., import config { name="production" })
+  // TODO: Module initializer feature - currently not supported
+
   // Determine namespace name:
   // - import module_a → namespace = "module_a"
   // - import module_a as ma → namespace = "ma"
@@ -1088,6 +1090,10 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
     LOG_OUT << "Module '" << moduleName << "' has no compiled codes";
     return true;
   }
+
+  // Handle module initializer (import config { name="production", level=3 })
+  // TODO: Module initializer feature - currently skip initializer and use normal import flow
+  // Reason: Need to redesign module bytecode structure first
 
   // Track namespace info for module-level imports
   if (!isSingleSymbolImport) {

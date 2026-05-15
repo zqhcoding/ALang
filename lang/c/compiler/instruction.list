@@ -51,3 +51,4 @@ INSTRUCTION(StoreAttr)   // Store attribute to object (obj.attr = val).
 INSTRUCTION(LoadSubscript) // Load element from array/list (arr[index]).
 INSTRUCTION(StoreSubscript) // Store element to array/list (arr[index] = val).
 INSTRUCTION(CallMethod)  // Call method on object.
+INSTRUCTION(ImportModule) // Import and initialize module with args.
