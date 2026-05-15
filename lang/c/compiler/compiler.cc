@@ -1796,6 +1796,16 @@ bool Compiler::CompileAttribute(ExprConstPtr expr) {
       }
     }
 
+    // Check for ops keyword (built-in tensor operations)
+    if (entityName == lexer::ToStr(KwId_ops) && attr->type == ExprType_Name) {
+      const auto &attrName = *attr->expr.Name.identifier;
+      LOG_OUT << "Load ops." << attrName;
+      const auto index = ops::MatchOp(attrName.c_str());
+      InstCall loadOps = {.inst = Inst_LoadOps, .offset = index, .lineno = lineno};
+      AddInstruction(loadOps);
+      return true;
+    }
+
     // Check if this is 'this.attr' inside a method
     if (entityName == "this") {
       ssize_t thisIndex = FindSymbolIndex("this");
@@ -1907,29 +1917,48 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
   // for function name.
   const auto &funcNameExpr = expr->expr.Call.function;
 
-  // Handle namespace function calls: ma.add(10, 20)
+  // Handle attribute function calls: ops.add(x,y), ns.func(args), this.method(args), obj.method(args)
   if (funcNameExpr->type == ExprType_Attribute) {
     const auto &entity = funcNameExpr->expr.Attribute.entity;
     const auto &attr = funcNameExpr->expr.Attribute.attribute;
 
-    // Check if this is a namespace function call
     if (entity->type == ExprType_Name && attr->type == ExprType_Name) {
-      const auto &namespaceName = *entity->expr.Name.identifier;
+      const auto &entityName = *entity->expr.Name.identifier;
       const auto &funcName = *attr->expr.Name.identifier;
+      const auto lineno = funcNameExpr->lineStart;
 
-      auto nsIter = moduleNamespaces_.find(namespaceName);
+      // Support ops.xxx for tensor operations.
+      if (entityName == lexer::ToStr(KwId_ops)) {
+        LOG_OUT << "Call ops." << funcName;
+        const auto index = ops::MatchOp(funcName.c_str());
+        InstCall loadOps = {.inst = Inst_LoadOps, .offset = index, .lineno = lineno};
+        AddInstruction(loadOps);
+
+        // Push arguments (iterate through list elements, not the list itself)
+        const auto &argsList = expr->expr.Call.list->expr.List;
+        for (size_t i = 0; i < argsList.len; ++i) {
+          CallExprHandler(argsList.values[i]);
+        }
+        InstCall call = {.inst = Inst_CallOps,
+                         .offset = static_cast<ssize_t>(argsList.len),
+                         .lineno = expr->lineStart};
+        AddInstruction(call);
+        return true;
+      }
+
+      // Check if this is a namespace function call
+      auto nsIter = moduleNamespaces_.find(entityName);
       if (nsIter != moduleNamespaces_.end()) {
         // Namespace function call
-        std::string fullFuncName = namespaceName + "." + funcName;
+        std::string fullFuncName = entityName + "." + funcName;
         ssize_t funcIndex = FindGlobalSymbolIndex(fullFuncName);
         if (funcIndex == -1) {
-          CompileMessage(parser_->filename(), funcNameExpr->lineStart, funcNameExpr->columnStart,
-                         "error: function '" + funcName + "' not found in namespace '" + namespaceName + "'");
+          CompileMessage(parser_->filename(), lineno, funcNameExpr->columnStart,
+                         "error: function '" + funcName + "' not found in namespace '" + entityName + "'");
           exit(EXIT_FAILURE);
         }
 
         // Load function slot
-        const auto lineno = funcNameExpr->lineStart;
         InstCall loadFunc = {.inst = Inst_LoadGlobal, .offset = funcIndex, .lineno = lineno};
         AddInstruction(loadFunc);
 
@@ -1945,6 +1974,80 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
         LOG_OUT << "Call namespace function: " << fullFuncName << " with " << argsList.len << " args";
         return true;
       }
+
+      // Method call on this: this.method(args)
+      if (entityName == "this") {
+        // Load 'this' object
+        ssize_t thisIndex = FindSymbolIndex("this");
+        if (thisIndex == -1) {
+          CompileMessage(parser_->filename(), lineno, funcNameExpr->columnStart, "error: 'this' not defined in current context");
+          exit(EXIT_FAILURE);
+        }
+        InstCall loadThis = {.inst = Inst_LoadLocal, .offset = thisIndex, .lineno = lineno};
+        AddInstruction(loadThis);
+
+        // Load method name as string
+        symbolPool(CurrentCodeIndex()).emplace_back(funcName);
+        ssize_t methodNameIndex = constantPool(CurrentCodeIndex()).size();
+        Constant methodConst;
+        methodConst.type = ConstType_str;
+        methodConst.value.str = funcName.c_str();
+        constantPool(CurrentCodeIndex()).emplace_back(methodConst);
+        InstCall loadMethodName = {.inst = Inst_LoadConst, .offset = methodNameIndex, .lineno = lineno};
+        AddInstruction(loadMethodName);
+
+        // Push arguments (iterate through list elements, not the list itself)
+        const auto &argsList = expr->expr.Call.list->expr.List;
+        for (size_t i = 0; i < argsList.len; ++i) {
+          CallExprHandler(argsList.values[i]);
+        }
+
+        // Call method
+        InstCall callMethod = {.inst = Inst_CallMethod,
+                                .offset = static_cast<ssize_t>(argsList.len),
+                                .lineno = expr->lineStart};
+        AddInstruction(callMethod);
+        LOG_OUT << "Call method this." << funcName;
+        return true;
+      }
+
+      // General object method call: obj.method(args)
+      ssize_t objIndex = FindSymbolIndex(entityName);
+      if (objIndex == -1) {
+        objIndex = FindGlobalSymbolIndex(entityName);
+        if (objIndex == -1) {
+          CompileMessage(parser_->filename(), lineno, funcNameExpr->columnStart, "error: undefined symbol '" + entityName + "'");
+          exit(EXIT_FAILURE);
+        }
+        InstCall loadObj = {.inst = Inst_LoadGlobal, .offset = objIndex, .lineno = lineno};
+        AddInstruction(loadObj);
+      } else {
+        InstCall loadObj = {.inst = Inst_LoadLocal, .offset = objIndex, .lineno = lineno};
+        AddInstruction(loadObj);
+      }
+
+      // Load method name as string
+      symbolPool(CurrentCodeIndex()).emplace_back(funcName);
+      ssize_t methodNameIndex = constantPool(CurrentCodeIndex()).size();
+      Constant methodConst;
+      methodConst.type = ConstType_str;
+      methodConst.value.str = funcName.c_str();
+      constantPool(CurrentCodeIndex()).emplace_back(methodConst);
+      InstCall loadMethodName = {.inst = Inst_LoadConst, .offset = methodNameIndex, .lineno = lineno};
+      AddInstruction(loadMethodName);
+
+      // Push arguments (iterate through list elements, not the list itself)
+      const auto &argsList = expr->expr.Call.list->expr.List;
+      for (size_t i = 0; i < argsList.len; ++i) {
+        CallExprHandler(argsList.values[i]);
+      }
+
+      InstCall callMethod = {.inst = Inst_CallMethod,
+                              .offset = static_cast<ssize_t>(argsList.len),
+                              .lineno = expr->lineStart};
+      AddInstruction(callMethod);
+      LOG_OUT << "Call method " << entityName << "." << funcName;
+      return true;
     }
 
     // Not a namespace call - handle as method call (obj.method(args))
@@ -2145,105 +2248,6 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
                        .lineno = expr->lineStart};
       AddInstruction(call);
       return true;
-    }
-  } else if (funcNameExpr->type == ExprType_Attribute) {
-    LOG_OUT << "Call attribute, " << ToString(funcNameExpr);
-    const auto entity = funcNameExpr->expr.Attribute.entity;
-    const auto attr = funcNameExpr->expr.Attribute.attribute;
-    if (entity->type == ExprType_Name && attr->type == ExprType_Name) {
-      const auto &entityName = *entity->expr.Name.identifier;
-      const auto &attrName = *attr->expr.Name.identifier;
-      const auto lineno = funcNameExpr->lineStart;
-
-      if (entityName == lexer::ToStr(KwId_ops)) {
-        // Support ops.xxx for tensor operations.
-        LOG_OUT << "Call ops." << attrName;
-        const auto index = ops::MatchOp(attrName.c_str());
-        InstCall loadOps = {.inst = Inst_LoadOps, .offset = index, .lineno = lineno};
-        LOG_OUT << "Op: " << attrName << ", index: " << loadOps.offset;
-        AddInstruction(loadOps);
-
-        // Push arguments (iterate through list elements, not the list itself)
-        const auto &argsList = expr->expr.Call.list->expr.List;
-        for (size_t i = 0; i < argsList.len; ++i) {
-          CallExprHandler(argsList.values[i]);
-        }
-        InstCall call = {.inst = Inst_CallOps,
-                         .offset = static_cast<ssize_t>(argsList.len),
-                         .lineno = expr->lineStart};
-        AddInstruction(call);
-        return true;
-      } else if (entityName == "this") {
-        // Method call on this: this.method(args)
-        // Load 'this' object
-        ssize_t thisIndex = FindSymbolIndex("this");
-        if (thisIndex == -1) {
-          CompileMessage(parser_->filename(), lineno, funcNameExpr->columnStart, "error: 'this' not defined in current context");
-          exit(EXIT_FAILURE);
-        }
-        InstCall loadThis = {.inst = Inst_LoadLocal, .offset = thisIndex, .lineno = lineno};
-        AddInstruction(loadThis);
-
-        // Load method name as string
-        symbolPool(CurrentCodeIndex()).emplace_back(attrName);
-        InstCall loadMethodName = {.inst = Inst_LoadConst, .offset = static_cast<ssize_t>(constantPool(CurrentCodeIndex()).size()), .lineno = lineno};
-        Constant methodConst;
-        methodConst.type = ConstType_str;
-        methodConst.value.str = attrName.c_str();
-        constantPool(CurrentCodeIndex()).emplace_back(methodConst);
-        AddInstruction(loadMethodName);
-
-        // Push arguments (iterate through list elements, not the list itself)
-        const auto &argsList = expr->expr.Call.list->expr.List;
-        for (size_t i = 0; i < argsList.len; ++i) {
-          CallExprHandler(argsList.values[i]);
-        }
-
-        // Call method
-        InstCall callMethod = {.inst = Inst_CallMethod,
-                                .offset = static_cast<ssize_t>(argsList.len),
-                                .lineno = expr->lineStart};
-        AddInstruction(callMethod);
-        LOG_OUT << "Call method this." << attrName;
-        return true;
-      } else {
-        // General object method call: obj.method(args)
-        ssize_t objIndex = FindSymbolIndex(entityName);
-        if (objIndex == -1) {
-          objIndex = FindGlobalSymbolIndex(entityName);
-          if (objIndex == -1) {
-            CompileMessage(parser_->filename(), lineno, funcNameExpr->columnStart, "error: undefined symbol '" + entityName + "'");
-            exit(EXIT_FAILURE);
-          }
-          InstCall loadObj = {.inst = Inst_LoadGlobal, .offset = objIndex, .lineno = lineno};
-          AddInstruction(loadObj);
-        } else {
-          InstCall loadObj = {.inst = Inst_LoadLocal, .offset = objIndex, .lineno = lineno};
-          AddInstruction(loadObj);
-        }
-
-        // Load method name as string
-        symbolPool(CurrentCodeIndex()).emplace_back(attrName);
-        InstCall loadMethodName = {.inst = Inst_LoadConst, .offset = static_cast<ssize_t>(constantPool(CurrentCodeIndex()).size()), .lineno = lineno};
-        Constant methodConst;
-        methodConst.type = ConstType_str;
-        methodConst.value.str = attrName.c_str();
-        constantPool(CurrentCodeIndex()).emplace_back(methodConst);
-        AddInstruction(loadMethodName);
-
-        // Push arguments (iterate through list elements, not the list itself)
-        const auto &argsList = expr->expr.Call.list->expr.List;
-        for (size_t i = 0; i < argsList.len; ++i) {
-          CallExprHandler(argsList.values[i]);
-        }
-
-        InstCall callMethod = {.inst = Inst_CallMethod,
-                                .offset = static_cast<ssize_t>(argsList.len),
-                                .lineno = expr->lineStart};
-        AddInstruction(callMethod);
-        LOG_OUT << "Call method " << entityName << "." << attrName;
-        return true;
-      }
     }
   }
   return false;

@@ -172,6 +172,13 @@ ExprPtr Parser::ParseCallAndAttribute() {
   ExprPtr call = expr;
   for (EVER) {
     call = ParseCall(call);
+    // After call, check for object initializer { .attr = val }
+    if (StmtPattern::BlockPattern::MatchBodyStart(CurrentToken())) {
+      ExprPtr initializer = ParseObjectInitializer(call);
+      if (initializer != nullptr) {
+        call = initializer;
+      }
+    }
     call = ParseSubscript(call);
     ExprPtr attr = ParseAttribute(call);
     if (attr == call) {
@@ -224,198 +231,127 @@ ExprPtr Parser::ParseAttribute(ExprPtr entity) {
 }
 
 // Return input as output if not match any token.
-// Parse call or object initializer
-// Supports: func(args) or Class{ .attr = val } or Class(.attr = val)
+// Parse object initializer: obj { .attr = val, .attr2 = val2 }
+ExprPtr Parser::ParseObjectInitializer(ExprPtr obj) {
+  if (obj == nullptr) {
+    return nullptr;
+  }
+
+  // Check if this is an initializer (starts with { and contains .attr = pattern)
+  if (!StmtPattern::BlockPattern::MatchBodyStart(CurrentToken())) {
+    return nullptr;
+  }
+
+  // Save position to restore if not an initializer
+  size_t savedPos = TokenPos();
+
+  RemoveToken();  // consume {
+
+  // Peek ahead to check if first token is . (dot)
+  // Object initializer must start with .attr = value pattern
+  if (CurrentToken()->type != TokenType_Separator || CurrentToken()->data.sp != SpId_Dot) {
+    // Not an initializer, restore position and return nullptr
+    SetTokenPos(savedPos);
+    return nullptr;
+  }
+
+  // This is an object initializer, parse assignments
+  Stmts assignments;
+
+  while (!StmtPattern::BlockPattern::MatchBodyEnd(CurrentToken())) {
+    // Expect .attr = value pattern
+    if (CurrentToken()->type != TokenType_Separator || CurrentToken()->data.sp != SpId_Dot) {
+      std::stringstream ss;
+      ss << "warning: object initializer expects '.attr = value', got: ";
+      ss << ToString(CurrentToken());
+      CompileMessage(LineString(), ss.str());
+      exit(EXIT_FAILURE);
+    }
+
+    RemoveToken();  // consume .
+
+    // Parse attribute name
+    ExprPtr attrName = ParseIdentifier();
+    if (attrName == nullptr) {
+      std::stringstream ss;
+      ss << "warning: object initializer expects attribute name after '.', got: ";
+      ss << ToString(CurrentToken());
+      CompileMessage(LineString(), ss.str());
+      exit(EXIT_FAILURE);
+    }
+
+    // Expect =
+    if (CurrentToken()->type != TokenType_Operator || CurrentToken()->data.op != OpId_Assign) {
+      std::stringstream ss;
+      ss << "warning: object initializer expects '=' after attribute name, got: ";
+      ss << ToString(CurrentToken());
+      CompileMessage(LineString(), ss.str());
+      exit(EXIT_FAILURE);
+    }
+
+    RemoveToken();  // consume =
+
+    // Parse value expression
+    ExprPtr value = ParseExpr();
+    if (value == nullptr) {
+      std::stringstream ss;
+      ss << "warning: object initializer expects value after '=', got: ";
+      ss << ToString(CurrentToken());
+      CompileMessage(LineString(), ss.str());
+      exit(EXIT_FAILURE);
+    }
+
+    // Build attribute expression: obj.attr
+    ExprPtr target = MakeAttributeExpr(obj, attrName);
+
+    // Build assignment statement: obj.attr = value
+    StmtPtr assignStmt = MakeAssignStmt(target, value);
+    assignments.emplace_back(assignStmt);
+
+    // Optional comma separator (comma is optional in initializer)
+    if (ExprPattern::ListPattern::MatchSplit(CurrentToken())) {
+      RemoveToken();  // consume , (optional)
+    }
+    // Continue to next assignment or closing brace
+  }
+
+  RemoveToken();  // consume }
+
+  // Create an initializer expression that represents the object with assignments
+  // We'll use a special marker to indicate this is an initializer
+  // The compiler will handle generating the assignment instructions
+
+  ExprPtr initializerExpr = NewExpr();
+  initializerExpr->type = ExprType_Call;  // Reuse Call type for compatibility
+  initializerExpr->expr.Call.function = obj;  // The object being initialized
+  // Store assignments as a list expression in the list field
+  // This is a bit hacky but allows us to pass the assignments to the compiler
+
+  // Create a list of assignment statements as expressions (hacky workaround)
+  ExprPtr assignmentsList = NewExpr();
+  assignmentsList->type = ExprType_List;
+  assignmentsList->expr.List.len = assignments.size();
+  assignmentsList->expr.List.values = new ExprConstPtr[assignments.size()];
+  for (size_t i = 0; i < assignments.size(); ++i) {
+    // Wrap each assignment stmt as an expr (we'll handle this specially in compiler)
+    assignmentsList->expr.List.values[i] = reinterpret_cast<ExprConstPtr>(assignments[i]);
+  }
+
+  initializerExpr->expr.Call.list = assignmentsList;
+  initializerExpr->lineStart = obj->lineStart;
+  initializerExpr->lineEnd = CurrentToken()->lineEnd;
+  initializerExpr->columnStart = obj->columnStart;
+  initializerExpr->columnEnd = CurrentToken()->columnEnd;
+
+  LOG_OUT << "Parsed object initializer with " << assignments.size() << " assignments";
+  return initializerExpr;
+}
+
 ExprPtr Parser::ParseCall(ExprPtr func) {
   if (func == nullptr) {
     return nullptr;
   }
-
-  // Check for object initializer patterns: Class{ attr=val } or Class(attr=val)
-  // Also supports empty initializer: Class{} or Class()
-  bool isInitializer = false;
-  bool useBraces = false;
-
-  // Try brace initializer first: Class{ attr=val } or Class{}
-  if (StmtPattern::BlockPattern::MatchBodyStart(CurrentToken())) {
-    size_t savedPos = TokenPos();
-    RemoveToken();  // consume {
-
-    // Skip whitespace
-    TokenConstPtr tok = CurrentToken();
-    while (tok != nullptr && tok->IsSeparatorSpace()) {
-      RemoveToken();
-      tok = CurrentToken();
-    }
-
-    // Check if empty initializer Class{}
-    TokenConstPtr currentTok = CurrentToken();
-    if (currentTok != nullptr && StmtPattern::BlockPattern::MatchBodyEnd(currentTok)) {
-      // Empty initializer: Class{}
-      isInitializer = true;
-      useBraces = true;
-      // Keep position at }, will be consumed later
-    } else if (currentTok != nullptr && currentTok->type == TokenType_Identifier) {
-      // Check next token is = (initializer pattern)
-      size_t nextPos = TokenPos();
-      RemoveToken();  // consume identifier
-      TokenConstPtr nextTok = CurrentToken();
-      if (nextTok != nullptr && nextTok->type == TokenType_Operator && nextTok->data.op == OpId_Assign) {
-        isInitializer = true;
-        useBraces = true;
-        SetTokenPos(nextPos);  // restore to identifier
-      } else {
-        // Not initializer pattern, restore position
-        SetTokenPos(savedPos);
-      }
-    } else {
-      // Not initializer, restore position
-      SetTokenPos(savedPos);
-    }
-  }
-
-  // Try parenthesis initializer: Class(attr=val) or Class()
-  if (!isInitializer && ExprPattern::ListPattern::MatchStart(CurrentToken())) {
-    size_t savedPos = TokenPos();
-    RemoveToken();  // consume (
-
-    // Skip whitespace
-    TokenConstPtr tok = CurrentToken();
-    while (tok != nullptr && tok->IsSeparatorSpace()) {
-      RemoveToken();
-      tok = CurrentToken();
-    }
-
-    // Check if empty initializer Class()
-    TokenConstPtr currentTok = CurrentToken();
-    if (currentTok != nullptr && ExprPattern::ListPattern::MatchEnd(currentTok)) {
-      // Empty initializer: Class()
-      isInitializer = true;
-      useBraces = false;
-      // Keep position at ), will be consumed later
-    } else if (currentTok != nullptr && currentTok->type == TokenType_Identifier) {
-      // Check next token is = (initializer pattern)
-      size_t nextPos = TokenPos();
-      RemoveToken();  // consume identifier
-      TokenConstPtr nextTok = CurrentToken();
-      if (nextTok != nullptr && nextTok->type == TokenType_Operator && nextTok->data.op == OpId_Assign) {
-        isInitializer = true;
-        useBraces = false;
-        SetTokenPos(nextPos);  // restore to identifier
-      } else {
-        // Not initializer pattern, restore position
-        SetTokenPos(savedPos);
-      }
-    } else {
-      // Not initializer, restore position - will parse as normal call
-      SetTokenPos(savedPos);
-    }
-  }
-
-  // If it's an initializer, parse attr = val assignments
-  if (isInitializer) {
-    Stmts assignments;
-
-    // Parse assignments until closing delimiter
-    while (true) {
-      TokenConstPtr curTok = CurrentToken();
-      if (curTok == nullptr) {
-        std::stringstream ss;
-        ss << "warning: object initializer unexpected end of tokens";
-        CompileMessage(LineString(), ss.str());
-        exit(EXIT_FAILURE);
-      }
-
-      // Check for closing delimiter
-      if (useBraces && StmtPattern::BlockPattern::MatchBodyEnd(curTok)) {
-        break;
-      }
-      if (!useBraces && ExprPattern::ListPattern::MatchEnd(curTok)) {
-        break;
-      }
-
-      // Parse attribute name (identifier)
-      ExprPtr attrName = ParseIdentifier();
-      if (attrName == nullptr) {
-        std::stringstream ss;
-        ss << "warning: object initializer expects 'attr = value', got: ";
-        ss << ToString(curTok);
-        CompileMessage(LineString(), ss.str());
-        exit(EXIT_FAILURE);
-      }
-
-      // Expect =
-      curTok = CurrentToken();
-      if (curTok == nullptr || curTok->type != TokenType_Operator || curTok->data.op != OpId_Assign) {
-        std::stringstream ss;
-        ss << "warning: object initializer expects '=' after attribute name, got: ";
-        ss << ToString(curTok);
-        CompileMessage(LineString(), ss.str());
-        exit(EXIT_FAILURE);
-      }
-
-      RemoveToken();  // consume =
-
-      // Parse value expression
-      ExprPtr value = ParseExpr();
-      if (value == nullptr) {
-        std::stringstream ss;
-        ss << "warning: object initializer expects value after '=', got: ";
-        ss << ToString(CurrentToken());
-        CompileMessage(LineString(), ss.str());
-        exit(EXIT_FAILURE);
-      }
-
-      // Build attribute assignment: obj.attr = value
-      ExprPtr target = MakeAttributeExpr(func, attrName);
-      StmtPtr assignStmt = MakeAssignStmt(target, value);
-      assignments.emplace_back(assignStmt);
-
-      // Optional comma/separator
-      curTok = CurrentToken();
-      if (curTok != nullptr && ExprPattern::ListPattern::MatchSplit(curTok)) {
-        RemoveToken();  // consume , (optional)
-      }
-
-      // Skip whitespace between assignments (when commas are omitted)
-      curTok = CurrentToken();
-      while (curTok != nullptr && curTok->IsSeparatorSpace()) {
-        RemoveToken();
-        curTok = CurrentToken();
-      }
-    }
-
-    RemoveToken();  // consume } or )
-
-    // Create initializer expression (reuse Call type with special marker)
-    ExprPtr initializerExpr = NewExpr();
-    initializerExpr->type = ExprType_Call;
-    initializerExpr->expr.Call.function = func;
-
-    // Store assignments in list field (compiler will handle specially)
-    ExprPtr assignmentsList = NewExpr();
-    assignmentsList->type = ExprType_List;
-    assignmentsList->expr.List.len = assignments.size();
-    assignmentsList->expr.List.values = new ExprConstPtr[assignments.size()];
-    for (size_t i = 0; i < assignments.size(); ++i) {
-      assignmentsList->expr.List.values[i] =
-          reinterpret_cast<ExprConstPtr>(assignments[i]);
-    }
-
-    initializerExpr->expr.Call.list = assignmentsList;
-    initializerExpr->lineStart = func->lineStart;
-    // Use PreviousToken() (the closing } or ) we just consumed) instead of CurrentToken()
-    TokenConstPtr prevTok = PreviousToken();
-    initializerExpr->lineEnd = prevTok ? prevTok->lineEnd : func->lineEnd;
-    initializerExpr->columnStart = func->columnStart;
-    initializerExpr->columnEnd = prevTok ? prevTok->columnEnd : func->columnEnd;
-
-    LOG_OUT << "Parsed object initializer (" << (useBraces ? "braces" : "parens")
-            << ") with " << assignments.size() << " assignments";
-    return initializerExpr;
-  }
-
-  // Normal call: func(args) or continuous calls
+  // If continuous call. such as [func][list]...[list]
   for (EVER) {
     ExprPtr group = ParseList();
     if (group == nullptr) {
@@ -1037,7 +973,6 @@ StmtPtr Parser::ParseImport() {
         }
 
         // Create assignment expression and add to elements list
-        // Store assignment as an expression (will be converted back to stmt in compiler)
         ExprPtr assignExpr = NewExpr();
         assignExpr->type = ExprType_Call;  // Use Call to store assignment-like structure
         assignExpr->expr.Call.function = varName;
