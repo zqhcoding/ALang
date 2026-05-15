@@ -20,11 +20,11 @@ function test_logical_and() {
   <: f"  false && false = {and4}\n"
 
   # Expression and
-  and5 = (5 > 3) && (10 > 5)
-  <: f"  (5 > 3) && (10 > 5) = {and5}\n"
+  and5 = 5 > 3 && 10 > 5
+  <: f"  5 > 3 && 10 > 5 = {and5}\n"
 
-  and6 = (5 > 3) && (5 > 10)
-  <: f"  (5 > 3) && (5 > 10) = {and6}\n"
+  and6 = 5 > 3 && 5 > 10
+  <: f"  5 > 3 && 5 > 10 = {and6}\n"
 
   if and1 && and5 {
     <: "  PASS: logical and works\n"

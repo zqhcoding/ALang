@@ -11,20 +11,12 @@ function test_basic_for_loop() {
   <: "  PASS: for loop iterates all elements\n"
 }
 
-function test_basic_for_loop() {
-  <: "Test basic for loop:\n"
+function test_for_with_inline_array() {
+  <: "\nTest for loop with inline array:\n"
   for x : (1, 2, 3, 4, 5) {
     <: f"  x = {x}\n"
   }
-  <: "  PASS: for loop iterates all elements\n"
-}
-
-function test_basic_for_loop() {
-  <: "Test basic for loop:\n"
-  for x : 1 2 3 4 5 {
-    <: f"  x = {x}\n"
-  }
-  <: "  PASS: for loop iterates all elements\n"
+  <: "  PASS: for loop with inline array\n"
 }
 
 function test_for_loop_sum() {
@@ -59,6 +51,7 @@ function test_nested_for_loop() {
 
 <: "=== For Loop Tests ===\n"
 test_basic_for_loop()
+test_for_with_inline_array()
 test_for_loop_sum()
 test_nested_for_loop()
 <: "\n=== All Tests Completed ===\n"

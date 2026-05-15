@@ -48,11 +48,25 @@ Token TraverseKwTable(const char *start) {
   auto pos = FindNameIndex<NameToKwId>(start, _keywords, sizeof(_keywords) / sizeof(NameToKwId));
   if (pos != -1) {
     const auto &kw = _keywords[pos];
+    size_t kwLen = strlen(kw.name);
+
+    // For keyword-based tokens, ensure the next character is not alphanumeric
+    // This prevents matching "do" as prefix of "doubled", "do_file", etc.
+    if (kw.name[0] >= 'a' && kw.name[0] <= 'z') {
+      // Keyword - check that next char is not alphanumeric or underscore
+      char nextChar = start[kwLen];
+      if ((nextChar >= 'a' && nextChar <= 'z') || (nextChar >= 'A' && nextChar <= 'Z') ||
+          (nextChar >= '0' && nextChar <= '9') || nextChar == '_') {
+        // This is part of an identifier, not a keyword
+        return Token{.type = TokenType_End};
+      }
+    }
+
     auto t = Token{.type = TokenType_Keyword};
     t.data.kw = kw.id;
     t.start = start;
-    t.len = strlen(kw.name);
-    t.name.assign(kw.name, strlen(kw.name));
+    t.len = kwLen;
+    t.name.assign(kw.name, kwLen);
     return t;
   }
   return Token{.type = TokenType_End};
