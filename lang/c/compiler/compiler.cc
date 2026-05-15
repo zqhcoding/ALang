@@ -159,38 +159,49 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
     return true;
   } else if (target->type == ExprType_Attribute) {
     // Attribute assignment: obj.attr = value or this.attr = value
-    // Stack order: [object, value] with value on top
+    // Stack order for InstStoreAttr: [value, object] with object on top
     const auto &entity = target->expr.Attribute.entity;
     const auto &attr = target->expr.Attribute.attribute;
 
     if (entity->type == ExprType_Name) {
       const auto &entityName = *entity->expr.Name.identifier;
-      if (entityName == "this") {
-        // Value is already on stack from CallExprHandler(stmt->stmt.Assign.value) above
-        // Stack: [..., value]
-        // We need: [object, value] -> so load object AFTER value is on stack
-        ssize_t thisIndex = FindSymbolIndex("this");
-        if (thisIndex == -1) {
-          CompileMessage(parser_->filename(), lineno, target->columnStart, "error: 'this' not defined");
-          exit(EXIT_FAILURE);
-        }
-        InstCall loadThis = {.inst = Inst_LoadLocal, .offset = thisIndex, .lineno = lineno};
-        AddInstruction(loadThis);
-        // Now stack: [..., value, object] - wrong order!
-        // VM InstStoreAttr expects: [object, value] with value on top
-        // We need to swap, but no swap instruction
-        // Change VM InstStoreAttr to handle [value, object] order instead
+      // Value is already on stack from CallExprHandler(stmt->stmt.Assign.value) above
+      // Stack: [..., value]
+      // Load object (either 'this' or any other named object)
+      ssize_t entityIndex = FindSymbolIndex(entityName);
+      if (entityIndex == -1) {
+        CompileMessage(parser_->filename(), lineno, target->columnStart,
+                       "error: '" + entityName + "' not defined");
+        exit(EXIT_FAILURE);
+      }
+      InstCall loadEntity = {.inst = Inst_LoadLocal, .offset = entityIndex, .lineno = lineno};
+      AddInstruction(loadEntity);
+      // Now stack: [..., value, object]
 
-        // Store attribute
-        if (attr->type == ExprType_Name) {
-          const auto &attrName = *attr->expr.Name.identifier;
-          ssize_t attrIndex = symbolPool(CurrentCodeIndex()).size();
-          symbolPool(CurrentCodeIndex()).emplace_back(attrName);
-          InstCall storeAttr = {.inst = Inst_StoreAttr, .offset = attrIndex, .lineno = lineno};
-          AddInstruction(storeAttr);
-          LOG_OUT << "Store this." << attrName;
-          return true;
-        }
+      // Store attribute
+      if (attr->type == ExprType_Name) {
+        const auto &attrName = *attr->expr.Name.identifier;
+        ssize_t attrIndex = symbolPool(CurrentCodeIndex()).size();
+        symbolPool(CurrentCodeIndex()).emplace_back(attrName);
+        InstCall storeAttr = {.inst = Inst_StoreAttr, .offset = attrIndex, .lineno = lineno};
+        AddInstruction(storeAttr);
+        LOG_OUT << "Store " << entityName << "." << attrName;
+        return true;
+      }
+    } else {
+      // Entity is not a simple Name - could be attribute chain, subscript result, etc.
+      // Handle nested attribute like obj.attr1.attr2 = value
+      // Value is already on stack
+      CallExprHandler(entity);  // Load the object
+      // Stack: [..., value, object]
+      if (attr->type == ExprType_Name) {
+        const auto &attrName = *attr->expr.Name.identifier;
+        ssize_t attrIndex = symbolPool(CurrentCodeIndex()).size();
+        symbolPool(CurrentCodeIndex()).emplace_back(attrName);
+        InstCall storeAttr = {.inst = Inst_StoreAttr, .offset = attrIndex, .lineno = lineno};
+        AddInstruction(storeAttr);
+        LOG_OUT << "Store nested attribute: " << attrName;
+        return true;
       }
     }
   }
@@ -540,14 +551,28 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
   codeStack_.emplace(codes_.size());
   codes_.emplace_back(std::move(classCode));
 
-  // Process class body - methods
+  // Process class body - methods and attributes
   LOG_OUT << "class body len: " << classStmt.len;
+
+  // Collect class attributes (assignment statements like x = 0)
+  std::vector<std::pair<std::string, ExprConstPtr>> classAttrs;
+
   for (size_t i = 0; i < classStmt.len; ++i) {
     StmtConstPtr child = classStmt.body[i];
     if (child == nullptr) {
       continue;
     }
     LOG_OUT << "class body[" << i << "]: " << ToString(child);
+
+    // Attributes are Assignment statements (x = 0)
+    if (child->type == StmtType_Assign) {
+      const auto &assignStmt = child->stmt.Assign;
+      if (assignStmt.target->type == ExprType_Name) {
+        const auto &attrName = *assignStmt.target->expr.Name.identifier;
+        classAttrs.emplace_back(attrName, assignStmt.value);
+        LOG_OUT << "Found class attribute: " << attrName;
+      }
+    }
 
     // Methods are Function statements inside class
     if (child->type == StmtType_Function) {
@@ -621,6 +646,59 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
   }
 
   codeStack_.pop();
+
+  // Generate default constructor if class has attributes but no explicit constructor
+  bool hasConstructor = false;
+  for (size_t i = 0; i < classStmt.len; ++i) {
+    StmtConstPtr child = classStmt.body[i];
+    if (child != nullptr && child->type == StmtType_Function) {
+      const auto &methodStmt = child->stmt.Function;
+      if (methodStmt.name != nullptr && methodStmt.name->type == ExprType_Name) {
+        const auto mName = *methodStmt.name->expr.Name.identifier;
+        if (mName == className) {
+          hasConstructor = true;
+          break;
+        }
+      }
+    }
+  }
+
+  if (!classAttrs.empty() && !hasConstructor) {
+    // Create implicit constructor that initializes attributes
+    InstCall defineMethod = {.inst = Inst_DefineFunc, .offset = static_cast<ssize_t>(codes().size()), .lineno = lineno};
+    AddInstruction(defineMethod);
+
+    Code constructorCode{.type = CodeFunction, .name = className + "::" + className};
+    codeStack_.emplace(codes().size());
+    codes_.emplace_back(std::move(constructorCode));
+
+    // Add 'this' as first parameter
+    ssize_t thisIndex = symbolPool(CurrentCodeIndex()).size();
+    symbolPool(CurrentCodeIndex()).emplace_back("this");
+
+    // Initialize each attribute
+    for (const auto &attr : classAttrs) {
+      // Load value
+      CallExprHandler(attr.second);
+      // Load 'this'
+      InstCall loadThis = {.inst = Inst_LoadLocal, .offset = thisIndex, .lineno = lineno};
+      AddInstruction(loadThis);
+      // Store attribute
+      ssize_t attrIndex = symbolPool(CurrentCodeIndex()).size();
+      symbolPool(CurrentCodeIndex()).emplace_back(attr.first);
+      InstCall storeAttr = {.inst = Inst_StoreAttr, .offset = attrIndex, .lineno = lineno};
+      AddInstruction(storeAttr);
+    }
+
+    // Return 'this'
+    InstCall loadThis = {.inst = Inst_LoadLocal, .offset = thisIndex, .lineno = lineno};
+    AddInstruction(loadThis);
+    InstCall retThis = {.inst = Inst_ReturnVal, .offset = 0, .lineno = lineno};
+    AddInstruction(retThis);
+
+    codeStack_.pop();
+    LOG_OUT << "Generated default constructor for " << className << " with " << classAttrs.size() << " attributes";
+  }
 
   // Store the class with name
   InstCall storeClass = {.inst = Inst_StoreGlobal, .offset = classSymIndex, .lineno = lineno};
