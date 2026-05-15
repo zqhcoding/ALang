@@ -241,16 +241,20 @@ ExprPtr Parser::ParseCall(ExprPtr func) {
     RemoveToken();  // consume {
 
     // Skip whitespace
-    while (CurrentToken()->IsSeparatorSpace()) {
+    TokenConstPtr tok = CurrentToken();
+    while (tok != nullptr && tok->IsSeparatorSpace()) {
       RemoveToken();
+      tok = CurrentToken();
     }
 
     // Check if content starts with identifier = pattern
-    if (CurrentToken()->type == TokenType_Identifier) {
+    TokenConstPtr currentTok = CurrentToken();
+    if (currentTok != nullptr && currentTok->type == TokenType_Identifier) {
       // Check next token is =
       size_t nextPos = TokenPos();
       RemoveToken();  // consume identifier
-      if (CurrentToken()->type == TokenType_Operator && CurrentToken()->data.op == OpId_Assign) {
+      TokenConstPtr nextTok = CurrentToken();
+      if (nextTok != nullptr && nextTok->type == TokenType_Operator && nextTok->data.op == OpId_Assign) {
         isInitializer = true;
         useBraces = true;
         SetTokenPos(nextPos);  // restore to identifier
@@ -270,16 +274,19 @@ ExprPtr Parser::ParseCall(ExprPtr func) {
     RemoveToken();  // consume (
 
     // Skip whitespace
-    while (CurrentToken()->IsSeparatorSpace()) {
+    TokenConstPtr tok = CurrentToken();
+    while (tok != nullptr && tok->IsSeparatorSpace()) {
       RemoveToken();
+      tok = CurrentToken();
     }
 
     // Check if content starts with identifier = pattern
-    if (CurrentToken()->type == TokenType_Identifier) {
+    if (tok != nullptr && tok->type == TokenType_Identifier) {
       // Check next token is =
       size_t nextPos = TokenPos();
       RemoveToken();  // consume identifier
-      if (CurrentToken()->type == TokenType_Operator && CurrentToken()->data.op == OpId_Assign) {
+      TokenConstPtr nextTok = CurrentToken();
+      if (nextTok != nullptr && nextTok->type == TokenType_Operator && nextTok->data.op == OpId_Assign) {
         isInitializer = true;
         useBraces = false;
         SetTokenPos(nextPos);  // restore to identifier
@@ -299,11 +306,19 @@ ExprPtr Parser::ParseCall(ExprPtr func) {
 
     // Parse assignments until closing delimiter
     while (true) {
+      TokenConstPtr curTok = CurrentToken();
+      if (curTok == nullptr) {
+        std::stringstream ss;
+        ss << "warning: object initializer unexpected end of tokens";
+        CompileMessage(LineString(), ss.str());
+        exit(EXIT_FAILURE);
+      }
+
       // Check for closing delimiter
-      if (useBraces && StmtPattern::BlockPattern::MatchBodyEnd(CurrentToken())) {
+      if (useBraces && StmtPattern::BlockPattern::MatchBodyEnd(curTok)) {
         break;
       }
-      if (!useBraces && ExprPattern::ListPattern::MatchEnd(CurrentToken())) {
+      if (!useBraces && ExprPattern::ListPattern::MatchEnd(curTok)) {
         break;
       }
 
@@ -312,17 +327,17 @@ ExprPtr Parser::ParseCall(ExprPtr func) {
       if (attrName == nullptr) {
         std::stringstream ss;
         ss << "warning: object initializer expects 'attr = value', got: ";
-        ss << ToString(CurrentToken());
+        ss << ToString(curTok);
         CompileMessage(LineString(), ss.str());
         exit(EXIT_FAILURE);
       }
 
       // Expect =
-      if (CurrentToken()->type != TokenType_Operator ||
-          CurrentToken()->data.op != OpId_Assign) {
+      curTok = CurrentToken();
+      if (curTok == nullptr || curTok->type != TokenType_Operator || curTok->data.op != OpId_Assign) {
         std::stringstream ss;
         ss << "warning: object initializer expects '=' after attribute name, got: ";
-        ss << ToString(CurrentToken());
+        ss << ToString(curTok);
         CompileMessage(LineString(), ss.str());
         exit(EXIT_FAILURE);
       }
@@ -345,13 +360,16 @@ ExprPtr Parser::ParseCall(ExprPtr func) {
       assignments.emplace_back(assignStmt);
 
       // Optional comma/separator
-      if (ExprPattern::ListPattern::MatchSplit(CurrentToken())) {
+      curTok = CurrentToken();
+      if (curTok != nullptr && ExprPattern::ListPattern::MatchSplit(curTok)) {
         RemoveToken();  // consume , (optional)
       }
 
       // Skip whitespace between assignments (when commas are omitted)
-      while (CurrentToken()->IsSeparatorSpace()) {
+      curTok = CurrentToken();
+      while (curTok != nullptr && curTok->IsSeparatorSpace()) {
         RemoveToken();
+        curTok = CurrentToken();
       }
     }
 
@@ -374,9 +392,11 @@ ExprPtr Parser::ParseCall(ExprPtr func) {
 
     initializerExpr->expr.Call.list = assignmentsList;
     initializerExpr->lineStart = func->lineStart;
-    initializerExpr->lineEnd = CurrentToken()->lineEnd;
+    // Use PreviousToken() (the closing } or ) we just consumed) instead of CurrentToken()
+    TokenConstPtr prevTok = PreviousToken();
+    initializerExpr->lineEnd = prevTok ? prevTok->lineEnd : func->lineEnd;
     initializerExpr->columnStart = func->columnStart;
-    initializerExpr->columnEnd = CurrentToken()->columnEnd;
+    initializerExpr->columnEnd = prevTok ? prevTok->columnEnd : func->columnEnd;
 
     LOG_OUT << "Parsed object initializer (" << (useBraces ? "braces" : "parens")
             << ") with " << assignments.size() << " assignments";

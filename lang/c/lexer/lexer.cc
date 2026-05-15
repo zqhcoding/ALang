@@ -223,11 +223,13 @@ bool Lexer::HandleNewLineIndent() {
     return true;
   } else if (column_ != 0 && indents_.empty()) {  // New indent, and no previous
                                                   // indent. Just record indent.
-    const auto &currentTok = tokens_.back();
-    if (currentTok.IsIndentBlockStart()) {
-      std::string indent = std::string(line_, 0, column_);
-      LOG_OUT << "New block start, " << indent.size() << ", column_: " << column_;
-      indents_.emplace_back(std::move(indent));
+    if (!tokens_.empty()) {
+      const auto &currentTok = tokens_.back();
+      if (currentTok.IsIndentBlockStart()) {
+        std::string indent = std::string(line_, 0, column_);
+        LOG_OUT << "New block start, " << indent.size() << ", column_: " << column_;
+        indents_.emplace_back(std::move(indent));
+      }
     }
   } else if (column_ != 0 && !indents_.empty()) {  // New indent, and there's previous indents.
     // Compare the indent and previous indent firstly.
@@ -242,10 +244,12 @@ bool Lexer::HandleNewLineIndent() {
       return true;
     } else if (lastIndentLen < currentIndentLen) {  // New block.
                                                     // Record the indent.
-      const auto &currentTok = tokens_.back();
-      if (currentTok.IsIndentBlockStart()) {
-        LOG_OUT << "New block start, " << lastIndentLen << ", " << currentIndentLen << ", column_: " << column_;
-        indents_.emplace_back(std::move(indent));
+      if (!tokens_.empty()) {
+        const auto &currentTok = tokens_.back();
+        if (currentTok.IsIndentBlockStart()) {
+          LOG_OUT << "New block start, " << lastIndentLen << ", " << currentIndentLen << ", column_: " << column_;
+          indents_.emplace_back(std::move(indent));
+        }
       }
     } else {  // Same indent, ignore.
       LOG_OUT << "Same indent: '" << indent << "', " << lastIndentLen << ", " << currentIndentLen
