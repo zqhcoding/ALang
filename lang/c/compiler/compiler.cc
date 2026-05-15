@@ -570,12 +570,25 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
     LOG_OUT << "class body[" << i << "]: " << ToString(child);
 
     // Attributes are Assignment statements (x = 0)
+    // Class attributes: collect into symbols and constants, no execution instructions
     if (child->type == StmtType_Assign) {
       const auto &assignStmt = child->stmt.Assign;
       if (assignStmt.target->type == ExprType_Name) {
         const auto &attrName = *assignStmt.target->expr.Name.identifier;
-        classAttrs.emplace_back(attrName, assignStmt.value);
-        LOG_OUT << "Found class attribute: " << attrName;
+
+        // Add attribute name to symbols (analogous to function parameter names)
+        ssize_t attrIndex = symbolPool(CurrentCodeIndex()).size();
+        symbolPool(CurrentCodeIndex()).emplace_back(attrName);
+
+        // If has default value, record to constants (analogous to function parameter defaults)
+        if (assignStmt.value != nullptr) {
+          classAttrs.emplace_back(attrName, assignStmt.value);
+          LOG_OUT << "Class attribute: " << attrName << " with default value";
+        } else {
+          // Attribute without default value
+          classAttrs.emplace_back(attrName, nullptr);
+          LOG_OUT << "Class attribute: " << attrName << " (no default)";
+        }
       }
     }
 
@@ -652,58 +665,18 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
 
   codeStack_.pop();
 
-  // Generate default constructor if class has attributes but no explicit constructor
-  bool hasConstructor = false;
-  for (size_t i = 0; i < classStmt.len; ++i) {
-    StmtConstPtr child = classStmt.body[i];
-    if (child != nullptr && child->type == StmtType_Function) {
-      const auto &methodStmt = child->stmt.Function;
-      if (methodStmt.name != nullptr && methodStmt.name->type == ExprType_Name) {
-        const auto mName = *methodStmt.name->expr.Name.identifier;
-        if (mName == className) {
-          hasConstructor = true;
-          break;
-        }
-      }
-    }
+  // No constructor function - class bytecode is pure metadata
+  // initializer directly binds attributes via NewObject, no constructor needed
+
+  // Save classAttrs info for initializer compilation
+  ClassInfo info;
+  for (const auto &attr : classAttrs) {
+    info.attrNames.emplace_back(attr.first);
+    info.attrDefaults.emplace_back(attr.second);
   }
+  classInfos_[className] = info;
 
-  if (!classAttrs.empty() && !hasConstructor) {
-    // Create implicit constructor that initializes attributes
-    InstCall defineMethod = {.inst = Inst_DefineFunc, .offset = static_cast<ssize_t>(codes().size()), .lineno = lineno};
-    AddInstruction(defineMethod);
-
-    Code constructorCode{.type = CodeFunction, .name = className + "::" + className};
-    codeStack_.emplace(codes().size());
-    codes_.emplace_back(std::move(constructorCode));
-
-    // Add 'this' as first parameter
-    ssize_t thisIndex = symbolPool(CurrentCodeIndex()).size();
-    symbolPool(CurrentCodeIndex()).emplace_back("this");
-
-    // Initialize each attribute
-    for (const auto &attr : classAttrs) {
-      // Load value
-      CallExprHandler(attr.second);
-      // Load 'this'
-      InstCall loadThis = {.inst = Inst_LoadLocal, .offset = thisIndex, .lineno = lineno};
-      AddInstruction(loadThis);
-      // Store attribute
-      ssize_t attrIndex = symbolPool(CurrentCodeIndex()).size();
-      symbolPool(CurrentCodeIndex()).emplace_back(attr.first);
-      InstCall storeAttr = {.inst = Inst_StoreAttr, .offset = attrIndex, .lineno = lineno};
-      AddInstruction(storeAttr);
-    }
-
-    // Return 'this'
-    InstCall loadThis = {.inst = Inst_LoadLocal, .offset = thisIndex, .lineno = lineno};
-    AddInstruction(loadThis);
-    InstCall retThis = {.inst = Inst_ReturnVal, .offset = 0, .lineno = lineno};
-    AddInstruction(retThis);
-
-    codeStack_.pop();
-    LOG_OUT << "Generated default constructor for " << className << " with " << classAttrs.size() << " attributes";
-  }
+  LOG_OUT << "Class " << className << " compiled: " << classAttrs.size() << " attributes, no constructor";
 
   return true;
 }
@@ -1794,62 +1767,83 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
         }
 
         if (isInitializer) {
-          // Object initializer: Class{ attr = val } or Class(attr = val)
-          // First create the object (no constructor args)
+          // Object initializer: Class{ attr = val }
+          // New design: push parameters by attribute order -> NewObject directly binds attrs
+          // Analogous to function call: push by parameter order -> DoCall
+
+          // 1. Load class slot
           InstCall loadClass = {.inst = Inst_LoadGlobal, .offset = index, .lineno = lineno};
           AddInstruction(loadClass);
 
-          // Create object
-          InstCall newObj = {.inst = Inst_NewObject, .offset = 0, .lineno = expr->lineStart};
-          AddInstruction(newObj);
-          LOG_OUT << "New object (initializer): " << funcName;
-
-          // Store object to temporary variable __init_obj__
-          std::string tempObjName = "__init_obj__";
-          ssize_t tempObjIndex = FindSymbolIndex(tempObjName);
-          if (tempObjIndex == -1) {
-            tempObjIndex = symbolPool(CurrentCodeIndex()).size();
-            symbolPool(CurrentCodeIndex()).emplace_back(tempObjName);
+          // 2. Get class attribute info
+          auto classInfoIter = classInfos_.find(funcName);
+          if (classInfoIter == classInfos_.end()) {
+            CompileMessage(parser_->filename(), lineno, 0, "error: class '" + funcName + "' not found in classInfos");
+            exit(EXIT_FAILURE);
           }
-          InstCall storeTemp = {.inst = Inst_StoreLocal, .offset = tempObjIndex, .lineno = expr->lineStart};
-          AddInstruction(storeTemp);
+          const ClassInfo &info = classInfoIter->second;
 
-          // Handle attribute assignments
+          // 3. Collect user-specified attribute values {attrName: expr}
+          std::unordered_map<std::string, ExprConstPtr> userValues;
           if (expr->expr.Call.list != nullptr && expr->expr.Call.list->type == ExprType_List) {
             const auto &listExpr = expr->expr.Call.list->expr.List;
             for (size_t i = 0; i < listExpr.len; ++i) {
               StmtConstPtr assignStmt = reinterpret_cast<StmtConstPtr>(listExpr.values[i]);
               if (assignStmt != nullptr && assignStmt->type == StmtType_Assign) {
-                // Compile the assignment
-                // Value is pushed first
-                CallExprHandler(assignStmt->stmt.Assign.value);
-
-                // Load the temporary object (as the entity for attribute assignment)
-                InstCall loadTemp = {.inst = Inst_LoadLocal, .offset = tempObjIndex, .lineno = assignStmt->lineStart};
-                AddInstruction(loadTemp);
-
-                // Get attribute name from target
                 const auto &target = assignStmt->stmt.Assign.target;
                 if (target->type == ExprType_Attribute) {
                   const auto &attr = target->expr.Attribute.attribute;
                   const auto &attrName = *attr->expr.Name.identifier;
-                  ssize_t attrIndex = FindSymbolIndex(attrName);
-                  if (attrIndex == -1) {
-                    attrIndex = symbolPool(CurrentCodeIndex()).size();
-                    symbolPool(CurrentCodeIndex()).emplace_back(attrName);
-                  }
-                  InstCall storeAttr = {.inst = Inst_StoreAttr, .offset = attrIndex, .lineno = assignStmt->lineStart};
-                  AddInstruction(storeAttr);
+                  userValues[attrName] = assignStmt->stmt.Assign.value;
                 }
               }
             }
           }
 
-          // Load the object back onto stack for return/assignment
-          InstCall loadFinal = {.inst = Inst_LoadLocal, .offset = tempObjIndex, .lineno = expr->lineStart};
-          AddInstruction(loadFinal);
+          // 4. Push parameters by attribute definition order (analogous to function call)
+          //    Unspecified ones use class defaults (loaded from class constants)
+          for (size_t i = 0; i < info.attrNames.size(); ++i) {
+            const std::string &attrName = info.attrNames[i];
+            auto userValIter = userValues.find(attrName);
+            if (userValIter != userValues.end()) {
+              // User specified value
+              CallExprHandler(userValIter->second);
+            } else if (info.attrDefaults[i] != nullptr) {
+              // Use class default value (need to find class code and load from constants)
+              // Find class code index
+              ssize_t classCodeIndex = -1;
+              for (size_t j = 0; j < codes_.size(); ++j) {
+                if (codes_[j].type == CodeClass && codes_[j].name == funcName) {
+                  classCodeIndex = j;
+                  break;
+                }
+              }
+              if (classCodeIndex != -1 && i < codes_[classCodeIndex].constants.size()) {
+                // Load default value from class constants
+                // Need to switch to class code context for LoadConst
+                // Simplified: compile default value expression
+                CallExprHandler(info.attrDefaults[i]);
+              } else {
+                // No default value, use type default
+                // Simplified: use compiled default value expression
+                if (info.attrDefaults[i] != nullptr) {
+                  CallExprHandler(info.attrDefaults[i]);
+                }
+              }
+            } else {
+              // Attribute without default value, initializer must provide (compile-time check)
+              CompileMessage(parser_->filename(), lineno, 0,
+                             "error: initializer must provide value for attribute '" + attrName +
+                             "' (class '" + funcName + "' has no default value)");
+              exit(EXIT_FAILURE);
+            }
+          }
 
-          LOG_OUT << "Object initializer complete for " << funcName;
+          // 5. NewObject (analogous to DoCall)
+          InstCall newObj = {.inst = Inst_NewObject, .offset = static_cast<ssize_t>(info.attrNames.size()), .lineno = expr->lineStart};
+          AddInstruction(newObj);
+
+          LOG_OUT << "Initializer: " << funcName << " with " << info.attrNames.size() << " attributes";
           return true;
         } else {
           // Normal constructor call with arguments

@@ -186,6 +186,16 @@ class Compiler {
   // Track class definitions
   std::set<std::string> declaredClasses_;
 
+  // Track class attributes for initializer compilation (analogous to function parameters)
+  struct ClassInfo {
+    std::vector<std::string> attrNames;      // Attribute names list (in definition order)
+    std::vector<ExprConstPtr> attrDefaults;  // Default value expressions (null means no default)
+  };
+  std::map<std::string, ClassInfo> classInfos_;
+
+  // Track nested initializer depth for unique temp variable names
+  size_t initializerNestingDepth_{0};
+
   // String pool for imported constants (stable string storage)
   std::set<std::string> importedStringPool_;
 

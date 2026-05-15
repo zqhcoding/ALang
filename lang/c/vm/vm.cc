@@ -596,6 +596,7 @@ void VM::InstReturnVal(ssize_t offset) {
     auto &prevFrame = frames_.rbegin()[1];
     prevFrame.slots.emplace_back(std::move(slot));
   } else {
+    // Implicit return (compiler appended).
     // Set a void slot for later pop top instruction.
     Slot voidSlot = {.type = SlotVoid};
     auto &prevFrame = frames_.rbegin()[1];
@@ -839,10 +840,9 @@ void VM::InstDefineClass(ssize_t offset) {
   CurrentStack().emplace_back(std::move(classSlot));
 }
 
-// Create a new object instance from class
+// Create a new object instance from class (new design: directly bind attrs, no constructor frame needed)
 void VM::InstNewObject(ssize_t offset) {
   LOG_OUT << "offset: " << offset;
-  // offset is the argument count
   size_t argsSize = static_cast<size_t>(offset);
 
   if (CurrentStack().size() < argsSize + 1) {
@@ -852,74 +852,47 @@ void VM::InstNewObject(ssize_t offset) {
     exit(EXIT_FAILURE);
   }
 
-  // Find class slot (the last slot after arguments)
-  const auto &classSlot = *(CurrentStack().crbegin() + argsSize);
+  // 1. Read initialization parameters from stack (analogous to DoCall reading args)
+  std::vector<Slot> initArgs(argsSize);
+  auto argStartIndex = CurrentStack().size() - argsSize;
+  for (size_t i = 0; i < argsSize; ++i) {
+    initArgs[i] = CurrentStack()[argStartIndex + i];
+  }
+  // Erase args
+  CurrentStack().erase(CurrentStack().begin() + argStartIndex, CurrentStack().end());
+
+  // 2. Pop class slot (analogous to DoCall pop function slot)
+  const Slot &classSlot = CurrentStack().back();
+  CurrentStack().pop_back();
+
   if (classSlot.type != SlotClass) {
     CompileMessage(filename(), 0, 0, "error: expected class slot for NewObject, got: " + std::string(GetSlotTypeStr(classSlot)));
     exit(EXIT_FAILURE);
   }
 
   size_t classCodeIndex = classSlot.value.offset;
-  const std::string &className = codes()[classCodeIndex].name;
+  const Code &classCode = codes_[classCodeIndex];
+  const std::string &className = classCode.name;
 
-  // Create new object
+  // 3. Create object (no frame needed, no class bytecode execution)
   Object* obj = objectPool_.NewObject(className, classCodeIndex);
-
-  // Create object slot
   Slot objSlot;
   objSlot.type = SlotObject;
   objSlot.value.addr = obj;
 
-  // Save arguments from stack (in reverse order)
-  std::vector<Slot> args;
-  for (size_t i = argsSize; i > 0; --i) {
-    args.emplace_back(CurrentStack().back());
-    CurrentStack().pop_back();
-  }
-  // Reverse to get original order
-  std::reverse(args.begin(), args.end());
-
-  // Pop class slot
-  CurrentStack().pop_back();
-
-  // Find and call constructor (ClassName::ClassName method)
-  std::string constructorName = className + "::" + className;
-  size_t constructorCodeIndex = 0;
-  bool foundConstructor = false;
-
-  for (size_t i = classCodeIndex + 1; i < codes_.size(); ++i) {
-    if (codes_[i].name == constructorName && codes_[i].type == CodeFunction) {
-      constructorCodeIndex = i;
-      foundConstructor = true;
-      break;
-    }
+  // 4. Bind initArgs to obj.attrs (by attribute definition order)
+  //    classCode.symbols[i] = attribute name
+  //    initArgs[i] = attribute value
+  LOG_OUT << "Binding " << argsSize << " attributes to " << className << " object";
+  for (size_t i = 0; i < argsSize && i < classCode.symbols.size(); ++i) {
+    const std::string &attrName = classCode.symbols[i];
+    obj->attrs[attrName] = initArgs[i];
+    LOG_OUT << "  attr[" << i << "] " << attrName << " = " << ToString(initArgs[i]);
   }
 
-  if (foundConstructor) {
-    // Call constructor to initialize object attributes
-    Frame constructorFrame;
-    constructorFrame.type = CodeFunction;
-    constructorFrame.code = constructorCodeIndex;
-
-    // Push 'this' (the object) as first argument
-    constructorFrame.vars.emplace_back(objSlot);
-
-    // Push constructor arguments
-    for (const auto &arg : args) {
-      constructorFrame.vars.emplace_back(arg);
-    }
-
-    // Push frame - constructor will execute in the normal VM loop
-    frames_.emplace_back(std::move(constructorFrame));
-    frame_ = &frames_.back();
-
-    LOG_OUT << "Call constructor: " << constructorName;
-    // Constructor returns 'this' object onto current stack
-  } else {
-    // No constructor, just push object onto stack
-    CurrentStack().emplace_back(std::move(objSlot));
-    LOG_OUT << "Created object without constructor: " << className;
-  }
+  // 5. Push object to stack
+  CurrentStack().emplace_back(objSlot);
+  LOG_OUT << "Created object: " << className << " with " << argsSize << " attributes (no constructor)";
 }
 
 // Load attribute from object (obj.attr)
