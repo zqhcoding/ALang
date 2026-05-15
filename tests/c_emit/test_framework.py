@@ -126,7 +126,7 @@ def run_all_tests():
     tests.run_test("func_recursive", "function fib(n) {\n  if n <= 1 {\n    return n\n  }\n  return fib(n-1) + fib(n-2)\n}\n<: fib(6)", "8")
 
     # === Arrays ===
-    tests.run_test("array_len", "arr = (1, 2, 3, 4, 5)\n<: arr.len()", "5")
+    tests.run_test("array_len", "arr = (1, 2, 3, 4, 5)\n<: arr.len", "5")
     tests.run_test("array_get", "arr = (10, 20, 30)\n<: arr.get(1)\n<: arr.get(2)", "1020")
     tests.run_test("array_empty", "arr = ()\n<: arr.empty()", "1")
 

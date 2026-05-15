@@ -25,7 +25,7 @@ function add_student(id, name, age, grade) {
 }
 
 function find_student(id) {
-    count = students.len()
+    count = students.len
     i = 1
     while i <= count {
         s = students.get(i)
@@ -39,7 +39,7 @@ function find_student(id) {
 
 function display_all() {
     <: "=== Student List ==="
-    count = students.len()
+    count = students.len
     i = 1
     while i <= count {
         s = students.get(i)

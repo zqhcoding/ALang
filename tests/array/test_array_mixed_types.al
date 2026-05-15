@@ -64,8 +64,8 @@ function test_mixed_as_param() {
 
   function process_mixed(mix) {
     <: f"  received: {mix}\n"
-    <: f"  len: {mix.len()}\n"
-    return mix.len()
+    <: f"  len: {mix.len}\n"
+    return mix.len
   }
 
   result = process_mixed((1, "two", 3.0))
@@ -106,12 +106,12 @@ function test_mixed_operations() {
 }
 
 function test_mixed_array_len() {
-  <: "\nTest mixed array .len():\n"
+  <: "\nTest mixed array .len:\n"
 
   arr = (1, 2.5, "x", true, (1, 2))
-  <: f"  len = {arr.len()}\n"
+  <: f"  len = {arr.len}\n"
 
-  if arr.len() == 5 {
+  if arr.len == 5 {
     <: "  PASS: mixed array len\n"
   }
 }

@@ -55,7 +55,7 @@ function test_while_index_iteration() {
   arr = (100, 200, 300)
   i = 0
 
-  while i < arr.len() {
+  while i < arr.len {
     <: f"  arr[{i}] = {arr[i]}\n"
     i = i + 1
   }
@@ -67,7 +67,7 @@ function test_while_reverse_iteration() {
   <: "\nTest while reverse iteration:\n"
 
   arr = (1, 2, 3, 4, 5)
-  i = arr.len() - 1
+  i = arr.len - 1
 
   while i >= 0 {
     <: f"  arr[{i}] = {arr[i]}\n"

@@ -123,7 +123,7 @@ function test_recursive_array_sum() {
   <: "\nTest recursive array sum:\n"
 
   function array_sum(arr, index) {
-    if index >= arr.len() {
+    if index >= arr.len {
       return 0
     }
     return arr[index] + array_sum(arr, index + 1)

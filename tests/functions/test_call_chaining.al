@@ -21,15 +21,15 @@ function test_simple_call_chain() {
 }
 
 function test_built_in_chain() {
-  <: "\nTest built-in method chain:\n"
+  <: "\nTest built-in property chain:\n"
 
-  # Chain string methods
+  # Chain string properties
   text = "hello"
-  result = text.len()
-  <: f"  \"hello\".len() = {result}\n"
+  result = text.len
+  <: f"  \"hello\".len = {result}\n"
 
   if result == 5 {
-    <: "  PASS: built-in method chain\n"
+    <: "  PASS: built-in property chain\n"
   }
 }
 
@@ -89,9 +89,9 @@ function test_chain_with_array() {
 
   arr = (1, 2, 3, 4, 5)
 
-  # Chain array methods
-  length = arr.len()
-  <: f"  arr.len() = {length}\n"
+  # Chain array properties
+  length = arr.len
+  <: f"  arr.len = {length}\n"
 
   <: "  PASS: chain with array\n"
 }

@@ -7,9 +7,9 @@ function test_basic_array() {
   # Integer array
   int_arr = (1, 2, 3, 4, 5)
   <: f"  int_arr = {int_arr}\n"
-  <: f"  int_arr.len() = {int_arr.len()}\n"
+  <: f"  int_arr.len = {int_arr.len}\n"
 
-  if int_arr.len() == 5 {
+  if int_arr.len == 5 {
     <: "  PASS: basic integer array\n"
   }
 }
@@ -20,9 +20,9 @@ function test_single_element() {
   # Single element
   single = (42)
   <: f"  single = {single}\n"
-  <: f"  single.len() = {single.len()}\n"
+  <: f"  single.len = {single.len}\n"
 
-  if single.len() == 1 {
+  if single.len == 1 {
     <: "  PASS: single element array\n"
   }
 }
@@ -32,7 +32,7 @@ function test_large_array() {
 
   # 20 elements
   large = (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20)
-  <: f"  large.len() = {large.len()}\n"
+  <: f"  large.len = {large.len}\n"
 
   # Sum verification
   sum = 0

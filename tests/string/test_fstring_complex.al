@@ -51,15 +51,15 @@ function test_attribute_fstring() {
 }
 
 function test_method_call_fstring() {
-  <: "\nTest method call in f-string:\n"
+  <: "\nTest property access in f-string:\n"
 
   arr = (1, 2, 3)
 
-  str = f"arr.len() = {arr.len()}"
+  str = f"arr.len = {arr.len}"
   <: f"  {str}\n"
 
-  if str == "arr.len() = 3" {
-    <: "  PASS: method call f-string\n"
+  if str == "arr.len = 3" {
+    <: "  PASS: property access f-string\n"
   }
 }
 
@@ -138,7 +138,7 @@ function test_complex_combined() {
   arr = (1, 2, 3)
   x = 10
 
-  str = f"arr[0] + x = {arr[0] + x}, arr.len() = {arr.len()}"
+  str = f"arr[0] + x = {arr[0] + x}, arr.len = {arr.len}"
   <: f"  {str}\n"
 
   <: "  PASS: complex combined\n"

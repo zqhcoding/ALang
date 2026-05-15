@@ -3,7 +3,7 @@
 
 function bubble_sort(arr) {
   <: "  bubble_sort starting\n"
-  n = arr.len()
+  n = arr.len
 
   i = 0
   while i < n - 1 {
@@ -85,7 +85,7 @@ function sum_array(arr) {
 
 function average(arr) {
   total = sum_array(arr)
-  return total / arr.len()
+  return total / arr.len
 }
 
 function test_array_stats() {
@@ -107,7 +107,7 @@ function test_array_stats() {
 
 function is_sorted(arr) {
   i = 0
-  while i < arr.len() - 1 {
+  while i < arr.len - 1 {
     if arr[i] > arr[i + 1] {
       return false
     }
@@ -132,7 +132,7 @@ function test_is_sorted() {
 
 function reverse_array(arr) {
   result = ()
-  i = arr.len() - 1
+  i = arr.len - 1
   while i >= 0 {
     <: f"    reverse: index {i}\n"
     i = i - 1

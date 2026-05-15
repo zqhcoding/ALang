@@ -7,7 +7,7 @@ function test_basic_nested_array() {
   # 2D array
   matrix = ((1, 2), (3, 4))
   <: f"  matrix = {matrix}\n"
-  <: f"  matrix.len() = {matrix.len()}\n"
+  <: f"  matrix.len = {matrix.len}\n"
 
   # Access nested element
   row0 = matrix[0]
@@ -23,8 +23,8 @@ function test_3x3_matrix() {
   <: "\nTest 3x3 matrix:\n"
 
   grid = ((1, 2, 3), (4, 5, 6), (7, 8, 9))
-  <: f"  grid.len() = {grid.len()}\n"
-  <: f"  grid[0].len() = {grid[0].len()}\n"
+  <: f"  grid.len = {grid.len}\n"
+  <: f"  grid[0].len = {grid[0].len}\n"
 
   # Access center
   center = grid[1][1]
@@ -65,7 +65,7 @@ function test_nested_row_access() {
   for i : rows {
     row = i
     <: f"  row = {row}\n"
-    <: f"  row.len() = {row.len()}\n"
+    <: f"  row.len = {row.len}\n"
   }
 
   <: "  PASS: nested row access\n"
@@ -113,7 +113,7 @@ function test_triple_nesting() {
   # 3D: list of matrices
   cube = (((1, 2), (3, 4)), ((5, 6), (7, 8)))
 
-  <: f"  cube.len() = {cube.len()}\n"
+  <: f"  cube.len = {cube.len}\n"
   <: f"  cube[0] = {cube[0]}\n"
   <: f"  cube[0][0] = {cube[0][0]}\n"
   <: f"  cube[0][0][1] = {cube[0][0][1]}\n"
