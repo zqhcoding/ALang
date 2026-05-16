@@ -1488,6 +1488,8 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
   }
 
   // Copy and remap module-level instructions
+  // Track whether previous instruction was DefineFunc/DefineClass to skip paired StoreGlobal
+  bool prevWasDefine = false;
   for (const auto &inst : moduleCode.insts) {
     InstCall newInst = inst;
 
@@ -1496,25 +1498,35 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
         if (inst.offset >= 0 && inst.offset < static_cast<ssize_t>(constantRemap.size())) {
           newInst.offset = constantRemap[inst.offset];
         }
+        prevWasDefine = false;
         break;
       case Inst_StoreGlobal:
         if (inst.offset >= 0 && inst.offset < static_cast<ssize_t>(symbolRemap.size())) {
           ssize_t newSymIndex = symbolRemap[inst.offset];
           if (newSymIndex == -1) {
             // Symbol not imported (filtered out)
+            prevWasDefine = false;
             continue;
           }
           if (importedFuncSymIndexes.count(newSymIndex)) {
+            prevWasDefine = false;
+            continue;
+          }
+          // Skip StoreGlobal paired with DefineFunc/DefineClass (already handled separately)
+          if (prevWasDefine) {
+            prevWasDefine = false;
             continue;
           }
           newInst.offset = newSymIndex;
         }
+        prevWasDefine = false;
         break;
       case Inst_StoreLocal:
       case Inst_LoadLocal:
         if (inst.offset >= 0 && inst.offset < static_cast<ssize_t>(symbolRemap.size())) {
           ssize_t newSymIndex = symbolRemap[inst.offset];
           if (newSymIndex == -1) {
+            prevWasDefine = false;
             continue;
           }
           // Module-level local vars are remapped to global symbol indices,
@@ -1522,6 +1534,7 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
           newInst.inst = (inst.inst == Inst_StoreLocal) ? Inst_StoreGlobal : Inst_LoadGlobal;
           newInst.offset = newSymIndex;
         }
+        prevWasDefine = false;
         break;
       case Inst_LoadGlobal:
       case Inst_LoadName:
@@ -1529,14 +1542,20 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
         if (inst.offset >= 0 && inst.offset < static_cast<ssize_t>(symbolRemap.size())) {
           ssize_t newSymIndex = symbolRemap[inst.offset];
           if (newSymIndex == -1) {
+            prevWasDefine = false;
             continue;
           }
           newInst.offset = newSymIndex;
         }
+        prevWasDefine = false;
         break;
       case Inst_DefineFunc:
+      case Inst_DefineClass:
+        // Skip DefineFunc/DefineClass in module-level code (already handled via code merging)
+        prevWasDefine = true;
         continue;
       default:
+        prevWasDefine = false;
         break;
     }
 

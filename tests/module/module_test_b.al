@@ -15,7 +15,7 @@ function add_via_a(x, y) {
 }
 
 function combined() {
-  return PI + E
+  return module_test_a.PI + E
 }
 
 function description() {
