@@ -1512,6 +1512,17 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
         break;
       case Inst_StoreLocal:
       case Inst_LoadLocal:
+        if (inst.offset >= 0 && inst.offset < static_cast<ssize_t>(symbolRemap.size())) {
+          ssize_t newSymIndex = symbolRemap[inst.offset];
+          if (newSymIndex == -1) {
+            continue;
+          }
+          // Module-level local vars are remapped to global symbol indices,
+          // so convert StoreLocal/LoadLocal to StoreGlobal/LoadGlobal.
+          newInst.inst = (inst.inst == Inst_StoreLocal) ? Inst_StoreGlobal : Inst_LoadGlobal;
+          newInst.offset = newSymIndex;
+        }
+        break;
       case Inst_LoadGlobal:
       case Inst_LoadName:
       case Inst_StoreName:

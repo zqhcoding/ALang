@@ -1092,16 +1092,18 @@ void VM::InstCallMethod(ssize_t offset) {
   }
 
   // Create new frame for method call
+  const auto &methodCode = codes_[methodCodeIndex];
   Frame methodFrame;
   methodFrame.type = CodeFunction;
   methodFrame.code = methodCodeIndex;
+  methodFrame.vars = std::vector<Slot>(methodCode.symbols.size());
 
   // Push 'this' (the object) as first argument
-  methodFrame.vars.emplace_back(objSlot);
+  methodFrame.vars[0] = objSlot;
 
   // Copy other arguments (in order from bottom)
   for (size_t i = 0; i < argsSize; ++i) {
-    methodFrame.vars.emplace_back(*(CurrentStack().rbegin() + argsSize - 1 - i));
+    methodFrame.vars[i + 1] = *(CurrentStack().rbegin() + argsSize - 1 - i);
   }
 
   // Pop object, method name, and arguments
