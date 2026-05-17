@@ -435,18 +435,17 @@ void VM::InstDoCall(ssize_t offset) {
                             .vars = std::vector<Slot>{callCode.symbols.size()}};
   newFuncFrame.moduleObject = static_cast<Object *>(funcNameSlot.module_);
 
-  if (argsSize > 0) {  // Has arguments.
-    // To bind the arguments and parameters.
-    auto paramsSize = callCode.argNames.size();
-    if (argsSize > paramsSize) {
-      std::stringstream ss;
-      ss << "error: ";
-      ss << (callCode.type == CodeGraph ? "graph" : "function");
-      ss << " arguments size(" << argsSize << ") should not exceed parameters size(" << paramsSize << ").";
-      CompileMessage(filename(), 0, 0, ss.str());
-      exit(EXIT_FAILURE);
-    }
+  auto paramsSize = callCode.argNames.size();
+  if (argsSize > paramsSize) {
+    std::stringstream ss;
+    ss << "error: ";
+    ss << (callCode.type == CodeGraph ? "graph" : "function");
+    ss << " arguments size(" << argsSize << ") should not exceed parameters size(" << paramsSize << ").";
+    CompileMessage(filename(), 0, 0, ss.str());
+    exit(EXIT_FAILURE);
+  }
 
+  if (argsSize > 0) {  // Has arguments.
     // Move all arguments from caller stack into callee names map.
     auto argStartIndex = CurrentStack().size() - argsSize;
     for (size_t i = 0; i < argsSize; ++i) {
@@ -465,16 +464,21 @@ void VM::InstDoCall(ssize_t offset) {
     }
     // Erase all arguments.
     CurrentStack().erase(CurrentStack().begin() + argStartIndex, CurrentStack().end());
-
-    // Append default parameters in callee names map.
-    if (argsSize < paramsSize) {
-      // for (size_t i = argsSize; i < paramsSize; ++i) {
-      //   names()[callCode.argNames[i]] = std::move(Slot{.type=SlotInt,
-      //   .value.int_=callCode.argDefaults[i]});
-      // }
-      LOG_ERROR << "Not support default parameter by now";
-    }
   }
+
+  // Append default parameters for omitted arguments.
+  for (size_t i = argsSize; i < paramsSize; ++i) {
+    const auto &defaultValue = callCode.argDefaults[i];
+    if (defaultValue.value.str == nullptr) {
+      CompileMessage(filename(), 0, 0,
+                     "error: missing required argument '" + callCode.argNames[i] + "' for " + callCode.name + ".");
+      exit(EXIT_FAILURE);
+    }
+    newFuncFrame.vars[i] = ConvertConstType(defaultValue);
+    LOG_OUT << "default arg offset: " << i << ", name: " << callCode.symbols[i]
+            << ", arg: " << ToString(newFuncFrame.vars[i]);
+  }
+
   // Erase the function/graph.
   CurrentStack().pop_back();
 

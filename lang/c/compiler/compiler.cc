@@ -474,8 +474,10 @@ bool Compiler::CompileFunction(StmtConstPtr stmt) {
       const auto &literal = argStmt->stmt.Assign.value->expr.Literal;
       const auto &defaultParam = *literal.value;
       LOG_OUT << "default param: " << argName << ": " << defaultParam;
+      Constant defaultValue = {.type = static_cast<ConstType>(literal.kind)};
+      defaultValue.value.str = defaultParam.c_str();
       funcCode->argNames.emplace_back(argName);
-      funcCode->argDefaults.emplace_back(Constant());
+      funcCode->argDefaults.emplace_back(defaultValue);
     } else {
       CompileMessage(parser_->filename(), lineno, name->columnStart, "error: invalid function parameters.");
       exit(EXIT_FAILURE);
