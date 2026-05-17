@@ -25,6 +25,21 @@
 
 namespace lang {
 namespace lexer {
+namespace {
+std::string UnescapeFStringExpressionQuotes(const std::string &expr) {
+  std::stringstream ss;
+  for (size_t i = 0; i < expr.size(); ++i) {
+    if (expr[i] == '\\' && i + 1 < expr.size() && (expr[i + 1] == '"' || expr[i + 1] == '\'')) {
+      ss << expr[i + 1];
+      ++i;
+      continue;
+    }
+    ss << expr[i];
+  }
+  return ss.str();
+}
+}  // namespace
+
 Lexer::Lexer(const std::string &filename) : filename_{filename}, sourceFileStream_{std::ifstream()} {
   LOG_OUT << "filename: " << filename;
   OpenFile(filename);
@@ -194,11 +209,13 @@ void Lexer::ExpandFString(const Token &fstrToken) {
         tokens_.emplace_back(std::move(plusToken));
       }
 
-      // Create a temporary lexer to tokenize the expression
+      // Create a temporary lexer to tokenize the expression.
+      // Wrapping with fstr() stringifies the interpolation and preserves expression precedence.
+      expr_str = "fstr(" + UnescapeFStringExpressionQuotes(expr_str) + ")";
       Lexer exprLexer(expr_str.c_str());
       const std::vector<Token> &exprTokens = exprLexer.Tokens();
 
-      // Add expression tokens directly (no parentheses to avoid list syntax interpretation)
+      // Add expression tokens directly.
       for (const Token &t : exprTokens) {
         tokens_.emplace_back(t);
       }

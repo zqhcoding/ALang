@@ -120,6 +120,10 @@ const char *MatchString(const char *start, char *startChar) {
     *startChar = c;
     ++pos;
     while (start[pos] != '\0' && start[pos] != c) {
+      if (start[pos] == '\\' && start[pos + 1] != '\0') {
+        pos += 2;
+        continue;
+      }
       ++pos;
     }
     if (start[pos] == c) {  // Found a string.

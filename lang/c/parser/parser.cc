@@ -157,7 +157,7 @@ ExprPtr Parser::ParseUnary() {
 ExprPtr Parser::ParseCallAndAttribute() {
   ExprPtr expr = ParseIdentifier();
   if (expr == nullptr) {
-    expr = ParseList();
+    expr = ParseList(true);
     if (expr != nullptr) {
       return expr;
     }
@@ -358,11 +358,12 @@ ExprPtr Parser::ParseCall(ExprPtr func) {
   }
 }
 
-ExprPtr Parser::ParseList() {
+ExprPtr Parser::ParseList(bool allowGrouping) {
   if (ExprPattern::ListPattern::Match(CurrentToken())) {
     Exprs elements;
     if (ExprPattern::ListPattern::MatchStart(CurrentToken())) {
       TokenConstPtr start = GetToken();  // (
+      bool hasComma = false;
       ExprPtr expr = ParseExpr();
       if (expr != nullptr) {  // Not empty list.
         // The first element.
@@ -370,6 +371,7 @@ ExprPtr Parser::ParseList() {
 
         while (ExprPattern::ListPattern::MatchSplit(CurrentToken())) {
           RemoveToken();  // ,
+          hasComma = true;
           // The middle and last elements.
           expr = ParseExpr();
           if (expr != nullptr) {
@@ -385,6 +387,9 @@ ExprPtr Parser::ParseList() {
       }
       if (ExprPattern::ListPattern::MatchEnd(CurrentToken())) {
         TokenConstPtr end = GetToken();  // )
+        if (allowGrouping && !hasComma && elements.size() == 1) {
+          return elements[0];
+        }
         return MakeListExpr(start, end, elements);
       } else {  // Abnormal group expression.
         std::stringstream ss;
