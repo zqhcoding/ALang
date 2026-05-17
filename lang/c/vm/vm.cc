@@ -185,14 +185,31 @@ void VM::InstStoreLocal(ssize_t offset) {
     CompileMessage(LineString(), "error: stack is empty.\nfail to store local.");
     exit(EXIT_FAILURE);
   }
-  auto &slot = CurrentStack().back();
+  auto slot = CurrentStack().back();
+  const auto &name = LocalSyms()[offset];
+  slot = ApplyModuleInitializerOverride(name, slot);
   LOG_OUT << "offset: " << offset << ", store: " << ToString(slot);
-  LocalVars()[offset] = std::move(slot);
+  LocalVars()[offset] = slot;
+  SyncModuleAttr(name, slot);
   CurrentStack().pop_back();
 }
 
 // Load a value by offset which stored before.
 void VM::InstLoadGlobal(ssize_t offset) {
+  if (frame_->moduleObject != nullptr) {
+    const auto &moduleCode = codes_[frame_->moduleObject->classCodeIndex];
+    if (offset >= 0 && offset < static_cast<ssize_t>(moduleCode.symbols.size())) {
+      const auto &name = moduleCode.symbols[offset];
+      auto attrIter = frame_->moduleObject->attrs.find(name);
+      if (attrIter == frame_->moduleObject->attrs.end()) {
+        CompileMessage(LineString(), "error: undefined module symbol '" + name + "'");
+        exit(EXIT_FAILURE);
+      }
+      LOG_OUT << "module global load: " << name << " = " << ToString(attrIter->second);
+      CurrentStack().emplace_back(attrIter->second);
+      return;
+    }
+  }
   const auto &name = GlobalSyms()[offset];
   LOG_OUT << "offset: " << offset << "/" << GlobalVars().size() << ", name: " << name;
   auto *slot = &GlobalVars()[offset];
@@ -206,6 +223,25 @@ void VM::InstLoadGlobal(ssize_t offset) {
 
 // Store a slot by offset for latish load.
 void VM::InstStoreGlobal(ssize_t offset) {
+  if (frame_->moduleObject != nullptr) {
+    const auto &moduleCode = codes_[frame_->moduleObject->classCodeIndex];
+    if (offset >= 0 && offset < static_cast<ssize_t>(moduleCode.symbols.size())) {
+      const auto &name = moduleCode.symbols[offset];
+      if (CurrentStack().empty()) {
+        CompileMessage(LineString(), "error: stack is empty.\nfail to store module global.");
+        exit(EXIT_FAILURE);
+      }
+      auto slot = CurrentStack().back();
+      slot = ApplyModuleInitializerOverride(name, slot);
+      frame_->moduleObject->attrs[name] = slot;
+      if (offset < static_cast<ssize_t>(LocalVars().size())) {
+        LocalVars()[offset] = slot;
+      }
+      CurrentStack().pop_back();
+      LOG_OUT << "module global store: " << name << " = " << ToString(slot);
+      return;
+    }
+  }
   const auto &name = GlobalSyms()[offset];
   LOG_OUT << "offset: " << offset << ", name: " << name;
   if (CurrentStack().empty()) {
@@ -375,6 +411,11 @@ void VM::InstDoCall(ssize_t offset) {
   const auto &funcNameSlot = *(CurrentStack().crbegin() + argsSize);
 #endif
 
+  if (funcNameSlot.type != SlotFunction && funcNameSlot.type != SlotGraph) {
+    CompileMessage(filename(), 0, 0, "error: expected callable slot, got: " + std::string(GetSlotTypeStr(funcNameSlot)));
+    exit(EXIT_FAILURE);
+  }
+
   // Get callee function/graph information.
   const auto codeIndex = funcNameSlot.value.offset;
   const auto &callCode = codes()[codeIndex];
@@ -392,6 +433,7 @@ void VM::InstDoCall(ssize_t offset) {
                             .pc = 0,
                             .slots = std::vector<Slot>(),
                             .vars = std::vector<Slot>{callCode.symbols.size()}};
+  newFuncFrame.moduleObject = static_cast<Object *>(funcNameSlot.module_);
 
   if (argsSize > 0) {  // Has arguments.
     // To bind the arguments and parameters.
@@ -626,6 +668,7 @@ void VM::InstDefineFunc(ssize_t offset) {
   // }
   Slot funcSlot{.type = SlotFunction};
   funcSlot.value.offset = offset;
+  funcSlot.module_ = frame_->moduleObject;
   CurrentStack().emplace_back(std::move(funcSlot));
 }
 
@@ -636,7 +679,17 @@ void VM::InstDefineGraph(ssize_t offset) {
   LOG_OUT << "offset: " << offset << ", graph: " << graph.name;
   Slot graphSlot{.type = SlotGraph};
   graphSlot.value.offset = offset;
+  graphSlot.module_ = frame_->moduleObject;
   CurrentStack().emplace_back(std::move(graphSlot));
+}
+
+void VM::InstDefineModule(ssize_t offset) {
+  const auto &module = codes()[offset];
+  LOG_OUT << "offset: " << offset << ", module: " << module.name;
+  Slot moduleSlot{.type = SlotModule};
+  moduleSlot.value.offset = offset;
+  moduleSlot.module_ = nullptr;
+  CurrentStack().emplace_back(std::move(moduleSlot));
 }
 
 // Push a new frame for block.
@@ -837,6 +890,7 @@ void VM::InstDefineClass(ssize_t offset) {
   Slot classSlot;
   classSlot.type = SlotClass;
   classSlot.value.offset = offset;
+  classSlot.module_ = frame_->moduleObject;
   CurrentStack().emplace_back(std::move(classSlot));
 }
 
@@ -1070,6 +1124,31 @@ void VM::InstCallMethod(ssize_t offset) {
   Object* obj = static_cast<Object*>(objSlot.value.addr);
   const std::string &methodName = methodNameSlot.value.str_ ? methodNameSlot.value.str_ : "";
 
+  auto attrIter = obj->attrs.find(methodName);
+  if (attrIter != obj->attrs.end() &&
+      (attrIter->second.type == SlotFunction || attrIter->second.type == SlotGraph)) {
+    const Slot callable = attrIter->second;
+    const auto &callCode = codes_[callable.value.offset];
+    Frame callFrame;
+    callFrame.type = callCode.type;
+    callFrame.code = callable.value.offset;
+    callFrame.vars = std::vector<Slot>(callCode.symbols.size());
+    callFrame.moduleObject = static_cast<Object *>(callable.module_);
+
+    for (size_t i = 0; i < argsSize; ++i) {
+      callFrame.vars[i] = *(CurrentStack().rbegin() + argsSize - 1 - i);
+    }
+
+    for (size_t i = 0; i < argsSize + 2; ++i) {
+      CurrentStack().pop_back();
+    }
+
+    frames_.emplace_back(std::move(callFrame));
+    frame_ = &frames_.back();
+    LOG_OUT << "Call object attr callable: " << obj->className << "." << methodName;
+    return;
+  }
+
   // Look up method in class definition
   size_t classCodeIndex = obj->classCodeIndex;
 
@@ -1118,11 +1197,11 @@ void VM::InstCallMethod(ssize_t offset) {
   LOG_OUT << "Call method: " << obj->className << "." << methodName;
 }
 
-// Import and initialize module with initializer arguments
-// Analogous to InstNewObject: create namespace object, bind initArgs, no frame execution
+// Import and initialize module with optional name/value initializer overrides.
 void VM::InstImportModule(ssize_t offset) {
   LOG_OUT << "offset: " << offset;
-  size_t argsSize = static_cast<size_t>(offset);
+  size_t pairCount = static_cast<size_t>(offset);
+  size_t argsSize = pairCount * 2;
 
   if (CurrentStack().size() < argsSize + 1) {
     CompileMessage(filename(), 0, 0,
@@ -1131,20 +1210,17 @@ void VM::InstImportModule(ssize_t offset) {
     exit(EXIT_FAILURE);
   }
 
-  // 1. Read initialization parameters from stack (analogous to NewObject reading initArgs)
   std::vector<Slot> initArgs(argsSize);
   auto argStartIndex = CurrentStack().size() - argsSize;
   for (size_t i = 0; i < argsSize; ++i) {
     initArgs[i] = CurrentStack()[argStartIndex + i];
   }
-  // Erase args
   CurrentStack().erase(CurrentStack().begin() + argStartIndex, CurrentStack().end());
 
-  // 2. Pop module slot (analogous to NewObject pop class slot)
-  const Slot &moduleSlot = CurrentStack().back();
+  Slot moduleSlot = CurrentStack().back();
   CurrentStack().pop_back();
 
-  if (moduleSlot.type != SlotClass) {
+  if (moduleSlot.type != SlotModule) {
     CompileMessage(filename(), 0, 0, "error: expected module slot for ImportModule, got: " + std::string(GetSlotTypeStr(moduleSlot)));
     exit(EXIT_FAILURE);
   }
@@ -1153,34 +1229,62 @@ void VM::InstImportModule(ssize_t offset) {
   const Code &moduleCode = codes_[moduleCodeIndex];
   const std::string &moduleName = moduleCode.name;
 
-  // 3. Create namespace object (analogous to NewObject creating object)
-  Object* namespaceObj = objectPool_.NewObject(moduleName, moduleCodeIndex);
-
-  // 4. Bind initArgs to namespace.attrs (skip intrinsic symbols)
-  ssize_t intrinsicSize = 0;
-  for (const auto &sym : moduleCode.symbols) {
-    if (sym == "bool" || sym == "int" || sym == "float" || sym == "str" || sym == "fstr" ||
-        sym == "list" || sym == "set" || sym == "dict" || sym == "tensor" || sym == "print") {
-      intrinsicSize++;
-    } else {
-      break;
+  if (pairCount == 0) {
+    auto cachedIter = moduleCache_.find(moduleCodeIndex);
+    if (cachedIter != moduleCache_.end()) {
+      CurrentStack().emplace_back(cachedIter->second);
+      LOG_OUT << "Reused module namespace: " << moduleName;
+      return;
     }
   }
 
-  LOG_OUT << "Binding " << argsSize << " variables to " << moduleName << " namespace";
-  for (size_t i = 0; i < argsSize && (i + intrinsicSize) < moduleCode.symbols.size(); ++i) {
-    const std::string &varName = moduleCode.symbols[i + intrinsicSize];
-    namespaceObj->attrs[varName] = initArgs[i];
-    LOG_OUT << "  var[" << i << "] " << varName << " = " << ToString(initArgs[i]);
+  Object* namespaceObj = objectPool_.NewObject(moduleName, moduleCodeIndex);
+
+  Frame moduleFrame;
+  moduleFrame.type = CodeModule;
+  moduleFrame.code = moduleCodeIndex;
+  moduleFrame.pc = 0;
+  moduleFrame.vars = std::vector<Slot>(moduleCode.symbols.size());
+  moduleFrame.moduleObject = namespaceObj;
+  moduleFrame.returnModuleToCaller = true;
+  moduleFrame.cacheModule = (pairCount == 0);
+
+  for (size_t i = 0; i < pairCount; ++i) {
+    const auto &nameSlot = initArgs[i * 2];
+    const auto &valueSlot = initArgs[i * 2 + 1];
+    if (nameSlot.type != SlotString) {
+      CompileMessage(filename(), 0, 0, "error: module initializer name must be string");
+      exit(EXIT_FAILURE);
+    }
+    moduleFrame.initializerOverrides[nameSlot.value.str_] = valueSlot;
   }
 
-  // 5. Push namespace object to stack
-  Slot namespaceSlot;
-  namespaceSlot.type = SlotObject;
-  namespaceSlot.value.addr = namespaceObj;
-  CurrentStack().emplace_back(namespaceSlot);
+  frames_.emplace_back(std::move(moduleFrame));
+  frame_ = &frames_.back();
 
-  LOG_OUT << "Created module namespace: " << moduleName << " with " << argsSize << " variables";
+  LOG_OUT << "Executing module namespace: " << moduleName << " with " << pairCount << " initializer overrides";
+}
+
+Slot VM::ApplyModuleInitializerOverride(const std::string &name, Slot slot) {
+  if (frame_->moduleObject == nullptr) {
+    return slot;
+  }
+  auto iter = frame_->initializerOverrides.find(name);
+  if (iter == frame_->initializerOverrides.end()) {
+    return slot;
+  }
+  if (frame_->usedInitializerOverrides.find(name) != frame_->usedInitializerOverrides.end()) {
+    return slot;
+  }
+  frame_->usedInitializerOverrides.insert(name);
+  return iter->second;
+}
+
+void VM::SyncModuleAttr(const std::string &name, const Slot &slot) {
+  if (frame_->moduleObject == nullptr) {
+    return;
+  }
+  frame_->moduleObject->attrs[name] = slot;
 }
 
 // Return nullptr if not found.
@@ -1331,6 +1435,18 @@ Result VM::Run(const std::vector<Argument> &args) {
 #endif
     }
     // Pop exhausted frame.
+    if (frame_->returnModuleToCaller && frame_->moduleObject != nullptr) {
+      Slot namespaceSlot;
+      namespaceSlot.type = SlotObject;
+      namespaceSlot.value.addr = frame_->moduleObject;
+      namespaceSlot.module_ = nullptr;
+      if (frame_->cacheModule) {
+        moduleCache_[frame_->code] = namespaceSlot;
+      }
+      if (frames_.size() >= 2) {
+        frames_[frames_.size() - 2].slots.emplace_back(namespaceSlot);
+      }
+    }
     frames_.pop_back();
   }
   return Result({.type = SlotVoid});

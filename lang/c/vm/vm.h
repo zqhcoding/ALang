@@ -20,6 +20,8 @@
 #include <iomanip>
 #include <limits>
 #include <set>
+#include <unordered_map>
+#include <unordered_set>
 
 #include "compiler/compiler.h"
 #include "ops/ops_name.h"
@@ -41,6 +43,7 @@ enum SlotType {
   SlotFunction,
   SlotGraph,
   SlotClass,
+  SlotModule,
   SlotObject,  // Object instance with attributes
 
   // Data type.
@@ -74,6 +77,7 @@ struct Slot {
     intrinsic::IntrinsicType intr;
   } value;
   void *tensor_;
+  void *module_;
 };
 
 // Object instance: stores attributes and reference to class definition
@@ -93,6 +97,11 @@ struct Frame {
   std::vector<Slot> slots;                      // Slot stack.
   std::vector<Slot> vars;                       // Variables by offset.
   std::unordered_map<std::string, Slot> names;  // Name map.
+  Object *moduleObject{nullptr};
+  bool returnModuleToCaller{false};
+  bool cacheModule{false};
+  std::unordered_map<std::string, Slot> initializerOverrides;
+  std::unordered_set<std::string> usedInitializerOverrides;
 };
 
 inline const char *GetSlotTypeStr(const Slot &slot) {
@@ -117,6 +126,9 @@ inline const char *GetSlotTypeStr(const Slot &slot) {
     }
     case SlotClass: {
       return "class";
+    }
+    case SlotModule: {
+      return "module";
     }
     case SlotObject: {
       return "object";
@@ -179,6 +191,10 @@ inline void GetSlotStr(const Slot &slot, std::stringstream &ss) {
     }
     case SlotClass: {
       ss << "class:" << slot.value.addr;
+      break;
+    }
+    case SlotModule: {
+      ss << "module:" << slot.value.offset;
       break;
     }
     case SlotVoid: {
@@ -283,6 +299,7 @@ class VM {
   void InstReturnVal(ssize_t offset);
   void InstDefineFunc(ssize_t offset);
   void InstDefineGraph(ssize_t offset);
+  void InstDefineModule(ssize_t offset);
   void InstEnterBlock(ssize_t offset);
   void InstJumpTrue(ssize_t offset);
   void InstJumpFalse(ssize_t offset);
@@ -332,6 +349,8 @@ class VM {
   bool ReplaceEscapeStr(std::string &dst);
 
   bool SkipFuncDefine(const InstCall &inst, size_t &funcDefDepth);
+  Slot ApplyModuleInitializerOverride(const std::string &name, Slot slot);
+  void SyncModuleAttr(const std::string &name, const Slot &slot);
 
   void DumpStack();
 
@@ -355,6 +374,7 @@ class VM {
   runtime::GraphExecutor graphExecutor_;
 
   bool singleFunctionMode_{false};
+  std::unordered_map<size_t, Slot> moduleCache_;
 };
 
 #define BINARY_OP(OpName, OpSymbol)                                                                                  \
