@@ -387,7 +387,8 @@ ExprPtr Parser::ParseList(bool allowGrouping) {
       }
       if (ExprPattern::ListPattern::MatchEnd(CurrentToken())) {
         TokenConstPtr end = GetToken();  // )
-        if (allowGrouping && !hasComma && elements.size() == 1) {
+        if (allowGrouping && !hasComma && elements.size() == 1 && elements[0]->type != ExprType_Literal &&
+            elements[0]->type != ExprType_Name) {
           return elements[0];
         }
         return MakeListExpr(start, end, elements);
