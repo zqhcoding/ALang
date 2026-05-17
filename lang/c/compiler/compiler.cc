@@ -1443,7 +1443,7 @@ bool Compiler::CompileAttribute(ExprConstPtr expr) {
     }
 
     // Check for ops keyword (built-in tensor operations)
-    if (entityName == lexer::ToStr(KwId_ops) && attr->type == ExprType_Name) {
+    if (entityName == lexer::ToStr(KwId_ops) && FindSymbolIndex(entityName) == -1 && attr->type == ExprType_Name) {
       const auto &attrName = *attr->expr.Name.identifier;
       LOG_OUT << "Load ops." << attrName;
       const auto index = ops::MatchOp(attrName.c_str());
@@ -1574,7 +1574,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
       const auto lineno = funcNameExpr->lineStart;
 
       // Support ops.xxx for tensor operations.
-      if (entityName == lexer::ToStr(KwId_ops)) {
+      if (entityName == lexer::ToStr(KwId_ops) && FindSymbolIndex(entityName) == -1) {
         LOG_OUT << "Call ops." << funcName;
         const auto index = ops::MatchOp(funcName.c_str());
         InstCall loadOps = {.inst = Inst_LoadOps, .offset = index, .lineno = lineno};
@@ -1911,7 +1911,15 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
       return true;
     }
   }
-  return false;
+  CallExprHandler(funcNameExpr);
+  const auto &argsList = expr->expr.Call.list->expr.List;
+  for (size_t i = 0; i < argsList.len; ++i) {
+    CallExprHandler(argsList.values[i]);
+  }
+  InstCall call = {.inst = Inst_DoCall, .offset = static_cast<ssize_t>(argsList.len), .lineno = expr->lineStart};
+  AddInstruction(call);
+  LOG_OUT << "Call callable expression with " << argsList.len << " args";
+  return true;
 }
 
 bool Compiler::CompileName(ExprConstPtr expr) {
@@ -1941,9 +1949,12 @@ bool Compiler::CompileName(ExprConstPtr expr) {
     return true;
   }
 
-  // Not found in either pool
-  CompileMessage(parser_->filename(), lineno, expr->columnStart, "error: not defined name: '" + name + "'");
-  exit(EXIT_FAILURE);
+  auto nameIndex = symbolPool(CurrentCodeIndex()).size();
+  symbolPool(CurrentCodeIndex()).emplace_back(name);
+  InstCall load = {.inst = Inst_LoadName, .offset = static_cast<ssize_t>(nameIndex), .lineno = lineno};
+  LOG_OUT << "name: " << name << ", dynamic index: " << load.offset;
+  AddInstruction(load);
+  return true;
 }
 
 bool Compiler::CompileLiteral(ExprConstPtr expr) {

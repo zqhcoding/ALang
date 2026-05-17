@@ -1053,6 +1053,11 @@ StmtPtr Parser::ParseStdCinCout() {
 }
 
 StmtPtr Parser::ParserCode() {
+  while (CurrentToken() != nullptr && CurrentToken()->type == TokenType_Keyword &&
+         (CurrentToken()->data.kw == KwId_inline || CurrentToken()->data.kw == KwId_static ||
+          CurrentToken()->data.kw == KwId_const)) {
+    RemoveToken();
+  }
   // Return statement.
   StmtPtr stmt = ParseReturn();
   if (stmt != nullptr || Finish()) {

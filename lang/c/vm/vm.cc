@@ -188,6 +188,14 @@ void VM::InstStoreLocal(ssize_t offset) {
   auto slot = CurrentStack().back();
   const auto &name = LocalSyms()[offset];
   slot = ApplyModuleInitializerOverride(name, slot);
+  if (!LocalVars().empty() && LocalVars()[0].type == SlotObject) {
+    Object *obj = static_cast<Object *>(LocalVars()[0].value.addr);
+    if (obj != nullptr && obj->attrs.find(name) != obj->attrs.end() &&
+        (offset >= static_cast<ssize_t>(LocalVars().size()) || LocalVars()[offset].type == SlotInvalid ||
+         LocalVars()[offset].type == SlotEnd)) {
+      obj->attrs[name] = slot;
+    }
+  }
   LOG_OUT << "offset: " << offset << ", store: " << ToString(slot);
   LocalVars()[offset] = slot;
   SyncModuleAttr(name, slot);
@@ -434,6 +442,10 @@ void VM::InstDoCall(ssize_t offset) {
                             .slots = std::vector<Slot>(),
                             .vars = std::vector<Slot>{callCode.symbols.size()}};
   newFuncFrame.moduleObject = static_cast<Object *>(funcNameSlot.module_);
+  if (funcNameSlot.closure_ != nullptr) {
+    Object *closure = static_cast<Object *>(funcNameSlot.closure_);
+    newFuncFrame.names = closure->attrs;
+  }
 
   auto paramsSize = callCode.argNames.size();
   if (argsSize > paramsSize) {
@@ -673,6 +685,20 @@ void VM::InstDefineFunc(ssize_t offset) {
   Slot funcSlot{.type = SlotFunction};
   funcSlot.value.offset = offset;
   funcSlot.module_ = frame_->moduleObject;
+  funcSlot.closure_ = nullptr;
+  if (frame_->type != CodeModule) {
+    Object *closure = objectPool_.NewObject("@closure", frame_->code);
+    const auto &symbols = LocalSyms();
+    for (size_t i = 0; i < symbols.size() && i < LocalVars().size(); ++i) {
+      if (LocalVars()[i].type != SlotInvalid && LocalVars()[i].type != SlotEnd) {
+        closure->attrs[symbols[i]] = LocalVars()[i];
+      }
+    }
+    for (const auto &nameSlot : names()) {
+      closure->attrs[nameSlot.first] = nameSlot.second;
+    }
+    funcSlot.closure_ = closure;
+  }
   CurrentStack().emplace_back(std::move(funcSlot));
 }
 
@@ -964,6 +990,31 @@ void VM::InstLoadAttr(ssize_t offset) {
   }
 
   const auto &objSlot = CurrentStack().back();
+  if (objSlot.type == SlotString && attrName == "len") {
+    Slot lenSlot;
+    lenSlot.type = SlotInt;
+    lenSlot.value.int_ = objSlot.value.str_ == nullptr ? 0 : static_cast<ssize_t>(strlen(objSlot.value.str_));
+    CurrentStack().pop_back();
+    CurrentStack().emplace_back(lenSlot);
+    return;
+  }
+  if (objSlot.type == SlotClass) {
+    const Code &classCode = codes_[objSlot.value.offset];
+    auto symIter = std::find(classCode.symbols.cbegin(), classCode.symbols.cend(), attrName);
+    if (symIter != classCode.symbols.cend()) {
+      auto attrIndex = static_cast<ssize_t>(std::distance(classCode.symbols.cbegin(), symIter));
+      const auto &insts = classCode.insts;
+      for (size_t i = 1; i < insts.size(); ++i) {
+        if (insts[i].inst == Inst_StoreLocal && insts[i].offset == attrIndex && insts[i - 1].inst == Inst_LoadConst) {
+          CurrentStack().pop_back();
+          CurrentStack().emplace_back(ConvertConstType(classCode.constants[insts[i - 1].offset]));
+          return;
+        }
+      }
+    }
+    CompileMessage(filename(), 0, 0, "error: class has no attribute '" + attrName + "'");
+    exit(EXIT_FAILURE);
+  }
   if (objSlot.type != SlotObject) {
     CompileMessage(filename(), 0, 0, "error: expected object slot for LoadAttr, got: " + std::string(GetSlotTypeStr(objSlot)));
     exit(EXIT_FAILURE);
@@ -1120,45 +1171,52 @@ void VM::InstCallMethod(ssize_t offset) {
   const auto &objSlot = *(CurrentStack().rbegin() + argsSize + 1);
   const auto &methodNameSlot = *(CurrentStack().rbegin() + argsSize);
 
-  if (objSlot.type != SlotObject) {
+  if (objSlot.type != SlotObject && objSlot.type != SlotClass) {
     CompileMessage(filename(), 0, 0, "error: expected object slot for CallMethod, got: " + std::string(GetSlotTypeStr(objSlot)));
     exit(EXIT_FAILURE);
   }
 
-  Object* obj = static_cast<Object*>(objSlot.value.addr);
+  Object* obj = objSlot.type == SlotObject ? static_cast<Object*>(objSlot.value.addr) : nullptr;
   const std::string &methodName = methodNameSlot.value.str_ ? methodNameSlot.value.str_ : "";
 
-  auto attrIter = obj->attrs.find(methodName);
-  if (attrIter != obj->attrs.end() &&
+  if (obj != nullptr) {
+    auto attrIter = obj->attrs.find(methodName);
+    if (attrIter != obj->attrs.end() &&
       (attrIter->second.type == SlotFunction || attrIter->second.type == SlotGraph)) {
-    const Slot callable = attrIter->second;
-    const auto &callCode = codes_[callable.value.offset];
-    Frame callFrame;
-    callFrame.type = callCode.type;
-    callFrame.code = callable.value.offset;
-    callFrame.vars = std::vector<Slot>(callCode.symbols.size());
-    callFrame.moduleObject = static_cast<Object *>(callable.module_);
+      const Slot callable = attrIter->second;
+      const auto &callCode = codes_[callable.value.offset];
+      Frame callFrame;
+      callFrame.type = callCode.type;
+      callFrame.code = callable.value.offset;
+      callFrame.vars = std::vector<Slot>(callCode.symbols.size());
+      callFrame.moduleObject = static_cast<Object *>(callable.module_);
+      if (callable.closure_ != nullptr) {
+        Object *closure = static_cast<Object *>(callable.closure_);
+        callFrame.names = closure->attrs;
+      }
 
-    for (size_t i = 0; i < argsSize; ++i) {
-      callFrame.vars[i] = *(CurrentStack().rbegin() + argsSize - 1 - i);
+      for (size_t i = 0; i < argsSize; ++i) {
+        callFrame.vars[i] = *(CurrentStack().rbegin() + argsSize - 1 - i);
+      }
+
+      for (size_t i = 0; i < argsSize + 2; ++i) {
+        CurrentStack().pop_back();
+      }
+
+      frames_.emplace_back(std::move(callFrame));
+      frame_ = &frames_.back();
+      LOG_OUT << "Call object attr callable: " << obj->className << "." << methodName;
+      return;
     }
-
-    for (size_t i = 0; i < argsSize + 2; ++i) {
-      CurrentStack().pop_back();
-    }
-
-    frames_.emplace_back(std::move(callFrame));
-    frame_ = &frames_.back();
-    LOG_OUT << "Call object attr callable: " << obj->className << "." << methodName;
-    return;
   }
 
   // Look up method in class definition
-  size_t classCodeIndex = obj->classCodeIndex;
+  size_t classCodeIndex = objSlot.type == SlotObject ? obj->classCodeIndex : objSlot.value.offset;
+  const std::string &className = objSlot.type == SlotObject ? obj->className : codes_[classCodeIndex].name;
 
   // Find method by name in class methods
   // Method name format is className::methodName
-  std::string fullMethodName = obj->className + "::" + methodName;
+  std::string fullMethodName = className + "::" + methodName;
   size_t methodCodeIndex = 0;
   bool foundMethod = false;
   for (size_t i = classCodeIndex + 1; i < codes_.size(); ++i) {
@@ -1170,7 +1228,7 @@ void VM::InstCallMethod(ssize_t offset) {
   }
 
   if (!foundMethod) {
-    CompileMessage(filename(), 0, 0, "error: class '" + obj->className + "' has no method '" + methodName + "'");
+    CompileMessage(filename(), 0, 0, "error: class '" + className + "' has no method '" + methodName + "'");
     exit(EXIT_FAILURE);
   }
 
@@ -1198,7 +1256,7 @@ void VM::InstCallMethod(ssize_t offset) {
   frames_.emplace_back(std::move(methodFrame));
   frame_ = &frames_.back();
 
-  LOG_OUT << "Call method: " << obj->className << "." << methodName;
+  LOG_OUT << "Call method: " << className << "." << methodName;
 }
 
 // Import and initialize module with optional name/value initializer overrides.
@@ -1297,6 +1355,24 @@ Slot *VM::FindLoadedName(const std::string &str) {
     auto nameIter = iter->names.find(str);
     if (nameIter != iter->names.end()) {
       return &nameIter->second;
+    }
+    const auto &symbols = codes_[iter->code].symbols;
+    auto symIter = std::find(symbols.cbegin(), symbols.cend(), str);
+    if (symIter == symbols.cend()) {
+      continue;
+    }
+    auto index = static_cast<size_t>(std::distance(symbols.cbegin(), symIter));
+    if (index < iter->vars.size() && iter->vars[index].type != SlotInvalid && iter->vars[index].type != SlotEnd) {
+      return &iter->vars[index];
+    }
+    if (!iter->vars.empty() && iter->vars[0].type == SlotObject) {
+      Object *obj = static_cast<Object *>(iter->vars[0].value.addr);
+      if (obj != nullptr) {
+        auto attrIter = obj->attrs.find(str);
+        if (attrIter != obj->attrs.end()) {
+          return &attrIter->second;
+        }
+      }
     }
   }
   return nullptr;

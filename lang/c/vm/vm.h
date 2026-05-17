@@ -78,6 +78,7 @@ struct Slot {
   } value;
   void *tensor_;
   void *module_;
+  void *closure_;
 };
 
 // Object instance: stores attributes and reference to class definition
