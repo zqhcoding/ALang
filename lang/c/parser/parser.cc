@@ -461,6 +461,7 @@ StmtPtr Parser::ParseAssign() {
   if (stmt == nullptr) {
     return nullptr;
   }
+  ParseTypeAnnotation();
   if (StmtPattern::AssignPattern::Match(CurrentToken())) {
     ExprConstPtr target = stmt->stmt.Expr.value;
     RemoveToken();  // =
@@ -468,6 +469,7 @@ StmtPtr Parser::ParseAssign() {
     if (value == nullptr) {
       return nullptr;
     }
+    ParseTypeAnnotation();
     return MakeAssignStmt(target, value);
   }
   SetTokenPos(reservedTokenPos);
@@ -504,16 +506,48 @@ StmtPtr Parser::ParseReturn() {
   return nullptr;
 }
 
+bool Parser::ParseTypeAnnotation() {
+  if (CurrentToken() == nullptr || CurrentToken()->type != TokenType_Separator ||
+      CurrentToken()->data.sp != SpId_Colon) {
+    return false;
+  }
+  RemoveToken();  // :
+  ExprPtr type = ParseExpr();
+  if (type == nullptr) {
+    std::stringstream ss;
+    ss << "warning: invalid type annotation, expected type name: ";
+    ss << (Finish() ? ToString(PreviousToken()) : ToString(CurrentToken()));
+    CompileMessage(LineString(), ss.str());
+    exit(EXIT_FAILURE);
+  }
+  return true;
+}
+
+StmtPtr Parser::ParseArgument() {
+  ExprPtr target = ParseIdentifier();
+  if (target == nullptr) {
+    return nullptr;
+  }
+  ParseTypeAnnotation();
+  if (StmtPattern::AssignPattern::Match(CurrentToken())) {
+    RemoveToken();  // =
+    ExprConstPtr value = ParseExpr();
+    if (value == nullptr) {
+      return nullptr;
+    }
+    ParseTypeAnnotation();
+    return MakeAssignStmt(target, value);
+  }
+  return MakeExprStmt(target);
+}
+
 Stmts Parser::ParseGraphArgs() {
   Stmts args;
   // (
   if (StmtPattern::GraphPattern::MatchArgsStart(CurrentToken())) {
     RemoveToken();  // (
     for (EVER) {
-      StmtPtr arg = ParseAssign();
-      if (arg == nullptr) {
-        arg = ParseStmtExpr();
-      }
+      StmtPtr arg = ParseArgument();
       if (arg != nullptr) {
         (void)args.emplace_back(arg);
       }
@@ -574,10 +608,7 @@ Stmts Parser::ParseFunctionArgs() {
   if (StmtPattern::FunctionPattern::MatchArgsStart(CurrentToken())) {
     RemoveToken();  // (
     for (EVER) {
-      StmtPtr arg = ParseAssign();
-      if (arg == nullptr) {
-        arg = ParseStmtExpr();
-      }
+      StmtPtr arg = ParseArgument();
       if (arg != nullptr) {
         (void)args.emplace_back(arg);
       }
