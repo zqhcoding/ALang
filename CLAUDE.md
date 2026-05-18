@@ -81,33 +81,33 @@ PYTHONPATH=build/py:py/python python py/python/check_api.py
 
 ## Architecture
 
-A-Lang is a programming language implementation, supporting both interpreted execution and c backed execution.
+A-Lang is a programming language implementation, supporting both interpreted bytecode execution and tensor graph computation.
 
 ### Core Components (lang/c/)
 
-**Lexer** (`lang/c/lexer/`): Tokenizes source with Python-style indent-based block detection. Reads from files or strings.
+**Lexer** (`lang/c/lexer/`): Tokenizes source code. Tracks indentation levels and inserts phony `}` tokens when indent decreases to close blocks. Reads from files or strings.
 
-**Parser** (`lang/c/parser/`): Builds AST from tokens. Handles expressions, statements, functions, graphs, classes.
+**Parser** (`lang/c/parser/`): Builds AST from tokens using recursive descent. Handles expressions, statements, functions, graphs, classes.
 
 **Compiler** (`lang/c/compiler/`): Generates bytecode instructions with symbol pools and constant pools. Uses visitor pattern to traverse AST.
 
-**VM** (`lang/c/vm/`): Stack-based bytecode interpreter. Executes instructions via handler table. Supports function calls and graph execution.
+**VM** (`lang/c/vm/`): Stack-based bytecode interpreter. Executes instructions with call frames for function/graph execution. Includes GraphExecutor for tensor operations.
 
 ### IR/Runtime (lang/ir/, lang/rt/)
 
-**Ops** (`lang/ir/ops/`): Operation definitions (matmul, norm, gelu, softmax, add, etc.) defined via `ops.list` macro pattern.
+**Ops** (`lang/ir/ops/`): Tensor operation definitions (matmul, norm, gelu, softmax, add, etc.) defined via `ops.list` macro pattern.
 
 **Tensor** (`lang/ir/tensor/`): Tensor representation and data structures for graph mode execution.
 
-**Runtime** (`lang/rt/runtime/`): GraphExecutor builds and runs tensor graphs. Includes kernel library and memory pool management.
+**Runtime** (`lang/rt/runtime/`): GraphExecutor builds and executes tensor computation graphs. Includes kernel library and memory pool management.
 
 ### Python Bindings (py/)
 
 **apy module**: Python bindings via pybind11. Provides two decorators:
-- `@jit` - JIT compile Python functions (function mode)
-- `@dag` - Compile as tensor graph (graph mode)
+- `@jit` - JIT compile Python functions as bytecode (function mode)
+- `@dag` - Compile as tensor computation graph (graph mode)
 
-Entry point: `py/lang_py/pybind11_api.cc` wraps the C API (`ALANG_API_Compile`, `ALANG_API_Run`).
+Entry point: `py/lang_py/pybind11_api.cc` provides `DALangPy_` class used by decorators in `py/python/apy/api.py`.
 
 ### Key Patterns
 
@@ -126,7 +126,7 @@ Entry point: `py/lang_py/pybind11_api.cc` wraps the C API (`ALANG_API_Compile`, 
 
 **Language specification:** See `A_LANG_SPECIFICATION.md` for complete syntax documentation.
 
-Python-like with indentation-based blocks:
+A-Lang uses `{ }` for code blocks and `()` for arrays (not expression grouping):
 
 ```
 function fibonacci(n) {
@@ -140,9 +140,14 @@ graph net(x, y) {
 }
 ```
 
-- `<:` operator prints values (like Python's print)
+Key syntax features:
+- `<:` operator prints values (output operator)
+- `>:input` reads input (input operator)
 - `graph` keyword defines tensor computation graphs
-- Type annotations: `n = 20 : int`
+- `()` creates arrays (not expression grouping) - `(42)` is a single-element array
+- `[ ]` is used only for subscript access
+- Type annotations: `n = 20 : int` (only this syntax is currently supported)
+- Class initializer: `Point(x=5, y=3)` or `Point(5, 3)` - parentheses contain named or positional arguments, not constructor parameters
 
 ## Recent Implementation Updates
 
@@ -194,12 +199,12 @@ graph net(x, y) {
 - 89 test files created covering all syntax features
 - Tests for unimplemented features kept as "syntax parsing tests"
 
-### Known Test Failures (78 failing tests)
+### Known Test Failures (20 failing tests)
 
 **Major categories:**
 1. **Function parameter type annotations** - `function foo(a : int)` not supported by parser
 2. **Variable type annotation syntax** - `a : int = 5` not supported (only `a = 5 : int` works)
 3. **F-string escaped quotes** - `\"` inside f-strings causes parser errors
 4. **Nested function scope** - Inner functions cannot access outer scope variables
-5. **Parentheses for grouping** - `(expr)` parsed as array, not expression grouping (design decision)
+5. **Parentheses for grouping** - `(expr)` parsed as array, not expression grouping (this is intentional design)
 6. **Unimplemented features** - bitwise ops, ternary, goto, inline, static, const, yield, inheritance, exceptions
