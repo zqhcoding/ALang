@@ -56,6 +56,7 @@ class Parser {
   ExprPtr ParseAttribute(ExprPtr entity);
   ExprPtr ParseCall(ExprPtr func);
   ExprPtr ParseCallArgs();
+  ExprPtr ParseGroupedExpr();  // Parse (expr) grouping
   ExprPtr ParseList(bool allowGrouping = false);
   ExprPtr ParsePrimary();
   ExprPtr ParseIdentifier();

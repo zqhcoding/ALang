@@ -154,8 +154,63 @@ ExprPtr Parser::ParseUnary() {
   return ParseCallAndAttribute();
 }
 
+ExprPtr Parser::ParseGroupedExpr() {
+  // Parse (expr) grouping - must NOT be a function call context
+  if (ExprPattern::CallPattern::MatchStart(CurrentToken())) {
+    size_t savedPos = TokenPos();
+    RemoveToken();  // consume (
+
+    // Check if this looks like a grouped expression vs function call
+    // Grouped: (expr) with single expression and no comma
+    // Function call: determined by caller, not here
+
+    ExprPtr expr = ParseExpr();
+    if (expr == nullptr) {
+      // Empty () - not valid for grouping
+      SetTokenPos(savedPos);
+      return nullptr;
+    }
+
+    // Check for comma - if present, it's a tuple/multi-element, not grouping
+    if (ExprPattern::CallPattern::MatchSplit(CurrentToken())) {
+      // Multiple elements - restore position, let caller handle as call args
+      SetTokenPos(savedPos);
+      return nullptr;
+    }
+
+    // Check for closing )
+    if (!ExprPattern::CallPattern::MatchEnd(CurrentToken())) {
+      SetTokenPos(savedPos);
+      return nullptr;
+    }
+
+    RemoveToken();  // consume )
+    LOG_OUT << "Parsed grouped expression: (expr)";
+    return expr;  // Return the inner expression directly (unwrap grouping)
+  }
+  return nullptr;
+}
+
 ExprPtr Parser::ParseCallAndAttribute() {
-  ExprPtr expr = ParseIdentifier();
+  // Try grouped expression first: (expr)
+  ExprPtr expr = ParseGroupedExpr();
+  if (expr != nullptr) {
+    // Grouped expression can be followed by attribute/call/subscript
+    // e.g., (obj).attr, (func)(args), (arr)[index]
+    for (EVER) {
+      expr = ParseCall(expr);
+      expr = ParseSubscript(expr);
+      ExprPtr attr = ParseAttribute(expr);
+      if (attr == expr) {
+        return expr;
+      }
+      expr = attr;
+    }
+    return expr;
+  }
+
+  // Try identifier (for names, calls, attributes)
+  expr = ParseIdentifier();
   if (expr == nullptr) {
     expr = ParseList(true);
     if (expr != nullptr) {
