@@ -257,7 +257,7 @@ ExprPtr Parser::ParseCall(ExprPtr func) {
 
     if (isInitializer) {
       // Parse initializer assignments: (attr = val, attr2 = val2)
-      Stmts assignments;
+      Exprs elements;
 
       while (true) {
         TokenConstPtr curTok = CurrentToken();
@@ -305,10 +305,16 @@ ExprPtr Parser::ParseCall(ExprPtr func) {
           exit(EXIT_FAILURE);
         }
 
-        // Build attribute assignment: obj.attr = value
-        ExprPtr target = MakeAttributeExpr(func, attrName);
-        StmtPtr assignStmt = MakeAssignStmt(target, value);
-        assignments.emplace_back(assignStmt);
+        // Create pair expression: use Call type to store (attrName, value) pair
+        ExprPtr pairExpr = NewExpr();
+        pairExpr->type = ExprType_Call;
+        pairExpr->expr.Call.function = attrName;
+        pairExpr->expr.Call.list = value;
+        pairExpr->lineStart = attrName->lineStart;
+        pairExpr->lineEnd = value->lineEnd;
+        pairExpr->columnStart = attrName->columnStart;
+        pairExpr->columnEnd = value->columnEnd;
+        elements.emplace_back(pairExpr);
 
         // Optional comma separator
         curTok = CurrentToken();
@@ -324,24 +330,23 @@ ExprPtr Parser::ParseCall(ExprPtr func) {
       initializerExpr->type = ExprType_Call;
       initializerExpr->expr.Call.function = func;
 
-      // Store assignments in list field (compiler will handle specially)
-      ExprPtr assignmentsList = NewExpr();
-      assignmentsList->type = ExprType_List;
-      assignmentsList->expr.List.len = assignments.size();
-      assignmentsList->expr.List.values = new ExprConstPtr[assignments.size()];
-      for (size_t i = 0; i < assignments.size(); ++i) {
-        assignmentsList->expr.List.values[i] =
-            reinterpret_cast<ExprConstPtr>(assignments[i]);
+      // Store pairs in list field (compiler will handle specially)
+      // Always create list, even if empty (indicates parentheses were present)
+      ExprPtr pairsList = NewExpr();
+      pairsList->type = ExprType_List;
+      pairsList->expr.List.len = elements.size();
+      pairsList->expr.List.values = elements.empty() ? nullptr : new ExprConstPtr[elements.size()];
+      for (size_t i = 0; i < elements.size(); ++i) {
+        pairsList->expr.List.values[i] = elements[i];
       }
-
-      initializerExpr->expr.Call.list = assignmentsList;
+      initializerExpr->expr.Call.list = pairsList;
       initializerExpr->lineStart = func->lineStart;
       TokenConstPtr prevTok = PreviousToken();
       initializerExpr->lineEnd = prevTok ? prevTok->lineEnd : func->lineEnd;
       initializerExpr->columnStart = func->columnStart;
       initializerExpr->columnEnd = prevTok ? prevTok->columnEnd : func->columnEnd;
 
-      LOG_OUT << "Parsed object initializer (parens) with " << assignments.size() << " assignments";
+      LOG_OUT << "Parsed object initializer (parens) with " << elements.size() << " pairs";
       return initializerExpr;
     }
 
