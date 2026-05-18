@@ -1,0 +1,2594 @@
+# A-Lang 语言规格说明书
+
+## 概述
+
+A-Lang 是一种编程语言，具有独特的语法特性：
+- 使用圆括号 `( )` 定义数组（而非表达式分组）
+- 特殊的 I/O 运算符 `<:` 和 `>:`
+- 内置神经网络图计算支持
+- 基于缩进的代码块结构
+
+## 1. 注释
+
+A-Lang 支持两种单行注释语法。
+
+### 1.1 # 注释
+
+使用 `#` 开头的单行注释。
+
+```al
+# 这是单行注释
+x = 10  # 行尾注释
+```
+
+**示例：**
+```al
+# Comment before code
+val = 100  # inline comment
+# Multiple comments
+# Comment line 1
+# Comment line 2
+```
+
+### 1.2 // 注释
+
+使用 `//` 开头的单行注释。
+
+```al
+// 这是单行注释
+x = 10  // 行尾注释
+```
+
+**示例：**
+```al
+// Single line // comment
+a = 5  // inline comment after code
+// Multiple // comments
+// Comment line 1
+// Comment line 2
+```
+
+### 1.3 混合注释
+
+两种注释风格可以在同一文件中混用。
+
+```al
+# Hash comment
+val1 = 1  # hash style
+// Double slash comment
+val2 = 2  // double slash style
+```
+
+---
+
+## 2. 字面量
+
+### 2.1 整数字面量
+
+支持正整数和零，负整数通过一元运算符实现。
+
+```al
+pos_int = 42
+zero = 0
+large_int = 999999
+neg_int = -17  # 使用一元负号
+```
+
+### 2.2 浮点数字面量
+
+支持标准浮点数格式。
+
+```al
+float1 = 3.14
+float2 = 0.001
+large_float = 12345.6789
+neg_float = -2.718  # 使用一元负号
+```
+
+### 2.3 字符串字面量
+
+使用双引号定义字符串。
+
+```al
+str1 = "hello"
+str2 = "world"
+empty = ""
+spaced = "  hello world  "
+multi_word = "the quick brown fox"
+```
+
+### 2.4 F-字符串
+
+F-字符串（格式化字符串）支持变量和表达式插值，使用 `f"..."` 语法，插值表达式使用 `{}` 包围。
+
+**基本变量插值：**
+```al
+x = 10
+str = f"x = {x}"  # 结果: "x = 10"
+```
+
+**多变量插值：**
+```al
+a = 1
+b = 2
+c = 3
+str = f"a={a}, b={b}, c={c}"  # 结果: "a=1, b=2, c=3"
+```
+
+**表达式插值：**
+```al
+x = 5
+y = 10
+str = f"x + y = {x + y}"  # 结果: "x + y = 15"
+str2 = f"x * y = {x * y}"  # 结果: "x * y = 50"
+```
+
+**复杂表达式插值：**
+```al
+a = 10
+b = 5
+str = f"(a + b) * 2 = {(a + b) * 2}"  # 结果: "(a + b) * 2 = 30"
+```
+
+**数组元素插值：**
+```al
+arr = (1, 2, 3)
+str = f"arr[0] = {arr[0]}"  # 结果: "arr[0] = 1"
+str2 = f"arr[1] + arr[2] = {arr[1] + arr[2]}"  # 结果: "arr[1] + arr[2] = 5"
+```
+
+**函数调用插值：**
+```al
+function double(n) {
+  return n * 2
+}
+x = 10
+str = f"double({x}) = {double(x)}"  # 结果: "double(10) = 20"
+```
+
+**相邻插值：**
+```al
+a = 1
+b = 2
+str = f"{a}{b}"  # 结果: "12"
+```
+
+### 2.5 布尔字面量
+
+使用 `true` 和 `false` 关键字。
+
+```al
+t = true
+f = false
+```
+
+### 2.6 数组字面量
+
+**重要：A-Lang 使用圆括号 `( )` 定义数组，而非方括号 `[ ]`。**
+
+**基本数组：**
+```al
+int_arr = (1, 2, 3, 4, 5)
+float_arr = (1.1, 2.2, 3.3)
+mixed_arr = (1, 2.5, "text", true)
+```
+
+**空数组：**
+```al
+empty = ()
+```
+
+**单元素数组：**
+```al
+single = (42)  # 这是单元素数组，不是表达式分组！
+```
+
+**变量元素：**
+```al
+a = 10
+b = 20
+var_arr = (a, b, a + b)
+```
+
+**表达式元素：**
+```al
+expr_arr = (1 + 1, 2 * 2, 10 - 5, 100 / 10)
+```
+
+**嵌套数组：**
+```al
+nested = ((1, 2), (3, 4))
+```
+
+**重要说明：**
+- 圆括号 `(expr)` 表示**单元素数组**，而非表达式分组
+- A-Lang **不支持**使用括号进行表达式分组
+- 依赖运算符优先级来控制表达式顺序
+
+---
+
+## 3. 变量
+
+### 3.1 变量定义
+
+使用 `=` 进行变量定义。
+
+```al
+x = 10
+a = 1
+b = 2
+c = 3
+```
+
+### 3.2 变量赋值
+
+变量可以重新赋值。
+
+```al
+val = 100
+val = 200  # 重新赋值
+result = 5 * 10 + 3  # 表达式赋值
+```
+
+### 3.3 变量作用域
+
+**全局变量：**
+```al
+global_var = 999  # 全局变量
+```
+
+**局部变量：**
+```al
+function inner() {
+  local_var = 111  # 局部变量
+  return local_var
+}
+```
+
+**作用域嵌套：**
+```al
+outer_var = "outer"
+
+function level1() {
+  level1_var = "level1"
+  
+  function level2() {
+    level2_var = "level2"
+    <: f"level2: {outer_var}"  # 可访问外层变量
+  }
+  
+  level2()
+}
+```
+
+---
+
+## 4. 运算符
+
+### 4.1 算术运算符
+
+#### 4.1.1 加法 (+)
+
+```al
+int_add = 10 + 20           # 整数加法: 30
+float_add = 3.14 + 2.86     # 浮点加法: 6.0
+mixed_add = 10 + 3.5        # 混合加法: 13.5
+chain_add = 1 + 2 + 3 + 4   # 链式加法: 10
+```
+
+#### 4.1.2 减法 (-)
+
+```al
+int_sub = 20 - 10           # 整数减法: 10
+float_sub = 3.14 - 1.14     # 浮点减法: 2.0
+neg_sub = 5 - 10            # 结果: -5
+chain_sub = 100 - 20 - 10   # 链式减法: 70
+```
+
+#### 4.1.3 乘法 (*)
+
+```al
+int_mul = 10 * 5            # 整数乘法: 50
+float_mul = 2.5 * 4.0       # 浮点乘法: 10.0
+zero_mul = 100 * 0          # 零乘法: 0
+chain_mul = 2 * 3 * 4       # 链式乘法: 24
+```
+
+#### 4.1.4 除法 (/)
+
+```al
+int_div = 20 / 5            # 整数除法: 4.0
+float_div = 3.14 / 1.57     # 浮点除法: 2.0
+rem_div = 10 / 3            # 带余除法: 3.333...
+chain_div = 100 / 10 / 2    # 链式除法: 5.0
+```
+
+#### 4.1.5 模运算 (%)
+
+```al
+mod1 = 10 % 3               # 结果: 1
+mod2 = 10 % 20              # 结果: 10
+mod3 = 20 % 5               # 结果: 0
+mod4 = 100 % 7              # 结果: 2
+```
+
+### 4.2 混合算术运算
+
+```al
+mix1 = 10 + 5 - 3           # 结果: 12
+mix2 = 100 / 5 * 2          # 结果: 40.0
+complex = 10 + 5 * 2 - 8 / 4  # 运算符优先级: 10 + 10 - 2 = 18
+```
+
+**运算符优先级：**
+- 最高：一元运算符 (`-`, `not`)
+- 高：乘法/除法 (`*`, `/`, `%`)
+- 中：加法/减法 (`+`, `-`)
+- 低：比较运算符
+- 最低：逻辑运算符 (`&&`, `||`)
+
+### 4.3 比较运算符
+
+#### 4.3.1 等于 (==)
+
+```al
+eq1 = 10 == 10              # true
+eq2 = 10 == 20              # false
+eq3 = 3.14 == 3.14          # true
+eq4 = "hello" == "hello"    # true
+eq5 = "hello" == "world"    # false
+```
+
+#### 4.3.2 不等于 (!=)
+
+```al
+neq1 = 10 != 20             # true
+neq2 = 10 != 10             # false
+neq3 = 3.14 != 2.71         # true
+neq4 = "hello" != "world"   # true
+```
+
+#### 4.3.3 小于 (<)
+
+```al
+lt1 = 5 < 10                # true
+lt2 = 10 < 5                # false
+lt3 = 10 < 10               # false
+lt4 = 1.5 < 2.5             # true
+```
+
+#### 4.3.4 大于 (>)
+
+```al
+gt1 = 10 > 5                # true
+gt2 = 5 > 10                # false
+gt3 = 10 > 10               # false
+gt4 = 2.5 > 1.5             # true
+```
+
+#### 4.3.5 小于等于 (<=)
+
+```al
+le1 = 5 <= 10               # true
+le2 = 10 <= 10              # true
+le3 = 15 <= 10              # false
+```
+
+#### 4.3.6 大于等于 (>=)
+
+```al
+ge1 = 10 >= 5               # true
+ge2 = 10 >= 10              # true
+ge3 = 5 >= 10               # false
+```
+
+#### 4.3.7 链式比较
+
+使用逻辑运算符组合多个比较：
+
+```al
+x = 5
+if 0 < x && x < 10 {
+  <: "x is between 0 and 10"
+}
+
+y = 15
+in_range = y >= 10 && y <= 20  # true
+```
+
+### 4.4 逻辑运算符
+
+#### 4.4.1 逻辑与 (&&)
+
+```al
+and1 = true && true         # true
+and2 = true && false        # false
+and3 = false && true        # false
+and4 = false && false       # false
+and5 = 5 > 3 && 10 > 5      # true
+```
+
+#### 4.4.2 逻辑或 (||)
+
+```al
+or1 = true || true          # true
+or2 = true || false         # true
+or3 = false || true         # true
+or4 = false || false        # false
+or5 = 5 > 10 || 10 > 5      # true
+```
+
+#### 4.4.3 逻辑非 (not)
+
+```al
+not1 = not true             # false
+not2 = not false            # true
+not3 = not (5 > 10)         # true
+not4 = not (10 > 5)         # false
+not5 = not not true         # true
+not6 = not not false        # false
+```
+
+#### 4.4.4 短路求值
+
+```al
+# && 短路：第一表达式为 false 时，第二表达式不求值
+result1 = false && true     # false（不求值右边）
+
+# || 短路：第一表达式为 true 时，第二表达式不求值
+result2 = true || false     # true（不求值右边）
+```
+
+#### 4.4.5 复杂逻辑表达式
+
+```al
+complex1 = true && false || true      # true
+complex2 = false || true && true      # true
+complex3 = (true && false) || true    # true
+complex4 = true && (false || true)    # true
+complex5 = not (true && false)        # true
+complex6 = not false && not false     # true
+```
+
+### 4.5 赋值运算符
+
+#### 4.5.1 简单赋值 (=)
+
+```al
+x = 10
+y = 3.14
+str = "hello"
+```
+
+#### 4.5.2 增强赋值运算符
+
+**加法赋值 (+=)：**
+```al
+x = 10
+x += 5      # x = 15
+y = 3.14
+y += 0.86   # y = 4.0
+z = 10
+z += 5 * 2  # z = 20（表达式赋值）
+```
+
+**减法赋值 (-=)：**
+```al
+a = 20
+a -= 5      # a = 15
+b = 10.5
+b -= 2.5    # b = 8.0
+```
+
+**乘法赋值 (*=)：**
+```al
+m = 5
+m *= 4      # m = 20
+n = 2.5
+n *= 2.0    # n = 5.0
+```
+
+**除法赋值 (/=)：**
+```al
+d = 20
+d /= 4      # d = 5.0
+e = 15.0
+e /= 3.0    # e = 5.0
+```
+
+**模赋值 (%=)：**
+```al
+r = 17
+r %= 5      # r = 2
+s = 10
+s %= 20     # s = 10
+```
+
+#### 4.5.3 链式增强赋值
+
+```al
+val = 100
+val += 10   # 110
+val -= 5    # 105
+val *= 2    # 210
+val /= 10   # 21.0
+```
+
+### 4.6 一元运算符
+
+#### 4.6.1 一元负号 (-)
+
+```al
+x = 10
+y = -x          # y = -10
+neg5 = -5
+z = -neg5       # z = 5（双重否定）
+sum = 10 + 20
+a = -sum        # a = -30
+```
+
+**注意：** `(expr)` 在 A-Lang 中是单元素数组，不是表达式分组。如需对复杂表达式应用一元运算符，先赋值给变量：
+
+```al
+# 错误方式（这是单元素数组）:
+result = -(10 + 20)  # 这不是表达式分组！
+
+# 正确方式:
+sum = 10 + 20
+result = -sum       # result = -30
+```
+
+### 4.7 I/O 运算符
+
+#### 4.7.1 输出运算符 (<:)
+
+使用 `<:` 进行标准输出。
+
+```al
+<: "hello world\n"     # 输出字符串
+<: 100                  # 输出整数
+<: "\n"                 # 输出换行
+<: 5 + 10               # 输出表达式结果
+<: "\n"
+```
+
+**多值输出：**
+```al
+<: "value1: "
+<: 10
+<: ", value2: "
+<: 20
+<: "\n"
+```
+
+**输出变量：**
+```al
+x = 42
+<: "x = "
+<: x
+<: "\n"
+```
+
+**输出数组：**
+```al
+arr = (1, 2, 3, 4, 5)
+<: "array = "
+<: arr
+<: "\n"
+```
+
+**在循环中输出：**
+```al
+i = 0
+while i < 5 {
+  <: "iteration "
+  <: i
+  <: "\n"
+  i = i + 1
+}
+```
+
+**在条件中输出：**
+```al
+x = 10
+if x > 5 {
+  <: "x is greater than 5\n"
+} else {
+  <: "x is not greater than 5\n"
+}
+```
+
+**F-字符串输出：**
+```al
+val = 123
+<: f"direct output: {val}\n"
+```
+
+#### 4.7.2 输入运算符 (>:)
+
+使用 `>:` 进行标准输入（需要交互式测试）。
+
+```al
+# 从 stdin 读取输入
+name = >:input
+
+# 输入数字
+age = >:input
+
+# 输入字符串
+text = >:input
+```
+
+**输入验证模式：**
+```al
+num = >:input
+if num > 0 {
+  <: "valid\n"
+} else {
+  <: "invalid\n"
+}
+```
+
+---
+
+## 5. 控制流
+
+### 5.1 条件语句
+
+#### 5.1.1 单 if 语句
+
+```al
+x = 10
+if x > 5 {
+  <: "x is greater than 5"
+}
+```
+
+**条件为假时跳过：**
+```al
+y = 3
+if y > 5 {
+  <: "should not execute"
+}
+<: "skipped false condition"
+```
+
+**表达式条件：**
+```al
+if 5 + 5 == 10 {
+  <: "expression condition works"
+}
+```
+
+#### 5.1.2 if-else 语句
+
+```al
+a = 10
+if a > 5 {
+  <: "true branch taken"
+} else {
+  <: "false branch"
+}
+
+b = 3
+if b > 5 {
+  <: "true branch"
+} else {
+  <: "else branch taken"
+}
+```
+
+**复杂条件：**
+```al
+c = 50
+if c > 10 && c < 100 {
+  <: "complex true condition"
+} else {
+  <: "else branch"
+}
+```
+
+#### 5.1.3 if-else-if 链
+
+```al
+grade = 85
+
+if grade >= 90 {
+  <: "Grade: A"
+} else if grade >= 80 {
+  <: "Grade: B"
+} else if grade >= 70 {
+  <: "Grade: C"
+} else {
+  <: "Grade: F"
+}
+```
+
+**多分支匹配：**
+```al
+val = 50
+
+if val == 100 {
+  <: "branch 100"
+} else if val == 50 {
+  <: "branch 50 taken"
+} else if val == 25 {
+  <: "branch 25"
+} else {
+  <: "default branch"
+}
+```
+
+#### 5.1.4 嵌套 if
+
+```al
+x = 10
+y = 5
+
+if x > 5 {
+  if y > 3 {
+    <: "nested if"
+  }
+}
+```
+
+**三层嵌套：**
+```al
+level1 = true
+level2 = true
+level3 = true
+
+if level1 {
+  if level2 {
+    if level3 {
+      <: "three level nesting"
+    }
+  }
+}
+```
+
+#### 5.1.5 if 中的空块
+
+使用 `pass` 语句：
+
+```al
+x = 10
+if x > 5 {
+  pass  # 空块
+}
+
+y = 5
+if y > 10 {
+  <: "should not execute"
+} else {
+  pass  # 空 else 块
+}
+```
+
+### 5.2 循环语句
+
+#### 5.2.1 while 循环
+
+**基本计数循环：**
+```al
+i = 0
+while i < 5 {
+  <: f"i = {i}"
+  i = i + 1
+}
+<: f"final i = {i}"
+```
+
+**条件为假时跳过：**
+```al
+count = 0
+x = 100
+while x < 10 {
+  count = count + 1
+  x = x - 1
+}
+<: f"count = {count}"  # count = 0
+```
+
+**累加器模式：**
+```al
+sum = 0
+n = 1
+while n <= 10 {
+  sum = sum + n
+  n = n + 1
+}
+<: f"sum of 1..10 = {sum}"  # sum = 55
+```
+
+**乘积累加器：**
+```al
+product = 1
+m = 1
+while m <= 5 {
+  product = product * m
+  m = m + 1
+}
+<: f"product of 1..5 = {product}"  # product = 120
+```
+
+**嵌套 while：**
+```al
+outer = 0
+while outer < 3 {
+  inner = 0
+  while inner < 2 {
+    <: f"outer={outer}, inner={inner}"
+    inner = inner + 1
+  }
+  outer = outer + 1
+}
+```
+
+**复杂条件：**
+```al
+x = 10
+y = 0
+while x > 0 && y < 5 {
+  <: f"x={x}, y={y}"
+  x = x - 2
+  y = y + 1
+}
+```
+
+**使用 not 条件：**
+```al
+z = 10
+while not (z == 0) {
+  z = z - 2
+}
+<: f"final z = {z}"
+```
+
+#### 5.2.2 for-in 循环
+
+**基本迭代：**
+```al
+arr = (1, 2, 3, 4, 5)
+
+for x : arr {
+  <: f"x = {x}"
+}
+```
+
+**内联数组迭代：**
+```al
+for x : (1, 2, 3, 4, 5) {
+  <: f"x = {x}"
+}
+```
+
+**累加：**
+```al
+arr = (10, 20, 30, 40, 50)
+sum = 0
+for n : arr {
+  sum = sum + n
+}
+<: f"sum = {sum}"  # sum = 150
+```
+
+**嵌套 for：**
+```al
+arr1 = (1, 2)
+arr2 = (10, 20)
+
+for a : arr1 {
+  for b : arr2 {
+    <: f"a={a}, b={b}, a*b={a*b}"
+  }
+}
+```
+
+### 5.3 循环控制语句
+
+#### 5.3.1 break 语句
+
+**在 while 中使用 break：**
+```al
+i = 0
+while i < 10 {
+  if i == 5 {
+    <: "breaking at i=5"
+    break
+  }
+  <: f"i = {i}"
+  i = i + 1
+}
+<: "after break"
+```
+
+**在 for 中使用 break：**
+```al
+arr = (1, 2, 3, 4, 5, 6, 7)
+for x : arr {
+  if x == 4 {
+    <: "breaking at x=4"
+    break
+  }
+  <: f"x = {x}"
+}
+```
+
+#### 5.3.2 continue 语句
+
+**在 while 中使用 continue：**
+```al
+i = 0
+count = 0
+while i < 5 {
+  i = i + 1
+  if i == 3 {
+    <: "skipping i=3"
+    continue
+  }
+  count = count + 1
+  <: f"processed i = {i}"
+}
+<: f"count = {count}"  # count = 4
+```
+
+**在 for 中使用 continue：**
+```al
+arr = (1, 2, 3, 4, 5)
+sum = 0
+for x : arr {
+  if x == 3 {
+    <: "skipping x=3"
+    continue
+  }
+  sum = sum + x
+}
+<: f"sum = {sum}"  # sum = 12
+```
+
+#### 5.3.3 pass 语句
+
+`pass` 语句表示空操作，用于空块或占位。
+
+```al
+x = 10
+if x > 5 {
+  pass  # 空块
+}
+
+function placeholder() {
+  pass  # 占位函数
+}
+```
+
+### 5.4 return 语句
+
+#### 5.4.1 单返回值
+
+```al
+function get_value() {
+  return 42
+}
+
+v = get_value()  # v = 42
+```
+
+#### 5.4.2 早返回
+
+```al
+function check_positive(n) {
+  if n < 0 {
+    return false
+  }
+  return true
+}
+
+result1 = check_positive(5)   # true
+result2 = check_positive(-3)  # false
+```
+
+#### 5.4.3 多返回路径
+
+```al
+function classify(n) {
+  if n < 0 {
+    return "negative"
+  } else if n == 0 {
+    return "zero"
+  } else if n < 10 {
+    return "small"
+  } else {
+    return "large"
+  }
+}
+
+c1 = classify(-5)   # "negative"
+c2 = classify(0)    # "zero"
+c3 = classify(5)    # "small"
+c4 = classify(100)  # "large"
+```
+
+#### 5.4.4 返回表达式
+
+```al
+function compute(a, b, c) {
+  return a + b * c
+}
+
+result = compute(10, 5, 3)  # 25
+```
+
+#### 5.4.5 循环中返回
+
+```al
+function find_first(arr, target) {
+  for x : arr {
+    if x == target {
+      return x
+    }
+  }
+  return -1  # 未找到
+}
+
+arr = (10, 20, 30, 40, 50)
+result1 = find_first(arr, 30)  # 30
+result2 = find_first(arr, 25)  # -1
+```
+
+#### 5.4.6 空返回
+
+```al
+function void_func(x) {
+  <: f"value: {x}"
+  return  # 无返回值
+}
+
+function no_return(x) {
+  <: f"processing {x}"
+  # 无 return 语句
+}
+```
+
+#### 5.4.7 返回不同类型
+
+```al
+function return_int() {
+  return 100
+}
+
+function return_float() {
+  return 3.14159
+}
+
+function return_str() {
+  return "hello"
+}
+
+function return_bool() {
+  return true
+}
+```
+
+---
+
+## 6. 函数
+
+### 6.1 函数定义
+
+A-Lang 支持多种函数定义关键字：`function`、`func`、`def`、`method`。
+
+#### 6.1.1 无参数函数
+
+```al
+function greet() {
+  <: "Hello from greet!"
+}
+
+greet()
+```
+
+#### 6.1.2 单参数函数
+
+```al
+function square(x) {
+  return x * x
+}
+
+sq = square(5)  # 25
+sq2 = square(10)  # 100
+```
+
+#### 6.1.3 多参数函数
+
+```al
+function add3(a, b, c) {
+  return a + b + c
+}
+
+sum = add3(1, 2, 3)  # 6
+sum2 = add3(10, 20, 30)  # 60
+```
+
+```al
+function five(a, b, c, d, e) {
+  return a + b + c + d + e
+}
+
+total = five(1, 2, 3, 4, 5)  # 15
+```
+
+### 6.2 函数参数
+
+#### 6.2.1 默认参数值
+
+```al
+function greet_name(name = "World") {
+  <: f"Hello, {name}!"
+}
+
+greet_name("Alice")  # Hello, Alice!
+greet_name()         # Hello, World!
+```
+
+**多默认参数：**
+```al
+function power(base = 2, exponent = 3) {
+  result = 1
+  i = 0
+  while i < exponent {
+    result = result * base
+    i = i + 1
+  }
+  return result
+}
+
+p1 = power()      # 8 (2^3)
+p2 = power(3)     # 27 (3^3)
+p3 = power(2, 5)  # 32 (2^5)
+```
+
+#### 6.2.2 混合参数（必需和默认）
+
+```al
+function format_msg(prefix, msg = "default message", suffix = "!") {
+  return prefix + msg + suffix
+}
+
+m1 = format_msg(">>")                    # ">>default message!"
+m2 = format_msg(">>", "custom")          # ">>custom!"
+m3 = format_msg(">>", "custom", "!!!")   # ">>custom!!!"
+```
+
+#### 6.2.3 参数类型推断
+
+```al
+function process_int(n) {
+  return n * 10
+}
+
+function process_float(f) {
+  return f + 0.5
+}
+
+function process_str(s) {
+  return s + "!"
+}
+
+process_int(5)     # 50
+process_float(2.5) # 3.0
+process_str("hi")  # "hi!"
+```
+
+#### 6.2.4 参数修改
+
+函数内部修改参数不影响原始值（值传递）。
+
+```al
+function modify_param(x) {
+  x = x + 10  # 局部修改
+  return x
+}
+
+original = 5
+result = modify_param(original)
+
+<: original  # 5（未改变）
+<: result    # 15
+```
+
+#### 6.2.5 数组作为参数
+
+```al
+function sum_array(arr) {
+  total = 0
+  for x : arr {
+    total = total + x
+  }
+  return total
+}
+
+nums = (1, 2, 3, 4, 5)
+s = sum_array(nums)  # 15
+```
+
+### 6.3 函数调用
+
+#### 6.3.1 基本调用
+
+```al
+function add(a, b) {
+  return a + b
+}
+
+result = add(3, 7)
+```
+
+#### 6.3.2 函数在表达式中
+
+```al
+function double(x) {
+  return x * 2
+}
+
+result1 = double(5) + 10         # 20
+result2 = double(5) * double(3)  # 30
+result3 = 100 - double(20)       # 60
+```
+
+#### 6.3.3 链式调用
+
+```al
+function f1(x) {
+  return x + 1
+}
+
+function f2(x) {
+  return f1(x) * 2
+}
+
+function f3(x) {
+  return f2(f1(x))
+}
+
+r1 = f1(10)  # 11
+r2 = f2(10)  # 22
+r3 = f3(10)  # 24
+```
+
+#### 6.3.4 嵌套调用
+
+```al
+function add(a, b) {
+  return a + b
+}
+
+function triple_add(x) {
+  return add(x, add(x, x))
+}
+
+tri = triple_add(10)  # 30
+```
+
+### 6.4 递归函数
+
+```al
+function countdown(n) {
+  <: f"countdown: {n}"
+  if n <= 0 {
+    <: "done!"
+    return
+  }
+  countdown(n - 1)
+}
+
+countdown(5)
+```
+
+**斐波那契递归：**
+```al
+function fibonacci(n) {
+  if n <= 1 {
+    return n
+  }
+  return fibonacci(n - 1) + fibonacci(n - 2)
+}
+
+fib = fibonacci(10)  # 55
+```
+
+### 6.5 嵌套函数
+
+```al
+function outer(x) {
+  function inner(y) {
+    return y * 2
+  }
+  return inner(x) + 10
+}
+
+r = outer(5)  # 20
+```
+
+### 6.6 函数别名关键字
+
+A-Lang 支持多种函数定义关键字：
+
+| 关键字 | 说明 |
+|--------|------|
+| `function` | 标准函数定义 |
+| `func` | 函数定义简写 |
+| `def` | Python风格定义 |
+| `method` | 方法定义 |
+
+```al
+function standard() {
+  return 1
+}
+
+func shorthand() {
+  return 2
+}
+
+def python_style() {
+  return 3
+}
+
+method method_style() {
+  return 4
+}
+```
+
+---
+
+## 7. 类
+
+### 7.1 类定义
+
+A-Lang 支持两种类定义关键字：`class`、`cls`。
+
+#### 7.1.1 基本类定义
+
+```al
+class Point {
+  x = 0
+  y = 0
+}
+
+p = Point()
+<: p.x  # 0
+<: p.y  # 0
+```
+
+#### 7.1.2 类属性
+
+**带默认值的属性：**
+```al
+class Counter {
+  count = 10
+}
+
+c = Counter()
+<: c.count  # 10
+```
+
+**无默认值的属性：**
+```al
+class Required {
+  name       # 无默认值，初始化时必须提供
+  value = 0  # 有默认值
+}
+
+r = Required(name="test")
+<: r.name   # "test"
+<: r.value  # 0
+```
+
+#### 7.1.3 多对象独立性
+
+```al
+class Box {
+  width = 0
+  height = 0
+}
+
+b1 = Box()
+b2 = Box()
+
+b1.width = 10
+b2.width = 20
+
+<: b1.width  # 10
+<: b2.width  # 20
+```
+
+### 7.2 对象创建（初始化器）
+
+A-Lang 使用圆括号 `()` 进行对象初始化，支持多种初始化方式。
+
+#### 7.2.1 空初始化器
+
+```al
+class Point {
+  x = 0
+  y = 0
+}
+
+p = Point()  # 使用默认值
+<: p.x  # 0
+<: p.y  # 0
+```
+
+#### 7.2.2 命名初始化器
+
+使用 `(attr=val)` 语法按名称初始化属性。
+
+```al
+class Contact {
+  email = "default"
+  phone = "000"
+}
+
+c = Contact(email="test@test.com")
+<: c.email  # "test@test.com"
+<: c.phone  # "000"（使用默认值）
+```
+
+**多命名参数：**
+```al
+c2 = Contact(email="new@test.com", phone="123")
+<: c2.email  # "new@test.com"
+<: c2.phone  # "123"
+```
+
+#### 7.2.3 顺序初始化器
+
+使用 `(val1, val2)` 语法按属性定义顺序初始化。
+
+```al
+class Point {
+  x = 0
+  y = 0
+}
+
+p = Point(5, 3)
+<: p.x  # 5
+<: p.y  # 3
+```
+
+**部分顺序初始化：**
+```al
+class Contact {
+  email = "default"
+  phone = "000"
+}
+
+c = Contact("partial@test.com")
+<: c.email  # "partial@test.com"
+<: c.phone  # "000"（使用默认值）
+```
+
+### 7.3 类别名
+
+使用变量赋值创建类别名，别名创建对象与原类创建对象使用相同的初始化流程。
+
+```al
+class Point {
+  x = 0
+  y = 0
+}
+
+alias = Point  # 类别名
+p = alias(5, 3)
+<: p.x  # 5
+<: p.y  # 3
+```
+
+**别名命名初始化：**
+```al
+class Contact {
+  email = "default"
+  phone = "000"
+}
+
+alias = Contact
+c = alias(email="alias@test.com")
+<: c.email  # "alias@test.com"
+<: c.phone  # "000"
+```
+
+**别名部分顺序初始化：**
+```al
+alias = Contact
+c = alias("seq@test.com")
+<: c.email  # "seq@test.com"
+<: c.phone  # "000"
+```
+
+### 7.4 属性访问
+
+#### 7.4.1 属性读取
+
+```al
+class Person {
+  name = "unknown"
+  age = 0
+}
+
+p = Person()
+p.name = "Alice"
+p.age = 25
+
+<: p.name  # "Alice"
+<: p.age   # 25
+```
+
+#### 7.4.2 属性修改
+
+```al
+class Counter {
+  count = 0
+}
+
+c = Counter()
+c.count = 100
+<: c.count  # 100
+```
+
+#### 7.4.3 嵌套属性
+
+```al
+class Inner {
+  value = 0
+}
+
+class Outer {
+  inner = Inner()
+  count = 0
+}
+
+o = Outer()
+o.inner.value = 100
+<: o.inner.value  # 100
+```
+
+### 7.5 类方法
+
+#### 7.5.1 方法定义
+
+在类内部定义函数即为方法。
+
+```al
+class Calculator {
+  result = 0
+
+  function add(x) {
+    result = result + x
+  }
+
+  function get() {
+    return result
+  }
+}
+
+calc = Calculator()
+calc.add(10)
+calc.add(20)
+<: calc.get()  # 30
+```
+
+#### 7.5.2 带返回值的方法
+
+```al
+class Math {
+  function square(x) {
+    return x * x
+  }
+
+  function cube(x) {
+    return x * x * x
+  }
+}
+
+m = Math()
+<: m.square(5)  # 25
+<: m.cube(3)    # 27
+```
+
+#### 7.5.3 this/self 关键字
+
+使用 `this` 或 `self` 引用当前对象实例。
+
+```al
+class Counter {
+  count = 0
+
+  function increment() {
+    this.count = this.count + 1
+  }
+
+  function get() {
+    return this.count
+  }
+}
+
+c = Counter()
+c.increment()
+c.increment()
+c.increment()
+<: c.get()  # 3
+```
+
+**self 关键字别名：**
+```al
+class Value {
+  val = 100
+
+  function double() {
+    this.val = this.val * 2
+  }
+
+  function show() {
+    return this.val
+  }
+}
+
+v = Value()
+v.double()
+<: v.show()  # 200
+```
+
+#### 7.5.4 带参数的方法
+
+```al
+class Adder {
+  base = 0
+
+  function set_base(b) {
+    base = b
+  }
+
+  function add_to_base(n) {
+    return base + n
+  }
+}
+
+adder = Adder()
+adder.set_base(100)
+<: adder.add_to_base(50)  # 150
+```
+
+#### 7.5.5 方法调用其他方法
+
+```al
+class Processor {
+  data = ""
+
+  function set(d) {
+    data = d
+  }
+
+  function transform() {
+    return this.prefix(this.data)
+  }
+
+  function prefix(s) {
+    return ">> " + s
+  }
+}
+
+p = Processor()
+p.set("test")
+<: p.transform()  # ">> test"
+```
+
+### 7.6 对象在数组中
+
+```al
+class Item {
+  id = 0
+  name = ""
+}
+
+items = (Item(), Item(), Item())
+
+items[0].id = 1
+items[1].id = 2
+items[2].id = 3
+
+<: items[0].id  # 1
+<: items[1].id  # 2
+```
+
+### 7.7 对象作为函数参数
+
+```al
+class Data {
+  value = 0
+}
+
+function process_data(d) {
+  return d.value * 10
+}
+
+data = Data()
+data.value = 5
+<: process_data(data)  # 50
+```
+
+### 7.8 从函数返回对象
+
+```al
+class Result {
+  status = ""
+  code = 0
+}
+
+function make_result(s, c) {
+  r = Result()
+  r.status = s
+  r.code = c
+  return r
+}
+
+res = make_result("success", 200)
+<: res.status  # "success"
+<: res.code    # 200
+```
+
+---
+
+## 8. 数组/列表
+
+**重要：** A-Lang 使用圆括号 `( )` 定义数组，方括号 `[ ]` 用于下标访问。
+
+### 8.1 数组创建
+
+#### 8.1.1 基本数组
+
+```al
+int_arr = (1, 2, 3, 4, 5)
+<: int_arr.len  # 5
+```
+
+#### 8.1.2 空数组
+
+```al
+empty = ()
+<: empty.len  # 0
+```
+
+#### 8.1.3 单元素数组
+
+```al
+single = (42)
+<: single.len  # 1
+```
+
+**注意：** `(42)` 是单元素数组，不是表达式分组！
+
+#### 8.1.4 变量元素
+
+```al
+a = 10
+b = 20
+var_arr = (a, b, a + b)
+<: var_arr[2]  # 30
+```
+
+#### 8.1.5 表达式元素
+
+```al
+expr_arr = (1 + 1, 2 * 2, 10 - 5, 100 / 10)
+<: expr_arr[0]  # 2
+<: expr_arr[1]  # 4
+```
+
+#### 8.1.6 大数组
+
+```al
+large = (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20)
+<: large.len  # 20
+```
+
+#### 8.1.7 混合类型数组
+
+```al
+mixed = (1, 2.5, "text", true, (1, 2))
+```
+
+#### 8.1.8 嵌套数组
+
+```al
+nested = ((1, 2), (3, 4))
+<: nested[0][0]  # 1
+<: nested[1][1]  # 4
+```
+
+### 8.2 数组访问
+
+#### 8.2.1 下标访问（0-based）
+
+A-Lang 使用 0-based 索引。
+
+```al
+arr = (10, 20, 30, 40, 50)
+<: arr[0]  # 10
+<: arr[2]  # 30
+<: arr[4]  # 50
+```
+
+#### 8.2.2 数组长度属性
+
+```al
+arr = (1, 2, 3, 4, 5)
+<: arr.len  # 5
+```
+
+#### 8.2.3 索引遍历
+
+```al
+arr = (1, 2, 3, 4, 5)
+i = 0
+while i < arr.len {
+  <: arr[i]
+  i = i + 1
+}
+```
+
+#### 8.2.4 反向遍历
+
+```al
+arr = (1, 2, 3, 4, 5)
+i = arr.len - 1
+while i >= 0 {
+  <: arr[i]
+  i = i - 1
+}
+```
+
+#### 8.2.5 数组元素比较
+
+```al
+arr = (5, 10, 15)
+if arr[0] < arr[1] && arr[1] < arr[2] {
+  <: "ordered"
+}
+```
+
+### 8.3 数组迭代
+
+#### 8.3.1 for-in 迭代
+
+```al
+arr = (10, 20, 30, 40, 50)
+for x : arr {
+  <: f"x = {x}"
+}
+```
+
+#### 8.3.2 累加求和
+
+```al
+nums = (1, 2, 3, 4, 5)
+sum = 0
+for n : nums {
+  sum = sum + n
+}
+<: sum  # 15
+```
+
+#### 8.3.3 查找元素
+
+```al
+arr = (5, 10, 15, 20, 25)
+target = 15
+found = false
+
+for x : arr {
+  if x == target {
+    found = true
+    <: f"found {target}"
+  }
+}
+```
+
+#### 8.3.4 嵌套迭代
+
+```al
+matrix = ((1, 2), (3, 4))
+total = 0
+
+for row : matrix {
+  for val : row {
+    total = total + val
+  }
+}
+<: total  # 10
+```
+
+#### 8.3.5 带中断迭代
+
+```al
+arr = (1, 2, 3, 4, 5)
+sum = 0
+
+for x : arr {
+  if x == 3 {
+    break
+  }
+  sum = sum + x
+}
+<: sum  # 3 (1+2)
+```
+
+#### 8.3.6 带跳过迭代
+
+```al
+arr = (1, 2, 3, 4, 5)
+count = 0
+
+for x : arr {
+  if x == 3 {
+    continue
+  }
+  count = count + 1
+}
+<: count  # 4
+```
+
+### 8.4 数组赋值
+
+```al
+arr = (1, 2, 3, 4, 5)
+arr[0] = 10
+arr[2] = 30
+<: arr[0]  # 10
+<: arr[2]  # 30
+```
+
+### 8.5 数组在表达式中
+
+```al
+arr1 = (1, 2, 3)
+arr2 = (10, 20, 30)
+
+val = arr1[0] + arr2[0]
+<: val  # 11
+```
+
+### 8.6 从函数返回数组
+
+```al
+function make_array(n) {
+  arr = (n, n * 2, n * 3)
+  return arr
+}
+
+result = make_array(5)
+<: result[2]  # 15
+```
+
+---
+
+## 9. 字符串
+
+### 9.1 字符串定义
+
+```al
+str1 = "hello"
+str2 = "world"
+empty = ""
+spaced = "  hello world  "
+multi_word = "the quick brown fox"
+```
+
+### 9.2 字符串拼接
+
+#### 9.2.1 基本拼接
+
+```al
+str1 = "hello"
+str2 = "world"
+result = str1 + str2
+<: result  # "helloworld"
+```
+
+#### 9.2.2 带空格拼接
+
+```al
+a = "hello"
+b = " "
+c = "world"
+result = a + b + c
+<: result  # "hello world"
+```
+
+#### 9.2.3 多字符串拼接
+
+```al
+result = "a" + "b" + "c" + "d" + "e"
+<: result  # "abcde"
+```
+
+#### 9.2.4 拼接空字符串
+
+```al
+empty = ""
+non_empty = "text"
+result1 = empty + non_empty  # "text"
+result2 = non_empty + empty  # "text"
+```
+
+#### 9.2.5 循环中拼接
+
+```al
+result = ""
+arr = ("a", "b", "c")
+for x : arr {
+  result = result + x
+}
+<: result  # "abc"
+```
+
+#### 9.2.6 数字与字符串拼接
+
+```al
+num = 10
+str = "value: "
+result = str + num  # "value: 10"
+```
+
+### 9.3 字符串转义
+
+| 转义序列 | 说明 |
+|----------|------|
+| `\n` | 换行 |
+| `\t` | 制表符 |
+| `\\` | 反斜杠 |
+| `\"` | 双引号 |
+
+#### 9.3.1 换行
+
+```al
+str = "hello\nworld"
+<: str
+# 输出:
+# hello
+# world
+```
+
+#### 9.3.2 制表符
+
+```al
+str = "col1\tcol2\tcol3"
+<: str
+# 输出: col1    col2    col3
+```
+
+#### 9.3.3 反斜杠
+
+```al
+str = "path\\to\\file"
+<: str  # "path\to\file"
+```
+
+#### 9.3.4 引号
+
+```al
+str = "she said \"hello\""
+<: str  # "she said "hello""
+```
+
+#### 9.3.5 混合转义
+
+```al
+str = "line1\nline2\t\"quoted\"\nline3\\path"
+<: str
+```
+
+#### 9.3.6 转义在 F-字符串中
+
+```al
+name = "test"
+result = f"value={name}\nnext line"
+<: result
+# 输出:
+# value=test
+# next line
+```
+
+### 9.4 字符串比较
+
+```al
+str1 = "hello"
+str2 = "hello"
+
+if str1 == str2 {
+  <: "strings equal"
+}
+```
+
+### 9.5 多行字符串
+
+```al
+multiline = "line1\nline2\nline3"
+<: multiline
+```
+
+---
+
+## 10. 模块
+
+### 10.1 模块导入
+
+#### 10.1.1 基本导入
+
+```al
+import module_name
+
+<: module_name.variable
+<: module_name.function(1, 2)
+```
+
+#### 10.1.2 导入多模块
+
+```al
+import module_a
+import module_b
+
+<: module_a.value
+<: module_b.value
+```
+
+#### 10.1.3 导入别名
+
+使用 `as` 关键字为导入模块指定别名。
+
+```al
+import module_test_a as mta
+
+<: mta.PI
+<: mta.add(2, 3)
+```
+
+**多导入别名：**
+```al
+import module_test_a as a
+import module_test_b as b
+
+<: a.PI
+<: b.E
+```
+
+**避免命名冲突：**
+```al
+import module_test_a as mod1
+import module_test_b as mod2
+
+<: mod1.PI
+<: mod2.E
+```
+
+#### 10.1.4 导入特定符号
+
+```al
+import module_name.symbol_name
+```
+
+#### 10.1.5 导入符号别名
+
+```al
+import module_name.symbol_name as alias
+```
+
+#### 10.1.6 在函数中导入
+
+```al
+function use_import() {
+  import module_test_a
+  return module_test_a.add(1, 2)
+}
+
+result = use_import()  # 3
+```
+
+### 10.2 模块初始化器
+
+模块导入时支持使用初始化器覆盖模块变量的默认值。
+
+#### 10.2.1 无初始化器导入
+
+```al
+import module_test_a
+<: module_test_a.PI       # 使用模块默认值
+<: module_test_a.VERSION  # 使用模块默认值
+```
+
+#### 10.2.2 带初始化器导入
+
+```al
+import module_test_a(PI=2.718)
+<: module_test_a.PI       # 2.718（用户指定）
+<: module_test_a.VERSION  # 使用模块默认值
+```
+
+#### 10.2.3 多参数初始化器
+
+```al
+import module_test_a(PI=3.0, VERSION="2.0")
+<: module_test_a.PI       # 3.0
+<: module_test_a.VERSION  # "2.0"
+```
+
+**模块定义示例（module_test_a.al）：**
+```al
+PI = 3.14159
+VERSION = "1.0"
+
+function add(a, b) {
+  return a + b
+}
+
+function multiply(a, b) {
+  return a * b
+}
+```
+
+---
+
+## 11. 图（Graph）
+
+A-Lang 支持神经网络图计算，使用 `graph` 关键字定义计算图。
+
+### 11.1 图定义
+
+#### 11.1.1 基本图
+
+```al
+graph simple_net(x) {
+  y = x * 2
+  return y
+}
+```
+
+#### 11.1.2 多参数图
+
+```al
+graph multi_param_net(a, b, c) {
+  result = a + b + c
+  return result
+}
+```
+
+#### 11.1.3 返回输入
+
+```al
+graph identity(x) {
+  return x
+}
+```
+
+### 11.2 张量运算
+
+使用 `ops.*` 进行张量运算。
+
+#### 11.2.1 基本运算
+
+```al
+graph net(x, y) {
+  z = ops.add(x, y)
+  return z
+}
+```
+
+#### 11.2.2 链式运算
+
+```al
+graph deep_net(x) {
+  a = ops.relu(x)
+  b = ops.matmul(a, x)
+  c = ops.gelu(b)
+  return c
+}
+```
+
+### 11.3 支持的运算
+
+| 运算 | 说明 |
+|------|------|
+| `ops.add` | 加法 |
+| `ops.matmul` | 矩阵乘法 |
+| `ops.relu` | ReLU激活 |
+| `ops.gelu` | GELU激活 |
+| `ops.norm` | 归一化 |
+| `ops.softmax` | Softmax |
+
+### 11.4 嵌套图
+
+```al
+graph outer(x) {
+  graph inner(y) {
+    return y * 2
+  }
+  return inner(x)
+}
+```
+
+---
+
+## 12. 关键字列表
+
+### 12.1 已实现关键字
+
+| 关键字 | 别名 | 说明 |
+|--------|------|------|
+| `function` | `func`, `def`, `method` | 函数定义 |
+| `class` | `cls` | 类定义 |
+| `if` | - | 条件语句 |
+| `else` | - | else分支 |
+| `for` | - | for-in循环 |
+| `while` | - | while循环 |
+| `break` | - | 中断循环 |
+| `continue` | `cont` | 继续循环 |
+| `pass` | - | 空语句 |
+| `return` | - | 返回语句 |
+| `import` | - | 导入模块 |
+| `as` | - | 导入别名 |
+| `graph` | - | 图定义 |
+| `ops` | - | 张量运算命名空间 |
+| `this` | `self` | 实例引用 |
+| `true` | - | 布尔真值 |
+| `false` | - | 布尔假值 |
+| `not` | - | 逻辑非 |
+
+### 12.2 未实现关键字（已定义）
+
+| 关键字 | 说明 | 状态 |
+|--------|------|------|
+| `inline` | 内联函数 | 未实现 |
+| `static` | 静态修饰符 | 未实现 |
+| `const` | 常量修饰符 | 未实现 |
+| `goto` | 跳转语句 | 未实现 |
+| `try` | 异常处理 | 未实现 |
+| `catch` | 异常捕获 | 未实现 |
+| `throw` | 抛出异常 | 未实现 |
+| `yield` | 生成器 | 未实现 |
+| `super` | 父类引用 | 未实现 |
+
+---
+
+## 13. 运算符优先级
+
+| 优先级 | 运算符 | 说明 |
+|--------|--------|------|
+| 最高 | `-`, `not` | 一元运算符 |
+| 高 | `*`, `/`, `%` | 乘除模 |
+| 中 | `+`, `-` | 加减 |
+| 低 | `==`, `!=`, `<`, `>`, `<=`, `>=` | 比较 |
+| 最低 | `&&`, `||` | 逻辑 |
+
+**示例：**
+```al
+# 10 + 5 * 2 = 10 + 10 = 20（乘法优先）
+result = 10 + 5 * 2
+
+# 使用逻辑运算符组合比较
+if 0 < x && x < 10 {
+  <: "x in range"
+}
+```
+
+---
+
+## 14. 分隔符
+
+| 分隔符 | 说明 |
+|--------|------|
+| `( )` | 数组定义、函数调用、初始化器 |
+| `[ ]` | 下标访问 |
+| `{ }` | 代码块 |
+| `;` | 语句分隔（可选） |
+| `,` | 参数/元素分隔 |
+| `.` | 属性/方法访问 |
+| `:` | for-in分隔符、类型注解 |
+| `#`, `//` | 注释开始 |
+
+---
+
+## 15. 特殊语法说明
+
+### 15.1 括号用途
+
+**重要区别：**
+- `(1, 2, 3)` → 数组
+- `(42)` → 单元素数组
+- `(expr)` → 单元素数组，**不是**表达式分组！
+
+### 15.2 代码块
+
+使用缩进或 `{ }` 定义代码块（Python风格）：
+
+```al
+if x > 5 {
+  <: "greater"
+}
+
+function foo() {
+  x = 10
+  return x
+}
+```
+
+### 15.3 Shebang
+
+文件可使用 `#!al` 作为脚本标识：
+
+```al
+#!al
+# A-Lang script
+```
+
+### 15.4 I/O运算符
+
+A-Lang 使用特殊运算符而非函数进行 I/O：
+
+```al
+<: "output"  # 输出运算符
+>: input     # 输入运算符（交互式）
+```
+
+---
+
+## 16. 未实现特性
+
+以下特性已在语言定义中预留，但尚未实现：
+
+### 16.1 异常处理
+
+```al
+try {
+  risky_operation()
+} catch (e) {
+  handle_error(e)
+} finally {
+  cleanup()
+}
+```
+
+### 16.2 三元运算符
+
+```al
+result = condition ? value1 : value2
+```
+
+### 16.3 位运算符
+
+```al
+left_shift = a << b
+right_shift = a >> b
+```
+
+### 16.4 类继承
+
+```al
+class Child(Parent) {
+  # 继承语法
+}
+```
+
+### 16.5 静态/内联/常量修饰符
+
+```al
+static function helper() { }
+inline function fast() { }
+const MAX_VALUE = 100
+```
+
+### 16.6 生成器
+
+```al
+function generate() {
+  yield value
+}
+```
+
+### 16.7 标签和跳转
+
+```al
+label:
+goto label
+```
+
+### 16.8 类型注解
+
+```al
+x : int = 5
+function foo(a : int, b : float) : str { }
+```
+
+### 16.9 Set/Dict字面量
+
+```al
+set_literal = {1, 2, 3}
+dict_literal = {"key": "value"}
+```
+
+---
+
+## 17. 附录：完整示例程序
+
+### 17.1 基础示例
+
+```al
+#!al
+# Hello World 示例
+
+function main() {
+  <: "Hello, A-Lang!\n"
+  
+  x = 10
+  y = 20
+  <: f"x + y = {x + y}\n"
+  
+  arr = (1, 2, 3, 4, 5)
+  sum = 0
+  for n : arr {
+    sum = sum + n
+  }
+  <: f"sum of array = {sum}\n"
+}
+
+main()
+```
+
+### 17.2 类示例
+
+```al
+#!al
+# 类定义示例
+
+class Person {
+  name = "unknown"
+  age = 0
+  
+  function greet() {
+    <: f"Hello, I'm {this.name}, age {this.age}\n"
+  }
+  
+  function set_age(a) {
+    this.age = a
+  }
+}
+
+p = Person(name="Alice")
+p.set_age(25)
+p.greet()
+```
+
+### 17.3 模块示例
+
+```al
+#!al
+# 模块使用示例
+
+import math_utils as math
+
+result = math.factorial(5)
+<: f"5! = {result}\n"
+
+import config(environment="production")
+<: f"Environment: {config.environment}\n"
+```
+
+---
+
+## 18. 版本信息
+
+- **语言版本**: 1.0
+- **文档日期**: 2026-05-18
+- **实现状态**: 核心特性已实现，部分高级特性待开发
+
+---
+
+**文档结束**
