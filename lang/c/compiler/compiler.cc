@@ -127,6 +127,18 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
   // Handle value first (push to stack)
   CallExprHandler(stmt->stmt.Assign.value);
 
+  // Track class aliases: if target is a name and value is a class name (NameExpr referencing declared class)
+  if (target->type == ExprType_Name && stmt->stmt.Assign.value != nullptr &&
+      stmt->stmt.Assign.value->type == ExprType_Name) {
+    const auto &targetName = *target->expr.Name.identifier;
+    const auto &valueName = *stmt->stmt.Assign.value->expr.Name.identifier;
+    // Check if value is a declared class name
+    if (declaredClasses_.count(valueName) > 0) {
+      aliasToClass_[targetName] = valueName;
+      LOG_OUT << "Track class alias: " << targetName << " -> " << valueName;
+    }
+  }
+
   // Handle target based on type
   if (target->type == ExprType_Name) {
     // Regular variable assignment: name = value
@@ -1789,13 +1801,26 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
     const auto localIndex = FindSymbolIndex(funcName);
     const auto globalIndex = FindGlobalSymbolIndex(funcName);
 
-    // Check if this is a class first (before checking local/global function)
-    // Classes are in declaredClasses_ set and should use NewObject
+    // Check if this is a class or class alias (before checking local/global function)
+    // Classes use NewObject, aliases of classes also use NewObject
+    std::string actualClassName;
+    bool isClassOrAlias = false;
+
     if (declaredClasses_.count(funcName) > 0) {
-      // Get class attribute info
-      auto classInfoIter = classInfos_.find(funcName);
+      // Direct class name
+      actualClassName = funcName;
+      isClassOrAlias = true;
+    } else if (aliasToClass_.count(funcName) > 0) {
+      // Class alias
+      actualClassName = aliasToClass_[funcName];
+      isClassOrAlias = true;
+    }
+
+    if (isClassOrAlias) {
+      // Get class attribute info (use actual class name, not alias name)
+      auto classInfoIter = classInfos_.find(actualClassName);
       if (classInfoIter == classInfos_.end()) {
-        CompileMessage(parser_->filename(), lineno, 0, "error: class '" + funcName + "' not found in classInfos");
+        CompileMessage(parser_->filename(), lineno, 0, "error: class '" + actualClassName + "' not found in classInfos");
         exit(EXIT_FAILURE);
       }
       const ClassInfo &info = classInfoIter->second;
@@ -1864,14 +1889,14 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
           } else {
             CompileMessage(parser_->filename(), lineno, 0,
                            "error: initializer must provide value for attribute '" + attrName +
-                           "' (class '" + funcName + "' has no default value)");
+                           "' (class '" + actualClassName + "' has no default value)");
             exit(EXIT_FAILURE);
           }
         }
 
         InstCall newObj = {.inst = Inst_NewObject, .offset = static_cast<ssize_t>(info.attrNames.size()), .lineno = expr->lineStart};
         AddInstruction(newObj);
-        LOG_OUT << "Named initializer: " << funcName << " with " << info.attrNames.size() << " attributes";
+        LOG_OUT << "Named initializer: " << funcName << " (class " << actualClassName << ") with " << info.attrNames.size() << " attributes";
         return true;
       } else {
         // Case 2 or 4: Sequential initializer - Class() or Class(val1, val2)
@@ -1879,7 +1904,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
         if (argsList.len > info.attrNames.size()) {
           CompileMessage(parser_->filename(), lineno, 0,
                          "error: too many arguments (" + std::to_string(argsList.len) +
-                         ") for class '" + funcName + "' (max: " + std::to_string(info.attrNames.size()) + ")");
+                         ") for class '" + actualClassName + "' (max: " + std::to_string(info.attrNames.size()) + ")");
           exit(EXIT_FAILURE);
         }
 
@@ -1892,122 +1917,43 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
           } else {
             CompileMessage(parser_->filename(), lineno, 0,
                            "error: argument " + std::to_string(i + 1) + " for attribute '" + info.attrNames[i] +
-                           "' not provided and has no default value (class '" + funcName + "')");
+                           "' not provided and has no default value (class '" + actualClassName + "')");
             exit(EXIT_FAILURE);
           }
         }
 
         InstCall newObj = {.inst = Inst_NewObject, .offset = static_cast<ssize_t>(info.attrNames.size()), .lineno = expr->lineStart};
         AddInstruction(newObj);
-        LOG_OUT << "Sequential initializer: " << funcName << " with " << argsList.len << " args, " << info.attrNames.size() << " total attributes";
+        LOG_OUT << "Sequential initializer: " << funcName << " (class " << actualClassName << ") with " << argsList.len << " args, " << info.attrNames.size() << " total attributes";
         return true;
       }
     }
 
-    // Not a class - check local and global function calls
+    // Not a class or alias - check local and global function calls
     if (localIndex != -1) {
       InstCall loadFunc = {.inst = Inst_LoadLocal, .offset = localIndex, .lineno = lineno};
       AddInstruction(loadFunc);
 
       const auto &argsList = expr->expr.Call.list->expr.List;
-
-      // Check if args are named initializer pairs (ExprType_Call with Name function)
-      bool isNamedPairs = false;
-      if (argsList.len > 0) {
-        ExprConstPtr firstArg = argsList.values[0];
-        if (firstArg != nullptr && firstArg->type == ExprType_Call &&
-            firstArg->expr.Call.function != nullptr &&
-            firstArg->expr.Call.function->type == ExprType_Name) {
-          isNamedPairs = true;
-        }
+      for (size_t i = 0; i < argsList.len; ++i) {
+        CallExprHandler(argsList.values[i]);
       }
-
-      if (isNamedPairs) {
-        // Named initializer pairs: push [nameStr, value, nameStr, value...]
-        // Total args = pairs * 2
-        size_t pairCount = argsList.len;
-        for (size_t i = 0; i < pairCount; ++i) {
-          ExprConstPtr pairExpr = argsList.values[i];
-          if (pairExpr != nullptr && pairExpr->type == ExprType_Call &&
-              pairExpr->expr.Call.function != nullptr &&
-              pairExpr->expr.Call.function->type == ExprType_Name) {
-            // Push name as string constant
-            const auto &attrName = *pairExpr->expr.Call.function->expr.Name.identifier;
-            ssize_t constIndex = constantPool(CurrentCodeIndex()).size();
-            Constant nameConst;
-            nameConst.type = ConstType_str;
-            nameConst.value.str = attrName.c_str();
-            constantPool(CurrentCodeIndex()).emplace_back(nameConst);
-            InstCall loadName = {.inst = Inst_LoadConst, .offset = constIndex, .lineno = lineno};
-            AddInstruction(loadName);
-            // Push value
-            CallExprHandler(pairExpr->expr.Call.list);
-          }
-        }
-        InstCall call = {.inst = Inst_DoCall, .offset = static_cast<ssize_t>(pairCount * 2), .lineno = expr->lineStart};
-        AddInstruction(call);
-        LOG_OUT << "Call local alias with named initializer: " << funcName << " with " << pairCount << " pairs";
-      } else {
-        // Sequential args: push values directly
-        for (size_t i = 0; i < argsList.len; ++i) {
-          CallExprHandler(argsList.values[i]);
-        }
-        InstCall call = {.inst = Inst_DoCall, .offset = static_cast<ssize_t>(argsList.len), .lineno = expr->lineStart};
-        AddInstruction(call);
-        LOG_OUT << "Call local function: " << funcName << " with " << argsList.len << " args";
-      }
+      InstCall call = {.inst = Inst_DoCall, .offset = static_cast<ssize_t>(argsList.len), .lineno = expr->lineStart};
+      AddInstruction(call);
+      LOG_OUT << "Call local function: " << funcName << " with " << argsList.len << " args";
       return true;
     } else if (index != -1) {
-      // This is a function or alias - generate DoCall (classes already handled above)
+      // This is a function - generate DoCall (classes and aliases already handled above)
       InstCall loadFunc = {.inst = Inst_LoadGlobal, .offset = index, .lineno = lineno};
       AddInstruction(loadFunc);
 
       const auto &argsList = expr->expr.Call.list->expr.List;
-
-      // Check if args are named initializer pairs
-      bool isNamedPairs = false;
-      if (argsList.len > 0) {
-        ExprConstPtr firstArg = argsList.values[0];
-        if (firstArg != nullptr && firstArg->type == ExprType_Call &&
-            firstArg->expr.Call.function != nullptr &&
-            firstArg->expr.Call.function->type == ExprType_Name) {
-          isNamedPairs = true;
-        }
+      for (size_t i = 0; i < argsList.len; ++i) {
+        CallExprHandler(argsList.values[i]);
       }
-
-      if (isNamedPairs) {
-        // Named initializer pairs: push [nameStr, value, nameStr, value...]
-        size_t pairCount = argsList.len;
-        for (size_t i = 0; i < pairCount; ++i) {
-          ExprConstPtr pairExpr = argsList.values[i];
-          if (pairExpr != nullptr && pairExpr->type == ExprType_Call &&
-              pairExpr->expr.Call.function != nullptr &&
-              pairExpr->expr.Call.function->type == ExprType_Name) {
-            // Push name as string constant
-            const auto &attrName = *pairExpr->expr.Call.function->expr.Name.identifier;
-            ssize_t constIndex = constantPool(CurrentCodeIndex()).size();
-            Constant nameConst;
-            nameConst.type = ConstType_str;
-            nameConst.value.str = attrName.c_str();
-            constantPool(CurrentCodeIndex()).emplace_back(nameConst);
-            InstCall loadName = {.inst = Inst_LoadConst, .offset = constIndex, .lineno = lineno};
-            AddInstruction(loadName);
-            // Push value
-            CallExprHandler(pairExpr->expr.Call.list);
-          }
-        }
-        InstCall call = {.inst = Inst_DoCall, .offset = static_cast<ssize_t>(pairCount * 2), .lineno = expr->lineStart};
-        AddInstruction(call);
-        LOG_OUT << "Call global alias with named initializer: " << funcName << " with " << pairCount << " pairs";
-      } else {
-        // Sequential args
-        for (size_t i = 0; i < argsList.len; ++i) {
-          CallExprHandler(argsList.values[i]);
-        }
-        InstCall call = {.inst = Inst_DoCall, .offset = static_cast<ssize_t>(argsList.len), .lineno = expr->lineStart};
-        AddInstruction(call);
-        LOG_OUT << "Call function: " << funcName << " with " << argsList.len << " args";
-      }
+      InstCall call = {.inst = Inst_DoCall, .offset = static_cast<ssize_t>(argsList.len), .lineno = expr->lineStart};
+      AddInstruction(call);
+      LOG_OUT << "Call function: " << funcName << " with " << argsList.len << " args";
       return true;
     } else {  // Call undefined function
       InstCall loadFunc = {.inst = Inst_LoadGlobal,

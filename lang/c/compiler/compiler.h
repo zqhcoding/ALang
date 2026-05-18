@@ -201,6 +201,10 @@ class Compiler {
   };
   std::map<std::string, ModuleInfo> moduleInfos_;
 
+  // Track class aliases: aliasName -> className
+  // Used to generate NewObject for alias() calls instead of DoCall
+  std::map<std::string, std::string> aliasToClass_;
+
   // Track nested initializer depth for unique temp variable names
   size_t initializerNestingDepth_{0};
 

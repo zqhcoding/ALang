@@ -419,84 +419,9 @@ void VM::InstDoCall(ssize_t offset) {
   const auto &funcNameSlot = *(CurrentStack().crbegin() + argsSize);
 #endif
 
-  if (funcNameSlot.type != SlotFunction && funcNameSlot.type != SlotGraph && funcNameSlot.type != SlotClass) {
+  if (funcNameSlot.type != SlotFunction && funcNameSlot.type != SlotGraph) {
     CompileMessage(filename(), 0, 0, "error: expected callable slot, got: " + std::string(GetSlotTypeStr(funcNameSlot)));
     exit(EXIT_FAILURE);
-  }
-
-  // If calling a class slot, treat it as NewObject (alias initializer)
-  if (funcNameSlot.type == SlotClass) {
-    LOG_OUT << "Calling class alias as initializer";
-
-    size_t classCodeIndex = funcNameSlot.value.offset;
-    const Code &classCode = codes_[classCodeIndex];
-    size_t attrCount = classCode.symbols.size();
-
-    // Collect args - check if named initializer (args are pair slots)
-    // Named initializer args come as pairs: [nameStrSlot, valueSlot, nameStrSlot, valueSlot, ...]
-    // Sequential initializer args come as: [valueSlot, valueSlot, ...]
-
-    std::unordered_map<std::string, Slot> namedValues;
-    std::vector<Slot> positionalArgs;
-    bool isNamed = false;
-
-    auto argStartIndex = CurrentStack().size() - argsSize;
-
-    // Check first arg: if it's SlotString, it's named initializer
-    if (argsSize >= 2 && CurrentStack()[argStartIndex].type == SlotString) {
-      isNamed = true;
-      for (size_t i = 0; i + 1 < argsSize; i += 2) {
-        const Slot &nameSlot = CurrentStack()[argStartIndex + i];
-        const Slot &valueSlot = CurrentStack()[argStartIndex + i + 1];
-        if (nameSlot.type == SlotString) {
-          namedValues[nameSlot.value.str_] = valueSlot;
-        }
-      }
-    } else {
-      // Positional args
-      for (size_t i = 0; i < argsSize; ++i) {
-        positionalArgs.emplace_back(CurrentStack()[argStartIndex + i]);
-      }
-    }
-
-    CurrentStack().erase(CurrentStack().begin() + argStartIndex, CurrentStack().end());
-    CurrentStack().pop_back();  // Pop class slot
-
-    // Create object
-    Object* obj = objectPool_.NewObject(classCode.name, classCodeIndex);
-    Slot objSlot;
-    objSlot.type = SlotObject;
-    objSlot.value.addr = obj;
-
-    // Bind attrs
-    if (isNamed) {
-      // Named initializer: bind by name, fill missing with defaults
-      for (size_t i = 0; i < attrCount; ++i) {
-        const std::string &attrName = classCode.symbols[i];
-        auto iter = namedValues.find(attrName);
-        if (iter != namedValues.end()) {
-          obj->attrs[attrName] = iter->second;
-        } else if (i < classCode.constants.size()) {
-          obj->attrs[attrName] = ConvertConstType(classCode.constants[i]);
-        }
-        LOG_OUT << "  attr[" << i << "] " << attrName << " = " << ToString(obj->attrs[attrName]);
-      }
-    } else {
-      // Positional: bind by position, fill missing with defaults
-      for (size_t i = 0; i < attrCount; ++i) {
-        const std::string &attrName = classCode.symbols[i];
-        if (i < positionalArgs.size()) {
-          obj->attrs[attrName] = positionalArgs[i];
-        } else if (i < classCode.constants.size()) {
-          obj->attrs[attrName] = ConvertConstType(classCode.constants[i]);
-        }
-        LOG_OUT << "  attr[" << i << "] " << attrName << " = " << ToString(obj->attrs[attrName]);
-      }
-    }
-
-    CurrentStack().emplace_back(objSlot);
-    LOG_OUT << "Created object via alias: " << classCode.name << " with " << attrCount << " attributes";
-    return;
   }
 
   // Get callee function/graph information.
