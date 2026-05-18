@@ -126,7 +126,7 @@ Entry point: `py/lang_py/pybind11_api.cc` provides `DALangPy_` class used by dec
 
 **Language specification:** See `A_LANG_SPECIFICATION.md` for complete syntax documentation.
 
-A-Lang uses `{ }` for code blocks and `()` for arrays (not expression grouping):
+A-Lang uses `{ }` for code blocks and `[ ]` for arrays:
 
 ```
 function fibonacci(n) {
@@ -144,10 +144,12 @@ Key syntax features:
 - `<:` operator prints values (output operator)
 - `>:input` reads input (input operator)
 - `graph` keyword defines tensor computation graphs
-- `()` creates arrays (not expression grouping) - `(42)` is a single-element array
-- `[ ]` is used only for subscript access
+- `[ ]` creates arrays - `[42]` is a single-element array, `[]` is empty array
+- `()` is used for expression grouping and function calls
+- `[ ]` is used for subscript access: `arr[index]`
 - Type annotations: `n = 20 : int` (only this syntax is currently supported)
-- Class initializer: `Point(x=5, y=3)` or `Point(5, 3)` - parentheses contain named or positional arguments, not constructor parameters
+- Class initializer: `Point(x=5, y=3)` or `Point(5, 3)` - parentheses contain named or positional arguments
+- Tensor creation: `tensor([1, 2, 3])` - use `tensor()` function with array argument
 
 ## Recent Implementation Updates
 
