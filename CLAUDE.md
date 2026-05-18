@@ -126,7 +126,7 @@ Entry point: `py/lang_py/pybind11_api.cc` provides `DALangPy_` class used by dec
 
 **Language specification:** See `A_LANG_SPECIFICATION.md` for complete syntax documentation.
 
-A-Lang uses `{ }` for code blocks and `[ ]` for arrays:
+A-Lang uses `{ }` for code blocks (C-style, not Python-style indent) and `[ ]` for arrays:
 
 ```
 function fibonacci(n) {
@@ -141,6 +141,7 @@ graph net(x, y) {
 ```
 
 Key syntax features:
+- `{ }` defines code blocks - whitespace/indentation has no semantic meaning for blocks
 - `<:` operator prints values (output operator)
 - `>:input` reads input (input operator)
 - `graph` keyword defines tensor computation graphs
