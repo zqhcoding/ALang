@@ -120,14 +120,6 @@ function test_chain_in_expression() {
 function test_nested_chain() {
   <: "\nTest nested chain:\n"
 
-  class Outer {
-    inner = Inner()
-
-    function do_inner() {
-      return this.inner
-    }
-  }
-
   class Inner {
     value = 0
 
@@ -138,6 +130,14 @@ function test_nested_chain() {
 
     function get() {
       return this.value
+    }
+  }
+
+  class Outer {
+    inner = Inner()
+
+    function do_inner() {
+      return this.inner
     }
   }
 

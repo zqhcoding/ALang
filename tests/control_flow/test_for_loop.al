@@ -13,7 +13,7 @@ function test_basic_for_loop() {
 
 function test_for_with_inline_array() {
   <: "\nTest for loop with inline array:\n"
-  for x : (1, 2, 3, 4, 5) {
+  for x : [1, 2, 3, 4, 5] {
     <: f"  x = {x}\n"
   }
   <: "  PASS: for loop with inline array\n"

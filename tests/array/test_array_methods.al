@@ -101,7 +101,7 @@ function test_property_on_expression() {
   <: "\nTest property on expression result:\n"
 
   function make_arr() {
-    return (10, 20, 30)
+    return [10, 20, 30]
   }
 
   # Property on function return

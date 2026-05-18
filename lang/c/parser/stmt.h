@@ -220,6 +220,7 @@ static inline bool Match(TokenConstPtr token) {
   if (token == nullptr) {
     return false;
   }
+  // class and cls both map to KwId_class (cls is an alias)
   if (token->type == TokenType_Keyword && token->data.kw == KwId_class) {
     return true;
   }

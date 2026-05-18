@@ -68,7 +68,7 @@ function test_mixed_as_param() {
     return mix.len
   }
 
-  result = process_mixed((1, "two", 3.0))
+  result = process_mixed([1, "two", 3.0])
   <: f"  result = {result}\n"
 
   if result == 3 {

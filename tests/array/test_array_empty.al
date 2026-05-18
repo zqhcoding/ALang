@@ -67,8 +67,8 @@ function test_empty_array_as_param() {
     return "not empty"
   }
 
-  result = process(())
-  <: f"  process(()) = \"{result}\"\n"
+  result = process([])
+  <: f"  process([]) = \"{result}\"\n"
 
   if result == "empty" {
     <: "  PASS: empty array as param\n"

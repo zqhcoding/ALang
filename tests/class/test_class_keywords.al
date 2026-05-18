@@ -111,7 +111,7 @@ function test_cls_array() {
     id = 0
   }
 
-  items = (Item(), Item(), Item())
+  items = [Item(), Item(), Item()]
   items[0].id = 1
   items[1].id = 2
   items[2].id = 3
@@ -127,14 +127,14 @@ function test_cls_alias_consistency() {
   # Both should behave identically
   class StandardClass {
     value = 100
-    function method() {
+    function getval() {
       return this.value
     }
   }
 
   cls AliasClass {
     value = 200
-    function method() {
+    function getval() {
       return this.value
     }
   }
@@ -142,8 +142,8 @@ function test_cls_alias_consistency() {
   s = StandardClass()
   a = AliasClass()
 
-  <: f"  StandardClass: {s.method()}\n"
-  <: f"  AliasClass: {a.method()}\n"
+  <: f"  StandardClass: {s.getval()}\n"
+  <: f"  AliasClass: {a.getval()}\n"
 
   <: "  PASS: cls alias consistent\n"
 }

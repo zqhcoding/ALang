@@ -33,7 +33,7 @@ function test_nested_class_method() {
       }
     }
 
-    items = (Item(), Item())
+    items = [Item(), Item()]
 
     function setup() {
       this.items[0].value = 100

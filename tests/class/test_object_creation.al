@@ -59,7 +59,7 @@ function test_new_object_in_array() {
   }
 
   # Create array of objects
-  nodes = (Node(), Node(), Node())
+  nodes = [Node(), Node(), Node()]
 
   nodes[0].value = 10
   nodes[1].value = 20
