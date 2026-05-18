@@ -14,7 +14,7 @@ class Student {
 }
 
 # Management functions
-students = ()
+students = []
 
 function add_student(id, name, age, grade) {
     s = Student(id=id, name=name, age=age, grade=grade)
@@ -36,7 +36,7 @@ s2 = add_student(102, "Bob", 21, 90)
 s3 = add_student(103, "Charlie", 19, 78)
 
 # Display all
-students = (s1, s2, s3)
+students = [s1, s2, s3]
 display_all(students)
 
 # Find student by checking array elements

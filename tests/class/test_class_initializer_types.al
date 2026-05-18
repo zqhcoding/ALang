@@ -43,7 +43,7 @@ function test_class_with_array_default() {
   <: "\nTest class with array default:\n"
 
   class Collection {
-    items = (1, 2, 3)
+    items = [1, 2, 3]
   }
 
   col = Collection()

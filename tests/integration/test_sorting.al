@@ -25,14 +25,14 @@ function bubble_sort(arr) {
 function test_bubble_sort() {
   <: "Test bubble sort:\n"
 
-  arr = (5, 3, 8, 1, 9, 2, 7, 4, 6)
+  arr = [5, 3, 8, 1, 9, 2, 7, 4, 6]
   <: f"  before: {arr}\n"
 
   sorted = bubble_sort(arr)
   <: f"  after:  {sorted}\n"
 
   # Verify sorted
-  expected = (1, 2, 3, 4, 5, 6, 7, 8, 9)
+  expected = [1, 2, 3, 4, 5, 6, 7, 8, 9]
   <: f"  expected: {expected}\n"
 
   <: "  PASS: bubble sort\n"
@@ -61,7 +61,7 @@ function find_min(arr) {
 function test_find_max_min() {
   <: "\nTest find max and min:\n"
 
-  arr = (10, 50, 30, 80, 20, 60, 40)
+  arr = [10, 50, 30, 80, 20, 60, 40]
   <: f"  array: {arr}\n"
 
   max = find_max(arr)
@@ -91,7 +91,7 @@ function average(arr) {
 function test_array_stats() {
   <: "\nTest array statistics:\n"
 
-  arr = (10, 20, 30, 40, 50)
+  arr = [10, 20, 30, 40, 50]
   <: f"  array: {arr}\n"
 
   total = sum_array(arr)
@@ -119,8 +119,8 @@ function is_sorted(arr) {
 function test_is_sorted() {
   <: "\nTest is_sorted function:\n"
 
-  sorted = (1, 2, 3, 4, 5)
-  unsorted = (5, 3, 1, 4, 2)
+  sorted = [1, 2, 3, 4, 5]
+  unsorted = [5, 3, 1, 4, 2]
 
   <: f"  (1,2,3,4,5) sorted: {is_sorted(sorted)}\n"
   <: f"  (5,3,1,4,2) sorted: {is_sorted(unsorted)}\n"
@@ -131,7 +131,7 @@ function test_is_sorted() {
 }
 
 function reverse_array(arr) {
-  result = ()
+  result = []
   i = arr.len - 1
   while i >= 0 {
     <: f"    reverse: index {i}\n"
@@ -143,7 +143,7 @@ function reverse_array(arr) {
 function test_array_reverse() {
   <: "\nTest array reverse:\n"
 
-  arr = (1, 2, 3, 4, 5)
+  arr = [1, 2, 3, 4, 5]
   <: f"  original: {arr}\n"
 
   # Reverse pattern
@@ -165,7 +165,7 @@ function count_occurrences(arr, target) {
 function test_count_occurrences() {
   <: "\nTest count occurrences:\n"
 
-  arr = (1, 2, 3, 2, 4, 2, 5, 2)
+  arr = [1, 2, 3, 2, 4, 2, 5, 2]
   <: f"  array: {arr}\n"
 
   count = count_occurrences(arr, 2)

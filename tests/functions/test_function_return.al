@@ -87,7 +87,7 @@ function test_return_in_loop() {
     return -1  # Not found
   }
 
-  arr = (10, 20, 30, 40, 50)
+  arr = [10, 20, 30, 40, 50]
 
   <: f"  find_first(arr, 30) = {find_first(arr, 30)}\n"
   <: f"  find_first(arr, 25) = {find_first(arr, 25)}\n"

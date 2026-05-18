@@ -78,7 +78,7 @@ function test_multiline_concat() {
 function test_multiline_in_array() {
   <: "\nTest multiline string in array:\n"
 
-  arr = ("line one\nline two", "single line")
+  arr = ["line one\nline two", "single line"]
   <: "  multiline in array:\n"
   <: arr[0]
   <: "\n"

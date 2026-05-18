@@ -38,7 +38,7 @@ function test_continue_in_while() {
 
 function test_break_in_for() {
   <: "\nTest break in for loop:\n"
-  arr = (1, 2, 3, 4, 5, 6, 7)
+  arr = [1, 2, 3, 4, 5, 6, 7]
   for x : arr {
     if x == 4 {
       <: "  breaking at x=4\n"
@@ -51,7 +51,7 @@ function test_break_in_for() {
 
 function test_continue_in_for() {
   <: "\nTest continue in for loop:\n"
-  arr = (1, 2, 3, 4, 5)
+  arr = [1, 2, 3, 4, 5]
   sum = 0
   for x : arr {
     if x == 3 {

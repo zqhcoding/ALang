@@ -4,7 +4,7 @@
 function test_int_float_mixed() {
   <: "Test int and float mixed:\n"
 
-  arr = (1, 2.5, 3, 4.75)
+  arr = [1, 2.5, 3, 4.75]
   <: f"  mixed int/float = {arr}\n"
 
   <: f"  arr[0] = {arr[0]} (int)\n"
@@ -23,7 +23,7 @@ function test_int_float_mixed() {
 function test_number_string_mixed() {
   <: "\nTest number and string mixed:\n"
 
-  arr = (10, "hello", 20, "world")
+  arr = [10, "hello", 20, "world"]
   <: f"  mixed number/str = {arr}\n"
 
   <: f"  arr[0] = {arr[0]}\n"
@@ -35,7 +35,7 @@ function test_number_string_mixed() {
 function test_all_types_mixed() {
   <: "\nTest all types mixed:\n"
 
-  arr = (1, 2.5, "text", true, false)
+  arr = [1, 2.5, "text", true, false]
   <: f"  all types = {arr}\n"
 
   <: f"  arr[0] = {arr[0]}\n"
@@ -50,7 +50,7 @@ function test_all_types_mixed() {
 function test_mixed_iteration() {
   <: "\nTest mixed iteration:\n"
 
-  arr = (100, 3.14, "test")
+  arr = [100, 3.14, "test"]
 
   for x : arr {
     <: f"  element: {x}\n"
@@ -79,7 +79,7 @@ function test_mixed_as_param() {
 function test_mixed_with_bool() {
   <: "\nTest mixed with booleans:\n"
 
-  arr = (true, false, 1, 0)
+  arr = [true, false, 1, 0]
   <: f"  bool mixed = {arr}\n"
 
   <: f"  arr[0] = {arr[0]}\n"
@@ -92,7 +92,7 @@ function test_mixed_operations() {
   <: "\nTest operations on mixed:\n"
 
   # Only numeric operations
-  nums = (10, 20.5, 30)
+  nums = [10, 20.5, 30]
   sum = 0
 
   for n : nums {
@@ -108,7 +108,7 @@ function test_mixed_operations() {
 function test_mixed_array_len() {
   <: "\nTest mixed array .len:\n"
 
-  arr = (1, 2.5, "x", true, (1, 2))
+  arr = [1, 2.5, "x", true, [1, 2]]
   <: f"  len = {arr.len}\n"
 
   if arr.len == 5 {

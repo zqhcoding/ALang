@@ -1,11 +1,11 @@
 #!al
-# Test nested arrays: ((1,2), (3,4))
+# Test nested arrays: [[1,2], [3,4]]
 
 function test_basic_nested_array() {
   <: "Test basic nested array:\n"
 
   # 2D array
-  matrix = ((1, 2), (3, 4))
+  matrix = [[1, 2], [3, 4]]
   <: f"  matrix = {matrix}\n"
   <: f"  matrix.len = {matrix.len}\n"
 
@@ -22,7 +22,7 @@ function test_basic_nested_array() {
 function test_3x3_matrix() {
   <: "\nTest 3x3 matrix:\n"
 
-  grid = ((1, 2, 3), (4, 5, 6), (7, 8, 9))
+  grid = [[1, 2, 3], [4, 5, 6], [7, 8, 9]]
   <: f"  grid.len = {grid.len}\n"
   <: f"  grid[0].len = {grid[0].len}\n"
 
@@ -42,7 +42,7 @@ function test_3x3_matrix() {
 function test_nested_iteration() {
   <: "\nTest nested iteration:\n"
 
-  matrix = ((1, 2), (3, 4))
+  matrix = [[1, 2], [3, 4]]
 
   total = 0
   for row : matrix {
@@ -60,7 +60,7 @@ function test_nested_iteration() {
 function test_nested_row_access() {
   <: "\nTest nested row access:\n"
 
-  rows = ((10, 20), (30, 40), (50, 60))
+  rows = [[10, 20], [30, 40], [50, 60]]
 
   for i : rows {
     row = i
@@ -74,10 +74,10 @@ function test_nested_row_access() {
 function test_nested_column_extract() {
   <: "\nTest column extraction:\n"
 
-  matrix = ((1, 10), (2, 20), (3, 30))
+  matrix = [[1, 10], [2, 20], [3, 30]]
 
   # Extract column 1 (second column)
-  col = (matrix[0][1], matrix[1][1], matrix[2][1])
+  col = [matrix[0][1], matrix[1][1], matrix[2][1]]
   <: f"  column 1 = {col}\n"
 
   col_sum = 0
@@ -94,7 +94,7 @@ function test_nested_column_extract() {
 function test_nested_assignment() {
   <: "\nTest nested element assignment:\n"
 
-  matrix = ((0, 0), (0, 0))
+  matrix = [[0, 0], [0, 0]]
 
   # Assign to nested element
   matrix[0][0] = 1
@@ -111,7 +111,7 @@ function test_triple_nesting() {
   <: "\nTest triple nesting:\n"
 
   # 3D: list of matrices
-  cube = (((1, 2), (3, 4)), ((5, 6), (7, 8)))
+  cube = [[[1, 2], [3, 4]], [[5, 6], [7, 8]]]
 
   <: f"  cube.len = {cube.len}\n"
   <: f"  cube[0] = {cube[0]}\n"
@@ -136,9 +136,9 @@ function test_nested_as_function_param() {
     return total
   }
 
-  m = ((1, 2), (3, 4))
+  m = [[1, 2], [3, 4]]
   sum = sum_matrix(m)
-  <: f"  sum_matrix(((1,2),(3,4))) = {sum}\n"
+  <: f"  sum_matrix([[1,2],[3,4]]) = {sum}\n"
 
   if sum == 10 {
     <: "  PASS: nested as param\n"

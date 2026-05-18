@@ -100,7 +100,7 @@ function test_new_object_in_loop() {
     count = 0
   }
 
-  counters = ()
+  counters = []
   i = 0
   while i < 3 {
     c = Counter()

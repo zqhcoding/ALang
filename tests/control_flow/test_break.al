@@ -102,7 +102,7 @@ function test_break_from_outer_while() {
 function test_break_in_for() {
   <: "\nTest break in for loop:\n"
 
-  arr = (1, 2, 3, 4, 5, 6, 7, 8, 9, 10)
+  arr = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
   sum = 0
   for x : arr {
     if x == 5 {
@@ -123,7 +123,7 @@ function test_break_early_exit_pattern() {
   <: "\nTest break early exit pattern:\n"
 
   # Find first even number
-  nums = (1, 3, 5, 6, 7, 9)
+  nums = [1, 3, 5, 6, 7, 9]
   first_even = -1
   for n : nums {
     if n % 2 == 0 {

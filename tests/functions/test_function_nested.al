@@ -102,7 +102,7 @@ function test_nested_with_params() {
     return total
   }
 
-  arr = (1, 2, 3)
+  arr = [1, 2, 3]
   t = process(arr)
   <: f"  process((1,2,3)) = {t}\n"
 

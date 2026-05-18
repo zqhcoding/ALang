@@ -18,7 +18,7 @@ function test_array_out_of_bounds() {
   <: "\nTest array out of bounds:\n"
   <: "  NOTE: This should fail\n"
 
-  arr = (1, 2, 3)
+  arr = [1, 2, 3]
   val = arr[100]  # Index beyond length
 
   <: f"  arr[100] = {val}\n"
@@ -29,7 +29,7 @@ function test_negative_index() {
   <: "\nTest negative index:\n"
   <: "  NOTE: This may fail\n"
 
-  arr = (10, 20, 30)
+  arr = [10, 20, 30]
   val = arr[-1]  # Negative index
 
   <: f"  arr[-1] = {val}\n"

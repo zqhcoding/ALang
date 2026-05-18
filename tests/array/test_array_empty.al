@@ -5,7 +5,7 @@ function test_empty_array() {
   <: "Test empty array:\n"
 
   # Empty array literal
-  empty = ()
+  empty = []
   <: f"  empty = {empty}\n"
   <: f"  empty.len = {empty.len}\n"
 
@@ -17,7 +17,7 @@ function test_empty_array() {
 function test_empty_array_iteration() {
   <: "\nTest iteration over empty array:\n"
 
-  empty_arr = ()
+  empty_arr = []
   count = 0
 
   for x : empty_arr {
@@ -34,7 +34,7 @@ function test_empty_array_iteration() {
 function test_empty_array_methods() {
   <: "\nTest properties on empty array:\n"
 
-  empty = ()
+  empty = []
   <: f"  len = {empty.len}\n"
 
   # These methods should work or return empty/false
@@ -48,7 +48,7 @@ function test_empty_array_methods() {
 function test_empty_vs_none() {
   <: "\nTest empty array vs undefined:\n"
 
-  empty = ()
+  empty = []
   <: f"  empty.len = {empty.len}\n"
 
   # Empty is valid, not undefined
@@ -78,7 +78,7 @@ function test_empty_array_as_param() {
 function test_empty_array_condition() {
   <: "\nTest empty array in condition:\n"
 
-  empty = ()
+  empty = []
 
   if empty.len == 0 {
     <: "  PASS: empty array condition\n"

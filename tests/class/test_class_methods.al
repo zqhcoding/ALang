@@ -208,8 +208,8 @@ function test_private_like_method() {
   }
 
   v = Validator()
-  arr1 = (10, 20, 30)
-  arr2 = (10, 200, 30)
+  arr1 = [10, 20, 30]
+  arr2 = [10, 200, 30]
 
   <: f"  validate arr1: {v.validate_range(arr1)}\n"
   <: f"  validate arr2: {v.validate_range(arr2)}\n"

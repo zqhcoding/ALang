@@ -56,7 +56,7 @@ function test_string_array_param() {
     return result
   }
 
-  arr = ("a", "b", "c")
+  arr = ["a", "b", "c"]
   combined = concat_all(arr)
   <: f"  combined = \"{combined}\"\n"
 
@@ -152,7 +152,7 @@ function test_string_builder() {
     return sentence
   }
 
-  words = ("The", "quick", "brown", "fox")
+  words = ["The", "quick", "brown", "fox"]
   result = build_sentence(words)
   <: f"  \"{result}\"\n"
 

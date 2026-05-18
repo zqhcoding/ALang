@@ -2,7 +2,7 @@
 # Test array subscript functionality (0-based indexing)
 
 function test_basic_subscript() {
-  arr = (10, 20, 30, 40, 50)
+  arr = [10, 20, 30, 40, 50]
 
   <: "Test basic subscript (0-based indexing):\n"
   <: f"  arr[0] = {arr[0]}\n"
@@ -23,7 +23,7 @@ function test_basic_subscript() {
 }
 
 function test_array_iteration() {
-  arr = (1, 2, 3, 4, 5)
+  arr = [1, 2, 3, 4, 5]
 
   <: "\nTest array iteration:\n"
   sum = 0
@@ -42,7 +42,7 @@ function test_array_iteration() {
 }
 
 function test_fstring_interpolation() {
-  arr = (100, 200, 300)
+  arr = [100, 200, 300]
 
   <: "\nTest f-string interpolation:\n"
   <: f"  Values: {arr[0]}, {arr[1]}, {arr[2]}\n"

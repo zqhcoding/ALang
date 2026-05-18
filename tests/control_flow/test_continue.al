@@ -28,7 +28,7 @@ function test_continue_skip_specific() {
   <: "\nTest continue skip specific values:\n"
 
   # Skip value 3
-  vals = (1, 2, 3, 4, 5)
+  vals = [1, 2, 3, 4, 5]
   sum = 0
   skipped = false
   for v : vals {
@@ -114,7 +114,7 @@ function test_continue_vs_break() {
 function test_continue_in_for() {
   <: "\nTest continue in for loop:\n"
 
-  arr = (10, 20, 30, 40, 50)
+  arr = [10, 20, 30, 40, 50]
   filtered_sum = 0
   skipped_count = 0
   for x : arr {
@@ -138,7 +138,7 @@ function test_continue_filter_pattern() {
   <: "\nTest continue filter pattern:\n"
 
   # Filter and transform
-  items = (5, 15, 25, 35, 45, 55)
+  items = [5, 15, 25, 35, 45, 55]
   result_sum = 0
   for item : items {
     # Skip if less than 30

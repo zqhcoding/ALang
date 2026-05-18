@@ -5,7 +5,7 @@ class Student {
   name = ""
   age = 0
   id = 0
-  grades = ()
+  grades = []
 
   function set_name(n) {
     this.name = n
@@ -23,7 +23,7 @@ class Student {
   }
 
   function add_grade(g) {
-    this.grades = (g)  # Simplified
+    this.grades = [g]  # Simplified
     return this
   }
 
@@ -47,7 +47,7 @@ class Student {
 }
 
 class StudentManager {
-  students = ()
+  students = []
   count = 0
 
   function add_student(name, age, id) {
@@ -118,7 +118,7 @@ function test_add_students() {
 function test_student_search() {
   <: "\nTest student search pattern:\n"
 
-  students = (Student(), Student())
+  students = [Student(), Student()]
   students[0].set_name("Alice").set_id(1001)
   students[1].set_name("Bob").set_id(1002)
 

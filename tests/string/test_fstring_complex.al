@@ -4,7 +4,7 @@
 function test_array_subscript_fstring() {
   <: "Test array subscript in f-string:\n"
 
-  arr = (10, 20, 30, 40, 50)
+  arr = [10, 20, 30, 40, 50]
 
   str1 = f"arr[0] = {arr[0]}"
   <: f"  {str1}\n"
@@ -22,7 +22,7 @@ function test_array_subscript_fstring() {
 function test_nested_array_fstring() {
   <: "\nTest nested array in f-string:\n"
 
-  matrix = ((1, 2), (3, 4))
+  matrix = [[1, 2], [3, 4]]
 
   str = f"matrix[0][1] = {matrix[0][1]}"
   <: f"  {str}\n"
@@ -53,7 +53,7 @@ function test_attribute_fstring() {
 function test_method_call_fstring() {
   <: "\nTest property access in f-string:\n"
 
-  arr = (1, 2, 3)
+  arr = [1, 2, 3]
 
   str = f"arr.len = {arr.len}"
   <: f"  {str}\n"
@@ -123,7 +123,7 @@ function test_nested_parentheses() {
 function test_multiple_nested() {
   <: "\nTest multiple nested in f-string:\n"
 
-  arr = ((1, 2), (3, 4))
+  arr = [[1, 2], [3, 4]]
   idx = 1
 
   str = f"arr[{idx}][{idx}] = {arr[idx][idx]}"
@@ -135,7 +135,7 @@ function test_multiple_nested() {
 function test_complex_combined() {
   <: "\nTest complex combined f-string:\n"
 
-  arr = (1, 2, 3)
+  arr = [1, 2, 3]
   x = 10
 
   str = f"arr[0] + x = {arr[0] + x}, arr.len = {arr.len}"
@@ -148,7 +148,7 @@ function test_fstring_as_array_element() {
   <: "\nTest f-string as array element:\n"
 
   x = 5
-  arr = (f"val={x}", "other")
+  arr = [f"val={x}", "other"]
 
   <: f"  arr[0] = \"{arr[0]}\"\n"
 

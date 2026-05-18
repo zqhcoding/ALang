@@ -25,7 +25,7 @@ function test_while_for_nested() {
   outer_count = 0
   iteration = 0
   while iteration < 3 {
-    arr = (1, 2, 3)
+    arr = [1, 2, 3]
     for x : arr {
       if x == 2 {
         <: f"    skipping x=2 in iteration {iteration}\n"
@@ -114,7 +114,7 @@ function test_all_controls_combined() {
 
   if mode == "process" {
     total = 0
-    batches = ((1, 2, 3), (4, 5, 6), (7, 8, 9))
+    batches = [[1, 2, 3], [4, 5, 6], [7, 8, 9]]
 
     batch_idx = 0
     while batch_idx < 3 {
@@ -182,7 +182,7 @@ function test_depth_five_nesting() {
     while l2 > 0 {
       l3 = true
       if l3 {
-        l4 = (1, 2)
+        l4 = [1, 2]
         for l5 : l4 {
           if l5 == 1 {
             <: f"      level 5: value 1\n"

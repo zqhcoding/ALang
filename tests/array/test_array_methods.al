@@ -4,13 +4,13 @@
 function test_len_property() {
   <: "Test .len property:\n"
 
-  arr1 = (1, 2, 3, 4, 5)
+  arr1 = [1, 2, 3, 4, 5]
   <: f"  arr1.len = {arr1.len}\n"
 
-  arr2 = ()
+  arr2 = []
   <: f"  arr2.len = {arr2.len}\n"
 
-  arr3 = (100)
+  arr3 = [100]
   <: f"  arr3.len = {arr3.len}\n"
 
   if arr1.len == 5 && arr2.len == 0 && arr3.len == 1 {
@@ -21,7 +21,7 @@ function test_len_property() {
 function test_len_in_condition() {
   <: "\nTest .len in condition:\n"
 
-  arr = (1, 2, 3)
+  arr = [1, 2, 3]
 
   if arr.len > 0 {
     <: "  arr is not empty\n"
@@ -35,7 +35,7 @@ function test_len_in_condition() {
 function test_len_in_expression() {
   <: "\nTest .len in expression:\n"
 
-  arr = (10, 20, 30, 40)
+  arr = [10, 20, 30, 40]
 
   val = arr.len * 10
   <: f"  arr.len * 10 = {val}\n"
@@ -52,7 +52,7 @@ function test_len_in_expression() {
 function test_get_vs_subscript() {
   <: "\nTest subscript access:\n"
 
-  arr = (1, 2, 3)
+  arr = [1, 2, 3]
 
   sub0 = arr[0]
   sub1 = arr[1]
@@ -71,12 +71,12 @@ function test_empty_check() {
   <: "\nTest empty check:\n"
 
   # Empty array
-  empty = ()
+  empty = []
   is_empty = empty.len == 0
   <: f"  empty.len == 0 = {is_empty}\n"
 
   # Non-empty array
-  not_empty = (1, 2, 3)
+  not_empty = [1, 2, 3]
   is_not_empty = not_empty.len > 0
   <: f"  (1,2,3).len > 0 = {is_not_empty}\n"
 
@@ -88,7 +88,7 @@ function test_empty_check() {
 function test_property_chain() {
   <: "\nTest property chaining:\n"
 
-  arr = (1, 2, 3, 4, 5)
+  arr = [1, 2, 3, 4, 5]
 
   # Chain property access
   chain = arr.len
@@ -116,7 +116,7 @@ function test_property_on_expression() {
 function test_property_in_loop() {
   <: "\nTest property in loop:\n"
 
-  arr = (1, 2, 3, 4, 5)
+  arr = [1, 2, 3, 4, 5]
   count = 0
 
   while count < arr.len {

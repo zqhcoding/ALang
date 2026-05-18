@@ -66,7 +66,7 @@ function test_import_symbol_loop() {
 
   import module_test_a.add
 
-  arr = (1, 2, 3, 4, 5)
+  arr = [1, 2, 3, 4, 5]
   sum = 0
   for x : arr {
     sum = add(sum, x)

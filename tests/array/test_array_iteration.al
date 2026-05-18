@@ -4,7 +4,7 @@
 function test_for_basic() {
   <: "Test basic for iteration:\n"
 
-  arr = (10, 20, 30, 40, 50)
+  arr = [10, 20, 30, 40, 50]
 
   for x : arr {
     <: f"  x = {x}\n"
@@ -16,7 +16,7 @@ function test_for_basic() {
 function test_for_sum() {
   <: "\nTest for sum:\n"
 
-  nums = (1, 2, 3, 4, 5)
+  nums = [1, 2, 3, 4, 5]
   sum = 0
 
   for n : nums {
@@ -33,7 +33,7 @@ function test_for_sum() {
 function test_for_find() {
   <: "\nTest for find element:\n"
 
-  arr = (5, 10, 15, 20, 25)
+  arr = [5, 10, 15, 20, 25]
   target = 15
   found = false
 
@@ -52,7 +52,7 @@ function test_for_find() {
 function test_while_index_iteration() {
   <: "\nTest while with index:\n"
 
-  arr = (100, 200, 300)
+  arr = [100, 200, 300]
   i = 0
 
   while i < arr.len {
@@ -66,7 +66,7 @@ function test_while_index_iteration() {
 function test_while_reverse_iteration() {
   <: "\nTest while reverse iteration:\n"
 
-  arr = (1, 2, 3, 4, 5)
+  arr = [1, 2, 3, 4, 5]
   i = arr.len - 1
 
   while i >= 0 {
@@ -80,7 +80,7 @@ function test_while_reverse_iteration() {
 function test_nested_for_iteration() {
   <: "\nTest nested for iteration:\n"
 
-  matrix = ((1, 2), (3, 4))
+  matrix = [[1, 2], [3, 4]]
   total = 0
 
   for row : matrix {
@@ -99,7 +99,7 @@ function test_nested_for_iteration() {
 function test_for_with_break() {
   <: "\nTest for with break:\n"
 
-  arr = (1, 2, 3, 4, 5)
+  arr = [1, 2, 3, 4, 5]
   sum = 0
 
   for x : arr {
@@ -120,7 +120,7 @@ function test_for_with_break() {
 function test_for_with_continue() {
   <: "\nTest for with continue:\n"
 
-  arr = (1, 2, 3, 4, 5)
+  arr = [1, 2, 3, 4, 5]
   count = 0
 
   for x : arr {
@@ -141,7 +141,7 @@ function test_for_with_continue() {
 function test_iteration_empty() {
   <: "\nTest iteration over empty:\n"
 
-  empty = ()
+  empty = []
   count = 0
 
   for x : empty {
@@ -158,8 +158,8 @@ function test_iteration_empty() {
 function test_iteration_transform() {
   <: "\nTest iteration transform:\n"
 
-  arr = (1, 2, 3)
-  doubled = ()
+  arr = [1, 2, 3]
+  doubled = []
 
   # Build new array (simulated)
   for x : arr {

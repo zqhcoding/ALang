@@ -87,7 +87,7 @@ function test_nested_chain() {
 function test_chain_with_array() {
   <: "\nTest chain with array operations:\n"
 
-  arr = (1, 2, 3, 4, 5)
+  arr = [1, 2, 3, 4, 5]
 
   # Chain array properties
   length = arr.len

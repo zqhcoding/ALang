@@ -40,7 +40,7 @@ function test_pass_in_for() {
   <: "\nTest pass in for:\n"
 
   # Empty for body
-  arr = (1, 2, 3)
+  arr = [1, 2, 3]
   for x : arr {
     pass
   }

@@ -5,7 +5,7 @@ function test_basic_element_assign() {
   <: "Test basic element assignment:\n"
 
   # Create array
-  arr = (1, 2, 3, 4, 5)
+  arr = [1, 2, 3, 4, 5]
   <: f"  initial arr = {arr}\n"
 
   # Assign to element
@@ -23,7 +23,7 @@ function test_basic_element_assign() {
 function test_assign_from_variable() {
   <: "\nTest assign from variable:\n"
 
-  arr = (0, 0, 0)
+  arr = [0, 0, 0]
   val = 100
 
   arr[1] = val
@@ -42,7 +42,7 @@ function test_assign_from_variable() {
 function test_assign_from_expression() {
   <: "\nTest assign from expression:\n"
 
-  arr = (0, 0, 0)
+  arr = [0, 0, 0]
 
   arr[0] = 5 + 5
   <: f"  arr[0] = 5+5 => {arr}\n"
@@ -61,7 +61,7 @@ function test_assign_from_expression() {
 function test_assign_in_loop() {
   <: "\nTest assign in loop:\n"
 
-  arr = (0, 0, 0, 0, 0)
+  arr = [0, 0, 0, 0, 0]
 
   i = 0
   while i < 5 {
@@ -79,7 +79,7 @@ function test_assign_in_loop() {
 function test_assign_all_elements() {
   <: "\nTest assign all elements:\n"
 
-  arr = (1, 2, 3)
+  arr = [1, 2, 3]
 
   # Replace all elements
   arr[0] = 100
@@ -101,7 +101,7 @@ function test_assign_all_elements() {
 function test_assign_nested_index() {
   <: "\nTest nested index assignment:\n"
 
-  arr = (10, 20, 30)
+  arr = [10, 20, 30]
   idx = 1
 
   # Use variable as index
@@ -120,7 +120,7 @@ function test_assign_nested_index() {
 function test_assign_with_swap() {
   <: "\nTest swap using assignment:\n"
 
-  arr = (1, 2)
+  arr = [1, 2]
 
   <: f"  before swap: {arr}\n"
 

@@ -1,11 +1,11 @@
 #!al
-# Test array creation syntax ()
+# Test array creation syntax []
 
 function test_basic_array() {
   <: "Test basic array creation:\n"
 
   # Integer array
-  int_arr = (1, 2, 3, 4, 5)
+  int_arr = [1, 2, 3, 4, 5]
   <: f"  int_arr = {int_arr}\n"
   <: f"  int_arr.len = {int_arr.len}\n"
 
@@ -17,8 +17,8 @@ function test_basic_array() {
 function test_single_element() {
   <: "\nTest single element array:\n"
 
-  # Single element
-  single = (42)
+  # Single element list (use [] syntax)
+  single = [42]
   <: f"  single = {single}\n"
   <: f"  single.len = {single.len}\n"
 
@@ -31,7 +31,7 @@ function test_large_array() {
   <: "\nTest large array:\n"
 
   # 20 elements
-  large = (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20)
+  large = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]
   <: f"  large.len = {large.len}\n"
 
   # Sum verification
@@ -54,7 +54,7 @@ function test_variable_elements() {
   c = 30
 
   # Variables as elements
-  var_arr = (a, b, c, a + b)
+  var_arr = [a, b, c, a + b]
   <: f"  var_arr = {var_arr}\n"
   <: f"  var_arr[3] = {var_arr[3]}\n"
 
@@ -67,7 +67,7 @@ function test_expression_elements() {
   <: "\nTest array with expression elements:\n"
 
   # Expressions as elements
-  expr_arr = (1 + 1, 2 * 2, 10 - 5, 100 / 10)
+  expr_arr = [1 + 1, 2 * 2, 10 - 5, 100 / 10]
   <: f"  expr_arr = {expr_arr}\n"
 
   <: f"  expr_arr[0] = {expr_arr[0]}\n"
@@ -82,7 +82,7 @@ function test_array_from_function() {
   <: "\nTest array returned from function:\n"
 
   function make_array(n) {
-    arr = (n, n * 2, n * 3)
+    arr = [n, n * 2, n * 3]
     return arr
   }
 
@@ -97,8 +97,8 @@ function test_array_from_function() {
 function test_array_in_expression() {
   <: "\nTest array in expressions:\n"
 
-  arr1 = (1, 2, 3)
-  arr2 = (10, 20, 30)
+  arr1 = [1, 2, 3]
+  arr2 = [10, 20, 30]
 
   # Array indexing in expression
   val = arr1[0] + arr2[0]
@@ -112,7 +112,7 @@ function test_array_in_expression() {
 function test_array_comparison() {
   <: "\nTest array element comparison:\n"
 
-  arr = (5, 10, 15)
+  arr = [5, 10, 15]
 
   if arr[0] < arr[1] && arr[1] < arr[2] {
     <: "  PASS: array element comparison\n"

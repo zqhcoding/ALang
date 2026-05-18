@@ -153,7 +153,7 @@ function test_chain_with_array() {
   <: "\nTest chain with array operations:\n"
 
   class Collection {
-    items = (0, 0, 0)
+    items = [0, 0, 0]
     index = 0
 
     function next() {

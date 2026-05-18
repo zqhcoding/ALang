@@ -76,7 +76,7 @@ function test_concat_in_loop() {
   <: "\nTest concatenation in loop:\n"
 
   result = ""
-  arr = ("a", "b", "c")
+  arr = ["a", "b", "c"]
 
   for x : arr {
     result = result + x

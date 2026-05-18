@@ -56,7 +56,7 @@ function test_output_variables() {
 function test_output_array() {
   <: "\nTest output array:\n"
 
-  arr = (1, 2, 3, 4, 5)
+  arr = [1, 2, 3, 4, 5]
   <: "  array = "
   <: arr
   <: "\n"

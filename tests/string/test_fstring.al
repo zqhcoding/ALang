@@ -62,7 +62,7 @@ function test_complex_expression() {
 function test_nested_fstring() {
   <: "\nTest nested expressions:\n"
 
-  arr = (1, 2, 3)
+  arr = [1, 2, 3]
 
   str = f"arr[0] = {arr[0]}"
   <: f"  \"{str}\"\n"

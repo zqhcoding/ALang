@@ -2,7 +2,7 @@
 # Test for loop functionality
 
 function test_basic_for_loop() {
-  arr = (1, 2, 3, 4, 5)
+  arr = [1, 2, 3, 4, 5]
 
   <: "Test basic for loop:\n"
   for x : arr {
@@ -20,7 +20,7 @@ function test_for_with_inline_array() {
 }
 
 function test_for_loop_sum() {
-  arr = (10, 20, 30, 40, 50)
+  arr = [10, 20, 30, 40, 50]
 
   <: "\nTest for loop with sum:\n"
   sum = 0
@@ -38,8 +38,8 @@ function test_for_loop_sum() {
 
 function test_nested_for_loop() {
   <: "\nTest nested for loop:\n"
-  arr1 = (1, 2)
-  arr2 = (10, 20)
+  arr1 = [1, 2]
+  arr2 = [10, 20]
 
   for a : arr1 {
     for b : arr2 {

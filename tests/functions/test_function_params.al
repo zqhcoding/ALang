@@ -159,7 +159,7 @@ function test_array_as_param() {
     return total
   }
 
-  nums = (1, 2, 3, 4, 5)
+  nums = [1, 2, 3, 4, 5]
   s = sum_array(nums)
   <: f"  sum_array((1,2,3,4,5)) = {s}\n"
 

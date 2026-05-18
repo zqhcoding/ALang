@@ -129,7 +129,7 @@ function test_recursive_array_sum() {
     return arr[index] + array_sum(arr, index + 1)
   }
 
-  nums = (1, 2, 3, 4, 5)
+  nums = [1, 2, 3, 4, 5]
   <: f"  array_sum(nums, 0) = {array_sum(nums, 0)}\n"
 
   if array_sum(nums, 0) == 15 {

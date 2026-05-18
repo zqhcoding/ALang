@@ -42,7 +42,7 @@ function test_array_number_add() {
   <: "\nTest array + number:\n"
   <: "  NOTE: Should fail or produce error\n"
 
-  arr = (1, 2, 3)
+  arr = [1, 2, 3]
   result = arr + 10  # Array + Number
 
   <: f"  arr + 10 = {result}\n"
@@ -63,11 +63,11 @@ function test_string_multiply() {
 function test_array_comparison() {
   <: "\nTest array == array:\n"
 
-  arr1 = (1, 2, 3)
-  arr2 = (1, 2, 3)
+  arr1 = [1, 2, 3]
+  arr2 = [1, 2, 3]
   result = arr1 == arr2  # Array comparison
 
-  <: f"  (1,2,3) == (1,2,3) = {result}\n"
+  <: f"  (1,2,3) == [1,2,3] = {result}\n"
   <: "  PASS: array comparison test\n"
 }
 

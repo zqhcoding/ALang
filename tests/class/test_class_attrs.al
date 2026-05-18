@@ -124,7 +124,7 @@ function test_attribute_iteration() {
   <: "\nTest attribute iteration:\n"
 
   class Items {
-    data = (1, 2, 3)
+    data = [1, 2, 3]
   }
 
   items = Items()

@@ -97,7 +97,7 @@ function test_fib_memoization() {
   <: "\nTest Fibonacci with memoization pattern:\n"
 
   # Simulated memoization using array
-  memo = (0, 1, 0, 0, 0, 0, 0, 0, 0, 0)
+  memo = [0, 1, 0, 0, 0, 0, 0, 0, 0, 0]
 
   function fib_memo(n) {
     if memo[n] != 0 || n <= 1 {
@@ -119,7 +119,7 @@ function test_fib_in_class() {
   <: "\nTest Fibonacci in class:\n"
 
   class FibonacciCalculator {
-    cache = (0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+    cache = [0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
 
     function calc(n) {
       if this.cache[n] != 0 || n <= 1 {

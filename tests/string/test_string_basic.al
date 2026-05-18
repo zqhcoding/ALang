@@ -95,7 +95,7 @@ function test_string_from_function() {
 function test_string_in_array() {
   <: "\nTest string in array:\n"
 
-  strs = ("one", "two", "three")
+  strs = ["one", "two", "three"]
   <: f"  strs = {strs}\n"
 
   <: f"  strs[0] = \"{strs[0]}\"\n"
