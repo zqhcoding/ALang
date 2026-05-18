@@ -1,12 +1,11 @@
 # Simple Student Management Example
 # Demonstrates: class with basic operations
+# Use initializer syntax instead of constructor parameters
 
-class Student(name, age, score) {
-    function Student(n, a, s) {
-        this.name = n
-        this.age = a
-        this.score = s
-    }
+class Student {
+    name = ""
+    age = 0
+    score = 0
 
     function display() {
         <: "Student: " + this.name + ", Age: " + this.age + ", Score: " + this.score
@@ -20,10 +19,10 @@ class Student(name, age, score) {
     }
 }
 
-# Create students
-s1 = Student("Alice", 20, 85)
-s2 = Student("Bob", 21, 55)
-s3 = Student("Charlie", 19, 72)
+# Create students using initializer syntax
+s1 = Student(name="Alice", age=20, score=85)
+s2 = Student(name="Bob", age=21, score=55)
+s3 = Student(name="Charlie", age=19, score=72)
 
 # Display students
 <: "=== Student List ==="

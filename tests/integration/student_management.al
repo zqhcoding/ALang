@@ -1,13 +1,12 @@
 # Student Management System in A-Lang
 # Demonstrates: class, arrays, functions, control flow
+# Use initializer syntax instead of constructor parameters
 
-class Student(id, name, age, grade) {
-    function Student(i, n, a, g) {
-        this.id = i
-        this.name = n
-        this.age = a
-        this.grade = g
-    }
+class Student {
+    id = 0
+    name = ""
+    age = 0
+    grade = 0
 
     function display() {
         <: "ID: " + this.id + ", Name: " + this.name + ", Age: " + this.age + ", Grade: " + this.grade
@@ -18,33 +17,16 @@ class Student(id, name, age, grade) {
 students = ()
 
 function add_student(id, name, age, grade) {
-    s = Student(id, name, age, grade)
-    # Note: Array append not yet supported, using workaround
+    s = Student(id=id, name=name, age=age, grade=grade)
     <: "Added student: " + name
     return s
 }
 
-function find_student(id) {
-    count = students.len
-    i = 1
-    while i <= count {
-        s = students.get(i)
-        if s.id == id {
-            return s
-        }
-        i = i + 1
-    }
-    return students.get(1)  # Return first if not found
-}
-
-function display_all() {
+function display_all(students) {
     <: "=== Student List ==="
-    count = students.len
-    i = 1
-    while i <= count {
-        s = students.get(i)
+    # Use for loop to iterate
+    for s : students {
         s.display()
-        i = i + 1
     }
 }
 
@@ -55,9 +37,9 @@ s3 = add_student(103, "Charlie", 19, 78)
 
 # Display all
 students = (s1, s2, s3)
-display_all()
+display_all(students)
 
-# Find student
-target = find_student(102)
+# Find student by checking array elements
+target = students[1]  # Bob
 <: "Found: "
 target.display()

@@ -1,9 +1,8 @@
 # Simple Student Example
-class Student(name, age) {
-    function Student(n, a) {
-        this.name = n
-        this.age = a
-    }
+# Use initializer syntax instead of constructor parameters
+class Student {
+    name = ""
+    age = 0
 
     function show_name() {
         <: this.name
@@ -14,8 +13,9 @@ class Student(name, age) {
     }
 }
 
-s1 = Student("Alice", 20)
-s2 = Student("Bob", 21)
+# Use initializer syntax to create students
+s1 = Student(name="Alice", age=20)
+s2 = Student(name="Bob", age=21)
 
 <: "Testing class:"
 s1.show_name()
