@@ -111,34 +111,6 @@ static inline bool Match(TokenConstPtr token) {
 }  // namespace UnaryPattern
 
 namespace CallPattern {
-static inline bool Match(TokenConstPtr token) { return false; }
-}  // namespace CallPattern
-
-namespace AttributePattern {
-static inline bool Match(TokenConstPtr token) {
-  if (token == nullptr) {
-    return false;
-  }
-  if (token->type == TokenType_Separator && token->data.sp == SpId_Dot) {
-    return true;
-  }
-  return false;
-}
-}  // namespace AttributePattern
-
-namespace SubscriptPattern {
-static inline bool Match(TokenConstPtr token) {
-  if (token == nullptr) {
-    return false;
-  }
-  if (token->type == TokenType_Separator && token->data.sp == SpId_LeftBracket) {
-    return true;
-  }
-  return false;
-}
-}  // namespace SubscriptPattern
-
-namespace ListPattern {
 static inline bool MatchStart(TokenConstPtr token) {
   if (token == nullptr) {
     return false;
@@ -178,9 +150,33 @@ static inline bool Match(TokenConstPtr token) {
   }
   return false;
 }
-}  // namespace ListPattern
+}  // namespace CallPattern
 
-namespace TensorPattern {
+namespace AttributePattern {
+static inline bool Match(TokenConstPtr token) {
+  if (token == nullptr) {
+    return false;
+  }
+  if (token->type == TokenType_Separator && token->data.sp == SpId_Dot) {
+    return true;
+  }
+  return false;
+}
+}  // namespace AttributePattern
+
+namespace SubscriptPattern {
+static inline bool Match(TokenConstPtr token) {
+  if (token == nullptr) {
+    return false;
+  }
+  if (token->type == TokenType_Separator && token->data.sp == SpId_LeftBracket) {
+    return true;
+  }
+  return false;
+}
+}  // namespace SubscriptPattern
+
+namespace ListPattern {
 static inline bool MatchStart(TokenConstPtr token) {
   if (token == nullptr) {
     return false;
@@ -220,7 +216,7 @@ static inline bool Match(TokenConstPtr token) {
   }
   return false;
 }
-}  // namespace TensorPattern
+}  // namespace ListPattern
 
 namespace PrimaryPattern {
 static inline bool Match(TokenConstPtr token) {
@@ -345,18 +341,6 @@ static inline ExprPtr MakeLiteralExpr(TokenConstPtr literal) {
   ExprPtr expr = NewExpr();
   expr->type = ExprType_Literal;
   expr->expr.Literal.kind = literal->data.lt;
-  expr->expr.Literal.value = &literal->name;
-  expr->lineStart = literal->lineStart;
-  expr->lineEnd = literal->lineEnd;
-  expr->columnStart = literal->columnStart;
-  expr->columnEnd = literal->columnEnd;
-  RETURN_AND_TRACE_EXPR_NODE(expr);
-}
-
-static inline ExprPtr MakeTensorExpr(TokenConstPtr literal) {
-  ExprPtr expr = NewExpr();
-  expr->type = ExprType_Literal;
-  expr->expr.Literal.kind = LiteralId_tensor;
   expr->expr.Literal.value = &literal->name;
   expr->lineStart = literal->lineStart;
   expr->lineEnd = literal->lineEnd;

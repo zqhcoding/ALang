@@ -161,10 +161,6 @@ ExprPtr Parser::ParseCallAndAttribute() {
     if (expr != nullptr) {
       return expr;
     }
-    expr = ParseTensor();
-    if (expr != nullptr) {
-      return expr;
-    }
     expr = ParsePrimary();
     return expr;
   }
@@ -227,11 +223,11 @@ ExprPtr Parser::ParseCall(ExprPtr func) {
   if (func == nullptr) {
     return nullptr;
   }
-  // If continuous call. such as [func][list]...[list]
+  // If continuous call. such as [func](args)...(args)
 
   // Check for parenthesis initializer: Class(attr = val)
   // Note: Class() without args is a normal call, not an initializer
-  if (ExprPattern::ListPattern::MatchStart(CurrentToken())) {
+  if (ExprPattern::CallPattern::MatchStart(CurrentToken())) {
     size_t savedPos = TokenPos();
     RemoveToken();  // consume (
 
@@ -269,7 +265,7 @@ ExprPtr Parser::ParseCall(ExprPtr func) {
         }
 
         // Check for closing )
-        if (ExprPattern::ListPattern::MatchEnd(curTok)) {
+        if (ExprPattern::CallPattern::MatchEnd(curTok)) {
           break;
         }
 
@@ -318,7 +314,7 @@ ExprPtr Parser::ParseCall(ExprPtr func) {
 
         // Optional comma separator
         curTok = CurrentToken();
-        if (curTok != nullptr && ExprPattern::ListPattern::MatchSplit(curTok)) {
+        if (curTok != nullptr && ExprPattern::CallPattern::MatchSplit(curTok)) {
           RemoveToken();  // consume , (optional)
         }
       }
@@ -355,19 +351,52 @@ ExprPtr Parser::ParseCall(ExprPtr func) {
   }
 
   for (EVER) {
-    ExprPtr group = ParseList();
-    if (group == nullptr) {
+    ExprPtr args = ParseCallArgs();
+    if (args == nullptr) {
       return func;
     }
-    func = MakeCallExpr(func, group);
+    func = MakeCallExpr(func, args);
   }
+}
+
+ExprPtr Parser::ParseCallArgs() {
+  // Parse function call arguments using () syntax
+  if (ExprPattern::CallPattern::Match(CurrentToken())) {
+    Exprs elements;
+    if (ExprPattern::CallPattern::MatchStart(CurrentToken())) {
+      TokenConstPtr start = GetToken();  // (
+      ExprPtr expr = ParseExpr();
+      if (expr != nullptr) {  // Not empty args.
+        elements.emplace_back(expr);
+
+        while (ExprPattern::CallPattern::MatchSplit(CurrentToken())) {
+          RemoveToken();  // ,
+          expr = ParseExpr();
+          if (expr != nullptr) {
+            elements.emplace_back(expr);
+          } else {
+            std::stringstream ss;
+            ss << "warning: invalid call arguments. unexpected token: ";
+            ss << (Finish() ? ToString(PreviousToken()) : ToString(CurrentToken()));
+            CompileMessage(LineString(), ss.str());
+            exit(EXIT_FAILURE);
+          }
+        }
+      }
+      if (ExprPattern::CallPattern::MatchEnd(CurrentToken())) {
+        TokenConstPtr end = GetToken();  // )
+        return MakeListExpr(start, end, elements);
+      }
+    }
+  }
+  return nullptr;
 }
 
 ExprPtr Parser::ParseList(bool allowGrouping) {
   if (ExprPattern::ListPattern::Match(CurrentToken())) {
     Exprs elements;
     if (ExprPattern::ListPattern::MatchStart(CurrentToken())) {
-      TokenConstPtr start = GetToken();  // (
+      TokenConstPtr start = GetToken();  // [
       bool hasComma = false;
       ExprPtr expr = ParseExpr();
       if (expr != nullptr) {  // Not empty list.
@@ -381,9 +410,9 @@ ExprPtr Parser::ParseList(bool allowGrouping) {
           expr = ParseExpr();
           if (expr != nullptr) {
             (void)elements.emplace_back(expr);
-          } else {  // Abnormal group expression.
+          } else {  // Abnormal list expression.
             std::stringstream ss;
-            ss << "warning: invalid list. unexcepted token: ";
+            ss << "warning: invalid list. unexpected token: ";
             ss << (Finish() ? ToString(PreviousToken()) : ToString(CurrentToken()));
             CompileMessage(LineString(), ss.str());
             exit(EXIT_FAILURE);
@@ -391,7 +420,9 @@ ExprPtr Parser::ParseList(bool allowGrouping) {
         }
       }
       if (ExprPattern::ListPattern::MatchEnd(CurrentToken())) {
-        TokenConstPtr end = GetToken();  // )
+        TokenConstPtr end = GetToken();  // ]
+        // Note: [] syntax for lists does not support grouping behavior like () did.
+        // [expr] is always a single-element list, not expression grouping.
         if (allowGrouping && !hasComma && elements.size() == 1 && elements[0]->type != ExprType_Literal &&
             elements[0]->type != ExprType_Name) {
           return elements[0];
@@ -404,17 +435,6 @@ ExprPtr Parser::ParseList(bool allowGrouping) {
         CompileMessage(LineString(), ss.str());
         exit(EXIT_FAILURE);
       }
-    }
-  }
-  return nullptr;
-}
-
-ExprPtr Parser::ParseTensor() {
-  if (ExprPattern::TensorPattern::Match(CurrentToken())) {
-    if (ExprPattern::TensorPattern::MatchStart(CurrentToken())) {
-      TokenConstPtr start = GetToken();  // [
-      // Tensor expressions for graph mode - just use placeholder
-      return MakeTensorExpr(start);
     }
   }
   return nullptr;
