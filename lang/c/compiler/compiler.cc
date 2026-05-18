@@ -548,23 +548,45 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
   const auto className = *(name->expr.Name.identifier);
   const auto lineno = name->lineStart;
 
-  // Insert class name into the global symbol table
-  ssize_t classSymIndex = FindGlobalSymbolIndex(className);
-  if (classSymIndex == -1) {
-    classSymIndex = symbolPool(0).size();
-    symbolPool(0).emplace_back(className);
+  // Determine if this is a nested class (inside another class code)
+  bool isNestedClass = (CurrentCode().type == CodeClass);
+
+  // Insert class name into symbol table
+  // For nested classes: use parent class's symbol pool (lexical scope)
+  // For top-level classes: use global symbol pool (module level)
+  ssize_t classSymIndex = -1;
+  if (isNestedClass) {
+    // Nested class: register in parent class's symbol pool
+    classSymIndex = FindSymbolIndex(className);
+    if (classSymIndex == -1) {
+      classSymIndex = symbolPool(CurrentCodeIndex()).size();
+      symbolPool(CurrentCodeIndex()).emplace_back(className);
+    }
+  } else {
+    // Top-level class: register in global symbol table
+    classSymIndex = FindGlobalSymbolIndex(className);
+    if (classSymIndex == -1) {
+      classSymIndex = symbolPool(0).size();
+      symbolPool(0).emplace_back(className);
+    }
   }
   declaredClasses_.insert(className);  // Track class definition
-  LOG_OUT << "className: " << className << ", index: " << classSymIndex;
+  LOG_OUT << "className: " << className << ", index: " << classSymIndex << ", nested: " << isNestedClass;
 
   // Create class code entry (stores method definitions)
   InstCall defineClass = {.inst = Inst_DefineClass, .offset = static_cast<ssize_t>(codes().size()), .lineno = lineno};
   AddInstruction(defineClass);
 
   // Immediately store the class slot before processing methods
-  // (methods' DefineFunc would push SlotFunction onto stack and overwrite the class slot)
-  InstCall storeClassEarly = {.inst = Inst_StoreGlobal, .offset = classSymIndex, .lineno = lineno};
-  AddInstruction(storeClassEarly);
+  // For nested classes: StoreLocal (to parent class scope)
+  // For top-level classes: StoreGlobal (to module scope)
+  if (isNestedClass) {
+    InstCall storeClassEarly = {.inst = Inst_StoreLocal, .offset = classSymIndex, .lineno = lineno};
+    AddInstruction(storeClassEarly);
+  } else {
+    InstCall storeClassEarly = {.inst = Inst_StoreGlobal, .offset = classSymIndex, .lineno = lineno};
+    AddInstruction(storeClassEarly);
+  }
 
   size_t classCodeIndex = codes_.size();  // Save the index before pushing
   Code classCode{.type = CodeClass, .name = className};
@@ -577,27 +599,19 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
   // Collect class attributes (assignment statements like x = 0)
   std::vector<std::pair<std::string, ExprConstPtr>> classAttrs;
 
-  // First pass: process nested classes to register them in symbol table
-  // This allows attributes like `inner = Inner()` to reference nested classes
-  // Nested classes should be compiled at module level (code index 0), not inside parent class
+  // Collect nested class names for later processing
+  std::vector<std::string> nestedClassNames;
 
-  // Save current codeStack state and switch to module level (code index 0)
-  std::stack<size_t> savedCodeStack = codeStack_;
-  while (codeStack_.size() > 1) {
-    codeStack_.pop();  // Pop to module level (code index 0)
-  }
-
+  // First pass: identify nested classes (don't compile yet)
   for (size_t i = 0; i < classStmt.len; ++i) {
     StmtConstPtr child = classStmt.body[i];
     if (child != nullptr && child->type == StmtType_Class) {
-      // Compile nested class at module level
-      CompileClass(child);
+      const auto &nestedStmt = child->stmt.Class;
+      nestedClassNames.emplace_back(*(nestedStmt.name->expr.Name.identifier));
     }
   }
 
-  // Restore original codeStack state
-  codeStack_ = savedCodeStack;
-
+  // Second pass: add attributes to symbols first (so initializer args match attribute order)
   for (size_t i = 0; i < classStmt.len; ++i) {
     StmtConstPtr child = classStmt.body[i];
     if (child == nullptr) {
@@ -605,7 +619,7 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
     }
     LOG_OUT << "class body[" << i << "]: " << ToString(child);
 
-    // Skip nested classes (already processed in first pass)
+    // Skip nested classes (will be added after attributes)
     if (child->type == StmtType_Class) {
       continue;
     }
@@ -613,13 +627,14 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
     // Attributes are Assignment statements (x = 0) or ExprStmt (x for no default)
     // Class attributes: collect into symbols and constants, no execution instructions
     // Important: constants[i] must correspond to symbols[i] (use empty placeholder for no default)
+    // IMPORTANT: Use classCodeIndex directly to ensure symbols are added to class code, not module code
     if (child->type == StmtType_Assign) {
       const auto &assignStmt = child->stmt.Assign;
       if (assignStmt.target->type == ExprType_Name) {
         const auto &attrName = *assignStmt.target->expr.Name.identifier;
 
-        // Add attribute name to symbols
-        symbolPool(CurrentCodeIndex()).emplace_back(attrName);
+        // Add attribute name to symbols (use classCodeIndex directly)
+        symbolPool(classCodeIndex).emplace_back(attrName);
 
         // Add to classAttrs for tracking
         classAttrs.emplace_back(attrName, assignStmt.value);
@@ -638,8 +653,8 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
       if (exprStmt.value != nullptr && exprStmt.value->type == ExprType_Name) {
         const auto &attrName = *exprStmt.value->expr.Name.identifier;
 
-        // Add attribute name to symbols
-        symbolPool(CurrentCodeIndex()).emplace_back(attrName);
+        // Add attribute name to symbols (use classCodeIndex directly)
+        symbolPool(classCodeIndex).emplace_back(attrName);
 
         // No default value
         classAttrs.emplace_back(attrName, nullptr);
@@ -718,51 +733,91 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
     }
   }
 
+  // Third pass: compile nested classes after attributes are added
+  // This ensures symbols order: attributes first, then nested classes
+  for (size_t i = 0; i < classStmt.len; ++i) {
+    StmtConstPtr child = classStmt.body[i];
+    if (child != nullptr && child->type == StmtType_Class) {
+      // Compile nested class within parent class code (lexical scope)
+      CompileClass(child);
+    }
+  }
+
   codeStack_.pop();
 
   // Class bytecode contains initialization instructions for attributes
   // NewObject will execute these instructions to initialize attributes
 
-  // Add constants for each attribute (in order, matching symbols)
-  // Empty placeholder for attributes without default, actual value for those with default
+  // Add constants for each symbol (in order, matching symbols)
+  // Nested classes and methods have empty placeholders, attributes have their default values
   // Note: Use index-based access to avoid reference invalidation during nested class compilation
+  const auto &classSymbols = codes_[classCodeIndex].symbols;
+
+  // Build a map of attribute name -> default value for quick lookup
+  std::unordered_map<std::string, ExprConstPtr> attrDefaults;
   for (const auto &attr : classAttrs) {
-    if (attr.second != nullptr) {
-      // Has default value - compile it to constant or instruction
-      if (attr.second->type == ExprType_Literal) {
+    attrDefaults[attr.first] = attr.second;
+  }
+
+  // Add constants in symbols order (only for attributes, skip nested classes and methods)
+  // Nested classes are identified by being in declaredClasses_ and in this class's symbols
+  for (const auto &sym : classSymbols) {
+    // Check if this symbol is a nested class
+    bool isNestedClass = declaredClasses_.count(sym) > 0 &&
+                         std::find(nestedClassNames.begin(), nestedClassNames.end(), sym) != nestedClassNames.end();
+    if (isNestedClass) {
+      // Nested class: skip constant (no default value)
+      continue;
+    }
+
+    // Check if this symbol is an attribute (has a default value)
+    auto iter = attrDefaults.find(sym);
+    if (iter != attrDefaults.end() && iter->second != nullptr) {
+      // Attribute with default value
+      if (iter->second->type == ExprType_Literal) {
         // Literal: add to constants
         Constant cons;
-        cons.type = static_cast<ConstType>(attr.second->expr.Literal.kind);
-        cons.value.str = attr.second->expr.Literal.value->c_str();
+        cons.type = static_cast<ConstType>(iter->second->expr.Literal.kind);
+        cons.value.str = iter->second->expr.Literal.value->c_str();
         codes_[classCodeIndex].constants.emplace_back(cons);
       } else {
         // Non-literal: compile as instruction (will be executed by NewObject)
         codes_[classCodeIndex].constants.emplace_back(Constant());  // placeholder
       }
     } else {
-      // No default value - empty placeholder
-      codes_[classCodeIndex].constants.emplace_back(Constant());
+      // Attribute without default or non-literal: placeholder with valid type
+      Constant placeholder;
+      placeholder.type = End;           // Use End type for placeholder
+      placeholder.value.str = "";      // Empty string (valid pointer)
+      codes_[classCodeIndex].constants.emplace_back(placeholder);
     }
   }
 
   // Generate initialization instructions for non-literal attribute defaults
   // These instructions will be executed by NewObject after creating the object
-  size_t attrIndex = 0;
+  // IMPORTANT: Use symbol index, not attribute index (nested classes also occupy symbols)
   for (const auto &attr : classAttrs) {
     if (attr.second != nullptr && attr.second->type != ExprType_Literal) {
       // Compile the expression and store to attribute
       codeStack_.emplace(classCodeIndex);  // Switch to class code
 
-      // Compile the default value expression
+      // Find the symbol index for this attribute (account for nested classes in symbols)
+      ssize_t symIndex = FindSymbolIndex(attr.first);
+      if (symIndex == -1) {
+        CompileMessage(parser_->filename(), lineno, 0, "error: attribute '" + attr.first + "' symbol not found in class");
+        exit(EXIT_FAILURE);
+      }
+
+      // Compile the default value expression in the class context
+      // (nested classes are visible in class scope)
       CallExprHandler(attr.second);
 
-      // StoreLocal to the attribute index (vars[attrIndex] in VM)
-      InstCall storeAttr = {.inst = Inst_StoreLocal, .offset = static_cast<ssize_t>(attrIndex), .lineno = 0};
+      // StoreLocal to the symbol index (vars[symIndex] in VM)
+      InstCall storeAttr = {.inst = Inst_StoreLocal, .offset = symIndex, .lineno = 0};
       AddInstruction(storeAttr);
 
       codeStack_.pop();  // Restore original code
     }
-    attrIndex++;
   }
 
   // Save classAttrs info for initializer compilation
@@ -1928,9 +1983,19 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
           const std::string &attrName = info.attrNames[i];
           auto userValIter = userValues.find(attrName);
           if (userValIter != userValues.end()) {
+            // User provided value - compile it
             CallExprHandler(userValIter->second);
           } else if (info.attrDefaults[i] != nullptr) {
-            CallExprHandler(info.attrDefaults[i]);
+            // Has default value
+            if (info.attrDefaults[i]->type == ExprType_Literal) {
+              // Literal default: push constant directly
+              CallExprHandler(info.attrDefaults[i]);
+            } else {
+              // Non-literal default: push placeholder (will be filled by class bytecode execution)
+              // The class bytecode has initialization instructions that will execute during NewObject
+              InstCall loadVoid = {.inst = Inst_LoadConst, .offset = -1, .lineno = lineno};
+              AddInstruction(loadVoid);
+            }
           } else {
             CompileMessage(parser_->filename(), lineno, 0,
                            "error: initializer must provide value for attribute '" + attrName +
@@ -1956,9 +2021,18 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
         // Push by position, fill missing with defaults
         for (size_t i = 0; i < info.attrNames.size(); ++i) {
           if (i < argsList.len) {
+            // User provided value - compile it
             CallExprHandler(argsList.values[i]);
           } else if (info.attrDefaults[i] != nullptr) {
-            CallExprHandler(info.attrDefaults[i]);
+            // Has default value
+            if (info.attrDefaults[i]->type == ExprType_Literal) {
+              // Literal default: push constant directly
+              CallExprHandler(info.attrDefaults[i]);
+            } else {
+              // Non-literal default: push placeholder (will be filled by class bytecode execution)
+              InstCall loadVoid = {.inst = Inst_LoadConst, .offset = -1, .lineno = lineno};
+              AddInstruction(loadVoid);
+            }
           } else {
             CompileMessage(parser_->filename(), lineno, 0,
                            "error: argument " + std::to_string(i + 1) + " for attribute '" + info.attrNames[i] +

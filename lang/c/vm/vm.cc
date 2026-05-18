@@ -142,6 +142,13 @@ Slot VM::ConvertConstType(const Constant &cons) {
 
 // Load the constants by index from const pool.
 void VM::InstLoadConst(ssize_t offset) {
+  if (offset == -1) {
+    // Placeholder for non-literal default (will be filled by class bytecode execution)
+    LOG_OUT << "offset: -1 (placeholder for class init)";
+    Slot placeholder{.type = SlotVoid};
+    CurrentStack().emplace_back(std::move(placeholder));
+    return;
+  }
   const auto &cons = consts()[offset];
   CHECK_IF_NULL(cons.value.str);
   LOG_OUT << "offset: " << offset << ", value: " << cons.value.str << " (" << cons.type << ")";
