@@ -81,7 +81,7 @@ PYTHONPATH=build/py:py/python python py/python/check_api.py
 
 ## Architecture
 
-A-Lang is a programming language implementation with Python-like syntax, supporting both interpreted execution and tensor graph computation.
+A-Lang is a programming language implementation, supporting both interpreted execution and c backed execution.
 
 ### Core Components (lang/c/)
 
@@ -123,6 +123,8 @@ Entry point: `py/lang_py/pybind11_api.cc` wraps the C API (`ALANG_API_Compile`, 
 - `build/py/_py.so` - Python bindings module
 
 ## Language Syntax
+
+**Language specification:** See `A_LANG_SPECIFICATION.md` for complete syntax documentation.
 
 Python-like with indentation-based blocks:
 
