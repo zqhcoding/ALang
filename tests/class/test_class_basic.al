@@ -103,7 +103,7 @@ function test_class_in_array() {
     name = ""
   }
 
-  items = (Item(), Item(), Item())
+  items = [Item(), Item(), Item()]
 
   items[0].id = 1
   items[1].id = 2

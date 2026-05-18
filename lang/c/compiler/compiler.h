@@ -87,6 +87,7 @@ struct Code {
   std::vector<ssize_t> argIndexes;    // Parameter name index in symbol pool.
   std::vector<ConstType> argTypes;    // Parameter types.
   std::vector<Constant> argDefaults;  // Parameter default values.
+  std::string baseClassName;          // Base class name (for inheritance)
 };
 typedef Code *CodePtr;
 

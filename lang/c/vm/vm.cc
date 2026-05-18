@@ -1273,20 +1273,41 @@ void VM::InstCallMethod(ssize_t offset) {
     }
   }
 
-  // Look up method in class definition
+  // Look up method in class definition (with inheritance chain support)
   size_t classCodeIndex = objSlot.type == SlotObject ? obj->classCodeIndex : objSlot.value.offset;
   const std::string &className = objSlot.type == SlotObject ? obj->className : codes_[classCodeIndex].name;
 
-  // Find method by name in class methods
+  // Find method by name in class methods (search current class then base classes)
   // Method name format is className::methodName
-  std::string fullMethodName = className + "::" + methodName;
   size_t methodCodeIndex = 0;
   bool foundMethod = false;
-  for (size_t i = classCodeIndex + 1; i < codes_.size(); ++i) {
-    if (codes_[i].name == fullMethodName && codes_[i].type == CodeFunction) {
-      methodCodeIndex = i;
-      foundMethod = true;
-      break;
+
+  // Search in current class and base class chain
+  size_t searchClassIndex = classCodeIndex;
+  while (searchClassIndex != 0 && !foundMethod) {
+    const std::string &searchClassName = codes_[searchClassIndex].name;
+    std::string fullMethodName = searchClassName + "::" + methodName;
+
+    // Search methods starting after this class code
+    for (size_t i = searchClassIndex + 1; i < codes_.size(); ++i) {
+      if (codes_[i].name == fullMethodName && codes_[i].type == CodeFunction) {
+        methodCodeIndex = i;
+        foundMethod = true;
+        break;
+      }
+    }
+
+    // If not found, check base class
+    if (!foundMethod && !codes_[searchClassIndex].baseClassName.empty()) {
+      // Find base class code index
+      for (size_t i = 0; i < codes_.size(); ++i) {
+        if (codes_[i].type == CodeClass && codes_[i].name == codes_[searchClassIndex].baseClassName) {
+          searchClassIndex = i;
+          break;
+        }
+      }
+    } else {
+      break;  // No base class or method found
     }
   }
 

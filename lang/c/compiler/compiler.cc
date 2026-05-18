@@ -590,6 +590,19 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
 
   size_t classCodeIndex = codes_.size();  // Save the index before pushing
   Code classCode{.type = CodeClass, .name = className};
+
+  // Handle inheritance: check base class
+  ExprConstPtr bases = classStmt.bases;
+
+  // Store base class name for inheritance
+  if (bases != nullptr && bases->type == ExprType_List && bases->expr.List.len > 0) {
+    ExprConstPtr firstBase = bases->expr.List.values[0];
+    if (firstBase != nullptr && firstBase->type == ExprType_Name) {
+      classCode.baseClassName = *firstBase->expr.Name.identifier;
+      LOG_OUT << "Child class '" << className << "' inherits from '" << classCode.baseClassName << "'";
+    }
+  }
+
   codeStack_.emplace(codes_.size());
   codes_.emplace_back(std::move(classCode));
 
@@ -601,6 +614,33 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
 
   // Collect nested class names for later processing
   std::vector<std::string> nestedClassNames;
+
+  // Handle inheritance: copy base class attributes and methods first
+  if (bases != nullptr && bases->type == ExprType_List) {
+    const auto &baseList = bases->expr.List;
+    for (size_t i = 0; i < baseList.len; ++i) {
+      ExprConstPtr baseExpr = baseList.values[i];
+      if (baseExpr != nullptr && baseExpr->type == ExprType_Name) {
+        const auto &baseName = *baseExpr->expr.Name.identifier;
+        LOG_OUT << "Inheritance from: " << baseName;
+
+        // Check if base class was already compiled
+        auto baseInfoIt = classInfos_.find(baseName);
+        if (baseInfoIt != classInfos_.end()) {
+          const auto &baseInfo = baseInfoIt->second;
+
+          // Copy base class attributes and defaults (symbol order preserved)
+          for (size_t j = 0; j < baseInfo.attrNames.size(); ++j) {
+            const auto &attrName = baseInfo.attrNames[j];
+            const auto &attrDefault = baseInfo.attrDefaults[j];
+            symbolPool(classCodeIndex).emplace_back(attrName);
+            classAttrs.emplace_back(attrName, attrDefault);
+            LOG_OUT << "Inherited attribute: " << attrName << " (with default: " << (attrDefault ? "yes" : "no") << ")";
+          }
+        }
+      }
+    }
+  }
 
   // First pass: identify nested classes (don't compile yet)
   for (size_t i = 0; i < classStmt.len; ++i) {

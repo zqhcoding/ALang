@@ -699,7 +699,42 @@ StmtPtr Parser::ParseClassDef() {
   if (StmtPattern::ClassPattern::Match(CurrentToken())) {
     RemoveToken();  // class
     ExprConstPtr id = ParseIdentifier();
-    ExprConstPtr bases = ParseExpr();
+
+    // Parse optional inheritance list: class Child(Parent) or class Child(Parent1, Parent2)
+    ExprConstPtr bases = nullptr;
+    if (ExprPattern::CallPattern::MatchStart(CurrentToken())) {
+      // ( base classes )
+      TokenConstPtr start = GetToken();  // (
+      Exprs baseClasses;
+      ExprPtr baseName = ParseIdentifier();
+      if (baseName != nullptr) {
+        (void)baseClasses.emplace_back(baseName);
+        // Parse comma-separated base classes
+        while (ExprPattern::CallPattern::MatchSplit(CurrentToken())) {
+          RemoveToken();  // ,
+          baseName = ParseIdentifier();
+          if (baseName != nullptr) {
+            (void)baseClasses.emplace_back(baseName);
+          } else {
+            std::stringstream ss;
+            ss << "warning: invalid inheritance list, expected base class name: ";
+            ss << (Finish() ? ToString(PreviousToken()) : ToString(CurrentToken()));
+            CompileMessage(LineString(), ss.str());
+            exit(EXIT_FAILURE);
+          }
+        }
+      }
+      if (!ExprPattern::CallPattern::MatchEnd(CurrentToken())) {
+        std::stringstream ss;
+        ss << "warning: invalid inheritance list, expected ')': ";
+        ss << (Finish() ? ToString(PreviousToken()) : ToString(CurrentToken()));
+        CompileMessage(LineString(), ss.str());
+        exit(EXIT_FAILURE);
+      }
+      TokenConstPtr end = GetToken();  // )
+      bases = MakeListExpr(start, end, baseClasses);
+    }
+
     // {
     if (!StmtPattern::ClassPattern::MatchBodyStart(CurrentToken())) {
       std::stringstream ss;
