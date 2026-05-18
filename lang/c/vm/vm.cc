@@ -64,6 +64,26 @@ bool VM::ReplaceEscapeStr(std::string &dst) {
   return true;
 }
 
+// Execute class initialization instructions (called by NewObject)
+void VM::RunClassInit() {
+  const Code &classCode = codes_[frame_->code];
+  const auto &insts = classCode.insts;
+
+  LOG_OUT << "RunClassInit: " << classCode.name << " has " << insts.size() << " instructions";
+
+  while (frame_->pc < insts.size()) {
+    const InstCall &inst = insts[frame_->pc];
+    LOG_OUT << "pc: " << frame_->pc << ", inst: " << GetInstStr(inst.inst) << ", offset: " << inst.offset;
+
+    // Execute instruction using handler
+    (this->*instHandlers_[inst.inst])(inst.offset);
+
+    frame_->pc++;
+  }
+
+  LOG_OUT << "RunClassInit completed for " << classCode.name;
+}
+
 Slot VM::ConvertConstType(ConstType type, const std::string &value) {
   Slot slot;
   switch (type) {
@@ -958,25 +978,61 @@ void VM::InstNewObject(ssize_t offset) {
   const Code &classCode = codes_[classCodeIndex];
   const std::string &className = classCode.name;
 
-  // 3. Create object (no frame needed, no class bytecode execution)
+  // 3. Create a frame to execute class initialization instructions
+  Frame initFrame;
+  initFrame.type = CodeClass;
+  initFrame.code = classCodeIndex;
+  initFrame.pc = 0;
+
+  // Initialize vars with initArgs (bind by attribute order)
+  // Use classCode.constants for default values if not provided
+  for (size_t i = 0; i < classCode.symbols.size(); ++i) {
+    Slot varSlot;
+    if (i < argsSize) {
+      // User provided value
+      varSlot = initArgs[i];
+    } else if (i < classCode.constants.size() && classCode.constants[i].type != End) {
+      // Use default value from constants
+      varSlot = ConvertConstType(classCode.constants[i].type, classCode.constants[i].value.str);
+    } else {
+      // No value - use default (void)
+      varSlot.type = SlotVoid;
+    }
+    initFrame.vars.emplace_back(varSlot);
+  }
+
+  // 4. Execute class initialization instructions
+  frames_.emplace_back(std::move(initFrame));
+  frame_ = &frames_.back();
+
+  LOG_OUT << "Executing class " << className << " initialization instructions, vars: " << frame_->vars.size();
+
+  // Execute all instructions in class bytecode
+  RunClassInit();
+
+  // 5. Get vars from the frame (before popping)
+  std::vector<Slot> classVars = frame_->vars;
+
+  // Pop frame after execution
+  frames_.pop_back();
+  frame_ = &frames_.back();
+
+  // 6. Create object from vars
   Object* obj = objectPool_.NewObject(className, classCodeIndex);
   Slot objSlot;
   objSlot.type = SlotObject;
   objSlot.value.addr = obj;
 
-  // 4. Bind initArgs to obj.attrs (by attribute definition order)
-  //    classCode.symbols[i] = attribute name
-  //    initArgs[i] = attribute value
-  LOG_OUT << "Binding " << argsSize << " attributes to " << className << " object";
-  for (size_t i = 0; i < argsSize && i < classCode.symbols.size(); ++i) {
+  // Copy vars to object attributes
+  for (size_t i = 0; i < classVars.size() && i < classCode.symbols.size(); ++i) {
     const std::string &attrName = classCode.symbols[i];
-    obj->attrs[attrName] = initArgs[i];
-    LOG_OUT << "  attr[" << i << "] " << attrName << " = " << ToString(initArgs[i]);
+    obj->attrs[attrName] = classVars[i];
+    LOG_OUT << "  attr[" << i << "] " << attrName << " = " << ToString(classVars[i]);
   }
 
-  // 5. Push object to stack
+  // 7. Push object to caller stack
   CurrentStack().emplace_back(objSlot);
-  LOG_OUT << "Created object: " << className << " with " << argsSize << " attributes (no constructor)";
+  LOG_OUT << "Created object: " << className << " with " << obj->attrs.size() << " attributes";
 }
 
 // Load attribute from object (obj.attr)

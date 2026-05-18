@@ -566,6 +566,7 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
   InstCall storeClassEarly = {.inst = Inst_StoreGlobal, .offset = classSymIndex, .lineno = lineno};
   AddInstruction(storeClassEarly);
 
+  size_t classCodeIndex = codes_.size();  // Save the index before pushing
   Code classCode{.type = CodeClass, .name = className};
   codeStack_.emplace(codes_.size());
   codes_.emplace_back(std::move(classCode));
@@ -576,12 +577,38 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
   // Collect class attributes (assignment statements like x = 0)
   std::vector<std::pair<std::string, ExprConstPtr>> classAttrs;
 
+  // First pass: process nested classes to register them in symbol table
+  // This allows attributes like `inner = Inner()` to reference nested classes
+  // Nested classes should be compiled at module level (code index 0), not inside parent class
+
+  // Save current codeStack state and switch to module level (code index 0)
+  std::stack<size_t> savedCodeStack = codeStack_;
+  while (codeStack_.size() > 1) {
+    codeStack_.pop();  // Pop to module level (code index 0)
+  }
+
+  for (size_t i = 0; i < classStmt.len; ++i) {
+    StmtConstPtr child = classStmt.body[i];
+    if (child != nullptr && child->type == StmtType_Class) {
+      // Compile nested class at module level
+      CompileClass(child);
+    }
+  }
+
+  // Restore original codeStack state
+  codeStack_ = savedCodeStack;
+
   for (size_t i = 0; i < classStmt.len; ++i) {
     StmtConstPtr child = classStmt.body[i];
     if (child == nullptr) {
       continue;
     }
     LOG_OUT << "class body[" << i << "]: " << ToString(child);
+
+    // Skip nested classes (already processed in first pass)
+    if (child->type == StmtType_Class) {
+      continue;
+    }
 
     // Attributes are Assignment statements (x = 0) or ExprStmt (x for no default)
     // Class attributes: collect into symbols and constants, no execution instructions
@@ -693,31 +720,49 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
 
   codeStack_.pop();
 
-  // No constructor function - class bytecode is pure metadata
-  // initializer directly binds attributes via NewObject, no constructor needed
+  // Class bytecode contains initialization instructions for attributes
+  // NewObject will execute these instructions to initialize attributes
 
   // Add constants for each attribute (in order, matching symbols)
   // Empty placeholder for attributes without default, actual value for those with default
-  Code &clsCode = codes_[codes_.size() - 1];
+  // Note: Use index-based access to avoid reference invalidation during nested class compilation
   for (const auto &attr : classAttrs) {
     if (attr.second != nullptr) {
-      // Has default value - compile it to constant
-      // We need to compile the expression to get its value
-      // For simplicity, handle literal expressions directly
+      // Has default value - compile it to constant or instruction
       if (attr.second->type == ExprType_Literal) {
+        // Literal: add to constants
         Constant cons;
         cons.type = static_cast<ConstType>(attr.second->expr.Literal.kind);
         cons.value.str = attr.second->expr.Literal.value->c_str();
-        clsCode.constants.emplace_back(cons);
+        codes_[classCodeIndex].constants.emplace_back(cons);
       } else {
-        // Non-literal default: would need to compile and execute
-        // For now, use empty placeholder (VM will handle)
-        clsCode.constants.emplace_back(Constant());
+        // Non-literal: compile as instruction (will be executed by NewObject)
+        codes_[classCodeIndex].constants.emplace_back(Constant());  // placeholder
       }
     } else {
       // No default value - empty placeholder
-      clsCode.constants.emplace_back(Constant());
+      codes_[classCodeIndex].constants.emplace_back(Constant());
     }
+  }
+
+  // Generate initialization instructions for non-literal attribute defaults
+  // These instructions will be executed by NewObject after creating the object
+  size_t attrIndex = 0;
+  for (const auto &attr : classAttrs) {
+    if (attr.second != nullptr && attr.second->type != ExprType_Literal) {
+      // Compile the expression and store to attribute
+      codeStack_.emplace(classCodeIndex);  // Switch to class code
+
+      // Compile the default value expression
+      CallExprHandler(attr.second);
+
+      // StoreLocal to the attribute index (vars[attrIndex] in VM)
+      InstCall storeAttr = {.inst = Inst_StoreLocal, .offset = static_cast<ssize_t>(attrIndex), .lineno = 0};
+      AddInstruction(storeAttr);
+
+      codeStack_.pop();  // Restore original code
+    }
+    attrIndex++;
   }
 
   // Save classAttrs info for initializer compilation
@@ -728,7 +773,7 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
   }
   classInfos_[className] = info;
 
-  LOG_OUT << "Class " << className << " compiled: " << classAttrs.size() << " attributes, no constructor";
+  LOG_OUT << "Class " << className << " compiled: " << classAttrs.size() << " attributes";
 
   return true;
 }

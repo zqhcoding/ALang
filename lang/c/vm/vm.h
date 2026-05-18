@@ -349,6 +349,8 @@ class VM {
 
   bool ReplaceEscapeStr(std::string &dst);
 
+  void RunClassInit();  // Execute class initialization instructions
+
   bool SkipFuncDefine(const InstCall &inst, size_t &funcDefDepth);
   Slot ApplyModuleInitializerOverride(const std::string &name, Slot slot);
   void SyncModuleAttr(const std::string &name, const Slot &slot);
