@@ -281,6 +281,7 @@ class VM {
   void InstStoreName(ssize_t offset);
   void InstLoadLocal(ssize_t offset);
   void InstStoreLocal(ssize_t offset);
+  void InstDeclareVar(ssize_t offset);
   void InstLoadGlobal(ssize_t offset);
   void InstStoreGlobal(ssize_t offset);
   void InstLoadIntrin(ssize_t offset);

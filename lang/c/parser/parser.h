@@ -64,6 +64,7 @@ class Parser {
 
   // Parse statement.
   StmtPtr ParseStmtExpr();
+  StmtPtr ParseTypeDecl();
   StmtPtr ParseAssign();
   StmtPtr ParseAugAssign();
   StmtPtr ParseReturn();

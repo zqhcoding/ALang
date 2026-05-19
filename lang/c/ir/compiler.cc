@@ -51,6 +51,11 @@ NsPtr Compiler::CompileExpr(NsConstPtr ns, StmtConstPtr stmt) {
   return nullptr;
 }
 
+NsPtr Compiler::CompileTypeDecl(NsConstPtr ns, StmtConstPtr stmt) {
+  LOG_OUT << ToString(stmt);
+  return nullptr;
+}
+
 NsPtr Compiler::CompileAssign(NsConstPtr ns, StmtConstPtr stmt) {
   LOG_OUT << ToString(stmt);
   return nullptr;

@@ -19,6 +19,7 @@ INSTRUCTION(LoadName)    // Load a value by name from symbol table.
 INSTRUCTION(StoreName)   // Store the value by name into symbol table.
 INSTRUCTION(LoadLocal)   // Load a value by offset in the function namespace.
 INSTRUCTION(StoreLocal)  // Store the value by offset in the function namespace.
+INSTRUCTION(DeclareVar)  // Declare variable without initialization (marks slot as declared).
 INSTRUCTION(LoadGlobal)  // Load a value by offset in global namespace.
 INSTRUCTION(StoreGlobal) // Store the value by offset in global namespace.
 INSTRUCTION(LoadIntrin)  // Load an intrinsic by offset.

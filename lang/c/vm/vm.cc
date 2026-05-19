@@ -203,6 +203,17 @@ void VM::InstLoadLocal(ssize_t offset) {
   LOG_OUT << "offset: " << offset << ", name: " << name;
   auto &slot = LocalVars()[offset];
   LOG_OUT << "load: " << ToString(slot);
+  // Check if variable is uninitialized (declared but not assigned).
+  if (slot.type == SlotInvalid || slot.type == SlotEnd) {
+    // Get line number from current instruction (pc-1 because pc was incremented before handler call)
+    int lineno = 0;
+    if (frame_->pc > 0 && frame_->pc <= insts().size()) {
+      lineno = insts()[frame_->pc - 1].lineno;
+    }
+    CompileMessage(filename(), lineno, 0,
+                   "error: variable '" + name + "' used before initialization.");
+    exit(EXIT_FAILURE);
+  }
   CurrentStack().emplace_back(slot);
 }
 
@@ -227,6 +238,18 @@ void VM::InstStoreLocal(ssize_t offset) {
   LocalVars()[offset] = slot;
   SyncModuleAttr(name, slot);
   CurrentStack().pop_back();
+}
+
+// Declare a variable without initialization.
+void VM::InstDeclareVar(ssize_t offset) {
+  const auto &name = LocalSyms()[offset];
+  LOG_OUT << "offset: " << offset << ", name: " << name;
+  // Ensure the slot exists and mark as declared but uninitialized.
+  if (offset >= static_cast<ssize_t>(LocalVars().size())) {
+    LocalVars().resize(offset + 1, Slot{.type = SlotInvalid});
+  }
+  // SlotInvalid marks the variable as declared but uninitialized.
+  LocalVars()[offset] = Slot{.type = SlotInvalid};
 }
 
 // Load a value by offset which stored before.

@@ -16,6 +16,7 @@
 
 STMT(Module)
 STMT(Expr)
+STMT(TypeDecl)
 STMT(Assign)
 STMT(AugAssign)
 STMT(Return)

@@ -70,6 +70,10 @@ typedef struct StmtNode {
       ExprConstPtr value{nullptr};
     } Expr;
     struct {
+      ExprConstPtr name{nullptr};
+      ExprConstPtr typeName{nullptr};
+    } TypeDecl;
+    struct {
       ExprConstPtr target{nullptr};
       ExprConstPtr value{nullptr};
     } Assign;

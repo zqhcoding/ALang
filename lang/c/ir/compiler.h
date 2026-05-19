@@ -55,6 +55,7 @@ class Compiler {
   // Compile statement.
   NsPtr CompileModule(NsConstPtr ns, StmtConstPtr stmt);
   NsPtr CompileExpr(NsConstPtr ns, StmtConstPtr stmt);
+  NsPtr CompileTypeDecl(NsConstPtr ns, StmtConstPtr stmt);
   NsPtr CompileAssign(NsConstPtr ns, StmtConstPtr stmt);
   NsPtr CompileAugAssign(NsConstPtr ns, StmtConstPtr stmt);
   NsPtr CompileReturn(NsConstPtr ns, StmtConstPtr stmt);

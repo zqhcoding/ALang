@@ -234,6 +234,17 @@ const std::string ToString(StmtConstPtr stmt) {
     case StmtType_Expr: {
       return "Expr";
     }
+    case StmtType_TypeDecl: {
+      std::string result = "TypeDecl{name=";
+      if (stmt->stmt.TypeDecl.name != nullptr) {
+        result += *stmt->stmt.TypeDecl.name->expr.Name.identifier;
+      }
+      result += ", type=";
+      if (stmt->stmt.TypeDecl.typeName != nullptr) {
+        result += ToString(stmt->stmt.TypeDecl.typeName);
+      }
+      return result + "}";
+    }
     case StmtType_Module: {
       return "Module";
     }

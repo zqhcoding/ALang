@@ -487,6 +487,18 @@ static inline StmtPtr MakeExprStmt(ExprConstPtr expr) {
   RETURN_AND_TRACE_STMT_NODE(stmt);
 }
 
+static inline StmtPtr MakeTypeDeclStmt(ExprConstPtr name, ExprConstPtr typeName) {
+  StmtPtr stmt = NewStmt();
+  stmt->type = StmtType_TypeDecl;
+  stmt->stmt.TypeDecl.name = name;
+  stmt->stmt.TypeDecl.typeName = typeName;
+  stmt->lineStart = name->lineStart;
+  stmt->lineEnd = typeName->lineEnd;
+  stmt->columnStart = name->columnStart;
+  stmt->columnEnd = typeName->columnEnd;
+  RETURN_AND_TRACE_STMT_NODE(stmt);
+}
+
 static inline StmtPtr MakeAssignStmt(ExprConstPtr target, ExprConstPtr value) {
   StmtPtr stmt = NewStmt();
   stmt->type = StmtType_Assign;

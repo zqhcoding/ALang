@@ -118,6 +118,7 @@ class Compiler {
   // Compile statement.
   bool CompileModule(StmtConstPtr stmt);
   bool CompileExpr(StmtConstPtr stmt);
+  bool CompileTypeDecl(StmtConstPtr stmt);
   bool CompileAssign(StmtConstPtr stmt);
   bool CompileAugAssign(StmtConstPtr stmt);
   bool CompileReturn(StmtConstPtr stmt);

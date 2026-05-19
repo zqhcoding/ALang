@@ -114,6 +114,37 @@ bool Compiler::CompileExpr(StmtConstPtr stmt) {
   return true;
 }
 
+bool Compiler::CompileTypeDecl(StmtConstPtr stmt) {
+  CHECK_IF_NULL(stmt);
+  LOG_OUT << ToString(stmt);
+  if (stmt->type != StmtType_TypeDecl) {
+    return false;
+  }
+  // Handle target (variable name).
+  const auto &name = stmt->stmt.TypeDecl.name;
+  const auto lineno = name->lineStart;
+  if (name->type != ExprType_Name) {
+    CompileMessage(parser_->filename(), lineno, name->columnStart, "error: type declaration requires a variable name.");
+    exit(EXIT_FAILURE);
+  }
+  const auto &varName = *name->expr.Name.identifier;
+  LOG_OUT << "type declaration: " << varName;
+  // Add to symbol pool (similar to assignment, but no value stored).
+  const auto index = FindSymbolIndex(varName);
+  if (index != -1) {
+    CompileMessage(parser_->filename(), lineno, name->columnStart,
+                   "error: variable '" + varName + "' already declared.");
+    exit(EXIT_FAILURE);
+  }
+  const auto symIndex = symbolPool(CurrentCodeIndex()).size();
+  symbolPool(CurrentCodeIndex()).emplace_back(varName);
+  LOG_OUT << "symbol index: " << symIndex;
+  // Generate instruction to mark variable as declared but uninitialized.
+  InstCall call = {.inst = Inst_DeclareVar, .offset = static_cast<ssize_t>(symIndex), .lineno = lineno};
+  AddInstruction(call);
+  return true;
+}
+
 bool Compiler::CompileAssign(StmtConstPtr stmt) {
   CHECK_IF_NULL(stmt);
   LOG_OUT << ToString(stmt);

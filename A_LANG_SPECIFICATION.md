@@ -2507,16 +2507,16 @@ label:
 goto label
 ```
 
-### 16.8 类型注解（部分实现）
+### 16.8 类型注解
 
-已实现的类型注解语法：
+类型注解语法：
 ```al
-x = 5 : int       # 值后注解 - 已实现
-x : int = 5       # 类型前置注解 - 已实现
-a : int           # 仅类型声明（无初始化）- 不支持
+x = 5 : int       # 值后注解
+x : int = 5       # 类型前置注解
+a : int           # 仅类型声明（无初始化，使用前必须赋值）
 
-function foo(a : int, b : float) { }  # 参数类型注解 - 已实现
-function foo() : str { }              # 返回类型注解 - 不支持
+function foo(a : int, b : float) { }  # 参数类型注解
+function foo() : str { }              # 返回类型注解 - 未支持
 ```
 
 ### 16.9 Set/Dict字面量

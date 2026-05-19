@@ -541,6 +541,36 @@ StmtPtr Parser::ParseStmtExpr() {
   return MakeExprStmt(value);
 }
 
+StmtPtr Parser::ParseTypeDecl() {
+  size_t reservedTokenPos = TokenPos();
+  ExprPtr name = ParseIdentifier();
+  if (name == nullptr) {
+    return nullptr;
+  }
+  // Check for type annotation (:)
+  if (CurrentToken() == nullptr || CurrentToken()->type != TokenType_Separator ||
+      CurrentToken()->data.sp != SpId_Colon) {
+    SetTokenPos(reservedTokenPos);
+    return nullptr;
+  }
+  RemoveToken();  // :
+  ExprPtr typeName = ParseExpr();
+  if (typeName == nullptr) {
+    std::stringstream ss;
+    ss << "warning: invalid type declaration, expected type name after ':': ";
+    ss << (Finish() ? ToString(PreviousToken()) : ToString(CurrentToken()));
+    CompileMessage(LineString(), ss.str());
+    exit(EXIT_FAILURE);
+  }
+  // Check that next token is not '=' (that would be an assignment with type annotation)
+  if (CurrentToken() != nullptr && CurrentToken()->type == TokenType_Operator &&
+      CurrentToken()->data.op == OpId_Assign) {
+    SetTokenPos(reservedTokenPos);
+    return nullptr;
+  }
+  return MakeTypeDeclStmt(name, typeName);
+}
+
 StmtPtr Parser::ParseAssign() {
   size_t reservedTokenPos = TokenPos();
   StmtPtr stmt = ParseStmtExpr();
@@ -1175,6 +1205,11 @@ StmtPtr Parser::ParserCode() {
   }
   // Return statement.
   StmtPtr stmt = ParseReturn();
+  if (stmt != nullptr || Finish()) {
+    return stmt;
+  }
+  // Type declaration statement (e.g., a : int) - must be before ParseAssign.
+  stmt = ParseTypeDecl();
   if (stmt != nullptr || Finish()) {
     return stmt;
   }

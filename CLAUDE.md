@@ -71,11 +71,12 @@ PYTHONPATH=build/py:py/python python py/python/check_api.py
 
 ## Language Feature Requirements
 
-**Type annotations must support both syntaxes:**
-- `a = 5 : int` (already supported)
-- `a : int = 5` (needs implementation)
+**Type annotations:**
+- `a = 5 : int` (value annotation after)
+- `a : int = 5` (type annotation before value)
+- `a : int` (type declaration without initialization; must assign before use, otherwise runtime error)
 
-**Nested function scope:**
+**Nested function scope - 未支持:**
 - Nested functions should be able to access outer scope variables
 - This requires compiler/VM scope chain implementation
 
@@ -148,11 +149,32 @@ Key syntax features:
 - `[ ]` creates arrays - `[42]` is a single-element array, `[]` is empty array
 - `()` is used for expression grouping and function calls
 - `[ ]` is used for subscript access: `arr[index]`
-- Type annotations: `n = 20 : int` (only this syntax is currently supported)
+- Type annotations: `n = 20 : int`, `n : int = 20`, `n : int` (all syntaxes supported)
 - Class initializer: `Point(x=5, y=3)` or `Point(5, 3)` - parentheses contain named or positional arguments
 - Tensor creation: `tensor([1, 2, 3])` - use `tensor()` function with array argument
 
 ## Recent Implementation Updates
+
+### Uninitialized Variable Type Declaration
+
+**Files modified:**
+- `lang/c/parser/stmt.list` - Added `StmtType_TypeDecl`
+- `lang/c/parser/ast_node.h` - Added `TypeDecl` struct
+- `lang/c/parser/parser.cc` - Added `ParseTypeDecl()` for `a : int` syntax
+- `lang/c/compiler/instruction.list` - Added `Inst_DeclareVar`
+- `lang/c/compiler/compiler.cc` - Implemented `CompileTypeDecl`
+- `lang/c/vm/vm.cc` - Added `InstDeclareVar` and runtime check for uninitialized variables
+
+**Supported:**
+- `a : int` - type declaration without initialization
+- Runtime error if variable used before assignment
+- Error messages now include correct line numbers
+
+### CompileMessage Line Number Fix
+
+**Files modified:**
+- `lang/c/vm/vm.h` - Added `GetCurrentLineno()` helper
+- `lang/c/vm/vm.cc` - All error messages now include proper line numbers
 
 ### Modulo Operator (%)
 
