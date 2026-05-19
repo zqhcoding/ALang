@@ -45,6 +45,11 @@ const char *_opStr[] = {
 };
 #undef OP
 
-const char *ToStr(const Op op) { return _opStr[op]; }
+const char *ToStr(const Op op) {
+  if (op < 0 || op >= Op_End) {
+    return "<invalid>";
+  }
+  return _opStr[op];
+}
 }  // namespace ops
 }  // namespace lang
