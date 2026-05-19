@@ -141,8 +141,9 @@ ExprPtr Parser::ParseMultiplicative() {
 
 ExprPtr Parser::ParseUnary() {
   // Check for unary operators: - (minus) and not (LogicalNot)
-  if (CurrentToken()->type == TokenType_Operator) {
-    if (CurrentToken()->data.op == OpId_Sub || CurrentToken()->data.op == OpId_LogicalNot) {
+  TokenConstPtr curTok = CurrentToken();
+  if (curTok != nullptr && curTok->type == TokenType_Operator) {
+    if (curTok->data.op == OpId_Sub || curTok->data.op == OpId_LogicalNot) {
       TokenConstPtr op = GetToken();  // consume operator
       ExprPtr operand = ParseUnary();  // recursive for nested unary
       if (operand == nullptr) {
@@ -241,14 +242,16 @@ ExprPtr Parser::ParseSubscript(ExprPtr entity) {
   ExprPtr sub = entity;
   while (ExprPattern::SubscriptPattern::Match(CurrentToken())) {
     // Expect '[' token
-    if (CurrentToken()->type == TokenType_Separator && CurrentToken()->data.sp == SpId_LeftBracket) {
+    TokenConstPtr curTok = CurrentToken();
+    if (curTok != nullptr && curTok->type == TokenType_Separator && curTok->data.sp == SpId_LeftBracket) {
       RemoveToken();  // consume '['
       ExprPtr index = ParseExpr();
       if (index == nullptr) {
         return nullptr;
       }
       // Expect ']' token
-      if (CurrentToken()->type != TokenType_Separator || CurrentToken()->data.sp != SpId_RightBracket) {
+      TokenConstPtr endTok = CurrentToken();
+      if (endTok == nullptr || endTok->type != TokenType_Separator || endTok->data.sp != SpId_RightBracket) {
         return nullptr;
       }
       RemoveToken();  // consume ']'
@@ -1085,7 +1088,8 @@ StmtPtr Parser::ParseImport() {
 
     // Check for '.' (import module.symbol)
     ExprConstPtr symbol_name = nullptr;
-    if (CurrentToken()->type == TokenType_Separator && CurrentToken()->data.sp == SpId_Dot) {
+    TokenConstPtr dotTok = CurrentToken();
+    if (dotTok != nullptr && dotTok->type == TokenType_Separator && dotTok->data.sp == SpId_Dot) {
       RemoveToken();  // .
       symbol_name = ParseIdentifier();
       if (symbol_name == nullptr) {
@@ -1098,7 +1102,8 @@ StmtPtr Parser::ParseImport() {
 
     // Check for 'as' keyword
     ExprConstPtr alias = nullptr;
-    if (CurrentToken()->type == TokenType_Keyword && CurrentToken()->data.kw == KwId_as) {
+    TokenConstPtr asTok = CurrentToken();
+    if (asTok != nullptr && asTok->type == TokenType_Keyword && asTok->data.kw == KwId_as) {
       RemoveToken();  // as
       alias = ParseIdentifier();
       if (alias == nullptr) {
@@ -1111,7 +1116,8 @@ StmtPtr Parser::ParseImport() {
 
     // Check for initializer list (e.g., import config(name="production", level=3))
     ExprConstPtr initializer_list = nullptr;
-    if (CurrentToken()->type == TokenType_Separator && CurrentToken()->data.sp == SpId_LeftParenthesis) {
+    TokenConstPtr parenTok = CurrentToken();
+    if (parenTok != nullptr && parenTok->type == TokenType_Separator && parenTok->data.sp == SpId_LeftParenthesis) {
       TokenConstPtr startTok = CurrentToken();  // Save start token (() without consuming
       RemoveToken();  // consume (
 

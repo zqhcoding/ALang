@@ -149,6 +149,10 @@ void VM::InstLoadConst(ssize_t offset) {
     CurrentStack().emplace_back(std::move(placeholder));
     return;
   }
+  if (offset < 0 || static_cast<size_t>(offset) >= consts().size()) {
+    CompileMessage(LineString(), "error: constant pool index " + std::to_string(offset) + " out of bounds (size=" + std::to_string(consts().size()) + ")");
+    exit(EXIT_FAILURE);
+  }
   const auto &cons = consts()[offset];
   CHECK_IF_NULL(cons.value.str);
   LOG_OUT << "offset: " << offset << ", value: " << cons.value.str << " (" << cons.type << ")";
@@ -157,6 +161,10 @@ void VM::InstLoadConst(ssize_t offset) {
 
 // Load a value by name which stored before.
 void VM::InstLoadName(ssize_t offset) {
+  if (offset < 0 || static_cast<size_t>(offset) >= LocalSyms().size()) {
+    CompileMessage(LineString(), "error: symbol pool index " + std::to_string(offset) + " out of bounds (size=" + std::to_string(LocalSyms().size()) + ")");
+    exit(EXIT_FAILURE);
+  }
   const auto &name = LocalSyms()[offset];
   LOG_OUT << "offset: " << offset << ", name: " << name;
   // Find the name from current frame and upper frames, one frame by one frame.
@@ -174,6 +182,10 @@ void VM::InstLoadName(ssize_t offset) {
 void VM::InstStoreName(ssize_t offset) {
   if (CurrentStack().empty()) {
     CompileMessage(LineString(), "error: stack is empty.\nfail to store name.");
+    exit(EXIT_FAILURE);
+  }
+  if (offset < 0 || static_cast<size_t>(offset) >= LocalSyms().size()) {
+    CompileMessage(LineString(), "error: symbol pool index " + std::to_string(offset) + " out of bounds (size=" + std::to_string(LocalSyms().size()) + ")");
     exit(EXIT_FAILURE);
   }
   const auto &name = LocalSyms()[offset];
@@ -199,8 +211,16 @@ void VM::InstStoreName(ssize_t offset) {
 
 // Load a value by offset which stored before.
 void VM::InstLoadLocal(ssize_t offset) {
+  if (offset < 0 || static_cast<size_t>(offset) >= LocalSyms().size()) {
+    CompileMessage(LineString(), "error: symbol pool index " + std::to_string(offset) + " out of bounds (size=" + std::to_string(LocalSyms().size()) + ")");
+    exit(EXIT_FAILURE);
+  }
   const auto &name = LocalSyms()[offset];
   LOG_OUT << "offset: " << offset << ", name: " << name;
+  if (offset >= static_cast<ssize_t>(LocalVars().size())) {
+    CompileMessage(LineString(), "error: variable index " + std::to_string(offset) + " out of bounds (vars size=" + std::to_string(LocalVars().size()) + ")");
+    exit(EXIT_FAILURE);
+  }
   auto &slot = LocalVars()[offset];
   LOG_OUT << "load: " << ToString(slot);
   // Check if variable is uninitialized (declared but not assigned).
@@ -223,9 +243,16 @@ void VM::InstStoreLocal(ssize_t offset) {
     CompileMessage(LineString(), "error: stack is empty.\nfail to store local.");
     exit(EXIT_FAILURE);
   }
+  if (offset < 0 || static_cast<size_t>(offset) >= LocalSyms().size()) {
+    CompileMessage(LineString(), "error: symbol pool index " + std::to_string(offset) + " out of bounds (size=" + std::to_string(LocalSyms().size()) + ")");
+    exit(EXIT_FAILURE);
+  }
   auto slot = CurrentStack().back();
   const auto &name = LocalSyms()[offset];
   slot = ApplyModuleInitializerOverride(name, slot);
+  if (offset >= static_cast<ssize_t>(LocalVars().size())) {
+    LocalVars().resize(offset + 1, Slot{.type = SlotInvalid});
+  }
   if (!LocalVars().empty() && LocalVars()[0].type == SlotObject) {
     Object *obj = static_cast<Object *>(LocalVars()[0].value.addr);
     if (obj != nullptr && obj->attrs.find(name) != obj->attrs.end() &&
@@ -268,8 +295,16 @@ void VM::InstLoadGlobal(ssize_t offset) {
       return;
     }
   }
+  if (offset < 0 || static_cast<size_t>(offset) >= GlobalSyms().size()) {
+    CompileMessage(LineString(), "error: global symbol pool index " + std::to_string(offset) + " out of bounds (size=" + std::to_string(GlobalSyms().size()) + ")");
+    exit(EXIT_FAILURE);
+  }
   const auto &name = GlobalSyms()[offset];
   LOG_OUT << "offset: " << offset << "/" << GlobalVars().size() << ", name: " << name;
+  if (offset >= static_cast<ssize_t>(GlobalVars().size())) {
+    CompileMessage(LineString(), "error: global variable index " + std::to_string(offset) + " out of bounds (vars size=" + std::to_string(GlobalVars().size()) + ")");
+    exit(EXIT_FAILURE);
+  }
   auto *slot = &GlobalVars()[offset];
   LOG_OUT << "load: " << ToString(*slot);
   if (slot->type == SlotInvalid || slot->type == SlotEnd) {
@@ -300,11 +335,18 @@ void VM::InstStoreGlobal(ssize_t offset) {
       return;
     }
   }
+  if (offset < 0 || static_cast<size_t>(offset) >= GlobalSyms().size()) {
+    CompileMessage(LineString(), "error: global symbol pool index " + std::to_string(offset) + " out of bounds (size=" + std::to_string(GlobalSyms().size()) + ")");
+    exit(EXIT_FAILURE);
+  }
   const auto &name = GlobalSyms()[offset];
   LOG_OUT << "offset: " << offset << ", name: " << name;
   if (CurrentStack().empty()) {
     CompileMessage(LineString(), "error: stack is empty.\nfail to store global.");
     exit(EXIT_FAILURE);
+  }
+  if (offset >= static_cast<ssize_t>(GlobalVars().size())) {
+    GlobalVars().resize(offset + 1, Slot{.type = SlotInvalid});
   }
   GlobalVars()[offset] = std::move(CurrentStack().back());
   CurrentStack().pop_back();
@@ -917,6 +959,10 @@ void VM::InstJump(ssize_t offset) {
 void VM::InstStdCin(ssize_t offset) {
 #if 0
   Slot *slot = nullptr;
+  if (offset < 0 || static_cast<size_t>(offset) >= LocalSyms().size()) {
+    CompileMessage(LineString(), "error: symbol pool index " + std::to_string(offset) + " out of bounds (size=" + std::to_string(LocalSyms().size()) + ")");
+    exit(EXIT_FAILURE);
+  }
   const auto &name = LocalSyms()[offset];
   LOG_OUT << "offset: " << offset << ", name: " << name;
   auto iter = names().find(name);
@@ -1087,6 +1133,10 @@ void VM::InstNewObject(ssize_t offset) {
 
 // Load attribute from object (obj.attr)
 void VM::InstLoadAttr(ssize_t offset) {
+  if (offset < 0 || static_cast<size_t>(offset) >= LocalSyms().size()) {
+    CompileMessage(LineString(), "error: symbol pool index " + std::to_string(offset) + " out of bounds (size=" + std::to_string(LocalSyms().size()) + ")");
+    exit(EXIT_FAILURE);
+  }
   const std::string &attrName = LocalSyms()[offset];
   LOG_OUT << "offset: " << offset << ", attrName: " << attrName;
 
@@ -1142,6 +1192,10 @@ void VM::InstLoadAttr(ssize_t offset) {
 // Store attribute to object (obj.attr = val)
 // Stack order: [value, object] with object on top
 void VM::InstStoreAttr(ssize_t offset) {
+  if (offset < 0 || static_cast<size_t>(offset) >= LocalSyms().size()) {
+    CompileMessage(LineString(), "error: symbol pool index " + std::to_string(offset) + " out of bounds (size=" + std::to_string(LocalSyms().size()) + ")");
+    exit(EXIT_FAILURE);
+  }
   const std::string &attrName = LocalSyms()[offset];
   LOG_OUT << "offset: " << offset << ", attrName: " << attrName;
 

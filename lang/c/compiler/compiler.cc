@@ -2661,14 +2661,22 @@ void Compiler::Dump() {
         case Inst_StoreName:
         case Inst_LoadLocal:
         case Inst_StoreLocal: {
-          std::cout << inst.offset << " (" << symbolPool(codeIndex)[inst.offset] << ')';
+          if (inst.offset >= 0 && static_cast<size_t>(inst.offset) < symbolPool(codeIndex).size()) {
+            std::cout << inst.offset << " (" << symbolPool(codeIndex)[inst.offset] << ')';
+          } else {
+            std::cout << inst.offset << " (out of bounds: symbol pool size=" << symbolPool(codeIndex).size() << ")";
+          }
           break;
         }
         case Inst_LoadGlobal:
         case Inst_StoreGlobal:
         case Inst_LoadIntrin: {
           LOG_OUT << "size: " << symbolPool(0).size() << ", index: " << inst.offset;
-          std::cout << inst.offset << " (" << symbolPool(0)[inst.offset] << ')';
+          if (inst.offset >= 0 && static_cast<size_t>(inst.offset) < symbolPool(0).size()) {
+            std::cout << inst.offset << " (" << symbolPool(0)[inst.offset] << ')';
+          } else {
+            std::cout << inst.offset << " (out of bounds: global symbol pool size=" << symbolPool(0).size() << ")";
+          }
           break;
         }
         case Inst_LoadOps: {
@@ -2676,7 +2684,11 @@ void Compiler::Dump() {
           break;
         }
         case Inst_StdCin: {
-          std::cout << inst.offset << " (" << symbolPool(codeIndex)[inst.offset] << ')';
+          if (inst.offset >= 0 && static_cast<size_t>(inst.offset) < symbolPool(codeIndex).size()) {
+            std::cout << inst.offset << " (" << symbolPool(codeIndex)[inst.offset] << ')';
+          } else {
+            std::cout << inst.offset << " (out of bounds: symbol pool size=" << symbolPool(codeIndex).size() << ")";
+          }
           break;
         }
         case Inst_JumpTrue:
@@ -2724,14 +2736,19 @@ void Compiler::Dump() {
         }
         case Inst_LoadConst: {
           std::cout << inst.offset << " (";
-          const auto &cons = constantPool(codeIndex)[inst.offset];
-          if (cons.type == ConstType_str) {
-            std::cout << "'";
-          }
-          CHECK_IF_NULL(cons.value.str);
-          std::cout << ConvertEscapeString(std::string(cons.value.str));
-          if (cons.type == ConstType_str) {
-            std::cout << "'";
+          if (inst.offset >= 0 && static_cast<size_t>(inst.offset) < constantPool(codeIndex).size()) {
+            const auto &cons = constantPool(codeIndex)[inst.offset];
+            if (cons.type == ConstType_str) {
+              std::cout << "'";
+            }
+            if (cons.value.str != nullptr) {
+              std::cout << ConvertEscapeString(std::string(cons.value.str));
+            }
+            if (cons.type == ConstType_str) {
+              std::cout << "'";
+            }
+          } else {
+            std::cout << "out of bounds";
           }
           std::cout << ')';
           break;
@@ -2742,7 +2759,11 @@ void Compiler::Dump() {
         }
         case Inst_LoadAttr:
         case Inst_StoreAttr: {
-          std::cout << inst.offset << " (" << symbolPool(codeIndex)[inst.offset] << ')';
+          if (inst.offset >= 0 && static_cast<size_t>(inst.offset) < symbolPool(codeIndex).size()) {
+            std::cout << inst.offset << " (" << symbolPool(codeIndex)[inst.offset] << ')';
+          } else {
+            std::cout << inst.offset << " (out of bounds: symbol pool size=" << symbolPool(codeIndex).size() << ")";
+          }
           break;
         }
         default:
