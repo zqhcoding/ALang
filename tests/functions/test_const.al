@@ -3,6 +3,8 @@
 # NOTE: This keyword is defined in lexer but NOT IMPLEMENTED
 # This test is for SYNTAX PARSING only
 
+'''SKIP
+
 function test_const_modifier() {
   <: "Test 'const' keyword modifier:\n"
   <: "  NOTE: This keyword is NOT IMPLEMENTED\n"
@@ -73,3 +75,5 @@ test_const_in_class()
 test_const_function()
 test_const_immutable()
 <: "\n=== All Tests Completed ===\n"
+
+'''

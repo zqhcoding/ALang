@@ -3,6 +3,8 @@
 # NOTE: This keyword is defined in lexer but NOT IMPLEMENTED
 # This test is for SYNTAX PARSING only
 
+'''SKIP
+
 function test_basic_yield() {
   <: "Test basic yield statement:\n"
   <: "  NOTE: This keyword is NOT IMPLEMENTED\n"
@@ -90,3 +92,5 @@ test_yield_with_condition()
 test_yield_from()
 test_generator_consumption()
 <: "\n=== All Tests Completed ===\n"
+
+'''

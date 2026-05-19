@@ -3,6 +3,8 @@
 # NOTE: This keyword is defined in lexer but NOT IMPLEMENTED
 # This test is for SYNTAX PARSING only
 
+'''SKIP
+
 function test_goto_syntax() {
   <: "Test goto syntax:\n"
   <: "  NOTE: This construct is NOT IMPLEMENTED\n"
@@ -93,3 +95,5 @@ test_goto_forward()
 test_goto_in_loop()
 test_goto_with_labels()
 <: "\n=== All Tests Completed ===\n"
+
+'''

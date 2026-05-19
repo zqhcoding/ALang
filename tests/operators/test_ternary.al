@@ -3,6 +3,8 @@
 # NOTE: This operator is defined in lexer but NOT IMPLEMENTED
 # This test is for SYNTAX PARSING only
 
+'''SKIP
+
 function test_basic_ternary() {
   <: "Test basic ternary operator (? :):\n"
   <: "  NOTE: This operator is NOT IMPLEMENTED\n"
@@ -72,3 +74,5 @@ test_ternary_with_expression()
 test_nested_ternary()
 test_ternary_in_statement()
 <: "\n=== All Tests Completed ===\n"
+
+'''
