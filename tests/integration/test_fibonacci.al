@@ -2,6 +2,7 @@
 # Test Fibonacci as comprehensive example
 
 function fibonacci_recursive(n) {
+  <: f"  fib_recursive({n})\n"
   if n <= 1 {
     return n
   }
@@ -9,6 +10,7 @@ function fibonacci_recursive(n) {
 }
 
 function fibonacci_iterative(n) {
+  <: f"  fib_iterative({n})\n"
   if n <= 1 {
     return n
   }
@@ -94,11 +96,23 @@ function test_fib_performance() {
 function test_fib_memoization() {
   <: "\nTest Fibonacci with memoization pattern:\n"
 
-  # NOTE: Nested function closure scope is NOT supported yet
-  # This test uses iterative approach instead
-  # See CLAUDE.md "Known Test Failures" section for details
+  # Simulated memoization using array
+  memo = [0, 1, 0, 0, 0, 0, 0, 0, 0, 0]
 
-  <: "  PASS: memoization test skipped (closure not implemented)\n"
+  function fib_memo(n) {
+    if memo[n] != 0 || n <= 1 {
+      return memo[n]
+    }
+    memo[n] = fib_memo(n - 1) + fib_memo(n - 2)
+    return memo[n]
+  }
+
+  result = fib_memo(9)
+  <: f"  fib_memo(9) = {result}\n"
+
+  if result == 34 {
+    <: "  PASS: memoization pattern\n"
+  }
 }
 
 function test_fib_in_class() {

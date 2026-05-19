@@ -69,7 +69,7 @@ function test_multi_value_return() {
   graph multi(x, y) {
     a = ops.relu(x)
     b = ops.gelu(y)
-    return [a, b]
+    return (a, b)
   }
 
   <: "  PASS: multi-value return\n"
