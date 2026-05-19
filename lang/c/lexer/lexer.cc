@@ -335,8 +335,8 @@ const Token Lexer::TokenInLine() {
   // Not match any excepted token, return a invalid token and move on.
   LOG_OUT << "Not match any excepted token, line: " << line_ << ", column: " << column_;
   Token invalidToken = Token{.type = TokenType_End};
-  if (!IsLineEnd()) {
-    invalidToken.name = line_.at(column_);
+  if (!IsLineEnd() && column_ < line_.length()) {
+    invalidToken.name = line_[column_];
   }
   SetLineInfo(&invalidToken);
   ++column_;

@@ -29,7 +29,12 @@ const char *_typesStr[] = {
 };
 #undef TYPE
 
-const char *ToStr(LtId ltid) { return _typesStr[ltid]; }
+const char *ToStr(LtId ltid) {
+  if (ltid < 0 || ltid >= LiteralId_End) {
+    return "<invalid>";
+  }
+  return _typesStr[ltid];
+}
 
 std::unordered_set<char> _decimal = {
   '0', '1', '2', '3', '4', '5', '6', '7', '8', '9',

@@ -97,6 +97,11 @@ const char *_keywordsStr[] = {
 #undef VA_NARGS
 #undef VA_NARGS_
 
-const char *ToStr(KwId kwid) { return _keywordsStr[kwid]; }
+const char *ToStr(KwId kwid) {
+  if (kwid < 0 || kwid >= KwId_End) {
+    return "<invalid>";
+  }
+  return _keywordsStr[kwid];
+}
 }  // namespace lexer
 }  // namespace lang

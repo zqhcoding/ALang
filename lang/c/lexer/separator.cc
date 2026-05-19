@@ -51,6 +51,11 @@ Token TraverseSpTable(const char *start) {
   return Token{.type = TokenType_End};
 }
 
-const char *ToStr(SpId spid) { return _separators[spid].name; }
+const char *ToStr(SpId spid) {
+  if (spid < 0 || spid >= SpId_End) {
+    return "<invalid>";
+  }
+  return _separators[spid].name;
+}
 }  // namespace lexer
 }  // namespace lang

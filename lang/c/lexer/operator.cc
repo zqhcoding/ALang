@@ -64,6 +64,11 @@ const char *_operatorsStr[] = {
 };
 #undef OPERATOR
 
-const char *ToStr(OpId opid) { return _operatorsStr[opid]; }
+const char *ToStr(OpId opid) {
+  if (opid < 0 || opid >= OpId_End) {
+    return "<invalid>";
+  }
+  return _operatorsStr[opid];
+}
 }  // namespace lexer
 }  // namespace lang
