@@ -22,7 +22,7 @@ for category in basic operators control_flow functions array string class module
         echo "Running tests in: $category"
         echo "-----------------------------------------"
 
-        for test_file in "$subdir"/*.al; do
+        for test_file in "$subdir"/test_*.al; do
             if [ -f "$test_file" ]; then
                 test_name=$(basename "$test_file")
                 TOTAL_TESTS=$((TOTAL_TESTS + 1))

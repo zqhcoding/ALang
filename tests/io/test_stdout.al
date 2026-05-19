@@ -2,7 +2,7 @@
 # Test standard output operator <: (stdout)
 
 function test_basic_output() {
-  <: "Test basic output <: :\n"
+  print("Test basic output <: :\n")  #  print() is a built-in function, as well as <: (stdout)
 
   # Output string
   <: "  hello world\n"

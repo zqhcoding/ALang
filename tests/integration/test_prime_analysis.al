@@ -1,4 +1,4 @@
-#!alang
+#!al
 # Complete Example: Prime Number Analysis Tool
 # Demonstrates: functions, recursion, loops, conditions, mathematical operations
 
