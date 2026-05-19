@@ -70,13 +70,13 @@ function test_output_bool() {
 function test_output_array() {
   <: "\nTest output array:\n"
 
-  <: (1, 2, 3)
+  <: [1, 2, 3]
   <: "\n"
 
-  <: ()
+  <: []
   <: " (empty array)\n"
 
-  <: ("a", "b", "c")
+  <: ["a", "b", "c"]
   <: "\n"
 
   <: "  PASS: array output\n"
