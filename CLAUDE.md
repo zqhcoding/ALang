@@ -202,12 +202,21 @@ Key syntax features:
 - 89 test files created covering all syntax features
 - Tests for unimplemented features kept as "syntax parsing tests"
 
-### Known Test Failures (20 failing tests)
+### Known Test Failures (19 failing tests)
 
-**Major categories:**
-1. **Function parameter type annotations** - `function foo(a : int)` not supported by parser
-2. **Variable type annotation syntax** - `a : int = 5` not supported (only `a = 5 : int` works)
-3. **F-string escaped quotes** - `\"` inside f-strings causes parser errors
-4. **Nested function scope** - Inner functions cannot access outer scope variables
-5. **Parentheses for grouping** - `(expr)` parsed as array, not expression grouping (this is intentional design)
-6. **Unimplemented features** - bitwise ops, ternary, goto, inline, static, const, yield, inheritance, exceptions
+**Unimplemented features (tests remain as feature guards):**
+1. **Bitwise operators** - `&`, `|`, `^`, `<<`, `>>` not implemented
+2. **Ternary operator** - `condition ? a : b` not implemented
+3. **Goto/labels** - `goto label` and `label:` not implemented
+4. **Const keyword** - `const x = 5` parsed but not enforced
+5. **Yield keyword** - `yield value` not implemented
+6. **Module imports** - Full import system not implemented (basic import works)
+7. **IO types** - Limited I/O functionality
+8. **Exception handling** - `try/catch/throw` not implemented
+9. **Graph return** - Complex graph return scenarios not fully implemented
+10. **Error handling** - Runtime/syntax/type error tests expect specific error behavior
+
+**Implementation limitations (tests remain as feature guards):**
+1. **Nested function closure scope** - Inner functions cannot access outer scope variables (e.g., fib_memo cannot access outer memo array)
+2. **Nested class instantiation** - Inner classes cannot be instantiated from outer class methods without scope resolution (e.g., `Product()` in `Factory.create_products()`)
+3. **Multiple inheritance** - `class C(A, B)` syntax parsed but not implemented

@@ -2470,13 +2470,19 @@ left_shift = a << b
 right_shift = a >> b
 ```
 
-### 16.4 类继承
+### 16.4 类继承（已实现）
+
+类继承已实现，支持单继承和方法覆盖：
 
 ```al
 class Child(Parent) {
-  # 继承语法
+  # 继承语法 - 已实现
 }
 ```
+
+**未实现的继承特性：**
+- 多重继承：`class C(A, B)` - 仅语法解析
+- `super` 关键字：调用父类方法
 
 ### 16.5 静态/内联/常量修饰符
 
@@ -2501,11 +2507,16 @@ label:
 goto label
 ```
 
-### 16.8 类型注解
+### 16.8 类型注解（部分实现）
 
+已实现的类型注解语法：
 ```al
-x : int = 5
-function foo(a : int, b : float) : str { }
+x = 5 : int       # 值后注解 - 已实现
+x : int = 5       # 类型前置注解 - 已实现
+a : int           # 仅类型声明（无初始化）- 不支持
+
+function foo(a : int, b : float) { }  # 参数类型注解 - 已实现
+function foo() : str { }              # 返回类型注解 - 不支持
 ```
 
 ### 16.9 Set/Dict字面量
@@ -2513,6 +2524,41 @@ function foo(a : int, b : float) : str { }
 ```al
 set_literal = {1, 2, 3}
 dict_literal = {"key": "value"}
+```
+
+---
+
+## 16.10 实现限制
+
+以下功能存在实现限制，测试用例作为特性看护保留：
+
+### 嵌套函数闭包作用域
+
+嵌套函数无法访问外部作用域变量：
+```al
+memo = [0, 1, 0, 0]
+function fib_memo(n) {
+  return memo[n]  # memo 无法访问，报错
+}
+```
+
+### 嵌套类实例化
+
+内部类无法从外部类方法中直接实例化（需要作用域解析）：
+```al
+class Factory {
+  class Product { id = 0 }
+  function create_products() {
+    p = Product()  # Product 无法访问，报错
+  }
+}
+```
+
+### 多重继承
+
+仅支持语法解析，运行时不实现：
+```al
+class C(A, B) { }  # 语法正确，但不继承A和B
 ```
 
 ---
