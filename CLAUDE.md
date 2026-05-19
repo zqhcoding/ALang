@@ -42,6 +42,7 @@ PYTHONPATH=build/py:py/python python py/python/check_api.py
 - Review staged changes with `git diff --cached` before committing
 - **Each subtask completion requires its own git commit** - do not batch multiple subtasks into one commit
 - Commit after verifying the fix works, before moving to the next subtask
+- **NEVER use git push** - Do not push to remote repository unless explicitly asked by the user
 
 ## Development Workflow Rules
 
