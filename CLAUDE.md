@@ -242,7 +242,7 @@ Key syntax features:
 - 89 test files created covering all syntax features
 - Tests for unimplemented features kept as "syntax parsing tests"
 
-### Known Test Failures (19 failing tests)
+### Known Test Failures (18 failing tests)
 
 **Unimplemented features (tests remain as feature guards):**
 1. **Bitwise operators** - `&`, `|`, `^`, `<<`, `>>` not implemented
@@ -251,10 +251,15 @@ Key syntax features:
 4. **Const keyword** - `const x = 5` parsed but not enforced
 5. **Yield keyword** - `yield value` not implemented
 6. **Module imports** - Full import system not implemented (basic import works)
-7. **IO types** - Limited I/O functionality
-8. **Exception handling** - `try/catch/throw` not implemented
-9. **Graph return** - Complex graph return scenarios not fully implemented
-10. **Error handling** - Runtime/syntax/type error tests expect specific error behavior
+7. **Exception handling** - `try/catch/throw` not implemented
+
+**Expected failures (tests error handling):**
+- `error/test_return_type_error.al` - Tests return type mismatch error
+- `error/test_return_type_missing.al` - Tests missing return statement error
+- `error/test_runtime_error.al` - Tests runtime error detection
+- `error/test_syntax_error.al` - Tests syntax error detection
+- `error/test_type_error.al` - Tests type mismatch handling
+- `error/test_uninit_var.al` - Tests uninitialized variable error
 
 **Implementation limitations (tests remain as feature guards):**
 1. **Nested function closure scope** - Inner functions cannot access outer scope variables (e.g., fib_memo cannot access outer memo array)
