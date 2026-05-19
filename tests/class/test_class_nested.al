@@ -89,7 +89,7 @@ function test_nested_class_instances() {
       p2 = Product()
       p1.id = 1
       p2.id = 2
-      return (p1, p2)
+      return [p1, p2]
     }
   }
 

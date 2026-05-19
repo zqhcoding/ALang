@@ -2,7 +2,6 @@
 # Test Fibonacci as comprehensive example
 
 function fibonacci_recursive(n) {
-  <: f"  fib_recursive({n})\n"
   if n <= 1 {
     return n
   }
@@ -10,7 +9,6 @@ function fibonacci_recursive(n) {
 }
 
 function fibonacci_iterative(n) {
-  <: f"  fib_iterative({n})\n"
   if n <= 1 {
     return n
   }
