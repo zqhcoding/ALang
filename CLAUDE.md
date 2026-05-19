@@ -75,6 +75,7 @@ PYTHONPATH=build/py:py/python python py/python/check_api.py
 - `a = 5 : int` (value annotation after)
 - `a : int = 5` (type annotation before value)
 - `a : int` (type declaration without initialization; must assign before use, otherwise runtime error)
+- `function foo() : int` (return type annotation; runtime type checking)
 
 **Nested function scope - 未支持:**
 - Nested functions should be able to access outer scope variables
@@ -169,6 +170,23 @@ Key syntax features:
 - `a : int` - type declaration without initialization
 - Runtime error if variable used before assignment
 - Error messages now include correct line numbers
+
+### Function Return Type Annotation
+
+**Files modified:**
+- `lang/c/parser/ast_node.h` - Added `returnType` field to Function struct
+- `lang/c/parser/stmt.h` - Updated `MakeFunctionStmt` with returnType parameter
+- `lang/c/parser/parser.cc` - Parse return type annotation in `ParseFunctionDef`
+- `lang/c/compiler/compiler.h` - Added `returnType` field to Code struct
+- `lang/c/compiler/compiler.cc` - Compile return type from AST to Code
+- `lang/c/vm/vm.h` - Added `GetSlotTypeFromName` helper function
+- `lang/c/vm/vm.cc` - Return type checking in `InstReturnVal`
+
+**Supported:**
+- `function foo() : int { return 42 }` - Return type annotation
+- Runtime type mismatch error if return value doesn't match declared type
+- Non-void function must return value (error if missing return statement)
+- Supported types: int, float, bool, string, void
 
 ### CompileMessage Line Number Fix
 
