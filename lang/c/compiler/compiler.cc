@@ -568,6 +568,7 @@ bool Compiler::CompileFunction(StmtConstPtr stmt) {
 
   if (!singleFunctionMode_) {
     codeStack_.pop();
+    outerScopeSymbols_.clear();  // Clear for next code unit
     // Store the function with name.
     InstCall storeFunc = {.inst = Inst_StoreGlobal, .offset = funcSymIndex, .lineno = lineno};
     AddInstruction(storeFunc);
@@ -696,7 +697,29 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
     }
   }
 
-  // Second pass: add attributes to symbols first (so initializer args match attribute order)
+  // Pre-register nested class names to parent class symbol pool
+  // This allows methods to find nested classes in scope chain
+  for (const auto &nestedName : nestedClassNames) {
+    ssize_t nestedSymIndex = FindStringPoolIndex(symbolPool(classCodeIndex), nestedName);
+    if (nestedSymIndex == -1) {
+      symbolPool(classCodeIndex).emplace_back(nestedName);
+      declaredClasses_.insert(nestedName);  // Track nested class definition
+      LOG_OUT << "Pre-register nested class: " << nestedName << " in parent class symbols";
+    }
+  }
+
+  // Second pass: compile nested classes BEFORE methods
+  // This ensures nested class slots are stored before method closure is captured
+  for (size_t i = 0; i < classStmt.len; ++i) {
+    StmtConstPtr child = classStmt.body[i];
+    if (child != nullptr && child->type == StmtType_Class) {
+      // Compile nested class within parent class code (lexical scope)
+      // This generates Inst_DefineClass + Inst_StoreLocal
+      CompileClass(child);
+    }
+  }
+
+  // Third pass: add attributes to symbols first (so initializer args match attribute order)
   for (size_t i = 0; i < classStmt.len; ++i) {
     StmtConstPtr child = classStmt.body[i];
     if (child == nullptr) {
@@ -704,7 +727,7 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
     }
     LOG_OUT << "class body[" << i << "]: " << ToString(child);
 
-    // Skip nested classes (will be added after attributes)
+    // Skip nested classes (already compiled in second pass)
     if (child->type == StmtType_Class) {
       continue;
     }
@@ -818,16 +841,6 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
     }
   }
 
-  // Third pass: compile nested classes after attributes are added
-  // This ensures symbols order: attributes first, then nested classes
-  for (size_t i = 0; i < classStmt.len; ++i) {
-    StmtConstPtr child = classStmt.body[i];
-    if (child != nullptr && child->type == StmtType_Class) {
-      // Compile nested class within parent class code (lexical scope)
-      CompileClass(child);
-    }
-  }
-
   codeStack_.pop();
 
   // Class bytecode contains initialization instructions for attributes
@@ -844,14 +857,21 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
     attrDefaults[attr.first] = attr.second;
   }
 
-  // Add constants in symbols order (only for attributes, skip nested classes and methods)
-  // Nested classes are identified by being in declaredClasses_ and in this class's symbols
+  // Add constants in symbols order (MUST maintain index alignment: constants[i] corresponds to symbols[i])
+  // Nested classes and methods have empty placeholders, attributes have their default values
+  // Use importedStringPool_ for stable string storage
+  static const std::string emptyStr = "";
+
   for (const auto &sym : classSymbols) {
     // Check if this symbol is a nested class
     bool isNestedClass = declaredClasses_.count(sym) > 0 &&
                          std::find(nestedClassNames.begin(), nestedClassNames.end(), sym) != nestedClassNames.end();
     if (isNestedClass) {
-      // Nested class: skip constant (no default value)
+      // Nested class: add placeholder constant to maintain index alignment
+      Constant placeholder;
+      placeholder.type = End;
+      placeholder.value.str = emptyStr.c_str();  // Valid pointer to stable empty string
+      codes_[classCodeIndex].constants.emplace_back(placeholder);
       continue;
     }
 
@@ -867,13 +887,16 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
         codes_[classCodeIndex].constants.emplace_back(cons);
       } else {
         // Non-literal: compile as instruction (will be executed by NewObject)
-        codes_[classCodeIndex].constants.emplace_back(Constant());  // placeholder
+        Constant placeholder;
+        placeholder.type = End;
+        placeholder.value.str = emptyStr.c_str();
+        codes_[classCodeIndex].constants.emplace_back(placeholder);
       }
     } else {
       // Attribute without default or non-literal: placeholder with valid type
       Constant placeholder;
-      placeholder.type = End;           // Use End type for placeholder
-      placeholder.value.str = "";      // Empty string (valid pointer)
+      placeholder.type = End;
+      placeholder.value.str = emptyStr.c_str();
       codes_[classCodeIndex].constants.emplace_back(placeholder);
     }
   }
@@ -881,10 +904,15 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
   // Generate initialization instructions for non-literal attribute defaults
   // These instructions will be executed by NewObject after creating the object
   // IMPORTANT: Use symbol index, not attribute index (nested classes also occupy symbols)
+  // NOTE: We're already in class code context (codeStack_.top() == classCodeIndex), no need to push again
+  bool alreadyInClassContext = (codeStack_.top() == classCodeIndex);
+
   for (const auto &attr : classAttrs) {
     if (attr.second != nullptr && attr.second->type != ExprType_Literal) {
       // Compile the expression and store to attribute
-      codeStack_.emplace(classCodeIndex);  // Switch to class code
+      if (!alreadyInClassContext) {
+        codeStack_.emplace(classCodeIndex);  // Switch to class code
+      }
 
       // Find the symbol index for this attribute (account for nested classes in symbols)
       ssize_t symIndex = FindSymbolIndex(attr.first);
@@ -901,7 +929,9 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
       InstCall storeAttr = {.inst = Inst_StoreLocal, .offset = symIndex, .lineno = 0};
       AddInstruction(storeAttr);
 
-      codeStack_.pop();  // Restore original code
+      if (!alreadyInClassContext) {
+        codeStack_.pop();  // Restore original code
+      }
     }
   }
 
@@ -912,7 +942,11 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
     info.attrDefaults.emplace_back(attr.second);
   }
   info.baseClassNames = classCode.baseClassNames;
+  info.nestedClassNames = nestedClassNames;  // Store nested class names
+  info.classCodeIndex = classCodeIndex;      // Store code index
   classInfos_[className] = info;
+
+  outerScopeSymbols_.clear();  // Clear for next code unit
 
   LOG_OUT << "Class " << className << " compiled: " << classAttrs.size() << " attributes";
 
@@ -2032,6 +2066,11 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
     const auto localIndex = FindSymbolIndex(funcName);
     const auto globalIndex = FindGlobalSymbolIndex(funcName);
 
+    // Also check scope chain for nested classes
+    size_t foundCodeIndex;
+    int depth;
+    auto scopeChainIndex = FindSymbolInScopeChain(funcName, foundCodeIndex, depth);
+
     // Check if this is a class or class alias (before checking local/global function)
     // Classes use NewObject, aliases of classes also use NewObject
     std::string actualClassName;
@@ -2050,18 +2089,39 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
     if (isClassOrAlias) {
       // Get class attribute info (use actual class name, not alias name)
       auto classInfoIter = classInfos_.find(actualClassName);
-      if (classInfoIter == classInfos_.end()) {
-        CompileMessage(parser_->filename(), lineno, 0, "error: class '" + actualClassName + "' not found in classInfos");
-        exit(EXIT_FAILURE);
-      }
-      const ClassInfo &info = classInfoIter->second;
+      // Note: classInfos_ may not have the class yet if it's a nested class compiled later
+      // But we can still instantiate it - use empty info if not found
+      const ClassInfo info = (classInfoIter != classInfos_.end()) ? classInfoIter->second : ClassInfo();
 
       // Case 1: Class name alone (no args) - treat as alias, just load class slot
       // Case 2: Class() empty initializer - create object with defaults
       // Case 3: Class(attr=val) named initializer - create object with named args
       // Case 4: Class(val1, val2) sequential initializer - create object with positional args
 
-      ssize_t classSymbolIndex = globalIndex != -1 ? globalIndex : (localIndex != -1 ? localIndex : -1);
+      // Find class symbol in local, global, or scope chain
+      ssize_t classSymbolIndex = -1;
+      bool loadFromScopeChain = false;
+
+      if (globalIndex != -1) {
+        classSymbolIndex = globalIndex;
+      } else if (localIndex != -1 && outerScopeSymbols_.find(funcName) == outerScopeSymbols_.end()) {
+        // Use local only if NOT from outer scope (avoid using LoadLocal for closure symbols)
+        classSymbolIndex = localIndex;
+      } else if (scopeChainIndex != -1 && depth > 0) {
+        // Found in parent scope (nested class in parent class)
+        // Need to use Inst_LoadName to access via closure
+        loadFromScopeChain = true;
+        // Add to current symbol pool for LoadName (check if already added)
+        auto existingIndex = FindSymbolIndex(funcName);
+        if (existingIndex == -1) {
+          classSymbolIndex = symbolPool(CurrentCodeIndex()).size();
+          symbolPool(CurrentCodeIndex()).emplace_back(funcName);
+        } else {
+          classSymbolIndex = existingIndex;
+        }
+        outerScopeSymbols_.insert(funcName);
+      }
+
       if (classSymbolIndex == -1) {
         CompileMessage(parser_->filename(), lineno, 0, "error: class '" + funcName + "' symbol not found");
         exit(EXIT_FAILURE);
@@ -2070,15 +2130,17 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
       // Check if this has parentheses (expr->expr.Call.list != nullptr means Call expression)
       if (expr->expr.Call.list == nullptr) {
         // Case 1: Class name alone - just load class slot (alias)
-        InstCall loadClass = {.inst = (globalIndex != -1 ? Inst_LoadGlobal : Inst_LoadLocal), .offset = classSymbolIndex, .lineno = lineno};
+        InstType loadInst = loadFromScopeChain ? Inst_LoadName : (globalIndex != -1 ? Inst_LoadGlobal : Inst_LoadLocal);
+        InstCall loadClass = {.inst = loadInst, .offset = classSymbolIndex, .lineno = lineno};
         AddInstruction(loadClass);
-        LOG_OUT << "Load class alias: " << funcName;
+        LOG_OUT << "Load class alias: " << funcName << (loadFromScopeChain ? " (from scope chain)" : "");
         return true;
       }
 
       // Has parentheses - this is an initializer
       // Load class slot first
-      InstCall loadClass = {.inst = (globalIndex != -1 ? Inst_LoadGlobal : Inst_LoadLocal), .offset = classSymbolIndex, .lineno = lineno};
+      InstType loadInst = loadFromScopeChain ? Inst_LoadName : (globalIndex != -1 ? Inst_LoadGlobal : Inst_LoadLocal);
+      InstCall loadClass = {.inst = loadInst, .offset = classSymbolIndex, .lineno = lineno};
       AddInstruction(loadClass);
 
       const auto &argsList = expr->expr.Call.list->expr.List;
@@ -2149,16 +2211,131 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
           exit(EXIT_FAILURE);
         }
 
-        // Push by position, fill missing with defaults
+        // IMPORTANT: Push arguments in SYMBOL order, not attribute order
+        // Symbols include nested classes at the front, which need placeholders
+        // For nested classes (found in parent scope via scope chain):
+        // - Use the nested class's code index for classCode and symbols
+        // - Use foundCodeIndex (parent) to find which nested classes belong to parent
+        ssize_t classCodeIdx = -1;
+        ssize_t parentCodeIdx = -1;  // Parent class code index (for nestedClassNames lookup)
+        if (depth > 0 && scopeChainIndex != -1) {
+          // This is a nested class found in parent scope
+          // parentCodeIdx is where the nested class symbol was found
+          parentCodeIdx = static_cast<ssize_t>(foundCodeIndex);
+          // Find the nested class's actual code index
+          for (size_t c = static_cast<size_t>(parentCodeIdx) + 1; c < codes().size(); ++c) {
+            if (codes()[c].name == actualClassName && codes()[c].type == CodeClass) {
+              classCodeIdx = static_cast<ssize_t>(c);
+              break;
+            }
+          }
+        } else {
+          // Top-level class - search by name
+          for (size_t c = 0; c < codes().size(); ++c) {
+            if (codes()[c].name == actualClassName && codes()[c].type == CodeClass) {
+              classCodeIdx = static_cast<ssize_t>(c);
+              break;
+            }
+          }
+        }
+        if (classCodeIdx == -1) {
+          CompileMessage(parser_->filename(), lineno, 0, "error: class '" + actualClassName + "' code not found");
+          exit(EXIT_FAILURE);
+        }
+        const auto &classCode = codes()[classCodeIdx];
+        const auto &classSymbols = symbolPool(classCodeIdx);
+
+        // Find nested class symbols in this class (for the class being instantiated)
+        std::vector<std::string> nestedClassNamesInThisClass;
+        const std::string classNameForLookup = codes()[classCodeIdx].name;
+
+        // Look up the ClassInfo for the class being instantiated
+        auto classInfoForNestedIter = classInfos_.find(classNameForLookup);
+        if (classInfoForNestedIter != classInfos_.end()) {
+          nestedClassNamesInThisClass = classInfoForNestedIter->second.nestedClassNames;
+        } else {
+          // Class not yet stored - infer from symbol pool
+          for (const auto &sym : classSymbols) {
+            for (size_t c = static_cast<size_t>(classCodeIdx) + 1; c < codes().size(); ++c) {
+              if (codes()[c].name == sym && codes()[c].type == CodeClass) {
+                nestedClassNamesInThisClass.emplace_back(sym);
+                break;
+              }
+            }
+          }
+        }
+
+        // Build a map: attrName -> (index in argsList, or default expr)
+        std::unordered_map<std::string, std::pair<bool, ExprConstPtr>> attrValueMap;
         for (size_t i = 0; i < info.attrNames.size(); ++i) {
           if (i < argsList.len) {
-            // User provided value - compile it
-            CallExprHandler(argsList.values[i]);
+            attrValueMap[info.attrNames[i]] = {true, argsList.values[i]};
           } else if (info.attrDefaults[i] != nullptr) {
+            attrValueMap[info.attrNames[i]] = {false, info.attrDefaults[i]};
+          } else {
+            attrValueMap[info.attrNames[i]] = {false, nullptr};  // No default
+          }
+        }
+
+        // Push values in SYMBOL order
+        size_t argsPushed = 0;
+        for (size_t symIdx = 0; symIdx < classSymbols.size(); ++symIdx) {
+          const auto &sym = classSymbols[symIdx];
+
+          // Check if this symbol is a nested class
+          bool isNestedClass = std::find(nestedClassNamesInThisClass.begin(), nestedClassNamesInThisClass.end(), sym) != nestedClassNamesInThisClass.end();
+
+          if (isNestedClass) {
+            // Nested class: push placeholder (class slot will be set by bytecode execution)
+            InstCall loadVoid = {.inst = Inst_LoadConst, .offset = -1, .lineno = lineno};
+            AddInstruction(loadVoid);
+            argsPushed++;
+            continue;
+          }
+
+          // Regular attribute
+          auto iter = attrValueMap.find(sym);
+          if (iter == attrValueMap.end()) {
+            // Symbol not in attrValueMap - could be an inherited attribute or nested class
+            // Check if this symbol has a constant at this position
+            if (symIdx < classCode.constants.size() && classCode.constants[symIdx].type != End) {
+              // Inherited attribute or attribute with default - load from constants
+              const auto &classConst = classCode.constants[symIdx];
+              size_t currentConstIndex = constantPool(CurrentCodeIndex()).size();
+              constantPool(CurrentCodeIndex()).emplace_back(classConst);
+              InstCall loadConst = {.inst = Inst_LoadConst, .offset = static_cast<ssize_t>(currentConstIndex), .lineno = lineno};
+              AddInstruction(loadConst);
+            } else {
+              // No default - should have been provided by user or inherited constant
+              CompileMessage(parser_->filename(), lineno, 0,
+                             "error: symbol '" + sym + "' not found in class attributes");
+              exit(EXIT_FAILURE);
+            }
+          } else if (iter->second.first) {
+            // User provided value - compile it
+            CallExprHandler(iter->second.second);
+          } else if (iter->second.second != nullptr) {
             // Has default value
-            if (info.attrDefaults[i]->type == ExprType_Literal) {
-              // Literal default: push constant directly
-              CallExprHandler(info.attrDefaults[i]);
+            if (iter->second.second->type == ExprType_Literal) {
+              // Literal default: load from class constants, add to current pool
+              ssize_t attrSymIndex = static_cast<ssize_t>(symIdx);
+              if (attrSymIndex < static_cast<ssize_t>(classCode.constants.size())) {
+                const auto &classConst = classCode.constants[attrSymIndex];
+                if (classConst.type != End) {
+                  // Add this constant to current pool and use its index
+                  size_t currentConstIndex = constantPool(CurrentCodeIndex()).size();
+                  constantPool(CurrentCodeIndex()).emplace_back(classConst);
+                  InstCall loadConst = {.inst = Inst_LoadConst, .offset = static_cast<ssize_t>(currentConstIndex), .lineno = lineno};
+                  AddInstruction(loadConst);
+                } else {
+                  // Placeholder - load void
+                  InstCall loadVoid = {.inst = Inst_LoadConst, .offset = -1, .lineno = lineno};
+                  AddInstruction(loadVoid);
+                }
+              } else {
+                InstCall loadVoid = {.inst = Inst_LoadConst, .offset = -1, .lineno = lineno};
+                AddInstruction(loadVoid);
+              }
             } else {
               // Non-literal default: push placeholder (will be filled by class bytecode execution)
               InstCall loadVoid = {.inst = Inst_LoadConst, .offset = -1, .lineno = lineno};
@@ -2166,21 +2343,23 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
             }
           } else {
             CompileMessage(parser_->filename(), lineno, 0,
-                           "error: argument " + std::to_string(i + 1) + " for attribute '" + info.attrNames[i] +
+                           "error: argument for attribute '" + sym +
                            "' not provided and has no default value (class '" + actualClassName + "')");
             exit(EXIT_FAILURE);
           }
+          argsPushed++;
         }
 
-        InstCall newObj = {.inst = Inst_NewObject, .offset = static_cast<ssize_t>(info.attrNames.size()), .lineno = expr->lineStart};
+        InstCall newObj = {.inst = Inst_NewObject, .offset = static_cast<ssize_t>(argsPushed), .lineno = expr->lineStart};
         AddInstruction(newObj);
-        LOG_OUT << "Sequential initializer: " << funcName << " (class " << actualClassName << ") with " << argsList.len << " args, " << info.attrNames.size() << " total attributes";
+        LOG_OUT << "Sequential initializer: " << funcName << " (class " << actualClassName << ") with " << argsList.len << " args, " << argsPushed << " total symbols";
         return true;
       }
     }
 
     // Not a class or alias - check local and global function calls
-    if (localIndex != -1) {
+    // But skip symbols that were added for outer scope access (they're not local vars)
+    if (localIndex != -1 && outerScopeSymbols_.find(funcName) == outerScopeSymbols_.end()) {
       InstCall loadFunc = {.inst = Inst_LoadLocal, .offset = localIndex, .lineno = lineno};
       AddInstruction(loadFunc);
 
@@ -2247,16 +2426,43 @@ bool Compiler::CompileName(ExprConstPtr expr) {
   const auto &name = *expr->expr.Name.identifier;
   const auto lineno = expr->lineStart;
 
-  // First try local symbol pool
+  // First try local symbol pool (current scope)
+  // But exclude symbols from outer scopes that were added for closure access
   auto localIndex = FindSymbolIndex(name);
-  if (localIndex != -1) {
+  if (localIndex != -1 && outerScopeSymbols_.find(name) == outerScopeSymbols_.end()) {
     InstCall load = {.inst = Inst_LoadLocal, .offset = localIndex, .lineno = lineno};
     LOG_OUT << "name: " << name << ", local index: " << load.offset;
     AddInstruction(load);
     return true;
   }
 
-  // Then try global symbol pool
+  // Try scope chain (parent scopes for closure/class nesting)
+  size_t foundCodeIndex;
+  int depth;
+  auto scopeIndex = FindSymbolInScopeChain(name, foundCodeIndex, depth);
+
+  if (scopeIndex != -1 && depth > 0) {
+    // Found in parent scope - use Inst_LoadName
+    // Runtime will resolve via closure/frame chain
+    outerScopeSymbols_.insert(name);  // Mark as outer scope symbol
+
+    // Only add to symbol pool if not already present
+    auto existingIndex = FindSymbolIndex(name);
+    ssize_t nameIndex;
+    if (existingIndex != -1) {
+      nameIndex = existingIndex;
+    } else {
+      nameIndex = symbolPool(CurrentCodeIndex()).size();
+      symbolPool(CurrentCodeIndex()).emplace_back(name);
+    }
+
+    InstCall load = {.inst = Inst_LoadName, .offset = nameIndex, .lineno = lineno};
+    LOG_OUT << "name: " << name << ", scope chain depth: " << depth << ", dynamic index: " << load.offset;
+    AddInstruction(load);
+    return true;
+  }
+
+  // Then try global symbol pool (module level)
   auto globalIndex = FindGlobalSymbolIndex(name);
   if (globalIndex != -1) {
     InstCall load = {.inst = Inst_LoadGlobal, .offset = globalIndex, .lineno = lineno};
@@ -2265,6 +2471,7 @@ bool Compiler::CompileName(ExprConstPtr expr) {
     return true;
   }
 
+  // Not found anywhere - add to current pool for runtime resolution
   auto nameIndex = symbolPool(CurrentCodeIndex()).size();
   symbolPool(CurrentCodeIndex()).emplace_back(name);
   InstCall load = {.inst = Inst_LoadName, .offset = static_cast<ssize_t>(nameIndex), .lineno = lineno};
@@ -2314,6 +2521,41 @@ ssize_t Compiler::FindGlobalSymbolIndex(const std::string &name) {
     exit(EXIT_FAILURE);
   }
   return index;
+}
+
+ssize_t Compiler::FindSymbolInScopeChain(const std::string &name, size_t &foundCodeIndex, int &depth) {
+  // Traverse codeStack_ from current to root
+  std::vector<size_t> scopeChain;
+  std::stack<size_t> tempStack = codeStack_;
+
+  while (!tempStack.empty()) {
+    scopeChain.push_back(tempStack.top());
+    tempStack.pop();
+  }
+
+  LOG_OUT << "FindSymbolInScopeChain: searching '" << name << "' in " << scopeChain.size() << " scopes";
+
+  // Search from innermost (current) to outermost (root)
+  depth = 0;
+  for (auto i = scopeChain.rbegin(); i != scopeChain.rend(); ++i) {
+    size_t codeIndex = *i;
+    auto &symbols = symbolPool(codeIndex);
+    auto iter = std::find(symbols.cbegin(), symbols.cend(), name);
+
+    LOG_OUT << "  scope[" << depth << "] (code " << codeIndex << ", type " << codes_[codeIndex].type
+            << ", name '" << codes_[codeIndex].name << "'): symbols=" << symbols.size();
+
+    if (iter != symbols.cend()) {
+      foundCodeIndex = codeIndex;
+      ssize_t index = std::distance(symbols.cbegin(), iter);
+      LOG_OUT << "  found '" << name << "' at index " << index << " in scope depth " << depth;
+      return index;
+    }
+    depth++;
+  }
+
+  LOG_OUT << "  '" << name << "' not found in scope chain";
+  return -1;  // Not found
 }
 
 // Return -1 if not found.

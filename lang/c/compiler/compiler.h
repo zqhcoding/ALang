@@ -164,6 +164,7 @@ class Compiler {
 
   ssize_t FindSymbolIndex(const std::string &name);
   ssize_t FindGlobalSymbolIndex(const std::string &name);
+  ssize_t FindSymbolInScopeChain(const std::string &name, size_t &foundCodeIndex, int &depth);
   ssize_t FindConstantIndex(const std::string &str);
 
  private:
@@ -194,6 +195,8 @@ class Compiler {
     std::vector<std::string> attrNames;      // Attribute names list (in definition order)
     std::vector<ExprConstPtr> attrDefaults;  // Default value expressions (null means no default)
     std::vector<std::string> baseClassNames; // Base class names (for inheritance tracking)
+    std::vector<std::string> nestedClassNames; // Nested class names (for initializer compilation)
+    size_t classCodeIndex;                   // Code index of this class
   };
   std::map<std::string, ClassInfo> classInfos_;
 
@@ -214,6 +217,10 @@ class Compiler {
 
   // String pool for imported constants (stable string storage)
   std::set<std::string> importedStringPool_;
+
+  // Track symbols loaded from outer scopes (closure variables)
+  // These should use Inst_LoadName instead of Inst_LoadLocal
+  std::set<std::string> outerScopeSymbols_;
 
   // Track imported module namespaces: namespaceName -> {moduleName, symbolIndexes}
   struct ModuleNamespaceInfo {
