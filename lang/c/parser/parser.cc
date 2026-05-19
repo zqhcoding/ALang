@@ -753,6 +753,20 @@ StmtPtr Parser::ParseFunctionDef() {
     RemoveToken();  // function
     ExprConstPtr id = ParseIdentifier();
     Stmts args = ParseFunctionArgs();
+    // Optional return type annotation: : type
+    ExprConstPtr returnType = nullptr;
+    if (CurrentToken() != nullptr && CurrentToken()->type == TokenType_Separator &&
+        CurrentToken()->data.sp == SpId_Colon) {
+      RemoveToken();  // :
+      returnType = ParseExpr();
+      if (returnType == nullptr) {
+        std::stringstream ss;
+        ss << "warning: invalid return type annotation, expected type name: ";
+        ss << (Finish() ? ToString(PreviousToken()) : ToString(CurrentToken()));
+        CompileMessage(LineString(), ss.str());
+        exit(EXIT_FAILURE);
+      }
+    }
     // {
     if (!StmtPattern::FunctionPattern::MatchBodyStart(CurrentToken()) &&
         !(lexer_->supportIndent() && StmtPattern::FunctionPattern::MatchIndentBodyStart(CurrentToken()))) {
@@ -774,7 +788,7 @@ StmtPtr Parser::ParseFunctionDef() {
       exit(EXIT_FAILURE);
     }
     RemoveToken();  // }
-    return MakeFunctionStmt(id, args, stmts);
+    return MakeFunctionStmt(id, args, stmts, returnType);
   }
   return nullptr;
 }

@@ -158,6 +158,22 @@ inline const char *GetSlotTypeStr(const Slot &slot) {
   }
 }
 
+// Convert type name string to SlotType for type checking
+inline SlotType GetSlotTypeFromName(const std::string &typeName) {
+  if (typeName == "int" || typeName == "Int") {
+    return SlotInt;
+  } else if (typeName == "float" || typeName == "Float") {
+    return SlotFloat;
+  } else if (typeName == "bool" || typeName == "Bool") {
+    return SlotBool;
+  } else if (typeName == "string" || typeName == "String" || typeName == "str") {
+    return SlotString;
+  } else if (typeName == "void" || typeName == "Void") {
+    return SlotVoid;
+  }
+  return SlotInvalid;  // Unknown type
+}
+
 inline void GetSlotStr(const Slot &slot, std::stringstream &ss) {
   switch (slot.type) {
     case SlotBool: {

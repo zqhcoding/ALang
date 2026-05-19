@@ -98,6 +98,7 @@ typedef struct StmtNode {
       StmtConstPtr *args{nullptr};
       size_t len{0};
       StmtConstPtr *body{nullptr};
+      ExprConstPtr returnType{nullptr};  // Return type annotation (e.g., : int)
     } Function;
     struct {
       ExprConstPtr name{nullptr};

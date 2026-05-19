@@ -701,10 +701,30 @@ void VM::InstReturnVal(ssize_t offset) {
   if (offset == 0) {
     // If explicit return value, move the value into previous frame stack.
     const auto &slot = CurrentStack().back();
+    // Check return type if function has type annotation
+    if (!code().returnType.empty()) {
+      SlotType expectedType = GetSlotTypeFromName(code().returnType);
+      if (expectedType != SlotInvalid && slot.type != expectedType) {
+        CompileMessage(filename(), GetCurrentLineno(), 0,
+                       "error: return type mismatch, function '" + code().name + "' expects '" + code().returnType +
+                       "' but got '" + GetSlotTypeStr(slot) + "'.");
+        exit(EXIT_FAILURE);
+      }
+    }
     auto &prevFrame = frames_.rbegin()[1];
     prevFrame.slots.emplace_back(std::move(slot));
   } else {
     // Implicit return (compiler appended).
+    // Check that void return is allowed if function has type annotation
+    if (!code().returnType.empty()) {
+      SlotType expectedType = GetSlotTypeFromName(code().returnType);
+      if (expectedType != SlotVoid && expectedType != SlotInvalid) {
+        CompileMessage(filename(), GetCurrentLineno(), 0,
+                       "error: function '" + code().name + "' with return type '" + code().returnType +
+                       "' must return a value.");
+        exit(EXIT_FAILURE);
+      }
+    }
     // Set a void slot for later pop top instruction.
     Slot voidSlot = {.type = SlotVoid};
     auto &prevFrame = frames_.rbegin()[1];

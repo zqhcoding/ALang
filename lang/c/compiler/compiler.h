@@ -88,6 +88,7 @@ struct Code {
   std::vector<ConstType> argTypes;    // Parameter types.
   std::vector<Constant> argDefaults;  // Parameter default values.
   std::string baseClassName;          // Base class name (for inheritance)
+  std::string returnType;             // Return type annotation (e.g., "int", "float", "string")
 };
 typedef Code *CodePtr;
 

@@ -540,6 +540,17 @@ bool Compiler::CompileFunction(StmtConstPtr stmt) {
     funcCode->argIndexes.emplace_back(index);
   }
 
+  // Return type annotation.
+  if (funcStmt.returnType != nullptr) {
+    if (funcStmt.returnType->type == ExprType_Name && funcStmt.returnType->expr.Name.identifier != nullptr) {
+      funcCode->returnType = *funcStmt.returnType->expr.Name.identifier;
+      LOG_OUT << "return type: " << funcCode->returnType;
+    } else {
+      CompileMessage(parser_->filename(), lineno, name->columnStart, "error: invalid return type annotation.");
+      exit(EXIT_FAILURE);
+    }
+  }
+
   // Function body.
   LOG_OUT << "func body len: " << funcStmt.len;
   for (size_t i = 0; i < funcStmt.len; ++i) {

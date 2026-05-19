@@ -586,7 +586,7 @@ static inline StmtPtr MakeGraphStmt(ExprConstPtr id, const Stmts &args, const St
   RETURN_AND_TRACE_STMT_NODE(stmt);
 }
 
-static inline StmtPtr MakeFunctionStmt(ExprConstPtr id, const Stmts &args, const Stmts &body) {
+static inline StmtPtr MakeFunctionStmt(ExprConstPtr id, const Stmts &args, const Stmts &body, ExprConstPtr returnType = nullptr) {
   StmtPtr stmt = NewStmt();
   stmt->type = StmtType_Function;
   stmt->stmt.Function.name = id;
@@ -600,6 +600,7 @@ static inline StmtPtr MakeFunctionStmt(ExprConstPtr id, const Stmts &args, const
   for (size_t i = 0; i < body.size(); ++i) {
     stmt->stmt.Function.body[i] = body[i];
   }
+  stmt->stmt.Function.returnType = returnType;
   stmt->lineStart = id->lineStart;
   if (!body.empty()) {
     stmt->lineEnd = body.back()->lineEnd;
