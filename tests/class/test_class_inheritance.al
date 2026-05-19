@@ -108,29 +108,154 @@ function test_inheritance_with_new_attrs() {
   }
 }
 
-function test_super_call() {
-  <: "\nTest super method call:\n"
-  <: "  NOTE: super keyword is NOT IMPLEMENTED - SKIPPED\n"
-  <: "  PASS: super method call (skipped)\n"
+function test_parent_method_call() {
+  <: "\nTest parent class method call:\n"
+
+  class Base {
+    base_val = 100
+
+    function base_method() {
+      return this.base_val + 10
+    }
+  }
+
+  class Derived(Base) {
+    base_val = 200  # Override parent attribute
+
+    function base_method() {
+      return this.base_val + 20  # Different implementation
+    }
+
+    function call_parent_method() {
+      # Call parent's method directly - uses this's attributes
+      # this.base_val is 200 (Derived's override), so result is 200 + 10 = 210
+      return Base.base_method()
+    }
+  }
+
+  d = Derived()
+  <: f"  d.base_val = {d.base_val}\n"
+  <: f"  d.base_method() = {d.base_method()}\n"
+  <: f"  d.call_parent_method() = {d.call_parent_method()}\n"
+
+  # d.base_method() uses Derived's implementation: 200 + 20 = 220
+  # Base.base_method() uses Base's implementation with d's attribute: 200 + 10 = 210
+  if d.base_val == 200 && d.base_method() == 220 && d.call_parent_method() == 210 {
+    <: "  PASS: parent method call\n"
+  }
 }
 
 function test_multiple_inheritance() {
   <: "\nTest multiple inheritance:\n"
-  <: "  NOTE: multiple inheritance is NOT IMPLEMENTED\n"
 
   class A {
     a_val = 1
+
+    function method_a() {
+      return this.a_val
+    }
+
+    function common() {
+      return "A"
+    }
   }
 
   class B {
     b_val = 2
+
+    function method_b() {
+      return this.b_val
+    }
+
+    function common() {
+      return "B"
+    }
   }
 
   class C(A, B) {
     c_val = 3
+
+    function combined() {
+      return this.a_val + this.b_val + this.c_val
+    }
   }
 
-  <: "  If this runs, syntax parsing works\n"
+  c = C()
+  <: f"  c.a_val = {c.a_val}\n"
+  <: f"  c.b_val = {c.b_val}\n"
+  <: f"  c.c_val = {c.c_val}\n"
+
+  <: f"  c.method_a() = {c.method_a()}\n"
+  <: f"  c.method_b() = {c.method_b()}\n"
+
+  # Method resolution: left-to-right (A first, then B)
+  <: f"  c.common() = {c.common()}\n"
+
+  <: f"  c.combined() = {c.combined()}\n"
+
+  if c.a_val == 1 && c.b_val == 2 && c.c_val == 3 {
+    <: "  PASS: multiple inheritance attributes\n"
+  }
+
+  if c.method_a() == 1 && c.method_b() == 2 {
+    <: "  PASS: multiple inheritance methods\n"
+  }
+
+  if c.common() == "A" {
+    <: "  PASS: MRO left-to-right (A.common wins)\n"
+  }
+
+  if c.combined() == 6 {
+    <: "  PASS: combined method\n"
+  }
+}
+
+function test_multiple_inheritance_parent_call() {
+  <: "\nTest multiple inheritance parent method call:\n"
+
+  class X {
+    x_val = 10
+
+    function get_x() {
+      return this.x_val
+    }
+  }
+
+  class Y {
+    y_val = 20
+
+    function get_y() {
+      return this.y_val
+    }
+  }
+
+  class Z(X, Y) {
+    z_val = 30
+
+    function get_parent_x() {
+      return X.get_x()
+    }
+
+    function get_parent_y() {
+      return Y.get_y()
+    }
+  }
+
+  z = Z()
+  <: f"  z.x_val = {z.x_val}\n"
+  <: f"  z.y_val = {z.y_val}\n"
+  <: f"  z.z_val = {z.z_val}\n"
+
+  <: f"  z.get_parent_x() = {z.get_parent_x()}\n"
+  <: f"  z.get_parent_y() = {z.get_parent_y()}\n"
+
+  if z.x_val == 10 && z.y_val == 20 && z.z_val == 30 {
+    <: "  PASS: Z inherits from X and Y\n"
+  }
+
+  if z.get_parent_x() == 10 && z.get_parent_y() == 20 {
+    <: "  PASS: call specific parent methods\n"
+  }
 }
 
 <: "=== Class Inheritance Tests ===\n"
@@ -138,6 +263,7 @@ test_basic_inheritance()
 test_multi_level_inheritance()
 test_method_override()
 test_inheritance_with_new_attrs()
-test_super_call()
+test_parent_method_call()
 test_multiple_inheritance()
+test_multiple_inheritance_parent_call()
 <: "\n=== All Tests Completed ===\n"

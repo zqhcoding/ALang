@@ -331,6 +331,7 @@ class VM {
   void InstLoadSubscript(ssize_t offset);
   void InstStoreSubscript(ssize_t offset);
   void InstCallMethod(ssize_t offset);
+  void InstCallMethodExplicit(ssize_t offset);
   void InstImportModule(ssize_t offset);
 
   void PrepareArguments(Frame &topFrame, const std::vector<Argument> &args);
@@ -371,6 +372,9 @@ class VM {
   bool SkipFuncDefine(const InstCall &inst, size_t &funcDefDepth);
   Slot ApplyModuleInitializerOverride(const std::string &name, Slot slot);
   void SyncModuleAttr(const std::string &name, const Slot &slot);
+
+  // Find class code index by class name
+  size_t FindClassCodeIndex(const std::string &className);
 
   void DumpStack();
 

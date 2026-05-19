@@ -633,15 +633,18 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
   size_t classCodeIndex = codes_.size();  // Save the index before pushing
   Code classCode{.type = CodeClass, .name = className};
 
-  // Handle inheritance: check base class
+  // Handle inheritance: check base classes
   ExprConstPtr bases = classStmt.bases;
 
-  // Store base class name for inheritance
+  // Store all base class names for multiple inheritance
   if (bases != nullptr && bases->type == ExprType_List && bases->expr.List.len > 0) {
-    ExprConstPtr firstBase = bases->expr.List.values[0];
-    if (firstBase != nullptr && firstBase->type == ExprType_Name) {
-      classCode.baseClassName = *firstBase->expr.Name.identifier;
-      LOG_OUT << "Child class '" << className << "' inherits from '" << classCode.baseClassName << "'";
+    const auto &baseList = bases->expr.List;
+    for (size_t i = 0; i < baseList.len; ++i) {
+      ExprConstPtr baseExpr = baseList.values[i];
+      if (baseExpr != nullptr && baseExpr->type == ExprType_Name) {
+        classCode.baseClassNames.emplace_back(*baseExpr->expr.Name.identifier);
+        LOG_OUT << "Child class '" << className << "' inherits from '" << *baseExpr->expr.Name.identifier << "'";
+      }
     }
   }
 
@@ -908,6 +911,7 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
     info.attrNames.emplace_back(attr.first);
     info.attrDefaults.emplace_back(attr.second);
   }
+  info.baseClassNames = classCode.baseClassNames;
   classInfos_[className] = info;
 
   LOG_OUT << "Class " << className << " compiled: " << classAttrs.size() << " attributes";
@@ -1852,6 +1856,51 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
         AddInstruction(call);
         LOG_OUT << "Call namespace function: " << fullFuncName << " with " << argsList.len << " args";
         return true;
+      }
+
+      // Parent class method call: ParentClass.method(args)
+      // Check if entityName is a known class and we have 'this' (inside a method)
+      if (declaredClasses_.count(entityName) > 0) {
+        ssize_t thisIndex = FindSymbolIndex("this");
+        if (thisIndex != -1) {
+          // We're inside a method - this is a parent class method call
+          // Load 'this' object
+          InstCall loadThis = {.inst = Inst_LoadLocal, .offset = thisIndex, .lineno = lineno};
+          AddInstruction(loadThis);
+
+          // Load target class name as string constant
+          ssize_t targetClassNameIndex = constantPool(CurrentCodeIndex()).size();
+          Constant classNameConst;
+          classNameConst.type = ConstType_str;
+          classNameConst.value.str = entityName.c_str();
+          constantPool(CurrentCodeIndex()).emplace_back(classNameConst);
+          InstCall loadTargetClass = {.inst = Inst_LoadConst, .offset = targetClassNameIndex, .lineno = lineno};
+          AddInstruction(loadTargetClass);
+
+          // Load method name as string constant
+          symbolPool(CurrentCodeIndex()).emplace_back(funcName);
+          ssize_t methodNameIndex = constantPool(CurrentCodeIndex()).size();
+          Constant methodConst;
+          methodConst.type = ConstType_str;
+          methodConst.value.str = funcName.c_str();
+          constantPool(CurrentCodeIndex()).emplace_back(methodConst);
+          InstCall loadMethodName = {.inst = Inst_LoadConst, .offset = methodNameIndex, .lineno = lineno};
+          AddInstruction(loadMethodName);
+
+          // Push arguments (iterate through list elements, not the list itself)
+          const auto &argsList = expr->expr.Call.list->expr.List;
+          for (size_t i = 0; i < argsList.len; ++i) {
+            CallExprHandler(argsList.values[i]);
+          }
+
+          // Call method with explicit target class
+          InstCall callMethodExplicit = {.inst = Inst_CallMethodExplicit,
+                                          .offset = static_cast<ssize_t>(argsList.len),
+                                          .lineno = expr->lineStart};
+          AddInstruction(callMethodExplicit);
+          LOG_OUT << "Call parent class method: " << entityName << "." << funcName << " with implicit this";
+          return true;
+        }
       }
 
       // Method call on this: this.method(args)

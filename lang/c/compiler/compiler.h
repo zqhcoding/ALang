@@ -87,7 +87,7 @@ struct Code {
   std::vector<ssize_t> argIndexes;    // Parameter name index in symbol pool.
   std::vector<ConstType> argTypes;    // Parameter types.
   std::vector<Constant> argDefaults;  // Parameter default values.
-  std::string baseClassName;          // Base class name (for inheritance)
+  std::vector<std::string> baseClassNames;  // Base class names (for multiple inheritance)
   std::string returnType;             // Return type annotation (e.g., "int", "float", "string")
 };
 typedef Code *CodePtr;
@@ -193,6 +193,7 @@ class Compiler {
   struct ClassInfo {
     std::vector<std::string> attrNames;      // Attribute names list (in definition order)
     std::vector<ExprConstPtr> attrDefaults;  // Default value expressions (null means no default)
+    std::vector<std::string> baseClassNames; // Base class names (for inheritance tracking)
   };
   std::map<std::string, ClassInfo> classInfos_;
 

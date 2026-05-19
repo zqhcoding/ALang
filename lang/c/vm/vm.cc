@@ -1325,9 +1325,24 @@ void VM::InstCallMethod(ssize_t offset) {
   size_t methodCodeIndex = 0;
   bool foundMethod = false;
 
-  // Search in current class and base class chain
-  size_t searchClassIndex = classCodeIndex;
-  while (searchClassIndex != 0 && !foundMethod) {
+  // Search in current class and base class chain (DFS MRO for multiple inheritance)
+  // MRO: Depth-First Search, left-to-right, each parent's chain fully explored before next parent
+  std::vector<size_t> mroStack;
+  std::set<size_t> visitedClasses;  // Track visited to avoid duplicates in diamond inheritance
+
+  // Start with current class
+  mroStack.emplace_back(classCodeIndex);
+
+  while (!mroStack.empty() && !foundMethod) {
+    size_t searchClassIndex = mroStack.back();
+    mroStack.pop_back();
+
+    // Skip if already visited (handles diamond inheritance)
+    if (visitedClasses.count(searchClassIndex) > 0) {
+      continue;
+    }
+    visitedClasses.insert(searchClassIndex);
+
     const std::string &searchClassName = codes_[searchClassIndex].name;
     std::string fullMethodName = searchClassName + "::" + methodName;
 
@@ -1340,17 +1355,16 @@ void VM::InstCallMethod(ssize_t offset) {
       }
     }
 
-    // If not found, check base class
-    if (!foundMethod && !codes_[searchClassIndex].baseClassName.empty()) {
-      // Find base class code index
-      for (size_t i = 0; i < codes_.size(); ++i) {
-        if (codes_[i].type == CodeClass && codes_[i].name == codes_[searchClassIndex].baseClassName) {
-          searchClassIndex = i;
-          break;
+    // If not found, add base classes to stack (right-to-left for left-to-right DFS)
+    if (!foundMethod && !codes_[searchClassIndex].baseClassNames.empty()) {
+      // Add base classes in reverse order so leftmost is processed first
+      for (auto it = codes_[searchClassIndex].baseClassNames.rbegin();
+           it != codes_[searchClassIndex].baseClassNames.rend(); ++it) {
+        size_t baseIndex = FindClassCodeIndex(*it);
+        if (baseIndex != 0) {
+          mroStack.emplace_back(baseIndex);
         }
       }
-    } else {
-      break;  // No base class or method found
     }
   }
 
@@ -1384,6 +1398,110 @@ void VM::InstCallMethod(ssize_t offset) {
   frame_ = &frames_.back();
 
   LOG_OUT << "Call method: " << className << "." << methodName;
+}
+
+// Call method with explicit target class (ParentClass.method())
+// Stack: [object, methodName, args...]
+// Offset: number of arguments (excluding implicit this)
+void VM::InstCallMethodExplicit(ssize_t offset) {
+  LOG_OUT << "offset: " << offset;
+  size_t argsSize = static_cast<size_t>(offset);
+
+  if (CurrentStack().size() < argsSize + 3) {
+    CompileMessage(filename(), GetCurrentLineno(), 0,
+                   "error: not enough slots for CallMethodExplicit. stack size: " +
+                       std::to_string(CurrentStack().size()));
+    exit(EXIT_FAILURE);
+  }
+
+  // Pop methodName (string)
+  Slot methodNameSlot = CurrentStack().back();
+  CurrentStack().pop_back();
+  if (methodNameSlot.type != SlotString && methodNameSlot.type != SlotRefName) {
+    CompileMessage(filename(), GetCurrentLineno(), 0, "error: expected string slot for methodName in CallMethodExplicit");
+    exit(EXIT_FAILURE);
+  }
+
+  // Pop target class name (string)
+  Slot targetClassNameSlot = CurrentStack().back();
+  CurrentStack().pop_back();
+  if (targetClassNameSlot.type != SlotString && targetClassNameSlot.type != SlotRefName) {
+    CompileMessage(filename(), GetCurrentLineno(), 0, "error: expected string slot for targetClassName in CallMethodExplicit");
+    exit(EXIT_FAILURE);
+  }
+
+  // Pop object (this)
+  Slot objSlot = CurrentStack().back();
+  CurrentStack().pop_back();
+  if (objSlot.type != SlotObject) {
+    CompileMessage(filename(), GetCurrentLineno(), 0, "error: expected object slot for CallMethodExplicit, got: " + std::string(GetSlotTypeStr(objSlot)));
+    exit(EXIT_FAILURE);
+  }
+
+  Object* obj = static_cast<Object*>(objSlot.value.addr);
+  const std::string &methodName = methodNameSlot.value.str_ ? methodNameSlot.value.str_ : "";
+  const std::string &targetClassName = targetClassNameSlot.value.str_ ? targetClassNameSlot.value.str_ : "";
+
+  // Find target class code index
+  size_t targetClassIndex = FindClassCodeIndex(targetClassName);
+  if (targetClassIndex == 0) {
+    CompileMessage(filename(), GetCurrentLineno(), 0, "error: target class '" + targetClassName + "' not found");
+    exit(EXIT_FAILURE);
+  }
+
+  // Find method in target class (no MRO, direct lookup)
+  std::string fullMethodName = targetClassName + "::" + methodName;
+  size_t methodCodeIndex = 0;
+  bool foundMethod = false;
+
+  for (size_t i = targetClassIndex + 1; i < codes_.size(); ++i) {
+    if (codes_[i].name == fullMethodName && codes_[i].type == CodeFunction) {
+      methodCodeIndex = i;
+      foundMethod = true;
+      break;
+    }
+  }
+
+  if (!foundMethod) {
+    CompileMessage(filename(), GetCurrentLineno(), 0, "error: class '" + targetClassName + "' has no method '" + methodName + "'");
+    exit(EXIT_FAILURE);
+  }
+
+  // Create new frame for method call
+  const auto &methodCode = codes_[methodCodeIndex];
+  Frame methodFrame;
+  methodFrame.type = CodeFunction;
+  methodFrame.code = methodCodeIndex;
+  methodFrame.vars = std::vector<Slot>(methodCode.symbols.size());
+
+  // Push 'this' (the object) as first argument
+  methodFrame.vars[0] = objSlot;
+
+  // Copy other arguments (in order from bottom)
+  for (size_t i = 0; i < argsSize; ++i) {
+    methodFrame.vars[i + 1] = *(CurrentStack().rbegin() + argsSize - 1 - i);
+  }
+
+  // Pop arguments
+  for (size_t i = 0; i < argsSize; ++i) {
+    CurrentStack().pop_back();
+  }
+
+  // Push new frame
+  frames_.emplace_back(std::move(methodFrame));
+  frame_ = &frames_.back();
+
+  LOG_OUT << "Call method explicit: " << targetClassName << "." << methodName << " on object of class " << obj->className;
+}
+
+// Find class code index by class name
+size_t VM::FindClassCodeIndex(const std::string &className) {
+  for (size_t i = 0; i < codes_.size(); ++i) {
+    if (codes_[i].type == CodeClass && codes_[i].name == className) {
+      return i;
+    }
+  }
+  return 0;  // Return 0 if not found (invalid class name)
 }
 
 // Import and initialize module with optional name/value initializer overrides.
