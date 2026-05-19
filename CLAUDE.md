@@ -259,4 +259,21 @@ Key syntax features:
 **Implementation limitations (tests remain as feature guards):**
 1. **Nested function closure scope** - Inner functions cannot access outer scope variables (e.g., fib_memo cannot access outer memo array)
 2. **Nested class instantiation** - Inner classes cannot be instantiated from outer class methods without scope resolution (e.g., `Product()` in `Factory.create_products()`)
-3. **Multiple inheritance** - `class C(A, B)` syntax parsed but not implemented
+
+### Multiple Inheritance and Parent Method Calls
+
+**Files modified:**
+- `lang/c/compiler/compiler.h` - Changed `baseClassName` (string) to `baseClassNames` (vector)
+- `lang/c/compiler/compiler.cc` - Store all base class names, copy attributes from all parents
+- `lang/c/compiler/instruction.list` - Added `CallMethodExplicit` instruction
+- `lang/c/vm/vm.h` - Added `FindClassCodeIndex` helper and `InstCallMethodExplicit` declaration
+- `lang/c/vm/vm.cc` - Implemented MRO method lookup (DFS left-to-right), parent method call handling
+
+**Supported:**
+- `class C(A, B)` - Multiple inheritance from multiple parent classes
+- MRO (Method Resolution Order): DFS, left-to-right traversal
+  - Leftmost parent's method wins when names conflict
+  - Handles diamond inheritance by tracking visited classes
+- `ParentClass.method()` - Explicit parent method call with implicit `this`
+  - Example: `Base.base_method()` calls Base's method on current object
+  - `this` binding preserved - method operates on current object's attributes

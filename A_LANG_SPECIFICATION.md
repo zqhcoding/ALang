@@ -2320,7 +2320,7 @@ graph outer(x) {
 
 ## 12. 关键字列表
 
-### 12.1 已实现关键字
+### 12.1 关键字
 
 | 关键字 | 别名 | 说明 |
 |--------|------|------|
@@ -2343,7 +2343,7 @@ graph outer(x) {
 | `false` | - | 布尔假值 |
 | `not` | - | 逻辑非 |
 
-### 12.2 未实现关键字（已定义）
+### 12.2 未实现关键字
 
 | 关键字 | 说明 | 状态 |
 |--------|------|------|
@@ -2472,19 +2472,133 @@ left_shift = a << b
 right_shift = a >> b
 ```
 
-### 16.4 类继承（已实现）
+### 16.4 类继承
 
-类继承已实现，支持单继承和方法覆盖：
+支持单继承、多重继承和方法覆盖：
 
 ```al
+# 单继承
 class Child(Parent) {
-  # 继承语法 - 已实现
+}
+
+# 多重继承
+class C(A, B) {
 }
 ```
 
-**未实现的继承特性：**
-- 多重继承：`class C(A, B)` - 仅语法解析
-- `super` 关键字：调用父类方法
+**MRO（Method Resolution Order）：**
+- 采用深度优先搜索（DFS），从左到右遍历父类链
+- 左侧父类的同名方法优先：`class C(A, B)` 中，若A和B都有`common()`方法，则调用`c.common()`会执行A的版本
+- 处理菱形继承时自动避免重复访问祖先类
+
+**父类方法调用：**
+使用显式父类名调用特定父类的方法：
+```al
+class X {
+  x_val = 10
+  function get_x() { return this.x_val }
+}
+
+class Y {
+  y_val = 20
+  function get_y() { return this.y_val }
+}
+
+class Z(X, Y) {
+  function call_parent_x() {
+    return X.get_x()  # 调用X的方法，隐式传递this
+  }
+  function call_parent_y() {
+    return Y.get_y()  # 调用Y的方法，隐式传递this
+  }
+}
+
+z = Z()
+<: z.call_parent_x()  # 输出: 10
+<: z.call_parent_y()  # 输出: 20
+```
+
+**属性和方法覆盖示例：**
+```al
+# 覆盖场景：子类覆盖父类的属性和方法
+class Base {
+  base_val = 100
+
+  function base_method() {
+    return this.base_val + 10
+  }
+
+  function compute() {
+    return this.base_val * 2
+  }
+}
+
+class Derived(Base) {
+  base_val = 200  # 覆盖父类属性
+
+  function base_method() {
+    return this.base_val + 20  # 覆盖父类方法
+  }
+
+  function call_parent() {
+    # MRO查找：Derived没有compute，向上查找Base
+    return this.compute()  # 输出: 400 (200 * 2)
+  }
+
+  function call_explicit_parent() {
+    # 显式调用父类方法，但this仍是Derived对象
+    return Base.base_method()  # 输出: 210 (200 + 10)
+  }
+}
+
+d = Derived()
+<: d.base_val           # 输出: 200 (覆盖后的值)
+<: d.base_method()      # 输出: 220 (Derived的覆盖方法: 200 + 20)
+<: d.compute()          # 输出: 400 (MRO向上找到Base.compute: 200 * 2)
+<: d.call_parent()      # 输出: 400 (内部调用this.compute())
+<: d.call_explicit_parent()  # 输出: 210 (Base.base_method用this.base_val=200)
+```
+
+**多重继承覆盖示例：**
+```al
+# 多重继承中的属性覆盖和方法查找
+class A {
+  value = 10
+  function common() { return "A.common" }
+  function get_value() { return this.value }
+}
+
+class B {
+  value = 20  # 与A同名属性
+  function common() { return "B.common" }  # 与A同名方法
+  function get_value() { return this.value }
+}
+
+class C(A, B) {
+  value = 30  # 覆盖两个父类的属性
+
+  function call_A_method() {
+    return A.get_value()  # 输出: 30 (用C的value)
+  }
+
+  function call_B_method() {
+    return B.get_value()  # 输出: 30 (用C的value)
+  }
+}
+
+c = C()
+<: c.value           # 输出: 30 (C的覆盖值)
+<: c.common()        # 输出: "A.common" (MRO: A优先于B)
+<: c.get_value()     # 输出: 30 (MRO找到A.get_value，用this.value=30)
+<: c.call_A_method() # 输出: 30 (A.get_value用this.value=30)
+<: c.call_B_method() # 输出: 30 (B.get_value用this.value=30)
+```
+
+注意：父类方法调用时，`this`仍然指向当前对象，因此方法中访问`this.attr`使用的是当前对象的属性值（如果有覆盖）。
+<: z.call_parent_y()  # 输出: 20
+```
+
+注意：父类方法调用时，`this`仍然指向当前对象，因此方法中访问`this.attr`使用的是当前对象的属性值（如果有覆盖）。
 
 ### 16.5 静态/内联/常量修饰符
 
@@ -2554,13 +2668,6 @@ class Factory {
     p = Product()  # Product 无法访问，报错
   }
 }
-```
-
-### 多重继承
-
-仅支持语法解析，运行时不实现：
-```al
-class C(A, B) { }  # 语法正确，但不继承A和B
 ```
 
 ---
