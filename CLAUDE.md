@@ -242,16 +242,11 @@ Key syntax features:
 - 89 test files created covering all syntax features
 - Tests for unimplemented features kept as "syntax parsing tests"
 
-### Known Test Failures (18 failing tests)
+### Known Test Failures (15 failing tests)
 
 **Unimplemented features (tests remain as feature guards):**
-1. **Bitwise operators** - `&`, `|`, `^`, `<<`, `>>` not implemented
-2. **Ternary operator** - `condition ? a : b` not implemented
-3. **Goto/labels** - `goto label` and `label:` not implemented
-4. **Const keyword** - `const x = 5` parsed but not enforced
-5. **Yield keyword** - `yield value` not implemented
-6. **Module imports** - Full import system not implemented (basic import works)
-7. **Exception handling** - `try/catch/throw` not implemented
+1. **Module imports** - Full import system not implemented (basic import works)
+2. **Exception handling** - `try/catch/throw` not implemented
 
 **Expected failures (tests error handling):**
 - `error/test_return_type_error.al` - Tests return type mismatch error
@@ -262,8 +257,8 @@ Key syntax features:
 - `error/test_uninit_var.al` - Tests uninitialized variable error
 
 **Implementation limitations (tests remain as feature guards):**
-1. **Nested function closure scope** - Inner functions cannot access outer scope variables (e.g., fib_memo cannot access outer memo array)
-2. **Nested class instantiation** - Inner classes cannot be instantiated from outer class methods without scope resolution (e.g., `Product()` in `Factory.create_products()`)
+1. **Nested function closure scope** - Inner functions cannot access outer scope variables (e.g., fib_memo cannot access outer memo array in test_fibonacci.al)
+2. **Nested class instantiation** - Inner classes cannot be instantiated from outer class methods without scope resolution (e.g., `Product()` in `Factory.create_products()` in test_class_nested.al)
 
 ### Multiple Inheritance and Parent Method Calls
 
