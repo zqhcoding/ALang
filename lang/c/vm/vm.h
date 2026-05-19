@@ -362,6 +362,14 @@ class VM {
   void FinishGraph(const Frame &frame);
   void AddGraphParameter(const Code &code, const Slot &arg);
 
+  // Get line number from current instruction (pc-1 because pc was incremented before handler call)
+  int GetCurrentLineno() {
+    if (frame_->pc > 0 && frame_->pc <= insts().size()) {
+      return insts()[frame_->pc - 1].lineno;
+    }
+    return 0;
+  }
+
   const std::vector<Code> codes_;
 
   std::string filename_;
