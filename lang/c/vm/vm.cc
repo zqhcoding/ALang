@@ -664,7 +664,7 @@ void VM::InstCallIntrin(ssize_t offset) {
       break;
     }
     case intrinsic::IntrinsicType_tensor: {
-      auto tensor = graphExecutor_.AddTensor();
+      auto tensor = graphExecutor().AddTensor();
       resultSlot.type = SlotTensor;
       resultSlot.tensor_ = tensor;
       break;
@@ -721,7 +721,7 @@ void VM::InstCallOps(ssize_t offset) {
 
   // Call an op.
   LOG_OUT << "Call ops." << ops::ToStr(opsNameSlot.value.op);
-  auto tensor = graphExecutor_.AddTensor(opsNameSlot.value.op, inputs);
+  auto tensor = graphExecutor().AddTensor(opsNameSlot.value.op, inputs);
   Slot tensorSlot{.type = SlotTensor};
   tensorSlot.tensor_ = tensor;
   CurrentStack().emplace_back(std::move(tensorSlot));
@@ -1746,13 +1746,13 @@ std::string VM::LineString() { return filename() + ':' + std::to_string(insts()[
 bool VM::StartGraph(const Code &code) {  // If call a graph.
   if (code.type == CodeGraph) {
     LOG_OUT << "Call DAGraph: " << code.name;
-    if (graphExecutor_.HasGraph()) {
+    if (graphExecutor().HasGraph()) {
       if (!EnableDummyRun()) {
-        graphExecutor_.RunGraph();
+        graphExecutor().RunGraph();
       }
       return true;
     } else {
-      graphExecutor_.BeginGraph(code.name);
+      graphExecutor().BeginGraph(code.name);
     }
   }
   return false;
@@ -1762,15 +1762,15 @@ void VM::FinishGraph(const Frame &frame) {
   if (frame.type != CodeGraph) {
     return;
   }
-  if (graphExecutor_.HasGraph()) {
-    graphExecutor_.EndGraph();
+  if (graphExecutor().HasGraph()) {
+    graphExecutor().EndGraph();
 
-    graphExecutor_.DumpGraph();
-    graphExecutor_.OptGraph();
+    graphExecutor().DumpGraph();
+    graphExecutor().OptGraph();
     if (!EnableDummyRun()) {
-      graphExecutor_.BuildKernels();
+      graphExecutor().BuildKernels();
     }
-    graphExecutor_.DumpGraph();
+    graphExecutor().DumpGraph();
   } else {
     LOG_ERROR << "No graph building.";
     exit(EXIT_FAILURE);
@@ -1781,7 +1781,7 @@ void VM::AddGraphParameter(const Code &code, const Slot &arg) {
   // If call a graph.
   if (code.type == CodeGraph) {
     LOG_OUT << "Add parameter " << ToString(arg);
-    graphExecutor_.AddParameter((tensor::DATensor *)arg.tensor_);
+    graphExecutor().AddParameter((tensor::DATensor *)arg.tensor_);
   }
 }
 

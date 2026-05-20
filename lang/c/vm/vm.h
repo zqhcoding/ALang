@@ -284,12 +284,19 @@ class VM {
   VM(Compiler *compiler, bool singleFunctionMode = false)
       : codes_{compiler->codes()}, filename_{compiler->filename()}, singleFunctionMode_{singleFunctionMode} {
     InitInstructionHandlers();
+    // GraphExecutor is lazily initialized when graph mode is actually needed
+    // This avoids allocating 256MB memory pool for simple bytecode execution
   }
   virtual ~VM() = default;
 
   Result Run(const std::vector<Argument> &args = std::vector<Argument>());
 
-  runtime::GraphExecutor &graphExecutor() { return graphExecutor_; }
+  runtime::GraphExecutor &graphExecutor() {
+    if (!graphExecutor_) {
+      graphExecutor_ = std::make_unique<runtime::GraphExecutor>();
+    }
+    return *graphExecutor_;
+  }
 
  private:
   void InstLoadConst(ssize_t offset);
@@ -403,7 +410,7 @@ class VM {
 
   InstHandlerFunctions instHandlers_;  // Notice: Do not change.
 
-  runtime::GraphExecutor graphExecutor_;
+  std::unique_ptr<runtime::GraphExecutor> graphExecutor_;  // Lazily initialized
 
   bool singleFunctionMode_{false};
   std::unordered_map<size_t, Slot> moduleCache_;
