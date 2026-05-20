@@ -235,6 +235,9 @@ class Compiler {
   // Each nested loop pushes a new vector to track its break/continue jumps
   std::vector<std::vector<size_t>> pendingBreakJumps_;
   std::vector<std::vector<size_t>> pendingContinueJumps_;
+
+  // Static set to track modules being compiled (for circular import detection)
+  static std::set<std::string> compilingModules_;
 };
 
 class CompilerNodeVisitor : public NodeVisitor {

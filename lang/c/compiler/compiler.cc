@@ -28,6 +28,10 @@ const char *_insts[]{// Inst strings.
 
 namespace lang {
 namespace compiler {
+
+// Static member definition for circular import detection
+std::set<std::string> Compiler::compilingModules_;
+
 const char *ToStr(CodeType type) {
   switch (type) {
     case CodeBlock: {
@@ -1407,11 +1411,25 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
     exit(EXIT_FAILURE);
   }
 
+  // Check for circular import: if module is already being compiled, report error
+  if (compilingModules_.find(moduleName) != compilingModules_.end()) {
+    LOG_ERROR << "Circular import detected: module '" << moduleName << "' is already being compiled";
+    CompileMessage(parser_->filename(), lineno, stmt->columnStart,
+                   "error: circular import detected, module '" + moduleName + "' is already being compiled");
+    exit(EXIT_FAILURE);
+  }
+
   LOG_OUT << "Loading module: " << moduleName << " from " << moduleFile;
+
+  // Mark module as being compiled (for circular import detection)
+  compilingModules_.insert(moduleName);
 
   // Compile the imported module with importModule=true to prevent pool clearing
   Compiler moduleCompiler(moduleFile, false, false, true);
   moduleCompiler.Compile();
+
+  // Remove from compiling set after compilation completes
+  compilingModules_.erase(moduleName);
 
   const auto &moduleCodes = moduleCompiler.codes();
   if (moduleCodes.empty()) {
