@@ -1354,6 +1354,9 @@ fib = fibonacci(10)  # 55
 
 ### 6.5 嵌套函数
 
+嵌套函数可以定义在其他函数内部，并可以访问外层函数的参数和局部变量。
+
+**基本嵌套函数：**
 ```al
 function outer(x) {
   function inner(y) {
@@ -1363,6 +1366,53 @@ function outer(x) {
 }
 
 r = outer(5)  # 20
+```
+
+**访问外层变量：**
+```al
+function make_counter() {
+  count = 0
+
+  function increment() {
+    count = count + 1  # 访问外层的 count
+    return count
+  }
+
+  increment()
+  increment()
+  increment()
+  return count  # 3
+}
+```
+
+**嵌套函数访问外层模块导入：**
+```al
+function use_module() {
+  import math_utils as math
+
+  function compute(x) {
+    return math.multiply(x, 2)  # 访问外层导入的 math
+  }
+
+  return compute(5)  # 10
+}
+```
+
+**记忆化模式：**
+```al
+function fib_with_memo() {
+  memo = [0, 1, 0, 0, 0, 0, 0, 0, 0, 0]
+
+  function fib_memo(n) {
+    if memo[n] != 0 || n <= 1 {
+      return memo[n]
+    }
+    memo[n] = fib_memo(n - 1) + fib_memo(n - 2)  # 访问并修改外层 memo
+    return memo[n]
+  }
+
+  return fib_memo(9)  # 34
+}
 ```
 
 ### 6.6 函数别名关键字
@@ -1737,6 +1787,54 @@ p.set("test")
 <: p.transform()  # ">> test"
 ```
 
+#### 7.5.6 嵌套类
+
+类可以在内部定义嵌套类。嵌套类可以在类方法中直接实例化。
+
+```al
+class Factory {
+  class Product {
+    id = 0
+    name = ""
+  }
+
+  function create_products() {
+    p1 = Product()  # 直接实例化嵌套类
+    p2 = Product()
+    p1.id = 1
+    p2.id = 2
+    return [p1, p2]
+  }
+}
+
+f = Factory()
+products = f.create_products()
+<: products[0].id  # 1
+<: products[1].id  # 2
+```
+
+**多层嵌套类：**
+```al
+class Level1 {
+  l1 = 1
+
+  class Level2 {
+    l2 = 2
+
+    class Level3 {
+      l3 = 3
+    }
+
+    l3_obj = Level3()
+  }
+
+  l2_obj = Level2()
+}
+
+l1 = Level1()
+<: l1.l2_obj.l3_obj.l3  # 3
+```
+
 ### 7.6 对象在数组中
 
 ```al
@@ -1913,6 +2011,37 @@ d = Derived()
 <: d.base_method()         # 220 (Derived的覆盖方法)
 <: d.compute()             # 400 (MRO向上找到Base.compute)
 <: d.call_explicit_parent()  # 210 (Base.base_method用this.base_val=200)
+```
+
+#### 7.9.6 嵌套类与继承
+
+子类继承父类时，也会继承父类中定义的嵌套类。继承的方法可以访问父类的嵌套类。
+
+```al
+class BaseWithNested {
+  base_val = 10
+
+  class NestedInBase {
+    nested_val = 20
+  }
+
+  function get_nested() {
+    return NestedInBase()
+  }
+}
+
+class DerivedFromBase(BaseWithNested) {
+  derived_val = 30
+
+  function combined() {
+    n = this.get_nested()  # 调用继承的方法，返回父类的嵌套类实例
+    return this.base_val + this.derived_val + n.nested_val
+  }
+}
+
+d = DerivedFromBase()
+<: d.get_nested().nested_val  # 20 (父类的嵌套类)
+<: d.combined()               # 60 (10 + 30 + 20)
 ```
 
 ---
@@ -2683,32 +2812,6 @@ dict_literal = {"key": "value"}
 
 ---
 
-## 16.9 实现限制
-
-以下功能存在实现限制，测试用例作为特性看护保留：
-
-### 嵌套函数闭包作用域
-
-嵌套函数无法访问外部作用域变量：
-```al
-memo = [0, 1, 0, 0]
-function fib_memo(n) {
-  return memo[n]  # memo 无法访问，报错
-}
-```
-
-### 嵌套类实例化
-
-内部类无法从外部类方法中直接实例化（需要作用域解析）：
-```al
-class Factory {
-  class Product { id = 0 }
-  function create_products() {
-    p = Product()  # Product 无法访问，报错
-  }
-}
-```
-
 ---
 
 ## 17. 附录：完整示例程序
@@ -2781,7 +2884,7 @@ import config(environment="production")
 ## 18. 版本信息
 
 - **语言版本**: 1.0
-- **文档日期**: 2026-05-18
+- **文档日期**: 2026-05-20
 - **实现状态**: 核心特性已实现，部分高级特性待开发
 
 ---

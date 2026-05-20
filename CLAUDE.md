@@ -78,9 +78,9 @@ PYTHONPATH=build/py:py/python python py/python/check_api.py
 - `a : int` (type declaration without initialization; must assign before use, otherwise runtime error)
 - `function foo() : int` (return type annotation; runtime type checking)
 
-**Nested function scope - 未支持:**
-- Nested functions should be able to access outer scope variables
-- This requires compiler/VM scope chain implementation
+**Nested function scope:**
+- Nested functions can access and modify outer scope variables
+- Inner functions can access module imports from outer function scope
 
 ## Architecture
 
@@ -246,7 +246,7 @@ Key syntax features:
 ### Known Test Failures (15 failing tests)
 
 **Unimplemented features (tests remain as feature guards):**
-1. **Module imports** - Full import system not implemented (basic import works)
+1. **Module imports** - Basic import works (module aliases, symbol aliases, nested function access). Circular imports not fully tested.
 2. **Exception handling** - `try/catch/throw` not implemented
 
 **Expected failures (tests error handling):**
@@ -256,10 +256,6 @@ Key syntax features:
 - `error/test_syntax_error.al` - Tests syntax error detection
 - `error/test_type_error.al` - Tests type mismatch handling
 - `error/test_uninit_var.al` - Tests uninitialized variable error
-
-**Implementation limitations (tests remain as feature guards):**
-1. **Nested function closure scope** - Inner functions cannot access outer scope variables (e.g., fib_memo cannot access outer memo array in test_fibonacci.al)
-2. **Nested class instantiation** - Inner classes cannot be instantiated from outer class methods without scope resolution (e.g., `Product()` in `Factory.create_products()` in test_class_nested.al)
 
 ### Multiple Inheritance and Parent Method Calls
 
