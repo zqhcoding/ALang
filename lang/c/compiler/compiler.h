@@ -236,8 +236,9 @@ class Compiler {
   std::vector<std::vector<size_t>> pendingBreakJumps_;
   std::vector<std::vector<size_t>> pendingContinueJumps_;
 
-  // Static set to track modules being compiled (for circular import detection)
-  static std::set<std::string> compilingModules_;
+  // Static containers to track modules being compiled (for circular import detection)
+  static std::set<std::string> compilingModules_;      // For fast lookup
+  static std::vector<std::string> compilingModulePath_; // For building error chain
 };
 
 class CompilerNodeVisitor : public NodeVisitor {
