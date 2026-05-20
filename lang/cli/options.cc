@@ -89,6 +89,7 @@ static struct argp_option options[] = {
   {"lex", 'l', 0, 0, "Print the tokens output"},
   {"parse", 'p', 0, 0, "Print the AST output"},
   {"compile", 'c', 0, 0, "Print the bytecode output"},
+  {"timing", 't', 0, 0, "Print phase timing information (lexer, parser, compiler, VM)"},
   {"run", 'r', "<ENABLED>", 0,
    "Interpret the code if ENABLED is not 0 or \"disable\"\nEnabled by "
    "default"},
@@ -127,6 +128,9 @@ static error_t ParseOption(int key, char *arg, struct argp_state *state) {
       break;
     case 'c':
       arguments->compile = true;
+      break;
+    case 't':
+      arguments->timing = true;
       break;
     case 'r':
       arguments->interpret = strcmp(arg, "disable") == 0 || strcmp(arg, "0") == 0 ? false : true;
@@ -197,6 +201,7 @@ struct arguments GetOptions(int argc, char **argv) {
   arguments.compile = false;
   arguments.silent = false;
   arguments.interpret = true;
+  arguments.timing = false;
   arguments.output = "?";
   arguments.emit_c = false;
   arguments.compile_c = false;

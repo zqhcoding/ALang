@@ -27,6 +27,7 @@ struct arguments {
   bool compile;
   bool silent;
   bool interpret;
+  bool timing;      /* Print phase timing information */
   const char *output;
   bool emit_c;       /* Emit C code */
   bool compile_c;    /* Compile emitted C code */

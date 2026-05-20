@@ -22,10 +22,17 @@
 #include "parser/parser.h"
 #include "vm/vm.h"
 
+#include <chrono>
 #include <filesystem>
 namespace fs = std::filesystem;
 
 using namespace lang;
+
+// Helper to convert duration to milliseconds
+template<typename Duration>
+double ToMs(const Duration& d) {
+  return std::chrono::duration<double, std::milli>(d).count();
+}
 
 /* Command-Line Interface */
 int main(int argc, char **argv) {
@@ -38,6 +45,17 @@ int main(int argc, char **argv) {
   std::string filename;
   lexer::Lexer *lexer = nullptr;
   bool usingCodeString = (args.code_string != nullptr);
+
+  // Timing instrumentation
+  auto t_start = std::chrono::high_resolution_clock::now();
+  auto t_lexer_start = t_start;
+  auto t_lexer_end = t_start;
+  auto t_parser_start = t_start;
+  auto t_parser_end = t_start;
+  auto t_compiler_start = t_start;
+  auto t_compiler_end = t_start;
+  auto t_vm_start = t_start;
+  auto t_vm_end = t_start;
 
   // Auto-detect: if --code not explicitly used, check if args[0] is a file
   if (!usingCodeString) {
@@ -61,6 +79,7 @@ int main(int argc, char **argv) {
 
   if (usingCodeString) {
     // Execute program from code string
+    t_lexer_start = std::chrono::high_resolution_clock::now();
     lexer = new lexer::Lexer(args.code_string);
     filename = "<code-string>";
   } else {
@@ -73,6 +92,7 @@ int main(int argc, char **argv) {
       std::cout << "error: wrong path: " << path << std::endl;
       exit(EXIT_FAILURE);
     }
+    t_lexer_start = std::chrono::high_resolution_clock::now();
     lexer = new lexer::Lexer(filename);
   }
 
@@ -80,8 +100,12 @@ int main(int argc, char **argv) {
     lexer->Dump();
   }
 
+  t_lexer_end = std::chrono::high_resolution_clock::now();
+  t_parser_start = t_lexer_end;
   auto parser = parser::Parser(lexer);
   parser.ParseCode();
+  t_parser_end = std::chrono::high_resolution_clock::now();
+
   if (args.parse && !args.silent) {
     parser.DumpAst();
   }
@@ -171,15 +195,63 @@ int main(int argc, char **argv) {
     return EXIT_SUCCESS;
   }
 
+  t_compiler_start = t_parser_end;
   auto compiler = compiler::Compiler(&parser);
   compiler.Compile();
+  t_compiler_end = std::chrono::high_resolution_clock::now();
+
   if (args.compile && !args.silent) {
     compiler.Dump();
   }
 
   if (args.interpret) {
+    t_vm_start = t_compiler_end;
+    auto t_vm_construct_start = t_vm_start;
     auto vm = vm::VM(&compiler);
+    auto t_vm_construct_end = std::chrono::high_resolution_clock::now();
     vm.Run();
+    auto t_vm_run_end = std::chrono::high_resolution_clock::now();
+    t_vm_end = t_vm_run_end;
+
+    // Print detailed timing if requested
+    if (args.timing) {
+      auto t_end = t_vm_end;
+      double lexer_ms = ToMs(t_lexer_end - t_lexer_start);
+      double parser_ms = ToMs(t_parser_end - t_parser_start);
+      double compiler_ms = ToMs(t_compiler_end - t_compiler_start);
+      double vm_construct_ms = ToMs(t_vm_construct_end - t_vm_construct_start);
+      double vm_run_ms = ToMs(t_vm_run_end - t_vm_construct_end);
+      double vm_total_ms = ToMs(t_vm_end - t_vm_start);
+      double total_ms = ToMs(t_end - t_start);
+      double startup_ms = ToMs(t_lexer_start - t_start);
+
+      std::cout << "\n=== Phase Timing Report ===\n";
+      std::cout << "Startup (before lexer): " << startup_ms << " ms (" << (startup_ms / total_ms * 100) << "%)\n";
+      std::cout << "Lexer:    " << lexer_ms << " ms (" << (lexer_ms / total_ms * 100) << "%)\n";
+      std::cout << "Parser:   " << parser_ms << " ms (" << (parser_ms / total_ms * 100) << "%)\n";
+      std::cout << "Compiler: " << compiler_ms << " ms (" << (compiler_ms / total_ms * 100) << "%)\n";
+      std::cout << "VM Construct: " << vm_construct_ms << " ms (" << (vm_construct_ms / total_ms * 100) << "%)\n";
+      std::cout << "VM Run:       " << vm_run_ms << " ms (" << (vm_run_ms / total_ms * 100) << "%)\n";
+      std::cout << "VM Total:     " << vm_total_ms << " ms (" << (vm_total_ms / total_ms * 100) << "%)\n";
+      std::cout << "Total:    " << total_ms << " ms\n";
+      std::cout << "===========================\n";
+    }
+  } else if (args.timing) {
+    // Print timing for non-interpret mode
+    auto t_end = t_compiler_end;
+    double lexer_ms = ToMs(t_lexer_end - t_lexer_start);
+    double parser_ms = ToMs(t_parser_end - t_parser_start);
+    double compiler_ms = ToMs(t_compiler_end - t_compiler_start);
+    double total_ms = ToMs(t_end - t_start);
+    double startup_ms = ToMs(t_lexer_start - t_start);
+
+    std::cout << "\n=== Phase Timing Report ===\n";
+    std::cout << "Startup (before lexer): " << startup_ms << " ms (" << (startup_ms / total_ms * 100) << "%)\n";
+    std::cout << "Lexer:    " << lexer_ms << " ms (" << (lexer_ms / total_ms * 100) << "%)\n";
+    std::cout << "Parser:   " << parser_ms << " ms (" << (parser_ms / total_ms * 100) << "%)\n";
+    std::cout << "Compiler: " << compiler_ms << " ms (" << (compiler_ms / total_ms * 100) << "%)\n";
+    std::cout << "Total:    " << total_ms << " ms\n";
+    std::cout << "===========================\n";
   }
 
   delete lexer;
