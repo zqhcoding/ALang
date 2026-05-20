@@ -1442,6 +1442,45 @@ void VM::InstCallMethod(ssize_t offset) {
     methodFrame.vars[i + 1] = *(CurrentStack().rbegin() + argsSize - 1 - i);
   }
 
+  // Restore closure for inherited methods
+  // methodCode.parentClassCodeIndex tells which class this method belongs to
+  size_t parentClassCodeIndex = methodCode.parentClassCodeIndex;
+  if (parentClassCodeIndex != 0 && parentClassCodeIndex != classCodeIndex) {
+    // Inherited method - populate frame.names from parent class symbols/constants
+    const Code &parentClassCode = codes_[parentClassCodeIndex];
+    for (size_t i = 0; i < parentClassCode.symbols.size(); ++i) {
+      const std::string &symName = parentClassCode.symbols[i];
+      Slot slot;
+      bool hasValidSlot = false;
+
+      if (i < parentClassCode.constants.size() && parentClassCode.constants[i].type != End) {
+        // Normal constant - convert to Slot
+        slot = ConvertConstType(parentClassCode.constants[i].type, parentClassCode.constants[i].value.str);
+        hasValidSlot = true;
+      } else {
+        // Invalid placeholder - check if it's a nested class
+        // Nested classes have their own Code entry, find by name
+        for (size_t c = parentClassCodeIndex + 1; c < codes_.size(); ++c) {
+          if (codes_[c].type == CodeClass && codes_[c].name == symName) {
+            // Found nested class - create SlotClass
+            slot.type = SlotClass;
+            slot.value.offset = c;
+            hasValidSlot = true;
+            LOG_OUT << "Found nested class " << symName << " at code index " << c;
+            break;
+          }
+        }
+      }
+
+      if (hasValidSlot) {
+        methodFrame.names[symName] = slot;
+        LOG_OUT << "Restored closure symbol: " << symName;
+      }
+    }
+    LOG_OUT << "Restored closure from parent class " << parentClassCode.name
+            << " with " << methodFrame.names.size() << " symbols";
+  }
+
   // Pop object, method name, and arguments
   for (size_t i = 0; i < argsSize + 2; ++i) {
     CurrentStack().pop_back();

@@ -661,7 +661,7 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
   // Collect nested class names for later processing
   std::vector<std::string> nestedClassNames;
 
-  // Handle inheritance: copy base class attributes and methods first
+  // Handle inheritance: copy base class attributes and nested classes first
   if (bases != nullptr && bases->type == ExprType_List) {
     const auto &baseList = bases->expr.List;
     for (size_t i = 0; i < baseList.len; ++i) {
@@ -682,6 +682,18 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
             symbolPool(classCodeIndex).emplace_back(attrName);
             classAttrs.emplace_back(attrName, attrDefault);
             LOG_OUT << "Inherited attribute: " << attrName << " (with default: " << (attrDefault ? "yes" : "no") << ")";
+          }
+
+          // Copy base class nested class names to derived class symbol pool
+          // This allows inherited methods to find nested classes via symbol lookup
+          for (const auto &nestedName : baseInfo.nestedClassNames) {
+            ssize_t existingIndex = FindStringPoolIndex(symbolPool(classCodeIndex), nestedName);
+            if (existingIndex == -1) {
+              symbolPool(classCodeIndex).emplace_back(nestedName);
+              declaredClasses_.insert(nestedName);  // Track nested class as known
+              nestedClassNames.emplace_back(nestedName);  // Add to nested class list for ClassInfo
+              LOG_OUT << "Inherited nested class: " << nestedName << " from " << baseName;
+            }
           }
         }
       }
@@ -782,6 +794,7 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
         AddInstruction(defineMethod);
 
         Code methodCode{.type = CodeFunction, .name = className + "::" + mName};
+        methodCode.parentClassCodeIndex = classCodeIndex;  // Record parent class for inherited method closure
         codeStack_.emplace(codes_.size());
         codes_.emplace_back(std::move(methodCode));
 
