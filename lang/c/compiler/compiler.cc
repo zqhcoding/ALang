@@ -1720,6 +1720,32 @@ bool Compiler::CompileAttribute(ExprConstPtr expr) {
           return true;
         }
 
+        // Check scope chain for namespace object from outer scope (e.g., module import in parent function)
+        size_t foundCodeIndex;
+        int depth;
+        auto scopeChainIndex = FindSymbolInScopeChain(entityName, foundCodeIndex, depth);
+        if (scopeChainIndex != -1 && depth > 0) {
+          outerScopeSymbols_.insert(entityName);
+          auto existingIndex = FindSymbolIndex(entityName);
+          ssize_t nameIndex;
+          if (existingIndex != -1) {
+            nameIndex = existingIndex;
+          } else {
+            nameIndex = symbolPool(CurrentCodeIndex()).size();
+            symbolPool(CurrentCodeIndex()).emplace_back(entityName);
+          }
+          InstCall loadNs = {.inst = Inst_LoadName, .offset = nameIndex, .lineno = lineno};
+          AddInstruction(loadNs);
+
+          // Load attribute from namespace object
+          ssize_t attrIndex = symbolPool(CurrentCodeIndex()).size();
+          symbolPool(CurrentCodeIndex()).emplace_back(attrName);
+          InstCall loadAttr = {.inst = Inst_LoadAttr, .offset = attrIndex, .lineno = lineno};
+          AddInstruction(loadAttr);
+          LOG_OUT << "Load namespace object attr from outer scope: " << entityName << "." << attrName << " depth " << depth;
+          return true;
+        }
+
         CompileMessage(parser_->filename(), lineno, expr->columnStart,
                        "error: symbol '" + attrName + "' not found in namespace '" + entityName + "'");
         exit(EXIT_FAILURE);
@@ -1991,11 +2017,32 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
       if (objIndex == -1) {
         objIndex = FindGlobalSymbolIndex(entityName);
         if (objIndex == -1) {
-          CompileMessage(parser_->filename(), lineno, funcNameExpr->columnStart, "error: undefined symbol '" + entityName + "'");
-          exit(EXIT_FAILURE);
+          // Check scope chain for symbols from outer scopes (e.g., module imports in parent function)
+          size_t foundCodeIndex;
+          int depth;
+          auto scopeChainIndex = FindSymbolInScopeChain(entityName, foundCodeIndex, depth);
+          if (scopeChainIndex != -1 && depth > 0) {
+            // Found in parent scope - use Inst_LoadName
+            outerScopeSymbols_.insert(entityName);
+            auto existingIndex = FindSymbolIndex(entityName);
+            ssize_t nameIndex;
+            if (existingIndex != -1) {
+              nameIndex = existingIndex;
+            } else {
+              nameIndex = symbolPool(CurrentCodeIndex()).size();
+              symbolPool(CurrentCodeIndex()).emplace_back(entityName);
+            }
+            InstCall loadObj = {.inst = Inst_LoadName, .offset = nameIndex, .lineno = lineno};
+            AddInstruction(loadObj);
+            LOG_OUT << "Load object from outer scope: " << entityName << " depth " << depth;
+          } else {
+            CompileMessage(parser_->filename(), lineno, funcNameExpr->columnStart, "error: undefined symbol '" + entityName + "'");
+            exit(EXIT_FAILURE);
+          }
+        } else {
+          InstCall loadObj = {.inst = Inst_LoadGlobal, .offset = objIndex, .lineno = lineno};
+          AddInstruction(loadObj);
         }
-        InstCall loadObj = {.inst = Inst_LoadGlobal, .offset = objIndex, .lineno = lineno};
-        AddInstruction(loadObj);
       } else {
         InstCall loadObj = {.inst = Inst_LoadLocal, .offset = objIndex, .lineno = lineno};
         AddInstruction(loadObj);
@@ -2396,6 +2443,28 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
       InstCall call = {.inst = Inst_DoCall, .offset = static_cast<ssize_t>(argsList.len), .lineno = expr->lineStart};
       AddInstruction(call);
       LOG_OUT << "Call function: " << funcName << " with " << argsList.len << " args";
+      return true;
+    } else if (scopeChainIndex != -1 && depth > 0) {
+      // Found in parent scope (e.g., function imported in outer function scope)
+      outerScopeSymbols_.insert(funcName);
+      auto existingIndex = FindSymbolIndex(funcName);
+      ssize_t nameIndex;
+      if (existingIndex != -1) {
+        nameIndex = existingIndex;
+      } else {
+        nameIndex = symbolPool(CurrentCodeIndex()).size();
+        symbolPool(CurrentCodeIndex()).emplace_back(funcName);
+      }
+      InstCall loadFunc = {.inst = Inst_LoadName, .offset = nameIndex, .lineno = lineno};
+      AddInstruction(loadFunc);
+
+      const auto &argsList = expr->expr.Call.list->expr.List;
+      for (size_t i = 0; i < argsList.len; ++i) {
+        CallExprHandler(argsList.values[i]);
+      }
+      InstCall call = {.inst = Inst_DoCall, .offset = static_cast<ssize_t>(argsList.len), .lineno = expr->lineStart};
+      AddInstruction(call);
+      LOG_OUT << "Call function from outer scope: " << funcName << " with " << argsList.len << " args (depth " << depth << ")";
       return true;
     } else {  // Call undefined function
       InstCall loadFunc = {.inst = Inst_LoadGlobal,
