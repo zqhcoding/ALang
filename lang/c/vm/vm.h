@@ -33,8 +33,6 @@ namespace vm {
 using namespace compiler;
 
 class VM;
-using InstHandlerFunction = void (VM::*)(ssize_t);
-using InstHandlerFunctions = std::vector<InstHandlerFunction>;
 
 enum SlotType {
   SlotInvalid,
@@ -81,11 +79,17 @@ struct Slot {
   void *closure_;
 };
 
+// Array: contiguous storage for list elements (optimized vs hash table)
+struct Array {
+  std::vector<Slot> elements;  // Direct index access, no string conversion
+};
+
 // Object instance: stores attributes and reference to class definition
 struct Object {
   std::string className;                          // Class name
   std::unordered_map<std::string, Slot> attrs;    // Object attributes
   size_t classCodeIndex;                          // Index to class definition in codes_
+  Array* arrayData{nullptr};                      // Optional array data for list objects
 };
 
 using Argument = Slot;  // Argument is also a Slot.
@@ -258,7 +262,7 @@ class StringPool {
   const char *Intern(const std::string &&str) { return stringPool_.emplace(std::move(str)).first->c_str(); }
 
  private:
-  std::set<std::string> stringPool_;
+  std::unordered_set<std::string> stringPool_;  // Hash table O(1) vs tree O(log n)
 };
 
 class ObjectPool {
@@ -272,10 +276,21 @@ class ObjectPool {
     return ptr;
   }
 
-  void Clear() { objects_.clear(); }
+  Array* NewArray() {
+    auto arr = std::make_unique<Array>();
+    Array* ptr = arr.get();
+    arrays_.emplace_back(std::move(arr));
+    return ptr;
+  }
+
+  void Clear() {
+    objects_.clear();
+    arrays_.clear();
+  }
 
  private:
   std::vector<std::unique_ptr<Object>> objects_;
+  std::vector<std::unique_ptr<Array>> arrays_;
 };
 
 class VM {
@@ -283,7 +298,6 @@ class VM {
   VM() = delete;
   VM(Compiler *compiler, bool singleFunctionMode = false)
       : codes_{compiler->codes()}, filename_{compiler->filename()}, singleFunctionMode_{singleFunctionMode} {
-    InitInstructionHandlers();
     // GraphExecutor is lazily initialized when graph mode is actually needed
     // This avoids allocating 256MB memory pool for simple bytecode execution
   }
@@ -364,8 +378,6 @@ class VM {
   Slot *FindLoadedName(const std::string &str);
   bool SetLoadedName(const std::string &str, Slot &&slot);
 
-  void InitInstructionHandlers();
-
   const std::string &filename() const;
   std::string LineString();
 
@@ -407,8 +419,6 @@ class VM {
   std::vector<Frame> frames_;  // Block, function or module stack.
 
   Frame *frame_;
-
-  InstHandlerFunctions instHandlers_;  // Notice: Do not change.
 
   std::unique_ptr<runtime::GraphExecutor> graphExecutor_;  // Lazily initialized
 

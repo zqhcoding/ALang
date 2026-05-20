@@ -75,10 +75,19 @@ void VM::RunClassInit() {
     const InstCall &inst = insts[frame_->pc];
     LOG_OUT << "pc: " << frame_->pc << ", inst: " << GetInstStr(inst.inst) << ", offset: " << inst.offset;
 
-    // Execute instruction using handler
-    (this->*instHandlers_[inst.inst])(inst.offset);
-
     frame_->pc++;
+
+    // Execute instruction using switch dispatch
+    switch (inst.inst) {
+#define INSTRUCTION(I) case Inst_##I: Inst##I(inst.offset); break;
+#include "compiler/instruction.list"
+#undef INSTRUCTION
+      case Inst_End:
+        break;
+      default:
+        LOG_ERROR << "unknown instruction in RunClassInit: " << inst.inst;
+        exit(EXIT_FAILURE);
+    }
   }
 
   LOG_OUT << "RunClassInit completed for " << classCode.name;
@@ -630,27 +639,22 @@ void VM::InstCallIntrin(ssize_t offset) {
       break;
     }
     case intrinsic::IntrinsicType_list: {
-      // Create a list object with elements
+      // Create a list object with elements using optimized Array storage
       Object* listObj = objectPool_.NewObject("list", 0);
+      Array* arrayData = objectPool_.NewArray();
+      listObj->arrayData = arrayData;
 
       LOG_OUT << "Creating list, stack size: " << CurrentStack().size() << ", argsSize: " << argsSize;
-      // Store elements as numbered attributes (0-based indexing, standard convention)
-      // Elements are on stack in order they were pushed
+      // Store elements directly in vector (0-based indexing, no string conversion)
       if (argsSize > 0) {
         auto argStartIndex = CurrentStack().size() - argsSize;
+        arrayData->elements.reserve(argsSize);  // Pre-allocate
         for (size_t i = 0; i < argsSize; ++i) {
-          std::string indexStr = std::to_string(i);  // 0-based indexing
           const auto& elemSlot = CurrentStack()[argStartIndex + i];
-          LOG_OUT << "List elem[" << indexStr << "] type: " << GetSlotTypeStr(elemSlot) << ", value: " << ToString(elemSlot);
-          listObj->attrs[indexStr] = elemSlot;
+          LOG_OUT << "List elem[" << i << "] type: " << GetSlotTypeStr(elemSlot) << ", value: " << ToString(elemSlot);
+          arrayData->elements.emplace_back(elemSlot);
         }
       }
-
-      // Store length as "len" attribute
-      Slot lenSlot;
-      lenSlot.type = SlotInt;
-      lenSlot.value.int_ = static_cast<ssize_t>(argsSize);
-      listObj->attrs["len"] = lenSlot;
 
       resultSlot.type = SlotObject;
       resultSlot.value.addr = listObj;
@@ -1177,6 +1181,18 @@ void VM::InstLoadAttr(ssize_t offset) {
   }
 
   Object* obj = static_cast<Object*>(objSlot.value.addr);
+
+  // Handle array.len specially (array elements stored in arrayData)
+  if (attrName == "len" && obj->arrayData != nullptr) {
+    Slot lenSlot;
+    lenSlot.type = SlotInt;
+    lenSlot.value.int_ = static_cast<ssize_t>(obj->arrayData->elements.size());
+    CurrentStack().pop_back();
+    CurrentStack().emplace_back(lenSlot);
+    LOG_OUT << "Loaded array len: " << lenSlot.value.int_;
+    return;
+  }
+
   auto attrIter = obj->attrs.find(attrName);
   if (attrIter == obj->attrs.end()) {
     CompileMessage(filename(), GetCurrentLineno(), 0, "error: object has no attribute '" + attrName + "'");
@@ -1249,19 +1265,31 @@ void VM::InstLoadSubscript(ssize_t offset) {
   Object* arrayObj = static_cast<Object*>(arraySlot.value.addr);
   ssize_t index = indexSlot.value.int_;
 
-  // Array elements stored as numbered attributes (0-based indexing)
-  std::string indexStr = std::to_string(index);
-  auto elemIter = arrayObj->attrs.find(indexStr);
-  if (elemIter == arrayObj->attrs.end()) {
-    CompileMessage(filename(), GetCurrentLineno(), 0, "error: array index out of bounds: " + indexStr);
-    exit(EXIT_FAILURE);
+  // Use optimized Array storage if available
+  if (arrayObj->arrayData != nullptr) {
+    Array* arr = arrayObj->arrayData;
+    if (index < 0 || static_cast<size_t>(index) >= arr->elements.size()) {
+      CompileMessage(filename(), GetCurrentLineno(), 0, "error: array index out of bounds: " + std::to_string(index));
+      exit(EXIT_FAILURE);
+    }
+    // Pop index and array, push element value
+    CurrentStack().pop_back();  // pop index
+    CurrentStack().pop_back();  // pop array
+    CurrentStack().emplace_back(arr->elements[index]);
+    LOG_OUT << "Loaded subscript: arr[" << index << "] = " << ToString(arr->elements[index]);
+  } else {
+    // Legacy: use attrs hash table for non-array objects
+    std::string indexStr = std::to_string(index);
+    auto elemIter = arrayObj->attrs.find(indexStr);
+    if (elemIter == arrayObj->attrs.end()) {
+      CompileMessage(filename(), GetCurrentLineno(), 0, "error: array index out of bounds: " + indexStr);
+      exit(EXIT_FAILURE);
+    }
+    CurrentStack().pop_back();  // pop index
+    CurrentStack().pop_back();  // pop array
+    CurrentStack().emplace_back(elemIter->second);
+    LOG_OUT << "Loaded subscript: arr[" << index << "] = " << ToString(elemIter->second);
   }
-
-  // Pop index and array, push element value
-  CurrentStack().pop_back();  // pop index
-  CurrentStack().pop_back();  // pop array
-  CurrentStack().emplace_back(elemIter->second);
-  LOG_OUT << "Loaded subscript: arr[" << index << "] = " << ToString(elemIter->second);
 }
 
 // Store element to array/list: arr[index] = value
@@ -1292,16 +1320,26 @@ void VM::InstStoreSubscript(ssize_t offset) {
   Object* arrayObj = static_cast<Object*>(arraySlot.value.addr);
   ssize_t index = indexSlot.value.int_;
 
-  // Store value at index (0-based indexing)
-  std::string indexStr = std::to_string(index);
-  arrayObj->attrs[indexStr] = valueSlot;
+  // Use optimized Array storage if available
+  if (arrayObj->arrayData != nullptr) {
+    Array* arr = arrayObj->arrayData;
+    // Extend array if index is beyond current size
+    if (static_cast<size_t>(index) >= arr->elements.size()) {
+      arr->elements.resize(index + 1);
+    }
+    arr->elements[index] = valueSlot;
+  } else {
+    // Legacy: use attrs hash table for non-array objects
+    std::string indexStr = std::to_string(index);
+    arrayObj->attrs[indexStr] = valueSlot;
 
-  // Update len if index is beyond current length
-  auto lenIter = arrayObj->attrs.find("len");
-  if (lenIter != arrayObj->attrs.end() && lenIter->second.type == SlotInt) {
-    ssize_t currentLen = lenIter->second.value.int_;
-    if (index >= currentLen) {
-      lenIter->second.value.int_ = index + 1;
+    // Update len if index is beyond current length
+    auto lenIter = arrayObj->attrs.find("len");
+    if (lenIter != arrayObj->attrs.end() && lenIter->second.type == SlotInt) {
+      ssize_t currentLen = lenIter->second.value.int_;
+      if (index >= currentLen) {
+        lenIter->second.value.int_ = index + 1;
+      }
     }
   }
 
@@ -1824,14 +1862,22 @@ Result VM::Run(const std::vector<Argument> &args) {
     frame_ = &frames_.back();
     while (frame_->pc < insts().size()) {
       const auto &inst = insts()[frame_->pc];
-      if (inst.inst >= instHandlers_.size()) {
-        LOG_ERROR << "instruction handler list size is less than input "
-                     "inst type: "
-                  << inst.inst << " >= " << instHandlers_.size();
-        exit(EXIT_FAILURE);
-      }
       ++frame_->pc;
 
+      // Direct dispatch via switch statement (faster than function pointers)
+      switch (inst.inst) {
+#define INSTRUCTION(I) case Inst_##I: Inst##I(inst.offset); break;
+#include "compiler/instruction.list"
+#undef INSTRUCTION
+        case Inst_End:
+          // End of instructions - shouldn't happen normally
+          break;
+        default:
+          LOG_ERROR << "unknown instruction type: " << inst.inst;
+          exit(EXIT_FAILURE);
+      }
+
+      // Check for module return after instruction execution
       if (frames_.size() == 1 && CurrentStack().size() == 1 && inst.inst == Inst_ReturnVal && inst.offset == 0) {
         if (singleFunctionMode_) {
           FinishGraph(frames_.back());
@@ -1840,7 +1886,6 @@ Result VM::Run(const std::vector<Argument> &args) {
         break;
       }
 
-      (this->*instHandlers_[inst.inst])(inst.offset);
       if (frames_.empty()) {
         // Finish.
         LOG_OUT << "Run finish";
@@ -1883,11 +1928,5 @@ void VM::DumpStack() {
   }
 }
 
-#define INSTRUCTION(I) instHandlers_[Inst_##I] = &VM::Inst##I;
-void VM::InitInstructionHandlers() {
-  instHandlers_ = std::vector<InstHandlerFunction>(Inst_End);
-#include "compiler/instruction.list"
-}
-#undef INSTRUCTION
 }  // namespace vm
 }  // namespace lang
