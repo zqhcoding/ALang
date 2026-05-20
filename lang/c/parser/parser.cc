@@ -1076,17 +1076,85 @@ StmtPtr Parser::ParseImport() {
   if (StmtPattern::ImportPattern::Match(CurrentToken())) {
     RemoveToken();  // import
 
-    // Parse module name (first identifier)
-    ExprConstPtr module_name = ParseIdentifier();
-    if (module_name == nullptr) {
-      std::stringstream ss;
-      ss << "error: invalid import statement, expected module name: ";
-      ss << (Finish() ? ToString(PreviousToken()) : ToString(CurrentToken()));
-      CompileMessage(LineString(), ss.str());
-      exit(EXIT_FAILURE);
+    // Parse module path: identifiers separated by / or .. for parent directory
+    std::string pathStr;
+    bool isFirst = true;
+    int startLine = CurrentToken() ? CurrentToken()->lineStart : 0;
+
+    while (true) {
+      TokenConstPtr curTok = CurrentToken();
+
+      // Check for ".." (two consecutive dots for parent directory)
+      if (curTok != nullptr && curTok->type == TokenType_Separator && curTok->data.sp == SpId_Dot) {
+        size_t nextPos = tokenPos_ + 1;
+        TokenConstPtr nextTok = nullptr;
+        if (nextPos < lexer_->Tokens().size()) {
+          nextTok = &lexer_->Tokens()[nextPos];
+        }
+        if (nextTok != nullptr && nextTok->type == TokenType_Separator && nextTok->data.sp == SpId_Dot) {
+          // Found ".." - parent directory navigation
+          RemoveToken();  // first .
+          RemoveToken();  // second .
+          pathStr += (isFirst ? ".." : "/..");
+          isFirst = false;
+
+          // Check for / after .. (e.g., ../math)
+          curTok = CurrentToken();
+          if (curTok != nullptr && curTok->type == TokenType_Operator && curTok->data.op == OpId_Div) {
+            RemoveToken();  // /
+            // Continue to parse next segment
+            continue;
+          }
+          // No more path after .. - check for . (symbol) or end
+          break;
+        }
+        // Single . means symbol import starts - break out of path loop
+        break;
+      }
+
+      // Parse identifier (path segment or module name)
+      ExprConstPtr ident = ParseIdentifier();
+      if (ident == nullptr) {
+        if (!isFirst) {
+          std::stringstream ss;
+          ss << "error: invalid import statement, expected identifier after '/'";
+          CompileMessage(LineString(), ss.str());
+          exit(EXIT_FAILURE);
+        }
+        std::stringstream ss;
+        ss << "error: invalid import statement, expected module name: ";
+        ss << (Finish() ? ToString(PreviousToken()) : ToString(CurrentToken()));
+        CompileMessage(LineString(), ss.str());
+        exit(EXIT_FAILURE);
+      }
+
+      const std::string &segment = *ident->expr.Name.identifier;
+
+      // Validate: path segment must follow identifier rules (no '.' except '..' already handled)
+      // The lexer already ensures identifiers don't contain '.', so this is inherently valid
+
+      if (!isFirst) {
+        pathStr += "/";
+      }
+      pathStr += segment;
+      isFirst = false;
+
+      // Check for / (path separator) - treat division operator as path separator in import context
+      curTok = CurrentToken();
+      if (curTok != nullptr && curTok->type == TokenType_Operator && curTok->data.op == OpId_Div) {
+        RemoveToken();  // /
+        continue;
+      }
+
+      // No more path separators - check for . (symbol) or end
+      break;
     }
 
-    // Check for '.' (import module.symbol)
+    // Create module_name expression with the full path
+    int endLine = PreviousToken() ? PreviousToken()->lineEnd : startLine;
+    ExprPtr module_name = MakeNameExpr(pathStr, startLine, endLine);
+
+    // Check for '.' (import path.symbol - symbol import from module)
     ExprConstPtr symbol_name = nullptr;
     TokenConstPtr dotTok = CurrentToken();
     if (dotTok != nullptr && dotTok->type == TokenType_Separator && dotTok->data.sp == SpId_Dot) {

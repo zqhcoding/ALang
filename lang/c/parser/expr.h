@@ -337,6 +337,17 @@ static inline ExprPtr MakeNameExpr(TokenConstPtr name) {
   RETURN_AND_TRACE_EXPR_NODE(expr);
 }
 
+static inline ExprPtr MakeNameExpr(const std::string &name, int lineStart, int lineEnd) {
+  ExprPtr expr = NewExpr();
+  expr->type = ExprType_Name;
+  expr->expr.Name.identifier = new std::string(name);
+  expr->lineStart = lineStart;
+  expr->lineEnd = lineEnd;
+  expr->columnStart = 0;
+  expr->columnEnd = 0;
+  RETURN_AND_TRACE_EXPR_NODE(expr);
+}
+
 static inline ExprPtr MakeLiteralExpr(TokenConstPtr literal) {
   ExprPtr expr = NewExpr();
   expr->type = ExprType_Literal;

@@ -2439,7 +2439,82 @@ import module_name
 <: module_name.function(1, 2)
 ```
 
-#### 10.1.2 导入多模块
+#### 10.1.2 目录路径导入
+
+A-Lang 支持从目录结构导入模块，使用 `/` 作为路径分隔符。
+
+**基本路径导入：**
+```al
+import utils/math        # 导入 utils/math.al
+<: math.PI
+<: math.add(1, 2)
+```
+
+**多级路径导入：**
+```al
+import services/v2/api   # 导入 services/v2/api.al
+<: api.BASE_URL
+<: api.get("/endpoint")
+```
+
+**深层路径导入（3级以上）：**
+```al
+import deep/level1/level2/level3  # 导入 deep/level1/level2/level3.al
+<: level3.value
+```
+
+**父目录导入（`..`）：**
+```al
+import ../math           # 从父目录导入 math.al
+import ../../utils       # 从上两级目录导入 utils.al
+```
+
+**命名规则：**
+- 目录名和模块名遵循标识符规则：字母、数字、下划线
+- 不允许使用 `-`、`.` 或其他特殊字符作为目录名或模块名
+- 例如：`utils`、`math_v2` 有效；`my-utils`、`math.v2` 无效
+
+**命名空间：**
+- 导入后的命名空间名为路径的最后一段
+- `import utils/math` → 命名空间为 `math`
+- `import services/v2/api` → 命名空间为 `api`
+
+**命名空间冲突：**
+如果两个不同路径的模块有相同的命名空间名，会产生错误。解决方法是使用 `as` 别名：
+```al
+import utils/math as umath
+import lib/math as lmath
+
+<: umath.PI  # 使用 utils/math 的 PI
+<: lmath.PI  # 使用 lib/math 的 PI
+```
+
+**相对导入：**
+在模块内部导入同目录的模块时，可以省略路径：
+```al
+# 在 utils/math.al 内部
+import string      # 首先查找 utils/string.al
+```
+
+#### 10.1.3 路径+符号导入
+
+从路径模块导入特定符号：
+```al
+import utils/math.PI           # 导入 utils/math.al 的 PI 变量
+import utils/math.add as addf  # 导入 add 函数并命名为 addf
+
+<: PI             # 直接使用 PI
+<: addf(1, 2)     # 直接调用函数
+```
+
+**符号别名直接绑定值：**
+符号导入的别名直接绑定符号值本身，无需命名空间：
+```al
+import utils/math.add as my_add
+<: my_add(5, 3)   # 直接调用，返回 8
+```
+
+#### 10.1.4 导入多模块
 
 ```al
 import module_a
@@ -2449,7 +2524,7 @@ import module_b
 <: module_b.value
 ```
 
-#### 10.1.3 导入别名
+#### 10.1.5 导入别名
 
 使用 `as` 关键字为导入模块指定别名。
 
@@ -2478,7 +2553,7 @@ import module_test_b as mod2
 <: mod2.E
 ```
 
-#### 10.1.4 导入特定符号
+#### 10.1.6 导入特定符号
 
 ```al
 import module_name.symbol_name
@@ -2490,7 +2565,7 @@ import module_name.symbol_name
 import module_name.symbol_name as alias
 ```
 
-#### 10.1.6 在函数中导入
+#### 10.1.7 在函数中导入
 
 ```al
 function use_import() {
@@ -2504,6 +2579,16 @@ result = use_import()  # 3
 ### 10.2 模块初始化器
 
 模块导入时支持使用初始化器覆盖模块变量的默认值。
+
+**初始化器规则：**
+- 仅支持模块导入使用初始化器
+- 符号导入不支持初始化器（会报错）
+- 路径导入模块可以使用初始化器
+
+```al
+import utils/math(level=3)        # OK：模块导入带初始化器
+import utils/math.PI(level=3)     # Error：符号导入不支持初始化器
+```
 
 #### 10.2.1 无初始化器导入
 

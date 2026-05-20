@@ -1328,6 +1328,13 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
   const std::string &moduleName = *stmt->stmt.Import.module_name->expr.Name.identifier;
   const auto lineno = stmt->lineStart;
 
+  // Extract namespace name (last segment after /, or moduleName if no path)
+  std::string namespaceName = moduleName;
+  size_t lastSlash = moduleName.find_last_of('/');
+  if (lastSlash != std::string::npos) {
+    namespaceName = moduleName.substr(lastSlash + 1);
+  }
+
   const std::string *symbolName = nullptr;
   if (stmt->stmt.Import.symbol_name != nullptr &&
       stmt->stmt.Import.symbol_name->type == ExprType_Name) {
@@ -1343,7 +1350,7 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
   ExprConstPtr initializerList = stmt->stmt.Import.initializer_list;
   bool isSingleSymbolImport = (symbolName != nullptr);
   std::string bindName = isSingleSymbolImport ? ((alias != nullptr) ? *alias : *symbolName)
-                                              : ((alias != nullptr) ? *alias : moduleName);
+                                              : ((alias != nullptr) ? *alias : namespaceName);
 
   auto emitImport = [&](size_t moduleCodeIndex) {
     InstCall defineModule = {.inst = Inst_DefineModule, .offset = static_cast<ssize_t>(moduleCodeIndex), .lineno = lineno};
