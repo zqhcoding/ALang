@@ -1001,6 +1001,39 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
   info.classCodeIndex = classCodeIndex;      // Store code index
   classInfos_[className] = info;
 
+  // Build method table: scan codes_ for methods belonging to this class
+  // Method name format: "ClassName::methodName"
+  // First, add methods from parent classes (MRO: DFS left-to-right)
+  // This ensures child methods override parent methods (added later, will overwrite)
+  // IMPORTANT: For MRO, first parent wins - don't overwrite if method already exists
+  for (const auto &baseName : codes_[classCodeIndex].baseClassNames) {
+    // Find parent class code index (search backwards for correct scope)
+    for (size_t j = codes_.size(); j > 0; --j) {
+      if (codes_[j - 1].type == CodeClass && codes_[j - 1].name == baseName) {
+        // Copy parent's method table, but don't overwrite existing entries (MRO: first parent wins)
+        for (const auto &methodEntry : codes_[j - 1].methodTable) {
+          if (codes_[classCodeIndex].methodTable.find(methodEntry.first) == codes_[classCodeIndex].methodTable.end()) {
+            codes_[classCodeIndex].methodTable[methodEntry.first] = methodEntry.second;
+          }
+        }
+        break;
+      }
+    }
+  }
+  // Then add/override with this class's own methods
+  for (size_t i = classCodeIndex + 1; i < codes_.size(); ++i) {
+    const auto &code = codes_[i];
+    if (code.type == CodeFunction && code.parentClassCodeIndex == classCodeIndex) {
+      // Extract method name from "ClassName::methodName"
+      std::string fullName = code.name;
+      size_t colonPos = fullName.find("::");
+      if (colonPos != std::string::npos && colonPos + 2 < fullName.size()) {
+        std::string methodName = fullName.substr(colonPos + 2);
+        codes_[classCodeIndex].methodTable[methodName] = i;
+      }
+    }
+  }
+
   outerScopeSymbols_.clear();  // Clear for next code unit
 
   LOG_OUT << "Class " << className << " compiled: " << classAttrs.size() << " attributes";
@@ -1511,6 +1544,8 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
     dst.type = src.type;
     dst.name = (i == 0) ? moduleName : src.name;
     dst.symbols = src.symbols;
+    dst.baseClassNames = src.baseClassNames;
+    dst.methodTable = src.methodTable;  // Copy pre-computed method table
     for (const auto &cons : src.constants) {
       Constant newCons;
       newCons.type = cons.type;
@@ -2863,9 +2898,34 @@ void Compiler::Dump() {
         const auto idx = code.argIndexes[i];
         const auto &def = code.argDefaults[i];
         std::cout << std::setfill(' ') << std::setw(8) << std::left << i;
-        if (def.value.str != nullptr && strlen(def.value.str) != 0) {
+        // Handle pre-converted constants based on type
+        bool hasDefault = false;
+        std::string defaultStr;
+        switch (def.type) {
+          case ConstType_int:
+            hasDefault = true;
+            defaultStr = std::to_string(def.value.int_);
+            break;
+          case ConstType_float:
+            hasDefault = true;
+            defaultStr = std::to_string(def.value.float_);
+            break;
+          case ConstType_bool:
+            hasDefault = true;
+            defaultStr = def.value.bool_ ? "true" : "false";
+            break;
+          case ConstType_str:
+          case ConstType_fstr:
+            hasDefault = (def.value.str != nullptr);
+            if (hasDefault) defaultStr = def.value.str;
+            break;
+          default:
+            hasDefault = false;
+            break;
+        }
+        if (hasDefault && !defaultStr.empty()) {
           std::cout << std::setfill(' ') << std::setw(8) << std::left << arg << ' ' << idx << ' ';
-          std::cout << def.value.str;
+          std::cout << defaultStr;
         } else {
           std::cout << arg << ' ' << idx;
         }
@@ -2975,14 +3035,29 @@ void Compiler::Dump() {
           std::cout << inst.offset << " (";
           if (inst.offset >= 0 && static_cast<size_t>(inst.offset) < constantPool(codeIndex).size()) {
             const auto &cons = constantPool(codeIndex)[inst.offset];
-            if (cons.type == ConstType_str) {
-              std::cout << "'";
-            }
-            if (cons.value.str != nullptr) {
-              std::cout << ConvertEscapeString(std::string(cons.value.str));
-            }
-            if (cons.type == ConstType_str) {
-              std::cout << "'";
+            switch (cons.type) {
+              case ConstType_int:
+                std::cout << cons.value.int_;
+                break;
+              case ConstType_float:
+                std::cout << cons.value.float_;
+                break;
+              case ConstType_bool:
+                std::cout << (cons.value.bool_ ? "true" : "false");
+                break;
+              case ConstType_str:
+              case ConstType_fstr:
+                std::cout << "'";
+                if (cons.value.str != nullptr) {
+                  std::cout << ConvertEscapeString(std::string(cons.value.str));
+                }
+                std::cout << "'";
+                break;
+              default:
+                if (cons.value.str != nullptr) {
+                  std::cout << ConvertEscapeString(std::string(cons.value.str));
+                }
+                break;
             }
           } else {
             std::cout << "out of bounds";

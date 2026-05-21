@@ -90,6 +90,8 @@ struct Code {
   std::vector<std::string> baseClassNames;  // Base class names (for multiple inheritance)
   std::string returnType;                   // Return type annotation (e.g., "int", "float", "string")
   size_t parentClassCodeIndex = 0;          // For class methods: the class code index they belong to
+  // Pre-computed method table: methodName -> codeIndex (includes inherited methods via MRO)
+  std::unordered_map<std::string, size_t> methodTable;
 };
 typedef Code *CodePtr;
 

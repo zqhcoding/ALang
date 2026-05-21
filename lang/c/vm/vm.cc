@@ -1477,52 +1477,15 @@ void VM::InstCallMethod(ssize_t offset) {
   size_t classCodeIndex = objSlot.type == SlotObject ? obj->classCodeIndex : objSlot.value.offset;
   const std::string &className = objSlot.type == SlotObject ? obj->className : codes_[classCodeIndex].name;
 
-  // Find method by name in class methods (search current class then base classes)
-  // Method name format is className::methodName
+  // Use pre-computed method table (O(1) lookup)
   size_t methodCodeIndex = 0;
   bool foundMethod = false;
 
-  // Search in current class and base class chain (DFS MRO for multiple inheritance)
-  // MRO: Depth-First Search, left-to-right, each parent's chain fully explored before next parent
-  std::vector<size_t> mroStack;
-  std::set<size_t> visitedClasses;  // Track visited to avoid duplicates in diamond inheritance
-
-  // Start with current class
-  mroStack.emplace_back(classCodeIndex);
-
-  while (!mroStack.empty() && !foundMethod) {
-    size_t searchClassIndex = mroStack.back();
-    mroStack.pop_back();
-
-    // Skip if already visited (handles diamond inheritance)
-    if (visitedClasses.count(searchClassIndex) > 0) {
-      continue;
-    }
-    visitedClasses.insert(searchClassIndex);
-
-    const std::string &searchClassName = codes_[searchClassIndex].name;
-    std::string fullMethodName = searchClassName + "::" + methodName;
-
-    // Search methods starting after this class code
-    for (size_t i = searchClassIndex + 1; i < codes_.size(); ++i) {
-      if (codes_[i].name == fullMethodName && codes_[i].type == CodeFunction) {
-        methodCodeIndex = i;
-        foundMethod = true;
-        break;
-      }
-    }
-
-    // If not found, add base classes to stack (right-to-left for left-to-right DFS)
-    if (!foundMethod && !codes_[searchClassIndex].baseClassNames.empty()) {
-      // Add base classes in reverse order so leftmost is processed first
-      for (auto it = codes_[searchClassIndex].baseClassNames.rbegin();
-           it != codes_[searchClassIndex].baseClassNames.rend(); ++it) {
-        size_t baseIndex = FindClassCodeIndex(*it);
-        if (baseIndex != 0) {
-          mroStack.emplace_back(baseIndex);
-        }
-      }
-    }
+  const auto &methodTable = codes_[classCodeIndex].methodTable;
+  auto methodIter = methodTable.find(methodName);
+  if (methodIter != methodTable.end()) {
+    methodCodeIndex = methodIter->second;
+    foundMethod = true;
   }
 
   if (!foundMethod) {
@@ -1649,17 +1612,15 @@ void VM::InstCallMethodExplicit(ssize_t offset) {
     exit(EXIT_FAILURE);
   }
 
-  // Find method in target class (no MRO, direct lookup)
-  std::string fullMethodName = targetClassName + "::" + methodName;
+  // Use pre-computed method table for direct lookup (no MRO needed for explicit call)
   size_t methodCodeIndex = 0;
   bool foundMethod = false;
 
-  for (size_t i = targetClassIndex + 1; i < codes_.size(); ++i) {
-    if (codes_[i].name == fullMethodName && codes_[i].type == CodeFunction) {
-      methodCodeIndex = i;
-      foundMethod = true;
-      break;
-    }
+  const auto &methodTable = codes_[targetClassIndex].methodTable;
+  auto methodIter = methodTable.find(methodName);
+  if (methodIter != methodTable.end()) {
+    methodCodeIndex = methodIter->second;
+    foundMethod = true;
   }
 
   if (!foundMethod) {
@@ -1698,9 +1659,11 @@ void VM::InstCallMethodExplicit(ssize_t offset) {
 
 // Find class code index by class name
 size_t VM::FindClassCodeIndex(const std::string &className) {
-  for (size_t i = 0; i < codes_.size(); ++i) {
-    if (codes_[i].type == CodeClass && codes_[i].name == className) {
-      return i;
+  // Search backwards - most recently compiled class with this name is likely the correct one
+  // This handles classes defined inside functions where there could be duplicate names
+  for (size_t i = codes_.size(); i > 0; --i) {
+    if (codes_[i - 1].type == CodeClass && codes_[i - 1].name == className) {
+      return i - 1;
     }
   }
   return 0;  // Return 0 if not found (invalid class name)
