@@ -301,6 +301,11 @@ class VM {
     // GraphExecutor is lazily initialized when graph mode is actually needed
     // This avoids allocating 256MB memory pool for simple bytecode execution
   }
+  // Constructor for cached codes (bypasses Compiler)
+  VM(const std::vector<Code> &codes, const std::string &filename = "<cached>", bool singleFunctionMode = false)
+      : codes_{codes}, filename_{filename}, singleFunctionMode_{singleFunctionMode} {
+    // GraphExecutor is lazily initialized when graph mode is actually needed
+  }
   virtual ~VM() = default;
 
   Result Run(const std::vector<Argument> &args = std::vector<Argument>());

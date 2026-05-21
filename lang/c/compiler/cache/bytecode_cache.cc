@@ -20,7 +20,9 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstring>
+#include <dirent.h>
 #include <sys/stat.h>
+#include <sys/types.h>
 #include <unistd.h>
 
 #include "common/logger.h"
@@ -33,21 +35,73 @@ BytecodeCache::BytecodeCache() {}
 BytecodeCache::~BytecodeCache() {}
 
 std::string BytecodeCache::GetCachePath(const std::string &moduleName, const std::string &sourceFile) {
-  // Cache file: <source_dir>/<module_basename>.alc
-  // Preserve directory hierarchy: cache file is next to source file
-  std::string dir = sourceFile.substr(0, sourceFile.find_last_of('/'));
-  if (dir.empty()) {
-    dir = ".";
+  // Cache directory: .alc/ in current working directory
+  // Structure: .alc/<relative_path>/<module_name>.alc
+
+  // Get current working directory
+  std::string cwd;
+  char cwdBuf[PATH_MAX];
+  if (getcwd(cwdBuf, sizeof(cwdBuf)) != nullptr) {
+    cwd = cwdBuf;
+  } else {
+    cwd = ".";
+  }
+
+  // Compute relative path from cwd to sourceFile's directory
+  std::string sourceDir = sourceFile;
+  size_t lastSlash = sourceDir.find_last_of('/');
+  if (lastSlash != std::string::npos) {
+    sourceDir = sourceDir.substr(0, lastSlash);
+  } else {
+    sourceDir = ".";
+  }
+
+  // Get relative path from cwd to sourceDir
+  std::string relativeDir;
+  if (sourceDir.find(cwd) == 0 && sourceDir.length() > cwd.length()) {
+    relativeDir = sourceDir.substr(cwd.length() + 1);  // Skip cwd + '/'
+  } else if (sourceDir == cwd) {
+    relativeDir = "";
+  } else {
+    // sourceDir is already relative, use it directly
+    relativeDir = sourceDir;
+    if (relativeDir == ".") {
+      relativeDir = "";
+    }
   }
 
   // Module basename (last segment after /)
   std::string moduleBasename = moduleName;
-  size_t lastSlash = moduleName.find_last_of('/');
-  if (lastSlash != std::string::npos) {
-    moduleBasename = moduleName.substr(lastSlash + 1);
+  size_t moduleSlash = moduleName.find_last_of('/');
+  if (moduleSlash != std::string::npos) {
+    moduleBasename = moduleName.substr(moduleSlash + 1);
   }
 
-  return dir + "/" + moduleBasename + ".alc";
+  // Build cache path: .alc/<relativeDir>/<moduleBasename>.alc
+  std::string cacheDir = cwd + "/.alc";
+  std::string cachePath;
+  if (relativeDir.empty()) {
+    cachePath = cacheDir + "/" + moduleBasename + ".alc";
+  } else {
+    cachePath = cacheDir + "/" + relativeDir + "/" + moduleBasename + ".alc";
+  }
+
+  // Create cache directory structure
+  mkdir(cacheDir.c_str(), 0755);
+  if (!relativeDir.empty()) {
+    // Create subdirectories recursively
+    std::string fullPath = cacheDir;
+    std::istringstream iss(relativeDir);
+    std::string token;
+    while (std::getline(iss, token, '/')) {
+      if (!token.empty()) {
+        fullPath += "/" + token;
+        mkdir(fullPath.c_str(), 0755);
+      }
+    }
+  }
+
+  return cachePath;
 }
 
 bool BytecodeCache::IsValid(const std::string &cachePath, const std::string &sourceFile) {

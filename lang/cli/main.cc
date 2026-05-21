@@ -16,6 +16,7 @@
 
 #include "common/common.h"
 #include "compiler/compiler.h"
+#include "compiler/cache/bytecode_cache.h"
 #include "emit/c_emitter.h"
 #include "lexer/lexer.h"
 #include "options.h"
@@ -195,21 +196,75 @@ int main(int argc, char **argv) {
     return EXIT_SUCCESS;
   }
 
-  t_compiler_start = t_parser_end;
-  // Set bytecode cache enabled/disabled from CLI option
-  compiler::Compiler::SetBytecodeCacheEnabled(args.bytecode_cache);
-  auto compiler = compiler::Compiler(&parser);
-  compiler.Compile();
-  t_compiler_end = std::chrono::high_resolution_clock::now();
+  // Main program bytecode caching (skip for code strings)
+  std::vector<compiler::Code> cachedCodes;
+  compiler::CachedHeader cachedHeader;
+  bool useMainCache = false;
+  compiler::BytecodeCache mainCache;
+  compiler::Compiler *compiler = nullptr;
 
-  if (args.compile && !args.silent) {
-    compiler.Dump();
+  if (!usingCodeString && args.bytecode_cache) {
+    // Use filename as "module name" for main program
+    std::string mainModuleName = filename;
+    size_t lastSlash = mainModuleName.find_last_of('/');
+    if (lastSlash != std::string::npos) {
+      mainModuleName = mainModuleName.substr(lastSlash + 1);
+    }
+    size_t lastDot = mainModuleName.find_last_of('.');
+    if (lastDot != std::string::npos) {
+      mainModuleName = mainModuleName.substr(0, lastDot);
+    }
+
+    std::string cachePath = mainCache.GetCachePath(mainModuleName, filename);
+    if (mainCache.IsValid(cachePath, filename)) {
+      if (mainCache.Load(cachePath, cachedCodes, cachedHeader)) {
+        useMainCache = true;
+        LOG_OUT << "Loaded main program from cache: " << cachePath;
+      }
+    }
+  }
+
+  if (useMainCache) {
+    // Use cached codes directly, skip compilation
+    t_compiler_end = t_parser_end;
+  } else {
+    t_compiler_start = t_parser_end;
+    // Set bytecode cache enabled/disabled from CLI option
+    compiler::Compiler::SetBytecodeCacheEnabled(args.bytecode_cache);
+    compiler = new compiler::Compiler(&parser);
+    compiler->Compile();
+    t_compiler_end = std::chrono::high_resolution_clock::now();
+
+    if (args.compile && !args.silent) {
+      compiler->Dump();
+    }
+
+    // Save main program to cache
+    if (!usingCodeString && args.bytecode_cache && compiler != nullptr) {
+      std::string mainModuleName = filename;
+      size_t lastSlash = mainModuleName.find_last_of('/');
+      if (lastSlash != std::string::npos) {
+        mainModuleName = mainModuleName.substr(lastSlash + 1);
+      }
+      size_t lastDot = mainModuleName.find_last_of('.');
+      if (lastDot != std::string::npos) {
+        mainModuleName = mainModuleName.substr(0, lastDot);
+      }
+
+      std::string cachePath = mainCache.GetCachePath(mainModuleName, filename);
+      mainCache.Save(cachePath, compiler->codes(), mainModuleName, filename);
+      LOG_OUT << "Saved main program to cache: " << cachePath;
+    }
   }
 
   if (args.interpret) {
     t_vm_start = t_compiler_end;
     auto t_vm_construct_start = t_vm_start;
-    auto vm = vm::VM(&compiler);
+
+    // Use cachedCodes or compiler codes
+    const std::vector<compiler::Code> &codesToRun = useMainCache ? cachedCodes : compiler->codes();
+
+    auto vm = vm::VM(codesToRun);
     auto t_vm_construct_end = std::chrono::high_resolution_clock::now();
     vm.Run();
     auto t_vm_run_end = std::chrono::high_resolution_clock::now();
@@ -220,7 +275,8 @@ int main(int argc, char **argv) {
       auto t_end = t_vm_end;
       double lexer_ms = ToMs(t_lexer_end - t_lexer_start);
       double parser_ms = ToMs(t_parser_end - t_parser_start);
-      double compiler_ms = ToMs(t_compiler_end - t_compiler_start);
+      double compiler_ms = useMainCache ? 0.0 : ToMs(t_compiler_end - t_compiler_start);
+      double cache_load_ms = useMainCache ? ToMs(t_compiler_end - t_parser_end) : 0.0;
       double vm_construct_ms = ToMs(t_vm_construct_end - t_vm_construct_start);
       double vm_run_ms = ToMs(t_vm_run_end - t_vm_construct_end);
       double vm_total_ms = ToMs(t_vm_end - t_vm_start);
@@ -231,7 +287,11 @@ int main(int argc, char **argv) {
       std::cout << "Startup (before lexer): " << startup_ms << " ms (" << (startup_ms / total_ms * 100) << "%)\n";
       std::cout << "Lexer:    " << lexer_ms << " ms (" << (lexer_ms / total_ms * 100) << "%)\n";
       std::cout << "Parser:   " << parser_ms << " ms (" << (parser_ms / total_ms * 100) << "%)\n";
-      std::cout << "Compiler: " << compiler_ms << " ms (" << (compiler_ms / total_ms * 100) << "%)\n";
+      if (useMainCache) {
+        std::cout << "Cache Load:  " << cache_load_ms << " ms (" << (cache_load_ms / total_ms * 100) << "%)\n";
+      } else {
+        std::cout << "Compiler: " << compiler_ms << " ms (" << (compiler_ms / total_ms * 100) << "%)\n";
+      }
       std::cout << "VM Construct: " << vm_construct_ms << " ms (" << (vm_construct_ms / total_ms * 100) << "%)\n";
       std::cout << "VM Run:       " << vm_run_ms << " ms (" << (vm_run_ms / total_ms * 100) << "%)\n";
       std::cout << "VM Total:     " << vm_total_ms << " ms (" << (vm_total_ms / total_ms * 100) << "%)\n";
@@ -243,7 +303,8 @@ int main(int argc, char **argv) {
     auto t_end = t_compiler_end;
     double lexer_ms = ToMs(t_lexer_end - t_lexer_start);
     double parser_ms = ToMs(t_parser_end - t_parser_start);
-    double compiler_ms = ToMs(t_compiler_end - t_compiler_start);
+    double compiler_ms = useMainCache ? 0.0 : ToMs(t_compiler_end - t_compiler_start);
+    double cache_load_ms = useMainCache ? ToMs(t_compiler_end - t_parser_end) : 0.0;
     double total_ms = ToMs(t_end - t_start);
     double startup_ms = ToMs(t_lexer_start - t_start);
 
@@ -251,11 +312,18 @@ int main(int argc, char **argv) {
     std::cout << "Startup (before lexer): " << startup_ms << " ms (" << (startup_ms / total_ms * 100) << "%)\n";
     std::cout << "Lexer:    " << lexer_ms << " ms (" << (lexer_ms / total_ms * 100) << "%)\n";
     std::cout << "Parser:   " << parser_ms << " ms (" << (parser_ms / total_ms * 100) << "%)\n";
-    std::cout << "Compiler: " << compiler_ms << " ms (" << (compiler_ms / total_ms * 100) << "%)\n";
+    if (useMainCache) {
+      std::cout << "Cache Load:  " << cache_load_ms << " ms (" << (cache_load_ms / total_ms * 100) << "%)\n";
+    } else {
+      std::cout << "Compiler: " << compiler_ms << " ms (" << (compiler_ms / total_ms * 100) << "%)\n";
+    }
     std::cout << "Total:    " << total_ms << " ms\n";
     std::cout << "===========================\n";
   }
 
   delete lexer;
+  if (compiler != nullptr) {
+    delete compiler;
+  }
   return 0;
 }
