@@ -179,6 +179,33 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
   if (target->type == ExprType_Name) {
     // Regular variable assignment: name = value
     const auto &targetName = *target->expr.Name.identifier;
+
+    // Check if this is a closure variable (defined in parent scope)
+    size_t foundCodeIndex;
+    int depth;
+    auto scopeIndex = FindSymbolInScopeChain(targetName, foundCodeIndex, depth);
+
+    if (scopeIndex != -1 && depth > 0) {
+      // Found in parent scope - use Inst_StoreName for closure
+      outerScopeSymbols_.insert(targetName);  // Mark as outer scope symbol
+
+      // Add to current symbol pool if not already present
+      auto existingIndex = FindSymbolIndex(targetName);
+      ssize_t nameIndex;
+      if (existingIndex != -1) {
+        nameIndex = existingIndex;
+      } else {
+        nameIndex = symbolPool(CurrentCodeIndex()).size();
+        symbolPool(CurrentCodeIndex()).emplace_back(targetName);
+      }
+
+      InstCall call = {.inst = Inst_StoreName, .offset = nameIndex, .lineno = lineno};
+      LOG_OUT << "closure assign: " << targetName << ", depth: " << depth << ", index: " << call.offset;
+      AddInstruction(call);
+      return true;
+    }
+
+    // Local variable assignment
     const auto index = FindSymbolIndex(targetName);
     InstCall call = {.inst = Inst_StoreLocal,
                      .offset = (index == -1 ? static_cast<ssize_t>(symbolPool(CurrentCodeIndex()).size()) : index),
@@ -482,14 +509,29 @@ bool Compiler::CompileFunction(StmtConstPtr stmt) {
   const auto funcName = *(name->expr.Name.identifier);
   const auto lineno = name->lineStart;
   ssize_t funcSymIndex = -1;
+
+  // Determine if this is a nested function (inside another function/class)
+  bool isNestedFunction =
+    !singleFunctionMode_ && (CurrentCode().type == CodeFunction || CurrentCode().type == CodeClass);
+
   if (!singleFunctionMode_) {
     // Insert function name into the symbol table.
-    funcSymIndex = FindGlobalSymbolIndex(funcName);
-    if (funcSymIndex == -1) {  // Not used before.
-      funcSymIndex = symbolPool(0).size();
-      symbolPool(0).emplace_back(funcName);
+    if (isNestedFunction) {
+      // Nested function: register in current scope's symbol pool
+      funcSymIndex = FindSymbolIndex(funcName);
+      if (funcSymIndex == -1) {
+        funcSymIndex = symbolPool(CurrentCodeIndex()).size();
+        symbolPool(CurrentCodeIndex()).emplace_back(funcName);
+      }
+    } else {
+      // Top-level function: register in global symbol table
+      funcSymIndex = FindGlobalSymbolIndex(funcName);
+      if (funcSymIndex == -1) {  // Not used before.
+        funcSymIndex = symbolPool(0).size();
+        symbolPool(0).emplace_back(funcName);
+      }
     }
-    LOG_OUT << "funcName: " << funcName << ", index: " << funcSymIndex;
+    LOG_OUT << "funcName: " << funcName << ", index: " << funcSymIndex << ", nested: " << isNestedFunction;
 
     InstCall defineFunc = {.inst = Inst_DefineFunc, .offset = static_cast<ssize_t>(codes().size()), .lineno = lineno};
     AddInstruction(defineFunc);
@@ -592,7 +634,10 @@ bool Compiler::CompileFunction(StmtConstPtr stmt) {
     codeStack_.pop();
     outerScopeSymbols_.clear();  // Clear for next code unit
     // Store the function with name.
-    InstCall storeFunc = {.inst = Inst_StoreGlobal, .offset = funcSymIndex, .lineno = lineno};
+    // For nested functions: StoreLocal (to parent scope)
+    // For top-level functions: StoreGlobal (to module scope)
+    InstCall storeFunc = {
+      .inst = isNestedFunction ? Inst_StoreLocal : Inst_StoreGlobal, .offset = funcSymIndex, .lineno = lineno};
     AddInstruction(storeFunc);
   }
   return true;
@@ -3096,13 +3141,27 @@ void Compiler::Dump() {
       const auto &cons = code.constants[i];
       std::cout << std::setfill(' ') << std::setw(8) << std::left << i;
       std::cout << std::setfill(' ') << std::setw(8) << std::left << lexer::ToStr(static_cast<LtId>(cons.type));
-      if (cons.type == ConstType_str) {
-        std::cout << "'";
-      }
-      CHECK_IF_NULL(cons.value.str);
-      std::cout << ConvertEscapeString(std::string(cons.value.str));
-      if (cons.type == ConstType_str) {
-        std::cout << "'";
+      switch (cons.type) {
+        case ConstType_int:
+          std::cout << cons.value.int_;
+          break;
+        case ConstType_float:
+          std::cout << cons.value.float_;
+          break;
+        case ConstType_bool:
+          std::cout << (cons.value.bool_ ? "true" : "false");
+          break;
+        case ConstType_str:
+        case ConstType_fstr:
+          std::cout << "'";
+          if (cons.value.str != nullptr) {
+            std::cout << ConvertEscapeString(std::string(cons.value.str));
+          }
+          std::cout << "'";
+          break;
+        default:
+          std::cout << "(invalid type)";
+          break;
       }
       std::cout << std::endl;
     }

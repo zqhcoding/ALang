@@ -63,7 +63,7 @@ typedef InstCall *InstCallPtr;
 typedef const InstCall *InstCallConstPtr;
 
 struct Constant {
-  ConstType type;  // Constant type.
+  ConstType type{End};  // Constant type, default to invalid sentinel.
   union {
     void *addr{nullptr};
     int int_;

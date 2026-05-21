@@ -244,21 +244,17 @@ void VM::InstStoreName(ssize_t offset) {
   // Symbol pool bounds check removed - compiler guarantees valid offset
   const auto &name = LocalSyms()[offset];
   LOG_OUT << "offset: " << offset << ", name: " << name;
-  auto iter = names().find(name);
-  if (iter == names().cend()) {
-    // First declared name in current frame.
-    LOG_OUT << "no defined symbol: '" + name + "' in current frame.";
-    Slot *slot = FindLoadedName(name);
-    if (slot == nullptr) {
-      // Create a new variable and store into it.
-      names()[name] = std::move(CurrentStack().back());
-    } else {
-      // Store the value into upper frame's names.
-      *slot = std::move(CurrentStack().back());
-    }
-  } else {
-    // Already used name.
+
+  // Find the slot - this will resolve references via FindLoadedName
+  Slot *slot = FindLoadedName(name);
+  if (slot == nullptr) {
+    // Not found - create new variable in current frame's names
+    LOG_OUT << "no defined symbol: '" + name + "' in current frame, creating new.";
     names()[name] = std::move(CurrentStack().back());
+  } else {
+    // Found - store into the actual variable (already resolved if it was a reference)
+    LOG_OUT << "found symbol: '" + name + "', storing value.";
+    *slot = std::move(CurrentStack().back());
   }
   CurrentStack().pop_back();
 }
@@ -807,7 +803,20 @@ void VM::InstReturnVal(ssize_t offset) {
 
   if (offset == 0) {
     // If explicit return value, move the value into previous frame stack.
-    const auto &slot = CurrentStack().back();
+    Slot slot = std::move(CurrentStack().back());
+
+    // If returning a function with closure, convert references to values (extend lifetime)
+    if (slot.type == SlotFunction && slot.closure_ != nullptr) {
+      Object *closure = static_cast<Object *>(slot.closure_);
+      // Convert all reference slots to their actual values (copy instead of pointer)
+      for (auto &attr : closure->attrs) {
+        if (attr.second.type == SlotRefName) {
+          Slot *refSlot = static_cast<Slot *>(attr.second.value.addr);
+          attr.second = *refSlot;  // Copy value instead of keeping reference
+        }
+      }
+    }
+
     // Check return type if function has type annotation
     if (!code().returnType.empty()) {
       SlotType expectedType = GetSlotTypeFromName(code().returnType);
@@ -852,27 +861,27 @@ void VM::InstReturnVal(ssize_t offset) {
 void VM::InstDefineFunc(ssize_t offset) {
   const auto &func = codes()[offset];
   LOG_OUT << "offset: " << offset << ", function: " << func.name;
-  // auto iter = names().find(func.name);
-  // if (iter != names().cend()) {
-  //   CompileMessage(LineString(),
-  //                  "error: redefined function symbol: '" + func.name +
-  //                  "'.");
-  //   exit(EXIT_FAILURE);
-  // }
   Slot funcSlot{.type = SlotFunction};
   funcSlot.value.offset = offset;
   funcSlot.module_ = frame_->moduleObject;
   funcSlot.closure_ = nullptr;
   if (frame_->type != CodeModule) {
+    // Create closure with references to parent frame variables (not copies)
     Object *closure = objectPool_.NewObject("@closure", frame_->code);
     const auto &symbols = LocalSyms();
     for (size_t i = 0; i < symbols.size() && i < LocalVars().size(); ++i) {
       if (LocalVars()[i].type != SlotInvalid && LocalVars()[i].type != SlotEnd) {
-        closure->attrs[symbols[i]] = LocalVars()[i];
+        // Store reference to original variable instead of copying value
+        Slot refSlot{.type = SlotRefName};
+        refSlot.value.addr = &LocalVars()[i];  // Pointer to original slot
+        closure->attrs[symbols[i]] = refSlot;
       }
     }
-    for (const auto &nameSlot : names()) {
-      closure->attrs[nameSlot.first] = nameSlot.second;
+    for (auto &nameSlot : names()) {
+      // Store reference to dynamic variable (use non-const reference)
+      Slot refSlot{.type = SlotRefName};
+      refSlot.value.addr = &nameSlot.second;  // Pointer to original slot
+      closure->attrs[nameSlot.first] = refSlot;
     }
     funcSlot.closure_ = closure;
   }
@@ -1764,7 +1773,12 @@ Slot *VM::FindLoadedName(const std::string &str) {
   for (auto iter = frames_.rbegin(); iter != frames_.rend(); ++iter) {
     auto nameIter = iter->names.find(str);
     if (nameIter != iter->names.end()) {
-      return &nameIter->second;
+      Slot *slot = &nameIter->second;
+      // If it's a reference, follow the chain to find the actual slot
+      while (slot->type == SlotRefName) {
+        slot = static_cast<Slot *>(slot->value.addr);
+      }
+      return slot;
     }
     const auto &symbols = codes_[iter->code].symbols;
     auto symIter = std::find(symbols.cbegin(), symbols.cend(), str);
