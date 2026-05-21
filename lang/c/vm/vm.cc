@@ -225,15 +225,48 @@ void VM::InstLoadName(ssize_t offset) {
   const auto &name = LocalSyms()[offset];
   LOG_OUT << "offset: " << offset << ", name: " << name;
 
-  // TODO: Inline caching disabled for now - needs proper cross-frame handling
-  // Current FindLoadedName handles closure references correctly
+  // Check inline cache first (only for data values: int, float, bool, string)
+  // NOT for functions, classes, or closure refs which need FindLoadedName's full resolution
+  size_t pc = frame_->pc - 1;  // Current instruction index (pc was already incremented)
+  uint64_t cacheKey = (static_cast<uint64_t>(frame_->code) << 32) | pc;
+  auto cacheIter = inlineCache_.find(cacheKey);
+  if (cacheIter != inlineCache_.end()) {
+    auto [frameDepth, varIndex, isValid] = cacheIter->second;
+    if (isValid && frameDepth >= 0 && frameDepth < static_cast<ssize_t>(frames_.size())) {
+      Frame &cachedFrame = frames_[frames_.size() - 1 - frameDepth];
+      if (varIndex >= 0 && varIndex < static_cast<ssize_t>(cachedFrame.vars.size())) {
+        Slot &slot = cachedFrame.vars[varIndex];
+        // Only use cache for simple data types (int, float, bool, string)
+        if (slot.type == SlotInt || slot.type == SlotFloat || slot.type == SlotBool || slot.type == SlotString) {
+          LOG_OUT << "inline cache hit: depth=" << frameDepth << ", index=" << varIndex;
+          CurrentStack().emplace_back(slot);
+          return;
+        }
+      }
+    }
+  }
 
+  // Cache miss or complex type - use full resolution
   auto *slot = FindLoadedName(name);
   if (slot == nullptr) {
-    // Not found in all namespaces.
     CompileMessage(LineString(), "error: not defined symbol: '" + name + "'.");
     exit(EXIT_FAILURE);
   }
+
+  // Cache only simple data types found in vars (not functions, objects, refs)
+  if (slot->type == SlotInt || slot->type == SlotFloat || slot->type == SlotBool || slot->type == SlotString) {
+    // Find which frame this slot belongs to
+    for (ssize_t d = 0; d < static_cast<ssize_t>(frames_.size()); ++d) {
+      Frame &f = frames_[frames_.size() - 1 - d];
+      if (slot >= &f.vars[0] && slot < &f.vars[0] + f.vars.size()) {
+        ssize_t idx = static_cast<ssize_t>(slot - &f.vars[0]);
+        inlineCache_[cacheKey] = {d, idx, true};
+        LOG_OUT << "cached: depth=" << d << ", index=" << idx;
+        break;
+      }
+    }
+  }
+
   LOG_OUT << "load: " << ToString(*slot);
   CurrentStack().emplace_back(*slot);
 }
