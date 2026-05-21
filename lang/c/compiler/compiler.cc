@@ -141,8 +141,7 @@ bool Compiler::CompileTypeDecl(StmtConstPtr stmt) {
                    "error: variable '" + varName + "' already declared.");
     exit(EXIT_FAILURE);
   }
-  const auto symIndex = symbolPool(CurrentCodeIndex()).size();
-  symbolPool(CurrentCodeIndex()).emplace_back(varName);
+  const auto symIndex = AddSymbol(varName);
   LOG_OUT << "symbol index: " << symIndex;
   // Generate instruction to mark variable as declared but uninitialized.
   InstCall call = {.inst = Inst_DeclareVar, .offset = static_cast<ssize_t>(symIndex), .lineno = lineno};
@@ -195,8 +194,7 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
       if (existingIndex != -1) {
         nameIndex = existingIndex;
       } else {
-        nameIndex = symbolPool(CurrentCodeIndex()).size();
-        symbolPool(CurrentCodeIndex()).emplace_back(targetName);
+        nameIndex = AddSymbol(targetName);
       }
 
       InstCall call = {.inst = Inst_StoreName, .offset = nameIndex, .lineno = lineno};
@@ -211,7 +209,7 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
                      .offset = (index == -1 ? static_cast<ssize_t>(symbolPool(CurrentCodeIndex()).size()) : index),
                      .lineno = lineno};
     if (index == -1) {  // Not used before.
-      symbolPool(CurrentCodeIndex()).emplace_back(targetName);
+      AddSymbol(targetName);
     }
     LOG_OUT << "name: " << targetName << ", index: " << call.offset;
     AddInstruction(call);
@@ -255,8 +253,7 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
       // Store attribute
       if (attr->type == ExprType_Name) {
         const auto &attrName = *attr->expr.Name.identifier;
-        ssize_t attrIndex = symbolPool(CurrentCodeIndex()).size();
-        symbolPool(CurrentCodeIndex()).emplace_back(attrName);
+        ssize_t attrIndex = AddSymbol(attrName);
         InstCall storeAttr = {.inst = Inst_StoreAttr, .offset = attrIndex, .lineno = lineno};
         AddInstruction(storeAttr);
         LOG_OUT << "Store " << entityName << "." << attrName;
@@ -270,8 +267,7 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
       // Stack: [..., value, object]
       if (attr->type == ExprType_Name) {
         const auto &attrName = *attr->expr.Name.identifier;
-        ssize_t attrIndex = symbolPool(CurrentCodeIndex()).size();
-        symbolPool(CurrentCodeIndex()).emplace_back(attrName);
+        ssize_t attrIndex = AddSymbol(attrName);
         InstCall storeAttr = {.inst = Inst_StoreAttr, .offset = attrIndex, .lineno = lineno};
         AddInstruction(storeAttr);
         LOG_OUT << "Store nested attribute: " << attrName;
@@ -343,8 +339,7 @@ bool Compiler::CompileAugAssign(StmtConstPtr stmt) {
     if (index == -1) {
       index = FindGlobalSymbolIndex(name);
       if (index == -1) {
-        index = symbolPool(0).size();
-        symbolPool(0).emplace_back(name);
+        index = AddGlobalSymbol(name);
       }
       InstCall storeGlobal = {.inst = Inst_StoreGlobal, .offset = index, .lineno = lineno};
       AddInstruction(storeGlobal);
@@ -360,8 +355,7 @@ bool Compiler::CompileAugAssign(StmtConstPtr stmt) {
     CallExprHandler(obj);
     if (attr->type == ExprType_Name) {
       const auto &attrName = *attr->expr.Name.identifier;
-      ssize_t attrIndex = symbolPool(CurrentCodeIndex()).size();
-      symbolPool(CurrentCodeIndex()).emplace_back(attrName);
+      ssize_t attrIndex = AddSymbol(attrName);
       InstCall storeAttr = {.inst = Inst_StoreAttr, .offset = attrIndex, .lineno = lineno};
       AddInstruction(storeAttr);
     } else {
@@ -410,8 +404,7 @@ bool Compiler::CompileGraph(StmtConstPtr stmt) {
   // Insert graph name into the symbol table.
   auto graphSymIndex = FindGlobalSymbolIndex(graphName);
   if (graphSymIndex == -1) {  // Not used before.
-    graphSymIndex = symbolPool(0).size();
-    symbolPool(0).emplace_back(graphName);
+    graphSymIndex = AddGlobalSymbol(graphName);
   }
   LOG_OUT << "graph name: " << graphName << ", index: " << graphSymIndex;
 
@@ -449,8 +442,7 @@ bool Compiler::CompileGraph(StmtConstPtr stmt) {
     auto index = FindSymbolIndex(argName);
     if (index == -1) {  // Not used before.
       LOG_OUT << "arg name: " << argName << ", offset: " << graphCode->symbols.size();
-      index = symbolPool(CurrentCodeIndex()).size();
-      symbolPool(CurrentCodeIndex()).emplace_back(argName);
+      index = AddSymbol(argName);
     } else {
       CompileMessage(
         parser_->filename(), lineno, name->columnStart,
@@ -520,15 +512,13 @@ bool Compiler::CompileFunction(StmtConstPtr stmt) {
       // Nested function: register in current scope's symbol pool
       funcSymIndex = FindSymbolIndex(funcName);
       if (funcSymIndex == -1) {
-        funcSymIndex = symbolPool(CurrentCodeIndex()).size();
-        symbolPool(CurrentCodeIndex()).emplace_back(funcName);
+        funcSymIndex = AddSymbol(funcName);
       }
     } else {
       // Top-level function: register in global symbol table
       funcSymIndex = FindGlobalSymbolIndex(funcName);
       if (funcSymIndex == -1) {  // Not used before.
-        funcSymIndex = symbolPool(0).size();
-        symbolPool(0).emplace_back(funcName);
+        funcSymIndex = AddGlobalSymbol(funcName);
       }
     }
     LOG_OUT << "funcName: " << funcName << ", index: " << funcSymIndex << ", nested: " << isNestedFunction;
@@ -593,8 +583,7 @@ bool Compiler::CompileFunction(StmtConstPtr stmt) {
     auto index = FindSymbolIndex(argName);
     if (index == -1) {  // Not used before.
       LOG_OUT << "arg name: " << argName << ", offset: " << funcCode->symbols.size();
-      index = symbolPool(CurrentCodeIndex()).size();
-      symbolPool(CurrentCodeIndex()).emplace_back(argName);
+      index = AddSymbol(argName);
     } else {
       CompileMessage(
         parser_->filename(), lineno, name->columnStart,
@@ -624,8 +613,7 @@ bool Compiler::CompileFunction(StmtConstPtr stmt) {
         const std::string &nestedName = *nestedFunc.name->expr.Name.identifier;
         ssize_t index = FindSymbolIndex(nestedName);
         if (index == -1) {
-          index = symbolPool(CurrentCodeIndex()).size();
-          symbolPool(CurrentCodeIndex()).emplace_back(nestedName);
+          index = AddSymbol(nestedName);
           LOG_OUT << "Pre-declared nested function: " << nestedName << ", index: " << index;
         }
       }
@@ -686,15 +674,13 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
     // Nested class: register in parent class's symbol pool
     classSymIndex = FindSymbolIndex(className);
     if (classSymIndex == -1) {
-      classSymIndex = symbolPool(CurrentCodeIndex()).size();
-      symbolPool(CurrentCodeIndex()).emplace_back(className);
+      classSymIndex = AddSymbol(className);
     }
   } else {
     // Top-level class: register in global symbol table
     classSymIndex = FindGlobalSymbolIndex(className);
     if (classSymIndex == -1) {
-      classSymIndex = symbolPool(0).size();
-      symbolPool(0).emplace_back(className);
+      classSymIndex = AddGlobalSymbol(className);
     }
   }
   declaredClasses_.insert(className);  // Track class definition
@@ -763,7 +749,7 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
           for (size_t j = 0; j < baseInfo.attrNames.size(); ++j) {
             const auto &attrName = baseInfo.attrNames[j];
             const auto &attrDefault = baseInfo.attrDefaults[j];
-            symbolPool(classCodeIndex).emplace_back(attrName);
+            AddSymbolTo(classCodeIndex, attrName);
             classAttrs.emplace_back(attrName, attrDefault);
             LOG_OUT << "Inherited attribute: " << attrName << " (with default: " << (attrDefault ? "yes" : "no") << ")";
           }
@@ -773,7 +759,7 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
           for (const auto &nestedName : baseInfo.nestedClassNames) {
             ssize_t existingIndex = FindStringPoolIndex(symbolPool(classCodeIndex), nestedName);
             if (existingIndex == -1) {
-              symbolPool(classCodeIndex).emplace_back(nestedName);
+              AddSymbolTo(classCodeIndex, nestedName);
               declaredClasses_.insert(nestedName);        // Track nested class as known
               nestedClassNames.emplace_back(nestedName);  // Add to nested class list for ClassInfo
               LOG_OUT << "Inherited nested class: " << nestedName << " from " << baseName;
@@ -798,7 +784,7 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
   for (const auto &nestedName : nestedClassNames) {
     ssize_t nestedSymIndex = FindStringPoolIndex(symbolPool(classCodeIndex), nestedName);
     if (nestedSymIndex == -1) {
-      symbolPool(classCodeIndex).emplace_back(nestedName);
+      AddSymbolTo(classCodeIndex, nestedName);
       declaredClasses_.insert(nestedName);  // Track nested class definition
       LOG_OUT << "Pre-register nested class: " << nestedName << " in parent class symbols";
     }
@@ -838,7 +824,7 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
         const auto &attrName = *assignStmt.target->expr.Name.identifier;
 
         // Add attribute name to symbols (use classCodeIndex directly)
-        symbolPool(classCodeIndex).emplace_back(attrName);
+        AddSymbolTo(classCodeIndex, attrName);
 
         // Add to classAttrs for tracking
         classAttrs.emplace_back(attrName, assignStmt.value);
@@ -858,7 +844,7 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
         const auto &attrName = *exprStmt.value->expr.Name.identifier;
 
         // Add attribute name to symbols (use classCodeIndex directly)
-        symbolPool(classCodeIndex).emplace_back(attrName);
+        AddSymbolTo(classCodeIndex, attrName);
 
         // No default value
         classAttrs.emplace_back(attrName, nullptr);
@@ -888,8 +874,7 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
         // Add 'this' as first parameter
         mCode->argNames.emplace_back("this");
         mCode->argDefaults.emplace_back(Constant());
-        ssize_t thisIndex = symbolPool(CurrentCodeIndex()).size();
-        symbolPool(CurrentCodeIndex()).emplace_back("this");
+        ssize_t thisIndex = AddSymbol("this");
         mCode->argIndexes.emplace_back(thisIndex);
 
         // Process method parameters
@@ -905,8 +890,7 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
           if (!argName.empty()) {
             mCode->argNames.emplace_back(argName);
             mCode->argDefaults.emplace_back(Constant());
-            ssize_t argIndex = symbolPool(CurrentCodeIndex()).size();
-            symbolPool(CurrentCodeIndex()).emplace_back(argName);
+            ssize_t argIndex = AddSymbol(argName);
             mCode->argIndexes.emplace_back(argIndex);
           }
         }
@@ -1278,8 +1262,7 @@ bool Compiler::CompileFor(StmtConstPtr stmt) {
   // Add element variable to local symbol pool
   ssize_t elemIndex = FindSymbolIndex(elemName);
   if (elemIndex == -1) {
-    elemIndex = symbolPool(CurrentCodeIndex()).size();
-    symbolPool(CurrentCodeIndex()).emplace_back(elemName);
+    elemIndex = AddSymbol(elemName);
   }
 
   // Initialize counter index: i = 0
@@ -1295,8 +1278,7 @@ bool Compiler::CompileFor(StmtConstPtr stmt) {
   std::string idxVarName = "__for_idx_" + elemName;
   ssize_t idxIndex = FindSymbolIndex(idxVarName);
   if (idxIndex == -1) {
-    idxIndex = symbolPool(CurrentCodeIndex()).size();
-    symbolPool(CurrentCodeIndex()).emplace_back(idxVarName);
+    idxIndex = AddSymbol(idxVarName);
   }
   InstCall storeIdx = {.inst = Inst_StoreLocal, .offset = idxIndex, .lineno = lineno};
   AddInstruction(storeIdx);
@@ -1316,8 +1298,7 @@ bool Compiler::CompileFor(StmtConstPtr stmt) {
   // Add "len" to symbol pool for LoadAttr offset
   ssize_t lenSymIndex = FindSymbolIndex("len");
   if (lenSymIndex == -1) {
-    lenSymIndex = symbolPool(CurrentCodeIndex()).size();
-    symbolPool(CurrentCodeIndex()).emplace_back("len");
+    lenSymIndex = AddSymbol("len");
   }
 
   // Load attribute: array.len (array is on top of stack, attr name from symbol pool)
@@ -1525,16 +1506,14 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
     AddInstruction(importModule);
 
     if (isSingleSymbolImport) {
-      ssize_t attrIndex = symbolPool(CurrentCodeIndex()).size();
-      symbolPool(CurrentCodeIndex()).emplace_back(*symbolName);
+      ssize_t attrIndex = AddSymbol(*symbolName);
       InstCall loadAttr = {.inst = Inst_LoadAttr, .offset = attrIndex, .lineno = lineno};
       AddInstruction(loadAttr);
     }
 
     ssize_t bindIndex = FindSymbolIndex(bindName);
     if (bindIndex == -1) {
-      bindIndex = symbolPool(CurrentCodeIndex()).size();
-      symbolPool(CurrentCodeIndex()).emplace_back(bindName);
+      bindIndex = AddSymbol(bindName);
     }
     InstCall store = {.inst = Inst_StoreLocal, .offset = bindIndex, .lineno = lineno};
     AddInstruction(store);
@@ -1606,6 +1585,7 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
     dst.type = src.type;
     dst.name = (i == 0) ? moduleName : src.name;
     dst.symbols = src.symbols;
+    dst.symbolIndex = src.symbolIndex;  // Copy symbol index hash map
     dst.baseClassNames = src.baseClassNames;
     dst.methodTable = src.methodTable;  // Copy pre-computed method table
     for (const auto &cons : src.constants) {
@@ -1680,7 +1660,7 @@ bool Compiler::CompileStdCin(StmtConstPtr stmt) {
                      .offset = (index == -1 ? static_cast<ssize_t>(symbolPool(CurrentCodeIndex()).size()) : index),
                      .lineno = lineno};
   if (index == -1) {  // Not used before.
-    symbolPool(CurrentCodeIndex()).emplace_back(name);
+    AddSymbol(name);
   }
   AddInstruction(stdcin);
   return true;
@@ -1911,8 +1891,7 @@ bool Compiler::CompileAttribute(ExprConstPtr expr) {
           AddInstruction(loadNs);
 
           // Load attribute from namespace object
-          ssize_t attrIndex = symbolPool(CurrentCodeIndex()).size();
-          symbolPool(CurrentCodeIndex()).emplace_back(attrName);
+          ssize_t attrIndex = AddSymbol(attrName);
           InstCall loadAttr = {.inst = Inst_LoadAttr, .offset = attrIndex, .lineno = lineno};
           AddInstruction(loadAttr);
           LOG_OUT << "Load namespace object attr: " << entityName << "." << attrName;
@@ -1930,15 +1909,13 @@ bool Compiler::CompileAttribute(ExprConstPtr expr) {
           if (existingIndex != -1) {
             nameIndex = existingIndex;
           } else {
-            nameIndex = symbolPool(CurrentCodeIndex()).size();
-            symbolPool(CurrentCodeIndex()).emplace_back(entityName);
+            nameIndex = AddSymbol(entityName);
           }
           InstCall loadNs = {.inst = Inst_LoadName, .offset = nameIndex, .lineno = lineno};
           AddInstruction(loadNs);
 
           // Load attribute from namespace object
-          ssize_t attrIndex = symbolPool(CurrentCodeIndex()).size();
-          symbolPool(CurrentCodeIndex()).emplace_back(attrName);
+          ssize_t attrIndex = AddSymbol(attrName);
           InstCall loadAttr = {.inst = Inst_LoadAttr, .offset = attrIndex, .lineno = lineno};
           AddInstruction(loadAttr);
           LOG_OUT << "Load namespace object attr from outer scope: " << entityName << "." << attrName << " depth "
@@ -1974,8 +1951,7 @@ bool Compiler::CompileAttribute(ExprConstPtr expr) {
 
       if (attr->type == ExprType_Name) {
         const auto &attrName = *attr->expr.Name.identifier;
-        ssize_t attrIndex = symbolPool(CurrentCodeIndex()).size();
-        symbolPool(CurrentCodeIndex()).emplace_back(attrName);
+        ssize_t attrIndex = AddSymbol(attrName);
         InstCall loadAttr = {.inst = Inst_LoadAttr, .offset = attrIndex, .lineno = lineno};
         AddInstruction(loadAttr);
         LOG_OUT << "Load this." << attrName;
@@ -1989,8 +1965,7 @@ bool Compiler::CompileAttribute(ExprConstPtr expr) {
 
   if (attr->type == ExprType_Name) {
     const auto &attrName = *attr->expr.Name.identifier;
-    ssize_t attrIndex = symbolPool(CurrentCodeIndex()).size();
-    symbolPool(CurrentCodeIndex()).emplace_back(attrName);
+    ssize_t attrIndex = AddSymbol(attrName);
     InstCall loadAttr = {.inst = Inst_LoadAttr, .offset = attrIndex, .lineno = lineno};
     AddInstruction(loadAttr);
     LOG_OUT << "Load attribute: " << attrName;
@@ -2149,7 +2124,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
           AddInstruction(loadTargetClass);
 
           // Load method name as string constant
-          symbolPool(CurrentCodeIndex()).emplace_back(funcName);
+          AddSymbol(funcName);
           ssize_t methodNameIndex = constantPool(CurrentCodeIndex()).size();
           Constant methodConst;
           methodConst.type = ConstType_str;
@@ -2186,7 +2161,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
         AddInstruction(loadThis);
 
         // Load method name as string
-        symbolPool(CurrentCodeIndex()).emplace_back(funcName);
+        AddSymbol(funcName);
         ssize_t methodNameIndex = constantPool(CurrentCodeIndex()).size();
         Constant methodConst;
         methodConst.type = ConstType_str;
@@ -2226,8 +2201,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
             if (existingIndex != -1) {
               nameIndex = existingIndex;
             } else {
-              nameIndex = symbolPool(CurrentCodeIndex()).size();
-              symbolPool(CurrentCodeIndex()).emplace_back(entityName);
+              nameIndex = AddSymbol(entityName);
             }
             InstCall loadObj = {.inst = Inst_LoadName, .offset = nameIndex, .lineno = lineno};
             AddInstruction(loadObj);
@@ -2247,7 +2221,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
       }
 
       // Load method name as string
-      symbolPool(CurrentCodeIndex()).emplace_back(funcName);
+      AddSymbol(funcName);
       ssize_t methodNameIndex = constantPool(CurrentCodeIndex()).size();
       Constant methodConst;
       methodConst.type = ConstType_str;
@@ -2277,7 +2251,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
 
     // Get method name as string constant
     const auto &attrName = *attr->expr.Name.identifier;
-    symbolPool(CurrentCodeIndex()).emplace_back(attrName);
+    AddSymbol(attrName);
     ssize_t methodNameIndex = constantPool(CurrentCodeIndex()).size();
     Constant methodConst;
     methodConst.type = ConstType_str;
@@ -2372,8 +2346,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
         // Add to current symbol pool for LoadName (check if already added)
         auto existingIndex = FindSymbolIndex(funcName);
         if (existingIndex == -1) {
-          classSymbolIndex = symbolPool(CurrentCodeIndex()).size();
-          symbolPool(CurrentCodeIndex()).emplace_back(funcName);
+          classSymbolIndex = AddSymbol(funcName);
         } else {
           classSymbolIndex = existingIndex;
         }
@@ -2655,8 +2628,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
       if (existingIndex != -1) {
         nameIndex = existingIndex;
       } else {
-        nameIndex = symbolPool(CurrentCodeIndex()).size();
-        symbolPool(CurrentCodeIndex()).emplace_back(funcName);
+        nameIndex = AddSymbol(funcName);
       }
       InstCall loadFunc = {.inst = Inst_LoadName, .offset = nameIndex, .lineno = lineno};
       AddInstruction(loadFunc);
@@ -2675,7 +2647,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
                            .offset = (index == -1 ? static_cast<ssize_t>(symbolPool(0).size()) : index),
                            .lineno = lineno};
       if (index == -1) {  // Not used before.
-        symbolPool(0).emplace_back(funcName);
+        AddGlobalSymbol(funcName);
       }
       LOG_OUT << "function name: " << funcName << ", index: " << loadFunc.offset;
       AddInstruction(loadFunc);
@@ -2738,8 +2710,7 @@ bool Compiler::CompileName(ExprConstPtr expr) {
     if (existingIndex != -1) {
       nameIndex = existingIndex;
     } else {
-      nameIndex = symbolPool(CurrentCodeIndex()).size();
-      symbolPool(CurrentCodeIndex()).emplace_back(name);
+      nameIndex = AddSymbol(name);
     }
 
     InstCall load = {.inst = Inst_LoadName, .offset = nameIndex, .lineno = lineno};
@@ -2758,8 +2729,7 @@ bool Compiler::CompileName(ExprConstPtr expr) {
   }
 
   // Not found anywhere - add to current pool for runtime resolution
-  auto nameIndex = symbolPool(CurrentCodeIndex()).size();
-  symbolPool(CurrentCodeIndex()).emplace_back(name);
+  auto nameIndex = AddSymbol(name);
   InstCall load = {.inst = Inst_LoadName, .offset = static_cast<ssize_t>(nameIndex), .lineno = lineno};
   LOG_OUT << "name: " << name << ", dynamic index: " << load.offset;
   AddInstruction(load);
@@ -2812,8 +2782,12 @@ bool Compiler::CompileLiteral(ExprConstPtr expr) {
 
 // Return -1 if not found.
 ssize_t Compiler::FindSymbolIndex(const std::string &name) {
-  auto &currentSymbolPool = symbolPool(CurrentCodeIndex());
-  return FindStringPoolIndex(currentSymbolPool, name);
+  auto &indexMap = symbolIndexMap(CurrentCodeIndex());
+  auto iter = indexMap.find(name);
+  if (iter == indexMap.end()) {
+    return -1;
+  }
+  return iter->second;
 }
 
 ssize_t Compiler::FindGlobalSymbolIndex(const std::string &name) {
@@ -2931,16 +2905,16 @@ void Compiler::InitIntrinsicSymbols() {
   // Preset intrinsic symbols in global symbol pool for
   // bool/int/float/str/fstr/tensor, and so on.
   // Must match enum order in intrinsic.h (generated from literal_type.list + print)
-  symbolPool(0).emplace_back(lexer::ToStr(LiteralId_bool));
-  symbolPool(0).emplace_back(lexer::ToStr(LiteralId_int));
-  symbolPool(0).emplace_back(lexer::ToStr(LiteralId_float));
-  symbolPool(0).emplace_back(lexer::ToStr(LiteralId_str));
-  symbolPool(0).emplace_back(lexer::ToStr(LiteralId_fstr));  // Added fstr to match enum
-  symbolPool(0).emplace_back(lexer::ToStr(LiteralId_list));
-  symbolPool(0).emplace_back(lexer::ToStr(LiteralId_set));
-  symbolPool(0).emplace_back(lexer::ToStr(LiteralId_dict));
-  symbolPool(0).emplace_back(lexer::ToStr(LiteralId_tensor));
-  symbolPool(0).emplace_back("print");
+  AddGlobalSymbol(lexer::ToStr(LiteralId_bool));
+  AddGlobalSymbol(lexer::ToStr(LiteralId_int));
+  AddGlobalSymbol(lexer::ToStr(LiteralId_float));
+  AddGlobalSymbol(lexer::ToStr(LiteralId_str));
+  AddGlobalSymbol(lexer::ToStr(LiteralId_fstr));
+  AddGlobalSymbol(lexer::ToStr(LiteralId_list));
+  AddGlobalSymbol(lexer::ToStr(LiteralId_set));
+  AddGlobalSymbol(lexer::ToStr(LiteralId_dict));
+  AddGlobalSymbol(lexer::ToStr(LiteralId_tensor));
+  AddGlobalSymbol("print");
   intrinsicSize_ = symbolPool(0).size();
 }
 

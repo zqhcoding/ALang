@@ -81,6 +81,7 @@ struct Code {
   CodeType type;                            // Type of block/function/graph/module.
   std::string name;                         // Function, graph or module name.
   std::vector<std::string> symbols;         // Symbol pool in the namespace.
+  std::unordered_map<std::string, ssize_t> symbolIndex;  // Symbol name -> index for O(1) lookup
   std::vector<Constant> constants;          // Constant pool in the namespace.
   std::vector<InstCall> insts;              // Instructions in the namespace.
   std::vector<std::string> argNames;        // Parameter names.
@@ -160,11 +161,51 @@ class Compiler {
   Code &code(size_t index) { return codes_[index]; }
 
   std::vector<std::string> &symbolPool(size_t index) { return code(index).symbols; }
+  std::unordered_map<std::string, ssize_t> &symbolIndexMap(size_t index) { return code(index).symbolIndex; }
   std::vector<Constant> &constantPool(size_t index) { return code(index).constants; }
   std::vector<InstCall> &instructions(size_t index) { return code(index).insts; }
   void AddInstruction(const InstCall &inst) {
     CurrentCode().insts.emplace_back(inst);
     lastInst_ = inst;
+  }
+  // Add symbol to both vector and hash map, return index (reuse existing if found)
+  ssize_t AddSymbol(const std::string &name) {
+    auto &indexMap = symbolIndexMap(CurrentCodeIndex());
+    auto iter = indexMap.find(name);
+    if (iter != indexMap.end()) {
+      return iter->second;  // Symbol already exists, return existing index
+    }
+    auto &symbols = symbolPool(CurrentCodeIndex());
+    ssize_t index = symbols.size();
+    symbols.emplace_back(name);
+    indexMap[name] = index;
+    return index;
+  }
+  // Add symbol to global (module) scope (reuse existing if found)
+  ssize_t AddGlobalSymbol(const std::string &name) {
+    auto &indexMap = symbolIndexMap(0);
+    auto iter = indexMap.find(name);
+    if (iter != indexMap.end()) {
+      return iter->second;  // Symbol already exists, return existing index
+    }
+    auto &symbols = symbolPool(0);
+    ssize_t index = symbols.size();
+    symbols.emplace_back(name);
+    indexMap[name] = index;
+    return index;
+  }
+  // Add symbol to a specific code index (reuse existing if found)
+  ssize_t AddSymbolTo(size_t codeIndex, const std::string &name) {
+    auto &indexMap = symbolIndexMap(codeIndex);
+    auto iter = indexMap.find(name);
+    if (iter != indexMap.end()) {
+      return iter->second;  // Symbol already exists, return existing index
+    }
+    auto &symbols = symbolPool(codeIndex);
+    ssize_t index = symbols.size();
+    symbols.emplace_back(name);
+    indexMap[name] = index;
+    return index;
   }
 
   ssize_t FindSymbolIndex(const std::string &name);
