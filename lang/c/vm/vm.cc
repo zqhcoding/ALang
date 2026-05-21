@@ -79,7 +79,10 @@ void VM::RunClassInit() {
 
     // Execute instruction using switch dispatch
     switch (inst.inst) {
-#define INSTRUCTION(I) case Inst_##I: Inst##I(inst.offset); break;
+#define INSTRUCTION(I)    \
+  case Inst_##I:          \
+    Inst##I(inst.offset); \
+    break;
 #include "compiler/instruction.list"
 #undef INSTRUCTION
       case Inst_End:
@@ -145,8 +148,31 @@ Slot VM::ConvertConstType(ConstType type, const std::string &value) {
 }
 
 Slot VM::ConvertConstType(const Constant &cons) {
-  CHECK_IF_NULL(cons.value.str);
-  return ConvertConstType(cons.type, std::string(cons.value.str));
+  // Load pre-converted constant directly - no string parsing
+  Slot slot;
+  switch (cons.type) {
+    case ConstType_bool:
+      slot.type = SlotBool;
+      slot.value.bool_ = cons.value.bool_;
+      break;
+    case ConstType_int:
+      slot.type = SlotInt;
+      slot.value.int_ = cons.value.int_;
+      break;
+    case ConstType_float:
+      slot.type = SlotFloat;
+      slot.value.float_ = cons.value.float_;
+      break;
+    case ConstType_str:
+    case ConstType_fstr:
+      slot.type = SlotString;
+      slot.value.str_ = cons.value.str;
+      break;
+    default:
+      CompileMessage(filename(), GetCurrentLineno(), 0, "error: unexpected constant type " + std::to_string(cons.type));
+      exit(EXIT_FAILURE);
+  }
+  return slot;
 }
 
 // Load the constants by index from const pool.
@@ -159,19 +185,45 @@ void VM::InstLoadConst(ssize_t offset) {
     return;
   }
   if (offset < 0 || static_cast<size_t>(offset) >= consts().size()) {
-    CompileMessage(LineString(), "error: constant pool index " + std::to_string(offset) + " out of bounds (size=" + std::to_string(consts().size()) + ")");
+    CompileMessage(LineString(), "error: constant pool index " + std::to_string(offset) +
+                                   " out of bounds (size=" + std::to_string(consts().size()) + ")");
     exit(EXIT_FAILURE);
   }
   const auto &cons = consts()[offset];
-  CHECK_IF_NULL(cons.value.str);
-  LOG_OUT << "offset: " << offset << ", value: " << cons.value.str << " (" << cons.type << ")";
-  CurrentStack().emplace_back(std::move(ConvertConstType(cons)));
+  LOG_OUT << "offset: " << offset << ", type: " << cons.type;
+
+  // Direct load from pre-converted constant - no string parsing
+  Slot slot;
+  switch (cons.type) {
+    case ConstType_bool:
+      slot.type = SlotBool;
+      slot.value.bool_ = cons.value.bool_;
+      break;
+    case ConstType_int:
+      slot.type = SlotInt;
+      slot.value.int_ = cons.value.int_;
+      break;
+    case ConstType_float:
+      slot.type = SlotFloat;
+      slot.value.float_ = cons.value.float_;
+      break;
+    case ConstType_str:
+    case ConstType_fstr:
+      slot.type = SlotString;
+      slot.value.str_ = cons.value.str;  // Already interned at compile time
+      break;
+    default:
+      CompileMessage(LineString(), "error: unexpected constant type " + std::to_string(cons.type));
+      exit(EXIT_FAILURE);
+  }
+  CurrentStack().emplace_back(std::move(slot));
 }
 
 // Load a value by name which stored before.
 void VM::InstLoadName(ssize_t offset) {
   if (offset < 0 || static_cast<size_t>(offset) >= LocalSyms().size()) {
-    CompileMessage(LineString(), "error: symbol pool index " + std::to_string(offset) + " out of bounds (size=" + std::to_string(LocalSyms().size()) + ")");
+    CompileMessage(LineString(), "error: symbol pool index " + std::to_string(offset) +
+                                   " out of bounds (size=" + std::to_string(LocalSyms().size()) + ")");
     exit(EXIT_FAILURE);
   }
   const auto &name = LocalSyms()[offset];
@@ -194,7 +246,8 @@ void VM::InstStoreName(ssize_t offset) {
     exit(EXIT_FAILURE);
   }
   if (offset < 0 || static_cast<size_t>(offset) >= LocalSyms().size()) {
-    CompileMessage(LineString(), "error: symbol pool index " + std::to_string(offset) + " out of bounds (size=" + std::to_string(LocalSyms().size()) + ")");
+    CompileMessage(LineString(), "error: symbol pool index " + std::to_string(offset) +
+                                   " out of bounds (size=" + std::to_string(LocalSyms().size()) + ")");
     exit(EXIT_FAILURE);
   }
   const auto &name = LocalSyms()[offset];
@@ -221,13 +274,15 @@ void VM::InstStoreName(ssize_t offset) {
 // Load a value by offset which stored before.
 void VM::InstLoadLocal(ssize_t offset) {
   if (offset < 0 || static_cast<size_t>(offset) >= LocalSyms().size()) {
-    CompileMessage(LineString(), "error: symbol pool index " + std::to_string(offset) + " out of bounds (size=" + std::to_string(LocalSyms().size()) + ")");
+    CompileMessage(LineString(), "error: symbol pool index " + std::to_string(offset) +
+                                   " out of bounds (size=" + std::to_string(LocalSyms().size()) + ")");
     exit(EXIT_FAILURE);
   }
   const auto &name = LocalSyms()[offset];
   LOG_OUT << "offset: " << offset << ", name: " << name;
   if (offset >= static_cast<ssize_t>(LocalVars().size())) {
-    CompileMessage(LineString(), "error: variable index " + std::to_string(offset) + " out of bounds (vars size=" + std::to_string(LocalVars().size()) + ")");
+    CompileMessage(LineString(), "error: variable index " + std::to_string(offset) +
+                                   " out of bounds (vars size=" + std::to_string(LocalVars().size()) + ")");
     exit(EXIT_FAILURE);
   }
   auto &slot = LocalVars()[offset];
@@ -239,8 +294,7 @@ void VM::InstLoadLocal(ssize_t offset) {
     if (frame_->pc > 0 && frame_->pc <= insts().size()) {
       lineno = insts()[frame_->pc - 1].lineno;
     }
-    CompileMessage(filename(), lineno, 0,
-                   "error: variable '" + name + "' used before initialization.");
+    CompileMessage(filename(), lineno, 0, "error: variable '" + name + "' used before initialization.");
     exit(EXIT_FAILURE);
   }
   CurrentStack().emplace_back(slot);
@@ -253,7 +307,8 @@ void VM::InstStoreLocal(ssize_t offset) {
     exit(EXIT_FAILURE);
   }
   if (offset < 0 || static_cast<size_t>(offset) >= LocalSyms().size()) {
-    CompileMessage(LineString(), "error: symbol pool index " + std::to_string(offset) + " out of bounds (size=" + std::to_string(LocalSyms().size()) + ")");
+    CompileMessage(LineString(), "error: symbol pool index " + std::to_string(offset) +
+                                   " out of bounds (size=" + std::to_string(LocalSyms().size()) + ")");
     exit(EXIT_FAILURE);
   }
   auto slot = CurrentStack().back();
@@ -305,13 +360,15 @@ void VM::InstLoadGlobal(ssize_t offset) {
     }
   }
   if (offset < 0 || static_cast<size_t>(offset) >= GlobalSyms().size()) {
-    CompileMessage(LineString(), "error: global symbol pool index " + std::to_string(offset) + " out of bounds (size=" + std::to_string(GlobalSyms().size()) + ")");
+    CompileMessage(LineString(), "error: global symbol pool index " + std::to_string(offset) +
+                                   " out of bounds (size=" + std::to_string(GlobalSyms().size()) + ")");
     exit(EXIT_FAILURE);
   }
   const auto &name = GlobalSyms()[offset];
   LOG_OUT << "offset: " << offset << "/" << GlobalVars().size() << ", name: " << name;
   if (offset >= static_cast<ssize_t>(GlobalVars().size())) {
-    CompileMessage(LineString(), "error: global variable index " + std::to_string(offset) + " out of bounds (vars size=" + std::to_string(GlobalVars().size()) + ")");
+    CompileMessage(LineString(), "error: global variable index " + std::to_string(offset) +
+                                   " out of bounds (vars size=" + std::to_string(GlobalVars().size()) + ")");
     exit(EXIT_FAILURE);
   }
   auto *slot = &GlobalVars()[offset];
@@ -345,7 +402,8 @@ void VM::InstStoreGlobal(ssize_t offset) {
     }
   }
   if (offset < 0 || static_cast<size_t>(offset) >= GlobalSyms().size()) {
-    CompileMessage(LineString(), "error: global symbol pool index " + std::to_string(offset) + " out of bounds (size=" + std::to_string(GlobalSyms().size()) + ")");
+    CompileMessage(LineString(), "error: global symbol pool index " + std::to_string(offset) +
+                                   " out of bounds (size=" + std::to_string(GlobalSyms().size()) + ")");
     exit(EXIT_FAILURE);
   }
   const auto &name = GlobalSyms()[offset];
@@ -480,9 +538,8 @@ void VM::InstBinaryMod(ssize_t offset) {
     slot.type = SlotFloat;
     slot.value.float_ = std::fmod(lhsVal, (double)rhsVal);
   } else {
-    CompileMessage(LineString(),
-                   "error: only support int or float modulo operation, but got {" +
-                     ToString(lhs) + ", " + ToString(rhs) + "}.");
+    CompileMessage(LineString(), "error: only support int or float modulo operation, but got {" + ToString(lhs) + ", " +
+                                   ToString(rhs) + "}.");
     exit(EXIT_FAILURE);
   }
   LOG_OUT << "result: " << ToString(lhs) << " % " << ToString(rhs) << " = " << ToString(slot);
@@ -498,7 +555,8 @@ UNARY_NOT_OP()    // VM::InstUnaryNot
 // created by DefineFunc/DefineGraph instruction. The left slot is arguments.
 void VM::InstDoCall(ssize_t offset) {
   if (CurrentStack().size() < 1) {
-    CompileMessage(filename(), GetCurrentLineno(), 0, "error: invalid function. stack size: " + std::to_string(CurrentStack().size()));
+    CompileMessage(filename(), GetCurrentLineno(), 0,
+                   "error: invalid function. stack size: " + std::to_string(CurrentStack().size()));
     exit(EXIT_FAILURE);
   }
 #if 0
@@ -521,7 +579,8 @@ void VM::InstDoCall(ssize_t offset) {
 #endif
 
   if (funcNameSlot.type != SlotFunction && funcNameSlot.type != SlotGraph) {
-    CompileMessage(filename(), GetCurrentLineno(), 0, "error: expected callable slot, got: " + std::string(GetSlotTypeStr(funcNameSlot)));
+    CompileMessage(filename(), GetCurrentLineno(), 0,
+                   "error: expected callable slot, got: " + std::string(GetSlotTypeStr(funcNameSlot)));
     exit(EXIT_FAILURE);
   }
 
@@ -582,7 +641,27 @@ void VM::InstDoCall(ssize_t offset) {
   // Append default parameters for omitted arguments.
   for (size_t i = argsSize; i < paramsSize; ++i) {
     const auto &defaultValue = callCode.argDefaults[i];
-    if (defaultValue.value.str == nullptr) {
+    // Check if default value exists - for pre-converted, check union value based on type
+    bool hasDefault = false;
+    switch (defaultValue.type) {
+      case ConstType_bool:
+        hasDefault = true;
+        break;
+      case ConstType_int:
+        hasDefault = true;
+        break;
+      case ConstType_float:
+        hasDefault = true;
+        break;
+      case ConstType_str:
+      case ConstType_fstr:
+        hasDefault = (defaultValue.value.str != nullptr);
+        break;
+      default:
+        hasDefault = false;
+        break;
+    }
+    if (!hasDefault) {
       CompileMessage(filename(), GetCurrentLineno(), 0,
                      "error: missing required argument '" + callCode.argNames[i] + "' for " + callCode.name + ".");
       exit(EXIT_FAILURE);
@@ -634,14 +713,14 @@ void VM::InstCallIntrin(ssize_t offset) {
         }
       }
       resultSlot.type = SlotString;
-      const char* strPtr = stringPool().Intern(ss.str());
+      const char *strPtr = stringPool().Intern(ss.str());
       resultSlot.value.str_ = strPtr;
       break;
     }
     case intrinsic::IntrinsicType_list: {
       // Create a list object with elements using optimized Array storage
-      Object* listObj = objectPool_.NewObject("list", 0);
-      Array* arrayData = objectPool_.NewArray();
+      Object *listObj = objectPool_.NewObject("list", 0);
+      Array *arrayData = objectPool_.NewArray();
       listObj->arrayData = arrayData;
 
       LOG_OUT << "Creating list, stack size: " << CurrentStack().size() << ", argsSize: " << argsSize;
@@ -650,7 +729,7 @@ void VM::InstCallIntrin(ssize_t offset) {
         auto argStartIndex = CurrentStack().size() - argsSize;
         arrayData->elements.reserve(argsSize);  // Pre-allocate
         for (size_t i = 0; i < argsSize; ++i) {
-          const auto& elemSlot = CurrentStack()[argStartIndex + i];
+          const auto &elemSlot = CurrentStack()[argStartIndex + i];
           LOG_OUT << "List elem[" << i << "] type: " << GetSlotTypeStr(elemSlot) << ", value: " << ToString(elemSlot);
           arrayData->elements.emplace_back(elemSlot);
         }
@@ -700,7 +779,8 @@ void VM::InstCallIntrin(ssize_t offset) {
 // Call an ops.xxx.
 void VM::InstCallOps(ssize_t offset) {
   if (CurrentStack().size() < 1) {
-    CompileMessage(filename(), GetCurrentLineno(), 0, "error: invalid ops call. stack size: " + std::to_string(CurrentStack().size()));
+    CompileMessage(filename(), GetCurrentLineno(), 0,
+                   "error: invalid ops call. stack size: " + std::to_string(CurrentStack().size()));
     exit(EXIT_FAILURE);
   }
 
@@ -753,7 +833,7 @@ void VM::InstReturnVal(ssize_t offset) {
       if (expectedType != SlotInvalid && slot.type != expectedType) {
         CompileMessage(filename(), GetCurrentLineno(), 0,
                        "error: return type mismatch, function '" + code().name + "' expects '" + code().returnType +
-                       "' but got '" + GetSlotTypeStr(slot) + "'.");
+                         "' but got '" + GetSlotTypeStr(slot) + "'.");
         exit(EXIT_FAILURE);
       }
     }
@@ -765,9 +845,9 @@ void VM::InstReturnVal(ssize_t offset) {
     if (!code().returnType.empty()) {
       SlotType expectedType = GetSlotTypeFromName(code().returnType);
       if (expectedType != SlotVoid && expectedType != SlotInvalid) {
-        CompileMessage(filename(), GetCurrentLineno(), 0,
-                       "error: function '" + code().name + "' with return type '" + code().returnType +
-                       "' must return a value.");
+        CompileMessage(
+          filename(), GetCurrentLineno(), 0,
+          "error: function '" + code().name + "' with return type '" + code().returnType + "' must return a value.");
         exit(EXIT_FAILURE);
       }
     }
@@ -1051,8 +1131,7 @@ void VM::InstNewObject(ssize_t offset) {
 
   if (CurrentStack().size() < argsSize + 1) {
     CompileMessage(filename(), GetCurrentLineno(), 0,
-                   "error: not enough slots for NewObject. stack size: " +
-                       std::to_string(CurrentStack().size()));
+                   "error: not enough slots for NewObject. stack size: " + std::to_string(CurrentStack().size()));
     exit(EXIT_FAILURE);
   }
 
@@ -1070,7 +1149,8 @@ void VM::InstNewObject(ssize_t offset) {
   CurrentStack().pop_back();
 
   if (classSlot.type != SlotClass) {
-    CompileMessage(filename(), GetCurrentLineno(), 0, "error: expected class slot for NewObject, got: " + std::string(GetSlotTypeStr(classSlot)));
+    CompileMessage(filename(), GetCurrentLineno(), 0,
+                   "error: expected class slot for NewObject, got: " + std::string(GetSlotTypeStr(classSlot)));
     exit(EXIT_FAILURE);
   }
 
@@ -1092,8 +1172,8 @@ void VM::InstNewObject(ssize_t offset) {
       // User provided value
       varSlot = initArgs[i];
     } else if (i < classCode.constants.size() && classCode.constants[i].type != End) {
-      // Use default value from constants
-      varSlot = ConvertConstType(classCode.constants[i].type, classCode.constants[i].value.str);
+      // Use default value from constants (pre-converted)
+      varSlot = ConvertConstType(classCode.constants[i]);
     } else {
       // No value - use default (void)
       varSlot.type = SlotVoid;
@@ -1118,7 +1198,7 @@ void VM::InstNewObject(ssize_t offset) {
   frame_ = &frames_.back();
 
   // 6. Create object from vars
-  Object* obj = objectPool_.NewObject(className, classCodeIndex);
+  Object *obj = objectPool_.NewObject(className, classCodeIndex);
   Slot objSlot;
   objSlot.type = SlotObject;
   objSlot.value.addr = obj;
@@ -1138,7 +1218,8 @@ void VM::InstNewObject(ssize_t offset) {
 // Load attribute from object (obj.attr)
 void VM::InstLoadAttr(ssize_t offset) {
   if (offset < 0 || static_cast<size_t>(offset) >= LocalSyms().size()) {
-    CompileMessage(LineString(), "error: symbol pool index " + std::to_string(offset) + " out of bounds (size=" + std::to_string(LocalSyms().size()) + ")");
+    CompileMessage(LineString(), "error: symbol pool index " + std::to_string(offset) +
+                                   " out of bounds (size=" + std::to_string(LocalSyms().size()) + ")");
     exit(EXIT_FAILURE);
   }
   const std::string &attrName = LocalSyms()[offset];
@@ -1176,11 +1257,12 @@ void VM::InstLoadAttr(ssize_t offset) {
     exit(EXIT_FAILURE);
   }
   if (objSlot.type != SlotObject) {
-    CompileMessage(filename(), GetCurrentLineno(), 0, "error: expected object slot for LoadAttr, got: " + std::string(GetSlotTypeStr(objSlot)));
+    CompileMessage(filename(), GetCurrentLineno(), 0,
+                   "error: expected object slot for LoadAttr, got: " + std::string(GetSlotTypeStr(objSlot)));
     exit(EXIT_FAILURE);
   }
 
-  Object* obj = static_cast<Object*>(objSlot.value.addr);
+  Object *obj = static_cast<Object *>(objSlot.value.addr);
 
   // Handle array.len specially (array elements stored in arrayData)
   if (attrName == "len" && obj->arrayData != nullptr) {
@@ -1209,14 +1291,16 @@ void VM::InstLoadAttr(ssize_t offset) {
 // Stack order: [value, object] with object on top
 void VM::InstStoreAttr(ssize_t offset) {
   if (offset < 0 || static_cast<size_t>(offset) >= LocalSyms().size()) {
-    CompileMessage(LineString(), "error: symbol pool index " + std::to_string(offset) + " out of bounds (size=" + std::to_string(LocalSyms().size()) + ")");
+    CompileMessage(LineString(), "error: symbol pool index " + std::to_string(offset) +
+                                   " out of bounds (size=" + std::to_string(LocalSyms().size()) + ")");
     exit(EXIT_FAILURE);
   }
   const std::string &attrName = LocalSyms()[offset];
   LOG_OUT << "offset: " << offset << ", attrName: " << attrName;
 
   if (CurrentStack().size() < 2) {
-    CompileMessage(filename(), GetCurrentLineno(), 0, "error: need value and object for StoreAttr. stack size: " + std::to_string(CurrentStack().size()));
+    CompileMessage(filename(), GetCurrentLineno(), 0,
+                   "error: need value and object for StoreAttr. stack size: " + std::to_string(CurrentStack().size()));
     exit(EXIT_FAILURE);
   }
 
@@ -1225,11 +1309,12 @@ void VM::InstStoreAttr(ssize_t offset) {
   const auto &valueSlot = *(CurrentStack().rbegin() + 1);
 
   if (objSlot.type != SlotObject) {
-    CompileMessage(filename(), GetCurrentLineno(), 0, "error: expected object slot for StoreAttr, got: " + std::string(GetSlotTypeStr(objSlot)));
+    CompileMessage(filename(), GetCurrentLineno(), 0,
+                   "error: expected object slot for StoreAttr, got: " + std::string(GetSlotTypeStr(objSlot)));
     exit(EXIT_FAILURE);
   }
 
-  Object* obj = static_cast<Object*>(objSlot.value.addr);
+  Object *obj = static_cast<Object *>(objSlot.value.addr);
   obj->attrs[attrName] = valueSlot;
 
   // Pop both value and object
@@ -1244,7 +1329,9 @@ void VM::InstLoadSubscript(ssize_t offset) {
   LOG_OUT << "offset: " << offset;
 
   if (CurrentStack().size() < 2) {
-    CompileMessage(filename(), GetCurrentLineno(), 0, "error: need array and index for LoadSubscript. stack size: " + std::to_string(CurrentStack().size()));
+    CompileMessage(
+      filename(), GetCurrentLineno(), 0,
+      "error: need array and index for LoadSubscript. stack size: " + std::to_string(CurrentStack().size()));
     exit(EXIT_FAILURE);
   }
 
@@ -1253,21 +1340,23 @@ void VM::InstLoadSubscript(ssize_t offset) {
   const auto &arraySlot = *(CurrentStack().rbegin() + 1);
 
   if (arraySlot.type != SlotObject) {
-    CompileMessage(filename(), GetCurrentLineno(), 0, "error: expected object slot for array subscript, got: " + std::string(GetSlotTypeStr(arraySlot)));
+    CompileMessage(filename(), GetCurrentLineno(), 0,
+                   "error: expected object slot for array subscript, got: " + std::string(GetSlotTypeStr(arraySlot)));
     exit(EXIT_FAILURE);
   }
 
   if (indexSlot.type != SlotInt) {
-    CompileMessage(filename(), GetCurrentLineno(), 0, "error: expected integer index for subscript, got: " + std::string(GetSlotTypeStr(indexSlot)));
+    CompileMessage(filename(), GetCurrentLineno(), 0,
+                   "error: expected integer index for subscript, got: " + std::string(GetSlotTypeStr(indexSlot)));
     exit(EXIT_FAILURE);
   }
 
-  Object* arrayObj = static_cast<Object*>(arraySlot.value.addr);
+  Object *arrayObj = static_cast<Object *>(arraySlot.value.addr);
   ssize_t index = indexSlot.value.int_;
 
   // Use optimized Array storage if available
   if (arrayObj->arrayData != nullptr) {
-    Array* arr = arrayObj->arrayData;
+    Array *arr = arrayObj->arrayData;
     if (index < 0 || static_cast<size_t>(index) >= arr->elements.size()) {
       CompileMessage(filename(), GetCurrentLineno(), 0, "error: array index out of bounds: " + std::to_string(index));
       exit(EXIT_FAILURE);
@@ -1298,7 +1387,9 @@ void VM::InstStoreSubscript(ssize_t offset) {
   LOG_OUT << "offset: " << offset;
 
   if (CurrentStack().size() < 3) {
-    CompileMessage(filename(), GetCurrentLineno(), 0, "error: need value, array and index for StoreSubscript. stack size: " + std::to_string(CurrentStack().size()));
+    CompileMessage(
+      filename(), GetCurrentLineno(), 0,
+      "error: need value, array and index for StoreSubscript. stack size: " + std::to_string(CurrentStack().size()));
     exit(EXIT_FAILURE);
   }
 
@@ -1308,21 +1399,23 @@ void VM::InstStoreSubscript(ssize_t offset) {
   const auto &valueSlot = *(CurrentStack().rbegin() + 2);
 
   if (arraySlot.type != SlotObject) {
-    CompileMessage(filename(), GetCurrentLineno(), 0, "error: expected object slot for array subscript, got: " + std::string(GetSlotTypeStr(arraySlot)));
+    CompileMessage(filename(), GetCurrentLineno(), 0,
+                   "error: expected object slot for array subscript, got: " + std::string(GetSlotTypeStr(arraySlot)));
     exit(EXIT_FAILURE);
   }
 
   if (indexSlot.type != SlotInt) {
-    CompileMessage(filename(), GetCurrentLineno(), 0, "error: expected integer index for subscript, got: " + std::string(GetSlotTypeStr(indexSlot)));
+    CompileMessage(filename(), GetCurrentLineno(), 0,
+                   "error: expected integer index for subscript, got: " + std::string(GetSlotTypeStr(indexSlot)));
     exit(EXIT_FAILURE);
   }
 
-  Object* arrayObj = static_cast<Object*>(arraySlot.value.addr);
+  Object *arrayObj = static_cast<Object *>(arraySlot.value.addr);
   ssize_t index = indexSlot.value.int_;
 
   // Use optimized Array storage if available
   if (arrayObj->arrayData != nullptr) {
-    Array* arr = arrayObj->arrayData;
+    Array *arr = arrayObj->arrayData;
     // Extend array if index is beyond current size
     if (static_cast<size_t>(index) >= arr->elements.size()) {
       arr->elements.resize(index + 1);
@@ -1359,8 +1452,7 @@ void VM::InstCallMethod(ssize_t offset) {
 
   if (CurrentStack().size() < argsSize + 2) {
     CompileMessage(filename(), GetCurrentLineno(), 0,
-                   "error: not enough slots for CallMethod. stack size: " +
-                       std::to_string(CurrentStack().size()));
+                   "error: not enough slots for CallMethod. stack size: " + std::to_string(CurrentStack().size()));
     exit(EXIT_FAILURE);
   }
 
@@ -1370,17 +1462,17 @@ void VM::InstCallMethod(ssize_t offset) {
   const auto &methodNameSlot = *(CurrentStack().rbegin() + argsSize);
 
   if (objSlot.type != SlotObject && objSlot.type != SlotClass) {
-    CompileMessage(filename(), GetCurrentLineno(), 0, "error: expected object slot for CallMethod, got: " + std::string(GetSlotTypeStr(objSlot)));
+    CompileMessage(filename(), GetCurrentLineno(), 0,
+                   "error: expected object slot for CallMethod, got: " + std::string(GetSlotTypeStr(objSlot)));
     exit(EXIT_FAILURE);
   }
 
-  Object* obj = objSlot.type == SlotObject ? static_cast<Object*>(objSlot.value.addr) : nullptr;
+  Object *obj = objSlot.type == SlotObject ? static_cast<Object *>(objSlot.value.addr) : nullptr;
   const std::string &methodName = methodNameSlot.value.str_ ? methodNameSlot.value.str_ : "";
 
   if (obj != nullptr) {
     auto attrIter = obj->attrs.find(methodName);
-    if (attrIter != obj->attrs.end() &&
-      (attrIter->second.type == SlotFunction || attrIter->second.type == SlotGraph)) {
+    if (attrIter != obj->attrs.end() && (attrIter->second.type == SlotFunction || attrIter->second.type == SlotGraph)) {
       const Slot callable = attrIter->second;
       const auto &callCode = codes_[callable.value.offset];
       Frame callFrame;
@@ -1461,7 +1553,8 @@ void VM::InstCallMethod(ssize_t offset) {
   }
 
   if (!foundMethod) {
-    CompileMessage(filename(), GetCurrentLineno(), 0, "error: class '" + className + "' has no method '" + methodName + "'");
+    CompileMessage(filename(), GetCurrentLineno(), 0,
+                   "error: class '" + className + "' has no method '" + methodName + "'");
     exit(EXIT_FAILURE);
   }
 
@@ -1492,8 +1585,8 @@ void VM::InstCallMethod(ssize_t offset) {
       bool hasValidSlot = false;
 
       if (i < parentClassCode.constants.size() && parentClassCode.constants[i].type != End) {
-        // Normal constant - convert to Slot
-        slot = ConvertConstType(parentClassCode.constants[i].type, parentClassCode.constants[i].value.str);
+        // Normal constant - convert to Slot (pre-converted)
+        slot = ConvertConstType(parentClassCode.constants[i]);
         hasValidSlot = true;
       } else {
         // Invalid placeholder - check if it's a nested class
@@ -1515,8 +1608,8 @@ void VM::InstCallMethod(ssize_t offset) {
         LOG_OUT << "Restored closure symbol: " << symName;
       }
     }
-    LOG_OUT << "Restored closure from parent class " << parentClassCode.name
-            << " with " << methodFrame.names.size() << " symbols";
+    LOG_OUT << "Restored closure from parent class " << parentClassCode.name << " with " << methodFrame.names.size()
+            << " symbols";
   }
 
   // Pop object, method name, and arguments
@@ -1539,9 +1632,9 @@ void VM::InstCallMethodExplicit(ssize_t offset) {
   size_t argsSize = static_cast<size_t>(offset);
 
   if (CurrentStack().size() < argsSize + 3) {
-    CompileMessage(filename(), GetCurrentLineno(), 0,
-                   "error: not enough slots for CallMethodExplicit. stack size: " +
-                       std::to_string(CurrentStack().size()));
+    CompileMessage(
+      filename(), GetCurrentLineno(), 0,
+      "error: not enough slots for CallMethodExplicit. stack size: " + std::to_string(CurrentStack().size()));
     exit(EXIT_FAILURE);
   }
 
@@ -1549,7 +1642,8 @@ void VM::InstCallMethodExplicit(ssize_t offset) {
   Slot methodNameSlot = CurrentStack().back();
   CurrentStack().pop_back();
   if (methodNameSlot.type != SlotString && methodNameSlot.type != SlotRefName) {
-    CompileMessage(filename(), GetCurrentLineno(), 0, "error: expected string slot for methodName in CallMethodExplicit");
+    CompileMessage(filename(), GetCurrentLineno(), 0,
+                   "error: expected string slot for methodName in CallMethodExplicit");
     exit(EXIT_FAILURE);
   }
 
@@ -1557,7 +1651,8 @@ void VM::InstCallMethodExplicit(ssize_t offset) {
   Slot targetClassNameSlot = CurrentStack().back();
   CurrentStack().pop_back();
   if (targetClassNameSlot.type != SlotString && targetClassNameSlot.type != SlotRefName) {
-    CompileMessage(filename(), GetCurrentLineno(), 0, "error: expected string slot for targetClassName in CallMethodExplicit");
+    CompileMessage(filename(), GetCurrentLineno(), 0,
+                   "error: expected string slot for targetClassName in CallMethodExplicit");
     exit(EXIT_FAILURE);
   }
 
@@ -1565,11 +1660,12 @@ void VM::InstCallMethodExplicit(ssize_t offset) {
   Slot objSlot = CurrentStack().back();
   CurrentStack().pop_back();
   if (objSlot.type != SlotObject) {
-    CompileMessage(filename(), GetCurrentLineno(), 0, "error: expected object slot for CallMethodExplicit, got: " + std::string(GetSlotTypeStr(objSlot)));
+    CompileMessage(filename(), GetCurrentLineno(), 0,
+                   "error: expected object slot for CallMethodExplicit, got: " + std::string(GetSlotTypeStr(objSlot)));
     exit(EXIT_FAILURE);
   }
 
-  Object* obj = static_cast<Object*>(objSlot.value.addr);
+  Object *obj = static_cast<Object *>(objSlot.value.addr);
   const std::string &methodName = methodNameSlot.value.str_ ? methodNameSlot.value.str_ : "";
   const std::string &targetClassName = targetClassNameSlot.value.str_ ? targetClassNameSlot.value.str_ : "";
 
@@ -1594,7 +1690,8 @@ void VM::InstCallMethodExplicit(ssize_t offset) {
   }
 
   if (!foundMethod) {
-    CompileMessage(filename(), GetCurrentLineno(), 0, "error: class '" + targetClassName + "' has no method '" + methodName + "'");
+    CompileMessage(filename(), GetCurrentLineno(), 0,
+                   "error: class '" + targetClassName + "' has no method '" + methodName + "'");
     exit(EXIT_FAILURE);
   }
 
@@ -1622,7 +1719,8 @@ void VM::InstCallMethodExplicit(ssize_t offset) {
   frames_.emplace_back(std::move(methodFrame));
   frame_ = &frames_.back();
 
-  LOG_OUT << "Call method explicit: " << targetClassName << "." << methodName << " on object of class " << obj->className;
+  LOG_OUT << "Call method explicit: " << targetClassName << "." << methodName << " on object of class "
+          << obj->className;
 }
 
 // Find class code index by class name
@@ -1643,8 +1741,7 @@ void VM::InstImportModule(ssize_t offset) {
 
   if (CurrentStack().size() < argsSize + 1) {
     CompileMessage(filename(), GetCurrentLineno(), 0,
-                   "error: not enough slots for ImportModule. stack size: " +
-                       std::to_string(CurrentStack().size()));
+                   "error: not enough slots for ImportModule. stack size: " + std::to_string(CurrentStack().size()));
     exit(EXIT_FAILURE);
   }
 
@@ -1659,7 +1756,8 @@ void VM::InstImportModule(ssize_t offset) {
   CurrentStack().pop_back();
 
   if (moduleSlot.type != SlotModule) {
-    CompileMessage(filename(), GetCurrentLineno(), 0, "error: expected module slot for ImportModule, got: " + std::string(GetSlotTypeStr(moduleSlot)));
+    CompileMessage(filename(), GetCurrentLineno(), 0,
+                   "error: expected module slot for ImportModule, got: " + std::string(GetSlotTypeStr(moduleSlot)));
     exit(EXIT_FAILURE);
   }
 
@@ -1676,7 +1774,7 @@ void VM::InstImportModule(ssize_t offset) {
     }
   }
 
-  Object* namespaceObj = objectPool_.NewObject(moduleName, moduleCodeIndex);
+  Object *namespaceObj = objectPool_.NewObject(moduleName, moduleCodeIndex);
 
   Frame moduleFrame;
   moduleFrame.type = CodeModule;
@@ -1866,7 +1964,10 @@ Result VM::Run(const std::vector<Argument> &args) {
 
       // Direct dispatch via switch statement (faster than function pointers)
       switch (inst.inst) {
-#define INSTRUCTION(I) case Inst_##I: Inst##I(inst.offset); break;
+#define INSTRUCTION(I)    \
+  case Inst_##I:          \
+    Inst##I(inst.offset); \
+    break;
 #include "compiler/instruction.list"
 #undef INSTRUCTION
         case Inst_End:

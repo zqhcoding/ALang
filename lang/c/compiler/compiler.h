@@ -78,25 +78,27 @@ enum CodeType { CodeBlock, CodeFunction, CodeGraph, CodeClass, CodeModule, CodeE
 const char *ToStr(CodeType type);
 
 struct Code {
-  CodeType type;                      // Type of block/function/graph/module.
-  std::string name;                   // Function, graph or module name.
-  std::vector<std::string> symbols;   // Symbol pool in the namespace.
-  std::vector<Constant> constants;    // Constant pool in the namespace.
-  std::vector<InstCall> insts;        // Instructions in the namespace.
-  std::vector<std::string> argNames;  // Parameter names.
-  std::vector<ssize_t> argIndexes;    // Parameter name index in symbol pool.
-  std::vector<ConstType> argTypes;    // Parameter types.
-  std::vector<Constant> argDefaults;  // Parameter default values.
+  CodeType type;                            // Type of block/function/graph/module.
+  std::string name;                         // Function, graph or module name.
+  std::vector<std::string> symbols;         // Symbol pool in the namespace.
+  std::vector<Constant> constants;          // Constant pool in the namespace.
+  std::vector<InstCall> insts;              // Instructions in the namespace.
+  std::vector<std::string> argNames;        // Parameter names.
+  std::vector<ssize_t> argIndexes;          // Parameter name index in symbol pool.
+  std::vector<ConstType> argTypes;          // Parameter types.
+  std::vector<Constant> argDefaults;        // Parameter default values.
   std::vector<std::string> baseClassNames;  // Base class names (for multiple inheritance)
-  std::string returnType;             // Return type annotation (e.g., "int", "float", "string")
-  size_t parentClassCodeIndex = 0;    // For class methods: the class code index they belong to
+  std::string returnType;                   // Return type annotation (e.g., "int", "float", "string")
+  size_t parentClassCodeIndex = 0;          // For class methods: the class code index they belong to
 };
 typedef Code *CodePtr;
 
 class Compiler {
  public:
-  explicit Compiler(const std::string &filename, bool singleFunctionMode = false, bool forceGraphMode = false, bool importModule = false);
-  explicit Compiler(Parser *parser, bool singleFunctionMode = false, bool forceGraphMode = false, bool importModule = false);
+  explicit Compiler(const std::string &filename, bool singleFunctionMode = false, bool forceGraphMode = false,
+                    bool importModule = false);
+  explicit Compiler(Parser *parser, bool singleFunctionMode = false, bool forceGraphMode = false,
+                    bool importModule = false);
   ~Compiler();
 
   void Compile();
@@ -166,7 +168,7 @@ class Compiler {
   ssize_t FindSymbolIndex(const std::string &name);
   ssize_t FindGlobalSymbolIndex(const std::string &name);
   ssize_t FindSymbolInScopeChain(const std::string &name, size_t &foundCodeIndex, int &depth);
-  ssize_t FindConstantIndex(const std::string &str);
+  ssize_t FindConstantIndex(const std::string &str, int kind);
 
  private:
   Parser *parser_;
@@ -193,11 +195,11 @@ class Compiler {
 
   // Track class attributes for initializer compilation (analogous to function parameters)
   struct ClassInfo {
-    std::vector<std::string> attrNames;      // Attribute names list (in definition order)
-    std::vector<ExprConstPtr> attrDefaults;  // Default value expressions (null means no default)
-    std::vector<std::string> baseClassNames; // Base class names (for inheritance tracking)
-    std::vector<std::string> nestedClassNames; // Nested class names (for initializer compilation)
-    size_t classCodeIndex;                   // Code index of this class
+    std::vector<std::string> attrNames;         // Attribute names list (in definition order)
+    std::vector<ExprConstPtr> attrDefaults;     // Default value expressions (null means no default)
+    std::vector<std::string> baseClassNames;    // Base class names (for inheritance tracking)
+    std::vector<std::string> nestedClassNames;  // Nested class names (for initializer compilation)
+    size_t classCodeIndex;                      // Code index of this class
   };
   std::map<std::string, ClassInfo> classInfos_;
 
@@ -225,9 +227,9 @@ class Compiler {
 
   // Track imported module namespaces: namespaceName -> {moduleName, symbolIndexes}
   struct ModuleNamespaceInfo {
-    std::string moduleName;           // Original module name
-    std::map<std::string, ssize_t> symbols;  // symbolName -> globalSymbolIndex
-    std::map<std::string, size_t> functions; // functionName -> codeIndex
+    std::string moduleName;                   // Original module name
+    std::map<std::string, ssize_t> symbols;   // symbolName -> globalSymbolIndex
+    std::map<std::string, size_t> functions;  // functionName -> codeIndex
   };
   std::map<std::string, ModuleNamespaceInfo> moduleNamespaces_;
 
@@ -237,8 +239,8 @@ class Compiler {
   std::vector<std::vector<size_t>> pendingContinueJumps_;
 
   // Static containers to track modules being compiled (for circular import detection)
-  static std::set<std::string> compilingModules_;      // For fast lookup
-  static std::vector<std::string> compilingModulePath_; // For building error chain
+  static std::set<std::string> compilingModules_;        // For fast lookup
+  static std::vector<std::string> compilingModulePath_;  // For building error chain
 };
 
 class CompilerNodeVisitor : public NodeVisitor {

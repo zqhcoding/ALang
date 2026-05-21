@@ -218,8 +218,7 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
       // Load object (either 'this' or any other named object)
       ssize_t entityIndex = FindSymbolIndex(entityName);
       if (entityIndex == -1) {
-        CompileMessage(parser_->filename(), lineno, target->columnStart,
-                       "error: '" + entityName + "' not defined");
+        CompileMessage(parser_->filename(), lineno, target->columnStart, "error: '" + entityName + "' not defined");
         exit(EXIT_FAILURE);
       }
       InstCall loadEntity = {.inst = Inst_LoadLocal, .offset = entityIndex, .lineno = lineno};
@@ -523,7 +522,25 @@ bool Compiler::CompileFunction(StmtConstPtr stmt) {
       const auto &defaultParam = *literal.value;
       LOG_OUT << "default param: " << argName << ": " << defaultParam;
       Constant defaultValue = {.type = static_cast<ConstType>(literal.kind)};
-      defaultValue.value.str = defaultParam.c_str();
+      // Pre-convert default value at compile time
+      switch (literal.kind) {
+        case ConstType_int:
+          defaultValue.value.int_ = std::stoi(defaultParam);
+          break;
+        case ConstType_float:
+          defaultValue.value.float_ = std::stod(defaultParam);
+          break;
+        case ConstType_bool:
+          defaultValue.value.bool_ = (defaultParam == "true");
+          break;
+        case ConstType_str:
+        case ConstType_fstr:
+          defaultValue.value.str = importedStringPool_.emplace(defaultParam).first->c_str();
+          break;
+        default:
+          defaultValue.value.str = importedStringPool_.emplace(defaultParam).first->c_str();
+          break;
+      }
       funcCode->argNames.emplace_back(argName);
       funcCode->argDefaults.emplace_back(defaultValue);
     } else {
@@ -695,7 +712,7 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
             ssize_t existingIndex = FindStringPoolIndex(symbolPool(classCodeIndex), nestedName);
             if (existingIndex == -1) {
               symbolPool(classCodeIndex).emplace_back(nestedName);
-              declaredClasses_.insert(nestedName);  // Track nested class as known
+              declaredClasses_.insert(nestedName);        // Track nested class as known
               nestedClassNames.emplace_back(nestedName);  // Add to nested class list for ClassInfo
               LOG_OUT << "Inherited nested class: " << nestedName << " from " << baseName;
             }
@@ -795,7 +812,8 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
         const auto mName = *methodName->expr.Name.identifier;
 
         // Create method code entry
-        InstCall defineMethod = {.inst = Inst_DefineFunc, .offset = static_cast<ssize_t>(codes().size()), .lineno = methodName->lineStart};
+        InstCall defineMethod = {
+          .inst = Inst_DefineFunc, .offset = static_cast<ssize_t>(codes().size()), .lineno = methodName->lineStart};
         AddInstruction(defineMethod);
 
         Code methodCode{.type = CodeFunction, .name = className + "::" + mName};
@@ -898,10 +916,28 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
     if (iter != attrDefaults.end() && iter->second != nullptr) {
       // Attribute with default value
       if (iter->second->type == ExprType_Literal) {
-        // Literal: add to constants
+        // Literal: add to constants (pre-converted)
         Constant cons;
         cons.type = static_cast<ConstType>(iter->second->expr.Literal.kind);
-        cons.value.str = iter->second->expr.Literal.value->c_str();
+        const auto &value = *iter->second->expr.Literal.value;
+        switch (iter->second->expr.Literal.kind) {
+          case ConstType_int:
+            cons.value.int_ = std::stoi(value);
+            break;
+          case ConstType_float:
+            cons.value.float_ = std::stod(value);
+            break;
+          case ConstType_bool:
+            cons.value.bool_ = (value == "true");
+            break;
+          case ConstType_str:
+          case ConstType_fstr:
+            cons.value.str = importedStringPool_.emplace(value).first->c_str();
+            break;
+          default:
+            cons.value.str = importedStringPool_.emplace(value).first->c_str();
+            break;
+        }
         codes_[classCodeIndex].constants.emplace_back(cons);
       } else {
         // Non-literal: compile as instruction (will be executed by NewObject)
@@ -935,7 +971,8 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
       // Find the symbol index for this attribute (account for nested classes in symbols)
       ssize_t symIndex = FindSymbolIndex(attr.first);
       if (symIndex == -1) {
-        CompileMessage(parser_->filename(), lineno, 0, "error: attribute '" + attr.first + "' symbol not found in class");
+        CompileMessage(parser_->filename(), lineno, 0,
+                       "error: attribute '" + attr.first + "' symbol not found in class");
         exit(EXIT_FAILURE);
       }
 
@@ -1129,14 +1166,15 @@ bool Compiler::CompileFor(StmtConstPtr stmt) {
     return false;
   }
 
-  const auto &element = stmt->stmt.For.element;  // Loop variable (e.g., "i")
+  const auto &element = stmt->stmt.For.element;    // Loop variable (e.g., "i")
   const auto &iterator = stmt->stmt.For.iterator;  // Array or range
   const auto len = stmt->stmt.For.len;
   const auto &body = stmt->stmt.For.body;
 
   // Get element name
   if (element->type != ExprType_Name) {
-    CompileMessage(parser_->filename(), stmt->lineStart, stmt->columnStart, "error: for loop element must be a variable name");
+    CompileMessage(parser_->filename(), stmt->lineStart, stmt->columnStart,
+                   "error: for loop element must be a variable name");
     exit(EXIT_FAILURE);
   }
   const auto &elemName = *element->expr.Name.identifier;
@@ -1150,10 +1188,11 @@ bool Compiler::CompileFor(StmtConstPtr stmt) {
   }
 
   // Initialize counter index: i = 0
-  InstCall loadZero = {.inst = Inst_LoadConst, .offset = static_cast<ssize_t>(constantPool(CurrentCodeIndex()).size()), .lineno = lineno};
+  InstCall loadZero = {
+    .inst = Inst_LoadConst, .offset = static_cast<ssize_t>(constantPool(CurrentCodeIndex()).size()), .lineno = lineno};
   Constant zeroConst;
   zeroConst.type = ConstType_int;
-  zeroConst.value.str = "0";
+  zeroConst.value.int_ = 0;  // Pre-converted
   constantPool(CurrentCodeIndex()).emplace_back(zeroConst);
   AddInstruction(loadZero);
 
@@ -1223,10 +1262,11 @@ bool Compiler::CompileFor(StmtConstPtr stmt) {
   const auto incrementIndex = CurrentCode().insts.size();
   InstCall loadIdx3 = {.inst = Inst_LoadLocal, .offset = idxIndex, .lineno = lineno};
   AddInstruction(loadIdx3);
-  InstCall loadOne = {.inst = Inst_LoadConst, .offset = static_cast<ssize_t>(constantPool(CurrentCodeIndex()).size()), .lineno = lineno};
+  InstCall loadOne = {
+    .inst = Inst_LoadConst, .offset = static_cast<ssize_t>(constantPool(CurrentCodeIndex()).size()), .lineno = lineno};
   Constant oneConst;
   oneConst.type = ConstType_int;
-  oneConst.value.str = "1";
+  oneConst.value.int_ = 1;  // Pre-converted
   constantPool(CurrentCodeIndex()).emplace_back(oneConst);
   AddInstruction(loadOne);
   InstCall addOne = {.inst = Inst_BinaryAdd, .offset = 0, .lineno = lineno};
@@ -1298,7 +1338,8 @@ bool Compiler::CompileContinue(StmtConstPtr stmt) {
 
   // Track this jump instruction for later patching
   if (pendingContinueJumps_.empty()) {
-    CompileMessage(parser_->filename(), stmt->lineStart, stmt->columnStart, "error: continue statement not inside a loop");
+    CompileMessage(parser_->filename(), stmt->lineStart, stmt->columnStart,
+                   "error: continue statement not inside a loop");
     exit(EXIT_FAILURE);
   }
   pendingContinueJumps_.back().emplace_back(CurrentCode().insts.size() - 1);
@@ -1320,8 +1361,7 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
   }
 
   // Get module name
-  if (stmt->stmt.Import.module_name == nullptr ||
-      stmt->stmt.Import.module_name->type != ExprType_Name) {
+  if (stmt->stmt.Import.module_name == nullptr || stmt->stmt.Import.module_name->type != ExprType_Name) {
     return false;
   }
 
@@ -1336,30 +1376,30 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
   }
 
   const std::string *symbolName = nullptr;
-  if (stmt->stmt.Import.symbol_name != nullptr &&
-      stmt->stmt.Import.symbol_name->type == ExprType_Name) {
+  if (stmt->stmt.Import.symbol_name != nullptr && stmt->stmt.Import.symbol_name->type == ExprType_Name) {
     symbolName = stmt->stmt.Import.symbol_name->expr.Name.identifier;
   }
 
   const std::string *alias = nullptr;
-  if (stmt->stmt.Import.alias != nullptr &&
-      stmt->stmt.Import.alias->type == ExprType_Name) {
+  if (stmt->stmt.Import.alias != nullptr && stmt->stmt.Import.alias->type == ExprType_Name) {
     alias = stmt->stmt.Import.alias->expr.Name.identifier;
   }
 
   ExprConstPtr initializerList = stmt->stmt.Import.initializer_list;
   bool isSingleSymbolImport = (symbolName != nullptr);
-  std::string bindName = isSingleSymbolImport ? ((alias != nullptr) ? *alias : *symbolName)
-                                              : ((alias != nullptr) ? *alias : namespaceName);
+  std::string bindName =
+    isSingleSymbolImport ? ((alias != nullptr) ? *alias : *symbolName) : ((alias != nullptr) ? *alias : namespaceName);
 
   auto emitImport = [&](size_t moduleCodeIndex) {
-    InstCall defineModule = {.inst = Inst_DefineModule, .offset = static_cast<ssize_t>(moduleCodeIndex), .lineno = lineno};
+    InstCall defineModule = {
+      .inst = Inst_DefineModule, .offset = static_cast<ssize_t>(moduleCodeIndex), .lineno = lineno};
     AddInstruction(defineModule);
 
     size_t initializerPairCount = 0;
     if (initializerList != nullptr) {
       if (isSingleSymbolImport) {
-        CompileMessage(parser_->filename(), lineno, stmt->columnStart, "error: symbol import does not support module initializer");
+        CompileMessage(parser_->filename(), lineno, stmt->columnStart,
+                       "error: symbol import does not support module initializer");
         exit(EXIT_FAILURE);
       }
       if (initializerList->type == ExprType_List) {
@@ -1385,7 +1425,8 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
       }
     }
 
-    InstCall importModule = {.inst = Inst_ImportModule, .offset = static_cast<ssize_t>(initializerPairCount), .lineno = lineno};
+    InstCall importModule = {
+      .inst = Inst_ImportModule, .offset = static_cast<ssize_t>(initializerPairCount), .lineno = lineno};
     AddInstruction(importModule);
 
     if (isSingleSymbolImport) {
@@ -1414,8 +1455,7 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
   std::string moduleFile = moduleLoader_->FindModuleFile(moduleName, filename_);
   if (moduleFile.empty()) {
     LOG_ERROR << "Module '" << moduleName << "' not found";
-    CompileMessage(parser_->filename(), lineno, stmt->columnStart,
-                   "error: module '" + moduleName + "' not found");
+    CompileMessage(parser_->filename(), lineno, stmt->columnStart, "error: module '" + moduleName + "' not found");
     exit(EXIT_FAILURE);
   }
 
@@ -1474,10 +1514,28 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
     for (const auto &cons : src.constants) {
       Constant newCons;
       newCons.type = cons.type;
-      if (cons.value.str != nullptr) {
-        newCons.value.str = importedStringPool_.emplace(std::string(cons.value.str)).first->c_str();
-      } else {
-        newCons.value = cons.value;
+      // Copy based on type - avoid misinterpreting union
+      switch (cons.type) {
+        case ConstType_int:
+          newCons.value.int_ = cons.value.int_;
+          break;
+        case ConstType_float:
+          newCons.value.float_ = cons.value.float_;
+          break;
+        case ConstType_bool:
+          newCons.value.bool_ = cons.value.bool_;
+          break;
+        case ConstType_str:
+        case ConstType_fstr:
+          if (cons.value.str != nullptr) {
+            newCons.value.str = importedStringPool_.emplace(std::string(cons.value.str)).first->c_str();
+          }
+          break;
+        default:
+          if (cons.value.str != nullptr) {
+            newCons.value.str = importedStringPool_.emplace(std::string(cons.value.str)).first->c_str();
+          }
+          break;
       }
       dst.constants.emplace_back(newCons);
     }
@@ -1577,10 +1635,12 @@ bool Compiler::CompileBinary(ExprConstPtr expr) {
 
       // Patch jumpFalse: if left is false, push false and skip to end
       CurrentCode().insts[jumpFalseIndex].offset = CurrentCode().insts.size();
-      InstCall pushFalse = {.inst = Inst_LoadConst, .offset = static_cast<ssize_t>(constantPool(CurrentCodeIndex()).size()), .lineno = lineno};
+      InstCall pushFalse = {.inst = Inst_LoadConst,
+                            .offset = static_cast<ssize_t>(constantPool(CurrentCodeIndex()).size()),
+                            .lineno = lineno};
       Constant falseConst;
       falseConst.type = ConstType_bool;
-      falseConst.value.str = "false";
+      falseConst.value.bool_ = false;
       constantPool(CurrentCodeIndex()).emplace_back(falseConst);
       AddInstruction(pushFalse);
 
@@ -1611,10 +1671,12 @@ bool Compiler::CompileBinary(ExprConstPtr expr) {
 
       // Patch jumpTrue: if left is true, push true and skip to end
       CurrentCode().insts[jumpTrueIndex].offset = CurrentCode().insts.size();
-      InstCall pushTrue = {.inst = Inst_LoadConst, .offset = static_cast<ssize_t>(constantPool(CurrentCodeIndex()).size()), .lineno = lineno};
+      InstCall pushTrue = {.inst = Inst_LoadConst,
+                           .offset = static_cast<ssize_t>(constantPool(CurrentCodeIndex()).size()),
+                           .lineno = lineno};
       Constant trueConst;
       trueConst.type = ConstType_bool;
-      trueConst.value.str = "true";
+      trueConst.value.bool_ = true;
       constantPool(CurrentCodeIndex()).emplace_back(trueConst);
       AddInstruction(pushTrue);
 
@@ -1782,7 +1844,8 @@ bool Compiler::CompileAttribute(ExprConstPtr expr) {
           symbolPool(CurrentCodeIndex()).emplace_back(attrName);
           InstCall loadAttr = {.inst = Inst_LoadAttr, .offset = attrIndex, .lineno = lineno};
           AddInstruction(loadAttr);
-          LOG_OUT << "Load namespace object attr from outer scope: " << entityName << "." << attrName << " depth " << depth;
+          LOG_OUT << "Load namespace object attr from outer scope: " << entityName << "." << attrName << " depth "
+                  << depth;
           return true;
         }
 
@@ -1935,9 +1998,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
         for (size_t i = 0; i < argsList.len; ++i) {
           CallExprHandler(argsList.values[i]);
         }
-        InstCall call = {.inst = Inst_CallOps,
-                         .offset = static_cast<ssize_t>(argsList.len),
-                         .lineno = expr->lineStart};
+        InstCall call = {.inst = Inst_CallOps, .offset = static_cast<ssize_t>(argsList.len), .lineno = expr->lineStart};
         AddInstruction(call);
         return true;
       }
@@ -2007,9 +2068,8 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
           }
 
           // Call method with explicit target class
-          InstCall callMethodExplicit = {.inst = Inst_CallMethodExplicit,
-                                          .offset = static_cast<ssize_t>(argsList.len),
-                                          .lineno = expr->lineStart};
+          InstCall callMethodExplicit = {
+            .inst = Inst_CallMethodExplicit, .offset = static_cast<ssize_t>(argsList.len), .lineno = expr->lineStart};
           AddInstruction(callMethodExplicit);
           LOG_OUT << "Call parent class method: " << entityName << "." << funcName << " with implicit this";
           return true;
@@ -2021,7 +2081,8 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
         // Load 'this' object
         ssize_t thisIndex = FindSymbolIndex("this");
         if (thisIndex == -1) {
-          CompileMessage(parser_->filename(), lineno, funcNameExpr->columnStart, "error: 'this' not defined in current context");
+          CompileMessage(parser_->filename(), lineno, funcNameExpr->columnStart,
+                         "error: 'this' not defined in current context");
           exit(EXIT_FAILURE);
         }
         InstCall loadThis = {.inst = Inst_LoadLocal, .offset = thisIndex, .lineno = lineno};
@@ -2044,9 +2105,8 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
         }
 
         // Call method
-        InstCall callMethod = {.inst = Inst_CallMethod,
-                                .offset = static_cast<ssize_t>(argsList.len),
-                                .lineno = expr->lineStart};
+        InstCall callMethod = {
+          .inst = Inst_CallMethod, .offset = static_cast<ssize_t>(argsList.len), .lineno = expr->lineStart};
         AddInstruction(callMethod);
         LOG_OUT << "Call method this." << funcName;
         return true;
@@ -2076,7 +2136,8 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
             AddInstruction(loadObj);
             LOG_OUT << "Load object from outer scope: " << entityName << " depth " << depth;
           } else {
-            CompileMessage(parser_->filename(), lineno, funcNameExpr->columnStart, "error: undefined symbol '" + entityName + "'");
+            CompileMessage(parser_->filename(), lineno, funcNameExpr->columnStart,
+                           "error: undefined symbol '" + entityName + "'");
             exit(EXIT_FAILURE);
           }
         } else {
@@ -2104,9 +2165,8 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
         CallExprHandler(argsList.values[i]);
       }
 
-      InstCall callMethod = {.inst = Inst_CallMethod,
-                              .offset = static_cast<ssize_t>(argsList.len),
-                              .lineno = expr->lineStart};
+      InstCall callMethod = {
+        .inst = Inst_CallMethod, .offset = static_cast<ssize_t>(argsList.len), .lineno = expr->lineStart};
       AddInstruction(callMethod);
       LOG_OUT << "Call method " << entityName << "." << funcName;
       return true;
@@ -2136,7 +2196,8 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
     }
 
     // CallMethod instruction (stack: [object, methodName, args...])
-    InstCall callMethod = {.inst = Inst_CallMethod, .offset = static_cast<ssize_t>(argsList.len), .lineno = expr->lineStart};
+    InstCall callMethod = {
+      .inst = Inst_CallMethod, .offset = static_cast<ssize_t>(argsList.len), .lineno = expr->lineStart};
     AddInstruction(callMethod);
     LOG_OUT << "Call method: " << attrName << " with " << argsList.len << " args";
     return true;
@@ -2250,8 +2311,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
       if (argsList.len > 0) {
         // Check first element: if it's ExprType_Call with ExprType_Name function, it's named style
         ExprConstPtr firstElem = argsList.values[0];
-        if (firstElem != nullptr && firstElem->type == ExprType_Call &&
-            firstElem->expr.Call.function != nullptr &&
+        if (firstElem != nullptr && firstElem->type == ExprType_Call && firstElem->expr.Call.function != nullptr &&
             firstElem->expr.Call.function->type == ExprType_Name) {
           isNamedInitializer = true;
         }
@@ -2263,8 +2323,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
         std::unordered_map<std::string, ExprConstPtr> userValues;
         for (size_t i = 0; i < argsList.len; ++i) {
           ExprConstPtr pairExpr = argsList.values[i];
-          if (pairExpr != nullptr && pairExpr->type == ExprType_Call &&
-              pairExpr->expr.Call.function != nullptr &&
+          if (pairExpr != nullptr && pairExpr->type == ExprType_Call && pairExpr->expr.Call.function != nullptr &&
               pairExpr->expr.Call.function->type == ExprType_Name) {
             const auto &attrName = *pairExpr->expr.Call.function->expr.Name.identifier;
             userValues[attrName] = pairExpr->expr.Call.list;
@@ -2291,23 +2350,25 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
             }
           } else {
             CompileMessage(parser_->filename(), lineno, 0,
-                           "error: initializer must provide value for attribute '" + attrName +
-                           "' (class '" + actualClassName + "' has no default value)");
+                           "error: initializer must provide value for attribute '" + attrName + "' (class '" +
+                             actualClassName + "' has no default value)");
             exit(EXIT_FAILURE);
           }
         }
 
-        InstCall newObj = {.inst = Inst_NewObject, .offset = static_cast<ssize_t>(info.attrNames.size()), .lineno = expr->lineStart};
+        InstCall newObj = {
+          .inst = Inst_NewObject, .offset = static_cast<ssize_t>(info.attrNames.size()), .lineno = expr->lineStart};
         AddInstruction(newObj);
-        LOG_OUT << "Named initializer: " << funcName << " (class " << actualClassName << ") with " << info.attrNames.size() << " attributes";
+        LOG_OUT << "Named initializer: " << funcName << " (class " << actualClassName << ") with "
+                << info.attrNames.size() << " attributes";
         return true;
       } else {
         // Case 2 or 4: Sequential initializer - Class() or Class(val1, val2)
         // Check args count <= attr count (allow fewer, fill with defaults)
         if (argsList.len > info.attrNames.size()) {
           CompileMessage(parser_->filename(), lineno, 0,
-                         "error: too many arguments (" + std::to_string(argsList.len) +
-                         ") for class '" + actualClassName + "' (max: " + std::to_string(info.attrNames.size()) + ")");
+                         "error: too many arguments (" + std::to_string(argsList.len) + ") for class '" +
+                           actualClassName + "' (max: " + std::to_string(info.attrNames.size()) + ")");
           exit(EXIT_FAILURE);
         }
 
@@ -2383,7 +2444,8 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
           const auto &sym = classSymbols[symIdx];
 
           // Check if this symbol is a nested class
-          bool isNestedClass = std::find(nestedClassNamesInThisClass.begin(), nestedClassNamesInThisClass.end(), sym) != nestedClassNamesInThisClass.end();
+          bool isNestedClass = std::find(nestedClassNamesInThisClass.begin(), nestedClassNamesInThisClass.end(), sym) !=
+                               nestedClassNamesInThisClass.end();
 
           if (isNestedClass) {
             // Nested class: push placeholder (class slot will be set by bytecode execution)
@@ -2403,7 +2465,8 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
               const auto &classConst = classCode.constants[symIdx];
               size_t currentConstIndex = constantPool(CurrentCodeIndex()).size();
               constantPool(CurrentCodeIndex()).emplace_back(classConst);
-              InstCall loadConst = {.inst = Inst_LoadConst, .offset = static_cast<ssize_t>(currentConstIndex), .lineno = lineno};
+              InstCall loadConst = {
+                .inst = Inst_LoadConst, .offset = static_cast<ssize_t>(currentConstIndex), .lineno = lineno};
               AddInstruction(loadConst);
             } else {
               // No default - should have been provided by user or inherited constant
@@ -2425,7 +2488,8 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
                   // Add this constant to current pool and use its index
                   size_t currentConstIndex = constantPool(CurrentCodeIndex()).size();
                   constantPool(CurrentCodeIndex()).emplace_back(classConst);
-                  InstCall loadConst = {.inst = Inst_LoadConst, .offset = static_cast<ssize_t>(currentConstIndex), .lineno = lineno};
+                  InstCall loadConst = {
+                    .inst = Inst_LoadConst, .offset = static_cast<ssize_t>(currentConstIndex), .lineno = lineno};
                   AddInstruction(loadConst);
                 } else {
                   // Placeholder - load void
@@ -2444,15 +2508,17 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
           } else {
             CompileMessage(parser_->filename(), lineno, 0,
                            "error: argument for attribute '" + sym +
-                           "' not provided and has no default value (class '" + actualClassName + "')");
+                             "' not provided and has no default value (class '" + actualClassName + "')");
             exit(EXIT_FAILURE);
           }
           argsPushed++;
         }
 
-        InstCall newObj = {.inst = Inst_NewObject, .offset = static_cast<ssize_t>(argsPushed), .lineno = expr->lineStart};
+        InstCall newObj = {
+          .inst = Inst_NewObject, .offset = static_cast<ssize_t>(argsPushed), .lineno = expr->lineStart};
         AddInstruction(newObj);
-        LOG_OUT << "Sequential initializer: " << funcName << " (class " << actualClassName << ") with " << argsList.len << " args, " << argsPushed << " total symbols";
+        LOG_OUT << "Sequential initializer: " << funcName << " (class " << actualClassName << ") with " << argsList.len
+                << " args, " << argsPushed << " total symbols";
         return true;
       }
     }
@@ -2504,7 +2570,8 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
       }
       InstCall call = {.inst = Inst_DoCall, .offset = static_cast<ssize_t>(argsList.len), .lineno = expr->lineStart};
       AddInstruction(call);
-      LOG_OUT << "Call function from outer scope: " << funcName << " with " << argsList.len << " args (depth " << depth << ")";
+      LOG_OUT << "Call function from outer scope: " << funcName << " with " << argsList.len << " args (depth " << depth
+              << ")";
       return true;
     } else {  // Call undefined function
       InstCall loadFunc = {.inst = Inst_LoadGlobal,
@@ -2612,13 +2679,34 @@ bool Compiler::CompileLiteral(ExprConstPtr expr) {
   const auto &value = *expr->expr.Literal.value;
   LOG_OUT << "value: " << value;
   const auto lineno = expr->lineStart;
-  const auto index = FindConstantIndex(value);
+  const auto index = FindConstantIndex(value, kind);
   InstCall load = {.inst = Inst_LoadConst,
                    .offset = index != -1 ? index : static_cast<ssize_t>(constantPool(CurrentCodeIndex()).size()),
                    .lineno = lineno};
   if (index == -1) {  // Not used before.
     Constant cons = {.type = static_cast<ConstType>(kind)};
-    cons.value.str = value.c_str();  // Use lexer constant string temporarily, intern it in VM later.
+
+    // Pre-convert at compile time - store native values directly
+    switch (kind) {
+      case ConstType_int:
+        cons.value.int_ = std::stoi(value);
+        break;
+      case ConstType_float:
+        cons.value.float_ = std::stod(value);
+        break;
+      case ConstType_bool:
+        cons.value.bool_ = (value == "true");
+        break;
+      case ConstType_str:
+      case ConstType_fstr:
+        // Strings interned for stable storage
+        cons.value.str = importedStringPool_.emplace(value).first->c_str();
+        break;
+      default:
+        // list, set, dict, tensor - not literal constants, handled by intrinsics
+        cons.value.str = importedStringPool_.emplace(value).first->c_str();
+        break;
+    }
     constantPool(CurrentCodeIndex()).emplace_back(cons);
   }
   AddInstruction(load);
@@ -2664,8 +2752,8 @@ ssize_t Compiler::FindSymbolInScopeChain(const std::string &name, size_t &foundC
     auto &symbols = symbolPool(codeIndex);
     auto iter = std::find(symbols.cbegin(), symbols.cend(), name);
 
-    LOG_OUT << "  scope[" << depth << "] (code " << codeIndex << ", type " << codes_[codeIndex].type
-            << ", name '" << codes_[codeIndex].name << "'): symbols=" << symbols.size();
+    LOG_OUT << "  scope[" << depth << "] (code " << codeIndex << ", type " << codes_[codeIndex].type << ", name '"
+            << codes_[codeIndex].name << "'): symbols=" << symbols.size();
 
     if (iter != symbols.cend()) {
       foundCodeIndex = codeIndex;
@@ -2681,14 +2769,41 @@ ssize_t Compiler::FindSymbolInScopeChain(const std::string &name, size_t &foundC
 }
 
 // Return -1 if not found.
-ssize_t Compiler::FindConstantIndex(const std::string &str) {
+ssize_t Compiler::FindConstantIndex(const std::string &str, int kind) {
   auto &currentConstantPool = constantPool(CurrentCodeIndex());
-  auto iter = std::find_if(currentConstantPool.cbegin(), currentConstantPool.cend(), [&str](const Constant &cons) {
-    if (cons.value.str != nullptr && cons.value.str == str.c_str()) {
-      return true;
-    }
-    return false;
-  });
+  auto iter =
+    std::find_if(currentConstantPool.cbegin(), currentConstantPool.cend(), [&str, kind](const Constant &cons) {
+      if (cons.type != kind) {
+        return false;
+      }
+      switch (kind) {
+        case ConstType_int: {
+          try {
+            size_t pos;
+            int val = std::stoi(str, &pos);
+            return pos == str.size() && cons.value.int_ == val;
+          } catch (...) {
+            return false;
+          }
+        }
+        case ConstType_float: {
+          try {
+            size_t pos;
+            double val = std::stod(str, &pos);
+            return pos == str.size() && cons.value.float_ == val;
+          } catch (...) {
+            return false;
+          }
+        }
+        case ConstType_bool:
+          return (str == "true" || str == "false") && cons.value.bool_ == (str == "true");
+        case ConstType_str:
+        case ConstType_fstr:
+          return cons.value.str != nullptr && strcmp(cons.value.str, str.c_str()) == 0;
+        default:
+          return cons.value.str != nullptr && strcmp(cons.value.str, str.c_str()) == 0;
+      }
+    });
   if (iter == currentConstantPool.cend()) {
     return -1;
   }

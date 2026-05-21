@@ -86,10 +86,10 @@ struct Array {
 
 // Object instance: stores attributes and reference to class definition
 struct Object {
-  std::string className;                          // Class name
-  std::unordered_map<std::string, Slot> attrs;    // Object attributes
-  size_t classCodeIndex;                          // Index to class definition in codes_
-  Array* arrayData{nullptr};                      // Optional array data for list objects
+  std::string className;                        // Class name
+  std::unordered_map<std::string, Slot> attrs;  // Object attributes
+  size_t classCodeIndex;                        // Index to class definition in codes_
+  Array *arrayData{nullptr};                    // Optional array data for list objects
 };
 
 using Argument = Slot;  // Argument is also a Slot.
@@ -198,7 +198,7 @@ inline void GetSlotStr(const Slot &slot, std::stringstream &ss) {
     }
     case SlotObject: {
       // Object - should be handled specially when needed
-      Object* obj = static_cast<Object*>(slot.value.addr);
+      Object *obj = static_cast<Object *>(slot.value.addr);
       ss << "<object:" << (obj ? obj->className : "null") << ">";
       break;
     }
@@ -267,18 +267,18 @@ class StringPool {
 
 class ObjectPool {
  public:
-  Object* NewObject(const std::string& className, size_t classCodeIndex) {
+  Object *NewObject(const std::string &className, size_t classCodeIndex) {
     auto obj = std::make_unique<Object>();
     obj->className = className;
     obj->classCodeIndex = classCodeIndex;
-    Object* ptr = obj.get();
+    Object *ptr = obj.get();
     objects_.emplace_back(std::move(obj));
     return ptr;
   }
 
-  Array* NewArray() {
+  Array *NewArray() {
     auto arr = std::make_unique<Array>();
-    Array* ptr = arr.get();
+    Array *ptr = arr.get();
     arrays_.emplace_back(std::move(arr));
     return ptr;
   }
@@ -508,52 +508,52 @@ class VM {
   }
 
 // Unary minus operation (negate value)
-#define UNARY_MINUS_OP()                                                                                                 \
-  void VM::InstUnaryMinus(ssize_t offset) {                                                                              \
-    if (CurrentStack().empty()) {                                                                                        \
-      CompileMessage(LineString(), "error: stack is empty for unary minus.");                                            \
-      exit(EXIT_FAILURE);                                                                                                \
-    }                                                                                                                    \
-    const auto &val = std::move(CurrentStack().back());                                                                  \
-    CurrentStack().pop_back();                                                                                           \
-    Slot result;                                                                                                         \
-    if (val.type == SlotInt) {                                                                                           \
-      result.type = SlotInt;                                                                                             \
-      result.value.int_ = -val.value.int_;                                                                               \
-    } else if (val.type == SlotFloat) {                                                                                  \
-      result.type = SlotFloat;                                                                                           \
-      result.value.float_ = -val.value.float_;                                                                           \
-    } else {                                                                                                             \
-      CompileMessage(LineString(), "error: unary minus only supports int or float, got: " + ToString(val));              \
-      exit(EXIT_FAILURE);                                                                                                \
-    }                                                                                                                    \
-    LOG_OUT << "unary minus: -" << ToString(val) << " = " << ToString(result);                                           \
-    CurrentStack().emplace_back(std::move(result));                                                                      \
+#define UNARY_MINUS_OP()                                                                                    \
+  void VM::InstUnaryMinus(ssize_t offset) {                                                                 \
+    if (CurrentStack().empty()) {                                                                           \
+      CompileMessage(LineString(), "error: stack is empty for unary minus.");                               \
+      exit(EXIT_FAILURE);                                                                                   \
+    }                                                                                                       \
+    const auto &val = std::move(CurrentStack().back());                                                     \
+    CurrentStack().pop_back();                                                                              \
+    Slot result;                                                                                            \
+    if (val.type == SlotInt) {                                                                              \
+      result.type = SlotInt;                                                                                \
+      result.value.int_ = -val.value.int_;                                                                  \
+    } else if (val.type == SlotFloat) {                                                                     \
+      result.type = SlotFloat;                                                                              \
+      result.value.float_ = -val.value.float_;                                                              \
+    } else {                                                                                                \
+      CompileMessage(LineString(), "error: unary minus only supports int or float, got: " + ToString(val)); \
+      exit(EXIT_FAILURE);                                                                                   \
+    }                                                                                                       \
+    LOG_OUT << "unary minus: -" << ToString(val) << " = " << ToString(result);                              \
+    CurrentStack().emplace_back(std::move(result));                                                         \
   }
 
 // Unary logical not operation (invert boolean)
-#define UNARY_NOT_OP()                                                                                                   \
-  void VM::InstUnaryNot(ssize_t offset) {                                                                                \
-    if (CurrentStack().empty()) {                                                                                        \
-      CompileMessage(LineString(), "error: stack is empty for unary not.");                                              \
-      exit(EXIT_FAILURE);                                                                                                \
-    }                                                                                                                    \
-    const auto &val = std::move(CurrentStack().back());                                                                  \
-    CurrentStack().pop_back();                                                                                           \
-    Slot result;                                                                                                         \
-    result.type = SlotBool;                                                                                              \
-    if (val.type == SlotBool) {                                                                                          \
-      result.value.bool_ = !val.value.bool_;                                                                             \
-    } else if (val.type == SlotInt) {                                                                                    \
-      result.value.bool_ = (val.value.int_ == 0);                                                                        \
-    } else if (val.type == SlotFloat) {                                                                                  \
-      result.value.bool_ = (val.value.float_ == 0.0);                                                                    \
-    } else {                                                                                                             \
-      CompileMessage(LineString(), "error: unary not only supports bool, int or float, got: " + ToString(val));           \
-      exit(EXIT_FAILURE);                                                                                                \
-    }                                                                                                                    \
-    LOG_OUT << "unary not: not " << ToString(val) << " = " << ToString(result);                                          \
-    CurrentStack().emplace_back(std::move(result));                                                                      \
+#define UNARY_NOT_OP()                                                                                          \
+  void VM::InstUnaryNot(ssize_t offset) {                                                                       \
+    if (CurrentStack().empty()) {                                                                               \
+      CompileMessage(LineString(), "error: stack is empty for unary not.");                                     \
+      exit(EXIT_FAILURE);                                                                                       \
+    }                                                                                                           \
+    const auto &val = std::move(CurrentStack().back());                                                         \
+    CurrentStack().pop_back();                                                                                  \
+    Slot result;                                                                                                \
+    result.type = SlotBool;                                                                                     \
+    if (val.type == SlotBool) {                                                                                 \
+      result.value.bool_ = !val.value.bool_;                                                                    \
+    } else if (val.type == SlotInt) {                                                                           \
+      result.value.bool_ = (val.value.int_ == 0);                                                               \
+    } else if (val.type == SlotFloat) {                                                                         \
+      result.value.bool_ = (val.value.float_ == 0.0);                                                           \
+    } else {                                                                                                    \
+      CompileMessage(LineString(), "error: unary not only supports bool, int or float, got: " + ToString(val)); \
+      exit(EXIT_FAILURE);                                                                                       \
+    }                                                                                                           \
+    LOG_OUT << "unary not: not " << ToString(val) << " = " << ToString(result);                                 \
+    CurrentStack().emplace_back(std::move(result));                                                             \
   }
 
 #define COMPARE_OP(CompareOpSymbol)                                                                                    \
