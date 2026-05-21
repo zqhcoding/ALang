@@ -224,7 +224,10 @@ void VM::InstLoadName(ssize_t offset) {
   // Bounds check removed - compiler guarantees valid offset
   const auto &name = LocalSyms()[offset];
   LOG_OUT << "offset: " << offset << ", name: " << name;
-  // Find the name from current frame and upper frames, one frame by one frame.
+
+  // TODO: Inline caching disabled for now - needs proper cross-frame handling
+  // Current FindLoadedName handles closure references correctly
+
   auto *slot = FindLoadedName(name);
   if (slot == nullptr) {
     // Not found in all namespaces.
