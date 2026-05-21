@@ -15,6 +15,7 @@
  */
 
 #include "compiler/compiler.h"
+#include "cache/bytecode_cache.h"  // BytecodeCache implementation
 
 #include "common/common.h"
 #include "ops/ops_name.h"
@@ -29,9 +30,22 @@ const char *_insts[]{// Inst strings.
 namespace lang {
 namespace compiler {
 
+using namespace parser;
+
 // Static member definitions for circular import detection
 std::set<std::string> Compiler::compilingModules_;
 std::vector<std::string> Compiler::compilingModulePath_;
+
+// Static bytecode cache control
+bool Compiler::bytecodeCacheEnabled_ = true;
+
+void Compiler::SetBytecodeCacheEnabled(bool enabled) {
+  bytecodeCacheEnabled_ = enabled;
+}
+
+bool Compiler::IsBytecodeCacheEnabled() {
+  return bytecodeCacheEnabled_;
+}
 
 const char *ToStr(CodeType type) {
   switch (type) {
@@ -62,25 +76,29 @@ const char *GetInstStr(Inst inst) {
   return _insts[inst];
 }
 
-Compiler::Compiler(const std::string &filename, bool singleFunctionMode, bool forceGraphMode, bool importModule)
+Compiler::Compiler(const std::string &filename, bool singleFunctionMode, bool forceGraphMode, bool importModule,
+                     bool enableBytecodeCache)
     : filename_{filename},
       selfManagedParser_{true},
       singleFunctionMode_{singleFunctionMode},
       forceGraphMode_{forceGraphMode},
       walker_{new CompilerNodeVisitor(this)},
-      moduleLoader_{new ModuleLoader()} {
+      moduleLoader_{new ModuleLoader()},
+      bytecodeCache_{enableBytecodeCache && bytecodeCacheEnabled_ ? new BytecodeCache() : nullptr} {
   parser_ = new Parser(filename, importModule);  // Pass importModule flag to Parser
   Init();
 }
 
-Compiler::Compiler(Parser *parser, bool singleFunctionMode, bool forceGraphMode, bool importModule)
+Compiler::Compiler(Parser *parser, bool singleFunctionMode, bool forceGraphMode, bool importModule,
+                     bool enableBytecodeCache)
     : parser_{parser},
       filename_{parser_->filename()},
       selfManagedParser_{false},
       singleFunctionMode_{singleFunctionMode},
       forceGraphMode_{forceGraphMode},
       walker_{new CompilerNodeVisitor(this)},
-      moduleLoader_{new ModuleLoader()} {
+      moduleLoader_{new ModuleLoader()},
+      bytecodeCache_{enableBytecodeCache && bytecodeCacheEnabled_ ? new BytecodeCache() : nullptr} {
   parser_->SetSkipPoolClear(importModule);  // Set skip pool clear flag
   Init();
 }
@@ -91,6 +109,7 @@ Compiler::~Compiler() {
   }
   delete walker_;
   delete moduleLoader_;
+  delete bytecodeCache_;
   LOG_OUT << "Call ~Compiler";
 }
 
@@ -1555,19 +1574,50 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
 
   LOG_OUT << "Loading module: " << moduleName << " from " << moduleFile;
 
-  // Mark module as being compiled (for circular import detection)
-  compilingModules_.insert(moduleName);
-  compilingModulePath_.push_back(moduleName);
+  // Check bytecode cache before compiling
+  std::vector<Code> cachedCodes;
+  CachedHeader cachedHeader;
+  bool useCache = false;
 
-  // Compile the imported module with importModule=true to prevent pool clearing
-  Compiler moduleCompiler(moduleFile, false, false, true);
-  moduleCompiler.Compile();
+  if (bytecodeCache_ != nullptr) {
+    std::string cachePath = bytecodeCache_->GetCachePath(moduleName, moduleFile);
+    if (bytecodeCache_->IsValid(cachePath, moduleFile)) {
+      if (bytecodeCache_->Load(cachePath, cachedCodes, cachedHeader)) {
+        useCache = true;
+        LOG_OUT << "Loaded module '" << moduleName << "' from bytecode cache: " << cachePath;
+      }
+    }
+  }
 
-  // Remove from compiling set after compilation completes
-  compilingModules_.erase(moduleName);
-  compilingModulePath_.pop_back();
+  if (!useCache) {
+    // Mark module as being compiled (for circular import detection)
+    compilingModules_.insert(moduleName);
+    compilingModulePath_.push_back(moduleName);
 
-  const auto &moduleCodes = moduleCompiler.codes();
+    // Compile the imported module with importModule=true to prevent pool clearing
+    Compiler moduleCompiler(moduleFile, false, false, true, false);  // Nested import doesn't use cache
+    moduleCompiler.Compile();
+
+    // Remove from compiling set after compilation completes
+    compilingModules_.erase(moduleName);
+    compilingModulePath_.pop_back();
+
+    cachedCodes = moduleCompiler.codes();
+
+    // Save to cache if enabled
+    if (bytecodeCache_ != nullptr && !cachedCodes.empty()) {
+      std::string cachePath = bytecodeCache_->GetCachePath(moduleName, moduleFile);
+      bytecodeCache_->Save(cachePath, cachedCodes, moduleName, moduleFile);
+      LOG_OUT << "Saved module '" << moduleName << "' to bytecode cache: " << cachePath;
+    }
+  }
+
+  if (cachedCodes.empty()) {
+    LOG_OUT << "Module '" << moduleName << "' has no compiled codes";
+    return true;
+  }
+
+  const auto &moduleCodes = cachedCodes;
   if (moduleCodes.empty()) {
     LOG_OUT << "Module '" << moduleName << "' has no compiled codes";
     return true;

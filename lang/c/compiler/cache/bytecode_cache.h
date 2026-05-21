@@ -1,0 +1,166 @@
+/**
+ * Copyright 2024 ZQH
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+#ifndef __CACHE_BYTECODE_CACHE_H__
+#define __CACHE_BYTECODE_CACHE_H__
+
+#include <array>
+#include <fstream>
+#include <set>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+// Forward declarations (avoid circular dependency with compiler.h)
+namespace lang {
+namespace compiler {
+struct Code;
+struct Constant;
+struct InstCall;
+}  // namespace compiler
+}  // namespace lang
+
+namespace lang {
+namespace compiler {
+
+// Cache file magic number: "ALC1" (A-Lang Cache version 1)
+constexpr uint32_t kCacheMagic = 0x31434C41;  // "ALC1" in little-endian
+constexpr uint32_t kCacheVersion = 1;
+
+// Simple hash size (16 bytes for quick validation)
+constexpr size_t kHashSize = 16;
+
+/**
+ * Binary File Layout (.alc files)
+ *
+ * ┌─────────────────────────────────────┐
+ * │ Header (variable size)              │
+ * │   Magic: "ALC1" (4 bytes)           │
+ * │   Version: uint32 (4 bytes)         │
+ * │   Module name length + bytes        │
+ * │   Source path length + bytes        │
+ * │   Timestamp: uint64 (8 bytes)       │
+ * │   File size: uint32 (4 bytes)       │
+ * │   Content hash: 16 bytes            │
+ * ├─────────────────────────────────────┤
+ * │ String Pool (all strings pooled)    │
+ * │   Count: uint32                     │
+ * │   Strings: [len + bytes]...         │
+ * ├─────────────────────────────────────┤
+ * │ Code Vector                         │
+ * │   Count: uint32                     │
+ * │   For each Code:                    │
+ * │     type: uint32                    │
+ * │     name: string_ref (uint32)       │
+ * │     symbols: [string_refs]          │
+ * │     symbolIndex: [(string_ref,      │
+ * │                    ssize_t)]        │
+ * │     constants: [(type, value)]      │
+ * │     instructions: [(inst, offset,   │
+ * │                     lineno)]        │
+ * │     argNames: [string_refs]         │
+ * │     argIndexes: [ssize_t]           │
+ * │     argTypes: [uint32]              │
+ * │     argDefaults: [(type, value)]    │
+ * │     baseClassNames: [string_refs]   │
+ * │     returnType: string_ref          │
+ * │     parentClassCodeIndex: uint32    │
+ * │     methodTable: [(string_ref,      │
+ * │                    uint32)]         │
+ * └─────────────────────────────────────┘
+ *
+ * Notes:
+ * - string_ref: uint32 index into String Pool (avoids duplicate storage)
+ * - All integers stored in little-endian format
+ * - Content hash: XOR-based hash for quick validation (not crypto)
+ * - Timestamp: source file modification time (cache invalidation)
+ */
+
+struct CachedHeader {
+  std::string moduleName;
+  std::string sourcePath;
+  uint64_t timestamp;
+  uint32_t fileSize;
+  std::array<uint8_t, kHashSize> contentHash;
+};
+
+class BytecodeCache {
+ public:
+  BytecodeCache();
+  ~BytecodeCache();
+
+  // Get cache file path for a module (next to source file, preserve hierarchy)
+  std::string GetCachePath(const std::string &moduleName, const std::string &sourceFile);
+
+  // Check if cache is valid (exists and matches source)
+  bool IsValid(const std::string &cachePath, const std::string &sourceFile);
+
+  // Save compiled codes to cache file
+  bool Save(const std::string &cachePath, const std::vector<Code> &codes, const std::string &moduleName,
+            const std::string &sourceFile);
+
+  // Load codes from cache file
+  bool Load(const std::string &cachePath, std::vector<Code> &codes, CachedHeader &header);
+
+  // Clear all cached modules (for clean rebuild)
+  void ClearCache(const std::string &cacheDir);
+
+ private:
+  // Helper functions for binary I/O (little-endian)
+  void WriteU32(std::ostream &out, uint32_t v);
+  void WriteU64(std::ostream &out, uint64_t v);
+  void WriteS64(std::ostream &out, ssize_t v);
+  void WriteString(std::ostream &out, const std::string &s);
+  void WriteStringRef(std::ostream &out, uint32_t ref);
+
+  uint32_t ReadU32(std::istream &in);
+  uint64_t ReadU64(std::istream &in);
+  ssize_t ReadS64(std::istream &in);
+  std::string ReadString(std::istream &in);
+  uint32_t ReadStringRef(std::istream &in);
+
+  // Compute content hash for validation
+  std::array<uint8_t, kHashSize> ComputeHash(const std::string &filepath);
+
+  // Build string pool from codes (collect all strings)
+  std::vector<std::string> BuildStringPool(const std::vector<Code> &codes);
+
+  // Serialize/deserialize individual structures
+  void SerializeCode(std::ostream &out, const Code &code, const std::vector<std::string> &stringPool);
+  void SerializeConstant(std::ostream &out, const Constant &cons, const std::vector<std::string> &stringPool);
+  void SerializeInstCall(std::ostream &out, const InstCall &inst);
+  void SerializeHashMap(std::ostream &out, const std::unordered_map<std::string, ssize_t> &map,
+                        const std::vector<std::string> &stringPool);
+  void SerializeHashMapSize(std::ostream &out, const std::unordered_map<std::string, size_t> &map,
+                            const std::vector<std::string> &stringPool);
+
+  Code DeserializeCode(std::istream &in, const std::vector<std::string> &stringPool, std::set<std::string> &stablePool);
+  Constant DeserializeConstant(std::istream &in, const std::vector<std::string> &stringPool,
+                               std::set<std::string> &stablePool);
+  InstCall DeserializeInstCall(std::istream &in);
+  std::unordered_map<std::string, ssize_t> DeserializeHashMapSSize(std::istream &in,
+                                                                   const std::vector<std::string> &stringPool);
+  std::unordered_map<std::string, size_t> DeserializeHashMapSize(std::istream &in,
+                                                                  const std::vector<std::string> &stringPool);
+
+  // String pool index lookup
+  uint32_t GetStringIndex(const std::vector<std::string> &pool, const std::string &s);
+};
+
+}  // namespace compiler
+}  // namespace lang
+
+#endif  // __CACHE_BYTECODE_CACHE_H__

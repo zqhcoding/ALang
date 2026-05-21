@@ -34,6 +34,7 @@ struct arguments {
   bool run_c;        /* Run compiled executable */
   const char *c_output;  /* C output filename */
   const char *code_string;  /* Program code passed as string */
+  bool bytecode_cache;  /* Enable module bytecode caching (default: true) */
 };
 
 struct arguments GetOptions(int argc, char **argv);

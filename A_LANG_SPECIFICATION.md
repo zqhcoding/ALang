@@ -2966,7 +2966,99 @@ import config(environment="production")
 
 ---
 
-## 18. 版本信息
+## 18. Module Bytecode Caching
+
+A-Lang supports module bytecode caching to speed up repeated imports. When a module is imported, its compiled bytecode can be cached to disk, avoiding recompilation on subsequent runs.
+
+### 18.1 Cache File Format (.alc)
+
+Module bytecode is cached in `.alc` files (A-Lang Cache) with a binary format:
+
+```
+┌─────────────────────────────────────┐
+│ Header (variable size)              │
+│   Magic: "ALC1" (4 bytes)           │
+│   Version: uint32 (4 bytes)         │
+│   Module name length + bytes        │
+│   Source path length + bytes        │
+│   Timestamp: uint64 (8 bytes)       │
+│   File size: uint32 (4 bytes)       │
+│   Content hash: 16 bytes            │
+├─────────────────────────────────────┤
+│ String Pool (all strings pooled)    │
+│   Count: uint32                     │
+│   Strings: [len + bytes]...         │
+├─────────────────────────────────────┤
+│ Code Vector                         │
+│   Count: uint32                     │
+│   For each Code:                    │
+│     type: uint32                    │
+│     name: string_ref (uint32)       │
+│     symbols: [string_refs]          │
+│     symbolIndex: [(string_ref,      │
+│                    ssize_t)]        │
+│     constants: [(type, value)]      │
+│     instructions: [(inst, offset,   │
+│                     lineno)]        │
+│     ... other fields                │
+└─────────────────────────────────────┘
+```
+
+**Notes**:
+- **string_ref**: uint32 index into String Pool (avoids duplicate storage)
+- **All integers**: little-endian format
+- **Content hash**: XOR-based hash for quick validation (not cryptographic)
+- **Timestamp**: source file modification time for cache invalidation
+
+### 18.2 Cache Location
+
+Cache files are stored next to the source module, preserving directory hierarchy:
+
+```
+# Example directory structure:
+lang/
+  sample/
+    utils.al         → utils.alc (cache)
+    math/
+      calc.al        → math/calc.alc (cache)
+```
+
+### 18.3 Cache Validation
+
+Cache validity is checked using three criteria:
+1. **Timestamp**: Source file must not be newer than cache
+2. **File size**: Must match original size
+3. **Content hash**: Must match computed hash
+
+If any check fails, the cache is invalidated and the module is recompiled.
+
+### 18.4 Usage
+
+**Enable caching (default)**:
+```bash
+./alang program.al
+./alang --bytecode-cache=enabled program.al
+```
+
+**Disable caching**:
+```bash
+./alang --bytecode-cache=disable program.al
+```
+
+**Clear cache manually**:
+```bash
+rm -f lang/**/*.alc
+```
+
+### 18.5 Performance Impact
+
+- **First import**: Compiles module, saves cache (~100ms for large modules)
+- **Cached import**: Loads bytecode directly (~1-2ms, 50-100x speedup)
+- **Cache hit rate**: Depends on module stability
+
+---
+
+## 19. 版本信息
 
 - **语言版本**: 1.0
 - **文档日期**: 2026-05-20

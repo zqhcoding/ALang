@@ -32,6 +32,9 @@ namespace lang {
 namespace compiler {
 using namespace parser;
 
+// Forward declaration (avoid circular dependency with cache/bytecode_cache.h)
+class BytecodeCache;
+
 #define INSTRUCTION(I) Inst_##I,
 typedef enum InstType {
 #include "compiler/instruction.list"
@@ -99,12 +102,16 @@ typedef Code *CodePtr;
 class Compiler {
  public:
   explicit Compiler(const std::string &filename, bool singleFunctionMode = false, bool forceGraphMode = false,
-                    bool importModule = false);
+                    bool importModule = false, bool enableBytecodeCache = true);
   explicit Compiler(Parser *parser, bool singleFunctionMode = false, bool forceGraphMode = false,
-                    bool importModule = false);
+                    bool importModule = false, bool enableBytecodeCache = true);
   ~Compiler();
 
   void Compile();
+
+  // Global bytecode cache control
+  static void SetBytecodeCacheEnabled(bool enabled);
+  static bool IsBytecodeCacheEnabled();
 
   const std::string &filename() const { return filename_; }
   const std::vector<Code> &codes() const { return codes_; }
@@ -224,6 +231,10 @@ class Compiler {
   std::stack<size_t> codeStack_;
   ssize_t intrinsicSize_{0};
   ModuleLoader *moduleLoader_{nullptr};  // Module loader for imports
+  BytecodeCache *bytecodeCache_{nullptr};  // Bytecode cache for modules
+
+  // Global bytecode cache control (shared across all Compiler instances)
+  static bool bytecodeCacheEnabled_;
 
   // Compile result records start.
   // Do serialization or deserialization of them for compilation reuse.

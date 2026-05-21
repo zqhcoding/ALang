@@ -82,25 +82,21 @@ static char args_doc[] = "[*.al or 'code string']"; /* Auto-detected: .al file o
 
 /* The options we provide. */
 static struct argp_option options[] = {
-  {"verbose", 'v', 0, 0,
-   "Print verbose output, include tokens, AST and bytecode\nOption combined "
-   "-l -p -c"},
-  {"silent", 's', 0, 0, "Don't print any compile output\nOption opposite to -v"},
-  {"lex", 'l', 0, 0, "Print the tokens output"},
-  {"parse", 'p', 0, 0, "Print the AST output"},
-  {"compile", 'c', 0, 0, "Print the bytecode output"},
-  {"timing", 't', 0, 0, "Print phase timing information (lexer, parser, compiler, VM)"},
-  {"run", 'r', "<ENABLED>", 0,
-   "Interpret the code if ENABLED is not 0 or \"disable\"\nEnabled by "
-   "default"},
+  {"verbose", 'v', 0, 0, "Print verbose output (tokens, AST, bytecode). Equivalent to -l -p -c"},
+  {"silent", 's', 0, 0, "Don't print compile output. Opposite of -v"},
+  {"lex", 'l', 0, 0, "Print lexer tokens"},
+  {"parse", 'p', 0, 0, "Print parser AST"},
+  {"compile", 'c', 0, 0, "Print compiler bytecode"},
+  {"timing", 't', 0, 0, "Print phase timing (lexer, parser, compiler, VM)"},
+  {"run", 'r', "<ENABLED>", 0, "Interpret code (default: enabled). Use --run=disable to disable"},
   {"interpret", 0, 0, OPTION_ALIAS},
-  {"output", 'o', "<FILE>", 0, "Output the bytecode as FILE for later execution\n[to-be-supported]"},
+  {"output", 'o', "<FILE>", 0, "Output bytecode to FILE [to-be-supported]"},
   {"emit-c", 'e', 0, 0, "Emit C code instead of VM bytecode"},
   {"compile-c", 'C', 0, 0, "Compile emitted C code with gcc"},
-  {"run-c", 1, 0, 0, "Run compiled C executable after emit and compile"},
+  {"run-c", 1, 0, 0, "Run compiled C executable"},
   {"c-output", 'O', "<FILE>", 0, "Output C code to FILE (default: stdout)"},
-  {"code", 2, "<CODE>", 0,
-   "Explicitly pass code as string\nAuto-detect: if arg not .al file and doesn't exist, treated as code"},
+  {"code", 2, "<CODE>", 0, "Execute code string. Auto-detected if arg is not .al file"},
+  {"bytecode-cache", 'b', "<ENABLED>", 0, "Enable module bytecode cache (default: enabled). Use --bytecode-cache=disable to disable"},
   {0}};
 
 /* Parse a single option. */
@@ -158,6 +154,10 @@ static error_t ParseOption(int key, char *arg, struct argp_state *state) {
       arguments->code_string = arg;
       break;
 
+    case 'b': /* --bytecode-cache option */
+      arguments->bytecode_cache = strcmp(arg, "disable") == 0 || strcmp(arg, "0") == 0 ? false : true;
+      break;
+
     case ARGP_KEY_INIT:
       break;
 
@@ -208,6 +208,7 @@ struct arguments GetOptions(int argc, char **argv) {
   arguments.run_c = false;
   arguments.c_output = nullptr;
   arguments.code_string = nullptr;
+  arguments.bytecode_cache = true;  /* Default: enabled */
 
   argp_parse(&argp, argc, argv, 0, 0, &arguments);
   return arguments;

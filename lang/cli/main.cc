@@ -196,6 +196,8 @@ int main(int argc, char **argv) {
   }
 
   t_compiler_start = t_parser_end;
+  // Set bytecode cache enabled/disabled from CLI option
+  compiler::Compiler::SetBytecodeCacheEnabled(args.bytecode_cache);
   auto compiler = compiler::Compiler(&parser);
   compiler.Compile();
   t_compiler_end = std::chrono::high_resolution_clock::now();
