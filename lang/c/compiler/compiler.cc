@@ -1637,7 +1637,15 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
     dst.symbols = src.symbols;
     dst.symbolIndex = src.symbolIndex;  // Copy symbol index hash map
     dst.baseClassNames = src.baseClassNames;
-    dst.methodTable = src.methodTable;  // Copy pre-computed method table
+    // Remap method table indices (codeIndex needs adjustment)
+    for (const auto &kv : src.methodTable) {
+      if (kv.second < codeRemap.size()) {
+        dst.methodTable[kv.first] = codeRemap[kv.second];
+      } else {
+        dst.methodTable[kv.first] = kv.second;  // Keep original if out of range
+      }
+    }
+    dst.parentClassCodeIndex = src.parentClassCodeIndex < codeRemap.size() ? codeRemap[src.parentClassCodeIndex] : src.parentClassCodeIndex;
     for (const auto &cons : src.constants) {
       Constant newCons;
       newCons.type = cons.type;
@@ -1677,7 +1685,34 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
     dst.argNames = src.argNames;
     dst.argIndexes = src.argIndexes;
     dst.argTypes = src.argTypes;
-    dst.argDefaults = src.argDefaults;
+    // Copy arg defaults with string stabilization
+    for (const auto &cons : src.argDefaults) {
+      Constant newCons;
+      newCons.type = cons.type;
+      switch (cons.type) {
+        case ConstType_int:
+          newCons.value.int_ = cons.value.int_;
+          break;
+        case ConstType_float:
+          newCons.value.float_ = cons.value.float_;
+          break;
+        case ConstType_bool:
+          newCons.value.bool_ = cons.value.bool_;
+          break;
+        case ConstType_str:
+        case ConstType_fstr:
+          if (cons.value.str != nullptr) {
+            newCons.value.str = importedStringPool_.emplace(std::string(cons.value.str)).first->c_str();
+          }
+          break;
+        default:
+          if (cons.value.str != nullptr) {
+            newCons.value.str = importedStringPool_.emplace(std::string(cons.value.str)).first->c_str();
+          }
+          break;
+      }
+      dst.argDefaults.emplace_back(newCons);
+    }
     codes_.emplace_back(std::move(dst));
   }
 
