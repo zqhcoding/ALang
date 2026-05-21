@@ -615,6 +615,23 @@ bool Compiler::CompileFunction(StmtConstPtr stmt) {
     }
   }
 
+  // Pre-declare all nested function names before compiling body
+  // This enables forward references between sibling nested functions
+  for (size_t i = 0; i < funcStmt.len; ++i) {
+    if (funcStmt.body[i]->type == StmtType_Function) {
+      const auto &nestedFunc = funcStmt.body[i]->stmt.Function;
+      if (nestedFunc.name != nullptr && nestedFunc.name->expr.Name.identifier != nullptr) {
+        const std::string &nestedName = *nestedFunc.name->expr.Name.identifier;
+        ssize_t index = FindSymbolIndex(nestedName);
+        if (index == -1) {
+          index = symbolPool(CurrentCodeIndex()).size();
+          symbolPool(CurrentCodeIndex()).emplace_back(nestedName);
+          LOG_OUT << "Pre-declared nested function: " << nestedName << ", index: " << index;
+        }
+      }
+    }
+  }
+
   // Function body.
   LOG_OUT << "func body len: " << funcStmt.len;
   for (size_t i = 0; i < funcStmt.len; ++i) {

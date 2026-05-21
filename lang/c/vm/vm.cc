@@ -359,6 +359,10 @@ void VM::InstLoadGlobal(ssize_t offset) {
 
 // Store a slot by offset for latish load.
 void VM::InstStoreGlobal(ssize_t offset) {
+  // Convert closure references to values when storing to global scope
+  // This prevents stale pointers when parent frame is destroyed
+  ConvertClosureReferencesOnStore();
+
   if (frame_->moduleObject != nullptr) {
     const auto &moduleCode = codes_[frame_->moduleObject->classCodeIndex];
     if (offset >= 0 && offset < static_cast<ssize_t>(moduleCode.symbols.size())) {
@@ -1768,14 +1772,60 @@ void VM::SyncModuleAttr(const std::string &name, const Slot &slot) {
   frame_->moduleObject->attrs[name] = slot;
 }
 
+// Convert closure references to values when a function escapes current scope
+// This prevents stale pointers when parent frame is destroyed
+void VM::ConvertClosureReferencesOnStore() {
+  if (CurrentStack().empty()) {
+    return;
+  }
+  Slot &slot = CurrentStack().back();
+  if (slot.type == SlotFunction && slot.closure_ != nullptr) {
+    Object *closure = static_cast<Object *>(slot.closure_);
+    // Convert all reference slots to their actual values
+    for (auto &attr : closure->attrs) {
+      if (attr.second.type == SlotRefName) {
+        Slot *refSlot = static_cast<Slot *>(attr.second.value.addr);
+        // Validate reference is still valid (points to a frame's vars or names)
+        bool valid = false;
+        for (const auto &frame : frames_) {
+          // Check if reference points to this frame's vars
+          if (refSlot >= &frame.vars[0] && refSlot < &frame.vars[0] + frame.vars.size()) {
+            valid = true;
+            break;
+          }
+          // Check if reference points to this frame's names
+          for (const auto &nameSlot : frame.names) {
+            if (refSlot == &nameSlot.second) {
+              valid = true;
+              break;
+            }
+          }
+        }
+        if (valid) {
+          attr.second = *refSlot;  // Copy value
+        } else {
+          CompileMessage(LineString(), "error: stale closure reference detected.");
+          exit(EXIT_FAILURE);
+        }
+      }
+    }
+  }
+}
+
 // Return nullptr if not found.
 Slot *VM::FindLoadedName(const std::string &str) {
+  constexpr size_t kMaxRefChainDepth = 1000;  // Prevent infinite reference chains
   for (auto iter = frames_.rbegin(); iter != frames_.rend(); ++iter) {
     auto nameIter = iter->names.find(str);
     if (nameIter != iter->names.end()) {
       Slot *slot = &nameIter->second;
       // If it's a reference, follow the chain to find the actual slot
+      size_t depth = 0;
       while (slot->type == SlotRefName) {
+        if (depth++ >= kMaxRefChainDepth) {
+          CompileMessage(LineString(), "error: reference chain depth exceeded maximum (1000) for '" + str + "'.");
+          exit(EXIT_FAILURE);
+        }
         slot = static_cast<Slot *>(slot->value.addr);
       }
       return slot;

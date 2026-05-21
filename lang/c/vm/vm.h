@@ -378,6 +378,10 @@ class VM {
   Slot *FindLoadedName(const std::string &str);
   bool SetLoadedName(const std::string &str, Slot &&slot);
 
+  // Convert closure references to values when storing to external scope
+  // Prevents stale pointers when parent frame is destroyed
+  void ConvertClosureReferencesOnStore();
+
   const std::string &filename() const;
   std::string LineString();
 
