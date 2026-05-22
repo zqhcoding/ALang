@@ -1602,7 +1602,83 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
     compilingModules_.erase(moduleName);
     compilingModulePath_.pop_back();
 
-    cachedCodes = moduleCompiler.codes();
+    // Deep copy codes to stabilize string pointers before moduleCompiler is destroyed
+    // This prevents dangling pointers when moduleCompiler.importedStringPool_ is freed
+    const auto &srcCodes = moduleCompiler.codes();
+    cachedCodes.resize(srcCodes.size());
+    for (size_t ci = 0; ci < srcCodes.size(); ++ci) {
+      const auto &src = srcCodes[ci];
+      auto &dst = cachedCodes[ci];
+      dst.type = src.type;
+      dst.name = src.name;
+      dst.symbols = src.symbols;
+      dst.symbolIndex = src.symbolIndex;
+      dst.baseClassNames = src.baseClassNames;
+      dst.methodTable = src.methodTable;
+      dst.parentClassCodeIndex = src.parentClassCodeIndex;
+      dst.argNames = src.argNames;
+      dst.argIndexes = src.argIndexes;
+      dst.argTypes = src.argTypes;
+      dst.returnType = src.returnType;
+      // Deep copy constants with string stabilization
+      for (const auto &cons : src.constants) {
+        Constant newCons;
+        newCons.type = cons.type;
+        switch (cons.type) {
+          case ConstType_int:
+            newCons.value.int_ = cons.value.int_;
+            break;
+          case ConstType_float:
+            newCons.value.float_ = cons.value.float_;
+            break;
+          case ConstType_bool:
+            newCons.value.bool_ = cons.value.bool_;
+            break;
+          case ConstType_str:
+          case ConstType_fstr:
+            if (cons.value.str != nullptr) {
+              newCons.value.str = importedStringPool_.emplace(std::string(cons.value.str)).first->c_str();
+            } else {
+              newCons.value.str = nullptr;
+            }
+            break;
+          default:
+            newCons.value.addr = nullptr;
+            break;
+        }
+        dst.constants.emplace_back(newCons);
+      }
+      // Deep copy arg defaults with string stabilization
+      for (const auto &cons : src.argDefaults) {
+        Constant newCons;
+        newCons.type = cons.type;
+        switch (cons.type) {
+          case ConstType_int:
+            newCons.value.int_ = cons.value.int_;
+            break;
+          case ConstType_float:
+            newCons.value.float_ = cons.value.float_;
+            break;
+          case ConstType_bool:
+            newCons.value.bool_ = cons.value.bool_;
+            break;
+          case ConstType_str:
+          case ConstType_fstr:
+            if (cons.value.str != nullptr) {
+              newCons.value.str = importedStringPool_.emplace(std::string(cons.value.str)).first->c_str();
+            } else {
+              newCons.value.str = nullptr;
+            }
+            break;
+          default:
+            newCons.value.addr = nullptr;
+            break;
+        }
+        dst.argDefaults.emplace_back(newCons);
+      }
+      // Copy instructions (no string pointers)
+      dst.insts = src.insts;
+    }
 
     // Save to cache if enabled
     if (bytecodeCache_ != nullptr && !cachedCodes.empty()) {
