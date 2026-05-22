@@ -44,7 +44,6 @@ int main(int argc, char **argv) {
 
   // Determine input source: code string or file
   std::string filename;
-  lexer::Lexer *lexer = nullptr;
   bool usingCodeString = (args.codeString != nullptr);
 
   // Timing instrumentation
@@ -57,6 +56,8 @@ int main(int argc, char **argv) {
   auto tCompilerEnd = tStart;
   auto tVmStart = tStart;
   auto tVmEnd = tStart;
+  auto tCacheStart = tStart;
+  auto tCacheEnd = tStart;
 
   // Auto-detect: if --code not explicitly used, check if args[0] is a file
   if (!usingCodeString) {
@@ -78,13 +79,8 @@ int main(int argc, char **argv) {
     }
   }
 
-  if (usingCodeString) {
-    // Execute program from code string
-    tLexerStart = std::chrono::high_resolution_clock::now();
-    lexer = new lexer::Lexer(args.codeString);
-    filename = "<code-string>";
-  } else {
-    // Handle the source file path.
+  // Resolve filename for file input
+  if (!usingCodeString) {
     const std::string filenameArg = args.args[0];
     const auto path = fs::path(filenameArg);
     try {
@@ -93,123 +89,12 @@ int main(int argc, char **argv) {
       std::cout << "error: wrong path: " << path << std::endl;
       exit(EXIT_FAILURE);
     }
-    tLexerStart = std::chrono::high_resolution_clock::now();
-    lexer = new lexer::Lexer(filename);
   }
 
-  if (args.lex && !args.silent) {
-    lexer->Dump();
-  }
-
-  tLexerEnd = std::chrono::high_resolution_clock::now();
-  tParserStart = tLexerEnd;
-  auto parser = parser::Parser(lexer);
-  parser.ParseCode();
-  tParserEnd = std::chrono::high_resolution_clock::now();
-
-  if (args.parse && !args.silent) {
-    parser.DumpAst();
-  }
-
-  // C emit mode
-  if (args.emitC) {
-    auto emitter = emit::CEmitter(&parser);
-    emitter.Emit();
-
-    std::string cOutputFile;
-    if (args.cOutput != nullptr) {
-      cOutputFile = args.cOutput;
-    } else if (args.compileC) {
-      // Generate default output filename from input
-      std::string inputFile = usingCodeString ? "code_string" : filename;
-      size_t dotPos = inputFile.rfind('.');
-      if (dotPos != std::string::npos) {
-        cOutputFile = inputFile.substr(0, dotPos) + ".c";
-      } else {
-        cOutputFile = inputFile + ".c";
-      }
-    }
-
-    if (args.cOutput != nullptr || args.compileC) {
-      emitter.WriteToFile(cOutputFile);
-      std::cout << "C code written to: " << cOutputFile << std::endl;
-    } else {
-      std::cout << emitter.GetCCode();
-    }
-
-    // Compile C code with gcc
-    if (args.compileC) {
-      std::string exeFile;
-      size_t dotPos = cOutputFile.rfind('.');
-      if (dotPos != std::string::npos) {
-        exeFile = cOutputFile.substr(0, dotPos);
-      } else {
-        exeFile = cOutputFile + ".out";
-      }
-
-      // Find runtime library path (relative to executable or cwd)
-      std::string runtimePath;
-      if (!usingCodeString) {
-        runtimePath = filename;
-        size_t slashPos = runtimePath.rfind('/');
-        if (slashPos != std::string::npos) {
-          runtimePath = runtimePath.substr(0, slashPos);
-        }
-        slashPos = runtimePath.rfind('/');
-        if (slashPos != std::string::npos) {
-          runtimePath = runtimePath.substr(0, slashPos);
-        }
-        slashPos = runtimePath.rfind('/');
-        if (slashPos != std::string::npos) {
-          runtimePath = runtimePath.substr(0, slashPos);
-        }
-      } else {
-        // For code string, use current working directory to find runtime
-        runtimePath = fs::current_path().string();
-      }
-      std::string runtimeHeader = runtimePath + "/lang/c/emit/c_runtime.h";
-      std::string runtimeLib = runtimePath + "/build/lang/c/emit/libc_runtime.a";
-
-      std::string gccCmd = "gcc -o " + exeFile + " " + cOutputFile + " -I" + runtimePath + "/lang/c/emit";
-      if (fs::exists(runtimeLib)) {
-        gccCmd += " " + runtimeLib;
-      }
-
-      std::cout << "Compiling: " << gccCmd << std::endl;
-      int ret = system(gccCmd.c_str());
-      if (ret == 0) {
-        std::cout << "Compiled successfully: " << exeFile << std::endl;
-
-        // Run the compiled executable
-        if (args.runC) {
-          std::cout << "Running: " << exeFile << std::endl;
-          std::cout << "--- Output ---" << std::endl;
-          ret = system(exeFile.c_str());
-          std::cout << "--- End ---" << std::endl;
-        }
-      } else {
-        std::cerr << "Compilation failed with code: " << ret << std::endl;
-        return EXIT_FAILURE;
-      }
-    }
-
-    return EXIT_SUCCESS;
-  }
-
-  // Main program bytecode caching (skip for code strings)
-  std::vector<compiler::Code> cachedCodes;
-  compiler::CachedHeader cachedHeader;
-  bool useMainCache = false;
-  compiler::BytecodeCache mainCache;
-  compiler::Compiler *compiler = nullptr;
-  auto tCacheStart = tParserEnd;
-  auto tCacheEnd = tParserEnd;
-
-  if (!usingCodeString && args.bytecodeCache) {
-    tCacheStart = std::chrono::high_resolution_clock::now();
-
-    // Use filename as "module name" for main program
-    std::string mainModuleName = filename;
+  // Extract module name from filename (for cache)
+  std::string mainModuleName;
+  if (!usingCodeString) {
+    mainModuleName = filename;
     size_t lastSlash = mainModuleName.find_last_of('/');
     if (lastSlash != std::string::npos) {
       mainModuleName = mainModuleName.substr(lastSlash + 1);
@@ -218,34 +103,149 @@ int main(int argc, char **argv) {
     if (lastDot != std::string::npos) {
       mainModuleName = mainModuleName.substr(0, lastDot);
     }
+  }
 
-    std::string cachePath = mainCache.GetCachePath(mainModuleName, filename);
+  // Bytecode caching variables
+  std::vector<compiler::Code> cachedCodes;
+  compiler::CachedHeader cachedHeader;
+  bool useMainCache = false;
+  compiler::BytecodeCache mainCache;
+  std::string cachePath;
+
+  if (!usingCodeString && args.bytecodeCache && args.interpret) {
+    // Check cache BEFORE running lexer/parser/compiler
+    cachePath = mainCache.GetCachePath(mainModuleName, filename);
     if (mainCache.IsValid(cachePath, filename)) {
+      tCacheStart = std::chrono::high_resolution_clock::now();
       if (mainCache.Load(cachePath, cachedCodes, cachedHeader)) {
         useMainCache = true;
         tCacheEnd = std::chrono::high_resolution_clock::now();
         LOG_OUT << "Loaded main program from cache: " << cachePath;
       }
     }
-
-    if (!useMainCache) {
-      tCacheEnd = tCacheStart;  // No cache loaded
-    }
   }
 
-  if (useMainCache) {
-    // Use cached codes directly, skip compilation
-    tCompilerEnd = tCacheEnd;
+  lexer::Lexer *lexer = nullptr;
+  parser::Parser *parser = nullptr;
+  compiler::Compiler *compiler = nullptr;
 
-    // Dump cached bytecode if requested
-    if (args.compile && !args.silent) {
-      compiler::BytecodeCache::Dump(cachedCodes);
+  // Compile phases (skip if using cache)
+  if (!useMainCache) {
+    // Lexer phase
+    tLexerStart = std::chrono::high_resolution_clock::now();
+    if (usingCodeString) {
+      lexer = new lexer::Lexer(args.codeString);
+    } else {
+      lexer = new lexer::Lexer(filename);
     }
-  } else {
+
+    if (args.lex && !args.silent) {
+      lexer->Dump();
+    }
+    tLexerEnd = std::chrono::high_resolution_clock::now();
+
+    // Parser phase
+    tParserStart = tLexerEnd;
+    parser = new parser::Parser(lexer);
+    parser->ParseCode();
+    tParserEnd = std::chrono::high_resolution_clock::now();
+
+    if (args.parse && !args.silent) {
+      parser->DumpAst();
+    }
+
+    // C emit mode (requires parser, so check after parsing)
+    if (args.emitC) {
+      auto emitter = emit::CEmitter(parser);
+      emitter.Emit();
+
+      std::string cOutputFile;
+      if (args.cOutput != nullptr) {
+        cOutputFile = args.cOutput;
+      } else if (args.compileC) {
+        // Generate default output filename from input
+        std::string inputFile = usingCodeString ? "code_string" : filename;
+        size_t dotPos = inputFile.rfind('.');
+        if (dotPos != std::string::npos) {
+          cOutputFile = inputFile.substr(0, dotPos) + ".c";
+        } else {
+          cOutputFile = inputFile + ".c";
+        }
+      }
+
+      if (args.cOutput != nullptr || args.compileC) {
+        emitter.WriteToFile(cOutputFile);
+        std::cout << "C code written to: " << cOutputFile << std::endl;
+      } else {
+        std::cout << emitter.GetCCode();
+      }
+
+      // Compile C code with gcc
+      if (args.compileC) {
+        std::string exeFile;
+        size_t dotPos = cOutputFile.rfind('.');
+        if (dotPos != std::string::npos) {
+          exeFile = cOutputFile.substr(0, dotPos);
+        } else {
+          exeFile = cOutputFile + ".out";
+        }
+
+        // Find runtime library path (relative to executable or cwd)
+        std::string runtimePath;
+        if (!usingCodeString) {
+          runtimePath = filename;
+          size_t slashPos = runtimePath.rfind('/');
+          if (slashPos != std::string::npos) {
+            runtimePath = runtimePath.substr(0, slashPos);
+          }
+          slashPos = runtimePath.rfind('/');
+          if (slashPos != std::string::npos) {
+            runtimePath = runtimePath.substr(0, slashPos);
+          }
+          slashPos = runtimePath.rfind('/');
+          if (slashPos != std::string::npos) {
+            runtimePath = runtimePath.substr(0, slashPos);
+          }
+        } else {
+          // For code string, use current working directory to find runtime
+          runtimePath = fs::current_path().string();
+        }
+        std::string runtimeHeader = runtimePath + "/lang/c/emit/c_runtime.h";
+        std::string runtimeLib = runtimePath + "/build/lang/c/emit/libc_runtime.a";
+
+        std::string gccCmd = "gcc -o " + exeFile + " " + cOutputFile + " -I" + runtimePath + "/lang/c/emit";
+        if (fs::exists(runtimeLib)) {
+          gccCmd += " " + runtimeLib;
+        }
+
+        std::cout << "Compiling: " << gccCmd << std::endl;
+        int ret = system(gccCmd.c_str());
+        if (ret == 0) {
+          std::cout << "Compiled successfully: " << exeFile << std::endl;
+
+          // Run the compiled executable
+          if (args.runC) {
+            std::cout << "Running: " << exeFile << std::endl;
+            std::cout << "--- Output ---" << std::endl;
+            ret = system(exeFile.c_str());
+            std::cout << "--- End ---" << std::endl;
+          }
+        } else {
+          std::cerr << "Compilation failed with code: " << ret << std::endl;
+          return EXIT_FAILURE;
+        }
+      }
+
+      // Clean up and exit for C emit mode
+      delete lexer;
+      delete parser;
+      return EXIT_SUCCESS;
+    }
+
+    // Compiler phase
     tCompilerStart = tParserEnd;
-    // Set bytecode cache enabled/disabled from CLI option
     compiler::Compiler::SetBytecodeCacheEnabled(args.bytecodeCache);
-    compiler = new compiler::Compiler(&parser);
+    compiler = new compiler::Compiler(parser);
     compiler->Compile();
     tCompilerEnd = std::chrono::high_resolution_clock::now();
 
@@ -253,24 +253,20 @@ int main(int argc, char **argv) {
       compiler->Dump();
     }
 
-    // Save main program to cache
+    // Save to cache (if not using cache, create new cache)
     if (!usingCodeString && args.bytecodeCache && compiler != nullptr) {
-      std::string mainModuleName = filename;
-      size_t lastSlash = mainModuleName.find_last_of('/');
-      if (lastSlash != std::string::npos) {
-        mainModuleName = mainModuleName.substr(lastSlash + 1);
-      }
-      size_t lastDot = mainModuleName.find_last_of('.');
-      if (lastDot != std::string::npos) {
-        mainModuleName = mainModuleName.substr(0, lastDot);
-      }
-
-      std::string cachePath = mainCache.GetCachePath(mainModuleName, filename);
-      mainCache.Save(cachePath, compiler->codes(), mainModuleName, filename);
-      LOG_OUT << "Saved main program to cache: " << cachePath;
+      std::string saveCachePath = mainCache.GetCachePath(mainModuleName, filename);
+      mainCache.Save(saveCachePath, compiler->codes(), mainModuleName, filename);
+      LOG_OUT << "Saved main program to cache: " << saveCachePath;
+    }
+  } else {
+    // Using cache - dump cached bytecode if requested
+    if (args.compile && !args.silent) {
+      compiler::BytecodeCache::Dump(cachedCodes);
     }
   }
 
+  // VM execution
   if (args.interpret) {
     tVmStart = tCompilerEnd;
     auto tVmConstructStart = tVmStart;
@@ -289,8 +285,8 @@ int main(int argc, char **argv) {
     // Print detailed timing if requested
     if (args.timing) {
       auto tEnd = tVmEnd;
-      double lexerMs = ToMs(tLexerEnd - tLexerStart);
-      double parserMs = ToMs(tParserEnd - tParserStart);
+      double lexerMs = useMainCache ? 0.0 : ToMs(tLexerEnd - tLexerStart);
+      double parserMs = useMainCache ? 0.0 : ToMs(tParserEnd - tParserStart);
       double compilerMs = useMainCache ? 0.0 : ToMs(tCompilerEnd - tCompilerStart);
       double cacheLoadMs = useMainCache ? ToMs(tCacheEnd - tCacheStart) : 0.0;
       double vmConstructMs = ToMs(tVmConstructEnd - tVmConstructStart);
@@ -301,11 +297,11 @@ int main(int argc, char **argv) {
 
       std::cout << "\n=== Phase Timing Report ===\n";
       std::cout << "Startup (before lexer): " << startupMs << " ms (" << (startupMs / totalMs * 100) << "%)\n";
-      std::cout << "Lexer:    " << lexerMs << " ms (" << (lexerMs / totalMs * 100) << "%)\n";
-      std::cout << "Parser:   " << parserMs << " ms (" << (parserMs / totalMs * 100) << "%)\n";
       if (useMainCache) {
         std::cout << "Cache Load:  " << cacheLoadMs << " ms (" << (cacheLoadMs / totalMs * 100) << "%)\n";
       } else {
+        std::cout << "Lexer:    " << lexerMs << " ms (" << (lexerMs / totalMs * 100) << "%)\n";
+        std::cout << "Parser:   " << parserMs << " ms (" << (parserMs / totalMs * 100) << "%)\n";
         std::cout << "Compiler: " << compilerMs << " ms (" << (compilerMs / totalMs * 100) << "%)\n";
       }
       std::cout << "VM Construct: " << vmConstructMs << " ms (" << (vmConstructMs / totalMs * 100) << "%)\n";
@@ -317,8 +313,8 @@ int main(int argc, char **argv) {
   } else if (args.timing) {
     // Print timing for non-interpret mode
     auto tEnd = tCompilerEnd;
-    double lexerMs = ToMs(tLexerEnd - tLexerStart);
-    double parserMs = ToMs(tParserEnd - tParserStart);
+    double lexerMs = useMainCache ? 0.0 : ToMs(tLexerEnd - tLexerStart);
+    double parserMs = useMainCache ? 0.0 : ToMs(tParserEnd - tParserStart);
     double compilerMs = useMainCache ? 0.0 : ToMs(tCompilerEnd - tCompilerStart);
     double cacheLoadMs = useMainCache ? ToMs(tCacheEnd - tCacheStart) : 0.0;
     double totalMs = ToMs(tEnd - tStart);
@@ -326,18 +322,24 @@ int main(int argc, char **argv) {
 
     std::cout << "\n=== Phase Timing Report ===\n";
     std::cout << "Startup (before lexer): " << startupMs << " ms (" << (startupMs / totalMs * 100) << "%)\n";
-    std::cout << "Lexer:    " << lexerMs << " ms (" << (lexerMs / totalMs * 100) << "%)\n";
-    std::cout << "Parser:   " << parserMs << " ms (" << (parserMs / totalMs * 100) << "%)\n";
     if (useMainCache) {
       std::cout << "Cache Load:  " << cacheLoadMs << " ms (" << (cacheLoadMs / totalMs * 100) << "%)\n";
     } else {
+      std::cout << "Lexer:    " << lexerMs << " ms (" << (lexerMs / totalMs * 100) << "%)\n";
+      std::cout << "Parser:   " << parserMs << " ms (" << (parserMs / totalMs * 100) << "%)\n";
       std::cout << "Compiler: " << compilerMs << " ms (" << (compilerMs / totalMs * 100) << "%)\n";
     }
     std::cout << "Total:    " << totalMs << " ms\n";
     std::cout << "===========================\n";
   }
 
-  delete lexer;
+  // Clean up
+  if (lexer != nullptr) {
+    delete lexer;
+  }
+  if (parser != nullptr) {
+    delete parser;
+  }
   if (compiler != nullptr) {
     delete compiler;
   }
