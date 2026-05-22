@@ -21,11 +21,16 @@
 #include <cstdint>
 #include <cstring>
 #include <dirent.h>
+#include <iomanip>
+#include <iostream>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <unistd.h>
 
+#include "common/common.h"
 #include "common/logger.h"
+#include "ir/ops/ops_name.h"  // For ops::ToStr
+#include "lexer/lexer.h"      // For ToStr(LtId)
 
 namespace lang {
 namespace compiler {
@@ -241,14 +246,14 @@ bool BytecodeCache::Load(const std::string &cachePath, std::vector<Code> &codes,
     stringPool[i] = ReadString(in);
   }
 
-  // Stable pool for string pointers (lifetime management)
-  std::set<std::string> stablePool;
+  // Clear stable pool before loading new cache
+  stablePool_.clear();
 
   // Read codes
   uint32_t codeCount = ReadU32(in);
   codes.resize(codeCount);
   for (uint32_t i = 0; i < codeCount; ++i) {
-    codes[i] = DeserializeCode(in, stringPool, stablePool);
+    codes[i] = DeserializeCode(in, stringPool);
   }
 
   in.close();
@@ -260,6 +265,247 @@ void BytecodeCache::ClearCache(const std::string &cacheDir) {
   // Remove all .alc files in directory
   std::string cmd = "rm -f " + cacheDir + "/*.alc 2>/dev/null";
   system(cmd.c_str());
+}
+
+void BytecodeCache::Dump(const std::vector<Code> &codes) {
+  std::cout << "--------------------" << std::endl;
+  std::cout << "----- bytecode -----" << std::endl;
+  std::cout << "total codes: " << codes.size() << std::endl;
+  for (size_t codeIndex = 0; codeIndex < codes.size(); ++codeIndex) {
+    const auto &code = codes[codeIndex];
+    std::cout << "----------" << std::endl;
+    std::cout << "code: <" << ToStr(code.type) << " '" << code.name << "'>";
+    std::cout << std::endl;
+    if (!code.argNames.empty()) {
+      std::cout << "arguments:" << std::endl;
+      for (size_t i = 0; i < code.argNames.size(); ++i) {
+        const auto &arg = code.argNames[i];
+        const auto idx = code.argIndexes[i];
+        const auto &def = code.argDefaults[i];
+        std::cout << std::setfill(' ') << std::setw(8) << std::left << i;
+        // Handle pre-converted constants based on type
+        bool hasDefault = false;
+        std::string defaultStr;
+        switch (def.type) {
+          case ConstType_int:
+            hasDefault = true;
+            defaultStr = std::to_string(def.value.int_);
+            break;
+          case ConstType_float:
+            hasDefault = true;
+            defaultStr = std::to_string(def.value.float_);
+            break;
+          case ConstType_bool:
+            hasDefault = true;
+            defaultStr = def.value.bool_ ? "true" : "false";
+            break;
+          case ConstType_str:
+          case ConstType_fstr:
+            hasDefault = (def.value.str != nullptr);
+            if (hasDefault) defaultStr = def.value.str;
+            break;
+          default:
+            hasDefault = false;
+            break;
+        }
+        if (hasDefault && !defaultStr.empty()) {
+          std::cout << std::setfill(' ') << std::setw(8) << std::left << arg << ' ' << idx << ' ';
+          std::cout << defaultStr;
+        } else {
+          std::cout << arg << ' ' << idx;
+        }
+        std::cout << std::endl;
+      }
+    }
+
+    std::cout << "instructions:" << std::endl;
+    ssize_t lastLineno = -1;
+    for (size_t i = 0; i < code.insts.size(); ++i) {
+      const auto &inst = code.insts[i];
+      // Print lineno.
+      std::cout << std::setfill(' ') << std::setw(8) << std::left;
+      if (lastLineno != inst.lineno) {
+        if (lastLineno != -1) {  // Print blank line between lines.
+          std::cout << std::endl;
+        }
+        lastLineno = inst.lineno;
+        std::cout << lastLineno;
+      } else {
+        std::cout << ' ';
+      }
+      // Print instruction number.
+      std::cout << std::setfill(' ') << std::setw(8) << std::left << i;
+      // Print instruction.
+      std::cout << std::setfill(' ') << std::setw(16) << std::left << GetInstStr(inst.inst);
+      // Print variable names or constants.
+      switch (inst.inst) {
+        case Inst_LoadName:
+        case Inst_StoreName:
+        case Inst_LoadLocal:
+        case Inst_StoreLocal: {
+          if (inst.offset >= 0 && static_cast<size_t>(inst.offset) < code.symbols.size()) {
+            std::cout << inst.offset << " (" << code.symbols[inst.offset] << ')';
+          } else {
+            std::cout << inst.offset << " (out of bounds: symbol pool size=" << code.symbols.size() << ")";
+          }
+          break;
+        }
+        case Inst_LoadGlobal:
+        case Inst_StoreGlobal:
+        case Inst_LoadIntrin: {
+          // Global pool is code 0's symbols
+          if (codes.size() > 0 && inst.offset >= 0 && static_cast<size_t>(inst.offset) < codes[0].symbols.size()) {
+            std::cout << inst.offset << " (" << codes[0].symbols[inst.offset] << ')';
+          } else {
+            std::cout << inst.offset << " (out of bounds: global symbol pool size=" << (codes.size() > 0 ? codes[0].symbols.size() : 0) << ")";
+          }
+          break;
+        }
+        case Inst_LoadOps: {
+          std::cout << inst.offset << " (" << ops::ToStr((ops::Op)inst.offset) << ')';
+          break;
+        }
+        case Inst_StdCin: {
+          if (inst.offset >= 0 && static_cast<size_t>(inst.offset) < code.symbols.size()) {
+            std::cout << inst.offset << " (" << code.symbols[inst.offset] << ')';
+          } else {
+            std::cout << inst.offset << " (out of bounds: symbol pool size=" << code.symbols.size() << ")";
+          }
+          break;
+        }
+        case Inst_JumpTrue:
+        case Inst_JumpFalse: {
+          std::cout << inst.offset;
+          break;
+        }
+        case Inst_Jump: {
+          std::cout << inst.offset;
+          break;
+        }
+        case Inst_Compare: {
+          std::cout << inst.offset << " (";
+          switch (inst.offset) {
+            case OpId_Equal: {
+              std::cout << "==" << ')';
+              break;
+            }
+            case OpId_NotEqual: {
+              std::cout << "!=" << ')';
+              break;
+            }
+            case OpId_GreaterThan: {
+              std::cout << ">" << ')';
+              break;
+            }
+            case OpId_LessThan: {
+              std::cout << "<" << ')';
+              break;
+            }
+            case OpId_GreaterEqual: {
+              std::cout << ">=" << ')';
+              break;
+            }
+            case OpId_LessEqual: {
+              std::cout << "<=" << ')';
+              break;
+            }
+            default: {
+              std::cout << "error" << ')';
+              break;
+            }
+          }
+          break;
+        }
+        case Inst_LoadConst: {
+          std::cout << inst.offset << " (";
+          if (inst.offset >= 0 && static_cast<size_t>(inst.offset) < code.constants.size()) {
+            const auto &cons = code.constants[inst.offset];
+            switch (cons.type) {
+              case ConstType_int:
+                std::cout << cons.value.int_;
+                break;
+              case ConstType_float:
+                std::cout << cons.value.float_;
+                break;
+              case ConstType_bool:
+                std::cout << (cons.value.bool_ ? "true" : "false");
+                break;
+              case ConstType_str:
+              case ConstType_fstr:
+                std::cout << "'";
+                if (cons.value.str != nullptr) {
+                  std::cout << ConvertEscapeString(std::string(cons.value.str));
+                }
+                std::cout << "'";
+                break;
+              default:
+                if (cons.value.str != nullptr) {
+                  std::cout << ConvertEscapeString(std::string(cons.value.str));
+                }
+                break;
+            }
+          } else {
+            std::cout << "out of bounds";
+          }
+          std::cout << ')';
+          break;
+        }
+        case Inst_EnterBlock: {
+          std::cout << inst.offset;
+          break;
+        }
+        case Inst_LoadAttr:
+        case Inst_StoreAttr: {
+          if (inst.offset >= 0 && static_cast<size_t>(inst.offset) < code.symbols.size()) {
+            std::cout << inst.offset << " (" << code.symbols[inst.offset] << ')';
+          } else {
+            std::cout << inst.offset << " (out of bounds: symbol pool size=" << code.symbols.size() << ")";
+          }
+          break;
+        }
+        default:
+          break;
+      }
+      std::cout << std::endl;
+    }
+
+    std::cout << "symbols:" << std::endl;
+    for (size_t i = 0; i < code.symbols.size(); ++i) {
+      const auto &var = code.symbols[i];
+      std::cout << std::setfill(' ') << std::setw(8) << std::left << i;
+      std::cout << var << std::endl;
+    }
+
+    std::cout << "constants:" << std::endl;
+    for (size_t i = 0; i < code.constants.size(); ++i) {
+      const auto &cons = code.constants[i];
+      std::cout << std::setfill(' ') << std::setw(8) << std::left << i;
+      std::cout << std::setfill(' ') << std::setw(8) << std::left << lexer::ToStr(static_cast<LtId>(cons.type));
+      switch (cons.type) {
+        case ConstType_int:
+          std::cout << cons.value.int_;
+          break;
+        case ConstType_float:
+          std::cout << cons.value.float_;
+          break;
+        case ConstType_bool:
+          std::cout << (cons.value.bool_ ? "true" : "false");
+          break;
+        case ConstType_str:
+        case ConstType_fstr:
+          std::cout << "'";
+          if (cons.value.str != nullptr) {
+            std::cout << ConvertEscapeString(std::string(cons.value.str));
+          }
+          std::cout << "'";
+          break;
+        default:
+          std::cout << "(invalid type)";
+          break;
+      }
+      std::cout << std::endl;
+    }
+  }
 }
 
 // Binary I/O helpers (little-endian)
@@ -352,6 +598,14 @@ std::vector<std::string> BytecodeCache::BuildStringPool(const std::vector<Code> 
       if (seen.find(sym) == seen.end()) {
         pool.push_back(sym);
         seen[sym] = pool.size() - 1;
+      }
+    }
+
+    // SymbolIndex hash map keys
+    for (const auto &kv : code.symbolIndex) {
+      if (seen.find(kv.first) == seen.end()) {
+        pool.push_back(kv.first);
+        seen[kv.first] = pool.size() - 1;
       }
     }
 
@@ -526,7 +780,8 @@ void BytecodeCache::SerializeConstant(std::ostream &out, const Constant &cons,
       }
       break;
     default:
-      WriteU32(out, 0);  // Placeholder
+      // End/sentinel or other types - write placeholder value for alignment
+      WriteS64(out, 0);  // Placeholder for alignment
       break;
   }
 }
@@ -555,8 +810,7 @@ void BytecodeCache::SerializeHashMapSize(std::ostream &out, const std::unordered
   }
 }
 
-Code BytecodeCache::DeserializeCode(std::istream &in, const std::vector<std::string> &stringPool,
-                                    std::set<std::string> &stablePool) {
+Code BytecodeCache::DeserializeCode(std::istream &in, const std::vector<std::string> &stringPool) {
   Code code;
 
   // Type
@@ -581,7 +835,7 @@ Code BytecodeCache::DeserializeCode(std::istream &in, const std::vector<std::str
   uint32_t consCount = ReadU32(in);
   code.constants.resize(consCount);
   for (uint32_t i = 0; i < consCount; ++i) {
-    code.constants[i] = DeserializeConstant(in, stringPool, stablePool);
+    code.constants[i] = DeserializeConstant(in, stringPool);
   }
 
   // Instructions
@@ -617,7 +871,7 @@ Code BytecodeCache::DeserializeCode(std::istream &in, const std::vector<std::str
   uint32_t defaultCount = ReadU32(in);
   code.argDefaults.resize(defaultCount);
   for (uint32_t i = 0; i < defaultCount; ++i) {
-    code.argDefaults[i] = DeserializeConstant(in, stringPool, stablePool);
+    code.argDefaults[i] = DeserializeConstant(in, stringPool);
   }
 
   // Base class names
@@ -641,8 +895,7 @@ Code BytecodeCache::DeserializeCode(std::istream &in, const std::vector<std::str
   return code;
 }
 
-Constant BytecodeCache::DeserializeConstant(std::istream &in, const std::vector<std::string> &stringPool,
-                                            std::set<std::string> &stablePool) {
+Constant BytecodeCache::DeserializeConstant(std::istream &in, const std::vector<std::string> &stringPool) {
   Constant cons;
   cons.type = static_cast<ConstType>(ReadU32(in));
 
@@ -668,7 +921,7 @@ Constant BytecodeCache::DeserializeConstant(std::istream &in, const std::vector<
       if (ref < stringPool.size()) {
         std::string str = stringPool[ref];
         // Stabilize string pointer via set (lifetime management)
-        const char *stable = stablePool.insert(str).first->c_str();
+        const char *stable = stablePool_.insert(str).first->c_str();
         cons.value.str = stable;
       } else {
         cons.value.str = nullptr;
@@ -676,7 +929,9 @@ Constant BytecodeCache::DeserializeConstant(std::istream &in, const std::vector<
       break;
     }
     default:
+      // End/sentinel or other types - read placeholder value for alignment
       cons.value.addr = nullptr;
+      ReadS64(in);  // Read and discard placeholder
       break;
   }
 

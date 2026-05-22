@@ -1,14 +1,30 @@
 #!/bin/bash
 # Run all tests in the tests directory
+# Usage: bash tests/run.sh [options]
+#   Options are passed directly to alang (e.g., --bytecode-cache=disable)
 set -e
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-ALANG_BIN="${ALANG_BIN:-./build/lang/alang}"
+
+# Find project root (tests directory is at project root level)
+PROJECT_ROOT="$(dirname "$SCRIPT_DIR")"
+
+# Default binary path relative to project root
+if [ -z "$ALANG_BIN" ]; then
+    ALANG_BIN="$PROJECT_ROOT/build/lang/alang"
+fi
+
+# Combine environment variable options with command line options
+ALANG_OPTS="${ALANG_OPTS:-} $*"
 
 echo "========================================="
 echo "  A-Lang Test Suite"
 echo "========================================="
+echo "Project root: $PROJECT_ROOT"
 echo "Binary: $ALANG_BIN"
+if [ -n "$ALANG_OPTS" ]; then
+    echo "Options: $ALANG_OPTS"
+fi
 echo
 
 FAILED_TESTS=()
@@ -29,7 +45,7 @@ for category in basic operators control_flow functions array string class module
 
                 echo -n "  Running: $test_name ... "
 
-                if $ALANG_BIN "$test_file" > /dev/null 2>&1; then
+                if $ALANG_BIN $ALANG_OPTS "$test_file" > /dev/null 2>&1; then
                     echo "✓ PASS"
                     PASSED_TESTS=$((PASSED_TESTS + 1))
                 else

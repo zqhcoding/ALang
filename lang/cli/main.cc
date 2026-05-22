@@ -227,6 +227,11 @@ int main(int argc, char **argv) {
   if (useMainCache) {
     // Use cached codes directly, skip compilation
     t_compiler_end = t_parser_end;
+
+    // Dump cached bytecode if requested
+    if (args.compile && !args.silent) {
+      compiler::BytecodeCache::Dump(cachedCodes);
+    }
   } else {
     t_compiler_start = t_parser_end;
     // Set bytecode cache enabled/disabled from CLI option

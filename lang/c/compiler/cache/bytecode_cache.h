@@ -115,10 +115,17 @@ class BytecodeCache {
   // Load codes from cache file
   bool Load(const std::string &cachePath, std::vector<Code> &codes, CachedHeader &header);
 
+  // Dump loaded codes (same format as Compiler::Dump)
+  static void Dump(const std::vector<Code> &codes);
+
   // Clear all cached modules (for clean rebuild)
   void ClearCache(const std::string &cacheDir);
 
  private:
+  // Stable string pool for loaded cache (lifetime management)
+  // Must persist after Load() returns because Constant.const char* str pointers reference these strings
+  std::set<std::string> stablePool_;
+
   // Helper functions for binary I/O (little-endian)
   void WriteU32(std::ostream &out, uint32_t v);
   void WriteU64(std::ostream &out, uint64_t v);
@@ -147,9 +154,8 @@ class BytecodeCache {
   void SerializeHashMapSize(std::ostream &out, const std::unordered_map<std::string, size_t> &map,
                             const std::vector<std::string> &stringPool);
 
-  Code DeserializeCode(std::istream &in, const std::vector<std::string> &stringPool, std::set<std::string> &stablePool);
-  Constant DeserializeConstant(std::istream &in, const std::vector<std::string> &stringPool,
-                               std::set<std::string> &stablePool);
+  Code DeserializeCode(std::istream &in, const std::vector<std::string> &stringPool);
+  Constant DeserializeConstant(std::istream &in, const std::vector<std::string> &stringPool);
   InstCall DeserializeInstCall(std::istream &in);
   std::unordered_map<std::string, ssize_t> DeserializeHashMapSSize(std::istream &in,
                                                                    const std::vector<std::string> &stringPool);
