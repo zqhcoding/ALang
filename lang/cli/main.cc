@@ -269,7 +269,9 @@ int main(int argc, char **argv) {
     // Use cachedCodes or compiler codes
     const std::vector<compiler::Code> &codesToRun = useMainCache ? cachedCodes : compiler->codes();
 
-    auto vm = vm::VM(codesToRun);
+    // Pass correct filename to VM
+    std::string vmFilename = useMainCache ? cachedHeader.sourcePath : filename;
+    auto vm = vm::VM(codesToRun, vmFilename);
     auto t_vm_construct_end = std::chrono::high_resolution_clock::now();
     vm.Run();
     auto t_vm_run_end = std::chrono::high_resolution_clock::now();

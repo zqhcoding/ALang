@@ -1589,6 +1589,113 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
     }
   }
 
+  // Lambda to merge module codes into main program
+  auto mergeModuleCodes = [&](const std::vector<Code> &moduleCodes) {
+    if (moduleCodes.empty()) {
+      LOG_OUT << "Module '" << moduleName << "' has no compiled codes";
+      return;
+    }
+
+    std::vector<size_t> codeRemap(moduleCodes.size());
+    const size_t baseCodeIndex = codes_.size();
+    for (size_t i = 0; i < moduleCodes.size(); ++i) {
+      codeRemap[i] = baseCodeIndex + i;
+    }
+
+    for (size_t i = 0; i < moduleCodes.size(); ++i) {
+      const auto &src = moduleCodes[i];
+      Code dst;
+      dst.type = src.type;
+      dst.name = (i == 0) ? moduleName : src.name;
+      dst.symbols = src.symbols;
+      dst.symbolIndex = src.symbolIndex;
+      dst.baseClassNames = src.baseClassNames;
+      for (const auto &kv : src.methodTable) {
+        if (kv.second < codeRemap.size()) {
+          dst.methodTable[kv.first] = codeRemap[kv.second];
+        } else {
+          dst.methodTable[kv.first] = kv.second;
+        }
+      }
+      dst.parentClassCodeIndex = src.parentClassCodeIndex < codeRemap.size() ? codeRemap[src.parentClassCodeIndex] : src.parentClassCodeIndex;
+      for (const auto &cons : src.constants) {
+        Constant newCons;
+        newCons.type = cons.type;
+        switch (cons.type) {
+          case ConstType_int:
+            newCons.value.int_ = cons.value.int_;
+            break;
+          case ConstType_float:
+            newCons.value.float_ = cons.value.float_;
+            break;
+          case ConstType_bool:
+            newCons.value.bool_ = cons.value.bool_;
+            break;
+          case ConstType_str:
+          case ConstType_fstr:
+            if (cons.value.str != nullptr) {
+              newCons.value.str = importedStringPool_.emplace(std::string(cons.value.str)).first->c_str();
+            }
+            break;
+          default:
+            if (cons.value.str != nullptr) {
+              newCons.value.str = importedStringPool_.emplace(std::string(cons.value.str)).first->c_str();
+            }
+            break;
+        }
+        dst.constants.emplace_back(newCons);
+      }
+      dst.insts = src.insts;
+      for (auto &inst : dst.insts) {
+        if ((inst.inst == Inst_DefineFunc || inst.inst == Inst_DefineGraph || inst.inst == Inst_DefineClass ||
+             inst.inst == Inst_DefineModule || inst.inst == Inst_EnterBlock) &&
+            inst.offset >= 0 && inst.offset < static_cast<ssize_t>(codeRemap.size())) {
+          inst.offset = static_cast<ssize_t>(codeRemap[inst.offset]);
+        }
+      }
+      dst.argNames = src.argNames;
+      dst.argIndexes = src.argIndexes;
+      dst.argTypes = src.argTypes;
+      for (const auto &cons : src.argDefaults) {
+        Constant newCons;
+        newCons.type = cons.type;
+        switch (cons.type) {
+          case ConstType_int:
+            newCons.value.int_ = cons.value.int_;
+            break;
+          case ConstType_float:
+            newCons.value.float_ = cons.value.float_;
+            break;
+          case ConstType_bool:
+            newCons.value.bool_ = cons.value.bool_;
+            break;
+          case ConstType_str:
+          case ConstType_fstr:
+            if (cons.value.str != nullptr) {
+              newCons.value.str = importedStringPool_.emplace(std::string(cons.value.str)).first->c_str();
+            }
+            break;
+          default:
+            if (cons.value.str != nullptr) {
+              newCons.value.str = importedStringPool_.emplace(std::string(cons.value.str)).first->c_str();
+            }
+            break;
+        }
+        dst.argDefaults.emplace_back(newCons);
+      }
+      dst.baseClassNames = src.baseClassNames;
+      dst.returnType = src.returnType;
+      codes_.emplace_back(std::move(dst));
+    }
+
+    // Track module info for initializer compilation
+    const size_t moduleCodeIndex = codeRemap[0];
+    ModuleInfo moduleInfo;
+    moduleInfo.moduleCodeIndex = moduleCodeIndex;
+    moduleInfos_[moduleName] = moduleInfo;
+    emitImport(moduleCodeIndex);
+  };
+
   if (!useCache) {
     // Mark module as being compiled (for circular import detection)
     compilingModules_.insert(moduleName);
@@ -1602,127 +1709,23 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
     compilingModules_.erase(moduleName);
     compilingModulePath_.pop_back();
 
-    cachedCodes = moduleCompiler.codes();
+    // Merge module codes BEFORE moduleCompiler is destroyed to avoid dangling string pointers
+    mergeModuleCodes(moduleCompiler.codes());
 
     // Save to cache if enabled
-    if (bytecodeCache_ != nullptr && !cachedCodes.empty()) {
+    if (bytecodeCache_ != nullptr && !moduleCompiler.codes().empty()) {
       std::string cachePath = bytecodeCache_->GetCachePath(moduleName, moduleFile);
-      bytecodeCache_->Save(cachePath, cachedCodes, moduleName, moduleFile);
+      bytecodeCache_->Save(cachePath, moduleCompiler.codes(), moduleName, moduleFile);
       LOG_OUT << "Saved module '" << moduleName << "' to bytecode cache: " << cachePath;
     }
-  }
 
-  if (cachedCodes.empty()) {
-    LOG_OUT << "Module '" << moduleName << "' has no compiled codes";
+    LOG_OUT << "Module '" << moduleName << "' imported (non-cache path)";
     return true;
   }
 
-  const auto &moduleCodes = cachedCodes;
-  if (moduleCodes.empty()) {
-    LOG_OUT << "Module '" << moduleName << "' has no compiled codes";
-    return true;
-  }
-
-  std::vector<size_t> codeRemap(moduleCodes.size());
-  const size_t baseCodeIndex = codes_.size();
-  for (size_t i = 0; i < moduleCodes.size(); ++i) {
-    codeRemap[i] = baseCodeIndex + i;
-  }
-
-  for (size_t i = 0; i < moduleCodes.size(); ++i) {
-    const auto &src = moduleCodes[i];
-    Code dst;
-    dst.type = src.type;
-    dst.name = (i == 0) ? moduleName : src.name;
-    dst.symbols = src.symbols;
-    dst.symbolIndex = src.symbolIndex;  // Copy symbol index hash map
-    dst.baseClassNames = src.baseClassNames;
-    // Remap method table indices (codeIndex needs adjustment)
-    for (const auto &kv : src.methodTable) {
-      if (kv.second < codeRemap.size()) {
-        dst.methodTable[kv.first] = codeRemap[kv.second];
-      } else {
-        dst.methodTable[kv.first] = kv.second;  // Keep original if out of range
-      }
-    }
-    dst.parentClassCodeIndex = src.parentClassCodeIndex < codeRemap.size() ? codeRemap[src.parentClassCodeIndex] : src.parentClassCodeIndex;
-    for (const auto &cons : src.constants) {
-      Constant newCons;
-      newCons.type = cons.type;
-      // Copy based on type - avoid misinterpreting union
-      switch (cons.type) {
-        case ConstType_int:
-          newCons.value.int_ = cons.value.int_;
-          break;
-        case ConstType_float:
-          newCons.value.float_ = cons.value.float_;
-          break;
-        case ConstType_bool:
-          newCons.value.bool_ = cons.value.bool_;
-          break;
-        case ConstType_str:
-        case ConstType_fstr:
-          if (cons.value.str != nullptr) {
-            newCons.value.str = importedStringPool_.emplace(std::string(cons.value.str)).first->c_str();
-          }
-          break;
-        default:
-          if (cons.value.str != nullptr) {
-            newCons.value.str = importedStringPool_.emplace(std::string(cons.value.str)).first->c_str();
-          }
-          break;
-      }
-      dst.constants.emplace_back(newCons);
-    }
-    dst.insts = src.insts;
-    for (auto &inst : dst.insts) {
-      if ((inst.inst == Inst_DefineFunc || inst.inst == Inst_DefineGraph || inst.inst == Inst_DefineClass ||
-           inst.inst == Inst_DefineModule || inst.inst == Inst_EnterBlock) &&
-          inst.offset >= 0 && inst.offset < static_cast<ssize_t>(codeRemap.size())) {
-        inst.offset = static_cast<ssize_t>(codeRemap[inst.offset]);
-      }
-    }
-    dst.argNames = src.argNames;
-    dst.argIndexes = src.argIndexes;
-    dst.argTypes = src.argTypes;
-    // Copy arg defaults with string stabilization
-    for (const auto &cons : src.argDefaults) {
-      Constant newCons;
-      newCons.type = cons.type;
-      switch (cons.type) {
-        case ConstType_int:
-          newCons.value.int_ = cons.value.int_;
-          break;
-        case ConstType_float:
-          newCons.value.float_ = cons.value.float_;
-          break;
-        case ConstType_bool:
-          newCons.value.bool_ = cons.value.bool_;
-          break;
-        case ConstType_str:
-        case ConstType_fstr:
-          if (cons.value.str != nullptr) {
-            newCons.value.str = importedStringPool_.emplace(std::string(cons.value.str)).first->c_str();
-          }
-          break;
-        default:
-          if (cons.value.str != nullptr) {
-            newCons.value.str = importedStringPool_.emplace(std::string(cons.value.str)).first->c_str();
-          }
-          break;
-      }
-      dst.argDefaults.emplace_back(newCons);
-    }
-    codes_.emplace_back(std::move(dst));
-  }
-
-  const size_t moduleCodeIndex = codeRemap[0];
-  ModuleInfo moduleInfo;
-  moduleInfo.moduleCodeIndex = moduleCodeIndex;
-  moduleInfos_[moduleName] = moduleInfo;
-  emitImport(moduleCodeIndex);
-
-  LOG_OUT << "Module '" << moduleName << "' imported successfully";
+  // Cache path: merge loaded cached codes (strings already stable from BytecodeCache.stablePool_)
+  mergeModuleCodes(cachedCodes);
+  LOG_OUT << "Module '" << moduleName << "' imported from cache";
 
   return true;
 }
