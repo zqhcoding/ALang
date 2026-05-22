@@ -197,6 +197,9 @@ bool BytecodeCache::Save(const std::string &cachePath, const std::vector<Code> &
   // Build string pool
   auto stringPool = BuildStringPool(codes);
 
+  // Build hash index for fast string lookup (O(1) instead of O(n))
+  auto stringIndex = BuildStringIndex(stringPool);
+
   // Write string pool - use varint for size
   WriteVarintU32(out, static_cast<uint32_t>(stringPool.size()));
   for (const auto &s : stringPool) {
@@ -206,7 +209,7 @@ bool BytecodeCache::Save(const std::string &cachePath, const std::vector<Code> &
   // Write codes - use varint for size
   WriteVarintU32(out, static_cast<uint32_t>(codes.size()));
   for (const auto &code : codes) {
-    SerializeCode(out, code, stringPool);
+    SerializeCode(out, code, stringPool, stringIndex);
   }
 
   out.close();
@@ -726,40 +729,46 @@ std::vector<std::string> BytecodeCache::BuildStringPool(const std::vector<Code> 
   return pool;
 }
 
-uint32_t BytecodeCache::GetStringIndex(const std::vector<std::string> &pool, const std::string &s) {
-  // Empty string is always index 0 (add empty string to pool first)
-  if (s.empty()) {
-    return 0;
-  }
+// Build hash index map for fast string lookup (O(1) instead of O(n) linear search)
+std::unordered_map<std::string, uint32_t> BytecodeCache::BuildStringIndex(const std::vector<std::string> &pool) {
+  std::unordered_map<std::string, uint32_t> index;
   for (uint32_t i = 0; i < pool.size(); ++i) {
-    if (pool[i] == s) {
-      return i;
-    }
+    index[pool[i]] = i;
   }
-  LOG_ERROR << "String not found in pool: " << s;
+  return index;
+}
+
+// Optimized string index lookup: O(1) hash map instead of O(n) linear search
+uint32_t BytecodeCache::GetStringIndex(const std::unordered_map<std::string, uint32_t> &index, const std::string &s) {
+  auto it = index.find(s);
+  if (it != index.end()) {
+    return it->second;
+  }
+  LOG_ERROR << "String not found in index: " << s;
   return 0;  // Should never happen
 }
 
-void BytecodeCache::SerializeCode(std::ostream &out, const Code &code, const std::vector<std::string> &stringPool) {
+void BytecodeCache::SerializeCode(std::ostream &out, const Code &code, const std::vector<std::string> &stringPool,
+                                   const std::unordered_map<std::string, uint32_t> &stringIndex) {
   // Type (enum as uint32) - use varint for small enum values
   WriteVarintU32(out, static_cast<uint32_t>(code.type));
 
-  // Name (string ref) - use varint
-  WriteVarintU32(out, GetStringIndex(stringPool, code.name));
+  // Name (string ref) - use varint and hash lookup
+  WriteVarintU32(out, GetStringIndex(stringIndex, code.name));
 
   // Symbols - use varint for size and refs
   WriteVarintU32(out, static_cast<uint32_t>(code.symbols.size()));
   for (const auto &sym : code.symbols) {
-    WriteVarintU32(out, GetStringIndex(stringPool, sym));
+    WriteVarintU32(out, GetStringIndex(stringIndex, sym));
   }
 
   // SymbolIndex hash map (as vector of pairs) - use varint
-  SerializeHashMap(out, code.symbolIndex, stringPool);
+  SerializeHashMap(out, code.symbolIndex, stringPool, stringIndex);
 
   // Constants - use varint for size
   WriteVarintU32(out, static_cast<uint32_t>(code.constants.size()));
   for (const auto &cons : code.constants) {
-    SerializeConstant(out, cons, stringPool);
+    SerializeConstant(out, cons, stringPool, stringIndex);
   }
 
   // Instructions - use varint for size
@@ -771,7 +780,7 @@ void BytecodeCache::SerializeCode(std::ostream &out, const Code &code, const std
   // Arg names - use varint for size and refs
   WriteVarintU32(out, static_cast<uint32_t>(code.argNames.size()));
   for (const auto &arg : code.argNames) {
-    WriteVarintU32(out, GetStringIndex(stringPool, arg));
+    WriteVarintU32(out, GetStringIndex(stringIndex, arg));
   }
 
   // Arg indexes - use varint for size and values
@@ -789,27 +798,28 @@ void BytecodeCache::SerializeCode(std::ostream &out, const Code &code, const std
   // Arg defaults - use varint for size
   WriteVarintU32(out, static_cast<uint32_t>(code.argDefaults.size()));
   for (const auto &cons : code.argDefaults) {
-    SerializeConstant(out, cons, stringPool);
+    SerializeConstant(out, cons, stringPool, stringIndex);
   }
 
   // Base class names - use varint for size and refs
   WriteVarintU32(out, static_cast<uint32_t>(code.baseClassNames.size()));
   for (const auto &base : code.baseClassNames) {
-    WriteVarintU32(out, GetStringIndex(stringPool, base));
+    WriteVarintU32(out, GetStringIndex(stringIndex, base));
   }
 
   // Return type (string ref) - use varint
-  WriteVarintU32(out, GetStringIndex(stringPool, code.returnType));
+  WriteVarintU32(out, GetStringIndex(stringIndex, code.returnType));
 
   // Parent class code index - use varint
   WriteVarintU32(out, static_cast<uint32_t>(code.parentClassCodeIndex));
 
   // Method table hash map - use varint
-  SerializeHashMapSize(out, code.methodTable, stringPool);
+  SerializeHashMapSize(out, code.methodTable, stringPool, stringIndex);
 }
 
 void BytecodeCache::SerializeConstant(std::ostream &out, const Constant &cons,
-                                      const std::vector<std::string> &stringPool) {
+                                      const std::vector<std::string> &stringPool,
+                                      const std::unordered_map<std::string, uint32_t> &stringIndex) {
   // Use varint for type (small enum value)
   WriteVarintU32(out, static_cast<uint32_t>(cons.type));
 
@@ -834,7 +844,7 @@ void BytecodeCache::SerializeConstant(std::ostream &out, const Constant &cons,
     case ConstType_str:
     case ConstType_fstr:
       if (cons.value.str != nullptr) {
-        WriteVarintU32(out, GetStringIndex(stringPool, std::string(cons.value.str)));
+        WriteVarintU32(out, GetStringIndex(stringIndex, std::string(cons.value.str)));
       } else {
         WriteVarintU32(out, 0);  // Null string
       }
@@ -854,19 +864,21 @@ void BytecodeCache::SerializeInstCall(std::ostream &out, const InstCall &inst) {
 }
 
 void BytecodeCache::SerializeHashMap(std::ostream &out, const std::unordered_map<std::string, ssize_t> &map,
-                                     const std::vector<std::string> &stringPool) {
+                                     const std::vector<std::string> &stringPool,
+                                     const std::unordered_map<std::string, uint32_t> &stringIndex) {
   WriteVarintU32(out, static_cast<uint32_t>(map.size()));
   for (const auto &kv : map) {
-    WriteVarintU32(out, GetStringIndex(stringPool, kv.first));
+    WriteVarintU32(out, GetStringIndex(stringIndex, kv.first));
     WriteVarintS64(out, kv.second);
   }
 }
 
 void BytecodeCache::SerializeHashMapSize(std::ostream &out, const std::unordered_map<std::string, size_t> &map,
-                                         const std::vector<std::string> &stringPool) {
+                                         const std::vector<std::string> &stringPool,
+                                         const std::unordered_map<std::string, uint32_t> &stringIndex) {
   WriteVarintU32(out, static_cast<uint32_t>(map.size()));
   for (const auto &kv : map) {
-    WriteVarintU32(out, GetStringIndex(stringPool, kv.first));
+    WriteVarintU32(out, GetStringIndex(stringIndex, kv.first));
     WriteVarintU32(out, static_cast<uint32_t>(kv.second));
   }
 }

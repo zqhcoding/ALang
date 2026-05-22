@@ -22,6 +22,7 @@
 #include <set>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 // Forward declarations (avoid circular dependency with compiler.h)
@@ -124,7 +125,8 @@ class BytecodeCache {
  private:
   // Stable string pool for loaded cache (lifetime management)
   // Must persist after Load() returns because Constant.const char* str pointers reference these strings
-  std::set<std::string> stablePool_;
+  // Changed from std::set (red-black tree O(log n)) to unordered_set (hash table O(1))
+  std::unordered_set<std::string> stablePool_;
 
   // Helper functions for binary I/O (little-endian)
   void WriteU32(std::ostream &out, uint32_t v);
@@ -158,14 +160,21 @@ class BytecodeCache {
   // Build string pool from codes (collect all strings)
   std::vector<std::string> BuildStringPool(const std::vector<Code> &codes);
 
+  // Build index map for fast string lookup (used during serialization)
+  std::unordered_map<std::string, uint32_t> BuildStringIndex(const std::vector<std::string> &pool);
+
   // Serialize/deserialize individual structures
-  void SerializeCode(std::ostream &out, const Code &code, const std::vector<std::string> &stringPool);
-  void SerializeConstant(std::ostream &out, const Constant &cons, const std::vector<std::string> &stringPool);
+  void SerializeCode(std::ostream &out, const Code &code, const std::vector<std::string> &stringPool,
+                     const std::unordered_map<std::string, uint32_t> &stringIndex);
+  void SerializeConstant(std::ostream &out, const Constant &cons, const std::vector<std::string> &stringPool,
+                         const std::unordered_map<std::string, uint32_t> &stringIndex);
   void SerializeInstCall(std::ostream &out, const InstCall &inst);
   void SerializeHashMap(std::ostream &out, const std::unordered_map<std::string, ssize_t> &map,
-                        const std::vector<std::string> &stringPool);
+                        const std::vector<std::string> &stringPool,
+                        const std::unordered_map<std::string, uint32_t> &stringIndex);
   void SerializeHashMapSize(std::ostream &out, const std::unordered_map<std::string, size_t> &map,
-                            const std::vector<std::string> &stringPool);
+                            const std::vector<std::string> &stringPool,
+                            const std::unordered_map<std::string, uint32_t> &stringIndex);
 
   Code DeserializeCode(std::istream &in, const std::vector<std::string> &stringPool);
   Constant DeserializeConstant(std::istream &in, const std::vector<std::string> &stringPool);
@@ -175,8 +184,8 @@ class BytecodeCache {
   std::unordered_map<std::string, size_t> DeserializeHashMapSize(std::istream &in,
                                                                   const std::vector<std::string> &stringPool);
 
-  // String pool index lookup
-  uint32_t GetStringIndex(const std::vector<std::string> &pool, const std::string &s);
+  // String pool index lookup (optimized with hash map O(1) instead of linear search O(n))
+  uint32_t GetStringIndex(const std::unordered_map<std::string, uint32_t> &index, const std::string &s);
 };
 
 }  // namespace compiler
