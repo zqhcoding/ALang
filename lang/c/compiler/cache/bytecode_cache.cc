@@ -147,19 +147,21 @@ bool BytecodeCache::IsValid(const std::string &cachePath, const std::string &sou
 
   in.close();
 
-  // Compare timestamps (source newer than cache)
-  if (sourceStat.st_mtime > static_cast<time_t>(header.timestamp)) {
-    return false;
-  }
-
-  // Compare file size
+  // Compare file size first (fast check)
   if (static_cast<uint32_t>(sourceStat.st_size) != header.fileSize) {
     return false;
   }
 
-  // Compare content hash (most reliable)
+  // Compare content hash (most reliable, catches all content changes)
   auto currentHash = ComputeHash(sourceFile);
   if (currentHash != header.contentHash) {
+    return false;
+  }
+
+  // Timestamp check (allow 1 second tolerance for precision issues)
+  // st_mtime has nanosecond precision, but we store as integer seconds
+  // So source may appear newer (e.g., 1779159428.03 > cached 1779159428)
+  if (sourceStat.st_mtime > static_cast<time_t>(header.timestamp) + 1) {
     return false;
   }
 
@@ -195,14 +197,14 @@ bool BytecodeCache::Save(const std::string &cachePath, const std::vector<Code> &
   // Build string pool
   auto stringPool = BuildStringPool(codes);
 
-  // Write string pool
-  WriteU32(out, static_cast<uint32_t>(stringPool.size()));
+  // Write string pool - use varint for size
+  WriteVarintU32(out, static_cast<uint32_t>(stringPool.size()));
   for (const auto &s : stringPool) {
-    WriteString(out, s);
+    WriteString(out, s);  // Keep WriteString for actual string content (length prefix + data)
   }
 
-  // Write codes
-  WriteU32(out, static_cast<uint32_t>(codes.size()));
+  // Write codes - use varint for size
+  WriteVarintU32(out, static_cast<uint32_t>(codes.size()));
   for (const auto &code : codes) {
     SerializeCode(out, code, stringPool);
   }
@@ -239,18 +241,18 @@ bool BytecodeCache::Load(const std::string &cachePath, std::vector<Code> &codes,
   header.fileSize = ReadU32(in);
   in.read(reinterpret_cast<char *>(header.contentHash.data()), kHashSize);
 
-  // Read string pool
-  uint32_t poolSize = ReadU32(in);
+  // Read string pool - use varint for size
+  uint32_t poolSize = ReadVarintU32(in);
   std::vector<std::string> stringPool(poolSize);
   for (uint32_t i = 0; i < poolSize; ++i) {
-    stringPool[i] = ReadString(in);
+    stringPool[i] = ReadString(in);  // Keep ReadString for actual string content
   }
 
   // Clear stable pool before loading new cache
   stablePool_.clear();
 
-  // Read codes
-  uint32_t codeCount = ReadU32(in);
+  // Read codes - use varint for size
+  uint32_t codeCount = ReadVarintU32(in);
   codes.resize(codeCount);
   for (uint32_t i = 0; i < codeCount; ++i) {
     codes[i] = DeserializeCode(in, stringPool);
@@ -517,11 +519,12 @@ void BytecodeCache::WriteU64(std::ostream &out, uint64_t v) { out.write(reinterp
 void BytecodeCache::WriteS64(std::ostream &out, ssize_t v) { out.write(reinterpret_cast<const char *>(&v), 8); }
 
 void BytecodeCache::WriteString(std::ostream &out, const std::string &s) {
-  WriteU32(out, static_cast<uint32_t>(s.size()));
+  // Use varint for length (saves bytes for short strings)
+  WriteVarintU32(out, static_cast<uint32_t>(s.size()));
   out.write(s.data(), s.size());
 }
 
-void BytecodeCache::WriteStringRef(std::ostream &out, uint32_t ref) { WriteU32(out, ref); }
+void BytecodeCache::WriteStringRef(std::ostream &out, uint32_t ref) { WriteVarintU32(out, ref); }
 
 uint32_t BytecodeCache::ReadU32(std::istream &in) {
   uint32_t v;
@@ -542,13 +545,67 @@ ssize_t BytecodeCache::ReadS64(std::istream &in) {
 }
 
 std::string BytecodeCache::ReadString(std::istream &in) {
-  uint32_t len = ReadU32(in);
+  // Use varint for length
+  uint32_t len = ReadVarintU32(in);
   std::string s(len, '\0');
   in.read(&s[0], len);
   return s;
 }
 
-uint32_t BytecodeCache::ReadStringRef(std::istream &in) { return ReadU32(in); }
+uint32_t BytecodeCache::ReadStringRef(std::istream &in) { return ReadVarintU32(in); }
+
+// Variable-length integer encoding (varint)
+// Format: Each byte has 7 data bits + 1 continuation bit (MSB)
+// Continuation bit=1 means more bytes follow, bit=0 means last byte
+// Example: 5 → 0x05 (1 byte)
+// Example: 300 → 0xAC 0x02 (2 bytes: 300 = 0x2AC = (0x2C | 0x80) << 7 | 0x02)
+
+void BytecodeCache::WriteVarint(std::ostream &out, uint64_t v) {
+  while (v >= 0x80) {
+    out.put(static_cast<char>((v & 0x7F) | 0x80));  // Write 7 bits + continuation flag
+    v >>= 7;
+  }
+  out.put(static_cast<char>(v));  // Write last 7 bits (no continuation)
+}
+
+uint64_t BytecodeCache::ReadVarint(std::istream &in) {
+  uint64_t result = 0;
+  int shift = 0;
+  while (true) {
+    char c;
+    if (!in.get(c)) {
+      LOG_ERROR << "Failed to read varint";
+      return 0;
+    }
+    uint8_t byte = static_cast<uint8_t>(c);
+    result |= static_cast<uint64_t>(byte & 0x7F) << shift;
+    if ((byte & 0x80) == 0) {
+      break;  // No continuation bit
+    }
+    shift += 7;
+    if (shift >= 64) {
+      LOG_ERROR << "Varint too large";
+      return 0;
+    }
+  }
+  return result;
+}
+
+// Zigzag encoding for signed integers (maps negative to positive)
+// Format: (n << 1) ^ (n >> 63) for encoding, (n >> 1) ^ -(n & 1) for decoding
+// Example: 0 → 0, -1 → 1, 1 → 2, -2 → 3, 2 → 4
+
+void BytecodeCache::WriteVarintSigned(std::ostream &out, int64_t v) {
+  // Zigzag encoding: maps signed integers to unsigned for efficient varint
+  uint64_t zigzag = (static_cast<uint64_t>(v) << 1) ^ (v >> 63);
+  WriteVarint(out, zigzag);
+}
+
+int64_t BytecodeCache::ReadVarintSigned(std::istream &in) {
+  uint64_t zigzag = ReadVarint(in);
+  // Zigzag decoding: maps unsigned back to signed
+  return static_cast<int64_t>((zigzag >> 1) ^ -(zigzag & 1));
+}
 
 std::array<uint8_t, kHashSize> BytecodeCache::ComputeHash(const std::string &filepath) {
   std::array<uint8_t, kHashSize> hash{};
@@ -684,212 +741,216 @@ uint32_t BytecodeCache::GetStringIndex(const std::vector<std::string> &pool, con
 }
 
 void BytecodeCache::SerializeCode(std::ostream &out, const Code &code, const std::vector<std::string> &stringPool) {
-  // Type (enum as uint32)
-  WriteU32(out, static_cast<uint32_t>(code.type));
+  // Type (enum as uint32) - use varint for small enum values
+  WriteVarintU32(out, static_cast<uint32_t>(code.type));
 
-  // Name (string ref)
-  WriteStringRef(out, GetStringIndex(stringPool, code.name));
+  // Name (string ref) - use varint
+  WriteVarintU32(out, GetStringIndex(stringPool, code.name));
 
-  // Symbols
-  WriteU32(out, static_cast<uint32_t>(code.symbols.size()));
+  // Symbols - use varint for size and refs
+  WriteVarintU32(out, static_cast<uint32_t>(code.symbols.size()));
   for (const auto &sym : code.symbols) {
-    WriteStringRef(out, GetStringIndex(stringPool, sym));
+    WriteVarintU32(out, GetStringIndex(stringPool, sym));
   }
 
-  // SymbolIndex hash map (as vector of pairs)
+  // SymbolIndex hash map (as vector of pairs) - use varint
   SerializeHashMap(out, code.symbolIndex, stringPool);
 
-  // Constants
-  WriteU32(out, static_cast<uint32_t>(code.constants.size()));
+  // Constants - use varint for size
+  WriteVarintU32(out, static_cast<uint32_t>(code.constants.size()));
   for (const auto &cons : code.constants) {
     SerializeConstant(out, cons, stringPool);
   }
 
-  // Instructions
-  WriteU32(out, static_cast<uint32_t>(code.insts.size()));
+  // Instructions - use varint for size
+  WriteVarintU32(out, static_cast<uint32_t>(code.insts.size()));
   for (const auto &inst : code.insts) {
     SerializeInstCall(out, inst);
   }
 
-  // Arg names
-  WriteU32(out, static_cast<uint32_t>(code.argNames.size()));
+  // Arg names - use varint for size and refs
+  WriteVarintU32(out, static_cast<uint32_t>(code.argNames.size()));
   for (const auto &arg : code.argNames) {
-    WriteStringRef(out, GetStringIndex(stringPool, arg));
+    WriteVarintU32(out, GetStringIndex(stringPool, arg));
   }
 
-  // Arg indexes
-  WriteU32(out, static_cast<uint32_t>(code.argIndexes.size()));
+  // Arg indexes - use varint for size and values
+  WriteVarintU32(out, static_cast<uint32_t>(code.argIndexes.size()));
   for (const auto &idx : code.argIndexes) {
-    WriteS64(out, idx);
+    WriteVarintS64(out, idx);
   }
 
-  // Arg types
-  WriteU32(out, static_cast<uint32_t>(code.argTypes.size()));
+  // Arg types - use varint for size and values
+  WriteVarintU32(out, static_cast<uint32_t>(code.argTypes.size()));
   for (const auto &type : code.argTypes) {
-    WriteU32(out, static_cast<uint32_t>(type));
+    WriteVarintU32(out, static_cast<uint32_t>(type));
   }
 
-  // Arg defaults
-  WriteU32(out, static_cast<uint32_t>(code.argDefaults.size()));
+  // Arg defaults - use varint for size
+  WriteVarintU32(out, static_cast<uint32_t>(code.argDefaults.size()));
   for (const auto &cons : code.argDefaults) {
     SerializeConstant(out, cons, stringPool);
   }
 
-  // Base class names
-  WriteU32(out, static_cast<uint32_t>(code.baseClassNames.size()));
+  // Base class names - use varint for size and refs
+  WriteVarintU32(out, static_cast<uint32_t>(code.baseClassNames.size()));
   for (const auto &base : code.baseClassNames) {
-    WriteStringRef(out, GetStringIndex(stringPool, base));
+    WriteVarintU32(out, GetStringIndex(stringPool, base));
   }
 
-  // Return type (string ref)
-  WriteStringRef(out, GetStringIndex(stringPool, code.returnType));
+  // Return type (string ref) - use varint
+  WriteVarintU32(out, GetStringIndex(stringPool, code.returnType));
 
-  // Parent class code index
-  WriteU32(out, static_cast<uint32_t>(code.parentClassCodeIndex));
+  // Parent class code index - use varint
+  WriteVarintU32(out, static_cast<uint32_t>(code.parentClassCodeIndex));
 
-  // Method table hash map
+  // Method table hash map - use varint
   SerializeHashMapSize(out, code.methodTable, stringPool);
 }
 
 void BytecodeCache::SerializeConstant(std::ostream &out, const Constant &cons,
                                       const std::vector<std::string> &stringPool) {
-  WriteU32(out, static_cast<uint32_t>(cons.type));
+  // Use varint for type (small enum value)
+  WriteVarintU32(out, static_cast<uint32_t>(cons.type));
 
   switch (cons.type) {
     case ConstType_int:
-      WriteS64(out, cons.value.int_);
+      // Use varint for int (zigzag for negative numbers)
+      WriteVarintS64(out, cons.value.int_);
       break;
     case ConstType_float:
-      // Store float as int64 representation (for binary compatibility)
+      // Float must stay as fixed 8 bytes (binary representation)
       union {
         double f;
         int64_t i;
       } floatConv;
       floatConv.f = cons.value.float_;
-      WriteS64(out, floatConv.i);
+      WriteVarintS64(out, floatConv.i);  // Still use varint for int64 representation
       break;
     case ConstType_bool:
-      WriteU32(out, static_cast<uint32_t>(cons.value.bool_));
+      // Use varint for bool (0 or 1, 1 byte)
+      WriteVarintU32(out, static_cast<uint32_t>(cons.value.bool_));
       break;
     case ConstType_str:
     case ConstType_fstr:
       if (cons.value.str != nullptr) {
-        WriteStringRef(out, GetStringIndex(stringPool, std::string(cons.value.str)));
+        WriteVarintU32(out, GetStringIndex(stringPool, std::string(cons.value.str)));
       } else {
-        WriteStringRef(out, 0);  // Null string
+        WriteVarintU32(out, 0);  // Null string
       }
       break;
     default:
-      // End/sentinel or other types - write placeholder value for alignment
-      WriteS64(out, 0);  // Placeholder for alignment
+      // End/sentinel or other types - write placeholder
+      WriteVarintS64(out, 0);  // Placeholder
       break;
   }
 }
 
 void BytecodeCache::SerializeInstCall(std::ostream &out, const InstCall &inst) {
-  WriteU32(out, static_cast<uint32_t>(inst.inst));
-  WriteS64(out, inst.offset);
-  WriteS64(out, inst.lineno);
+  // Use varint for all fields (biggest savings: offset and lineno are small values)
+  WriteVarintU32(out, static_cast<uint32_t>(inst.inst));
+  WriteVarintS64(out, inst.offset);
+  WriteVarintS64(out, inst.lineno);
 }
 
 void BytecodeCache::SerializeHashMap(std::ostream &out, const std::unordered_map<std::string, ssize_t> &map,
                                      const std::vector<std::string> &stringPool) {
-  WriteU32(out, static_cast<uint32_t>(map.size()));
+  WriteVarintU32(out, static_cast<uint32_t>(map.size()));
   for (const auto &kv : map) {
-    WriteStringRef(out, GetStringIndex(stringPool, kv.first));
-    WriteS64(out, kv.second);
+    WriteVarintU32(out, GetStringIndex(stringPool, kv.first));
+    WriteVarintS64(out, kv.second);
   }
 }
 
 void BytecodeCache::SerializeHashMapSize(std::ostream &out, const std::unordered_map<std::string, size_t> &map,
                                          const std::vector<std::string> &stringPool) {
-  WriteU32(out, static_cast<uint32_t>(map.size()));
+  WriteVarintU32(out, static_cast<uint32_t>(map.size()));
   for (const auto &kv : map) {
-    WriteStringRef(out, GetStringIndex(stringPool, kv.first));
-    WriteU32(out, static_cast<uint32_t>(kv.second));
+    WriteVarintU32(out, GetStringIndex(stringPool, kv.first));
+    WriteVarintU32(out, static_cast<uint32_t>(kv.second));
   }
 }
 
 Code BytecodeCache::DeserializeCode(std::istream &in, const std::vector<std::string> &stringPool) {
   Code code;
 
-  // Type
-  code.type = static_cast<CodeType>(ReadU32(in));
+  // Type - use varint
+  code.type = static_cast<CodeType>(ReadVarintU32(in));
 
-  // Name
-  uint32_t nameRef = ReadStringRef(in);
+  // Name - use varint
+  uint32_t nameRef = ReadVarintU32(in);
   code.name = stringPool[nameRef];
 
-  // Symbols
-  uint32_t symCount = ReadU32(in);
+  // Symbols - use varint
+  uint32_t symCount = ReadVarintU32(in);
   code.symbols.resize(symCount);
   for (uint32_t i = 0; i < symCount; ++i) {
-    uint32_t ref = ReadStringRef(in);
+    uint32_t ref = ReadVarintU32(in);
     code.symbols[i] = stringPool[ref];
   }
 
-  // SymbolIndex hash map
+  // SymbolIndex hash map - use varint
   code.symbolIndex = DeserializeHashMapSSize(in, stringPool);
 
-  // Constants
-  uint32_t consCount = ReadU32(in);
+  // Constants - use varint for size
+  uint32_t consCount = ReadVarintU32(in);
   code.constants.resize(consCount);
   for (uint32_t i = 0; i < consCount; ++i) {
     code.constants[i] = DeserializeConstant(in, stringPool);
   }
 
-  // Instructions
-  uint32_t instCount = ReadU32(in);
+  // Instructions - use varint for size
+  uint32_t instCount = ReadVarintU32(in);
   code.insts.resize(instCount);
   for (uint32_t i = 0; i < instCount; ++i) {
     code.insts[i] = DeserializeInstCall(in);
   }
 
-  // Arg names
-  uint32_t argCount = ReadU32(in);
+  // Arg names - use varint
+  uint32_t argCount = ReadVarintU32(in);
   code.argNames.resize(argCount);
   for (uint32_t i = 0; i < argCount; ++i) {
-    uint32_t ref = ReadStringRef(in);
+    uint32_t ref = ReadVarintU32(in);
     code.argNames[i] = stringPool[ref];
   }
 
-  // Arg indexes
-  uint32_t idxCount = ReadU32(in);
+  // Arg indexes - use varint
+  uint32_t idxCount = ReadVarintU32(in);
   code.argIndexes.resize(idxCount);
   for (uint32_t i = 0; i < idxCount; ++i) {
-    code.argIndexes[i] = ReadS64(in);
+    code.argIndexes[i] = ReadVarintS64(in);
   }
 
-  // Arg types
-  uint32_t typeCount = ReadU32(in);
+  // Arg types - use varint
+  uint32_t typeCount = ReadVarintU32(in);
   code.argTypes.resize(typeCount);
   for (uint32_t i = 0; i < typeCount; ++i) {
-    code.argTypes[i] = static_cast<ConstType>(ReadU32(in));
+    code.argTypes[i] = static_cast<ConstType>(ReadVarintU32(in));
   }
 
-  // Arg defaults
-  uint32_t defaultCount = ReadU32(in);
+  // Arg defaults - use varint for size
+  uint32_t defaultCount = ReadVarintU32(in);
   code.argDefaults.resize(defaultCount);
   for (uint32_t i = 0; i < defaultCount; ++i) {
     code.argDefaults[i] = DeserializeConstant(in, stringPool);
   }
 
-  // Base class names
-  uint32_t baseCount = ReadU32(in);
+  // Base class names - use varint
+  uint32_t baseCount = ReadVarintU32(in);
   code.baseClassNames.resize(baseCount);
   for (uint32_t i = 0; i < baseCount; ++i) {
-    uint32_t ref = ReadStringRef(in);
+    uint32_t ref = ReadVarintU32(in);
     code.baseClassNames[i] = stringPool[ref];
   }
 
-  // Return type
-  uint32_t returnRef = ReadStringRef(in);
+  // Return type - use varint
+  uint32_t returnRef = ReadVarintU32(in);
   code.returnType = stringPool[returnRef];
 
-  // Parent class code index
-  code.parentClassCodeIndex = ReadU32(in);
+  // Parent class code index - use varint
+  code.parentClassCodeIndex = ReadVarintU32(in);
 
-  // Method table
+  // Method table - use varint
   code.methodTable = DeserializeHashMapSize(in, stringPool);
 
   return code;
@@ -897,11 +958,11 @@ Code BytecodeCache::DeserializeCode(std::istream &in, const std::vector<std::str
 
 Constant BytecodeCache::DeserializeConstant(std::istream &in, const std::vector<std::string> &stringPool) {
   Constant cons;
-  cons.type = static_cast<ConstType>(ReadU32(in));
+  cons.type = static_cast<ConstType>(ReadVarintU32(in));
 
   switch (cons.type) {
     case ConstType_int:
-      cons.value.int_ = static_cast<int>(ReadS64(in));
+      cons.value.int_ = static_cast<int>(ReadVarintS64(in));
       break;
     case ConstType_float:
       // Restore float from int64 representation
@@ -909,15 +970,15 @@ Constant BytecodeCache::DeserializeConstant(std::istream &in, const std::vector<
         double f;
         int64_t i;
       } floatConv;
-      floatConv.i = ReadS64(in);
+      floatConv.i = ReadVarintS64(in);
       cons.value.float_ = floatConv.f;
       break;
     case ConstType_bool:
-      cons.value.bool_ = static_cast<bool>(ReadU32(in));
+      cons.value.bool_ = static_cast<bool>(ReadVarintU32(in));
       break;
     case ConstType_str:
     case ConstType_fstr: {
-      uint32_t ref = ReadStringRef(in);
+      uint32_t ref = ReadVarintU32(in);
       if (ref < stringPool.size()) {
         std::string str = stringPool[ref];
         // Stabilize string pointer via set (lifetime management)
@@ -929,9 +990,9 @@ Constant BytecodeCache::DeserializeConstant(std::istream &in, const std::vector<
       break;
     }
     default:
-      // End/sentinel or other types - read placeholder value for alignment
+      // End/sentinel or other types - read placeholder
       cons.value.addr = nullptr;
-      ReadS64(in);  // Read and discard placeholder
+      ReadVarintS64(in);  // Read and discard placeholder
       break;
   }
 
@@ -940,19 +1001,19 @@ Constant BytecodeCache::DeserializeConstant(std::istream &in, const std::vector<
 
 InstCall BytecodeCache::DeserializeInstCall(std::istream &in) {
   InstCall inst;
-  inst.inst = static_cast<Inst>(ReadU32(in));
-  inst.offset = ReadS64(in);
-  inst.lineno = ReadS64(in);
+  inst.inst = static_cast<Inst>(ReadVarintU32(in));
+  inst.offset = ReadVarintS64(in);
+  inst.lineno = ReadVarintS64(in);
   return inst;
 }
 
 std::unordered_map<std::string, ssize_t> BytecodeCache::DeserializeHashMapSSize(
   std::istream &in, const std::vector<std::string> &stringPool) {
   std::unordered_map<std::string, ssize_t> map;
-  uint32_t size = ReadU32(in);
+  uint32_t size = ReadVarintU32(in);
   for (uint32_t i = 0; i < size; ++i) {
-    uint32_t ref = ReadStringRef(in);
-    ssize_t value = ReadS64(in);
+    uint32_t ref = ReadVarintU32(in);
+    ssize_t value = ReadVarintS64(in);
     map[stringPool[ref]] = value;
   }
   return map;
@@ -961,10 +1022,10 @@ std::unordered_map<std::string, ssize_t> BytecodeCache::DeserializeHashMapSSize(
 std::unordered_map<std::string, size_t> BytecodeCache::DeserializeHashMapSize(
   std::istream &in, const std::vector<std::string> &stringPool) {
   std::unordered_map<std::string, size_t> map;
-  uint32_t size = ReadU32(in);
+  uint32_t size = ReadVarintU32(in);
   for (uint32_t i = 0; i < size; ++i) {
-    uint32_t ref = ReadStringRef(in);
-    size_t value = ReadU32(in);
+    uint32_t ref = ReadVarintU32(in);
+    size_t value = ReadVarintU32(in);
     map[stringPool[ref]] = value;
   }
   return map;

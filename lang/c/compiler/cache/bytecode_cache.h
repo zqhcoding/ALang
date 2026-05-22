@@ -139,6 +139,19 @@ class BytecodeCache {
   std::string ReadString(std::istream &in);
   uint32_t ReadStringRef(std::istream &in);
 
+  // Variable-length integer encoding (similar to protobuf varint)
+  // Small values use fewer bytes: <128 uses 1 byte, <16384 uses 2 bytes, etc.
+  void WriteVarint(std::ostream &out, uint64_t v);
+  uint64_t ReadVarint(std::istream &in);
+  void WriteVarintSigned(std::ostream &out, int64_t v);
+  int64_t ReadVarintSigned(std::istream &in);
+
+  // Convenience wrappers for common types
+  void WriteVarintU32(std::ostream &out, uint32_t v) { WriteVarint(out, v); }
+  uint32_t ReadVarintU32(std::istream &in) { return static_cast<uint32_t>(ReadVarint(in)); }
+  void WriteVarintS64(std::ostream &out, ssize_t v) { WriteVarintSigned(out, v); }
+  ssize_t ReadVarintS64(std::istream &in) { return static_cast<ssize_t>(ReadVarintSigned(in)); }
+
   // Compute content hash for validation
   std::array<uint8_t, kHashSize> ComputeHash(const std::string &filepath);
 

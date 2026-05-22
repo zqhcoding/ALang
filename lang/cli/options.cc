@@ -136,26 +136,26 @@ static error_t ParseOption(int key, char *arg, struct argp_state *state) {
       break;
 
     case 'e':
-      arguments->emit_c = true;
+      arguments->emitC = true;
       arguments->interpret = false; /* Disable VM when emitting C */
       break;
     case 'C':
-      arguments->compile_c = true;
+      arguments->compileC = true;
       break;
     case 'O':
-      arguments->c_output = arg;
+      arguments->cOutput = arg;
       break;
 
     case 1: /* --run-c special key */
-      arguments->run_c = true;
+      arguments->runC = true;
       break;
 
     case 2: /* --code option */
-      arguments->code_string = arg;
+      arguments->codeString = arg;
       break;
 
     case 'b': /* --bytecode-cache option */
-      arguments->bytecode_cache = strcmp(arg, "disable") == 0 || strcmp(arg, "0") == 0 ? false : true;
+      arguments->bytecodeCache = strcmp(arg, "disable") == 0 || strcmp(arg, "0") == 0 ? false : true;
       break;
 
     case ARGP_KEY_INIT:
@@ -174,7 +174,7 @@ static error_t ParseOption(int key, char *arg, struct argp_state *state) {
       break;
 
     case ARGP_KEY_END:
-      if (state->arg_num < 1 && arguments->code_string == nullptr) {
+      if (state->arg_num < 1 && arguments->codeString == nullptr) {
         /* Not enough arguments and no code string provided. */
         argp_usage(state);
       }
@@ -203,12 +203,12 @@ struct arguments GetOptions(int argc, char **argv) {
   arguments.interpret = true;
   arguments.timing = false;
   arguments.output = "?";
-  arguments.emit_c = false;
-  arguments.compile_c = false;
-  arguments.run_c = false;
-  arguments.c_output = nullptr;
-  arguments.code_string = nullptr;
-  arguments.bytecode_cache = true;  /* Default: enabled */
+  arguments.emitC = false;
+  arguments.compileC = false;
+  arguments.runC = false;
+  arguments.cOutput = nullptr;
+  arguments.codeString = nullptr;
+  arguments.bytecodeCache = true;  /* Default: enabled */
 
   argp_parse(&argp, argc, argv, 0, 0, &arguments);
   return arguments;

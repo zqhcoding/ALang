@@ -29,12 +29,12 @@ struct arguments {
   bool interpret;
   bool timing;      /* Print phase timing information */
   const char *output;
-  bool emit_c;       /* Emit C code */
-  bool compile_c;    /* Compile emitted C code */
-  bool run_c;        /* Run compiled executable */
-  const char *c_output;  /* C output filename */
-  const char *code_string;  /* Program code passed as string */
-  bool bytecode_cache;  /* Enable module bytecode caching (default: true) */
+  bool emitC;       /* Emit C code */
+  bool compileC;    /* Compile emitted C code */
+  bool runC;        /* Run compiled executable */
+  const char *cOutput;  /* C output filename */
+  const char *codeString;  /* Program code passed as string */
+  bool bytecodeCache;  /* Enable module bytecode caching (default: true) */
 };
 
 struct arguments GetOptions(int argc, char **argv);
