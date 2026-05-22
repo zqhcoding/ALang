@@ -504,8 +504,85 @@ void VM::InstPopTop(ssize_t offset) {
   CurrentStack().pop_back();
 }
 
-// cppcheck-suppress syntaxError
-BINARY_OP(Add, +)  // VM::InstBinaryAdd
+// Custom InstBinaryAdd: extends the BINARY_OP macro pattern with array support
+void VM::InstBinaryAdd(ssize_t offset) {
+  const auto &rhs = std::move(CurrentStack().back());
+  CurrentStack().pop_back();
+  const auto &lhs = std::move(CurrentStack().back());
+  CurrentStack().pop_back();
+  if (lhs.type == SlotInt && rhs.type == SlotInt) {
+    auto lhsVal = lhs.value.int_;
+    auto rhsVal = rhs.value.int_;
+    auto res = lhsVal + rhsVal;
+    Slot slot;
+    slot.type = SlotInt;
+    slot.value.int_ = res;
+    LOG_OUT << "result: " << ToString(lhs) << " + " << ToString(rhs) << " = " << ToString(slot);
+    CurrentStack().emplace_back(std::move(slot));
+  } else if (lhs.type == SlotFloat && rhs.type == SlotFloat) {
+    auto lhsVal = lhs.value.float_;
+    auto rhsVal = rhs.value.float_;
+    auto res = lhsVal + rhsVal;
+    Slot slot;
+    slot.type = SlotFloat;
+    slot.value.float_ = res;
+    LOG_OUT << "result: " << ToString(lhs) << " + " << ToString(rhs) << " = " << ToString(slot);
+    CurrentStack().emplace_back(std::move(slot));
+  } else if (lhs.type == SlotInt && rhs.type == SlotFloat) {
+    auto lhsVal = lhs.value.int_;
+    auto rhsVal = rhs.value.float_;
+    auto res = ((double)lhsVal) + rhsVal;
+    Slot slot;
+    slot.type = SlotFloat;
+    slot.value.float_ = res;
+    LOG_OUT << "result: " << ToString(lhs) << " + " << ToString(rhs) << " = " << ToString(slot);
+    CurrentStack().emplace_back(std::move(slot));
+  } else if (lhs.type == SlotFloat && rhs.type == SlotInt) {
+    auto lhsVal = lhs.value.float_;
+    auto rhsVal = rhs.value.int_;
+    auto res = lhsVal + ((double)rhsVal);
+    Slot slot;
+    slot.type = SlotFloat;
+    slot.value.float_ = res;
+    LOG_OUT << "result: " << ToString(lhs) << " + " << ToString(rhs) << " = " << ToString(slot);
+    CurrentStack().emplace_back(std::move(slot));
+  } else if (lhs.type == SlotObject && static_cast<Object *>(lhs.value.addr)->arrayData != nullptr) {
+    Object *srcObj = static_cast<Object *>(lhs.value.addr);
+    Array *srcData = srcObj->arrayData;
+    Object *newObj = objectPool_.NewObject("list", 0);
+    Array *newData = objectPool_.NewArray();
+    newObj->arrayData = newData;
+    newData->elements = srcData->elements;
+    if (rhs.type == SlotObject && static_cast<Object *>(rhs.value.addr)->arrayData != nullptr) {
+      Array *rhsData = static_cast<Object *>(rhs.value.addr)->arrayData;
+      newData->elements.insert(newData->elements.end(), rhsData->elements.begin(), rhsData->elements.end());
+    } else {
+      newData->elements.push_back(rhs);
+    }
+    Slot slot;
+    slot.type = SlotObject;
+    slot.value.addr = newObj;
+    LOG_OUT << "result: array + " << ToString(rhs) << " = array[" << newData->elements.size() << "]";
+    CurrentStack().emplace_back(std::move(slot));
+  } else if (lhs.type == SlotString || rhs.type == SlotString) {
+    std::stringstream ss;
+    GetSlotStr(lhs, ss);
+    GetSlotStr(rhs, ss);
+    Slot slot;
+    slot.type = SlotString;
+    const char *str = stringPool().Intern(std::move(ss.str()));
+    slot.value.str_ = str;
+    LOG_OUT << "result: " << ToString(lhs) << " + " << ToString(rhs) << " = " << ToString(slot);
+    CurrentStack().emplace_back(std::move(slot));
+  } else {
+    CompileMessage(LineString(),
+                   "error: only support int, float or string "
+                   "binary operation[+], but got {" +
+                     ToString(lhs) + ", " + ToString(rhs) + "}.");
+    exit(EXIT_FAILURE);
+  }
+}
+
 BINARY_OP(Sub, -)  // VM::InstBinarySub
 BINARY_OP(Mul, *)  // VM::InstBinaryMul
 BINARY_OP(Div, /)  // VM::InstBinaryDiv
@@ -566,6 +643,38 @@ void VM::InstBinaryMod(ssize_t offset) {
 // Unary operations
 UNARY_MINUS_OP()  // VM::InstUnaryMinus
 UNARY_NOT_OP()    // VM::InstUnaryNot
+
+// Unary tilde: list reverse (~arr)
+void VM::InstUnaryTilde(ssize_t offset) {
+  (void)offset;
+  if (CurrentStack().empty()) {
+    CompileMessage(LineString(), "error: stack is empty for unary tilde.");
+    exit(EXIT_FAILURE);
+  }
+  const auto &val = std::move(CurrentStack().back());
+  CurrentStack().pop_back();
+  if (val.type == SlotObject) {
+    Object *srcObj = static_cast<Object *>(val.value.addr);
+    if (srcObj->arrayData != nullptr) {
+      Array *srcData = srcObj->arrayData;
+      Object *newObj = objectPool_.NewObject("list", 0);
+      Array *newData = objectPool_.NewArray();
+      newObj->arrayData = newData;
+      newData->elements.reserve(srcData->elements.size());
+      for (auto it = srcData->elements.rbegin(); it != srcData->elements.rend(); ++it) {
+        newData->elements.push_back(*it);
+      }
+      Slot result;
+      result.type = SlotObject;
+      result.value.addr = newObj;
+      LOG_OUT << "unary tilde: ~" << ToString(val) << " = reversed array[" << newData->elements.size() << "]";
+      CurrentStack().emplace_back(std::move(result));
+      return;
+    }
+  }
+  CompileMessage(LineString(), "error: unary tilde only supports array/list, got: " + ToString(val));
+  exit(EXIT_FAILURE);
+}
 
 // Call a function or graph by function/graph slot and argument slots, and
 // create a new frame. The first(reverse stack) slot is function/graph object

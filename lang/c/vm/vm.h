@@ -336,6 +336,7 @@ class VM {
   void InstBinaryMod(ssize_t offset);
   void InstUnaryMinus(ssize_t offset);
   void InstUnaryNot(ssize_t offset);
+  void InstUnaryTilde(ssize_t offset);
   void InstCompare(ssize_t offset);
   void InstDoCall(ssize_t offset);
   void InstCallIntrin(ssize_t offset);

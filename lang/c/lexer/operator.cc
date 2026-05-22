@@ -27,6 +27,7 @@ NameToOpId _operators[] = {
   {"+=", OpId_AddAssign}, {"-=", OpId_SubAssign},  {"*=", OpId_MulAssign},  {"/=", OpId_DivAssign},
   {"%=", OpId_ModAssign}, {"=", OpId_Assign},      {"+", OpId_Add},         {"-", OpId_Sub},
   {"*", OpId_Mul},        {"/", OpId_Div},         {"%", OpId_Mod},
+  {"~", OpId_Tilde},
 };
 
 Token TraverseOpTable(const char *start) {

@@ -143,7 +143,7 @@ ExprPtr Parser::ParseUnary() {
   // Check for unary operators: - (minus) and not (LogicalNot)
   TokenConstPtr curTok = CurrentToken();
   if (curTok != nullptr && curTok->type == TokenType_Operator) {
-    if (curTok->data.op == OpId_Sub || curTok->data.op == OpId_LogicalNot) {
+    if (curTok->data.op == OpId_Sub || curTok->data.op == OpId_LogicalNot || curTok->data.op == OpId_Tilde) {
       TokenConstPtr op = GetToken();  // consume operator
       ExprPtr operand = ParseUnary();  // recursive for nested unary
       if (operand == nullptr) {

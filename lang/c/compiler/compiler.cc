@@ -1264,12 +1264,11 @@ bool Compiler::CompileFor(StmtConstPtr stmt) {
     return false;
   }
 
-  const auto &element = stmt->stmt.For.element;    // Loop variable (e.g., "i")
-  const auto &iterator = stmt->stmt.For.iterator;  // Array or range
+  const auto &element = stmt->stmt.For.element;
+  const auto &iterator = stmt->stmt.For.iterator;
   const auto len = stmt->stmt.For.len;
   const auto &body = stmt->stmt.For.body;
 
-  // Get element name
   if (element->type != ExprType_Name) {
     CompileMessage(parser_->filename(), stmt->lineStart, stmt->columnStart,
                    "error: for loop element must be a variable name");
@@ -1278,117 +1277,149 @@ bool Compiler::CompileFor(StmtConstPtr stmt) {
   const auto &elemName = *element->expr.Name.identifier;
   const auto lineno = element->lineStart;
 
-  // Add element variable to local symbol pool
   ssize_t elemIndex = FindSymbolIndex(elemName);
   if (elemIndex == -1) {
     elemIndex = AddSymbol(elemName);
   }
 
-  // Initialize counter index: i = 0
-  InstCall loadZero = {
-    .inst = Inst_LoadConst, .offset = static_cast<ssize_t>(constantPool(CurrentCodeIndex()).size()), .lineno = lineno};
-  Constant zeroConst;
-  zeroConst.type = ConstType_int;
-  zeroConst.value.int_ = 0;  // Pre-converted
-  constantPool(CurrentCodeIndex()).emplace_back(zeroConst);
-  AddInstruction(loadZero);
+  // Detect reversed iteration sugar: for v : ~arr
+  ExprConstPtr actualIterator = iterator;
+  bool isReversed = false;
+  if (iterator->type == ExprType_Unary && iterator->expr.Unary.op == OpId_Tilde) {
+    isReversed = true;
+    actualIterator = iterator->expr.Unary.operand;
+  }
 
-  // Store counter as hidden variable "__for_idx_<elemName>"
+  // Create hidden counter variable "__for_idx_<elemName>"
   std::string idxVarName = "__for_idx_" + elemName;
   ssize_t idxIndex = FindSymbolIndex(idxVarName);
   if (idxIndex == -1) {
     idxIndex = AddSymbol(idxVarName);
   }
-  InstCall storeIdx = {.inst = Inst_StoreLocal, .offset = idxIndex, .lineno = lineno};
-  AddInstruction(storeIdx);
+
+  // Initialize counter
+  if (isReversed) {
+    // idx = array.len - 1
+    CallExprHandler(actualIterator);
+    ssize_t lenSymIndex = FindSymbolIndex("len");
+    if (lenSymIndex == -1) {
+      lenSymIndex = AddSymbol("len");
+    }
+    InstCall loadAttr = {.inst = Inst_LoadAttr, .offset = lenSymIndex, .lineno = lineno};
+    AddInstruction(loadAttr);
+    InstCall loadOne = {
+      .inst = Inst_LoadConst, .offset = static_cast<ssize_t>(constantPool(CurrentCodeIndex()).size()), .lineno = lineno};
+    Constant oneConst2;
+    oneConst2.type = ConstType_int;
+    oneConst2.value.int_ = 1;
+    constantPool(CurrentCodeIndex()).emplace_back(oneConst2);
+    AddInstruction(loadOne);
+    InstCall subOne = {.inst = Inst_BinarySub, .offset = 0, .lineno = lineno};
+    AddInstruction(subOne);
+    InstCall storeIdxInit = {.inst = Inst_StoreLocal, .offset = idxIndex, .lineno = lineno};
+    AddInstruction(storeIdxInit);
+  } else {
+    // idx = 0
+    InstCall loadZero = {
+      .inst = Inst_LoadConst, .offset = static_cast<ssize_t>(constantPool(CurrentCodeIndex()).size()), .lineno = lineno};
+    Constant zeroConst;
+    zeroConst.type = ConstType_int;
+    zeroConst.value.int_ = 0;
+    constantPool(CurrentCodeIndex()).emplace_back(zeroConst);
+    AddInstruction(loadZero);
+    InstCall storeIdx = {.inst = Inst_StoreLocal, .offset = idxIndex, .lineno = lineno};
+    AddInstruction(storeIdx);
+  }
 
   // Loop start position
   const auto loopStartIndex = CurrentCode().insts.size();
 
-  // Check if index < array length
-  // Load index
+  // Check loop condition
   InstCall loadIdx = {.inst = Inst_LoadLocal, .offset = idxIndex, .lineno = lineno};
   AddInstruction(loadIdx);
-
-  // Load array
-  CallExprHandler(iterator);
-
-  // Get array length (stored as "len" attribute)
-  // Add "len" to symbol pool for LoadAttr offset
-  ssize_t lenSymIndex = FindSymbolIndex("len");
-  if (lenSymIndex == -1) {
-    lenSymIndex = AddSymbol("len");
+  if (isReversed) {
+    // idx >= 0
+    InstCall loadZeroCheck = {
+      .inst = Inst_LoadConst, .offset = static_cast<ssize_t>(constantPool(CurrentCodeIndex()).size()), .lineno = lineno};
+    Constant zeroConstCheck;
+    zeroConstCheck.type = ConstType_int;
+    zeroConstCheck.value.int_ = 0;
+    constantPool(CurrentCodeIndex()).emplace_back(zeroConstCheck);
+    AddInstruction(loadZeroCheck);
+    InstCall compare = {.inst = Inst_Compare, .offset = OpId_GreaterEqual, .lineno = lineno};
+    AddInstruction(compare);
+  } else {
+    // idx < array.len
+    CallExprHandler(iterator);
+    ssize_t lenSymIndex = FindSymbolIndex("len");
+    if (lenSymIndex == -1) {
+      lenSymIndex = AddSymbol("len");
+    }
+    InstCall loadAttr = {.inst = Inst_LoadAttr, .offset = lenSymIndex, .lineno = lineno};
+    AddInstruction(loadAttr);
+    InstCall compare = {.inst = Inst_Compare, .offset = OpId_LessThan, .lineno = lineno};
+    AddInstruction(compare);
   }
 
-  // Load attribute: array.len (array is on top of stack, attr name from symbol pool)
-  InstCall loadAttr = {.inst = Inst_LoadAttr, .offset = lenSymIndex, .lineno = lineno};
-  AddInstruction(loadAttr);
-
-  // Compare: index < len (use OpId_LessThan directly, not symbol pool index)
-  InstCall compare = {.inst = Inst_Compare, .offset = OpId_LessThan, .lineno = lineno};
-  AddInstruction(compare);
-
-  // Jump false if index >= len (exit loop)
   InstCall jumpFalseInst = {.inst = Inst_JumpFalse, .offset = 0, .lineno = lineno};
   AddInstruction(jumpFalseInst);
   const auto pendingJumpFalseIndex = CurrentCode().insts.size() - 1;
 
   // Load array element: array[index]
-  CallExprHandler(iterator);  // Load array
+  if (isReversed) {
+    CallExprHandler(actualIterator);
+  } else {
+    CallExprHandler(iterator);
+  }
   InstCall loadIdx2 = {.inst = Inst_LoadLocal, .offset = idxIndex, .lineno = lineno};
-  AddInstruction(loadIdx2);  // Load index
+  AddInstruction(loadIdx2);
   InstCall loadSubscript = {.inst = Inst_LoadSubscript, .offset = 0, .lineno = lineno};
   AddInstruction(loadSubscript);
 
-  // Store element in loop variable
   InstCall storeElem = {.inst = Inst_StoreLocal, .offset = elemIndex, .lineno = lineno};
   AddInstruction(storeElem);
 
-  // Push empty vectors for break/continue tracking
   pendingBreakJumps_.emplace_back(std::vector<size_t>());
   pendingContinueJumps_.emplace_back(std::vector<size_t>());
 
-  // Execute body
   for (size_t i = 0; i < len; ++i) {
     CallStmtHandler(body[i]);
   }
 
-  // Increment index: idx = idx + 1 (this is where continue jumps to)
+  // Update counter (this is where continue jumps to)
   const auto incrementIndex = CurrentCode().insts.size();
   InstCall loadIdx3 = {.inst = Inst_LoadLocal, .offset = idxIndex, .lineno = lineno};
   AddInstruction(loadIdx3);
-  InstCall loadOne = {
+  InstCall loadOneBC = {
     .inst = Inst_LoadConst, .offset = static_cast<ssize_t>(constantPool(CurrentCodeIndex()).size()), .lineno = lineno};
-  Constant oneConst;
-  oneConst.type = ConstType_int;
-  oneConst.value.int_ = 1;  // Pre-converted
-  constantPool(CurrentCodeIndex()).emplace_back(oneConst);
-  AddInstruction(loadOne);
-  InstCall addOne = {.inst = Inst_BinaryAdd, .offset = 0, .lineno = lineno};
-  AddInstruction(addOne);
+  Constant oneConstBC;
+  oneConstBC.type = ConstType_int;
+  oneConstBC.value.int_ = 1;
+  constantPool(CurrentCodeIndex()).emplace_back(oneConstBC);
+  AddInstruction(loadOneBC);
+  if (isReversed) {
+    InstCall decOne = {.inst = Inst_BinarySub, .offset = 0, .lineno = lineno};
+    AddInstruction(decOne);
+  } else {
+    InstCall incOne = {.inst = Inst_BinaryAdd, .offset = 0, .lineno = lineno};
+    AddInstruction(incOne);
+  }
   InstCall storeIdx2 = {.inst = Inst_StoreLocal, .offset = idxIndex, .lineno = lineno};
   AddInstruction(storeIdx2);
 
-  // Jump back to loop start
   InstCall jumpBack = {.inst = Inst_Jump, .offset = static_cast<ssize_t>(loopStartIndex), .lineno = lineno};
   AddInstruction(jumpBack);
 
-  // Set jump-false offset (exit loop)
   CurrentCode().insts[pendingJumpFalseIndex].offset = CurrentCode().insts.size();
 
-  // Patch all break jumps to exit the loop
   auto &breakJumps = pendingBreakJumps_.back();
   for (size_t jumpIdx : breakJumps) {
     CurrentCode().insts[jumpIdx].offset = CurrentCode().insts.size();
   }
-
-  // Patch all continue jumps to jump to increment section
   auto &continueJumps = pendingContinueJumps_.back();
   for (size_t jumpIdx : continueJumps) {
     CurrentCode().insts[jumpIdx].offset = incrementIndex;
   }
-
-  // Pop break/continue tracking vectors
   pendingBreakJumps_.pop_back();
   pendingContinueJumps_.pop_back();
 
@@ -1924,8 +1955,14 @@ bool Compiler::CompileUnary(ExprConstPtr expr) {
       break;
     }
     case OpId_LogicalNot: {
-      // Logical not: not x (need to check if this OpId exists)
+      // Logical not: not x
       InstCall call = {.inst = Inst_UnaryNot, .offset = 0, .lineno = lineno};
+      AddInstruction(call);
+      break;
+    }
+    case OpId_Tilde: {
+      // Unary tilde: ~x (list reverse)
+      InstCall call = {.inst = Inst_UnaryTilde, .offset = 0, .lineno = lineno};
       AddInstruction(call);
       break;
     }

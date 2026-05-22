@@ -36,5 +36,6 @@ OPERATOR(Sub)          // -
 OPERATOR(Mul)          // *
 OPERATOR(Div)          // /
 OPERATOR(Mod)          // %
+OPERATOR(Tilde)        // ~ (list reverse operator)
 OPERATOR(StdCin)       // <:
 OPERATOR(StdCout)      // >:
