@@ -269,7 +269,8 @@ bool BytecodeCache::Load(const std::string &cachePath, std::vector<Code> &codes,
 void BytecodeCache::ClearCache(const std::string &cacheDir) {
   // Remove all .alc files in directory
   std::string cmd = "rm -f " + cacheDir + "/*.alc 2>/dev/null";
-  system(cmd.c_str());
+  int ret = system(cmd.c_str());
+  (void)ret;
 }
 
 void BytecodeCache::Dump(const std::vector<Code> &codes) {

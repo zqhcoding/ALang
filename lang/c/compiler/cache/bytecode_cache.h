@@ -18,6 +18,7 @@
 #define __CACHE_BYTECODE_CACHE_H__
 
 #include <array>
+#include <cstdint>
 #include <fstream>
 #include <set>
 #include <string>
