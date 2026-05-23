@@ -52,7 +52,7 @@ get_cmd() {
         C)       echo "$SCRIPT_DIR/bench_${bench}_c" ;;
         C++)     echo "$SCRIPT_DIR/bench_${bench}_cpp" ;;
         Python)  echo "python3 $SCRIPT_DIR/bench_${bench}.py" ;;
-        A-Lang)  echo "$ALANG_BIN $SCRIPT_DIR/bench_${bench}.al" ;;
+        A-Lang)  echo "$ALANG_BIN --bytecode-cache=disable $SCRIPT_DIR/bench_${bench}.al" ;;
     esac
 }
 

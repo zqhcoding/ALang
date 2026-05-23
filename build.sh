@@ -15,13 +15,14 @@ usage()
   echo "       default off"
   echo "    -h Print usage"
   echo "    -i Enable increment building, default off"
-  echo "    -D Debug version, default release version"
+  echo "    -D Debug version (O0 + debug symbols), default Release version (O3)"
   echo "    -r Enable run tensor, default off"
 }
 
 default_options()
 {
     export RUN_TENSOR="-DENABLE_RUN_TENSOR=off"
+    export BUILD_TYPE="-DCMAKE_BUILD_TYPE=Release"
 }
 
 process_options()
@@ -31,7 +32,8 @@ process_options()
             D)
                 # Debug version or not.
                 # -D
-                export DEBUG="-DDEBUG=on";;
+                export DEBUG="-DDEBUG=on"
+                export BUILD_TYPE="-DCMAKE_BUILD_TYPE=Debug";;
             d)
                 # Enable log out for modules.
                 # -d lexer,parser,compiler,vm,ir,rt,py
@@ -57,8 +59,8 @@ process_options()
 
 default_options
 process_options $@
-LANG_CMAKE_ARGS="${LANG_CMAKE_ARGS} $DEBUG $DEBUG_LOG_OUT $RUN_TENSOR"
-PY_CMAKE_ARGS="${PY_CMAKE_ARGS} $DEBUG $DEBUG_LOG_OUT $RUN_TENSOR"
+LANG_CMAKE_ARGS="${LANG_CMAKE_ARGS} $BUILD_TYPE $DEBUG $DEBUG_LOG_OUT $RUN_TENSOR"
+PY_CMAKE_ARGS="${PY_CMAKE_ARGS} $BUILD_TYPE $DEBUG $DEBUG_LOG_OUT $RUN_TENSOR"
 
 
 ##################################################
