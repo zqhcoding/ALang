@@ -2099,6 +2099,7 @@ Result VM::Run(const std::vector<Argument> &args) {
     StartGraph(topCode);
     PrepareArguments(topFrame, args);
   }
+  frames_.reserve(64);
   frames_.emplace_back(std::move(topFrame));
   while (!frames_.empty()) {
     // Run in current frame.
