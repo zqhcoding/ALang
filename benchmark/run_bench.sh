@@ -7,7 +7,8 @@ set -e
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(dirname "$SCRIPT_DIR")"
 ALANG_BIN="$PROJECT_ROOT/build/lang/alang"
-RUNS=3  # Number of runs per benchmark (take median)
+WARMUP=1    # Warmup runs (not counted, for CPU cache预热)
+RUNS=5      # Measured runs (take median, more runs = more stable)
 
 BENCHMARKS=("loop" "fibonacci" "heavy" "string")
 
@@ -22,22 +23,27 @@ compile_native() {
 }
 
 # Run a benchmark multiple times and compute median time (ms)
+# Includes warmup runs to fill CPU cache and stabilize branch prediction
 run_bench() {
     local label="$1"
     local cmd="$2"
     local timeout_sec="$3"
     local times=""
 
+    # Warmup: run without measuring (stabilize CPU cache, branch prediction)
+    for i in $(seq 1 $WARMUP); do
+        timeout $timeout_sec $cmd > /dev/null 2>&1 || true
+    done
+
+    # Measured runs
     for i in $(seq 1 $RUNS); do
-        # Use bash builtin TIMEFORMAT to get just seconds (locale-independent)
         TIMEFORMAT='%R'
         local elapsed=$( { time timeout $timeout_sec $cmd > /dev/null 2>&1; } 2>&1 )
-        # elapsed is in seconds with decimal, convert to ms (integer)
         local ms_int=$( echo "$elapsed * 1000" | bc | cut -d. -f1 )
         times="$times $ms_int"
     done
 
-    # Compute median
+    # Compute median (most stable statistic for benchmarking)
     local sorted=$( echo $times | tr ' ' '\n' | sort -n | head -$RUNS )
     local mid=$(( RUNS / 2 + 1 ))
     local median=$( echo "$sorted" | sed -n "${mid}p" )
@@ -70,7 +76,7 @@ echo "  A-Lang Performance Benchmark Suite"
 echo "==============================================="
 echo "Date: $(date)"
 echo "A-Lang binary: $ALANG_BIN"
-echo "Runs per benchmark: $RUNS (median reported)"
+echo "Warmup: $WARMUP run, Measured: $RUNS runs (median reported)"
 echo ""
 
 # Check prerequisites
@@ -116,7 +122,7 @@ echo ""
 
 declare -A RESULTS
 
-echo "Running benchmarks (each takes $RUNS runs, reporting median)..."
+echo "Running benchmarks ($WARMUP warmup + $RUNS measured, reporting median)..."
 
 for bench in "${BENCHMARKS[@]}"; do
     tout=$( get_timeout "$bench" )
