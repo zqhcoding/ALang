@@ -281,7 +281,24 @@ void VM::InstStoreName(ssize_t offset) {
   const auto &name = LocalSyms()[offset];
   LOG_OUT << "offset: " << offset << ", name: " << name;
 
-  // Find the slot - this will resolve references via FindLoadedName
+  // Check inline cache first (fast path: direct vars access)
+  size_t pc = frame_->pc - 1;
+  uint64_t cacheKey = (static_cast<uint64_t>(frame_->code) << 32) | pc;
+  auto cacheIter = storeCache_.find(cacheKey);
+  if (cacheIter != storeCache_.end()) {
+    auto [frameDepth, varIndex, isVars] = cacheIter->second;
+    if (frameDepth >= 0 && frameDepth < static_cast<ssize_t>(frames_.size())) {
+      Frame &cachedFrame = frames_[frames_.size() - 1 - frameDepth];
+      if (isVars && varIndex >= 0 && varIndex < static_cast<ssize_t>(cachedFrame.vars.size())) {
+        cachedFrame.vars[varIndex] = std::move(CurrentStack().back());
+        CurrentStack().pop_back();
+        LOG_OUT << "store cache hit: depth=" << frameDepth << ", vars index=" << varIndex;
+        return;
+      }
+    }
+  }
+
+  // Cache miss - use full resolution
   Slot *slot = FindLoadedName(name);
   if (slot == nullptr) {
     // Not found - create new variable in current frame's names
@@ -291,6 +308,17 @@ void VM::InstStoreName(ssize_t offset) {
     // Found - store into the actual variable (already resolved if it was a reference)
     LOG_OUT << "found symbol: '" + name + "', storing value.";
     *slot = std::move(CurrentStack().back());
+
+    // Cache the location for future stores (only for vars slots, not names hash map)
+    for (ssize_t d = 0; d < static_cast<ssize_t>(frames_.size()); ++d) {
+      Frame &f = frames_[frames_.size() - 1 - d];
+      if (slot >= &f.vars[0] && slot < &f.vars[0] + f.vars.size()) {
+        ssize_t idx = static_cast<ssize_t>(slot - &f.vars[0]);
+        storeCache_[cacheKey] = {d, idx, true};
+        LOG_OUT << "store cached: depth=" << d << ", vars index=" << idx;
+        break;
+      }
+    }
   }
   CurrentStack().pop_back();
 }
