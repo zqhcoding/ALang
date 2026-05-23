@@ -757,6 +757,10 @@ void VM::InstDoCall(ssize_t offset) {
                             .pc = 0,
                             .slots = std::vector<Slot>(),
                             .vars = std::vector<Slot>{callCode.symbols.size()}};
+  // Build symbol index for O(1) name resolution in FindLoadedName
+  for (size_t i = 0; i < callCode.symbols.size(); ++i) {
+    newFuncFrame.symbolIndex[callCode.symbols[i]] = static_cast<ssize_t>(i);
+  }
   newFuncFrame.moduleObject = static_cast<Object *>(funcNameSlot.module_);
   if (funcNameSlot.closure_ != nullptr) {
     Object *closure = static_cast<Object *>(funcNameSlot.closure_);
@@ -1332,6 +1336,9 @@ void VM::InstNewObject(ssize_t offset) {
   initFrame.type = CodeClass;
   initFrame.code = classCodeIndex;
   initFrame.pc = 0;
+  for (size_t i = 0; i < classCode.symbols.size(); ++i) {
+    initFrame.symbolIndex[classCode.symbols[i]] = static_cast<ssize_t>(i);
+  }
 
   // Initialize vars with initArgs (bind by attribute order)
   // Use classCode.constants for default values if not provided
@@ -1640,6 +1647,9 @@ void VM::InstCallMethod(ssize_t offset) {
       callFrame.type = callCode.type;
       callFrame.code = callable.value.offset;
       callFrame.vars = std::vector<Slot>(callCode.symbols.size());
+      for (size_t i = 0; i < callCode.symbols.size(); ++i) {
+        callFrame.symbolIndex[callCode.symbols[i]] = static_cast<ssize_t>(i);
+      }
       callFrame.moduleObject = static_cast<Object *>(callable.module_);
       if (callable.closure_ != nullptr) {
         Object *closure = static_cast<Object *>(callable.closure_);
@@ -1688,6 +1698,9 @@ void VM::InstCallMethod(ssize_t offset) {
   methodFrame.type = CodeFunction;
   methodFrame.code = methodCodeIndex;
   methodFrame.vars = std::vector<Slot>(methodCode.symbols.size());
+  for (size_t i = 0; i < methodCode.symbols.size(); ++i) {
+    methodFrame.symbolIndex[methodCode.symbols[i]] = static_cast<ssize_t>(i);
+  }
 
   // Push 'this' (the object) as first argument
   methodFrame.vars[0] = objSlot;
@@ -1823,6 +1836,9 @@ void VM::InstCallMethodExplicit(ssize_t offset) {
   methodFrame.type = CodeFunction;
   methodFrame.code = methodCodeIndex;
   methodFrame.vars = std::vector<Slot>(methodCode.symbols.size());
+  for (size_t i = 0; i < methodCode.symbols.size(); ++i) {
+    methodFrame.symbolIndex[methodCode.symbols[i]] = static_cast<ssize_t>(i);
+  }
 
   // Push 'this' (the object) as first argument
   methodFrame.vars[0] = objSlot;
@@ -1905,6 +1921,9 @@ void VM::InstImportModule(ssize_t offset) {
   moduleFrame.code = moduleCodeIndex;
   moduleFrame.pc = 0;
   moduleFrame.vars = std::vector<Slot>(moduleCode.symbols.size());
+  for (size_t i = 0; i < moduleCode.symbols.size(); ++i) {
+    moduleFrame.symbolIndex[moduleCode.symbols[i]] = static_cast<ssize_t>(i);
+  }
   moduleFrame.moduleObject = namespaceObj;
   moduleFrame.returnModuleToCaller = true;
   moduleFrame.cacheModule = (pairCount == 0);
@@ -2005,12 +2024,11 @@ Slot *VM::FindLoadedName(const std::string &str) {
       }
       return slot;
     }
-    const auto &symbols = codes_[iter->code].symbols;
-    auto symIter = std::find(symbols.cbegin(), symbols.cend(), str);
-    if (symIter == symbols.cend()) {
+    auto symIdxIter = iter->symbolIndex.find(str);
+    if (symIdxIter == iter->symbolIndex.end()) {
       continue;
     }
-    auto index = static_cast<size_t>(std::distance(symbols.cbegin(), symIter));
+    auto index = static_cast<size_t>(symIdxIter->second);
     if (index < iter->vars.size() && iter->vars[index].type != SlotInvalid && iter->vars[index].type != SlotEnd) {
       return &iter->vars[index];
     }
@@ -2125,6 +2143,9 @@ Result VM::Run(const std::vector<Argument> &args) {
                         .pc = 0,
                         .slots = std::vector<Slot>(),
                         .vars = std::vector<Slot>{topCode.symbols.size()}};
+  for (size_t i = 0; i < topCode.symbols.size(); ++i) {
+    topFrame.symbolIndex[topCode.symbols[i]] = static_cast<ssize_t>(i);
+  }
   if (singleFunctionMode_) {
     StartGraph(topCode);
     PrepareArguments(topFrame, args);

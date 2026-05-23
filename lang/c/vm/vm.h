@@ -102,6 +102,7 @@ struct Frame {
   std::vector<Slot> slots;                      // Slot stack.
   std::vector<Slot> vars;                       // Variables by offset.
   std::unordered_map<std::string, Slot> names;  // Name map.
+  std::unordered_map<std::string, ssize_t> symbolIndex;  // O(1) symbol lookup (instead of linear scan)
   Object *moduleObject{nullptr};
   bool returnModuleToCaller{false};
   bool cacheModule{false};
