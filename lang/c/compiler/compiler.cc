@@ -198,6 +198,16 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
     // Regular variable assignment: name = value
     const auto &targetName = *target->expr.Name.identifier;
 
+    // First try local symbol pool (current scope)
+    // But exclude symbols from outer scopes that were added for closure access
+    auto localIndex = FindSymbolIndex(targetName);
+    if (localIndex != -1 && outerScopeSymbols_.find(targetName) == outerScopeSymbols_.end()) {
+      InstCall call = {.inst = Inst_StoreLocal, .offset = localIndex, .lineno = lineno};
+      LOG_OUT << "name: " << targetName << ", local store index: " << call.offset;
+      AddInstruction(call);
+      return true;
+    }
+
     // Check if this is a closure variable (defined in parent scope)
     size_t foundCodeIndex;
     int depth;
@@ -222,12 +232,11 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
       return true;
     }
 
-    // Local variable assignment
-    const auto index = FindSymbolIndex(targetName);
+    // New local variable assignment (not yet in symbol pool)
     InstCall call = {.inst = Inst_StoreLocal,
-                     .offset = (index == -1 ? static_cast<ssize_t>(symbolPool(CurrentCodeIndex()).size()) : index),
+                     .offset = (localIndex == -1 ? static_cast<ssize_t>(symbolPool(CurrentCodeIndex()).size()) : localIndex),
                      .lineno = lineno};
-    if (index == -1) {  // Not used before.
+    if (localIndex == -1) {  // Not used before.
       AddSymbol(targetName);
     }
     LOG_OUT << "name: " << targetName << ", index: " << call.offset;
@@ -2941,7 +2950,10 @@ ssize_t Compiler::FindSymbolInScopeChain(const std::string &name, size_t &foundC
 
   LOG_OUT << "FindSymbolInScopeChain: searching '" << name << "' in " << scopeChain.size() << " scopes";
 
-  // Search from innermost (current) to outermost (root)
+  // Search from outermost (root) to innermost (current)
+  // scopeChain[0] = innermost (current), scopeChain.back() = outermost (root)
+  // rbegin = outermost, rend = innermost
+  // depth=0 = outermost scope, depth increases toward current scope
   depth = 0;
   for (auto i = scopeChain.rbegin(); i != scopeChain.rend(); ++i) {
     size_t codeIndex = *i;
