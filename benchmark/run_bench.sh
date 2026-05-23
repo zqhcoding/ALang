@@ -7,8 +7,40 @@ set -e
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(dirname "$SCRIPT_DIR")"
 ALANG_BIN="$PROJECT_ROOT/build/lang/alang"
-WARMUP=1    # Warmup runs (not counted, for CPU cache预热)
-RUNS=5      # Measured runs (take median, more runs = more stable)
+WARMUP=3    # Warmup runs (stabilize CPU cache, branch prediction, NUMA locality)
+RUNS=7      # Measured runs (take median, more runs = more stable)
+
+# CPU isolation: bind benchmark processes to reduce noise from scheduler
+# migration, context switches, and NUMA remote memory access.
+# Strategy: auto-detect best core based on NUMA topology.
+#   - If numactl available: pin to first core of first NUMA node (local memory)
+#   - If only taskset available: pin to core 0
+#   - Override via: PIN_CORE=N bash benchmark/run_bench.sh
+#   - Disable pinning: NO_PIN=1 bash benchmark/run_bench.sh
+PIN_CMD=""
+if [ "${NO_PIN:-0}" = "1" ]; then
+    echo "CPU pinning: disabled (NO_PIN=1)"
+elif [ -n "${PIN_CORE:-}" ]; then
+    # User-specified core
+    if command -v taskset &> /dev/null; then
+        PIN_CMD="taskset -c $PIN_CORE"
+        echo "CPU pinning: using core $PIN_CORE (user-specified)"
+    else
+        echo "CPU pinning: taskset not available, skipping"
+    fi
+elif command -v numactl &> /dev/null; then
+    # Auto-detect: use first core of first NUMA node for local memory access
+    FIRST_NUMA_NODE=$(numactl --hardware | grep "^available:" | sed 's/[()]/ /g' | awk '{print $4}' | cut -d- -f1 | cut -d, -f1)
+    FIRST_CORE=$(numactl --hardware | awk "/^node ${FIRST_NUMA_NODE} cpus:/ {print \$4}")
+    PIN_CMD="numactl --cpunodebind=$FIRST_NUMA_NODE --membind=$FIRST_NUMA_NODE taskset -c $FIRST_CORE"
+    echo "CPU pinning: NUMA node $FIRST_NUMA_NODE, core $FIRST_CORE (auto-detected)"
+elif command -v taskset &> /dev/null; then
+    # Fallback: taskset to core 0
+    PIN_CMD="taskset -c 0"
+    echo "CPU pinning: core 0 (taskset, no NUMA)"
+else
+    echo "CPU pinning: numactl/taskset not available, running without pinning"
+fi
 
 BENCHMARKS=("loop" "fibonacci" "heavy" "string")
 
@@ -24,21 +56,22 @@ compile_native() {
 
 # Run a benchmark multiple times and compute median time (ms)
 # Includes warmup runs to fill CPU cache and stabilize branch prediction
+# Uses CPU pinning (taskset) to reduce scheduler noise
 run_bench() {
     local label="$1"
     local cmd="$2"
     local timeout_sec="$3"
     local times=""
 
-    # Warmup: run without measuring (stabilize CPU cache, branch prediction)
+    # Warmup: run without measuring (stabilize CPU cache, branch prediction, core migration)
     for i in $(seq 1 $WARMUP); do
-        timeout $timeout_sec $cmd > /dev/null 2>&1 || true
+        timeout $timeout_sec $PIN_CMD $cmd > /dev/null 2>&1 || true
     done
 
-    # Measured runs
+    # Measured runs (pinned to reduce noise)
     for i in $(seq 1 $RUNS); do
         TIMEFORMAT='%R'
-        local elapsed=$( { time timeout $timeout_sec $cmd > /dev/null 2>&1; } 2>&1 )
+        local elapsed=$( { time timeout $timeout_sec $PIN_CMD $cmd > /dev/null 2>&1; } 2>&1 )
         local ms_int=$( echo "$elapsed * 1000" | bc | cut -d. -f1 )
         times="$times $ms_int"
     done
@@ -76,7 +109,8 @@ echo "  A-Lang Performance Benchmark Suite"
 echo "==============================================="
 echo "Date: $(date)"
 echo "A-Lang binary: $ALANG_BIN"
-echo "Warmup: $WARMUP run, Measured: $RUNS runs (median reported)"
+echo "Warmup: $WARMUP runs, Measured: $RUNS runs (median reported)"
+echo "Pinning strategy: $PIN_CMD (override: PIN_CORE=N or NO_PIN=1)"
 echo ""
 
 # Check prerequisites
@@ -101,12 +135,12 @@ echo "---------------------------------------------"
 
 for bench in "${BENCHMARKS[@]}"; do
     tout=$( get_timeout "$bench" )
-    ref=$( timeout $tout "$SCRIPT_DIR/bench_${bench}_c" 2>/dev/null )
+    ref=$( timeout $tout $PIN_CMD "$SCRIPT_DIR/bench_${bench}_c" 2>/dev/null )
     echo "  $bench (C reference): $ref"
 
     for lang in "C++" "Python" "A-Lang"; do
         cmd=$( get_cmd "$bench" "$lang" )
-        output=$( timeout $tout $cmd 2>/dev/null )
+        output=$( timeout $tout $PIN_CMD $cmd 2>/dev/null )
         if [ "$output" != "$ref" ]; then
             echo "    WARNING: $bench/$lang output mismatch! Got: $output"
         fi
