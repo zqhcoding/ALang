@@ -137,7 +137,7 @@ Slot VM::ConvertConstType(ConstType type, const std::string &value) {
     }
     case ConstType_tensor: {
       slot.type = SlotTensor;
-      slot.tensor_ = nullptr;  // TODO(xmoqian): convert string value to tensor value later.
+      slot.ext.tensor_ = nullptr;  // TODO(xmoqian): convert string value to tensor value later.
       return slot;
     }
     default:
@@ -753,9 +753,9 @@ void VM::InstDoCall(ssize_t offset) {
 
   // Create new function/graph frame from pool (reuses symbolIndex if cached).
   auto newFuncFrame = AcquireFrame(funcNameSlot.value.offset);
-  newFuncFrame.moduleObject = static_cast<Object *>(funcNameSlot.module_);
-  if (funcNameSlot.closure_ != nullptr) {
-    Object *closure = static_cast<Object *>(funcNameSlot.closure_);
+  newFuncFrame.moduleObject = static_cast<Object *>(funcNameSlot.ext.funcExt_.module_);
+  if (funcNameSlot.ext.funcExt_.closure_ != nullptr) {
+    Object *closure = static_cast<Object *>(funcNameSlot.ext.funcExt_.closure_);
     newFuncFrame.names = closure->attrs;
   }
 
@@ -901,7 +901,7 @@ void VM::InstCallIntrin(ssize_t offset) {
     case intrinsic::IntrinsicType_tensor: {
       auto tensor = graphExecutor().AddTensor();
       resultSlot.type = SlotTensor;
-      resultSlot.tensor_ = tensor;
+      resultSlot.ext.tensor_ = tensor;
       break;
     }
     case intrinsic::IntrinsicType_print: {
@@ -946,7 +946,7 @@ void VM::InstCallOps(ssize_t offset) {
     for (size_t i = 0; i < argsSize; ++i) {
       const auto &arg = CurrentStack()[argStartIndex + i];
       LOG_OUT << "Add input " << ToString(arg);
-      inputs.emplace_back((tensor::DATensor *)arg.tensor_);
+      inputs.emplace_back((tensor::DATensor *)arg.ext.tensor_);
     }
 
     // Erase all arguments.
@@ -959,7 +959,7 @@ void VM::InstCallOps(ssize_t offset) {
   LOG_OUT << "Call ops." << ops::ToStr(opsNameSlot.value.op);
   auto tensor = graphExecutor().AddTensor(opsNameSlot.value.op, inputs);
   Slot tensorSlot{.type = SlotTensor};
-  tensorSlot.tensor_ = tensor;
+  tensorSlot.ext.tensor_ = tensor;
   CurrentStack().emplace_back(std::move(tensorSlot));
 }
 
@@ -981,8 +981,8 @@ void VM::InstReturnVal(ssize_t offset) {
     Slot slot = std::move(CurrentStack().back());
 
     // If returning a function with closure, convert references to values (extend lifetime)
-    if (slot.type == SlotFunction && slot.closure_ != nullptr) {
-      Object *closure = static_cast<Object *>(slot.closure_);
+    if (slot.type == SlotFunction && slot.ext.funcExt_.closure_ != nullptr) {
+      Object *closure = static_cast<Object *>(slot.ext.funcExt_.closure_);
       // Convert all reference slots to their actual values (copy instead of pointer)
       for (auto &attr : closure->attrs) {
         if (attr.second.type == SlotRefName) {
@@ -1039,8 +1039,8 @@ void VM::InstDefineFunc(ssize_t offset) {
   LOG_OUT << "offset: " << offset << ", function: " << func.name;
   Slot funcSlot{.type = SlotFunction};
   funcSlot.value.offset = offset;
-  funcSlot.module_ = frame_->moduleObject;
-  funcSlot.closure_ = nullptr;
+  funcSlot.ext.funcExt_.module_ = frame_->moduleObject;
+  funcSlot.ext.funcExt_.closure_ = nullptr;
   if (frame_->type != CodeModule) {
     // Create closure with references to parent frame variables (not copies)
     Object *closure = objectPool_.NewObject("@closure", frame_->code);
@@ -1059,7 +1059,7 @@ void VM::InstDefineFunc(ssize_t offset) {
       refSlot.value.addr = &nameSlot.second;  // Pointer to original slot
       closure->attrs[nameSlot.first] = refSlot;
     }
-    funcSlot.closure_ = closure;
+    funcSlot.ext.funcExt_.closure_ = closure;
   }
   CurrentStack().emplace_back(std::move(funcSlot));
 }
@@ -1071,7 +1071,7 @@ void VM::InstDefineGraph(ssize_t offset) {
   LOG_OUT << "offset: " << offset << ", graph: " << graph.name;
   Slot graphSlot{.type = SlotGraph};
   graphSlot.value.offset = offset;
-  graphSlot.module_ = frame_->moduleObject;
+  graphSlot.ext.funcExt_.module_ = frame_->moduleObject;
   CurrentStack().emplace_back(std::move(graphSlot));
 }
 
@@ -1080,7 +1080,7 @@ void VM::InstDefineModule(ssize_t offset) {
   LOG_OUT << "offset: " << offset << ", module: " << module.name;
   Slot moduleSlot{.type = SlotModule};
   moduleSlot.value.offset = offset;
-  moduleSlot.module_ = nullptr;
+  moduleSlot.ext.funcExt_.module_ = nullptr;
   CurrentStack().emplace_back(std::move(moduleSlot));
 }
 
@@ -1286,7 +1286,7 @@ void VM::InstDefineClass(ssize_t offset) {
   Slot classSlot;
   classSlot.type = SlotClass;
   classSlot.value.offset = offset;
-  classSlot.module_ = frame_->moduleObject;
+  classSlot.ext.funcExt_.module_ = frame_->moduleObject;
   CurrentStack().emplace_back(std::move(classSlot));
 }
 
@@ -1632,9 +1632,9 @@ void VM::InstCallMethod(ssize_t offset) {
     if (attrIter != obj->attrs.end() && (attrIter->second.type == SlotFunction || attrIter->second.type == SlotGraph)) {
       const Slot callable = attrIter->second;
       Frame callFrame = AcquireFrame(callable.value.offset);
-      callFrame.moduleObject = static_cast<Object *>(callable.module_);
-      if (callable.closure_ != nullptr) {
-        Object *closure = static_cast<Object *>(callable.closure_);
+      callFrame.moduleObject = static_cast<Object *>(callable.ext.funcExt_.module_);
+      if (callable.ext.funcExt_.closure_ != nullptr) {
+        Object *closure = static_cast<Object *>(callable.ext.funcExt_.closure_);
         callFrame.names = closure->attrs;
       }
 
@@ -1938,8 +1938,8 @@ void VM::ConvertClosureReferencesOnStore() {
     return;
   }
   Slot &slot = CurrentStack().back();
-  if (slot.type == SlotFunction && slot.closure_ != nullptr) {
-    Object *closure = static_cast<Object *>(slot.closure_);
+  if (slot.type == SlotFunction && slot.ext.funcExt_.closure_ != nullptr) {
+    Object *closure = static_cast<Object *>(slot.ext.funcExt_.closure_);
     // Convert all reference slots to their actual values
     for (auto &attr : closure->attrs) {
       if (attr.second.type == SlotRefName) {
@@ -2132,7 +2132,7 @@ void VM::AddGraphParameter(const Code &code, const Slot &arg) {
   // If call a graph.
   if (code.type == CodeGraph) {
     LOG_OUT << "Add parameter " << ToString(arg);
-    graphExecutor().AddParameter((tensor::DATensor *)arg.tensor_);
+    graphExecutor().AddParameter((tensor::DATensor *)arg.ext.tensor_);
   }
 }
 
@@ -2226,7 +2226,7 @@ Result VM::Run(const std::vector<Argument> &args) {
       Slot namespaceSlot;
       namespaceSlot.type = SlotObject;
       namespaceSlot.value.addr = frame_->moduleObject;
-      namespaceSlot.module_ = nullptr;
+      namespaceSlot.ext.funcExt_.module_ = nullptr;
       if (frame_->cacheModule) {
         moduleCache_[frame_->code] = namespaceSlot;
       }

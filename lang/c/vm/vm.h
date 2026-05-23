@@ -74,9 +74,16 @@ struct Slot {
     ops::Op op;
     intrinsic::IntrinsicType intr;
   } value;
-  void *tensor_;
-  void *module_;
-  void *closure_;
+  // Extension fields: mutually exclusive between SlotTensor and callable types.
+  // SlotTensor uses ext.tensor_, SlotFunction/Graph/Class/Module use ext.funcExt_.
+  // All other types (Int, Float, String, Bool, etc.) never use ext.
+  union {
+    void *tensor_;  // SlotTensor: pointer to DATensor
+    struct {
+      void *module_;   // SlotFunction/Graph/Class: pointer to module Object
+      void *closure_;  // SlotFunction: pointer to closure Object (nullptr for module-level)
+    } funcExt_;
+  } ext;
 };
 
 // Array: contiguous storage for list elements (optimized vs hash table)
@@ -228,7 +235,7 @@ inline void GetSlotStr(const Slot &slot, std::stringstream &ss) {
       break;
     }
     case SlotTensor: {
-      ss << "tensor:" << slot.tensor_;
+      ss << "tensor:" << slot.ext.tensor_;
       break;
     }
     case SlotOps: {

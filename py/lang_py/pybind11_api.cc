@@ -52,7 +52,7 @@ std::vector<Argument> DALangPy::ConvertPyArgs(const py::tuple &args) {
       // get tensor data from ms tensor
       void *data = (void *)arg.ptr();
       auto tensor = callable_->graphExecutor().AddTensor(lang::tensor::Type_F32, 0, {0}, data);
-      argument.tensor_ = (void *)tensor;
+      argument.ext.tensor_ = (void *)tensor;
       arguments.emplace_back(std::move(argument));
     }
   }
