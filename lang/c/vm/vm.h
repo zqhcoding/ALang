@@ -398,6 +398,10 @@ class VM {
 
   void PrepareArguments(Frame &topFrame, const std::vector<Argument> &args);
 
+  // Frame pool helpers
+  Frame AcquireFrame(size_t codeIndex);  // Get a recycled frame from pool, or create new
+  void RecycleFrame(Frame &&frame);      // Clear and return frame to pool
+
   std::vector<Slot> &CurrentStack();
   std::vector<Slot> &LocalVars();
   std::vector<Slot> &GlobalVars();
@@ -462,6 +466,12 @@ class VM {
   ObjectPool objectPool_;
 
   std::vector<Frame> frames_;  // Block, function or module stack.
+
+  // Frame pool: recycled frames to avoid per-call malloc/free overhead.
+  // Key = code index, value = vector of cleared frames previously used for that code.
+  // Cached frames retain their symbolIndex hash map (same symbols as the code),
+  // eliminating rebuild overhead on reuse.
+  std::unordered_map<size_t, std::vector<Frame>> framePool_;
 
   Frame *frame_;
 
