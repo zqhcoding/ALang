@@ -254,6 +254,32 @@ inline std::string ToString(const Slot &slot) {
   return ss.str();
 }
 
+// Fast string helpers for concatenation (avoid stringstream overhead)
+inline size_t GetSlotStrLen(const Slot &slot) {
+  switch (slot.type) {
+    case SlotBool:   return (slot.value.bool_ ? 4 : 5);  // "true" or "false"
+    case SlotInt:    return std::to_string(slot.value.int_).size();
+    case SlotFloat:  return 24;  // conservative estimate for double string
+    case SlotString: return strlen(slot.value.str_);
+    default:         return 16;  // conservative
+  }
+}
+
+inline void AppendSlotStr(const Slot &slot, std::string &result) {
+  switch (slot.type) {
+    case SlotBool:   result += (slot.value.bool_ ? "true" : "false"); break;
+    case SlotInt:    result += std::to_string(slot.value.int_); break;
+    case SlotFloat: {
+      std::stringstream ss;
+      ss << std::setprecision(std::numeric_limits<double>::max_digits10) << slot.value.float_;
+      result += ss.str();
+      break;
+    }
+    case SlotString: result += slot.value.str_; break;
+    default:         result += "<unknown>"; break;
+  }
+}
+
 class StringPool {
  public:
   const char *Intern(const char *str) { return stringPool_.emplace(str).first->c_str(); }
@@ -261,8 +287,16 @@ class StringPool {
   const char *Intern(const std::string &str) { return stringPool_.emplace(str).first->c_str(); }
   const char *Intern(const std::string &&str) { return stringPool_.emplace(std::move(str)).first->c_str(); }
 
+  // Store a unique runtime string without deduplication check (no hash lookup).
+  // Use for concatenation results that are always unique - saves O(N) hash computation.
+  const char *StoreUnique(std::string &&str) {
+    runtimeStrings_.emplace_back(std::move(str));
+    return runtimeStrings_.back().c_str();
+  }
+
  private:
-  std::unordered_set<std::string> stringPool_;  // Hash table O(1) vs tree O(log n)
+  std::unordered_set<std::string> stringPool_;  // Deduplicated strings (constants, identifiers)
+  std::vector<std::string> runtimeStrings_;     // Unique runtime strings (no dedup needed)
 };
 
 class ObjectPool {
@@ -505,12 +539,13 @@ class VM {
         CompileMessage(LineString(), "error: only support '+' for string operation.");                               \
         exit(EXIT_FAILURE);                                                                                          \
       }                                                                                                              \
-      std::stringstream ss;                                                                                          \
-      GetSlotStr(lhs, ss);                                                                                           \
-      GetSlotStr(rhs, ss);                                                                                           \
+      std::string result;                                                                                            \
+      result.reserve(GetSlotStrLen(lhs) + GetSlotStrLen(rhs));                                                       \
+      AppendSlotStr(lhs, result);                                                                                    \
+      AppendSlotStr(rhs, result);                                                                                    \
       Slot slot;                                                                                                     \
       slot.type = SlotString;                                                                                        \
-      const char *str = stringPool().Intern(std::move(ss.str()));                                                    \
+      const char *str = stringPool().StoreUnique(std::move(result));                                                 \
       slot.value.str_ = str;                                                                                         \
       LOG_OUT << "result: " << ToString(lhs) << ' ' << #OpSymbol << ' ' << ToString(rhs) << " = " << ToString(slot); \
       CurrentStack().emplace_back(std::move(slot));                                                                  \

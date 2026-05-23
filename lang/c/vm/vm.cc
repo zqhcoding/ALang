@@ -593,12 +593,14 @@ void VM::InstBinaryAdd(ssize_t offset) {
     LOG_OUT << "result: array + " << ToString(rhs) << " = array[" << newData->elements.size() << "]";
     CurrentStack().emplace_back(std::move(slot));
   } else if (lhs.type == SlotString || rhs.type == SlotString) {
-    std::stringstream ss;
-    GetSlotStr(lhs, ss);
-    GetSlotStr(rhs, ss);
+    // Direct concatenation without stringstream or interning hash lookup
+    std::string result;
+    result.reserve(GetSlotStrLen(lhs) + GetSlotStrLen(rhs));
+    AppendSlotStr(lhs, result);
+    AppendSlotStr(rhs, result);
     Slot slot;
     slot.type = SlotString;
-    const char *str = stringPool().Intern(std::move(ss.str()));
+    const char *str = stringPool().StoreUnique(std::move(result));
     slot.value.str_ = str;
     LOG_OUT << "result: " << ToString(lhs) << " + " << ToString(rhs) << " = " << ToString(slot);
     CurrentStack().emplace_back(std::move(slot));
