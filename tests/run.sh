@@ -1,7 +1,10 @@
 #!/bin/bash
 # Run all tests in the tests directory
 # Usage: bash tests/run.sh [options]
-#   By default, runs two rounds: without cache then with cache, to guard both paths.
+#   By default, runs 3 rounds to guard all paths:
+#     Round 1: --bytecode-cache=disable (no cache, compile every time)
+#     Round 2: cache creation (first run, compile and save cache)
+#     Round 3: cache loading (second run, load from cache, skip compile)
 #   Use --single to run only one round (default cache behavior).
 #   Other options are passed directly to alang.
 set -e
@@ -17,7 +20,7 @@ if [ -z "$ALANG_BIN" ]; then
 fi
 
 # Parse our own flags, pass the rest to alang
-RUN_MODE="dual"  # dual: two rounds (no-cache + cache); single: one round
+RUN_MODE="triple"  # triple: 3 rounds; single: 1 round
 ALANG_OPTS=""
 for arg in "$@"; do
     if [ "$arg" = "--single" ]; then
@@ -93,48 +96,49 @@ run_test_round() {
     ROUND_PASSED=$passed_tests
 }
 
-if [ "$RUN_MODE" = "dual" ]; then
-    # Round 1: Without cache (compile from source every time)
+if [ "$RUN_MODE" = "triple" ]; then
+    # Round 1: No cache - compile from source every time
     rm -rf "$PROJECT_ROOT/.alc"
-    run_test_round "Round 1: Without Cache" "--bytecode-cache=disable"
-    no_cache_failed="$ROUND_FAILED"
-    no_cache_total="$ROUND_TOTAL"
-    no_cache_passed="$ROUND_PASSED"
+    run_test_round "Round 1: No Cache (--bytecode-cache=disable)" "--bytecode-cache=disable"
+    r1_passed="$ROUND_PASSED"
+    r1_total="$ROUND_TOTAL"
 
-    # Round 2: With cache (first run creates cache, second would use it)
-    # Don't clear cache so second round tests cache creation + usage
-    run_test_round "Round 2: With Cache" ""
-    cache_failed="$ROUND_FAILED"
-    cache_total="$ROUND_TOTAL"
-    cache_passed="$ROUND_PASSED"
+    # Round 2: Cache creation - compile and save cache files
+    rm -rf "$PROJECT_ROOT/.alc"
+    run_test_round "Round 2: Cache Creation (first run, creates .alc)" ""
+    r2_passed="$ROUND_PASSED"
+    r2_total="$ROUND_TOTAL"
 
-    # Compare results
+    # Round 3: Cache loading - load from cache, skip compile
+    # Don't clear cache so this round uses the .alc files created in Round 2
+    run_test_round "Round 3: Cache Loading (second run, uses .alc)" ""
+    r3_passed="$ROUND_PASSED"
+    r3_total="$ROUND_TOTAL"
+
+    # Compare all 3 rounds
     echo "========================================="
     echo "  Comparison"
     echo "========================================="
-    echo "Without cache: $no_cache_passed/$no_cache_total passed"
-    echo "With cache:    $cache_passed/$cache_total passed"
+    echo "Round 1 (no cache):      $r1_passed/$r1_total passed"
+    echo "Round 2 (cache create): $r2_passed/$r2_total passed"
+    echo "Round 3 (cache load):   $r3_passed/$r3_total passed"
 
-    if [ "$no_cache_passed" -ne "$cache_passed" ]; then
-        echo "⚠ PASS COUNT DIFFERS between cache and no-cache modes!"
+    if [ "$r1_passed" -ne "$r2_passed" ] || [ "$r2_passed" -ne "$r3_passed" ]; then
+        echo "⚠ PASS COUNT DIFFERS across rounds!"
         echo "  This may indicate a cache-related bug."
         exit 1
     fi
 
-    if [ "$no_cache_passed" -eq "$no_cache_total" ]; then
-        echo "✓ All tests passed in both modes!"
+    if [ "$r1_passed" -eq "$r1_total" ]; then
+        echo "✓ All tests passed in all 3 rounds!"
         exit 0
     else
-        echo "✗ Some tests failed (same in both modes, likely unimplemented features)"
+        echo "✗ Some tests failed (same in all rounds, likely unimplemented features)"
         exit 0
     fi
 else
     # Single round mode (default cache behavior)
     rm -rf "$PROJECT_ROOT/.alc"
     run_test_round "A-Lang Test Suite" ""
-    if [ "$ROUND_PASSED" -eq "$ROUND_TOTAL" ]; then
-        exit 0
-    else
-        exit 0  # Expected failures for unimplemented features
-    fi
+    exit 0
 fi
