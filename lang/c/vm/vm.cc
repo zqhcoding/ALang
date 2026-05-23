@@ -2124,7 +2124,11 @@ Result VM::Run(const std::vector<Argument> &args) {
       }
 
       // Check for module return after instruction execution
-      if (frames_.size() == 1 && CurrentStack().size() == 1 && inst.inst == Inst_ReturnVal && inst.offset == 0) {
+      // Only trigger when the ReturnVal came from the module's own code (not a callee returning).
+      // After callee ReturnVal, the module frame still has instructions to run (pc < insts size).
+      // After the module's own ReturnVal, the module frame has exhausted its instructions.
+      if (frames_.size() == 1 && CurrentStack().size() == 1 && inst.inst == Inst_ReturnVal &&
+          inst.offset == 0 && frame_->pc >= insts().size()) {
         if (singleFunctionMode_) {
           FinishGraph(frames_.back());
           return CurrentStack().back();
