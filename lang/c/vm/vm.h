@@ -487,6 +487,9 @@ class VM {
   bool singleFunctionMode_{false};
   std::unordered_map<size_t, Slot> moduleCache_;
 
+  // Flag for threaded dispatch: set by InstReturnVal when it may trigger module-level exit
+  bool moduleReturnedFlag_{false};
+
   // Inline cache: key = (codeIndex << 32) | pc, value = {frameDepth, varIndex, isValid}
   // Separate from Code struct to avoid modifying const codes_
   std::unordered_map<uint64_t, std::tuple<ssize_t, ssize_t, bool>> inlineCache_;
