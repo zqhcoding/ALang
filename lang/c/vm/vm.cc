@@ -1180,6 +1180,37 @@ void VM::InstCompare(ssize_t offset) {
   CurrentStack().emplace_back(std::move(slot));
 }
 
+// Combined Compare + JumpFalse/JumpTrue superinstructions.
+// Packed offset: (compareOp << 32) | jumpTarget
+// Eliminates intermediate bool Slot push/pop and one dispatch cycle.
+#define COMPARE_JUMP_INST(InstName, JumpCond)                                                \
+  void VM::InstName(ssize_t offset) {                                                        \
+    ssize_t compareOp = offset >> 32;                                                         \
+    ssize_t jumpTarget = offset & 0xFFFFFFFFLL;                                               \
+    const auto &rhs = std::move(CurrentStack().back());                                      \
+    CurrentStack().pop_back();                                                                \
+    const auto &lhs = std::move(CurrentStack().back());                                      \
+    CurrentStack().pop_back();                                                                \
+    bool res;                                                                                 \
+    switch (compareOp) {                                                                      \
+      case OpId_Equal:        { res = lhs == rhs; break; }                                   \
+      case OpId_NotEqual:     { res = lhs != rhs; break; }                                   \
+      case OpId_GreaterThan:  { res = lhs > rhs;  break; }                                   \
+      case OpId_LessThan:     { res = lhs < rhs;  break; }                                   \
+      case OpId_GreaterEqual: { res = lhs >= rhs; break; }                                   \
+      case OpId_LessEqual:    { res = lhs <= rhs; break; }                                   \
+      default: {                                                                              \
+        CompileMessage(LineString(), "error: unsupported compare op in " #InstName);         \
+        exit(EXIT_FAILURE);                                                                   \
+      }                                                                                       \
+    }                                                                                         \
+    if (JumpCond) { frame_->pc = jumpTarget; }                                               \
+    LOG_OUT << #InstName << ": op=" << compareOp << ", res=" << res << ", jumpTo=" << jumpTarget; \
+  }
+
+COMPARE_JUMP_INST(InstCompareJumpTrue, res)
+COMPARE_JUMP_INST(InstCompareJumpFalse, !res)
+
 // Change the pc to offset if the condition is true.
 void VM::InstJumpTrue(ssize_t offset) {
   LOG_OUT << "offset: " << offset;

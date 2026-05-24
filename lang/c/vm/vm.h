@@ -391,6 +391,8 @@ class VM {
   void InstJumpTrue(ssize_t offset);
   void InstJumpFalse(ssize_t offset);
   void InstJump(ssize_t offset);
+  void InstCompareJumpTrue(ssize_t offset);
+  void InstCompareJumpFalse(ssize_t offset);
   void InstStdCin(ssize_t offset);
   void InstStdCout(ssize_t offset);
   void InstDefineClass(ssize_t offset);

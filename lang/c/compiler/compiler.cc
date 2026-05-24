@@ -1168,12 +1168,22 @@ bool Compiler::CompileIf(StmtConstPtr stmt) {
   const auto &cond = stmt->stmt.If.condition;
   CallExprHandler(cond);
 
-  // Create a jump-false branch instruction.
-  InstCall jumpFalseInst = {.inst = Inst_JumpFalse,
-                            .offset = 0,  // Set as else branch offset later.
-                            .lineno = cond->lineStart};
-  AddInstruction(jumpFalseInst);
-  const auto pendingJumpFalseIndex = CurrentCode().insts.size() - 1;
+  // Peephole: merge Compare + JumpFalse into CompareJumpFalse
+  size_t pendingJumpFalseIndex;
+  if (CurrentCode().insts.size() > 0 &&
+      CurrentCode().insts.back().inst == Inst_Compare) {
+    auto compareOp = CurrentCode().insts.back().offset;
+    auto lineno = CurrentCode().insts.back().lineno;
+    CurrentCode().insts.back() = {
+        .inst = Inst_CompareJumpFalse,
+        .offset = (compareOp << 32) | 0,
+        .lineno = lineno};
+    pendingJumpFalseIndex = CurrentCode().insts.size() - 1;
+  } else {
+    InstCall jumpFalseInst = {.inst = Inst_JumpFalse, .offset = 0, .lineno = cond->lineStart};
+    AddInstruction(jumpFalseInst);
+    pendingJumpFalseIndex = CurrentCode().insts.size() - 1;
+  }
 
   // Handle if body.
   const auto ifLen = stmt->stmt.If.ifLen;
@@ -1192,8 +1202,13 @@ bool Compiler::CompileIf(StmtConstPtr stmt) {
     AddInstruction(jumpInst);
     pendingJumpIndex = CurrentCode().insts.size() - 1;
   }
-  // Set else offset to jump-false instruction offset.
-  CurrentCode().insts[pendingJumpFalseIndex].offset = CurrentCode().insts.size();
+  // Set else offset (patch jump target)
+  auto &jfInst = CurrentCode().insts[pendingJumpFalseIndex];
+  if (jfInst.inst == Inst_CompareJumpFalse) {
+    jfInst.offset = (jfInst.offset & 0xFFFFFFFF00000000LL) | static_cast<ssize_t>(CurrentCode().insts.size());
+  } else {
+    jfInst.offset = CurrentCode().insts.size();
+  }
 
   // Handle else body.
   const auto &elseBody = stmt->stmt.If.elseBody;
@@ -1224,12 +1239,25 @@ bool Compiler::CompileWhile(StmtConstPtr stmt) {
   const auto &cond = stmt->stmt.While.condition;
   CallExprHandler(cond);
 
-  // Create a jump-false branch instruction.
-  InstCall jumpFalseInst = {.inst = Inst_JumpFalse,
-                            .offset = 0,  // Set as the offset after jump-back instruction later.
-                            .lineno = cond->lineStart};
-  AddInstruction(jumpFalseInst);
-  const auto pendingJumpFalseIndex = CurrentCode().insts.size() - 1;
+  // Peephole: merge Compare + JumpFalse into CompareJumpFalse
+  size_t pendingJumpIndex;
+  if (CurrentCode().insts.size() > condIndex &&
+      CurrentCode().insts.back().inst == Inst_Compare) {
+    // Last instruction is Compare — merge with JumpFalse
+    auto compareOp = CurrentCode().insts.back().offset;
+    auto lineno = CurrentCode().insts.back().lineno;
+    // Replace Compare with CompareJumpFalse (jump target = 0, patched later)
+    CurrentCode().insts.back() = {
+        .inst = Inst_CompareJumpFalse,
+        .offset = (compareOp << 32) | 0,
+        .lineno = lineno};
+    pendingJumpIndex = CurrentCode().insts.size() - 1;
+  } else {
+    // No Compare at end — use regular JumpFalse
+    InstCall jumpFalseInst = {.inst = Inst_JumpFalse, .offset = 0, .lineno = cond->lineStart};
+    AddInstruction(jumpFalseInst);
+    pendingJumpIndex = CurrentCode().insts.size() - 1;
+  }
 
   // Handle while body.
   const auto len = stmt->stmt.While.len;
@@ -1244,8 +1272,14 @@ bool Compiler::CompileWhile(StmtConstPtr stmt) {
                        .lineno = cond->lineStart};
   AddInstruction(jumpInst);
 
-  // Set jump-false offset just after jump-back instruction.
-  CurrentCode().insts[pendingJumpFalseIndex].offset = CurrentCode().insts.size();
+  // Patch jump target (low 32 bits for CompareJumpFalse, full offset for JumpFalse)
+  auto &patchInst = CurrentCode().insts[pendingJumpIndex];
+  if (patchInst.inst == Inst_CompareJumpFalse) {
+    // Keep compareOp in high 32 bits, set jump target in low 32 bits
+    patchInst.offset = (patchInst.offset & 0xFFFFFFFF00000000LL) | static_cast<ssize_t>(CurrentCode().insts.size());
+  } else {
+    patchInst.offset = CurrentCode().insts.size();
+  }
 
   // Patch all break jumps to exit the loop
   auto &breakJumps = pendingBreakJumps_.back();
