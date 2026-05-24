@@ -837,6 +837,7 @@ void VM::InstDoCall(ssize_t offset) {
   // Push a new frame for function/graph call.
   frames_.emplace_back(std::move(newFuncFrame));
   frame_ = frames_.back().get();
+  AnchorIP();
 }
 
 // Call an intrinsic.
@@ -1044,6 +1045,7 @@ void VM::InstReturnVal(ssize_t offset) {
 
   CHECK_IF_FAIL(!frames_.empty());
   frame_ = frames_.back().get();
+  AnchorIP();
 }
 
 // Make a function object slot and push into the stack.
@@ -1225,6 +1227,7 @@ void VM::InstCompare(ssize_t offset) {
     }                                                                                             \
     if (JumpCond) {                                                                               \
       frame_->pc = jumpTarget;                                                                    \
+      AnchorIP();                                                                                 \
     }                                                                                             \
     LOG_OUT << #InstName << ": op=" << compareOp << ", res=" << res << ", jumpTo=" << jumpTarget; \
   }
@@ -1243,6 +1246,7 @@ void VM::InstJumpTrue(ssize_t offset) {
   if (slot.value.bool_) {
     LOG_OUT << "Jump from " << frame_->pc << " to " << offset;
     frame_->pc = offset;
+    AnchorIP();
   }
   CurrentStack().pop_back();
 }
@@ -1259,6 +1263,7 @@ void VM::InstJumpFalse(ssize_t offset) {
   if (!slot.value.bool_) {
     LOG_OUT << "Jump from " << frame_->pc << " to " << offset;
     frame_->pc = offset;
+    AnchorIP();
   }
   CurrentStack().pop_back();
 }
@@ -1269,6 +1274,7 @@ void VM::InstJump(ssize_t offset) {
 
   LOG_OUT << "Jump from " << frame_->pc << " to " << offset;
   frame_->pc = offset;
+  AnchorIP();
 }
 
 // Input from standard input stream.
@@ -1714,6 +1720,7 @@ void VM::InstCallMethod(ssize_t offset) {
 
       frames_.emplace_back(std::move(callFrame));
       frame_ = frames_.back().get();
+      AnchorIP();
       LOG_OUT << "Call object attr callable: " << obj->className << "." << methodName;
       return;
     }
@@ -1800,6 +1807,7 @@ void VM::InstCallMethod(ssize_t offset) {
   // Push new frame
   frames_.emplace_back(std::move(methodFrame));
   frame_ = frames_.back().get();
+  AnchorIP();
 
   LOG_OUT << "Call method: " << className << "." << methodName;
 }
@@ -1893,6 +1901,7 @@ void VM::InstCallMethodExplicit(ssize_t offset) {
   // Push new frame
   frames_.emplace_back(std::move(methodFrame));
   frame_ = frames_.back().get();
+  AnchorIP();
 
   LOG_OUT << "Call method explicit: " << targetClassName << "." << methodName << " on object of class "
           << obj->className;
@@ -1971,6 +1980,7 @@ void VM::InstImportModule(ssize_t offset) {
 
   frames_.emplace_back(std::move(moduleFrame));
   frame_ = frames_.back().get();
+  AnchorIP();
 
   LOG_OUT << "Executing module namespace: " << moduleName << " with " << pairCount << " initializer overrides";
 }
@@ -2247,10 +2257,9 @@ Result VM::Run(const std::vector<Argument> &args) {
   frames_.reserve(64);
   frames_.emplace_back(std::move(topFrame));
 
-  // Threaded dispatch: uses GCC computed goto (&&label) for direct instruction
-  // dispatch, eliminating switch overhead. Falls back to switch for non-GCC compilers.
-  // This gives 15-25% speedup by improving branch prediction and enabling compiler
-  // optimizations within each instruction handler.
+  // Threaded dispatch with instruction pointer cache.
+  // Uses GCC computed goto (&&label) for direct dispatch, eliminating switch overhead.
+  // IP cache eliminates 3-pointer dereference chain per instruction cycle.
 #ifdef __GNUC__
 
   // Build dispatch table: maps instruction enum values to label addresses
@@ -2262,13 +2271,16 @@ Result VM::Run(const std::vector<Argument> &args) {
 
   while (!frames_.empty()) {
     frame_ = frames_.back().get();
-    while (frame_->pc < insts().size()) {
-      const auto &inst = insts()[frame_->pc];
-      ++frame_->pc;
-      goto *dispatch_table[inst.inst];
+    AnchorIP();
+    while (ip_ < ipEnd_) {
+      ssize_t offset = ip_->offset;
+      int instType = ip_->inst;
+      ++ip_;
+      frame_->pc = ip_ - codes_[frame_->code].insts.data();
+      goto *dispatch_table[instType];
 
 #define INSTRUCTION(I)                               \
-  do_##I : Inst##I(inst.offset);                     \
+  do_##I : Inst##I(offset);                          \
   if (moduleReturnedFlag_) goto module_return_check; \
   continue;
 #include "compiler/instruction.list"
@@ -2286,8 +2298,8 @@ Result VM::Run(const std::vector<Argument> &args) {
         return Result({.type = SlotVoid});
       }
       // Module-level return: only if ReturnVal from module's own code exhausted all instructions
-      if (frames_.size() == 1 && CurrentStack().size() == 1 && inst.inst == Inst_ReturnVal && inst.offset == 0 &&
-          frame_->pc >= insts().size()) {
+      if (frames_.size() == 1 && CurrentStack().size() == 1 && instType == Inst_ReturnVal && offset == 0 &&
+          frame_->pc >= codes_[frame_->code].insts.size()) {
         if (singleFunctionMode_) {
           FinishGraph(*frames_.back());
           return CurrentStack().back();
@@ -2319,27 +2331,30 @@ Result VM::Run(const std::vector<Argument> &args) {
   while (!frames_.empty()) {
     // Run in current frame.
     frame_ = frames_.back().get();
-    while (frame_->pc < insts().size()) {
-      const auto &inst = insts()[frame_->pc];
-      ++frame_->pc;
+    AnchorIP();
+    while (ip_ < ipEnd_) {
+      ssize_t offset = ip_->offset;
+      int instType = ip_->inst;
+      ++ip_;
+      frame_->pc = ip_ - codes_[frame_->code].insts.data();
 
-      switch (inst.inst) {
-#define INSTRUCTION(I)    \
-  case Inst_##I:          \
-    Inst##I(inst.offset); \
+      switch (instType) {
+#define INSTRUCTION(I) \
+  case Inst_##I:       \
+    Inst##I(offset);   \
     break;
 #include "compiler/instruction.list"
 #undef INSTRUCTION
         case Inst_End:
           break;
         default:
-          LOG_ERROR << "unknown instruction type: " << inst.inst;
+          LOG_ERROR << "unknown instruction type: " << instType;
           exit(EXIT_FAILURE);
       }
 
       // Check for module return after instruction execution
-      if (frames_.size() == 1 && CurrentStack().size() == 1 && inst.inst == Inst_ReturnVal && inst.offset == 0 &&
-          frame_->pc >= insts().size()) {
+      if (frames_.size() == 1 && CurrentStack().size() == 1 && instType == Inst_ReturnVal && offset == 0 &&
+          frame_->pc >= codes_[frame_->code].insts.size()) {
         if (singleFunctionMode_) {
           FinishGraph(*frames_.back());
           return CurrentStack().back();
@@ -2352,7 +2367,7 @@ Result VM::Run(const std::vector<Argument> &args) {
         return Result({.type = SlotVoid});
       }
       LOG_OUT << "frame size: " << frames_.size() << ", stack size: " << CurrentStack().size()
-              << ", inst size: " << insts().size() << ", pc: " << frame_->pc;
+              << ", inst size: " << (ipEnd_ - ip_) << ", pc: " << frame_->pc;
 #ifdef DEBUG
       DumpStack();
 #endif

@@ -499,6 +499,19 @@ class VM {
 
   Frame *frame_;
 
+  // Instruction pointer cache: avoids 3-pointer dereference chain per instruction.
+  // ip_ points to current instruction, ip_end_ marks end of instruction array.
+  // Updated on frame transitions and jumps.
+  const InstCall *ip_{nullptr};
+  const InstCall *ipEnd_{nullptr};
+
+  // Re-anchor instruction pointer cache after frame transitions or jumps
+  void AnchorIP() {
+    const auto &codeInsts = codes_[frame_->code].insts;
+    ip_ = codeInsts.data() + frame_->pc;
+    ipEnd_ = codeInsts.data() + codeInsts.size();
+  }
+
   std::unique_ptr<runtime::GraphExecutor> graphExecutor_;  // Lazily initialized
 
   bool singleFunctionMode_{false};
