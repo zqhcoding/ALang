@@ -474,11 +474,11 @@ class VM {
 
   std::vector<Frame> frames_;  // Block, function or module stack.
 
-  // Frame pool: recycled frames to avoid per-call malloc/free overhead.
-  // Key = code index, value = vector of cleared frames previously used for that code.
-  // Cached frames retain their symbolIndex hash map (same symbols as the code),
-  // eliminating rebuild overhead on reuse.
-  std::unordered_map<size_t, std::vector<Frame>> framePool_;
+  // Frame pool: flat vector freelist for recycled frames.
+  // Search from back for matching codeIndex (symbolIndex reuse, no rebuild).
+  // Skip vars.clear() in RecycleFrame — AcquireFrame overwrites anyway.
+  static constexpr size_t kFramePoolCap = 200;
+  std::vector<Frame> framePool_;
 
   Frame *frame_;
 

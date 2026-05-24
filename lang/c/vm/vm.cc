@@ -2026,61 +2026,59 @@ Slot *VM::FindLoadedName(const std::string &str) {
 
 std::vector<Slot> &VM::CurrentStack() { return frame_->slots; }
 
-// Acquire a frame from pool (preferred) or create new.
-// Pool frames keyed by codeIndex retain their symbolIndex hash map,
-// so no rebuild is needed when reused for the same code.
+// Acquire a frame from pool (search for matching codeIndex) or create new.
+// Pool frames retain symbolIndex hash map, so no rebuild needed when reused.
 Frame VM::AcquireFrame(size_t codeIndex) {
-  auto &poolVec = framePool_[codeIndex];
-  if (!poolVec.empty()) {
-    Frame frame = std::move(poolVec.back());
-    poolVec.pop_back();
-    // Reset mutable state (symbolIndex already matches this codeIndex)
-    frame.pc = 0;
-    frame.slots.clear();
-    // Resize vars to match code's symbol count, reusing existing allocation
-    const auto &callCode = codes_[codeIndex];
-    frame.vars.resize(callCode.symbols.size());
-    // Fill vars with invalid slots (will be overwritten by args/defaults)
-    for (auto &v : frame.vars) {
-      v.type = SlotInvalid;
+  const auto &callCode = codes_[codeIndex];
+  const size_t requiredVarsSize = callCode.symbols.size();
+  // Search from back — recently recycled frames are most likely match
+  for (auto it = framePool_.rbegin(); it != framePool_.rend(); ++it) {
+    if (it->code == codeIndex) {
+      Frame frame = std::move(*it);
+      framePool_.erase(std::prev(it.base()));
+      // Reset mutable state (symbolIndex already matches this codeIndex)
+      frame.pc = 0;
+      frame.slots.clear();
+      frame.vars.resize(requiredVarsSize);
+      for (auto &v : frame.vars) {
+        v.type = SlotInvalid;
+      }
+      frame.names.clear();
+      frame.moduleObject = nullptr;
+      frame.returnModuleToCaller = false;
+      frame.cacheModule = false;
+      frame.initializerOverrides.clear();
+      frame.usedInitializerOverrides.clear();
+      return frame;
     }
-    // Clear runtime name bindings (but keep symbolIndex!)
-    frame.names.clear();
-    frame.moduleObject = nullptr;
-    frame.returnModuleToCaller = false;
-    frame.cacheModule = false;
-    frame.initializerOverrides.clear();
-    frame.usedInitializerOverrides.clear();
-    return frame;
   }
-  // No cached frame for this codeIndex - create new with symbolIndex
+  // No matching frame — create new with symbolIndex
   Frame frame;
-  frame.type = codes_[codeIndex].type;
+  frame.type = callCode.type;
   frame.code = codeIndex;
   frame.pc = 0;
-  frame.vars = std::vector<Slot>(codes_[codeIndex].symbols.size());
-  for (size_t i = 0; i < codes_[codeIndex].symbols.size(); ++i) {
-    frame.symbolIndex[codes_[codeIndex].symbols[i]] = static_cast<ssize_t>(i);
+  frame.vars = std::vector<Slot>(requiredVarsSize);
+  for (size_t i = 0; i < callCode.symbols.size(); ++i) {
+    frame.symbolIndex[callCode.symbols[i]] = static_cast<ssize_t>(i);
   }
   return frame;
 }
 
-// Recycle a frame back to pool keyed by its code index.
-// The frame's symbolIndex, vars vector allocation, and names map allocation
-// are preserved, so next AcquireFrame for the same codeIndex avoids rebuild.
+// Recycle a frame back to pool. Skip vars.clear() — AcquireFrame will
+// resize+fill anyway, eliminating redundant memset per call-return cycle.
 void VM::RecycleFrame(Frame &&frame) {
-  size_t codeIndex = frame.code;
-  // Clear mutable data but keep allocated capacity
+  if (framePool_.size() >= kFramePoolCap) {
+    return;  // Cap prevents unbounded growth
+  }
   frame.slots.clear();
-  frame.vars.clear();       // clear content, keep capacity
-  frame.names.clear();      // clear content, keep capacity
+  // Skip vars.clear() — AcquireFrame overwrites vars with SlotInvalid
+  frame.names.clear();
   frame.initializerOverrides.clear();
   frame.usedInitializerOverrides.clear();
   frame.moduleObject = nullptr;
   frame.returnModuleToCaller = false;
   frame.cacheModule = false;
-  // symbolIndex is NOT cleared - it matches this codeIndex permanently
-  framePool_[codeIndex].emplace_back(std::move(frame));
+  framePool_.emplace_back(std::move(frame));
 }
 
 std::unordered_map<std::string, Slot> &VM::names() { return frame_->names; }
