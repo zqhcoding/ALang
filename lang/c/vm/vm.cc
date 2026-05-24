@@ -325,54 +325,62 @@ void VM::InstStoreName(ssize_t offset) {
 
 // Load a value by offset which stored before.
 void VM::InstLoadLocal(ssize_t offset) {
-  // Symbol pool bounds check removed - compiler guarantees valid offset
-  const auto &name = LocalSyms()[offset];
-  LOG_OUT << "offset: " << offset << ", name: " << name;
-  // Vars bounds check needed for uninitialized variable detection
-  if (offset >= static_cast<ssize_t>(LocalVars().size())) {
-    CompileMessage(LineString(), "error: variable index " + std::to_string(offset) +
-                                   " out of bounds (vars size=" + std::to_string(LocalVars().size()) + ")");
-    exit(EXIT_FAILURE);
-  }
   auto &slot = LocalVars()[offset];
-  LOG_OUT << "load: " << ToString(slot);
-  // Check if variable is uninitialized (declared but not assigned).
-  if (slot.type == SlotInvalid || slot.type == SlotEnd) {
-    // Get line number from current instruction (pc-1 because pc was incremented before handler call)
-    int lineno = 0;
-    if (frame_->pc > 0 && frame_->pc <= insts().size()) {
-      lineno = insts()[frame_->pc - 1].lineno;
-    }
-    CompileMessage(filename(), lineno, 0, "error: variable '" + name + "' used before initialization.");
+  if (slot.type == SlotInvalid) {
+    const auto &name = LocalSyms()[offset];
+    CompileMessage(filename(), GetCurrentLineno(), 0, "error: variable '" + name + "' used before initialization.");
     exit(EXIT_FAILURE);
   }
+#ifdef DEBUG_LOG_OUT
+  const auto &dbgName = LocalSyms()[offset];
+  LOG_OUT << "offset: " << offset << ", name: " << dbgName << ", load: " << ToString(slot);
+#endif
   CurrentStack().emplace_back(slot);
 }
 
 // Store a slot by offset for latish load.
 void VM::InstStoreLocal(ssize_t offset) {
+#ifdef DEBUG
   if (CurrentStack().empty()) {
     CompileMessage(LineString(), "error: stack is empty.\nfail to store local.");
     exit(EXIT_FAILURE);
   }
-  // Symbol pool bounds check removed - compiler guarantees valid offset
+#endif
   auto slot = CurrentStack().back();
-  const auto &name = LocalSyms()[offset];
-  slot = ApplyModuleInitializerOverride(name, slot);
-  if (offset >= static_cast<ssize_t>(LocalVars().size())) {
-    LocalVars().resize(offset + 1, Slot{.type = SlotInvalid});
-  }
-  if (!LocalVars().empty() && LocalVars()[0].type == SlotObject) {
+  if (frame_->moduleObject != nullptr) {
+    // Module frame: needs name lookup, initializer override, module attr sync
+    const auto &name = LocalSyms()[offset];
+    slot = ApplyModuleInitializerOverride(name, slot);
+    if (offset >= static_cast<ssize_t>(LocalVars().size())) {
+      LocalVars().resize(offset + 1, Slot{.type = SlotInvalid});
+    }
+    LocalVars()[offset] = slot;
+    SyncModuleAttr(name, slot);
+#ifdef DEBUG_LOG_OUT
+    LOG_OUT << "offset: " << offset << ", name: " << name << ", store: " << ToString(slot);
+#endif
+  } else if (!LocalVars().empty() && LocalVars()[0].type == SlotObject) {
+    // Method frame: sync object attributes for inherited properties
+    const auto &name = LocalSyms()[offset];
+    if (offset >= static_cast<ssize_t>(LocalVars().size())) {
+      LocalVars().resize(offset + 1, Slot{.type = SlotInvalid});
+    }
     Object *obj = static_cast<Object *>(LocalVars()[0].value.addr);
     if (obj != nullptr && obj->attrs.find(name) != obj->attrs.end() &&
-        (offset >= static_cast<ssize_t>(LocalVars().size()) || LocalVars()[offset].type == SlotInvalid ||
-         LocalVars()[offset].type == SlotEnd)) {
+        (LocalVars()[offset].type == SlotInvalid || LocalVars()[offset].type == SlotEnd)) {
       obj->attrs[name] = slot;
     }
+    LocalVars()[offset] = slot;
+#ifdef DEBUG_LOG_OUT
+    LOG_OUT << "offset: " << offset << ", name: " << name << ", store: " << ToString(slot);
+#endif
+  } else {
+    // Regular function: fast path — just store directly, no function calls or lookups
+    LocalVars()[offset] = slot;
+#ifdef DEBUG_LOG_OUT
+    LOG_OUT << "offset: " << offset << ", store: " << ToString(slot);
+#endif
   }
-  LOG_OUT << "offset: " << offset << ", store: " << ToString(slot);
-  LocalVars()[offset] = slot;
-  SyncModuleAttr(name, slot);
   CurrentStack().pop_back();
 }
 
