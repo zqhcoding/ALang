@@ -19,6 +19,7 @@
 
 #include <iomanip>
 #include <limits>
+#include <memory>
 #include <set>
 #include <unordered_map>
 #include <unordered_set>
@@ -106,9 +107,9 @@ struct Frame {
   CodeType type;
   size_t code;
   size_t pc{0};
-  std::vector<Slot> slots;                      // Slot stack.
-  std::vector<Slot> vars;                       // Variables by offset.
-  std::unordered_map<std::string, Slot> names;  // Name map.
+  std::vector<Slot> slots;                               // Slot stack.
+  std::vector<Slot> vars;                                // Variables by offset.
+  std::unordered_map<std::string, Slot> names;           // Name map.
   std::unordered_map<std::string, ssize_t> symbolIndex;  // O(1) symbol lookup (instead of linear scan)
   Object *moduleObject{nullptr};
   bool returnModuleToCaller{false};
@@ -265,26 +266,39 @@ inline std::string ToString(const Slot &slot) {
 // Fast string helpers for concatenation (avoid stringstream overhead)
 inline size_t GetSlotStrLen(const Slot &slot) {
   switch (slot.type) {
-    case SlotBool:   return (slot.value.bool_ ? 4 : 5);  // "true" or "false"
-    case SlotInt:    return std::to_string(slot.value.int_).size();
-    case SlotFloat:  return 24;  // conservative estimate for double string
-    case SlotString: return strlen(slot.value.str_);
-    default:         return 16;  // conservative
+    case SlotBool:
+      return (slot.value.bool_ ? 4 : 5);  // "true" or "false"
+    case SlotInt:
+      return std::to_string(slot.value.int_).size();
+    case SlotFloat:
+      return 24;  // conservative estimate for double string
+    case SlotString:
+      return strlen(slot.value.str_);
+    default:
+      return 16;  // conservative
   }
 }
 
 inline void AppendSlotStr(const Slot &slot, std::string &result) {
   switch (slot.type) {
-    case SlotBool:   result += (slot.value.bool_ ? "true" : "false"); break;
-    case SlotInt:    result += std::to_string(slot.value.int_); break;
+    case SlotBool:
+      result += (slot.value.bool_ ? "true" : "false");
+      break;
+    case SlotInt:
+      result += std::to_string(slot.value.int_);
+      break;
     case SlotFloat: {
       std::stringstream ss;
       ss << std::setprecision(std::numeric_limits<double>::max_digits10) << slot.value.float_;
       result += ss.str();
       break;
     }
-    case SlotString: result += slot.value.str_; break;
-    default:         result += "<unknown>"; break;
+    case SlotString:
+      result += slot.value.str_;
+      break;
+    default:
+      result += "<unknown>";
+      break;
   }
 }
 
@@ -408,8 +422,8 @@ class VM {
   void PrepareArguments(Frame &topFrame, const std::vector<Argument> &args);
 
   // Frame pool helpers
-  Frame AcquireFrame(size_t codeIndex);  // Get a recycled frame from pool, or create new
-  void RecycleFrame(Frame &&frame);      // Clear and return frame to pool
+  std::unique_ptr<Frame> AcquireFrame(size_t codeIndex);  // Get a recycled frame from pool, or create new
+  void RecycleFrame(std::unique_ptr<Frame> framePtr);     // Clear and return frame to pool
 
   std::vector<Slot> &CurrentStack();
   std::vector<Slot> &LocalVars();
@@ -474,13 +488,14 @@ class VM {
   StringPool stringPool_;
   ObjectPool objectPool_;
 
-  std::vector<Frame> frames_;  // Block, function or module stack.
+  std::vector<std::unique_ptr<Frame>> frames_;  // Block, function or module stack.
 
   // Frame pool: flat vector freelist for recycled frames.
   // Search from back for matching codeIndex (symbolIndex reuse, no rebuild).
   // Skip vars.clear() in RecycleFrame — AcquireFrame overwrites anyway.
+  // Uses unique_ptr so Frame stays at stable address (no move overhead on push/pop).
   static constexpr size_t kFramePoolCap = 200;
-  std::vector<Frame> framePool_;
+  std::vector<std::unique_ptr<Frame>> framePool_;
 
   Frame *frame_;
 
