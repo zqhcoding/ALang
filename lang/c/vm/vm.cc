@@ -397,6 +397,36 @@ void VM::InstIncLocal(ssize_t offset) {
     exit(EXIT_FAILURE);
   }
   const auto &cons = consts()[constIndex];
+  // Array append: arr += element → push arr, push element, BinaryAdd, pop result, store
+  if (lhs.type == SlotObject && static_cast<Object *>(lhs.value.addr)->arrayData != nullptr) {
+    CurrentStack().push_back(lhs);
+    Slot rhs;
+    rhs.type = SlotInvalid;
+    if (cons.type == ConstType_int) {
+      rhs.type = SlotInt;
+      rhs.value.int_ = cons.value.int_;
+    } else if (cons.type == ConstType_float) {
+      rhs.type = SlotFloat;
+      rhs.value.float_ = cons.value.float_;
+    } else if (cons.type == ConstType_str || cons.type == ConstType_fstr) {
+      rhs.type = SlotString;
+      rhs.value.str_ = cons.value.str;
+    } else if (cons.type == ConstType_bool) {
+      rhs.type = SlotBool;
+      rhs.value.bool_ = cons.value.bool_;
+    } else if (cons.type == ConstType_list) {
+      rhs.type = SlotObject;
+      rhs.value.addr = cons.value.addr;
+    } else {
+      CompileMessage(LineString(), "error: unsupported constant type for array append.");
+      exit(EXIT_FAILURE);
+    }
+    CurrentStack().push_back(rhs);
+    InstBinaryAdd(0);
+    lhs = std::move(CurrentStack().back());
+    CurrentStack().pop_back();
+    return;
+  }
   if (lhs.type == SlotInt && cons.type == ConstType_int) {
     lhs.value.int_ += cons.value.int_;
   } else if (lhs.type == SlotFloat && cons.type == ConstType_float) {
@@ -417,8 +447,8 @@ void VM::InstIncLocal(ssize_t offset) {
     lhs.value.str_ = stringPool().StoreUnique(std::move(result));
   } else {
     CompileMessage(LineString(), "error: IncLocal only supports int, float or string, but got {" +
-                                   std::string(GetSlotTypeStr(lhs)) + ", " +
-                                   std::string(ToStr(static_cast<LtId>(cons.type))) + "}.");
+                                    std::string(GetSlotTypeStr(lhs)) + ", " +
+                                    std::string(ToStr(static_cast<LtId>(cons.type))) + "}.");
     exit(EXIT_FAILURE);
   }
   LOG_OUT << "IncLocal: local[" << localIndex << "] += const[" << constIndex << "] = " << ToString(lhs);
