@@ -116,6 +116,10 @@ struct Frame {
   bool cacheModule{false};
   std::unordered_map<std::string, Slot> initializerOverrides;
   std::unordered_set<std::string> usedInitializerOverrides;
+  const InstCall *instsBase{nullptr};  // Cached codes_[code].insts.data() for fast AnchorIP
+  size_t instsCount{0};               // Cached codes_[code].insts.size()
+  size_t numVars{0};                  // Cached codes_[code].symbols.size()
+  size_t numArgs{0};                  // Cached codes_[code].argNames.size()
   std::vector<size_t> returnStack;  // Saved PCs for self-recursive call/return (paired with savedVars)
   std::vector<Slot> savedVars;      // Saved vars to restore on self-recursive return
 };
@@ -517,9 +521,8 @@ class VM {
 
   // Re-anchor instruction pointer cache after frame transitions or jumps
   void AnchorIP() {
-    const auto &codeInsts = codes_[frame_->code].insts;
-    ip_ = codeInsts.data() + frame_->pc;
-    ipEnd_ = codeInsts.data() + codeInsts.size();
+    ip_ = frame_->instsBase + frame_->pc;
+    ipEnd_ = frame_->instsBase + frame_->instsCount;
   }
 
   std::unique_ptr<runtime::GraphExecutor> graphExecutor_;  // Lazily initialized

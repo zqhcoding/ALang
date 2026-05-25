@@ -853,17 +853,23 @@ void VM::InstCallDirect(ssize_t offset) {
 
     // Self-recursive fast path: reuse current frame, save/restore vars
     if (codeIndex == frame_->code) {
-      size_t numVars = callCode.symbols.size();
-      frame_->returnStack.push_back(frame_->pc);
-      frame_->returnStack.push_back(numVars);
-      for (size_t i = 0; i < numVars; ++i) {
-        frame_->savedVars.emplace_back(std::move(frame_->vars[i]));
+      // Bit 63: 1 = vars saved, 0 = tail call (no save needed)
+      bool isTailCall = (ip_ < ipEnd_ && (ip_->inst == Inst_ReturnVal ||
+                                          ip_->inst == Inst_LoadLocalReturn ||
+                                          ip_->inst == Inst_BinaryAddReturn));
+      if (isTailCall) {
+        frame_->returnStack.push_back(frame_->pc);
+      } else {
+        frame_->returnStack.push_back(frame_->pc | (1ULL << 63));
+        for (size_t i = 0; i < frame_->numVars; ++i) {
+          frame_->savedVars.emplace_back(std::move(frame_->vars[i]));
+        }
+        for (size_t i = frame_->numArgs; i < frame_->numVars; ++i) {
+          frame_->vars[i].type = SlotInvalid;
+        }
       }
       for (size_t i = 0; i < argsSize; ++i) {
         frame_->vars[i] = std::move(callerStack[argStartIndex + i]);
-      }
-      for (size_t i = argsSize; i < numVars; ++i) {
-        frame_->vars[i].type = SlotInvalid;
       }
       callerStack.resize(argStartIndex);
       frame_->pc = 0;
@@ -918,17 +924,22 @@ void VM::InstCallDirectLocalConstSub(ssize_t offset) {
 
   // Self-recursive fast path: reuse frame, save/restore vars
   if (codeIndex == frame_->code) {
-    const auto &callCode = codes_[codeIndex];
-    size_t numVars = callCode.symbols.size();
-    frame_->returnStack.push_back(frame_->pc);
-    frame_->returnStack.push_back(numVars);
-    for (size_t i = 0; i < numVars; ++i) {
-      frame_->savedVars.emplace_back(std::move(frame_->vars[i]));
+    // Bit 63: 1 = vars saved, 0 = tail call (no save needed)
+    bool isTailCall = (ip_ < ipEnd_ && (ip_->inst == Inst_ReturnVal ||
+                                        ip_->inst == Inst_LoadLocalReturn ||
+                                        ip_->inst == Inst_BinaryAddReturn));
+    if (isTailCall) {
+      frame_->returnStack.push_back(frame_->pc);
+    } else {
+      frame_->returnStack.push_back(frame_->pc | (1ULL << 63));
+      for (size_t i = 0; i < frame_->numVars; ++i) {
+        frame_->savedVars.emplace_back(std::move(frame_->vars[i]));
+      }
+      for (size_t i = 1; i < frame_->numVars; ++i) {
+        frame_->vars[i].type = SlotInvalid;
+      }
     }
     frame_->vars[0] = std::move(arg);
-    for (size_t i = 1; i < numVars; ++i) {
-      frame_->vars[i].type = SlotInvalid;
-    }
     frame_->pc = 0;
     AnchorIP();
     return;
@@ -962,14 +973,15 @@ void VM::InstLoadLocalReturn(ssize_t offset) {
   // Self-recursive return: push to CurrentStack() instead of prevFrame
   if (!frame_->returnStack.empty()) {
     CurrentStack().emplace_back(std::move(ret));
-    size_t numVars = frame_->returnStack.back();
+    size_t retEntry = frame_->returnStack.back();
     frame_->returnStack.pop_back();
-    for (size_t i = 0; i < numVars; ++i) {
-      frame_->vars[numVars - 1 - i] = std::move(frame_->savedVars.back());
-      frame_->savedVars.pop_back();
+    if (retEntry >> 63) {
+      for (size_t i = 0; i < frame_->numVars; ++i) {
+        frame_->vars[frame_->numVars - 1 - i] = std::move(frame_->savedVars.back());
+        frame_->savedVars.pop_back();
+      }
     }
-    frame_->pc = frame_->returnStack.back();
-    frame_->returnStack.pop_back();
+    frame_->pc = retEntry & ((1ULL << 63) - 1);
     AnchorIP();
     return;
   }
@@ -988,14 +1000,15 @@ void VM::InstBinaryAddReturn(ssize_t offset) {
 
   // Self-recursive return: result already on CurrentStack()
   if (!frame_->returnStack.empty()) {
-    size_t numVars = frame_->returnStack.back();
+    size_t retEntry = frame_->returnStack.back();
     frame_->returnStack.pop_back();
-    for (size_t i = 0; i < numVars; ++i) {
-      frame_->vars[numVars - 1 - i] = std::move(frame_->savedVars.back());
-      frame_->savedVars.pop_back();
+    if (retEntry >> 63) {
+      for (size_t i = 0; i < frame_->numVars; ++i) {
+        frame_->vars[frame_->numVars - 1 - i] = std::move(frame_->savedVars.back());
+        frame_->savedVars.pop_back();
+      }
     }
-    frame_->pc = frame_->returnStack.back();
-    frame_->returnStack.pop_back();
+    frame_->pc = retEntry & ((1ULL << 63) - 1);
     AnchorIP();
     return;
   }
@@ -1303,15 +1316,16 @@ void VM::InstReturnVal(ssize_t offset) {
       Slot voidSlot = {.type = SlotVoid};
       CurrentStack().emplace_back(std::move(voidSlot));
     }
-    // Restore saved vars
-    size_t numVars = frame_->returnStack.back();
+    // Decode returnStack entry: bit 63 = saved flag, lower bits = PC
+    size_t retEntry = frame_->returnStack.back();
     frame_->returnStack.pop_back();
-    for (size_t i = 0; i < numVars; ++i) {
-      frame_->vars[numVars - 1 - i] = std::move(frame_->savedVars.back());
-      frame_->savedVars.pop_back();
+    if (retEntry >> 63) {
+      for (size_t i = 0; i < frame_->numVars; ++i) {
+        frame_->vars[frame_->numVars - 1 - i] = std::move(frame_->savedVars.back());
+        frame_->savedVars.pop_back();
+      }
     }
-    frame_->pc = frame_->returnStack.back();
-    frame_->returnStack.pop_back();
+    frame_->pc = retEntry & ((1ULL << 63) - 1);
     AnchorIP();
     return;
   }
@@ -2575,6 +2589,10 @@ std::unique_ptr<Frame> VM::AcquireFrame(size_t codeIndex) {
     framePtr->cacheModule = false;
     framePtr->initializerOverrides.clear();
     framePtr->usedInitializerOverrides.clear();
+    framePtr->instsBase = callCode.insts.data();
+    framePtr->instsCount = callCode.insts.size();
+    framePtr->numVars = callCode.symbols.size();
+    framePtr->numArgs = callCode.argNames.size();
     return framePtr;
   }
   // No matching frame — allocate new with symbolIndex
@@ -2582,6 +2600,10 @@ std::unique_ptr<Frame> VM::AcquireFrame(size_t codeIndex) {
   framePtr->type = callCode.type;
   framePtr->code = codeIndex;
   framePtr->pc = 0;
+  framePtr->instsBase = callCode.insts.data();
+  framePtr->instsCount = callCode.insts.size();
+  framePtr->numVars = callCode.symbols.size();
+  framePtr->numArgs = callCode.argNames.size();
   framePtr->vars = std::vector<Slot>(requiredVarsSize);
   for (size_t i = 0; i < callCode.symbols.size(); ++i) {
     framePtr->symbolIndex[callCode.symbols[i]] = static_cast<ssize_t>(i);
@@ -2713,6 +2735,10 @@ Result VM::Run(const std::vector<Argument> &args) {
   for (size_t i = 0; i < topCode.symbols.size(); ++i) {
     topFrame->symbolIndex[topCode.symbols[i]] = static_cast<ssize_t>(i);
   }
+  topFrame->instsBase = topCode.insts.data();
+  topFrame->instsCount = topCode.insts.size();
+  topFrame->numVars = topCode.symbols.size();
+  topFrame->numArgs = topCode.argNames.size();
   if (singleFunctionMode_) {
     StartGraph(topCode);
     PrepareArguments(*topFrame, args);
@@ -2739,7 +2765,7 @@ Result VM::Run(const std::vector<Argument> &args) {
       ssize_t offset = ip_->offset;
       int instType = ip_->inst;
       ++ip_;
-      frame_->pc = ip_ - codes_[frame_->code].insts.data();
+      frame_->pc = ip_ - frame_->instsBase;
       goto *dispatch_table[instType];
 
 #define INSTRUCTION(I)                               \
@@ -2762,7 +2788,7 @@ Result VM::Run(const std::vector<Argument> &args) {
       }
       // Module-level return: only if ReturnVal from module's own code exhausted all instructions
       if (frames_.size() == 1 && CurrentStack().size() == 1 && instType == Inst_ReturnVal && offset == 0 &&
-          frame_->pc >= codes_[frame_->code].insts.size()) {
+          frame_->pc >= frame_->instsCount) {
         if (singleFunctionMode_) {
           FinishGraph(*frames_.back());
           return CurrentStack().back();
@@ -2788,18 +2814,16 @@ Result VM::Run(const std::vector<Argument> &args) {
     frames_.pop_back();
   }
   return Result({.type = SlotVoid});
-
-#else  // Non-GCC: use switch-based dispatch (portable fallback)
+#else
 
   while (!frames_.empty()) {
-    // Run in current frame.
     frame_ = frames_.back().get();
     AnchorIP();
     while (ip_ < ipEnd_) {
       ssize_t offset = ip_->offset;
       int instType = ip_->inst;
       ++ip_;
-      frame_->pc = ip_ - codes_[frame_->code].insts.data();
+      frame_->pc = ip_ - frame_->instsBase;
 
       switch (instType) {
 #define INSTRUCTION(I) \
@@ -2808,16 +2832,14 @@ Result VM::Run(const std::vector<Argument> &args) {
     break;
 #include "compiler/instruction.list"
 #undef INSTRUCTION
-        case Inst_End:
-          break;
-        default:
-          LOG_ERROR << "unknown instruction type: " << instType;
-          exit(EXIT_FAILURE);
+      default:
+        LOG_ERROR << "unknown instruction type: " << instType;
+        exit(EXIT_FAILURE);
       }
 
       // Check for module return after instruction execution
       if (frames_.size() == 1 && CurrentStack().size() == 1 && instType == Inst_ReturnVal && offset == 0 &&
-          frame_->pc >= codes_[frame_->code].insts.size()) {
+          frame_->pc >= frame_->instsCount) {
         if (singleFunctionMode_) {
           FinishGraph(*frames_.back());
           return CurrentStack().back();
@@ -2831,9 +2853,6 @@ Result VM::Run(const std::vector<Argument> &args) {
       }
       LOG_OUT << "frame size: " << frames_.size() << ", stack size: " << CurrentStack().size()
               << ", inst size: " << (ipEnd_ - ip_) << ", pc: " << frame_->pc;
-#ifdef DEBUG
-      DumpStack();
-#endif
     }
     // Recycle exhausted frame.
     if (frame_->returnModuleToCaller && frame_->moduleObject != nullptr) {
