@@ -91,6 +91,7 @@ get_cmd() {
         C)       echo "$SCRIPT_DIR/bench_${bench}_c" ;;
         C++)     echo "$SCRIPT_DIR/bench_${bench}_cpp" ;;
         Python)  echo "python3 $SCRIPT_DIR/bench_${bench}.py" ;;
+        TS+Bun)  echo "bun run $SCRIPT_DIR/bench_${bench}.ts" ;;
         A-Lang)  echo "$ALANG_BIN --bytecode-cache=disable $SCRIPT_DIR/bench_${bench}.al" ;;
     esac
 }
@@ -125,6 +126,12 @@ if ! command -v bc &> /dev/null; then
     exit 1
 fi
 
+if ! command -v bun &> /dev/null; then
+    echo "ERROR: 'bun' command not found (needed for TS+Bun benchmarks)"
+    echo "Please install bun: curl -fsSL https://bun.sh/install | bash"
+    exit 1
+fi
+
 # Compile native benchmarks
 compile_native
 
@@ -138,7 +145,7 @@ for bench in "${BENCHMARKS[@]}"; do
     ref=$( timeout $tout $PIN_CMD "$SCRIPT_DIR/bench_${bench}_c" 2>/dev/null )
     echo "  $bench (C reference): $ref"
 
-    for lang in "C++" "Python" "A-Lang"; do
+    for lang in "C++" "Python" "TS+Bun" "A-Lang"; do
         cmd=$( get_cmd "$bench" "$lang" )
         output=$( timeout $tout $PIN_CMD $cmd 2>/dev/null )
         if [ "$output" != "$ref" ]; then
@@ -160,7 +167,7 @@ echo "Running benchmarks ($WARMUP warmup + $RUNS measured, reporting median)..."
 
 for bench in "${BENCHMARKS[@]}"; do
     tout=$( get_timeout "$bench" )
-    for lang in "C" "C++" "Python" "A-Lang"; do
+    for lang in "C" "C++" "Python" "TS+Bun" "A-Lang"; do
         echo -n "  $bench/$lang... "
         cmd=$( get_cmd "$bench" "$lang" )
         RESULTS["$bench,$lang"]=$( run_bench "$bench/$lang" "$cmd" "$tout" )
@@ -175,14 +182,15 @@ echo "==============================================="
 echo ""
 
 # Print comparison table
-printf "%-15s | %-10s | %-10s | %-10s | %-10s | %-12s | %-12s\n" \
-    "Benchmark" "C(ms)" "C++(ms)" "Python(ms)" "A-Lang(ms)" "AL/C ratio" "AL/Py ratio"
-echo "-----------------------------------------------------------------------------------------------"
+printf "%-15s | %-10s | %-10s | %-10s | %-10s | %-10s | %-12s | %-12s | %-12s\n" \
+    "Benchmark" "C(ms)" "C++(ms)" "Python(ms)" "Bun(ms)" "A-Lang(ms)" "AL/C ratio" "AL/Py ratio" "AL/Bun ratio"
+echo "-------------------------------------------------------------------------------------------------------------------"
 
 for bench in "${BENCHMARKS[@]}"; do
     c_ms=${RESULTS["$bench,C"]}
     cpp_ms=${RESULTS["$bench,C++"]}
     py_ms=${RESULTS["$bench,Python"]}
+    bun_ms=${RESULTS["$bench,TS+Bun"]}
     al_ms=${RESULTS["$bench,A-Lang"]}
 
     # Compute ratios
@@ -198,8 +206,14 @@ for bench in "${BENCHMARKS[@]}"; do
         al_py_ratio="N/A"
     fi
 
-    printf "%-15s | %-10s | %-10s | %-10s | %-10s | %-12s | %-12s\n" \
-        "$bench" "$c_ms" "$cpp_ms" "$py_ms" "$al_ms" "${al_c_ratio}x" "${al_py_ratio}x"
+    if [ "$bun_ms" -gt 0 ] && [ "$al_ms" -gt 0 ]; then
+        al_bun_ratio=$( echo "scale=2; $al_ms / $bun_ms" | bc )
+    else
+        al_bun_ratio="N/A"
+    fi
+
+    printf "%-15s | %-10s | %-10s | %-10s | %-10s | %-10s | %-12s | %-12s | %-12s\n" \
+        "$bench" "$c_ms" "$cpp_ms" "$py_ms" "$bun_ms" "$al_ms" "${al_c_ratio}x" "${al_py_ratio}x" "${al_bun_ratio}x"
 done
 
 echo ""
@@ -208,8 +222,9 @@ echo "  Analysis"
 echo "==============================================="
 echo ""
 echo "Ratio interpretation:"
-echo "  AL/C ratio  = How many times slower A-Lang is than C"
-echo "  AL/Py ratio = How many times slower (or faster) A-Lang is than Python"
+echo "  AL/C ratio   = How many times slower A-Lang is than C"
+echo "  AL/Py ratio  = How many times slower (or faster) A-Lang is than Python"
+echo "  AL/Bun ratio = How many times slower (or faster) A-Lang is than Bun/TS"
 echo "  AL/Py < 1.0x means A-Lang is FASTER than Python"
 echo "  AL/Py > 1.0x means A-Lang is SLOWER than Python"
 echo ""
@@ -219,9 +234,11 @@ for bench in "${BENCHMARKS[@]}"; do
     al_ms=${RESULTS["$bench,A-Lang"]}
     py_ms=${RESULTS["$bench,Python"]}
     c_ms=${RESULTS["$bench,C"]}
-    ratio=$( echo "scale=2; $al_ms / $py_ms" | bc )
+    bun_ms=${RESULTS["$bench,TS+Bun"]}
+    vs_py=$( echo "scale=2; $al_ms / $py_ms" | bc )
     vs_c=$( echo "scale=2; $al_ms / $c_ms" | bc )
-    echo "  $bench: A-Lang is ${ratio}x Python, ${vs_c}x C"
+    vs_bun=$( echo "scale=2; $al_ms / $bun_ms" | bc )
+    echo "  $bench: A-Lang is ${vs_py}x Python, ${vs_bun}x Bun/TS, ${vs_c}x C"
 done
 
 echo ""
