@@ -81,20 +81,20 @@ enum CodeType { CodeBlock, CodeFunction, CodeGraph, CodeClass, CodeModule, CodeE
 const char *ToStr(CodeType type);
 
 struct Code {
-  CodeType type;                            // Type of block/function/graph/module.
-  std::string name;                         // Function, graph or module name.
-  std::vector<std::string> symbols;         // Symbol pool in the namespace.
+  CodeType type;                                         // Type of block/function/graph/module.
+  std::string name;                                      // Function, graph or module name.
+  std::vector<std::string> symbols;                      // Symbol pool in the namespace.
   std::unordered_map<std::string, ssize_t> symbolIndex;  // Symbol name -> index for O(1) lookup
-  std::vector<Constant> constants;          // Constant pool in the namespace.
-  std::vector<InstCall> insts;              // Instructions in the namespace.
-  std::vector<std::string> argNames;        // Parameter names.
-  std::vector<ssize_t> argIndexes;          // Parameter name index in symbol pool.
-  std::vector<ConstType> argTypes;          // Parameter types.
-  std::vector<Constant> argDefaults;        // Parameter default values.
-  std::vector<std::string> baseClassNames;  // Base class names (for multiple inheritance)
-  std::vector<ConstType> varTypes;          // Per-variable type annotation (ConstType_End if unknown)
-  std::string returnType;                   // Return type annotation (e.g., "int", "float", "string")
-  size_t parentClassCodeIndex = 0;          // For class methods: the class code index they belong to
+  std::vector<Constant> constants;                       // Constant pool in the namespace.
+  std::vector<InstCall> insts;                           // Instructions in the namespace.
+  std::vector<std::string> argNames;                     // Parameter names.
+  std::vector<ssize_t> argIndexes;                       // Parameter name index in symbol pool.
+  std::vector<ConstType> argTypes;                       // Parameter types.
+  std::vector<Constant> argDefaults;                     // Parameter default values.
+  std::vector<std::string> baseClassNames;               // Base class names (for multiple inheritance)
+  std::vector<ConstType> varTypes;                       // Per-variable type annotation (ConstType_End if unknown)
+  std::string returnType;                                // Return type annotation (e.g., "int", "float", "string")
+  size_t parentClassCodeIndex = 0;                       // For class methods: the class code index they belong to
   // Pre-computed method table: methodName -> codeIndex (includes inherited methods via MRO)
   std::unordered_map<std::string, size_t> methodTable;
 };
@@ -231,7 +231,7 @@ class Compiler {
   InstCall lastInst_;
   std::stack<size_t> codeStack_;
   ssize_t intrinsicSize_{0};
-  ModuleLoader *moduleLoader_{nullptr};  // Module loader for imports
+  ModuleLoader *moduleLoader_{nullptr};    // Module loader for imports
   BytecodeCache *bytecodeCache_{nullptr};  // Bytecode cache for modules
 
   // Global bytecode cache control (shared across all Compiler instances)

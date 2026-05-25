@@ -20,13 +20,12 @@
 namespace lang {
 namespace lexer {
 NameToOpId _operators[] = {
-  {"==", OpId_Equal},     {"!=", OpId_NotEqual},   {"<=", OpId_LessEqual},  {">=", OpId_GreaterEqual},
-  {"||", OpId_LogicalOr}, {"&&", OpId_LogicalAnd}, {"not", OpId_LogicalNot},
-  {">>", OpId_ShiftRight}, {"<<", OpId_ShiftLeft},
-  {">:", OpId_StdCin},    {"<:", OpId_StdCout},    {"<", OpId_LessThan},    {">", OpId_GreaterThan},
-  {"+=", OpId_AddAssign}, {"-=", OpId_SubAssign},  {"*=", OpId_MulAssign},  {"/=", OpId_DivAssign},
-  {"%=", OpId_ModAssign}, {"=", OpId_Assign},      {"+", OpId_Add},         {"-", OpId_Sub},
-  {"*", OpId_Mul},        {"/", OpId_Div},         {"%", OpId_Mod},
+  {"==", OpId_Equal},      {"!=", OpId_NotEqual},   {"<=", OpId_LessEqual},   {">=", OpId_GreaterEqual},
+  {"||", OpId_LogicalOr},  {"&&", OpId_LogicalAnd}, {"not", OpId_LogicalNot}, {">>", OpId_ShiftRight},
+  {"<<", OpId_ShiftLeft},  {">:", OpId_StdCin},     {"<:", OpId_StdCout},     {"<", OpId_LessThan},
+  {">", OpId_GreaterThan}, {"+=", OpId_AddAssign},  {"-=", OpId_SubAssign},   {"*=", OpId_MulAssign},
+  {"/=", OpId_DivAssign},  {"%=", OpId_ModAssign},  {"=", OpId_Assign},       {"+", OpId_Add},
+  {"-", OpId_Sub},         {"*", OpId_Mul},         {"/", OpId_Div},          {"%", OpId_Mod},
   {"~", OpId_Tilde},
 };
 

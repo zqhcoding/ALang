@@ -18,10 +18,10 @@
 
 /* String operations */
 
-char* alang_str_concat(const char* a, const char* b) {
+char *alang_str_concat(const char *a, const char *b) {
   size_t len_a = strlen(a);
   size_t len_b = strlen(b);
-  char* result = (char*)malloc(len_a + len_b + 1);
+  char *result = (char *)malloc(len_a + len_b + 1);
   if (result == NULL) {
     fprintf(stderr, "Error: Memory allocation failed in alang_str_concat\n");
     exit(1);
@@ -31,8 +31,8 @@ char* alang_str_concat(const char* a, const char* b) {
   return result;
 }
 
-char* alang_str_from_int(int val) {
-  char* result = (char*)malloc(32);
+char *alang_str_from_int(int val) {
+  char *result = (char *)malloc(32);
   if (result == NULL) {
     fprintf(stderr, "Error: Memory allocation failed in alang_str_from_int\n");
     exit(1);
@@ -41,8 +41,8 @@ char* alang_str_from_int(int val) {
   return result;
 }
 
-char* alang_str_from_float(double val) {
-  char* result = (char*)malloc(64);
+char *alang_str_from_float(double val) {
+  char *result = (char *)malloc(64);
   if (result == NULL) {
     fprintf(stderr, "Error: Memory allocation failed in alang_str_from_float\n");
     exit(1);
@@ -51,7 +51,7 @@ char* alang_str_from_float(double val) {
   return result;
 }
 
-void alang_str_free(char* str) {
+void alang_str_free(char *str) {
   if (str != NULL) {
     free(str);
   }
@@ -59,34 +59,18 @@ void alang_str_free(char* str) {
 
 /* I/O helpers */
 
-void alang_print_int(int val) {
-  printf("%d", val);
-}
+void alang_print_int(int val) { printf("%d", val); }
 
-void alang_print_float(double val) {
-  printf("%.15g", val);
-}
+void alang_print_float(double val) { printf("%.15g", val); }
 
-void alang_print_str(const char* val) {
-  printf("%s", val);
-}
+void alang_print_str(const char *val) { printf("%s", val); }
 
-void alang_print_bool(int val) {
-  printf("%s", val ? "true" : "false");
-}
+void alang_print_bool(int val) { printf("%s", val ? "true" : "false"); }
 
-void alang_print_newline(void) {
-  printf("\n");
-}
+void alang_print_newline(void) { printf("\n"); }
 
-void alang_read_int(int* var) {
-  scanf("%d", var);
-}
+void alang_read_int(int *var) { scanf("%d", var); }
 
-void alang_read_float(double* var) {
-  scanf("%lf", var);
-}
+void alang_read_float(double *var) { scanf("%lf", var); }
 
-void alang_read_str(char* buf, int max_len) {
-  scanf("%s", buf);
-}
+void alang_read_str(char *buf, int max_len) { scanf("%s", buf); }

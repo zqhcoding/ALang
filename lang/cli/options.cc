@@ -96,7 +96,8 @@ static struct argp_option options[] = {
   {"run-c", 1, 0, 0, "Run compiled C executable"},
   {"c-output", 'O', "<FILE>", 0, "Output C code to FILE (default: stdout)"},
   {"code", 2, "<CODE>", 0, "Execute code string. Auto-detected if arg is not .al file"},
-  {"bytecode-cache", 'b', "<ENABLED>", 0, "Enable module bytecode cache (default: enabled). Use --bytecode-cache=disable to disable"},
+  {"bytecode-cache", 'b', "<ENABLED>", 0,
+   "Enable module bytecode cache (default: enabled). Use --bytecode-cache=disable to disable"},
   {0}};
 
 /* Parse a single option. */
@@ -208,7 +209,7 @@ struct arguments GetOptions(int argc, char **argv) {
   arguments.runC = false;
   arguments.cOutput = nullptr;
   arguments.codeString = nullptr;
-  arguments.bytecodeCache = true;  /* Default: enabled */
+  arguments.bytecodeCache = true; /* Default: enabled */
 
   argp_parse(&argp, argc, argv, 0, 0, &arguments);
   return arguments;

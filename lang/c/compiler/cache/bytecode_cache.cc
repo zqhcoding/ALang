@@ -363,7 +363,9 @@ void BytecodeCache::Dump(const std::vector<Code> &codes) {
           if (codes.size() > 0 && inst.offset >= 0 && static_cast<size_t>(inst.offset) < codes[0].symbols.size()) {
             std::cout << inst.offset << " (" << codes[0].symbols[inst.offset] << ')';
           } else {
-            std::cout << inst.offset << " (out of bounds: global symbol pool size=" << (codes.size() > 0 ? codes[0].symbols.size() : 0) << ")";
+            std::cout << inst.offset
+                      << " (out of bounds: global symbol pool size=" << (codes.size() > 0 ? codes[0].symbols.size() : 0)
+                      << ")";
           }
           break;
         }
@@ -788,7 +790,7 @@ uint32_t BytecodeCache::GetStringIndex(const std::unordered_map<std::string, uin
 }
 
 void BytecodeCache::SerializeCode(std::ostream &out, const Code &code, const std::vector<std::string> &stringPool,
-                                   const std::unordered_map<std::string, uint32_t> &stringIndex) {
+                                  const std::unordered_map<std::string, uint32_t> &stringIndex) {
   // Type (enum as uint32) - use varint for small enum values
   WriteVarintU32(out, static_cast<uint32_t>(code.type));
 

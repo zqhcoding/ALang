@@ -223,7 +223,7 @@ Token FindLiteral(const char *start) {
   if (matchEnd2 != nullptr) {
     Token token{.type = TokenType_Literal};
     token.data.lt = LiteralId_str;
-    const auto strStart = start + 1;          // No ' or ".
+    const auto strStart = start + 1;           // No ' or ".
     const auto strLen = matchEnd2 - strStart;  // No ' or ".
     token.start = strStart;
     token.len = strLen;

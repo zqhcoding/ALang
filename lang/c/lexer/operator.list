@@ -14,28 +14,28 @@
  * limitations under the License.
  */
 
-OPERATOR(Equal)        // ==
-OPERATOR(NotEqual)     // !=
-OPERATOR(GreaterThan)  // >
-OPERATOR(LessThan)     // <
-OPERATOR(GreaterEqual) // >=
-OPERATOR(LessEqual)    // <=
-OPERATOR(LogicalOr)    // ||
-OPERATOR(LogicalAnd)   // &&
-OPERATOR(LogicalNot)   // not (keyword-based, no symbol)
-OPERATOR(ShiftRight)   // >>
-OPERATOR(ShiftLeft)    // <<
-OPERATOR(AddAssign)    // +=
-OPERATOR(SubAssign)    // -=
-OPERATOR(MulAssign)    // *=
-OPERATOR(DivAssign)    // /=
-OPERATOR(ModAssign)    // %=
-OPERATOR(Assign)       // =
-OPERATOR(Add)          // +
-OPERATOR(Sub)          // -
-OPERATOR(Mul)          // *
-OPERATOR(Div)          // /
-OPERATOR(Mod)          // %
-OPERATOR(Tilde)        // ~ (list reverse operator)
-OPERATOR(StdCin)       // <:
-OPERATOR(StdCout)      // >:
+OPERATOR(Equal)         // ==
+OPERATOR(NotEqual)      // !=
+OPERATOR(GreaterThan)   // >
+OPERATOR(LessThan)      // <
+OPERATOR(GreaterEqual)  // >=
+OPERATOR(LessEqual)     // <=
+OPERATOR(LogicalOr)     // ||
+OPERATOR(LogicalAnd)    // &&
+OPERATOR(LogicalNot)    // not (keyword-based, no symbol)
+OPERATOR(ShiftRight)    // >>
+OPERATOR(ShiftLeft)     // <<
+OPERATOR(AddAssign)     // +=
+OPERATOR(SubAssign)     // -=
+OPERATOR(MulAssign)     // *=
+OPERATOR(DivAssign)     // /=
+OPERATOR(ModAssign)     // %=
+OPERATOR(Assign)        // =
+OPERATOR(Add)           // +
+OPERATOR(Sub)           // -
+OPERATOR(Mul)           // *
+OPERATOR(Div)           // /
+OPERATOR(Mod)           // %
+OPERATOR(Tilde)         // ~ (list reverse operator)
+OPERATOR(StdCin)        // <:
+OPERATOR(StdCout)       // >:

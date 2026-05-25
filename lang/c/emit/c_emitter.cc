@@ -28,9 +28,7 @@ namespace emit {
 using namespace parser;
 using namespace lexer;
 
-CEmitter::CEmitter(Parser *parser) : parser_(parser), module_(nullptr) {
-  module_ = parser_->ParseCode();
-}
+CEmitter::CEmitter(Parser *parser) : parser_(parser), module_(nullptr) { module_ = parser_->ParseCode(); }
 
 void CEmitter::Emit() {
   output_.clear();
@@ -434,16 +432,14 @@ std::string CEmitter::InferParamTypeFromStmt(StmtConstPtr stmt, const std::strin
         }
       }
       break;
-    case StmtType_While:
-      {
-        std::string t = InferParamTypeFromExpr(stmt->stmt.While.condition, paramName);
+    case StmtType_While: {
+      std::string t = InferParamTypeFromExpr(stmt->stmt.While.condition, paramName);
+      if (t != "int") return t;
+      for (size_t i = 0; i < stmt->stmt.While.len; ++i) {
+        t = InferParamTypeFromStmt(stmt->stmt.While.body[i], paramName);
         if (t != "int") return t;
-        for (size_t i = 0; i < stmt->stmt.While.len; ++i) {
-          t = InferParamTypeFromStmt(stmt->stmt.While.body[i], paramName);
-          if (t != "int") return t;
-        }
       }
-      break;
+    } break;
     case StmtType_Return:
       return InferParamTypeFromExpr(stmt->stmt.Return.value, paramName);
     default:
@@ -468,8 +464,7 @@ std::string CEmitter::InferParamTypeFromExpr(ExprConstPtr expr, const std::strin
   if (expr->type == ExprType_Call && expr->expr.Call.function != nullptr &&
       expr->expr.Call.function->type == ExprType_Attribute) {
     ExprConstPtr entity = expr->expr.Call.function->expr.Attribute.entity;
-    if (entity != nullptr && entity->type == ExprType_Name &&
-        *entity->expr.Name.identifier == paramName) {
+    if (entity != nullptr && entity->type == ExprType_Name && *entity->expr.Name.identifier == paramName) {
       std::string attr = "";
       if (expr->expr.Call.function->expr.Attribute.attribute != nullptr &&
           expr->expr.Call.function->expr.Attribute.attribute->type == ExprType_Name) {
@@ -488,17 +483,13 @@ std::string CEmitter::InferParamTypeFromExpr(ExprConstPtr expr, const std::strin
     ExprConstPtr right = expr->expr.Binary.right;
 
     // If param is used with string literal, infer char*
-    if (left != nullptr && left->type == ExprType_Name &&
-        *left->expr.Name.identifier == paramName) {
-      if (right != nullptr && right->type == ExprType_Literal &&
-          right->expr.Literal.kind == LiteralId_str) {
+    if (left != nullptr && left->type == ExprType_Name && *left->expr.Name.identifier == paramName) {
+      if (right != nullptr && right->type == ExprType_Literal && right->expr.Literal.kind == LiteralId_str) {
         return "char*";
       }
     }
-    if (right != nullptr && right->type == ExprType_Name &&
-        *right->expr.Name.identifier == paramName) {
-      if (left != nullptr && left->type == ExprType_Literal &&
-          left->expr.Literal.kind == LiteralId_str) {
+    if (right != nullptr && right->type == ExprType_Name && *right->expr.Name.identifier == paramName) {
+      if (left != nullptr && left->type == ExprType_Literal && left->expr.Literal.kind == LiteralId_str) {
         return "char*";
       }
     }
@@ -524,13 +515,11 @@ std::string CEmitter::InferParamTypeFromExpr(ExprConstPtr expr, const std::strin
   if (expr->type == ExprType_Call && expr->expr.Call.list != nullptr) {
     for (size_t i = 0; i < expr->expr.Call.list->expr.List.len; ++i) {
       ExprConstPtr arg = expr->expr.Call.list->expr.List.values[i];
-      if (arg != nullptr && arg->type == ExprType_Name &&
-          *arg->expr.Name.identifier == paramName) {
+      if (arg != nullptr && arg->type == ExprType_Name && *arg->expr.Name.identifier == paramName) {
         // Found param as argument - check if it's used with string literals elsewhere
         // or if the function returns string type
         std::string funcName;
-        if (expr->expr.Call.function != nullptr &&
-            expr->expr.Call.function->type == ExprType_Name) {
+        if (expr->expr.Call.function != nullptr && expr->expr.Call.function->type == ExprType_Name) {
           funcName = *expr->expr.Call.function->expr.Name.identifier;
           // Check if function is known to use strings
           // For now, we'll check other arguments for string literals
@@ -550,12 +539,11 @@ std::string CEmitter::InferParamTypeFromExpr(ExprConstPtr expr, const std::strin
 
   // Recursively check nested expressions
   switch (expr->type) {
-    case ExprType_Binary:
-      {
-        std::string t = InferParamTypeFromExpr(expr->expr.Binary.left, paramName);
-        if (t != "int") return t;
-        return InferParamTypeFromExpr(expr->expr.Binary.right, paramName);
-      }
+    case ExprType_Binary: {
+      std::string t = InferParamTypeFromExpr(expr->expr.Binary.left, paramName);
+      if (t != "int") return t;
+      return InferParamTypeFromExpr(expr->expr.Binary.right, paramName);
+    }
     case ExprType_Unary:
       return InferParamTypeFromExpr(expr->expr.Unary.operand, paramName);
     case ExprType_Call:
@@ -788,17 +776,21 @@ std::string CEmitter::InferTypeWithContext(ExprConstPtr expr, const std::string 
     }
     case ExprType_Literal: {
       switch (expr->expr.Literal.kind) {
-        case LiteralId_int: return "int";
-        case LiteralId_float: return "double";
-        case LiteralId_str: return "char*";
-        case LiteralId_bool: return "int";
-        default: return "void";
+        case LiteralId_int:
+          return "int";
+        case LiteralId_float:
+          return "double";
+        case LiteralId_str:
+          return "char*";
+        case LiteralId_bool:
+          return "int";
+        default:
+          return "void";
       }
     }
     case ExprType_Attribute: {
       // Handle this.xxx - lookup attribute type from registered struct types
-      if (expr->expr.Attribute.entity != nullptr &&
-          expr->expr.Attribute.entity->type == ExprType_Name &&
+      if (expr->expr.Attribute.entity != nullptr && expr->expr.Attribute.entity->type == ExprType_Name &&
           *expr->expr.Attribute.entity->expr.Name.identifier == "this") {
         // Get class name from funcName (constructor is ClassName, method is ClassName_methodName)
         std::string className = funcName;
@@ -806,8 +798,7 @@ std::string CEmitter::InferTypeWithContext(ExprConstPtr expr, const std::string 
         if (underscorePos != std::string::npos) {
           className = funcName.substr(0, underscorePos);  // Extract class name from method
         }
-        if (expr->expr.Attribute.attribute != nullptr &&
-            expr->expr.Attribute.attribute->type == ExprType_Name) {
+        if (expr->expr.Attribute.attribute != nullptr && expr->expr.Attribute.attribute->type == ExprType_Name) {
           std::string attrName = *expr->expr.Attribute.attribute->expr.Name.identifier;
           std::string attrKey = className + "_" + attrName;
           if (symbolTypes_.count(attrKey)) {
@@ -1062,8 +1053,7 @@ void CEmitter::EmitStructDef(StmtConstPtr stmt) {
           if (bodyStmt->type == StmtType_Assign && bodyStmt->stmt.Assign.target != nullptr &&
               bodyStmt->stmt.Assign.target->type == ExprType_Attribute) {
             ExprConstPtr target = bodyStmt->stmt.Assign.target;
-            if (target->expr.Attribute.entity != nullptr &&
-                target->expr.Attribute.entity->type == ExprType_Name &&
+            if (target->expr.Attribute.entity != nullptr && target->expr.Attribute.entity->type == ExprType_Name &&
                 *target->expr.Attribute.entity->expr.Name.identifier == "this" &&
                 target->expr.Attribute.attribute != nullptr &&
                 target->expr.Attribute.attribute->type == ExprType_Name) {
@@ -1123,8 +1113,7 @@ void CEmitter::EmitClassForwardDecls(StmtConstPtr stmt) {
           if (bodyStmt->type == StmtType_Assign && bodyStmt->stmt.Assign.target != nullptr &&
               bodyStmt->stmt.Assign.target->type == ExprType_Attribute) {
             ExprConstPtr target = bodyStmt->stmt.Assign.target;
-            if (target->expr.Attribute.entity != nullptr &&
-                target->expr.Attribute.entity->type == ExprType_Name &&
+            if (target->expr.Attribute.entity != nullptr && target->expr.Attribute.entity->type == ExprType_Name &&
                 *target->expr.Attribute.entity->expr.Name.identifier == "this" &&
                 target->expr.Attribute.attribute != nullptr &&
                 target->expr.Attribute.attribute->type == ExprType_Name) {
@@ -1200,7 +1189,8 @@ void CEmitter::EmitClassForwardDecls(StmtConstPtr stmt) {
         }
 
         EmitIndent();
-        output_ << returnType << " " << MangleName(className) << "_" << MangleName(methodName) << "(" << params.str() << ");\n";
+        output_ << returnType << " " << MangleName(className) << "_" << MangleName(methodName) << "(" << params.str()
+                << ");\n";
 
         // Register method return type
         symbolTypes_[className + "_" + methodName + "_return"] = returnType;
@@ -1229,8 +1219,7 @@ void CEmitter::EmitClassMethods(StmtConstPtr stmt) {
           if (bodyStmt->type == StmtType_Assign && bodyStmt->stmt.Assign.target != nullptr &&
               bodyStmt->stmt.Assign.target->type == ExprType_Attribute) {
             ExprConstPtr target = bodyStmt->stmt.Assign.target;
-            if (target->expr.Attribute.entity != nullptr &&
-                target->expr.Attribute.entity->type == ExprType_Name &&
+            if (target->expr.Attribute.entity != nullptr && target->expr.Attribute.entity->type == ExprType_Name &&
                 *target->expr.Attribute.entity->expr.Name.identifier == "this" &&
                 target->expr.Attribute.attribute != nullptr &&
                 target->expr.Attribute.attribute->type == ExprType_Name) {
@@ -1259,8 +1248,8 @@ void CEmitter::EmitClassMethods(StmtConstPtr stmt) {
   }
 }
 
-void CEmitter::EmitClassConstructor(const std::string &className, const std::string &structName,
-                                     StmtConstPtr funcStmt, const std::map<std::string, std::string> &attributes) {
+void CEmitter::EmitClassConstructor(const std::string &className, const std::string &structName, StmtConstPtr funcStmt,
+                                    const std::map<std::string, std::string> &attributes) {
   // Build constructor: structName className_constructor(params)
   std::stringstream params;
   std::map<std::string, std::string> paramTypes;
@@ -1319,8 +1308,7 @@ void CEmitter::EmitClassConstructor(const std::string &className, const std::str
       if (bodyStmt->type == StmtType_Assign && bodyStmt->stmt.Assign.target != nullptr &&
           bodyStmt->stmt.Assign.target->type == ExprType_Attribute) {
         ExprConstPtr target = bodyStmt->stmt.Assign.target;
-        if (target->expr.Attribute.entity != nullptr &&
-            target->expr.Attribute.entity->type == ExprType_Name &&
+        if (target->expr.Attribute.entity != nullptr && target->expr.Attribute.entity->type == ExprType_Name &&
             *target->expr.Attribute.entity->expr.Name.identifier == "this") {
           // Convert this.x to obj.x
           std::string attrName = *target->expr.Attribute.attribute->expr.Name.identifier;
@@ -1339,8 +1327,7 @@ void CEmitter::EmitClassConstructor(const std::string &className, const std::str
   output_ << "}\n\n";
 }
 
-void CEmitter::EmitClassMethod(const std::string &className, const std::string &structName,
-                                StmtConstPtr funcStmt) {
+void CEmitter::EmitClassMethod(const std::string &className, const std::string &structName, StmtConstPtr funcStmt) {
   std::string methodName = *funcStmt->stmt.Function.name->expr.Name.identifier;
 
   // Build method: returnType methodName(structName_t* this, params)
@@ -1368,14 +1355,16 @@ void CEmitter::EmitClassMethod(const std::string &className, const std::string &
   }
 
   // Emit forward declaration
-  functionForwardDecls_.push_back(returnType + " " + MangleName(className) + "_" + MangleName(methodName) + "(" + params.str() + ");");
+  functionForwardDecls_.push_back(returnType + " " + MangleName(className) + "_" + MangleName(methodName) + "(" +
+                                  params.str() + ");");
 
   // Register method in symbolTypes for type inference
   symbolTypes_[methodName + "_return"] = returnType;
   declaredFunctions_.insert(className + "_" + methodName);
 
   // Emit function
-  output_ << returnType << " " << MangleName(className) << "_" << MangleName(methodName) << "(" << params.str() << ") {\n";
+  output_ << returnType << " " << MangleName(className) << "_" << MangleName(methodName) << "(" << params.str()
+          << ") {\n";
   indent_++;
 
   // Emit function body, converting this.xxx to alang_this->xxx
@@ -1413,8 +1402,7 @@ void CEmitter::EmitMethodStmt(StmtConstPtr stmt, const std::string &structName) 
       EmitIndent();
       if (stmt->stmt.Assign.target->type == ExprType_Attribute) {
         ExprConstPtr target = stmt->stmt.Assign.target;
-        if (target->expr.Attribute.entity != nullptr &&
-            target->expr.Attribute.entity->type == ExprType_Name &&
+        if (target->expr.Attribute.entity != nullptr && target->expr.Attribute.entity->type == ExprType_Name &&
             *target->expr.Attribute.entity->expr.Name.identifier == "this") {
           std::string attrName = *target->expr.Attribute.attribute->expr.Name.identifier;
           output_ << "alang_this->" << MangleName(attrName) << " = " << valueExpr << ";\n";
@@ -1497,8 +1485,7 @@ std::string CEmitter::EmitMethodExpr(ExprConstPtr expr, const std::string &struc
 
   // Handle this.xxx -> alang_this->xxx
   if (expr->type == ExprType_Attribute) {
-    if (expr->expr.Attribute.entity != nullptr &&
-        expr->expr.Attribute.entity->type == ExprType_Name &&
+    if (expr->expr.Attribute.entity != nullptr && expr->expr.Attribute.entity->type == ExprType_Name &&
         *expr->expr.Attribute.entity->expr.Name.identifier == "this") {
       std::string attrName = *expr->expr.Attribute.attribute->expr.Name.identifier;
       return "alang_this->" + MangleName(attrName);
@@ -1509,8 +1496,7 @@ std::string CEmitter::EmitMethodExpr(ExprConstPtr expr, const std::string &struc
   if (expr->type == ExprType_Call && expr->expr.Call.function != nullptr &&
       expr->expr.Call.function->type == ExprType_Attribute) {
     ExprConstPtr funcExpr = expr->expr.Call.function;
-    if (funcExpr->expr.Attribute.entity != nullptr &&
-        funcExpr->expr.Attribute.entity->type == ExprType_Name &&
+    if (funcExpr->expr.Attribute.entity != nullptr && funcExpr->expr.Attribute.entity->type == ExprType_Name &&
         *funcExpr->expr.Attribute.entity->expr.Name.identifier == "this") {
       std::string methodName = *funcExpr->expr.Attribute.attribute->expr.Name.identifier;
       // Find class name from structName (remove "alang_" prefix)
@@ -1534,20 +1520,48 @@ std::string CEmitter::EmitMethodExpr(ExprConstPtr expr, const std::string &struc
     // Get operator string
     std::string opStr;
     switch (expr->expr.Binary.op) {
-      case OpId_Add: opStr = "+"; break;
-      case OpId_Sub: opStr = "-"; break;
-      case OpId_Mul: opStr = "*"; break;
-      case OpId_Div: opStr = "/"; break;
-      case OpId_Mod: opStr = "%"; break;
-      case OpId_Equal: opStr = "=="; break;
-      case OpId_NotEqual: opStr = "!="; break;
-      case OpId_GreaterThan: opStr = ">"; break;
-      case OpId_LessThan: opStr = "<"; break;
-      case OpId_GreaterEqual: opStr = ">="; break;
-      case OpId_LessEqual: opStr = "<="; break;
-      case OpId_LogicalAnd: opStr = "&&"; break;
-      case OpId_LogicalOr: opStr = "||"; break;
-      default: opStr = "+"; break;
+      case OpId_Add:
+        opStr = "+";
+        break;
+      case OpId_Sub:
+        opStr = "-";
+        break;
+      case OpId_Mul:
+        opStr = "*";
+        break;
+      case OpId_Div:
+        opStr = "/";
+        break;
+      case OpId_Mod:
+        opStr = "%";
+        break;
+      case OpId_Equal:
+        opStr = "==";
+        break;
+      case OpId_NotEqual:
+        opStr = "!=";
+        break;
+      case OpId_GreaterThan:
+        opStr = ">";
+        break;
+      case OpId_LessThan:
+        opStr = "<";
+        break;
+      case OpId_GreaterEqual:
+        opStr = ">=";
+        break;
+      case OpId_LessEqual:
+        opStr = "<=";
+        break;
+      case OpId_LogicalAnd:
+        opStr = "&&";
+        break;
+      case OpId_LogicalOr:
+        opStr = "||";
+        break;
+      default:
+        opStr = "+";
+        break;
     }
 
     // Handle string concatenation
@@ -1657,18 +1671,20 @@ void CEmitter::EmitFor(StmtConstPtr stmt) {
     }
 
     // for (int _idx_elem = 1; _idx_elem <= len(&arr); ++_idx_elem) { elem = get(&arr, _idx_elem); ... }
-    output_ << "for (int " << idxVar << " = 1; " << idxVar << " <= " << lenFunc << "(&" << iterExpr << "); ++" << idxVar << ") {\n";
+    output_ << "for (int " << idxVar << " = 1; " << idxVar << " <= " << lenFunc << "(&" << iterExpr << "); ++" << idxVar
+            << ") {\n";
     indent_++;
     EmitIndent();
-    output_ << elemType << " " << MangleName(elemName) << " = " << getFunc << "(&" << iterExpr << ", " << idxVar << ");\n";
+    output_ << elemType << " " << MangleName(elemName) << " = " << getFunc << "(&" << iterExpr << ", " << idxVar
+            << ");\n";
 
     // Track element type
     symbolTypes_[elemName] = elemType;
     localSymbols_.insert(elemName);
   } else {
     // Regular numeric range iteration (simplified)
-    output_ << "for (int " << MangleName(elemName) << " = 0; " << MangleName(elemName)
-            << " < " << iterExpr << "; ++" << MangleName(elemName) << ") {\n";
+    output_ << "for (int " << MangleName(elemName) << " = 0; " << MangleName(elemName) << " < " << iterExpr << "; ++"
+            << MangleName(elemName) << ") {\n";
     indent_++;
   }
 
@@ -1723,12 +1739,24 @@ void CEmitter::EmitAugAssign(StmtConstPtr stmt) {
   // Convert augmented assignment operator to C operator
   std::string opStr;
   switch (stmt->stmt.AugAssign.op) {
-    case OpId_AddAssign: opStr = "+"; break;
-    case OpId_SubAssign: opStr = "-"; break;
-    case OpId_MulAssign: opStr = "*"; break;
-    case OpId_DivAssign: opStr = "/"; break;
-    case OpId_ModAssign: opStr = "%"; break;
-    default: opStr = "+"; break;
+    case OpId_AddAssign:
+      opStr = "+";
+      break;
+    case OpId_SubAssign:
+      opStr = "-";
+      break;
+    case OpId_MulAssign:
+      opStr = "*";
+      break;
+    case OpId_DivAssign:
+      opStr = "/";
+      break;
+    case OpId_ModAssign:
+      opStr = "%";
+      break;
+    default:
+      opStr = "+";
+      break;
   }
 
   EmitIndent();
@@ -1851,8 +1879,7 @@ void CEmitter::EmitImport(StmtConstPtr stmt) {
   // Import statement - generate include or extern declarations
   // For now, emit as comment placeholder for future module linking
   std::string moduleName = "";
-  if (stmt->stmt.Import.module_name != nullptr &&
-      stmt->stmt.Import.module_name->type == ExprType_Name) {
+  if (stmt->stmt.Import.module_name != nullptr && stmt->stmt.Import.module_name->type == ExprType_Name) {
     moduleName = *stmt->stmt.Import.module_name->expr.Name.identifier;
   }
   EmitIndent();
@@ -1891,8 +1918,7 @@ void CEmitter::EmitMainWrapper() {
     output_ << "\n";
     for (size_t i = 0; i < module_->stmt.Module.len; ++i) {
       StmtConstPtr child = module_->stmt.Module.body[i];
-      if (child->type != StmtType_Function && child->type != StmtType_Class &&
-          child->type != StmtType_Assign) {
+      if (child->type != StmtType_Function && child->type != StmtType_Class && child->type != StmtType_Assign) {
         EmitStmt(child);
       }
     }
@@ -2008,20 +2034,48 @@ std::string CEmitter::EmitBinary(ExprConstPtr expr) {
 
   std::string opStr;
   switch (expr->expr.Binary.op) {
-    case OpId_Add: opStr = "+"; break;
-    case OpId_Sub: opStr = "-"; break;
-    case OpId_Mul: opStr = "*"; break;
-    case OpId_Div: opStr = "/"; break;
-    case OpId_Mod: opStr = "%"; break;
-    case OpId_Equal: opStr = "=="; break;
-    case OpId_NotEqual: opStr = "!="; break;
-    case OpId_GreaterThan: opStr = ">"; break;
-    case OpId_LessThan: opStr = "<"; break;
-    case OpId_GreaterEqual: opStr = ">="; break;
-    case OpId_LessEqual: opStr = "<="; break;
-    case OpId_LogicalAnd: opStr = "&&"; break;
-    case OpId_LogicalOr: opStr = "||"; break;
-    default: opStr = "+"; break;
+    case OpId_Add:
+      opStr = "+";
+      break;
+    case OpId_Sub:
+      opStr = "-";
+      break;
+    case OpId_Mul:
+      opStr = "*";
+      break;
+    case OpId_Div:
+      opStr = "/";
+      break;
+    case OpId_Mod:
+      opStr = "%";
+      break;
+    case OpId_Equal:
+      opStr = "==";
+      break;
+    case OpId_NotEqual:
+      opStr = "!=";
+      break;
+    case OpId_GreaterThan:
+      opStr = ">";
+      break;
+    case OpId_LessThan:
+      opStr = "<";
+      break;
+    case OpId_GreaterEqual:
+      opStr = ">=";
+      break;
+    case OpId_LessEqual:
+      opStr = "<=";
+      break;
+    case OpId_LogicalAnd:
+      opStr = "&&";
+      break;
+    case OpId_LogicalOr:
+      opStr = "||";
+      break;
+    default:
+      opStr = "+";
+      break;
   }
 
   return "(" + left + " " + opStr + " " + right + ")";
@@ -2087,8 +2141,7 @@ std::string CEmitter::EmitCall(ExprConstPtr expr) {
   // Handle ops.xxx calls (not supported)
   if (funcExpr->type == ExprType_Attribute) {
     ExprConstPtr entity = funcExpr->expr.Attribute.entity;
-    if (entity != nullptr && entity->type == ExprType_Name &&
-        *entity->expr.Name.identifier == "ops") {
+    if (entity != nullptr && entity->type == ExprType_Name && *entity->expr.Name.identifier == "ops") {
       LOG_ERROR << "Error: ops.xxx tensor operations not supported in C emit mode";
       exit(EXIT_FAILURE);
     }
@@ -2098,8 +2151,7 @@ std::string CEmitter::EmitCall(ExprConstPtr expr) {
   if (funcExpr->type == ExprType_Attribute) {
     ExprConstPtr entity = funcExpr->expr.Attribute.entity;
     std::string attr = "";
-    if (funcExpr->expr.Attribute.attribute != nullptr &&
-        funcExpr->expr.Attribute.attribute->type == ExprType_Name) {
+    if (funcExpr->expr.Attribute.attribute != nullptr && funcExpr->expr.Attribute.attribute->type == ExprType_Name) {
       attr = *funcExpr->expr.Attribute.attribute->expr.Name.identifier;
     }
     std::string entityType = InferType(entity);
@@ -2153,8 +2205,8 @@ std::string CEmitter::EmitCall(ExprConstPtr expr) {
 
     // Class method call: obj.method(args) -> ClassName_method(&obj, args)
     // Check if entity type is a struct (starts with "alang_" and ends with "_t")
-    if (entityType.substr(0, 6) == "alang_" && entityType != "alang_int_array" &&
-        entityType != "alang_double_array" && entityType != "alang_str_array") {
+    if (entityType.substr(0, 6) == "alang_" && entityType != "alang_int_array" && entityType != "alang_double_array" &&
+        entityType != "alang_str_array") {
       // Remove "alang_" prefix and "_t" suffix to get class name
       std::string className = entityType.substr(6);
       if (className.substr(className.length() - 2) == "_t") {
@@ -2230,7 +2282,8 @@ std::string CEmitter::EmitList(ExprConstPtr expr) {
     dataType = "int";
   }
 
-  return "(" + arrayType + "){" + "(" + dataType + "[]){ " + elements + " }, " + std::to_string(expr->expr.List.len) + "}";
+  return "(" + arrayType + "){" + "(" + dataType + "[]){ " + elements + " }, " + std::to_string(expr->expr.List.len) +
+         "}";
 }
 
 std::string CEmitter::EmitAttribute(ExprConstPtr expr) {
@@ -2240,8 +2293,7 @@ std::string CEmitter::EmitAttribute(ExprConstPtr expr) {
 
   std::string entity = EmitExpr(expr->expr.Attribute.entity);
   std::string attr = "";
-  if (expr->expr.Attribute.attribute != nullptr &&
-      expr->expr.Attribute.attribute->type == ExprType_Name) {
+  if (expr->expr.Attribute.attribute != nullptr && expr->expr.Attribute.attribute->type == ExprType_Name) {
     attr = *expr->expr.Attribute.attribute->expr.Name.identifier;
   }
 
@@ -2273,8 +2325,7 @@ void CEmitter::PreScanStmt(StmtConstPtr stmt) {
 
   switch (stmt->type) {
     case StmtType_Assign: {
-      if (stmt->stmt.Assign.target != nullptr &&
-          stmt->stmt.Assign.target->type == ExprType_Name) {
+      if (stmt->stmt.Assign.target != nullptr && stmt->stmt.Assign.target->type == ExprType_Name) {
         std::string name = *stmt->stmt.Assign.target->expr.Name.identifier;
         // Track variable assignment as global
         if (!declaredFunctions_.count(name)) {
@@ -2290,8 +2341,7 @@ void CEmitter::PreScanStmt(StmtConstPtr stmt) {
       break;
     }
     case StmtType_AugAssign: {
-      if (stmt->stmt.AugAssign.target != nullptr &&
-          stmt->stmt.AugAssign.target->type == ExprType_Name) {
+      if (stmt->stmt.AugAssign.target != nullptr && stmt->stmt.AugAssign.target->type == ExprType_Name) {
         std::string name = *stmt->stmt.AugAssign.target->expr.Name.identifier;
         CollectVariableUsage(name);
       }
@@ -2316,8 +2366,7 @@ void CEmitter::PreScanStmt(StmtConstPtr stmt) {
       break;
     }
     case StmtType_For: {
-      if (stmt->stmt.For.element != nullptr &&
-          stmt->stmt.For.element->type == ExprType_Name) {
+      if (stmt->stmt.For.element != nullptr && stmt->stmt.For.element->type == ExprType_Name) {
         std::string name = *stmt->stmt.For.element->expr.Name.identifier;
         if (!symbolTypes_.count(name)) {
           symbolTypes_[name] = "int";
@@ -2345,8 +2394,7 @@ void CEmitter::PreScanStmt(StmtConstPtr stmt) {
       break;
     }
     case StmtType_StdCin: {
-      if (stmt->stmt.StdCin.value != nullptr &&
-          stmt->stmt.StdCin.value->type == ExprType_Name) {
+      if (stmt->stmt.StdCin.value != nullptr && stmt->stmt.StdCin.value->type == ExprType_Name) {
         std::string name = *stmt->stmt.StdCin.value->expr.Name.identifier;
         CollectVariableUsage(name);
       }

@@ -22,20 +22,20 @@
 #include <string.h>
 
 /* String operations */
-char* alang_str_concat(const char* a, const char* b);
-char* alang_str_from_int(int val);
-char* alang_str_from_float(double val);
-void alang_str_free(char* str);
+char *alang_str_concat(const char *a, const char *b);
+char *alang_str_from_int(int val);
+char *alang_str_from_float(double val);
+void alang_str_free(char *str);
 
 /* I/O helpers */
 void alang_print_int(int val);
 void alang_print_float(double val);
-void alang_print_str(const char* val);
+void alang_print_str(const char *val);
 void alang_print_bool(int val);
 void alang_print_newline(void);
 
-void alang_read_int(int* var);
-void alang_read_float(double* var);
-void alang_read_str(char* buf, int max_len);
+void alang_read_int(int *var);
+void alang_read_float(double *var);
+void alang_read_str(char *buf, int max_len);
 
 #endif  // __EMIT_C_RUNTIME_H__

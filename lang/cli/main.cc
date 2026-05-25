@@ -30,8 +30,8 @@ namespace fs = std::filesystem;
 using namespace lang;
 
 // Helper to convert duration to milliseconds
-template<typename Duration>
-double ToMs(const Duration& d) {
+template <typename Duration>
+double ToMs(const Duration &d) {
   return std::chrono::duration<double, std::milli>(d).count();
 }
 

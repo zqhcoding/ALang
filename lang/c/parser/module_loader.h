@@ -29,8 +29,8 @@ namespace parser {
 
 // Module info: stores parsed module and its exported symbols
 struct ModuleInfo {
-  std::string name;           // Module name (e.g., "module_a")
-  std::string filepath;       // Full path to module file
+  std::string name;      // Module name (e.g., "module_a")
+  std::string filepath;  // Full path to module file
 
   // Exported symbols (collected from module-level statements)
   std::vector<std::string> exportedVars;     // Global variables
@@ -38,8 +38,8 @@ struct ModuleInfo {
   std::vector<std::string> exportedClasses;  // Classes
 
   // Compiled codes (bytecode) - deep copied to avoid memory issues
-  std::vector<std::vector<std::string>> codeSymbols;     // Symbol pools for each code
-  std::vector<std::vector<std::string>> codeArgNames;    // Argument names for each code
+  std::vector<std::vector<std::string>> codeSymbols;   // Symbol pools for each code
+  std::vector<std::vector<std::string>> codeArgNames;  // Argument names for each code
 };
 
 class ModuleLoader {
@@ -48,30 +48,29 @@ class ModuleLoader {
   ~ModuleLoader();
 
   // Load a module by name (searches in current directory and import paths)
-  ModuleInfo* LoadModule(const std::string& moduleName, const std::string& currentFile);
+  ModuleInfo *LoadModule(const std::string &moduleName, const std::string &currentFile);
 
   // Get already loaded module
-  ModuleInfo* GetModule(const std::string& moduleName);
+  ModuleInfo *GetModule(const std::string &moduleName);
 
   // Check if module is already loaded
-  bool IsLoaded(const std::string& moduleName);
+  bool IsLoaded(const std::string &moduleName);
 
   // Add import search path
-  void AddImportPath(const std::string& path);
+  void AddImportPath(const std::string &path);
 
   // Get all loaded modules
-  const std::map<std::string, std::unique_ptr<ModuleInfo>>& GetLoadedModules() const;
+  const std::map<std::string, std::unique_ptr<ModuleInfo>> &GetLoadedModules() const;
 
   // Find module file by name (public for direct use)
-  std::string FindModuleFile(const std::string& moduleName, const std::string& currentFile);
+  std::string FindModuleFile(const std::string &moduleName, const std::string &currentFile);
 
  private:
-
   // Parse module and extract exported symbols
-  ModuleInfo* ParseModuleFile(const std::string& filepath, const std::string& moduleName);
+  ModuleInfo *ParseModuleFile(const std::string &filepath, const std::string &moduleName);
 
   // Extract exported symbols from module AST
-  void ExtractExports(ModuleInfo* info);
+  void ExtractExports(ModuleInfo *info);
 
   // Import search paths
   std::vector<std::string> importPaths_;

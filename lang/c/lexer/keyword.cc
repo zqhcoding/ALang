@@ -27,8 +27,10 @@ namespace lexer {
 #define KEYWORD_1(K) {TO_STR(K), KwId_##K},
 #define KEYWORD_2(K, A1) {TO_STR(K), KwId_##K}, {TO_STR(A1), KwId_##K},
 #define KEYWORD_3(K, A1, A2) {TO_STR(K), KwId_##K}, {TO_STR(A1), KwId_##K}, {TO_STR(A2), KwId_##K},
-#define KEYWORD_4(K, A1, A2, A3) {TO_STR(K), KwId_##K}, {TO_STR(A1), KwId_##K}, {TO_STR(A2), KwId_##K}, {TO_STR(A3), KwId_##K},
-#define KEYWORD_5(K, A1, A2, A3, A4) {TO_STR(K), KwId_##K}, {TO_STR(A1), KwId_##K}, {TO_STR(A2), KwId_##K}, {TO_STR(A3), KwId_##K}, {TO_STR(A4), KwId_##K},
+#define KEYWORD_4(K, A1, A2, A3) \
+  {TO_STR(K), KwId_##K}, {TO_STR(A1), KwId_##K}, {TO_STR(A2), KwId_##K}, {TO_STR(A3), KwId_##K},
+#define KEYWORD_5(K, A1, A2, A3, A4) \
+  {TO_STR(K), KwId_##K}, {TO_STR(A1), KwId_##K}, {TO_STR(A2), KwId_##K}, {TO_STR(A3), KwId_##K}, {TO_STR(A4), KwId_##K},
 #define KEYWORD(...) KEYWORD_DISPATCH(VA_NARGS(__VA_ARGS__), __VA_ARGS__)
 NameToKwId _keywords[]{
 #include "keyword.list"

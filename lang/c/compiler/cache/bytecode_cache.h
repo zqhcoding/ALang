@@ -184,7 +184,7 @@ class BytecodeCache {
   std::unordered_map<std::string, ssize_t> DeserializeHashMapSSize(std::istream &in,
                                                                    const std::vector<std::string> &stringPool);
   std::unordered_map<std::string, size_t> DeserializeHashMapSize(std::istream &in,
-                                                                  const std::vector<std::string> &stringPool);
+                                                                 const std::vector<std::string> &stringPool);
 
   // String pool index lookup (optimized with hash map O(1) instead of linear search O(n))
   uint32_t GetStringIndex(const std::unordered_map<std::string, uint32_t> &index, const std::string &s);

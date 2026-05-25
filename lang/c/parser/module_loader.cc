@@ -35,21 +35,17 @@ ModuleLoader::ModuleLoader() {
   importPaths_.push_back(".");  // Current directory
 
   // Add path from environment variable if set
-  const char* alangPath = std::getenv("ALANG_PATH");
+  const char *alangPath = std::getenv("ALANG_PATH");
   if (alangPath != nullptr) {
     importPaths_.push_back(alangPath);
   }
 }
 
-ModuleLoader::~ModuleLoader() {
-  LOG_OUT << "Call ~ModuleLoader";
-}
+ModuleLoader::~ModuleLoader() { LOG_OUT << "Call ~ModuleLoader"; }
 
-void ModuleLoader::AddImportPath(const std::string& path) {
-  importPaths_.push_back(path);
-}
+void ModuleLoader::AddImportPath(const std::string &path) { importPaths_.push_back(path); }
 
-ModuleInfo* ModuleLoader::LoadModule(const std::string& moduleName, const std::string& currentFile) {
+ModuleInfo *ModuleLoader::LoadModule(const std::string &moduleName, const std::string &currentFile) {
   // Check if already loaded
   if (IsLoaded(moduleName)) {
     return GetModule(moduleName);
@@ -68,7 +64,7 @@ ModuleInfo* ModuleLoader::LoadModule(const std::string& moduleName, const std::s
   return ParseModuleFile(filepath, moduleName);
 }
 
-ModuleInfo* ModuleLoader::GetModule(const std::string& moduleName) {
+ModuleInfo *ModuleLoader::GetModule(const std::string &moduleName) {
   auto it = loadedModules_.find(moduleName);
   if (it != loadedModules_.end()) {
     return it->second.get();
@@ -76,15 +72,15 @@ ModuleInfo* ModuleLoader::GetModule(const std::string& moduleName) {
   return nullptr;
 }
 
-bool ModuleLoader::IsLoaded(const std::string& moduleName) {
+bool ModuleLoader::IsLoaded(const std::string &moduleName) {
   return loadedModules_.find(moduleName) != loadedModules_.end();
 }
 
-const std::map<std::string, std::unique_ptr<ModuleInfo>>& ModuleLoader::GetLoadedModules() const {
+const std::map<std::string, std::unique_ptr<ModuleInfo>> &ModuleLoader::GetLoadedModules() const {
   return loadedModules_;
 }
 
-std::string ModuleLoader::FindModuleFile(const std::string& moduleName, const std::string& currentFile) {
+std::string ModuleLoader::FindModuleFile(const std::string &moduleName, const std::string &currentFile) {
   // Module filename: moduleName.al
   std::string moduleFile = moduleName + ".al";
 
@@ -98,7 +94,7 @@ std::string ModuleLoader::FindModuleFile(const std::string& moduleName, const st
   }
 
   // Then search in import paths
-  for (const auto& path : importPaths_) {
+  for (const auto &path : importPaths_) {
     fs::path candidate = fs::path(path) / moduleFile;
     if (fs::exists(candidate)) {
       return candidate.string();
@@ -109,7 +105,7 @@ std::string ModuleLoader::FindModuleFile(const std::string& moduleName, const st
   return "";
 }
 
-ModuleInfo* ModuleLoader::ParseModuleFile(const std::string& filepath, const std::string& moduleName) {
+ModuleInfo *ModuleLoader::ParseModuleFile(const std::string &filepath, const std::string &moduleName) {
   LOG_OUT << "Loading module: " << moduleName << " from " << filepath;
 
   // Create Lexer and Parser for module file
@@ -152,15 +148,14 @@ ModuleInfo* ModuleLoader::ParseModuleFile(const std::string& filepath, const std
   // Cache the module
   loadedModules_[moduleName] = std::move(info);
 
-  LOG_OUT << "Module '" << moduleName << "' exports: "
-          << loadedModules_[moduleName]->exportedVars.size() << " vars, "
+  LOG_OUT << "Module '" << moduleName << "' exports: " << loadedModules_[moduleName]->exportedVars.size() << " vars, "
           << loadedModules_[moduleName]->exportedFuncs.size() << " funcs, "
           << loadedModules_[moduleName]->exportedClasses.size() << " classes";
 
   return loadedModules_[moduleName].get();
 }
 
-void ModuleLoader::ExtractExports(ModuleInfo* info) {
+void ModuleLoader::ExtractExports(ModuleInfo *info) {
   // Deprecated - symbols extracted directly in ParseModuleFile
 }
 

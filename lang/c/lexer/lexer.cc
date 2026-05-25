@@ -191,8 +191,7 @@ void Lexer::ExpandFString(const Token &fstrToken) {
     size_t end_brace = content.find('}', brace_pos);
     if (end_brace == std::string::npos) {
       // Unmatched brace - error
-      CompileMessage(filename_, fstrToken.lineStart, fstrToken.columnStart,
-                     "error: unmatched '{' in f-string");
+      CompileMessage(filename_, fstrToken.lineStart, fstrToken.columnStart, "error: unmatched '{' in f-string");
       exit(EXIT_FAILURE);
     }
 
