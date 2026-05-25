@@ -1013,7 +1013,6 @@ void VM::InstReturnVal(ssize_t offset) {
       prevFrame.slots.emplace_back(std::move(slot));
       RecycleFrame(std::move(frames_.back()));
       frames_.pop_back();
-      moduleReturnedFlag_ = true;
       CHECK_IF_FAIL(!frames_.empty());
       frame_ = frames_.back().get();
       AnchorIP();
@@ -1074,14 +1073,15 @@ void VM::InstReturnVal(ssize_t offset) {
   // If call a graph.
   FinishGraph(*frames_.back());
 
+  const bool returningFromModule = frame_->type == CodeModule;
+
   // Recycle the frame back to pool (avoid per-call malloc/free overhead).
   RecycleFrame(std::move(frames_.back()));
   frames_.pop_back();
 
-  // Set module return flag for threaded dispatch optimization.
-  // The dispatch loop checks this flag after each instruction, but it's only
-  // relevant after ReturnVal (other instructions never trigger module exit).
-  moduleReturnedFlag_ = true;
+  // Only module returns need the dispatch loop's module-exit path.
+  // Regular function returns already re-anchor ip_ to the caller.
+  moduleReturnedFlag_ = returningFromModule;
 
   CHECK_IF_FAIL(!frames_.empty());
   frame_ = frames_.back().get();
