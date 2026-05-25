@@ -116,6 +116,8 @@ struct Frame {
   bool cacheModule{false};
   std::unordered_map<std::string, Slot> initializerOverrides;
   std::unordered_set<std::string> usedInitializerOverrides;
+  std::vector<size_t> returnStack;  // Saved PCs for self-recursive call/return (paired with savedVars)
+  std::vector<Slot> savedVars;      // Saved vars to restore on self-recursive return
 };
 
 inline const char *GetSlotTypeStr(const Slot &slot) {

@@ -849,8 +849,29 @@ void VM::InstCallDirect(ssize_t offset) {
   const auto &callCode = codes_[codeIndex];
   if (callCode.type == CodeFunction && argsSize == callCode.argNames.size() && callCode.returnType.empty()) {
     auto &callerStack = CurrentStack();
-    auto newFuncFrame = AcquireFrame(codeIndex);
     const auto argStartIndex = callerStack.size() - argsSize;
+
+    // Self-recursive fast path: reuse current frame, save/restore vars
+    if (codeIndex == frame_->code) {
+      size_t numVars = callCode.symbols.size();
+      frame_->returnStack.push_back(frame_->pc);
+      frame_->returnStack.push_back(numVars);
+      for (size_t i = 0; i < numVars; ++i) {
+        frame_->savedVars.emplace_back(std::move(frame_->vars[i]));
+      }
+      for (size_t i = 0; i < argsSize; ++i) {
+        frame_->vars[i] = std::move(callerStack[argStartIndex + i]);
+      }
+      for (size_t i = argsSize; i < numVars; ++i) {
+        frame_->vars[i].type = SlotInvalid;
+      }
+      callerStack.resize(argStartIndex);
+      frame_->pc = 0;
+      AnchorIP();
+      return;
+    }
+
+    auto newFuncFrame = AcquireFrame(codeIndex);
     for (size_t i = 0; i < argsSize; ++i) {
       newFuncFrame->vars[i] = std::move(callerStack[argStartIndex + i]);
     }
@@ -895,6 +916,24 @@ void VM::InstCallDirectLocalConstSub(ssize_t offset) {
     exit(EXIT_FAILURE);
   }
 
+  // Self-recursive fast path: reuse frame, save/restore vars
+  if (codeIndex == frame_->code) {
+    const auto &callCode = codes_[codeIndex];
+    size_t numVars = callCode.symbols.size();
+    frame_->returnStack.push_back(frame_->pc);
+    frame_->returnStack.push_back(numVars);
+    for (size_t i = 0; i < numVars; ++i) {
+      frame_->savedVars.emplace_back(std::move(frame_->vars[i]));
+    }
+    frame_->vars[0] = std::move(arg);
+    for (size_t i = 1; i < numVars; ++i) {
+      frame_->vars[i].type = SlotInvalid;
+    }
+    frame_->pc = 0;
+    AnchorIP();
+    return;
+  }
+
   auto newFuncFrame = AcquireFrame(codeIndex);
   newFuncFrame->vars[0] = arg;
   frames_.emplace_back(std::move(newFuncFrame));
@@ -919,6 +958,22 @@ void VM::InstLoadLocalReturn(ssize_t offset) {
       }
     }
   }
+
+  // Self-recursive return: push to CurrentStack() instead of prevFrame
+  if (!frame_->returnStack.empty()) {
+    CurrentStack().emplace_back(std::move(ret));
+    size_t numVars = frame_->returnStack.back();
+    frame_->returnStack.pop_back();
+    for (size_t i = 0; i < numVars; ++i) {
+      frame_->vars[numVars - 1 - i] = std::move(frame_->savedVars.back());
+      frame_->savedVars.pop_back();
+    }
+    frame_->pc = frame_->returnStack.back();
+    frame_->returnStack.pop_back();
+    AnchorIP();
+    return;
+  }
+
   auto &prevFrame = *frames_.rbegin()[1];
   prevFrame.slots.emplace_back(std::move(ret));
   RecycleFrame(std::move(frames_.back()));
@@ -930,6 +985,21 @@ void VM::InstLoadLocalReturn(ssize_t offset) {
 
 void VM::InstBinaryAddReturn(ssize_t offset) {
   InstBinaryAdd(offset);
+
+  // Self-recursive return: result already on CurrentStack()
+  if (!frame_->returnStack.empty()) {
+    size_t numVars = frame_->returnStack.back();
+    frame_->returnStack.pop_back();
+    for (size_t i = 0; i < numVars; ++i) {
+      frame_->vars[numVars - 1 - i] = std::move(frame_->savedVars.back());
+      frame_->savedVars.pop_back();
+    }
+    frame_->pc = frame_->returnStack.back();
+    frame_->returnStack.pop_back();
+    AnchorIP();
+    return;
+  }
+
   auto &prevFrame = *frames_.rbegin()[1];
   prevFrame.slots.emplace_back(std::move(CurrentStack().back()));
   RecycleFrame(std::move(frames_.back()));
@@ -1225,6 +1295,27 @@ void VM::InstReturnVal(ssize_t offset) {
     CompileMessage(filename(), GetCurrentLineno(), 0, "error: no frame left, can not return anymore.");
     exit(EXIT_FAILURE);
   }
+
+  // Self-recursive return: unwind return stack instead of frame teardown
+  if (!frame_->returnStack.empty()) {
+    if (offset != 0) {
+      // Implicit void return — push void slot for InstPopTop
+      Slot voidSlot = {.type = SlotVoid};
+      CurrentStack().emplace_back(std::move(voidSlot));
+    }
+    // Restore saved vars
+    size_t numVars = frame_->returnStack.back();
+    frame_->returnStack.pop_back();
+    for (size_t i = 0; i < numVars; ++i) {
+      frame_->vars[numVars - 1 - i] = std::move(frame_->savedVars.back());
+      frame_->savedVars.pop_back();
+    }
+    frame_->pc = frame_->returnStack.back();
+    frame_->returnStack.pop_back();
+    AnchorIP();
+    return;
+  }
+
   const auto &returnCode = codes_[frame_->code];
   if (offset == 0 && returnCode.type == CodeFunction && returnCode.returnType.empty() && !CurrentStack().empty()) {
     Slot slot = std::move(CurrentStack().back());
@@ -2507,6 +2598,8 @@ void VM::RecycleFrame(std::unique_ptr<Frame> framePtr) {
   }
   const size_t codeIndex = framePtr->code;
   framePtr->slots.clear();
+  framePtr->returnStack.clear();
+  framePtr->savedVars.clear();
   // Skip vars.clear() — AcquireFrame overwrites vars with SlotInvalid
   framePtr->names.clear();
   framePtr->initializerOverrides.clear();
