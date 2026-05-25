@@ -209,6 +209,25 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
       InstCall call = {.inst = Inst_StoreLocal, .offset = localIndex, .lineno = lineno};
       LOG_OUT << "name: " << targetName << ", local store index: " << call.offset;
       AddInstruction(call);
+      // Peephole: fuse LoadLocal+LoadConst+BinaryAdd+StoreLocal → IncLocal
+      {
+        const auto &code = CurrentCode();
+        const size_t n = code.insts.size();
+        if (n >= 4 &&
+            code.insts[n - 4].inst == Inst_LoadLocal &&
+            code.insts[n - 3].inst == Inst_LoadConst &&
+            code.insts[n - 2].inst == Inst_BinaryAdd &&
+            code.insts[n - 1].inst == Inst_StoreLocal &&
+            code.insts[n - 4].offset == code.insts[n - 1].offset &&
+            code.insts[n - 4].offset <= 0xFFFF &&
+            code.insts[n - 3].offset <= 0xFFFF) {
+          const auto localIdx = code.insts[n - 4].offset;
+          const auto constIdx = code.insts[n - 3].offset;
+          const auto packedOffset = (localIdx << 16) | constIdx;
+          CurrentCode().insts.resize(n - 4);
+          AddInstruction({.inst = Inst_IncLocal, .offset = packedOffset, .lineno = lineno});
+        }
+      }
       return true;
     }
 
@@ -245,6 +264,25 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
     }
     LOG_OUT << "name: " << targetName << ", index: " << call.offset;
     AddInstruction(call);
+    // Peephole: fuse LoadLocal+LoadConst+BinaryAdd+StoreLocal → IncLocal
+    {
+      const auto &code = CurrentCode();
+      const size_t n = code.insts.size();
+      if (n >= 4 &&
+          code.insts[n - 4].inst == Inst_LoadLocal &&
+          code.insts[n - 3].inst == Inst_LoadConst &&
+          code.insts[n - 2].inst == Inst_BinaryAdd &&
+          code.insts[n - 1].inst == Inst_StoreLocal &&
+          code.insts[n - 4].offset == code.insts[n - 1].offset &&
+          code.insts[n - 4].offset <= 0xFFFF &&
+          code.insts[n - 3].offset <= 0xFFFF) {
+        const auto localIdx = code.insts[n - 4].offset;
+        const auto constIdx = code.insts[n - 3].offset;
+        const auto packedOffset = (localIdx << 16) | constIdx;
+        CurrentCode().insts.resize(n - 4);
+        AddInstruction({.inst = Inst_IncLocal, .offset = packedOffset, .lineno = lineno});
+      }
+    }
     return true;
   } else if (target->type == ExprType_Subscript) {
     // Subscript assignment: arr[index] = value
@@ -393,6 +431,31 @@ bool Compiler::CompileAugAssign(StmtConstPtr stmt) {
     } else {
       LOG_ERROR << "Attribute name must be a Name expression";
       return false;
+    }
+  }
+
+  // Peephole: fuse LoadLocal + LoadConst + BinaryAdd + StoreLocal into IncLocal
+  // Pattern: x = x + const_val    (same x on both sides, RHS is a constant)
+  {
+    const auto &code = CurrentCode();
+    const size_t n = code.insts.size();
+    if (n >= 4 &&
+        code.insts[n - 4].inst == Inst_LoadLocal &&
+        code.insts[n - 3].inst == Inst_LoadConst &&
+        code.insts[n - 2].inst == Inst_BinaryAdd &&
+        code.insts[n - 1].inst == Inst_StoreLocal &&
+        code.insts[n - 4].offset == code.insts[n - 1].offset &&
+        code.insts[n - 4].offset <= 0xFFFF &&
+        code.insts[n - 3].offset <= 0xFFFF) {
+      const auto localIndex = code.insts[n - 4].offset;
+      const auto constIndex = code.insts[n - 3].offset;
+      const auto packedOffset = (localIndex << 16) | constIndex;
+      CurrentCode().insts.resize(n - 4);
+      InstCall incLocal = {
+          .inst = Inst_IncLocal,
+          .offset = packedOffset,
+          .lineno = lineno};
+      AddInstruction(incLocal);
     }
   }
 
@@ -3340,6 +3403,13 @@ void Compiler::Dump() {
           } else {
             std::cout << inst.offset << " (out of bounds: symbol pool size=" << symbolPool(codeIndex).size() << ")";
           }
+          break;
+        }
+        case Inst_IncLocal: {
+          const auto localIndex = static_cast<size_t>(static_cast<uint64_t>(inst.offset) >> 16);
+          const auto constIndex = static_cast<size_t>(static_cast<uint64_t>(inst.offset) & 0xFFFFULL);
+          std::cout << "local=" << localIndex << " (" << symbolPool(codeIndex)[localIndex]
+                    << ") += const=" << constIndex;
           break;
         }
         case Inst_Compare: {

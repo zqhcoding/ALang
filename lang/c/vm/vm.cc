@@ -384,6 +384,48 @@ void VM::InstStoreLocal(ssize_t offset) {
   CurrentStack().pop_back();
 }
 
+// Increment local by constant (fused: LoadLocal + LoadConst + BinaryAdd + StoreLocal)
+// Offset packed: (localIndex << 16) | constIndex
+// Effect: vars[localIndex] += consts[constIndex]
+void VM::InstIncLocal(ssize_t offset) {
+  const auto localIndex = static_cast<size_t>(static_cast<uint64_t>(offset) >> 16);
+  const auto constIndex = static_cast<size_t>(static_cast<uint64_t>(offset) & 0xFFFFULL);
+  auto &lhs = LocalVars()[localIndex];
+  if (lhs.type == SlotInvalid) {
+    const auto &name = LocalSyms()[localIndex];
+    CompileMessage(filename(), GetCurrentLineno(), 0,
+                   "error: variable '" + name + "' used before initialization.");
+    exit(EXIT_FAILURE);
+  }
+  const auto &cons = consts()[constIndex];
+  if (lhs.type == SlotInt && cons.type == ConstType_int) {
+    lhs.value.int_ += cons.value.int_;
+  } else if (lhs.type == SlotFloat && cons.type == ConstType_float) {
+    lhs.value.float_ += cons.value.float_;
+  } else if (lhs.type == SlotInt && cons.type == ConstType_float) {
+    lhs.type = SlotFloat;
+    lhs.value.float_ = static_cast<double>(lhs.value.int_) + cons.value.float_;
+  } else if (lhs.type == SlotFloat && cons.type == ConstType_int) {
+    lhs.value.float_ += static_cast<double>(cons.value.int_);
+  } else if ((lhs.type == SlotString || cons.type == ConstType_str || cons.type == ConstType_fstr) &&
+             cons.type != End) {
+    // String concatenation: s = s + "str"
+    std::string result;
+    result.reserve(GetSlotStrLen(lhs) + (cons.value.str ? strlen(cons.value.str) : 0));
+    AppendSlotStr(lhs, result);
+    if (cons.value.str) result += cons.value.str;
+    lhs.type = SlotString;
+    lhs.value.str_ = stringPool().StoreUnique(std::move(result));
+  } else {
+    CompileMessage(LineString(), "error: IncLocal only supports int, float or string, but got {" +
+                                   std::string(GetSlotTypeStr(lhs)) + ", " +
+                                   std::string(ToStr(static_cast<LtId>(cons.type))) + "}.");
+    exit(EXIT_FAILURE);
+  }
+  LOG_OUT << "IncLocal: local[" << localIndex << "] += const[" << constIndex
+          << "] = " << ToString(lhs);
+}
+
 // Declare a variable without initialization.
 void VM::InstDeclareVar(ssize_t offset) {
   const auto &name = LocalSyms()[offset];

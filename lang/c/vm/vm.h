@@ -423,6 +423,7 @@ class VM {
   void InstCallMethod(ssize_t offset);
   void InstCallMethodExplicit(ssize_t offset);
   void InstImportModule(ssize_t offset);
+  void InstIncLocal(ssize_t offset);
 
   void PrepareArguments(Frame &topFrame, const std::vector<Argument> &args);
 
