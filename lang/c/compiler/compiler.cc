@@ -39,6 +39,10 @@ std::vector<std::string> Compiler::compilingModulePath_;
 // Static bytecode cache control
 bool Compiler::bytecodeCacheEnabled_ = true;
 
+static bool IsReturnLikeInst(Inst inst) {
+  return inst == Inst_ReturnVal || inst == Inst_LoadLocalReturn || inst == Inst_BinaryAddReturn;
+}
+
 void Compiler::SetBytecodeCacheEnabled(bool enabled) {
   bytecodeCacheEnabled_ = enabled;
 }
@@ -403,11 +407,28 @@ bool Compiler::CompileReturn(StmtConstPtr stmt) {
   }
   // Handle return value.
   const auto &returnVal = stmt->stmt.Return.value;
+  const auto lineno = stmt->lineStart;
+  if (returnVal != nullptr && CurrentCode().type == CodeFunction && CurrentCode().returnType.empty()) {
+    if (returnVal->type == ExprType_Name) {
+      const auto &name = *returnVal->expr.Name.identifier;
+      const auto localIndex = FindSymbolIndex(name);
+      if (localIndex != -1 && outerScopeSymbols_.find(name) == outerScopeSymbols_.end()) {
+        InstCall ret = {.inst = Inst_LoadLocalReturn, .offset = localIndex, .lineno = lineno};
+        AddInstruction(ret);
+        return true;
+      }
+    } else if (returnVal->type == ExprType_Binary && returnVal->expr.Binary.op == OpId_Add) {
+      CallExprHandler(returnVal->expr.Binary.left);
+      CallExprHandler(returnVal->expr.Binary.right);
+      InstCall ret = {.inst = Inst_BinaryAddReturn, .offset = 0, .lineno = lineno};
+      AddInstruction(ret);
+      return true;
+    }
+  }
   if (returnVal != nullptr) {
     CallExprHandler(returnVal);
   }
   // Make return.
-  const auto lineno = stmt->lineStart;
   InstCall ret = {.inst = Inst_ReturnVal,
                   .offset = (returnVal != nullptr ? 0 : -1),  // offset is 0, means return value.
                                                               // offset is not 0, means return void.
@@ -488,7 +509,7 @@ bool Compiler::CompileGraph(StmtConstPtr stmt) {
     LOG_OUT << "graph body[" << i << "]: " << ToString(stmt);
   }
   // Make extra return if no explicit return.
-  if (lastInst_.inst != Inst_ReturnVal) {
+  if (!IsReturnLikeInst(lastInst_.inst)) {
     InstCall ret = {.inst = Inst_ReturnVal,
                     .offset = -1,  // offset is not 0, means return void.
                     .lineno = lineno};
@@ -656,7 +677,7 @@ bool Compiler::CompileFunction(StmtConstPtr stmt) {
     LOG_OUT << "func body[" << i << "]: " << ToString(stmt);
   }
   // Make extra return if no explicit return.
-  if (lastInst_.inst != Inst_ReturnVal) {
+  if (!IsReturnLikeInst(lastInst_.inst)) {
     InstCall ret = {.inst = Inst_ReturnVal,
                     .offset = -1,  // offset is not 0, means return void.
                     .lineno = lineno};
@@ -937,7 +958,7 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
           AddInstruction(retThis);
         } else {
           // Add implicit return void if needed
-          if (lastInst_.inst != Inst_ReturnVal) {
+          if (!IsReturnLikeInst(lastInst_.inst)) {
             InstCall ret = {.inst = Inst_ReturnVal, .offset = -1, .lineno = methodName->lineStart};
             AddInstruction(ret);
           }
@@ -3311,6 +3332,14 @@ void Compiler::Dump() {
           const auto jumpTarget = static_cast<size_t>(packed & 0xFFFFFFULL);
           std::cout << "op=" << compareOp << " local=" << localIndex << " const=" << constIndex
                     << " jump=" << jumpTarget;
+          break;
+        }
+        case Inst_LoadLocalReturn: {
+          if (inst.offset >= 0 && static_cast<size_t>(inst.offset) < symbolPool(codeIndex).size()) {
+            std::cout << inst.offset << " (" << symbolPool(codeIndex)[inst.offset] << ')';
+          } else {
+            std::cout << inst.offset << " (out of bounds: symbol pool size=" << symbolPool(codeIndex).size() << ")";
+          }
           break;
         }
         case Inst_Compare: {

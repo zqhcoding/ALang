@@ -820,6 +820,43 @@ void VM::InstCallDirectLocalConstSub(ssize_t offset) {
   AnchorIP();
 }
 
+void VM::InstLoadLocalReturn(ssize_t offset) {
+  auto &slot = LocalVars()[offset];
+  if (slot.type == SlotInvalid) {
+    const auto &name = LocalSyms()[offset];
+    CompileMessage(filename(), GetCurrentLineno(), 0, "error: variable '" + name + "' used before initialization.");
+    exit(EXIT_FAILURE);
+  }
+  Slot ret = slot;
+  if (ret.type == SlotFunction && ret.ext.funcExt_.closure_ != nullptr) {
+    Object *closure = static_cast<Object *>(ret.ext.funcExt_.closure_);
+    for (auto &attr : closure->attrs) {
+      if (attr.second.type == SlotRefName) {
+        Slot *refSlot = static_cast<Slot *>(attr.second.value.addr);
+        attr.second = *refSlot;
+      }
+    }
+  }
+  auto &prevFrame = *frames_.rbegin()[1];
+  prevFrame.slots.emplace_back(std::move(ret));
+  RecycleFrame(std::move(frames_.back()));
+  frames_.pop_back();
+  CHECK_IF_FAIL(!frames_.empty());
+  frame_ = frames_.back().get();
+  AnchorIP();
+}
+
+void VM::InstBinaryAddReturn(ssize_t offset) {
+  InstBinaryAdd(offset);
+  auto &prevFrame = *frames_.rbegin()[1];
+  prevFrame.slots.emplace_back(std::move(CurrentStack().back()));
+  RecycleFrame(std::move(frames_.back()));
+  frames_.pop_back();
+  CHECK_IF_FAIL(!frames_.empty());
+  frame_ = frames_.back().get();
+  AnchorIP();
+}
+
 bool VM::CallCode(size_t codeIndex, size_t argsSize, Object *moduleObject, Object *closure) {
   const auto &callCode = codes()[codeIndex];
   if (StartGraph(callCode)) {

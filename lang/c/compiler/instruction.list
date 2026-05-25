@@ -49,6 +49,8 @@ INSTRUCTION(CompareJumpFalse)  // Combined Compare + JumpFalse — skips interme
 INSTRUCTION(CompareLocalConstJumpFalse) // Compare local and const, jump false.
 INSTRUCTION(CallDirect)  // Direct function call. offset packs (codeIndex << 32) | argc.
 INSTRUCTION(CallDirectLocalConstSub) // Direct one-arg call with local - const argument.
+INSTRUCTION(LoadLocalReturn) // Return local variable directly from current function.
+INSTRUCTION(BinaryAddReturn) // Binary add top two values and return directly.
 INSTRUCTION(StdCin)      // Input from standard input stream.
 INSTRUCTION(StdCout)     // Output to standard output stream.
 INSTRUCTION(DefineClass) // Define a new class with method definitions.

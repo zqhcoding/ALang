@@ -418,6 +418,14 @@ void BytecodeCache::Dump(const std::vector<Code> &codes) {
                     << " jump=" << jumpTarget;
           break;
         }
+        case Inst_LoadLocalReturn: {
+          if (inst.offset >= 0 && static_cast<size_t>(inst.offset) < code.symbols.size()) {
+            std::cout << inst.offset << " (" << code.symbols[inst.offset] << ')';
+          } else {
+            std::cout << inst.offset << " (out of bounds: symbol pool size=" << code.symbols.size() << ")";
+          }
+          break;
+        }
         case Inst_Compare: {
           std::cout << inst.offset << " (";
           switch (inst.offset) {
