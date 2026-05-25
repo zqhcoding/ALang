@@ -388,6 +388,15 @@ void BytecodeCache::Dump(const std::vector<Code> &codes) {
           std::cout << inst.offset;
           break;
         }
+        case Inst_CallDirect: {
+          const auto codeIndex = static_cast<size_t>(static_cast<uint64_t>(inst.offset) >> 32);
+          const auto argc = static_cast<size_t>(static_cast<uint64_t>(inst.offset) & 0xFFFFFFFFULL);
+          std::cout << "code=" << codeIndex << " argc=" << argc;
+          if (codeIndex < codes.size()) {
+            std::cout << " (" << codes[codeIndex].name << ')';
+          }
+          break;
+        }
         case Inst_Compare: {
           std::cout << inst.offset << " (";
           switch (inst.offset) {

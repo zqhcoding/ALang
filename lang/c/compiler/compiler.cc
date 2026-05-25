@@ -2471,6 +2471,19 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
     int depth;
     auto scopeChainIndex = FindSymbolInScopeChain(funcName, foundCodeIndex, depth);
 
+    if (CurrentCode().type == CodeFunction && funcName == CurrentCode().name && localIndex == -1) {
+      const auto &argsList = expr->expr.Call.list->expr.List;
+      for (size_t i = 0; i < argsList.len; ++i) {
+        CallExprHandler(argsList.values[i]);
+      }
+      const auto packedOffset =
+        (static_cast<ssize_t>(CurrentCodeIndex()) << 32) | static_cast<ssize_t>(argsList.len);
+      InstCall call = {.inst = Inst_CallDirect, .offset = packedOffset, .lineno = expr->lineStart};
+      AddInstruction(call);
+      LOG_OUT << "Call direct self function: " << funcName << " with " << argsList.len << " args";
+      return true;
+    }
+
     // Check if this is a class or class alias (before checking local/global function)
     // Classes use NewObject, aliases of classes also use NewObject
     std::string actualClassName;
@@ -3202,6 +3215,15 @@ void Compiler::Dump() {
         }
         case Inst_Jump: {
           std::cout << inst.offset;
+          break;
+        }
+        case Inst_CallDirect: {
+          const auto codeIndex = static_cast<size_t>(static_cast<uint64_t>(inst.offset) >> 32);
+          const auto argc = static_cast<size_t>(static_cast<uint64_t>(inst.offset) & 0xFFFFFFFFULL);
+          std::cout << "code=" << codeIndex << " argc=" << argc;
+          if (codeIndex < codes().size()) {
+            std::cout << " (" << codes()[codeIndex].name << ')';
+          }
           break;
         }
         case Inst_Compare: {

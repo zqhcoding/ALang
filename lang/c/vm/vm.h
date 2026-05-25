@@ -407,6 +407,7 @@ class VM {
   void InstJump(ssize_t offset);
   void InstCompareJumpTrue(ssize_t offset);
   void InstCompareJumpFalse(ssize_t offset);
+  void InstCallDirect(ssize_t offset);
   void InstStdCin(ssize_t offset);
   void InstStdCout(ssize_t offset);
   void InstDefineClass(ssize_t offset);
@@ -472,6 +473,7 @@ class VM {
   bool StartGraph(const Code &code);
   void FinishGraph(const Frame &frame);
   void AddGraphParameter(const Code &code, const Slot &arg);
+  bool CallCode(size_t codeIndex, size_t argsSize, Object *moduleObject, Object *closure);
 
   // Get line number from current instruction (pc-1 because pc was incremented before handler call)
   int GetCurrentLineno() {
@@ -490,12 +492,10 @@ class VM {
 
   std::vector<std::unique_ptr<Frame>> frames_;  // Block, function or module stack.
 
-  // Frame pool: flat vector freelist for recycled frames.
-  // Search from back for matching codeIndex (symbolIndex reuse, no rebuild).
-  // Skip vars.clear() in RecycleFrame — AcquireFrame overwrites anyway.
-  // Uses unique_ptr so Frame stays at stable address (no move overhead on push/pop).
+  // Frame pool: per-code freelists for O(1) recursive call frame reuse.
   static constexpr size_t kFramePoolCap = 200;
-  std::vector<std::unique_ptr<Frame>> framePool_;
+  size_t framePoolSize_{0};
+  std::vector<std::vector<std::unique_ptr<Frame>>> framePoolByCode_;
 
   Frame *frame_;
 
