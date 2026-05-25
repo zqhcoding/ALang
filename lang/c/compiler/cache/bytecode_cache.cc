@@ -834,6 +834,12 @@ void BytecodeCache::SerializeCode(std::ostream &out, const Code &code, const std
     WriteVarintU32(out, static_cast<uint32_t>(type));
   }
 
+  // Var types - use varint for size and values
+  WriteVarintU32(out, static_cast<uint32_t>(code.varTypes.size()));
+  for (const auto &type : code.varTypes) {
+    WriteVarintU32(out, static_cast<uint32_t>(type));
+  }
+
   // Arg defaults - use varint for size
   WriteVarintU32(out, static_cast<uint32_t>(code.argDefaults.size()));
   for (const auto &cons : code.argDefaults) {
@@ -977,6 +983,13 @@ Code BytecodeCache::DeserializeCode(std::istream &in, const std::vector<std::str
   code.argTypes.resize(typeCount);
   for (uint32_t i = 0; i < typeCount; ++i) {
     code.argTypes[i] = static_cast<ConstType>(ReadVarintU32(in));
+  }
+
+  // Var types - use varint
+  uint32_t vtCount = ReadVarintU32(in);
+  code.varTypes.resize(vtCount);
+  for (uint32_t i = 0; i < vtCount; ++i) {
+    code.varTypes[i] = static_cast<ConstType>(ReadVarintU32(in));
   }
 
   // Arg defaults - use varint for size

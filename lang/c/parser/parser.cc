@@ -30,7 +30,8 @@ Parser::Parser(const std::string &filename, bool skipPoolClear)
   lexer_ = new Lexer(filename);
 }
 
-Parser::Parser(Lexer *lexer, bool skipPoolClear) : lexer_{lexer}, selfManagedLexer_{false}, skipPoolClear_{skipPoolClear} {}
+Parser::Parser(Lexer *lexer, bool skipPoolClear)
+    : lexer_{lexer}, selfManagedLexer_{false}, skipPoolClear_{skipPoolClear} {}
 
 Parser::~Parser() {
   if (!skipPoolClear_) {
@@ -144,7 +145,7 @@ ExprPtr Parser::ParseUnary() {
   TokenConstPtr curTok = CurrentToken();
   if (curTok != nullptr && curTok->type == TokenType_Operator) {
     if (curTok->data.op == OpId_Sub || curTok->data.op == OpId_LogicalNot || curTok->data.op == OpId_Tilde) {
-      TokenConstPtr op = GetToken();  // consume operator
+      TokenConstPtr op = GetToken();   // consume operator
       ExprPtr operand = ParseUnary();  // recursive for nested unary
       if (operand == nullptr) {
         return nullptr;
@@ -580,7 +581,7 @@ StmtPtr Parser::ParseAssign() {
   if (stmt == nullptr) {
     return nullptr;
   }
-  ParseTypeAnnotation();
+  ExprPtr typeAnnotation = ParseTypeAnnotation();  // pre-assignment type: `a : int = 5`
   if (StmtPattern::AssignPattern::Match(CurrentToken())) {
     ExprConstPtr target = stmt->stmt.Expr.value;
     RemoveToken();  // =
@@ -588,8 +589,8 @@ StmtPtr Parser::ParseAssign() {
     if (value == nullptr) {
       return nullptr;
     }
-    ParseTypeAnnotation();
-    return MakeAssignStmt(target, value);
+    ParseTypeAnnotation();  // post-value type: `a = 5 : int` (discarded)
+    return MakeAssignStmt(target, value, typeAnnotation);
   }
   SetTokenPos(reservedTokenPos);
   return nullptr;
@@ -625,10 +626,10 @@ StmtPtr Parser::ParseReturn() {
   return nullptr;
 }
 
-bool Parser::ParseTypeAnnotation() {
+ExprPtr Parser::ParseTypeAnnotation() {
   if (CurrentToken() == nullptr || CurrentToken()->type != TokenType_Separator ||
       CurrentToken()->data.sp != SpId_Colon) {
-    return false;
+    return nullptr;
   }
   RemoveToken();  // :
   ExprPtr type = ParseExpr();
@@ -639,7 +640,7 @@ bool Parser::ParseTypeAnnotation() {
     CompileMessage(LineString(), ss.str());
     exit(EXIT_FAILURE);
   }
-  return true;
+  return type;
 }
 
 StmtPtr Parser::ParseArgument() {
@@ -647,14 +648,14 @@ StmtPtr Parser::ParseArgument() {
   if (target == nullptr) {
     return nullptr;
   }
-  ParseTypeAnnotation();
+  (void)ParseTypeAnnotation();
   if (StmtPattern::AssignPattern::Match(CurrentToken())) {
     RemoveToken();  // =
     ExprConstPtr value = ParseExpr();
     if (value == nullptr) {
       return nullptr;
     }
-    ParseTypeAnnotation();
+    (void)ParseTypeAnnotation();
     return MakeAssignStmt(target, value);
   }
   return MakeExprStmt(target);
@@ -1187,7 +1188,7 @@ StmtPtr Parser::ParseImport() {
     TokenConstPtr parenTok = CurrentToken();
     if (parenTok != nullptr && parenTok->type == TokenType_Separator && parenTok->data.sp == SpId_LeftParenthesis) {
       TokenConstPtr startTok = CurrentToken();  // Save start token (() without consuming
-      RemoveToken();  // consume (
+      RemoveToken();                            // consume (
 
       // Parse initializer assignments: (name="production", level=3)
       Exprs elements;
@@ -1204,7 +1205,7 @@ StmtPtr Parser::ParseImport() {
         // Check for closing paren
         if (curTok->type == TokenType_Separator && curTok->data.sp == SpId_RightParenthesis) {
           lastTok = CurrentToken();  // Save ) token without consuming
-          RemoveToken();  // consume )
+          RemoveToken();             // consume )
           break;
         }
 

@@ -393,8 +393,7 @@ void VM::InstIncLocal(ssize_t offset) {
   auto &lhs = LocalVars()[localIndex];
   if (lhs.type == SlotInvalid) {
     const auto &name = LocalSyms()[localIndex];
-    CompileMessage(filename(), GetCurrentLineno(), 0,
-                   "error: variable '" + name + "' used before initialization.");
+    CompileMessage(filename(), GetCurrentLineno(), 0, "error: variable '" + name + "' used before initialization.");
     exit(EXIT_FAILURE);
   }
   const auto &cons = consts()[constIndex];
@@ -422,8 +421,39 @@ void VM::InstIncLocal(ssize_t offset) {
                                    std::string(ToStr(static_cast<LtId>(cons.type))) + "}.");
     exit(EXIT_FAILURE);
   }
-  LOG_OUT << "IncLocal: local[" << localIndex << "] += const[" << constIndex
-          << "] = " << ToString(lhs);
+  LOG_OUT << "IncLocal: local[" << localIndex << "] += const[" << constIndex << "] = " << ToString(lhs);
+}
+
+void VM::InstIncLocalInt(ssize_t offset) {
+  const auto localIndex = static_cast<size_t>(static_cast<uint64_t>(offset) >> 16);
+  const auto constIndex = static_cast<size_t>(static_cast<uint64_t>(offset) & 0xFFFFULL);
+  auto &lhs = LocalVars()[localIndex];
+  if (lhs.type == SlotInvalid) {
+    const auto &name = LocalSyms()[localIndex];
+    CompileMessage(filename(), GetCurrentLineno(), 0, "error: variable '" + name + "' used before initialization.");
+    exit(EXIT_FAILURE);
+  }
+  const auto &cons = consts()[constIndex];
+  lhs.value.int_ += cons.value.int_;
+  LOG_OUT << "IncLocalInt: local[" << localIndex << "] += const[" << constIndex << "] = " << ToString(lhs);
+}
+
+void VM::InstIncLocalFloat(ssize_t offset) {
+  const auto localIndex = static_cast<size_t>(static_cast<uint64_t>(offset) >> 16);
+  const auto constIndex = static_cast<size_t>(static_cast<uint64_t>(offset) & 0xFFFFULL);
+  auto &lhs = LocalVars()[localIndex];
+  if (lhs.type == SlotInvalid) {
+    const auto &name = LocalSyms()[localIndex];
+    CompileMessage(filename(), GetCurrentLineno(), 0, "error: variable '" + name + "' used before initialization.");
+    exit(EXIT_FAILURE);
+  }
+  const auto &cons = consts()[constIndex];
+  if (cons.type == ConstType_int) {
+    lhs.value.float_ += static_cast<double>(cons.value.int_);
+  } else {
+    lhs.value.float_ += cons.value.float_;
+  }
+  LOG_OUT << "IncLocalFloat: local[" << localIndex << "] += const[" << constIndex << "] = " << ToString(lhs);
 }
 
 // Declare a variable without initialization.
@@ -859,9 +889,9 @@ void VM::InstCallDirectLocalConstSub(ssize_t offset) {
     arg.type = SlotFloat;
     arg.value.float_ = local.value.float_ - static_cast<double>(cons.value.int_);
   } else {
-    CompileMessage(LineString(),
-                   "error: only support int or float direct call subtraction argument, but got {" +
-                     std::string(GetSlotTypeStr(local)) + ", " + lexer::ToStr(static_cast<LtId>(cons.type)) + "}.");
+    CompileMessage(LineString(), "error: only support int or float direct call subtraction argument, but got {" +
+                                   std::string(GetSlotTypeStr(local)) + ", " +
+                                   lexer::ToStr(static_cast<LtId>(cons.type)) + "}.");
     exit(EXIT_FAILURE);
   }
 
@@ -1416,85 +1446,85 @@ void VM::InstCompare(ssize_t offset) {
 // Combined Compare + JumpFalse/JumpTrue superinstructions.
 // Packed offset: (compareOp << 32) | jumpTarget
 // Eliminates intermediate bool Slot push/pop and one dispatch cycle.
-#define COMPARE_JUMP_INST(InstName, JumpCond)                                                      \
-  void VM::InstName(ssize_t offset) {                                                              \
-    ssize_t compareOp = offset >> 32;                                                              \
-    ssize_t jumpTarget = offset & 0xFFFFFFFFLL;                                                    \
-    const auto &rhs = std::move(CurrentStack().back());                                            \
-    CurrentStack().pop_back();                                                                     \
-    const auto &lhs = std::move(CurrentStack().back());                                            \
-    CurrentStack().pop_back();                                                                     \
-    bool res;                                                                                      \
-    if (lhs.type == SlotInt && rhs.type == SlotInt) {                                              \
-      const auto lhsVal = lhs.value.int_;                                                          \
-      const auto rhsVal = rhs.value.int_;                                                          \
-      switch (compareOp) {                                                                         \
-        case OpId_Equal: {                                                                         \
-          res = lhsVal == rhsVal;                                                                  \
-          break;                                                                                   \
-        }                                                                                          \
-        case OpId_NotEqual: {                                                                      \
-          res = lhsVal != rhsVal;                                                                  \
-          break;                                                                                   \
-        }                                                                                          \
-        case OpId_GreaterThan: {                                                                   \
-          res = lhsVal > rhsVal;                                                                   \
-          break;                                                                                   \
-        }                                                                                          \
-        case OpId_LessThan: {                                                                      \
-          res = lhsVal < rhsVal;                                                                   \
-          break;                                                                                   \
-        }                                                                                          \
-        case OpId_GreaterEqual: {                                                                  \
-          res = lhsVal >= rhsVal;                                                                  \
-          break;                                                                                   \
-        }                                                                                          \
-        case OpId_LessEqual: {                                                                     \
-          res = lhsVal <= rhsVal;                                                                  \
-          break;                                                                                   \
-        }                                                                                          \
-        default: {                                                                                 \
-          CompileMessage(LineString(), "error: unsupported compare op in " #InstName);             \
-          exit(EXIT_FAILURE);                                                                      \
-        }                                                                                          \
-      }                                                                                            \
-    } else {                                                                                       \
-      switch (compareOp) {                                                                         \
-        case OpId_Equal: {                                                                         \
-          res = lhs == rhs;                                                                        \
-          break;                                                                                   \
-        }                                                                                          \
-        case OpId_NotEqual: {                                                                      \
-          res = lhs != rhs;                                                                        \
-          break;                                                                                   \
-        }                                                                                          \
-        case OpId_GreaterThan: {                                                                   \
-          res = lhs > rhs;                                                                         \
-          break;                                                                                   \
-        }                                                                                          \
-        case OpId_LessThan: {                                                                      \
-          res = lhs < rhs;                                                                         \
-          break;                                                                                   \
-        }                                                                                          \
-        case OpId_GreaterEqual: {                                                                  \
-          res = lhs >= rhs;                                                                        \
-          break;                                                                                   \
-        }                                                                                          \
-        case OpId_LessEqual: {                                                                     \
-          res = lhs <= rhs;                                                                        \
-          break;                                                                                   \
-        }                                                                                          \
-        default: {                                                                                 \
-          CompileMessage(LineString(), "error: unsupported compare op in " #InstName);             \
-          exit(EXIT_FAILURE);                                                                      \
-        }                                                                                          \
-      }                                                                                            \
-    }                                                                                              \
-    if (JumpCond) {                                                                                \
-      frame_->pc = jumpTarget;                                                                     \
-      AnchorIP();                                                                                  \
-    }                                                                                              \
-    LOG_OUT << #InstName << ": op=" << compareOp << ", res=" << res << ", jumpTo=" << jumpTarget;  \
+#define COMPARE_JUMP_INST(InstName, JumpCond)                                                     \
+  void VM::InstName(ssize_t offset) {                                                             \
+    ssize_t compareOp = offset >> 32;                                                             \
+    ssize_t jumpTarget = offset & 0xFFFFFFFFLL;                                                   \
+    const auto &rhs = std::move(CurrentStack().back());                                           \
+    CurrentStack().pop_back();                                                                    \
+    const auto &lhs = std::move(CurrentStack().back());                                           \
+    CurrentStack().pop_back();                                                                    \
+    bool res;                                                                                     \
+    if (lhs.type == SlotInt && rhs.type == SlotInt) {                                             \
+      const auto lhsVal = lhs.value.int_;                                                         \
+      const auto rhsVal = rhs.value.int_;                                                         \
+      switch (compareOp) {                                                                        \
+        case OpId_Equal: {                                                                        \
+          res = lhsVal == rhsVal;                                                                 \
+          break;                                                                                  \
+        }                                                                                         \
+        case OpId_NotEqual: {                                                                     \
+          res = lhsVal != rhsVal;                                                                 \
+          break;                                                                                  \
+        }                                                                                         \
+        case OpId_GreaterThan: {                                                                  \
+          res = lhsVal > rhsVal;                                                                  \
+          break;                                                                                  \
+        }                                                                                         \
+        case OpId_LessThan: {                                                                     \
+          res = lhsVal < rhsVal;                                                                  \
+          break;                                                                                  \
+        }                                                                                         \
+        case OpId_GreaterEqual: {                                                                 \
+          res = lhsVal >= rhsVal;                                                                 \
+          break;                                                                                  \
+        }                                                                                         \
+        case OpId_LessEqual: {                                                                    \
+          res = lhsVal <= rhsVal;                                                                 \
+          break;                                                                                  \
+        }                                                                                         \
+        default: {                                                                                \
+          CompileMessage(LineString(), "error: unsupported compare op in " #InstName);            \
+          exit(EXIT_FAILURE);                                                                     \
+        }                                                                                         \
+      }                                                                                           \
+    } else {                                                                                      \
+      switch (compareOp) {                                                                        \
+        case OpId_Equal: {                                                                        \
+          res = lhs == rhs;                                                                       \
+          break;                                                                                  \
+        }                                                                                         \
+        case OpId_NotEqual: {                                                                     \
+          res = lhs != rhs;                                                                       \
+          break;                                                                                  \
+        }                                                                                         \
+        case OpId_GreaterThan: {                                                                  \
+          res = lhs > rhs;                                                                        \
+          break;                                                                                  \
+        }                                                                                         \
+        case OpId_LessThan: {                                                                     \
+          res = lhs < rhs;                                                                        \
+          break;                                                                                  \
+        }                                                                                         \
+        case OpId_GreaterEqual: {                                                                 \
+          res = lhs >= rhs;                                                                       \
+          break;                                                                                  \
+        }                                                                                         \
+        case OpId_LessEqual: {                                                                    \
+          res = lhs <= rhs;                                                                       \
+          break;                                                                                  \
+        }                                                                                         \
+        default: {                                                                                \
+          CompileMessage(LineString(), "error: unsupported compare op in " #InstName);            \
+          exit(EXIT_FAILURE);                                                                     \
+        }                                                                                         \
+      }                                                                                           \
+    }                                                                                             \
+    if (JumpCond) {                                                                               \
+      frame_->pc = jumpTarget;                                                                    \
+      AnchorIP();                                                                                 \
+    }                                                                                             \
+    LOG_OUT << #InstName << ": op=" << compareOp << ", res=" << res << ", jumpTo=" << jumpTarget; \
   }
 
 COMPARE_JUMP_INST(InstCompareJumpTrue, res)

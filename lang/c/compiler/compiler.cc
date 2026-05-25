@@ -43,13 +43,9 @@ static bool IsReturnLikeInst(Inst inst) {
   return inst == Inst_ReturnVal || inst == Inst_LoadLocalReturn || inst == Inst_BinaryAddReturn;
 }
 
-void Compiler::SetBytecodeCacheEnabled(bool enabled) {
-  bytecodeCacheEnabled_ = enabled;
-}
+void Compiler::SetBytecodeCacheEnabled(bool enabled) { bytecodeCacheEnabled_ = enabled; }
 
-bool Compiler::IsBytecodeCacheEnabled() {
-  return bytecodeCacheEnabled_;
-}
+bool Compiler::IsBytecodeCacheEnabled() { return bytecodeCacheEnabled_; }
 
 const char *ToStr(CodeType type) {
   switch (type) {
@@ -81,7 +77,7 @@ const char *GetInstStr(Inst inst) {
 }
 
 Compiler::Compiler(const std::string &filename, bool singleFunctionMode, bool forceGraphMode, bool importModule,
-                     bool enableBytecodeCache)
+                   bool enableBytecodeCache)
     : filename_{filename},
       selfManagedParser_{true},
       singleFunctionMode_{singleFunctionMode},
@@ -94,7 +90,7 @@ Compiler::Compiler(const std::string &filename, bool singleFunctionMode, bool fo
 }
 
 Compiler::Compiler(Parser *parser, bool singleFunctionMode, bool forceGraphMode, bool importModule,
-                     bool enableBytecodeCache)
+                   bool enableBytecodeCache)
     : parser_{parser},
       filename_{parser_->filename()},
       selfManagedParser_{false},
@@ -166,6 +162,28 @@ bool Compiler::CompileTypeDecl(StmtConstPtr stmt) {
   }
   const auto symIndex = AddSymbol(varName);
   LOG_OUT << "symbol index: " << symIndex;
+
+  // Extract type from annotation and store in varTypes
+  ConstType varType = End;
+  const auto &typeNameExpr = stmt->stmt.TypeDecl.typeName;
+  if (typeNameExpr != nullptr && typeNameExpr->type == ExprType_Name) {
+    const auto &typeStr = *typeNameExpr->expr.Name.identifier;
+    if (typeStr == "int") {
+      varType = ConstType_int;
+    } else if (typeStr == "float") {
+      varType = ConstType_float;
+    } else if (typeStr == "bool") {
+      varType = ConstType_bool;
+    } else if (typeStr == "string") {
+      varType = ConstType_str;
+    }
+  }
+  auto &cd = CurrentCode();
+  if (static_cast<size_t>(symIndex) >= cd.varTypes.size()) {
+    cd.varTypes.resize(symIndex + 1, End);
+  }
+  cd.varTypes[symIndex] = varType;
+
   // Generate instruction to mark variable as declared but uninitialized.
   InstCall call = {.inst = Inst_DeclareVar, .offset = static_cast<ssize_t>(symIndex), .lineno = lineno};
   AddInstruction(call);
@@ -209,23 +227,30 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
       InstCall call = {.inst = Inst_StoreLocal, .offset = localIndex, .lineno = lineno};
       LOG_OUT << "name: " << targetName << ", local store index: " << call.offset;
       AddInstruction(call);
-      // Peephole: fuse LoadLocal+LoadConst+BinaryAdd+StoreLocal → IncLocal
+      // Peephole: fuse LoadLocal+LoadConst+BinaryAdd+StoreLocal → IncLocal (or specialized)
       {
         const auto &code = CurrentCode();
         const size_t n = code.insts.size();
-        if (n >= 4 &&
-            code.insts[n - 4].inst == Inst_LoadLocal &&
-            code.insts[n - 3].inst == Inst_LoadConst &&
-            code.insts[n - 2].inst == Inst_BinaryAdd &&
-            code.insts[n - 1].inst == Inst_StoreLocal &&
-            code.insts[n - 4].offset == code.insts[n - 1].offset &&
-            code.insts[n - 4].offset <= 0xFFFF &&
+        if (n >= 4 && code.insts[n - 4].inst == Inst_LoadLocal && code.insts[n - 3].inst == Inst_LoadConst &&
+            code.insts[n - 2].inst == Inst_BinaryAdd && code.insts[n - 1].inst == Inst_StoreLocal &&
+            code.insts[n - 4].offset == code.insts[n - 1].offset && code.insts[n - 4].offset <= 0xFFFF &&
             code.insts[n - 3].offset <= 0xFFFF) {
           const auto localIdx = code.insts[n - 4].offset;
           const auto constIdx = code.insts[n - 3].offset;
           const auto packedOffset = (localIdx << 16) | constIdx;
           CurrentCode().insts.resize(n - 4);
-          AddInstruction({.inst = Inst_IncLocal, .offset = packedOffset, .lineno = lineno});
+          Inst fusedInst = Inst_IncLocal;
+          if (static_cast<size_t>(localIdx) < CurrentCode().varTypes.size() &&
+              static_cast<size_t>(constIdx) < CurrentCode().constants.size()) {
+            auto vt = CurrentCode().varTypes[localIdx];
+            auto ct = CurrentCode().constants[constIdx].type;
+            if (vt == ConstType_int && ct == ConstType_int) {
+              fusedInst = Inst_IncLocalInt;
+            } else if (vt == ConstType_float && (ct == ConstType_float || ct == ConstType_int)) {
+              fusedInst = Inst_IncLocalFloat;
+            }
+          }
+          AddInstruction({.inst = fusedInst, .offset = packedOffset, .lineno = lineno});
         }
       }
       return true;
@@ -256,31 +281,58 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
     }
 
     // New local variable assignment (not yet in symbol pool)
-    InstCall call = {.inst = Inst_StoreLocal,
-                     .offset = (localIndex == -1 ? static_cast<ssize_t>(symbolPool(CurrentCodeIndex()).size()) : localIndex),
-                     .lineno = lineno};
+    InstCall call = {
+      .inst = Inst_StoreLocal,
+      .offset = (localIndex == -1 ? static_cast<ssize_t>(symbolPool(CurrentCodeIndex()).size()) : localIndex),
+      .lineno = lineno};
     if (localIndex == -1) {  // Not used before.
-      AddSymbol(targetName);
+      const auto symIdx = AddSymbol(targetName);
+      // Store type annotation from `a : int = value` if present
+      if (stmt->stmt.Assign.typeName != nullptr && stmt->stmt.Assign.typeName->type == ExprType_Name) {
+        ConstType vt = End;
+        const auto &typeStr = *stmt->stmt.Assign.typeName->expr.Name.identifier;
+        if (typeStr == "int") {
+          vt = ConstType_int;
+        } else if (typeStr == "float") {
+          vt = ConstType_float;
+        } else if (typeStr == "bool") {
+          vt = ConstType_bool;
+        } else if (typeStr == "string") {
+          vt = ConstType_str;
+        }
+        auto &cd = CurrentCode();
+        if (static_cast<size_t>(symIdx) >= cd.varTypes.size()) {
+          cd.varTypes.resize(symIdx + 1, End);
+        }
+        cd.varTypes[symIdx] = vt;
+      }
     }
     LOG_OUT << "name: " << targetName << ", index: " << call.offset;
     AddInstruction(call);
-    // Peephole: fuse LoadLocal+LoadConst+BinaryAdd+StoreLocal → IncLocal
+    // Peephole: fuse LoadLocal+LoadConst+BinaryAdd+StoreLocal → IncLocal (or specialized)
     {
       const auto &code = CurrentCode();
       const size_t n = code.insts.size();
-      if (n >= 4 &&
-          code.insts[n - 4].inst == Inst_LoadLocal &&
-          code.insts[n - 3].inst == Inst_LoadConst &&
-          code.insts[n - 2].inst == Inst_BinaryAdd &&
-          code.insts[n - 1].inst == Inst_StoreLocal &&
-          code.insts[n - 4].offset == code.insts[n - 1].offset &&
-          code.insts[n - 4].offset <= 0xFFFF &&
+      if (n >= 4 && code.insts[n - 4].inst == Inst_LoadLocal && code.insts[n - 3].inst == Inst_LoadConst &&
+          code.insts[n - 2].inst == Inst_BinaryAdd && code.insts[n - 1].inst == Inst_StoreLocal &&
+          code.insts[n - 4].offset == code.insts[n - 1].offset && code.insts[n - 4].offset <= 0xFFFF &&
           code.insts[n - 3].offset <= 0xFFFF) {
         const auto localIdx = code.insts[n - 4].offset;
         const auto constIdx = code.insts[n - 3].offset;
         const auto packedOffset = (localIdx << 16) | constIdx;
         CurrentCode().insts.resize(n - 4);
-        AddInstruction({.inst = Inst_IncLocal, .offset = packedOffset, .lineno = lineno});
+        Inst fusedInst = Inst_IncLocal;
+        if (static_cast<size_t>(localIdx) < CurrentCode().varTypes.size() &&
+            static_cast<size_t>(constIdx) < CurrentCode().constants.size()) {
+          auto vt = CurrentCode().varTypes[localIdx];
+          auto ct = CurrentCode().constants[constIdx].type;
+          if (vt == ConstType_int && ct == ConstType_int) {
+            fusedInst = Inst_IncLocalInt;
+          } else if (vt == ConstType_float && (ct == ConstType_float || ct == ConstType_int)) {
+            fusedInst = Inst_IncLocalFloat;
+          }
+        }
+        AddInstruction({.inst = fusedInst, .offset = packedOffset, .lineno = lineno});
       }
     }
     return true;
@@ -439,22 +491,26 @@ bool Compiler::CompileAugAssign(StmtConstPtr stmt) {
   {
     const auto &code = CurrentCode();
     const size_t n = code.insts.size();
-    if (n >= 4 &&
-        code.insts[n - 4].inst == Inst_LoadLocal &&
-        code.insts[n - 3].inst == Inst_LoadConst &&
-        code.insts[n - 2].inst == Inst_BinaryAdd &&
-        code.insts[n - 1].inst == Inst_StoreLocal &&
-        code.insts[n - 4].offset == code.insts[n - 1].offset &&
-        code.insts[n - 4].offset <= 0xFFFF &&
+    if (n >= 4 && code.insts[n - 4].inst == Inst_LoadLocal && code.insts[n - 3].inst == Inst_LoadConst &&
+        code.insts[n - 2].inst == Inst_BinaryAdd && code.insts[n - 1].inst == Inst_StoreLocal &&
+        code.insts[n - 4].offset == code.insts[n - 1].offset && code.insts[n - 4].offset <= 0xFFFF &&
         code.insts[n - 3].offset <= 0xFFFF) {
       const auto localIndex = code.insts[n - 4].offset;
       const auto constIndex = code.insts[n - 3].offset;
       const auto packedOffset = (localIndex << 16) | constIndex;
       CurrentCode().insts.resize(n - 4);
-      InstCall incLocal = {
-          .inst = Inst_IncLocal,
-          .offset = packedOffset,
-          .lineno = lineno};
+      Inst fusedInst = Inst_IncLocal;
+      if (static_cast<size_t>(localIndex) < CurrentCode().varTypes.size() &&
+          static_cast<size_t>(constIndex) < CurrentCode().constants.size()) {
+        auto vt = CurrentCode().varTypes[localIndex];
+        auto ct = CurrentCode().constants[constIndex].type;
+        if (vt == ConstType_int && ct == ConstType_int) {
+          fusedInst = Inst_IncLocalInt;
+        } else if (vt == ConstType_float && (ct == ConstType_float || ct == ConstType_int)) {
+          fusedInst = Inst_IncLocalFloat;
+        }
+      }
+      InstCall incLocal = {.inst = fusedInst, .offset = packedOffset, .lineno = lineno};
       AddInstruction(incLocal);
     }
   }
@@ -1267,14 +1323,10 @@ bool Compiler::CompileIf(StmtConstPtr stmt) {
     InstCall compareJump = {.inst = Inst_CompareLocalConstJumpFalse, .offset = packedOffset, .lineno = compare.lineno};
     AddInstruction(compareJump);
     pendingJumpFalseIndex = CurrentCode().insts.size() - 1;
-  } else if (CurrentCode().insts.size() > 0 &&
-      CurrentCode().insts.back().inst == Inst_Compare) {
+  } else if (CurrentCode().insts.size() > 0 && CurrentCode().insts.back().inst == Inst_Compare) {
     auto compareOp = CurrentCode().insts.back().offset;
     auto lineno = CurrentCode().insts.back().lineno;
-    CurrentCode().insts.back() = {
-        .inst = Inst_CompareJumpFalse,
-        .offset = (compareOp << 32) | 0,
-        .lineno = lineno};
+    CurrentCode().insts.back() = {.inst = Inst_CompareJumpFalse, .offset = (compareOp << 32) | 0, .lineno = lineno};
     pendingJumpFalseIndex = CurrentCode().insts.size() - 1;
   } else {
     InstCall jumpFalseInst = {.inst = Inst_JumpFalse, .offset = 0, .lineno = cond->lineStart};
@@ -1304,7 +1356,8 @@ bool Compiler::CompileIf(StmtConstPtr stmt) {
   if (jfInst.inst == Inst_CompareJumpFalse) {
     jfInst.offset = (jfInst.offset & 0xFFFFFFFF00000000LL) | static_cast<ssize_t>(CurrentCode().insts.size());
   } else if (jfInst.inst == Inst_CompareLocalConstJumpFalse) {
-    jfInst.offset = (jfInst.offset & ~static_cast<ssize_t>(0xFFFFFF)) | static_cast<ssize_t>(CurrentCode().insts.size());
+    jfInst.offset =
+      (jfInst.offset & ~static_cast<ssize_t>(0xFFFFFF)) | static_cast<ssize_t>(CurrentCode().insts.size());
   } else {
     jfInst.offset = CurrentCode().insts.size();
   }
@@ -1354,16 +1407,12 @@ bool Compiler::CompileWhile(StmtConstPtr stmt) {
     InstCall compareJump = {.inst = Inst_CompareLocalConstJumpFalse, .offset = packedOffset, .lineno = compare.lineno};
     AddInstruction(compareJump);
     pendingJumpIndex = CurrentCode().insts.size() - 1;
-  } else if (CurrentCode().insts.size() > condIndex &&
-      CurrentCode().insts.back().inst == Inst_Compare) {
+  } else if (CurrentCode().insts.size() > condIndex && CurrentCode().insts.back().inst == Inst_Compare) {
     // Last instruction is Compare — merge with JumpFalse
     auto compareOp = CurrentCode().insts.back().offset;
     auto lineno = CurrentCode().insts.back().lineno;
     // Replace Compare with CompareJumpFalse (jump target = 0, patched later)
-    CurrentCode().insts.back() = {
-        .inst = Inst_CompareJumpFalse,
-        .offset = (compareOp << 32) | 0,
-        .lineno = lineno};
+    CurrentCode().insts.back() = {.inst = Inst_CompareJumpFalse, .offset = (compareOp << 32) | 0, .lineno = lineno};
     pendingJumpIndex = CurrentCode().insts.size() - 1;
   } else {
     // No Compare at end — use regular JumpFalse
@@ -1466,8 +1515,9 @@ bool Compiler::CompileFor(StmtConstPtr stmt) {
     }
     InstCall loadAttr = {.inst = Inst_LoadAttr, .offset = lenSymIndex, .lineno = lineno};
     AddInstruction(loadAttr);
-    InstCall loadOne = {
-      .inst = Inst_LoadConst, .offset = static_cast<ssize_t>(constantPool(CurrentCodeIndex()).size()), .lineno = lineno};
+    InstCall loadOne = {.inst = Inst_LoadConst,
+                        .offset = static_cast<ssize_t>(constantPool(CurrentCodeIndex()).size()),
+                        .lineno = lineno};
     Constant oneConst2;
     oneConst2.type = ConstType_int;
     oneConst2.value.int_ = 1;
@@ -1479,8 +1529,9 @@ bool Compiler::CompileFor(StmtConstPtr stmt) {
     AddInstruction(storeIdxInit);
   } else {
     // idx = 0
-    InstCall loadZero = {
-      .inst = Inst_LoadConst, .offset = static_cast<ssize_t>(constantPool(CurrentCodeIndex()).size()), .lineno = lineno};
+    InstCall loadZero = {.inst = Inst_LoadConst,
+                         .offset = static_cast<ssize_t>(constantPool(CurrentCodeIndex()).size()),
+                         .lineno = lineno};
     Constant zeroConst;
     zeroConst.type = ConstType_int;
     zeroConst.value.int_ = 0;
@@ -1498,8 +1549,9 @@ bool Compiler::CompileFor(StmtConstPtr stmt) {
   AddInstruction(loadIdx);
   if (isReversed) {
     // idx >= 0
-    InstCall loadZeroCheck = {
-      .inst = Inst_LoadConst, .offset = static_cast<ssize_t>(constantPool(CurrentCodeIndex()).size()), .lineno = lineno};
+    InstCall loadZeroCheck = {.inst = Inst_LoadConst,
+                              .offset = static_cast<ssize_t>(constantPool(CurrentCodeIndex()).size()),
+                              .lineno = lineno};
     Constant zeroConstCheck;
     zeroConstCheck.type = ConstType_int;
     zeroConstCheck.value.int_ = 0;
@@ -1807,7 +1859,8 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
           dst.methodTable[kv.first] = kv.second;
         }
       }
-      dst.parentClassCodeIndex = src.parentClassCodeIndex < codeRemap.size() ? codeRemap[src.parentClassCodeIndex] : src.parentClassCodeIndex;
+      dst.parentClassCodeIndex =
+        src.parentClassCodeIndex < codeRemap.size() ? codeRemap[src.parentClassCodeIndex] : src.parentClassCodeIndex;
       for (const auto &cons : src.constants) {
         Constant newCons;
         newCons.type = cons.type;
@@ -1846,6 +1899,7 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
       dst.argNames = src.argNames;
       dst.argIndexes = src.argIndexes;
       dst.argTypes = src.argTypes;
+      dst.varTypes = src.varTypes;
       for (const auto &cons : src.argDefaults) {
         Constant newCons;
         newCons.type = cons.type;
@@ -2613,10 +2667,8 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
           }
           if (constIndex <= 0xFFFF && CurrentCodeIndex() <= 0xFFFFFFFFULL) {
             const auto packedOffset = (static_cast<ssize_t>(CurrentCodeIndex()) << 32) |
-                                      (static_cast<ssize_t>(argLocalIndex) << 16) |
-                                      static_cast<ssize_t>(constIndex);
-            InstCall call = {
-              .inst = Inst_CallDirectLocalConstSub, .offset = packedOffset, .lineno = expr->lineStart};
+                                      (static_cast<ssize_t>(argLocalIndex) << 16) | static_cast<ssize_t>(constIndex);
+            InstCall call = {.inst = Inst_CallDirectLocalConstSub, .offset = packedOffset, .lineno = expr->lineStart};
             AddInstruction(call);
             LOG_OUT << "Call direct self function with local-const arg: " << funcName;
             return true;
@@ -2626,8 +2678,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
       for (size_t i = 0; i < argsList.len; ++i) {
         CallExprHandler(argsList.values[i]);
       }
-      const auto packedOffset =
-        (static_cast<ssize_t>(CurrentCodeIndex()) << 32) | static_cast<ssize_t>(argsList.len);
+      const auto packedOffset = (static_cast<ssize_t>(CurrentCodeIndex()) << 32) | static_cast<ssize_t>(argsList.len);
       InstCall call = {.inst = Inst_CallDirect, .offset = packedOffset, .lineno = expr->lineStart};
       AddInstruction(call);
       LOG_OUT << "Call direct self function: " << funcName << " with " << argsList.len << " args";

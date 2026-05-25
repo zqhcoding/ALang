@@ -499,15 +499,24 @@ static inline StmtPtr MakeTypeDeclStmt(ExprConstPtr name, ExprConstPtr typeName)
   RETURN_AND_TRACE_STMT_NODE(stmt);
 }
 
-static inline StmtPtr MakeAssignStmt(ExprConstPtr target, ExprConstPtr value) {
+static inline StmtPtr MakeAssignStmt(ExprConstPtr target, ExprConstPtr value, ExprConstPtr typeAnnotation = nullptr) {
   StmtPtr stmt = NewStmt();
   stmt->type = StmtType_Assign;
   stmt->stmt.Assign.target = target;
   stmt->stmt.Assign.value = value;
+  stmt->stmt.Assign.typeName = typeAnnotation;
   stmt->lineStart = target->lineStart;
-  stmt->lineEnd = value->lineEnd;
+  if (typeAnnotation != nullptr) {
+    stmt->lineEnd = typeAnnotation->lineEnd;
+    stmt->columnEnd = typeAnnotation->columnEnd;
+  } else if (value != nullptr) {
+    stmt->lineEnd = value->lineEnd;
+    stmt->columnEnd = value->columnEnd;
+  } else {
+    stmt->lineEnd = target->lineEnd;
+    stmt->columnEnd = target->columnEnd;
+  }
   stmt->columnStart = target->columnStart;
-  stmt->columnEnd = value->columnEnd;
   RETURN_AND_TRACE_STMT_NODE(stmt);
 }
 
@@ -586,7 +595,8 @@ static inline StmtPtr MakeGraphStmt(ExprConstPtr id, const Stmts &args, const St
   RETURN_AND_TRACE_STMT_NODE(stmt);
 }
 
-static inline StmtPtr MakeFunctionStmt(ExprConstPtr id, const Stmts &args, const Stmts &body, ExprConstPtr returnType = nullptr) {
+static inline StmtPtr MakeFunctionStmt(ExprConstPtr id, const Stmts &args, const Stmts &body,
+                                       ExprConstPtr returnType = nullptr) {
   StmtPtr stmt = NewStmt();
   stmt->type = StmtType_Function;
   stmt->stmt.Function.name = id;
@@ -814,7 +824,8 @@ static inline StmtPtr MakeModuleStmt(const Stmts &body) {
   RETURN_AND_TRACE_STMT_NODE(stmt);
 }
 
-static inline StmtPtr MakeImportStmt(ExprConstPtr module_name, ExprConstPtr symbol_name = nullptr, ExprConstPtr alias = nullptr, ExprConstPtr initializer_list = nullptr) {
+static inline StmtPtr MakeImportStmt(ExprConstPtr module_name, ExprConstPtr symbol_name = nullptr,
+                                     ExprConstPtr alias = nullptr, ExprConstPtr initializer_list = nullptr) {
   StmtPtr stmt = NewStmt();
   stmt->type = StmtType_Import;
   stmt->stmt.Import.module_name = module_name;

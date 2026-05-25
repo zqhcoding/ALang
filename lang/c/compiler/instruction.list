@@ -63,4 +63,6 @@ INSTRUCTION(CallMethod)  // Call method on object.
 INSTRUCTION(CallMethodExplicit) // Call method with explicit target class (ParentClass.method()).
 INSTRUCTION(ImportModule) // Import and initialize module with args.
 INSTRUCTION(UnaryTilde)  // Do unary tilde operation (list reverse).
-INSTRUCTION(IncLocal)    // Increment local by constant: vars[local] += consts[constIndex]
+INSTRUCTION(IncLocal)       // Increment local by constant: vars[local] += consts[constIndex]
+INSTRUCTION(IncLocalInt)    // Type-specialized: increment int local by int constant (no type check)
+INSTRUCTION(IncLocalFloat)  // Type-specialized: increment float local by float constant (no type check)

@@ -76,6 +76,7 @@ constexpr size_t kHashSize = 16;
  * │     argNames: [string_refs]         │
  * │     argIndexes: [ssize_t]           │
  * │     argTypes: [uint32]              │
+ * │     varTypes: [uint32]              │
  * │     argDefaults: [(type, value)]    │
  * │     baseClassNames: [string_refs]   │
  * │     returnType: string_ref          │

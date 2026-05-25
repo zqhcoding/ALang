@@ -68,7 +68,7 @@ class Parser {
   StmtPtr ParseAssign();
   StmtPtr ParseAugAssign();
   StmtPtr ParseReturn();
-  bool ParseTypeAnnotation();
+  ExprPtr ParseTypeAnnotation();
   StmtPtr ParseArgument();
   Stmts ParseGraphArgs();
   StmtPtr ParseGraphDef();
