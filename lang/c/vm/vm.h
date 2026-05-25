@@ -109,8 +109,6 @@ struct Frame {
   size_t pc{0};
   std::vector<Slot> slots;                               // Slot stack.
   std::vector<Slot> vars;                                // Variables by offset.
-  std::vector<uint32_t> varEpochs;                       // Last epoch each var was written (0 = never).
-  uint32_t epoch{1};                                     // Current epoch (incremented on AcquireFrame).
   std::unordered_map<std::string, Slot> names;           // Name map.
   std::unordered_map<std::string, ssize_t> symbolIndex;  // O(1) symbol lookup (instead of linear scan)
   Object *moduleObject{nullptr};

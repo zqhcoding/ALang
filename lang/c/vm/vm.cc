@@ -290,10 +290,6 @@ void VM::InstStoreName(ssize_t offset) {
     if (frameDepth >= 0 && frameDepth < static_cast<ssize_t>(frames_.size())) {
       Frame &cachedFrame = *frames_[frames_.size() - 1 - frameDepth];
       if (isVars && varIndex >= 0 && varIndex < static_cast<ssize_t>(cachedFrame.vars.size())) {
-        if (varIndex >= static_cast<ssize_t>(cachedFrame.varEpochs.size())) {
-          cachedFrame.varEpochs.resize(varIndex + 1, 0);
-        }
-        cachedFrame.varEpochs[varIndex] = cachedFrame.epoch;
         cachedFrame.vars[varIndex] = std::move(CurrentStack().back());
         CurrentStack().pop_back();
         LOG_OUT << "store cache hit: depth=" << frameDepth << ", vars index=" << varIndex;
@@ -318,10 +314,6 @@ void VM::InstStoreName(ssize_t offset) {
       Frame &f = *frames_[frames_.size() - 1 - d];
       if (slot >= &f.vars[0] && slot < &f.vars[0] + f.vars.size()) {
         ssize_t idx = static_cast<ssize_t>(slot - &f.vars[0]);
-        if (idx >= static_cast<ssize_t>(f.varEpochs.size())) {
-          f.varEpochs.resize(idx + 1, 0);
-        }
-        f.varEpochs[idx] = f.epoch;
         storeCache_[cacheKey] = {d, idx, true};
         LOG_OUT << "store cached: depth=" << d << ", vars index=" << idx;
         break;
@@ -334,7 +326,7 @@ void VM::InstStoreName(ssize_t offset) {
 // Load a value by offset which stored before.
 void VM::InstLoadLocal(ssize_t offset) {
   auto &slot = LocalVars()[offset];
-  if (offset >= static_cast<ssize_t>(frame_->varEpochs.size()) || frame_->varEpochs[offset] != frame_->epoch) {
+  if (slot.type == SlotInvalid) {
     const auto &name = LocalSyms()[offset];
     CompileMessage(filename(), GetCurrentLineno(), 0, "error: variable '" + name + "' used before initialization.");
     exit(EXIT_FAILURE);
@@ -362,11 +354,7 @@ void VM::InstStoreLocal(ssize_t offset) {
     if (offset >= static_cast<ssize_t>(LocalVars().size())) {
       LocalVars().resize(offset + 1, Slot{.type = SlotInvalid});
     }
-    if (offset >= static_cast<ssize_t>(frame_->varEpochs.size())) {
-      frame_->varEpochs.resize(offset + 1, 0);
-    }
     LocalVars()[offset] = slot;
-    frame_->varEpochs[offset] = frame_->epoch;
     SyncModuleAttr(name, slot);
 #ifdef DEBUG_LOG_OUT
     LOG_OUT << "offset: " << offset << ", name: " << name << ", store: " << ToString(slot);
@@ -377,23 +365,18 @@ void VM::InstStoreLocal(ssize_t offset) {
     if (offset >= static_cast<ssize_t>(LocalVars().size())) {
       LocalVars().resize(offset + 1, Slot{.type = SlotInvalid});
     }
-    if (offset >= static_cast<ssize_t>(frame_->varEpochs.size())) {
-      frame_->varEpochs.resize(offset + 1, 0);
-    }
     Object *obj = static_cast<Object *>(LocalVars()[0].value.addr);
     if (obj != nullptr && obj->attrs.find(name) != obj->attrs.end() &&
         (LocalVars()[offset].type == SlotInvalid || LocalVars()[offset].type == SlotEnd)) {
       obj->attrs[name] = slot;
     }
     LocalVars()[offset] = slot;
-    frame_->varEpochs[offset] = frame_->epoch;
 #ifdef DEBUG_LOG_OUT
     LOG_OUT << "offset: " << offset << ", name: " << name << ", store: " << ToString(slot);
 #endif
   } else {
     // Regular function: fast path — just store directly, no function calls or lookups
     LocalVars()[offset] = slot;
-    frame_->varEpochs[offset] = frame_->epoch;
 #ifdef DEBUG_LOG_OUT
     LOG_OUT << "offset: " << offset << ", store: " << ToString(slot);
 #endif
@@ -408,7 +391,7 @@ void VM::InstIncLocal(ssize_t offset) {
   const auto localIndex = static_cast<size_t>(static_cast<uint64_t>(offset) >> 16);
   const auto constIndex = static_cast<size_t>(static_cast<uint64_t>(offset) & 0xFFFFULL);
   auto &lhs = LocalVars()[localIndex];
-  if (localIndex >= frame_->varEpochs.size() || frame_->varEpochs[localIndex] != frame_->epoch) {
+  if (lhs.type == SlotInvalid) {
     const auto &name = LocalSyms()[localIndex];
     CompileMessage(filename(), GetCurrentLineno(), 0, "error: variable '" + name + "' used before initialization.");
     exit(EXIT_FAILURE);
@@ -438,7 +421,6 @@ void VM::InstIncLocal(ssize_t offset) {
                                    std::string(ToStr(static_cast<LtId>(cons.type))) + "}.");
     exit(EXIT_FAILURE);
   }
-  frame_->varEpochs[localIndex] = frame_->epoch;
   LOG_OUT << "IncLocal: local[" << localIndex << "] += const[" << constIndex << "] = " << ToString(lhs);
 }
 
@@ -446,14 +428,13 @@ void VM::InstIncLocalInt(ssize_t offset) {
   const auto localIndex = static_cast<size_t>(static_cast<uint64_t>(offset) >> 16);
   const auto constIndex = static_cast<size_t>(static_cast<uint64_t>(offset) & 0xFFFFULL);
   auto &lhs = LocalVars()[localIndex];
-  if (localIndex >= frame_->varEpochs.size() || frame_->varEpochs[localIndex] != frame_->epoch) {
+  if (lhs.type == SlotInvalid) {
     const auto &name = LocalSyms()[localIndex];
     CompileMessage(filename(), GetCurrentLineno(), 0, "error: variable '" + name + "' used before initialization.");
     exit(EXIT_FAILURE);
   }
   const auto &cons = consts()[constIndex];
   lhs.value.int_ += cons.value.int_;
-  frame_->varEpochs[localIndex] = frame_->epoch;
   LOG_OUT << "IncLocalInt: local[" << localIndex << "] += const[" << constIndex << "] = " << ToString(lhs);
 }
 
@@ -461,7 +442,7 @@ void VM::InstIncLocalFloat(ssize_t offset) {
   const auto localIndex = static_cast<size_t>(static_cast<uint64_t>(offset) >> 16);
   const auto constIndex = static_cast<size_t>(static_cast<uint64_t>(offset) & 0xFFFFULL);
   auto &lhs = LocalVars()[localIndex];
-  if (localIndex >= frame_->varEpochs.size() || frame_->varEpochs[localIndex] != frame_->epoch) {
+  if (lhs.type == SlotInvalid) {
     const auto &name = LocalSyms()[localIndex];
     CompileMessage(filename(), GetCurrentLineno(), 0, "error: variable '" + name + "' used before initialization.");
     exit(EXIT_FAILURE);
@@ -472,7 +453,6 @@ void VM::InstIncLocalFloat(ssize_t offset) {
   } else {
     lhs.value.float_ += cons.value.float_;
   }
-  frame_->varEpochs[localIndex] = frame_->epoch;
   LOG_OUT << "IncLocalFloat: local[" << localIndex << "] += const[" << constIndex << "] = " << ToString(lhs);
 }
 
@@ -483,9 +463,6 @@ void VM::InstDeclareVar(ssize_t offset) {
   // Ensure the slot exists and mark as declared but uninitialized.
   if (offset >= static_cast<ssize_t>(LocalVars().size())) {
     LocalVars().resize(offset + 1, Slot{.type = SlotInvalid});
-  }
-  if (offset >= static_cast<ssize_t>(frame_->varEpochs.size())) {
-    frame_->varEpochs.resize(offset + 1, 0);
   }
   // SlotInvalid marks the variable as declared but uninitialized.
   LocalVars()[offset] = Slot{.type = SlotInvalid};
@@ -543,7 +520,6 @@ void VM::InstStoreGlobal(ssize_t offset) {
       frame_->moduleObject->attrs[name] = slot;
       if (offset < static_cast<ssize_t>(LocalVars().size())) {
         LocalVars()[offset] = slot;
-        frame_->varEpochs[offset] = frame_->epoch;
       }
       CurrentStack().pop_back();
       LOG_OUT << "module global store: " << name << " = " << ToString(slot);
@@ -565,9 +541,6 @@ void VM::InstStoreGlobal(ssize_t offset) {
     GlobalVars().resize(offset + 1, Slot{.type = SlotInvalid});
   }
   GlobalVars()[offset] = std::move(CurrentStack().back());
-  if (offset < static_cast<ssize_t>(frames_.front()->varEpochs.size())) {
-    frames_.front()->varEpochs[offset] = frames_.front()->epoch;
-  }
   CurrentStack().pop_back();
 }
 
@@ -880,7 +853,6 @@ void VM::InstCallDirect(ssize_t offset) {
     const auto argStartIndex = callerStack.size() - argsSize;
     for (size_t i = 0; i < argsSize; ++i) {
       newFuncFrame->vars[i] = std::move(callerStack[argStartIndex + i]);
-      newFuncFrame->varEpochs[i] = newFuncFrame->epoch;
     }
     callerStack.resize(argStartIndex);
     frames_.emplace_back(std::move(newFuncFrame));
@@ -897,7 +869,7 @@ void VM::InstCallDirectLocalConstSub(ssize_t offset) {
   const auto localIndex = static_cast<size_t>((packed >> 16) & 0xFFFFULL);
   const auto constIndex = static_cast<size_t>(packed & 0xFFFFULL);
   const auto &local = LocalVars()[localIndex];
-  if (localIndex >= frame_->varEpochs.size() || frame_->varEpochs[localIndex] != frame_->epoch) {
+  if (local.type == SlotInvalid) {
     const auto &name = LocalSyms()[localIndex];
     CompileMessage(filename(), GetCurrentLineno(), 0, "error: variable '" + name + "' used before initialization.");
     exit(EXIT_FAILURE);
@@ -925,7 +897,6 @@ void VM::InstCallDirectLocalConstSub(ssize_t offset) {
 
   auto newFuncFrame = AcquireFrame(codeIndex);
   newFuncFrame->vars[0] = arg;
-  newFuncFrame->varEpochs[0] = newFuncFrame->epoch;
   frames_.emplace_back(std::move(newFuncFrame));
   frame_ = frames_.back().get();
   AnchorIP();
@@ -933,7 +904,7 @@ void VM::InstCallDirectLocalConstSub(ssize_t offset) {
 
 void VM::InstLoadLocalReturn(ssize_t offset) {
   auto &slot = LocalVars()[offset];
-  if (offset >= static_cast<ssize_t>(frame_->varEpochs.size()) || frame_->varEpochs[offset] != frame_->epoch) {
+  if (slot.type == SlotInvalid) {
     const auto &name = LocalSyms()[offset];
     CompileMessage(filename(), GetCurrentLineno(), 0, "error: variable '" + name + "' used before initialization.");
     exit(EXIT_FAILURE);
@@ -1006,7 +977,6 @@ bool VM::CallCode(size_t codeIndex, size_t argsSize, Object *moduleObject, Objec
       LOG_OUT << "vars offset: " << i << ", name: " << code().symbols[i] << ", arg: " << ToString(arg)
               << ", the same as StoreLocal.";
       newFuncFrame->vars[i] = std::move(arg);  // The argument name must be at the front.
-      newFuncFrame->varEpochs[i] = newFuncFrame->epoch;
 #endif
     }
     callerStack.resize(argStartIndex);
@@ -1041,7 +1011,6 @@ bool VM::CallCode(size_t codeIndex, size_t argsSize, Object *moduleObject, Objec
       exit(EXIT_FAILURE);
     }
     newFuncFrame->vars[i] = ConvertConstType(defaultValue);
-    newFuncFrame->varEpochs[i] = newFuncFrame->epoch;
     LOG_OUT << "default arg offset: " << i << ", name: " << callCode.symbols[i]
             << ", arg: " << ToString(newFuncFrame->vars[i]);
   }
@@ -1353,8 +1322,7 @@ void VM::InstDefineFunc(ssize_t offset) {
     Object *closure = objectPool_.NewObject("@closure", frame_->code);
     const auto &symbols = LocalSyms();
     for (size_t i = 0; i < symbols.size() && i < LocalVars().size(); ++i) {
-      bool isInit = (i < frame_->varEpochs.size() && frame_->varEpochs[i] == frame_->epoch);
-      if (isInit && LocalVars()[i].type != SlotEnd) {
+      if (LocalVars()[i].type != SlotInvalid && LocalVars()[i].type != SlotEnd) {
         // Store reference to original variable instead of copying value
         Slot refSlot{.type = SlotRefName};
         refSlot.value.addr = &LocalVars()[i];  // Pointer to original slot
@@ -1569,7 +1537,7 @@ void VM::InstCompareLocalConstJumpFalse(ssize_t offset) {
   const auto constIndex = static_cast<size_t>((packed >> 24) & 0xFFFFULL);
   const auto jumpTarget = static_cast<ssize_t>(packed & 0xFFFFFFULL);
   const auto &lhs = LocalVars()[localIndex];
-  if (localIndex >= frame_->varEpochs.size() || frame_->varEpochs[localIndex] != frame_->epoch) {
+  if (lhs.type == SlotInvalid) {
     const auto &name = LocalSyms()[localIndex];
     CompileMessage(filename(), GetCurrentLineno(), 0, "error: variable '" + name + "' used before initialization.");
     exit(EXIT_FAILURE);
@@ -1737,7 +1705,6 @@ void VM::InstStdCin(ssize_t offset) {
       exit(EXIT_FAILURE);
     }
   }
-  frame_->varEpochs[static_cast<size_t>(offset)] = frame_->epoch;
 }
 
 // Output to standard output stream.
@@ -1818,7 +1785,6 @@ void VM::InstNewObject(ssize_t offset) {
       varSlot.type = SlotVoid;
     }
     initFrame->vars[i] = varSlot;
-    initFrame->varEpochs[i] = initFrame->epoch;
   }
 
   // 4. Execute class initialization instructions
@@ -2116,7 +2082,6 @@ void VM::InstCallMethod(ssize_t offset) {
 
       for (size_t i = 0; i < argsSize; ++i) {
         callFrame->vars[i] = *(CurrentStack().rbegin() + argsSize - 1 - i);
-        callFrame->varEpochs[i] = callFrame->epoch;
       }
 
       for (size_t i = 0; i < argsSize + 2; ++i) {
@@ -2159,12 +2124,10 @@ void VM::InstCallMethod(ssize_t offset) {
 
   // Push 'this' (the object) as first argument
   methodFrame->vars[0] = objSlot;
-  methodFrame->varEpochs[0] = methodFrame->epoch;
 
   // Copy other arguments (in order from bottom)
   for (size_t i = 0; i < argsSize; ++i) {
     methodFrame->vars[i + 1] = *(CurrentStack().rbegin() + argsSize - 1 - i);
-    methodFrame->varEpochs[i + 1] = methodFrame->epoch;
   }
 
   // Restore closure for inherited methods
@@ -2294,12 +2257,10 @@ void VM::InstCallMethodExplicit(ssize_t offset) {
 
   // Push 'this' (the object) as first argument
   methodFrame->vars[0] = objSlot;
-  methodFrame->varEpochs[0] = methodFrame->epoch;
 
   // Copy other arguments (in order from bottom)
   for (size_t i = 0; i < argsSize; ++i) {
     methodFrame->vars[i + 1] = *(CurrentStack().rbegin() + argsSize - 1 - i);
-    methodFrame->varEpochs[i + 1] = methodFrame->epoch;
   }
 
   // Pop arguments
@@ -2479,8 +2440,8 @@ Slot *VM::FindLoadedName(const std::string &str) {
       continue;
     }
     auto index = static_cast<size_t>(symIdxIter->second);
-    bool epochMatch = (index < (*iter)->varEpochs.size() && (*iter)->varEpochs[index] == (*iter)->epoch);
-    if (index < (*iter)->vars.size() && epochMatch && (*iter)->vars[index].type != SlotEnd) {
+    if (index < (*iter)->vars.size() && (*iter)->vars[index].type != SlotInvalid &&
+        (*iter)->vars[index].type != SlotEnd) {
       return &(*iter)->vars[index];
     }
     if (!(*iter)->vars.empty() && (*iter)->vars[0].type == SlotObject) {
@@ -2510,15 +2471,13 @@ std::unique_ptr<Frame> VM::AcquireFrame(size_t codeIndex) {
     freelist.pop_back();
     --framePoolSize_;
     // Reset mutable state (symbolIndex already matches this codeIndex).
-    // Use epoch-based lazy init: increment epoch instead of clearing all vars.
     framePtr->type = callCode.type;
     framePtr->pc = 0;
     framePtr->slots.clear();
-    framePtr->epoch++;
     framePtr->vars.resize(requiredVarsSize);
-    // varEpochs retains old values — entries that don't match new epoch
-    // will be treated as SlotInvalid by LoadLocal.
-    framePtr->varEpochs.resize(requiredVarsSize, 0);
+    for (auto &v : framePtr->vars) {
+      v.type = SlotInvalid;
+    }
     framePtr->names.clear();
     framePtr->moduleObject = nullptr;
     framePtr->returnModuleToCaller = false;
@@ -2533,15 +2492,14 @@ std::unique_ptr<Frame> VM::AcquireFrame(size_t codeIndex) {
   framePtr->code = codeIndex;
   framePtr->pc = 0;
   framePtr->vars = std::vector<Slot>(requiredVarsSize);
-  framePtr->varEpochs = std::vector<uint32_t>(requiredVarsSize, 0);
   for (size_t i = 0; i < callCode.symbols.size(); ++i) {
     framePtr->symbolIndex[callCode.symbols[i]] = static_cast<ssize_t>(i);
   }
   return framePtr;
 }
 
-// Recycle a frame back to pool. Skip vars.clear() — AcquireFrame uses
-// epoch-based lazy init, eliminating redundant memset per call-return cycle.
+// Recycle a frame back to pool. Skip vars.clear() — AcquireFrame will
+// resize+fill anyway, eliminating redundant memset per call-return cycle.
 // Takes unique_ptr so Frame stays at stable address if reused.
 void VM::RecycleFrame(std::unique_ptr<Frame> framePtr) {
   if (framePoolSize_ >= kFramePoolCap) {
@@ -2549,8 +2507,7 @@ void VM::RecycleFrame(std::unique_ptr<Frame> framePtr) {
   }
   const size_t codeIndex = framePtr->code;
   framePtr->slots.clear();
-  // Skip vars.clear() — AcquireFrame increments epoch and old varEpochs
-  // entries won't match the new epoch, so vars appear uninitialized.
+  // Skip vars.clear() — AcquireFrame overwrites vars with SlotInvalid
   framePtr->names.clear();
   framePtr->initializerOverrides.clear();
   framePtr->usedInitializerOverrides.clear();
@@ -2642,7 +2599,6 @@ void VM::PrepareArguments(Frame &topFrame, const std::vector<Argument> &args) {
     for (size_t i = 0; i < args.size(); ++i) {
       auto argIndex = argIndexes[i];
       topFrame.vars[argIndex] = args[i];
-      topFrame.varEpochs[argIndex] = topFrame.epoch;
       AddGraphParameter(code, args[i]);
       LOG_OUT << "Bind argument, arg[" << i << "]: " << ToString(args[i]);
     }
@@ -2661,7 +2617,6 @@ Result VM::Run(const std::vector<Argument> &args) {
   topFrame->code = codeIndex;
   topFrame->pc = 0;
   topFrame->vars = std::vector<Slot>(topCode.symbols.size());
-  topFrame->varEpochs = std::vector<uint32_t>(topCode.symbols.size(), 0);
   for (size_t i = 0; i < topCode.symbols.size(); ++i) {
     topFrame->symbolIndex[topCode.symbols[i]] = static_cast<ssize_t>(i);
   }
