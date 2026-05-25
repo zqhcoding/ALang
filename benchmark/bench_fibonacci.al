@@ -1,9 +1,9 @@
-# Benchmark: Recursion (fibonacci n=30)
+# Benchmark: Recursion (fibonacci n=999)
 function fibonacci(n) {
-    if n <= 1 {
-        return n
-    }
-    return fibonacci(n - 1) + fibonacci(n - 2)
+  if n <= 1 {
+    return n
+  }
+  return fibonacci(n - 1) + fibonacci(n - 2)
 }
 
-<: fibonacci(30)
+<: fibonacci(999)
