@@ -698,6 +698,9 @@ bool Compiler::CompileFunction(StmtConstPtr stmt) {
     // Push the function.
     codeStack_.emplace(codes_.size());
     codes_.emplace_back(std::move(code));
+    if (!isNestedFunction) {
+      funcNameToCodeIndex_[funcName] = codes_.size() - 1;
+    }
   }
 
   Code *funcCode = &codes_.back();
@@ -2991,16 +2994,29 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
       return true;
     } else if (index != -1) {
       // This is a function - generate DoCall (classes and aliases already handled above)
-      InstCall loadFunc = {.inst = Inst_LoadGlobal, .offset = index, .lineno = lineno};
-      AddInstruction(loadFunc);
-
       const auto &argsList = expr->expr.Call.list->expr.List;
-      for (size_t i = 0; i < argsList.len; ++i) {
-        CallExprHandler(argsList.values[i]);
+      auto funcIter = funcNameToCodeIndex_.find(funcName);
+      if (funcIter != funcNameToCodeIndex_.end()) {
+        // Known function: use CallDirect (avoids LoadGlobal + slot indirection)
+        for (size_t i = 0; i < argsList.len; ++i) {
+          CallExprHandler(argsList.values[i]);
+        }
+        const auto codeIndex = funcIter->second;
+        const auto packedOffset = (static_cast<ssize_t>(codeIndex) << 32) | static_cast<ssize_t>(argsList.len);
+        InstCall call = {.inst = Inst_CallDirect, .offset = packedOffset, .lineno = expr->lineStart};
+        AddInstruction(call);
+        LOG_OUT << "Call direct function: " << funcName << " (code " << codeIndex << ") with " << argsList.len << " args";
+      } else {
+        // Unknown function: use LoadGlobal + DoCall
+        InstCall loadFunc = {.inst = Inst_LoadGlobal, .offset = index, .lineno = lineno};
+        AddInstruction(loadFunc);
+        for (size_t i = 0; i < argsList.len; ++i) {
+          CallExprHandler(argsList.values[i]);
+        }
+        InstCall call = {.inst = Inst_DoCall, .offset = static_cast<ssize_t>(argsList.len), .lineno = expr->lineStart};
+        AddInstruction(call);
+        LOG_OUT << "Call function: " << funcName << " with " << argsList.len << " args";
       }
-      InstCall call = {.inst = Inst_DoCall, .offset = static_cast<ssize_t>(argsList.len), .lineno = expr->lineStart};
-      AddInstruction(call);
-      LOG_OUT << "Call function: " << funcName << " with " << argsList.len << " args";
       return true;
     } else if (scopeChainIndex != -1 && depth > 0) {
       // Found in parent scope (e.g., function imported in outer function scope)

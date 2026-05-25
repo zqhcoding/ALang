@@ -280,6 +280,9 @@ class Compiler {
   // These should use Inst_LoadName instead of Inst_LoadLocal
   std::set<std::string> outerScopeSymbols_;
 
+  // Map function names to their code indices for cross-function CallDirect optimization
+  std::unordered_map<std::string, size_t> funcNameToCodeIndex_;
+
   // Track imported module namespaces: namespaceName -> {moduleName, symbolIndexes}
   struct ModuleNamespaceInfo {
     std::string moduleName;                   // Original module name
