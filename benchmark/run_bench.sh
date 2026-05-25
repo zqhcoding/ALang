@@ -42,7 +42,7 @@ else
     echo "CPU pinning: numactl/taskset not available, running without pinning"
 fi
 
-BENCHMARKS=("loop" "fibonacci" "heavy" "string")
+BENCHMARKS=("loop" "fibonacci" "recursive" "heavy" "string")
 
 # Compile C/C++ benchmarks with -O3 (same optimization level as alang binary)
 compile_native() {
@@ -99,7 +99,7 @@ get_cmd() {
 get_timeout() {
     local bench="$1"
     case "$bench" in
-        fibonacci) echo "120" ;;
+        fibonacci|recursive) echo "120" ;;
         *)         echo "60" ;;
     esac
 }
