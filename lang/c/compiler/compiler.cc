@@ -2473,6 +2473,40 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
 
     if (CurrentCode().type == CodeFunction && funcName == CurrentCode().name && localIndex == -1) {
       const auto &argsList = expr->expr.Call.list->expr.List;
+      if (argsList.len == 1 && argsList.values[0]->type == ExprType_Binary &&
+          argsList.values[0]->expr.Binary.op == OpId_Sub &&
+          argsList.values[0]->expr.Binary.left->type == ExprType_Name &&
+          argsList.values[0]->expr.Binary.right->type == ExprType_Literal) {
+        const auto &leftName = *argsList.values[0]->expr.Binary.left->expr.Name.identifier;
+        const auto argLocalIndex = FindSymbolIndex(leftName);
+        const auto &literal = argsList.values[0]->expr.Binary.right->expr.Literal;
+        const auto constKind = static_cast<ConstType>(literal.kind);
+        if (argLocalIndex >= 0 && argLocalIndex <= 0xFFFF &&
+            (constKind == ConstType_int || constKind == ConstType_float)) {
+          const auto &constValue = *literal.value;
+          auto constIndex = FindConstantIndex(constValue, constKind);
+          if (constIndex == -1) {
+            constIndex = static_cast<ssize_t>(constantPool(CurrentCodeIndex()).size());
+            Constant cons = {.type = static_cast<ConstType>(constKind)};
+            if (constKind == ConstType_int) {
+              cons.value.int_ = std::stoi(constValue);
+            } else {
+              cons.value.float_ = std::stod(constValue);
+            }
+            constantPool(CurrentCodeIndex()).emplace_back(cons);
+          }
+          if (constIndex <= 0xFFFF && CurrentCodeIndex() <= 0xFFFFFFFFULL) {
+            const auto packedOffset = (static_cast<ssize_t>(CurrentCodeIndex()) << 32) |
+                                      (static_cast<ssize_t>(argLocalIndex) << 16) |
+                                      static_cast<ssize_t>(constIndex);
+            InstCall call = {
+              .inst = Inst_CallDirectLocalConstSub, .offset = packedOffset, .lineno = expr->lineStart};
+            AddInstruction(call);
+            LOG_OUT << "Call direct self function with local-const arg: " << funcName;
+            return true;
+          }
+        }
+      }
       for (size_t i = 0; i < argsList.len; ++i) {
         CallExprHandler(argsList.values[i]);
       }
@@ -3223,6 +3257,17 @@ void Compiler::Dump() {
           std::cout << "code=" << codeIndex << " argc=" << argc;
           if (codeIndex < codes().size()) {
             std::cout << " (" << codes()[codeIndex].name << ')';
+          }
+          break;
+        }
+        case Inst_CallDirectLocalConstSub: {
+          const auto packed = static_cast<uint64_t>(inst.offset);
+          const auto targetCode = static_cast<size_t>(packed >> 32);
+          const auto localIndex = static_cast<size_t>((packed >> 16) & 0xFFFFULL);
+          const auto constIndex = static_cast<size_t>(packed & 0xFFFFULL);
+          std::cout << "code=" << targetCode << " local=" << localIndex << " const=" << constIndex;
+          if (targetCode < codes().size()) {
+            std::cout << " (" << codes()[targetCode].name << ')';
           }
           break;
         }

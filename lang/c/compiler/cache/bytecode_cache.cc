@@ -397,6 +397,17 @@ void BytecodeCache::Dump(const std::vector<Code> &codes) {
           }
           break;
         }
+        case Inst_CallDirectLocalConstSub: {
+          const auto packed = static_cast<uint64_t>(inst.offset);
+          const auto targetCode = static_cast<size_t>(packed >> 32);
+          const auto localIndex = static_cast<size_t>((packed >> 16) & 0xFFFFULL);
+          const auto constIndex = static_cast<size_t>(packed & 0xFFFFULL);
+          std::cout << "code=" << targetCode << " local=" << localIndex << " const=" << constIndex;
+          if (targetCode < codes.size()) {
+            std::cout << " (" << codes[targetCode].name << ')';
+          }
+          break;
+        }
         case Inst_Compare: {
           std::cout << inst.offset << " (";
           switch (inst.offset) {

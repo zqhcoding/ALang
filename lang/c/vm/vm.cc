@@ -781,6 +781,45 @@ void VM::InstCallDirect(ssize_t offset) {
   CallCode(codeIndex, argsSize, nullptr, nullptr);
 }
 
+void VM::InstCallDirectLocalConstSub(ssize_t offset) {
+  const auto packed = static_cast<uint64_t>(offset);
+  const auto codeIndex = static_cast<size_t>(packed >> 32);
+  const auto localIndex = static_cast<size_t>((packed >> 16) & 0xFFFFULL);
+  const auto constIndex = static_cast<size_t>(packed & 0xFFFFULL);
+  const auto &local = LocalVars()[localIndex];
+  if (local.type == SlotInvalid) {
+    const auto &name = LocalSyms()[localIndex];
+    CompileMessage(filename(), GetCurrentLineno(), 0, "error: variable '" + name + "' used before initialization.");
+    exit(EXIT_FAILURE);
+  }
+  const auto &cons = consts()[constIndex];
+  Slot arg{.type = SlotInvalid};
+  if (local.type == SlotInt && cons.type == ConstType_int) {
+    arg.type = SlotInt;
+    arg.value.int_ = local.value.int_ - cons.value.int_;
+  } else if (local.type == SlotFloat && cons.type == ConstType_float) {
+    arg.type = SlotFloat;
+    arg.value.float_ = local.value.float_ - cons.value.float_;
+  } else if (local.type == SlotInt && cons.type == ConstType_float) {
+    arg.type = SlotFloat;
+    arg.value.float_ = static_cast<double>(local.value.int_) - cons.value.float_;
+  } else if (local.type == SlotFloat && cons.type == ConstType_int) {
+    arg.type = SlotFloat;
+    arg.value.float_ = local.value.float_ - static_cast<double>(cons.value.int_);
+  } else {
+    CompileMessage(LineString(),
+                   "error: only support int or float direct call subtraction argument, but got {" +
+                     std::string(GetSlotTypeStr(local)) + ", " + lexer::ToStr(static_cast<LtId>(cons.type)) + "}.");
+    exit(EXIT_FAILURE);
+  }
+
+  auto newFuncFrame = AcquireFrame(codeIndex);
+  newFuncFrame->vars[0] = arg;
+  frames_.emplace_back(std::move(newFuncFrame));
+  frame_ = frames_.back().get();
+  AnchorIP();
+}
+
 bool VM::CallCode(size_t codeIndex, size_t argsSize, Object *moduleObject, Object *closure) {
   const auto &callCode = codes()[codeIndex];
   if (StartGraph(callCode)) {
