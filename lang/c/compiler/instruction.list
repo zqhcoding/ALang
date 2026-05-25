@@ -46,6 +46,7 @@ INSTRUCTION(JumpFalse)   // Jump to offset if the condition is false.
 INSTRUCTION(Jump)        // Jump by offset unconditionally.
 INSTRUCTION(CompareJumpTrue)   // Combined Compare + JumpTrue — skips intermediate bool Slot push/pop.
 INSTRUCTION(CompareJumpFalse)  // Combined Compare + JumpFalse — skips intermediate bool Slot push/pop.
+INSTRUCTION(CompareLocalConstJumpFalse) // Compare local and const, jump false.
 INSTRUCTION(CallDirect)  // Direct function call. offset packs (codeIndex << 32) | argc.
 INSTRUCTION(CallDirectLocalConstSub) // Direct one-arg call with local - const argument.
 INSTRUCTION(StdCin)      // Input from standard input stream.

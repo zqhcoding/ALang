@@ -408,6 +408,16 @@ void BytecodeCache::Dump(const std::vector<Code> &codes) {
           }
           break;
         }
+        case Inst_CompareLocalConstJumpFalse: {
+          const auto packed = static_cast<uint64_t>(inst.offset);
+          const auto compareOp = static_cast<size_t>(packed >> 56);
+          const auto localIndex = static_cast<size_t>((packed >> 40) & 0xFFFFULL);
+          const auto constIndex = static_cast<size_t>((packed >> 24) & 0xFFFFULL);
+          const auto jumpTarget = static_cast<size_t>(packed & 0xFFFFFFULL);
+          std::cout << "op=" << compareOp << " local=" << localIndex << " const=" << constIndex
+                    << " jump=" << jumpTarget;
+          break;
+        }
         case Inst_Compare: {
           std::cout << inst.offset << " (";
           switch (inst.offset) {

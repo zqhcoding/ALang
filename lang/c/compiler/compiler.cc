@@ -1170,7 +1170,20 @@ bool Compiler::CompileIf(StmtConstPtr stmt) {
 
   // Peephole: merge Compare + JumpFalse into CompareJumpFalse
   size_t pendingJumpFalseIndex;
-  if (CurrentCode().insts.size() > 0 &&
+  if (CurrentCode().insts.size() >= 3 && CurrentCode().insts[CurrentCode().insts.size() - 3].inst == Inst_LoadLocal &&
+      CurrentCode().insts[CurrentCode().insts.size() - 2].inst == Inst_LoadConst &&
+      CurrentCode().insts.back().inst == Inst_Compare &&
+      CurrentCode().insts[CurrentCode().insts.size() - 3].offset <= 0xFFFF &&
+      CurrentCode().insts[CurrentCode().insts.size() - 2].offset <= 0xFFFF) {
+    auto loadLocal = CurrentCode().insts[CurrentCode().insts.size() - 3];
+    auto loadConst = CurrentCode().insts[CurrentCode().insts.size() - 2];
+    auto compare = CurrentCode().insts.back();
+    auto packedOffset = (compare.offset << 56) | (loadLocal.offset << 40) | (loadConst.offset << 24);
+    CurrentCode().insts.resize(CurrentCode().insts.size() - 3);
+    InstCall compareJump = {.inst = Inst_CompareLocalConstJumpFalse, .offset = packedOffset, .lineno = compare.lineno};
+    AddInstruction(compareJump);
+    pendingJumpFalseIndex = CurrentCode().insts.size() - 1;
+  } else if (CurrentCode().insts.size() > 0 &&
       CurrentCode().insts.back().inst == Inst_Compare) {
     auto compareOp = CurrentCode().insts.back().offset;
     auto lineno = CurrentCode().insts.back().lineno;
@@ -1206,6 +1219,8 @@ bool Compiler::CompileIf(StmtConstPtr stmt) {
   auto &jfInst = CurrentCode().insts[pendingJumpFalseIndex];
   if (jfInst.inst == Inst_CompareJumpFalse) {
     jfInst.offset = (jfInst.offset & 0xFFFFFFFF00000000LL) | static_cast<ssize_t>(CurrentCode().insts.size());
+  } else if (jfInst.inst == Inst_CompareLocalConstJumpFalse) {
+    jfInst.offset = (jfInst.offset & ~static_cast<ssize_t>(0xFFFFFF)) | static_cast<ssize_t>(CurrentCode().insts.size());
   } else {
     jfInst.offset = CurrentCode().insts.size();
   }
@@ -1241,7 +1256,21 @@ bool Compiler::CompileWhile(StmtConstPtr stmt) {
 
   // Peephole: merge Compare + JumpFalse into CompareJumpFalse
   size_t pendingJumpIndex;
-  if (CurrentCode().insts.size() > condIndex &&
+  if (CurrentCode().insts.size() >= condIndex + 3 &&
+      CurrentCode().insts[CurrentCode().insts.size() - 3].inst == Inst_LoadLocal &&
+      CurrentCode().insts[CurrentCode().insts.size() - 2].inst == Inst_LoadConst &&
+      CurrentCode().insts.back().inst == Inst_Compare &&
+      CurrentCode().insts[CurrentCode().insts.size() - 3].offset <= 0xFFFF &&
+      CurrentCode().insts[CurrentCode().insts.size() - 2].offset <= 0xFFFF) {
+    auto loadLocal = CurrentCode().insts[CurrentCode().insts.size() - 3];
+    auto loadConst = CurrentCode().insts[CurrentCode().insts.size() - 2];
+    auto compare = CurrentCode().insts.back();
+    auto packedOffset = (compare.offset << 56) | (loadLocal.offset << 40) | (loadConst.offset << 24);
+    CurrentCode().insts.resize(CurrentCode().insts.size() - 3);
+    InstCall compareJump = {.inst = Inst_CompareLocalConstJumpFalse, .offset = packedOffset, .lineno = compare.lineno};
+    AddInstruction(compareJump);
+    pendingJumpIndex = CurrentCode().insts.size() - 1;
+  } else if (CurrentCode().insts.size() > condIndex &&
       CurrentCode().insts.back().inst == Inst_Compare) {
     // Last instruction is Compare — merge with JumpFalse
     auto compareOp = CurrentCode().insts.back().offset;
@@ -1277,6 +1306,9 @@ bool Compiler::CompileWhile(StmtConstPtr stmt) {
   if (patchInst.inst == Inst_CompareJumpFalse) {
     // Keep compareOp in high 32 bits, set jump target in low 32 bits
     patchInst.offset = (patchInst.offset & 0xFFFFFFFF00000000LL) | static_cast<ssize_t>(CurrentCode().insts.size());
+  } else if (patchInst.inst == Inst_CompareLocalConstJumpFalse) {
+    patchInst.offset =
+      (patchInst.offset & ~static_cast<ssize_t>(0xFFFFFF)) | static_cast<ssize_t>(CurrentCode().insts.size());
   } else {
     patchInst.offset = CurrentCode().insts.size();
   }
@@ -3269,6 +3301,16 @@ void Compiler::Dump() {
           if (targetCode < codes().size()) {
             std::cout << " (" << codes()[targetCode].name << ')';
           }
+          break;
+        }
+        case Inst_CompareLocalConstJumpFalse: {
+          const auto packed = static_cast<uint64_t>(inst.offset);
+          const auto compareOp = static_cast<size_t>(packed >> 56);
+          const auto localIndex = static_cast<size_t>((packed >> 40) & 0xFFFFULL);
+          const auto constIndex = static_cast<size_t>((packed >> 24) & 0xFFFFULL);
+          const auto jumpTarget = static_cast<size_t>(packed & 0xFFFFFFULL);
+          std::cout << "op=" << compareOp << " local=" << localIndex << " const=" << constIndex
+                    << " jump=" << jumpTarget;
           break;
         }
         case Inst_Compare: {

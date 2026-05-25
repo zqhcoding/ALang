@@ -407,6 +407,7 @@ class VM {
   void InstJump(ssize_t offset);
   void InstCompareJumpTrue(ssize_t offset);
   void InstCompareJumpFalse(ssize_t offset);
+  void InstCompareLocalConstJumpFalse(ssize_t offset);
   void InstCallDirect(ssize_t offset);
   void InstCallDirectLocalConstSub(ssize_t offset);
   void InstStdCin(ssize_t offset);

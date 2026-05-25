@@ -1349,6 +1349,81 @@ void VM::InstCompare(ssize_t offset) {
 COMPARE_JUMP_INST(InstCompareJumpTrue, res)
 COMPARE_JUMP_INST(InstCompareJumpFalse, !res)
 
+void VM::InstCompareLocalConstJumpFalse(ssize_t offset) {
+  const auto packed = static_cast<uint64_t>(offset);
+  const auto compareOp = static_cast<ssize_t>(packed >> 56);
+  const auto localIndex = static_cast<size_t>((packed >> 40) & 0xFFFFULL);
+  const auto constIndex = static_cast<size_t>((packed >> 24) & 0xFFFFULL);
+  const auto jumpTarget = static_cast<ssize_t>(packed & 0xFFFFFFULL);
+  const auto &lhs = LocalVars()[localIndex];
+  if (lhs.type == SlotInvalid) {
+    const auto &name = LocalSyms()[localIndex];
+    CompileMessage(filename(), GetCurrentLineno(), 0, "error: variable '" + name + "' used before initialization.");
+    exit(EXIT_FAILURE);
+  }
+  const auto &cons = consts()[constIndex];
+
+  bool res;
+  if (lhs.type == SlotInt && cons.type == ConstType_int) {
+    const auto lhsVal = lhs.value.int_;
+    const auto rhsVal = cons.value.int_;
+    switch (compareOp) {
+      case OpId_Equal:
+        res = lhsVal == rhsVal;
+        break;
+      case OpId_NotEqual:
+        res = lhsVal != rhsVal;
+        break;
+      case OpId_GreaterThan:
+        res = lhsVal > rhsVal;
+        break;
+      case OpId_LessThan:
+        res = lhsVal < rhsVal;
+        break;
+      case OpId_GreaterEqual:
+        res = lhsVal >= rhsVal;
+        break;
+      case OpId_LessEqual:
+        res = lhsVal <= rhsVal;
+        break;
+      default:
+        CompileMessage(LineString(), "error: unsupported compare op in CompareLocalConstJumpFalse");
+        exit(EXIT_FAILURE);
+    }
+  } else {
+    Slot rhs = ConvertConstType(cons);
+    switch (compareOp) {
+      case OpId_Equal:
+        res = lhs == rhs;
+        break;
+      case OpId_NotEqual:
+        res = lhs != rhs;
+        break;
+      case OpId_GreaterThan:
+        res = lhs > rhs;
+        break;
+      case OpId_LessThan:
+        res = lhs < rhs;
+        break;
+      case OpId_GreaterEqual:
+        res = lhs >= rhs;
+        break;
+      case OpId_LessEqual:
+        res = lhs <= rhs;
+        break;
+      default:
+        CompileMessage(LineString(), "error: unsupported compare op in CompareLocalConstJumpFalse");
+        exit(EXIT_FAILURE);
+    }
+  }
+
+  if (!res) {
+    frame_->pc = jumpTarget;
+    AnchorIP();
+  }
+  LOG_OUT << "CompareLocalConstJumpFalse: op=" << compareOp << ", res=" << res << ", jumpTo=" << jumpTarget;
+}
+
 // Change the pc to offset if the condition is true.
 void VM::InstJumpTrue(ssize_t offset) {
   LOG_OUT << "offset: " << offset;
