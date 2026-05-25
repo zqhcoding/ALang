@@ -1603,10 +1603,20 @@ void VM::InstStdCin(ssize_t offset) {
 #endif
 
   // Get input.
+  // Type detection rules:
+  // - Quoted input (single or double quotes) -> string (stripped of quotes)
+  // - Empty input -> empty string
+  // - Input containing '.' -> float (if valid), otherwise string
+  // - All other input -> int (if valid), otherwise string
+  // This ensures non-numeric text input (like REPL commands) is treated as strings
+  // rather than causing a type conversion error.
   std::string str;
   getline(std::cin, str);
   CHECK_IF_NULL(slot);
-  if ((str.front() == '\'' && str.back() == '\'') || (str.front() == '\"' && str.back() == '\"')) {
+  if (str.empty()) {
+    slot->type = SlotString;
+    slot->value.str_ = stringPool().Intern("");
+  } else if ((str.front() == '\'' && str.back() == '\'') || (str.front() == '\"' && str.back() == '\"')) {
     slot->type = SlotString;
     const char *strPtr = stringPool().Intern(str.substr(1, str.size() - 2));
     slot->value.str_ = strPtr;
@@ -1615,8 +1625,9 @@ void VM::InstStdCin(ssize_t offset) {
     try {
       slot->value.float_ = std::stod(str);
     } catch (std::invalid_argument &ex) {
-      CompileMessage(LineString(), "error: invalid input for float type: " + str);
-      exit(EXIT_FAILURE);
+      // Not a valid float, treat as string
+      slot->type = SlotString;
+      slot->value.str_ = stringPool().Intern(str);
     } catch (std::out_of_range &ex) {
       CompileMessage(LineString(), "error: out of range as float type: " + str);
       exit(EXIT_FAILURE);
@@ -1626,11 +1637,13 @@ void VM::InstStdCin(ssize_t offset) {
     try {
       slot->value.int_ = std::stoi(str);
     } catch (std::invalid_argument &ex) {
-      CompileMessage(LineString(), "error: invalid input for int type: " + str);
-      exit(EXIT_FAILURE);
+      // Not a valid int, treat as string
+      slot->type = SlotString;
+      slot->value.str_ = stringPool().Intern(str);
     } catch (std::out_of_range &ex) {
-      CompileMessage(LineString(), "error: out of range as int type: " + str);
-      exit(EXIT_FAILURE);
+      // Out of range for int, treat as string
+      slot->type = SlotString;
+      slot->value.str_ = stringPool().Intern(str);
     }
   }
 }
