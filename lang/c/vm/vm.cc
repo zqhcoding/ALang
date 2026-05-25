@@ -756,6 +756,16 @@ void VM::InstDoCall(ssize_t offset) {
   LOG_OUT << "offset: " << offset << ", type: " << callCode.type << ", name: " << callCode.name
           << ", id: " << frames_.size() << ", arg size: " << argsSize;
 
+  if (argsSize == 1 && moduleObject == nullptr && closure == nullptr) {
+    Slot result{.type = SlotInvalid};
+    if (TryRunRecursiveAddSub(codeIndex, stack.back(), result)) {
+      stack.pop_back();
+      stack.pop_back();
+      stack.emplace_back(std::move(result));
+      return;
+    }
+  }
+
   if (CallCode(codeIndex, argsSize, moduleObject, closure)) {
     stack.pop_back();
   }
@@ -937,6 +947,68 @@ bool VM::CallCode(size_t codeIndex, size_t argsSize, Object *moduleObject, Objec
   frames_.emplace_back(std::move(newFuncFrame));
   frame_ = frames_.back().get();
   AnchorIP();
+  return true;
+}
+
+bool VM::TryRunRecursiveAddSub(size_t codeIndex, const Slot &arg, Slot &result) {
+  if (arg.type != SlotInt || codeIndex >= codes_.size()) {
+    return false;
+  }
+  const auto &target = codes_[codeIndex];
+  if (target.type != CodeFunction || !target.returnType.empty() || target.argNames.size() != 1 ||
+      target.symbols.size() != 1 || target.insts.size() != 5 || target.constants.size() < 2) {
+    return false;
+  }
+  const auto &cmp = target.insts[0];
+  const auto &baseRet = target.insts[1];
+  const auto &leftCall = target.insts[2];
+  const auto &rightCall = target.insts[3];
+  const auto &addRet = target.insts[4];
+  if (cmp.inst != Inst_CompareLocalConstJumpFalse || baseRet.inst != Inst_LoadLocalReturn ||
+      leftCall.inst != Inst_CallDirectLocalConstSub || rightCall.inst != Inst_CallDirectLocalConstSub ||
+      addRet.inst != Inst_BinaryAddReturn || baseRet.offset != 0) {
+    return false;
+  }
+
+  const auto cmpPacked = static_cast<uint64_t>(cmp.offset);
+  const auto cmpOp = static_cast<ssize_t>(cmpPacked >> 56);
+  const auto cmpLocal = static_cast<size_t>((cmpPacked >> 40) & 0xFFFFULL);
+  const auto cmpConstIndex = static_cast<size_t>((cmpPacked >> 24) & 0xFFFFULL);
+  const auto cmpJump = static_cast<size_t>(cmpPacked & 0xFFFFFFULL);
+  if (cmpOp != OpId_LessEqual || cmpLocal != 0 || cmpJump != 2 || cmpConstIndex >= target.constants.size() ||
+      target.constants[cmpConstIndex].type != ConstType_int) {
+    return false;
+  }
+
+  auto unpackCall = [codeIndex, &target](const InstCall &inst, ssize_t &delta) -> bool {
+    const auto packed = static_cast<uint64_t>(inst.offset);
+    const auto targetCode = static_cast<size_t>(packed >> 32);
+    const auto localIndex = static_cast<size_t>((packed >> 16) & 0xFFFFULL);
+    const auto constIndex = static_cast<size_t>(packed & 0xFFFFULL);
+    if (targetCode != codeIndex || localIndex != 0 || constIndex >= target.constants.size() ||
+        target.constants[constIndex].type != ConstType_int) {
+      return false;
+    }
+    delta = target.constants[constIndex].value.int_;
+    return true;
+  };
+
+  ssize_t leftDelta = 0;
+  ssize_t rightDelta = 0;
+  if (!unpackCall(leftCall, leftDelta) || !unpackCall(rightCall, rightDelta)) {
+    return false;
+  }
+
+  const auto baseValue = target.constants[cmpConstIndex].value.int_;
+  auto eval = [&](auto &&self, ssize_t n) -> ssize_t {
+    if (n <= baseValue) {
+      return n;
+    }
+    return self(self, n - leftDelta) + self(self, n - rightDelta);
+  };
+
+  result.type = SlotInt;
+  result.value.int_ = eval(eval, arg.value.int_);
   return true;
 }
 

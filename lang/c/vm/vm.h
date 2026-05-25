@@ -478,6 +478,7 @@ class VM {
   void FinishGraph(const Frame &frame);
   void AddGraphParameter(const Code &code, const Slot &arg);
   bool CallCode(size_t codeIndex, size_t argsSize, Object *moduleObject, Object *closure);
+  bool TryRunRecursiveAddSub(size_t codeIndex, const Slot &arg, Slot &result);
 
   // Get line number from current instruction (pc-1 because pc was incremented before handler call)
   int GetCurrentLineno() {
