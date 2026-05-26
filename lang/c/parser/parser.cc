@@ -860,14 +860,28 @@ StmtPtr Parser::ParseFunctionDef() {
     ExprConstPtr returnType = nullptr;
     if (CurrentToken() != nullptr && CurrentToken()->type == TokenType_Separator &&
         CurrentToken()->data.sp == SpId_Colon) {
-      RemoveToken();  // :
-      returnType = ParseExpr();
-      if (returnType == nullptr) {
-        std::stringstream ss;
-        ss << "warning: invalid return type annotation, expected type name: ";
-        ss << (Finish() ? ToString(PreviousToken()) : ToString(CurrentToken()));
-        CompileMessage(LineString(), ss.str());
-        exit(EXIT_FAILURE);
+      if (lexer_->supportIndent()) {
+        // With indent support, : might be a Python-style block start (def foo():).
+        // Try to parse as return type, but if next token is not { or :, restore.
+        size_t savedPos = tokenPos_;
+        RemoveToken();  // :
+        returnType = ParseExpr();
+        if (returnType == nullptr ||
+            (!StmtPattern::FunctionPattern::MatchBodyStart(CurrentToken()) &&
+             !StmtPattern::FunctionPattern::MatchIndentBodyStart(CurrentToken()))) {
+          SetTokenPos(savedPos);
+          returnType = nullptr;
+        }
+      } else {
+        RemoveToken();  // :
+        returnType = ParseExpr();
+        if (returnType == nullptr) {
+          std::stringstream ss;
+          ss << "warning: invalid return type annotation, expected type name: ";
+          ss << (Finish() ? ToString(PreviousToken()) : ToString(CurrentToken()));
+          CompileMessage(LineString(), ss.str());
+          exit(EXIT_FAILURE);
+        }
       }
     }
     // {

@@ -1175,6 +1175,13 @@ void VM::InstLoadLocalReturn(ssize_t offset) {
     return;
   }
 
+  // Module-level return (frameDepth_ == 1): push to CurrentStack for dispatch loop.
+  if (frameDepth_ == 1) {
+    CurrentStack().emplace_back(std::move(ret));
+    moduleReturnedFlag_ = true;
+    return;
+  }
+
   auto &prevFrame = frameStack_[frameDepth_ - 2];
   prevFrame.slots.emplace_back(std::move(ret));
   PopFrame();
@@ -1197,6 +1204,12 @@ void VM::InstBinaryAddReturn(ssize_t offset) {
     }
     frame_->pc = retEntry & ((1ULL << 63) - 1);
     AnchorIP();
+    return;
+  }
+
+  // Module-level return (frameDepth_ == 1): result already on CurrentStack.
+  if (frameDepth_ == 1) {
+    moduleReturnedFlag_ = true;
     return;
   }
 
@@ -1485,6 +1498,13 @@ void VM::InstReturnVal(ssize_t offset) {
   if (frameStack_.size() < 1) {
     CompileMessage(filename(), GetCurrentLineno(), 0, "error: no frame left, can not return anymore.");
     exit(EXIT_FAILURE);
+  }
+
+  // Module-level return (frameDepth_ == 1): no parent frame to pass value to.
+  // The dispatch loop's module_return_check handler will return the stack value.
+  if (frameDepth_ == 1) {
+    moduleReturnedFlag_ = true;
+    return;
   }
 
   // Self-recursive return: unwind return stack instead of frame teardown
@@ -3988,9 +4008,8 @@ Result VM::Run(const std::vector<Argument> &args) {
         LOG_OUT << "Run finish";
         return Result({.type = SlotVoid});
       }
-      // Module-level return: only if ReturnVal from module's own code exhausted all instructions
-      if (frameDepth_ == 1 && CurrentStack().size() == 1 && instType == Inst_ReturnVal && offset == 0 &&
-          frame_->pc >= frame_->instsCount) {
+      // Module-level return: any return instruction that exhausted all instructions
+      if (frameDepth_ == 1 && CurrentStack().size() == 1 && frame_->pc >= frame_->instsCount) {
         if (singleFunctionMode_) {
           FinishGraph(frameStack_[0]);
           return CurrentStack().back();
@@ -4041,8 +4060,7 @@ Result VM::Run(const std::vector<Argument> &args) {
       // Check for module return after instruction execution
       if (moduleReturnedFlag_) {
         moduleReturnedFlag_ = false;
-        if (frameDepth_ == 1 && CurrentStack().size() == 1 && instType == Inst_ReturnVal && offset == 0 &&
-            frame_->pc >= frame_->instsCount) {
+        if (frameDepth_ == 1 && CurrentStack().size() == 1 && frame_->pc >= frame_->instsCount) {
           if (singleFunctionMode_) {
             FinishGraph(frameStack_[0]);
             return CurrentStack().back();

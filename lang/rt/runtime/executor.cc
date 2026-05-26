@@ -146,6 +146,8 @@ void GraphExecutor::BeginGraph(const std::string &name) {
 void GraphExecutor::EndGraph() {
   LOG_OUT << "End graph building";
   CHECK_IF_NULL(graph_);
+  CHECK_IF_FAIL(graph_->nodeSize > 0);
+  AddReturn();
 }
 
 // Finish building graph.
@@ -481,7 +483,6 @@ void GraphExecutor::DumpGraph() {
     std::cout << " = ops." << ops::ToStr(tensorNode->op) << "(" << ss.str() << ")" << std::endl;
   }
 
-  std::cout << "  return %" << nodeNumMap_[tensorNode] << std::endl;
   std::cout << "}" << std::endl;
 }
 #endif
