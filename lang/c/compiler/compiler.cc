@@ -2932,10 +2932,10 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
             }
           }
         } else {
-          // Top-level class - search by name
-          for (size_t c = 0; c < codes().size(); ++c) {
-            if (codes()[c].name == actualClassName && codes()[c].type == CodeClass) {
-              classCodeIdx = static_cast<ssize_t>(c);
+          // Top-level class - search backwards for most recently compiled class
+          for (size_t c = codes().size(); c > 0; --c) {
+            if (codes()[c - 1].name == actualClassName && codes()[c - 1].type == CodeClass) {
+              classCodeIdx = static_cast<ssize_t>(c - 1);
               break;
             }
           }
