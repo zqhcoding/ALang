@@ -2117,13 +2117,15 @@ nested = [[1, 2], [3, 4]]
 
 #### 8.2.1 下标访问（0-based）
 
-A-Lang 使用 0-based 索引。
+A-Lang 使用 0-based 索引，支持负数索引（`-1` 表示最后一个元素）。
 
 ```al
 arr = [10, 20, 30, 40, 50]
-<: arr[0]  # 10
-<: arr[2]  # 30
-<: arr[4]  # 50
+<: arr[0]   # 10
+<: arr[2]   # 30
+<: arr[4]   # 50
+<: arr[-1]  # 50
+<: arr[-2]  # 40
 ```
 
 #### 8.2.2 数组长度属性
@@ -2275,6 +2277,201 @@ function make_array(n) {
 
 result = make_array(5)
 <: result[2]  # 15
+```
+
+### 8.7 列表方法
+
+#### 8.7.1 append / push
+
+在数组末尾添加元素，返回数组自身（支持链式调用）。
+
+```al
+arr = [1, 2, 3]
+arr.append(4)
+arr.push(5)
+<: arr.len  # 5
+```
+
+#### 8.7.2 pop
+
+移除并返回最后一个元素，或指定索引的元素。
+
+```al
+arr = [10, 20, 30]
+<: arr.pop()    # 30
+<: arr.pop(0)   # 10
+```
+
+#### 8.7.3 insert
+
+在指定位置插入元素，返回数组自身。
+
+```al
+arr = [10, 30]
+arr.insert(1, 20)
+<: arr[1]  # 20
+```
+
+#### 8.7.4 remove
+
+移除第一个匹配的元素，返回数组自身。
+
+```al
+arr = [1, 2, 3, 2]
+arr.remove(2)
+<: arr.len  # 3
+```
+
+#### 8.7.5 contains
+
+检查数组是否包含指定元素。
+
+```al
+arr = [10, 20, 30]
+<: arr.contains(20)  # true
+<: arr.contains(99)  # false
+```
+
+#### 8.7.6 index
+
+查找元素的首次出现位置，未找到返回 -1。
+
+```al
+arr = [10, 20, 30, 20]
+<: arr.index(20)  # 1
+<: arr.index(99)  # -1
+```
+
+#### 8.7.7 count
+
+统计元素出现次数。
+
+```al
+arr = [1, 2, 3, 2, 2]
+<: arr.count(2)  # 3
+```
+
+#### 8.7.8 sort
+
+原地排序（稳定排序），返回数组自身。排序规则：int < float < string < bool。
+
+```al
+arr = [3, 1, 4, 1, 5]
+arr.sort()
+<: arr[0]  # 1
+<: arr[4]  # 5
+```
+
+#### 8.7.9 reverse
+
+原地反转数组，返回数组自身。
+
+```al
+arr = [1, 2, 3]
+arr.reverse()
+<: arr[0]  # 3
+```
+
+#### 8.7.10 clear
+
+清空数组，返回数组自身。
+
+```al
+arr = [1, 2, 3]
+arr.clear()
+<: arr.empty()  # true
+```
+
+#### 8.7.11 first / last
+
+返回数组第一个/最后一个元素。
+
+```al
+arr = [10, 20, 30]
+<: arr.first()  # 10
+<: arr.last()   # 30
+```
+
+#### 8.7.12 empty
+
+检查数组是否为空。
+
+```al
+arr = []
+<: arr.empty()  # true
+```
+
+#### 8.7.13 min / max
+
+返回数组中的最小/最大值。
+
+```al
+arr = [3, 1, 4, 1, 5, 9]
+<: arr.min()  # 1
+<: arr.max()  # 9
+```
+
+#### 8.7.14 sum
+
+对数组中的数值元素求和。
+
+```al
+arr1 = [1, 2, 3, 4, 5]
+<: arr1.sum()  # 15
+
+arr2 = [1.5, 2.5]
+<: arr2.sum()  # 4.0
+```
+
+#### 8.7.15 join
+
+将数组元素用分隔符连接为字符串。
+
+```al
+arr = ["hello", "world"]
+<: arr.join(" ")   # "hello world"
+<: arr.join(",")   # "hello,world"
+```
+
+#### 8.7.16 slice
+
+功能性切片，返回新数组。支持 start、end、step 参数。
+
+```al
+arr = [0, 1, 2, 3, 4, 5]
+<: arr.slice(1, 4).len  # 3
+<: arr.slice(0, 6, 2)[0]  # 0
+```
+
+#### 8.7.17 flatten
+
+将嵌套数组展平一层，返回新数组。
+
+```al
+arr = [[1, 2], [3, 4], [5]]
+<: arr.flatten().len  # 5
+```
+
+#### 8.7.18 unique
+
+去除重复元素（保持首次出现的顺序），返回新数组。
+
+```al
+arr = [1, 2, 2, 3, 3, 4]
+<: arr.unique().len  # 4
+```
+
+#### 8.7.19 map / filter（待支持）
+
+```al
+# arr.map(func) 和 arr.filter(func) 尚未实现
+# 可使用 for 循环替代：
+result = []
+for x : arr {
+  if x > 3 {
+    result.append(x)
+  }
+}
 ```
 
 ---
@@ -2538,7 +2735,7 @@ s = "hello"
 
 ### 9.7 字符串/列表切片
 
-使用 `[start:end]` 语法对字符串或列表进行切片：
+使用 `[start:end:step]` 语法对字符串或列表进行切片：
 
 ```al
 s = "hello world"
@@ -2550,20 +2747,34 @@ s = "hello world"
 <: s[:-5]     # "hello "
 ```
 
-规则：
-- `start` 省略时默认为 0，`end` 眀略时默认为长度
-- 支持负数索引：`-1` 表示最后一个元素
-- 超出范围的索引会被自动截断（不报错）
-- 切片也支持表达式作为 `start` 和 `end`
+步长参数：
+
+```al
+s = "abcdefghij"
+<: s[::2]     # "acegi"
+<: s[::-1]    # "jihgfedcba"
+<: s[1:7:2]   # "bdf"
+```
 
 列表切片：
 
 ```al
-arr = [10, 20, 30, 40, 50]
-<: arr[1:4]  # [20, 30, 40]
-<: arr[:3]   # [10, 20, 30]
-<: arr[2:]   # [30, 40, 50]
+arr = [0, 1, 2, 3, 4, 5]
+<: arr[1:4]   # [1, 2, 3]
+<: arr[::2]   # [0, 2, 4]
+<: arr[::-1]  # [5, 4, 3, 2, 1, 0]
 ```
+
+规则：
+- `start` 省略时默认为 0（step>0）或末尾（step<0）
+- `end` 省略时默认为长度（step>0）或 -1（step<0）
+- `step` 省略时默认为 1
+- 支持负数索引：`-1` 表示最后一个元素
+- 超出范围的索引会被自动截断（不报错）
+- `step` 为负数时反向遍历（Python 语义）
+- `step` 不能为 0
+- 切片也支持表达式作为 `start`、`end`、`step`
+- 方法语法：`arr.slice(start, end, step)` / `str.slice(start, end, step)`
 
 切片赋值（待支持）：
 
