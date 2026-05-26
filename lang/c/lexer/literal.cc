@@ -182,7 +182,10 @@ Token FindLiteral(const char *start) {
     size_t count = 0;
     LtId li = MatchLiteralType(start + pos, &count);
     if (li == LiteralId_End) {
-      return Token{.type = TokenType_InvalidString, .start = start + pos, .len = 0};
+      // ':' present but no valid type annotation after it — treat as plain number
+      // (e.g., slice syntax like arr[0:end] where ':' is a slice separator, not type annotation)
+      count = 0;
+      li = LiteralId_int;
     }
     // Check if it contains a dot - then it's a float
     bool has_dot = false;
@@ -193,7 +196,6 @@ Token FindLiteral(const char *start) {
       }
     }
     if (has_dot && li == LiteralId_int) {
-      // No explicit type annotation, but has decimal point - treat as float
       li = LiteralId_float;
     }
     token.data.lt = li;
