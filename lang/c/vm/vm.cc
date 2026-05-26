@@ -232,8 +232,8 @@ void VM::InstLoadName(ssize_t offset) {
   auto cacheIter = inlineCache_.find(cacheKey);
   if (cacheIter != inlineCache_.end()) {
     auto [frameDepth, varIndex, isValid] = cacheIter->second;
-    if (isValid && frameDepth >= 0 && frameDepth < static_cast<ssize_t>(frames_.size())) {
-      Frame &cachedFrame = *frames_[frames_.size() - 1 - frameDepth];
+    if (isValid && frameDepth >= 0 && frameDepth < static_cast<ssize_t>(frameStack_.size())) {
+      Frame &cachedFrame = frameStack_[frameStack_.size() - 1 - frameDepth];
       if (varIndex >= 0 && varIndex < static_cast<ssize_t>(cachedFrame.vars.size())) {
         Slot &slot = cachedFrame.vars[varIndex];
         // Only use cache for simple data types (int, float, bool, string)
@@ -256,8 +256,8 @@ void VM::InstLoadName(ssize_t offset) {
   // Cache only simple data types found in vars (not functions, objects, refs)
   if (slot->type == SlotInt || slot->type == SlotFloat || slot->type == SlotBool || slot->type == SlotString) {
     // Find which frame this slot belongs to
-    for (ssize_t d = 0; d < static_cast<ssize_t>(frames_.size()); ++d) {
-      Frame &f = *frames_[frames_.size() - 1 - d];
+    for (ssize_t d = 0; d < static_cast<ssize_t>(frameStack_.size()); ++d) {
+      Frame &f = frameStack_[frameStack_.size() - 1 - d];
       if (slot >= &f.vars[0] && slot < &f.vars[0] + f.vars.size()) {
         ssize_t idx = static_cast<ssize_t>(slot - &f.vars[0]);
         inlineCache_[cacheKey] = {d, idx, true};
@@ -287,8 +287,8 @@ void VM::InstStoreName(ssize_t offset) {
   auto cacheIter = storeCache_.find(cacheKey);
   if (cacheIter != storeCache_.end()) {
     auto [frameDepth, varIndex, isVars] = cacheIter->second;
-    if (frameDepth >= 0 && frameDepth < static_cast<ssize_t>(frames_.size())) {
-      Frame &cachedFrame = *frames_[frames_.size() - 1 - frameDepth];
+    if (frameDepth >= 0 && frameDepth < static_cast<ssize_t>(frameStack_.size())) {
+      Frame &cachedFrame = frameStack_[frameStack_.size() - 1 - frameDepth];
       if (isVars && varIndex >= 0 && varIndex < static_cast<ssize_t>(cachedFrame.vars.size())) {
         cachedFrame.vars[varIndex] = std::move(CurrentStack().back());
         CurrentStack().pop_back();
@@ -310,8 +310,8 @@ void VM::InstStoreName(ssize_t offset) {
     *slot = std::move(CurrentStack().back());
 
     // Cache the location for future stores (only for vars slots, not names hash map)
-    for (ssize_t d = 0; d < static_cast<ssize_t>(frames_.size()); ++d) {
-      Frame &f = *frames_[frames_.size() - 1 - d];
+    for (ssize_t d = 0; d < static_cast<ssize_t>(frameStack_.size()); ++d) {
+      Frame &f = frameStack_[frameStack_.size() - 1 - d];
       if (slot >= &f.vars[0] && slot < &f.vars[0] + f.vars.size()) {
         ssize_t idx = static_cast<ssize_t>(slot - &f.vars[0]);
         storeCache_[cacheKey] = {d, idx, true};
@@ -1016,7 +1016,7 @@ void VM::InstDoCall(ssize_t offset) {
   const auto closure = static_cast<Object *>(funcNameSlot.ext.funcExt_.closure_);
   const auto &callCode = codes()[codeIndex];
   LOG_OUT << "offset: " << offset << ", type: " << callCode.type << ", name: " << callCode.name
-          << ", id: " << frames_.size() << ", arg size: " << argsSize;
+          << ", id: " << frameStack_.size() << ", arg size: " << argsSize;
 
   if (argsSize == 1 && moduleObject == nullptr && closure == nullptr) {
     Slot result{.type = SlotInvalid};
@@ -1067,13 +1067,11 @@ void VM::InstCallDirect(ssize_t offset) {
       return;
     }
 
-    auto newFuncFrame = AcquireFrame(codeIndex);
+    frame_ = PushFrame(codeIndex);
     for (size_t i = 0; i < argsSize; ++i) {
-      newFuncFrame->vars[i] = std::move(callerStack[argStartIndex + i]);
+      frame_->vars[i] = std::move(callerStack[argStartIndex + i]);
     }
     callerStack.resize(argStartIndex);
-    frames_.emplace_back(std::move(newFuncFrame));
-    frame_ = frames_.back().get();
     AnchorIP();
     return;
   }
@@ -1135,10 +1133,8 @@ void VM::InstCallDirectLocalConstSub(ssize_t offset) {
     return;
   }
 
-  auto newFuncFrame = AcquireFrame(codeIndex);
-  newFuncFrame->vars[0] = arg;
-  frames_.emplace_back(std::move(newFuncFrame));
-  frame_ = frames_.back().get();
+  frame_ = PushFrame(codeIndex);
+  frame_->vars[0] = arg;
   AnchorIP();
 }
 
@@ -1176,12 +1172,10 @@ void VM::InstLoadLocalReturn(ssize_t offset) {
     return;
   }
 
-  auto &prevFrame = *frames_.rbegin()[1];
+  auto &prevFrame = frameStack_[frameDepth_ - 2];
   prevFrame.slots.emplace_back(std::move(ret));
-  RecycleFrame(std::move(frames_.back()));
-  frames_.pop_back();
-  CHECK_IF_FAIL(!frames_.empty());
-  frame_ = frames_.back().get();
+  PopFrame();
+  frame_ = &frameStack_[frameDepth_ - 1];
   AnchorIP();
 }
 
@@ -1203,12 +1197,10 @@ void VM::InstBinaryAddReturn(ssize_t offset) {
     return;
   }
 
-  auto &prevFrame = *frames_.rbegin()[1];
+  auto &prevFrame = frameStack_[frameDepth_ - 2];
   prevFrame.slots.emplace_back(std::move(CurrentStack().back()));
-  RecycleFrame(std::move(frames_.back()));
-  frames_.pop_back();
-  CHECK_IF_FAIL(!frames_.empty());
-  frame_ = frames_.back().get();
+  PopFrame();
+  frame_ = &frameStack_[frameDepth_ - 1];
   AnchorIP();
 }
 
@@ -1219,10 +1211,10 @@ bool VM::CallCode(size_t codeIndex, size_t argsSize, Object *moduleObject, Objec
   }
 
   auto &callerStack = CurrentStack();
-  auto newFuncFrame = AcquireFrame(codeIndex);
-  newFuncFrame->moduleObject = moduleObject;
+  frame_ = PushFrame(codeIndex);
+  frame_->moduleObject = moduleObject;
   if (closure != nullptr) {
-    newFuncFrame->names = closure->attrs;
+    frame_->names = closure->attrs;
   }
 
   auto paramsSize = callCode.argNames.size();
@@ -1244,13 +1236,9 @@ bool VM::CallCode(size_t codeIndex, size_t argsSize, Object *moduleObject, Objec
       // If call a graph.
       AddGraphParameter(callCode, arg);
 
-#if 0
-      newFuncFrame.names[callCode.argNames[i]] = std::move(arg);
-#else
       LOG_OUT << "vars offset: " << i << ", name: " << code().symbols[i] << ", arg: " << ToString(arg)
               << ", the same as StoreLocal.";
-      newFuncFrame->vars[i] = std::move(arg);  // The argument name must be at the front.
-#endif
+      frame_->vars[i] = std::move(arg);  // The argument name must be at the front.
     }
     callerStack.resize(argStartIndex);
   }
@@ -1283,14 +1271,11 @@ bool VM::CallCode(size_t codeIndex, size_t argsSize, Object *moduleObject, Objec
                      "error: missing required argument '" + callCode.argNames[i] + "' for " + callCode.name + ".");
       exit(EXIT_FAILURE);
     }
-    newFuncFrame->vars[i] = ConvertConstType(defaultValue);
+    frame_->vars[i] = ConvertConstType(defaultValue);
     LOG_OUT << "default arg offset: " << i << ", name: " << callCode.symbols[i]
-            << ", arg: " << ToString(newFuncFrame->vars[i]);
+            << ", arg: " << ToString(frame_->vars[i]);
   }
 
-  // Push a new frame for function/graph call.
-  frames_.emplace_back(std::move(newFuncFrame));
-  frame_ = frames_.back().get();
   AnchorIP();
   return true;
 }
@@ -1494,7 +1479,7 @@ void VM::InstCallOps(ssize_t offset) {
 //   offset (not 0): the compiler append it for every function implicitly, if
 //   no return set by user.
 void VM::InstReturnVal(ssize_t offset) {
-  if (frames_.size() < 1) {
+  if (frameStack_.size() < 1) {
     CompileMessage(filename(), GetCurrentLineno(), 0, "error: no frame left, can not return anymore.");
     exit(EXIT_FAILURE);
   }
@@ -1524,18 +1509,16 @@ void VM::InstReturnVal(ssize_t offset) {
   if (offset == 0 && returnCode.type == CodeFunction && returnCode.returnType.empty() && !CurrentStack().empty()) {
     Slot slot = std::move(CurrentStack().back());
     if (!(slot.type == SlotFunction && slot.ext.funcExt_.closure_ != nullptr)) {
-      auto &prevFrame = *frames_.rbegin()[1];
+      auto &prevFrame = frameStack_[frameDepth_ - 2];
       prevFrame.slots.emplace_back(std::move(slot));
-      RecycleFrame(std::move(frames_.back()));
-      frames_.pop_back();
-      CHECK_IF_FAIL(!frames_.empty());
-      frame_ = frames_.back().get();
+      PopFrame();
+      frame_ = &frameStack_[frameDepth_ - 1];
       AnchorIP();
       return;
     }
     CurrentStack().back() = std::move(slot);
   }
-  LOG_OUT << "offset: " << offset << ", return from function, name: " << code().name << ", id: " << (frames_.size() - 1)
+  LOG_OUT << "offset: " << offset << ", return from function, name: " << code().name << ", id: " << (frameDepth_ - 1)
           << ", value: " << (CurrentStack().empty() ? "<null>" : ToString(CurrentStack().back()))
           << ", stack size: " << CurrentStack().size();
 
@@ -1565,7 +1548,7 @@ void VM::InstReturnVal(ssize_t offset) {
         exit(EXIT_FAILURE);
       }
     }
-    auto &prevFrame = *frames_.rbegin()[1];
+    auto &prevFrame = frameStack_[frameDepth_ - 2];
     prevFrame.slots.emplace_back(std::move(slot));
   } else {
     // Implicit return (compiler appended).
@@ -1581,25 +1564,23 @@ void VM::InstReturnVal(ssize_t offset) {
     }
     // Set a void slot for later pop top instruction.
     Slot voidSlot = {.type = SlotVoid};
-    auto &prevFrame = *frames_.rbegin()[1];
+    auto &prevFrame = frameStack_[frameDepth_ - 2];
     prevFrame.slots.emplace_back(std::move(voidSlot));
   }
 
   // If call a graph.
-  FinishGraph(*frames_.back());
+  FinishGraph(frameStack_[frameDepth_ - 1]);
 
   const bool returningFromModule = frame_->type == CodeModule;
 
-  // Recycle the frame back to pool (avoid per-call malloc/free overhead).
-  RecycleFrame(std::move(frames_.back()));
-  frames_.pop_back();
+  // Pop the current frame.
+  PopFrame();
 
   // Only module returns need the dispatch loop's module-exit path.
   // Regular function returns already re-anchor ip_ to the caller.
   moduleReturnedFlag_ = returningFromModule;
 
-  CHECK_IF_FAIL(!frames_.empty());
-  frame_ = frames_.back().get();
+  frame_ = &frameStack_[frameDepth_ - 1];
   AnchorIP();
 }
 
@@ -1670,8 +1651,8 @@ void VM::InstEnterBlock(ssize_t offset) {
   blockFrame->slots = std::vector<Slot>();
   blockFrame->vars = std::vector<Slot>(block.symbols.size());
   // Push a new frame for function call.
-  frames_.emplace_back(std::move(blockFrame));
-  frame_ = frames_.back().get();
+  frameStack_.emplace_back(std::move(blockFrame));
+  frame_ = frameStack_.back();
 #endif
 }
 
@@ -2061,9 +2042,9 @@ void VM::InstNewObject(ssize_t offset) {
   const Code &classCode = codes_[classCodeIndex];
   const std::string &className = classCode.name;
 
-  // 3. Acquire a recycled frame for class initialization
-  auto initFrame = AcquireFrame(classCodeIndex);
-  initFrame->type = CodeClass;
+  // 3. Push a frame for class initialization
+  frame_ = PushFrame(classCodeIndex);
+  frame_->type = CodeClass;
 
   // Initialize vars with initArgs (bind by attribute order)
   // Use classCode.constants for default values if not provided
@@ -2079,13 +2060,10 @@ void VM::InstNewObject(ssize_t offset) {
       // No value - use default (void)
       varSlot.type = SlotVoid;
     }
-    initFrame->vars[i] = varSlot;
+    frame_->vars[i] = varSlot;
   }
 
   // 4. Execute class initialization instructions
-  frames_.emplace_back(std::move(initFrame));
-  frame_ = frames_.back().get();
-
   LOG_OUT << "Executing class " << className << " initialization instructions, vars: " << frame_->vars.size();
 
   // Execute all instructions in class bytecode
@@ -2094,10 +2072,9 @@ void VM::InstNewObject(ssize_t offset) {
   // 5. Get vars from the frame (before popping)
   std::vector<Slot> classVars = frame_->vars;
 
-  // Recycle frame after execution
-  RecycleFrame(std::move(frames_.back()));
-  frames_.pop_back();
-  frame_ = frames_.back().get();
+  // Pop init frame
+  PopFrame();
+  frame_ = &frameStack_[frameDepth_ - 1];
 
   // 6. Create object from vars
   Object *obj = objectPool_.NewObject(className, classCodeIndex);
@@ -2364,27 +2341,28 @@ void VM::InstCallMethod(ssize_t offset) {
   Object *obj = objSlot.type == SlotObject ? static_cast<Object *>(objSlot.value.addr) : nullptr;
   const std::string &methodName = methodNameSlot.value.str_ ? methodNameSlot.value.str_ : "";
 
+  // Capture caller stack before PushFrame changes CurrentStack()
+  auto &callerStack = CurrentStack();
+
   if (obj != nullptr) {
     auto attrIter = obj->attrs.find(methodName);
     if (attrIter != obj->attrs.end() && (attrIter->second.type == SlotFunction || attrIter->second.type == SlotGraph)) {
       const Slot callable = attrIter->second;
-      auto callFrame = AcquireFrame(callable.value.offset);
-      callFrame->moduleObject = static_cast<Object *>(callable.ext.funcExt_.module_);
+      frame_ = PushFrame(callable.value.offset);
+      frame_->moduleObject = static_cast<Object *>(callable.ext.funcExt_.module_);
       if (callable.ext.funcExt_.closure_ != nullptr) {
         Object *closure = static_cast<Object *>(callable.ext.funcExt_.closure_);
-        callFrame->names = closure->attrs;
+        frame_->names = closure->attrs;
       }
 
       for (size_t i = 0; i < argsSize; ++i) {
-        callFrame->vars[i] = *(CurrentStack().rbegin() + argsSize - 1 - i);
+        frame_->vars[i] = *(callerStack.rbegin() + argsSize - 1 - i);
       }
 
       for (size_t i = 0; i < argsSize + 2; ++i) {
-        CurrentStack().pop_back();
+        callerStack.pop_back();
       }
 
-      frames_.emplace_back(std::move(callFrame));
-      frame_ = frames_.back().get();
       AnchorIP();
       LOG_OUT << "Call object attr callable: " << obj->className << "." << methodName;
       return;
@@ -2412,17 +2390,17 @@ void VM::InstCallMethod(ssize_t offset) {
     exit(EXIT_FAILURE);
   }
 
-  // Create new frame for method call (from pool if available)
+  // Create new frame for method call
   const auto &methodCode = codes_[methodCodeIndex];
-  auto methodFrame = AcquireFrame(methodCodeIndex);
-  methodFrame->type = CodeFunction;
+  frame_ = PushFrame(methodCodeIndex);
+  frame_->type = CodeFunction;
 
   // Push 'this' (the object) as first argument
-  methodFrame->vars[0] = objSlot;
+  frame_->vars[0] = objSlot;
 
   // Copy other arguments (in order from bottom)
   for (size_t i = 0; i < argsSize; ++i) {
-    methodFrame->vars[i + 1] = *(CurrentStack().rbegin() + argsSize - 1 - i);
+    frame_->vars[i + 1] = *(callerStack.rbegin() + argsSize - 1 - i);
   }
 
   // Restore closure for inherited methods
@@ -2456,22 +2434,19 @@ void VM::InstCallMethod(ssize_t offset) {
       }
 
       if (hasValidSlot) {
-        methodFrame->names[symName] = slot;
+        frame_->names[symName] = slot;
         LOG_OUT << "Restored closure symbol: " << symName;
       }
     }
-    LOG_OUT << "Restored closure from parent class " << parentClassCode.name << " with " << methodFrame->names.size()
+    LOG_OUT << "Restored closure from parent class " << parentClassCode.name << " with " << frame_->names.size()
             << " symbols";
   }
 
   // Pop object, method name, and arguments
   for (size_t i = 0; i < argsSize + 2; ++i) {
-    CurrentStack().pop_back();
+    callerStack.pop_back();
   }
 
-  // Push new frame
-  frames_.emplace_back(std::move(methodFrame));
-  frame_ = frames_.back().get();
   AnchorIP();
 
   LOG_OUT << "Call method: " << className << "." << methodName;
@@ -2546,26 +2521,26 @@ void VM::InstCallMethodExplicit(ssize_t offset) {
     exit(EXIT_FAILURE);
   }
 
-  // Create new frame for method call (from pool if available)
-  auto methodFrame = AcquireFrame(methodCodeIndex);
-  methodFrame->type = CodeFunction;
+  // Capture caller stack before PushFrame changes CurrentStack()
+  auto &callerStack = CurrentStack();
+
+  // Create new frame for method call
+  frame_ = PushFrame(methodCodeIndex);
+  frame_->type = CodeFunction;
 
   // Push 'this' (the object) as first argument
-  methodFrame->vars[0] = objSlot;
+  frame_->vars[0] = objSlot;
 
   // Copy other arguments (in order from bottom)
   for (size_t i = 0; i < argsSize; ++i) {
-    methodFrame->vars[i + 1] = *(CurrentStack().rbegin() + argsSize - 1 - i);
+    frame_->vars[i + 1] = *(callerStack.rbegin() + argsSize - 1 - i);
   }
 
   // Pop arguments
   for (size_t i = 0; i < argsSize; ++i) {
-    CurrentStack().pop_back();
+    callerStack.pop_back();
   }
 
-  // Push new frame
-  frames_.emplace_back(std::move(methodFrame));
-  frame_ = frames_.back().get();
   AnchorIP();
 
   LOG_OUT << "Call method explicit: " << targetClassName << "." << methodName << " on object of class "
@@ -2627,11 +2602,11 @@ void VM::InstImportModule(ssize_t offset) {
 
   Object *namespaceObj = objectPool_.NewObject(moduleName, moduleCodeIndex);
 
-  auto moduleFrame = AcquireFrame(moduleCodeIndex);
-  moduleFrame->type = CodeModule;
-  moduleFrame->moduleObject = namespaceObj;
-  moduleFrame->returnModuleToCaller = true;
-  moduleFrame->cacheModule = (pairCount == 0);
+  frame_ = PushFrame(moduleCodeIndex);
+  frame_->type = CodeModule;
+  frame_->moduleObject = namespaceObj;
+  frame_->returnModuleToCaller = true;
+  frame_->cacheModule = (pairCount == 0);
 
   for (size_t i = 0; i < pairCount; ++i) {
     const auto &nameSlot = initArgs[i * 2];
@@ -2640,11 +2615,9 @@ void VM::InstImportModule(ssize_t offset) {
       CompileMessage(filename(), GetCurrentLineno(), 0, "error: module initializer name must be string");
       exit(EXIT_FAILURE);
     }
-    moduleFrame->initializerOverrides[nameSlot.value.str_] = valueSlot;
+    frame_->initializerOverrides[nameSlot.value.str_] = valueSlot;
   }
 
-  frames_.emplace_back(std::move(moduleFrame));
-  frame_ = frames_.back().get();
   AnchorIP();
 
   LOG_OUT << "Executing module namespace: " << moduleName << " with " << pairCount << " initializer overrides";
@@ -2687,14 +2660,14 @@ void VM::ConvertClosureReferencesOnStore() {
         Slot *refSlot = static_cast<Slot *>(attr.second.value.addr);
         // Validate reference is still valid (points to a frame's vars or names)
         bool valid = false;
-        for (const auto &framePtr : frames_) {
+        for (const auto &frame : frameStack_) {
           // Check if reference points to this frame's vars
-          if (refSlot >= &framePtr->vars[0] && refSlot < &framePtr->vars[0] + framePtr->vars.size()) {
+          if (refSlot >= &frame.vars[0] && refSlot < &frame.vars[0] + frame.vars.size()) {
             valid = true;
             break;
           }
           // Check if reference points to this frame's names
-          for (const auto &nameSlot : framePtr->names) {
+          for (const auto &nameSlot : frame.names) {
             if (refSlot == &nameSlot.second) {
               valid = true;
               break;
@@ -2715,9 +2688,9 @@ void VM::ConvertClosureReferencesOnStore() {
 // Return nullptr if not found.
 Slot *VM::FindLoadedName(const std::string &str) {
   constexpr size_t kMaxRefChainDepth = 1000;  // Prevent infinite reference chains
-  for (auto iter = frames_.rbegin(); iter != frames_.rend(); ++iter) {
-    auto nameIter = (*iter)->names.find(str);
-    if (nameIter != (*iter)->names.end()) {
+  for (auto iter = frameStack_.rbegin(); iter != frameStack_.rend(); ++iter) {
+    auto nameIter = iter->names.find(str);
+    if (nameIter != iter->names.end()) {
       Slot *slot = &nameIter->second;
       // If it's a reference, follow the chain to find the actual slot
       size_t depth = 0;
@@ -2730,17 +2703,17 @@ Slot *VM::FindLoadedName(const std::string &str) {
       }
       return slot;
     }
-    auto symIdxIter = (*iter)->symbolIndex.find(str);
-    if (symIdxIter == (*iter)->symbolIndex.end()) {
+    auto symIdxIter = iter->symbolIndex.find(str);
+    if (symIdxIter == iter->symbolIndex.end()) {
       continue;
     }
     auto index = static_cast<size_t>(symIdxIter->second);
-    if (index < (*iter)->vars.size() && (*iter)->vars[index].type != SlotInvalid &&
-        (*iter)->vars[index].type != SlotEnd) {
-      return &(*iter)->vars[index];
+    if (index < iter->vars.size() && iter->vars[index].type != SlotInvalid &&
+        iter->vars[index].type != SlotEnd) {
+      return &iter->vars[index];
     }
-    if (!(*iter)->vars.empty() && (*iter)->vars[0].type == SlotObject) {
-      Object *obj = static_cast<Object *>((*iter)->vars[0].value.addr);
+    if (!iter->vars.empty() && iter->vars[0].type == SlotObject) {
+      Object *obj = static_cast<Object *>(iter->vars[0].value.addr);
       if (obj != nullptr) {
         auto attrIter = obj->attrs.find(str);
         if (attrIter != obj->attrs.end()) {
@@ -2754,82 +2727,44 @@ Slot *VM::FindLoadedName(const std::string &str) {
 
 std::vector<Slot> &VM::CurrentStack() { return frame_->slots; }
 
-// Acquire a frame from pool (search for matching codeIndex) or create new.
-// Pool frames retain symbolIndex hash map, so no rebuild needed when reused.
-// Returns unique_ptr so Frame stays at stable address (no move overhead on push/pop).
-std::unique_ptr<Frame> VM::AcquireFrame(size_t codeIndex) {
+// Push a new frame onto the stack. Grows frameStack_ if capacity is exceeded.
+// Sets all frame fields from the Code at codeIndex. After warmup, grow is rare.
+Frame *VM::PushFrame(size_t codeIndex) {
+  if (frameDepth_ >= frameStack_.size()) {
+    frameStack_.resize(frameStack_.size() * 2 + 1);
+  }
+  Frame &frame = frameStack_[frameDepth_];
+  ++frameDepth_;
   const auto &callCode = codes_[codeIndex];
-  const size_t requiredVarsSize = callCode.symbols.size();
-  if (codeIndex < framePoolByCode_.size() && !framePoolByCode_[codeIndex].empty()) {
-    auto &freelist = framePoolByCode_[codeIndex];
-    auto framePtr = std::move(freelist.back());
-    freelist.pop_back();
-    --framePoolSize_;
-    // Reset mutable state (symbolIndex already matches this codeIndex).
-    framePtr->type = callCode.type;
-    framePtr->pc = 0;
-    framePtr->slots.clear();
-    framePtr->vars.resize(requiredVarsSize);
-    for (auto &v : framePtr->vars) {
-      v.type = SlotInvalid;
-    }
-    framePtr->names.clear();
-    framePtr->moduleObject = nullptr;
-    framePtr->returnModuleToCaller = false;
-    framePtr->cacheModule = false;
-    framePtr->initializerOverrides.clear();
-    framePtr->usedInitializerOverrides.clear();
-    framePtr->instsBase = callCode.insts.data();
-    framePtr->instsCount = callCode.insts.size();
-    framePtr->numVars = callCode.symbols.size();
-    framePtr->numArgs = callCode.argNames.size();
-    return framePtr;
-  }
-  // No matching frame — allocate new with symbolIndex
-  auto framePtr = std::make_unique<Frame>();
-  framePtr->type = callCode.type;
-  framePtr->code = codeIndex;
-  framePtr->pc = 0;
-  framePtr->instsBase = callCode.insts.data();
-  framePtr->instsCount = callCode.insts.size();
-  framePtr->numVars = callCode.symbols.size();
-  framePtr->numArgs = callCode.argNames.size();
-  framePtr->vars = std::vector<Slot>(requiredVarsSize);
+  frame.type = callCode.type;
+  frame.code = codeIndex;
+  frame.pc = 0;
+  frame.slots.clear();
+  frame.vars.assign(callCode.symbols.size(), Slot());
+  for (auto &v : frame.vars) v.type = SlotInvalid;
+  frame.names.clear();
+  frame.moduleObject = nullptr;
+  frame.returnModuleToCaller = false;
+  frame.cacheModule = false;
+  frame.initializerOverrides.clear();
+  frame.usedInitializerOverrides.clear();
+  frame.instsBase = callCode.insts.data();
+  frame.instsCount = callCode.insts.size();
+  frame.numVars = callCode.symbols.size();
+  frame.numArgs = callCode.argNames.size();
+  frame.symbolIndex.clear();
   for (size_t i = 0; i < callCode.symbols.size(); ++i) {
-    framePtr->symbolIndex[callCode.symbols[i]] = static_cast<ssize_t>(i);
+    frame.symbolIndex[callCode.symbols[i]] = static_cast<ssize_t>(i);
   }
-  return framePtr;
-}
-
-// Recycle a frame back to pool. Skip vars.clear() — AcquireFrame will
-// resize+fill anyway, eliminating redundant memset per call-return cycle.
-// Takes unique_ptr so Frame stays at stable address if reused.
-void VM::RecycleFrame(std::unique_ptr<Frame> framePtr) {
-  if (framePoolSize_ >= kFramePoolCap) {
-    return;  // Frame automatically freed by unique_ptr destructor
-  }
-  const size_t codeIndex = framePtr->code;
-  framePtr->slots.clear();
-  framePtr->returnStack.clear();
-  framePtr->savedVars.clear();
-  // Skip vars.clear() — AcquireFrame overwrites vars with SlotInvalid
-  framePtr->names.clear();
-  framePtr->initializerOverrides.clear();
-  framePtr->usedInitializerOverrides.clear();
-  framePtr->moduleObject = nullptr;
-  framePtr->returnModuleToCaller = false;
-  framePtr->cacheModule = false;
-  if (codeIndex >= framePoolByCode_.size()) {
-    framePoolByCode_.resize(codeIndex + 1);
-  }
-  framePoolByCode_[codeIndex].emplace_back(std::move(framePtr));
-  ++framePoolSize_;
+  frame.returnStack.clear();
+  frame.savedVars.clear();
+  return &frame;
 }
 
 std::unordered_map<std::string, Slot> &VM::names() { return frame_->names; }
 
 std::vector<Slot> &VM::LocalVars() { return frame_->vars; }
-std::vector<Slot> &VM::GlobalVars() { return frames_.front()->vars; }
+std::vector<Slot> &VM::GlobalVars() { return frameStack_.front().vars; }
 
 StringPool &VM::stringPool() { return stringPool_; }
 
@@ -2841,7 +2776,7 @@ const Code &VM::code() const { return codes()[frame_->code]; }
 
 const std::vector<std::string> &VM::LocalSyms() const { return codes()[frame_->code].symbols; }
 
-const std::vector<std::string> &VM::GlobalSyms() const { return codes()[frames_.front()->code].symbols; }
+const std::vector<std::string> &VM::GlobalSyms() const { return codes()[frameStack_.front().code].symbols; }
 
 const std::vector<Constant> &VM::consts() const { return codes()[frame_->code].constants; }
 
@@ -2917,24 +2852,20 @@ Result VM::Run(const std::vector<Argument> &args) {
   }
   constexpr size_t codeIndex = 0;
   const auto &topCode = codes()[codeIndex];
-  auto topFrame = std::make_unique<Frame>();
-  topFrame->type = CodeModule;
-  topFrame->code = codeIndex;
-  topFrame->pc = 0;
-  topFrame->vars = std::vector<Slot>(topCode.symbols.size());
+
+  // Initialize frame stack with one pre-allocated slot for the initial module frame.
+  frameStack_.clear();
+  frameStack_.resize(64);
+  frameDepth_ = 0;
+  frame_ = PushFrame(codeIndex);
+  frame_->type = CodeModule;
   for (size_t i = 0; i < topCode.symbols.size(); ++i) {
-    topFrame->symbolIndex[topCode.symbols[i]] = static_cast<ssize_t>(i);
+    frame_->symbolIndex[topCode.symbols[i]] = static_cast<ssize_t>(i);
   }
-  topFrame->instsBase = topCode.insts.data();
-  topFrame->instsCount = topCode.insts.size();
-  topFrame->numVars = topCode.symbols.size();
-  topFrame->numArgs = topCode.argNames.size();
   if (singleFunctionMode_) {
     StartGraph(topCode);
-    PrepareArguments(*topFrame, args);
+    PrepareArguments(frameStack_[0], args);
   }
-  frames_.reserve(64);
-  frames_.emplace_back(std::move(topFrame));
 
   // Threaded dispatch with instruction pointer cache.
   // Uses GCC computed goto (&&label) for direct dispatch, eliminating switch overhead.
@@ -2948,8 +2879,8 @@ Result VM::Run(const std::vector<Argument> &args) {
 #undef INSTRUCTION
     &&do_End};
 
-  while (!frames_.empty()) {
-    frame_ = frames_.back().get();
+  while (frameDepth_ > 0) {
+    frame_ = &frameStack_[frameDepth_ - 1];
     AnchorIP();
     while (ip_ < ipEnd_) {
       ssize_t offset = ip_->offset;
@@ -2971,23 +2902,23 @@ Result VM::Run(const std::vector<Argument> &args) {
     module_return_check:
       // Reset the flag first
       moduleReturnedFlag_ = false;
-      // If frames_ is empty after ReturnVal, exit cleanly
-      if (frames_.empty()) {
+      // If frame stack is empty after ReturnVal, exit cleanly
+      if (frameDepth_ == 0) {
         LOG_OUT << "Run finish";
         return Result({.type = SlotVoid});
       }
       // Module-level return: only if ReturnVal from module's own code exhausted all instructions
-      if (frames_.size() == 1 && CurrentStack().size() == 1 && instType == Inst_ReturnVal && offset == 0 &&
+      if (frameDepth_ == 1 && CurrentStack().size() == 1 && instType == Inst_ReturnVal && offset == 0 &&
           frame_->pc >= frame_->instsCount) {
         if (singleFunctionMode_) {
-          FinishGraph(*frames_.back());
+          FinishGraph(frameStack_[0]);
           return CurrentStack().back();
         }
         break;  // Exit inner while loop, continue to frame recycling in outer loop
       }
       continue;
     }
-    // Recycle exhausted frame.
+    // Recycle exhausted frame (access frame_ before PopFrame).
     if (frame_->returnModuleToCaller && frame_->moduleObject != nullptr) {
       Slot namespaceSlot;
       namespaceSlot.type = SlotObject;
@@ -2996,18 +2927,17 @@ Result VM::Run(const std::vector<Argument> &args) {
       if (frame_->cacheModule) {
         moduleCache_[frame_->code] = namespaceSlot;
       }
-      if (frames_.size() >= 2) {
-        frames_[frames_.size() - 2]->slots.emplace_back(namespaceSlot);
+      if (frameDepth_ >= 2) {
+        frameStack_[frameDepth_ - 2].slots.emplace_back(namespaceSlot);
       }
     }
-    RecycleFrame(std::move(frames_.back()));
-    frames_.pop_back();
+    PopFrame();
   }
   return Result({.type = SlotVoid});
 #else
 
-  while (!frames_.empty()) {
-    frame_ = frames_.back().get();
+  while (frameDepth_ > 0) {
+    frame_ = &frameStack_[frameDepth_ - 1];
     AnchorIP();
     while (ip_ < ipEnd_) {
       ssize_t offset = ip_->offset;
@@ -3028,23 +2958,26 @@ Result VM::Run(const std::vector<Argument> &args) {
       }
 
       // Check for module return after instruction execution
-      if (frames_.size() == 1 && CurrentStack().size() == 1 && instType == Inst_ReturnVal && offset == 0 &&
-          frame_->pc >= frame_->instsCount) {
-        if (singleFunctionMode_) {
-          FinishGraph(*frames_.back());
-          return CurrentStack().back();
+      if (moduleReturnedFlag_) {
+        moduleReturnedFlag_ = false;
+        if (frameDepth_ == 1 && CurrentStack().size() == 1 && instType == Inst_ReturnVal && offset == 0 &&
+            frame_->pc >= frame_->instsCount) {
+          if (singleFunctionMode_) {
+            FinishGraph(frameStack_[0]);
+            return CurrentStack().back();
+          }
+          break;
         }
-        break;
-      }
 
-      if (frames_.empty()) {
-        LOG_OUT << "Run finish";
-        return Result({.type = SlotVoid});
+        if (frameDepth_ == 0) {
+          LOG_OUT << "Run finish";
+          return Result({.type = SlotVoid});
+        }
+        LOG_OUT << "frame size: " << frameDepth_ << ", stack size: " << CurrentStack().size()
+                << ", inst size: " << (ipEnd_ - ip_) << ", pc: " << frame_->pc;
       }
-      LOG_OUT << "frame size: " << frames_.size() << ", stack size: " << CurrentStack().size()
-              << ", inst size: " << (ipEnd_ - ip_) << ", pc: " << frame_->pc;
     }
-    // Recycle exhausted frame.
+    // Recycle exhausted frame (access frame_ before PopFrame).
     if (frame_->returnModuleToCaller && frame_->moduleObject != nullptr) {
       Slot namespaceSlot;
       namespaceSlot.type = SlotObject;
@@ -3053,22 +2986,22 @@ Result VM::Run(const std::vector<Argument> &args) {
       if (frame_->cacheModule) {
         moduleCache_[frame_->code] = namespaceSlot;
       }
-      if (frames_.size() >= 2) {
-        frames_[frames_.size() - 2]->slots.emplace_back(namespaceSlot);
+      if (frameDepth_ >= 2) {
+        frameStack_[frameDepth_ - 2].slots.emplace_back(namespaceSlot);
       }
     }
-    RecycleFrame(std::move(frames_.back()));
-    frames_.pop_back();
+    PopFrame();
   }
   return Result({.type = SlotVoid});
 #endif  // __GNUC__ (threaded dispatch vs switch dispatch)
 }
 
+
 void VM::DumpStack() {
   std::cout << "----------" << std::endl;
   std::cout << "frame:" << std::endl;
-  for (size_t i = 0; i < frames_.size(); ++i) {
-    std::cout << "\t#" << i << ": " << codes()[frames_[i]->code].name << std::endl;
+  for (size_t i = 0; i < frameStack_.size(); ++i) {
+    std::cout << "\t#" << i << ": " << codes()[frameStack_[i].code].name << std::endl;
   }
   std::cout << "stack:" << std::endl;
   for (size_t i = 0; i < CurrentStack().size(); ++i) {

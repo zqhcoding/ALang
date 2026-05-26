@@ -439,10 +439,6 @@ class VM {
 
   void PrepareArguments(Frame &topFrame, const std::vector<Argument> &args);
 
-  // Frame pool helpers
-  std::unique_ptr<Frame> AcquireFrame(size_t codeIndex);  // Get a recycled frame from pool, or create new
-  void RecycleFrame(std::unique_ptr<Frame> framePtr);     // Clear and return frame to pool
-
   std::vector<Slot> &CurrentStack();
   std::vector<Slot> &LocalVars();
   std::vector<Slot> &GlobalVars();
@@ -508,14 +504,22 @@ class VM {
   StringPool stringPool_;
   ObjectPool objectPool_;
 
-  std::vector<std::unique_ptr<Frame>> frames_;  // Block, function or module stack.
-
-  // Frame pool: per-code freelists for O(1) recursive call frame reuse.
-  static constexpr size_t kFramePoolCap = 200;
-  size_t framePoolSize_{0};
-  std::vector<std::vector<std::unique_ptr<Frame>>> framePoolByCode_;
+  // Frame pool — preallocated array for O(1) push/pop, no unique_ptr indirection.
+  static constexpr size_t kFrameStackCap = 1024;
+  std::vector<Frame> frameStack_;
+  size_t frameDepth_{0};  // Top of stack (0 = empty, frameDepth_ - 1 = current frame)
 
   Frame *frame_;
+
+  // Push a new frame for the given codeIndex. Returns pointer to the new frame.
+  // Grows frameStack_ if needed (rare after warmup due to reserve).
+  Frame *PushFrame(size_t codeIndex);
+
+  // Pop the current frame. No cleanup — caller must consume result before pop.
+  void PopFrame() {
+    CHECK_IF_FAIL(frameDepth_ > 0);
+    --frameDepth_;
+  }
 
   // Instruction pointer cache: avoids 3-pointer dereference chain per instruction.
   // ip_ points to current instruction, ip_end_ marks end of instruction array.
