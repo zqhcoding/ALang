@@ -61,8 +61,10 @@ INSTRUCTION(DefineClass) // Define a new class with method definitions.
 INSTRUCTION(NewObject)   // Create a new object instance from class.
 INSTRUCTION(LoadAttr)    // Load attribute from object (obj.attr).
 INSTRUCTION(StoreAttr)   // Store attribute to object (obj.attr = val).
-INSTRUCTION(LoadSubscript) // Load element from array/list (arr[index]).
+INSTRUCTION(LoadSubscript) // Load element from array/list/string (arr[index] / str[index]).
 INSTRUCTION(StoreSubscript) // Store element to array/list (arr[index] = val).
+INSTRUCTION(LoadSlice)    // Load slice from array/string (arr[start:end] / str[start:end]).
+INSTRUCTION(StoreSlice)   // Store slice to array/list (arr[start:end] = val).
 INSTRUCTION(CallMethod)  // Call method on object.
 INSTRUCTION(CallMethodExplicit) // Call method with explicit target class (ParentClass.method()).
 INSTRUCTION(ImportModule) // Import and initialize module with args.

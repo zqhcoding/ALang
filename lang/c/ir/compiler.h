@@ -78,6 +78,7 @@ class Compiler {
   NodePtr CompileUnary(NsConstPtr ns, ExprConstPtr expr);
   NodePtr CompileAttribute(NsConstPtr ns, ExprConstPtr expr);
   NodePtr CompileSubscript(NsConstPtr ns, ExprConstPtr expr);
+  NodePtr CompileSlice(NsConstPtr ns, ExprConstPtr expr);
   NodePtr CompileList(NsConstPtr ns, ExprConstPtr expr);
   NodePtr CompileCall(NsConstPtr ns, ExprConstPtr expr);
   NodePtr CompileName(NsConstPtr ns, ExprConstPtr expr);

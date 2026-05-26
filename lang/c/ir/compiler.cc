@@ -191,6 +191,11 @@ NodePtr Compiler::CompileSubscript(NsConstPtr ns, ExprConstPtr expr) {
   return nullptr;
 }
 
+NodePtr Compiler::CompileSlice(NsConstPtr ns, ExprConstPtr expr) {
+  LOG_OUT << ToString(expr);
+  return nullptr;
+}
+
 NodePtr Compiler::CompileList(NsConstPtr ns, ExprConstPtr expr) {
   LOG_OUT << ToString(expr);
   return nullptr;

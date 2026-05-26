@@ -284,6 +284,9 @@ const std::string ToString(ExprConstPtr expr) {
     case ExprType_Subscript: {
       return "Subscript";
     }
+    case ExprType_Slice: {
+      return "Slice";
+    }
     default:
       return "?";
   }

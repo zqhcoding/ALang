@@ -2379,6 +2379,45 @@ bool Compiler::CompileSubscript(ExprConstPtr expr) {
   return true;
 }
 
+bool Compiler::CompileSlice(ExprConstPtr expr) {
+  CHECK_IF_NULL(expr);
+  LOG_OUT << ToString(expr);
+  if (expr->type != ExprType_Slice) {
+    return false;
+  }
+
+  const auto &entity = expr->expr.Slice.entity;
+  const auto &start = expr->expr.Slice.start;
+  const auto &end = expr->expr.Slice.end;
+  const auto lineno = expr->lineStart;
+
+  // Load entity
+  CallExprHandler(entity);
+
+  // Load start (push SlotVoid placeholder if omitted)
+  if (start != nullptr) {
+    CallExprHandler(start);
+  } else {
+    InstCall loadVoid = {.inst = Inst_LoadConst, .offset = -1, .lineno = lineno};
+    AddInstruction(loadVoid);
+  }
+
+  // Load end (push SlotVoid placeholder if omitted)
+  if (end != nullptr) {
+    CallExprHandler(end);
+  } else {
+    InstCall loadVoid = {.inst = Inst_LoadConst, .offset = -1, .lineno = lineno};
+    AddInstruction(loadVoid);
+  }
+
+  // Generate slice instruction
+  InstCall loadSlice = {.inst = Inst_LoadSlice, .offset = 0, .lineno = lineno};
+  AddInstruction(loadSlice);
+  LOG_OUT << "Load slice: entity[start:end]";
+
+  return true;
+}
+
 bool Compiler::CompileList(ExprConstPtr expr) {
   CHECK_IF_NULL(expr);
   LOG_OUT << ToString(expr);
