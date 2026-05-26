@@ -239,7 +239,7 @@ ExprPtr Parser::ParseSubscript(ExprPtr entity) {
   if (entity == nullptr) {
     return nullptr;
   }
-  // Check for subscript or slice syntax: entity[index] or entity[start:end]
+  // Check for subscript or slice syntax: entity[index] or entity[start:end[:step]]
   ExprPtr sub = entity;
   while (ExprPattern::SubscriptPattern::Match(CurrentToken())) {
     TokenConstPtr curTok = CurrentToken();
@@ -247,16 +247,17 @@ ExprPtr Parser::ParseSubscript(ExprPtr entity) {
       RemoveToken();  // consume '['
 
       // Determine if this is a slice (contains ':') or subscript
-      // Cases: [:], [:end], [start:], [start:end], [index]
+      // Slice: [:], [:end], [start:], [start:end], [start:end:step],
+      //        [::step], [:end:step], [start::step], [::]
+      // Subscript: [index]
       ExprPtr start = nullptr;
       ExprPtr end = nullptr;
-      bool isSlice = false;
+      ExprPtr step = nullptr;
 
-      // Check if first token after '[' is ':' → slice with omitted start ([:end] or [:])
+      // Check if first token after '[' is ':' → slice with omitted start
       TokenConstPtr peekTok = CurrentToken();
       if (peekTok != nullptr && peekTok->type == TokenType_Separator && peekTok->data.sp == SpId_Colon) {
-        isSlice = true;
-        // start is omitted (nullptr)
+        RemoveToken();  // consume first ':'
       } else {
         // Parse expression for either start of slice or single index
         ExprPtr expr = ParseExpr();
@@ -264,15 +265,14 @@ ExprPtr Parser::ParseSubscript(ExprPtr entity) {
           return nullptr;
         }
 
-        // Check if next token after expression is ':' → this is a slice
+        // Check if next token is ':' → this is a slice
         TokenConstPtr afterExprTok = CurrentToken();
         if (afterExprTok != nullptr && afterExprTok->type == TokenType_Separator &&
             afterExprTok->data.sp == SpId_Colon) {
-          isSlice = true;
           start = expr;
+          RemoveToken();  // consume first ':'
         } else {
-          // No ':' found → this is a subscript: entity[index]
-          // Expect ']' token
+          // No ':' found → subscript: entity[index]
           if (afterExprTok == nullptr || afterExprTok->type != TokenType_Separator ||
               afterExprTok->data.sp != SpId_RightBracket) {
             return nullptr;
@@ -283,36 +283,78 @@ ExprPtr Parser::ParseSubscript(ExprPtr entity) {
         }
       }
 
-      // Slice path: consume ':' if not already detected by [:] pattern
-      if (isSlice && start == nullptr) {
-        // Already know next token is ':', consume it
-        RemoveToken();  // consume ':'
-      } else if (isSlice) {
-        // ':' was detected after parsing start expression, consume it
-        RemoveToken();  // consume ':'
-      }
-
-      // Parse end expression (or check for ']')
+      // Now inside slice path, past first ':'
+      // Parse end expression or check for second ':' or ']'
       TokenConstPtr afterColonTok = CurrentToken();
       if (afterColonTok != nullptr && afterColonTok->type == TokenType_Separator &&
-          afterColonTok->data.sp == SpId_RightBracket) {
-        // end is omitted: [start:] or [:]
+          afterColonTok->data.sp == SpId_Colon) {
+        // Second ':' immediately → end is omitted, parse step
+        // e.g., [start::step] or [::step]
+        RemoveToken();  // consume second ':'
+        TokenConstPtr afterSecondColonTok = CurrentToken();
+        if (afterSecondColonTok != nullptr && afterSecondColonTok->type == TokenType_Separator &&
+            afterSecondColonTok->data.sp == SpId_RightBracket) {
+          // [start::] or [::] → step also omitted
+          RemoveToken();  // consume ']'
+          sub = MakeSliceExpr(sub, start, nullptr, nullptr);
+        } else {
+          // Parse step expression
+          step = ParseExpr();
+          if (step == nullptr) {
+            return nullptr;
+          }
+          TokenConstPtr stepBracketTok = CurrentToken();
+          if (stepBracketTok == nullptr || stepBracketTok->type != TokenType_Separator ||
+              stepBracketTok->data.sp != SpId_RightBracket) {
+            return nullptr;
+          }
+          RemoveToken();  // consume ']'
+          sub = MakeSliceExpr(sub, start, nullptr, step);
+        }
+      } else if (afterColonTok != nullptr && afterColonTok->type == TokenType_Separator &&
+                 afterColonTok->data.sp == SpId_RightBracket) {
+        // end is omitted, no step: [start:] or [:]
         RemoveToken();  // consume ']'
-        sub = MakeSliceExpr(sub, start, nullptr);
+        sub = MakeSliceExpr(sub, start, nullptr, nullptr);
       } else {
         // Parse end expression
         end = ParseExpr();
         if (end == nullptr) {
           return nullptr;
         }
-        // Expect ']' token
-        TokenConstPtr endBracketTok = CurrentToken();
-        if (endBracketTok == nullptr || endBracketTok->type != TokenType_Separator ||
-            endBracketTok->data.sp != SpId_RightBracket) {
+        // Check for second ':' (step) or ']'
+        TokenConstPtr afterEndTok = CurrentToken();
+        if (afterEndTok != nullptr && afterEndTok->type == TokenType_Separator &&
+            afterEndTok->data.sp == SpId_Colon) {
+          // Second ':' → parse step
+          RemoveToken();  // consume second ':'
+          TokenConstPtr afterSecondColonTok = CurrentToken();
+          if (afterSecondColonTok != nullptr && afterSecondColonTok->type == TokenType_Separator &&
+              afterSecondColonTok->data.sp == SpId_RightBracket) {
+            // [start:end:] → step omitted (default 1)
+            RemoveToken();  // consume ']'
+            sub = MakeSliceExpr(sub, start, end, nullptr);
+          } else {
+            step = ParseExpr();
+            if (step == nullptr) {
+              return nullptr;
+            }
+            TokenConstPtr stepBracketTok = CurrentToken();
+            if (stepBracketTok == nullptr || stepBracketTok->type != TokenType_Separator ||
+                stepBracketTok->data.sp != SpId_RightBracket) {
+              return nullptr;
+            }
+            RemoveToken();  // consume ']'
+            sub = MakeSliceExpr(sub, start, end, step);
+          }
+        } else if (afterEndTok != nullptr && afterEndTok->type == TokenType_Separator &&
+                   afterEndTok->data.sp == SpId_RightBracket) {
+          // No step: [start:end]
+          RemoveToken();  // consume ']'
+          sub = MakeSliceExpr(sub, start, end, nullptr);
+        } else {
           return nullptr;
         }
-        RemoveToken();  // consume ']'
-        sub = MakeSliceExpr(sub, start, end);
       }
     } else {
       break;

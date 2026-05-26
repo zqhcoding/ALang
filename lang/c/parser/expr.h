@@ -411,16 +411,18 @@ static inline ExprPtr MakeSubscriptExpr(ExprConstPtr entity, ExprConstPtr index)
   RETURN_AND_TRACE_EXPR_NODE(expr);
 }
 
-static inline ExprPtr MakeSliceExpr(ExprConstPtr entity, ExprConstPtr start, ExprConstPtr end) {
+static inline ExprPtr MakeSliceExpr(ExprConstPtr entity, ExprConstPtr start, ExprConstPtr end, ExprConstPtr step) {
   ExprPtr expr = NewExpr();
   expr->type = ExprType_Slice;
   expr->expr.Slice.entity = entity;
   expr->expr.Slice.start = start;
   expr->expr.Slice.end = end;
+  expr->expr.Slice.step = step;
   expr->lineStart = entity->lineStart;
-  expr->lineEnd = end != nullptr ? end->lineEnd : (start != nullptr ? start->lineEnd : entity->lineEnd);
+  ExprConstPtr lastNonNull = step ? step : (end ? end : (start ? start : entity));
+  expr->lineEnd = lastNonNull->lineEnd;
   expr->columnStart = entity->columnStart;
-  expr->columnEnd = end != nullptr ? end->columnEnd : (start != nullptr ? start->columnEnd : entity->columnEnd);
+  expr->columnEnd = lastNonNull->columnEnd;
   RETURN_AND_TRACE_EXPR_NODE(expr);
 }
 }  // namespace parser

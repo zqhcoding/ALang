@@ -2346,118 +2346,167 @@ void VM::InstStoreSubscript(ssize_t offset) {
 void VM::InstLoadSlice(ssize_t offset) {
   LOG_OUT << "offset: " << offset;
 
-  if (CurrentStack().size() < 3) {
+  if (CurrentStack().size() < 4) {
     CompileMessage(filename(), GetCurrentLineno(), 0,
-                   "error: need entity, start and end for LoadSlice. stack size: " + std::to_string(CurrentStack().size()));
+                   "error: need entity, start, end and step for LoadSlice. stack size: " + std::to_string(CurrentStack().size()));
     exit(EXIT_FAILURE);
   }
 
-  const auto &endSlot = CurrentStack().back();
-  const auto &startSlot = *(CurrentStack().rbegin() + 1);
-  const auto &entitySlot = *(CurrentStack().rbegin() + 2);
+  const auto &stepSlot = CurrentStack().back();
+  const auto &endSlot = *(CurrentStack().rbegin() + 1);
+  const auto &startSlot = *(CurrentStack().rbegin() + 2);
+  const auto &entitySlot = *(CurrentStack().rbegin() + 3);
+
+  // Determine step (default 1)
+  ssize_t step = 1;
+  if (stepSlot.type == SlotInt) {
+    step = stepSlot.value.int_;
+  }
+  if (step == 0) {
+    CompileMessage(filename(), GetCurrentLineno(), 0, "error: slice step cannot be zero");
+    exit(EXIT_FAILURE);
+  }
 
   if (entitySlot.type == SlotString) {
-    // String slicing
+    // String slicing with step
     const std::string strVal(entitySlot.value.str_ ? entitySlot.value.str_ : "");
     ssize_t strLen = static_cast<ssize_t>(strVal.size());
 
-    ssize_t start = 0;
-    ssize_t end = strLen;
-
+    // Compute start with Python semantics
+    ssize_t start;
     if (startSlot.type == SlotInt) {
       start = startSlot.value.int_;
       if (start < 0) start += strLen;
+    } else {
+      start = step > 0 ? 0 : strLen - 1;
+    }
+    // Clamp start
+    if (step > 0) {
       if (start < 0) start = 0;
       if (start > strLen) start = strLen;
-    }  // SlotVoid means omitted → default 0
+    } else {
+      if (start < -1) start = -1;
+      if (start >= strLen) start = strLen - 1;
+    }
 
+    // Compute end with Python semantics
+    ssize_t end;
     if (endSlot.type == SlotInt) {
       end = endSlot.value.int_;
       if (end < 0) end += strLen;
+    } else {
+      end = step > 0 ? strLen : -1;
+    }
+    // Clamp end
+    if (step > 0) {
       if (end < 0) end = 0;
       if (end > strLen) end = strLen;
-    }  // SlotVoid means omitted → default strLen
-
-    if (start >= end) {
-      // Empty slice
-      Slot result;
-      result.type = SlotString;
-      result.value.str_ = stringPool().Intern("");
-      CurrentStack().pop_back();  // pop end
-      CurrentStack().pop_back();  // pop start
-      CurrentStack().pop_back();  // pop entity
-      CurrentStack().emplace_back(std::move(result));
-      LOG_OUT << "String slice: empty result";
-      return;
+    } else {
+      if (end < -1) end = -1;
+      if (end > strLen) end = strLen;
     }
 
-    std::string sliceStr = strVal.substr(static_cast<size_t>(start), static_cast<size_t>(end - start));
+    // Build result string by stepping
+    std::string sliceStr;
+    if (step > 0 && start < end) {
+      sliceStr.reserve(static_cast<size_t>((end - start) / step + 1));
+      for (ssize_t i = start; i < end; i += step) {
+        sliceStr += strVal[static_cast<size_t>(i)];
+      }
+    } else if (step < 0 && start > end) {
+      sliceStr.reserve(static_cast<size_t>((start - end) / (-step) + 1));
+      for (ssize_t i = start; i > end; i += step) {
+        sliceStr += strVal[static_cast<size_t>(i)];
+      }
+    }
+
     Slot result;
     result.type = SlotString;
-    result.value.str_ = stringPool().StoreUnique(std::move(sliceStr));
+    if (sliceStr.empty()) {
+      result.value.str_ = stringPool().Intern("");
+    } else {
+      result.value.str_ = stringPool().StoreUnique(std::move(sliceStr));
+    }
+    CurrentStack().pop_back();  // pop step
     CurrentStack().pop_back();  // pop end
     CurrentStack().pop_back();  // pop start
     CurrentStack().pop_back();  // pop entity
     CurrentStack().emplace_back(std::move(result));
-    LOG_OUT << "String slice: [" << start << ":" << end << "] = " << result.value.str_;
+    LOG_OUT << "String slice: [" << start << ":" << end << ":" << step << "]";
     return;
   }
 
   if (entitySlot.type == SlotObject) {
-    // List slicing
+    // List slicing with step
     Object *arrayObj = static_cast<Object *>(entitySlot.value.addr);
     ssize_t listLen = 0;
     if (arrayObj->arrayData != nullptr) {
       listLen = static_cast<ssize_t>(arrayObj->arrayData->elements.size());
-    } else {
-      // Count numeric keys for legacy storage
-      for (auto &kv : arrayObj->attrs) {
-        if (kv.second.type != SlotVoid) listLen++;
-      }
     }
 
-    ssize_t start = 0;
-    ssize_t end = listLen;
-
+    // Compute start with Python semantics
+    ssize_t start;
     if (startSlot.type == SlotInt) {
       start = startSlot.value.int_;
       if (start < 0) start += listLen;
+    } else {
+      start = step > 0 ? 0 : listLen - 1;
+    }
+    if (step > 0) {
       if (start < 0) start = 0;
       if (start > listLen) start = listLen;
+    } else {
+      if (start < -1) start = -1;
+      if (start >= listLen) start = listLen - 1;
     }
 
+    // Compute end with Python semantics
+    ssize_t end;
     if (endSlot.type == SlotInt) {
       end = endSlot.value.int_;
       if (end < 0) end += listLen;
+    } else {
+      end = step > 0 ? listLen : -1;
+    }
+    if (step > 0) {
       if (end < 0) end = 0;
+      if (end > listLen) end = listLen;
+    } else {
+      if (end < -1) end = -1;
       if (end > listLen) end = listLen;
     }
 
     // Create new list object for slice result
-    Object *sliceObj = new Object();
-    sliceObj->className = "list";
-    sliceObj->arrayData = new Array();
+    Object *sliceObj = objectPool_.NewObject("list", 0);
+    Array *sliceData = objectPool_.NewArray();
+    sliceObj->arrayData = sliceData;
 
-    if (start < end && arrayObj->arrayData != nullptr) {
-      for (ssize_t i = start; i < end; ++i) {
-        sliceObj->arrayData->elements.emplace_back(arrayObj->arrayData->elements[static_cast<size_t>(i)]);
+    if (arrayObj->arrayData != nullptr) {
+      if (step > 0 && start < end) {
+        for (ssize_t i = start; i < end; i += step) {
+          sliceData->elements.emplace_back(arrayObj->arrayData->elements[static_cast<size_t>(i)]);
+        }
+      } else if (step < 0 && start > end) {
+        for (ssize_t i = start; i > end; i += step) {
+          sliceData->elements.emplace_back(arrayObj->arrayData->elements[static_cast<size_t>(i)]);
+        }
       }
     }
 
     Slot result;
     result.type = SlotObject;
     result.value.addr = sliceObj;
-    // Update length attribute
     Slot lenSlot;
     lenSlot.type = SlotInt;
-    lenSlot.value.int_ = static_cast<ssize_t>(sliceObj->arrayData->elements.size());
+    lenSlot.value.int_ = static_cast<ssize_t>(sliceData->elements.size());
     sliceObj->attrs["len"] = lenSlot;
 
+    CurrentStack().pop_back();  // pop step
     CurrentStack().pop_back();  // pop end
     CurrentStack().pop_back();  // pop start
     CurrentStack().pop_back();  // pop entity
     CurrentStack().emplace_back(std::move(result));
-    LOG_OUT << "List slice: [" << start << ":" << end << "] = " << sliceObj->arrayData->elements.size() << " elements";
+    LOG_OUT << "List slice: [" << start << ":" << end << ":" << step << "] = " << sliceData->elements.size() << " elements";
     return;
   }
 
@@ -2687,31 +2736,64 @@ Slot VM::HandleStringMethod(const char *str, const std::string &method, const st
       return result;
     }
   } else if (method == "slice") {
-    // str.slice(start, end) — functional alternative to str[start:end] syntax
-    if (args.size() < 1 || args[0].type != SlotInt) {
-      CompileMessage(filename(), GetCurrentLineno(), 0, "error: str.slice() requires at least one integer argument");
+    // str.slice(start[, end[, step]) — functional alternative to str[start:end:step] syntax
+    ssize_t strLen = static_cast<ssize_t>(strVal.size());
+    ssize_t step = 1;
+    if (args.size() >= 3 && args[2].type == SlotInt) {
+      step = args[2].value.int_;
+    }
+    if (step == 0) {
+      CompileMessage(filename(), GetCurrentLineno(), 0, "error: slice step cannot be zero");
       exit(EXIT_FAILURE);
     }
-    ssize_t start = args[0].value.int_;
-    ssize_t strLen = static_cast<ssize_t>(strVal.size());
-    if (start < 0) start += strLen;
-    if (start < 0) start = 0;
-    if (start > strLen) start = strLen;
 
-    ssize_t end = strLen;
+    ssize_t start;
+    if (args.size() >= 1 && args[0].type == SlotInt) {
+      start = args[0].value.int_;
+      if (start < 0) start += strLen;
+    } else {
+      start = step > 0 ? 0 : strLen - 1;
+    }
+    if (step > 0) {
+      if (start < 0) start = 0;
+      if (start > strLen) start = strLen;
+    } else {
+      if (start < -1) start = -1;
+      if (start >= strLen) start = strLen - 1;
+    }
+
+    ssize_t end;
     if (args.size() >= 2 && args[1].type == SlotInt) {
       end = args[1].value.int_;
       if (end < 0) end += strLen;
+    } else {
+      end = step > 0 ? strLen : -1;
+    }
+    if (step > 0) {
       if (end < 0) end = 0;
+      if (end > strLen) end = strLen;
+    } else {
+      if (end < -1) end = -1;
       if (end > strLen) end = strLen;
     }
 
-    if (start >= end) {
-      result.type = SlotString;
+    std::string sliceStr;
+    if (step > 0 && start < end) {
+      sliceStr.reserve(static_cast<size_t>((end - start) / step + 1));
+      for (ssize_t i = start; i < end; i += step) {
+        sliceStr += strVal[static_cast<size_t>(i)];
+      }
+    } else if (step < 0 && start > end) {
+      sliceStr.reserve(static_cast<size_t>((start - end) / (-step) + 1));
+      for (ssize_t i = start; i > end; i += step) {
+        sliceStr += strVal[static_cast<size_t>(i)];
+      }
+    }
+
+    result.type = SlotString;
+    if (sliceStr.empty()) {
       result.value.str_ = stringPool().Intern("");
     } else {
-      std::string sliceStr = strVal.substr(static_cast<size_t>(start), static_cast<size_t>(end - start));
-      result.type = SlotString;
       result.value.str_ = stringPool().StoreUnique(std::move(sliceStr));
     }
   } else {

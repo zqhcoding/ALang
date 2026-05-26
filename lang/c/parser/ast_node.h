@@ -193,8 +193,9 @@ typedef struct ExprNode {
     } Subscript;
     struct {
       ExprConstPtr entity{nullptr};
-      ExprConstPtr start{nullptr};  // nullptr means omitted (default: 0)
-      ExprConstPtr end{nullptr};    // nullptr means omitted (default: len)
+      ExprConstPtr start{nullptr};   // nullptr means omitted (default: 0 or len-1)
+      ExprConstPtr end{nullptr};     // nullptr means omitted (default: len or -1)
+      ExprConstPtr step{nullptr};    // nullptr means omitted (default: 1)
     } Slice;
   } expr;
   int lineStart;

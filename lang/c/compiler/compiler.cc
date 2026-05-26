@@ -2389,6 +2389,7 @@ bool Compiler::CompileSlice(ExprConstPtr expr) {
   const auto &entity = expr->expr.Slice.entity;
   const auto &start = expr->expr.Slice.start;
   const auto &end = expr->expr.Slice.end;
+  const auto &step = expr->expr.Slice.step;
   const auto lineno = expr->lineStart;
 
   // Load entity
@@ -2410,10 +2411,18 @@ bool Compiler::CompileSlice(ExprConstPtr expr) {
     AddInstruction(loadVoid);
   }
 
+  // Load step (push SlotVoid placeholder if omitted)
+  if (step != nullptr) {
+    CallExprHandler(step);
+  } else {
+    InstCall loadVoid = {.inst = Inst_LoadConst, .offset = -1, .lineno = lineno};
+    AddInstruction(loadVoid);
+  }
+
   // Generate slice instruction
   InstCall loadSlice = {.inst = Inst_LoadSlice, .offset = 0, .lineno = lineno};
   AddInstruction(loadSlice);
-  LOG_OUT << "Load slice: entity[start:end]";
+  LOG_OUT << "Load slice: entity[start:end:step]";
 
   return true;
 }
