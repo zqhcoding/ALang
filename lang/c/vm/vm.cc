@@ -2256,7 +2256,9 @@ void VM::InstLoadSubscript(ssize_t offset) {
   // Use optimized Array storage if available
   if (arrayObj->arrayData != nullptr) {
     Array *arr = arrayObj->arrayData;
-    if (index < 0 || static_cast<size_t>(index) >= arr->elements.size()) {
+    ssize_t listLen = static_cast<ssize_t>(arr->elements.size());
+    if (index < 0) index += listLen;
+    if (index < 0 || index >= listLen) {
       CompileMessage(filename(), GetCurrentLineno(), 0, "error: array index out of bounds: " + std::to_string(index));
       exit(EXIT_FAILURE);
     }
@@ -2315,6 +2317,10 @@ void VM::InstStoreSubscript(ssize_t offset) {
   // Use optimized Array storage if available
   if (arrayObj->arrayData != nullptr) {
     Array *arr = arrayObj->arrayData;
+    ssize_t listLen = static_cast<ssize_t>(arr->elements.size());
+    // Normalize negative indices
+    if (index < 0) index += listLen;
+    if (index < 0) index = 0;
     // Extend array if index is beyond current size
     if (static_cast<size_t>(index) >= arr->elements.size()) {
       arr->elements.resize(index + 1);
