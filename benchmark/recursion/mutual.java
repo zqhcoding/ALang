@@ -1,5 +1,5 @@
 // Benchmark: Mutual Recursion (cross-function calls)
-public class bench_mutual {
+public class mutual {
     static int mutual2F(int k, int n) {
         if (n <= 0) return 0;
         return mutual2F((k + 1) % 2, n - 1) + 1;

@@ -1,5 +1,5 @@
 // Benchmark: Heavy computation (nested loops + arithmetic)
-public class bench_heavy {
+public class heavy {
     public static void main(String[] args) {
         int n = 500;
         double result = 0.0;

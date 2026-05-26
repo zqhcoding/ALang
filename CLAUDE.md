@@ -69,6 +69,7 @@ PYTHONPATH=build/py:py/python python py/python/check_api.py
 - Only delete tests for features that are explicitly NOT supported (e.g., do_while was confirmed unsupported)
 - Tests for unimplemented features should remain as "syntax parsing tests" to validate the parser
 - Run tests with timeout to prevent infinite loops: `timeout 120 bash tests/run.sh`
+- Run benchmarks: `bash benchmark/run.sh`
 
 ## Language Feature Requirements
 

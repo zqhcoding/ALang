@@ -1,5 +1,5 @@
 // Benchmark: Loop performance (integer iteration)
-public class bench_loop {
+public class loop {
     public static void main(String[] args) {
         int n = 1000000;
         long sum = 0;

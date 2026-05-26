@@ -1,5 +1,5 @@
 // Benchmark: Comprehensive Recursion
-public class bench_recursive {
+public class deep {
     static int hanoiMoves(int n) {
         if (n == 1) return 1;
         return hanoiMoves(n - 1) + 1 + hanoiMoves(n - 1);
