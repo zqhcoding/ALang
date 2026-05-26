@@ -1,5 +1,6 @@
 // Benchmark: Heavy computation (nested loops + arithmetic)
 #include <iostream>
+#include <iomanip>
 
 int main() {
     int n = 500;
@@ -9,6 +10,6 @@ int main() {
             result += (i * j) / (i + j + 1.0);
         }
     }
-    std::cout << result << std::endl;
+    std::cout << std::fixed << std::setprecision(15) << result << std::endl;
     return 0;
 }

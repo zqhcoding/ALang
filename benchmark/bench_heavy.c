@@ -9,6 +9,6 @@ int main() {
             result += (i * j) / (i + j + 1.0);
         }
     }
-    printf("%.6f\n", result);
+    printf("%.15f\n", result);
     return 0;
 }

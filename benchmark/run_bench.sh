@@ -135,11 +135,31 @@ fi
 # Compile native benchmarks
 compile_native
 
-# Verify all benchmarks produce correct output
+# Verify all benchmarks produce correct output before measuring performance.
+# Integer benchmarks use exact string comparison; heavy (float) uses numeric tolerance.
+
+# Compare two float strings within tolerance (handles scientific notation via printf).
+float_eq() {
+    local a="$1" b="$2" tol="${3:-0.001}"
+    a=$(echo "$a" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+    b=$(echo "$b" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+    if echo "$a" | grep -qi 'e'; then
+        a=$(printf "%.15f" "$a" 2>/dev/null)
+    fi
+    if echo "$b" | grep -qi 'e'; then
+        b=$(printf "%.15f" "$b" 2>/dev/null)
+    fi
+    local diff
+    diff=$(echo "scale=15; d=$a-$b; if(d<0) d=-d; d" | bc -l 2>/dev/null)
+    [ -z "$diff" ] && return 1
+    echo "$diff < $tol" | bc -l | grep -q 1
+}
+
 echo ""
 echo "Verifying benchmark outputs..."
 echo "---------------------------------------------"
 
+ALL_CORRECT=true
 for bench in "${BENCHMARKS[@]}"; do
     tout=$( get_timeout "$bench" )
     ref=$( timeout $tout $PIN_CMD "$SCRIPT_DIR/bench_${bench}_c" 2>/dev/null )
@@ -148,11 +168,40 @@ for bench in "${BENCHMARKS[@]}"; do
     for lang in "C++" "Python" "TS+Bun" "A-Lang"; do
         cmd=$( get_cmd "$bench" "$lang" )
         output=$( timeout $tout $PIN_CMD $cmd 2>/dev/null )
-        if [ "$output" != "$ref" ]; then
-            echo "    WARNING: $bench/$lang output mismatch! Got: $output"
+
+        if [ -z "$output" ]; then
+            echo "    ✗ $bench/$lang: no output (timeout or execution error)"
+            ALL_CORRECT=false
+            continue
+        fi
+
+        if [ "$bench" = "heavy" ]; then
+            if float_eq "$output" "$ref"; then
+                :  # match OK
+            else
+                echo "    ✗ $bench/$lang: got $output, expected $ref"
+                ALL_CORRECT=false
+            fi
+        else
+            if [ "$output" != "$ref" ]; then
+                echo "    ✗ $bench/$lang: got $output, expected $ref"
+                ALL_CORRECT=false
+            fi
         fi
     done
 done
+
+echo ""
+if [ "$ALL_CORRECT" != "true" ]; then
+    echo "✗ Some benchmarks produced incorrect output. Performance results would be meaningless."
+    echo "  Fix correctness before measuring performance."
+    # Clean up compiled binaries
+    for bench in "${BENCHMARKS[@]}"; do
+        rm -f "$SCRIPT_DIR/bench_${bench}_c" "$SCRIPT_DIR/bench_${bench}_cpp"
+    done
+    exit 1
+fi
+echo "✓ All outputs match reference."
 echo ""
 
 # Run performance measurements
