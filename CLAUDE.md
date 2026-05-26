@@ -325,8 +325,8 @@ Key syntax features:
 - `lang/c/parser/expr.h` - Updated `MakeSliceExpr()` with step parameter
 - `lang/c/parser/parser.cc` - Extended `ParseSubscript()` for second colon (step) detection
 - `lang/c/compiler/compiler.cc` - `CompileSlice()` pushes 4 slots (entity, start, end, step)
-- `lang/c/vm/vm.h` - Added `HandleArrayMethod` declaration
-- `lang/c/vm/vm.cc` - `HandleArrayMethod` dispatch, `InstCallMethod` array dispatch, `InstLoadSlice` step handling, `InstLoadSubscript`/`InstStoreSubscript` negative indices
+- `lang/c/vm/vm.h` - Added `HandleArrayMethod` + `CallFunctionAndReturn` declarations
+- `lang/c/vm/vm.cc` - `HandleArrayMethod` dispatch (including map/filter/reduce), `CallFunctionAndReturn` local execution loop, `InstCallMethod` array dispatch, `InstLoadSlice` step handling, `InstLoadSubscript`/`InstStoreSubscript` negative indices
 
 **Supported list methods:**
 - `arr.append(elem)` / `arr.push(elem)` — Add to end (returns self)
@@ -347,10 +347,12 @@ Key syntax features:
 - `arr.slice(start, end, step)` — Functional slice (returns new array)
 - `arr.flatten()` — Flatten one level (returns new array)
 - `arr.unique()` — Deduplicate preserving order (returns new array)
+- `arr.map(func)` — Apply function to each element (returns new array, supports closures)
+- `arr.filter(func)` — Keep elements where func returns true (returns new array)
+- `arr.reduce(func[, initial])` — Accumulate with two-arg function (optional initial value)
 - `arr.len` — Array length (attribute)
 - `arr[i]` — Subscript with negative index support
 - `arr[start:end:step]` — Slice with step (bracket syntax)
 
 **Not yet supported:**
-- `arr.map(func)` / `arr.filter(func)` — Requires VM execution loop for function calling
 - `arr[1:3] = val` — Slice assignment

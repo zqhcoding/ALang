@@ -2461,17 +2461,71 @@ arr = [1, 2, 2, 3, 3, 4]
 <: arr.unique().len  # 4
 ```
 
-#### 8.7.19 map / filter（待支持）
+#### 8.7.19 map
+
+对每个元素应用函数，返回新数组。支持闭包函数。
 
 ```al
-# arr.map(func) 和 arr.filter(func) 尚未实现
-# 可使用 for 循环替代：
-result = []
-for x : arr {
-  if x > 3 {
-    result.append(x)
-  }
+function double(x) {
+  return x * 2
 }
+arr = [1, 2, 3, 4, 5]
+result = arr.map(double)
+<: result[0]  # 2
+<: result[4]  # 10
+```
+
+闭包函数：
+
+```al
+function makeMultiplier(factor) {
+  function multiply(x) {
+    return x * factor
+  }
+  return multiply
+}
+double = makeMultiplier(2)
+arr = [1, 2, 3]
+<: arr.map(double)[0]  # 2
+```
+
+#### 8.7.20 filter
+
+保留函数返回 true 的元素，返回新数组。
+
+```al
+function isEven(x) {
+  return x % 2 == 0
+}
+arr = [1, 2, 3, 4, 5, 6]
+result = arr.filter(isEven)
+<: result.len  # 3
+<: result[0]   # 2
+```
+
+#### 8.7.21 reduce
+
+用两参数函数累积数组元素。
+
+```al
+function add(a, b) {
+  return a + b
+}
+arr = [1, 2, 3, 4, 5]
+<: arr.reduce(add)       # 15
+
+<: arr.reduce(add, 10)   # 16（带初始值）
+```
+
+#### 8.7.22 链式调用
+
+map、filter 可链式调用：
+
+```al
+arr = [-1, 2, -3, 4, 5]
+result = arr.filter(isPositive).map(double)
+<: result[0]  # 4
+<: result[2]  # 10
 ```
 
 ---
