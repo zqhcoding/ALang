@@ -243,11 +243,12 @@ Key syntax features:
 - 91 test files created covering all syntax features
 - Tests for unimplemented features kept as "syntax parsing tests"
 
-### Known Test Failures (15 failing tests)
+### Known Test Failures (11 expected failures)
 
-**Unimplemented features (tests remain as feature guards):**
-1. **Module imports** - Basic import works (module aliases, symbol aliases, nested function access). Circular imports not fully tested.
-2. **Exception handling** - `try/catch/throw` not implemented
+**Unimplemented features:**
+1. **Module circular imports** - `test_circular_chain.al`, `test_import_circular.al`
+2. **Exception handling** - `test_exception_types.al`, `test_throw.al`, `test_try_catch.al`
+3. **List map/filter** - `error/test_array_map_filter.al` (currently passes as placeholder)
 
 **Expected failures (tests error handling):**
 - `error/test_return_type_error.al` - Tests return type mismatch error
@@ -279,7 +280,7 @@ Key syntax features:
 
 **Files modified:**
 - `lang/c/parser/expr.list` - Added `EXPR(Slice)`
-- `lang/c/parser/ast_node.h` - Added `Slice` struct (entity, start, end)
+- `lang/c/parser/ast_node.h` - Added `Slice` struct (entity, start, end, step)
 - `lang/c/parser/ast_node.cc` - Added `ExprType_Slice` in ToString
 - `lang/c/parser/expr.h` - Added `MakeSliceExpr()`
 - `lang/c/parser/parser.cc` - Modified `ParseSubscript()` to detect `:` for slice syntax
@@ -303,14 +304,53 @@ Key syntax features:
 - `str.reverse()` — Reverse string
 - `str.count(sub)` — Count non-overlapping occurrences
 - `str.strip(prefix)` / `str.rstrip(suffix)` — Remove prefix/suffix if matching
-- `str.slice(start, end)` — Functional slice syntax
+- `str.slice(start, end, step)` — Functional slice syntax
 - `str.len` — String length (attribute)
 - `str[i]` — Single character access (supports negative index)
 
-**Slice syntax `[start:end]`:**
+**Slice syntax `[start:end:step]`:**
 - `str[:]`, `str[2:]`, `str[:5]`, `str[2:5]` — All forms supported
+- Step: `str[::2]`, `str[::-1]`, `str[1:7:2]` — Python semantics
 - Negative indices: `str[-5:]`, `str[:-3]`
-- Expression bounds: `str[start:end]` where start/end are any expressions
+- Negative step reverses direction: `arr[::-1]`, `arr[4::-1]`
+- Expression bounds: `str[start:end:step]` where start/end/step are any expressions
 - Out-of-bounds indices clamped (no error)
-- Also works for lists: `arr[1:4]`
+- Also works for lists: `arr[1:4]`, `arr[::-1]`
 - Slice assignment (`arr[1:3] = val`) — Not yet supported
+
+### List/Array Methods
+
+**Files modified:**
+- `lang/c/parser/ast_node.h` - Added `step` field to `Slice` struct
+- `lang/c/parser/expr.h` - Updated `MakeSliceExpr()` with step parameter
+- `lang/c/parser/parser.cc` - Extended `ParseSubscript()` for second colon (step) detection
+- `lang/c/compiler/compiler.cc` - `CompileSlice()` pushes 4 slots (entity, start, end, step)
+- `lang/c/vm/vm.h` - Added `HandleArrayMethod` declaration
+- `lang/c/vm/vm.cc` - `HandleArrayMethod` dispatch, `InstCallMethod` array dispatch, `InstLoadSlice` step handling, `InstLoadSubscript`/`InstStoreSubscript` negative indices
+
+**Supported list methods:**
+- `arr.append(elem)` / `arr.push(elem)` — Add to end (returns self)
+- `arr.pop()` / `arr.pop(index)` — Remove and return element
+- `arr.insert(index, elem)` — Insert at position (returns self)
+- `arr.remove(elem)` — Remove first match (returns self)
+- `arr.contains(elem)` — Check membership (returns bool)
+- `arr.index(elem)` — Find position (-1 if not found)
+- `arr.count(elem)` — Count occurrences
+- `arr.sort()` — In-place stable sort (returns self)
+- `arr.reverse()` — In-place reverse (returns self)
+- `arr.clear()` — Remove all elements (returns self)
+- `arr.first()` / `arr.last()` — Get first/last element
+- `arr.empty()` — Check if empty (returns bool)
+- `arr.min()` / `arr.max()` — Get min/max value
+- `arr.sum()` — Sum numeric elements (int or float)
+- `arr.join(sep)` — Join as string with separator
+- `arr.slice(start, end, step)` — Functional slice (returns new array)
+- `arr.flatten()` — Flatten one level (returns new array)
+- `arr.unique()` — Deduplicate preserving order (returns new array)
+- `arr.len` — Array length (attribute)
+- `arr[i]` — Subscript with negative index support
+- `arr[start:end:step]` — Slice with step (bracket syntax)
+
+**Not yet supported:**
+- `arr.map(func)` / `arr.filter(func)` — Requires VM execution loop for function calling
+- `arr[1:3] = val` — Slice assignment
