@@ -3108,13 +3108,19 @@ Slot VM::HandleArrayMethod(Object *arr, const std::string &method, const std::ve
     if (args.size() >= 2 && args[1].type == SlotInt) {
       end = args[1].value.int_;
       if (end < 0) end += listLen;
+    } else if (args.size() >= 2 && args[1].type == SlotVoid) {
+      // SlotVoid means explicitly omitted end
+      end = step > 0 ? listLen : -1;
     } else {
+      // No end argument provided: default based on step direction
       end = step > 0 ? listLen : -1;
     }
+    // Clamp for positive step
     if (step > 0) {
       if (end < 0) end = 0;
       if (end > listLen) end = listLen;
     } else {
+      // Clamp for negative step
       if (end < -1) end = -1;
       if (end > listLen) end = listLen;
     }
