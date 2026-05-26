@@ -260,9 +260,9 @@ echo "==============================================="
 echo ""
 
 # Print comparison table
-printf "%-15s | %-10s | %-10s | %-10s | %-10s | %-10s | %-10s | %-12s | %-12s | %-12s | %-12s\n" \
-    "Benchmark" "C(ms)" "C++(ms)" "Java(ms)" "Python(ms)" "Bun(ms)" "A-Lang(ms)" "AL/C" "AL/Java" "AL/Py" "AL/Bun"
-echo "-------------------------------------------------------------------------------------------------------------------------------------------------"
+printf "%-15s | %-12s | %-10s | %-10s | %-10s | %-10s | %-12s | %-12s | %-12s | %-12s\n" \
+    "Benchmark" "C/C++(ms)" "Java(ms)" "Python(ms)" "Bun(ms)" "A-Lang(ms)" "AL/C" "AL/Java" "AL/Py" "AL/Bun"
+echo "------------------------------------------------------------------------------------------------------------"
 
 for bench in "${BENCHMARKS[@]}"; do
     c_ms=${RESULTS["$bench,C"]}
@@ -307,8 +307,8 @@ for bench in "${BENCHMARKS[@]}"; do
         java_disp="$java_ms"
     fi
 
-    printf "%-15s | %-10s | %-10s | %-10s | %-10s | %-10s | %-10s | %-12s | %-12s | %-12s | %-12s\n" \
-        "$bench" "$c_ms" "$cpp_ms" "$java_disp" "$py_ms" "$bun_ms" "$al_ms" "${al_c_ratio}x" "${al_java_ratio}x" "${al_py_ratio}x" "${al_bun_ratio}x"
+    printf "%-15s | %-12s | %-10s | %-10s | %-10s | %-10s | %-12s | %-12s | %-12s | %-12s\n" \
+        "$bench" "$c_ms/$cpp_ms" "$java_disp" "$py_ms" "$bun_ms" "$al_ms" "${al_c_ratio}x" "${al_java_ratio}x" "${al_py_ratio}x" "${al_bun_ratio}x"
 done
 
 echo ""
@@ -316,7 +316,7 @@ echo "==============================================="
 echo "  Analysis"
 echo "==============================================="
 echo ""
-echo "Ratio interpretation:"
+echo "Ratio interpretation (using C as reference for AL/C):"
 echo "  AL/C ratio    = How many times slower A-Lang is than C"
 echo "  AL/Java ratio = How many times slower (or faster) A-Lang is than Java"
 echo "  AL/Py ratio   = How many times slower (or faster) A-Lang is than Python"
