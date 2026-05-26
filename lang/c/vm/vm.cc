@@ -17,6 +17,7 @@
 #include "vm/vm.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <functional>
 #include <string_view>
@@ -2206,13 +2207,38 @@ void VM::InstLoadSubscript(ssize_t offset) {
     exit(EXIT_FAILURE);
   }
 
-  // Index is on top, array is below
+  // Index is on top, entity is below
   const auto &indexSlot = CurrentStack().back();
-  const auto &arraySlot = *(CurrentStack().rbegin() + 1);
+  const auto &entitySlot = *(CurrentStack().rbegin() + 1);
 
-  if (arraySlot.type != SlotObject) {
+  if (entitySlot.type == SlotString) {
+    // String character access
+    if (indexSlot.type != SlotInt) {
+      CompileMessage(filename(), GetCurrentLineno(), 0,
+                     "error: expected integer index for string subscript, got: " + std::string(GetSlotTypeStr(indexSlot)));
+      exit(EXIT_FAILURE);
+    }
+    const std::string strVal(entitySlot.value.str_ ? entitySlot.value.str_ : "");
+    ssize_t strLen = static_cast<ssize_t>(strVal.size());
+    ssize_t index = indexSlot.value.int_;
+    if (index < 0) index += strLen;
+    if (index < 0 || index >= strLen) {
+      CompileMessage(filename(), GetCurrentLineno(), 0, "error: string index out of bounds: " + std::to_string(index));
+      exit(EXIT_FAILURE);
+    }
+    Slot result;
+    result.type = SlotString;
+    result.value.str_ = stringPool().Intern(std::string(1, strVal[static_cast<size_t>(index)]));
+    CurrentStack().pop_back();  // pop index
+    CurrentStack().pop_back();  // pop string
+    CurrentStack().emplace_back(std::move(result));
+    LOG_OUT << "Loaded string subscript: str[" << index << "] = " << result.value.str_;
+    return;
+  }
+
+  if (entitySlot.type != SlotObject) {
     CompileMessage(filename(), GetCurrentLineno(), 0,
-                   "error: expected object slot for array subscript, got: " + std::string(GetSlotTypeStr(arraySlot)));
+                   "error: expected object or string slot for subscript, got: " + std::string(GetSlotTypeStr(entitySlot)));
     exit(EXIT_FAILURE);
   }
 
@@ -2222,7 +2248,7 @@ void VM::InstLoadSubscript(ssize_t offset) {
     exit(EXIT_FAILURE);
   }
 
-  Object *arrayObj = static_cast<Object *>(arraySlot.value.addr);
+  Object *arrayObj = static_cast<Object *>(entitySlot.value.addr);
   ssize_t index = indexSlot.value.int_;
 
   // Use optimized Array storage if available
@@ -2232,9 +2258,9 @@ void VM::InstLoadSubscript(ssize_t offset) {
       CompileMessage(filename(), GetCurrentLineno(), 0, "error: array index out of bounds: " + std::to_string(index));
       exit(EXIT_FAILURE);
     }
-    // Pop index and array, push element value
+    // Pop index and entity, push element value
     CurrentStack().pop_back();  // pop index
-    CurrentStack().pop_back();  // pop array
+    CurrentStack().pop_back();  // pop entity
     CurrentStack().emplace_back(arr->elements[index]);
     LOG_OUT << "Loaded subscript: arr[" << index << "] = " << ToString(arr->elements[index]);
   } else {
@@ -2315,6 +2341,388 @@ void VM::InstStoreSubscript(ssize_t offset) {
   LOG_OUT << "Stored subscript: arr[" << index << "] = " << ToString(valueSlot);
 }
 
+// Load slice from array/string (entity[start:end])
+// Stack: [entity, start, end] with end on top
+void VM::InstLoadSlice(ssize_t offset) {
+  LOG_OUT << "offset: " << offset;
+
+  if (CurrentStack().size() < 3) {
+    CompileMessage(filename(), GetCurrentLineno(), 0,
+                   "error: need entity, start and end for LoadSlice. stack size: " + std::to_string(CurrentStack().size()));
+    exit(EXIT_FAILURE);
+  }
+
+  const auto &endSlot = CurrentStack().back();
+  const auto &startSlot = *(CurrentStack().rbegin() + 1);
+  const auto &entitySlot = *(CurrentStack().rbegin() + 2);
+
+  if (entitySlot.type == SlotString) {
+    // String slicing
+    const std::string strVal(entitySlot.value.str_ ? entitySlot.value.str_ : "");
+    ssize_t strLen = static_cast<ssize_t>(strVal.size());
+
+    ssize_t start = 0;
+    ssize_t end = strLen;
+
+    if (startSlot.type == SlotInt) {
+      start = startSlot.value.int_;
+      if (start < 0) start += strLen;
+      if (start < 0) start = 0;
+      if (start > strLen) start = strLen;
+    }  // SlotVoid means omitted → default 0
+
+    if (endSlot.type == SlotInt) {
+      end = endSlot.value.int_;
+      if (end < 0) end += strLen;
+      if (end < 0) end = 0;
+      if (end > strLen) end = strLen;
+    }  // SlotVoid means omitted → default strLen
+
+    if (start >= end) {
+      // Empty slice
+      Slot result;
+      result.type = SlotString;
+      result.value.str_ = stringPool().Intern("");
+      CurrentStack().pop_back();  // pop end
+      CurrentStack().pop_back();  // pop start
+      CurrentStack().pop_back();  // pop entity
+      CurrentStack().emplace_back(std::move(result));
+      LOG_OUT << "String slice: empty result";
+      return;
+    }
+
+    std::string sliceStr = strVal.substr(static_cast<size_t>(start), static_cast<size_t>(end - start));
+    Slot result;
+    result.type = SlotString;
+    result.value.str_ = stringPool().StoreUnique(std::move(sliceStr));
+    CurrentStack().pop_back();  // pop end
+    CurrentStack().pop_back();  // pop start
+    CurrentStack().pop_back();  // pop entity
+    CurrentStack().emplace_back(std::move(result));
+    LOG_OUT << "String slice: [" << start << ":" << end << "] = " << result.value.str_;
+    return;
+  }
+
+  if (entitySlot.type == SlotObject) {
+    // List slicing
+    Object *arrayObj = static_cast<Object *>(entitySlot.value.addr);
+    ssize_t listLen = 0;
+    if (arrayObj->arrayData != nullptr) {
+      listLen = static_cast<ssize_t>(arrayObj->arrayData->elements.size());
+    } else {
+      // Count numeric keys for legacy storage
+      for (auto &kv : arrayObj->attrs) {
+        if (kv.second.type != SlotVoid) listLen++;
+      }
+    }
+
+    ssize_t start = 0;
+    ssize_t end = listLen;
+
+    if (startSlot.type == SlotInt) {
+      start = startSlot.value.int_;
+      if (start < 0) start += listLen;
+      if (start < 0) start = 0;
+      if (start > listLen) start = listLen;
+    }
+
+    if (endSlot.type == SlotInt) {
+      end = endSlot.value.int_;
+      if (end < 0) end += listLen;
+      if (end < 0) end = 0;
+      if (end > listLen) end = listLen;
+    }
+
+    // Create new list object for slice result
+    Object *sliceObj = new Object();
+    sliceObj->className = "list";
+    sliceObj->arrayData = new Array();
+
+    if (start < end && arrayObj->arrayData != nullptr) {
+      for (ssize_t i = start; i < end; ++i) {
+        sliceObj->arrayData->elements.emplace_back(arrayObj->arrayData->elements[static_cast<size_t>(i)]);
+      }
+    }
+
+    Slot result;
+    result.type = SlotObject;
+    result.value.addr = sliceObj;
+    // Update length attribute
+    Slot lenSlot;
+    lenSlot.type = SlotInt;
+    lenSlot.value.int_ = static_cast<ssize_t>(sliceObj->arrayData->elements.size());
+    sliceObj->attrs["len"] = lenSlot;
+
+    CurrentStack().pop_back();  // pop end
+    CurrentStack().pop_back();  // pop start
+    CurrentStack().pop_back();  // pop entity
+    CurrentStack().emplace_back(std::move(result));
+    LOG_OUT << "List slice: [" << start << ":" << end << "] = " << sliceObj->arrayData->elements.size() << " elements";
+    return;
+  }
+
+  CompileMessage(filename(), GetCurrentLineno(), 0,
+                 "error: expected string or array for LoadSlice, got: " + std::string(GetSlotTypeStr(entitySlot)));
+  exit(EXIT_FAILURE);
+}
+
+// Store slice to array/list (arr[start:end] = val)
+void VM::InstStoreSlice(ssize_t offset) {
+  LOG_OUT << "offset: " << offset;
+
+  // Not yet implemented
+  CompileMessage(filename(), GetCurrentLineno(), 0, "error: slice assignment not yet implemented");
+  exit(EXIT_FAILURE);
+}
+
+// Handle string method dispatch
+Slot VM::HandleStringMethod(const char *str, const std::string &method, const std::vector<Slot> &args) {
+  const std::string strVal(str ? str : "");
+  Slot result;
+
+  if (method == "upper") {
+    std::string upperStr;
+    upperStr.reserve(strVal.size());
+    for (char c : strVal) {
+      upperStr += static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+    }
+    result.type = SlotString;
+    result.value.str_ = stringPool().StoreUnique(std::move(upperStr));
+  } else if (method == "lower") {
+    std::string lowerStr;
+    lowerStr.reserve(strVal.size());
+    for (char c : strVal) {
+      lowerStr += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    }
+    result.type = SlotString;
+    result.value.str_ = stringPool().StoreUnique(std::move(lowerStr));
+  } else if (method == "trim") {
+    size_t startPos = strVal.find_first_not_of(" \t\n\r\f\v");
+    size_t endPos = strVal.find_last_not_of(" \t\n\r\f\v");
+    if (startPos == std::string::npos) {
+      result.type = SlotString;
+      result.value.str_ = stringPool().Intern("");
+    } else {
+      std::string trimmed = strVal.substr(startPos, endPos - startPos + 1);
+      result.type = SlotString;
+      result.value.str_ = stringPool().StoreUnique(std::move(trimmed));
+    }
+  } else if (method == "find") {
+    if (args.empty() || args[0].type != SlotString) {
+      CompileMessage(filename(), GetCurrentLineno(), 0, "error: str.find() requires a string argument");
+      exit(EXIT_FAILURE);
+    }
+    size_t pos = strVal.find(args[0].value.str_);
+    result.type = SlotInt;
+    result.value.int_ = (pos == std::string::npos) ? -1 : static_cast<ssize_t>(pos);
+  } else if (method == "rfind") {
+    if (args.empty() || args[0].type != SlotString) {
+      CompileMessage(filename(), GetCurrentLineno(), 0, "error: str.rfind() requires a string argument");
+      exit(EXIT_FAILURE);
+    }
+    size_t pos = strVal.rfind(args[0].value.str_);
+    result.type = SlotInt;
+    result.value.int_ = (pos == std::string::npos) ? -1 : static_cast<ssize_t>(pos);
+  } else if (method == "contains") {
+    if (args.empty() || args[0].type != SlotString) {
+      CompileMessage(filename(), GetCurrentLineno(), 0, "error: str.contains() requires a string argument");
+      exit(EXIT_FAILURE);
+    }
+    result.type = SlotBool;
+    result.value.bool_ = strVal.find(args[0].value.str_) != std::string::npos;
+  } else if (method == "startswith") {
+    if (args.empty() || args[0].type != SlotString) {
+      CompileMessage(filename(), GetCurrentLineno(), 0, "error: str.startswith() requires a string argument");
+      exit(EXIT_FAILURE);
+    }
+    const std::string &prefix = args[0].value.str_;
+    result.type = SlotBool;
+    result.value.bool_ = (strVal.size() >= prefix.size()) && (strVal.compare(0, prefix.size(), prefix) == 0);
+  } else if (method == "endswith") {
+    if (args.empty() || args[0].type != SlotString) {
+      CompileMessage(filename(), GetCurrentLineno(), 0, "error: str.endswith() requires a string argument");
+      exit(EXIT_FAILURE);
+    }
+    const std::string &suffix = args[0].value.str_;
+    result.type = SlotBool;
+    result.value.bool_ = (strVal.size() >= suffix.size()) &&
+                          (strVal.compare(strVal.size() - suffix.size(), suffix.size(), suffix) == 0);
+  } else if (method == "replace") {
+    if (args.size() < 2 || args[0].type != SlotString || args[1].type != SlotString) {
+      CompileMessage(filename(), GetCurrentLineno(), 0, "error: str.replace() requires two string arguments");
+      exit(EXIT_FAILURE);
+    }
+    const std::string &oldStr = args[0].value.str_;
+    const std::string &newStr = args[1].value.str_;
+    if (oldStr.empty()) {
+      // Empty search string: return original unchanged
+      result.type = SlotString;
+      result.value.str_ = str;
+      return result;
+    }
+    std::string replaced;
+    size_t pos = 0;
+    size_t lastPos = 0;
+    while ((pos = strVal.find(oldStr, lastPos)) != std::string::npos) {
+      replaced.append(strVal, lastPos, pos - lastPos);
+      replaced.append(newStr);
+      lastPos = pos + oldStr.size();
+    }
+    replaced.append(strVal, lastPos);
+    result.type = SlotString;
+    result.value.str_ = stringPool().StoreUnique(std::move(replaced));
+  } else if (method == "split") {
+    if (args.empty() || args[0].type != SlotString) {
+      CompileMessage(filename(), GetCurrentLineno(), 0, "error: str.split() requires a string argument");
+      exit(EXIT_FAILURE);
+    }
+    const std::string &delim = args[0].value.str_;
+    Object *splitObj = new Object();
+    splitObj->className = "list";
+    splitObj->arrayData = new Array();
+
+    if (delim.empty()) {
+      // Split by each character
+      for (char c : strVal) {
+        Slot elem;
+        elem.type = SlotString;
+        elem.value.str_ = stringPool().Intern(std::string(1, c));
+        splitObj->arrayData->elements.emplace_back(std::move(elem));
+      }
+    } else {
+      size_t pos = 0;
+      size_t lastPos = 0;
+      while ((pos = strVal.find(delim, lastPos)) != std::string::npos) {
+        std::string part = strVal.substr(lastPos, pos - lastPos);
+        Slot elem;
+        elem.type = SlotString;
+        elem.value.str_ = stringPool().StoreUnique(std::move(part));
+        splitObj->arrayData->elements.emplace_back(std::move(elem));
+        lastPos = pos + delim.size();
+      }
+      // Last part
+      std::string part = strVal.substr(lastPos);
+      Slot elem;
+      elem.type = SlotString;
+      elem.value.str_ = stringPool().StoreUnique(std::move(part));
+      splitObj->arrayData->elements.emplace_back(std::move(elem));
+    }
+
+    Slot lenSlot;
+    lenSlot.type = SlotInt;
+    lenSlot.value.int_ = static_cast<ssize_t>(splitObj->arrayData->elements.size());
+    splitObj->attrs["len"] = lenSlot;
+
+    result.type = SlotObject;
+    result.value.addr = splitObj;
+  } else if (method == "repeat") {
+    if (args.empty() || args[0].type != SlotInt) {
+      CompileMessage(filename(), GetCurrentLineno(), 0, "error: str.repeat() requires an integer argument");
+      exit(EXIT_FAILURE);
+    }
+    ssize_t n = args[0].value.int_;
+    if (n <= 0) {
+      result.type = SlotString;
+      result.value.str_ = stringPool().Intern("");
+    } else {
+      std::string repeated;
+      repeated.reserve(strVal.size() * static_cast<size_t>(n));
+      for (ssize_t i = 0; i < n; ++i) {
+        repeated += strVal;
+      }
+      result.type = SlotString;
+      result.value.str_ = stringPool().StoreUnique(std::move(repeated));
+    }
+  } else if (method == "reverse") {
+    std::string reversed(strVal.rbegin(), strVal.rend());
+    result.type = SlotString;
+    result.value.str_ = stringPool().StoreUnique(std::move(reversed));
+  } else if (method == "count") {
+    if (args.empty() || args[0].type != SlotString) {
+      CompileMessage(filename(), GetCurrentLineno(), 0, "error: str.count() requires a string argument");
+      exit(EXIT_FAILURE);
+    }
+    const std::string &sub = args[0].value.str_;
+    if (sub.empty()) {
+      result.type = SlotInt;
+      result.value.int_ = static_cast<ssize_t>(strVal.size() + 1);
+    } else {
+      ssize_t cnt = 0;
+      size_t pos = 0;
+      while ((pos = strVal.find(sub, pos)) != std::string::npos) {
+        cnt++;
+        pos += sub.size();
+      }
+      result.type = SlotInt;
+      result.value.int_ = cnt;
+    }
+  } else if (method == "strip") {
+    if (args.empty() || args[0].type != SlotString) {
+      CompileMessage(filename(), GetCurrentLineno(), 0, "error: str.strip() requires a string argument");
+      exit(EXIT_FAILURE);
+    }
+    const std::string &prefix = args[0].value.str_;
+    if (strVal.size() >= prefix.size() && strVal.compare(0, prefix.size(), prefix) == 0) {
+      std::string stripped = strVal.substr(prefix.size());
+      result.type = SlotString;
+      result.value.str_ = stringPool().StoreUnique(std::move(stripped));
+    } else {
+      result.type = SlotString;
+      result.value.str_ = str;
+      return result;
+    }
+  } else if (method == "rstrip") {
+    if (args.empty() || args[0].type != SlotString) {
+      CompileMessage(filename(), GetCurrentLineno(), 0, "error: str.rstrip() requires a string argument");
+      exit(EXIT_FAILURE);
+    }
+    const std::string &suffix = args[0].value.str_;
+    if (strVal.size() >= suffix.size() && strVal.compare(strVal.size() - suffix.size(), suffix.size(), suffix) == 0) {
+      std::string stripped = strVal.substr(0, strVal.size() - suffix.size());
+      result.type = SlotString;
+      result.value.str_ = stringPool().StoreUnique(std::move(stripped));
+    } else {
+      result.type = SlotString;
+      result.value.str_ = str;
+      return result;
+    }
+  } else if (method == "slice") {
+    // str.slice(start, end) — functional alternative to str[start:end] syntax
+    if (args.size() < 1 || args[0].type != SlotInt) {
+      CompileMessage(filename(), GetCurrentLineno(), 0, "error: str.slice() requires at least one integer argument");
+      exit(EXIT_FAILURE);
+    }
+    ssize_t start = args[0].value.int_;
+    ssize_t strLen = static_cast<ssize_t>(strVal.size());
+    if (start < 0) start += strLen;
+    if (start < 0) start = 0;
+    if (start > strLen) start = strLen;
+
+    ssize_t end = strLen;
+    if (args.size() >= 2 && args[1].type == SlotInt) {
+      end = args[1].value.int_;
+      if (end < 0) end += strLen;
+      if (end < 0) end = 0;
+      if (end > strLen) end = strLen;
+    }
+
+    if (start >= end) {
+      result.type = SlotString;
+      result.value.str_ = stringPool().Intern("");
+    } else {
+      std::string sliceStr = strVal.substr(static_cast<size_t>(start), static_cast<size_t>(end - start));
+      result.type = SlotString;
+      result.value.str_ = stringPool().StoreUnique(std::move(sliceStr));
+    }
+  } else {
+    CompileMessage(filename(), GetCurrentLineno(), 0,
+                   "error: unknown string method '" + method + "'");
+    exit(EXIT_FAILURE);
+  }
+
+  return result;
+}
+
 // Call method on object
 // Stack order: [object, methodName, args...] with args on top
 void VM::InstCallMethod(ssize_t offset) {
@@ -2332,10 +2740,25 @@ void VM::InstCallMethod(ssize_t offset) {
   const auto &objSlot = *(CurrentStack().rbegin() + argsSize + 1);
   const auto &methodNameSlot = *(CurrentStack().rbegin() + argsSize);
 
-  if (objSlot.type != SlotObject && objSlot.type != SlotClass) {
+  if (objSlot.type != SlotObject && objSlot.type != SlotClass && objSlot.type != SlotString) {
     CompileMessage(filename(), GetCurrentLineno(), 0,
-                   "error: expected object slot for CallMethod, got: " + std::string(GetSlotTypeStr(objSlot)));
+                   "error: expected object or string slot for CallMethod, got: " + std::string(GetSlotTypeStr(objSlot)));
     exit(EXIT_FAILURE);
+  }
+
+  // String method dispatch
+  if (objSlot.type == SlotString) {
+    const std::string &methodName = methodNameSlot.value.str_ ? methodNameSlot.value.str_ : "";
+    std::vector<Slot> args;
+    for (size_t i = 0; i < argsSize; ++i) {
+      args.emplace_back(*(CurrentStack().rbegin() + argsSize - 1 - i));
+    }
+    Slot result = HandleStringMethod(objSlot.value.str_, methodName, args);
+    for (size_t i = 0; i < argsSize + 2; ++i) {
+      CurrentStack().pop_back();
+    }
+    CurrentStack().emplace_back(std::move(result));
+    return;
   }
 
   Object *obj = objSlot.type == SlotObject ? static_cast<Object *>(objSlot.value.addr) : nullptr;

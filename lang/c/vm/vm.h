@@ -430,6 +430,8 @@ class VM {
   void InstStoreAttr(ssize_t offset);
   void InstLoadSubscript(ssize_t offset);
   void InstStoreSubscript(ssize_t offset);
+  void InstLoadSlice(ssize_t offset);
+  void InstStoreSlice(ssize_t offset);
   void InstCallMethod(ssize_t offset);
   void InstCallMethodExplicit(ssize_t offset);
   void InstImportModule(ssize_t offset);
@@ -480,6 +482,9 @@ class VM {
 
   // Find class code index by class name
   size_t FindClassCodeIndex(const std::string &className);
+
+  // Handle string method dispatch
+  Slot HandleStringMethod(const char *str, const std::string &method, const std::vector<Slot> &args);
 
   void DumpStack();
 
