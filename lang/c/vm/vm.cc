@@ -20,7 +20,9 @@
 #include <cctype>
 #include <cmath>
 #include <functional>
+#include <numeric>
 #include <string_view>
+#include <unordered_set>
 
 #include "common/common.h"
 #include "vm/intrinsic.h"
@@ -2805,6 +2807,395 @@ Slot VM::HandleStringMethod(const char *str, const std::string &method, const st
   return result;
 }
 
+// Handle array/list method dispatch
+Slot VM::HandleArrayMethod(Object *arr, const std::string &method, const std::vector<Slot> &args) {
+  auto &elements = arr->arrayData->elements;
+  ssize_t listLen = static_cast<ssize_t>(elements.size());
+  Slot result;
+
+  if (method == "append" || method == "push") {
+    if (args.empty()) {
+      CompileMessage(filename(), GetCurrentLineno(), 0, "error: arr.append() requires an argument");
+      exit(EXIT_FAILURE);
+    }
+    elements.emplace_back(args[0]);
+    result.type = SlotObject;
+    result.value.addr = arr;
+  } else if (method == "pop") {
+    if (elements.empty()) {
+      CompileMessage(filename(), GetCurrentLineno(), 0, "error: arr.pop() on empty array");
+      exit(EXIT_FAILURE);
+    }
+    if (args.empty()) {
+      // Pop last element
+      result = std::move(elements.back());
+      elements.pop_back();
+    } else if (args[0].type == SlotInt) {
+      ssize_t index = args[0].value.int_;
+      if (index < 0) index += listLen;
+      if (index < 0 || index >= listLen) {
+        CompileMessage(filename(), GetCurrentLineno(), 0,
+                       "error: arr.pop() index out of bounds: " + std::to_string(index));
+        exit(EXIT_FAILURE);
+      }
+      result = std::move(elements[static_cast<size_t>(index)]);
+      elements.erase(elements.begin() + static_cast<ptrdiff_t>(index));
+    } else {
+      CompileMessage(filename(), GetCurrentLineno(), 0, "error: arr.pop() requires integer index argument");
+      exit(EXIT_FAILURE);
+    }
+  } else if (method == "insert") {
+    if (args.size() < 2 || args[0].type != SlotInt) {
+      CompileMessage(filename(), GetCurrentLineno(), 0, "error: arr.insert() requires index and element arguments");
+      exit(EXIT_FAILURE);
+    }
+    ssize_t index = args[0].value.int_;
+    if (index < 0) index += listLen;
+    if (index < 0) index = 0;
+    if (index > listLen) index = listLen;
+    elements.insert(elements.begin() + static_cast<ptrdiff_t>(index), args[1]);
+    result.type = SlotObject;
+    result.value.addr = arr;
+  } else if (method == "remove") {
+    if (args.empty()) {
+      CompileMessage(filename(), GetCurrentLineno(), 0, "error: arr.remove() requires an argument");
+      exit(EXIT_FAILURE);
+    }
+    bool found = false;
+    for (size_t i = 0; i < elements.size(); ++i) {
+      if (elements[i].type == args[0].type) {
+        bool match = false;
+        switch (elements[i].type) {
+          case SlotInt: match = elements[i].value.int_ == args[0].value.int_; break;
+          case SlotFloat: match = elements[i].value.float_ == args[0].value.float_; break;
+          case SlotBool: match = elements[i].value.bool_ == args[0].value.bool_; break;
+          case SlotString: match = (elements[i].value.str_ == args[0].value.str_ ||
+                                    (elements[i].value.str_ && args[0].value.str_ &&
+                                     strcmp(elements[i].value.str_, args[0].value.str_) == 0)); break;
+          case SlotObject: match = elements[i].value.addr == args[0].value.addr; break;
+          default: break;
+        }
+        if (match) {
+          elements.erase(elements.begin() + static_cast<ptrdiff_t>(i));
+          found = true;
+          break;
+        }
+      }
+    }
+    if (!found) {
+      CompileMessage(filename(), GetCurrentLineno(), 0, "error: arr.remove() element not found");
+      exit(EXIT_FAILURE);
+    }
+    result.type = SlotObject;
+    result.value.addr = arr;
+  } else if (method == "contains") {
+    if (args.empty()) {
+      CompileMessage(filename(), GetCurrentLineno(), 0, "error: arr.contains() requires an argument");
+      exit(EXIT_FAILURE);
+    }
+    bool found = false;
+    for (auto &elem : elements) {
+      if (elem.type == args[0].type) {
+        switch (elem.type) {
+          case SlotInt: found = elem.value.int_ == args[0].value.int_; break;
+          case SlotFloat: found = elem.value.float_ == args[0].value.float_; break;
+          case SlotBool: found = elem.value.bool_ == args[0].value.bool_; break;
+          case SlotString: found = (elem.value.str_ == args[0].value.str_ ||
+                                    (elem.value.str_ && args[0].value.str_ &&
+                                     strcmp(elem.value.str_, args[0].value.str_) == 0)); break;
+          case SlotObject: found = elem.value.addr == args[0].value.addr; break;
+          default: break;
+        }
+        if (found) break;
+      }
+    }
+    result.type = SlotBool;
+    result.value.bool_ = found;
+  } else if (method == "index") {
+    if (args.empty()) {
+      CompileMessage(filename(), GetCurrentLineno(), 0, "error: arr.index() requires an argument");
+      exit(EXIT_FAILURE);
+    }
+    ssize_t foundIndex = -1;
+    for (size_t i = 0; i < elements.size(); ++i) {
+      if (elements[i].type == args[0].type) {
+        bool match = false;
+        switch (elements[i].type) {
+          case SlotInt: match = elements[i].value.int_ == args[0].value.int_; break;
+          case SlotFloat: match = elements[i].value.float_ == args[0].value.float_; break;
+          case SlotBool: match = elements[i].value.bool_ == args[0].value.bool_; break;
+          case SlotString: match = (elements[i].value.str_ == args[0].value.str_ ||
+                                    (elements[i].value.str_ && args[0].value.str_ &&
+                                     strcmp(elements[i].value.str_, args[0].value.str_) == 0)); break;
+          case SlotObject: match = elements[i].value.addr == args[0].value.addr; break;
+          default: break;
+        }
+        if (match) {
+          foundIndex = static_cast<ssize_t>(i);
+          break;
+        }
+      }
+    }
+    result.type = SlotInt;
+    result.value.int_ = foundIndex;
+  } else if (method == "count") {
+    if (args.empty()) {
+      CompileMessage(filename(), GetCurrentLineno(), 0, "error: arr.count() requires an argument");
+      exit(EXIT_FAILURE);
+    }
+    ssize_t cnt = 0;
+    for (auto &elem : elements) {
+      if (elem.type == args[0].type) {
+        bool match = false;
+        switch (elem.type) {
+          case SlotInt: match = elem.value.int_ == args[0].value.int_; break;
+          case SlotFloat: match = elem.value.float_ == args[0].value.float_; break;
+          case SlotBool: match = elem.value.bool_ == args[0].value.bool_; break;
+          case SlotString: match = (elem.value.str_ == args[0].value.str_ ||
+                                    (elem.value.str_ && args[0].value.str_ &&
+                                     strcmp(elem.value.str_, args[0].value.str_) == 0)); break;
+          case SlotObject: match = elem.value.addr == args[0].value.addr; break;
+          default: break;
+        }
+        if (match) cnt++;
+      }
+    }
+    result.type = SlotInt;
+    result.value.int_ = cnt;
+  } else if (method == "sort") {
+    std::stable_sort(elements.begin(), elements.end(), [](const Slot &a, const Slot &b) {
+      // Type priority: int < float < string < bool < object
+      auto typeRank = [](SlotType t) -> int {
+        switch (t) {
+          case SlotInt: return 0;
+          case SlotFloat: return 1;
+          case SlotString: return 2;
+          case SlotBool: return 3;
+          default: return 4;
+        }
+      };
+      int ra = typeRank(a.type), rb = typeRank(b.type);
+      if (ra != rb) return ra < rb;
+      switch (a.type) {
+        case SlotInt: return a.value.int_ < b.value.int_;
+        case SlotFloat: return a.value.float_ < b.value.float_;
+        case SlotString: return strcmp(a.value.str_ ? a.value.str_ : "", b.value.str_ ? b.value.str_ : "") < 0;
+        case SlotBool: return !a.value.bool_ && b.value.bool_;  // false < true
+        default: return a.value.addr < b.value.addr;
+      }
+    });
+    result.type = SlotObject;
+    result.value.addr = arr;
+  } else if (method == "reverse") {
+    std::reverse(elements.begin(), elements.end());
+    result.type = SlotObject;
+    result.value.addr = arr;
+  } else if (method == "clear") {
+    elements.clear();
+    result.type = SlotObject;
+    result.value.addr = arr;
+  } else if (method == "first") {
+    if (elements.empty()) {
+      CompileMessage(filename(), GetCurrentLineno(), 0, "error: arr.first() on empty array");
+      exit(EXIT_FAILURE);
+    }
+    result = elements.front();
+  } else if (method == "last") {
+    if (elements.empty()) {
+      CompileMessage(filename(), GetCurrentLineno(), 0, "error: arr.last() on empty array");
+      exit(EXIT_FAILURE);
+    }
+    result = elements.back();
+  } else if (method == "empty") {
+    result.type = SlotBool;
+    result.value.bool_ = elements.empty();
+  } else if (method == "min") {
+    if (elements.empty()) {
+      CompileMessage(filename(), GetCurrentLineno(), 0, "error: arr.min() on empty array");
+      exit(EXIT_FAILURE);
+    }
+    auto it = std::min_element(elements.begin(), elements.end(), [](const Slot &a, const Slot &b) {
+      if (a.type != b.type) return a.type < b.type;
+      switch (a.type) {
+        case SlotInt: return a.value.int_ < b.value.int_;
+        case SlotFloat: return a.value.float_ < b.value.float_;
+        case SlotString: return strcmp(a.value.str_ ? a.value.str_ : "", b.value.str_ ? b.value.str_ : "") < 0;
+        case SlotBool: return !a.value.bool_ && b.value.bool_;
+        default: return a.value.addr < b.value.addr;
+      }
+    });
+    result = *it;
+  } else if (method == "max") {
+    if (elements.empty()) {
+      CompileMessage(filename(), GetCurrentLineno(), 0, "error: arr.max() on empty array");
+      exit(EXIT_FAILURE);
+    }
+    auto it = std::max_element(elements.begin(), elements.end(), [](const Slot &a, const Slot &b) {
+      if (a.type != b.type) return a.type < b.type;
+      switch (a.type) {
+        case SlotInt: return a.value.int_ < b.value.int_;
+        case SlotFloat: return a.value.float_ < b.value.float_;
+        case SlotString: return strcmp(a.value.str_ ? a.value.str_ : "", b.value.str_ ? b.value.str_ : "") < 0;
+        case SlotBool: return !a.value.bool_ && b.value.bool_;
+        default: return a.value.addr < b.value.addr;
+      }
+    });
+    result = *it;
+  } else if (method == "sum") {
+    double total = 0.0;
+    bool hasFloat = false;
+    for (auto &elem : elements) {
+      if (elem.type == SlotInt) {
+        total += static_cast<double>(elem.value.int_);
+      } else if (elem.type == SlotFloat) {
+        total += elem.value.float_;
+        hasFloat = true;
+      }
+    }
+    if (hasFloat) {
+      result.type = SlotFloat;
+      result.value.float_ = total;
+    } else {
+      result.type = SlotInt;
+      result.value.int_ = static_cast<ssize_t>(total);
+    }
+  } else if (method == "join") {
+    if (args.empty() || args[0].type != SlotString) {
+      CompileMessage(filename(), GetCurrentLineno(), 0, "error: arr.join() requires a string separator argument");
+      exit(EXIT_FAILURE);
+    }
+    const std::string sep(args[0].value.str_ ? args[0].value.str_ : "");
+    std::string joined;
+    for (size_t i = 0; i < elements.size(); ++i) {
+      if (i > 0) joined += sep;
+      AppendSlotStr(elements[i], joined);
+    }
+    result.type = SlotString;
+    result.value.str_ = stringPool().StoreUnique(std::move(joined));
+  } else if (method == "slice") {
+    // arr.slice(start[, end[, step]]) — functional alternative to arr[start:end:step]
+    ssize_t step = 1;
+    if (args.size() >= 3 && args[2].type == SlotInt) {
+      step = args[2].value.int_;
+    }
+    if (step == 0) {
+      CompileMessage(filename(), GetCurrentLineno(), 0, "error: slice step cannot be zero");
+      exit(EXIT_FAILURE);
+    }
+
+    ssize_t start;
+    if (args.size() >= 1 && args[0].type == SlotInt) {
+      start = args[0].value.int_;
+      if (start < 0) start += listLen;
+    } else {
+      start = step > 0 ? 0 : listLen - 1;
+    }
+    if (step > 0) {
+      if (start < 0) start = 0;
+      if (start > listLen) start = listLen;
+    } else {
+      if (start < -1) start = -1;
+      if (start >= listLen) start = listLen - 1;
+    }
+
+    ssize_t end;
+    if (args.size() >= 2 && args[1].type == SlotInt) {
+      end = args[1].value.int_;
+      if (end < 0) end += listLen;
+    } else {
+      end = step > 0 ? listLen : -1;
+    }
+    if (step > 0) {
+      if (end < 0) end = 0;
+      if (end > listLen) end = listLen;
+    } else {
+      if (end < -1) end = -1;
+      if (end > listLen) end = listLen;
+    }
+
+    Object *newObj = objectPool_.NewObject("list", 0);
+    Array *newData = objectPool_.NewArray();
+    newObj->arrayData = newData;
+
+    if (step > 0 && start < end) {
+      for (ssize_t i = start; i < end; i += step) {
+        newData->elements.emplace_back(elements[static_cast<size_t>(i)]);
+      }
+    } else if (step < 0 && start > end) {
+      for (ssize_t i = start; i > end; i += step) {
+        newData->elements.emplace_back(elements[static_cast<size_t>(i)]);
+      }
+    }
+
+    Slot lenSlot;
+    lenSlot.type = SlotInt;
+    lenSlot.value.int_ = static_cast<ssize_t>(newData->elements.size());
+    newObj->attrs["len"] = lenSlot;
+
+    result.type = SlotObject;
+    result.value.addr = newObj;
+  } else if (method == "flatten") {
+    Object *newObj = objectPool_.NewObject("list", 0);
+    Array *newData = objectPool_.NewArray();
+    newObj->arrayData = newData;
+
+    for (auto &elem : elements) {
+      if (elem.type == SlotObject) {
+        Object *subObj = static_cast<Object *>(elem.value.addr);
+        if (subObj->arrayData != nullptr) {
+          for (auto &subElem : subObj->arrayData->elements) {
+            newData->elements.emplace_back(subElem);
+          }
+        } else {
+          newData->elements.emplace_back(elem);
+        }
+      } else {
+        newData->elements.emplace_back(elem);
+      }
+    }
+
+    Slot lenSlot;
+    lenSlot.type = SlotInt;
+    lenSlot.value.int_ = static_cast<ssize_t>(newData->elements.size());
+    newObj->attrs["len"] = lenSlot;
+
+    result.type = SlotObject;
+    result.value.addr = newObj;
+  } else if (method == "unique") {
+    // Deduplicate while preserving order
+    std::unordered_set<std::string> seen;
+    Object *newObj = objectPool_.NewObject("list", 0);
+    Array *newData = objectPool_.NewArray();
+    newObj->arrayData = newData;
+
+    for (auto &elem : elements) {
+      std::string key = ToString(elem);
+      if (seen.find(key) == seen.end()) {
+        seen.insert(key);
+        newData->elements.emplace_back(elem);
+      }
+    }
+
+    Slot lenSlot;
+    lenSlot.type = SlotInt;
+    lenSlot.value.int_ = static_cast<ssize_t>(newData->elements.size());
+    newObj->attrs["len"] = lenSlot;
+
+    result.type = SlotObject;
+    result.value.addr = newObj;
+  } else if (method == "map" || method == "filter") {
+    CompileMessage(filename(), GetCurrentLineno(), 0,
+                   "error: arr." + method + "() not yet implemented");
+    exit(EXIT_FAILURE);
+  } else {
+    CompileMessage(filename(), GetCurrentLineno(), 0,
+                   "error: unknown array method '" + method + "'");
+    exit(EXIT_FAILURE);
+  }
+
+  return result;
+}
+
 // Call method on object
 // Stack order: [object, methodName, args...] with args on top
 void VM::InstCallMethod(ssize_t offset) {
@@ -2841,6 +3232,24 @@ void VM::InstCallMethod(ssize_t offset) {
     }
     CurrentStack().emplace_back(std::move(result));
     return;
+  }
+
+  // Array method dispatch
+  if (objSlot.type == SlotObject) {
+    Object *obj = static_cast<Object *>(objSlot.value.addr);
+    if (obj->arrayData != nullptr) {
+      const std::string &methodName = methodNameSlot.value.str_ ? methodNameSlot.value.str_ : "";
+      std::vector<Slot> args;
+      for (size_t i = 0; i < argsSize; ++i) {
+        args.emplace_back(*(CurrentStack().rbegin() + argsSize - 1 - i));
+      }
+      Slot result = HandleArrayMethod(obj, methodName, args);
+      for (size_t i = 0; i < argsSize + 2; ++i) {
+        CurrentStack().pop_back();
+      }
+      CurrentStack().emplace_back(std::move(result));
+      return;
+    }
   }
 
   Object *obj = objSlot.type == SlotObject ? static_cast<Object *>(objSlot.value.addr) : nullptr;

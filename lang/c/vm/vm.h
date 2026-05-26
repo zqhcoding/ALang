@@ -486,6 +486,9 @@ class VM {
   // Handle string method dispatch
   Slot HandleStringMethod(const char *str, const std::string &method, const std::vector<Slot> &args);
 
+  // Handle array/list method dispatch
+  Slot HandleArrayMethod(Object *arr, const std::string &method, const std::vector<Slot> &args);
+
   void DumpStack();
 
   bool StartGraph(const Code &code);
