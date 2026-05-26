@@ -2634,9 +2634,9 @@ Slot VM::HandleStringMethod(const char *str, const std::string &method, const st
       exit(EXIT_FAILURE);
     }
     const std::string &delim = args[0].value.str_;
-    Object *splitObj = new Object();
-    splitObj->className = "list";
-    splitObj->arrayData = new Array();
+    Object *splitObj = objectPool_.NewObject("list", 0);
+    Array *splitData = objectPool_.NewArray();
+    splitObj->arrayData = splitData;
 
     if (delim.empty()) {
       // Split by each character
@@ -2644,7 +2644,7 @@ Slot VM::HandleStringMethod(const char *str, const std::string &method, const st
         Slot elem;
         elem.type = SlotString;
         elem.value.str_ = stringPool().Intern(std::string(1, c));
-        splitObj->arrayData->elements.emplace_back(std::move(elem));
+        splitData->elements.emplace_back(std::move(elem));
       }
     } else {
       size_t pos = 0;
@@ -2654,7 +2654,7 @@ Slot VM::HandleStringMethod(const char *str, const std::string &method, const st
         Slot elem;
         elem.type = SlotString;
         elem.value.str_ = stringPool().StoreUnique(std::move(part));
-        splitObj->arrayData->elements.emplace_back(std::move(elem));
+        splitData->elements.emplace_back(std::move(elem));
         lastPos = pos + delim.size();
       }
       // Last part
@@ -2662,12 +2662,12 @@ Slot VM::HandleStringMethod(const char *str, const std::string &method, const st
       Slot elem;
       elem.type = SlotString;
       elem.value.str_ = stringPool().StoreUnique(std::move(part));
-      splitObj->arrayData->elements.emplace_back(std::move(elem));
+      splitData->elements.emplace_back(std::move(elem));
     }
 
     Slot lenSlot;
     lenSlot.type = SlotInt;
-    lenSlot.value.int_ = static_cast<ssize_t>(splitObj->arrayData->elements.size());
+    lenSlot.value.int_ = static_cast<ssize_t>(splitData->elements.size());
     splitObj->attrs["len"] = lenSlot;
 
     result.type = SlotObject;
