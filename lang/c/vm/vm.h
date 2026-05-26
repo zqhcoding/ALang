@@ -489,6 +489,10 @@ class VM {
   // Handle array/list method dispatch
   Slot HandleArrayMethod(Object *arr, const std::string &method, const std::vector<Slot> &args);
 
+  // Call a function and collect its return value (local execution loop)
+  Slot CallFunctionAndReturn(size_t codeIndex, Object *moduleObject, Object *closure,
+                              const std::vector<Slot> &callArgs);
+
   void DumpStack();
 
   bool StartGraph(const Code &code);

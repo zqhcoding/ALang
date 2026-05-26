@@ -1,8 +1,7 @@
 # Test: List/Array methods
 # Covers: append, push, pop, pop(i), insert, remove, contains, index, count,
 #         sort, reverse, clear, first, last, empty, min, max, sum, join,
-#         slice, flatten, unique, negative subscript
-# Note: map/filter not yet implemented — tested separately in error test
+#         slice, flatten, unique, map, filter, reduce, negative subscript
 
 # ===== append / push =====
 a1 = [1, 2, 3]
@@ -216,3 +215,68 @@ a34 = ["x", "y", "z"]
 a35 = [1, 2, 3]
 <: a35.contains(2)   # true
 <: a35.index(3)      # 2
+
+# ===== map =====
+function double(x) {
+  return x * 2
+}
+a36 = [1, 2, 3, 4, 5]
+r9 = a36.map(double)
+<: r9.len     # 5
+<: r9[0]      # 2
+<: r9[1]      # 4
+<: r9[4]      # 10
+
+function square(x) {
+  return x * x
+}
+a37 = [1, 2, 3]
+r10 = a37.map(square)
+<: r10[0]     # 1
+<: r10[1]     # 4
+<: r10[2]     # 9
+
+# ===== filter =====
+function isEven(x) {
+  return x % 2 == 0
+}
+a38 = [1, 2, 3, 4, 5, 6]
+r11 = a38.filter(isEven)
+<: r11.len    # 3
+<: r11[0]     # 2
+<: r11[1]     # 4
+<: r11[2]     # 6
+
+function isPositive(x) {
+  return x > 0
+}
+a39 = [-1, 2, -3, 4, 5]
+r12 = a39.filter(isPositive)
+<: r12.len    # 3
+<: r12[0]     # 2
+<: r12[1]     # 4
+<: r12[2]     # 5
+
+# ===== reduce =====
+function add(a, b) {
+  return a + b
+}
+a40 = [1, 2, 3, 4, 5]
+<: a40.reduce(add)      # 15
+
+a41 = [1, 2, 3]
+<: a41.reduce(add, 10)  # 16
+
+function multiply(a, b) {
+  return a * b
+}
+a42 = [1, 2, 3, 4]
+<: a42.reduce(multiply, 1)  # 24
+
+# ===== map/filter chaining =====
+a43 = [-1, 2, -3, 4, 5]
+r13 = a43.filter(isPositive).map(double)
+<: r13.len    # 3
+<: r13[0]     # 4
+<: r13[1]     # 8
+<: r13[2]     # 10

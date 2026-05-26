@@ -3195,16 +3195,171 @@ Slot VM::HandleArrayMethod(Object *arr, const std::string &method, const std::ve
 
     result.type = SlotObject;
     result.value.addr = newObj;
-  } else if (method == "map" || method == "filter") {
-    CompileMessage(filename(), GetCurrentLineno(), 0,
-                   "error: arr." + method + "() not yet implemented");
-    exit(EXIT_FAILURE);
+  } else if (method == "map") {
+    if (args.empty() || args[0].type != SlotFunction) {
+      CompileMessage(filename(), GetCurrentLineno(), 0, "error: arr.map() requires a function argument");
+      exit(EXIT_FAILURE);
+    }
+    size_t funcCodeIndex = args[0].value.offset;
+    Object *funcModule = static_cast<Object *>(args[0].ext.funcExt_.module_);
+    Object *funcClosure = static_cast<Object *>(args[0].ext.funcExt_.closure_);
+
+    Object *newObj = objectPool_.NewObject("list", 0);
+    Array *newData = objectPool_.NewArray();
+    newObj->arrayData = newData;
+
+    for (auto &elem : elements) {
+      std::vector<Slot> callArgs = {elem};
+      Slot mapped = CallFunctionAndReturn(funcCodeIndex, funcModule, funcClosure, callArgs);
+      newData->elements.emplace_back(std::move(mapped));
+    }
+
+    Slot lenSlot;
+    lenSlot.type = SlotInt;
+    lenSlot.value.int_ = static_cast<ssize_t>(newData->elements.size());
+    newObj->attrs["len"] = lenSlot;
+
+    result.type = SlotObject;
+    result.value.addr = newObj;
+  } else if (method == "filter") {
+    if (args.empty() || args[0].type != SlotFunction) {
+      CompileMessage(filename(), GetCurrentLineno(), 0, "error: arr.filter() requires a function argument");
+      exit(EXIT_FAILURE);
+    }
+    size_t funcCodeIndex = args[0].value.offset;
+    Object *funcModule = static_cast<Object *>(args[0].ext.funcExt_.module_);
+    Object *funcClosure = static_cast<Object *>(args[0].ext.funcExt_.closure_);
+
+    Object *newObj = objectPool_.NewObject("list", 0);
+    Array *newData = objectPool_.NewArray();
+    newObj->arrayData = newData;
+
+    for (auto &elem : elements) {
+      std::vector<Slot> callArgs = {elem};
+      Slot filtered = CallFunctionAndReturn(funcCodeIndex, funcModule, funcClosure, callArgs);
+      if (filtered.type == SlotBool && filtered.value.bool_) {
+        newData->elements.emplace_back(elem);
+      }
+    }
+
+    Slot lenSlot;
+    lenSlot.type = SlotInt;
+    lenSlot.value.int_ = static_cast<ssize_t>(newData->elements.size());
+    newObj->attrs["len"] = lenSlot;
+
+    result.type = SlotObject;
+    result.value.addr = newObj;
+  } else if (method == "reduce") {
+    if (args.empty() || args[0].type != SlotFunction) {
+      CompileMessage(filename(), GetCurrentLineno(), 0, "error: arr.reduce() requires a function argument");
+      exit(EXIT_FAILURE);
+    }
+    size_t funcCodeIndex = args[0].value.offset;
+    Object *funcModule = static_cast<Object *>(args[0].ext.funcExt_.module_);
+    Object *funcClosure = static_cast<Object *>(args[0].ext.funcExt_.closure_);
+
+    if (elements.empty()) {
+      // Return initial value if provided, or error
+      if (args.size() >= 2) {
+        result = args[1];
+      } else {
+        CompileMessage(filename(), GetCurrentLineno(), 0, "error: arr.reduce() on empty array with no initial value");
+        exit(EXIT_FAILURE);
+      }
+    } else {
+      Slot accumulator;
+      if (args.size() >= 2) {
+        accumulator = args[1];
+        for (auto &elem : elements) {
+          std::vector<Slot> callArgs = {accumulator, elem};
+          accumulator = CallFunctionAndReturn(funcCodeIndex, funcModule, funcClosure, callArgs);
+        }
+      } else {
+        accumulator = elements[0];
+        for (size_t i = 1; i < elements.size(); ++i) {
+          std::vector<Slot> callArgs = {accumulator, elements[i]};
+          accumulator = CallFunctionAndReturn(funcCodeIndex, funcModule, funcClosure, callArgs);
+        }
+      }
+      result = std::move(accumulator);
+    }
   } else {
     CompileMessage(filename(), GetCurrentLineno(), 0,
                    "error: unknown array method '" + method + "'");
     exit(EXIT_FAILURE);
   }
 
+  return result;
+}
+
+// Call a function and collect its return value using a local execution loop.
+// PushFrame for the function, execute instructions until InstReturnVal pops the frame,
+// then collect the result from the caller frame's stack.
+Slot VM::CallFunctionAndReturn(size_t codeIndex, Object *moduleObject, Object *closure,
+                                const std::vector<Slot> &callArgs) {
+  size_t savedFrameDepth = frameDepth_;
+
+  // Push a new frame for the function
+  frame_ = PushFrame(codeIndex);
+  frame_->type = CodeFunction;
+  frame_->moduleObject = moduleObject;
+  if (closure != nullptr) {
+    frame_->names = closure->attrs;
+  }
+
+  // Copy arguments into the new frame's vars
+  for (size_t i = 0; i < callArgs.size() && i < frame_->numVars; ++i) {
+    frame_->vars[i] = callArgs[i];
+  }
+  AnchorIP();
+
+  // Local execution loop: run instructions until frameDepth_ drops back
+  // to savedFrameDepth, which means the function has returned.
+  while (frameDepth_ > savedFrameDepth) {
+    frame_ = &frameStack_[frameDepth_ - 1];
+    AnchorIP();
+    while (ip_ < ipEnd_) {
+      ssize_t offset = ip_->offset;
+      int instType = ip_->inst;
+      ++ip_;
+      frame_->pc = ip_ - frame_->instsBase;
+
+      switch (instType) {
+#define INSTRUCTION(I)  \
+  case Inst_##I:        \
+    Inst##I(offset);    \
+    break;
+#include "compiler/instruction.list"
+#undef INSTRUCTION
+        case Inst_End:
+          break;
+        default:
+          LOG_ERROR << "unknown instruction in CallFunctionAndReturn: " << instType;
+          exit(EXIT_FAILURE);
+      }
+
+      // If the function returned (frameDepth_ dropped), break inner loop
+      if (frameDepth_ <= savedFrameDepth) {
+        break;
+      }
+
+      // Re-anchor if frame changed (e.g., after PushFrame or PopFrame from nested calls)
+      frame_ = &frameStack_[frameDepth_ - 1];
+      AnchorIP();
+    }
+  }
+
+  // The result was pushed onto the caller frame's stack by InstReturnVal
+  frame_ = &frameStack_[frameDepth_ - 1];
+  if (CurrentStack().empty()) {
+    CompileMessage(filename(), GetCurrentLineno(), 0, "error: function returned no value");
+    exit(EXIT_FAILURE);
+  }
+  Slot result = std::move(CurrentStack().back());
+  CurrentStack().pop_back();
+  AnchorIP();
+
+  LOG_OUT << "CallFunctionAndReturn: result = " << ToString(result);
   return result;
 }
 
