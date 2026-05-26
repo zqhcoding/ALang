@@ -7,6 +7,7 @@ function test_unary_minus() {
   x = 10
   y = -x
   <: f"  -{x} = {y}\n"
+  assert(y == -10)
   if y == -10 {
     <: "  PASS: -10 == -10\n"
   } else {
@@ -18,6 +19,7 @@ function test_unary_minus() {
   neg5 = -5
   z = -neg5
   <: f"  -(-5) = {z}\n"
+  assert(z == 5)
   if z == 5 {
     <: "  PASS: 5 == 5\n"
   } else {
@@ -27,6 +29,7 @@ function test_unary_minus() {
   sum = 10 + 20
   a = -sum
   <: f"  -(10 + 20) = {a}\n"
+  assert(a == -30)
   if a == -30 {
     <: "  PASS: -30 == -30\n"
   } else {

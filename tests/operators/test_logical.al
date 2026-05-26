@@ -26,6 +26,7 @@ function test_logical_and() {
   and6 = 5 > 3 && 5 > 10
   <: f"  5 > 3 && 5 > 10 = {and6}\n"
 
+  assert(and1 && and5)
   if and1 && and5 {
     <: "  PASS: logical and works\n"
   }
@@ -56,6 +57,7 @@ function test_logical_or() {
   or6 = (5 > 10) || (5 > 10)
   <: f"  (5 > 10) || (5 > 10) = {or6}\n"
 
+  assert(or1 && or2 && or3 && or5)
   if or1 && or2 && or3 && or5 {
     <: "  PASS: logical or works\n"
   }
@@ -86,6 +88,7 @@ function test_logical_not() {
   not6 = not not false
   <: f"  not not false = {not6}\n"
 
+  assert(not1 == false && not2 == true)
   if not1 == false && not2 == true {
     <: "  PASS: logical not works\n"
   }
@@ -106,6 +109,7 @@ function test_short_circuit_and() {
   result3 = true && true  # Should be true
   <: f"  true && true = {result3}\n"
 
+  assert(result1 == false && result2 == false && result3 == true)
   if result1 == false && result2 == false && result3 == true {
     <: "  PASS: && short-circuit works\n"
   }
@@ -125,6 +129,7 @@ function test_short_circuit_or() {
   result3 = false || true  # Should be true
   <: f"  false || true = {result3}\n"
 
+  assert(result1 && result2 && result3)
   if result1 && result2 && result3 {
     <: "  PASS: || short-circuit works\n"
   }
@@ -154,6 +159,7 @@ function test_complex_logical() {
   complex6 = not false && not false
   <: f"  not false && not false = {complex6}\n"
 
+  assert(complex1 && complex3 && complex5)
   if complex1 && complex3 && complex5 {
     <: "  PASS: complex logical works\n"
   }

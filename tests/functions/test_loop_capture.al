@@ -10,6 +10,7 @@ function test_loop_var_after_loop() {
 
   <: f"  after loop: i = {i}\n"
 
+  assert(i == 4)
   if i == 4 {
     <: "  PASS: loop variable has final value after loop\n"
   }
@@ -26,6 +27,7 @@ function test_nested_loop_vars() {
 
   <: f"  after loops: i={i}, j={j}\n"
 
+  assert(i == 2 && j == 2)
   if i == 2 && j == 2 {
     <: "  PASS: nested loop variables have final values\n"
   }
@@ -52,6 +54,7 @@ function test_closure_in_loop() {
   result = get_final_i()
   <: f"  closure defined after loop returns: {result}\n"
 
+  assert(result == 2)
   if result == 2 {
     <: "  PASS: closure captures final loop value\n"
   }

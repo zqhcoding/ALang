@@ -13,6 +13,7 @@ function test_multi_level_path() {
   <: f"  endpoints.VERSION = {endpoints.VERSION}\n"
   <: f"  endpoints.users() = {endpoints.users()}\n"
 
+  assert(endpoints.users() == "/users/v2")
   if endpoints.users() == "/users/v2" {
     <: "  PASS: multi-level path import\n"
   }

@@ -27,6 +27,7 @@ function test_basic_inheritance() {
   result = c.base_method()
   <: f"  c.base_method() = {result}\n"
 
+  assert(c.base_val == 100 && c.extra_val == 50 && result == 100)
   if c.base_val == 100 && c.extra_val == 50 && result == 100 {
     <: "  PASS: basic inheritance\n"
   }
@@ -52,6 +53,7 @@ function test_multi_level_inheritance() {
   <: f"  c.p_val = {c.p_val}\n"
   <: f"  c.c_val = {c.c_val}\n"
 
+  assert(c.gp_val == 10 && c.p_val == 20 && c.c_val == 30)
   if c.gp_val == 10 && c.p_val == 20 && c.c_val == 30 {
     <: "  PASS: multi-level inheritance\n"
   }
@@ -78,6 +80,7 @@ function test_method_override() {
   d = Derived()
   <: f"  d.compute() = {d.compute()}\n"
 
+  assert(b.compute() == 100 && d.compute() == 200)
   if b.compute() == 100 && d.compute() == 200 {
     <: "  PASS: method override\n"
   }
@@ -103,6 +106,7 @@ function test_inheritance_with_new_attrs() {
   <: f"  d.breed = {d.breed}\n"
   <: f"  d.bark_volume = {d.bark_volume}\n"
 
+  assert(d.name == "Rex" && d.breed == "Labrador" && d.bark_volume == 5)
   if d.name == "Rex" && d.breed == "Labrador" && d.bark_volume == 5 {
     <: "  PASS: inheritance adding attributes\n"
   }
@@ -140,6 +144,7 @@ function test_parent_method_call() {
 
   # d.base_method() uses Derived's implementation: 200 + 20 = 220
   # Base.base_method() uses Base's implementation with d's attribute: 200 + 10 = 210
+  assert(d.base_val == 200 && d.base_method() == 220 && d.call_parent_method() == 210)
   if d.base_val == 200 && d.base_method() == 220 && d.call_parent_method() == 210 {
     <: "  PASS: parent method call\n"
   }
@@ -193,18 +198,22 @@ function test_multiple_inheritance() {
 
   <: f"  c.combined() = {c.combined()}\n"
 
+  assert(c.a_val == 1 && c.b_val == 2 && c.c_val == 3)
   if c.a_val == 1 && c.b_val == 2 && c.c_val == 3 {
     <: "  PASS: multiple inheritance attributes\n"
   }
 
+  assert(c.method_a() == 1 && c.method_b() == 2)
   if c.method_a() == 1 && c.method_b() == 2 {
     <: "  PASS: multiple inheritance methods\n"
   }
 
+  assert(c.common() == "A")
   if c.common() == "A" {
     <: "  PASS: MRO left-to-right (A.common wins)\n"
   }
 
+  assert(c.combined() == 6)
   if c.combined() == 6 {
     <: "  PASS: combined method\n"
   }
@@ -249,10 +258,12 @@ function test_multiple_inheritance_parent_call() {
   <: f"  z.get_parent_x() = {z.get_parent_x()}\n"
   <: f"  z.get_parent_y() = {z.get_parent_y()}\n"
 
+  assert(z.x_val == 10 && z.y_val == 20 && z.z_val == 30)
   if z.x_val == 10 && z.y_val == 20 && z.z_val == 30 {
     <: "  PASS: Z inherits from X and Y\n"
   }
 
+  assert(z.get_parent_x() == 10 && z.get_parent_y() == 20)
   if z.get_parent_x() == 10 && z.get_parent_y() == 20 {
     <: "  PASS: call specific parent methods\n"
   }

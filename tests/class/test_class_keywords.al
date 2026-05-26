@@ -16,6 +16,7 @@ function test_cls_keyword() {
 
   <: f"  p.x = {p.x}, p.y = {p.y}\n"
 
+  assert(p.x == 10)
   if p.x == 10 {
     <: "  PASS: 'cls' keyword works\n"
   }
@@ -42,6 +43,7 @@ function test_cls_with_methods() {
 
   <: f"  calc.get() = {calc.get()}\n"
 
+  assert(calc.get() == 15)
   if calc.get() == 15 {
     <: "  PASS: cls with methods\n"
   }

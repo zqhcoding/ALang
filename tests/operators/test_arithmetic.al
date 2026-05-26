@@ -24,6 +24,7 @@ function test_addition() {
   chain_add = 1 + 2 + 3 + 4
   <: f"  1 + 2 + 3 + 4 = {chain_add}\n"
 
+  assert(int_add == 30)
   if int_add == 30 {
     <: "  PASS: addition works\n"
   }
@@ -52,6 +53,7 @@ function test_subtraction() {
   chain_sub = 100 - 20 - 10 - 5
   <: f"  100 - 20 - 10 - 5 = {chain_sub}\n"
 
+  assert(int_sub == 10)
   if int_sub == 10 {
     <: "  PASS: subtraction works\n"
   }
@@ -80,6 +82,7 @@ function test_multiplication() {
   chain_mul = 2 * 3 * 4
   <: f"  2 * 3 * 4 = {chain_mul}\n"
 
+  assert(int_mul == 50)
   if int_mul == 50 {
     <: "  PASS: multiplication works\n"
   }
@@ -108,6 +111,7 @@ function test_division() {
   chain_div = 100 / 10 / 2
   <: f"  100 / 10 / 2 = {chain_div}\n"
 
+  assert(int_div == 4)
   if int_div == 4 {
     <: "  PASS: division works\n"
   }
@@ -132,6 +136,7 @@ function test_modulo() {
   mod4 = 100 % 7
   <: f"  100 % 7 = {mod4}\n"
 
+  assert(mod1 == 1)
   if mod1 == 1 {
     <: "  PASS: modulo works\n"
   } else {
@@ -160,6 +165,7 @@ function test_mixed_operations() {
   prec_test = 10 + 5 * 2
   <: f"  10 + 5 * 2 = {prec_test} (precedence: 10 + (5*2) = 20)\n"
 
+  assert(mix1 == 12)
   if mix1 == 12 {
     <: "  PASS: mixed operations work\n"
   }

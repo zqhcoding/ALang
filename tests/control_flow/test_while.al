@@ -12,6 +12,7 @@ function test_basic_while() {
   }
   <: f"  final i = {i}\n"
 
+  assert(i == 5)
   if i == 5 {
     <: "  PASS: basic while loop\n"
   }
@@ -29,6 +30,7 @@ function test_while_false_condition() {
   }
   <: f"  count after false condition: {count}\n"
 
+  assert(count == 0)
   if count == 0 {
     <: "  PASS: while with false condition skipped\n"
   }
@@ -46,6 +48,7 @@ function test_while_with_accumulator() {
   }
   <: f"  sum of 1..10 = {sum}\n"
 
+  assert(sum == 55)
   if sum == 55 {
     <: "  PASS: while accumulator\n"
   }
@@ -59,6 +62,7 @@ function test_while_with_accumulator() {
   }
   <: f"  product of 1..5 = {product}\n"
 
+  assert(product == 120)
   if product == 120 {
     <: "  PASS: while product accumulator\n"
   }
@@ -79,6 +83,7 @@ function test_nested_while() {
   }
   <: f"  final outer={outer}\n"
 
+  assert(outer == 3)
   if outer == 3 {
     <: "  PASS: nested while\n"
   }
@@ -97,6 +102,7 @@ function test_nested_while() {
   <: f"  nested accumulation total = {total}\n"
 
   # Expected: 1*1+1*2+1*3 + 2*1+2*2+2*3 + 3*1+3*2+3*3 = 6+12+18 = 36
+  assert(total == 36)
   if total == 36 {
     <: "  PASS: nested while accumulation\n"
   }
@@ -115,6 +121,7 @@ function test_while_with_complex_condition() {
   }
   <: f"  final x={x}, y={y}\n"
 
+  assert(y == 5)
   if y == 5 {
     <: "  PASS: while with && condition\n"
   }
@@ -126,6 +133,7 @@ function test_while_with_complex_condition() {
   }
   <: f"  final z={z}\n"
 
+  assert(z == 0)
   if z == 0 {
     <: "  PASS: while with not condition\n"
   }
@@ -146,6 +154,7 @@ function test_while_early_exit() {
   }
   <: f"  found at n={n-1}\n"
 
+  assert(found)
   if found {
     <: "  PASS: while early exit\n"
   }
@@ -165,6 +174,7 @@ function test_infinite_while_break() {
   }
   <: f"  counter after stop: {counter}\n"
 
+  assert(counter == 5)
   if counter == 5 {
     <: "  PASS: while with manual exit\n"
   }

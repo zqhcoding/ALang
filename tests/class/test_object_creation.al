@@ -24,6 +24,7 @@ function test_new_object_with_defaults() {
   d = Defaults()
   <: f"  d.a = {d.a}, d.b = {d.b}, d.c = {d.c}\n"
 
+  assert(d.a == 10 && d.b == 20 && d.c == 30)
   if d.a == 10 && d.b == 20 && d.c == 30 {
     <: "  PASS: object with defaults\n"
   }

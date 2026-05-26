@@ -19,6 +19,7 @@ function test_continue_in_while() {
   <: f"  final count={count}\n"
 
   # 5 odd numbers in 1..10
+  assert(count == 5)
   if count == 5 {
     <: "  PASS: continue skips iteration in while\n"
   }
@@ -43,6 +44,7 @@ function test_continue_skip_specific() {
   <: f"  final sum={sum}\n"
 
   # 1+2+4+5 = 12
+  assert(sum == 12 && skipped)
   if sum == 12 && skipped {
     <: "  PASS: continue skip specific value\n"
   }
@@ -72,6 +74,7 @@ function test_continue_in_nested_while() {
   <: f"  outer_sum={outer_sum}\n"
 
   # inner_sum = 1+2+4+5 = 12 each time, outer_sum = 12*3 = 36
+  assert(outer_sum == 36)
   if outer_sum == 36 {
     <: "  PASS: continue in nested while\n"
   }
@@ -106,6 +109,7 @@ function test_continue_vs_break() {
 
   # continue: 1+2+4+5 = 12
   # break: 1+2 = 3
+  assert(cont_sum == 12 && break_sum == 3)
   if cont_sum == 12 && break_sum == 3 {
     <: "  PASS: continue vs break difference\n"
   }
@@ -129,6 +133,7 @@ function test_continue_in_for() {
   <: f"  filtered_sum={filtered_sum}, skipped={skipped_count}\n"
 
   # 10+20+40+50 = 120
+  assert(filtered_sum == 120 && skipped_count == 1)
   if filtered_sum == 120 && skipped_count == 1 {
     <: "  PASS: continue in for loop\n"
   }
@@ -153,6 +158,7 @@ function test_continue_filter_pattern() {
   <: f"  result_sum={result_sum}\n"
 
   # 35+45+55 = 135
+  assert(result_sum == 135)
   if result_sum == 135 {
     <: "  PASS: continue filter pattern\n"
   }
@@ -174,6 +180,7 @@ function test_continue_at_end() {
   }
   <: f"  count={count}\n"
 
+  assert(count == 3)
   if count == 3 {
     <: "  PASS: continue at end\n"
   }

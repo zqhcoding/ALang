@@ -15,6 +15,7 @@ function test_nested_basic() {
   <: f"  outer(10) = {result}\n"
 
   # inner(20) = 20 + 10 = 30
+  assert(result == 30)
   if result == 30 {
     <: "  PASS: basic nested function\n"
   }
@@ -39,6 +40,7 @@ function test_nested_multiple() {
   <: f"  wrapper(10) = {r}\n"
 
   # multiply3(10) = 30, add5(30) = 35
+  assert(r == 35)
   if r == 35 {
     <: "  PASS: multiple nested functions\n"
   }
@@ -64,6 +66,7 @@ function test_deep_nesting() {
   <: f"  level1(1) = {r}\n"
 
   # level2(2), level3(3), level4(4) = 1+2+3+4 = 10
+  assert(r == 10)
   if r == 10 {
     <: "  PASS: deep nesting\n"
   }
@@ -107,6 +110,7 @@ function test_nested_with_params() {
   <: f"  process((1,2,3)) = {t}\n"
 
   # transform each with factor 2: 2+4+6 = 12
+  assert(t == 12)
   if t == 12 {
     <: "  PASS: nested with own params\n"
   }
@@ -151,6 +155,7 @@ function test_nested_recursion() {
   f = outer_factorial(5)
   <: f"  outer_factorial(5) = {f}\n"
 
+  assert(f == 120)
   if f == 120 {
     <: "  PASS: nested recursion\n"
   }

@@ -112,6 +112,7 @@ function test_chain_in_expression() {
 
   <: f"  result = \"{result}\"\n"
 
+  assert(result == "abc")
   if result == "abc" {
     <: "  PASS: chain in expression\n"
   }

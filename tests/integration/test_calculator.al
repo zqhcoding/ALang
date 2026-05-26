@@ -53,6 +53,7 @@ function test_basic_operations() {
   calc.reset().add(10).multiply(2).subtract(5)
   calc.show()
 
+  assert(calc.get() == 15)
   if calc.get() == 15 {
     <: "  PASS: basic operations\n"
   }
@@ -82,6 +83,7 @@ function test_expression_parser() {
   result = eval_expr(10, 5, 3)
   <: f"  (10 + 5) * 3 - 10 / 5 = {result}\n"
 
+  assert(result == 43)
   if result == 43 {
     <: "  PASS: expression parser\n"
   }
@@ -149,6 +151,7 @@ function test_formula_evaluation() {
   <: f"  formula(3) = {formula(3)}\n"
   <: f"  formula(5) = {formula(5)}\n"
 
+  assert(formula(3) == 16)
   if formula(3) == 16 {
     <: "  PASS: formula evaluation\n"
   }

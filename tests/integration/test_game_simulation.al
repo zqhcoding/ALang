@@ -117,6 +117,7 @@ function test_player_damage() {
   hero.take_damage(30)
   hero.status()
 
+  assert(hero.health == 70)
   if hero.health == 70 {
     <: "  PASS: player damage\n"
   }
@@ -131,6 +132,7 @@ function test_player_healing() {
   hero.heal(20)
   hero.status()
 
+  assert(hero.health == 70)
   if hero.health == 70 {
     <: "  PASS: player healing\n"
   }
@@ -146,6 +148,7 @@ function test_level_up() {
   hero.gain_xp(100)
   hero.status()
 
+  assert(hero.level == 2)
   if hero.level == 2 {
     <: "  PASS: level up\n"
   }
@@ -205,6 +208,7 @@ function test_gold_system() {
   hero.gain_gold(25)
   <: f"  total gold: {hero.gold}\n"
 
+  assert(hero.gold == 75)
   if hero.gold == 75 {
     <: "  PASS: gold system\n"
   }

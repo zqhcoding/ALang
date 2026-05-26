@@ -8,6 +8,7 @@ function test_basic_fstring() {
   str = f"x = {x}"
   <: f"  \"{str}\"\n"
 
+  assert(str == "x = 10")
   if str == "x = 10" {
     <: "  PASS: basic f-string\n"
   }
@@ -23,6 +24,7 @@ function test_multiple_variables() {
   str = f"a={a}, b={b}, c={c}"
   <: f"  \"{str}\"\n"
 
+  assert(str == "a=1, b=2, c=3")
   if str == "a=1, b=2, c=3" {
     <: "  PASS: multiple variables\n"
   }
@@ -40,6 +42,7 @@ function test_expression_in_fstring() {
   str2 = f"x * y = {x * y}"
   <: f"  \"{str2}\"\n"
 
+  assert(str == "x + y = 15" && str2 == "x * y = 50")
   if str == "x + y = 15" && str2 == "x * y = 50" {
     <: "  PASS: expression in f-string\n"
   }
@@ -54,6 +57,7 @@ function test_complex_expression() {
   str = f"(a + b) * 2 = {(a + b) * 2}"
   <: f"  \"{str}\"\n"
 
+  assert(str == "(a + b) * 2 = 30")
   if str == "(a + b) * 2 = 30" {
     <: "  PASS: complex expression\n"
   }
@@ -70,6 +74,7 @@ function test_nested_fstring() {
   str2 = f"arr[1] + arr[2] = {arr[1] + arr[2]}"
   <: f"  \"{str2}\"\n"
 
+  assert(str == "arr[0] = 1" && str2 == "arr[1] + arr[2] = 5")
   if str == "arr[0] = 1" && str2 == "arr[1] + arr[2] = 5" {
     <: "  PASS: nested expression\n"
   }
@@ -96,6 +101,7 @@ function test_fstring_string_variable() {
   str = f"hello {name}"
   <: f"  \"{str}\"\n"
 
+  assert(str == "hello world")
   if str == "hello world" {
     <: "  PASS: string variable\n"
   }
@@ -136,6 +142,7 @@ function test_empty_fstring() {
   str = f"plain text"
   <: f"  \"{str}\"\n"
 
+  assert(str == "plain text")
   if str == "plain text" {
     <: "  PASS: empty f-string\n"
   }
@@ -149,6 +156,7 @@ function test_adjacent_interpolations() {
   str = f"{a}{b}"
   <: f"  \"{str}\"\n"
 
+  assert(str == "12")
   if str == "12" {
     <: "  PASS: adjacent interpolations\n"
   }

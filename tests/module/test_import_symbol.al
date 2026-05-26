@@ -89,6 +89,7 @@ function test_import_symbol_vs_namespace() {
   <: f"  imported PI = {PI}\n"
   <: f"  namespace PI = {module_test_a.PI}\n"
 
+  assert(PI == module_test_a.PI)
   if PI == module_test_a.PI {
     <: "  PASS: symbol vs namespace\n"
   }

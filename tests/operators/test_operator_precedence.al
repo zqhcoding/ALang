@@ -24,6 +24,7 @@ function test_arithmetic_precedence() {
   prec6 = 100 / 10 * 5
   <: f"  100 / 10 * 5 = {prec6} (expected 50, left-to-right)\n"
 
+  assert(prec1 == 20 && prec2 == 0 && prec3 == 14)
   if prec1 == 20 && prec2 == 0 && prec3 == 14 {
     <: "  PASS: arithmetic precedence works\n"
   }
@@ -42,6 +43,7 @@ function test_comparison_precedence() {
   cmp3 = 3 * 3 == 9
   <: f"  3 * 3 == 9 = {cmp3} (9 == 9 = true)\n"
 
+  assert(cmp1 && cmp3)
   if cmp1 && cmp3 {
     <: "  PASS: comparison precedence works\n"
   }
@@ -67,6 +69,7 @@ function test_logical_precedence() {
   log5 = not true || false
   <: f"  not true || false = {log5} (false || false = false)\n"
 
+  assert(log1 && log2 && log4)
   if log1 && log2 && log4 {
     <: "  PASS: logical precedence works\n"
   }
@@ -96,6 +99,7 @@ function test_parentheses_override() {
   paren6 = ((10 + 5) * 2) - 5
   <: f"  ((10 + 5) * 2) - 5 = {paren6} (expected 25)\n"
 
+  assert(paren1 == 30 && paren2 == 10 && paren4 == false)
   if paren1 == 30 && paren2 == 10 && paren4 == false {
     <: "  PASS: parentheses override works\n"
   }
@@ -118,6 +122,7 @@ function test_mixed_precedence() {
   complex = 2 + 3 * 4 > 10 && 5 - 1 < 10 || false
   <: f"  2 + 3 * 4 > 10 && 5 - 1 < 10 || false = {complex}\n"
 
+  assert(mix1 && mix2 && mix3)
   if mix1 && mix2 && mix3 {
     <: "  PASS: mixed precedence works\n"
   }

@@ -9,6 +9,7 @@ function test_empty_array() {
   <: f"  empty = {empty}\n"
   <: f"  empty.len = {empty.len}\n"
 
+  assert(empty.len == 0)
   if empty.len == 0 {
     <: "  PASS: empty array\n"
   }
@@ -26,6 +27,7 @@ function test_empty_array_iteration() {
 
   <: f"  iterations over empty: {count}\n"
 
+  assert(count == 0)
   if count == 0 {
     <: "  PASS: empty array iteration\n"
   }
@@ -40,6 +42,7 @@ function test_empty_array_methods() {
   # These methods should work or return empty/false
   <: f"  empty array is empty\n"
 
+  assert(empty.len == 0)
   if empty.len == 0 {
     <: "  PASS: empty array properties\n"
   }
@@ -52,6 +55,7 @@ function test_empty_vs_none() {
   <: f"  empty.len = {empty.len}\n"
 
   # Empty is valid, not undefined
+  assert(empty.len == 0)
   if empty.len == 0 {
     <: "  PASS: empty is valid\n"
   }
@@ -70,6 +74,7 @@ function test_empty_array_as_param() {
   result = process([])
   <: f"  process([]) = \"{result}\"\n"
 
+  assert(result == "empty")
   if result == "empty" {
     <: "  PASS: empty array as param\n"
   }
@@ -80,6 +85,7 @@ function test_empty_array_condition() {
 
   empty = []
 
+  assert(empty.len == 0)
   if empty.len == 0 {
     <: "  PASS: empty array condition\n"
   } else {

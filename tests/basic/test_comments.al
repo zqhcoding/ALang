@@ -20,6 +20,7 @@ function test_hash_comments() {
   z = x + y  # Sum of x and y
   <: f"  z = {z}\n"
 
+  assert(z == 30)
   if z == 30 {
     <: "  PASS: # comments work\n"
   }
@@ -42,6 +43,7 @@ function test_double_slash_comments() {
   c = a * b  // Product
   <: f"  c = {c}\n"
 
+  assert(c == 50)
   if c == 50 {
     <: "  PASS: // comments work\n"
   }
@@ -62,6 +64,7 @@ function test_mixed_comments() {
 
   <: f"  val3 = {val3}\n"
 
+  assert(val3 == 3)
   if val3 == 3 {
     <: "  PASS: mixed comments work\n"
   }

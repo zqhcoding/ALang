@@ -18,6 +18,7 @@ function test_paren_initializer() {
 
   <: f"  name={cfg.name}, debug={cfg.debug}, level={cfg.level}\n"
 
+  assert(cfg.name == "production" && cfg.debug == false && cfg.level == 3)
   if cfg.name == "production" && cfg.debug == false && cfg.level == 3 {
     <: "  PASS: paren initializer\n"
   }
@@ -38,6 +39,7 @@ function test_initializer_with_comma() {
   <: f"  p1: ({p1.x}, {p1.y})\n"
   <: f"  p2: ({p2.x}, {p2.y})\n"
 
+  assert(p1.x == 10 && p1.y == 20 && p2.x == 10 && p2.y == 20)
   if p1.x == 10 && p1.y == 20 && p2.x == 10 && p2.y == 20 {
     <: "  PASS: initializer with commas\n"
   }
@@ -61,6 +63,7 @@ function test_partial_initializer() {
 
   <: f"  theme={s.theme}, lang={s.lang}, debug={s.debug}, timeout={s.timeout}\n"
 
+  assert(s.theme == "dark" && s.lang == "zh" && s.debug == false && s.timeout == 30)
   if s.theme == "dark" && s.lang == "zh" && s.debug == false && s.timeout == 30 {
     <: "  PASS: partial initializer preserves defaults\n"
   }
@@ -86,6 +89,7 @@ function test_initializer_with_expressions() {
 
   <: f"  min={b.min}, max={b.max}, step={b.step}\n"
 
+  assert(b.min == 40 && b.max == 100 && b.step == 5)
   if b.min == 40 && b.max == 100 && b.step == 5 {
     <: "  PASS: initializer with expressions\n"
   }
@@ -117,6 +121,7 @@ function test_nested_initializer() {
 
   <: f"  name={u.name}, age={u.age}, email={u.contact.email}, phone={u.contact.phone}\n"
 
+  assert(u.name == "Bob" && u.age == 25 && u.contact.email == "bob@example.com" && u.contact.phone == "123-456")
   if u.name == "Bob" && u.age == 25 && u.contact.email == "bob@example.com" && u.contact.phone == "123-456" {
     <: "  PASS: nested initializer\n"
   }
@@ -140,6 +145,7 @@ function test_initializer_in_function() {
   r = make_record(42, "test")
   <: f"  Record(id={r.id}, value={r.value})\n"
 
+  assert(r.id == 42 && r.value == "test")
   if r.id == 42 && r.value == "test" {
     <: "  PASS: initializer in function\n"
   }

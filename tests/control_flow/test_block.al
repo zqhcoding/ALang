@@ -30,6 +30,7 @@ function test_block_variable_scope() {
 
   <: f"  after block: outer_var={outer_var}\n"
 
+  assert(outer_var == 150)
   if outer_var == 150 {
     <: "  PASS: block can modify outer variable\n"
   }
@@ -80,6 +81,7 @@ function test_block_with_control_flow() {
     }
     <: f"  block + while: sum={sum}\n"
 
+    assert(sum == 15)
     if sum == 15 {
       <: "  PASS: block with control flow\n"
     }
@@ -101,6 +103,7 @@ function test_block_after_condition() {
     <: f"  block_val={block_val}\n"
   }
 
+  assert(val == 10)
   if val == 10 {
     <: "  PASS: block after condition\n"
   }
@@ -128,6 +131,7 @@ function test_block_sequence() {
 
   <: f"  total={total}\n"
 
+  assert(total == 60)
   if total == 60 {
     <: "  PASS: sequence of blocks\n"
   }

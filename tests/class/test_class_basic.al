@@ -12,6 +12,7 @@ function test_simple_class() {
   p = Point()
   <: f"  p.x = {p.x}, p.y = {p.y}\n"
 
+  assert(p.x == 0 && p.y == 0)
   if p.x == 0 && p.y == 0 {
     <: "  PASS: simple class with defaults\n"
   }
@@ -27,6 +28,7 @@ function test_class_with_init() {
   c = Counter()
   <: f"  c.count = {c.count}\n"
 
+  assert(c.count == 10)
   if c.count == 10 {
     <: "  PASS: class with initial values\n"
   }
@@ -49,6 +51,7 @@ function test_class_multiple_objects() {
   <: f"  b1.width = {b1.width}\n"
   <: f"  b2.width = {b2.width}\n"
 
+  assert(b1.width != b2.width)
   if b1.width != b2.width {
     <: "  PASS: multiple objects independent\n"
   }
@@ -68,6 +71,7 @@ function test_class_attribute_access() {
 
   <: f"  name: {p.name}, age: {p.age}\n"
 
+  assert(p.name == "Alice" && p.age == 25)
   if p.name == "Alice" && p.age == 25 {
     <: "  PASS: attribute access\n"
   }
@@ -90,6 +94,7 @@ function test_class_nested_objects() {
 
   <: f"  o.inner.value = {o.inner.value}\n"
 
+  assert(o.inner.value == 100)
   if o.inner.value == 100 {
     <: "  PASS: nested objects\n"
   }
@@ -112,6 +117,7 @@ function test_class_in_array() {
   <: f"  items[0].id = {items[0].id}\n"
   <: f"  items[1].id = {items[1].id}\n"
 
+  assert(items[0].id == 1)
   if items[0].id == 1 {
     <: "  PASS: objects in array\n"
   }
@@ -134,6 +140,7 @@ function test_class_as_param() {
   result = process_data(data)
   <: f"  process_data(data) = {result}\n"
 
+  assert(result == 50)
   if result == 50 {
     <: "  PASS: object as param\n"
   }

@@ -22,6 +22,7 @@ function test_basic_method() {
 
   <: f"  calc.get() = {calc.get()}\n"
 
+  assert(calc.get() == 30)
   if calc.get() == 30 {
     <: "  PASS: basic method\n"
   }
@@ -44,6 +45,7 @@ function test_method_with_return() {
   <: f"  square(5) = {m.square(5)}\n"
   <: f"  cube(3) = {m.cube(3)}\n"
 
+  assert(m.square(5) == 25 && m.cube(3) == 27)
   if m.square(5) == 25 && m.cube(3) == 27 {
     <: "  PASS: method with return\n"
   }
@@ -71,6 +73,7 @@ function test_this_keyword() {
 
   <: f"  c.get() = {c.get()}\n"
 
+  assert(c.get() == 3)
   if c.get() == 3 {
     <: "  PASS: this keyword\n"
   }
@@ -96,6 +99,7 @@ function test_self_keyword() {
 
   <: f"  v.show() = {v.show()}\n"
 
+  assert(v.show() == 200)
   if v.show() == 200 {
     <: "  PASS: self keyword alias\n"
   }
@@ -121,6 +125,7 @@ function test_method_with_param() {
 
   <: f"  add_to_base(50) = {adder.add_to_base(50)}\n"
 
+  assert(adder.add_to_base(50) == 150)
   if adder.add_to_base(50) == 150 {
     <: "  PASS: method with param\n"
   }

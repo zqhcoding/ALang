@@ -40,6 +40,7 @@ function test_fib_small() {
   fib10 = fibonacci_recursive(10)
   <: f"  fib(10) = {fib10}\n"
 
+  assert(fib0 == 0 && fib1 == 1 && fib5 == 5 && fib10 == 55)
   if fib0 == 0 && fib1 == 1 && fib5 == 5 && fib10 == 55 {
     <: "  PASS: small Fibonacci values\n"
   }
@@ -55,6 +56,7 @@ function test_fib_iterative_vs_recursive() {
   <: f"  fib({n}) recursive = {rec}\n"
   <: f"  fib({n}) iterative = {itr}\n"
 
+  assert(rec == itr)
   if rec == itr {
     <: "  PASS: recursive == iterative\n"
   }
@@ -86,6 +88,7 @@ function test_fib_performance() {
   result = fibonacci_iterative(n)
   <: f"  fib(20) = {result}\n"
 
+  assert(result == 6765)
   if result == 6765 {
     <: "  PASS: fib(20) correct\n"
   }
@@ -108,6 +111,7 @@ function test_fib_memoization() {
   result = fib_memo(9)
   <: f"  fib_memo(9) = {result}\n"
 
+  assert(result == 34)
   if result == 34 {
     <: "  PASS: memoization pattern\n"
   }
@@ -133,6 +137,7 @@ function test_fib_in_class() {
   r = fib_calc.calc(15)
   <: f"  class fib(15) = {r}\n"
 
+  assert(r == 610)
   if r == 610 {
     <: "  PASS: Fibonacci in class\n"
   }

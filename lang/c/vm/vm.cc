@@ -617,6 +617,10 @@ void VM::InstLoadIntrin(ssize_t offset) {
       intrinSlot.value.intr = intrinsic::IntrinsicType_print;
       break;
     }
+    case intrinsic::IntrinsicType_assert: {
+      intrinSlot.value.intr = intrinsic::IntrinsicType_assert;
+      break;
+    }
     default:
       break;
   }
@@ -1435,6 +1439,14 @@ void VM::InstCallIntrin(ssize_t offset) {
       // Print the value.
       const auto &slot = CurrentStack().back();
       std::cout << ToString(slot);
+      break;
+    }
+    case intrinsic::IntrinsicType_assert: {
+      const auto &cond = CurrentStack().back();
+      if (cond.type != SlotBool || !cond.value.bool_) {
+        CompileMessage(LineString(), "error: assertion failed");
+        exit(EXIT_FAILURE);
+      }
       break;
     }
     default:

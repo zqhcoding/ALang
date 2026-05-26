@@ -14,6 +14,7 @@ function test_basic_nested_array() {
   <: f"  matrix[0] = {row0}\n"
   <: f"  matrix[0][1] = {matrix[0][1]}\n"
 
+  assert(matrix[0][1] == 2)
   if matrix[0][1] == 2 {
     <: "  PASS: basic nested array\n"
   }
@@ -34,6 +35,7 @@ function test_3x3_matrix() {
   sum_row0 = grid[0][0] + grid[0][1] + grid[0][2]
   <: f"  sum row 0 = {sum_row0}\n"
 
+  assert(center == 5 && sum_row0 == 6)
   if center == 5 && sum_row0 == 6 {
     <: "  PASS: 3x3 matrix\n"
   }
@@ -52,6 +54,7 @@ function test_nested_iteration() {
   }
   <: f"  total sum = {total}\n"
 
+  assert(total == 10)
   if total == 10 {
     <: "  PASS: nested iteration\n"
   }
@@ -86,6 +89,7 @@ function test_nested_column_extract() {
   }
   <: f"  column sum = {col_sum}\n"
 
+  assert(col_sum == 60)
   if col_sum == 60 {
     <: "  PASS: column extract\n"
   }
@@ -102,6 +106,7 @@ function test_nested_assignment() {
 
   <: f"  matrix after assign = {matrix}\n"
 
+  assert(matrix[0][0] == 1 && matrix[1][1] == 4)
   if matrix[0][0] == 1 && matrix[1][1] == 4 {
     <: "  PASS: nested assignment\n"
   }
@@ -118,6 +123,7 @@ function test_triple_nesting() {
   <: f"  cube[0][0] = {cube[0][0]}\n"
   <: f"  cube[0][0][1] = {cube[0][0][1]}\n"
 
+  assert(cube[0][0][1] == 2)
   if cube[0][0][1] == 2 {
     <: "  PASS: triple nesting\n"
   }
@@ -140,6 +146,7 @@ function test_nested_as_function_param() {
   sum = sum_matrix(m)
   <: f"  sum_matrix([[1,2],[3,4]]) = {sum}\n"
 
+  assert(sum == 10)
   if sum == 10 {
     <: "  PASS: nested as param\n"
   }

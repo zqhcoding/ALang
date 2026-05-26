@@ -24,6 +24,7 @@ function test_string_return() {
   msg = make_msg("Error", "not found")
   <: f"  \"{msg}\"\n"
 
+  assert(msg == "Error: not found")
   if msg == "Error: not found" {
     <: "  PASS: string return\n"
   }
@@ -60,6 +61,7 @@ function test_string_array_param() {
   combined = concat_all(arr)
   <: f"  combined = \"{combined}\"\n"
 
+  assert(combined == "abc")
   if combined == "abc" {
     <: "  PASS: string array param\n"
   }

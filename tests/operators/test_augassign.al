@@ -19,6 +19,7 @@ function test_add_assign() {
   z += 5 * 2
   <: f"  z=10, z+=5*2 => z = {z}\n"
 
+  assert(x == 15)
   if x == 15 {
     <: "  PASS: += works\n"
   }
@@ -42,6 +43,7 @@ function test_sub_assign() {
   c -= 10 + 5
   <: f"  c=50, c-=10+5 => c = {c}\n"
 
+  assert(a == 15)
   if a == 15 {
     <: "  PASS: -= works\n"
   }
@@ -65,6 +67,7 @@ function test_mul_assign() {
   o *= 3 - 1
   <: f"  o=10, o*=3-1 => o = {o}\n"
 
+  assert(m == 20)
   if m == 20 {
     <: "  PASS: *= works\n"
   }
@@ -88,6 +91,7 @@ function test_div_assign() {
   f /= 5 * 2
   <: f"  f=100, f/=5*2 => f = {f}\n"
 
+  assert(d == 5)
   if d == 5 {
     <: "  PASS: /= works\n"
   }
@@ -111,6 +115,7 @@ function test_mod_assign() {
   t %= 7 + 3
   <: f"  t=25, t%=7+3 => t = {t}\n"
 
+  assert(r == 2)
   if r == 2 {
     <: "  PASS: %= works\n"
   } else {
@@ -137,6 +142,7 @@ function test_chained_augassign() {
   <: f"  val /= 10 => {val}\n"
 
   # Expected: 100+10-5=105, *2=210, /10=21
+  assert(val == 21)
   if val == 21 {
     <: "  PASS: chained augmented assignment works\n"
   }
@@ -161,6 +167,7 @@ function test_augassign_in_loop() {
   }
   <: f"  product of 1..4 = {product}\n"
 
+  assert(sum == 15 && product == 24)
   if sum == 15 && product == 24 {
     <: "  PASS: augmented assignment in loop works\n"
   }

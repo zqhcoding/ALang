@@ -14,6 +14,7 @@ function test_int_annotation() {
   sum = x + y
   <: f"  sum = {sum}\n"
 
+  assert(sum == 30)
   if sum == 30 {
     <: "  PASS: int annotation works\n"
   }
@@ -32,6 +33,7 @@ function test_float_annotation() {
   diff = f1 - f2
   <: f"  diff = {diff}\n"
 
+  assert(diff > 0)
   if diff > 0 {
     <: "  PASS: float annotation works\n"
   }
@@ -47,6 +49,7 @@ function test_annotation_with_expression() {
   expr_float = 1.5 + 2.5 : float
   <: f"  expr_float = 1.5 + 2.5 : float => {expr_float}\n"
 
+  assert(expr_val == 50)
   if expr_val == 50 {
     <: "  PASS: annotation with expression works\n"
   }
@@ -62,6 +65,7 @@ function test_annotation_in_function() {
   result = annotated_params(5, 10)
   <: f"  annotated_params(5, 10) = {result}\n"
 
+  assert(result == 15)
   if result == 15 {
     <: "  PASS: annotation in function works\n"
   }

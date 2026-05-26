@@ -12,6 +12,7 @@ function test_parent_directory_import() {
   <: f"  child.get_parent_pi() = {child.get_parent_pi()}\n"
   <: f"  child.call_parent_add(3, 4) = {child.call_parent_add(3, 4)}\n"
 
+  assert(child.get_parent_pi() == 3.14159 && child.call_parent_add(3, 4) == 7)
   if child.get_parent_pi() == 3.14159 && child.call_parent_add(3, 4) == 7 {
     <: "  PASS: parent directory import\n"
   }

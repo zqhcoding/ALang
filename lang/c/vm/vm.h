@@ -17,6 +17,7 @@
 #ifndef __VM_VM_H__
 #define __VM_VM_H__
 
+#include <deque>
 #include <iomanip>
 #include <limits>
 #include <memory>
@@ -324,7 +325,7 @@ class StringPool {
 
  private:
   std::unordered_set<std::string> stringPool_;  // Deduplicated strings (constants, identifiers)
-  std::vector<std::string> runtimeStrings_;     // Unique runtime strings (no dedup needed)
+  std::deque<std::string> runtimeStrings_;     // Unique runtime strings (no dedup needed, deque for pointer stability)
 };
 
 class ObjectPool {

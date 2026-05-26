@@ -70,6 +70,7 @@ function test_find_max_min() {
   min = find_min(arr)
   <: f"  min = {min}\n"
 
+  assert(max == 80 && min == 10)
   if max == 80 && min == 10 {
     <: "  PASS: find max/min\n"
   }
@@ -100,6 +101,7 @@ function test_array_stats() {
   avg = average(arr)
   <: f"  average = {avg}\n"
 
+  assert(total == 150 && avg == 30)
   if total == 150 && avg == 30 {
     <: "  PASS: array stats\n"
   }
@@ -125,6 +127,7 @@ function test_is_sorted() {
   <: f"  (1,2,3,4,5) sorted: {is_sorted(sorted)}\n"
   <: f"  (5,3,1,4,2) sorted: {is_sorted(unsorted)}\n"
 
+  assert(is_sorted(sorted) && not is_sorted(unsorted))
   if is_sorted(sorted) && not is_sorted(unsorted) {
     <: "  PASS: is_sorted\n"
   }
@@ -171,6 +174,7 @@ function test_count_occurrences() {
   count = count_occurrences(arr, 2)
   <: f"  count of 2 = {count}\n"
 
+  assert(count == 4)
   if count == 4 {
     <: "  PASS: count occurrences\n"
   }

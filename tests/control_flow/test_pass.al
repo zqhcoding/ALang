@@ -31,6 +31,7 @@ function test_pass_in_while() {
   }
   <: f"  count={count}\n"
 
+  assert(count == 5)
   if count == 5 {
     <: "  PASS: pass in while\n"
   }

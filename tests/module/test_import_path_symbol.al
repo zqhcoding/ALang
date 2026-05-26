@@ -10,6 +10,7 @@ function test_path_symbol_import() {
   <: f"  PI = {PI}\n"
   <: f"  add_func(2, 3) = {add_func(2, 3)}\n"
 
+  assert(PI == 3.14159 && add_func(2, 3) == 5)
   if PI == 3.14159 && add_func(2, 3) == 5 {
     <: "  PASS: path + symbol import\n"
   }

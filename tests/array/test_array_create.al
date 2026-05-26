@@ -9,6 +9,7 @@ function test_basic_array() {
   <: f"  int_arr = {int_arr}\n"
   <: f"  int_arr.len = {int_arr.len}\n"
 
+  assert(int_arr.len == 5)
   if int_arr.len == 5 {
     <: "  PASS: basic integer array\n"
   }
@@ -22,6 +23,7 @@ function test_single_element() {
   <: f"  single = {single}\n"
   <: f"  single.len = {single.len}\n"
 
+  assert(single.len == 1)
   if single.len == 1 {
     <: "  PASS: single element array\n"
   }
@@ -41,6 +43,7 @@ function test_large_array() {
   }
   <: f"  sum of large = {sum}\n"
 
+  assert(sum == 210)
   if sum == 210 {
     <: "  PASS: large array\n"
   }
@@ -58,6 +61,7 @@ function test_variable_elements() {
   <: f"  var_arr = {var_arr}\n"
   <: f"  var_arr[3] = {var_arr[3]}\n"
 
+  assert(var_arr[3] == 30)
   if var_arr[3] == 30 {
     <: "  PASS: variable elements\n"
   }
@@ -73,6 +77,7 @@ function test_expression_elements() {
   <: f"  expr_arr[0] = {expr_arr[0]}\n"
   <: f"  expr_arr[1] = {expr_arr[1]}\n"
 
+  assert(expr_arr[0] == 2 && expr_arr[1] == 4)
   if expr_arr[0] == 2 && expr_arr[1] == 4 {
     <: "  PASS: expression elements\n"
   }
@@ -89,6 +94,7 @@ function test_array_from_function() {
   result_arr = make_array(5)
   <: f"  make_array(5) = {result_arr}\n"
 
+  assert(result_arr[2] == 15)
   if result_arr[2] == 15 {
     <: "  PASS: array from function\n"
   }
@@ -104,6 +110,7 @@ function test_array_in_expression() {
   val = arr1[0] + arr2[0]
   <: f"  arr1[0] + arr2[0] = {val}\n"
 
+  assert(val == 11)
   if val == 11 {
     <: "  PASS: array in expression\n"
   }
@@ -114,6 +121,7 @@ function test_array_comparison() {
 
   arr = [5, 10, 15]
 
+  assert(arr[0] < arr[1] && arr[1] < arr[2])
   if arr[0] < arr[1] && arr[1] < arr[2] {
     <: "  PASS: array element comparison\n"
   }

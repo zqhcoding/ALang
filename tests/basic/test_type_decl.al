@@ -8,6 +8,7 @@ function test_type_decl_basic() {
   <: "  a = "
   <: a
   <: "\n"
+  assert(a == 10)
   if a == 10 {
     <: "  PASS: basic type declaration\n"
   }
@@ -39,6 +40,7 @@ function test_type_decl_in_function() {
   <: "  inner() = "
   <: result
   <: "\n"
+  assert(result == 100)
   if result == 100 {
     <: "  PASS: type declaration in function\n"
   }
@@ -53,6 +55,7 @@ function test_type_decl_reassign() {
   <: "  counter = "
   <: counter
   <: "\n"
+  assert(counter == 2)
   if counter == 2 {
     <: "  PASS: reassign declared variable\n"
   }

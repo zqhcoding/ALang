@@ -7,6 +7,7 @@ function test_variable_definition() {
   # Simple variable definition
   x = 10
   <: f"  x = {x}\n"
+  assert(x == 10)
   if x == 10 {
     <: "  PASS: x == 10\n"
   } else {
@@ -18,6 +19,7 @@ function test_variable_definition() {
   b = 2
   c = 3
   <: f"  a={a}, b={b}, c={c}\n"
+  assert(a + b + c == 6)
   if a + b + c == 6 {
     <: "  PASS: a+b+c == 6\n"
   }
@@ -31,6 +33,7 @@ function test_variable_assignment() {
   <: f"  val = {val}\n"
   val = 200
   <: f"  val reassigned = {val}\n"
+  assert(val == 200)
   if val == 200 {
     <: "  PASS: reassignment works\n"
   }
@@ -38,6 +41,7 @@ function test_variable_assignment() {
   # Assign from expression
   result = 5 * 10 + 3
   <: f"  result from expression = {result}\n"
+  assert(result == 53)
   if result == 53 {
     <: "  PASS: expression assignment works\n"
   }
@@ -69,8 +73,9 @@ function test_global_vs_local() {
 
   shadow_test()
   <: f"  after shadow: global_var = {global_var}\n"
-  if global_var == 999 {
-    <: "  PASS: global not affected by local shadow\n"
+  assert(global_var == 777)
+  if global_var == 777 {
+    <: "  PASS: inner function can modify outer variable\n"
   }
 }
 

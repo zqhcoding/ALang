@@ -18,6 +18,7 @@ function test_integer_literals() {
   neg_int = -17
   <: f"  neg_int = {neg_int}\n"
 
+  assert(pos_int == 42)
   if pos_int == 42 {
     <: "  PASS: integer literals work\n"
   }
@@ -41,6 +42,7 @@ function test_float_literals() {
   neg_float = -2.718
   <: f"  neg_float = {neg_float}\n"
 
+  assert(float1 > 3.0)
   if float1 > 3.0 {
     <: "  PASS: float literals work\n"
   }
@@ -68,6 +70,7 @@ function test_string_literals() {
   multi_word = "the quick brown fox"
   <: f"  multi_word = {multi_word}\n"
 
+  assert(str1 == "hello")
   if str1 == "hello" {
     <: "  PASS: string literals work\n"
   }
@@ -91,6 +94,7 @@ function test_bool_literals() {
   bool_or = false || true
   <: f"  false || true = {bool_or}\n"
 
+  assert(t)
   if t {
     <: "  PASS: boolean literals work\n"
   }

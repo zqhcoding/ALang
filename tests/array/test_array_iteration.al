@@ -25,6 +25,7 @@ function test_for_sum() {
 
   <: f"  sum = {sum}\n"
 
+  assert(sum == 15)
   if sum == 15 {
     <: "  PASS: for sum\n"
   }
@@ -44,6 +45,7 @@ function test_for_find() {
     }
   }
 
+  assert(found)
   if found {
     <: "  PASS: for find\n"
   }
@@ -91,6 +93,7 @@ function test_nested_for_iteration() {
 
   <: f"  total = {total}\n"
 
+  assert(total == 10)
   if total == 10 {
     <: "  PASS: nested for iteration\n"
   }
@@ -133,6 +136,7 @@ function test_for_with_continue() {
 
   <: f"  count (skipped 3) = {count}\n"
 
+  assert(count == 4)
   if count == 4 {
     <: "  PASS: for with continue\n"
   }
@@ -150,6 +154,7 @@ function test_iteration_empty() {
 
   <: f"  iterations over empty: {count}\n"
 
+  assert(count == 0)
   if count == 0 {
     <: "  PASS: iteration over empty\n"
   }

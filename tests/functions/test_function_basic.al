@@ -26,6 +26,7 @@ function test_single_param() {
   sq2 = square(10)
   <: f"  square(10) = {sq2}\n"
 
+  assert(sq == 25 && sq2 == 100)
   if sq == 25 && sq2 == 100 {
     <: "  PASS: single param function\n"
   }
@@ -44,6 +45,7 @@ function test_multiple_params() {
   sum2 = add3(10, 20, 30)
   <: f"  add3(10, 20, 30) = {sum2}\n"
 
+  assert(sum == 6 && sum2 == 60)
   if sum == 6 && sum2 == 60 {
     <: "  PASS: multiple params function\n"
   }
@@ -65,7 +67,8 @@ function test_function_in_expression() {
   result3 = 100 - double(20)
   <: f"  100 - double(20) = {result3}\n"
 
-  if result1 == 20 && result2 == 30 && result3 == 60 {
+  assert(result1 == 20 && result2 == 60 && result3 == 60)
+  if result1 == 20 && result2 == 60 && result3 == 60 {
     <: "  PASS: function in expression\n"
   }
 }
@@ -84,6 +87,7 @@ function test_function_calling_other() {
   tri = triple_add(10)
   <: f"  triple_add(10) = {tri}\n"
 
+  assert(tri == 30)
   if tri == 30 {
     <: "  PASS: function calling other\n"
   }
@@ -128,6 +132,7 @@ function test_nested_call() {
   <: f"  f3(10) = {r3}\n"
 
   # f3(10) = f2(f1(10)) = f2(11) = f1(11)*2 = 12*2 = 24
+  assert(r1 == 11 && r2 == 22 && r3 == 24)
   if r1 == 11 && r2 == 22 && r3 == 24 {
     <: "  PASS: nested calls\n"
   }

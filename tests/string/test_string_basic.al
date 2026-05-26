@@ -16,6 +16,7 @@ function test_string_definition() {
   char = "x"
   <: f"  char = \"{char}\"\n"
 
+  assert(str1 == "hello")
   if str1 == "hello" {
     <: "  PASS: string definition\n"
   }
@@ -72,6 +73,7 @@ function test_string_in_variable() {
   msg = "new message"
   <: f"  msg reassigned = \"{msg}\"\n"
 
+  assert(msg == "new message")
   if msg == "new message" {
     <: "  PASS: string in variable\n"
   }
@@ -87,6 +89,7 @@ function test_string_from_function() {
   greeting = get_greeting("world")
   <: f"  greeting = \"{greeting}\"\n"
 
+  assert(greeting == "hello world")
   if greeting == "hello world" {
     <: "  PASS: string from function\n"
   }
@@ -115,6 +118,7 @@ function test_string_as_parameter() {
   result = echo_str("parameter test")
   <: f"  returned: \"{result}\"\n"
 
+  assert(result == "parameter test")
   if result == "parameter test" {
     <: "  PASS: string as parameter\n"
   }

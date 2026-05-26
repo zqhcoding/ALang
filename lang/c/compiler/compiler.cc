@@ -3402,6 +3402,7 @@ void Compiler::InitIntrinsicSymbols() {
   AddGlobalSymbol(lexer::ToStr(LiteralId_dict));
   AddGlobalSymbol(lexer::ToStr(LiteralId_tensor));
   AddGlobalSymbol("print");
+  AddGlobalSymbol("assert");
   intrinsicSize_ = symbolPool(0).size();
 }
 

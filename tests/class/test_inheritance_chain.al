@@ -48,6 +48,7 @@ function test_inheritance_chain() {
   total = d.combined()
   <: f"  combined = {total}\n"
 
+  assert(total == 60)
   if total == 60 {
     <: "  PASS: inheritance chain\n"
   }

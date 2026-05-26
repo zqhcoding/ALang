@@ -96,6 +96,7 @@ function test_escape_comparison() {
   str1 = "hello\nworld"
   str2 = "hello\nworld"
 
+  assert(str1 == str2)
   if str1 == str2 {
     <: "  PASS: escape strings compare equal\n"
   } else {

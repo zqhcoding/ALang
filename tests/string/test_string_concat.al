@@ -10,6 +10,7 @@ function test_basic_concat() {
   result = str1 + str2
   <: f"  \"hello\" + \"world\" = \"{result}\"\n"
 
+  assert(result == "helloworld")
   if result == "helloworld" {
     <: "  PASS: basic concat\n"
   }
@@ -25,6 +26,7 @@ function test_concat_with_space() {
   result = a + b + c
   <: f"  \"hello\" + \" \" + \"world\" = \"{result}\"\n"
 
+  assert(result == "hello world")
   if result == "hello world" {
     <: "  PASS: concat with space\n"
   }
@@ -36,6 +38,7 @@ function test_multi_string_concat() {
   result = "a" + "b" + "c" + "d" + "e"
   <: f"  \"a\"+\"b\"+\"c\"+\"d\"+\"e\" = \"{result}\"\n"
 
+  assert(result == "abcde")
   if result == "abcde" {
     <: "  PASS: multi string concat\n"
   }
@@ -50,6 +53,7 @@ function test_concat_with_variable() {
   full = prefix + "middle" + suffix
   <: f"  full = \"{full}\"\n"
 
+  assert(full == "prefix_middle_suffix")
   if full == "prefix_middle_suffix" {
     <: "  PASS: concat with variable\n"
   }
@@ -67,6 +71,7 @@ function test_concat_empty() {
   result2 = non_empty + empty
   <: f"  \"text\" + \"\" = \"{result2}\"\n"
 
+  assert(result1 == "text" && result2 == "text")
   if result1 == "text" && result2 == "text" {
     <: "  PASS: concat with empty\n"
   }
@@ -83,6 +88,7 @@ function test_concat_in_loop() {
   }
   <: f"  loop concat result = \"{result}\"\n"
 
+  assert(result == "abc")
   if result == "abc" {
     <: "  PASS: concat in loop\n"
   }
@@ -110,6 +116,7 @@ function test_concat_from_function() {
   sentence = make_sentence("cat", "eats", "fish")
   <: f"  sentence = \"{sentence}\"\n"
 
+  assert(sentence == "cat eats fish")
   if sentence == "cat eats fish" {
     <: "  PASS: concat from function\n"
   }
@@ -125,6 +132,7 @@ function test_concat_chain_expression() {
   result = x + y + z + x + y + z
   <: f"  chained = \"{result}\"\n"
 
+  assert(result == "xyzxyz")
   if result == "xyzxyz" {
     <: "  PASS: concat chain expression\n"
   }

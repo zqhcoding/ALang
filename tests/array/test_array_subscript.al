@@ -9,12 +9,14 @@ function test_basic_subscript() {
   <: f"  arr[2] = {arr[2]}\n"
   <: f"  arr[4] = {arr[4]}\n"
 
+  assert(arr[0] == 10)
   if arr[0] == 10 {
     <: "  PASS: arr[0] == 10\n"
   } else {
     <: "  FAIL: arr[0] != 10\n"
   }
 
+  assert(arr[2] == 30)
   if arr[2] == 30 {
     <: "  PASS: arr[2] == 30\n"
   } else {
@@ -34,6 +36,7 @@ function test_array_iteration() {
     i = i + 1
   }
 
+  assert(sum == 15)
   if sum == 15 {
     <: f"  PASS: sum = {sum}\n"
   } else {

@@ -13,6 +13,7 @@ function test_len_property() {
   arr3 = [100]
   <: f"  arr3.len = {arr3.len}\n"
 
+  assert(arr1.len == 5 && arr2.len == 0 && arr3.len == 1)
   if arr1.len == 5 && arr2.len == 0 && arr3.len == 1 {
     <: "  PASS: .len property\n"
   }
@@ -27,6 +28,7 @@ function test_len_in_condition() {
     <: "  arr is not empty\n"
   }
 
+  assert(arr.len == 3)
   if arr.len == 3 {
     <: "  PASS: .len in condition\n"
   }
@@ -44,6 +46,7 @@ function test_len_in_expression() {
   <: f"  last index = {last_index}\n"
   <: f"  last element = {arr[last_index]}\n"
 
+  assert(val == 40 && last_index == 3)
   if val == 40 && last_index == 3 {
     <: "  PASS: .len in expression\n"
   }
@@ -62,6 +65,7 @@ function test_get_vs_subscript() {
   <: f"  arr[1] = {sub1}\n"
   <: f"  arr[2] = {sub2}\n"
 
+  assert(sub0 == 1 && sub1 == 2 && sub2 == 3)
   if sub0 == 1 && sub1 == 2 && sub2 == 3 {
     <: "  PASS: subscript access\n"
   }
@@ -80,6 +84,7 @@ function test_empty_check() {
   is_not_empty = not_empty.len > 0
   <: f"  (1,2,3).len > 0 = {is_not_empty}\n"
 
+  assert(is_empty && is_not_empty)
   if is_empty && is_not_empty {
     <: "  PASS: empty check using .len\n"
   }
@@ -108,6 +113,7 @@ function test_property_on_expression() {
   len_val = make_arr().len
   <: f"  make_arr().len = {len_val}\n"
 
+  assert(len_val == 3)
   if len_val == 3 {
     <: "  PASS: property on expression\n"
   }

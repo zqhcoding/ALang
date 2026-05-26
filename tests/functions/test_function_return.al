@@ -11,6 +11,7 @@ function test_single_return() {
   v = get_value()
   <: f"  get_value() = {v}\n"
 
+  assert(v == 42)
   if v == 42 {
     <: "  PASS: single return\n"
   }
@@ -29,6 +30,7 @@ function test_early_return() {
   <: f"  check_positive(5) = {check_positive(5)}\n"
   <: f"  check_positive(-3) = {check_positive(-3)}\n"
 
+  assert(check_positive(5) && not check_positive(-3))
   if check_positive(5) && not check_positive(-3) {
     <: "  PASS: early return\n"
   }
@@ -54,6 +56,7 @@ function test_multiple_return_paths() {
   <: f"  classify(5) = \"{classify(5)}\"\n"
   <: f"  classify(100) = \"{classify(100)}\"\n"
 
+  assert(classify(-5) == "negative" && classify(0) == "zero" && classify(5) == "small" && classify(100) == "large")
   if classify(-5) == "negative" && classify(0) == "zero" && classify(5) == "small" && classify(100) == "large" {
     <: "  PASS: multiple return paths\n"
   }
@@ -70,6 +73,7 @@ function test_return_expression() {
   <: f"  compute(10, 5, 3) = {result}\n"
 
   # (10+5)*3 - 10/5 = 45 - 2 = 43
+  assert(result == 43)
   if result == 43 {
     <: "  PASS: return expression\n"
   }
@@ -92,6 +96,7 @@ function test_return_in_loop() {
   <: f"  find_first(arr, 30) = {find_first(arr, 30)}\n"
   <: f"  find_first(arr, 25) = {find_first(arr, 25)}\n"
 
+  assert(find_first(arr, 30) == 30 && find_first(arr, 25) == -1)
   if find_first(arr, 30) == 30 && find_first(arr, 25) == -1 {
     <: "  PASS: return in loop\n"
   }
@@ -164,6 +169,7 @@ function test_nested_return() {
   <: f"  outer(5) = {r}\n"
 
   # inner(5)*2 = 10, +10 = 20
+  assert(r == 20)
   if r == 20 {
     <: "  PASS: nested return\n"
   }

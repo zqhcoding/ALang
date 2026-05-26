@@ -27,6 +27,7 @@ function test_nested_array_fstring() {
   str = f"matrix[0][1] = {matrix[0][1]}"
   <: f"  {str}\n"
 
+  assert(str == "matrix[0][1] = 2")
   if str == "matrix[0][1] = 2" {
     <: "  PASS: nested array f-string\n"
   }
@@ -58,6 +59,7 @@ function test_method_call_fstring() {
   str = f"arr.len = {arr.len}"
   <: f"  {str}\n"
 
+  assert(str == "arr.len = 3")
   if str == "arr.len = 3" {
     <: "  PASS: property access f-string\n"
   }

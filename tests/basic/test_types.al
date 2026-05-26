@@ -20,6 +20,7 @@ function test_int_type() {
   big_int = 1000000
   <: f"  big_int = {big_int}\n"
 
+  assert(int_val == 42)
   if int_val == 42 {
     <: "  PASS: int type works\n"
   }
@@ -44,6 +45,7 @@ function test_float_type() {
   small_float = 0.001
   <: f"  small_float = {small_float}\n"
 
+  assert(float_val > 3.0)
   if float_val > 3.0 {
     <: "  PASS: float type works\n"
   }
@@ -68,6 +70,7 @@ function test_string_type() {
   spaced_str = "  spaces  "
   <: f"  spaced_str = {spaced_str}\n"
 
+  assert(str_val == "hello")
   if str_val == "hello" {
     <: "  PASS: string type works\n"
   }
@@ -93,6 +96,7 @@ function test_bool_type() {
   bool_expr3 = 5 == 5
   <: f"  5 == 5 = {bool_expr3}\n"
 
+  assert(bool_true)
   if bool_true {
     <: "  PASS: bool type works\n"
   }
@@ -113,6 +117,7 @@ function test_mixed_type_operations() {
   mixed_cmp = 10.0 == 10
   <: f"  10.0 == 10 = {mixed_cmp}\n"
 
+  assert(mixed1 == 13.5)
   if mixed1 == 13.5 {
     <: "  PASS: mixed type operations work\n"
   }

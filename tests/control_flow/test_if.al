@@ -6,6 +6,7 @@ function test_single_if() {
 
   # Simple if
   x = 10
+  assert(x > 5)
   if x > 5 {
     <: "  PASS: x > 5 is true\n"
   }
@@ -18,6 +19,7 @@ function test_single_if() {
   <: "  PASS: skipped false condition\n"
 
   # If with expression condition
+  assert(5 + 5 == 10)
   if 5 + 5 == 10 {
     <: "  PASS: expression condition works\n"
   }
@@ -28,6 +30,7 @@ function test_if_else() {
 
   # Basic if-else (true branch)
   a = 10
+  assert(a > 5)
   if a > 5 {
     <: "  PASS: true branch taken\n"
   } else {
@@ -44,6 +47,7 @@ function test_if_else() {
 
   # If-else with complex condition
   c = 50
+  assert(c > 10 && c < 100)
   if c > 10 && c < 100 {
     <: "  PASS: complex true condition\n"
   } else {
@@ -102,7 +106,9 @@ function test_nested_if() {
   x = 10
   y = 5
 
+  assert(x > 5)
   if x > 5 {
+    assert(y > 3)
     if y > 3 {
       <: "  PASS: nested if in if\n"
     }
@@ -112,7 +118,9 @@ function test_nested_if() {
   a = 15
   b = 20
 
+  assert(a > 10)
   if a > 10 {
+    assert(b > 15)
     if b > 15 {
       <: "  PASS: nested if-else true\n"
     } else {
@@ -125,8 +133,11 @@ function test_nested_if() {
   level2 = true
   level3 = true
 
+  assert(level1)
   if level1 {
+    assert(level2)
     if level2 {
+      assert(level3)
       if level3 {
         <: "  PASS: three level nesting\n"
       }
@@ -147,6 +158,7 @@ function test_if_in_loop() {
   }
   <: f"  even count in 0..9: {count}\n"
 
+  assert(count == 5)
   if count == 5 {
     <: "  PASS: if in loop works\n"
   }

@@ -26,6 +26,7 @@ function test_equality() {
   eq6 = "hello" == "world"
   <: f"  \"hello\" == \"world\" = {eq6}\n"
 
+  assert(eq1)
   if eq1 {
     <: "  PASS: equality works\n"
   }
@@ -49,6 +50,7 @@ function test_inequality() {
   neq4 = "hello" != "world"
   <: f"  \"hello\" != \"world\" = {neq4}\n"
 
+  assert(neq1)
   if neq1 {
     <: "  PASS: inequality works\n"
   }
@@ -75,6 +77,7 @@ function test_less_than() {
   lt5 = 5 < 5.5
   <: f"  5 < 5.5 = {lt5}\n"
 
+  assert(lt1)
   if lt1 {
     <: "  PASS: less than works\n"
   }
@@ -101,6 +104,7 @@ function test_greater_than() {
   gt5 = 5.5 > 5
   <: f"  5.5 > 5 = {gt5}\n"
 
+  assert(gt1)
   if gt1 {
     <: "  PASS: greater than works\n"
   }
@@ -126,6 +130,7 @@ function test_less_equal() {
   le5 = 2.5 <= 2.5
   <: f"  2.5 <= 2.5 = {le5}\n"
 
+  assert(le1 && le2)
   if le1 && le2 {
     <: "  PASS: less or equal works\n"
   }
@@ -151,6 +156,7 @@ function test_greater_equal() {
   ge5 = 2.5 >= 2.5
   <: f"  2.5 >= 2.5 = {ge5}\n"
 
+  assert(ge1 && ge2)
   if ge1 && ge2 {
     <: "  PASS: greater or equal works\n"
   }
@@ -161,6 +167,7 @@ function test_chained_comparison() {
 
   # Chain in if condition
   x = 5
+  assert(0 < x && x < 10)
   if 0 < x && x < 10 {
     <: "  PASS: 0 < x < 10 is true for x=5\n"
   }
@@ -170,6 +177,7 @@ function test_chained_comparison() {
   in_range = y >= 10 && y <= 20
   <: f"  y=15 in [10,20]: {in_range}\n"
 
+  assert(in_range)
   if in_range {
     <: "  PASS: chained comparison works\n"
   }

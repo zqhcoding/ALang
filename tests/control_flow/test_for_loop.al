@@ -29,6 +29,7 @@ function test_for_loop_sum() {
   }
   <: f"  sum = {sum}\n"
 
+  assert(sum == 150)
   if sum == 150 {
     <: "  PASS: sum == 150\n"
   } else {

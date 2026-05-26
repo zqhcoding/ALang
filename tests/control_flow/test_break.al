@@ -16,6 +16,7 @@ function test_break_in_while() {
   }
   <: f"  after break, i = {i}\n"
 
+  assert(i == 5)
   if i == 5 {
     <: "  PASS: break exits while loop\n"
   }
@@ -39,6 +40,7 @@ function test_break_condition_met() {
     pos = pos + 1
   }
 
+  assert(found && pos == 12)
   if found && pos == 12 {
     <: "  PASS: break after finding target\n"
   }
@@ -67,6 +69,7 @@ function test_break_in_nested_while() {
 
   # Each inner loop breaks at 3, so inner=3 each time
   # outer_count = 3 * 5 = 15
+  assert(outer_count == 15)
   if outer_count == 15 {
     <: "  PASS: break in nested while (inner only)\n"
   }
@@ -94,6 +97,7 @@ function test_break_from_outer_while() {
   }
   <: f"  final outer={outer}\n"
 
+  assert(outer == 3)
   if outer == 3 {
     <: "  PASS: outer break via flag\n"
   }
@@ -114,6 +118,7 @@ function test_break_in_for() {
   }
   <: f"  final sum={sum}\n"
 
+  assert(sum == 10)
   if sum == 10 {
     <: "  PASS: break in for loop\n"
   }
@@ -134,6 +139,7 @@ function test_break_early_exit_pattern() {
   }
   <: f"  first_even = {first_even}\n"
 
+  assert(first_even == 6)
   if first_even == 6 {
     <: "  PASS: break early exit pattern\n"
   }
@@ -164,6 +170,7 @@ function test_multiple_breaks() {
   }
   <: f"  final result={result}\n"
 
+  assert(result > 0)
   if result > 0 {
     <: "  PASS: multiple break conditions\n"
   }

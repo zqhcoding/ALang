@@ -34,6 +34,7 @@ function test_attribute_write() {
   <: f"  setting1 = {cfg.setting1}\n"
   <: f"  setting2 = \"{cfg.setting2}\"\n"
 
+  assert(cfg.setting1 == 42)
   if cfg.setting1 == 42 {
     <: "  PASS: attribute write\n"
   }
@@ -53,6 +54,7 @@ function test_attribute_from_expression() {
   c.result = x + y
   <: f"  c.result = {c.result}\n"
 
+  assert(c.result == 30)
   if c.result == 30 {
     <: "  PASS: attribute from expression\n"
   }
@@ -75,6 +77,7 @@ function test_nested_attribute() {
 
   <: f"  o.inner.val = {o.inner.val}\n"
 
+  assert(o.inner.val == 500)
   if o.inner.val == 500 {
     <: "  PASS: nested attribute\n"
   }
@@ -95,6 +98,7 @@ function test_attribute_in_expression() {
   <: f"  x + y = {sum}\n"
   <: f"  x - y = {diff}\n"
 
+  assert(sum == 30 && diff == -10)
   if sum == 30 && diff == -10 {
     <: "  PASS: attribute in expression\n"
   }
@@ -135,7 +139,8 @@ function test_attribute_iteration() {
   }
   <: f"  sum of data = {total}\n"
 
-  if total == 3 {
+  assert(total == 6)
+  if total == 6 {
     <: "  PASS: attribute iteration\n"
   }
 }
@@ -176,6 +181,7 @@ function test_attribute_chain() {
   c = C()
   <: f"  c.b.a.val = {c.b.a.val}\n"
 
+  assert(c.b.a.val == 100)
   if c.b.a.val == 100 {
     <: "  PASS: attribute chain\n"
   }

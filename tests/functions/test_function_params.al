@@ -17,6 +17,7 @@ function test_no_params() {
 
   say_hi()
 
+  assert(val == 42)
   if val == 42 {
     <: "  PASS: no params function\n"
   }
@@ -46,6 +47,7 @@ function test_various_param_counts() {
   <: f"  three(1, 2, 3) = {three(1, 2, 3)}\n"
   <: f"  five(1, 2, 3, 4, 5) = {five(1, 2, 3, 4, 5)}\n"
 
+  assert(one(100) == 100 && two(1, 2) == 3 && three(1, 2, 3) == 6 && five(1, 2, 3, 4, 5) == 15)
   if one(100) == 100 && two(1, 2) == 3 && three(1, 2, 3) == 6 && five(1, 2, 3, 4, 5) == 15 {
     <: "  PASS: various param counts\n"
   }
@@ -143,6 +145,7 @@ function test_param_modification() {
   <: f"  original={original}, result={result}\n"
 
   # Original should NOT be modified
+  assert(original == 5 && result == 15)
   if original == 5 && result == 15 {
     <: "  PASS: params are local copies\n"
   }
@@ -163,6 +166,7 @@ function test_array_as_param() {
   s = sum_array(nums)
   <: f"  sum_array((1,2,3,4,5)) = {s}\n"
 
+  assert(s == 15)
   if s == 15 {
     <: "  PASS: array as param\n"
   }

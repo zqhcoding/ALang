@@ -15,6 +15,7 @@ function test_simple_call_chain() {
   result = step1(5)(10)
   <: f"  step1(5)(10) = {result}\n"
 
+  assert(result == 15)
   if result == 15 {
     <: "  PASS: simple call chain\n"
   }
@@ -28,6 +29,7 @@ function test_built_in_chain() {
   result = text.len
   <: f"  \"hello\".len = {result}\n"
 
+  assert(result == 5)
   if result == 5 {
     <: "  PASS: built-in property chain\n"
   }
@@ -79,6 +81,7 @@ function test_nested_chain() {
   r = outer(1)(2)(3)
   <: f"  outer(1)(2)(3) = {r}\n"
 
+  assert(r == 6)
   if r == 6 {
     <: "  PASS: nested chain\n"
   }
@@ -111,6 +114,7 @@ function test_chain_in_expression() {
   <: f"  make_val(5)() + 20 = {result}\n"
 
   # 5*10 + 20 = 70
+  assert(result == 70)
   if result == 70 {
     <: "  PASS: chain in expression\n"
   }
@@ -133,6 +137,7 @@ function test_complex_chain() {
   result = f1(1)(2)(3)
   <: f"  f1(1)(2)(3) = {result}\n"
 
+  assert(result == 9)
   if result == 9 {
     <: "  PASS: complex chain\n"
   }

@@ -12,6 +12,7 @@ function test_func_keyword() {
   result = add(5, 10)
   <: f"  func add(5, 10) = {result}\n"
 
+  assert(result == 15)
   if result == 15 {
     <: "  PASS: 'func' keyword works\n"
   }
@@ -28,6 +29,7 @@ function test_def_keyword() {
   result = multiply(4, 5)
   <: f"  def multiply(4, 5) = {result}\n"
 
+  assert(result == 20)
   if result == 20 {
     <: "  PASS: 'def' keyword works\n"
   }
@@ -44,6 +46,7 @@ function test_method_keyword() {
   result = subtract(10, 3)
   <: f"  method subtract(10, 3) = {result}\n"
 
+  assert(result == 7)
   if result == 7 {
     <: "  PASS: 'method' keyword works\n"
   }
@@ -69,6 +72,7 @@ function test_mixed_keywords() {
   <: f"  func cube(2) = {cube(2)}\n"
   <: f"  def power4(2) = {power4(2)}\n"
 
+  assert(square(2) == 4 && cube(2) == 8 && power4(2) == 16)
   if square(2) == 4 && cube(2) == 8 && power4(2) == 16 {
     <: "  PASS: mixed keywords work\n"
   }
@@ -97,6 +101,7 @@ function test_aliases_in_class() {
   <: f"  calc.multiply(5, 3) = {calc.multiply(5, 3)}\n"
   <: f"  calc.subtract(5, 3) = {calc.subtract(5, 3)}\n"
 
+  assert(calc.add(5, 3) == 8 && calc.multiply(5, 3) == 15 && calc.subtract(5, 3) == 2)
   if calc.add(5, 3) == 8 && calc.multiply(5, 3) == 15 && calc.subtract(5, 3) == 2 {
     <: "  PASS: aliases in class\n"
   }
@@ -115,6 +120,7 @@ function test_nested_aliases() {
   result = outer(5)
   <: f"  outer(5) with nested func = {result}\n"
 
+  assert(result == 15)
   if result == 15 {
     <: "  PASS: nested aliases\n"
   }

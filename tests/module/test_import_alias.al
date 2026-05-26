@@ -76,6 +76,7 @@ function test_alias_vs_original() {
   <: f"  alias.PI = {alias.PI}\n"
   <: f"  module_test_a.PI = {module_test_a.PI}\n"
 
+  assert(alias.PI == module_test_a.PI)
   if alias.PI == module_test_a.PI {
     <: "  PASS: alias equals original\n"
   }

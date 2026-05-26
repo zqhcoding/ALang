@@ -71,6 +71,7 @@ function test_mixed_as_param() {
   result = process_mixed([1, "two", 3.0])
   <: f"  result = {result}\n"
 
+  assert(result == 3)
   if result == 3 {
     <: "  PASS: mixed as param\n"
   }
@@ -100,6 +101,7 @@ function test_mixed_operations() {
   }
   <: f"  sum of numeric = {sum}\n"
 
+  assert(sum == 60.5)
   if sum == 60.5 {
     <: "  PASS: mixed numeric operations\n"
   }
@@ -111,6 +113,7 @@ function test_mixed_array_len() {
   arr = [1, 2.5, "x", true, [1, 2]]
   <: f"  len = {arr.len}\n"
 
+  assert(arr.len == 5)
   if arr.len == 5 {
     <: "  PASS: mixed array len\n"
   }

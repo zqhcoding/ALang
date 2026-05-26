@@ -38,6 +38,7 @@ function test_while_for_nested() {
   <: f"  outer_count={outer_count}\n"
 
   # Each iteration: 1+3 = 4, total 3 iterations = 12
+  assert(outer_count == 12)
   if outer_count == 12 {
     <: "  PASS: while-for nesting\n"
   }
@@ -66,6 +67,7 @@ function test_multi_level_break() {
     }
   }
 
+  assert(found_target && outer_pos == 2 && inner_pos == 3)
   if found_target && outer_pos == 2 && inner_pos == 3 {
     <: "  PASS: multi-level break\n"
   }
@@ -101,6 +103,7 @@ function test_complex_break_continue() {
 
   <: f"  final result={result}, skipped={skip_count}\n"
 
+  assert(result >= 15)
   if result >= 15 {
     <: "  PASS: complex break/continue\n"
   }
@@ -112,6 +115,7 @@ function test_all_controls_combined() {
   # Complex structure: if-elseif-while-for-break-continue
   mode = "process"
 
+  assert(mode == "process")
   if mode == "process" {
     total = 0
     batches = [[1, 2, 3], [4, 5, 6], [7, 8, 9]]
@@ -144,6 +148,7 @@ function test_all_controls_combined() {
 
     <: f"  final total={total}\n"
 
+    assert(total == 1+2+3+4+6+7)
     if total == 1+2+3+4+6+7 {
       <: "  PASS: all controls combined\n"
     }

@@ -18,6 +18,7 @@ function test_function_returning_function() {
   <: f"  double(10) = {double(10)}\n"
   <: f"  triple(10) = {triple(10)}\n"
 
+  assert(double(10) == 20 && triple(10) == 30)
   if double(10) == 20 && triple(10) == 30 {
     <: "  PASS: function returning function\n"
   }
@@ -37,6 +38,7 @@ function test_higher_order_call_chain() {
   r = step1(10)(5)
   <: f"  step1(10)(5) = {r}\n"
 
+  assert(r == 15)
   if r == 15 {
     <: "  PASS: higher-order call chain\n"
   }
@@ -60,6 +62,7 @@ function test_nested_higher_order() {
   <: f"  outer(10)(2)(5) = {result}\n"
 
   # 10 * 2 + 5 = 25
+  assert(result == 25)
   if result == 25 {
     <: "  PASS: nested higher-order\n"
   }
@@ -101,6 +104,7 @@ function test_partial_application() {
   <: f"  add5(10) = {add5(10)}\n"
   <: f"  add5(20) = {add5(20)}\n"
 
+  assert(add5(10) == 15)
   if add5(10) == 15 {
     <: "  PASS: partial application\n"
   }
@@ -125,6 +129,7 @@ function test_composition() {
   <: f"  compose_then(5) = {compose_then(5)}\n"
 
   # double(5) = 10, add10(10) = 20
+  assert(compose_then(5) == 20)
   if compose_then(5) == 20 {
     <: "  PASS: function composition\n"
   }
@@ -145,6 +150,7 @@ function test_predicate_factory() {
   <: f"  greater_than_10(5) = {greater_than_10(5)}\n"
   <: f"  greater_than_10(15) = {greater_than_10(15)}\n"
 
+  assert(not greater_than_10(5) && greater_than_10(15))
   if not greater_than_10(5) && greater_than_10(15) {
     <: "  PASS: predicate factory\n"
   }

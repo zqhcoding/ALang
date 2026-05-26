@@ -132,6 +132,7 @@ function test_student_search() {
     }
   }
 
+  assert(found)
   if found {
     <: "  PASS: student search\n"
   }
@@ -175,6 +176,7 @@ function test_student_update() {
 
   <: f"  After: age={s.age}\n"
 
+  assert(s.age == 26)
   if s.age == 26 {
     <: "  PASS: student update\n"
   }

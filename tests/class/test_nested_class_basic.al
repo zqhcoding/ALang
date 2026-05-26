@@ -16,6 +16,7 @@ function test_simple_nested_class() {
   <: f"  o.outer_val = {o.outer_val}\n"
   <: f"  o.inner.inner_val = {o.inner.inner_val}\n"
 
+  assert(o.outer_val == 10 && o.inner.inner_val == 20)
   if o.outer_val == 10 && o.inner.inner_val == 20 {
     <: "  PASS: simple nested class\n"
   }
@@ -36,6 +37,7 @@ function test_nested_class_with_outer_attr() {
   <: f"  c.outer_val = {c.outer_val}\n"
   <: f"  c.item.item_val = {c.item.item_val}\n"
 
+  assert(c.outer_val == 100 && c.item.item_val == 50)
   if c.outer_val == 100 && c.item.item_val == 50 {
     <: "  PASS: nested class with outer attr\n"
   }
@@ -61,6 +63,7 @@ function test_multiple_nested_classes() {
   <: f"  f.prod_a.type = {f.prod_a.type}\n"
   <: f"  f.prod_b.type = {f.prod_b.type}\n"
 
+  assert(f.factory_id == 1 && f.prod_a.type == "A" && f.prod_b.type == "B")
   if f.factory_id == 1 && f.prod_a.type == "A" && f.prod_b.type == "B" {
     <: "  PASS: multiple nested classes\n"
   }
@@ -83,6 +86,7 @@ function test_nested_class_different_defaults() {
   <: f"  p.child.child_name = {p.child.child_name}\n"
   <: f"  p.child.child_age = {p.child.child_age}\n"
 
+  assert(p.parent_name == "default_parent" && p.child.child_name == "default_child" && p.child.child_age == 0)
   if p.parent_name == "default_parent" && p.child.child_name == "default_child" && p.child.child_age == 0 {
     <: "  PASS: nested class different defaults\n"
   }
@@ -106,6 +110,7 @@ function test_nested_class_in_function() {
   result = create_outer()
   <: f"  result = {result}\n"
 
+  assert(result == 15)
   if result == 15 {
     <: "  PASS: nested class in function\n"
   }
@@ -131,6 +136,7 @@ function test_nested_class_access_chain() {
   <: f"  r.l1.l1_val = {r.l1.l1_val}\n"
   <: f"  r.l1.l2.l2_val = {r.l1.l2.l2_val}\n"
 
+  assert(r.root_val == 1 && r.l1.l1_val == 2 && r.l1.l2.l2_val == 3)
   if r.root_val == 1 && r.l1.l1_val == 2 && r.l1.l2.l2_val == 3 {
     <: "  PASS: nested class access chain\n"
   }

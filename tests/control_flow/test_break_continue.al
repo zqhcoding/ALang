@@ -29,6 +29,7 @@ function test_continue_in_while() {
     <: f"  processed i = {i}\n"
   }
   <: f"  count = {count} (expected 4)\n"
+  assert(count == 4)
   if count == 4 {
     <: "  PASS: continue skips iteration\n"
   } else {
@@ -62,6 +63,7 @@ function test_continue_in_for() {
     <: f"  added x={x}, sum={sum}\n"
   }
   <: f"  final sum = {sum} (expected 12)\n"
+  assert(sum == 12)
   if sum == 12 {
     <: "  PASS: continue skips iteration\n"
   } else {
