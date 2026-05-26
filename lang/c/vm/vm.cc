@@ -2104,14 +2104,22 @@ void VM::InstNewObject(ssize_t offset) {
   // Execute all instructions in class bytecode
   RunClassInit();
 
-  // 5. Get vars from the frame (before popping)
+  // 5. Restore initArgs that were user-provided (non-void)
+  // RunClassInit may have overwritten them with non-literal default expressions
+  for (size_t i = 0; i < argsSize && i < frame_->vars.size(); ++i) {
+    if (initArgs[i].type != SlotVoid) {
+      frame_->vars[i] = initArgs[i];
+    }
+  }
+
+  // 6. Get vars from the frame (before popping)
   std::vector<Slot> classVars = frame_->vars;
 
   // Pop init frame
   PopFrame();
   frame_ = &frameStack_[frameDepth_ - 1];
 
-  // 6. Create object from vars
+  // 7. Create object from vars
   Object *obj = objectPool_.NewObject(className, classCodeIndex);
   Slot objSlot;
   objSlot.type = SlotObject;
@@ -2124,7 +2132,7 @@ void VM::InstNewObject(ssize_t offset) {
     LOG_OUT << "  attr[" << i << "] " << attrName << " = " << ToString(classVars[i]);
   }
 
-  // 7. Push object to caller stack
+  // 8. Push object to caller stack
   CurrentStack().emplace_back(objSlot);
   LOG_OUT << "Created object: " << className << " with " << obj->attrs.size() << " attributes";
 }
