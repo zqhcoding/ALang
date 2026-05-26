@@ -2102,34 +2102,73 @@ bool Compiler::CompileBinary(ExprConstPtr expr) {
       break;
   }
 
-  // For non-short-circuit operators, evaluate both operands first
+  // For non-short-circuit operators, evaluate both operands first.
+  // Peephole: if right operand is a literal and op is Add/Sub/Mul/Div,
+  // pop the trailing LoadConst and emit BinaryOpConst instead.
+  // This eliminates one instruction dispatch and one stack push/pop.
+  // Exception: skip for Add when left is a Name — IncLocal peephole
+  // handles `var + const` more efficiently (1 inst vs 3 with BinaryAddConst).
+  const bool rightIsLiteral = (expr->expr.Binary.right->type == ExprType_Literal);
+  const bool leftIsName = (expr->expr.Binary.left->type == ExprType_Name);
+  ssize_t constIdx = -1;
+  if (rightIsLiteral) {
+    switch (expr->expr.Binary.op) {
+      case OpId_Add:
+        if (!leftIsName) break;  // Only fuse if left is NOT a Name
+        // Fall through for Sub/Mul/Div or Add-with-non-Name
+        [[fallthrough]];
+      case OpId_Sub: case OpId_Mul: case OpId_Div:
+        break;
+      default:
+        constIdx = -2;  // Marker: literal but not an arithmetic op we fuse
+        break;
+    }
+  }
   CallExprHandler(expr->expr.Binary.left);
   CallExprHandler(expr->expr.Binary.right);
+  if (constIdx == -1) {
+    auto &insts = CurrentCode().insts;
+    if (!insts.empty() && insts.back().inst == Inst_LoadConst) {
+      constIdx = insts.back().offset;
+      insts.pop_back();
+    }
+  }
 
   switch (expr->expr.Binary.op) {
     case OpId_Add: {
-      InstCall call = {.inst = Inst_BinaryAdd, .offset = 0, .lineno = lineno};
-      AddInstruction(call);
+      if (constIdx >= 0) {
+        AddInstruction({Inst_BinaryAddConst, constIdx, lineno});
+      } else {
+        AddInstruction({Inst_BinaryAdd, 0, lineno});
+      }
       return true;
     }
     case OpId_Sub: {
-      InstCall call = {.inst = Inst_BinarySub, .offset = 0, .lineno = lineno};
-      AddInstruction(call);
+      if (constIdx >= 0) {
+        AddInstruction({Inst_BinarySubConst, constIdx, lineno});
+      } else {
+        AddInstruction({Inst_BinarySub, 0, lineno});
+      }
       return true;
     }
     case OpId_Mul: {
-      InstCall call = {.inst = Inst_BinaryMul, .offset = 0, .lineno = lineno};
-      AddInstruction(call);
+      if (constIdx >= 0) {
+        AddInstruction({Inst_BinaryMulConst, constIdx, lineno});
+      } else {
+        AddInstruction({Inst_BinaryMul, 0, lineno});
+      }
       return true;
     }
     case OpId_Div: {
-      InstCall call = {.inst = Inst_BinaryDiv, .offset = 0, .lineno = lineno};
-      AddInstruction(call);
+      if (constIdx >= 0) {
+        AddInstruction({Inst_BinaryDivConst, constIdx, lineno});
+      } else {
+        AddInstruction({Inst_BinaryDiv, 0, lineno});
+      }
       return true;
     }
     case OpId_Mod: {
-      InstCall call = {.inst = Inst_BinaryMod, .offset = 0, .lineno = lineno};
-      AddInstruction(call);
+      AddInstruction({Inst_BinaryMod, 0, lineno});
       return true;
     }
     case OpId_Equal:
@@ -2138,8 +2177,7 @@ bool Compiler::CompileBinary(ExprConstPtr expr) {
     case OpId_LessThan:
     case OpId_GreaterEqual:
     case OpId_LessEqual: {
-      InstCall compare = {.inst = Inst_Compare, .offset = expr->expr.Binary.op, .lineno = lineno};
-      AddInstruction(compare);
+      AddInstruction({Inst_Compare, expr->expr.Binary.op, lineno});
       return true;
     }
     default:

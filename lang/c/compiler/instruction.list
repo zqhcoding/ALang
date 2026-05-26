@@ -30,6 +30,10 @@ INSTRUCTION(BinarySub)   // Do binary sub operation.
 INSTRUCTION(BinaryMul)   // Do binary mul operation.
 INSTRUCTION(BinaryDiv)   // Do binary div operation.
 INSTRUCTION(BinaryMod)   // Do binary modulo operation.
+INSTRUCTION(BinaryAddConst)  // Binary add with const: stack[-1] + consts[offset]
+INSTRUCTION(BinarySubConst)  // Binary sub with const: stack[-1] - consts[offset]
+INSTRUCTION(BinaryMulConst)  // Binary mul with const: stack[-1] * consts[offset]
+INSTRUCTION(BinaryDivConst)  // Binary div with const: stack[-1] / consts[offset]
 INSTRUCTION(UnaryMinus)  // Do unary minus operation (negate value).
 INSTRUCTION(UnaryNot)    // Do unary logical not operation (invert boolean).
 INSTRUCTION(DoCall)      // Call function or graph in new frame.

@@ -780,6 +780,166 @@ void VM::InstBinaryMod(ssize_t offset) {
   CurrentStack().emplace_back(std::move(slot));
 }
 
+void VM::InstBinaryAddConst(ssize_t offset) {
+  const auto &cons = consts()[offset];
+  auto lhs = std::move(CurrentStack().back());
+  CurrentStack().pop_back();
+  if (lhs.type == SlotInt && cons.type == ConstType_int) {
+    Slot slot;
+    slot.type = SlotInt;
+    slot.value.int_ = lhs.value.int_ + cons.value.int_;
+    CurrentStack().emplace_back(std::move(slot));
+  } else if (lhs.type == SlotFloat && cons.type == ConstType_float) {
+    Slot slot;
+    slot.type = SlotFloat;
+    slot.value.float_ = lhs.value.float_ + cons.value.float_;
+    CurrentStack().emplace_back(std::move(slot));
+  } else if (lhs.type == SlotInt && cons.type == ConstType_float) {
+    Slot slot;
+    slot.type = SlotFloat;
+    slot.value.float_ = lhs.value.int_ + cons.value.float_;
+    CurrentStack().emplace_back(std::move(slot));
+  } else if (lhs.type == SlotFloat && cons.type == ConstType_int) {
+    Slot slot;
+    slot.type = SlotFloat;
+    slot.value.float_ = lhs.value.float_ + cons.value.int_;
+    CurrentStack().emplace_back(std::move(slot));
+  } else if (lhs.type == SlotObject && static_cast<Object *>(lhs.value.addr)->arrayData != nullptr) {
+    // Array + const: create new array with appended element
+    Object *srcObj = static_cast<Object *>(lhs.value.addr);
+    Array *srcData = srcObj->arrayData;
+    Object *newObj = objectPool_.NewObject("list", 0);
+    Array *newData = objectPool_.NewArray();
+    newObj->arrayData = newData;
+    newData->elements = srcData->elements;
+    Slot rhs = ConvertConstType(cons);
+    newData->elements.push_back(std::move(rhs));
+    Slot slot;
+    slot.type = SlotObject;
+    slot.value.addr = newObj;
+    CurrentStack().emplace_back(std::move(slot));
+  } else if (lhs.type == SlotString || cons.type == ConstType_str || cons.type == ConstType_fstr) {
+    Slot rhs = ConvertConstType(cons);
+    std::string result;
+    result.reserve(GetSlotStrLen(lhs) + GetSlotStrLen(rhs));
+    AppendSlotStr(lhs, result);
+    AppendSlotStr(rhs, result);
+    Slot slot;
+    slot.type = SlotString;
+    slot.value.str_ = stringPool().StoreUnique(std::move(result));
+    CurrentStack().emplace_back(std::move(slot));
+  } else {
+    CompileMessage(LineString(), "error: binary add const with unsupported type");
+    exit(EXIT_FAILURE);
+  }
+}
+
+void VM::InstBinarySubConst(ssize_t offset) {
+  const auto &cons = consts()[offset];
+  auto lhs = std::move(CurrentStack().back());
+  CurrentStack().pop_back();
+  if (lhs.type == SlotInt && cons.type == ConstType_int) {
+    Slot slot;
+    slot.type = SlotInt;
+    slot.value.int_ = lhs.value.int_ - cons.value.int_;
+    CurrentStack().emplace_back(std::move(slot));
+  } else if (lhs.type == SlotFloat && cons.type == ConstType_float) {
+    Slot slot;
+    slot.type = SlotFloat;
+    slot.value.float_ = lhs.value.float_ - cons.value.float_;
+    CurrentStack().emplace_back(std::move(slot));
+  } else if (lhs.type == SlotInt && cons.type == ConstType_float) {
+    Slot slot;
+    slot.type = SlotFloat;
+    slot.value.float_ = lhs.value.int_ - cons.value.float_;
+    CurrentStack().emplace_back(std::move(slot));
+  } else if (lhs.type == SlotFloat && cons.type == ConstType_int) {
+    Slot slot;
+    slot.type = SlotFloat;
+    slot.value.float_ = lhs.value.float_ - cons.value.int_;
+    CurrentStack().emplace_back(std::move(slot));
+  } else {
+    CompileMessage(LineString(), "error: binary sub const with unsupported type");
+    exit(EXIT_FAILURE);
+  }
+}
+
+void VM::InstBinaryMulConst(ssize_t offset) {
+  const auto &cons = consts()[offset];
+  auto lhs = std::move(CurrentStack().back());
+  CurrentStack().pop_back();
+  if (lhs.type == SlotInt && cons.type == ConstType_int) {
+    Slot slot;
+    slot.type = SlotInt;
+    slot.value.int_ = lhs.value.int_ * cons.value.int_;
+    CurrentStack().emplace_back(std::move(slot));
+  } else if (lhs.type == SlotFloat && cons.type == ConstType_float) {
+    Slot slot;
+    slot.type = SlotFloat;
+    slot.value.float_ = lhs.value.float_ * cons.value.float_;
+    CurrentStack().emplace_back(std::move(slot));
+  } else if (lhs.type == SlotInt && cons.type == ConstType_float) {
+    Slot slot;
+    slot.type = SlotFloat;
+    slot.value.float_ = lhs.value.int_ * cons.value.float_;
+    CurrentStack().emplace_back(std::move(slot));
+  } else if (lhs.type == SlotFloat && cons.type == ConstType_int) {
+    Slot slot;
+    slot.type = SlotFloat;
+    slot.value.float_ = lhs.value.float_ * cons.value.int_;
+    CurrentStack().emplace_back(std::move(slot));
+  } else {
+    CompileMessage(LineString(), "error: binary mul const with unsupported type");
+    exit(EXIT_FAILURE);
+  }
+}
+
+void VM::InstBinaryDivConst(ssize_t offset) {
+  const auto &cons = consts()[offset];
+  auto lhs = std::move(CurrentStack().back());
+  CurrentStack().pop_back();
+  if (lhs.type == SlotInt && cons.type == ConstType_int) {
+    if (cons.value.int_ == 0) {
+      CompileMessage(LineString(), "error: should not div 0");
+      exit(EXIT_FAILURE);
+    }
+    Slot slot;
+    slot.type = SlotInt;
+    slot.value.int_ = lhs.value.int_ / cons.value.int_;
+    CurrentStack().emplace_back(std::move(slot));
+  } else if (lhs.type == SlotFloat && cons.type == ConstType_float) {
+    if (cons.value.float_ == 0.0) {
+      CompileMessage(LineString(), "error: should not div 0");
+      exit(EXIT_FAILURE);
+    }
+    Slot slot;
+    slot.type = SlotFloat;
+    slot.value.float_ = lhs.value.float_ / cons.value.float_;
+    CurrentStack().emplace_back(std::move(slot));
+  } else if (lhs.type == SlotInt && cons.type == ConstType_float) {
+    if (cons.value.float_ == 0.0) {
+      CompileMessage(LineString(), "error: should not div 0");
+      exit(EXIT_FAILURE);
+    }
+    Slot slot;
+    slot.type = SlotFloat;
+    slot.value.float_ = lhs.value.int_ / cons.value.float_;
+    CurrentStack().emplace_back(std::move(slot));
+  } else if (lhs.type == SlotFloat && cons.type == ConstType_int) {
+    if (cons.value.int_ == 0) {
+      CompileMessage(LineString(), "error: should not div 0");
+      exit(EXIT_FAILURE);
+    }
+    Slot slot;
+    slot.type = SlotFloat;
+    slot.value.float_ = lhs.value.float_ / cons.value.int_;
+    CurrentStack().emplace_back(std::move(slot));
+  } else {
+    CompileMessage(LineString(), "error: binary div const with unsupported type");
+    exit(EXIT_FAILURE);
+  }
+}
+
 // Unary operations
 UNARY_MINUS_OP()  // VM::InstUnaryMinus
 UNARY_NOT_OP()    // VM::InstUnaryNot

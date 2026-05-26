@@ -396,6 +396,10 @@ class VM {
   void InstBinaryMul(ssize_t offset);
   void InstBinaryDiv(ssize_t offset);
   void InstBinaryMod(ssize_t offset);
+  void InstBinaryAddConst(ssize_t offset);
+  void InstBinarySubConst(ssize_t offset);
+  void InstBinaryMulConst(ssize_t offset);
+  void InstBinaryDivConst(ssize_t offset);
   void InstUnaryMinus(ssize_t offset);
   void InstUnaryNot(ssize_t offset);
   void InstUnaryTilde(ssize_t offset);
