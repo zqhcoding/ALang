@@ -240,7 +240,7 @@ Key syntax features:
 ### Test Organization
 
 - Organized tests/ by syntax feature (basic, operators, control_flow, functions, array, string, class, module, io, exception, graph, error, integration)
-- 89 test files created covering all syntax features
+- 91 test files created covering all syntax features
 - Tests for unimplemented features kept as "syntax parsing tests"
 
 ### Known Test Failures (15 failing tests)
@@ -274,3 +274,43 @@ Key syntax features:
 - `ParentClass.method()` - Explicit parent method call with implicit `this`
   - Example: `Base.base_method()` calls Base's method on current object
   - `this` binding preserved - method operates on current object's attributes
+
+### String Methods and Slice Syntax
+
+**Files modified:**
+- `lang/c/parser/expr.list` - Added `EXPR(Slice)`
+- `lang/c/parser/ast_node.h` - Added `Slice` struct (entity, start, end)
+- `lang/c/parser/ast_node.cc` - Added `ExprType_Slice` in ToString
+- `lang/c/parser/expr.h` - Added `MakeSliceExpr()`
+- `lang/c/parser/parser.cc` - Modified `ParseSubscript()` to detect `:` for slice syntax
+- `lang/c/compiler/instruction.list` - Added `LoadSlice`, `StoreSlice`
+- `lang/c/compiler/compiler.h` - Added `CompileSlice` declaration
+- `lang/c/compiler/compiler.cc` - Implemented `CompileSlice()` (SlotVoid for omitted bounds)
+- `lang/c/ir/compiler.h` / `lang/c/ir/compiler.cc` - Added `CompileSlice` stub
+- `lang/c/lexer/literal.cc` - Fixed colon-after-number literal parsing (slice `:` vs type annotation `:`)
+- `lang/c/vm/vm.h` - Added `HandleStringMethod`, `InstLoadSlice`, `InstStoreSlice` declarations
+- `lang/c/vm/vm.cc` - Implemented string method dispatch, string subscript, string/list slicing
+
+**Supported string methods:**
+- `str.upper()` / `str.lower()` — Case conversion
+- `str.trim()` — Strip whitespace
+- `str.find(sub)` / `str.rfind(sub)` — Find substring position (-1 if not found)
+- `str.contains(sub)` — Check if contains substring
+- `str.startswith(prefix)` / `str.endswith(suffix)` — Prefix/suffix check
+- `str.replace(old, new)` — Replace all occurrences
+- `str.split(delim)` — Split into array
+- `str.repeat(n)` — Repeat string n times
+- `str.reverse()` — Reverse string
+- `str.count(sub)` — Count non-overlapping occurrences
+- `str.strip(prefix)` / `str.rstrip(suffix)` — Remove prefix/suffix if matching
+- `str.slice(start, end)` — Functional slice syntax
+- `str.len` — String length (attribute)
+- `str[i]` — Single character access (supports negative index)
+
+**Slice syntax `[start:end]`:**
+- `str[:]`, `str[2:]`, `str[:5]`, `str[2:5]` — All forms supported
+- Negative indices: `str[-5:]`, `str[:-3]`
+- Expression bounds: `str[start:end]` where start/end are any expressions
+- Out-of-bounds indices clamped (no error)
+- Also works for lists: `arr[1:4]`
+- Slice assignment (`arr[1:3] = val`) — Not yet supported

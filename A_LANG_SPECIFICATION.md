@@ -2424,6 +2424,153 @@ multiline = "line1\nline2\nline3"
 <: multiline
 ```
 
+### 9.6 字符串方法
+
+字符串支持以下方法调用（`str.method(args)`）和属性访问（`str.attr`）：
+
+#### 9.6.1 长度
+
+```al
+s = "hello"
+<: s.len  # 5
+```
+
+#### 9.6.2 大小写转换
+
+```al
+s = "Hello World"
+<: s.upper()  # "HELLO WORLD"
+<: s.lower()  # "hello world"
+```
+
+#### 9.6.3 去除空白
+
+```al
+s = "  hello  "
+<: s.trim()   # "hello"
+```
+
+`trim()` 去除字符串两端的空白字符（空格、制表符、换行符等）。
+
+#### 9.6.4 查找
+
+```al
+s = "hello world"
+<: s.find("world")   # 6
+<: s.find("xyz")     # -1
+<: s.rfind("hello")  # 0
+<: s.contains("world")  # true
+```
+
+- `find(sub)` — 从左查找子串位置，未找到返回 -1
+- `rfind(sub)` — 从右查找子串位置，未找到返回 -1
+- `contains(sub)` — 是否包含子串，返回 bool
+
+#### 9.6.5 前缀/后缀判断
+
+```al
+s = "hello world"
+<: s.startswith("hello")  # true
+<: s.endswith("world")    # true
+```
+
+#### 9.6.6 替换
+
+```al
+s = "hello world"
+<: s.replace("world", "earth")  # "hello earth"
+<: "aaa".replace("a", "b")      # "bbb"
+```
+
+替换所有匹配的子串。
+
+#### 9.6.7 分割
+
+```al
+result = "a,b,c".split(",")
+<: result[0]  # "a"
+<: result[1]  # "b"
+<: result.len # 3
+```
+
+#### 9.6.8 重复
+
+```al
+<: "ab".repeat(3)  # "ababab"
+```
+
+#### 9.6.9 反转
+
+```al
+<: "hello".reverse()  # "olleh"
+```
+
+#### 9.6.10 计数
+
+```al
+<: "hello".count("l")    # 3
+<: "abcabc".count("abc") # 2
+```
+
+非重叠计数。
+
+#### 9.6.11 前缀/后缀删除
+
+```al
+<: "hello.py".strip("hello.")  # "py"
+<: "hello.py".rstrip(".py")    # "hello"
+```
+
+- `strip(prefix)` — 若匹配前缀则删除，否则不变
+- `rstrip(suffix)` — 若匹配后缀则删除，否则不变
+
+#### 9.6.12 字符串下标访问
+
+```al
+s = "hello"
+<: s[0]    # "h"
+<: s[4]    # "o"
+<: s[-1]   # "o"
+<: s[-2]   # "l"
+```
+
+支持负数下标：`-1` 表示最后一个字符，`-2` 表示倒数第二个。
+
+### 9.7 字符串/列表切片
+
+使用 `[start:end]` 语法对字符串或列表进行切片：
+
+```al
+s = "hello world"
+<: s[:]       # "hello world"
+<: s[:5]      # "hello"
+<: s[6:]      # "world"
+<: s[1:4]     # "ell"
+<: s[-5:]     # "world"
+<: s[:-5]     # "hello "
+```
+
+规则：
+- `start` 省略时默认为 0，`end` 眀略时默认为长度
+- 支持负数索引：`-1` 表示最后一个元素
+- 超出范围的索引会被自动截断（不报错）
+- 切片也支持表达式作为 `start` 和 `end`
+
+列表切片：
+
+```al
+arr = [10, 20, 30, 40, 50]
+<: arr[1:4]  # [20, 30, 40]
+<: arr[:3]   # [10, 20, 30]
+<: arr[2:]   # [30, 40, 50]
+```
+
+切片赋值（待支持）：
+
+```al
+# arr[1:3] = [99, 100]  # 未支持
+```
+
 ---
 
 ## 10. 模块
