@@ -42,7 +42,27 @@ else
     echo "CPU pinning: numactl/taskset not available, running without pinning"
 fi
 
-BENCHMARKS=("loop" "fibonacci" "recursive" "heavy" "string" "mutual")
+# Flat benchmarks (bench_<name>.al)
+BENCHMARKS=("loop" "fibonacci" "recursive" "heavy" "mutual")
+
+# Discover subdirectory benchmarks: benchmark/<subdir>/<name>.al
+# Each produces a hierarchical identifier like "string/concat"
+SUB_BENCHES=()
+for dir in "$SCRIPT_DIR"/*/; do
+    [ -d "$dir" ] || continue
+    for alfile in "$dir"*.al; do
+        [ -f "$alfile" ] || continue
+        rel="${alfile#$SCRIPT_DIR/}"
+        subdir=$(dirname "$rel")
+        base=$(basename "$alfile" .al)
+        SUB_BENCHES+=("$subdir/$base")
+    done
+done
+
+# Check if a benchmark ID is a subdirectory benchmark (contains "/")
+is_sub_bench() {
+    [[ "$1" == */* ]]
+}
 
 # Compile C/C++ benchmarks with -O3 (same optimization level as alang binary)
 compile_native() {
@@ -50,6 +70,12 @@ compile_native() {
     for bench in "${BENCHMARKS[@]}"; do
         gcc -O3 -o "$SCRIPT_DIR/bench_${bench}_c" "$SCRIPT_DIR/bench_${bench}.c"
         g++ -O3 -o "$SCRIPT_DIR/bench_${bench}_cpp" "$SCRIPT_DIR/bench_${bench}.cpp"
+    done
+    for subbench in "${SUB_BENCHES[@]}"; do
+        local subdir="${subbench%%/*}"
+        local name="${subbench#*/}"
+        gcc -O3 -o "$SCRIPT_DIR/$subdir/${name}_c" "$SCRIPT_DIR/$subdir/${name}.c"
+        g++ -O3 -o "$SCRIPT_DIR/$subdir/${name}_cpp" "$SCRIPT_DIR/$subdir/${name}.cpp"
     done
     echo "Done."
 }
@@ -75,6 +101,11 @@ compile_java() {
     echo "Compiling Java benchmarks..."
     for bench in "${BENCHMARKS[@]}"; do
         $JAVAC_CMD -d "$SCRIPT_DIR" "$SCRIPT_DIR/bench_${bench}.java" 2>&1
+    done
+    for subbench in "${SUB_BENCHES[@]}"; do
+        local subdir="${subbench%%/*}"
+        local name="${subbench#*/}"
+        $JAVAC_CMD -d "$SCRIPT_DIR/$subdir" "$SCRIPT_DIR/$subdir/${name}.java" 2>&1
     done
     echo "Done."
 }
@@ -108,7 +139,7 @@ run_bench() {
     echo "$median"
 }
 
-# Get command for a given benchmark and language
+# Get command for a given flat benchmark and language
 get_cmd() {
     local bench="$1"
     local lang="$2"
@@ -122,6 +153,33 @@ get_cmd() {
     esac
 }
 
+# Get command for a given subdirectory benchmark and language
+get_sub_cmd() {
+    local subbench="$1"
+    local lang="$2"
+    local subdir="${subbench%%/*}"
+    local name="${subbench#*/}"
+    case "$lang" in
+        C)       echo "$SCRIPT_DIR/$subdir/${name}_c" ;;
+        C++)     echo "$SCRIPT_DIR/$subdir/${name}_cpp" ;;
+        Python)  echo "python3 $SCRIPT_DIR/$subdir/${name}.py" ;;
+        TS+Bun)  echo "bun run $SCRIPT_DIR/$subdir/${name}.ts" ;;
+        A-Lang)  echo "$ALANG_BIN --bytecode-cache=disable $SCRIPT_DIR/$subdir/${name}.al" ;;
+        Java)    echo "java -cp $SCRIPT_DIR/$subdir $name" ;;
+    esac
+}
+
+# Universal get_cmd: routes to get_cmd or get_sub_cmd based on benchmark type
+get_cmd_universal() {
+    local bench="$1"
+    local lang="$2"
+    if is_sub_bench "$bench"; then
+        get_sub_cmd "$bench" "$lang"
+    else
+        get_cmd "$bench" "$lang"
+    fi
+}
+
 # Timeout per benchmark (A-Lang recursion needs more time)
 get_timeout() {
     local bench="$1"
@@ -130,6 +188,15 @@ get_timeout() {
         *)         echo "60" ;;
     esac
 }
+
+# Combine all benchmarks (flat + subdirectory)
+ALL_BENCHES=()
+for bench in "${BENCHMARKS[@]}"; do
+    ALL_BENCHES+=("$bench")
+done
+for subbench in "${SUB_BENCHES[@]}"; do
+    ALL_BENCHES+=("$subbench")
+done
 
 echo "==============================================="
 echo "  A-Lang Performance Benchmark Suite"
@@ -187,14 +254,15 @@ echo "Verifying benchmark outputs..."
 echo "---------------------------------------------"
 
 ALL_CORRECT=true
-for bench in "${BENCHMARKS[@]}"; do
+for bench in "${ALL_BENCHES[@]}"; do
     tout=$( get_timeout "$bench" )
-    ref=$( timeout $tout $PIN_CMD "$SCRIPT_DIR/bench_${bench}_c" 2>/dev/null )
+    ref_cmd=$( get_cmd_universal "$bench" "C" )
+    ref=$( timeout $tout $PIN_CMD $ref_cmd 2>/dev/null )
     echo "  $bench (C reference): $ref"
 
     for lang in "C++" "Java" "Python" "TS+Bun" "A-Lang"; do
         [ "$lang" = "Java" ] && [ "$JAVA_AVAILABLE" != "true" ] && continue
-        cmd=$( get_cmd "$bench" "$lang" )
+        cmd=$( get_cmd_universal "$bench" "$lang" )
         output=$( timeout $tout $PIN_CMD $cmd 2>/dev/null )
 
         if [ -z "$output" ]; then
@@ -227,6 +295,11 @@ if [ "$ALL_CORRECT" != "true" ]; then
     for bench in "${BENCHMARKS[@]}"; do
         rm -f "$SCRIPT_DIR/bench_${bench}_c" "$SCRIPT_DIR/bench_${bench}_cpp"
     done
+    for subbench in "${SUB_BENCHES[@]}"; do
+        subdir="${subbench%%/*}"
+        name="${subbench#*/}"
+        rm -f "$SCRIPT_DIR/$subdir/${name}_c" "$SCRIPT_DIR/$subdir/${name}_cpp"
+    done
     exit 1
 fi
 echo "✓ All outputs match reference."
@@ -242,12 +315,12 @@ declare -A RESULTS
 
 echo "Running benchmarks ($WARMUP warmup + $RUNS measured, reporting median)..."
 
-for bench in "${BENCHMARKS[@]}"; do
+for bench in "${ALL_BENCHES[@]}"; do
     tout=$( get_timeout "$bench" )
     for lang in "C" "C++" "Java" "Python" "TS+Bun" "A-Lang"; do
         [ "$lang" = "Java" ] && [ "$JAVA_AVAILABLE" != "true" ] && continue
         echo -n "  $bench/$lang... "
-        cmd=$( get_cmd "$bench" "$lang" )
+        cmd=$( get_cmd_universal "$bench" "$lang" )
         RESULTS["$bench,$lang"]=$( run_bench "$bench/$lang" "$cmd" "$tout" )
         echo "${RESULTS["$bench,$lang"]} ms"
     done
@@ -264,7 +337,7 @@ printf "%-15s | %-12s | %-10s | %-10s | %-10s | %-10s | %-12s | %-12s | %-12s | 
     "Benchmark" "C/C++(ms)" "Java(ms)" "Python(ms)" "Bun(ms)" "A-Lang(ms)" "AL/C" "AL/Java" "AL/Py" "AL/Bun"
 echo "------------------------------------------------------------------------------------------------------------"
 
-for bench in "${BENCHMARKS[@]}"; do
+for bench in "${ALL_BENCHES[@]}"; do
     c_ms=${RESULTS["$bench,C"]}
     cpp_ms=${RESULTS["$bench,C++"]}
     java_ms=${RESULTS["$bench,Java"]}
@@ -326,7 +399,7 @@ echo "  Ratio > 1.0x means A-Lang is SLOWER"
 echo ""
 
 echo "Summary:"
-for bench in "${BENCHMARKS[@]}"; do
+for bench in "${ALL_BENCHES[@]}"; do
     al_ms=${RESULTS["$bench,A-Lang"]}
     py_ms=${RESULTS["$bench,Python"]}
     c_ms=${RESULTS["$bench,C"]}
@@ -350,4 +423,10 @@ echo "Benchmark completed at $(date)"
 for bench in "${BENCHMARKS[@]}"; do
     rm -f "$SCRIPT_DIR/bench_${bench}_c" "$SCRIPT_DIR/bench_${bench}_cpp"
     rm -f "$SCRIPT_DIR/bench_${bench}.class"   # Java class files
+done
+for subbench in "${SUB_BENCHES[@]}"; do
+    subdir="${subbench%%/*}"
+    name="${subbench#*/}"
+    rm -f "$SCRIPT_DIR/$subdir/${name}_c" "$SCRIPT_DIR/$subdir/${name}_cpp"
+    rm -f "$SCRIPT_DIR/$subdir/${name}.class"
 done

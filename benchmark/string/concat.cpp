@@ -1,4 +1,3 @@
-// Benchmark: String concatenation in loop (uses std::string like A-Lang/Python)
 #include <iostream>
 #include <string>
 

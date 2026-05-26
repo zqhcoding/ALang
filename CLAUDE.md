@@ -356,3 +356,5 @@ Key syntax features:
 
 **Not yet supported:**
 - `arr[1:3] = val` — Slice assignment
+- String deletion interfaces — `delete(index)`, `remove(sub)`, `erase(start,end)`, `pop()`
+  - These are needed for benchmark/string/ completeness (Phase 2)
