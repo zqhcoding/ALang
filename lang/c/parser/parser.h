@@ -58,6 +58,7 @@ class Parser {
   ExprPtr ParseCallArgs();
   ExprPtr ParseGroupedExpr();  // Parse (expr) grouping
   ExprPtr ParseList(bool allowGrouping = false);
+  ExprPtr ParseDict();
   ExprPtr ParsePrimary();
   ExprPtr ParseIdentifier();
   ExprPtr ParseLiteral();

@@ -158,6 +158,7 @@ class Compiler {
   bool CompileSubscript(ExprConstPtr expr);
   bool CompileSlice(ExprConstPtr expr);
   bool CompileList(ExprConstPtr expr);
+  bool CompileDict(ExprConstPtr expr);
   bool CompileCall(ExprConstPtr expr);
   bool CompileName(ExprConstPtr expr);
   bool CompileLiteral(ExprConstPtr expr);

@@ -218,6 +218,45 @@ static inline bool Match(TokenConstPtr token) {
 }
 }  // namespace ListPattern
 
+namespace DictPattern {
+static inline bool MatchStart(TokenConstPtr token) {
+  if (token == nullptr) {
+    return false;
+  }
+  if (token->type == TokenType_Separator && token->data.sp == SpId_LeftBrace) {
+    return true;
+  }
+  return false;
+}
+static inline bool MatchSplit(TokenConstPtr token) {
+  if (token == nullptr) {
+    return false;
+  }
+  if (token->type == TokenType_Separator && token->data.sp == SpId_Comma) {
+    return true;
+  }
+  return false;
+}
+static inline bool MatchEnd(TokenConstPtr token) {
+  if (token == nullptr) {
+    return false;
+  }
+  if (token->type == TokenType_Separator && token->data.sp == SpId_RightBrace) {
+    return true;
+  }
+  return false;
+}
+static inline bool Match(TokenConstPtr token) {
+  if (token == nullptr) {
+    return false;
+  }
+  if (MatchStart(token) || MatchSplit(token) || MatchEnd(token)) {
+    return true;
+  }
+  return false;
+}
+}  // namespace DictPattern
+
 namespace PrimaryPattern {
 static inline bool Match(TokenConstPtr token) {
   if (token == nullptr) {
@@ -367,6 +406,23 @@ static inline ExprPtr MakeListExpr(TokenConstPtr start, TokenConstPtr end, Exprs
   expr->expr.List.values = (ExprConstPtr *)malloc(sizeof(ExprConstPtr) * elements.size());
   for (size_t i = 0; i < elements.size(); ++i) {
     expr->expr.List.values[i] = elements[i];
+  }
+  expr->lineStart = start->lineStart;
+  expr->lineEnd = end->lineEnd;
+  expr->columnStart = start->columnStart;
+  expr->columnEnd = end->columnEnd;
+  RETURN_AND_TRACE_EXPR_NODE(expr);
+}
+
+static inline ExprPtr MakeDictExpr(TokenConstPtr start, TokenConstPtr end, Exprs &keys, Exprs &values) {
+  ExprPtr expr = NewExpr();
+  expr->type = ExprType_Dict;
+  expr->expr.Dict.len = keys.size();
+  expr->expr.Dict.keys = (ExprConstPtr *)malloc(sizeof(ExprConstPtr) * keys.size());
+  expr->expr.Dict.values = (ExprConstPtr *)malloc(sizeof(ExprConstPtr) * values.size());
+  for (size_t i = 0; i < keys.size(); ++i) {
+    expr->expr.Dict.keys[i] = keys[i];
+    expr->expr.Dict.values[i] = values[i];
   }
   expr->lineStart = start->lineStart;
   expr->lineEnd = end->lineEnd;

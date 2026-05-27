@@ -2464,6 +2464,45 @@ bool Compiler::CompileList(ExprConstPtr expr) {
   return true;
 }
 
+bool Compiler::CompileDict(ExprConstPtr expr) {
+  CHECK_IF_NULL(expr);
+  LOG_OUT << ToString(expr);
+  if (expr->type != ExprType_Dict) {
+    return false;
+  }
+  const auto &dict = expr->expr.Dict;
+  const auto lineno = expr->lineStart;
+
+  // Load 'dict' intrinsic FIRST
+  ssize_t dictIntrinIndex = -1;
+  for (size_t i = 0; i < static_cast<size_t>(intrinsicSize_); ++i) {
+    if (symbolPool(0)[i] == "dict") {
+      dictIntrinIndex = static_cast<ssize_t>(i);
+      break;
+    }
+  }
+  if (dictIntrinIndex == -1) {
+    LOG_ERROR << "dict intrinsic not found";
+    return false;
+  }
+  InstCall loadDict = {.inst = Inst_LoadIntrin, .offset = dictIntrinIndex, .lineno = lineno};
+  AddInstruction(loadDict);
+
+  // Push all key-value pairs onto stack AFTER intrinsic
+  // Order: key0, value0, key1, value1, ...
+  for (size_t i = 0; i < dict.len; ++i) {
+    CallExprHandler(dict.keys[i]);
+    CallExprHandler(dict.values[i]);
+  }
+
+  // Call dict intrinsic to create dict object (argsSize = 2 * dict.len)
+  InstCall callDict = {.inst = Inst_CallIntrin, .offset = static_cast<ssize_t>(2 * dict.len), .lineno = lineno};
+  AddInstruction(callDict);
+  LOG_OUT << "Create dict object with " << dict.len << " entries";
+
+  return true;
+}
+
 bool Compiler::CompileCall(ExprConstPtr expr) {
   CHECK_IF_NULL(expr);
   LOG_OUT << ToString(expr);

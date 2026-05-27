@@ -142,6 +142,11 @@ class NodeVisitor {
         VisitList(expr->expr.List.len, expr->expr.List.values);
         break;
       }
+      case ExprType_Dict: {
+        VisitList(expr->expr.Dict.len, expr->expr.Dict.keys);
+        VisitList(expr->expr.Dict.len, expr->expr.Dict.values);
+        break;
+      }
       case ExprType_Call: {
         Visit(expr->expr.Call.function);
         Visit(expr->expr.Call.list);

@@ -214,6 +214,10 @@ ExprPtr Parser::ParseCallAndAttribute() {
   // Try identifier (for names, calls, attributes)
   expr = ParseIdentifier();
   if (expr == nullptr) {
+    expr = ParseDict();
+    if (expr != nullptr) {
+      return expr;
+    }
     expr = ParseList(true);
     if (expr != nullptr) {
       return expr;
@@ -596,6 +600,103 @@ ExprPtr Parser::ParseList(bool allowGrouping) {
     }
   }
   return nullptr;
+}
+
+ExprPtr Parser::ParseDict() {
+  // Check if current token is { (dict literal start)
+  TokenConstPtr curTok = CurrentToken();
+  if (curTok == nullptr || curTok->type != TokenType_Separator || curTok->data.sp != SpId_LeftBrace) {
+    return nullptr;
+  }
+
+  // Save position for backtracking if not a dict
+  size_t savedPos = TokenPos();
+  TokenConstPtr start = GetToken();  // consume {
+
+  // Check for empty dict: {}
+  TokenConstPtr nextTok = CurrentToken();
+  if (nextTok != nullptr && nextTok->type == TokenType_Separator && nextTok->data.sp == SpId_RightBrace) {
+    TokenConstPtr end = GetToken();  // consume }
+    Exprs keys, values;              // empty
+    return MakeDictExpr(start, end, keys, values);
+  }
+
+  // Try parsing first key expression
+  ExprPtr firstKey = ParseExpr();
+  if (firstKey == nullptr) {
+    // Not a dict (could be a code block)
+    SetTokenPos(savedPos);
+    return nullptr;
+  }
+
+  // Check if next token after key is : (dict key-value separator)
+  TokenConstPtr colonTok = CurrentToken();
+  if (colonTok == nullptr || colonTok->type != TokenType_Separator || colonTok->data.sp != SpId_Colon) {
+    // No colon — not a dict literal, backtrack
+    SetTokenPos(savedPos);
+    return nullptr;
+  }
+
+  // This is a dict literal. Consume : and parse value
+  RemoveToken();  // consume :
+  ExprPtr firstValue = ParseExpr();
+  if (firstValue == nullptr) {
+    std::stringstream ss;
+    ss << "warning: invalid dict literal, expected value after ':' ";
+    ss << (Finish() ? ToString(PreviousToken()) : ToString(CurrentToken()));
+    CompileMessage(LineString(), ss.str());
+    exit(EXIT_FAILURE);
+  }
+
+  Exprs keys;
+  Exprs values;
+  keys.emplace_back(firstKey);
+  values.emplace_back(firstValue);
+
+  // Parse remaining key: value pairs
+  while (!Finish() && CurrentToken()->type == TokenType_Separator && CurrentToken()->data.sp == SpId_Comma) {
+    RemoveToken();  // consume ,
+    ExprPtr key = ParseExpr();
+    if (key == nullptr) {
+      std::stringstream ss;
+      ss << "warning: invalid dict literal, expected key after ',' ";
+      ss << (Finish() ? ToString(PreviousToken()) : ToString(CurrentToken()));
+      CompileMessage(LineString(), ss.str());
+      exit(EXIT_FAILURE);
+    }
+    colonTok = CurrentToken();
+    if (colonTok == nullptr || colonTok->type != TokenType_Separator || colonTok->data.sp != SpId_Colon) {
+      std::stringstream ss;
+      ss << "warning: invalid dict literal, expected ':' after key ";
+      ss << (Finish() ? ToString(PreviousToken()) : ToString(CurrentToken()));
+      CompileMessage(LineString(), ss.str());
+      exit(EXIT_FAILURE);
+    }
+    RemoveToken();  // consume :
+    ExprPtr val = ParseExpr();
+    if (val == nullptr) {
+      std::stringstream ss;
+      ss << "warning: invalid dict literal, expected value after ':' ";
+      ss << (Finish() ? ToString(PreviousToken()) : ToString(CurrentToken()));
+      CompileMessage(LineString(), ss.str());
+      exit(EXIT_FAILURE);
+    }
+    keys.emplace_back(key);
+    values.emplace_back(val);
+  }
+
+  // Expect }
+  TokenConstPtr endTok = CurrentToken();
+  if (endTok == nullptr || endTok->type != TokenType_Separator || endTok->data.sp != SpId_RightBrace) {
+    std::stringstream ss;
+    ss << "warning: invalid dict literal, expected '}' ";
+    ss << (Finish() ? ToString(PreviousToken()) : ToString(CurrentToken()));
+    CompileMessage(LineString(), ss.str());
+    exit(EXIT_FAILURE);
+  }
+
+  TokenConstPtr end = GetToken();  // consume }
+  return MakeDictExpr(start, end, keys, values);
 }
 
 ExprPtr Parser::ParsePrimary() {
