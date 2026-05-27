@@ -360,7 +360,43 @@ Key syntax features:
 - String deletion interfaces — `delete(index)`, `remove(sub)`, `erase(start,end)`, `pop()`
   - These are needed for benchmark/string/ completeness (Phase 2)
 
-### Dict/Map
+### Set
+
+**Files modified:**
+- `lang/c/parser/expr.list` - Added `EXPR(Set)`
+- `lang/c/parser/ast_node.h` - Added `Set` struct (len, values[]) to ExprNode union
+- `lang/c/parser/ast_node.cc` - Added `ExprType_Set` in ToString, ClearExprListMemory for Set
+- `lang/c/parser/expr.h` - Added `MakeSetExpr()`
+- `lang/c/parser/parser.cc` - Modified ParseDict to produce Set when no `:` after first expression
+- `lang/c/parser/ast_visitor.h` - Added `ExprType_Set` visit case
+- `lang/c/compiler/compiler.h` - Added `CompileSet()` declaration
+- `lang/c/compiler/compiler.cc` - Added `CompileSet()` implementation
+- `lang/c/vm/vm.h` - Added `Set` struct (unordered_set<string> members), `setData` on Object, `NewSet()` on ObjectPool, `HandleSetMethod` declaration, updated GetSlotStr/AppendSlotStr
+- `lang/c/vm/vm.cc` - `HandleSetMethod` dispatch (15 methods), `InstCallMethod` set dispatch, `InstLoadIntrin`/`InstCallIntrin` set cases, `InstLoadAttr` set .len
+
+**Supported set syntax:**
+- `{1, 2, 3}` — Set literal syntax (comma-separated, no colons)
+- `set(1, 2, 3)` — Set intrinsic call syntax
+- `s.len` — Set length (attribute)
+- Set members always stored as strings (int/float/bool auto-converted, deduplication applies)
+- Dict vs Set disambiguation: `{key: val}` = dict, `{expr, expr}` = set, `{}` = empty dict (not set)
+
+**Supported set methods:**
+- `s.add(elem)` — Add element (returns self)
+- `s.remove(elem)` — Remove element (returns self)
+- `s.pop()` — Remove and return arbitrary element
+- `s.clear()` — Remove all elements (returns self)
+- `s.contains(elem)` / `s.has(elem)` — Check membership (returns bool)
+- `s.empty()` — Check if empty (returns bool)
+- `s.copy()` — Shallow copy (returns new set)
+- `s.union(set)` — Union of two sets (returns new set)
+- `s.intersection(set)` — Intersection of two sets (returns new set)
+- `s.difference(set)` — Difference of two sets (returns new set)
+- `s.to_list()` — Convert to list
+- `s.map(func)` — Apply func(elem) to each member (returns new set)
+- `s.filter(func)` — Keep members where func(elem) returns true (returns new set)
+- `s.join(sep)` — Join members with separator (returns string)
+- `s.to_string()` — Set as string representation
 
 **Files modified:**
 - `lang/c/parser/expr.list` - Added `EXPR(Dict)`
