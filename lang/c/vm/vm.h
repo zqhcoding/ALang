@@ -93,12 +93,18 @@ struct Array {
   std::vector<Slot> elements;  // Direct index access, no string conversion
 };
 
+// Dict: hash table storage for dict entries (string keys, O(1) lookup)
+struct Dict {
+  std::unordered_map<std::string, Slot> entries;
+};
+
 // Object instance: stores attributes and reference to class definition
 struct Object {
   std::string className;                        // Class name
   std::unordered_map<std::string, Slot> attrs;  // Object attributes
   size_t classCodeIndex;                        // Index to class definition in codes_
   Array *arrayData{nullptr};                    // Optional array data for list objects
+  Dict *dictData{nullptr};                      // Optional dict data for dict objects
 };
 
 using Argument = Slot;  // Argument is also a Slot.
@@ -213,9 +219,14 @@ inline void GetSlotStr(const Slot &slot, std::stringstream &ss) {
       break;
     }
     case SlotObject: {
-      // Object - should be handled specially when needed
       Object *obj = static_cast<Object *>(slot.value.addr);
-      ss << "<object:" << (obj ? obj->className : "null") << ">";
+      if (obj && obj->dictData != nullptr) {
+        ss << "<dict:" << obj->dictData->entries.size() << " entries>";
+      } else if (obj && obj->arrayData != nullptr) {
+        ss << "<list:" << obj->arrayData->elements.size() << " elements>";
+      } else {
+        ss << "<object:" << (obj ? obj->className : "null") << ">";
+      }
       break;
     }
     case SlotFunction: {
@@ -303,6 +314,17 @@ inline void AppendSlotStr(const Slot &slot, std::string &result) {
     case SlotString:
       result += slot.value.str_;
       break;
+    case SlotObject: {
+      Object *obj = static_cast<Object *>(slot.value.addr);
+      if (obj && obj->dictData != nullptr) {
+        result += "<dict:" + std::to_string(obj->dictData->entries.size()) + " entries>";
+      } else if (obj && obj->arrayData != nullptr) {
+        result += "<list:" + std::to_string(obj->arrayData->elements.size()) + " elements>";
+      } else {
+        result += "<object:" + std::string(obj ? obj->className : "null") + ">";
+      }
+      break;
+    }
     default:
       result += "<unknown>";
       break;
@@ -346,14 +368,23 @@ class ObjectPool {
     return ptr;
   }
 
+  Dict *NewDict() {
+    auto dict = std::make_unique<Dict>();
+    Dict *ptr = dict.get();
+    dicts_.emplace_back(std::move(dict));
+    return ptr;
+  }
+
   void Clear() {
     objects_.clear();
     arrays_.clear();
+    dicts_.clear();
   }
 
  private:
   std::vector<std::unique_ptr<Object>> objects_;
   std::vector<std::unique_ptr<Array>> arrays_;
+  std::vector<std::unique_ptr<Dict>> dicts_;
 };
 
 class VM {
@@ -489,6 +520,9 @@ class VM {
 
   // Handle array/list method dispatch
   Slot HandleArrayMethod(Object *arr, const std::string &method, const std::vector<Slot> &args);
+
+  // Handle dict/map method dispatch
+  Slot HandleDictMethod(Object *dict, const std::string &method, const std::vector<Slot> &args);
 
   // Call a function and collect its return value (local execution loop)
   Slot CallFunctionAndReturn(size_t codeIndex, Object *moduleObject, Object *closure,

@@ -607,6 +607,7 @@ void VM::InstLoadIntrin(ssize_t offset) {
       break;
     }
     case intrinsic::IntrinsicType_dict: {
+      intrinSlot.value.intr = intrinsic::IntrinsicType_dict;
       break;
     }
     case intrinsic::IntrinsicType_tensor: {
@@ -1427,6 +1428,49 @@ void VM::InstCallIntrin(ssize_t offset) {
       break;
     }
     case intrinsic::IntrinsicType_dict: {
+      // Create a dict object with key-value pairs from args
+      Object *dictObj = objectPool_.NewObject("dict", 0);
+      Dict *dictData = objectPool_.NewDict();
+      dictObj->dictData = dictData;
+
+      if (argsSize % 2 != 0) {
+        CompileMessage(filename(), GetCurrentLineno(), 0,
+                       "error: dict() requires even number of arguments (key-value pairs)");
+        exit(EXIT_FAILURE);
+      }
+
+      size_t numEntries = argsSize / 2;
+      if (argsSize > 0) {
+        auto argStartIndex = CurrentStack().size() - argsSize;
+        for (size_t i = 0; i < numEntries; ++i) {
+          const auto &keySlot = CurrentStack()[argStartIndex + 2 * i];
+          const auto &valSlot = CurrentStack()[argStartIndex + 2 * i + 1];
+
+          // Convert key to string (dict keys are always strings)
+          std::string keyStr;
+          if (keySlot.type == SlotString) {
+            keyStr = keySlot.value.str_ ? keySlot.value.str_ : "";
+          } else if (keySlot.type == SlotInt) {
+            keyStr = std::to_string(keySlot.value.int_);
+          } else if (keySlot.type == SlotFloat) {
+            std::stringstream ss;
+            ss << std::setprecision(std::numeric_limits<double>::max_digits10) << keySlot.value.float_;
+            keyStr = ss.str();
+          } else if (keySlot.type == SlotBool) {
+            keyStr = keySlot.value.bool_ ? "true" : "false";
+          } else {
+            CompileMessage(filename(), GetCurrentLineno(), 0,
+                           "error: dict key must be string, int, float, or bool");
+            exit(EXIT_FAILURE);
+          }
+
+          dictData->entries[keyStr] = valSlot;
+        }
+      }
+
+      resultSlot.type = SlotObject;
+      resultSlot.value.addr = dictObj;
+      LOG_OUT << "Created dict object with " << numEntries << " entries";
       break;
     }
     case intrinsic::IntrinsicType_tensor: {
