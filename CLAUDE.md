@@ -371,14 +371,14 @@ Key syntax features:
 - `lang/c/parser/ast_visitor.h` - Added `ExprType_Set` visit case
 - `lang/c/compiler/compiler.h` - Added `CompileSet()` declaration
 - `lang/c/compiler/compiler.cc` - Added `CompileSet()` implementation
-- `lang/c/vm/vm.h` - Added `Set` struct (unordered_set<string> members), `setData` on Object, `NewSet()` on ObjectPool, `HandleSetMethod` declaration, updated GetSlotStr/AppendSlotStr
+- `lang/c/vm/vm.h` - Added `Set` struct (unordered_set<Slot, SlotHash, SlotEqual> members), `setData` on Object, `NewSet()` on ObjectPool, `HandleSetMethod` declaration, SlotHash/SlotEqual functors, updated GetSlotStr/AppendSlotStr
 - `lang/c/vm/vm.cc` - `HandleSetMethod` dispatch (15 methods), `InstCallMethod` set dispatch, `InstLoadIntrin`/`InstCallIntrin` set cases, `InstLoadAttr` set .len
 
 **Supported set syntax:**
 - `{1, 2, 3}` — Set literal syntax (comma-separated, no colons)
 - `set(1, 2, 3)` — Set intrinsic call syntax
 - `s.len` — Set length (attribute)
-- Set members always stored as strings (int/float/bool auto-converted, deduplication applies)
+- Set members preserve original types (int/float/bool/string/object); different types are distinct members
 - Dict vs Set disambiguation: `{key: val}` = dict, `{expr, expr}` = set, `{}` = empty dict (not set)
 
 **Supported set methods:**
@@ -408,16 +408,16 @@ Key syntax features:
 - `lang/c/parser/ast_visitor.h` - Added `ExprType_Dict` visit case
 - `lang/c/compiler/compiler.h` - Added `CompileDict()` declaration
 - `lang/c/compiler/compiler.cc` - Added `CompileDict()` implementation (LoadIntrin + key-value pairs + CallIntrin)
-- `lang/c/vm/vm.h` - Added `Dict` struct (unordered_map<string, Slot> entries), `dictData` on Object, `NewDict()` on ObjectPool, `HandleDictMethod` declaration, updated `GetSlotStr`/`AppendSlotStr`
+- `lang/c/vm/vm.h` - Added `Dict` struct (unordered_map<Slot, Slot, SlotHash, SlotEqual> entries), `dictData` on Object, `NewDict()` on ObjectPool, `HandleDictMethod` declaration, updated `GetSlotStr`/`AppendSlotStr`
 - `lang/c/vm/vm.cc` - `HandleDictMethod` dispatch (18 methods), `InstCallMethod` dict dispatch, `InstLoadIntrin`/`InstCallIntrin` dict cases, `InstLoadSubscript`/`InstStoreSubscript` dict key paths, `InstLoadAttr` dict .len
 
 **Supported dict syntax:**
 - `{"key": value}` — Dict literal syntax
 - `dict("key", value)` — Dict intrinsic call syntax
-- `d[key]` — Dict subscript access (string/int/float/bool keys)
+- `d[key]` — Dict subscript access (int/float/bool/string/object keys)
 - `d[key] = value` — Dict subscript store
 - `d.len` — Dict length (attribute)
-- Keys always stored as strings (int/float/bool auto-converted)
+- Keys preserve original types (int/float/bool/string/object); different types are distinct keys
 
 **Supported dict methods:**
 - `d.put(key, val)` / `d.insert(key, val)` — Add or update entry (returns self)

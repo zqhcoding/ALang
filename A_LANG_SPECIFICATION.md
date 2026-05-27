@@ -2855,12 +2855,13 @@ d2 = {"a": 1, "b": 2, "c": 3}
 d3 = dict("x", 10, "y", 20)
 ```
 
-字典键始终为字符串类型。整数、浮点数、布尔值键会自动转换为字符串表示。
+字典键保留原始类型。整数、浮点数、布尔值、字符串、类对象均可作为键，不同类型的键相互独立（如 int 1 和 string "1" 是不同的键）。
 
 ```al
-# Int keys converted to strings
+# Heterogeneous keys (int and string are distinct)
 d4 = {1: "one", 2: "two"}
-<: d4[1]      # "one" (same as d4["1"])
+<: d4[1]      # "one"
+<: d4["1"]    # key not found (string "1" != int 1)
 ```
 
 ### 10.2 字典访问
@@ -3134,15 +3135,15 @@ s2 = set()
 s3 = set(10, 20, 30)
 ```
 
-集合元素自动去重。元素始终为字符串类型，整数/浮点数/布尔值自动转换为字符串。
+集合元素自动去重，并保留原始类型。整数、浮点数、布尔值、字符串、类对象均可作为集合成员，不同类型的元素相互独立（如 int 1 和 string "1" 是不同的成员）。
 
 ```al
-# Deduplication
+# Deduplication (same type)
 s4 = {1, 2, 2, 3, 3, 3}
-# s4 has 3 elements: "1", "2", "3"
+# s4 has 3 members: 1, 2, 3 (deduplicated within same type)
 
-# Int and string "1" map to same member
-s5 = {1, "1"}  # s5 has 1 element (deduplicated)
+# Int and string "1" are distinct members
+s5 = {1, "1"}  # s5 has 2 members (int 1 != string "1")
 ```
 
 **重要：`{}` 表示空字典，不是空集合。** 使用 `set()` 创建空集合。
