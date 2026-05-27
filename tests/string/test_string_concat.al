@@ -8,7 +8,7 @@ function test_basic_concat() {
   str2 = "world"
 
   result = str1 + str2
-  <: f"  \"hello\" + \"world\" = \"{result}\"\n"
+  <: %"  \"hello\" + \"world\" = \"{result}\"\n"
 
   assert(result == "helloworld")
   if result == "helloworld" {
@@ -24,7 +24,7 @@ function test_concat_with_space() {
   c = "world"
 
   result = a + b + c
-  <: f"  \"hello\" + \" \" + \"world\" = \"{result}\"\n"
+  <: %"  \"hello\" + \" \" + \"world\" = \"{result}\"\n"
 
   assert(result == "hello world")
   if result == "hello world" {
@@ -36,7 +36,7 @@ function test_multi_string_concat() {
   <: "\nTest multiple string concatenation:\n"
 
   result = "a" + "b" + "c" + "d" + "e"
-  <: f"  \"a\"+\"b\"+\"c\"+\"d\"+\"e\" = \"{result}\"\n"
+  <: %"  \"a\"+\"b\"+\"c\"+\"d\"+\"e\" = \"{result}\"\n"
 
   assert(result == "abcde")
   if result == "abcde" {
@@ -51,7 +51,7 @@ function test_concat_with_variable() {
   suffix = "_suffix"
 
   full = prefix + "middle" + suffix
-  <: f"  full = \"{full}\"\n"
+  <: %"  full = \"{full}\"\n"
 
   assert(full == "prefix_middle_suffix")
   if full == "prefix_middle_suffix" {
@@ -66,10 +66,10 @@ function test_concat_empty() {
   non_empty = "text"
 
   result1 = empty + non_empty
-  <: f"  \"\" + \"text\" = \"{result1}\"\n"
+  <: %"  \"\" + \"text\" = \"{result1}\"\n"
 
   result2 = non_empty + empty
-  <: f"  \"text\" + \"\" = \"{result2}\"\n"
+  <: %"  \"text\" + \"\" = \"{result2}\"\n"
 
   assert(result1 == "text" && result2 == "text")
   if result1 == "text" && result2 == "text" {
@@ -86,7 +86,7 @@ function test_concat_in_loop() {
   for x : arr {
     result = result + x
   }
-  <: f"  loop concat result = \"{result}\"\n"
+  <: %"  loop concat result = \"{result}\"\n"
 
   assert(result == "abc")
   if result == "abc" {
@@ -101,7 +101,7 @@ function test_concat_number_to_string() {
   str = "value: "
 
   result = str + num
-  <: f"  \"value: \" + 10 = \"{result}\"\n"
+  <: %"  \"value: \" + 10 = \"{result}\"\n"
 
   <: "  PASS: number to string concat\n"
 }
@@ -114,7 +114,7 @@ function test_concat_from_function() {
   }
 
   sentence = make_sentence("cat", "eats", "fish")
-  <: f"  sentence = \"{sentence}\"\n"
+  <: %"  sentence = \"{sentence}\"\n"
 
   assert(sentence == "cat eats fish")
   if sentence == "cat eats fish" {
@@ -130,7 +130,7 @@ function test_concat_chain_expression() {
   z = "z"
 
   result = x + y + z + x + y + z
-  <: f"  chained = \"{result}\"\n"
+  <: %"  chained = \"{result}\"\n"
 
   assert(result == "xyzxyz")
   if result == "xyzxyz" {

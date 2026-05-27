@@ -12,9 +12,9 @@ function test_attribute_read() {
 
   d = Data()
 
-  <: f"  d.value = {d.value}\n"
-  <: f"  d.name = \"{d.name}\"\n"
-  <: f"  d.flag = {d.flag}\n"
+  <: %"  d.value = {d.value}\n"
+  <: %"  d.name = \"{d.name}\"\n"
+  <: %"  d.flag = {d.flag}\n"
 
   <: "  PASS: attribute read\n"
 }
@@ -31,8 +31,8 @@ function test_attribute_write() {
   cfg.setting1 = 42
   cfg.setting2 = "configured"
 
-  <: f"  setting1 = {cfg.setting1}\n"
-  <: f"  setting2 = \"{cfg.setting2}\"\n"
+  <: %"  setting1 = {cfg.setting1}\n"
+  <: %"  setting2 = \"{cfg.setting2}\"\n"
 
   assert(cfg.setting1 == 42)
   if cfg.setting1 == 42 {
@@ -52,7 +52,7 @@ function test_attribute_from_expression() {
   y = 20
 
   c.result = x + y
-  <: f"  c.result = {c.result}\n"
+  <: %"  c.result = {c.result}\n"
 
   assert(c.result == 30)
   if c.result == 30 {
@@ -75,7 +75,7 @@ function test_nested_attribute() {
   o = Outer()
   o.inner.val = 500
 
-  <: f"  o.inner.val = {o.inner.val}\n"
+  <: %"  o.inner.val = {o.inner.val}\n"
 
   assert(o.inner.val == 500)
   if o.inner.val == 500 {
@@ -95,8 +95,8 @@ function test_attribute_in_expression() {
   sum = p.x + p.y
   diff = p.x - p.y
 
-  <: f"  x + y = {sum}\n"
-  <: f"  x - y = {diff}\n"
+  <: %"  x + y = {sum}\n"
+  <: %"  x - y = {diff}\n"
 
   assert(sum == 30 && diff == -10)
   if sum == 30 && diff == -10 {
@@ -137,7 +137,7 @@ function test_attribute_iteration() {
   for x : items.data {
     total = total + x
   }
-  <: f"  sum of data = {total}\n"
+  <: %"  sum of data = {total}\n"
 
   assert(total == 6)
   if total == 6 {
@@ -157,8 +157,8 @@ function test_dynamic_attribute() {
   # Add new attribute dynamically
   d.extra = 20
 
-  <: f"  d.base = {d.base}\n"
-  <: f"  d.extra = {d.extra}\n"
+  <: %"  d.base = {d.base}\n"
+  <: %"  d.extra = {d.extra}\n"
 
   <: "  PASS: dynamic attribute\n"
 }
@@ -179,7 +179,7 @@ function test_attribute_chain() {
   }
 
   c = C()
-  <: f"  c.b.a.val = {c.b.a.val}\n"
+  <: %"  c.b.a.val = {c.b.a.val}\n"
 
   assert(c.b.a.val == 100)
   if c.b.a.val == 100 {

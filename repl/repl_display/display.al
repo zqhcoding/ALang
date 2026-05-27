@@ -8,8 +8,8 @@ function display_welcome() {
     # Display welcome banner on REPL startup
     <: "\n"
     <: "========================================\n"
-    <: f"  {cfg.REPL_WELCOME_MSG}\n"
-    <: f"  {cfg.REPL_WELCOME_DETAIL}\n"
+    <: %"  {cfg.REPL_WELCOME_MSG}\n"
+    <: %"  {cfg.REPL_WELCOME_DETAIL}\n"
     <: "========================================\n"
     <: "\n"
 }
@@ -17,27 +17,27 @@ function display_welcome() {
 function display_exit() {
     # Display exit message
     <: "\n"
-    <: f"{cfg.REPL_EXIT_MSG}\n"
+    <: %"{cfg.REPL_EXIT_MSG}\n"
 }
 
 function display_result(value) {
     # Format and display an evaluation result
-    <: f"=> {value}\n"
+    <: %"=> {value}\n"
 }
 
 function display_result_typed(value) {
     # Display a result with type annotation
-    <: f"=> {value} (type: inferred)\n"
+    <: %"=> {value} (type: inferred)\n"
 }
 
 function display_error(msg) {
     # Format and display an error message with emphasis
-    <: f"!! Error: {msg}\n"
+    <: %"!! Error: {msg}\n"
 }
 
 function display_input_echo(cmd_num, input) {
     # Echo the user's input with command number
-    <: f"[{cmd_num}] {input}\n"
+    <: %"[{cmd_num}] {input}\n"
 }
 
 function display_separator() {
@@ -63,7 +63,7 @@ function format_array_display(arr) {
         if idx > 0 {
             <: ", "
         }
-        <: f"{element}"
+        <: %"{element}"
         idx += 1
     }
     <: "]\n"

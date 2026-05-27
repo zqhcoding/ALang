@@ -52,8 +52,8 @@ function test_delayed_import_usage() {
   import module_test_b
 
   # Use after all imports loaded
-  <: f"  a.PI = {module_test_a.PI}\n"
-  <: f"  b.E = {module_test_b.E}\n"
+  <: %"  a.PI = {module_test_a.PI}\n"
+  <: %"  b.E = {module_test_b.E}\n"
 
   <: "  PASS: delayed usage\n"
 }
@@ -65,7 +65,7 @@ function test_import_in_nested_functions() {
     import module_test_a as a
 
     function level2() {
-      <: f"    nested access: {a.PI}\n"
+      <: %"    nested access: {a.PI}\n"
     }
 
     level2()

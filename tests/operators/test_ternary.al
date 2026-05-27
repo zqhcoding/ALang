@@ -12,11 +12,11 @@ function test_basic_ternary() {
   # Attempt ternary syntax
   # Expected: 10 if true, else 20
   try_ternary1 = true ? 10 : 20
-  <: f"  true ? 10 : 20 = {try_ternary1}\n"
+  <: %"  true ? 10 : 20 = {try_ternary1}\n"
 
   # Expected: 20 if false, else 10
   try_ternary2 = false ? 10 : 20
-  <: f"  false ? 10 : 20 = {try_ternary2}\n"
+  <: %"  false ? 10 : 20 = {try_ternary2}\n"
 
   <: "  If this runs, syntax parsing works\n"
 }
@@ -28,13 +28,13 @@ function test_ternary_with_expression() {
   # Expression in condition
   x = 5
   try_expr = x > 3 ? 100 : 200
-  <: f"  x=5, x>3 ? 100 : 200 = {try_expr}\n"
+  <: %"  x=5, x>3 ? 100 : 200 = {try_expr}\n"
 
   # Expression in values
   a = 10
   b = 20
   try_val = true ? a + b : a - b
-  <: f"  true ? a+b : a-b = {try_val}\n"
+  <: %"  true ? a+b : a-b = {try_val}\n"
 
   <: "  If this runs, syntax parsing works\n"
 }
@@ -46,7 +46,7 @@ function test_nested_ternary() {
   # Nested ternary
   val = 15
   try_nested = val < 10 ? 1 : val < 20 ? 2 : 3
-  <: f"  val=15, val<10?1:val<20?2:3 = {try_nested}\n"
+  <: %"  val=15, val<10?1:val<20?2:3 = {try_nested}\n"
 
   <: "  If this runs, syntax parsing works\n"
 }
@@ -57,7 +57,7 @@ function test_ternary_in_statement() {
 
   # Ternary result assigned
   result = 5 > 3 ? "yes" : "no"
-  <: f"  5 > 3 ? \"yes\" : \"no\" = {result}\n"
+  <: %"  5 > 3 ? \"yes\" : \"no\" = {result}\n"
 
   # Ternary in output
   <: "  Inline ternary: "

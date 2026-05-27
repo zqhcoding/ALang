@@ -6,8 +6,8 @@ import modules/deep/level1/level2/level3
 function test_deep_path_import() {
   <: "Test deep path import (3+ levels):\n"
 
-  <: f"  level3.value = {level3.value}\n"
-  <: f"  level3.get_value() = {level3.get_value()}\n"
+  <: %"  level3.value = {level3.value}\n"
+  <: %"  level3.get_value() = {level3.get_value()}\n"
 
   assert(level3.value == "deep_level3_value")
   if level3.value == "deep_level3_value" {

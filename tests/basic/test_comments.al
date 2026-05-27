@@ -7,18 +7,18 @@ function test_hash_comments() {
 
   # Single line # comment
   x = 10  # inline comment after code
-  <: f"  x = {x}\n"
+  <: %"  x = {x}\n"
 
   # Multiple # comments
   # Comment 1
   # Comment 2
   # Comment 3
   y = 20
-  <: f"  y = {y}\n"
+  <: %"  y = {y}\n"
 
   # Comment at end of line
   z = x + y  # Sum of x and y
-  <: f"  z = {z}\n"
+  <: %"  z = {z}\n"
 
   assert(z == 30)
   if z == 30 {
@@ -31,17 +31,17 @@ function test_double_slash_comments() {
 
   // Single line // comment
   a = 5  // inline comment after code
-  <: f"  a = {a}\n"
+  <: %"  a = {a}\n"
 
   // Multiple // comments
   // Comment line 1
   // Comment line 2
   b = 10
-  <: f"  b = {b}\n"
+  <: %"  b = {b}\n"
 
   // Comment at end
   c = a * b  // Product
-  <: f"  c = {c}\n"
+  <: %"  c = {c}\n"
 
   assert(c == 50)
   if c == 50 {
@@ -62,7 +62,7 @@ function test_mixed_comments() {
   // Another double slash
   val3 = val1 + val2  # Mixed inline
 
-  <: f"  val3 = {val3}\n"
+  <: %"  val3 = {val3}\n"
 
   assert(val3 == 3)
   if val3 == 3 {
@@ -77,7 +77,7 @@ function test_comments_in_blocks() {
   if true {
     # Comment inside if block
     inner = 100  # inline inside block
-    <: f"    inner = {inner}\n"
+    <: %"    inner = {inner}\n"
   }
   # Comment after block
 

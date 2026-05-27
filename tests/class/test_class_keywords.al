@@ -14,7 +14,7 @@ function test_cls_keyword() {
   p.x = 10
   p.y = 20
 
-  <: f"  p.x = {p.x}, p.y = {p.y}\n"
+  <: %"  p.x = {p.x}, p.y = {p.y}\n"
 
   assert(p.x == 10)
   if p.x == 10 {
@@ -41,7 +41,7 @@ function test_cls_with_methods() {
   calc.add(5)
   calc.add(10)
 
-  <: f"  calc.get() = {calc.get()}\n"
+  <: %"  calc.get() = {calc.get()}\n"
 
   assert(calc.get() == 15)
   if calc.get() == 15 {
@@ -63,8 +63,8 @@ function test_cls_nested() {
   }
 
   o = Outer()
-  <: f"  o.outer_val = {o.outer_val}\n"
-  <: f"  o.inner.inner_val = {o.inner.inner_val}\n"
+  <: %"  o.outer_val = {o.outer_val}\n"
+  <: %"  o.inner.inner_val = {o.inner.inner_val}\n"
 
   <: "  PASS: nested cls\n"
 }
@@ -83,8 +83,8 @@ function test_mixed_keywords() {
   a = ClassA()
   b = ClassB()
 
-  <: f"  ClassA.val = {a.val}\n"
-  <: f"  cls ClassB.val = {b.val}\n"
+  <: %"  ClassA.val = {a.val}\n"
+  <: %"  cls ClassB.val = {b.val}\n"
 
   <: "  PASS: mixed keywords\n"
 }
@@ -101,7 +101,7 @@ function test_cls_in_function() {
   }
 
   obj = create_type()
-  <: f"  obj.data = {obj.data}\n"
+  <: %"  obj.data = {obj.data}\n"
 
   <: "  PASS: cls in function\n"
 }
@@ -118,7 +118,7 @@ function test_cls_array() {
   items[1].id = 2
   items[2].id = 3
 
-  <: f"  items[0].id = {items[0].id}\n"
+  <: %"  items[0].id = {items[0].id}\n"
 
   <: "  PASS: cls objects in array\n"
 }
@@ -144,8 +144,8 @@ function test_cls_alias_consistency() {
   s = StandardClass()
   a = AliasClass()
 
-  <: f"  StandardClass: {s.getval()}\n"
-  <: f"  AliasClass: {a.getval()}\n"
+  <: %"  StandardClass: {s.getval()}\n"
+  <: %"  AliasClass: {a.getval()}\n"
 
   <: "  PASS: cls alias consistent\n"
 }

@@ -35,7 +35,7 @@ function test_throw_expression() {
 
   function compute(x) {
     if x == 0 {
-      throw f"invalid value: {x}"
+      throw %"invalid value: {x}"
     }
     return x * 2
   }

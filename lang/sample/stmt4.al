@@ -5,7 +5,7 @@ print(res1, res2, res)
 list0 = ()
 list1 = (0)
 list2 = (1, 2, 3, 4, 5, 6)
-list3 = (('a', 'b', 'c'), ('d', ('e')), 'f')
+list3 = (('a', 'b', 'c'), ('d', ('e')), '%')
 list4 = (res1, res2)
 list5 = (list0, list1, list2, list3, list4)
 
@@ -72,7 +72,7 @@ list5 = (list0, list1, list2, list3, list4)
                 |-Expr/Literal[str/'d']
                 |-Expr/List[len:1]
                     |-Expr/Literal[str/'e']
-            |-Expr/Literal[str/'f']
+            |-Expr/Literal[str/'%']
     |-Stmt/[=]
         |-Expr/Name[list4]
         |-Expr/List[len:2]

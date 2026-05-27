@@ -7,7 +7,7 @@ function test_nested_import_chain() {
   # module_test_b imports module_test_a
   import module_test_b
 
-  <: f"  module_test_b.E = {module_test_b.E}\n"
+  <: %"  module_test_b.E = {module_test_b.E}\n"
 
   <: "  PASS: nested import chain\n"
 }
@@ -18,7 +18,7 @@ function test_import_module_that_imports() {
   import module_test_b
 
   # module_test_b should have access to module_test_a's exports
-  <: f"  module_test_b.add_via_a(1, 2) = {module_test_b.add_via_a(1, 2)}\n"
+  <: %"  module_test_b.add_via_a(1, 2) = {module_test_b.add_via_a(1, 2)}\n"
 
   <: "  PASS: module with internal import\n"
 }
@@ -31,7 +31,7 @@ function test_two_level_import() {
 
   # Use both directly
   result = module_test_a.add(module_test_b.E, 10)
-  <: f"  a.add(b.E, 10) = {result}\n"
+  <: %"  a.add(b.E, 10) = {result}\n"
 
   <: "  PASS: two-level import\n"
 }
@@ -42,8 +42,8 @@ function test_import_with_dependencies() {
   import module_test_b
 
   # module_test_b uses module_test_a internally
-  <: f"  b.E = {module_test_b.E}\n"
-  <: f"  b.combined = {module_test_b.combined}\n"
+  <: %"  b.E = {module_test_b.E}\n"
+  <: %"  b.combined = {module_test_b.combined}\n"
 
   <: "  PASS: import with dependencies\n"
 }
@@ -55,8 +55,8 @@ function test_import_both_levels() {
   import module_test_b
 
   <: "  Access both modules:\n"
-  <: f"    module_test_a.PI = {module_test_a.PI}\n"
-  <: f"    module_test_b.E = {module_test_b.E}\n"
+  <: %"    module_test_a.PI = {module_test_a.PI}\n"
+  <: %"    module_test_b.E = {module_test_b.E}\n"
 
   <: "  PASS: both level import\n"
 }
@@ -68,8 +68,8 @@ function test_import_order() {
   import module_test_b
   import module_test_a
 
-  <: f"  a.PI = {module_test_a.PI}\n"
-  <: f"  b.E = {module_test_b.E}\n"
+  <: %"  a.PI = {module_test_a.PI}\n"
+  <: %"  b.E = {module_test_b.E}\n"
 
   <: "  PASS: import order\n"
 }

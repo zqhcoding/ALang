@@ -12,7 +12,7 @@ function test_nested_basic() {
   }
 
   result = outer(10)
-  <: f"  outer(10) = {result}\n"
+  <: %"  outer(10) = {result}\n"
 
   # inner(20) = 20 + 10 = 30
   assert(result == 30)
@@ -37,7 +37,7 @@ function test_nested_multiple() {
   }
 
   r = wrapper(10)
-  <: f"  wrapper(10) = {r}\n"
+  <: %"  wrapper(10) = {r}\n"
 
   # multiply3(10) = 30, add5(30) = 35
   assert(r == 35)
@@ -63,7 +63,7 @@ function test_deep_nesting() {
   }
 
   r = level1(1)
-  <: f"  level1(1) = {r}\n"
+  <: %"  level1(1) = {r}\n"
 
   # level2(2), level3(3), level4(4) = 1+2+3+4 = 10
   assert(r == 10)
@@ -107,7 +107,7 @@ function test_nested_with_params() {
 
   arr = [1, 2, 3]
   t = process(arr)
-  <: f"  process((1,2,3)) = {t}\n"
+  <: %"  process((1,2,3)) = {t}\n"
 
   # transform each with factor 2: 2+4+6 = 12
   assert(t == 12)
@@ -134,7 +134,7 @@ function test_nested_local_vars() {
   }
 
   c = counter()
-  <: f"  counter() after 3 increments = {c}\n"
+  <: %"  counter() after 3 increments = {c}\n"
 
   <: "  PASS: nested local vars\n"
 }
@@ -153,7 +153,7 @@ function test_nested_recursion() {
   }
 
   f = outer_factorial(5)
-  <: f"  outer_factorial(5) = {f}\n"
+  <: %"  outer_factorial(5) = {f}\n"
 
   assert(f == 120)
   if f == 120 {
@@ -177,11 +177,11 @@ function test_sibling_nested() {
       return x * y
     }
 
-    return f"add={add()}, sub={sub()}, mul={mul()}"
+    return %"add={add()}, sub={sub()}, mul={mul()}"
   }
 
   result = calculator(10, 5)
-  <: f"  calculator(10, 5) => {result}\n"
+  <: %"  calculator(10, 5) => {result}\n"
 
   <: "  PASS: sibling nested functions\n"
 }

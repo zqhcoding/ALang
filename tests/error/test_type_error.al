@@ -10,7 +10,7 @@ function test_number_string_add() {
   y = "hello"
   result = x + y  # Number + String
 
-  <: f"  result = {result}\n"
+  <: %"  result = {result}\n"
   <: "  PASS: number + string test\n"
 }
 
@@ -22,7 +22,7 @@ function test_number_string_compare() {
   y = "10"
   result = x == y  # Int vs String
 
-  <: f"  10 == \"10\" = {result}\n"
+  <: %"  10 == \"10\" = {result}\n"
   <: "  PASS: number == string test\n"
 }
 
@@ -34,7 +34,7 @@ function test_bool_arithmetic() {
   y = 5
   result = x + y  # Bool + Int
 
-  <: f"  true + 5 = {result}\n"
+  <: %"  true + 5 = {result}\n"
   <: "  PASS: bool arithmetic test\n"
 }
 
@@ -45,7 +45,7 @@ function test_array_number_add() {
   arr = [1, 2, 3]
   result = arr + 10  # Array + Number
 
-  <: f"  arr + 10 = {result}\n"
+  <: %"  arr + 10 = {result}\n"
   <: "  PASS: array + number test\n"
 }
 
@@ -56,7 +56,7 @@ function test_string_multiply() {
   x = "hello"
   result = x * 3  # String multiplication
 
-  <: f"  \"hello\" * 3 = {result}\n"
+  <: %"  \"hello\" * 3 = {result}\n"
   <: "  PASS: string * number test\n"
 }
 
@@ -67,7 +67,7 @@ function test_array_comparison() {
   arr2 = [1, 2, 3]
   result = arr1 == arr2  # Array comparison
 
-  <: f"  (1,2,3) == [1,2,3] = {result}\n"
+  <: %"  (1,2,3) == [1,2,3] = {result}\n"
   <: "  PASS: array comparison test\n"
 }
 
@@ -82,7 +82,7 @@ function test_function_as_value() {
   # Use function as value
   val = my_func + 10
 
-  <: f"  func + 10 = {val}\n"
+  <: %"  func + 10 = {val}\n"
   <: "  PASS: function as value test\n"
 }
 
@@ -97,7 +97,7 @@ function test_object_arithmetic() {
   p = Point()
   result = p + 5  # Object + Number
 
-  <: f"  object + 5 = {result}\n"
+  <: %"  object + 5 = {result}\n"
   <: "  PASS: object arithmetic test\n"
 }
 

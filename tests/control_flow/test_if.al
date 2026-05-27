@@ -156,7 +156,7 @@ function test_if_in_loop() {
     }
     i = i + 1
   }
-  <: f"  even count in 0..9: {count}\n"
+  <: %"  even count in 0..9: {count}\n"
 
   assert(count == 5)
   if count == 5 {

@@ -7,7 +7,7 @@ function test_for_basic() {
   arr = [10, 20, 30, 40, 50]
 
   for x : arr {
-    <: f"  x = {x}\n"
+    <: %"  x = {x}\n"
   }
 
   <: "  PASS: basic for iteration\n"
@@ -23,7 +23,7 @@ function test_for_sum() {
     sum = sum + n
   }
 
-  <: f"  sum = {sum}\n"
+  <: %"  sum = {sum}\n"
 
   assert(sum == 15)
   if sum == 15 {
@@ -41,7 +41,7 @@ function test_for_find() {
   for x : arr {
     if x == target {
       found = true
-      <: f"  found {target}\n"
+      <: %"  found {target}\n"
     }
   }
 
@@ -58,7 +58,7 @@ function test_while_index_iteration() {
   i = 0
 
   while i < arr.len {
-    <: f"  arr[{i}] = {arr[i]}\n"
+    <: %"  arr[{i}] = {arr[i]}\n"
     i = i + 1
   }
 
@@ -72,7 +72,7 @@ function test_while_reverse_iteration() {
   i = arr.len - 1
 
   while i >= 0 {
-    <: f"  arr[{i}] = {arr[i]}\n"
+    <: %"  arr[{i}] = {arr[i]}\n"
     i = i - 1
   }
 
@@ -91,7 +91,7 @@ function test_nested_for_iteration() {
     }
   }
 
-  <: f"  total = {total}\n"
+  <: %"  total = {total}\n"
 
   assert(total == 10)
   if total == 10 {
@@ -113,7 +113,7 @@ function test_for_with_break() {
     sum = sum + x
   }
 
-  <: f"  sum before break = {sum}\n"
+  <: %"  sum before break = {sum}\n"
 
   if sum == 3 {  # 1 + 2
     <: "  PASS: for with break\n"
@@ -134,7 +134,7 @@ function test_for_with_continue() {
     count = count + 1
   }
 
-  <: f"  count (skipped 3) = {count}\n"
+  <: %"  count (skipped 3) = {count}\n"
 
   assert(count == 4)
   if count == 4 {
@@ -152,7 +152,7 @@ function test_iteration_empty() {
     count = count + 1
   }
 
-  <: f"  iterations over empty: {count}\n"
+  <: %"  iterations over empty: {count}\n"
 
   assert(count == 0)
   if count == 0 {
@@ -168,7 +168,7 @@ function test_iteration_transform() {
 
   # Build new array (simulated)
   for x : arr {
-    <: f"  original {x}, doubled {x*2}\n"
+    <: %"  original {x}, doubled {x*2}\n"
   }
 
   <: "  PASS: iteration transform\n"

@@ -5,13 +5,13 @@ function test_len_property() {
   <: "Test .len property:\n"
 
   arr1 = [1, 2, 3, 4, 5]
-  <: f"  arr1.len = {arr1.len}\n"
+  <: %"  arr1.len = {arr1.len}\n"
 
   arr2 = []
-  <: f"  arr2.len = {arr2.len}\n"
+  <: %"  arr2.len = {arr2.len}\n"
 
   arr3 = [100]
-  <: f"  arr3.len = {arr3.len}\n"
+  <: %"  arr3.len = {arr3.len}\n"
 
   assert(arr1.len == 5 && arr2.len == 0 && arr3.len == 1)
   if arr1.len == 5 && arr2.len == 0 && arr3.len == 1 {
@@ -40,11 +40,11 @@ function test_len_in_expression() {
   arr = [10, 20, 30, 40]
 
   val = arr.len * 10
-  <: f"  arr.len * 10 = {val}\n"
+  <: %"  arr.len * 10 = {val}\n"
 
   last_index = arr.len - 1
-  <: f"  last index = {last_index}\n"
-  <: f"  last element = {arr[last_index]}\n"
+  <: %"  last index = {last_index}\n"
+  <: %"  last element = {arr[last_index]}\n"
 
   assert(val == 40 && last_index == 3)
   if val == 40 && last_index == 3 {
@@ -61,9 +61,9 @@ function test_get_vs_subscript() {
   sub1 = arr[1]
   sub2 = arr[2]
 
-  <: f"  arr[0] = {sub0}\n"
-  <: f"  arr[1] = {sub1}\n"
-  <: f"  arr[2] = {sub2}\n"
+  <: %"  arr[0] = {sub0}\n"
+  <: %"  arr[1] = {sub1}\n"
+  <: %"  arr[2] = {sub2}\n"
 
   assert(sub0 == 1 && sub1 == 2 && sub2 == 3)
   if sub0 == 1 && sub1 == 2 && sub2 == 3 {
@@ -77,12 +77,12 @@ function test_empty_check() {
   # Empty array
   empty = []
   is_empty = empty.len == 0
-  <: f"  empty.len == 0 = {is_empty}\n"
+  <: %"  empty.len == 0 = {is_empty}\n"
 
   # Non-empty array
   not_empty = [1, 2, 3]
   is_not_empty = not_empty.len > 0
-  <: f"  (1,2,3).len > 0 = {is_not_empty}\n"
+  <: %"  (1,2,3).len > 0 = {is_not_empty}\n"
 
   assert(is_empty && is_not_empty)
   if is_empty && is_not_empty {
@@ -97,7 +97,7 @@ function test_property_chain() {
 
   # Chain property access
   chain = arr.len
-  <: f"  arr.len = {chain}\n"
+  <: %"  arr.len = {chain}\n"
 
   <: "  PASS: property chain\n"
 }
@@ -111,7 +111,7 @@ function test_property_on_expression() {
 
   # Property on function return
   len_val = make_arr().len
-  <: f"  make_arr().len = {len_val}\n"
+  <: %"  make_arr().len = {len_val}\n"
 
   assert(len_val == 3)
   if len_val == 3 {
@@ -126,7 +126,7 @@ function test_property_in_loop() {
   count = 0
 
   while count < arr.len {
-    <: f"  arr[{count}] = {arr[count]}\n"
+    <: %"  arr[{count}] = {arr[count]}\n"
     count = count + 1
   }
 

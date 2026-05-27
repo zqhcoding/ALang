@@ -17,4 +17,4 @@ function process(val) {
 
 # Main test
 result = process(100)
-<: f"Result: {result}\n"
+<: %"Result: {result}\n"

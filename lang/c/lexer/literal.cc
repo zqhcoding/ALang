@@ -144,8 +144,8 @@ const char *MatchFString(const char *start, char *startChar) {
   if (c == '\0') {
     return nullptr;
   }
-  // Check for f prefix
-  if (c == 'f' && (start[pos + 1] == '\'' || start[pos + 1] == '\"')) {
+  // Check for % prefix (primary) or f prefix (deprecated, for compatibility)
+  if ((c == '%' || c == 'f') && (start[pos + 1] == '\'' || start[pos + 1] == '\"')) {
     *startChar = start[pos + 1];
     pos += 2;  // Skip f and opening quote
     while (start[pos] != '\0' && start[pos] != *startChar) {
@@ -204,14 +204,14 @@ Token FindLiteral(const char *start) {
     token.name.assign(start, pos);
     return token;
   }
-  // F-String wrapped by f'...' or f"..."
+  // F-String wrapped by %'...', %"...", f'...' or f"..."
   static char startFStr;
   startFStr = '\0';
   const char *matchEnd = MatchFString(start, &startFStr);
   if (matchEnd != nullptr) {
     Token token{.type = TokenType_Literal};
     token.data.lt = LiteralId_fstr;
-    const auto strStart = start + 2;          // Skip f and opening quote
+    const auto strStart = start + 2;          // Skip prefix (% or f) and opening quote
     const auto strLen = matchEnd - strStart;  // No closing quote
     token.start = strStart;
     token.len = strLen;

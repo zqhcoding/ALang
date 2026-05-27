@@ -9,7 +9,7 @@ function test_break_in_while() {
       <: "  breaking at i=5\n"
       break
     }
-    <: f"  i = {i}\n"
+    <: %"  i = {i}\n"
     i = i + 1
   }
   <: "  PASS: break exits loop early\n"
@@ -26,9 +26,9 @@ function test_continue_in_while() {
       continue
     }
     count = count + 1
-    <: f"  processed i = {i}\n"
+    <: %"  processed i = {i}\n"
   }
-  <: f"  count = {count} (expected 4)\n"
+  <: %"  count = {count} (expected 4)\n"
   assert(count == 4)
   if count == 4 {
     <: "  PASS: continue skips iteration\n"
@@ -45,7 +45,7 @@ function test_break_in_for() {
       <: "  breaking at x=4\n"
       break
     }
-    <: f"  x = {x}\n"
+    <: %"  x = {x}\n"
   }
   <: "  PASS: break exits for loop early\n"
 }
@@ -60,9 +60,9 @@ function test_continue_in_for() {
       continue
     }
     sum = sum + x
-    <: f"  added x={x}, sum={sum}\n"
+    <: %"  added x={x}, sum={sum}\n"
   }
-  <: f"  final sum = {sum} (expected 12)\n"
+  <: %"  final sum = {sum} (expected 12)\n"
   assert(sum == 12)
   if sum == 12 {
     <: "  PASS: continue skips iteration\n"

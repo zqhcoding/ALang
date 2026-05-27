@@ -11,9 +11,9 @@ function abs(x) {
 function test_abs() {
   <: "Test abs function:\n"
 
-  <: f"  abs(5) = {abs(5)}\n"
-  <: f"  abs(-5) = {abs(-5)}\n"
-  <: f"  abs(0) = {abs(0)}\n"
+  <: %"  abs(5) = {abs(5)}\n"
+  <: %"  abs(-5) = {abs(-5)}\n"
+  <: %"  abs(0) = {abs(0)}\n"
 
   assert(abs(-5) == 5)
   if abs(-5) == 5 {
@@ -33,9 +33,9 @@ function sign(x) {
 function test_sign() {
   <: "\nTest sign function:\n"
 
-  <: f"  sign(10) = {sign(10)}\n"
-  <: f"  sign(-10) = {sign(-10)}\n"
-  <: f"  sign(0) = {sign(0)}\n"
+  <: %"  sign(10) = {sign(10)}\n"
+  <: %"  sign(-10) = {sign(-10)}\n"
+  <: %"  sign(0) = {sign(0)}\n"
 
   assert(sign(10) == 1 && sign(-10) == -1 && sign(0) == 0)
   if sign(10) == 1 && sign(-10) == -1 && sign(0) == 0 {
@@ -55,9 +55,9 @@ function gcd(a, b) {
 function test_gcd() {
   <: "\nTest gcd function:\n"
 
-  <: f"  gcd(12, 8) = {gcd(12, 8)}\n"
-  <: f"  gcd(15, 10) = {gcd(15, 10)}\n"
-  <: f"  gcd(100, 25) = {gcd(100, 25)}\n"
+  <: %"  gcd(12, 8) = {gcd(12, 8)}\n"
+  <: %"  gcd(15, 10) = {gcd(15, 10)}\n"
+  <: %"  gcd(100, 25) = {gcd(100, 25)}\n"
 
   assert(gcd(12, 8) == 4 && gcd(100, 25) == 25)
   if gcd(12, 8) == 4 && gcd(100, 25) == 25 {
@@ -72,8 +72,8 @@ function lcm(a, b) {
 function test_lcm() {
   <: "\nTest lcm function:\n"
 
-  <: f"  lcm(4, 6) = {lcm(4, 6)}\n"
-  <: f"  lcm(3, 5) = {lcm(3, 5)}\n"
+  <: %"  lcm(4, 6) = {lcm(4, 6)}\n"
+  <: %"  lcm(3, 5) = {lcm(3, 5)}\n"
 
   assert(lcm(4, 6) == 12)
   if lcm(4, 6) == 12 {
@@ -105,10 +105,10 @@ function is_prime(n) {
 function test_is_prime() {
   <: "\nTest is_prime function:\n"
 
-  <: f"  is_prime(2) = {is_prime(2)}\n"
-  <: f"  is_prime(17) = {is_prime(17)}\n"
-  <: f"  is_prime(18) = {is_prime(18)}\n"
-  <: f"  is_prime(97) = {is_prime(97)}\n"
+  <: %"  is_prime(2) = {is_prime(2)}\n"
+  <: %"  is_prime(17) = {is_prime(17)}\n"
+  <: %"  is_prime(18) = {is_prime(18)}\n"
+  <: %"  is_prime(97) = {is_prime(97)}\n"
 
   assert(is_prime(17) && not is_prime(18))
   if is_prime(17) && not is_prime(18) {
@@ -132,10 +132,10 @@ function factorial(n) {
 function test_factorial() {
   <: "\nTest factorial function:\n"
 
-  <: f"  factorial(0) = {factorial(0)}\n"
-  <: f"  factorial(1) = {factorial(1)}\n"
-  <: f"  factorial(5) = {factorial(5)}\n"
-  <: f"  factorial(10) = {factorial(10)}\n"
+  <: %"  factorial(0) = {factorial(0)}\n"
+  <: %"  factorial(1) = {factorial(1)}\n"
+  <: %"  factorial(5) = {factorial(5)}\n"
+  <: %"  factorial(10) = {factorial(10)}\n"
 
   assert(factorial(5) == 120 && factorial(10) == 3628800)
   if factorial(5) == 120 && factorial(10) == 3628800 {
@@ -156,8 +156,8 @@ function power(base, exp) {
 function test_power() {
   <: "\nTest power function:\n"
 
-  <: f"  power(2, 3) = {power(2, 3)}\n"
-  <: f"  power(5, 4) = {power(5, 4)}\n"
+  <: %"  power(2, 3) = {power(2, 3)}\n"
+  <: %"  power(5, 4) = {power(5, 4)}\n"
 
   assert(power(2, 3) == 8 && power(5, 4) == 625)
   if power(2, 3) == 8 && power(5, 4) == 625 {
@@ -184,9 +184,9 @@ function fibonacci(n) {
 function test_fibonacci() {
   <: "\nTest fibonacci function:\n"
 
-  <: f"  fib(0) = {fibonacci(0)}\n"
-  <: f"  fib(1) = {fibonacci(1)}\n"
-  <: f"  fib(10) = {fibonacci(10)}\n"
+  <: %"  fib(0) = {fibonacci(0)}\n"
+  <: %"  fib(1) = {fibonacci(1)}\n"
+  <: %"  fib(10) = {fibonacci(10)}\n"
 
   assert(fibonacci(10) == 55)
   if fibonacci(10) == 55 {

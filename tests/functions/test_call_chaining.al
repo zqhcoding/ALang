@@ -13,7 +13,7 @@ function test_simple_call_chain() {
 
   # Chain: step1(5) returns step2, then call with (10)
   result = step1(5)(10)
-  <: f"  step1(5)(10) = {result}\n"
+  <: %"  step1(5)(10) = {result}\n"
 
   assert(result == 15)
   if result == 15 {
@@ -27,7 +27,7 @@ function test_built_in_chain() {
   # Chain string properties
   text = "hello"
   result = text.len
-  <: f"  \"hello\".len = {result}\n"
+  <: %"  \"hello\".len = {result}\n"
 
   assert(result == 5)
   if result == 5 {
@@ -59,7 +59,7 @@ function test_method_chain_in_class() {
   builder = ChainBuilder()
   # Chain: add(10).multiply(2).add(5).get()
   # Note: self return pattern may not work
-  <: f"  chain pattern test\n"
+  <: %"  chain pattern test\n"
 
   <: "  PASS: method chain in class\n"
 }
@@ -79,7 +79,7 @@ function test_nested_chain() {
 
   # Three-level chain
   r = outer(1)(2)(3)
-  <: f"  outer(1)(2)(3) = {r}\n"
+  <: %"  outer(1)(2)(3) = {r}\n"
 
   assert(r == 6)
   if r == 6 {
@@ -94,7 +94,7 @@ function test_chain_with_array() {
 
   # Chain array properties
   length = arr.len
-  <: f"  arr.len = {length}\n"
+  <: %"  arr.len = {length}\n"
 
   <: "  PASS: chain with array\n"
 }
@@ -111,7 +111,7 @@ function test_chain_in_expression() {
 
   # Chain call in expression
   result = make_val(5)() + 20
-  <: f"  make_val(5)() + 20 = {result}\n"
+  <: %"  make_val(5)() + 20 = {result}\n"
 
   # 5*10 + 20 = 70
   assert(result == 70)
@@ -135,7 +135,7 @@ function test_complex_chain() {
 
   # Complex: f1(1)(2)(3) = (1+2)*3 = 9
   result = f1(1)(2)(3)
-  <: f"  f1(1)(2)(3) = {result}\n"
+  <: %"  f1(1)(2)(3) = {result}\n"
 
   assert(result == 9)
   if result == 9 {

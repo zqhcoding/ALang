@@ -16,7 +16,7 @@ function test_paren_initializer() {
     level = 3
   )
 
-  <: f"  name={cfg.name}, debug={cfg.debug}, level={cfg.level}\n"
+  <: %"  name={cfg.name}, debug={cfg.debug}, level={cfg.level}\n"
 
   assert(cfg.name == "production" && cfg.debug == false && cfg.level == 3)
   if cfg.name == "production" && cfg.debug == false && cfg.level == 3 {
@@ -36,8 +36,8 @@ function test_initializer_with_comma() {
   p1 = Point(x = 10, y = 20)
   p2 = Point(x = 10, y = 20)
 
-  <: f"  p1: ({p1.x}, {p1.y})\n"
-  <: f"  p2: ({p2.x}, {p2.y})\n"
+  <: %"  p1: ({p1.x}, {p1.y})\n"
+  <: %"  p2: ({p2.x}, {p2.y})\n"
 
   assert(p1.x == 10 && p1.y == 20 && p2.x == 10 && p2.y == 20)
   if p1.x == 10 && p1.y == 20 && p2.x == 10 && p2.y == 20 {
@@ -61,7 +61,7 @@ function test_partial_initializer() {
     lang = "zh"
   )
 
-  <: f"  theme={s.theme}, lang={s.lang}, debug={s.debug}, timeout={s.timeout}\n"
+  <: %"  theme={s.theme}, lang={s.lang}, debug={s.debug}, timeout={s.timeout}\n"
 
   assert(s.theme == "dark" && s.lang == "zh" && s.debug == false && s.timeout == 30)
   if s.theme == "dark" && s.lang == "zh" && s.debug == false && s.timeout == 30 {
@@ -87,7 +87,7 @@ function test_initializer_with_expressions() {
     step = 5
   )
 
-  <: f"  min={b.min}, max={b.max}, step={b.step}\n"
+  <: %"  min={b.min}, max={b.max}, step={b.step}\n"
 
   assert(b.min == 40 && b.max == 100 && b.step == 5)
   if b.min == 40 && b.max == 100 && b.step == 5 {
@@ -119,7 +119,7 @@ function test_nested_initializer() {
     )
   )
 
-  <: f"  name={u.name}, age={u.age}, email={u.contact.email}, phone={u.contact.phone}\n"
+  <: %"  name={u.name}, age={u.age}, email={u.contact.email}, phone={u.contact.phone}\n"
 
   assert(u.name == "Bob" && u.age == 25 && u.contact.email == "bob@example.com" && u.contact.phone == "123-456")
   if u.name == "Bob" && u.age == 25 && u.contact.email == "bob@example.com" && u.contact.phone == "123-456" {
@@ -143,7 +143,7 @@ function test_initializer_in_function() {
   }
 
   r = make_record(42, "test")
-  <: f"  Record(id={r.id}, value={r.value})\n"
+  <: %"  Record(id={r.id}, value={r.value})\n"
 
   assert(r.id == 42 && r.value == "test")
   if r.id == 42 && r.value == "test" {

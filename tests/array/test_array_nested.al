@@ -6,13 +6,13 @@ function test_basic_nested_array() {
 
   # 2D array
   matrix = [[1, 2], [3, 4]]
-  <: f"  matrix = {matrix}\n"
-  <: f"  matrix.len = {matrix.len}\n"
+  <: %"  matrix = {matrix}\n"
+  <: %"  matrix.len = {matrix.len}\n"
 
   # Access nested element
   row0 = matrix[0]
-  <: f"  matrix[0] = {row0}\n"
-  <: f"  matrix[0][1] = {matrix[0][1]}\n"
+  <: %"  matrix[0] = {row0}\n"
+  <: %"  matrix[0][1] = {matrix[0][1]}\n"
 
   assert(matrix[0][1] == 2)
   if matrix[0][1] == 2 {
@@ -24,16 +24,16 @@ function test_3x3_matrix() {
   <: "\nTest 3x3 matrix:\n"
 
   grid = [[1, 2, 3], [4, 5, 6], [7, 8, 9]]
-  <: f"  grid.len = {grid.len}\n"
-  <: f"  grid[0].len = {grid[0].len}\n"
+  <: %"  grid.len = {grid.len}\n"
+  <: %"  grid[0].len = {grid[0].len}\n"
 
   # Access center
   center = grid[1][1]
-  <: f"  grid[1][1] = {center}\n"
+  <: %"  grid[1][1] = {center}\n"
 
   # Sum a row
   sum_row0 = grid[0][0] + grid[0][1] + grid[0][2]
-  <: f"  sum row 0 = {sum_row0}\n"
+  <: %"  sum row 0 = {sum_row0}\n"
 
   assert(center == 5 && sum_row0 == 6)
   if center == 5 && sum_row0 == 6 {
@@ -52,7 +52,7 @@ function test_nested_iteration() {
       total = total + val
     }
   }
-  <: f"  total sum = {total}\n"
+  <: %"  total sum = {total}\n"
 
   assert(total == 10)
   if total == 10 {
@@ -67,8 +67,8 @@ function test_nested_row_access() {
 
   for i : rows {
     row = i
-    <: f"  row = {row}\n"
-    <: f"  row.len = {row.len}\n"
+    <: %"  row = {row}\n"
+    <: %"  row.len = {row.len}\n"
   }
 
   <: "  PASS: nested row access\n"
@@ -81,13 +81,13 @@ function test_nested_column_extract() {
 
   # Extract column 1 (second column)
   col = [matrix[0][1], matrix[1][1], matrix[2][1]]
-  <: f"  column 1 = {col}\n"
+  <: %"  column 1 = {col}\n"
 
   col_sum = 0
   for x : col {
     col_sum = col_sum + x
   }
-  <: f"  column sum = {col_sum}\n"
+  <: %"  column sum = {col_sum}\n"
 
   assert(col_sum == 60)
   if col_sum == 60 {
@@ -104,7 +104,7 @@ function test_nested_assignment() {
   matrix[0][0] = 1
   matrix[1][1] = 4
 
-  <: f"  matrix after assign = {matrix}\n"
+  <: %"  matrix after assign = {matrix}\n"
 
   assert(matrix[0][0] == 1 && matrix[1][1] == 4)
   if matrix[0][0] == 1 && matrix[1][1] == 4 {
@@ -118,10 +118,10 @@ function test_triple_nesting() {
   # 3D: list of matrices
   cube = [[[1, 2], [3, 4]], [[5, 6], [7, 8]]]
 
-  <: f"  cube.len = {cube.len}\n"
-  <: f"  cube[0] = {cube[0]}\n"
-  <: f"  cube[0][0] = {cube[0][0]}\n"
-  <: f"  cube[0][0][1] = {cube[0][0][1]}\n"
+  <: %"  cube.len = {cube.len}\n"
+  <: %"  cube[0] = {cube[0]}\n"
+  <: %"  cube[0][0] = {cube[0][0]}\n"
+  <: %"  cube[0][0][1] = {cube[0][0][1]}\n"
 
   assert(cube[0][0][1] == 2)
   if cube[0][0][1] == 2 {
@@ -144,7 +144,7 @@ function test_nested_as_function_param() {
 
   m = [[1, 2], [3, 4]]
   sum = sum_matrix(m)
-  <: f"  sum_matrix([[1,2],[3,4]]) = {sum}\n"
+  <: %"  sum_matrix([[1,2],[3,4]]) = {sum}\n"
 
   assert(sum == 10)
   if sum == 10 {

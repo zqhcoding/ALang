@@ -20,7 +20,7 @@ function test_basic_method() {
   calc.add(10)
   calc.add(20)
 
-  <: f"  calc.get() = {calc.get()}\n"
+  <: %"  calc.get() = {calc.get()}\n"
 
   assert(calc.get() == 30)
   if calc.get() == 30 {
@@ -42,8 +42,8 @@ function test_method_with_return() {
   }
 
   m = Math()
-  <: f"  square(5) = {m.square(5)}\n"
-  <: f"  cube(3) = {m.cube(3)}\n"
+  <: %"  square(5) = {m.square(5)}\n"
+  <: %"  cube(3) = {m.cube(3)}\n"
 
   assert(m.square(5) == 25 && m.cube(3) == 27)
   if m.square(5) == 25 && m.cube(3) == 27 {
@@ -71,7 +71,7 @@ function test_this_keyword() {
   c.increment()
   c.increment()
 
-  <: f"  c.get() = {c.get()}\n"
+  <: %"  c.get() = {c.get()}\n"
 
   assert(c.get() == 3)
   if c.get() == 3 {
@@ -80,7 +80,7 @@ function test_this_keyword() {
 }
 
 function test_self_keyword() {
-  <: "\nTest 'self' keyword alias:\n"
+  <: "\nTest 'sel%' keyword alias:\n"
 
   class Value {
     val = 100
@@ -97,7 +97,7 @@ function test_self_keyword() {
   v = Value()
   v.double()
 
-  <: f"  v.show() = {v.show()}\n"
+  <: %"  v.show() = {v.show()}\n"
 
   assert(v.show() == 200)
   if v.show() == 200 {
@@ -123,7 +123,7 @@ function test_method_with_param() {
   adder = Adder()
   adder.set_base(100)
 
-  <: f"  add_to_base(50) = {adder.add_to_base(50)}\n"
+  <: %"  add_to_base(50) = {adder.add_to_base(50)}\n"
 
   assert(adder.add_to_base(50) == 150)
   if adder.add_to_base(50) == 150 {
@@ -157,7 +157,7 @@ function test_method_chaining() {
   c.add(10)
   c.multiply(2)
 
-  <: f"  value = {c.get()}\n"
+  <: %"  value = {c.get()}\n"
 
   <: "  PASS: method chaining\n"
 }
@@ -183,7 +183,7 @@ function test_method_calls_other_method() {
 
   p = Processor()
   p.set("test")
-  <: f"  transform() = \"{p.transform()}\"\n"
+  <: %"  transform() = \"{p.transform()}\"\n"
 
   <: "  PASS: method calling method\n"
 }
@@ -216,8 +216,8 @@ function test_private_like_method() {
   arr1 = [10, 20, 30]
   arr2 = [10, 200, 30]
 
-  <: f"  validate arr1: {v.validate_range(arr1)}\n"
-  <: f"  validate arr2: {v.validate_range(arr2)}\n"
+  <: %"  validate arr1: {v.validate_range(arr1)}\n"
+  <: %"  validate arr2: {v.validate_range(arr2)}\n"
 
   <: "  PASS: helper methods\n"
 }

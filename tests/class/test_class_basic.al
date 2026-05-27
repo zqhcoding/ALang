@@ -10,7 +10,7 @@ function test_simple_class() {
   }
 
   p = Point()
-  <: f"  p.x = {p.x}, p.y = {p.y}\n"
+  <: %"  p.x = {p.x}, p.y = {p.y}\n"
 
   assert(p.x == 0 && p.y == 0)
   if p.x == 0 && p.y == 0 {
@@ -26,7 +26,7 @@ function test_class_with_init() {
   }
 
   c = Counter()
-  <: f"  c.count = {c.count}\n"
+  <: %"  c.count = {c.count}\n"
 
   assert(c.count == 10)
   if c.count == 10 {
@@ -48,8 +48,8 @@ function test_class_multiple_objects() {
   b1.width = 10
   b2.width = 20
 
-  <: f"  b1.width = {b1.width}\n"
-  <: f"  b2.width = {b2.width}\n"
+  <: %"  b1.width = {b1.width}\n"
+  <: %"  b2.width = {b2.width}\n"
 
   assert(b1.width != b2.width)
   if b1.width != b2.width {
@@ -69,7 +69,7 @@ function test_class_attribute_access() {
   p.name = "Alice"
   p.age = 25
 
-  <: f"  name: {p.name}, age: {p.age}\n"
+  <: %"  name: {p.name}, age: {p.age}\n"
 
   assert(p.name == "Alice" && p.age == 25)
   if p.name == "Alice" && p.age == 25 {
@@ -92,7 +92,7 @@ function test_class_nested_objects() {
   o = Outer()
   o.inner.value = 100
 
-  <: f"  o.inner.value = {o.inner.value}\n"
+  <: %"  o.inner.value = {o.inner.value}\n"
 
   assert(o.inner.value == 100)
   if o.inner.value == 100 {
@@ -114,8 +114,8 @@ function test_class_in_array() {
   items[1].id = 2
   items[2].id = 3
 
-  <: f"  items[0].id = {items[0].id}\n"
-  <: f"  items[1].id = {items[1].id}\n"
+  <: %"  items[0].id = {items[0].id}\n"
+  <: %"  items[1].id = {items[1].id}\n"
 
   assert(items[0].id == 1)
   if items[0].id == 1 {
@@ -138,7 +138,7 @@ function test_class_as_param() {
   data.value = 5
 
   result = process_data(data)
-  <: f"  process_data(data) = {result}\n"
+  <: %"  process_data(data) = {result}\n"
 
   assert(result == 50)
   if result == 50 {
@@ -162,8 +162,8 @@ function test_class_return_from_function() {
   }
 
   res = make_result("success", 200)
-  <: f"  res.status = \"{res.status}\"\n"
-  <: f"  res.code = {res.code}\n"
+  <: %"  res.status = \"{res.status}\"\n"
+  <: %"  res.code = {res.code}\n"
 
   <: "  PASS: return object from function\n"
 }

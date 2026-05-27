@@ -26,7 +26,7 @@ function test_backslash_escape() {
 
   # Escaped backslash
   str = "path\\to\\file"
-  <: f"  \"{str}\"\n"
+  <: %"  \"{str}\"\n"
 
   <: "  PASS: backslash escape\n"
 }
@@ -36,7 +36,7 @@ function test_quote_escape() {
 
   # Escaped quotes inside string
   str = "she said \"hello\""
-  <: f"  \"{str}\"\n"
+  <: %"  \"{str}\"\n"
 
   <: "  PASS: quote escape\n"
 }
@@ -70,7 +70,7 @@ function test_double_escape() {
   <: "\nTest double escape sequences:\n"
 
   str = "two\\n\\nnewlines"
-  <: f"  {str}\n"
+  <: %"  {str}\n"
 
   <: "  PASS: double escape\n"
 }
@@ -108,7 +108,7 @@ function test_escape_in_fstring() {
   <: "\nTest escape in f-string:\n"
 
   name = "test"
-  result = f"value={name}\nnext line"
+  result = %"value={name}\nnext line"
   <: "  f-string with escape:\n"
   <: result
   <: "\n"

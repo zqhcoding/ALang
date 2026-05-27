@@ -14,11 +14,11 @@ function test_boundary_class() {
 
   # Empty class instantiation
   e = BoundaryClass()
-  <: f"  Empty class created\n"
+  <: %"  Empty class created\n"
 
   # Minimal class instantiation
   m = MinimalClass()
-  <: f"  Minimal class x = {m.x}\n"
+  <: %"  Minimal class x = {m.x}\n"
 
   <: "  PASS: boundary class conditions\n"
 }

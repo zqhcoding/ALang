@@ -1,12 +1,12 @@
 #!al
-# Test f-string interpolation: f"value = {x}"
+# Test f-string interpolation: %"value = {x}"
 
 function test_basic_fstring() {
   <: "Test basic f-string:\n"
 
   x = 10
-  str = f"x = {x}"
-  <: f"  \"{str}\"\n"
+  str = %"x = {x}"
+  <: %"  \"{str}\"\n"
 
   assert(str == "x = 10")
   if str == "x = 10" {
@@ -21,8 +21,8 @@ function test_multiple_variables() {
   b = 2
   c = 3
 
-  str = f"a={a}, b={b}, c={c}"
-  <: f"  \"{str}\"\n"
+  str = %"a={a}, b={b}, c={c}"
+  <: %"  \"{str}\"\n"
 
   assert(str == "a=1, b=2, c=3")
   if str == "a=1, b=2, c=3" {
@@ -36,11 +36,11 @@ function test_expression_in_fstring() {
   x = 5
   y = 10
 
-  str = f"x + y = {x + y}"
-  <: f"  \"{str}\"\n"
+  str = %"x + y = {x + y}"
+  <: %"  \"{str}\"\n"
 
-  str2 = f"x * y = {x * y}"
-  <: f"  \"{str2}\"\n"
+  str2 = %"x * y = {x * y}"
+  <: %"  \"{str2}\"\n"
 
   assert(str == "x + y = 15" && str2 == "x * y = 50")
   if str == "x + y = 15" && str2 == "x * y = 50" {
@@ -54,8 +54,8 @@ function test_complex_expression() {
   a = 10
   b = 5
 
-  str = f"(a + b) * 2 = {(a + b) * 2}"
-  <: f"  \"{str}\"\n"
+  str = %"(a + b) * 2 = {(a + b) * 2}"
+  <: %"  \"{str}\"\n"
 
   assert(str == "(a + b) * 2 = 30")
   if str == "(a + b) * 2 = 30" {
@@ -68,11 +68,11 @@ function test_nested_fstring() {
 
   arr = [1, 2, 3]
 
-  str = f"arr[0] = {arr[0]}"
-  <: f"  \"{str}\"\n"
+  str = %"arr[0] = {arr[0]}"
+  <: %"  \"{str}\"\n"
 
-  str2 = f"arr[1] + arr[2] = {arr[1] + arr[2]}"
-  <: f"  \"{str2}\"\n"
+  str2 = %"arr[1] + arr[2] = {arr[1] + arr[2]}"
+  <: %"  \"{str2}\"\n"
 
   assert(str == "arr[0] = 1" && str2 == "arr[1] + arr[2] = 5")
   if str == "arr[0] = 1" && str2 == "arr[1] + arr[2] = 5" {
@@ -88,8 +88,8 @@ function test_fstring_with_function_call() {
   }
 
   x = 10
-  str = f"double({x}) = {double(x)}"
-  <: f"  \"{str}\"\n"
+  str = %"double({x}) = {double(x)}"
+  <: %"  \"{str}\"\n"
 
   <: "  PASS: function call in f-string\n"
 }
@@ -98,8 +98,8 @@ function test_fstring_string_variable() {
   <: "\nTest string variable in f-string:\n"
 
   name = "world"
-  str = f"hello {name}"
-  <: f"  \"{str}\"\n"
+  str = %"hello {name}"
+  <: %"  \"{str}\"\n"
 
   assert(str == "hello world")
   if str == "hello world" {
@@ -111,8 +111,8 @@ function test_fstring_float() {
   <: "\nTest float in f-string:\n"
 
   pi = 3.14159
-  str = f"pi = {pi}"
-  <: f"  \"{str}\"\n"
+  str = %"pi = {pi}"
+  <: %"  \"{str}\"\n"
 
   <: "  PASS: float in f-string\n"
 }
@@ -121,8 +121,8 @@ function test_fstring_bool() {
   <: "\nTest boolean in f-string:\n"
 
   flag = true
-  str = f"flag = {flag}"
-  <: f"  \"{str}\"\n"
+  str = %"flag = {flag}"
+  <: %"  \"{str}\"\n"
 
   <: "  PASS: bool in f-string\n"
 }
@@ -131,7 +131,7 @@ function test_fstring_in_output() {
   <: "\nTest f-string directly in output:\n"
 
   val = 123
-  <: f"direct output: {val}\n"
+  <: %"direct output: {val}\n"
 
   <: "  PASS: f-string in output\n"
 }
@@ -139,8 +139,8 @@ function test_fstring_in_output() {
 function test_empty_fstring() {
   <: "\nTest f-string without interpolation:\n"
 
-  str = f"plain text"
-  <: f"  \"{str}\"\n"
+  str = %"plain text"
+  <: %"  \"{str}\"\n"
 
   assert(str == "plain text")
   if str == "plain text" {
@@ -153,8 +153,8 @@ function test_adjacent_interpolations() {
 
   a = 1
   b = 2
-  str = f"{a}{b}"
-  <: f"  \"{str}\"\n"
+  str = %"{a}{b}"
+  <: %"  \"{str}\"\n"
 
   assert(str == "12")
   if str == "12" {

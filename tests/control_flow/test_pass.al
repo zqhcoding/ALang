@@ -29,7 +29,7 @@ function test_pass_in_while() {
     count = count + 1
     pass  # Explicit pass after increment
   }
-  <: f"  count={count}\n"
+  <: %"  count={count}\n"
 
   assert(count == 5)
   if count == 5 {
@@ -52,7 +52,7 @@ function test_pass_in_for() {
     if x == 2 {
       pass  # Do nothing for x=2
     } else {
-      <: f"  processed x={x}\n"
+      <: %"  processed x={x}\n"
     }
   }
   <: "  PASS: conditional pass in for\n"
@@ -129,7 +129,7 @@ function test_pass_after_statement() {
 
   # Pass after valid code
   x = 10
-  <: f"  x={x}\n"
+  <: %"  x={x}\n"
   pass
   <: "  PASS: pass after statement\n"
 
@@ -137,7 +137,7 @@ function test_pass_after_statement() {
   a = 1
   b = 2
   c = a + b
-  <: f"  c={c}\n"
+  <: %"  c={c}\n"
   pass
   <: "  PASS: pass after multiple statements\n"
 }

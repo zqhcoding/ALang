@@ -5,9 +5,9 @@ function test_basic_subscript() {
   arr = [10, 20, 30, 40, 50]
 
   <: "Test basic subscript (0-based indexing):\n"
-  <: f"  arr[0] = {arr[0]}\n"
-  <: f"  arr[2] = {arr[2]}\n"
-  <: f"  arr[4] = {arr[4]}\n"
+  <: %"  arr[0] = {arr[0]}\n"
+  <: %"  arr[2] = {arr[2]}\n"
+  <: %"  arr[4] = {arr[4]}\n"
 
   assert(arr[0] == 10)
   if arr[0] == 10 {
@@ -31,16 +31,16 @@ function test_array_iteration() {
   sum = 0
   i = 0
   while i < 5 {
-    <: f"  arr[{i}] = {arr[i]}\n"
+    <: %"  arr[{i}] = {arr[i]}\n"
     sum = sum + arr[i]
     i = i + 1
   }
 
   assert(sum == 15)
   if sum == 15 {
-    <: f"  PASS: sum = {sum}\n"
+    <: %"  PASS: sum = {sum}\n"
   } else {
-    <: f"  FAIL: sum = {sum}, expected 15\n"
+    <: %"  FAIL: sum = {sum}, expected 15\n"
   }
 }
 
@@ -48,10 +48,10 @@ function test_fstring_interpolation() {
   arr = [100, 200, 300]
 
   <: "\nTest f-string interpolation:\n"
-  <: f"  Values: {arr[0]}, {arr[1]}, {arr[2]}\n"
+  <: %"  Values: {arr[0]}, {arr[1]}, {arr[2]}\n"
 
-  result = f"Array: [{arr[0]}, {arr[1]}, {arr[2]}]"
-  <: f"  {result}\n"
+  result = %"Array: [{arr[0]}, {arr[1]}, {arr[2]}]"
+  <: %"  {result}\n"
 
   <: "  PASS: f-string interpolation works\n"
 }

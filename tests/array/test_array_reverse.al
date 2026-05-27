@@ -5,11 +5,11 @@ function test_reverse_basic() {
   <: "Test ~arr basic reverse:\n"
   arr = [1, 2, 3, 4, 5]
   rev = ~arr
-  <: f"  rev[0] = {rev[0]}\n"
-  <: f"  rev[1] = {rev[1]}\n"
-  <: f"  rev[2] = {rev[2]}\n"
-  <: f"  rev[3] = {rev[3]}\n"
-  <: f"  rev[4] = {rev[4]}\n"
+  <: %"  rev[0] = {rev[0]}\n"
+  <: %"  rev[1] = {rev[1]}\n"
+  <: %"  rev[2] = {rev[2]}\n"
+  <: %"  rev[3] = {rev[3]}\n"
+  <: %"  rev[4] = {rev[4]}\n"
   assert(rev[0] == 5 && rev[1] == 4 && rev[2] == 3 && rev[3] == 2 && rev[4] == 1)
   if rev[0] == 5 && rev[1] == 4 && rev[2] == 3 && rev[3] == 2 && rev[4] == 1 {
     <: "  PASS: basic reverse\n"
@@ -20,9 +20,9 @@ function test_reverse_original_unchanged() {
   <: "\nTest original array unchanged after ~:\n"
   arr = [10, 20, 30]
   rev = ~arr
-  <: f"  arr[0] = {arr[0]}\n"
-  <: f"  arr[1] = {arr[1]}\n"
-  <: f"  arr[2] = {arr[2]}\n"
+  <: %"  arr[0] = {arr[0]}\n"
+  <: %"  arr[1] = {arr[1]}\n"
+  <: %"  arr[2] = {arr[2]}\n"
   assert(arr[0] == 10 && arr[1] == 20 && arr[2] == 30 && arr.len == 3)
   if arr[0] == 10 && arr[1] == 20 && arr[2] == 30 && arr.len == 3 {
     <: "  PASS: original unchanged\n"
@@ -33,7 +33,7 @@ function test_reverse_empty() {
   <: "\nTest reverse empty array:\n"
   arr = []
   rev = ~arr
-  <: f"  rev.len = {rev.len}\n"
+  <: %"  rev.len = {rev.len}\n"
   assert(rev.len == 0)
   if rev.len == 0 {
     <: "  PASS: reverse empty\n"
@@ -44,7 +44,7 @@ function test_reverse_single() {
   <: "\nTest reverse single element:\n"
   arr = [42]
   rev = ~arr
-  <: f"  rev[0] = {rev[0]}\n"
+  <: %"  rev[0] = {rev[0]}\n"
   assert(rev[0] == 42 && rev.len == 1)
   if rev[0] == 42 && rev.len == 1 {
     <: "  PASS: reverse single element\n"
@@ -55,7 +55,7 @@ function test_reverse_in_expression() {
   <: "\nTest reverse in expression:\n"
   arr = [1, 2]
   val = (~arr)[0]
-  <: f"  (~arr)[0] = {val}\n"
+  <: %"  (~arr)[0] = {val}\n"
   assert(val == 2)
   if val == 2 {
     <: "  PASS: reverse in expression\n"
@@ -67,7 +67,7 @@ function test_for_reverse() {
   arr = [1, 2, 3, 4, 5]
   <: "  reversed:"
   for v : ~arr {
-    <: f" {v}"
+    <: %" {v}"
   }
   <: "\n"
   first = true
@@ -91,8 +91,8 @@ function test_for_reverse_count() {
     count = count + 1
     sum = sum + v
   }
-  <: f"  count = {count}\n"
-  <: f"  sum = {sum}\n"
+  <: %"  count = {count}\n"
+  <: %"  sum = {sum}\n"
   assert(count == 4 && sum == 100)
   if count == 4 && sum == 100 {
     <: "  PASS: reversed for count/sum\n"
@@ -106,7 +106,7 @@ function test_for_reverse_empty() {
   for v : ~arr {
     count = count + 1
   }
-  <: f"  count = {count}\n"
+  <: %"  count = {count}\n"
   assert(count == 0)
   if count == 0 {
     <: "  PASS: reversed for over empty\n"
@@ -125,7 +125,7 @@ function test_for_reverse_with_break() {
   }
   <: "  results after break:"
   for v : result {
-    <: f" {v}"
+    <: %" {v}"
   }
   <: "\n"
   assert(result.len == 2 && result[0] == 5 && result[1] == 4)
@@ -146,7 +146,7 @@ function test_for_reverse_with_continue() {
   }
   <: "  results after continue:"
   for v : result {
-    <: f" {v}"
+    <: %" {v}"
   }
   <: "\n"
   assert(result.len == 4)
@@ -160,9 +160,9 @@ function test_reverse_twice() {
   arr = [1, 2, 3]
   rev = ~arr
   revrev = ~rev
-  <: f"  revrev[0] = {revrev[0]}\n"
-  <: f"  revrev[1] = {revrev[1]}\n"
-  <: f"  revrev[2] = {revrev[2]}\n"
+  <: %"  revrev[0] = {revrev[0]}\n"
+  <: %"  revrev[1] = {revrev[1]}\n"
+  <: %"  revrev[2] = {revrev[2]}\n"
   assert(revrev[0] == 1 && revrev[1] == 2 && revrev[2] == 3)
   if revrev[0] == 1 && revrev[1] == 2 && revrev[2] == 3 {
     <: "  PASS: double reverse\n"

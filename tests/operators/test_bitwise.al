@@ -12,7 +12,7 @@ function test_shift_left() {
   # Attempt shift left syntax
   # Expected: 1 << 2 = 4 (if implemented)
   try_shift_left = 1 << 2
-  <: f"  1 << 2 = {try_shift_left}\n"
+  <: %"  1 << 2 = {try_shift_left}\n"
 
   <: "  If this runs, syntax parsing works\n"
 }
@@ -24,7 +24,7 @@ function test_shift_right() {
   # Attempt shift right syntax
   # Expected: 4 >> 2 = 1 (if implemented)
   try_shift_right = 4 >> 2
-  <: f"  4 >> 2 = {try_shift_right}\n"
+  <: %"  4 >> 2 = {try_shift_right}\n"
 
   <: "  If this runs, syntax parsing works\n"
 }
@@ -35,11 +35,11 @@ function test_bitwise_combinations() {
 
   # Multiple shifts
   try_multi = 1 << 2 << 1
-  <: f"  1 << 2 << 1 = {try_multi}\n"
+  <: %"  1 << 2 << 1 = {try_multi}\n"
 
   # Shift with other operators
   try_mixed = 8 >> 1 + 2
-  <: f"  8 >> 1 + 2 = {try_mixed}\n"
+  <: %"  8 >> 1 + 2 = {try_mixed}\n"
 
   <: "  If this runs, syntax parsing works\n"
 }

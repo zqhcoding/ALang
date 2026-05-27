@@ -14,7 +14,7 @@ function test_c_style_comments() {
   <: "Test C-style comments:\n"
   // Comment in function
   t = TestComments()
-  <: f"  x = {t.x}\n"
+  <: %"  x = {t.x}\n"
   // End comment
   <: "  PASS: C-style comments\n"
 }

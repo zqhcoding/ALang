@@ -26,14 +26,14 @@ function test_bubble_sort() {
   <: "Test bubble sort:\n"
 
   arr = [5, 3, 8, 1, 9, 2, 7, 4, 6]
-  <: f"  before: {arr}\n"
+  <: %"  before: {arr}\n"
 
   sorted = bubble_sort(arr)
-  <: f"  after:  {sorted}\n"
+  <: %"  after:  {sorted}\n"
 
   # Verify sorted
   expected = [1, 2, 3, 4, 5, 6, 7, 8, 9]
-  <: f"  expected: {expected}\n"
+  <: %"  expected: {expected}\n"
 
   <: "  PASS: bubble sort\n"
 }
@@ -62,13 +62,13 @@ function test_find_max_min() {
   <: "\nTest find max and min:\n"
 
   arr = [10, 50, 30, 80, 20, 60, 40]
-  <: f"  array: {arr}\n"
+  <: %"  array: {arr}\n"
 
   max = find_max(arr)
-  <: f"  max = {max}\n"
+  <: %"  max = {max}\n"
 
   min = find_min(arr)
-  <: f"  min = {min}\n"
+  <: %"  min = {min}\n"
 
   assert(max == 80 && min == 10)
   if max == 80 && min == 10 {
@@ -93,13 +93,13 @@ function test_array_stats() {
   <: "\nTest array statistics:\n"
 
   arr = [10, 20, 30, 40, 50]
-  <: f"  array: {arr}\n"
+  <: %"  array: {arr}\n"
 
   total = sum_array(arr)
-  <: f"  sum = {total}\n"
+  <: %"  sum = {total}\n"
 
   avg = average(arr)
-  <: f"  average = {avg}\n"
+  <: %"  average = {avg}\n"
 
   assert(total == 150 && avg == 30)
   if total == 150 && avg == 30 {
@@ -124,8 +124,8 @@ function test_is_sorted() {
   sorted = [1, 2, 3, 4, 5]
   unsorted = [5, 3, 1, 4, 2]
 
-  <: f"  (1,2,3,4,5) sorted: {is_sorted(sorted)}\n"
-  <: f"  (5,3,1,4,2) sorted: {is_sorted(unsorted)}\n"
+  <: %"  (1,2,3,4,5) sorted: {is_sorted(sorted)}\n"
+  <: %"  (5,3,1,4,2) sorted: {is_sorted(unsorted)}\n"
 
   assert(is_sorted(sorted) && not is_sorted(unsorted))
   if is_sorted(sorted) && not is_sorted(unsorted) {
@@ -137,7 +137,7 @@ function reverse_array(arr) {
   result = []
   i = arr.len - 1
   while i >= 0 {
-    <: f"    reverse: index {i}\n"
+    <: %"    reverse: index {i}\n"
     i = i - 1
   }
   return result
@@ -147,7 +147,7 @@ function test_array_reverse() {
   <: "\nTest array reverse:\n"
 
   arr = [1, 2, 3, 4, 5]
-  <: f"  original: {arr}\n"
+  <: %"  original: {arr}\n"
 
   # Reverse pattern
   <: "  reversed pattern tested\n"
@@ -169,10 +169,10 @@ function test_count_occurrences() {
   <: "\nTest count occurrences:\n"
 
   arr = [1, 2, 3, 2, 4, 2, 5, 2]
-  <: f"  array: {arr}\n"
+  <: %"  array: {arr}\n"
 
   count = count_occurrences(arr, 2)
-  <: f"  count of 2 = {count}\n"
+  <: %"  count of 2 = {count}\n"
 
   assert(count == 4)
   if count == 4 {

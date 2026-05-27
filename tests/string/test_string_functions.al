@@ -5,7 +5,7 @@ function test_string_param() {
   <: "Test string as parameter:\n"
 
   function greet(name) {
-    <: f"  Hello, {name}!\n"
+    <: %"  Hello, {name}!\n"
   }
 
   greet("Alice")
@@ -22,7 +22,7 @@ function test_string_return() {
   }
 
   msg = make_msg("Error", "not found")
-  <: f"  \"{msg}\"\n"
+  <: %"  \"{msg}\"\n"
 
   assert(msg == "Error: not found")
   if msg == "Error: not found" {
@@ -40,8 +40,8 @@ function test_string_param_transform() {
   result1 = add_prefix("message 1")
   result2 = add_prefix("message 2")
 
-  <: f"  result1 = \"{result1}\"\n"
-  <: f"  result2 = \"{result2}\"\n"
+  <: %"  result1 = \"{result1}\"\n"
+  <: %"  result2 = \"{result2}\"\n"
 
   <: "  PASS: string transform\n"
 }
@@ -59,7 +59,7 @@ function test_string_array_param() {
 
   arr = ["a", "b", "c"]
   combined = concat_all(arr)
-  <: f"  combined = \"{combined}\"\n"
+  <: %"  combined = \"{combined}\"\n"
 
   assert(combined == "abc")
   if combined == "abc" {
@@ -86,7 +86,7 @@ function test_string_in_class_method() {
   proc.set_prefix(">>> ")
   result = proc.process("hello")
 
-  <: f"  \"{result}\"\n"
+  <: %"  \"{result}\"\n"
 
   <: "  PASS: string in class method\n"
 }
@@ -104,9 +104,9 @@ function test_string_condition_param() {
     }
   }
 
-  <: f"  classify(\"error\") = \"{classify(\"error\")}\"\n"
-  <: f"  classify(\"warning\") = \"{classify(\"warning\")}\"\n"
-  <: f"  classify(\"normal\") = \"{classify(\"normal\")}\"\n"
+  <: %"  classify(\"error\") = \"{classify(\"error\")}\"\n"
+  <: %"  classify(\"warning\") = \"{classify(\"warning\")}\"\n"
+  <: %"  classify(\"normal\") = \"{classify(\"normal\")}\"\n"
 
   <: "  PASS: string condition param\n"
 }
@@ -118,8 +118,8 @@ function test_string_with_default_param() {
     return "Hello, " + name + "!"
   }
 
-  <: f"  \"{greet_name()}\"\n"
-  <: f"  \"{greet_name(\"User\")}\"\n"
+  <: %"  \"{greet_name()}\"\n"
+  <: %"  \"{greet_name(\"User\")}\"\n"
 
   <: "  PASS: string default param\n"
 }
@@ -156,7 +156,7 @@ function test_string_builder() {
 
   words = ["The", "quick", "brown", "fox"]
   result = build_sentence(words)
-  <: f"  \"{result}\"\n"
+  <: %"  \"{result}\"\n"
 
   <: "  PASS: string builder\n"
 }

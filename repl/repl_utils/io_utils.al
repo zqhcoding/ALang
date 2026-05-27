@@ -12,7 +12,7 @@ function read_line() {
 }
 
 function write_line(s) {
-    <: f"{s}\n"
+    <: %"{s}\n"
 }
 
 function write_string(s) {
@@ -24,13 +24,13 @@ function write_prompt(prompt) {
 }
 
 function write_error(s) {
-    <: f"Error: {s}\n"
+    <: %"Error: {s}\n"
 }
 
 function write_info(s) {
-    <: f"  {s}\n"
+    <: %"  {s}\n"
 }
 
 function format_value(val) {
-    return f"{val}"
+    return %"{val}"
 }

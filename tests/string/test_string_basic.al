@@ -6,15 +6,15 @@ function test_string_definition() {
 
   # Basic string
   str1 = "hello"
-  <: f"  str1 = \"{str1}\"\n"
+  <: %"  str1 = \"{str1}\"\n"
 
   # Empty string
   empty = ""
-  <: f"  empty = \"{empty}\"\n"
+  <: %"  empty = \"{empty}\"\n"
 
   # Single character
   char = "x"
-  <: f"  char = \"{char}\"\n"
+  <: %"  char = \"{char}\"\n"
 
   assert(str1 == "hello")
   if str1 == "hello" {
@@ -27,18 +27,18 @@ function test_string_with_spaces() {
 
   # Leading/trailing spaces
   leading = "  hello"
-  <: f"  leading = \"{leading}\"\n"
+  <: %"  leading = \"{leading}\"\n"
 
   trailing = "hello  "
-  <: f"  trailing = \"{trailing}\"\n"
+  <: %"  trailing = \"{trailing}\"\n"
 
   # Both
   both = "  hello  "
-  <: f"  both = \"{both}\"\n"
+  <: %"  both = \"{both}\"\n"
 
   # Internal spaces
   internal = "hello world"
-  <: f"  internal = \"{internal}\"\n"
+  <: %"  internal = \"{internal}\"\n"
 
   <: "  PASS: string with spaces\n"
 }
@@ -67,11 +67,11 @@ function test_string_in_variable() {
   <: "\nTest string in variable:\n"
 
   msg = "test message"
-  <: f"  msg = \"{msg}\"\n"
+  <: %"  msg = \"{msg}\"\n"
 
   # Reassign
   msg = "new message"
-  <: f"  msg reassigned = \"{msg}\"\n"
+  <: %"  msg reassigned = \"{msg}\"\n"
 
   assert(msg == "new message")
   if msg == "new message" {
@@ -87,7 +87,7 @@ function test_string_from_function() {
   }
 
   greeting = get_greeting("world")
-  <: f"  greeting = \"{greeting}\"\n"
+  <: %"  greeting = \"{greeting}\"\n"
 
   assert(greeting == "hello world")
   if greeting == "hello world" {
@@ -99,10 +99,10 @@ function test_string_in_array() {
   <: "\nTest string in array:\n"
 
   strs = ["one", "two", "three"]
-  <: f"  strs = {strs}\n"
+  <: %"  strs = {strs}\n"
 
-  <: f"  strs[0] = \"{strs[0]}\"\n"
-  <: f"  strs[1] = \"{strs[1]}\"\n"
+  <: %"  strs[0] = \"{strs[0]}\"\n"
+  <: %"  strs[1] = \"{strs[1]}\"\n"
 
   <: "  PASS: string in array\n"
 }
@@ -111,12 +111,12 @@ function test_string_as_parameter() {
   <: "\nTest string as parameter:\n"
 
   function echo_str(s) {
-    <: f"  received: \"{s}\"\n"
+    <: %"  received: \"{s}\"\n"
     return s
   }
 
   result = echo_str("parameter test")
-  <: f"  returned: \"{result}\"\n"
+  <: %"  returned: \"{result}\"\n"
 
   assert(result == "parameter test")
   if result == "parameter test" {
@@ -140,10 +140,10 @@ function test_string_in_class() {
   }
 
   msg = Message()
-  <: f"  msg.text = \"{msg.text}\"\n"
+  <: %"  msg.text = \"{msg.text}\"\n"
 
   msg.set_text("updated")
-  <: f"  after update: \"{msg.get_text()}\"\n"
+  <: %"  after update: \"{msg.get_text()}\"\n"
 
   <: "  PASS: string in class\n"
 }

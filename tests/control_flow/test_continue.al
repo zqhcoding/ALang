@@ -10,13 +10,13 @@ function test_continue_in_while() {
   while i < 10 {
     i = i + 1
     if i % 2 == 0 {
-      <: f"  skipping i={i} (even)\n"
+      <: %"  skipping i={i} (even)\n"
       continue
     }
     count = count + 1
-    <: f"  processed i={i} (odd), count={count}\n"
+    <: %"  processed i={i} (odd), count={count}\n"
   }
-  <: f"  final count={count}\n"
+  <: %"  final count={count}\n"
 
   # 5 odd numbers in 1..10
   assert(count == 5)
@@ -39,9 +39,9 @@ function test_continue_skip_specific() {
       continue
     }
     sum = sum + v
-    <: f"  added v={v}, sum={sum}\n"
+    <: %"  added v={v}, sum={sum}\n"
   }
-  <: f"  final sum={sum}\n"
+  <: %"  final sum={sum}\n"
 
   # 1+2+4+5 = 12
   assert(sum == 12 && skipped)
@@ -62,16 +62,16 @@ function test_continue_in_nested_while() {
     while inner < 5 {
       inner = inner + 1
       if inner == 3 {
-        <: f"  inner continue at outer={outer}, inner={inner}\n"
+        <: %"  inner continue at outer={outer}, inner={inner}\n"
         continue
       }
       inner_sum = inner_sum + inner
     }
     outer_sum = outer_sum + inner_sum
-    <: f"  outer={outer}, inner_sum={inner_sum}\n"
+    <: %"  outer={outer}, inner_sum={inner_sum}\n"
     outer = outer + 1
   }
-  <: f"  outer_sum={outer_sum}\n"
+  <: %"  outer_sum={outer_sum}\n"
 
   # inner_sum = 1+2+4+5 = 12 each time, outer_sum = 12*3 = 36
   assert(outer_sum == 36)
@@ -93,7 +93,7 @@ function test_continue_vs_break() {
     }
     cont_sum = cont_sum + i
   }
-  <: f"  continue: sum={cont_sum}\n"
+  <: %"  continue: sum={cont_sum}\n"
 
   # Using break - stops at 3
   break_sum = 0
@@ -105,7 +105,7 @@ function test_continue_vs_break() {
     }
     break_sum = break_sum + j
   }
-  <: f"  break: sum={break_sum}\n"
+  <: %"  break: sum={break_sum}\n"
 
   # continue: 1+2+4+5 = 12
   # break: 1+2 = 3
@@ -123,14 +123,14 @@ function test_continue_in_for() {
   skipped_count = 0
   for x : arr {
     if x == 30 {
-      <: f"  skipping x={x}\n"
+      <: %"  skipping x={x}\n"
       skipped_count = skipped_count + 1
       continue
     }
     filtered_sum = filtered_sum + x
-    <: f"  added x={x}, sum={filtered_sum}\n"
+    <: %"  added x={x}, sum={filtered_sum}\n"
   }
-  <: f"  filtered_sum={filtered_sum}, skipped={skipped_count}\n"
+  <: %"  filtered_sum={filtered_sum}, skipped={skipped_count}\n"
 
   # 10+20+40+50 = 120
   assert(filtered_sum == 120 && skipped_count == 1)
@@ -148,14 +148,14 @@ function test_continue_filter_pattern() {
   for item : items {
     # Skip if less than 30
     if item < 30 {
-      <: f"  filtering out {item}\n"
+      <: %"  filtering out {item}\n"
       continue
     }
     # Process remaining
     result_sum = result_sum + item
-    <: f"  processing {item}, sum={result_sum}\n"
+    <: %"  processing {item}, sum={result_sum}\n"
   }
-  <: f"  result_sum={result_sum}\n"
+  <: %"  result_sum={result_sum}\n"
 
   # 35+45+55 = 135
   assert(result_sum == 135)
@@ -172,13 +172,13 @@ function test_continue_at_end() {
   count = 0
   while i < 3 {
     count = count + 1
-    <: f"  iteration {count}\n"
+    <: %"  iteration {count}\n"
     i = i + 1
     if i < 3 {
       continue
     }
   }
-  <: f"  count={count}\n"
+  <: %"  count={count}\n"
 
   assert(count == 3)
   if count == 3 {

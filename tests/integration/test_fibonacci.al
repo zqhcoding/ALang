@@ -29,16 +29,16 @@ function test_fib_small() {
   <: "Test Fibonacci small values:\n"
 
   fib0 = fibonacci_recursive(0)
-  <: f"  fib(0) = {fib0}\n"
+  <: %"  fib(0) = {fib0}\n"
 
   fib1 = fibonacci_recursive(1)
-  <: f"  fib(1) = {fib1}\n"
+  <: %"  fib(1) = {fib1}\n"
 
   fib5 = fibonacci_recursive(5)
-  <: f"  fib(5) = {fib5}\n"
+  <: %"  fib(5) = {fib5}\n"
 
   fib10 = fibonacci_recursive(10)
-  <: f"  fib(10) = {fib10}\n"
+  <: %"  fib(10) = {fib10}\n"
 
   assert(fib0 == 0 && fib1 == 1 && fib5 == 5 && fib10 == 55)
   if fib0 == 0 && fib1 == 1 && fib5 == 5 && fib10 == 55 {
@@ -53,8 +53,8 @@ function test_fib_iterative_vs_recursive() {
   rec = fibonacci_recursive(n)
   itr = fibonacci_iterative(n)
 
-  <: f"  fib({n}) recursive = {rec}\n"
-  <: f"  fib({n}) iterative = {itr}\n"
+  <: %"  fib({n}) recursive = {rec}\n"
+  <: %"  fib({n}) iterative = {itr}\n"
 
   assert(rec == itr)
   if rec == itr {
@@ -69,7 +69,7 @@ function test_fib_sequence() {
   i = 0
   while i < 10 {
     val = fibonacci_iterative(i)
-    <: f"{val}"
+    <: %"{val}"
     if i < 9 {
       <: ", "
     }
@@ -86,7 +86,7 @@ function test_fib_performance() {
   # Test larger value
   n = 20
   result = fibonacci_iterative(n)
-  <: f"  fib(20) = {result}\n"
+  <: %"  fib(20) = {result}\n"
 
   assert(result == 6765)
   if result == 6765 {
@@ -109,7 +109,7 @@ function test_fib_memoization() {
   }
 
   result = fib_memo(9)
-  <: f"  fib_memo(9) = {result}\n"
+  <: %"  fib_memo(9) = {result}\n"
 
   assert(result == 34)
   if result == 34 {
@@ -135,7 +135,7 @@ function test_fib_in_class() {
 
   fib_calc = FibonacciCalculator()
   r = fib_calc.calc(15)
-  <: f"  class fib(15) = {r}\n"
+  <: %"  class fib(15) = {r}\n"
 
   assert(r == 610)
   if r == 610 {

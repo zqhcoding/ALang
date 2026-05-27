@@ -11,9 +11,9 @@ function test_basic_recursion() {
     return n * factorial(n - 1)
   }
 
-  <: f"  factorial(1) = {factorial(1)}\n"
-  <: f"  factorial(5) = {factorial(5)}\n"
-  <: f"  factorial(10) = {factorial(10)}\n"
+  <: %"  factorial(1) = {factorial(1)}\n"
+  <: %"  factorial(5) = {factorial(5)}\n"
+  <: %"  factorial(10) = {factorial(10)}\n"
 
   assert(factorial(5) == 120 && factorial(10) == 3628800)
   if factorial(5) == 120 && factorial(10) == 3628800 {
@@ -31,9 +31,9 @@ function test_fibonacci() {
     return fib(n - 1) + fib(n - 2)
   }
 
-  <: f"  fib(0) = {fib(0)}\n"
-  <: f"  fib(1) = {fib(1)}\n"
-  <: f"  fib(10) = {fib(10)}\n"
+  <: %"  fib(0) = {fib(0)}\n"
+  <: %"  fib(1) = {fib(1)}\n"
+  <: %"  fib(10) = {fib(10)}\n"
 
   assert(fib(10) == 55)
   if fib(10) == 55 {
@@ -51,8 +51,8 @@ function test_recursive_sum() {
     return n + sum_to_n(n - 1)
   }
 
-  <: f"  sum_to_n(10) = {sum_to_n(10)}\n"
-  <: f"  sum_to_n(100) = {sum_to_n(100)}\n"
+  <: %"  sum_to_n(10) = {sum_to_n(10)}\n"
+  <: %"  sum_to_n(100) = {sum_to_n(100)}\n"
 
   assert(sum_to_n(10) == 55 && sum_to_n(100) == 5050)
   if sum_to_n(10) == 55 && sum_to_n(100) == 5050 {
@@ -70,8 +70,8 @@ function test_recursive_gcd() {
     return gcd(b, a % b)
   }
 
-  <: f"  gcd(48, 18) = {gcd(48, 18)}\n"
-  <: f"  gcd(100, 35) = {gcd(100, 35)}\n"
+  <: %"  gcd(48, 18) = {gcd(48, 18)}\n"
+  <: %"  gcd(100, 35) = {gcd(100, 35)}\n"
 
   assert(gcd(48, 18) == 6 && gcd(100, 35) == 5)
   if gcd(48, 18) == 6 && gcd(100, 35) == 5 {
@@ -96,10 +96,10 @@ function test_mutual_recursion() {
     return is_even(n - 1)
   }
 
-  <: f"  is_even(0) = {is_even(0)}\n"
-  <: f"  is_even(4) = {is_even(4)}\n"
-  <: f"  is_even(7) = {is_even(7)}\n"
-  <: f"  is_odd(5) = {is_odd(5)}\n"
+  <: %"  is_even(0) = {is_even(0)}\n"
+  <: %"  is_even(4) = {is_even(4)}\n"
+  <: %"  is_even(7) = {is_even(7)}\n"
+  <: %"  is_odd(5) = {is_odd(5)}\n"
 
   assert(is_even(4) && not is_even(7) && is_odd(5))
   if is_even(4) && not is_even(7) && is_odd(5) {
@@ -117,7 +117,7 @@ function test_tail_recursive_pattern() {
     return sum_tail(n - 1, accumulator + n)
   }
 
-  <: f"  sum_tail(10, 0) = {sum_tail(10, 0)}\n"
+  <: %"  sum_tail(10, 0) = {sum_tail(10, 0)}\n"
 
   assert(sum_tail(10, 0) == 55)
   if sum_tail(10, 0) == 55 {
@@ -136,7 +136,7 @@ function test_recursive_array_sum() {
   }
 
   nums = [1, 2, 3, 4, 5]
-  <: f"  array_sum(nums, 0) = {array_sum(nums, 0)}\n"
+  <: %"  array_sum(nums, 0) = {array_sum(nums, 0)}\n"
 
   assert(array_sum(nums, 0) == 15)
   if array_sum(nums, 0) == 15 {
@@ -154,7 +154,7 @@ function test_recursive_depth() {
     return 1 + depth_counter(n - 1)
   }
 
-  <: f"  depth_counter(20) = {depth_counter(20)}\n"
+  <: %"  depth_counter(20) = {depth_counter(20)}\n"
 
   assert(depth_counter(20) == 20)
   if depth_counter(20) == 20 {

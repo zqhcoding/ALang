@@ -16,7 +16,7 @@ function test_basic_yield() {
     yield 3
   }
 
-  <: f"  generator function defined\n"
+  <: %"  generator function defined\n"
   <: "  If this runs, syntax parsing works\n"
 }
 
@@ -32,7 +32,7 @@ function test_yield_in_loop() {
     }
   }
 
-  <: f"  range_gen defined\n"
+  <: %"  range_gen defined\n"
   <: "  If this runs, syntax parsing works\n"
 }
 
@@ -48,7 +48,7 @@ function test_yield_with_condition() {
     }
   }
 
-  <: f"  filter_gen defined\n"
+  <: %"  filter_gen defined\n"
   <: "  If this runs, syntax parsing works\n"
 }
 
@@ -61,7 +61,7 @@ function test_yield_from() {
     yield x * 2
   }
 
-  <: f"  double_yield defined\n"
+  <: %"  double_yield defined\n"
   <: "  If this runs, syntax parsing works\n"
 }
 
@@ -78,7 +78,7 @@ function test_generator_consumption() {
   # Attempt iteration over generator
   gen = number_gen()
   for value : gen {
-    <: f"    yielded: {value}\n"
+    <: %"    yielded: {value}\n"
   }
 
   <: "  If this runs, syntax parsing works\n"

@@ -62,12 +62,12 @@ function test_fstring_format() {
   <: "\nTest f-string formatting:\n"
 
   x = 42
-  <: f"value: {x}\n"
+  <: %"value: {x}\n"
 
   y = 3.14159
-  <: f"float: {y}\n"
+  <: %"float: {y}\n"
 
-  <: f"combined: {x}, {y}\n"
+  <: %"combined: {x}, {y}\n"
 
   <: "  PASS: f-string format\n"
 }
@@ -75,9 +75,9 @@ function test_fstring_format() {
 function test_aligned_numbers() {
   <: "\nTest aligned numbers:\n"
 
-  <: f"{1}\t\t{10}\t\t{100}\n"
-  <: f"{2}\t\t{20}\t\t{200}\n"
-  <: f"{3}\t\t{30}\t\t{300}\n"
+  <: %"{1}\t\t{10}\t\t{100}\n"
+  <: %"{2}\t\t{20}\t\t{200}\n"
+  <: %"{3}\t\t{30}\t\t{300}\n"
 
   <: "  PASS: aligned numbers\n"
 }

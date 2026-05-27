@@ -6,23 +6,23 @@ function test_addition() {
 
   # Integer addition
   int_add = 10 + 20
-  <: f"  10 + 20 = {int_add}\n"
+  <: %"  10 + 20 = {int_add}\n"
 
   # Float addition
   float_add = 3.14 + 2.86
-  <: f"  3.14 + 2.86 = {float_add}\n"
+  <: %"  3.14 + 2.86 = {float_add}\n"
 
   # Mixed addition
   mixed_add = 10 + 3.5
-  <: f"  10 + 3.5 = {mixed_add}\n"
+  <: %"  10 + 3.5 = {mixed_add}\n"
 
   # Negative addition
   neg_add = -5 + 10
-  <: f"  -5 + 10 = {neg_add}\n"
+  <: %"  -5 + 10 = {neg_add}\n"
 
   # Chain addition
   chain_add = 1 + 2 + 3 + 4
-  <: f"  1 + 2 + 3 + 4 = {chain_add}\n"
+  <: %"  1 + 2 + 3 + 4 = {chain_add}\n"
 
   assert(int_add == 30)
   if int_add == 30 {
@@ -35,23 +35,23 @@ function test_subtraction() {
 
   # Integer subtraction
   int_sub = 20 - 10
-  <: f"  20 - 10 = {int_sub}\n"
+  <: %"  20 - 10 = {int_sub}\n"
 
   # Float subtraction
   float_sub = 3.14 - 1.14
-  <: f"  3.14 - 1.14 = {float_sub}\n"
+  <: %"  3.14 - 1.14 = {float_sub}\n"
 
   # Mixed subtraction
   mixed_sub = 10.5 - 5
-  <: f"  10.5 - 5 = {mixed_sub}\n"
+  <: %"  10.5 - 5 = {mixed_sub}\n"
 
   # Negative subtraction
   neg_sub = 5 - 10
-  <: f"  5 - 10 = {neg_sub}\n"
+  <: %"  5 - 10 = {neg_sub}\n"
 
   # Chain subtraction
   chain_sub = 100 - 20 - 10 - 5
-  <: f"  100 - 20 - 10 - 5 = {chain_sub}\n"
+  <: %"  100 - 20 - 10 - 5 = {chain_sub}\n"
 
   assert(int_sub == 10)
   if int_sub == 10 {
@@ -64,23 +64,23 @@ function test_multiplication() {
 
   # Integer multiplication
   int_mul = 10 * 5
-  <: f"  10 * 5 = {int_mul}\n"
+  <: %"  10 * 5 = {int_mul}\n"
 
   # Float multiplication
   float_mul = 2.5 * 4.0
-  <: f"  2.5 * 4.0 = {float_mul}\n"
+  <: %"  2.5 * 4.0 = {float_mul}\n"
 
   # Mixed multiplication
   mixed_mul = 10 * 2.5
-  <: f"  10 * 2.5 = {mixed_mul}\n"
+  <: %"  10 * 2.5 = {mixed_mul}\n"
 
   # By zero
   zero_mul = 100 * 0
-  <: f"  100 * 0 = {zero_mul}\n"
+  <: %"  100 * 0 = {zero_mul}\n"
 
   # Chain multiplication
   chain_mul = 2 * 3 * 4
-  <: f"  2 * 3 * 4 = {chain_mul}\n"
+  <: %"  2 * 3 * 4 = {chain_mul}\n"
 
   assert(int_mul == 50)
   if int_mul == 50 {
@@ -93,23 +93,23 @@ function test_division() {
 
   # Integer division
   int_div = 20 / 5
-  <: f"  20 / 5 = {int_div}\n"
+  <: %"  20 / 5 = {int_div}\n"
 
   # Float division
   float_div = 3.14 / 1.57
-  <: f"  3.14 / 1.57 = {float_div}\n"
+  <: %"  3.14 / 1.57 = {float_div}\n"
 
   # Mixed division
   mixed_div = 10 / 2.5
-  <: f"  10 / 2.5 = {mixed_div}\n"
+  <: %"  10 / 2.5 = {mixed_div}\n"
 
   # Division with remainder (float result)
   rem_div = 10 / 3
-  <: f"  10 / 3 = {rem_div}\n"
+  <: %"  10 / 3 = {rem_div}\n"
 
   # Chain division
   chain_div = 100 / 10 / 2
-  <: f"  100 / 10 / 2 = {chain_div}\n"
+  <: %"  100 / 10 / 2 = {chain_div}\n"
 
   assert(int_div == 4)
   if int_div == 4 {
@@ -122,19 +122,19 @@ function test_modulo() {
 
   # Basic modulo
   mod1 = 10 % 3
-  <: f"  10 % 3 = {mod1}\n"
+  <: %"  10 % 3 = {mod1}\n"
 
   # Modulo with larger divisor
   mod2 = 10 % 20
-  <: f"  10 % 20 = {mod2}\n"
+  <: %"  10 % 20 = {mod2}\n"
 
   # Modulo zero remainder
   mod3 = 20 % 5
-  <: f"  20 % 5 = {mod3}\n"
+  <: %"  20 % 5 = {mod3}\n"
 
   # Larger numbers
   mod4 = 100 % 7
-  <: f"  100 % 7 = {mod4}\n"
+  <: %"  100 % 7 = {mod4}\n"
 
   assert(mod1 == 1)
   if mod1 == 1 {
@@ -149,21 +149,21 @@ function test_mixed_operations() {
 
   # Mixed + and -
   mix1 = 10 + 5 - 3
-  <: f"  10 + 5 - 3 = {mix1}\n"
+  <: %"  10 + 5 - 3 = {mix1}\n"
 
   # Mixed * and /
   mix2 = 100 / 5 * 2
-  <: f"  100 / 5 * 2 = {mix2}\n"
+  <: %"  100 / 5 * 2 = {mix2}\n"
 
   # Complex expression
   complex = 10 + 5 * 2 - 8 / 4
-  <: f"  10 + 5 * 2 - 8 / 4 = {complex}\n"
+  <: %"  10 + 5 * 2 - 8 / 4 = {complex}\n"
 
   # Operator precedence handles grouping automatically
   # Note: (expr) is a single-element array in A-Lang, not expression grouping
   # Use proper precedence instead: 10 + 5 * 2 is evaluated as 10 + (5 * 2)
   prec_test = 10 + 5 * 2
-  <: f"  10 + 5 * 2 = {prec_test} (precedence: 10 + (5*2) = 20)\n"
+  <: %"  10 + 5 * 2 = {prec_test} (precedence: 10 + (5*2) = 20)\n"
 
   assert(mix1 == 12)
   if mix1 == 12 {

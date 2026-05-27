@@ -14,8 +14,8 @@ function test_class_with_class_attr_default() {
   }
 
   o = Outer()
-  <: f"  o.outer_val = {o.outer_val}\n"
-  <: f"  o.inner.inner_val = {o.inner.inner_val}\n"
+  <: %"  o.outer_val = {o.outer_val}\n"
+  <: %"  o.inner.inner_val = {o.inner.inner_val}\n"
 
   assert(o.outer_val == 10 && o.inner.inner_val == 20)
   if o.outer_val == 10 && o.inner.inner_val == 20 {
@@ -32,8 +32,8 @@ function test_class_with_expr_default() {
   }
 
   c = Config()
-  <: f"  c.name = {c.name}\n"
-  <: f"  c.value = {c.value}\n"
+  <: %"  c.name = {c.name}\n"
+  <: %"  c.value = {c.value}\n"
 
   assert(c.name == "config" && c.value == 25)
   if c.name == "config" && c.value == 25 {
@@ -49,8 +49,8 @@ function test_class_with_array_default() {
   }
 
   col = Collection()
-  <: f"  col.items = {col.items}\n"
-  <: f"  col.items[0] = {col.items[0]}\n"
+  <: %"  col.items = {col.items}\n"
+  <: %"  col.items[0] = {col.items[0]}\n"
 
   assert(col.items[0] == 1 && col.items[1] == 2 && col.items[2] == 3)
   if col.items[0] == 1 && col.items[1] == 2 && col.items[2] == 3 {
@@ -68,8 +68,8 @@ function test_class_with_string_default() {
   }
 
   m = Message()
-  <: f"  m.prefix = {m.prefix}\n"
-  <: f"  m.suffix = {m.suffix}\n"
+  <: %"  m.prefix = {m.prefix}\n"
+  <: %"  m.suffix = {m.suffix}\n"
 
   assert(m.prefix == "Hello, " && m.suffix == " World!")
   if m.prefix == "Hello, " && m.suffix == " World!" {

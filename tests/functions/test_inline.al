@@ -13,7 +13,7 @@ function test_inline_modifier() {
   }
 
   result = fast_add(10, 20)
-  <: f"  inline fast_add(10, 20) = {result}\n"
+  <: %"  inline fast_add(10, 20) = {result}\n"
 
   <: "  If this runs, syntax parsing works\n"
 }
@@ -26,7 +26,7 @@ function test_inline_with_keyword() {
     return x * y
   }
 
-  <: f"  inline quick_mult(5, 6) = {quick_mult(5, 6)}\n"
+  <: %"  inline quick_mult(5, 6) = {quick_mult(5, 6)}\n"
   <: "  If this runs, syntax parsing works\n"
 }
 
@@ -41,7 +41,7 @@ function test_inline_nested() {
     return inner()
   }
 
-  <: f"  outer(10) with inline inner = {outer(10)}\n"
+  <: %"  outer(10) with inline inner = {outer(10)}\n"
   <: "  If this runs, syntax parsing works\n"
 }
 
@@ -56,7 +56,7 @@ function test_inline_in_class() {
   }
 
   ops = FastOps()
-  <: f"  ops.compute(10) = {ops.compute(10)}\n"
+  <: %"  ops.compute(10) = {ops.compute(10)}\n"
   <: "  If this runs, syntax parsing works\n"
 }
 

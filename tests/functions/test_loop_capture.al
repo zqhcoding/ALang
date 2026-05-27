@@ -5,10 +5,10 @@ function test_loop_var_after_loop() {
   <: "Test loop variable after loop completes:\n"
 
   for i : [0, 1, 2, 3, 4] {
-    <: f"  in loop: i = {i}\n"
+    <: %"  in loop: i = {i}\n"
   }
 
-  <: f"  after loop: i = {i}\n"
+  <: %"  after loop: i = {i}\n"
 
   assert(i == 4)
   if i == 4 {
@@ -21,11 +21,11 @@ function test_nested_loop_vars() {
 
   for i : [0, 1, 2] {
     for j : [0, 1, 2] {
-      <: f"  i={i}, j={j}\n"
+      <: %"  i={i}, j={j}\n"
     }
   }
 
-  <: f"  after loops: i={i}, j={j}\n"
+  <: %"  after loops: i={i}, j={j}\n"
 
   assert(i == 2 && j == 2)
   if i == 2 && j == 2 {
@@ -41,10 +41,10 @@ function test_closure_in_loop() {
       return i
     }
     val = get_val()
-    <: f"  loop iteration {i}: get_val() = {val}\n"
+    <: %"  loop iteration {i}: get_val() = {val}\n"
   }
 
-  <: f"  after loop: i = {i}\n"
+  <: %"  after loop: i = {i}\n"
 
   # Define closure after loop that captures final i
   function get_final_i() {
@@ -52,7 +52,7 @@ function test_closure_in_loop() {
   }
 
   result = get_final_i()
-  <: f"  closure defined after loop returns: {result}\n"
+  <: %"  closure defined after loop returns: {result}\n"
 
   assert(result == 2)
   if result == 2 {

@@ -79,7 +79,7 @@ function string_startswith_exact(s, prefix) {
 
 function format_string(s) {
     # Format a string for display (with surrounding quotes)
-    return f'"{s}"'
+    return %'"{s}"'
 }
 
 function indent_string(s, indent_str) {

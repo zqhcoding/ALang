@@ -33,16 +33,16 @@ function test_deeply_nested() {
   <: "Test deeply nested class:\n"
 
   l1 = Level1()
-  <: f"  Level1.val1 = {l1.val1}\n"
+  <: %"  Level1.val1 = {l1.val1}\n"
 
   l2 = l1.create_l2()
-  <: f"  Level2.val2 = {l2.val2}\n"
+  <: %"  Level2.val2 = {l2.val2}\n"
 
   l3 = l2.create_l3()
-  <: f"  Level3.val3 = {l3.val3}\n"
+  <: %"  Level3.val3 = {l3.val3}\n"
 
   l4 = l3.create_l4()
-  <: f"  Level4.val4 = {l4.val4}\n"
+  <: %"  Level4.val4 = {l4.val4}\n"
 
   <: "  PASS: deeply nested class\n"
 }

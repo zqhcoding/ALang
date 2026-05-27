@@ -100,12 +100,12 @@ multi_word = "the quick brown fox"
 
 ### 2.4 F-字符串
 
-F-字符串（格式化字符串）支持变量和表达式插值，使用 `f"..."` 语法，插值表达式使用 `{}` 包围。
+F-字符串（格式化字符串）支持变量和表达式插值，使用 `%"..."` 语法（也支持 `f"..."` 兼容旧代码），插值表达式使用 `{}` 包围。
 
 **基本变量插值：**
 ```al
 x = 10
-str = f"x = {x}"  # 结果: "x = 10"
+str = %"x = {x}"  # 结果: "x = 10"
 ```
 
 **多变量插值：**
@@ -113,29 +113,29 @@ str = f"x = {x}"  # 结果: "x = 10"
 a = 1
 b = 2
 c = 3
-str = f"a={a}, b={b}, c={c}"  # 结果: "a=1, b=2, c=3"
+str = %"a={a}, b={b}, c={c}"  # 结果: "a=1, b=2, c=3"
 ```
 
 **表达式插值：**
 ```al
 x = 5
 y = 10
-str = f"x + y = {x + y}"  # 结果: "x + y = 15"
-str2 = f"x * y = {x * y}"  # 结果: "x * y = 50"
+str = %"x + y = {x + y}"  # 结果: "x + y = 15"
+str2 = %"x * y = {x * y}"  # 结果: "x * y = 50"
 ```
 
 **复杂表达式插值：**
 ```al
 a = 10
 b = 5
-str = f"(a + b) * 2 = {(a + b) * 2}"  # 结果: "(a + b) * 2 = 30"
+str = %"(a + b) * 2 = {(a + b) * 2}"  # 结果: "(a + b) * 2 = 30"
 ```
 
 **数组元素插值：**
 ```al
 arr = [1, 2, 3]
-str = f"arr[0] = {arr[0]}"  # 结果: "arr[0] = 1"
-str2 = f"arr[1] + arr[2] = {arr[1] + arr[2]}"  # 结果: "arr[1] + arr[2] = 5"
+str = %"arr[0] = {arr[0]}"  # 结果: "arr[0] = 1"
+str2 = %"arr[1] + arr[2] = {arr[1] + arr[2]}"  # 结果: "arr[1] + arr[2] = 5"
 ```
 
 **函数调用插值：**
@@ -144,15 +144,22 @@ function double(n) {
   return n * 2
 }
 x = 10
-str = f"double({x}) = {double(x)}"  # 结果: "double(10) = 20"
+str = %"double({x}) = {double(x)}"  # 结果: "double(10) = 20"
 ```
 
 **相邻插值：**
 ```al
 a = 1
 b = 2
-str = f"{a}{b}"  # 结果: "12"
+str = %"{a}{b}"  # 结果: "12"
 ```
+
+**注意：** F-字符串目前不支持以下用法：
+- 多行 F-字符串（跨越多行的 `%"...` 尚未支持）
+- 三元表达式 `? :` 在 `{}` 内（由于 `?` 是分隔符，会打断表达式解析）
+- 转义花括号 `{{` `}}`（尚无处理，会被当作插值标记）
+
+`f"..."` 前缀保留用于向后兼容，新代码推荐使用 `%"..."`。
 
 ### 2.5 布尔字面量
 
@@ -308,7 +315,7 @@ function level1() {
   
   function level2() {
     level2_var = "level2"
-    <: f"level2: {outer_var}"  # 可访问外层变量
+    <: %"level2: {outer_var}"  # 可访问外层变量
   }
   
   level2()
@@ -655,7 +662,7 @@ if x > 5 {
 **F-字符串输出：**
 ```al
 val = 123
-<: f"direct output: {val}\n"
+<: %"direct output: {val}\n"
 ```
 注： `print()` 是内置函数，作用等同于 `<:` ，用于标准输出。
 
@@ -782,7 +789,7 @@ y = 5
 
 if x > 5 {
   if y > 3 {
-    <: "nested if"
+    <: "nested i%"
   }
 }
 ```
@@ -828,10 +835,10 @@ if y > 10 {
 ```al
 i = 0
 while i < 5 {
-  <: f"i = {i}"
+  <: %"i = {i}"
   i = i + 1
 }
-<: f"final i = {i}"
+<: %"final i = {i}"
 ```
 
 **条件为假时跳过：**
@@ -842,7 +849,7 @@ while x < 10 {
   count = count + 1
   x = x - 1
 }
-<: f"count = {count}"  # count = 0
+<: %"count = {count}"  # count = 0
 ```
 
 **累加器模式：**
@@ -853,7 +860,7 @@ while n <= 10 {
   sum = sum + n
   n = n + 1
 }
-<: f"sum of 1..10 = {sum}"  # sum = 55
+<: %"sum of 1..10 = {sum}"  # sum = 55
 ```
 
 **乘积累加器：**
@@ -864,7 +871,7 @@ while m <= 5 {
   product = product * m
   m = m + 1
 }
-<: f"product of 1..5 = {product}"  # product = 120
+<: %"product of 1..5 = {product}"  # product = 120
 ```
 
 **嵌套 while：**
@@ -873,7 +880,7 @@ outer = 0
 while outer < 3 {
   inner = 0
   while inner < 2 {
-    <: f"outer={outer}, inner={inner}"
+    <: %"outer={outer}, inner={inner}"
     inner = inner + 1
   }
   outer = outer + 1
@@ -885,7 +892,7 @@ while outer < 3 {
 x = 10
 y = 0
 while x > 0 && y < 5 {
-  <: f"x={x}, y={y}"
+  <: %"x={x}, y={y}"
   x = x - 2
   y = y + 1
 }
@@ -897,7 +904,7 @@ z = 10
 while not (z == 0) {
   z = z - 2
 }
-<: f"final z = {z}"
+<: %"final z = {z}"
 ```
 
 #### 5.2.2 for-in 循环
@@ -907,14 +914,14 @@ while not (z == 0) {
 arr = [1, 2, 3, 4, 5]
 
 for x : arr {
-  <: f"x = {x}"
+  <: %"x = {x}"
 }
 ```
 
 **内联数组迭代：**
 ```al
 for x : [1, 2, 3, 4, 5] {
-  <: f"x = {x}"
+  <: %"x = {x}"
 }
 ```
 
@@ -925,7 +932,7 @@ sum = 0
 for n : arr {
   sum = sum + n
 }
-<: f"sum = {sum}"  # sum = 150
+<: %"sum = {sum}"  # sum = 150
 ```
 
 **嵌套 for：**
@@ -935,7 +942,7 @@ arr2 = [10, 20]
 
 for a : arr1 {
   for b : arr2 {
-    <: f"a={a}, b={b}, a*b={a*b}"
+    <: %"a={a}, b={b}, a*b={a*b}"
   }
 }
 ```
@@ -952,7 +959,7 @@ while i < 10 {
     <: "breaking at i=5"
     break
   }
-  <: f"i = {i}"
+  <: %"i = {i}"
   i = i + 1
 }
 <: "after break"
@@ -966,7 +973,7 @@ for x : arr {
     <: "breaking at x=4"
     break
   }
-  <: f"x = {x}"
+  <: %"x = {x}"
 }
 ```
 
@@ -983,9 +990,9 @@ while i < 5 {
     continue
   }
   count = count + 1
-  <: f"processed i = {i}"
+  <: %"processed i = {i}"
 }
-<: f"count = {count}"  # count = 4
+<: %"count = {count}"  # count = 4
 ```
 
 **在 for 中使用 continue：**
@@ -999,7 +1006,7 @@ for x : arr {
   }
   sum = sum + x
 }
-<: f"sum = {sum}"  # sum = 12
+<: %"sum = {sum}"  # sum = 12
 ```
 
 #### 5.3.3 pass 语句
@@ -1095,12 +1102,12 @@ result2 = find_first(arr, 25)  # -1
 
 ```al
 function void_func(x) {
-  <: f"value: {x}"
+  <: %"value: {x}"
   return  # 无返回值
 }
 
 function no_return(x) {
-  <: f"processing {x}"
+  <: %"processing {x}"
   # 无 return 语句
 }
 ```
@@ -1179,7 +1186,7 @@ total = five(1, 2, 3, 4, 5)  # 15
 
 ```al
 function greet_name(name = "World") {
-  <: f"Hello, {name}!"
+  <: %"Hello, {name}!"
 }
 
 greet_name("Alice")  # Hello, Alice!
@@ -1329,7 +1336,7 @@ tri = triple_add(10)  # 30
 
 ```al
 function countdown(n) {
-  <: f"countdown: {n}"
+  <: %"countdown: {n}"
   if n <= 0 {
     <: "done!"
     return
@@ -2173,7 +2180,7 @@ if arr[0] < arr[1] && arr[1] < arr[2] {
 ```al
 arr = [10, 20, 30, 40, 50]
 for x : arr {
-  <: f"x = {x}"
+  <: %"x = {x}"
 }
 ```
 
@@ -2198,7 +2205,7 @@ found = false
 for x : arr {
   if x == target {
     found = true
-    <: f"found {target}"
+    <: %"found {target}"
   }
 }
 ```
@@ -2650,7 +2657,7 @@ str = "line1\nline2\t\"quoted\"\nline3\\path"
 
 ```al
 name = "test"
-result = f"value={name}\nnext line"
+result = %"value={name}\nnext line"
 <: result
 # 输出:
 # value=test
@@ -2807,7 +2814,7 @@ s = "hello world"
 s = "abcdefghij"
 <: s[::2]     # "acegi"
 <: s[::-1]    # "jihgfedcba"
-<: s[1:7:2]   # "bdf"
+<: s[1:7:2]   # "bd%"
 ```
 
 列表切片：
@@ -3801,14 +3808,14 @@ function main() {
   
   x = 10
   y = 20
-  <: f"x + y = {x + y}\n"
+  <: %"x + y = {x + y}\n"
   
   arr = [1, 2, 3, 4, 5]
   sum = 0
   for n : arr {
     sum = sum + n
   }
-  <: f"sum of array = {sum}\n"
+  <: %"sum of array = {sum}\n"
 }
 
 main()
@@ -3825,7 +3832,7 @@ class Person {
   age = 0
   
   function greet() {
-    <: f"Hello, I'm {this.name}, age {this.age}\n"
+    <: %"Hello, I'm {this.name}, age {this.age}\n"
   }
   
   function set_age(a) {
@@ -3847,10 +3854,10 @@ p.greet()
 import math_utils as math
 
 result = math.factorial(5)
-<: f"5! = {result}\n"
+<: %"5! = {result}\n"
 
 import config(environment="production")
-<: f"Environment: {config.environment}\n"
+<: %"Environment: {config.environment}\n"
 ```
 
 ---

@@ -50,4 +50,4 @@ h = hanoi_moves(21) : int
 sc = sum_collatz(200) : int
 sg = sum_gcd(1000) : int
 ts = tree_sum(12, 1) : int
-<: f"{h}{sc}{sg}{ts}"
+<: %"{h}{sc}{sg}{ts}"

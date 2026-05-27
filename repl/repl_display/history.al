@@ -65,16 +65,16 @@ class History {
 
     function Show() {
         # Display all history entries
-        <: f"=== Command History ({this.cmd_count} entries) ===\n"
+        <: %"=== Command History ({this.cmd_count} entries) ===\n"
         i = 1
         for cmd : this.commands {
-            <: f"  [{i}] {cmd}\n"
+            <: %"  [{i}] {cmd}\n"
             i += 1
         }
-        <: f"=== Result History ({this.result_count} entries) ===\n"
+        <: %"=== Result History ({this.result_count} entries) ===\n"
         i = 1
         for result : this.results {
-            <: f"  [{i}] {result}\n"
+            <: %"  [{i}] {result}\n"
             i += 1
         }
     }

@@ -11,10 +11,10 @@ function test_break_in_while() {
       <: "  breaking at i=5\n"
       break
     }
-    <: f"  i = {i}\n"
+    <: %"  i = {i}\n"
     i = i + 1
   }
-  <: f"  after break, i = {i}\n"
+  <: %"  after break, i = {i}\n"
 
   assert(i == 5)
   if i == 5 {
@@ -34,7 +34,7 @@ function test_break_condition_met() {
     check_val = pos * 3 + 6
     if check_val == target {
       found = true
-      <: f"  found at pos={pos}\n"
+      <: %"  found at pos={pos}\n"
       break
     }
     pos = pos + 1
@@ -56,16 +56,16 @@ function test_break_in_nested_while() {
     inner = 0
     while inner < 10 {
       if inner == 3 {
-        <: f"  inner break at outer={outer}, inner={inner}\n"
+        <: %"  inner break at outer={outer}, inner={inner}\n"
         break
       }
       inner = inner + 1
     }
     outer_count = outer_count + inner
-    <: f"  after inner loop, inner={inner}\n"
+    <: %"  after inner loop, inner={inner}\n"
     outer = outer + 1
   }
-  <: f"  outer_count={outer_count}\n"
+  <: %"  outer_count={outer_count}\n"
 
   # Each inner loop breaks at 3, so inner=3 each time
   # outer_count = 3 * 5 = 15
@@ -85,7 +85,7 @@ function test_break_from_outer_while() {
     inner = 0
     while inner < 5 {
       if outer == 3 && inner == 2 {
-        <: f"  setting stop flag at outer={outer}, inner={inner}\n"
+        <: %"  setting stop flag at outer={outer}, inner={inner}\n"
         stop_all = true
         break
       }
@@ -95,7 +95,7 @@ function test_break_from_outer_while() {
       outer = outer + 1
     }
   }
-  <: f"  final outer={outer}\n"
+  <: %"  final outer={outer}\n"
 
   assert(outer == 3)
   if outer == 3 {
@@ -110,13 +110,13 @@ function test_break_in_for() {
   sum = 0
   for x : arr {
     if x == 5 {
-      <: f"  breaking at x={x}\n"
+      <: %"  breaking at x={x}\n"
       break
     }
     sum = sum + x
-    <: f"  added x={x}, sum={sum}\n"
+    <: %"  added x={x}, sum={sum}\n"
   }
-  <: f"  final sum={sum}\n"
+  <: %"  final sum={sum}\n"
 
   assert(sum == 10)
   if sum == 10 {
@@ -133,11 +133,11 @@ function test_break_early_exit_pattern() {
   for n : nums {
     if n % 2 == 0 {
       first_even = n
-      <: f"  found first even: {n}\n"
+      <: %"  found first even: {n}\n"
       break
     }
   }
-  <: f"  first_even = {first_even}\n"
+  <: %"  first_even = {first_even}\n"
 
   assert(first_even == 6)
   if first_even == 6 {
@@ -156,7 +156,7 @@ function test_multiple_breaks() {
   while i < 100 {
     val = i * 2
     if val > max_val {
-      <: f"  break: val > max_val (val={val})\n"
+      <: %"  break: val > max_val (val={val})\n"
       break
     }
     if val < min_val {
@@ -165,10 +165,10 @@ function test_multiple_breaks() {
       continue
     }
     result = result + val
-    <: f"  i={i}, val={val}, result={result}\n"
+    <: %"  i={i}, val={val}, result={result}\n"
     i = i + 1
   }
-  <: f"  final result={result}\n"
+  <: %"  final result={result}\n"
 
   assert(result > 0)
   if result > 0 {

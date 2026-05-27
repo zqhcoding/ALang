@@ -27,10 +27,10 @@ function test_parent_nested_class() {
   <: "Test parent class nested class:\n"
 
   b = BaseWithNested()
-  <: f"  base_val = {b.base_val}\n"
+  <: %"  base_val = {b.base_val}\n"
 
   n = b.get_nested()
-  <: f"  nested_val = {n.nested_val}\n"
+  <: %"  nested_val = {n.nested_val}\n"
 
   <: "  PASS: parent class nested class\n"
 }
@@ -39,14 +39,14 @@ function test_inheritance_chain() {
   <: "\nTest inheritance chain with nested classes:\n"
 
   d = DerivedFromBase()
-  <: f"  base_val = {d.base_val}\n"
-  <: f"  derived_val = {d.derived_val}\n"
+  <: %"  base_val = {d.base_val}\n"
+  <: %"  derived_val = {d.derived_val}\n"
 
   n = d.get_nested()
-  <: f"  nested_val = {n.nested_val}\n"
+  <: %"  nested_val = {n.nested_val}\n"
 
   total = d.combined()
-  <: f"  combined = {total}\n"
+  <: %"  combined = {total}\n"
 
   assert(total == 60)
   if total == 60 {

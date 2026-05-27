@@ -7,17 +7,17 @@ function test_add_assign() {
   # Basic += with int
   x = 10
   x += 5
-  <: f"  x=10, x+=5 => x = {x}\n"
+  <: %"  x=10, x+=5 => x = {x}\n"
 
   # += with float
   y = 3.14
   y += 0.86
-  <: f"  y=3.14, y+=0.86 => y = {y}\n"
+  <: %"  y=3.14, y+=0.86 => y = {y}\n"
 
   # += with expression
   z = 10
   z += 5 * 2
-  <: f"  z=10, z+=5*2 => z = {z}\n"
+  <: %"  z=10, z+=5*2 => z = {z}\n"
 
   assert(x == 15)
   if x == 15 {
@@ -31,17 +31,17 @@ function test_sub_assign() {
   # Basic -= with int
   a = 20
   a -= 5
-  <: f"  a=20, a-=5 => a = {a}\n"
+  <: %"  a=20, a-=5 => a = {a}\n"
 
   # -= with float
   b = 10.5
   b -= 2.5
-  <: f"  b=10.5, b-=2.5 => b = {b}\n"
+  <: %"  b=10.5, b-=2.5 => b = {b}\n"
 
   # -= with expression
   c = 50
   c -= 10 + 5
-  <: f"  c=50, c-=10+5 => c = {c}\n"
+  <: %"  c=50, c-=10+5 => c = {c}\n"
 
   assert(a == 15)
   if a == 15 {
@@ -55,17 +55,17 @@ function test_mul_assign() {
   # Basic *= with int
   m = 5
   m *= 4
-  <: f"  m=5, m*=4 => m = {m}\n"
+  <: %"  m=5, m*=4 => m = {m}\n"
 
   # *= with float
   n = 2.5
   n *= 2.0
-  <: f"  n=2.5, n*=2.0 => n = {n}\n"
+  <: %"  n=2.5, n*=2.0 => n = {n}\n"
 
   # *= with expression
   o = 10
   o *= 3 - 1
-  <: f"  o=10, o*=3-1 => o = {o}\n"
+  <: %"  o=10, o*=3-1 => o = {o}\n"
 
   assert(m == 20)
   if m == 20 {
@@ -79,17 +79,17 @@ function test_div_assign() {
   # Basic /= with int
   d = 20
   d /= 4
-  <: f"  d=20, d/=4 => d = {d}\n"
+  <: %"  d=20, d/=4 => d = {d}\n"
 
   # /= with float
   e = 15.0
   e /= 3.0
-  <: f"  e=15.0, e/=3.0 => e = {e}\n"
+  <: %"  e=15.0, e/=3.0 => e = {e}\n"
 
   # /= with expression
   f = 100
   f /= 5 * 2
-  <: f"  f=100, f/=5*2 => f = {f}\n"
+  <: %"  f=100, f/=5*2 => f = {f}\n"
 
   assert(d == 5)
   if d == 5 {
@@ -103,17 +103,17 @@ function test_mod_assign() {
   # Basic %= with int
   r = 17
   r %= 5
-  <: f"  r=17, r%=5 => r = {r}\n"
+  <: %"  r=17, r%=5 => r = {r}\n"
 
   # %= with larger divisor
   s = 10
   s %= 20
-  <: f"  s=10, s%=20 => s = {s}\n"
+  <: %"  s=10, s%=20 => s = {s}\n"
 
   # %= with expression
   t = 25
   t %= 7 + 3
-  <: f"  t=25, t%=7+3 => t = {t}\n"
+  <: %"  t=25, t%=7+3 => t = {t}\n"
 
   assert(r == 2)
   if r == 2 {
@@ -127,19 +127,19 @@ function test_chained_augassign() {
   <: "\nTest chained augmented assignment:\n"
 
   val = 100
-  <: f"  initial val = {val}\n"
+  <: %"  initial val = {val}\n"
 
   val += 10
-  <: f"  val += 10 => {val}\n"
+  <: %"  val += 10 => {val}\n"
 
   val -= 5
-  <: f"  val -= 5 => {val}\n"
+  <: %"  val -= 5 => {val}\n"
 
   val *= 2
-  <: f"  val *= 2 => {val}\n"
+  <: %"  val *= 2 => {val}\n"
 
   val /= 10
-  <: f"  val /= 10 => {val}\n"
+  <: %"  val /= 10 => {val}\n"
 
   # Expected: 100+10-5=105, *2=210, /10=21
   assert(val == 21)
@@ -157,7 +157,7 @@ function test_augassign_in_loop() {
     sum += i
     i += 1
   }
-  <: f"  sum of 1..5 = {sum}\n"
+  <: %"  sum of 1..5 = {sum}\n"
 
   product = 1
   j = 1
@@ -165,7 +165,7 @@ function test_augassign_in_loop() {
     product *= j
     j += 1
   }
-  <: f"  product of 1..4 = {product}\n"
+  <: %"  product of 1..4 = {product}\n"
 
   assert(sum == 15 && product == 24)
   if sum == 15 && product == 24 {

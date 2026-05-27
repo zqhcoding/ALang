@@ -6,25 +6,25 @@ function test_equality() {
 
   # Integer equality
   eq1 = 10 == 10
-  <: f"  10 == 10 = {eq1}\n"
+  <: %"  10 == 10 = {eq1}\n"
 
   eq2 = 10 == 20
-  <: f"  10 == 20 = {eq2}\n"
+  <: %"  10 == 20 = {eq2}\n"
 
   # Float equality
   eq3 = 3.14 == 3.14
-  <: f"  3.14 == 3.14 = {eq3}\n"
+  <: %"  3.14 == 3.14 = {eq3}\n"
 
   # Mixed equality
   eq4 = 10 == 10.0
-  <: f"  10 == 10.0 = {eq4}\n"
+  <: %"  10 == 10.0 = {eq4}\n"
 
   # String equality
   eq5 = "hello" == "hello"
-  <: f"  \"hello\" == \"hello\" = {eq5}\n"
+  <: %"  \"hello\" == \"hello\" = {eq5}\n"
 
   eq6 = "hello" == "world"
-  <: f"  \"hello\" == \"world\" = {eq6}\n"
+  <: %"  \"hello\" == \"world\" = {eq6}\n"
 
   assert(eq1)
   if eq1 {
@@ -37,18 +37,18 @@ function test_inequality() {
 
   # Integer inequality
   neq1 = 10 != 20
-  <: f"  10 != 20 = {neq1}\n"
+  <: %"  10 != 20 = {neq1}\n"
 
   neq2 = 10 != 10
-  <: f"  10 != 10 = {neq2}\n"
+  <: %"  10 != 10 = {neq2}\n"
 
   # Float inequality
   neq3 = 3.14 != 2.71
-  <: f"  3.14 != 2.71 = {neq3}\n"
+  <: %"  3.14 != 2.71 = {neq3}\n"
 
   # String inequality
   neq4 = "hello" != "world"
-  <: f"  \"hello\" != \"world\" = {neq4}\n"
+  <: %"  \"hello\" != \"world\" = {neq4}\n"
 
   assert(neq1)
   if neq1 {
@@ -61,21 +61,21 @@ function test_less_than() {
 
   # Integer less than
   lt1 = 5 < 10
-  <: f"  5 < 10 = {lt1}\n"
+  <: %"  5 < 10 = {lt1}\n"
 
   lt2 = 10 < 5
-  <: f"  10 < 5 = {lt2}\n"
+  <: %"  10 < 5 = {lt2}\n"
 
   lt3 = 10 < 10
-  <: f"  10 < 10 = {lt3}\n"
+  <: %"  10 < 10 = {lt3}\n"
 
   # Float less than
   lt4 = 1.5 < 2.5
-  <: f"  1.5 < 2.5 = {lt4}\n"
+  <: %"  1.5 < 2.5 = {lt4}\n"
 
   # Mixed less than
   lt5 = 5 < 5.5
-  <: f"  5 < 5.5 = {lt5}\n"
+  <: %"  5 < 5.5 = {lt5}\n"
 
   assert(lt1)
   if lt1 {
@@ -88,21 +88,21 @@ function test_greater_than() {
 
   # Integer greater than
   gt1 = 10 > 5
-  <: f"  10 > 5 = {gt1}\n"
+  <: %"  10 > 5 = {gt1}\n"
 
   gt2 = 5 > 10
-  <: f"  5 > 10 = {gt2}\n"
+  <: %"  5 > 10 = {gt2}\n"
 
   gt3 = 10 > 10
-  <: f"  10 > 10 = {gt3}\n"
+  <: %"  10 > 10 = {gt3}\n"
 
   # Float greater than
   gt4 = 2.5 > 1.5
-  <: f"  2.5 > 1.5 = {gt4}\n"
+  <: %"  2.5 > 1.5 = {gt4}\n"
 
   # Mixed greater than
   gt5 = 5.5 > 5
-  <: f"  5.5 > 5 = {gt5}\n"
+  <: %"  5.5 > 5 = {gt5}\n"
 
   assert(gt1)
   if gt1 {
@@ -115,20 +115,20 @@ function test_less_equal() {
 
   # Integer less or equal
   le1 = 5 <= 10
-  <: f"  5 <= 10 = {le1}\n"
+  <: %"  5 <= 10 = {le1}\n"
 
   le2 = 10 <= 10
-  <: f"  10 <= 10 = {le2}\n"
+  <: %"  10 <= 10 = {le2}\n"
 
   le3 = 15 <= 10
-  <: f"  15 <= 10 = {le3}\n"
+  <: %"  15 <= 10 = {le3}\n"
 
   # Float less or equal
   le4 = 1.5 <= 2.5
-  <: f"  1.5 <= 2.5 = {le4}\n"
+  <: %"  1.5 <= 2.5 = {le4}\n"
 
   le5 = 2.5 <= 2.5
-  <: f"  2.5 <= 2.5 = {le5}\n"
+  <: %"  2.5 <= 2.5 = {le5}\n"
 
   assert(le1 && le2)
   if le1 && le2 {
@@ -141,20 +141,20 @@ function test_greater_equal() {
 
   # Integer greater or equal
   ge1 = 10 >= 5
-  <: f"  10 >= 5 = {ge1}\n"
+  <: %"  10 >= 5 = {ge1}\n"
 
   ge2 = 10 >= 10
-  <: f"  10 >= 10 = {ge2}\n"
+  <: %"  10 >= 10 = {ge2}\n"
 
   ge3 = 5 >= 10
-  <: f"  5 >= 10 = {ge3}\n"
+  <: %"  5 >= 10 = {ge3}\n"
 
   # Float greater or equal
   ge4 = 2.5 >= 1.5
-  <: f"  2.5 >= 1.5 = {ge4}\n"
+  <: %"  2.5 >= 1.5 = {ge4}\n"
 
   ge5 = 2.5 >= 2.5
-  <: f"  2.5 >= 2.5 = {ge5}\n"
+  <: %"  2.5 >= 2.5 = {ge5}\n"
 
   assert(ge1 && ge2)
   if ge1 && ge2 {
@@ -175,7 +175,7 @@ function test_chained_comparison() {
   # Chain in expression
   y = 15
   in_range = y >= 10 && y <= 20
-  <: f"  y=15 in [10,20]: {in_range}\n"
+  <: %"  y=15 in [10,20]: {in_range}\n"
 
   assert(in_range)
   if in_range {

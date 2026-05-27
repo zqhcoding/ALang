@@ -9,7 +9,7 @@ function test_single_return() {
   }
 
   v = get_value()
-  <: f"  get_value() = {v}\n"
+  <: %"  get_value() = {v}\n"
 
   assert(v == 42)
   if v == 42 {
@@ -27,8 +27,8 @@ function test_early_return() {
     return true
   }
 
-  <: f"  check_positive(5) = {check_positive(5)}\n"
-  <: f"  check_positive(-3) = {check_positive(-3)}\n"
+  <: %"  check_positive(5) = {check_positive(5)}\n"
+  <: %"  check_positive(-3) = {check_positive(-3)}\n"
 
   assert(check_positive(5) && not check_positive(-3))
   if check_positive(5) && not check_positive(-3) {
@@ -51,10 +51,10 @@ function test_multiple_return_paths() {
     }
   }
 
-  <: f"  classify(-5) = \"{classify(-5)}\"\n"
-  <: f"  classify(0) = \"{classify(0)}\"\n"
-  <: f"  classify(5) = \"{classify(5)}\"\n"
-  <: f"  classify(100) = \"{classify(100)}\"\n"
+  <: %"  classify(-5) = \"{classify(-5)}\"\n"
+  <: %"  classify(0) = \"{classify(0)}\"\n"
+  <: %"  classify(5) = \"{classify(5)}\"\n"
+  <: %"  classify(100) = \"{classify(100)}\"\n"
 
   assert(classify(-5) == "negative" && classify(0) == "zero" && classify(5) == "small" && classify(100) == "large")
   if classify(-5) == "negative" && classify(0) == "zero" && classify(5) == "small" && classify(100) == "large" {
@@ -70,7 +70,7 @@ function test_return_expression() {
   }
 
   result = compute(10, 5, 3)
-  <: f"  compute(10, 5, 3) = {result}\n"
+  <: %"  compute(10, 5, 3) = {result}\n"
 
   # (10+5)*3 - 10/5 = 45 - 2 = 43
   assert(result == 43)
@@ -93,8 +93,8 @@ function test_return_in_loop() {
 
   arr = [10, 20, 30, 40, 50]
 
-  <: f"  find_first(arr, 30) = {find_first(arr, 30)}\n"
-  <: f"  find_first(arr, 25) = {find_first(arr, 25)}\n"
+  <: %"  find_first(arr, 30) = {find_first(arr, 30)}\n"
+  <: %"  find_first(arr, 25) = {find_first(arr, 25)}\n"
 
   assert(find_first(arr, 30) == 30 && find_first(arr, 25) == -1)
   if find_first(arr, 30) == 30 && find_first(arr, 25) == -1 {
@@ -106,7 +106,7 @@ function test_no_return_value() {
   <: "\nTest function without return value:\n"
 
   function do_something(x) {
-    <: f"    processing {x}\n"
+    <: %"    processing {x}\n"
     # No return statement
   }
 
@@ -119,7 +119,7 @@ function test_return_void_explicit() {
   <: "\nTest explicit void return:\n"
 
   function void_func(x) {
-    <: f"    value: {x}\n"
+    <: %"    value: {x}\n"
     return  # Explicit void return
   }
 
@@ -147,10 +147,10 @@ function test_return_different_types() {
     return true
   }
 
-  <: f"  int: {return_int()}\n"
-  <: f"  float: {return_float()}\n"
-  <: f"  str: {return_str()}\n"
-  <: f"  bool: {return_bool()}\n"
+  <: %"  int: {return_int()}\n"
+  <: %"  float: {return_float()}\n"
+  <: %"  str: {return_str()}\n"
+  <: %"  bool: {return_bool()}\n"
 
   <: "  PASS: return different types\n"
 }
@@ -166,7 +166,7 @@ function test_nested_return() {
   }
 
   r = outer(5)
-  <: f"  outer(5) = {r}\n"
+  <: %"  outer(5) = {r}\n"
 
   # inner(5)*2 = 10, +10 = 20
   assert(r == 20)

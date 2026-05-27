@@ -12,14 +12,14 @@ function test_const_modifier() {
   # Attempt const variable declaration
   const PI = 3.14159
 
-  <: f"  const PI = {PI}\n"
+  <: %"  const PI = {PI}\n"
 
   function circle_area(radius) {
     const factor = PI * 2
     return factor * radius
   }
 
-  <: f"  circle_area(5) = {circle_area(5)}\n"
+  <: %"  circle_area(5) = {circle_area(5)}\n"
   <: "  If this runs, syntax parsing works\n"
 }
 
@@ -38,7 +38,7 @@ function test_const_in_class() {
     }
   }
 
-  <: f"  MAX_SIZE access = {Constants.MAX_SIZE}\n"
+  <: %"  MAX_SIZE access = {Constants.MAX_SIZE}\n"
   <: "  If this runs, syntax parsing works\n"
 }
 
@@ -50,7 +50,7 @@ function test_const_function() {
     return x * 2
   }
 
-  <: f"  const pure_func(10) = {pure_func(10)}\n"
+  <: %"  const pure_func(10) = {pure_func(10)}\n"
   <: "  If this runs, syntax parsing works\n"
 }
 
@@ -59,11 +59,11 @@ function test_const_immutable() {
   <: "  NOTE: This keyword is NOT IMPLEMENTED\n"
 
   const value = 10
-  <: f"  const value = {value}\n"
+  <: %"  const value = {value}\n"
 
   # Attempt modification (should fail if implemented)
   value = 20
-  <: f"  after modification: value = {value}\n"
+  <: %"  after modification: value = {value}\n"
   <: "  NOTE: const should prevent modification if implemented\n"
   <: "  If this runs, syntax parsing works\n"
 }

@@ -122,9 +122,9 @@ function test_output_fstring() {
   <: "\nTest output f-string:\n"
 
   x = 100
-  <: f"value = {x}\n"
+  <: %"value = {x}\n"
 
-  <: f"result = {5 * 10}\n"
+  <: %"result = {5 * 10}\n"
 
   <: "  PASS: f-string output\n"
 }

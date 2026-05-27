@@ -7,8 +7,8 @@ function test_empty_initializer() {
     y = 0
   }
   p = Point()
-  <: f"  Point().x = {p.x}\n"
-  <: f"  Point().y = {p.y}\n"
+  <: %"  Point().x = {p.x}\n"
+  <: %"  Point().y = {p.y}\n"
 }
 
 function test_named_initializer() {
@@ -17,8 +17,8 @@ function test_named_initializer() {
     phone = "000"
   }
   c = Contact(email="test@test.com")
-  <: f"  Contact(email=...).email = {c.email}\n"
-  <: f"  Contact(email=...).phone = {c.phone}\n"
+  <: %"  Contact(email=...).email = {c.email}\n"
+  <: %"  Contact(email=...).phone = {c.phone}\n"
 }
 
 function test_sequential_initializer() {
@@ -27,8 +27,8 @@ function test_sequential_initializer() {
     y = 0
   }
   p = Point(5, 3)
-  <: f"  Point(5, 3).x = {p.x}\n"
-  <: f"  Point(5, 3).y = {p.y}\n"
+  <: %"  Point(5, 3).x = {p.x}\n"
+  <: %"  Point(5, 3).y = {p.y}\n"
 }
 
 function test_partial_sequential() {
@@ -37,8 +37,8 @@ function test_partial_sequential() {
     phone = "000"
   }
   c = Contact("partial@test.com")
-  <: f"  Contact(\"...\").email = {c.email}\n"
-  <: f"  Contact(\"...\").phone = {c.phone}\n"
+  <: %"  Contact(\"...\").email = {c.email}\n"
+  <: %"  Contact(\"...\").phone = {c.phone}\n"
 }
 
 function test_no_default_value() {
@@ -47,8 +47,8 @@ function test_no_default_value() {
     value = 0
   }
   r = Required(name="test")
-  <: f"  Required(name=...).name = {r.name}\n"
-  <: f"  Required(name=...).value = {r.value}\n"
+  <: %"  Required(name=...).name = {r.name}\n"
+  <: %"  Required(name=...).value = {r.value}\n"
 }
 
 function test_class_alias() {
@@ -58,8 +58,8 @@ function test_class_alias() {
   }
   alias = Point
   p = alias(5, 3)
-  <: f"  alias(5, 3).x = {p.x}\n"
-  <: f"  alias(5, 3).y = {p.y}\n"
+  <: %"  alias(5, 3).x = {p.x}\n"
+  <: %"  alias(5, 3).y = {p.y}\n"
 }
 
 function test_alias_named_initializer() {
@@ -69,8 +69,8 @@ function test_alias_named_initializer() {
   }
   alias = Contact
   c = alias(email="alias@test.com")
-  <: f"  alias(email=...).email = {c.email}\n"
-  <: f"  alias(email=...).phone = {c.phone}\n"
+  <: %"  alias(email=...).email = {c.email}\n"
+  <: %"  alias(email=...).phone = {c.phone}\n"
 }
 
 function test_alias_partial_sequential() {
@@ -80,8 +80,8 @@ function test_alias_partial_sequential() {
   }
   alias = Contact
   c = alias("seq@test.com")
-  <: f"  alias(\"...\").email = {c.email}\n"
-  <: f"  alias(\"...\").phone = {c.phone}\n"
+  <: %"  alias(\"...\").email = {c.email}\n"
+  <: %"  alias(\"...\").phone = {c.phone}\n"
 }
 
 test_empty_initializer()

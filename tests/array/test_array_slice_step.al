@@ -74,7 +74,7 @@ r10 = s[::-1]
 <: r10.len     # "jihgfedcba" length 10
 
 r11 = s[1:7:2]
-<: r11.len     # "bdf" length 3
+<: r11.len     # "bd%" length 3
 
 # ===== Empty results =====
 r12 = arr[5:2:1]

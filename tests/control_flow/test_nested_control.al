@@ -9,9 +9,9 @@ function test_if_while_nested() {
     i = 0
     while i < 3 {
       if i == 1 {
-        <: f"    special case i=1\n"
+        <: %"    special case i=1\n"
       } else {
-        <: f"    normal case i={i}\n"
+        <: %"    normal case i={i}\n"
       }
       i = i + 1
     }
@@ -28,14 +28,14 @@ function test_while_for_nested() {
     arr = [1, 2, 3]
     for x : arr {
       if x == 2 {
-        <: f"    skipping x=2 in iteration {iteration}\n"
+        <: %"    skipping x=2 in iteration {iteration}\n"
         continue
       }
       outer_count = outer_count + x
     }
     iteration = iteration + 1
   }
-  <: f"  outer_count={outer_count}\n"
+  <: %"  outer_count={outer_count}\n"
 
   # Each iteration: 1+3 = 4, total 3 iterations = 12
   assert(outer_count == 12)
@@ -57,7 +57,7 @@ function test_multi_level_break() {
       target = outer_pos * 10 + inner_pos
       if target == 23 {
         found_target = true
-        <: f"  found at outer={outer_pos}, inner={inner_pos}\n"
+        <: %"  found at outer={outer_pos}, inner={inner_pos}\n"
         break
       }
       inner_pos = inner_pos + 1
@@ -83,7 +83,7 @@ function test_complex_break_continue() {
   i = 0
   while i < 10 && not stop {
     if i % 3 == 0 {
-      <: f"  skip i={i}\n"
+      <: %"  skip i={i}\n"
       skip_count = skip_count + 1
       i = i + 1
       continue
@@ -92,16 +92,16 @@ function test_complex_break_continue() {
     result = result + i
 
     if result > 15 {
-      <: f"  stop: result={result} > 15\n"
+      <: %"  stop: result={result} > 15\n"
       stop = true
       break
     }
 
-    <: f"  i={i}, result={result}\n"
+    <: %"  i={i}, result={result}\n"
     i = i + 1
   }
 
-  <: f"  final result={result}, skipped={skip_count}\n"
+  <: %"  final result={result}, skipped={skip_count}\n"
 
   assert(result >= 15)
   if result >= 15 {
@@ -133,7 +133,7 @@ function test_all_controls_combined() {
           break
         }
         total = total + val
-        <: f"    added {val}, total={total}\n"
+        <: %"    added {val}, total={total}\n"
       }
       batch_idx = batch_idx + 1
 
@@ -142,11 +142,11 @@ function test_all_controls_combined() {
       } else if batch_idx == 2 {
         <: "  processed 2 batches\n"
       } else {
-        <: f"  processing batch {batch_idx}\n"
+        <: %"  processing batch {batch_idx}\n"
       }
     }
 
-    <: f"  final total={total}\n"
+    <: %"  final total={total}\n"
 
     assert(total == 1+2+3+4+6+7)
     if total == 1+2+3+4+6+7 {
@@ -190,9 +190,9 @@ function test_depth_five_nesting() {
         l4 = [1, 2]
         for l5 : l4 {
           if l5 == 1 {
-            <: f"      level 5: value 1\n"
+            <: %"      level 5: value 1\n"
           } else {
-            <: f"      level 5: value 2\n"
+            <: %"      level 5: value 2\n"
           }
         }
       }

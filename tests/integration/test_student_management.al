@@ -41,8 +41,8 @@ class Student {
   }
 
   function info() {
-    <: f"  Student: {this.name}, Age: {this.age}, ID: {this.id}\n"
-    <: f"  Average Grade: {this.average()}\n"
+    <: %"  Student: {this.name}, Age: {this.age}, ID: {this.id}\n"
+    <: %"  Average Grade: {this.average()}\n"
   }
 }
 
@@ -55,7 +55,7 @@ class StudentManager {
     s.set_name(name).set_age(age).set_id(id)
     # Would normally append to students array
     this.count = this.count + 1
-    <: f"  Added student: {name}\n"
+    <: %"  Added student: {name}\n"
     return s
   }
 
@@ -64,7 +64,7 @@ class StudentManager {
   }
 
   function list_all() {
-    <: f"  Total students: {this.count}\n"
+    <: %"  Total students: {this.count}\n"
   }
 }
 
@@ -87,7 +87,7 @@ function test_student_grades() {
   s.add_grade(90)
   s.add_grade(78)
 
-  <: f"  Average: {s.average()}\n"
+  <: %"  Average: {s.average()}\n"
 
   <: "  PASS: student grades\n"
 }
@@ -96,7 +96,7 @@ function test_manager_creation() {
   <: "\nTest manager creation:\n"
 
   manager = StudentManager()
-  <: f"  Manager created, count: {manager.get_count()}\n"
+  <: %"  Manager created, count: {manager.get_count()}\n"
 
   <: "  PASS: manager creation\n"
 }
@@ -110,7 +110,7 @@ function test_add_students() {
   s2 = manager.add_student("Bob", 21, 1002)
   s3 = manager.add_student("Charlie", 22, 1003)
 
-  <: f"  Total: {manager.get_count()}\n"
+  <: %"  Total: {manager.get_count()}\n"
 
   <: "  PASS: adding students\n"
 }
@@ -127,7 +127,7 @@ function test_student_search() {
   found = false
   for s : students {
     if s.id == target_id {
-      <: f"    Found: {s.name}\n"
+      <: %"    Found: {s.name}\n"
       found = true
     }
   }
@@ -159,7 +159,7 @@ function test_grade_analysis() {
   s2.add_grade(70)
   s2.add_grade(85)
 
-  <: f"  Analysis result placeholder\n"
+  <: %"  Analysis result placeholder\n"
 
   <: "  PASS: grade analysis\n"
 }
@@ -170,11 +170,11 @@ function test_student_update() {
   s = Student()
   s.set_name("Dave").set_age(25)
 
-  <: f"  Before: age={s.age}\n"
+  <: %"  Before: age={s.age}\n"
 
   s.set_age(26)
 
-  <: f"  After: age={s.age}\n"
+  <: %"  After: age={s.age}\n"
 
   assert(s.age == 26)
   if s.age == 26 {

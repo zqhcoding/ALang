@@ -23,7 +23,7 @@ function handle_about() {
 }
 
 function handle_version() {
-    <: f"A-Lang REPL v{cfg.REPL_VERSION}\n"
+    <: %"A-Lang REPL v{cfg.REPL_VERSION}\n"
 }
 
 function handle_command(cmd) {
@@ -83,7 +83,7 @@ function handle_command(cmd) {
     if cmd == ":st" {
         return "status"
     }
-    <: f"Unknown command: {cmd}\n"
+    <: %"Unknown command: {cmd}\n"
     <: "Type :help for available commands.\n"
     return "continue"
 }

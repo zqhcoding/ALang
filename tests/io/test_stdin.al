@@ -66,7 +66,7 @@ function test_input_with_prompt() {
   # Prompt then read
   <: "Enter value: "
   # val = >:input
-  # <: f"  you entered: {val}\n"
+  # <: %"  you entered: {val}\n"
 
   <: "  PASS: input prompt pattern\n"
 }

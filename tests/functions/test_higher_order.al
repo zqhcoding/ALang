@@ -15,8 +15,8 @@ function test_function_returning_function() {
   double = make_multiplier(2)
   triple = make_multiplier(3)
 
-  <: f"  double(10) = {double(10)}\n"
-  <: f"  triple(10) = {triple(10)}\n"
+  <: %"  double(10) = {double(10)}\n"
+  <: %"  triple(10) = {triple(10)}\n"
 
   assert(double(10) == 20 && triple(10) == 30)
   if double(10) == 20 && triple(10) == 30 {
@@ -36,7 +36,7 @@ function test_higher_order_call_chain() {
 
   # Chain calls: step1(10) returns step2, then call step2(5)
   r = step1(10)(5)
-  <: f"  step1(10)(5) = {r}\n"
+  <: %"  step1(10)(5) = {r}\n"
 
   assert(r == 15)
   if r == 15 {
@@ -59,7 +59,7 @@ function test_nested_higher_order() {
 
   # Three levels: outer(10) -> middle(2) -> inner(5)
   result = outer(10)(2)(5)
-  <: f"  outer(10)(2)(5) = {result}\n"
+  <: %"  outer(10)(2)(5) = {result}\n"
 
   # 10 * 2 + 5 = 25
   assert(result == 25)
@@ -83,9 +83,9 @@ function test_function_factory() {
   }
 
   cnt = make_counter()
-  <: f"  cnt() = {cnt()}\n"
-  <: f"  cnt() = {cnt()}\n"
-  <: f"  cnt() = {cnt()}\n"
+  <: %"  cnt() = {cnt()}\n"
+  <: %"  cnt() = {cnt()}\n"
+  <: %"  cnt() = {cnt()}\n"
 
   <: "  PASS: function factory\n"
 }
@@ -101,8 +101,8 @@ function test_partial_application() {
     return add(5, x)
   }
 
-  <: f"  add5(10) = {add5(10)}\n"
-  <: f"  add5(20) = {add5(20)}\n"
+  <: %"  add5(10) = {add5(10)}\n"
+  <: %"  add5(20) = {add5(20)}\n"
 
   assert(add5(10) == 15)
   if add5(10) == 15 {
@@ -126,7 +126,7 @@ function test_composition() {
     return add10(double(x))
   }
 
-  <: f"  compose_then(5) = {compose_then(5)}\n"
+  <: %"  compose_then(5) = {compose_then(5)}\n"
 
   # double(5) = 10, add10(10) = 20
   assert(compose_then(5) == 20)
@@ -147,8 +147,8 @@ function test_predicate_factory() {
 
   greater_than_10 = make_greater_than(10)
 
-  <: f"  greater_than_10(5) = {greater_than_10(5)}\n"
-  <: f"  greater_than_10(15) = {greater_than_10(15)}\n"
+  <: %"  greater_than_10(5) = {greater_than_10(5)}\n"
+  <: %"  greater_than_10(15) = {greater_than_10(15)}\n"
 
   assert(not greater_than_10(5) && greater_than_10(15))
   if not greater_than_10(5) && greater_than_10(15) {

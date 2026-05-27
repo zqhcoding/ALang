@@ -28,7 +28,7 @@ Input -> Read/Parse -> Eval -> Print -> Loop
 ### Available Features (for REPL implementation)
 - `<:` output operator and `print()` for displaying results and prompts
 - `>:input` for reading user input with auto-type detection (string/float/int)
-- String concatenation with `+` and f-string interpolation `f"..."`
+- String concatenation with `+` and f-string interpolation `%"..."` (also `f"..."` for compatibility)
 - Functions (closures, higher-order, recursive) for REPL logic
 - Classes for structuring REPL state (history, environment tracking)
 - Arrays for storing command history and result history

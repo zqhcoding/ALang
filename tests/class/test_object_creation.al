@@ -22,7 +22,7 @@ function test_new_object_with_defaults() {
   }
 
   d = Defaults()
-  <: f"  d.a = {d.a}, d.b = {d.b}, d.c = {d.c}\n"
+  <: %"  d.a = {d.a}, d.b = {d.b}, d.c = {d.c}\n"
 
   assert(d.a == 10 && d.b == 20 && d.c == 30)
   if d.a == 10 && d.b == 20 && d.c == 30 {
@@ -45,9 +45,9 @@ function test_new_object_multiple() {
   item2.id = 2
   item3.id = 3
 
-  <: f"  item1.id = {item1.id}\n"
-  <: f"  item2.id = {item2.id}\n"
-  <: f"  item3.id = {item3.id}\n"
+  <: %"  item1.id = {item1.id}\n"
+  <: %"  item2.id = {item2.id}\n"
+  <: %"  item3.id = {item3.id}\n"
 
   <: "  PASS: multiple object creation\n"
 }
@@ -66,8 +66,8 @@ function test_new_object_in_array() {
   nodes[1].value = 20
   nodes[2].value = 30
 
-  <: f"  nodes[0].value = {nodes[0].value}\n"
-  <: f"  nodes[1].value = {nodes[1].value}\n"
+  <: %"  nodes[0].value = {nodes[0].value}\n"
+  <: %"  nodes[1].value = {nodes[1].value}\n"
 
   <: "  PASS: object in array\n"
 }
@@ -88,8 +88,8 @@ function test_new_object_from_function() {
   }
 
   res = make_result("ok", 42)
-  <: f"  res.status = \"{res.status}\"\n"
-  <: f"  res.value = {res.value}\n"
+  <: %"  res.status = \"{res.status}\"\n"
+  <: %"  res.value = {res.value}\n"
 
   <: "  PASS: object from function\n"
 }
@@ -107,7 +107,7 @@ function test_new_object_in_loop() {
     c = Counter()
     c.count = i
     # Note: appending to array not tested here
-    <: f"  created counter with count={c.count}\n"
+    <: %"  created counter with count={c.count}\n"
     i = i + 1
   }
 
@@ -127,8 +127,8 @@ function test_new_object_with_nested() {
   }
 
   o = Outer()
-  <: f"  o.inner.x = {o.inner.x}\n"
-  <: f"  o.y = {o.y}\n"
+  <: %"  o.inner.x = {o.inner.x}\n"
+  <: %"  o.y = {o.y}\n"
 
   <: "  PASS: nested object creation\n"
 }
@@ -147,9 +147,9 @@ function test_new_object_attribute_init() {
   cfg.debug = false
   cfg.level = 3
 
-  <: f"  name: {cfg.name}\n"
-  <: f"  debug: {cfg.debug}\n"
-  <: f"  level: {cfg.level}\n"
+  <: %"  name: {cfg.name}\n"
+  <: %"  debug: {cfg.debug}\n"
+  <: %"  level: {cfg.level}\n"
 
   <: "  PASS: attribute init after creation\n"
 }

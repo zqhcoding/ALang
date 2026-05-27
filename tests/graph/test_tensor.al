@@ -6,7 +6,7 @@ function test_tensor_type() {
 
   # Tensor type annotation
   data = tensor()
-  <: f"  tensor type defined\n"
+  <: %"  tensor type defined\n"
 
   <: "  PASS: tensor type\n"
 }
@@ -16,7 +16,7 @@ function test_tensor_creation() {
 
   # Create tensor
   t = tensor([1, 2, 3])
-  <: f"  tensor created\n"
+  <: %"  tensor created\n"
 
   <: "  PASS: tensor creation\n"
 }
@@ -38,7 +38,7 @@ function test_tensor_operations() {
   a = tensor([1, 2])
   b = tensor([3, 4])
 
-  <: f"  tensors defined\n"
+  <: %"  tensors defined\n"
 
   <: "  PASS: tensor operations\n"
 }
@@ -52,7 +52,7 @@ function test_tensor_dimensions() {
   # 3D tensor
   mat3d = tensor([[1, 2], [3, 4], [5, 6]])
 
-  <: f"  tensors with dimensions\n"
+  <: %"  tensors with dimensions\n"
 
   <: "  PASS: tensor dimensions\n"
 }
@@ -63,7 +63,7 @@ function test_tensor_shape() {
   t = tensor([10, 20, 30])
 
   # Note: shape may not be implemented
-  <: f"  tensor shape placeholder\n"
+  <: %"  tensor shape placeholder\n"
 
   <: "  PASS: tensor shape\n"
 }
@@ -77,7 +77,7 @@ function test_tensor_dtype() {
   # Int tensor
   int_t = tensor([1, 2, 3])
 
-  <: f"  tensors with different types\n"
+  <: %"  tensors with different types\n"
 
   <: "  PASS: tensor dtype\n"
 }
@@ -88,7 +88,7 @@ function test_tensor_from_array() {
   arr = [1, 2, 3, 4, 5]
   t = tensor(arr)
 
-  <: f"  tensor from array\n"
+  <: %"  tensor from array\n"
 
   <: "  PASS: tensor from array\n"
 }

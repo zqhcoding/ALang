@@ -15,8 +15,8 @@ function test_nested_class_definition() {
   }
 
   o = Outer()
-  <: f"  o.outer_val = {o.outer_val}\n"
-  <: f"  o.inner.inner_val = {o.inner.inner_val}\n"
+  <: %"  o.outer_val = {o.outer_val}\n"
+  <: %"  o.inner.inner_val = {o.inner.inner_val}\n"
 
   <: "  PASS: nested class definition\n"
 }
@@ -44,7 +44,7 @@ function test_nested_class_method() {
   c = Container()
   c.setup()
 
-  <: f"  items[0].get() = {c.items[0].get()}\n"
+  <: %"  items[0].get() = {c.items[0].get()}\n"
 
   <: "  PASS: nested class with methods\n"
 }
@@ -69,9 +69,9 @@ function test_deep_nested_class() {
   }
 
   l1 = Level1()
-  <: f"  l1.l1 = {l1.l1}\n"
-  <: f"  l1.l2_obj.l2 = {l1.l2_obj.l2}\n"
-  <: f"  l1.l2_obj.l3_obj.l3 = {l1.l2_obj.l3_obj.l3}\n"
+  <: %"  l1.l1 = {l1.l1}\n"
+  <: %"  l1.l2_obj.l2 = {l1.l2_obj.l2}\n"
+  <: %"  l1.l2_obj.l3_obj.l3 = {l1.l2_obj.l3_obj.l3}\n"
 
   <: "  PASS: deeply nested class\n"
 }
@@ -96,8 +96,8 @@ function test_nested_class_instances() {
   f = Factory()
   products = f.create_products()
 
-  <: f"  product[0].id = {products[0].id}\n"
-  <: f"  product[1].id = {products[1].id}\n"
+  <: %"  product[0].id = {products[0].id}\n"
+  <: %"  product[1].id = {products[1].id}\n"
 
   <: "  PASS: nested class instances\n"
 }
@@ -119,7 +119,7 @@ function test_nested_class_as_param() {
 
   w = Wrapper()
   result = process_inner(w.inner_obj)
-  <: f"  result = {result}\n"
+  <: %"  result = {result}\n"
 
   <: "  PASS: nested class as param\n"
 }
@@ -136,7 +136,7 @@ function test_nested_in_function() {
   }
 
   obj = create_wrapper()
-  <: f"  obj.val = {obj.val}\n"
+  <: %"  obj.val = {obj.val}\n"
 
   <: "  PASS: class in function\n"
 }

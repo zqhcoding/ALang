@@ -47,11 +47,11 @@ class Specials {
     function Show() {
         # Display current special values
         <: "REPL Special Variables:\n"
-        <: f"  *1 = {this.r1}\n"
-        <: f"  *2 = {this.r2}\n"
-        <: f"  *3 = {this.r3}\n"
+        <: %"  *1 = {this.r1}\n"
+        <: %"  *2 = {this.r2}\n"
+        <: %"  *3 = {this.r3}\n"
         if this.error_count > 0 {
-            <: f"  *e = {this.last_error}\n"
+            <: %"  *e = {this.last_error}\n"
         } else {
             <: "  *e = (no errors)\n"
         }

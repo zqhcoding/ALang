@@ -6,19 +6,19 @@ function test_int_type() {
 
   # Integer literals
   int_val = 42
-  <: f"  int_val = {int_val}\n"
+  <: %"  int_val = {int_val}\n"
 
   # Integer from expression
   int_expr = 10 + 20
-  <: f"  int_expr = {int_expr}\n"
+  <: %"  int_expr = {int_expr}\n"
 
   # Negative integer
   neg_int = -15
-  <: f"  neg_int = {neg_int}\n"
+  <: %"  neg_int = {neg_int}\n"
 
   # Large integer
   big_int = 1000000
-  <: f"  big_int = {big_int}\n"
+  <: %"  big_int = {big_int}\n"
 
   assert(int_val == 42)
   if int_val == 42 {
@@ -31,19 +31,19 @@ function test_float_type() {
 
   # Float literals
   float_val = 3.14159
-  <: f"  float_val = {float_val}\n"
+  <: %"  float_val = {float_val}\n"
 
   # Float from expression
   float_expr = 1.5 + 2.5
-  <: f"  float_expr = {float_expr}\n"
+  <: %"  float_expr = {float_expr}\n"
 
   # Negative float
   neg_float = -2.718
-  <: f"  neg_float = {neg_float}\n"
+  <: %"  neg_float = {neg_float}\n"
 
   # Small float
   small_float = 0.001
-  <: f"  small_float = {small_float}\n"
+  <: %"  small_float = {small_float}\n"
 
   assert(float_val > 3.0)
   if float_val > 3.0 {
@@ -56,19 +56,19 @@ function test_string_type() {
 
   # String literals
   str_val = "hello"
-  <: f"  str_val = {str_val}\n"
+  <: %"  str_val = {str_val}\n"
 
   # Empty string
   empty_str = ""
-  <: f"  empty_str = {empty_str}\n"
+  <: %"  empty_str = {empty_str}\n"
 
   # String from expression (concat)
   str_expr = "hello" + " world"
-  <: f"  str_expr = {str_expr}\n"
+  <: %"  str_expr = {str_expr}\n"
 
   # String with spaces
   spaced_str = "  spaces  "
-  <: f"  spaced_str = {spaced_str}\n"
+  <: %"  spaced_str = {spaced_str}\n"
 
   assert(str_val == "hello")
   if str_val == "hello" {
@@ -81,20 +81,20 @@ function test_bool_type() {
 
   # Boolean literals
   bool_true = true
-  <: f"  bool_true = {bool_true}\n"
+  <: %"  bool_true = {bool_true}\n"
 
   bool_false = false
-  <: f"  bool_false = {bool_false}\n"
+  <: %"  bool_false = {bool_false}\n"
 
   # Boolean from expression
   bool_expr1 = 5 > 3
-  <: f"  5 > 3 = {bool_expr1}\n"
+  <: %"  5 > 3 = {bool_expr1}\n"
 
   bool_expr2 = 5 < 3
-  <: f"  5 < 3 = {bool_expr2}\n"
+  <: %"  5 < 3 = {bool_expr2}\n"
 
   bool_expr3 = 5 == 5
-  <: f"  5 == 5 = {bool_expr3}\n"
+  <: %"  5 == 5 = {bool_expr3}\n"
 
   assert(bool_true)
   if bool_true {
@@ -107,15 +107,15 @@ function test_mixed_type_operations() {
 
   # int + float = float
   mixed1 = 10 + 3.5
-  <: f"  10 + 3.5 = {mixed1}\n"
+  <: %"  10 + 3.5 = {mixed1}\n"
 
   # float + int = float
   mixed2 = 2.5 + 5
-  <: f"  2.5 + 5 = {mixed2}\n"
+  <: %"  2.5 + 5 = {mixed2}\n"
 
   # Comparison with mixed types
   mixed_cmp = 10.0 == 10
-  <: f"  10.0 == 10 = {mixed_cmp}\n"
+  <: %"  10.0 == 10 = {mixed_cmp}\n"
 
   assert(mixed1 == 13.5)
   if mixed1 == 13.5 {

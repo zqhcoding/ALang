@@ -10,7 +10,7 @@ function test_division_by_zero() {
   y = 0
   result = x / y
 
-  <: f"  result = {result}\n"
+  <: %"  result = {result}\n"
   <: "  If this runs, error handling works\n"
 }
 
@@ -21,7 +21,7 @@ function test_array_out_of_bounds() {
   arr = [1, 2, 3]
   val = arr[100]  # Index beyond length
 
-  <: f"  arr[100] = {val}\n"
+  <: %"  arr[100] = {val}\n"
   <: "  If this runs, error handling works\n"
 }
 
@@ -32,7 +32,7 @@ function test_negative_index() {
   arr = [10, 20, 30]
   val = arr[-1]  # Negative index
 
-  <: f"  arr[-1] = {val}\n"
+  <: %"  arr[-1] = {val}\n"
   <: "  PASS: negative index test\n"
 }
 
@@ -42,7 +42,7 @@ function test_undefined_variable() {
 
   val = nonexistent_var
 
-  <: f"  val = {val}\n"
+  <: %"  val = {val}\n"
   <: "  If this runs, error handling works\n"
 }
 
@@ -53,7 +53,7 @@ function test_null_access() {
   obj = null
   val = obj.attr
 
-  <: f"  val = {val}\n"
+  <: %"  val = {val}\n"
   <: "  If this runs, error handling works\n"
 }
 
@@ -64,7 +64,7 @@ function test_type_mismatch() {
   # String divided by number
   x = "hello" / 5
 
-  <: f"  x = {x}\n"
+  <: %"  x = {x}\n"
   <: "  PASS: type mismatch test\n"
 }
 
@@ -98,7 +98,7 @@ function test_stack_overflow() {
 
   result = recurse(10000)  # May overflow
 
-  <: f"  result = {result}\n"
+  <: %"  result = {result}\n"
   <: "  PASS: stack overflow test\n"
 }
 

@@ -7,26 +7,26 @@ class Calculator {
 
   function add(x) {
     this.result = this.result + x
-    this.history = this.history + f" + {x}"
+    this.history = this.history + %" + {x}"
     return this
   }
 
   function subtract(x) {
     this.result = this.result - x
-    this.history = this.history + f" - {x}"
+    this.history = this.history + %" - {x}"
     return this
   }
 
   function multiply(x) {
     this.result = this.result * x
-    this.history = this.history + f" * {x}"
+    this.history = this.history + %" * {x}"
     return this
   }
 
   function divide(x) {
     if x != 0 {
       this.result = this.result / x
-      this.history = this.history + f" / {x}"
+      this.history = this.history + %" / {x}"
     }
     return this
   }
@@ -42,7 +42,7 @@ class Calculator {
   }
 
   function show() {
-    <: f"  {this.history} = {this.result}\n"
+    <: %"  {this.history} = {this.result}\n"
   }
 }
 
@@ -67,7 +67,7 @@ function test_chained_operations() {
   calc.show()
 
   # 0 + 100 / 10 * 3 - 20 = 10
-  <: f"  result = {calc.get()}\n"
+  <: %"  result = {calc.get()}\n"
 
   <: "  PASS: chained operations\n"
 }
@@ -81,7 +81,7 @@ function test_expression_parser() {
   }
 
   result = eval_expr(10, 5, 3)
-  <: f"  (10 + 5) * 3 - 10 / 5 = {result}\n"
+  <: %"  (10 + 5) * 3 - 10 / 5 = {result}\n"
 
   assert(result == 43)
   if result == 43 {
@@ -102,7 +102,7 @@ function test_complex_calculation() {
   calc.divide(2)
   calc.add(15)
 
-  <: f"  chain result = {calc.get()}\n"
+  <: %"  chain result = {calc.get()}\n"
 
   <: "  PASS: complex calculation\n"
 }
@@ -113,7 +113,7 @@ function test_calculator_functions() {
   function apply_ops(calc, ops) {
     for op : ops {
       # Simulated operation application
-      <: f"    op: {op}\n"
+      <: %"    op: {op}\n"
     }
     return calc
   }
@@ -121,7 +121,7 @@ function test_calculator_functions() {
   calc = Calculator()
   calc.add(5)
 
-  <: f"  after ops: {calc.get()}\n"
+  <: %"  after ops: {calc.get()}\n"
 
   <: "  PASS: calculator functions\n"
 }
@@ -135,8 +135,8 @@ function test_multiple_calculators() {
   calc1.reset().add(10).multiply(2)
   calc2.reset().add(20).divide(4)
 
-  <: f"  calc1 = {calc1.get()}\n"
-  <: f"  calc2 = {calc2.get()}\n"
+  <: %"  calc1 = {calc1.get()}\n"
+  <: %"  calc2 = {calc2.get()}\n"
 
   <: "  PASS: multiple calculators\n"
 }
@@ -148,8 +148,8 @@ function test_formula_evaluation() {
     return x * x + 2 * x + 1
   }
 
-  <: f"  formula(3) = {formula(3)}\n"
-  <: f"  formula(5) = {formula(5)}\n"
+  <: %"  formula(3) = {formula(3)}\n"
+  <: %"  formula(5) = {formula(5)}\n"
 
   assert(formula(3) == 16)
   if formula(3) == 16 {

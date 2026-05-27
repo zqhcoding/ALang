@@ -117,7 +117,7 @@ const std::vector<Token> &Lexer::Tokens() {
 
 void Lexer::ExpandFString(const Token &fstrToken) {
   // Expand f-string into: str1 + expr1 + str2 + expr2 + ...
-  // Example: f"Hello {name}, age={age}" -> "Hello " + name + ", age=" + age
+  // Example: %"Hello {name}, age={age}" -> "Hello " + name + ", age=" + age
 
   const std::string &content = fstrToken.name;
   size_t pos = 0;
@@ -316,7 +316,7 @@ const Token Lexer::TokenInLine() {
         column_ += 2;  // Swallow two ' or " for string literal.
       }
       if (token.data.lt == LiteralId_fstr) {
-        column_ += 3;  // Swallow f and two ' or " for f-string literal.
+        column_ += 3;  // Swallow prefix (% or f) and two ' or " for f-string literal.
       }
     }
     if (token.data.lt == LiteralId_str) {
@@ -385,7 +385,12 @@ void Lexer::SetLineInfo(TokenPtr token) {
 }
 
 Token Lexer::GetOperator() {
-  Token tok = TraverseOpTable(line_.c_str() + column_);
+  // Check for %" or %' (f-string with % prefix) before matching operators
+  const char *p = line_.c_str() + column_;
+  if (*p == '%' && (*(p + 1) == '\"' || *(p + 1) == '\'')) {
+    return Token{.type = TokenType_End};
+  }
+  Token tok = TraverseOpTable(p);
   SetLineInfo(&tok);
   return tok;
 }

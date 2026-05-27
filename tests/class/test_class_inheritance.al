@@ -21,11 +21,11 @@ function test_basic_inheritance() {
   }
 
   c = Child()
-  <: f"  c.base_val = {c.base_val}\n"
-  <: f"  c.extra_val = {c.extra_val}\n"
+  <: %"  c.base_val = {c.base_val}\n"
+  <: %"  c.extra_val = {c.extra_val}\n"
 
   result = c.base_method()
-  <: f"  c.base_method() = {result}\n"
+  <: %"  c.base_method() = {result}\n"
 
   assert(c.base_val == 100 && c.extra_val == 50 && result == 100)
   if c.base_val == 100 && c.extra_val == 50 && result == 100 {
@@ -49,9 +49,9 @@ function test_multi_level_inheritance() {
   }
 
   c = Child()
-  <: f"  c.gp_val = {c.gp_val}\n"
-  <: f"  c.p_val = {c.p_val}\n"
-  <: f"  c.c_val = {c.c_val}\n"
+  <: %"  c.gp_val = {c.gp_val}\n"
+  <: %"  c.p_val = {c.p_val}\n"
+  <: %"  c.c_val = {c.c_val}\n"
 
   assert(c.gp_val == 10 && c.p_val == 20 && c.c_val == 30)
   if c.gp_val == 10 && c.p_val == 20 && c.c_val == 30 {
@@ -75,10 +75,10 @@ function test_method_override() {
   }
 
   b = Base()
-  <: f"  b.compute() = {b.compute()}\n"
+  <: %"  b.compute() = {b.compute()}\n"
 
   d = Derived()
-  <: f"  d.compute() = {d.compute()}\n"
+  <: %"  d.compute() = {d.compute()}\n"
 
   assert(b.compute() == 100 && d.compute() == 200)
   if b.compute() == 100 && d.compute() == 200 {
@@ -102,9 +102,9 @@ function test_inheritance_with_new_attrs() {
   d.name = "Rex"
   d.breed = "Labrador"
 
-  <: f"  d.name = {d.name}\n"
-  <: f"  d.breed = {d.breed}\n"
-  <: f"  d.bark_volume = {d.bark_volume}\n"
+  <: %"  d.name = {d.name}\n"
+  <: %"  d.breed = {d.breed}\n"
+  <: %"  d.bark_volume = {d.bark_volume}\n"
 
   assert(d.name == "Rex" && d.breed == "Labrador" && d.bark_volume == 5)
   if d.name == "Rex" && d.breed == "Labrador" && d.bark_volume == 5 {
@@ -138,9 +138,9 @@ function test_parent_method_call() {
   }
 
   d = Derived()
-  <: f"  d.base_val = {d.base_val}\n"
-  <: f"  d.base_method() = {d.base_method()}\n"
-  <: f"  d.call_parent_method() = {d.call_parent_method()}\n"
+  <: %"  d.base_val = {d.base_val}\n"
+  <: %"  d.base_method() = {d.base_method()}\n"
+  <: %"  d.call_parent_method() = {d.call_parent_method()}\n"
 
   # d.base_method() uses Derived's implementation: 200 + 20 = 220
   # Base.base_method() uses Base's implementation with d's attribute: 200 + 10 = 210
@@ -186,17 +186,17 @@ function test_multiple_inheritance() {
   }
 
   c = C()
-  <: f"  c.a_val = {c.a_val}\n"
-  <: f"  c.b_val = {c.b_val}\n"
-  <: f"  c.c_val = {c.c_val}\n"
+  <: %"  c.a_val = {c.a_val}\n"
+  <: %"  c.b_val = {c.b_val}\n"
+  <: %"  c.c_val = {c.c_val}\n"
 
-  <: f"  c.method_a() = {c.method_a()}\n"
-  <: f"  c.method_b() = {c.method_b()}\n"
+  <: %"  c.method_a() = {c.method_a()}\n"
+  <: %"  c.method_b() = {c.method_b()}\n"
 
   # Method resolution: left-to-right (A first, then B)
-  <: f"  c.common() = {c.common()}\n"
+  <: %"  c.common() = {c.common()}\n"
 
-  <: f"  c.combined() = {c.combined()}\n"
+  <: %"  c.combined() = {c.combined()}\n"
 
   assert(c.a_val == 1 && c.b_val == 2 && c.c_val == 3)
   if c.a_val == 1 && c.b_val == 2 && c.c_val == 3 {
@@ -251,12 +251,12 @@ function test_multiple_inheritance_parent_call() {
   }
 
   z = Z()
-  <: f"  z.x_val = {z.x_val}\n"
-  <: f"  z.y_val = {z.y_val}\n"
-  <: f"  z.z_val = {z.z_val}\n"
+  <: %"  z.x_val = {z.x_val}\n"
+  <: %"  z.y_val = {z.y_val}\n"
+  <: %"  z.z_val = {z.z_val}\n"
 
-  <: f"  z.get_parent_x() = {z.get_parent_x()}\n"
-  <: f"  z.get_parent_y() = {z.get_parent_y()}\n"
+  <: %"  z.get_parent_x() = {z.get_parent_x()}\n"
+  <: %"  z.get_parent_y() = {z.get_parent_y()}\n"
 
   assert(z.x_val == 10 && z.y_val == 20 && z.z_val == 30)
   if z.x_val == 10 && z.y_val == 20 && z.z_val == 30 {

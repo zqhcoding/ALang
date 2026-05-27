@@ -13,8 +13,8 @@ function test_cls_nested_class() {
   }
 
   o = Outer()
-  <: f"  o.outer_val = {o.outer_val}\n"
-  <: f"  o.inner.inner_val = {o.inner.inner_val}\n"
+  <: %"  o.outer_val = {o.outer_val}\n"
+  <: %"  o.inner.inner_val = {o.inner.inner_val}\n"
 
   assert(o.outer_val == 10 && o.inner.inner_val == 20)
   if o.outer_val == 10 && o.inner.inner_val == 20 {
@@ -34,8 +34,8 @@ function test_mixed_class_cls_nested() {
   }
 
   c = Container()
-  <: f"  c.container_val = {c.container_val}\n"
-  <: f"  c.item.item_val = {c.item.item_val}\n"
+  <: %"  c.container_val = {c.container_val}\n"
+  <: %"  c.item.item_val = {c.item.item_val}\n"
 
   assert(c.container_val == 100 && c.item.item_val == 50)
   if c.container_val == 100 && c.item.item_val == 50 {

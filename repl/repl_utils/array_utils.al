@@ -86,7 +86,7 @@ function array_join_string(arr, separator) {
         if idx > 0 {
             result = result + separator
         }
-        result = result + f"{element}"
+        result = result + %"{element}"
         idx += 1
     }
     return result

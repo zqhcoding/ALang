@@ -15,13 +15,13 @@ function test_goto_syntax() {
 
   counter = 0
   counter = counter + 1
-  <: f"  counter={counter}\n"
+  <: %"  counter={counter}\n"
 
   if counter < 3 {
     goto start
   }
 
-  <: f"  final counter={counter}\n"
+  <: %"  final counter={counter}\n"
   <: "  If this runs, syntax parsing works\n"
 }
 
@@ -38,7 +38,7 @@ function test_goto_forward() {
   x = x * 2
 
   skip_processing:
-  <: f"  after skip: x={x}\n"
+  <: %"  after skip: x={x}\n"
   <: "  If this runs, syntax parsing works\n"
 }
 
@@ -49,7 +49,7 @@ function test_goto_in_loop() {
   i = 0
   loop_start:
   i = i + 1
-  <: f"  i={i}\n"
+  <: %"  i={i}\n"
 
   if i == 5 {
     goto loop_end
@@ -58,7 +58,7 @@ function test_goto_in_loop() {
   goto loop_start
 
   loop_end:
-  <: f"  loop ended at i={i}\n"
+  <: %"  loop ended at i={i}\n"
   <: "  If this runs, syntax parsing works\n"
 }
 
@@ -84,7 +84,7 @@ function test_goto_with_labels() {
 
   label_c:
   <: "  state C\n"
-  <: f"  final state={state}\n"
+  <: %"  final state={state}\n"
   <: "  If this runs, syntax parsing works\n"
 }
 

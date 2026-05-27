@@ -6,13 +6,13 @@ function test_int_annotation() {
 
   # Explicit int annotation
   x = 10 : int
-  <: f"  x = 10 : int => {x}\n"
+  <: %"  x = 10 : int => {x}\n"
 
   y = 20 : int
-  <: f"  y = 20 : int => {y}\n"
+  <: %"  y = 20 : int => {y}\n"
 
   sum = x + y
-  <: f"  sum = {sum}\n"
+  <: %"  sum = {sum}\n"
 
   assert(sum == 30)
   if sum == 30 {
@@ -25,13 +25,13 @@ function test_float_annotation() {
 
   # Explicit float annotation
   f1 = 3.14 : float
-  <: f"  f1 = 3.14 : float => {f1}\n"
+  <: %"  f1 = 3.14 : float => {f1}\n"
 
   f2 = 2.71 : float
-  <: f"  f2 = 2.71 : float => {f2}\n"
+  <: %"  f2 = 2.71 : float => {f2}\n"
 
   diff = f1 - f2
-  <: f"  diff = {diff}\n"
+  <: %"  diff = {diff}\n"
 
   assert(diff > 0)
   if diff > 0 {
@@ -44,10 +44,10 @@ function test_annotation_with_expression() {
 
   # Annotation after expression
   expr_val = 5 * 10 : int
-  <: f"  expr_val = 5 * 10 : int => {expr_val}\n"
+  <: %"  expr_val = 5 * 10 : int => {expr_val}\n"
 
   expr_float = 1.5 + 2.5 : float
-  <: f"  expr_float = 1.5 + 2.5 : float => {expr_float}\n"
+  <: %"  expr_float = 1.5 + 2.5 : float => {expr_float}\n"
 
   assert(expr_val == 50)
   if expr_val == 50 {
@@ -63,7 +63,7 @@ function test_annotation_in_function() {
   }
 
   result = annotated_params(5, 10)
-  <: f"  annotated_params(5, 10) = {result}\n"
+  <: %"  annotated_params(5, 10) = {result}\n"
 
   assert(result == 15)
   if result == 15 {

@@ -24,7 +24,7 @@ function test_try_catch_with_error() {
   try {
     divide(10, 0)
   } catch (e) {
-    <: f"    error: {e}\n"
+    <: %"    error: {e}\n"
   }
 
   <: "  If this runs, syntax parsing works\n"

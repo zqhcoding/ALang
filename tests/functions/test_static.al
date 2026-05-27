@@ -13,7 +13,7 @@ function test_static_modifier() {
   }
 
   result = helper()
-  <: f"  static helper() = {result}\n"
+  <: %"  static helper() = {result}\n"
 
   <: "  If this runs, syntax parsing works\n"
 }
@@ -32,7 +32,7 @@ function test_static_in_class() {
     }
   }
 
-  <: f"  static method result = {Utils.get_constant()}\n"
+  <: %"  static method result = {Utils.get_constant()}\n"
   <: "  If this runs, syntax parsing works\n"
 }
 
@@ -47,7 +47,7 @@ function test_static_variable() {
     return counter
   }
 
-  <: f"  increment() = {increment()}\n"
+  <: %"  increment() = {increment()}\n"
   <: "  If this runs, syntax parsing works\n"
 }
 
@@ -65,8 +65,8 @@ function test_mixed_static() {
     }
   }
 
-  <: f"  static: {MixedClass.static_func()}\n"
-  <: f"  instance: {MixedClass().instance_func()}\n"
+  <: %"  static: {MixedClass.static_func()}\n"
+  <: %"  instance: {MixedClass().instance_func()}\n"
   <: "  If this runs, syntax parsing works\n"
 }
 

@@ -21,10 +21,10 @@ function test_single_param() {
   }
 
   sq = square(5)
-  <: f"  square(5) = {sq}\n"
+  <: %"  square(5) = {sq}\n"
 
   sq2 = square(10)
-  <: f"  square(10) = {sq2}\n"
+  <: %"  square(10) = {sq2}\n"
 
   assert(sq == 25 && sq2 == 100)
   if sq == 25 && sq2 == 100 {
@@ -40,10 +40,10 @@ function test_multiple_params() {
   }
 
   sum = add3(1, 2, 3)
-  <: f"  add3(1, 2, 3) = {sum}\n"
+  <: %"  add3(1, 2, 3) = {sum}\n"
 
   sum2 = add3(10, 20, 30)
-  <: f"  add3(10, 20, 30) = {sum2}\n"
+  <: %"  add3(10, 20, 30) = {sum2}\n"
 
   assert(sum == 6 && sum2 == 60)
   if sum == 6 && sum2 == 60 {
@@ -59,13 +59,13 @@ function test_function_in_expression() {
   }
 
   result1 = double(5) + 10
-  <: f"  double(5) + 10 = {result1}\n"
+  <: %"  double(5) + 10 = {result1}\n"
 
   result2 = double(5) * double(3)
-  <: f"  double(5) * double(3) = {result2}\n"
+  <: %"  double(5) * double(3) = {result2}\n"
 
   result3 = 100 - double(20)
-  <: f"  100 - double(20) = {result3}\n"
+  <: %"  100 - double(20) = {result3}\n"
 
   assert(result1 == 20 && result2 == 60 && result3 == 60)
   if result1 == 20 && result2 == 60 && result3 == 60 {
@@ -85,7 +85,7 @@ function test_function_calling_other() {
   }
 
   tri = triple_add(10)
-  <: f"  triple_add(10) = {tri}\n"
+  <: %"  triple_add(10) = {tri}\n"
 
   assert(tri == 30)
   if tri == 30 {
@@ -123,13 +123,13 @@ function test_nested_call() {
   }
 
   r1 = f1(10)
-  <: f"  f1(10) = {r1}\n"
+  <: %"  f1(10) = {r1}\n"
 
   r2 = f2(10)
-  <: f"  f2(10) = {r2}\n"
+  <: %"  f2(10) = {r2}\n"
 
   r3 = f3(10)
-  <: f"  f3(10) = {r3}\n"
+  <: %"  f3(10) = {r3}\n"
 
   # f3(10) = f2(f1(10)) = f2(11) = f1(11)*2 = 12*2 = 24
   assert(r1 == 11 && r2 == 22 && r3 == 24)
@@ -142,7 +142,7 @@ function test_recursive_call() {
   <: "\nTest recursive function:\n"
 
   function countdown(n) {
-    <: f"    countdown: {n}\n"
+    <: %"    countdown: {n}\n"
     if n <= 0 {
       <: "    done!\n"
       return

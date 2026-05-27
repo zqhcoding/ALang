@@ -7,10 +7,10 @@ function test_basic_while() {
   # Simple counting loop
   i = 0
   while i < 5 {
-    <: f"  i = {i}\n"
+    <: %"  i = {i}\n"
     i = i + 1
   }
-  <: f"  final i = {i}\n"
+  <: %"  final i = {i}\n"
 
   assert(i == 5)
   if i == 5 {
@@ -28,7 +28,7 @@ function test_while_false_condition() {
     count = count + 1
     x = x - 1
   }
-  <: f"  count after false condition: {count}\n"
+  <: %"  count after false condition: {count}\n"
 
   assert(count == 0)
   if count == 0 {
@@ -46,7 +46,7 @@ function test_while_with_accumulator() {
     sum = sum + n
     n = n + 1
   }
-  <: f"  sum of 1..10 = {sum}\n"
+  <: %"  sum of 1..10 = {sum}\n"
 
   assert(sum == 55)
   if sum == 55 {
@@ -60,7 +60,7 @@ function test_while_with_accumulator() {
     product = product * m
     m = m + 1
   }
-  <: f"  product of 1..5 = {product}\n"
+  <: %"  product of 1..5 = {product}\n"
 
   assert(product == 120)
   if product == 120 {
@@ -76,12 +76,12 @@ function test_nested_while() {
   while outer < 3 {
     inner = 0
     while inner < 2 {
-      <: f"  outer={outer}, inner={inner}\n"
+      <: %"  outer={outer}, inner={inner}\n"
       inner = inner + 1
     }
     outer = outer + 1
   }
-  <: f"  final outer={outer}\n"
+  <: %"  final outer={outer}\n"
 
   assert(outer == 3)
   if outer == 3 {
@@ -99,7 +99,7 @@ function test_nested_while() {
     }
     i = i + 1
   }
-  <: f"  nested accumulation total = {total}\n"
+  <: %"  nested accumulation total = {total}\n"
 
   # Expected: 1*1+1*2+1*3 + 2*1+2*2+2*3 + 3*1+3*2+3*3 = 6+12+18 = 36
   assert(total == 36)
@@ -115,11 +115,11 @@ function test_while_with_complex_condition() {
   x = 10
   y = 0
   while x > 0 && y < 5 {
-    <: f"  x={x}, y={y}\n"
+    <: %"  x={x}, y={y}\n"
     x = x - 2
     y = y + 1
   }
-  <: f"  final x={x}, y={y}\n"
+  <: %"  final x={x}, y={y}\n"
 
   assert(y == 5)
   if y == 5 {
@@ -131,7 +131,7 @@ function test_while_with_complex_condition() {
   while not (z == 0) {
     z = z - 2
   }
-  <: f"  final z={z}\n"
+  <: %"  final z={z}\n"
 
   assert(z == 0)
   if z == 0 {
@@ -152,7 +152,7 @@ function test_while_early_exit() {
     }
     n = n + 1
   }
-  <: f"  found at n={n-1}\n"
+  <: %"  found at n={n-1}\n"
 
   assert(found)
   if found {
@@ -172,7 +172,7 @@ function test_infinite_while_break() {
       stop = true
     }
   }
-  <: f"  counter after stop: {counter}\n"
+  <: %"  counter after stop: {counter}\n"
 
   assert(counter == 5)
   if counter == 5 {

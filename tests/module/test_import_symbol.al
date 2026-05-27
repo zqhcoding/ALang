@@ -6,7 +6,7 @@ function test_import_single_symbol() {
 
   import module_test_a.PI
 
-  <: f"  PI = {PI}\n"
+  <: %"  PI = {PI}\n"
 
   <: "  PASS: import single symbol\n"
 }
@@ -17,8 +17,8 @@ function test_import_multiple_symbols() {
   import module_test_a.PI
   import module_test_a.add
 
-  <: f"  PI = {PI}\n"
-  <: f"  add(5, 10) = {add(5, 10)}\n"
+  <: %"  PI = {PI}\n"
+  <: %"  add(5, 10) = {add(5, 10)}\n"
 
   <: "  PASS: import multiple symbols\n"
 }
@@ -29,8 +29,8 @@ function test_import_symbol_different_modules() {
   import module_test_a.PI
   import module_test_b.E
 
-  <: f"  PI = {PI}\n"
-  <: f"  E = {E}\n"
+  <: %"  PI = {PI}\n"
+  <: %"  E = {E}\n"
 
   <: "  PASS: symbols from different modules\n"
 }
@@ -42,7 +42,7 @@ function test_import_symbol_in_expression() {
   import module_test_a.add
 
   result = add(PI, 10)
-  <: f"  add(PI, 10) = {result}\n"
+  <: %"  add(PI, 10) = {result}\n"
 
   <: "  PASS: symbol in expression\n"
 }
@@ -56,7 +56,7 @@ function test_import_symbol_in_function() {
     return 2 * PI * radius
   }
 
-  <: f"  use_pi(5) = {use_pi(5)}\n"
+  <: %"  use_pi(5) = {use_pi(5)}\n"
 
   <: "  PASS: symbol in function\n"
 }
@@ -72,7 +72,7 @@ function test_import_symbol_loop() {
     sum = add(sum, x)
   }
 
-  <: f"  sum = {sum}\n"
+  <: %"  sum = {sum}\n"
 
   <: "  PASS: symbol in loop\n"
 }
@@ -86,8 +86,8 @@ function test_import_symbol_vs_namespace() {
   # Namespace import
   import module_test_a
 
-  <: f"  imported PI = {PI}\n"
-  <: f"  namespace PI = {module_test_a.PI}\n"
+  <: %"  imported PI = {PI}\n"
+  <: %"  namespace PI = {module_test_a.PI}\n"
 
   assert(PI == module_test_a.PI)
   if PI == module_test_a.PI {

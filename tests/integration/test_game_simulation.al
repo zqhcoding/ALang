@@ -17,7 +17,7 @@ class Player {
     if this.health < 0 {
       this.health = 0
     }
-    <: f"    {this.name} takes {amount} damage, health={this.health}\n"
+    <: %"    {this.name} takes {amount} damage, health={this.health}\n"
     return this
   }
 
@@ -26,7 +26,7 @@ class Player {
     if this.health > 100 {
       this.health = 100
     }
-    <: f"    {this.name} heals {amount}, health={this.health}\n"
+    <: %"    {this.name} heals {amount}, health={this.health}\n"
     return this
   }
 
@@ -36,7 +36,7 @@ class Player {
     if this.xp >= this.level * 100 {
       this.level = this.level + 1
       this.xp = 0
-      <: f"    {this.name} LEVEL UP! Now level {this.level}\n"
+      <: %"    {this.name} LEVEL UP! Now level {this.level}\n"
     }
     return this
   }
@@ -47,7 +47,7 @@ class Player {
   }
 
   function status() {
-    <: f"    {this.name}: HP={this.health}, LV={this.level}, XP={this.xp}, Gold={this.gold}\n"
+    <: %"    {this.name}: HP={this.health}, LV={this.level}, XP={this.xp}, Gold={this.gold}\n"
   }
 }
 
@@ -67,16 +67,16 @@ class Enemy {
     if this.health < 0 {
       this.health = 0
     }
-    <: f"    {this.name} takes {amount} damage, health={this.health}\n"
+    <: %"    {this.name} takes {amount} damage, health={this.health}\n"
   }
 }
 
 function battle(player, enemy) {
-  <: f"  Battle: {player.name} vs {enemy.name}\n"
+  <: %"  Battle: {player.name} vs {enemy.name}\n"
 
   round = 1
   while player.is_alive() && enemy.is_alive() {
-    <: f"    Round {round}\n"
+    <: %"    Round {round}\n"
 
     # Player attacks enemy
     player_damage = 10 + player.level * 2
@@ -91,11 +91,11 @@ function battle(player, enemy) {
   }
 
   if player.is_alive() {
-    <: f"    {player.name} wins!\n"
+    <: %"    {player.name} wins!\n"
     player.gain_xp(enemy.xp_reward)
     player.gain_gold(enemy.gold_reward)
   } else {
-    <: f"    {player.name} defeated!\n"
+    <: %"    {player.name} defeated!\n"
   }
 }
 
@@ -206,7 +206,7 @@ function test_gold_system() {
   hero.name = "Hero"
   hero.gain_gold(50)
   hero.gain_gold(25)
-  <: f"  total gold: {hero.gold}\n"
+  <: %"  total gold: {hero.gold}\n"
 
   assert(hero.gold == 75)
   if hero.gold == 75 {

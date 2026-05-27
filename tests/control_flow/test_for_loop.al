@@ -6,7 +6,7 @@ function test_basic_for_loop() {
 
   <: "Test basic for loop:\n"
   for x : arr {
-    <: f"  x = {x}\n"
+    <: %"  x = {x}\n"
   }
   <: "  PASS: for loop iterates all elements\n"
 }
@@ -14,7 +14,7 @@ function test_basic_for_loop() {
 function test_for_with_inline_array() {
   <: "\nTest for loop with inline array:\n"
   for x : [1, 2, 3, 4, 5] {
-    <: f"  x = {x}\n"
+    <: %"  x = {x}\n"
   }
   <: "  PASS: for loop with inline array\n"
 }
@@ -27,13 +27,13 @@ function test_for_loop_sum() {
   for n : arr {
     sum = sum + n
   }
-  <: f"  sum = {sum}\n"
+  <: %"  sum = {sum}\n"
 
   assert(sum == 150)
   if sum == 150 {
     <: "  PASS: sum == 150\n"
   } else {
-    <: f"  FAIL: sum = {sum}, expected 150\n"
+    <: %"  FAIL: sum = {sum}, expected 150\n"
   }
 }
 
@@ -44,7 +44,7 @@ function test_nested_for_loop() {
 
   for a : arr1 {
     for b : arr2 {
-      <: f"  a={a}, b={b}, a*b={a*b}\n"
+      <: %"  a={a}, b={b}, a*b={a*b}\n"
     }
   }
   <: "  PASS: nested for loop works\n"

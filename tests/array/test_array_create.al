@@ -6,8 +6,8 @@ function test_basic_array() {
 
   # Integer array
   int_arr = [1, 2, 3, 4, 5]
-  <: f"  int_arr = {int_arr}\n"
-  <: f"  int_arr.len = {int_arr.len}\n"
+  <: %"  int_arr = {int_arr}\n"
+  <: %"  int_arr.len = {int_arr.len}\n"
 
   assert(int_arr.len == 5)
   if int_arr.len == 5 {
@@ -20,8 +20,8 @@ function test_single_element() {
 
   # Single element list (use [] syntax)
   single = [42]
-  <: f"  single = {single}\n"
-  <: f"  single.len = {single.len}\n"
+  <: %"  single = {single}\n"
+  <: %"  single.len = {single.len}\n"
 
   assert(single.len == 1)
   if single.len == 1 {
@@ -34,14 +34,14 @@ function test_large_array() {
 
   # 20 elements
   large = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]
-  <: f"  large.len = {large.len}\n"
+  <: %"  large.len = {large.len}\n"
 
   # Sum verification
   sum = 0
   for x : large {
     sum = sum + x
   }
-  <: f"  sum of large = {sum}\n"
+  <: %"  sum of large = {sum}\n"
 
   assert(sum == 210)
   if sum == 210 {
@@ -58,8 +58,8 @@ function test_variable_elements() {
 
   # Variables as elements
   var_arr = [a, b, c, a + b]
-  <: f"  var_arr = {var_arr}\n"
-  <: f"  var_arr[3] = {var_arr[3]}\n"
+  <: %"  var_arr = {var_arr}\n"
+  <: %"  var_arr[3] = {var_arr[3]}\n"
 
   assert(var_arr[3] == 30)
   if var_arr[3] == 30 {
@@ -72,10 +72,10 @@ function test_expression_elements() {
 
   # Expressions as elements
   expr_arr = [1 + 1, 2 * 2, 10 - 5, 100 / 10]
-  <: f"  expr_arr = {expr_arr}\n"
+  <: %"  expr_arr = {expr_arr}\n"
 
-  <: f"  expr_arr[0] = {expr_arr[0]}\n"
-  <: f"  expr_arr[1] = {expr_arr[1]}\n"
+  <: %"  expr_arr[0] = {expr_arr[0]}\n"
+  <: %"  expr_arr[1] = {expr_arr[1]}\n"
 
   assert(expr_arr[0] == 2 && expr_arr[1] == 4)
   if expr_arr[0] == 2 && expr_arr[1] == 4 {
@@ -92,7 +92,7 @@ function test_array_from_function() {
   }
 
   result_arr = make_array(5)
-  <: f"  make_array(5) = {result_arr}\n"
+  <: %"  make_array(5) = {result_arr}\n"
 
   assert(result_arr[2] == 15)
   if result_arr[2] == 15 {
@@ -108,7 +108,7 @@ function test_array_in_expression() {
 
   # Array indexing in expression
   val = arr1[0] + arr2[0]
-  <: f"  arr1[0] + arr2[0] = {val}\n"
+  <: %"  arr1[0] + arr2[0] = {val}\n"
 
   assert(val == 11)
   if val == 11 {

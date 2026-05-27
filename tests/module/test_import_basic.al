@@ -6,8 +6,8 @@ function test_import_module() {
 
   import module_test_a
 
-  <: f"  module_test_a.PI = {module_test_a.PI}\n"
-  <: f"  module_test_a.add(3, 7) = {module_test_a.add(3, 7)}\n"
+  <: %"  module_test_a.PI = {module_test_a.PI}\n"
+  <: %"  module_test_a.add(3, 7) = {module_test_a.add(3, 7)}\n"
 
   <: "  PASS: import module\n"
 }
@@ -18,8 +18,8 @@ function test_import_multiple_modules() {
   import module_test_a
   import module_test_b
 
-  <: f"  module_test_a.PI = {module_test_a.PI}\n"
-  <: f"  module_test_b.E = {module_test_b.E}\n"
+  <: %"  module_test_a.PI = {module_test_a.PI}\n"
+  <: %"  module_test_b.E = {module_test_b.E}\n"
 
   <: "  PASS: import multiple modules\n"
 }
@@ -33,7 +33,7 @@ function test_import_in_function() {
   }
 
   result = use_import()
-  <: f"  use_import() = {result}\n"
+  <: %"  use_import() = {result}\n"
 
   <: "  PASS: import in function\n"
 }
@@ -48,7 +48,7 @@ function test_import_nested_call() {
   }
 
   result = process(5)
-  <: f"  process(5) = {result}\n"
+  <: %"  process(5) = {result}\n"
 
   <: "  PASS: import nested call\n"
 }
@@ -60,7 +60,7 @@ function test_import_multiple_times() {
   import module_test_a
   import module_test_a
 
-  <: f"  module_test_a.PI = {module_test_a.PI}\n"
+  <: %"  module_test_a.PI = {module_test_a.PI}\n"
 
   <: "  PASS: multiple imports\n"
 }
@@ -71,11 +71,11 @@ function test_import_and_override() {
   import module_test_a
 
   function scope1() {
-    <: f"    scope1: PI = {module_test_a.PI}\n"
+    <: %"    scope1: PI = {module_test_a.PI}\n"
   }
 
   function scope2() {
-    <: f"    scope2: add = {module_test_a.add(5, 5)}\n"
+    <: %"    scope2: add = {module_test_a.add(5, 5)}\n"
   }
 
   scope1()

@@ -48,7 +48,7 @@ function repl_loop() {
         # Try to detect type by checking properties
         # If it has .len, it's a string (int and float don't have .len)
         # We use f-string to format any type as string
-        input_str = f"{input}"
+        input_str = %"{input}"
 
         # Check if REPL command (commands start with :)
         if cmd.is_repl_command(input_str) {
@@ -96,7 +96,7 @@ function repl_loop() {
         repl_r1 = input_str
 
         # Display result
-        <: f"=> {input}\n"
+        <: %"=> {input}\n"
     }
 
     # Display exit message
@@ -104,22 +104,22 @@ function repl_loop() {
 }
 
 function show_history() {
-    <: f"=== Command History ({repl_cmd_count} entries) ===\n"
+    <: %"=== Command History ({repl_cmd_count} entries) ===\n"
     i = 1
     for c : repl_commands {
-        <: f"  [{i}] {c}\n"
+        <: %"  [{i}] {c}\n"
         i += 1
     }
 }
 
 function show_specials() {
     <: "REPL Special Variables:\n"
-    <: f"  *1 = {repl_r1}\n"
-    <: f"  *2 = {repl_r2}\n"
-    <: f"  *3 = {repl_r3}\n"
+    <: %"  *1 = {repl_r1}\n"
+    <: %"  *2 = {repl_r2}\n"
+    <: %"  *3 = {repl_r3}\n"
 }
 
 function show_status() {
-    <: f"Inputs processed: {repl_input_count}\n"
-    <: f"Commands in history: {repl_cmd_count}\n"
+    <: %"Inputs processed: {repl_input_count}\n"
+    <: %"Commands in history: {repl_cmd_count}\n"
 }

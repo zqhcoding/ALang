@@ -20,7 +20,7 @@ function test_simple_chain() {
   ct = ChainTest()
   ct.add(10).add(20).add(30)
 
-  <: f"  final value = {ct.get()}\n"
+  <: %"  final value = {ct.get()}\n"
 
   <: "  PASS: simple method chain\n"
 }
@@ -54,7 +54,7 @@ function test_chain_with_returns() {
   mc = MathChain()
   result = mc.set(10).add(5).multiply(2).result()
 
-  <: f"  10 + 5 * 2 = {result}\n"
+  <: %"  10 + 5 * 2 = {result}\n"
 
   <: "  PASS: chain with returns\n"
 }
@@ -86,7 +86,7 @@ function test_chain_with_condition() {
   cc = ConditionalChain()
   cc.add_if(10).add_if(20).toggle().add_if(30)
 
-  <: f"  value = {cc.get()}\n"
+  <: %"  value = {cc.get()}\n"
 
   <: "  PASS: chain with condition\n"
 }
@@ -110,7 +110,7 @@ function test_chain_in_expression() {
   b = Builder()
   result = b.append("a").append("b").append("c").get()
 
-  <: f"  result = \"{result}\"\n"
+  <: %"  result = \"{result}\"\n"
 
   assert(result == "abc")
   if result == "abc" {
@@ -145,7 +145,7 @@ function test_nested_chain() {
   o = Outer()
   val = o.do_inner().set(50).get()
 
-  <: f"  nested chain value = {val}\n"
+  <: %"  nested chain value = {val}\n"
 
   <: "  PASS: nested chain\n"
 }
@@ -175,7 +175,7 @@ function test_chain_with_array() {
   c = Collection()
   c.set(1).next().set(2).next().set(3)
 
-  <: f"  items = {c.get_arr()}\n"
+  <: %"  items = {c.get_arr()}\n"
 
   <: "  PASS: chain with array\n"
 }
@@ -206,7 +206,7 @@ function test_chain_break() {
   b = Breaker()
   b.process(10).process(20).process(30).process(40)
 
-  <: f"  value after chain = {b.get()}\n"
+  <: %"  value after chain = {b.get()}\n"
 
   <: "  PASS: chain break\n"
 }

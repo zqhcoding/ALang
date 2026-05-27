@@ -7,7 +7,7 @@ function test_basic_block() {
   # Simple block
   {
     x = 10
-    <: f"  inside block: x={x}\n"
+    <: %"  inside block: x={x}\n"
   }
   <: "  PASS: basic block executed\n"
 }
@@ -17,18 +17,18 @@ function test_block_variable_scope() {
 
   # Variable inside block
   outer_var = 100
-  <: f"  before block: outer_var={outer_var}\n"
+  <: %"  before block: outer_var={outer_var}\n"
 
   {
     inner_var = 200
-    <: f"  inside block: inner_var={inner_var}\n"
-    <: f"  inside block: outer_var={outer_var}\n"
+    <: %"  inside block: inner_var={inner_var}\n"
+    <: %"  inside block: outer_var={outer_var}\n"
 
     # Can modify outer
     outer_var = outer_var + 50
   }
 
-  <: f"  after block: outer_var={outer_var}\n"
+  <: %"  after block: outer_var={outer_var}\n"
 
   assert(outer_var == 150)
   if outer_var == 150 {
@@ -41,18 +41,18 @@ function test_nested_blocks() {
 
   {
     level1 = "L1"
-    <: f"  level1: {level1}\n"
+    <: %"  level1: {level1}\n"
 
     {
       level2 = "L2"
-      <: f"    level2: {level2}\n"
-      <: f"    can see level1: {level1}\n"
+      <: %"    level2: {level2}\n"
+      <: %"    can see level1: {level1}\n"
 
       {
         level3 = "L3"
-        <: f"      level3: {level3}\n"
-        <: f"      can see level2: {level2}\n"
-        <: f"      can see level1: {level1}\n"
+        <: %"      level3: {level3}\n"
+        <: %"      can see level2: {level2}\n"
+        <: %"      can see level1: {level1}\n"
       }
     }
   }
@@ -79,7 +79,7 @@ function test_block_with_control_flow() {
       sum = sum + i
       i = i + 1
     }
-    <: f"  block + while: sum={sum}\n"
+    <: %"  block + while: sum={sum}\n"
 
     assert(sum == 15)
     if sum == 15 {
@@ -100,7 +100,7 @@ function test_block_after_condition() {
   {
     <: "  block after condition\n"
     block_val = val * 2
-    <: f"  block_val={block_val}\n"
+    <: %"  block_val={block_val}\n"
   }
 
   assert(val == 10)
@@ -129,7 +129,7 @@ function test_block_sequence() {
     total = total + 30
   }
 
-  <: f"  total={total}\n"
+  <: %"  total={total}\n"
 
   assert(total == 60)
   if total == 60 {
@@ -145,16 +145,16 @@ function test_block_in_function() {
 
     {
       inner = "block"
-      <: f"    inside block: {inner}\n"
-      <: f"    can access outer: {outer}\n"
+      <: %"    inside block: {inner}\n"
+      <: %"    can access outer: {outer}\n"
     }
 
-    <: f"  outside block: {outer}\n"
+    <: %"  outside block: {outer}\n"
     return outer
   }
 
   result = func_with_block()
-  <: f"  function returned: {result}\n"
+  <: %"  function returned: {result}\n"
 
   <: "  PASS: block in function\n"
 }

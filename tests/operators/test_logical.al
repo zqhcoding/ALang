@@ -6,25 +6,25 @@ function test_logical_and() {
 
   # Both true
   and1 = true && true
-  <: f"  true && true = {and1}\n"
+  <: %"  true && true = {and1}\n"
 
   # One false
   and2 = true && false
-  <: f"  true && false = {and2}\n"
+  <: %"  true && false = {and2}\n"
 
   and3 = false && true
-  <: f"  false && true = {and3}\n"
+  <: %"  false && true = {and3}\n"
 
   # Both false
   and4 = false && false
-  <: f"  false && false = {and4}\n"
+  <: %"  false && false = {and4}\n"
 
   # Expression and
   and5 = 5 > 3 && 10 > 5
-  <: f"  5 > 3 && 10 > 5 = {and5}\n"
+  <: %"  5 > 3 && 10 > 5 = {and5}\n"
 
   and6 = 5 > 3 && 5 > 10
-  <: f"  5 > 3 && 5 > 10 = {and6}\n"
+  <: %"  5 > 3 && 5 > 10 = {and6}\n"
 
   assert(and1 && and5)
   if and1 && and5 {
@@ -37,25 +37,25 @@ function test_logical_or() {
 
   # Both true
   or1 = true || true
-  <: f"  true || true = {or1}\n"
+  <: %"  true || true = {or1}\n"
 
   # One true
   or2 = true || false
-  <: f"  true || false = {or2}\n"
+  <: %"  true || false = {or2}\n"
 
   or3 = false || true
-  <: f"  false || true = {or3}\n"
+  <: %"  false || true = {or3}\n"
 
   # Both false
   or4 = false || false
-  <: f"  false || false = {or4}\n"
+  <: %"  false || false = {or4}\n"
 
   # Expression or
   or5 = (5 > 10) || (10 > 5)
-  <: f"  (5 > 10) || (10 > 5) = {or5}\n"
+  <: %"  (5 > 10) || (10 > 5) = {or5}\n"
 
   or6 = (5 > 10) || (5 > 10)
-  <: f"  (5 > 10) || (5 > 10) = {or6}\n"
+  <: %"  (5 > 10) || (5 > 10) = {or6}\n"
 
   assert(or1 && or2 && or3 && or5)
   if or1 && or2 && or3 && or5 {
@@ -68,25 +68,25 @@ function test_logical_not() {
 
   # Not true
   not1 = not true
-  <: f"  not true = {not1}\n"
+  <: %"  not true = {not1}\n"
 
   # Not false
   not2 = not false
-  <: f"  not false = {not2}\n"
+  <: %"  not false = {not2}\n"
 
   # Not expression
   not3 = not (5 > 10)
-  <: f"  not (5 > 10) = {not3}\n"
+  <: %"  not (5 > 10) = {not3}\n"
 
   not4 = not (10 > 5)
-  <: f"  not (10 > 5) = {not4}\n"
+  <: %"  not (10 > 5) = {not4}\n"
 
   # Double not
   not5 = not not true
-  <: f"  not not true = {not5}\n"
+  <: %"  not not true = {not5}\n"
 
   not6 = not not false
-  <: f"  not not false = {not6}\n"
+  <: %"  not not false = {not6}\n"
 
   assert(not1 == false && not2 == true)
   if not1 == false && not2 == true {
@@ -101,13 +101,13 @@ function test_short_circuit_and() {
   # We test this by checking that the overall result is correct
 
   result1 = false && true  # Should be false
-  <: f"  false && true = {result1}\n"
+  <: %"  false && true = {result1}\n"
 
   result2 = false && (10 > 5)  # Should be false
-  <: f"  false && (10 > 5) = {result2}\n"
+  <: %"  false && (10 > 5) = {result2}\n"
 
   result3 = true && true  # Should be true
-  <: f"  true && true = {result3}\n"
+  <: %"  true && true = {result3}\n"
 
   assert(result1 == false && result2 == false && result3 == true)
   if result1 == false && result2 == false && result3 == true {
@@ -121,13 +121,13 @@ function test_short_circuit_or() {
   # In ||, second expression should not be evaluated if first is true
 
   result1 = true || false  # Should be true
-  <: f"  true || false = {result1}\n"
+  <: %"  true || false = {result1}\n"
 
   result2 = true || (5 > 10)  # Should be true
-  <: f"  true || (5 > 10) = {result2}\n"
+  <: %"  true || (5 > 10) = {result2}\n"
 
   result3 = false || true  # Should be true
-  <: f"  false || true = {result3}\n"
+  <: %"  false || true = {result3}\n"
 
   assert(result1 && result2 && result3)
   if result1 && result2 && result3 {
@@ -140,24 +140,24 @@ function test_complex_logical() {
 
   # Mixed && and ||
   complex1 = true && false || true
-  <: f"  true && false || true = {complex1}\n"
+  <: %"  true && false || true = {complex1}\n"
 
   complex2 = false || true && true
-  <: f"  false || true && true = {complex2}\n"
+  <: %"  false || true && true = {complex2}\n"
 
   # Parentheses change precedence
   complex3 = (true && false) || true
-  <: f"  (true && false) || true = {complex3}\n"
+  <: %"  (true && false) || true = {complex3}\n"
 
   complex4 = true && (false || true)
-  <: f"  true && (false || true) = {complex4}\n"
+  <: %"  true && (false || true) = {complex4}\n"
 
   # With not
   complex5 = not (true && false)
-  <: f"  not (true && false) = {complex5}\n"
+  <: %"  not (true && false) = {complex5}\n"
 
   complex6 = not false && not false
-  <: f"  not false && not false = {complex6}\n"
+  <: %"  not false && not false = {complex6}\n"
 
   assert(complex1 && complex3 && complex5)
   if complex1 && complex3 && complex5 {

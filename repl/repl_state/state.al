@@ -43,14 +43,14 @@ function repl_add_result(result) {
 
 function repl_process_input(input) {
     # Process a line of input, returns true to continue
-    <: f"[DEBUG] process_input called with: {input}, len={input.len}\n"
+    <: %"[DEBUG] process_input called with: {input}, len={input.len}\n"
     if input.len == 0 {
         <: "[DEBUG] empty input, skipping\n"
         return true
     }
 
     repl_input_count += 1
-    <: f"[DEBUG] input_count after +=: {repl_input_count}\n"
+    <: %"[DEBUG] input_count after +=: {repl_input_count}\n"
     repl_add_command(input)
 
     # Rotate specials
@@ -58,41 +58,41 @@ function repl_process_input(input) {
     repl_r2 = repl_r1
     repl_r1 = input
 
-    <: f"=> {input}\n"
+    <: %"=> {input}\n"
     return true
 }
 
 function repl_show_history() {
-    <: f"=== Command History ({repl_cmd_count} entries) ===\n"
+    <: %"=== Command History ({repl_cmd_count} entries) ===\n"
     i = 1
     for cmd : repl_commands {
-        <: f"  [{i}] {cmd}\n"
+        <: %"  [{i}] {cmd}\n"
         i += 1
     }
-    <: f"=== Result History ({repl_result_count} entries) ===\n"
+    <: %"=== Result History ({repl_result_count} entries) ===\n"
     i = 1
     for result : repl_results {
-        <: f"  [{i}] {result}\n"
+        <: %"  [{i}] {result}\n"
         i += 1
     }
 }
 
 function repl_show_specials() {
     <: "REPL Special Variables:\n"
-    <: f"  *1 = {repl_r1}\n"
-    <: f"  *2 = {repl_r2}\n"
-    <: f"  *3 = {repl_r3}\n"
+    <: %"  *1 = {repl_r1}\n"
+    <: %"  *2 = {repl_r2}\n"
+    <: %"  *3 = {repl_r3}\n"
     if repl_error_count > 0 {
-        <: f"  *e = {repl_last_error}\n"
+        <: %"  *e = {repl_last_error}\n"
     } else {
         <: "  *e = (no errors)\n"
     }
 }
 
 function repl_show_status() {
-    <: f"Inputs processed: {repl_input_count}\n"
-    <: f"Commands in history: {repl_cmd_count}\n"
-    <: f"Results in history: {repl_result_count}\n"
+    <: %"Inputs processed: {repl_input_count}\n"
+    <: %"Commands in history: {repl_cmd_count}\n"
+    <: %"Results in history: {repl_result_count}\n"
 }
 
 function repl_clear() {

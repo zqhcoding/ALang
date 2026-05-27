@@ -9,7 +9,7 @@ function test_no_params() {
   }
 
   val = constant()
-  <: f"  constant() = {val}\n"
+  <: %"  constant() = {val}\n"
 
   function say_hi() {
     <: "    hi!\n"
@@ -42,10 +42,10 @@ function test_various_param_counts() {
     return a + b + c + d + e
   }
 
-  <: f"  one(100) = {one(100)}\n"
-  <: f"  two(1, 2) = {two(1, 2)}\n"
-  <: f"  three(1, 2, 3) = {three(1, 2, 3)}\n"
-  <: f"  five(1, 2, 3, 4, 5) = {five(1, 2, 3, 4, 5)}\n"
+  <: %"  one(100) = {one(100)}\n"
+  <: %"  two(1, 2) = {two(1, 2)}\n"
+  <: %"  three(1, 2, 3) = {three(1, 2, 3)}\n"
+  <: %"  five(1, 2, 3, 4, 5) = {five(1, 2, 3, 4, 5)}\n"
 
   assert(one(100) == 100 && two(1, 2) == 3 && three(1, 2, 3) == 6 && five(1, 2, 3, 4, 5) == 15)
   if one(100) == 100 && two(1, 2) == 3 && three(1, 2, 3) == 6 && five(1, 2, 3, 4, 5) == 15 {
@@ -58,7 +58,7 @@ function test_default_params() {
 
   # Function with default value
   function greet_name(name = "World") {
-    <: f"    Hello, {name}!\n"
+    <: %"    Hello, {name}!\n"
   }
 
   # Call with explicit argument
@@ -80,9 +80,9 @@ function test_default_params() {
     return result
   }
 
-  <: f"  power() = {power()} (default 2^3)\n"
-  <: f"  power(3) = {power(3)} (3^3)\n"
-  <: f"  power(2, 5) = {power(2, 5)} (2^5)\n"
+  <: %"  power() = {power()} (default 2^3)\n"
+  <: %"  power(3) = {power(3)} (3^3)\n"
+  <: %"  power(2, 5) = {power(2, 5)} (2^5)\n"
 }
 
 function test_mixed_params() {
@@ -93,13 +93,13 @@ function test_mixed_params() {
   }
 
   m1 = format_msg(">>")
-  <: f"  format_msg(\">>\") = \"{m1}\"\n"
+  <: %"  format_msg(\">>\") = \"{m1}\"\n"
 
   m2 = format_msg(">>", "custom")
-  <: f"  format_msg(\">>\", \"custom\") = \"{m2}\"\n"
+  <: %"  format_msg(\">>\", \"custom\") = \"{m2}\"\n"
 
   m3 = format_msg(">>", "custom", "!!!")
-  <: f"  format_msg(\">>\", \"custom\", \"!!!\") = \"{m3}\"\n"
+  <: %"  format_msg(\">>\", \"custom\", \"!!!\") = \"{m3}\"\n"
 
   <: "  PASS: mixed params\n"
 }
@@ -112,21 +112,21 @@ function test_param_type_inference() {
     return n * 10
   }
 
-  <: f"  process_int(5) = {process_int(5)}\n"
+  <: %"  process_int(5) = {process_int(5)}\n"
 
   # Float parameter
   function process_float(f) {
     return f + 0.5
   }
 
-  <: f"  process_float(2.5) = {process_float(2.5)}\n"
+  <: %"  process_float(2.5) = {process_float(2.5)}\n"
 
   # String parameter
   function process_str(s) {
     return s + "!"
   }
 
-  <: f"  process_str(\"hi\") = \"{process_str(\"hi\")}\"\n"
+  <: %"  process_str(\"hi\") = \"{process_str(\"hi\")}\"\n"
 
   <: "  PASS: param type inference\n"
 }
@@ -142,7 +142,7 @@ function test_param_modification() {
   original = 5
   result = modify_param(original)
 
-  <: f"  original={original}, result={result}\n"
+  <: %"  original={original}, result={result}\n"
 
   # Original should NOT be modified
   assert(original == 5 && result == 15)
@@ -164,7 +164,7 @@ function test_array_as_param() {
 
   nums = [1, 2, 3, 4, 5]
   s = sum_array(nums)
-  <: f"  sum_array((1,2,3,4,5)) = {s}\n"
+  <: %"  sum_array((1,2,3,4,5)) = {s}\n"
 
   assert(s == 15)
   if s == 15 {
@@ -182,7 +182,7 @@ function test_function_as_param() {
 
   # Direct call
   r = apply_operation(10)
-  <: f"  apply_operation(10) = {r}\n"
+  <: %"  apply_operation(10) = {r}\n"
 
   <: "  PASS: function reference\n"
 }
