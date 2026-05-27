@@ -359,3 +359,46 @@ Key syntax features:
 - `arr[1:3] = val` — Slice assignment
 - String deletion interfaces — `delete(index)`, `remove(sub)`, `erase(start,end)`, `pop()`
   - These are needed for benchmark/string/ completeness (Phase 2)
+
+### Dict/Map
+
+**Files modified:**
+- `lang/c/parser/expr.list` - Added `EXPR(Dict)`
+- `lang/c/parser/ast_node.h` - Added `Dict` struct (len, keys[], values[]) to ExprNode union
+- `lang/c/parser/ast_node.cc` - Added `ExprType_Dict` in ToString, ClearExprListMemory for Dict
+- `lang/c/parser/expr.h` - Added `DictPattern` namespace, `MakeDictExpr()`
+- `lang/c/parser/parser.h` - Added `ParseDict()` declaration
+- `lang/c/parser/parser.cc` - Added `ParseDict()` with backtracking, called in `ParseCallAndAttribute()`
+- `lang/c/parser/ast_visitor.h` - Added `ExprType_Dict` visit case
+- `lang/c/compiler/compiler.h` - Added `CompileDict()` declaration
+- `lang/c/compiler/compiler.cc` - Added `CompileDict()` implementation (LoadIntrin + key-value pairs + CallIntrin)
+- `lang/c/vm/vm.h` - Added `Dict` struct (unordered_map<string, Slot> entries), `dictData` on Object, `NewDict()` on ObjectPool, `HandleDictMethod` declaration, updated `GetSlotStr`/`AppendSlotStr`
+- `lang/c/vm/vm.cc` - `HandleDictMethod` dispatch (18 methods), `InstCallMethod` dict dispatch, `InstLoadIntrin`/`InstCallIntrin` dict cases, `InstLoadSubscript`/`InstStoreSubscript` dict key paths, `InstLoadAttr` dict .len
+
+**Supported dict syntax:**
+- `{"key": value}` — Dict literal syntax
+- `dict("key", value)` — Dict intrinsic call syntax
+- `d[key]` — Dict subscript access (string/int/float/bool keys)
+- `d[key] = value` — Dict subscript store
+- `d.len` — Dict length (attribute)
+- Keys always stored as strings (int/float/bool auto-converted)
+
+**Supported dict methods:**
+- `d.put(key, val)` / `d.insert(key, val)` — Add or update entry (returns self)
+- `d.pop(key[, default])` — Remove and return value (default if key not found)
+- `d.remove(key)` — Remove entry (returns self)
+- `d.clear()` — Remove all entries (returns self)
+- `d.merge(dict)` — Merge another dict into this one (returns self)
+- `d.contains(key)` / `d.has(key)` — Check if key exists (returns bool)
+- `d.get(key[, default])` — Get value, void/default if not found
+- `d.keys()` — Return list of keys
+- `d.values()` — Return list of values
+- `d.items()` — Return list of [key, value] pair lists
+- `d.empty()` — Check if empty (returns bool)
+- `d.copy()` — Shallow copy (returns new dict)
+- `d.slice(keys_list)` — Return new dict with only specified keys
+- `d.map(func)` — Apply func(key, value) to each entry (returns new dict)
+- `d.filter(func)` — Keep entries where func(key, value) returns true (returns new dict)
+- `d.reduce(func[, initial])` — Accumulate with func(accumulator, key, value)
+- `d.join(sep)` — Join keys with separator (returns string)
+- `d.to_string()` — Dict as string representation
