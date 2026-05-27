@@ -3,31 +3,31 @@
 
 # ===== load subscript =====
 d = {"a": 1, "b": 2, "c": 3}
-<: d["a"]       # 1
-<: d["b"]       # 2
-<: d["c"]       # 3
+assert(d["a"] == 1)
+assert(d["b"] == 2)
+assert(d["c"] == 3)
 
 # ===== load with variable key =====
 key = "b"
-<: d[key]       # 2
+assert(d[key] == 2)
 
 # ===== int key subscript =====
 d2 = {1: "one", 2: "two"}
-<: d2[1]        # "one"
-<: d2[2]        # "two"
+assert(d2[1] == "one")
+assert(d2[2] == "two")
 
 # ===== store subscript =====
 d3 = {"x": 10}
 d3["y"] = 20
-<: d3.len       # 2
-<: d3["y"]      # 20
+assert(d3.len == 2)
+assert(d3["y"] == 20)
 
 # ===== store overwrites existing key =====
 d3["x"] = 100
-<: d3["x"]      # 100
+assert(d3["x"] == 100)
 
 # ===== store with variable key =====
 k = "z"
 d3[k] = 300
-<: d3.len       # 3
-<: d3[k]        # 300
+assert(d3.len == 3)
+assert(d3[k] == 300)

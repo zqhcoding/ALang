@@ -7,17 +7,17 @@ function doubleVal(k, v) {
 }
 d1 = {"a": 1, "b": 2, "c": 3}
 r1 = d1.map(doubleVal)
-<: r1.len       # 3
-<: r1["a"]      # 2
-<: r1["b"]      # 4
-<: r1["c"]      # 6
+assert(r1.len == 3)
+assert(r1["a"] == 2)
+assert(r1["b"] == 4)
+assert(r1["c"] == 6)
 
 function addPrefix(k, v) {
   return k + ": " + v
 }
 d2 = {"name": "Alice", "city": "NYC"}
 r2 = d2.map(addPrefix)
-<: r2.len       # 2
+assert(r2.len == 2)
 
 # ===== filter =====
 function isEven(k, v) {
@@ -25,31 +25,30 @@ function isEven(k, v) {
 }
 d3 = {"a": 1, "b": 2, "c": 3, "d": 4}
 r3 = d3.filter(isEven)
-<: r3.len       # 2
-<: r3["b"]      # 2
-<: r3["d"]      # 4
+assert(r3.len == 2)
+assert(r3["b"] == 2)
+assert(r3["d"] == 4)
 
 function keyStartsWithA(k, v) {
   return k[0] == "a"
 }
 d4 = {"apple": 1, "banana": 2, "avocado": 3}
 r4 = d4.filter(keyStartsWithA)
-<: r4.len       # 2
+assert(r4.len == 2)
 
 # ===== reduce =====
 function sumAll(acc, k, v) {
   return acc + v
 }
 d5 = {"a": 1, "b": 2, "c": 3}
-<: d5.reduce(sumAll, 0)   # 6
-
-<: d5.reduce(sumAll, 10)  # 16
+assert(d5.reduce(sumAll, 0) == 6)
+assert(d5.reduce(sumAll, 10) == 16)
 
 function multiplyAll(acc, k, v) {
   return acc * v
 }
 d6 = {"a": 2, "b": 3, "c": 4}
-<: d6.reduce(multiplyAll, 1)  # 24
+assert(d6.reduce(multiplyAll, 1) == 24)
 
 # ===== map/filter chaining =====
 function isPositive(k, v) {
@@ -57,6 +56,6 @@ function isPositive(k, v) {
 }
 d7 = {"a": -1, "b": 2, "c": -3, "d": 4}
 r5 = d7.filter(isPositive).map(doubleVal)
-<: r5.len       # 2
-<: r5["b"]      # 4
-<: r5["d"]      # 8
+assert(r5.len == 2)
+assert(r5["b"] == 4)
+assert(r5["d"] == 8)
