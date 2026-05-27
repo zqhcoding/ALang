@@ -31,7 +31,7 @@ namespace lexer {
 class Lexer {
  public:
   explicit Lexer(const std::string &filename);
-  explicit Lexer(const char *sourceLines);
+  explicit Lexer(const char *sourceLines, const std::string &name = "<code-string>");
   ~Lexer();
 
   const Token NextToken();

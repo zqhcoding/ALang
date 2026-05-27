@@ -125,6 +125,16 @@ class Compiler {
 
   void Dump();
 
+  // Import symbols from another module into the current code's symbol pool.
+  // Used by eval() to make existing globals visible to dynamically compiled code.
+  void ImportSymbols(const std::vector<std::string> &symbols) {
+    for (const auto &s : symbols) AddSymbol(s);
+  }
+  // When true, module-level new variable assignments use StoreGlobal/LoadGlobal
+  // instead of StoreLocal/LoadName, so values persist across eval() calls.
+  void setEvalMode(bool v) { evalMode_ = v; }
+  void setPreexistingSyms(const std::set<std::string> &syms) { preexistingSyms_ = syms; }
+
  private:
   void Init();
   void InitCompileHandlers();
@@ -230,6 +240,8 @@ class Compiler {
   bool selfManagedParser_{false};
   bool singleFunctionMode_{false};
   bool forceGraphMode_{false};
+  bool evalMode_{false};
+  std::set<std::string> preexistingSyms_;
   CompilerNodeVisitor *walker_;
   InstCall lastInst_;
   std::stack<size_t> codeStack_;

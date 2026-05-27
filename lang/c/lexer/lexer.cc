@@ -45,7 +45,7 @@ Lexer::Lexer(const std::string &filename) : filename_{filename}, sourceFileStrea
   OpenFile(filename);
 }
 
-Lexer::Lexer(const char *sourceLines) : sources_{sourceLines}, sourceStringStream_{sourceLines} {
+Lexer::Lexer(const char *sourceLines, const std::string &name) : filename_{name}, sources_{sourceLines}, sourceStringStream_{sourceLines} {
   LOG_OUT << "sourceLines: " << sourceLines;
 }
 

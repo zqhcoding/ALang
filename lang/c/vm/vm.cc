@@ -25,6 +25,9 @@
 #include <unordered_set>
 
 #include "common/common.h"
+#include "lexer/lexer.h"
+#include "parser/parser.h"
+#include "compiler/compiler.h"
 #include "vm/intrinsic.h"
 
 namespace lang {
@@ -575,6 +578,10 @@ void VM::InstStoreGlobal(ssize_t offset) {
   }
   GlobalVars()[offset] = std::move(CurrentStack().back());
   CurrentStack().pop_back();
+  // For module-level code in sub-frames (eval), sync to local vars too
+  if (frameDepth_ > 1 && frame_->type == CodeModule && offset < static_cast<ssize_t>(LocalVars().size())) {
+    LocalVars()[offset] = GlobalVars()[offset];
+  }
 }
 
 // Load an intrinsic by offset.
@@ -621,6 +628,10 @@ void VM::InstLoadIntrin(ssize_t offset) {
     }
     case intrinsic::IntrinsicType_assert: {
       intrinSlot.value.intr = intrinsic::IntrinsicType_assert;
+      break;
+    }
+    case intrinsic::IntrinsicType_eval: {
+      intrinSlot.value.intr = intrinsic::IntrinsicType_eval;
       break;
     }
     default:
@@ -1505,6 +1516,16 @@ void VM::InstCallIntrin(ssize_t offset) {
         CompileMessage(LineString(), "error: assertion failed");
         exit(EXIT_FAILURE);
       }
+      break;
+    }
+    case intrinsic::IntrinsicType_eval: {
+      const auto &codeSlot = CurrentStack().back();
+      if (codeSlot.type != SlotString) {
+        CompileMessage(filename(), GetCurrentLineno(), 0,
+                       "error: eval() requires a string argument");
+        exit(EXIT_FAILURE);
+      }
+      resultSlot = EvalString(codeSlot.value.str_);
       break;
     }
     default:
@@ -3982,6 +4003,156 @@ Slot VM::CallFunctionAndReturn(size_t codeIndex, Object *moduleObject, Object *c
   AnchorIP();
 
   LOG_OUT << "CallFunctionAndReturn: result = " << ToString(result);
+  return result;
+}
+
+// Dynamically compile and execute a code string at runtime.
+Slot VM::EvalString(const char *codeStr) {
+  // 1. Lex -> Parse -> Compile
+  auto *evalLexer = new lexer::Lexer(codeStr, "<eval>");
+  auto *evalParser = new parser::Parser(evalLexer);
+  evalParser->ParseCode();
+  auto *evalCompiler = new compiler::Compiler(evalParser);
+
+  // Enable eval mode: pre-populate symbol pool with existing globals,
+  // and track which symbols existed before eval compilation so the
+  // compiler uses LoadGlobal/StoreGlobal for them (not eval-local).
+  evalCompiler->setEvalMode(true);
+  evalCompiler->setPreexistingSyms(
+      std::set<std::string>(codes_[0].symbols.begin(), codes_[0].symbols.end()));
+  evalCompiler->ImportSymbols(codes_[0].symbols);
+
+  evalCompiler->Compile();
+
+  // 2. Append compiled codes to VM codes_
+  size_t baseIdx = codes_.size();
+  const auto &newCodes = evalCompiler->codes();
+  codes_.insert(codes_.end(), newCodes.begin(), newCodes.end());
+
+  // Merge eval globals into main module's symbol table so GlobalSyms() sees them
+  {
+    auto &mainSyms = codes_[0].symbols;
+    const auto &evalSyms = evalCompiler->codes()[0].symbols;
+    for (size_t i = mainSyms.size(); i < evalSyms.size(); ++i) {
+      mainSyms.push_back(evalSyms[i]);
+      codes_[0].symbolIndex[evalSyms[i]] = static_cast<ssize_t>(i);
+    }
+    if (mainSyms.size() > GlobalVars().size()) {
+      GlobalVars().resize(mainSyms.size(), Slot{.type = SlotInvalid});
+    }
+  }
+
+  // Adjust code index offsets for DefineFunc/DefineGraph/DefineClass/CallDirect/CallDirectLocalConstSub
+  for (size_t i = 0; i < newCodes.size(); ++i) {
+    for (auto &inst : codes_[baseIdx + i].insts) {
+      if (inst.inst == Inst_DefineFunc || inst.inst == Inst_DefineGraph || inst.inst == Inst_DefineClass) {
+        inst.offset += baseIdx;
+      } else if (inst.inst == Inst_CallDirect) {
+        uint64_t packed = static_cast<uint64_t>(inst.offset);
+        size_t codeIdx = static_cast<size_t>(packed >> 32);
+        int argc = static_cast<int>(packed & 0xFFFFFFFFULL);
+        inst.offset = static_cast<ssize_t>((static_cast<uint64_t>(codeIdx + baseIdx) << 32) |
+                                           static_cast<uint64_t>(argc));
+      } else if (inst.inst == Inst_CallDirectLocalConstSub) {
+        uint64_t packed = static_cast<uint64_t>(inst.offset);
+        size_t codeIdx = static_cast<size_t>(packed >> 32);
+        size_t localIdx = static_cast<size_t>((packed >> 16) & 0xFFFFULL);
+        size_t constIdx = static_cast<size_t>(packed & 0xFFFFULL);
+        inst.offset = static_cast<ssize_t>((static_cast<uint64_t>(codeIdx + baseIdx) << 32) |
+                                          (static_cast<uint64_t>(localIdx) << 16) |
+                                           static_cast<uint64_t>(constIdx));
+      }
+    }
+  }
+
+  // 3. Save current frame depth and execute
+  size_t savedDepth = frameDepth_;
+  Slot result{.type = SlotVoid};
+  frame_ = PushFrame(baseIdx);
+
+  // Run instructions until frame returns (using threaded dispatch for performance)
+  while (frameDepth_ > savedDepth) {
+    frame_ = &frameStack_[frameDepth_ - 1];
+    AnchorIP();
+#ifdef __GNUC__
+#define INSTRUCTION(I) &&do_##I,
+    static void *dispatch_table[] = {
+#include "compiler/instruction.list"
+#undef INSTRUCTION
+      &&do_End};
+
+    while (ip_ < ipEnd_) {
+      ssize_t offset = ip_->offset;
+      int instType = ip_->inst;
+      ++ip_;
+      frame_->pc = ip_ - frame_->instsBase;
+      goto *dispatch_table[instType];
+
+#define INSTRUCTION(I)                               \
+  do_##I : Inst##I(offset);                          \
+  if (frameDepth_ <= savedDepth) goto eval_done;     \
+  frame_ = &frameStack_[frameDepth_ - 1];            \
+  AnchorIP();                                        \
+  continue;
+#include "compiler/instruction.list"
+#undef INSTRUCTION
+
+    do_End:
+      break;
+
+    eval_done:
+      break;
+    }
+#else
+    while (ip_ < ipEnd_) {
+      ssize_t offset = ip_->offset;
+      int instType = ip_->inst;
+      ++ip_;
+      frame_->pc = ip_ - frame_->instsBase;
+
+      switch (instType) {
+#define INSTRUCTION(I)  \
+  case Inst_##I:        \
+    Inst##I(offset);    \
+    break;
+#include "compiler/instruction.list"
+#undef INSTRUCTION
+        case Inst_End:
+          break;
+        default:
+          LOG_ERROR << "unknown instruction in EvalString: " << instType;
+          exit(EXIT_FAILURE);
+      }
+
+      if (frameDepth_ <= savedDepth) break;
+      frame_ = &frameStack_[frameDepth_ - 1];
+      AnchorIP();
+    }
+#endif
+    // Frame exhausted: capture last stack value, then pop
+    if (frameDepth_ > savedDepth) {
+      Slot frameResult{.type = SlotVoid};
+      if (!frame_->slots.empty()) {
+        frameResult = std::move(frame_->slots.back());
+        frame_->slots.pop_back();
+      }
+      result = std::move(frameResult);
+      PopFrame();
+    }
+  }
+
+  // 4. Restore caller frame
+  if (frameDepth_ > 0) {
+    frame_ = &frameStack_[frameDepth_ - 1];
+  }
+  AnchorIP();
+
+  // 5. Cleanup
+  delete evalCompiler;
+  delete evalParser;
+  delete evalLexer;
+
+  LOG_OUT << "EvalString: result = " << ToString(result);
   return result;
 }
 

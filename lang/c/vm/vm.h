@@ -579,6 +579,9 @@ class VM {
   Slot CallFunctionAndReturn(size_t codeIndex, Object *moduleObject, Object *closure,
                               const std::vector<Slot> &callArgs);
 
+  // Dynamically compile and execute a code string at runtime (eval intrinsic)
+  Slot EvalString(const char *codeStr);
+
   void DumpStack();
 
   bool StartGraph(const Code &code);
@@ -595,7 +598,7 @@ class VM {
     return 0;
   }
 
-  const std::vector<Code> codes_;
+  std::vector<Code> codes_;
 
   std::string filename_;
 

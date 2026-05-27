@@ -224,9 +224,16 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
     // But exclude symbols from outer scopes that were added for closure access
     auto localIndex = FindSymbolIndex(targetName);
     if (localIndex != -1 && outerScopeSymbols_.find(targetName) == outerScopeSymbols_.end()) {
-      InstCall call = {.inst = Inst_StoreLocal, .offset = localIndex, .lineno = lineno};
-      LOG_OUT << "name: " << targetName << ", local store index: " << call.offset;
-      AddInstruction(call);
+      // In eval module-level code, preexisting globals use StoreGlobal.
+      if (evalMode_ && CurrentCode().type == CodeModule && preexistingSyms_.count(targetName)) {
+        InstCall call = {.inst = Inst_StoreGlobal, .offset = localIndex, .lineno = lineno};
+        LOG_OUT << "eval global store: " << targetName << ", index: " << call.offset;
+        AddInstruction(call);
+      } else {
+        InstCall call = {.inst = Inst_StoreLocal, .offset = localIndex, .lineno = lineno};
+        LOG_OUT << "name: " << targetName << ", local store index: " << call.offset;
+        AddInstruction(call);
+      }
       // Peephole: fuse LoadLocal+LoadConst+BinaryAdd+StoreLocal → IncLocal (or specialized)
       {
         const auto &code = CurrentCode();
@@ -280,35 +287,40 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
       return true;
     }
 
-    // New local variable assignment (not yet in symbol pool)
-    InstCall call = {
-      .inst = Inst_StoreLocal,
-      .offset = (localIndex == -1 ? static_cast<ssize_t>(symbolPool(CurrentCodeIndex()).size()) : localIndex),
-      .lineno = lineno};
-    if (localIndex == -1) {  // Not used before.
-      const auto symIdx = AddSymbol(targetName);
-      // Store type annotation from `a : int = value` if present
-      if (stmt->stmt.Assign.typeName != nullptr && stmt->stmt.Assign.typeName->type == ExprType_Name) {
-        ConstType vt = End;
-        const auto &typeStr = *stmt->stmt.Assign.typeName->expr.Name.identifier;
-        if (typeStr == "int") {
-          vt = ConstType_int;
-        } else if (typeStr == "float") {
-          vt = ConstType_float;
-        } else if (typeStr == "bool") {
-          vt = ConstType_bool;
-        } else if (typeStr == "string") {
-          vt = ConstType_str;
+    // New variable assignment (not yet in symbol pool)
+    // In eval mode, module-level new variable assignments use StoreGlobal
+    // so values persist in the enclosing module's scope after PopFrame.
+    {
+      Inst instType = (evalMode_ ? Inst_StoreGlobal : Inst_StoreLocal);
+      const auto newOffset = (localIndex == -1
+                                  ? static_cast<ssize_t>(symbolPool(CurrentCodeIndex()).size())
+                                  : localIndex);
+      InstCall call = {.inst = instType, .offset = newOffset, .lineno = lineno};
+      if (localIndex == -1) {  // Not used before.
+        const auto symIdx = AddSymbol(targetName);
+        // Store type annotation from `a : int = value` if present
+        if (stmt->stmt.Assign.typeName != nullptr && stmt->stmt.Assign.typeName->type == ExprType_Name) {
+          ConstType vt = End;
+          const auto &typeStr = *stmt->stmt.Assign.typeName->expr.Name.identifier;
+          if (typeStr == "int") {
+            vt = ConstType_int;
+          } else if (typeStr == "float") {
+            vt = ConstType_float;
+          } else if (typeStr == "bool") {
+            vt = ConstType_bool;
+          } else if (typeStr == "string") {
+            vt = ConstType_str;
+          }
+          auto &cd = CurrentCode();
+          if (static_cast<size_t>(symIdx) >= cd.varTypes.size()) {
+            cd.varTypes.resize(symIdx + 1, End);
+          }
+          cd.varTypes[symIdx] = vt;
         }
-        auto &cd = CurrentCode();
-        if (static_cast<size_t>(symIdx) >= cd.varTypes.size()) {
-          cd.varTypes.resize(symIdx + 1, End);
-        }
-        cd.varTypes[symIdx] = vt;
       }
+      LOG_OUT << "name: " << targetName << ", index: " << call.offset;
+      AddInstruction(call);
     }
-    LOG_OUT << "name: " << targetName << ", index: " << call.offset;
-    AddInstruction(call);
     // Peephole: fuse LoadLocal+LoadConst+BinaryAdd+StoreLocal → IncLocal (or specialized)
     {
       const auto &code = CurrentCode();
@@ -3143,7 +3155,12 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
     // Not a class or alias - check local and global function calls
     // But skip symbols that were added for outer scope access (they're not local vars)
     if (localIndex != -1 && outerScopeSymbols_.find(funcName) == outerScopeSymbols_.end()) {
-      InstCall loadFunc = {.inst = Inst_LoadLocal, .offset = localIndex, .lineno = lineno};
+      // In eval module-level code, preexisting globals use LoadGlobal so the
+      // function slot is read from enclosing module's GlobalVars, not eval-local.
+      InstType loadInst = (evalMode_ && CurrentCode().type == CodeModule && preexistingSyms_.count(funcName))
+                              ? Inst_LoadGlobal
+                              : Inst_LoadLocal;
+      InstCall loadFunc = {.inst = loadInst, .offset = localIndex, .lineno = lineno};
       AddInstruction(loadFunc);
 
       const auto &argsList = expr->expr.Call.list->expr.List;
@@ -3152,7 +3169,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
       }
       InstCall call = {.inst = Inst_DoCall, .offset = static_cast<ssize_t>(argsList.len), .lineno = expr->lineStart};
       AddInstruction(call);
-      LOG_OUT << "Call local function: " << funcName << " with " << argsList.len << " args";
+      LOG_OUT << "Call local function: " << funcName << " with " << argsList.len << " args, inst: " << loadInst;
       return true;
     } else if (index != -1) {
       // This is a function - generate DoCall (classes and aliases already handled above)
@@ -3248,9 +3265,17 @@ bool Compiler::CompileName(ExprConstPtr expr) {
   // But exclude symbols from outer scopes that were added for closure access
   auto localIndex = FindSymbolIndex(name);
   if (localIndex != -1 && outerScopeSymbols_.find(name) == outerScopeSymbols_.end()) {
-    InstCall load = {.inst = Inst_LoadLocal, .offset = localIndex, .lineno = lineno};
-    LOG_OUT << "name: " << name << ", local index: " << load.offset;
-    AddInstruction(load);
+    // In eval module-level code, preexisting globals use LoadGlobal so the
+    // value is read from the enclosing module's GlobalVars, not eval-local.
+    if (evalMode_ && CurrentCode().type == CodeModule && preexistingSyms_.count(name)) {
+      InstCall load = {.inst = Inst_LoadGlobal, .offset = localIndex, .lineno = lineno};
+      LOG_OUT << "eval global load: " << name << ", index: " << load.offset;
+      AddInstruction(load);
+    } else {
+      InstCall load = {.inst = Inst_LoadLocal, .offset = localIndex, .lineno = lineno};
+      LOG_OUT << "name: " << name << ", local index: " << load.offset;
+      AddInstruction(load);
+    }
     return true;
   }
 
@@ -3479,6 +3504,7 @@ void Compiler::InitIntrinsicSymbols() {
   AddGlobalSymbol(lexer::ToStr(LiteralId_tensor));
   AddGlobalSymbol("print");
   AddGlobalSymbol("assert");
+  AddGlobalSymbol("eval");
   intrinsicSize_ = symbolPool(0).size();
 }
 

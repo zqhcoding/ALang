@@ -27,6 +27,7 @@ enum IntrinsicType {
 #include "lexer/literal_type.list"
   IntrinsicType_print,
   IntrinsicType_assert,
+  IntrinsicType_eval,
 };
 #undef TYPE
 
