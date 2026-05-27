@@ -3453,77 +3453,6 @@ Slot VM::HandleArrayMethod(Object *arr, const std::string &method, const std::ve
   return result;
 }
 
-// Call a function and collect its return value using a local execution loop.
-// PushFrame for the function, execute instructions until InstReturnVal pops the frame,
-// then collect the result from the caller frame's stack.
-Slot VM::CallFunctionAndReturn(size_t codeIndex, Object *moduleObject, Object *closure,
-                                const std::vector<Slot> &callArgs) {
-  size_t savedFrameDepth = frameDepth_;
-
-  // Push a new frame for the function
-  frame_ = PushFrame(codeIndex);
-  frame_->type = CodeFunction;
-  frame_->moduleObject = moduleObject;
-  if (closure != nullptr) {
-    frame_->names = closure->attrs;
-  }
-
-  // Copy arguments into the new frame's vars
-  for (size_t i = 0; i < callArgs.size() && i < frame_->numVars; ++i) {
-    frame_->vars[i] = callArgs[i];
-  }
-  AnchorIP();
-
-  // Local execution loop: run instructions until frameDepth_ drops back
-  // to savedFrameDepth, which means the function has returned.
-  while (frameDepth_ > savedFrameDepth) {
-    frame_ = &frameStack_[frameDepth_ - 1];
-    AnchorIP();
-    while (ip_ < ipEnd_) {
-      ssize_t offset = ip_->offset;
-      int instType = ip_->inst;
-      ++ip_;
-      frame_->pc = ip_ - frame_->instsBase;
-
-      switch (instType) {
-#define INSTRUCTION(I)  \
-  case Inst_##I:        \
-    Inst##I(offset);    \
-    break;
-#include "compiler/instruction.list"
-#undef INSTRUCTION
-        case Inst_End:
-          break;
-        default:
-          LOG_ERROR << "unknown instruction in CallFunctionAndReturn: " << instType;
-          exit(EXIT_FAILURE);
-      }
-
-      // If the function returned (frameDepth_ dropped), break inner loop
-      if (frameDepth_ <= savedFrameDepth) {
-        break;
-      }
-
-      // Re-anchor if frame changed (e.g., after PushFrame or PopFrame from nested calls)
-      frame_ = &frameStack_[frameDepth_ - 1];
-      AnchorIP();
-    }
-  }
-
-  // The result was pushed onto the caller frame's stack by InstReturnVal
-  frame_ = &frameStack_[frameDepth_ - 1];
-  if (CurrentStack().empty()) {
-    CompileMessage(filename(), GetCurrentLineno(), 0, "error: function returned no value");
-    exit(EXIT_FAILURE);
-  }
-  Slot result = std::move(CurrentStack().back());
-  CurrentStack().pop_back();
-  AnchorIP();
-
-  LOG_OUT << "CallFunctionAndReturn: result = " << ToString(result);
-  return result;
-}
-
 Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const std::vector<Slot> &args) {
   auto &entries = dictObj->dictData->entries;
   Slot result;
@@ -3820,6 +3749,77 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const std:
     exit(EXIT_FAILURE);
   }
 
+  return result;
+}
+
+// Call a function and collect its return value using a local execution loop.
+// PushFrame for the function, execute instructions until InstReturnVal pops the frame,
+// then collect the result from the caller frame's stack.
+Slot VM::CallFunctionAndReturn(size_t codeIndex, Object *moduleObject, Object *closure,
+                                const std::vector<Slot> &callArgs) {
+  size_t savedFrameDepth = frameDepth_;
+
+  // Push a new frame for the function
+  frame_ = PushFrame(codeIndex);
+  frame_->type = CodeFunction;
+  frame_->moduleObject = moduleObject;
+  if (closure != nullptr) {
+    frame_->names = closure->attrs;
+  }
+
+  // Copy arguments into the new frame's vars
+  for (size_t i = 0; i < callArgs.size() && i < frame_->numVars; ++i) {
+    frame_->vars[i] = callArgs[i];
+  }
+  AnchorIP();
+
+  // Local execution loop: run instructions until frameDepth_ drops back
+  // to savedFrameDepth, which means the function has returned.
+  while (frameDepth_ > savedFrameDepth) {
+    frame_ = &frameStack_[frameDepth_ - 1];
+    AnchorIP();
+    while (ip_ < ipEnd_) {
+      ssize_t offset = ip_->offset;
+      int instType = ip_->inst;
+      ++ip_;
+      frame_->pc = ip_ - frame_->instsBase;
+
+      switch (instType) {
+#define INSTRUCTION(I)  \
+  case Inst_##I:        \
+    Inst##I(offset);    \
+    break;
+#include "compiler/instruction.list"
+#undef INSTRUCTION
+        case Inst_End:
+          break;
+        default:
+          LOG_ERROR << "unknown instruction in CallFunctionAndReturn: " << instType;
+          exit(EXIT_FAILURE);
+      }
+
+      // If the function returned (frameDepth_ dropped), break inner loop
+      if (frameDepth_ <= savedFrameDepth) {
+        break;
+      }
+
+      // Re-anchor if frame changed (e.g., after PushFrame or PopFrame from nested calls)
+      frame_ = &frameStack_[frameDepth_ - 1];
+      AnchorIP();
+    }
+  }
+
+  // The result was pushed onto the caller frame's stack by InstReturnVal
+  frame_ = &frameStack_[frameDepth_ - 1];
+  if (CurrentStack().empty()) {
+    CompileMessage(filename(), GetCurrentLineno(), 0, "error: function returned no value");
+    exit(EXIT_FAILURE);
+  }
+  Slot result = std::move(CurrentStack().back());
+  CurrentStack().pop_back();
+  AnchorIP();
+
+  LOG_OUT << "CallFunctionAndReturn: result = " << ToString(result);
   return result;
 }
 
