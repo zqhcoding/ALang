@@ -5,7 +5,7 @@
 A-Lang 是一种编程语言，具有独特的语法特性：
 - 方括号 `[ ]` 用于定义数组和索引访问
 - 圆括号 `( )` 用于表达式分组，函数调用和类(模块)初始化
-- 花括号 `{ }` 用于定义代码块，字典字面量，格式化字符串和模块初始化
+- 花括号 `{ }` 用于定义代码块，字典/集合字面量，格式化字符串和模块初始化
 
 ---
 
@@ -3117,11 +3117,215 @@ d = {"a": 1}
 
 ---
 
-## 11. 模块
+## 11. 集合
 
-### 11.1 模块导入
+### 11.1 集合创建
 
-#### 11.1.1 基本导入
+使用 `{elem1, elem2, ...}` 语法创建集合（逗号分隔，无冒号）：
+
+```al
+# Set with integer elements
+s1 = {1, 2, 3}
+
+# Empty set via set() intrinsic ({} is empty dict, not empty set)
+s2 = set()
+
+# Using set() intrinsic with args
+s3 = set(10, 20, 30)
+```
+
+集合元素自动去重。元素始终为字符串类型，整数/浮点数/布尔值自动转换为字符串。
+
+```al
+# Deduplication
+s4 = {1, 2, 2, 3, 3, 3}
+# s4 has 3 elements: "1", "2", "3"
+
+# Int and string "1" map to same member
+s5 = {1, "1"}  # s5 has 1 element (deduplicated)
+```
+
+**重要：`{}` 表示空字典，不是空集合。** 使用 `set()` 创建空集合。
+
+**字典与集合的区分：** `{expr : expr}` 为字典，`{expr, expr}` 为集合。解析器通过第一个元素后是否出现 `:` 来区分。
+
+### 11.2 集合 `.len`
+
+`s.len` 返回集合的元素数：
+
+```al
+s = {1, 2, 3}
+<: s.len     # 3
+```
+
+### 11.3 集合方法
+
+#### 11.3.1 add
+
+添加元素到集合，返回集合本身（支持链式调用）：
+
+```al
+s = {1, 2}
+s.add(3).add(4)
+<: s.len     # 4
+```
+
+#### 11.3.2 remove
+
+移除指定元素，返回集合本身：
+
+```al
+s = {1, 2, 3}
+s.remove(2)
+<: s.contains(2)  # false
+```
+
+#### 11.3.3 pop
+
+移除并返回一个元素（任意顺序）：
+
+```al
+s = {1, 2, 3}
+x = s.pop()
+<: s.len     # 2
+```
+
+#### 11.3.4 clear
+
+清空所有元素，返回集合本身：
+
+```al
+s = {1, 2, 3}
+s.clear()
+<: s.empty() # true
+```
+
+#### 11.3.5 contains / has
+
+检查元素是否存在，返回布尔值：
+
+```al
+s = {1, 2, 3}
+<: s.contains(1)  # true
+<: s.contains(99) # false
+<: s.has(2)       # true
+```
+
+#### 11.3.6 empty
+
+检查集合是否为空，返回布尔值：
+
+```al
+<: set().empty()  # true
+<: {1}.empty()    # false
+```
+
+#### 11.3.7 copy
+
+返回浅拷贝集合：
+
+```al
+s = {1, 2, 3}
+s2 = s.copy()
+s2.add(4)
+<: s.len    # 3 (original unchanged)
+```
+
+#### 11.3.8 union
+
+返回两个集合的并集（新集合）：
+
+```al
+s1 = {1, 2}
+s2 = {2, 3}
+s3 = s1.union(s2)
+<: s3.len   # 3 (elements: 1, 2, 3)
+```
+
+#### 11.3.9 intersection
+
+返回两个集合的交集（新集合）：
+
+```al
+s1 = {1, 2, 3}
+s2 = {2, 3, 4}
+s3 = s1.intersection(s2)
+<: s3.len   # 2 (elements: 2, 3)
+```
+
+#### 11.3.10 difference
+
+返回两个集合的差集（新集合）：
+
+```al
+s1 = {1, 2, 3}
+s2 = {2, 3, 4}
+s3 = s1.difference(s2)
+<: s3.len   # 1 (elements: 1)
+```
+
+#### 11.3.11 to_list
+
+返回包含所有元素的列表：
+
+```al
+s = {1, 2, 3}
+l = s.to_list()
+<: l.len    # 3
+```
+
+#### 11.3.12 map
+
+`s.map(func)` 对每个元素调用 `func(elem)`，返回新集合：
+
+```al
+function addPrefix(x) {
+  return "item_" + x
+}
+s = {1, 2, 3}
+r = s.map(addPrefix)
+<: r.contains("item_1")  # true
+```
+
+#### 11.3.13 filter
+
+`s.filter(func)` 保留 func 返回 true 的元素，返回新集合：
+
+```al
+function startsWith1(x) {
+  return x[0] == "1"
+}
+s = {1, 2, 10, 3}
+r = s.filter(startsWith1)
+<: r.contains("1")   # true
+<: r.contains("10")  # true
+```
+
+#### 11.3.14 join
+
+`s.join(sep)` 将所有元素用分隔符连接成字符串：
+
+```al
+s = {1, 2, 3}
+<: s.join(",")  # "1,2,3" (order depends on hash)
+```
+
+#### 11.3.15 to_string
+
+`s.to_string()` 返回集合的字符串表示：
+
+```al
+s = {1, 2, 3}
+<: s.to_string()  # "{1, 2, 3}" (order depends on hash)
+```
+
+---
+
+## 12. 模块
+
+### 12.1 模块导入
+
+#### 12.1.1 基本导入
 
 ```al
 import module_name
@@ -3130,7 +3334,7 @@ import module_name
 <: module_name.function(1, 2)
 ```
 
-#### 11.1.2 目录路径导入
+#### 12.1.2 目录路径导入
 
 A-Lang 支持从目录结构导入模块，使用 `/` 作为路径分隔符。
 
@@ -3187,7 +3391,7 @@ import lib/math as lmath
 import string      # 首先查找 utils/string.al
 ```
 
-#### 11.1.3 路径+符号导入
+#### 12.1.3 路径+符号导入
 
 从路径模块导入特定符号：
 ```al
@@ -3205,7 +3409,7 @@ import utils/math.add as my_add
 <: my_add(5, 3)   # 直接调用，返回 8
 ```
 
-#### 11.1.4 导入多模块
+#### 12.1.4 导入多模块
 
 ```al
 import module_a
@@ -3215,7 +3419,7 @@ import module_b
 <: module_b.value
 ```
 
-#### 11.1.5 导入别名
+#### 12.1.5 导入别名
 
 使用 `as` 关键字为导入模块指定别名。
 
@@ -3244,19 +3448,19 @@ import module_test_b as mod2
 <: mod2.E
 ```
 
-#### 11.1.6 导入特定符号
+#### 12.1.6 导入特定符号
 
 ```al
 import module_name.symbol_name
 ```
 
-#### 11.1.5 导入符号别名
+#### 12.1.5 导入符号别名
 
 ```al
 import module_name.symbol_name as alias
 ```
 
-#### 11.1.7 在函数中导入
+#### 12.1.7 在函数中导入
 
 ```al
 function use_import() {
@@ -3267,7 +3471,7 @@ function use_import() {
 result = use_import()  # 3
 ```
 
-### 11.2 模块初始化器
+### 12.2 模块初始化器
 
 模块导入时支持使用初始化器覆盖模块变量的默认值。
 
@@ -3281,7 +3485,7 @@ import utils/math(level=3)        # OK：模块导入带初始化器
 import utils/math.PI(level=3)     # Error：符号导入不支持初始化器
 ```
 
-#### 11.2.1 无初始化器导入
+#### 12.2.1 无初始化器导入
 
 ```al
 import module_test_a
@@ -3289,7 +3493,7 @@ import module_test_a
 <: module_test_a.VERSION  # 使用模块默认值
 ```
 
-#### 11.2.2 带初始化器导入
+#### 12.2.2 带初始化器导入
 
 ```al
 import module_test_a(PI=2.718)
@@ -3297,7 +3501,7 @@ import module_test_a(PI=2.718)
 <: module_test_a.VERSION  # 使用模块默认值
 ```
 
-#### 11.2.3 多参数初始化器
+#### 12.2.3 多参数初始化器
 
 ```al
 import module_test_a(PI=3.0, VERSION="2.0")
@@ -3321,13 +3525,13 @@ function multiply(a, b) {
 
 ---
 
-## 12. 图（Graph）
+## 13. 图（Graph）
 
 A-Lang 支持神经网络图计算，使用 `graph` 关键字定义计算图。
 
-### 12.1 图定义
+### 13.1 图定义
 
-#### 12.1.1 基本图
+#### 13.1.1 基本图
 
 ```al
 graph simple_net(x) {
@@ -3336,7 +3540,7 @@ graph simple_net(x) {
 }
 ```
 
-#### 12.1.2 多参数图
+#### 13.1.2 多参数图
 
 ```al
 graph multi_param_net(a, b, c) {
@@ -3345,7 +3549,7 @@ graph multi_param_net(a, b, c) {
 }
 ```
 
-#### 12.1.3 返回输入
+#### 13.1.3 返回输入
 
 ```al
 graph identity(x) {
@@ -3353,11 +3557,11 @@ graph identity(x) {
 }
 ```
 
-### 12.2 张量运算
+### 13.2 张量运算
 
 使用 `ops.*` 进行张量运算。
 
-#### 12.2.1 基本运算
+#### 13.2.1 基本运算
 
 ```al
 graph net(x, y) {
@@ -3366,7 +3570,7 @@ graph net(x, y) {
 }
 ```
 
-#### 12.2.2 链式运算
+#### 13.2.2 链式运算
 
 ```al
 graph deep_net(x) {
@@ -3377,7 +3581,7 @@ graph deep_net(x) {
 }
 ```
 
-### 12.3 支持的运算
+### 13.3 支持的运算
 
 | 运算 | 说明 |
 |------|------|
@@ -3388,7 +3592,7 @@ graph deep_net(x) {
 | `ops.norm` | 归一化 |
 | `ops.softmax` | Softmax |
 
-### 12.4 嵌套图
+### 13.4 嵌套图
 
 ```al
 graph outer(x) {
@@ -3401,9 +3605,9 @@ graph outer(x) {
 
 ---
 
-## 13. 关键字列表
+## 14. 关键字列表
 
-### 13.1 关键字
+### 14.1 关键字
 
 | 关键字 | 别名 | 说明 |
 |--------|------|------|
@@ -3426,7 +3630,7 @@ graph outer(x) {
 | `false` | - | 布尔假值 |
 | `not` | - | 逻辑非 |
 
-### 13.2 未实现关键字
+### 14.2 未实现关键字
 
 | 关键字 | 说明 | 状态 |
 |--------|------|------|
@@ -3442,7 +3646,7 @@ graph outer(x) {
 
 ---
 
-## 14. 运算符优先级
+## 15. 运算符优先级
 
 | 优先级 | 运算符 | 说明 |
 |--------|--------|------|
@@ -3465,7 +3669,7 @@ if 0 < x && x < 10 {
 
 ---
 
-## 15. 分隔符
+## 16. 分隔符
 
 | 分隔符 | 说明 |
 |--------|------|
@@ -3480,9 +3684,9 @@ if 0 < x && x < 10 {
 
 ---
 
-## 16. 特殊语法说明
+## 17. 特殊语法说明
 
-### 16.1 括号用途
+### 17.1 括号用途
 
 **重要区别：**
 - `[1, 2, 3]` → 数组
@@ -3490,7 +3694,7 @@ if 0 < x && x < 10 {
 - `(expr)` → 表达式分组
 - `(42)` → 表达式分组（值为42）
 
-### 16.2 代码块
+### 17.2 代码块
 
 使用 `{ }` 定义代码块（C风格）：
 
@@ -3507,7 +3711,7 @@ function foo() {
 
 **注意**：空格和制表符只起分隔作用，不用于定义代码块范围（与Python不同）。
 
-### 16.3 Shebang
+### 17.3 Shebang
 
 文件可使用 `#!al` 作为脚本标识：
 
@@ -3516,7 +3720,7 @@ function foo() {
 # A-Lang script
 ```
 
-### 16.4 I/O运算符
+### 17.4 I/O运算符
 
 A-Lang 使用特殊运算符而非函数进行 I/O：
 
@@ -3527,11 +3731,11 @@ A-Lang 使用特殊运算符而非函数进行 I/O：
 
 ---
 
-## 17. 未实现特性
+## 18. 未实现特性
 
 以下特性已在语言定义中预留，但尚未实现：
 
-### 17.1 异常处理
+### 18.1 异常处理
 
 ```al
 try {
@@ -3543,20 +3747,20 @@ try {
 }
 ```
 
-### 17.2 三元运算符
+### 18.2 三元运算符
 
 ```al
 result = condition ? value1 : value2
 ```
 
-### 17.3 位运算符
+### 18.3 位运算符
 
 ```al
 left_shift = a << b
 right_shift = a >> b
 ```
 
-### 17.4 静态/内联/常量修饰符
+### 18.4 静态/内联/常量修饰符
 
 ```al
 static function helper() { }
@@ -3564,7 +3768,7 @@ inline function fast() { }
 const MAX_VALUE = 100
 ```
 
-### 17.5 生成器
+### 18.5 生成器
 
 ```al
 function generate() {
@@ -3572,28 +3776,20 @@ function generate() {
 }
 ```
 
-### 17.6 标签和跳转
+### 18.6 标签和跳转
 
 ```al
 label:
 goto label
 ```
 
-### 17.8 Set字面量
-
-```al
-set_literal = {1, 2, 3}
-```
-
-字典字面量已在第10节实现。
-
 ---
 
 ---
 
-## 18. 附录：完整示例程序
+## 19. 附录：完整示例程序
 
-### 18.1 基础示例
+### 19.1 基础示例
 
 ```al
 #!al
@@ -3617,7 +3813,7 @@ function main() {
 main()
 ```
 
-### 18.2 类示例
+### 19.2 类示例
 
 ```al
 #!al
@@ -3641,7 +3837,7 @@ p.set_age(25)
 p.greet()
 ```
 
-### 18.3 模块示例
+### 19.3 模块示例
 
 ```al
 #!al
@@ -3658,11 +3854,11 @@ import config(environment="production")
 
 ---
 
-## 19. Module Bytecode Caching
+## 20. Module Bytecode Caching
 
 A-Lang supports module bytecode caching to speed up repeated imports. When a module is imported, its compiled bytecode can be cached to disk, avoiding recompilation on subsequent runs.
 
-### 19.1 Cache File Format (.alc)
+### 20.1 Cache File Format (.alc)
 
 Module bytecode is cached in `.alc` files (A-Lang Cache) with a binary format:
 
@@ -3702,7 +3898,7 @@ Module bytecode is cached in `.alc` files (A-Lang Cache) with a binary format:
 - **Content hash**: XOR-based hash for quick validation (not cryptographic)
 - **Timestamp**: source file modification time for cache invalidation
 
-### 19.2 Cache Location
+### 20.2 Cache Location
 
 Cache files are stored next to the source module, preserving directory hierarchy:
 
@@ -3715,7 +3911,7 @@ lang/
       calc.al        → math/calc.alc (cache)
 ```
 
-### 19.3 Cache Validation
+### 20.3 Cache Validation
 
 Cache validity is checked using three criteria:
 1. **Timestamp**: Source file must not be newer than cache
@@ -3724,7 +3920,7 @@ Cache validity is checked using three criteria:
 
 If any check fails, the cache is invalidated and the module is recompiled.
 
-### 19.4 Usage
+### 20.4 Usage
 
 **Enable caching (default)**:
 ```bash
@@ -3742,7 +3938,7 @@ If any check fails, the cache is invalidated and the module is recompiled.
 rm -f lang/**/*.alc
 ```
 
-### 19.5 Performance Impact
+### 20.5 Performance Impact
 
 - **First import**: Compiles module, saves cache (~100ms for large modules)
 - **Cached import**: Loads bytecode directly (~1-2ms, 50-100x speedup)
@@ -3750,7 +3946,7 @@ rm -f lang/**/*.alc
 
 ---
 
-## 20. 版本信息
+## 21. 版本信息
 
 - **语言版本**: 1.0
 - **文档日期**: 2026-05-20
