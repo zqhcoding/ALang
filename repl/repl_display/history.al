@@ -2,7 +2,7 @@
 # History management for the REPL
 # Tracks past commands and results
 
-import repl_utils/array_utils as arr_utils
+import ../repl_utils/array_utils as arr_utils
 
 class History {
     commands = []
@@ -11,19 +11,16 @@ class History {
     result_count = 0
 
     function AddCommand(cmd) {
-        # Add a command to history
         this.commands = arr_utils.array_append(this.commands, cmd)
         this.cmd_count += 1
     }
 
     function AddResult(result) {
-        # Add a result to history
         this.results = arr_utils.array_append(this.results, result)
         this.result_count += 1
     }
 
     function GetLastResult() {
-        # Get the most recent result (simulates *1)
         if this.result_count == 0 {
             return ""
         }
@@ -31,8 +28,6 @@ class History {
     }
 
     function GetResult(n) {
-        # Get the nth most recent result
-        # n=1 is last result (*1), n=2 is second-last (*2), etc.
         if n > this.result_count {
             return ""
         }
@@ -44,7 +39,6 @@ class History {
     }
 
     function GetLastCommand() {
-        # Get the most recent command
         if this.cmd_count == 0 {
             return ""
         }
@@ -52,7 +46,6 @@ class History {
     }
 
     function GetCommand(n) {
-        # Get the nth command (1-based)
         if n > this.cmd_count {
             return ""
         }
@@ -64,7 +57,6 @@ class History {
     }
 
     function Show() {
-        # Display all history entries
         <: %"=== Command History ({this.cmd_count} entries) ===\n"
         i = 1
         for cmd : this.commands {
@@ -80,7 +72,6 @@ class History {
     }
 
     function Clear() {
-        # Clear all history
         this.commands = []
         this.results = []
         this.cmd_count = 0

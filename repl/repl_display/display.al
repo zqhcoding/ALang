@@ -2,10 +2,9 @@
 # Display formatting for the REPL
 # Handles output formatting, welcome/exit messages, result display
 
-import repl_core/config as cfg
+import ../repl_core/config as cfg
 
 function display_welcome() {
-    # Display welcome banner on REPL startup
     <: "\n"
     <: "========================================\n"
     <: %"  {cfg.REPL_WELCOME_MSG}\n"
@@ -15,48 +14,39 @@ function display_welcome() {
 }
 
 function display_exit() {
-    # Display exit message
     <: "\n"
     <: %"{cfg.REPL_EXIT_MSG}\n"
 }
 
 function display_result(value) {
-    # Format and display an evaluation result
     <: %"=> {value}\n"
 }
 
 function display_result_typed(value) {
-    # Display a result with type annotation
     <: %"=> {value} (type: inferred)\n"
 }
 
 function display_error(msg) {
-    # Format and display an error message with emphasis
     <: %"!! Error: {msg}\n"
 }
 
 function display_input_echo(cmd_num, input) {
-    # Echo the user's input with command number
     <: %"[{cmd_num}] {input}\n"
 }
 
 function display_separator() {
-    # Display a visual separator
     <: "---\n"
 }
 
 function display_prompt(prompt) {
-    # Display the REPL prompt
     <: prompt
 }
 
 function display_blank_line() {
-    # Display a blank line
     <: "\n"
 }
 
 function format_array_display(arr) {
-    # Format an array for display
     <: "["
     idx = 0
     for element : arr {
@@ -70,7 +60,6 @@ function format_array_display(arr) {
 }
 
 function format_multiline(msg_lines) {
-    # Display a multi-line message from an array of strings
     for line : msg_lines {
         <: line + "\n"
     }

@@ -346,12 +346,10 @@ void VM::InstLoadLocal(ssize_t offset) {
 
 // Store a slot by offset for latish load.
 void VM::InstStoreLocal(ssize_t offset) {
-#ifdef DEBUG
   if (CurrentStack().empty()) {
     CompileMessage(LineString(), "error: stack is empty.\nfail to store local.");
     exit(EXIT_FAILURE);
   }
-#endif
   auto slot = CurrentStack().back();
   if (frame_->moduleObject != nullptr) {
     // Module frame: needs name lookup, initializer override, module attr sync
@@ -632,6 +630,10 @@ void VM::InstLoadIntrin(ssize_t offset) {
     }
     case intrinsic::IntrinsicType_eval: {
       intrinSlot.value.intr = intrinsic::IntrinsicType_eval;
+      break;
+    }
+    case intrinsic::IntrinsicType_readline: {
+      intrinSlot.value.intr = intrinsic::IntrinsicType_readline;
       break;
     }
     default:
@@ -1385,7 +1387,7 @@ void VM::InstCallIntrin(ssize_t offset) {
   const auto argsSize = static_cast<size_t>(offset);
   const auto &intrinsicSlot = *(CurrentStack().crbegin() + argsSize);
 
-  Slot resultSlot{.type = SlotInvalid};
+  Slot resultSlot{.type = SlotVoid};
   switch (intrinsicSlot.value.intr) {
     case intrinsic::IntrinsicType_bool: {
       break;
@@ -1504,12 +1506,12 @@ void VM::InstCallIntrin(ssize_t offset) {
       resultSlot.ext.tensor_ = tensor;
       break;
     }
-    case intrinsic::IntrinsicType_print: {
-      // Print the value.
-      const auto &slot = CurrentStack().back();
-      std::cout << ToString(slot);
-      break;
-    }
+      case intrinsic::IntrinsicType_print: {
+        // Print the value.
+        const auto &slot = CurrentStack().back();
+        std::cout << ToString(slot);
+        break;
+      }
     case intrinsic::IntrinsicType_assert: {
       const auto &cond = CurrentStack().back();
       if (cond.type != SlotBool || !cond.value.bool_) {
@@ -1526,6 +1528,13 @@ void VM::InstCallIntrin(ssize_t offset) {
         exit(EXIT_FAILURE);
       }
       resultSlot = EvalString(codeSlot.value.str_);
+      break;
+    }
+    case intrinsic::IntrinsicType_readline: {
+      std::string line;
+      getline(std::cin, line);
+      resultSlot.type = SlotString;
+      resultSlot.value.str_ = stringPool().Intern(line);
       break;
     }
     default:
@@ -4024,7 +4033,17 @@ Slot VM::EvalString(const char *codeStr) {
 
   evalCompiler->Compile();
 
-  // 2. Append compiled codes to VM codes_
+  // Strip trailing PopTop instructions from eval code so the last expression's
+  // result remains on the stack for capture as the eval() return value.
+  // Modify evalCompiler's codes before appending (avoids dangling issues from
+  // codes_ reallocation during insert).
+  for (auto &code : const_cast<std::vector<Code> &>(evalCompiler->codes())) {
+    while (!code.insts.empty() && code.insts.back().inst == Inst_PopTop) {
+      code.insts.pop_back();
+    }
+  }
+
+  // Append compiled codes to VM codes_
   size_t baseIdx = codes_.size();
   const auto &newCodes = evalCompiler->codes();
   codes_.insert(codes_.end(), newCodes.begin(), newCodes.end());

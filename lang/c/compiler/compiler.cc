@@ -3505,6 +3505,7 @@ void Compiler::InitIntrinsicSymbols() {
   AddGlobalSymbol("print");
   AddGlobalSymbol("assert");
   AddGlobalSymbol("eval");
+  AddGlobalSymbol("readline");
   intrinsicSize_ = symbolPool(0).size();
 }
 

@@ -1,12 +1,12 @@
 #!al
 # REPL command definitions and handlers
 
-import repl_core/config as cfg
-import repl_utils/array_utils as arr_utils
+import config as cfg
+import ../repl_utils/array_utils as arr_utils
 
 function is_repl_command(input) {
-    commands = [":help", ":quit", ":history", ":clear", ":version", ":about",
-                ":specials", ":status", ":h", ":q", ":hi", ":c", ":v", ":a", ":s", ":st"]
+    commands = ["/help", "/quit", "/history", "/clear", "/version", "/about",
+                "/specials", "/status", "/h", "/q", "/hi", "/c", "/v", "/a", "/s", "/st"]
     return arr_utils.array_contains(commands, input)
 }
 
@@ -27,63 +27,61 @@ function handle_version() {
 }
 
 function handle_command(cmd) {
-    # Returns command type: "quit", "clear", "history", "specials", "status", "continue"
-
-    if cmd == ":help" {
+    if cmd == "/help" {
         handle_help()
         return "continue"
     }
-    if cmd == ":h" {
+    if cmd == "/h" {
         handle_help()
         return "continue"
     }
-    if cmd == ":quit" {
+    if cmd == "/quit" {
         return "quit"
     }
-    if cmd == ":q" {
+    if cmd == "/q" {
         return "quit"
     }
-    if cmd == ":about" {
+    if cmd == "/about" {
         handle_about()
         return "continue"
     }
-    if cmd == ":a" {
+    if cmd == "/a" {
         handle_about()
         return "continue"
     }
-    if cmd == ":version" {
+    if cmd == "/version" {
         handle_version()
         return "continue"
     }
-    if cmd == ":v" {
+    if cmd == "/v" {
         handle_version()
         return "continue"
     }
-    if cmd == ":clear" {
+    if cmd == "/clear" {
         return "clear"
     }
-    if cmd == ":c" {
+    if cmd == "/c" {
         return "clear"
     }
-    if cmd == ":history" {
+    if cmd == "/history" {
         return "history"
     }
-    if cmd == ":hi" {
+    if cmd == "/hi" {
         return "history"
     }
-    if cmd == ":specials" {
+    if cmd == "/specials" {
         return "specials"
     }
-    if cmd == ":s" {
+    if cmd == "/s" {
         return "specials"
     }
-    if cmd == ":status" {
+    if cmd == "/status" {
         return "status"
     }
-    if cmd == ":st" {
+    if cmd == "/st" {
         return "status"
     }
     <: %"Unknown command: {cmd}\n"
-    <: "Type :help for available commands.\n"
+    <: "Type /help for available commands.\n"
     return "continue"
 }

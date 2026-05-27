@@ -2,7 +2,7 @@
 # REPL session state management
 # Using global variables instead of classes for module compatibility
 
-import repl_core/config as cfg
+import ../repl_core/config as cfg
 
 # Global state variables
 repl_running = true
@@ -42,22 +42,14 @@ function repl_add_result(result) {
 }
 
 function repl_process_input(input) {
-    # Process a line of input, returns true to continue
-    <: %"[DEBUG] process_input called with: {input}, len={input.len}\n"
     if input.len == 0 {
-        <: "[DEBUG] empty input, skipping\n"
         return true
     }
-
     repl_input_count += 1
-    <: %"[DEBUG] input_count after +=: {repl_input_count}\n"
     repl_add_command(input)
-
-    # Rotate specials
     repl_r3 = repl_r2
     repl_r2 = repl_r1
     repl_r1 = input
-
     <: %"=> {input}\n"
     return true
 }
