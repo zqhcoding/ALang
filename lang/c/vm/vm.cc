@@ -2237,6 +2237,17 @@ void VM::InstLoadAttr(ssize_t offset) {
     return;
   }
 
+  // Handle dict.len specially (dict entries stored in dictData)
+  if (attrName == "len" && obj->dictData != nullptr) {
+    Slot lenSlot;
+    lenSlot.type = SlotInt;
+    lenSlot.value.int_ = static_cast<ssize_t>(obj->dictData->entries.size());
+    CurrentStack().pop_back();
+    CurrentStack().emplace_back(lenSlot);
+    LOG_OUT << "Loaded dict len: " << lenSlot.value.int_;
+    return;
+  }
+
   auto attrIter = obj->attrs.find(attrName);
   if (attrIter == obj->attrs.end()) {
     CompileMessage(filename(), GetCurrentLineno(), 0, "error: object has no attribute '" + attrName + "'");
@@ -2322,6 +2333,41 @@ void VM::InstLoadSubscript(ssize_t offset) {
     return;
   }
 
+  // Dict subscript access: d[key] where key can be string, int, float, or bool
+  if (entitySlot.type == SlotObject) {
+    Object *obj = static_cast<Object *>(entitySlot.value.addr);
+    if (obj->dictData != nullptr) {
+      Dict *dict = obj->dictData;
+      // Convert key slot to string
+      std::string keyStr;
+      if (indexSlot.type == SlotString) {
+        keyStr = indexSlot.value.str_ ? indexSlot.value.str_ : "";
+      } else if (indexSlot.type == SlotInt) {
+        keyStr = std::to_string(indexSlot.value.int_);
+      } else if (indexSlot.type == SlotFloat) {
+        std::stringstream ss;
+        ss << std::setprecision(std::numeric_limits<double>::max_digits10) << indexSlot.value.float_;
+        keyStr = ss.str();
+      } else if (indexSlot.type == SlotBool) {
+        keyStr = indexSlot.value.bool_ ? "true" : "false";
+      } else {
+        CompileMessage(filename(), GetCurrentLineno(), 0,
+                       "error: dict key must be string, int, float, or bool, got: " + std::string(GetSlotTypeStr(indexSlot)));
+        exit(EXIT_FAILURE);
+      }
+      auto iter = dict->entries.find(keyStr);
+      if (iter == dict->entries.end()) {
+        CompileMessage(filename(), GetCurrentLineno(), 0, "error: dict key not found: " + keyStr);
+        exit(EXIT_FAILURE);
+      }
+      CurrentStack().pop_back();  // pop index
+      CurrentStack().pop_back();  // pop entity
+      CurrentStack().emplace_back(iter->second);
+      LOG_OUT << "Loaded dict subscript: d[" << keyStr << "] = " << ToString(iter->second);
+      return;
+    }
+  }
+
   if (entitySlot.type != SlotObject) {
     CompileMessage(filename(), GetCurrentLineno(), 0,
                    "error: expected object or string slot for subscript, got: " + std::string(GetSlotTypeStr(entitySlot)));
@@ -2387,6 +2433,37 @@ void VM::InstStoreSubscript(ssize_t offset) {
     CompileMessage(filename(), GetCurrentLineno(), 0,
                    "error: expected object slot for array subscript, got: " + std::string(GetSlotTypeStr(arraySlot)));
     exit(EXIT_FAILURE);
+  }
+
+  Object *obj = static_cast<Object *>(arraySlot.value.addr);
+
+  // Dict subscript store: d[key] = value
+  if (obj->dictData != nullptr) {
+    Dict *dict = obj->dictData;
+    // Convert key to string
+    std::string keyStr;
+    if (indexSlot.type == SlotString) {
+      keyStr = indexSlot.value.str_ ? indexSlot.value.str_ : "";
+    } else if (indexSlot.type == SlotInt) {
+      keyStr = std::to_string(indexSlot.value.int_);
+    } else if (indexSlot.type == SlotFloat) {
+      std::stringstream ss;
+      ss << std::setprecision(std::numeric_limits<double>::max_digits10) << indexSlot.value.float_;
+      keyStr = ss.str();
+    } else if (indexSlot.type == SlotBool) {
+      keyStr = indexSlot.value.bool_ ? "true" : "false";
+    } else {
+      CompileMessage(filename(), GetCurrentLineno(), 0,
+                     "error: dict key must be string, int, float, or bool for store, got: " +
+                       std::string(GetSlotTypeStr(indexSlot)));
+      exit(EXIT_FAILURE);
+    }
+    dict->entries[keyStr] = valueSlot;
+    CurrentStack().pop_back();  // pop index/key
+    CurrentStack().pop_back();  // pop array/dict entity
+    CurrentStack().pop_back();  // pop value
+    LOG_OUT << "Stored dict subscript: d[" << keyStr << "] = " << ToString(valueSlot);
+    return;
   }
 
   if (indexSlot.type != SlotInt) {
@@ -3447,6 +3524,305 @@ Slot VM::CallFunctionAndReturn(size_t codeIndex, Object *moduleObject, Object *c
   return result;
 }
 
+Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const std::vector<Slot> &args) {
+  auto &entries = dictObj->dictData->entries;
+  Slot result;
+
+  // Helper: convert a Slot to a string key
+  auto slotToKeyStr = [](const Slot &s) -> std::string {
+    if (s.type == SlotString) return s.value.str_ ? s.value.str_ : "";
+    if (s.type == SlotInt) return std::to_string(s.value.int_);
+    if (s.type == SlotBool) return s.value.bool_ ? "true" : "false";
+    // Float keys use full precision
+    std::stringstream ss;
+    ss << std::setprecision(std::numeric_limits<double>::max_digits10) << s.value.float_;
+    return ss.str();
+  };
+
+  // === In-place mutations (return self for chaining) ===
+
+  if (method == "put" || method == "insert") {
+    if (args.size() < 2) {
+      CompileMessage(filename(), GetCurrentLineno(), 0, "error: dict.put() requires key and value arguments");
+      exit(EXIT_FAILURE);
+    }
+    std::string key = slotToKeyStr(args[0]);
+    entries[key] = args[1];
+    result.type = SlotObject;
+    result.value.addr = dictObj;
+  } else if (method == "pop") {
+    if (args.empty()) {
+      CompileMessage(filename(), GetCurrentLineno(), 0, "error: dict.pop() requires a key argument");
+      exit(EXIT_FAILURE);
+    }
+    std::string key = slotToKeyStr(args[0]);
+    auto iter = entries.find(key);
+    if (iter == entries.end()) {
+      if (args.size() >= 2) {
+        result = args[1];  // default value
+      } else {
+        CompileMessage(filename(), GetCurrentLineno(), 0, "error: dict.pop() key not found: " + key);
+        exit(EXIT_FAILURE);
+      }
+    } else {
+      result = std::move(iter->second);
+      entries.erase(iter);
+    }
+  } else if (method == "remove") {
+    if (args.empty()) {
+      CompileMessage(filename(), GetCurrentLineno(), 0, "error: dict.remove() requires a key argument");
+      exit(EXIT_FAILURE);
+    }
+    std::string key = slotToKeyStr(args[0]);
+    entries.erase(key);
+    result.type = SlotObject;
+    result.value.addr = dictObj;
+  } else if (method == "clear") {
+    entries.clear();
+    result.type = SlotObject;
+    result.value.addr = dictObj;
+  } else if (method == "merge") {
+    if (args.empty() || args[0].type != SlotObject) {
+      CompileMessage(filename(), GetCurrentLineno(), 0, "error: dict.merge() requires a dict argument");
+      exit(EXIT_FAILURE);
+    }
+    Object *otherObj = static_cast<Object *>(args[0].value.addr);
+    if (otherObj->dictData == nullptr) {
+      CompileMessage(filename(), GetCurrentLineno(), 0, "error: dict.merge() argument must be a dict");
+      exit(EXIT_FAILURE);
+    }
+    for (auto &kv : otherObj->dictData->entries) {
+      entries[kv.first] = kv.second;
+    }
+    result.type = SlotObject;
+    result.value.addr = dictObj;
+
+  // === Query (return value) ===
+
+  } else if (method == "contains" || method == "has") {
+    if (args.empty()) {
+      CompileMessage(filename(), GetCurrentLineno(), 0, "error: dict.contains() requires a key argument");
+      exit(EXIT_FAILURE);
+    }
+    std::string key = slotToKeyStr(args[0]);
+    result.type = SlotBool;
+    result.value.bool_ = entries.find(key) != entries.end();
+  } else if (method == "get") {
+    if (args.empty()) {
+      CompileMessage(filename(), GetCurrentLineno(), 0, "error: dict.get() requires a key argument");
+      exit(EXIT_FAILURE);
+    }
+    std::string key = slotToKeyStr(args[0]);
+    auto iter = entries.find(key);
+    if (iter != entries.end()) {
+      result = iter->second;
+    } else if (args.size() >= 2) {
+      result = args[1];  // default value
+    } else {
+      result.type = SlotVoid;  // nil
+    }
+  } else if (method == "keys") {
+    Object *listObj = objectPool_.NewObject("list", 0);
+    Array *arrData = objectPool_.NewArray();
+    listObj->arrayData = arrData;
+    arrData->elements.reserve(entries.size());
+    for (auto &kv : entries) {
+      Slot keySlot;
+      keySlot.type = SlotString;
+      keySlot.value.str_ = stringPool().Intern(kv.first);
+      arrData->elements.emplace_back(keySlot);
+    }
+    result.type = SlotObject;
+    result.value.addr = listObj;
+  } else if (method == "values") {
+    Object *listObj = objectPool_.NewObject("list", 0);
+    Array *arrData = objectPool_.NewArray();
+    listObj->arrayData = arrData;
+    arrData->elements.reserve(entries.size());
+    for (auto &kv : entries) {
+      arrData->elements.emplace_back(kv.second);
+    }
+    result.type = SlotObject;
+    result.value.addr = listObj;
+  } else if (method == "items") {
+    Object *listObj = objectPool_.NewObject("list", 0);
+    Array *arrData = objectPool_.NewArray();
+    listObj->arrayData = arrData;
+    arrData->elements.reserve(entries.size());
+    for (auto &kv : entries) {
+      // Create a 2-element list for each pair
+      Object *pairObj = objectPool_.NewObject("list", 0);
+      Array *pairArr = objectPool_.NewArray();
+      pairObj->arrayData = pairArr;
+      Slot keySlot;
+      keySlot.type = SlotString;
+      keySlot.value.str_ = stringPool().Intern(kv.first);
+      pairArr->elements.emplace_back(keySlot);
+      pairArr->elements.emplace_back(kv.second);
+      Slot pairSlot;
+      pairSlot.type = SlotObject;
+      pairSlot.value.addr = pairObj;
+      arrData->elements.emplace_back(pairSlot);
+    }
+    result.type = SlotObject;
+    result.value.addr = listObj;
+  } else if (method == "empty") {
+    result.type = SlotBool;
+    result.value.bool_ = entries.empty();
+
+  // === Copy/transform (return new dict or list) ===
+
+  } else if (method == "copy") {
+    Object *newObj = objectPool_.NewObject("dict", 0);
+    Dict *newDict = objectPool_.NewDict();
+    newObj->dictData = newDict;
+    newDict->entries = entries;  // shallow copy via unordered_map copy
+    result.type = SlotObject;
+    result.value.addr = newObj;
+  } else if (method == "map") {
+    if (args.empty() || args[0].type != SlotFunction) {
+      CompileMessage(filename(), GetCurrentLineno(), 0, "error: dict.map() requires a function argument");
+      exit(EXIT_FAILURE);
+    }
+    size_t funcCodeIndex = args[0].value.offset;
+    Object *funcModule = static_cast<Object *>(args[0].ext.funcExt_.module_);
+    Object *funcClosure = static_cast<Object *>(args[0].ext.funcExt_.closure_);
+
+    Object *newObj = objectPool_.NewObject("dict", 0);
+    Dict *newDict = objectPool_.NewDict();
+    newObj->dictData = newDict;
+
+    for (auto &kv : entries) {
+      Slot keySlot;
+      keySlot.type = SlotString;
+      keySlot.value.str_ = stringPool().Intern(kv.first);
+      std::vector<Slot> callArgs = {keySlot, kv.second};
+      Slot mapped = CallFunctionAndReturn(funcCodeIndex, funcModule, funcClosure, callArgs);
+      newDict->entries[kv.first] = std::move(mapped);
+    }
+    result.type = SlotObject;
+    result.value.addr = newObj;
+  } else if (method == "filter") {
+    if (args.empty() || args[0].type != SlotFunction) {
+      CompileMessage(filename(), GetCurrentLineno(), 0, "error: dict.filter() requires a function argument");
+      exit(EXIT_FAILURE);
+    }
+    size_t funcCodeIndex = args[0].value.offset;
+    Object *funcModule = static_cast<Object *>(args[0].ext.funcExt_.module_);
+    Object *funcClosure = static_cast<Object *>(args[0].ext.funcExt_.closure_);
+
+    Object *newObj = objectPool_.NewObject("dict", 0);
+    Dict *newDict = objectPool_.NewDict();
+    newObj->dictData = newDict;
+
+    for (auto &kv : entries) {
+      Slot keySlot;
+      keySlot.type = SlotString;
+      keySlot.value.str_ = stringPool().Intern(kv.first);
+      std::vector<Slot> callArgs = {keySlot, kv.second};
+      Slot filtered = CallFunctionAndReturn(funcCodeIndex, funcModule, funcClosure, callArgs);
+      if (filtered.type == SlotBool && filtered.value.bool_) {
+        newDict->entries[kv.first] = kv.second;
+      }
+    }
+    result.type = SlotObject;
+    result.value.addr = newObj;
+  } else if (method == "reduce") {
+    if (args.empty() || args[0].type != SlotFunction) {
+      CompileMessage(filename(), GetCurrentLineno(), 0, "error: dict.reduce() requires a function argument");
+      exit(EXIT_FAILURE);
+    }
+    size_t funcCodeIndex = args[0].value.offset;
+    Object *funcModule = static_cast<Object *>(args[0].ext.funcExt_.module_);
+    Object *funcClosure = static_cast<Object *>(args[0].ext.funcExt_.closure_);
+
+    Slot accumulator;
+    bool skipFirst = false;
+    if (args.size() >= 2) {
+      accumulator = args[1];
+    } else if (!entries.empty()) {
+      accumulator = entries.begin()->second;
+      skipFirst = true;
+    } else {
+      CompileMessage(filename(), GetCurrentLineno(), 0, "error: dict.reduce() on empty dict with no initial value");
+      exit(EXIT_FAILURE);
+    }
+
+    auto iter = entries.begin();
+    if (skipFirst) ++iter;
+    for (; iter != entries.end(); ++iter) {
+      Slot keySlot;
+      keySlot.type = SlotString;
+      keySlot.value.str_ = stringPool().Intern(iter->first);
+      std::vector<Slot> callArgs = {accumulator, keySlot, iter->second};
+      accumulator = CallFunctionAndReturn(funcCodeIndex, funcModule, funcClosure, callArgs);
+    }
+    result = std::move(accumulator);
+  } else if (method == "slice") {
+    // dict.slice(keys_list) -- return new dict with only specified keys
+    if (args.empty() || args[0].type != SlotObject) {
+      CompileMessage(filename(), GetCurrentLineno(), 0, "error: dict.slice() requires a list of keys argument");
+      exit(EXIT_FAILURE);
+    }
+    Object *keysObj = static_cast<Object *>(args[0].value.addr);
+    if (keysObj->arrayData == nullptr) {
+      CompileMessage(filename(), GetCurrentLineno(), 0, "error: dict.slice() argument must be a list");
+      exit(EXIT_FAILURE);
+    }
+
+    Object *newObj = objectPool_.NewObject("dict", 0);
+    Dict *newDict = objectPool_.NewDict();
+    newObj->dictData = newDict;
+
+    for (auto &keySlot : keysObj->arrayData->elements) {
+      std::string keyStr = slotToKeyStr(keySlot);
+      auto iter = entries.find(keyStr);
+      if (iter != entries.end()) {
+        newDict->entries[keyStr] = iter->second;
+      }
+    }
+    result.type = SlotObject;
+    result.value.addr = newObj;
+
+  // === String conversion ===
+
+  } else if (method == "join") {
+    if (args.empty() || args[0].type != SlotString) {
+      CompileMessage(filename(), GetCurrentLineno(), 0, "error: dict.join() requires a string separator argument");
+      exit(EXIT_FAILURE);
+    }
+    const std::string sep(args[0].value.str_ ? args[0].value.str_ : "");
+    std::string joined;
+    size_t i = 0;
+    for (auto &kv : entries) {
+      if (i > 0) joined += sep;
+      joined += kv.first;
+      ++i;
+    }
+    result.type = SlotString;
+    result.value.str_ = stringPool().StoreUnique(std::move(joined));
+  } else if (method == "to_string") {
+    std::string dictStr = "{";
+    size_t i = 0;
+    for (auto &kv : entries) {
+      if (i > 0) dictStr += ", ";
+      dictStr += kv.first;
+      dictStr += ": ";
+      std::stringstream valSs;
+      AppendSlotStr(kv.second, dictStr);
+      ++i;
+    }
+    dictStr += "}";
+    result.type = SlotString;
+    result.value.str_ = stringPool().StoreUnique(std::move(dictStr));
+  } else {
+    CompileMessage(filename(), GetCurrentLineno(), 0, "error: unknown dict method '" + method + "'");
+    exit(EXIT_FAILURE);
+  }
+
+  return result;
+}
+
 // Call method on object
 // Stack order: [object, methodName, args...] with args on top
 void VM::InstCallMethod(ssize_t offset) {
@@ -3495,6 +3871,20 @@ void VM::InstCallMethod(ssize_t offset) {
         args.emplace_back(*(CurrentStack().rbegin() + argsSize - 1 - i));
       }
       Slot result = HandleArrayMethod(obj, methodName, args);
+      for (size_t i = 0; i < argsSize + 2; ++i) {
+        CurrentStack().pop_back();
+      }
+      CurrentStack().emplace_back(std::move(result));
+      return;
+    }
+    // Dict method dispatch
+    if (obj->dictData != nullptr) {
+      const std::string &methodName = methodNameSlot.value.str_ ? methodNameSlot.value.str_ : "";
+      std::vector<Slot> args;
+      for (size_t i = 0; i < argsSize; ++i) {
+        args.emplace_back(*(CurrentStack().rbegin() + argsSize - 1 - i));
+      }
+      Slot result = HandleDictMethod(obj, methodName, args);
       for (size_t i = 0; i < argsSize + 2; ++i) {
         CurrentStack().pop_back();
       }
