@@ -98,6 +98,11 @@ struct Dict {
   std::unordered_map<std::string, Slot> entries;
 };
 
+// Set: hash set storage for unique string members (O(1) membership)
+struct Set {
+  std::unordered_set<std::string> members;
+};
+
 // Object instance: stores attributes and reference to class definition
 struct Object {
   std::string className;                        // Class name
@@ -105,6 +110,7 @@ struct Object {
   size_t classCodeIndex;                        // Index to class definition in codes_
   Array *arrayData{nullptr};                    // Optional array data for list objects
   Dict *dictData{nullptr};                      // Optional dict data for dict objects
+  Set *setData{nullptr};                        // Optional set data for set objects
 };
 
 using Argument = Slot;  // Argument is also a Slot.
@@ -220,7 +226,9 @@ inline void GetSlotStr(const Slot &slot, std::stringstream &ss) {
     }
     case SlotObject: {
       Object *obj = static_cast<Object *>(slot.value.addr);
-      if (obj && obj->dictData != nullptr) {
+      if (obj && obj->setData != nullptr) {
+        ss << "<set:" << obj->setData->members.size() << " elements>";
+      } else if (obj && obj->dictData != nullptr) {
         ss << "<dict:" << obj->dictData->entries.size() << " entries>";
       } else if (obj && obj->arrayData != nullptr) {
         ss << "<list:" << obj->arrayData->elements.size() << " elements>";
@@ -316,7 +324,9 @@ inline void AppendSlotStr(const Slot &slot, std::string &result) {
       break;
     case SlotObject: {
       Object *obj = static_cast<Object *>(slot.value.addr);
-      if (obj && obj->dictData != nullptr) {
+      if (obj && obj->setData != nullptr) {
+        result += "<set:" + std::to_string(obj->setData->members.size()) + " elements>";
+      } else if (obj && obj->dictData != nullptr) {
         result += "<dict:" + std::to_string(obj->dictData->entries.size()) + " entries>";
       } else if (obj && obj->arrayData != nullptr) {
         result += "<list:" + std::to_string(obj->arrayData->elements.size()) + " elements>";
@@ -375,16 +385,25 @@ class ObjectPool {
     return ptr;
   }
 
+  Set *NewSet() {
+    auto set = std::make_unique<Set>();
+    Set *ptr = set.get();
+    sets_.emplace_back(std::move(set));
+    return ptr;
+  }
+
   void Clear() {
     objects_.clear();
     arrays_.clear();
     dicts_.clear();
+    sets_.clear();
   }
 
  private:
   std::vector<std::unique_ptr<Object>> objects_;
   std::vector<std::unique_ptr<Array>> arrays_;
   std::vector<std::unique_ptr<Dict>> dicts_;
+  std::vector<std::unique_ptr<Set>> sets_;
 };
 
 class VM {
@@ -523,6 +542,9 @@ class VM {
 
   // Handle dict/map method dispatch
   Slot HandleDictMethod(Object *dict, const std::string &method, const std::vector<Slot> &args);
+
+  // Handle set method dispatch
+  Slot HandleSetMethod(Object *set, const std::string &method, const std::vector<Slot> &args);
 
   // Call a function and collect its return value (local execution loop)
   Slot CallFunctionAndReturn(size_t codeIndex, Object *moduleObject, Object *closure,

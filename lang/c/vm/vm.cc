@@ -604,6 +604,7 @@ void VM::InstLoadIntrin(ssize_t offset) {
       break;
     }
     case intrinsic::IntrinsicType_set: {
+      intrinSlot.value.intr = intrinsic::IntrinsicType_set;
       break;
     }
     case intrinsic::IntrinsicType_dict: {
@@ -1425,6 +1426,41 @@ void VM::InstCallIntrin(ssize_t offset) {
       break;
     }
     case intrinsic::IntrinsicType_set: {
+      // Create a set object with elements from args
+      Object *setObj = objectPool_.NewObject("set", 0);
+      Set *setData = objectPool_.NewSet();
+      setObj->setData = setData;
+
+      if (argsSize > 0) {
+        auto argStartIndex = CurrentStack().size() - argsSize;
+        for (size_t i = 0; i < argsSize; ++i) {
+          const auto &elemSlot = CurrentStack()[argStartIndex + i];
+
+          // Convert element to string (set members are always strings)
+          std::string memberStr;
+          if (elemSlot.type == SlotString) {
+            memberStr = elemSlot.value.str_ ? elemSlot.value.str_ : "";
+          } else if (elemSlot.type == SlotInt) {
+            memberStr = std::to_string(elemSlot.value.int_);
+          } else if (elemSlot.type == SlotFloat) {
+            std::stringstream ss;
+            ss << std::setprecision(std::numeric_limits<double>::max_digits10) << elemSlot.value.float_;
+            memberStr = ss.str();
+          } else if (elemSlot.type == SlotBool) {
+            memberStr = elemSlot.value.bool_ ? "true" : "false";
+          } else {
+            CompileMessage(filename(), GetCurrentLineno(), 0,
+                           "error: set element must be string, int, float, or bool");
+            exit(EXIT_FAILURE);
+          }
+
+          setData->members.insert(memberStr);
+        }
+      }
+
+      resultSlot.type = SlotObject;
+      resultSlot.value.addr = setObj;
+      LOG_OUT << "Created set object with " << setData->members.size() << " unique elements";
       break;
     }
     case intrinsic::IntrinsicType_dict: {
@@ -2245,6 +2281,17 @@ void VM::InstLoadAttr(ssize_t offset) {
     CurrentStack().pop_back();
     CurrentStack().emplace_back(lenSlot);
     LOG_OUT << "Loaded dict len: " << lenSlot.value.int_;
+    return;
+  }
+
+  // Handle set.len specially (set members stored in setData)
+  if (attrName == "len" && obj->setData != nullptr) {
+    Slot lenSlot;
+    lenSlot.type = SlotInt;
+    lenSlot.value.int_ = static_cast<ssize_t>(obj->setData->members.size());
+    CurrentStack().pop_back();
+    CurrentStack().emplace_back(lenSlot);
+    LOG_OUT << "Loaded set len: " << lenSlot.value.int_;
     return;
   }
 
@@ -3752,6 +3799,237 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const std:
   return result;
 }
 
+Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const std::vector<Slot> &args) {
+  auto &members = setObj->setData->members;
+  Slot result;
+
+  // Helper: convert a Slot to a string member
+  auto slotToMemberStr = [](const Slot &s) -> std::string {
+    if (s.type == SlotString) return s.value.str_ ? s.value.str_ : "";
+    if (s.type == SlotInt) return std::to_string(s.value.int_);
+    if (s.type == SlotBool) return s.value.bool_ ? "true" : "false";
+    std::stringstream ss;
+    ss << std::setprecision(std::numeric_limits<double>::max_digits10) << s.value.float_;
+    return ss.str();
+  };
+
+  // === In-place mutations (return self) ===
+
+  if (method == "add") {
+    if (args.empty()) {
+      CompileMessage(filename(), GetCurrentLineno(), 0, "error: set.add() requires an element argument");
+      exit(EXIT_FAILURE);
+    }
+    std::string elem = slotToMemberStr(args[0]);
+    members.insert(elem);
+    result.type = SlotObject;
+    result.value.addr = setObj;
+  } else if (method == "remove") {
+    if (args.empty()) {
+      CompileMessage(filename(), GetCurrentLineno(), 0, "error: set.remove() requires an element argument");
+      exit(EXIT_FAILURE);
+    }
+    std::string elem = slotToMemberStr(args[0]);
+    members.erase(elem);
+    result.type = SlotObject;
+    result.value.addr = setObj;
+  } else if (method == "pop") {
+    if (members.empty()) {
+      CompileMessage(filename(), GetCurrentLineno(), 0, "error: set.pop() on empty set");
+      exit(EXIT_FAILURE);
+    }
+    auto it = members.begin();
+    Slot popSlot;
+    popSlot.type = SlotString;
+    popSlot.value.str_ = stringPool().Intern(*it);
+    members.erase(it);
+    result = popSlot;
+  } else if (method == "clear") {
+    members.clear();
+    result.type = SlotObject;
+    result.value.addr = setObj;
+
+  // === Query (return value) ===
+
+  } else if (method == "contains" || method == "has") {
+    if (args.empty()) {
+      CompileMessage(filename(), GetCurrentLineno(), 0, "error: set.contains() requires an element argument");
+      exit(EXIT_FAILURE);
+    }
+    std::string elem = slotToMemberStr(args[0]);
+    result.type = SlotBool;
+    result.value.bool_ = members.find(elem) != members.end();
+  } else if (method == "empty") {
+    result.type = SlotBool;
+    result.value.bool_ = members.empty();
+
+  // === Copy/transform (return new set or list) ===
+
+  } else if (method == "copy") {
+    Object *newObj = objectPool_.NewObject("set", 0);
+    Set *newSet = objectPool_.NewSet();
+    newObj->setData = newSet;
+    newSet->members = members;  // copy via unordered_set copy constructor
+    result.type = SlotObject;
+    result.value.addr = newObj;
+  } else if (method == "union") {
+    if (args.empty() || args[0].type != SlotObject) {
+      CompileMessage(filename(), GetCurrentLineno(), 0, "error: set.union() requires a set argument");
+      exit(EXIT_FAILURE);
+    }
+    Object *otherObj = static_cast<Object *>(args[0].value.addr);
+    if (otherObj->setData == nullptr) {
+      CompileMessage(filename(), GetCurrentLineno(), 0, "error: set.union() argument must be a set");
+      exit(EXIT_FAILURE);
+    }
+    Object *newObj = objectPool_.NewObject("set", 0);
+    Set *newSet = objectPool_.NewSet();
+    newObj->setData = newSet;
+    newSet->members = members;
+    for (auto &m : otherObj->setData->members) {
+      newSet->members.insert(m);
+    }
+    result.type = SlotObject;
+    result.value.addr = newObj;
+  } else if (method == "intersection") {
+    if (args.empty() || args[0].type != SlotObject) {
+      CompileMessage(filename(), GetCurrentLineno(), 0, "error: set.intersection() requires a set argument");
+      exit(EXIT_FAILURE);
+    }
+    Object *otherObj = static_cast<Object *>(args[0].value.addr);
+    if (otherObj->setData == nullptr) {
+      CompileMessage(filename(), GetCurrentLineno(), 0, "error: set.intersection() argument must be a set");
+      exit(EXIT_FAILURE);
+    }
+    Object *newObj = objectPool_.NewObject("set", 0);
+    Set *newSet = objectPool_.NewSet();
+    newObj->setData = newSet;
+    for (auto &m : members) {
+      if (otherObj->setData->members.find(m) != otherObj->setData->members.end()) {
+        newSet->members.insert(m);
+      }
+    }
+    result.type = SlotObject;
+    result.value.addr = newObj;
+  } else if (method == "difference") {
+    if (args.empty() || args[0].type != SlotObject) {
+      CompileMessage(filename(), GetCurrentLineno(), 0, "error: set.difference() requires a set argument");
+      exit(EXIT_FAILURE);
+    }
+    Object *otherObj = static_cast<Object *>(args[0].value.addr);
+    if (otherObj->setData == nullptr) {
+      CompileMessage(filename(), GetCurrentLineno(), 0, "error: set.difference() argument must be a set");
+      exit(EXIT_FAILURE);
+    }
+    Object *newObj = objectPool_.NewObject("set", 0);
+    Set *newSet = objectPool_.NewSet();
+    newObj->setData = newSet;
+    for (auto &m : members) {
+      if (otherObj->setData->members.find(m) == otherObj->setData->members.end()) {
+        newSet->members.insert(m);
+      }
+    }
+    result.type = SlotObject;
+    result.value.addr = newObj;
+  } else if (method == "to_list") {
+    Object *listObj = objectPool_.NewObject("list", 0);
+    Array *arrData = objectPool_.NewArray();
+    listObj->arrayData = arrData;
+    arrData->elements.reserve(members.size());
+    for (auto &m : members) {
+      Slot slot;
+      slot.type = SlotString;
+      slot.value.str_ = stringPool().Intern(m);
+      arrData->elements.emplace_back(slot);
+    }
+    result.type = SlotObject;
+    result.value.addr = listObj;
+  } else if (method == "map") {
+    if (args.empty() || args[0].type != SlotFunction) {
+      CompileMessage(filename(), GetCurrentLineno(), 0, "error: set.map() requires a function argument");
+      exit(EXIT_FAILURE);
+    }
+    size_t funcCodeIndex = args[0].value.offset;
+    Object *funcModule = static_cast<Object *>(args[0].ext.funcExt_.module_);
+    Object *funcClosure = static_cast<Object *>(args[0].ext.funcExt_.closure_);
+
+    Object *newObj = objectPool_.NewObject("set", 0);
+    Set *newSet = objectPool_.NewSet();
+    newObj->setData = newSet;
+
+    for (auto &m : members) {
+      Slot elemSlot;
+      elemSlot.type = SlotString;
+      elemSlot.value.str_ = stringPool().Intern(m);
+      std::vector<Slot> callArgs = {elemSlot};
+      Slot mapped = CallFunctionAndReturn(funcCodeIndex, funcModule, funcClosure, callArgs);
+      std::string mappedStr = slotToMemberStr(mapped);
+      newSet->members.insert(mappedStr);
+    }
+    result.type = SlotObject;
+    result.value.addr = newObj;
+  } else if (method == "filter") {
+    if (args.empty() || args[0].type != SlotFunction) {
+      CompileMessage(filename(), GetCurrentLineno(), 0, "error: set.filter() requires a function argument");
+      exit(EXIT_FAILURE);
+    }
+    size_t funcCodeIndex = args[0].value.offset;
+    Object *funcModule = static_cast<Object *>(args[0].ext.funcExt_.module_);
+    Object *funcClosure = static_cast<Object *>(args[0].ext.funcExt_.closure_);
+
+    Object *newObj = objectPool_.NewObject("set", 0);
+    Set *newSet = objectPool_.NewSet();
+    newObj->setData = newSet;
+
+    for (auto &m : members) {
+      Slot elemSlot;
+      elemSlot.type = SlotString;
+      elemSlot.value.str_ = stringPool().Intern(m);
+      std::vector<Slot> callArgs = {elemSlot};
+      Slot filtered = CallFunctionAndReturn(funcCodeIndex, funcModule, funcClosure, callArgs);
+      if (filtered.type == SlotBool && filtered.value.bool_) {
+        newSet->members.insert(m);
+      }
+    }
+    result.type = SlotObject;
+    result.value.addr = newObj;
+
+  // === String conversion ===
+
+  } else if (method == "join") {
+    if (args.empty() || args[0].type != SlotString) {
+      CompileMessage(filename(), GetCurrentLineno(), 0, "error: set.join() requires a string separator argument");
+      exit(EXIT_FAILURE);
+    }
+    const std::string sep(args[0].value.str_ ? args[0].value.str_ : "");
+    std::string joined;
+    size_t i = 0;
+    for (auto &m : members) {
+      if (i > 0) joined += sep;
+      joined += m;
+      ++i;
+    }
+    result.type = SlotString;
+    result.value.str_ = stringPool().StoreUnique(std::move(joined));
+  } else if (method == "to_string") {
+    std::string setStr = "{";
+    size_t i = 0;
+    for (auto &m : members) {
+      if (i > 0) setStr += ", ";
+      setStr += m;
+      ++i;
+    }
+    setStr += "}";
+    result.type = SlotString;
+    result.value.str_ = stringPool().StoreUnique(std::move(setStr));
+  } else {
+    CompileMessage(filename(), GetCurrentLineno(), 0, "error: unknown set method '" + method + "'");
+    exit(EXIT_FAILURE);
+  }
+
+  return result;
+}
+
 // Call a function and collect its return value using a local execution loop.
 // PushFrame for the function, execute instructions until InstReturnVal pops the frame,
 // then collect the result from the caller frame's stack.
@@ -3885,6 +4163,20 @@ void VM::InstCallMethod(ssize_t offset) {
         args.emplace_back(*(CurrentStack().rbegin() + argsSize - 1 - i));
       }
       Slot result = HandleDictMethod(obj, methodName, args);
+      for (size_t i = 0; i < argsSize + 2; ++i) {
+        CurrentStack().pop_back();
+      }
+      CurrentStack().emplace_back(std::move(result));
+      return;
+    }
+    // Set method dispatch
+    if (obj->setData != nullptr) {
+      const std::string &methodName = methodNameSlot.value.str_ ? methodNameSlot.value.str_ : "";
+      std::vector<Slot> args;
+      for (size_t i = 0; i < argsSize; ++i) {
+        args.emplace_back(*(CurrentStack().rbegin() + argsSize - 1 - i));
+      }
+      Slot result = HandleSetMethod(obj, methodName, args);
       for (size_t i = 0; i < argsSize + 2; ++i) {
         CurrentStack().pop_back();
       }
