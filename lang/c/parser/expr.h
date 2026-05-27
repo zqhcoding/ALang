@@ -431,6 +431,21 @@ static inline ExprPtr MakeDictExpr(TokenConstPtr start, TokenConstPtr end, Exprs
   RETURN_AND_TRACE_EXPR_NODE(expr);
 }
 
+static inline ExprPtr MakeSetExpr(TokenConstPtr start, TokenConstPtr end, Exprs &elements) {
+  ExprPtr expr = NewExpr();
+  expr->type = ExprType_Set;
+  expr->expr.Set.len = elements.size();
+  expr->expr.Set.values = (ExprConstPtr *)malloc(sizeof(ExprConstPtr) * elements.size());
+  for (size_t i = 0; i < elements.size(); ++i) {
+    expr->expr.Set.values[i] = elements[i];
+  }
+  expr->lineStart = start->lineStart;
+  expr->lineEnd = end->lineEnd;
+  expr->columnStart = start->columnStart;
+  expr->columnEnd = end->columnEnd;
+  RETURN_AND_TRACE_EXPR_NODE(expr);
+}
+
 static inline ExprPtr MakeCallExpr(ExprConstPtr func, ExprConstPtr group) {
   ExprPtr expr = NewExpr();
   expr->type = ExprType_Call;

@@ -47,6 +47,11 @@ void ClearExprListMemory(ExprPtr expr) {
     }
     expr->expr.Dict.len = 0;
   }
+  if (expr->type == ExprType_Set && expr->expr.Set.len != 0 && expr->expr.Set.values != nullptr) {
+    free(expr->expr.Set.values);
+    expr->expr.Set.values = nullptr;
+    expr->expr.Set.len = 0;
+  }
 }
 
 void ClearExprPool() {
@@ -288,6 +293,9 @@ const std::string ToString(ExprConstPtr expr) {
     }
     case ExprType_Dict: {
       return "Dict{len:" + std::to_string(expr->expr.Dict.len) + "}";
+    }
+    case ExprType_Set: {
+      return "Set{len:" + std::to_string(expr->expr.Set.len) + "}";
     }
     case ExprType_Call: {
       return "Call";

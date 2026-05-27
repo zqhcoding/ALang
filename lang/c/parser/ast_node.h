@@ -185,6 +185,10 @@ typedef struct ExprNode {
       ExprConstPtr *values{nullptr};
     } Dict;
     struct {
+      size_t len{0};
+      ExprConstPtr *values{nullptr};
+    } Set;
+    struct {
       ExprConstPtr function{nullptr};
       ExprConstPtr list{nullptr};
     } Call;

@@ -632,9 +632,34 @@ ExprPtr Parser::ParseDict() {
   // Check if next token after key is : (dict key-value separator)
   TokenConstPtr colonTok = CurrentToken();
   if (colonTok == nullptr || colonTok->type != TokenType_Separator || colonTok->data.sp != SpId_Colon) {
-    // No colon — not a dict literal, backtrack
-    SetTokenPos(savedPos);
-    return nullptr;
+    // No colon — this is a set literal {expr, expr, ...}
+    Exprs elements;
+    elements.emplace_back(firstKey);
+
+    // Parse remaining comma-separated elements
+    while (!Finish() && CurrentToken()->type == TokenType_Separator && CurrentToken()->data.sp == SpId_Comma) {
+      RemoveToken();  // consume ,
+      ExprPtr elem = ParseExpr();
+      if (elem == nullptr) {
+        std::stringstream ss;
+        ss << "warning: invalid set literal, expected element after ',' ";
+        ss << (Finish() ? ToString(PreviousToken()) : ToString(CurrentToken()));
+        CompileMessage(LineString(), ss.str());
+        exit(EXIT_FAILURE);
+      }
+      elements.emplace_back(elem);
+    }
+
+    // Expect }
+    TokenConstPtr endTok = CurrentToken();
+    if (endTok == nullptr || endTok->type != TokenType_Separator || endTok->data.sp != SpId_RightBrace) {
+      // Not a valid set literal — backtrack (could be a code block)
+      SetTokenPos(savedPos);
+      return nullptr;
+    }
+
+    TokenConstPtr end = GetToken();  // consume }
+    return MakeSetExpr(start, end, elements);
   }
 
   // This is a dict literal. Consume : and parse value

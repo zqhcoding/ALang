@@ -2503,6 +2503,43 @@ bool Compiler::CompileDict(ExprConstPtr expr) {
   return true;
 }
 
+bool Compiler::CompileSet(ExprConstPtr expr) {
+  CHECK_IF_NULL(expr);
+  LOG_OUT << ToString(expr);
+  if (expr->type != ExprType_Set) {
+    return false;
+  }
+  const auto &set = expr->expr.Set;
+  const auto lineno = expr->lineStart;
+
+  // Load 'set' intrinsic FIRST
+  ssize_t setIntrinIndex = -1;
+  for (size_t i = 0; i < static_cast<size_t>(intrinsicSize_); ++i) {
+    if (symbolPool(0)[i] == "set") {
+      setIntrinIndex = static_cast<ssize_t>(i);
+      break;
+    }
+  }
+  if (setIntrinIndex == -1) {
+    LOG_ERROR << "set intrinsic not found";
+    return false;
+  }
+  InstCall loadSet = {.inst = Inst_LoadIntrin, .offset = setIntrinIndex, .lineno = lineno};
+  AddInstruction(loadSet);
+
+  // Push all elements onto stack AFTER intrinsic
+  for (size_t i = 0; i < set.len; ++i) {
+    CallExprHandler(set.values[i]);
+  }
+
+  // Call set intrinsic to create set object (argsSize = set.len)
+  InstCall callSet = {.inst = Inst_CallIntrin, .offset = static_cast<ssize_t>(set.len), .lineno = lineno};
+  AddInstruction(callSet);
+  LOG_OUT << "Create set object with " << set.len << " elements";
+
+  return true;
+}
+
 bool Compiler::CompileCall(ExprConstPtr expr) {
   CHECK_IF_NULL(expr);
   LOG_OUT << ToString(expr);
