@@ -5,7 +5,7 @@
 A-Lang 是一种编程语言，具有独特的语法特性：
 - 方括号 `[ ]` 用于定义数组和索引访问
 - 圆括号 `( )` 用于表达式分组，函数调用和类(模块)初始化
-- 花括号 `{ }` 用于定义代码块，格式化字符串和模块初始化
+- 花括号 `{ }` 用于定义代码块，字典字面量，格式化字符串和模块初始化
 
 ---
 
@@ -2838,11 +2838,290 @@ arr = [0, 1, 2, 3, 4, 5]
 
 ---
 
-## 10. 模块
+## 10. 字典/映射
 
-### 10.1 模块导入
+### 10.1 字典创建
 
-#### 10.1.1 基本导入
+使用 `{"key": value}` 语法创建字典：
+
+```al
+# Empty dict
+d1 = {}
+
+# Dict with entries
+d2 = {"a": 1, "b": 2, "c": 3}
+
+# Using dict() intrinsic
+d3 = dict("x", 10, "y", 20)
+```
+
+字典键始终为字符串类型。整数、浮点数、布尔值键会自动转换为字符串表示。
+
+```al
+# Int keys converted to strings
+d4 = {1: "one", 2: "two"}
+<: d4[1]      # "one" (same as d4["1"])
+```
+
+### 10.2 字典访问
+
+使用 `d[key]` 语法访问字典值，使用 `d[key] = value` 存储：
+
+```al
+d = {"a": 1, "b": 2}
+<: d["a"]     # 1
+
+key = "b"
+<: d[key]     # 2
+
+d["c"] = 3    # add new entry
+d["a"] = 100  # overwrite existing
+```
+
+### 10.3 字典 `.len`
+
+`d.len` 返回字典的条目数：
+
+```al
+d = {"a": 1, "b": 2, "c": 3}
+<: d.len      # 3
+```
+
+### 10.4 字典迭代
+
+使用 `d.keys()`、`d.values()`、`d.items()` 进行迭代：
+
+```al
+d = {"a": 1, "b": 2, "c": 3}
+
+# Iterate keys
+for k : d.keys() {
+  <: k
+}
+
+# Iterate values
+for v : d.values() {
+  <: v
+}
+
+# Iterate key-value pairs
+for pair : d.items() {
+  <: pair[0]   # key
+  <: pair[1]   # value
+}
+```
+
+### 10.5 字典方法
+
+#### 10.5.1 put / insert
+
+添加或更新键值对，返回字典本身（支持链式调用）：
+
+```al
+d = {"a": 1}
+d.put("b", 2).put("c", 3)
+<: d.len      # 3
+
+d.insert("d", 4)  # alias for put
+```
+
+#### 10.5.2 pop
+
+移除并返回指定键的值。支持默认值参数：
+
+```al
+d = {"a": 1, "b": 2}
+x = d.pop("a")
+<: x          # 1
+<: d.len      # 1
+
+y = d.pop("z", 99)  # key not found, return default
+<: y          # 99
+```
+
+#### 10.5.3 remove
+
+移除指定键的条目，返回字典本身：
+
+```al
+d = {"a": 1, "b": 2}
+d.remove("a")
+<: d.contains("a")  # false
+```
+
+#### 10.5.4 clear
+
+清空所有条目，返回字典本身：
+
+```al
+d = {"a": 1, "b": 2}
+d.clear()
+<: d.empty()  # true
+```
+
+#### 10.5.5 merge
+
+合并另一个字典到当前字典（就地操作），返回字典本身：
+
+```al
+d = {"a": 1}
+d.merge({"b": 2, "a": 10})
+<: d["a"]     # 10  (overwritten)
+<: d["b"]     # 2
+```
+
+#### 10.5.6 contains / has
+
+检查键是否存在，返回布尔值：
+
+```al
+d = {"a": 1, "b": 2}
+<: d.contains("a")  # true
+<: d.contains("z")  # false
+<: d.has("b")       # true
+```
+
+#### 10.5.7 get
+
+获取指定键的值。键不存在时返回默认值或 void：
+
+```al
+d = {"a": 1, "b": 2}
+<: d.get("a")       # 1
+<: d.get("z")       # void
+<: d.get("z", 99)   # 99
+```
+
+#### 10.5.8 keys
+
+返回所有键的列表：
+
+```al
+d = {"a": 1, "b": 2, "c": 3}
+k = d.keys()
+<: k.len      # 3
+```
+
+#### 10.5.9 values
+
+返回所有值的列表：
+
+```al
+d = {"a": 1, "b": 2, "c": 3}
+v = d.values()
+<: v.len      # 3
+```
+
+#### 10.5.10 items
+
+返回所有键值对的列表（每个对为 `[key, value]` 列表）：
+
+```al
+d = {"a": 1, "b": 2}
+i = d.items()
+<: i.len      # 2
+<: i[0][0]    # "a" (key)
+<: i[0][1]    # 1 (value)
+```
+
+#### 10.5.11 empty
+
+检查字典是否为空，返回布尔值：
+
+```al
+<: {}.empty()       # true
+<: {"a":1}.empty()  # false
+```
+
+#### 10.5.12 copy
+
+返回浅拷贝字典：
+
+```al
+d = {"a": 1, "b": 2}
+d2 = d.copy()
+d2["c"] = 3
+<: d.len      # 2  (original unchanged)
+```
+
+#### 10.5.13 slice
+
+`d.slice(keys_list)` 返回包含指定键的新字典：
+
+```al
+d = {"a": 1, "b": 2, "c": 3, "d": 4}
+d2 = d.slice(["a", "c"])
+<: d2.len     # 2
+<: d2["a"]    # 1
+<: d2["c"]    # 3
+```
+
+#### 10.5.14 map
+
+`d.map(func)` 对每个键值对调用 `func(key, value)`，返回新字典：
+
+```al
+function doubleVal(k, v) {
+  return v * 2
+}
+d = {"a": 1, "b": 2, "c": 3}
+r = d.map(doubleVal)
+<: r["a"]     # 2
+<: r["b"]     # 4
+```
+
+#### 10.5.15 filter
+
+`d.filter(func)` 对每个键值对调用 `func(key, value)`，保留返回 true 的条目：
+
+```al
+function isEven(k, v) {
+  return v % 2 == 0
+}
+d = {"a": 1, "b": 2, "c": 3, "d": 4}
+r = d.filter(isEven)
+<: r.len      # 2
+<: r["b"]     # 2
+```
+
+#### 10.5.16 reduce
+
+`d.reduce(func[, initial])` 使用 `func(accumulator, key, value)` 累积值：
+
+```al
+function sumAll(acc, k, v) {
+  return acc + v
+}
+d = {"a": 1, "b": 2, "c": 3}
+<: d.reduce(sumAll, 0)   # 6
+<: d.reduce(sumAll, 10)  # 16
+```
+
+#### 10.5.17 join
+
+`d.join(sep)` 将所有键用分隔符连接成字符串：
+
+```al
+d = {"a": 1, "b": 2, "c": 3}
+<: d.join(",")  # "a,b,c" (order depends on hash)
+```
+
+#### 10.5.18 to_string
+
+`d.to_string()` 返回字典的字符串表示：
+
+```al
+d = {"a": 1}
+<: d.to_string()  # "{a: 1}"
+```
+
+---
+
+## 11. 模块
+
+### 11.1 模块导入
+
+#### 11.1.1 基本导入
 
 ```al
 import module_name
@@ -2851,7 +3130,7 @@ import module_name
 <: module_name.function(1, 2)
 ```
 
-#### 10.1.2 目录路径导入
+#### 11.1.2 目录路径导入
 
 A-Lang 支持从目录结构导入模块，使用 `/` 作为路径分隔符。
 
@@ -2908,7 +3187,7 @@ import lib/math as lmath
 import string      # 首先查找 utils/string.al
 ```
 
-#### 10.1.3 路径+符号导入
+#### 11.1.3 路径+符号导入
 
 从路径模块导入特定符号：
 ```al
@@ -2926,7 +3205,7 @@ import utils/math.add as my_add
 <: my_add(5, 3)   # 直接调用，返回 8
 ```
 
-#### 10.1.4 导入多模块
+#### 11.1.4 导入多模块
 
 ```al
 import module_a
@@ -2936,7 +3215,7 @@ import module_b
 <: module_b.value
 ```
 
-#### 10.1.5 导入别名
+#### 11.1.5 导入别名
 
 使用 `as` 关键字为导入模块指定别名。
 
@@ -2965,19 +3244,19 @@ import module_test_b as mod2
 <: mod2.E
 ```
 
-#### 10.1.6 导入特定符号
+#### 11.1.6 导入特定符号
 
 ```al
 import module_name.symbol_name
 ```
 
-#### 10.1.5 导入符号别名
+#### 11.1.5 导入符号别名
 
 ```al
 import module_name.symbol_name as alias
 ```
 
-#### 10.1.7 在函数中导入
+#### 11.1.7 在函数中导入
 
 ```al
 function use_import() {
@@ -2988,7 +3267,7 @@ function use_import() {
 result = use_import()  # 3
 ```
 
-### 10.2 模块初始化器
+### 11.2 模块初始化器
 
 模块导入时支持使用初始化器覆盖模块变量的默认值。
 
@@ -3002,7 +3281,7 @@ import utils/math(level=3)        # OK：模块导入带初始化器
 import utils/math.PI(level=3)     # Error：符号导入不支持初始化器
 ```
 
-#### 10.2.1 无初始化器导入
+#### 11.2.1 无初始化器导入
 
 ```al
 import module_test_a
@@ -3010,7 +3289,7 @@ import module_test_a
 <: module_test_a.VERSION  # 使用模块默认值
 ```
 
-#### 10.2.2 带初始化器导入
+#### 11.2.2 带初始化器导入
 
 ```al
 import module_test_a(PI=2.718)
@@ -3018,7 +3297,7 @@ import module_test_a(PI=2.718)
 <: module_test_a.VERSION  # 使用模块默认值
 ```
 
-#### 10.2.3 多参数初始化器
+#### 11.2.3 多参数初始化器
 
 ```al
 import module_test_a(PI=3.0, VERSION="2.0")
@@ -3042,13 +3321,13 @@ function multiply(a, b) {
 
 ---
 
-## 11. 图（Graph）
+## 12. 图（Graph）
 
 A-Lang 支持神经网络图计算，使用 `graph` 关键字定义计算图。
 
-### 11.1 图定义
+### 12.1 图定义
 
-#### 11.1.1 基本图
+#### 12.1.1 基本图
 
 ```al
 graph simple_net(x) {
@@ -3057,7 +3336,7 @@ graph simple_net(x) {
 }
 ```
 
-#### 11.1.2 多参数图
+#### 12.1.2 多参数图
 
 ```al
 graph multi_param_net(a, b, c) {
@@ -3066,7 +3345,7 @@ graph multi_param_net(a, b, c) {
 }
 ```
 
-#### 11.1.3 返回输入
+#### 12.1.3 返回输入
 
 ```al
 graph identity(x) {
@@ -3074,11 +3353,11 @@ graph identity(x) {
 }
 ```
 
-### 11.2 张量运算
+### 12.2 张量运算
 
 使用 `ops.*` 进行张量运算。
 
-#### 11.2.1 基本运算
+#### 12.2.1 基本运算
 
 ```al
 graph net(x, y) {
@@ -3087,7 +3366,7 @@ graph net(x, y) {
 }
 ```
 
-#### 11.2.2 链式运算
+#### 12.2.2 链式运算
 
 ```al
 graph deep_net(x) {
@@ -3098,7 +3377,7 @@ graph deep_net(x) {
 }
 ```
 
-### 11.3 支持的运算
+### 12.3 支持的运算
 
 | 运算 | 说明 |
 |------|------|
@@ -3109,7 +3388,7 @@ graph deep_net(x) {
 | `ops.norm` | 归一化 |
 | `ops.softmax` | Softmax |
 
-### 11.4 嵌套图
+### 12.4 嵌套图
 
 ```al
 graph outer(x) {
@@ -3122,9 +3401,9 @@ graph outer(x) {
 
 ---
 
-## 12. 关键字列表
+## 13. 关键字列表
 
-### 12.1 关键字
+### 13.1 关键字
 
 | 关键字 | 别名 | 说明 |
 |--------|------|------|
@@ -3147,7 +3426,7 @@ graph outer(x) {
 | `false` | - | 布尔假值 |
 | `not` | - | 逻辑非 |
 
-### 12.2 未实现关键字
+### 13.2 未实现关键字
 
 | 关键字 | 说明 | 状态 |
 |--------|------|------|
@@ -3163,7 +3442,7 @@ graph outer(x) {
 
 ---
 
-## 13. 运算符优先级
+## 14. 运算符优先级
 
 | 优先级 | 运算符 | 说明 |
 |--------|--------|------|
@@ -3186,7 +3465,7 @@ if 0 < x && x < 10 {
 
 ---
 
-## 14. 分隔符
+## 15. 分隔符
 
 | 分隔符 | 说明 |
 |--------|------|
@@ -3201,9 +3480,9 @@ if 0 < x && x < 10 {
 
 ---
 
-## 15. 特殊语法说明
+## 16. 特殊语法说明
 
-### 15.1 括号用途
+### 16.1 括号用途
 
 **重要区别：**
 - `[1, 2, 3]` → 数组
@@ -3211,7 +3490,7 @@ if 0 < x && x < 10 {
 - `(expr)` → 表达式分组
 - `(42)` → 表达式分组（值为42）
 
-### 15.2 代码块
+### 16.2 代码块
 
 使用 `{ }` 定义代码块（C风格）：
 
@@ -3228,7 +3507,7 @@ function foo() {
 
 **注意**：空格和制表符只起分隔作用，不用于定义代码块范围（与Python不同）。
 
-### 15.3 Shebang
+### 16.3 Shebang
 
 文件可使用 `#!al` 作为脚本标识：
 
@@ -3237,7 +3516,7 @@ function foo() {
 # A-Lang script
 ```
 
-### 15.4 I/O运算符
+### 16.4 I/O运算符
 
 A-Lang 使用特殊运算符而非函数进行 I/O：
 
@@ -3248,11 +3527,11 @@ A-Lang 使用特殊运算符而非函数进行 I/O：
 
 ---
 
-## 16. 未实现特性
+## 17. 未实现特性
 
 以下特性已在语言定义中预留，但尚未实现：
 
-### 16.1 异常处理
+### 17.1 异常处理
 
 ```al
 try {
@@ -3264,20 +3543,20 @@ try {
 }
 ```
 
-### 16.2 三元运算符
+### 17.2 三元运算符
 
 ```al
 result = condition ? value1 : value2
 ```
 
-### 16.3 位运算符
+### 17.3 位运算符
 
 ```al
 left_shift = a << b
 right_shift = a >> b
 ```
 
-### 16.4 静态/内联/常量修饰符
+### 17.4 静态/内联/常量修饰符
 
 ```al
 static function helper() { }
@@ -3285,7 +3564,7 @@ inline function fast() { }
 const MAX_VALUE = 100
 ```
 
-### 16.5 生成器
+### 17.5 生成器
 
 ```al
 function generate() {
@@ -3293,27 +3572,28 @@ function generate() {
 }
 ```
 
-### 16.6 标签和跳转
+### 17.6 标签和跳转
 
 ```al
 label:
 goto label
 ```
 
-### 16.8 Set/Dict字面量
+### 17.8 Set字面量
 
 ```al
 set_literal = {1, 2, 3}
-dict_literal = {"key": "value"}
 ```
 
----
+字典字面量已在第10节实现。
 
 ---
 
-## 17. 附录：完整示例程序
+---
 
-### 17.1 基础示例
+## 18. 附录：完整示例程序
+
+### 18.1 基础示例
 
 ```al
 #!al
@@ -3337,7 +3617,7 @@ function main() {
 main()
 ```
 
-### 17.2 类示例
+### 18.2 类示例
 
 ```al
 #!al
@@ -3361,7 +3641,7 @@ p.set_age(25)
 p.greet()
 ```
 
-### 17.3 模块示例
+### 18.3 模块示例
 
 ```al
 #!al
@@ -3378,11 +3658,11 @@ import config(environment="production")
 
 ---
 
-## 18. Module Bytecode Caching
+## 19. Module Bytecode Caching
 
 A-Lang supports module bytecode caching to speed up repeated imports. When a module is imported, its compiled bytecode can be cached to disk, avoiding recompilation on subsequent runs.
 
-### 18.1 Cache File Format (.alc)
+### 19.1 Cache File Format (.alc)
 
 Module bytecode is cached in `.alc` files (A-Lang Cache) with a binary format:
 
@@ -3422,7 +3702,7 @@ Module bytecode is cached in `.alc` files (A-Lang Cache) with a binary format:
 - **Content hash**: XOR-based hash for quick validation (not cryptographic)
 - **Timestamp**: source file modification time for cache invalidation
 
-### 18.2 Cache Location
+### 19.2 Cache Location
 
 Cache files are stored next to the source module, preserving directory hierarchy:
 
@@ -3435,7 +3715,7 @@ lang/
       calc.al        → math/calc.alc (cache)
 ```
 
-### 18.3 Cache Validation
+### 19.3 Cache Validation
 
 Cache validity is checked using three criteria:
 1. **Timestamp**: Source file must not be newer than cache
@@ -3444,7 +3724,7 @@ Cache validity is checked using three criteria:
 
 If any check fails, the cache is invalidated and the module is recompiled.
 
-### 18.4 Usage
+### 19.4 Usage
 
 **Enable caching (default)**:
 ```bash
@@ -3462,7 +3742,7 @@ If any check fails, the cache is invalidated and the module is recompiled.
 rm -f lang/**/*.alc
 ```
 
-### 18.5 Performance Impact
+### 19.5 Performance Impact
 
 - **First import**: Compiles module, saves cache (~100ms for large modules)
 - **Cached import**: Loads bytecode directly (~1-2ms, 50-100x speedup)
@@ -3470,7 +3750,7 @@ rm -f lang/**/*.alc
 
 ---
 
-## 19. 版本信息
+## 20. 版本信息
 
 - **语言版本**: 1.0
 - **文档日期**: 2026-05-20
