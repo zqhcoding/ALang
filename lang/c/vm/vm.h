@@ -88,19 +88,48 @@ struct Slot {
   } ext;
 };
 
+struct SlotHash {
+  size_t operator()(const Slot &s) const noexcept {
+    size_t h = static_cast<size_t>(s.type);
+    switch (s.type) {
+      case SlotBool:   h ^= std::hash<bool>{}(s.value.bool_); break;
+      case SlotInt:    h ^= std::hash<ssize_t>{}(s.value.int_); break;
+      case SlotFloat:  h ^= std::hash<double>{}(s.value.float_); break;
+      case SlotString: h ^= std::hash<std::string_view>{}(s.value.str_ ? s.value.str_ : ""); break;
+      case SlotObject: h ^= std::hash<const void *>{}(s.value.addr); break;
+      default: break;
+    }
+    return h;
+  }
+};
+
+struct SlotEqual {
+  bool operator()(const Slot &lhs, const Slot &rhs) const noexcept {
+    if (lhs.type != rhs.type) return false;
+    switch (lhs.type) {
+      case SlotBool:   return lhs.value.bool_ == rhs.value.bool_;
+      case SlotInt:    return lhs.value.int_ == rhs.value.int_;
+      case SlotFloat:  return lhs.value.float_ == rhs.value.float_;
+      case SlotString: return strcmp(lhs.value.str_ ? lhs.value.str_ : "", rhs.value.str_ ? rhs.value.str_ : "") == 0;
+      case SlotObject: return lhs.value.addr == rhs.value.addr;
+      default: return false;
+    }
+  }
+};
+
 // Array: contiguous storage for list elements (optimized vs hash table)
 struct Array {
-  std::vector<Slot> elements;  // Direct index access, no string conversion
+  std::vector<Slot> elements;
 };
 
-// Dict: hash table storage for dict entries (string keys, O(1) lookup)
+// Dict: hash table storage with heterogeneous Slot keys (preserves type)
 struct Dict {
-  std::unordered_map<std::string, Slot> entries;
+  std::unordered_map<Slot, Slot, SlotHash, SlotEqual> entries;
 };
 
-// Set: hash set storage for unique string members (O(1) membership)
+// Set: hash set with heterogeneous Slot members (preserves type)
 struct Set {
-  std::unordered_set<std::string> members;
+  std::unordered_set<Slot, SlotHash, SlotEqual> members;
 };
 
 // Object instance: stores attributes and reference to class definition

@@ -31,7 +31,7 @@ assert(s3.len == 2)
 s4 = {1, 2, 3}
 p = s4.pop()
 assert(s4.len == 2)
-assert(p.len > 0)  # popped element is a string
+assert(p == 1 || p == 2 || p == 3)
 
 # ===== clear =====
 s5 = {1, 2, 3}
@@ -44,6 +44,7 @@ s6 = {1, 2, 3}
 assert(s6.contains(1) == true)
 assert(s6.contains(99) == false)
 assert(s6.has(2) == true)
+assert(s6.has("2") == false)  # string "2" is different from int 2
 assert(s6.has("missing") == false)
 
 # ===== empty =====
@@ -103,7 +104,7 @@ s23 = {1, 2, 3}
 assert(s23.len == 3)
 
 # ===== map =====
-# set members are strings, so map receives string elements
+# set members preserve type, map receives original type elements
 function addPrefix(x) {
   return "item_" + x
 }
@@ -114,12 +115,21 @@ assert(s25.contains("item_1") == true)
 assert(s25.contains("item_2") == true)
 
 # ===== filter =====
-# set members are strings, filter receives string elements
-function startsWith1(x) {
-  return x[0] == "1"
+# filter receives original type (int), use numeric predicate
+function greaterThan5(x) {
+  return x > 5
 }
 s26 = {1, 2, 10, 3}
-s27 = s26.filter(startsWith1)
-assert(s27.len == 2)
-assert(s27.contains("1") == true)
-assert(s27.contains("10") == true)
+s27 = s26.filter(greaterThan5)
+assert(s27.len == 1)
+assert(s27.contains(10) == true)
+
+# filter with string members
+function startsWithH(x) {
+  return x[0] == "h"
+}
+s28 = {"hello", "world", "hi"}
+s29 = s28.filter(startsWithH)
+assert(s29.len == 2)
+assert(s29.contains("hello") == true)
+assert(s29.contains("hi") == true)

@@ -1436,25 +1436,14 @@ void VM::InstCallIntrin(ssize_t offset) {
         for (size_t i = 0; i < argsSize; ++i) {
           const auto &elemSlot = CurrentStack()[argStartIndex + i];
 
-          // Convert element to string (set members are always strings)
-          std::string memberStr;
-          if (elemSlot.type == SlotString) {
-            memberStr = elemSlot.value.str_ ? elemSlot.value.str_ : "";
-          } else if (elemSlot.type == SlotInt) {
-            memberStr = std::to_string(elemSlot.value.int_);
-          } else if (elemSlot.type == SlotFloat) {
-            std::stringstream ss;
-            ss << std::setprecision(std::numeric_limits<double>::max_digits10) << elemSlot.value.float_;
-            memberStr = ss.str();
-          } else if (elemSlot.type == SlotBool) {
-            memberStr = elemSlot.value.bool_ ? "true" : "false";
+          if (elemSlot.type == SlotInt || elemSlot.type == SlotFloat || elemSlot.type == SlotBool ||
+              elemSlot.type == SlotString || elemSlot.type == SlotObject) {
+            setData->members.insert(elemSlot);
           } else {
             CompileMessage(filename(), GetCurrentLineno(), 0,
-                           "error: set element must be string, int, float, or bool");
+                           "error: set element must be int, float, bool, string, or object");
             exit(EXIT_FAILURE);
           }
-
-          setData->members.insert(memberStr);
         }
       }
 
@@ -1482,25 +1471,14 @@ void VM::InstCallIntrin(ssize_t offset) {
           const auto &keySlot = CurrentStack()[argStartIndex + 2 * i];
           const auto &valSlot = CurrentStack()[argStartIndex + 2 * i + 1];
 
-          // Convert key to string (dict keys are always strings)
-          std::string keyStr;
-          if (keySlot.type == SlotString) {
-            keyStr = keySlot.value.str_ ? keySlot.value.str_ : "";
-          } else if (keySlot.type == SlotInt) {
-            keyStr = std::to_string(keySlot.value.int_);
-          } else if (keySlot.type == SlotFloat) {
-            std::stringstream ss;
-            ss << std::setprecision(std::numeric_limits<double>::max_digits10) << keySlot.value.float_;
-            keyStr = ss.str();
-          } else if (keySlot.type == SlotBool) {
-            keyStr = keySlot.value.bool_ ? "true" : "false";
+          if (keySlot.type == SlotInt || keySlot.type == SlotFloat || keySlot.type == SlotBool ||
+              keySlot.type == SlotString || keySlot.type == SlotObject) {
+            dictData->entries[keySlot] = valSlot;
           } else {
             CompileMessage(filename(), GetCurrentLineno(), 0,
-                           "error: dict key must be string, int, float, or bool");
+                           "error: dict key must be int, float, bool, string, or object");
             exit(EXIT_FAILURE);
           }
-
-          dictData->entries[keyStr] = valSlot;
         }
       }
 
@@ -2380,37 +2358,21 @@ void VM::InstLoadSubscript(ssize_t offset) {
     return;
   }
 
-  // Dict subscript access: d[key] where key can be string, int, float, or bool
+  // Dict subscript access: d[key] where key can be any hashable type
   if (entitySlot.type == SlotObject) {
     Object *obj = static_cast<Object *>(entitySlot.value.addr);
     if (obj->dictData != nullptr) {
       Dict *dict = obj->dictData;
-      // Convert key slot to string
-      std::string keyStr;
-      if (indexSlot.type == SlotString) {
-        keyStr = indexSlot.value.str_ ? indexSlot.value.str_ : "";
-      } else if (indexSlot.type == SlotInt) {
-        keyStr = std::to_string(indexSlot.value.int_);
-      } else if (indexSlot.type == SlotFloat) {
-        std::stringstream ss;
-        ss << std::setprecision(std::numeric_limits<double>::max_digits10) << indexSlot.value.float_;
-        keyStr = ss.str();
-      } else if (indexSlot.type == SlotBool) {
-        keyStr = indexSlot.value.bool_ ? "true" : "false";
-      } else {
-        CompileMessage(filename(), GetCurrentLineno(), 0,
-                       "error: dict key must be string, int, float, or bool, got: " + std::string(GetSlotTypeStr(indexSlot)));
-        exit(EXIT_FAILURE);
-      }
-      auto iter = dict->entries.find(keyStr);
+      auto iter = dict->entries.find(indexSlot);
       if (iter == dict->entries.end()) {
-        CompileMessage(filename(), GetCurrentLineno(), 0, "error: dict key not found: " + keyStr);
+        CompileMessage(filename(), GetCurrentLineno(), 0,
+                       "error: dict key not found: " + ToString(indexSlot));
         exit(EXIT_FAILURE);
       }
       CurrentStack().pop_back();  // pop index
       CurrentStack().pop_back();  // pop entity
       CurrentStack().emplace_back(iter->second);
-      LOG_OUT << "Loaded dict subscript: d[" << keyStr << "] = " << ToString(iter->second);
+      LOG_OUT << "Loaded dict subscript: d[" << ToString(indexSlot) << "] = " << ToString(iter->second);
       return;
     }
   }
@@ -2487,29 +2449,11 @@ void VM::InstStoreSubscript(ssize_t offset) {
   // Dict subscript store: d[key] = value
   if (obj->dictData != nullptr) {
     Dict *dict = obj->dictData;
-    // Convert key to string
-    std::string keyStr;
-    if (indexSlot.type == SlotString) {
-      keyStr = indexSlot.value.str_ ? indexSlot.value.str_ : "";
-    } else if (indexSlot.type == SlotInt) {
-      keyStr = std::to_string(indexSlot.value.int_);
-    } else if (indexSlot.type == SlotFloat) {
-      std::stringstream ss;
-      ss << std::setprecision(std::numeric_limits<double>::max_digits10) << indexSlot.value.float_;
-      keyStr = ss.str();
-    } else if (indexSlot.type == SlotBool) {
-      keyStr = indexSlot.value.bool_ ? "true" : "false";
-    } else {
-      CompileMessage(filename(), GetCurrentLineno(), 0,
-                     "error: dict key must be string, int, float, or bool for store, got: " +
-                       std::string(GetSlotTypeStr(indexSlot)));
-      exit(EXIT_FAILURE);
-    }
-    dict->entries[keyStr] = valueSlot;
+    dict->entries[indexSlot] = valueSlot;
     CurrentStack().pop_back();  // pop index/key
     CurrentStack().pop_back();  // pop array/dict entity
     CurrentStack().pop_back();  // pop value
-    LOG_OUT << "Stored dict subscript: d[" << keyStr << "] = " << ToString(valueSlot);
+    LOG_OUT << "Stored dict subscript: d[" << ToString(indexSlot) << "] = " << ToString(valueSlot);
     return;
   }
 
@@ -3504,17 +3448,6 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const std:
   auto &entries = dictObj->dictData->entries;
   Slot result;
 
-  // Helper: convert a Slot to a string key
-  auto slotToKeyStr = [](const Slot &s) -> std::string {
-    if (s.type == SlotString) return s.value.str_ ? s.value.str_ : "";
-    if (s.type == SlotInt) return std::to_string(s.value.int_);
-    if (s.type == SlotBool) return s.value.bool_ ? "true" : "false";
-    // Float keys use full precision
-    std::stringstream ss;
-    ss << std::setprecision(std::numeric_limits<double>::max_digits10) << s.value.float_;
-    return ss.str();
-  };
-
   // === In-place mutations (return self for chaining) ===
 
   if (method == "put" || method == "insert") {
@@ -3522,8 +3455,7 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const std:
       CompileMessage(filename(), GetCurrentLineno(), 0, "error: dict.put() requires key and value arguments");
       exit(EXIT_FAILURE);
     }
-    std::string key = slotToKeyStr(args[0]);
-    entries[key] = args[1];
+    entries[args[0]] = args[1];
     result.type = SlotObject;
     result.value.addr = dictObj;
   } else if (method == "pop") {
@@ -3531,13 +3463,12 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const std:
       CompileMessage(filename(), GetCurrentLineno(), 0, "error: dict.pop() requires a key argument");
       exit(EXIT_FAILURE);
     }
-    std::string key = slotToKeyStr(args[0]);
-    auto iter = entries.find(key);
+    auto iter = entries.find(args[0]);
     if (iter == entries.end()) {
       if (args.size() >= 2) {
         result = args[1];  // default value
       } else {
-        CompileMessage(filename(), GetCurrentLineno(), 0, "error: dict.pop() key not found: " + key);
+        CompileMessage(filename(), GetCurrentLineno(), 0, "error: dict.pop() key not found: " + ToString(args[0]));
         exit(EXIT_FAILURE);
       }
     } else {
@@ -3549,8 +3480,7 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const std:
       CompileMessage(filename(), GetCurrentLineno(), 0, "error: dict.remove() requires a key argument");
       exit(EXIT_FAILURE);
     }
-    std::string key = slotToKeyStr(args[0]);
-    entries.erase(key);
+    entries.erase(args[0]);
     result.type = SlotObject;
     result.value.addr = dictObj;
   } else if (method == "clear") {
@@ -3580,16 +3510,14 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const std:
       CompileMessage(filename(), GetCurrentLineno(), 0, "error: dict.contains() requires a key argument");
       exit(EXIT_FAILURE);
     }
-    std::string key = slotToKeyStr(args[0]);
     result.type = SlotBool;
-    result.value.bool_ = entries.find(key) != entries.end();
+    result.value.bool_ = entries.find(args[0]) != entries.end();
   } else if (method == "get") {
     if (args.empty()) {
       CompileMessage(filename(), GetCurrentLineno(), 0, "error: dict.get() requires a key argument");
       exit(EXIT_FAILURE);
     }
-    std::string key = slotToKeyStr(args[0]);
-    auto iter = entries.find(key);
+    auto iter = entries.find(args[0]);
     if (iter != entries.end()) {
       result = iter->second;
     } else if (args.size() >= 2) {
@@ -3603,10 +3531,7 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const std:
     listObj->arrayData = arrData;
     arrData->elements.reserve(entries.size());
     for (auto &kv : entries) {
-      Slot keySlot;
-      keySlot.type = SlotString;
-      keySlot.value.str_ = stringPool().Intern(kv.first);
-      arrData->elements.emplace_back(keySlot);
+      arrData->elements.emplace_back(kv.first);
     }
     result.type = SlotObject;
     result.value.addr = listObj;
@@ -3626,14 +3551,10 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const std:
     listObj->arrayData = arrData;
     arrData->elements.reserve(entries.size());
     for (auto &kv : entries) {
-      // Create a 2-element list for each pair
       Object *pairObj = objectPool_.NewObject("list", 0);
       Array *pairArr = objectPool_.NewArray();
       pairObj->arrayData = pairArr;
-      Slot keySlot;
-      keySlot.type = SlotString;
-      keySlot.value.str_ = stringPool().Intern(kv.first);
-      pairArr->elements.emplace_back(keySlot);
+      pairArr->elements.emplace_back(kv.first);
       pairArr->elements.emplace_back(kv.second);
       Slot pairSlot;
       pairSlot.type = SlotObject;
@@ -3652,7 +3573,7 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const std:
     Object *newObj = objectPool_.NewObject("dict", 0);
     Dict *newDict = objectPool_.NewDict();
     newObj->dictData = newDict;
-    newDict->entries = entries;  // shallow copy via unordered_map copy
+    newDict->entries = entries;
     result.type = SlotObject;
     result.value.addr = newObj;
   } else if (method == "map") {
@@ -3669,10 +3590,7 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const std:
     newObj->dictData = newDict;
 
     for (auto &kv : entries) {
-      Slot keySlot;
-      keySlot.type = SlotString;
-      keySlot.value.str_ = stringPool().Intern(kv.first);
-      std::vector<Slot> callArgs = {keySlot, kv.second};
+      std::vector<Slot> callArgs = {kv.first, kv.second};
       Slot mapped = CallFunctionAndReturn(funcCodeIndex, funcModule, funcClosure, callArgs);
       newDict->entries[kv.first] = std::move(mapped);
     }
@@ -3692,10 +3610,7 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const std:
     newObj->dictData = newDict;
 
     for (auto &kv : entries) {
-      Slot keySlot;
-      keySlot.type = SlotString;
-      keySlot.value.str_ = stringPool().Intern(kv.first);
-      std::vector<Slot> callArgs = {keySlot, kv.second};
+      std::vector<Slot> callArgs = {kv.first, kv.second};
       Slot filtered = CallFunctionAndReturn(funcCodeIndex, funcModule, funcClosure, callArgs);
       if (filtered.type == SlotBool && filtered.value.bool_) {
         newDict->entries[kv.first] = kv.second;
@@ -3727,10 +3642,7 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const std:
     auto iter = entries.begin();
     if (skipFirst) ++iter;
     for (; iter != entries.end(); ++iter) {
-      Slot keySlot;
-      keySlot.type = SlotString;
-      keySlot.value.str_ = stringPool().Intern(iter->first);
-      std::vector<Slot> callArgs = {accumulator, keySlot, iter->second};
+      std::vector<Slot> callArgs = {accumulator, iter->first, iter->second};
       accumulator = CallFunctionAndReturn(funcCodeIndex, funcModule, funcClosure, callArgs);
     }
     result = std::move(accumulator);
@@ -3751,10 +3663,9 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const std:
     newObj->dictData = newDict;
 
     for (auto &keySlot : keysObj->arrayData->elements) {
-      std::string keyStr = slotToKeyStr(keySlot);
-      auto iter = entries.find(keyStr);
+      auto iter = entries.find(keySlot);
       if (iter != entries.end()) {
-        newDict->entries[keyStr] = iter->second;
+        newDict->entries[keySlot] = iter->second;
       }
     }
     result.type = SlotObject;
@@ -3772,7 +3683,7 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const std:
     size_t i = 0;
     for (auto &kv : entries) {
       if (i > 0) joined += sep;
-      joined += kv.first;
+      joined += ToString(kv.first);
       ++i;
     }
     result.type = SlotString;
@@ -3782,9 +3693,8 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const std:
     size_t i = 0;
     for (auto &kv : entries) {
       if (i > 0) dictStr += ", ";
-      dictStr += kv.first;
+      AppendSlotStr(kv.first, dictStr);
       dictStr += ": ";
-      std::stringstream valSs;
       AppendSlotStr(kv.second, dictStr);
       ++i;
     }
@@ -3803,16 +3713,6 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const std::v
   auto &members = setObj->setData->members;
   Slot result;
 
-  // Helper: convert a Slot to a string member
-  auto slotToMemberStr = [](const Slot &s) -> std::string {
-    if (s.type == SlotString) return s.value.str_ ? s.value.str_ : "";
-    if (s.type == SlotInt) return std::to_string(s.value.int_);
-    if (s.type == SlotBool) return s.value.bool_ ? "true" : "false";
-    std::stringstream ss;
-    ss << std::setprecision(std::numeric_limits<double>::max_digits10) << s.value.float_;
-    return ss.str();
-  };
-
   // === In-place mutations (return self) ===
 
   if (method == "add") {
@@ -3820,8 +3720,7 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const std::v
       CompileMessage(filename(), GetCurrentLineno(), 0, "error: set.add() requires an element argument");
       exit(EXIT_FAILURE);
     }
-    std::string elem = slotToMemberStr(args[0]);
-    members.insert(elem);
+    members.insert(args[0]);
     result.type = SlotObject;
     result.value.addr = setObj;
   } else if (method == "remove") {
@@ -3829,8 +3728,7 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const std::v
       CompileMessage(filename(), GetCurrentLineno(), 0, "error: set.remove() requires an element argument");
       exit(EXIT_FAILURE);
     }
-    std::string elem = slotToMemberStr(args[0]);
-    members.erase(elem);
+    members.erase(args[0]);
     result.type = SlotObject;
     result.value.addr = setObj;
   } else if (method == "pop") {
@@ -3839,11 +3737,8 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const std::v
       exit(EXIT_FAILURE);
     }
     auto it = members.begin();
-    Slot popSlot;
-    popSlot.type = SlotString;
-    popSlot.value.str_ = stringPool().Intern(*it);
+    result = *it;
     members.erase(it);
-    result = popSlot;
   } else if (method == "clear") {
     members.clear();
     result.type = SlotObject;
@@ -3856,9 +3751,8 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const std::v
       CompileMessage(filename(), GetCurrentLineno(), 0, "error: set.contains() requires an element argument");
       exit(EXIT_FAILURE);
     }
-    std::string elem = slotToMemberStr(args[0]);
     result.type = SlotBool;
-    result.value.bool_ = members.find(elem) != members.end();
+    result.value.bool_ = members.find(args[0]) != members.end();
   } else if (method == "empty") {
     result.type = SlotBool;
     result.value.bool_ = members.empty();
@@ -3869,7 +3763,7 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const std::v
     Object *newObj = objectPool_.NewObject("set", 0);
     Set *newSet = objectPool_.NewSet();
     newObj->setData = newSet;
-    newSet->members = members;  // copy via unordered_set copy constructor
+    newSet->members = members;
     result.type = SlotObject;
     result.value.addr = newObj;
   } else if (method == "union") {
@@ -3937,10 +3831,7 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const std::v
     listObj->arrayData = arrData;
     arrData->elements.reserve(members.size());
     for (auto &m : members) {
-      Slot slot;
-      slot.type = SlotString;
-      slot.value.str_ = stringPool().Intern(m);
-      arrData->elements.emplace_back(slot);
+      arrData->elements.emplace_back(m);
     }
     result.type = SlotObject;
     result.value.addr = listObj;
@@ -3958,13 +3849,9 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const std::v
     newObj->setData = newSet;
 
     for (auto &m : members) {
-      Slot elemSlot;
-      elemSlot.type = SlotString;
-      elemSlot.value.str_ = stringPool().Intern(m);
-      std::vector<Slot> callArgs = {elemSlot};
+      std::vector<Slot> callArgs = {m};
       Slot mapped = CallFunctionAndReturn(funcCodeIndex, funcModule, funcClosure, callArgs);
-      std::string mappedStr = slotToMemberStr(mapped);
-      newSet->members.insert(mappedStr);
+      newSet->members.insert(mapped);
     }
     result.type = SlotObject;
     result.value.addr = newObj;
@@ -3982,10 +3869,7 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const std::v
     newObj->setData = newSet;
 
     for (auto &m : members) {
-      Slot elemSlot;
-      elemSlot.type = SlotString;
-      elemSlot.value.str_ = stringPool().Intern(m);
-      std::vector<Slot> callArgs = {elemSlot};
+      std::vector<Slot> callArgs = {m};
       Slot filtered = CallFunctionAndReturn(funcCodeIndex, funcModule, funcClosure, callArgs);
       if (filtered.type == SlotBool && filtered.value.bool_) {
         newSet->members.insert(m);
@@ -4006,7 +3890,7 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const std::v
     size_t i = 0;
     for (auto &m : members) {
       if (i > 0) joined += sep;
-      joined += m;
+      joined += ToString(m);
       ++i;
     }
     result.type = SlotString;
@@ -4016,7 +3900,7 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const std::v
     size_t i = 0;
     for (auto &m : members) {
       if (i > 0) setStr += ", ";
-      setStr += m;
+      AppendSlotStr(m, setStr);
       ++i;
     }
     setStr += "}";
