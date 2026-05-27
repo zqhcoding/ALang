@@ -118,22 +118,60 @@ const std::vector<Token> &Lexer::Tokens() {
 void Lexer::ExpandFString(const Token &fstrToken) {
   // Expand f-string into: str1 + expr1 + str2 + expr2 + ...
   // Example: %"Hello {name}, age={age}" -> "Hello " + name + ", age=" + age
+  // Supports {{ -> literal {, }} -> literal }
 
   const std::string &content = fstrToken.name;
   size_t pos = 0;
   size_t len = content.length();
-  bool needPlus = false;  // Need + operator before next token
+  bool needPlus = false;
+
+  // Accumulates text content between interpolation expressions.
+  std::string textBuf;
+
+  auto flushText = [&]() {
+    if (textBuf.empty()) return;
+    textBuf = UnescapeString(textBuf);
+    if (needPlus) {
+      Token plusToken = TraverseOpTable("+");
+      plusToken.lineStart = fstrToken.lineStart;
+      plusToken.lineEnd = fstrToken.lineEnd;
+      plusToken.columnStart = fstrToken.columnStart;
+      plusToken.columnEnd = fstrToken.columnEnd;
+      tokens_.emplace_back(std::move(plusToken));
+    }
+    Token textToken;
+    textToken.type = TokenType_Literal;
+    textToken.data.lt = LiteralId_str;
+    textToken.name = textBuf;
+    textToken.lineStart = fstrToken.lineStart;
+    textToken.lineEnd = fstrToken.lineEnd;
+    textToken.columnStart = fstrToken.columnStart;
+    textToken.columnEnd = fstrToken.columnEnd;
+    tokens_.emplace_back(std::move(textToken));
+    textBuf.clear();
+    needPlus = true;
+  };
 
   while (pos < len) {
-    // Find next { or end
-    size_t brace_pos = content.find('{', pos);
+    char c = content[pos];
 
-    if (brace_pos == std::string::npos) {
-      // No more expressions, just text
-      if (pos < len) {
-        std::string text = content.substr(pos);
-        text = UnescapeString(text);  // Unescape the text part
-        // Add + operator if needed
+    if (c == '{') {
+      if (pos + 1 < len && content[pos + 1] == '{') {
+        // Escaped brace: {{ -> literal {
+        textBuf += '{';
+        pos += 2;
+        continue;
+      }
+      // Start of interpolation expression.
+      flushText();
+      size_t endBrace = content.find('}', pos + 1);
+      if (endBrace == std::string::npos) {
+        CompileMessage(filename_, fstrToken.lineStart, fstrToken.columnStart,
+                       "error: unmatched '{' in f-string");
+        exit(EXIT_FAILURE);
+      }
+      std::string expr = content.substr(pos + 1, endBrace - pos - 1);
+      if (!expr.empty()) {
         if (needPlus) {
           Token plusToken = TraverseOpTable("+");
           plusToken.lineStart = fstrToken.lineStart;
@@ -142,88 +180,34 @@ void Lexer::ExpandFString(const Token &fstrToken) {
           plusToken.columnEnd = fstrToken.columnEnd;
           tokens_.emplace_back(std::move(plusToken));
         }
-        // Add string literal token
-        Token textToken;
-        textToken.type = TokenType_Literal;
-        textToken.data.lt = LiteralId_str;
-        textToken.start = content.c_str() + pos;
-        textToken.len = text.length();
-        textToken.name = text;
-        textToken.lineStart = fstrToken.lineStart;
-        textToken.lineEnd = fstrToken.lineEnd;
-        textToken.columnStart = fstrToken.columnStart;
-        textToken.columnEnd = fstrToken.columnEnd;
-        tokens_.emplace_back(std::move(textToken));
+        expr = "fstr(" + UnescapeFStringExpressionQuotes(expr) + ")";
+        Lexer exprLexer(expr.c_str());
+        for (const Token &t : exprLexer.Tokens()) {
+          tokens_.emplace_back(t);
+        }
         needPlus = true;
       }
-      break;
-    }
+      pos = endBrace + 1;
 
-    // Add text before { if any
-    if (brace_pos > pos) {
-      std::string text = content.substr(pos, brace_pos - pos);
-      text = UnescapeString(text);  // Unescape the text part
-      // Add + operator if needed
-      if (needPlus) {
-        Token plusToken = TraverseOpTable("+");
-        plusToken.lineStart = fstrToken.lineStart;
-        plusToken.lineEnd = fstrToken.lineEnd;
-        plusToken.columnStart = fstrToken.columnStart;
-        plusToken.columnEnd = fstrToken.columnEnd;
-        tokens_.emplace_back(std::move(plusToken));
+    } else if (c == '}') {
+      if (pos + 1 < len && content[pos + 1] == '}') {
+        // Escaped brace: }} -> literal }
+        textBuf += '}';
+        pos += 2;
+        continue;
       }
-      // Add string literal token
-      Token textToken;
-      textToken.type = TokenType_Literal;
-      textToken.data.lt = LiteralId_str;
-      textToken.start = content.c_str() + pos;
-      textToken.len = text.length();
-      textToken.name = text;
-      textToken.lineStart = fstrToken.lineStart;
-      textToken.lineEnd = fstrToken.lineEnd;
-      textToken.columnStart = fstrToken.columnStart;
-      textToken.columnEnd = fstrToken.columnEnd;
-      tokens_.emplace_back(std::move(textToken));
-      needPlus = true;
-    }
-
-    // Find matching }
-    size_t end_brace = content.find('}', brace_pos);
-    if (end_brace == std::string::npos) {
-      // Unmatched brace - error
-      CompileMessage(filename_, fstrToken.lineStart, fstrToken.columnStart, "error: unmatched '{' in f-string");
+      // Single } in f-string text -> error
+      CompileMessage(filename_, fstrToken.lineStart, fstrToken.columnStart,
+                     "error: unexpected '}' in f-string");
       exit(EXIT_FAILURE);
+
+    } else {
+      textBuf += c;
+      ++pos;
     }
-
-    // Parse expression inside {}
-    std::string expr_str = content.substr(brace_pos + 1, end_brace - brace_pos - 1);
-    if (!expr_str.empty()) {
-      // Add + operator if needed
-      if (needPlus) {
-        Token plusToken = TraverseOpTable("+");
-        plusToken.lineStart = fstrToken.lineStart;
-        plusToken.lineEnd = fstrToken.lineEnd;
-        plusToken.columnStart = fstrToken.columnStart;
-        plusToken.columnEnd = fstrToken.columnEnd;
-        tokens_.emplace_back(std::move(plusToken));
-      }
-
-      // Create a temporary lexer to tokenize the expression.
-      // Wrapping with fstr() stringifies the interpolation and preserves expression precedence.
-      expr_str = "fstr(" + UnescapeFStringExpressionQuotes(expr_str) + ")";
-      Lexer exprLexer(expr_str.c_str());
-      const std::vector<Token> &exprTokens = exprLexer.Tokens();
-
-      // Add expression tokens directly.
-      for (const Token &t : exprTokens) {
-        tokens_.emplace_back(t);
-      }
-
-      needPlus = true;
-    }
-
-    pos = end_brace + 1;
   }
+
+  flushText();
 }
 
 // If block end, return true.
@@ -419,6 +403,12 @@ Token Lexer::GetLiteral() {
     return tok;
   }
   // String across multiple lines.
+  // Detect f-string by checking if the source started with %" / %' / f" / f'
+  bool isFString = false;
+  if (!line_.empty() && column_ < line_.length()) {
+    const char *src = line_.c_str() + column_;
+    isFString = ((src[0] == '%' || src[0] == 'f') && (src[1] == '"' || src[1] == '\''));
+  }
   int lineno = lineno_;
   int column = column_;
   for (EVER) {
@@ -436,10 +426,10 @@ Token Lexer::GetLiteral() {
       auto len = column - line_.c_str();  // No ' or ".
       tok.name.append(line_.c_str(), len);
       tok.type = TokenType_Literal;
-      tok.data.lt = LiteralId_str;
+      tok.data.lt = isFString ? LiteralId_fstr : LiteralId_str;
       tok.lineEnd = lineno_;
       tok.columnEnd = column - line_.c_str();
-      column_ += len + 1;  // With ' or ".
+      column_ += len + 1;  // With closing ' or ".
       return tok;
     } else {
       tok.name.append(1, '\n');

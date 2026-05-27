@@ -218,6 +218,16 @@ Token FindLiteral(const char *start) {
     token.name.assign(strStart, strLen);
     return token;
   }
+  // F-string across multiple lines
+  if (startFStr != '\0') {
+    Token token{.type = TokenType_ContinuousString};
+    token.data.str = &startFStr;
+    const auto strStart = start + 2;  // Skip prefix and opening quote
+    token.start = strStart;
+    token.len = strlen(strStart);
+    token.name.assign(strStart);
+    return token;
+  }
   // String wrapped by ' or "
   static char startStr;
   startStr = '\0';

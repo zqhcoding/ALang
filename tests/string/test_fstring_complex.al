@@ -312,6 +312,72 @@ function test_backward_compat_f() {
   }
 }
 
+function test_multiline_fstring() {
+  <: "\nTest multi-line f-string:\n"
+
+  x = 42
+  str = %"value=
+{x}"
+  <: %"  \"{str}\"\n"
+
+  assert(str == "value=\n42")
+  if str == "value=\n42" {
+    <: "  PASS: multi-line f-string\n"
+  }
+}
+
+function test_escaped_braces() {
+  <: "\nTest escaped braces {{ }}:\n"
+
+  str1 = %"literal {{ brace"
+  <: %"  \"{str1}\"\n"
+  assert(str1 == "literal { brace")
+  if str1 == "literal { brace" {
+    <: "  PASS: escaped {{\n"
+  }
+
+  str2 = %"literal }} brace"
+  <: %"  \"{str2}\"\n"
+  assert(str2 == "literal } brace")
+  if str2 == "literal } brace" {
+    <: "  PASS: escaped }}\n"
+  }
+
+  str3 = %"{{hello}}"
+  <: %"  \"{str3}\"\n"
+  assert(str3 == "{hello}")
+  if str3 == "{hello}" {
+    <: "  PASS: both braces escaped\n"
+  }
+}
+
+function test_escaped_braces_with_interp() {
+  <: "\nTest escaped braces with interpolation:\n"
+
+  x = 42
+  str = %"{{x = {x}}}"
+  <: %"  \"{str}\"\n"
+
+  assert(str == "{x = 42}")
+  if str == "{x = 42}" {
+    <: "  PASS: braces around interpolation\n"
+  }
+}
+
+function test_mixed_escape_and_interp() {
+  <: "\nTest mixed escape and interpolation:\n"
+
+  a = 1
+  b = 2
+  str = %"{{{a}}} + {{{b}}} = {{{a + b}}}"
+  <: %"  \"{str}\"\n"
+
+  assert(str == "{1} + {2} = {3}")
+  if str == "{1} + {2} = {3}" {
+    <: "  PASS: mixed escape and interp\n"
+  }
+}
+
 <: "=== Complex F-String Tests ===\n"
 test_array_subscript_fstring()
 test_nested_array_fstring()
@@ -335,4 +401,8 @@ test_modulo_before_fstring()
 test_class_method_in_fstring()
 test_complex_long_expression()
 test_backward_compat_f()
+test_multiline_fstring()
+test_escaped_braces()
+test_escaped_braces_with_interp()
+test_mixed_escape_and_interp()
 <: "\n=== All Tests Completed ===\n"
