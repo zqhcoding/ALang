@@ -522,8 +522,9 @@ void VM::InstLoadGlobal(ssize_t offset) {
   const auto &name = GlobalSyms()[offset];
   LOG_OUT << "offset: " << offset << "/" << GlobalVars().size() << ", name: " << name;
   if (offset >= static_cast<ssize_t>(GlobalVars().size())) {
-    CompileMessage(LineString(), "error: global variable index " + std::to_string(offset) +
-                                   " out of bounds (vars size=" + std::to_string(GlobalVars().size()) + ")");
+    CompileMessage(LineString(),
+                   "error: global variable index " + std::to_string(offset) +
+                     " out of bounds (vars size=" + std::to_string(GlobalVars().size()) + ")");
     exit(EXIT_FAILURE);
   }
   auto *slot = &GlobalVars()[offset];
@@ -562,7 +563,7 @@ void VM::InstStoreGlobal(ssize_t offset) {
   }
   if (offset < 0 || static_cast<size_t>(offset) >= GlobalSyms().size()) {
     CompileMessage(LineString(), "error: global symbol pool index " + std::to_string(offset) +
-                                   " out of bounds (size=" + std::to_string(GlobalSyms().size()) + ")");
+                                    " out of bounds (size=" + std::to_string(GlobalSyms().size()) + ")");
     exit(EXIT_FAILURE);
   }
   const auto &name = GlobalSyms()[offset];
@@ -573,6 +574,11 @@ void VM::InstStoreGlobal(ssize_t offset) {
   }
   if (offset >= static_cast<ssize_t>(GlobalVars().size())) {
     GlobalVars().resize(offset + 1, Slot{.type = SlotInvalid});
+  }
+  // Re-intern string values in VM's persistent string pool to ensure pointer
+  // stability — eval compiler's string pool is freed after EvalString returns.
+  if (CurrentStack().back().type == SlotString && CurrentStack().back().value.str_ != nullptr) {
+    CurrentStack().back().value.str_ = stringPool().Intern(CurrentStack().back().value.str_);
   }
   GlobalVars()[offset] = std::move(CurrentStack().back());
   CurrentStack().pop_back();
@@ -1089,7 +1095,9 @@ void VM::InstCallDirect(ssize_t offset) {
       return;
     }
 
+    Object *callerModuleObject = frame_->moduleObject;
     frame_ = PushFrame(codeIndex);
+    frame_->moduleObject = callerModuleObject;
     for (size_t i = 0; i < argsSize; ++i) {
       frame_->vars[i] = std::move(callerStack[argStartIndex + i]);
     }
@@ -1097,7 +1105,7 @@ void VM::InstCallDirect(ssize_t offset) {
     AnchorIP();
     return;
   }
-  CallCode(codeIndex, argsSize, nullptr, nullptr);
+  CallCode(codeIndex, argsSize, frame_->moduleObject, nullptr);
 }
 
 void VM::InstCallDirectLocalConstSub(ssize_t offset) {
@@ -1155,7 +1163,9 @@ void VM::InstCallDirectLocalConstSub(ssize_t offset) {
     return;
   }
 
+  Object *callerModuleObject = frame_->moduleObject;
   frame_ = PushFrame(codeIndex);
+  frame_->moduleObject = callerModuleObject;
   frame_->vars[0] = arg;
   AnchorIP();
 }

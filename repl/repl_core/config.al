@@ -5,7 +5,7 @@ REPL_VERSION = "0.1.0"
 REPL_NAME = "A-Lang REPL"
 
 # Prompt strings
-REPL_PROMPT = "alang> "
+REPL_PROMPT = "ΛL > "
 REPL_CONTINUE_PROMPT = "  ...> "
 
 # Welcome message

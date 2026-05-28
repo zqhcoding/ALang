@@ -5,7 +5,7 @@ import config as cfg
 import ../repl_utils/array_utils as arr_utils
 
 function is_repl_command(input) {
-    commands = ["/help", "/quit", "/history", "/clear", "/version", "/about",
+    commands = ["/", "/help", "/quit", "/history", "/clear", "/version", "/about",
                 "/specials", "/status", "/h", "/q", "/hi", "/c", "/v", "/a", "/s", "/st"]
     return arr_utils.array_contains(commands, input)
 }
@@ -27,6 +27,10 @@ function handle_version() {
 }
 
 function handle_command(cmd) {
+    if cmd == "/" {
+        handle_help()
+        return "continue"
+    }
     if cmd == "/help" {
         handle_help()
         return "continue"

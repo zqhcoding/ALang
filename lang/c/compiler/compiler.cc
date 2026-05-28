@@ -1909,6 +1909,24 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
              inst.inst == Inst_DefineModule || inst.inst == Inst_EnterBlock) &&
             inst.offset >= 0 && inst.offset < static_cast<ssize_t>(codeRemap.size())) {
           inst.offset = static_cast<ssize_t>(codeRemap[inst.offset]);
+        } else if (inst.inst == Inst_CallDirect) {
+          uint64_t packed = static_cast<uint64_t>(inst.offset);
+          size_t codeIdx = static_cast<size_t>(packed >> 32);
+          if (codeIdx < codeRemap.size()) {
+            size_t argsSize = static_cast<size_t>(packed & 0xFFFFFFFFULL);
+            inst.offset = static_cast<ssize_t>(
+                (static_cast<uint64_t>(codeRemap[codeIdx]) << 32) | static_cast<uint64_t>(argsSize));
+          }
+        } else if (inst.inst == Inst_CallDirectLocalConstSub) {
+          uint64_t packed = static_cast<uint64_t>(inst.offset);
+          size_t codeIdx = static_cast<size_t>(packed >> 32);
+          if (codeIdx < codeRemap.size()) {
+            size_t localIdx = static_cast<size_t>((packed >> 16) & 0xFFFFULL);
+            size_t constIdx = static_cast<size_t>(packed & 0xFFFFULL);
+            inst.offset = static_cast<ssize_t>(
+                (static_cast<uint64_t>(codeRemap[codeIdx]) << 32) |
+                (static_cast<uint64_t>(localIdx) << 16) | static_cast<uint64_t>(constIdx));
+          }
         }
       }
       dst.argNames = src.argNames;

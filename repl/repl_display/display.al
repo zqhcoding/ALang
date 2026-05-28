@@ -19,7 +19,10 @@ function display_exit() {
 }
 
 function display_result(value) {
-    <: %"=> {value}\n"
+    value_str = %"{value}"
+    if value_str != "void" {
+        <: %"=> {value}\n"
+    }
 }
 
 function display_result_typed(value) {
