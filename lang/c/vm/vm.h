@@ -689,8 +689,7 @@ class VM {
       auto lhsVal = lhs.value.int_;                                                                                  \
       auto rhsVal = rhs.value.int_;                                                                                  \
       if (rhsVal == 0 && strcmp(#OpSymbol, "/") == 0) {                                                              \
-        CompileMessage(LineString(), "error: should not div 0");                                                     \
-        exit(EXIT_FAILURE);                                                                                          \
+        throw ALangException("division by zero", GetCurrentLineno());                                                      \
       }                                                                                                              \
       auto res = lhsVal OpSymbol rhsVal;                                                                             \
       Slot slot;                                                                                                     \
@@ -702,8 +701,7 @@ class VM {
       auto lhsVal = lhs.value.float_;                                                                                \
       auto rhsVal = rhs.value.float_;                                                                                \
       if (rhsVal == 0.0 && strcmp(#OpSymbol, "/") == 0) {                                                            \
-        CompileMessage(LineString(), "error: should not div 0");                                                     \
-        exit(EXIT_FAILURE);                                                                                          \
+        throw ALangException("division by zero", GetCurrentLineno());                                                      \
       }                                                                                                              \
       auto res = lhsVal OpSymbol rhsVal;                                                                             \
       Slot slot;                                                                                                     \
@@ -715,8 +713,7 @@ class VM {
       auto lhsVal = lhs.value.int_;                                                                                  \
       auto rhsVal = rhs.value.float_;                                                                                \
       if (rhsVal == 0.0 && strcmp(#OpSymbol, "/") == 0) {                                                            \
-        CompileMessage(LineString(), "error: should not div 0");                                                     \
-        exit(EXIT_FAILURE);                                                                                          \
+        throw ALangException("division by zero", GetCurrentLineno());                                                      \
       }                                                                                                              \
       auto res = ((double)lhsVal)OpSymbol rhsVal;                                                                    \
       Slot slot;                                                                                                     \
@@ -728,8 +725,7 @@ class VM {
       auto lhsVal = lhs.value.float_;                                                                                \
       auto rhsVal = rhs.value.int_;                                                                                  \
       if (rhsVal == 0 && strcmp(#OpSymbol, "/") == 0) {                                                              \
-        CompileMessage(LineString(), "error: should not div 0");                                                     \
-        exit(EXIT_FAILURE);                                                                                          \
+        throw ALangException("division by zero", GetCurrentLineno());                                                      \
       }                                                                                                              \
       auto res = lhsVal OpSymbol((double)rhsVal);                                                                    \
       Slot slot;                                                                                                     \
@@ -739,8 +735,7 @@ class VM {
       CurrentStack().emplace_back(std::move(slot));                                                                  \
     } else if (lhs.type == SlotString || rhs.type == SlotString) {                                                   \
       if (strcmp(#OpSymbol, "+") != 0) {                                                                             \
-        CompileMessage(LineString(), "error: only support '+' for string operation.");                               \
-        exit(EXIT_FAILURE);                                                                                          \
+        throw ALangException("only support '+' for string operation", GetCurrentLineno());                                 \
       }                                                                                                              \
       std::string result;                                                                                            \
       result.reserve(GetSlotStrLen(lhs) + GetSlotStrLen(rhs));                                                       \
@@ -753,11 +748,8 @@ class VM {
       LOG_OUT << "result: " << ToString(lhs) << ' ' << #OpSymbol << ' ' << ToString(rhs) << " = " << ToString(slot); \
       CurrentStack().emplace_back(std::move(slot));                                                                  \
     } else {                                                                                                         \
-      CompileMessage(LineString(),                                                                                   \
-                     "error: only support int, float or string "                                                     \
-                     "binary operation[" #OpSymbol "], but got {" +                                                  \
-                       ToString(lhs) + ", " + ToString(rhs) + "}.");                                                 \
-      exit(EXIT_FAILURE);                                                                                            \
+      throw ALangException("unsupported types for binary operation[" #OpSymbol "]: {" +                              \
+                              ToString(lhs) + ", " + ToString(rhs) + "}", GetCurrentLineno());                             \
     }                                                                                                                \
   }
 
@@ -765,8 +757,7 @@ class VM {
 #define UNARY_MINUS_OP()                                                                                    \
   void VM::InstUnaryMinus(ssize_t offset) {                                                                 \
     if (CurrentStack().empty()) {                                                                           \
-      CompileMessage(LineString(), "error: stack is empty for unary minus.");                               \
-      exit(EXIT_FAILURE);                                                                                   \
+      throw ALangException("stack is empty for unary minus", GetCurrentLineno());                                \
     }                                                                                                       \
     const auto &val = std::move(CurrentStack().back());                                                     \
     CurrentStack().pop_back();                                                                              \
@@ -778,8 +769,7 @@ class VM {
       result.type = SlotFloat;                                                                              \
       result.value.float_ = -val.value.float_;                                                              \
     } else {                                                                                                \
-      CompileMessage(LineString(), "error: unary minus only supports int or float, got: " + ToString(val)); \
-      exit(EXIT_FAILURE);                                                                                   \
+      throw ALangException("unary minus only supports int or float, got: " + ToString(val), GetCurrentLineno()); \
     }                                                                                                       \
     LOG_OUT << "unary minus: -" << ToString(val) << " = " << ToString(result);                              \
     CurrentStack().emplace_back(std::move(result));                                                         \
@@ -789,8 +779,7 @@ class VM {
 #define UNARY_NOT_OP()                                                                                          \
   void VM::InstUnaryNot(ssize_t offset) {                                                                       \
     if (CurrentStack().empty()) {                                                                               \
-      CompileMessage(LineString(), "error: stack is empty for unary not.");                                     \
-      exit(EXIT_FAILURE);                                                                                       \
+      throw ALangException("stack is empty for unary not", GetCurrentLineno());                                      \
     }                                                                                                           \
     const auto &val = std::move(CurrentStack().back());                                                         \
     CurrentStack().pop_back();                                                                                  \
@@ -805,8 +794,7 @@ class VM {
     } else if (val.type == SlotFloat) {                                                                         \
       result.value.bool_ = (val.value.float_ == 0.0);                                                           \
     } else {                                                                                                    \
-      CompileMessage(LineString(), "error: unary not only supports bool, int or float, got: " + ToString(val)); \
-      exit(EXIT_FAILURE);                                                                                       \
+      throw ALangException("unary not only supports bool, int or float, got: " + ToString(val), GetCurrentLineno()); \
     }                                                                                                           \
     LOG_OUT << "unary not: not " << ToString(val) << " = " << ToString(result);                                 \
     CurrentStack().emplace_back(std::move(result));                                                             \
