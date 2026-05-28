@@ -43,6 +43,7 @@ KEYWORD(this, self)
 KEYWORD(try)
 KEYWORD(throw)
 KEYWORD(catch)
+KEYWORD(void)
 KEYWORD(yield)
 KEYWORD(graph)
 KEYWORD(ops)  // Operators

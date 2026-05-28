@@ -105,6 +105,10 @@ void VM::RunClassInit() {
 Slot VM::ConvertConstType(ConstType type, const std::string &value) {
   Slot slot;
   switch (type) {
+    case ConstType_void: {
+      slot.type = SlotVoid;
+      return slot;
+    }
     case ConstType_bool: {
       slot.type = SlotBool;
       slot.value.bool_ = value == "true" ? true : false;
@@ -157,6 +161,9 @@ Slot VM::ConvertConstType(const Constant &cons) {
   // Load pre-converted constant directly - no string parsing
   Slot slot;
   switch (cons.type) {
+    case ConstType_void:
+      slot.type = SlotVoid;
+      break;
     case ConstType_bool:
       slot.type = SlotBool;
       slot.value.bool_ = cons.value.bool_;
@@ -201,6 +208,9 @@ void VM::InstLoadConst(ssize_t offset) {
   // Direct load from pre-converted constant - no string parsing
   Slot slot;
   switch (cons.type) {
+    case ConstType_void:
+      slot.type = SlotVoid;
+      break;
     case ConstType_bool:
       slot.type = SlotBool;
       slot.value.bool_ = cons.value.bool_;
@@ -624,6 +634,10 @@ void VM::InstLoadIntrin(ssize_t offset) {
     }
     case intrinsic::IntrinsicType_tensor: {
       intrinSlot.value.intr = intrinsic::IntrinsicType_tensor;
+      break;
+    }
+    case intrinsic::IntrinsicType_void: {
+      intrinSlot.value.intr = intrinsic::IntrinsicType_void;
       break;
     }
     case intrinsic::IntrinsicType_print: {
@@ -1514,6 +1528,10 @@ void VM::InstCallIntrin(ssize_t offset) {
       auto tensor = graphExecutor().AddTensor();
       resultSlot.type = SlotTensor;
       resultSlot.ext.tensor_ = tensor;
+      break;
+    }
+    case intrinsic::IntrinsicType_void: {
+      resultSlot.type = SlotVoid;
       break;
     }
       case intrinsic::IntrinsicType_print: {

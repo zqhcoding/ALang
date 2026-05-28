@@ -299,6 +299,16 @@ static inline bool MatchKeywordThis(TokenConstPtr token) {
   return false;
 }
 
+static inline bool MatchKeywordVoid(TokenConstPtr token) {
+  if (token == nullptr) {
+    return false;
+  }
+  if (token->type == TokenType_Keyword && (token->data.kw == KwId_void)) {
+    return true;
+  }
+  return false;
+}
+
 static inline bool MatchIdentifier(TokenConstPtr token) {
   if (token == nullptr) {
     return false;

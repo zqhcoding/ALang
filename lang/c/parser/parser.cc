@@ -749,6 +749,9 @@ ExprPtr Parser::ParseIdentifier() {
   if (ExprPattern::PrimaryPattern::MatchKeywordThis(CurrentToken())) {
     return MakeNameExpr(GetToken());
   }
+  if (ExprPattern::PrimaryPattern::MatchKeywordVoid(CurrentToken())) {
+    return MakeNameExpr(GetToken());
+  }
   if (ExprPattern::PrimaryPattern::MatchKeywordOps(CurrentToken())) {
     return MakeNameExpr(GetToken());
   }

@@ -2156,7 +2156,10 @@ bool Compiler::CompileBinary(ExprConstPtr expr) {
   }
   CallExprHandler(expr->expr.Binary.left);
   CallExprHandler(expr->expr.Binary.right);
-  if (constIdx == -1) {
+  // Only pop LoadConst for peephole if the operator will use constIdx (BinaryOpConst)
+  const bool opUsesConstIdx = (expr->expr.Binary.op == OpId_Add || expr->expr.Binary.op == OpId_Sub ||
+                               expr->expr.Binary.op == OpId_Mul || expr->expr.Binary.op == OpId_Div);
+  if (constIdx == -1 && opUsesConstIdx) {
     auto &insts = CurrentCode().insts;
     if (!insts.empty() && insts.back().inst == Inst_LoadConst) {
       constIdx = insts.back().offset;
@@ -3279,6 +3282,21 @@ bool Compiler::CompileName(ExprConstPtr expr) {
   const auto &name = *expr->expr.Name.identifier;
   const auto lineno = expr->lineStart;
 
+  // void keyword: emit LoadConst with ConstType_void
+  if (name == "void") {
+    const auto index = FindConstantIndex("void", ConstType_void);
+    InstCall load = {.inst = Inst_LoadConst,
+                     .offset = index != -1 ? index : static_cast<ssize_t>(constantPool(CurrentCodeIndex()).size()),
+                     .lineno = lineno};
+    if (index == -1) {
+      Constant cons = {.type = ConstType_void};
+      constantPool(CurrentCodeIndex()).emplace_back(cons);
+    }
+    AddInstruction(load);
+    LOG_OUT << "void keyword: LoadConst void";
+    return true;
+  }
+
   // First try local symbol pool (current scope)
   // But exclude symbols from outer scopes that were added for closure access
   auto localIndex = FindSymbolIndex(name);
@@ -3474,6 +3492,8 @@ ssize_t Compiler::FindConstantIndex(const std::string &str, int kind) {
         }
         case ConstType_bool:
           return (str == "true" || str == "false") && cons.value.bool_ == (str == "true");
+        case ConstType_void:
+          return true;
         case ConstType_str:
         case ConstType_fstr:
           return cons.value.str != nullptr && strcmp(cons.value.str, str.c_str()) == 0;
@@ -3520,6 +3540,7 @@ void Compiler::InitIntrinsicSymbols() {
   AddGlobalSymbol(lexer::ToStr(LiteralId_set));
   AddGlobalSymbol(lexer::ToStr(LiteralId_dict));
   AddGlobalSymbol(lexer::ToStr(LiteralId_tensor));
+  AddGlobalSymbol(lexer::ToStr(LiteralId_void));
   AddGlobalSymbol("print");
   AddGlobalSymbol("assert");
   AddGlobalSymbol("eval");
