@@ -107,6 +107,7 @@ struct SlotEqual {
   bool operator()(const Slot &lhs, const Slot &rhs) const noexcept {
     if (lhs.type != rhs.type) return false;
     switch (lhs.type) {
+      case SlotVoid:   return true;
       case SlotBool:   return lhs.value.bool_ == rhs.value.bool_;
       case SlotInt:    return lhs.value.int_ == rhs.value.int_;
       case SlotFloat:  return lhs.value.float_ == rhs.value.float_;
@@ -820,6 +821,16 @@ class VM {
       auto rhsVal = rhs.value.bool_;                                                                                   \
       auto res = lhsVal CompareOpSymbol rhsVal;                                                                        \
       LOG_OUT << "compare BB result: " << (res ? "true" : "false") << ", " << ToString(lhs) << ' ' << #CompareOpSymbol \
+              << ' ' << ToString(rhs);                                                                                 \
+      return res;                                                                                                      \
+    } else if (lhs.type == SlotVoid && rhs.type == SlotVoid) {                                                         \
+      bool res = (strcmp(#CompareOpSymbol, "==") == 0);                                                                \
+      LOG_OUT << "compare VV result: " << (res ? "true" : "false") << ", " << ToString(lhs) << ' ' << #CompareOpSymbol \
+              << ' ' << ToString(rhs);                                                                                 \
+      return res;                                                                                                      \
+    } else if (lhs.type == SlotVoid || rhs.type == SlotVoid) {                                                         \
+      bool res = (strcmp(#CompareOpSymbol, "!=") == 0);                                                                \
+      LOG_OUT << "compare VX result: " << (res ? "true" : "false") << ", " << ToString(lhs) << ' ' << #CompareOpSymbol \
               << ' ' << ToString(rhs);                                                                                 \
       return res;                                                                                                      \
     } else {                                                                                                           \

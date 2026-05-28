@@ -1897,6 +1897,21 @@ void VM::InstCompare(ssize_t offset) {
           exit(EXIT_FAILURE);                                                                     \
         }                                                                                         \
       }                                                                                           \
+    } else if (lhs.type == SlotVoid || rhs.type == SlotVoid) {                                        \
+      switch (compareOp) {                                                                        \
+        case OpId_Equal: {                                                                        \
+          res = (lhs.type == SlotVoid && rhs.type == SlotVoid);                                   \
+          break;                                                                                  \
+        }                                                                                         \
+        case OpId_NotEqual: {                                                                     \
+          res = !(lhs.type == SlotVoid && rhs.type == SlotVoid);                                  \
+          break;                                                                                  \
+        }                                                                                         \
+        default: {                                                                                \
+          res = false;                                                                            \
+          break;                                                                                  \
+        }                                                                                         \
+      }                                                                                           \
     } else {                                                                                      \
       switch (compareOp) {                                                                        \
         case OpId_Equal: {                                                                        \
@@ -1980,6 +1995,19 @@ void VM::InstCompareLocalConstJumpFalse(ssize_t offset) {
         CompileMessage(LineString(), "error: unsupported compare op in CompareLocalConstJumpFalse");
         exit(EXIT_FAILURE);
     }
+  } else if (lhs.type == SlotVoid) {
+    Slot rhs = ConvertConstType(cons);
+    switch (compareOp) {
+      case OpId_Equal:
+        res = (rhs.type == SlotVoid);
+        break;
+      case OpId_NotEqual:
+        res = (rhs.type != SlotVoid);
+        break;
+      default:
+        res = false;
+        break;
+    }
   } else {
     Slot rhs = ConvertConstType(cons);
     switch (compareOp) {
@@ -2018,11 +2046,19 @@ void VM::InstCompareLocalConstJumpFalse(ssize_t offset) {
 void VM::InstJumpTrue(ssize_t offset) {
   LOG_OUT << "offset: " << offset;
   const auto &slot = CurrentStack().back();
-  if (slot.type != SlotBool) {
-    CompileMessage(LineString(), "error: the condition type is not bool: '" + ToString(slot) + "'.");
-    exit(EXIT_FAILURE);
+  bool condition;
+  switch (slot.type) {
+    case SlotBool:   { condition = slot.value.bool_; break; }
+    case SlotVoid:   { condition = false; break; }
+    case SlotInt:    { condition = (slot.value.int_ != 0); break; }
+    case SlotFloat:  { condition = (slot.value.float_ != 0.0); break; }
+    case SlotString: { condition = (slot.value.str_ && strlen(slot.value.str_) > 0); break; }
+    default: {
+      CompileMessage(LineString(), "error: the condition type is not usable as boolean: '" + ToString(slot) + "'.");
+      exit(EXIT_FAILURE);
+    }
   }
-  if (slot.value.bool_) {
+  if (condition) {
     LOG_OUT << "Jump from " << frame_->pc << " to " << offset;
     frame_->pc = offset;
     AnchorIP();
@@ -2034,12 +2070,20 @@ void VM::InstJumpTrue(ssize_t offset) {
 void VM::InstJumpFalse(ssize_t offset) {
   LOG_OUT << "offset: " << offset;
   const auto &slot = CurrentStack().back();
-  if (slot.type != SlotBool) {
-    CompileMessage(LineString(), "error: the condition type is not bool: '" + ToString(slot) + "'.");
-    exit(EXIT_FAILURE);
+  bool condition;
+  switch (slot.type) {
+    case SlotBool:   { condition = slot.value.bool_; break; }
+    case SlotVoid:   { condition = false; break; }
+    case SlotInt:    { condition = (slot.value.int_ != 0); break; }
+    case SlotFloat:  { condition = (slot.value.float_ != 0.0); break; }
+    case SlotString: { condition = (slot.value.str_ && strlen(slot.value.str_) > 0); break; }
+    default: {
+      CompileMessage(LineString(), "error: the condition type is not usable as boolean: '" + ToString(slot) + "'.");
+      exit(EXIT_FAILURE);
+    }
   }
-  LOG_OUT << "condition: " << slot.value.bool_;
-  if (!slot.value.bool_) {
+  LOG_OUT << "condition: " << condition;
+  if (!condition) {
     LOG_OUT << "Jump from " << frame_->pc << " to " << offset;
     frame_->pc = offset;
     AnchorIP();
