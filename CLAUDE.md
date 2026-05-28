@@ -46,9 +46,13 @@ PYTHONPATH=build/py:py/python python py/python/check_api.py
 
 ## Development Workflow Rules
 
+**Pre-work (before first subtask each session):**
+1. Run `bash tests/run.sh` to record baseline test pass rate — ensures new changes don't break existing functionality
+2. Run `bash benchmark/run.sh` (twice, take best A-Lang(ms) value) to record baseline performance — ensures no performance regression from new features
+
 **Subtask completion workflow:**
-1. Complete subtask implementation/analysis
-2. Verify fix works AND run full tests to confirm pass rate is consistent (no regressions)
+1. Complete subtask implementation/analysis (add corresponding test cases for new features)
+2. Verify all works AND run full tests to confirm pass rate and benchmark is consistent (no regressions against baseline)
 3. Review your changes: is the code reasonable? any redundant or dead code to clean up?
 4. `git commit` (only your modified files)
 5. Move to next subtask
