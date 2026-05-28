@@ -166,7 +166,7 @@ void Lexer::ExpandFString(const Token &fstrToken) {
       flushText();
       size_t endBrace = content.find('}', pos + 1);
       if (endBrace == std::string::npos) {
-        CompileMessage(filename_, fstrToken.lineStart, fstrToken.columnStart,
+        ReportError(filename_, fstrToken.lineStart, fstrToken.columnStart,
                        "error: unmatched '{' in f-string");
         exit(EXIT_FAILURE);
       }
@@ -197,7 +197,7 @@ void Lexer::ExpandFString(const Token &fstrToken) {
         continue;
       }
       // Single } in f-string text -> error
-      CompileMessage(filename_, fstrToken.lineStart, fstrToken.columnStart,
+      ReportError(filename_, fstrToken.lineStart, fstrToken.columnStart,
                      "error: unexpected '}' in f-string");
       exit(EXIT_FAILURE);
 
@@ -329,7 +329,7 @@ const Token Lexer::TokenInLine() {
 void Lexer::OpenFile(const std::string &filename) {
   sourceFileStream_.open(filename);
   if ((sourceFileStream_.rdstate() & std::ifstream::failbit) != 0) {
-    CompileMessage(filename, "warning: fail to open file.");
+    ReportError(filename, "warning: fail to open file.");
     exit(EXIT_FAILURE);
   }
 }
@@ -343,7 +343,7 @@ void Lexer::ReadLine() {
       LOG_OUT << "Reach end of file for " << filename_;
       eof_ = true;
     } else if ((sourceFileStream_.rdstate() & std::ifstream::failbit) != 0) {
-      CompileMessage(filename_, lineno_, 0, "warning: fail to read line.");
+      ReportError(filename_, lineno_, 0, "warning: fail to read line.");
       exit(EXIT_FAILURE);
     }
   } else {
@@ -353,7 +353,7 @@ void Lexer::ReadLine() {
       LOG_OUT << "Reach end of string lines";
       eof_ = true;
     } else if ((sourceStringStream_.rdstate() & std::ifstream::failbit) != 0) {
-      CompileMessage(filename_, lineno_, 0, "warning: fail to read line.");
+      ReportError(filename_, lineno_, 0, "warning: fail to read line.");
       exit(EXIT_FAILURE);
     }
   }
@@ -396,7 +396,7 @@ Token Lexer::GetLiteral() {
   SetLineInfo(&tok);
   if (tok.type == TokenType_InvalidString) {
     // Exception here.
-    CompileMessage(filename_, lineno_, column_, "warning: unexcepted literal string format.");
+    ReportError(filename_, lineno_, column_, "warning: unexcepted literal string format.");
     exit(EXIT_FAILURE);
   }
   if (tok.type != TokenType_ContinuousString) {
@@ -414,7 +414,7 @@ Token Lexer::GetLiteral() {
   for (EVER) {
     if (eof_) {
       // Exception here.
-      CompileMessage(filename_, lineno, column,
+      ReportError(filename_, lineno, column,
                      "warning: unexcepted end of file during "
                      "scanning multiple lines string.");
       exit(EXIT_FAILURE);
@@ -467,7 +467,7 @@ std::string Lexer::UnescapeString(const std::string &str) {
         auto colPos = column_ - (str.size() - invalidPos) - quotSize;
         std::stringstream ss;
         ss << "error: unexpected string literal: '" << str << "', position: " << invalidPos << ", col: " << colPos;
-        CompileMessage(filename_, lineno_, colPos, ss.str());
+        ReportError(filename_, lineno_, colPos, ss.str());
         exit(EXIT_FAILURE);
       }
       // https://en.cppreference.com/w/cpp/language/escape
@@ -512,7 +512,7 @@ std::string Lexer::UnescapeString(const std::string &str) {
           auto colPos = column_ - (str.size() - invalidPos) - quotSize;
           std::stringstream ss;
           ss << "error: unexpected string literal: '" << str << "', position: " << invalidPos << ", col: " << colPos;
-          CompileMessage(filename_, lineno_, colPos, ss.str());
+          ReportError(filename_, lineno_, colPos, ss.str());
           exit(EXIT_FAILURE);
       }
     }
