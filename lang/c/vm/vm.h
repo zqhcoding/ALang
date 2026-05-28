@@ -769,6 +769,8 @@ class VM {
     result.type = SlotBool;                                                                                     \
     if (val.type == SlotBool) {                                                                                 \
       result.value.bool_ = !val.value.bool_;                                                                    \
+    } else if (val.type == SlotVoid) {                                                                           \
+      result.value.bool_ = true;                                                                                 \
     } else if (val.type == SlotInt) {                                                                           \
       result.value.bool_ = (val.value.int_ == 0);                                                               \
     } else if (val.type == SlotFloat) {                                                                         \

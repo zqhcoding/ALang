@@ -49,7 +49,7 @@ run_test_round() {
     local total_tests=0
     local passed_tests=0
 
-    for category in basic operators control_flow functions array dict set string class module io exception graph error integration cache; do
+    for category in basic operators control_flow functions array dict set string class module io exception graph error integration cache void; do
         subdir="$SCRIPT_DIR/$category"
         if [ -d "$subdir" ]; then
             echo "Running tests in: $category"
