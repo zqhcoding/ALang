@@ -1577,12 +1577,9 @@ void VM::InstCallIntrin(ssize_t offset) {
       }
     case intrinsic::IntrinsicType_assert: {
       const auto &cond = CurrentStack().back();
-      if (cond.type == SlotVoid) {
-        CompileMessage(LineString(), "error: assertion failed (void value)");
-        exit(EXIT_FAILURE);
-      }
-      if (cond.type != SlotBool || !cond.value.bool_) {
-        CompileMessage(LineString(), "error: assertion failed");
+      const bool isTrue = (cond.type == SlotBool && cond.value.bool_);
+      if (!isTrue) {
+        CompileMessage(LineString(), "error: assertion failed, got " + ToString(cond));
         exit(EXIT_FAILURE);
       }
       break;
