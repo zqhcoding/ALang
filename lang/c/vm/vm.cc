@@ -1542,6 +1542,10 @@ void VM::InstCallIntrin(ssize_t offset) {
       }
     case intrinsic::IntrinsicType_assert: {
       const auto &cond = CurrentStack().back();
+      if (cond.type == SlotVoid) {
+        CompileMessage(LineString(), "error: assertion failed (void value)");
+        exit(EXIT_FAILURE);
+      }
       if (cond.type != SlotBool || !cond.value.bool_) {
         CompileMessage(LineString(), "error: assertion failed");
         exit(EXIT_FAILURE);
@@ -1692,7 +1696,8 @@ void VM::InstReturnVal(ssize_t offset) {
     // Check return type if function has type annotation
     if (!code().returnType.empty()) {
       SlotType expectedType = GetSlotTypeFromName(code().returnType);
-      if (expectedType != SlotInvalid && slot.type != expectedType) {
+      // void type annotation means "no type constraint" (like Any)
+      if (expectedType != SlotInvalid && expectedType != SlotVoid && slot.type != expectedType) {
         CompileMessage(filename(), GetCurrentLineno(), 0,
                        "error: return type mismatch, function '" + code().name + "' expects '" + code().returnType +
                          "' but got '" + GetSlotTypeStr(slot) + "'.");
