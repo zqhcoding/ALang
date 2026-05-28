@@ -500,6 +500,41 @@ void VM::InstIncLocalFloat(ssize_t offset) {
   LOG_OUT << "IncLocalFloat: local[" << localIndex << "] += const[" << constIndex << "] = " << ToString(lhs);
 }
 
+void VM::InstTryEnter(ssize_t offset) {
+  const auto catchPc = static_cast<ssize_t>(static_cast<uint64_t>(offset) >> 32);
+  const auto catchVarIndex = static_cast<ssize_t>(offset & 0xFFFFFFFFLL);
+  ExceptionHandler handler;
+  handler.catchPc = catchPc;
+  handler.catchVarIndex = catchVarIndex;
+  handler.stackDepth = CurrentStack().size();
+  handler.frameDepth = frameDepth_;
+  exceptionHandlers_.push_back(handler);
+  LOG_OUT << "TryEnter: catchPc=" << catchPc << ", catchVarIndex=" << catchVarIndex
+          << ", stackDepth=" << handler.stackDepth << ", frameDepth=" << handler.frameDepth;
+}
+
+void VM::InstTryExit(ssize_t offset) {
+  if (!exceptionHandlers_.empty()) {
+    exceptionHandlers_.pop_back();
+  }
+  LOG_OUT << "TryExit: popped exception handler";
+}
+
+void VM::InstThrow(ssize_t offset) {
+  if (offset == -1) {
+    // Re-throw current exception value
+    throw ALangException("", GetCurrentLineno(), thrownValue_, false);
+  }
+  // Throw value from stack
+  if (CurrentStack().empty()) {
+    CompileMessage(LineString(), "error: throw with no value on stack");
+    exit(EXIT_FAILURE);
+  }
+  auto thrown = CurrentStack().back();
+  CurrentStack().pop_back();
+  throw ALangException(ToString(thrown), GetCurrentLineno(), thrown, false);
+}
+
 // Declare a variable without initialization.
 void VM::InstDeclareVar(ssize_t offset) {
   const auto &name = LocalSyms()[offset];
@@ -4877,6 +4912,8 @@ Result VM::Run(const std::vector<Argument> &args) {
 #undef INSTRUCTION
     &&do_End};
 
+  for (;;) {
+  try {
   while (frameDepth_ > 0) {
     frame_ = &frameStack_[frameDepth_ - 1];
     AnchorIP();
@@ -4931,8 +4968,61 @@ Result VM::Run(const std::vector<Argument> &args) {
     PopFrame();
   }
   return Result({.type = SlotVoid});
-#else
+  } catch (ALangException &ex) {
+    // Find exception handler
+    bool handlerFound = false;
+    while (!exceptionHandlers_.empty()) {
+      auto handler = exceptionHandlers_.back();
+      exceptionHandlers_.pop_back();
 
+      // Unwind frames to handler depth
+      while (frameDepth_ > handler.frameDepth) {
+        if (frame_->returnModuleToCaller && frame_->moduleObject != nullptr) {
+          moduleCache_.erase(frame_->code);
+        }
+        PopFrame();
+      }
+
+      // Restore frame pointer
+      if (frameDepth_ > 0) {
+        frame_ = &frameStack_[frameDepth_ - 1];
+      }
+
+      // Unwind stack to handler depth
+      if (frameDepth_ > 0) {
+        while (CurrentStack().size() > handler.stackDepth) {
+          CurrentStack().pop_back();
+        }
+      }
+
+      // Store thrown value
+      thrownValue_ = ex.value();
+      if (thrownValue_.type == SlotVoid && ex.isRuntimeError()) {
+        // Convert runtime error to string for catch block
+        thrownValue_.type = SlotString;
+        thrownValue_.value.str_ = stringPool().Intern(ex.what());
+      }
+
+      // Route to catch landing pad
+      if (handler.catchPc != 0 && frameDepth_ > 0) {
+        CurrentStack().emplace_back(thrownValue_);
+        frame_->pc = handler.catchPc;
+        AnchorIP();
+        handlerFound = true;
+        break;  // Exit handler search loop
+      }
+    }
+    if (handlerFound) {
+      continue;  // Re-enter for(;;) dispatch loop at catchPc
+    }
+    // No handler found: print error and exit
+    CompileMessage(filename(), ex.lineno() != -1 ? ex.lineno() : GetCurrentLineno(), 0, ex.what());
+    exit(EXIT_FAILURE);
+  }
+  }
+
+  for (;;) {
+  try {
   while (frameDepth_ > 0) {
     frame_ = &frameStack_[frameDepth_ - 1];
     AnchorIP();
@@ -4989,6 +5079,38 @@ Result VM::Run(const std::vector<Argument> &args) {
     PopFrame();
   }
   return Result({.type = SlotVoid});
+  } catch (ALangException &ex) {
+    while (!exceptionHandlers_.empty()) {
+      auto handler = exceptionHandlers_.back();
+      exceptionHandlers_.pop_back();
+      while (frameDepth_ > handler.frameDepth) {
+        if (frame_->returnModuleToCaller && frame_->moduleObject != nullptr) {
+          moduleCache_.erase(frame_->code);
+        }
+        PopFrame();
+      }
+      if (frameDepth_ > 0) {
+        frame_ = &frameStack_[frameDepth_ - 1];
+        while (CurrentStack().size() > handler.stackDepth) {
+          CurrentStack().pop_back();
+        }
+      }
+      thrownValue_ = ex.value();
+      if (thrownValue_.type == SlotVoid && ex.isRuntimeError()) {
+        thrownValue_.type = SlotString;
+        thrownValue_.value.str_ = stringPool().Intern(ex.what());
+      }
+      if (handler.catchPc != 0 && frameDepth_ > 0) {
+        CurrentStack().emplace_back(thrownValue_);
+        frame_->pc = handler.catchPc;
+        AnchorIP();
+        continue;
+      }
+    }
+    CompileMessage(filename(), ex.lineno() != -1 ? ex.lineno() : GetCurrentLineno(), 0, ex.what());
+    exit(EXIT_FAILURE);
+  }
+  }
 #endif  // __GNUC__ (threaded dispatch vs switch dispatch)
 }
 

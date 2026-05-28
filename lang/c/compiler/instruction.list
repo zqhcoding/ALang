@@ -72,3 +72,6 @@ INSTRUCTION(UnaryTilde)  // Do unary tilde operation (list reverse).
 INSTRUCTION(IncLocal)       // Increment local by constant: vars[local] += consts[constIndex]
 INSTRUCTION(IncLocalInt)    // Type-specialized: increment int local by int constant (no type check)
 INSTRUCTION(IncLocalFloat)  // Type-specialized: increment float local by float constant (no type check)
+INSTRUCTION(TryEnter)       // Push exception handler: offset packs (catchPc << 20) | catchVarIndex
+INSTRUCTION(TryExit)        // Pop exception handler (normal flow exits try block)
+INSTRUCTION(Throw)          // Throw exception value from stack; offset=-1 for re-throw

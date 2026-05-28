@@ -88,6 +88,28 @@ struct Slot {
   } ext;
 };
 
+class ALangException : public std::exception {
+  std::string message_;
+  ssize_t lineno_;
+  Slot value_;
+  bool isRuntimeError_;
+
+ public:
+  ALangException(const std::string &msg, ssize_t lineno, const Slot &val = Slot{.type = SlotVoid}, bool isRuntime = true)
+      : message_(msg), lineno_(lineno), value_(val), isRuntimeError_(isRuntime) {}
+  const char *what() const noexcept override { return message_.c_str(); }
+  const Slot &value() const noexcept { return value_; }
+  ssize_t lineno() const noexcept { return lineno_; }
+  bool isRuntimeError() const noexcept { return isRuntimeError_; }
+};
+
+struct ExceptionHandler {
+  ssize_t catchPc;       // PC for catch landing pad
+  ssize_t catchVarIndex; // Symbol index for catch variable (-1 = bare catch)
+  size_t stackDepth;     // Stack depth to restore on unwinding
+  size_t frameDepth;     // Frame depth to restore on unwinding
+};
+
 struct SlotHash {
   size_t operator()(const Slot &s) const noexcept {
     size_t h = static_cast<size_t>(s.type);
@@ -519,6 +541,9 @@ class VM {
   void InstIncLocal(ssize_t offset);
   void InstIncLocalInt(ssize_t offset);
   void InstIncLocalFloat(ssize_t offset);
+  void InstTryEnter(ssize_t offset);
+  void InstTryExit(ssize_t offset);
+  void InstThrow(ssize_t offset);
 
   void PrepareArguments(Frame &topFrame, const std::vector<Argument> &args);
 
@@ -642,6 +667,10 @@ class VM {
 
   // Flag for threaded dispatch: set by InstReturnVal when it may trigger module-level exit
   bool moduleReturnedFlag_{false};
+
+  // Exception handling state
+  std::vector<ExceptionHandler> exceptionHandlers_;
+  Slot thrownValue_{.type = SlotVoid};
 
   // Inline cache: key = (codeIndex << 32) | pc, value = {frameDepth, varIndex, isValid}
   // Separate from Code struct to avoid modifying const codes_

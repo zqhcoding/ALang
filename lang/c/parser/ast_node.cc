@@ -169,6 +169,22 @@ void ClearStmtModuleMemory(StmtPtr stmt) {
   }
 }
 
+void ClearStmtTryMemory(StmtPtr stmt) {
+  if (stmt->type != StmtType_Try) {
+    return;
+  }
+  if (stmt->stmt.Try.tryLen != 0 && stmt->stmt.Try.tryBody != nullptr) {
+    free(stmt->stmt.Try.tryBody);
+    stmt->stmt.Try.tryBody = nullptr;
+    stmt->stmt.Try.tryLen = 0;
+  }
+  if (stmt->stmt.Try.catchLen != 0 && stmt->stmt.Try.catchBody != nullptr) {
+    free(stmt->stmt.Try.catchBody);
+    stmt->stmt.Try.catchBody = nullptr;
+    stmt->stmt.Try.catchLen = 0;
+  }
+}
+
 void ClearStmtPool() {
   for (StmtPtr stmt : gStmtPool) {
     ClearStmtGraphArgsMemory(stmt);
@@ -180,6 +196,7 @@ void ClearStmtPool() {
     ClearStmtIfMemory(stmt);
     ClearStmtForMemory(stmt);
     ClearStmtWhileMemory(stmt);
+    ClearStmtTryMemory(stmt);
     free(stmt);
   }
   gStmtPool.clear();
@@ -215,6 +232,12 @@ const std::string ToString(StmtConstPtr stmt) {
     }
     case StmtType_StdCout: {
       return "StdCout";
+    }
+    case StmtType_Try: {
+      return "Try";
+    }
+    case StmtType_Throw: {
+      return "Throw";
     }
     case StmtType_Import: {
       std::string result = "Import{module=";

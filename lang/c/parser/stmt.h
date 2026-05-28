@@ -465,6 +465,40 @@ static inline bool Match(TokenConstPtr token) {
   return false;
 }
 }  // namespace ImportPattern
+
+namespace TryPattern {
+static inline bool Match(TokenConstPtr token) {
+  if (token == nullptr) {
+    return false;
+  }
+  if (token->type == TokenType_Keyword && token->data.kw == KwId_try) {
+    return true;
+  }
+  return false;
+}
+
+static inline bool MatchCatch(TokenConstPtr token) {
+  if (token == nullptr) {
+    return false;
+  }
+  if (token->type == TokenType_Keyword && token->data.kw == KwId_catch) {
+    return true;
+  }
+  return false;
+}
+}  // namespace TryPattern
+
+namespace ThrowPattern {
+static inline bool Match(TokenConstPtr token) {
+  if (token == nullptr) {
+    return false;
+  }
+  if (token->type == TokenType_Keyword && token->data.kw == KwId_throw) {
+    return true;
+  }
+  return false;
+}
+}  // namespace ThrowPattern
 }  // namespace StmtPattern
 
 #ifdef DEBUG
@@ -850,6 +884,39 @@ static inline StmtPtr MakeImportStmt(ExprConstPtr module_name, ExprConstPtr symb
   }
   RETURN_AND_TRACE_STMT_NODE(stmt);
 }
+static inline StmtPtr MakeTryStmt(const Stmts &tryBody, ExprConstPtr catchVar, const Stmts &catchBody) {
+  StmtPtr stmt = NewStmt();
+  stmt->type = StmtType_Try;
+  stmt->stmt.Try.tryLen = tryBody.size();
+  stmt->stmt.Try.tryBody = (StmtConstPtr *)malloc(sizeof(StmtConstPtr) * tryBody.size());
+  memcpy(stmt->stmt.Try.tryBody, tryBody.data(), sizeof(StmtConstPtr) * tryBody.size());
+  stmt->stmt.Try.catchVar = catchVar;
+  stmt->stmt.Try.catchLen = catchBody.size();
+  stmt->stmt.Try.catchBody = (StmtConstPtr *)malloc(sizeof(StmtConstPtr) * catchBody.size());
+  memcpy(stmt->stmt.Try.catchBody, catchBody.data(), sizeof(StmtConstPtr) * catchBody.size());
+  if (tryBody.size() > 0) {
+    stmt->lineStart = tryBody[0]->lineStart;
+  }
+  if (catchBody.size() > 0) {
+    stmt->lineEnd = catchBody[catchBody.size() - 1]->lineEnd;
+    stmt->columnEnd = catchBody[catchBody.size() - 1]->columnEnd;
+  }
+  RETURN_AND_TRACE_STMT_NODE(stmt);
+}
+
+static inline StmtPtr MakeThrowStmt(ExprConstPtr value) {
+  StmtPtr stmt = NewStmt();
+  stmt->type = StmtType_Throw;
+  stmt->stmt.Throw.value = value;
+  if (value != nullptr) {
+    stmt->lineStart = value->lineStart;
+    stmt->lineEnd = value->lineEnd;
+    stmt->columnStart = value->columnStart;
+    stmt->columnEnd = value->columnEnd;
+  }
+  RETURN_AND_TRACE_STMT_NODE(stmt);
+}
+
 }  // namespace parser
 }  // namespace lang
 

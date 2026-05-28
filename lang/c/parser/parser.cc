@@ -1513,6 +1513,76 @@ StmtPtr Parser::ParseImport() {
   return nullptr;
 }
 
+StmtPtr Parser::ParseTry() {
+  if (!StmtPattern::TryPattern::Match(CurrentToken())) {
+    return nullptr;
+  }
+  RemoveToken();  // try
+
+  // Parse try body: { ... }
+  if (!StmtPattern::GraphPattern::MatchBodyStart(CurrentToken())) {
+    LOG_ERROR << "expected { after try";
+    return nullptr;
+  }
+  RemoveToken();  // {
+  Stmts tryBody;
+  ParseStmts(&tryBody);
+  if (!StmtPattern::GraphPattern::MatchBodyEnd(CurrentToken())) {
+    LOG_ERROR << "expected } after try body";
+    return nullptr;
+  }
+  RemoveToken();  // }
+
+  // Parse catch clause: catch [(var)] { ... }
+  ExprConstPtr catchVar = nullptr;
+  Stmts catchBody;
+
+  if (StmtPattern::TryPattern::MatchCatch(CurrentToken())) {
+    RemoveToken();  // catch
+
+    // Optional catch variable in parentheses
+    if (ExprPattern::CallPattern::MatchStart(CurrentToken())) {
+      RemoveToken();  // (
+      catchVar = ParseExpr();
+      if (!ExprPattern::CallPattern::MatchEnd(CurrentToken())) {
+        LOG_ERROR << "expected ) after catch variable";
+        return nullptr;
+      }
+      RemoveToken();  // )
+    }
+
+    // Parse catch body: { ... }
+    if (!StmtPattern::GraphPattern::MatchBodyStart(CurrentToken())) {
+      LOG_ERROR << "expected { after catch";
+      return nullptr;
+    }
+    RemoveToken();  // {
+    ParseStmts(&catchBody);
+    if (!StmtPattern::GraphPattern::MatchBodyEnd(CurrentToken())) {
+      LOG_ERROR << "expected } after catch body";
+      return nullptr;
+    }
+    RemoveToken();  // }
+  }
+
+  return MakeTryStmt(tryBody, catchVar, catchBody);
+}
+
+StmtPtr Parser::ParseThrow() {
+  if (!StmtPattern::ThrowPattern::Match(CurrentToken())) {
+    return nullptr;
+  }
+  RemoveToken();  // throw
+
+  // Optional throw value expression
+  ExprConstPtr value = nullptr;
+  if (CurrentToken() != nullptr && CurrentToken()->type != TokenType_Separator &&
+      (CurrentToken()->data.sp != SpId_LeftBrace && CurrentToken()->data.sp != SpId_RightBrace)) {
+    value = ParseExpr();
+  }
+  return MakeThrowStmt(value);
+}
+
 StmtPtr Parser::ParseStdCinCout() {
   // >: or <:
   if (StmtPattern::StdCinCoutPattern::Match(CurrentToken())) {
@@ -1601,6 +1671,16 @@ StmtPtr Parser::ParserCode() {
   }
   // Import statement.
   stmt = ParseImport();
+  if (stmt != nullptr || Finish()) {
+    return stmt;
+  }
+  // Try statement.
+  stmt = ParseTry();
+  if (stmt != nullptr || Finish()) {
+    return stmt;
+  }
+  // Throw statement.
+  stmt = ParseThrow();
   if (stmt != nullptr || Finish()) {
     return stmt;
   }

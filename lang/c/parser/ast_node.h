@@ -142,6 +142,16 @@ typedef struct StmtNode {
       ExprConstPtr initializer_list{
         nullptr};  // Optional initializer list (e.g., (name="production") for import config(name="production"))
     } Import;
+    struct {
+      size_t tryLen{0};
+      StmtConstPtr *tryBody{nullptr};
+      ExprConstPtr catchVar{nullptr};     // nullptr for bare catch
+      size_t catchLen{0};
+      StmtConstPtr *catchBody{nullptr};
+    } Try;
+    struct {
+      ExprConstPtr value{nullptr};  // nullptr for bare throw (re-throw)
+    } Throw;
   } stmt;
   int lineStart{-1};
   int lineEnd{-1};

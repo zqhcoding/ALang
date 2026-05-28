@@ -2047,6 +2047,77 @@ bool Compiler::CompileStdCout(StmtConstPtr stmt) {
   return true;
 }
 
+bool Compiler::CompileTry(StmtConstPtr stmt) {
+  CHECK_IF_NULL(stmt);
+  LOG_OUT << ToString(stmt);
+  if (stmt->type != StmtType_Try) {
+    return false;
+  }
+  const auto &tryStmt = stmt->stmt.Try;
+  const auto lineno = stmt->lineStart;
+
+  // Compile try body and record catch landing pad
+  InstCall tryEnter = {.inst = Inst_TryEnter, .offset = 0, .lineno = lineno};
+  size_t tryEnterIndex = CurrentCode().insts.size();
+  AddInstruction(tryEnter);
+
+  // Compile try body
+  for (size_t i = 0; i < tryStmt.tryLen; ++i) {
+    CallStmtHandler(tryStmt.tryBody[i]);
+  }
+
+  // Normal exit: pop exception handler and jump over catch block
+  InstCall tryExit = {.inst = Inst_TryExit, .offset = 0, .lineno = lineno};
+  AddInstruction(tryExit);
+  InstCall jumpOverCatch = {.inst = Inst_Jump, .offset = 0, .lineno = lineno};
+  size_t jumpOverCatchIndex = CurrentCode().insts.size();
+  AddInstruction(jumpOverCatch);
+
+  // Patch TryEnter: set catchPc and catchVarIndex
+  size_t catchPc = CurrentCode().insts.size();
+  ssize_t catchVarIndex = -1;
+  if (tryStmt.catchVar != nullptr) {
+    const auto &varName = *tryStmt.catchVar->expr.Name.identifier;
+    catchVarIndex = FindSymbolIndex(varName);
+    if (catchVarIndex == -1) {
+      AddSymbol(varName);
+      catchVarIndex = FindSymbolIndex(varName);
+    }
+  }
+  CurrentCode().insts[tryEnterIndex].offset = (static_cast<ssize_t>(catchPc) << 32) | catchVarIndex;
+
+  // Catch block: store thrown value in catch variable, then compile catch body
+  InstCall storeCatch = {.inst = Inst_StoreLocal, .offset = catchVarIndex, .lineno = lineno};
+  AddInstruction(storeCatch);
+
+  for (size_t i = 0; i < tryStmt.catchLen; ++i) {
+    CallStmtHandler(tryStmt.catchBody[i]);
+  }
+
+  // Patch jump over catch
+  CurrentCode().insts[jumpOverCatchIndex].offset = CurrentCode().insts.size();
+  return true;
+}
+
+bool Compiler::CompileThrow(StmtConstPtr stmt) {
+  CHECK_IF_NULL(stmt);
+  LOG_OUT << ToString(stmt);
+  if (stmt->type != StmtType_Throw) {
+    return false;
+  }
+  const auto &throwStmt = stmt->stmt.Throw;
+  const auto lineno = stmt->lineStart;
+
+  if (throwStmt.value != nullptr) {
+    CallExprHandler(throwStmt.value);
+    AddInstruction({Inst_Throw, 0, lineno});
+  } else {
+    // Re-throw: no value on stack
+    AddInstruction({Inst_Throw, -1, lineno});
+  }
+  return true;
+}
+
 bool Compiler::CompileBinary(ExprConstPtr expr) {
   CHECK_IF_NULL(expr);
   LOG_OUT << ToString(expr);

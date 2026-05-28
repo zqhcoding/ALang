@@ -160,6 +160,8 @@ class Compiler {
   bool CompileImport(StmtConstPtr stmt);
   bool CompileStdCin(StmtConstPtr stmt);
   bool CompileStdCout(StmtConstPtr stmt);
+  bool CompileTry(StmtConstPtr stmt);
+  bool CompileThrow(StmtConstPtr stmt);
 
   // Compile expression.
   bool CompileBinary(ExprConstPtr expr);

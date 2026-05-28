@@ -80,6 +80,16 @@ class NodeVisitor {
         Visit(stmt->stmt.StdCout.value);
         break;
       }
+      case StmtType_Try: {
+        VisitList(stmt->stmt.Try.tryLen, stmt->stmt.Try.tryBody);
+        Visit(stmt->stmt.Try.catchVar);
+        VisitList(stmt->stmt.Try.catchLen, stmt->stmt.Try.catchBody);
+        break;
+      }
+      case StmtType_Throw: {
+        Visit(stmt->stmt.Throw.value);
+        break;
+      }
       case StmtType_If: {
         Visit(stmt->stmt.If.condition);
         VisitList(stmt->stmt.If.ifLen, stmt->stmt.If.ifBody);
