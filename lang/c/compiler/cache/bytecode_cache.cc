@@ -310,6 +310,10 @@ void BytecodeCache::Dump(const std::vector<Code> &codes) {
             hasDefault = (def.value.str != nullptr);
             if (hasDefault) defaultStr = def.value.str;
             break;
+          case ConstType_void:
+            hasDefault = true;
+            defaultStr = "void";
+            break;
           default:
             hasDefault = false;
             break;
@@ -484,6 +488,9 @@ void BytecodeCache::Dump(const std::vector<Code> &codes) {
                 }
                 std::cout << "'";
                 break;
+              case ConstType_void:
+                std::cout << "void";
+                break;
               default:
                 if (cons.value.str != nullptr) {
                   std::cout << ConvertEscapeString(std::string(cons.value.str));
@@ -544,6 +551,9 @@ void BytecodeCache::Dump(const std::vector<Code> &codes) {
             std::cout << ConvertEscapeString(std::string(cons.value.str));
           }
           std::cout << "'";
+          break;
+        case ConstType_void:
+          std::cout << "void";
           break;
         default:
           std::cout << "(invalid type)";
