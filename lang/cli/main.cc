@@ -45,6 +45,10 @@ int main(int argc, char **argv) {
   // Determine input source: code string or file
   std::string filename;
   bool usingCodeString = (args.codeString != nullptr);
+  if (usingCodeString) {
+    filename = "<code-string>";
+    StoreSource(filename, args.codeString);
+  }
 
   // Timing instrumentation
   auto tStart = std::chrono::high_resolution_clock::now();

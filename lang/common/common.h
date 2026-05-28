@@ -22,8 +22,10 @@
 #include <fstream>
 #include <iostream>
 #include <locale>
+#include <mutex>
 #include <sstream>
 #include <string>
+#include <unordered_map>
 
 #include "common/logger.h"
 
@@ -49,7 +51,49 @@
   ;          \
   ;
 
+// Meyer's Singleton
+// In-memory source cache for inline code strings (e.g. --code mode)
+inline std::unordered_map<std::string, std::string> &SourceCache() {
+  static std::unordered_map<std::string, std::string> cache;  // ODR (One Definition Rule)
+  return cache;
+}
+inline std::mutex &SourceCacheMutex() {
+  static std::mutex mtx;
+  return mtx;
+}
+inline void StoreSource(const std::string &filename, const std::string &content) {
+  std::lock_guard<std::mutex> lock(SourceCacheMutex());
+  SourceCache()[filename] = content;
+}
+
 static inline std::string ReadSourceLine(const std::string &filename, int line) {
+  // Check in-memory cache first
+  {
+    std::lock_guard<std::mutex> lock(SourceCacheMutex());
+    auto it = SourceCache().find(filename);
+    if (it != SourceCache().end()) {
+      std::string lineStr;
+      size_t start = 0;
+      for (int i = 1; i <= line; ++i) {
+        size_t end = it->second.find('\n', start);
+        if (end == std::string::npos) {
+          if (i == line) {
+            lineStr = it->second.substr(start);
+            break;
+          }
+          return "";
+        }
+        if (i == line) {
+          lineStr = it->second.substr(start, end - start);
+          break;
+        }
+        start = end + 1;
+      }
+      if (!lineStr.empty() && lineStr.back() == '\r') lineStr.pop_back();
+      return lineStr;
+    }
+  }
+  // Fall back to file read
   std::ifstream file(filename);
   if (!file.is_open()) return "";
   std::string lineStr;
@@ -60,8 +104,8 @@ static inline std::string ReadSourceLine(const std::string &filename, int line) 
   return lineStr;
 }
 
-static inline void ReportError(const std::string &filename, const int line, const int col,
-                               const int colLen, const std::string &msg) {
+static inline void ReportError(const std::string &filename, const int line, const int col, const int colLen,
+                               const std::string &msg) {
   if (line <= 0) {
     std::cout << filename << ": " << msg << '\n';
     return;
@@ -80,8 +124,7 @@ static inline void ReportError(const std::string &filename, const int line, cons
   }
 }
 
-static inline void ReportError(const std::string &filename, const int line, const int col,
-                               const std::string &msg) {
+static inline void ReportError(const std::string &filename, const int line, const int col, const std::string &msg) {
   ReportError(filename, line, col, 1, msg);
 }
 

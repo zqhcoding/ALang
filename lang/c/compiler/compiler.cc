@@ -2903,13 +2903,23 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
       for (size_t i = 0; i < argsList.len; ++i) {
         CallExprHandler(argsList.values[i]);
       }
-      int callLen = expr->columnEnd - expr->columnStart;
-      if (callLen < 1) callLen = 1;
+      int colStart, colLen;
+      if (funcName == "assert") {
+        // Point ^ inside parentheses: assert(^~~~~~~)
+        const auto &group = expr->expr.Call.list;
+        colStart = group->columnStart + 1;
+        colLen = group->columnEnd - group->columnStart - 2;
+        if (colLen < 1) colLen = 1;
+      } else {
+        colStart = expr->columnStart;
+        colLen = expr->columnEnd - expr->columnStart;
+        if (colLen < 1) colLen = 1;
+      }
       InstCall call = {.inst = Inst_CallIntrin,
                        .offset = static_cast<ssize_t>(argsList.len),  // Set arguments size as offset.
                        .lineno = expr->lineStart,
-                       .colStart = expr->columnStart,
-                       .colLen = callLen};
+                       .colStart = colStart,
+                       .colLen = colLen};
       AddInstruction(call);
       return true;
     }
