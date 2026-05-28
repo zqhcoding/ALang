@@ -62,7 +62,7 @@ run_test_round() {
 
                     echo -n "  Running: $test_name ... "
 
-                    if $ALANG_BIN $all_opts "$test_file" > /dev/null 2>&1; then
+                    if $ALANG_BIN $all_opts "$test_file" < /dev/null > /dev/null 2>&1; then
                         echo "✓ PASS"
                         passed_tests=$((passed_tests + 1))
                     else
