@@ -573,7 +573,7 @@ class VM {
   void ConvertClosureReferencesOnStore();
 
   const std::string &filename() const;
-  std::string LineString();
+
 
   Slot ConvertConstType(ConstType type, const std::string &value);
   Slot ConvertConstType(const Constant &cons);

@@ -329,7 +329,7 @@ const Token Lexer::TokenInLine() {
 void Lexer::OpenFile(const std::string &filename) {
   sourceFileStream_.open(filename);
   if ((sourceFileStream_.rdstate() & std::ifstream::failbit) != 0) {
-    ReportError(filename, "warning: fail to open file.");
+    ReportError(filename, 0, 0, 1, "warning: fail to open file.");
     exit(EXIT_FAILURE);
   }
 }

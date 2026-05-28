@@ -108,6 +108,11 @@ class Parser {
   const std::string LineString(ExprConstPtr expr);
   const std::string LineString(StmtConstPtr stmt);
 
+  void ReportError(const std::string &msg);
+  void ReportError(TokenConstPtr token, const std::string &msg);
+  void ReportError(ExprConstPtr expr, const std::string &msg);
+  void ReportError(StmtConstPtr stmt, const std::string &msg);
+
   Lexer *lexer_;
   bool selfManagedLexer_{false};
   bool skipPoolClear_{false};  // Skip pool clearing for imported modules

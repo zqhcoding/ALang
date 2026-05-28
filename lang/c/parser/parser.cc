@@ -51,7 +51,7 @@ ExprPtr Parser::ParseExpr() {
 #ifdef DEBUG
     std::stringstream ss;
     ss << "notice: ignored comment: " + CurrentToken()->name;
-    ReportError(LineString(), ss.str());
+    ReportError(ss.str());
 #endif
     RemoveToken();
   }
@@ -422,7 +422,7 @@ ExprPtr Parser::ParseCall(ExprPtr func) {
         if (curTok == nullptr) {
           std::stringstream ss;
           ss << "warning: object initializer unexpected end of tokens";
-          ReportError(LineString(), ss.str());
+          ReportError(ss.str());
           exit(EXIT_FAILURE);
         }
 
@@ -437,7 +437,7 @@ ExprPtr Parser::ParseCall(ExprPtr func) {
           std::stringstream ss;
           ss << "warning: object initializer expects attribute name, got: ";
           ss << ToString(curTok);
-          ReportError(LineString(), ss.str());
+          ReportError(ss.str());
           exit(EXIT_FAILURE);
         }
 
@@ -447,7 +447,7 @@ ExprPtr Parser::ParseCall(ExprPtr func) {
           std::stringstream ss;
           ss << "warning: object initializer expects '=' after attribute name, got: ";
           ss << ToString(curTok);
-          ReportError(LineString(), ss.str());
+          ReportError(ss.str());
           exit(EXIT_FAILURE);
         }
 
@@ -459,7 +459,7 @@ ExprPtr Parser::ParseCall(ExprPtr func) {
           std::stringstream ss;
           ss << "warning: object initializer expects value after '=', got: ";
           ss << ToString(CurrentToken());
-          ReportError(LineString(), ss.str());
+          ReportError(ss.str());
           exit(EXIT_FAILURE);
         }
 
@@ -540,7 +540,7 @@ ExprPtr Parser::ParseCallArgs() {
             std::stringstream ss;
             ss << "warning: invalid call arguments. unexpected token: ";
             ss << (Finish() ? ToString(PreviousToken()) : ToString(CurrentToken()));
-            ReportError(LineString(), ss.str());
+            ReportError(ss.str());
             exit(EXIT_FAILURE);
           }
         }
@@ -576,7 +576,7 @@ ExprPtr Parser::ParseList(bool allowGrouping) {
             std::stringstream ss;
             ss << "warning: invalid list. unexpected token: ";
             ss << (Finish() ? ToString(PreviousToken()) : ToString(CurrentToken()));
-            ReportError(LineString(), ss.str());
+            ReportError(ss.str());
             exit(EXIT_FAILURE);
           }
         }
@@ -594,7 +594,7 @@ ExprPtr Parser::ParseList(bool allowGrouping) {
         std::stringstream ss;
         ss << "warning: invalid list ending. unrecognized token: ";
         ss << (Finish() ? ToString(PreviousToken()) : ToString(CurrentToken()));
-        ReportError(LineString(), ss.str());
+        ReportError(ss.str());
         exit(EXIT_FAILURE);
       }
     }
@@ -644,7 +644,7 @@ ExprPtr Parser::ParseDict() {
         std::stringstream ss;
         ss << "warning: invalid set literal, expected element after ',' ";
         ss << (Finish() ? ToString(PreviousToken()) : ToString(CurrentToken()));
-        ReportError(LineString(), ss.str());
+        ReportError(ss.str());
         exit(EXIT_FAILURE);
       }
       elements.emplace_back(elem);
@@ -669,7 +669,7 @@ ExprPtr Parser::ParseDict() {
     std::stringstream ss;
     ss << "warning: invalid dict literal, expected value after ':' ";
     ss << (Finish() ? ToString(PreviousToken()) : ToString(CurrentToken()));
-    ReportError(LineString(), ss.str());
+    ReportError(ss.str());
     exit(EXIT_FAILURE);
   }
 
@@ -686,7 +686,7 @@ ExprPtr Parser::ParseDict() {
       std::stringstream ss;
       ss << "warning: invalid dict literal, expected key after ',' ";
       ss << (Finish() ? ToString(PreviousToken()) : ToString(CurrentToken()));
-      ReportError(LineString(), ss.str());
+      ReportError(ss.str());
       exit(EXIT_FAILURE);
     }
     colonTok = CurrentToken();
@@ -694,7 +694,7 @@ ExprPtr Parser::ParseDict() {
       std::stringstream ss;
       ss << "warning: invalid dict literal, expected ':' after key ";
       ss << (Finish() ? ToString(PreviousToken()) : ToString(CurrentToken()));
-      ReportError(LineString(), ss.str());
+      ReportError(ss.str());
       exit(EXIT_FAILURE);
     }
     RemoveToken();  // consume :
@@ -703,7 +703,7 @@ ExprPtr Parser::ParseDict() {
       std::stringstream ss;
       ss << "warning: invalid dict literal, expected value after ':' ";
       ss << (Finish() ? ToString(PreviousToken()) : ToString(CurrentToken()));
-      ReportError(LineString(), ss.str());
+      ReportError(ss.str());
       exit(EXIT_FAILURE);
     }
     keys.emplace_back(key);
@@ -716,7 +716,7 @@ ExprPtr Parser::ParseDict() {
     std::stringstream ss;
     ss << "warning: invalid dict literal, expected '}' ";
     ss << (Finish() ? ToString(PreviousToken()) : ToString(CurrentToken()));
-    ReportError(LineString(), ss.str());
+    ReportError(ss.str());
     exit(EXIT_FAILURE);
   }
 
@@ -791,7 +791,7 @@ StmtPtr Parser::ParseTypeDecl() {
     std::stringstream ss;
     ss << "warning: invalid type declaration, expected type name after ':': ";
     ss << (Finish() ? ToString(PreviousToken()) : ToString(CurrentToken()));
-    ReportError(LineString(), ss.str());
+    ReportError(ss.str());
     exit(EXIT_FAILURE);
   }
   // Check that next token is not '=' (that would be an assignment with type annotation)
@@ -865,7 +865,7 @@ ExprPtr Parser::ParseTypeAnnotation() {
     std::stringstream ss;
     ss << "warning: invalid type annotation, expected type name: ";
     ss << (Finish() ? ToString(PreviousToken()) : ToString(CurrentToken()));
-    ReportError(LineString(), ss.str());
+    ReportError(ss.str());
     exit(EXIT_FAILURE);
   }
   return type;
@@ -909,7 +909,7 @@ Stmts Parser::ParseGraphArgs() {
         std::stringstream ss;
         ss << "warning: invalid function arguments, expected ',' or ')': ";
         ss << (Finish() ? ToString(PreviousToken()) : ToString(CurrentToken()));
-        ReportError(LineString(), ss.str());
+        ReportError(ss.str());
         exit(EXIT_FAILURE);
       }
       RemoveToken();  // ,
@@ -930,7 +930,7 @@ StmtPtr Parser::ParseGraphDef() {
       std::stringstream ss;
       ss << "warning: invalid graph definition, expected '{': ";
       ss << (Finish() ? ToString(PreviousToken()) : ToString(CurrentToken()));
-      ReportError(LineString(), ss.str());
+      ReportError(ss.str());
       exit(EXIT_FAILURE);
     }
     RemoveToken();  // {, or : if support indent.
@@ -941,7 +941,7 @@ StmtPtr Parser::ParseGraphDef() {
       std::stringstream ss;
       ss << "warning: invalid graph definition, expected '}': ";
       ss << (Finish() ? ToString(PreviousToken()) : ToString(CurrentToken()));
-      ReportError(LineString(), ss.str());
+      ReportError(ss.str());
       exit(EXIT_FAILURE);
     }
     RemoveToken();  // }
@@ -970,7 +970,7 @@ Stmts Parser::ParseFunctionArgs() {
         std::stringstream ss;
         ss << "warning: invalid function arguments, expected ',' or ')': ";
         ss << (Finish() ? ToString(PreviousToken()) : ToString(CurrentToken()));
-        ReportError(LineString(), ss.str());
+        ReportError(ss.str());
         exit(EXIT_FAILURE);
       }
       RemoveToken();  // ,
@@ -1008,7 +1008,7 @@ StmtPtr Parser::ParseFunctionDef() {
           std::stringstream ss;
           ss << "warning: invalid return type annotation, expected type name: ";
           ss << (Finish() ? ToString(PreviousToken()) : ToString(CurrentToken()));
-          ReportError(LineString(), ss.str());
+          ReportError(ss.str());
           exit(EXIT_FAILURE);
         }
       }
@@ -1019,7 +1019,7 @@ StmtPtr Parser::ParseFunctionDef() {
       std::stringstream ss;
       ss << "warning: invalid function definition, expected '{': ";
       ss << (Finish() ? ToString(PreviousToken()) : ToString(CurrentToken()));
-      ReportError(LineString(), ss.str());
+      ReportError(ss.str());
       exit(EXIT_FAILURE);
     }
     RemoveToken();  // {, or : if support indent.
@@ -1030,7 +1030,7 @@ StmtPtr Parser::ParseFunctionDef() {
       std::stringstream ss;
       ss << "warning: invalid function definition, expected '}': ";
       ss << (Finish() ? ToString(PreviousToken()) : ToString(CurrentToken()));
-      ReportError(LineString(), ss.str());
+      ReportError(ss.str());
       exit(EXIT_FAILURE);
     }
     RemoveToken();  // }
@@ -1064,7 +1064,7 @@ StmtPtr Parser::ParseClassDef() {
             std::stringstream ss;
             ss << "warning: invalid inheritance list, expected base class name: ";
             ss << (Finish() ? ToString(PreviousToken()) : ToString(CurrentToken()));
-            ReportError(LineString(), ss.str());
+            ReportError(ss.str());
             exit(EXIT_FAILURE);
           }
         }
@@ -1073,7 +1073,7 @@ StmtPtr Parser::ParseClassDef() {
         std::stringstream ss;
         ss << "warning: invalid inheritance list, expected ')': ";
         ss << (Finish() ? ToString(PreviousToken()) : ToString(CurrentToken()));
-        ReportError(LineString(), ss.str());
+        ReportError(ss.str());
         exit(EXIT_FAILURE);
       }
       TokenConstPtr end = GetToken();  // )
@@ -1085,7 +1085,7 @@ StmtPtr Parser::ParseClassDef() {
       std::stringstream ss;
       ss << "warning: invalid class definition, expected '{': ";
       ss << (Finish() ? ToString(PreviousToken()) : ToString(CurrentToken()));
-      ReportError(LineString(), ss.str());
+      ReportError(ss.str());
       exit(EXIT_FAILURE);
     }
     RemoveToken();  // {
@@ -1096,7 +1096,7 @@ StmtPtr Parser::ParseClassDef() {
       std::stringstream ss;
       ss << "warning: invalid class definition, expected '}': ";
       ss << (Finish() ? ToString(PreviousToken()) : ToString(CurrentToken()));
-      ReportError(LineString(), ss.str());
+      ReportError(ss.str());
       exit(EXIT_FAILURE);
     }
     RemoveToken();  // }
@@ -1119,7 +1119,7 @@ StmtPtr Parser::ParseBlock() {
     std::stringstream ss;
     ss << "warning: invalid code block, expected '}': ";
     ss << (Finish() ? ToString(PreviousToken()) : ToString(CurrentToken()));
-    ReportError(LineString(), ss.str());
+    ReportError(ss.str());
     exit(EXIT_FAILURE);
   }
   RemoveToken();  // }
@@ -1136,7 +1136,7 @@ StmtPtr Parser::ParseIf() {
       ss << "warning: invalid if statement, expected a condition "
             "expression: ";
       ss << (Finish() ? ToString(PreviousToken()) : ToString(CurrentToken()));
-      ReportError(LineString(), ss.str());
+      ReportError(ss.str());
       exit(EXIT_FAILURE);
     }
     // {
@@ -1144,7 +1144,7 @@ StmtPtr Parser::ParseIf() {
       std::stringstream ss;
       ss << "warning: invalid if statement, expected '{': ";
       ss << (Finish() ? ToString(PreviousToken()) : ToString(CurrentToken()));
-      ReportError(LineString(), ss.str());
+      ReportError(ss.str());
       exit(EXIT_FAILURE);
     }
     RemoveToken();  // {
@@ -1155,7 +1155,7 @@ StmtPtr Parser::ParseIf() {
       std::stringstream ss;
       ss << "warning: invalid if statement, expected '}': ";
       ss << (Finish() ? ToString(PreviousToken()) : ToString(CurrentToken()));
-      ReportError(LineString(), ss.str());
+      ReportError(ss.str());
       exit(EXIT_FAILURE);
     }
     RemoveToken();  // }
@@ -1177,7 +1177,7 @@ StmtPtr Parser::ParseIf() {
         std::stringstream ss;
         ss << "warning: invalid else statement, expected '{': ";
         ss << (Finish() ? ToString(PreviousToken()) : ToString(CurrentToken()));
-        ReportError(LineString(), ss.str());
+        ReportError(ss.str());
         exit(EXIT_FAILURE);
       }
       RemoveToken();                     // {
@@ -1187,7 +1187,7 @@ StmtPtr Parser::ParseIf() {
         std::stringstream ss;
         ss << "warning: invalid else statement, expected '}': ";
         ss << (Finish() ? ToString(PreviousToken()) : ToString(CurrentToken()));
-        ReportError(LineString(), ss.str());
+        ReportError(ss.str());
         exit(EXIT_FAILURE);
       }
       RemoveToken();  // }
@@ -1207,7 +1207,7 @@ StmtPtr Parser::ParseFor() {
       ss << "warning: invalid for statement, expected an element "
             "expression: ";
       ss << (Finish() ? ToString(PreviousToken()) : ToString(CurrentToken()));
-      ReportError(LineString(), ss.str());
+      ReportError(ss.str());
       exit(EXIT_FAILURE);
     }
     // :
@@ -1215,7 +1215,7 @@ StmtPtr Parser::ParseFor() {
       std::stringstream ss;
       ss << "warning: invalid for statement, expected ':': ";
       ss << (Finish() ? ToString(PreviousToken()) : ToString(CurrentToken()));
-      ReportError(LineString(), ss.str());
+      ReportError(ss.str());
       exit(EXIT_FAILURE);
     }
     RemoveToken();                        // :
@@ -1225,7 +1225,7 @@ StmtPtr Parser::ParseFor() {
       ss << "warning: invalid for statement, expected an iterator "
             "expression: ";
       ss << (Finish() ? ToString(PreviousToken()) : ToString(CurrentToken()));
-      ReportError(LineString(), ss.str());
+      ReportError(ss.str());
       exit(EXIT_FAILURE);
     }
     // {
@@ -1233,7 +1233,7 @@ StmtPtr Parser::ParseFor() {
       std::stringstream ss;
       ss << "warning: invalid for statement, expected '{': ";
       ss << (Finish() ? ToString(PreviousToken()) : ToString(CurrentToken()));
-      ReportError(LineString(), ss.str());
+      ReportError(ss.str());
       exit(EXIT_FAILURE);
     }
     RemoveToken();  // {
@@ -1244,7 +1244,7 @@ StmtPtr Parser::ParseFor() {
       std::stringstream ss;
       ss << "warning: invalid for statement, expected '}': ";
       ss << (Finish() ? ToString(PreviousToken()) : ToString(CurrentToken()));
-      ReportError(LineString(), ss.str());
+      ReportError(ss.str());
       exit(EXIT_FAILURE);
     }
     RemoveToken();  // }
@@ -1263,7 +1263,7 @@ StmtPtr Parser::ParseWhile() {
       ss << "warning: invalid while statement, expected a condition "
             "expression: ";
       ss << (Finish() ? ToString(PreviousToken()) : ToString(CurrentToken()));
-      ReportError(LineString(), ss.str());
+      ReportError(ss.str());
       exit(EXIT_FAILURE);
     }
     // {
@@ -1271,7 +1271,7 @@ StmtPtr Parser::ParseWhile() {
       std::stringstream ss;
       ss << "warning: invalid while statement, expected '{': ";
       ss << (Finish() ? ToString(PreviousToken()) : ToString(CurrentToken()));
-      ReportError(LineString(), ss.str());
+      ReportError(ss.str());
       exit(EXIT_FAILURE);
     }
     RemoveToken();  // {
@@ -1282,7 +1282,7 @@ StmtPtr Parser::ParseWhile() {
       std::stringstream ss;
       ss << "warning: invalid while statement, expected '}': ";
       ss << (Finish() ? ToString(PreviousToken()) : ToString(CurrentToken()));
-      ReportError(LineString(), ss.str());
+      ReportError(ss.str());
       exit(EXIT_FAILURE);
     }
     RemoveToken();  // }
@@ -1361,13 +1361,13 @@ StmtPtr Parser::ParseImport() {
         if (!isFirst) {
           std::stringstream ss;
           ss << "error: invalid import statement, expected identifier after '/'";
-          ReportError(LineString(), ss.str());
+          ReportError(ss.str());
           exit(EXIT_FAILURE);
         }
         std::stringstream ss;
         ss << "error: invalid import statement, expected module name: ";
         ss << (Finish() ? ToString(PreviousToken()) : ToString(CurrentToken()));
-        ReportError(LineString(), ss.str());
+        ReportError(ss.str());
         exit(EXIT_FAILURE);
       }
 
@@ -1406,7 +1406,7 @@ StmtPtr Parser::ParseImport() {
       if (symbol_name == nullptr) {
         std::stringstream ss;
         ss << "error: invalid import statement, expected symbol name after '.'";
-        ReportError(LineString(), ss.str());
+        ReportError(ss.str());
         exit(EXIT_FAILURE);
       }
     }
@@ -1420,7 +1420,7 @@ StmtPtr Parser::ParseImport() {
       if (alias == nullptr) {
         std::stringstream ss;
         ss << "error: invalid import statement, expected alias name after 'as'";
-        ReportError(LineString(), ss.str());
+        ReportError(ss.str());
         exit(EXIT_FAILURE);
       }
     }
@@ -1440,7 +1440,7 @@ StmtPtr Parser::ParseImport() {
         if (curTok == nullptr) {
           std::stringstream ss;
           ss << "error: module initializer unexpected end of tokens";
-          ReportError(LineString(), ss.str());
+          ReportError(ss.str());
           exit(EXIT_FAILURE);
         }
 
@@ -1457,7 +1457,7 @@ StmtPtr Parser::ParseImport() {
           std::stringstream ss;
           ss << "error: module initializer expects 'var = value', got: ";
           ss << ToString(curTok);
-          ReportError(LineString(), ss.str());
+          ReportError(ss.str());
           exit(EXIT_FAILURE);
         }
 
@@ -1467,7 +1467,7 @@ StmtPtr Parser::ParseImport() {
           std::stringstream ss;
           ss << "error: module initializer expects '=' after variable name, got: ";
           ss << ToString(curTok);
-          ReportError(LineString(), ss.str());
+          ReportError(ss.str());
           exit(EXIT_FAILURE);
         }
         RemoveToken();  // consume =
@@ -1478,7 +1478,7 @@ StmtPtr Parser::ParseImport() {
           std::stringstream ss;
           ss << "error: module initializer expects value after '=', got: ";
           ss << ToString(CurrentToken());
-          ReportError(LineString(), ss.str());
+          ReportError(ss.str());
           exit(EXIT_FAILURE);
         }
 
@@ -1722,7 +1722,7 @@ StmtPtr Parser::ParseModule() {
     std::stringstream ss;
     ss << "warning: can not handle token: ";
     ss << (Finish() ? ToString(PreviousToken()) : ToString(CurrentToken()));
-    ReportError(LineString(), ss.str());
+    ReportError(ss.str());
     exit(EXIT_FAILURE);
   }
   return MakeModuleStmt(stmts);
@@ -1758,7 +1758,7 @@ TokenConstPtr Parser::CurrentToken() {
 
 TokenConstPtr Parser::GetToken() {
   if (tokenPos_ >= lexer_->Tokens().size()) {
-    ReportError(LineString(&lexer_->Tokens().back()), "warning: tokens were exhausted");
+    ReportError(&lexer_->Tokens().back(), "warning: tokens were exhausted");
     exit(EXIT_FAILURE);
   }
   const auto *token = &lexer_->Tokens()[tokenPos_];
@@ -1768,7 +1768,7 @@ TokenConstPtr Parser::GetToken() {
 
 void Parser::RemoveToken() {
   if (tokenPos_ >= lexer_->Tokens().size()) {
-    ReportError(LineString(&lexer_->Tokens().back()), "warning: tokens were exhausted");
+    ReportError(&lexer_->Tokens().back(), "warning: tokens were exhausted");
     exit(EXIT_FAILURE);
   }
   ++tokenPos_;
@@ -1781,7 +1781,9 @@ void Parser::SetTokenPos(size_t pos) { tokenPos_ = pos; }
 bool Parser::Finish() { return tokenPos_ == lexer_->Tokens().size(); }
 
 const std::string Parser::LineString(TokenConstPtr token) {
-  return filename() + ':' + std::to_string(token->lineStart) + ':' + std::to_string(token->columnStart + 1);
+  int len = token->columnEnd - token->columnStart;
+  if (len < 1) len = 1;
+  return filename() + ':' + std::to_string(token->lineStart) + ':' + std::to_string(token->columnStart + 1) + ':' + std::to_string(len);
 }
 
 const std::string Parser::LineString() {
@@ -1795,11 +1797,36 @@ const std::string Parser::LineString() {
 }
 
 const std::string Parser::LineString(ExprConstPtr expr) {
-  return filename() + ':' + std::to_string(expr->lineStart) + ':' + std::to_string(expr->columnStart + 1);
+  int len = (expr->columnEnd > expr->columnStart) ? (expr->columnEnd - expr->columnStart) : 1;
+  return filename() + ':' + std::to_string(expr->lineStart) + ':' + std::to_string(expr->columnStart + 1) + ':' + std::to_string(len);
 }
 
 const std::string Parser::LineString(StmtConstPtr stmt) {
-  return filename() + ':' + std::to_string(stmt->lineStart) + ':' + std::to_string(stmt->columnStart + 1);
+  int len = (stmt->columnEnd > stmt->columnStart) ? (stmt->columnEnd - stmt->columnStart) : 1;
+  return filename() + ':' + std::to_string(stmt->lineStart) + ':' + std::to_string(stmt->columnStart + 1) + ':' + std::to_string(len);
+}
+
+void Parser::ReportError(const std::string &msg) {
+  TokenConstPtr token;
+  if (Finish()) token = PreviousToken();
+  else token = CurrentToken();
+  int len = (token->columnEnd > token->columnStart) ? (token->columnEnd - token->columnStart) : 1;
+  ::ReportError(filename(), token->lineStart, token->columnStart, len, msg);
+}
+
+void Parser::ReportError(TokenConstPtr token, const std::string &msg) {
+  int len = (token->columnEnd > token->columnStart) ? (token->columnEnd - token->columnStart) : 1;
+  ::ReportError(filename(), token->lineStart, token->columnStart, len, msg);
+}
+
+void Parser::ReportError(ExprConstPtr expr, const std::string &msg) {
+  int len = (expr->columnEnd > expr->columnStart) ? (expr->columnEnd - expr->columnStart) : 1;
+  ::ReportError(filename(), expr->lineStart, expr->columnStart, len, msg);
+}
+
+void Parser::ReportError(StmtConstPtr stmt, const std::string &msg) {
+  int len = (stmt->columnEnd > stmt->columnStart) ? (stmt->columnEnd - stmt->columnStart) : 1;
+  ::ReportError(filename(), stmt->lineStart, stmt->columnStart, len, msg);
 }
 
 constexpr int indentLen = 2;

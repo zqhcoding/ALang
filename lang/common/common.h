@@ -60,46 +60,32 @@ static inline std::string ReadSourceLine(const std::string &filename, int line) 
   return lineStr;
 }
 
-static inline void ReportError(const std::string &filename, const int line, const int col, const std::string &msg) {
+static inline void ReportError(const std::string &filename, const int line, const int col,
+                               const int colLen, const std::string &msg) {
+  if (line <= 0) {
+    std::cout << filename << ": " << msg << '\n';
+    return;
+  }
   std::cout << filename << ':' << line << ':' << (col + 1) << ": " << msg << '\n';
   if (!filename.empty() && filename != "<cached>") {
     std::string src = ReadSourceLine(filename, line);
     if (!src.empty()) {
       std::cout << "    " << src << '\n';
-      if (col > 0) {
-        std::cout << "    ";
-        for (int i = 0; i < col; ++i) std::cout << ' ';
-        std::cout << "^\n";
-      }
+      std::cout << "    ";
+      for (int i = 0; i < col; ++i) std::cout << ' ';
+      std::cout << '^';
+      for (int i = 1; i < colLen; ++i) std::cout << '~';
+      std::cout << '\n';
     }
   }
 }
 
-static inline void ReportError(const std::string &line_info, const std::string &msg) {
-  auto last = line_info.rfind(':');
-  if (last != std::string::npos && last + 1 < line_info.size()) {
-    auto second = line_info.rfind(':', last - 1);
-    if (second != std::string::npos && second > 0) {
-      std::string between = line_info.substr(second + 1, last - second - 1);
-      std::string afterLast = line_info.substr(last + 1);
-      int lineNum = 0, colNum = 0;
-      bool hasLine = false, hasCol = false;
-      try { lineNum = std::stoi(between); hasLine = true; } catch (...) {}
-      try { colNum = std::stoi(afterLast); hasCol = true; } catch (...) {}
-      if (hasLine && hasCol) {
-        ReportError(line_info.substr(0, second), lineNum, colNum - 1, msg);
-        return;
-      }
-    }
-    int lineNum = 0;
-    try { lineNum = std::stoi(line_info.substr(last + 1)); } catch (...) {}
-    if (lineNum > 0) {
-      ReportError(line_info.substr(0, last), lineNum, 0, msg);
-      return;
-    }
-  }
-  std::cout << line_info << ": " << msg << '\n';
+static inline void ReportError(const std::string &filename, const int line, const int col,
+                               const std::string &msg) {
+  ReportError(filename, line, col, 1, msg);
 }
+
+// (2-arg overload intentionally omitted -- use 4-arg or 5-arg form directly)
 
 // Skip blank, return blank count.
 static inline size_t SkipWhiteSpace(const char *str) {

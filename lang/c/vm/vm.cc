@@ -198,7 +198,7 @@ void VM::InstLoadConst(ssize_t offset) {
     return;
   }
   if (offset < 0 || static_cast<size_t>(offset) >= consts().size()) {
-    ReportError(LineString(), "error: constant pool index " + std::to_string(offset) +
+    ReportError(filename(), GetCurrentLineno(), 0, "error: constant pool index " + std::to_string(offset) +
                                    " out of bounds (size=" + std::to_string(consts().size()) + ")");
     exit(EXIT_FAILURE);
   }
@@ -229,7 +229,7 @@ void VM::InstLoadConst(ssize_t offset) {
       slot.value.str_ = cons.value.str;  // Already interned at compile time
       break;
     default:
-      ReportError(LineString(), "error: unexpected constant type " + std::to_string(cons.type));
+      ReportError(filename(), GetCurrentLineno(), 0, "error: unexpected constant type " + std::to_string(cons.type));
       exit(EXIT_FAILURE);
   }
   CurrentStack().emplace_back(std::move(slot));
@@ -265,7 +265,7 @@ void VM::InstLoadName(ssize_t offset) {
   // Cache miss or complex type - use full resolution
   auto *slot = FindLoadedName(name);
   if (slot == nullptr) {
-    ReportError(LineString(), "error: not defined symbol: '" + name + "'.");
+    ReportError(filename(), GetCurrentLineno(), 0, "error: not defined symbol: '" + name + "'.");
     exit(EXIT_FAILURE);
   }
 
@@ -290,7 +290,7 @@ void VM::InstLoadName(ssize_t offset) {
 // Store a slot by name for latish load.
 void VM::InstStoreName(ssize_t offset) {
   if (CurrentStack().empty()) {
-    ReportError(LineString(), "error: stack is empty.\nfail to store name.");
+    ReportError(filename(), GetCurrentLineno(), 0, "error: stack is empty.\nfail to store name.");
     exit(EXIT_FAILURE);
   }
   // Symbol pool bounds check removed - compiler guarantees valid offset
@@ -357,7 +357,7 @@ void VM::InstLoadLocal(ssize_t offset) {
 // Store a slot by offset for latish load.
 void VM::InstStoreLocal(ssize_t offset) {
   if (CurrentStack().empty()) {
-    ReportError(LineString(), "error: stack is empty.\nfail to store local.");
+    ReportError(filename(), GetCurrentLineno(), 0, "error: stack is empty.\nfail to store local.");
     exit(EXIT_FAILURE);
   }
   auto slot = CurrentStack().back();
@@ -432,7 +432,7 @@ void VM::InstIncLocal(ssize_t offset) {
       rhs.type = SlotObject;
       rhs.value.addr = cons.value.addr;
     } else {
-      ReportError(LineString(), "error: unsupported constant type for array append.");
+      ReportError(filename(), GetCurrentLineno(), 0, "error: unsupported constant type for array append.");
       exit(EXIT_FAILURE);
     }
     CurrentStack().push_back(rhs);
@@ -460,7 +460,7 @@ void VM::InstIncLocal(ssize_t offset) {
     lhs.type = SlotString;
     lhs.value.str_ = stringPool().StoreUnique(std::move(result));
   } else {
-    ReportError(LineString(), "error: IncLocal only supports int, float or string, but got {" +
+    ReportError(filename(), GetCurrentLineno(), 0, "error: IncLocal only supports int, float or string, but got {" +
                                     std::string(GetSlotTypeStr(lhs)) + ", " +
                                     std::string(ToStr(static_cast<LtId>(cons.type))) + "}.");
     exit(EXIT_FAILURE);
@@ -527,7 +527,7 @@ void VM::InstThrow(ssize_t offset) {
   }
   // Throw value from stack
   if (CurrentStack().empty()) {
-    ReportError(LineString(), "error: throw with no value on stack");
+    ReportError(filename(), GetCurrentLineno(), 0, "error: throw with no value on stack");
     exit(EXIT_FAILURE);
   }
   auto thrown = CurrentStack().back();
@@ -555,7 +555,7 @@ void VM::InstLoadGlobal(ssize_t offset) {
       const auto &name = moduleCode.symbols[offset];
       auto attrIter = frame_->moduleObject->attrs.find(name);
       if (attrIter == frame_->moduleObject->attrs.end()) {
-        ReportError(LineString(), "error: undefined module symbol '" + name + "'");
+        ReportError(filename(), GetCurrentLineno(), 0, "error: undefined module symbol '" + name + "'");
         exit(EXIT_FAILURE);
       }
       LOG_OUT << "module global load: " << name << " = " << ToString(attrIter->second);
@@ -567,7 +567,7 @@ void VM::InstLoadGlobal(ssize_t offset) {
   const auto &name = GlobalSyms()[offset];
   LOG_OUT << "offset: " << offset << "/" << GlobalVars().size() << ", name: " << name;
   if (offset >= static_cast<ssize_t>(GlobalVars().size())) {
-    ReportError(LineString(),
+    ReportError(filename(), GetCurrentLineno(), 0,
                    "error: global variable index " + std::to_string(offset) +
                      " out of bounds (vars size=" + std::to_string(GlobalVars().size()) + ")");
     exit(EXIT_FAILURE);
@@ -575,7 +575,7 @@ void VM::InstLoadGlobal(ssize_t offset) {
   auto *slot = &GlobalVars()[offset];
   LOG_OUT << "load: " << ToString(*slot);
   if (slot->type == SlotInvalid || slot->type == SlotEnd) {
-    ReportError(LineString(), "error: undefined symbol '" + name + "'");
+    ReportError(filename(), GetCurrentLineno(), 0, "error: undefined symbol '" + name + "'");
     exit(EXIT_FAILURE);
   }
   CurrentStack().emplace_back(*slot);
@@ -592,7 +592,7 @@ void VM::InstStoreGlobal(ssize_t offset) {
     if (offset >= 0 && offset < static_cast<ssize_t>(moduleCode.symbols.size())) {
       const auto &name = moduleCode.symbols[offset];
       if (CurrentStack().empty()) {
-        ReportError(LineString(), "error: stack is empty.\nfail to store module global.");
+        ReportError(filename(), GetCurrentLineno(), 0, "error: stack is empty.\nfail to store module global.");
         exit(EXIT_FAILURE);
       }
       auto slot = CurrentStack().back();
@@ -607,14 +607,14 @@ void VM::InstStoreGlobal(ssize_t offset) {
     }
   }
   if (offset < 0 || static_cast<size_t>(offset) >= GlobalSyms().size()) {
-    ReportError(LineString(), "error: global symbol pool index " + std::to_string(offset) +
+    ReportError(filename(), GetCurrentLineno(), 0, "error: global symbol pool index " + std::to_string(offset) +
                                     " out of bounds (size=" + std::to_string(GlobalSyms().size()) + ")");
     exit(EXIT_FAILURE);
   }
   const auto &name = GlobalSyms()[offset];
   LOG_OUT << "offset: " << offset << ", name: " << name;
   if (CurrentStack().empty()) {
-    ReportError(LineString(), "error: stack is empty.\nfail to store global.");
+    ReportError(filename(), GetCurrentLineno(), 0, "error: stack is empty.\nfail to store global.");
     exit(EXIT_FAILURE);
   }
   if (offset >= static_cast<ssize_t>(GlobalVars().size())) {
@@ -713,7 +713,7 @@ void VM::InstPopTop(ssize_t offset) {
           << ", return value: " << (CurrentStack().empty() ? "<null>" : ToString(CurrentStack().back()))
           << ", stack size: " << CurrentStack().size();
   if (CurrentStack().empty()) {
-    ReportError(LineString(), "error: stack is empty.\nfail to pop top.");
+    ReportError(filename(), GetCurrentLineno(), 0, "error: stack is empty.\nfail to pop top.");
     exit(EXIT_FAILURE);
   }
   CurrentStack().pop_back();
@@ -792,7 +792,7 @@ void VM::InstBinaryAdd(ssize_t offset) {
     LOG_OUT << "result: " << ToString(lhs) << " + " << ToString(rhs) << " = " << ToString(slot);
     CurrentStack().emplace_back(std::move(slot));
   } else {
-    ReportError(LineString(),
+    ReportError(filename(), GetCurrentLineno(), 0,
                    "error: only support int, float or string "
                    "binary operation[+], but got {" +
                      ToString(lhs) + ", " + ToString(rhs) + "}.");
@@ -816,7 +816,7 @@ void VM::InstBinaryMod(ssize_t offset) {
     auto lhsVal = lhs.value.int_;
     auto rhsVal = rhs.value.int_;
     if (rhsVal == 0) {
-      ReportError(LineString(), "error: modulo by zero");
+      ReportError(filename(), GetCurrentLineno(), 0, "error: modulo by zero");
       exit(EXIT_FAILURE);
     }
     slot.type = SlotInt;
@@ -825,7 +825,7 @@ void VM::InstBinaryMod(ssize_t offset) {
     auto lhsVal = lhs.value.float_;
     auto rhsVal = rhs.value.float_;
     if (rhsVal == 0.0) {
-      ReportError(LineString(), "error: modulo by zero");
+      ReportError(filename(), GetCurrentLineno(), 0, "error: modulo by zero");
       exit(EXIT_FAILURE);
     }
     slot.type = SlotFloat;
@@ -834,7 +834,7 @@ void VM::InstBinaryMod(ssize_t offset) {
     auto lhsVal = lhs.value.int_;
     auto rhsVal = rhs.value.float_;
     if (rhsVal == 0.0) {
-      ReportError(LineString(), "error: modulo by zero");
+      ReportError(filename(), GetCurrentLineno(), 0, "error: modulo by zero");
       exit(EXIT_FAILURE);
     }
     slot.type = SlotFloat;
@@ -843,13 +843,13 @@ void VM::InstBinaryMod(ssize_t offset) {
     auto lhsVal = lhs.value.float_;
     auto rhsVal = rhs.value.int_;
     if (rhsVal == 0) {
-      ReportError(LineString(), "error: modulo by zero");
+      ReportError(filename(), GetCurrentLineno(), 0, "error: modulo by zero");
       exit(EXIT_FAILURE);
     }
     slot.type = SlotFloat;
     slot.value.float_ = std::fmod(lhsVal, (double)rhsVal);
   } else {
-    ReportError(LineString(), "error: only support int or float modulo operation, but got {" + ToString(lhs) + ", " +
+    ReportError(filename(), GetCurrentLineno(), 0, "error: only support int or float modulo operation, but got {" + ToString(lhs) + ", " +
                                    ToString(rhs) + "}.");
     exit(EXIT_FAILURE);
   }
@@ -906,7 +906,7 @@ void VM::InstBinaryAddConst(ssize_t offset) {
     slot.value.str_ = stringPool().StoreUnique(std::move(result));
     CurrentStack().emplace_back(std::move(slot));
   } else {
-    ReportError(LineString(), "error: binary add const with unsupported type");
+    ReportError(filename(), GetCurrentLineno(), 0, "error: binary add const with unsupported type");
     exit(EXIT_FAILURE);
   }
 }
@@ -936,7 +936,7 @@ void VM::InstBinarySubConst(ssize_t offset) {
     slot.value.float_ = lhs.value.float_ - cons.value.int_;
     CurrentStack().emplace_back(std::move(slot));
   } else {
-    ReportError(LineString(), "error: binary sub const with unsupported type");
+    ReportError(filename(), GetCurrentLineno(), 0, "error: binary sub const with unsupported type");
     exit(EXIT_FAILURE);
   }
 }
@@ -966,7 +966,7 @@ void VM::InstBinaryMulConst(ssize_t offset) {
     slot.value.float_ = lhs.value.float_ * cons.value.int_;
     CurrentStack().emplace_back(std::move(slot));
   } else {
-    ReportError(LineString(), "error: binary mul const with unsupported type");
+    ReportError(filename(), GetCurrentLineno(), 0, "error: binary mul const with unsupported type");
     exit(EXIT_FAILURE);
   }
 }
@@ -977,7 +977,7 @@ void VM::InstBinaryDivConst(ssize_t offset) {
   CurrentStack().pop_back();
   if (lhs.type == SlotInt && cons.type == ConstType_int) {
     if (cons.value.int_ == 0) {
-      ReportError(LineString(), "error: should not div 0");
+      ReportError(filename(), GetCurrentLineno(), 0, "error: should not div 0");
       exit(EXIT_FAILURE);
     }
     Slot slot;
@@ -986,7 +986,7 @@ void VM::InstBinaryDivConst(ssize_t offset) {
     CurrentStack().emplace_back(std::move(slot));
   } else if (lhs.type == SlotFloat && cons.type == ConstType_float) {
     if (cons.value.float_ == 0.0) {
-      ReportError(LineString(), "error: should not div 0");
+      ReportError(filename(), GetCurrentLineno(), 0, "error: should not div 0");
       exit(EXIT_FAILURE);
     }
     Slot slot;
@@ -995,7 +995,7 @@ void VM::InstBinaryDivConst(ssize_t offset) {
     CurrentStack().emplace_back(std::move(slot));
   } else if (lhs.type == SlotInt && cons.type == ConstType_float) {
     if (cons.value.float_ == 0.0) {
-      ReportError(LineString(), "error: should not div 0");
+      ReportError(filename(), GetCurrentLineno(), 0, "error: should not div 0");
       exit(EXIT_FAILURE);
     }
     Slot slot;
@@ -1004,7 +1004,7 @@ void VM::InstBinaryDivConst(ssize_t offset) {
     CurrentStack().emplace_back(std::move(slot));
   } else if (lhs.type == SlotFloat && cons.type == ConstType_int) {
     if (cons.value.int_ == 0) {
-      ReportError(LineString(), "error: should not div 0");
+      ReportError(filename(), GetCurrentLineno(), 0, "error: should not div 0");
       exit(EXIT_FAILURE);
     }
     Slot slot;
@@ -1012,7 +1012,7 @@ void VM::InstBinaryDivConst(ssize_t offset) {
     slot.value.float_ = lhs.value.float_ / cons.value.int_;
     CurrentStack().emplace_back(std::move(slot));
   } else {
-    ReportError(LineString(), "error: binary div const with unsupported type");
+    ReportError(filename(), GetCurrentLineno(), 0, "error: binary div const with unsupported type");
     exit(EXIT_FAILURE);
   }
 }
@@ -1025,7 +1025,7 @@ UNARY_NOT_OP()    // VM::InstUnaryNot
 void VM::InstUnaryTilde(ssize_t offset) {
   (void)offset;
   if (CurrentStack().empty()) {
-    ReportError(LineString(), "error: stack is empty for unary tilde.");
+    ReportError(filename(), GetCurrentLineno(), 0, "error: stack is empty for unary tilde.");
     exit(EXIT_FAILURE);
   }
   const auto &val = std::move(CurrentStack().back());
@@ -1049,7 +1049,7 @@ void VM::InstUnaryTilde(ssize_t offset) {
       return;
     }
   }
-  ReportError(LineString(), "error: unary tilde only supports array/list, got: " + ToString(val));
+  ReportError(filename(), GetCurrentLineno(), 0, "error: unary tilde only supports array/list, got: " + ToString(val));
   exit(EXIT_FAILURE);
 }
 
@@ -1183,7 +1183,7 @@ void VM::InstCallDirectLocalConstSub(ssize_t offset) {
     arg.type = SlotFloat;
     arg.value.float_ = local.value.float_ - static_cast<double>(cons.value.int_);
   } else {
-    ReportError(LineString(), "error: only support int or float direct call subtraction argument, but got {" +
+    ReportError(filename(), GetCurrentLineno(), 0, "error: only support int or float direct call subtraction argument, but got {" +
                                    std::string(GetSlotTypeStr(local)) + ", " +
                                    lexer::ToStr(static_cast<LtId>(cons.type)) + "}.");
     exit(EXIT_FAILURE);
@@ -1579,7 +1579,7 @@ void VM::InstCallIntrin(ssize_t offset) {
       const auto &cond = CurrentStack().back();
       const bool isTrue = (cond.type == SlotBool && cond.value.bool_);
       if (!isTrue) {
-        ReportError(LineString(), "error: assertion failed, got " + ToString(cond));
+        ReportError(filename(), GetCurrentLineno(), 0, "error: assertion failed, got " + ToString(cond));
         exit(EXIT_FAILURE);
       }
       break;
@@ -1888,14 +1888,14 @@ void VM::InstCompare(ssize_t offset) {
         break;
       }
       default: {
-        ReportError(LineString(), std::string("error: not support to do [") + lexer::ToStr((OpId)offset) +
+        ReportError(filename(), GetCurrentLineno(), 0, std::string("error: not support to do [") + lexer::ToStr((OpId)offset) +
                                        "] compare between '" + GetSlotTypeStr(lhs) + "' and '" + GetSlotTypeStr(rhs) +
                                        "'. {" + ToString(lhs) + ", " + ToString(rhs) + "}.");
         exit(EXIT_FAILURE);
       }
     }
   } catch (std::runtime_error &ex) {
-    ReportError(LineString(), std::string("error: not support to do [") + lexer::ToStr((OpId)offset) +
+    ReportError(filename(), GetCurrentLineno(), 0, std::string("error: not support to do [") + lexer::ToStr((OpId)offset) +
                                    "] compare between '" + GetSlotTypeStr(lhs) + "' and '" + GetSlotTypeStr(rhs) +
                                    "'. {" + ToString(lhs) + ", " + ToString(rhs) + "}.");
     exit(EXIT_FAILURE);
@@ -1948,7 +1948,7 @@ void VM::InstCompare(ssize_t offset) {
           break;                                                                                  \
         }                                                                                         \
         default: {                                                                                \
-          ReportError(LineString(), "error: unsupported compare op in " #InstName);            \
+          ReportError(filename(), GetCurrentLineno(), 0, "error: unsupported compare op in " #InstName);            \
           exit(EXIT_FAILURE);                                                                     \
         }                                                                                         \
       }                                                                                           \
@@ -1994,7 +1994,7 @@ void VM::InstCompare(ssize_t offset) {
           break;                                                                                  \
         }                                                                                         \
         default: {                                                                                \
-          ReportError(LineString(), "error: unsupported compare op in " #InstName);            \
+          ReportError(filename(), GetCurrentLineno(), 0, "error: unsupported compare op in " #InstName);            \
           exit(EXIT_FAILURE);                                                                     \
         }                                                                                         \
       }                                                                                           \
@@ -2047,7 +2047,7 @@ void VM::InstCompareLocalConstJumpFalse(ssize_t offset) {
         res = lhsVal <= rhsVal;
         break;
       default:
-        ReportError(LineString(), "error: unsupported compare op in CompareLocalConstJumpFalse");
+        ReportError(filename(), GetCurrentLineno(), 0, "error: unsupported compare op in CompareLocalConstJumpFalse");
         exit(EXIT_FAILURE);
     }
   } else if (lhs.type == SlotVoid) {
@@ -2085,7 +2085,7 @@ void VM::InstCompareLocalConstJumpFalse(ssize_t offset) {
         res = lhs <= rhs;
         break;
       default:
-        ReportError(LineString(), "error: unsupported compare op in CompareLocalConstJumpFalse");
+        ReportError(filename(), GetCurrentLineno(), 0, "error: unsupported compare op in CompareLocalConstJumpFalse");
         exit(EXIT_FAILURE);
     }
   }
@@ -2109,7 +2109,7 @@ void VM::InstJumpTrue(ssize_t offset) {
     case SlotFloat:  { condition = (slot.value.float_ != 0.0); break; }
     case SlotString: { condition = (slot.value.str_ && strlen(slot.value.str_) > 0); break; }
     default: {
-      ReportError(LineString(), "error: the condition type is not usable as boolean: '" + ToString(slot) + "'.");
+      ReportError(filename(), GetCurrentLineno(), 0, "error: the condition type is not usable as boolean: '" + ToString(slot) + "'.");
       exit(EXIT_FAILURE);
     }
   }
@@ -2133,7 +2133,7 @@ void VM::InstJumpFalse(ssize_t offset) {
     case SlotFloat:  { condition = (slot.value.float_ != 0.0); break; }
     case SlotString: { condition = (slot.value.str_ && strlen(slot.value.str_) > 0); break; }
     default: {
-      ReportError(LineString(), "error: the condition type is not usable as boolean: '" + ToString(slot) + "'.");
+      ReportError(filename(), GetCurrentLineno(), 0, "error: the condition type is not usable as boolean: '" + ToString(slot) + "'.");
       exit(EXIT_FAILURE);
     }
   }
@@ -2160,7 +2160,7 @@ void VM::InstStdCin(ssize_t offset) {
 #if 0
   Slot *slot = nullptr;
   if (offset < 0 || static_cast<size_t>(offset) >= LocalSyms().size()) {
-    ReportError(LineString(), "error: symbol pool index " + std::to_string(offset) + " out of bounds (size=" + std::to_string(LocalSyms().size()) + ")");
+    ReportError(filename(), GetCurrentLineno(), 0, "error: symbol pool index " + std::to_string(offset) + " out of bounds (size=" + std::to_string(LocalSyms().size()) + ")");
     exit(EXIT_FAILURE);
   }
   const auto &name = LocalSyms()[offset];
@@ -2195,10 +2195,10 @@ void VM::InstStdCin(ssize_t offset) {
     try {
       slot->value.float_ = std::stod(str);
     } catch (std::invalid_argument &ex) {
-      ReportError(LineString(), "error: invalid input for float type: " + str);
+      ReportError(filename(), GetCurrentLineno(), 0, "error: invalid input for float type: " + str);
       exit(EXIT_FAILURE);
     } catch (std::out_of_range &ex) {
-      ReportError(LineString(), "error: out of range as float type: " + str);
+      ReportError(filename(), GetCurrentLineno(), 0, "error: out of range as float type: " + str);
       exit(EXIT_FAILURE);
     }
   } else {
@@ -2206,10 +2206,10 @@ void VM::InstStdCin(ssize_t offset) {
     try {
       slot->value.int_ = std::stoi(str);
     } catch (std::invalid_argument &ex) {
-      ReportError(LineString(), "error: invalid input for int type: " + str);
+      ReportError(filename(), GetCurrentLineno(), 0, "error: invalid input for int type: " + str);
       exit(EXIT_FAILURE);
     } catch (std::out_of_range &ex) {
-      ReportError(LineString(), "error: out of range as int type: " + str);
+      ReportError(filename(), GetCurrentLineno(), 0, "error: out of range as int type: " + str);
       exit(EXIT_FAILURE);
     }
   }
@@ -4707,7 +4707,7 @@ void VM::ConvertClosureReferencesOnStore() {
         if (valid) {
           attr.second = *refSlot;  // Copy value
         } else {
-          ReportError(LineString(), "error: stale closure reference detected.");
+          ReportError(filename(), GetCurrentLineno(), 0, "error: stale closure reference detected.");
           exit(EXIT_FAILURE);
         }
       }
@@ -4726,7 +4726,7 @@ Slot *VM::FindLoadedName(const std::string &str) {
       size_t depth = 0;
       while (slot->type == SlotRefName) {
         if (depth++ >= kMaxRefChainDepth) {
-          ReportError(LineString(), "error: reference chain depth exceeded maximum (1000) for '" + str + "'.");
+          ReportError(filename(), GetCurrentLineno(), 0, "error: reference chain depth exceeded maximum (1000) for '" + str + "'.");
           exit(EXIT_FAILURE);
         }
         slot = static_cast<Slot *>(slot->value.addr);
@@ -4813,8 +4813,6 @@ const std::vector<Constant> &VM::consts() const { return codes()[frame_->code].c
 const std::vector<InstCall> &VM::insts() const { return codes()[frame_->code].insts; }
 
 const std::string &VM::filename() const { return filename_; }
-
-std::string VM::LineString() { return filename() + ':' + std::to_string(insts()[frame_->pc - 1].lineno); }
 
 bool VM::StartGraph(const Code &code) {  // If call a graph.
   if (code.type == CodeGraph) {
