@@ -37,27 +37,31 @@ PYTHONPATH=build/py:py/python python py/python/check_api.py
 **CRITICAL: Only commit files that you actually modified.**
 
 - Never commit unrelated files (CLAUDE.md, README, etc.) unless specifically asked
-- Always check `git status` before committing to verify only relevant files are staged
-- Use `git add <specific-files>` instead of `git add -A` for precise control
+- Always check `git status` before committing to verify ONLY your modified files are staged — never blindly stage all changes from other developers or untracked files
+- Use `git add <specific-files>` instead of `git add -A` / `git add .` for precise control
 - Review staged changes with `git diff --cached` before committing
-- **Each subtask completion requires its own git commit** - do not batch multiple subtasks into one commit
+- **Each subtask completion requires its own git commit** — do NOT batch multiple subtasks into one commit. Finish one, commit it, then move to the next.
 - Commit after verifying the fix works, before moving to the next subtask
-- **NEVER use git push** - Do not push to remote repository unless explicitly asked by the user
+- **NEVER use git push** — Do not push to remote repository unless explicitly asked by the user
 
 ## Development Workflow Rules
 
 **Subtask completion workflow:**
-- Complete subtask → Verify fix works → `git commit` → Move to next subtask
-- Do NOT wait until all subtasks are done to commit everything together
+1. Complete subtask implementation/analysis
+2. Verify fix works AND run full tests to confirm pass rate is consistent (no regressions)
+3. Review your changes: is the code reasonable? any redundant or dead code to clean up?
+4. `git commit` (only your modified files)
+5. Move to next subtask
 
-**Code modification rules:**
-- For speculative/guess-based code changes: if verification shows no effect, revert the change
+**Code modification rules (IMPORTANT):**
+- For speculative/guess-based code changes: if verification shows no effect, REVERT the change immediately
 - Do NOT leave unverified guess-based changes in the codebase
-- All changes must have clear rationale and evidence
+- All changes must have clear rationale and evidence — never modify code without a justified reason
+- After verification passes, always re-review the diff: eliminate redundant code, dead code, or unnecessary changes
 
 **Test failure handling:**
 - Fix the implementation (lexer/parser/compiler/VM), NOT the test case
-- Do NOT modify test cases to avoid failures
+- Never modify test cases to avoid failures — tests serve as guardians; keep them intact
 - If a feature is unsupported, add it to the TODO list instead of deleting the test
 - Tests for unimplemented features remain as "syntax parsing tests" to validate parser behavior
 
