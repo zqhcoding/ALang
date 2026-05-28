@@ -1,105 +1,145 @@
 #!al
-# Test try/catch syntax
-# NOTE: Exception handling is NOT IMPLEMENTED
-# This test is for SYNTAX PARSING only
+# Test try/catch exception handling
 
 function test_basic_try_catch() {
   <: "Test basic try/catch:\n"
-  <: "  NOTE: Exception handling NOT IMPLEMENTED\n"
 
-  # Basic try-catch syntax
+  # Basic try-catch: catch an explicit throw
   try {
-    risky_operation()
-  } catch {
-    <: "    caught exception\n"
-  }
-
-  <: "  If this runs, syntax parsing works\n"
-}
-
-function test_try_catch_with_error() {
-  <: "\nTest try/catch with error variable:\n"
-  <: "  NOTE: Exception handling NOT IMPLEMENTED\n"
-
-  try {
-    divide(10, 0)
+    throw "hello"
   } catch (e) {
-    <: %"    error: {e}\n"
+    <: "  caught: "
+    <: e
+    <: "\n"
   }
-
-  <: "  If this runs, syntax parsing works\n"
 }
 
-function test_try_catch_finally() {
-  <: "\nTest try/catch/finally:\n"
-  <: "  NOTE: Exception handling NOT IMPLEMENTED\n"
+function test_bare_catch() {
+  <: "Test bare catch (no variable):\n"
 
   try {
-    operation()
+    throw "test error"
   } catch {
-    <: "    handling error\n"
-  } finally {
-    <: "    cleanup\n"
+    <: "  caught without variable\n"
   }
+}
 
-  <: "  If this runs, syntax parsing works\n"
+function test_catch_runtime_div_zero() {
+  <: "Test catching division by zero:\n"
+
+  try {
+    x = 10 / 0
+    <: "  should not reach here\n"
+  } catch (e) {
+    <: "  caught division error: "
+    <: e
+    <: "\n"
+  }
+}
+
+function test_catch_runtime_type_error() {
+  <: "Test catching type mismatch:\n"
+
+  try {
+    x = "hello" - 3
+  } catch (e) {
+    <: "  caught type error: "
+    <: e
+    <: "\n"
+  }
+}
+
+function test_try_no_exception() {
+  <: "Test try block with no exception:\n"
+
+  result = 0
+  try {
+    result = 42
+  } catch (e) {
+    result = -1
+  }
+  <: "  result = "
+  <: result
+  <: "\n"
 }
 
 function test_nested_try_catch() {
-  <: "\nTest nested try/catch:\n"
-  <: "  NOTE: Exception handling NOT IMPLEMENTED\n"
+  <: "Test nested try/catch:\n"
 
+  outer_result = "none"
+  inner_result = "none"
   try {
     try {
-      inner_operation()
-    } catch {
-      <: "    inner catch\n"
+      throw "inner error"
+    } catch (e) {
+      inner_result = e
     }
-  } catch {
-    <: "    outer catch\n"
+    throw "outer error"
+  } catch (e) {
+    outer_result = e
   }
-
-  <: "  If this runs, syntax parsing works\n"
+  <: "  inner: "
+  <: inner_result
+  <: "\n"
+  <: "  outer: "
+  <: outer_result
+  <: "\n"
 }
 
-function test_multiple_catch() {
-  <: "\nTest multiple catch blocks:\n"
-  <: "  NOTE: Exception handling NOT IMPLEMENTED\n"
+function test_exception_in_function() {
+  <: "Test exception propagating through function:\n"
 
+  function risky() {
+    throw "function error"
+  }
+
+  caught = "none"
   try {
     risky()
-  } catch (TypeError) {
-    <: "    type error\n"
-  } catch (ValueError) {
-    <: "    value error\n"
-  } catch {
-    <: "    general catch\n"
+  } catch (e) {
+    caught = e
   }
-
-  <: "  If this runs, syntax parsing works\n"
+  <: "  caught: "
+  <: caught
+  <: "\n"
 }
 
-function test_try_in_function() {
-  <: "\nTest try in function:\n"
-  <: "  NOTE: Exception handling NOT IMPLEMENTED\n"
+function test_catch_dict_key_error() {
+  <: "Test catching dict key not found:\n"
 
-  function safe_divide(a, b) {
-    try {
-      return a / b
-    } catch {
-      return 0
-    }
+  d = dict("name", "alice", "age", 30)
+  result = void
+  try {
+    result = d["missing_key"]
+  } catch (e) {
+    <: "  caught key error: "
+    <: e
+    <: "\n"
   }
-
-  <: "  If this runs, syntax parsing works\n"
 }
 
-<: "=== Try/Catch Tests (Syntax Parsing) ===\n"
-<: "These tests verify syntax parsing for unimplemented feature\n"
+function test_catch_array_index_error() {
+  <: "Test catching array out of bounds:\n"
+
+  arr = [1, 2, 3]
+  result = void
+  try {
+    result = arr[10]
+  } catch (e) {
+    <: "  caught index error: "
+    <: e
+    <: "\n"
+  }
+}
+
+<: "=== Try/Catch Tests ===\n"
 test_basic_try_catch()
-test_try_catch_with_error()
-test_try_catch_finally()
+test_bare_catch()
+test_catch_runtime_div_zero()
+test_catch_runtime_type_error()
+test_try_no_exception()
 test_nested_try_catch()
-test_multiple_catch()
-test_try_in_function()
-<: "\n=== All Tests Completed ===\n"
+test_exception_in_function()
+test_catch_dict_key_error()
+test_catch_array_index_error()
+<: "\n=== All Try/Catch Tests Completed ===\n"

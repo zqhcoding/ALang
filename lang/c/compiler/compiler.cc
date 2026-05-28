@@ -2086,9 +2086,11 @@ bool Compiler::CompileTry(StmtConstPtr stmt) {
   }
   CurrentCode().insts[tryEnterIndex].offset = (static_cast<ssize_t>(catchPc) << 32) | catchVarIndex;
 
-  // Catch block: store thrown value in catch variable, then compile catch body
-  InstCall storeCatch = {.inst = Inst_StoreLocal, .offset = catchVarIndex, .lineno = lineno};
-  AddInstruction(storeCatch);
+  // Catch block: store thrown value in catch variable (skip for bare catch with no variable)
+  if (catchVarIndex != -1) {
+    InstCall storeCatch = {.inst = Inst_StoreLocal, .offset = catchVarIndex, .lineno = lineno};
+    AddInstruction(storeCatch);
+  }
 
   for (size_t i = 0; i < tryStmt.catchLen; ++i) {
     CallStmtHandler(tryStmt.catchBody[i]);

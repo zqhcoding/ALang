@@ -5005,7 +5005,9 @@ Result VM::Run(const std::vector<Argument> &args) {
 
       // Route to catch landing pad
       if (handler.catchPc != 0 && frameDepth_ > 0) {
-        CurrentStack().emplace_back(thrownValue_);
+        if (handler.catchVarIndex != -1) {
+          CurrentStack().emplace_back(thrownValue_);
+        }
         frame_->pc = handler.catchPc;
         AnchorIP();
         handlerFound = true;
@@ -5101,7 +5103,9 @@ Result VM::Run(const std::vector<Argument> &args) {
         thrownValue_.value.str_ = stringPool().Intern(ex.what());
       }
       if (handler.catchPc != 0 && frameDepth_ > 0) {
-        CurrentStack().emplace_back(thrownValue_);
+        if (handler.catchVarIndex != -1) {
+          CurrentStack().emplace_back(thrownValue_);
+        }
         frame_->pc = handler.catchPc;
         AnchorIP();
         continue;

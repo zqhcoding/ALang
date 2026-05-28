@@ -1,51 +1,44 @@
 #!al
-# Test throw statement syntax
-# NOTE: Exception handling is NOT IMPLEMENTED
-# This test is for SYNTAX PARSING only
+# Test throw statement
 
-function test_basic_throw() {
-  <: "Test basic throw:\n"
-  <: "  NOTE: Exception handling NOT IMPLEMENTED\n"
+function test_throw_string() {
+  <: "Test throw string:\n"
 
-  function check_value(x) {
-    if x < 0 {
-      throw "negative value"
-    }
+  try {
+    throw "error message"
+  } catch (e) {
+    <: "  caught: "
+    <: e
+    <: "\n"
   }
-
-  <: "  If this runs, syntax parsing works\n"
 }
 
-function test_throw_with_message() {
-  <: "\nTest throw with message:\n"
-  <: "  NOTE: Exception handling NOT IMPLEMENTED\n"
+function test_throw_int() {
+  <: "Test throw integer:\n"
 
-  function validate(name) {
-    if name == "" {
-      throw "name cannot be empty"
-    }
+  try {
+    throw 42
+  } catch (e) {
+    <: "  caught int: "
+    <: e
+    <: "\n"
   }
-
-  <: "  If this runs, syntax parsing works\n"
 }
 
 function test_throw_expression() {
-  <: "\nTest throw expression:\n"
-  <: "  NOTE: Exception handling NOT IMPLEMENTED\n"
+  <: "Test throw expression:\n"
 
-  function compute(x) {
-    if x == 0 {
-      throw %"invalid value: {x}"
-    }
-    return x * 2
+  try {
+    throw %"invalid value: {5 + 3}"
+  } catch (e) {
+    <: "  caught: "
+    <: e
+    <: "\n"
   }
-
-  <: "  If this runs, syntax parsing works\n"
 }
 
 function test_throw_in_loop() {
-  <: "\nTest throw in loop:\n"
-  <: "  NOTE: Exception handling NOT IMPLEMENTED\n"
+  <: "Test throw in loop:\n"
 
   function find_item(arr, target) {
     for x : arr {
@@ -56,48 +49,55 @@ function test_throw_in_loop() {
     throw "not found"
   }
 
-  <: "  If this runs, syntax parsing works\n"
+  result = void
+  try {
+    result = find_item([1, 2, 3], 5)
+  } catch (e) {
+    <: "  caught: "
+    <: e
+    <: "\n"
+  }
 }
 
-function test_throw_custom_type() {
-  <: "\nTest throw custom error type:\n"
-  <: "  NOTE: Exception handling NOT IMPLEMENTED\n"
+function test_throw_in_function() {
+  <: "Test throw in nested function:\n"
 
-  class CustomError {
-    message = ""
-    code = 0
+  function inner() {
+    throw "inner error"
   }
 
-  function fail() {
-    err = CustomError()
-    err.message = "custom error"
-    err.code = 500
-    throw err
+  function outer() {
+    inner()
   }
 
-  <: "  If this runs, syntax parsing works\n"
+  caught = "none"
+  try {
+    outer()
+  } catch (e) {
+    caught = e
+  }
+  <: "  caught: "
+  <: caught
+    <: "\n"
 }
 
-function test_throw_rethrow() {
-  <: "\nTest rethrow pattern:\n"
-  <: "  NOTE: Exception handling NOT IMPLEMENTED\n"
+function test_throw_bool() {
+  <: "Test throw boolean:\n"
 
   try {
-    risky()
+    throw false
   } catch (e) {
-    <: "    log error\n"
-    throw e  # Rethrow
+    <: "  caught: "
+    <: e
+    <: "\n"
   }
-
-  <: "  If this runs, syntax parsing works\n"
 }
 
-<: "=== Throw Tests (Syntax Parsing) ===\n"
-<: "These tests verify syntax parsing for unimplemented feature\n"
-test_basic_throw()
-test_throw_with_message()
+<: "=== Throw Tests ===\n"
+test_throw_string()
+test_throw_int()
 test_throw_expression()
 test_throw_in_loop()
-test_throw_custom_type()
-test_throw_rethrow()
-<: "\n=== All Tests Completed ===\n"
+test_throw_in_function()
+test_throw_bool()
+<: "\n=== All Throw Tests Completed ===\n"

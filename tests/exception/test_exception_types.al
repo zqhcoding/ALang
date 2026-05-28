@@ -1,115 +1,94 @@
 #!al
-# Test exception type matching
-# NOTE: Exception handling is NOT IMPLEMENTED
-# This test is for SYNTAX PARSING only
+# Test exception handling with various thrown types
+# Currently supports: catch (var), bare catch, throw expr
+# Type-specific catch, multiple catch, finally not yet supported
 
-function test_type_specific_catch() {
-  <: "Test type-specific catch:\n"
-  <: "  NOTE: Exception handling NOT IMPLEMENTED\n"
-
-  try {
-    operation()
-  } catch (ValueError) {
-    <: "    value error handler\n"
-  } catch (TypeError) {
-    <: "    type error handler\n"
-  } catch {
-    <: "    default handler\n"
-  }
-
-  <: "  If this runs, syntax parsing works\n"
-}
-
-function test_custom_exception_class() {
-  <: "\nTest custom exception class:\n"
-  <: "  NOTE: Exception handling NOT IMPLEMENTED\n"
-
-  class ValueError {
-    message = ""
-    value = 0
-  }
-
-  class TypeError {
-    message = ""
-    expected = ""
-    actual = ""
-  }
-
-  <: "  If this runs, syntax parsing works\n"
-}
-
-function test_exception_hierarchy() {
-  <: "\nTest exception hierarchy:\n"
-  <: "  NOTE: Exception handling NOT IMPLEMENTED\n"
-
-  class Exception {
-    message = ""
-  }
-
-  class ValueError(Exception) {
-    value = 0
-  }
-
-  class IndexError(Exception) {
-    index = 0
-  }
-
-  <: "  If this runs, syntax parsing works\n"
-}
-
-function test_multiple_type_catch() {
-  <: "\nTest catching multiple types:\n"
-  <: "  NOTE: Exception handling NOT IMPLEMENTED\n"
+function test_catch_string_exception() {
+  <: "Test catching string exception:\n"
 
   try {
-    risky()
-  } catch (ValueError, TypeError) {
-    <: "    catch both types\n"
+    throw "string error"
+  } catch (e) {
+    <: "  caught string: "
+    <: e
+    <: "\n"
   }
+}
 
-  <: "  If this runs, syntax parsing works\n"
+function test_catch_int_exception() {
+  <: "Test catching integer exception:\n"
+
+  try {
+    throw 404
+  } catch (e) {
+    <: "  caught int: "
+    <: e
+    <: "\n"
+  }
+}
+
+function test_catch_bool_exception() {
+  <: "Test catching boolean exception:\n"
+
+  try {
+    throw false
+  } catch (e) {
+    <: "  caught bool: "
+    <: e
+    <: "\n"
+  }
 }
 
 function test_exception_with_condition() {
-  <: "\nTest exception with condition:\n"
-  <: "  NOTE: Exception handling NOT IMPLEMENTED\n"
+  <: "Test exception with condition in catch:\n"
 
   try {
-    operation()
+    throw "not found"
   } catch (e) {
-    if e.code == 404 {
-      <: "    not found\n"
+    if e == "not found" {
+      <: "  not found handler\n"
     } else {
-      <: "    other error\n"
+      <: "  other error handler\n"
     }
   }
-
-  <: "  If this runs, syntax parsing works\n"
 }
 
-function test_exception_inheritance_match() {
-  <: "\nTest inheritance-based matching:\n"
-  <: "  NOTE: Exception handling NOT IMPLEMENTED\n"
+function test_exception_value_comparison() {
+  <: "Test comparing caught exception value:\n"
+
+  result = "none"
+  try {
+    throw 42
+  } catch (e) {
+    if e == 42 {
+      result = "matched"
+    } else {
+      result = "no match"
+    }
+  }
+  <: "  result: "
+  <: result
+  <: "\n"
+}
+
+function test_catch_runtime_void_access() {
+  <: "Test catching runtime error (uninitialized var):\n"
 
   try {
-    throw_error()
-  } catch (Exception) {
-    # Catch all exceptions
-    <: "    base handler\n"
-  } catch (ValueError) {
-    # Never reached if Exception catches first
-    <: "    specific handler\n"
+    x : int
+    y = x + 1
+  } catch (e) {
+    <: "  caught: "
+    <: e
+    <: "\n"
   }
-
-  <: "  If this runs, syntax parsing works\n"
 }
 
-<: "=== Exception Type Tests (Syntax Parsing) ===\n"
-<: "These tests verify syntax parsing for unimplemented feature\n"
-test_type_specific_catch()
-test_custom_exception_class()
-test_exception_hierarchy()
-test_multiple_type_catch()
+<: "=== Exception Type Tests ===\n"
+test_catch_string_exception()
+test_catch_int_exception()
+test_catch_bool_exception()
 test_exception_with_condition()
-test_exception_inheritance_match()
-<: "\n=== All Tests Completed ===\n"
+test_exception_value_comparison()
+test_catch_runtime_void_access()
+<: "\n=== All Exception Type Tests Completed ===\n"
