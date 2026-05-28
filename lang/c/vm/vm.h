@@ -624,6 +624,23 @@ class VM {
     return 0;
   }
 
+  int GetCurrentColStart() {
+    if (frame_->pc > 0 && frame_->pc <= insts().size()) {
+      return insts()[frame_->pc - 1].colStart;
+    }
+    return -1;
+  }
+
+  int GetCurrentColLen() {
+    if (frame_->pc > 0 && frame_->pc <= insts().size()) {
+      int len = insts()[frame_->pc - 1].colLen;
+      return len >= 0 ? len : 1;
+    }
+    return 1;
+  }
+
+  void ReportError(const std::string &msg);
+
   std::vector<Code> codes_;
 
   std::string filename_;

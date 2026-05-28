@@ -141,7 +141,7 @@ Slot VM::ConvertConstType(ConstType type, const std::string &value) {
     case ConstType_set:
     case ConstType_dict: {
       // These types are not used as constants, they are created via intrinsics
-      ReportError(filename(), GetCurrentLineno(), 0, "error: unexpected constant type " + std::to_string(type));
+      ReportError("error: unexpected constant type " + std::to_string(type));
       slot.type = SlotInvalid;
       return slot;
     }
@@ -151,7 +151,7 @@ Slot VM::ConvertConstType(ConstType type, const std::string &value) {
       return slot;
     }
     default:
-      ReportError(filename(), GetCurrentLineno(), 0, "error: unexpected constant type " + std::to_string(type));
+      ReportError("error: unexpected constant type " + std::to_string(type));
       slot.type = SlotInvalid;
       return slot;
   }
@@ -182,7 +182,7 @@ Slot VM::ConvertConstType(const Constant &cons) {
       slot.value.str_ = cons.value.str;
       break;
     default:
-      ReportError(filename(), GetCurrentLineno(), 0, "error: unexpected constant type " + std::to_string(cons.type));
+      ReportError("error: unexpected constant type " + std::to_string(cons.type));
       exit(EXIT_FAILURE);
   }
   return slot;
@@ -198,7 +198,7 @@ void VM::InstLoadConst(ssize_t offset) {
     return;
   }
   if (offset < 0 || static_cast<size_t>(offset) >= consts().size()) {
-    ReportError(filename(), GetCurrentLineno(), 0, "error: constant pool index " + std::to_string(offset) +
+    ReportError("error: constant pool index " + std::to_string(offset) +
                                    " out of bounds (size=" + std::to_string(consts().size()) + ")");
     exit(EXIT_FAILURE);
   }
@@ -229,7 +229,7 @@ void VM::InstLoadConst(ssize_t offset) {
       slot.value.str_ = cons.value.str;  // Already interned at compile time
       break;
     default:
-      ReportError(filename(), GetCurrentLineno(), 0, "error: unexpected constant type " + std::to_string(cons.type));
+      ReportError("error: unexpected constant type " + std::to_string(cons.type));
       exit(EXIT_FAILURE);
   }
   CurrentStack().emplace_back(std::move(slot));
@@ -265,7 +265,7 @@ void VM::InstLoadName(ssize_t offset) {
   // Cache miss or complex type - use full resolution
   auto *slot = FindLoadedName(name);
   if (slot == nullptr) {
-    ReportError(filename(), GetCurrentLineno(), 0, "error: not defined symbol: '" + name + "'.");
+    ReportError("error: not defined symbol: '" + name + "'.");
     exit(EXIT_FAILURE);
   }
 
@@ -290,7 +290,7 @@ void VM::InstLoadName(ssize_t offset) {
 // Store a slot by name for latish load.
 void VM::InstStoreName(ssize_t offset) {
   if (CurrentStack().empty()) {
-    ReportError(filename(), GetCurrentLineno(), 0, "error: stack is empty.\nfail to store name.");
+    ReportError("error: stack is empty.\nfail to store name.");
     exit(EXIT_FAILURE);
   }
   // Symbol pool bounds check removed - compiler guarantees valid offset
@@ -344,7 +344,7 @@ void VM::InstLoadLocal(ssize_t offset) {
   auto &slot = LocalVars()[offset];
   if (slot.type == SlotInvalid) {
     const auto &name = LocalSyms()[offset];
-    ReportError(filename(), GetCurrentLineno(), 0, "error: variable '" + name + "' used before initialization.");
+    ReportError("error: variable '" + name + "' used before initialization.");
     exit(EXIT_FAILURE);
   }
 #ifdef DEBUG_LOG_OUT
@@ -357,7 +357,7 @@ void VM::InstLoadLocal(ssize_t offset) {
 // Store a slot by offset for latish load.
 void VM::InstStoreLocal(ssize_t offset) {
   if (CurrentStack().empty()) {
-    ReportError(filename(), GetCurrentLineno(), 0, "error: stack is empty.\nfail to store local.");
+    ReportError("error: stack is empty.\nfail to store local.");
     exit(EXIT_FAILURE);
   }
   auto slot = CurrentStack().back();
@@ -407,7 +407,7 @@ void VM::InstIncLocal(ssize_t offset) {
   auto &lhs = LocalVars()[localIndex];
   if (lhs.type == SlotInvalid) {
     const auto &name = LocalSyms()[localIndex];
-    ReportError(filename(), GetCurrentLineno(), 0, "error: variable '" + name + "' used before initialization.");
+    ReportError("error: variable '" + name + "' used before initialization.");
     exit(EXIT_FAILURE);
   }
   const auto &cons = consts()[constIndex];
@@ -432,7 +432,7 @@ void VM::InstIncLocal(ssize_t offset) {
       rhs.type = SlotObject;
       rhs.value.addr = cons.value.addr;
     } else {
-      ReportError(filename(), GetCurrentLineno(), 0, "error: unsupported constant type for array append.");
+      ReportError("error: unsupported constant type for array append.");
       exit(EXIT_FAILURE);
     }
     CurrentStack().push_back(rhs);
@@ -460,7 +460,7 @@ void VM::InstIncLocal(ssize_t offset) {
     lhs.type = SlotString;
     lhs.value.str_ = stringPool().StoreUnique(std::move(result));
   } else {
-    ReportError(filename(), GetCurrentLineno(), 0, "error: IncLocal only supports int, float or string, but got {" +
+    ReportError("error: IncLocal only supports int, float or string, but got {" +
                                     std::string(GetSlotTypeStr(lhs)) + ", " +
                                     std::string(ToStr(static_cast<LtId>(cons.type))) + "}.");
     exit(EXIT_FAILURE);
@@ -474,7 +474,7 @@ void VM::InstIncLocalInt(ssize_t offset) {
   auto &lhs = LocalVars()[localIndex];
   if (lhs.type == SlotInvalid) {
     const auto &name = LocalSyms()[localIndex];
-    ReportError(filename(), GetCurrentLineno(), 0, "error: variable '" + name + "' used before initialization.");
+    ReportError("error: variable '" + name + "' used before initialization.");
     exit(EXIT_FAILURE);
   }
   const auto &cons = consts()[constIndex];
@@ -488,7 +488,7 @@ void VM::InstIncLocalFloat(ssize_t offset) {
   auto &lhs = LocalVars()[localIndex];
   if (lhs.type == SlotInvalid) {
     const auto &name = LocalSyms()[localIndex];
-    ReportError(filename(), GetCurrentLineno(), 0, "error: variable '" + name + "' used before initialization.");
+    ReportError("error: variable '" + name + "' used before initialization.");
     exit(EXIT_FAILURE);
   }
   const auto &cons = consts()[constIndex];
@@ -527,7 +527,7 @@ void VM::InstThrow(ssize_t offset) {
   }
   // Throw value from stack
   if (CurrentStack().empty()) {
-    ReportError(filename(), GetCurrentLineno(), 0, "error: throw with no value on stack");
+    ReportError("error: throw with no value on stack");
     exit(EXIT_FAILURE);
   }
   auto thrown = CurrentStack().back();
@@ -555,7 +555,7 @@ void VM::InstLoadGlobal(ssize_t offset) {
       const auto &name = moduleCode.symbols[offset];
       auto attrIter = frame_->moduleObject->attrs.find(name);
       if (attrIter == frame_->moduleObject->attrs.end()) {
-        ReportError(filename(), GetCurrentLineno(), 0, "error: undefined module symbol '" + name + "'");
+        ReportError("error: undefined module symbol '" + name + "'");
         exit(EXIT_FAILURE);
       }
       LOG_OUT << "module global load: " << name << " = " << ToString(attrIter->second);
@@ -567,7 +567,7 @@ void VM::InstLoadGlobal(ssize_t offset) {
   const auto &name = GlobalSyms()[offset];
   LOG_OUT << "offset: " << offset << "/" << GlobalVars().size() << ", name: " << name;
   if (offset >= static_cast<ssize_t>(GlobalVars().size())) {
-    ReportError(filename(), GetCurrentLineno(), 0,
+    ReportError(
                    "error: global variable index " + std::to_string(offset) +
                      " out of bounds (vars size=" + std::to_string(GlobalVars().size()) + ")");
     exit(EXIT_FAILURE);
@@ -575,7 +575,7 @@ void VM::InstLoadGlobal(ssize_t offset) {
   auto *slot = &GlobalVars()[offset];
   LOG_OUT << "load: " << ToString(*slot);
   if (slot->type == SlotInvalid || slot->type == SlotEnd) {
-    ReportError(filename(), GetCurrentLineno(), 0, "error: undefined symbol '" + name + "'");
+    ReportError("error: undefined symbol '" + name + "'");
     exit(EXIT_FAILURE);
   }
   CurrentStack().emplace_back(*slot);
@@ -592,7 +592,7 @@ void VM::InstStoreGlobal(ssize_t offset) {
     if (offset >= 0 && offset < static_cast<ssize_t>(moduleCode.symbols.size())) {
       const auto &name = moduleCode.symbols[offset];
       if (CurrentStack().empty()) {
-        ReportError(filename(), GetCurrentLineno(), 0, "error: stack is empty.\nfail to store module global.");
+        ReportError("error: stack is empty.\nfail to store module global.");
         exit(EXIT_FAILURE);
       }
       auto slot = CurrentStack().back();
@@ -607,14 +607,14 @@ void VM::InstStoreGlobal(ssize_t offset) {
     }
   }
   if (offset < 0 || static_cast<size_t>(offset) >= GlobalSyms().size()) {
-    ReportError(filename(), GetCurrentLineno(), 0, "error: global symbol pool index " + std::to_string(offset) +
+    ReportError("error: global symbol pool index " + std::to_string(offset) +
                                     " out of bounds (size=" + std::to_string(GlobalSyms().size()) + ")");
     exit(EXIT_FAILURE);
   }
   const auto &name = GlobalSyms()[offset];
   LOG_OUT << "offset: " << offset << ", name: " << name;
   if (CurrentStack().empty()) {
-    ReportError(filename(), GetCurrentLineno(), 0, "error: stack is empty.\nfail to store global.");
+    ReportError("error: stack is empty.\nfail to store global.");
     exit(EXIT_FAILURE);
   }
   if (offset >= static_cast<ssize_t>(GlobalVars().size())) {
@@ -713,7 +713,7 @@ void VM::InstPopTop(ssize_t offset) {
           << ", return value: " << (CurrentStack().empty() ? "<null>" : ToString(CurrentStack().back()))
           << ", stack size: " << CurrentStack().size();
   if (CurrentStack().empty()) {
-    ReportError(filename(), GetCurrentLineno(), 0, "error: stack is empty.\nfail to pop top.");
+    ReportError("error: stack is empty.\nfail to pop top.");
     exit(EXIT_FAILURE);
   }
   CurrentStack().pop_back();
@@ -792,7 +792,7 @@ void VM::InstBinaryAdd(ssize_t offset) {
     LOG_OUT << "result: " << ToString(lhs) << " + " << ToString(rhs) << " = " << ToString(slot);
     CurrentStack().emplace_back(std::move(slot));
   } else {
-    ReportError(filename(), GetCurrentLineno(), 0,
+    ReportError(
                    "error: only support int, float or string "
                    "binary operation[+], but got {" +
                      ToString(lhs) + ", " + ToString(rhs) + "}.");
@@ -816,7 +816,7 @@ void VM::InstBinaryMod(ssize_t offset) {
     auto lhsVal = lhs.value.int_;
     auto rhsVal = rhs.value.int_;
     if (rhsVal == 0) {
-      ReportError(filename(), GetCurrentLineno(), 0, "error: modulo by zero");
+      ReportError("error: modulo by zero");
       exit(EXIT_FAILURE);
     }
     slot.type = SlotInt;
@@ -825,7 +825,7 @@ void VM::InstBinaryMod(ssize_t offset) {
     auto lhsVal = lhs.value.float_;
     auto rhsVal = rhs.value.float_;
     if (rhsVal == 0.0) {
-      ReportError(filename(), GetCurrentLineno(), 0, "error: modulo by zero");
+      ReportError("error: modulo by zero");
       exit(EXIT_FAILURE);
     }
     slot.type = SlotFloat;
@@ -834,7 +834,7 @@ void VM::InstBinaryMod(ssize_t offset) {
     auto lhsVal = lhs.value.int_;
     auto rhsVal = rhs.value.float_;
     if (rhsVal == 0.0) {
-      ReportError(filename(), GetCurrentLineno(), 0, "error: modulo by zero");
+      ReportError("error: modulo by zero");
       exit(EXIT_FAILURE);
     }
     slot.type = SlotFloat;
@@ -843,13 +843,13 @@ void VM::InstBinaryMod(ssize_t offset) {
     auto lhsVal = lhs.value.float_;
     auto rhsVal = rhs.value.int_;
     if (rhsVal == 0) {
-      ReportError(filename(), GetCurrentLineno(), 0, "error: modulo by zero");
+      ReportError("error: modulo by zero");
       exit(EXIT_FAILURE);
     }
     slot.type = SlotFloat;
     slot.value.float_ = std::fmod(lhsVal, (double)rhsVal);
   } else {
-    ReportError(filename(), GetCurrentLineno(), 0, "error: only support int or float modulo operation, but got {" + ToString(lhs) + ", " +
+    ReportError("error: only support int or float modulo operation, but got {" + ToString(lhs) + ", " +
                                    ToString(rhs) + "}.");
     exit(EXIT_FAILURE);
   }
@@ -906,7 +906,7 @@ void VM::InstBinaryAddConst(ssize_t offset) {
     slot.value.str_ = stringPool().StoreUnique(std::move(result));
     CurrentStack().emplace_back(std::move(slot));
   } else {
-    ReportError(filename(), GetCurrentLineno(), 0, "error: binary add const with unsupported type");
+    ReportError("error: binary add const with unsupported type");
     exit(EXIT_FAILURE);
   }
 }
@@ -936,7 +936,7 @@ void VM::InstBinarySubConst(ssize_t offset) {
     slot.value.float_ = lhs.value.float_ - cons.value.int_;
     CurrentStack().emplace_back(std::move(slot));
   } else {
-    ReportError(filename(), GetCurrentLineno(), 0, "error: binary sub const with unsupported type");
+    ReportError("error: binary sub const with unsupported type");
     exit(EXIT_FAILURE);
   }
 }
@@ -966,7 +966,7 @@ void VM::InstBinaryMulConst(ssize_t offset) {
     slot.value.float_ = lhs.value.float_ * cons.value.int_;
     CurrentStack().emplace_back(std::move(slot));
   } else {
-    ReportError(filename(), GetCurrentLineno(), 0, "error: binary mul const with unsupported type");
+    ReportError("error: binary mul const with unsupported type");
     exit(EXIT_FAILURE);
   }
 }
@@ -977,7 +977,7 @@ void VM::InstBinaryDivConst(ssize_t offset) {
   CurrentStack().pop_back();
   if (lhs.type == SlotInt && cons.type == ConstType_int) {
     if (cons.value.int_ == 0) {
-      ReportError(filename(), GetCurrentLineno(), 0, "error: should not div 0");
+      ReportError("error: should not div 0");
       exit(EXIT_FAILURE);
     }
     Slot slot;
@@ -986,7 +986,7 @@ void VM::InstBinaryDivConst(ssize_t offset) {
     CurrentStack().emplace_back(std::move(slot));
   } else if (lhs.type == SlotFloat && cons.type == ConstType_float) {
     if (cons.value.float_ == 0.0) {
-      ReportError(filename(), GetCurrentLineno(), 0, "error: should not div 0");
+      ReportError("error: should not div 0");
       exit(EXIT_FAILURE);
     }
     Slot slot;
@@ -995,7 +995,7 @@ void VM::InstBinaryDivConst(ssize_t offset) {
     CurrentStack().emplace_back(std::move(slot));
   } else if (lhs.type == SlotInt && cons.type == ConstType_float) {
     if (cons.value.float_ == 0.0) {
-      ReportError(filename(), GetCurrentLineno(), 0, "error: should not div 0");
+      ReportError("error: should not div 0");
       exit(EXIT_FAILURE);
     }
     Slot slot;
@@ -1004,7 +1004,7 @@ void VM::InstBinaryDivConst(ssize_t offset) {
     CurrentStack().emplace_back(std::move(slot));
   } else if (lhs.type == SlotFloat && cons.type == ConstType_int) {
     if (cons.value.int_ == 0) {
-      ReportError(filename(), GetCurrentLineno(), 0, "error: should not div 0");
+      ReportError("error: should not div 0");
       exit(EXIT_FAILURE);
     }
     Slot slot;
@@ -1012,7 +1012,7 @@ void VM::InstBinaryDivConst(ssize_t offset) {
     slot.value.float_ = lhs.value.float_ / cons.value.int_;
     CurrentStack().emplace_back(std::move(slot));
   } else {
-    ReportError(filename(), GetCurrentLineno(), 0, "error: binary div const with unsupported type");
+    ReportError("error: binary div const with unsupported type");
     exit(EXIT_FAILURE);
   }
 }
@@ -1025,7 +1025,7 @@ UNARY_NOT_OP()    // VM::InstUnaryNot
 void VM::InstUnaryTilde(ssize_t offset) {
   (void)offset;
   if (CurrentStack().empty()) {
-    ReportError(filename(), GetCurrentLineno(), 0, "error: stack is empty for unary tilde.");
+    ReportError("error: stack is empty for unary tilde.");
     exit(EXIT_FAILURE);
   }
   const auto &val = std::move(CurrentStack().back());
@@ -1049,7 +1049,7 @@ void VM::InstUnaryTilde(ssize_t offset) {
       return;
     }
   }
-  ReportError(filename(), GetCurrentLineno(), 0, "error: unary tilde only supports array/list, got: " + ToString(val));
+  ReportError("error: unary tilde only supports array/list, got: " + ToString(val));
   exit(EXIT_FAILURE);
 }
 
@@ -1059,7 +1059,7 @@ void VM::InstUnaryTilde(ssize_t offset) {
 void VM::InstDoCall(ssize_t offset) {
   auto &stack = CurrentStack();
   if (stack.size() < 1) {
-    ReportError(filename(), GetCurrentLineno(), 0,
+    ReportError(
                    "error: invalid function. stack size: " + std::to_string(stack.size()));
     exit(EXIT_FAILURE);
   }
@@ -1069,7 +1069,7 @@ void VM::InstDoCall(ssize_t offset) {
       std::find_if(CurrentStack().crbegin(), CurrentStack().crend(),
                    [](const Slot &slot) { return slot.type == SlotFunction; });
   if (funcIter == CurrentStack().crend()) {
-    ReportError(filename(), GetCurrentLineno(), 0,
+    ReportError(
                    "error: not found function slot. stack size: " +
                        std::to_string(CurrentStack().size()));
     exit(EXIT_FAILURE);
@@ -1083,7 +1083,7 @@ void VM::InstDoCall(ssize_t offset) {
 #endif
 
   if (funcNameSlot.type != SlotFunction && funcNameSlot.type != SlotGraph) {
-    ReportError(filename(), GetCurrentLineno(), 0,
+    ReportError(
                    "error: expected callable slot, got: " + std::string(GetSlotTypeStr(funcNameSlot)));
     exit(EXIT_FAILURE);
   }
@@ -1165,7 +1165,7 @@ void VM::InstCallDirectLocalConstSub(ssize_t offset) {
   const auto &local = LocalVars()[localIndex];
   if (local.type == SlotInvalid) {
     const auto &name = LocalSyms()[localIndex];
-    ReportError(filename(), GetCurrentLineno(), 0, "error: variable '" + name + "' used before initialization.");
+    ReportError("error: variable '" + name + "' used before initialization.");
     exit(EXIT_FAILURE);
   }
   const auto &cons = consts()[constIndex];
@@ -1183,7 +1183,7 @@ void VM::InstCallDirectLocalConstSub(ssize_t offset) {
     arg.type = SlotFloat;
     arg.value.float_ = local.value.float_ - static_cast<double>(cons.value.int_);
   } else {
-    ReportError(filename(), GetCurrentLineno(), 0, "error: only support int or float direct call subtraction argument, but got {" +
+    ReportError("error: only support int or float direct call subtraction argument, but got {" +
                                    std::string(GetSlotTypeStr(local)) + ", " +
                                    lexer::ToStr(static_cast<LtId>(cons.type)) + "}.");
     exit(EXIT_FAILURE);
@@ -1223,7 +1223,7 @@ void VM::InstLoadLocalReturn(ssize_t offset) {
   auto &slot = LocalVars()[offset];
   if (slot.type == SlotInvalid) {
     const auto &name = LocalSyms()[offset];
-    ReportError(filename(), GetCurrentLineno(), 0, "error: variable '" + name + "' used before initialization.");
+    ReportError("error: variable '" + name + "' used before initialization.");
     exit(EXIT_FAILURE);
   }
   Slot ret = slot;
@@ -1317,7 +1317,7 @@ bool VM::CallCode(size_t codeIndex, size_t argsSize, Object *moduleObject, Objec
     ss << "error: ";
     ss << (callCode.type == CodeGraph ? "graph" : "function");
     ss << " arguments size(" << argsSize << ") should not exceed parameters size(" << paramsSize << ").";
-    ReportError(filename(), GetCurrentLineno(), 0, ss.str());
+    ReportError(ss.str());
     exit(EXIT_FAILURE);
   }
 
@@ -1361,7 +1361,7 @@ bool VM::CallCode(size_t codeIndex, size_t argsSize, Object *moduleObject, Objec
         break;
     }
     if (!hasDefault) {
-      ReportError(filename(), GetCurrentLineno(), 0,
+      ReportError(
                      "error: missing required argument '" + callCode.argNames[i] + "' for " + callCode.name + ".");
       exit(EXIT_FAILURE);
     }
@@ -1439,7 +1439,7 @@ bool VM::TryRunRecursiveAddSub(size_t codeIndex, const Slot &arg, Slot &result) 
 // Call an intrinsic.
 void VM::InstCallIntrin(ssize_t offset) {
   if (CurrentStack().size() < 1) {
-    ReportError(filename(), GetCurrentLineno(), 0,
+    ReportError(
                    "error: invalid intrinsic call. stack size: " + std::to_string(CurrentStack().size()));
     exit(EXIT_FAILURE);
   }
@@ -1512,7 +1512,7 @@ void VM::InstCallIntrin(ssize_t offset) {
               elemSlot.type == SlotString || elemSlot.type == SlotObject) {
             setData->members.insert(elemSlot);
           } else {
-            ReportError(filename(), GetCurrentLineno(), 0,
+            ReportError(
                            "error: set element must be int, float, bool, string, or object");
             exit(EXIT_FAILURE);
           }
@@ -1531,7 +1531,7 @@ void VM::InstCallIntrin(ssize_t offset) {
       dictObj->dictData = dictData;
 
       if (argsSize % 2 != 0) {
-        ReportError(filename(), GetCurrentLineno(), 0,
+        ReportError(
                        "error: dict() requires even number of arguments (key-value pairs)");
         exit(EXIT_FAILURE);
       }
@@ -1547,7 +1547,7 @@ void VM::InstCallIntrin(ssize_t offset) {
               keySlot.type == SlotString || keySlot.type == SlotObject) {
             dictData->entries[keySlot] = valSlot;
           } else {
-            ReportError(filename(), GetCurrentLineno(), 0,
+            ReportError(
                            "error: dict key must be int, float, bool, string, or object");
             exit(EXIT_FAILURE);
           }
@@ -1579,7 +1579,7 @@ void VM::InstCallIntrin(ssize_t offset) {
       const auto &cond = CurrentStack().back();
       const bool isTrue = (cond.type == SlotBool && cond.value.bool_);
       if (!isTrue) {
-        ReportError(filename(), GetCurrentLineno(), 0, "error: assertion failed, got " + ToString(cond));
+        ReportError("error: assertion failed, got " + ToString(cond));
         exit(EXIT_FAILURE);
       }
       break;
@@ -1587,7 +1587,7 @@ void VM::InstCallIntrin(ssize_t offset) {
     case intrinsic::IntrinsicType_eval: {
       const auto &codeSlot = CurrentStack().back();
       if (codeSlot.type != SlotString) {
-        ReportError(filename(), GetCurrentLineno(), 0,
+        ReportError(
                        "error: eval() requires a string argument");
         exit(EXIT_FAILURE);
       }
@@ -1622,7 +1622,7 @@ void VM::InstCallIntrin(ssize_t offset) {
 // Call an ops.xxx.
 void VM::InstCallOps(ssize_t offset) {
   if (CurrentStack().size() < 1) {
-    ReportError(filename(), GetCurrentLineno(), 0,
+    ReportError(
                    "error: invalid ops call. stack size: " + std::to_string(CurrentStack().size()));
     exit(EXIT_FAILURE);
   }
@@ -1660,7 +1660,7 @@ void VM::InstCallOps(ssize_t offset) {
 //   no return set by user.
 void VM::InstReturnVal(ssize_t offset) {
   if (frameStack_.size() < 1) {
-    ReportError(filename(), GetCurrentLineno(), 0, "error: no frame left, can not return anymore.");
+    ReportError("error: no frame left, can not return anymore.");
     exit(EXIT_FAILURE);
   }
 
@@ -1730,7 +1730,7 @@ void VM::InstReturnVal(ssize_t offset) {
       SlotType expectedType = GetSlotTypeFromName(code().returnType);
       // void type annotation means "no type constraint" (like Any)
       if (expectedType != SlotInvalid && expectedType != SlotVoid && slot.type != expectedType) {
-        ReportError(filename(), GetCurrentLineno(), 0,
+        ReportError(
                        "error: return type mismatch, function '" + code().name + "' expects '" + code().returnType +
                          "' but got '" + GetSlotTypeStr(slot) + "'.");
         exit(EXIT_FAILURE);
@@ -1744,9 +1744,7 @@ void VM::InstReturnVal(ssize_t offset) {
     if (!code().returnType.empty()) {
       SlotType expectedType = GetSlotTypeFromName(code().returnType);
       if (expectedType != SlotVoid && expectedType != SlotInvalid) {
-        ReportError(
-          filename(), GetCurrentLineno(), 0,
-          "error: function '" + code().name + "' with return type '" + code().returnType + "' must return a value.");
+        ReportError("error: function '" + code().name + "' with return type '" + code().returnType + "' must return a value.");
         exit(EXIT_FAILURE);
       }
     }
@@ -1888,14 +1886,14 @@ void VM::InstCompare(ssize_t offset) {
         break;
       }
       default: {
-        ReportError(filename(), GetCurrentLineno(), 0, std::string("error: not support to do [") + lexer::ToStr((OpId)offset) +
+        ReportError(std::string("error: not support to do [") + lexer::ToStr((OpId)offset) +
                                        "] compare between '" + GetSlotTypeStr(lhs) + "' and '" + GetSlotTypeStr(rhs) +
                                        "'. {" + ToString(lhs) + ", " + ToString(rhs) + "}.");
         exit(EXIT_FAILURE);
       }
     }
   } catch (std::runtime_error &ex) {
-    ReportError(filename(), GetCurrentLineno(), 0, std::string("error: not support to do [") + lexer::ToStr((OpId)offset) +
+    ReportError(std::string("error: not support to do [") + lexer::ToStr((OpId)offset) +
                                    "] compare between '" + GetSlotTypeStr(lhs) + "' and '" + GetSlotTypeStr(rhs) +
                                    "'. {" + ToString(lhs) + ", " + ToString(rhs) + "}.");
     exit(EXIT_FAILURE);
@@ -1948,7 +1946,7 @@ void VM::InstCompare(ssize_t offset) {
           break;                                                                                  \
         }                                                                                         \
         default: {                                                                                \
-          ReportError(filename(), GetCurrentLineno(), 0, "error: unsupported compare op in " #InstName);            \
+          ReportError("error: unsupported compare op in " #InstName);            \
           exit(EXIT_FAILURE);                                                                     \
         }                                                                                         \
       }                                                                                           \
@@ -1994,7 +1992,7 @@ void VM::InstCompare(ssize_t offset) {
           break;                                                                                  \
         }                                                                                         \
         default: {                                                                                \
-          ReportError(filename(), GetCurrentLineno(), 0, "error: unsupported compare op in " #InstName);            \
+          ReportError("error: unsupported compare op in " #InstName);            \
           exit(EXIT_FAILURE);                                                                     \
         }                                                                                         \
       }                                                                                           \
@@ -2018,7 +2016,7 @@ void VM::InstCompareLocalConstJumpFalse(ssize_t offset) {
   const auto &lhs = LocalVars()[localIndex];
   if (lhs.type == SlotInvalid) {
     const auto &name = LocalSyms()[localIndex];
-    ReportError(filename(), GetCurrentLineno(), 0, "error: variable '" + name + "' used before initialization.");
+    ReportError("error: variable '" + name + "' used before initialization.");
     exit(EXIT_FAILURE);
   }
   const auto &cons = consts()[constIndex];
@@ -2047,7 +2045,7 @@ void VM::InstCompareLocalConstJumpFalse(ssize_t offset) {
         res = lhsVal <= rhsVal;
         break;
       default:
-        ReportError(filename(), GetCurrentLineno(), 0, "error: unsupported compare op in CompareLocalConstJumpFalse");
+        ReportError("error: unsupported compare op in CompareLocalConstJumpFalse");
         exit(EXIT_FAILURE);
     }
   } else if (lhs.type == SlotVoid) {
@@ -2085,7 +2083,7 @@ void VM::InstCompareLocalConstJumpFalse(ssize_t offset) {
         res = lhs <= rhs;
         break;
       default:
-        ReportError(filename(), GetCurrentLineno(), 0, "error: unsupported compare op in CompareLocalConstJumpFalse");
+        ReportError("error: unsupported compare op in CompareLocalConstJumpFalse");
         exit(EXIT_FAILURE);
     }
   }
@@ -2109,7 +2107,7 @@ void VM::InstJumpTrue(ssize_t offset) {
     case SlotFloat:  { condition = (slot.value.float_ != 0.0); break; }
     case SlotString: { condition = (slot.value.str_ && strlen(slot.value.str_) > 0); break; }
     default: {
-      ReportError(filename(), GetCurrentLineno(), 0, "error: the condition type is not usable as boolean: '" + ToString(slot) + "'.");
+      ReportError("error: the condition type is not usable as boolean: '" + ToString(slot) + "'.");
       exit(EXIT_FAILURE);
     }
   }
@@ -2133,7 +2131,7 @@ void VM::InstJumpFalse(ssize_t offset) {
     case SlotFloat:  { condition = (slot.value.float_ != 0.0); break; }
     case SlotString: { condition = (slot.value.str_ && strlen(slot.value.str_) > 0); break; }
     default: {
-      ReportError(filename(), GetCurrentLineno(), 0, "error: the condition type is not usable as boolean: '" + ToString(slot) + "'.");
+      ReportError("error: the condition type is not usable as boolean: '" + ToString(slot) + "'.");
       exit(EXIT_FAILURE);
     }
   }
@@ -2160,7 +2158,7 @@ void VM::InstStdCin(ssize_t offset) {
 #if 0
   Slot *slot = nullptr;
   if (offset < 0 || static_cast<size_t>(offset) >= LocalSyms().size()) {
-    ReportError(filename(), GetCurrentLineno(), 0, "error: symbol pool index " + std::to_string(offset) + " out of bounds (size=" + std::to_string(LocalSyms().size()) + ")");
+    ReportError("error: symbol pool index " + std::to_string(offset) + " out of bounds (size=" + std::to_string(LocalSyms().size()) + ")");
     exit(EXIT_FAILURE);
   }
   const auto &name = LocalSyms()[offset];
@@ -2195,10 +2193,10 @@ void VM::InstStdCin(ssize_t offset) {
     try {
       slot->value.float_ = std::stod(str);
     } catch (std::invalid_argument &ex) {
-      ReportError(filename(), GetCurrentLineno(), 0, "error: invalid input for float type: " + str);
+      ReportError("error: invalid input for float type: " + str);
       exit(EXIT_FAILURE);
     } catch (std::out_of_range &ex) {
-      ReportError(filename(), GetCurrentLineno(), 0, "error: out of range as float type: " + str);
+      ReportError("error: out of range as float type: " + str);
       exit(EXIT_FAILURE);
     }
   } else {
@@ -2206,10 +2204,10 @@ void VM::InstStdCin(ssize_t offset) {
     try {
       slot->value.int_ = std::stoi(str);
     } catch (std::invalid_argument &ex) {
-      ReportError(filename(), GetCurrentLineno(), 0, "error: invalid input for int type: " + str);
+      ReportError("error: invalid input for int type: " + str);
       exit(EXIT_FAILURE);
     } catch (std::out_of_range &ex) {
-      ReportError(filename(), GetCurrentLineno(), 0, "error: out of range as int type: " + str);
+      ReportError("error: out of range as int type: " + str);
       exit(EXIT_FAILURE);
     }
   }
@@ -2221,7 +2219,7 @@ void VM::InstStdCout(ssize_t offset) {
           << ", std out value: " << (CurrentStack().empty() ? "<null>" : ToString(CurrentStack().back()))
           << ", stack size: " << CurrentStack().size();
   if (CurrentStack().size() < 1) {
-    ReportError(filename(), GetCurrentLineno(), 0, "error: no slot left, can not output by stdout.");
+    ReportError("error: no slot left, can not output by stdout.");
     exit(EXIT_FAILURE);
   }
   // Print the value.
@@ -2246,7 +2244,7 @@ void VM::InstNewObject(ssize_t offset) {
   size_t argsSize = static_cast<size_t>(offset);
 
   if (CurrentStack().size() < argsSize + 1) {
-    ReportError(filename(), GetCurrentLineno(), 0,
+    ReportError(
                    "error: not enough slots for NewObject. stack size: " + std::to_string(CurrentStack().size()));
     exit(EXIT_FAILURE);
   }
@@ -2265,7 +2263,7 @@ void VM::InstNewObject(ssize_t offset) {
   CurrentStack().pop_back();
 
   if (classSlot.type != SlotClass) {
-    ReportError(filename(), GetCurrentLineno(), 0,
+    ReportError(
                    "error: expected class slot for NewObject, got: " + std::string(GetSlotTypeStr(classSlot)));
     exit(EXIT_FAILURE);
   }
@@ -2341,7 +2339,7 @@ void VM::InstLoadAttr(ssize_t offset) {
   LOG_OUT << "offset: " << offset << ", attrName: " << attrName;
 
   if (CurrentStack().empty()) {
-    ReportError(filename(), GetCurrentLineno(), 0, "error: stack empty for LoadAttr");
+    ReportError("error: stack empty for LoadAttr");
     exit(EXIT_FAILURE);
   }
 
@@ -2368,11 +2366,11 @@ void VM::InstLoadAttr(ssize_t offset) {
         }
       }
     }
-    ReportError(filename(), GetCurrentLineno(), 0, "error: class has no attribute '" + attrName + "'");
+    ReportError("error: class has no attribute '" + attrName + "'");
     exit(EXIT_FAILURE);
   }
   if (objSlot.type != SlotObject) {
-    ReportError(filename(), GetCurrentLineno(), 0,
+    ReportError(
                    "error: expected object slot for LoadAttr, got: " + std::string(GetSlotTypeStr(objSlot)));
     exit(EXIT_FAILURE);
   }
@@ -2414,7 +2412,7 @@ void VM::InstLoadAttr(ssize_t offset) {
 
   auto attrIter = obj->attrs.find(attrName);
   if (attrIter == obj->attrs.end()) {
-    ReportError(filename(), GetCurrentLineno(), 0, "error: object has no attribute '" + attrName + "'");
+    ReportError("error: object has no attribute '" + attrName + "'");
     exit(EXIT_FAILURE);
   }
 
@@ -2432,7 +2430,7 @@ void VM::InstStoreAttr(ssize_t offset) {
   LOG_OUT << "offset: " << offset << ", attrName: " << attrName;
 
   if (CurrentStack().size() < 2) {
-    ReportError(filename(), GetCurrentLineno(), 0,
+    ReportError(
                    "error: need value and object for StoreAttr. stack size: " + std::to_string(CurrentStack().size()));
     exit(EXIT_FAILURE);
   }
@@ -2442,7 +2440,7 @@ void VM::InstStoreAttr(ssize_t offset) {
   const auto &valueSlot = *(CurrentStack().rbegin() + 1);
 
   if (objSlot.type != SlotObject) {
-    ReportError(filename(), GetCurrentLineno(), 0,
+    ReportError(
                    "error: expected object slot for StoreAttr, got: " + std::string(GetSlotTypeStr(objSlot)));
     exit(EXIT_FAILURE);
   }
@@ -2462,9 +2460,7 @@ void VM::InstLoadSubscript(ssize_t offset) {
   LOG_OUT << "offset: " << offset;
 
   if (CurrentStack().size() < 2) {
-    ReportError(
-      filename(), GetCurrentLineno(), 0,
-      "error: need array and index for LoadSubscript. stack size: " + std::to_string(CurrentStack().size()));
+    ReportError("error: need array and index for LoadSubscript. stack size: " + std::to_string(CurrentStack().size()));
     exit(EXIT_FAILURE);
   }
 
@@ -2475,7 +2471,7 @@ void VM::InstLoadSubscript(ssize_t offset) {
   if (entitySlot.type == SlotString) {
     // String character access
     if (indexSlot.type != SlotInt) {
-      ReportError(filename(), GetCurrentLineno(), 0,
+      ReportError(
                      "error: expected integer index for string subscript, got: " + std::string(GetSlotTypeStr(indexSlot)));
       exit(EXIT_FAILURE);
     }
@@ -2484,7 +2480,7 @@ void VM::InstLoadSubscript(ssize_t offset) {
     ssize_t index = indexSlot.value.int_;
     if (index < 0) index += strLen;
     if (index < 0 || index >= strLen) {
-      ReportError(filename(), GetCurrentLineno(), 0, "error: string index out of bounds: " + std::to_string(index));
+      ReportError("error: string index out of bounds: " + std::to_string(index));
       exit(EXIT_FAILURE);
     }
     Slot result;
@@ -2504,7 +2500,7 @@ void VM::InstLoadSubscript(ssize_t offset) {
       Dict *dict = obj->dictData;
       auto iter = dict->entries.find(indexSlot);
       if (iter == dict->entries.end()) {
-        ReportError(filename(), GetCurrentLineno(), 0,
+        ReportError(
                        "error: dict key not found: " + ToString(indexSlot));
         exit(EXIT_FAILURE);
       }
@@ -2517,13 +2513,13 @@ void VM::InstLoadSubscript(ssize_t offset) {
   }
 
   if (entitySlot.type != SlotObject) {
-    ReportError(filename(), GetCurrentLineno(), 0,
+    ReportError(
                    "error: expected object or string slot for subscript, got: " + std::string(GetSlotTypeStr(entitySlot)));
     exit(EXIT_FAILURE);
   }
 
   if (indexSlot.type != SlotInt) {
-    ReportError(filename(), GetCurrentLineno(), 0,
+    ReportError(
                    "error: expected integer index for subscript, got: " + std::string(GetSlotTypeStr(indexSlot)));
     exit(EXIT_FAILURE);
   }
@@ -2537,7 +2533,7 @@ void VM::InstLoadSubscript(ssize_t offset) {
     ssize_t listLen = static_cast<ssize_t>(arr->elements.size());
     if (index < 0) index += listLen;
     if (index < 0 || index >= listLen) {
-      ReportError(filename(), GetCurrentLineno(), 0, "error: array index out of bounds: " + std::to_string(index));
+      ReportError("error: array index out of bounds: " + std::to_string(index));
       exit(EXIT_FAILURE);
     }
     // Pop index and entity, push element value
@@ -2550,7 +2546,7 @@ void VM::InstLoadSubscript(ssize_t offset) {
     std::string indexStr = std::to_string(index);
     auto elemIter = arrayObj->attrs.find(indexStr);
     if (elemIter == arrayObj->attrs.end()) {
-      ReportError(filename(), GetCurrentLineno(), 0, "error: array index out of bounds: " + indexStr);
+      ReportError("error: array index out of bounds: " + indexStr);
       exit(EXIT_FAILURE);
     }
     CurrentStack().pop_back();  // pop index
@@ -2566,9 +2562,7 @@ void VM::InstStoreSubscript(ssize_t offset) {
   LOG_OUT << "offset: " << offset;
 
   if (CurrentStack().size() < 3) {
-    ReportError(
-      filename(), GetCurrentLineno(), 0,
-      "error: need value, array and index for StoreSubscript. stack size: " + std::to_string(CurrentStack().size()));
+    ReportError("error: need value, array and index for StoreSubscript. stack size: " + std::to_string(CurrentStack().size()));
     exit(EXIT_FAILURE);
   }
 
@@ -2578,7 +2572,7 @@ void VM::InstStoreSubscript(ssize_t offset) {
   const auto &valueSlot = *(CurrentStack().rbegin() + 2);
 
   if (arraySlot.type != SlotObject) {
-    ReportError(filename(), GetCurrentLineno(), 0,
+    ReportError(
                    "error: expected object slot for array subscript, got: " + std::string(GetSlotTypeStr(arraySlot)));
     exit(EXIT_FAILURE);
   }
@@ -2597,7 +2591,7 @@ void VM::InstStoreSubscript(ssize_t offset) {
   }
 
   if (indexSlot.type != SlotInt) {
-    ReportError(filename(), GetCurrentLineno(), 0,
+    ReportError(
                    "error: expected integer index for subscript, got: " + std::string(GetSlotTypeStr(indexSlot)));
     exit(EXIT_FAILURE);
   }
@@ -2646,7 +2640,7 @@ void VM::InstLoadSlice(ssize_t offset) {
   LOG_OUT << "offset: " << offset;
 
   if (CurrentStack().size() < 4) {
-    ReportError(filename(), GetCurrentLineno(), 0,
+    ReportError(
                    "error: need entity, start, end and step for LoadSlice. stack size: " + std::to_string(CurrentStack().size()));
     exit(EXIT_FAILURE);
   }
@@ -2662,7 +2656,7 @@ void VM::InstLoadSlice(ssize_t offset) {
     step = stepSlot.value.int_;
   }
   if (step == 0) {
-    ReportError(filename(), GetCurrentLineno(), 0, "error: slice step cannot be zero");
+    ReportError("error: slice step cannot be zero");
     exit(EXIT_FAILURE);
   }
 
@@ -2809,7 +2803,7 @@ void VM::InstLoadSlice(ssize_t offset) {
     return;
   }
 
-  ReportError(filename(), GetCurrentLineno(), 0,
+  ReportError(
                  "error: expected string or array for LoadSlice, got: " + std::string(GetSlotTypeStr(entitySlot)));
   exit(EXIT_FAILURE);
 }
@@ -2819,7 +2813,7 @@ void VM::InstStoreSlice(ssize_t offset) {
   LOG_OUT << "offset: " << offset;
 
   // Not yet implemented
-  ReportError(filename(), GetCurrentLineno(), 0, "error: slice assignment not yet implemented");
+  ReportError("error: slice assignment not yet implemented");
   exit(EXIT_FAILURE);
 }
 
@@ -2857,7 +2851,7 @@ Slot VM::HandleStringMethod(const char *str, const std::string &method, const st
     }
   } else if (method == "find") {
     if (args.empty() || args[0].type != SlotString) {
-      ReportError(filename(), GetCurrentLineno(), 0, "error: str.find() requires a string argument");
+      ReportError("error: str.find() requires a string argument");
       exit(EXIT_FAILURE);
     }
     size_t pos = strVal.find(args[0].value.str_);
@@ -2865,7 +2859,7 @@ Slot VM::HandleStringMethod(const char *str, const std::string &method, const st
     result.value.int_ = (pos == std::string::npos) ? -1 : static_cast<ssize_t>(pos);
   } else if (method == "rfind") {
     if (args.empty() || args[0].type != SlotString) {
-      ReportError(filename(), GetCurrentLineno(), 0, "error: str.rfind() requires a string argument");
+      ReportError("error: str.rfind() requires a string argument");
       exit(EXIT_FAILURE);
     }
     size_t pos = strVal.rfind(args[0].value.str_);
@@ -2873,14 +2867,14 @@ Slot VM::HandleStringMethod(const char *str, const std::string &method, const st
     result.value.int_ = (pos == std::string::npos) ? -1 : static_cast<ssize_t>(pos);
   } else if (method == "contains") {
     if (args.empty() || args[0].type != SlotString) {
-      ReportError(filename(), GetCurrentLineno(), 0, "error: str.contains() requires a string argument");
+      ReportError("error: str.contains() requires a string argument");
       exit(EXIT_FAILURE);
     }
     result.type = SlotBool;
     result.value.bool_ = strVal.find(args[0].value.str_) != std::string::npos;
   } else if (method == "startswith") {
     if (args.empty() || args[0].type != SlotString) {
-      ReportError(filename(), GetCurrentLineno(), 0, "error: str.startswith() requires a string argument");
+      ReportError("error: str.startswith() requires a string argument");
       exit(EXIT_FAILURE);
     }
     const std::string &prefix = args[0].value.str_;
@@ -2888,7 +2882,7 @@ Slot VM::HandleStringMethod(const char *str, const std::string &method, const st
     result.value.bool_ = (strVal.size() >= prefix.size()) && (strVal.compare(0, prefix.size(), prefix) == 0);
   } else if (method == "endswith") {
     if (args.empty() || args[0].type != SlotString) {
-      ReportError(filename(), GetCurrentLineno(), 0, "error: str.endswith() requires a string argument");
+      ReportError("error: str.endswith() requires a string argument");
       exit(EXIT_FAILURE);
     }
     const std::string &suffix = args[0].value.str_;
@@ -2897,7 +2891,7 @@ Slot VM::HandleStringMethod(const char *str, const std::string &method, const st
                           (strVal.compare(strVal.size() - suffix.size(), suffix.size(), suffix) == 0);
   } else if (method == "replace") {
     if (args.size() < 2 || args[0].type != SlotString || args[1].type != SlotString) {
-      ReportError(filename(), GetCurrentLineno(), 0, "error: str.replace() requires two string arguments");
+      ReportError("error: str.replace() requires two string arguments");
       exit(EXIT_FAILURE);
     }
     const std::string &oldStr = args[0].value.str_;
@@ -2921,7 +2915,7 @@ Slot VM::HandleStringMethod(const char *str, const std::string &method, const st
     result.value.str_ = stringPool().StoreUnique(std::move(replaced));
   } else if (method == "split") {
     if (args.empty() || args[0].type != SlotString) {
-      ReportError(filename(), GetCurrentLineno(), 0, "error: str.split() requires a string argument");
+      ReportError("error: str.split() requires a string argument");
       exit(EXIT_FAILURE);
     }
     const std::string &delim = args[0].value.str_;
@@ -2965,7 +2959,7 @@ Slot VM::HandleStringMethod(const char *str, const std::string &method, const st
     result.value.addr = splitObj;
   } else if (method == "repeat") {
     if (args.empty() || args[0].type != SlotInt) {
-      ReportError(filename(), GetCurrentLineno(), 0, "error: str.repeat() requires an integer argument");
+      ReportError("error: str.repeat() requires an integer argument");
       exit(EXIT_FAILURE);
     }
     ssize_t n = args[0].value.int_;
@@ -2987,7 +2981,7 @@ Slot VM::HandleStringMethod(const char *str, const std::string &method, const st
     result.value.str_ = stringPool().StoreUnique(std::move(reversed));
   } else if (method == "count") {
     if (args.empty() || args[0].type != SlotString) {
-      ReportError(filename(), GetCurrentLineno(), 0, "error: str.count() requires a string argument");
+      ReportError("error: str.count() requires a string argument");
       exit(EXIT_FAILURE);
     }
     const std::string &sub = args[0].value.str_;
@@ -3006,7 +3000,7 @@ Slot VM::HandleStringMethod(const char *str, const std::string &method, const st
     }
   } else if (method == "strip") {
     if (args.empty() || args[0].type != SlotString) {
-      ReportError(filename(), GetCurrentLineno(), 0, "error: str.strip() requires a string argument");
+      ReportError("error: str.strip() requires a string argument");
       exit(EXIT_FAILURE);
     }
     const std::string &prefix = args[0].value.str_;
@@ -3021,7 +3015,7 @@ Slot VM::HandleStringMethod(const char *str, const std::string &method, const st
     }
   } else if (method == "rstrip") {
     if (args.empty() || args[0].type != SlotString) {
-      ReportError(filename(), GetCurrentLineno(), 0, "error: str.rstrip() requires a string argument");
+      ReportError("error: str.rstrip() requires a string argument");
       exit(EXIT_FAILURE);
     }
     const std::string &suffix = args[0].value.str_;
@@ -3042,7 +3036,7 @@ Slot VM::HandleStringMethod(const char *str, const std::string &method, const st
       step = args[2].value.int_;
     }
     if (step == 0) {
-      ReportError(filename(), GetCurrentLineno(), 0, "error: slice step cannot be zero");
+      ReportError("error: slice step cannot be zero");
       exit(EXIT_FAILURE);
     }
 
@@ -3096,7 +3090,7 @@ Slot VM::HandleStringMethod(const char *str, const std::string &method, const st
       result.value.str_ = stringPool().StoreUnique(std::move(sliceStr));
     }
   } else {
-    ReportError(filename(), GetCurrentLineno(), 0,
+    ReportError(
                    "error: unknown string method '" + method + "'");
     exit(EXIT_FAILURE);
   }
@@ -3112,7 +3106,7 @@ Slot VM::HandleArrayMethod(Object *arr, const std::string &method, const std::ve
 
   if (method == "append" || method == "push") {
     if (args.empty()) {
-      ReportError(filename(), GetCurrentLineno(), 0, "error: arr.append() requires an argument");
+      ReportError("error: arr.append() requires an argument");
       exit(EXIT_FAILURE);
     }
     elements.emplace_back(args[0]);
@@ -3120,7 +3114,7 @@ Slot VM::HandleArrayMethod(Object *arr, const std::string &method, const std::ve
     result.value.addr = arr;
   } else if (method == "pop") {
     if (elements.empty()) {
-      ReportError(filename(), GetCurrentLineno(), 0, "error: arr.pop() on empty array");
+      ReportError("error: arr.pop() on empty array");
       exit(EXIT_FAILURE);
     }
     if (args.empty()) {
@@ -3131,19 +3125,19 @@ Slot VM::HandleArrayMethod(Object *arr, const std::string &method, const std::ve
       ssize_t index = args[0].value.int_;
       if (index < 0) index += listLen;
       if (index < 0 || index >= listLen) {
-        ReportError(filename(), GetCurrentLineno(), 0,
+        ReportError(
                        "error: arr.pop() index out of bounds: " + std::to_string(index));
         exit(EXIT_FAILURE);
       }
       result = std::move(elements[static_cast<size_t>(index)]);
       elements.erase(elements.begin() + static_cast<ptrdiff_t>(index));
     } else {
-      ReportError(filename(), GetCurrentLineno(), 0, "error: arr.pop() requires integer index argument");
+      ReportError("error: arr.pop() requires integer index argument");
       exit(EXIT_FAILURE);
     }
   } else if (method == "insert") {
     if (args.size() < 2 || args[0].type != SlotInt) {
-      ReportError(filename(), GetCurrentLineno(), 0, "error: arr.insert() requires index and element arguments");
+      ReportError("error: arr.insert() requires index and element arguments");
       exit(EXIT_FAILURE);
     }
     ssize_t index = args[0].value.int_;
@@ -3155,7 +3149,7 @@ Slot VM::HandleArrayMethod(Object *arr, const std::string &method, const std::ve
     result.value.addr = arr;
   } else if (method == "remove") {
     if (args.empty()) {
-      ReportError(filename(), GetCurrentLineno(), 0, "error: arr.remove() requires an argument");
+      ReportError("error: arr.remove() requires an argument");
       exit(EXIT_FAILURE);
     }
     bool found = false;
@@ -3180,14 +3174,14 @@ Slot VM::HandleArrayMethod(Object *arr, const std::string &method, const std::ve
       }
     }
     if (!found) {
-      ReportError(filename(), GetCurrentLineno(), 0, "error: arr.remove() element not found");
+      ReportError("error: arr.remove() element not found");
       exit(EXIT_FAILURE);
     }
     result.type = SlotObject;
     result.value.addr = arr;
   } else if (method == "contains") {
     if (args.empty()) {
-      ReportError(filename(), GetCurrentLineno(), 0, "error: arr.contains() requires an argument");
+      ReportError("error: arr.contains() requires an argument");
       exit(EXIT_FAILURE);
     }
     bool found = false;
@@ -3210,7 +3204,7 @@ Slot VM::HandleArrayMethod(Object *arr, const std::string &method, const std::ve
     result.value.bool_ = found;
   } else if (method == "index") {
     if (args.empty()) {
-      ReportError(filename(), GetCurrentLineno(), 0, "error: arr.index() requires an argument");
+      ReportError("error: arr.index() requires an argument");
       exit(EXIT_FAILURE);
     }
     ssize_t foundIndex = -1;
@@ -3237,7 +3231,7 @@ Slot VM::HandleArrayMethod(Object *arr, const std::string &method, const std::ve
     result.value.int_ = foundIndex;
   } else if (method == "count") {
     if (args.empty()) {
-      ReportError(filename(), GetCurrentLineno(), 0, "error: arr.count() requires an argument");
+      ReportError("error: arr.count() requires an argument");
       exit(EXIT_FAILURE);
     }
     ssize_t cnt = 0;
@@ -3293,13 +3287,13 @@ Slot VM::HandleArrayMethod(Object *arr, const std::string &method, const std::ve
     result.value.addr = arr;
   } else if (method == "first") {
     if (elements.empty()) {
-      ReportError(filename(), GetCurrentLineno(), 0, "error: arr.first() on empty array");
+      ReportError("error: arr.first() on empty array");
       exit(EXIT_FAILURE);
     }
     result = elements.front();
   } else if (method == "last") {
     if (elements.empty()) {
-      ReportError(filename(), GetCurrentLineno(), 0, "error: arr.last() on empty array");
+      ReportError("error: arr.last() on empty array");
       exit(EXIT_FAILURE);
     }
     result = elements.back();
@@ -3308,7 +3302,7 @@ Slot VM::HandleArrayMethod(Object *arr, const std::string &method, const std::ve
     result.value.bool_ = elements.empty();
   } else if (method == "min") {
     if (elements.empty()) {
-      ReportError(filename(), GetCurrentLineno(), 0, "error: arr.min() on empty array");
+      ReportError("error: arr.min() on empty array");
       exit(EXIT_FAILURE);
     }
     auto it = std::min_element(elements.begin(), elements.end(), [](const Slot &a, const Slot &b) {
@@ -3324,7 +3318,7 @@ Slot VM::HandleArrayMethod(Object *arr, const std::string &method, const std::ve
     result = *it;
   } else if (method == "max") {
     if (elements.empty()) {
-      ReportError(filename(), GetCurrentLineno(), 0, "error: arr.max() on empty array");
+      ReportError("error: arr.max() on empty array");
       exit(EXIT_FAILURE);
     }
     auto it = std::max_element(elements.begin(), elements.end(), [](const Slot &a, const Slot &b) {
@@ -3358,7 +3352,7 @@ Slot VM::HandleArrayMethod(Object *arr, const std::string &method, const std::ve
     }
   } else if (method == "join") {
     if (args.empty() || args[0].type != SlotString) {
-      ReportError(filename(), GetCurrentLineno(), 0, "error: arr.join() requires a string separator argument");
+      ReportError("error: arr.join() requires a string separator argument");
       exit(EXIT_FAILURE);
     }
     const std::string sep(args[0].value.str_ ? args[0].value.str_ : "");
@@ -3376,7 +3370,7 @@ Slot VM::HandleArrayMethod(Object *arr, const std::string &method, const std::ve
       step = args[2].value.int_;
     }
     if (step == 0) {
-      ReportError(filename(), GetCurrentLineno(), 0, "error: slice step cannot be zero");
+      ReportError("error: slice step cannot be zero");
       exit(EXIT_FAILURE);
     }
 
@@ -3488,7 +3482,7 @@ Slot VM::HandleArrayMethod(Object *arr, const std::string &method, const std::ve
     result.value.addr = newObj;
   } else if (method == "map") {
     if (args.empty() || args[0].type != SlotFunction) {
-      ReportError(filename(), GetCurrentLineno(), 0, "error: arr.map() requires a function argument");
+      ReportError("error: arr.map() requires a function argument");
       exit(EXIT_FAILURE);
     }
     size_t funcCodeIndex = args[0].value.offset;
@@ -3514,7 +3508,7 @@ Slot VM::HandleArrayMethod(Object *arr, const std::string &method, const std::ve
     result.value.addr = newObj;
   } else if (method == "filter") {
     if (args.empty() || args[0].type != SlotFunction) {
-      ReportError(filename(), GetCurrentLineno(), 0, "error: arr.filter() requires a function argument");
+      ReportError("error: arr.filter() requires a function argument");
       exit(EXIT_FAILURE);
     }
     size_t funcCodeIndex = args[0].value.offset;
@@ -3542,7 +3536,7 @@ Slot VM::HandleArrayMethod(Object *arr, const std::string &method, const std::ve
     result.value.addr = newObj;
   } else if (method == "reduce") {
     if (args.empty() || args[0].type != SlotFunction) {
-      ReportError(filename(), GetCurrentLineno(), 0, "error: arr.reduce() requires a function argument");
+      ReportError("error: arr.reduce() requires a function argument");
       exit(EXIT_FAILURE);
     }
     size_t funcCodeIndex = args[0].value.offset;
@@ -3554,7 +3548,7 @@ Slot VM::HandleArrayMethod(Object *arr, const std::string &method, const std::ve
       if (args.size() >= 2) {
         result = args[1];
       } else {
-        ReportError(filename(), GetCurrentLineno(), 0, "error: arr.reduce() on empty array with no initial value");
+        ReportError("error: arr.reduce() on empty array with no initial value");
         exit(EXIT_FAILURE);
       }
     } else {
@@ -3575,7 +3569,7 @@ Slot VM::HandleArrayMethod(Object *arr, const std::string &method, const std::ve
       result = std::move(accumulator);
     }
   } else {
-    ReportError(filename(), GetCurrentLineno(), 0,
+    ReportError(
                    "error: unknown array method '" + method + "'");
     exit(EXIT_FAILURE);
   }
@@ -3591,7 +3585,7 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const std:
 
   if (method == "put" || method == "insert") {
     if (args.size() < 2) {
-      ReportError(filename(), GetCurrentLineno(), 0, "error: dict.put() requires key and value arguments");
+      ReportError("error: dict.put() requires key and value arguments");
       exit(EXIT_FAILURE);
     }
     entries[args[0]] = args[1];
@@ -3599,7 +3593,7 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const std:
     result.value.addr = dictObj;
   } else if (method == "pop") {
     if (args.empty()) {
-      ReportError(filename(), GetCurrentLineno(), 0, "error: dict.pop() requires a key argument");
+      ReportError("error: dict.pop() requires a key argument");
       exit(EXIT_FAILURE);
     }
     auto iter = entries.find(args[0]);
@@ -3607,7 +3601,7 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const std:
       if (args.size() >= 2) {
         result = args[1];  // default value
       } else {
-        ReportError(filename(), GetCurrentLineno(), 0, "error: dict.pop() key not found: " + ToString(args[0]));
+        ReportError("error: dict.pop() key not found: " + ToString(args[0]));
         exit(EXIT_FAILURE);
       }
     } else {
@@ -3616,7 +3610,7 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const std:
     }
   } else if (method == "remove") {
     if (args.empty()) {
-      ReportError(filename(), GetCurrentLineno(), 0, "error: dict.remove() requires a key argument");
+      ReportError("error: dict.remove() requires a key argument");
       exit(EXIT_FAILURE);
     }
     entries.erase(args[0]);
@@ -3628,12 +3622,12 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const std:
     result.value.addr = dictObj;
   } else if (method == "merge") {
     if (args.empty() || args[0].type != SlotObject) {
-      ReportError(filename(), GetCurrentLineno(), 0, "error: dict.merge() requires a dict argument");
+      ReportError("error: dict.merge() requires a dict argument");
       exit(EXIT_FAILURE);
     }
     Object *otherObj = static_cast<Object *>(args[0].value.addr);
     if (otherObj->dictData == nullptr) {
-      ReportError(filename(), GetCurrentLineno(), 0, "error: dict.merge() argument must be a dict");
+      ReportError("error: dict.merge() argument must be a dict");
       exit(EXIT_FAILURE);
     }
     for (auto &kv : otherObj->dictData->entries) {
@@ -3646,14 +3640,14 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const std:
 
   } else if (method == "contains" || method == "has") {
     if (args.empty()) {
-      ReportError(filename(), GetCurrentLineno(), 0, "error: dict.contains() requires a key argument");
+      ReportError("error: dict.contains() requires a key argument");
       exit(EXIT_FAILURE);
     }
     result.type = SlotBool;
     result.value.bool_ = entries.find(args[0]) != entries.end();
   } else if (method == "get") {
     if (args.empty()) {
-      ReportError(filename(), GetCurrentLineno(), 0, "error: dict.get() requires a key argument");
+      ReportError("error: dict.get() requires a key argument");
       exit(EXIT_FAILURE);
     }
     auto iter = entries.find(args[0]);
@@ -3717,7 +3711,7 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const std:
     result.value.addr = newObj;
   } else if (method == "map") {
     if (args.empty() || args[0].type != SlotFunction) {
-      ReportError(filename(), GetCurrentLineno(), 0, "error: dict.map() requires a function argument");
+      ReportError("error: dict.map() requires a function argument");
       exit(EXIT_FAILURE);
     }
     size_t funcCodeIndex = args[0].value.offset;
@@ -3737,7 +3731,7 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const std:
     result.value.addr = newObj;
   } else if (method == "filter") {
     if (args.empty() || args[0].type != SlotFunction) {
-      ReportError(filename(), GetCurrentLineno(), 0, "error: dict.filter() requires a function argument");
+      ReportError("error: dict.filter() requires a function argument");
       exit(EXIT_FAILURE);
     }
     size_t funcCodeIndex = args[0].value.offset;
@@ -3759,7 +3753,7 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const std:
     result.value.addr = newObj;
   } else if (method == "reduce") {
     if (args.empty() || args[0].type != SlotFunction) {
-      ReportError(filename(), GetCurrentLineno(), 0, "error: dict.reduce() requires a function argument");
+      ReportError("error: dict.reduce() requires a function argument");
       exit(EXIT_FAILURE);
     }
     size_t funcCodeIndex = args[0].value.offset;
@@ -3774,7 +3768,7 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const std:
       accumulator = entries.begin()->second;
       skipFirst = true;
     } else {
-      ReportError(filename(), GetCurrentLineno(), 0, "error: dict.reduce() on empty dict with no initial value");
+      ReportError("error: dict.reduce() on empty dict with no initial value");
       exit(EXIT_FAILURE);
     }
 
@@ -3788,12 +3782,12 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const std:
   } else if (method == "slice") {
     // dict.slice(keys_list) -- return new dict with only specified keys
     if (args.empty() || args[0].type != SlotObject) {
-      ReportError(filename(), GetCurrentLineno(), 0, "error: dict.slice() requires a list of keys argument");
+      ReportError("error: dict.slice() requires a list of keys argument");
       exit(EXIT_FAILURE);
     }
     Object *keysObj = static_cast<Object *>(args[0].value.addr);
     if (keysObj->arrayData == nullptr) {
-      ReportError(filename(), GetCurrentLineno(), 0, "error: dict.slice() argument must be a list");
+      ReportError("error: dict.slice() argument must be a list");
       exit(EXIT_FAILURE);
     }
 
@@ -3814,7 +3808,7 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const std:
 
   } else if (method == "join") {
     if (args.empty() || args[0].type != SlotString) {
-      ReportError(filename(), GetCurrentLineno(), 0, "error: dict.join() requires a string separator argument");
+      ReportError("error: dict.join() requires a string separator argument");
       exit(EXIT_FAILURE);
     }
     const std::string sep(args[0].value.str_ ? args[0].value.str_ : "");
@@ -3841,7 +3835,7 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const std:
     result.type = SlotString;
     result.value.str_ = stringPool().StoreUnique(std::move(dictStr));
   } else {
-    ReportError(filename(), GetCurrentLineno(), 0, "error: unknown dict method '" + method + "'");
+    ReportError("error: unknown dict method '" + method + "'");
     exit(EXIT_FAILURE);
   }
 
@@ -3856,7 +3850,7 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const std::v
 
   if (method == "add") {
     if (args.empty()) {
-      ReportError(filename(), GetCurrentLineno(), 0, "error: set.add() requires an element argument");
+      ReportError("error: set.add() requires an element argument");
       exit(EXIT_FAILURE);
     }
     members.insert(args[0]);
@@ -3864,7 +3858,7 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const std::v
     result.value.addr = setObj;
   } else if (method == "remove") {
     if (args.empty()) {
-      ReportError(filename(), GetCurrentLineno(), 0, "error: set.remove() requires an element argument");
+      ReportError("error: set.remove() requires an element argument");
       exit(EXIT_FAILURE);
     }
     members.erase(args[0]);
@@ -3872,7 +3866,7 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const std::v
     result.value.addr = setObj;
   } else if (method == "pop") {
     if (members.empty()) {
-      ReportError(filename(), GetCurrentLineno(), 0, "error: set.pop() on empty set");
+      ReportError("error: set.pop() on empty set");
       exit(EXIT_FAILURE);
     }
     auto it = members.begin();
@@ -3887,7 +3881,7 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const std::v
 
   } else if (method == "contains" || method == "has") {
     if (args.empty()) {
-      ReportError(filename(), GetCurrentLineno(), 0, "error: set.contains() requires an element argument");
+      ReportError("error: set.contains() requires an element argument");
       exit(EXIT_FAILURE);
     }
     result.type = SlotBool;
@@ -3907,12 +3901,12 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const std::v
     result.value.addr = newObj;
   } else if (method == "union") {
     if (args.empty() || args[0].type != SlotObject) {
-      ReportError(filename(), GetCurrentLineno(), 0, "error: set.union() requires a set argument");
+      ReportError("error: set.union() requires a set argument");
       exit(EXIT_FAILURE);
     }
     Object *otherObj = static_cast<Object *>(args[0].value.addr);
     if (otherObj->setData == nullptr) {
-      ReportError(filename(), GetCurrentLineno(), 0, "error: set.union() argument must be a set");
+      ReportError("error: set.union() argument must be a set");
       exit(EXIT_FAILURE);
     }
     Object *newObj = objectPool_.NewObject("set", 0);
@@ -3926,12 +3920,12 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const std::v
     result.value.addr = newObj;
   } else if (method == "intersection") {
     if (args.empty() || args[0].type != SlotObject) {
-      ReportError(filename(), GetCurrentLineno(), 0, "error: set.intersection() requires a set argument");
+      ReportError("error: set.intersection() requires a set argument");
       exit(EXIT_FAILURE);
     }
     Object *otherObj = static_cast<Object *>(args[0].value.addr);
     if (otherObj->setData == nullptr) {
-      ReportError(filename(), GetCurrentLineno(), 0, "error: set.intersection() argument must be a set");
+      ReportError("error: set.intersection() argument must be a set");
       exit(EXIT_FAILURE);
     }
     Object *newObj = objectPool_.NewObject("set", 0);
@@ -3946,12 +3940,12 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const std::v
     result.value.addr = newObj;
   } else if (method == "difference") {
     if (args.empty() || args[0].type != SlotObject) {
-      ReportError(filename(), GetCurrentLineno(), 0, "error: set.difference() requires a set argument");
+      ReportError("error: set.difference() requires a set argument");
       exit(EXIT_FAILURE);
     }
     Object *otherObj = static_cast<Object *>(args[0].value.addr);
     if (otherObj->setData == nullptr) {
-      ReportError(filename(), GetCurrentLineno(), 0, "error: set.difference() argument must be a set");
+      ReportError("error: set.difference() argument must be a set");
       exit(EXIT_FAILURE);
     }
     Object *newObj = objectPool_.NewObject("set", 0);
@@ -3976,7 +3970,7 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const std::v
     result.value.addr = listObj;
   } else if (method == "map") {
     if (args.empty() || args[0].type != SlotFunction) {
-      ReportError(filename(), GetCurrentLineno(), 0, "error: set.map() requires a function argument");
+      ReportError("error: set.map() requires a function argument");
       exit(EXIT_FAILURE);
     }
     size_t funcCodeIndex = args[0].value.offset;
@@ -3996,7 +3990,7 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const std::v
     result.value.addr = newObj;
   } else if (method == "filter") {
     if (args.empty() || args[0].type != SlotFunction) {
-      ReportError(filename(), GetCurrentLineno(), 0, "error: set.filter() requires a function argument");
+      ReportError("error: set.filter() requires a function argument");
       exit(EXIT_FAILURE);
     }
     size_t funcCodeIndex = args[0].value.offset;
@@ -4021,7 +4015,7 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const std::v
 
   } else if (method == "join") {
     if (args.empty() || args[0].type != SlotString) {
-      ReportError(filename(), GetCurrentLineno(), 0, "error: set.join() requires a string separator argument");
+      ReportError("error: set.join() requires a string separator argument");
       exit(EXIT_FAILURE);
     }
     const std::string sep(args[0].value.str_ ? args[0].value.str_ : "");
@@ -4046,7 +4040,7 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const std::v
     result.type = SlotString;
     result.value.str_ = stringPool().StoreUnique(std::move(setStr));
   } else {
-    ReportError(filename(), GetCurrentLineno(), 0, "error: unknown set method '" + method + "'");
+    ReportError("error: unknown set method '" + method + "'");
     exit(EXIT_FAILURE);
   }
 
@@ -4113,7 +4107,7 @@ Slot VM::CallFunctionAndReturn(size_t codeIndex, Object *moduleObject, Object *c
   // The result was pushed onto the caller frame's stack by InstReturnVal
   frame_ = &frameStack_[frameDepth_ - 1];
   if (CurrentStack().empty()) {
-    ReportError(filename(), GetCurrentLineno(), 0, "error: function returned no value");
+    ReportError("error: function returned no value");
     exit(EXIT_FAILURE);
   }
   Slot result = std::move(CurrentStack().back());
@@ -4291,7 +4285,7 @@ void VM::InstCallMethod(ssize_t offset) {
   size_t argsSize = static_cast<size_t>(offset);
 
   if (CurrentStack().size() < argsSize + 2) {
-    ReportError(filename(), GetCurrentLineno(), 0,
+    ReportError(
                    "error: not enough slots for CallMethod. stack size: " + std::to_string(CurrentStack().size()));
     exit(EXIT_FAILURE);
   }
@@ -4302,7 +4296,7 @@ void VM::InstCallMethod(ssize_t offset) {
   const auto &methodNameSlot = *(CurrentStack().rbegin() + argsSize);
 
   if (objSlot.type != SlotObject && objSlot.type != SlotClass && objSlot.type != SlotString) {
-    ReportError(filename(), GetCurrentLineno(), 0,
+    ReportError(
                    "error: expected object or string slot for CallMethod, got: " + std::string(GetSlotTypeStr(objSlot)));
     exit(EXIT_FAILURE);
   }
@@ -4415,7 +4409,7 @@ void VM::InstCallMethod(ssize_t offset) {
   }
 
   if (!foundMethod) {
-    ReportError(filename(), GetCurrentLineno(), 0,
+    ReportError(
                    "error: class '" + className + "' has no method '" + methodName + "'");
     exit(EXIT_FAILURE);
   }
@@ -4490,9 +4484,7 @@ void VM::InstCallMethodExplicit(ssize_t offset) {
   size_t argsSize = static_cast<size_t>(offset);
 
   if (CurrentStack().size() < argsSize + 3) {
-    ReportError(
-      filename(), GetCurrentLineno(), 0,
-      "error: not enough slots for CallMethodExplicit. stack size: " + std::to_string(CurrentStack().size()));
+    ReportError("error: not enough slots for CallMethodExplicit. stack size: " + std::to_string(CurrentStack().size()));
     exit(EXIT_FAILURE);
   }
 
@@ -4500,7 +4492,7 @@ void VM::InstCallMethodExplicit(ssize_t offset) {
   Slot methodNameSlot = CurrentStack().back();
   CurrentStack().pop_back();
   if (methodNameSlot.type != SlotString && methodNameSlot.type != SlotRefName) {
-    ReportError(filename(), GetCurrentLineno(), 0,
+    ReportError(
                    "error: expected string slot for methodName in CallMethodExplicit");
     exit(EXIT_FAILURE);
   }
@@ -4509,7 +4501,7 @@ void VM::InstCallMethodExplicit(ssize_t offset) {
   Slot targetClassNameSlot = CurrentStack().back();
   CurrentStack().pop_back();
   if (targetClassNameSlot.type != SlotString && targetClassNameSlot.type != SlotRefName) {
-    ReportError(filename(), GetCurrentLineno(), 0,
+    ReportError(
                    "error: expected string slot for targetClassName in CallMethodExplicit");
     exit(EXIT_FAILURE);
   }
@@ -4518,7 +4510,7 @@ void VM::InstCallMethodExplicit(ssize_t offset) {
   Slot objSlot = CurrentStack().back();
   CurrentStack().pop_back();
   if (objSlot.type != SlotObject) {
-    ReportError(filename(), GetCurrentLineno(), 0,
+    ReportError(
                    "error: expected object slot for CallMethodExplicit, got: " + std::string(GetSlotTypeStr(objSlot)));
     exit(EXIT_FAILURE);
   }
@@ -4530,7 +4522,7 @@ void VM::InstCallMethodExplicit(ssize_t offset) {
   // Find target class code index
   size_t targetClassIndex = FindClassCodeIndex(targetClassName);
   if (targetClassIndex == 0) {
-    ReportError(filename(), GetCurrentLineno(), 0, "error: target class '" + targetClassName + "' not found");
+    ReportError("error: target class '" + targetClassName + "' not found");
     exit(EXIT_FAILURE);
   }
 
@@ -4546,7 +4538,7 @@ void VM::InstCallMethodExplicit(ssize_t offset) {
   }
 
   if (!foundMethod) {
-    ReportError(filename(), GetCurrentLineno(), 0,
+    ReportError(
                    "error: class '" + targetClassName + "' has no method '" + methodName + "'");
     exit(EXIT_FAILURE);
   }
@@ -4596,7 +4588,7 @@ void VM::InstImportModule(ssize_t offset) {
   size_t argsSize = pairCount * 2;
 
   if (CurrentStack().size() < argsSize + 1) {
-    ReportError(filename(), GetCurrentLineno(), 0,
+    ReportError(
                    "error: not enough slots for ImportModule. stack size: " + std::to_string(CurrentStack().size()));
     exit(EXIT_FAILURE);
   }
@@ -4612,7 +4604,7 @@ void VM::InstImportModule(ssize_t offset) {
   CurrentStack().pop_back();
 
   if (moduleSlot.type != SlotModule) {
-    ReportError(filename(), GetCurrentLineno(), 0,
+    ReportError(
                    "error: expected module slot for ImportModule, got: " + std::string(GetSlotTypeStr(moduleSlot)));
     exit(EXIT_FAILURE);
   }
@@ -4642,7 +4634,7 @@ void VM::InstImportModule(ssize_t offset) {
     const auto &nameSlot = initArgs[i * 2];
     const auto &valueSlot = initArgs[i * 2 + 1];
     if (nameSlot.type != SlotString) {
-      ReportError(filename(), GetCurrentLineno(), 0, "error: module initializer name must be string");
+      ReportError("error: module initializer name must be string");
       exit(EXIT_FAILURE);
     }
     frame_->initializerOverrides[nameSlot.value.str_] = valueSlot;
@@ -4707,7 +4699,7 @@ void VM::ConvertClosureReferencesOnStore() {
         if (valid) {
           attr.second = *refSlot;  // Copy value
         } else {
-          ReportError(filename(), GetCurrentLineno(), 0, "error: stale closure reference detected.");
+          ReportError("error: stale closure reference detected.");
           exit(EXIT_FAILURE);
         }
       }
@@ -4726,7 +4718,7 @@ Slot *VM::FindLoadedName(const std::string &str) {
       size_t depth = 0;
       while (slot->type == SlotRefName) {
         if (depth++ >= kMaxRefChainDepth) {
-          ReportError(filename(), GetCurrentLineno(), 0, "error: reference chain depth exceeded maximum (1000) for '" + str + "'.");
+          ReportError("error: reference chain depth exceeded maximum (1000) for '" + str + "'.");
           exit(EXIT_FAILURE);
         }
         slot = static_cast<Slot *>(slot->value.addr);
@@ -4813,6 +4805,14 @@ const std::vector<Constant> &VM::consts() const { return codes()[frame_->code].c
 const std::vector<InstCall> &VM::insts() const { return codes()[frame_->code].insts; }
 
 const std::string &VM::filename() const { return filename_; }
+
+void VM::ReportError(const std::string &msg) {
+  int line = GetCurrentLineno();
+  int colStart = GetCurrentColStart();
+  int colLen = GetCurrentColLen();
+  if (colStart < 0) { colStart = 0; }
+  ::ReportError(filename(), line, colStart, colLen, msg);
+}
 
 bool VM::StartGraph(const Code &code) {  // If call a graph.
   if (code.type == CodeGraph) {
@@ -5013,11 +5013,10 @@ Result VM::Run(const std::vector<Argument> &args) {
       continue;  // Re-enter for(;;) dispatch loop at catchPc
     }
     // No handler found: print error and exit
-    ReportError(filename(), ex.lineno() != -1 ? ex.lineno() : GetCurrentLineno(), 0, ex.what());
+    ::ReportError(filename(), ex.lineno() != -1 ? ex.lineno() : GetCurrentLineno(), 0, 1, ex.what());
     exit(EXIT_FAILURE);
   }
   }
-
   for (;;) {
   try {
   while (frameDepth_ > 0) {
@@ -5106,7 +5105,7 @@ Result VM::Run(const std::vector<Argument> &args) {
         continue;
       }
     }
-    ReportError(filename(), ex.lineno() != -1 ? ex.lineno() : GetCurrentLineno(), 0, ex.what());
+    ::ReportError(filename(), ex.lineno() != -1 ? ex.lineno() : GetCurrentLineno(), 0, 1, ex.what());
     exit(EXIT_FAILURE);
   }
   }
