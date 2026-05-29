@@ -2198,7 +2198,7 @@ bool Compiler::CompileTry(StmtConstPtr stmt) {
       catchVarIndex = FindSymbolIndex(varName);
     }
   }
-  CurrentCode().insts[tryEnterIndex].offset = (static_cast<ssize_t>(catchPc) << 32) | catchVarIndex;
+  CurrentCode().insts[tryEnterIndex].offset = (static_cast<ssize_t>(catchPc) << 32) | (catchVarIndex & 0xFFFFFFFFLL);
 
   // Catch block: store thrown value in catch variable (skip for bare catch with no variable)
   if (catchVarIndex != -1) {
