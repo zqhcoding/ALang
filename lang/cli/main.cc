@@ -35,26 +35,6 @@ double ToMs(const Duration &d) {
   return std::chrono::duration<double, std::milli>(d).count();
 }
 
-// Process escape sequences in inline code string (for --code option)
-static std::string ProcessInlineEscape(const std::string &s) {
-  std::string r;
-  r.reserve(s.size());
-  for (size_t i = 0; i < s.size(); ++i) {
-    if (s[i] == '\\' && i + 1 < s.size()) {
-      switch (s[i + 1]) {
-        case 'n':  r += '\n'; ++i; break;
-        case 't':  r += '\t'; ++i; break;
-        case '\\': r += '\\'; ++i; break;
-        case '"':  r += '"';  ++i; break;
-        default:   r += s[i]; break;
-      }
-    } else {
-      r += s[i];
-    }
-  }
-  return r;
-}
-
 /* Command-Line Interface */
 int main(int argc, char **argv) {
   struct arguments args = GetOptions(argc, argv);
@@ -67,6 +47,7 @@ int main(int argc, char **argv) {
   bool usingCodeString = (args.codeString != nullptr);
   if (usingCodeString) {
     filename = "<code-string>";
+    StoreSource(filename, args.codeString);
   }
 
   // Timing instrumentation
@@ -100,13 +81,6 @@ int main(int argc, char **argv) {
       args.codeString = args.args[0];
       filename = "<code-string>";
     }
-  }
-
-  // Process escape sequences in inline code string
-  std::string processedCode;
-  if (usingCodeString) {
-    processedCode = ProcessInlineEscape(args.codeString);
-    StoreSource(filename, processedCode);
   }
 
   // Resolve filename for file input
@@ -164,7 +138,7 @@ int main(int argc, char **argv) {
     // Lexer phase
     tLexerStart = std::chrono::high_resolution_clock::now();
     if (usingCodeString) {
-      lexer = new lexer::Lexer(processedCode.c_str());
+      lexer = new lexer::Lexer(args.codeString);
     } else {
       lexer = new lexer::Lexer(filename);
     }
