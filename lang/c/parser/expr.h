@@ -480,19 +480,20 @@ static inline ExprPtr MakeAttributeExpr(ExprConstPtr entity, ExprConstPtr attrib
   RETURN_AND_TRACE_EXPR_NODE(expr);
 }
 
-static inline ExprPtr MakeSubscriptExpr(ExprConstPtr entity, ExprConstPtr index) {
+static inline ExprPtr MakeSubscriptExpr(ExprConstPtr entity, ExprConstPtr index, int bracketCol = 0) {
   ExprPtr expr = NewExpr();
   expr->type = ExprType_Subscript;
   expr->expr.Subscript.entity = entity;
   expr->expr.Subscript.index = index;
   expr->lineStart = entity->lineStart;
   expr->lineEnd = index->lineEnd;
-  expr->columnStart = entity->columnStart;
+  expr->columnStart = bracketCol > 0 ? bracketCol : entity->columnStart;
   expr->columnEnd = index->columnEnd;
   RETURN_AND_TRACE_EXPR_NODE(expr);
 }
 
-static inline ExprPtr MakeSliceExpr(ExprConstPtr entity, ExprConstPtr start, ExprConstPtr end, ExprConstPtr step) {
+static inline ExprPtr MakeSliceExpr(ExprConstPtr entity, ExprConstPtr start, ExprConstPtr end, ExprConstPtr step,
+                                     int bracketCol = 0) {
   ExprPtr expr = NewExpr();
   expr->type = ExprType_Slice;
   expr->expr.Slice.entity = entity;
@@ -502,7 +503,7 @@ static inline ExprPtr MakeSliceExpr(ExprConstPtr entity, ExprConstPtr start, Exp
   expr->lineStart = entity->lineStart;
   ExprConstPtr lastNonNull = step ? step : (end ? end : (start ? start : entity));
   expr->lineEnd = lastNonNull->lineEnd;
-  expr->columnStart = entity->columnStart;
+  expr->columnStart = bracketCol > 0 ? bracketCol : entity->columnStart;
   expr->columnEnd = lastNonNull->columnEnd;
   RETURN_AND_TRACE_EXPR_NODE(expr);
 }

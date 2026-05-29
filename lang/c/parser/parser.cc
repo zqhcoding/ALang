@@ -248,6 +248,7 @@ ExprPtr Parser::ParseSubscript(ExprPtr entity) {
   while (ExprPattern::SubscriptPattern::Match(CurrentToken())) {
     TokenConstPtr curTok = CurrentToken();
     if (curTok != nullptr && curTok->type == TokenType_Separator && curTok->data.sp == SpId_LeftBracket) {
+      int bracketCol = curTok->columnStart;
       RemoveToken();  // consume '['
 
       // Determine if this is a slice (contains ':') or subscript
@@ -282,7 +283,7 @@ ExprPtr Parser::ParseSubscript(ExprPtr entity) {
             return nullptr;
           }
           RemoveToken();  // consume ']'
-          sub = MakeSubscriptExpr(sub, expr);
+          sub = MakeSubscriptExpr(sub, expr, bracketCol);
           continue;
         }
       }
@@ -300,7 +301,7 @@ ExprPtr Parser::ParseSubscript(ExprPtr entity) {
             afterSecondColonTok->data.sp == SpId_RightBracket) {
           // [start::] or [::] → step also omitted
           RemoveToken();  // consume ']'
-          sub = MakeSliceExpr(sub, start, nullptr, nullptr);
+          sub = MakeSliceExpr(sub, start, nullptr, nullptr, bracketCol);
         } else {
           // Parse step expression
           step = ParseExpr();
@@ -313,13 +314,13 @@ ExprPtr Parser::ParseSubscript(ExprPtr entity) {
             return nullptr;
           }
           RemoveToken();  // consume ']'
-          sub = MakeSliceExpr(sub, start, nullptr, step);
+          sub = MakeSliceExpr(sub, start, nullptr, step, bracketCol);
         }
       } else if (afterColonTok != nullptr && afterColonTok->type == TokenType_Separator &&
                  afterColonTok->data.sp == SpId_RightBracket) {
         // end is omitted, no step: [start:] or [:]
         RemoveToken();  // consume ']'
-        sub = MakeSliceExpr(sub, start, nullptr, nullptr);
+        sub = MakeSliceExpr(sub, start, nullptr, nullptr, bracketCol);
       } else {
         // Parse end expression
         end = ParseExpr();
@@ -336,7 +337,7 @@ ExprPtr Parser::ParseSubscript(ExprPtr entity) {
               afterSecondColonTok->data.sp == SpId_RightBracket) {
             // [start:end:] → step omitted (default 1)
             RemoveToken();  // consume ']'
-            sub = MakeSliceExpr(sub, start, end, nullptr);
+            sub = MakeSliceExpr(sub, start, end, nullptr, bracketCol);
           } else {
             step = ParseExpr();
             if (step == nullptr) {
@@ -348,13 +349,13 @@ ExprPtr Parser::ParseSubscript(ExprPtr entity) {
               return nullptr;
             }
             RemoveToken();  // consume ']'
-            sub = MakeSliceExpr(sub, start, end, step);
+            sub = MakeSliceExpr(sub, start, end, step, bracketCol);
           }
         } else if (afterEndTok != nullptr && afterEndTok->type == TokenType_Separator &&
                    afterEndTok->data.sp == SpId_RightBracket) {
           // No step: [start:end]
           RemoveToken();  // consume ']'
-          sub = MakeSliceExpr(sub, start, end, nullptr);
+          sub = MakeSliceExpr(sub, start, end, nullptr, bracketCol);
         } else {
           return nullptr;
         }
