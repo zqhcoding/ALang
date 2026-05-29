@@ -1608,36 +1608,59 @@ StmtPtr Parser::ParseTry() {
   }
   RemoveToken();  // }
 
-  // Parse catch clause: catch [(var)] { ... }
-  ExprConstPtr catchVar = nullptr;
-  Stmts catchBody;
+  // Parse catch clause(s): catch [var [: type]] { ... }
+  // Grammar:
+  //   catch { ... }                          -- bare catch
+  //   catch var { ... }                      -- catch with variable (catches all)
+  //   catch var : type { ... }               -- typed catch with variable
+  std::vector<CatchClauseInfo> catches;
 
-  if (StmtPattern::TryPattern::MatchCatch(CurrentToken())) {
+  while (StmtPattern::TryPattern::MatchCatch(CurrentToken())) {
     RemoveToken();  // catch
+    CatchClauseInfo clause;
 
-    // Optional catch variable in parentheses
-    if (ExprPattern::CallPattern::MatchStart(CurrentToken())) {
-      RemoveToken();  // (
-      catchVar = ParseExpr();
-      if (!ExprPattern::CallPattern::MatchEnd(CurrentToken())) {
-        LOG_ERROR << "expected ) after catch variable";
+    // Check if bare catch (next token is '{')
+    if (!StmtPattern::GraphPattern::MatchBodyStart(CurrentToken())) {
+      // Not bare: parse variable name
+      auto varToken = CurrentToken();
+      if (varToken == nullptr || varToken->type != TokenType_Identifier) {
+        LOG_ERROR << "expected variable name or { after catch";
         return nullptr;
       }
-      RemoveToken();  // )
+      clause.catchVar = MakeNameExpr(varToken);
+      RemoveToken();  // variable name
+
+      // Check for optional : type annotation
+      if (CurrentToken() != nullptr && CurrentToken()->type == TokenType_Separator &&
+          CurrentToken()->data.sp == SpId_Colon) {
+        RemoveToken();  // :
+        // Parse type expression (type name, possibly parameterized)
+        clause.typeName = ParseTypeExpr();
+        if (clause.typeName == nullptr) {
+          LOG_ERROR << "expected type name after : in catch";
+          return nullptr;
+        }
+      }
     }
 
     // Parse catch body: { ... }
     if (!StmtPattern::GraphPattern::MatchBodyStart(CurrentToken())) {
-      LOG_ERROR << "expected { after catch";
+      if (clause.catchVar != nullptr) {
+        LOG_ERROR << "expected { after catch variable";
+      } else {
+        LOG_ERROR << "expected { after catch";
+      }
       return nullptr;
     }
     RemoveToken();  // {
-    ParseStmts(&catchBody);
+    ParseStmts(&clause.body);
     if (!StmtPattern::GraphPattern::MatchBodyEnd(CurrentToken())) {
       LOG_ERROR << "expected } after catch body";
       return nullptr;
     }
     RemoveToken();  // }
+
+    catches.push_back(std::move(clause));
   }
 
   // Parse finally clause: finally { ... }
@@ -1658,7 +1681,7 @@ StmtPtr Parser::ParseTry() {
     RemoveToken();  // }
   }
 
-  return MakeTryStmt(tryBody, catchVar, catchBody, finallyBody);
+  return MakeTryStmt(tryBody, catches, finallyBody);
 }
 
 StmtPtr Parser::ParseThrow() {

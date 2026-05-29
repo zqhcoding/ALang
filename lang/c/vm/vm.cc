@@ -536,6 +536,33 @@ void VM::InstThrow(ssize_t offset) {
   throw Exception(ToString(thrown), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen(), thrown);
 }
 
+void VM::InstDupTop(ssize_t offset) {
+  if (CurrentStack().empty()) return;
+  CurrentStack().emplace_back(CurrentStack().back());
+}
+
+void VM::InstTypeCheck(ssize_t offset) {
+  // offset = constant pool index for expected type name string
+  if (CurrentStack().empty()) {
+    CurrentStack().emplace_back(Slot{.type = SlotBool, .value = {.bool_ = false}});
+    return;
+  }
+  auto val = CurrentStack().back();
+  CurrentStack().pop_back();
+
+  const std::string actualType = GetSlotTypeStr(val);
+
+  // Get expected type name from constant pool
+  std::string expectedType;
+  if (offset >= 0 && static_cast<size_t>(offset) < consts().size() && consts()[offset].value.str != nullptr) {
+    expectedType = consts()[offset].value.str;
+  }
+
+  bool match = (actualType == expectedType);
+  CurrentStack().emplace_back(Slot{.type = SlotBool, .value = {.bool_ = match}});
+  LOG_OUT << "TypeCheck: actual=" << actualType << ", expected=" << expectedType << ", match=" << match;
+}
+
 // Declare a variable without initialization.
 void VM::InstDeclareVar(ssize_t offset) {
   const auto &name = LocalSyms()[offset];

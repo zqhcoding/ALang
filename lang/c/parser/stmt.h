@@ -893,17 +893,38 @@ static inline StmtPtr MakeImportStmt(ExprConstPtr module_name, ExprConstPtr symb
   }
   RETURN_AND_TRACE_STMT_NODE(stmt);
 }
-static inline StmtPtr MakeTryStmt(const Stmts &tryBody, ExprConstPtr catchVar, const Stmts &catchBody,
+struct CatchClauseInfo {
+  ExprConstPtr typeName{nullptr};  // type filter (nullptr = catch all)
+  ExprConstPtr catchVar{nullptr};   // catch variable (nullptr = bare)
+  Stmts body;
+};
+
+static inline StmtPtr MakeTryStmt(const Stmts &tryBody, const std::vector<CatchClauseInfo> &catches,
                                    const Stmts &finallyBody = {}) {
   StmtPtr stmt = NewStmt();
   stmt->type = StmtType_Try;
   stmt->stmt.Try.tryLen = tryBody.size();
   stmt->stmt.Try.tryBody = (StmtConstPtr *)malloc(sizeof(StmtConstPtr) * tryBody.size());
   memcpy(stmt->stmt.Try.tryBody, tryBody.data(), sizeof(StmtConstPtr) * tryBody.size());
-  stmt->stmt.Try.catchVar = catchVar;
-  stmt->stmt.Try.catchLen = catchBody.size();
-  stmt->stmt.Try.catchBody = (StmtConstPtr *)malloc(sizeof(StmtConstPtr) * catchBody.size());
-  memcpy(stmt->stmt.Try.catchBody, catchBody.data(), sizeof(StmtConstPtr) * catchBody.size());
+  stmt->stmt.Try.catchCount = catches.size();
+  if (catches.size() > 0) {
+    stmt->stmt.Try.catchTypeNames = (ExprConstPtr *)malloc(sizeof(ExprConstPtr) * catches.size());
+    stmt->stmt.Try.catchVars = (ExprConstPtr *)malloc(sizeof(ExprConstPtr) * catches.size());
+    stmt->stmt.Try.catchBodyLens = (size_t *)malloc(sizeof(size_t) * catches.size());
+    stmt->stmt.Try.catchBodies = (StmtConstPtr **)malloc(sizeof(StmtConstPtr *) * catches.size());
+    for (size_t i = 0; i < catches.size(); ++i) {
+      stmt->stmt.Try.catchTypeNames[i] = catches[i].typeName;
+      stmt->stmt.Try.catchVars[i] = catches[i].catchVar;
+      stmt->stmt.Try.catchBodyLens[i] = catches[i].body.size();
+      stmt->stmt.Try.catchBodies[i] = (StmtConstPtr *)malloc(sizeof(StmtConstPtr) * catches[i].body.size());
+      memcpy(stmt->stmt.Try.catchBodies[i], catches[i].body.data(), sizeof(StmtConstPtr) * catches[i].body.size());
+    }
+  } else {
+    stmt->stmt.Try.catchTypeNames = nullptr;
+    stmt->stmt.Try.catchVars = nullptr;
+    stmt->stmt.Try.catchBodyLens = nullptr;
+    stmt->stmt.Try.catchBodies = nullptr;
+  }
   stmt->stmt.Try.finallyLen = finallyBody.size();
   stmt->stmt.Try.finallyBody = (StmtConstPtr *)malloc(sizeof(StmtConstPtr) * finallyBody.size());
   memcpy(stmt->stmt.Try.finallyBody, finallyBody.data(), sizeof(StmtConstPtr) * finallyBody.size());
@@ -913,9 +934,9 @@ static inline StmtPtr MakeTryStmt(const Stmts &tryBody, ExprConstPtr catchVar, c
   if (finallyBody.size() > 0) {
     stmt->lineEnd = finallyBody[finallyBody.size() - 1]->lineEnd;
     stmt->columnEnd = finallyBody[finallyBody.size() - 1]->columnEnd;
-  } else if (catchBody.size() > 0) {
-    stmt->lineEnd = catchBody[catchBody.size() - 1]->lineEnd;
-    stmt->columnEnd = catchBody[catchBody.size() - 1]->columnEnd;
+  } else if (catches.size() > 0 && catches.back().body.size() > 0) {
+    stmt->lineEnd = catches.back().body.back()->lineEnd;
+    stmt->columnEnd = catches.back().body.back()->columnEnd;
   }
   RETURN_AND_TRACE_STMT_NODE(stmt);
 }

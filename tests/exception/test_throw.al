@@ -6,7 +6,7 @@ function test_throw_string() {
 
   try {
     throw "error message"
-  } catch (e) {
+  } catch e {
     <: "  caught: "
     <: e
     <: "\n"
@@ -18,7 +18,7 @@ function test_throw_int() {
 
   try {
     throw 42
-  } catch (e) {
+  } catch e {
     <: "  caught int: "
     <: e
     <: "\n"
@@ -30,7 +30,7 @@ function test_throw_expression() {
 
   try {
     throw %"invalid value: {5 + 3}"
-  } catch (e) {
+  } catch e {
     <: "  caught: "
     <: e
     <: "\n"
@@ -52,7 +52,7 @@ function test_throw_in_loop() {
   result = void
   try {
     result = find_item([1, 2, 3], 5)
-  } catch (e) {
+  } catch e {
     <: "  caught: "
     <: e
     <: "\n"
@@ -73,7 +73,7 @@ function test_throw_in_function() {
   caught = "none"
   try {
     outer()
-  } catch (e) {
+  } catch e {
     caught = e
   }
   <: "  caught: "
@@ -86,7 +86,7 @@ function test_throw_bool() {
 
   try {
     throw false
-  } catch (e) {
+  } catch e {
     <: "  caught: "
     <: e
     <: "\n"

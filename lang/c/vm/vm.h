@@ -604,6 +604,8 @@ class VM {
   void InstTryEnter(ssize_t offset);
   void InstTryExit(ssize_t offset);
   void InstThrow(ssize_t offset);
+  void InstDupTop(ssize_t offset);
+  void InstTypeCheck(ssize_t offset);
 
   void PrepareArguments(Frame &topFrame, const std::vector<Argument> &args);
 

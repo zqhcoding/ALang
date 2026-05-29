@@ -82,8 +82,12 @@ class NodeVisitor {
       }
       case StmtType_Try: {
         VisitList(stmt->stmt.Try.tryLen, stmt->stmt.Try.tryBody);
-        Visit(stmt->stmt.Try.catchVar);
-        VisitList(stmt->stmt.Try.catchLen, stmt->stmt.Try.catchBody);
+        for (size_t i = 0; i < stmt->stmt.Try.catchCount; ++i) {
+          Visit(stmt->stmt.Try.catchTypeNames[i]);
+          Visit(stmt->stmt.Try.catchVars[i]);
+          VisitList(stmt->stmt.Try.catchBodyLens[i], stmt->stmt.Try.catchBodies[i]);
+        }
+        VisitList(stmt->stmt.Try.finallyLen, stmt->stmt.Try.finallyBody);
         break;
       }
       case StmtType_Throw: {

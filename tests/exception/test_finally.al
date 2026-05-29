@@ -17,7 +17,7 @@ try {
   s2 = s2 + "a"
   throw "error"
   s2 = s2 + "x"   # Should not execute
-} catch (e) {
+} catch e {
   s2 = s2 + "b"
 } finally {
   s2 = s2 + "c"
@@ -29,7 +29,7 @@ assert(s2 == "abcd")
 s3 = ""
 try {
   s3 = s3 + "a"
-} catch (e) {
+} catch e {
   s3 = s3 + "x"   # Should not execute
 } finally {
   s3 = s3 + "b"
@@ -45,7 +45,7 @@ try {
   } finally {
     <: "finally_runs_before_propagation\n"
   }
-} catch (e) {
+} catch e {
   <: "caught after finally\n"
 }
 

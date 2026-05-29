@@ -7,7 +7,7 @@ function test_basic_try_catch() {
   # Basic try-catch: catch an explicit throw
   try {
     throw "hello"
-  } catch (e) {
+  } catch e {
     <: "  caught: "
     <: e
     <: "\n"
@@ -30,7 +30,7 @@ function test_catch_runtime_div_zero() {
   try {
     x = 10 / 0
     <: "  should not reach here\n"
-  } catch (e) {
+  } catch e {
     <: "  caught division error: "
     <: e
     <: "\n"
@@ -42,7 +42,7 @@ function test_catch_runtime_type_error() {
 
   try {
     x = "hello" - 3
-  } catch (e) {
+  } catch e {
     <: "  caught type error: "
     <: e
     <: "\n"
@@ -55,7 +55,7 @@ function test_try_no_exception() {
   result = 0
   try {
     result = 42
-  } catch (e) {
+  } catch e {
     result = -1
   }
   <: "  result = "
@@ -71,11 +71,11 @@ function test_nested_try_catch() {
   try {
     try {
       throw "inner error"
-    } catch (e) {
+    } catch e {
       inner_result = e
     }
     throw "outer error"
-  } catch (e) {
+  } catch e {
     outer_result = e
   }
   <: "  inner: "
@@ -96,7 +96,7 @@ function test_exception_in_function() {
   caught = "none"
   try {
     risky()
-  } catch (e) {
+  } catch e {
     caught = e
   }
   <: "  caught: "
@@ -111,7 +111,7 @@ function test_catch_dict_key_error() {
   result = void
   try {
     result = d["missing_key"]
-  } catch (e) {
+  } catch e {
     <: "  caught key error: "
     <: e
     <: "\n"
@@ -125,7 +125,7 @@ function test_catch_array_index_error() {
   result = void
   try {
     result = arr[10]
-  } catch (e) {
+  } catch e {
     <: "  caught index error: "
     <: e
     <: "\n"

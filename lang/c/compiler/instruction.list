@@ -75,3 +75,5 @@ INSTRUCTION(IncLocalFloat)  // Type-specialized: increment float local by float 
 INSTRUCTION(TryEnter)       // Push exception handler: offset packs (catchPc << 20) | catchVarIndex
 INSTRUCTION(TryExit)        // Pop exception handler (normal flow exits try block)
 INSTRUCTION(Throw)          // Throw exception value from stack; offset=-1 for re-throw
+INSTRUCTION(DupTop)         // Duplicate top of stack
+INSTRUCTION(TypeCheck)      // Check type of top-of-stack value: pops val, pushes bool; offset=constIdx into type name str

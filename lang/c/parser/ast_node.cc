@@ -183,10 +183,21 @@ void ClearStmtTryMemory(StmtPtr stmt) {
     stmt->stmt.Try.tryBody = nullptr;
     stmt->stmt.Try.tryLen = 0;
   }
-  if (stmt->stmt.Try.catchLen != 0 && stmt->stmt.Try.catchBody != nullptr) {
-    free(stmt->stmt.Try.catchBody);
-    stmt->stmt.Try.catchBody = nullptr;
-    stmt->stmt.Try.catchLen = 0;
+  if (stmt->stmt.Try.catchCount > 0 && stmt->stmt.Try.catchBodies != nullptr) {
+    for (size_t i = 0; i < stmt->stmt.Try.catchCount; ++i) {
+      if (stmt->stmt.Try.catchBodies[i] != nullptr) {
+        free(stmt->stmt.Try.catchBodies[i]);
+      }
+    }
+    free(stmt->stmt.Try.catchTypeNames);
+    free(stmt->stmt.Try.catchVars);
+    free(stmt->stmt.Try.catchBodyLens);
+    free(stmt->stmt.Try.catchBodies);
+    stmt->stmt.Try.catchTypeNames = nullptr;
+    stmt->stmt.Try.catchVars = nullptr;
+    stmt->stmt.Try.catchBodyLens = nullptr;
+    stmt->stmt.Try.catchBodies = nullptr;
+    stmt->stmt.Try.catchCount = 0;
   }
   if (stmt->stmt.Try.finallyLen != 0 && stmt->stmt.Try.finallyBody != nullptr) {
     free(stmt->stmt.Try.finallyBody);

@@ -8,7 +8,7 @@ function test_catch_string_exception() {
 
   try {
     throw "string error"
-  } catch (e) {
+  } catch e {
     <: "  caught string: "
     <: e
     <: "\n"
@@ -20,7 +20,7 @@ function test_catch_int_exception() {
 
   try {
     throw 404
-  } catch (e) {
+  } catch e {
     <: "  caught int: "
     <: e
     <: "\n"
@@ -32,7 +32,7 @@ function test_catch_bool_exception() {
 
   try {
     throw false
-  } catch (e) {
+  } catch e {
     <: "  caught bool: "
     <: e
     <: "\n"
@@ -44,7 +44,7 @@ function test_exception_with_condition() {
 
   try {
     throw "not found"
-  } catch (e) {
+  } catch e {
     if e == "not found" {
       <: "  not found handler\n"
     } else {
@@ -59,7 +59,7 @@ function test_exception_value_comparison() {
   result = "none"
   try {
     throw 42
-  } catch (e) {
+  } catch e {
     if e == 42 {
       result = "matched"
     } else {
@@ -77,7 +77,7 @@ function test_catch_runtime_void_access() {
   try {
     x : int
     y = x + 1
-  } catch (e) {
+  } catch e {
     <: "  caught: "
     <: e
     <: "\n"
