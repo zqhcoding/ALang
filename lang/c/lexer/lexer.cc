@@ -297,9 +297,11 @@ const Token Lexer::TokenInLine() {
       column_ += token.len;
       if (token.data.lt == LiteralId_str) {
         column_ += 2;  // Swallow two ' or " for string literal.
+        token.columnEnd += 2;  // Include closing quote in span
       }
       if (token.data.lt == LiteralId_fstr) {
         column_ += 3;  // Swallow prefix (% or f) and two ' or " for f-string literal.
+        token.columnEnd += 3;  // Include prefix and closing quote in span
       }
     }
     if (token.data.lt == LiteralId_str) {

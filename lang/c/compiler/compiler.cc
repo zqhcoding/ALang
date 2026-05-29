@@ -2939,8 +2939,9 @@ bool Compiler::CompileSubscript(ExprConstPtr expr) {
   const auto &entity = expr->expr.Subscript.entity;
   const auto &index = expr->expr.Subscript.index;
   const auto lineno = expr->lineStart;
-  int colStart = expr->columnStart;
-  int colLen = expr->columnEnd - expr->columnStart;
+  // Point error span at the index/key expression, not the entire subscript
+  int colStart = index->columnStart;
+  int colLen = index->columnEnd - index->columnStart;
   if (colLen < 1) {
     colLen = 1;
   }
