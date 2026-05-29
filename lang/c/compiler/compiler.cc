@@ -251,6 +251,7 @@ bool InferredType::matches(const TypeAnnotation &annotation) const {
   if (annotation.wildcard) return true;
   if (annotation.baseType.empty()) return true;
   if (kind == Unknown) return true;
+  if (kind == Wildcard) return true;
 
   Kind expectedKind = Unknown;
   if (annotation.baseType == "int") expectedKind = Int;

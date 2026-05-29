@@ -20,6 +20,13 @@ function test_list_wildcard() {
   assert(a[2] == true)
 }
 
+function test_list_multi_param() {
+  a : list[bool, str, int] = [true, "hi", 42]
+  assert(a[0] == true)
+  assert(a[1] == "hi")
+  assert(a[2] == 42)
+}
+
 function test_list_nested_dict() {
   a : list[dict] = [{"x": 1}, {"y": 2}]
   assert(a[0]["x"] == 1)
@@ -60,6 +67,7 @@ function test_postfix_annotation() {
 test_list_str_annotation()
 test_list_int_annotation()
 test_list_wildcard()
+test_list_multi_param()
 test_list_nested_dict()
 test_bare_list()
 test_dict_annotation()
