@@ -94,7 +94,7 @@ void VM::RunClassInit() {
       case Inst_End:
         break;
       default:
-        throw RuntimeError("unknown instruction in RunClassInit: ", GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+        throw RuntimeError("error: internal VM error", GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
     }
   }
 
@@ -1540,7 +1540,7 @@ void VM::InstCallIntrin(ssize_t offset) {
       break;
     }
     default:
-      throw RuntimeError("invalid intrinsic.", GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+      throw RuntimeError("error: invalid intrinsic", GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
   LOG_OUT << "Call intrisic. argsSize: " << argsSize;
 
@@ -3902,7 +3902,7 @@ Slot VM::CallFunctionAndReturn(size_t codeIndex, Object *moduleObject, Object *c
         case Inst_End:
           break;
         default:
-          throw RuntimeError("unknown instruction in CallFunctionAndReturn: ", GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+          throw RuntimeError("error: internal VM error", GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
       }
 
       // If the function returned (frameDepth_ dropped), break inner loop
@@ -4053,7 +4053,7 @@ Slot VM::EvalString(const char *codeStr) {
         case Inst_End:
           break;
         default:
-          throw RuntimeError("unknown instruction in EvalString: ", GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+          throw RuntimeError("error: internal VM error", GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
       }
 
       if (frameDepth_ <= savedDepth) break;
@@ -4630,7 +4630,7 @@ void VM::FinishGraph(const Frame &frame) {
     }
     graphExecutor().DumpGraph();
   } else {
-    throw RuntimeError("No graph building.", GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    throw RuntimeError("error: no graph building", GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 }
 
@@ -4661,7 +4661,7 @@ void VM::PrepareArguments(Frame &topFrame, const std::vector<Argument> &args) {
 
 Result VM::Run(const std::vector<Argument> &args) {
   if (codes().empty()) {
-    throw RuntimeError("no code exits", GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    throw RuntimeError("error: no executable code", GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
   constexpr size_t codeIndex = 0;
   const auto &topCode = codes()[codeIndex];
@@ -4824,7 +4824,7 @@ Result VM::Run(const std::vector<Argument> &args) {
 #include "compiler/instruction.list"
 #undef INSTRUCTION
       default:
-        throw RuntimeError("unknown instruction type: ", GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+        throw RuntimeError("error: internal VM error", GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
       }
 
       // Check for module return after instruction execution

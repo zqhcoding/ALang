@@ -718,7 +718,7 @@ class VM {
       auto lhsVal = lhs.value.int_;                                                                                  \
       auto rhsVal = rhs.value.int_;                                                                                  \
       if (rhsVal == 0 && strcmp(#OpSymbol, "/") == 0) {                                                              \
-        throw RuntimeError("division by zero", GetCurrentLineno());                                                      \
+        throw RuntimeError("error: division by zero", GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());                                                      \
       }                                                                                                              \
       auto res = lhsVal OpSymbol rhsVal;                                                                             \
       Slot slot;                                                                                                     \
@@ -730,7 +730,7 @@ class VM {
       auto lhsVal = lhs.value.float_;                                                                                \
       auto rhsVal = rhs.value.float_;                                                                                \
       if (rhsVal == 0.0 && strcmp(#OpSymbol, "/") == 0) {                                                            \
-        throw RuntimeError("division by zero", GetCurrentLineno());                                                      \
+        throw RuntimeError("error: division by zero", GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());                                                      \
       }                                                                                                              \
       auto res = lhsVal OpSymbol rhsVal;                                                                             \
       Slot slot;                                                                                                     \
@@ -742,7 +742,7 @@ class VM {
       auto lhsVal = lhs.value.int_;                                                                                  \
       auto rhsVal = rhs.value.float_;                                                                                \
       if (rhsVal == 0.0 && strcmp(#OpSymbol, "/") == 0) {                                                            \
-        throw RuntimeError("division by zero", GetCurrentLineno());                                                      \
+        throw RuntimeError("error: division by zero", GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());                                                      \
       }                                                                                                              \
       auto res = ((double)lhsVal)OpSymbol rhsVal;                                                                    \
       Slot slot;                                                                                                     \
@@ -754,7 +754,7 @@ class VM {
       auto lhsVal = lhs.value.float_;                                                                                \
       auto rhsVal = rhs.value.int_;                                                                                  \
       if (rhsVal == 0 && strcmp(#OpSymbol, "/") == 0) {                                                              \
-        throw RuntimeError("division by zero", GetCurrentLineno());                                                      \
+        throw RuntimeError("error: division by zero", GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());                                                      \
       }                                                                                                              \
       auto res = lhsVal OpSymbol((double)rhsVal);                                                                    \
       Slot slot;                                                                                                     \
@@ -764,7 +764,7 @@ class VM {
       CurrentStack().emplace_back(std::move(slot));                                                                  \
     } else if (lhs.type == SlotString || rhs.type == SlotString) {                                                   \
       if (strcmp(#OpSymbol, "+") != 0) {                                                                             \
-        throw RuntimeError("only support '+' for string operation", GetCurrentLineno());                                 \
+        throw RuntimeError("error: only '+' is supported for string operation", GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());                                 \
       }                                                                                                              \
       std::string result;                                                                                            \
       result.reserve(GetSlotStrLen(lhs) + GetSlotStrLen(rhs));                                                       \
@@ -777,8 +777,8 @@ class VM {
       LOG_OUT << "result: " << ToString(lhs) << ' ' << #OpSymbol << ' ' << ToString(rhs) << " = " << ToString(slot); \
       CurrentStack().emplace_back(std::move(slot));                                                                  \
     } else {                                                                                                         \
-      throw RuntimeError("unsupported types for binary operation[" #OpSymbol "]: {" +                              \
-                              ToString(lhs) + ", " + ToString(rhs) + "}", GetCurrentLineno());                             \
+      throw RuntimeError("error: unsupported types for binary operation[" #OpSymbol "]: {" +                              \
+                              ToString(lhs) + ", " + ToString(rhs) + "}", GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());                             \
     }                                                                                                                \
   }
 
@@ -786,7 +786,7 @@ class VM {
 #define UNARY_MINUS_OP()                                                                                    \
   void VM::InstUnaryMinus(ssize_t offset) {                                                                 \
     if (CurrentStack().empty()) {                                                                           \
-      throw RuntimeError("stack is empty for unary minus", GetCurrentLineno());                                \
+      throw RuntimeError("error: stack is empty for unary minus", GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());                                \
     }                                                                                                       \
     const auto &val = std::move(CurrentStack().back());                                                     \
     CurrentStack().pop_back();                                                                              \
@@ -798,7 +798,7 @@ class VM {
       result.type = SlotFloat;                                                                              \
       result.value.float_ = -val.value.float_;                                                              \
     } else {                                                                                                \
-      throw RuntimeError("unary minus only supports int or float, got: " + ToString(val), GetCurrentLineno()); \
+      throw RuntimeError("error: unary minus only supports int or float, got: " + ToString(val), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen()); \
     }                                                                                                       \
     LOG_OUT << "unary minus: -" << ToString(val) << " = " << ToString(result);                              \
     CurrentStack().emplace_back(std::move(result));                                                         \
@@ -808,7 +808,7 @@ class VM {
 #define UNARY_NOT_OP()                                                                                          \
   void VM::InstUnaryNot(ssize_t offset) {                                                                       \
     if (CurrentStack().empty()) {                                                                               \
-      throw RuntimeError("stack is empty for unary not", GetCurrentLineno());                                      \
+      throw RuntimeError("error: stack is empty for unary not", GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());                                      \
     }                                                                                                           \
     const auto &val = std::move(CurrentStack().back());                                                         \
     CurrentStack().pop_back();                                                                                  \
@@ -823,7 +823,7 @@ class VM {
     } else if (val.type == SlotFloat) {                                                                         \
       result.value.bool_ = (val.value.float_ == 0.0);                                                           \
     } else {                                                                                                    \
-      throw RuntimeError("unary not only supports bool, int or float, got: " + ToString(val), GetCurrentLineno()); \
+      throw RuntimeError("error: unary not only supports bool, int or float, got: " + ToString(val), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen()); \
     }                                                                                                           \
     LOG_OUT << "unary not: not " << ToString(val) << " = " << ToString(result);                                 \
     CurrentStack().emplace_back(std::move(result));                                                             \
