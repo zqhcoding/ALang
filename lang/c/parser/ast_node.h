@@ -145,7 +145,7 @@ typedef struct StmtNode {
     struct {
       size_t tryLen{0};
       StmtConstPtr *tryBody{nullptr};
-      ExprConstPtr catchVar{nullptr};     // nullptr for bare catch
+      ExprConstPtr catchVar{nullptr};  // nullptr for bare catch
       size_t catchLen{0};
       StmtConstPtr *catchBody{nullptr};
     } Try;
@@ -212,9 +212,9 @@ typedef struct ExprNode {
     } Subscript;
     struct {
       ExprConstPtr entity{nullptr};
-      ExprConstPtr start{nullptr};   // nullptr means omitted (default: 0 or len-1)
-      ExprConstPtr end{nullptr};     // nullptr means omitted (default: len or -1)
-      ExprConstPtr step{nullptr};    // nullptr means omitted (default: 1)
+      ExprConstPtr start{nullptr};  // nullptr means omitted (default: 0 or len-1)
+      ExprConstPtr end{nullptr};    // nullptr means omitted (default: len or -1)
+      ExprConstPtr step{nullptr};   // nullptr means omitted (default: 1)
     } Slice;
   } expr;
   int lineStart;

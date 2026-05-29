@@ -328,8 +328,7 @@ ExprPtr Parser::ParseSubscript(ExprPtr entity) {
         }
         // Check for second ':' (step) or ']'
         TokenConstPtr afterEndTok = CurrentToken();
-        if (afterEndTok != nullptr && afterEndTok->type == TokenType_Separator &&
-            afterEndTok->data.sp == SpId_Colon) {
+        if (afterEndTok != nullptr && afterEndTok->type == TokenType_Separator && afterEndTok->data.sp == SpId_Colon) {
           // Second ':' → parse step
           RemoveToken();  // consume second ':'
           TokenConstPtr afterSecondColonTok = CurrentToken();
@@ -995,9 +994,8 @@ StmtPtr Parser::ParseFunctionDef() {
         size_t savedPos = tokenPos_;
         RemoveToken();  // :
         returnType = ParseExpr();
-        if (returnType == nullptr ||
-            (!StmtPattern::FunctionPattern::MatchBodyStart(CurrentToken()) &&
-             !StmtPattern::FunctionPattern::MatchIndentBodyStart(CurrentToken()))) {
+        if (returnType == nullptr || (!StmtPattern::FunctionPattern::MatchBodyStart(CurrentToken()) &&
+                                      !StmtPattern::FunctionPattern::MatchIndentBodyStart(CurrentToken()))) {
           SetTokenPos(savedPos);
           returnType = nullptr;
         }
@@ -1788,7 +1786,8 @@ bool Parser::Finish() { return tokenPos_ == lexer_->Tokens().size(); }
 const std::string Parser::LineString(TokenConstPtr token) {
   int len = token->columnEnd - token->columnStart;
   if (len < 1) len = 1;
-  return filename() + ':' + std::to_string(token->lineStart) + ':' + std::to_string(token->columnStart + 1) + ':' + std::to_string(len);
+  return filename() + ':' + std::to_string(token->lineStart) + ':' + std::to_string(token->columnStart + 1) + ':' +
+         std::to_string(len);
 }
 
 const std::string Parser::LineString() {
@@ -1803,18 +1802,22 @@ const std::string Parser::LineString() {
 
 const std::string Parser::LineString(ExprConstPtr expr) {
   int len = (expr->columnEnd > expr->columnStart) ? (expr->columnEnd - expr->columnStart) : 1;
-  return filename() + ':' + std::to_string(expr->lineStart) + ':' + std::to_string(expr->columnStart + 1) + ':' + std::to_string(len);
+  return filename() + ':' + std::to_string(expr->lineStart) + ':' + std::to_string(expr->columnStart + 1) + ':' +
+         std::to_string(len);
 }
 
 const std::string Parser::LineString(StmtConstPtr stmt) {
   int len = (stmt->columnEnd > stmt->columnStart) ? (stmt->columnEnd - stmt->columnStart) : 1;
-  return filename() + ':' + std::to_string(stmt->lineStart) + ':' + std::to_string(stmt->columnStart + 1) + ':' + std::to_string(len);
+  return filename() + ':' + std::to_string(stmt->lineStart) + ':' + std::to_string(stmt->columnStart + 1) + ':' +
+         std::to_string(len);
 }
 
 void Parser::ReportError(const std::string &msg) {
   TokenConstPtr token;
-  if (Finish()) token = PreviousToken();
-  else token = CurrentToken();
+  if (Finish())
+    token = PreviousToken();
+  else
+    token = CurrentToken();
   int len = (token->columnEnd > token->columnStart) ? (token->columnEnd - token->columnStart) : 1;
   ::ReportError(filename(), token->lineStart, token->columnStart, len, msg);
 }

@@ -57,12 +57,12 @@ using StmtHandlerFunctions = std::unordered_map<StmtType, StmtHandlerFunction>;
 using ExprHandlerFunctions = std::unordered_map<ExprType, ExprHandlerFunction>;
 
 struct InstCall {
-  Inst inst;       // Instruction type.
-  ssize_t offset;  // Extra information. Such as constant pool index, jump offset,
-                   // and so on.
-  ssize_t lineno;  // Instruction lineno in the code.
-  int colStart{-1}; // Column start (-1 = unknown)
-  int colLen{-1};   // Column length (-1 = unknown)
+  Inst inst;         // Instruction type.
+  ssize_t offset;    // Extra information. Such as constant pool index, jump offset,
+                     // and so on.
+  ssize_t lineno;    // Instruction lineno in the code.
+  int colStart{-1};  // Column start (-1 = unknown)
+  int colLen{-1};    // Column length (-1 = unknown)
 };
 typedef InstCall *InstCallPtr;
 typedef const InstCall *InstCallConstPtr;

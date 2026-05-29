@@ -45,7 +45,8 @@ Lexer::Lexer(const std::string &filename) : filename_{filename}, sourceFileStrea
   OpenFile(filename);
 }
 
-Lexer::Lexer(const char *sourceLines, const std::string &name) : filename_{name}, sources_{sourceLines}, sourceStringStream_{sourceLines} {
+Lexer::Lexer(const char *sourceLines, const std::string &name)
+    : filename_{name}, sources_{sourceLines}, sourceStringStream_{sourceLines} {
   LOG_OUT << "sourceLines: " << sourceLines;
 }
 
@@ -166,8 +167,7 @@ void Lexer::ExpandFString(const Token &fstrToken) {
       flushText();
       size_t endBrace = content.find('}', pos + 1);
       if (endBrace == std::string::npos) {
-        ReportError(filename_, fstrToken.lineStart, fstrToken.columnStart,
-                       "error: unmatched '{' in f-string");
+        ReportError(filename_, fstrToken.lineStart, fstrToken.columnStart, "error: unmatched '{' in f-string");
         exit(EXIT_FAILURE);
       }
       std::string expr = content.substr(pos + 1, endBrace - pos - 1);
@@ -197,8 +197,7 @@ void Lexer::ExpandFString(const Token &fstrToken) {
         continue;
       }
       // Single } in f-string text -> error
-      ReportError(filename_, fstrToken.lineStart, fstrToken.columnStart,
-                     "error: unexpected '}' in f-string");
+      ReportError(filename_, fstrToken.lineStart, fstrToken.columnStart, "error: unexpected '}' in f-string");
       exit(EXIT_FAILURE);
 
     } else {
@@ -415,8 +414,8 @@ Token Lexer::GetLiteral() {
     if (eof_) {
       // Exception here.
       ReportError(filename_, lineno, column,
-                     "warning: unexcepted end of file during "
-                     "scanning multiple lines string.");
+                  "warning: unexcepted end of file during "
+                  "scanning multiple lines string.");
       exit(EXIT_FAILURE);
     }
     ReadLine();

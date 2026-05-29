@@ -97,7 +97,8 @@ class Exception : public std::exception {
   int colLen_;
 
  public:
-  Exception(const std::string &msg, ssize_t lineno, int colStart = 0, int colLen = 1, const Slot &val = Slot{.type = SlotVoid})
+  Exception(const std::string &msg, ssize_t lineno, int colStart = 0, int colLen = 1,
+            const Slot &val = Slot{.type = SlotVoid})
       : message_(msg), value_(val), lineno_(lineno), colStart_(colStart), colLen_(colLen) {}
   const char *what() const noexcept override { return message_.c_str(); }
   const Slot &value() const noexcept { return value_; }
@@ -116,22 +117,33 @@ class RuntimeError : public Exception {
 };
 
 struct ExceptionHandler {
-  ssize_t catchPc;       // PC for catch landing pad
-  ssize_t catchVarIndex; // Symbol index for catch variable (-1 = bare catch)
-  size_t stackDepth;     // Stack depth to restore on unwinding
-  size_t frameDepth;     // Frame depth to restore on unwinding
+  ssize_t catchPc;        // PC for catch landing pad
+  ssize_t catchVarIndex;  // Symbol index for catch variable (-1 = bare catch)
+  size_t stackDepth;      // Stack depth to restore on unwinding
+  size_t frameDepth;      // Frame depth to restore on unwinding
 };
 
 struct SlotHash {
   size_t operator()(const Slot &s) const noexcept {
     size_t h = static_cast<size_t>(s.type);
     switch (s.type) {
-      case SlotBool:   h ^= std::hash<bool>{}(s.value.bool_); break;
-      case SlotInt:    h ^= std::hash<ssize_t>{}(s.value.int_); break;
-      case SlotFloat:  h ^= std::hash<double>{}(s.value.float_); break;
-      case SlotString: h ^= std::hash<std::string_view>{}(s.value.str_ ? s.value.str_ : ""); break;
-      case SlotObject: h ^= std::hash<const void *>{}(s.value.addr); break;
-      default: break;
+      case SlotBool:
+        h ^= std::hash<bool>{}(s.value.bool_);
+        break;
+      case SlotInt:
+        h ^= std::hash<ssize_t>{}(s.value.int_);
+        break;
+      case SlotFloat:
+        h ^= std::hash<double>{}(s.value.float_);
+        break;
+      case SlotString:
+        h ^= std::hash<std::string_view>{}(s.value.str_ ? s.value.str_ : "");
+        break;
+      case SlotObject:
+        h ^= std::hash<const void *>{}(s.value.addr);
+        break;
+      default:
+        break;
     }
     return h;
   }
@@ -141,13 +153,20 @@ struct SlotEqual {
   bool operator()(const Slot &lhs, const Slot &rhs) const noexcept {
     if (lhs.type != rhs.type) return false;
     switch (lhs.type) {
-      case SlotVoid:   return true;
-      case SlotBool:   return lhs.value.bool_ == rhs.value.bool_;
-      case SlotInt:    return lhs.value.int_ == rhs.value.int_;
-      case SlotFloat:  return lhs.value.float_ == rhs.value.float_;
-      case SlotString: return strcmp(lhs.value.str_ ? lhs.value.str_ : "", rhs.value.str_ ? rhs.value.str_ : "") == 0;
-      case SlotObject: return lhs.value.addr == rhs.value.addr;
-      default: return false;
+      case SlotVoid:
+        return true;
+      case SlotBool:
+        return lhs.value.bool_ == rhs.value.bool_;
+      case SlotInt:
+        return lhs.value.int_ == rhs.value.int_;
+      case SlotFloat:
+        return lhs.value.float_ == rhs.value.float_;
+      case SlotString:
+        return strcmp(lhs.value.str_ ? lhs.value.str_ : "", rhs.value.str_ ? rhs.value.str_ : "") == 0;
+      case SlotObject:
+        return lhs.value.addr == rhs.value.addr;
+      default:
+        return false;
     }
   }
 };
@@ -194,11 +213,11 @@ struct Frame {
   std::unordered_map<std::string, Slot> initializerOverrides;
   std::unordered_set<std::string> usedInitializerOverrides;
   const InstCall *instsBase{nullptr};  // Cached codes_[code].insts.data() for fast AnchorIP
-  size_t instsCount{0};               // Cached codes_[code].insts.size()
-  size_t numVars{0};                  // Cached codes_[code].symbols.size()
-  size_t numArgs{0};                  // Cached codes_[code].argNames.size()
-  std::vector<size_t> returnStack;  // Saved PCs for self-recursive call/return (paired with savedVars)
-  std::vector<Slot> savedVars;      // Saved vars to restore on self-recursive return
+  size_t instsCount{0};                // Cached codes_[code].insts.size()
+  size_t numVars{0};                   // Cached codes_[code].symbols.size()
+  size_t numArgs{0};                   // Cached codes_[code].argNames.size()
+  std::vector<size_t> returnStack;     // Saved PCs for self-recursive call/return (paired with savedVars)
+  std::vector<Slot> savedVars;         // Saved vars to restore on self-recursive return
 };
 
 inline const char *GetSlotTypeStr(const Slot &slot) {
@@ -421,7 +440,7 @@ class StringPool {
 
  private:
   std::unordered_set<std::string> stringPool_;  // Deduplicated strings (constants, identifiers)
-  std::deque<std::string> runtimeStrings_;     // Unique runtime strings (no dedup needed, deque for pointer stability)
+  std::deque<std::string> runtimeStrings_;      // Unique runtime strings (no dedup needed, deque for pointer stability)
 };
 
 class ObjectPool {
@@ -586,7 +605,6 @@ class VM {
 
   const std::string &filename() const;
 
-
   Slot ConvertConstType(ConstType type, const std::string &value);
   Slot ConvertConstType(const Constant &cons);
 
@@ -615,7 +633,7 @@ class VM {
 
   // Call a function and collect its return value (local execution loop)
   Slot CallFunctionAndReturn(size_t codeIndex, Object *moduleObject, Object *closure,
-                              const std::vector<Slot> &callArgs);
+                             const std::vector<Slot> &callArgs);
 
   // Dynamically compile and execute a code string at runtime (eval intrinsic)
   Slot EvalString(const char *codeStr);
@@ -718,7 +736,7 @@ class VM {
       auto lhsVal = lhs.value.int_;                                                                                  \
       auto rhsVal = rhs.value.int_;                                                                                  \
       if (rhsVal == 0 && strcmp(#OpSymbol, "/") == 0) {                                                              \
-        throw RuntimeError("error: division by zero", GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());                                                      \
+        throw RuntimeError("error: division by zero", GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen()); \
       }                                                                                                              \
       auto res = lhsVal OpSymbol rhsVal;                                                                             \
       Slot slot;                                                                                                     \
@@ -730,7 +748,7 @@ class VM {
       auto lhsVal = lhs.value.float_;                                                                                \
       auto rhsVal = rhs.value.float_;                                                                                \
       if (rhsVal == 0.0 && strcmp(#OpSymbol, "/") == 0) {                                                            \
-        throw RuntimeError("error: division by zero", GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());                                                      \
+        throw RuntimeError("error: division by zero", GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen()); \
       }                                                                                                              \
       auto res = lhsVal OpSymbol rhsVal;                                                                             \
       Slot slot;                                                                                                     \
@@ -742,7 +760,7 @@ class VM {
       auto lhsVal = lhs.value.int_;                                                                                  \
       auto rhsVal = rhs.value.float_;                                                                                \
       if (rhsVal == 0.0 && strcmp(#OpSymbol, "/") == 0) {                                                            \
-        throw RuntimeError("error: division by zero", GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());                                                      \
+        throw RuntimeError("error: division by zero", GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen()); \
       }                                                                                                              \
       auto res = ((double)lhsVal)OpSymbol rhsVal;                                                                    \
       Slot slot;                                                                                                     \
@@ -754,7 +772,7 @@ class VM {
       auto lhsVal = lhs.value.float_;                                                                                \
       auto rhsVal = rhs.value.int_;                                                                                  \
       if (rhsVal == 0 && strcmp(#OpSymbol, "/") == 0) {                                                              \
-        throw RuntimeError("error: division by zero", GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());                                                      \
+        throw RuntimeError("error: division by zero", GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen()); \
       }                                                                                                              \
       auto res = lhsVal OpSymbol((double)rhsVal);                                                                    \
       Slot slot;                                                                                                     \
@@ -764,7 +782,8 @@ class VM {
       CurrentStack().emplace_back(std::move(slot));                                                                  \
     } else if (lhs.type == SlotString || rhs.type == SlotString) {                                                   \
       if (strcmp(#OpSymbol, "+") != 0) {                                                                             \
-        throw RuntimeError("error: only '+' is supported for string operation", GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());                                 \
+        throw RuntimeError("error: only '+' is supported for string operation", GetCurrentLineno(),                  \
+                           GetCurrentColStart(), GetCurrentColLen());                                                \
       }                                                                                                              \
       std::string result;                                                                                            \
       result.reserve(GetSlotStrLen(lhs) + GetSlotStrLen(rhs));                                                       \
@@ -777,56 +796,61 @@ class VM {
       LOG_OUT << "result: " << ToString(lhs) << ' ' << #OpSymbol << ' ' << ToString(rhs) << " = " << ToString(slot); \
       CurrentStack().emplace_back(std::move(slot));                                                                  \
     } else {                                                                                                         \
-      throw RuntimeError("error: unsupported types for binary operation[" #OpSymbol "]: {" +                              \
-                              ToString(lhs) + ", " + ToString(rhs) + "}", GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());                             \
+      throw RuntimeError("error: unsupported types for binary operation[" #OpSymbol "]: {" + ToString(lhs) + ", " +  \
+                           ToString(rhs) + "}",                                                                      \
+                         GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());                              \
     }                                                                                                                \
   }
 
 // Unary minus operation (negate value)
-#define UNARY_MINUS_OP()                                                                                    \
-  void VM::InstUnaryMinus(ssize_t offset) {                                                                 \
-    if (CurrentStack().empty()) {                                                                           \
-      throw RuntimeError("error: stack is empty for unary minus", GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());                                \
-    }                                                                                                       \
-    const auto &val = std::move(CurrentStack().back());                                                     \
-    CurrentStack().pop_back();                                                                              \
-    Slot result;                                                                                            \
-    if (val.type == SlotInt) {                                                                              \
-      result.type = SlotInt;                                                                                \
-      result.value.int_ = -val.value.int_;                                                                  \
-    } else if (val.type == SlotFloat) {                                                                     \
-      result.type = SlotFloat;                                                                              \
-      result.value.float_ = -val.value.float_;                                                              \
-    } else {                                                                                                \
-      throw RuntimeError("error: unary minus only supports int or float, got: " + ToString(val), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen()); \
-    }                                                                                                       \
-    LOG_OUT << "unary minus: -" << ToString(val) << " = " << ToString(result);                              \
-    CurrentStack().emplace_back(std::move(result));                                                         \
+#define UNARY_MINUS_OP()                                                                                             \
+  void VM::InstUnaryMinus(ssize_t offset) {                                                                          \
+    if (CurrentStack().empty()) {                                                                                    \
+      throw RuntimeError("error: stack is empty for unary minus", GetCurrentLineno(), GetCurrentColStart(),          \
+                         GetCurrentColLen());                                                                        \
+    }                                                                                                                \
+    const auto &val = std::move(CurrentStack().back());                                                              \
+    CurrentStack().pop_back();                                                                                       \
+    Slot result;                                                                                                     \
+    if (val.type == SlotInt) {                                                                                       \
+      result.type = SlotInt;                                                                                         \
+      result.value.int_ = -val.value.int_;                                                                           \
+    } else if (val.type == SlotFloat) {                                                                              \
+      result.type = SlotFloat;                                                                                       \
+      result.value.float_ = -val.value.float_;                                                                       \
+    } else {                                                                                                         \
+      throw RuntimeError("error: unary minus only supports int or float, got: " + ToString(val), GetCurrentLineno(), \
+                         GetCurrentColStart(), GetCurrentColLen());                                                  \
+    }                                                                                                                \
+    LOG_OUT << "unary minus: -" << ToString(val) << " = " << ToString(result);                                       \
+    CurrentStack().emplace_back(std::move(result));                                                                  \
   }
 
 // Unary logical not operation (invert boolean)
-#define UNARY_NOT_OP()                                                                                          \
-  void VM::InstUnaryNot(ssize_t offset) {                                                                       \
-    if (CurrentStack().empty()) {                                                                               \
-      throw RuntimeError("error: stack is empty for unary not", GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());                                      \
-    }                                                                                                           \
-    const auto &val = std::move(CurrentStack().back());                                                         \
-    CurrentStack().pop_back();                                                                                  \
-    Slot result;                                                                                                \
-    result.type = SlotBool;                                                                                     \
-    if (val.type == SlotBool) {                                                                                 \
-      result.value.bool_ = !val.value.bool_;                                                                    \
-    } else if (val.type == SlotVoid) {                                                                           \
-      result.value.bool_ = true;                                                                                 \
-    } else if (val.type == SlotInt) {                                                                           \
-      result.value.bool_ = (val.value.int_ == 0);                                                               \
-    } else if (val.type == SlotFloat) {                                                                         \
-      result.value.bool_ = (val.value.float_ == 0.0);                                                           \
-    } else {                                                                                                    \
-      throw RuntimeError("error: unary not only supports bool, int or float, got: " + ToString(val), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen()); \
-    }                                                                                                           \
-    LOG_OUT << "unary not: not " << ToString(val) << " = " << ToString(result);                                 \
-    CurrentStack().emplace_back(std::move(result));                                                             \
+#define UNARY_NOT_OP()                                                                                    \
+  void VM::InstUnaryNot(ssize_t offset) {                                                                 \
+    if (CurrentStack().empty()) {                                                                         \
+      throw RuntimeError("error: stack is empty for unary not", GetCurrentLineno(), GetCurrentColStart(), \
+                         GetCurrentColLen());                                                             \
+    }                                                                                                     \
+    const auto &val = std::move(CurrentStack().back());                                                   \
+    CurrentStack().pop_back();                                                                            \
+    Slot result;                                                                                          \
+    result.type = SlotBool;                                                                               \
+    if (val.type == SlotBool) {                                                                           \
+      result.value.bool_ = !val.value.bool_;                                                              \
+    } else if (val.type == SlotVoid) {                                                                    \
+      result.value.bool_ = true;                                                                          \
+    } else if (val.type == SlotInt) {                                                                     \
+      result.value.bool_ = (val.value.int_ == 0);                                                         \
+    } else if (val.type == SlotFloat) {                                                                   \
+      result.value.bool_ = (val.value.float_ == 0.0);                                                     \
+    } else {                                                                                              \
+      throw RuntimeError("error: unary not only supports bool, int or float, got: " + ToString(val),      \
+                         GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());                   \
+    }                                                                                                     \
+    LOG_OUT << "unary not: not " << ToString(val) << " = " << ToString(result);                           \
+    CurrentStack().emplace_back(std::move(result));                                                       \
   }
 
 #define COMPARE_OP(CompareOpSymbol)                                                                                    \
