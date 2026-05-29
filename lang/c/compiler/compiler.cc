@@ -270,7 +270,7 @@ bool InferredType::matches(const TypeAnnotation &annotation) const {
 
   // For container types, check parameter consistency
   if ((kind == List || kind == Set) && !annotation.paramTypes.empty()) {
-    if (params.empty()) return annotation.wildcard;
+    if (params.empty()) return true;  // Empty inferred list matches any list annotation
     bool allMatch = true;
     for (size_t i = 0; i < params.size() && i < annotation.paramTypes.size(); ++i) {
       TypeAnnotation paramAnn;

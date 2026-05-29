@@ -76,4 +76,13 @@ assert(test_return_type_list()[0] == 1)
 assert(test_return_type_int() == 42)
 test_postfix_annotation()
 
+function test_empty_list_with_annotation() {
+  a : list[str] = []
+  assert(type(a).name == "list")
+  b : list[int] = []
+  assert(type(b).name == "list")
+}
+
+test_empty_list_with_annotation()
+
 <: "All parameterized type annotation tests passed!\n"
