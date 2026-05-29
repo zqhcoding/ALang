@@ -148,6 +148,8 @@ typedef struct StmtNode {
       ExprConstPtr catchVar{nullptr};  // nullptr for bare catch
       size_t catchLen{0};
       StmtConstPtr *catchBody{nullptr};
+      size_t finallyLen{0};
+      StmtConstPtr *finallyBody{nullptr};
     } Try;
     struct {
       ExprConstPtr value{nullptr};  // nullptr for bare throw (re-throw)

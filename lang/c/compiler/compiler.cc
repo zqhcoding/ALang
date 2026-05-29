@@ -2660,61 +2660,134 @@ bool Compiler::CompileTry(StmtConstPtr stmt) {
     return false;
   }
   const auto &tryStmt = stmt->stmt.Try;
-  const auto lineno = stmt->lineStart;
+  const auto tryLineno = stmt->lineStart;
   int tryColLen = stmt->columnEnd - stmt->columnStart;
   if (tryColLen < 1) {
     tryColLen = 1;
   }
+  const bool hasFinally = (tryStmt.finallyLen > 0);
+  const bool hasCatch = (tryStmt.catchLen > 0 || tryStmt.catchVar != nullptr);
 
-  // Compile try body and record catch landing pad
-  InstCall tryEnter = {
-    .inst = Inst_TryEnter, .offset = 0, .lineno = lineno, .colStart = stmt->columnStart, .colLen = tryColLen};
-  size_t tryEnterIndex = CurrentCode().insts.size();
-  AddInstruction(tryEnter);
+  // For try/catch/finally, we need two handlers:
+  //   (1) finally handler (outermost) — catches exceptions to run finally then re-throw
+  //   (2) catch handler (innermost) — the normal catch block
+  // Bytecode layout:
+  //   Inst_TryEnter  (finallyPc, -2)         -- finally handler (sentinel -2)
+  //   if (hasCatch):
+  //     Inst_TryEnter  (catchPc, catchVarIndex)  -- catch handler
+  //   [try body]
+  //   Inst_TryExit                              -- pop catch handler (if hasCatch)
+  //   Inst_Jump  pastCatchBody                  -- skip catch block
+  //   catchPc: [catch body]
+  //   pastCatchBody:
+  //   if (hasFinally):
+  //     Inst_TryExit                            -- pop finally handler
+  //     [finally body]                          -- normal/caught path (inline)
+  //     Inst_Jump  pastFinally
+  //     finallyPc: [finally body]               -- exception path
+  //     Inst_Throw  -1                          -- re-throw
+  //     pastFinally:
+  //   else:
+  //     (backward compatible, no finally exit needed)
+
+  ssize_t finallyEnterIndex = -1;
+
+  if (hasFinally) {
+    // Push finally handler first (outermost)
+    InstCall finallyEnter = {.inst = Inst_TryEnter, .offset = 0, .lineno = tryLineno,
+                             .colStart = stmt->columnStart, .colLen = tryColLen};
+    finallyEnterIndex = CurrentCode().insts.size();
+    AddInstruction(finallyEnter);
+  }
+
+  ssize_t catchEnterIndex = -1;
+  ssize_t jumpOverCatchIndex = -1;
+  if (hasCatch) {
+    // Push catch handler (innermost)
+    InstCall catchEnter = {.inst = Inst_TryEnter, .offset = 0, .lineno = tryLineno,
+                           .colStart = stmt->columnStart, .colLen = tryColLen};
+    catchEnterIndex = CurrentCode().insts.size();
+    AddInstruction(catchEnter);
+  }
 
   // Compile try body
   for (size_t i = 0; i < tryStmt.tryLen; ++i) {
     CallStmtHandler(tryStmt.tryBody[i]);
   }
 
-  // Normal exit: pop exception handler and jump over catch block
-  InstCall tryExit = {
-    .inst = Inst_TryExit, .offset = 0, .lineno = lineno, .colStart = stmt->columnStart, .colLen = tryColLen};
-  AddInstruction(tryExit);
-  InstCall jumpOverCatch = {
-    .inst = Inst_Jump, .offset = 0, .lineno = lineno, .colStart = stmt->columnStart, .colLen = tryColLen};
-  size_t jumpOverCatchIndex = CurrentCode().insts.size();
-  AddInstruction(jumpOverCatch);
+  if (hasCatch) {
+    // Normal exit: pop catch handler and jump over catch block
+    InstCall tryExit = {.inst = Inst_TryExit, .offset = 0, .lineno = tryLineno,
+                        .colStart = stmt->columnStart, .colLen = tryColLen};
+    AddInstruction(tryExit);
+    InstCall jumpOverCatch = {.inst = Inst_Jump, .offset = 0, .lineno = tryLineno,
+                              .colStart = stmt->columnStart, .colLen = tryColLen};
+    jumpOverCatchIndex = CurrentCode().insts.size();
+    AddInstruction(jumpOverCatch);
 
-  // Patch TryEnter: set catchPc and catchVarIndex
-  size_t catchPc = CurrentCode().insts.size();
-  ssize_t catchVarIndex = -1;
-  if (tryStmt.catchVar != nullptr) {
-    const auto &varName = *tryStmt.catchVar->expr.Name.identifier;
-    catchVarIndex = FindSymbolIndex(varName);
-    if (catchVarIndex == -1) {
-      AddSymbol(varName);
+    // Patch catch TryEnter: set catchPc and catchVarIndex
+    size_t catchPc = CurrentCode().insts.size();
+    ssize_t catchVarIndex = -1;
+    if (tryStmt.catchVar != nullptr) {
+      const auto &varName = *tryStmt.catchVar->expr.Name.identifier;
       catchVarIndex = FindSymbolIndex(varName);
+      if (catchVarIndex == -1) {
+        AddSymbol(varName);
+        catchVarIndex = FindSymbolIndex(varName);
+      }
     }
-  }
-  CurrentCode().insts[tryEnterIndex].offset = (static_cast<ssize_t>(catchPc) << 32) | (catchVarIndex & 0xFFFFFFFFLL);
+    CurrentCode().insts[catchEnterIndex].offset =
+        (static_cast<ssize_t>(catchPc) << 32) | (catchVarIndex & 0xFFFFFFFFLL);
 
-  // Catch block: store thrown value in catch variable (skip for bare catch with no variable)
-  if (catchVarIndex != -1) {
-    InstCall storeCatch = {.inst = Inst_StoreLocal,
-                           .offset = catchVarIndex,
-                           .lineno = lineno,
-                           .colStart = stmt->columnStart,
-                           .colLen = tryColLen};
-    AddInstruction(storeCatch);
+    // Catch block: store thrown value in catch variable (skip for bare catch with no variable)
+    if (catchVarIndex != -1) {
+      InstCall storeCatch = {.inst = Inst_StoreLocal, .offset = catchVarIndex, .lineno = tryLineno,
+                             .colStart = stmt->columnStart, .colLen = tryColLen};
+      AddInstruction(storeCatch);
+    }
+
+    for (size_t i = 0; i < tryStmt.catchLen; ++i) {
+      CallStmtHandler(tryStmt.catchBody[i]);
+    }
+
+    // Patch jump over catch
+    CurrentCode().insts[jumpOverCatchIndex].offset = CurrentCode().insts.size();
   }
 
-  for (size_t i = 0; i < tryStmt.catchLen; ++i) {
-    CallStmtHandler(tryStmt.catchBody[i]);
+  // --- Finally block ---
+  if (hasFinally) {
+    // Pop finally handler on normal/caught path
+    InstCall finallyExit = {.inst = Inst_TryExit, .offset = 0, .lineno = tryLineno,
+                            .colStart = stmt->columnStart, .colLen = tryColLen};
+    AddInstruction(finallyExit);
+
+    // Normal/caught path finally body (inline, no re-throw)
+    for (size_t i = 0; i < tryStmt.finallyLen; ++i) {
+      CallStmtHandler(tryStmt.finallyBody[i]);
+    }
+    InstCall jumpPastFinally = {.inst = Inst_Jump, .offset = 0, .lineno = tryLineno,
+                                .colStart = stmt->columnStart, .colLen = tryColLen};
+    size_t jumpPastFinallyIndex = CurrentCode().insts.size();
+    AddInstruction(jumpPastFinally);
+
+    // Exception path finally body entry
+    size_t finallyPc = CurrentCode().insts.size();
+    CurrentCode().insts[finallyEnterIndex].offset =
+        (static_cast<ssize_t>(finallyPc) << 32) | (static_cast<ssize_t>(-2) & 0xFFFFFFFFLL);
+
+    for (size_t i = 0; i < tryStmt.finallyLen; ++i) {
+      CallStmtHandler(tryStmt.finallyBody[i]);
+    }
+
+    // Re-throw after finally block on exception path
+    InstCall rethrow = {.inst = Inst_Throw, .offset = -1, .lineno = tryLineno,
+                        .colStart = stmt->columnStart, .colLen = tryColLen};
+    AddInstruction(rethrow);
+
+    // Patch jump past finally
+    CurrentCode().insts[jumpPastFinallyIndex].offset = CurrentCode().insts.size();
   }
 
-  // Patch jump over catch
-  CurrentCode().insts[jumpOverCatchIndex].offset = CurrentCode().insts.size();
   return true;
 }
 

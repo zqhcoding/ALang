@@ -188,6 +188,11 @@ void ClearStmtTryMemory(StmtPtr stmt) {
     stmt->stmt.Try.catchBody = nullptr;
     stmt->stmt.Try.catchLen = 0;
   }
+  if (stmt->stmt.Try.finallyLen != 0 && stmt->stmt.Try.finallyBody != nullptr) {
+    free(stmt->stmt.Try.finallyBody);
+    stmt->stmt.Try.finallyBody = nullptr;
+    stmt->stmt.Try.finallyLen = 0;
+  }
 }
 
 void ClearStmtPool() {

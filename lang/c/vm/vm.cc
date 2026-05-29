@@ -505,11 +505,13 @@ void VM::InstTryEnter(ssize_t offset) {
   ExceptionHandler handler;
   handler.catchPc = catchPc;
   handler.catchVarIndex = catchVarIndex;
+  handler.isFinally = (catchVarIndex == -2);
   handler.stackDepth = CurrentStack().size();
   handler.frameDepth = frameDepth_;
   exceptionHandlers_.push_back(handler);
   LOG_OUT << "TryEnter: catchPc=" << catchPc << ", catchVarIndex=" << catchVarIndex
-          << ", stackDepth=" << handler.stackDepth << ", frameDepth=" << handler.frameDepth;
+          << ", stackDepth=" << handler.stackDepth << ", frameDepth=" << handler.frameDepth
+          << (handler.isFinally ? " (finally)" : "");
 }
 
 void VM::InstTryExit(ssize_t offset) {
@@ -5135,9 +5137,9 @@ Result VM::Run(const std::vector<Argument> &args) {
           thrownValue_.value.str_ = stringPool().Intern(ex.what());
         }
 
-        // Route to catch landing pad
+        // Route to catch/finally landing pad
         if (handler.catchPc != 0 && frameDepth_ > 0) {
-          if (handler.catchVarIndex != -1) {
+          if (!handler.isFinally && handler.catchVarIndex != -1) {
             CurrentStack().emplace_back(thrownValue_);
           }
           frame_->pc = handler.catchPc;
@@ -5237,7 +5239,7 @@ Result VM::Run(const std::vector<Argument> &args) {
           thrownValue_.value.str_ = stringPool().Intern(ex.what());
         }
         if (handler.catchPc != 0 && frameDepth_ > 0) {
-          if (handler.catchVarIndex != -1) {
+          if (!handler.isFinally && handler.catchVarIndex != -1) {
             CurrentStack().emplace_back(thrownValue_);
           }
           frame_->pc = handler.catchPc;

@@ -1640,13 +1640,35 @@ StmtPtr Parser::ParseTry() {
     RemoveToken();  // }
   }
 
-  return MakeTryStmt(tryBody, catchVar, catchBody);
+  // Parse finally clause: finally { ... }
+  Stmts finallyBody;
+  if (StmtPattern::TryPattern::MatchFinally(CurrentToken())) {
+    RemoveToken();  // finally
+
+    if (!StmtPattern::GraphPattern::MatchBodyStart(CurrentToken())) {
+      LOG_ERROR << "expected { after finally";
+      return nullptr;
+    }
+    RemoveToken();  // {
+    ParseStmts(&finallyBody);
+    if (!StmtPattern::GraphPattern::MatchBodyEnd(CurrentToken())) {
+      LOG_ERROR << "expected } after finally body";
+      return nullptr;
+    }
+    RemoveToken();  // }
+  }
+
+  return MakeTryStmt(tryBody, catchVar, catchBody, finallyBody);
 }
 
 StmtPtr Parser::ParseThrow() {
   if (!StmtPattern::ThrowPattern::Match(CurrentToken())) {
     return nullptr;
   }
+  auto throwToken = CurrentToken();
+  int throwLineno = throwToken->lineStart;
+  int throwColStart = throwToken->columnStart;
+  int throwColEnd = throwToken->columnEnd;
   RemoveToken();  // throw
 
   // Optional throw value expression
@@ -1655,7 +1677,14 @@ StmtPtr Parser::ParseThrow() {
       (CurrentToken()->data.sp != SpId_LeftBrace && CurrentToken()->data.sp != SpId_RightBrace)) {
     value = ParseExpr();
   }
-  return MakeThrowStmt(value);
+  auto stmt = MakeThrowStmt(value);
+  if (value == nullptr) {
+    stmt->lineStart = throwLineno;
+    stmt->lineEnd = throwLineno;
+    stmt->columnStart = throwColStart;
+    stmt->columnEnd = throwColEnd;
+  }
+  return stmt;
 }
 
 StmtPtr Parser::ParseStdCinCout() {

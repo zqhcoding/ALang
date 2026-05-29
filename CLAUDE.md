@@ -321,6 +321,68 @@ Key syntax features:
 - Error tests verify that runtime errors produce correct output with ^~~~ spans
 - All error/ category tests are negative tests that intentionally trigger runtime errors
 
+### type() Built-in Function
+
+**Files modified:**
+- `lang/c/vm/vm.h` - Added `SlotTypeType` to SlotType enum, handled in `GetSlotTypeStr`, `GetSlotStr`, `GetSlotStrLen`, `AppendSlotStr`, `SlotHash`, `SlotEqual`, `COMPARE_OP`, `InstJumpTrue`/`InstJumpFalse`
+- `lang/c/vm/vm.cc` - Implemented `type()` in `InstCallIntrin` (returns SlotTypeType with interned type-name string), `.name` attribute in `InstLoadAttr`
+- `lang/c/vm/intrinsic.h` - Added `IntrinsicType_type` enum value
+- `lang/c/compiler/compiler.cc` - Added `"type"` to `InitIntrinsicSymbols`
+
+**Supported:**
+- `type(x)` returns a type descriptor (`SlotTypeType`) — not a string
+- `type(x) == type(y)` — type equality comparison
+- `t.name` — returns type name string (e.g., "int", "float", "str", "bool", "list", "dict", "set", "void", "tensor", "class")
+- Container type discrimination: list, set, dict are distinguished by checking `arrayData`/`setData`/`dictData` pointers on Object
+
+### Parameterized Type Annotations (`list[T]`, `list[*]`, `dict[K,V]`)
+
+**Files modified:**
+- `lang/c/parser/expr.list` - Added `EXPR(TypeAnnotated)`, `EXPR(Wildcard)`
+- `lang/c/parser/ast_node.h` - Added `TypeAnnotated` (baseType, params[], paramsLen) and `Wildcard` structs
+- `lang/c/parser/ast_node.cc` - Cleanup and ToString for new expression types
+- `lang/c/parser/expr.h` - Added `MakeTypeAnnotatedExpr()`, `MakeWildcardExpr()` factory functions
+- `lang/c/parser/ast_visitor.h` - Visitor cases for new types
+- `lang/c/parser/parser.h` - Added `ParseTypeExpr()` declaration
+- `lang/c/parser/parser.cc` - Implemented `ParseTypeExpr()` for type expressions; updated `ParseTypeAnnotation()`, `ParseTypeDecl()`, `ParseFunctionDef()` to use it
+
+**Supported syntax:**
+- `a : list[str]` — simple parameterized type
+- `a : list[*]` — wildcard element type (accepts any)
+- `a : list[bool, str, int]` — multiple type params
+- `a : list[dict]` — nested types (dict as list element type; nested `list[list[str]]` also works)
+- `a : list = [1,2,3]` — bare `list` annotation (no param checking)
+- `function foo() : list[str]` — function return type (stores base type only)
+- `a : dict = {"k": 1}` — dict annotation
+
+### Compile-Time Type Inference and Validation
+
+**Files modified:**
+- `lang/c/compiler/compiler.h` - Added `TypeAnnotation` struct (baseType, paramTypes[], wildcard), `InferredType::matches()`, `Compiler::InferTypeFromExpr()`, `Compiler::ValidateTypeAnnotation()`, `varAnnotations` vector on Code struct
+- `lang/c/compiler/compiler.cc` - Implementation of type inference and validation
+
+**Inferred types from expressions:**
+- Literals: `5` → int, `3.14` → float, `true` → bool, `"hi"` → str
+- Lists: `[1, 2, 3]` → `list[int]`, `[1, "a"]` → `list[*]` (mixed types → wildcard)
+- Dicts: `{"k": 1}` → `dict`
+- Sets: `{1, 2, 3}` → `set`
+- Variable references: look up declared type from annotation
+
+**Validation rules:**
+- `x : int = 5` → OK
+- `x : int = "hello"` → COMPILE ERROR: `expected 'int' but inferred 'str'`
+- `x : list[str] = [1, 2, 3]` → COMPILE ERROR: `expected 'list[str]' but inferred 'list[int, int, int]'`
+- `x : list[*] = [1, "hello"]` → OK (wildcard accepts any)
+- `x : void = 5` → OK (void annotation accepts any type — no constraint)
+- Unannotated assignments (`x = 5`) → no validation
+- `a = 5 : int` (post-value annotation) → validated same as prefix
+- Unknown/inferrable expressions (function calls, binary ops, etc.) → skip validation
+
+### Known Test Failures (23 expected failures)
+
+**Unimplemented features:**
+1. **Module circular imports** - `test_circular_chain.al`, `test_import_circular.al`
+
 ### Multiple Inheritance and Parent Method Calls
 
 **Files modified:**

@@ -486,6 +486,15 @@ static inline bool MatchCatch(TokenConstPtr token) {
   }
   return false;
 }
+static inline bool MatchFinally(TokenConstPtr token) {
+  if (token == nullptr) {
+    return false;
+  }
+  if (token->type == TokenType_Keyword && token->data.kw == KwId_finally) {
+    return true;
+  }
+  return false;
+}
 }  // namespace TryPattern
 
 namespace ThrowPattern {
@@ -884,7 +893,8 @@ static inline StmtPtr MakeImportStmt(ExprConstPtr module_name, ExprConstPtr symb
   }
   RETURN_AND_TRACE_STMT_NODE(stmt);
 }
-static inline StmtPtr MakeTryStmt(const Stmts &tryBody, ExprConstPtr catchVar, const Stmts &catchBody) {
+static inline StmtPtr MakeTryStmt(const Stmts &tryBody, ExprConstPtr catchVar, const Stmts &catchBody,
+                                   const Stmts &finallyBody = {}) {
   StmtPtr stmt = NewStmt();
   stmt->type = StmtType_Try;
   stmt->stmt.Try.tryLen = tryBody.size();
@@ -894,10 +904,16 @@ static inline StmtPtr MakeTryStmt(const Stmts &tryBody, ExprConstPtr catchVar, c
   stmt->stmt.Try.catchLen = catchBody.size();
   stmt->stmt.Try.catchBody = (StmtConstPtr *)malloc(sizeof(StmtConstPtr) * catchBody.size());
   memcpy(stmt->stmt.Try.catchBody, catchBody.data(), sizeof(StmtConstPtr) * catchBody.size());
+  stmt->stmt.Try.finallyLen = finallyBody.size();
+  stmt->stmt.Try.finallyBody = (StmtConstPtr *)malloc(sizeof(StmtConstPtr) * finallyBody.size());
+  memcpy(stmt->stmt.Try.finallyBody, finallyBody.data(), sizeof(StmtConstPtr) * finallyBody.size());
   if (tryBody.size() > 0) {
     stmt->lineStart = tryBody[0]->lineStart;
   }
-  if (catchBody.size() > 0) {
+  if (finallyBody.size() > 0) {
+    stmt->lineEnd = finallyBody[finallyBody.size() - 1]->lineEnd;
+    stmt->columnEnd = finallyBody[finallyBody.size() - 1]->columnEnd;
+  } else if (catchBody.size() > 0) {
     stmt->lineEnd = catchBody[catchBody.size() - 1]->lineEnd;
     stmt->columnEnd = catchBody[catchBody.size() - 1]->columnEnd;
   }

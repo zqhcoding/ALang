@@ -120,10 +120,11 @@ class RuntimeError : public Exception {
 };
 
 struct ExceptionHandler {
-  ssize_t catchPc;        // PC for catch landing pad
-  ssize_t catchVarIndex;  // Symbol index for catch variable (-1 = bare catch)
+  ssize_t catchPc;        // PC for catch/finally landing pad
+  ssize_t catchVarIndex;  // Symbol index for catch variable (-1 = bare catch, -2 = finally handler)
   size_t stackDepth;      // Stack depth to restore on unwinding
   size_t frameDepth;      // Frame depth to restore on unwinding
+  bool isFinally{false};  // True if this is a finally handler (catchVarIndex == -2)
 };
 
 struct SlotHash {
