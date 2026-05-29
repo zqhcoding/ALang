@@ -523,7 +523,7 @@ void VM::InstTryExit(ssize_t offset) {
 void VM::InstThrow(ssize_t offset) {
   if (offset == -1) {
     // Re-throw current exception value
-    throw ALangException("", GetCurrentLineno(), thrownValue_, false);
+    throw ALangException("", GetCurrentLineno(), thrownValue_, false, GetCurrentColStart(), GetCurrentColLen());
   }
   // Throw value from stack
   if (CurrentStack().empty()) {
@@ -532,7 +532,7 @@ void VM::InstThrow(ssize_t offset) {
   }
   auto thrown = CurrentStack().back();
   CurrentStack().pop_back();
-  throw ALangException(ToString(thrown), GetCurrentLineno(), thrown, false);
+  throw ALangException(ToString(thrown), GetCurrentLineno(), thrown, false, GetCurrentColStart(), GetCurrentColLen());
 }
 
 // Declare a variable without initialization.
@@ -5013,7 +5013,7 @@ Result VM::Run(const std::vector<Argument> &args) {
       continue;  // Re-enter for(;;) dispatch loop at catchPc
     }
     // No handler found: print error and exit
-    ::ReportError(filename(), ex.lineno() != -1 ? ex.lineno() : GetCurrentLineno(), 0, 1, ex.what());
+    ::ReportError(filename(), ex.lineno() != -1 ? ex.lineno() : GetCurrentLineno(), ex.colStart(), ex.colLen(), ex.what());
     exit(EXIT_FAILURE);
   }
   }
@@ -5105,7 +5105,7 @@ Result VM::Run(const std::vector<Argument> &args) {
         continue;
       }
     }
-    ::ReportError(filename(), ex.lineno() != -1 ? ex.lineno() : GetCurrentLineno(), 0, 1, ex.what());
+    ::ReportError(filename(), ex.lineno() != -1 ? ex.lineno() : GetCurrentLineno(), ex.colStart(), ex.colLen(), ex.what());
     exit(EXIT_FAILURE);
   }
   }

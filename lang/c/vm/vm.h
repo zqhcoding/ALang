@@ -91,15 +91,20 @@ struct Slot {
 class ALangException : public std::exception {
   std::string message_;
   ssize_t lineno_;
+  int colStart_;
+  int colLen_;
   Slot value_;
   bool isRuntimeError_;
 
  public:
-  ALangException(const std::string &msg, ssize_t lineno, const Slot &val = Slot{.type = SlotVoid}, bool isRuntime = true)
-      : message_(msg), lineno_(lineno), value_(val), isRuntimeError_(isRuntime) {}
+  ALangException(const std::string &msg, ssize_t lineno, const Slot &val = Slot{.type = SlotVoid}, bool isRuntime = true,
+                 int colStart = 0, int colLen = 1)
+      : message_(msg), lineno_(lineno), colStart_(colStart), colLen_(colLen), value_(val), isRuntimeError_(isRuntime) {}
   const char *what() const noexcept override { return message_.c_str(); }
   const Slot &value() const noexcept { return value_; }
   ssize_t lineno() const noexcept { return lineno_; }
+  int colStart() const noexcept { return colStart_; }
+  int colLen() const noexcept { return colLen_; }
   bool isRuntimeError() const noexcept { return isRuntimeError_; }
 };
 

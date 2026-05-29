@@ -1317,6 +1317,8 @@ StmtPtr Parser::ParsePass() {
 
 StmtPtr Parser::ParseImport() {
   if (StmtPattern::ImportPattern::Match(CurrentToken())) {
+    int importColStart = CurrentToken()->columnStart;
+    int importColEnd = CurrentToken()->columnEnd;
     RemoveToken();  // import
 
     // Parse module path: identifiers separated by / or .. for parent directory
@@ -1508,7 +1510,10 @@ StmtPtr Parser::ParseImport() {
       }
     }
 
-    return MakeImportStmt(module_name, symbol_name, alias, initializer_list);
+    StmtPtr importStmt = MakeImportStmt(module_name, symbol_name, alias, initializer_list);
+    importStmt->columnStart = importColStart;
+    importStmt->columnEnd = importColEnd;
+    return importStmt;
   }
   return nullptr;
 }
