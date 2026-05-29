@@ -822,8 +822,9 @@ void BytecodeCache::SerializeCode(std::ostream &out, const Code &code, const std
     SerializeConstant(out, cons, stringPool, stringIndex);
   }
 
-  // Instructions - use varint for size
-  WriteVarintU32(out, static_cast<uint32_t>(code.insts.size()));
+  // Instructions - use varint for size (high bit = 1 indicates column info present)
+  uint32_t instCountFlags = static_cast<uint32_t>(code.insts.size()) | 0x80000000u;
+  WriteVarintU32(out, instCountFlags);
   for (const auto &inst : code.insts) {
     SerializeInstCall(out, inst);
   }
@@ -914,10 +915,11 @@ void BytecodeCache::SerializeConstant(std::ostream &out, const Constant &cons,
 }
 
 void BytecodeCache::SerializeInstCall(std::ostream &out, const InstCall &inst) {
-  // Use varint for all fields (biggest savings: offset and lineno are small values)
   WriteVarintU32(out, static_cast<uint32_t>(inst.inst));
   WriteVarintS64(out, inst.offset);
   WriteVarintS64(out, inst.lineno);
+  WriteVarintS64(out, inst.colStart);
+  WriteVarintS64(out, inst.colLen);
 }
 
 void BytecodeCache::SerializeHashMap(std::ostream &out, const std::unordered_map<std::string, ssize_t> &map,
@@ -968,11 +970,13 @@ Code BytecodeCache::DeserializeCode(std::istream &in, const std::vector<std::str
     code.constants[i] = DeserializeConstant(in, stringPool);
   }
 
-  // Instructions - use varint for size
-  uint32_t instCount = ReadVarintU32(in);
+  // Instructions - use varint for size (high bit = 1 indicates column info present)
+  uint32_t instCountFlags = ReadVarintU32(in);
+  bool hasColumnInfo = (instCountFlags & 0x80000000u) != 0;
+  uint32_t instCount = instCountFlags & 0x7FFFFFFFu;
   code.insts.resize(instCount);
   for (uint32_t i = 0; i < instCount; ++i) {
-    code.insts[i] = DeserializeInstCall(in);
+    code.insts[i] = DeserializeInstCall(in, hasColumnInfo);
   }
 
   // Arg names - use varint
@@ -1075,11 +1079,15 @@ Constant BytecodeCache::DeserializeConstant(std::istream &in, const std::vector<
   return cons;
 }
 
-InstCall BytecodeCache::DeserializeInstCall(std::istream &in) {
+InstCall BytecodeCache::DeserializeInstCall(std::istream &in, bool hasColumnInfo) {
   InstCall inst;
   inst.inst = static_cast<Inst>(ReadVarintU32(in));
   inst.offset = ReadVarintS64(in);
   inst.lineno = ReadVarintS64(in);
+  if (hasColumnInfo) {
+    inst.colStart = static_cast<int>(ReadVarintS64(in));
+    inst.colLen = static_cast<int>(ReadVarintS64(in));
+  }
   return inst;
 }
 

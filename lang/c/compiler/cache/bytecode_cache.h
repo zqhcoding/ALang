@@ -180,7 +180,7 @@ class BytecodeCache {
 
   Code DeserializeCode(std::istream &in, const std::vector<std::string> &stringPool);
   Constant DeserializeConstant(std::istream &in, const std::vector<std::string> &stringPool);
-  InstCall DeserializeInstCall(std::istream &in);
+  InstCall DeserializeInstCall(std::istream &in, bool hasColumnInfo = false);
   std::unordered_map<std::string, ssize_t> DeserializeHashMapSSize(std::istream &in,
                                                                    const std::vector<std::string> &stringPool);
   std::unordered_map<std::string, size_t> DeserializeHashMapSize(std::istream &in,
