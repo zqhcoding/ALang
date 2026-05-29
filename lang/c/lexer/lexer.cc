@@ -316,15 +316,11 @@ const Token Lexer::TokenInLine() {
     return token;
   }
 
-  // Not match any excepted token, return a invalid token and move on.
-  LOG_OUT << "Not match any excepted token, line: " << line_ << ", column: " << column_;
-  Token invalidToken = Token{.type = TokenType_End};
-  if (!IsLineEnd() && column_ < line_.length()) {
-    invalidToken.name = line_[column_];
-  }
-  SetLineInfo(&invalidToken);
-  ++column_;
-  return invalidToken;
+  // Not match any excepted token
+  std::stringstream ss;
+  ss << "error: unrecognized character '" << line_[column_] << "'";
+  ReportError(filename_, lineno_, column_, ss.str());
+  exit(EXIT_FAILURE);
 }
 
 void Lexer::OpenFile(const std::string &filename) {
