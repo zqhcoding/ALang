@@ -3655,9 +3655,10 @@ graph outer(x) {
 | `static` | 静态修饰符 | 未实现 |
 | `const` | 常量修饰符 | 未实现 |
 | `goto` | 跳转语句 | 未实现 |
-| `try` | 异常处理 | 未实现 |
-| `catch` | 异常捕获 | 未实现 |
-| `throw` | 抛出异常 | 未实现 |
+| `try` | 异常处理 | 已实现 |
+| `catch` | 异常捕获 | 已实现 |
+| `throw` | 抛出异常 | 已实现 |
+| `void` | 空值类型 | 已实现 |
 | `yield` | 生成器 | 未实现 |
 | `super` | 父类引用 | 未实现 |
 
@@ -3998,16 +3999,63 @@ function foo() {
 
 以下特性已在语言定义中预留，但尚未实现：
 
-### 18.1 异常处理
+### 18.1 异常处理（部分已实现）
+
+已实现功能：
 
 ```al
+# 基本 try/catch
 try {
   risky_operation()
 } catch (e) {
-  handle_error(e)
-} finally {
-  cleanup()
+  <: e
 }
+
+# 裸 catch（无变量）
+try {
+  throw "error"
+} catch {
+  <: "caught"
+}
+
+# throw 任意值
+throw "message"
+throw 404
+throw %"invalid value: {x}"
+
+# 捕获运行时错误（类型不匹配、除零等）
+try {
+  x = 10 / 0
+} catch (e) {
+  <: e
+}
+```
+
+未实现功能：
+- `finally { }` 块
+- 裸 `throw`（重新抛出当前异常）
+- 类型特定的 catch：`catch (TypeError) { }`
+- 多个 catch 块：`catch (A) { } catch (B) { }`
+
+### 18.1.1 Void 类型
+
+```al
+x = void           # void 字面值
+<: void             # 输出 "void"
+
+# void 比较
+void == void        # true
+void != void        # false
+void != 0           # true
+void == 0           # false
+
+# void 在条件中为 falsy
+if void { }         # 不执行
+not void            # true
+
+# void 类型注解表示无约束
+function foo() : void { }  # 可以返回任意类型
+d.get("missing") == void   # true
 ```
 
 ### 18.2 三元运算符

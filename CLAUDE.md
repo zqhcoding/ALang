@@ -252,20 +252,74 @@ Key syntax features:
 - 91 test files created covering all syntax features
 - Tests for unimplemented features kept as "syntax parsing tests"
 
-### Known Test Failures (11 expected failures)
+### Void Type
+
+**Files modified:**
+- `lang/c/vm/vm.h` - SlotVoid cases in COMPARE_OP (void==void→true, void!=X→true, ordering→false), SlotEqual (void==void→true), InstJumpTrue/False (void is falsy)
+- `lang/c/lexer/keyword.list` - Added `KEYWORD(void)` generating `KwId_void`
+- `lang/c/lexer/literal_type.list` - Added `TYPE(void)` generating `ConstType_void`
+- `lang/c/parser/expr.h` - Added `MatchKeywordVoid()` for void keyword parsing
+- `lang/c/parser/parser.cc` - Handle `void` keyword in `ParseIdentifier()`
+- `lang/c/compiler/compiler.cc` - `CompileName()` emits `LoadConst` with `ConstType_void` for "void"
+- `lang/c/compiler/compiler.cc` - Added `ConstType_void` to `FindConstantIndex`
+- `lang/c/compiler/compiler.cc` - Added void symbol to `InitIntrinsicSymbols`
+- `lang/c/vm/vm.cc` - Added `ConstType_void` cases in `ConvertConstType`, `InstLoadConst`
+- `lang/c/vm/vm.cc` - `InstLoadIntrin`/`InstCallIntrin` void intrinsic
+- `lang/c/vm/vm.cc` - Void is falsy in conditionals, void annotation means "no type constraint"
+
+**Supported:**
+- `void == void` → true, `void != void` → false
+- `void != X` → true (any non-void), `void == X` → false
+- Ordering (`void > X`, `void < X`) → false
+- `not void` → true (void is falsy)
+- `x = void` — void literal assignment
+- `<: void` prints "void"
+- `: void` annotation means no type constraint (like `any`)
+- `assert(void)` gives specific error message
+
+### Exception Handling
+
+**Files modified:**
+- `lang/c/vm/vm.h` - Exception base class, RuntimeError subclass, ExceptionHandler struct
+- `lang/c/vm/vm.h` - Replaced exit(EXIT_FAILURE) with throw RuntimeError in BINARY_OP, UNARY_MINUS_OP, UNARY_NOT_OP macros
+- `lang/c/compiler/instruction.list` - Added Inst_TryEnter, Inst_TryExit, Inst_Throw
+- `lang/c/lexer/keyword.list` - Added KEYWORD(void) and KEYWORD(finally)
+- `lang/c/parser/stmt.list` - Added STMT(Try), STMT(Throw)
+- `lang/c/parser/ast_node.h` - Added Try and Throw union fields
+- `lang/c/parser/ast_node.cc` - Added ToString and memory cleanup for Try/Throw
+- `lang/c/parser/stmt.h` - Added TryPattern, ThrowPattern, factory functions
+- `lang/c/parser/expr.h` - Added MatchKeywordVoid()
+- `lang/c/parser/parser.cc` - Added ParseTry(), ParseThrow()
+- `lang/c/compiler/compiler.cc` - Implemented CompileTry(), CompileThrow()
+- `lang/c/vm/vm.cc` - InstTryEnter, InstTryExit, InstThrow handlers
+- `lang/c/vm/vm.cc` - Run() wrapped in for(;;) { try { dispatch } catch(Exception) { handler search } }
+- `lang/c/vm/vm.cc` - Replaced all exit(EXIT_FAILURE) with throw RuntimeError
+
+**Supported:**
+- `try { risky() } catch (e) { handle(e) }` — basic try/catch
+- `try { risky() } catch { cleanup() }` — bare catch (no variable)
+- `throw "message"` — throw string value
+- `throw 42` — throw any value (int, float, bool, string, object)
+- Runtime errors (div by zero, type mismatch, undefined variable, etc.) are now catchable
+- Nested try/catch works correctly
+- Exception propagates through function calls
+- No handler found: prints error with ^~~~ span and exits (preserves previous behavior)
+
+**Not yet supported:**
+- `finally { }` — finally block
+- `throw` (bare re-throw)
+- Type-specific catch: `catch (TypeError) { }`
+- Multiple catch blocks: `catch (A) { } catch (B) { }`
+- finally-with-return edge case
+
+### Known Test Failures (23 expected failures)
 
 **Unimplemented features:**
 1. **Module circular imports** - `test_circular_chain.al`, `test_import_circular.al`
-2. **Exception handling** - `test_exception_types.al`, `test_throw.al`, `test_try_catch.al`
-3. **List map/filter** - `error/test_array_map_filter.al` (currently passes as placeholder)
 
 **Expected failures (tests error handling):**
-- `error/test_return_type_error.al` - Tests return type mismatch error
-- `error/test_return_type_missing.al` - Tests missing return statement error
-- `error/test_runtime_error.al` - Tests runtime error detection
-- `error/test_syntax_error.al` - Tests syntax error detection
-- `error/test_type_error.al` - Tests type mismatch handling
-- `error/test_uninit_var.al` - Tests uninitialized variable error
+- Error tests verify that runtime errors produce correct output with ^~~~ spans
+- All error/ category tests are negative tests that intentionally trigger runtime errors
 
 ### Multiple Inheritance and Parent Method Calls
 
