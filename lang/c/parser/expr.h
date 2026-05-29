@@ -507,6 +507,36 @@ static inline ExprPtr MakeSliceExpr(ExprConstPtr entity, ExprConstPtr start, Exp
   expr->columnEnd = lastNonNull->columnEnd;
   RETURN_AND_TRACE_EXPR_NODE(expr);
 }
+
+static inline ExprPtr MakeTypeAnnotatedExpr(ExprConstPtr baseType, ExprConstPtr *params, size_t paramsLen,
+                                             int bracketCol = 0) {
+  ExprPtr expr = NewExpr();
+  expr->type = ExprType_TypeAnnotated;
+  expr->expr.TypeAnnotated.baseType = baseType;
+  expr->expr.TypeAnnotated.paramsLen = paramsLen;
+  expr->expr.TypeAnnotated.params = params;
+  expr->lineStart = baseType->lineStart;
+  if (paramsLen > 0 && params[paramsLen - 1] != nullptr) {
+    expr->lineEnd = params[paramsLen - 1]->lineEnd;
+    expr->columnEnd = params[paramsLen - 1]->columnEnd;
+  } else {
+    expr->lineEnd = baseType->lineEnd;
+    expr->columnEnd = baseType->columnEnd;
+  }
+  expr->columnStart = bracketCol > 0 ? bracketCol : baseType->columnStart;
+  RETURN_AND_TRACE_EXPR_NODE(expr);
+}
+
+static inline ExprPtr MakeWildcardExpr(int colStart = 0, int colEnd = 0) {
+  ExprPtr expr = NewExpr();
+  expr->type = ExprType_Wildcard;
+  expr->expr.Wildcard.wildcard = true;
+  expr->lineStart = 0;
+  expr->lineEnd = 0;
+  expr->columnStart = colStart;
+  expr->columnEnd = colEnd > 0 ? colEnd : colStart + 1;
+  RETURN_AND_TRACE_EXPR_NODE(expr);
+}
 }  // namespace parser
 }  // namespace lang
 

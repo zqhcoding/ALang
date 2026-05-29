@@ -170,19 +170,57 @@ bool Compiler::CompileTypeDecl(StmtConstPtr stmt) {
   const auto symIndex = AddSymbol(varName);
   LOG_OUT << "symbol index: " << symIndex;
 
-  // Extract type from annotation and store in varTypes
+  // Extract type from annotation and store in varTypes + varAnnotations
   ConstType varType = End;
+  TypeAnnotation ann;
   const auto &typeNameExpr = stmt->stmt.TypeDecl.typeName;
   if (typeNameExpr != nullptr && typeNameExpr->type == ExprType_Name) {
     const auto &typeStr = *typeNameExpr->expr.Name.identifier;
+    ann.baseType = typeStr;
     if (typeStr == "int") {
       varType = ConstType_int;
     } else if (typeStr == "float") {
       varType = ConstType_float;
     } else if (typeStr == "bool") {
       varType = ConstType_bool;
-    } else if (typeStr == "string") {
+    } else if (typeStr == "string" || typeStr == "str") {
       varType = ConstType_str;
+    } else if (typeStr == "list") {
+      varType = ConstType_list;
+    } else if (typeStr == "set") {
+      varType = ConstType_set;
+    } else if (typeStr == "dict") {
+      varType = ConstType_dict;
+    } else if (typeStr == "tensor") {
+      varType = ConstType_tensor;
+    } else if (typeStr == "void") {
+      varType = ConstType_void;
+    }
+  } else if (typeNameExpr != nullptr && typeNameExpr->type == ExprType_TypeAnnotated) {
+    const auto &annotated = typeNameExpr->expr.TypeAnnotated;
+    if (annotated.baseType != nullptr && annotated.baseType->type == ExprType_Name) {
+      const auto &baseStr = *annotated.baseType->expr.Name.identifier;
+      ann.baseType = baseStr;
+      if (baseStr == "list") {
+        varType = ConstType_list;
+      } else if (baseStr == "set") {
+        varType = ConstType_set;
+      } else if (baseStr == "dict") {
+        varType = ConstType_dict;
+      }
+      // Extract type parameters
+      for (size_t i = 0; i < annotated.paramsLen; ++i) {
+        ExprConstPtr param = annotated.params[i];
+        if (param->type == ExprType_Name) {
+          ann.paramTypes.push_back(*param->expr.Name.identifier);
+        } else if (param->type == ExprType_Wildcard) {
+          ann.wildcard = true;
+          ann.paramTypes.push_back("*");
+        } else if (param->type == ExprType_TypeAnnotated && param->expr.TypeAnnotated.baseType != nullptr &&
+                   param->expr.TypeAnnotated.baseType->type == ExprType_Name) {
+          ann.paramTypes.push_back(*param->expr.TypeAnnotated.baseType->expr.Name.identifier);
+        }
+      }
     }
   }
   auto &cd = CurrentCode();
@@ -190,6 +228,10 @@ bool Compiler::CompileTypeDecl(StmtConstPtr stmt) {
     cd.varTypes.resize(symIndex + 1, End);
   }
   cd.varTypes[symIndex] = varType;
+  if (static_cast<size_t>(symIndex) >= cd.varAnnotations.size()) {
+    cd.varAnnotations.resize(symIndex + 1);
+  }
+  cd.varAnnotations[symIndex] = ann;
 
   // Generate instruction to mark variable as declared but uninitialized.
   int declColLen = name->columnEnd - name->columnStart;
@@ -203,6 +245,181 @@ bool Compiler::CompileTypeDecl(StmtConstPtr stmt) {
                    .colLen = declColLen};
   AddInstruction(call);
   return true;
+}
+
+bool InferredType::matches(const TypeAnnotation &annotation) const {
+  if (annotation.wildcard) return true;
+  if (annotation.baseType.empty()) return true;
+  if (kind == Unknown) return true;
+
+  Kind expectedKind = Unknown;
+  if (annotation.baseType == "int") expectedKind = Int;
+  else if (annotation.baseType == "float") expectedKind = Float;
+  else if (annotation.baseType == "bool") expectedKind = Bool;
+  else if (annotation.baseType == "string" || annotation.baseType == "str") expectedKind = String;
+  else if (annotation.baseType == "list") expectedKind = List;
+  else if (annotation.baseType == "set") expectedKind = Set;
+  else if (annotation.baseType == "dict") expectedKind = Dict;
+  else if (annotation.baseType == "void") expectedKind = Void;
+  else if (annotation.baseType == "tensor") expectedKind = Tensor;
+  else return true;
+
+  if (expectedKind == Void) return true;  // void annotation accepts any type
+  if (kind != expectedKind) return false;
+
+  // For container types, check parameter consistency
+  if ((kind == List || kind == Set) && !annotation.paramTypes.empty()) {
+    if (params.empty()) return annotation.wildcard;
+    bool allMatch = true;
+    for (size_t i = 0; i < params.size() && i < annotation.paramTypes.size(); ++i) {
+      TypeAnnotation paramAnn;
+      paramAnn.baseType = annotation.paramTypes[i];
+      paramAnn.wildcard = (annotation.paramTypes[i] == "*");
+      if (!params[i].matches(paramAnn)) {
+        allMatch = false;
+        break;
+      }
+    }
+    return allMatch;
+  }
+
+  return true;
+}
+
+InferredType Compiler::InferTypeFromExpr(ExprConstPtr expr) {
+  InferredType result;
+  if (expr == nullptr) return result;
+
+  switch (expr->type) {
+    case ExprType_Literal: {
+      switch (expr->expr.Literal.kind) {
+        case ConstType_int:
+          result.kind = InferredType::Int;
+          break;
+        case ConstType_float:
+          result.kind = InferredType::Float;
+          break;
+        case ConstType_bool:
+          result.kind = InferredType::Bool;
+          break;
+        case ConstType_str:
+        case ConstType_fstr:
+          result.kind = InferredType::String;
+          break;
+        default:
+          break;
+      }
+      break;
+    }
+    case ExprType_Name: {
+      // Look up declared variable type
+      const auto &varName = *expr->expr.Name.identifier;
+      auto symIndex = FindSymbolIndex(varName);
+      if (symIndex != -1) {
+        auto &cd = CurrentCode();
+        if (static_cast<size_t>(symIndex) < cd.varAnnotations.size()) {
+          const auto &ann = cd.varAnnotations[symIndex];
+          if (ann.baseType == "int") result.kind = InferredType::Int;
+          else if (ann.baseType == "float") result.kind = InferredType::Float;
+          else if (ann.baseType == "bool") result.kind = InferredType::Bool;
+          else if (ann.baseType == "string" || ann.baseType == "str") result.kind = InferredType::String;
+          else if (ann.baseType == "list") result.kind = InferredType::List;
+          else if (ann.baseType == "set") result.kind = InferredType::Set;
+          else if (ann.baseType == "dict") result.kind = InferredType::Dict;
+          else if (ann.baseType == "void") result.kind = InferredType::Void;
+        }
+      }
+      break;
+    }
+    case ExprType_List: {
+      result.kind = InferredType::List;
+      // Check element types for type consistency
+      bool allSame = true;
+      InferredType firstElem;
+      for (size_t i = 0; i < expr->expr.List.len; ++i) {
+        auto elemType = InferTypeFromExpr(expr->expr.List.values[i]);
+        result.params.push_back(elemType);
+        if (i == 0) {
+          firstElem = elemType;
+        } else if (elemType.kind != firstElem.kind || elemType.kind == InferredType::Unknown) {
+          allSame = false;
+        }
+      }
+      // If not all same, mark as wildcard
+      if (!allSame && expr->expr.List.len > 0) {
+        result.params.clear();
+        InferredType wildcardElem;
+        wildcardElem.kind = InferredType::Wildcard;
+        result.params.push_back(wildcardElem);
+      }
+      break;
+    }
+    case ExprType_Dict: {
+      result.kind = InferredType::Dict;
+      break;
+    }
+    case ExprType_Set: {
+      result.kind = InferredType::Set;
+      break;
+    }
+    default:
+      break;
+  }
+  return result;
+}
+
+void Compiler::ValidateTypeAnnotation(const std::string &varName, size_t symIndex,
+                                       ExprConstPtr valueExpr, const TypeAnnotation &annotation) {
+  if (valueExpr == nullptr) return;
+  auto inferred = InferTypeFromExpr(valueExpr);
+  if (inferred.kind == InferredType::Unknown) return;
+
+  if (!inferred.matches(annotation)) {
+    std::string annStr = annotation.baseType;
+    if (!annotation.paramTypes.empty()) {
+      annStr += "[";
+      for (size_t i = 0; i < annotation.paramTypes.size(); ++i) {
+        if (i > 0) annStr += ", ";
+        annStr += annotation.paramTypes[i];
+      }
+      annStr += "]";
+    }
+    // Build inferred type string
+    std::string inferredStr;
+    switch (inferred.kind) {
+      case InferredType::Int: inferredStr = "int"; break;
+      case InferredType::Float: inferredStr = "float"; break;
+      case InferredType::Bool: inferredStr = "bool"; break;
+      case InferredType::String: inferredStr = "str"; break;
+      case InferredType::List: {
+        inferredStr = "list";
+        if (!inferred.params.empty()) {
+          inferredStr += "[";
+          for (size_t i = 0; i < inferred.params.size(); ++i) {
+            if (i > 0) inferredStr += ", ";
+            switch (inferred.params[i].kind) {
+              case InferredType::Int: inferredStr += "int"; break;
+              case InferredType::Float: inferredStr += "float"; break;
+              case InferredType::Bool: inferredStr += "bool"; break;
+              case InferredType::String: inferredStr += "str"; break;
+              case InferredType::Wildcard: inferredStr += "*"; break;
+              default: inferredStr += "unknown"; break;
+            }
+          }
+          inferredStr += "]";
+        }
+        break;
+      }
+      case InferredType::Set: inferredStr = "set"; break;
+      case InferredType::Dict: inferredStr = "dict"; break;
+      default: inferredStr = "unknown"; break;
+    }
+
+    ReportError(parser_->filename(), valueExpr->lineStart, valueExpr->columnStart,
+                "error: type mismatch for variable '" + varName + "': expected '" + annStr + "' but inferred '" +
+                inferredStr + "'.");
+    exit(EXIT_FAILURE);
+  }
 }
 
 bool Compiler::CompileAssign(StmtConstPtr stmt) {
@@ -334,24 +551,58 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
                        .colLen = targetColLen};
       if (localIndex == -1) {  // Not used before.
         const auto symIdx = AddSymbol(targetName);
-        // Store type annotation from `a : int = value` if present
-        if (stmt->stmt.Assign.typeName != nullptr && stmt->stmt.Assign.typeName->type == ExprType_Name) {
+        // Store type annotation from `a : int = value` or `a : list[str] = value`
+        if (stmt->stmt.Assign.typeName != nullptr) {
           ConstType vt = End;
-          const auto &typeStr = *stmt->stmt.Assign.typeName->expr.Name.identifier;
-          if (typeStr == "int") {
-            vt = ConstType_int;
-          } else if (typeStr == "float") {
-            vt = ConstType_float;
-          } else if (typeStr == "bool") {
-            vt = ConstType_bool;
-          } else if (typeStr == "string") {
-            vt = ConstType_str;
+          TypeAnnotation ann;
+          const auto &typeExpr = stmt->stmt.Assign.typeName;
+          if (typeExpr->type == ExprType_Name) {
+            const auto &typeStr = *typeExpr->expr.Name.identifier;
+            ann.baseType = typeStr;
+            if (typeStr == "int") { vt = ConstType_int; }
+            else if (typeStr == "float") { vt = ConstType_float; }
+            else if (typeStr == "bool") { vt = ConstType_bool; }
+            else if (typeStr == "string" || typeStr == "str") { vt = ConstType_str; }
+            else if (typeStr == "list") { vt = ConstType_list; }
+            else if (typeStr == "set") { vt = ConstType_set; }
+            else if (typeStr == "dict") { vt = ConstType_dict; }
+            else if (typeStr == "tensor") { vt = ConstType_tensor; }
+            else if (typeStr == "void") { vt = ConstType_void; }
+          } else if (typeExpr->type == ExprType_TypeAnnotated) {
+            const auto &annotated = typeExpr->expr.TypeAnnotated;
+            if (annotated.baseType != nullptr && annotated.baseType->type == ExprType_Name) {
+              const auto &baseStr = *annotated.baseType->expr.Name.identifier;
+              ann.baseType = baseStr;
+              if (baseStr == "list") { vt = ConstType_list; }
+              else if (baseStr == "set") { vt = ConstType_set; }
+              else if (baseStr == "dict") { vt = ConstType_dict; }
+              for (size_t i = 0; i < annotated.paramsLen; ++i) {
+                ExprConstPtr param = annotated.params[i];
+                if (param->type == ExprType_Name) {
+                  ann.paramTypes.push_back(*param->expr.Name.identifier);
+                } else if (param->type == ExprType_Wildcard) {
+                  ann.wildcard = true;
+                  ann.paramTypes.push_back("*");
+                } else if (param->type == ExprType_TypeAnnotated && param->expr.TypeAnnotated.baseType != nullptr &&
+                           param->expr.TypeAnnotated.baseType->type == ExprType_Name) {
+                  ann.paramTypes.push_back(*param->expr.TypeAnnotated.baseType->expr.Name.identifier);
+                }
+              }
+            }
           }
           auto &cd = CurrentCode();
           if (static_cast<size_t>(symIdx) >= cd.varTypes.size()) {
             cd.varTypes.resize(symIdx + 1, End);
           }
           cd.varTypes[symIdx] = vt;
+          if (static_cast<size_t>(symIdx) >= cd.varAnnotations.size()) {
+            cd.varAnnotations.resize(symIdx + 1);
+          }
+          cd.varAnnotations[symIdx] = ann;
+          // Compile-time type annotation validation
+          if (vt != End) {
+            ValidateTypeAnnotation(targetName, symIdx, stmt->stmt.Assign.value, ann);
+          }
         }
       }
       LOG_OUT << "name: " << targetName << ", index: " << call.offset;
@@ -904,6 +1155,11 @@ bool Compiler::CompileFunction(StmtConstPtr stmt) {
     if (funcStmt.returnType->type == ExprType_Name && funcStmt.returnType->expr.Name.identifier != nullptr) {
       funcCode->returnType = *funcStmt.returnType->expr.Name.identifier;
       LOG_OUT << "return type: " << funcCode->returnType;
+    } else if (funcStmt.returnType->type == ExprType_TypeAnnotated &&
+               funcStmt.returnType->expr.TypeAnnotated.baseType != nullptr &&
+               funcStmt.returnType->expr.TypeAnnotated.baseType->type == ExprType_Name) {
+      funcCode->returnType = *funcStmt.returnType->expr.TypeAnnotated.baseType->expr.Name.identifier;
+      LOG_OUT << "return type (parameterized): " << funcCode->returnType;
     } else {
       ReportError(parser_->filename(), lineno, name->columnStart, "error: invalid return type annotation.");
       exit(EXIT_FAILURE);
@@ -4434,7 +4690,19 @@ void Compiler::InitIntrinsicSymbols() {
   AddGlobalSymbol("assert");
   AddGlobalSymbol("eval");
   AddGlobalSymbol("readline");
+  AddGlobalSymbol("type");
   intrinsicSize_ = symbolPool(0).size();
+}
+
+bool Compiler::CompileTypeAnnotated(ExprConstPtr expr) {
+  // TypeAnnotated expressions are handled at the statement level (CompileTypeDecl/CompileAssign)
+  // and should not be compiled as regular expressions.
+  return false;
+}
+
+bool Compiler::CompileWildcard(ExprConstPtr expr) {
+  // Wildcard expressions are handled at the statement level in type annotations.
+  return false;
 }
 
 void Compiler::Dump() {

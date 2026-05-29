@@ -786,7 +786,7 @@ StmtPtr Parser::ParseTypeDecl() {
     return nullptr;
   }
   RemoveToken();  // :
-  ExprPtr typeName = ParseExpr();
+  ExprPtr typeName = ParseTypeExpr();
   if (typeName == nullptr) {
     std::stringstream ss;
     ss << "warning: invalid type declaration, expected type name after ':': ";
@@ -854,13 +854,84 @@ StmtPtr Parser::ParseReturn() {
   return nullptr;
 }
 
+ExprPtr Parser::ParseTypeExpr() {
+  // Check for wildcard: *
+  TokenConstPtr curTok = CurrentToken();
+  if (curTok != nullptr && curTok->type == TokenType_Operator && curTok->data.op == OpId_Mul) {
+    int colStart = curTok->columnStart;
+    int colEnd = curTok->columnEnd;
+    RemoveToken();
+    return MakeWildcardExpr(colStart, colEnd);
+  }
+
+  // Parse a base type name (identifier)
+  ExprPtr base = ParseIdentifier();
+  if (base == nullptr) {
+    return nullptr;
+  }
+  if (base->type != ExprType_Name) {
+    return base;
+  }
+
+  // Check for parameterized type: list[str], dict[str, int], list[*], list[list[str]]
+  curTok = CurrentToken();
+  if (curTok != nullptr && curTok->type == TokenType_Separator && curTok->data.sp == SpId_LeftBracket) {
+    int bracketCol = curTok->columnStart;
+    RemoveToken();  // '['
+
+    // Parse comma-separated type parameters
+    std::vector<ExprPtr> params;
+    while (true) {
+      ExprPtr param = ParseTypeExpr();
+      if (param == nullptr) {
+        std::stringstream ss;
+        ss << "warning: invalid type parameter in type expression";
+        ReportError(ss.str());
+        exit(EXIT_FAILURE);
+      }
+      params.push_back(param);
+
+      TokenConstPtr next = CurrentToken();
+      if (next != nullptr && next->type == TokenType_Separator && next->data.sp == SpId_Comma) {
+        RemoveToken();  // ','
+        continue;
+      }
+      break;
+    }
+
+    // Expect ']'
+    curTok = CurrentToken();
+    if (curTok == nullptr || curTok->type != TokenType_Separator || curTok->data.sp != SpId_RightBracket) {
+      std::stringstream ss;
+      ss << "warning: expected ']' in type expression";
+      ReportError(ss.str());
+      exit(EXIT_FAILURE);
+    }
+    RemoveToken();  // ']'
+
+    // Build params array
+    size_t n = params.size();
+    ExprConstPtr *paramsArray = nullptr;
+    if (n > 0) {
+      paramsArray = (ExprConstPtr *)malloc(sizeof(ExprConstPtr) * n);
+      for (size_t i = 0; i < n; ++i) {
+        paramsArray[i] = params[i];
+      }
+    }
+
+    return MakeTypeAnnotatedExpr(base, paramsArray, n, bracketCol);
+  }
+
+  return base;
+}
+
 ExprPtr Parser::ParseTypeAnnotation() {
   if (CurrentToken() == nullptr || CurrentToken()->type != TokenType_Separator ||
       CurrentToken()->data.sp != SpId_Colon) {
     return nullptr;
   }
   RemoveToken();  // :
-  ExprPtr type = ParseExpr();
+  ExprPtr type = ParseTypeExpr();
   if (type == nullptr) {
     std::stringstream ss;
     ss << "warning: invalid type annotation, expected type name: ";
@@ -994,7 +1065,7 @@ StmtPtr Parser::ParseFunctionDef() {
         // Try to parse as return type, but if next token is not { or :, restore.
         size_t savedPos = tokenPos_;
         RemoveToken();  // :
-        returnType = ParseExpr();
+        returnType = ParseTypeExpr();
         if (returnType == nullptr || (!StmtPattern::FunctionPattern::MatchBodyStart(CurrentToken()) &&
                                       !StmtPattern::FunctionPattern::MatchIndentBodyStart(CurrentToken()))) {
           SetTokenPos(savedPos);
@@ -1002,7 +1073,7 @@ StmtPtr Parser::ParseFunctionDef() {
         }
       } else {
         RemoveToken();  // :
-        returnType = ParseExpr();
+        returnType = ParseTypeExpr();
         if (returnType == nullptr) {
           std::stringstream ss;
           ss << "warning: invalid return type annotation, expected type name: ";

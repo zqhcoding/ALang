@@ -171,6 +171,15 @@ class NodeVisitor {
         Visit(expr->expr.Attribute.attribute);
         break;
       }
+      case ExprType_TypeAnnotated: {
+        Visit(expr->expr.TypeAnnotated.baseType);
+        VisitList(expr->expr.TypeAnnotated.paramsLen, expr->expr.TypeAnnotated.params);
+        break;
+      }
+      case ExprType_Wildcard: {
+        // No child exprs.
+        break;
+      }
       default: {
         // No expr.
         break;

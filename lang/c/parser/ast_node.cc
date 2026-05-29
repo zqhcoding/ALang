@@ -52,6 +52,11 @@ void ClearExprListMemory(ExprPtr expr) {
     expr->expr.Set.values = nullptr;
     expr->expr.Set.len = 0;
   }
+  if (expr->type == ExprType_TypeAnnotated && expr->expr.TypeAnnotated.paramsLen != 0 && expr->expr.TypeAnnotated.params != nullptr) {
+    free(expr->expr.TypeAnnotated.params);
+    expr->expr.TypeAnnotated.params = nullptr;
+    expr->expr.TypeAnnotated.paramsLen = 0;
+  }
 }
 
 void ClearExprPool() {
@@ -331,6 +336,17 @@ const std::string ToString(ExprConstPtr expr) {
     }
     case ExprType_Slice: {
       return "Slice";
+    }
+    case ExprType_TypeAnnotated: {
+      std::string result = "TypeAnnotated{base=";
+      if (expr->expr.TypeAnnotated.baseType != nullptr) {
+        result += ToString(expr->expr.TypeAnnotated.baseType);
+      }
+      result += ", params=[" + std::to_string(expr->expr.TypeAnnotated.paramsLen) + "]}";
+      return result;
+    }
+    case ExprType_Wildcard: {
+      return "Wildcard";
     }
     default:
       return "?";

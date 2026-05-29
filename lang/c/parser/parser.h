@@ -62,6 +62,7 @@ class Parser {
   ExprPtr ParsePrimary();
   ExprPtr ParseIdentifier();
   ExprPtr ParseLiteral();
+  ExprPtr ParseTypeExpr();
 
   // Parse statement.
   StmtPtr ParseStmtExpr();

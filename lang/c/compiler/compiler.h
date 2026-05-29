@@ -51,6 +51,33 @@ enum ConstType {
 
 class Compiler;
 class CompilerNodeVisitor;
+
+struct TypeAnnotation;  // Forward declaration
+
+// Type inference - tracks the inferred type of expressions during compilation
+struct InferredType {
+  enum Kind {
+    Unknown,
+    Int,
+    Float,
+    Bool,
+    String,
+    List,
+    Set,
+    Dict,
+    Function,
+    Class,
+    Object,
+    Module,
+    Void,
+    Tensor,
+    Wildcard,
+  };
+  Kind kind{Unknown};
+  std::vector<InferredType> params;  // Element types for List/Set/Dict
+
+  bool matches(const TypeAnnotation &annotation) const;
+};
 using StmtHandlerFunction = bool (Compiler::*)(StmtConstPtr);
 using ExprHandlerFunction = bool (Compiler::*)(ExprConstPtr);
 using StmtHandlerFunctions = std::unordered_map<StmtType, StmtHandlerFunction>;
@@ -82,6 +109,13 @@ typedef Constant *ConstantPtr;
 enum CodeType { CodeBlock, CodeFunction, CodeGraph, CodeClass, CodeModule, CodeEnd };
 const char *ToStr(CodeType type);
 
+// Full type annotation for parameterized types (list[str], dict[str, int], list[*], etc.)
+struct TypeAnnotation {
+  std::string baseType;                    // "int", "float", "list", "set", "dict", "str", "bool", "tensor", "void"
+  std::vector<std::string> paramTypes;     // Element type names: ["str"], ["str", "int"], ["*"] for wildcard
+  bool wildcard{false};                    // true if list[*]
+};
+
 struct Code {
   CodeType type;                                         // Type of block/function/graph/module.
   std::string name;                                      // Function, graph or module name.
@@ -95,6 +129,7 @@ struct Code {
   std::vector<Constant> argDefaults;                     // Parameter default values.
   std::vector<std::string> baseClassNames;               // Base class names (for multiple inheritance)
   std::vector<ConstType> varTypes;                       // Per-variable type annotation (ConstType_End if unknown)
+  std::vector<TypeAnnotation> varAnnotations;            // Per-variable full type annotation (for parameterized types)
   std::string returnType;                                // Return type annotation (e.g., "int", "float", "string")
   size_t parentClassCodeIndex = 0;                       // For class methods: the class code index they belong to
   // Pre-computed method table: methodName -> codeIndex (includes inherited methods via MRO)
@@ -177,6 +212,8 @@ class Compiler {
   bool CompileCall(ExprConstPtr expr);
   bool CompileName(ExprConstPtr expr);
   bool CompileLiteral(ExprConstPtr expr);
+  bool CompileTypeAnnotated(ExprConstPtr expr);
+  bool CompileWildcard(ExprConstPtr expr);
 
   // Bind arguments with function for JIT.
   void CompileJitCallFunction(const std::string &funcName, ssize_t funcSymIndex, int lineno);
@@ -314,6 +351,19 @@ class Compiler {
   // Each nested loop pushes a new vector to track its break/continue jumps
   std::vector<std::vector<size_t>> pendingBreakJumps_;
   std::vector<std::vector<size_t>> pendingContinueJumps_;
+
+  // Type inference state
+  InferredType lastInferredType_;
+
+  // Helper to reset inferred type tracker
+  void ResetInferredType() { lastInferredType_ = InferredType{}; }
+
+  // Infer type from expression AST (for compile-time type checking)
+  InferredType InferTypeFromExpr(ExprConstPtr expr);
+
+  // Check compiled value type against declared annotation
+  void ValidateTypeAnnotation(const std::string &varName, size_t symIndex, ExprConstPtr valueExpr,
+                              const TypeAnnotation &annotation);
 
   // Static containers to track modules being compiled (for circular import detection)
   static std::set<std::string> compilingModules_;        // For fast lookup

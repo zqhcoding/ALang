@@ -689,6 +689,10 @@ void VM::InstLoadIntrin(ssize_t offset) {
       intrinSlot.value.intr = intrinsic::IntrinsicType_readline;
       break;
     }
+    case intrinsic::IntrinsicType_type: {
+      intrinSlot.value.intr = intrinsic::IntrinsicType_type;
+      break;
+    }
     default:
       break;
   }
@@ -1577,6 +1581,75 @@ void VM::InstCallIntrin(ssize_t offset) {
       resultSlot.value.str_ = stringPool().Intern(line);
       break;
     }
+    case intrinsic::IntrinsicType_type: {
+      if (argsSize != 1) {
+        throw RuntimeError("error: type() requires exactly 1 argument", GetCurrentLineno(), GetCurrentColStart(),
+                           GetCurrentColLen());
+      }
+      const auto &arg = CurrentStack()[CurrentStack().size() - argsSize];
+      resultSlot.type = SlotTypeType;
+      switch (arg.type) {
+        case SlotBool:
+          resultSlot.value.str_ = stringPool().Intern("bool");
+          break;
+        case SlotInt:
+          resultSlot.value.str_ = stringPool().Intern("int");
+          break;
+        case SlotFloat:
+          resultSlot.value.str_ = stringPool().Intern("float");
+          break;
+        case SlotString:
+          resultSlot.value.str_ = stringPool().Intern("str");
+          break;
+        case SlotFunction:
+          resultSlot.value.str_ = stringPool().Intern("function");
+          break;
+        case SlotGraph:
+          resultSlot.value.str_ = stringPool().Intern("graph");
+          break;
+        case SlotClass:
+          resultSlot.value.str_ = stringPool().Intern("class");
+          break;
+        case SlotModule:
+          resultSlot.value.str_ = stringPool().Intern("module");
+          break;
+        case SlotObject: {
+          Object *obj = static_cast<Object *>(arg.value.addr);
+          if (obj->arrayData) {
+            resultSlot.value.str_ = stringPool().Intern("list");
+          } else if (obj->setData) {
+            resultSlot.value.str_ = stringPool().Intern("set");
+          } else if (obj->dictData) {
+            resultSlot.value.str_ = stringPool().Intern("dict");
+          } else {
+            resultSlot.value.str_ = stringPool().Intern("object");
+          }
+          break;
+        }
+        case SlotVoid:
+          resultSlot.value.str_ = stringPool().Intern("void");
+          break;
+        case SlotTensor:
+          resultSlot.value.str_ = stringPool().Intern("tensor");
+          break;
+        case SlotOps:
+          resultSlot.value.str_ = stringPool().Intern("ops");
+          break;
+        case SlotIntrinsic:
+          resultSlot.value.str_ = stringPool().Intern("intrinsic");
+          break;
+        case SlotRefName:
+          resultSlot.value.str_ = stringPool().Intern("ref");
+          break;
+        case SlotTypeType:
+          resultSlot.value.str_ = stringPool().Intern("type");
+          break;
+        default:
+          resultSlot.value.str_ = stringPool().Intern("unknown");
+          break;
+      }
+      break;
+    }
     default:
       throw RuntimeError("error: invalid intrinsic", GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
@@ -2095,6 +2168,10 @@ void VM::InstJumpTrue(ssize_t offset) {
       condition = (slot.value.str_ && strlen(slot.value.str_) > 0);
       break;
     }
+    case SlotTypeType: {
+      condition = true;
+      break;
+    }
     default: {
       throw RuntimeError("error: the condition type is not usable as boolean: '" + ToString(slot) + "'.",
                          GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
@@ -2132,6 +2209,10 @@ void VM::InstJumpFalse(ssize_t offset) {
     }
     case SlotString: {
       condition = (slot.value.str_ && strlen(slot.value.str_) > 0);
+      break;
+    }
+    case SlotTypeType: {
+      condition = true;
       break;
     }
     default: {
@@ -2344,6 +2425,18 @@ void VM::InstLoadAttr(ssize_t offset) {
   }
 
   const auto &objSlot = CurrentStack().back();
+  if (objSlot.type == SlotTypeType) {
+    if (attrName == "name") {
+      Slot nameSlot;
+      nameSlot.type = SlotString;
+      nameSlot.value.str_ = objSlot.value.str_;
+      CurrentStack().pop_back();
+      CurrentStack().emplace_back(nameSlot);
+      return;
+    }
+    throw RuntimeError("error: type descriptor has no attribute '" + attrName + "'", GetCurrentLineno(),
+                       GetCurrentColStart(), GetCurrentColLen());
+  }
   if (objSlot.type == SlotString && attrName == "len") {
     Slot lenSlot;
     lenSlot.type = SlotInt;

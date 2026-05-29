@@ -216,6 +216,14 @@ typedef struct ExprNode {
       ExprConstPtr end{nullptr};    // nullptr means omitted (default: len or -1)
       ExprConstPtr step{nullptr};   // nullptr means omitted (default: 1)
     } Slice;
+    struct {
+      ExprConstPtr baseType{nullptr};
+      size_t paramsLen{0};
+      ExprConstPtr *params{nullptr};
+    } TypeAnnotated;
+    struct {
+      bool wildcard{true};
+    } Wildcard;
   } expr;
   int lineStart;
   int lineEnd;

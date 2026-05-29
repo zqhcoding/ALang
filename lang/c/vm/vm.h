@@ -61,6 +61,9 @@ enum SlotType {
   SlotOps,
   SlotIntrinsic,
 
+  // Type descriptor.
+  SlotTypeType,
+
   SlotEnd
 };
 
@@ -139,6 +142,9 @@ struct SlotHash {
       case SlotString:
         h ^= std::hash<std::string_view>{}(s.value.str_ ? s.value.str_ : "");
         break;
+      case SlotTypeType:
+        h ^= std::hash<std::string_view>{}(s.value.str_ ? s.value.str_ : "");
+        break;
       case SlotObject:
         h ^= std::hash<const void *>{}(s.value.addr);
         break;
@@ -162,6 +168,8 @@ struct SlotEqual {
       case SlotFloat:
         return lhs.value.float_ == rhs.value.float_;
       case SlotString:
+        return strcmp(lhs.value.str_ ? lhs.value.str_ : "", rhs.value.str_ ? rhs.value.str_ : "") == 0;
+      case SlotTypeType:
         return strcmp(lhs.value.str_ ? lhs.value.str_ : "", rhs.value.str_ ? rhs.value.str_ : "") == 0;
       case SlotObject:
         return lhs.value.addr == rhs.value.addr;
@@ -264,6 +272,9 @@ inline const char *GetSlotTypeStr(const Slot &slot) {
     case SlotIntrinsic: {
       return "intrinsic";
     }
+    case SlotTypeType: {
+      return "type";
+    }
     case SlotInvalid: {
       return "<invalid>";
     }
@@ -283,6 +294,14 @@ inline SlotType GetSlotTypeFromName(const std::string &typeName) {
     return SlotBool;
   } else if (typeName == "string" || typeName == "String" || typeName == "str") {
     return SlotString;
+  } else if (typeName == "list") {
+    return SlotObject;  // list is stored as Object with arrayData
+  } else if (typeName == "set") {
+    return SlotObject;  // set is stored as Object with setData
+  } else if (typeName == "dict") {
+    return SlotObject;  // dict is stored as Object with dictData
+  } else if (typeName == "tensor" || typeName == "Tensor") {
+    return SlotTensor;
   } else if (typeName == "void" || typeName == "Void") {
     return SlotVoid;
   }
@@ -356,6 +375,10 @@ inline void GetSlotStr(const Slot &slot, std::stringstream &ss) {
       ss << "intrinsic:" << slot.value.addr;
       break;
     }
+    case SlotTypeType: {
+      ss << slot.value.str_;
+      break;
+    }
     case SlotInvalid: {
       ss << "<invalid>";
       break;
@@ -383,6 +406,8 @@ inline size_t GetSlotStrLen(const Slot &slot) {
       return 24;  // conservative estimate for double string
     case SlotString:
       return strlen(slot.value.str_);
+    case SlotTypeType:
+      return strlen(slot.value.str_);
     default:
       return 16;  // conservative
   }
@@ -403,6 +428,9 @@ inline void AppendSlotStr(const Slot &slot, std::string &result) {
       break;
     }
     case SlotString:
+      result += slot.value.str_;
+      break;
+    case SlotTypeType:
       result += slot.value.str_;
       break;
     case SlotObject: {
@@ -893,6 +921,11 @@ class VM {
       auto rhsVal = rhs.value.bool_;                                                                                   \
       auto res = lhsVal CompareOpSymbol rhsVal;                                                                        \
       LOG_OUT << "compare BB result: " << (res ? "true" : "false") << ", " << ToString(lhs) << ' ' << #CompareOpSymbol \
+              << ' ' << ToString(rhs);                                                                                 \
+      return res;                                                                                                      \
+    } else if (lhs.type == SlotTypeType && rhs.type == SlotTypeType) {                                                   \
+      auto res = strcmp(lhs.value.str_, rhs.value.str_) CompareOpSymbol 0;                                             \
+      LOG_OUT << "compare TT result: " << (res ? "true" : "false") << ", " << ToString(lhs) << ' ' << #CompareOpSymbol \
               << ' ' << ToString(rhs);                                                                                 \
       return res;                                                                                                      \
     } else if (lhs.type == SlotVoid && rhs.type == SlotVoid) {                                                         \

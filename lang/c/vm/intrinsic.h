@@ -29,6 +29,7 @@ enum IntrinsicType {
   IntrinsicType_assert,
   IntrinsicType_eval,
   IntrinsicType_readline,
+  IntrinsicType_type,
 };
 #undef TYPE
 
