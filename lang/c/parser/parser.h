@@ -96,6 +96,7 @@ class Parser {
   TokenConstPtr CurrentToken();
   TokenConstPtr GetToken();
   void RemoveToken();
+  void SkipCommentTokens();
 
   size_t TokenPos();
   void SetTokenPos(size_t pos);

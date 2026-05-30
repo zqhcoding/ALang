@@ -1864,7 +1864,8 @@ void VM::InstDefineFunc(ssize_t offset) {
       auto symIdxIter = frame_->symbolIndex.find(freeVarName);
       if (symIdxIter != frame_->symbolIndex.end()) {
         auto index = static_cast<size_t>(symIdxIter->second);
-        if (index < LocalVars().size() && LocalVars()[index].type != SlotInvalid && LocalVars()[index].type != SlotEnd) {
+        if (index < LocalVars().size() && LocalVars()[index].type != SlotInvalid &&
+            LocalVars()[index].type != SlotEnd) {
           Slot refSlot{.type = SlotRefName};
           refSlot.value.addr = &LocalVars()[index];
           closure->attrs[freeVarName] = refSlot;

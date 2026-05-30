@@ -63,7 +63,11 @@ ExprPtr Parser::ParseLogicalOr() {
   if (left == nullptr) {
     return nullptr;
   }
-  while (ExprPattern::LogicalPattern::MatchOr(CurrentToken())) {
+  for (EVER) {
+    SkipCommentTokens();
+    if (!ExprPattern::LogicalPattern::MatchOr(CurrentToken())) {
+      break;
+    }
     TokenConstPtr op = GetToken();
     ExprPtr right = ParseLogicalAnd();
     if (right == nullptr) {
@@ -79,7 +83,11 @@ ExprPtr Parser::ParseLogicalAnd() {
   if (left == nullptr) {
     return nullptr;
   }
-  while (ExprPattern::LogicalPattern::MatchAnd(CurrentToken())) {
+  for (EVER) {
+    SkipCommentTokens();
+    if (!ExprPattern::LogicalPattern::MatchAnd(CurrentToken())) {
+      break;
+    }
     TokenConstPtr op = GetToken();
     ExprPtr right = ParseComparison();
     if (right == nullptr) {
@@ -97,7 +105,11 @@ ExprPtr Parser::ParseComparison() {
   if (left == nullptr) {
     return nullptr;
   }
-  while (ExprPattern::ComparisonPattern::Match(CurrentToken())) {
+  for (EVER) {
+    SkipCommentTokens();
+    if (!ExprPattern::ComparisonPattern::Match(CurrentToken())) {
+      break;
+    }
     TokenConstPtr op = GetToken();
     ExprPtr right = ParseAdditive();
     if (right == nullptr) {
@@ -113,7 +125,11 @@ ExprPtr Parser::ParseAdditive() {
   if (left == nullptr) {
     return nullptr;
   }
-  while (ExprPattern::AdditivePattern::Match(CurrentToken())) {
+  for (EVER) {
+    SkipCommentTokens();
+    if (!ExprPattern::AdditivePattern::Match(CurrentToken())) {
+      break;
+    }
     TokenConstPtr op = GetToken();
     ExprPtr right = ParseMultiplicative();
     if (right == nullptr) {
@@ -129,7 +145,11 @@ ExprPtr Parser::ParseMultiplicative() {
   if (left == nullptr) {
     return nullptr;
   }
-  while (ExprPattern::MultiplicativePattern::Match(CurrentToken())) {
+  for (EVER) {
+    SkipCommentTokens();
+    if (!ExprPattern::MultiplicativePattern::Match(CurrentToken())) {
+      break;
+    }
     TokenConstPtr op = GetToken();
     ExprPtr right = ParseUnary();
     if (right == nullptr) {
@@ -194,12 +214,14 @@ ExprPtr Parser::ParseGroupedExpr() {
 }
 
 ExprPtr Parser::ParseCallAndAttribute() {
+  SkipCommentTokens();
   // Try grouped expression first: (expr)
   ExprPtr expr = ParseGroupedExpr();
   if (expr != nullptr) {
     // Grouped expression can be followed by attribute/call/subscript
     // e.g., (obj).attr, (func)(args), (arr)[index]
     for (EVER) {
+      SkipCommentTokens();
       expr = ParseCall(expr);
       expr = ParseSubscript(expr);
       ExprPtr attr = ParseAttribute(expr);
@@ -228,6 +250,7 @@ ExprPtr Parser::ParseCallAndAttribute() {
   // Start parse call and attribute combination.
   ExprPtr call = expr;
   for (EVER) {
+    SkipCommentTokens();
     call = ParseCall(call);
     call = ParseSubscript(call);
     ExprPtr attr = ParseAttribute(call);
@@ -245,7 +268,11 @@ ExprPtr Parser::ParseSubscript(ExprPtr entity) {
   }
   // Check for subscript or slice syntax: entity[index] or entity[start:end[:step]]
   ExprPtr sub = entity;
-  while (ExprPattern::SubscriptPattern::Match(CurrentToken())) {
+  for (EVER) {
+    SkipCommentTokens();
+    if (!ExprPattern::SubscriptPattern::Match(CurrentToken())) {
+      break;
+    }
     TokenConstPtr curTok = CurrentToken();
     if (curTok != nullptr && curTok->type == TokenType_Separator && curTok->data.sp == SpId_LeftBracket) {
       int bracketCol = curTok->columnStart;
@@ -373,7 +400,11 @@ ExprPtr Parser::ParseAttribute(ExprPtr entity) {
     return nullptr;
   }
   ExprPtr attr = entity;
-  while (ExprPattern::AttributePattern::Match(CurrentToken())) {
+  for (EVER) {
+    SkipCommentTokens();
+    if (!ExprPattern::AttributePattern::Match(CurrentToken())) {
+      break;
+    }
     RemoveToken();  // .
     ExprPtr id = ParseIdentifier();
     attr = MakeAttributeExpr(attr, id);
@@ -417,7 +448,7 @@ ExprPtr Parser::ParseCall(ExprPtr func) {
       // Parse initializer assignments: (attr = val, attr2 = val2)
       Exprs elements;
 
-      while (true) {
+      for (EVER) {
         TokenConstPtr curTok = CurrentToken();
         if (curTok == nullptr) {
           std::stringstream ss;
@@ -531,7 +562,11 @@ ExprPtr Parser::ParseCallArgs() {
       if (expr != nullptr) {  // Not empty args.
         elements.emplace_back(expr);
 
-        while (ExprPattern::CallPattern::MatchSplit(CurrentToken())) {
+        for (EVER) {
+          SkipCommentTokens();
+          if (!ExprPattern::CallPattern::MatchSplit(CurrentToken())) {
+            break;
+          }
           RemoveToken();  // ,
           expr = ParseExpr();
           if (expr != nullptr) {
@@ -565,7 +600,11 @@ ExprPtr Parser::ParseList(bool allowGrouping) {
         // The first element.
         (void)elements.emplace_back(expr);
 
-        while (ExprPattern::ListPattern::MatchSplit(CurrentToken())) {
+        for (EVER) {
+          SkipCommentTokens();
+          if (!ExprPattern::ListPattern::MatchSplit(CurrentToken())) {
+            break;
+          }
           RemoveToken();  // ,
           hasComma = true;
           // The middle and last elements.
@@ -881,7 +920,7 @@ ExprPtr Parser::ParseTypeExpr() {
 
     // Parse comma-separated type parameters
     std::vector<ExprPtr> params;
-    while (true) {
+    for (EVER) {
       ExprPtr param = ParseTypeExpr();
       if (param == nullptr) {
         std::stringstream ss;
@@ -1132,7 +1171,11 @@ StmtPtr Parser::ParseClassDef() {
       if (baseName != nullptr) {
         (void)baseClasses.emplace_back(baseName);
         // Parse comma-separated base classes
-        while (ExprPattern::CallPattern::MatchSplit(CurrentToken())) {
+        for (EVER) {
+          SkipCommentTokens();
+          if (!ExprPattern::CallPattern::MatchSplit(CurrentToken())) {
+            break;
+          }
           RemoveToken();  // ,
           baseName = ParseIdentifier();
           if (baseName != nullptr) {
@@ -1403,7 +1446,7 @@ StmtPtr Parser::ParseImport() {
     bool isFirst = true;
     int startLine = CurrentToken() ? CurrentToken()->lineStart : 0;
 
-    while (true) {
+    for (EVER) {
       TokenConstPtr curTok = CurrentToken();
 
       // Check for ".." (two consecutive dots for parent directory)
@@ -1514,7 +1557,7 @@ StmtPtr Parser::ParseImport() {
       // Parse initializer assignments: (name="production", level=3)
       Exprs elements;
       TokenConstPtr lastTok = nullptr;
-      while (true) {
+      for (EVER) {
         TokenConstPtr curTok = CurrentToken();
         if (curTok == nullptr) {
           std::stringstream ss;
@@ -1906,6 +1949,12 @@ void Parser::RemoveToken() {
     exit(EXIT_FAILURE);
   }
   ++tokenPos_;
+}
+
+void Parser::SkipCommentTokens() {
+  while (!Finish() && ExprPattern::PrimaryPattern::MatchComment(CurrentToken())) {
+    RemoveToken();
+  }
 }
 
 size_t Parser::TokenPos() { return tokenPos_; }

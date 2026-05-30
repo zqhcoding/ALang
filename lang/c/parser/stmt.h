@@ -895,12 +895,12 @@ static inline StmtPtr MakeImportStmt(ExprConstPtr module_name, ExprConstPtr symb
 }
 struct CatchClauseInfo {
   ExprConstPtr typeName{nullptr};  // type filter (nullptr = catch all)
-  ExprConstPtr catchVar{nullptr};   // catch variable (nullptr = bare)
+  ExprConstPtr catchVar{nullptr};  // catch variable (nullptr = bare)
   Stmts body;
 };
 
 static inline StmtPtr MakeTryStmt(const Stmts &tryBody, const std::vector<CatchClauseInfo> &catches,
-                                   const Stmts &finallyBody = {}) {
+                                  const Stmts &finallyBody = {}) {
   StmtPtr stmt = NewStmt();
   stmt->type = StmtType_Try;
   stmt->stmt.Try.tryLen = tryBody.size();

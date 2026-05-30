@@ -926,7 +926,7 @@ class VM {
       LOG_OUT << "compare BB result: " << (res ? "true" : "false") << ", " << ToString(lhs) << ' ' << #CompareOpSymbol \
               << ' ' << ToString(rhs);                                                                                 \
       return res;                                                                                                      \
-    } else if (lhs.type == SlotTypeType && rhs.type == SlotTypeType) {                                                   \
+    } else if (lhs.type == SlotTypeType && rhs.type == SlotTypeType) {                                                 \
       auto res = strcmp(lhs.value.str_, rhs.value.str_) CompareOpSymbol 0;                                             \
       LOG_OUT << "compare TT result: " << (res ? "true" : "false") << ", " << ToString(lhs) << ' ' << #CompareOpSymbol \
               << ' ' << ToString(rhs);                                                                                 \

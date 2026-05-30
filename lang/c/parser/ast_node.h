@@ -147,9 +147,9 @@ typedef struct StmtNode {
       StmtConstPtr *tryBody{nullptr};
       size_t catchCount{0};
       ExprConstPtr *catchTypeNames{nullptr};  // type filter per catch (nullptr = catch all)
-      ExprConstPtr *catchVars{nullptr};        // catch variable per catch (nullptr = bare)
-      size_t *catchBodyLens{nullptr};          // body length per catch
-      StmtConstPtr **catchBodies{nullptr};     // body statement arrays per catch
+      ExprConstPtr *catchVars{nullptr};       // catch variable per catch (nullptr = bare)
+      size_t *catchBodyLens{nullptr};         // body length per catch
+      StmtConstPtr **catchBodies{nullptr};    // body statement arrays per catch
       size_t finallyLen{0};
       StmtConstPtr *finallyBody{nullptr};
     } Try;

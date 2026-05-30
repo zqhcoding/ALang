@@ -254,16 +254,26 @@ bool InferredType::matches(const TypeAnnotation &annotation) const {
   if (kind == Wildcard) return true;
 
   Kind expectedKind = Unknown;
-  if (annotation.baseType == "int") expectedKind = Int;
-  else if (annotation.baseType == "float") expectedKind = Float;
-  else if (annotation.baseType == "bool") expectedKind = Bool;
-  else if (annotation.baseType == "string" || annotation.baseType == "str") expectedKind = String;
-  else if (annotation.baseType == "list") expectedKind = List;
-  else if (annotation.baseType == "set") expectedKind = Set;
-  else if (annotation.baseType == "dict") expectedKind = Dict;
-  else if (annotation.baseType == "void") expectedKind = Void;
-  else if (annotation.baseType == "tensor") expectedKind = Tensor;
-  else return true;
+  if (annotation.baseType == "int")
+    expectedKind = Int;
+  else if (annotation.baseType == "float")
+    expectedKind = Float;
+  else if (annotation.baseType == "bool")
+    expectedKind = Bool;
+  else if (annotation.baseType == "string" || annotation.baseType == "str")
+    expectedKind = String;
+  else if (annotation.baseType == "list")
+    expectedKind = List;
+  else if (annotation.baseType == "set")
+    expectedKind = Set;
+  else if (annotation.baseType == "dict")
+    expectedKind = Dict;
+  else if (annotation.baseType == "void")
+    expectedKind = Void;
+  else if (annotation.baseType == "tensor")
+    expectedKind = Tensor;
+  else
+    return true;
 
   if (expectedKind == Void) return true;  // void annotation accepts any type
   if (kind != expectedKind) return false;
@@ -320,14 +330,22 @@ InferredType Compiler::InferTypeFromExpr(ExprConstPtr expr) {
         auto &cd = CurrentCode();
         if (static_cast<size_t>(symIndex) < cd.varAnnotations.size()) {
           const auto &ann = cd.varAnnotations[symIndex];
-          if (ann.baseType == "int") result.kind = InferredType::Int;
-          else if (ann.baseType == "float") result.kind = InferredType::Float;
-          else if (ann.baseType == "bool") result.kind = InferredType::Bool;
-          else if (ann.baseType == "string" || ann.baseType == "str") result.kind = InferredType::String;
-          else if (ann.baseType == "list") result.kind = InferredType::List;
-          else if (ann.baseType == "set") result.kind = InferredType::Set;
-          else if (ann.baseType == "dict") result.kind = InferredType::Dict;
-          else if (ann.baseType == "void") result.kind = InferredType::Void;
+          if (ann.baseType == "int")
+            result.kind = InferredType::Int;
+          else if (ann.baseType == "float")
+            result.kind = InferredType::Float;
+          else if (ann.baseType == "bool")
+            result.kind = InferredType::Bool;
+          else if (ann.baseType == "string" || ann.baseType == "str")
+            result.kind = InferredType::String;
+          else if (ann.baseType == "list")
+            result.kind = InferredType::List;
+          else if (ann.baseType == "set")
+            result.kind = InferredType::Set;
+          else if (ann.baseType == "dict")
+            result.kind = InferredType::Dict;
+          else if (ann.baseType == "void")
+            result.kind = InferredType::Void;
         }
       }
       break;
@@ -369,8 +387,8 @@ InferredType Compiler::InferTypeFromExpr(ExprConstPtr expr) {
   return result;
 }
 
-void Compiler::ValidateTypeAnnotation(const std::string &varName, size_t symIndex,
-                                       ExprConstPtr valueExpr, const TypeAnnotation &annotation) {
+void Compiler::ValidateTypeAnnotation(const std::string &varName, size_t symIndex, ExprConstPtr valueExpr,
+                                      const TypeAnnotation &annotation) {
   if (valueExpr == nullptr) return;
   auto inferred = InferTypeFromExpr(valueExpr);
   if (inferred.kind == InferredType::Unknown) return;
@@ -388,10 +406,18 @@ void Compiler::ValidateTypeAnnotation(const std::string &varName, size_t symInde
     // Build inferred type string
     std::string inferredStr;
     switch (inferred.kind) {
-      case InferredType::Int: inferredStr = "int"; break;
-      case InferredType::Float: inferredStr = "float"; break;
-      case InferredType::Bool: inferredStr = "bool"; break;
-      case InferredType::String: inferredStr = "str"; break;
+      case InferredType::Int:
+        inferredStr = "int";
+        break;
+      case InferredType::Float:
+        inferredStr = "float";
+        break;
+      case InferredType::Bool:
+        inferredStr = "bool";
+        break;
+      case InferredType::String:
+        inferredStr = "str";
+        break;
       case InferredType::List: {
         inferredStr = "list";
         if (!inferred.params.empty()) {
@@ -399,26 +425,44 @@ void Compiler::ValidateTypeAnnotation(const std::string &varName, size_t symInde
           for (size_t i = 0; i < inferred.params.size(); ++i) {
             if (i > 0) inferredStr += ", ";
             switch (inferred.params[i].kind) {
-              case InferredType::Int: inferredStr += "int"; break;
-              case InferredType::Float: inferredStr += "float"; break;
-              case InferredType::Bool: inferredStr += "bool"; break;
-              case InferredType::String: inferredStr += "str"; break;
-              case InferredType::Wildcard: inferredStr += "*"; break;
-              default: inferredStr += "unknown"; break;
+              case InferredType::Int:
+                inferredStr += "int";
+                break;
+              case InferredType::Float:
+                inferredStr += "float";
+                break;
+              case InferredType::Bool:
+                inferredStr += "bool";
+                break;
+              case InferredType::String:
+                inferredStr += "str";
+                break;
+              case InferredType::Wildcard:
+                inferredStr += "*";
+                break;
+              default:
+                inferredStr += "unknown";
+                break;
             }
           }
           inferredStr += "]";
         }
         break;
       }
-      case InferredType::Set: inferredStr = "set"; break;
-      case InferredType::Dict: inferredStr = "dict"; break;
-      default: inferredStr = "unknown"; break;
+      case InferredType::Set:
+        inferredStr = "set";
+        break;
+      case InferredType::Dict:
+        inferredStr = "dict";
+        break;
+      default:
+        inferredStr = "unknown";
+        break;
     }
 
     ReportError(parser_->filename(), valueExpr->lineStart, valueExpr->columnStart,
                 "error: type mismatch for variable '" + varName + "': expected '" + annStr + "' but inferred '" +
-                inferredStr + "'.");
+                  inferredStr + "'.");
     exit(EXIT_FAILURE);
   }
 }
@@ -561,23 +605,37 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
           if (typeExpr->type == ExprType_Name) {
             const auto &typeStr = *typeExpr->expr.Name.identifier;
             ann.baseType = typeStr;
-            if (typeStr == "int") { vt = ConstType_int; }
-            else if (typeStr == "float") { vt = ConstType_float; }
-            else if (typeStr == "bool") { vt = ConstType_bool; }
-            else if (typeStr == "string" || typeStr == "str") { vt = ConstType_str; }
-            else if (typeStr == "list") { vt = ConstType_list; }
-            else if (typeStr == "set") { vt = ConstType_set; }
-            else if (typeStr == "dict") { vt = ConstType_dict; }
-            else if (typeStr == "tensor") { vt = ConstType_tensor; }
-            else if (typeStr == "void") { vt = ConstType_void; }
+            if (typeStr == "int") {
+              vt = ConstType_int;
+            } else if (typeStr == "float") {
+              vt = ConstType_float;
+            } else if (typeStr == "bool") {
+              vt = ConstType_bool;
+            } else if (typeStr == "string" || typeStr == "str") {
+              vt = ConstType_str;
+            } else if (typeStr == "list") {
+              vt = ConstType_list;
+            } else if (typeStr == "set") {
+              vt = ConstType_set;
+            } else if (typeStr == "dict") {
+              vt = ConstType_dict;
+            } else if (typeStr == "tensor") {
+              vt = ConstType_tensor;
+            } else if (typeStr == "void") {
+              vt = ConstType_void;
+            }
           } else if (typeExpr->type == ExprType_TypeAnnotated) {
             const auto &annotated = typeExpr->expr.TypeAnnotated;
             if (annotated.baseType != nullptr && annotated.baseType->type == ExprType_Name) {
               const auto &baseStr = *annotated.baseType->expr.Name.identifier;
               ann.baseType = baseStr;
-              if (baseStr == "list") { vt = ConstType_list; }
-              else if (baseStr == "set") { vt = ConstType_set; }
-              else if (baseStr == "dict") { vt = ConstType_dict; }
+              if (baseStr == "list") {
+                vt = ConstType_list;
+              } else if (baseStr == "set") {
+                vt = ConstType_set;
+              } else if (baseStr == "dict") {
+                vt = ConstType_dict;
+              }
               for (size_t i = 0; i < annotated.paramsLen; ++i) {
                 ExprConstPtr param = annotated.params[i];
                 if (param->type == ExprType_Name) {
@@ -2701,15 +2759,15 @@ bool Compiler::CompileTry(StmtConstPtr stmt) {
   std::vector<ssize_t> catchEnterIndices(catchCount, -1);
   ssize_t finallyEnterIndex = -1;
   if (hasFinally) {
-    InstCall fe = {.inst = Inst_TryEnter, .offset = 0, .lineno = tryLineno,
-                   .colStart = stmt->columnStart, .colLen = tryColLen};
+    InstCall fe = {
+      .inst = Inst_TryEnter, .offset = 0, .lineno = tryLineno, .colStart = stmt->columnStart, .colLen = tryColLen};
     finallyEnterIndex = CurrentCode().insts.size();
     AddInstruction(fe);
   }
   for (size_t i = catchCount; i > 0; --i) {
     size_t ci = i - 1;
-    InstCall ce = {.inst = Inst_TryEnter, .offset = 0, .lineno = tryLineno,
-                   .colStart = stmt->columnStart, .colLen = tryColLen};
+    InstCall ce = {
+      .inst = Inst_TryEnter, .offset = 0, .lineno = tryLineno, .colStart = stmt->columnStart, .colLen = tryColLen};
     catchEnterIndices[ci] = CurrentCode().insts.size();
     AddInstruction(ce);
   }
@@ -2721,8 +2779,8 @@ bool Compiler::CompileTry(StmtConstPtr stmt) {
 
   // --- Normal path: pop all catch handlers, inline finally, jump past ---
   for (size_t i = catchCount; i > 0; --i) {
-    AddInstruction({.inst = Inst_TryExit, .offset = 0, .lineno = tryLineno,
-                    .colStart = stmt->columnStart, .colLen = tryColLen});
+    AddInstruction(
+      {.inst = Inst_TryExit, .offset = 0, .lineno = tryLineno, .colStart = stmt->columnStart, .colLen = tryColLen});
   }
   if (hasFinally) {
     for (size_t i = 0; i < tryStmt.finallyLen; ++i) {
@@ -2730,8 +2788,8 @@ bool Compiler::CompileTry(StmtConstPtr stmt) {
     }
   }
   size_t jumpPastAllIdx = CurrentCode().insts.size();
-  AddInstruction({.inst = Inst_Jump, .offset = 0, .lineno = tryLineno,
-                  .colStart = stmt->columnStart, .colLen = tryColLen});
+  AddInstruction(
+    {.inst = Inst_Jump, .offset = 0, .lineno = tryLineno, .colStart = stmt->columnStart, .colLen = tryColLen});
 
   // --- Catch landing pads (innermost first) ---
   std::vector<size_t> catchEndJumps;
@@ -2739,7 +2797,7 @@ bool Compiler::CompileTry(StmtConstPtr stmt) {
   for (size_t ci = 0; ci < catchCount; ++ci) {
     size_t catchPc = CurrentCode().insts.size();
     CurrentCode().insts[catchEnterIndices[ci]].offset =
-        (static_cast<ssize_t>(catchPc) << 32) | (catchVarIndices[ci] & 0xFFFFFFFFLL);
+      (static_cast<ssize_t>(catchPc) << 32) | (catchVarIndices[ci] & 0xFFFFFFFFLL);
 
     bool hasTypeName = (tryStmt.catchTypeNames[ci] != nullptr);
     bool hasVar = (catchVarIndices[ci] != -1);
@@ -2747,26 +2805,33 @@ bool Compiler::CompileTry(StmtConstPtr stmt) {
 
     // Type check: if type doesn't match, jump to re-throw (emitted after this clause)
     if (hasTypeName) {
-      AddInstruction({.inst = Inst_DupTop, .offset = 0, .lineno = tryLineno,
-                      .colStart = stmt->columnStart, .colLen = tryColLen});
+      AddInstruction(
+        {.inst = Inst_DupTop, .offset = 0, .lineno = tryLineno, .colStart = stmt->columnStart, .colLen = tryColLen});
       auto &pool = constantPool(CurrentCodeIndex());
       ssize_t tcIdx = FindConstantIndex(*tryStmt.catchTypeNames[ci]->expr.Name.identifier, ConstType_str);
       if (tcIdx == -1) {
         tcIdx = static_cast<ssize_t>(pool.size());
         pool.emplace_back(Constant{
-            .type = ConstType_str,
-            .value = {.str = importedStringPool_.emplace(*tryStmt.catchTypeNames[ci]->expr.Name.identifier).first->c_str()}});
+          .type = ConstType_str,
+          .value = {.str =
+                      importedStringPool_.emplace(*tryStmt.catchTypeNames[ci]->expr.Name.identifier).first->c_str()}});
       }
-      AddInstruction({.inst = Inst_TypeCheck, .offset = tcIdx, .lineno = tryLineno,
-                      .colStart = stmt->columnStart, .colLen = tryColLen});
+      AddInstruction({.inst = Inst_TypeCheck,
+                      .offset = tcIdx,
+                      .lineno = tryLineno,
+                      .colStart = stmt->columnStart,
+                      .colLen = tryColLen});
       typeCheckJfIdx = static_cast<ssize_t>(CurrentCode().insts.size());
-      AddInstruction({.inst = Inst_JumpFalse, .offset = 0, .lineno = tryLineno,
-                      .colStart = stmt->columnStart, .colLen = tryColLen});
+      AddInstruction(
+        {.inst = Inst_JumpFalse, .offset = 0, .lineno = tryLineno, .colStart = stmt->columnStart, .colLen = tryColLen});
     }
 
     if (hasVar) {
-      AddInstruction({.inst = Inst_StoreLocal, .offset = catchVarIndices[ci], .lineno = tryLineno,
-                      .colStart = stmt->columnStart, .colLen = tryColLen});
+      AddInstruction({.inst = Inst_StoreLocal,
+                      .offset = catchVarIndices[ci],
+                      .lineno = tryLineno,
+                      .colStart = stmt->columnStart,
+                      .colLen = tryColLen});
     }
 
     for (size_t i = 0; i < tryStmt.catchBodyLens[ci]; ++i) {
@@ -2783,18 +2848,18 @@ bool Compiler::CompileTry(StmtConstPtr stmt) {
     // Pop remaining handlers: catch_{ci+1} ... catch_{catchCount-1} + finally
     size_t outerPops = (catchCount - 1 - ci) + (hasFinally ? 1 : 0);
     for (size_t p = 0; p < outerPops; ++p) {
-      AddInstruction({.inst = Inst_TryExit, .offset = 0, .lineno = tryLineno,
-                      .colStart = stmt->columnStart, .colLen = tryColLen});
+      AddInstruction(
+        {.inst = Inst_TryExit, .offset = 0, .lineno = tryLineno, .colStart = stmt->columnStart, .colLen = tryColLen});
     }
     catchEndJumps.push_back(CurrentCode().insts.size());
-    AddInstruction({.inst = Inst_Jump, .offset = 0, .lineno = tryLineno,
-                    .colStart = stmt->columnStart, .colLen = tryColLen});
+    AddInstruction(
+      {.inst = Inst_Jump, .offset = 0, .lineno = tryLineno, .colStart = stmt->columnStart, .colLen = tryColLen});
 
     // Type-check failure re-throw: patch JumpFalse to here
     if (hasTypeName && typeCheckJfIdx != -1) {
       CurrentCode().insts[typeCheckJfIdx].offset = CurrentCode().insts.size();
-      AddInstruction({.inst = Inst_Throw, .offset = -1, .lineno = tryLineno,
-                      .colStart = stmt->columnStart, .colLen = tryColLen});
+      AddInstruction(
+        {.inst = Inst_Throw, .offset = -1, .lineno = tryLineno, .colStart = stmt->columnStart, .colLen = tryColLen});
     }
   }
 
@@ -2802,12 +2867,12 @@ bool Compiler::CompileTry(StmtConstPtr stmt) {
   if (hasFinally) {
     size_t finallyPc = CurrentCode().insts.size();
     CurrentCode().insts[finallyEnterIndex].offset =
-        (static_cast<ssize_t>(finallyPc) << 32) | (static_cast<ssize_t>(-2) & 0xFFFFFFFFLL);
+      (static_cast<ssize_t>(finallyPc) << 32) | (static_cast<ssize_t>(-2) & 0xFFFFFFFFLL);
     for (size_t i = 0; i < tryStmt.finallyLen; ++i) {
       CallStmtHandler(tryStmt.finallyBody[i]);
     }
-    AddInstruction({.inst = Inst_Throw, .offset = -1, .lineno = tryLineno,
-                    .colStart = stmt->columnStart, .colLen = tryColLen});
+    AddInstruction(
+      {.inst = Inst_Throw, .offset = -1, .lineno = tryLineno, .colStart = stmt->columnStart, .colLen = tryColLen});
   }
 
   // Patch all jumps (normal path + catch body ends) to after the try/catch construct

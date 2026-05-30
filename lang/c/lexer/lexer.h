@@ -56,6 +56,8 @@ class Lexer {
   Token GetLiteral();
   Token GetIdentifier();
   Token GetComment();
+  Token GetBlockComment();
+  Token GetTripleQuoteComment();
 
   bool HandleNewLineIndent();
 

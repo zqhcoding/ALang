@@ -31,6 +31,7 @@ PYTHONPATH=build/py:py/python python py/python/check_api.py
 - Do not sort includes (`SortIncludes: false` in .clang-format)
 - **ALL comments must be in English only** - Never use Chinese or other non-English text in code comments
 - Before committing, verify no non-ASCII characters in comments: `git diff --cached | grep "^+" | grep -P '[^\x00-\x7F]'`
+- **All control flow statements (`if`/`else`/`while`/`for`/`elif`) must use braces `{}` even for single-line bodies. Never write `if (cond) stmt;` or `if (cond)\n    stmt;` without braces.**
 
 ## Git Commit Rules
 

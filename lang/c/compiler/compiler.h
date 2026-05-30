@@ -111,9 +111,9 @@ const char *ToStr(CodeType type);
 
 // Full type annotation for parameterized types (list[str], dict[str, int], list[*], etc.)
 struct TypeAnnotation {
-  std::string baseType;                    // "int", "float", "list", "set", "dict", "str", "bool", "tensor", "void"
-  std::vector<std::string> paramTypes;     // Element type names: ["str"], ["str", "int"], ["*"] for wildcard
-  bool wildcard{false};                    // true if list[*]
+  std::string baseType;                 // "int", "float", "list", "set", "dict", "str", "bool", "tensor", "void"
+  std::vector<std::string> paramTypes;  // Element type names: ["str"], ["str", "int"], ["*"] for wildcard
+  bool wildcard{false};                 // true if list[*]
 };
 
 struct Code {

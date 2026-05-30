@@ -262,8 +262,7 @@ static inline bool Match(TokenConstPtr token) {
   if (token == nullptr) {
     return false;
   }
-  if (token->type == TokenType_Keyword || token->type == TokenType_Identifier || token->type == TokenType_Literal ||
-      token->type == TokenType_Comment) {
+  if (token->type == TokenType_Keyword || token->type == TokenType_Identifier || token->type == TokenType_Literal) {
     return true;
   }
   return false;
@@ -493,7 +492,7 @@ static inline ExprPtr MakeSubscriptExpr(ExprConstPtr entity, ExprConstPtr index,
 }
 
 static inline ExprPtr MakeSliceExpr(ExprConstPtr entity, ExprConstPtr start, ExprConstPtr end, ExprConstPtr step,
-                                     int bracketCol = 0) {
+                                    int bracketCol = 0) {
   ExprPtr expr = NewExpr();
   expr->type = ExprType_Slice;
   expr->expr.Slice.entity = entity;
@@ -509,7 +508,7 @@ static inline ExprPtr MakeSliceExpr(ExprConstPtr entity, ExprConstPtr start, Exp
 }
 
 static inline ExprPtr MakeTypeAnnotatedExpr(ExprConstPtr baseType, ExprConstPtr *params, size_t paramsLen,
-                                             int bracketCol = 0) {
+                                            int bracketCol = 0) {
   ExprPtr expr = NewExpr();
   expr->type = ExprType_TypeAnnotated;
   expr->expr.TypeAnnotated.baseType = baseType;

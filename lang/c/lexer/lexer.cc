@@ -268,8 +268,10 @@ const Token Lexer::TokenInLine() {
 
   Token token = GetComment();
   if (token.type != TokenType_End) {
-    assert(token.len == token.name.size());
-    column_ += token.len;
+    if (token.lineStart == token.lineEnd) {  // Not multiple lines.
+      assert(token.len == token.name.size());
+      column_ += token.len;
+    }
     return token;
   }
   token = GetOperator();
@@ -296,11 +298,11 @@ const Token Lexer::TokenInLine() {
       assert(token.len >= token.name.size());
       column_ += token.len;
       if (token.data.lt == LiteralId_str) {
-        column_ += 2;  // Swallow two ' or " for string literal.
+        column_ += 2;          // Swallow two ' or " for string literal.
         token.columnEnd += 2;  // Include closing quote in span
       }
       if (token.data.lt == LiteralId_fstr) {
-        column_ += 3;  // Swallow prefix (% or f) and two ' or " for f-string literal.
+        column_ += 3;          // Swallow prefix (% or f) and two ' or " for f-string literal.
         token.columnEnd += 3;  // Include prefix and closing quote in span
       }
     }
@@ -436,6 +438,103 @@ Token Lexer::GetLiteral() {
   return tok;
 }
 
+Token Lexer::GetBlockComment() {
+  const char *start = line_.c_str() + column_;
+  size_t remaining = line_.length() - column_;
+
+  if (remaining < 2 || start[0] != '/' || start[1] != '*') return Token{.type = TokenType_End};
+
+  Token tok{.type = TokenType_Comment};
+  tok.start = start;
+  tok.lineStart = lineno_;
+  tok.columnStart = column_;
+
+  // Check for */ on current line
+  const char *end = strstr(start + 2, "*/");
+  if (end != nullptr) {
+    tok.len = end - start + 2;
+    tok.name.assign(start, tok.len);
+    tok.lineEnd = lineno_;
+    tok.columnEnd = column_ + tok.len;
+    return tok;
+  }
+
+  // Multi-line: consume everything until */
+  tok.name.assign(start, remaining);
+  for (EVER) {
+    if (eof_) {
+      ReportError(filename_, tok.lineStart, tok.columnStart, "unexpected end of file during scanning block comment.");
+      exit(EXIT_FAILURE);
+    }
+    ReadLine();
+    end = strstr(line_.c_str(), "*/");
+    if (end != nullptr) {
+      size_t endPos = end - line_.c_str() + 2;
+      tok.name.append(line_.c_str(), endPos);
+      tok.len = 0;
+      tok.lineEnd = lineno_;
+      tok.columnEnd = endPos;
+      column_ = endPos;
+      return tok;
+    }
+    tok.name.append(1, '\n');
+    tok.name.append(line_.c_str());
+  }
+}
+
+Token Lexer::GetTripleQuoteComment() {
+  const char *start = line_.c_str() + column_;
+  size_t remaining = line_.length() - column_;
+
+  if (remaining < 3) return Token{.type = TokenType_End};
+
+  char quote = start[0];
+  if (quote != '\'' && quote != '"') return Token{.type = TokenType_End};
+  if (start[1] != quote || start[2] != quote) return Token{.type = TokenType_End};
+
+  Token tok{.type = TokenType_Comment};
+  tok.start = start;
+  tok.lineStart = lineno_;
+  tok.columnStart = column_;
+
+  // Build closing sequence: """ or '''
+  std::string closeSeq;
+  closeSeq.append(3, quote);
+
+  // Check for closing on same line (after opening)
+  const char *end = strstr(start + 3, closeSeq.c_str());
+  if (end != nullptr) {
+    tok.len = end - start + 3;
+    tok.name.assign(start, tok.len);
+    tok.lineEnd = lineno_;
+    tok.columnEnd = column_ + tok.len;
+    return tok;
+  }
+
+  // Multi-line: consume everything until closing sequence
+  tok.name.assign(start, remaining);
+  for (EVER) {
+    if (eof_) {
+      ReportError(filename_, tok.lineStart, tok.columnStart,
+                  "unexpected end of file during scanning triple-quote comment.");
+      exit(EXIT_FAILURE);
+    }
+    ReadLine();
+    end = strstr(line_.c_str(), closeSeq.c_str());
+    if (end != nullptr) {
+      size_t endPos = end - line_.c_str() + 3;
+      tok.name.append(line_.c_str(), endPos);
+      tok.len = 0;
+      tok.lineEnd = lineno_;
+      tok.columnEnd = endPos;
+      column_ = endPos;
+      return tok;
+    }
+    tok.name.append(1, '\n');
+    tok.name.append(line_.c_str());
+  }
+}
+
 Token Lexer::GetIdentifier() {
   Token tok = FindIdentifier(line_.c_str() + column_);
   SetLineInfo(&tok);
@@ -443,8 +542,22 @@ Token Lexer::GetIdentifier() {
 }
 
 Token Lexer::GetComment() {
+  // Try line comments (#, //)
   Token tok = FindComment(line_.c_str() + column_, line_.length() - column_);
-  SetLineInfo(&tok);
+  if (tok.type != TokenType_End) {
+    SetLineInfo(&tok);
+    return tok;
+  }
+  // Try /* block comment
+  tok = GetBlockComment();
+  if (tok.type != TokenType_End) {
+    return tok;
+  }
+  // Try ''' / """ block comment
+  tok = GetTripleQuoteComment();
+  if (tok.type != TokenType_End) {
+    return tok;
+  }
   return tok;
 }
 

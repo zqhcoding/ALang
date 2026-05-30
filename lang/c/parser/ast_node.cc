@@ -52,7 +52,8 @@ void ClearExprListMemory(ExprPtr expr) {
     expr->expr.Set.values = nullptr;
     expr->expr.Set.len = 0;
   }
-  if (expr->type == ExprType_TypeAnnotated && expr->expr.TypeAnnotated.paramsLen != 0 && expr->expr.TypeAnnotated.params != nullptr) {
+  if (expr->type == ExprType_TypeAnnotated && expr->expr.TypeAnnotated.paramsLen != 0 &&
+      expr->expr.TypeAnnotated.params != nullptr) {
     free(expr->expr.TypeAnnotated.params);
     expr->expr.TypeAnnotated.params = nullptr;
     expr->expr.TypeAnnotated.paramsLen = 0;
