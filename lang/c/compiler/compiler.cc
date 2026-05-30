@@ -2642,7 +2642,7 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
     compilingModulePath_.push_back(moduleName);
 
     // Compile the imported module with importModule=true to prevent pool clearing
-    Compiler moduleCompiler(moduleFile, false, false, true, false);  // Nested import doesn't use cache
+    Compiler moduleCompiler(moduleFile, false, false, true, true);
     moduleCompiler.Compile();
 
     // Remove from compiling set after compilation completes
