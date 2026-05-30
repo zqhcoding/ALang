@@ -873,6 +873,12 @@ void BytecodeCache::SerializeCode(std::ostream &out, const Code &code, const std
 
   // Method table hash map - use varint
   SerializeHashMapSize(out, code.methodTable, stringPool, stringIndex);
+
+  // Free variable names - use varint for size and refs
+  WriteVarintU32(out, static_cast<uint32_t>(code.freeVarNames.size()));
+  for (const auto &freeVar : code.freeVarNames) {
+    WriteVarintU32(out, GetStringIndex(stringIndex, freeVar));
+  }
 }
 
 void BytecodeCache::SerializeConstant(std::ostream &out, const Constant &cons,
@@ -1032,6 +1038,14 @@ Code BytecodeCache::DeserializeCode(std::istream &in, const std::vector<std::str
 
   // Method table - use varint
   code.methodTable = DeserializeHashMapSize(in, stringPool);
+
+  // Free variable names - use varint
+  uint32_t freeVarCount = ReadVarintU32(in);
+  code.freeVarNames.resize(freeVarCount);
+  for (uint32_t i = 0; i < freeVarCount; ++i) {
+    uint32_t ref = ReadVarintU32(in);
+    code.freeVarNames[i] = stringPool[ref];
+  }
 
   return code;
 }

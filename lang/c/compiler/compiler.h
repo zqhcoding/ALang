@@ -134,6 +134,7 @@ struct Code {
   size_t parentClassCodeIndex = 0;                       // For class methods: the class code index they belong to
   // Pre-computed method table: methodName -> codeIndex (includes inherited methods via MRO)
   std::unordered_map<std::string, size_t> methodTable;
+  std::vector<std::string> freeVarNames;  // Free variables captured from enclosing scopes
 };
 typedef Code *CodePtr;
 
@@ -333,8 +334,11 @@ class Compiler {
   std::set<std::string> importedStringPool_;
 
   // Track symbols loaded from outer scopes (closure variables)
+  // Per-scope vector: each nested scope has its own set, indexed like codeStack_
   // These should use Inst_LoadName instead of Inst_LoadLocal
-  std::set<std::string> outerScopeSymbols_;
+  std::vector<std::set<std::string>> outerScopeSymbolVec_;
+  std::set<std::string> &CurrentOuterScopeSymbols() { return outerScopeSymbolVec_.back(); }
+  void PropagateFreeVar(const std::string &name, int foundDepth);
 
   // Map function names to their code indices for cross-function CallDirect optimization
   std::unordered_map<std::string, size_t> funcNameToCodeIndex_;

@@ -458,7 +458,7 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
     // First try local symbol pool (current scope)
     // But exclude symbols from outer scopes that were added for closure access
     auto localIndex = FindSymbolIndex(targetName);
-    if (localIndex != -1 && outerScopeSymbols_.find(targetName) == outerScopeSymbols_.end()) {
+    if (localIndex != -1 && CurrentOuterScopeSymbols().find(targetName) == CurrentOuterScopeSymbols().end()) {
       // In eval module-level code, preexisting globals use StoreGlobal.
       if (evalMode_ && CurrentCode().type == CodeModule && preexistingSyms_.count(targetName)) {
         InstCall call = {.inst = Inst_StoreGlobal,
@@ -517,7 +517,8 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
 
     if (scopeIndex != -1 && depth > 0) {
       // Found in parent scope - use Inst_StoreName for closure
-      outerScopeSymbols_.insert(targetName);  // Mark as outer scope symbol
+      CurrentOuterScopeSymbols().insert(targetName);  // Mark as outer scope symbol
+      PropagateFreeVar(targetName, depth);
 
       // Add to current symbol pool if not already present
       auto existingIndex = FindSymbolIndex(targetName);
@@ -874,7 +875,7 @@ bool Compiler::CompileReturn(StmtConstPtr stmt) {
     if (returnVal->type == ExprType_Name) {
       const auto &name = *returnVal->expr.Name.identifier;
       const auto localIndex = FindSymbolIndex(name);
-      if (localIndex != -1 && outerScopeSymbols_.find(name) == outerScopeSymbols_.end()) {
+      if (localIndex != -1 && CurrentOuterScopeSymbols().find(name) == CurrentOuterScopeSymbols().end()) {
         int retColLen = returnVal->columnEnd - returnVal->columnStart;
         if (retColLen < 1) {
           retColLen = 1;
@@ -1084,6 +1085,7 @@ bool Compiler::CompileFunction(StmtConstPtr stmt) {
     Code code{.type = CodeFunction, .name = funcName};
     // Push the function.
     codeStack_.emplace(codes_.size());
+    outerScopeSymbolVec_.emplace_back(std::set<std::string>());
     codes_.emplace_back(std::move(code));
     if (!isNestedFunction) {
       funcNameToCodeIndex_[funcName] = codes_.size() - 1;
@@ -1205,8 +1207,11 @@ bool Compiler::CompileFunction(StmtConstPtr stmt) {
   }
 
   if (!singleFunctionMode_) {
+    // Snapshot free variables for this function
+    auto &funcOuterSyms = CurrentOuterScopeSymbols();
+    codes_[codeStack_.top()].freeVarNames.assign(funcOuterSyms.begin(), funcOuterSyms.end());
+    outerScopeSymbolVec_.pop_back();
     codeStack_.pop();
-    outerScopeSymbols_.clear();  // Clear for next code unit
     // Store the function with name.
     // For nested functions: StoreLocal (to parent scope)
     // For top-level functions: StoreGlobal (to module scope)
@@ -1312,6 +1317,7 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
   }
 
   codeStack_.emplace(codes_.size());
+  outerScopeSymbolVec_.emplace_back(std::set<std::string>());
   codes_.emplace_back(std::move(classCode));
 
   // Process class body - methods and attributes
@@ -1698,7 +1704,10 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
     }
   }
 
-  outerScopeSymbols_.clear();  // Clear for next code unit
+  // Snapshot free variables for this class
+  auto &classOuterSyms = CurrentOuterScopeSymbols();
+  codes_[classCodeIndex].freeVarNames.assign(classOuterSyms.begin(), classOuterSyms.end());
+  outerScopeSymbolVec_.pop_back();
 
   LOG_OUT << "Class " << className << " compiled: " << classAttrs.size() << " attributes";
 
@@ -3184,7 +3193,8 @@ bool Compiler::CompileAttribute(ExprConstPtr expr) {
         int depth;
         auto scopeChainIndex = FindSymbolInScopeChain(entityName, foundCodeIndex, depth);
         if (scopeChainIndex != -1 && depth > 0) {
-          outerScopeSymbols_.insert(entityName);
+          CurrentOuterScopeSymbols().insert(entityName);
+          PropagateFreeVar(entityName, depth);
           auto existingIndex = FindSymbolIndex(entityName);
           ssize_t nameIndex;
           if (existingIndex != -1) {
@@ -3730,7 +3740,8 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
           auto scopeChainIndex = FindSymbolInScopeChain(entityName, foundCodeIndex, depth);
           if (scopeChainIndex != -1 && depth > 0) {
             // Found in parent scope - use Inst_LoadName
-            outerScopeSymbols_.insert(entityName);
+            CurrentOuterScopeSymbols().insert(entityName);
+            PropagateFreeVar(entityName, depth);
             auto existingIndex = FindSymbolIndex(entityName);
             ssize_t nameIndex;
             if (existingIndex != -1) {
@@ -4003,7 +4014,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
 
       if (globalIndex != -1) {
         classSymbolIndex = globalIndex;
-      } else if (localIndex != -1 && outerScopeSymbols_.find(funcName) == outerScopeSymbols_.end()) {
+      } else if (localIndex != -1 && CurrentOuterScopeSymbols().find(funcName) == CurrentOuterScopeSymbols().end()) {
         // Use local only if NOT from outer scope (avoid using LoadLocal for closure symbols)
         classSymbolIndex = localIndex;
       } else if (scopeChainIndex != -1 && depth > 0) {
@@ -4017,7 +4028,8 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
         } else {
           classSymbolIndex = existingIndex;
         }
-        outerScopeSymbols_.insert(funcName);
+        CurrentOuterScopeSymbols().insert(funcName);
+        PropagateFreeVar(funcName, depth);
       }
 
       if (classSymbolIndex == -1) {
@@ -4321,7 +4333,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
 
     // Not a class or alias - check local and global function calls
     // But skip symbols that were added for outer scope access (they're not local vars)
-    if (localIndex != -1 && outerScopeSymbols_.find(funcName) == outerScopeSymbols_.end()) {
+    if (localIndex != -1 && CurrentOuterScopeSymbols().find(funcName) == CurrentOuterScopeSymbols().end()) {
       // In eval module-level code, preexisting globals use LoadGlobal so the
       // function slot is read from enclosing module's GlobalVars, not eval-local.
       int callColLen = expr->columnEnd - expr->columnStart;
@@ -4399,7 +4411,8 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
       return true;
     } else if (scopeChainIndex != -1 && depth > 0) {
       // Found in parent scope (e.g., function imported in outer function scope)
-      outerScopeSymbols_.insert(funcName);
+      CurrentOuterScopeSymbols().insert(funcName);
+      PropagateFreeVar(funcName, depth);
       auto existingIndex = FindSymbolIndex(funcName);
       ssize_t nameIndex;
       if (existingIndex != -1) {
@@ -4511,7 +4524,7 @@ bool Compiler::CompileName(ExprConstPtr expr) {
   // First try local symbol pool (current scope)
   // But exclude symbols from outer scopes that were added for closure access
   auto localIndex = FindSymbolIndex(name);
-  if (localIndex != -1 && outerScopeSymbols_.find(name) == outerScopeSymbols_.end()) {
+  if (localIndex != -1 && CurrentOuterScopeSymbols().find(name) == CurrentOuterScopeSymbols().end()) {
     // In eval module-level code, preexisting globals use LoadGlobal so the
     // value is read from the enclosing module's GlobalVars, not eval-local.
     if (evalMode_ && CurrentCode().type == CodeModule && preexistingSyms_.count(name)) {
@@ -4542,7 +4555,8 @@ bool Compiler::CompileName(ExprConstPtr expr) {
   if (scopeIndex != -1 && depth > 0) {
     // Found in parent scope - use Inst_LoadName
     // Runtime will resolve via closure/frame chain
-    outerScopeSymbols_.insert(name);  // Mark as outer scope symbol
+    CurrentOuterScopeSymbols().insert(name);  // Mark as outer scope symbol
+    PropagateFreeVar(name, depth);
 
     // Only add to symbol pool if not already present
     auto existingIndex = FindSymbolIndex(name);
@@ -4700,6 +4714,29 @@ ssize_t Compiler::FindSymbolInScopeChain(const std::string &name, size_t &foundC
   return -1;  // Not found
 }
 
+// Propagate a free variable name to all intermediate enclosing scopes.
+// When an inner function references a variable from an outer scope at foundDepth > 0,
+// all intermediate scopes (between the defining scope and the current scope) must also
+// capture that variable so it can be passed down through the closure chain.
+// outerScopeSymbolVec_ is indexed like scope depth: [0]=module, [1]=first function, etc.
+void Compiler::PropagateFreeVar(const std::string &name, int foundDepth) {
+  // foundDepth: the scope depth where the variable was actually defined
+  //   depth 0 = module scope (outermost) — no propagation needed for module vars (LoadGlobal)
+  //   depth 1 = first enclosing function/class scope
+  // We need to add this name to all scopes from foundDepth+1 to current scope (last entry),
+  // so each intermediate scope captures and passes the variable down.
+  if (foundDepth <= 0) {
+    return;  // Module-level variable, accessed via LoadGlobal — no closure propagation needed
+  }
+  // Add name to all outerScopeSymbolVec_ entries from foundDepth (the scope just above where
+  // the var is defined) to current scope (outerScopeSymbolVec_.size()-1).
+  // Note: foundDepth indexes the scope chain from outermost(0) to innermost(N-1).
+  // outerScopeSymbolVec_ has the same indexing.
+  for (size_t d = static_cast<size_t>(foundDepth); d < outerScopeSymbolVec_.size(); ++d) {
+    outerScopeSymbolVec_[d].insert(name);
+  }
+}
+
 // Return -1 if not found.
 ssize_t Compiler::FindConstantIndex(const std::string &str, int kind) {
   auto &currentConstantPool = constantPool(CurrentCodeIndex());
@@ -4752,6 +4789,7 @@ ssize_t Compiler::FindConstantIndex(const std::string &str, int kind) {
 void Compiler::Init() {
   InitCompileHandlers();
   codeStack_.emplace(codes_.size());
+  outerScopeSymbolVec_.emplace_back(std::set<std::string>());
   if (singleFunctionMode_) {
     if (forceGraphMode_) {
       codes_.emplace_back(Code{.type = CodeGraph, .name = "@single/"});  // Preset module code.

@@ -1326,7 +1326,6 @@ bool VM::CallCode(size_t codeIndex, size_t argsSize, Object *moduleObject, Objec
   if (closure != nullptr) {
     frame_->names = closure->attrs;
   }
-
   auto paramsSize = callCode.argNames.size();
   if (argsSize > paramsSize) {
     std::stringstream ss;
@@ -1855,23 +1854,38 @@ void VM::InstDefineFunc(ssize_t offset) {
   funcSlot.value.offset = offset;
   funcSlot.ext.funcExt_.module_ = frame_->moduleObject;
   funcSlot.ext.funcExt_.closure_ = nullptr;
-  if (frame_->type != CodeModule) {
-    // Create closure with references to parent frame variables (not copies)
+
+  if (!func.freeVarNames.empty() && frame_->type != CodeModule) {
+    // Create closure with references to only the free variables this function uses
     Object *closure = objectPool_.NewObject("@closure", frame_->code);
-    const auto &symbols = LocalSyms();
-    for (size_t i = 0; i < symbols.size() && i < LocalVars().size(); ++i) {
-      if (LocalVars()[i].type != SlotInvalid && LocalVars()[i].type != SlotEnd) {
-        // Store reference to original variable instead of copying value
-        Slot refSlot{.type = SlotRefName};
-        refSlot.value.addr = &LocalVars()[i];  // Pointer to original slot
-        closure->attrs[symbols[i]] = refSlot;
+
+    for (const auto &freeVarName : func.freeVarNames) {
+      // Try vars array first (indexed by symbol pool position)
+      auto symIdxIter = frame_->symbolIndex.find(freeVarName);
+      if (symIdxIter != frame_->symbolIndex.end()) {
+        auto index = static_cast<size_t>(symIdxIter->second);
+        if (index < LocalVars().size() && LocalVars()[index].type != SlotInvalid && LocalVars()[index].type != SlotEnd) {
+          Slot refSlot{.type = SlotRefName};
+          refSlot.value.addr = &LocalVars()[index];
+          closure->attrs[freeVarName] = refSlot;
+          continue;
+        }
       }
-    }
-    for (auto &nameSlot : names()) {
-      // Store reference to dynamic variable (use non-const reference)
-      Slot refSlot{.type = SlotRefName};
-      refSlot.value.addr = &nameSlot.second;  // Pointer to original slot
-      closure->attrs[nameSlot.first] = refSlot;
+      // Try names hashmap (dynamic variables from outer closures)
+      auto nameIter = names().find(freeVarName);
+      if (nameIter != names().end()) {
+        Slot refSlot{.type = SlotRefName};
+        refSlot.value.addr = &nameIter->second;
+        closure->attrs[freeVarName] = refSlot;
+        continue;
+      }
+      // Not found in current frame - search parent frames (for transitive free vars)
+      Slot *foundSlot = FindLoadedName(freeVarName);
+      if (foundSlot != nullptr) {
+        Slot refSlot{.type = SlotRefName};
+        refSlot.value.addr = foundSlot;
+        closure->attrs[freeVarName] = refSlot;
+      }
     }
     funcSlot.ext.funcExt_.closure_ = closure;
   }

@@ -83,6 +83,7 @@ constexpr size_t kHashSize = 16;
  * │     parentClassCodeIndex: uint32    │
  * │     methodTable: [(string_ref,      │
  * │                    uint32)]         │
+ * │     freeVarNames: [string_refs]     │
  * └─────────────────────────────────────┘
  *
  * Notes:
