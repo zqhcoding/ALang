@@ -2,10 +2,26 @@
 
 ## 概述
 
-A-Lang 是一种编程语言，具有独特的语法特性：
-- 方括号 `[ ]` 用于定义数组和索引访问
-- 圆括号 `( )` 用于表达式分组，函数调用和类(模块)初始化
-- 花括号 `{ }` 用于定义代码块，字典/集合字面量，格式化字符串和模块初始化
+A-Lang 是一门**字节码解释型**编程语言，支持函数式和面向对象编程范式。
+
+### 核心设计
+- **类 C 风格块语法**：使用 `{ }` 定义代码块，空格/tab用于分隔，分号不用于语句分隔，缩进无语法作用
+- **可选类型系统**：支持类型注解 `a : int = 5`、类型推断、参数化类型 `list[str]`、编译时类型验证
+- **多范式**：函数（`function`）、类（`class`，含多重继承）、模块（`import`）
+
+### 主要特性
+- **内置数据结构**：数组 `[1, 2, 3]`、字典 `{"a": 1}`、集合 `{1, 2, 3}`、字符串（含切片 `s[1:5:2]` 和方法链）
+- **异常处理**：`try`/`catch e`/`finally`/`throw`，支持类型匹配和多 catch 块
+- **控制流**：`if`/`else`、`while`、`for x : arr`、`for x : ~arr` 迭代，支持 `break`/`continue`，条件块不使用括号
+
+### 语法速览
+```
+# 方括号 [ ] → 数组字面量和下标访问
+# 圆括号 ( ) → 表达式分组、函数调用、类初始化、模块初始化
+# 花括号 { } → 代码块、字典/集合字面量、格式化字符串插值、模块初始化
+#
+# <: 输出 | >:input 输入 | %"text {x}" 格式化字符串
+```
 
 ---
 
@@ -60,6 +76,26 @@ val1 = 1  # hash style
 val2 = 2  // double slash style
 ```
 
+### 1.4 字符串注释
+
+未赋值的字符串字面量（`"..."` 或 `'...'`）作为独立的表达式语句时，编译后结果被丢弃，效果等同于注释：
+
+```al
+"TODO: refactor"
+'this is also a comment'
+```
+
+利用字符串跨行支持，也可以实现多行注释：
+
+```al
+"
+多行注释
+不会被执行
+"
+```
+
+三引号 `'''...'''` / `"""..."""` 是此机制的延伸（详见 16.1.7 / 16.1.8），在内容前后各多一个空字符串，适合跳过整段代码。
+
 ---
 
 ## 2. 字面量
@@ -100,7 +136,7 @@ multi_word = "the quick brown fox"
 
 ### 2.4 格式化字符串
 
-格式化字符串支持变量和表达式插值，使用 `%"..."` 语法（也支持 `f"..."` 兼容旧代码），插值表达式使用 `{}` 包围。
+格式化字符串支持变量和表达式插值，使用 `%"..."` 语法（也支持 `f"..."` 兼容代码），插值表达式使用 `{}` 包围。
 
 **基本变量插值：**
 ```al
@@ -597,15 +633,14 @@ sum = 10 + 20
 a = -sum        # a = -30
 ```
 
-**注意：** `(expr)` 在 A-Lang 中是单元素数组，不是表达式分组。如需对复杂表达式应用一元运算符，先赋值给变量：
+**注意：** A-Lang 中 `(expr)` 是表达式分组（与 `[expr]` 单元素数组区分），因此可以直接对括号内的表达式应用一元运算符：
 
 ```al
-# 错误方式（这是单元素数组）:
-result = -(10 + 20)  # 这不是表达式分组！
+# 正确方式（表达式分组）:
+result = -(10 + 20)  # result = -30
 
-# 正确方式:
-sum = 10 + 20
-result = -sum       # result = -30
+# 复杂表达式:
+result2 = -((10 + 20) * 2)  # result2 = -60
 ```
 
 ### 4.7 I/O 运算符
@@ -3471,13 +3506,13 @@ import module_test_b as mod2
 import module_name.symbol_name
 ```
 
-#### 12.1.5 导入符号别名
+#### 12.1.7 导入符号别名
 
 ```al
 import module_name.symbol_name as alias
 ```
 
-#### 12.1.7 在函数中导入
+#### 12.1.8 在函数中导入
 
 ```al
 function use_import() {
@@ -3995,19 +4030,23 @@ function foo() {
 
 ---
 
-## 18. 未实现特性
+## 18. 其他特性
 
-以下特性已在语言定义中预留，但尚未实现：
+以下特性包括已实现但未在前文单独章节涵盖的特性，以及语言定义中已预留但尚未实现的特性。
 
-### 18.1 异常处理（部分已实现）
+### 18.1 异常处理
 
-已实现功能：
+异常处理使用 `try`/`catch`/`finally`/`throw` 关键字。
+
+#### 18.1.1 try/catch
+
+基本语法（catch 变量无括号包裹）：
 
 ```al
 # 基本 try/catch
 try {
   risky_operation()
-} catch (e) {
+} catch e {
   <: e
 }
 
@@ -4018,6 +4057,17 @@ try {
   <: "caught"
 }
 
+# 类型特定的 catch
+try {
+  throw "string error"
+} catch e : str {
+  <: "caught string"
+} catch e : int {
+  <: "caught int"
+} catch e {
+  <: "fallback"
+}
+
 # throw 任意值
 throw "message"
 throw 404
@@ -4026,18 +4076,56 @@ throw %"invalid value: {x}"
 # 捕获运行时错误（类型不匹配、除零等）
 try {
   x = 10 / 0
-} catch (e) {
+} catch e {
   <: e
 }
 ```
 
-未实现功能：
-- `finally { }` 块
-- 裸 `throw`（重新抛出当前异常）
-- 类型特定的 catch：`catch (TypeError) { }`
-- 多个 catch 块：`catch (A) { } catch (B) { }`
+#### 18.1.2 try/finally
 
-### 18.1.1 Void 类型
+```al
+# finally 块（无论是否异常都执行）
+try {
+  x = risky()
+} finally {
+  <: "cleanup"
+}
+
+# try/catch/finally 组合
+try {
+  throw "error"
+} catch e {
+  <: "handled"
+} finally {
+  <: "always runs"
+}
+```
+
+#### 18.1.3 throw 重抛
+
+在 catch 块内部使用裸 `throw` 重新抛出当前异常：
+
+```al
+try {
+  try {
+    throw "deep"
+  } catch e {
+    throw  # 重抛当前异常
+  }
+} catch e {
+  <: "caught outer"
+}
+```
+
+#### 18.1.4 Exception 类型
+
+运行时错误（除零、类型不匹配、未定义变量等）均可被捕获（从 `exit(EXIT_FAILURE)` 改为 `throw RuntimeError`）。
+
+无匹配的 catch 处理器时，打印错误信息（带 `^~~~` 跨度标记）并退出。
+
+### 18.2 Void 类型
+
+Void 是 A-Lang 中的特殊类型，表示"无值"或"未找到"。
 
 ```al
 x = void           # void 字面值
@@ -4058,20 +4146,105 @@ function foo() : void { }  # 可以返回任意类型
 d.get("missing") == void   # true
 ```
 
-### 18.2 三元运算符
+### 18.3 type() 内置函数
+
+`type(x)` 返回一个类型描述符（`SlotTypeType`），用于运行时类型检查：
+
+```al
+t = type(42)
+<: t.name          # "int"
+
+<: type("hello").name  # "str"
+<: type([1,2,3]).name  # "list"
+<: type({1,2,3}).name  # "set"
+<: type({"a":1}).name  # "dict"
+<: type(true).name     # "bool"
+
+# 类型比较
+if type(x) == type(42) {
+  <: "x is an int"
+}
+```
+
+### 18.4 参数化类型注解
+
+支持 `list[T]`、`list[*]`、`dict[K,V]` 等参数化类型注解形式：
+
+```al
+a : list[str] = ["hello", "world"]
+b : list[*] = [1, "hello", true]     # * 表示通配符（接受任意类型）
+c : list[bool, str, int] = [true, "hi", 42]
+d : list[dict] = [{"k": 1}]          # 嵌套类型
+
+e : dict = {"k": 1}                  # 无参数时仅检查基础类型
+
+function foo() : list[str] { return ["a", "b"] }
+```
+
+### 18.5 编译时类型推断与验证
+
+编译器在编译时验证类型注解与表达式是否匹配：
+
+```al
+x : int = 5          # OK
+# x : int = "hello"  # COMPILE ERROR: expected 'int' but inferred 'str'
+# x : list[str] = [1, 2, 3]  # COMPILE ERROR: expected 'list[str]' but inferred 'list[int, int, int]'
+x : list[*] = [1, "hello"]   # OK（通配符接受任意类型）
+x : void = 5         # OK（void 注解无约束）
+```
+
+类型推断规则：
+- 字面量：`5` → int, `3.14` → float, `true` → bool, `"hi"` → str
+- 列表：`[1, 2, 3]` → `list[int]`, `[1, "a"]` → `list[*]`（混合类型）
+- 字典：`{"k": 1}` → `dict`
+- 集合：`{1, 2, 3}` → `set`
+
+### 18.6 内置函数
+
+A-Lang 提供以下内置函数：
+
+```al
+# print() - 输出到标准输出（等同于 <:）
+print("hello")       # 输出 hello
+print("a", "b")      # 输出最后一个参数
+
+# assert() - 运行时断言
+assert(true)         # 通过
+# assert(false)      # 运行时错误
+
+# eval() - 动态编译并执行代码字符串
+code = "1 + 2"
+result = eval(code)  # 3
+
+# readline() - 从标准输入读取一行
+line = readline()
+
+# type() - 获取类型描述符
+<: type(42).name     # "int"
+```
+
+### 18.7 其他内置特性
+
+**~ 运算符（列表反转）：**
+```al
+arr = [1, 2, 3]
+result = ~arr        # [3, 2, 1]（等同于 arr.reverse()，但返回新数组）
+```
+
+### 18.8 三元运算符
 
 ```al
 result = condition ? value1 : value2
 ```
 
-### 18.3 位运算符
+### 18.9 位运算符
 
 ```al
 left_shift = a << b
 right_shift = a >> b
 ```
 
-### 18.4 静态/内联/常量修饰符
+### 18.10 静态/内联/常量修饰符
 
 ```al
 static function helper() { }
@@ -4079,7 +4252,7 @@ inline function fast() { }
 const MAX_VALUE = 100
 ```
 
-### 18.5 生成器
+### 18.11 生成器
 
 ```al
 function generate() {
@@ -4087,7 +4260,7 @@ function generate() {
 }
 ```
 
-### 18.6 标签和跳转
+### 18.12 标签和跳转
 
 ```al
 label:
@@ -4260,8 +4433,8 @@ rm -f lang/**/*.alc
 ## 21. 版本信息
 
 - **语言版本**: 1.0
-- **文档日期**: 2026-05-20
-- **实现状态**: 核心特性已实现，部分高级特性待开发
+- **文档最后更新**: 2026-05-30
+- **实现状态**: 核心特性已实现，部分高级特性待开发。完整的已实现特性列表见 Sections 1-17；待实现特性见 Section 18.8~18.12。
 
 ---
 

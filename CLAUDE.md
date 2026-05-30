@@ -296,7 +296,7 @@ Key syntax features:
 - `lang/c/vm/vm.cc` - Replaced all exit(EXIT_FAILURE) with throw RuntimeError
 
 **Supported:**
-- `try { risky() } catch (e) { handle(e) }` — basic try/catch
+- `try { risky() } catch e { handle(e) }` — basic try/catch (no parentheses around variable)
 - `try { risky() } catch { cleanup() }` — bare catch (no variable)
 - `throw "message"` — throw string value
 - `throw 42` — throw any value (int, float, bool, string, object)
@@ -305,14 +305,17 @@ Key syntax features:
 - Exception propagates through function calls
 - No handler found: prints error with ^~~~ span and exits (preserves previous behavior)
 
-**Not yet supported:**
-- `finally { }` — finally block
-- `throw` (bare re-throw)
-- Type-specific catch: `catch (TypeError) { }`
-- Multiple catch blocks: `catch (A) { } catch (B) { }`
-- finally-with-return edge case
+**Additionally supported:**
+- `try { } catch e : type { }` — type-specific catch (e.g., `catch e : str { }`)
+- Multiple catch blocks with type matching and fallback
+- `finally { }` — finally block (with or without catch)
+- `throw` — bare re-throw (within catch block, re-throws current exception)
+- `try { } catch e : type { } finally { }` — full combination
 
-### Known Test Failures (23 expected failures)
+**Not yet supported:**
+- finally-with-return edge case (return in try/finally while exception is active)
+
+### Known Test Failures (26 expected failures)
 
 **Unimplemented features:**
 1. **Module circular imports** - `test_circular_chain.al`, `test_import_circular.al`
