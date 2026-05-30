@@ -171,9 +171,15 @@ std::string CEmitter::InferType(ExprConstPtr expr) {
 
           // Array get method returns element type
           if (attr == "get") {
-            if (entityType == "alang_int_array") return "int";
-            if (entityType == "alang_double_array") return "double";
-            if (entityType == "alang_str_array") return "char*";
+            if (entityType == "alang_int_array") {
+              return "int";
+            }
+            if (entityType == "alang_double_array") {
+              return "double";
+            }
+            if (entityType == "alang_str_array") {
+              return "char*";
+            }
           }
           // len and empty methods return int
           if (attr == "len" || attr == "empty") {
@@ -221,9 +227,15 @@ std::string CEmitter::InferType(ExprConstPtr expr) {
         }
       }
       // Return array type
-      if (elemType == "int") return "alang_int_array";
-      if (elemType == "double") return "alang_double_array";
-      if (elemType == "char*") return "alang_str_array";
+      if (elemType == "int") {
+        return "alang_int_array";
+      }
+      if (elemType == "double") {
+        return "alang_double_array";
+      }
+      if (elemType == "char*") {
+        return "alang_str_array";
+      }
       return elemType;
     }
     case ExprType_Unary:
@@ -421,23 +433,33 @@ std::string CEmitter::InferParamTypeFromStmt(StmtConstPtr stmt, const std::strin
       // Check condition and body
       {
         std::string t = InferParamTypeFromExpr(stmt->stmt.If.condition, paramName);
-        if (t != "int") return t;
+        if (t != "int") {
+          return t;
+        }
         for (size_t i = 0; i < stmt->stmt.If.ifLen; ++i) {
           t = InferParamTypeFromStmt(stmt->stmt.If.ifBody[i], paramName);
-          if (t != "int") return t;
+          if (t != "int") {
+            return t;
+          }
         }
         for (size_t i = 0; i < stmt->stmt.If.elseLen; ++i) {
           t = InferParamTypeFromStmt(stmt->stmt.If.elseBody[i], paramName);
-          if (t != "int") return t;
+          if (t != "int") {
+            return t;
+          }
         }
       }
       break;
     case StmtType_While: {
       std::string t = InferParamTypeFromExpr(stmt->stmt.While.condition, paramName);
-      if (t != "int") return t;
+      if (t != "int") {
+        return t;
+      }
       for (size_t i = 0; i < stmt->stmt.While.len; ++i) {
         t = InferParamTypeFromStmt(stmt->stmt.While.body[i], paramName);
-        if (t != "int") return t;
+        if (t != "int") {
+          return t;
+        }
       }
     } break;
     case StmtType_Return:
@@ -496,18 +518,26 @@ std::string CEmitter::InferParamTypeFromExpr(ExprConstPtr expr, const std::strin
 
     // Recursively check both sides
     std::string t = InferParamTypeFromExpr(left, paramName);
-    if (t != "int") return t;
+    if (t != "int") {
+      return t;
+    }
     t = InferParamTypeFromExpr(right, paramName);
-    if (t != "int") return t;
+    if (t != "int") {
+      return t;
+    }
 
     // Check if either side is a string type
     if (left != nullptr) {
       std::string leftType = InferType(left);
-      if (leftType == "char*") return "char*";
+      if (leftType == "char*") {
+        return "char*";
+      }
     }
     if (right != nullptr) {
       std::string rightType = InferType(right);
-      if (rightType == "char*") return "char*";
+      if (rightType == "char*") {
+        return "char*";
+      }
     }
   }
 
@@ -541,7 +571,9 @@ std::string CEmitter::InferParamTypeFromExpr(ExprConstPtr expr, const std::strin
   switch (expr->type) {
     case ExprType_Binary: {
       std::string t = InferParamTypeFromExpr(expr->expr.Binary.left, paramName);
-      if (t != "int") return t;
+      if (t != "int") {
+        return t;
+      }
       return InferParamTypeFromExpr(expr->expr.Binary.right, paramName);
     }
     case ExprType_Unary:
@@ -550,14 +582,18 @@ std::string CEmitter::InferParamTypeFromExpr(ExprConstPtr expr, const std::strin
       if (expr->expr.Call.list != nullptr) {
         for (size_t i = 0; i < expr->expr.Call.list->expr.List.len; ++i) {
           std::string t = InferParamTypeFromExpr(expr->expr.Call.list->expr.List.values[i], paramName);
-          if (t != "int") return t;
+          if (t != "int") {
+            return t;
+          }
         }
       }
       break;
     case ExprType_List:
       for (size_t i = 0; i < expr->expr.List.len; ++i) {
         std::string t = InferParamTypeFromExpr(expr->expr.List.values[i], paramName);
-        if (t != "int") return t;
+        if (t != "int") {
+          return t;
+        }
       }
       break;
     default:
@@ -635,7 +671,9 @@ void CEmitter::EmitModule(StmtConstPtr stmt) {
           argName = *arg->stmt.Expr.value->expr.Name.identifier;
           argType = symbolTypes_[funcName + "_" + argName];
         }
-        if (j > 0) params << ", ";
+        if (j > 0) {
+          params << ", ";
+        }
         params << argType << " " << MangleName(argName);
       }
       functionForwardDecls_.push_back(returnType + " " + MangleName(funcName) + "(" + params.str() + ");");
@@ -734,23 +772,31 @@ std::string CEmitter::FindReturnTypeWithContext(StmtConstPtr stmt, const std::st
     case StmtType_If:
       for (size_t i = 0; i < stmt->stmt.If.ifLen; ++i) {
         std::string type = FindReturnTypeWithContext(stmt->stmt.If.ifBody[i], funcName);
-        if (!type.empty() && type != "void") return type;
+        if (!type.empty() && type != "void") {
+          return type;
+        }
       }
       for (size_t i = 0; i < stmt->stmt.If.elseLen; ++i) {
         std::string type = FindReturnTypeWithContext(stmt->stmt.If.elseBody[i], funcName);
-        if (!type.empty() && type != "void") return type;
+        if (!type.empty() && type != "void") {
+          return type;
+        }
       }
       break;
     case StmtType_While:
       for (size_t i = 0; i < stmt->stmt.While.len; ++i) {
         std::string type = FindReturnTypeWithContext(stmt->stmt.While.body[i], funcName);
-        if (!type.empty() && type != "void") return type;
+        if (!type.empty() && type != "void") {
+          return type;
+        }
       }
       break;
     case StmtType_For:
       for (size_t i = 0; i < stmt->stmt.For.len; ++i) {
         std::string type = FindReturnTypeWithContext(stmt->stmt.For.body[i], funcName);
-        if (!type.empty() && type != "void") return type;
+        if (!type.empty() && type != "void") {
+          return type;
+        }
       }
       break;
     default:
@@ -816,8 +862,12 @@ std::string CEmitter::InferTypeWithContext(ExprConstPtr expr, const std::string 
           expr->expr.Binary.op == OpId_GreaterEqual || expr->expr.Binary.op == OpId_LessEqual) {
         return "int";
       }
-      if (leftType == "char*" || rightType == "char*") return "char*";
-      if (leftType == "double" || rightType == "double") return "double";
+      if (leftType == "char*" || rightType == "char*") {
+        return "char*";
+      }
+      if (leftType == "double" || rightType == "double") {
+        return "double";
+      }
       return "int";
     }
     case ExprType_Call: {
@@ -831,12 +881,22 @@ std::string CEmitter::InferTypeWithContext(ExprConstPtr expr, const std::string 
       return "int";
     }
     case ExprType_List: {
-      if (expr->expr.List.len == 0) return "alang_int_array";
-      if (expr->expr.List.len == 1) return InferTypeWithContext(expr->expr.List.values[0], funcName);
+      if (expr->expr.List.len == 0) {
+        return "alang_int_array";
+      }
+      if (expr->expr.List.len == 1) {
+        return InferTypeWithContext(expr->expr.List.values[0], funcName);
+      }
       std::string elemType = InferTypeWithContext(expr->expr.List.values[0], funcName);
-      if (elemType == "int") return "alang_int_array";
-      if (elemType == "double") return "alang_double_array";
-      if (elemType == "char*") return "alang_str_array";
+      if (elemType == "int") {
+        return "alang_int_array";
+      }
+      if (elemType == "double") {
+        return "alang_double_array";
+      }
+      if (elemType == "char*") {
+        return "alang_str_array";
+      }
       return elemType;
     }
     default:
@@ -942,7 +1002,9 @@ void CEmitter::EmitFunction(StmtConstPtr stmt) {
       } else {
         argType = "int";  // Default type
       }
-      if (i > 0) output_ << ", ";
+      if (i > 0) {
+        output_ << ", ";
+      }
       output_ << argType << " " << MangleName(argName);
       // Track parameter type
       symbolTypes_[argName] = argType;
@@ -955,7 +1017,9 @@ void CEmitter::EmitFunction(StmtConstPtr stmt) {
       if (argType.empty() || argType == "int") {
         argType = "int";  // Default type for parameters without default
       }
-      if (i > 0) output_ << ", ";
+      if (i > 0) {
+        output_ << ", ";
+      }
       output_ << argType << " " << MangleName(argName);
       symbolTypes_[argName] = argType;
       localSymbols_.insert(argName);
@@ -963,7 +1027,7 @@ void CEmitter::EmitFunction(StmtConstPtr stmt) {
   }
   output_ << ") {\n";
 
-  indent_++;
+  ++indent_;
   inFunction_ = true;
   currentFunctionName_ = funcName;
 
@@ -981,7 +1045,7 @@ void CEmitter::EmitFunction(StmtConstPtr stmt) {
     }
   }
 
-  indent_--;
+  --indent_;
   inFunction_ = false;
   localSymbols_.clear();
 
@@ -1073,7 +1137,7 @@ void CEmitter::EmitStructDef(StmtConstPtr stmt) {
   EmitIndent();
   output_ << "struct " << structName << " {\n";
 
-  indent_++;
+  ++indent_;
 
   // Emit collected attributes
   for (const auto &attr : attributes) {
@@ -1081,7 +1145,7 @@ void CEmitter::EmitStructDef(StmtConstPtr stmt) {
     output_ << attr.second << " " << MangleName(attr.first) << ";\n";
   }
 
-  indent_--;
+  --indent_;
 
   EmitIndent();
   output_ << "};\n";
@@ -1158,7 +1222,9 @@ void CEmitter::EmitClassForwardDecls(StmtConstPtr stmt) {
             argType = symbolTypes_[posKey];
           }
 
-          if (j > 0) params << ", ";
+          if (j > 0) {
+            params << ", ";
+          }
           params << argType << " " << MangleName(argName);
         }
         EmitIndent();
@@ -1279,7 +1345,9 @@ void CEmitter::EmitClassConstructor(const std::string &className, const std::str
     paramTypes[argName] = argType;
     symbolTypes_[className + "_" + argName] = argType;
 
-    if (j > 0) params << ", ";
+    if (j > 0) {
+      params << ", ";
+    }
     params << argType << " " << MangleName(argName);
   }
 
@@ -1288,7 +1356,7 @@ void CEmitter::EmitClassConstructor(const std::string &className, const std::str
 
   // Emit function
   output_ << structName << "_t " << MangleName(className) << "(" << params.str() << ") {\n";
-  indent_++;
+  ++indent_;
 
   // Create and initialize struct
   EmitIndent();
@@ -1323,7 +1391,7 @@ void CEmitter::EmitClassConstructor(const std::string &className, const std::str
   EmitIndent();
   output_ << "return obj;\n";
 
-  indent_--;
+  --indent_;
   output_ << "}\n\n";
 }
 
@@ -1365,7 +1433,7 @@ void CEmitter::EmitClassMethod(const std::string &className, const std::string &
   // Emit function
   output_ << returnType << " " << MangleName(className) << "_" << MangleName(methodName) << "(" << params.str()
           << ") {\n";
-  indent_++;
+  ++indent_;
 
   // Emit function body, converting this.xxx to alang_this->xxx
   if (funcStmt->stmt.Function.body != nullptr) {
@@ -1374,7 +1442,7 @@ void CEmitter::EmitClassMethod(const std::string &className, const std::string &
     }
   }
 
-  indent_--;
+  --indent_;
   output_ << "}\n\n";
 }
 
@@ -1424,19 +1492,19 @@ void CEmitter::EmitMethodStmt(StmtConstPtr stmt, const std::string &structName) 
     case StmtType_If:
       EmitIndent();
       output_ << "if (" << EmitMethodExpr(stmt->stmt.If.condition, structName) << ") {\n";
-      indent_++;
+      ++indent_;
       for (size_t i = 0; i < stmt->stmt.If.ifLen; ++i) {
         EmitMethodStmt(stmt->stmt.If.ifBody[i], structName);
       }
-      indent_--;
+      --indent_;
       if (stmt->stmt.If.elseLen > 0) {
         EmitIndent();
         output_ << "} else {\n";
-        indent_++;
+        ++indent_;
         for (size_t i = 0; i < stmt->stmt.If.elseLen; ++i) {
           EmitMethodStmt(stmt->stmt.If.elseBody[i], structName);
         }
-        indent_--;
+        --indent_;
       }
       EmitIndent();
       output_ << "}\n";
@@ -1445,11 +1513,11 @@ void CEmitter::EmitMethodStmt(StmtConstPtr stmt, const std::string &structName) 
     case StmtType_While:
       EmitIndent();
       output_ << "while (" << EmitMethodExpr(stmt->stmt.While.condition, structName) << ") {\n";
-      indent_++;
+      ++indent_;
       for (size_t i = 0; i < stmt->stmt.While.len; ++i) {
         EmitMethodStmt(stmt->stmt.While.body[i], structName);
       }
-      indent_--;
+      --indent_;
       EmitIndent();
       output_ << "}\n";
       break;
@@ -1580,7 +1648,9 @@ std::string CEmitter::EmitMethodExpr(ExprConstPtr expr, const std::string &struc
     std::string args = "";
     if (expr->expr.Call.list != nullptr) {
       for (size_t i = 0; i < expr->expr.Call.list->expr.List.len; ++i) {
-        if (i > 0) args += ", ";
+        if (i > 0) {
+          args += ", ";
+        }
         args += EmitMethodExpr(expr->expr.Call.list->expr.List.values[i], structName);
       }
     }
@@ -1599,20 +1669,20 @@ void CEmitter::EmitIf(StmtConstPtr stmt) {
   EmitIndent();
   output_ << "if (" << EmitExpr(stmt->stmt.If.condition) << ") {\n";
 
-  indent_++;
+  ++indent_;
   for (size_t i = 0; i < stmt->stmt.If.ifLen; ++i) {
     EmitStmt(stmt->stmt.If.ifBody[i]);
   }
-  indent_--;
+  --indent_;
 
   if (stmt->stmt.If.elseLen > 0) {
     EmitIndent();
     output_ << "} else {\n";
-    indent_++;
+    ++indent_;
     for (size_t i = 0; i < stmt->stmt.If.elseLen; ++i) {
       EmitStmt(stmt->stmt.If.elseBody[i]);
     }
-    indent_--;
+    --indent_;
   }
 
   EmitIndent();
@@ -1627,11 +1697,11 @@ void CEmitter::EmitWhile(StmtConstPtr stmt) {
   EmitIndent();
   output_ << "while (" << EmitExpr(stmt->stmt.While.condition) << ") {\n";
 
-  indent_++;
+  ++indent_;
   for (size_t i = 0; i < stmt->stmt.While.len; ++i) {
     EmitStmt(stmt->stmt.While.body[i]);
   }
-  indent_--;
+  --indent_;
 
   EmitIndent();
   output_ << "}\n";
@@ -1673,7 +1743,7 @@ void CEmitter::EmitFor(StmtConstPtr stmt) {
     // for (int _idx_elem = 1; _idx_elem <= len(&arr); ++_idx_elem) { elem = get(&arr, _idx_elem); ... }
     output_ << "for (int " << idxVar << " = 1; " << idxVar << " <= " << lenFunc << "(&" << iterExpr << "); ++" << idxVar
             << ") {\n";
-    indent_++;
+    ++indent_;
     EmitIndent();
     output_ << elemType << " " << MangleName(elemName) << " = " << getFunc << "(&" << iterExpr << ", " << idxVar
             << ");\n";
@@ -1685,13 +1755,13 @@ void CEmitter::EmitFor(StmtConstPtr stmt) {
     // Regular numeric range iteration (simplified)
     output_ << "for (int " << MangleName(elemName) << " = 0; " << MangleName(elemName) << " < " << iterExpr << "; ++"
             << MangleName(elemName) << ") {\n";
-    indent_++;
+    ++indent_;
   }
 
   for (size_t i = 0; i < stmt->stmt.For.len; ++i) {
     EmitStmt(stmt->stmt.For.body[i]);
   }
-  indent_--;
+  --indent_;
 
   EmitIndent();
   output_ << "}\n";
@@ -1784,11 +1854,11 @@ void CEmitter::EmitBlock(StmtConstPtr stmt) {
   EmitIndent();
   output_ << "{\n";
 
-  indent_++;
+  ++indent_;
   for (size_t i = 0; i < stmt->stmt.Block.len; ++i) {
     EmitStmt(stmt->stmt.Block.body[i]);
   }
-  indent_--;
+  --indent_;
 
   EmitIndent();
   output_ << "}\n";
@@ -1899,7 +1969,7 @@ void CEmitter::EmitExprStmt(StmtConstPtr stmt) {
 void CEmitter::EmitMainWrapper() {
   output_ << "\nint main(int argc, char** argv) {\n";
 
-  indent_++;
+  ++indent_;
 
   // Initialize global variables
   if (module_ != nullptr) {
@@ -1924,7 +1994,7 @@ void CEmitter::EmitMainWrapper() {
     }
   }
 
-  indent_--;
+  --indent_;
 
   output_ << "  return 0;\n";
   output_ << "}\n";
@@ -2188,7 +2258,9 @@ std::string CEmitter::EmitCall(ExprConstPtr expr) {
       std::string args;
       if (expr->expr.Call.list != nullptr) {
         for (size_t i = 0; i < expr->expr.Call.list->expr.List.len; ++i) {
-          if (i > 0) args += ", ";
+          if (i > 0) {
+            args += ", ";
+          }
           args += EmitExpr(expr->expr.Call.list->expr.List.values[i]);
         }
       }
@@ -2234,7 +2306,9 @@ std::string CEmitter::EmitCall(ExprConstPtr expr) {
   std::string args;
   if (expr->expr.Call.list != nullptr) {
     for (size_t i = 0; i < expr->expr.Call.list->expr.List.len; ++i) {
-      if (i > 0) args += ", ";
+      if (i > 0) {
+        args += ", ";
+      }
       args += EmitExpr(expr->expr.Call.list->expr.List.values[i]);
     }
   }
@@ -2260,7 +2334,9 @@ std::string CEmitter::EmitList(ExprConstPtr expr) {
   // Multi-element list - emit as array struct initializer
   std::string elements;
   for (size_t i = 0; i < expr->expr.List.len; ++i) {
-    if (i > 0) elements += ", ";
+    if (i > 0) {
+      elements += ", ";
+    }
     elements += EmitExpr(expr->expr.List.values[i]);
   }
 

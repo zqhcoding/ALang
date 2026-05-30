@@ -166,7 +166,9 @@ class Compiler {
   // Import symbols from another module into the current code's symbol pool.
   // Used by eval() to make existing globals visible to dynamically compiled code.
   void ImportSymbols(const std::vector<std::string> &symbols) {
-    for (const auto &s : symbols) AddSymbol(s);
+    for (const auto &s : symbols) {
+      AddSymbol(s);
+    }
   }
   // When true, module-level new variable assignments use StoreGlobal/LoadGlobal
   // instead of StoreLocal/LoadName, so values persist across eval() calls.

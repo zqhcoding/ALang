@@ -455,7 +455,9 @@ void VM::InstIncLocal(ssize_t offset) {
     std::string result;
     result.reserve(GetSlotStrLen(lhs) + (cons.value.str ? strlen(cons.value.str) : 0));
     AppendSlotStr(lhs, result);
-    if (cons.value.str) result += cons.value.str;
+    if (cons.value.str) {
+      result += cons.value.str;
+    }
     lhs.type = SlotString;
     lhs.value.str_ = stringPool().StoreUnique(std::move(result));
   } else {
@@ -537,7 +539,9 @@ void VM::InstThrow(ssize_t offset) {
 }
 
 void VM::InstDupTop(ssize_t offset) {
-  if (CurrentStack().empty()) return;
+  if (CurrentStack().empty()) {
+    return;
+  }
   CurrentStack().emplace_back(CurrentStack().back());
 }
 
@@ -2614,7 +2618,9 @@ void VM::InstLoadSubscript(ssize_t offset) {
     const std::string strVal(entitySlot.value.str_ ? entitySlot.value.str_ : "");
     ssize_t strLen = static_cast<ssize_t>(strVal.size());
     ssize_t index = indexSlot.value.int_;
-    if (index < 0) index += strLen;
+    if (index < 0) {
+      index += strLen;
+    }
     if (index < 0 || index >= strLen) {
       throw RuntimeError("error: string index out of bounds: " + std::to_string(index), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
@@ -2665,7 +2671,9 @@ void VM::InstLoadSubscript(ssize_t offset) {
   if (arrayObj->arrayData != nullptr) {
     Array *arr = arrayObj->arrayData;
     ssize_t listLen = static_cast<ssize_t>(arr->elements.size());
-    if (index < 0) index += listLen;
+    if (index < 0) {
+      index += listLen;
+    }
     if (index < 0 || index >= listLen) {
       throw RuntimeError("error: array index out of bounds: " + std::to_string(index), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
@@ -2738,8 +2746,12 @@ void VM::InstStoreSubscript(ssize_t offset) {
     Array *arr = arrayObj->arrayData;
     ssize_t listLen = static_cast<ssize_t>(arr->elements.size());
     // Normalize negative indices
-    if (index < 0) index += listLen;
-    if (index < 0) index = 0;
+    if (index < 0) {
+      index += listLen;
+    }
+    if (index < 0) {
+      index = 0;
+    }
     // Extend array if index is beyond current size
     if (static_cast<size_t>(index) >= arr->elements.size()) {
       arr->elements.resize(index + 1);
@@ -2803,34 +2815,54 @@ void VM::InstLoadSlice(ssize_t offset) {
     ssize_t start;
     if (startSlot.type == SlotInt) {
       start = startSlot.value.int_;
-      if (start < 0) start += strLen;
+      if (start < 0) {
+        start += strLen;
+      }
     } else {
       start = step > 0 ? 0 : strLen - 1;
     }
     // Clamp start
     if (step > 0) {
-      if (start < 0) start = 0;
-      if (start > strLen) start = strLen;
+      if (start < 0) {
+        start = 0;
+      }
+      if (start > strLen) {
+        start = strLen;
+      }
     } else {
-      if (start < -1) start = -1;
-      if (start >= strLen) start = strLen - 1;
+      if (start < -1) {
+        start = -1;
+      }
+      if (start >= strLen) {
+        start = strLen - 1;
+      }
     }
 
     // Compute end with Python semantics
     ssize_t end;
     if (endSlot.type == SlotInt) {
       end = endSlot.value.int_;
-      if (end < 0) end += strLen;
+      if (end < 0) {
+        end += strLen;
+      }
     } else {
       end = step > 0 ? strLen : -1;
     }
     // Clamp end
     if (step > 0) {
-      if (end < 0) end = 0;
-      if (end > strLen) end = strLen;
+      if (end < 0) {
+        end = 0;
+      }
+      if (end > strLen) {
+        end = strLen;
+      }
     } else {
-      if (end < -1) end = -1;
-      if (end > strLen) end = strLen;
+      if (end < -1) {
+        end = -1;
+      }
+      if (end > strLen) {
+        end = strLen;
+      }
     }
 
     // Build result string by stepping
@@ -2875,32 +2907,52 @@ void VM::InstLoadSlice(ssize_t offset) {
     ssize_t start;
     if (startSlot.type == SlotInt) {
       start = startSlot.value.int_;
-      if (start < 0) start += listLen;
+      if (start < 0) {
+        start += listLen;
+      }
     } else {
       start = step > 0 ? 0 : listLen - 1;
     }
     if (step > 0) {
-      if (start < 0) start = 0;
-      if (start > listLen) start = listLen;
+      if (start < 0) {
+        start = 0;
+      }
+      if (start > listLen) {
+        start = listLen;
+      }
     } else {
-      if (start < -1) start = -1;
-      if (start >= listLen) start = listLen - 1;
+      if (start < -1) {
+        start = -1;
+      }
+      if (start >= listLen) {
+        start = listLen - 1;
+      }
     }
 
     // Compute end with Python semantics
     ssize_t end;
     if (endSlot.type == SlotInt) {
       end = endSlot.value.int_;
-      if (end < 0) end += listLen;
+      if (end < 0) {
+        end += listLen;
+      }
     } else {
       end = step > 0 ? listLen : -1;
     }
     if (step > 0) {
-      if (end < 0) end = 0;
-      if (end > listLen) end = listLen;
+      if (end < 0) {
+        end = 0;
+      }
+      if (end > listLen) {
+        end = listLen;
+      }
     } else {
-      if (end < -1) end = -1;
-      if (end > listLen) end = listLen;
+      if (end < -1) {
+        end = -1;
+      }
+      if (end > listLen) {
+        end = listLen;
+      }
     }
 
     // Create new list object for slice result
@@ -3126,7 +3178,7 @@ Slot VM::HandleStringMethod(const char *str, const std::string &method, const st
       ssize_t cnt = 0;
       size_t pos = 0;
       while ((pos = strVal.find(sub, pos)) != std::string::npos) {
-        cnt++;
+        ++cnt;
         pos += sub.size();
       }
       result.type = SlotInt;
@@ -3177,31 +3229,51 @@ Slot VM::HandleStringMethod(const char *str, const std::string &method, const st
     ssize_t start;
     if (args.size() >= 1 && args[0].type == SlotInt) {
       start = args[0].value.int_;
-      if (start < 0) start += strLen;
+      if (start < 0) {
+        start += strLen;
+      }
     } else {
       start = step > 0 ? 0 : strLen - 1;
     }
     if (step > 0) {
-      if (start < 0) start = 0;
-      if (start > strLen) start = strLen;
+      if (start < 0) {
+        start = 0;
+      }
+      if (start > strLen) {
+        start = strLen;
+      }
     } else {
-      if (start < -1) start = -1;
-      if (start >= strLen) start = strLen - 1;
+      if (start < -1) {
+        start = -1;
+      }
+      if (start >= strLen) {
+        start = strLen - 1;
+      }
     }
 
     ssize_t end;
     if (args.size() >= 2 && args[1].type == SlotInt) {
       end = args[1].value.int_;
-      if (end < 0) end += strLen;
+      if (end < 0) {
+        end += strLen;
+      }
     } else {
       end = step > 0 ? strLen : -1;
     }
     if (step > 0) {
-      if (end < 0) end = 0;
-      if (end > strLen) end = strLen;
+      if (end < 0) {
+        end = 0;
+      }
+      if (end > strLen) {
+        end = strLen;
+      }
     } else {
-      if (end < -1) end = -1;
-      if (end > strLen) end = strLen;
+      if (end < -1) {
+        end = -1;
+      }
+      if (end > strLen) {
+        end = strLen;
+      }
     }
 
     std::string sliceStr;
@@ -3256,7 +3328,9 @@ Slot VM::HandleArrayMethod(Object *arr, const std::string &method, const std::ve
       elements.pop_back();
     } else if (args[0].type == SlotInt) {
       ssize_t index = args[0].value.int_;
-      if (index < 0) index += listLen;
+      if (index < 0) {
+        index += listLen;
+      }
       if (index < 0 || index >= listLen) {
         throw RuntimeError("error: arr.pop() index out of bounds: " + std::to_string(index), GetCurrentLineno(),
                            GetCurrentColStart(), GetCurrentColLen());
@@ -3273,9 +3347,15 @@ Slot VM::HandleArrayMethod(Object *arr, const std::string &method, const std::ve
                          GetCurrentColStart(), GetCurrentColLen());
     }
     ssize_t index = args[0].value.int_;
-    if (index < 0) index += listLen;
-    if (index < 0) index = 0;
-    if (index > listLen) index = listLen;
+    if (index < 0) {
+      index += listLen;
+    }
+    if (index < 0) {
+      index = 0;
+    }
+    if (index > listLen) {
+      index = listLen;
+    }
     elements.insert(elements.begin() + static_cast<ptrdiff_t>(index), args[1]);
     result.type = SlotObject;
     result.value.addr = arr;
@@ -3350,7 +3430,9 @@ Slot VM::HandleArrayMethod(Object *arr, const std::string &method, const std::ve
           default:
             break;
         }
-        if (found) break;
+        if (found) {
+          break;
+        }
       }
     }
     result.type = SlotBool;
@@ -3422,7 +3504,9 @@ Slot VM::HandleArrayMethod(Object *arr, const std::string &method, const std::ve
           default:
             break;
         }
-        if (match) cnt++;
+        if (match) {
+          ++cnt;
+        }
       }
     }
     result.type = SlotInt;
@@ -3445,7 +3529,9 @@ Slot VM::HandleArrayMethod(Object *arr, const std::string &method, const std::ve
         }
       };
       int ra = typeRank(a.type), rb = typeRank(b.type);
-      if (ra != rb) return ra < rb;
+      if (ra != rb) {
+        return ra < rb;
+      }
       switch (a.type) {
         case SlotInt:
           return a.value.int_ < b.value.int_;
@@ -3490,7 +3576,9 @@ Slot VM::HandleArrayMethod(Object *arr, const std::string &method, const std::ve
                          GetCurrentColLen());
     }
     auto it = std::min_element(elements.begin(), elements.end(), [](const Slot &a, const Slot &b) {
-      if (a.type != b.type) return a.type < b.type;
+      if (a.type != b.type) {
+        return a.type < b.type;
+      }
       switch (a.type) {
         case SlotInt:
           return a.value.int_ < b.value.int_;
@@ -3511,7 +3599,9 @@ Slot VM::HandleArrayMethod(Object *arr, const std::string &method, const std::ve
                          GetCurrentColLen());
     }
     auto it = std::max_element(elements.begin(), elements.end(), [](const Slot &a, const Slot &b) {
-      if (a.type != b.type) return a.type < b.type;
+      if (a.type != b.type) {
+        return a.type < b.type;
+      }
       switch (a.type) {
         case SlotInt:
           return a.value.int_ < b.value.int_;
@@ -3552,7 +3642,9 @@ Slot VM::HandleArrayMethod(Object *arr, const std::string &method, const std::ve
     const std::string sep(args[0].value.str_ ? args[0].value.str_ : "");
     std::string joined;
     for (size_t i = 0; i < elements.size(); ++i) {
-      if (i > 0) joined += sep;
+      if (i > 0) {
+        joined += sep;
+      }
       AppendSlotStr(elements[i], joined);
     }
     result.type = SlotString;
@@ -3571,22 +3663,34 @@ Slot VM::HandleArrayMethod(Object *arr, const std::string &method, const std::ve
     ssize_t start;
     if (args.size() >= 1 && args[0].type == SlotInt) {
       start = args[0].value.int_;
-      if (start < 0) start += listLen;
+      if (start < 0) {
+        start += listLen;
+      }
     } else {
       start = step > 0 ? 0 : listLen - 1;
     }
     if (step > 0) {
-      if (start < 0) start = 0;
-      if (start > listLen) start = listLen;
+      if (start < 0) {
+        start = 0;
+      }
+      if (start > listLen) {
+        start = listLen;
+      }
     } else {
-      if (start < -1) start = -1;
-      if (start >= listLen) start = listLen - 1;
+      if (start < -1) {
+        start = -1;
+      }
+      if (start >= listLen) {
+        start = listLen - 1;
+      }
     }
 
     ssize_t end;
     if (args.size() >= 2 && args[1].type == SlotInt) {
       end = args[1].value.int_;
-      if (end < 0) end += listLen;
+      if (end < 0) {
+        end += listLen;
+      }
     } else if (args.size() >= 2 && args[1].type == SlotVoid) {
       // SlotVoid means explicitly omitted end
       end = step > 0 ? listLen : -1;
@@ -3596,12 +3700,20 @@ Slot VM::HandleArrayMethod(Object *arr, const std::string &method, const std::ve
     }
     // Clamp for positive step
     if (step > 0) {
-      if (end < 0) end = 0;
-      if (end > listLen) end = listLen;
+      if (end < 0) {
+        end = 0;
+      }
+      if (end > listLen) {
+        end = listLen;
+      }
     } else {
       // Clamp for negative step
-      if (end < -1) end = -1;
-      if (end > listLen) end = listLen;
+      if (end < -1) {
+        end = -1;
+      }
+      if (end > listLen) {
+        end = listLen;
+      }
     }
 
     Object *newObj = objectPool_.NewObject("list", 0);
@@ -3966,7 +4078,9 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const std:
     }
 
     auto iter = entries.begin();
-    if (skipFirst) ++iter;
+    if (skipFirst) {
+      ++iter;
+    }
     for (; iter != entries.end(); ++iter) {
       std::vector<Slot> callArgs = {accumulator, iter->first, iter->second};
       accumulator = CallFunctionAndReturn(funcCodeIndex, funcModule, funcClosure, callArgs);
@@ -4008,7 +4122,9 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const std:
     std::string joined;
     size_t i = 0;
     for (auto &kv : entries) {
-      if (i > 0) joined += sep;
+      if (i > 0) {
+        joined += sep;
+      }
       joined += ToString(kv.first);
       ++i;
     }
@@ -4018,7 +4134,9 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const std:
     std::string dictStr = "{";
     size_t i = 0;
     for (auto &kv : entries) {
-      if (i > 0) dictStr += ", ";
+      if (i > 0) {
+        dictStr += ", ";
+      }
       AppendSlotStr(kv.first, dictStr);
       dictStr += ": ";
       AppendSlotStr(kv.second, dictStr);
@@ -4214,7 +4332,9 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const std::v
     std::string joined;
     size_t i = 0;
     for (auto &m : members) {
-      if (i > 0) joined += sep;
+      if (i > 0) {
+        joined += sep;
+      }
       joined += ToString(m);
       ++i;
     }
@@ -4224,7 +4344,9 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const std::v
     std::string setStr = "{";
     size_t i = 0;
     for (auto &m : members) {
-      if (i > 0) setStr += ", ";
+      if (i > 0) {
+        setStr += ", ";
+      }
       AppendSlotStr(m, setStr);
       ++i;
     }
@@ -4434,7 +4556,9 @@ Slot VM::EvalString(const char *codeStr) {
           throw RuntimeError("error: internal VM error", GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
       }
 
-      if (frameDepth_ <= savedDepth) break;
+      if (frameDepth_ <= savedDepth) {
+        break;
+      }
       frame_ = &frameStack_[frameDepth_ - 1];
       AnchorIP();
     }
@@ -4944,7 +5068,9 @@ Frame *VM::PushFrame(size_t codeIndex) {
   frame.pc = 0;
   frame.slots.clear();
   frame.vars.assign(callCode.symbols.size(), Slot());
-  for (auto &v : frame.vars) v.type = SlotInvalid;
+  for (auto &v : frame.vars) {
+    v.type = SlotInvalid;
+  }
   frame.names.clear();
   frame.moduleObject = nullptr;
   frame.returnModuleToCaller = false;

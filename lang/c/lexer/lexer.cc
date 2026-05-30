@@ -130,7 +130,9 @@ void Lexer::ExpandFString(const Token &fstrToken) {
   std::string textBuf;
 
   auto flushText = [&]() {
-    if (textBuf.empty()) return;
+    if (textBuf.empty()) {
+      return;
+    }
     textBuf = UnescapeString(textBuf);
     if (needPlus) {
       Token plusToken = TraverseOpTable("+");

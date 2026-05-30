@@ -158,7 +158,9 @@ struct SlotHash {
 
 struct SlotEqual {
   bool operator()(const Slot &lhs, const Slot &rhs) const noexcept {
-    if (lhs.type != rhs.type) return false;
+    if (lhs.type != rhs.type) {
+      return false;
+    }
     switch (lhs.type) {
       case SlotVoid:
         return true;

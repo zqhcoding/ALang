@@ -1965,7 +1965,9 @@ bool Parser::Finish() { return tokenPos_ == lexer_->Tokens().size(); }
 
 const std::string Parser::LineString(TokenConstPtr token) {
   int len = token->columnEnd - token->columnStart;
-  if (len < 1) len = 1;
+  if (len < 1) {
+    len = 1;
+  }
   return filename() + ':' + std::to_string(token->lineStart) + ':' + std::to_string(token->columnStart + 1) + ':' +
          std::to_string(len);
 }
@@ -1994,10 +1996,11 @@ const std::string Parser::LineString(StmtConstPtr stmt) {
 
 void Parser::ReportError(const std::string &msg) {
   TokenConstPtr token;
-  if (Finish())
+  if (Finish()) {
     token = PreviousToken();
-  else
+  } else {
     token = CurrentToken();
+  }
   int len = (token->columnEnd > token->columnStart) ? (token->columnEnd - token->columnStart) : 1;
   ::ReportError(filename(), token->lineStart, token->columnStart, len, msg);
 }

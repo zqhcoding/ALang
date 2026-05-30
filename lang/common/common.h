@@ -89,18 +89,26 @@ static inline std::string ReadSourceLine(const std::string &filename, int line) 
         }
         start = end + 1;
       }
-      if (!lineStr.empty() && lineStr.back() == '\r') lineStr.pop_back();
+      if (!lineStr.empty() && lineStr.back() == '\r') {
+        lineStr.pop_back();
+      }
       return lineStr;
     }
   }
   // Fall back to file read
   std::ifstream file(filename);
-  if (!file.is_open()) return "";
+  if (!file.is_open()) {
+    return "";
+  }
   std::string lineStr;
   for (int i = 1; i <= line; ++i) {
-    if (!std::getline(file, lineStr)) return "";
+    if (!std::getline(file, lineStr)) {
+      return "";
+    }
   }
-  if (!lineStr.empty() && lineStr.back() == '\r') lineStr.pop_back();
+  if (!lineStr.empty() && lineStr.back() == '\r') {
+    lineStr.pop_back();
+  }
   return lineStr;
 }
 
@@ -116,9 +124,13 @@ static inline void ReportError(const std::string &filename, const int line, cons
     if (!src.empty()) {
       std::cout << "    " << src << '\n';
       std::cout << "    ";
-      for (int i = 0; i < col; ++i) std::cout << ' ';
+      for (int i = 0; i < col; ++i) {
+        std::cout << ' ';
+      }
       std::cout << '^';
-      for (int i = 1; i < colLen; ++i) std::cout << '~';
+      for (int i = 1; i < colLen; ++i) {
+        std::cout << '~';
+      }
       std::cout << '\n';
     }
   }

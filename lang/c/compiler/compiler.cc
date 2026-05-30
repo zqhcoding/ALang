@@ -248,39 +248,54 @@ bool Compiler::CompileTypeDecl(StmtConstPtr stmt) {
 }
 
 bool InferredType::matches(const TypeAnnotation &annotation) const {
-  if (annotation.wildcard) return true;
-  if (annotation.baseType.empty()) return true;
-  if (kind == Unknown) return true;
-  if (kind == Wildcard) return true;
+  if (annotation.wildcard) {
+    return true;
+  }
+  if (annotation.baseType.empty()) {
+    return true;
+  }
+  if (kind == Unknown) {
+    return true;
+  }
+  if (kind == Wildcard) {
+    return true;
+  }
 
   Kind expectedKind = Unknown;
-  if (annotation.baseType == "int")
+  if (annotation.baseType == "int") {
     expectedKind = Int;
-  else if (annotation.baseType == "float")
+  } else if (annotation.baseType == "float") {
     expectedKind = Float;
-  else if (annotation.baseType == "bool")
+  } else if (annotation.baseType == "bool") {
     expectedKind = Bool;
-  else if (annotation.baseType == "string" || annotation.baseType == "str")
+  } else if (annotation.baseType == "string" || annotation.baseType == "str") {
     expectedKind = String;
-  else if (annotation.baseType == "list")
+  } else if (annotation.baseType == "list") {
     expectedKind = List;
-  else if (annotation.baseType == "set")
+  } else if (annotation.baseType == "set") {
     expectedKind = Set;
-  else if (annotation.baseType == "dict")
+  } else if (annotation.baseType == "dict") {
     expectedKind = Dict;
-  else if (annotation.baseType == "void")
+  } else if (annotation.baseType == "void") {
     expectedKind = Void;
-  else if (annotation.baseType == "tensor")
+  } else if (annotation.baseType == "tensor") {
     expectedKind = Tensor;
-  else
+  } else {
     return true;
+  }
 
-  if (expectedKind == Void) return true;  // void annotation accepts any type
-  if (kind != expectedKind) return false;
+  if (expectedKind == Void) {
+    return true;
+  }  // void annotation accepts any type
+  if (kind != expectedKind) {
+    return false;
+  }
 
   // For container types, check parameter consistency
   if ((kind == List || kind == Set) && !annotation.paramTypes.empty()) {
-    if (params.empty()) return true;  // Empty inferred list matches any list annotation
+    if (params.empty()) {
+      return true;
+    }  // Empty inferred list matches any list annotation
     bool allMatch = true;
     for (size_t i = 0; i < params.size() && i < annotation.paramTypes.size(); ++i) {
       TypeAnnotation paramAnn;
@@ -299,7 +314,9 @@ bool InferredType::matches(const TypeAnnotation &annotation) const {
 
 InferredType Compiler::InferTypeFromExpr(ExprConstPtr expr) {
   InferredType result;
-  if (expr == nullptr) return result;
+  if (expr == nullptr) {
+    return result;
+  }
 
   switch (expr->type) {
     case ExprType_Literal: {
@@ -330,22 +347,23 @@ InferredType Compiler::InferTypeFromExpr(ExprConstPtr expr) {
         auto &cd = CurrentCode();
         if (static_cast<size_t>(symIndex) < cd.varAnnotations.size()) {
           const auto &ann = cd.varAnnotations[symIndex];
-          if (ann.baseType == "int")
+          if (ann.baseType == "int") {
             result.kind = InferredType::Int;
-          else if (ann.baseType == "float")
+          } else if (ann.baseType == "float") {
             result.kind = InferredType::Float;
-          else if (ann.baseType == "bool")
+          } else if (ann.baseType == "bool") {
             result.kind = InferredType::Bool;
-          else if (ann.baseType == "string" || ann.baseType == "str")
+          } else if (ann.baseType == "string" || ann.baseType == "str") {
             result.kind = InferredType::String;
-          else if (ann.baseType == "list")
+          } else if (ann.baseType == "list") {
             result.kind = InferredType::List;
-          else if (ann.baseType == "set")
+          } else if (ann.baseType == "set") {
             result.kind = InferredType::Set;
-          else if (ann.baseType == "dict")
+          } else if (ann.baseType == "dict") {
             result.kind = InferredType::Dict;
-          else if (ann.baseType == "void")
+          } else if (ann.baseType == "void") {
             result.kind = InferredType::Void;
+          }
         }
       }
       break;
@@ -389,16 +407,22 @@ InferredType Compiler::InferTypeFromExpr(ExprConstPtr expr) {
 
 void Compiler::ValidateTypeAnnotation(const std::string &varName, size_t symIndex, ExprConstPtr valueExpr,
                                       const TypeAnnotation &annotation) {
-  if (valueExpr == nullptr) return;
+  if (valueExpr == nullptr) {
+    return;
+  }
   auto inferred = InferTypeFromExpr(valueExpr);
-  if (inferred.kind == InferredType::Unknown) return;
+  if (inferred.kind == InferredType::Unknown) {
+    return;
+  }
 
   if (!inferred.matches(annotation)) {
     std::string annStr = annotation.baseType;
     if (!annotation.paramTypes.empty()) {
       annStr += "[";
       for (size_t i = 0; i < annotation.paramTypes.size(); ++i) {
-        if (i > 0) annStr += ", ";
+        if (i > 0) {
+          annStr += ", ";
+        }
         annStr += annotation.paramTypes[i];
       }
       annStr += "]";
@@ -423,7 +447,9 @@ void Compiler::ValidateTypeAnnotation(const std::string &varName, size_t symInde
         if (!inferred.params.empty()) {
           inferredStr += "[";
           for (size_t i = 0; i < inferred.params.size(); ++i) {
-            if (i > 0) inferredStr += ", ";
+            if (i > 0) {
+              inferredStr += ", ";
+            }
             switch (inferred.params[i].kind) {
               case InferredType::Int:
                 inferredStr += "int";
@@ -477,7 +503,9 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
   const auto &target = stmt->stmt.Assign.target;
   const auto lineno = target->lineStart;
   int targetColLen = target->columnEnd - target->columnStart;
-  if (targetColLen < 1) targetColLen = 1;
+  if (targetColLen < 1) {
+    targetColLen = 1;
+  }
 
   // Handle value first (push to stack)
   CallExprHandler(stmt->stmt.Assign.value);
@@ -793,7 +821,9 @@ bool Compiler::CompileAugAssign(StmtConstPtr stmt) {
   const auto &value = stmt->stmt.AugAssign.value;
   const auto lineno = stmt->lineStart;
   int targetColLen = target->columnEnd - target->columnStart;
-  if (targetColLen < 1) targetColLen = 1;
+  if (targetColLen < 1) {
+    targetColLen = 1;
+  }
 
   // Load current value of target
   CallExprHandler(target);
@@ -3034,7 +3064,9 @@ bool Compiler::CompileBinary(ExprConstPtr expr) {
   if (rightIsLiteral) {
     switch (expr->expr.Binary.op) {
       case OpId_Add:
-        if (!leftIsName) break;  // Only fuse if left is NOT a Name
+        if (!leftIsName) {
+          break;
+        }  // Only fuse if left is NOT a Name
         // Fall through for Sub/Mul/Div or Add-with-non-Name
         [[fallthrough]];
       case OpId_Sub:
@@ -3059,7 +3091,9 @@ bool Compiler::CompileBinary(ExprConstPtr expr) {
     }
   }
   int binColLen = expr->columnEnd - expr->columnStart;
-  if (binColLen < 1) binColLen = 1;
+  if (binColLen < 1) {
+    binColLen = 1;
+  }
 
   switch (expr->expr.Binary.op) {
     case OpId_Add: {
@@ -4300,7 +4334,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
                                  .colStart = funcNameExpr->columnStart,
                                  .colLen = seqColLen};
             AddInstruction(loadVoid);
-            argsPushed++;
+            ++argsPushed;
             continue;
           }
 
@@ -4377,7 +4411,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
                           actualClassName + "')");
             exit(EXIT_FAILURE);
           }
-          argsPushed++;
+          ++argsPushed;
         }
 
         int seqColLen = expr->columnEnd - expr->columnStart;
@@ -4567,7 +4601,9 @@ bool Compiler::CompileName(ExprConstPtr expr) {
   const auto &name = *expr->expr.Name.identifier;
   const auto lineno = expr->lineStart;
   int nameColLen = expr->columnEnd - expr->columnStart;
-  if (nameColLen < 1) nameColLen = 1;
+  if (nameColLen < 1) {
+    nameColLen = 1;
+  }
 
   // void keyword: emit LoadConst with ConstType_void
   if (name == "void") {
@@ -4772,7 +4808,7 @@ ssize_t Compiler::FindSymbolInScopeChain(const std::string &name, size_t &foundC
       LOG_OUT << "  found '" << name << "' at index " << index << " in scope depth " << depth;
       return index;
     }
-    depth++;
+    ++depth;
   }
 
   LOG_OUT << "  '" << name << "' not found in scope chain";
@@ -4935,7 +4971,9 @@ void Compiler::Dump() {
           case ConstType_str:
           case ConstType_fstr:
             hasDefault = (def.value.str != nullptr);
-            if (hasDefault) defaultStr = def.value.str;
+            if (hasDefault) {
+              defaultStr = def.value.str;
+            }
             break;
           case ConstType_void:
             hasDefault = true;

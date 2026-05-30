@@ -388,7 +388,7 @@ void GraphExecutor::RunGraph(bool isDynamic) {
         }
         node = readyQueue.front();
         readyQueue.pop();
-        runningCount++;
+        ++runningCount;
       }
 
       RunTensor(node);
@@ -400,7 +400,7 @@ void GraphExecutor::RunGraph(bool isDynamic) {
             (void)readyQueue.emplace(next);
           }
         }
-        runningCount--;
+        --runningCount;
         cv.notify_all();
       }
     }
