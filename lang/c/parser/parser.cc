@@ -1055,6 +1055,13 @@ StmtPtr Parser::ParseFunctionDef() {
   if (StmtPattern::FunctionPattern::Match(CurrentToken())) {
     RemoveToken();  // function
     ExprConstPtr id = ParseIdentifier();
+    if (id == nullptr) {
+      std::stringstream ss;
+      ss << "warning: invalid function definition, function name expected: ";
+      ss << (Finish() ? ToString(PreviousToken()) : ToString(CurrentToken()));
+      ReportError(ss.str());
+      exit(EXIT_FAILURE);
+    }
     Stmts args = ParseFunctionArgs();
     // Optional return type annotation: : type
     ExprConstPtr returnType = nullptr;
