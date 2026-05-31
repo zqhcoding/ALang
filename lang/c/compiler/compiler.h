@@ -171,10 +171,14 @@ class Compiler {
       AddSymbol(s);
     }
   }
-  // When true, module-level new variable assignments use StoreGlobal/LoadGlobal
-  // instead of StoreLocal/LoadName, so values persist across eval() calls.
-  void setEvalMode(bool v) { evalMode_ = v; }
-  void setPreexistingSyms(const std::set<std::string> &syms) { preexistingSyms_ = syms; }
+  // When true, module-level code uses LoadName/StoreName (dict-based resolution)
+  // instead of LoadLocal/StoreLocal (index-based), for eval/exec with namespace support.
+  void setUseDictAccess(bool v) { useDictAccess_ = v; }
+  bool UseDictAccess() {
+    return useDictAccess_ && CurrentCode().type == CodeModule;
+  }
+  InstType LoadInst() { return UseDictAccess() ? Inst_LoadName : Inst_LoadLocal; }
+  InstType StoreInst() { return UseDictAccess() ? Inst_StoreName : Inst_StoreLocal; }
 
  private:
   void Init();
@@ -287,8 +291,7 @@ class Compiler {
   bool selfManagedParser_{false};
   bool singleFunctionMode_{false};
   bool forceGraphMode_{false};
-  bool evalMode_{false};
-  std::set<std::string> preexistingSyms_;
+  bool useDictAccess_{false};
   CompilerNodeVisitor *walker_;
   InstCall lastInst_;
   std::stack<size_t> codeStack_;

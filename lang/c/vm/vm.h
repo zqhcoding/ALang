@@ -693,8 +693,14 @@ class VM {
   Slot CallFunctionAndReturn(size_t codeIndex, Object *moduleObject, Upvalue **upvalues,
                              const std::vector<Slot> &callArgs);
 
+  // Core eval/exec implementation with optional dict-based namespaces
+  Slot EvalOrExec(const char *codeStr, Object *globalDict, Object *localDict, bool isEval);
+
   // Dynamically compile and execute a code string at runtime (eval intrinsic)
   Slot EvalString(const char *codeStr);
+
+  // Execute code string for side effects (exec intrinsic)
+  void ExecString(const char *codeStr, Object *globalDict, Object *localDict);
 
   void DumpStack();
 
@@ -728,6 +734,14 @@ class VM {
   }
 
   void ReportError(const std::string &msg);
+
+  // Sync eval frame's names dict entries to GlobalVars. Called on frame
+  // exhaustion in EvalOrExec and also from the exception handler when a
+  // throw/error escapes the eval's own try/catch.
+  void SyncNamesToGlobalVars(size_t savedDepth);
+
+  // Deeply re-intern all strings inside an Object (dict keys/values, array elements, set members)
+  void InternDeep(Object *obj);
 
   std::vector<Code> codes_;
 

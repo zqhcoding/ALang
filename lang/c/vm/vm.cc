@@ -599,9 +599,7 @@ void VM::InstLoadGlobal(ssize_t offset) {
   const auto &name = GlobalSyms()[offset];
   LOG_OUT << "offset: " << offset << "/" << GlobalVars().size() << ", name: " << name;
   if (offset >= static_cast<ssize_t>(GlobalVars().size())) {
-    throw RuntimeError("error: global variable index " + std::to_string(offset) +
-                         " out of bounds (vars size=" + std::to_string(GlobalVars().size()) + ")",
-                       GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    GlobalVars().resize(offset + 1, Slot{.type = SlotInvalid});
   }
   auto *slot = &GlobalVars()[offset];
   LOG_OUT << "load: " << ToString(*slot);
@@ -713,6 +711,10 @@ void VM::InstLoadIntrin(ssize_t offset) {
     }
     case intrinsic::IntrinsicType_eval: {
       intrinSlot.value.intr = intrinsic::IntrinsicType_eval;
+      break;
+    }
+    case intrinsic::IntrinsicType_exec: {
+      intrinSlot.value.intr = intrinsic::IntrinsicType_exec;
       break;
     }
     case intrinsic::IntrinsicType_readline: {
@@ -1591,6 +1593,15 @@ void VM::InstCallIntrin(ssize_t offset) {
                            GetCurrentColLen());
       }
       resultSlot = EvalString(codeSlot.value.str_);
+      break;
+    }
+    case intrinsic::IntrinsicType_exec: {
+      const auto &codeSlot = CurrentStack().back();
+      if (codeSlot.type != SlotString) {
+        throw RuntimeError("error: exec() requires a string argument", GetCurrentLineno(), GetCurrentColStart(),
+                           GetCurrentColLen());
+      }
+      ExecString(codeSlot.value.str_, nullptr, nullptr);
       break;
     }
     case intrinsic::IntrinsicType_readline: {
@@ -4467,29 +4478,121 @@ Slot VM::CallFunctionAndReturn(size_t codeIndex, Object *moduleObject, Upvalue *
 }
 
 // Dynamically compile and execute a code string at runtime.
-Slot VM::EvalString(const char *codeStr) {
-  // 1. Lex -> Parse -> Compile
+void VM::InternDeep(Object *obj) {
+  if (obj == nullptr) return;
+  // Dict entries: both keys and values may contain strings
+  if (obj->dictData != nullptr) {
+    // Re-build dict with interned keys and values
+    Dict oldDict = std::move(*obj->dictData);
+    obj->dictData->entries.clear();
+    for (auto &kv : oldDict.entries) {
+      Slot internedKey = kv.first;
+      if (internedKey.type == SlotString && internedKey.value.str_ != nullptr) {
+        internedKey.value.str_ = stringPool().Intern(internedKey.value.str_);
+      }
+      if (internedKey.type == SlotObject && internedKey.value.addr != nullptr) {
+        InternDeep(static_cast<Object *>(internedKey.value.addr));
+      }
+      Slot internedVal = kv.second;
+      if (internedVal.type == SlotString && internedVal.value.str_ != nullptr) {
+        internedVal.value.str_ = stringPool().Intern(internedVal.value.str_);
+      }
+      if (internedVal.type == SlotObject && internedVal.value.addr != nullptr) {
+        InternDeep(static_cast<Object *>(internedVal.value.addr));
+      }
+      obj->dictData->entries[internedKey] = internedVal;
+    }
+  }
+  // Array elements
+  if (obj->arrayData != nullptr) {
+    for (auto &elem : obj->arrayData->elements) {
+      if (elem.type == SlotString && elem.value.str_ != nullptr) {
+        elem.value.str_ = stringPool().Intern(elem.value.str_);
+      }
+      if (elem.type == SlotObject && elem.value.addr != nullptr) {
+        InternDeep(static_cast<Object *>(elem.value.addr));
+      }
+    }
+  }
+  // Set members
+  if (obj->setData != nullptr) {
+    std::unordered_set<Slot, SlotHash, SlotEqual> oldSet = std::move(obj->setData->members);
+    obj->setData->members.clear();
+    for (auto &member : oldSet) {
+      Slot internedMember = member;
+      if (internedMember.type == SlotString && internedMember.value.str_ != nullptr) {
+        internedMember.value.str_ = stringPool().Intern(internedMember.value.str_);
+      }
+      if (internedMember.type == SlotObject && internedMember.value.addr != nullptr) {
+        InternDeep(static_cast<Object *>(internedMember.value.addr));
+      }
+      obj->setData->members.insert(internedMember);
+    }
+  }
+  // Object attributes
+  for (auto &attr : obj->attrs) {
+    if (attr.second.type == SlotString && attr.second.value.str_ != nullptr) {
+      attr.second.value.str_ = stringPool().Intern(attr.second.value.str_);
+    }
+    if (attr.second.type == SlotObject && attr.second.value.addr != nullptr) {
+      InternDeep(static_cast<Object *>(attr.second.value.addr));
+    }
+  }
+}
+
+void VM::SyncNamesToGlobalVars(size_t savedDepth) {
+  if (frameDepth_ > savedDepth && frame_ != nullptr && !frame_->names.empty()) {
+    for (auto &kv : frame_->names) {
+      const std::string &name = kv.first;
+      Slot &slot = kv.second;
+      if (slot.type == SlotString && slot.value.str_ != nullptr) {
+        slot.value.str_ = stringPool().Intern(slot.value.str_);
+      }
+      if (slot.type == SlotObject && slot.value.addr != nullptr) {
+        InternDeep(static_cast<Object *>(slot.value.addr));
+      }
+      auto idxIter = codes_[0].symbolIndex.find(name);
+      ssize_t idx;
+      if (idxIter == codes_[0].symbolIndex.end()) {
+        idx = static_cast<ssize_t>(codes_[0].symbols.size());
+        codes_[0].symbols.emplace_back(name);
+        codes_[0].symbolIndex[name] = idx;
+        frameStack_[0].symbolIndex[name] = idx;
+      } else {
+        idx = idxIter->second;
+      }
+      if (static_cast<size_t>(idx) >= GlobalVars().size()) {
+        GlobalVars().resize(idx + 1, Slot{.type = SlotInvalid});
+      }
+      GlobalVars()[static_cast<size_t>(idx)] = slot;
+    }
+    frame_->names.clear();
+  }
+}
+
+Slot VM::EvalOrExec(const char *codeStr, Object *globalDict, Object *localDict, bool isEval) {
   auto *evalLexer = new lexer::Lexer(codeStr, "<eval>");
   auto *evalParser = new parser::Parser(evalLexer);
   evalParser->ParseCode();
   auto *evalCompiler = new compiler::Compiler(evalParser);
 
-  // Enable eval mode: pre-populate symbol pool with existing globals,
-  // and track which symbols existed before eval compilation so the
-  // compiler uses LoadGlobal/StoreGlobal for them (not eval-local).
-  evalCompiler->setEvalMode(true);
-  evalCompiler->setPreexistingSyms(std::set<std::string>(codes_[0].symbols.begin(), codes_[0].symbols.end()));
+  // Pre-populate symbol pool with existing module symbols so the eval compiler
+  // uses the correct global indices for existing names (avoiding symbol index
+  // conflicts across multiple eval calls for the same name).
   evalCompiler->ImportSymbols(codes_[0].symbols);
 
+  // Use dict-based resolution (LoadName/StoreName) so variable lookups go
+  // through FindLoadedName at runtime, supporting custom namespace dicts.
+  evalCompiler->setUseDictAccess(true);
   evalCompiler->Compile();
 
-  // Strip trailing PopTop instructions from eval code so the last expression's
-  // result remains on the stack for capture as the eval() return value.
-  // Modify evalCompiler's codes before appending (avoids dangling issues from
-  // codes_ reallocation during insert).
-  for (auto &code : const_cast<std::vector<Code> &>(evalCompiler->codes())) {
-    while (!code.insts.empty() && code.insts.back().inst == Inst_PopTop) {
-      code.insts.pop_back();
+  // For eval: strip trailing PopTop so the last expression value stays on stack.
+  // For exec: keep PopTop (expression result is discarded).
+  if (isEval) {
+    for (auto &code : const_cast<std::vector<Code> &>(evalCompiler->codes())) {
+      while (!code.insts.empty() && code.insts.back().inst == Inst_PopTop) {
+        code.insts.pop_back();
+      }
     }
   }
 
@@ -4498,20 +4601,22 @@ Slot VM::EvalString(const char *codeStr) {
   const auto &newCodes = evalCompiler->codes();
   codes_.insert(codes_.end(), newCodes.begin(), newCodes.end());
 
-  // Merge eval globals into main module's symbol table so GlobalSyms() sees them
+  // Merge all eval symbols into main module's symbol table, extending GlobalVars
   {
     auto &mainSyms = codes_[0].symbols;
     const auto &evalSyms = evalCompiler->codes()[0].symbols;
     for (size_t i = mainSyms.size(); i < evalSyms.size(); ++i) {
       mainSyms.push_back(evalSyms[i]);
       codes_[0].symbolIndex[evalSyms[i]] = static_cast<ssize_t>(i);
+      // Also update the main frame's symbolIndex so FindLoadedName can find symbols
+      frameStack_[0].symbolIndex[evalSyms[i]] = static_cast<ssize_t>(i);
     }
     if (mainSyms.size() > GlobalVars().size()) {
       GlobalVars().resize(mainSyms.size(), Slot{.type = SlotInvalid});
     }
   }
 
-  // Adjust code index offsets for DefineFunc/DefineGraph/DefineClass/CallDirect/CallDirectLocalConstSub
+  // Adjust code index offsets for DefineFunc/DefineGraph/DefineClass/CallDirect
   for (size_t i = 0; i < newCodes.size(); ++i) {
     for (auto &inst : codes_[baseIdx + i].insts) {
       if (inst.inst == Inst_DefineFunc || inst.inst == Inst_DefineGraph || inst.inst == Inst_DefineClass) {
@@ -4533,12 +4638,44 @@ Slot VM::EvalString(const char *codeStr) {
     }
   }
 
-  // 3. Save current frame depth and execute
+  // Re-intern all string constants in the copied code using the VM's persistent string pool.
+  // The eval compiler's importedStringPool_ is destroyed when evalCompiler is deleted below,
+  // so all cons.value.str pointers in the copied constants would become dangling.
+  for (size_t i = 0; i < newCodes.size(); ++i) {
+    for (size_t ci = 0; ci < codes_[baseIdx + i].constants.size(); ++ci) {
+      auto &cons = codes_[baseIdx + i].constants[ci];
+      if (cons.type == ConstType_str || cons.type == ConstType_fstr) {
+        cons.value.str = stringPool().Intern(cons.value.str);
+      }
+    }
+  }
+
+  // 3. Create a new eval frame. The compiler uses dict-based resolution
+  //    (LoadName/StoreName) so all variable access goes through FindLoadedName.
   size_t savedDepth = frameDepth_;
   Slot result{.type = SlotVoid};
   frame_ = PushFrame(baseIdx);
 
-  // Run instructions until frame returns (using threaded dispatch for performance)
+  // Pre-populate the new frame's names dict from custom namespace dicts
+  if (globalDict != nullptr || localDict != nullptr) {
+    Frame *evalFrame = frame_;
+    auto addDictEntries = [](Frame *f, Object *dict) {
+      if (dict == nullptr || dict->dictData == nullptr) return;
+      for (auto &kv : dict->dictData->entries) {
+        if (kv.first.type == SlotString && kv.first.value.str_ != nullptr) {
+          f->names[kv.first.value.str_] = kv.second;
+        }
+      }
+    };
+    if (localDict != nullptr) addDictEntries(evalFrame, localDict);
+    if (globalDict != nullptr && localDict != globalDict) addDictEntries(evalFrame, globalDict);
+  }
+
+  // Run instructions until frame returns.
+  // We wrap each dispatch iteration in try/catch so that C++ exceptions from
+  // InstThrow stay within EvalOrExec's loop and names sync runs on normal
+  // frame exhaustion. If no handler is found, we sync names and re-throw to
+  // let Run()'s catcher produce the standard error output.
   while (frameDepth_ > savedDepth) {
     frame_ = &frameStack_[frameDepth_ - 1];
     AnchorIP();
@@ -4550,6 +4687,7 @@ Slot VM::EvalString(const char *codeStr) {
       &&do_End};
 
     while (ip_ < ipEnd_) {
+    try {
       ssize_t offset = ip_->offset;
       int instType = ip_->inst;
       ++ip_;
@@ -4570,9 +4708,52 @@ Slot VM::EvalString(const char *codeStr) {
 
     eval_done:
       break;
+    } catch (Exception &ex) {
+      // Route exception to handler inside the eval code, if one exists.
+      bool handlerFound = false;
+      while (!exceptionHandlers_.empty()) {
+        auto handler = exceptionHandlers_.back();
+        exceptionHandlers_.pop_back();
+        if (frameDepth_ > handler.frameDepth) {
+          while (frameDepth_ > handler.frameDepth) {
+            PopFrame();
+          }
+          frame_ = &frameStack_[frameDepth_ - 1];
+          AnchorIP();
+        }
+        if (frameDepth_ > 0) {
+          while (CurrentStack().size() > handler.stackDepth) {
+            CurrentStack().pop_back();
+          }
+        }
+        thrownValue_ = ex.value();
+        if (thrownValue_.type == SlotVoid && ex.isRuntimeError()) {
+          thrownValue_.type = SlotString;
+          thrownValue_.value.str_ = stringPool().Intern(ex.what());
+        }
+        if (handler.catchPc != 0 && frameDepth_ > 0) {
+          if (!handler.isFinally && handler.catchVarIndex != -1) {
+            CurrentStack().emplace_back(thrownValue_);
+          }
+          frame_->pc = handler.catchPc;
+          AnchorIP();
+          handlerFound = true;
+          break;
+        }
+      }
+      if (handlerFound) {
+        continue;  // Re-enter dispatch at catchPc
+      }
+      // No handler found — sync names then re-throw to Run()'s catcher.
+      if (!frame_->names.empty()) {
+        SyncNamesToGlobalVars(savedDepth);
+      }
+      throw;
     }
-#else
+    }  // end while(ip_) GCC
+#else   // !__GNUC__
     while (ip_ < ipEnd_) {
+    try {
       ssize_t offset = ip_->offset;
       int instType = ip_->inst;
       ++ip_;
@@ -4596,9 +4777,50 @@ Slot VM::EvalString(const char *codeStr) {
       }
       frame_ = &frameStack_[frameDepth_ - 1];
       AnchorIP();
+    } catch (Exception &ex) {
+      // Route exception to handler inside the eval code, if one exists.
+      bool handlerFound = false;
+      while (!exceptionHandlers_.empty()) {
+        auto handler = exceptionHandlers_.back();
+        exceptionHandlers_.pop_back();
+        if (frameDepth_ > handler.frameDepth) {
+          while (frameDepth_ > handler.frameDepth) {
+            PopFrame();
+          }
+          frame_ = &frameStack_[frameDepth_ - 1];
+          AnchorIP();
+        }
+        if (frameDepth_ > 0) {
+          while (CurrentStack().size() > handler.stackDepth) {
+            CurrentStack().pop_back();
+          }
+        }
+        thrownValue_ = ex.value();
+        if (thrownValue_.type == SlotVoid && ex.isRuntimeError()) {
+          thrownValue_.type = SlotString;
+          thrownValue_.value.str_ = stringPool().Intern(ex.what());
+        }
+        if (handler.catchPc != 0 && frameDepth_ > 0) {
+          if (!handler.isFinally && handler.catchVarIndex != -1) {
+            CurrentStack().emplace_back(thrownValue_);
+          }
+          frame_->pc = handler.catchPc;
+          AnchorIP();
+          handlerFound = true;
+          break;
+        }
+      }
+      if (handlerFound) {
+        continue;  // Re-enter dispatch at catchPc
+      }
+      // No handler found — sync names then re-throw to Run()'s catcher.
+      SyncNamesToGlobalVars(savedDepth);
+      throw;
     }
-#endif
-    // Frame exhausted: capture last stack value, then pop
+    }  // end while(ip_) generic
+#endif  // __GNUC__
+
+    // Frame exhausted: capture last stack value, sync names to main frame, then pop
     if (frameDepth_ > savedDepth) {
       Slot frameResult{.type = SlotVoid};
       if (!frame_->slots.empty()) {
@@ -4606,6 +4828,7 @@ Slot VM::EvalString(const char *codeStr) {
         frame_->slots.pop_back();
       }
       result = std::move(frameResult);
+      SyncNamesToGlobalVars(savedDepth);
       PopFrame();
     }
   }
@@ -4616,13 +4839,21 @@ Slot VM::EvalString(const char *codeStr) {
   }
   AnchorIP();
 
-  // 5. Cleanup
+  // Cleanup
   delete evalCompiler;
   delete evalParser;
   delete evalLexer;
 
-  LOG_OUT << "EvalString: result = " << ToString(result);
+  LOG_OUT << "EvalOrExec: result = " << ToString(result);
   return result;
+}
+
+Slot VM::EvalString(const char *codeStr) {
+  return EvalOrExec(codeStr, nullptr, nullptr, true);
+}
+
+void VM::ExecString(const char *codeStr, Object *globalDict, Object *localDict) {
+  EvalOrExec(codeStr, globalDict, localDict, false);
 }
 
 // Call method on object

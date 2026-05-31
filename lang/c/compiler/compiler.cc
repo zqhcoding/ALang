@@ -531,24 +531,14 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
     // But exclude symbols from outer scopes that were added for closure access
     auto localIndex = FindSymbolIndex(targetName);
     if (localIndex != -1 && !IsOuterScopeSymbol(targetName)) {
-      // In eval module-level code, preexisting globals use StoreGlobal.
-      if (evalMode_ && CurrentCode().type == CodeModule && preexistingSyms_.count(targetName)) {
-        InstCall call = {.inst = Inst_StoreGlobal,
-                         .offset = localIndex,
-                         .lineno = lineno,
-                         .colStart = target->columnStart,
-                         .colLen = targetColLen};
-        LOG_OUT << "eval global store: " << targetName << ", index: " << call.offset;
-        AddInstruction(call);
-      } else {
-        InstCall call = {.inst = Inst_StoreLocal,
-                         .offset = localIndex,
-                         .lineno = lineno,
-                         .colStart = target->columnStart,
-                         .colLen = targetColLen};
-        LOG_OUT << "name: " << targetName << ", local store index: " << call.offset;
-        AddInstruction(call);
-      }
+      InstCall call = {.inst = UseDictAccess() ? Inst_StoreName : Inst_StoreLocal,
+                       .offset = localIndex,
+                       .lineno = lineno,
+                       .colStart = target->columnStart,
+                       .colLen = targetColLen};
+      LOG_OUT << "name: " << targetName << ", local store index: " << call.offset
+              << (UseDictAccess() ? " (dict)" : "");
+      AddInstruction(call);
       // Peephole: fuse LoadLocal+LoadConst+BinaryAdd+StoreLocal → IncLocal (or specialized)
       {
         const auto &code = CurrentCode();
@@ -666,10 +656,8 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
     }
 
     // New variable assignment (not yet in symbol pool)
-    // In eval mode, module-level new variable assignments use StoreGlobal
-    // so values persist in the enclosing module's scope after PopFrame.
     {
-      Inst instType = (evalMode_ ? Inst_StoreGlobal : Inst_StoreLocal);
+      Inst instType = UseDictAccess() ? Inst_StoreName : Inst_StoreLocal;
       const auto newOffset =
         (localIndex == -1 ? static_cast<ssize_t>(symbolPool(CurrentCodeIndex()).size()) : localIndex);
       InstCall call = {.inst = instType,
@@ -958,7 +946,7 @@ bool Compiler::CompileAugAssign(StmtConstPtr stmt) {
         AddInstruction(store);
       }
     } else {
-      // Simple variable: StoreLocal or StoreGlobal
+      // Simple variable: StoreName (dict) or StoreLocal
       auto index = FindSymbolIndex(name);
       if (index == -1) {
       index = FindGlobalSymbolIndex(name);
@@ -972,11 +960,13 @@ bool Compiler::CompileAugAssign(StmtConstPtr stmt) {
                               .colLen = targetColLen};
       AddInstruction(storeGlobal);
     } else {
-      InstCall storeLocal = {.inst = Inst_StoreLocal,
+      InstCall storeLocal = {.inst = UseDictAccess() ? Inst_StoreName : Inst_StoreLocal,
                              .offset = index,
                              .lineno = lineno,
                              .colStart = target->columnStart,
                              .colLen = targetColLen};
+      LOG_OUT << "augassign store: " << name << ", index: " << storeLocal.offset
+              << (UseDictAccess() ? " (dict)" : "");
       AddInstruction(storeLocal);
     }
     }
@@ -3998,7 +3988,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
         if (callColLen < 1) {
           callColLen = 1;
         }
-        InstCall loadObj = {.inst = Inst_LoadLocal,
+        InstCall loadObj = {.inst = (UseDictAccess() && entityName != "this") ? Inst_LoadName : Inst_LoadLocal,
                             .offset = objIndex,
                             .lineno = lineno,
                             .colStart = funcNameExpr->columnStart,
@@ -4604,15 +4594,11 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
     // Not a class or alias - check local and global function calls
     // But skip symbols that were added for outer scope access (they're not local vars)
     if (localIndex != -1 && !IsOuterScopeSymbol(funcName)) {
-      // In eval module-level code, preexisting globals use LoadGlobal so the
-      // function slot is read from enclosing module's GlobalVars, not eval-local.
       int callColLen = expr->columnEnd - expr->columnStart;
       if (callColLen < 1) {
         callColLen = 1;
       }
-      InstType loadInst = (evalMode_ && CurrentCode().type == CodeModule && preexistingSyms_.count(funcName))
-                            ? Inst_LoadGlobal
-                            : Inst_LoadLocal;
+      InstType loadInst = UseDictAccess() ? Inst_LoadName : Inst_LoadLocal;
       InstCall loadFunc = {.inst = loadInst,
                            .offset = localIndex,
                            .lineno = lineno,
@@ -4827,25 +4813,14 @@ bool Compiler::CompileName(ExprConstPtr expr) {
   // But exclude symbols from outer scopes that were added for closure access
   auto localIndex = FindSymbolIndex(name);
   if (localIndex != -1 && !IsOuterScopeSymbol(name)) {
-    // In eval module-level code, preexisting globals use LoadGlobal so the
-    // value is read from the enclosing module's GlobalVars, not eval-local.
-    if (evalMode_ && CurrentCode().type == CodeModule && preexistingSyms_.count(name)) {
-      InstCall load = {.inst = Inst_LoadGlobal,
-                       .offset = localIndex,
-                       .lineno = lineno,
-                       .colStart = expr->columnStart,
-                       .colLen = nameColLen};
-      LOG_OUT << "eval global load: " << name << ", index: " << load.offset;
-      AddInstruction(load);
-    } else {
-      InstCall load = {.inst = Inst_LoadLocal,
-                       .offset = localIndex,
-                       .lineno = lineno,
-                       .colStart = expr->columnStart,
-                       .colLen = nameColLen};
-      LOG_OUT << "name: " << name << ", local index: " << load.offset;
-      AddInstruction(load);
-    }
+    InstCall load = {.inst = UseDictAccess() ? Inst_LoadName : Inst_LoadLocal,
+                     .offset = localIndex,
+                     .lineno = lineno,
+                     .colStart = expr->columnStart,
+                     .colLen = nameColLen};
+    LOG_OUT << "name: " << name << ", local index: " << load.offset
+            << (UseDictAccess() ? " (dict)" : "");
+    AddInstruction(load);
     return true;
   }
 
@@ -4905,9 +4880,10 @@ bool Compiler::CompileName(ExprConstPtr expr) {
     return true;
   }
 
-  // Not found anywhere - add to current pool for runtime resolution
-  auto nameIndex = AddSymbol(name);
-  InstCall load = {.inst = Inst_LoadName,
+  // Not found anywhere - add to global pool so subsequent references
+  // use LoadGlobal (consistent with eval/exec names sync storage).
+  auto nameIndex = AddGlobalSymbol(name);
+  InstCall load = {.inst = Inst_LoadGlobal,
                    .offset = static_cast<ssize_t>(nameIndex),
                    .lineno = lineno,
                    .colStart = expr->columnStart,
@@ -5186,6 +5162,7 @@ void Compiler::InitIntrinsicSymbols() {
   AddGlobalSymbol("print");
   AddGlobalSymbol("assert");
   AddGlobalSymbol("eval");
+  AddGlobalSymbol("exec");
   AddGlobalSymbol("readline");
   AddGlobalSymbol("type");
   intrinsicSize_ = symbolPool(0).size();
