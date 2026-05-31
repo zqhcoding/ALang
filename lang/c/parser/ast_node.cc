@@ -207,6 +207,17 @@ void ClearStmtTryMemory(StmtPtr stmt) {
   }
 }
 
+void ClearStmtExternMemory(StmtPtr stmt) {
+  if (stmt->type != StmtType_Extern) {
+    return;
+  }
+  if (stmt->stmt.Extern.len != 0 && stmt->stmt.Extern.names != nullptr) {
+    free(stmt->stmt.Extern.names);
+    stmt->stmt.Extern.names = nullptr;
+    stmt->stmt.Extern.len = 0;
+  }
+}
+
 void ClearStmtPool() {
   for (StmtPtr stmt : gStmtPool) {
     ClearStmtGraphArgsMemory(stmt);
@@ -219,6 +230,7 @@ void ClearStmtPool() {
     ClearStmtForMemory(stmt);
     ClearStmtWhileMemory(stmt);
     ClearStmtTryMemory(stmt);
+    ClearStmtExternMemory(stmt);
     free(stmt);
   }
   gStmtPool.clear();
@@ -305,6 +317,9 @@ const std::string ToString(StmtConstPtr stmt) {
         result += ToString(stmt->stmt.TypeDecl.typeName);
       }
       return result + "}";
+    }
+    case StmtType_Extern: {
+      return "Extern";
     }
     case StmtType_Module: {
       return "Module";

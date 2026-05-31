@@ -1760,6 +1760,36 @@ StmtPtr Parser::ParseThrow() {
   return stmt;
 }
 
+StmtPtr Parser::ParseExtern() {
+  if (!StmtPattern::ExternPattern::Match(CurrentToken())) {
+    return nullptr;
+  }
+  auto externToken = CurrentToken();
+  RemoveToken();  // extern
+
+  std::vector<ExprConstPtr> names;
+  while (true) {
+    ExprPtr name = ParseIdentifier();
+    if (name == nullptr) {
+      std::stringstream ss;
+      ss << "error: expected variable name after 'extern' at line " << externToken->lineStart;
+      ReportError(ss.str());
+      exit(EXIT_FAILURE);
+    }
+    names.push_back(name);
+
+    // Check for comma separator
+    if (CurrentToken() != nullptr && CurrentToken()->type == TokenType_Separator &&
+        CurrentToken()->data.sp == SpId_Comma) {
+      RemoveToken();  // ,
+    } else {
+      break;
+    }
+  }
+
+  return MakeExternStmt(names);
+}
+
 StmtPtr Parser::ParseStdCinCout() {
   // >: or <:
   if (StmtPattern::StdCinCoutPattern::Match(CurrentToken())) {
@@ -1780,6 +1810,11 @@ StmtPtr Parser::ParserCode() {
          (CurrentToken()->data.kw == KwId_inline || CurrentToken()->data.kw == KwId_static ||
           CurrentToken()->data.kw == KwId_const)) {
     RemoveToken();
+  }
+  // Extern statement (must be before other statements to declare global/outer scope variables).
+  StmtPtr externStmt = ParseExtern();
+  if (externStmt != nullptr || Finish()) {
+    return externStmt;
   }
   // Return statement.
   StmtPtr stmt = ParseReturn();

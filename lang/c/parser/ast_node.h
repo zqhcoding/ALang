@@ -156,6 +156,10 @@ typedef struct StmtNode {
     struct {
       ExprConstPtr value{nullptr};  // nullptr for bare throw (re-throw)
     } Throw;
+    struct {
+      size_t len{0};
+      ExprConstPtr *names{nullptr};
+    } Extern;
   } stmt;
   int lineStart{-1};
   int lineEnd{-1};

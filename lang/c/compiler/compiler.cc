@@ -629,6 +629,42 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
       return true;
     }
 
+    // Check if name was declared with 'extern' — store to nearest enclosing scope
+    if (externDeclaredNames_.count(targetName)) {
+      size_t foundCodeIndex;
+      int depth;
+      auto symIndex = FindNearestEnclosingSymbol(targetName, foundCodeIndex, depth);
+
+      if (symIndex != -1 && depth > 0) {
+        // Found in a parent function scope → use upvalue (closure)
+        ssize_t upvalIndex = UpvalueIndexForName(targetName);
+        PropagateFreeVar(targetName, depth);
+
+        InstCall store = {.inst = Inst_StoreUpvalue,
+                          .offset = upvalIndex,
+                          .lineno = lineno,
+                          .colStart = target->columnStart,
+                          .colLen = targetColLen};
+        LOG_OUT << "extern assign (parent scope): " << targetName << ", depth: " << depth
+                << ", upval index: " << store.offset;
+        AddInstruction(store);
+      } else {
+        // Found in module scope or not found — use global (create if needed)
+        if (symIndex == -1) {
+          AddGlobalSymbol(targetName);
+        }
+        auto globalIndex = FindGlobalSymbolIndex(targetName);
+        InstCall store = {.inst = Inst_StoreGlobal,
+                          .offset = globalIndex,
+                          .lineno = lineno,
+                          .colStart = target->columnStart,
+                          .colLen = targetColLen};
+        LOG_OUT << "extern assign (global): " << targetName << ", index: " << store.offset;
+        AddInstruction(store);
+      }
+      return true;
+    }
+
     // New variable assignment (not yet in symbol pool)
     // In eval mode, module-level new variable assignments use StoreGlobal
     // so values persist in the enclosing module's scope after PopFrame.
@@ -889,10 +925,42 @@ bool Compiler::CompileAugAssign(StmtConstPtr stmt) {
 
   // Store result back to target
   if (target->type == ExprType_Name) {
-    // Simple variable: StoreLocal or StoreGlobal
     const auto &name = *target->expr.Name.identifier;
-    auto index = FindSymbolIndex(name);
-    if (index == -1) {
+
+    // Handle 'extern'-declared names — store to nearest enclosing scope
+    if (externDeclaredNames_.count(name)) {
+      size_t foundCodeIndex;
+      int depth;
+      auto symIndex = FindNearestEnclosingSymbol(name, foundCodeIndex, depth);
+
+      if (symIndex != -1 && depth > 0) {
+        ssize_t upvalIndex = UpvalueIndexForName(name);
+        PropagateFreeVar(name, depth);
+        InstCall store = {.inst = Inst_StoreUpvalue,
+                          .offset = upvalIndex,
+                          .lineno = lineno,
+                          .colStart = target->columnStart,
+                          .colLen = targetColLen};
+        LOG_OUT << "extern augassign (parent scope): " << name << ", depth: " << depth
+                << ", upval index: " << store.offset;
+        AddInstruction(store);
+      } else {
+        if (symIndex == -1) {
+          AddGlobalSymbol(name);
+        }
+        auto globalIndex = FindGlobalSymbolIndex(name);
+        InstCall store = {.inst = Inst_StoreGlobal,
+                          .offset = globalIndex,
+                          .lineno = lineno,
+                          .colStart = target->columnStart,
+                          .colLen = targetColLen};
+        LOG_OUT << "extern augassign (global): " << name << ", index: " << store.offset;
+        AddInstruction(store);
+      }
+    } else {
+      // Simple variable: StoreLocal or StoreGlobal
+      auto index = FindSymbolIndex(name);
+      if (index == -1) {
       index = FindGlobalSymbolIndex(name);
       if (index == -1) {
         index = AddGlobalSymbol(name);
@@ -910,6 +978,7 @@ bool Compiler::CompileAugAssign(StmtConstPtr stmt) {
                              .colStart = target->columnStart,
                              .colLen = targetColLen};
       AddInstruction(storeLocal);
+    }
     }
   } else if (target->type == ExprType_Attribute) {
     // Attribute: StoreAttr (need object on stack)
@@ -1292,13 +1361,17 @@ bool Compiler::CompileFunction(StmtConstPtr stmt) {
     }
   }
 
-  // Function body.
+  // Function body — save and reset extern-declared names for this function scope
+  std::unordered_set<std::string> savedExternDeclared = std::move(externDeclaredNames_);
+  externDeclaredNames_.clear();
   LOG_OUT << "func body len: " << funcStmt.len;
   for (size_t i = 0; i < funcStmt.len; ++i) {
     const auto &stmt = funcStmt.body[i];
     CallStmtHandler(stmt);
     LOG_OUT << "func body[" << i << "]: " << ToString(stmt);
   }
+  // Restore outer scope's extern declarations
+  externDeclaredNames_ = std::move(savedExternDeclared);
   // Make extra return if no explicit return.
   if (!IsReturnLikeInst(lastInst_.inst)) {
     int funcRetColLen = name->columnEnd - name->columnStart;
@@ -2973,6 +3046,26 @@ bool Compiler::CompileThrow(StmtConstPtr stmt) {
     // Re-throw: no value on stack
     AddInstruction(
       {.inst = Inst_Throw, .offset = -1, .lineno = lineno, .colStart = stmt->columnStart, .colLen = throwColLen});
+  }
+  return true;
+}
+
+bool Compiler::CompileExtern(StmtConstPtr stmt) {
+  CHECK_IF_NULL(stmt);
+  LOG_OUT << ToString(stmt);
+  if (stmt->type != StmtType_Extern) {
+    return false;
+  }
+  for (size_t i = 0; i < stmt->stmt.Extern.len; ++i) {
+    ExprConstPtr nameExpr = stmt->stmt.Extern.names[i];
+    if (nameExpr->type != ExprType_Name || nameExpr->expr.Name.identifier == nullptr) {
+      ReportError(parser_->filename(), stmt->lineStart, stmt->columnStart,
+                  "error: 'extern' requires a variable name.");
+      exit(EXIT_FAILURE);
+    }
+    const std::string &name = *nameExpr->expr.Name.identifier;
+    externDeclaredNames_.insert(name);
+    LOG_OUT << "extern: " << name;
   }
   return true;
 }
@@ -4693,6 +4786,43 @@ bool Compiler::CompileName(ExprConstPtr expr) {
     return true;
   }
 
+  // Check if name was declared with 'extern' — resolve to nearest enclosing scope
+  if (externDeclaredNames_.count(name)) {
+    size_t foundCodeIndex;
+    int depth;
+    auto symIndex = FindNearestEnclosingSymbol(name, foundCodeIndex, depth);
+
+    if (symIndex != -1 && depth > 0) {
+      // Found in a parent function scope → use upvalue
+      ssize_t upvalIndex = UpvalueIndexForName(name);
+      PropagateFreeVar(name, depth);
+
+      InstCall load = {.inst = Inst_LoadUpvalue,
+                       .offset = upvalIndex,
+                       .lineno = lineno,
+                       .colStart = expr->columnStart,
+                       .colLen = nameColLen};
+      LOG_OUT << "extern load (parent scope): " << name << ", depth: " << depth << ", upval index: " << load.offset;
+      AddInstruction(load);
+    } else {
+      // Found in module scope or not found — use global
+      if (symIndex == -1) {
+        AddGlobalSymbol(name);
+        symIndex = FindGlobalSymbolIndex(name);
+      } else {
+        symIndex = FindGlobalSymbolIndex(name);
+      }
+      InstCall load = {.inst = Inst_LoadGlobal,
+                       .offset = symIndex,
+                       .lineno = lineno,
+                       .colStart = expr->columnStart,
+                       .colLen = nameColLen};
+      LOG_OUT << "extern load (global): " << name << ", index: " << load.offset;
+      AddInstruction(load);
+    }
+    return true;
+  }
+
   // First try local symbol pool (current scope)
   // But exclude symbols from outer scopes that were added for closure access
   auto localIndex = FindSymbolIndex(name);
@@ -4897,6 +5027,53 @@ ssize_t Compiler::FindSymbolInScopeChain(const std::string &name, size_t &foundC
 
   LOG_OUT << "  '" << name << "' not found in scope chain";
   return -1;  // Not found
+}
+
+// Find the nearest enclosing scope that has the given symbol.
+// Searches from innermost (parent function) to outermost (module).
+// This is used by 'extern' declarations to find the closest scope where a variable exists.
+// Returns the symbol index in the found scope, or -1 if not found.
+// Sets foundCodeIndex to the code index and depth relative to current scope.
+// depth=0 means module scope, depth>0 means parent function/class scope.
+ssize_t Compiler::FindNearestEnclosingSymbol(const std::string &name, size_t &foundCodeIndex, int &depth) {
+  std::vector<size_t> scopeChain;
+  std::stack<size_t> tempStack = codeStack_;
+
+  while (!tempStack.empty()) {
+    scopeChain.push_back(tempStack.top());
+    tempStack.pop();
+  }
+
+  LOG_OUT << "FindNearestEnclosingSymbol: searching '" << name << "' from parent scopes";
+
+  // scopeChain[0] = current, scopeChain[1] = parent, ..., scopeChain.back() = module
+  // Search from parent (index 1) to module (back), return first match (nearest enclosing).
+  // depth convention: 0 = module, 1 = immediate parent function, 2 = grandparent, etc.
+  for (size_t si = 1; si < scopeChain.size(); ++si) {
+    size_t codeIndex = scopeChain[si];
+    auto &symbols = symbolPool(codeIndex);
+    auto iter = std::find(symbols.cbegin(), symbols.cend(), name);
+
+    LOG_OUT << "  scope at code " << codeIndex << " (type " << codes_[codeIndex].type << ", name '"
+            << codes_[codeIndex].name << "'): symbols=" << symbols.size();
+
+    if (iter != symbols.cend()) {
+      foundCodeIndex = codeIndex;
+      if (si == scopeChain.size() - 1) {
+        depth = 0;  // module scope
+      } else {
+        depth = static_cast<int>(si);  // parent function scope depth
+      }
+      ssize_t index = std::distance(symbols.cbegin(), iter);
+      LOG_OUT << "  found '" << name << "' at index " << index << " at depth " << depth;
+      return index;
+    }
+  }
+
+  LOG_OUT << "  '" << name << "' not found in any enclosing scope";
+  foundCodeIndex = static_cast<size_t>(-1);
+  depth = -1;
+  return -1;
 }
 
 // Propagate a free variable name to all intermediate enclosing scopes.

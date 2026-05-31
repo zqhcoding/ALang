@@ -115,6 +115,10 @@ class NodeVisitor {
         Visit(stmt->stmt.Expr.value);
         break;
       }
+      case StmtType_Extern: {
+        VisitList(stmt->stmt.Extern.len, stmt->stmt.Extern.names);
+        break;
+      }
       case StmtType_Module: {
         VisitList(stmt->stmt.Module.len, stmt->stmt.Module.body);
         break;

@@ -508,6 +508,18 @@ static inline bool Match(TokenConstPtr token) {
   return false;
 }
 }  // namespace ThrowPattern
+
+namespace ExternPattern {
+static inline bool Match(TokenConstPtr token) {
+  if (token == nullptr) {
+    return false;
+  }
+  if (token->type == TokenType_Keyword && token->data.kw == KwId_extern) {
+    return true;
+  }
+  return false;
+}
+}  // namespace ExternPattern
 }  // namespace StmtPattern
 
 #ifdef DEBUG
@@ -847,6 +859,23 @@ static inline StmtPtr MakeContinueStmt() {
 static inline StmtPtr MakePassStmt() {
   StmtPtr stmt = NewStmt();
   stmt->type = StmtType_Pass;
+  RETURN_AND_TRACE_STMT_NODE(stmt);
+}
+
+static inline StmtPtr MakeExternStmt(const std::vector<ExprConstPtr> &names) {
+  StmtPtr stmt = NewStmt();
+  stmt->type = StmtType_Extern;
+  stmt->stmt.Extern.len = names.size();
+  stmt->stmt.Extern.names = (ExprConstPtr *)malloc(sizeof(ExprConstPtr) * names.size());
+  for (size_t i = 0; i < names.size(); ++i) {
+    stmt->stmt.Extern.names[i] = names[i];
+  }
+  if (!names.empty()) {
+    stmt->lineStart = names.front()->lineStart;
+    stmt->lineEnd = names.back()->lineEnd;
+    stmt->columnStart = names.front()->columnStart;
+    stmt->columnEnd = names.back()->columnEnd;
+  }
   RETURN_AND_TRACE_STMT_NODE(stmt);
 }
 

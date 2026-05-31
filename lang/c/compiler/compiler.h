@@ -21,6 +21,7 @@
 #include <set>
 #include <stack>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include "parser/ast_node.h"
@@ -202,6 +203,7 @@ class Compiler {
   bool CompileStdCout(StmtConstPtr stmt);
   bool CompileTry(StmtConstPtr stmt);
   bool CompileThrow(StmtConstPtr stmt);
+  bool CompileExtern(StmtConstPtr stmt);
 
   // Compile expression.
   bool CompileBinary(ExprConstPtr expr);
@@ -276,6 +278,7 @@ class Compiler {
   ssize_t FindSymbolIndex(const std::string &name);
   ssize_t FindGlobalSymbolIndex(const std::string &name);
   ssize_t FindSymbolInScopeChain(const std::string &name, size_t &foundCodeIndex, int &depth);
+  ssize_t FindNearestEnclosingSymbol(const std::string &name, size_t &foundCodeIndex, int &depth);
   ssize_t FindConstantIndex(const std::string &str, int kind);
 
  private:
@@ -367,6 +370,10 @@ class Compiler {
     }
   }
   void PropagateFreeVar(const std::string &name, int foundDepth);
+
+  // Track variables declared with 'extern' keyword in the current function scope.
+  // These variables should resolve to the nearest enclosing scope (parent function → ... → module)
+  std::unordered_set<std::string> externDeclaredNames_;
 
   // Map function names to their code indices for cross-function CallDirect optimization
   std::unordered_map<std::string, size_t> funcNameToCodeIndex_;

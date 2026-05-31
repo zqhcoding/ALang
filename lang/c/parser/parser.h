@@ -87,6 +87,7 @@ class Parser {
   StmtPtr ParseImport();
   StmtPtr ParseTry();
   StmtPtr ParseThrow();
+  StmtPtr ParseExtern();
   StmtPtr ParseBlock();
   StmtPtr ParserCode();
   StmtPtr ParseModule();
