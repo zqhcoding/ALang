@@ -4813,13 +4813,18 @@ bool Compiler::CompileName(ExprConstPtr expr) {
   // But exclude symbols from outer scopes that were added for closure access
   auto localIndex = FindSymbolIndex(name);
   if (localIndex != -1 && !IsOuterScopeSymbol(name)) {
-    InstCall load = {.inst = UseDictAccess() ? Inst_LoadName : Inst_LoadLocal,
+    // Always use Inst_LoadName here — the symbol may have been added by
+    // CompileName's fallback (a forward reference to a variable defined
+    // dynamically via exec()), in which case vars[offset] would be
+    // SlotInvalid.  Inst_LoadName searches the full frame stack, correctly
+    // resolving both normally-declared locals and dynamically-resolved names.
+    InstCall load = {.inst = Inst_LoadName,
                      .offset = localIndex,
                      .lineno = lineno,
                      .colStart = expr->columnStart,
                      .colLen = nameColLen};
     LOG_OUT << "name: " << name << ", local index: " << load.offset
-            << (UseDictAccess() ? " (dict)" : "");
+            << " (dict)";
     AddInstruction(load);
     return true;
   }
@@ -4985,18 +4990,24 @@ ssize_t Compiler::FindSymbolInScopeChain(const std::string &name, size_t &foundC
     scopeChain.push_back(tempStack.top());
     tempStack.pop();
   }
+  // scopeChain[0] = innermost (current), scopeChain.back() = outermost (root)
 
   LOG_OUT << "FindSymbolInScopeChain: searching '" << name << "' in " << scopeChain.size() << " scopes";
 
-  // Search from outermost (root) to innermost (current)
-  // scopeChain[0] = innermost (current), scopeChain.back() = outermost (root)
-  // rbegin = outermost, rend = innermost
-  // depth=0 = outermost scope, depth increases toward current scope
+  // Search from innermost parent outward (parent functions first, module last).
+  // Skip scopeChain[0] (current scope) — the caller already checked it via
+  // FindSymbolIndex.  depth=1 for first parent, 2 for grandparent, etc.
+  // Module scope is checked last: depth=0 (callers skip upvalue for depth==0 and
+  // fall through to LoadGlobal instead).  This ensures parent-function variables
+  // shadow module-level globals (Python LEGB rule).
   depth = 0;
-  for (auto i = scopeChain.rbegin(); i != scopeChain.rend(); ++i) {
-    size_t codeIndex = *i;
+  // scopeChain.back() = outermost = module — exclude from parent-function loop
+  for (size_t i = 1; i + 1 < scopeChain.size(); ++i) {
+    size_t codeIndex = scopeChain[i];
     auto &symbols = symbolPool(codeIndex);
     auto iter = std::find(symbols.cbegin(), symbols.cend(), name);
+
+    depth = static_cast<int>(scopeChain.size() - 1 - i);
 
     LOG_OUT << "  scope[" << depth << "] (code " << codeIndex << ", type " << codes_[codeIndex].type << ", name '"
             << codes_[codeIndex].name << "'): symbols=" << symbols.size();
@@ -5007,7 +5018,20 @@ ssize_t Compiler::FindSymbolInScopeChain(const std::string &name, size_t &foundC
       LOG_OUT << "  found '" << name << "' at index " << index << " in scope depth " << depth;
       return index;
     }
-    ++depth;
+  }
+
+  // Not found in any parent function — check module scope as last resort
+  if (!scopeChain.empty()) {
+    size_t codeIndex = scopeChain.back();  // outermost = module
+    auto &symbols = symbolPool(codeIndex);
+    auto iter = std::find(symbols.cbegin(), symbols.cend(), name);
+    if (iter != symbols.cend()) {
+      foundCodeIndex = codeIndex;
+      ssize_t index = std::distance(symbols.cbegin(), iter);
+      depth = 0;
+      LOG_OUT << "  found '" << name << "' at index " << index << " in module scope (depth 0)";
+      return index;
+    }
   }
 
   LOG_OUT << "  '" << name << "' not found in scope chain";
