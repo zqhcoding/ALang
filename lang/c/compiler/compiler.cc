@@ -4880,10 +4880,19 @@ bool Compiler::CompileName(ExprConstPtr expr) {
     return true;
   }
 
-  // Not found anywhere - add to global pool so subsequent references
-  // use LoadGlobal (consistent with eval/exec names sync storage).
-  auto nameIndex = AddGlobalSymbol(name);
-  InstCall load = {.inst = Inst_LoadGlobal,
+  // Not found anywhere - add to symbol pool for deferred resolution.
+  // For eval/exec, add to global pool (names sync to GlobalVars).
+  // For normal code, add to local scope (resolved via LoadName at runtime).
+  ssize_t nameIndex;
+  Inst loadInst;
+  if (UseDictAccess()) {
+    nameIndex = AddGlobalSymbol(name);
+    loadInst = Inst_LoadGlobal;
+  } else {
+    nameIndex = AddSymbol(name);
+    loadInst = Inst_LoadName;
+  }
+  InstCall load = {.inst = loadInst,
                    .offset = static_cast<ssize_t>(nameIndex),
                    .lineno = lineno,
                    .colStart = expr->columnStart,

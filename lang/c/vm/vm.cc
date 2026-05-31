@@ -646,11 +646,6 @@ void VM::InstStoreGlobal(ssize_t offset) {
   if (offset >= static_cast<ssize_t>(GlobalVars().size())) {
     GlobalVars().resize(offset + 1, Slot{.type = SlotInvalid});
   }
-  // Re-intern string values in VM's persistent string pool to ensure pointer
-  // stability — eval compiler's string pool is freed after EvalString returns.
-  if (CurrentStack().back().type == SlotString && CurrentStack().back().value.str_ != nullptr) {
-    CurrentStack().back().value.str_ = stringPool().Intern(CurrentStack().back().value.str_);
-  }
   GlobalVars()[offset] = std::move(CurrentStack().back());
   CurrentStack().pop_back();
   // For module-level code in sub-frames (eval), sync to local vars too
@@ -4671,6 +4666,43 @@ Slot VM::EvalOrExec(const char *codeStr, Object *globalDict, Object *localDict, 
     if (globalDict != nullptr && localDict != globalDict) addDictEntries(evalFrame, globalDict);
   }
 
+  // Lambda to route exceptions through the eval code's try/catch handlers.
+  // Returns true if handler found (dispatch should continue at catchPc).
+  // If no handler found, syncs names to GlobalVars and returns false (caller re-throws).
+  auto routeEvalException = [&](Exception &ex) -> bool {
+    while (!exceptionHandlers_.empty()) {
+      auto handler = exceptionHandlers_.back();
+      exceptionHandlers_.pop_back();
+      if (frameDepth_ > handler.frameDepth) {
+        while (frameDepth_ > handler.frameDepth) {
+          PopFrame();
+        }
+        frame_ = &frameStack_[frameDepth_ - 1];
+        AnchorIP();
+      }
+      if (frameDepth_ > 0) {
+        while (CurrentStack().size() > handler.stackDepth) {
+          CurrentStack().pop_back();
+        }
+      }
+      thrownValue_ = ex.value();
+      if (thrownValue_.type == SlotVoid && ex.isRuntimeError()) {
+        thrownValue_.type = SlotString;
+        thrownValue_.value.str_ = stringPool().Intern(ex.what());
+      }
+      if (handler.catchPc != 0 && frameDepth_ > 0) {
+        if (!handler.isFinally && handler.catchVarIndex != -1) {
+          CurrentStack().emplace_back(thrownValue_);
+        }
+        frame_->pc = handler.catchPc;
+        AnchorIP();
+        return true;
+      }
+    }
+    SyncNamesToGlobalVars(savedDepth);
+    return false;
+  };
+
   // Run instructions until frame returns.
   // We wrap each dispatch iteration in try/catch so that C++ exceptions from
   // InstThrow stay within EvalOrExec's loop and names sync runs on normal
@@ -4709,45 +4741,7 @@ Slot VM::EvalOrExec(const char *codeStr, Object *globalDict, Object *localDict, 
     eval_done:
       break;
     } catch (Exception &ex) {
-      // Route exception to handler inside the eval code, if one exists.
-      bool handlerFound = false;
-      while (!exceptionHandlers_.empty()) {
-        auto handler = exceptionHandlers_.back();
-        exceptionHandlers_.pop_back();
-        if (frameDepth_ > handler.frameDepth) {
-          while (frameDepth_ > handler.frameDepth) {
-            PopFrame();
-          }
-          frame_ = &frameStack_[frameDepth_ - 1];
-          AnchorIP();
-        }
-        if (frameDepth_ > 0) {
-          while (CurrentStack().size() > handler.stackDepth) {
-            CurrentStack().pop_back();
-          }
-        }
-        thrownValue_ = ex.value();
-        if (thrownValue_.type == SlotVoid && ex.isRuntimeError()) {
-          thrownValue_.type = SlotString;
-          thrownValue_.value.str_ = stringPool().Intern(ex.what());
-        }
-        if (handler.catchPc != 0 && frameDepth_ > 0) {
-          if (!handler.isFinally && handler.catchVarIndex != -1) {
-            CurrentStack().emplace_back(thrownValue_);
-          }
-          frame_->pc = handler.catchPc;
-          AnchorIP();
-          handlerFound = true;
-          break;
-        }
-      }
-      if (handlerFound) {
-        continue;  // Re-enter dispatch at catchPc
-      }
-      // No handler found — sync names then re-throw to Run()'s catcher.
-      if (!frame_->names.empty()) {
-        SyncNamesToGlobalVars(savedDepth);
-      }
+      if (routeEvalException(ex)) continue;
       throw;
     }
     }  // end while(ip_) GCC
@@ -4778,43 +4772,7 @@ Slot VM::EvalOrExec(const char *codeStr, Object *globalDict, Object *localDict, 
       frame_ = &frameStack_[frameDepth_ - 1];
       AnchorIP();
     } catch (Exception &ex) {
-      // Route exception to handler inside the eval code, if one exists.
-      bool handlerFound = false;
-      while (!exceptionHandlers_.empty()) {
-        auto handler = exceptionHandlers_.back();
-        exceptionHandlers_.pop_back();
-        if (frameDepth_ > handler.frameDepth) {
-          while (frameDepth_ > handler.frameDepth) {
-            PopFrame();
-          }
-          frame_ = &frameStack_[frameDepth_ - 1];
-          AnchorIP();
-        }
-        if (frameDepth_ > 0) {
-          while (CurrentStack().size() > handler.stackDepth) {
-            CurrentStack().pop_back();
-          }
-        }
-        thrownValue_ = ex.value();
-        if (thrownValue_.type == SlotVoid && ex.isRuntimeError()) {
-          thrownValue_.type = SlotString;
-          thrownValue_.value.str_ = stringPool().Intern(ex.what());
-        }
-        if (handler.catchPc != 0 && frameDepth_ > 0) {
-          if (!handler.isFinally && handler.catchVarIndex != -1) {
-            CurrentStack().emplace_back(thrownValue_);
-          }
-          frame_->pc = handler.catchPc;
-          AnchorIP();
-          handlerFound = true;
-          break;
-        }
-      }
-      if (handlerFound) {
-        continue;  // Re-enter dispatch at catchPc
-      }
-      // No handler found — sync names then re-throw to Run()'s catcher.
-      SyncNamesToGlobalVars(savedDepth);
+      if (routeEvalException(ex)) continue;
       throw;
     }
     }  // end while(ip_) generic
