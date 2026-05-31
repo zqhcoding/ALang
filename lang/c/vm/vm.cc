@@ -614,9 +614,6 @@ void VM::InstLoadGlobal(ssize_t offset) {
 
 // Store a slot by offset for latish load.
 void VM::InstStoreGlobal(ssize_t offset) {
-  // Convert closure references to values when storing to global scope
-  // This prevents stale pointers when parent frame is destroyed
-  ConvertClosureReferencesOnStore();
 
   if (frame_->moduleObject != nullptr) {
     const auto &moduleCode = codes_[frame_->moduleObject->classCodeIndex];
@@ -1113,12 +1110,12 @@ void VM::InstDoCall(ssize_t offset) {
 
   const auto codeIndex = funcNameSlot.value.offset;
   const auto moduleObject = static_cast<Object *>(funcNameSlot.ext.funcExt_.module_);
-  const auto closure = static_cast<Object *>(funcNameSlot.ext.funcExt_.closure_);
+  const auto upvalues = funcNameSlot.ext.funcExt_.upvalues_;
   const auto &callCode = codes()[codeIndex];
   LOG_OUT << "offset: " << offset << ", type: " << callCode.type << ", name: " << callCode.name
           << ", id: " << frameStack_.size() << ", arg size: " << argsSize;
 
-  if (argsSize == 1 && moduleObject == nullptr && closure == nullptr) {
+  if (argsSize == 1 && moduleObject == nullptr && upvalues == nullptr) {
     Slot result{.type = SlotInvalid};
     if (TryRunRecursiveAddSub(codeIndex, stack.back(), result)) {
       stack.pop_back();
@@ -1128,7 +1125,7 @@ void VM::InstDoCall(ssize_t offset) {
     }
   }
 
-  if (CallCode(codeIndex, argsSize, moduleObject, closure)) {
+  if (CallCode(codeIndex, argsSize, moduleObject, upvalues)) {
     stack.pop_back();
   }
 }
@@ -1247,15 +1244,6 @@ void VM::InstLoadLocalReturn(ssize_t offset) {
                        GetCurrentColStart(), GetCurrentColLen());
   }
   Slot ret = slot;
-  if (ret.type == SlotFunction && ret.ext.funcExt_.closure_ != nullptr) {
-    Object *closure = static_cast<Object *>(ret.ext.funcExt_.closure_);
-    for (auto &attr : closure->attrs) {
-      if (attr.second.type == SlotRefName) {
-        Slot *refSlot = static_cast<Slot *>(attr.second.value.addr);
-        attr.second = *refSlot;
-      }
-    }
-  }
 
   // Self-recursive return: push to CurrentStack() instead of prevFrame
   if (!frame_->returnStack.empty()) {
@@ -1282,6 +1270,7 @@ void VM::InstLoadLocalReturn(ssize_t offset) {
 
   auto &prevFrame = frameStack_[frameDepth_ - 2];
   prevFrame.slots.emplace_back(std::move(ret));
+  CloseUpvaluesForFrame(frame_);
   PopFrame();
   frame_ = &frameStack_[frameDepth_ - 1];
   AnchorIP();
@@ -1318,7 +1307,7 @@ void VM::InstBinaryAddReturn(ssize_t offset) {
   AnchorIP();
 }
 
-bool VM::CallCode(size_t codeIndex, size_t argsSize, Object *moduleObject, Object *closure) {
+bool VM::CallCode(size_t codeIndex, size_t argsSize, Object *moduleObject, Upvalue **upvalues) {
   const auto &callCode = codes()[codeIndex];
   if (StartGraph(callCode)) {
     return false;
@@ -1327,9 +1316,7 @@ bool VM::CallCode(size_t codeIndex, size_t argsSize, Object *moduleObject, Objec
   auto &callerStack = CurrentStack();
   frame_ = PushFrame(codeIndex);
   frame_->moduleObject = moduleObject;
-  if (closure != nullptr) {
-    frame_->names = closure->attrs;
-  }
+  frame_->upvalues = upvalues;
   auto paramsSize = callCode.argNames.size();
   if (argsSize > paramsSize) {
     std::stringstream ss;
@@ -1670,9 +1657,6 @@ void VM::InstCallIntrin(ssize_t offset) {
         case SlotIntrinsic:
           resultSlot.value.str_ = stringPool().Intern("intrinsic");
           break;
-        case SlotRefName:
-          resultSlot.value.str_ = stringPool().Intern("ref");
-          break;
         case SlotTypeType:
           resultSlot.value.str_ = stringPool().Intern("type");
           break;
@@ -1774,15 +1758,14 @@ void VM::InstReturnVal(ssize_t offset) {
   const auto &returnCode = codes_[frame_->code];
   if (offset == 0 && returnCode.type == CodeFunction && returnCode.returnType.empty() && !CurrentStack().empty()) {
     Slot slot = std::move(CurrentStack().back());
-    if (!(slot.type == SlotFunction && slot.ext.funcExt_.closure_ != nullptr)) {
-      auto &prevFrame = frameStack_[frameDepth_ - 2];
-      prevFrame.slots.emplace_back(std::move(slot));
-      PopFrame();
-      frame_ = &frameStack_[frameDepth_ - 1];
-      AnchorIP();
-      return;
-    }
-    CurrentStack().back() = std::move(slot);
+    // All function returns can take the fast path — no reference conversion needed with upvalues
+    auto &prevFrame = frameStack_[frameDepth_ - 2];
+    prevFrame.slots.emplace_back(std::move(slot));
+    CloseUpvaluesForFrame(frame_);
+    PopFrame();
+    frame_ = &frameStack_[frameDepth_ - 1];
+    AnchorIP();
+    return;
   }
   LOG_OUT << "offset: " << offset << ", return from function, name: " << code().name << ", id: " << (frameDepth_ - 1)
           << ", value: " << (CurrentStack().empty() ? "<null>" : ToString(CurrentStack().back()))
@@ -1791,18 +1774,6 @@ void VM::InstReturnVal(ssize_t offset) {
   if (offset == 0) {
     // If explicit return value, move the value into previous frame stack.
     Slot slot = std::move(CurrentStack().back());
-
-    // If returning a function with closure, convert references to values (extend lifetime)
-    if (slot.type == SlotFunction && slot.ext.funcExt_.closure_ != nullptr) {
-      Object *closure = static_cast<Object *>(slot.ext.funcExt_.closure_);
-      // Convert all reference slots to their actual values (copy instead of pointer)
-      for (auto &attr : closure->attrs) {
-        if (attr.second.type == SlotRefName) {
-          Slot *refSlot = static_cast<Slot *>(attr.second.value.addr);
-          attr.second = *refSlot;  // Copy value instead of keeping reference
-        }
-      }
-    }
 
     // Check return type if function has type annotation
     if (!code().returnType.empty()) {
@@ -1839,6 +1810,7 @@ void VM::InstReturnVal(ssize_t offset) {
   const bool returningFromModule = frame_->type == CodeModule;
 
   // Pop the current frame.
+  CloseUpvaluesForFrame(frame_);
   PopFrame();
 
   // Only module returns need the dispatch loop's module-exit path.
@@ -1857,42 +1829,55 @@ void VM::InstDefineFunc(ssize_t offset) {
   Slot funcSlot{.type = SlotFunction};
   funcSlot.value.offset = offset;
   funcSlot.ext.funcExt_.module_ = frame_->moduleObject;
-  funcSlot.ext.funcExt_.closure_ = nullptr;
+  funcSlot.ext.funcExt_.upvalues_ = nullptr;
 
   if (!func.freeVarNames.empty() && frame_->type != CodeModule) {
-    // Create closure with references to only the free variables this function uses
-    Object *closure = objectPool_.NewObject("@closure", frame_->code);
+    size_t numUpvalues = func.freeVarNames.size();
+    Upvalue **upvaluePtrs = upvaluePool_.NewUpvaluePtrArray(numUpvalues);
 
-    for (const auto &freeVarName : func.freeVarNames) {
-      // Try vars array first (indexed by symbol pool position)
+    for (size_t i = 0; i < numUpvalues; ++i) {
+      const auto &freeVarName = func.freeVarNames[i];
+      bool resolved = false;
+
+      // 1. Try current frame's vars (allow SlotInvalid for forward-referenced sibling symbols)
       auto symIdxIter = frame_->symbolIndex.find(freeVarName);
       if (symIdxIter != frame_->symbolIndex.end()) {
-        auto index = static_cast<size_t>(symIdxIter->second);
-        if (index < LocalVars().size() && LocalVars()[index].type != SlotInvalid &&
-            LocalVars()[index].type != SlotEnd) {
-          Slot refSlot{.type = SlotRefName};
-          refSlot.value.addr = &LocalVars()[index];
-          closure->attrs[freeVarName] = refSlot;
-          continue;
+        auto idx = static_cast<size_t>(symIdxIter->second);
+        if (idx < LocalVars().size()) {
+          Upvalue *uv = FindOrCreateOpenUpvalue(&LocalVars()[idx]);
+          upvaluePtrs[i] = uv;
+          resolved = true;
         }
       }
-      // Try names hashmap (dynamic variables from outer closures)
-      auto nameIter = names().find(freeVarName);
-      if (nameIter != names().end()) {
-        Slot refSlot{.type = SlotRefName};
-        refSlot.value.addr = &nameIter->second;
-        closure->attrs[freeVarName] = refSlot;
-        continue;
+
+      // 2. Check current frame's own upvalues (transitive free var — share parent's Upvalue)
+      if (!resolved && frame_->upvalues != nullptr) {
+        const auto &frameFreeVars = codes_[frame_->code].freeVarNames;
+        for (size_t j = 0; j < frameFreeVars.size(); ++j) {
+          if (frameFreeVars[j] == freeVarName) {
+            upvaluePtrs[i] = frame_->upvalues[j];
+            resolved = true;
+            break;
+          }
+        }
       }
-      // Not found in current frame - search parent frames (for transitive free vars)
-      Slot *foundSlot = FindLoadedName(freeVarName);
-      if (foundSlot != nullptr) {
-        Slot refSlot{.type = SlotRefName};
-        refSlot.value.addr = foundSlot;
-        closure->attrs[freeVarName] = refSlot;
+
+      // 3. Search parent frames via FindLoadedName
+      if (!resolved) {
+        Slot *foundSlot = FindLoadedName(freeVarName);
+        if (foundSlot != nullptr) {
+          Upvalue *uv = FindOrCreateOpenUpvalue(foundSlot);
+          upvaluePtrs[i] = uv;
+          resolved = true;
+        }
+      }
+
+      if (!resolved) {
+        throw RuntimeError("error: free variable '" + freeVarName + "' not found", GetCurrentLineno(), GetCurrentColStart(),
+                           GetCurrentColLen());
       }
     }
-    funcSlot.ext.funcExt_.closure_ = closure;
+    funcSlot.ext.funcExt_.upvalues_ = upvaluePtrs;
   }
   CurrentStack().emplace_back(std::move(funcSlot));
 }
@@ -2441,6 +2426,7 @@ void VM::InstNewObject(ssize_t offset) {
   std::vector<Slot> classVars = frame_->vars;
 
   // Pop init frame
+  CloseUpvaluesForFrame(frame_);
   PopFrame();
   frame_ = &frameStack_[frameDepth_ - 1];
 
@@ -2551,10 +2537,61 @@ void VM::InstLoadAttr(ssize_t offset) {
   }
 
   auto attrIter = obj->attrs.find(attrName);
-  if (attrIter == obj->attrs.end()) {
-    throw RuntimeError("error: object has no attribute '" + attrName + "'", GetCurrentLineno(), GetCurrentColStart(),
-                       GetCurrentColLen());
+  if (attrIter != obj->attrs.end() && attrIter->second.type != SlotVoid && attrIter->second.type != SlotInvalid) {
+    // Pop object, push attribute value
+    CurrentStack().pop_back();
+    CurrentStack().emplace_back(attrIter->second);
+    LOG_OUT << "Loaded attr: " << attrName << " = " << ToString(attrIter->second);
+    return;
   }
+
+  // Attribute not found or void/invalid — search class hierarchy (inherited nested classes)
+  std::set<size_t> visited;
+  std::vector<size_t> toSearch;
+  toSearch.push_back(obj->classCodeIndex);
+  while (!toSearch.empty()) {
+    size_t searchCodeIdx = toSearch.back();
+    toSearch.pop_back();
+    if (visited.count(searchCodeIdx) > 0) continue;
+    visited.insert(searchCodeIdx);
+    const Code &searchCode = codes_[searchCodeIdx];
+    // Search this class's symbols for the attribute
+    auto symIter = std::find(searchCode.symbols.cbegin(), searchCode.symbols.cend(), attrName);
+    if (symIter != searchCode.symbols.cend()) {
+      // Found in a base class's symbols — look for it as a class slot (nested class)
+      // or as a constant default value
+      auto symIndex = static_cast<ssize_t>(std::distance(searchCode.symbols.cbegin(), symIter));
+      // Check the init instructions: if DefineClass + StoreLocal for this symbol, it's a nested class
+      for (size_t i = 1; i < searchCode.insts.size(); ++i) {
+        if (searchCode.insts[i].inst == Inst_StoreLocal && searchCode.insts[i].offset == symIndex) {
+          if (searchCode.insts[i - 1].inst == Inst_DefineClass) {
+            // Nested class — create a class slot from the DefineClass offset
+            Slot classSlot;
+            classSlot.type = SlotClass;
+            classSlot.value.offset = searchCode.insts[i - 1].offset;
+            classSlot.ext.funcExt_.module_ = frame_->moduleObject;
+            CurrentStack().pop_back();
+            CurrentStack().emplace_back(classSlot);
+            LOG_OUT << "Loaded inherited nested class attr: " << attrName;
+            return;
+          }
+        }
+      }
+    }
+    // Add base classes to search
+    for (const auto &baseName : searchCode.baseClassNames) {
+      // Find the base class code index from global vars
+      auto globalVarIter = GlobalVars().begin();
+      for (size_t gi = 0; gi < GlobalSyms().size() && globalVarIter != GlobalVars().end(); ++gi, ++globalVarIter) {
+        if (GlobalSyms()[gi] == baseName && globalVarIter->type == SlotClass) {
+          toSearch.push_back(globalVarIter->value.offset);
+        }
+      }
+    }
+  }
+
+  throw RuntimeError("error: object has no attribute '" + attrName + "'", GetCurrentLineno(), GetCurrentColStart(),
+                     GetCurrentColLen());
 
   // Pop object, push attribute value
   CurrentStack().pop_back();
@@ -3793,7 +3830,7 @@ Slot VM::HandleArrayMethod(Object *arr, const std::string &method, const std::ve
     }
     size_t funcCodeIndex = args[0].value.offset;
     Object *funcModule = static_cast<Object *>(args[0].ext.funcExt_.module_);
-    Object *funcClosure = static_cast<Object *>(args[0].ext.funcExt_.closure_);
+    Upvalue **funcUpvalues = args[0].ext.funcExt_.upvalues_;
 
     Object *newObj = objectPool_.NewObject("list", 0);
     Array *newData = objectPool_.NewArray();
@@ -3801,7 +3838,7 @@ Slot VM::HandleArrayMethod(Object *arr, const std::string &method, const std::ve
 
     for (auto &elem : elements) {
       std::vector<Slot> callArgs = {elem};
-      Slot mapped = CallFunctionAndReturn(funcCodeIndex, funcModule, funcClosure, callArgs);
+      Slot mapped = CallFunctionAndReturn(funcCodeIndex, funcModule, funcUpvalues, callArgs);
       newData->elements.emplace_back(std::move(mapped));
     }
 
@@ -3819,7 +3856,7 @@ Slot VM::HandleArrayMethod(Object *arr, const std::string &method, const std::ve
     }
     size_t funcCodeIndex = args[0].value.offset;
     Object *funcModule = static_cast<Object *>(args[0].ext.funcExt_.module_);
-    Object *funcClosure = static_cast<Object *>(args[0].ext.funcExt_.closure_);
+    Upvalue **funcUpvalues = args[0].ext.funcExt_.upvalues_;
 
     Object *newObj = objectPool_.NewObject("list", 0);
     Array *newData = objectPool_.NewArray();
@@ -3827,7 +3864,7 @@ Slot VM::HandleArrayMethod(Object *arr, const std::string &method, const std::ve
 
     for (auto &elem : elements) {
       std::vector<Slot> callArgs = {elem};
-      Slot filtered = CallFunctionAndReturn(funcCodeIndex, funcModule, funcClosure, callArgs);
+      Slot filtered = CallFunctionAndReturn(funcCodeIndex, funcModule, funcUpvalues, callArgs);
       if (filtered.type == SlotBool && filtered.value.bool_) {
         newData->elements.emplace_back(elem);
       }
@@ -3847,7 +3884,7 @@ Slot VM::HandleArrayMethod(Object *arr, const std::string &method, const std::ve
     }
     size_t funcCodeIndex = args[0].value.offset;
     Object *funcModule = static_cast<Object *>(args[0].ext.funcExt_.module_);
-    Object *funcClosure = static_cast<Object *>(args[0].ext.funcExt_.closure_);
+    Upvalue **funcUpvalues = args[0].ext.funcExt_.upvalues_;
 
     if (elements.empty()) {
       // Return initial value if provided, or error
@@ -3863,13 +3900,13 @@ Slot VM::HandleArrayMethod(Object *arr, const std::string &method, const std::ve
         accumulator = args[1];
         for (auto &elem : elements) {
           std::vector<Slot> callArgs = {accumulator, elem};
-          accumulator = CallFunctionAndReturn(funcCodeIndex, funcModule, funcClosure, callArgs);
+          accumulator = CallFunctionAndReturn(funcCodeIndex, funcModule, funcUpvalues, callArgs);
         }
       } else {
         accumulator = elements[0];
         for (size_t i = 1; i < elements.size(); ++i) {
           std::vector<Slot> callArgs = {accumulator, elements[i]};
-          accumulator = CallFunctionAndReturn(funcCodeIndex, funcModule, funcClosure, callArgs);
+          accumulator = CallFunctionAndReturn(funcCodeIndex, funcModule, funcUpvalues, callArgs);
         }
       }
       result = std::move(accumulator);
@@ -4021,7 +4058,7 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const std:
     }
     size_t funcCodeIndex = args[0].value.offset;
     Object *funcModule = static_cast<Object *>(args[0].ext.funcExt_.module_);
-    Object *funcClosure = static_cast<Object *>(args[0].ext.funcExt_.closure_);
+    Upvalue **funcUpvalues = args[0].ext.funcExt_.upvalues_;
 
     Object *newObj = objectPool_.NewObject("dict", 0);
     Dict *newDict = objectPool_.NewDict();
@@ -4029,7 +4066,7 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const std:
 
     for (auto &kv : entries) {
       std::vector<Slot> callArgs = {kv.first, kv.second};
-      Slot mapped = CallFunctionAndReturn(funcCodeIndex, funcModule, funcClosure, callArgs);
+      Slot mapped = CallFunctionAndReturn(funcCodeIndex, funcModule, funcUpvalues, callArgs);
       newDict->entries[kv.first] = std::move(mapped);
     }
     result.type = SlotObject;
@@ -4041,7 +4078,7 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const std:
     }
     size_t funcCodeIndex = args[0].value.offset;
     Object *funcModule = static_cast<Object *>(args[0].ext.funcExt_.module_);
-    Object *funcClosure = static_cast<Object *>(args[0].ext.funcExt_.closure_);
+    Upvalue **funcUpvalues = args[0].ext.funcExt_.upvalues_;
 
     Object *newObj = objectPool_.NewObject("dict", 0);
     Dict *newDict = objectPool_.NewDict();
@@ -4049,7 +4086,7 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const std:
 
     for (auto &kv : entries) {
       std::vector<Slot> callArgs = {kv.first, kv.second};
-      Slot filtered = CallFunctionAndReturn(funcCodeIndex, funcModule, funcClosure, callArgs);
+      Slot filtered = CallFunctionAndReturn(funcCodeIndex, funcModule, funcUpvalues, callArgs);
       if (filtered.type == SlotBool && filtered.value.bool_) {
         newDict->entries[kv.first] = kv.second;
       }
@@ -4063,7 +4100,7 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const std:
     }
     size_t funcCodeIndex = args[0].value.offset;
     Object *funcModule = static_cast<Object *>(args[0].ext.funcExt_.module_);
-    Object *funcClosure = static_cast<Object *>(args[0].ext.funcExt_.closure_);
+    Upvalue **funcUpvalues = args[0].ext.funcExt_.upvalues_;
 
     Slot accumulator;
     bool skipFirst = false;
@@ -4083,7 +4120,7 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const std:
     }
     for (; iter != entries.end(); ++iter) {
       std::vector<Slot> callArgs = {accumulator, iter->first, iter->second};
-      accumulator = CallFunctionAndReturn(funcCodeIndex, funcModule, funcClosure, callArgs);
+      accumulator = CallFunctionAndReturn(funcCodeIndex, funcModule, funcUpvalues, callArgs);
     }
     result = std::move(accumulator);
   } else if (method == "slice") {
@@ -4285,7 +4322,7 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const std::v
     }
     size_t funcCodeIndex = args[0].value.offset;
     Object *funcModule = static_cast<Object *>(args[0].ext.funcExt_.module_);
-    Object *funcClosure = static_cast<Object *>(args[0].ext.funcExt_.closure_);
+    Upvalue **funcUpvalues = args[0].ext.funcExt_.upvalues_;
 
     Object *newObj = objectPool_.NewObject("set", 0);
     Set *newSet = objectPool_.NewSet();
@@ -4293,7 +4330,7 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const std::v
 
     for (auto &m : members) {
       std::vector<Slot> callArgs = {m};
-      Slot mapped = CallFunctionAndReturn(funcCodeIndex, funcModule, funcClosure, callArgs);
+      Slot mapped = CallFunctionAndReturn(funcCodeIndex, funcModule, funcUpvalues, callArgs);
       newSet->members.insert(mapped);
     }
     result.type = SlotObject;
@@ -4305,7 +4342,7 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const std::v
     }
     size_t funcCodeIndex = args[0].value.offset;
     Object *funcModule = static_cast<Object *>(args[0].ext.funcExt_.module_);
-    Object *funcClosure = static_cast<Object *>(args[0].ext.funcExt_.closure_);
+    Upvalue **funcUpvalues = args[0].ext.funcExt_.upvalues_;
 
     Object *newObj = objectPool_.NewObject("set", 0);
     Set *newSet = objectPool_.NewSet();
@@ -4313,7 +4350,7 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const std::v
 
     for (auto &m : members) {
       std::vector<Slot> callArgs = {m};
-      Slot filtered = CallFunctionAndReturn(funcCodeIndex, funcModule, funcClosure, callArgs);
+      Slot filtered = CallFunctionAndReturn(funcCodeIndex, funcModule, funcUpvalues, callArgs);
       if (filtered.type == SlotBool && filtered.value.bool_) {
         newSet->members.insert(m);
       }
@@ -4364,7 +4401,7 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const std::v
 // Call a function and collect its return value using a local execution loop.
 // PushFrame for the function, execute instructions until InstReturnVal pops the frame,
 // then collect the result from the caller frame's stack.
-Slot VM::CallFunctionAndReturn(size_t codeIndex, Object *moduleObject, Object *closure,
+Slot VM::CallFunctionAndReturn(size_t codeIndex, Object *moduleObject, Upvalue **upvalues,
                                const std::vector<Slot> &callArgs) {
   size_t savedFrameDepth = frameDepth_;
 
@@ -4372,9 +4409,7 @@ Slot VM::CallFunctionAndReturn(size_t codeIndex, Object *moduleObject, Object *c
   frame_ = PushFrame(codeIndex);
   frame_->type = CodeFunction;
   frame_->moduleObject = moduleObject;
-  if (closure != nullptr) {
-    frame_->names = closure->attrs;
-  }
+  frame_->upvalues = upvalues;
 
   // Copy arguments into the new frame's vars
   for (size_t i = 0; i < callArgs.size() && i < frame_->numVars; ++i) {
@@ -4685,10 +4720,7 @@ void VM::InstCallMethod(ssize_t offset) {
       const Slot callable = attrIter->second;
       frame_ = PushFrame(callable.value.offset);
       frame_->moduleObject = static_cast<Object *>(callable.ext.funcExt_.module_);
-      if (callable.ext.funcExt_.closure_ != nullptr) {
-        Object *closure = static_cast<Object *>(callable.ext.funcExt_.closure_);
-        frame_->names = closure->attrs;
-      }
+      frame_->upvalues = callable.ext.funcExt_.upvalues_;
 
       for (size_t i = 0; i < argsSize; ++i) {
         frame_->vars[i] = *(callerStack.rbegin() + argsSize - 1 - i);
@@ -4802,7 +4834,7 @@ void VM::InstCallMethodExplicit(ssize_t offset) {
   // Pop methodName (string)
   Slot methodNameSlot = CurrentStack().back();
   CurrentStack().pop_back();
-  if (methodNameSlot.type != SlotString && methodNameSlot.type != SlotRefName) {
+  if (methodNameSlot.type != SlotString) {
     throw RuntimeError("error: expected string slot for methodName in CallMethodExplicit", GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
   }
@@ -4810,7 +4842,7 @@ void VM::InstCallMethodExplicit(ssize_t offset) {
   // Pop target class name (string)
   Slot targetClassNameSlot = CurrentStack().back();
   CurrentStack().pop_back();
-  if (targetClassNameSlot.type != SlotString && targetClassNameSlot.type != SlotRefName) {
+  if (targetClassNameSlot.type != SlotString) {
     throw RuntimeError("error: expected string slot for targetClassName in CallMethodExplicit", GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
   }
@@ -4975,60 +5007,78 @@ void VM::SyncModuleAttr(const std::string &name, const Slot &slot) {
 
 // Convert closure references to values when a function escapes current scope
 // This prevents stale pointers when parent frame is destroyed
-void VM::ConvertClosureReferencesOnStore() {
-  if (CurrentStack().empty()) {
+// Return nullptr if not found.
+Upvalue *VM::FindOrCreateOpenUpvalue(Slot *stackPtr) {
+  for (Upvalue *uv = openUpvalues_; uv != nullptr; uv = uv->next) {
+    if (uv->stackPtr == stackPtr && !uv->isClosed) return uv;
+  }
+  Upvalue *uv = upvaluePool_.NewUpvalue();
+  uv->stackPtr = stackPtr;
+  uv->isClosed = false;
+  uv->next = nullptr;
+  InsertOpenUpvalue(uv);
+  return uv;
+}
+
+void VM::InsertOpenUpvalue(Upvalue *uv) {
+  if (openUpvalues_ == nullptr || uv->stackPtr <= openUpvalues_->stackPtr) {
+    uv->next = openUpvalues_;
+    openUpvalues_ = uv;
     return;
   }
-  Slot &slot = CurrentStack().back();
-  if (slot.type == SlotFunction && slot.ext.funcExt_.closure_ != nullptr) {
-    Object *closure = static_cast<Object *>(slot.ext.funcExt_.closure_);
-    // Convert all reference slots to their actual values
-    for (auto &attr : closure->attrs) {
-      if (attr.second.type == SlotRefName) {
-        Slot *refSlot = static_cast<Slot *>(attr.second.value.addr);
-        // Validate reference is still valid (points to a frame's vars or names)
-        bool valid = false;
-        for (const auto &frame : frameStack_) {
-          // Check if reference points to this frame's vars
-          if (refSlot >= &frame.vars[0] && refSlot < &frame.vars[0] + frame.vars.size()) {
-            valid = true;
-            break;
-          }
-          // Check if reference points to this frame's names
-          for (const auto &nameSlot : frame.names) {
-            if (refSlot == &nameSlot.second) {
-              valid = true;
-              break;
-            }
-          }
-        }
-        if (valid) {
-          attr.second = *refSlot;  // Copy value
-        } else {
-          throw RuntimeError("error: stale closure reference detected.", GetCurrentLineno(), GetCurrentColStart(),
-                             GetCurrentColLen());
-        }
+  Upvalue *prev = openUpvalues_;
+  while (prev->next != nullptr && prev->next->stackPtr < uv->stackPtr) {
+    prev = prev->next;
+  }
+  uv->next = prev->next;
+  prev->next = uv;
+}
+
+void VM::CloseUpvaluesForFrame(Frame *frame) {
+  Slot *varsStart = frame->vars.data();
+  Slot *varsEnd = varsStart + frame->vars.size();
+  Upvalue *uv = openUpvalues_;
+  Upvalue *prev = nullptr;
+  while (uv != nullptr) {
+    if (uv->stackPtr >= varsStart && uv->stackPtr < varsEnd) {
+      uv->heapValue = *uv->stackPtr;
+      uv->isClosed = true;
+      uv->stackPtr = nullptr;
+      if (prev == nullptr) {
+        openUpvalues_ = uv->next;
+      } else {
+        prev->next = uv->next;
       }
+      Upvalue *next = uv->next;
+      uv->next = nullptr;
+      uv = next;
+    } else {
+      break;
     }
   }
 }
 
-// Return nullptr if not found.
+void VM::InstLoadUpvalue(ssize_t offset) {
+  Upvalue *uv = frame_->upvalues[offset];
+  Slot &slot = uv->isClosed ? uv->heapValue : *uv->stackPtr;
+  LOG_OUT << "offset: " << offset << ", value: " << ToString(slot);
+  CurrentStack().emplace_back(slot);
+}
+
+void VM::InstStoreUpvalue(ssize_t offset) {
+  auto slot = std::move(CurrentStack().back());
+  CurrentStack().pop_back();
+  Upvalue *uv = frame_->upvalues[offset];
+  Slot &target = uv->isClosed ? uv->heapValue : *uv->stackPtr;
+  target = slot;
+  LOG_OUT << "offset: " << offset << ", stored: " << ToString(slot);
+}
+
 Slot *VM::FindLoadedName(const std::string &str) {
-  constexpr size_t kMaxRefChainDepth = 1000;  // Prevent infinite reference chains
   for (auto iter = frameStack_.rbegin(); iter != frameStack_.rend(); ++iter) {
     auto nameIter = iter->names.find(str);
     if (nameIter != iter->names.end()) {
       Slot *slot = &nameIter->second;
-      // If it's a reference, follow the chain to find the actual slot
-      size_t depth = 0;
-      while (slot->type == SlotRefName) {
-        if (depth++ >= kMaxRefChainDepth) {
-          throw RuntimeError("error: reference chain depth exceeded maximum (1000) for '" + str + "'.",
-                             GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
-        }
-        slot = static_cast<Slot *>(slot->value.addr);
-      }
       return slot;
     }
     auto symIdxIter = iter->symbolIndex.find(str);
@@ -5267,6 +5317,7 @@ Result VM::Run(const std::vector<Argument> &args) {
             frameStack_[frameDepth_ - 2].slots.emplace_back(namespaceSlot);
           }
         }
+        CloseUpvaluesForFrame(frame_);
         PopFrame();
       }
       return Result({.type = SlotVoid});
@@ -5282,6 +5333,7 @@ Result VM::Run(const std::vector<Argument> &args) {
           if (frame_->returnModuleToCaller && frame_->moduleObject != nullptr) {
             moduleCache_.erase(frame_->code);
           }
+          CloseUpvaluesForFrame(frame_);
           PopFrame();
         }
 
@@ -5382,6 +5434,7 @@ Result VM::Run(const std::vector<Argument> &args) {
             frameStack_[frameDepth_ - 2].slots.emplace_back(namespaceSlot);
           }
         }
+        CloseUpvaluesForFrame(frame_);
         PopFrame();
       }
       return Result({.type = SlotVoid});
@@ -5393,6 +5446,7 @@ Result VM::Run(const std::vector<Argument> &args) {
           if (frame_->returnModuleToCaller && frame_->moduleObject != nullptr) {
             moduleCache_.erase(frame_->code);
           }
+          CloseUpvaluesForFrame(frame_);
           PopFrame();
         }
         if (frameDepth_ > 0) {

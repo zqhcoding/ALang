@@ -36,6 +36,9 @@ using namespace compiler;
 
 class VM;
 
+struct Upvalue;
+class UpvaluePool;
+
 enum SlotType {
   SlotInvalid,
 
@@ -55,7 +58,6 @@ enum SlotType {
 
   // Extension type.
   SlotVoid,
-  SlotRefName,
 
   // Intrinsic function.
   SlotOps,
@@ -85,8 +87,8 @@ struct Slot {
   union {
     void *tensor_;  // SlotTensor: pointer to DATensor
     struct {
-      void *module_;   // SlotFunction/Graph/Class: pointer to module Object
-      void *closure_;  // SlotFunction: pointer to closure Object (nullptr for module-level)
+      void *module_;     // SlotFunction/Graph/Class: pointer to module Object
+      Upvalue **upvalues_;  // SlotFunction: pointer to upvalue pointer array (nullptr for module-level)
     } funcExt_;
   } ext;
 };
@@ -210,6 +212,37 @@ struct Object {
 using Argument = Slot;  // Argument is also a Slot.
 using Result = Slot;    // Result is also a Slot.
 
+struct Upvalue {
+  Slot *stackPtr;   // Points to frame slot while frame is alive (open)
+  Slot heapValue;   // Value copy after frame is destroyed (closed)
+  bool isClosed;    // true after frame owning the variable is destroyed
+  Upvalue *next;    // Linked list for openUpvalues_ management
+};
+
+class UpvaluePool {
+ public:
+  Upvalue *NewUpvalue() {
+    auto uv = std::make_unique<Upvalue>();
+    Upvalue *ptr = uv.get();
+    individualUpvalues_.emplace_back(std::move(uv));
+    return ptr;
+  }
+  Upvalue **NewUpvaluePtrArray(size_t count) {
+    auto arr = std::make_unique<Upvalue *[]>(count);
+    Upvalue **ptr = arr.get();
+    upvaluePtrArrays_.emplace_back(std::move(arr));
+    return ptr;
+  }
+  void Clear() {
+    individualUpvalues_.clear();
+    upvaluePtrArrays_.clear();
+  }
+
+ private:
+  std::vector<std::unique_ptr<Upvalue>> individualUpvalues_;
+  std::vector<std::unique_ptr<Upvalue *[]>> upvaluePtrArrays_;
+};
+
 struct Frame {
   CodeType type;
   size_t code;
@@ -218,6 +251,7 @@ struct Frame {
   std::vector<Slot> vars;                                // Variables by offset.
   std::unordered_map<std::string, Slot> names;           // Name map.
   std::unordered_map<std::string, ssize_t> symbolIndex;  // O(1) symbol lookup (instead of linear scan)
+  Upvalue **upvalues{nullptr};                           // Upvalue pointer array for closure variables
   Object *moduleObject{nullptr};
   bool returnModuleToCaller{false};
   bool cacheModule{false};
@@ -262,9 +296,6 @@ inline const char *GetSlotTypeStr(const Slot &slot) {
     }
     case SlotVoid: {
       return "void";
-    }
-    case SlotRefName: {
-      return "ref";
     }
     case SlotTensor: {
       return "tensor";
@@ -360,10 +391,6 @@ inline void GetSlotStr(const Slot &slot, std::stringstream &ss) {
     }
     case SlotVoid: {
       ss << "void";
-      break;
-    }
-    case SlotRefName: {
-      ss << "ref:" << slot.value.addr;
       break;
     }
     case SlotTensor: {
@@ -608,6 +635,8 @@ class VM {
   void InstThrow(ssize_t offset);
   void InstDupTop(ssize_t offset);
   void InstTypeCheck(ssize_t offset);
+  void InstLoadUpvalue(ssize_t offset);
+  void InstStoreUpvalue(ssize_t offset);
 
   void PrepareArguments(Frame &topFrame, const std::vector<Argument> &args);
 
@@ -631,10 +660,6 @@ class VM {
 
   Slot *FindLoadedName(const std::string &str);
   bool SetLoadedName(const std::string &str, Slot &&slot);
-
-  // Convert closure references to values when storing to external scope
-  // Prevents stale pointers when parent frame is destroyed
-  void ConvertClosureReferencesOnStore();
 
   const std::string &filename() const;
 
@@ -665,7 +690,7 @@ class VM {
   Slot HandleSetMethod(Object *set, const std::string &method, const std::vector<Slot> &args);
 
   // Call a function and collect its return value (local execution loop)
-  Slot CallFunctionAndReturn(size_t codeIndex, Object *moduleObject, Object *closure,
+  Slot CallFunctionAndReturn(size_t codeIndex, Object *moduleObject, Upvalue **upvalues,
                              const std::vector<Slot> &callArgs);
 
   // Dynamically compile and execute a code string at runtime (eval intrinsic)
@@ -676,7 +701,7 @@ class VM {
   bool StartGraph(const Code &code);
   void FinishGraph(const Frame &frame);
   void AddGraphParameter(const Code &code, const Slot &arg);
-  bool CallCode(size_t codeIndex, size_t argsSize, Object *moduleObject, Object *closure);
+  bool CallCode(size_t codeIndex, size_t argsSize, Object *moduleObject, Upvalue **upvalues);
   bool TryRunRecursiveAddSub(size_t codeIndex, const Slot &arg, Slot &result);
 
   // Get line number from current instruction (pc-1 because pc was incremented before handler call)
@@ -710,6 +735,11 @@ class VM {
 
   StringPool stringPool_;
   ObjectPool objectPool_;
+  UpvaluePool upvaluePool_;
+  Upvalue *openUpvalues_{nullptr};
+  Upvalue *FindOrCreateOpenUpvalue(Slot *stackPtr);
+  void InsertOpenUpvalue(Upvalue *uv);
+  void CloseUpvaluesForFrame(Frame *frame);
 
   // Frame pool — preallocated array for O(1) push/pop, no unique_ptr indirection.
   static constexpr size_t kFrameStackCap = 1024;

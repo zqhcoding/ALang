@@ -354,7 +354,9 @@ void BytecodeCache::Dump(const std::vector<Code> &codes) {
         case Inst_LoadName:
         case Inst_StoreName:
         case Inst_LoadLocal:
-        case Inst_StoreLocal: {
+        case Inst_StoreLocal:
+        case Inst_LoadUpvalue:
+        case Inst_StoreUpvalue: {
           if (inst.offset >= 0 && static_cast<size_t>(inst.offset) < code.symbols.size()) {
             std::cout << inst.offset << " (" << code.symbols[inst.offset] << ')';
           } else {

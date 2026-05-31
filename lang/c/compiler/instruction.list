@@ -77,3 +77,5 @@ INSTRUCTION(TryExit)        // Pop exception handler (normal flow exits try bloc
 INSTRUCTION(Throw)          // Throw exception value from stack; offset=-1 for re-throw
 INSTRUCTION(DupTop)         // Duplicate top of stack
 INSTRUCTION(TypeCheck)      // Check type of top-of-stack value: pops val, pushes bool; offset=constIdx into type name str
+INSTRUCTION(LoadUpvalue)    // Load value from upvalue by index: push upvalues[offset] value
+INSTRUCTION(StoreUpvalue)   // Store value into upvalue by index: pop stack[-1], write to upvalues[offset]

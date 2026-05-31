@@ -530,7 +530,7 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
     // First try local symbol pool (current scope)
     // But exclude symbols from outer scopes that were added for closure access
     auto localIndex = FindSymbolIndex(targetName);
-    if (localIndex != -1 && CurrentOuterScopeSymbols().find(targetName) == CurrentOuterScopeSymbols().end()) {
+    if (localIndex != -1 && !IsOuterScopeSymbol(targetName)) {
       // In eval module-level code, preexisting globals use StoreGlobal.
       if (evalMode_ && CurrentCode().type == CodeModule && preexistingSyms_.count(targetName)) {
         InstCall call = {.inst = Inst_StoreGlobal,
@@ -588,25 +588,43 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
     auto scopeIndex = FindSymbolInScopeChain(targetName, foundCodeIndex, depth);
 
     if (scopeIndex != -1 && depth > 0) {
-      // Found in parent scope - use Inst_StoreName for closure
-      CurrentOuterScopeSymbols().insert(targetName);  // Mark as outer scope symbol
-      PropagateFreeVar(targetName, depth);
-
-      // Add to current symbol pool if not already present
-      auto existingIndex = FindSymbolIndex(targetName);
-      ssize_t nameIndex;
-      if (existingIndex != -1) {
-        nameIndex = existingIndex;
-      } else {
-        nameIndex = AddSymbol(targetName);
+      // Check if the found scope is a class — class attributes are on the object instance,
+      // accessible via this.attr, not as upvalues (init frame is temporary and destroyed).
+      if (codes_[foundCodeIndex].type == CodeClass) {
+        ssize_t thisIndex = FindSymbolIndex("this");
+        if (thisIndex != -1) {
+          // Value is already on stack from CallExprHandler above.
+          // Stack: [..., value]
+          // Load 'this' object
+          InstCall loadThis = {.inst = Inst_LoadLocal,
+                               .offset = thisIndex,
+                               .lineno = lineno,
+                               .colStart = target->columnStart,
+                               .colLen = targetColLen};
+          AddInstruction(loadThis);
+          // Store attribute: this.attr = value
+          ssize_t attrIndex = AddSymbol(targetName);
+          InstCall storeAttr = {.inst = Inst_StoreAttr,
+                               .offset = attrIndex,
+                               .lineno = lineno,
+                               .colStart = target->columnStart,
+                               .colLen = targetColLen};
+          AddInstruction(storeAttr);
+          LOG_OUT << "class attr assign via this." << targetName << " (depth " << depth << ")";
+          return true;
+        }
       }
 
-      InstCall call = {.inst = Inst_StoreName,
-                       .offset = nameIndex,
+      // Found in parent function scope - use Inst_StoreUpvalue for closure
+      ssize_t upvalIndex = UpvalueIndexForName(targetName);
+      PropagateFreeVar(targetName, depth);
+
+      InstCall call = {.inst = Inst_StoreUpvalue,
+                       .offset = upvalIndex,
                        .lineno = lineno,
                        .colStart = target->columnStart,
                        .colLen = targetColLen};
-      LOG_OUT << "closure assign: " << targetName << ", depth: " << depth << ", index: " << call.offset;
+      LOG_OUT << "closure assign: " << targetName << ", depth: " << depth << ", upval index: " << call.offset;
       AddInstruction(call);
       return true;
     }
@@ -963,7 +981,7 @@ bool Compiler::CompileReturn(StmtConstPtr stmt) {
     if (returnVal->type == ExprType_Name) {
       const auto &name = *returnVal->expr.Name.identifier;
       const auto localIndex = FindSymbolIndex(name);
-      if (localIndex != -1 && CurrentOuterScopeSymbols().find(name) == CurrentOuterScopeSymbols().end()) {
+      if (localIndex != -1 && !IsOuterScopeSymbol(name)) {
         int retColLen = returnVal->columnEnd - returnVal->columnStart;
         if (retColLen < 1) {
           retColLen = 1;
@@ -1173,7 +1191,8 @@ bool Compiler::CompileFunction(StmtConstPtr stmt) {
     Code code{.type = CodeFunction, .name = funcName};
     // Push the function.
     codeStack_.emplace(codes_.size());
-    outerScopeSymbolVec_.emplace_back(std::set<std::string>());
+    outerScopeSymbolVec_.emplace_back();
+    classAttrRefs_.emplace_back();
     codes_.emplace_back(std::move(code));
     if (!isNestedFunction) {
       funcNameToCodeIndex_[funcName] = codes_.size() - 1;
@@ -1296,23 +1315,41 @@ bool Compiler::CompileFunction(StmtConstPtr stmt) {
 
   if (!singleFunctionMode_) {
     // Snapshot free variables for this function
-    auto &funcOuterSyms = CurrentOuterScopeSymbols();
-    codes_[codeStack_.top()].freeVarNames.assign(funcOuterSyms.begin(), funcOuterSyms.end());
+    codes_[codeStack_.top()].freeVarNames = std::move(CurrentOuterScopeSymbols());
     outerScopeSymbolVec_.pop_back();
+    classAttrRefs_.pop_back();
     codeStack_.pop();
-    // Store the function with name.
-    // For nested functions: StoreLocal (to parent scope)
-    // For top-level functions: StoreGlobal (to module scope)
-    int funcStoreColLen = name->columnEnd - name->columnStart;
-    if (funcStoreColLen < 1) {
-      funcStoreColLen = 1;
+
+    // Pattern: "return function _()" — parser splits into Return(null) + Function(_).
+    // When the instruction before DefineFunc is ReturnVal -1 (void return), this
+    // function is actually the return value. Reorder: DefineFunc before ReturnVal,
+    // patch ReturnVal to offset=0, and skip Store.
+    auto &insts = CurrentCode().insts;
+    bool isReturnValue = insts.size() >= 2 && insts[insts.size() - 2].inst == Inst_ReturnVal &&
+                         insts[insts.size() - 2].offset != 0;
+    if (isReturnValue) {
+      // Swap: DefineFunc (inst[-1]) must come BEFORE ReturnVal (inst[-2])
+      auto defineInst = insts.back();  // DefineFunc
+      auto returnInst = insts[insts.size() - 2];  // ReturnVal -1
+      returnInst.offset = 0;  // Patch: void return → value return
+      insts[insts.size() - 2] = defineInst;  // DefineFunc moves to inst[-2]
+      insts.back() = returnInst;              // ReturnVal(0) moves to inst[-1]
+      // No Store needed — the function value stays on stack for ReturnVal.
+    } else {
+      // Store the function with name.
+      // For nested functions: StoreLocal (to parent scope)
+      // For top-level functions: StoreGlobal (to module scope)
+      int funcStoreColLen = name->columnEnd - name->columnStart;
+      if (funcStoreColLen < 1) {
+        funcStoreColLen = 1;
+      }
+      InstCall storeFunc = {.inst = isNestedFunction ? Inst_StoreLocal : Inst_StoreGlobal,
+                            .offset = funcSymIndex,
+                            .lineno = lineno,
+                            .colStart = name->columnStart,
+                            .colLen = funcStoreColLen};
+      AddInstruction(storeFunc);
     }
-    InstCall storeFunc = {.inst = isNestedFunction ? Inst_StoreLocal : Inst_StoreGlobal,
-                          .offset = funcSymIndex,
-                          .lineno = lineno,
-                          .colStart = name->columnStart,
-                          .colLen = funcStoreColLen};
-    AddInstruction(storeFunc);
   }
   return true;
 }
@@ -1405,7 +1442,8 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
   }
 
   codeStack_.emplace(codes_.size());
-  outerScopeSymbolVec_.emplace_back(std::set<std::string>());
+  outerScopeSymbolVec_.emplace_back();
+  classAttrRefs_.emplace_back();
   codes_.emplace_back(std::move(classCode));
 
   // Process class body - methods and attributes
@@ -1793,9 +1831,9 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
   }
 
   // Snapshot free variables for this class
-  auto &classOuterSyms = CurrentOuterScopeSymbols();
-  codes_[classCodeIndex].freeVarNames.assign(classOuterSyms.begin(), classOuterSyms.end());
+  codes_[classCodeIndex].freeVarNames = std::move(CurrentOuterScopeSymbols());
   outerScopeSymbolVec_.pop_back();
+  classAttrRefs_.pop_back();
 
   LOG_OUT << "Class " << className << " compiled: " << classAttrs.size() << " attributes";
 
@@ -3292,17 +3330,10 @@ bool Compiler::CompileAttribute(ExprConstPtr expr) {
         int depth;
         auto scopeChainIndex = FindSymbolInScopeChain(entityName, foundCodeIndex, depth);
         if (scopeChainIndex != -1 && depth > 0) {
-          CurrentOuterScopeSymbols().insert(entityName);
+          ssize_t upvalIndex = UpvalueIndexForName(entityName);
           PropagateFreeVar(entityName, depth);
-          auto existingIndex = FindSymbolIndex(entityName);
-          ssize_t nameIndex;
-          if (existingIndex != -1) {
-            nameIndex = existingIndex;
-          } else {
-            nameIndex = AddSymbol(entityName);
-          }
-          InstCall loadNs = {.inst = Inst_LoadName,
-                             .offset = nameIndex,
+          InstCall loadNs = {.inst = Inst_LoadUpvalue,
+                             .offset = upvalIndex,
                              .lineno = lineno,
                              .colStart = expr->columnStart,
                              .colLen = attrColLen};
@@ -3838,22 +3869,15 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
           int depth;
           auto scopeChainIndex = FindSymbolInScopeChain(entityName, foundCodeIndex, depth);
           if (scopeChainIndex != -1 && depth > 0) {
-            // Found in parent scope - use Inst_LoadName
-            CurrentOuterScopeSymbols().insert(entityName);
+            // Found in parent scope - use Inst_LoadUpvalue
+            ssize_t upvalIndex = UpvalueIndexForName(entityName);
             PropagateFreeVar(entityName, depth);
-            auto existingIndex = FindSymbolIndex(entityName);
-            ssize_t nameIndex;
-            if (existingIndex != -1) {
-              nameIndex = existingIndex;
-            } else {
-              nameIndex = AddSymbol(entityName);
-            }
             int callColLen = expr->columnEnd - expr->columnStart;
             if (callColLen < 1) {
               callColLen = 1;
             }
-            InstCall loadObj = {.inst = Inst_LoadName,
-                                .offset = nameIndex,
+            InstCall loadObj = {.inst = Inst_LoadUpvalue,
+                                .offset = upvalIndex,
                                 .lineno = lineno,
                                 .colStart = funcNameExpr->columnStart,
                                 .colLen = callColLen};
@@ -4110,25 +4134,36 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
       // Find class symbol in local, global, or scope chain
       ssize_t classSymbolIndex = -1;
       bool loadFromScopeChain = false;
+      ssize_t scopeChainUpvalIndex = -1;
 
       if (globalIndex != -1) {
         classSymbolIndex = globalIndex;
-      } else if (localIndex != -1 && CurrentOuterScopeSymbols().find(funcName) == CurrentOuterScopeSymbols().end()) {
+      } else if (localIndex != -1 && !IsOuterScopeSymbol(funcName)) {
         // Use local only if NOT from outer scope (avoid using LoadLocal for closure symbols)
         classSymbolIndex = localIndex;
       } else if (scopeChainIndex != -1 && depth > 0) {
-        // Found in parent scope (nested class in parent class)
-        // Need to use Inst_LoadName to access via closure
-        loadFromScopeChain = true;
-        // Add to current symbol pool for LoadName (check if already added)
-        auto existingIndex = FindSymbolIndex(funcName);
-        if (existingIndex == -1) {
-          classSymbolIndex = AddSymbol(funcName);
+        // Found in parent scope (nested class in parent class/function)
+        // Class attributes (including nested classes) are on the object instance,
+        // accessible via this.attr, not as upvalues (init frame is temporary).
+        if (codes_[foundCodeIndex].type == CodeClass) {
+          // Load nested class via this.attr (class is stored as object attribute)
+          ssize_t thisIndex = FindSymbolIndex("this");
+          if (thisIndex != -1) {
+            loadFromScopeChain = false;  // Use this.attr instead of LoadUpvalue
+            classSymbolIndex = -2;       // Special marker: load via this.attr
+          } else {
+            // Fallback to upvalue if 'this' not available
+            loadFromScopeChain = true;
+            classSymbolIndex = scopeChainIndex;
+            scopeChainUpvalIndex = UpvalueIndexForName(funcName);
+            PropagateFreeVar(funcName, depth);
+          }
         } else {
-          classSymbolIndex = existingIndex;
+          loadFromScopeChain = true;
+          classSymbolIndex = scopeChainIndex;
+          scopeChainUpvalIndex = UpvalueIndexForName(funcName);
+          PropagateFreeVar(funcName, depth);
         }
-        CurrentOuterScopeSymbols().insert(funcName);
-        PropagateFreeVar(funcName, depth);
       }
 
       if (classSymbolIndex == -1) {
@@ -4143,14 +4178,36 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
         if (callColLen < 1) {
           callColLen = 1;
         }
-        InstType loadInst = loadFromScopeChain ? Inst_LoadName : (globalIndex != -1 ? Inst_LoadGlobal : Inst_LoadLocal);
-        InstCall loadClass = {.inst = loadInst,
-                              .offset = classSymbolIndex,
-                              .lineno = lineno,
-                              .colStart = funcNameExpr->columnStart,
-                              .colLen = callColLen};
-        AddInstruction(loadClass);
-        LOG_OUT << "Load class alias: " << funcName << (loadFromScopeChain ? " (from scope chain)" : "");
+        if (classSymbolIndex == -2) {
+          // Load nested class via this.attr — mark as outer scope symbol
+          // so subsequent references also use this.attr (not LoadLocal)
+          MarkClassAttrRef(funcName);
+          ssize_t thisIndex = FindSymbolIndex("this");
+          InstCall loadThis = {.inst = Inst_LoadLocal,
+                               .offset = thisIndex,
+                               .lineno = lineno,
+                               .colStart = funcNameExpr->columnStart,
+                               .colLen = callColLen};
+          AddInstruction(loadThis);
+          ssize_t attrIndex = AddSymbol(funcName);
+          InstCall loadAttr = {.inst = Inst_LoadAttr,
+                               .offset = attrIndex,
+                               .lineno = lineno,
+                               .colStart = funcNameExpr->columnStart,
+                               .colLen = callColLen};
+          AddInstruction(loadAttr);
+          LOG_OUT << "Load nested class alias: " << funcName << " via this." << funcName;
+        } else {
+          InstType loadInst = loadFromScopeChain ? Inst_LoadUpvalue : (globalIndex != -1 ? Inst_LoadGlobal : Inst_LoadLocal);
+          ssize_t loadOffset = loadFromScopeChain ? scopeChainUpvalIndex : classSymbolIndex;
+          InstCall loadClass = {.inst = loadInst,
+                                .offset = loadOffset,
+                                .lineno = lineno,
+                                .colStart = funcNameExpr->columnStart,
+                                .colLen = callColLen};
+          AddInstruction(loadClass);
+          LOG_OUT << "Load class alias: " << funcName << (loadFromScopeChain ? " (from upvalue)" : "");
+        }
         return true;
       }
 
@@ -4160,13 +4217,34 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
       if (callColLen < 1) {
         callColLen = 1;
       }
-      InstType loadInst = loadFromScopeChain ? Inst_LoadName : (globalIndex != -1 ? Inst_LoadGlobal : Inst_LoadLocal);
-      InstCall loadClass = {.inst = loadInst,
-                            .offset = classSymbolIndex,
-                            .lineno = lineno,
-                            .colStart = funcNameExpr->columnStart,
-                            .colLen = callColLen};
-      AddInstruction(loadClass);
+      if (classSymbolIndex == -2) {
+        // Load nested class via this.attr — mark as outer scope symbol
+        UpvalueIndexForName(funcName);  // Add to outerScopeSymbolVec_ for IsOuterScopeSymbol check
+        ssize_t thisIndex = FindSymbolIndex("this");
+        InstCall loadThis = {.inst = Inst_LoadLocal,
+                             .offset = thisIndex,
+                             .lineno = lineno,
+                             .colStart = funcNameExpr->columnStart,
+                             .colLen = callColLen};
+        AddInstruction(loadThis);
+        ssize_t attrIndex = AddSymbol(funcName);
+        InstCall loadAttr = {.inst = Inst_LoadAttr,
+                             .offset = attrIndex,
+                             .lineno = lineno,
+                             .colStart = funcNameExpr->columnStart,
+                             .colLen = callColLen};
+        AddInstruction(loadAttr);
+        LOG_OUT << "Load nested class: " << funcName << " via this." << funcName;
+      } else {
+        InstType loadInst = loadFromScopeChain ? Inst_LoadUpvalue : (globalIndex != -1 ? Inst_LoadGlobal : Inst_LoadLocal);
+        ssize_t loadOffset = loadFromScopeChain ? scopeChainUpvalIndex : classSymbolIndex;
+        InstCall loadClass = {.inst = loadInst,
+                              .offset = loadOffset,
+                              .lineno = lineno,
+                              .colStart = funcNameExpr->columnStart,
+                              .colLen = callColLen};
+        AddInstruction(loadClass);
+      }
 
       const auto &argsList = expr->expr.Call.list->expr.List;
 
@@ -4432,7 +4510,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
 
     // Not a class or alias - check local and global function calls
     // But skip symbols that were added for outer scope access (they're not local vars)
-    if (localIndex != -1 && CurrentOuterScopeSymbols().find(funcName) == CurrentOuterScopeSymbols().end()) {
+    if (localIndex != -1 && !IsOuterScopeSymbol(funcName)) {
       // In eval module-level code, preexisting globals use LoadGlobal so the
       // function slot is read from enclosing module's GlobalVars, not eval-local.
       int callColLen = expr->columnEnd - expr->columnStart;
@@ -4510,21 +4588,14 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
       return true;
     } else if (scopeChainIndex != -1 && depth > 0) {
       // Found in parent scope (e.g., function imported in outer function scope)
-      CurrentOuterScopeSymbols().insert(funcName);
+      ssize_t upvalIndex = UpvalueIndexForName(funcName);
       PropagateFreeVar(funcName, depth);
-      auto existingIndex = FindSymbolIndex(funcName);
-      ssize_t nameIndex;
-      if (existingIndex != -1) {
-        nameIndex = existingIndex;
-      } else {
-        nameIndex = AddSymbol(funcName);
-      }
       int callColLen = expr->columnEnd - expr->columnStart;
       if (callColLen < 1) {
         callColLen = 1;
       }
-      InstCall loadFunc = {.inst = Inst_LoadName,
-                           .offset = nameIndex,
+      InstCall loadFunc = {.inst = Inst_LoadUpvalue,
+                           .offset = upvalIndex,
                            .lineno = lineno,
                            .colStart = funcNameExpr->columnStart,
                            .colLen = callColLen};
@@ -4625,7 +4696,7 @@ bool Compiler::CompileName(ExprConstPtr expr) {
   // First try local symbol pool (current scope)
   // But exclude symbols from outer scopes that were added for closure access
   auto localIndex = FindSymbolIndex(name);
-  if (localIndex != -1 && CurrentOuterScopeSymbols().find(name) == CurrentOuterScopeSymbols().end()) {
+  if (localIndex != -1 && !IsOuterScopeSymbol(name)) {
     // In eval module-level code, preexisting globals use LoadGlobal so the
     // value is read from the enclosing module's GlobalVars, not eval-local.
     if (evalMode_ && CurrentCode().type == CodeModule && preexistingSyms_.count(name)) {
@@ -4654,26 +4725,39 @@ bool Compiler::CompileName(ExprConstPtr expr) {
   auto scopeIndex = FindSymbolInScopeChain(name, foundCodeIndex, depth);
 
   if (scopeIndex != -1 && depth > 0) {
-    // Found in parent scope - use Inst_LoadName
-    // Runtime will resolve via closure/frame chain
-    CurrentOuterScopeSymbols().insert(name);  // Mark as outer scope symbol
-    PropagateFreeVar(name, depth);
-
-    // Only add to symbol pool if not already present
-    auto existingIndex = FindSymbolIndex(name);
-    ssize_t nameIndex;
-    if (existingIndex != -1) {
-      nameIndex = existingIndex;
-    } else {
-      nameIndex = AddSymbol(name);
+    // Check if the found scope is a class — class attributes are on the object instance,
+    // accessible via this.attr, not as upvalues (init frame is temporary and destroyed).
+    if (codes_[foundCodeIndex].type == CodeClass) {
+      ssize_t thisIndex = FindSymbolIndex("this");
+      if (thisIndex != -1) {
+        InstCall loadThis = {.inst = Inst_LoadLocal,
+                             .offset = thisIndex,
+                             .lineno = lineno,
+                             .colStart = expr->columnStart,
+                             .colLen = nameColLen};
+        AddInstruction(loadThis);
+        ssize_t attrIndex = AddSymbol(name);
+        InstCall loadAttr = {.inst = Inst_LoadAttr,
+                             .offset = attrIndex,
+                             .lineno = lineno,
+                             .colStart = expr->columnStart,
+                             .colLen = nameColLen};
+        AddInstruction(loadAttr);
+        LOG_OUT << "name: " << name << ", class attr via this." << name << " (depth " << depth << ")";
+        return true;
+      }
     }
 
-    InstCall load = {.inst = Inst_LoadName,
-                     .offset = nameIndex,
+    // Found in parent function/class scope - use Inst_LoadUpvalue
+    ssize_t upvalIndex = UpvalueIndexForName(name);
+    PropagateFreeVar(name, depth);
+
+    InstCall load = {.inst = Inst_LoadUpvalue,
+                     .offset = upvalIndex,
                      .lineno = lineno,
                      .colStart = expr->columnStart,
                      .colLen = nameColLen};
-    LOG_OUT << "name: " << name << ", scope chain depth: " << depth << ", dynamic index: " << load.offset;
+    LOG_OUT << "name: " << name << ", scope chain depth: " << depth << ", upval index: " << load.offset;
     AddInstruction(load);
     return true;
   }
@@ -4824,17 +4908,21 @@ void Compiler::PropagateFreeVar(const std::string &name, int foundDepth) {
   // foundDepth: the scope depth where the variable was actually defined
   //   depth 0 = module scope (outermost) — no propagation needed for module vars (LoadGlobal)
   //   depth 1 = first enclosing function/class scope
-  // We need to add this name to all scopes from foundDepth+1 to current scope (last entry),
-  // so each intermediate scope captures and passes the variable down.
+  // We add this name only to scopes DEEPER than foundDepth (foundDepth+1 to current),
+  // NOT to the scope where the variable is defined (it's a local there, not a free var).
   if (foundDepth <= 0) {
     return;  // Module-level variable, accessed via LoadGlobal — no closure propagation needed
   }
-  // Add name to all outerScopeSymbolVec_ entries from foundDepth (the scope just above where
-  // the var is defined) to current scope (outerScopeSymbolVec_.size()-1).
-  // Note: foundDepth indexes the scope chain from outermost(0) to innermost(N-1).
-  // outerScopeSymbolVec_ has the same indexing.
-  for (size_t d = static_cast<size_t>(foundDepth); d < outerScopeSymbolVec_.size(); ++d) {
-    outerScopeSymbolVec_[d].insert(name);
+  for (size_t d = static_cast<size_t>(foundDepth) + 1; d < outerScopeSymbolVec_.size(); ++d) {
+    auto &scope = outerScopeSymbolVec_[d];
+    bool found = false;
+    for (const auto &s : scope) {
+      if (s == name) {
+        found = true;
+        break;
+      }
+    }
+    if (!found) scope.emplace_back(name);
   }
 }
 
@@ -4890,7 +4978,8 @@ ssize_t Compiler::FindConstantIndex(const std::string &str, int kind) {
 void Compiler::Init() {
   InitCompileHandlers();
   codeStack_.emplace(codes_.size());
-  outerScopeSymbolVec_.emplace_back(std::set<std::string>());
+  outerScopeSymbolVec_.emplace_back();
+  classAttrRefs_.emplace_back();
   if (singleFunctionMode_) {
     if (forceGraphMode_) {
       codes_.emplace_back(Code{.type = CodeGraph, .name = "@single/"});  // Preset module code.
@@ -5017,7 +5106,9 @@ void Compiler::Dump() {
         case Inst_LoadName:
         case Inst_StoreName:
         case Inst_LoadLocal:
-        case Inst_StoreLocal: {
+        case Inst_StoreLocal:
+        case Inst_LoadUpvalue:
+        case Inst_StoreUpvalue: {
           if (inst.offset >= 0 && static_cast<size_t>(inst.offset) < symbolPool(codeIndex).size()) {
             std::cout << inst.offset << " (" << symbolPool(codeIndex)[inst.offset] << ')';
           } else {
