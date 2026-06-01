@@ -4813,18 +4813,17 @@ bool Compiler::CompileName(ExprConstPtr expr) {
   // But exclude symbols from outer scopes that were added for closure access
   auto localIndex = FindSymbolIndex(name);
   if (localIndex != -1 && !IsOuterScopeSymbol(name)) {
-    // Always use Inst_LoadName here — the symbol may have been added by
-    // CompileName's fallback (a forward reference to a variable defined
-    // dynamically via exec()), in which case vars[offset] would be
-    // SlotInvalid.  Inst_LoadName searches the full frame stack, correctly
-    // resolving both normally-declared locals and dynamically-resolved names.
-    InstCall load = {.inst = Inst_LoadName,
+    // Use Inst_LoadLocal for normal local variables (fast direct vars access).
+    // Forward-referenced variables added by CompileName's fallback also hit
+    // this path on subsequent uses — Inst_LoadLocal falls through to
+    // FindLoadedName when vars[offset] == SlotInvalid.
+    InstCall load = {.inst = UseDictAccess() ? Inst_LoadName : Inst_LoadLocal,
                      .offset = localIndex,
                      .lineno = lineno,
                      .colStart = expr->columnStart,
                      .colLen = nameColLen};
     LOG_OUT << "name: " << name << ", local index: " << load.offset
-            << " (dict)";
+            << (UseDictAccess() ? " (dict)" : "");
     AddInstruction(load);
     return true;
   }

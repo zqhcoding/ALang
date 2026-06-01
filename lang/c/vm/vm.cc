@@ -355,7 +355,17 @@ void VM::InstStoreName(ssize_t offset) {
 void VM::InstLoadLocal(ssize_t offset) {
   auto &slot = LocalVars()[offset];
   if (slot.type == SlotInvalid) {
+    // SlotInvalid means the variable was never assigned in this scope.
+    // This can happen with forward-referenced variables added by the
+    // compiler's fallback path (e.g., variables referenced before their
+    // defining exec() call).  Fall through to FindLoadedName to search
+    // the full active frame stack.
     const auto &name = LocalSyms()[offset];
+    Slot *found = FindLoadedName(name);
+    if (found != nullptr) {
+      CurrentStack().emplace_back(*found);
+      return;
+    }
     throw RuntimeError("error: variable '" + name + "' used before initialization.", GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
   }
