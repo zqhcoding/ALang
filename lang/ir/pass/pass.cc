@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-#include "pass/pass.h"
+#include "ir/pass/pass.h"
 
 namespace lang {
 namespace pass {

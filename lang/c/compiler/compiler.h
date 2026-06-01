@@ -30,6 +30,9 @@
 #include "parser/parser.h"
 
 namespace lang {
+namespace pass {
+class PassManager;
+}
 namespace compiler {
 using namespace parser;
 
@@ -183,6 +186,8 @@ class Compiler {
  private:
   void Init();
   void InitCompileHandlers();
+  void RunDefaultPassPipeline();
+  static void BuildDefaultPassPipeline(pass::PassManager *pm);
   void InitIntrinsicSymbols();
 
   // Compile statement.

@@ -1,0 +1,275 @@
+/**
+ * Copyright 2024 ZQH
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+#include "compiler/pass/bytecode_passes.h"
+
+namespace lang {
+namespace pass {
+
+using namespace compiler;
+
+static bool IsBinaryArithmeticInst(Inst inst) {
+  return inst == Inst_BinaryAdd || inst == Inst_BinarySub || inst == Inst_BinaryMul || inst == Inst_BinaryDiv;
+}
+
+static Inst BinaryConstInstFor(Inst inst) {
+  switch (inst) {
+    case Inst_BinaryAdd:
+      return Inst_BinaryAddConst;
+    case Inst_BinarySub:
+      return Inst_BinarySubConst;
+    case Inst_BinaryMul:
+      return Inst_BinaryMulConst;
+    case Inst_BinaryDiv:
+      return Inst_BinaryDivConst;
+    default:
+      return Inst_End;
+  }
+}
+
+static ssize_t RemapTarget(ssize_t target, const std::vector<size_t> &boundaryMap) {
+  if (target < 0) {
+    return target;
+  }
+  const auto index = static_cast<size_t>(target);
+  if (index >= boundaryMap.size()) {
+    return target;
+  }
+  return static_cast<ssize_t>(boundaryMap[index]);
+}
+
+static void MarkConsumedBoundaries(std::vector<size_t> *boundaryMap, size_t start, size_t consumed, size_t newStart,
+                                   size_t newEnd) {
+  for (size_t j = 0; j < consumed; ++j) {
+    (*boundaryMap)[start + j] = newStart;
+  }
+  (*boundaryMap)[start + consumed] = newEnd;
+}
+
+static void RemapInstructionTargets(std::vector<InstCall> *insts, const std::vector<size_t> &boundaryMap) {
+  if (insts == nullptr) {
+    return;
+  }
+  for (auto &inst : *insts) {
+    switch (inst.inst) {
+      case Inst_Jump:
+      case Inst_JumpTrue:
+      case Inst_JumpFalse: {
+        inst.offset = RemapTarget(inst.offset, boundaryMap);
+        break;
+      }
+      case Inst_CompareJumpTrue:
+      case Inst_CompareJumpFalse: {
+        const auto packed = static_cast<uint64_t>(inst.offset);
+        const auto compareOp = static_cast<ssize_t>(packed >> 32);
+        const auto target = static_cast<ssize_t>(packed & 0xFFFFFFFFULL);
+        inst.offset = (compareOp << 32) | RemapTarget(target, boundaryMap);
+        break;
+      }
+      case Inst_CompareLocalConstJumpFalse: {
+        const auto packed = static_cast<uint64_t>(inst.offset);
+        const auto prefix = static_cast<ssize_t>(packed & ~0xFFFFFFULL);
+        const auto target = static_cast<ssize_t>(packed & 0xFFFFFFULL);
+        inst.offset = prefix | RemapTarget(target, boundaryMap);
+        break;
+      }
+      case Inst_TryEnter: {
+        const auto packed = static_cast<uint64_t>(inst.offset);
+        const auto catchPc = static_cast<ssize_t>(packed >> 32);
+        const auto catchVarIndex = static_cast<ssize_t>(packed & 0xFFFFFFFFULL);
+        inst.offset = (RemapTarget(catchPc, boundaryMap) << 32) | catchVarIndex;
+        break;
+      }
+      default:
+        break;
+    }
+  }
+}
+
+PassResult IncLocalFusionPass::RunOnCode(PassContext *context, size_t codeIndex, Code *code) {
+  (void)context;
+  (void)codeIndex;
+  bool changed = false;
+  auto &insts = code->insts;
+  std::vector<size_t> boundaryMap(insts.size() + 1, 0);
+  std::vector<InstCall> rewritten;
+  rewritten.reserve(insts.size());
+  for (size_t i = 0; i < insts.size();) {
+    const auto newStart = rewritten.size();
+    if (i + 3 < insts.size() && insts[i].inst == Inst_LoadLocal && insts[i + 1].inst == Inst_LoadConst &&
+        insts[i + 2].inst == Inst_BinaryAdd && insts[i + 3].inst == Inst_StoreLocal &&
+        insts[i].offset == insts[i + 3].offset && insts[i].offset <= 0xFFFF && insts[i + 1].offset <= 0xFFFF) {
+      const auto localIndex = insts[i].offset;
+      const auto constIndex = insts[i + 1].offset;
+      Inst fusedInst = Inst_IncLocal;
+      if (localIndex >= 0 && constIndex >= 0 && static_cast<size_t>(localIndex) < code->varTypes.size() &&
+          static_cast<size_t>(constIndex) < code->constants.size()) {
+        const auto varType = code->varTypes[localIndex];
+        const auto constType = code->constants[constIndex].type;
+        if (varType == ConstType_int && constType == ConstType_int) {
+          fusedInst = Inst_IncLocalInt;
+        } else if (varType == ConstType_float && (constType == ConstType_float || constType == ConstType_int)) {
+          fusedInst = Inst_IncLocalFloat;
+        }
+      }
+      rewritten.emplace_back(InstCall{.inst = fusedInst,
+                                      .offset = (localIndex << 16) | constIndex,
+                                      .lineno = insts[i + 3].lineno,
+                                      .colStart = insts[i + 3].colStart,
+                                      .colLen = insts[i + 3].colLen});
+      MarkConsumedBoundaries(&boundaryMap, i, 4, newStart, rewritten.size());
+      i += 4;
+      changed = true;
+      continue;
+    }
+    rewritten.emplace_back(insts[i]);
+    MarkConsumedBoundaries(&boundaryMap, i, 1, newStart, rewritten.size());
+    ++i;
+  }
+  boundaryMap[insts.size()] = rewritten.size();
+  if (changed) {
+    RemapInstructionTargets(&rewritten, boundaryMap);
+    insts.swap(rewritten);
+  }
+  return {.changed = changed, .preservedAnalyses = changed ? PreservedAnalyses::None() : PreservedAnalyses::All()};
+}
+
+PassResult BinaryConstFusionPass::RunOnCode(PassContext *context, size_t codeIndex, Code *code) {
+  (void)context;
+  (void)codeIndex;
+  bool changed = false;
+  auto &insts = code->insts;
+  std::vector<size_t> boundaryMap(insts.size() + 1, 0);
+  std::vector<InstCall> rewritten;
+  rewritten.reserve(insts.size());
+  for (size_t i = 0; i < insts.size();) {
+    const auto newStart = rewritten.size();
+    if (i + 1 < insts.size() && insts[i].inst == Inst_LoadConst && IsBinaryArithmeticInst(insts[i + 1].inst)) {
+      auto fused = insts[i + 1];
+      fused.inst = BinaryConstInstFor(insts[i + 1].inst);
+      fused.offset = insts[i].offset;
+      rewritten.emplace_back(fused);
+      MarkConsumedBoundaries(&boundaryMap, i, 2, newStart, rewritten.size());
+      i += 2;
+      changed = true;
+      continue;
+    }
+    rewritten.emplace_back(insts[i]);
+    MarkConsumedBoundaries(&boundaryMap, i, 1, newStart, rewritten.size());
+    ++i;
+  }
+  boundaryMap[insts.size()] = rewritten.size();
+  if (changed) {
+    RemapInstructionTargets(&rewritten, boundaryMap);
+    insts.swap(rewritten);
+  }
+  return {.changed = changed, .preservedAnalyses = changed ? PreservedAnalyses::None() : PreservedAnalyses::All()};
+}
+
+PassResult CompareJumpFusionPass::RunOnCode(PassContext *context, size_t codeIndex, Code *code) {
+  (void)context;
+  (void)codeIndex;
+  bool changed = false;
+  auto &insts = code->insts;
+  std::vector<size_t> boundaryMap(insts.size() + 1, 0);
+  std::vector<InstCall> rewritten;
+  rewritten.reserve(insts.size());
+  for (size_t i = 0; i < insts.size();) {
+    const auto newStart = rewritten.size();
+    if (i + 3 < insts.size() && insts[i].inst == Inst_LoadLocal && insts[i + 1].inst == Inst_LoadConst &&
+        insts[i + 2].inst == Inst_Compare && insts[i + 3].inst == Inst_JumpFalse && insts[i].offset <= 0xFFFF &&
+        insts[i + 1].offset <= 0xFFFF && insts[i + 3].offset <= 0xFFFFFF) {
+      auto fused = insts[i + 3];
+      fused.inst = Inst_CompareLocalConstJumpFalse;
+      fused.offset = (insts[i + 2].offset << 56) | (insts[i].offset << 40) | (insts[i + 1].offset << 24) |
+                     insts[i + 3].offset;
+      rewritten.emplace_back(fused);
+      MarkConsumedBoundaries(&boundaryMap, i, 4, newStart, rewritten.size());
+      i += 4;
+      changed = true;
+      continue;
+    }
+    if (i + 1 < insts.size() && insts[i].inst == Inst_Compare &&
+        (insts[i + 1].inst == Inst_JumpFalse || insts[i + 1].inst == Inst_JumpTrue)) {
+      auto fused = insts[i + 1];
+      fused.inst = insts[i + 1].inst == Inst_JumpFalse ? Inst_CompareJumpFalse : Inst_CompareJumpTrue;
+      fused.offset = (insts[i].offset << 32) | insts[i + 1].offset;
+      rewritten.emplace_back(fused);
+      MarkConsumedBoundaries(&boundaryMap, i, 2, newStart, rewritten.size());
+      i += 2;
+      changed = true;
+      continue;
+    }
+    rewritten.emplace_back(insts[i]);
+    MarkConsumedBoundaries(&boundaryMap, i, 1, newStart, rewritten.size());
+    ++i;
+  }
+  boundaryMap[insts.size()] = rewritten.size();
+  if (changed) {
+    RemapInstructionTargets(&rewritten, boundaryMap);
+    insts.swap(rewritten);
+  }
+  return {.changed = changed, .preservedAnalyses = changed ? PreservedAnalyses::None() : PreservedAnalyses::All()};
+}
+
+PassResult ReturnFusionPass::RunOnCode(PassContext *context, size_t codeIndex, Code *code) {
+  (void)context;
+  (void)codeIndex;
+  bool changed = false;
+  auto &insts = code->insts;
+  std::vector<size_t> boundaryMap(insts.size() + 1, 0);
+  std::vector<InstCall> rewritten;
+  rewritten.reserve(insts.size());
+  for (size_t i = 0; i < insts.size();) {
+    const auto newStart = rewritten.size();
+    if (i + 1 < insts.size() && insts[i + 1].inst == Inst_ReturnVal && insts[i + 1].offset == 0) {
+      if (insts[i].inst == Inst_LoadLocal) {
+        auto fused = insts[i + 1];
+        fused.inst = Inst_LoadLocalReturn;
+        fused.offset = insts[i].offset;
+        fused.lineno = insts[i].lineno;
+        fused.colStart = insts[i].colStart;
+        fused.colLen = insts[i].colLen;
+        rewritten.emplace_back(fused);
+        MarkConsumedBoundaries(&boundaryMap, i, 2, newStart, rewritten.size());
+        i += 2;
+        changed = true;
+        continue;
+      }
+      if (insts[i].inst == Inst_BinaryAdd) {
+        auto fused = insts[i + 1];
+        fused.inst = Inst_BinaryAddReturn;
+        rewritten.emplace_back(fused);
+        MarkConsumedBoundaries(&boundaryMap, i, 2, newStart, rewritten.size());
+        i += 2;
+        changed = true;
+        continue;
+      }
+    }
+    rewritten.emplace_back(insts[i]);
+    MarkConsumedBoundaries(&boundaryMap, i, 1, newStart, rewritten.size());
+    ++i;
+  }
+  boundaryMap[insts.size()] = rewritten.size();
+  if (changed) {
+    RemapInstructionTargets(&rewritten, boundaryMap);
+    insts.swap(rewritten);
+  }
+  return {.changed = changed, .preservedAnalyses = changed ? PreservedAnalyses::None() : PreservedAnalyses::All()};
+}
+
+}  // namespace pass
+}  // namespace lang

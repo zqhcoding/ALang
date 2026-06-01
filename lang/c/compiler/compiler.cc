@@ -16,9 +16,12 @@
 
 #include "compiler/compiler.h"
 #include "cache/bytecode_cache.h"  // BytecodeCache implementation
+#include "compiler/pass/bytecode_passes.h"
 
 #include "common/common.h"
 #include "ops/ops_name.h"
+
+#include <memory>
 
 #define TO_STR(s) #s
 #define INSTRUCTION(I) TO_STR(I),
@@ -120,6 +123,24 @@ void Compiler::Compile() {
     exit(EXIT_FAILURE);
   }
   walker_->Visit(module);
+  RunDefaultPassPipeline();
+}
+
+void Compiler::RunDefaultPassPipeline() {
+  pass::PassManager pm;
+  BuildDefaultPassPipeline(&pm);
+  pass::PassContext context{.filename = filename_, .codes = &codes_};
+  pm.Run(&context);
+}
+
+void Compiler::BuildDefaultPassPipeline(pass::PassManager *pm) {
+  if (pm == nullptr) {
+    return;
+  }
+  pm->AddCodePass(std::make_unique<pass::IncLocalFusionPass>());
+  pm->AddCodePass(std::make_unique<pass::BinaryConstFusionPass>());
+  pm->AddCodePass(std::make_unique<pass::CompareJumpFusionPass>());
+  pm->AddCodePass(std::make_unique<pass::ReturnFusionPass>());
 }
 
 bool Compiler::CompileModule(StmtConstPtr stmt) {
@@ -539,36 +560,6 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
       LOG_OUT << "name: " << targetName << ", local store index: " << call.offset
               << (UseDictAccess() ? " (dict)" : "");
       AddInstruction(call);
-      // Peephole: fuse LoadLocal+LoadConst+BinaryAdd+StoreLocal → IncLocal (or specialized)
-      {
-        const auto &code = CurrentCode();
-        const size_t n = code.insts.size();
-        if (n >= 4 && code.insts[n - 4].inst == Inst_LoadLocal && code.insts[n - 3].inst == Inst_LoadConst &&
-            code.insts[n - 2].inst == Inst_BinaryAdd && code.insts[n - 1].inst == Inst_StoreLocal &&
-            code.insts[n - 4].offset == code.insts[n - 1].offset && code.insts[n - 4].offset <= 0xFFFF &&
-            code.insts[n - 3].offset <= 0xFFFF) {
-          const auto localIdx = code.insts[n - 4].offset;
-          const auto constIdx = code.insts[n - 3].offset;
-          const auto packedOffset = (localIdx << 16) | constIdx;
-          CurrentCode().insts.resize(n - 4);
-          Inst fusedInst = Inst_IncLocal;
-          if (static_cast<size_t>(localIdx) < CurrentCode().varTypes.size() &&
-              static_cast<size_t>(constIdx) < CurrentCode().constants.size()) {
-            auto vt = CurrentCode().varTypes[localIdx];
-            auto ct = CurrentCode().constants[constIdx].type;
-            if (vt == ConstType_int && ct == ConstType_int) {
-              fusedInst = Inst_IncLocalInt;
-            } else if (vt == ConstType_float && (ct == ConstType_float || ct == ConstType_int)) {
-              fusedInst = Inst_IncLocalFloat;
-            }
-          }
-          AddInstruction({.inst = fusedInst,
-                          .offset = packedOffset,
-                          .lineno = lineno,
-                          .colStart = target->columnStart,
-                          .colLen = targetColLen});
-        }
-      }
       return true;
     }
 
@@ -754,36 +745,6 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
       }
       LOG_OUT << "name: " << targetName << ", index: " << call.offset;
       AddInstruction(call);
-    }
-    // Peephole: fuse LoadLocal+LoadConst+BinaryAdd+StoreLocal → IncLocal (or specialized)
-    {
-      const auto &code = CurrentCode();
-      const size_t n = code.insts.size();
-      if (n >= 4 && code.insts[n - 4].inst == Inst_LoadLocal && code.insts[n - 3].inst == Inst_LoadConst &&
-          code.insts[n - 2].inst == Inst_BinaryAdd && code.insts[n - 1].inst == Inst_StoreLocal &&
-          code.insts[n - 4].offset == code.insts[n - 1].offset && code.insts[n - 4].offset <= 0xFFFF &&
-          code.insts[n - 3].offset <= 0xFFFF) {
-        const auto localIdx = code.insts[n - 4].offset;
-        const auto constIdx = code.insts[n - 3].offset;
-        const auto packedOffset = (localIdx << 16) | constIdx;
-        CurrentCode().insts.resize(n - 4);
-        Inst fusedInst = Inst_IncLocal;
-        if (static_cast<size_t>(localIdx) < CurrentCode().varTypes.size() &&
-            static_cast<size_t>(constIdx) < CurrentCode().constants.size()) {
-          auto vt = CurrentCode().varTypes[localIdx];
-          auto ct = CurrentCode().constants[constIdx].type;
-          if (vt == ConstType_int && ct == ConstType_int) {
-            fusedInst = Inst_IncLocalInt;
-          } else if (vt == ConstType_float && (ct == ConstType_float || ct == ConstType_int)) {
-            fusedInst = Inst_IncLocalFloat;
-          }
-        }
-        AddInstruction({.inst = fusedInst,
-                        .offset = packedOffset,
-                        .lineno = lineno,
-                        .colStart = target->columnStart,
-                        .colLen = targetColLen});
-      }
     }
     return true;
   } else if (target->type == ExprType_Subscript) {
@@ -1024,39 +985,6 @@ bool Compiler::CompileAugAssign(StmtConstPtr stmt) {
     }
   }
 
-  // Peephole: fuse LoadLocal + LoadConst + BinaryAdd + StoreLocal into IncLocal
-  // Pattern: x = x + const_val    (same x on both sides, RHS is a constant)
-  {
-    const auto &code = CurrentCode();
-    const size_t n = code.insts.size();
-    if (n >= 4 && code.insts[n - 4].inst == Inst_LoadLocal && code.insts[n - 3].inst == Inst_LoadConst &&
-        code.insts[n - 2].inst == Inst_BinaryAdd && code.insts[n - 1].inst == Inst_StoreLocal &&
-        code.insts[n - 4].offset == code.insts[n - 1].offset && code.insts[n - 4].offset <= 0xFFFF &&
-        code.insts[n - 3].offset <= 0xFFFF) {
-      const auto localIndex = code.insts[n - 4].offset;
-      const auto constIndex = code.insts[n - 3].offset;
-      const auto packedOffset = (localIndex << 16) | constIndex;
-      CurrentCode().insts.resize(n - 4);
-      Inst fusedInst = Inst_IncLocal;
-      if (static_cast<size_t>(localIndex) < CurrentCode().varTypes.size() &&
-          static_cast<size_t>(constIndex) < CurrentCode().constants.size()) {
-        auto vt = CurrentCode().varTypes[localIndex];
-        auto ct = CurrentCode().constants[constIndex].type;
-        if (vt == ConstType_int && ct == ConstType_int) {
-          fusedInst = Inst_IncLocalInt;
-        } else if (vt == ConstType_float && (ct == ConstType_float || ct == ConstType_int)) {
-          fusedInst = Inst_IncLocalFloat;
-        }
-      }
-      InstCall incLocal = {.inst = fusedInst,
-                           .offset = packedOffset,
-                           .lineno = lineno,
-                           .colStart = target->columnStart,
-                           .colLen = targetColLen};
-      AddInstruction(incLocal);
-    }
-  }
-
   return true;
 }
 
@@ -1069,39 +997,6 @@ bool Compiler::CompileReturn(StmtConstPtr stmt) {
   // Handle return value.
   const auto &returnVal = stmt->stmt.Return.value;
   const auto lineno = stmt->lineStart;
-  if (returnVal != nullptr && CurrentCode().type == CodeFunction && CurrentCode().returnType.empty()) {
-    if (returnVal->type == ExprType_Name) {
-      const auto &name = *returnVal->expr.Name.identifier;
-      const auto localIndex = FindSymbolIndex(name);
-      if (localIndex != -1 && !IsOuterScopeSymbol(name)) {
-        int retColLen = returnVal->columnEnd - returnVal->columnStart;
-        if (retColLen < 1) {
-          retColLen = 1;
-        }
-        InstCall ret = {.inst = Inst_LoadLocalReturn,
-                        .offset = localIndex,
-                        .lineno = lineno,
-                        .colStart = returnVal->columnStart,
-                        .colLen = retColLen};
-        AddInstruction(ret);
-        return true;
-      }
-    } else if (returnVal->type == ExprType_Binary && returnVal->expr.Binary.op == OpId_Add) {
-      CallExprHandler(returnVal->expr.Binary.left);
-      CallExprHandler(returnVal->expr.Binary.right);
-      int retColLen = returnVal->columnEnd - returnVal->columnStart;
-      if (retColLen < 1) {
-        retColLen = 1;
-      }
-      InstCall ret = {.inst = Inst_BinaryAddReturn,
-                      .offset = 0,
-                      .lineno = lineno,
-                      .colStart = returnVal->columnStart,
-                      .colLen = retColLen};
-      AddInstruction(ret);
-      return true;
-    }
-  }
   if (returnVal != nullptr) {
     CallExprHandler(returnVal);
   }
@@ -2008,55 +1903,18 @@ bool Compiler::CompileIf(StmtConstPtr stmt) {
   const auto &cond = stmt->stmt.If.condition;
   CallExprHandler(cond);
 
-  // Peephole: merge Compare + JumpFalse into CompareJumpFalse
   size_t pendingJumpFalseIndex;
-  if (CurrentCode().insts.size() >= 3 && CurrentCode().insts[CurrentCode().insts.size() - 3].inst == Inst_LoadLocal &&
-      CurrentCode().insts[CurrentCode().insts.size() - 2].inst == Inst_LoadConst &&
-      CurrentCode().insts.back().inst == Inst_Compare &&
-      CurrentCode().insts[CurrentCode().insts.size() - 3].offset <= 0xFFFF &&
-      CurrentCode().insts[CurrentCode().insts.size() - 2].offset <= 0xFFFF) {
-    auto loadLocal = CurrentCode().insts[CurrentCode().insts.size() - 3];
-    auto loadConst = CurrentCode().insts[CurrentCode().insts.size() - 2];
-    auto compare = CurrentCode().insts.back();
-    auto packedOffset = (compare.offset << 56) | (loadLocal.offset << 40) | (loadConst.offset << 24);
-    CurrentCode().insts.resize(CurrentCode().insts.size() - 3);
-    int condColLen = cond->columnEnd - cond->columnStart;
-    if (condColLen < 1) {
-      condColLen = 1;
-    }
-    InstCall compareJump = {.inst = Inst_CompareLocalConstJumpFalse,
-                            .offset = packedOffset,
-                            .lineno = compare.lineno,
+  int condColLen = cond->columnEnd - cond->columnStart;
+  if (condColLen < 1) {
+    condColLen = 1;
+  }
+  InstCall jumpFalseInst = {.inst = Inst_JumpFalse,
+                            .offset = 0,
+                            .lineno = cond->lineStart,
                             .colStart = cond->columnStart,
                             .colLen = condColLen};
-    AddInstruction(compareJump);
-    pendingJumpFalseIndex = CurrentCode().insts.size() - 1;
-  } else if (CurrentCode().insts.size() > 0 && CurrentCode().insts.back().inst == Inst_Compare) {
-    auto compareOp = CurrentCode().insts.back().offset;
-    auto compareLineno = CurrentCode().insts.back().lineno;
-    int condColLen = cond->columnEnd - cond->columnStart;
-    if (condColLen < 1) {
-      condColLen = 1;
-    }
-    CurrentCode().insts.back() = {.inst = Inst_CompareJumpFalse,
-                                  .offset = (compareOp << 32) | 0,
-                                  .lineno = compareLineno,
-                                  .colStart = cond->columnStart,
-                                  .colLen = condColLen};
-    pendingJumpFalseIndex = CurrentCode().insts.size() - 1;
-  } else {
-    int condColLen = cond->columnEnd - cond->columnStart;
-    if (condColLen < 1) {
-      condColLen = 1;
-    }
-    InstCall jumpFalseInst = {.inst = Inst_JumpFalse,
-                              .offset = 0,
-                              .lineno = cond->lineStart,
-                              .colStart = cond->columnStart,
-                              .colLen = condColLen};
-    AddInstruction(jumpFalseInst);
-    pendingJumpFalseIndex = CurrentCode().insts.size() - 1;
-  }
+  AddInstruction(jumpFalseInst);
+  pendingJumpFalseIndex = CurrentCode().insts.size() - 1;
 
   // Handle if body.
   const auto ifLen = stmt->stmt.If.ifLen;
@@ -2081,16 +1939,7 @@ bool Compiler::CompileIf(StmtConstPtr stmt) {
     AddInstruction(jumpInst);
     pendingJumpIndex = CurrentCode().insts.size() - 1;
   }
-  // Set else offset (patch jump target)
-  auto &jfInst = CurrentCode().insts[pendingJumpFalseIndex];
-  if (jfInst.inst == Inst_CompareJumpFalse) {
-    jfInst.offset = (jfInst.offset & 0xFFFFFFFF00000000LL) | static_cast<ssize_t>(CurrentCode().insts.size());
-  } else if (jfInst.inst == Inst_CompareLocalConstJumpFalse) {
-    jfInst.offset =
-      (jfInst.offset & ~static_cast<ssize_t>(0xFFFFFF)) | static_cast<ssize_t>(CurrentCode().insts.size());
-  } else {
-    jfInst.offset = CurrentCode().insts.size();
-  }
+  CurrentCode().insts[pendingJumpFalseIndex].offset = CurrentCode().insts.size();
 
   // Handle else body.
   const auto &elseBody = stmt->stmt.If.elseBody;
@@ -2121,59 +1970,18 @@ bool Compiler::CompileWhile(StmtConstPtr stmt) {
   const auto &cond = stmt->stmt.While.condition;
   CallExprHandler(cond);
 
-  // Peephole: merge Compare + JumpFalse into CompareJumpFalse
   size_t pendingJumpIndex;
-  if (CurrentCode().insts.size() >= condIndex + 3 &&
-      CurrentCode().insts[CurrentCode().insts.size() - 3].inst == Inst_LoadLocal &&
-      CurrentCode().insts[CurrentCode().insts.size() - 2].inst == Inst_LoadConst &&
-      CurrentCode().insts.back().inst == Inst_Compare &&
-      CurrentCode().insts[CurrentCode().insts.size() - 3].offset <= 0xFFFF &&
-      CurrentCode().insts[CurrentCode().insts.size() - 2].offset <= 0xFFFF) {
-    auto loadLocal = CurrentCode().insts[CurrentCode().insts.size() - 3];
-    auto loadConst = CurrentCode().insts[CurrentCode().insts.size() - 2];
-    auto compare = CurrentCode().insts.back();
-    auto packedOffset = (compare.offset << 56) | (loadLocal.offset << 40) | (loadConst.offset << 24);
-    CurrentCode().insts.resize(CurrentCode().insts.size() - 3);
-    int condColLen = cond->columnEnd - cond->columnStart;
-    if (condColLen < 1) {
-      condColLen = 1;
-    }
-    InstCall compareJump = {.inst = Inst_CompareLocalConstJumpFalse,
-                            .offset = packedOffset,
-                            .lineno = compare.lineno,
+  int condColLen = cond->columnEnd - cond->columnStart;
+  if (condColLen < 1) {
+    condColLen = 1;
+  }
+  InstCall jumpFalseInst = {.inst = Inst_JumpFalse,
+                            .offset = 0,
+                            .lineno = cond->lineStart,
                             .colStart = cond->columnStart,
                             .colLen = condColLen};
-    AddInstruction(compareJump);
-    pendingJumpIndex = CurrentCode().insts.size() - 1;
-  } else if (CurrentCode().insts.size() > condIndex && CurrentCode().insts.back().inst == Inst_Compare) {
-    // Last instruction is Compare — merge with JumpFalse
-    auto compareOp = CurrentCode().insts.back().offset;
-    auto whileLineno = CurrentCode().insts.back().lineno;
-    int condColLen = cond->columnEnd - cond->columnStart;
-    if (condColLen < 1) {
-      condColLen = 1;
-    }
-    // Replace Compare with CompareJumpFalse (jump target = 0, patched later)
-    CurrentCode().insts.back() = {.inst = Inst_CompareJumpFalse,
-                                  .offset = (compareOp << 32) | 0,
-                                  .lineno = whileLineno,
-                                  .colStart = cond->columnStart,
-                                  .colLen = condColLen};
-    pendingJumpIndex = CurrentCode().insts.size() - 1;
-  } else {
-    // No Compare at end — use regular JumpFalse
-    int condColLen = cond->columnEnd - cond->columnStart;
-    if (condColLen < 1) {
-      condColLen = 1;
-    }
-    InstCall jumpFalseInst = {.inst = Inst_JumpFalse,
-                              .offset = 0,
-                              .lineno = cond->lineStart,
-                              .colStart = cond->columnStart,
-                              .colLen = condColLen};
-    AddInstruction(jumpFalseInst);
-    pendingJumpIndex = CurrentCode().insts.size() - 1;
-  }
+  AddInstruction(jumpFalseInst);
+  pendingJumpIndex = CurrentCode().insts.size() - 1;
 
   // Handle while body.
   const auto len = stmt->stmt.While.len;
@@ -2183,7 +1991,7 @@ bool Compiler::CompileWhile(StmtConstPtr stmt) {
   }
 
   // Just jump back to while start position.
-  int condColLen = cond->columnEnd - cond->columnStart;
+  condColLen = cond->columnEnd - cond->columnStart;
   if (condColLen < 1) {
     condColLen = 1;
   }
@@ -2194,17 +2002,7 @@ bool Compiler::CompileWhile(StmtConstPtr stmt) {
                        .colLen = condColLen};
   AddInstruction(jumpInst);
 
-  // Patch jump target (low 32 bits for CompareJumpFalse, full offset for JumpFalse)
-  auto &patchInst = CurrentCode().insts[pendingJumpIndex];
-  if (patchInst.inst == Inst_CompareJumpFalse) {
-    // Keep compareOp in high 32 bits, set jump target in low 32 bits
-    patchInst.offset = (patchInst.offset & 0xFFFFFFFF00000000LL) | static_cast<ssize_t>(CurrentCode().insts.size());
-  } else if (patchInst.inst == Inst_CompareLocalConstJumpFalse) {
-    patchInst.offset =
-      (patchInst.offset & ~static_cast<ssize_t>(0xFFFFFF)) | static_cast<ssize_t>(CurrentCode().insts.size());
-  } else {
-    patchInst.offset = CurrentCode().insts.size();
-  }
+  CurrentCode().insts[pendingJumpIndex].offset = CurrentCode().insts.size();
 
   // Patch all break jumps to exit the loop
   auto &breakJumps = pendingBreakJumps_.back();
@@ -3225,44 +3023,8 @@ bool Compiler::CompileBinary(ExprConstPtr expr) {
       break;
   }
 
-  // For non-short-circuit operators, evaluate both operands first.
-  // Peephole: if right operand is a literal and op is Add/Sub/Mul/Div,
-  // pop the trailing LoadConst and emit BinaryOpConst instead.
-  // This eliminates one instruction dispatch and one stack push/pop.
-  // Exception: skip for Add when left is a Name — IncLocal peephole
-  // handles `var + const` more efficiently (1 inst vs 3 with BinaryAddConst).
-  const bool rightIsLiteral = (expr->expr.Binary.right->type == ExprType_Literal);
-  const bool leftIsName = (expr->expr.Binary.left->type == ExprType_Name);
-  ssize_t constIdx = -1;
-  if (rightIsLiteral) {
-    switch (expr->expr.Binary.op) {
-      case OpId_Add:
-        if (!leftIsName) {
-          break;
-        }  // Only fuse if left is NOT a Name
-        // Fall through for Sub/Mul/Div or Add-with-non-Name
-        [[fallthrough]];
-      case OpId_Sub:
-      case OpId_Mul:
-      case OpId_Div:
-        break;
-      default:
-        constIdx = -2;  // Marker: literal but not an arithmetic op we fuse
-        break;
-    }
-  }
   CallExprHandler(expr->expr.Binary.left);
   CallExprHandler(expr->expr.Binary.right);
-  // Only pop LoadConst for peephole if the operator will use constIdx (BinaryOpConst)
-  const bool opUsesConstIdx = (expr->expr.Binary.op == OpId_Add || expr->expr.Binary.op == OpId_Sub ||
-                               expr->expr.Binary.op == OpId_Mul || expr->expr.Binary.op == OpId_Div);
-  if (constIdx == -1 && opUsesConstIdx) {
-    auto &insts = CurrentCode().insts;
-    if (!insts.empty() && insts.back().inst == Inst_LoadConst) {
-      constIdx = insts.back().offset;
-      insts.pop_back();
-    }
-  }
   int binColLen = expr->columnEnd - expr->columnStart;
   if (binColLen < 1) {
     binColLen = 1;
@@ -3270,55 +3032,23 @@ bool Compiler::CompileBinary(ExprConstPtr expr) {
 
   switch (expr->expr.Binary.op) {
     case OpId_Add: {
-      if (constIdx >= 0) {
-        AddInstruction({.inst = Inst_BinaryAddConst,
-                        .offset = constIdx,
-                        .lineno = lineno,
-                        .colStart = expr->columnStart,
-                        .colLen = binColLen});
-      } else {
-        AddInstruction(
-          {.inst = Inst_BinaryAdd, .offset = 0, .lineno = lineno, .colStart = expr->columnStart, .colLen = binColLen});
-      }
+      AddInstruction(
+        {.inst = Inst_BinaryAdd, .offset = 0, .lineno = lineno, .colStart = expr->columnStart, .colLen = binColLen});
       return true;
     }
     case OpId_Sub: {
-      if (constIdx >= 0) {
-        AddInstruction({.inst = Inst_BinarySubConst,
-                        .offset = constIdx,
-                        .lineno = lineno,
-                        .colStart = expr->columnStart,
-                        .colLen = binColLen});
-      } else {
-        AddInstruction(
-          {.inst = Inst_BinarySub, .offset = 0, .lineno = lineno, .colStart = expr->columnStart, .colLen = binColLen});
-      }
+      AddInstruction(
+        {.inst = Inst_BinarySub, .offset = 0, .lineno = lineno, .colStart = expr->columnStart, .colLen = binColLen});
       return true;
     }
     case OpId_Mul: {
-      if (constIdx >= 0) {
-        AddInstruction({.inst = Inst_BinaryMulConst,
-                        .offset = constIdx,
-                        .lineno = lineno,
-                        .colStart = expr->columnStart,
-                        .colLen = binColLen});
-      } else {
-        AddInstruction(
-          {.inst = Inst_BinaryMul, .offset = 0, .lineno = lineno, .colStart = expr->columnStart, .colLen = binColLen});
-      }
+      AddInstruction(
+        {.inst = Inst_BinaryMul, .offset = 0, .lineno = lineno, .colStart = expr->columnStart, .colLen = binColLen});
       return true;
     }
     case OpId_Div: {
-      if (constIdx >= 0) {
-        AddInstruction({.inst = Inst_BinaryDivConst,
-                        .offset = constIdx,
-                        .lineno = lineno,
-                        .colStart = expr->columnStart,
-                        .colLen = binColLen});
-      } else {
-        AddInstruction(
-          {.inst = Inst_BinaryDiv, .offset = 0, .lineno = lineno, .colStart = expr->columnStart, .colLen = binColLen});
-      }
+      AddInstruction(
+        {.inst = Inst_BinaryDiv, .offset = 0, .lineno = lineno, .colStart = expr->columnStart, .colLen = binColLen});
       return true;
     }
     case OpId_Mod: {

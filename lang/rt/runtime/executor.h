@@ -25,7 +25,7 @@
 
 #include "common/common.h"
 #include "common/visible.h"
-#include "pass/pass.h"
+#include "ir/pass/pass.h"
 #include "runtime/kernel_lib.h"
 #include "runtime/mempool.h"
 #include "runtime/utils.h"
