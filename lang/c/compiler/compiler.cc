@@ -963,29 +963,45 @@ bool Compiler::CompileAugAssign(StmtConstPtr stmt) {
         AddInstruction(store);
       }
     } else {
-      // Simple variable: StoreName (dict) or StoreLocal
-      auto index = FindSymbolIndex(name);
-      if (index == -1) {
-      index = FindGlobalSymbolIndex(name);
-      if (index == -1) {
-        index = AddGlobalSymbol(name);
+      // If the name was already read as a global in this scope, aug assignment should
+      // also use StoreGlobal — prevents inconsistent "read global, write local".
+      if (IsGlobalRefName(name)) {
+        auto globalIndex = FindGlobalSymbolIndex(name);
+        if (globalIndex == -1) {
+          globalIndex = AddGlobalSymbol(name);
+        }
+        InstCall store = {.inst = Inst_StoreGlobal,
+                          .offset = globalIndex,
+                          .lineno = lineno,
+                          .colStart = target->columnStart,
+                          .colLen = targetColLen};
+        LOG_OUT << "augassign global ref: " << name << ", index: " << store.offset;
+        AddInstruction(store);
+      } else {
+        // Simple variable: StoreName (dict) or StoreLocal
+        auto index = FindSymbolIndex(name);
+        if (index == -1) {
+          index = FindGlobalSymbolIndex(name);
+          if (index == -1) {
+            index = AddGlobalSymbol(name);
+          }
+          InstCall storeGlobal = {.inst = Inst_StoreGlobal,
+                                  .offset = index,
+                                  .lineno = lineno,
+                                  .colStart = target->columnStart,
+                                  .colLen = targetColLen};
+          AddInstruction(storeGlobal);
+        } else {
+          InstCall storeLocal = {.inst = UseDictAccess() ? Inst_StoreName : Inst_StoreLocal,
+                                 .offset = index,
+                                 .lineno = lineno,
+                                 .colStart = target->columnStart,
+                                 .colLen = targetColLen};
+          LOG_OUT << "augassign store: " << name << ", index: " << storeLocal.offset
+                  << (UseDictAccess() ? " (dict)" : "");
+          AddInstruction(storeLocal);
+        }
       }
-      InstCall storeGlobal = {.inst = Inst_StoreGlobal,
-                              .offset = index,
-                              .lineno = lineno,
-                              .colStart = target->columnStart,
-                              .colLen = targetColLen};
-      AddInstruction(storeGlobal);
-    } else {
-      InstCall storeLocal = {.inst = UseDictAccess() ? Inst_StoreName : Inst_StoreLocal,
-                             .offset = index,
-                             .lineno = lineno,
-                             .colStart = target->columnStart,
-                             .colLen = targetColLen};
-      LOG_OUT << "augassign store: " << name << ", index: " << storeLocal.offset
-              << (UseDictAccess() ? " (dict)" : "");
-      AddInstruction(storeLocal);
-    }
     }
   } else if (target->type == ExprType_Attribute) {
     // Attribute: StoreAttr (need object on stack)

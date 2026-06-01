@@ -1106,22 +1106,8 @@ void VM::InstDoCall(ssize_t offset) {
     throw RuntimeError("error: invalid function. stack size: " + std::to_string(stack.size()), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
   }
-#if 0
-  // Found the function slot firstly.
-  auto funcIter =
-      std::find_if(CurrentStack().crbegin(), CurrentStack().crend(),
-                   [](const Slot &slot) { return slot.type == SlotFunction; });
-  if (funcIter == CurrentStack().crend()) {
-    throw RuntimeError("error: not found function slot. stack size: " +
-                       std::to_string(CurrentStack().size()), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
-  }
-  const auto &funcNameSlot = *funcIter;
-  const auto argsSize =
-      static_cast<size_t>(std::distance(CurrentStack().crbegin(), funcIter));
-#else
   const auto argsSize = static_cast<size_t>(offset);
   const auto &funcNameSlot = *(stack.crbegin() + argsSize);
-#endif
 
   if (funcNameSlot.type != SlotFunction && funcNameSlot.type != SlotGraph) {
     throw RuntimeError("error: expected callable slot, got: " + std::string(GetSlotTypeStr(funcNameSlot)),
@@ -1974,18 +1960,6 @@ void VM::InstEnterBlock(ssize_t offset) {
   const auto &block = codes()[offset];
   LOG_OUT << "offset: " << offset << ", block: " << block.name;
 
-#if 0
-  // Create new frame for block.
-  auto blockFrame = std::make_unique<Frame>();
-  blockFrame->type = CodeBlock;
-  blockFrame->code = static_cast<size_t>(offset);
-  blockFrame->pc = 0;
-  blockFrame->slots = std::vector<Slot>();
-  blockFrame->vars = std::vector<Slot>(block.symbols.size());
-  // Push a new frame for function call.
-  frameStack_.emplace_back(std::move(blockFrame));
-  frame_ = frameStack_.back();
-#endif
 }
 
 namespace {
@@ -2339,29 +2313,7 @@ void VM::InstJump(ssize_t offset) {
 
 // Input from standard input stream.
 void VM::InstStdCin(ssize_t offset) {
-#if 0
-  Slot *slot = nullptr;
-  if (offset < 0 || static_cast<size_t>(offset) >= LocalSyms().size()) {
-    throw RuntimeError("error: symbol pool index " + std::to_string(offset) + " out of bounds (size=" + std::to_string(LocalSyms().size()) + ")", GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
-  }
-  const auto &name = LocalSyms()[offset];
-  LOG_OUT << "offset: " << offset << ", name: " << name;
-  auto iter = names().find(name);
-  if (iter == names().cend()) {
-    // First declared name in current frame.
-    LOG_OUT << "no defined symbol: '" + name + "' in current frame.";
-    slot = FindLoadedName(name);
-    if (slot == nullptr) {
-      // Create a new variable and store into it.
-      slot = &names()[name];
-    }
-  } else {
-    // Already used name.
-    slot = &names()[name];
-  }
-#else
   auto *slot = &LocalVars()[offset];
-#endif
 
   // Get input.
   std::string str;
@@ -5186,6 +5138,7 @@ void VM::InstCallMethodExplicit(ssize_t offset) {
   auto &callerStack = CurrentStack();
 
   // Create new frame for method call
+  const auto &methodCode = codes_[methodCodeIndex];
   frame_ = PushFrame(methodCodeIndex);
   frame_->type = CodeFunction;
 
@@ -5195,6 +5148,36 @@ void VM::InstCallMethodExplicit(ssize_t offset) {
   // Copy other arguments (in order from bottom)
   for (size_t i = 0; i < argsSize; ++i) {
     frame_->vars[i + 1] = *(callerStack.rbegin() + argsSize - 1 - i);
+  }
+
+  // Restore closure for inherited methods (same logic as CallMethod)
+  size_t parentClassCodeIndex = methodCode.parentClassCodeIndex;
+  if (parentClassCodeIndex != 0 && parentClassCodeIndex != targetClassIndex) {
+    const Code &parentClassCode = codes_[parentClassCodeIndex];
+    for (size_t i = 0; i < parentClassCode.symbols.size(); ++i) {
+      const std::string &symName = parentClassCode.symbols[i];
+      Slot slot;
+      bool hasValidSlot = false;
+
+      if (i < parentClassCode.constants.size() && parentClassCode.constants[i].type != End) {
+        slot = ConvertConstType(parentClassCode.constants[i]);
+        hasValidSlot = true;
+      } else {
+        for (size_t c = parentClassCodeIndex + 1; c < codes_.size(); ++c) {
+          if (codes_[c].type == CodeClass && codes_[c].name == symName) {
+            slot.type = SlotClass;
+            slot.value.offset = c;
+            hasValidSlot = true;
+            break;
+          }
+        }
+      }
+
+      if (hasValidSlot) {
+        frame_->names[symName] = slot;
+      }
+    }
+    LOG_OUT << "CallMethodExplicit: restored closure from parent class " << parentClassCode.name;
   }
 
   // Pop arguments
