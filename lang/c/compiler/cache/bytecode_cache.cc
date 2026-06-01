@@ -357,10 +357,12 @@ void BytecodeCache::Dump(const std::vector<Code> &codes) {
         case Inst_StoreLocal:
         case Inst_LoadUpvalue:
         case Inst_StoreUpvalue: {
-          if (inst.offset >= 0 && static_cast<size_t>(inst.offset) < code.symbols.size()) {
-            std::cout << inst.offset << " (" << code.symbols[inst.offset] << ')';
+          if (inst.offset >= 0 && static_cast<size_t>(inst.offset) < code.freeVarNames.size()) {
+            std::cout << inst.offset << " (" << code.freeVarNames[inst.offset] << ')';
+          } else if (inst.offset >= 0 && static_cast<size_t>(inst.offset) < code.symbols.size()) {
+            std::cout << inst.offset << " (symbol:" << code.symbols[inst.offset] << ')';
           } else {
-            std::cout << inst.offset << " (out of bounds: symbol pool size=" << code.symbols.size() << ")";
+            std::cout << inst.offset << " (out of bounds)";
           }
           break;
         }

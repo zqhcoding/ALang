@@ -655,6 +655,23 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
       return true;
     }
 
+    // If the name was already read as a global in this scope, assignment should
+    // also use StoreGlobal — prevents inconsistent "read global, write local".
+    if (IsGlobalRefName(targetName)) {
+      auto globalIndex = FindGlobalSymbolIndex(targetName);
+      if (globalIndex == -1) {
+        globalIndex = AddGlobalSymbol(targetName);
+      }
+      InstCall store = {.inst = Inst_StoreGlobal,
+                        .offset = globalIndex,
+                        .lineno = lineno,
+                        .colStart = target->columnStart,
+                        .colLen = targetColLen};
+      LOG_OUT << "name: " << targetName << ", global ref store index: " << store.offset;
+      AddInstruction(store);
+      return true;
+    }
+
     // New variable assignment (not yet in symbol pool)
     {
       Inst instType = UseDictAccess() ? Inst_StoreName : Inst_StoreLocal;
@@ -1251,7 +1268,9 @@ bool Compiler::CompileFunction(StmtConstPtr stmt) {
     // Push the function.
     codeStack_.emplace(codes_.size());
     outerScopeSymbolVec_.emplace_back();
+    outerScopeSymbolIndex_.emplace_back();
     classAttrRefs_.emplace_back();
+    globalRefNames_.emplace_back();
     codes_.emplace_back(std::move(code));
     if (!isNestedFunction) {
       funcNameToCodeIndex_[funcName] = codes_.size() - 1;
@@ -1380,7 +1399,9 @@ bool Compiler::CompileFunction(StmtConstPtr stmt) {
     // Snapshot free variables for this function
     codes_[codeStack_.top()].freeVarNames = std::move(CurrentOuterScopeSymbols());
     outerScopeSymbolVec_.pop_back();
+    outerScopeSymbolIndex_.pop_back();
     classAttrRefs_.pop_back();
+    globalRefNames_.pop_back();
     codeStack_.pop();
 
     // Pattern: "return function _()" — parser splits into Return(null) + Function(_).
@@ -1506,7 +1527,9 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
 
   codeStack_.emplace(codes_.size());
   outerScopeSymbolVec_.emplace_back();
+  outerScopeSymbolIndex_.emplace_back();
   classAttrRefs_.emplace_back();
+  globalRefNames_.emplace_back();
   codes_.emplace_back(std::move(classCode));
 
   // Process class body - methods and attributes
@@ -1661,6 +1684,10 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
         Code methodCode{.type = CodeFunction, .name = className + "::" + mName};
         methodCode.parentClassCodeIndex = classCodeIndex;  // Record parent class for inherited method closure
         codeStack_.emplace(codes_.size());
+        outerScopeSymbolVec_.emplace_back();
+        outerScopeSymbolIndex_.emplace_back();
+        classAttrRefs_.emplace_back();
+        globalRefNames_.emplace_back();
         codes_.emplace_back(std::move(methodCode));
 
         Code *mCode = &codes_.back();
@@ -1721,6 +1748,13 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
           }
         }
 
+        // Snapshot free variables for this method
+        size_t methodCodeIdx = codeStack_.top();
+        codes_[methodCodeIdx].freeVarNames = std::move(CurrentOuterScopeSymbols());
+        outerScopeSymbolVec_.pop_back();
+        outerScopeSymbolIndex_.pop_back();
+        classAttrRefs_.pop_back();
+        globalRefNames_.pop_back();
         codeStack_.pop();
       }
     } else {
@@ -1896,7 +1930,9 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
   // Snapshot free variables for this class
   codes_[classCodeIndex].freeVarNames = std::move(CurrentOuterScopeSymbols());
   outerScopeSymbolVec_.pop_back();
+  outerScopeSymbolIndex_.pop_back();
   classAttrRefs_.pop_back();
+  globalRefNames_.pop_back();
 
   LOG_OUT << "Class " << className << " compiled: " << classAttrs.size() << " attributes";
 
@@ -4846,6 +4882,7 @@ bool Compiler::CompileName(ExprConstPtr expr) {
                              .colLen = nameColLen};
         AddInstruction(loadThis);
         ssize_t attrIndex = AddSymbol(name);
+        MarkClassAttrRef(name);
         InstCall loadAttr = {.inst = Inst_LoadAttr,
                              .offset = attrIndex,
                              .lineno = lineno,
@@ -4874,6 +4911,11 @@ bool Compiler::CompileName(ExprConstPtr expr) {
   // Then try global symbol pool (module level)
   auto globalIndex = FindGlobalSymbolIndex(name);
   if (globalIndex != -1) {
+    // Track this name as a global reference so CompileAssign knows to
+    // use StoreGlobal instead of creating a new local variable.
+    if (!globalRefNames_.empty()) {
+      globalRefNames_.back().insert(name);
+    }
     // When UseDictAccess is true (eval/exec), use Inst_LoadName so that
     // the runtime lookup goes through FindLoadedName — necessary for
     // custom namespace dict support.  The name is present in the eval
@@ -5009,17 +5051,17 @@ ssize_t Compiler::FindSymbolInScopeChain(const std::string &name, size_t &foundC
   // scopeChain.back() = outermost = module — exclude from parent-function loop
   for (size_t i = 1; i + 1 < scopeChain.size(); ++i) {
     size_t codeIndex = scopeChain[i];
-    auto &symbols = symbolPool(codeIndex);
-    auto iter = std::find(symbols.cbegin(), symbols.cend(), name);
+    auto &indexMap = symbolIndexMap(codeIndex);
+    auto iter = indexMap.find(name);
 
     depth = static_cast<int>(scopeChain.size() - 1 - i);
 
     LOG_OUT << "  scope[" << depth << "] (code " << codeIndex << ", type " << codes_[codeIndex].type << ", name '"
-            << codes_[codeIndex].name << "'): symbols=" << symbols.size();
+            << codes_[codeIndex].name << "'): symbols=" << symbolPool(codeIndex).size();
 
-    if (iter != symbols.cend()) {
+    if (iter != indexMap.end()) {
       foundCodeIndex = codeIndex;
-      ssize_t index = std::distance(symbols.cbegin(), iter);
+      ssize_t index = iter->second;
       LOG_OUT << "  found '" << name << "' at index " << index << " in scope depth " << depth;
       return index;
     }
@@ -5028,11 +5070,11 @@ ssize_t Compiler::FindSymbolInScopeChain(const std::string &name, size_t &foundC
   // Not found in any parent function — check module scope as last resort
   if (!scopeChain.empty()) {
     size_t codeIndex = scopeChain.back();  // outermost = module
-    auto &symbols = symbolPool(codeIndex);
-    auto iter = std::find(symbols.cbegin(), symbols.cend(), name);
-    if (iter != symbols.cend()) {
+    auto &indexMap = symbolIndexMap(codeIndex);
+    auto iter = indexMap.find(name);
+    if (iter != indexMap.end()) {
       foundCodeIndex = codeIndex;
-      ssize_t index = std::distance(symbols.cbegin(), iter);
+      ssize_t index = iter->second;
       depth = 0;
       LOG_OUT << "  found '" << name << "' at index " << index << " in module scope (depth 0)";
       return index;
@@ -5065,20 +5107,20 @@ ssize_t Compiler::FindNearestEnclosingSymbol(const std::string &name, size_t &fo
   // depth convention: 0 = module, 1 = immediate parent function, 2 = grandparent, etc.
   for (size_t si = 1; si < scopeChain.size(); ++si) {
     size_t codeIndex = scopeChain[si];
-    auto &symbols = symbolPool(codeIndex);
-    auto iter = std::find(symbols.cbegin(), symbols.cend(), name);
+    auto &indexMap = symbolIndexMap(codeIndex);
+    auto iter = indexMap.find(name);
 
     LOG_OUT << "  scope at code " << codeIndex << " (type " << codes_[codeIndex].type << ", name '"
-            << codes_[codeIndex].name << "'): symbols=" << symbols.size();
+            << codes_[codeIndex].name << "'): symbols=" << symbolPool(codeIndex).size();
 
-    if (iter != symbols.cend()) {
+    if (iter != indexMap.end()) {
       foundCodeIndex = codeIndex;
       if (si == scopeChain.size() - 1) {
         depth = 0;  // module scope
       } else {
         depth = static_cast<int>(si);  // parent function scope depth
       }
-      ssize_t index = std::distance(symbols.cbegin(), iter);
+      ssize_t index = iter->second;
       LOG_OUT << "  found '" << name << "' at index " << index << " at depth " << depth;
       return index;
     }
@@ -5106,14 +5148,12 @@ void Compiler::PropagateFreeVar(const std::string &name, int foundDepth) {
   }
   for (size_t d = static_cast<size_t>(foundDepth) + 1; d < outerScopeSymbolVec_.size(); ++d) {
     auto &scope = outerScopeSymbolVec_[d];
-    bool found = false;
-    for (const auto &s : scope) {
-      if (s == name) {
-        found = true;
-        break;
-      }
+    auto &indexMap = outerScopeSymbolIndex_[d];
+    if (indexMap.count(name) == 0) {
+      ssize_t index = static_cast<ssize_t>(scope.size());
+      scope.emplace_back(name);
+      indexMap[name] = index;
     }
-    if (!found) scope.emplace_back(name);
   }
 }
 
@@ -5170,6 +5210,7 @@ void Compiler::Init() {
   InitCompileHandlers();
   codeStack_.emplace(codes_.size());
   outerScopeSymbolVec_.emplace_back();
+  outerScopeSymbolIndex_.emplace_back();
   classAttrRefs_.emplace_back();
   if (singleFunctionMode_) {
     if (forceGraphMode_) {

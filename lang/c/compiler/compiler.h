@@ -345,22 +345,25 @@ class Compiler {
   // Per-scope vector: each nested scope has its own vector, indexed like codeStack_
   // These should use Inst_LoadUpvalue instead of Inst_LoadLocal
   std::vector<std::vector<std::string>> outerScopeSymbolVec_;
+  // Hash maps parallel to outerScopeSymbolVec_ for O(1) lookup (name -> index)
+  std::vector<std::unordered_map<std::string, ssize_t>> outerScopeSymbolIndex_;
   // Track class attribute references (this.attr in methods): separate from freeVarNames
   // These are "outer scope" for IsOuterScopeSymbol check but NOT added to freeVarNames
   std::vector<std::set<std::string>> classAttrRefs_;
   std::vector<std::string> &CurrentOuterScopeSymbols() { return outerScopeSymbolVec_.back(); }
   ssize_t UpvalueIndexForName(const std::string &name) {
+    auto &indexMap = outerScopeSymbolIndex_.back();
+    auto iter = indexMap.find(name);
+    if (iter != indexMap.end()) return iter->second;
     auto &scope = outerScopeSymbolVec_.back();
-    for (size_t i = 0; i < scope.size(); ++i) {
-      if (scope[i] == name) return static_cast<ssize_t>(i);
-    }
+    ssize_t index = static_cast<ssize_t>(scope.size());
     scope.emplace_back(name);
-    return static_cast<ssize_t>(scope.size() - 1);
+    indexMap[name] = index;
+    return index;
   }
   bool IsOuterScopeSymbol(const std::string &name) {
-    for (const auto &s : outerScopeSymbolVec_.back()) {
-      if (s == name) return true;
-    }
+    auto &indexMap = outerScopeSymbolIndex_.back();
+    if (indexMap.count(name) > 0) return true;
     // Also check classAttrRefs_ (symbols accessed via this.attr in methods)
     if (!classAttrRefs_.empty() && classAttrRefs_.back().count(name) > 0) {
       return true;
@@ -377,6 +380,15 @@ class Compiler {
   // Track variables declared with 'extern' keyword in the current function scope.
   // These variables should resolve to the nearest enclosing scope (parent function → ... → module)
   std::unordered_set<std::string> externDeclaredNames_;
+
+  // Track names read via LoadGlobal in current scope — prevents inconsistent
+  // "read global, write local" when the same name is later assigned.
+  // Pushed/popped in sync with outerScopeSymbolVec_.
+  std::vector<std::unordered_set<std::string>> globalRefNames_;
+  bool IsGlobalRefName(const std::string &name) {
+    if (globalRefNames_.empty()) return false;
+    return globalRefNames_.back().count(name) > 0;
+  }
 
   // Map function names to their code indices for cross-function CallDirect optimization
   std::unordered_map<std::string, size_t> funcNameToCodeIndex_;
