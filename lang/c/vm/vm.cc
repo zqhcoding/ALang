@@ -238,6 +238,7 @@ void VM::InstLoadConst(ssize_t offset) {
 void VM::InstLoadName(ssize_t offset) {
   // Bounds check removed - compiler guarantees valid offset
   const auto &name = LocalSyms()[offset];
+
   LOG_OUT << "offset: " << offset << ", name: " << name;
 
   // Check inline cache first (only for data values: int, float, bool, string)
@@ -320,18 +321,30 @@ void VM::InstStoreName(ssize_t offset) {
     LOG_OUT << "no defined symbol: '" + name + "' in current frame, creating new.";
     names()[name] = std::move(CurrentStack().back());
   } else {
-    // Found - store into the actual variable (already resolved if it was a reference)
-    LOG_OUT << "found symbol: '" + name + "', storing value.";
-    *slot = std::move(CurrentStack().back());
+    // Check if the found slot belongs to a parent frame (not the current eval frame).
+    // StoreName is only used for module-level code and eval/exec — closures use
+    // StoreUpvalue for outer scope variables. If the slot is in a parent frame,
+    // redirect the store to the current frame's names dict so eval/exec with
+    // custom namespace dicts properly capture the variable.
+    bool isCurrentFrame = !frame_->vars.empty() &&
+                          slot >= &frame_->vars[0] &&
+                          slot < &frame_->vars[0] + frame_->vars.size();
+    if (!isCurrentFrame) {
+      LOG_OUT << "slot in parent frame, redirecting to names dict.";
+      names()[name] = std::move(CurrentStack().back());
+    } else {
+      LOG_OUT << "found symbol: '" + name + "', storing value.";
+      *slot = std::move(CurrentStack().back());
 
-    // Cache the location for future stores (only for vars slots, not names hash map)
-    for (ssize_t d = 0; d < static_cast<ssize_t>(frameStack_.size()); ++d) {
-      Frame &f = frameStack_[frameStack_.size() - 1 - d];
-      if (slot >= &f.vars[0] && slot < &f.vars[0] + f.vars.size()) {
-        ssize_t idx = static_cast<ssize_t>(slot - &f.vars[0]);
-        storeCache_[cacheKey] = {d, idx, true};
-        LOG_OUT << "store cached: depth=" << d << ", vars index=" << idx;
-        break;
+      // Cache the location for future stores (only for vars slots, not names hash map)
+      for (ssize_t d = 0; d < static_cast<ssize_t>(frameStack_.size()); ++d) {
+        Frame &f = frameStack_[frameStack_.size() - 1 - d];
+        if (slot >= &f.vars[0] && slot < &f.vars[0] + f.vars.size()) {
+          ssize_t idx = static_cast<ssize_t>(slot - &f.vars[0]);
+          storeCache_[cacheKey] = {d, idx, true};
+          LOG_OUT << "store cached: depth=" << d << ", vars index=" << idx;
+          break;
+        }
       }
     }
   }
@@ -1581,22 +1594,59 @@ void VM::InstCallIntrin(ssize_t offset) {
       }
       break;
     }
-    case intrinsic::IntrinsicType_eval: {
-      const auto &codeSlot = CurrentStack().back();
-      if (codeSlot.type != SlotString) {
-        throw RuntimeError("error: eval() requires a string argument", GetCurrentLineno(), GetCurrentColStart(),
-                           GetCurrentColLen());
-      }
-      resultSlot = EvalString(codeSlot.value.str_);
-      break;
-    }
+    case intrinsic::IntrinsicType_eval:
     case intrinsic::IntrinsicType_exec: {
-      const auto &codeSlot = CurrentStack().back();
-      if (codeSlot.type != SlotString) {
-        throw RuntimeError("error: exec() requires a string argument", GetCurrentLineno(), GetCurrentColStart(),
-                           GetCurrentColLen());
+      if (argsSize < 1) {
+        throw RuntimeError("error: " + std::string(intrinsicSlot.value.intr == intrinsic::IntrinsicType_eval ? "eval" : "exec") +
+                           "() requires at least 1 argument",
+                           GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
       }
-      ExecString(codeSlot.value.str_, nullptr, nullptr);
+      const size_t stackSize = CurrentStack().size();
+      const auto &codeSlot = CurrentStack()[stackSize - argsSize];
+      if (codeSlot.type != SlotString) {
+        throw RuntimeError("error: " + std::string(intrinsicSlot.value.intr == intrinsic::IntrinsicType_eval ? "eval" : "exec") +
+                           "() requires a string as first argument",
+                           GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+      }
+      Object *globalDict = nullptr;
+      Object *localDict = nullptr;
+      if (argsSize >= 2) {
+        const auto &globalSlot = CurrentStack()[stackSize - argsSize + 1];
+        if (globalSlot.type == SlotObject && globalSlot.value.addr != nullptr) {
+          Object *obj = static_cast<Object *>(globalSlot.value.addr);
+          if (obj->dictData != nullptr) {
+            globalDict = obj;
+          }
+        } else if (globalSlot.type != SlotVoid) {
+          throw RuntimeError("error: second argument must be a dict or void", GetCurrentLineno(), GetCurrentColStart(),
+                             GetCurrentColLen());
+        }
+        if (argsSize >= 3) {
+          if (globalSlot.type == SlotVoid) {
+            // If globals is void, locals must also be void
+            if (CurrentStack()[stackSize - argsSize + 2].type != SlotVoid) {
+              throw RuntimeError("error: locals cannot be provided without globals", GetCurrentLineno(),
+                                 GetCurrentColStart(), GetCurrentColLen());
+            }
+          } else {
+            const auto &localSlot = CurrentStack()[stackSize - argsSize + 2];
+            if (localSlot.type == SlotObject && localSlot.value.addr != nullptr) {
+              Object *obj = static_cast<Object *>(localSlot.value.addr);
+              if (obj->dictData != nullptr) {
+                localDict = obj;
+              }
+            } else if (localSlot.type != SlotVoid) {
+              throw RuntimeError("error: third argument must be a dict or void", GetCurrentLineno(), GetCurrentColStart(),
+                                 GetCurrentColLen());
+            }
+          }
+        }
+      }
+      const bool isEval = (intrinsicSlot.value.intr == intrinsic::IntrinsicType_eval);
+      Slot evalResult = EvalOrExec(codeSlot.value.str_, globalDict, localDict, isEval);
+      if (isEval) {
+        resultSlot = std::move(evalResult);
+      }
       break;
     }
     case intrinsic::IntrinsicType_readline: {
@@ -4565,6 +4615,25 @@ void VM::SyncNamesToGlobalVars(size_t savedDepth) {
   }
 }
 
+void VM::SyncNamesToDict(Object *dict) {
+  if (frame_ == nullptr || frame_->names.empty() || dict == nullptr || dict->dictData == nullptr) {
+    return;
+  }
+  for (auto &kv : frame_->names) {
+    Slot &slot = kv.second;
+    if (slot.type == SlotString && slot.value.str_ != nullptr) {
+      slot.value.str_ = stringPool().Intern(slot.value.str_);
+    }
+    if (slot.type == SlotObject && slot.value.addr != nullptr) {
+      InternDeep(static_cast<Object *>(slot.value.addr));
+    }
+    Slot key{.type = SlotString};
+    key.value.str_ = stringPool().Intern(kv.first);
+    dict->dictData->entries[key] = slot;
+  }
+  frame_->names.clear();
+}
+
 Slot VM::EvalOrExec(const char *codeStr, Object *globalDict, Object *localDict, bool isEval) {
   auto *evalLexer = new lexer::Lexer(codeStr, "<eval>");
   auto *evalParser = new parser::Parser(evalLexer);
@@ -4699,7 +4768,12 @@ Slot VM::EvalOrExec(const char *codeStr, Object *globalDict, Object *localDict, 
         return true;
       }
     }
-    SyncNamesToGlobalVars(savedDepth);
+    if (globalDict != nullptr || localDict != nullptr) {
+      Object *target = localDict ? localDict : globalDict;
+      SyncNamesToDict(target);
+    } else {
+      SyncNamesToGlobalVars(savedDepth);
+    }
     return false;
   };
 
@@ -4786,7 +4860,12 @@ Slot VM::EvalOrExec(const char *codeStr, Object *globalDict, Object *localDict, 
         frame_->slots.pop_back();
       }
       result = std::move(frameResult);
-      SyncNamesToGlobalVars(savedDepth);
+      if (globalDict != nullptr || localDict != nullptr) {
+        Object *target = localDict ? localDict : globalDict;
+        SyncNamesToDict(target);
+      } else {
+        SyncNamesToGlobalVars(savedDepth);
+      }
       PopFrame();
     }
   }
@@ -5264,22 +5343,23 @@ void VM::InstStoreUpvalue(ssize_t offset) {
 }
 
 Slot *VM::FindLoadedName(const std::string &str) {
-  for (auto iter = frameStack_.rbegin(); iter != frameStack_.rend(); ++iter) {
-    auto nameIter = iter->names.find(str);
-    if (nameIter != iter->names.end()) {
+  for (ssize_t depth = static_cast<ssize_t>(frameDepth_) - 1; depth >= 0; --depth) {
+    Frame &frame = frameStack_[depth];
+    auto nameIter = frame.names.find(str);
+    if (nameIter != frame.names.end()) {
       Slot *slot = &nameIter->second;
       return slot;
     }
-    auto symIdxIter = iter->symbolIndex.find(str);
-    if (symIdxIter == iter->symbolIndex.end()) {
+    auto symIdxIter = frame.symbolIndex.find(str);
+    if (symIdxIter == frame.symbolIndex.end()) {
       continue;
     }
     auto index = static_cast<size_t>(symIdxIter->second);
-    if (index < iter->vars.size() && iter->vars[index].type != SlotInvalid && iter->vars[index].type != SlotEnd) {
-      return &iter->vars[index];
+    if (index < frame.vars.size() && frame.vars[index].type != SlotInvalid && frame.vars[index].type != SlotEnd) {
+      return &frame.vars[index];
     }
-    if (!iter->vars.empty() && iter->vars[0].type == SlotObject) {
-      Object *obj = static_cast<Object *>(iter->vars[0].value.addr);
+    if (!frame.vars.empty() && frame.vars[0].type == SlotObject) {
+      Object *obj = static_cast<Object *>(frame.vars[0].value.addr);
       if (obj != nullptr) {
         auto attrIter = obj->attrs.find(str);
         if (attrIter != obj->attrs.end()) {

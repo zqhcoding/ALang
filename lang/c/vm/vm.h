@@ -739,6 +739,7 @@ class VM {
   // exhaustion in EvalOrExec and also from the exception handler when a
   // throw/error escapes the eval's own try/catch.
   void SyncNamesToGlobalVars(size_t savedDepth);
+  void SyncNamesToDict(Object *dict);
 
   // Deeply re-intern all strings inside an Object (dict keys/values, array elements, set members)
   void InternDeep(Object *obj);

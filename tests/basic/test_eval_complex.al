@@ -173,6 +173,131 @@ function testEvalExecNest() {
   exec("assert(nested_val == 999)")
 }
 
+# 23. eval(str, globals) — custom global dict for eval
+function testEvalCustomGlobals() {
+  g = {"x": 10, "y": 20}
+  result = eval("x + y", g)
+  assert(result == 30)
+
+  # globals dict should NOT be modified by eval (no StoreName)
+  assert(g["x"] == 10)
+  assert(g["y"] == 20)
+}
+
+# 24. exec(str, globals) — custom global dict for exec
+function testExecCustomGlobals() {
+  g = {"base": 100}
+  exec("result = base * 2", g)
+  assert(g["result"] == 200)
+  assert(g["base"] == 100)
+}
+
+# 25. exec(str, globals, locals) — separate global/local dicts
+function testExecCustomGlobalsLocals() {
+  g = {"factor": 10}
+  l = {"x": 5}
+  exec("y = x * factor", g, l)
+  assert(l["y"] == 50)
+  assert(l["x"] == 5)
+  assert(g["factor"] == 10)
+
+  # locals gets the new variable, globals stays unchanged (used only for lookup)
+  exec("z = factor + 1", g, l)
+  assert(l["z"] == 11)
+}
+
+# 26. eval(str, globals, locals) — eval with separate global/local
+function testEvalCustomGlobalsLocals() {
+  g = {"pi": 3.14}
+  l = {"r": 10}
+  area = eval("pi * r * r", g, l)
+  # result is returned, globals/locals not modified
+  assert(area == 314.0)
+  assert(g["pi"] == 3.14)
+  assert(l["r"] == 10)
+}
+
+# 27. Multiple exec calls sharing same globals dict
+function testExecMultipleCustom() {
+  ns = {}
+  exec("a = 1", ns)
+  exec("b = 2", ns)
+  exec("c = a + b", ns)
+  assert(ns["a"] == 1)
+  assert(ns["b"] == 2)
+  assert(ns["c"] == 3)
+}
+
+# 28. exec with custom globals dict: cross-referencing prior results
+function testExecCrossCustom() {
+  ns = {"start": 5}
+  exec("total = start", ns)
+  exec("total = total + 10", ns)
+  exec("total = total * 2", ns)
+  assert(ns["total"] == 30)
+  assert(ns["start"] == 5)
+}
+
+# 29. exec in custom globals with arrays
+function testExecCustomArray() {
+  ns = {}
+  exec("arr = [1, 2, 3]", ns)
+  exec("arr[0] = 99", ns)
+  exec("s = arr[0] + arr[1] + arr[2]", ns)
+  assert(ns["arr"][0] == 99)
+  assert(ns["arr"][1] == 2)
+  assert(ns["arr"][2] == 3)
+  assert(ns["s"] == 104)
+}
+
+# 30. exec in custom globals with control flow
+function testExecCustomControlFlow() {
+  ns = {"n": 5}
+  exec("if n > 0 {\n  sign = \"positive\"\n} else {\n  sign = \"non-positive\"\n}", ns)
+  assert(ns["sign"] == "positive")
+  exec("if n < 10 {\n  t = \"lt\"\n} else {\n  t = \"gte\"\n}", ns)
+  assert(ns["t"] == "lt")
+}
+
+# 31. exec in custom dict with while loop
+function testExecCustomWhile() {
+  ns = {"limit": 3}
+  exec("i = 0\nwhile i < limit {\n  i = i + 1\n}\nassert(i == 3)", ns)
+}
+
+# 32. Custom namespace isolation: different dicts don't leak
+function testExecCustomIsolation() {
+  ns1 = {}
+  ns2 = {}
+  exec("v = 10", ns1)
+  exec("v = 20", ns2)
+  assert(ns1["v"] == 10)
+  assert(ns2["v"] == 20)
+  assert(ns1.len == 1)
+  assert(ns2.len == 1)
+}
+
+# 33. eval/exec with empty globals dict (no pre-defined names)
+function testExecEmptyCustom() {
+  ns = {}
+  exec("x = 1 + 2", ns)
+  assert(ns["x"] == 3)
+}
+
+# 34. Mixed: default exec + custom exec
+function testExecMixedDefaultCustom() {
+  # Default exec modifies module scope
+  exec("module_val = 77")
+  assert(module_val == 77)
+
+  # Custom exec modifies its own dict
+  ns = {}
+  exec("module_val = 88", ns)
+  assert(ns["module_val"] == 88)
+  # Module scope should still be 77, unchanged by custom exec
+  assert(module_val == 77)
+}
+
 # Run all tests
 testEvalReturn()
 <: "01 testEvalReturn done"
@@ -218,5 +343,29 @@ testEvalRecursion()
 <: "21 testEvalRecursion done"
 testEvalExecNest()
 <: "22 testEvalExecNest done"
+testEvalCustomGlobals()
+<: "23 testEvalCustomGlobals done"
+testExecCustomGlobals()
+<: "24 testExecCustomGlobals done"
+testExecCustomGlobalsLocals()
+<: "25 testExecCustomGlobalsLocals done"
+testEvalCustomGlobalsLocals()
+<: "26 testEvalCustomGlobalsLocals done"
+testExecMultipleCustom()
+<: "27 testExecMultipleCustom done"
+testExecCrossCustom()
+<: "28 testExecCrossCustom done"
+testExecCustomArray()
+<: "29 testExecCustomArray done"
+testExecCustomControlFlow()
+<: "30 testExecCustomControlFlow done"
+testExecCustomWhile()
+<: "31 testExecCustomWhile done"
+testExecCustomIsolation()
+<: "32 testExecCustomIsolation done"
+testExecEmptyCustom()
+<: "33 testExecEmptyCustom done"
+testExecMixedDefaultCustom()
+<: "34 testExecMixedDefaultCustom done"
 
 <: "All complex eval/exec tests passed!\n"

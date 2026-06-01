@@ -4875,7 +4875,13 @@ bool Compiler::CompileName(ExprConstPtr expr) {
   // Then try global symbol pool (module level)
   auto globalIndex = FindGlobalSymbolIndex(name);
   if (globalIndex != -1) {
-    InstCall load = {.inst = Inst_LoadGlobal,
+    // When UseDictAccess is true (eval/exec), use Inst_LoadName so that
+    // the runtime lookup goes through FindLoadedName — necessary for
+    // custom namespace dict support.  The name is present in the eval
+    // frame's symbol pool (via ImportSymbols) at the same index, so
+    // Inst_LoadName resolves the name string correctly.
+    Inst loadInst = UseDictAccess() ? Inst_LoadName : Inst_LoadGlobal;
+    InstCall load = {.inst = loadInst,
                      .offset = globalIndex,
                      .lineno = lineno,
                      .colStart = expr->columnStart,
@@ -4892,7 +4898,7 @@ bool Compiler::CompileName(ExprConstPtr expr) {
   Inst loadInst;
   if (UseDictAccess()) {
     nameIndex = AddGlobalSymbol(name);
-    loadInst = Inst_LoadGlobal;
+    loadInst = Inst_LoadName;
   } else {
     nameIndex = AddSymbol(name);
     loadInst = Inst_LoadName;
