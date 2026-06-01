@@ -802,6 +802,15 @@ class VM {
   std::unordered_map<uint64_t, std::tuple<ssize_t, ssize_t, bool>> inlineCache_;
   // Store inline cache: key = (codeIndex << 32) | pc, value = {frameDepth, varIndex, isVars}
   std::unordered_map<uint64_t, std::tuple<ssize_t, ssize_t, bool>> storeCache_;
+
+  // Eval/exec compilation cache: key = code string, value = compiled codes.
+  // Avoids re-lexing/re-parsing/re-compiling the same eval/exec string on
+  // repeated calls (e.g., inside a loop or in a REPL).
+  struct EvalCacheEntry {
+    std::vector<Code> codes;     // Compiled codes (strings already interned)
+    size_t moduleSymCount;       // codes_[0].symbols.size() at cache time
+  };
+  std::unordered_map<std::string, EvalCacheEntry> evalCache_;
 };
 
 #define BINARY_OP(OpName, OpSymbol)                                                                                  \

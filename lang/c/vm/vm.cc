@@ -4645,53 +4645,81 @@ void VM::SyncNamesToDict(Object *dict) {
 }
 
 Slot VM::EvalOrExec(const char *codeStr, Object *globalDict, Object *localDict, bool isEval) {
-  auto *evalLexer = new lexer::Lexer(codeStr, "<eval>");
-  auto *evalParser = new parser::Parser(evalLexer);
-  evalParser->ParseCode();
-  auto *evalCompiler = new compiler::Compiler(evalParser);
-
-  // Pre-populate symbol pool with existing module symbols so the eval compiler
-  // uses the correct global indices for existing names (avoiding symbol index
-  // conflicts across multiple eval calls for the same name).
-  evalCompiler->ImportSymbols(codes_[0].symbols);
-
-  // Use dict-based resolution (LoadName/StoreName) so variable lookups go
-  // through FindLoadedName at runtime, supporting custom namespace dicts.
-  evalCompiler->setUseDictAccess(true);
-  evalCompiler->Compile();
-
-  // For eval: strip trailing PopTop so the last expression value stays on stack.
-  // For exec: keep PopTop (expression result is discarded).
-  if (isEval) {
-    for (auto &code : const_cast<std::vector<Code> &>(evalCompiler->codes())) {
-      while (!code.insts.empty() && code.insts.back().inst == Inst_PopTop) {
-        code.insts.pop_back();
-      }
+  // Step 0: Try compilation cache (keyed by string content)
+  std::string cacheKey(codeStr);
+  std::vector<Code> evalCodes;
+  bool fromCache = false;
+  {
+    auto iter = evalCache_.find(cacheKey);
+    if (iter != evalCache_.end() && iter->second.moduleSymCount == codes_[0].symbols.size()) {
+      evalCodes = iter->second.codes;  // Deep copy
+      fromCache = true;
     }
   }
 
-  // Append compiled codes to VM codes_
-  size_t baseIdx = codes_.size();
-  const auto &newCodes = evalCompiler->codes();
-  codes_.insert(codes_.end(), newCodes.begin(), newCodes.end());
+  if (!fromCache) {
+    // Step 1: Lex + Parse + Compile
+    auto *evalLexer = new lexer::Lexer(codeStr, "<eval>");
+    auto *evalParser = new parser::Parser(evalLexer);
+    evalParser->ParseCode();
+    auto *evalCompiler = new compiler::Compiler(evalParser);
+    evalCompiler->ImportSymbols(codes_[0].symbols);
+    evalCompiler->setUseDictAccess(true);
+    evalCompiler->Compile();
 
-  // Merge all eval symbols into main module's symbol table, extending GlobalVars
+    // Strip trailing PopTop for eval (keep for exec: expression result discarded)
+    if (isEval) {
+      for (auto &code : const_cast<std::vector<Code> &>(evalCompiler->codes())) {
+        while (!code.insts.empty() && code.insts.back().inst == Inst_PopTop) {
+          code.insts.pop_back();
+        }
+      }
+    }
+
+    // Intern all string constants so the cached codes survive compiler deletion
+    evalCodes = evalCompiler->codes();
+    for (auto &code : evalCodes) {
+      for (auto &cons : code.constants) {
+        if (cons.type == ConstType_str || cons.type == ConstType_fstr) {
+          cons.value.str = stringPool().Intern(cons.value.str);
+        }
+      }
+    }
+
+    // Cache before deleting the compiler
+    evalCache_[cacheKey] = {evalCodes, codes_[0].symbols.size()};
+
+    delete evalCompiler;
+    delete evalParser;
+    delete evalLexer;
+  }
+
+  // Step 2: Append compiled codes to VM codes_
+  size_t baseIdx = codes_.size();
+  codes_.insert(codes_.end(), evalCodes.begin(), evalCodes.end());
+
+  // Step 3: Merge all eval symbols into main module's symbol table.
+  // Use name-based merging (not index-based) so cached codes work correctly
+  // even when the module's symbol pool has grown since the cache was created.
   {
     auto &mainSyms = codes_[0].symbols;
-    const auto &evalSyms = evalCompiler->codes()[0].symbols;
-    for (size_t i = mainSyms.size(); i < evalSyms.size(); ++i) {
-      mainSyms.push_back(evalSyms[i]);
-      codes_[0].symbolIndex[evalSyms[i]] = static_cast<ssize_t>(i);
-      // Also update the main frame's symbolIndex so FindLoadedName can find symbols
-      frameStack_[0].symbolIndex[evalSyms[i]] = static_cast<ssize_t>(i);
+    auto &mainSymIdx = codes_[0].symbolIndex;
+    const auto &evalSyms = codes_[baseIdx].symbols;
+    for (const auto &sym : evalSyms) {
+      if (mainSymIdx.find(sym) == mainSymIdx.end()) {
+        ssize_t idx = static_cast<ssize_t>(mainSyms.size());
+        mainSyms.push_back(sym);
+        mainSymIdx[sym] = idx;
+        frameStack_[0].symbolIndex[sym] = idx;
+      }
     }
     if (mainSyms.size() > GlobalVars().size()) {
       GlobalVars().resize(mainSyms.size(), Slot{.type = SlotInvalid});
     }
   }
 
-  // Adjust code index offsets for DefineFunc/DefineGraph/DefineClass/CallDirect
-  for (size_t i = 0; i < newCodes.size(); ++i) {
+  // Step 4: Adjust code index offsets for DefineFunc/DefineGraph/DefineClass/CallDirect
+  for (size_t i = 0; i < evalCodes.size(); ++i) {
     for (auto &inst : codes_[baseIdx + i].insts) {
       if (inst.inst == Inst_DefineFunc || inst.inst == Inst_DefineGraph || inst.inst == Inst_DefineClass) {
         inst.offset += baseIdx;
@@ -4712,20 +4740,7 @@ Slot VM::EvalOrExec(const char *codeStr, Object *globalDict, Object *localDict, 
     }
   }
 
-  // Re-intern all string constants in the copied code using the VM's persistent string pool.
-  // The eval compiler's importedStringPool_ is destroyed when evalCompiler is deleted below,
-  // so all cons.value.str pointers in the copied constants would become dangling.
-  for (size_t i = 0; i < newCodes.size(); ++i) {
-    for (size_t ci = 0; ci < codes_[baseIdx + i].constants.size(); ++ci) {
-      auto &cons = codes_[baseIdx + i].constants[ci];
-      if (cons.type == ConstType_str || cons.type == ConstType_fstr) {
-        cons.value.str = stringPool().Intern(cons.value.str);
-      }
-    }
-  }
-
-  // 3. Create a new eval frame. The compiler uses dict-based resolution
-  //    (LoadName/StoreName) so all variable access goes through FindLoadedName.
+  // Step 5: Create a new eval frame with dict-based resolution
   size_t savedDepth = frameDepth_;
   Slot result{.type = SlotVoid};
   frame_ = PushFrame(baseIdx);
@@ -4787,21 +4802,22 @@ Slot VM::EvalOrExec(const char *codeStr, Object *globalDict, Object *localDict, 
     return false;
   };
 
-  // Run instructions until frame returns.
-  // We wrap each dispatch iteration in try/catch so that C++ exceptions from
-  // InstThrow stay within EvalOrExec's loop and names sync runs on normal
-  // frame exhaustion. If no handler is found, we sync names and re-throw to
-  // let Run()'s catcher produce the standard error output.
+  // Step 6: Dispatch loop — run instructions until the eval frame returns
+  // (frameDepth_ drops to savedDepth).  Exception routing stays within this
+  // loop; if no handler is found, names are synced and the exception re-throws
+  // to Run()'s handler for standard error output.
+  //
+  // The dispatch table is built once outside the loop (same layout as Run()).
+#ifdef __GNUC__
+#define INSTRUCTION(I) &&do_##I,
+  static void *dispatch_table[] = {
+#include "compiler/instruction.list"
+#undef INSTRUCTION
+    &&do_End};
+
   while (frameDepth_ > savedDepth) {
     frame_ = &frameStack_[frameDepth_ - 1];
     AnchorIP();
-#ifdef __GNUC__
-#define INSTRUCTION(I) &&do_##I,
-    static void *dispatch_table[] = {
-#include "compiler/instruction.list"
-#undef INSTRUCTION
-      &&do_End};
-
     while (ip_ < ipEnd_) {
     try {
       ssize_t offset = ip_->offset;
@@ -4829,40 +4845,8 @@ Slot VM::EvalOrExec(const char *codeStr, Object *globalDict, Object *localDict, 
       throw;
     }
     }  // end while(ip_) GCC
-#else   // !__GNUC__
-    while (ip_ < ipEnd_) {
-    try {
-      ssize_t offset = ip_->offset;
-      int instType = ip_->inst;
-      ++ip_;
-      frame_->pc = ip_ - frame_->instsBase;
 
-      switch (instType) {
-#define INSTRUCTION(I) \
-  case Inst_##I:       \
-    Inst##I(offset);   \
-    break;
-#include "compiler/instruction.list"
-#undef INSTRUCTION
-        case Inst_End:
-          break;
-        default:
-          throw RuntimeError("error: internal VM error", GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
-      }
-
-      if (frameDepth_ <= savedDepth) {
-        break;
-      }
-      frame_ = &frameStack_[frameDepth_ - 1];
-      AnchorIP();
-    } catch (Exception &ex) {
-      if (routeEvalException(ex)) continue;
-      throw;
-    }
-    }  // end while(ip_) generic
-#endif  // __GNUC__
-
-    // Frame exhausted: capture last stack value, sync names to main frame, then pop
+    // Frame exhausted: capture last stack value, sync names, then pop
     if (frameDepth_ > savedDepth) {
       Slot frameResult{.type = SlotVoid};
       if (!frame_->slots.empty()) {
@@ -4879,17 +4863,54 @@ Slot VM::EvalOrExec(const char *codeStr, Object *globalDict, Object *localDict, 
       PopFrame();
     }
   }
+#else   // !__GNUC__
+  while (frameDepth_ > savedDepth) {
+    frame_ = &frameStack_[frameDepth_ - 1];
+    AnchorIP();
+    while (ip_ < ipEnd_) {
+    try {
+      ssize_t offset = ip_->offset;
+      int instType = ip_->inst;
+      ++ip_;
+      frame_->pc = ip_ - frame_->instsBase;
 
-  // 4. Restore caller frame
+#include "instruction_switch.inc"
+
+      if (frameDepth_ <= savedDepth) {
+        break;
+      }
+      frame_ = &frameStack_[frameDepth_ - 1];
+      AnchorIP();
+    } catch (Exception &ex) {
+      if (routeEvalException(ex)) continue;
+      throw;
+    }
+    }  // end while(ip_) generic
+
+    // Frame exhausted: capture last stack value, sync names, then pop
+    if (frameDepth_ > savedDepth) {
+      Slot frameResult{.type = SlotVoid};
+      if (!frame_->slots.empty()) {
+        frameResult = std::move(frame_->slots.back());
+        frame_->slots.pop_back();
+      }
+      result = std::move(frameResult);
+      if (globalDict != nullptr || localDict != nullptr) {
+        Object *target = localDict ? localDict : globalDict;
+        SyncNamesToDict(target);
+      } else {
+        SyncNamesToGlobalVars(savedDepth);
+      }
+      PopFrame();
+    }
+  }
+#endif  // __GNUC__
+
+  // Restore caller frame
   if (frameDepth_ > 0) {
     frame_ = &frameStack_[frameDepth_ - 1];
   }
   AnchorIP();
-
-  // Cleanup
-  delete evalCompiler;
-  delete evalParser;
-  delete evalLexer;
 
   LOG_OUT << "EvalOrExec: result = " << ToString(result);
   return result;
@@ -5669,17 +5690,7 @@ Result VM::Run(const std::vector<Argument> &args) {
           ++ip_;
           frame_->pc = ip_ - frame_->instsBase;
 
-          switch (instType) {
-#define INSTRUCTION(I) \
-  case Inst_##I:       \
-    Inst##I(offset);   \
-    break;
-#include "compiler/instruction.list"
-#undef INSTRUCTION
-            default:
-              throw RuntimeError("error: internal VM error", GetCurrentLineno(), GetCurrentColStart(),
-                                 GetCurrentColLen());
-          }
+#include "instruction_switch.inc"
 
           // Check for module return after instruction execution
           if (moduleReturnedFlag_) {
