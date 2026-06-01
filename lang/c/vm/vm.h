@@ -30,6 +30,8 @@
 #include "runtime/executor.h"
 #include "vm/intrinsic.h"
 
+#include "vm/gc.h"
+
 namespace lang {
 namespace vm {
 using namespace compiler;
@@ -81,16 +83,108 @@ struct Slot {
     ops::Op op;
     intrinsic::IntrinsicType intr;
   } value;
-  // Extension fields: mutually exclusive between SlotTensor and callable types.
-  // SlotTensor uses ext.tensor_, SlotFunction/Graph/Class/Module use ext.funcExt_.
-  // All other types (Int, Float, String, Bool, etc.) never use ext.
+  // Extension fields: mutually exclusive between SlotTensor, SlotString/TypeType, and callable types.
+  // gcStr_ is used by SlotString and SlotTypeType (for GC-managed strings).
+  // tensor_ is used by SlotTensor.
+  // funcExt_ is used by SlotFunction/Graph/Class/Module.
   union {
-    void *tensor_;  // SlotTensor: pointer to DATensor
+    void *tensor_;     // SlotTensor: pointer to DATensor
+    GcString *gcStr_;  // SlotString/SlotTypeType: pointer to GC-managed GcString
     struct {
-      void *module_;     // SlotFunction/Graph/Class: pointer to module Object
+      void *module_;       // SlotFunction/Graph/Class: pointer to module Object
       Upvalue **upvalues_;  // SlotFunction: pointer to upvalue pointer array (nullptr for module-level)
     } funcExt_;
   } ext;
+
+  // Lifecycle management
+  Slot() : type(SlotInvalid) {
+    memset(&value, 0, sizeof(value));
+    memset(&ext, 0, sizeof(ext));
+  }
+
+  ~Slot() {
+    if (auto *h = GcPtr()) {
+      GcUnref(h);
+    }
+  }
+
+  Slot(const Slot &other) : type(other.type), value(other.value), ext(other.ext) {
+    if (auto *h = GcPtr()) {
+      GcRef(h);
+    }
+  }
+
+  Slot(Slot &&other) noexcept : type(other.type), value(other.value), ext(other.ext) {
+    other.type = SlotInvalid;
+    other.value.addr = nullptr;
+    other.ext.gcStr_ = nullptr;
+  }
+
+  Slot &operator=(const Slot &other) {
+    if (this == &other) {
+      return *this;
+    }
+    this->~Slot();
+    new (this) Slot(other);
+    return *this;
+  }
+
+  Slot &operator=(Slot &&other) noexcept {
+    if (this == &other) {
+      return *this;
+    }
+    this->~Slot();
+    new (this) Slot(std::move(other));
+    return *this;
+  }
+
+  // Return GcHeader* if this Slot holds a GC-managed object, nullptr otherwise
+  GcHeader *GcPtr() const {
+    switch (type) {
+      case SlotObject:
+        return reinterpret_cast<GcHeader *>(value.addr);
+      case SlotString:
+      case SlotTypeType:
+        return reinterpret_cast<GcHeader *>(ext.gcStr_);
+      default:
+        return nullptr;
+    }
+  }
+
+  // Factory for GC-managed Object
+  static Slot WrapObject(Object *obj) {
+    Slot s;
+    if (obj != nullptr) {
+      s.type = SlotObject;
+      s.value.addr = obj;
+      GcRef(reinterpret_cast<GcHeader *>(obj));
+    }
+    return s;
+  }
+
+  // Factory for GC-managed GcString (SlotString)
+  static Slot WrapString(GcString *gs) {
+    Slot s;
+    if (gs != nullptr) {
+      s.type = SlotString;
+      s.value.str_ = gs->data.c_str();
+      s.ext.gcStr_ = gs;
+      GcRef(reinterpret_cast<GcHeader *>(gs));
+    }
+    return s;
+  }
+
+  // Make a type descriptor slot (SlotTypeType) from a GC-managed GcString
+  static Slot MakeTypeType(GcString *gs) {
+    Slot s;
+    if (gs != nullptr) {
+      s.type = SlotTypeType;
+      s.value.str_ = gs->data.c_str();
+      s.ext.gcStr_ = gs;
+      GcRef(reinterpret_cast<GcHeader *>(gs));
+    }
+    return s;
+  }
 };
 
 // Exception base class — used for user-thrown values (throw expr)
@@ -102,8 +196,11 @@ class Exception : public std::exception {
   int colLen_;
 
  public:
-  Exception(const std::string &msg, ssize_t lineno, int colStart = 0, int colLen = 1,
-            const Slot &val = Slot{.type = SlotVoid})
+  Exception(const std::string &msg, ssize_t lineno, int colStart = 0, int colLen = 1)
+      : message_(msg), lineno_(lineno), colStart_(colStart), colLen_(colLen) {
+    value_.type = SlotVoid;
+  }
+  Exception(const std::string &msg, ssize_t lineno, int colStart, int colLen, const Slot &val)
       : message_(msg), value_(val), lineno_(lineno), colStart_(colStart), colLen_(colLen) {}
   const char *what() const noexcept override { return message_.c_str(); }
   const Slot &value() const noexcept { return value_; }
@@ -186,21 +283,25 @@ struct SlotEqual {
 
 // Array: contiguous storage for list elements (optimized vs hash table)
 struct Array {
+  GcHeader header;               // GC header (MUST be first field)
   std::vector<Slot> elements;
 };
 
 // Dict: hash table storage with heterogeneous Slot keys (preserves type)
 struct Dict {
+  GcHeader header;               // GC header (MUST be first field)
   std::unordered_map<Slot, Slot, SlotHash, SlotEqual> entries;
 };
 
 // Set: hash set with heterogeneous Slot members (preserves type)
 struct Set {
+  GcHeader header;               // GC header (MUST be first field)
   std::unordered_set<Slot, SlotHash, SlotEqual> members;
 };
 
 // Object instance: stores attributes and reference to class definition
 struct Object {
+  GcHeader header;                              // GC header (MUST be first field)
   std::string className;                        // Class name
   std::unordered_map<std::string, Slot> attrs;  // Object attributes
   size_t classCodeIndex;                        // Index to class definition in codes_
@@ -482,82 +583,24 @@ inline void AppendSlotStr(const Slot &slot, std::string &result) {
   }
 }
 
-class StringPool {
- public:
-  const char *Intern(const char *str) { return stringPool_.emplace(str).first->c_str(); }
-
-  const char *Intern(const std::string &str) { return stringPool_.emplace(str).first->c_str(); }
-  const char *Intern(const std::string &&str) { return stringPool_.emplace(std::move(str)).first->c_str(); }
-
-  // Store a unique runtime string without deduplication check (no hash lookup).
-  // Use for concatenation results that are always unique - saves O(N) hash computation.
-  const char *StoreUnique(std::string &&str) {
-    runtimeStrings_.emplace_back(std::move(str));
-    return runtimeStrings_.back().c_str();
-  }
-
- private:
-  std::unordered_set<std::string> stringPool_;  // Deduplicated strings (constants, identifiers)
-  std::deque<std::string> runtimeStrings_;      // Unique runtime strings (no dedup needed, deque for pointer stability)
-};
-
-class ObjectPool {
- public:
-  Object *NewObject(const std::string &className, size_t classCodeIndex) {
-    auto obj = std::make_unique<Object>();
-    obj->className = className;
-    obj->classCodeIndex = classCodeIndex;
-    Object *ptr = obj.get();
-    objects_.emplace_back(std::move(obj));
-    return ptr;
-  }
-
-  Array *NewArray() {
-    auto arr = std::make_unique<Array>();
-    Array *ptr = arr.get();
-    arrays_.emplace_back(std::move(arr));
-    return ptr;
-  }
-
-  Dict *NewDict() {
-    auto dict = std::make_unique<Dict>();
-    Dict *ptr = dict.get();
-    dicts_.emplace_back(std::move(dict));
-    return ptr;
-  }
-
-  Set *NewSet() {
-    auto set = std::make_unique<Set>();
-    Set *ptr = set.get();
-    sets_.emplace_back(std::move(set));
-    return ptr;
-  }
-
-  void Clear() {
-    objects_.clear();
-    arrays_.clear();
-    dicts_.clear();
-    sets_.clear();
-  }
-
- private:
-  std::vector<std::unique_ptr<Object>> objects_;
-  std::vector<std::unique_ptr<Array>> arrays_;
-  std::vector<std::unique_ptr<Dict>> dicts_;
-  std::vector<std::unique_ptr<Set>> sets_;
-};
+// StringPool and ObjectPool are replaced by GcStringPool and GcNew/GcCollector
+// from gc.h
 
 class VM {
  public:
   VM() = delete;
   VM(Compiler *compiler, bool singleFunctionMode = false)
       : codes_{compiler->codes()}, filename_{compiler->filename()}, singleFunctionMode_{singleFunctionMode} {
+    thrownValue_.type = SlotVoid;
+    GcCollector::instance().SetVM(this);
     // GraphExecutor is lazily initialized when graph mode is actually needed
     // This avoids allocating 256MB memory pool for simple bytecode execution
   }
   // Constructor for cached codes (bypasses Compiler)
   VM(const std::vector<Code> &codes, const std::string &filename = "<cached>", bool singleFunctionMode = false)
       : codes_{codes}, filename_{filename}, singleFunctionMode_{singleFunctionMode} {
+    thrownValue_.type = SlotVoid;
+    GcCollector::instance().SetVM(this);
     // GraphExecutor is lazily initialized when graph mode is actually needed
   }
   virtual ~VM() = default;
@@ -646,8 +689,7 @@ class VM {
 
   std::unordered_map<std::string, Slot> &names();
 
-  StringPool &stringPool();
-  ObjectPool &objectPool();
+  GcStringPool &stringPool();
 
   const std::vector<Code> &codes() const;
   const Code &code() const;
@@ -663,6 +705,10 @@ class VM {
 
   const std::string &filename() const;
 
+ public:
+  void GcMarkRoots();
+
+ private:
   Slot ConvertConstType(ConstType type, const std::string &value);
   Slot ConvertConstType(const Constant &cons);
 
@@ -748,8 +794,7 @@ class VM {
 
   std::string filename_;
 
-  StringPool stringPool_;
-  ObjectPool objectPool_;
+  GcStringPool stringPool_;
   UpvaluePool upvaluePool_;
   Upvalue *openUpvalues_{nullptr};
   Upvalue *FindOrCreateOpenUpvalue(Slot *stackPtr);
@@ -795,7 +840,7 @@ class VM {
 
   // Exception handling state
   std::vector<ExceptionHandler> exceptionHandlers_;
-  Slot thrownValue_{.type = SlotVoid};
+  Slot thrownValue_;
 
   // Inline cache: key = (codeIndex << 32) | pc, value = {frameDepth, varIndex, isValid}
   // Separate from Code struct to avoid modifying const codes_
@@ -876,10 +921,8 @@ class VM {
       result.reserve(GetSlotStrLen(lhs) + GetSlotStrLen(rhs));                                                       \
       AppendSlotStr(lhs, result);                                                                                    \
       AppendSlotStr(rhs, result);                                                                                    \
-      Slot slot;                                                                                                     \
-      slot.type = SlotString;                                                                                        \
-      const char *str = stringPool().StoreUnique(std::move(result));                                                 \
-      slot.value.str_ = str;                                                                                         \
+      GcString *gs = stringPool_.StoreUnique(std::move(result));                                                    \
+      Slot slot = Slot::WrapString(gs);                                                                              \
       LOG_OUT << "result: " << ToString(lhs) << ' ' << #OpSymbol << ' ' << ToString(rhs) << " = " << ToString(slot); \
       CurrentStack().emplace_back(std::move(slot));                                                                  \
     } else {                                                                                                         \

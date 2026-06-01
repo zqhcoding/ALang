@@ -32,23 +32,28 @@ std::vector<Argument> DALangPy::ConvertPyArgs(const py::tuple &args) {
   std::vector<Argument> arguments;
   for (const auto &arg : args) {
     if (py::isinstance<py::bool_>(arg)) {
-      Argument argument = Argument({.type = lang::vm::SlotBool});
+      Argument argument;
+      argument.type = lang::vm::SlotBool;
       argument.value.bool_ = py::cast<bool>(arg);
       arguments.emplace_back(std::move(argument));
     } else if (py::isinstance<py::int_>(arg)) {
-      Argument argument = Argument({.type = lang::vm::SlotInt});
+      Argument argument;
+      argument.type = lang::vm::SlotInt;
       argument.value.int_ = py::cast<int>(arg);
       arguments.emplace_back(std::move(argument));
     } else if (py::isinstance<py::float_>(arg)) {
-      Argument argument = Argument({.type = lang::vm::SlotFloat});
+      Argument argument;
+      argument.type = lang::vm::SlotFloat;
       argument.value.float_ = py::cast<double>(arg);
       arguments.emplace_back(std::move(argument));
     } else if (py::isinstance<py::str>(arg)) {
-      Argument argument = Argument({.type = lang::vm::SlotString});
+      Argument argument;
+      argument.type = lang::vm::SlotString;
       argument.value.str_ = py::cast<std::string>(arg).c_str();
       arguments.emplace_back(std::move(argument));
     } else {
-      Argument argument = Argument({.type = lang::vm::SlotTensor});
+      Argument argument;
+      argument.type = lang::vm::SlotTensor;
       // get tensor data from ms tensor
       void *data = (void *)arg.ptr();
       auto tensor = callable_->graphExecutor().AddTensor(lang::tensor::Type_F32, 0, {0}, data);

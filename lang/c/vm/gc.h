@@ -29,6 +29,7 @@ namespace lang {
 namespace vm {
 
 class GcCollector;
+class VM;          // Forward declaration (defined in vm.h)
 
 // ========== Forward declarations of types that embed GcHeader ==========
 
@@ -66,12 +67,7 @@ inline void GcRef(GcHeader *h) {
   }
 }
 
-inline void GcUnref(GcHeader *h) {
-  if (h == nullptr) return;
-  if (--h->refcount == 0) {
-    GcCollector::instance().FreeObject(h);
-  }
-}
+inline void GcUnref(GcHeader *h);
 
 // ========== GcAllocator ==========
 
@@ -97,7 +93,9 @@ class GcAllocator {
         freeList.pop_back();
         return memory + idx;
       }
-      if (used + size > kSlabSize) return nullptr;
+      if (used + size > kSlabSize) {
+        return nullptr;
+      }
       auto *ptr = memory + used;
       used += size;
       return ptr;
@@ -118,13 +116,17 @@ class GcAllocator {
   void *Alloc(size_t size) {
     if (size <= kMaxSmall) {
       for (auto &slab : slabs_) {
-        if (auto *p = slab->Alloc(size)) return p;
+        if (auto *p = slab->Alloc(size)) {
+          return p;
+        }
       }
       slabs_.push_back(std::make_unique<Slab>());
       return slabs_.back()->Alloc(size);
     }
     auto *p = std::malloc(size);
-    if (p) largeObjects_.push_back(p);
+    if (p != nullptr) {
+      largeObjects_.push_back(p);
+    }
     return p;
   }
 
@@ -187,13 +189,9 @@ class GcCollector {
   void TraceObject(GcHeader *obj);
   void ClearChildSlots(GcHeader *obj);
 
-  void OnAlloc() {
-    if (++allocCount_ >= gcThreshold_) {
-      Collect();
-      allocCount_ = 0;
-    }
-  }
+  void OnAlloc();  // Defined in vm.cc (needs full VM type)
 
+  void SetVM(VM *vm) { vm_ = vm; }
   void SetThreshold(int threshold) { gcThreshold_ = threshold; }
   int threshold() const { return gcThreshold_; }
 
@@ -216,9 +214,25 @@ class GcCollector {
 
   GcHeader sentinel_;
   GcAllocator allocator_;
+  VM *vm_{nullptr};
   int allocCount_{0};
   int gcThreshold_;
 };
+
+// ========== GcUnref (after GcCollector is fully defined) ==========
+
+inline void GcUnref(GcHeader *h) {
+  if (h == nullptr) {
+    return;
+  }
+  if (--h->refcount == 0) {
+    GcCollector::instance().FreeObject(h);
+  }
+}
+
+// ========== GcTypeFor primary template ==========
+
+template<typename T> struct GcTypeFor;
 
 // ========== GcNew template ==========
 
@@ -260,7 +274,9 @@ class GcStringPool {
  public:
   GcString *Intern(const std::string &str) {
     auto it = interned_.find(str);
-    if (it != interned_.end()) return it->second;
+    if (it != interned_.end()) {
+      return it->second;
+    }
     auto *gs = GcNew<GcString>(str);
     GcRef(&gs->header);
     interned_[gs->data] = gs;
