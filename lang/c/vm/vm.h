@@ -687,6 +687,7 @@ class VM {
   void InstDivLocalInt(ssize_t offset);
   void InstDivLocalFloat(ssize_t offset);
   void InstCompareLocalLocalJumpFalse(ssize_t offset);
+  void InstTailCallSelf(ssize_t offset);
   void InstTryEnter(ssize_t offset);
   void InstTryExit(ssize_t offset);
   void InstThrow(ssize_t offset);

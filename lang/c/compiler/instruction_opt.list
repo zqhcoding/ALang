@@ -40,3 +40,4 @@ INSTRUCTION(MulLocalFloat)  // vars[a] *= const[c] (float/mixed); offset=(a<<16)
 INSTRUCTION(DivLocalInt)    // vars[a] /= const[c] (both int); offset=(a<<16)|c
 INSTRUCTION(DivLocalFloat)  // vars[a] /= const[c] (float/mixed); offset=(a<<16)|c
 INSTRUCTION(CompareLocalLocalJumpFalse) // Compare vars[a] OP vars[b], jump false; offset=(compareOp<<56)|(a<<40)|(b<<24)|jumpTarget
+INSTRUCTION(TailCallSelf)      // Self-recursive tail call: reuse current frame; offset=argc

@@ -1450,6 +1450,32 @@ void VM::InstCallDirect(ssize_t offset) {
   CallCode(codeIndex, argsSize, frame_->moduleObject, nullptr);
 }
 
+void VM::InstTailCallSelf(ssize_t offset) {
+  const size_t argc = static_cast<size_t>(offset);
+  if (argc > frame_->numVars) {
+    throw RuntimeError("error: tail call with more arguments than local variables.", GetCurrentLineno(),
+                       GetCurrentColStart(), GetCurrentColLen());
+  }
+  auto &callerStack = CurrentStack();
+  if (callerStack.size() < argc) {
+    throw RuntimeError("error: tail call not enough arguments on stack.", GetCurrentLineno(), GetCurrentColStart(),
+                       GetCurrentColLen());
+  }
+  const auto argStartIndex = callerStack.size() - argc;
+  for (size_t i = 0; i < argc; ++i) {
+    frame_->vars[i] = std::move(callerStack[argStartIndex + i]);
+  }
+  callerStack.resize(argStartIndex);
+  // Reset remaining vars (past argc) to uninitialized
+  for (size_t i = argc; i < frame_->numVars; ++i) {
+    frame_->vars[i].type = SlotInvalid;
+  }
+  // Jump to start of function — no returnStack push means this is a true tail call.
+  // Non-tail self-recursive calls in the same chain keep their returnStack entries.
+  frame_->pc = 0;
+  AnchorIP();
+}
+
 void VM::InstCallDirectLocalConstSub(ssize_t offset) {
   const auto packed = static_cast<uint64_t>(offset);
   const auto codeIndex = static_cast<size_t>(packed >> 32);

@@ -78,6 +78,14 @@ class CompareLocalLocalFusionPass : public CodePass {
   PassResult RunOnCode(PassContext *context, size_t codeIndex, compiler::Code *code) override;
 };
 
+class TailCallOptimizationPass : public CodePass {
+ public:
+  const char *Name() const override { return "TailCallOptimizationPass"; }
+
+ protected:
+  PassResult RunOnCode(PassContext *context, size_t codeIndex, compiler::Code *code) override;
+};
+
 }  // namespace pass
 }  // namespace lang
 

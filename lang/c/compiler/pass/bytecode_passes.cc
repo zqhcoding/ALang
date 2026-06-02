@@ -434,5 +434,45 @@ PassResult CompareLocalLocalFusionPass::RunOnCode(PassContext *context, size_t c
   return {.changed = changed, .preservedAnalyses = changed ? PreservedAnalyses::None() : PreservedAnalyses::All()};
 }
 
+PassResult TailCallOptimizationPass::RunOnCode(PassContext *context, size_t codeIndex, Code *code) {
+  (void)context;
+  bool changed = false;
+  auto &insts = code->insts;
+  std::vector<size_t> boundaryMap(insts.size() + 1, 0);
+  std::vector<InstCall> rewritten;
+  rewritten.reserve(insts.size());
+  for (size_t i = 0; i < insts.size();) {
+    const auto newStart = rewritten.size();
+    if (i + 1 < insts.size() && insts[i].inst == Inst_CallDirect &&
+        insts[i + 1].inst == Inst_ReturnVal) {
+      const auto packed = static_cast<uint64_t>(insts[i].offset);
+      const auto targetCodeIndex = static_cast<size_t>(packed >> 32);
+      if (targetCodeIndex == codeIndex) {
+        const auto argc = static_cast<size_t>(packed & 0xFFFFFFFFULL);
+        InstCall tailCall;
+        tailCall.inst = Inst_TailCallSelf;
+        tailCall.offset = static_cast<ssize_t>(argc);
+        tailCall.lineno = insts[i].lineno;
+        tailCall.colStart = insts[i].colStart;
+        tailCall.colLen = insts[i].colLen;
+        rewritten.emplace_back(tailCall);
+        MarkConsumedBoundaries(&boundaryMap, i, 2, newStart, rewritten.size());
+        i += 2;
+        changed = true;
+        continue;
+      }
+    }
+    rewritten.emplace_back(insts[i]);
+    MarkConsumedBoundaries(&boundaryMap, i, 1, newStart, rewritten.size());
+    ++i;
+  }
+  boundaryMap[insts.size()] = rewritten.size();
+  if (changed) {
+    RemapInstructionTargets(&rewritten, boundaryMap);
+    insts.swap(rewritten);
+  }
+  return {.changed = changed, .preservedAnalyses = changed ? PreservedAnalyses::None() : PreservedAnalyses::All()};
+}
+
 }  // namespace pass
 }  // namespace lang
