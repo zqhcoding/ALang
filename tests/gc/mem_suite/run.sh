@@ -53,8 +53,14 @@ if n < 3:
     json.dump(d, open('$json', 'w'))
     sys.exit(0)
 
+# Strip trailing zero-sample(s) left after process exit
+# (/proc/pid no longer readable → VmRSS=0 recorded by monitor)
 xs = list(range(n))
 ys = [s['VmRSS_kB'] for s in samples]
+while ys and ys[-1] == 0:
+    ys.pop()
+    xs.pop()
+n = len(ys)
 
 # Find local peaks (sawtooth tops) for sawtooth-aware slope
 peaks_xs = []
