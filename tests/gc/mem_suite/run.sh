@@ -214,7 +214,7 @@ if [ $failed -gt 0 ]; then
   echo "Failed tests:"
   for entry in "${TESTS[@]}"; do
     IFS=':' read -r name src env_vars <<< "$entry"
-    local json_out="$RESULTS_DIR/${name}.json"
+    json_out="$RESULTS_DIR/${name}.json"
     verdict=$(python3 -c "import json; d=json.load(open('$json_out')); print(d['verdict'])")
     if [ "$verdict" != "PASS" ]; then
       msg=$(python3 -c "import json; d=json.load(open('$json_out')); print(d['verdict_msg'])")

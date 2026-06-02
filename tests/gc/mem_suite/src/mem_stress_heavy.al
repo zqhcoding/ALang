@@ -35,7 +35,7 @@ function make_dataset(size) {
 }
 
 i = 0
-while i < 100 {
+while i < 500 {
   # Mix 1: chain of objects (RC-released when chain goes out of scope)
   head = build_chain(200)
 
