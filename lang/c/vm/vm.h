@@ -942,7 +942,7 @@ class VM {
       throw RuntimeError("error: stack is empty for unary minus", GetCurrentLineno(), GetCurrentColStart(),          \
                          GetCurrentColLen());                                                                        \
     }                                                                                                                \
-    Slot val = std::move(CurrentStack().back());                                                              \
+    Slot val = std::move(CurrentStack().back());                                                                     \
     CurrentStack().pop_back();                                                                                       \
     Slot result;                                                                                                     \
     if (val.type == SlotInt) {                                                                                       \
@@ -966,7 +966,7 @@ class VM {
       throw RuntimeError("error: stack is empty for unary not", GetCurrentLineno(), GetCurrentColStart(), \
                          GetCurrentColLen());                                                             \
     }                                                                                                     \
-    Slot val = std::move(CurrentStack().back());                                                   \
+    Slot val = std::move(CurrentStack().back());                                                          \
     CurrentStack().pop_back();                                                                            \
     Slot result;                                                                                          \
     result.type = SlotBool;                                                                               \

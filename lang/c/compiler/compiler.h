@@ -177,9 +177,7 @@ class Compiler {
   // When true, module-level code uses LoadName/StoreName (dict-based resolution)
   // instead of LoadLocal/StoreLocal (index-based), for eval/exec with namespace support.
   void setUseDictAccess(bool v) { useDictAccess_ = v; }
-  bool UseDictAccess() {
-    return useDictAccess_ && CurrentCode().type == CodeModule;
-  }
+  bool UseDictAccess() { return useDictAccess_ && CurrentCode().type == CodeModule; }
   InstType LoadInst() { return UseDictAccess() ? Inst_LoadName : Inst_LoadLocal; }
   InstType StoreInst() { return UseDictAccess() ? Inst_StoreName : Inst_StoreLocal; }
 

@@ -351,7 +351,7 @@ void GraphExecutor::RunGraph(bool isDynamic) {
   }
 #else
   std::unordered_map<DATensor *, size_t> waitingCount;
-  std::unordered_map<DATensor *, std::vector<DATensor *> > nextNodes;
+  std::unordered_map<DATensor *, std::vector<DATensor *>> nextNodes;
   std::queue<DATensor *> readyQueue;
 
   // Initialize execution DAG.

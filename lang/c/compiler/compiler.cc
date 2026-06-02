@@ -557,8 +557,7 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
                        .lineno = lineno,
                        .colStart = target->columnStart,
                        .colLen = targetColLen};
-      LOG_OUT << "name: " << targetName << ", local store index: " << call.offset
-              << (UseDictAccess() ? " (dict)" : "");
+      LOG_OUT << "name: " << targetName << ", local store index: " << call.offset << (UseDictAccess() ? " (dict)" : "");
       AddInstruction(call);
       return true;
     }
@@ -586,10 +585,10 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
           // Store attribute: this.attr = value
           ssize_t attrIndex = AddSymbol(targetName);
           InstCall storeAttr = {.inst = Inst_StoreAttr,
-                               .offset = attrIndex,
-                               .lineno = lineno,
-                               .colStart = target->columnStart,
-                               .colLen = targetColLen};
+                                .offset = attrIndex,
+                                .lineno = lineno,
+                                .colStart = target->columnStart,
+                                .colLen = targetColLen};
           AddInstruction(storeAttr);
           LOG_OUT << "class attr assign via this." << targetName << " (depth " << depth << ")";
           return true;
@@ -1320,15 +1319,15 @@ bool Compiler::CompileFunction(StmtConstPtr stmt) {
     // function is actually the return value. Reorder: DefineFunc before ReturnVal,
     // patch ReturnVal to offset=0, and skip Store.
     auto &insts = CurrentCode().insts;
-    bool isReturnValue = insts.size() >= 2 && insts[insts.size() - 2].inst == Inst_ReturnVal &&
-                         insts[insts.size() - 2].offset != 0;
+    bool isReturnValue =
+      insts.size() >= 2 && insts[insts.size() - 2].inst == Inst_ReturnVal && insts[insts.size() - 2].offset != 0;
     if (isReturnValue) {
       // Swap: DefineFunc (inst[-1]) must come BEFORE ReturnVal (inst[-2])
-      auto defineInst = insts.back();  // DefineFunc
+      auto defineInst = insts.back();             // DefineFunc
       auto returnInst = insts[insts.size() - 2];  // ReturnVal -1
-      returnInst.offset = 0;  // Patch: void return → value return
-      insts[insts.size() - 2] = defineInst;  // DefineFunc moves to inst[-2]
-      insts.back() = returnInst;              // ReturnVal(0) moves to inst[-1]
+      returnInst.offset = 0;                      // Patch: void return → value return
+      insts[insts.size() - 2] = defineInst;       // DefineFunc moves to inst[-2]
+      insts.back() = returnInst;                  // ReturnVal(0) moves to inst[-1]
       // No Store needed — the function value stays on stack for ReturnVal.
     } else {
       // Store the function with name.
@@ -2899,8 +2898,7 @@ bool Compiler::CompileExtern(StmtConstPtr stmt) {
   for (size_t i = 0; i < stmt->stmt.Extern.len; ++i) {
     ExprConstPtr nameExpr = stmt->stmt.Extern.names[i];
     if (nameExpr->type != ExprType_Name || nameExpr->expr.Name.identifier == nullptr) {
-      ReportError(parser_->filename(), stmt->lineStart, stmt->columnStart,
-                  "error: 'extern' requires a variable name.");
+      ReportError(parser_->filename(), stmt->lineStart, stmt->columnStart, "error: 'extern' requires a variable name.");
       exit(EXIT_FAILURE);
     }
     const std::string &name = *nameExpr->expr.Name.identifier;
@@ -4063,7 +4061,8 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
           AddInstruction(loadAttr);
           LOG_OUT << "Load nested class alias: " << funcName << " via this." << funcName;
         } else {
-          InstType loadInst = loadFromScopeChain ? Inst_LoadUpvalue : (globalIndex != -1 ? Inst_LoadGlobal : Inst_LoadLocal);
+          InstType loadInst =
+            loadFromScopeChain ? Inst_LoadUpvalue : (globalIndex != -1 ? Inst_LoadGlobal : Inst_LoadLocal);
           ssize_t loadOffset = loadFromScopeChain ? scopeChainUpvalIndex : classSymbolIndex;
           InstCall loadClass = {.inst = loadInst,
                                 .offset = loadOffset,
@@ -4101,7 +4100,8 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
         AddInstruction(loadAttr);
         LOG_OUT << "Load nested class: " << funcName << " via this." << funcName;
       } else {
-        InstType loadInst = loadFromScopeChain ? Inst_LoadUpvalue : (globalIndex != -1 ? Inst_LoadGlobal : Inst_LoadLocal);
+        InstType loadInst =
+          loadFromScopeChain ? Inst_LoadUpvalue : (globalIndex != -1 ? Inst_LoadGlobal : Inst_LoadLocal);
         ssize_t loadOffset = loadFromScopeChain ? scopeChainUpvalIndex : classSymbolIndex;
         InstCall loadClass = {.inst = loadInst,
                               .offset = loadOffset,
@@ -4604,8 +4604,7 @@ bool Compiler::CompileName(ExprConstPtr expr) {
                      .lineno = lineno,
                      .colStart = expr->columnStart,
                      .colLen = nameColLen};
-    LOG_OUT << "name: " << name << ", local index: " << load.offset
-            << (UseDictAccess() ? " (dict)" : "");
+    LOG_OUT << "name: " << name << ", local index: " << load.offset << (UseDictAccess() ? " (dict)" : "");
     AddInstruction(load);
     return true;
   }
@@ -4668,11 +4667,8 @@ bool Compiler::CompileName(ExprConstPtr expr) {
     // frame's symbol pool (via ImportSymbols) at the same index, so
     // Inst_LoadName resolves the name string correctly.
     Inst loadInst = UseDictAccess() ? Inst_LoadName : Inst_LoadGlobal;
-    InstCall load = {.inst = loadInst,
-                     .offset = globalIndex,
-                     .lineno = lineno,
-                     .colStart = expr->columnStart,
-                     .colLen = nameColLen};
+    InstCall load = {
+      .inst = loadInst, .offset = globalIndex, .lineno = lineno, .colStart = expr->columnStart, .colLen = nameColLen};
     LOG_OUT << "name: " << name << ", global index: " << load.offset;
     AddInstruction(load);
     return true;

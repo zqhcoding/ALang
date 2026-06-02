@@ -34,9 +34,7 @@ void PreservedAnalyses::Preserve(const std::string &name) {
   preserved_.insert(name);
 }
 
-bool PreservedAnalyses::Preserves(const std::string &name) const {
-  return preservesAll_ || preserved_.count(name) > 0;
-}
+bool PreservedAnalyses::Preserves(const std::string &name) const { return preservesAll_ || preserved_.count(name) > 0; }
 
 PassResult AnalysisPass::Run(PassContext *context) { return RunAnalysis(context); }
 

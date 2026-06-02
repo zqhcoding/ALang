@@ -194,8 +194,8 @@ PassResult CompareJumpFusionPass::RunOnCode(PassContext *context, size_t codeInd
         insts[i + 1].offset <= 0xFFFF && insts[i + 3].offset <= 0xFFFFFF) {
       auto fused = insts[i + 3];
       fused.inst = Inst_CompareLocalConstJumpFalse;
-      fused.offset = (insts[i + 2].offset << 56) | (insts[i].offset << 40) | (insts[i + 1].offset << 24) |
-                     insts[i + 3].offset;
+      fused.offset =
+        (insts[i + 2].offset << 56) | (insts[i].offset << 40) | (insts[i + 1].offset << 24) | insts[i + 3].offset;
       rewritten.emplace_back(fused);
       MarkConsumedBoundaries(&boundaryMap, i, 4, newStart, rewritten.size());
       i += 4;

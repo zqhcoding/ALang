@@ -111,13 +111,13 @@ std::string BytecodeCache::GetCachePath(const std::string &moduleName, const std
 
 bool BytecodeCache::IsValid(const std::string &cachePath, const std::string &sourceFile) {
   // Check cache file exists
-  struct stat cacheStat{};
+  struct stat cacheStat;
   if (stat(cachePath.c_str(), &cacheStat) != 0) {
     return false;
   }
 
   // Check source file exists
-  struct stat sourceStat{};
+  struct stat sourceStat;
   if (stat(sourceFile.c_str(), &sourceStat) != 0) {
     return false;
   }
@@ -177,7 +177,7 @@ bool BytecodeCache::Save(const std::string &cachePath, const std::vector<Code> &
   }
 
   // Get source file metadata
-  struct stat sourceStat{};
+  struct stat sourceStat;
   if (stat(sourceFile.c_str(), &sourceStat) != 0) {
     LOG_ERROR << "Failed to stat source file: " << sourceFile;
     return false;
