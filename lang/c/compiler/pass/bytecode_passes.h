@@ -86,6 +86,14 @@ class TailCallOptimizationPass : public CodePass {
   PassResult RunOnCode(PassContext *context, size_t codeIndex, compiler::Code *code) override;
 };
 
+class StoreLocalFastPass : public CodePass {
+ public:
+  const char *Name() const override { return "StoreLocalFastPass"; }
+
+ protected:
+  PassResult RunOnCode(PassContext *context, size_t codeIndex, compiler::Code *code) override;
+};
+
 }  // namespace pass
 }  // namespace lang
 

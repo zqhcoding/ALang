@@ -474,5 +474,22 @@ PassResult TailCallOptimizationPass::RunOnCode(PassContext *context, size_t code
   return {.changed = changed, .preservedAnalyses = changed ? PreservedAnalyses::None() : PreservedAnalyses::All()};
 }
 
+PassResult StoreLocalFastPass::RunOnCode(PassContext *context, size_t codeIndex, Code *code) {
+  (void)context;
+  (void)codeIndex;
+  if (code->type != CodeFunction) {
+    return {.changed = false, .preservedAnalyses = PreservedAnalyses::All()};
+  }
+  bool changed = false;
+  auto &insts = code->insts;
+  for (auto &inst : insts) {
+    if (inst.inst == Inst_StoreLocal) {
+      inst.inst = Inst_StoreLocalFast;
+      changed = true;
+    }
+  }
+  return {.changed = changed, .preservedAnalyses = changed ? PreservedAnalyses::None() : PreservedAnalyses::All()};
+}
+
 }  // namespace pass
 }  // namespace lang

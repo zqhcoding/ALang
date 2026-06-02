@@ -417,6 +417,11 @@ void VM::InstStoreLocal(ssize_t offset) {
   CurrentStack().pop_back();
 }
 
+void VM::InstStoreLocalFast(ssize_t offset) {
+  LocalVars()[offset] = std::move(CurrentStack().back());
+  CurrentStack().pop_back();
+}
+
 // Increment local by constant (fused: LoadLocal + LoadConst + BinaryAdd + StoreLocal)
 // Offset packed: (localIndex << 16) | constIndex
 // Effect: vars[localIndex] += consts[constIndex]
