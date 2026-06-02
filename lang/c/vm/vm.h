@@ -603,7 +603,10 @@ class VM {
     GcCollector::instance().SetVM(this);
     // GraphExecutor is lazily initialized when graph mode is actually needed
   }
-  virtual ~VM() = default;
+  virtual ~VM() {
+    stringPool_.Clear();
+    GcCollector::instance().SetVM(nullptr);
+  }
 
   Result Run(const std::vector<Argument> &args = std::vector<Argument>());
 
