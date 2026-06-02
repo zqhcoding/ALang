@@ -17,10 +17,9 @@
 #ifndef __GC_GC_H__
 #define __GC_GC_H__
 
-#include <algorithm>
 #include <cstdlib>
+#include <malloc.h>
 #include <cstring>
-#include <memory>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -29,11 +28,11 @@ namespace lang {
 namespace vm {
 
 class GcCollector;
-class VM;          // Forward declaration (defined in vm.h)
+class VM;  // Forward declaration (defined in vm.h)
 
 // ========== Forward declarations of types that embed GcHeader ==========
 
-struct Slot;       // Forward declaration (defined in vm.h)
+struct Slot;  // Forward declaration (defined in vm.h)
 class Object;
 struct Array;
 struct Dict;
@@ -73,82 +72,33 @@ inline void GcUnref(GcHeader *h);
 
 class GcAllocator {
  public:
-  static constexpr size_t kSlabSize = 64 * 1024;
-  static constexpr size_t kMaxSmall = 256;
-
-  struct Slab {
-    char *memory;
-    size_t used;
-    std::vector<size_t> freeList;
-
-    Slab() : memory(new char[kSlabSize]), used(0) {}
-    ~Slab() { delete[] memory; }
-    Slab(const Slab &) = delete;
-    Slab &operator=(const Slab &) = delete;
-
-    void *Alloc(size_t size) {
-      size = (size + 7) & ~7;
-      if (!freeList.empty()) {
-        auto idx = freeList.back();
-        freeList.pop_back();
-        return memory + idx;
-      }
-      if (used + size > kSlabSize) {
-        return nullptr;
-      }
-      auto *ptr = memory + used;
-      used += size;
-      return ptr;
-    }
-
-    void Free(void *ptr) {
-      auto idx = static_cast<char *>(ptr) - memory;
-      if (idx >= 0 && static_cast<size_t>(idx) < used) {
-        freeList.push_back(idx);
-      }
-    }
-
-    bool Contains(void *ptr) const {
-      return ptr >= memory && ptr < memory + kSlabSize;
-    }
-  };
+  static constexpr int kTrimInterval = 1000;
 
   void *Alloc(size_t size) {
-    if (size <= kMaxSmall) {
-      for (auto &slab : slabs_) {
-        if (auto *p = slab->Alloc(size)) {
-          return p;
-        }
-      }
-      slabs_.push_back(std::make_unique<Slab>());
-      return slabs_.back()->Alloc(size);
-    }
     auto *p = std::malloc(size);
-    if (p != nullptr) {
-      largeObjects_.push_back(p);
+    if (p == nullptr) {
+      throw std::bad_alloc();
     }
+    MaybeTrim();
     return p;
   }
 
-  void Free(void *ptr, size_t size) {
-    if (size <= kMaxSmall) {
-      for (auto &slab : slabs_) {
-        if (slab->Contains(ptr)) {
-          slab->Free(ptr);
-          return;
-        }
-      }
-    }
-    auto it = std::find(largeObjects_.begin(), largeObjects_.end(), ptr);
-    if (it != largeObjects_.end()) {
-      std::free(*it);
-      largeObjects_.erase(it);
-    }
+  void Free(void *ptr, size_t /*size*/) {
+    std::free(ptr);
+    MaybeTrim();
   }
 
+  void Trim() { ::malloc_trim(0); }
+
  private:
-  std::vector<std::unique_ptr<Slab>> slabs_;
-  std::vector<void *> largeObjects_;
+  int opCount_{0};
+
+  void MaybeTrim() {
+    if (++opCount_ >= kTrimInterval) {
+      opCount_ = 0;
+      ::malloc_trim(0);
+    }
+  }
 };
 
 // ========== GcString ==========
@@ -180,20 +130,20 @@ class GcCollector {
     sentinel_.next = obj;
   }
 
-  // Declared here, defined in vm.cc (needs full type definitions)
+  // Declared here, defined in gc.cc (needs full type definitions)
   void FreeObject(GcHeader *obj);
   void Collect();
-  void MarkPhase();
   void SweepPhase();
-  void TraceSlot_(const Slot &slot);
+  void TraceSlot(const Slot &slot);
   void TraceObject(GcHeader *obj);
   void ClearChildSlots(GcHeader *obj);
 
-  void OnAlloc();  // Defined in vm.cc (needs full VM type)
+  void OnAlloc();  // Defined in gc.cc (needs full VM type)
 
   void SetVM(VM *vm) { vm_ = vm; }
   void SetThreshold(int threshold) { gcThreshold_ = threshold; }
   int threshold() const { return gcThreshold_; }
+  int allocCount() const { return allocCount_; }
 
   GcAllocator &allocator() { return allocator_; }
 
@@ -232,39 +182,45 @@ inline void GcUnref(GcHeader *h) {
 
 // ========== GcTypeFor primary template ==========
 
-template<typename T> struct GcTypeFor;
+template <typename T>
+struct GcTypeFor;
 
 // ========== GcNew template ==========
 
-template<typename T, typename... Args>
-T *GcNew(Args&&... args) {
+template <typename T, typename... Args>
+T *GcNew(Args &&...args) {
   auto &gc = GcCollector::instance();
   auto *mem = gc.allocator().Alloc(sizeof(T));
   auto *obj = ::new (mem) T(std::forward<Args>(args)...);
   auto *header = reinterpret_cast<GcHeader *>(obj);
-  header->refcount = 1;
+  header->refcount = 0;
   header->type = GcTypeFor<T>::value;
-  header->marked = false;
-  gc.RegisterObject(header);
+  header->marked = true;
   gc.OnAlloc();
+  gc.RegisterObject(header);
   return obj;
 }
 
 // ========== GcTypeFor specializations ==========
 
-template<> struct GcTypeFor<class lang::vm::Object> {
+template <>
+struct GcTypeFor<class lang::vm::Object> {
   static constexpr GcType value = GcType_Object;
 };
-template<> struct GcTypeFor<struct lang::vm::Array> {
+template <>
+struct GcTypeFor<struct lang::vm::Array> {
   static constexpr GcType value = GcType_Array;
 };
-template<> struct GcTypeFor<struct lang::vm::Dict> {
+template <>
+struct GcTypeFor<struct lang::vm::Dict> {
   static constexpr GcType value = GcType_Dict;
 };
-template<> struct GcTypeFor<struct lang::vm::Set> {
+template <>
+struct GcTypeFor<struct lang::vm::Set> {
   static constexpr GcType value = GcType_Set;
 };
-template<> struct GcTypeFor<struct lang::vm::GcString> {
+template <>
+struct GcTypeFor<struct lang::vm::GcString> {
   static constexpr GcType value = GcType_String;
 };
 
@@ -283,13 +239,9 @@ class GcStringPool {
     return gs;
   }
 
-  GcString *Intern(const char *str) {
-    return Intern(std::string(str));
-  }
+  GcString *Intern(const char *str) { return Intern(std::string(str)); }
 
-  GcString *StoreUnique(std::string &&str) {
-    return GcNew<GcString>(std::move(str));
-  }
+  GcString *StoreUnique(std::string &&str) { return GcNew<GcString>(std::move(str)); }
 
   void GcTraceAll() {
     for (auto &[_, gs] : interned_) {

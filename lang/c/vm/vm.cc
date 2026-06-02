@@ -189,7 +189,8 @@ void VM::InstLoadConst(ssize_t offset) {
   if (offset == -1) {
     // Placeholder for non-literal default (will be filled by class bytecode execution)
     LOG_OUT << "offset: -1 (placeholder for class init)";
-    Slot placeholder; placeholder.type = SlotVoid;
+    Slot placeholder;
+    placeholder.type = SlotVoid;
     CurrentStack().emplace_back(std::move(placeholder));
     return;
   }
@@ -323,9 +324,8 @@ void VM::InstStoreName(ssize_t offset) {
     // StoreUpvalue for outer scope variables. If the slot is in a parent frame,
     // redirect the store to the current frame's names dict so eval/exec with
     // custom namespace dicts properly capture the variable.
-    bool isCurrentFrame = !frame_->vars.empty() &&
-                          slot >= &frame_->vars[0] &&
-                          slot < &frame_->vars[0] + frame_->vars.size();
+    bool isCurrentFrame =
+      !frame_->vars.empty() && slot >= &frame_->vars[0] && slot < &frame_->vars[0] + frame_->vars.size();
     if (!isCurrentFrame) {
       LOG_OUT << "slot in parent frame, redirecting to names dict.";
       names()[name] = std::move(CurrentStack().back());
@@ -568,10 +568,10 @@ void VM::InstTypeCheck(ssize_t offset) {
   // offset = constant pool index for expected type name string
   if (CurrentStack().empty()) {
     Slot s;
-  s.type = SlotBool;
-  s.value.bool_ = false;
-  CurrentStack().emplace_back(std::move(s));
-  return;
+    s.type = SlotBool;
+    s.value.bool_ = false;
+    CurrentStack().emplace_back(std::move(s));
+    return;
   }
   auto val = CurrentStack().back();
   CurrentStack().pop_back();
@@ -585,7 +585,9 @@ void VM::InstTypeCheck(ssize_t offset) {
   }
 
   bool match = (actualType == expectedType);
-  Slot s_bool; s_bool.type = SlotBool; s_bool.value.bool_ = match;
+  Slot s_bool;
+  s_bool.type = SlotBool;
+  s_bool.value.bool_ = match;
   CurrentStack().emplace_back(std::move(s_bool));
   LOG_OUT << "TypeCheck: actual=" << actualType << ", expected=" << expectedType << ", match=" << match;
 }
@@ -635,7 +637,6 @@ void VM::InstLoadGlobal(ssize_t offset) {
 
 // Store a slot by offset for latish load.
 void VM::InstStoreGlobal(ssize_t offset) {
-
   if (frame_->moduleObject != nullptr) {
     const auto &moduleCode = codes_[frame_->moduleObject->classCodeIndex];
     if (offset >= 0 && offset < static_cast<ssize_t>(moduleCode.symbols.size())) {
@@ -681,7 +682,8 @@ void VM::InstStoreGlobal(ssize_t offset) {
 void VM::InstLoadIntrin(ssize_t offset) {
   const auto &name = GlobalSyms()[offset];
   LOG_OUT << "offset: " << offset << "/" << GlobalVars().size() << ", name: " << name;
-  Slot intrinSlot; intrinSlot.type = SlotIntrinsic;
+  Slot intrinSlot;
+  intrinSlot.type = SlotIntrinsic;
   switch (offset) {
     case intrinsic::IntrinsicType_bool: {
       break;
@@ -754,7 +756,8 @@ void VM::InstLoadIntrin(ssize_t offset) {
 void VM::InstLoadOps(ssize_t offset) {
   const auto &name = ops::ToStr((ops::Op)offset);
   LOG_OUT << "offset: " << offset << ", name: " << name;
-  Slot opsSlot; opsSlot.type = SlotOps;
+  Slot opsSlot;
+  opsSlot.type = SlotOps;
   opsSlot.value.op = (ops::Op)offset;
   CurrentStack().emplace_back(std::move(opsSlot));
 }
@@ -773,9 +776,9 @@ void VM::InstPopTop(ssize_t offset) {
 
 // Custom InstBinaryAdd: extends the BINARY_OP macro pattern with array support
 void VM::InstBinaryAdd(ssize_t offset) {
-  const auto &rhs = std::move(CurrentStack().back());
+  Slot rhs = std::move(CurrentStack().back());
   CurrentStack().pop_back();
-  const auto &lhs = std::move(CurrentStack().back());
+  Slot lhs = std::move(CurrentStack().back());
   CurrentStack().pop_back();
   if (lhs.type == SlotInt && rhs.type == SlotInt) {
     auto lhsVal = lhs.value.int_;
@@ -856,9 +859,9 @@ BINARY_OP(Div, /)  // VM::InstBinaryDiv
 
 // Modulo operation - special handling for float types (requires fmod)
 void VM::InstBinaryMod(ssize_t offset) {
-  const auto &rhs = std::move(CurrentStack().back());
+  Slot rhs = std::move(CurrentStack().back());
   CurrentStack().pop_back();
-  const auto &lhs = std::move(CurrentStack().back());
+  Slot lhs = std::move(CurrentStack().back());
   CurrentStack().pop_back();
 
   Slot slot;
@@ -1090,7 +1093,7 @@ void VM::InstUnaryTilde(ssize_t offset) {
     throw RuntimeError("error: stack is empty for unary tilde.", GetCurrentLineno(), GetCurrentColStart(),
                        GetCurrentColLen());
   }
-  const auto &val = std::move(CurrentStack().back());
+  Slot val = std::move(CurrentStack().back());
   CurrentStack().pop_back();
   if (val.type == SlotObject) {
     Object *srcObj = static_cast<Object *>(val.value.addr);
@@ -1473,7 +1476,8 @@ void VM::InstCallIntrin(ssize_t offset) {
   const auto argsSize = static_cast<size_t>(offset);
   const auto &intrinsicSlot = *(CurrentStack().crbegin() + argsSize);
 
-  Slot resultSlot; resultSlot.type = SlotVoid;
+  Slot resultSlot;
+  resultSlot.type = SlotVoid;
   switch (intrinsicSlot.value.intr) {
     case intrinsic::IntrinsicType_bool: {
       break;
@@ -1612,16 +1616,18 @@ void VM::InstCallIntrin(ssize_t offset) {
     case intrinsic::IntrinsicType_eval:
     case intrinsic::IntrinsicType_exec: {
       if (argsSize < 1) {
-        throw RuntimeError("error: " + std::string(intrinsicSlot.value.intr == intrinsic::IntrinsicType_eval ? "eval" : "exec") +
-                           "() requires at least 1 argument",
-                           GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+        throw RuntimeError(
+          "error: " + std::string(intrinsicSlot.value.intr == intrinsic::IntrinsicType_eval ? "eval" : "exec") +
+            "() requires at least 1 argument",
+          GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
       }
       const size_t stackSize = CurrentStack().size();
       const auto &codeSlot = CurrentStack()[stackSize - argsSize];
       if (codeSlot.type != SlotString) {
-        throw RuntimeError("error: " + std::string(intrinsicSlot.value.intr == intrinsic::IntrinsicType_eval ? "eval" : "exec") +
-                           "() requires a string as first argument",
-                           GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+        throw RuntimeError(
+          "error: " + std::string(intrinsicSlot.value.intr == intrinsic::IntrinsicType_eval ? "eval" : "exec") +
+            "() requires a string as first argument",
+          GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
       }
       Object *globalDict = nullptr;
       Object *localDict = nullptr;
@@ -1651,8 +1657,8 @@ void VM::InstCallIntrin(ssize_t offset) {
                 localDict = obj;
               }
             } else if (localSlot.type != SlotVoid) {
-              throw RuntimeError("error: third argument must be a dict or void", GetCurrentLineno(), GetCurrentColStart(),
-                                 GetCurrentColLen());
+              throw RuntimeError("error: third argument must be a dict or void", GetCurrentLineno(),
+                                 GetCurrentColStart(), GetCurrentColLen());
             }
           }
         }
@@ -1781,7 +1787,8 @@ void VM::InstCallOps(ssize_t offset) {
   // Call an op.
   LOG_OUT << "Call ops." << ops::ToStr(opsNameSlot.value.op);
   auto tensor = graphExecutor().AddTensor(opsNameSlot.value.op, inputs);
-  Slot tensorSlot; tensorSlot.type = SlotTensor;
+  Slot tensorSlot;
+  tensorSlot.type = SlotTensor;
   tensorSlot.ext.tensor_ = tensor;
   CurrentStack().emplace_back(std::move(tensorSlot));
 }
@@ -1807,7 +1814,8 @@ void VM::InstReturnVal(ssize_t offset) {
   if (!frame_->returnStack.empty()) {
     if (offset != 0) {
       // Implicit void return — push void slot for InstPopTop
-      Slot voidSlot; voidSlot.type = SlotVoid;
+      Slot voidSlot;
+      voidSlot.type = SlotVoid;
       CurrentStack().emplace_back(std::move(voidSlot));
     }
     // Decode returnStack entry: bit 63 = saved flag, lower bits = PC
@@ -1868,7 +1876,8 @@ void VM::InstReturnVal(ssize_t offset) {
       }
     }
     // Set a void slot for later pop top instruction.
-    Slot voidSlot; voidSlot.type = SlotVoid;
+    Slot voidSlot;
+    voidSlot.type = SlotVoid;
     auto &prevFrame = frameStack_[frameDepth_ - 2];
     prevFrame.slots.emplace_back(std::move(voidSlot));
   }
@@ -1895,7 +1904,8 @@ void VM::InstReturnVal(ssize_t offset) {
 void VM::InstDefineFunc(ssize_t offset) {
   const auto &func = codes()[offset];
   LOG_OUT << "offset: " << offset << ", function: " << func.name;
-  Slot funcSlot; funcSlot.type = SlotFunction;
+  Slot funcSlot;
+  funcSlot.type = SlotFunction;
   funcSlot.value.offset = offset;
   funcSlot.ext.funcExt_.module_ = frame_->moduleObject;
   funcSlot.ext.funcExt_.upvalues_ = nullptr;
@@ -1942,8 +1952,8 @@ void VM::InstDefineFunc(ssize_t offset) {
       }
 
       if (!resolved) {
-        throw RuntimeError("error: free variable '" + freeVarName + "' not found", GetCurrentLineno(), GetCurrentColStart(),
-                           GetCurrentColLen());
+        throw RuntimeError("error: free variable '" + freeVarName + "' not found", GetCurrentLineno(),
+                           GetCurrentColStart(), GetCurrentColLen());
       }
     }
     funcSlot.ext.funcExt_.upvalues_ = upvaluePtrs;
@@ -1956,7 +1966,8 @@ void VM::InstDefineFunc(ssize_t offset) {
 void VM::InstDefineGraph(ssize_t offset) {
   const auto &graph = codes()[offset];
   LOG_OUT << "offset: " << offset << ", graph: " << graph.name;
-  Slot graphSlot; graphSlot.type = SlotGraph;
+  Slot graphSlot;
+  graphSlot.type = SlotGraph;
   graphSlot.value.offset = offset;
   graphSlot.ext.funcExt_.module_ = frame_->moduleObject;
   CurrentStack().emplace_back(std::move(graphSlot));
@@ -1965,7 +1976,8 @@ void VM::InstDefineGraph(ssize_t offset) {
 void VM::InstDefineModule(ssize_t offset) {
   const auto &module = codes()[offset];
   LOG_OUT << "offset: " << offset << ", module: " << module.name;
-  Slot moduleSlot; moduleSlot.type = SlotModule;
+  Slot moduleSlot;
+  moduleSlot.type = SlotModule;
   moduleSlot.value.offset = offset;
   moduleSlot.ext.funcExt_.module_ = nullptr;
   CurrentStack().emplace_back(std::move(moduleSlot));
@@ -1976,7 +1988,6 @@ void VM::InstDefineModule(ssize_t offset) {
 void VM::InstEnterBlock(ssize_t offset) {
   const auto &block = codes()[offset];
   LOG_OUT << "offset: " << offset << ", block: " << block.name;
-
 }
 
 namespace {
@@ -1990,9 +2001,9 @@ COMPARE_OP(<=)
 
 void VM::InstCompare(ssize_t offset) {
   LOG_OUT << "offset: " << offset;
-  const auto &rhs = std::move(CurrentStack().back());
+  Slot rhs = std::move(CurrentStack().back());
   CurrentStack().pop_back();
-  const auto &lhs = std::move(CurrentStack().back());
+  Slot lhs = std::move(CurrentStack().back());
   CurrentStack().pop_back();
 
   bool res;
@@ -2036,7 +2047,8 @@ void VM::InstCompare(ssize_t offset) {
                        GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 
-  Slot slot; slot.type = SlotBool;
+  Slot slot;
+  slot.type = SlotBool;
   slot.value.bool_ = res;
   LOG_OUT << "condition: " << res;
   CurrentStack().emplace_back(std::move(slot));
@@ -2049,9 +2061,9 @@ void VM::InstCompare(ssize_t offset) {
   void VM::InstName(ssize_t offset) {                                                                                 \
     ssize_t compareOp = offset >> 32;                                                                                 \
     ssize_t jumpTarget = offset & 0xFFFFFFFFLL;                                                                       \
-    const auto &rhs = std::move(CurrentStack().back());                                                               \
+    Slot rhs = std::move(CurrentStack().back());                                                                      \
     CurrentStack().pop_back();                                                                                        \
-    const auto &lhs = std::move(CurrentStack().back());                                                               \
+    Slot lhs = std::move(CurrentStack().back());                                                                      \
     CurrentStack().pop_back();                                                                                        \
     bool res;                                                                                                         \
     if (lhs.type == SlotInt && rhs.type == SlotInt) {                                                                 \
@@ -3847,6 +3859,9 @@ Slot VM::HandleArrayMethod(Object *arr, const std::string &method, const std::ve
     newObj->classCodeIndex = 0;
     Array *newData = GcNew<Array>();
     newObj->arrayData = newData;
+    // Temporarily root the container on the VM stack so GC can see it
+    // during CallFunctionAndReturn (user code may trigger GC).
+    CurrentStack().push_back(Slot::WrapObject(newObj));
 
     for (auto &elem : elements) {
       std::vector<Slot> callArgs = {elem};
@@ -3854,6 +3869,7 @@ Slot VM::HandleArrayMethod(Object *arr, const std::string &method, const std::ve
       newData->elements.emplace_back(std::move(mapped));
     }
 
+    CurrentStack().pop_back();
     Slot lenSlot;
     lenSlot.type = SlotInt;
     lenSlot.value.int_ = static_cast<ssize_t>(newData->elements.size());
@@ -3874,6 +3890,7 @@ Slot VM::HandleArrayMethod(Object *arr, const std::string &method, const std::ve
     newObj->classCodeIndex = 0;
     Array *newData = GcNew<Array>();
     newObj->arrayData = newData;
+    CurrentStack().push_back(Slot::WrapObject(newObj));
 
     for (auto &elem : elements) {
       std::vector<Slot> callArgs = {elem};
@@ -3883,6 +3900,7 @@ Slot VM::HandleArrayMethod(Object *arr, const std::string &method, const std::ve
       }
     }
 
+    CurrentStack().pop_back();
     Slot lenSlot;
     lenSlot.type = SlotInt;
     lenSlot.value.int_ = static_cast<ssize_t>(newData->elements.size());
@@ -4077,12 +4095,15 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const std:
     newObj->classCodeIndex = 0;
     Dict *newDict = GcNew<Dict>();
     newObj->dictData = newDict;
+    CurrentStack().push_back(Slot::WrapObject(newObj));
 
     for (auto &kv : entries) {
       std::vector<Slot> callArgs = {kv.first, kv.second};
       Slot mapped = CallFunctionAndReturn(funcCodeIndex, funcModule, funcUpvalues, callArgs);
       newDict->entries[kv.first] = std::move(mapped);
     }
+
+    CurrentStack().pop_back();
     result = Slot::WrapObject(newObj);
   } else if (method == "filter") {
     if (args.empty() || args[0].type != SlotFunction) {
@@ -4098,6 +4119,7 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const std:
     newObj->classCodeIndex = 0;
     Dict *newDict = GcNew<Dict>();
     newObj->dictData = newDict;
+    CurrentStack().push_back(Slot::WrapObject(newObj));
 
     for (auto &kv : entries) {
       std::vector<Slot> callArgs = {kv.first, kv.second};
@@ -4106,6 +4128,8 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const std:
         newDict->entries[kv.first] = kv.second;
       }
     }
+
+    CurrentStack().pop_back();
     result = Slot::WrapObject(newObj);
   } else if (method == "reduce") {
     if (args.empty() || args[0].type != SlotFunction) {
@@ -4344,12 +4368,15 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const std::v
     newObj->classCodeIndex = 0;
     Set *newSet = GcNew<Set>();
     newObj->setData = newSet;
+    CurrentStack().push_back(Slot::WrapObject(newObj));
 
     for (auto &m : members) {
       std::vector<Slot> callArgs = {m};
       Slot mapped = CallFunctionAndReturn(funcCodeIndex, funcModule, funcUpvalues, callArgs);
       newSet->members.insert(mapped);
     }
+
+    CurrentStack().pop_back();
     result = Slot::WrapObject(newObj);
   } else if (method == "filter") {
     if (args.empty() || args[0].type != SlotFunction) {
@@ -4365,6 +4392,7 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const std::v
     newObj->classCodeIndex = 0;
     Set *newSet = GcNew<Set>();
     newObj->setData = newSet;
+    CurrentStack().push_back(Slot::WrapObject(newObj));
 
     for (auto &m : members) {
       std::vector<Slot> callArgs = {m};
@@ -4373,6 +4401,8 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const std::v
         newSet->members.insert(m);
       }
     }
+
+    CurrentStack().pop_back();
     result = Slot::WrapObject(newObj);
   } else if (method == "join") {
     if (args.empty() || args[0].type != SlotString) {
@@ -4687,7 +4717,8 @@ Slot VM::EvalOrExec(const char *codeStr, Object *globalDict, Object *localDict, 
 
   // Step 5: Create a new eval frame with dict-based resolution
   size_t savedDepth = frameDepth_;
-  Slot result; result.type = SlotVoid;
+  Slot result;
+  result.type = SlotVoid;
   frame_ = PushFrame(baseIdx);
 
   // Pre-populate the new frame's names dict from custom namespace dicts
@@ -4763,12 +4794,12 @@ Slot VM::EvalOrExec(const char *codeStr, Object *globalDict, Object *localDict, 
     frame_ = &frameStack_[frameDepth_ - 1];
     AnchorIP();
     while (ip_ < ipEnd_) {
-    try {
-      ssize_t offset = ip_->offset;
-      int instType = ip_->inst;
-      ++ip_;
-      frame_->pc = ip_ - frame_->instsBase;
-      goto *dispatch_table[instType];
+      try {
+        ssize_t offset = ip_->offset;
+        int instType = ip_->inst;
+        ++ip_;
+        frame_->pc = ip_ - frame_->instsBase;
+        goto *dispatch_table[instType];
 
 #define INSTRUCTION(I)                           \
   do_##I : Inst##I(offset);                      \
@@ -4779,20 +4810,21 @@ Slot VM::EvalOrExec(const char *codeStr, Object *globalDict, Object *localDict, 
 #include "compiler/instruction.list"
 #undef INSTRUCTION
 
-    do_End:
-      break;
+      do_End:
+        break;
 
-    eval_done:
-      break;
-    } catch (Exception &ex) {
-      if (routeEvalException(ex)) continue;
-      throw;
-    }
+      eval_done:
+        break;
+      } catch (Exception &ex) {
+        if (routeEvalException(ex)) continue;
+        throw;
+      }
     }  // end while(ip_) GCC
 
     // Frame exhausted: capture last stack value, sync names, then pop
     if (frameDepth_ > savedDepth) {
-      Slot frameResult; frameResult.type = SlotVoid;
+      Slot frameResult;
+      frameResult.type = SlotVoid;
       if (!frame_->slots.empty()) {
         frameResult = std::move(frame_->slots.back());
         frame_->slots.pop_back();
@@ -4807,33 +4839,34 @@ Slot VM::EvalOrExec(const char *codeStr, Object *globalDict, Object *localDict, 
       PopFrame();
     }
   }
-#else   // !__GNUC__
+#else  // !__GNUC__
   while (frameDepth_ > savedDepth) {
     frame_ = &frameStack_[frameDepth_ - 1];
     AnchorIP();
     while (ip_ < ipEnd_) {
-    try {
-      ssize_t offset = ip_->offset;
-      int instType = ip_->inst;
-      ++ip_;
-      frame_->pc = ip_ - frame_->instsBase;
+      try {
+        ssize_t offset = ip_->offset;
+        int instType = ip_->inst;
+        ++ip_;
+        frame_->pc = ip_ - frame_->instsBase;
 
 #include "instruction_switch.inc"
 
-      if (frameDepth_ <= savedDepth) {
-        break;
+        if (frameDepth_ <= savedDepth) {
+          break;
+        }
+        frame_ = &frameStack_[frameDepth_ - 1];
+        AnchorIP();
+      } catch (Exception &ex) {
+        if (routeEvalException(ex)) continue;
+        throw;
       }
-      frame_ = &frameStack_[frameDepth_ - 1];
-      AnchorIP();
-    } catch (Exception &ex) {
-      if (routeEvalException(ex)) continue;
-      throw;
-    }
     }  // end while(ip_) generic
 
     // Frame exhausted: capture last stack value, sync names, then pop
     if (frameDepth_ > savedDepth) {
-      Slot frameResult; frameResult.type = SlotVoid;
+      Slot frameResult;
+      frameResult.type = SlotVoid;
       if (!frame_->slots.empty()) {
         frameResult = std::move(frame_->slots.back());
         frame_->slots.pop_back();
@@ -4860,9 +4893,7 @@ Slot VM::EvalOrExec(const char *codeStr, Object *globalDict, Object *localDict, 
   return result;
 }
 
-Slot VM::EvalString(const char *codeStr) {
-  return EvalOrExec(codeStr, nullptr, nullptr, true);
-}
+Slot VM::EvalString(const char *codeStr) { return EvalOrExec(codeStr, nullptr, nullptr, true); }
 
 void VM::ExecString(const char *codeStr, Object *globalDict, Object *localDict) {
   EvalOrExec(codeStr, globalDict, localDict, false);
@@ -5567,7 +5598,11 @@ Result VM::Run(const std::vector<Argument> &args) {
           // If frame stack is empty after ReturnVal, exit cleanly
           if (frameDepth_ == 0) {
             LOG_OUT << "Run finish";
-            { Slot resultVoid; resultVoid.type = SlotVoid; return resultVoid; }
+            {
+              Slot resultVoid;
+              resultVoid.type = SlotVoid;
+              return resultVoid;
+            }
           }
           // Module-level return: any return instruction that exhausted all instructions
           if (frameDepth_ == 1 && CurrentStack().size() == 1 && frame_->pc >= frame_->instsCount) {
@@ -5593,7 +5628,11 @@ Result VM::Run(const std::vector<Argument> &args) {
         CloseUpvaluesForFrame(frame_);
         PopFrame();
       }
-      { Slot resultVoid; resultVoid.type = SlotVoid; return resultVoid; }
+      {
+        Slot resultVoid;
+        resultVoid.type = SlotVoid;
+        return resultVoid;
+      }
     } catch (Exception &ex) {
       // Find exception handler
       bool handlerFound = false;
@@ -5677,7 +5716,11 @@ Result VM::Run(const std::vector<Argument> &args) {
 
             if (frameDepth_ == 0) {
               LOG_OUT << "Run finish";
-              { Slot resultVoid; resultVoid.type = SlotVoid; return resultVoid; }
+              {
+                Slot resultVoid;
+                resultVoid.type = SlotVoid;
+                return resultVoid;
+              }
             }
             LOG_OUT << "frame size: " << frameDepth_ << ", stack size: " << CurrentStack().size()
                     << ", inst size: " << (ipEnd_ - ip_) << ", pc: " << frame_->pc;
@@ -5697,7 +5740,11 @@ Result VM::Run(const std::vector<Argument> &args) {
         CloseUpvaluesForFrame(frame_);
         PopFrame();
       }
-      { Slot resultVoid; resultVoid.type = SlotVoid; return resultVoid; }
+      {
+        Slot resultVoid;
+        resultVoid.type = SlotVoid;
+        return resultVoid;
+      }
     } catch (Exception &ex) {
       while (!exceptionHandlers_.empty()) {
         auto handler = exceptionHandlers_.back();
@@ -5751,193 +5798,6 @@ void VM::DumpStack() {
   }
 }
 
-// ========== GcCollector method implementations ==========
-
-void GcCollector::FreeObject(GcHeader *obj) {
-  // Remove from linked list
-  obj->prev->next = obj->next;
-  obj->next->prev = obj->prev;
-
-  size_t size = 0;
-  switch (obj->type) {
-    case GcType_Object: {
-      auto *o = reinterpret_cast<Object *>(obj);
-      size = sizeof(Object);
-      o->~Object();
-      break;
-    }
-    case GcType_Array: {
-      auto *a = reinterpret_cast<Array *>(obj);
-      size = sizeof(Array);
-      a->~Array();
-      break;
-    }
-    case GcType_Dict: {
-      auto *d = reinterpret_cast<Dict *>(obj);
-      size = sizeof(Dict);
-      d->~Dict();
-      break;
-    }
-    case GcType_Set: {
-      auto *s = reinterpret_cast<Set *>(obj);
-      size = sizeof(Set);
-      s->~Set();
-      break;
-    }
-    case GcType_String: {
-      auto *gs = reinterpret_cast<GcString *>(obj);
-      size = sizeof(GcString);
-      gs->~GcString();
-      break;
-    }
-    default:
-      return;
-  }
-  allocator_.Free(obj, size);
-}
-
-void GcCollector::Collect() {
-  // Roots should be marked by VM::GcMarkRoots before Collect() is called
-  // from OnAlloc. MarkPhase is implicit via root tracing.
-  SweepPhase();
-}
-
-void GcCollector::MarkPhase() {
-  // Mark phase is driven by VM::GcMarkRoots; this is a no-op.
-}
-
-void GcCollector::SweepPhase() {
-  GcHeader *cur = sentinel_.next;
-  while (cur != &sentinel_) {
-    GcHeader *next = cur->next;
-    if (!cur->marked) {
-      // Cycle garbage: clear child slots to prevent double-free,
-      // then release the object.
-      ClearChildSlots(cur);
-      FreeObject(cur);
-    } else {
-      cur->marked = false;  // Reset for next GC cycle
-    }
-    cur = next;
-  }
-}
-
-void GcCollector::TraceSlot_(const Slot &slot) {
-  if (auto *h = slot.GcPtr()) {
-    TraceObject(h);
-  }
-}
-
-void GcCollector::TraceObject(GcHeader *obj) {
-  if (obj == nullptr || obj->marked) {
-    return;
-  }
-  obj->marked = true;
-
-  switch (obj->type) {
-    case GcType_Object: {
-      auto *o = reinterpret_cast<Object *>(obj);
-      for (auto &[_, v] : o->attrs) {
-        TraceSlot_(v);
-      }
-      if (o->arrayData != nullptr) {
-        TraceObject(&o->arrayData->header);
-      }
-      if (o->dictData != nullptr) {
-        TraceObject(&o->dictData->header);
-      }
-      if (o->setData != nullptr) {
-        TraceObject(&o->setData->header);
-      }
-      break;
-    }
-    case GcType_Array: {
-      for (auto &e : reinterpret_cast<Array *>(obj)->elements) {
-        TraceSlot_(e);
-      }
-      break;
-    }
-    case GcType_Dict: {
-      for (auto &[k, v] : reinterpret_cast<Dict *>(obj)->entries) {
-        TraceSlot_(k);
-        TraceSlot_(v);
-      }
-      break;
-    }
-    case GcType_Set: {
-      for (auto &m : reinterpret_cast<Set *>(obj)->members) {
-        TraceSlot_(m);
-      }
-      break;
-    }
-    case GcType_String: {
-      break;  // No children to trace
-    }
-    default: {
-      break;
-    }
-  }
-}
-
-void GcCollector::OnAlloc() {
-  if (++allocCount_ >= gcThreshold_) {
-    if (vm_ != nullptr) {
-      vm_->GcMarkRoots();
-    }
-    Collect();
-    allocCount_ = 0;
-  }
-}
-
-void GcCollector::ClearChildSlots(GcHeader *obj) {
-  switch (obj->type) {
-    case GcType_Object: {
-      auto *o = reinterpret_cast<Object *>(obj);
-      for (auto &[_, v] : o->attrs) {
-        v.type = SlotInvalid;
-      }
-      if (o->arrayData != nullptr) {
-        o->arrayData->header.refcount = 0;
-      }
-      if (o->dictData != nullptr) {
-        o->dictData->header.refcount = 0;
-      }
-      if (o->setData != nullptr) {
-        o->setData->header.refcount = 0;
-      }
-      break;
-    }
-    case GcType_Array: {
-      for (auto &e : reinterpret_cast<Array *>(obj)->elements) {
-        e.type = SlotInvalid;
-      }
-      break;
-    }
-    case GcType_Dict: {
-      auto *d = reinterpret_cast<Dict *>(obj);
-      // const_cast is safe here: we're freeing the entire dict, hash integrity is irrelevant
-      for (auto &[k, v] : d->entries) {
-        const_cast<Slot &>(k).type = SlotInvalid;
-        const_cast<Slot &>(v).type = SlotInvalid;
-      }
-      break;
-    }
-    case GcType_Set: {
-      auto *s = reinterpret_cast<Set *>(obj);
-      for (auto &m : s->members) {
-        const_cast<Slot &>(m).type = SlotInvalid;
-      }
-      break;
-    }
-    case GcType_String: {
-      break;  // No children to clear
-    }
-    default: {
-      break;
-    }
-  }
-}
-
 void VM::GcMarkRoots() {
   auto &gc = GcCollector::instance();
 
@@ -5945,35 +5805,35 @@ void VM::GcMarkRoots() {
   for (size_t i = 0; i < frameDepth_; ++i) {
     auto &f = frameStack_[i];
     for (auto &v : f.vars) {
-      gc.TraceSlot_(v);
+      gc.TraceSlot(v);
     }
     for (auto &s : f.slots) {
-      gc.TraceSlot_(s);
+      gc.TraceSlot(s);
     }
     for (auto &[_, s] : f.names) {
-      gc.TraceSlot_(s);
+      gc.TraceSlot(s);
     }
     for (auto &sv : f.savedVars) {
-      gc.TraceSlot_(sv);
+      gc.TraceSlot(sv);
     }
   }
 
   // 2. Module cache
   for (auto &[_, s] : moduleCache_) {
-    gc.TraceSlot_(s);
+    gc.TraceSlot(s);
   }
 
   // 3. Upvalue heap values
   Upvalue *uv = openUpvalues_;
   while (uv != nullptr) {
     if (uv->isClosed) {
-      gc.TraceSlot_(uv->heapValue);
+      gc.TraceSlot(uv->heapValue);
     }
     uv = uv->next;
   }
 
   // 4. Thrown value
-  gc.TraceSlot_(thrownValue_);
+  gc.TraceSlot(thrownValue_);
 
   // 5. Interned strings in string pool
   stringPool_.GcTraceAll();

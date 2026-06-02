@@ -1,0 +1,223 @@
+/**
+ * Copyright 2025 Zhang Qinghua
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+#include "vm/vm.h"
+#include "vm/gc.h"
+
+namespace lang {
+namespace vm {
+
+// ========== GcCollector method implementations ==========
+
+void GcCollector::FreeObject(GcHeader *obj) {
+  // Remove from linked list (needed for RC-triggered frees via GcUnref)
+  obj->prev->next = obj->next;
+  obj->next->prev = obj->prev;
+
+  size_t size = 0;
+  switch (obj->type) {
+    case GcType_Object: {
+      auto *o = reinterpret_cast<Object *>(obj);
+      size = sizeof(Object);
+      o->~Object();
+      break;
+    }
+    case GcType_Array: {
+      auto *a = reinterpret_cast<Array *>(obj);
+      size = sizeof(Array);
+      a->~Array();
+      break;
+    }
+    case GcType_Dict: {
+      auto *d = reinterpret_cast<Dict *>(obj);
+      size = sizeof(Dict);
+      d->~Dict();
+      break;
+    }
+    case GcType_Set: {
+      auto *s = reinterpret_cast<Set *>(obj);
+      size = sizeof(Set);
+      s->~Set();
+      break;
+    }
+    case GcType_String: {
+      auto *gs = reinterpret_cast<GcString *>(obj);
+      size = sizeof(GcString);
+      gs->~GcString();
+      break;
+    }
+    default: {
+      return;
+    }
+  }
+  allocator_.Free(obj, size);
+}
+
+void GcCollector::Collect() {
+  SweepPhase();
+  allocator_.Trim();
+}
+
+void GcCollector::SweepPhase() {
+  // Collect unmarked objects, unlink them, then clear+free.
+  // Must unlink before free because malloc releases memory immediately,
+  // so accessing obj->prev/next after free would be use-after-free.
+  // Must also clear ALL child slots before freeing ANY object, because
+  // destructors call ~Slot which may GcUnref other objects being swept.
+  std::vector<GcHeader *> toFree;
+  GcHeader *cur = sentinel_.next;
+  while (cur != &sentinel_) {
+    GcHeader *next = cur->next;
+    if (!cur->marked) {
+      cur->prev->next = cur->next;
+      cur->next->prev = cur->prev;
+      // Detach so FreeObject's unlink is a no-op (self-referencing)
+      cur->prev = cur;
+      cur->next = cur;
+      toFree.push_back(cur);
+    } else {
+      cur->marked = false;  // Reset for next GC cycle
+    }
+    cur = next;
+  }
+  // Clear all child slots first so destructors don't trigger GcUnref on freed objects
+  for (auto *obj : toFree) {
+    ClearChildSlots(obj);
+  }
+  // Now safely free all objects (destructors won't call GcUnref on already-freed objects)
+  for (auto *obj : toFree) {
+    FreeObject(obj);
+  }
+}
+
+void GcCollector::TraceSlot(const Slot &slot) {
+  if (auto *h = slot.GcPtr()) {
+    TraceObject(h);
+  }
+}
+
+void GcCollector::TraceObject(GcHeader *obj) {
+  if (obj == nullptr || obj->marked) {
+    return;
+  }
+  obj->marked = true;
+
+  switch (obj->type) {
+    case GcType_Object: {
+      auto *o = reinterpret_cast<Object *>(obj);
+      for (auto &[_, v] : o->attrs) {
+        TraceSlot(v);
+      }
+      if (o->arrayData != nullptr) {
+        TraceObject(&o->arrayData->header);
+      }
+      if (o->dictData != nullptr) {
+        TraceObject(&o->dictData->header);
+      }
+      if (o->setData != nullptr) {
+        TraceObject(&o->setData->header);
+      }
+      break;
+    }
+    case GcType_Array: {
+      for (auto &e : reinterpret_cast<Array *>(obj)->elements) {
+        TraceSlot(e);
+      }
+      break;
+    }
+    case GcType_Dict: {
+      for (auto &[k, v] : reinterpret_cast<Dict *>(obj)->entries) {
+        TraceSlot(k);
+        TraceSlot(v);
+      }
+      break;
+    }
+    case GcType_Set: {
+      for (auto &m : reinterpret_cast<Set *>(obj)->members) {
+        TraceSlot(m);
+      }
+      break;
+    }
+    case GcType_String: {
+      break;  // No children to trace
+    }
+    default: {
+      break;
+    }
+  }
+}
+
+void GcCollector::OnAlloc() {
+  if (++allocCount_ >= threshold()) {
+    if (vm_ != nullptr) {
+      vm_->GcMarkRoots();
+    }
+    Collect();
+    allocCount_ = 0;
+  }
+}
+
+void GcCollector::ClearChildSlots(GcHeader *obj) {
+  switch (obj->type) {
+    case GcType_Object: {
+      auto *o = reinterpret_cast<Object *>(obj);
+      for (auto &[_, v] : o->attrs) {
+        v.type = SlotInvalid;
+      }
+      if (o->arrayData != nullptr) {
+        o->arrayData->header.refcount = 0;
+      }
+      if (o->dictData != nullptr) {
+        o->dictData->header.refcount = 0;
+      }
+      if (o->setData != nullptr) {
+        o->setData->header.refcount = 0;
+      }
+      break;
+    }
+    case GcType_Array: {
+      for (auto &e : reinterpret_cast<Array *>(obj)->elements) {
+        e.type = SlotInvalid;
+      }
+      break;
+    }
+    case GcType_Dict: {
+      auto *d = reinterpret_cast<Dict *>(obj);
+      // const_cast is safe here: we're freeing the entire dict, hash integrity is irrelevant
+      for (auto &[k, v] : d->entries) {
+        const_cast<Slot &>(k).type = SlotInvalid;
+        const_cast<Slot &>(v).type = SlotInvalid;
+      }
+      break;
+    }
+    case GcType_Set: {
+      auto *s = reinterpret_cast<Set *>(obj);
+      for (auto &m : s->members) {
+        const_cast<Slot &>(m).type = SlotInvalid;
+      }
+      break;
+    }
+    case GcType_String: {
+      break;  // No children to clear
+    }
+    default: {
+      break;
+    }
+  }
+}
+
+}  // namespace vm
+}  // namespace lang

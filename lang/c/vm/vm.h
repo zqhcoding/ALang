@@ -91,7 +91,7 @@ struct Slot {
     void *tensor_;     // SlotTensor: pointer to DATensor
     GcString *gcStr_;  // SlotString/SlotTypeType: pointer to GC-managed GcString
     struct {
-      void *module_;       // SlotFunction/Graph/Class: pointer to module Object
+      void *module_;        // SlotFunction/Graph/Class: pointer to module Object
       Upvalue **upvalues_;  // SlotFunction: pointer to upvalue pointer array (nullptr for module-level)
     } funcExt_;
   } ext;
@@ -283,19 +283,19 @@ struct SlotEqual {
 
 // Array: contiguous storage for list elements (optimized vs hash table)
 struct Array {
-  GcHeader header;               // GC header (MUST be first field)
+  GcHeader header;  // GC header (MUST be first field)
   std::vector<Slot> elements;
 };
 
 // Dict: hash table storage with heterogeneous Slot keys (preserves type)
 struct Dict {
-  GcHeader header;               // GC header (MUST be first field)
+  GcHeader header;  // GC header (MUST be first field)
   std::unordered_map<Slot, Slot, SlotHash, SlotEqual> entries;
 };
 
 // Set: hash set with heterogeneous Slot members (preserves type)
 struct Set {
-  GcHeader header;               // GC header (MUST be first field)
+  GcHeader header;  // GC header (MUST be first field)
   std::unordered_set<Slot, SlotHash, SlotEqual> members;
 };
 
@@ -314,10 +314,10 @@ using Argument = Slot;  // Argument is also a Slot.
 using Result = Slot;    // Result is also a Slot.
 
 struct Upvalue {
-  Slot *stackPtr;   // Points to frame slot while frame is alive (open)
-  Slot heapValue;   // Value copy after frame is destroyed (closed)
-  bool isClosed;    // true after frame owning the variable is destroyed
-  Upvalue *next;    // Linked list for openUpvalues_ management
+  Slot *stackPtr;  // Points to frame slot while frame is alive (open)
+  Slot heapValue;  // Value copy after frame is destroyed (closed)
+  bool isClosed;   // true after frame owning the variable is destroyed
+  Upvalue *next;   // Linked list for openUpvalues_ management
 };
 
 class UpvaluePool {
@@ -852,8 +852,8 @@ class VM {
   // Avoids re-lexing/re-parsing/re-compiling the same eval/exec string on
   // repeated calls (e.g., inside a loop or in a REPL).
   struct EvalCacheEntry {
-    std::vector<Code> codes;     // Compiled codes (strings already interned)
-    size_t moduleSymCount;       // codes_[0].symbols.size() at cache time
+    std::vector<Code> codes;  // Compiled codes (strings already interned)
+    size_t moduleSymCount;    // codes_[0].symbols.size() at cache time
   };
   std::unordered_map<std::string, EvalCacheEntry> evalCache_;
 };
@@ -921,7 +921,7 @@ class VM {
       result.reserve(GetSlotStrLen(lhs) + GetSlotStrLen(rhs));                                                       \
       AppendSlotStr(lhs, result);                                                                                    \
       AppendSlotStr(rhs, result);                                                                                    \
-      GcString *gs = stringPool_.StoreUnique(std::move(result));                                                    \
+      GcString *gs = stringPool_.StoreUnique(std::move(result));                                                     \
       Slot slot = Slot::WrapString(gs);                                                                              \
       LOG_OUT << "result: " << ToString(lhs) << ' ' << #OpSymbol << ' ' << ToString(rhs) << " = " << ToString(slot); \
       CurrentStack().emplace_back(std::move(slot));                                                                  \
