@@ -618,12 +618,12 @@ class VM {
   }
 
  private:
+  // === Base instructions (instruction.list order) ===
   void InstLoadConst(ssize_t offset);
   void InstLoadName(ssize_t offset);
   void InstStoreName(ssize_t offset);
   void InstLoadLocal(ssize_t offset);
   void InstStoreLocal(ssize_t offset);
-  void InstStoreLocalFast(ssize_t offset);
   void InstDeclareVar(ssize_t offset);
   void InstLoadGlobal(ssize_t offset);
   void InstStoreGlobal(ssize_t offset);
@@ -635,14 +635,8 @@ class VM {
   void InstBinaryMul(ssize_t offset);
   void InstBinaryDiv(ssize_t offset);
   void InstBinaryMod(ssize_t offset);
-  void InstBinaryAddConst(ssize_t offset);
-  void InstBinarySubConst(ssize_t offset);
-  void InstBinaryMulConst(ssize_t offset);
-  void InstBinaryDivConst(ssize_t offset);
   void InstUnaryMinus(ssize_t offset);
   void InstUnaryNot(ssize_t offset);
-  void InstUnaryTilde(ssize_t offset);
-  void InstCompare(ssize_t offset);
   void InstDoCall(ssize_t offset);
   void InstCallIntrin(ssize_t offset);
   void InstCallOps(ssize_t offset);
@@ -651,16 +645,12 @@ class VM {
   void InstDefineGraph(ssize_t offset);
   void InstDefineModule(ssize_t offset);
   void InstEnterBlock(ssize_t offset);
+  void InstCompare(ssize_t offset);
   void InstJumpTrue(ssize_t offset);
   void InstJumpFalse(ssize_t offset);
   void InstJump(ssize_t offset);
-  void InstCompareJumpTrue(ssize_t offset);
-  void InstCompareJumpFalse(ssize_t offset);
-  void InstCompareLocalConstJumpFalse(ssize_t offset);
   void InstCallDirect(ssize_t offset);
   void InstCallDirectLocalConstSub(ssize_t offset);
-  void InstLoadLocalReturn(ssize_t offset);
-  void InstBinaryAddReturn(ssize_t offset);
   void InstStdCin(ssize_t offset);
   void InstStdCout(ssize_t offset);
   void InstDefineClass(ssize_t offset);
@@ -674,6 +664,25 @@ class VM {
   void InstCallMethod(ssize_t offset);
   void InstCallMethodExplicit(ssize_t offset);
   void InstImportModule(ssize_t offset);
+  void InstUnaryTilde(ssize_t offset);
+  void InstTryEnter(ssize_t offset);
+  void InstTryExit(ssize_t offset);
+  void InstThrow(ssize_t offset);
+  void InstDupTop(ssize_t offset);
+  void InstTypeCheck(ssize_t offset);
+  void InstLoadUpvalue(ssize_t offset);
+  void InstStoreUpvalue(ssize_t offset);
+
+  // === Optimized instructions (instruction_opt.list order) ===
+  void InstBinaryAddConst(ssize_t offset);
+  void InstBinarySubConst(ssize_t offset);
+  void InstBinaryMulConst(ssize_t offset);
+  void InstBinaryDivConst(ssize_t offset);
+  void InstCompareJumpTrue(ssize_t offset);
+  void InstCompareJumpFalse(ssize_t offset);
+  void InstCompareLocalConstJumpFalse(ssize_t offset);
+  void InstLoadLocalReturn(ssize_t offset);
+  void InstBinaryAddReturn(ssize_t offset);
   void InstIncLocal(ssize_t offset);
   void InstIncLocalInt(ssize_t offset);
   void InstIncLocalFloat(ssize_t offset);
@@ -689,13 +698,7 @@ class VM {
   void InstDivLocalFloat(ssize_t offset);
   void InstCompareLocalLocalJumpFalse(ssize_t offset);
   void InstTailCallSelf(ssize_t offset);
-  void InstTryEnter(ssize_t offset);
-  void InstTryExit(ssize_t offset);
-  void InstThrow(ssize_t offset);
-  void InstDupTop(ssize_t offset);
-  void InstTypeCheck(ssize_t offset);
-  void InstLoadUpvalue(ssize_t offset);
-  void InstStoreUpvalue(ssize_t offset);
+  void InstStoreLocalFast(ssize_t offset);
 
   void PrepareArguments(Frame &topFrame, const std::vector<Argument> &args);
 
