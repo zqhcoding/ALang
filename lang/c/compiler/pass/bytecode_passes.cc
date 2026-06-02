@@ -79,7 +79,8 @@ static void RemapInstructionTargets(std::vector<InstCall> *insts, const std::vec
         inst.offset = (compareOp << 32) | RemapTarget(target, boundaryMap);
         break;
       }
-      case Inst_CompareLocalConstJumpFalse: {
+      case Inst_CompareLocalConstJumpFalse:
+      case Inst_CompareLocalLocalJumpFalse: {
         const auto packed = static_cast<uint64_t>(inst.offset);
         const auto prefix = static_cast<ssize_t>(packed & ~0xFFFFFFULL);
         const auto target = static_cast<ssize_t>(packed & 0xFFFFFFULL);
@@ -378,6 +379,44 @@ PassResult ArithAugLocalFusionPass::RunOnCode(PassContext *context, size_t codeI
         .lineno = insts[i + 3].lineno,
         .colStart = insts[i + 3].colStart,
         .colLen = insts[i + 3].colLen});
+      MarkConsumedBoundaries(&boundaryMap, i, 4, newStart, rewritten.size());
+      i += 4;
+      changed = true;
+      continue;
+    }
+    rewritten.emplace_back(insts[i]);
+    MarkConsumedBoundaries(&boundaryMap, i, 1, newStart, rewritten.size());
+    ++i;
+  }
+  boundaryMap[insts.size()] = rewritten.size();
+  if (changed) {
+    RemapInstructionTargets(&rewritten, boundaryMap);
+    insts.swap(rewritten);
+  }
+  return {.changed = changed, .preservedAnalyses = changed ? PreservedAnalyses::None() : PreservedAnalyses::All()};
+}
+
+PassResult CompareLocalLocalFusionPass::RunOnCode(PassContext *context, size_t codeIndex, Code *code) {
+  (void)context;
+  (void)codeIndex;
+  bool changed = false;
+  auto &insts = code->insts;
+  std::vector<size_t> boundaryMap(insts.size() + 1, 0);
+  std::vector<InstCall> rewritten;
+  rewritten.reserve(insts.size());
+  for (size_t i = 0; i < insts.size();) {
+    const auto newStart = rewritten.size();
+    if (i + 3 < insts.size() && insts[i].inst == Inst_LoadLocal &&
+        insts[i + 1].inst == Inst_LoadLocal &&
+        insts[i + 2].inst == Inst_Compare &&
+        insts[i + 3].inst == Inst_JumpFalse &&
+        insts[i].offset <= 0xFFFF && insts[i + 1].offset <= 0xFFFF &&
+        insts[i + 3].offset <= 0xFFFFFF) {
+      auto fused = insts[i + 3];
+      fused.inst = Inst_CompareLocalLocalJumpFalse;
+      fused.offset = (insts[i + 2].offset << 56) | (insts[i].offset << 40) |
+                     (insts[i + 1].offset << 24) | insts[i + 3].offset;
+      rewritten.emplace_back(fused);
       MarkConsumedBoundaries(&boundaryMap, i, 4, newStart, rewritten.size());
       i += 4;
       changed = true;

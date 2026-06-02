@@ -2491,6 +2491,111 @@ void VM::InstCompareLocalConstJumpFalse(ssize_t offset) {
   LOG_OUT << "CompareLocalConstJumpFalse: op=" << compareOp << ", res=" << res << ", jumpTo=" << jumpTarget;
 }
 
+static bool CompareSlots(const Slot &lhs, const Slot &rhs, ssize_t compareOp) {
+  if (lhs.type == SlotInt && rhs.type == SlotInt) {
+    auto l = lhs.value.int_, r = rhs.value.int_;
+    switch (compareOp) {
+      case OpId_Equal: return l == r;
+      case OpId_NotEqual: return l != r;
+      case OpId_GreaterThan: return l > r;
+      case OpId_LessThan: return l < r;
+      case OpId_GreaterEqual: return l >= r;
+      case OpId_LessEqual: return l <= r;
+      default: return false;
+    }
+  }
+  if (lhs.type == SlotFloat && rhs.type == SlotFloat) {
+    auto l = lhs.value.float_, r = rhs.value.float_;
+    switch (compareOp) {
+      case OpId_Equal: return l == r;
+      case OpId_NotEqual: return l != r;
+      case OpId_GreaterThan: return l > r;
+      case OpId_LessThan: return l < r;
+      case OpId_GreaterEqual: return l >= r;
+      case OpId_LessEqual: return l <= r;
+      default: return false;
+    }
+  }
+  if (lhs.type == SlotInt && rhs.type == SlotFloat) {
+    auto l = static_cast<double>(lhs.value.int_), r = rhs.value.float_;
+    switch (compareOp) {
+      case OpId_Equal: return l == r;
+      case OpId_NotEqual: return l != r;
+      case OpId_GreaterThan: return l > r;
+      case OpId_LessThan: return l < r;
+      case OpId_GreaterEqual: return l >= r;
+      case OpId_LessEqual: return l <= r;
+      default: return false;
+    }
+  }
+  if (lhs.type == SlotFloat && rhs.type == SlotInt) {
+    auto l = lhs.value.float_, r = static_cast<double>(rhs.value.int_);
+    switch (compareOp) {
+      case OpId_Equal: return l == r;
+      case OpId_NotEqual: return l != r;
+      case OpId_GreaterThan: return l > r;
+      case OpId_LessThan: return l < r;
+      case OpId_GreaterEqual: return l >= r;
+      case OpId_LessEqual: return l <= r;
+      default: return false;
+    }
+  }
+  if (lhs.type == SlotBool && rhs.type == SlotBool) {
+    auto l = lhs.value.bool_, r = rhs.value.bool_;
+    switch (compareOp) {
+      case OpId_Equal: return l == r;
+      case OpId_NotEqual: return l != r;
+      default: return false;
+    }
+  }
+  if (lhs.type == SlotString && rhs.type == SlotString) {
+    std::string_view l(lhs.value.str_ ? lhs.value.str_ : "");
+    std::string_view r(rhs.value.str_ ? rhs.value.str_ : "");
+    switch (compareOp) {
+      case OpId_Equal: return l == r;
+      case OpId_NotEqual: return l != r;
+      case OpId_GreaterThan: return l > r;
+      case OpId_LessThan: return l < r;
+      case OpId_GreaterEqual: return l >= r;
+      case OpId_LessEqual: return l <= r;
+      default: return false;
+    }
+  }
+  // Fallback: use Slot comparison operators
+  switch (compareOp) {
+    case OpId_Equal: return lhs == rhs;
+    case OpId_NotEqual: return lhs != rhs;
+    default: return false;
+  }
+}
+
+void VM::InstCompareLocalLocalJumpFalse(ssize_t offset) {
+  const auto packed = static_cast<uint64_t>(offset);
+  const auto compareOp = static_cast<ssize_t>(packed >> 56);
+  const auto aIdx = static_cast<size_t>((packed >> 40) & 0xFFFFULL);
+  const auto bIdx = static_cast<size_t>((packed >> 24) & 0xFFFFULL);
+  const auto jumpTarget = static_cast<ssize_t>(packed & 0xFFFFFFULL);
+  const auto &lhs = LocalVars()[aIdx];
+  const auto &rhs = LocalVars()[bIdx];
+
+  if (lhs.type == SlotInvalid) {
+    throw RuntimeError("error: variable '" + LocalSyms()[aIdx] + "' used before initialization.",
+                       GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+  if (rhs.type == SlotInvalid) {
+    throw RuntimeError("error: variable '" + LocalSyms()[bIdx] + "' used before initialization.",
+                       GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+
+  bool res = CompareSlots(lhs, rhs, compareOp);
+
+  if (!res) {
+    frame_->pc = jumpTarget;
+    AnchorIP();
+  }
+  LOG_OUT << "CompareLocalLocalJumpFalse: op=" << compareOp << ", res=" << res << ", jumpTo=" << jumpTarget;
+}
+
 // Change the pc to offset if the condition is true.
 void VM::InstJumpTrue(ssize_t offset) {
   LOG_OUT << "offset: " << offset;

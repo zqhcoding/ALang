@@ -144,6 +144,7 @@ void Compiler::BuildDefaultPassPipeline(pass::PassManager *pm) {
   pm->AddCodePass(std::make_unique<pass::ReturnFusionPass>());
   pm->AddCodePass(std::make_unique<pass::ArithLocalFusionPass>());
   pm->AddCodePass(std::make_unique<pass::ArithAugLocalFusionPass>());
+  pm->AddCodePass(std::make_unique<pass::CompareLocalLocalFusionPass>());
 }
 
 bool Compiler::CompileModule(StmtConstPtr stmt) {

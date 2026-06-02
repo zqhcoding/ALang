@@ -70,6 +70,14 @@ class ArithAugLocalFusionPass : public CodePass {
   PassResult RunOnCode(PassContext *context, size_t codeIndex, compiler::Code *code) override;
 };
 
+class CompareLocalLocalFusionPass : public CodePass {
+ public:
+  const char *Name() const override { return "CompareLocalLocalFusionPass"; }
+
+ protected:
+  PassResult RunOnCode(PassContext *context, size_t codeIndex, compiler::Code *code) override;
+};
+
 }  // namespace pass
 }  // namespace lang
 
