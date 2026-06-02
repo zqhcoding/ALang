@@ -177,15 +177,9 @@ void GcCollector::ClearChildSlots(GcHeader *obj) {
       for (auto &[_, v] : o->attrs) {
         v.type = SlotInvalid;
       }
-      if (o->arrayData != nullptr) {
-        o->arrayData->header.refcount = 0;
-      }
-      if (o->dictData != nullptr) {
-        o->dictData->header.refcount = 0;
-      }
-      if (o->setData != nullptr) {
-        o->setData->header.refcount = 0;
-      }
+      o->arrayData = nullptr;
+      o->dictData = nullptr;
+      o->setData = nullptr;
       break;
     }
     case GcType_Array: {
