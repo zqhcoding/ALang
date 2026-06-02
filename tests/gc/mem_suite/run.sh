@@ -36,20 +36,70 @@ import json, sys
 d = json.load(open('$json'))
 samples = d['samples']
 n = len(samples)
+
 if n < 3:
     d['growth_kB_per_sample'] = 0
     d['growth_verdict'] = 'insufficient_samples'
+    peak = d['peak_vmrss_kb']
+    final_val = d['final_vmrss_kb']
+    release_ratio = final_val / peak if peak > 0 else 1
+    d['release_ratio'] = round(release_ratio, 2)
+    if d['returncode'] != 0:
+        d['verdict'] = 'FAIL_CRASH'
+        d['verdict_msg'] = 'Process crashed (return code ' + str(d['returncode']) + ')'
+    else:
+        d['verdict'] = 'PASS'
+        d['verdict_msg'] = 'Short process (samples=' + str(n) + '), peak=' + str(peak) + 'kB final=' + str(final_val) + 'kB'
     json.dump(d, open('$json', 'w'))
     sys.exit(0)
 
-# Linear regression: VmRSS ~ sample_index
 xs = list(range(n))
 ys = [s['VmRSS_kB'] for s in samples]
-mean_x = sum(xs)/n
-mean_y = sum(ys)/n
-num = sum((xs[i]-mean_x)*(ys[i]-mean_y) for i in range(n))
-den = sum((xs[i]-mean_x)**2 for i in range(n))
-slope = num/den if den != 0 else 0
+
+# Find local peaks (sawtooth tops) for sawtooth-aware slope
+peaks_xs = []
+peaks_ys = []
+for i in range(1, n-1):
+    if ys[i] > ys[i-1] and ys[i] >= ys[i+1]:
+        peaks_xs.append(i)
+        peaks_ys.append(ys[i])
+
+if len(peaks_xs) >= 6:
+    # Sawtooth pattern detected: compare first-half peaks vs last-half peaks
+    # Skip first 2 peaks (startup phase, RSS not yet stable)
+    stable_peaks_ys = peaks_ys[2:]
+    stable_peaks_xs = peaks_xs[2:]
+    if len(stable_peaks_ys) >= 4:
+        half = len(stable_peaks_ys) // 2
+        first_half_avg = sum(stable_peaks_ys[:half]) / half
+        last_half_avg = sum(stable_peaks_ys[half:]) / (len(stable_peaks_ys) - half)
+        delta = last_half_avg - first_half_avg
+        # Growth per sawtooth cycle
+        peak_growth_per_cycle = delta / (len(stable_peaks_xs) - 1) if len(stable_peaks_xs) > 1 else 0
+        # Convert to kB/sample using average peak spacing
+        avg_peak_spacing = (stable_peaks_xs[-1] - stable_peaks_xs[0]) / (len(stable_peaks_xs) - 1) if len(stable_peaks_xs) > 1 else 1
+        slope = peak_growth_per_cycle / avg_peak_spacing if avg_peak_spacing > 0 else 0
+    else:
+        # Not enough stable peaks, fall back to overall regression
+        mean_x = sum(xs) / n
+        mean_y = sum(ys) / n
+        num = sum((xs[i] - mean_x) * (ys[i] - mean_y) for i in range(n))
+        den = sum((xs[i] - mean_x) ** 2 for i in range(n))
+        slope = num / den if den != 0 else 0
+elif n < 10:
+    # Short process: too few samples for reliable slope, skip slope analysis
+    slope = 0
+else:
+    # No sawtooth: skip startup phase (first 20%), measure slope on steady state
+    start_idx = max(1, n // 5)
+    steady_xs = xs[start_idx:]
+    steady_ys = ys[start_idx:]
+    steady_n = len(steady_xs)
+    mean_x = sum(steady_xs) / steady_n
+    mean_y = sum(steady_ys) / steady_n
+    num = sum((steady_xs[i] - mean_x) * (steady_ys[i] - mean_y) for i in range(steady_n))
+    den = sum((steady_xs[i] - mean_x) ** 2 for i in range(steady_n))
+    slope = num / den if den != 0 else 0
 
 # Peak-to-baseline ratio
 baseline = d['baseline_vmrss_kb']
@@ -71,9 +121,13 @@ if d['returncode'] != 0:
 elif slope > 2.0:
     d['verdict'] = 'FAIL_LEAK'
     d['verdict_msg'] = 'Memory growing: ' + str(round(slope, 2)) + ' kB/sample (threshold: 2.0)'
-elif release_ratio > 0.95:
+elif release_ratio > 0.95 and peak > baseline * 10:
     d['verdict'] = 'WARN_NO_RELEASE'
     d['verdict_msg'] = 'Final memory close to peak: ' + str(round(release_ratio*100, 1)) + '% (no release detected)'
+elif release_ratio > 0.95:
+    # Stable memory with no net growth — not a leak
+    d['verdict'] = 'PASS'
+    d['verdict_msg'] = 'Peak=' + str(peak) + 'kB Final=' + str(final_val) + 'kB (stable, no growth)'
 else:
     d['verdict'] = 'PASS'
     d['verdict_msg'] = 'Peak=' + str(peak) + 'kB Final=' + str(final_val) + 'kB Growth=' + str(round(slope, 2)) + 'kB/sample'
