@@ -273,3 +273,127 @@ PassResult ReturnFusionPass::RunOnCode(PassContext *context, size_t codeIndex, C
 
 }  // namespace pass
 }  // namespace lang
+
+namespace lang {
+namespace pass {
+
+PassResult ArithLocalFusionPass::RunOnCode(PassContext *context, size_t codeIndex, Code *code) {
+  (void)context;
+  (void)codeIndex;
+  bool changed = false;
+  auto &insts = code->insts;
+  std::vector<size_t> boundaryMap(insts.size() + 1, 0);
+  std::vector<InstCall> rewritten;
+  rewritten.reserve(insts.size());
+  for (size_t i = 0; i < insts.size();) {
+    const auto newStart = rewritten.size();
+    // Pattern: LoadLocal a + LoadLocal b + Binary{Add,Sub,Mul,Div} + StoreLocal a
+    if (i + 3 < insts.size() && insts[i].inst == Inst_LoadLocal &&
+        insts[i + 1].inst == Inst_LoadLocal &&
+        IsBinaryArithmeticInst(insts[i + 2].inst) &&
+        insts[i + 3].inst == Inst_StoreLocal &&
+        insts[i].offset == insts[i + 3].offset &&
+        insts[i].offset <= 0xFFFF && insts[i + 1].offset <= 0xFFFF) {
+      Inst fusedInst;
+      switch (insts[i + 2].inst) {
+        case Inst_BinaryAdd: fusedInst = Inst_ArithAddLocal; break;
+        case Inst_BinarySub: fusedInst = Inst_ArithSubLocal; break;
+        case Inst_BinaryMul: fusedInst = Inst_ArithMulLocal; break;
+        case Inst_BinaryDiv: fusedInst = Inst_ArithDivLocal; break;
+        default: fusedInst = Inst_End; break;
+      }
+      rewritten.emplace_back(InstCall{
+        .inst = fusedInst,
+        .offset = (insts[i].offset << 16) | insts[i + 1].offset,
+        .lineno = insts[i + 3].lineno,
+        .colStart = insts[i + 3].colStart,
+        .colLen = insts[i + 3].colLen});
+      MarkConsumedBoundaries(&boundaryMap, i, 4, newStart, rewritten.size());
+      i += 4;
+      changed = true;
+      continue;
+    }
+    rewritten.emplace_back(insts[i]);
+    MarkConsumedBoundaries(&boundaryMap, i, 1, newStart, rewritten.size());
+    ++i;
+  }
+  boundaryMap[insts.size()] = rewritten.size();
+  if (changed) {
+    RemapInstructionTargets(&rewritten, boundaryMap);
+    insts.swap(rewritten);
+  }
+  return {.changed = changed, .preservedAnalyses = changed ? PreservedAnalyses::None() : PreservedAnalyses::All()};
+}
+
+PassResult ArithAugLocalFusionPass::RunOnCode(PassContext *context, size_t codeIndex, Code *code) {
+  (void)context;
+  (void)codeIndex;
+  bool changed = false;
+  auto &insts = code->insts;
+  std::vector<size_t> boundaryMap(insts.size() + 1, 0);
+  std::vector<InstCall> rewritten;
+  rewritten.reserve(insts.size());
+  for (size_t i = 0; i < insts.size();) {
+    const auto newStart = rewritten.size();
+    // Pattern: LoadLocal a + LoadConst c + Binary{Sub,Mul,Div} + StoreLocal a
+    if (i + 3 < insts.size() && insts[i].inst == Inst_LoadLocal &&
+        insts[i + 1].inst == Inst_LoadConst &&
+        IsBinaryArithmeticInst(insts[i + 2].inst) &&
+        insts[i + 2].inst != Inst_BinaryAdd &&
+        insts[i + 3].inst == Inst_StoreLocal &&
+        insts[i].offset == insts[i + 3].offset &&
+        insts[i].offset <= 0xFFFF && insts[i + 1].offset <= 0xFFFF) {
+      const auto localIndex = insts[i].offset;
+      const auto constIndex = insts[i + 1].offset;
+      Inst fusedInst;
+      switch (insts[i + 2].inst) {
+        case Inst_BinarySub:
+          if (code->varTypes[localIndex] == ConstType_int && code->constants[constIndex].type == ConstType_int) {
+            fusedInst = Inst_DecLocalInt;
+          } else {
+            fusedInst = Inst_DecLocalFloat;
+          }
+          break;
+        case Inst_BinaryMul:
+          if (code->varTypes[localIndex] == ConstType_int && code->constants[constIndex].type == ConstType_int) {
+            fusedInst = Inst_MulLocalInt;
+          } else {
+            fusedInst = Inst_MulLocalFloat;
+          }
+          break;
+        case Inst_BinaryDiv:
+          if (code->varTypes[localIndex] == ConstType_int && code->constants[constIndex].type == ConstType_int) {
+            fusedInst = Inst_DivLocalInt;
+          } else {
+            fusedInst = Inst_DivLocalFloat;
+          }
+          break;
+        default:
+          fusedInst = Inst_End;
+          break;
+      }
+      rewritten.emplace_back(InstCall{
+        .inst = fusedInst,
+        .offset = (localIndex << 16) | constIndex,
+        .lineno = insts[i + 3].lineno,
+        .colStart = insts[i + 3].colStart,
+        .colLen = insts[i + 3].colLen});
+      MarkConsumedBoundaries(&boundaryMap, i, 4, newStart, rewritten.size());
+      i += 4;
+      changed = true;
+      continue;
+    }
+    rewritten.emplace_back(insts[i]);
+    MarkConsumedBoundaries(&boundaryMap, i, 1, newStart, rewritten.size());
+    ++i;
+  }
+  boundaryMap[insts.size()] = rewritten.size();
+  if (changed) {
+    RemapInstructionTargets(&rewritten, boundaryMap);
+    insts.swap(rewritten);
+  }
+  return {.changed = changed, .preservedAnalyses = changed ? PreservedAnalyses::None() : PreservedAnalyses::All()};
+}
+
+}  // namespace pass
+}  // namespace lang

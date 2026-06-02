@@ -4,6 +4,7 @@
     Inst##I(offset);   \
     break;
 #include "compiler/instruction.list"
+#include "compiler/instruction_opt.list"
 #undef INSTRUCTION
         case Inst_End:
           break;

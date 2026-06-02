@@ -27,6 +27,7 @@
 #define INSTRUCTION(I) TO_STR(I),
 const char *_insts[]{// Inst strings.
 #include "compiler/instruction.list"
+#include "compiler/instruction_opt.list"
                      "End"};
 #undef INSTRUCTION
 
@@ -141,6 +142,8 @@ void Compiler::BuildDefaultPassPipeline(pass::PassManager *pm) {
   pm->AddCodePass(std::make_unique<pass::BinaryConstFusionPass>());
   pm->AddCodePass(std::make_unique<pass::CompareJumpFusionPass>());
   pm->AddCodePass(std::make_unique<pass::ReturnFusionPass>());
+  pm->AddCodePass(std::make_unique<pass::ArithLocalFusionPass>());
+  pm->AddCodePass(std::make_unique<pass::ArithAugLocalFusionPass>());
 }
 
 bool Compiler::CompileModule(StmtConstPtr stmt) {

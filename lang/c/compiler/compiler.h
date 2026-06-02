@@ -42,6 +42,7 @@ class BytecodeCache;
 #define INSTRUCTION(I) Inst_##I,
 typedef enum InstType {
 #include "compiler/instruction.list"
+#include "compiler/instruction_opt.list"
   Inst_End,
 } Inst;
 #undef INSTRUCTION

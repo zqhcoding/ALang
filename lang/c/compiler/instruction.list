@@ -30,10 +30,6 @@ INSTRUCTION(BinarySub)   // Do binary sub operation.
 INSTRUCTION(BinaryMul)   // Do binary mul operation.
 INSTRUCTION(BinaryDiv)   // Do binary div operation.
 INSTRUCTION(BinaryMod)   // Do binary modulo operation.
-INSTRUCTION(BinaryAddConst)  // Binary add with const: stack[-1] + consts[offset]
-INSTRUCTION(BinarySubConst)  // Binary sub with const: stack[-1] - consts[offset]
-INSTRUCTION(BinaryMulConst)  // Binary mul with const: stack[-1] * consts[offset]
-INSTRUCTION(BinaryDivConst)  // Binary div with const: stack[-1] / consts[offset]
 INSTRUCTION(UnaryMinus)  // Do unary minus operation (negate value).
 INSTRUCTION(UnaryNot)    // Do unary logical not operation (invert boolean).
 INSTRUCTION(DoCall)      // Call function or graph in new frame.
@@ -48,13 +44,8 @@ INSTRUCTION(Compare)     // Compare two operand by ==, !=, >, <, >=, or <=.
 INSTRUCTION(JumpTrue)    // Jump to offset if the condition is true.
 INSTRUCTION(JumpFalse)   // Jump to offset if the condition is false.
 INSTRUCTION(Jump)        // Jump by offset unconditionally.
-INSTRUCTION(CompareJumpTrue)   // Combined Compare + JumpTrue — skips intermediate bool Slot push/pop.
-INSTRUCTION(CompareJumpFalse)  // Combined Compare + JumpFalse — skips intermediate bool Slot push/pop.
-INSTRUCTION(CompareLocalConstJumpFalse) // Compare local and const, jump false.
 INSTRUCTION(CallDirect)  // Direct function call. offset packs (codeIndex << 32) | argc.
 INSTRUCTION(CallDirectLocalConstSub) // Direct one-arg call with local - const argument.
-INSTRUCTION(LoadLocalReturn) // Return local variable directly from current function.
-INSTRUCTION(BinaryAddReturn) // Binary add top two values and return directly.
 INSTRUCTION(StdCin)      // Input from standard input stream.
 INSTRUCTION(StdCout)     // Output to standard output stream.
 INSTRUCTION(DefineClass) // Define a new class with method definitions.
@@ -69,9 +60,6 @@ INSTRUCTION(CallMethod)  // Call method on object.
 INSTRUCTION(CallMethodExplicit) // Call method with explicit target class (ParentClass.method()).
 INSTRUCTION(ImportModule) // Import and initialize module with args.
 INSTRUCTION(UnaryTilde)  // Do unary tilde operation (list reverse).
-INSTRUCTION(IncLocal)       // Increment local by constant: vars[local] += consts[constIndex]
-INSTRUCTION(IncLocalInt)    // Type-specialized: increment int local by int constant (no type check)
-INSTRUCTION(IncLocalFloat)  // Type-specialized: increment float local by float constant (no type check)
 INSTRUCTION(TryEnter)       // Push exception handler: offset packs (catchPc << 20) | catchVarIndex
 INSTRUCTION(TryExit)        // Pop exception handler (normal flow exits try block)
 INSTRUCTION(Throw)          // Throw exception value from stack; offset=-1 for re-throw

@@ -676,6 +676,16 @@ class VM {
   void InstIncLocal(ssize_t offset);
   void InstIncLocalInt(ssize_t offset);
   void InstIncLocalFloat(ssize_t offset);
+  void InstArithAddLocal(ssize_t offset);
+  void InstArithSubLocal(ssize_t offset);
+  void InstArithMulLocal(ssize_t offset);
+  void InstArithDivLocal(ssize_t offset);
+  void InstDecLocalInt(ssize_t offset);
+  void InstDecLocalFloat(ssize_t offset);
+  void InstMulLocalInt(ssize_t offset);
+  void InstMulLocalFloat(ssize_t offset);
+  void InstDivLocalInt(ssize_t offset);
+  void InstDivLocalFloat(ssize_t offset);
   void InstTryEnter(ssize_t offset);
   void InstTryExit(ssize_t offset);
   void InstThrow(ssize_t offset);

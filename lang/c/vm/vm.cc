@@ -90,6 +90,7 @@ void VM::RunClassInit() {
     Inst##I(inst.offset); \
     break;
 #include "compiler/instruction.list"
+#include "compiler/instruction_opt.list"
 #undef INSTRUCTION
       case Inst_End:
         break;
@@ -1078,6 +1079,254 @@ void VM::InstBinaryDivConst(ssize_t offset) {
     throw RuntimeError("error: binary div const with unsupported type", GetCurrentLineno(), GetCurrentColStart(),
                        GetCurrentColLen());
   }
+}
+
+// --- ArithLocal fused instructions ---
+// Operate directly on vars[] slots, bypassing operand stack entirely.
+// Each replaces: LoadLocal a + LoadLocal b + BinaryOp + StoreLocal a
+
+void VM::InstArithAddLocal(ssize_t offset) {
+  const auto a = static_cast<size_t>(static_cast<uint64_t>(offset) >> 16);
+  const auto b = static_cast<size_t>(static_cast<uint64_t>(offset) & 0xFFFFULL);
+  auto &lhs = LocalVars()[a];
+  auto &rhs = LocalVars()[b];
+
+  if (lhs.type == SlotInvalid) {
+    throw RuntimeError("error: variable '" + LocalSyms()[a] + "' used before initialization.",
+                       GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+  if (rhs.type == SlotInvalid) {
+    throw RuntimeError("error: variable '" + LocalSyms()[b] + "' used before initialization.",
+                       GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+
+  if (lhs.type == SlotInt && rhs.type == SlotInt) {
+    lhs.value.int_ += rhs.value.int_;
+  } else if (lhs.type == SlotFloat && rhs.type == SlotFloat) {
+    lhs.value.float_ += rhs.value.float_;
+  } else if (lhs.type == SlotInt && rhs.type == SlotFloat) {
+    lhs.type = SlotFloat;
+    lhs.value.float_ = static_cast<double>(lhs.value.int_) + rhs.value.float_;
+  } else if (lhs.type == SlotFloat && rhs.type == SlotInt) {
+    lhs.value.float_ += static_cast<double>(rhs.value.int_);
+  } else if (lhs.type == SlotString || rhs.type == SlotString) {
+    std::string result;
+    result.reserve(GetSlotStrLen(lhs) + GetSlotStrLen(rhs));
+    AppendSlotStr(lhs, result);
+    AppendSlotStr(rhs, result);
+    lhs = Slot::WrapString(stringPool_.StoreUnique(std::move(result)));
+  } else if (lhs.type == SlotObject && static_cast<Object *>(lhs.value.addr)->arrayData != nullptr) {
+    // Array + element/array: fall back to stack-based approach
+    CurrentStack().emplace_back(std::move(lhs));
+    CurrentStack().emplace_back(std::move(rhs));
+    InstBinaryAdd(0);
+    lhs = std::move(CurrentStack().back());
+    CurrentStack().pop_back();
+  } else {
+    throw RuntimeError("error: unsupported types for binary operation[+]: {" + ToString(lhs) + ", " + ToString(rhs) + "}",
+                       GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+}
+
+void VM::InstArithSubLocal(ssize_t offset) {
+  const auto a = static_cast<size_t>(static_cast<uint64_t>(offset) >> 16);
+  const auto b = static_cast<size_t>(static_cast<uint64_t>(offset) & 0xFFFFULL);
+  auto &lhs = LocalVars()[a];
+  auto &rhs = LocalVars()[b];
+
+  if (lhs.type == SlotInvalid) {
+    throw RuntimeError("error: variable '" + LocalSyms()[a] + "' used before initialization.",
+                       GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+  if (rhs.type == SlotInvalid) {
+    throw RuntimeError("error: variable '" + LocalSyms()[b] + "' used before initialization.",
+                       GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+
+  if (lhs.type == SlotInt && rhs.type == SlotInt) {
+    lhs.value.int_ -= rhs.value.int_;
+  } else if (lhs.type == SlotFloat && rhs.type == SlotFloat) {
+    lhs.value.float_ -= rhs.value.float_;
+  } else if (lhs.type == SlotInt && rhs.type == SlotFloat) {
+    lhs.type = SlotFloat;
+    lhs.value.float_ = static_cast<double>(lhs.value.int_) - rhs.value.float_;
+  } else if (lhs.type == SlotFloat && rhs.type == SlotInt) {
+    lhs.value.float_ -= static_cast<double>(rhs.value.int_);
+  } else {
+    throw RuntimeError("error: unsupported types for binary operation[-]: {" + ToString(lhs) + ", " + ToString(rhs) + "}",
+                       GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+}
+
+void VM::InstArithMulLocal(ssize_t offset) {
+  const auto a = static_cast<size_t>(static_cast<uint64_t>(offset) >> 16);
+  const auto b = static_cast<size_t>(static_cast<uint64_t>(offset) & 0xFFFFULL);
+  auto &lhs = LocalVars()[a];
+  auto &rhs = LocalVars()[b];
+
+  if (lhs.type == SlotInvalid) {
+    throw RuntimeError("error: variable '" + LocalSyms()[a] + "' used before initialization.",
+                       GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+  if (rhs.type == SlotInvalid) {
+    throw RuntimeError("error: variable '" + LocalSyms()[b] + "' used before initialization.",
+                       GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+
+  if (lhs.type == SlotInt && rhs.type == SlotInt) {
+    lhs.value.int_ *= rhs.value.int_;
+  } else if (lhs.type == SlotFloat && rhs.type == SlotFloat) {
+    lhs.value.float_ *= rhs.value.float_;
+  } else if (lhs.type == SlotInt && rhs.type == SlotFloat) {
+    lhs.type = SlotFloat;
+    lhs.value.float_ = static_cast<double>(lhs.value.int_) * rhs.value.float_;
+  } else if (lhs.type == SlotFloat && rhs.type == SlotInt) {
+    lhs.value.float_ *= static_cast<double>(rhs.value.int_);
+  } else {
+    throw RuntimeError("error: unsupported types for binary operation[*]: {" + ToString(lhs) + ", " + ToString(rhs) + "}",
+                       GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+}
+
+void VM::InstArithDivLocal(ssize_t offset) {
+  const auto a = static_cast<size_t>(static_cast<uint64_t>(offset) >> 16);
+  const auto b = static_cast<size_t>(static_cast<uint64_t>(offset) & 0xFFFFULL);
+  auto &lhs = LocalVars()[a];
+  auto &rhs = LocalVars()[b];
+
+  if (lhs.type == SlotInvalid) {
+    throw RuntimeError("error: variable '" + LocalSyms()[a] + "' used before initialization.",
+                       GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+  if (rhs.type == SlotInvalid) {
+    throw RuntimeError("error: variable '" + LocalSyms()[b] + "' used before initialization.",
+                       GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+
+  if (lhs.type == SlotInt && rhs.type == SlotInt) {
+    if (rhs.value.int_ == 0) {
+      throw RuntimeError("error: division by zero", GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    }
+    lhs.value.int_ /= rhs.value.int_;
+  } else if (lhs.type == SlotFloat && rhs.type == SlotFloat) {
+    if (rhs.value.float_ == 0.0) {
+      throw RuntimeError("error: division by zero", GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    }
+    lhs.value.float_ /= rhs.value.float_;
+  } else if (lhs.type == SlotInt && rhs.type == SlotFloat) {
+    if (rhs.value.float_ == 0.0) {
+      throw RuntimeError("error: division by zero", GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    }
+    lhs.type = SlotFloat;
+    lhs.value.float_ = static_cast<double>(lhs.value.int_) / rhs.value.float_;
+  } else if (lhs.type == SlotFloat && rhs.type == SlotInt) {
+    if (rhs.value.int_ == 0) {
+      throw RuntimeError("error: division by zero", GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    }
+    lhs.value.float_ /= static_cast<double>(rhs.value.int_);
+  } else {
+    throw RuntimeError("error: unsupported types for binary operation[/]: {" + ToString(lhs) + ", " + ToString(rhs) + "}",
+                       GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+}
+
+// --- ArithConstLocal fused instructions ---
+// Operate directly on vars[] slots, bypassing operand stack.
+// Each replaces: LoadLocal a + LoadConst c + Binary{Sub,Mul,Div} + StoreLocal a
+
+void VM::InstDecLocalInt(ssize_t offset) {
+  const auto a = static_cast<size_t>(static_cast<uint64_t>(offset) >> 16);
+  const auto c = static_cast<size_t>(static_cast<uint64_t>(offset) & 0xFFFFULL);
+  auto &lhs = LocalVars()[a];
+  if (lhs.type == SlotInvalid) {
+    throw RuntimeError("error: variable '" + LocalSyms()[a] + "' used before initialization.",
+                       GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+  const auto &cons = consts()[c];
+  lhs.value.int_ -= cons.value.int_;
+}
+
+void VM::InstDecLocalFloat(ssize_t offset) {
+  const auto a = static_cast<size_t>(static_cast<uint64_t>(offset) >> 16);
+  const auto c = static_cast<size_t>(static_cast<uint64_t>(offset) & 0xFFFFULL);
+  auto &lhs = LocalVars()[a];
+  if (lhs.type == SlotInvalid) {
+    throw RuntimeError("error: variable '" + LocalSyms()[a] + "' used before initialization.",
+                       GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+  const auto &cons = consts()[c];
+  if (cons.type == ConstType_int) {
+    lhs.value.float_ -= static_cast<double>(cons.value.int_);
+  } else {
+    lhs.value.float_ -= cons.value.float_;
+  }
+}
+
+void VM::InstMulLocalInt(ssize_t offset) {
+  const auto a = static_cast<size_t>(static_cast<uint64_t>(offset) >> 16);
+  const auto c = static_cast<size_t>(static_cast<uint64_t>(offset) & 0xFFFFULL);
+  auto &lhs = LocalVars()[a];
+  if (lhs.type == SlotInvalid) {
+    throw RuntimeError("error: variable '" + LocalSyms()[a] + "' used before initialization.",
+                       GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+  const auto &cons = consts()[c];
+  lhs.value.int_ *= cons.value.int_;
+}
+
+void VM::InstMulLocalFloat(ssize_t offset) {
+  const auto a = static_cast<size_t>(static_cast<uint64_t>(offset) >> 16);
+  const auto c = static_cast<size_t>(static_cast<uint64_t>(offset) & 0xFFFFULL);
+  auto &lhs = LocalVars()[a];
+  if (lhs.type == SlotInvalid) {
+    throw RuntimeError("error: variable '" + LocalSyms()[a] + "' used before initialization.",
+                       GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+  const auto &cons = consts()[c];
+  if (cons.type == ConstType_int) {
+    lhs.value.float_ *= static_cast<double>(cons.value.int_);
+  } else {
+    lhs.value.float_ *= cons.value.float_;
+  }
+}
+
+void VM::InstDivLocalInt(ssize_t offset) {
+  const auto a = static_cast<size_t>(static_cast<uint64_t>(offset) >> 16);
+  const auto c = static_cast<size_t>(static_cast<uint64_t>(offset) & 0xFFFFULL);
+  auto &lhs = LocalVars()[a];
+  if (lhs.type == SlotInvalid) {
+    throw RuntimeError("error: variable '" + LocalSyms()[a] + "' used before initialization.",
+                       GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+  const auto &cons = consts()[c];
+  if (cons.value.int_ == 0) {
+    throw RuntimeError("error: division by zero", GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+  lhs.value.int_ /= cons.value.int_;
+}
+
+void VM::InstDivLocalFloat(ssize_t offset) {
+  const auto a = static_cast<size_t>(static_cast<uint64_t>(offset) >> 16);
+  const auto c = static_cast<size_t>(static_cast<uint64_t>(offset) & 0xFFFFULL);
+  auto &lhs = LocalVars()[a];
+  if (lhs.type == SlotInvalid) {
+    throw RuntimeError("error: variable '" + LocalSyms()[a] + "' used before initialization.",
+                       GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+  const auto &cons = consts()[c];
+  double divisor;
+  if (cons.type == ConstType_int) {
+    if (cons.value.int_ == 0) {
+      throw RuntimeError("error: division by zero", GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    }
+    divisor = static_cast<double>(cons.value.int_);
+  } else {
+    if (cons.value.float_ == 0.0) {
+      throw RuntimeError("error: division by zero", GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    }
+    divisor = cons.value.float_;
+  }
+  lhs.value.float_ /= divisor;
 }
 
 // Unary operations
@@ -4467,6 +4716,7 @@ Slot VM::CallFunctionAndReturn(size_t codeIndex, Object *moduleObject, Upvalue *
     Inst##I(offset);   \
     break;
 #include "compiler/instruction.list"
+#include "compiler/instruction_opt.list"
 #undef INSTRUCTION
         case Inst_End:
           break;
@@ -4778,6 +5028,7 @@ Slot VM::EvalOrExec(const char *codeStr, Object *globalDict, Object *localDict, 
 #define INSTRUCTION(I) &&do_##I,
   static void *dispatch_table[] = {
 #include "compiler/instruction.list"
+#include "compiler/instruction_opt.list"
 #undef INSTRUCTION
     &&do_End};
 
@@ -4799,6 +5050,7 @@ Slot VM::EvalOrExec(const char *codeStr, Object *globalDict, Object *localDict, 
   AnchorIP();                                    \
   continue;
 #include "compiler/instruction.list"
+#include "compiler/instruction_opt.list"
 #undef INSTRUCTION
 
       do_End:
@@ -5558,6 +5810,7 @@ Result VM::Run(const std::vector<Argument> &args) {
 #define INSTRUCTION(I) &&do_##I,
   static void *dispatch_table[] = {
 #include "compiler/instruction.list"
+#include "compiler/instruction_opt.list"
 #undef INSTRUCTION
     &&do_End};
 
@@ -5578,6 +5831,7 @@ Result VM::Run(const std::vector<Argument> &args) {
   if (moduleReturnedFlag_) goto module_return_check; \
   continue;
 #include "compiler/instruction.list"
+#include "compiler/instruction_opt.list"
 #undef INSTRUCTION
 
         do_End:

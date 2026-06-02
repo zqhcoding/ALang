@@ -54,6 +54,22 @@ class ReturnFusionPass : public CodePass {
   PassResult RunOnCode(PassContext *context, size_t codeIndex, compiler::Code *code) override;
 };
 
+class ArithLocalFusionPass : public CodePass {
+ public:
+  const char *Name() const override { return "ArithLocalFusionPass"; }
+
+ protected:
+  PassResult RunOnCode(PassContext *context, size_t codeIndex, compiler::Code *code) override;
+};
+
+class ArithAugLocalFusionPass : public CodePass {
+ public:
+  const char *Name() const override { return "ArithAugLocalFusionPass"; }
+
+ protected:
+  PassResult RunOnCode(PassContext *context, size_t codeIndex, compiler::Code *code) override;
+};
+
 }  // namespace pass
 }  // namespace lang
 
