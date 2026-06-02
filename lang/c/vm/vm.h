@@ -863,9 +863,9 @@ class VM {
 
 #define BINARY_OP(OpName, OpSymbol)                                                                                  \
   void VM::InstBinary##OpName(ssize_t offset) {                                                                      \
-    const auto &rhs = std::move(CurrentStack().back());                                                              \
+    Slot rhs = std::move(CurrentStack().back());                                                                     \
     CurrentStack().pop_back();                                                                                       \
-    const auto &lhs = std::move(CurrentStack().back());                                                              \
+    Slot lhs = std::move(CurrentStack().back());                                                                     \
     CurrentStack().pop_back();                                                                                       \
     if (lhs.type == SlotInt && rhs.type == SlotInt) {                                                                \
       auto lhsVal = lhs.value.int_;                                                                                  \
@@ -942,7 +942,7 @@ class VM {
       throw RuntimeError("error: stack is empty for unary minus", GetCurrentLineno(), GetCurrentColStart(),          \
                          GetCurrentColLen());                                                                        \
     }                                                                                                                \
-    const auto &val = std::move(CurrentStack().back());                                                              \
+    Slot val = std::move(CurrentStack().back());                                                              \
     CurrentStack().pop_back();                                                                                       \
     Slot result;                                                                                                     \
     if (val.type == SlotInt) {                                                                                       \
@@ -966,7 +966,7 @@ class VM {
       throw RuntimeError("error: stack is empty for unary not", GetCurrentLineno(), GetCurrentColStart(), \
                          GetCurrentColLen());                                                             \
     }                                                                                                     \
-    const auto &val = std::move(CurrentStack().back());                                                   \
+    Slot val = std::move(CurrentStack().back());                                                   \
     CurrentStack().pop_back();                                                                            \
     Slot result;                                                                                          \
     result.type = SlotBool;                                                                               \

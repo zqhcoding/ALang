@@ -452,7 +452,7 @@ void VM::InstIncLocal(ssize_t offset) {
       throw RuntimeError("error: unsupported constant type for array append.", GetCurrentLineno(), GetCurrentColStart(),
                          GetCurrentColLen());
     }
-    CurrentStack().push_back(rhs);
+    CurrentStack().push_back(std::move(rhs));
     InstBinaryAdd(0);
     lhs = std::move(CurrentStack().back());
     CurrentStack().pop_back();
@@ -2487,7 +2487,7 @@ void VM::InstNewObject(ssize_t offset) {
   }
 
   // 8. Push object to caller stack
-  CurrentStack().emplace_back(objSlot);
+  CurrentStack().emplace_back(std::move(objSlot));
   LOG_OUT << "Created object: " << className << " with " << obj->attrs.size() << " attributes";
 }
 
@@ -4055,7 +4055,7 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const std:
       pairArr->elements.emplace_back(kv.first);
       pairArr->elements.emplace_back(kv.second);
       Slot pairSlot = Slot::WrapObject(pairObj);
-      arrData->elements.emplace_back(pairSlot);
+      arrData->elements.emplace_back(std::move(pairSlot));
     }
     result = Slot::WrapObject(listObj);
   } else if (method == "empty") {
@@ -5613,7 +5613,7 @@ Result VM::Run(const std::vector<Argument> &args) {
             moduleCache_[frame_->code] = namespaceSlot;
           }
           if (frameDepth_ >= 2) {
-            frameStack_[frameDepth_ - 2].slots.emplace_back(namespaceSlot);
+            frameStack_[frameDepth_ - 2].slots.emplace_back(std::move(namespaceSlot));
           }
         }
         CloseUpvaluesForFrame(frame_);
@@ -5725,7 +5725,7 @@ Result VM::Run(const std::vector<Argument> &args) {
             moduleCache_[frame_->code] = namespaceSlot;
           }
           if (frameDepth_ >= 2) {
-            frameStack_[frameDepth_ - 2].slots.emplace_back(namespaceSlot);
+            frameStack_[frameDepth_ - 2].slots.emplace_back(std::move(namespaceSlot));
           }
         }
         CloseUpvaluesForFrame(frame_);
