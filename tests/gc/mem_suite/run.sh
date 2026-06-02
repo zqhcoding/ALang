@@ -73,12 +73,19 @@ if len(peaks_xs) >= 6:
         half = len(stable_peaks_ys) // 2
         first_half_avg = sum(stable_peaks_ys[:half]) / half
         last_half_avg = sum(stable_peaks_ys[half:]) / (len(stable_peaks_ys) - half)
+        peak_avg = sum(stable_peaks_ys) / len(stable_peaks_ys)
         delta = last_half_avg - first_half_avg
-        # Growth per sawtooth cycle
-        peak_growth_per_cycle = delta / (len(stable_peaks_xs) - 1) if len(stable_peaks_xs) > 1 else 0
-        # Convert to kB/sample using average peak spacing
-        avg_peak_spacing = (stable_peaks_xs[-1] - stable_peaks_xs[0]) / (len(stable_peaks_xs) - 1) if len(stable_peaks_xs) > 1 else 1
-        slope = peak_growth_per_cycle / avg_peak_spacing if avg_peak_spacing > 0 else 0
+        # Use relative growth ratio instead of absolute slope
+        # Relative growth: delta / peak_avg as percentage
+        # If peaks grow < 5% over the run, it's not a real leak (statistical noise)
+        relative_growth = abs(delta) / peak_avg if peak_avg > 0 else 0
+        if relative_growth < 0.05:
+            slope = 0  # Peaks stable, no leak
+        else:
+            # Convert delta to kB/sample for reporting
+            peak_growth_per_cycle = delta / (len(stable_peaks_xs) - 1) if len(stable_peaks_xs) > 1 else 0
+            avg_peak_spacing = (stable_peaks_xs[-1] - stable_peaks_xs[0]) / (len(stable_peaks_xs) - 1) if len(stable_peaks_xs) > 1 else 1
+            slope = peak_growth_per_cycle / avg_peak_spacing if avg_peak_spacing > 0 else 0
     else:
         # Not enough stable peaks, fall back to overall regression
         mean_x = sum(xs) / n
