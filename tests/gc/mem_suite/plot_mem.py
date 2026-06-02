@@ -98,19 +98,16 @@ def plot_all(results_dir, output_path):
                     fontsize=7, color="#3060C0", fontweight='bold',
                     ha='right', va='top')
 
-        # Title: name + category label
+        # Title: name + category label (left), stats detail (right)
         verdict = d["verdict"]
         growth = d["growth_kB_per_sample"]
         release = d["release_ratio"]
         badge_color = "#33A533" if verdict == "PASS" else "#E03030"
         cat_label = CATEGORY_LABELS.get(name, name)
-        ax.set_title(f"{name}: {cat_label}", fontsize=9.5,
+        ax.set_title(f"{name}: {cat_label}", fontsize=9,
                      fontweight='bold', color=badge_color, loc='left')
-
-        # Stats annotation in top-right corner
         detail = f"verdict={verdict}  growth={growth:.2f} kB/s  release={release:.0%}"
-        ax.text(0.98, 0.95, detail, transform=ax.transAxes,
-                fontsize=7, ha='right', va='top', color="#444444")
+        ax.set_title(detail, fontsize=7, color="#444444", loc='right')
 
         ax.set_xlabel("time (ms)", fontsize=8)
         ax.set_ylabel("VmRSS (kB)", fontsize=8)
