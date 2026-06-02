@@ -224,4 +224,12 @@ if [ $failed -gt 0 ]; then
   exit 1
 fi
 
+# Generate memory curves plot
+echo ""
+PLOT_SCRIPT="$SCRIPT_DIR/plot_mem.py"
+if [ -f "$PLOT_SCRIPT" ]; then
+  echo "Generating memory curves plot ..."
+  python3 "$PLOT_SCRIPT" "$RESULTS_DIR" "$RESULTS_DIR/mem_curves.png"
+fi
+
 exit 0
