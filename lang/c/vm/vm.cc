@@ -222,8 +222,7 @@ void VM::InstLoadConst(ssize_t offset) {
       break;
     case ConstType_str:
     case ConstType_fstr:
-      slot.type = SlotString;
-      slot.value.str_ = cons.value.str;  // Already interned at compile time
+      slot = Slot::WrapString(stringPool_.Intern(cons.value.str));
       break;
     default:
       throw RuntimeError("error: unexpected constant type " + std::to_string(cons.type), GetCurrentLineno(),
@@ -442,8 +441,7 @@ void VM::InstIncLocal(ssize_t offset) {
       rhs.type = SlotFloat;
       rhs.value.float_ = cons.value.float_;
     } else if (cons.type == ConstType_str || cons.type == ConstType_fstr) {
-      rhs.type = SlotString;
-      rhs.value.str_ = cons.value.str;
+      rhs = Slot::WrapString(stringPool_.Intern(cons.value.str));
     } else if (cons.type == ConstType_bool) {
       rhs.type = SlotBool;
       rhs.value.bool_ = cons.value.bool_;
@@ -2506,11 +2504,9 @@ void VM::InstLoadAttr(ssize_t offset) {
   const auto &objSlot = CurrentStack().back();
   if (objSlot.type == SlotTypeType) {
     if (attrName == "name") {
-      Slot nameSlot;
-      nameSlot.type = SlotString;
-      nameSlot.value.str_ = objSlot.value.str_;
+      Slot nameSlot = Slot::WrapString(objSlot.ext.gcStr_);
       CurrentStack().pop_back();
-      CurrentStack().emplace_back(nameSlot);
+      CurrentStack().emplace_back(std::move(nameSlot));
       return;
     }
     throw RuntimeError("error: type descriptor has no attribute '" + attrName + "'", GetCurrentLineno(),
@@ -3083,7 +3079,8 @@ void VM::InstStoreSlice(ssize_t offset) {
 }
 
 // Handle string method dispatch
-Slot VM::HandleStringMethod(const char *str, const std::string &method, const std::vector<Slot> &args) {
+Slot VM::HandleStringMethod(GcString *gs, const std::string &method, const std::vector<Slot> &args) {
+  const char *str = gs ? gs->data.c_str() : nullptr;
   const std::string strVal(str ? str : "");
   Slot result;
 
@@ -3159,9 +3156,7 @@ Slot VM::HandleStringMethod(const char *str, const std::string &method, const st
     const std::string &newStr = args[1].value.str_;
     if (oldStr.empty()) {
       // Empty search string: return original unchanged
-      result.type = SlotString;
-      result.value.str_ = str;
-      return result;
+      return Slot::WrapString(gs);
     }
     std::string replaced;
     size_t pos = 0;
@@ -3260,9 +3255,7 @@ Slot VM::HandleStringMethod(const char *str, const std::string &method, const st
       std::string stripped = strVal.substr(prefix.size());
       result = Slot::WrapString(stringPool_.StoreUnique(std::move(stripped)));
     } else {
-      result.type = SlotString;
-      result.value.str_ = str;
-      return result;
+      return Slot::WrapString(gs);
     }
   } else if (method == "rstrip") {
     if (args.empty() || args[0].type != SlotString) {
@@ -3274,9 +3267,7 @@ Slot VM::HandleStringMethod(const char *str, const std::string &method, const st
       std::string stripped = strVal.substr(0, strVal.size() - suffix.size());
       result = Slot::WrapString(stringPool_.StoreUnique(std::move(stripped)));
     } else {
-      result.type = SlotString;
-      result.value.str_ = str;
-      return result;
+      return Slot::WrapString(gs);
     }
   } else if (method == "slice") {
     // str.slice(start[, end[, step]) — functional alternative to str[start:end:step] syntax
@@ -4928,7 +4919,7 @@ void VM::InstCallMethod(ssize_t offset) {
     for (size_t i = 0; i < argsSize; ++i) {
       args.emplace_back(*(CurrentStack().rbegin() + argsSize - 1 - i));
     }
-    Slot result = HandleStringMethod(objSlot.value.str_, methodName, args);
+    Slot result = HandleStringMethod(objSlot.ext.gcStr_, methodName, args);
     for (size_t i = 0; i < argsSize + 2; ++i) {
       CurrentStack().pop_back();
     }
