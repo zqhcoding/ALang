@@ -2427,21 +2427,21 @@ void VM::CloseUpvaluesForFrame(Frame *frame) {
   Upvalue *uv = openUpvalues_;
   Upvalue *prev = nullptr;
   while (uv != nullptr) {
+    Upvalue *next = uv->next;
     if (uv->stackPtr >= varsStart && uv->stackPtr < varsEnd) {
       uv->heapValue = *uv->stackPtr;
       uv->isClosed = true;
       uv->stackPtr = nullptr;
-      if (prev == nullptr) {
-        openUpvalues_ = uv->next;
-      } else {
-        prev->next = uv->next;
-      }
-      Upvalue *next = uv->next;
       uv->next = nullptr;
-      uv = next;
+      if (prev == nullptr) {
+        openUpvalues_ = next;
+      } else {
+        prev->next = next;
+      }
     } else {
-      break;
+      prev = uv;
     }
+    uv = next;
   }
 }
 Slot *VM::FindLoadedName(const std::string &str) {
@@ -2900,7 +2900,12 @@ void VM::GcMarkRoots() {
   // 4. Thrown value
   gc.TraceSlot(thrownValue_);
 
-  // 5. Interned strings in string pool
+  // 5. Coroutine ready queue — trace all HeapFrame entries
+  for (auto *hf : readyQueue_) {
+    gc.TraceObject(reinterpret_cast<GcHeader *>(hf));
+  }
+
+  // 6. Interned strings in string pool
   stringPool_.GcTraceAll();
 }
 
@@ -4472,6 +4477,32 @@ void VM::InstLoadAttr(ssize_t offset) {
     throw RuntimeError("error: class has no attribute '" + attrName + "'", GetCurrentLineno(), GetCurrentColStart(),
                        GetCurrentColLen());
   }
+  if (objSlot.type == SlotCoro) {
+    HeapFrame *coroHf = static_cast<HeapFrame *>(objSlot.value.addr);
+    if (coroHf == nullptr) {
+      throw RuntimeError("error: invalid coroutine handle", GetCurrentLineno(), GetCurrentColStart(),
+                         GetCurrentColLen());
+    }
+    if (attrName == "result") {
+      if (coroHf->state != CORO_DONE) {
+        RunCoroUntilDone(coroHf);
+      }
+      CurrentStack().pop_back();
+      CurrentStack().emplace_back(coroHf->result);
+      return;
+    }
+    if (attrName == "done") {
+      Slot doneSlot;
+      doneSlot.type = SlotBool;
+      doneSlot.value.bool_ = (coroHf->state == CORO_DONE);
+      CurrentStack().pop_back();
+      CurrentStack().emplace_back(doneSlot);
+      return;
+    }
+    throw RuntimeError("error: coroutine has no attribute '" + attrName + "'", GetCurrentLineno(),
+                       GetCurrentColStart(), GetCurrentColLen());
+  }
+
   if (objSlot.type != SlotObject) {
     throw RuntimeError("error: expected object slot for LoadAttr, got: " + std::string(GetSlotTypeStr(objSlot)),
                        GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
@@ -5510,6 +5541,230 @@ void VM::InstStoreUpvalue(ssize_t offset) {
   Slot &target = uv->isClosed ? uv->heapValue : *uv->stackPtr;
   target = slot;
   LOG_OUT << "offset: " << offset << ", stored: " << ToString(slot);
+}
+
+// ========== Coroutine support ==========
+
+void VM::InstCo(ssize_t offset) {
+  auto &stack = CurrentStack();
+  if (stack.size() < 1) {
+    throw RuntimeError("error: invalid coroutine call", GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+  const auto argsSize = static_cast<size_t>(offset);
+  const auto &funcNameSlot = *(stack.crbegin() + argsSize);
+
+  if (funcNameSlot.type != SlotFunction) {
+    throw RuntimeError("error: coroutine expects a function, got: " + std::string(GetSlotTypeStr(funcNameSlot)),
+                       GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+
+  const auto codeIndex = funcNameSlot.value.offset;
+  const auto &callCode = codes()[codeIndex];
+  if (callCode.type != CodeFunction) {
+    throw RuntimeError("error: 'co' requires a function, not a graph", GetCurrentLineno(), GetCurrentColStart(),
+                       GetCurrentColLen());
+  }
+
+  const auto moduleObject = static_cast<Object *>(funcNameSlot.ext.funcExt_.module_);
+  const auto upvalues = funcNameSlot.ext.funcExt_.upvalues_;
+
+  HeapFrame *hf = GcNew<HeapFrame>();
+
+  // Build root frame: acts as caller to receive return value
+  Frame root;
+  root.type = CodeFunction;
+  root.code = codeIndex;
+  root.instsBase = callCode.insts.data();
+  root.instsCount = 0;
+  root.numVars = 0;
+  root.numArgs = 0;
+  root.upvalues = nullptr;
+  root.moduleObject = nullptr;
+  root.returnModuleToCaller = false;
+  root.cacheModule = false;
+
+  // Build function frame with args
+  Frame funcFrame;
+  funcFrame.type = CodeFunction;
+  funcFrame.code = codeIndex;
+  funcFrame.pc = 0;
+  funcFrame.instsBase = callCode.insts.data();
+  funcFrame.instsCount = callCode.insts.size();
+  funcFrame.numVars = callCode.symbols.size();
+  funcFrame.numArgs = callCode.argNames.size();
+  funcFrame.moduleObject = moduleObject;
+  funcFrame.upvalues = upvalues;
+  funcFrame.vars.assign(callCode.symbols.size(), Slot());
+  for (auto &v : funcFrame.vars) {
+    v.type = SlotInvalid;
+  }
+
+  auto paramsSize = callCode.argNames.size();
+  if (argsSize > paramsSize) {
+    GcUnref(reinterpret_cast<GcHeader *>(hf));
+    throw RuntimeError("error: coroutine arguments size(" + std::to_string(argsSize) +
+                         ") should not exceed parameters size(" + std::to_string(paramsSize) + ").",
+                       GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+  if (argsSize > 0) {
+    auto argStartIndex = stack.size() - argsSize;
+    for (size_t i = 0; i < argsSize; ++i) {
+      funcFrame.vars[i] = std::move(stack[argStartIndex + i]);
+    }
+    stack.resize(argStartIndex);
+  }
+  // Pop function slot
+  if (!stack.empty()) {
+    stack.pop_back();
+  }
+
+  hf->state = CORO_READY;
+  hf->stack.push_back(std::move(root));
+  hf->stack.push_back(std::move(funcFrame));
+  hf->stack.resize(32);  // Pre-allocate to avoid reallocation during nested calls
+  hf->stackDepth = 2;
+
+  readyQueue_.push_back(hf);
+  GcRef(reinterpret_cast<GcHeader *>(hf));
+
+  Slot coroSlot = Slot::WrapCoro(hf);
+  stack.emplace_back(std::move(coroSlot));
+  LOG_OUT << "InstCo: spawned coroutine codeIndex=" << codeIndex << ", name=" << callCode.name;
+}
+
+void VM::CoroPause(HeapFrame *hf) {
+  hf->retryPc = frame_->pc - 1;
+  hf->state = CORO_WAITING;
+  coroYieldRequested_ = true;
+}
+
+int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
+  // Save main VM stack
+  std::vector<Frame> savedStack;
+  savedStack.swap(frameStack_);
+  size_t savedDepth = frameDepth_;
+  bool savedModuleReturned = moduleReturnedFlag_;
+  moduleReturnedFlag_ = false;
+  Upvalue *savedOpenUpvalues = openUpvalues_;
+
+  // Restore coroutine stack
+  frameStack_.swap(hf->stack);
+  frameDepth_ = hf->stackDepth;
+  openUpvalues_ = nullptr;
+
+  hf->state = CORO_RUNNING;
+  int instCount = 0;
+  bool exceptionHit = false;
+
+  try {
+    while (frameDepth_ > 0 && instCount < maxInsts && !coroYieldRequested_) {
+      frame_ = &frameStack_[frameDepth_ - 1];
+      AnchorIP();
+      while (ip_ < ipEnd_ && instCount < maxInsts && !coroYieldRequested_) {
+        ssize_t offset = ip_->offset;
+        int instType = ip_->inst;
+        ++ip_;
+        frame_->pc = ip_ - frame_->instsBase;
+        ++instCount;
+
+        switch (instType) {
+#define INSTRUCTION(I) \
+  case Inst_##I:       \
+    Inst##I(offset);   \
+    break;
+#include "compiler/instruction.list"
+#include "compiler/instruction_opt.list"
+#undef INSTRUCTION
+          case Inst_End:
+            break;
+          default:
+            throw RuntimeError("error: internal VM error in coroutine", GetCurrentLineno(), GetCurrentColStart(),
+                               GetCurrentColLen());
+        }
+
+        if (coroYieldRequested_) break;
+        moduleReturnedFlag_ = false;
+
+        if (frameDepth_ == 0) break;
+
+        frame_ = &frameStack_[frameDepth_ - 1];
+        AnchorIP();
+      }
+      if (coroYieldRequested_) break;
+      if (instCount >= maxInsts) break;
+      if (frameDepth_ == 0) break;
+
+      // Frame exhausted (root frame with instsCount=0) — recycle it
+      if (frame_->returnModuleToCaller && frame_->moduleObject != nullptr) {
+        Slot namespaceSlot = Slot::WrapObject(frame_->moduleObject);
+        namespaceSlot.ext.funcExt_.module_ = nullptr;
+        if (frameDepth_ >= 2) {
+          frameStack_[frameDepth_ - 2].slots.emplace_back(std::move(namespaceSlot));
+        }
+      }
+      CloseUpvaluesForFrame(frame_);
+      PopFrame();
+    }
+  } catch (Exception &) {
+    exceptionHit = true;
+  }
+
+  // Save coroutine stack before restoring main
+  if (frameDepth_ == 0) {
+    if (!frameStack_.empty() && !frameStack_[0].slots.empty()) {
+      hf->result = std::move(frameStack_[0].slots.back());
+    }
+    hf->state = CORO_DONE;
+    frameStack_.clear();  // Discard old stack
+  } else {
+    // Save frames from frameStack_ into hf->stack
+    hf->stack.clear();
+    for (size_t i = 0; i < frameDepth_; ++i) {
+      hf->stack.push_back(std::move(frameStack_[i]));
+    }
+    hf->stack.resize(32);  // Keep pre-allocated capacity for next slice
+    hf->stackDepth = frameDepth_;
+    frameStack_.clear();
+    if (!coroYieldRequested_ && hf->state != CORO_WAITING) {
+      hf->state = CORO_SUSPENDED;
+    }
+  }
+
+  // Restore main VM
+  frameStack_.swap(savedStack);
+  frameDepth_ = savedDepth;
+  moduleReturnedFlag_ = savedModuleReturned;
+  openUpvalues_ = savedOpenUpvalues;
+  frame_ = &frameStack_[frameDepth_ - 1];
+  AnchorIP();
+
+  if (exceptionHit) {
+    // Clear coroYieldRequested_ set by CoroPause if any
+    coroYieldRequested_ = false;
+    // Reconstruct the exception from the thrown value
+    throw RuntimeError("error: unhandled exception in coroutine", 0, 0, 1);
+  }
+
+  return instCount;
+}
+
+void VM::RunCoroUntilDone(HeapFrame *hf) {
+  if (hf->state == CORO_DONE) {
+    return;
+  }
+  while (hf->state != CORO_DONE) {
+    RunCoroSlice(hf, kCoroYieldInterval);
+    for (auto *other : readyQueue_) {
+      if (other != hf && (other->state == CORO_READY || other->state == CORO_SUSPENDED)) {
+        RunCoroSlice(other, kCoroYieldInterval);
+      }
+    }
+  }
+  auto it = std::find(readyQueue_.begin(), readyQueue_.end(), hf);
+  if (it != readyQueue_.end()) {
+    readyQueue_.erase(it);
+    GcUnref(reinterpret_cast<GcHeader *>(hf));
+  }
 }
 
 void VM::InstBinaryAddConst(ssize_t offset) {

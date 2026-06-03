@@ -67,3 +67,4 @@ INSTRUCTION(DupTop)         // Duplicate top of stack
 INSTRUCTION(TypeCheck)      // Check type of top-of-stack value: pops val, pushes bool; offset=constIdx into type name str
 INSTRUCTION(LoadUpvalue)    // Load value from upvalue by index: push upvalues[offset] value
 INSTRUCTION(StoreUpvalue)   // Store value into upvalue by index: pop stack[-1], write to upvalues[offset]
+INSTRUCTION(Co)             // Create coroutine: pop func+args from stack, push coroutine handle

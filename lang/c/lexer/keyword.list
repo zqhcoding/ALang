@@ -49,3 +49,4 @@ KEYWORD(yield)
 KEYWORD(graph)
 KEYWORD(ops)  // Operators
 KEYWORD(extern)
+KEYWORD(co)

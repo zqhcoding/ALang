@@ -318,6 +318,16 @@ static inline bool MatchIdentifier(TokenConstPtr token) {
   return false;
 }
 
+static inline bool MatchKeywordCo(TokenConstPtr token) {
+  if (token == nullptr) {
+    return false;
+  }
+  if (token->type == TokenType_Keyword && (token->data.kw == KwId_co)) {
+    return true;
+  }
+  return false;
+}
+
 static inline bool MatchLiteral(TokenConstPtr token) {
   if (token == nullptr) {
     return false;
@@ -534,6 +544,17 @@ static inline ExprPtr MakeWildcardExpr(int colStart = 0, int colEnd = 0) {
   expr->lineEnd = 0;
   expr->columnStart = colStart;
   expr->columnEnd = colEnd > 0 ? colEnd : colStart + 1;
+  RETURN_AND_TRACE_EXPR_NODE(expr);
+}
+
+static inline ExprPtr MakeCoExpr(ExprConstPtr call) {
+  ExprPtr expr = NewExpr();
+  expr->type = ExprType_Co;
+  expr->expr.Co.call = call;
+  expr->lineStart = call->lineStart;
+  expr->lineEnd = call->lineEnd;
+  expr->columnStart = call->columnStart;
+  expr->columnEnd = call->columnEnd;
   RETURN_AND_TRACE_EXPR_NODE(expr);
 }
 }  // namespace parser

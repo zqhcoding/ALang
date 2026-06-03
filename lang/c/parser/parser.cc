@@ -215,6 +215,10 @@ ExprPtr Parser::ParseGroupedExpr() {
 
 ExprPtr Parser::ParseCallAndAttribute() {
   SkipCommentTokens();
+  // Try co expression: co func(args)
+  if (ExprPattern::PrimaryPattern::MatchKeywordCo(CurrentToken())) {
+    return ParseCo();
+  }
   // Try grouped expression first: (expr)
   ExprPtr expr = ParseGroupedExpr();
   if (expr != nullptr) {
@@ -795,6 +799,16 @@ ExprPtr Parser::ParseIdentifier() {
     return MakeNameExpr(GetToken());
   }
   return nullptr;
+}
+
+ExprPtr Parser::ParseCo() {
+  RemoveToken();  // consume 'co'
+  ExprPtr call = ParseCallAndAttribute();
+  if (call == nullptr) {
+    ReportError("expected function call after 'co'");
+    return nullptr;
+  }
+  return MakeCoExpr(call);
 }
 
 ExprPtr Parser::ParseLiteral() {

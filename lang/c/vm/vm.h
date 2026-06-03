@@ -40,6 +40,8 @@ class VM;
 
 struct Upvalue;
 class UpvaluePool;
+struct Frame;
+struct HeapFrame;
 
 enum SlotType {
   SlotInvalid,
@@ -67,6 +69,9 @@ enum SlotType {
 
   // Type descriptor.
   SlotTypeType,
+
+  // Coroutine handle.
+  SlotCoro,
 
   SlotEnd
 };
@@ -146,6 +151,8 @@ struct Slot {
       case SlotString:
       case SlotTypeType:
         return reinterpret_cast<GcHeader *>(ext.gcStr_);
+      case SlotCoro:
+        return reinterpret_cast<GcHeader *>(value.addr);
       default:
         return nullptr;
     }
@@ -185,7 +192,22 @@ struct Slot {
     }
     return s;
   }
+
+  // Factory for coroutine handle (SlotCoro)
+  static Slot WrapCoro(HeapFrame *hf) {
+    Slot s;
+    if (hf != nullptr) {
+      s.type = SlotCoro;
+      s.value.addr = hf;
+      GcRef(reinterpret_cast<GcHeader *>(hf));
+    }
+    return s;
+  }
 };
+
+// ========== Coroutine types ==========
+
+enum CoroState { CORO_READY, CORO_RUNNING, CORO_SUSPENDED, CORO_WAITING, CORO_DONE };
 
 // Exception base class — used for user-thrown values (throw expr)
 class Exception : public std::exception {
@@ -248,6 +270,9 @@ struct SlotHash {
       case SlotObject:
         h ^= std::hash<const void *>{}(s.value.addr);
         break;
+      case SlotCoro:
+        h ^= std::hash<const void *>{}(s.value.addr);
+        break;
       default:
         break;
     }
@@ -274,6 +299,8 @@ struct SlotEqual {
       case SlotTypeType:
         return strcmp(lhs.value.str_ ? lhs.value.str_ : "", rhs.value.str_ ? rhs.value.str_ : "") == 0;
       case SlotObject:
+        return lhs.value.addr == rhs.value.addr;
+      case SlotCoro:
         return lhs.value.addr == rhs.value.addr;
       default:
         return false;
@@ -366,6 +393,21 @@ struct Frame {
   std::vector<Slot> savedVars;         // Saved vars to restore on self-recursive return
 };
 
+struct HeapFrame : public GcHeader {
+  CoroState state{CORO_READY};
+  std::vector<Frame> stack;    // Complete call stack for this coroutine
+  size_t stackDepth{0};        // Current frame depth into stack
+  size_t retryPc{0};           // For I/O retry (Phase 2)
+  Slot result;
+  HeapFrame() { refcount = 0; }
+  ~HeapFrame() = default;
+};
+
+template <>
+struct GcTypeFor<lang::vm::HeapFrame> {
+  static constexpr GcType value = GcType_HeapFrame;
+};
+
 inline const char *GetSlotTypeStr(const Slot &slot) {
   switch (slot.type) {
     case SlotBool: {
@@ -409,6 +451,9 @@ inline const char *GetSlotTypeStr(const Slot &slot) {
     }
     case SlotTypeType: {
       return "type";
+    }
+    case SlotCoro: {
+      return "coro";
     }
     case SlotInvalid: {
       return "<invalid>";
@@ -539,6 +584,8 @@ inline size_t GetSlotStrLen(const Slot &slot) {
       return strlen(slot.value.str_);
     case SlotTypeType:
       return strlen(slot.value.str_);
+    case SlotCoro:
+      return 10;  // "<coroutine>"
     default:
       return 16;  // conservative
   }
@@ -577,6 +624,9 @@ inline void AppendSlotStr(const Slot &slot, std::string &result) {
       }
       break;
     }
+    case SlotCoro:
+      result += "<coroutine>";
+      break;
     default:
       result += "<unknown>";
       break;
@@ -672,6 +722,15 @@ class VM {
   void InstTypeCheck(ssize_t offset);
   void InstLoadUpvalue(ssize_t offset);
   void InstStoreUpvalue(ssize_t offset);
+  void InstCo(ssize_t offset);
+
+  // === Coroutine scheduler ===
+  static constexpr int kCoroYieldInterval = 100;
+  int RunCoroSlice(HeapFrame *hf, int maxInsts);
+  void RunCoroUntilDone(HeapFrame *hf);
+  void CoroPause(HeapFrame *hf);
+  bool coroYieldRequested_{false};
+  std::vector<HeapFrame *> readyQueue_;
 
   // === Optimized instructions (instruction_opt.list order) ===
   void InstBinaryAddConst(ssize_t offset);

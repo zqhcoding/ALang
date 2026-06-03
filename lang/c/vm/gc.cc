@@ -59,6 +59,12 @@ void GcCollector::FreeObject(GcHeader *obj) {
       gs->~GcString();
       break;
     }
+    case GcType_HeapFrame: {
+      auto *hf = reinterpret_cast<HeapFrame *>(obj);
+      size = sizeof(HeapFrame);
+      hf->~HeapFrame();
+      break;
+    }
     default: {
       return;
     }
@@ -155,6 +161,28 @@ void GcCollector::TraceObject(GcHeader *obj) {
     case GcType_String: {
       break;  // No children to trace
     }
+    case GcType_HeapFrame: {
+      auto *hf = reinterpret_cast<HeapFrame *>(obj);
+      for (auto &f : hf->stack) {
+        for (auto &s : f.slots) {
+          TraceSlot(s);
+        }
+        for (auto &s : f.vars) {
+          TraceSlot(s);
+        }
+        for (auto &[_, s] : f.names) {
+          TraceSlot(s);
+        }
+        for (auto &sv : f.savedVars) {
+          TraceSlot(sv);
+        }
+        if (f.moduleObject != nullptr) {
+          TraceObject(reinterpret_cast<GcHeader *>(f.moduleObject));
+        }
+      }
+      TraceSlot(hf->result);
+      break;
+    }
     default: {
       break;
     }
@@ -231,6 +259,19 @@ void GcCollector::ClearChildSlots(GcHeader *obj) {
     }
     case GcType_String: {
       break;  // No children to clear
+    }
+    case GcType_HeapFrame: {
+      auto *hf = reinterpret_cast<HeapFrame *>(obj);
+      for (auto &f : hf->stack) {
+        for (auto &s : f.slots) {
+          s.type = SlotInvalid;
+        }
+        for (auto &s : f.vars) {
+          s.type = SlotInvalid;
+        }
+      }
+      hf->result.type = SlotInvalid;
+      break;
     }
     default: {
       break;

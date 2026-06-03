@@ -227,6 +227,7 @@ class Compiler {
   bool CompileLiteral(ExprConstPtr expr);
   bool CompileTypeAnnotated(ExprConstPtr expr);
   bool CompileWildcard(ExprConstPtr expr);
+  bool CompileCo(ExprConstPtr expr);
 
   // Bind arguments with function for JIT.
   void CompileJitCallFunction(const std::string &funcName, ssize_t funcSymIndex, int lineno);

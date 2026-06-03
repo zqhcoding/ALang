@@ -232,6 +232,9 @@ typedef struct ExprNode {
     struct {
       bool wildcard{true};
     } Wildcard;
+    struct {
+      ExprConstPtr call{nullptr};
+    } Co;
   } expr;
   int lineStart;
   int lineEnd;

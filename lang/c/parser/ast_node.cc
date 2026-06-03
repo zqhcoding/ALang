@@ -380,6 +380,9 @@ const std::string ToString(ExprConstPtr expr) {
     case ExprType_Wildcard: {
       return "Wildcard";
     }
+    case ExprType_Co: {
+      return "Co";
+    }
     default:
       return "?";
   }

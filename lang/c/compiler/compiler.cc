@@ -4995,6 +4995,62 @@ void Compiler::InitIntrinsicSymbols() {
   intrinsicSize_ = symbolPool(0).size();
 }
 
+bool Compiler::CompileCo(ExprConstPtr expr) {
+  CHECK_IF_NULL(expr);
+  LOG_OUT << ToString(expr);
+  if (expr->type != ExprType_Co) {
+    return false;
+  }
+
+  auto *callExpr = expr->expr.Co.call;
+  if (callExpr == nullptr || callExpr->type != ExprType_Call) {
+    ReportError(parser_->filename(), expr->lineStart, expr->columnStart,
+                "error: 'co' requires a function call");
+    exit(EXIT_FAILURE);
+  }
+
+  // Check that the function is not an intrinsic (they have no codeIndex)
+  if (callExpr->expr.Call.function->type == ExprType_Name) {
+    const auto &funcName = *callExpr->expr.Call.function->expr.Name.identifier;
+    auto symIndex = FindGlobalSymbolIndex(funcName);
+    if (symIndex >= 0 && symIndex < intrinsicSize_) {
+      ReportError(parser_->filename(), expr->lineStart, expr->columnStart,
+                  "error: 'co' cannot be used with intrinsic functions");
+      exit(EXIT_FAILURE);
+    }
+  }
+
+  // Compile the function expression (pushes function reference onto stack)
+  CallExprHandler(callExpr->expr.Call.function);
+
+  // Compile arguments
+  int argc = 0;
+  if (callExpr->expr.Call.list != nullptr) {
+    if (callExpr->expr.Call.list->type == ExprType_List) {
+      argc = static_cast<int>(callExpr->expr.Call.list->expr.List.len);
+      for (size_t i = 0; i < static_cast<size_t>(argc); ++i) {
+        CallExprHandler(callExpr->expr.Call.list->expr.List.values[i]);
+      }
+    } else {
+      // Single argument (not wrapped in a List)
+      argc = 1;
+      CallExprHandler(callExpr->expr.Call.list);
+    }
+  }
+
+  // Emit Inst_Co
+  int lineno = callExpr->lineStart;
+  int colStart = callExpr->columnStart;
+  int colLen = callExpr->columnEnd - callExpr->columnStart;
+  if (colLen < 1) {
+    colLen = 1;
+  }
+  InstCall inst = {.inst = Inst_Co, .offset = static_cast<ssize_t>(argc), .lineno = lineno,
+                   .colStart = colStart, .colLen = colLen};
+  AddInstruction(inst);
+  return true;
+}
+
 bool Compiler::CompileTypeAnnotated(ExprConstPtr expr) {
   // TypeAnnotated expressions are handled at the statement level (CompileTypeDecl/CompileAssign)
   // and should not be compiled as regular expressions.

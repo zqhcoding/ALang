@@ -188,6 +188,10 @@ class NodeVisitor {
         // No child exprs.
         break;
       }
+      case ExprType_Co: {
+        Visit(expr->expr.Co.call);
+        break;
+      }
       default: {
         // No expr.
         break;
