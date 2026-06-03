@@ -333,6 +333,8 @@ class Compiler {
     std::vector<std::string> varNames;      // Variable names list (in definition order)
     std::vector<ExprConstPtr> varDefaults;  // Default value expressions (null means no default)
     size_t moduleCodeIndex;                 // Index of module code in codes_
+    bool isNative{false};                   // true for .so native modules
+    std::string nativePath;                 // Path to .so file (if isNative)
   };
   std::map<std::string, ModuleInfo> moduleInfos_;
 

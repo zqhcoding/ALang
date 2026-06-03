@@ -2458,6 +2458,71 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
     exit(EXIT_FAILURE);
   }
 
+  // Check if this is a native .so module
+  bool isNativeModule = moduleFile.size() >= 3 && moduleFile.substr(moduleFile.size() - 3) == ".so";
+  if (isNativeModule) {
+    // Native module: emit LoadConst(module_name) + ImportNativeModule(pairCount)
+    // No bytecode compilation needed
+    auto emitNativeImport = [&]() {
+      // Load module name as string constant
+      Constant nameConst;
+      nameConst.type = ConstType_str;
+      nameConst.value.str = importedStringPool_.emplace(moduleName).first->c_str();
+      ssize_t constIndex = static_cast<ssize_t>(CurrentCode().constants.size());
+      CurrentCode().constants.emplace_back(nameConst);
+      AddInstruction({.inst = Inst_LoadConst, .offset = constIndex, .lineno = lineno,
+                       .colStart = stmt->columnStart, .colLen = importColLen});
+
+      // Push initializer name/value pairs
+      size_t initializerPairCount = 0;
+      if (initializerList != nullptr) {
+        if (initializerList->type == ExprType_List) {
+          initializerPairCount = initializerList->expr.List.len;
+          for (size_t i = 0; i < initializerPairCount; ++i) {
+            ExprConstPtr pairExpr = initializerList->expr.List.values[i];
+            if (pairExpr != nullptr && pairExpr->type == ExprType_Call) {
+              CallExprHandler(pairExpr->expr.Call.function);
+              CallExprHandler(pairExpr->expr.Call.list);
+            }
+          }
+        } else {
+          initializerPairCount = 1;
+          if (initializerList->type == ExprType_Call) {
+            CallExprHandler(initializerList->expr.Call.function);
+            CallExprHandler(initializerList->expr.Call.list);
+          }
+        }
+      }
+
+      // Import native module
+      AddInstruction({.inst = Inst_ImportNativeModule, .offset = static_cast<ssize_t>(initializerPairCount),
+                       .lineno = lineno, .colStart = stmt->columnStart, .colLen = importColLen});
+
+      // Store result with bindName
+      ssize_t bindIndex = FindSymbolIndex(bindName);
+      if (bindIndex == -1) {
+        bindIndex = AddSymbol(bindName);
+      }
+      InstCall store = {.inst = Inst_StoreLocal,
+                        .offset = bindIndex,
+                        .lineno = lineno,
+                        .colStart = stmt->columnStart,
+                        .colLen = importColLen};
+      AddInstruction(store);
+    };
+
+    // Cache module info
+    ModuleInfo info;
+    info.isNative = true;
+    info.nativePath = moduleFile;
+    info.moduleCodeIndex = -1;  // No bytecode code index
+    moduleInfos_[moduleName] = info;
+
+    emitNativeImport();
+    LOG_OUT << "Native module '" << moduleName << "' import emitted";
+    return true;
+  }
+
   // Check for circular import: if module is already being compiled, report error with full chain
   if (compilingModules_.find(moduleName) != compilingModules_.end()) {
     // Build circular import chain message
