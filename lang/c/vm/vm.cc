@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <dlfcn.h>
 #include <functional>
 #include <numeric>
 #include <string_view>
@@ -2922,6 +2923,13 @@ void VM::GcMarkRoots() {
     gc.TraceSlot(s);
   }
 
+  // 2b. Native module cache — trace namespace objects
+  for (auto &[_, entry] : nativeModuleCache_) {
+    if (entry.namespaceObj != nullptr) {
+      gc.TraceObject(reinterpret_cast<GcHeader *>(entry.namespaceObj));
+    }
+  }
+
   // 3. Upvalue heap values
   Upvalue *uv = openUpvalues_;
   while (uv != nullptr) {
@@ -3504,6 +3512,33 @@ void VM::InstDoCall(ssize_t offset) {
   }
   const auto argsSize = static_cast<size_t>(offset);
   const auto &funcNameSlot = *(stack.crbegin() + argsSize);
+
+  // Handle native C function call (SlotNativeFunc)
+  if (funcNameSlot.type == SlotNativeFunc) {
+    auto nativeFunc = reinterpret_cast<alang_native_func_t>(funcNameSlot.value.addr);
+    auto *apiStruct = static_cast<alang_module_api_t *>(funcNameSlot.ext.nativeExt_.api_);
+
+    apiStruct->heap_frame = nullptr;
+    apiStruct->resume_context = nullptr;
+
+    // Convert stack Slots to alang_slot_t array
+    std::vector<alang_slot_t> alangArgs(argsSize);
+    auto argStartIndex = stack.size() - argsSize;
+    for (size_t i = 0; i < argsSize; ++i) {
+      alangArgs[i] = ConvertVmSlotToAlangSlot(stack[argStartIndex + i]);
+    }
+
+    // Call native function
+    alang_slot_t resultSlot = nativeFunc(apiStruct, alangArgs.data(), static_cast<int>(argsSize));
+
+    // Convert result back to VM Slot
+    Slot vmResult = ConvertAlangSlotToVmSlot(this, resultSlot);
+
+    // Pop func + args from stack, push result
+    stack.erase(stack.begin() + argStartIndex - 1, stack.end());
+    stack.emplace_back(std::move(vmResult));
+    return;
+  }
 
   if (funcNameSlot.type != SlotFunction && funcNameSlot.type != SlotGraph) {
     throw RuntimeError("error: expected callable slot, got: " + std::string(GetSlotTypeStr(funcNameSlot)),
@@ -5877,8 +5912,87 @@ void VM::RunCoroUntilDone(HeapFrame *hf) {
 }
 
 void VM::InstImportNativeModule(ssize_t offset) {
-  throw RuntimeError("error: native module import not yet implemented", GetCurrentLineno(), GetCurrentColStart(),
-                     GetCurrentColLen());
+  size_t pairCount = static_cast<size_t>(offset);
+  size_t argsSize = pairCount * 2;
+
+  // Pop initializer name/value pairs
+  std::vector<Slot> initArgs(argsSize);
+  auto argStartIndex = CurrentStack().size() - argsSize;
+  for (size_t i = 0; i < argsSize; ++i) {
+    initArgs[i] = CurrentStack()[argStartIndex + i];
+  }
+  CurrentStack().erase(CurrentStack().begin() + argStartIndex, CurrentStack().end());
+
+  // Pop module name string (from LoadConst)
+  Slot nameSlot = std::move(CurrentStack().back());
+  CurrentStack().pop_back();
+
+  if (nameSlot.type != SlotString) {
+    throw RuntimeError("error: expected module name string for ImportNativeModule, got: " +
+                       std::string(GetSlotTypeStr(nameSlot)),
+                       GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+
+  const std::string moduleName(nameSlot.value.str_);
+
+  // Check cache (reuse if no initializer overrides)
+  if (pairCount == 0) {
+    auto cachedIter = nativeModuleCache_.find(moduleName);
+    if (cachedIter != nativeModuleCache_.end()) {
+      CurrentStack().emplace_back(Slot::WrapObject(cachedIter->second.namespaceObj));
+      LOG_OUT << "Reused cached native module: " << moduleName;
+      return;
+    }
+  }
+
+  // Find .so file path via ModuleLoader
+  std::string soPath = nativeModuleLoader_.FindNativeModuleFile(moduleName, filename_);
+  if (soPath.empty()) {
+    throw RuntimeError("error: cannot find native module '" + moduleName + "'",
+                       GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+
+  // dlopen the .so file
+  void *handle = dlopen(soPath.c_str(), RTLD_LAZY);
+  if (handle == nullptr) {
+    throw RuntimeError("error: failed to load native module '" + moduleName + "': " + std::string(dlerror()),
+                       GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+
+  // Find alang_module_init symbol
+  auto initFunc = reinterpret_cast<int (*)(alang_module_api_t *)>(dlsym(handle, "alang_module_init"));
+  if (initFunc == nullptr) {
+    dlclose(handle);
+    throw RuntimeError("error: native module '" + moduleName + "' missing alang_module_init entry point",
+                       GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+
+  // Create namespace Object
+  Object *namespaceObj = GcNew<Object>();
+  namespaceObj->className = moduleName;
+  namespaceObj->classCodeIndex = 0;
+
+  // Populate API and call init
+  alang_module_api_t api;
+  PopulateModuleApi(&api, this, namespaceObj);
+
+  int initResult = initFunc(&api);
+  if (initResult != 0) {
+    dlclose(handle);
+    throw RuntimeError("error: native module '" + moduleName + "' init failed with code: " + std::to_string(initResult),
+                       GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+
+  // Cache result
+  NativeModuleEntry entry;
+  entry.dlopenHandle = handle;
+  entry.namespaceObj = namespaceObj;
+  nativeModuleCache_[moduleName] = entry;
+
+  LOG_OUT << "Loaded native module: " << moduleName << " from " << soPath;
+
+  // Push namespace onto stack
+  CurrentStack().emplace_back(Slot::WrapObject(namespaceObj));
 }
 
 void VM::InstBinaryAddConst(ssize_t offset) {

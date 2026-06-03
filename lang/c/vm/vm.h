@@ -18,6 +18,7 @@
 #define __VM_VM_H__
 
 #include <deque>
+#include <dlfcn.h>
 #include <iomanip>
 #include <limits>
 #include <memory>
@@ -25,6 +26,7 @@
 #include <unordered_map>
 #include <unordered_set>
 
+#include "api/alang_module.h"
 #include "compiler/compiler.h"
 #include "ops/ops_name.h"
 #include "runtime/executor.h"
@@ -42,6 +44,9 @@ struct Upvalue;
 class UpvaluePool;
 struct Frame;
 struct HeapFrame;
+
+// Module API population (defined in module_api.cc)
+void PopulateModuleApi(alang_module_api_t *api, VM *vm, Object *namespaceObj);
 
 enum SlotType {
   SlotInvalid,
@@ -687,11 +692,21 @@ class VM {
     // GraphExecutor is lazily initialized when graph mode is actually needed
   }
   virtual ~VM() {
+    // Close dlopen handles for native modules
+    for (auto &[name, entry] : nativeModuleCache_) {
+      if (entry.dlopenHandle != nullptr) {
+        dlclose(entry.dlopenHandle);
+      }
+    }
+    nativeModuleCache_.clear();
     stringPool_.Clear();
     GcCollector::instance().SetVM(nullptr);
   }
 
   Result Run(const std::vector<Argument> &args = std::vector<Argument>());
+
+  // Intern a C string into the VM's string pool (for native module API)
+  GcString *InternString(const char *str) { return stringPool_.Intern(str); }
 
   runtime::GraphExecutor &graphExecutor() {
     if (!graphExecutor_) {
@@ -925,6 +940,7 @@ class VM {
 
   std::string filename_;
 
+  parser::ModuleLoader nativeModuleLoader_;
   GcStringPool stringPool_;
   UpvaluePool upvaluePool_;
   Upvalue *openUpvalues_{nullptr};
@@ -1175,6 +1191,10 @@ class VM {
       throw std::runtime_error("Unexcepted constant");                                                                 \
     }                                                                                                                  \
   }
+// Slot conversion helpers (defined in module_api.cc)
+alang_slot_t ConvertVmSlotToAlangSlot(const Slot &slot);
+Slot ConvertAlangSlotToVmSlot(VM *vm, const alang_slot_t &aslot);
+
 }  // namespace vm
 }  // namespace lang
 #endif  // __VM_VM_H__
