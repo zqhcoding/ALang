@@ -5222,6 +5222,31 @@ void VM::InstCallMethod(ssize_t offset) {
       LOG_OUT << "Call object attr callable: " << obj->className << "." << methodName;
       return;
     }
+    // Native function in module namespace
+    if (attrIter != obj->attrs.end() && attrIter->second.type == SlotNativeFunc) {
+      auto nativeFunc = reinterpret_cast<alang_native_func_t>(attrIter->second.value.addr);
+      auto *apiStruct = static_cast<alang_module_api_t *>(attrIter->second.ext.nativeExt_.api_);
+
+      apiStruct->heap_frame = nullptr;
+      apiStruct->resume_context = nullptr;
+
+      // Convert args to alang_slot_t array
+      std::vector<alang_slot_t> alangArgs(argsSize);
+      for (size_t i = 0; i < argsSize; ++i) {
+        alangArgs[i] = ConvertVmSlotToAlangSlot(*(callerStack.rbegin() + argsSize - 1 - i));
+      }
+
+      alang_slot_t resultSlot = nativeFunc(apiStruct, alangArgs.data(), static_cast<int>(argsSize));
+      Slot vmResult = ConvertAlangSlotToVmSlot(this, resultSlot);
+
+      // Pop obj + methodName + args from stack, push result
+      for (size_t i = 0; i < argsSize + 2; ++i) {
+        callerStack.pop_back();
+      }
+      callerStack.emplace_back(std::move(vmResult));
+      LOG_OUT << "Call native method: " << obj->className << "." << methodName;
+      return;
+    }
   }
 
   // Look up method in class definition (with inheritance chain support)
@@ -5972,21 +5997,23 @@ void VM::InstImportNativeModule(ssize_t offset) {
   namespaceObj->className = moduleName;
   namespaceObj->classCodeIndex = 0;
 
-  // Populate API and call init
-  alang_module_api_t api;
-  PopulateModuleApi(&api, this, namespaceObj);
+  // Populate API and call init (heap-allocated for persistence)
+  auto *api = new alang_module_api_t();
+  PopulateModuleApi(api, this, namespaceObj);
 
-  int initResult = initFunc(&api);
+  int initResult = initFunc(api);
   if (initResult != 0) {
+    delete api;
     dlclose(handle);
     throw RuntimeError("error: native module '" + moduleName + "' init failed with code: " + std::to_string(initResult),
                        GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 
-  // Cache result
+  // Cache result (api lives as long as the module)
   NativeModuleEntry entry;
   entry.dlopenHandle = handle;
   entry.namespaceObj = namespaceObj;
+  entry.api = api;
   nativeModuleCache_[moduleName] = entry;
 
   LOG_OUT << "Loaded native module: " << moduleName << " from " << soPath;

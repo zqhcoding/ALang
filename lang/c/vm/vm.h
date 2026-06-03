@@ -697,6 +697,7 @@ class VM {
       if (entry.dlopenHandle != nullptr) {
         dlclose(entry.dlopenHandle);
       }
+      delete entry.api;
     }
     nativeModuleCache_.clear();
     stringPool_.Clear();
@@ -797,6 +798,7 @@ class VM {
   struct NativeModuleEntry {
     void *dlopenHandle{nullptr};
     Object *namespaceObj{nullptr};
+    alang_module_api_t *api{nullptr};  // Heap-allocated, persistent API struct for native func calls
   };
   std::unordered_map<std::string, NativeModuleEntry> nativeModuleCache_;
 
