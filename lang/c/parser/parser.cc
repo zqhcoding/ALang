@@ -1455,10 +1455,133 @@ StmtPtr Parser::ParseImport() {
     int importColEnd = CurrentToken()->columnEnd;
     RemoveToken();  // import
 
+    int startLine = CurrentToken() ? CurrentToken()->lineStart : 0;
+
+    // Check for string literal module name (import "net")
+    TokenConstPtr curTok = CurrentToken();
+    if (curTok != nullptr && curTok->type == TokenType_Literal && curTok->data.lt == LiteralId_str) {
+      // String-based import: the module name is the string value
+      std::string moduleName = curTok->name;
+      int strLineStart = curTok->lineStart;
+      int strLineEnd = curTok->lineEnd;
+      RemoveToken();  // consume string literal
+
+      // Create Name expression from the string
+      ExprPtr module_name = MakeNameExpr(moduleName, strLineStart, strLineEnd);
+
+      // Parse optional symbol import, alias, and initializer list
+      ExprConstPtr symbol_name = nullptr;
+      ExprConstPtr alias = nullptr;
+
+      // Check for . (symbol import)
+      curTok = CurrentToken();
+      if (curTok != nullptr && curTok->type == TokenType_Separator && curTok->data.sp == SpId_Dot) {
+        RemoveToken();  // .
+        ExprConstPtr sym = ParseIdentifier();
+        if (sym == nullptr) {
+          std::stringstream ss;
+          ss << "error: invalid import statement, expected symbol name after '.'";
+          ReportError(ss.str());
+          exit(EXIT_FAILURE);
+        }
+        symbol_name = sym;
+      }
+
+      // Check for as (alias)
+      curTok = CurrentToken();
+      if (curTok != nullptr && curTok->type == TokenType_Keyword && curTok->data.kw == KwId_as) {
+        RemoveToken();  // as
+        ExprConstPtr a = ParseIdentifier();
+        if (a == nullptr) {
+          std::stringstream ss;
+          ss << "error: invalid import statement, expected alias name after 'as'";
+          ReportError(ss.str());
+          exit(EXIT_FAILURE);
+        }
+        alias = a;
+      }
+
+      // Check for initializer list (parenthesized key=value pairs)
+      ExprConstPtr init_list = nullptr;
+      TokenConstPtr parenTok = CurrentToken();
+      if (parenTok != nullptr && parenTok->type == TokenType_Separator &&
+          parenTok->data.sp == SpId_LeftParenthesis) {
+        TokenConstPtr startTok = CurrentToken();
+        RemoveToken();  // consume (
+
+        Exprs elements;
+        TokenConstPtr lastTok = nullptr;
+        for (EVER) {
+          curTok = CurrentToken();
+          if (curTok == nullptr) {
+            std::stringstream ss;
+            ss << "error: module initializer unexpected end of tokens";
+            ReportError(ss.str());
+            exit(EXIT_FAILURE);
+          }
+
+          if (curTok->type == TokenType_Separator && curTok->data.sp == SpId_RightParenthesis) {
+            lastTok = CurrentToken();
+            RemoveToken();  // consume )
+            break;
+          }
+
+          ExprPtr varName = ParseIdentifier();
+          if (varName == nullptr) {
+            std::stringstream ss;
+            ss << "error: module initializer expects 'var = value', got: " << ToString(curTok);
+            ReportError(ss.str());
+            exit(EXIT_FAILURE);
+          }
+
+          curTok = CurrentToken();
+          if (curTok == nullptr || curTok->type != TokenType_Operator || curTok->data.op != OpId_Assign) {
+            std::stringstream ss;
+            ss << "error: module initializer expects '=' after variable name, got: " << ToString(curTok);
+            ReportError(ss.str());
+            exit(EXIT_FAILURE);
+          }
+          RemoveToken();  // consume =
+
+          ExprPtr value = ParseExpr();
+          if (value == nullptr) {
+            std::stringstream ss;
+            ss << "error: module initializer expects value after '=', got: " << ToString(CurrentToken());
+            ReportError(ss.str());
+            exit(EXIT_FAILURE);
+          }
+
+          ExprPtr assignExpr = NewExpr();
+          assignExpr->type = ExprType_Call;
+          assignExpr->expr.Call.function = varName;
+          assignExpr->expr.Call.list = value;
+          assignExpr->lineStart = varName->lineStart;
+          assignExpr->lineEnd = value->lineEnd;
+          assignExpr->columnStart = varName->columnStart;
+          assignExpr->columnEnd = value->columnEnd;
+          elements.emplace_back(assignExpr);
+
+          curTok = CurrentToken();
+          if (curTok != nullptr && curTok->type == TokenType_Separator && curTok->data.sp == SpId_Comma) {
+            RemoveToken();  // consume ,
+          }
+        }
+
+        if (!elements.empty()) {
+          init_list = MakeListExpr(startTok, lastTok ? lastTok : startTok, elements);
+        }
+      }
+
+      ExprConstPtr module_name_const = module_name;
+      StmtPtr importStmt = MakeImportStmt(module_name_const, symbol_name, alias, init_list);
+      importStmt->columnStart = importColStart;
+      importStmt->columnEnd = importColEnd;
+      return importStmt;
+    }
+
     // Parse module path: identifiers separated by / or .. for parent directory
     std::string pathStr;
     bool isFirst = true;
-    int startLine = CurrentToken() ? CurrentToken()->lineStart : 0;
 
     for (EVER) {
       TokenConstPtr curTok = CurrentToken();
