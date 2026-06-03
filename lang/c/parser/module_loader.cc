@@ -39,6 +39,9 @@ ModuleLoader::ModuleLoader() {
   if (alangPath != nullptr) {
     importPaths_.push_back(alangPath);
   }
+
+  // Add system path for native modules
+  importPaths_.push_back("/usr/lib/alang");
 }
 
 ModuleLoader::~ModuleLoader() { LOG_OUT << "Call ~ModuleLoader"; }
@@ -60,7 +63,22 @@ ModuleInfo *ModuleLoader::LoadModule(const std::string &moduleName, const std::s
     exit(EXIT_FAILURE);
   }
 
-  // Parse and load module
+  // Check if native module (.so)
+  bool isNative = filepath.size() >= 3 && filepath.substr(filepath.size() - 3) == ".so";
+
+  if (isNative) {
+    // Create ModuleInfo for native module (no parsing needed)
+    auto info = std::make_unique<ModuleInfo>();
+    info->name = moduleName;
+    info->filepath = filepath;
+    info->isNative = true;
+    info->nativePath = filepath;
+    loadedModules_[moduleName] = std::move(info);
+    LOG_OUT << "Loading native module: " << moduleName << " from " << filepath;
+    return loadedModules_[moduleName].get();
+  }
+
+  // Parse and load .al module
   return ParseModuleFile(filepath, moduleName);
 }
 
@@ -81,10 +99,26 @@ const std::map<std::string, std::unique_ptr<ModuleInfo>> &ModuleLoader::GetLoade
 }
 
 std::string ModuleLoader::FindModuleFile(const std::string &moduleName, const std::string &currentFile) {
-  // Module filename: moduleName.al
+  // First, try .al (bytecode module — preferred)
+  std::string alPath = FindAlModuleFile(moduleName, currentFile);
+  if (!alPath.empty()) {
+    return alPath;
+  }
+
+  // Then, try .so (native module)
+  std::string soPath = FindNativeModuleFile(moduleName, currentFile);
+  if (!soPath.empty()) {
+    return soPath;
+  }
+
+  // Not found
+  return "";
+}
+
+std::string ModuleLoader::FindAlModuleFile(const std::string &moduleName, const std::string &currentFile) {
   std::string moduleFile = moduleName + ".al";
 
-  // First, search relative to current file's directory
+  // Search relative to current file's directory
   if (!currentFile.empty()) {
     fs::path currentDir = fs::path(currentFile).parent_path();
     fs::path candidate = currentDir / moduleFile;
@@ -93,7 +127,7 @@ std::string ModuleLoader::FindModuleFile(const std::string &moduleName, const st
     }
   }
 
-  // Then search in import paths
+  // Search in import paths
   for (const auto &path : importPaths_) {
     fs::path candidate = fs::path(path) / moduleFile;
     if (fs::exists(candidate)) {
@@ -101,7 +135,29 @@ std::string ModuleLoader::FindModuleFile(const std::string &moduleName, const st
     }
   }
 
-  // Not found
+  return "";
+}
+
+std::string ModuleLoader::FindNativeModuleFile(const std::string &moduleName, const std::string &currentFile) {
+  std::string moduleFile = moduleName + ".so";
+
+  // Search relative to current file's directory
+  if (!currentFile.empty()) {
+    fs::path currentDir = fs::path(currentFile).parent_path();
+    fs::path candidate = currentDir / moduleFile;
+    if (fs::exists(candidate)) {
+      return candidate.string();
+    }
+  }
+
+  // Search in import paths
+  for (const auto &path : importPaths_) {
+    fs::path candidate = fs::path(path) / moduleFile;
+    if (fs::exists(candidate)) {
+      return candidate.string();
+    }
+  }
+
   return "";
 }
 
