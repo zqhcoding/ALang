@@ -73,6 +73,9 @@ enum SlotType {
   // Coroutine handle.
   SlotCoro,
 
+  // Native C function (from .so module).
+  SlotNativeFunc,
+
   SlotEnd
 };
 
@@ -99,6 +102,10 @@ struct Slot {
       void *module_;        // SlotFunction/Graph/Class: pointer to module Object
       Upvalue **upvalues_;  // SlotFunction: pointer to upvalue pointer array (nullptr for module-level)
     } funcExt_;
+    struct {
+      void *api_;      // SlotNativeFunc: pointer to alang_module_api_t
+      int argCount_;   // SlotNativeFunc: declared argument count (-1 = variable)
+    } nativeExt_;
   } ext;
 
   // Lifecycle management
@@ -153,6 +160,8 @@ struct Slot {
         return reinterpret_cast<GcHeader *>(ext.gcStr_);
       case SlotCoro:
         return reinterpret_cast<GcHeader *>(value.addr);
+      case SlotNativeFunc:
+        return nullptr;  // Native function pointers are not GC-managed
       default:
         return nullptr;
     }
@@ -201,6 +210,16 @@ struct Slot {
       s.value.addr = hf;
       GcRef(reinterpret_cast<GcHeader *>(hf));
     }
+    return s;
+  }
+
+  // Factory for native C function (SlotNativeFunc)
+  static Slot WrapNativeFunc(void *func, void *api, int argCount) {
+    Slot s;
+    s.type = SlotNativeFunc;
+    s.value.addr = func;
+    s.ext.nativeExt_.api_ = api;
+    s.ext.nativeExt_.argCount_ = argCount;
     return s;
   }
 };
@@ -273,6 +292,9 @@ struct SlotHash {
       case SlotCoro:
         h ^= std::hash<const void *>{}(s.value.addr);
         break;
+      case SlotNativeFunc:
+        h ^= std::hash<const void *>{}(s.value.addr);
+        break;
       default:
         break;
     }
@@ -301,6 +323,8 @@ struct SlotEqual {
       case SlotObject:
         return lhs.value.addr == rhs.value.addr;
       case SlotCoro:
+        return lhs.value.addr == rhs.value.addr;
+      case SlotNativeFunc:
         return lhs.value.addr == rhs.value.addr;
       default:
         return false;
@@ -399,6 +423,7 @@ struct HeapFrame : public GcHeader {
   size_t stackDepth{0};        // Current frame depth into stack
   size_t retryPc{0};           // For I/O retry (Phase 2)
   Slot result;
+  void *coroNativeContext{nullptr};  // Saved native function context for I/O resume
   HeapFrame() { refcount = 0; }
   ~HeapFrame() = default;
 };
@@ -454,6 +479,9 @@ inline const char *GetSlotTypeStr(const Slot &slot) {
     }
     case SlotCoro: {
       return "coro";
+    }
+    case SlotNativeFunc: {
+      return "native";
     }
     case SlotInvalid: {
       return "<invalid>";
@@ -586,6 +614,8 @@ inline size_t GetSlotStrLen(const Slot &slot) {
       return strlen(slot.value.str_);
     case SlotCoro:
       return 10;  // "<coroutine>"
+    case SlotNativeFunc:
+      return 8;   // "<native>"
     default:
       return 16;  // conservative
   }
@@ -626,6 +656,9 @@ inline void AppendSlotStr(const Slot &slot, std::string &result) {
     }
     case SlotCoro:
       result += "<coroutine>";
+      break;
+    case SlotNativeFunc:
+      result += "<native>";
       break;
     default:
       result += "<unknown>";
@@ -723,6 +756,7 @@ class VM {
   void InstLoadUpvalue(ssize_t offset);
   void InstStoreUpvalue(ssize_t offset);
   void InstCo(ssize_t offset);
+  void InstImportNativeModule(ssize_t offset);
 
   // === Coroutine scheduler ===
   static constexpr int kCoroYieldInterval = 100;
@@ -743,6 +777,13 @@ class VM {
   // so GcMarkRoots can trace it. nullptr when no coroutine is running.
   std::vector<Frame> *coroSavedStack_{nullptr};
   size_t coroSavedDepth_{0};
+
+  // Native module cache — maps module name to dlopen handle + namespace Object
+  struct NativeModuleEntry {
+    void *dlopenHandle{nullptr};
+    Object *namespaceObj{nullptr};
+  };
+  std::unordered_map<std::string, NativeModuleEntry> nativeModuleCache_;
 
   // === Optimized instructions (instruction_opt.list order) ===
   void InstBinaryAddConst(ssize_t offset);

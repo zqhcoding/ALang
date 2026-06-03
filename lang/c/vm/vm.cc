@@ -5876,6 +5876,11 @@ void VM::RunCoroUntilDone(HeapFrame *hf) {
   }
 }
 
+void VM::InstImportNativeModule(ssize_t offset) {
+  throw RuntimeError("error: native module import not yet implemented", GetCurrentLineno(), GetCurrentColStart(),
+                     GetCurrentColLen());
+}
+
 void VM::InstBinaryAddConst(ssize_t offset) {
   const auto &cons = consts()[offset];
   auto lhs = std::move(CurrentStack().back());

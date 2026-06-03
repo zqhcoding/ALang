@@ -59,6 +59,7 @@ INSTRUCTION(StoreSlice)   // Store slice to array/list (arr[start:end] = val).
 INSTRUCTION(CallMethod)  // Call method on object.
 INSTRUCTION(CallMethodExplicit) // Call method with explicit target class (ParentClass.method()).
 INSTRUCTION(ImportModule) // Import and initialize module with args.
+INSTRUCTION(ImportNativeModule) // Import native .so module: offset = initializer pair count
 INSTRUCTION(UnaryTilde)  // Do unary tilde operation (list reverse).
 INSTRUCTION(TryEnter)       // Push exception handler: offset packs (catchPc << 20) | catchVarIndex
 INSTRUCTION(TryExit)        // Pop exception handler (normal flow exits try block)
