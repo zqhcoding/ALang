@@ -732,6 +732,18 @@ class VM {
   bool coroYieldRequested_{false};
   std::vector<HeapFrame *> readyQueue_;
 
+  // Coroutine exception info — preserved across stack swap for diagnostic propagation
+  std::string coroExceptionMsg_;
+  ssize_t coroExceptionLineno_{0};
+  int coroExceptionColStart_{0};
+  int coroExceptionColLen_{1};
+  Slot coroExceptionValue_;
+
+  // Coroutine GC safety — points to saved main stack during RunCoroSlice execution
+  // so GcMarkRoots can trace it. nullptr when no coroutine is running.
+  std::vector<Frame> *coroSavedStack_{nullptr};
+  size_t coroSavedDepth_{0};
+
   // === Optimized instructions (instruction_opt.list order) ===
   void InstBinaryAddConst(ssize_t offset);
   void InstBinarySubConst(ssize_t offset);

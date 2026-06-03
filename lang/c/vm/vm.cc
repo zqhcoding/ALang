@@ -2454,6 +2454,14 @@ Slot *VM::FindLoadedName(const std::string &str) {
     }
     auto symIdxIter = frame.symbolIndex.find(str);
     if (symIdxIter == frame.symbolIndex.end()) {
+      // Check moduleObject for module-level symbols (coroutine frames use this field
+      // instead of vars[0] to store module context)
+      if (frame.moduleObject != nullptr) {
+        auto attrIter = frame.moduleObject->attrs.find(str);
+        if (attrIter != frame.moduleObject->attrs.end()) {
+          return &attrIter->second;
+        }
+      }
       continue;
     }
     auto index = static_cast<size_t>(symIdxIter->second);
@@ -2467,6 +2475,13 @@ Slot *VM::FindLoadedName(const std::string &str) {
         if (attrIter != obj->attrs.end()) {
           return &attrIter->second;
         }
+      }
+    }
+    // Also check moduleObject for function frames (coroutines)
+    if (frame.moduleObject != nullptr) {
+      auto attrIter = frame.moduleObject->attrs.find(str);
+      if (attrIter != frame.moduleObject->attrs.end()) {
+        return &attrIter->second;
       }
     }
   }
@@ -2880,6 +2895,25 @@ void VM::GcMarkRoots() {
     }
     for (auto &sv : f.savedVars) {
       gc.TraceSlot(sv);
+    }
+  }
+
+  // 1b. Saved main stack during coroutine execution (GC safety)
+  if (coroSavedStack_ != nullptr) {
+    for (size_t i = 0; i < coroSavedDepth_; ++i) {
+      auto &f = (*coroSavedStack_)[i];
+      for (auto &v : f.vars) {
+        gc.TraceSlot(v);
+      }
+      for (auto &s : f.slots) {
+        gc.TraceSlot(s);
+      }
+      for (auto &[_, s] : f.names) {
+        gc.TraceSlot(s);
+      }
+      for (auto &sv : f.savedVars) {
+        gc.TraceSlot(sv);
+      }
     }
   }
 
@@ -5570,18 +5604,48 @@ void VM::InstCo(ssize_t offset) {
 
   HeapFrame *hf = GcNew<HeapFrame>();
 
-  // Build root frame: acts as caller to receive return value
+  // Find module-level code for global variable access within coroutine.
+  // The root frame must point to module code so GlobalVars()/GlobalSyms()
+  // (which use frameStack_.front().code) work correctly inside coroutine.
+  size_t moduleCodeIndex = 0;  // Default: top-level module code
+  if (moduleObject != nullptr) {
+    // Imported module function — use that module's code
+    moduleCodeIndex = moduleObject->classCodeIndex;
+  }
+  const auto &moduleCode = codes()[moduleCodeIndex];
+
+  // Build root frame: acts as caller to receive return value and provides
+  // module-level global variable access for the coroutine's frames.
   Frame root;
-  root.type = CodeFunction;
-  root.code = codeIndex;
-  root.instsBase = callCode.insts.data();
-  root.instsCount = 0;
-  root.numVars = 0;
+  root.type = CodeModule;
+  root.code = moduleCodeIndex;
+  root.instsBase = moduleCode.insts.data();
+  root.instsCount = 0;  // Never executed — only provides global context
+  root.numVars = moduleCode.symbols.size();
   root.numArgs = 0;
   root.upvalues = nullptr;
-  root.moduleObject = nullptr;
+  root.moduleObject = moduleObject;
   root.returnModuleToCaller = false;
   root.cacheModule = false;
+  root.vars.assign(moduleCode.symbols.size(), Slot());
+  for (auto &v : root.vars) {
+    v.type = SlotInvalid;
+  }
+  // Copy symbolIndex from the main VM's module frame for global lookup
+  for (size_t i = 0; i < moduleCode.symbols.size(); ++i) {
+    root.symbolIndex[moduleCode.symbols[i]] = static_cast<ssize_t>(i);
+  }
+  // Copy global variable values from the main VM's module frame so
+  // the coroutine can access already-defined module-level variables.
+  if (!frameStack_.empty()) {
+    const auto &mainModuleVars = frameStack_.front().vars;
+    size_t copySize = std::min(root.vars.size(), mainModuleVars.size());
+    for (size_t i = 0; i < copySize; ++i) {
+      if (mainModuleVars[i].type != SlotInvalid && mainModuleVars[i].type != SlotEnd) {
+        root.vars[i] = mainModuleVars[i];
+      }
+    }
+  }
 
   // Build function frame with args
   Frame funcFrame;
@@ -5639,13 +5703,32 @@ void VM::CoroPause(HeapFrame *hf) {
 }
 
 int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
-  // Save main VM stack
+  // Skip I/O-blocked coroutines — they must wait for event loop resume
+  if (hf->state == CORO_WAITING) {
+    return 0;
+  }
+
+  // Save main VM state
   std::vector<Frame> savedStack;
   savedStack.swap(frameStack_);
   size_t savedDepth = frameDepth_;
   bool savedModuleReturned = moduleReturnedFlag_;
   moduleReturnedFlag_ = false;
   Upvalue *savedOpenUpvalues = openUpvalues_;
+  std::vector<ExceptionHandler> savedExceptionHandlers = std::move(exceptionHandlers_);
+  Slot savedThrownValue = std::move(thrownValue_);
+  std::unordered_map<uint64_t, std::tuple<ssize_t, ssize_t, bool>> savedInlineCache = std::move(inlineCache_);
+  std::unordered_map<uint64_t, std::tuple<ssize_t, ssize_t, bool>> savedStoreCache = std::move(storeCache_);
+
+  // Store saved stack in VM member so GC can trace it during coroutine execution
+  coroSavedStack_ = &savedStack;
+  coroSavedDepth_ = savedDepth;
+
+  // Clear inline caches — they use absolute frameStack_ indices that are invalid after swap
+  inlineCache_.clear();
+  storeCache_.clear();
+  exceptionHandlers_.clear();
+  thrownValue_ = Slot();
 
   // Restore coroutine stack
   frameStack_.swap(hf->stack);
@@ -5705,8 +5788,18 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
       CloseUpvaluesForFrame(frame_);
       PopFrame();
     }
-  } catch (Exception &) {
+  } catch (Exception &e) {
     exceptionHit = true;
+    coroExceptionMsg_ = e.what();
+    coroExceptionLineno_ = e.lineno();
+    coroExceptionColStart_ = e.colStart();
+    coroExceptionColLen_ = e.colLen();
+    if (e.isRuntimeError()) {
+      coroExceptionValue_ = e.value();
+    } else {
+      // User-thrown value — the thrown Slot is the exception's value
+      coroExceptionValue_ = e.value();
+    }
   }
 
   // Save coroutine stack before restoring main
@@ -5731,18 +5824,23 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
   }
 
   // Restore main VM
+  coroSavedStack_ = nullptr;  // Clear GC visibility pointer first
   frameStack_.swap(savedStack);
   frameDepth_ = savedDepth;
   moduleReturnedFlag_ = savedModuleReturned;
   openUpvalues_ = savedOpenUpvalues;
+  exceptionHandlers_ = std::move(savedExceptionHandlers);
+  thrownValue_ = std::move(savedThrownValue);
+  inlineCache_ = std::move(savedInlineCache);
+  storeCache_ = std::move(savedStoreCache);
   frame_ = &frameStack_[frameDepth_ - 1];
   AnchorIP();
 
   if (exceptionHit) {
-    // Clear coroYieldRequested_ set by CoroPause if any
     coroYieldRequested_ = false;
-    // Reconstruct the exception from the thrown value
-    throw RuntimeError("error: unhandled exception in coroutine", 0, 0, 1);
+    // Preserve original exception value/message for diagnostics
+    throw RuntimeError("error: unhandled exception in coroutine: " + coroExceptionMsg_, coroExceptionLineno_,
+                       coroExceptionColStart_, coroExceptionColLen_);
   }
 
   return instCount;
@@ -5752,12 +5850,23 @@ void VM::RunCoroUntilDone(HeapFrame *hf) {
   if (hf->state == CORO_DONE) {
     return;
   }
+  int stallCount = 0;
   while (hf->state != CORO_DONE) {
-    RunCoroSlice(hf, kCoroYieldInterval);
+    int totalInsts = 0;
+    totalInsts += RunCoroSlice(hf, kCoroYieldInterval);
     for (auto *other : readyQueue_) {
       if (other != hf && (other->state == CORO_READY || other->state == CORO_SUSPENDED)) {
-        RunCoroSlice(other, kCoroYieldInterval);
+        totalInsts += RunCoroSlice(other, kCoroYieldInterval);
       }
+    }
+    // Detect all-WAITING stall: no progress made, no event loop to resume them
+    if (totalInsts == 0 && hf->state == CORO_WAITING) {
+      ++stallCount;
+      if (stallCount >= 100) {
+        throw RuntimeError("error: coroutine stalled on I/O — no event loop available", 0, 0, 1);
+      }
+    } else {
+      stallCount = 0;
     }
   }
   auto it = std::find(readyQueue_.begin(), readyQueue_.end(), hf);
