@@ -141,7 +141,10 @@ class GcCollector {
   void OnAlloc();  // Defined in gc.cc (needs full VM type)
 
   void SetVM(VM *vm) { vm_ = vm; }
-  void SetThreshold(int threshold) { gcThreshold_ = threshold; }
+  void SetThreshold(int threshold) {
+    gcThreshold_ = threshold;
+    fixedMode_ = true;  // SetThreshold forces fixed-threshold mode
+  }
   int threshold() const { return gcThreshold_; }
   int allocCount() const { return allocCount_; }
 
@@ -155,18 +158,32 @@ class GcCollector {
   }
 
   void InitThreshold() {
-    gcThreshold_ = 100000;
+    // Default: adaptive mode with growth factor 2.0
+    growthFactor_ = 2.0;
+    gcThreshold_ = 100000;  // Initial threshold (same as old fixed default)
+    fixedMode_ = false;
+    // If ALANG_GC_THRESHOLD is set, use fixed-threshold mode (backward compat)
     const char *env = std::getenv("ALANG_GC_THRESHOLD");
     if (env != nullptr) {
       gcThreshold_ = std::stoi(env);
+      fixedMode_ = true;
+    }
+    // If ALANG_GC_GROWTH is set, override growth factor (adaptive mode)
+    const char *growthEnv = std::getenv("ALANG_GC_GROWTH");
+    if (growthEnv != nullptr) {
+      growthFactor_ = std::stod(growthEnv);
     }
   }
+
+  void AdjustThreshold();
 
   GcHeader sentinel_;
   GcAllocator allocator_;
   VM *vm_{nullptr};
   int allocCount_{0};
   int gcThreshold_;
+  double growthFactor_;
+  bool fixedMode_;
 };
 
 // ========== GcUnref (after GcCollector is fully defined) ==========

@@ -68,6 +68,7 @@ void GcCollector::FreeObject(GcHeader *obj) {
 
 void GcCollector::Collect() {
   SweepPhase();
+  AdjustThreshold();
   allocator_.Trim();
 }
 
@@ -167,6 +168,30 @@ void GcCollector::OnAlloc() {
     }
     Collect();
     allocCount_ = 0;
+  }
+}
+
+void GcCollector::AdjustThreshold() {
+  if (fixedMode_) {
+    return;
+  }
+  // Count live objects remaining after sweep
+  int liveCount = 0;
+  GcHeader *cur = sentinel_.next;
+  while (cur != &sentinel_) {
+    ++liveCount;
+    cur = cur->next;
+  }
+  // Adaptive heuristic: next threshold scales with live object count.
+  // liveCount * growthFactor naturally handles both patterns:
+  //   - RC-heavy: few live objects → low threshold → frequent but cheap GC
+  //   - GC-heavy: many live objects → high threshold → infrequent but thorough GC
+  // Using liveCount as the base (not current threshold) prevents exponential
+  // growth that would allow huge memory peaks between GC cycles.
+  gcThreshold_ = static_cast<int>(liveCount * growthFactor_);
+  // Ensure threshold never drops below a minimum to prevent runaway GC
+  if (gcThreshold_ < 100) {
+    gcThreshold_ = 100;
   }
 }
 
