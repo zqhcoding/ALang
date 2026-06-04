@@ -369,8 +369,37 @@ int NetHvHttpPost(const char *url, const char *post_body, int post_len,
   return 0;
 }
 
-// HTTP server — stub
+// HTTP server wrapper — holds both server and service for proper cleanup
+#include <hv/HttpServer.h>
+struct HttpServerWrapper {
+  hv::HttpServer *server;
+  HttpService *service;
+};
+
 void *NetHvHttpServe(void *loop, const char *host, int port) {
-  // TODO: implement with http_server_t
-  return nullptr;
+  (void)loop;
+
+  auto *service = new HttpService();
+  service->GET("/", [](HttpRequest *req, HttpResponse *resp) {
+    (void)req;
+    resp->body = "Hello from A-Lang HTTP Server\n";
+    return 200;
+  });
+
+  auto *wrapper = new HttpServerWrapper();
+  wrapper->server = new hv::HttpServer(service);
+  wrapper->service = service;
+  wrapper->server->setHost(host);
+  wrapper->server->setPort(port);
+  wrapper->server->setThreadNum(1);
+
+  int ret = wrapper->server->start();
+  if (ret != 0) {
+    delete wrapper->server;
+    delete service;
+    delete wrapper;
+    return nullptr;
+  }
+
+  return (void *)wrapper;
 }

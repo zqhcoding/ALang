@@ -513,7 +513,20 @@ alang_slot_t NetHttpPost(alang_module_api_t *api, alang_slot_t *args, int argc) 
 
 // HTTP server stub — will implement in 3.10
 alang_slot_t NetHttpServe(alang_module_api_t *api, alang_slot_t *args, int argc) {
-  alang_slot_t result;
-  result.type = ALANG_SLOT_VOID;
-  return result;
+  if (argc < 2 || args[0].type != ALANG_SLOT_STRING || args[1].type != ALANG_SLOT_INT) {
+    return api->MakeVoid();
+  }
+
+  const char *host = args[0].value.str_val;
+  int port = (int)args[1].value.int_val;
+
+  void *server = NetHvHttpServe(nullptr, host, port);
+  if (server == nullptr) {
+    return api->MakeVoid();
+  }
+
+  char buf[64];
+  snprintf(buf, sizeof(buf), "%p", server);
+  char *str = strdup(buf);
+  return api->MakeString(str);
 }
