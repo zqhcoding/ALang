@@ -8,7 +8,7 @@ set -e
 usage()
 {
   echo "Usage:"
-  echo "bash build.sh [-D] [-d [lexer,parser,compiler,vm,tensor,ops,runtime,py]] [-i] [-h]"
+  echo "bash build.sh [-D] [-d [lexer,parser,compiler,vm,tensor,ops,runtime,py]] [-i] [-h] [-L]"
   echo ""
   echo "Options:"
   echo "    -d Enable log print of modules, separated by comma(eg. -d parser,compiler),"
@@ -17,6 +17,7 @@ usage()
   echo "    -i Enable increment building, default off"
   echo "    -D Debug version (O0 + debug symbols), default Release version (O3)"
   echo "    -r Enable run tensor, default off"
+  echo "    -L Enable libhv file logging (libhv.YYYYMMDD.log), default off"
 }
 
 default_options()
@@ -27,7 +28,7 @@ default_options()
 
 process_options()
 {
-    while getopts 'Dd:hir' OPT; do
+    while getopts 'Dd:hirL' OPT; do
         case $OPT in
             D)
                 # Debug version or not.
@@ -45,6 +46,7 @@ process_options()
                 ;;
             i) export INC_BUILD=1;;
             r) export RUN_TENSOR="-DENABLE_RUN_TENSOR=on";;
+            L) export ENABLE_LIBHV_LOG=1;;
             h)
                 usage
                 exit 0
@@ -127,7 +129,7 @@ python $LANG_PATH/py/python/check_api.py
 ##################################################
 echo "=============================="
 echo "Build native modules:"
-bash "${SCRIPT_PATH}/net/build.sh"
+ENABLE_LIBHV_LOG="${ENABLE_LIBHV_LOG}" bash "${SCRIPT_PATH}/net/build.sh"
 echo "=============================="
 
 

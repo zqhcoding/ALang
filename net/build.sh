@@ -27,12 +27,22 @@ if [ ! -d "${DEPS_DIR}/include/hv" ]; then
 fi
 
 echo "Building libnet.so..."
+echo "  ENABLE_LIBHV_LOG=${ENABLE_LIBHV_LOG:-not set}"
+
+LIBHV_LOG_FLAG=""
+if [ "${ENABLE_LIBHV_LOG}" = "1" ]; then
+  LIBHV_LOG_FLAG="-DENABLE_LIBHV_LOG"
+  echo "  -> libhv file logging ENABLED (libhv.YYYYMMDD.log will be created)"
+else
+  echo "  -> libhv file logging DISABLED (use -L in root build.sh to enable)"
+fi
 
 g++ -shared -fPIC \
   -o "${SCRIPT_DIR}/libnet.so" \
   -I"${ALANG_DIR}/lang/api" \
   -I"${ALANG_DIR}/net" \
   -I"${DEPS_DIR}/include" \
+  ${LIBHV_LOG_FLAG} \
   "${SCRIPT_DIR}/net_module.cc" \
   "${SCRIPT_DIR}/net_adapter.cc" \
   "${SCRIPT_DIR}/net_context.cc" \

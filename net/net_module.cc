@@ -11,7 +11,13 @@
 #include "net_adapter.h"
 #include "../lang/api/alang_module.h"
 
+#include <hv/hlog.h>
+
 DA_API int alang_module_init(alang_module_api_t *api) {
+#ifndef ENABLE_LIBHV_LOG
+  // Suppress libhv default file logger (creates libhv.YYYYMMDD.log in CWD)
+  hlog_disable();
+#endif
   if (api->version != ALANG_MODULE_API_VERSION) {
     return -1;
   }
