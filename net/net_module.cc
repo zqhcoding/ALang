@@ -34,6 +34,7 @@ DA_API int alang_module_init(alang_module_api_t *api) {
   api->RegisterFunction(api, "http_get", (alang_native_func_t)NetHttpGet, 1);
   api->RegisterFunction(api, "http_post", (alang_native_func_t)NetHttpPost, 3);
   api->RegisterFunction(api, "http_serve", (alang_native_func_t)NetHttpServe, 3);
+  api->RegisterFunction(api, "http_close", (alang_native_func_t)NetHttpClose, 1);
 
   return 0;
 }

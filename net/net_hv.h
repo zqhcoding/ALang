@@ -69,5 +69,6 @@ int NetHvHttpPost(const char *url, const char *body, int body_len, int *status, 
 
 // HTTP server
 void *NetHvHttpServe(void *loop, const char *host, int port);
+void NetHvHttpClose(void *server);
 
 #endif  // __NET_HV_H__

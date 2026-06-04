@@ -302,8 +302,7 @@ alang_slot_t NetTcpListen(alang_module_api_t *api, alang_slot_t *args, int argc)
 
   char buf[64];
   snprintf(buf, sizeof(buf), "%p", server);
-  char *str = strdup(buf);
-  return api->MakeString(str);
+  return api->MakeString(buf);
 }
 
 // UDP read callback — called by libhv when UDP data arrives
@@ -359,11 +358,25 @@ alang_slot_t NetUdpBind(alang_module_api_t *api, alang_slot_t *args, int argc) {
 
   ctx->handle = handle;
 
-  // Use strdup'd string to avoid stack lifetime issues
   char buf[64];
   snprintf(buf, sizeof(buf), "%p", ctx);
-  char *str = strdup(buf);
-  return api->MakeString(str);
+  return api->MakeString(buf);
+}
+
+// HTTP close: stop HTTP server and free resources
+alang_slot_t NetHttpClose(alang_module_api_t *api, alang_slot_t *args, int argc) {
+  if (argc < 1 || args[0].type != ALANG_SLOT_STRING) {
+    return api->MakeVoid();
+  }
+
+  void *server = nullptr;
+  sscanf(args[0].value.str_val, "%p", &server);
+  if (server == nullptr) {
+    return api->MakeVoid();
+  }
+
+  NetHvHttpClose(server);
+  return api->MakeVoid();
 }
 
 // UDP sendto: send datagram to specified host:port
@@ -480,6 +493,7 @@ alang_slot_t NetHttpGet(alang_module_api_t *api, alang_slot_t *args, int argc) {
   }
 
   alang_slot_t result = api->MakeString(body);
+  free(body);
   return result;
 }
 
@@ -508,10 +522,12 @@ alang_slot_t NetHttpPost(alang_module_api_t *api, alang_slot_t *args, int argc) 
   }
 
   alang_slot_t result = api->MakeString(resp_body);
+  free(resp_body);
   return result;
 }
 
-// HTTP server stub — will implement in 3.10
+// HTTP server: start HTTP server on host:port (synchronous — blocks current thread? Actually starts in background threads)
+// Returns server handle as string, or void on failure
 alang_slot_t NetHttpServe(alang_module_api_t *api, alang_slot_t *args, int argc) {
   if (argc < 2 || args[0].type != ALANG_SLOT_STRING || args[1].type != ALANG_SLOT_INT) {
     return api->MakeVoid();
@@ -527,6 +543,5 @@ alang_slot_t NetHttpServe(alang_module_api_t *api, alang_slot_t *args, int argc)
 
   char buf[64];
   snprintf(buf, sizeof(buf), "%p", server);
-  char *str = strdup(buf);
-  return api->MakeString(str);
+  return api->MakeString(buf);
 }

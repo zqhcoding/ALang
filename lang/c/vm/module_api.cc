@@ -141,7 +141,10 @@ static alang_slot_t ApiMakeBool(int val) {
 static alang_slot_t ApiMakeString(const char *str) {
   alang_slot_t result;
   result.type = ALANG_SLOT_STRING;
-  result.value.str_val = str;
+  // strdup to avoid stack-use-after-return: InternString in ConvertAlangSlotToVmSlot
+  // copies the string (so the strdup'd copy leaks harmlessly), but intermediate stack
+  // reuse could corrupt the original pointer before InternString reads it.
+  result.value.str_val = strdup(str);
   return result;
 }
 

@@ -46,5 +46,6 @@ alang_slot_t NetHttpPost(alang_module_api_t *api, alang_slot_t *args, int argc);
 
 // HTTP server
 alang_slot_t NetHttpServe(alang_module_api_t *api, alang_slot_t *args, int argc);
+alang_slot_t NetHttpClose(alang_module_api_t *api, alang_slot_t *args, int argc);
 
 #endif  // __NET_ADAPTER_H__

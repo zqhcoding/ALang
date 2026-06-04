@@ -403,3 +403,12 @@ void *NetHvHttpServe(void *loop, const char *host, int port) {
 
   return (void *)wrapper;
 }
+
+void NetHvHttpClose(void *server) {
+  auto *wrapper = (HttpServerWrapper *)server;
+  if (wrapper == nullptr) return;
+  wrapper->server->stop();
+  delete wrapper->server;
+  delete wrapper->service;
+  delete wrapper;
+}
