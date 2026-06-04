@@ -63,13 +63,9 @@ void *NetHvUdpBind(void *loop, const char *host, int port,
 int NetHvUdpSendto(void *handle, const char *data, int len, const char *host, int port);
 void NetHvUdpClose(void *handle);
 
-// HTTP client
-void *NetHvHttpGet(void *loop, const char *url,
-                    void (*on_response)(void *ctx, int status, const char *body, int body_len),
-                    void *ctx);
-void *NetHvHttpPost(void *loop, const char *url, const char *body, int body_len,
-                     void (*on_response)(void *ctx, int status, const char *resp_body, int resp_len),
-                     void *ctx);
+// HTTP client (synchronous — blocks current thread, no yield)
+int NetHvHttpGet(const char *url, int *status, char **body, int *body_len);
+int NetHvHttpPost(const char *url, const char *body, int body_len, int *status, char **resp_body, int *resp_len);
 
 // HTTP server
 void *NetHvHttpServe(void *loop, const char *host, int port);

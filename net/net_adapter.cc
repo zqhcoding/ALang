@@ -459,16 +459,55 @@ alang_slot_t NetUdpClose(alang_module_api_t *api, alang_slot_t *args, int argc) 
   return api->MakeVoid();
 }
 
-// HTTP client stubs — will implement in 3.9
+// HTTP GET: synchronous HTTP GET request
+// args[0] = url string
+// Returns response body as string, or void on error
 alang_slot_t NetHttpGet(alang_module_api_t *api, alang_slot_t *args, int argc) {
-  alang_slot_t result;
-  result.type = ALANG_SLOT_VOID;
+  if (argc < 1 || args[0].type != ALANG_SLOT_STRING) {
+    return api->MakeVoid();
+  }
+
+  const char *url = args[0].value.str_val;
+
+  int status = 0;
+  char *body = nullptr;
+  int body_len = 0;
+
+  int ret = NetHvHttpGet(url, &status, &body, &body_len);
+  if (ret != 0 || body == nullptr) {
+    free(body);
+    return api->MakeVoid();
+  }
+
+  alang_slot_t result = api->MakeString(body);
   return result;
 }
 
+// HTTP POST: synchronous HTTP POST request
+// args[0] = url string, args[1] = body string, args[2] = content_type string (optional)
+// Returns response body as string, or void on error
 alang_slot_t NetHttpPost(alang_module_api_t *api, alang_slot_t *args, int argc) {
-  alang_slot_t result;
-  result.type = ALANG_SLOT_VOID;
+  if (argc < 2 ||
+      args[0].type != ALANG_SLOT_STRING ||
+      args[1].type != ALANG_SLOT_STRING) {
+    return api->MakeVoid();
+  }
+
+  const char *url = args[0].value.str_val;
+  const char *post_body = args[1].value.str_val;
+  int post_len = (int)strlen(post_body);
+
+  int status = 0;
+  char *resp_body = nullptr;
+  int resp_len = 0;
+
+  int ret = NetHvHttpPost(url, post_body, post_len, &status, &resp_body, &resp_len);
+  if (ret != 0 || resp_body == nullptr) {
+    free(resp_body);
+    return api->MakeVoid();
+  }
+
+  alang_slot_t result = api->MakeString(resp_body);
   return result;
 }
 

@@ -301,17 +301,72 @@ void NetHvUdpClose(void *handle) {
   }
 }
 
-// HTTP client — stubs
-void *NetHvHttpGet(void *loop, const char *url,
-                    void (*on_response)(void *ctx, int status, const char *body, int body_len), void *ctx) {
-  // TODO: implement with http_client_t
-  return nullptr;
+// HTTP client — synchronous (blocks current thread)
+#include <hv/HttpClient.h>
+#include <hv/HttpMessage.h>
+
+int NetHvHttpGet(const char *url, int *status, char **body, int *body_len) {
+  if (url == nullptr) return -1;
+
+  HttpRequest req;
+  req.method = HTTP_GET;
+  req.url = url;
+
+  HttpResponse res;
+  int ret = http_client_send(&req, &res);
+  if (ret != 0) {
+    return ret;
+  }
+
+  if (status != nullptr) {
+    *status = res.status_code;
+  }
+
+  if (body != nullptr && body_len != nullptr) {
+    const std::string &bodyStr = res.Body();
+    *body_len = (int)bodyStr.size();
+    *body = (char *)malloc(*body_len + 1);
+    if (*body != nullptr) {
+      memcpy(*body, bodyStr.c_str(), *body_len);
+      (*body)[*body_len] = '\0';
+    }
+  }
+
+  return 0;
 }
 
-void *NetHvHttpPost(void *loop, const char *url, const char *body, int body_len,
-                     void (*on_response)(void *ctx, int status, const char *resp_body, int resp_len), void *ctx) {
-  // TODO
-  return nullptr;
+int NetHvHttpPost(const char *url, const char *post_body, int post_len,
+                   int *status, char **resp_body, int *resp_len) {
+  if (url == nullptr) return -1;
+
+  HttpRequest req;
+  req.method = HTTP_POST;
+  req.url = url;
+  if (post_body != nullptr && post_len > 0) {
+    req.body = std::string(post_body, post_len);
+  }
+
+  HttpResponse res;
+  int ret = http_client_send(&req, &res);
+  if (ret != 0) {
+    return ret;
+  }
+
+  if (status != nullptr) {
+    *status = res.status_code;
+  }
+
+  if (resp_body != nullptr && resp_len != nullptr) {
+    const std::string &bodyStr = res.Body();
+    *resp_len = (int)bodyStr.size();
+    *resp_body = (char *)malloc(*resp_len + 1);
+    if (*resp_body != nullptr) {
+      memcpy(*resp_body, bodyStr.c_str(), *resp_len);
+      (*resp_body)[*resp_len] = '\0';
+    }
+  }
+
+  return 0;
 }
 
 // HTTP server — stub
