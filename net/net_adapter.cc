@@ -12,6 +12,10 @@
 #include "net_hv.h"
 
 #include <cstdlib>
+#include <cstring>
+#include <netdb.h>
+#include <arpa/inet.h>
+#include <sys/socket.h>
 
 // Blocking pump — called by VM when all coroutines are I/O-waiting
 void NetAdapterBlockingPump(void *ctx) {
@@ -63,12 +67,31 @@ alang_slot_t NetSleep(alang_module_api_t *api, alang_slot_t *args, int argc) {
   return api->MakeVoid();
 }
 
-// DNS — stub, will implement in 3.6
+// DNS: synchronous resolution using getaddrinfo (fast, millisecond-level blocking)
 alang_slot_t NetDnsResolve(alang_module_api_t *api, alang_slot_t *args, int argc) {
-  alang_slot_t result;
-  result.type = ALANG_SLOT_STRING;
-  result.value.str_val = "";
-  return result;
+  if (argc < 1 || args[0].type != ALANG_SLOT_STRING) {
+    return api->MakeVoid();
+  }
+
+  const char *hostname = args[0].value.str_val;
+  struct addrinfo hints = {};
+  hints.ai_family = AF_INET;  // IPv4
+  hints.ai_socktype = SOCK_STREAM;
+  struct addrinfo *result_list = nullptr;
+
+  int rc = getaddrinfo(hostname, nullptr, &hints, &result_list);
+  if (rc != 0 || result_list == nullptr) {
+    freeaddrinfo(result_list);
+    return api->MakeString("");
+  }
+
+  // Extract first IPv4 address
+  struct sockaddr_in *addr = (struct sockaddr_in *)result_list->ai_addr;
+  char ip_str[INET_ADDRSTRLEN];
+  inet_ntop(AF_INET, &addr->sin_addr, ip_str, INET_ADDRSTRLEN);
+  freeaddrinfo(result_list);
+
+  return api->MakeString(ip_str);
 }
 
 // TCP stubs — will implement in 3.7
