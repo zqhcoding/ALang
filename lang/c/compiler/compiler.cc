@@ -2446,6 +2446,31 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
 
   auto existingModuleIter = moduleInfos_.find(moduleName);
   if (existingModuleIter != moduleInfos_.end()) {
+    if (existingModuleIter->second.isNative) {
+      // Native module: re-emit LoadConst + ImportNativeModule + StoreLocal
+      auto emitNativeImport = [&]() {
+        Constant nameConst;
+        nameConst.type = ConstType_str;
+        nameConst.value.str = importedStringPool_.emplace(moduleName).first->c_str();
+        ssize_t constIndex = static_cast<ssize_t>(CurrentCode().constants.size());
+        CurrentCode().constants.emplace_back(nameConst);
+        AddInstruction({.inst = Inst_LoadConst, .offset = constIndex, .lineno = lineno,
+                         .colStart = stmt->columnStart, .colLen = importColLen});
+
+        AddInstruction({.inst = Inst_ImportNativeModule, .offset = 0,
+                         .lineno = lineno, .colStart = stmt->columnStart, .colLen = importColLen});
+
+        ssize_t bindIndex = FindSymbolIndex(bindName);
+        if (bindIndex == -1) {
+          bindIndex = AddSymbol(bindName);
+        }
+        AddInstruction({.inst = Inst_StoreLocal, .offset = bindIndex,
+                         .lineno = lineno, .colStart = stmt->columnStart, .colLen = importColLen});
+      };
+      emitNativeImport();
+      LOG_OUT << "Native module '" << moduleName << "' re-imported (cached at VM level)";
+      return true;
+    }
     emitImport(existingModuleIter->second.moduleCodeIndex);
     LOG_OUT << "Module '" << moduleName << "' imported from existing module code";
     return true;
