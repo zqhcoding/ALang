@@ -19,6 +19,8 @@
 #include <cstdlib>
 #include <filesystem>
 #include <sstream>
+#include <unistd.h>
+#include <climits>
 
 #include "common/common.h"
 #include "common/logger.h"
@@ -38,6 +40,18 @@ ModuleLoader::ModuleLoader() {
   const char *alangPath = std::getenv("ALANG_PATH");
   if (alangPath != nullptr) {
     importPaths_.push_back(alangPath);
+  }
+
+  // Add path relative to the alang binary's directory
+  // Layout: bin/alang + lib/libnet.so   → binary_dir/../lib/
+  // Works for both system install (/usr/local/bin/alang → /usr/local/lib/)
+  // and standalone (./output/bin/alang → ./output/lib/)
+  char selfPath[PATH_MAX];
+  ssize_t len = readlink("/proc/self/exe", selfPath, sizeof(selfPath) - 1);
+  if (len > 0) {
+    selfPath[len] = '\0';
+    fs::path binDir = fs::path(selfPath).parent_path();
+    importPaths_.push_back((binDir / ".." / "lib").lexically_normal().string());
   }
 
   // Add system path for native modules
@@ -139,22 +153,28 @@ std::string ModuleLoader::FindAlModuleFile(const std::string &moduleName, const 
 }
 
 std::string ModuleLoader::FindNativeModuleFile(const std::string &moduleName, const std::string &currentFile) {
-  std::string moduleFile = moduleName + ".so";
+  // Try both <name>.so and lib<name>.so patterns
+  std::string patterns[] = {
+    moduleName + ".so",
+    "lib" + moduleName + ".so"
+  };
 
-  // Search relative to current file's directory
-  if (!currentFile.empty()) {
-    fs::path currentDir = fs::path(currentFile).parent_path();
-    fs::path candidate = currentDir / moduleFile;
-    if (fs::exists(candidate)) {
-      return candidate.string();
+  for (const auto &moduleFile : patterns) {
+    // Search relative to current file's directory
+    if (!currentFile.empty()) {
+      fs::path currentDir = fs::path(currentFile).parent_path();
+      fs::path candidate = currentDir / moduleFile;
+      if (fs::exists(candidate)) {
+        return candidate.string();
+      }
     }
-  }
 
-  // Search in import paths
-  for (const auto &path : importPaths_) {
-    fs::path candidate = fs::path(path) / moduleFile;
-    if (fs::exists(candidate)) {
-      return candidate.string();
+    // Search in import paths
+    for (const auto &path : importPaths_) {
+      fs::path candidate = fs::path(path) / moduleFile;
+      if (fs::exists(candidate)) {
+        return candidate.string();
+      }
     }
   }
 

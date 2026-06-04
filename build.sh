@@ -67,7 +67,7 @@ PY_CMAKE_ARGS="${PY_CMAKE_ARGS} $BUILD_TYPE $DEBUG $DEBUG_LOG_OUT $RUN_TENSOR"
 # Prepare source and build directories
 ##################################################
 CURRENT_PATH=$(pwd)
-SCRIPT_PATH=$(dirname "$0")
+SCRIPT_PATH=$(cd "$(dirname "$0")" && pwd)
 
 LANG_PATH=$CURRENT_PATH
 BUILD_DIR=$CURRENT_PATH/build
@@ -120,3 +120,37 @@ echo "=============================="
 export PYTHONPATH=$BUILD_DIR/py:$LANG_PATH/py/python
 echo "PYTHONPATH=$PYTHONPATH"
 python $LANG_PATH/py/python/check_api.py
+
+
+##################################################
+# Build native modules
+##################################################
+echo "=============================="
+echo "Build native modules:"
+bash "${SCRIPT_PATH}/net/build.sh"
+echo "=============================="
+
+
+##################################################
+# Collect artifacts into ./output/
+##################################################
+OUTPUT_DIR="${CURRENT_PATH}/output"
+mkdir -p "${OUTPUT_DIR}/bin" "${OUTPUT_DIR}/lib"
+
+# Copy alang binary
+cp "${BUILD_DIR}/lang/alang" "${OUTPUT_DIR}/bin/alang"
+
+# Copy native modules + libhv dependency
+cp "${SCRIPT_PATH}/net/libnet.so" "${OUTPUT_DIR}/lib/libnet.so"
+cp "${SCRIPT_PATH}/deps/libhv/lib/libhv.so" "${OUTPUT_DIR}/lib/libhv.so"
+
+# Copy install script
+cp "${SCRIPT_PATH}/install.sh" "${OUTPUT_DIR}/install.sh"
+
+echo "=============================="
+echo "Artifacts collected to ${OUTPUT_DIR}/"
+echo "  ${OUTPUT_DIR}/bin/alang"
+echo "  ${OUTPUT_DIR}/lib/libnet.so"
+echo "  ${OUTPUT_DIR}/lib/libhv.so"
+echo "  ${OUTPUT_DIR}/install.sh"
+echo "=============================="

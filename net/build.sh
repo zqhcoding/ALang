@@ -1,5 +1,5 @@
 #!/bin/bash
-# Build net.so — A-Lang native network module
+# Build libnet.so — A-Lang native network module (import as "net")
 # Dependencies: libhv (built from source if not installed)
 
 set -e
@@ -26,10 +26,10 @@ if [ ! -d "${DEPS_DIR}/include/hv" ]; then
   echo "libhv built and installed to ${DEPS_DIR}"
 fi
 
-echo "Building net.so..."
+echo "Building libnet.so..."
 
 g++ -shared -fPIC \
-  -o "${SCRIPT_DIR}/net.so" \
+  -o "${SCRIPT_DIR}/libnet.so" \
   -I"${ALANG_DIR}/lang/api" \
   -I"${ALANG_DIR}/net" \
   -I"${DEPS_DIR}/include" \
@@ -42,9 +42,12 @@ g++ -shared -fPIC \
   -Wl,-rpath,"${DEPS_DIR}/lib" \
   -std=c++17
 
-echo "net.so built successfully at ${SCRIPT_DIR}/net.so"
+echo "libnet.so built successfully at ${SCRIPT_DIR}/libnet.so"
 
-# Install for test suite
-cp "${SCRIPT_DIR}/net.so" "${ALANG_DIR}/tests/coroutine/net.so"
-cp "${SCRIPT_DIR}/net.so" "${ALANG_DIR}/tests/net/net.so"
-echo "Installed net.so to tests/ directories"
+# Install for test suite (need net.so symlink for module loader compatibility)
+ln -sf libnet.so "${SCRIPT_DIR}/net.so"
+cp "${SCRIPT_DIR}/libnet.so" "${ALANG_DIR}/tests/coroutine/libnet.so"
+cp "${SCRIPT_DIR}/libnet.so" "${ALANG_DIR}/tests/net/libnet.so"
+ln -sf libnet.so "${ALANG_DIR}/tests/coroutine/net.so"
+ln -sf libnet.so "${ALANG_DIR}/tests/net/net.so"
+echo "Installed libnet.so to tests/ directories"
