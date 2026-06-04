@@ -165,6 +165,11 @@ void NetHvTcpReadStart(void *handle) {
   }
 }
 
+int NetHvTcpFd(void *handle) {
+  if (handle == nullptr) return -1;
+  return hio_fd((hio_t *)handle);
+}
+
 void NetHvTcpClose(void *handle) {
   if (handle != nullptr) {
     hio_close((hio_t *)handle);

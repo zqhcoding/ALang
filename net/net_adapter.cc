@@ -108,11 +108,18 @@ static void OnTcpConnect(void *ctx_ptr) {
 }
 
 // TCP recv callback — called by libhv when data arrives
+// Copies data immediately (libhv buffer may be reused after callback returns)
 static void OnTcpRecv(void *ctx_ptr, const char *data, int len) {
   NetContext *ctx = (NetContext *)ctx_ptr;
   if (ctx != nullptr) {
-    // Store received data in context for the recv native func to pick up
-    ctx->result_str = data;
+    // Free previous result buffer if any (from prior recv)
+    if (ctx->result_str != nullptr) {
+      free((void *)ctx->result_str);
+    }
+    char *data_copy = (char *)malloc(len + 1);
+    memcpy(data_copy, data, len);
+    data_copy[len] = '\0';
+    ctx->result_str = data_copy;
     ctx->result_int = len;
     ctx->result_type = 3;  // string result
     auto *api = (alang_module_api_t *)ctx->alang_api;
@@ -125,18 +132,17 @@ alang_slot_t NetTcpConnect(alang_module_api_t *api, alang_slot_t *args, int argc
   // Check if this is a resume from I/O wait
   NetContext *ctx = (NetContext *)api->resume_context;
   if (ctx != nullptr) {
-    // Resume: connection established, start reading and create connection object
+    // Resume: connection established, create connection object
     void *handle = ctx->handle;
-    NetHvTcpReadStart(handle);
 
-    // Create connection object with .send/.recv/.close methods
+    // Create connection object
     alang_slot_t connObj = api->MakeDict(api);
 
-    // Store NetContext pointer as string in dict for method lookup
+    // Store NetContext pointer as string attr on the connection object
+    // Use SetAttr (not DictPut) — GetAttr looks up obj->attrs map
     char ctx_str[32];
     snprintf(ctx_str, sizeof(ctx_str), "%p", ctx);
-    alang_slot_t ctxSlot = api->MakeString(ctx_str);
-    api->DictPut(api, &connObj, api->MakeString("__ctx__"), ctxSlot);
+    api->SetAttr(api, connObj.value.obj_val, "__ctx__", api->MakeString(ctx_str));
 
     return connObj;
   }
@@ -180,28 +186,44 @@ alang_slot_t NetTcpSend(alang_module_api_t *api, alang_slot_t *args, int argc) {
 
   NetContext *ctx = nullptr;
   sscanf(ctxSlot.value.str_val, "%p", &ctx);
+  if (ctx == nullptr || ctx->handle == nullptr) {
+    return api->MakeVoid();
+  }
 
   const char *data = args[1].value.str_val;
   int len = (args[1].type == ALANG_SLOT_STRING) ? (int)strlen(data) : 0;
+  if (len == 0) {
+    return api->MakeInt(0);
+  }
 
-  NetHvTcpWrite(ctx->handle, data, len);
+  // Direct send() for immediate transmission (bypass libhv write queue)
+  int fd = NetHvTcpFd(ctx->handle);
+  if (fd < 0) {
+    return api->MakeInt(-1);
+  }
+  int sent = (int)::send(fd, data, len, 0);
+  if (sent < 0) {
+    return api->MakeInt(sent);
+  }
 
-  return api->MakeInt(len);
+  return api->MakeInt(sent);
 }
 
 // TCP recv: yield until data arrives, return received data as string
 alang_slot_t NetTcpRecv(alang_module_api_t *api, alang_slot_t *args, int argc) {
   // Check if this is a resume from I/O wait
-  NetContext *recvCtx = (NetContext *)api->resume_context;
-  if (recvCtx != nullptr) {
-    // Resume: data received
-    char *data_copy = (char *)malloc(recvCtx->result_int + 1);
-    memcpy(data_copy, recvCtx->result_str, recvCtx->result_int);
-    data_copy[recvCtx->result_int] = '\0';
-    alang_slot_t result = api->MakeString(data_copy);
-    free(data_copy);
-    NetContextFree(recvCtx);
-    return result;
+  NetContext *ctx = (NetContext *)api->resume_context;
+  if (ctx != nullptr) {
+    // Resume: data received (already copied by OnTcpRecv callback)
+    if (ctx->result_str != nullptr) {
+      alang_slot_t result = api->MakeString(ctx->result_str);
+      // Don't free — MakeString stores the pointer.
+      // The VM copies it via InternString after function returns.
+      // Owned buffer freed on next recv or tcp_close.
+      ctx->result_str = nullptr;
+      return result;
+    }
+    return api->MakeVoid();
   }
 
   if (argc < 1) {
@@ -209,27 +231,25 @@ alang_slot_t NetTcpRecv(alang_module_api_t *api, alang_slot_t *args, int argc) {
   }
 
   // First call: yield until data arrives
-  // Extract NetContext from connection object
   alang_slot_t ctxSlot = api->GetAttr(api, args[0].value.obj_val, "__ctx__");
   if (ctxSlot.type != ALANG_SLOT_STRING) {
     return api->MakeVoid();
   }
 
-  recvCtx = NetContextNew();
-  recvCtx->alang_coro = api->heap_frame;
-  recvCtx->alang_api = api;
+  ctx = nullptr;
+  sscanf(ctxSlot.value.str_val, "%p", &ctx);
+  if (ctx == nullptr) {
+    return api->MakeVoid();
+  }
 
-  void *handle = nullptr;
-  sscanf(ctxSlot.value.str_val, "%p", &handle);
-  recvCtx->handle = handle;
+  ctx->alang_coro = api->heap_frame;
+  ctx->alang_api = api;
+  ctx->result_str = nullptr;
+  ctx->result_int = 0;
 
-  // Update the read callback context to use this recv context
-  NetHvSetHandleUserdata(handle, recvCtx);
+  NetHvTcpReadStart(ctx->handle);
 
-  // Start reading
-  NetHvTcpReadStart(handle);
-
-  api->CoroPause(api, recvCtx);
+  api->CoroPause(api, ctx);
   return api->MakeVoid();
 }
 
@@ -246,6 +266,12 @@ alang_slot_t NetTcpClose(alang_module_api_t *api, alang_slot_t *args, int argc) 
 
   NetContext *ctx = nullptr;
   sscanf(ctxSlot.value.str_val, "%p", &ctx);
+
+  // Free any pending recv buffer
+  if (ctx != nullptr && ctx->result_str != nullptr) {
+    free((void *)ctx->result_str);
+    ctx->result_str = nullptr;
+  }
 
   NetHvTcpClose(ctx->handle);
   NetContextFree(ctx);

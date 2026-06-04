@@ -45,6 +45,14 @@ void *NetHvTcpConnect(void *loop, const char *host, int port,
                        void *ctx);
 int NetHvTcpWrite(void *handle, const char *data, int len);
 void NetHvTcpReadStart(void *handle);
+void *NetHvTcpListen(void *loop, const char *host, int port,
+                      void (*on_accept)(void *ctx, void *client_io), void *ctx);
+void *NetHvTcpConnect(void *loop, const char *host, int port,
+                       void (*on_connect)(void *ctx),
+                       void (*on_read)(void *ctx, const char *data, int len),
+                       void *ctx);
+int NetHvTcpWrite(void *handle, const char *data, int len);
+int NetHvTcpFd(void *handle);
 void NetHvTcpClose(void *handle);
 void NetHvSetHandleUserdata(void *handle, void *ctx);
 
