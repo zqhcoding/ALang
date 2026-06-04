@@ -3532,7 +3532,8 @@ void VM::InstDoCall(ssize_t offset) {
     auto nativeFunc = reinterpret_cast<alang_native_func_t>(funcNameSlot.value.addr);
     auto *apiStruct = static_cast<alang_module_api_t *>(funcNameSlot.ext.nativeExt_.api_);
 
-    apiStruct->heap_frame = nullptr;
+    // Set heap_frame to current coroutine (nullptr if not in coroutine context)
+    apiStruct->heap_frame = currentCoro_;
     apiStruct->resume_context = nullptr;
 
     // Convert stack Slots to alang_slot_t array
@@ -3544,6 +3545,13 @@ void VM::InstDoCall(ssize_t offset) {
 
     // Call native function
     alang_slot_t resultSlot = nativeFunc(apiStruct, alangArgs.data(), static_cast<int>(argsSize));
+
+    // If CoroPause was called (yield), rewind PC so instruction is re-dispatched on resume
+    if (currentCoro_ != nullptr && currentCoro_->state == CORO_WAITING) {
+      // Don't pop func+args — they'll be needed when instruction re-dispatches on resume
+      ip_ = frame_->instsBase + frame_->pc - 1;
+      return;
+    }
 
     // Convert result back to VM Slot
     Slot vmResult = ConvertAlangSlotToVmSlot(this, resultSlot);
@@ -5241,7 +5249,8 @@ void VM::InstCallMethod(ssize_t offset) {
       auto nativeFunc = reinterpret_cast<alang_native_func_t>(attrIter->second.value.addr);
       auto *apiStruct = static_cast<alang_module_api_t *>(attrIter->second.ext.nativeExt_.api_);
 
-      apiStruct->heap_frame = nullptr;
+      // Set heap_frame to current coroutine (nullptr if not in coroutine context)
+      apiStruct->heap_frame = currentCoro_;
       apiStruct->resume_context = nullptr;
 
       // Convert args to alang_slot_t array
@@ -5251,6 +5260,13 @@ void VM::InstCallMethod(ssize_t offset) {
       }
 
       alang_slot_t resultSlot = nativeFunc(apiStruct, alangArgs.data(), static_cast<int>(argsSize));
+
+      // If CoroPause was called (yield), rewind PC so instruction is re-dispatched on resume
+      if (currentCoro_ != nullptr && currentCoro_->state == CORO_WAITING) {
+        ip_ = frame_->instsBase + frame_->pc - 1;
+        return;
+      }
+
       Slot vmResult = ConvertAlangSlotToVmSlot(this, resultSlot);
 
       // Pop obj + methodName + args from stack, push result
@@ -5782,6 +5798,9 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
     return 0;
   }
 
+  // Track current coroutine for native module CoroPause support
+  currentCoro_ = hf;
+
   // Save main VM state
   std::vector<Frame> savedStack;
   savedStack.swap(frameStack_);
@@ -5808,6 +5827,10 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
   frameStack_.swap(hf->stack);
   frameDepth_ = hf->stackDepth;
   openUpvalues_ = nullptr;
+
+  // If resuming from I/O-waiting, coroNativeContext contains the saved context.
+  // Native function dispatch (InstDoCall/InstCallMethod) will set resume_context
+  // from hf->coroNativeContext when re-dispatching the yielded instruction.
 
   hf->state = CORO_RUNNING;
   int instCount = 0;
@@ -5898,6 +5921,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
   }
 
   // Restore main VM
+  currentCoro_ = nullptr;        // Clear coroutine tracking
   coroSavedStack_ = nullptr;  // Clear GC visibility pointer first
   frameStack_.swap(savedStack);
   frameDepth_ = savedDepth;
@@ -5933,11 +5957,16 @@ void VM::RunCoroUntilDone(HeapFrame *hf) {
         totalInsts += RunCoroSlice(other, kCoroYieldInterval);
       }
     }
-    // Detect all-WAITING stall: no progress made, no event loop to resume them
+    // Detect all-WAITING stall: no progress made
     if (totalInsts == 0 && hf->state == CORO_WAITING) {
       ++stallCount;
       if (stallCount >= 100) {
-        throw RuntimeError("error: coroutine stalled on I/O — no event loop available", 0, 0, 1);
+        if (blockingPumpFunc_) {
+          blockingPumpFunc_(blockingPumpCtx_);  // Block until I/O events resume coroutines
+          stallCount = 0;
+        } else {
+          throw RuntimeError("error: coroutine stalled on I/O — no event loop available", 0, 0, 1);
+        }
       }
     } else {
       stallCount = 0;
