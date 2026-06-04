@@ -54,7 +54,7 @@ void *NetHvTcpConnect(void *loop, const char *host, int port,
 int NetHvTcpWrite(void *handle, const char *data, int len);
 int NetHvTcpFd(void *handle);
 void NetHvTcpClose(void *handle);
-void NetHvSetHandleUserdata(void *handle, void *ctx);
+void NetHvTcpSetEcho(void *client_io);
 
 // UDP
 void *NetHvUdpBind(void *loop, const char *host, int port,

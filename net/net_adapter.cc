@@ -209,7 +209,7 @@ alang_slot_t NetTcpSend(alang_module_api_t *api, alang_slot_t *args, int argc) {
   return api->MakeInt(sent);
 }
 
-// TCP recv: yield until data arrives, return received data as string
+// TCP recv: read data from connection (yield until data arrives)
 alang_slot_t NetTcpRecv(alang_module_api_t *api, alang_slot_t *args, int argc) {
   // Check if this is a resume from I/O wait
   NetContext *ctx = (NetContext *)api->resume_context;
@@ -279,11 +279,30 @@ alang_slot_t NetTcpClose(alang_module_api_t *api, alang_slot_t *args, int argc) 
   return api->MakeVoid();
 }
 
-// TCP listen stub — not yet fully implemented for A-Lang handler integration
+// Accept callback for TCP echo server
+static void OnAccept(void *ctx, void *client_io) {
+  (void)ctx;
+  NetHvTcpSetEcho(client_io);
+}
+
+// TCP listen: start a TCP echo server on host:port (synchronous — no yield)
+// Returns server handle as string, or void on failure
 alang_slot_t NetTcpListen(alang_module_api_t *api, alang_slot_t *args, int argc) {
-  alang_slot_t result;
-  result.type = ALANG_SLOT_VOID;
-  return result;
+  if (argc < 2 || args[0].type != ALANG_SLOT_STRING || args[1].type != ALANG_SLOT_INT) {
+    return api->MakeVoid();
+  }
+
+  const char *host = args[0].value.str_val;
+  int port = (int)args[1].value.int_val;
+
+  void *server = NetHvTcpListen(NetHvGetLoop(), host, port, OnAccept, nullptr);
+  if (server == nullptr) {
+    return api->MakeVoid();
+  }
+
+  char buf[32];
+  snprintf(buf, sizeof(buf), "%p", server);
+  return api->MakeString(buf);
 }
 
 // UDP stubs — will implement in 3.8

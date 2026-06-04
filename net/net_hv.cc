@@ -176,10 +176,15 @@ void NetHvTcpClose(void *handle) {
   }
 }
 
-void NetHvSetHandleUserdata(void *handle, void *ctx) {
-  if (handle != nullptr) {
-    hevent_set_userdata((hio_t *)handle, ctx);
-  }
+// Set up echo on an accepted client connection
+void NetHvTcpSetEcho(void *client_io) {
+  auto *io = (hio_t *)client_io;
+  hio_setcb_read(io, [](hio_t *io, void *buf, int len) {
+    if (len > 0) {
+      hio_write(io, buf, len);
+    }
+  });
+  hio_read(io);
 }
 
 // TCP listen — creates TCP server
