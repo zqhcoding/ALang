@@ -11,7 +11,9 @@
 #include "net_hv.h"
 
 #include <hv/hloop.h>
+#include <arpa/inet.h>
 #include <cstdlib>
+#include <cstring>
 
 // Singleton event loop
 static hloop_t *g_loop = nullptr;
@@ -224,21 +226,79 @@ void *NetHvTcpListen(void *loop, const char *host, int port,
   return listenio;
 }
 
-// UDP — stubs
+// UDP read info — stored as io userdata for UDP bind
+struct UdpReadInfo {
+  void (*on_read)(void *ctx, const char *data, int len, const char *peer_host, int peer_port);
+  void *adapter_ctx;
+};
+
 void *NetHvUdpBind(void *loop, const char *host, int port,
                     void (*on_read)(void *ctx, const char *data, int len, const char *peer_host, int peer_port),
                     void *ctx) {
-  // TODO: implement with hio_create_udp_server
-  return nullptr;
+  if (loop == nullptr) {
+    loop = NetHvGetLoop();
+  }
+
+  hio_t *io = hloop_create_udp_server((hloop_t *)loop, host, port);
+  if (io == nullptr) {
+    return nullptr;
+  }
+
+  // Store read callback and adapter context
+  auto *info = (UdpReadInfo *)calloc(1, sizeof(UdpReadInfo));
+  info->on_read = on_read;
+  info->adapter_ctx = ctx;
+  hevent_set_userdata(io, info);
+
+  // Set read callback
+  hio_setcb_read(io, [](hio_t *io, void *buf, int len) {
+    auto *info = (UdpReadInfo *)hevent_userdata(io);
+    if (info == nullptr || info->on_read == nullptr) return;
+
+    // Get peer address from the io handle
+    struct sockaddr *peeraddr = hio_peeraddr(io);
+    char peer_host[64];
+    int peer_port = 0;
+
+    if (peeraddr != nullptr && peeraddr->sa_family == AF_INET) {
+      struct sockaddr_in *addr_in = (struct sockaddr_in *)peeraddr;
+      inet_ntop(AF_INET, &addr_in->sin_addr, peer_host, sizeof(peer_host));
+      peer_port = ntohs(addr_in->sin_port);
+    } else {
+      peer_host[0] = '\0';
+    }
+
+    info->on_read(info->adapter_ctx, (const char *)buf, len, peer_host, peer_port);
+  });
+
+  // Start reading
+  hio_read(io);
+
+  return io;
 }
 
 int NetHvUdpSendto(void *handle, const char *data, int len, const char *host, int port) {
-  // TODO: implement with hio_sendto
-  return -1;
+  if (handle == nullptr || data == nullptr) return -1;
+
+  struct sockaddr_in addr;
+  memset(&addr, 0, sizeof(addr));
+  addr.sin_family = AF_INET;
+  addr.sin_port = htons(port);
+  inet_pton(AF_INET, host, &addr.sin_addr);
+
+  return hio_sendto((hio_t *)handle, data, len, (struct sockaddr *)&addr);
 }
 
 void NetHvUdpClose(void *handle) {
-  // TODO
+  if (handle != nullptr) {
+    // Free the UdpReadInfo stored as userdata
+    auto *info = (UdpReadInfo *)hevent_userdata(handle);
+    if (info != nullptr) {
+      free(info);
+      hevent_set_userdata(handle, nullptr);
+    }
+    hio_close((hio_t *)handle);
+  }
 }
 
 // HTTP client — stubs

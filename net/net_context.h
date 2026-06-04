@@ -31,6 +31,8 @@ typedef struct NetContext {
     double result_float;
     const char *result_str;
     void *result_obj;
+    int result_port;          // Peer port (for UDP recvfrom)
+    const char *peer_host;    // Peer host string (for UDP recvfrom, strdup'd)
 } NetContext;
 
 // Create/destroy NetContext

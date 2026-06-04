@@ -300,34 +300,163 @@ alang_slot_t NetTcpListen(alang_module_api_t *api, alang_slot_t *args, int argc)
     return api->MakeVoid();
   }
 
-  char buf[32];
+  char buf[64];
   snprintf(buf, sizeof(buf), "%p", server);
-  return api->MakeString(buf);
+  char *str = strdup(buf);
+  return api->MakeString(str);
 }
 
-// UDP stubs — will implement in 3.8
+// UDP read callback — called by libhv when UDP data arrives
+static void OnUdpRead(void *ctx_ptr, const char *data, int len, const char *peer_host, int peer_port) {
+  NetContext *ctx = (NetContext *)ctx_ptr;
+  if (ctx == nullptr) return;
+
+  char *data_copy = (char *)malloc(len + 1);
+  if (data_copy == nullptr) return;
+  memcpy(data_copy, data, len);
+  data_copy[len] = '\0';
+
+  // Free previous result if any
+  if (ctx->result_str != nullptr) {
+    free((void *)ctx->result_str);
+  }
+  if (ctx->peer_host != nullptr) {
+    free((void *)ctx->peer_host);
+  }
+
+  ctx->result_str = data_copy;
+  ctx->result_int = len;
+  ctx->result_port = peer_port;
+  ctx->peer_host = strdup(peer_host);
+
+  auto *api = (alang_module_api_t *)ctx->alang_api;
+  NetAdapterResumeCoro(api, ctx->alang_coro, ctx);
+}
+
+// UDP bind: create UDP socket on host:port and start listening
+// Returns handle string, or void on failure
 alang_slot_t NetUdpBind(alang_module_api_t *api, alang_slot_t *args, int argc) {
-  alang_slot_t result;
-  result.type = ALANG_SLOT_VOID;
-  return result;
+  if (argc < 2 || args[0].type != ALANG_SLOT_STRING || args[1].type != ALANG_SLOT_INT) {
+    return api->MakeVoid();
+  }
+
+  const char *host = args[0].value.str_val;
+  int port = (int)args[1].value.int_val;
+
+  // Create NetContext to track this UDP socket
+  NetContext *ctx = NetContextNew();
+  ctx->alang_coro = nullptr;
+  ctx->alang_api = api;
+  ctx->result_str = nullptr;
+  ctx->peer_host = nullptr;
+
+  // Bind UDP socket with read callback
+  void *handle = NetHvUdpBind(NetHvGetLoop(), host, port, OnUdpRead, ctx);
+  if (handle == nullptr) {
+    NetContextFree(ctx);
+    return api->MakeVoid();
+  }
+
+  ctx->handle = handle;
+
+  // Use strdup'd string to avoid stack lifetime issues
+  char buf[64];
+  snprintf(buf, sizeof(buf), "%p", ctx);
+  char *str = strdup(buf);
+  return api->MakeString(str);
 }
 
+// UDP sendto: send datagram to specified host:port
+// args[0] = handle string, args[1] = data string, args[2] = host string, args[3] = port int
 alang_slot_t NetUdpSendto(alang_module_api_t *api, alang_slot_t *args, int argc) {
-  alang_slot_t result;
-  result.type = ALANG_SLOT_VOID;
-  return result;
+  if (argc < 4 ||
+      args[0].type != ALANG_SLOT_STRING ||
+      args[1].type != ALANG_SLOT_STRING ||
+      args[2].type != ALANG_SLOT_STRING ||
+      args[3].type != ALANG_SLOT_INT) {
+    return api->MakeVoid();
+  }
+
+  // Extract NetContext from handle string
+  NetContext *ctx = nullptr;
+  sscanf(args[0].value.str_val, "%p", &ctx);
+  if (ctx == nullptr || ctx->handle == nullptr) {
+    return api->MakeInt(-1);
+  }
+
+  const char *data = args[1].value.str_val;
+  int len = (int)strlen(data);
+  const char *host = args[2].value.str_val;
+  int port = (int)args[3].value.int_val;
+
+  int sent = NetHvUdpSendto(ctx->handle, data, len, host, port);
+  return api->MakeInt(sent);
 }
 
+// UDP recvfrom: receive datagram (yield until data arrives)
+// args[0] = handle string
+// Returns data string, or void on error
 alang_slot_t NetUdpRecvfrom(alang_module_api_t *api, alang_slot_t *args, int argc) {
-  alang_slot_t result;
-  result.type = ALANG_SLOT_VOID;
-  return result;
+  // Check if this is a resume from I/O wait
+  NetContext *ctx = (NetContext *)api->resume_context;
+  if (ctx != nullptr) {
+    // Resume: data already received by OnUdpRead callback
+    if (ctx->result_str != nullptr) {
+      alang_slot_t result = api->MakeString(ctx->result_str);
+      return result;
+    }
+    return api->MakeVoid();
+  }
+
+  if (argc < 1 || args[0].type != ALANG_SLOT_STRING) {
+    return api->MakeVoid();
+  }
+
+  // First call: extract context from handle string
+  ctx = nullptr;
+  sscanf(args[0].value.str_val, "%p", &ctx);
+  if (ctx == nullptr || ctx->handle == nullptr) {
+    return api->MakeVoid();
+  }
+
+  ctx->alang_coro = api->heap_frame;
+  ctx->alang_api = api;
+
+  // Yield coroutine — wait for data to arrive
+  api->CoroPause(api, ctx);
+  return api->MakeVoid();
 }
 
+// UDP close: close UDP socket and cleanup
 alang_slot_t NetUdpClose(alang_module_api_t *api, alang_slot_t *args, int argc) {
-  alang_slot_t result;
-  result.type = ALANG_SLOT_VOID;
-  return result;
+  if (argc < 1 || args[0].type != ALANG_SLOT_STRING) {
+    return api->MakeVoid();
+  }
+
+  NetContext *ctx = nullptr;
+  sscanf(args[0].value.str_val, "%p", &ctx);
+  if (ctx == nullptr) {
+    return api->MakeVoid();
+  }
+
+  // Close the UDP handle
+  if (ctx->handle != nullptr) {
+    NetHvUdpClose(ctx->handle);
+    ctx->handle = nullptr;
+  }
+
+  // Clean up stored data
+  if (ctx->result_str != nullptr) {
+    free((void *)ctx->result_str);
+    ctx->result_str = nullptr;
+  }
+  if (ctx->peer_host != nullptr) {
+    free((void *)ctx->peer_host);
+    ctx->peer_host = nullptr;
+  }
+
+  NetContextFree(ctx);
+  return api->MakeVoid();
 }
 
 // HTTP client stubs — will implement in 3.9
