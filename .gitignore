@@ -37,3 +37,7 @@ Makefile
 
 # Hidden files
 .*
+
+# Temporary test generated files
+tests/gc/mem_suite/results
+
