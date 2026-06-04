@@ -27,8 +27,17 @@ void NetHvBlockingPump(void *loop) {
   if (loop == nullptr) {
     loop = NetHvGetLoop();
   }
-  // Run until at least one event fires — blocks until I/O callback completes
+  // Run the loop — it blocks until hloop_stop is called.
+  // CoroResume calls hloop_stop after resuming coroutines, so the pump
+  // returns after I/O events have been processed and coroutines resumed.
   hloop_run((hloop_t *)loop);
+}
+
+void NetHvStopLoop(void *loop) {
+  if (loop == nullptr) {
+    loop = NetHvGetLoop();
+  }
+  hloop_stop((hloop_t *)loop);
 }
 
 // Internal wrapper: htimer_cb that extracts userdata and calls user's void(*)(void*) callback
@@ -90,31 +99,123 @@ int NetHvDnsResolve(void *loop, const char *hostname, void (*cb)(void *ctx, cons
   return -1;
 }
 
-// TCP — stubs
-void *NetHvTcpListen(void *loop, const char *host, int port,
-                      void (*on_accept)(void *ctx, void *client_io), void *ctx) {
-  // TODO: implement with hio_create_tcp_server
-  return nullptr;
-}
-
+// TCP connect — creates hio_t client handle
 void *NetHvTcpConnect(void *loop, const char *host, int port,
-                       void (*on_connect)(void *ctx), void (*on_read)(void *ctx, const char *data, int len),
+                       void (*on_connect)(void *ctx),
+                       void (*on_read)(void *ctx, const char *data, int len),
                        void *ctx) {
-  // TODO: implement with hio_create_tcp_client
-  return nullptr;
+  if (loop == nullptr) {
+    loop = NetHvGetLoop();
+  }
+
+  // Create TcpConnectInfo to store callbacks in NetContext.user_data
+  TcpConnectInfo *info = (TcpConnectInfo *)calloc(1, sizeof(TcpConnectInfo));
+  info->on_connect = on_connect;
+  info->on_read = on_read;
+  ((NetContext *)ctx)->user_data = info;
+
+  hio_t *io = hloop_create_tcp_client((hloop_t *)loop, host, port,
+                                       nullptr, nullptr);
+  if (io == nullptr) {
+    free(info);
+    return nullptr;
+  }
+
+  // Store NetContext as userdata
+  hevent_set_userdata(io, ctx);
+
+  // Set connect callback
+  hio_setcb_connect(io, [](hio_t *io) {
+    void *ctx = hevent_userdata(io);
+    if (ctx != nullptr) {
+      NetContext *netCtx = (NetContext *)ctx;
+      TcpConnectInfo *info = (TcpConnectInfo *)netCtx->user_data;
+      if (info != nullptr && info->on_connect != nullptr) {
+        info->on_connect(ctx);
+      }
+    }
+  });
+
+  // Set read callback
+  hio_setcb_read(io, [](hio_t *io, void *buf, int len) {
+    void *ctx = hevent_userdata(io);
+    if (ctx != nullptr) {
+      NetContext *netCtx = (NetContext *)ctx;
+      TcpConnectInfo *info = (TcpConnectInfo *)netCtx->user_data;
+      if (info != nullptr && info->on_read != nullptr) {
+        info->on_read(ctx, (const char *)buf, len);
+      }
+    }
+  });
+
+  // Set close callback
+  hio_setcb_close(io, [](hio_t *io) {
+    // Connection closed
+  });
+
+  return io;
 }
 
 int NetHvTcpWrite(void *handle, const char *data, int len) {
-  // TODO: implement with hio_write
-  return -1;
+  if (handle == nullptr) {
+    return -1;
+  }
+  return hio_write((hio_t *)handle, data, len);
 }
 
 void NetHvTcpReadStart(void *handle) {
-  // TODO: implement with hio_read
+  if (handle != nullptr) {
+    hio_read((hio_t *)handle);
+  }
 }
 
 void NetHvTcpClose(void *handle) {
-  // TODO: implement with hio_close
+  if (handle != nullptr) {
+    hio_close((hio_t *)handle);
+  }
+}
+
+void NetHvSetHandleUserdata(void *handle, void *ctx) {
+  if (handle != nullptr) {
+    hevent_set_userdata((hio_t *)handle, ctx);
+  }
+}
+
+// TCP listen — creates TCP server
+// Global accept info pointer (since libhv accept cb receives client_io, not server_io)
+static void *g_listen_info = nullptr;
+
+void *NetHvTcpListen(void *loop, const char *host, int port,
+                      void (*on_accept)(void *ctx, void *client_io), void *ctx) {
+  if (loop == nullptr) {
+    loop = NetHvGetLoop();
+  }
+
+  struct ListenInfo {
+    void (*on_accept)(void *ctx, void *client_io);
+    void *ctx;
+  };
+  auto *info = (ListenInfo *)calloc(1, sizeof(ListenInfo));
+  info->on_accept = on_accept;
+  info->ctx = ctx;
+  g_listen_info = info;  // Store globally for accept callback access
+
+  hio_t *listenio = hloop_create_tcp_server((hloop_t *)loop, host, port,
+                                              [](hio_t *client_io) {
+                                                if (g_listen_info != nullptr) {
+                                                  auto *linfo = (ListenInfo *)g_listen_info;
+                                                  if (linfo->on_accept != nullptr) {
+                                                    linfo->on_accept(linfo->ctx, client_io);
+                                                  }
+                                                }
+                                              });
+  if (listenio == nullptr) {
+    free(info);
+    g_listen_info = nullptr;
+    return nullptr;
+  }
+
+  return listenio;
 }
 
 // UDP — stubs

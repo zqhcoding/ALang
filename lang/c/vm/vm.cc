@@ -3534,7 +3534,8 @@ void VM::InstDoCall(ssize_t offset) {
 
     // Set heap_frame to current coroutine (nullptr if not in coroutine context)
     apiStruct->heap_frame = currentCoro_;
-    apiStruct->resume_context = nullptr;
+    // Set resume_context from coroutine's saved native context (for I/O resume)
+    apiStruct->resume_context = (currentCoro_ != nullptr) ? currentCoro_->coroNativeContext : nullptr;
 
     // Convert stack Slots to alang_slot_t array
     std::vector<alang_slot_t> alangArgs(argsSize);
@@ -5251,7 +5252,7 @@ void VM::InstCallMethod(ssize_t offset) {
 
       // Set heap_frame to current coroutine (nullptr if not in coroutine context)
       apiStruct->heap_frame = currentCoro_;
-      apiStruct->resume_context = nullptr;
+      apiStruct->resume_context = (currentCoro_ != nullptr) ? currentCoro_->coroNativeContext : nullptr;
 
       // Convert args to alang_slot_t array
       std::vector<alang_slot_t> alangArgs(argsSize);
@@ -5959,12 +5960,13 @@ void VM::RunCoroUntilDone(HeapFrame *hf) {
     }
     // Detect all-WAITING stall: no progress made
     if (totalInsts == 0 && hf->state == CORO_WAITING) {
-      ++stallCount;
-      if (stallCount >= 100) {
-        if (blockingPumpFunc_) {
-          blockingPumpFunc_(blockingPumpCtx_);  // Block until I/O events resume coroutines
-          stallCount = 0;
-        } else {
+      // All coroutines are I/O-waiting — call blocking pump immediately
+      if (blockingPumpFunc_) {
+        blockingPumpFunc_(blockingPumpCtx_);  // Block until I/O events resume coroutines
+        stallCount = 0;
+      } else {
+        ++stallCount;
+        if (stallCount >= 100) {
           throw RuntimeError("error: coroutine stalled on I/O — no event loop available", 0, 0, 1);
         }
       }

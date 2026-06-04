@@ -13,6 +13,7 @@
 
 #include <cstdlib>
 #include <cstring>
+#include <cstdio>
 #include <netdb.h>
 #include <arpa/inet.h>
 #include <sys/socket.h>
@@ -24,9 +25,12 @@ void NetAdapterBlockingPump(void *ctx) {
 }
 
 // Resume coroutine — called by libhv callbacks when I/O completes
+// After resuming, stop the event loop so the blocking pump returns
 void NetAdapterResumeCoro(void *api, void *hf, void *io_context) {
   auto *alangApi = static_cast<alang_module_api_t *>(api);
   alangApi->CoroResume(alangApi, hf, io_context);
+  // Stop event loop so blocking pump returns to RunCoroUntilDone
+  NetHvStopLoop(NetHvGetLoop());
 }
 
 // Timer callback — called by libhv wrapper when timer fires
@@ -94,32 +98,162 @@ alang_slot_t NetDnsResolve(alang_module_api_t *api, alang_slot_t *args, int argc
   return api->MakeString(ip_str);
 }
 
-// TCP stubs — will implement in 3.7
-alang_slot_t NetTcpListen(alang_module_api_t *api, alang_slot_t *args, int argc) {
-  alang_slot_t result;
-  result.type = ALANG_SLOT_VOID;
-  return result;
+// TCP connect callback — called by libhv when connection established
+static void OnTcpConnect(void *ctx_ptr) {
+  NetContext *ctx = (NetContext *)ctx_ptr;
+  if (ctx != nullptr) {
+    auto *api = (alang_module_api_t *)ctx->alang_api;
+    NetAdapterResumeCoro(api, ctx->alang_coro, ctx);
+  }
 }
 
+// TCP recv callback — called by libhv when data arrives
+static void OnTcpRecv(void *ctx_ptr, const char *data, int len) {
+  NetContext *ctx = (NetContext *)ctx_ptr;
+  if (ctx != nullptr) {
+    // Store received data in context for the recv native func to pick up
+    ctx->result_str = data;
+    ctx->result_int = len;
+    ctx->result_type = 3;  // string result
+    auto *api = (alang_module_api_t *)ctx->alang_api;
+    NetAdapterResumeCoro(api, ctx->alang_coro, ctx);
+  }
+}
+
+// TCP connect: create connection, yield until connected, return connection object
 alang_slot_t NetTcpConnect(alang_module_api_t *api, alang_slot_t *args, int argc) {
-  alang_slot_t result;
-  result.type = ALANG_SLOT_VOID;
-  return result;
+  if (argc < 2 || args[0].type != ALANG_SLOT_STRING || args[1].type != ALANG_SLOT_INT) {
+    return api->MakeVoid();
+  }
+
+  const char *host = args[0].value.str_val;
+  int port = (int)args[1].value.int_val;
+
+  // Create context for this connection
+  NetContext *ctx = NetContextNew();
+  ctx->alang_coro = api->heap_frame;
+  ctx->alang_api = api;
+
+  // Create TCP connection with connect and read callbacks
+  void *handle = NetHvTcpConnect(NetHvGetLoop(), host, port, OnTcpConnect, OnTcpRecv, ctx);
+  if (handle == nullptr) {
+    NetContextFree(ctx);
+    return api->MakeVoid();
+  }
+  ctx->handle = handle;
+
+  // Yield coroutine — wait for connection to establish
+  int yieldResult = api->CoroPause(api, ctx);
+
+  if (yieldResult == 1) {
+    // Resumed — connection established, start reading and create connection object
+    NetHvTcpReadStart(handle);
+
+    // Create connection object with .send/.recv/.close methods
+    alang_slot_t connObj = api->MakeDict(api);
+
+    // Store NetContext pointer as string in dict for method lookup
+    char handle_str[32];
+    snprintf(handle_str, sizeof(handle_str), "%p", ctx);
+    alang_slot_t handleSlot = api->MakeString(handle_str);
+    api->DictPut(api, &connObj, api->MakeString("__handle__"), handleSlot);
+
+    NetContextFree(ctx);
+    return connObj;
+  }
+
+  // Yielded — waiting for connection
+  return api->MakeVoid();
 }
 
+// TCP send: write data to connection
 alang_slot_t NetTcpSend(alang_module_api_t *api, alang_slot_t *args, int argc) {
-  alang_slot_t result;
-  result.type = ALANG_SLOT_VOID;
-  return result;
+  if (argc < 2) {
+    return api->MakeVoid();
+  }
+
+  // Extract handle from connection object's __handle__ attribute
+  alang_slot_t handleSlot = api->GetAttr(api, args[0].value.obj_val, "__handle__");
+  if (handleSlot.type != ALANG_SLOT_STRING) {
+    return api->MakeVoid();
+  }
+
+  void *handle = nullptr;
+  sscanf(handleSlot.value.str_val, "%p", &handle);
+
+  const char *data = args[1].value.str_val;
+  int len = (args[1].type == ALANG_SLOT_STRING) ? (int)strlen(data) : 0;
+
+  NetHvTcpWrite(handle, data, len);
+
+  return api->MakeInt(len);
 }
 
+// TCP recv: yield until data arrives, return received data as string
 alang_slot_t NetTcpRecv(alang_module_api_t *api, alang_slot_t *args, int argc) {
-  alang_slot_t result;
-  result.type = ALANG_SLOT_VOID;
-  return result;
+  if (argc < 1) {
+    return api->MakeVoid();
+  }
+
+  // Extract NetContext from connection object
+  alang_slot_t handleSlot = api->GetAttr(api, args[0].value.obj_val, "__handle__");
+  if (handleSlot.type != ALANG_SLOT_STRING) {
+    return api->MakeVoid();
+  }
+
+  // Create a new context for this recv operation (separate from connect context)
+  NetContext *recvCtx = NetContextNew();
+  recvCtx->alang_coro = api->heap_frame;
+  recvCtx->alang_api = api;
+
+  void *handle = nullptr;
+  sscanf(handleSlot.value.str_val, "%p", &handle);
+  recvCtx->handle = handle;
+
+  // Update the read callback context to use this recv context
+  NetHvSetHandleUserdata(handle, recvCtx);
+
+  // Start reading
+  NetHvTcpReadStart(handle);
+
+  int yieldResult = api->CoroPause(api, recvCtx);
+
+  if (yieldResult == 1) {
+    // Resumed — data received
+    char *data_copy = (char *)malloc(recvCtx->result_int + 1);
+    memcpy(data_copy, recvCtx->result_str, recvCtx->result_int);
+    data_copy[recvCtx->result_int] = '\0';
+    alang_slot_t result = api->MakeString(data_copy);
+    free(data_copy);
+    NetContextFree(recvCtx);
+    return result;
+  }
+
+  // Yielded — waiting for data
+  return api->MakeVoid();
 }
 
+// TCP close: close connection
 alang_slot_t NetTcpClose(alang_module_api_t *api, alang_slot_t *args, int argc) {
+  if (argc < 1) {
+    return api->MakeVoid();
+  }
+
+  alang_slot_t handleSlot = api->GetAttr(api, args[0].value.obj_val, "__handle__");
+  if (handleSlot.type != ALANG_SLOT_STRING) {
+    return api->MakeVoid();
+  }
+
+  void *handle = nullptr;
+  sscanf(handleSlot.value.str_val, "%p", &handle);
+
+  NetHvTcpClose(handle);
+
+  return api->MakeVoid();
+}
+
+// TCP listen stub — not yet fully implemented for A-Lang handler integration
+alang_slot_t NetTcpListen(alang_module_api_t *api, alang_slot_t *args, int argc) {
   alang_slot_t result;
   result.type = ALANG_SLOT_VOID;
   return result;

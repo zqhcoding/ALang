@@ -20,6 +20,7 @@
 // Event loop management
 void *NetHvGetLoop(void);   // Returns singleton hloop_t*
 void NetHvBlockingPump(void *loop);  // Run loop until I/O events fire
+void NetHvStopLoop(void *loop);     // Stop loop so blocking pump returns
 
 // Timer
 void *NetHvAddTimer(void *loop, uint32_t delay_ms, void (*cb)(void *ctx), void *ctx, uint32_t repeat);
@@ -27,6 +28,12 @@ void NetHvDelTimer(void *timer);
 
 // DNS
 int NetHvDnsResolve(void *loop, const char *hostname, void (*cb)(void *ctx, const char *ip), void *ctx);
+
+// TCP connect info structure — used by net_adapter to pass callbacks to net_hv
+struct TcpConnectInfo {
+  void (*on_connect)(void *ctx);
+  void (*on_read)(void *ctx, const char *data, int len);
+};
 
 // TCP
 void *NetHvTcpListen(void *loop, const char *host, int port,
@@ -39,6 +46,7 @@ void *NetHvTcpConnect(void *loop, const char *host, int port,
 int NetHvTcpWrite(void *handle, const char *data, int len);
 void NetHvTcpReadStart(void *handle);
 void NetHvTcpClose(void *handle);
+void NetHvSetHandleUserdata(void *handle, void *ctx);
 
 // UDP
 void *NetHvUdpBind(void *loop, const char *host, int port,
