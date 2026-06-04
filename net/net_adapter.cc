@@ -25,12 +25,42 @@ void NetAdapterResumeCoro(void *api, void *hf, void *io_context) {
   alangApi->CoroResume(alangApi, hf, io_context);
 }
 
-// Timer/sleep — stub, will implement in 3.5
+// Timer callback — called by libhv wrapper when timer fires
+static void OnTimerExpired(void *ctx_ptr) {
+  NetContext *ctx = (NetContext *)ctx_ptr;
+  if (ctx != nullptr) {
+    auto *api = (alang_module_api_t *)ctx->alang_api;
+    NetAdapterResumeCoro(api, ctx->alang_coro, ctx);
+  }
+}
+
+// Timer/sleep: yield coroutine for ms milliseconds, then resume
 alang_slot_t NetSleep(alang_module_api_t *api, alang_slot_t *args, int argc) {
-  api->MakeVoid();
-  alang_slot_t result;
-  result.type = ALANG_SLOT_VOID;
-  return result;
+  if (argc < 1 || args[0].type != ALANG_SLOT_INT) {
+    alang_slot_t result;
+    result.type = ALANG_SLOT_VOID;
+    return result;
+  }
+
+  uint32_t delay_ms = (uint32_t)args[0].value.int_val;
+
+  // Create context for this sleep operation
+  NetContext *ctx = NetContextNew();
+  ctx->alang_coro = api->heap_frame;
+  ctx->alang_api = api;
+  ctx->handle = NetHvAddTimer(NetHvGetLoop(), delay_ms, OnTimerExpired, ctx, 0);
+
+  // Yield coroutine — returns 0 on first call, 1 on resume
+  int yieldResult = api->CoroPause(api, ctx);
+
+  if (yieldResult == 1) {
+    // Resumed — timer fired, free context
+    NetContextFree(ctx);
+    return api->MakeVoid();
+  }
+
+  // Yielded (first call) — return void, coroutine will be resumed by timer callback
+  return api->MakeVoid();
 }
 
 // DNS — stub, will implement in 3.6

@@ -11,6 +11,7 @@
 #include "net_hv.h"
 
 #include <hv/hloop.h>
+#include <cstdlib>
 
 // Singleton event loop
 static hloop_t *g_loop = nullptr;
@@ -30,15 +31,44 @@ void NetHvBlockingPump(void *loop) {
   hloop_run((hloop_t *)loop);
 }
 
+// Internal wrapper: htimer_cb that extracts userdata and calls user's void(*)(void*) callback
+static void HvTimerWrapper(htimer_t *timer) {
+  // Retrieve the user callback and context stored in timer's userdata
+  // We store a struct with both callback and context
+  struct TimerWrapperCtx {
+    void (*user_cb)(void *ctx);
+    void *user_ctx;
+  };
+  TimerWrapperCtx *wctx = (TimerWrapperCtx *)hevent_userdata(timer);
+  if (wctx != nullptr) {
+    wctx->user_cb(wctx->user_ctx);
+    // Free wrapper context after one-shot timer fires
+    if (wctx->user_ctx != nullptr) {
+      // Don't free here — the adapter manages NetContext lifetime
+    }
+    free(wctx);
+  }
+}
+
 // Timer
 void *NetHvAddTimer(void *loop, uint32_t delay_ms, void (*cb)(void *ctx), void *ctx, uint32_t repeat) {
   if (loop == nullptr) {
     loop = NetHvGetLoop();
   }
-  htimer_t *timer = htimer_add((hloop_t *)loop, (htimer_cb)(void (*)(htimer_t *))cb, delay_ms, repeat);
-  // Store ctx as userdata on timer for callback retrieval
+  // Allocate wrapper context that holds both user callback and user context
+  struct TimerWrapperCtx {
+    void (*user_cb)(void *ctx);
+    void *user_ctx;
+  };
+  TimerWrapperCtx *wctx = (TimerWrapperCtx *)calloc(1, sizeof(TimerWrapperCtx));
+  wctx->user_cb = cb;
+  wctx->user_ctx = ctx;
+
+  htimer_t *timer = htimer_add((hloop_t *)loop, HvTimerWrapper, delay_ms, repeat);
   if (timer != nullptr) {
-    hevent_set_userdata(timer, ctx);
+    hevent_set_userdata(timer, wctx);
+  } else {
+    free(wctx);
   }
   return timer;
 }
