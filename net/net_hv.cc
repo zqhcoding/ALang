@@ -18,7 +18,7 @@ static hloop_t *g_loop = nullptr;
 
 void *NetHvGetLoop(void) {
   if (g_loop == nullptr) {
-    g_loop = hloop_new(HLOOP_FLAG_AUTO_FREE);
+    g_loop = hloop_new(0);  // No flags — loop persists across stop/run cycles
   }
   return g_loop;
 }
@@ -27,9 +27,6 @@ void NetHvBlockingPump(void *loop) {
   if (loop == nullptr) {
     loop = NetHvGetLoop();
   }
-  // Run the loop — it blocks until hloop_stop is called.
-  // CoroResume calls hloop_stop after resuming coroutines, so the pump
-  // returns after I/O events have been processed and coroutines resumed.
   hloop_run((hloop_t *)loop);
 }
 
@@ -64,7 +61,6 @@ void *NetHvAddTimer(void *loop, uint32_t delay_ms, void (*cb)(void *ctx), void *
   if (loop == nullptr) {
     loop = NetHvGetLoop();
   }
-  // Allocate wrapper context that holds both user callback and user context
   struct TimerWrapperCtx {
     void (*user_cb)(void *ctx);
     void *user_ctx;

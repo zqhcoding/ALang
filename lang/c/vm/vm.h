@@ -429,6 +429,7 @@ struct HeapFrame : public GcHeader {
   size_t retryPc{0};           // For I/O retry (Phase 2)
   Slot result;
   void *coroNativeContext{nullptr};  // Saved native function context for I/O resume
+  bool coroResumingNative{false};    // True when re-dispatching yielded native instruction
   HeapFrame() { refcount = 0; }
   ~HeapFrame() = default;
 };

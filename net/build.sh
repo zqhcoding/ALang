@@ -43,3 +43,8 @@ g++ -shared -fPIC \
   -std=c++17
 
 echo "net.so built successfully at ${SCRIPT_DIR}/net.so"
+
+# Install for test suite
+cp "${SCRIPT_DIR}/net.so" "${ALANG_DIR}/tests/coroutine/net.so"
+cp "${SCRIPT_DIR}/net.so" "${ALANG_DIR}/tests/net/net.so"
+echo "Installed net.so to tests/ directories"

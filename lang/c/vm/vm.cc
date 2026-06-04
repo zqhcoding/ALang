@@ -3534,8 +3534,15 @@ void VM::InstDoCall(ssize_t offset) {
 
     // Set heap_frame to current coroutine (nullptr if not in coroutine context)
     apiStruct->heap_frame = currentCoro_;
-    // Set resume_context from coroutine's saved native context (for I/O resume)
-    apiStruct->resume_context = (currentCoro_ != nullptr) ? currentCoro_->coroNativeContext : nullptr;
+    // Set resume_context only when re-dispatching a yielded native instruction
+    // coroResumingNative is set by RunCoroSlice when resuming from CORO_WAITING
+    if (currentCoro_ != nullptr && currentCoro_->coroResumingNative) {
+      apiStruct->resume_context = currentCoro_->coroNativeContext;
+      currentCoro_->coroResumingNative = false;
+      currentCoro_->coroNativeContext = nullptr;
+    } else {
+      apiStruct->resume_context = nullptr;
+    }
 
     // Convert stack Slots to alang_slot_t array
     std::vector<alang_slot_t> alangArgs(argsSize);
@@ -3551,6 +3558,8 @@ void VM::InstDoCall(ssize_t offset) {
     if (currentCoro_ != nullptr && currentCoro_->state == CORO_WAITING) {
       // Don't pop func+args — they'll be needed when instruction re-dispatches on resume
       ip_ = frame_->instsBase + frame_->pc - 1;
+      frame_->pc = ip_ - frame_->instsBase;  // Must update pc too — AnchorIP() uses it on resume
+      coroYieldRequested_ = true;  // Exit dispatch loop so pump can be called
       return;
     }
 
@@ -3558,8 +3567,10 @@ void VM::InstDoCall(ssize_t offset) {
     Slot vmResult = ConvertAlangSlotToVmSlot(this, resultSlot);
 
     // Pop func + args from stack, push result
-    stack.erase(stack.begin() + argStartIndex - 1, stack.end());
-    stack.emplace_back(std::move(vmResult));
+    for (size_t i = 0; i < argsSize + 1; ++i) {
+      CurrentStack().pop_back();
+    }
+    CurrentStack().emplace_back(std::move(vmResult));
     return;
   }
 
@@ -5252,7 +5263,14 @@ void VM::InstCallMethod(ssize_t offset) {
 
       // Set heap_frame to current coroutine (nullptr if not in coroutine context)
       apiStruct->heap_frame = currentCoro_;
-      apiStruct->resume_context = (currentCoro_ != nullptr) ? currentCoro_->coroNativeContext : nullptr;
+      // Set resume_context only when re-dispatching a yielded native instruction
+      if (currentCoro_ != nullptr && currentCoro_->coroResumingNative) {
+        apiStruct->resume_context = currentCoro_->coroNativeContext;
+        currentCoro_->coroResumingNative = false;
+        currentCoro_->coroNativeContext = nullptr;
+      } else {
+        apiStruct->resume_context = nullptr;
+      }
 
       // Convert args to alang_slot_t array
       std::vector<alang_slot_t> alangArgs(argsSize);
@@ -5265,6 +5283,8 @@ void VM::InstCallMethod(ssize_t offset) {
       // If CoroPause was called (yield), rewind PC so instruction is re-dispatched on resume
       if (currentCoro_ != nullptr && currentCoro_->state == CORO_WAITING) {
         ip_ = frame_->instsBase + frame_->pc - 1;
+        frame_->pc = ip_ - frame_->instsBase;  // Must update pc too — AnchorIP() uses it on resume
+        coroYieldRequested_ = true;  // Exit dispatch loop so pump can be called
         return;
       }
 
@@ -5799,6 +5819,9 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
     return 0;
   }
 
+  // Reset yield flag from previous slice (may have been set by CoroPause)
+  coroYieldRequested_ = false;
+
   // Track current coroutine for native module CoroPause support
   currentCoro_ = hf;
 
@@ -5834,6 +5857,11 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
   // from hf->coroNativeContext when re-dispatching the yielded instruction.
 
   hf->state = CORO_RUNNING;
+  // If coroNativeContext is set (from CoroResume), mark that we're resuming
+  // a yielded native instruction so resume_context is properly set
+  if (hf->coroNativeContext != nullptr) {
+    hf->coroResumingNative = true;
+  }
   int instCount = 0;
   bool exceptionHit = false;
 
@@ -5958,12 +5986,10 @@ void VM::RunCoroUntilDone(HeapFrame *hf) {
         totalInsts += RunCoroSlice(other, kCoroYieldInterval);
       }
     }
-    // Detect all-WAITING stall: no progress made
-    if (totalInsts == 0 && hf->state == CORO_WAITING) {
-      // All coroutines are I/O-waiting — call blocking pump immediately
+    // Detect I/O-wait: coroutine yielded via CoroPause — call blocking pump
+    if (hf->state == CORO_WAITING) {
       if (blockingPumpFunc_) {
         blockingPumpFunc_(blockingPumpCtx_);  // Block until I/O events resume coroutines
-        stallCount = 0;
       } else {
         ++stallCount;
         if (stallCount >= 100) {
