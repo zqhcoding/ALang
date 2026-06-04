@@ -237,6 +237,34 @@ static int ApiCoroPause(alang_module_api_t *api, void *io_context) {
   return 0;
 }
 
+static void ApiRegisterBlockingPump(alang_module_api_t *api, void (*pump)(void *ctx), void *ctx) {
+  auto *vm = static_cast<VM *>(api->vm);
+  vm->RegisterBlockingPump(pump, ctx);
+}
+
+static void ApiCoroResume(alang_module_api_t *api, void *hf_ptr, void *io_context) {
+  auto *vm = static_cast<VM *>(api->vm);
+  auto *hf = static_cast<HeapFrame *>(hf_ptr);
+  vm->CoroResumeFromNative(hf, io_context);
+}
+
+static alang_slot_t ApiGetAttr(alang_module_api_t *api, void *obj_ptr, const char *attr_name) {
+  auto *obj = static_cast<Object *>(obj_ptr);
+  auto it = obj->attrs.find(attr_name);
+  if (it != obj->attrs.end()) {
+    return ConvertVmSlotToAlangSlot(it->second);
+  }
+  alang_slot_t result;
+  result.type = ALANG_SLOT_VOID;
+  return result;
+}
+
+static void ApiSetAttr(alang_module_api_t *api, void *obj_ptr, const char *attr_name, alang_slot_t val) {
+  auto *vm = static_cast<VM *>(api->vm);
+  auto *obj = static_cast<Object *>(obj_ptr);
+  obj->attrs[attr_name] = ConvertAlangSlotToVmSlot(vm, val);
+}
+
 // ========== PopulateModuleApi ==========
 
 void PopulateModuleApi(alang_module_api_t *api, VM *vm, Object *namespaceObj) {
@@ -254,6 +282,10 @@ void PopulateModuleApi(alang_module_api_t *api, VM *vm, Object *namespaceObj) {
   api->DictPut = ApiDictPut;
   api->SetAdd = ApiSetAdd;
   api->CoroPause = ApiCoroPause;
+  api->RegisterBlockingPump = ApiRegisterBlockingPump;
+  api->CoroResume = ApiCoroResume;
+  api->GetAttr = ApiGetAttr;
+  api->SetAttr = ApiSetAttr;
   api->vm = vm;
   api->namespace_obj = namespaceObj;
   api->heap_frame = nullptr;

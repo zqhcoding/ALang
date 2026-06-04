@@ -2879,6 +2879,20 @@ void VM::DumpStack() {
   }
 }
 
+void VM::CoroResumeFromNative(HeapFrame *hf, void *io_context) {
+  hf->state = CORO_READY;
+  hf->coroNativeContext = io_context;
+  auto it = std::find(readyQueue_.begin(), readyQueue_.end(), hf);
+  if (it == readyQueue_.end()) {
+    readyQueue_.push_back(hf);
+  }
+}
+
+void VM::RegisterBlockingPump(void (*pump)(void *ctx), void *ctx) {
+  blockingPumpFunc_ = pump;
+  blockingPumpCtx_ = ctx;
+}
+
 void VM::GcMarkRoots() {
   auto &gc = GcCollector::instance();
 

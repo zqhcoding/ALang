@@ -101,6 +101,25 @@ struct alang_module_api {
   //   the previously saved io_context. The func should check this to continue.
   int (*CoroPause)(alang_module_api_t *api, void *io_context);
 
+  // === Event loop integration (OPTIONAL — only registered by native modules like net.so) ===
+  // All default to nullptr in PopulateModuleApi. Only set during alang_module_init.
+  // If never set, VM has zero net-related behavior.
+
+  // Register a blocking pump function. When all coroutines are I/O-waiting,
+  // RunCoroUntilDone calls this function instead of throwing a stall error.
+  // The pump should block until at least one coroutine resumes (e.g., run hloop
+  // until an I/O callback fires and calls CoroResume).
+  void (*RegisterBlockingPump)(alang_module_api_t *api, void (*pump)(void *ctx), void *ctx);
+
+  // Resume a coroutine from I/O-waiting state.
+  // Called inside the blocking pump when an I/O event completes.
+  // Sets hf->state = CORO_READY, adds hf back to readyQueue_.
+  void (*CoroResume)(alang_module_api_t *api, void *hf, void *io_context);
+
+  // Object attribute access (for creating connection objects with methods)
+  alang_slot_t (*GetAttr)(alang_module_api_t *api, void *obj, const char *attr_name);
+  void (*SetAttr)(alang_module_api_t *api, void *obj, const char *attr_name, alang_slot_t val);
+
   // Opaque VM pointer (for future extensions)
   void *vm;
 

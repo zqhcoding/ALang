@@ -782,6 +782,11 @@ class VM {
   bool coroYieldRequested_{false};
   std::vector<HeapFrame *> readyQueue_;
 
+  // Event loop integration — nullptr unless registered by native module (e.g. net.so)
+  void (*blockingPumpFunc_)(void *ctx) = nullptr;
+  void *blockingPumpCtx_ = nullptr;
+  HeapFrame *currentCoro_ = nullptr;  // Tracks executing coroutine during RunCoroSlice
+
   // Coroutine exception info — preserved across stack swap for diagnostic propagation
   std::string coroExceptionMsg_;
   ssize_t coroExceptionLineno_{0};
@@ -855,6 +860,12 @@ class VM {
 
  public:
   void GcMarkRoots();
+
+  // Resume a coroutine from I/O-waiting state (called by native module API)
+  void CoroResumeFromNative(HeapFrame *hf, void *io_context);
+
+  // Register a blocking pump function (called by native module API during init)
+  void RegisterBlockingPump(void (*pump)(void *ctx), void *ctx);
 
  private:
   Slot ConvertConstType(ConstType type, const std::string &value);
