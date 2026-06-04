@@ -1,0 +1,45 @@
+#!/bin/bash
+# Build net.so — A-Lang native network module
+# Dependencies: libhv (built from source if not installed)
+
+set -e
+
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+ALANG_DIR="$(dirname "$SCRIPT_DIR")"
+DEPS_DIR="${ALANG_DIR}/deps/libhv"
+
+# Build libhv from source if not present
+if [ ! -d "${DEPS_DIR}/include/hv" ]; then
+  echo "libhv not found, building from source..."
+  TMP_DIR=$(mktemp -d)
+  git clone https://github.com/ithewei/libhv.git --depth=1 "${TMP_DIR}/libhv"
+  mkdir -p "${TMP_DIR}/libhv/build"
+  cd "${TMP_DIR}/libhv/build"
+  cmake .. -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON
+  make -j$(nproc)
+  make install DESTDIR="${TMP_DIR}/install"
+  mkdir -p "${DEPS_DIR}/include" "${DEPS_DIR}/lib"
+  cp -r "${TMP_DIR}/install/usr/local/include/hv" "${DEPS_DIR}/include/"
+  cp "${TMP_DIR}/install/usr/local/lib/libhv.so" "${DEPS_DIR}/lib/"
+  cp "${TMP_DIR}/install/usr/local/lib/libhv.a" "${DEPS_DIR}/lib/"
+  rm -rf "${TMP_DIR}"
+  echo "libhv built and installed to ${DEPS_DIR}"
+fi
+
+echo "Building net.so..."
+
+g++ -shared -fPIC \
+  -o "${SCRIPT_DIR}/net.so" \
+  -I"${ALANG_DIR}/lang/api" \
+  -I"${ALANG_DIR}/net" \
+  -I"${DEPS_DIR}/include" \
+  "${SCRIPT_DIR}/net_module.cc" \
+  "${SCRIPT_DIR}/net_adapter.cc" \
+  "${SCRIPT_DIR}/net_context.cc" \
+  "${SCRIPT_DIR}/net_hv.cc" \
+  -L"${DEPS_DIR}/lib" \
+  -lhv \
+  -Wl,-rpath,"${DEPS_DIR}/lib" \
+  -std=c++17
+
+echo "net.so built successfully at ${SCRIPT_DIR}/net.so"

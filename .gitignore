@@ -4,6 +4,7 @@
 # Build files
 build/
 py/pybind11-src/
+deps/
 
 # Cmake files
 CMakeFiles/
