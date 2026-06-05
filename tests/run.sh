@@ -16,7 +16,7 @@ PROJECT_ROOT="$(dirname "$SCRIPT_DIR")"
 
 # Default binary path relative to project root
 if [ -z "$ALANG_BIN" ]; then
-    ALANG_BIN="$PROJECT_ROOT/build/lang/alang"
+    ALANG_BIN="$PROJECT_ROOT/output/bin/alang"
 fi
 
 # Parse our own flags, pass the rest to alang
