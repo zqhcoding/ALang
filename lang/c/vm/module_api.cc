@@ -18,6 +18,7 @@
 #include "vm/vm.h"
 
 #include <dlfcn.h>
+#include <cstdlib>
 
 namespace lang {
 namespace vm {
@@ -89,7 +90,9 @@ Slot ConvertAlangSlotToVmSlot(VM *vm, const alang_slot_t &aslot) {
       return s;
     }
     case ALANG_SLOT_STRING: {
-      return Slot::WrapString(vm->InternString(aslot.value.str_val));
+      Slot result = Slot::WrapString(vm->InternString(aslot.value.str_val));
+      free((void *)aslot.value.str_val);  // Free the strdup'd copy from ApiMakeString
+      return result;
     }
     case ALANG_SLOT_OBJECT: {
       auto *obj = static_cast<Object *>(aslot.value.obj_val);

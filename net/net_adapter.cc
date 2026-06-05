@@ -14,9 +14,26 @@
 #include <cstdlib>
 #include <cstring>
 #include <cstdio>
+#include <cstdint>
 #include <netdb.h>
 #include <arpa/inet.h>
 #include <sys/socket.h>
+
+// Encode/decode opaque pointers as strings for cross-boundary handle passing.
+// Uses uintptr_t instead of %p for reliable round-trip (C standard makes %p
+// format implementation-defined).
+static alang_slot_t PtrToSlot(alang_module_api_t *api, void *ptr) {
+  char buf[32];
+  snprintf(buf, sizeof(buf), "%lu", (uintptr_t)ptr);
+  return api->MakeString(buf);
+}
+
+static void *SlotToPtr(const alang_slot_t &slot) {
+  if (slot.type != ALANG_SLOT_STRING) return nullptr;
+  uintptr_t val = 0;
+  sscanf(slot.value.str_val, "%lu", &val);
+  return (void *)val;
+}
 
 // Blocking pump — called by VM when all coroutines are I/O-waiting
 void NetAdapterBlockingPump(void *ctx) {
@@ -46,8 +63,8 @@ static void OnTimerExpired(void *ctx_ptr) {
 alang_slot_t NetSleep(alang_module_api_t *api, alang_slot_t *args, int argc) {
   // Check for resume first — timer fired, we're being re-dispatched
   if (api->resume_context != nullptr) {
-    // Free the original context (passed via resume_context from CoroPause)
     NetContext *oldCtx = (NetContext *)api->resume_context;
+    NetHvDelTimer(oldCtx->handle);  // Release one-shot timer handle
     NetContextFree(oldCtx);
     return api->MakeVoid();
   }
@@ -140,9 +157,7 @@ alang_slot_t NetTcpConnect(alang_module_api_t *api, alang_slot_t *args, int argc
 
     // Store NetContext pointer as string attr on the connection object
     // Use SetAttr (not DictPut) — GetAttr looks up obj->attrs map
-    char ctx_str[32];
-    snprintf(ctx_str, sizeof(ctx_str), "%p", ctx);
-    api->SetAttr(api, connObj.value.obj_val, "__ctx__", api->MakeString(ctx_str));
+    api->SetAttr(api, connObj.value.obj_val, "__ctx__", PtrToSlot(api, ctx));
 
     return connObj;
   }
@@ -180,12 +195,7 @@ alang_slot_t NetTcpSend(alang_module_api_t *api, alang_slot_t *args, int argc) {
 
   // Extract NetContext from connection object's __ctx__ attribute
   alang_slot_t ctxSlot = api->GetAttr(api, args[0].value.obj_val, "__ctx__");
-  if (ctxSlot.type != ALANG_SLOT_STRING) {
-    return api->MakeVoid();
-  }
-
-  NetContext *ctx = nullptr;
-  sscanf(ctxSlot.value.str_val, "%p", &ctx);
+  NetContext *ctx = (NetContext *)SlotToPtr(ctxSlot);
   if (ctx == nullptr || ctx->handle == nullptr) {
     return api->MakeVoid();
   }
@@ -217,9 +227,7 @@ alang_slot_t NetTcpRecv(alang_module_api_t *api, alang_slot_t *args, int argc) {
     // Resume: data received (already copied by OnTcpRecv callback)
     if (ctx->result_str != nullptr) {
       alang_slot_t result = api->MakeString(ctx->result_str);
-      // Don't free — MakeString stores the pointer.
-      // The VM copies it via InternString after function returns.
-      // Owned buffer freed on next recv or tcp_close.
+      free((void *)ctx->result_str);  // Free owned buffer — InternString owns its own copy
       ctx->result_str = nullptr;
       return result;
     }
@@ -236,8 +244,7 @@ alang_slot_t NetTcpRecv(alang_module_api_t *api, alang_slot_t *args, int argc) {
     return api->MakeVoid();
   }
 
-  ctx = nullptr;
-  sscanf(ctxSlot.value.str_val, "%p", &ctx);
+  ctx = (NetContext *)SlotToPtr(ctxSlot);
   if (ctx == nullptr) {
     return api->MakeVoid();
   }
@@ -260,21 +267,13 @@ alang_slot_t NetTcpClose(alang_module_api_t *api, alang_slot_t *args, int argc) 
   }
 
   alang_slot_t ctxSlot = api->GetAttr(api, args[0].value.obj_val, "__ctx__");
-  if (ctxSlot.type != ALANG_SLOT_STRING) {
+  NetContext *ctx = (NetContext *)SlotToPtr(ctxSlot);
+  if (ctx == nullptr) {
     return api->MakeVoid();
   }
 
-  NetContext *ctx = nullptr;
-  sscanf(ctxSlot.value.str_val, "%p", &ctx);
-
-  // Free any pending recv buffer
-  if (ctx != nullptr && ctx->result_str != nullptr) {
-    free((void *)ctx->result_str);
-    ctx->result_str = nullptr;
-  }
-
   NetHvTcpClose(ctx->handle);
-  NetContextFree(ctx);
+  NetContextFree(ctx);  // NetContextFree frees result_str, peer_host, user_data
 
   return api->MakeVoid();
 }
@@ -300,9 +299,7 @@ alang_slot_t NetTcpListen(alang_module_api_t *api, alang_slot_t *args, int argc)
     return api->MakeVoid();
   }
 
-  char buf[64];
-  snprintf(buf, sizeof(buf), "%p", server);
-  return api->MakeString(buf);
+  return PtrToSlot(api, server);
 }
 
 // UDP read callback — called by libhv when UDP data arrives
@@ -358,19 +355,16 @@ alang_slot_t NetUdpBind(alang_module_api_t *api, alang_slot_t *args, int argc) {
 
   ctx->handle = handle;
 
-  char buf[64];
-  snprintf(buf, sizeof(buf), "%p", ctx);
-  return api->MakeString(buf);
+  return PtrToSlot(api, ctx);
 }
 
 // HTTP close: stop HTTP server and free resources
 alang_slot_t NetHttpClose(alang_module_api_t *api, alang_slot_t *args, int argc) {
-  if (argc < 1 || args[0].type != ALANG_SLOT_STRING) {
+  if (argc < 1) {
     return api->MakeVoid();
   }
 
-  void *server = nullptr;
-  sscanf(args[0].value.str_val, "%p", &server);
+  void *server = SlotToPtr(args[0]);
   if (server == nullptr) {
     return api->MakeVoid();
   }
@@ -391,8 +385,7 @@ alang_slot_t NetUdpSendto(alang_module_api_t *api, alang_slot_t *args, int argc)
   }
 
   // Extract NetContext from handle string
-  NetContext *ctx = nullptr;
-  sscanf(args[0].value.str_val, "%p", &ctx);
+  NetContext *ctx = (NetContext *)SlotToPtr(args[0]);
   if (ctx == nullptr || ctx->handle == nullptr) {
     return api->MakeInt(-1);
   }
@@ -426,8 +419,7 @@ alang_slot_t NetUdpRecvfrom(alang_module_api_t *api, alang_slot_t *args, int arg
   }
 
   // First call: extract context from handle string
-  ctx = nullptr;
-  sscanf(args[0].value.str_val, "%p", &ctx);
+  ctx = (NetContext *)SlotToPtr(args[0]);
   if (ctx == nullptr || ctx->handle == nullptr) {
     return api->MakeVoid();
   }
@@ -446,8 +438,7 @@ alang_slot_t NetUdpClose(alang_module_api_t *api, alang_slot_t *args, int argc) 
     return api->MakeVoid();
   }
 
-  NetContext *ctx = nullptr;
-  sscanf(args[0].value.str_val, "%p", &ctx);
+  NetContext *ctx = (NetContext *)SlotToPtr(args[0]);
   if (ctx == nullptr) {
     return api->MakeVoid();
   }
@@ -458,17 +449,7 @@ alang_slot_t NetUdpClose(alang_module_api_t *api, alang_slot_t *args, int argc) 
     ctx->handle = nullptr;
   }
 
-  // Clean up stored data
-  if (ctx->result_str != nullptr) {
-    free((void *)ctx->result_str);
-    ctx->result_str = nullptr;
-  }
-  if (ctx->peer_host != nullptr) {
-    free((void *)ctx->peer_host);
-    ctx->peer_host = nullptr;
-  }
-
-  NetContextFree(ctx);
+  NetContextFree(ctx);  // NetContextFree frees result_str, peer_host, user_data
   return api->MakeVoid();
 }
 
@@ -541,7 +522,5 @@ alang_slot_t NetHttpServe(alang_module_api_t *api, alang_slot_t *args, int argc)
     return api->MakeVoid();
   }
 
-  char buf[64];
-  snprintf(buf, sizeof(buf), "%p", server);
-  return api->MakeString(buf);
+  return PtrToSlot(api, server);
 }
