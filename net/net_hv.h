@@ -58,10 +58,18 @@ void NetHvUdpClose(void *handle);
 
 // HTTP client (synchronous — blocks current thread, no yield)
 int NetHvHttpGet(const char *url, int *status, char **body, int *body_len);
-int NetHvHttpPost(const char *url, const char *body, int body_len, int *status, char **resp_body, int *resp_len);
+int NetHvHttpPost(const char *url, const char *body, int body_len, const char *content_type,
+                   int *status, char **resp_body, int *resp_len);
+
+// HTTP server route — path → response body string
+struct NetHvHttpRoute {
+  const char *path;
+  const char *body;
+};
 
 // HTTP server
-void *NetHvHttpServe(void *loop, const char *host, int port);
+void *NetHvHttpServe(void *loop, const char *host, int port,
+                      NetHvHttpRoute *routes, int num_routes);
 void NetHvHttpClose(void *server);
 
 #endif  // __NET_HV_H__

@@ -15,6 +15,7 @@
 #include <cstring>
 #include <cstdio>
 #include <cstdint>
+#include <vector>
 #include <netdb.h>
 #include <arpa/inet.h>
 #include <sys/socket.h>
@@ -187,13 +188,12 @@ alang_slot_t NetTcpConnect(alang_module_api_t *api, alang_slot_t *args, int argc
   return api->MakeVoid();
 }
 
-// TCP send: write data to connection (synchronous — no yield)
+// TCP send: write data to connection via libhv write queue (synchronous — no yield)
 alang_slot_t NetTcpSend(alang_module_api_t *api, alang_slot_t *args, int argc) {
   if (argc < 2) {
     return api->MakeVoid();
   }
 
-  // Extract NetContext from connection object's __ctx__ attribute
   alang_slot_t ctxSlot = api->GetAttr(api, args[0].value.obj_val, "__ctx__");
   NetContext *ctx = (NetContext *)SlotToPtr(ctxSlot);
   if (ctx == nullptr || ctx->handle == nullptr) {
@@ -206,16 +206,7 @@ alang_slot_t NetTcpSend(alang_module_api_t *api, alang_slot_t *args, int argc) {
     return api->MakeInt(0);
   }
 
-  // Direct send() for immediate transmission (bypass libhv write queue)
-  int fd = NetHvTcpFd(ctx->handle);
-  if (fd < 0) {
-    return api->MakeInt(-1);
-  }
-  int sent = (int)::send(fd, data, len, 0);
-  if (sent < 0) {
-    return api->MakeInt(sent);
-  }
-
+  int sent = NetHvTcpWrite(ctx->handle, data, len);
   return api->MakeInt(sent);
 }
 
@@ -491,12 +482,13 @@ alang_slot_t NetHttpPost(alang_module_api_t *api, alang_slot_t *args, int argc) 
   const char *url = args[0].value.str_val;
   const char *post_body = args[1].value.str_val;
   int post_len = (int)strlen(post_body);
+  const char *content_type = (argc >= 3 && args[2].type == ALANG_SLOT_STRING) ? args[2].value.str_val : nullptr;
 
   int status = 0;
   char *resp_body = nullptr;
   int resp_len = 0;
 
-  int ret = NetHvHttpPost(url, post_body, post_len, &status, &resp_body, &resp_len);
+  int ret = NetHvHttpPost(url, post_body, post_len, content_type, &status, &resp_body, &resp_len);
   if (ret != 0 || resp_body == nullptr) {
     free(resp_body);
     return api->MakeVoid();
@@ -507,8 +499,10 @@ alang_slot_t NetHttpPost(alang_module_api_t *api, alang_slot_t *args, int argc) 
   return result;
 }
 
-// HTTP server: start HTTP server on host:port (synchronous — blocks current thread? Actually starts in background threads)
-// Returns server handle as string, or void on failure
+// HTTP server: start HTTP server on host:port
+// args[0] = host string, args[1] = port int, args[2] = routes dict (optional)
+// Routes dict: keys are URL paths, values are response body strings
+// If no routes dict, serves default "/" → "Hello from A-Lang HTTP Server\n"
 alang_slot_t NetHttpServe(alang_module_api_t *api, alang_slot_t *args, int argc) {
   if (argc < 2 || args[0].type != ALANG_SLOT_STRING || args[1].type != ALANG_SLOT_INT) {
     return api->MakeVoid();
@@ -517,7 +511,21 @@ alang_slot_t NetHttpServe(alang_module_api_t *api, alang_slot_t *args, int argc)
   const char *host = args[0].value.str_val;
   int port = (int)args[1].value.int_val;
 
-  void *server = NetHvHttpServe(nullptr, host, port);
+  // Extract routes from dict (optional args[2]) using DictIter API
+  std::vector<NetHvHttpRoute> routes;
+  if (argc >= 3 && args[2].type == ALANG_SLOT_OBJECT) {
+    api->DictIter(api, &args[2],
+      [](alang_module_api_t *api, alang_slot_t *key, alang_slot_t *val, void *user_ctx) -> int {
+        (void)api;
+        if (key->type == ALANG_SLOT_STRING && val->type == ALANG_SLOT_STRING) {
+          auto *routes = static_cast<std::vector<NetHvHttpRoute> *>(user_ctx);
+          routes->push_back({key->value.str_val, val->value.str_val});
+        }
+        return 0;
+      }, &routes);
+  }
+
+  void *server = NetHvHttpServe(nullptr, host, port, routes.data(), (int)routes.size());
   if (server == nullptr) {
     return api->MakeVoid();
   }

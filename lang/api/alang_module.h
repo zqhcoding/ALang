@@ -120,6 +120,12 @@ struct alang_module_api {
   alang_slot_t (*GetAttr)(alang_module_api_t *api, void *obj, const char *attr_name);
   void (*SetAttr)(alang_module_api_t *api, void *obj, const char *attr_name, alang_slot_t val);
 
+  // Dict iteration — calls callback for each key-value pair in a dict object.
+  // Callback receives (api, key, value, user_ctx) for each entry. Return 0 to continue, non-zero to stop.
+  void (*DictIter)(alang_module_api_t *api, alang_slot_t *dict,
+                    int (*callback)(alang_module_api_t *api, alang_slot_t *key, alang_slot_t *val, void *user_ctx),
+                    void *user_ctx);
+
   // Opaque VM pointer (for future extensions)
   void *vm;
 

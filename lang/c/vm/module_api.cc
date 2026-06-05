@@ -271,6 +271,25 @@ static void ApiSetAttr(alang_module_api_t *api, void *obj_ptr, const char *attr_
   obj->attrs[attr_name] = ConvertAlangSlotToVmSlot(vm, val);
 }
 
+static void ApiDictIter(alang_module_api_t *api, alang_slot_t *dict,
+                          int (*callback)(alang_module_api_t *api, alang_slot_t *key, alang_slot_t *val, void *user_ctx),
+                          void *user_ctx) {
+  if (dict == nullptr || dict->type != ALANG_SLOT_OBJECT || callback == nullptr) {
+    return;
+  }
+  auto *obj = static_cast<Object *>(dict->value.obj_val);
+  if (obj == nullptr || obj->dictData == nullptr) {
+    return;
+  }
+  for (auto &[key, val] : obj->dictData->entries) {
+    alang_slot_t alangKey = ConvertVmSlotToAlangSlot(key);
+    alang_slot_t alangVal = ConvertVmSlotToAlangSlot(val);
+    if (callback(api, &alangKey, &alangVal, user_ctx) != 0) {
+      break;
+    }
+  }
+}
+
 // ========== PopulateModuleApi ==========
 
 void PopulateModuleApi(alang_module_api_t *api, VM *vm, Object *namespaceObj) {
@@ -292,6 +311,7 @@ void PopulateModuleApi(alang_module_api_t *api, VM *vm, Object *namespaceObj) {
   api->CoroResume = ApiCoroResume;
   api->GetAttr = ApiGetAttr;
   api->SetAttr = ApiSetAttr;
+  api->DictIter = ApiDictIter;
   api->vm = vm;
   api->namespace_obj = namespaceObj;
   api->heap_frame = nullptr;

@@ -350,7 +350,7 @@ int NetHvHttpGet(const char *url, int *status, char **body, int *body_len) {
   return 0;
 }
 
-int NetHvHttpPost(const char *url, const char *post_body, int post_len,
+int NetHvHttpPost(const char *url, const char *post_body, int post_len, const char *content_type,
                    int *status, char **resp_body, int *resp_len) {
   if (url == nullptr) return -1;
 
@@ -359,6 +359,9 @@ int NetHvHttpPost(const char *url, const char *post_body, int post_len,
   req.url = url;
   if (post_body != nullptr && post_len > 0) {
     req.body = std::string(post_body, post_len);
+  }
+  if (content_type != nullptr) {
+    req.headers["Content-Type"] = content_type;
   }
 
   HttpResponse res;
@@ -391,15 +394,31 @@ struct HttpServerWrapper {
   HttpService *service;
 };
 
-void *NetHvHttpServe(void *loop, const char *host, int port) {
+void *NetHvHttpServe(void *loop, const char *host, int port,
+                      NetHvHttpRoute *routes, int num_routes) {
   (void)loop;
 
   auto *service = new HttpService();
-  service->GET("/", [](HttpRequest *req, HttpResponse *resp) {
-    (void)req;
-    resp->body = "Hello from A-Lang HTTP Server\n";
-    return 200;
-  });
+
+  if (num_routes > 0 && routes != nullptr) {
+    // Register user-provided routes
+    for (int i = 0; i < num_routes; ++i) {
+      std::string path(routes[i].path);
+      std::string body(routes[i].body);
+      service->GET(path.c_str(), [body](HttpRequest *req, HttpResponse *resp) {
+        (void)req;
+        resp->body = body;
+        return 200;
+      });
+    }
+  } else {
+    // Default route
+    service->GET("/", [](HttpRequest *req, HttpResponse *resp) {
+      (void)req;
+      resp->body = "Hello from A-Lang HTTP Server\n";
+      return 200;
+    });
+  }
 
   auto *wrapper = new HttpServerWrapper();
   wrapper->server = new hv::HttpServer(service);
