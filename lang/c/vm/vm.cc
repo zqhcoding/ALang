@@ -5261,6 +5261,8 @@ void VM::InstCallMethod(ssize_t offset) {
       auto nativeFunc = reinterpret_cast<LangNativeFunc>(attrIter->second.value.addr);
       auto *apiStruct = static_cast<LangModuleApi *>(attrIter->second.ext.nativeExt_.api_);
 
+      // Set namespaceObj to the receiver object so native methods can access it
+      apiStruct->namespaceObj = obj;
       // Set heap_frame to current coroutine (nullptr if not in coroutine context)
       apiStruct->heapFrame = currentCoro_;
       // Set resume_context only when re-dispatching a yielded native instruction

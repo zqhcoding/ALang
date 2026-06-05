@@ -1,0 +1,34 @@
+import re
+
+// Test findall
+result = re.findall("\\d+", "a1b2c3d4")
+assert(result.len == 4)
+assert(result[0] == "1")
+assert(result[1] == "2")
+assert(result[2] == "3")
+assert(result[3] == "4")
+
+// Test findall with groups: pattern (.)(.) matches "ab" "12" etc.
+rg = re.findall("(.)(.)", "abcd12")
+// Matches: "ab" (groups: "a","b"), "cd" (groups: "c","d"), "12" (groups: "1","2")
+assert(rg.len == 3)
+assert(rg[0].len == 2)
+assert(rg[0][0] == "a")
+assert(rg[0][1] == "b")
+assert(rg[1][0] == "c")
+assert(rg[1][1] == "d")
+assert(rg[2][0] == "1")
+assert(rg[2][1] == "2")
+
+// Test findall no match
+empty = re.findall("xyz", "hello")
+assert(empty.len == 0)
+
+// Test finditer
+fi = re.finditer("\\d+", "a1b2c3")
+assert(fi.len == 3)
+assert(fi[0].group() == "1")
+assert(fi[1].group() == "2")
+assert(fi[2].group() == "3")
+
+<: "findall/finditer tests passed!\n"

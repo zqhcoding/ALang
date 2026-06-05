@@ -157,6 +157,18 @@ static LangSlot ApiMakeVoid(void) {
   return result;
 }
 
+static LangSlot ApiMakeObject(LangModuleApi *api) {
+  auto *obj = GcNew<Object>();
+  obj->className = "object";
+  obj->classCodeIndex = 0;
+  // arrayData/dictData/setData are already nullptr from default init
+
+  LangSlot result;
+  result.type = LANG_SLOT_OBJECT;
+  result.value.objVal = obj;
+  return result;
+}
+
 static LangSlot ApiMakeList(LangModuleApi *api) {
   auto *obj = GcNew<Object>();
   obj->className = "list";
@@ -265,6 +277,13 @@ static LangSlot ApiGetAttr(LangModuleApi *api, void *objPtr, const char *attrNam
   return result;
 }
 
+static void ApiRegisterObjectMethod(LangModuleApi *api, void *objPtr, const char *name,
+                                     LangNativeFunc func, int argCount) {
+  auto *obj = static_cast<Object *>(objPtr);
+  Slot nativeSlot = Slot::WrapNativeFunc(reinterpret_cast<void *>(func), api, argCount);
+  obj->attrs[name] = std::move(nativeSlot);
+}
+
 static void ApiSetAttr(LangModuleApi *api, void *objPtr, const char *attrName, LangSlot val) {
   auto *vm = static_cast<VM *>(api->vm);
   auto *obj = static_cast<Object *>(objPtr);
@@ -300,6 +319,7 @@ void PopulateModuleApi(LangModuleApi *api, VM *vm, Object *namespaceObj) {
   api->MakeBool = ApiMakeBool;
   api->MakeString = ApiMakeString;
   api->MakeVoid = ApiMakeVoid;
+  api->MakeObject = ApiMakeObject;
   api->MakeList = ApiMakeList;
   api->MakeDict = ApiMakeDict;
   api->MakeSet = ApiMakeSet;
@@ -311,6 +331,7 @@ void PopulateModuleApi(LangModuleApi *api, VM *vm, Object *namespaceObj) {
   api->CoroResume = ApiCoroResume;
   api->GetAttr = ApiGetAttr;
   api->SetAttr = ApiSetAttr;
+  api->RegisterObjectMethod = ApiRegisterObjectMethod;
   api->DictIter = ApiDictIter;
   api->vm = vm;
   api->namespaceObj = namespaceObj;

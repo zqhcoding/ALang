@@ -6,6 +6,7 @@ build/
 output/
 py/pybind11-src/
 net/libhv-src/
+re/pcre2-src/
 deps/
 
 # Cmake files

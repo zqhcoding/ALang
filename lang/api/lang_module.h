@@ -115,6 +115,12 @@ struct LangModuleApi {
   LangSlot (*GetAttr)(LangModuleApi *api, void *obj, const char *attrName);
   void (*SetAttr)(LangModuleApi *api, void *obj, const char *attrName, LangSlot val);
 
+  // Register a native function as a method on an arbitrary object.
+  // Similar to RegisterFunction but for any object, not just the module namespace.
+  // When called as obj.method(args...), api->namespaceObj is set to obj.
+  void (*RegisterObjectMethod)(LangModuleApi *api, void *obj, const char *name,
+                               LangNativeFunc func, int argCount);
+
   // Dict iteration — calls callback for each key-value pair in a dict object.
   // Callback receives (api, key, value, userCtx) for each entry. Return 0 to continue, non-zero to stop.
   void (*DictIter)(LangModuleApi *api, LangSlot *dict,
@@ -131,6 +137,10 @@ struct LangModuleApi {
 
   // Resume context: set by VM on coroutine resume (nullptr on first call)
   void *resumeContext;
+
+  // Create a plain object (no array/dict/set data).
+  // The returned object has an empty attrs map. Use SetAttr to add attributes.
+  LangSlot (*MakeObject)(LangModuleApi *api);
 };
 
 // ---------- Module entry point ----------
