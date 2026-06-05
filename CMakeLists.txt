@@ -24,3 +24,4 @@ endfunction()
 
 add_subdirectory(${PROJECT_SOURCE_DIR}/lang)
 add_subdirectory(${PROJECT_SOURCE_DIR}/py)
+add_subdirectory(${PROJECT_SOURCE_DIR}/net)

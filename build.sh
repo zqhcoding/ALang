@@ -63,6 +63,10 @@ default_options
 process_options $@
 LANG_CMAKE_ARGS="${LANG_CMAKE_ARGS} $BUILD_TYPE $DEBUG $DEBUG_LOG_OUT $RUN_TENSOR"
 PY_CMAKE_ARGS="${PY_CMAKE_ARGS} $BUILD_TYPE $DEBUG $DEBUG_LOG_OUT $RUN_TENSOR"
+NET_CMAKE_ARGS="${NET_CMAKE_ARGS} $BUILD_TYPE $DEBUG $DEBUG_LOG_OUT"
+if [ "${ENABLE_LIBHV_LOG}" = "1" ]; then
+  NET_CMAKE_ARGS="${NET_CMAKE_ARGS} -DENABLE_LIBHV_LOG=ON"
+fi
 
 
 ##################################################
@@ -94,10 +98,30 @@ make_sure_build_dir $BUILD_DIR
 ##################################################
 # Make alang & py execution and shared library
 ##################################################
+# Ensure libhv is built before cmake (needed by net/ module)
+DEPS_DIR="${SCRIPT_PATH}/deps/libhv"
+if [ ! -d "${DEPS_DIR}/include/hv" ]; then
+  echo "libhv not found, building from source..."
+  TMP_DIR=$(mktemp -d)
+  git clone https://github.com/ithewei/libhv.git --depth=1 "${TMP_DIR}/libhv"
+  mkdir -p "${TMP_DIR}/libhv/build"
+  cd "${TMP_DIR}/libhv/build"
+  cmake .. -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON
+  make -j$(nproc)
+  make install DESTDIR="${TMP_DIR}/install"
+  mkdir -p "${DEPS_DIR}/include" "${DEPS_DIR}/lib"
+  cp -r "${TMP_DIR}/install/usr/local/include/hv" "${DEPS_DIR}/include/"
+  cp "${TMP_DIR}/install/usr/local/lib/libhv.so" "${DEPS_DIR}/lib/"
+  cp "${TMP_DIR}/install/usr/local/lib/libhv.a" "${DEPS_DIR}/lib/"
+  rm -rf "${TMP_DIR}"
+  echo "libhv built and installed to ${DEPS_DIR}"
+fi
+cd $SCRIPT_PATH
+
 cd $BUILD_DIR
 if [[ $INC_BUILD != 1 ]]; then
     rm $BUILD_DIR/* -rf
-    cmake $LANG_PATH $LANG_CMAKE_ARGS $PY_CMAKE_ARGS
+    cmake $LANG_PATH $LANG_CMAKE_ARGS $PY_CMAKE_ARGS $NET_CMAKE_ARGS
 fi
 make
 
@@ -125,11 +149,16 @@ python $LANG_PATH/py/python/check_api.py
 
 
 ##################################################
-# Build native modules
+# Install net module to test directories
 ##################################################
 echo "=============================="
-echo "Build native modules:"
-ENABLE_LIBHV_LOG="${ENABLE_LIBHV_LOG}" bash "${SCRIPT_PATH}/net/build.sh"
+echo "Install net module to test directories:"
+cp "${BUILD_DIR}/net/libnet.so" "${SCRIPT_PATH}/net/libnet.so"
+ln -sf libnet.so "${SCRIPT_PATH}/net/net.so"
+cp "${BUILD_DIR}/net/libnet.so" "${SCRIPT_PATH}/tests/coroutine/libnet.so"
+ln -sf libnet.so "${SCRIPT_PATH}/tests/coroutine/net.so"
+cp "${BUILD_DIR}/net/libnet.so" "${SCRIPT_PATH}/tests/net/libnet.so"
+ln -sf libnet.so "${SCRIPT_PATH}/tests/net/net.so"
 echo "=============================="
 
 
@@ -143,7 +172,7 @@ mkdir -p "${OUTPUT_DIR}/bin" "${OUTPUT_DIR}/lib"
 cp "${BUILD_DIR}/lang/alang" "${OUTPUT_DIR}/bin/alang"
 
 # Copy native modules + libhv dependency
-cp "${SCRIPT_PATH}/net/libnet.so" "${OUTPUT_DIR}/lib/libnet.so"
+cp "${BUILD_DIR}/net/libnet.so" "${OUTPUT_DIR}/lib/libnet.so"
 cp "${SCRIPT_PATH}/deps/libhv/lib/libhv.so" "${OUTPUT_DIR}/lib/libhv.so"
 
 # Copy install script

@@ -194,7 +194,6 @@ LangSlot NetTcpConnect(LangModuleApi *api, LangSlot *args, int argc) {
   NetContext *ctx = (NetContext *)api->resumeContext;
   if (ctx != nullptr) {
     // Resume: connection established, create connection object
-    void *handle = ctx->handle;
 
     // Create connection object
     LangSlot connObj = api->MakeDict(api);
