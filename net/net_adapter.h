@@ -12,40 +12,40 @@
 #define __NET_ADAPTER_H__
 
 #include "net_context.h"
-#include "../lang/api/alang_module.h"
+#include "../lang/api/lang_module.h"
 
 // Decoupling boundary: maps alang concepts to libhv via net_hv calls.
 // VM and net_module only call adapter functions — never net_hv directly.
 
 // Event loop integration
 void NetAdapterBlockingPump(void *ctx);
-void NetAdapterResumeCoro(void *api, void *hf, void *io_context);
+void NetAdapterResumeCoro(void *api, void *hf, void *ioContext);
 
 // Timer/sleep
-alang_slot_t NetSleep(alang_module_api_t *api, alang_slot_t *args, int argc);
+LangSlot NetSleep(LangModuleApi *api, LangSlot *args, int argc);
 
 // DNS resolution
-alang_slot_t NetDnsResolve(alang_module_api_t *api, alang_slot_t *args, int argc);
+LangSlot NetDnsResolve(LangModuleApi *api, LangSlot *args, int argc);
 
 // TCP
-alang_slot_t NetTcpListen(alang_module_api_t *api, alang_slot_t *args, int argc);
-alang_slot_t NetTcpConnect(alang_module_api_t *api, alang_slot_t *args, int argc);
-alang_slot_t NetTcpSend(alang_module_api_t *api, alang_slot_t *args, int argc);
-alang_slot_t NetTcpRecv(alang_module_api_t *api, alang_slot_t *args, int argc);
-alang_slot_t NetTcpClose(alang_module_api_t *api, alang_slot_t *args, int argc);
+LangSlot NetTcpListen(LangModuleApi *api, LangSlot *args, int argc);
+LangSlot NetTcpConnect(LangModuleApi *api, LangSlot *args, int argc);
+LangSlot NetTcpSend(LangModuleApi *api, LangSlot *args, int argc);
+LangSlot NetTcpRecv(LangModuleApi *api, LangSlot *args, int argc);
+LangSlot NetTcpClose(LangModuleApi *api, LangSlot *args, int argc);
 
 // UDP
-alang_slot_t NetUdpBind(alang_module_api_t *api, alang_slot_t *args, int argc);
-alang_slot_t NetUdpSendto(alang_module_api_t *api, alang_slot_t *args, int argc);
-alang_slot_t NetUdpRecvfrom(alang_module_api_t *api, alang_slot_t *args, int argc);
-alang_slot_t NetUdpClose(alang_module_api_t *api, alang_slot_t *args, int argc);
+LangSlot NetUdpBind(LangModuleApi *api, LangSlot *args, int argc);
+LangSlot NetUdpSendto(LangModuleApi *api, LangSlot *args, int argc);
+LangSlot NetUdpRecvfrom(LangModuleApi *api, LangSlot *args, int argc);
+LangSlot NetUdpClose(LangModuleApi *api, LangSlot *args, int argc);
 
 // HTTP client
-alang_slot_t NetHttpGet(alang_module_api_t *api, alang_slot_t *args, int argc);
-alang_slot_t NetHttpPost(alang_module_api_t *api, alang_slot_t *args, int argc);
+LangSlot NetHttpGet(LangModuleApi *api, LangSlot *args, int argc);
+LangSlot NetHttpPost(LangModuleApi *api, LangSlot *args, int argc);
 
 // HTTP server
-alang_slot_t NetHttpServe(alang_module_api_t *api, alang_slot_t *args, int argc);
-alang_slot_t NetHttpClose(alang_module_api_t *api, alang_slot_t *args, int argc);
+LangSlot NetHttpServe(LangModuleApi *api, LangSlot *args, int argc);
+LangSlot NetHttpClose(LangModuleApi *api, LangSlot *args, int argc);
 
 #endif  // __NET_ADAPTER_H__

@@ -1,0 +1,149 @@
+/**
+ * Copyright 2024 ZQH
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+#ifndef __LANG_MODULE_H__
+#define __LANG_MODULE_H__
+
+#include <stddef.h>
+
+// AL_API visibility macro: export symbol from .so with default visibility
+#if (defined(_WIN32) || defined(__WIN32__) || defined(WIN32) || defined(__CYGWIN__))
+#define AL_API __declspec(dllexport)
+#else
+#define AL_API __attribute__((visibility("default")))
+#endif
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+// ---------- Slot value types ----------
+typedef enum {
+  LANG_SLOT_INVALID = 0,
+  LANG_SLOT_BOOL = 1,
+  LANG_SLOT_INT = 2,
+  LANG_SLOT_FLOAT = 3,
+  LANG_SLOT_STRING = 4,
+  LANG_SLOT_OBJECT = 5,
+  LANG_SLOT_VOID = 6,
+} LangSlotType;
+
+// ---------- Slot value struct ----------
+typedef struct {
+  LangSlotType type;
+  union {
+    int boolVal;
+    long intVal;
+    double floatVal;
+    const char *strVal;
+    void *objVal;
+  } value;
+} LangSlot;
+
+// ---------- Native function signature ----------
+// Receives: api pointer, argument array, argument count.
+// Returns a LangSlot value.
+typedef LangSlot (*LangNativeFunc)(struct LangModuleApi *api, LangSlot *args, int argc);
+
+// ---------- Module API struct ----------
+// Passed to LangModuleInit. Contains function pointers for
+// registering functions, creating values, and coroutine yield.
+typedef struct LangModuleApi LangModuleApi;
+
+struct LangModuleApi {
+  // API version for compatibility check
+  int version;
+
+  // Register a native function into the current module namespace.
+  void (*RegisterFunction)(LangModuleApi *api, const char *name, LangNativeFunc func, int argCount);
+
+  // Create LangSlot values from primitive types
+  LangSlot (*MakeInt)(long val);
+  LangSlot (*MakeFloat)(double val);
+  LangSlot (*MakeBool)(int val);
+  LangSlot (*MakeString)(const char *str);
+  LangSlot (*MakeVoid)(void);
+
+  // Create container objects (list/dict/set)
+  LangSlot (*MakeList)(LangModuleApi *api);
+  LangSlot (*MakeDict)(LangModuleApi *api);
+  LangSlot (*MakeSet)(LangModuleApi *api);
+
+  // Container manipulation
+  void (*ListAppend)(LangModuleApi *api, LangSlot *list, LangSlot elem);
+  void (*DictPut)(LangModuleApi *api, LangSlot *dict, LangSlot key, LangSlot val);
+  void (*SetAdd)(LangModuleApi *api, LangSlot *set, LangSlot elem);
+
+  // Coroutine yield for I/O blocking (Go-style automatic yield).
+  // Call from a native function when it needs to wait for I/O.
+  // ioContext: opaque pointer saved for resume — native func can store state here.
+  // Returns: 0 on first call (yield happened), 1 on resume (I/O ready).
+  // On first call: native func should save state in ioContext and return MakeVoid().
+  // On resume: the native func is re-called, and api->resumeContext contains
+  //   the previously saved ioContext. The func should check this to continue.
+  int (*CoroPause)(LangModuleApi *api, void *ioContext);
+
+  // === Event loop integration (OPTIONAL — only registered by native modules like net.so) ===
+  // All default to nullptr in PopulateModuleApi. Only set during LangModuleInit.
+  // If never set, VM has zero net-related behavior.
+
+  // Register a blocking pump function. When all coroutines are I/O-waiting,
+  // RunCoroUntilDone calls this function instead of throwing a stall error.
+  // The pump should block until at least one coroutine resumes (e.g., run hloop
+  // until an I/O callback fires and calls CoroResume).
+  void (*RegisterBlockingPump)(LangModuleApi *api, void (*pump)(void *ctx), void *ctx);
+
+  // Resume a coroutine from I/O-waiting state.
+  // Called inside the blocking pump when an I/O event completes.
+  // Sets hf->state = CORO_READY, adds hf back to readyQueue_.
+  void (*CoroResume)(LangModuleApi *api, void *hf, void *ioContext);
+
+  // Object attribute access (for creating connection objects with methods)
+  LangSlot (*GetAttr)(LangModuleApi *api, void *obj, const char *attrName);
+  void (*SetAttr)(LangModuleApi *api, void *obj, const char *attrName, LangSlot val);
+
+  // Dict iteration — calls callback for each key-value pair in a dict object.
+  // Callback receives (api, key, value, userCtx) for each entry. Return 0 to continue, non-zero to stop.
+  void (*DictIter)(LangModuleApi *api, LangSlot *dict,
+                   int (*callback)(LangModuleApi *api, LangSlot *key, LangSlot *val, void *userCtx), void *userCtx);
+
+  // Opaque VM pointer (for future extensions)
+  void *vm;
+
+  // Module namespace Object being populated
+  void *namespaceObj;
+
+  // Current coroutine HeapFrame (nullptr if not in coroutine context)
+  void *heapFrame;
+
+  // Resume context: set by VM on coroutine resume (nullptr on first call)
+  void *resumeContext;
+};
+
+// ---------- Module entry point ----------
+// Each .so must export this symbol. Called once on dlopen.
+// The module should call api->RegisterFunction() for each function it provides.
+// Return 0 on success, non-zero on failure.
+AL_API int LangModuleInit(LangModuleApi *api);
+
+// ---------- API version ----------
+#define LANG_MODULE_API_VERSION 1
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif  // __LANG_MODULE_H__

@@ -27,7 +27,7 @@
 using Callable = lang::vm::VM;
 using Argument = lang::vm::Argument;
 using Result = lang::vm::Result;
-using Tensor = lang::tensor::DATensor;
+using Tensor = lang::tensor::ALTensor;
 
 #ifdef __cplusplus
 extern "C" {
@@ -37,13 +37,13 @@ extern "C" {
 /// \param[in] graph If force use graph mode.
 /// \param[in] dump If dump the compiler information.
 /// \return A callable object, which should be freed by user outside.
-DA_API Callable *ALANG_API_Compile(const char *source, bool graph, bool dump);
+AL_API Callable *LANG_API_Compile(const char *source, bool graph, bool dump);
 
-/// \brief Run the callable object returned from 'ALANG_API_Compile()'.
+/// \brief Run the callable object returned from 'LANG_API_Compile()'.
 /// \param[in] callable The callable object.
 /// \param[in] args The arguments.
 /// \return The result of running callable.
-DA_API Result ALANG_API_Run(Callable *callable, const std::vector<Argument> &args);
+AL_API Result LANG_API_Run(Callable *callable, const std::vector<Argument> &args);
 #ifdef __cplusplus
 }
 #endif

@@ -43,7 +43,7 @@ def jit(func=None, *, dump_compiler=False):
     return decorator(func)
 
 
-def dag(func=None, *, dump_compiler=False):
+def alg(func=None, *, dump_compiler=False):
     def decorator(func):
         @wraps(func)
         def wrap_func(*args, **kwargs):

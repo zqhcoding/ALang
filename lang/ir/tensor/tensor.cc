@@ -51,49 +51,49 @@ void FreeDAContext(DAContext *context) {
   }
 }
 
-DAGraph *NewDAGraph(DAContext *context) {
+ALGraph *NewALGraph(DAContext *context) {
   CHECK_IF_NULL(context);
   CHECK_IF_NULL(context->memPool);
 
-  constexpr size_t graphSize = sizeof(DAGraph);
+  constexpr size_t graphSize = sizeof(ALGraph);
   auto newSize = context->memUsed + graphSize;
   CHECK_IF_FAIL(newSize < context->memSize);
 
-  DAGraph *graph = reinterpret_cast<DAGraph *>(reinterpret_cast<char *>(context->memPool) + context->memUsed);
+  ALGraph *graph = reinterpret_cast<ALGraph *>(reinterpret_cast<char *>(context->memPool) + context->memUsed);
   graph->nodeSize = 0;
   graph->paramSize = 0;
   context->memUsed = newSize;
-  LOG_OUT << "Create DAGraph " << graph << ", size: " << sizeof(DAGraph) << ", for DAContext " << context;
+  LOG_OUT << "Create ALGraph " << graph << ", size: " << sizeof(ALGraph) << ", for DAContext " << context;
 
   return graph;
 }
 
-void AddParameter(DAGraph *graph, DATensor *param) {
+void AddParameter(ALGraph *graph, ALTensor *param) {
   CHECK_IF_NULL(graph);
   CHECK_IF_FAIL(graph->paramSize < DA_GRAPH_MAX_PARAM);
   graph->param[graph->paramSize] = param;
   ++graph->paramSize;
-  LOG_OUT << "Add Parameter " << param << " for DAGraph " << graph;
+  LOG_OUT << "Add Parameter " << param << " for ALGraph " << graph;
 }
 
-void AddTensor(DAGraph *graph, DATensor *tensor) {
+void AddTensor(ALGraph *graph, ALTensor *tensor) {
   CHECK_IF_NULL(graph);
   CHECK_IF_NULL(tensor);
   CHECK_IF_FAIL(graph->nodeSize < DA_GRAPH_MAX_NODE);
   graph->node[graph->nodeSize] = tensor;
   ++graph->nodeSize;
-  LOG_OUT << "Add Tensor " << tensor << " for DAGraph " << graph;
+  LOG_OUT << "Add Tensor " << tensor << " for ALGraph " << graph;
 }
 
-DATensor *NewDATensor(DAContext *context) {
+ALTensor *NewALTensor(DAContext *context) {
   CHECK_IF_NULL(context);
   CHECK_IF_NULL(context->memPool);
 
-  constexpr size_t tensorSize = sizeof(DATensor);
+  constexpr size_t tensorSize = sizeof(ALTensor);
   auto newSize = context->memUsed + tensorSize;
   CHECK_IF_FAIL(newSize < context->memSize);
 
-  DATensor *tensor = reinterpret_cast<DATensor *>(reinterpret_cast<char *>(context->memPool) + context->memUsed);
+  ALTensor *tensor = reinterpret_cast<ALTensor *>(reinterpret_cast<char *>(context->memPool) + context->memUsed);
   tensor->tensorType = UNKNOW_TENSOR;
   tensor->type = Type_F32;
   tensor->data = nullptr;
@@ -101,39 +101,39 @@ DATensor *NewDATensor(DAContext *context) {
   tensor->op = ops::Op_End;
   tensor->inputSize = 0;
   context->memUsed = newSize;
-  LOG_OUT << "Create DATensor " << tensor << ", size: " << sizeof(DATensor) << ", for DAContext " << context;
+  LOG_OUT << "Create ALTensor " << tensor << ", size: " << sizeof(ALTensor) << ", for DAContext " << context;
   return tensor;
 }
 
-DATensor **NewDATensorList(DAContext *context, size_t len) {
+ALTensor **NewALTensorList(DAContext *context, size_t len) {
   CHECK_IF_NULL(context);
   CHECK_IF_NULL(context->memPool);
   CHECK_IF_FAIL(len > 0);
 
-  size_t tensorListSize = sizeof(DATensor *[len]);
+  size_t tensorListSize = sizeof(ALTensor *[len]);
   auto newSize = context->memUsed + tensorListSize;
   CHECK_IF_FAIL(newSize < context->memSize);
 
-  DATensor **tensorList = reinterpret_cast<DATensor **>(reinterpret_cast<char *>(context->memPool) + context->memUsed);
+  ALTensor **tensorList = reinterpret_cast<ALTensor **>(reinterpret_cast<char *>(context->memPool) + context->memUsed);
   context->memUsed = newSize;
   for (size_t i = 0; i < len; ++i) {
-    tensorList[i] = NewDATensor(context);
+    tensorList[i] = NewALTensor(context);
   }
-  LOG_OUT << "Create DATensorList " << tensorList << ", size: " << sizeof(DATensor *[len]) << ", for DAContext "
+  LOG_OUT << "Create ALTensorList " << tensorList << ", size: " << sizeof(ALTensor *[len]) << ", for DAContext "
           << context;
   return tensorList;
 }
 
-DATensor *NewDATensor(DAContext *context, Type type, size_t dim, const ShapeArray &shape, void *data, ops::Op op,
+ALTensor *NewALTensor(DAContext *context, Type type, size_t dim, const ShapeArray &shape, void *data, ops::Op op,
                       size_t inputSize, const TensorArrayPtr &input) {
   CHECK_IF_NULL(context);
   CHECK_IF_NULL(context->memPool);
 
-  constexpr size_t tensorSize = sizeof(DATensor);
+  constexpr size_t tensorSize = sizeof(ALTensor);
   auto newSize = context->memUsed + tensorSize;
   CHECK_IF_FAIL(newSize < context->memSize);
 
-  DATensor *tensor = reinterpret_cast<DATensor *>(reinterpret_cast<char *>(context->memPool) + context->memUsed);
+  ALTensor *tensor = reinterpret_cast<ALTensor *>(reinterpret_cast<char *>(context->memPool) + context->memUsed);
   context->memUsed = newSize;
   tensor->tensorType = UNKNOW_TENSOR;
   tensor->type = type;
@@ -152,7 +152,7 @@ DATensor *NewDATensor(DAContext *context, Type type, size_t dim, const ShapeArra
     tensor->input[i] = input[i];
   }
 
-  LOG_OUT << "Create DATensor " << tensor << ", size: " << sizeof(DATensor) << ", for DAContext " << context;
+  LOG_OUT << "Create ALTensor " << tensor << ", size: " << sizeof(ALTensor) << ", for DAContext " << context;
   return tensor;
 }
 }  // namespace tensor

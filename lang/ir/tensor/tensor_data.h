@@ -14,8 +14,8 @@
  * limitations under the License.
  */
 
-#ifndef __TENSOR_TENSOR_DATA_H__
-#define __TENSOR_TENSOR_DATA_H__
+#ifndef __TENSOR_TENSOR_ALTA_H__
+#define __TENSOR_TENSOR_ALTA_H__
 
 #include <memory>
 #include <string>
@@ -113,4 +113,4 @@ struct TensorDataImpl : public TensorData {
 };
 }  // namespace tensor
 }  // namespace lang
-#endif  // __TENSOR_TENSOR_DATA_H__
+#endif  // __TENSOR_TENSOR_ALTA_H__

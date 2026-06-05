@@ -35,10 +35,10 @@
 
 namespace lang {
 namespace runtime {
+using tensor::ALGraph;
+using tensor::ALTensor;
 using tensor::DAContext;
-using tensor::DAGraph;
-using tensor::DATensor;
-class DA_API GraphExecutor {
+class AL_API GraphExecutor {
  public:
   GraphExecutor();
   ~GraphExecutor();
@@ -52,28 +52,28 @@ class DA_API GraphExecutor {
   // Build DAKernels for graph.
   void BuildKernels();
   // Add a parameter for graph.
-  void AddParameter(DATensor *param);
+  void AddParameter(ALTensor *param);
   // Add parameters for graph.
-  void AddParameters(const std::vector<DATensor *> &params);
+  void AddParameters(const std::vector<ALTensor *> &params);
 
   // Add a const tensor.
-  DATensor *AddTensor(tensor::Type type = tensor::Type_F32, size_t dim = 0, const tensor::ShapeArray &shape = {0},
+  ALTensor *AddTensor(tensor::Type type = tensor::Type_F32, size_t dim = 0, const tensor::ShapeArray &shape = {0},
                       void *data = nullptr);
   // Add tensor for graph.
-  void AddTensor(DATensor *tensor);
+  void AddTensor(ALTensor *tensor);
   // Add tensor list to tensor.
-  void CastToTensorList(DATensor *tensor, size_t len);
+  void CastToTensorList(ALTensor *tensor, size_t len);
   // Add operation result tensor.
-  DATensor *AddTensor(ops::Op op, DATensor **start, size_t size);
-  DATensor *AddTensor(ops::Op op, const std::vector<DATensor *> &inputs);
+  ALTensor *AddTensor(ops::Op op, ALTensor **start, size_t size);
+  ALTensor *AddTensor(ops::Op op, const std::vector<ALTensor *> &inputs);
   // Add return node.
-  DATensor *AddReturn();
+  ALTensor *AddReturn();
 
   // Run the built graph.
   void RunGraph(bool isDynamic = false);
   // If the graph had been built.
   bool HasGraph() const { return graph_ != nullptr; }
-  // Set memory free func for DATensor
+  // Set memory free func for ALTensor
   void SetFreeFunc(std::function<void(void *)> &&func) {
     CHECK_IF_NULL(recycler_);
     recycler_->SetFreeFunc(std::move(func));
@@ -88,18 +88,18 @@ class DA_API GraphExecutor {
 #endif
 
  private:
-  void RunTensor(DATensor *tensor);
+  void RunTensor(ALTensor *tensor);
 
   std::string name_;
   DAContext *context_{nullptr};
-  DAGraph *graph_{nullptr};
-  std::vector<DATensor *> parameters_;
+  ALGraph *graph_{nullptr};
+  std::vector<ALTensor *> parameters_;
   bool isDynamic_{false};
-  std::unordered_map<tensor::DATensor *, DAKernel *> kernels_;
+  std::unordered_map<tensor::ALTensor *, DAKernel *> kernels_;
   TensorDataRecycler *recycler_{nullptr};
 #ifdef DUMP
-  std::unordered_map<const DATensor *, ssize_t> paraNumMap_;
-  std::unordered_map<const DATensor *, ssize_t> nodeNumMap_;
+  std::unordered_map<const ALTensor *, ssize_t> paraNumMap_;
+  std::unordered_map<const ALTensor *, ssize_t> nodeNumMap_;
 #endif
 };
 }  // namespace runtime

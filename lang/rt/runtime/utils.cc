@@ -39,13 +39,13 @@ const std::set<ops::Op> forceResizeOpsSet = {
   ops::Op_paged_attention,
 };
 
-void GetNodeRealInputs(DATensor *node) {
+void GetNodeRealInputs(ALTensor *node) {
   CHECK_IF_NULL(node);
-  std::vector<DATensor *> realInputs;
+  std::vector<ALTensor *> realInputs;
   for (size_t i = 0; i < node->inputSize; ++i) {
     CHECK_IF_NULL(node->input[i]);
     if (node->input[i]->type == tensor::Type_Tensor) {
-      auto **tensorList = static_cast<DATensor **>(node->input[i]->data);
+      auto **tensorList = static_cast<ALTensor **>(node->input[i]->data);
       CHECK_IF_NULL(tensorList);
       for (size_t j = 0; j < node->input[i]->shape[0]; ++j) {
         CHECK_IF_NULL(tensorList[j]);

@@ -12,6 +12,6 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-from apy.api import dag, jit
+from apy.api import alg, jit
 
-__all__ = ['dag', 'jit']
+__all__ = ['alg', 'jit']

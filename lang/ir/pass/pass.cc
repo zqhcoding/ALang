@@ -18,15 +18,15 @@
 
 namespace lang {
 namespace pass {
-inline DATensor *NodePass::NewTensor(ops::Op op, DATensor **start, size_t size) {
+inline ALTensor *NodePass::NewTensor(ops::Op op, ALTensor **start, size_t size) {
   return PassManager::Instance().NewTensor(op, start, size);
 }
 
-inline DATensor *NodePass::NewTensor(ops::Op op, const std::vector<DATensor *> &inputs) {
+inline ALTensor *NodePass::NewTensor(ops::Op op, const std::vector<ALTensor *> &inputs) {
   return PassManager::Instance().NewTensor(op, inputs);
 }
 
-void PassManager::Run(DAGraph *graph, const TensorCreator &creator) {
+void PassManager::Run(ALGraph *graph, const TensorCreator &creator) {
   if (passes_.empty() || graph->nodeSize == 0) {
     LOG_OUT << "No pass or no node in graph. instance: " << this;
     return;
@@ -39,7 +39,7 @@ void PassManager::Run(DAGraph *graph, const TensorCreator &creator) {
 
   // Do transform for each node.
   auto tensors = orderedNodes_.tensorList();
-  for (const DATensor *node : tensors) {
+  for (const ALTensor *node : tensors) {
     LOG_OUT << "Handle node: " << ToString(node);
     for (auto &pass : passes_) {
       LOG_OUT << "Handle pass '" << pass.first << "'";
@@ -57,7 +57,7 @@ void PassManager::Run(DAGraph *graph, const TensorCreator &creator) {
   orderedNodes_.Flush(graph);
 }
 
-bool PassManager::Replace(const DATensor *oldNode, const DATensor *newNode) {
+bool PassManager::Replace(const ALTensor *oldNode, const ALTensor *newNode) {
   LOG_OUT << "To replace " << ToString(oldNode) << " to " << ToString(newNode)
           << ", nodes size: " << orderedNodes_.tensorList().size();
   auto users = ud_.FindUsers(oldNode);
@@ -70,10 +70,10 @@ bool PassManager::Replace(const DATensor *oldNode, const DATensor *newNode) {
   // Replace old node with new node.
   // We add node firstly, then remove old node.
   for (auto &user : users) {
-    DATensor *owner = const_cast<DATensor *>(user.first);
+    ALTensor *owner = const_cast<ALTensor *>(user.first);
     InsertOrderedNodes(owner, user.second, oldNode, newNode);
     RemoveOrderedNodes(owner, user.second, oldNode);
-    owner->input[user.second] = const_cast<DATensor *>(newNode);
+    owner->input[user.second] = const_cast<ALTensor *>(newNode);
   }
   LOG_OUT << "Finish replace, nodes size: " << orderedNodes_.tensorList().size();
 
@@ -85,7 +85,7 @@ bool PassManager::Replace(const DATensor *oldNode, const DATensor *newNode) {
   return true;
 }
 
-void PassManager::RemoveOrderedNodes(const DATensor *owner, size_t index, const DATensor *node) {
+void PassManager::RemoveOrderedNodes(const ALTensor *owner, size_t index, const ALTensor *node) {
   if (!ud_.DropNode(owner, index, node)) {  // 'node' has other users.
     LOG_OUT << "Has other users, " << ToString(node);
     return;
@@ -101,8 +101,8 @@ void PassManager::RemoveOrderedNodes(const DATensor *owner, size_t index, const 
   }
 }
 
-void PassManager::InsertOrderedNodes(const DATensor *owner, size_t index, const DATensor *anchor,
-                                     const DATensor *node) {
+void PassManager::InsertOrderedNodes(const ALTensor *owner, size_t index, const ALTensor *anchor,
+                                     const ALTensor *node) {
   if (!ud_.AddNode(owner, index, node)) {  // 'node' is not first insertion.
     LOG_OUT << "Has other users, " << ToString(node);
     return;
@@ -117,7 +117,7 @@ void PassManager::InsertOrderedNodes(const DATensor *owner, size_t index, const 
   }
 }
 
-bool PassManager::OrderedNodes::Insert(const DATensor *anchor, const DATensor *node) {
+bool PassManager::OrderedNodes::Insert(const ALTensor *anchor, const ALTensor *node) {
   if (tensorMap_.count(node) != 0) {
     return false;  // Already exists.
   }
@@ -130,7 +130,7 @@ bool PassManager::OrderedNodes::Insert(const DATensor *anchor, const DATensor *n
   return true;
 }
 
-bool PassManager::OrderedNodes::Append(const DATensor *node) {
+bool PassManager::OrderedNodes::Append(const ALTensor *node) {
   if (tensorMap_.find(node) != tensorMap_.cend()) {
     return false;
   }
@@ -139,7 +139,7 @@ bool PassManager::OrderedNodes::Append(const DATensor *node) {
   return true;
 }
 
-bool PassManager::OrderedNodes::Remove(const DATensor *node) {
+bool PassManager::OrderedNodes::Remove(const ALTensor *node) {
   auto iter = tensorMap_.find(node);
   if (iter == tensorMap_.cend()) {
     return false;
@@ -149,7 +149,7 @@ bool PassManager::OrderedNodes::Remove(const DATensor *node) {
   return true;
 }
 
-void PassManager::OrderedNodes::Init(DAGraph *graph) {
+void PassManager::OrderedNodes::Init(ALGraph *graph) {
   for (ssize_t i = graph->nodeSize - 1; i >= 0; --i) {
     auto tensor = graph->node[i];
     auto iter = tensorList_.emplace(tensorList_.end(), tensor);
@@ -157,10 +157,10 @@ void PassManager::OrderedNodes::Init(DAGraph *graph) {
   }
 }
 
-void PassManager::OrderedNodes::Flush(DAGraph *graph) {
+void PassManager::OrderedNodes::Flush(ALGraph *graph) {
   graph->nodeSize = 0;
   for (auto iter = tensorList_.crbegin(); iter != tensorList_.crend(); ++iter) {
-    graph->node[graph->nodeSize] = const_cast<DATensor *>(*iter);
+    graph->node[graph->nodeSize] = const_cast<ALTensor *>(*iter);
     ++graph->nodeSize;
   }
 }
@@ -171,19 +171,19 @@ class ManualSamplePass : public NodePass {
   ~ManualSamplePass() = default;
 
   // If node is matched.
-  bool Match(const DATensor *node) override {
+  bool Match(const ALTensor *node) override {
     node_ = node;
     LOG_OUT << "To match " << ToString(node);
     return node->op == ops::Op_add;
   };
 
   // Replacement node for the matched node.
-  DATensor *Replacement() override {
-    return NewTensor(ops::Op_mul, const_cast<DATensor **>(node_->input), node_->inputSize);
+  ALTensor *Replacement() override {
+    return NewTensor(ops::Op_mul, const_cast<ALTensor **>(node_->input), node_->inputSize);
   };
 
  private:
-  const DATensor *node_{nullptr};
+  const ALTensor *node_{nullptr};
 };
 
 DA_REGISTER_PASS("ManualSamplePass", ManualSamplePass);

@@ -24,7 +24,7 @@
 
 namespace lang {
 namespace runtime {
-using tensor::DATensor;
+using tensor::ALTensor;
 constexpr size_t kFirstInput = 0;
 constexpr size_t kSecondInput = 1;
 extern const std::unordered_map<ops::Op, size_t> opsOutputFromInputIndex;
@@ -32,21 +32,21 @@ extern const std::set<ops::Op> dummyOpsSet;
 extern const std::set<ops::Op> forceResizeOpsSet;
 
 template <typename T>
-const T GetValue(const DATensor *tensor) {
+const T GetValue(const ALTensor *tensor) {
   if (tensor->tensorType != tensor::HOST_TENSOR || tensor->dim != 0) {
-    LOG_ERROR << "Input DATensor is not HOST_TENSOR or is not a scalar";
+    LOG_ERROR << "Input ALTensor is not HOST_TENSOR or is not a scalar";
     exit(EXIT_FAILURE);
   }
 
   const T *dataPtr = reinterpret_cast<const T *>(tensor->data);
-  LOG_OUT << "GetValue for DATensor: " << tensor << ", dataPtr: " << dataPtr;
+  LOG_OUT << "GetValue for ALTensor: " << tensor << ", dataPtr: " << dataPtr;
   CHECK_IF_NULL(dataPtr);
   return *dataPtr;
 }
 
-void GetNodeRealInputs(DATensor *node);
+void GetNodeRealInputs(ALTensor *node);
 
-inline void CloneDATensorShape(DATensor *dstNode, DATensor *sourceNode) {
+inline void CloneALTensorShape(ALTensor *dstNode, ALTensor *sourceNode) {
   CHECK_IF_NULL(dstNode);
   CHECK_IF_NULL(sourceNode);
   dstNode->dim = sourceNode->dim;
@@ -55,17 +55,17 @@ inline void CloneDATensorShape(DATensor *dstNode, DATensor *sourceNode) {
   }
 }
 
-inline bool IsSkipRecordRefCount(DATensor *tensor) {
+inline bool IsSkipRecordRefCount(ALTensor *tensor) {
   CHECK_IF_NULL(tensor);
   return (tensor->op == ops::Op_End || tensor->op == ops::Op_load || tensor->op == ops::Op_update_state);
 }
 
-inline bool IsDATensorOutputFromInput(DATensor *tensor) {
+inline bool IsALTensorOutputFromInput(ALTensor *tensor) {
   CHECK_IF_NULL(tensor);
   return opsOutputFromInputIndex.find(tensor->op) != opsOutputFromInputIndex.end();
 }
 
-inline size_t GetDATensorOuputFromInputIndex(DATensor *node) {
+inline size_t GetALTensorOuputFromInputIndex(ALTensor *node) {
   CHECK_IF_NULL(node);
   auto iter = opsOutputFromInputIndex.find(node->op);
   if (iter == opsOutputFromInputIndex.end()) {
@@ -74,18 +74,18 @@ inline size_t GetDATensorOuputFromInputIndex(DATensor *node) {
   return iter->second;
 }
 
-inline bool IsDummyDATensorNode(DATensor *node) {
+inline bool IsDummyALTensorNode(ALTensor *node) {
   CHECK_IF_NULL(node);
   return dummyOpsSet.find(node->op) != dummyOpsSet.end();
 }
 
-inline bool IsSkipBuildDAKernel(DATensor *node) {
+inline bool IsSkipBuildDAKernel(ALTensor *node) {
   CHECK_IF_NULL(node);
-  return (IsDATensorOutputFromInput(node) || node->op == ops::Op_End || node->op == ops::Op_make_tuple ||
+  return (IsALTensorOutputFromInput(node) || node->op == ops::Op_End || node->op == ops::Op_make_tuple ||
           node->op == ops::Op_tuple_getitem);
 }
 
-inline bool IsDAKernelNeedForceResize(DATensor *node) {
+inline bool IsDAKernelNeedForceResize(ALTensor *node) {
   CHECK_IF_NULL(node);
   return forceResizeOpsSet.find(node->op) != forceResizeOpsSet.end();
 }

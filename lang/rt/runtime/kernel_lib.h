@@ -49,14 +49,14 @@ class KernelLib {
   explicit KernelLib(std::string &&name) : name_(std::move(name)) {}
   virtual ~KernelLib() = default;
 
-  virtual DAKernel *CreateKernel(tensor::DATensor *tensorNode) const = 0;
+  virtual DAKernel *CreateKernel(tensor::ALTensor *tensorNode) const = 0;
   std::string Name() const { return name_; }
 
  protected:
   std::string name_;
 };
 
-class DA_API KernelLibRegistry {
+class AL_API KernelLibRegistry {
  public:
   static KernelLibRegistry &Instance() {
     static KernelLibRegistry instance;

@@ -27,10 +27,10 @@ namespace lang {
 namespace tensor {
 class UserDef {
  public:
-  using UserList = std::list<std::pair<const DATensor *, size_t>>;
+  using UserList = std::list<std::pair<const ALTensor *, size_t>>;
 
   UserDef() = default;
-  explicit UserDef(const DAGraph *graph) : graph_{graph} { BuildUD(); }
+  explicit UserDef(const ALGraph *graph) : graph_{graph} { BuildUD(); }
 
   void BuildUD() {
     root_ = graph_->node[graph_->nodeSize - 1];
@@ -54,7 +54,7 @@ class UserDef {
 
   // Add 'tensor' as a input of 'owner'.
   // Return true if first user, or false otherwise.
-  bool AddNode(const DATensor *owner, size_t index, const DATensor *tensor) {
+  bool AddNode(const ALTensor *owner, size_t index, const ALTensor *tensor) {
     // Add user 'tensor' for 'owner'
     auto iter = users_.find(tensor);
     if (iter == users_.cend()) {
@@ -66,7 +66,7 @@ class UserDef {
     }
   }
 
-  void AddNodes(const DATensor *owner, size_t index, const DATensor *tensor) {
+  void AddNodes(const ALTensor *owner, size_t index, const ALTensor *tensor) {
     if (!AddNode(owner, index, tensor)) {
       return;  // Maybe an old tensor, no need to traverse its inputs.
     }
@@ -79,7 +79,7 @@ class UserDef {
 
   // Drop 'tensor' from 'owner'.
   // Return true if erased(no user anymore), or false otherwise.
-  bool DropNode(const DATensor *owner, size_t index, const DATensor *tensor) {
+  bool DropNode(const ALTensor *owner, size_t index, const ALTensor *tensor) {
     auto iter = users_.find(tensor);
     if (iter == users_.cend()) {
       LOG_ERROR << "'tensor' has no user.";
@@ -93,7 +93,7 @@ class UserDef {
     return true;
   }
 
-  void DropNodes(const DATensor *owner, size_t index, const DATensor *tensor) {
+  void DropNodes(const ALTensor *owner, size_t index, const ALTensor *tensor) {
     if (!DropNode(owner, index, tensor)) {
       return;
     }
@@ -105,7 +105,7 @@ class UserDef {
   }
 
   // Drop a node.
-  void DropNode(const DATensor *tensor) {
+  void DropNode(const ALTensor *tensor) {
     for (size_t i = 0; i < tensor->inputSize; ++i) {
       const auto input = tensor->input[i];
       auto iter = users_.find(input);
@@ -125,20 +125,20 @@ class UserDef {
     }
   }
 
-  UserList FindUsers(const DATensor *tensor) {
+  UserList FindUsers(const ALTensor *tensor) {
     if (users_.count(tensor) == 0) {
       return UserList();
     }
     return users_[tensor];
   }
 
-  const DATensor *Root() const { return root_; }
-  bool IsRoot(const DATensor *node) const { return root_ == node; }
+  const ALTensor *Root() const { return root_; }
+  bool IsRoot(const ALTensor *node) const { return root_ == node; }
 
  private:
-  const DAGraph *graph_;
-  const DATensor *root_;
-  std::unordered_map<const DATensor *, UserList> users_;
+  const ALGraph *graph_;
+  const ALTensor *root_;
+  std::unordered_map<const ALTensor *, UserList> users_;
 };
 }  // namespace tensor
 }  // namespace lang

@@ -30,22 +30,22 @@
 
 namespace lang {
 namespace pass {
-using tensor::DAGraph;
-using tensor::DATensor;
+using tensor::ALGraph;
+using tensor::ALTensor;
 using tensor::UserDef;
 
-using TensorCreator = std::function<DATensor *(ops::Op, DATensor **, size_t)>;
+using TensorCreator = std::function<ALTensor *(ops::Op, ALTensor **, size_t)>;
 
 class NodePass {
  public:
   // If node is matched.
-  virtual bool Match(const DATensor *node) = 0;
+  virtual bool Match(const ALTensor *node) = 0;
 
   // Replacement node for the matched node.
-  virtual DATensor *Replacement() = 0;
+  virtual ALTensor *Replacement() = 0;
 
-  DATensor *NewTensor(ops::Op op, DATensor **start, size_t size);
-  DATensor *NewTensor(ops::Op op, const std::vector<DATensor *> &inputs);
+  ALTensor *NewTensor(ops::Op op, ALTensor **start, size_t size);
+  ALTensor *NewTensor(ops::Op op, const std::vector<ALTensor *> &inputs);
 };
 
 class PassManager {
@@ -58,56 +58,56 @@ class PassManager {
     return instance;
   }
 
-  void Run(DAGraph *graph, const TensorCreator &creator);
+  void Run(ALGraph *graph, const TensorCreator &creator);
 
   void AddPass(const std::string &name, const NodePass &pass) {
     LOG_OUT << "Add pass '" << name << "'";
     (void)passes_.emplace_back(std::make_pair(name, const_cast<NodePass *>(&pass)));
   }
 
-  DATensor *NewTensor(ops::Op op, DATensor **start, size_t size) {
+  ALTensor *NewTensor(ops::Op op, ALTensor **start, size_t size) {
     CHECK_IF_FAIL(tensorCreator_);
     return tensorCreator_(op, start, size);
   }
 
-  DATensor *NewTensor(ops::Op op, const std::vector<DATensor *> &inputs) {
+  ALTensor *NewTensor(ops::Op op, const std::vector<ALTensor *> &inputs) {
     CHECK_IF_FAIL(tensorCreator_);
-    return tensorCreator_(op, const_cast<DATensor **>(inputs.data()), inputs.size());
+    return tensorCreator_(op, const_cast<ALTensor **>(inputs.data()), inputs.size());
   }
 
  private:
-  using TensorList = std::list<const DATensor *>;
+  using TensorList = std::list<const ALTensor *>;
 
-  bool Replace(const DATensor *oldNode, const DATensor *newNode);
-  void RemoveOrderedNodes(const DATensor *owner, size_t index, const DATensor *node);
-  void InsertOrderedNodes(const DATensor *owner, size_t index, const DATensor *anchor, const DATensor *node);
+  bool Replace(const ALTensor *oldNode, const ALTensor *newNode);
+  void RemoveOrderedNodes(const ALTensor *owner, size_t index, const ALTensor *node);
+  void InsertOrderedNodes(const ALTensor *owner, size_t index, const ALTensor *anchor, const ALTensor *node);
 
   class OrderedNodes {
    public:
     OrderedNodes() = default;
-    explicit OrderedNodes(DAGraph *graph) { Init(graph); }
+    explicit OrderedNodes(ALGraph *graph) { Init(graph); }
 
     // Return true if inserted, or false otherwise.
-    bool Insert(const DATensor *anchor, const DATensor *node);
+    bool Insert(const ALTensor *anchor, const ALTensor *node);
     // Return true if appended, or false otherwise.
-    bool Append(const DATensor *node);
+    bool Append(const ALTensor *node);
     // Return true if erased, or false otherwise.
-    bool Remove(const DATensor *node);
+    bool Remove(const ALTensor *node);
     // Build the ordered nodes.
-    void Init(DAGraph *graph);
+    void Init(ALGraph *graph);
     // Flush the nodes back into graph.
-    void Flush(DAGraph *graph);
+    void Flush(ALGraph *graph);
 
     const TensorList &tensorList() const { return tensorList_; }
 
    private:
     TensorList tensorList_;
-    std::unordered_map<const DATensor *, TensorList::iterator> tensorMap_;
+    std::unordered_map<const ALTensor *, TensorList::iterator> tensorMap_;
   } orderedNodes_;
 
   std::vector<std::pair<std::string, NodePass *>> passes_;
   UserDef ud_;
-  std::vector<const DATensor *> unusedList_;
+  std::vector<const ALTensor *> unusedList_;
   TensorCreator tensorCreator_;
 };
 

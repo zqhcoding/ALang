@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-#include "api/alang_module.h"
+#include "api/lang_module.h"
 #include "vm/vm.h"
 
 #include <dlfcn.h>
@@ -25,80 +25,80 @@ namespace vm {
 
 // ========== Slot conversion ==========
 
-alang_slot_t ConvertVmSlotToAlangSlot(const Slot &slot) {
-  alang_slot_t result;
-  result.type = ALANG_SLOT_INVALID;
+LangSlot ConvertVmSlotToAlangSlot(const Slot &slot) {
+  LangSlot result;
+  result.type = LANG_SLOT_INVALID;
   memset(&result.value, 0, sizeof(result.value));
 
   switch (slot.type) {
     case SlotBool: {
-      result.type = ALANG_SLOT_BOOL;
-      result.value.bool_val = slot.value.bool_ ? 1 : 0;
+      result.type = LANG_SLOT_BOOL;
+      result.value.boolVal = slot.value.bool_ ? 1 : 0;
       break;
     }
     case SlotInt: {
-      result.type = ALANG_SLOT_INT;
-      result.value.int_val = slot.value.int_;
+      result.type = LANG_SLOT_INT;
+      result.value.intVal = slot.value.int_;
       break;
     }
     case SlotFloat: {
-      result.type = ALANG_SLOT_FLOAT;
-      result.value.float_val = slot.value.float_;
+      result.type = LANG_SLOT_FLOAT;
+      result.value.floatVal = slot.value.float_;
       break;
     }
     case SlotString: {
-      result.type = ALANG_SLOT_STRING;
-      result.value.str_val = slot.value.str_;
+      result.type = LANG_SLOT_STRING;
+      result.value.strVal = slot.value.str_;
       break;
     }
     case SlotObject: {
-      result.type = ALANG_SLOT_OBJECT;
-      result.value.obj_val = slot.value.addr;
+      result.type = LANG_SLOT_OBJECT;
+      result.value.objVal = slot.value.addr;
       break;
     }
     case SlotVoid: {
-      result.type = ALANG_SLOT_VOID;
+      result.type = LANG_SLOT_VOID;
       break;
     }
     default: {
       // Unsupported types (SlotFunction, SlotModule, etc.) map to VOID
-      result.type = ALANG_SLOT_VOID;
+      result.type = LANG_SLOT_VOID;
       break;
     }
   }
   return result;
 }
 
-Slot ConvertAlangSlotToVmSlot(VM *vm, const alang_slot_t &aslot) {
+Slot ConvertAlangSlotToVmSlot(VM *vm, const LangSlot &aslot) {
   switch (aslot.type) {
-    case ALANG_SLOT_BOOL: {
+    case LANG_SLOT_BOOL: {
       Slot s;
       s.type = SlotBool;
-      s.value.bool_ = aslot.value.bool_val != 0;
+      s.value.bool_ = aslot.value.boolVal != 0;
       return s;
     }
-    case ALANG_SLOT_INT: {
+    case LANG_SLOT_INT: {
       Slot s;
       s.type = SlotInt;
-      s.value.int_ = aslot.value.int_val;
+      s.value.int_ = aslot.value.intVal;
       return s;
     }
-    case ALANG_SLOT_FLOAT: {
+    case LANG_SLOT_FLOAT: {
       Slot s;
       s.type = SlotFloat;
-      s.value.float_ = aslot.value.float_val;
+      s.value.float_ = aslot.value.floatVal;
       return s;
     }
-    case ALANG_SLOT_STRING: {
-      Slot result = Slot::WrapString(vm->InternString(aslot.value.str_val));
-      free((void *)aslot.value.str_val);  // Free the strdup'd copy from ApiMakeString
+    case LANG_SLOT_STRING: {
+      Slot result = Slot::WrapString(vm->InternString(aslot.value.strVal));
+      free((void *)aslot.value.strVal);  // Free the strdup'd copy from ApiMakeString
       return result;
     }
-    case ALANG_SLOT_OBJECT: {
-      auto *obj = static_cast<Object *>(aslot.value.obj_val);
+    case LANG_SLOT_OBJECT: {
+      auto *obj = static_cast<Object *>(aslot.value.objVal);
       return Slot::WrapObject(obj);
     }
-    case ALANG_SLOT_VOID: {
+    case LANG_SLOT_VOID: {
       Slot s;
       s.type = SlotVoid;
       return s;
@@ -113,89 +113,89 @@ Slot ConvertAlangSlotToVmSlot(VM *vm, const alang_slot_t &aslot) {
 
 // ========== Module API function implementations ==========
 
-static void ApiRegisterFunction(alang_module_api_t *api, const char *name, alang_native_func_t func, int arg_count) {
-  auto *namespaceObj = static_cast<Object *>(api->namespace_obj);
+static void ApiRegisterFunction(LangModuleApi *api, const char *name, LangNativeFunc func, int argCount) {
+  auto *namespaceObj = static_cast<Object *>(api->namespaceObj);
 
-  Slot nativeSlot = Slot::WrapNativeFunc(reinterpret_cast<void *>(func), api, arg_count);
+  Slot nativeSlot = Slot::WrapNativeFunc(reinterpret_cast<void *>(func), api, argCount);
   namespaceObj->attrs[name] = std::move(nativeSlot);
 }
 
-static alang_slot_t ApiMakeInt(long val) {
-  alang_slot_t result;
-  result.type = ALANG_SLOT_INT;
-  result.value.int_val = val;
+static LangSlot ApiMakeInt(long val) {
+  LangSlot result;
+  result.type = LANG_SLOT_INT;
+  result.value.intVal = val;
   return result;
 }
 
-static alang_slot_t ApiMakeFloat(double val) {
-  alang_slot_t result;
-  result.type = ALANG_SLOT_FLOAT;
-  result.value.float_val = val;
+static LangSlot ApiMakeFloat(double val) {
+  LangSlot result;
+  result.type = LANG_SLOT_FLOAT;
+  result.value.floatVal = val;
   return result;
 }
 
-static alang_slot_t ApiMakeBool(int val) {
-  alang_slot_t result;
-  result.type = ALANG_SLOT_BOOL;
-  result.value.bool_val = val;
+static LangSlot ApiMakeBool(int val) {
+  LangSlot result;
+  result.type = LANG_SLOT_BOOL;
+  result.value.boolVal = val;
   return result;
 }
 
-static alang_slot_t ApiMakeString(const char *str) {
-  alang_slot_t result;
-  result.type = ALANG_SLOT_STRING;
+static LangSlot ApiMakeString(const char *str) {
+  LangSlot result;
+  result.type = LANG_SLOT_STRING;
   // strdup to avoid stack-use-after-return: InternString in ConvertAlangSlotToVmSlot
   // copies the string (so the strdup'd copy leaks harmlessly), but intermediate stack
   // reuse could corrupt the original pointer before InternString reads it.
-  result.value.str_val = strdup(str);
+  result.value.strVal = strdup(str);
   return result;
 }
 
-static alang_slot_t ApiMakeVoid(void) {
-  alang_slot_t result;
-  result.type = ALANG_SLOT_VOID;
+static LangSlot ApiMakeVoid(void) {
+  LangSlot result;
+  result.type = LANG_SLOT_VOID;
   return result;
 }
 
-static alang_slot_t ApiMakeList(alang_module_api_t *api) {
+static LangSlot ApiMakeList(LangModuleApi *api) {
   auto *obj = GcNew<Object>();
   obj->className = "list";
   obj->classCodeIndex = 0;
   obj->arrayData = GcNew<Array>();
 
-  alang_slot_t result;
-  result.type = ALANG_SLOT_OBJECT;
-  result.value.obj_val = obj;
+  LangSlot result;
+  result.type = LANG_SLOT_OBJECT;
+  result.value.objVal = obj;
   return result;
 }
 
-static alang_slot_t ApiMakeDict(alang_module_api_t *api) {
+static LangSlot ApiMakeDict(LangModuleApi *api) {
   auto *obj = GcNew<Object>();
   obj->className = "dict";
   obj->classCodeIndex = 0;
   obj->dictData = GcNew<Dict>();
 
-  alang_slot_t result;
-  result.type = ALANG_SLOT_OBJECT;
-  result.value.obj_val = obj;
+  LangSlot result;
+  result.type = LANG_SLOT_OBJECT;
+  result.value.objVal = obj;
   return result;
 }
 
-static alang_slot_t ApiMakeSet(alang_module_api_t *api) {
+static LangSlot ApiMakeSet(LangModuleApi *api) {
   auto *obj = GcNew<Object>();
   obj->className = "set";
   obj->classCodeIndex = 0;
   obj->setData = GcNew<Set>();
 
-  alang_slot_t result;
-  result.type = ALANG_SLOT_OBJECT;
-  result.value.obj_val = obj;
+  LangSlot result;
+  result.type = LANG_SLOT_OBJECT;
+  result.value.objVal = obj;
   return result;
 }
 
-static void ApiListAppend(alang_module_api_t *api, alang_slot_t *list, alang_slot_t elem) {
+static void ApiListAppend(LangModuleApi *api, LangSlot *list, LangSlot elem) {
   auto *vm = static_cast<VM *>(api->vm);
-  auto *obj = static_cast<Object *>(list->value.obj_val);
+  auto *obj = static_cast<Object *>(list->value.objVal);
   if (obj == nullptr || obj->arrayData == nullptr) {
     return;
   }
@@ -203,9 +203,9 @@ static void ApiListAppend(alang_module_api_t *api, alang_slot_t *list, alang_slo
   obj->arrayData->elements.emplace_back(std::move(vmElem));
 }
 
-static void ApiDictPut(alang_module_api_t *api, alang_slot_t *dict, alang_slot_t key, alang_slot_t val) {
+static void ApiDictPut(LangModuleApi *api, LangSlot *dict, LangSlot key, LangSlot val) {
   auto *vm = static_cast<VM *>(api->vm);
-  auto *obj = static_cast<Object *>(dict->value.obj_val);
+  auto *obj = static_cast<Object *>(dict->value.objVal);
   if (obj == nullptr || obj->dictData == nullptr) {
     return;
   }
@@ -214,9 +214,9 @@ static void ApiDictPut(alang_module_api_t *api, alang_slot_t *dict, alang_slot_t
   obj->dictData->entries[vmKey] = std::move(vmVal);
 }
 
-static void ApiSetAdd(alang_module_api_t *api, alang_slot_t *set, alang_slot_t elem) {
+static void ApiSetAdd(LangModuleApi *api, LangSlot *set, LangSlot elem) {
   auto *vm = static_cast<VM *>(api->vm);
-  auto *obj = static_cast<Object *>(set->value.obj_val);
+  auto *obj = static_cast<Object *>(set->value.objVal);
   if (obj == nullptr || obj->setData == nullptr) {
     return;
   }
@@ -224,67 +224,67 @@ static void ApiSetAdd(alang_module_api_t *api, alang_slot_t *set, alang_slot_t e
   obj->setData->members.insert(std::move(vmElem));
 }
 
-static int ApiCoroPause(alang_module_api_t *api, void *io_context) {
-  auto *hf = static_cast<HeapFrame *>(api->heap_frame);
+static int ApiCoroPause(LangModuleApi *api, void *ioContext) {
+  auto *hf = static_cast<HeapFrame *>(api->heapFrame);
   if (hf == nullptr) {
     // Not in coroutine context — synchronous fallback, just continue
     return 1;
   }
 
-  // Check if this is a resume (api->resume_context was set by VM before re-calling native func)
-  if (api->resume_context != nullptr) {
-    // We are resuming — native func should check resume_context and continue
+  // Check if this is a resume (api->resumeContext was set by VM before re-calling native func)
+  if (api->resumeContext != nullptr) {
+    // We are resuming — native func should check resumeContext and continue
     return 1;
   }
 
-  // First call: save io_context and yield the coroutine
-  hf->coroNativeContext = io_context;
+  // First call: save ioContext and yield the coroutine
+  hf->coroNativeContext = ioContext;
   hf->state = CORO_WAITING;
   return 0;
 }
 
-static void ApiRegisterBlockingPump(alang_module_api_t *api, void (*pump)(void *ctx), void *ctx) {
+static void ApiRegisterBlockingPump(LangModuleApi *api, void (*pump)(void *ctx), void *ctx) {
   auto *vm = static_cast<VM *>(api->vm);
   vm->RegisterBlockingPump(pump, ctx);
 }
 
-static void ApiCoroResume(alang_module_api_t *api, void *hf_ptr, void *io_context) {
+static void ApiCoroResume(LangModuleApi *api, void *hfPtr, void *ioContext) {
   auto *vm = static_cast<VM *>(api->vm);
-  auto *hf = static_cast<HeapFrame *>(hf_ptr);
-  vm->CoroResumeFromNative(hf, io_context);
+  auto *hf = static_cast<HeapFrame *>(hfPtr);
+  vm->CoroResumeFromNative(hf, ioContext);
 }
 
-static alang_slot_t ApiGetAttr(alang_module_api_t *api, void *obj_ptr, const char *attr_name) {
-  auto *obj = static_cast<Object *>(obj_ptr);
-  auto it = obj->attrs.find(attr_name);
+static LangSlot ApiGetAttr(LangModuleApi *api, void *objPtr, const char *attrName) {
+  auto *obj = static_cast<Object *>(objPtr);
+  auto it = obj->attrs.find(attrName);
   if (it != obj->attrs.end()) {
     return ConvertVmSlotToAlangSlot(it->second);
   }
-  alang_slot_t result;
-  result.type = ALANG_SLOT_VOID;
+  LangSlot result;
+  result.type = LANG_SLOT_VOID;
   return result;
 }
 
-static void ApiSetAttr(alang_module_api_t *api, void *obj_ptr, const char *attr_name, alang_slot_t val) {
+static void ApiSetAttr(LangModuleApi *api, void *objPtr, const char *attrName, LangSlot val) {
   auto *vm = static_cast<VM *>(api->vm);
-  auto *obj = static_cast<Object *>(obj_ptr);
-  obj->attrs[attr_name] = ConvertAlangSlotToVmSlot(vm, val);
+  auto *obj = static_cast<Object *>(objPtr);
+  obj->attrs[attrName] = ConvertAlangSlotToVmSlot(vm, val);
 }
 
-static void ApiDictIter(alang_module_api_t *api, alang_slot_t *dict,
-                          int (*callback)(alang_module_api_t *api, alang_slot_t *key, alang_slot_t *val, void *user_ctx),
-                          void *user_ctx) {
-  if (dict == nullptr || dict->type != ALANG_SLOT_OBJECT || callback == nullptr) {
+static void ApiDictIter(LangModuleApi *api, LangSlot *dict,
+                          int (*callback)(LangModuleApi *api, LangSlot *key, LangSlot *val, void *userCtx),
+                          void *userCtx) {
+  if (dict == nullptr || dict->type != LANG_SLOT_OBJECT || callback == nullptr) {
     return;
   }
-  auto *obj = static_cast<Object *>(dict->value.obj_val);
+  auto *obj = static_cast<Object *>(dict->value.objVal);
   if (obj == nullptr || obj->dictData == nullptr) {
     return;
   }
   for (auto &[key, val] : obj->dictData->entries) {
-    alang_slot_t alangKey = ConvertVmSlotToAlangSlot(key);
-    alang_slot_t alangVal = ConvertVmSlotToAlangSlot(val);
-    if (callback(api, &alangKey, &alangVal, user_ctx) != 0) {
+    LangSlot langKey = ConvertVmSlotToAlangSlot(key);
+    LangSlot langVal = ConvertVmSlotToAlangSlot(val);
+    if (callback(api, &langKey, &langVal, userCtx) != 0) {
       break;
     }
   }
@@ -292,8 +292,8 @@ static void ApiDictIter(alang_module_api_t *api, alang_slot_t *dict,
 
 // ========== PopulateModuleApi ==========
 
-void PopulateModuleApi(alang_module_api_t *api, VM *vm, Object *namespaceObj) {
-  api->version = ALANG_MODULE_API_VERSION;
+void PopulateModuleApi(LangModuleApi *api, VM *vm, Object *namespaceObj) {
+  api->version = LANG_MODULE_API_VERSION;
   api->RegisterFunction = ApiRegisterFunction;
   api->MakeInt = ApiMakeInt;
   api->MakeFloat = ApiMakeFloat;
@@ -313,9 +313,9 @@ void PopulateModuleApi(alang_module_api_t *api, VM *vm, Object *namespaceObj) {
   api->SetAttr = ApiSetAttr;
   api->DictIter = ApiDictIter;
   api->vm = vm;
-  api->namespace_obj = namespaceObj;
-  api->heap_frame = nullptr;
-  api->resume_context = nullptr;
+  api->namespaceObj = namespaceObj;
+  api->heapFrame = nullptr;
+  api->resumeContext = nullptr;
 }
 
 }  // namespace vm

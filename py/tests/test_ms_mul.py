@@ -15,10 +15,10 @@
 import numpy as np
 import mindspore as ms
 from mindspore import ops
-from apy import dag
+from apy import alg
 
 
-@dag(dump_compiler=True)
+@alg(dump_compiler=True)
 def mul_func(x, y):
     return ops.mul(x, y)
 

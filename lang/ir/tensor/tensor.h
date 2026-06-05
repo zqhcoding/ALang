@@ -42,8 +42,8 @@
 
 namespace lang {
 namespace tensor {
-struct DATensor;
-using TensorArrayPtr = DATensor *[DA_TENSOR_MAX_INPUT];
+struct ALTensor;
+using TensorArrayPtr = ALTensor *[DA_TENSOR_MAX_INPUT];
 
 struct DAContext {
   // Device Id
@@ -67,19 +67,19 @@ struct DAContextManager {
 
 constexpr auto kMemPoolSize = 1024 * 1024 * 256;
 
-struct DAGraph {
+struct ALGraph {
   // Size of parameters
   size_t paramSize{0};
   // Tensor parameters
-  DATensor *param[DA_GRAPH_MAX_PARAM] = {nullptr};
+  ALTensor *param[DA_GRAPH_MAX_PARAM] = {nullptr};
 
   // Size of nodes
   size_t nodeSize{0};
   // Tensor nodes
-  DATensor *node[DA_GRAPH_MAX_NODE] = {nullptr};
+  ALTensor *node[DA_GRAPH_MAX_NODE] = {nullptr};
 };
 
-struct DATensor {
+struct ALTensor {
   // Device type of tensor
   TensorType tensorType{UNKNOW_TENSOR};
 
@@ -102,7 +102,7 @@ struct DATensor {
   TensorArrayPtr input{nullptr};
 };
 
-inline std::string ToString(const DATensor *tensor) {
+inline std::string ToString(const ALTensor *tensor) {
   // CHECK_IF_NULL(tensor);
   std::stringstream ss;
   ss << "tensor{";
@@ -117,21 +117,21 @@ DAContext *NewDAContext(size_t deviceId = 0, size_t memSize = kMemPoolSize);
 // Free the DAContext.
 void FreeDAContext(DAContext *context);
 
-// Create a new DAGraph.
-DAGraph *NewDAGraph(DAContext *context);
-// Add a parameter for DAGraph.
-void AddParameter(DAGraph *graph, DATensor *param);
-// Add a tensor for DAGraph.
-void AddTensor(DAGraph *graph, DATensor *tensor);
+// Create a new ALGraph.
+ALGraph *NewALGraph(DAContext *context);
+// Add a parameter for ALGraph.
+void AddParameter(ALGraph *graph, ALTensor *param);
+// Add a tensor for ALGraph.
+void AddTensor(ALGraph *graph, ALTensor *tensor);
 
-// Create a new DATensor.
-DATensor *NewDATensor(DAContext *context);
-// Create a new DATensor.
-DATensor *NewDATensor(DAContext *context, Type type, size_t dim = 0, const ShapeArray &shape = {0},
+// Create a new ALTensor.
+ALTensor *NewALTensor(DAContext *context);
+// Create a new ALTensor.
+ALTensor *NewALTensor(DAContext *context, Type type, size_t dim = 0, const ShapeArray &shape = {0},
                       void *data = nullptr, ops::Op op = ops::Op_End, size_t inputSize = 0,
                       const TensorArrayPtr &input = {nullptr});
-// Create a new DATensorList with given length
-DATensor **NewDATensorList(DAContext *context, size_t len);
+// Create a new ALTensorList with given length
+ALTensor **NewALTensorList(DAContext *context, size_t len);
 
 // directly use the original data address, no copy
 template <typename T>

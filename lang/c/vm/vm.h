@@ -26,7 +26,7 @@
 #include <unordered_map>
 #include <unordered_set>
 
-#include "api/alang_module.h"
+#include "api/lang_module.h"
 #include "compiler/compiler.h"
 #include "ops/ops_name.h"
 #include "runtime/executor.h"
@@ -46,7 +46,7 @@ struct Frame;
 struct HeapFrame;
 
 // Module API population (defined in module_api.cc)
-void PopulateModuleApi(alang_module_api_t *api, VM *vm, Object *namespaceObj);
+void PopulateModuleApi(LangModuleApi *api, VM *vm, Object *namespaceObj);
 
 enum SlotType {
   SlotInvalid,
@@ -101,15 +101,15 @@ struct Slot {
   // tensor_ is used by SlotTensor.
   // funcExt_ is used by SlotFunction/Graph/Class/Module.
   union {
-    void *tensor_;     // SlotTensor: pointer to DATensor
+    void *tensor_;     // SlotTensor: pointer to ALTensor
     GcString *gcStr_;  // SlotString/SlotTypeType: pointer to GC-managed GcString
     struct {
       void *module_;        // SlotFunction/Graph/Class: pointer to module Object
       Upvalue **upvalues_;  // SlotFunction: pointer to upvalue pointer array (nullptr for module-level)
     } funcExt_;
     struct {
-      void *api_;      // SlotNativeFunc: pointer to alang_module_api_t
-      int argCount_;   // SlotNativeFunc: declared argument count (-1 = variable)
+      void *api_;     // SlotNativeFunc: pointer to LangModuleApi
+      int argCount_;  // SlotNativeFunc: declared argument count (-1 = variable)
     } nativeExt_;
   } ext;
 
@@ -424,9 +424,9 @@ struct Frame {
 
 struct HeapFrame : public GcHeader {
   CoroState state{CORO_READY};
-  std::vector<Frame> stack;    // Complete call stack for this coroutine
-  size_t stackDepth{0};        // Current frame depth into stack
-  size_t retryPc{0};           // For I/O retry (Phase 2)
+  std::vector<Frame> stack;  // Complete call stack for this coroutine
+  size_t stackDepth{0};      // Current frame depth into stack
+  size_t retryPc{0};         // For I/O retry (Phase 2)
   Slot result;
   void *coroNativeContext{nullptr};  // Saved native function context for I/O resume
   bool coroResumingNative{false};    // True when re-dispatching yielded native instruction
@@ -621,7 +621,7 @@ inline size_t GetSlotStrLen(const Slot &slot) {
     case SlotCoro:
       return 10;  // "<coroutine>"
     case SlotNativeFunc:
-      return 8;   // "<native>"
+      return 8;  // "<native>"
     default:
       return 16;  // conservative
   }
@@ -804,7 +804,7 @@ class VM {
   struct NativeModuleEntry {
     void *dlopenHandle{nullptr};
     Object *namespaceObj{nullptr};
-    alang_module_api_t *api{nullptr};  // Heap-allocated, persistent API struct for native func calls
+    LangModuleApi *api{nullptr};  // Heap-allocated, persistent API struct for native func calls
   };
   std::unordered_map<std::string, NativeModuleEntry> nativeModuleCache_;
 
@@ -1206,8 +1206,8 @@ class VM {
     }                                                                                                                  \
   }
 // Slot conversion helpers (defined in module_api.cc)
-alang_slot_t ConvertVmSlotToAlangSlot(const Slot &slot);
-Slot ConvertAlangSlotToVmSlot(VM *vm, const alang_slot_t &aslot);
+LangSlot ConvertVmSlotToAlangSlot(const Slot &slot);
+Slot ConvertAlangSlotToVmSlot(VM *vm, const LangSlot &aslot);
 
 }  // namespace vm
 }  // namespace lang

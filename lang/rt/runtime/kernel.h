@@ -28,7 +28,7 @@ namespace runtime {
 // Interface for runtime kernel
 class DAKernel {
  public:
-  explicit DAKernel(tensor::DATensor *node) : tensorNode_(node) {}
+  explicit DAKernel(tensor::ALTensor *node) : tensorNode_(node) {}
   virtual ~DAKernel() = default;
 
   void RunKernel(bool isDynamic);
@@ -38,7 +38,7 @@ class DAKernel {
   virtual void Launch() = 0;
 
  protected:
-  tensor::DATensor *tensorNode_;
+  tensor::ALTensor *tensorNode_;
 };
 }  // namespace runtime
 }  // namespace lang

@@ -21,11 +21,11 @@
 
 namespace lang {
 namespace runtime {
-void MemoryPool::Free(DATensor *tensor) const {
+void MemoryPool::Free(ALTensor *tensor) const {
   CHECK_IF_NULL(tensor);
   CHECK_IF_NULL(tensor->data);
   if (tensor->type == tensor::Type_Tensor) {
-    auto **tensorList = reinterpret_cast<DATensor **>(tensor->data);
+    auto **tensorList = reinterpret_cast<ALTensor **>(tensor->data);
     CHECK_IF_NULL(tensorList);
     for (size_t i = 0; i < tensor->shape[0]; ++i) {
       CHECK_IF_NULL(tensorList[i]->data);
@@ -47,7 +47,7 @@ TensorDataRecycler::~TensorDataRecycler() {
   memPool_ = nullptr;
 }
 
-void TensorDataRecycler::ForwardRecordInputsRefCounts(DATensor *node) {
+void TensorDataRecycler::ForwardRecordInputsRefCounts(ALTensor *node) {
   CHECK_IF_NULL(node);
   if (IsSkipRecordRefCount(node)) {
     return;
@@ -61,11 +61,11 @@ void TensorDataRecycler::ForwardRecordInputsRefCounts(DATensor *node) {
   }
 }
 
-void TensorDataRecycler::AppendNodeRefRelations(DATensor *dst, DATensor *src) {
+void TensorDataRecycler::AppendNodeRefRelations(ALTensor *dst, ALTensor *src) {
   CHECK_IF_NULL(dst);
   CHECK_IF_NULL(src);
-  std::vector<DATensor *> relations;
-  if (IsDummyDATensorNode(src)) {
+  std::vector<ALTensor *> relations;
+  if (IsDummyALTensorNode(src)) {
     for (auto related : refRelations_[src]) {
       (void)relations.emplace_back(related);
     }
@@ -73,16 +73,16 @@ void TensorDataRecycler::AppendNodeRefRelations(DATensor *dst, DATensor *src) {
     (void)relations.emplace_back(src);
   }
   for (auto relation : relations) {
-    if (!IsDummyDATensorNode(dst)) {
+    if (!IsDummyALTensorNode(dst)) {
       IncreaseInner(relation);
     }
     (void)refRelations_[dst].emplace_back(relation);
   }
 }
 
-void TensorDataRecycler::FreeUnusedNodes(DATensor *node) {
+void TensorDataRecycler::FreeUnusedNodes(ALTensor *node) {
   CHECK_IF_NULL(node);
-  if (IsSkipRecordRefCount(node) || IsDummyDATensorNode(node)) {
+  if (IsSkipRecordRefCount(node) || IsDummyALTensorNode(node)) {
     return;
   }
   for (auto related : refRelations_[node]) {
@@ -90,30 +90,30 @@ void TensorDataRecycler::FreeUnusedNodes(DATensor *node) {
   }
 }
 
-void TensorDataRecycler::IncreaseInner(DATensor *tensor) {
+void TensorDataRecycler::IncreaseInner(ALTensor *tensor) {
   CHECK_IF_NULL(tensor);
-  LOG_OUT << "Increase refCount for ops." << ops::ToStr(tensor->op) << ", DATensor: " << tensor;
+  LOG_OUT << "Increase refCount for ops." << ops::ToStr(tensor->op) << ", ALTensor: " << tensor;
   ++refCounts_[tensor];
 }
 
-void TensorDataRecycler::DecreaseInner(DATensor *tensor) {
+void TensorDataRecycler::DecreaseInner(ALTensor *tensor) {
   CHECK_IF_NULL(tensor);
   std::lock_guard<std::mutex> lock(runningRefCountsMutex_);
   CHECK_IF_FAIL(runningRefCounts_.count(tensor) != 0);
   CHECK_IF_FAIL(runningRefCounts_[tensor] > 0);
-  LOG_OUT << "Decrease refCount for ops." << ops::ToStr(tensor->op) << ", DATensor: " << tensor;
+  LOG_OUT << "Decrease refCount for ops." << ops::ToStr(tensor->op) << ", ALTensor: " << tensor;
   --runningRefCounts_[tensor];
   if (runningRefCounts_[tensor] == 0) {
     CHECK_IF_NULL(memPool_);
-    LOG_OUT << "Free memory of ops." << ops::ToStr(tensor->op) << ", DATensor: " << tensor
-            << ", is DATensorList: " << (tensor->type == tensor::Type_Tensor);
+    LOG_OUT << "Free memory of ops." << ops::ToStr(tensor->op) << ", ALTensor: " << tensor
+            << ", is ALTensorList: " << (tensor->type == tensor::Type_Tensor);
     memPool_->Free(tensor);
   }
 }
 
 void TensorDataRecycler::PrintRunningRefCounts() const {
   for (auto refCount : runningRefCounts_) {
-    LOG_OUT << "ops." << ops::ToStr(refCount.first->op) << ", DATensor: " << refCount.first
+    LOG_OUT << "ops." << ops::ToStr(refCount.first->op) << ", ALTensor: " << refCount.first
             << ", refCount: " << refCount.second;
   }
 }

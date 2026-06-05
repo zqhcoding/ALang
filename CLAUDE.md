@@ -118,7 +118,7 @@ A-Lang is a programming language implementation, supporting both interpreted byt
 
 **apy module**: Python bindings via pybind11. Provides two decorators:
 - `@jit` - JIT compile Python functions as bytecode (function mode)
-- `@dag` - Compile as tensor computation graph (graph mode)
+- `@alg` - Compile as tensor computation graph (graph mode)
 
 Entry point: `py/lang_py/pybind11_api.cc` provides `DALangPy_` class used by decorators in `py/python/apy/api.py`.
 

@@ -9,16 +9,16 @@
  */
 
 #include "net_adapter.h"
-#include "../lang/api/alang_module.h"
+#include "../lang/api/lang_module.h"
 
 #include <hv/hlog.h>
 
-DA_API int alang_module_init(alang_module_api_t *api) {
+AL_API int LangModuleInit(LangModuleApi *api) {
 #ifndef ENABLE_LIBHV_LOG
   // Suppress libhv default file logger (creates libhv.YYYYMMDD.log in CWD)
   hlog_disable();
 #endif
-  if (api->version != ALANG_MODULE_API_VERSION) {
+  if (api->version != LANG_MODULE_API_VERSION) {
     return -1;
   }
 
@@ -26,21 +26,21 @@ DA_API int alang_module_init(alang_module_api_t *api) {
   api->RegisterBlockingPump(api, NetAdapterBlockingPump, nullptr);
 
   // Register net functions
-  api->RegisterFunction(api, "sleep", (alang_native_func_t)NetSleep, 1);
-  api->RegisterFunction(api, "dns_resolve", (alang_native_func_t)NetDnsResolve, 1);
-  api->RegisterFunction(api, "tcp_listen", (alang_native_func_t)NetTcpListen, 3);
-  api->RegisterFunction(api, "tcp_connect", (alang_native_func_t)NetTcpConnect, 2);
-  api->RegisterFunction(api, "tcp_send", (alang_native_func_t)NetTcpSend, 2);
-  api->RegisterFunction(api, "tcp_recv", (alang_native_func_t)NetTcpRecv, 1);
-  api->RegisterFunction(api, "tcp_close", (alang_native_func_t)NetTcpClose, 1);
-  api->RegisterFunction(api, "udp_bind", (alang_native_func_t)NetUdpBind, 2);
-  api->RegisterFunction(api, "udp_sendto", (alang_native_func_t)NetUdpSendto, 4);
-  api->RegisterFunction(api, "udp_recvfrom", (alang_native_func_t)NetUdpRecvfrom, 1);
-  api->RegisterFunction(api, "udp_close", (alang_native_func_t)NetUdpClose, 1);
-  api->RegisterFunction(api, "http_get", (alang_native_func_t)NetHttpGet, 1);
-  api->RegisterFunction(api, "http_post", (alang_native_func_t)NetHttpPost, 3);
-  api->RegisterFunction(api, "http_serve", (alang_native_func_t)NetHttpServe, 3);
-  api->RegisterFunction(api, "http_close", (alang_native_func_t)NetHttpClose, 1);
+  api->RegisterFunction(api, "sleep", (LangNativeFunc)NetSleep, 1);
+  api->RegisterFunction(api, "dns_resolve", (LangNativeFunc)NetDnsResolve, 1);
+  api->RegisterFunction(api, "tcp_listen", (LangNativeFunc)NetTcpListen, 3);
+  api->RegisterFunction(api, "tcp_connect", (LangNativeFunc)NetTcpConnect, 2);
+  api->RegisterFunction(api, "tcp_send", (LangNativeFunc)NetTcpSend, 2);
+  api->RegisterFunction(api, "tcp_recv", (LangNativeFunc)NetTcpRecv, 1);
+  api->RegisterFunction(api, "tcp_close", (LangNativeFunc)NetTcpClose, 1);
+  api->RegisterFunction(api, "udp_bind", (LangNativeFunc)NetUdpBind, 2);
+  api->RegisterFunction(api, "udp_sendto", (LangNativeFunc)NetUdpSendto, 4);
+  api->RegisterFunction(api, "udp_recvfrom", (LangNativeFunc)NetUdpRecvfrom, 1);
+  api->RegisterFunction(api, "udp_close", (LangNativeFunc)NetUdpClose, 1);
+  api->RegisterFunction(api, "http_get", (LangNativeFunc)NetHttpGet, 1);
+  api->RegisterFunction(api, "http_post", (LangNativeFunc)NetHttpPost, 3);
+  api->RegisterFunction(api, "http_serve", (LangNativeFunc)NetHttpServe, 3);
+  api->RegisterFunction(api, "http_close", (LangNativeFunc)NetHttpClose, 1);
 
   return 0;
 }

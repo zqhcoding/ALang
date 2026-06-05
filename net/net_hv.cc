@@ -17,13 +17,13 @@
 #include <cstring>
 
 // Singleton event loop
-static hloop_t *g_loop = nullptr;
+static hloop_t *gLoop = nullptr;
 
 void *NetHvGetLoop(void) {
-  if (g_loop == nullptr) {
-    g_loop = hloop_new(0);  // No flags — loop persists across stop/run cycles
+  if (gLoop == nullptr) {
+    gLoop = hloop_new(0);  // No flags — loop persists across stop/run cycles
   }
-  return g_loop;
+  return gLoop;
 }
 
 void NetHvBlockingPump(void *loop) {
@@ -45,14 +45,14 @@ static void HvTimerWrapper(htimer_t *timer) {
   // Retrieve the user callback and context stored in timer's userdata
   // We store a struct with both callback and context
   struct TimerWrapperCtx {
-    void (*user_cb)(void *ctx);
-    void *user_ctx;
+    void (*userCb)(void *ctx);
+    void *userCtx;
   };
   TimerWrapperCtx *wctx = (TimerWrapperCtx *)hevent_userdata(timer);
   if (wctx != nullptr) {
-    wctx->user_cb(wctx->user_ctx);
+    wctx->userCb(wctx->userCtx);
     // Free wrapper context after one-shot timer fires
-    if (wctx->user_ctx != nullptr) {
+    if (wctx->userCtx != nullptr) {
       // Don't free here — the adapter manages NetContext lifetime
     }
     free(wctx);
@@ -60,19 +60,19 @@ static void HvTimerWrapper(htimer_t *timer) {
 }
 
 // Timer
-void *NetHvAddTimer(void *loop, uint32_t delay_ms, void (*cb)(void *ctx), void *ctx, uint32_t repeat) {
+void *NetHvAddTimer(void *loop, uint32_t delayMs, void (*cb)(void *ctx), void *ctx, uint32_t repeat) {
   if (loop == nullptr) {
     loop = NetHvGetLoop();
   }
   struct TimerWrapperCtx {
-    void (*user_cb)(void *ctx);
-    void *user_ctx;
+    void (*userCb)(void *ctx);
+    void *userCtx;
   };
   TimerWrapperCtx *wctx = (TimerWrapperCtx *)calloc(1, sizeof(TimerWrapperCtx));
-  wctx->user_cb = cb;
-  wctx->user_ctx = ctx;
+  wctx->userCb = cb;
+  wctx->userCtx = ctx;
 
-  htimer_t *timer = htimer_add((hloop_t *)loop, HvTimerWrapper, delay_ms, repeat);
+  htimer_t *timer = htimer_add((hloop_t *)loop, HvTimerWrapper, delayMs, repeat);
   if (timer != nullptr) {
     hevent_set_userdata(timer, wctx);
   } else {
@@ -100,18 +100,18 @@ int NetHvDnsResolve(void *loop, const char *hostname, void (*cb)(void *ctx, cons
 
 // TCP connect — creates hio_t client handle
 void *NetHvTcpConnect(void *loop, const char *host, int port,
-                       void (*on_connect)(void *ctx),
-                       void (*on_read)(void *ctx, const char *data, int len),
+                       void (*onConnect)(void *ctx),
+                       void (*onRead)(void *ctx, const char *data, int len),
                        void *ctx) {
   if (loop == nullptr) {
     loop = NetHvGetLoop();
   }
 
-  // Create TcpConnectInfo to store callbacks in NetContext.user_data
+  // Create TcpConnectInfo to store callbacks in NetContext.userData
   TcpConnectInfo *info = (TcpConnectInfo *)calloc(1, sizeof(TcpConnectInfo));
-  info->on_connect = on_connect;
-  info->on_read = on_read;
-  ((NetContext *)ctx)->user_data = info;
+  info->onConnect = onConnect;
+  info->onRead = onRead;
+  ((NetContext *)ctx)->userData = info;
 
   hio_t *io = hloop_create_tcp_client((hloop_t *)loop, host, port,
                                        nullptr, nullptr);
@@ -128,9 +128,9 @@ void *NetHvTcpConnect(void *loop, const char *host, int port,
     void *ctx = hevent_userdata(io);
     if (ctx != nullptr) {
       NetContext *netCtx = (NetContext *)ctx;
-      TcpConnectInfo *info = (TcpConnectInfo *)netCtx->user_data;
-      if (info != nullptr && info->on_connect != nullptr) {
-        info->on_connect(ctx);
+      TcpConnectInfo *info = (TcpConnectInfo *)netCtx->userData;
+      if (info != nullptr && info->onConnect != nullptr) {
+        info->onConnect(ctx);
       }
     }
   });
@@ -140,9 +140,9 @@ void *NetHvTcpConnect(void *loop, const char *host, int port,
     void *ctx = hevent_userdata(io);
     if (ctx != nullptr) {
       NetContext *netCtx = (NetContext *)ctx;
-      TcpConnectInfo *info = (TcpConnectInfo *)netCtx->user_data;
-      if (info != nullptr && info->on_read != nullptr) {
-        info->on_read(ctx, (const char *)buf, len);
+      TcpConnectInfo *info = (TcpConnectInfo *)netCtx->userData;
+      if (info != nullptr && info->onRead != nullptr) {
+        info->onRead(ctx, (const char *)buf, len);
       }
     }
   });
@@ -180,8 +180,8 @@ void NetHvTcpClose(void *handle) {
 }
 
 // Set up echo on an accepted client connection
-void NetHvTcpSetEcho(void *client_io) {
-  auto *io = (hio_t *)client_io;
+void NetHvTcpSetEcho(void *clientIo) {
+  auto *io = (hio_t *)clientIo;
   hio_setcb_read(io, [](hio_t *io, void *buf, int len) {
     if (len > 0) {
       hio_write(io, buf, len);
@@ -193,62 +193,62 @@ void NetHvTcpSetEcho(void *client_io) {
 // TCP listen — creates TCP server
 // Accept info stored as hevent_userdata on listen io, keyed by fd for cleanup
 struct ListenInfo {
-  void (*on_accept)(void *ctx, void *client_io);
+  void (*onAccept)(void *ctx, void *clientIo);
   void *ctx;
 };
 
-static std::unordered_map<int, ListenInfo *> g_listen_info_map;
+static std::unordered_map<int, ListenInfo *> gListenInfoMap;
 
 // Static accept callback — reads ListenInfo from listen io via fd lookup
-static void HvAcceptCallback(hio_t *client_io) {
-  // In libhv, accepted client inherits accept_cb from listenio.
-  // We can determine which listenio by checking all registered fds.
-  // This works because each listenio's fd is unique, and the accept event
-  // fires on the specific listenio that accepted the connection.
-  // Unfortunately, we can't directly get listenio from client_io in public API.
-  // Instead, we use a simpler approach: check if client_io's local addr matches.
+static void HvAcceptCallback(hio_t *clientIo) {
+  // In libhv, accepted client inherits accept_cb from listenIo.
+  // We can determine which listenIo by checking all registered fds.
+  // This works because each listenIo's fd is unique, and the accept event
+  // fires on the specific listenIo that accepted the connection.
+  // Unfortunately, we can't directly get listenIo from clientIo in public API.
+  // Instead, we use a simpler approach: check if clientIo's local addr matches.
   // For now, iterate and call all — practical since A-Lang only creates one listener per test.
-  for (auto &[fd, linfo] : g_listen_info_map) {
-    if (linfo != nullptr && linfo->on_accept != nullptr) {
-      linfo->on_accept(linfo->ctx, client_io);
+  for (auto &[fd, linfo] : gListenInfoMap) {
+    if (linfo != nullptr && linfo->onAccept != nullptr) {
+      linfo->onAccept(linfo->ctx, clientIo);
       break;  // Only call the first matching one — sufficient for single-listener use
     }
   }
 }
 
 void *NetHvTcpListen(void *loop, const char *host, int port,
-                      void (*on_accept)(void *ctx, void *client_io), void *ctx) {
+                      void (*onAccept)(void *ctx, void *clientIo), void *ctx) {
   if (loop == nullptr) {
     loop = NetHvGetLoop();
   }
 
   auto *info = (ListenInfo *)calloc(1, sizeof(ListenInfo));
-  info->on_accept = on_accept;
+  info->onAccept = onAccept;
   info->ctx = ctx;
 
   // Create TCP server — register static accept callback
-  hio_t *listenio = hloop_create_tcp_server((hloop_t *)loop, host, port, HvAcceptCallback);
-  if (listenio == nullptr) {
+  hio_t *listenIo = hloop_create_tcp_server((hloop_t *)loop, host, port, HvAcceptCallback);
+  if (listenIo == nullptr) {
     free(info);
     return nullptr;
   }
 
   // Store ListenInfo keyed by listen fd
-  int listenfd = hio_fd(listenio);
-  g_listen_info_map[listenfd] = info;
-  hevent_set_userdata(listenio, info);
+  int listenFd = hio_fd(listenIo);
+  gListenInfoMap[listenFd] = info;
+  hevent_set_userdata(listenIo, info);
 
-  return listenio;
+  return listenIo;
 }
 
 // UDP read info — stored as io userdata for UDP bind
 struct UdpReadInfo {
-  void (*on_read)(void *ctx, const char *data, int len, const char *peer_host, int peer_port);
-  void *adapter_ctx;
+  void (*onRead)(void *ctx, const char *data, int len, const char *peerHost, int peerPort);
+  void *adapterCtx;
 };
 
 void *NetHvUdpBind(void *loop, const char *host, int port,
-                    void (*on_read)(void *ctx, const char *data, int len, const char *peer_host, int peer_port),
+                    void (*onRead)(void *ctx, const char *data, int len, const char *peerHost, int peerPort),
                     void *ctx) {
   if (loop == nullptr) {
     loop = NetHvGetLoop();
@@ -261,29 +261,29 @@ void *NetHvUdpBind(void *loop, const char *host, int port,
 
   // Store read callback and adapter context
   auto *info = (UdpReadInfo *)calloc(1, sizeof(UdpReadInfo));
-  info->on_read = on_read;
-  info->adapter_ctx = ctx;
+  info->onRead = onRead;
+  info->adapterCtx = ctx;
   hevent_set_userdata(io, info);
 
   // Set read callback
   hio_setcb_read(io, [](hio_t *io, void *buf, int len) {
     auto *info = (UdpReadInfo *)hevent_userdata(io);
-    if (info == nullptr || info->on_read == nullptr) return;
+    if (info == nullptr || info->onRead == nullptr) return;
 
     // Get peer address from the io handle
     struct sockaddr *peeraddr = hio_peeraddr(io);
-    char peer_host[64];
-    int peer_port = 0;
+    char peerHost[64];
+    int peerPort = 0;
 
     if (peeraddr != nullptr && peeraddr->sa_family == AF_INET) {
-      struct sockaddr_in *addr_in = (struct sockaddr_in *)peeraddr;
-      inet_ntop(AF_INET, &addr_in->sin_addr, peer_host, sizeof(peer_host));
-      peer_port = ntohs(addr_in->sin_port);
+      struct sockaddr_in *addrIn = (struct sockaddr_in *)peeraddr;
+      inet_ntop(AF_INET, &addrIn->sin_addr, peerHost, sizeof(peerHost));
+      peerPort = ntohs(addrIn->sin_port);
     } else {
-      peer_host[0] = '\0';
+      peerHost[0] = '\0';
     }
 
-    info->on_read(info->adapter_ctx, (const char *)buf, len, peer_host, peer_port);
+    info->onRead(info->adapterCtx, (const char *)buf, len, peerHost, peerPort);
   });
 
   // Start reading
@@ -320,7 +320,7 @@ void NetHvUdpClose(void *handle) {
 #include <hv/HttpClient.h>
 #include <hv/HttpMessage.h>
 
-int NetHvHttpGet(const char *url, int *status, char **body, int *body_len) {
+int NetHvHttpGet(const char *url, int *status, char **body, int *bodyLen) {
   if (url == nullptr) return -1;
 
   HttpRequest req;
@@ -337,31 +337,31 @@ int NetHvHttpGet(const char *url, int *status, char **body, int *body_len) {
     *status = res.status_code;
   }
 
-  if (body != nullptr && body_len != nullptr) {
+  if (body != nullptr && bodyLen != nullptr) {
     const std::string &bodyStr = res.Body();
-    *body_len = (int)bodyStr.size();
-    *body = (char *)malloc(*body_len + 1);
+    *bodyLen = (int)bodyStr.size();
+    *body = (char *)malloc(*bodyLen + 1);
     if (*body != nullptr) {
-      memcpy(*body, bodyStr.c_str(), *body_len);
-      (*body)[*body_len] = '\0';
+      memcpy(*body, bodyStr.c_str(), *bodyLen);
+      (*body)[*bodyLen] = '\0';
     }
   }
 
   return 0;
 }
 
-int NetHvHttpPost(const char *url, const char *post_body, int post_len, const char *content_type,
-                   int *status, char **resp_body, int *resp_len) {
+int NetHvHttpPost(const char *url, const char *postBody, int postLen, const char *contentType,
+                   int *status, char **respBody, int *respLen) {
   if (url == nullptr) return -1;
 
   HttpRequest req;
   req.method = HTTP_POST;
   req.url = url;
-  if (post_body != nullptr && post_len > 0) {
-    req.body = std::string(post_body, post_len);
+  if (postBody != nullptr && postLen > 0) {
+    req.body = std::string(postBody, postLen);
   }
-  if (content_type != nullptr) {
-    req.headers["Content-Type"] = content_type;
+  if (contentType != nullptr) {
+    req.headers["Content-Type"] = contentType;
   }
 
   HttpResponse res;
@@ -374,13 +374,13 @@ int NetHvHttpPost(const char *url, const char *post_body, int post_len, const ch
     *status = res.status_code;
   }
 
-  if (resp_body != nullptr && resp_len != nullptr) {
+  if (respBody != nullptr && respLen != nullptr) {
     const std::string &bodyStr = res.Body();
-    *resp_len = (int)bodyStr.size();
-    *resp_body = (char *)malloc(*resp_len + 1);
-    if (*resp_body != nullptr) {
-      memcpy(*resp_body, bodyStr.c_str(), *resp_len);
-      (*resp_body)[*resp_len] = '\0';
+    *respLen = (int)bodyStr.size();
+    *respBody = (char *)malloc(*respLen + 1);
+    if (*respBody != nullptr) {
+      memcpy(*respBody, bodyStr.c_str(), *respLen);
+      (*respBody)[*respLen] = '\0';
     }
   }
 
@@ -395,14 +395,14 @@ struct HttpServerWrapper {
 };
 
 void *NetHvHttpServe(void *loop, const char *host, int port,
-                      NetHvHttpRoute *routes, int num_routes) {
+                      NetHvHttpRoute *routes, int numRoutes) {
   (void)loop;
 
   auto *service = new HttpService();
 
-  if (num_routes > 0 && routes != nullptr) {
+  if (numRoutes > 0 && routes != nullptr) {
     // Register user-provided routes
-    for (int i = 0; i < num_routes; ++i) {
+    for (int i = 0; i < numRoutes; ++i) {
       std::string path(routes[i].path);
       std::string body(routes[i].body);
       service->GET(path.c_str(), [body](HttpRequest *req, HttpResponse *resp) {

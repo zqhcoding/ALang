@@ -2560,7 +2560,7 @@ void VM::ReportError(const std::string &msg) {
 
 bool VM::StartGraph(const Code &code) {  // If call a graph.
   if (code.type == CodeGraph) {
-    LOG_OUT << "Call DAGraph: " << code.name;
+    LOG_OUT << "Call ALGraph: " << code.name;
     if (graphExecutor().HasGraph()) {
       if (!EnableDummyRun()) {
         graphExecutor().RunGraph();
@@ -2595,7 +2595,7 @@ void VM::AddGraphParameter(const Code &code, const Slot &arg) {
   // If call a graph.
   if (code.type == CodeGraph) {
     LOG_OUT << "Add parameter " << ToString(arg);
-    graphExecutor().AddParameter((tensor::DATensor *)arg.ext.tensor_);
+    graphExecutor().AddParameter((tensor::ALTensor *)arg.ext.tensor_);
   }
 }
 
@@ -3529,37 +3529,37 @@ void VM::InstDoCall(ssize_t offset) {
 
   // Handle native C function call (SlotNativeFunc)
   if (funcNameSlot.type == SlotNativeFunc) {
-    auto nativeFunc = reinterpret_cast<alang_native_func_t>(funcNameSlot.value.addr);
-    auto *apiStruct = static_cast<alang_module_api_t *>(funcNameSlot.ext.nativeExt_.api_);
+    auto nativeFunc = reinterpret_cast<LangNativeFunc>(funcNameSlot.value.addr);
+    auto *apiStruct = static_cast<LangModuleApi *>(funcNameSlot.ext.nativeExt_.api_);
 
     // Set heap_frame to current coroutine (nullptr if not in coroutine context)
-    apiStruct->heap_frame = currentCoro_;
+    apiStruct->heapFrame = currentCoro_;
     // Set resume_context only when re-dispatching a yielded native instruction
     // coroResumingNative is set by RunCoroSlice when resuming from CORO_WAITING
     if (currentCoro_ != nullptr && currentCoro_->coroResumingNative) {
-      apiStruct->resume_context = currentCoro_->coroNativeContext;
+      apiStruct->resumeContext = currentCoro_->coroNativeContext;
       currentCoro_->coroResumingNative = false;
       currentCoro_->coroNativeContext = nullptr;
     } else {
-      apiStruct->resume_context = nullptr;
+      apiStruct->resumeContext = nullptr;
     }
 
-    // Convert stack Slots to alang_slot_t array
-    std::vector<alang_slot_t> alangArgs(argsSize);
+    // Convert stack Slots to LangSlot array
+    std::vector<LangSlot> alangArgs(argsSize);
     auto argStartIndex = stack.size() - argsSize;
     for (size_t i = 0; i < argsSize; ++i) {
       alangArgs[i] = ConvertVmSlotToAlangSlot(stack[argStartIndex + i]);
     }
 
     // Call native function
-    alang_slot_t resultSlot = nativeFunc(apiStruct, alangArgs.data(), static_cast<int>(argsSize));
+    LangSlot resultSlot = nativeFunc(apiStruct, alangArgs.data(), static_cast<int>(argsSize));
 
     // If CoroPause was called (yield), rewind PC so instruction is re-dispatched on resume
     if (currentCoro_ != nullptr && currentCoro_->state == CORO_WAITING) {
       // Don't pop func+args — they'll be needed when instruction re-dispatches on resume
       ip_ = frame_->instsBase + frame_->pc - 1;
       frame_->pc = ip_ - frame_->instsBase;  // Must update pc too — AnchorIP() uses it on resume
-      coroYieldRequested_ = true;  // Exit dispatch loop so pump can be called
+      coroYieldRequested_ = true;            // Exit dispatch loop so pump can be called
       return;
     }
 
@@ -3902,14 +3902,14 @@ void VM::InstCallOps(ssize_t offset) {
   const auto argsSize = static_cast<size_t>(offset);
   const auto &opsNameSlot = *(CurrentStack().crbegin() + argsSize);
 
-  std::vector<tensor::DATensor *> inputs;
+  std::vector<tensor::ALTensor *> inputs;
   if (argsSize > 0) {  // Has arguments.
     // Move all arguments from caller stack into tensor inputs.
     auto argStartIndex = CurrentStack().size() - argsSize;
     for (size_t i = 0; i < argsSize; ++i) {
       const auto &arg = CurrentStack()[argStartIndex + i];
       LOG_OUT << "Add input " << ToString(arg);
-      inputs.emplace_back((tensor::DATensor *)arg.ext.tensor_);
+      inputs.emplace_back((tensor::ALTensor *)arg.ext.tensor_);
     }
 
     // Erase all arguments.
@@ -4602,8 +4602,8 @@ void VM::InstLoadAttr(ssize_t offset) {
       CurrentStack().emplace_back(doneSlot);
       return;
     }
-    throw RuntimeError("error: coroutine has no attribute '" + attrName + "'", GetCurrentLineno(),
-                       GetCurrentColStart(), GetCurrentColLen());
+    throw RuntimeError("error: coroutine has no attribute '" + attrName + "'", GetCurrentLineno(), GetCurrentColStart(),
+                       GetCurrentColLen());
   }
 
   if (objSlot.type != SlotObject) {
@@ -5258,33 +5258,33 @@ void VM::InstCallMethod(ssize_t offset) {
     }
     // Native function in module namespace
     if (attrIter != obj->attrs.end() && attrIter->second.type == SlotNativeFunc) {
-      auto nativeFunc = reinterpret_cast<alang_native_func_t>(attrIter->second.value.addr);
-      auto *apiStruct = static_cast<alang_module_api_t *>(attrIter->second.ext.nativeExt_.api_);
+      auto nativeFunc = reinterpret_cast<LangNativeFunc>(attrIter->second.value.addr);
+      auto *apiStruct = static_cast<LangModuleApi *>(attrIter->second.ext.nativeExt_.api_);
 
       // Set heap_frame to current coroutine (nullptr if not in coroutine context)
-      apiStruct->heap_frame = currentCoro_;
+      apiStruct->heapFrame = currentCoro_;
       // Set resume_context only when re-dispatching a yielded native instruction
       if (currentCoro_ != nullptr && currentCoro_->coroResumingNative) {
-        apiStruct->resume_context = currentCoro_->coroNativeContext;
+        apiStruct->resumeContext = currentCoro_->coroNativeContext;
         currentCoro_->coroResumingNative = false;
         currentCoro_->coroNativeContext = nullptr;
       } else {
-        apiStruct->resume_context = nullptr;
+        apiStruct->resumeContext = nullptr;
       }
 
-      // Convert args to alang_slot_t array
-      std::vector<alang_slot_t> alangArgs(argsSize);
+      // Convert args to LangSlot array
+      std::vector<LangSlot> alangArgs(argsSize);
       for (size_t i = 0; i < argsSize; ++i) {
         alangArgs[i] = ConvertVmSlotToAlangSlot(*(callerStack.rbegin() + argsSize - 1 - i));
       }
 
-      alang_slot_t resultSlot = nativeFunc(apiStruct, alangArgs.data(), static_cast<int>(argsSize));
+      LangSlot resultSlot = nativeFunc(apiStruct, alangArgs.data(), static_cast<int>(argsSize));
 
       // If CoroPause was called (yield), rewind PC so instruction is re-dispatched on resume
       if (currentCoro_ != nullptr && currentCoro_->state == CORO_WAITING) {
         ip_ = frame_->instsBase + frame_->pc - 1;
         frame_->pc = ip_ - frame_->instsBase;  // Must update pc too — AnchorIP() uses it on resume
-        coroYieldRequested_ = true;  // Exit dispatch loop so pump can be called
+        coroYieldRequested_ = true;            // Exit dispatch loop so pump can be called
         return;
       }
 
@@ -5950,7 +5950,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
   }
 
   // Restore main VM
-  currentCoro_ = nullptr;        // Clear coroutine tracking
+  currentCoro_ = nullptr;     // Clear coroutine tracking
   coroSavedStack_ = nullptr;  // Clear GC visibility pointer first
   frameStack_.swap(savedStack);
   frameDepth_ = savedDepth;
@@ -6024,9 +6024,9 @@ void VM::InstImportNativeModule(ssize_t offset) {
   CurrentStack().pop_back();
 
   if (nameSlot.type != SlotString) {
-    throw RuntimeError("error: expected module name string for ImportNativeModule, got: " +
-                       std::string(GetSlotTypeStr(nameSlot)),
-                       GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    throw RuntimeError(
+      "error: expected module name string for ImportNativeModule, got: " + std::string(GetSlotTypeStr(nameSlot)),
+      GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 
   const std::string moduleName(nameSlot.value.str_);
@@ -6044,8 +6044,8 @@ void VM::InstImportNativeModule(ssize_t offset) {
   // Find .so file path via ModuleLoader
   std::string soPath = nativeModuleLoader_.FindNativeModuleFile(moduleName, filename_);
   if (soPath.empty()) {
-    throw RuntimeError("error: cannot find native module '" + moduleName + "'",
-                       GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    throw RuntimeError("error: cannot find native module '" + moduleName + "'", GetCurrentLineno(),
+                       GetCurrentColStart(), GetCurrentColLen());
   }
 
   // dlopen the .so file
@@ -6055,11 +6055,11 @@ void VM::InstImportNativeModule(ssize_t offset) {
                        GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 
-  // Find alang_module_init symbol
-  auto initFunc = reinterpret_cast<int (*)(alang_module_api_t *)>(dlsym(handle, "alang_module_init"));
+  // Find LangModuleInit symbol
+  auto initFunc = reinterpret_cast<int (*)(LangModuleApi *)>(dlsym(handle, "LangModuleInit"));
   if (initFunc == nullptr) {
     dlclose(handle);
-    throw RuntimeError("error: native module '" + moduleName + "' missing alang_module_init entry point",
+    throw RuntimeError("error: native module '" + moduleName + "' missing LangModuleInit entry point",
                        GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 
@@ -6069,7 +6069,7 @@ void VM::InstImportNativeModule(ssize_t offset) {
   namespaceObj->classCodeIndex = 0;
 
   // Populate API and call init (heap-allocated for persistence)
-  auto *api = new alang_module_api_t();
+  auto *api = new LangModuleApi();
   PopulateModuleApi(api, this, namespaceObj);
 
   int initResult = initFunc(api);
