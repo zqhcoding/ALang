@@ -26,8 +26,10 @@ void NetHvStopLoop(void *loop);     // Stop loop so blocking pump returns
 void *NetHvAddTimer(void *loop, uint32_t delayMs, void (*cb)(void *ctx), void *ctx, uint32_t repeat);
 void NetHvDelTimer(void *timer);
 
-// DNS
-int NetHvDnsResolve(void *loop, const char *hostname, void (*cb)(void *ctx, const char *ip), void *ctx);
+// DNS — handled directly by net_adapter using background thread + timer callback
+
+// Post a callback to the event loop from another thread (thread-safe via hloop_post_event)
+void NetHvPostCallback(void *loop, void (*cb)(void *ctx), void *ctx);
 
 // TCP connect info structure — used by net_adapter to pass callbacks to net_hv
 struct TcpConnectInfo {

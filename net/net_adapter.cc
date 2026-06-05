@@ -15,6 +15,7 @@
 #include <cstring>
 #include <cstdio>
 #include <cstdint>
+#include <thread>
 #include <vector>
 #include <netdb.h>
 #include <arpa/inet.h>
@@ -89,31 +90,73 @@ LangSlot NetSleep(LangModuleApi *api, LangSlot *args, int argc) {
   return api->MakeVoid();
 }
 
-// DNS: synchronous resolution using getaddrinfo (fast, millisecond-level blocking)
+// DNS callback — posted via hloop_post_event from background thread
+static void OnDnsResolved(void *ctxPtr) {
+  NetContext *ctx = (NetContext *)ctxPtr;
+  if (ctx == nullptr) {
+    return;
+  }
+  auto *api = (LangModuleApi *)ctx->alangApi;
+  NetAdapterResumeCoro(api, ctx->alangCoro, ctx);
+}
+
+// DNS: async resolution using getaddrinfo in background thread + hloop_post_event + CoroPause yield
 LangSlot NetDnsResolve(LangModuleApi *api, LangSlot *args, int argc) {
+  // Check if this is a resume from I/O wait
+  NetContext *ctx = (NetContext *)api->resumeContext;
+  if (ctx != nullptr) {
+    // Resume: DNS result already stored in ctx->resultStr by background thread
+    if (ctx->resultStr != nullptr) {
+      LangSlot result = api->MakeString(ctx->resultStr);
+      free((void *)ctx->resultStr);
+      ctx->resultStr = nullptr;
+      NetContextFree(ctx);
+      return result;
+    }
+    NetContextFree(ctx);
+    return api->MakeString("");
+  }
+
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
     return api->MakeVoid();
   }
 
   const char *hostname = args[0].value.strVal;
-  struct addrinfo hints = {};
-  hints.ai_family = AF_INET;  // IPv4
-  hints.ai_socktype = SOCK_STREAM;
-  struct addrinfo *resultList = nullptr;
 
-  int rc = getaddrinfo(hostname, nullptr, &hints, &resultList);
-  if (rc != 0 || resultList == nullptr) {
-    freeaddrinfo(resultList);
-    return api->MakeString("");
-  }
+  // Create context for this DNS request
+  ctx = NetContextNew();
+  ctx->alangCoro = api->heapFrame;
+  ctx->alangApi = api;
+  ctx->resultStr = nullptr;
 
-  // Extract first IPv4 address
-  struct sockaddr_in *addr = (struct sockaddr_in *)resultList->ai_addr;
-  char ipStr[INET_ADDRSTRLEN];
-  inet_ntop(AF_INET, &addr->sin_addr, ipStr, INET_ADDRSTRLEN);
-  freeaddrinfo(resultList);
+  // Launch background thread to do getaddrinfo (non-blocking for other coroutines)
+  char *hostnameCopy = strdup(hostname);
+  std::thread([ctx, hostnameCopy]() {
+    struct addrinfo hints = {};
+    hints.ai_family = AF_INET;
+    hints.ai_socktype = SOCK_STREAM;
+    struct addrinfo *resultList = nullptr;
 
-  return api->MakeString(ipStr);
+    int rc = getaddrinfo(hostnameCopy, nullptr, &hints, &resultList);
+    if (rc != 0 || resultList == nullptr) {
+      freeaddrinfo(resultList);
+      ctx->resultStr = nullptr;
+    } else {
+      struct sockaddr_in *addr = (struct sockaddr_in *)resultList->ai_addr;
+      char ipStr[INET_ADDRSTRLEN];
+      inet_ntop(AF_INET, &addr->sin_addr, ipStr, INET_ADDRSTRLEN);
+      ctx->resultStr = strdup(ipStr);
+      freeaddrinfo(resultList);
+    }
+    free(hostnameCopy);
+
+    // Thread-safe: post callback to libhv event loop to resume coroutine
+    NetHvPostCallback(NetHvGetLoop(), OnDnsResolved, ctx);
+  }).detach();
+
+  // Yield coroutine — background thread will resume via timer callback
+  api->CoroPause(api, ctx);
+  return api->MakeVoid();
 }
 
 // TCP connect callback — called by libhv when connection established

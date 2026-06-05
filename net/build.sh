@@ -50,7 +50,7 @@ g++ -shared -fPIC \
   -L"${DEPS_DIR}/lib" \
   -lhv \
   -Wl,-rpath,"${DEPS_DIR}/lib" \
-  -std=c++17
+  -std=c++17 -pthread
 
 echo "libnet.so built successfully at ${SCRIPT_DIR}/libnet.so"
 

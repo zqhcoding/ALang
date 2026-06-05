@@ -92,10 +92,32 @@ void *NetHvGetTimerUserdata(void *timer) {
   return hevent_userdata(timer);
 }
 
-// DNS — stub, will implement with hresolver_gethostbyname
-int NetHvDnsResolve(void *loop, const char *hostname, void (*cb)(void *ctx, const char *ip), void *ctx) {
-  // TODO: implement with hresolver_gethostbyname
-  return -1;
+// Post a callback to the event loop from another thread (thread-safe via hloop_post_event)
+struct PostCallbackCtx {
+  void (*cb)(void *ctx);
+  void *ctx;
+};
+
+static void HvPostCallbackEvent(hevent_t *ev) {
+  auto *pctx = (PostCallbackCtx *)hevent_userdata(ev);
+  if (pctx != nullptr) {
+    pctx->cb(pctx->ctx);
+    free(pctx);
+  }
+}
+
+void NetHvPostCallback(void *loop, void (*cb)(void *ctx), void *ctx) {
+  if (loop == nullptr) {
+    loop = NetHvGetLoop();
+  }
+  auto *pctx = (PostCallbackCtx *)calloc(1, sizeof(PostCallbackCtx));
+  pctx->cb = cb;
+  pctx->ctx = ctx;
+
+  hevent_t ev = {};
+  ev.cb = HvPostCallbackEvent;
+  hevent_set_userdata(&ev, pctx);
+  hloop_post_event((hloop_t *)loop, &ev);
 }
 
 // TCP connect — creates hio_t client handle
