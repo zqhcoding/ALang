@@ -138,7 +138,7 @@ cp "${BUILD_DIR}/lang/alang" "${OUTPUT_DIR}/bin/alang"
 
 # Copy native modules + libhv dependency
 cp "${BUILD_DIR}/net/libnet.so" "${OUTPUT_DIR}/lib/libnet.so"
-ln -sf libnet.so "${OUTPUT_DIR}/lib/net.so"
+
 # libhv.so is built by FetchContent
 if [ -f "${BUILD_DIR}/lib/libhv.so" ]; then
   cp "${BUILD_DIR}/lib/libhv.so" "${OUTPUT_DIR}/lib/libhv.so"

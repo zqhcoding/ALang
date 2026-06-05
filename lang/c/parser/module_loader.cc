@@ -155,8 +155,8 @@ std::string ModuleLoader::FindAlModuleFile(const std::string &moduleName, const 
 std::string ModuleLoader::FindNativeModuleFile(const std::string &moduleName, const std::string &currentFile) {
   // Try both <name>.so and lib<name>.so patterns
   std::string patterns[] = {
-    moduleName + ".so",
-    "lib" + moduleName + ".so"
+    "lib" + moduleName + ".so",
+    moduleName + ".so"
   };
 
   for (const auto &moduleFile : patterns) {

@@ -39,9 +39,6 @@ install -m 755 "${ALANG_BIN}" "${BIN_DIR}/alang"
 # Install libnet.so to system module path
 install -m 755 "${MODULE_DIR}/libnet.so" "${SYS_LIB_DIR}/libnet.so"
 
-# Create net.so symlink for backwards compatibility
-ln -sf libnet.so "${SYS_LIB_DIR}/net.so"
-
 # Install libhv.so alongside
 if [ -f "${MODULE_DIR}/libhv.so" ]; then
   install -m 755 "${MODULE_DIR}/libhv.so" "${SYS_LIB_DIR}/libhv.so"
