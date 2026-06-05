@@ -11,12 +11,14 @@ if [ -f "${SCRIPT_DIR}/bin/alang" ] && [ -f "${SCRIPT_DIR}/lib/libnet.so" ]; the
   # Running from output/ directory
   ALANG_BIN="${SCRIPT_DIR}/bin/alang"
   MODULE_DIR="${SCRIPT_DIR}/lib"
+  MODULE_RE_DIR="${SCRIPT_DIR}/lib"
 elif [ -f "${SCRIPT_DIR}/build/lang/alang" ] && [ -f "${SCRIPT_DIR}/modules/net/libnet.so" ]; then
   # Running from project root
   ALANG_BIN="${SCRIPT_DIR}/build/lang/alang"
   MODULE_DIR="${SCRIPT_DIR}/modules/net"
+  MODULE_RE_DIR="${SCRIPT_DIR}/modules/re"
 else
-  echo "Error: cannot find alang binary or libnet.so"
+  echo "Error: cannot find alang binary or native modules"
   echo "Run build.sh first, then run install.sh from project root or output/ directory"
   exit 1
 fi
@@ -29,6 +31,7 @@ STANDALONE_LIB_DIR="lib"       # Relative to binary: binary_dir/lib/
 echo "Installing A-Lang..."
 echo "  Binary: ${ALANG_BIN} → ${BIN_DIR}/alang"
 echo "  Module: ${MODULE_DIR}/libnet.so → ${SYS_LIB_DIR}/libnet.so"
+echo "  Module: ${MODULE_RE_DIR}/libre.so → ${SYS_LIB_DIR}/libre.so"
 
 # Create directories
 mkdir -p "${BIN_DIR}" "${SYS_LIB_DIR}"
@@ -38,6 +41,9 @@ install -m 755 "${ALANG_BIN}" "${BIN_DIR}/alang"
 
 # Install libnet.so to system module path
 install -m 755 "${MODULE_DIR}/libnet.so" "${SYS_LIB_DIR}/libnet.so"
+
+# Install libre.so to system module path (PCRE2 statically linked, no extra rpath needed)
+install -m 755 "${MODULE_RE_DIR}/libre.so" "${SYS_LIB_DIR}/libre.so"
 
 # Install libhv.so alongside
 if [ -f "${MODULE_DIR}/libhv.so" ]; then
@@ -53,6 +59,7 @@ echo ""
 echo "Installation complete."
 echo "  alang: ${BIN_DIR}/alang"
 echo "  net module: ${SYS_LIB_DIR}/libnet.so"
+echo "  re module:  ${SYS_LIB_DIR}/libre.so"
 echo ""
 echo "Usage: alang <file.al>"
 echo "Example: alang my_program.al"
