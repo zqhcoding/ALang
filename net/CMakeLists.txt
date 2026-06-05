@@ -28,18 +28,36 @@ if(ENABLE_LIBHV_LOG)
   message("-- libhv file logging ENABLED for net module")
 endif()
 
-# Fetch libhv from GitHub (cached in build/_deps after first download)
-include(FetchContent)
-set(BUILD_SHARED_LIBS ON)
-FetchContent_Declare(
-  libhv
-  GIT_REPOSITORY https://github.com/ithewei/libhv.git
-  GIT_TAG v1.3.4
-  GIT_SHALLOW TRUE
-)
-FetchContent_MakeAvailable(libhv)
-message("-- libhv source: ${libhv_SOURCE_DIR}")
-message("-- libhv build:  ${libhv_BINARY_DIR}")
+# Prepare libhv module
+set(LIBHV_SRC_PATH "${CMAKE_CURRENT_SOURCE_DIR}/libhv-src")
+
+# Check if libhv already exists in source tree (persistent cache)
+if(EXISTS ${LIBHV_SRC_PATH})
+    message("-- libhv already exists at ${LIBHV_SRC_PATH}")
+    set(BUILD_SHARED_LIBS ON)
+    add_subdirectory(${LIBHV_SRC_PATH})
+    set(LIBHV_BINARY_DIR "${CMAKE_CURRENT_BINARY_DIR}/libhv-src")
+else()
+    # Download libhv using FetchContent and copy to source tree
+    message("-- Downloading libhv module...")
+    include(FetchContent)
+    set(BUILD_SHARED_LIBS ON)
+    FetchContent_Declare(
+        libhv
+        GIT_REPOSITORY https://github.com/ithewei/libhv.git
+        GIT_TAG v1.3.4
+        GIT_SHALLOW TRUE
+    )
+    FetchContent_MakeAvailable(libhv)
+    message("-- libhv source: ${libhv_SOURCE_DIR}")
+    message("-- libhv build:  ${libhv_BINARY_DIR}")
+
+    # Copy downloaded libhv to source tree for persistence
+    message("-- Copying ${libhv_SOURCE_DIR} to ${CMAKE_CURRENT_SOURCE_DIR}/...")
+    file(COPY ${libhv_SOURCE_DIR} DESTINATION ${CMAKE_CURRENT_SOURCE_DIR})
+
+    set(LIBHV_BINARY_DIR "${libhv_BINARY_DIR}")
+endif()
 
 # libhv v1.3.4 uses -Werror which triggers on GCC 12+ for various patterns
 # Neutralize -Werror for all libhv targets (we don't control libhv code quality)
@@ -67,6 +85,6 @@ target_link_libraries(net PRIVATE
 # RPATH so libnet.so finds libhv.so at runtime
 # Use $ORIGIN for relative lookup from output/lib/
 set_target_properties(net PROPERTIES
-  BUILD_RPATH "${libhv_BINARY_DIR}/lib"
+  BUILD_RPATH "${LIBHV_BINARY_DIR}/lib"
   INSTALL_RPATH "\$ORIGIN"
 )
