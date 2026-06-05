@@ -32,6 +32,14 @@ PYTHONPATH=build/py:py/python python py/python/check_api.py
 - **ALL comments must be in English only** - Never use Chinese or other non-English text in code comments
 - Before committing, verify no non-ASCII characters in comments: `git diff --cached | grep "^+" | grep -P '[^\x00-\x7F]'`
 - **All control flow statements (`if`/`else`/`while`/`for`/`elif`) must use braces `{}` even for single-line bodies. Never write `if (cond) stmt;` or `if (cond)\n    stmt;` without braces.**
+- **Naming conventions (camelCase/PascalCase, NO snake_case):**
+  - **PascalCase** for: type names, struct names, function definitions, enum values (e.g., `LangSlot`, `LangModuleApi`, `NetHvAddTimer`, `SlotBool`)
+  - **camelCase** for: local variables, function parameters, struct member variables (e.g., `delayMs`, `peerHost`, `ctxPtr`, `argCount`)
+  - **camelCase_** (trailing underscore) for: class member variables (e.g., `readyQueue_`, `blockingPumpFunc_`)
+  - **camelCase** for: getter/setter methods (no trailing underscore on methods)
+  - **Macro constants**: UPPER_SNAKE_CASE (e.g., `LANG_SLOT_BOOL`, `LANG_MODULE_API_VERSION`)
+  - **C standard library types/functions**: preserve original naming (e.g., `sockaddr_in`, `getaddrinfo`, `hevent_userdata`)
+  - Avoid `alang_` prefix; use `Lang` prefix for public API types (e.g., `LangSlot`, not `alang_slot_t`)
 
 ## Git Commit Rules
 
