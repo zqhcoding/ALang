@@ -23,6 +23,27 @@ A-Lang 是一门**字节码解释型**编程语言，支持函数式和面向对
 # <: 输出 | >:input 输入 | %"text {x}" 格式化字符串
 ```
 
+### 标识符命名规则
+
+A-Lang 中的标识符（变量名、函数名、类名、模块名等）必须遵循以下规则：
+
+**基本规则：**
+- **首字符**：必须为字母（`a-z`、`A-Z`）或下划线 `_`
+- **后续字符**：可包含字母（`a-z`、`A-Z`）、数字（`0-9`）、下划线 `_`
+- **正则定义**：`[a-zA-Z_][a-zA-Z0-9_]*`
+- **大小写敏感**：`foo` 和 `Foo` 是不同的标识符
+- **Unicode**：不支持，仅限 ASCII 字符
+- **最大长度**：无显式限制，受单行最大长度（4096 字符）间接约束
+
+**保留字：**
+- 关键字列表中定义的所有关键字均不能用作标识符
+- `true`、`false`、`not` 在词法分析中优先级高于标识符匹配，不可用作标识符
+
+**模块/目录命名：**
+- 模块名和目录名同样遵循标识符规则：字母、数字、下划线
+- 不允许使用 `-`、`.` 或其他特殊字符
+- 例如：`utils`、`math_v2` 有效；`my-utils`、`math.v2` 无效
+
 ---
 
 ## 1. 注释
@@ -292,6 +313,8 @@ nested = [[1, 2], [3, 4]]
 ## 3. 变量
 
 ### 3.1 变量定义
+
+**命名规则：** 变量名遵循标识符通用规则（见概述「标识符命名规则」）。推荐使用 **camelCase** 命名风格（如 `userName`、`itemCount`），也支持下划线风格（如 `user_name`）。
 
 使用 `=` 进行变量定义。
 
@@ -862,7 +885,7 @@ y = 5
 
 if x > 5 {
   if y > 3 {
-    <: "nested i%"
+    <: "nested if"
   }
 }
 ```
@@ -1211,6 +1234,8 @@ function return_bool() {
 
 ### 6.1 函数定义
 
+**命名规则：** 函数名遵循标识符通用规则（见概述「标识符命名规则」）。推荐使用 **PascalCase** 命名风格（如 `ComputeSum`、`ProcessData`），也支持下划线风格（如 `calculate_average`）。
+
 A-Lang 支持多种函数定义关键字：`function`、`func`、`def`、`method`。
 
 #### 6.1.1 无参数函数
@@ -1529,6 +1554,8 @@ method method_style() {
 ## 7. 类
 
 ### 7.1 类定义
+
+**命名规则：** 类名遵循标识符通用规则（见概述「标识符命名规则」）。推荐使用 **PascalCase** 命名风格（如 `HttpClient`、`Point2D`），也支持下划线风格（如 `vector_3d`）。
 
 A-Lang 支持两种类定义关键字：`class`、`cls`。
 
@@ -2905,7 +2932,7 @@ arr = [0, 1, 2, 3, 4, 5]
 - `step` 省略时默认为 1
 - 支持负数索引：`-1` 表示最后一个元素
 - 超出范围的索引会被自动截断（不报错）
-- `step` 为负数时反向遍历（Python 语义）
+- `step` 为负数时反向遍历
 - `step` 不能为 0
 - 切片也支持表达式作为 `start`、`end`、`step`
 - 方法语法：`arr.slice(start, end, step)` / `str.slice(start, end, step)`
@@ -3604,85 +3631,380 @@ function multiply(a, b) {
 }
 ```
 
+### 12.3 原生模块（标准库）
+
+原生模块是以 `.so` 动态库形式提供的模块，使用 `import module_name` 导入，通过 `module_name.function()` 方式调用。原生模块与内置函数（builtin）不同，它们在运行时动态加载，并有独立的命名空间。
+
+目前 A-Lang 提供以下原生模块：
+
+#### 12.3.1 re 模块（正则表达式）
+
+`re` 模块提供 PCRE2 驱动的正则表达式支持。
+
+**导入方式：**
+```al
+import re
+```
+
+**模块级函数：**
+
+| 函数 | 签名 | 说明 |
+|------|------|------|
+| `re.match(pattern, text[, flags])` | `(str, str[, int]) -> Match \| void` | 从字符串开头匹配 |
+| `re.fullmatch(pattern, text[, flags])` | `(str, str[, int]) -> Match \| void` | 匹配整个字符串 |
+| `re.search(pattern, text[, flags])` | `(str, str[, int]) -> Match \| void` | 在字符串中搜索匹配 |
+| `re.findall(pattern, text[, flags])` | `(str, str[, int]) -> list` | 返回所有匹配的字符串列表（有捕获组时返回组列表的列表） |
+| `re.finditer(pattern, text[, flags])` | `(str, str[, int]) -> list[Match]` | 返回所有匹配对象列表 |
+| `re.sub(pattern, replacement, text[, flags])` | `(str, str, str[, int]) -> str` | 全局替换（支持 `[$N]` 反向引用） |
+| `re.subn(pattern, replacement, text[, flags])` | `(str, str, str[, int]) -> [str, int]` | 返回 `[结果字符串, 替换次数]` |
+| `re.split(pattern, text[, flags])` | `(str, str[, int]) -> list` | 按模式分割（包含捕获组） |
+| `re.compile(pattern[, flags])` | `(str[, int]) -> RegexObject` | 编译正则表达式 |
+
+**标志常量：**
+
+| 名称 | 别名 | 说明 |
+|------|------|------|
+| `re.I` | `re.IGNORECASE` | 忽略大小写 |
+| `re.M` | `re.MULTILINE` | 多行模式（`^`/`$` 匹配行首尾） |
+| `re.S` | `re.DOTALL` | 点号匹配换行 |
+| `re.A` | `re.ASCII` | ASCII 模式 |
+
+标志可通过加法组合：`re.I + re.M + re.S`
+
+**匹配对象方法：**
+
+`re.match()`、`re.fullmatch()`、`re.search()` 返回匹配对象，支持以下方法：
+
+| 方法 | 说明 |
+|------|------|
+| `m.group([idx])` | 返回分组 `idx` 的子串（默认 0=全匹配），未匹配返回 void |
+| `m.groups()` | 返回所有捕获组字符串列表（不含 group 0） |
+| `m.start([idx])` | 返回分组 `idx` 的起始偏移 |
+| `m.end([idx])` | 返回分组 `idx` 的结束偏移 |
+| `m.span([idx])` | 返回 `[start, end]` 列表 |
+
+**编译后对象方法：**
+
+`re.compile()` 返回编译后的正则对象，支持与模块级函数对应的方法：
+
+```al
+r = re.compile("world")
+r.search("hello world")   # 同 re.search(r, "hello world")
+r.match("hello")          # 同 re.match(r, "hello")
+r.findall("hello world")  # 同 re.findall(r, "hello world")
+r.sub("earth", "hello world")  # 同 re.sub(r, "earth", "hello world")
+r.split(" ")              # 同 re.split(r, " ")
+```
+
+**示例：**
+```al
+import re
+
+# 基本匹配
+m = re.match("hello", "hello world")
+if m {
+  <: m.group()      # "hello"
+}
+
+# 捕获组
+m2 = re.search("(\\w+)@(\\w+)", "user@example")
+if m2 {
+  <: m2.group(1)    # "user"
+  <: m2.group(2)    # "example"
+  <: m2.groups()    # ["user", "example"]
+}
+
+# 替换
+result = re.sub("world", "earth", "hello world")
+<: result           # "hello earth"
+
+# 分割
+parts = re.split("\\s+", "a b   c")
+<: parts.len        # 3
+```
+
+#### 12.3.2 net 模块（网络）
+
+`net` 模块提供基于协程异步 I/O 的网络功能，底层使用 libhv 事件循环。所有 I/O 操作通过协程机制实现非阻塞，需在 `co` 协程中使用。
+
+**导入方式：**
+```al
+import net
+```
+
+**定时器/工具：**
+
+| 函数 | 签名 | 说明 |
+|------|------|------|
+| `net.sleep(ms)` | `(int) -> void` | 让出协程指定毫秒数后恢复 |
+| `net.dns_resolve(host)` | `(str) -> str` | 异步 DNS 解析 |
+
+**TCP API：**
+
+| 函数 | 签名 | 说明 |
+|------|------|------|
+| `net.tcp_listen(host, port)` | `(str, int) -> str` | 启动 TCP 服务，返回句柄 |
+| `net.tcp_connect(host, port)` | `(str, int) -> obj` | 连接 TCP 服务，返回连接对象 |
+| `net.tcp_send(conn, data)` | `(obj, str) -> int` | 发送数据，返回字节数 |
+| `net.tcp_recv(conn)` | `(obj) -> str` | 接收数据（协程等待直到数据到达） |
+| `net.tcp_close(conn)` | `(obj) -> void` | 关闭连接 |
+
+**UDP API：**
+
+| 函数 | 签名 | 说明 |
+|------|------|------|
+| `net.udp_bind(host, port)` | `(str, int) -> str` | 绑定 UDP 端口，返回句柄 |
+| `net.udp_sendto(handle, data, host, port)` | `(str, str, str, int) -> int` | 发送数据报 |
+| `net.udp_recvfrom(handle)` | `(str) -> str` | 接收数据报（协程等待） |
+| `net.udp_close(handle)` | `(str) -> void` | 关闭 UDP 套接字 |
+
+**HTTP 客户端：**
+
+| 函数 | 签名 | 说明 |
+|------|------|------|
+| `net.http_get(url)` | `(str) -> str` | HTTP GET 请求，返回响应体 |
+| `net.http_post(url, body, contentType)` | `(str, str, str) -> str` | HTTP POST 请求，返回响应体 |
+
+**HTTP 服务器：**
+
+| 函数 | 签名 | 说明 |
+|------|------|------|
+| `net.http_serve(host, port[, routes])` | `(str, int[, dict]) -> str` | 启动 HTTP 服务，可选路由 |
+| `net.http_close(server)` | `(str) -> void` | 关闭 HTTP 服务 |
+
+**与协程集成：**
+
+所有网络 I/O 操作（`tcp_connect`、`tcp_recv`、`udp_recvfrom` 等）会自动让出当前协程，在 I/O 完成后恢复执行。必须在 `co` 协程中使用：
+
+```al
+import net
+
+function fetch_data(url) {
+  response = net.http_get(url)
+  return response
+}
+
+c = co fetch_data("http://example.com")
+result = c.result  # 等待协程完成
+<: result
+```
+
+**TCP Echo 示例：**
+```al
+import net
+
+function echo_server(port) {
+  handle = net.tcp_listen("127.0.0.1", port)
+  # 实际场景中需在循环中接收连接
+}
+
+function echo_client(port) {
+  conn = net.tcp_connect("127.0.0.1", port)
+  net.tcp_send(conn, "hello")
+  response = net.tcp_recv(conn)
+  net.tcp_close(conn)
+  return response
+}
+
+port = 19992
+s = co echo_server(port)
+c = co echo_client(port)
+result = c.result
+<: result
+```
+
 ---
 
-## 13. 图（Graph）
+## 13. 协程（Coroutine）
 
-A-Lang 支持神经网络图计算，使用 `graph` 关键字定义计算图。
+A-Lang 支持轻量级协程（coroutine），用于并发执行和异步 I/O 操作。协程采用协作式调度，通过 `co` 关键字创建。
 
-### 13.1 图定义
+### 13.1 协程创建
 
-#### 13.1.1 基本图
+使用 `co func(args)` 语法创建并启动协程：
 
 ```al
-graph simple_net(x) {
-  y = x * 2
-  return y
+function add(a, b) {
+  return a + b
 }
+
+c = co add(3, 4)   # 创建协程，异步执行 add(3, 4)
 ```
 
-#### 13.1.2 多参数图
+`co` 接受一个函数调用表达式，立即启动该函数在独立执行栈中运行，并返回一个协程句柄。
 
+**无参数协程：**
 ```al
-graph multi_param_net(a, b, c) {
-  result = a + b + c
-  return result
+function fortytwo() {
+  return 42
 }
+
+c = co fortytwo()
 ```
 
-#### 13.1.3 返回输入
-
+**多参数协程：**
 ```al
-graph identity(x) {
-  return x
+function sum3(a, b, c) {
+  return a + b + c
 }
+
+c = co sum3(1, 2, 3)
 ```
 
-### 13.2 张量运算
+### 13.2 协程句柄
 
-使用 `ops.*` 进行张量运算。
+`co` 返回协程句柄，支持以下属性：
 
-#### 13.2.1 基本运算
+#### 13.2.1 .result（阻塞等待）
+
+`.result` 阻塞等待协程执行完成，并返回其返回值。在等待期间，调度器会以协作式轮转方式执行其他就绪队列中的协程。
 
 ```al
-graph net(x, y) {
-  z = ops.add(x, y)
-  return z
-}
+c1 = co add(3, 4)
+result = c1.result     # 阻塞等待，result = 7
+
+# 多协程并发
+c1 = co task1()
+c2 = co task2()
+r1 = c1.result         # 等待 c1 完成（期间也会执行 c2）
+r2 = c2.result         # c2 通常已完成，立即返回
 ```
 
-#### 13.2.2 链式运算
+#### 13.2.2 .done（完成检查）
+
+`.done` 返回布尔值，检查协程是否已执行完成。
 
 ```al
-graph deep_net(x) {
-  a = ops.relu(x)
-  b = ops.matmul(a, x)
-  c = ops.gelu(b)
-  return c
-}
+c = co long_task()
+<: c.done     # false（大概率尚未完成）
+result = c.result
+<: c.done     # true（.result 返回时一定已完成）
 ```
 
-### 13.3 支持的运算
+### 13.3 调度机制
 
-| 运算 | 说明 |
-|------|------|
-| `ops.add` | 加法 |
-| `ops.matmul` | 矩阵乘法 |
-| `ops.relu` | ReLU激活 |
-| `ops.gelu` | GELU激活 |
-| `ops.norm` | 归一化 |
-| `ops.softmax` | Softmax |
+协程采用**协作式轮转调度**：
 
-### 13.4 嵌套图
+- 每个协程每次执行最多 100 条指令（时间片）
+- 时间片用完后自动让出，将执行权交还给调度器
+- 调度器按就绪队列顺序轮转执行各协程
+- I/O 操作（如 `net.sleep`、`net.tcp_recv`）会主动让出协程，等待 I/O 完成后恢复
 
 ```al
-graph outer(x) {
-  graph inner(y) {
-    return y * 2
+# 验证抢占式时间片调度
+function loop(n) {
+  i = 0
+  while i < n {
+    i = i + 1
   }
-  return inner(x)
+  return i
+}
+
+c1 = co loop(500)
+c2 = co loop(500)
+# 两个协程交错执行（每 100 条指令切换）
+r1 = c1.result
+r2 = c2.result
+```
+
+### 13.4 嵌套协程
+
+协程内部可以创建新的协程：
+
+```al
+function inner(n) {
+  return n * 2
+}
+
+function outer(n) {
+  c = co inner(n + 1)
+  return c.result + inner(n)
+}
+
+result = outer(10)  # 先执行 inner(11)，再执行 inner(10)，结果为 42
+```
+
+### 13.5 闭包与共享状态
+
+协程可以访问外层作用域的变量和模块级变量：
+
+```al
+# 闭包
+function makeTask(factor) {
+  function multiply(x) {
+    return x * factor
+  }
+  return multiply
+}
+
+f = makeTask(10)
+c = co f(5)
+<: c.result  # 50
+
+# 共享模块级变量
+counter = 0
+
+function increment(n) {
+  i = 0
+  while i < n {
+    counter = counter + 1
+    i = i + 1
+  }
+}
+
+c1 = co increment(100)
+c2 = co increment(200)
+c1.result
+c2.result
+<: counter  # 300
+```
+
+### 13.6 异常传播
+
+协程内部抛出的异常会传播到等待 `.result` 的调用方：
+
+```al
+function risky() {
+  x = 10 / 0  # 除零异常
+}
+
+c = co risky()
+try {
+  c.result
+} catch e {
+  <: "caught coroutine exception"
 }
 ```
+
+### 13.7 与 net 模块集成
+
+`net` 模块的 I/O 操作（`net.sleep`、`net.tcp_recv`、`net.udp_recvfrom` 等）会自动让出协程，实现异步非阻塞 I/O：
+
+```al
+import net
+
+function fetch_with_delay(url) {
+  net.sleep(100)  # 让出 100ms
+  return net.http_get(url)
+}
+
+c = co fetch_with_delay("http://example.com")
+result = c.result
+```
+
+详细网络 API 见 12.3.2 net 模块。
+
+### 13.8 协程状态
+
+协程在其生命周期中经历以下状态：
+
+| 状态 | 说明 |
+|------|------|
+| `CORO_READY` | 就绪，等待调度 |
+| `CORO_RUNNING` | 正在执行 |
+| `CORO_SUSPENDED` | 时间片用完，等待下次调度 |
+| `CORO_WAITING` | I/O 等待中（如 `tcp_recv`） |
+| `CORO_DONE` | 执行完成 |
 
 ---
 
@@ -3704,14 +4026,20 @@ graph outer(x) {
 | `return` | - | 返回语句 |
 | `import` | - | 导入模块 |
 | `as` | - | 导入别名 |
-| `graph` | - | 图定义 |
-| `ops` | - | 张量运算命名空间 |
 | `this` | `self` | 实例引用 |
 | `true` | - | 布尔真值 |
 | `false` | - | 布尔假值 |
 | `not` | - | 逻辑非 |
+| `try` | - | 异常处理 |
+| `catch` | - | 异常捕获 |
+| `throw` | - | 抛出异常 |
+| `finally` | - | finally 块 |
+| `void` | - | 空值类型 |
+| `co` | - | 协程创建 |
+| `graph` | - | 图定义 |
+| `ops` | - | 张量运算命名空间 |
 
-### 14.2 未实现关键字
+### 14.2 未实现/保留关键字
 
 | 关键字 | 说明 | 状态 |
 |--------|------|------|
@@ -3719,10 +4047,6 @@ graph outer(x) {
 | `static` | 静态修饰符 | 未实现 |
 | `const` | 常量修饰符 | 未实现 |
 | `goto` | 跳转语句 | 未实现 |
-| `try` | 异常处理 | 已实现 |
-| `catch` | 异常捕获 | 已实现 |
-| `throw` | 抛出异常 | 已实现 |
-| `void` | 空值类型 | 已实现 |
 | `yield` | 生成器 | 未实现 |
 | `super` | 父类引用 | 未实现 |
 
@@ -3808,7 +4132,7 @@ if 0 < x && x < 10 {
 | 转义花括号 | `%"{{literal}}"` | `{{` 输出 `{`，`}}` 输出 `}` |
 
 **语法规则：**
-- 代码块使用 `{ }` 定义，空格/缩进无语义（与 Python 不同）
+- 代码块使用 `{ }` 定义，空格/缩进无语义
 - `{ }` 在 格式化字符串 `%"..."` 内表示插值表达式
 - `{expr}` 在初始化器中是带冒号的字典字面量 → `{key: val}` = 字典
 - `{expr, expr}` 无冒号 → 集合字面量
@@ -4040,7 +4364,7 @@ function foo() {
 }
 ```
 
-**注意**：空格和制表符只起分隔作用，不用于定义代码块范围（与Python不同）。
+**注意**：空格和制表符只起分隔作用，不用于定义代码块范围（与Python等强制要求缩进的语言不同）。
 
 ### 17.3 Shebang
 
@@ -4269,43 +4593,113 @@ arr = [1, 2, 3]
 result = ~arr        # [3, 2, 1]（等同于 arr.reverse()，但返回新数组）
 ```
 
-### 18.8 三元运算符
+### 18.8 图（Graph）计算
 
+A-Lang 支持神经网络图计算，使用 `graph` 关键字定义计算图。
+
+#### 18.8.1 图定义
+
+**基本图：**
 ```al
-result = condition ? value1 : value2
-```
-
-### 18.9 位运算符
-
-```al
-left_shift = a << b
-right_shift = a >> b
-```
-
-### 18.10 静态/内联/常量修饰符
-
-```al
-static function helper() { }
-inline function fast() { }
-const MAX_VALUE = 100
-```
-
-### 18.11 生成器
-
-```al
-function generate() {
-  yield value
+graph simple_net(x) {
+  y = x * 2
+  return y
 }
 ```
 
-### 18.12 标签和跳转
-
+**多参数图：**
 ```al
-label:
-goto label
+graph multi_param_net(a, b, c) {
+  result = a + b + c
+  return result
+}
 ```
 
----
+**返回输入：**
+```al
+graph identity(x) {
+  return x
+}
+```
+
+#### 18.8.2 张量运算
+
+使用 `ops.*` 进行张量运算。
+
+**基本运算：**
+```al
+graph net(x, y) {
+  z = ops.add(x, y)
+  return z
+}
+```
+
+**链式运算：**
+```al
+graph deep_net(x) {
+  a = ops.relu(x)
+  b = ops.matmul(a, x)
+  c = ops.gelu(b)
+  return c
+}
+```
+
+#### 18.8.3 支持的运算
+
+| 运算 | 说明 |
+|------|------|
+| `ops.add` | 加法 |
+| `ops.matmul` | 矩阵乘法 |
+| `ops.relu` | ReLU激活 |
+| `ops.gelu` | GELU激活 |
+| `ops.norm` | 归一化 |
+| `ops.softmax` | Softmax |
+
+#### 18.8.4 嵌套图
+
+```al
+graph outer(x) {
+  graph inner(y) {
+    return y * 2
+  }
+  return inner(x)
+}
+```
+
+### 18.9 以下特性未实现（语言定义预留）
+
+下列语法特性已在语言设计中预留，但尚未实现：
+
+**三元运算符：**
+```al
+result = condition ? value1 : value2  # 未实现
+```
+
+**位运算符：**
+```al
+left_shift = a << b    # 未实现
+right_shift = a >> b   # 未实现
+```
+
+**静态/内联/常量修饰符：**
+```al
+static function helper() { }   # 未实现
+inline function fast() { }     # 未实现
+const MAX_VALUE = 100          # 未实现
+```
+
+**生成器（yield）：**
+```al
+function generate() {
+  yield value  # 未实现
+}
+```
+
+**标签和跳转：**
+```al
+label:         # 未实现
+goto label     # 未实现
+```
 
 ---
 
@@ -4471,8 +4865,8 @@ rm -f lang/**/*.alc
 ## 21. 版本信息
 
 - **语言版本**: 1.0
-- **文档最后更新**: 2026-05-30
-- **实现状态**: 核心特性已实现，部分高级特性待开发。完整的已实现特性列表见 Sections 1-18；待实现特性见 Section 18.8~18.12。
+- **文档最后更新**: 2026-06-05
+- **实现状态**: 核心特性已实现。
 
 ---
 
