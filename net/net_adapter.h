@@ -12,7 +12,7 @@
 #define __NET_ADAPTER_H__
 
 #include "net_context.h"
-#include "../lang/api/lang_module.h"
+#include "lang_module.h"
 
 // Decoupling boundary: maps alang concepts to libhv via net_hv calls.
 // VM and net_module only call adapter functions — never net_hv directly.

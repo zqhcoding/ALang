@@ -9,7 +9,7 @@
  */
 
 #include "net_adapter.h"
-#include "../lang/api/lang_module.h"
+#include "lang_module.h"
 
 #include <hv/hlog.h>
 
