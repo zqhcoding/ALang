@@ -11,10 +11,10 @@ if [ -f "${SCRIPT_DIR}/bin/alang" ] && [ -f "${SCRIPT_DIR}/lib/libnet.so" ]; the
   # Running from output/ directory
   ALANG_BIN="${SCRIPT_DIR}/bin/alang"
   MODULE_DIR="${SCRIPT_DIR}/lib"
-elif [ -f "${SCRIPT_DIR}/build/lang/alang" ] && [ -f "${SCRIPT_DIR}/net/libnet.so" ]; then
+elif [ -f "${SCRIPT_DIR}/build/lang/alang" ] && [ -f "${SCRIPT_DIR}/modules/net/libnet.so" ]; then
   # Running from project root
   ALANG_BIN="${SCRIPT_DIR}/build/lang/alang"
-  MODULE_DIR="${SCRIPT_DIR}/net"
+  MODULE_DIR="${SCRIPT_DIR}/modules/net"
 else
   echo "Error: cannot find alang binary or libnet.so"
   echo "Run build.sh first, then run install.sh from project root or output/ directory"

@@ -24,5 +24,5 @@ endfunction()
 
 add_subdirectory(${PROJECT_SOURCE_DIR}/lang)
 add_subdirectory(${PROJECT_SOURCE_DIR}/py)
-add_subdirectory(${PROJECT_SOURCE_DIR}/net)
-add_subdirectory(${PROJECT_SOURCE_DIR}/re)
+add_subdirectory(${PROJECT_SOURCE_DIR}/modules/net)
+add_subdirectory(${PROJECT_SOURCE_DIR}/modules/re)
