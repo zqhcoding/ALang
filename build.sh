@@ -139,6 +139,7 @@ cp "${BUILD_DIR}/lang/alang" "${OUTPUT_DIR}/bin/alang"
 # Copy native modules + libhv dependency
 cp "${BUILD_DIR}/modules/net/libnet.so" "${OUTPUT_DIR}/lib/libnet.so"
 cp "${BUILD_DIR}/modules/re/libre.so" "${OUTPUT_DIR}/lib/libre.so"
+cp "${BUILD_DIR}/modules/math/libmath.so" "${OUTPUT_DIR}/lib/libmath.so"
 
 # libhv.so is built by FetchContent
 if [ -f "${BUILD_DIR}/lib/libhv.so" ]; then
@@ -156,5 +157,6 @@ echo "  ${OUTPUT_DIR}/bin/alang"
 echo "  ${OUTPUT_DIR}/lib/libnet.so"
 echo "  ${OUTPUT_DIR}/lib/libhv.so"
 echo "  ${OUTPUT_DIR}/lib/libre.so"
+echo "  ${OUTPUT_DIR}/lib/libmath.so"
 echo "  ${OUTPUT_DIR}/install.sh"
 echo "=============================="
