@@ -5082,6 +5082,14 @@ void Compiler::InitIntrinsicSymbols() {
   AddGlobalSymbol("exec");
   AddGlobalSymbol("readline");
   AddGlobalSymbol("type");
+  AddGlobalSymbol("len");
+  AddGlobalSymbol("range");
+  AddGlobalSymbol("chr");
+  AddGlobalSymbol("ord");
+  AddGlobalSymbol("abs");
+  AddGlobalSymbol("min");
+  AddGlobalSymbol("max");
+  AddGlobalSymbol("exit");
   intrinsicSize_ = symbolPool(0).size();
 }
 

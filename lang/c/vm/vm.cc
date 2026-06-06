@@ -3354,6 +3354,38 @@ void VM::InstLoadIntrin(ssize_t offset) {
       intrinSlot.value.intr = intrinsic::IntrinsicType_type;
       break;
     }
+    case intrinsic::IntrinsicType_len: {
+      intrinSlot.value.intr = intrinsic::IntrinsicType_len;
+      break;
+    }
+    case intrinsic::IntrinsicType_range: {
+      intrinSlot.value.intr = intrinsic::IntrinsicType_range;
+      break;
+    }
+    case intrinsic::IntrinsicType_chr: {
+      intrinSlot.value.intr = intrinsic::IntrinsicType_chr;
+      break;
+    }
+    case intrinsic::IntrinsicType_ord: {
+      intrinSlot.value.intr = intrinsic::IntrinsicType_ord;
+      break;
+    }
+    case intrinsic::IntrinsicType_abs: {
+      intrinSlot.value.intr = intrinsic::IntrinsicType_abs;
+      break;
+    }
+    case intrinsic::IntrinsicType_min: {
+      intrinSlot.value.intr = intrinsic::IntrinsicType_min;
+      break;
+    }
+    case intrinsic::IntrinsicType_max: {
+      intrinSlot.value.intr = intrinsic::IntrinsicType_max;
+      break;
+    }
+    case intrinsic::IntrinsicType_exit: {
+      intrinSlot.value.intr = intrinsic::IntrinsicType_exit;
+      break;
+    }
     default:
       break;
   }
@@ -3941,6 +3973,225 @@ void VM::InstCallIntrin(ssize_t offset) {
           resultSlot = Slot::MakeTypeType(stringPool_.Intern("unknown"));
           break;
       }
+      break;
+    }
+    case intrinsic::IntrinsicType_len: {
+      if (argsSize != 1) {
+        throw RuntimeError("error: len() requires exactly 1 argument", GetCurrentLineno(),
+                           GetCurrentColStart(), GetCurrentColLen());
+      }
+      const auto &arg = CurrentStack()[CurrentStack().size() - argsSize];
+      resultSlot.type = SlotInt;
+      switch (arg.type) {
+        case SlotString:
+          resultSlot.value.int_ = static_cast<ssize_t>(strlen(arg.value.str_));
+          break;
+        case SlotObject: {
+          Object *obj = static_cast<Object *>(arg.value.addr);
+          if (obj->arrayData) {
+            resultSlot.value.int_ = static_cast<ssize_t>(obj->arrayData->elements.size());
+          } else if (obj->dictData) {
+            resultSlot.value.int_ = static_cast<ssize_t>(obj->dictData->entries.size());
+          } else if (obj->setData) {
+            resultSlot.value.int_ = static_cast<ssize_t>(obj->setData->members.size());
+          } else {
+            auto it = obj->attrs.find("len");
+            if (it != obj->attrs.end() && it->second.type == SlotInt) {
+              resultSlot.value.int_ = it->second.value.int_;
+            } else {
+              throw RuntimeError("error: object has no length", GetCurrentLineno(),
+                                 GetCurrentColStart(), GetCurrentColLen());
+            }
+          }
+          break;
+        }
+        default:
+          throw RuntimeError(std::string("error: len() requires str, list, dict, set, or object, got ") +
+                                 GetSlotTypeStr(arg),
+                             GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+      }
+      break;
+    }
+    case intrinsic::IntrinsicType_range: {
+      if (argsSize < 1 || argsSize > 3) {
+        throw RuntimeError("error: range() requires 1-3 arguments", GetCurrentLineno(),
+                           GetCurrentColStart(), GetCurrentColLen());
+      }
+      long start = 0, end = 0, step = 1;
+      auto argStart = CurrentStack().size() - argsSize;
+      if (argsSize == 1) {
+        const auto &nSlot = CurrentStack()[argStart];
+        if (nSlot.type != SlotInt) {
+          throw RuntimeError("error: range() requires int arguments", GetCurrentLineno(),
+                             GetCurrentColStart(), GetCurrentColLen());
+        }
+        end = nSlot.value.int_;
+      } else if (argsSize == 2) {
+        const auto &sSlot = CurrentStack()[argStart];
+        const auto &eSlot = CurrentStack()[argStart + 1];
+        if (sSlot.type != SlotInt || eSlot.type != SlotInt) {
+          throw RuntimeError("error: range() requires int arguments", GetCurrentLineno(),
+                             GetCurrentColStart(), GetCurrentColLen());
+        }
+        start = sSlot.value.int_;
+        end = eSlot.value.int_;
+      } else {
+        const auto &sSlot = CurrentStack()[argStart];
+        const auto &eSlot = CurrentStack()[argStart + 1];
+        const auto &stSlot = CurrentStack()[argStart + 2];
+        if (sSlot.type != SlotInt || eSlot.type != SlotInt || stSlot.type != SlotInt) {
+          throw RuntimeError("error: range() requires int arguments", GetCurrentLineno(),
+                             GetCurrentColStart(), GetCurrentColLen());
+        }
+        start = sSlot.value.int_;
+        end = eSlot.value.int_;
+        step = stSlot.value.int_;
+        if (step == 0) {
+          throw RuntimeError("error: range() step cannot be zero", GetCurrentLineno(),
+                             GetCurrentColStart(), GetCurrentColLen());
+        }
+      }
+      Object *listObj = GcNew<Object>();
+      listObj->className = "list";
+      listObj->classCodeIndex = 0;
+      Array *arrayData = GcNew<Array>();
+      listObj->arrayData = arrayData;
+      if (step > 0 && start < end) {
+        for (long i = start; i < end; i += step) {
+          Slot elem;
+          elem.type = SlotInt;
+          elem.value.int_ = i;
+          arrayData->elements.emplace_back(std::move(elem));
+        }
+      } else if (step < 0 && start > end) {
+        for (long i = start; i > end; i += step) {
+          Slot elem;
+          elem.type = SlotInt;
+          elem.value.int_ = i;
+          arrayData->elements.emplace_back(std::move(elem));
+        }
+      }
+      resultSlot = Slot::WrapObject(listObj);
+      break;
+    }
+    case intrinsic::IntrinsicType_chr: {
+      if (argsSize != 1) {
+        throw RuntimeError("error: chr() requires exactly 1 argument", GetCurrentLineno(),
+                           GetCurrentColStart(), GetCurrentColLen());
+      }
+      const auto &arg = CurrentStack()[CurrentStack().size() - argsSize];
+      if (arg.type != SlotInt) {
+        throw RuntimeError("error: chr() requires int argument", GetCurrentLineno(),
+                           GetCurrentColStart(), GetCurrentColLen());
+      }
+      char buf[5] = {};
+      if (arg.value.int_ >= 0 && arg.value.int_ < 128) {
+        buf[0] = static_cast<char>(arg.value.int_);
+      } else {
+        snprintf(buf, sizeof(buf), "%c", static_cast<int>(arg.value.int_));
+      }
+      resultSlot = Slot::WrapString(stringPool_.Intern(std::string(buf)));
+      break;
+    }
+    case intrinsic::IntrinsicType_ord: {
+      if (argsSize != 1) {
+        throw RuntimeError("error: ord() requires exactly 1 argument", GetCurrentLineno(),
+                           GetCurrentColStart(), GetCurrentColLen());
+      }
+      const auto &arg = CurrentStack()[CurrentStack().size() - argsSize];
+      if (arg.type != SlotString) {
+        throw RuntimeError("error: ord() requires string argument", GetCurrentLineno(),
+                           GetCurrentColStart(), GetCurrentColLen());
+      }
+      if (strlen(arg.value.str_) == 0) {
+        throw RuntimeError("error: ord() requires non-empty string", GetCurrentLineno(),
+                           GetCurrentColStart(), GetCurrentColLen());
+      }
+      resultSlot.type = SlotInt;
+      resultSlot.value.int_ = static_cast<ssize_t>(arg.value.str_[0]);
+      break;
+    }
+    case intrinsic::IntrinsicType_abs: {
+      if (argsSize != 1) {
+        throw RuntimeError("error: abs() requires exactly 1 argument", GetCurrentLineno(),
+                           GetCurrentColStart(), GetCurrentColLen());
+      }
+      const auto &arg = CurrentStack()[CurrentStack().size() - argsSize];
+      if (arg.type == SlotInt) {
+        resultSlot.type = SlotInt;
+        resultSlot.value.int_ = std::abs(arg.value.int_);
+      } else if (arg.type == SlotFloat) {
+        resultSlot.type = SlotFloat;
+        resultSlot.value.float_ = std::fabs(arg.value.float_);
+      } else {
+        throw RuntimeError("error: abs() requires int or float argument", GetCurrentLineno(),
+                           GetCurrentColStart(), GetCurrentColLen());
+      }
+      break;
+    }
+    case intrinsic::IntrinsicType_min: {
+      if (argsSize != 2) {
+        throw RuntimeError("error: min() requires exactly 2 arguments", GetCurrentLineno(),
+                           GetCurrentColStart(), GetCurrentColLen());
+      }
+      const auto &a = CurrentStack()[CurrentStack().size() - argsSize];
+      const auto &b = CurrentStack()[CurrentStack().size() - argsSize + 1];
+      if (a.type == SlotInt && b.type == SlotInt) {
+        resultSlot.type = SlotInt;
+        resultSlot.value.int_ = std::min(a.value.int_, b.value.int_);
+      } else if (a.type == SlotFloat && b.type == SlotFloat) {
+        resultSlot.type = SlotFloat;
+        resultSlot.value.float_ = std::min(a.value.float_, b.value.float_);
+      } else if (a.type == SlotInt && b.type == SlotFloat) {
+        resultSlot.type = SlotFloat;
+        resultSlot.value.float_ = std::min(static_cast<double>(a.value.int_), b.value.float_);
+      } else if (a.type == SlotFloat && b.type == SlotInt) {
+        resultSlot.type = SlotFloat;
+        resultSlot.value.float_ = std::min(a.value.float_, static_cast<double>(b.value.int_));
+      } else {
+        throw RuntimeError("error: min() requires int or float arguments", GetCurrentLineno(),
+                           GetCurrentColStart(), GetCurrentColLen());
+      }
+      break;
+    }
+    case intrinsic::IntrinsicType_max: {
+      if (argsSize != 2) {
+        throw RuntimeError("error: max() requires exactly 2 arguments", GetCurrentLineno(),
+                           GetCurrentColStart(), GetCurrentColLen());
+      }
+      const auto &a = CurrentStack()[CurrentStack().size() - argsSize];
+      const auto &b = CurrentStack()[CurrentStack().size() - argsSize + 1];
+      if (a.type == SlotInt && b.type == SlotInt) {
+        resultSlot.type = SlotInt;
+        resultSlot.value.int_ = std::max(a.value.int_, b.value.int_);
+      } else if (a.type == SlotFloat && b.type == SlotFloat) {
+        resultSlot.type = SlotFloat;
+        resultSlot.value.float_ = std::max(a.value.float_, b.value.float_);
+      } else if (a.type == SlotInt && b.type == SlotFloat) {
+        resultSlot.type = SlotFloat;
+        resultSlot.value.float_ = std::max(static_cast<double>(a.value.int_), b.value.float_);
+      } else if (a.type == SlotFloat && b.type == SlotInt) {
+        resultSlot.type = SlotFloat;
+        resultSlot.value.float_ = std::max(a.value.float_, static_cast<double>(b.value.int_));
+      } else {
+        throw RuntimeError("error: max() requires int or float arguments", GetCurrentLineno(),
+                           GetCurrentColStart(), GetCurrentColLen());
+      }
+      break;
+    }
+    case intrinsic::IntrinsicType_exit: {
+      if (argsSize != 1) {
+        throw RuntimeError("error: exit() requires exactly 1 argument", GetCurrentLineno(),
+                           GetCurrentColStart(), GetCurrentColLen());
+      }
+      const auto &arg = CurrentStack()[CurrentStack().size() - argsSize];
+      int code = 0;
+      if (arg.type == SlotInt) {
+        code = static_cast<int>(arg.value.int_);
+      } else if (arg.type == SlotFloat) {
+        code = static_cast<int>(arg.value.float_);
+      }
+      std::exit(code);
       break;
     }
     default:

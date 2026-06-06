@@ -31,6 +31,14 @@ enum IntrinsicType {
   IntrinsicType_exec,
   IntrinsicType_readline,
   IntrinsicType_type,
+  IntrinsicType_len,
+  IntrinsicType_range,
+  IntrinsicType_chr,
+  IntrinsicType_ord,
+  IntrinsicType_abs,
+  IntrinsicType_min,
+  IntrinsicType_max,
+  IntrinsicType_exit,
 };
 #undef TYPE
 
