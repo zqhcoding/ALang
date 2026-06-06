@@ -12,6 +12,7 @@ A-Lang 是一门**字节码解释型**编程语言，支持函数式和面向对
 ### 主要特性
 - **内置数据结构**：数组 `[1, 2, 3]`、字典 `{"a": 1}`、集合 `{1, 2, 3}`、字符串（含切片 `s[1:5:2]` 和方法链）
 - **异常处理**：`try`/`catch e`/`finally`/`throw`，支持类型匹配和多 catch 块
+- **标准库**：re（正则）、net（网络）、math（数学）、fs（文件系统）、time（时间）、os（操作系统）、json（JSON）
 - **控制流**：`if`/`else`、`while`、`for x : arr`、`for x : ~arr` 迭代，支持 `break`/`continue`，条件块不使用括号
 
 ### 语法速览
@@ -3635,7 +3636,7 @@ function multiply(a, b) {
 
 原生模块是以 `.so` 动态库形式提供的模块，使用 `import module_name` 导入，通过 `module_name.function()` 方式调用。原生模块与内置函数（builtin）不同，它们在运行时动态加载，并有独立的命名空间。
 
-目前 A-Lang 提供以下原生模块：
+目前 A-Lang 提供以下原生模块：re、net、math、fs、time、os、json。
 
 #### 12.3.1 re 模块（正则表达式）
 
@@ -3811,6 +3812,273 @@ s = co echo_server(port)
 c = co echo_client(port)
 result = c.result
 <: result
+```
+
+#### 12.3.3 math 模块（数学）
+
+`math` 模块提供数学函数和常量，底层使用 libm（C 标准数学库）。
+
+**导入方式：**
+```al
+import math
+```
+
+**常量：**
+
+| 名称 | 说明 |
+|------|------|
+| `math.PI` | π ≈ 3.141592653589793 |
+| `math.E` | e ≈ 2.718281828459045 |
+| `math.inf` | 正无穷 |
+| `math.nan` | NaN（非数值） |
+
+**函数：**
+
+| 函数 | 签名 | 说明 |
+|------|------|------|
+| `math.sqrt(x)` | `(int|float) -> float` | 平方根 |
+| `math.pow(x, y)` | `(int|float, int|float) -> float` | x 的 y 次方 |
+| `math.sin(x)` | `(int|float) -> float` | 正弦（弧度） |
+| `math.cos(x)` | `(int|float) -> float` | 余弦（弧度） |
+| `math.tan(x)` | `(int|float) -> float` | 正切（弧度） |
+| `math.asin(x)` | `(int|float) -> float` | 反正弦 |
+| `math.acos(x)` | `(int|float) -> float` | 反余弦 |
+| `math.atan(x)` | `(int|float) -> float` | 反正切 |
+| `math.atan2(y, x)` | `(int|float, int|float) -> float` | 二参数反正切 |
+| `math.exp(x)` | `(int|float) -> float` | e 的 x 次方 |
+| `math.log(x)` | `(int|float) -> float` | 自然对数 |
+| `math.log2(x)` | `(int|float) -> float` | 以 2 为底的对数 |
+| `math.log10(x)` | `(int|float) -> float` | 以 10 为底的对数 |
+| `math.ceil(x)` | `(int|float) -> float` | 向上取整 |
+| `math.floor(x)` | `(int|float) -> float` | 向下取整 |
+| `math.round(x)` | `(int|float) -> float` | 四舍五入 |
+| `math.trunc(x)` | `(int|float) -> float` | 截断小数部分 |
+| `math.fabs(x)` | `(int|float) -> float` | 绝对值（浮点） |
+| `math.random()` | `() -> float` | 返回 [0, 1) 随机浮点数 |
+| `math.min(a, b)` | `(int|float, int|float) -> float` | 两数最小值 |
+| `math.max(a, b)` | `(int|float, int|float) -> float` | 两数最大值 |
+
+**示例：**
+```al
+import math
+
+<: math.sqrt(16)        # 4.0
+<: math.PI              # 3.141592653589793
+<: math.ceil(3.2)       # 4.0
+<: math.floor(3.8)      # 3.0
+<: math.pow(2, 10)      # 1024.0
+r = math.random()       # 0.0 ~ 1.0 随机值
+```
+
+#### 12.3.4 fs 模块（文件系统）
+
+`fs` 模块提供文件 I/O 和路径操作功能。
+
+**导入方式：**
+```al
+import fs
+```
+
+**模块级函数：**
+
+| 函数 | 签名 | 说明 |
+|------|------|------|
+| `fs.open(path, mode)` | `(str, str) -> FileObj` | 打开文件，返回文件对象（mode: "r"/"w"/"a" 等） |
+| `fs.read_file(path)` | `(str) -> str` | 读取整个文件内容 |
+| `fs.write_file(path, content)` | `(str, str) -> int` | 写入文件，返回字节数 |
+| `fs.exists(path)` | `(str) -> bool` | 判断路径是否存在 |
+| `fs.remove(path)` | `(str) -> bool` | 删除文件 |
+| `fs.rename(old, new)` | `(str, str) -> bool` | 重命名文件 |
+| `fs.copy(src, dst)` | `(str, str) -> bool` | 复制文件 |
+| `fs.mkdir(path)` | `(str) -> bool` | 创建目录 |
+| `fs.rmdir(path)` | `(str) -> bool` | 删除空目录 |
+| `fs.listdir(path)` | `(str) -> list` | 列出目录内容 |
+| `fs.isdir(path)` | `(str) -> bool` | 判断是否为目录 |
+| `fs.isfile(path)` | `(str) -> bool` | 判断是否为文件 |
+| `fs.size(path)` | `(str) -> int` | 返回文件大小（字节） |
+| `fs.cwd()` | `() -> str` | 返回当前工作目录 |
+
+**文件对象方法：**
+
+`fs.open()` 返回文件对象，支持以下方法：
+
+| 方法 | 签名 | 说明 |
+|------|------|------|
+| `f.read([size])` | `([int]) -> str` | 读取指定字节数（默认全部） |
+| `f.write(data)` | `(str) -> int` | 写入数据，返回字节数 |
+| `f.close()` | `() -> void` | 关闭文件 |
+| `f.seek(offset, whence)` | `(int, int) -> void` | 设置文件位置（whence: 0=开头, 1=当前, 2=末尾） |
+| `f.tell()` | `() -> int` | 返回当前文件位置 |
+| `f.readline()` | `() -> str` | 读取一行 |
+| `f.readlines()` | `() -> list` | 读取所有行到列表 |
+
+**示例：**
+```al
+import fs
+
+# 读写文件
+fs.write_file("/tmp/test.txt", "hello world")
+content = fs.read_file("/tmp/test.txt")
+<: content                 # "hello world"
+
+# 文件对象操作
+f = fs.open("/tmp/test.txt", "r")
+line = f.readline()
+f.close()
+
+# 路径操作
+<: fs.exists("/tmp/test.txt")  # true
+<: fs.cwd()                    # 当前工作目录
+```
+
+#### 12.3.5 time 模块（时间）
+
+`time` 模块提供时间戳、日期格式化和休眠功能。
+
+**导入方式：**
+```al
+import time
+```
+
+**函数：**
+
+| 函数 | 签名 | 说明 |
+|------|------|------|
+| `time.time()` | `() -> float` | 返回当前时间戳（秒，Unix epoch） |
+| `time.time_ns()` | `() -> int` | 返回当前时间戳（纳秒） |
+| `time.sleep(seconds)` | `(int|float) -> void` | 休眠指定秒数 |
+| `time.strftime(format, timestamp)` | `(str, float) -> str` | 格式化时间戳为字符串 |
+| `time.localtime(timestamp)` | `(float) -> dict` | 转换为本地时间字典 |
+| `time.gmtime(timestamp)` | `(float) -> dict` | 转换为 UTC 时间字典 |
+| `time.clock()` | `() -> float` | 返回进程 CPU 时间（秒） |
+
+`localtime`/`gmtime` 返回的字典包含以下字段：
+
+| 字段 | 类型 | 说明 |
+|------|------|------|
+| `year` | int | 年 |
+| `month` | int | 月（1-12） |
+| `day` | int | 日 |
+| `hour` | int | 时 |
+| `min` | int | 分 |
+| `sec` | int | 秒 |
+| `wday` | int | 星期（0=周日） |
+| `yday` | int | 年内天数（0-365） |
+| `isdst` | int | 是否夏令时 |
+
+**示例：**
+```al
+import time
+
+ts = time.time()
+<: ts                          # 1700000000.0（示例）
+
+d = time.localtime(ts)
+<: d.year                      # 2023
+<: d.month                     # 11
+
+str = time.strftime("%Y-%m-%d %H:%M:%S", ts)
+<: str                          # "2023-11-14 22:13:20"
+
+time.sleep(1)                   # 休眠 1 秒
+```
+
+#### 12.3.6 os 模块（操作系统）
+
+`os` 模块提供操作系统交互功能（环境变量、进程、命令执行等）。
+
+**导入方式：**
+```al
+import os
+```
+
+**函数：**
+
+| 函数 | 签名 | 说明 |
+|------|------|------|
+| `os.getenv(name)` | `(str) -> str` | 获取环境变量 |
+| `os.setenv(name, value)` | `(str, str) -> bool` | 设置环境变量 |
+| `os.unsetenv(name)` | `(str) -> bool` | 删除环境变量 |
+| `os.system(cmd)` | `(str) -> int` | 执行系统命令，返回退出码 |
+| `os.popen(cmd, mode)` | `(str, str) -> str` | 执行命令并返回输出字符串 |
+| `os.getcwd()` | `() -> str` | 获取当前工作目录 |
+| `os.chdir(path)` | `(str) -> bool` | 切换工作目录 |
+| `os.uname()` | `() -> dict` | 返回系统信息字典 |
+| `os.pid()` | `() -> int` | 返回当前进程 ID |
+| `os.ppid()` | `() -> int` | 返回父进程 ID |
+
+`os.uname()` 返回的字典包含以下字段：
+
+| 字段 | 说明 |
+|------|------|
+| `sysname` | 操作系统名称 |
+| `nodename` | 主机名 |
+| `release` | 内核版本 |
+| `version` | 内核版本字符串 |
+| `machine` | 硬件架构 |
+
+**示例：**
+```al
+import os
+
+<: os.pid()                    # 当前进程 ID
+os.setenv("MY_VAR", "hello")
+<: os.getenv("MY_VAR")         # "hello"
+
+output = os.popen("echo hi", "r")
+<: output                      # "hi\n"
+
+info = os.uname()
+<: info.sysname                 # "Linux"
+```
+
+#### 12.3.7 json 模块（JSON）
+
+`json` 模块提供 JSON 解析和序列化功能，底层使用 cJSON v1.7.18。
+
+**导入方式：**
+```al
+import json
+```
+
+**函数：**
+
+| 函数 | 签名 | 说明 |
+|------|------|------|
+| `json.parse(text)` | `(str) -> dict|list` | 解析 JSON 字符串为 A-Lang 对象 |
+| `json.stringify(value)` | `(dict|list) -> str` | 将 A-Lang 对象序列化为 JSON 字符串 |
+| `json.loads(text)` | `(str) -> dict|list` | `parse` 的别名 |
+| `json.dumps(value)` | `(dict|list) -> str` | `stringify` 的别名 |
+
+**类型映射：**
+
+| JSON 类型 | A-Lang 类型 |
+|-----------|-------------|
+| number（整数） | int |
+| number（非整数） | float |
+| string | str |
+| boolean | bool |
+| null | void |
+| array | list |
+| object | dict |
+
+**示例：**
+```al
+import json
+
+# 解析
+data = json.parse("{\"name\": \"Alice\", \"age\": 30}")
+<: data.name                   # "Alice"
+<: data.age                    # 30
+
+# 序列化
+obj = {"x": 1, "y": [2, 3]}
+str = json.stringify(obj)
+<: str                          # {"x":1,"y":[2,3]}
+
+# 别名用法
+data2 = json.loads("[1, 2, 3]")
+<: data2.len                    # 3
 ```
 
 ---
@@ -4563,26 +4831,66 @@ x : void = 5         # OK（void 注解无约束）
 
 ### 18.6 内置函数
 
-A-Lang 提供以下内置函数：
+A-Lang 提供以下内置函数，无需导入即可直接使用：
 
+**类型转换函数：**
+
+| 函数 | 签名 | 说明 |
+|------|------|------|
+| `bool(x)` | `(any) -> bool` | 转换为布尔值（0/空字符串/void→false，其余→true） |
+| `int(x)` | `(any) -> int` | 转换为整数（float→截断，字符串→解析，bool→0/1） |
+| `float(x)` | `(any) -> float` | 转换为浮点数（int→转换，字符串→解析，bool→0.0/1.0） |
+| `str(x)` | `(any) -> str` | 转换为字符串（使用内置 ToString()） |
+
+**其他内置函数：**
+
+| 函数 | 签名 | 说明 |
+|------|------|------|
+| `len(x)` | `(any) -> int` | 返回长度（字符串/数组/字典/集合） |
+| `range(n)` / `range(s, e)` / `range(s, e, step)` | `(int[, int[, int]]) -> list` | 生成整数列表 |
+| `chr(n)` | `(int) -> str` | 将整数（Unicode 码点）转换为单字符字符串 |
+| `ord(s)` | `(str) -> int` | 将单字符字符串转换为 Unicode 码点 |
+| `abs(x)` | `(int|float) -> int|float` | 绝对值 |
+| `min(a, b)` | `(int|float, int|float) -> int|float` | 两数最小值（混合类型→float） |
+| `max(a, b)` | `(int|float, int|float) -> int|float` | 两数最大值（混合类型→float） |
+| `exit(code)` | `(int|float) -> void` | 终止进程 |
+| `print(x)` | `(any) -> void` | 输出到标准输出（等同于 `<:`） |
+| `assert(x)` | `(bool) -> void` | 运行时断言，false 时抛出 RuntimeError |
+| `eval(code)` | `(str) -> any` | 动态编译并执行代码字符串 |
+| `readline()` | `() -> str` | 从标准输入读取一行 |
+| `type(x)` | `(any) -> TypeDesc` | 获取类型描述符，`.name` 返回类型名字符串 |
+
+**集合构造函数：**
+
+| 函数 | 签名 | 说明 |
+|------|------|------|
+| `list(...)` | `(any...) -> list` | 从参数创建数组 |
+| `dict(k, v, ...)` | `(any, any...) -> dict` | 从键值对创建字典 |
+| `set(...)` | `(any...) -> set` | 从参数创建集合 |
+
+**示例：**
 ```al
-# print() - 输出到标准输出（等同于 <:）
-print("hello")       # 输出 hello
-print("a", "b")      # 输出最后一个参数
+# 类型转换
+<: bool(0)          # false
+<: int(3.7)         # 3
+<: float("2.5")     # 2.5
+<: str(42)          # "42"
 
-# assert() - 运行时断言
-assert(true)         # 通过
-# assert(false)      # 运行时错误
+# 内置函数
+<: len("hello")     # 5
+<: len([1,2,3])     # 3
+nums = range(5)     # [0, 1, 2, 3, 4]
+nums = range(2, 8)  # [2, 3, 4, 5, 6, 7]
+nums = range(0, 10, 2)  # [0, 2, 4, 6, 8]
+<: chr(65)          # "A"
+<: ord("A")         # 65
+<: abs(-5)          # 5
+<: min(3, 7)        # 3
+<: max(3, 7)        # 7
 
-# eval() - 动态编译并执行代码字符串
-code = "1 + 2"
-result = eval(code)  # 3
-
-# readline() - 从标准输入读取一行
-line = readline()
-
-# type() - 获取类型描述符
-<: type(42).name     # "int"
+# type()
+<: type(42).name    # "int"
+<: type("hi").name  # "str"
 ```
 
 ### 18.7 其他内置特性
