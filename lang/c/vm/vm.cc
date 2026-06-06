@@ -3291,15 +3291,19 @@ void VM::InstLoadIntrin(ssize_t offset) {
   intrinSlot.type = SlotIntrinsic;
   switch (offset) {
     case intrinsic::IntrinsicType_bool: {
+      intrinSlot.value.intr = intrinsic::IntrinsicType_bool;
       break;
     }
     case intrinsic::IntrinsicType_int: {
+      intrinSlot.value.intr = intrinsic::IntrinsicType_int;
       break;
     }
     case intrinsic::IntrinsicType_float: {
+      intrinSlot.value.intr = intrinsic::IntrinsicType_float;
       break;
     }
     case intrinsic::IntrinsicType_str: {
+      intrinSlot.value.intr = intrinsic::IntrinsicType_str;
       break;
     }
     case intrinsic::IntrinsicType_fstr: {
@@ -3614,15 +3618,79 @@ void VM::InstCallIntrin(ssize_t offset) {
   resultSlot.type = SlotVoid;
   switch (intrinsicSlot.value.intr) {
     case intrinsic::IntrinsicType_bool: {
+      if (argsSize != 1) {
+        throw RuntimeError("error: bool() requires exactly 1 argument", GetCurrentLineno(),
+                           GetCurrentColStart(), GetCurrentColLen());
+      }
+      const auto &arg = CurrentStack()[CurrentStack().size() - argsSize];
+      resultSlot.type = SlotBool;
+      switch (arg.type) {
+        case SlotInt: resultSlot.value.bool_ = (arg.value.int_ != 0); break;
+        case SlotFloat: resultSlot.value.bool_ = (arg.value.float_ != 0.0); break;
+        case SlotString: resultSlot.value.bool_ = (strlen(arg.value.str_) > 0); break;
+        case SlotBool: resultSlot.value.bool_ = arg.value.bool_; break;
+        case SlotVoid: resultSlot.value.bool_ = false; break;
+        case SlotObject: resultSlot.value.bool_ = (arg.value.addr != nullptr); break;
+        default: resultSlot.value.bool_ = true; break;
+      }
       break;
     }
     case intrinsic::IntrinsicType_int: {
+      if (argsSize != 1) {
+        throw RuntimeError("error: int() requires exactly 1 argument", GetCurrentLineno(),
+                           GetCurrentColStart(), GetCurrentColLen());
+      }
+      const auto &arg = CurrentStack()[CurrentStack().size() - argsSize];
+      resultSlot.type = SlotInt;
+      switch (arg.type) {
+        case SlotInt: resultSlot.value.int_ = arg.value.int_; break;
+        case SlotFloat: resultSlot.value.int_ = static_cast<ssize_t>(arg.value.float_); break;
+        case SlotBool: resultSlot.value.int_ = arg.value.bool_ ? 1 : 0; break;
+        case SlotString:
+          try { resultSlot.value.int_ = std::stoll(arg.value.str_); }
+          catch (...) {
+            throw RuntimeError("error: cannot convert string to int: '" + std::string(arg.value.str_) + "'",
+                               GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+          }
+          break;
+        default:
+          throw RuntimeError(std::string("error: int() cannot convert type ") + GetSlotTypeStr(arg),
+                             GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+      }
       break;
     }
     case intrinsic::IntrinsicType_float: {
+      if (argsSize != 1) {
+        throw RuntimeError("error: float() requires exactly 1 argument", GetCurrentLineno(),
+                           GetCurrentColStart(), GetCurrentColLen());
+      }
+      const auto &arg = CurrentStack()[CurrentStack().size() - argsSize];
+      resultSlot.type = SlotFloat;
+      switch (arg.type) {
+        case SlotInt: resultSlot.value.float_ = static_cast<double>(arg.value.int_); break;
+        case SlotFloat: resultSlot.value.float_ = arg.value.float_; break;
+        case SlotBool: resultSlot.value.float_ = arg.value.bool_ ? 1.0 : 0.0; break;
+        case SlotString:
+          try { resultSlot.value.float_ = std::stod(arg.value.str_); }
+          catch (...) {
+            throw RuntimeError("error: cannot convert string to float: '" + std::string(arg.value.str_) + "'",
+                               GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+          }
+          break;
+        default:
+          throw RuntimeError(std::string("error: float() cannot convert type ") + GetSlotTypeStr(arg),
+                             GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+      }
       break;
     }
     case intrinsic::IntrinsicType_str: {
+      if (argsSize != 1) {
+        throw RuntimeError("error: str() requires exactly 1 argument", GetCurrentLineno(),
+                           GetCurrentColStart(), GetCurrentColLen());
+      }
+      const auto &arg = CurrentStack()[CurrentStack().size() - argsSize];
+      std::string strVal = ToString(arg);
+      resultSlot = Slot::WrapString(stringPool_.Intern(strVal));
       break;
     }
     case intrinsic::IntrinsicType_fstr: {
