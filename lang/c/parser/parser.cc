@@ -1945,9 +1945,14 @@ bool Parser::ParseStmts(StmtsPtr stmts) {
 StmtPtr Parser::ParseModule() {
   Stmts stmts;
   if (!ParseStmts(&stmts)) {
+    TokenConstPtr tok = Finish() ? PreviousToken() : CurrentToken();
     std::stringstream ss;
-    ss << "warning: can not handle token: ";
-    ss << (Finish() ? ToString(PreviousToken()) : ToString(CurrentToken()));
+    if (tok != nullptr && tok->type == TokenType_Separator && tok->data.sp == SpId_Semicolon) {
+      ss << "error: semicolons are not used as separators for statements or expressions.";
+      ss << " use whitespace and newlines instead — remove ';'";
+    } else {
+      ss << "warning: can not handle token: " << ToString(tok);
+    }
     ReportError(ss.str());
     exit(EXIT_FAILURE);
   }
