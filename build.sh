@@ -142,6 +142,7 @@ cp "${BUILD_DIR}/modules/re/libre.so" "${OUTPUT_DIR}/lib/libre.so"
 cp "${BUILD_DIR}/modules/math/libmath.so" "${OUTPUT_DIR}/lib/libmath.so"
 cp "${BUILD_DIR}/modules/fs/libfs.so" "${OUTPUT_DIR}/lib/libfs.so"
 cp "${BUILD_DIR}/modules/time/libtime.so" "${OUTPUT_DIR}/lib/libtime.so"
+cp "${BUILD_DIR}/modules/os/libos.so" "${OUTPUT_DIR}/lib/libos.so"
 
 # libhv.so is built by FetchContent
 if [ -f "${BUILD_DIR}/lib/libhv.so" ]; then
@@ -162,5 +163,6 @@ echo "  ${OUTPUT_DIR}/lib/libre.so"
 echo "  ${OUTPUT_DIR}/lib/libmath.so"
 echo "  ${OUTPUT_DIR}/lib/libfs.so"
 echo "  ${OUTPUT_DIR}/lib/libtime.so"
+echo "  ${OUTPUT_DIR}/lib/libos.so"
 echo "  ${OUTPUT_DIR}/install.sh"
 echo "=============================="
