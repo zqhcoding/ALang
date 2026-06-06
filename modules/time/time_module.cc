@@ -1,0 +1,18 @@
+#include "time_adapter.h"
+#include "lang_module.h"
+
+AL_API int LangModuleInit(LangModuleApi *api) {
+  if (api->version != LANG_MODULE_API_VERSION) {
+    return -1;
+  }
+
+  api->RegisterFunction(api, "time", TimeTime, 0);
+  api->RegisterFunction(api, "time_ns", TimeTimeNs, 0);
+  api->RegisterFunction(api, "sleep", TimeSleep, 1);
+  api->RegisterFunction(api, "strftime", TimeStrftime, 2);
+  api->RegisterFunction(api, "localtime", TimeLocaltime, 1);
+  api->RegisterFunction(api, "gmtime", TimeGmtime, 1);
+  api->RegisterFunction(api, "clock", TimeClock, 0);
+
+  return 0;
+}
