@@ -41,6 +41,124 @@ inline bool EnableDummyRun() {
   return dummyRunGraph;
 }
 }  // namespace
+
+void AppendSlotStrRecursive(const Slot &slot, std::string &result, int depth) {
+  if (depth >= 10) {
+    result += "<...>";
+    return;
+  }
+  switch (slot.type) {
+    case SlotBool: {
+      result += (slot.value.bool_ ? "true" : "false");
+      break;
+    }
+    case SlotInt: {
+      result += std::to_string(slot.value.int_);
+      break;
+    }
+    case SlotFloat: {
+      std::stringstream ss;
+      ss << std::setprecision(std::numeric_limits<double>::max_digits10) << slot.value.float_;
+      result += ss.str();
+      break;
+    }
+    case SlotString: {
+      result += slot.value.str_;
+      break;
+    }
+    case SlotTypeType: {
+      result += slot.value.str_;
+      break;
+    }
+    case SlotVoid: {
+      result += "void";
+      break;
+    }
+    case SlotObject: {
+      Object *obj = static_cast<Object *>(slot.value.addr);
+      if (obj == nullptr) {
+        result += "null";
+        break;
+      }
+      if (obj->arrayData != nullptr) {
+        result += "[";
+        const auto &elems = obj->arrayData->elements;
+        for (size_t i = 0; i < elems.size(); ++i) {
+          if (i > 0) {
+            result += ", ";
+          }
+          AppendSlotStrRecursive(elems[i], result, depth + 1);
+        }
+        result += "]";
+      } else if (obj->dictData != nullptr) {
+        result += "{";
+        const auto &entries = obj->dictData->entries;
+        size_t i = 0;
+        for (const auto &kv : entries) {
+          if (i > 0) {
+            result += ", ";
+          }
+          AppendSlotStrRecursive(kv.first, result, depth + 1);
+          result += ": ";
+          AppendSlotStrRecursive(kv.second, result, depth + 1);
+          ++i;
+        }
+        result += "}";
+      } else if (obj->setData != nullptr) {
+        result += "{";
+        const auto &members = obj->setData->members;
+        size_t i = 0;
+        for (const auto &m : members) {
+          if (i > 0) {
+            result += ", ";
+          }
+          AppendSlotStrRecursive(m, result, depth + 1);
+          ++i;
+        }
+        result += "}";
+      } else {
+        result += "<object:" + obj->className + ">";
+      }
+      break;
+    }
+    case SlotFunction: {
+      result += "function";
+      break;
+    }
+    case SlotGraph: {
+      result += "graph";
+      break;
+    }
+    case SlotClass: {
+      result += "class";
+      break;
+    }
+    case SlotModule: {
+      result += "module";
+      break;
+    }
+    case SlotIntrinsic: {
+      result += "intrinsic";
+      break;
+    }
+    case SlotTensor: {
+      result += "tensor";
+      break;
+    }
+    case SlotOps: {
+      result += "ops:";
+      result += ops::ToStr(slot.value.op);
+      break;
+    }
+    case SlotInvalid: {
+      result += "<invalid>";
+      break;
+    }
+    default:
+      result += "<unknown>";
+  }
+}
+
 bool VM::ReplaceEscapeStr(std::string &dst) {
   constexpr auto escapeSize = 4;
   const char *escapes[] = {"\\\\", "\\n", "\\r", "\\t"};
@@ -1400,6 +1518,9 @@ Slot VM::HandleArrayMethod(Object *arr, const std::string &method, const std::ve
       }
       result = std::move(accumulator);
     }
+  } else if (method == "to_string") {
+    std::string arrStr = ToString(Slot::WrapObject(arr));
+    result = Slot::WrapString(stringPool_.Intern(arrStr));
   } else {
     throw RuntimeError("error: unknown array method '" + method + "'", GetCurrentLineno(), GetCurrentColStart(),
                        GetCurrentColLen());
@@ -1665,19 +1786,8 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const std:
     }
     result = Slot::WrapString(stringPool_.StoreUnique(std::move(joined)));
   } else if (method == "to_string") {
-    std::string dictStr = "{";
-    size_t i = 0;
-    for (auto &kv : entries) {
-      if (i > 0) {
-        dictStr += ", ";
-      }
-      AppendSlotStr(kv.first, dictStr);
-      dictStr += ": ";
-      AppendSlotStr(kv.second, dictStr);
-      ++i;
-    }
-    dictStr += "}";
-    result = Slot::WrapString(stringPool_.StoreUnique(std::move(dictStr)));
+    std::string dictStr = ToString(Slot::WrapObject(dictObj));
+    result = Slot::WrapString(stringPool_.Intern(dictStr));
   } else {
     throw RuntimeError("error: unknown dict method '" + method + "'", GetCurrentLineno(), GetCurrentColStart(),
                        GetCurrentColLen());
@@ -1880,17 +1990,8 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const std::v
     }
     result = Slot::WrapString(stringPool_.StoreUnique(std::move(joined)));
   } else if (method == "to_string") {
-    std::string setStr = "{";
-    size_t i = 0;
-    for (auto &m : members) {
-      if (i > 0) {
-        setStr += ", ";
-      }
-      AppendSlotStr(m, setStr);
-      ++i;
-    }
-    setStr += "}";
-    result = Slot::WrapString(stringPool_.StoreUnique(std::move(setStr)));
+    std::string setStr = ToString(Slot::WrapObject(setObj));
+    result = Slot::WrapString(stringPool_.Intern(setStr));
   } else {
     throw RuntimeError("error: unknown set method '" + method + "'", GetCurrentLineno(), GetCurrentColStart(),
                        GetCurrentColLen());

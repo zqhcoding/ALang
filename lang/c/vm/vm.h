@@ -522,6 +522,8 @@ inline SlotType GetSlotTypeFromName(const std::string &typeName) {
   return SlotInvalid;  // Unknown type
 }
 
+void AppendSlotStrRecursive(const Slot &slot, std::string &result, int depth = 0);
+
 inline void GetSlotStr(const Slot &slot, std::stringstream &ss) {
   switch (slot.type) {
     case SlotBool: {
@@ -541,16 +543,9 @@ inline void GetSlotStr(const Slot &slot, std::stringstream &ss) {
       break;
     }
     case SlotObject: {
-      Object *obj = static_cast<Object *>(slot.value.addr);
-      if (obj && obj->setData != nullptr) {
-        ss << "<set:" << obj->setData->members.size() << " elements>";
-      } else if (obj && obj->dictData != nullptr) {
-        ss << "<dict:" << obj->dictData->entries.size() << " entries>";
-      } else if (obj && obj->arrayData != nullptr) {
-        ss << "<list:" << obj->arrayData->elements.size() << " elements>";
-      } else {
-        ss << "<object:" << (obj ? obj->className : "null") << ">";
-      }
+      std::string tmp;
+      AppendSlotStrRecursive(slot, tmp, 0);
+      ss << tmp;
       break;
     }
     case SlotFunction: {
@@ -648,16 +643,7 @@ inline void AppendSlotStr(const Slot &slot, std::string &result) {
       result += slot.value.str_;
       break;
     case SlotObject: {
-      Object *obj = static_cast<Object *>(slot.value.addr);
-      if (obj && obj->setData != nullptr) {
-        result += "<set:" + std::to_string(obj->setData->members.size()) + " elements>";
-      } else if (obj && obj->dictData != nullptr) {
-        result += "<dict:" + std::to_string(obj->dictData->entries.size()) + " entries>";
-      } else if (obj && obj->arrayData != nullptr) {
-        result += "<list:" + std::to_string(obj->arrayData->elements.size()) + " elements>";
-      } else {
-        result += "<object:" + std::string(obj ? obj->className : "null") + ">";
-      }
+      AppendSlotStrRecursive(slot, result, 0);
       break;
     }
     case SlotCoro:
