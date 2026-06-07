@@ -7,11 +7,11 @@ AL_API int LangModuleInit(LangModuleApi *api) {
   }
 
   api->RegisterFunction(api, "time", TimeTime, 0);
-  api->RegisterFunction(api, "time_ns", TimeTimeNs, 0);
+  api->RegisterFunction(api, "timeNs", TimeTimeNs, 0);
   api->RegisterFunction(api, "sleep", TimeSleep, 1);
   api->RegisterFunction(api, "strftime", TimeStrftime, 2);
-  api->RegisterFunction(api, "localtime", TimeLocaltime, 1);
-  api->RegisterFunction(api, "gmtime", TimeGmtime, 1);
+  api->RegisterFunction(api, "localTime", TimeLocaltime, 1);
+  api->RegisterFunction(api, "gmTime", TimeGmtime, 1);
   api->RegisterFunction(api, "clock", TimeClock, 0);
 
   return 0;

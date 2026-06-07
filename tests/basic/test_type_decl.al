@@ -1,7 +1,7 @@
 #!al
 # Test uninitialized variable type declaration
 
-function test_type_decl_basic() {
+function TestTypeDeclBasic() {
   <: "Test basic type declaration:\n"
   a : int
   a = 10
@@ -14,7 +14,7 @@ function test_type_decl_basic() {
   }
 }
 
-function test_type_decl_assign() {
+function TestTypeDeclAssign() {
   <: "\nTest type declaration then assign:\n"
   x : float
   x = 3.14
@@ -29,7 +29,7 @@ function test_type_decl_assign() {
   <: "  PASS: type declaration with assignment\n"
 }
 
-function test_type_decl_in_function() {
+function TestTypeDeclInFunction() {
   <: "\nTest type declaration in nested function:\n"
   function inner() {
     val : int
@@ -46,7 +46,7 @@ function test_type_decl_in_function() {
   }
 }
 
-function test_type_decl_reassign() {
+function TestTypeDeclReassign() {
   <: "\nTest reassigning declared variable:\n"
   counter : int
   counter = 0
@@ -62,8 +62,8 @@ function test_type_decl_reassign() {
 }
 
 <: "=== Type Declaration Tests ===\n"
-test_type_decl_basic()
-test_type_decl_assign()
-test_type_decl_in_function()
-test_type_decl_reassign()
+TestTypeDeclBasic()
+TestTypeDeclAssign()
+TestTypeDeclInFunction()
+TestTypeDeclReassign()
 <: "\n=== All Tests Completed ===\n"

@@ -3,7 +3,7 @@
 # NOTE: These tests should FAIL or report errors
 # They test error detection and reporting
 
-function test_missing_brace() {
+function TestMissingBrace() {
   <: "Test missing brace detection:\n"
   <: "  NOTE: This should fail at runtime\n"
 
@@ -15,7 +15,7 @@ function test_missing_brace() {
   <: "  If this runs, error detection works\n"
 }
 
-function test_missing_paren() {
+function TestMissingParen() {
   <: "\nTest missing parenthesis:\n"
   <: "  NOTE: This should fail\n"
 
@@ -27,7 +27,7 @@ function test_missing_paren() {
   <: "  If this runs, error detection works\n"
 }
 
-function test_invalid_operator() {
+function TestInvalidOperator() {
   <: "\nTest invalid operator:\n"
   <: "  NOTE: This should fail\n"
 
@@ -37,7 +37,7 @@ function test_invalid_operator() {
   <: "  If this runs, error detection works\n"
 }
 
-function test_unexpected_token() {
+function TestUnexpectedToken() {
   <: "\nTest unexpected token:\n"
   <: "  NOTE: This should fail\n"
 
@@ -47,7 +47,7 @@ function test_unexpected_token() {
   <: "  If this runs, error detection works\n"
 }
 
-function test_invalid_assignment() {
+function TestInvalidAssignment() {
   <: "\nTest invalid assignment:\n"
   <: "  NOTE: This should fail\n"
 
@@ -57,7 +57,7 @@ function test_invalid_assignment() {
   <: "  If this runs, error detection works\n"
 }
 
-function test_missing_semicolon_context() {
+function TestMissingSemicolonContext() {
   <: "\nTest missing delimiter:\n"
   <: "  NOTE: Syntax variations may be valid\n"
 
@@ -67,7 +67,7 @@ function test_missing_semicolon_context() {
   <: "  PASS: delimiter test\n"
 }
 
-function test_invalid_keyword() {
+function TestInvalidKeyword() {
   <: "\nTest invalid keyword usage:\n"
   <: "  NOTE: This should fail\n"
 
@@ -80,11 +80,11 @@ function test_invalid_keyword() {
 <: "=== Syntax Error Tests ===\n"
 <: "These tests should FAIL or report errors\n"
 <: "They test error detection mechanisms\n"
-test_missing_brace()
-test_missing_paren()
-test_invalid_operator()
-test_unexpected_token()
-test_invalid_assignment()
-test_missing_semicolon_context()
-test_invalid_keyword()
+TestMissingBrace()
+TestMissingParen()
+TestInvalidOperator()
+TestUnexpectedToken()
+TestInvalidAssignment()
+TestMissingSemicolonContext()
+TestInvalidKeyword()
 <: "\n=== All Tests Completed ===\n"

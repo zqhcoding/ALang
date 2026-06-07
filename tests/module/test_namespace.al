@@ -1,7 +1,7 @@
 #!al
 # Test namespace access: module.symbol
 
-function test_namespace_access() {
+function TestNamespaceAccess() {
   <: "Test namespace access:\n"
 
   import module_test_a
@@ -13,7 +13,7 @@ function test_namespace_access() {
   <: "  PASS: namespace access\n"
 }
 
-function test_namespace_variable_access() {
+function TestNamespaceVariableAccess() {
   <: "\nTest namespace variable access:\n"
 
   import module_test_a
@@ -25,7 +25,7 @@ function test_namespace_variable_access() {
   <: "  PASS: namespace variable\n"
 }
 
-function test_namespace_function_access() {
+function TestNamespaceFunctionAccess() {
   <: "\nTest namespace function access:\n"
 
   import module_test_a
@@ -39,7 +39,7 @@ function test_namespace_function_access() {
   <: "  PASS: namespace function\n"
 }
 
-function test_namespace_in_expression() {
+function TestNamespaceInExpression() {
   <: "\nTest namespace in expression:\n"
 
   import module_test_a
@@ -51,7 +51,7 @@ function test_namespace_in_expression() {
   <: "  PASS: namespace in expression\n"
 }
 
-function test_namespace_in_condition() {
+function TestNamespaceInCondition() {
   <: "\nTest namespace in condition:\n"
 
   import module_test_a
@@ -63,7 +63,7 @@ function test_namespace_in_condition() {
   <: "  PASS: namespace in condition\n"
 }
 
-function test_namespace_nested() {
+function TestNamespaceNested() {
   <: "\nTest nested namespace calls:\n"
 
   import module_test_a
@@ -74,7 +74,7 @@ function test_namespace_nested() {
   <: "  PASS: nested namespace\n"
 }
 
-function test_namespace_alias_comparison() {
+function TestNamespaceAliasComparison() {
   <: "\nTest namespace alias access:\n"
 
   import module_test_a as math
@@ -85,7 +85,7 @@ function test_namespace_alias_comparison() {
   <: "  PASS: namespace alias\n"
 }
 
-function test_namespace_chained() {
+function TestNamespaceChained() {
   <: "\nTest chained namespace access:\n"
 
   import module_test_a as a
@@ -98,12 +98,12 @@ function test_namespace_chained() {
 }
 
 <: "=== Namespace Access Tests ===\n"
-test_namespace_access()
-test_namespace_variable_access()
-test_namespace_function_access()
-test_namespace_in_expression()
-test_namespace_in_condition()
-test_namespace_nested()
-test_namespace_alias_comparison()
-test_namespace_chained()
+TestNamespaceAccess()
+TestNamespaceVariableAccess()
+TestNamespaceFunctionAccess()
+TestNamespaceInExpression()
+TestNamespaceInCondition()
+TestNamespaceNested()
+TestNamespaceAliasComparison()
+TestNamespaceChained()
 <: "\n=== All Tests Completed ===\n"

@@ -1,7 +1,7 @@
 #!al
 # Test sorting algorithms as comprehensive example
 
-function bubble_sort(arr) {
+function BubbleSort(arr) {
   <: "  bubble_sort starting\n"
   n = arr.len
 
@@ -22,13 +22,13 @@ function bubble_sort(arr) {
   return arr
 }
 
-function test_bubble_sort() {
+function TestBubbleSort() {
   <: "Test bubble sort:\n"
 
   arr = [5, 3, 8, 1, 9, 2, 7, 4, 6]
   <: %"  before: {arr}\n"
 
-  sorted = bubble_sort(arr)
+  sorted = BubbleSort(arr)
   <: %"  after:  {sorted}\n"
 
   # Verify sorted
@@ -38,36 +38,36 @@ function test_bubble_sort() {
   <: "  PASS: bubble sort\n"
 }
 
-function find_max(arr) {
-  max_val = arr[0]
+function FindMax(arr) {
+  maxVal = arr[0]
   for x : arr {
-    if x > max_val {
-      max_val = x
+    if x > maxVal {
+      maxVal = x
     }
   }
-  return max_val
+  return maxVal
 }
 
-function find_min(arr) {
-  min_val = arr[0]
+function FindMin(arr) {
+  minVal = arr[0]
   for x : arr {
-    if x < min_val {
-      min_val = x
+    if x < minVal {
+      minVal = x
     }
   }
-  return min_val
+  return minVal
 }
 
-function test_find_max_min() {
+function TestFindMaxMin() {
   <: "\nTest find max and min:\n"
 
   arr = [10, 50, 30, 80, 20, 60, 40]
   <: %"  array: {arr}\n"
 
-  max = find_max(arr)
+  max = FindMax(arr)
   <: %"  max = {max}\n"
 
-  min = find_min(arr)
+  min = FindMin(arr)
   <: %"  min = {min}\n"
 
   assert(max == 80 && min == 10)
@@ -76,7 +76,7 @@ function test_find_max_min() {
   }
 }
 
-function sum_array(arr) {
+function SumArray(arr) {
   total = 0
   for x : arr {
     total = total + x
@@ -85,17 +85,17 @@ function sum_array(arr) {
 }
 
 function average(arr) {
-  total = sum_array(arr)
+  total = SumArray(arr)
   return total / arr.len
 }
 
-function test_array_stats() {
+function TestArrayStats() {
   <: "\nTest array statistics:\n"
 
   arr = [10, 20, 30, 40, 50]
   <: %"  array: {arr}\n"
 
-  total = sum_array(arr)
+  total = SumArray(arr)
   <: %"  sum = {total}\n"
 
   avg = average(arr)
@@ -107,7 +107,7 @@ function test_array_stats() {
   }
 }
 
-function is_sorted(arr) {
+function IsSorted(arr) {
   i = 0
   while i < arr.len - 1 {
     if arr[i] > arr[i + 1] {
@@ -118,22 +118,22 @@ function is_sorted(arr) {
   return true
 }
 
-function test_is_sorted() {
+function TestIsSorted() {
   <: "\nTest is_sorted function:\n"
 
   sorted = [1, 2, 3, 4, 5]
   unsorted = [5, 3, 1, 4, 2]
 
-  <: %"  (1,2,3,4,5) sorted: {is_sorted(sorted)}\n"
-  <: %"  (5,3,1,4,2) sorted: {is_sorted(unsorted)}\n"
+  <: %"  (1,2,3,4,5) sorted: {IsSorted(sorted)}\n"
+  <: %"  (5,3,1,4,2) sorted: {IsSorted(unsorted)}\n"
 
-  assert(is_sorted(sorted) && not is_sorted(unsorted))
-  if is_sorted(sorted) && not is_sorted(unsorted) {
+  assert(IsSorted(sorted) && not IsSorted(unsorted))
+  if IsSorted(sorted) && not IsSorted(unsorted) {
     <: "  PASS: is_sorted\n"
   }
 }
 
-function reverse_array(arr) {
+function ReverseArray(arr) {
   result = []
   i = arr.len - 1
   while i >= 0 {
@@ -143,7 +143,7 @@ function reverse_array(arr) {
   return result
 }
 
-function test_array_reverse() {
+function TestArrayReverse() {
   <: "\nTest array reverse:\n"
 
   arr = [1, 2, 3, 4, 5]
@@ -155,7 +155,7 @@ function test_array_reverse() {
   <: "  PASS: array reverse\n"
 }
 
-function count_occurrences(arr, target) {
+function CountOccurrences(arr, target) {
   count = 0
   for x : arr {
     if x == target {
@@ -165,13 +165,13 @@ function count_occurrences(arr, target) {
   return count
 }
 
-function test_count_occurrences() {
+function TestCountOccurrences() {
   <: "\nTest count occurrences:\n"
 
   arr = [1, 2, 3, 2, 4, 2, 5, 2]
   <: %"  array: {arr}\n"
 
-  count = count_occurrences(arr, 2)
+  count = CountOccurrences(arr, 2)
   <: %"  count of 2 = {count}\n"
 
   assert(count == 4)
@@ -181,10 +181,10 @@ function test_count_occurrences() {
 }
 
 <: "=== Sorting Integration Tests ===\n"
-test_bubble_sort()
-test_find_max_min()
-test_array_stats()
-test_is_sorted()
-test_array_reverse()
-test_count_occurrences()
+TestBubbleSort()
+TestFindMaxMin()
+TestArrayStats()
+TestIsSorted()
+TestArrayReverse()
+TestCountOccurrences()
 <: "\n=== All Tests Completed ===\n"

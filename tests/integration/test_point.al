@@ -11,7 +11,7 @@ class Student {
         <: "Student: " + this.name + ", Age: " + this.age + ", Score: " + this.score
     }
 
-    function is_passed() {
+    function IsPassed() {
         if this.score >= 60 {
             return 1
         }
@@ -32,19 +32,19 @@ s3.display()
 
 # Check passing status
 <: "=== Pass/Fail ==="
-if s1.is_passed() == 1 {
+if s1.IsPassed() == 1 {
     <: "Alice: Passed"
 } else {
     <: "Alice: Failed"
 }
 
-if s2.is_passed() == 1 {
+if s2.IsPassed() == 1 {
     <: "Bob: Passed"
 } else {
     <: "Bob: Failed"
 }
 
-if s3.is_passed() == 1 {
+if s3.IsPassed() == 1 {
     <: "Charlie: Passed"
 } else {
     <: "Charlie: Failed"

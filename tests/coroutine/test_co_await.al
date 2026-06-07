@@ -3,7 +3,7 @@
 # In A-Lang, .result blocks until coroutine completes — same pattern.
 # No explicit 'await' keyword needed.
 
-function slow_task(n) {
+function SlowTask(n) {
     i = 0
     while i < n {
         i = i + 1
@@ -12,8 +12,8 @@ function slow_task(n) {
 }
 
 # Spawn two coroutines, then block on each result in order
-c1 = co slow_task(50)
-c2 = co slow_task(100)
+c1 = co SlowTask(50)
+c2 = co SlowTask(100)
 
 # .result on c1 blocks: scheduler runs c1 (and c2) until c1 finishes
 r1 = c1.result

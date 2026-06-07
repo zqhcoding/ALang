@@ -1,7 +1,7 @@
 #!al
 # Test symbol import with alias: import module.symbol as name
 
-function test_import_symbol_as_alias() {
+function TestImportSymbolAsAlias() {
   <: "Test import symbol with alias:\n"
 
   import module_test_a.PI as PI_VALUE
@@ -11,7 +11,7 @@ function test_import_symbol_as_alias() {
   <: "  PASS: symbol with alias\n"
 }
 
-function test_import_multiple_symbol_aliases() {
+function TestImportMultipleSymbolAliases() {
   <: "\nTest multiple symbols with aliases:\n"
 
   import module_test_a.PI as P
@@ -23,7 +23,7 @@ function test_import_multiple_symbol_aliases() {
   <: "  PASS: multiple symbol aliases\n"
 }
 
-function test_symbol_alias_avoid_conflict() {
+function TestSymbolAliasAvoidConflict() {
   <: "\nTest symbol alias to avoid conflict:\n"
 
   # If symbol name conflicts with local variable
@@ -37,7 +37,7 @@ function test_symbol_alias_avoid_conflict() {
   <: "  PASS: alias avoid conflict\n"
 }
 
-function test_symbol_alias_short() {
+function TestSymbolAliasShort() {
   <: "\nTest short symbol alias:\n"
 
   import module_test_a.add as a
@@ -49,7 +49,7 @@ function test_symbol_alias_short() {
   <: "  PASS: short symbol alias\n"
 }
 
-function test_symbol_alias_in_expression() {
+function TestSymbolAliasInExpression() {
   <: "\nTest symbol alias in expression:\n"
 
   import module_test_a.PI as pi
@@ -61,7 +61,7 @@ function test_symbol_alias_in_expression() {
   <: "  PASS: symbol alias in expression\n"
 }
 
-function test_symbol_alias_in_function() {
+function TestSymbolAliasInFunction() {
   <: "\nTest symbol alias in function:\n"
 
   import module_test_a.add as plus
@@ -75,27 +75,27 @@ function test_symbol_alias_in_function() {
   <: "  PASS: symbol alias in function\n"
 }
 
-function test_mixed_import_styles() {
+function TestMixedImportStyles() {
   <: "\nTest mixed import styles:\n"
 
   # Full module import
   import module_test_a as mod
 
   # Symbol import with alias
-  import module_test_a.PI as pi_val
+  import module_test_a.PI as piVal
 
   <: %"  mod.PI = {mod.PI}\n"
-  <: %"  pi_val = {pi_val}\n"
+  <: %"  pi_val = {piVal}\n"
 
   <: "  PASS: mixed import styles\n"
 }
 
 <: "=== Import Symbol Alias Tests ===\n"
-test_import_symbol_as_alias()
-test_import_multiple_symbol_aliases()
-test_symbol_alias_avoid_conflict()
-test_symbol_alias_short()
-test_symbol_alias_in_expression()
-test_symbol_alias_in_function()
-test_mixed_import_styles()
+TestImportSymbolAsAlias()
+TestImportMultipleSymbolAliases()
+TestSymbolAliasAvoidConflict()
+TestSymbolAliasShort()
+TestSymbolAliasInExpression()
+TestSymbolAliasInFunction()
+TestMixedImportStyles()
 <: "\n=== All Tests Completed ===\n"

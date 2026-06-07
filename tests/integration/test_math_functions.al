@@ -8,7 +8,7 @@ function abs(x) {
   return x
 }
 
-function test_abs() {
+function TestAbs() {
   <: "Test abs function:\n"
 
   <: %"  abs(5) = {abs(5)}\n"
@@ -30,7 +30,7 @@ function sign(x) {
   return 0
 }
 
-function test_sign() {
+function TestSign() {
   <: "\nTest sign function:\n"
 
   <: %"  sign(10) = {sign(10)}\n"
@@ -52,7 +52,7 @@ function gcd(a, b) {
   return a
 }
 
-function test_gcd() {
+function TestGcd() {
   <: "\nTest gcd function:\n"
 
   <: %"  gcd(12, 8) = {gcd(12, 8)}\n"
@@ -69,7 +69,7 @@ function lcm(a, b) {
   return abs(a * b) / gcd(a, b)
 }
 
-function test_lcm() {
+function TestLcm() {
   <: "\nTest lcm function:\n"
 
   <: %"  lcm(4, 6) = {lcm(4, 6)}\n"
@@ -81,7 +81,7 @@ function test_lcm() {
   }
 }
 
-function is_prime(n) {
+function IsPrime(n) {
   if n < 2 {
     return false
   }
@@ -102,16 +102,16 @@ function is_prime(n) {
   return true
 }
 
-function test_is_prime() {
+function TestIsPrime() {
   <: "\nTest is_prime function:\n"
 
-  <: %"  is_prime(2) = {is_prime(2)}\n"
-  <: %"  is_prime(17) = {is_prime(17)}\n"
-  <: %"  is_prime(18) = {is_prime(18)}\n"
-  <: %"  is_prime(97) = {is_prime(97)}\n"
+  <: %"  is_prime(2) = {IsPrime(2)}\n"
+  <: %"  is_prime(17) = {IsPrime(17)}\n"
+  <: %"  is_prime(18) = {IsPrime(18)}\n"
+  <: %"  is_prime(97) = {IsPrime(97)}\n"
 
-  assert(is_prime(17) && not is_prime(18))
-  if is_prime(17) && not is_prime(18) {
+  assert(IsPrime(17) && not IsPrime(18))
+  if IsPrime(17) && not IsPrime(18) {
     <: "  PASS: is_prime function\n"
   }
 }
@@ -129,7 +129,7 @@ function factorial(n) {
   return result
 }
 
-function test_factorial() {
+function TestFactorial() {
   <: "\nTest factorial function:\n"
 
   <: %"  factorial(0) = {factorial(0)}\n"
@@ -153,7 +153,7 @@ function power(base, exp) {
   return result
 }
 
-function test_power() {
+function TestPower() {
   <: "\nTest power function:\n"
 
   <: %"  power(2, 3) = {power(2, 3)}\n"
@@ -181,7 +181,7 @@ function fibonacci(n) {
   return b
 }
 
-function test_fibonacci() {
+function TestFibonacci() {
   <: "\nTest fibonacci function:\n"
 
   <: %"  fib(0) = {fibonacci(0)}\n"
@@ -195,12 +195,12 @@ function test_fibonacci() {
 }
 
 <: "=== Math Functions Integration Tests ===\n"
-test_abs()
-test_sign()
-test_gcd()
-test_lcm()
-test_is_prime()
-test_factorial()
-test_power()
-test_fibonacci()
+TestAbs()
+TestSign()
+TestGcd()
+TestLcm()
+TestIsPrime()
+TestFactorial()
+TestPower()
+TestFibonacci()
 <: "\n=== All Tests Completed ===\n"

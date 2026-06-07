@@ -1,24 +1,24 @@
 #!al
 # Test: string method errors
 
-function test_find_non_string() {
+function TestFindNonString() {
   s = "hello"
   s.find(42)
 }
-function test_unknown_method() {
+function TestUnknownMethod() {
   s = "hello"
-  s.unknown_method()
+  s.UnknownMethod()
 }
-function test_replace_wrong_args() {
+function TestReplaceWrongArgs() {
   s = "hello"
   s.replace("l")
 }
-function test_repeat_non_int() {
+function TestRepeatNonInt() {
   s = "hello"
   s.repeat("x")
 }
-function test_slice_step_zero() {
+function TestSliceStepZero() {
   s = "hello"
   s.slice(0, 5, 0)
 }
-test_find_non_string()
+TestFindNonString()

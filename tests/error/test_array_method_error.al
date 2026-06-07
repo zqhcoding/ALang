@@ -1,28 +1,28 @@
 #!al
 # Test: array method errors (standalone cases, one error per run)
 
-function test_pop_empty() {
+function TestPopEmpty() {
   arr = []
   arr.pop()
 }
-function test_map_non_func() {
+function TestMapNonFunc() {
   arr = [1, 2, 3]
   arr.map(42)
 }
-function test_first_empty() {
+function TestFirstEmpty() {
   arr = []
   arr.first()
 }
-function test_last_empty() {
+function TestLastEmpty() {
   arr = []
   arr.last()
 }
-function test_min_empty() {
+function TestMinEmpty() {
   arr = []
   arr.min()
 }
-function test_max_empty() {
+function TestMaxEmpty() {
   arr = []
   arr.max()
 }
-test_pop_empty()
+TestPopEmpty()

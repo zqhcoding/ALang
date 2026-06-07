@@ -1,8 +1,8 @@
 #!al
 # Test function missing return value error
 
-function missing_return() : int {
+function MissingReturn() : int {
   <: "No return statement"
 }
 
-missing_return()
+MissingReturn()

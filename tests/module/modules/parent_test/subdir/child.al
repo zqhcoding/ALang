@@ -6,10 +6,10 @@ import ../math
 
 name = "child_module"
 
-function get_parent_pi() {
+function GetParentPi() {
   return math.PI
 }
 
-function call_parent_add(a, b) {
+function CallParentAdd(a, b) {
   return math.add(a, b)
 }

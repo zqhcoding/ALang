@@ -1,7 +1,7 @@
 #!al
 # Test throw statement
 
-function test_throw_string() {
+function TestThrowString() {
   <: "Test throw string:\n"
 
   try {
@@ -13,7 +13,7 @@ function test_throw_string() {
   }
 }
 
-function test_throw_int() {
+function TestThrowInt() {
   <: "Test throw integer:\n"
 
   try {
@@ -25,7 +25,7 @@ function test_throw_int() {
   }
 }
 
-function test_throw_expression() {
+function TestThrowExpression() {
   <: "Test throw expression:\n"
 
   try {
@@ -37,10 +37,10 @@ function test_throw_expression() {
   }
 }
 
-function test_throw_in_loop() {
+function TestThrowInLoop() {
   <: "Test throw in loop:\n"
 
-  function find_item(arr, target) {
+  function FindItem(arr, target) {
     for x : arr {
       if x == target {
         return x
@@ -51,7 +51,7 @@ function test_throw_in_loop() {
 
   result = void
   try {
-    result = find_item([1, 2, 3], 5)
+    result = FindItem([1, 2, 3], 5)
   } catch e {
     <: "  caught: "
     <: e
@@ -59,7 +59,7 @@ function test_throw_in_loop() {
   }
 }
 
-function test_throw_in_function() {
+function TestThrowInFunction() {
   <: "Test throw in nested function:\n"
 
   function inner() {
@@ -81,7 +81,7 @@ function test_throw_in_function() {
     <: "\n"
 }
 
-function test_throw_bool() {
+function TestThrowBool() {
   <: "Test throw boolean:\n"
 
   try {
@@ -94,10 +94,10 @@ function test_throw_bool() {
 }
 
 <: "=== Throw Tests ===\n"
-test_throw_string()
-test_throw_int()
-test_throw_expression()
-test_throw_in_loop()
-test_throw_in_function()
-test_throw_bool()
+TestThrowString()
+TestThrowInt()
+TestThrowExpression()
+TestThrowInLoop()
+TestThrowInFunction()
+TestThrowBool()
 <: "\n=== All Throw Tests Completed ===\n"

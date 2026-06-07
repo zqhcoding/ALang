@@ -1,123 +1,123 @@
 #!al
 # Test arithmetic operators: +, -, *, /, %
 
-function test_addition() {
+function TestAddition() {
   <: "Test addition (+):\n"
 
   # Integer addition
-  int_add = 10 + 20
-  <: %"  10 + 20 = {int_add}\n"
+  intAdd = 10 + 20
+  <: %"  10 + 20 = {intAdd}\n"
 
   # Float addition
-  float_add = 3.14 + 2.86
-  <: %"  3.14 + 2.86 = {float_add}\n"
+  floatAdd = 3.14 + 2.86
+  <: %"  3.14 + 2.86 = {floatAdd}\n"
 
   # Mixed addition
-  mixed_add = 10 + 3.5
-  <: %"  10 + 3.5 = {mixed_add}\n"
+  mixedAdd = 10 + 3.5
+  <: %"  10 + 3.5 = {mixedAdd}\n"
 
   # Negative addition
-  neg_add = -5 + 10
-  <: %"  -5 + 10 = {neg_add}\n"
+  negAdd = -5 + 10
+  <: %"  -5 + 10 = {negAdd}\n"
 
   # Chain addition
-  chain_add = 1 + 2 + 3 + 4
-  <: %"  1 + 2 + 3 + 4 = {chain_add}\n"
+  chainAdd = 1 + 2 + 3 + 4
+  <: %"  1 + 2 + 3 + 4 = {chainAdd}\n"
 
-  assert(int_add == 30)
-  if int_add == 30 {
+  assert(intAdd == 30)
+  if intAdd == 30 {
     <: "  PASS: addition works\n"
   }
 }
 
-function test_subtraction() {
+function TestSubtraction() {
   <: "\nTest subtraction (-):\n"
 
   # Integer subtraction
-  int_sub = 20 - 10
-  <: %"  20 - 10 = {int_sub}\n"
+  intSub = 20 - 10
+  <: %"  20 - 10 = {intSub}\n"
 
   # Float subtraction
-  float_sub = 3.14 - 1.14
-  <: %"  3.14 - 1.14 = {float_sub}\n"
+  floatSub = 3.14 - 1.14
+  <: %"  3.14 - 1.14 = {floatSub}\n"
 
   # Mixed subtraction
-  mixed_sub = 10.5 - 5
-  <: %"  10.5 - 5 = {mixed_sub}\n"
+  mixedSub = 10.5 - 5
+  <: %"  10.5 - 5 = {mixedSub}\n"
 
   # Negative subtraction
-  neg_sub = 5 - 10
-  <: %"  5 - 10 = {neg_sub}\n"
+  negSub = 5 - 10
+  <: %"  5 - 10 = {negSub}\n"
 
   # Chain subtraction
-  chain_sub = 100 - 20 - 10 - 5
-  <: %"  100 - 20 - 10 - 5 = {chain_sub}\n"
+  chainSub = 100 - 20 - 10 - 5
+  <: %"  100 - 20 - 10 - 5 = {chainSub}\n"
 
-  assert(int_sub == 10)
-  if int_sub == 10 {
+  assert(intSub == 10)
+  if intSub == 10 {
     <: "  PASS: subtraction works\n"
   }
 }
 
-function test_multiplication() {
+function TestMultiplication() {
   <: "\nTest multiplication (*):\n"
 
   # Integer multiplication
-  int_mul = 10 * 5
-  <: %"  10 * 5 = {int_mul}\n"
+  intMul = 10 * 5
+  <: %"  10 * 5 = {intMul}\n"
 
   # Float multiplication
-  float_mul = 2.5 * 4.0
-  <: %"  2.5 * 4.0 = {float_mul}\n"
+  floatMul = 2.5 * 4.0
+  <: %"  2.5 * 4.0 = {floatMul}\n"
 
   # Mixed multiplication
-  mixed_mul = 10 * 2.5
-  <: %"  10 * 2.5 = {mixed_mul}\n"
+  mixedMul = 10 * 2.5
+  <: %"  10 * 2.5 = {mixedMul}\n"
 
   # By zero
-  zero_mul = 100 * 0
-  <: %"  100 * 0 = {zero_mul}\n"
+  zeroMul = 100 * 0
+  <: %"  100 * 0 = {zeroMul}\n"
 
   # Chain multiplication
-  chain_mul = 2 * 3 * 4
-  <: %"  2 * 3 * 4 = {chain_mul}\n"
+  chainMul = 2 * 3 * 4
+  <: %"  2 * 3 * 4 = {chainMul}\n"
 
-  assert(int_mul == 50)
-  if int_mul == 50 {
+  assert(intMul == 50)
+  if intMul == 50 {
     <: "  PASS: multiplication works\n"
   }
 }
 
-function test_division() {
+function TestDivision() {
   <: "\nTest division (/):\n"
 
   # Integer division
-  int_div = 20 / 5
-  <: %"  20 / 5 = {int_div}\n"
+  intDiv = 20 / 5
+  <: %"  20 / 5 = {intDiv}\n"
 
   # Float division
-  float_div = 3.14 / 1.57
-  <: %"  3.14 / 1.57 = {float_div}\n"
+  floatDiv = 3.14 / 1.57
+  <: %"  3.14 / 1.57 = {floatDiv}\n"
 
   # Mixed division
-  mixed_div = 10 / 2.5
-  <: %"  10 / 2.5 = {mixed_div}\n"
+  mixedDiv = 10 / 2.5
+  <: %"  10 / 2.5 = {mixedDiv}\n"
 
   # Division with remainder (float result)
-  rem_div = 10 / 3
-  <: %"  10 / 3 = {rem_div}\n"
+  remDiv = 10 / 3
+  <: %"  10 / 3 = {remDiv}\n"
 
   # Chain division
-  chain_div = 100 / 10 / 2
-  <: %"  100 / 10 / 2 = {chain_div}\n"
+  chainDiv = 100 / 10 / 2
+  <: %"  100 / 10 / 2 = {chainDiv}\n"
 
-  assert(int_div == 4)
-  if int_div == 4 {
+  assert(intDiv == 4)
+  if intDiv == 4 {
     <: "  PASS: division works\n"
   }
 }
 
-function test_modulo() {
+function TestModulo() {
   <: "\nTest modulo (%):\n"
 
   # Basic modulo
@@ -144,7 +144,7 @@ function test_modulo() {
   }
 }
 
-function test_mixed_operations() {
+function TestMixedOperations() {
   <: "\nTest mixed arithmetic operations:\n"
 
   # Mixed + and -
@@ -162,8 +162,8 @@ function test_mixed_operations() {
   # Operator precedence handles grouping automatically
   # Note: (expr) is a single-element array in A-Lang, not expression grouping
   # Use proper precedence instead: 10 + 5 * 2 is evaluated as 10 + (5 * 2)
-  prec_test = 10 + 5 * 2
-  <: %"  10 + 5 * 2 = {prec_test} (precedence: 10 + (5*2) = 20)\n"
+  precTest = 10 + 5 * 2
+  <: %"  10 + 5 * 2 = {precTest} (precedence: 10 + (5*2) = 20)\n"
 
   assert(mix1 == 12)
   if mix1 == 12 {
@@ -172,10 +172,10 @@ function test_mixed_operations() {
 }
 
 <: "=== Arithmetic Operator Tests ===\n"
-test_addition()
-test_subtraction()
-test_multiplication()
-test_division()
-test_modulo()
-test_mixed_operations()
+TestAddition()
+TestSubtraction()
+TestMultiplication()
+TestDivision()
+TestModulo()
+TestMixedOperations()
 <: "\n=== All Tests Completed ===\n"

@@ -1,7 +1,7 @@
 #!al
 # Test import with alias: import module as alias
 
-function test_import_as_alias() {
+function TestImportAsAlias() {
   <: "Test import as alias:\n"
 
   import module_test_a as mta
@@ -12,7 +12,7 @@ function test_import_as_alias() {
   <: "  PASS: import as alias\n"
 }
 
-function test_import_multiple_aliases() {
+function TestImportMultipleAliases() {
   <: "\nTest import multiple with aliases:\n"
 
   import module_test_a as a
@@ -24,7 +24,7 @@ function test_import_multiple_aliases() {
   <: "  PASS: multiple aliases\n"
 }
 
-function test_alias_avoid_conflict() {
+function TestAliasAvoidConflict() {
   <: "\nTest alias to avoid naming conflict:\n"
 
   # If both modules have same name symbol
@@ -37,7 +37,7 @@ function test_alias_avoid_conflict() {
   <: "  PASS: alias avoid conflict\n"
 }
 
-function test_alias_in_function() {
+function TestAliasInFunction() {
   <: "\nTest alias used in function:\n"
 
   import module_test_a as math
@@ -52,7 +52,7 @@ function test_alias_in_function() {
   <: "  PASS: alias in function\n"
 }
 
-function test_alias_chained() {
+function TestAliasChained() {
   <: "\nTest alias in chained access:\n"
 
   import module_test_a as m
@@ -66,7 +66,7 @@ function test_alias_chained() {
   <: "  PASS: alias chained\n"
 }
 
-function test_alias_vs_original() {
+function TestAliasVsOriginal() {
   <: "\nTest alias vs original name:\n"
 
   # Import with alias and without
@@ -82,7 +82,7 @@ function test_alias_vs_original() {
   }
 }
 
-function test_short_alias() {
+function TestShortAlias() {
   <: "\nTest short alias:\n"
 
   import module_test_a as x
@@ -93,11 +93,11 @@ function test_short_alias() {
 }
 
 <: "=== Import Alias Tests ===\n"
-test_import_as_alias()
-test_import_multiple_aliases()
-test_alias_avoid_conflict()
-test_alias_in_function()
-test_alias_chained()
-test_alias_vs_original()
-test_short_alias()
+TestImportAsAlias()
+TestImportMultipleAliases()
+TestAliasAvoidConflict()
+TestAliasInFunction()
+TestAliasChained()
+TestAliasVsOriginal()
+TestShortAlias()
 <: "\n=== All Tests Completed ===\n"

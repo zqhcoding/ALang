@@ -3,7 +3,7 @@
 # Allocates objects in inner functions, returns through chain
 # RC must keep objects alive through returns and free after final use
 
-function make_list(size) {
+function MakeList(size) {
   lst = []
   j = 0
   while j < size {
@@ -13,7 +13,7 @@ function make_list(size) {
   return lst
 }
 
-function process_list(lst) {
+function ProcessList(lst) {
   result = []
   j = 0
   while j < lst.len {
@@ -24,8 +24,8 @@ function process_list(lst) {
 }
 
 function chain(size) {
-  a = make_list(size)
-  b = process_list(a)
+  a = MakeList(size)
+  b = ProcessList(a)
   return b
 }
 

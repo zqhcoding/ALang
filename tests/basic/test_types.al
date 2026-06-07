@@ -1,108 +1,108 @@
 #!al
 # Test type inference for int, float, string, bool
 
-function test_int_type() {
+function TestIntType() {
   <: "Test int type:\n"
 
   # Integer literals
-  int_val = 42
-  <: %"  int_val = {int_val}\n"
+  intVal = 42
+  <: %"  int_val = {intVal}\n"
 
   # Integer from expression
-  int_expr = 10 + 20
-  <: %"  int_expr = {int_expr}\n"
+  intExpr = 10 + 20
+  <: %"  int_expr = {intExpr}\n"
 
   # Negative integer
-  neg_int = -15
-  <: %"  neg_int = {neg_int}\n"
+  negInt = -15
+  <: %"  neg_int = {negInt}\n"
 
   # Large integer
-  big_int = 1000000
-  <: %"  big_int = {big_int}\n"
+  bigInt = 1000000
+  <: %"  big_int = {bigInt}\n"
 
-  assert(int_val == 42)
-  if int_val == 42 {
+  assert(intVal == 42)
+  if intVal == 42 {
     <: "  PASS: int type works\n"
   }
 }
 
-function test_float_type() {
+function TestFloatType() {
   <: "\nTest float type:\n"
 
   # Float literals
-  float_val = 3.14159
-  <: %"  float_val = {float_val}\n"
+  floatVal = 3.14159
+  <: %"  float_val = {floatVal}\n"
 
   # Float from expression
-  float_expr = 1.5 + 2.5
-  <: %"  float_expr = {float_expr}\n"
+  floatExpr = 1.5 + 2.5
+  <: %"  float_expr = {floatExpr}\n"
 
   # Negative float
-  neg_float = -2.718
-  <: %"  neg_float = {neg_float}\n"
+  negFloat = -2.718
+  <: %"  neg_float = {negFloat}\n"
 
   # Small float
-  small_float = 0.001
-  <: %"  small_float = {small_float}\n"
+  smallFloat = 0.001
+  <: %"  small_float = {smallFloat}\n"
 
-  assert(float_val > 3.0)
-  if float_val > 3.0 {
+  assert(floatVal > 3.0)
+  if floatVal > 3.0 {
     <: "  PASS: float type works\n"
   }
 }
 
-function test_string_type() {
+function TestStringType() {
   <: "\nTest string type:\n"
 
   # String literals
-  str_val = "hello"
-  <: %"  str_val = {str_val}\n"
+  strVal = "hello"
+  <: %"  str_val = {strVal}\n"
 
   # Empty string
-  empty_str = ""
-  <: %"  empty_str = {empty_str}\n"
+  emptyStr = ""
+  <: %"  empty_str = {emptyStr}\n"
 
   # String from expression (concat)
-  str_expr = "hello" + " world"
-  <: %"  str_expr = {str_expr}\n"
+  strExpr = "hello" + " world"
+  <: %"  str_expr = {strExpr}\n"
 
   # String with spaces
-  spaced_str = "  spaces  "
-  <: %"  spaced_str = {spaced_str}\n"
+  spacedStr = "  spaces  "
+  <: %"  spaced_str = {spacedStr}\n"
 
-  assert(str_val == "hello")
-  if str_val == "hello" {
+  assert(strVal == "hello")
+  if strVal == "hello" {
     <: "  PASS: string type works\n"
   }
 }
 
-function test_bool_type() {
+function TestBoolType() {
   <: "\nTest bool type:\n"
 
   # Boolean literals
-  bool_true = true
-  <: %"  bool_true = {bool_true}\n"
+  boolTrue = true
+  <: %"  bool_true = {boolTrue}\n"
 
-  bool_false = false
-  <: %"  bool_false = {bool_false}\n"
+  boolFalse = false
+  <: %"  bool_false = {boolFalse}\n"
 
   # Boolean from expression
-  bool_expr1 = 5 > 3
-  <: %"  5 > 3 = {bool_expr1}\n"
+  boolExpr1 = 5 > 3
+  <: %"  5 > 3 = {boolExpr1}\n"
 
-  bool_expr2 = 5 < 3
-  <: %"  5 < 3 = {bool_expr2}\n"
+  boolExpr2 = 5 < 3
+  <: %"  5 < 3 = {boolExpr2}\n"
 
-  bool_expr3 = 5 == 5
-  <: %"  5 == 5 = {bool_expr3}\n"
+  boolExpr3 = 5 == 5
+  <: %"  5 == 5 = {boolExpr3}\n"
 
-  assert(bool_true)
-  if bool_true {
+  assert(boolTrue)
+  if boolTrue {
     <: "  PASS: bool type works\n"
   }
 }
 
-function test_mixed_type_operations() {
+function TestMixedTypeOperations() {
   <: "\nTest mixed type operations:\n"
 
   # int + float = float
@@ -114,8 +114,8 @@ function test_mixed_type_operations() {
   <: %"  2.5 + 5 = {mixed2}\n"
 
   # Comparison with mixed types
-  mixed_cmp = 10.0 == 10
-  <: %"  10.0 == 10 = {mixed_cmp}\n"
+  mixedCmp = 10.0 == 10
+  <: %"  10.0 == 10 = {mixedCmp}\n"
 
   assert(mixed1 == 13.5)
   if mixed1 == 13.5 {
@@ -124,9 +124,9 @@ function test_mixed_type_operations() {
 }
 
 <: "=== Type Tests ===\n"
-test_int_type()
-test_float_type()
-test_string_type()
-test_bool_type()
-test_mixed_type_operations()
+TestIntType()
+TestFloatType()
+TestStringType()
+TestBoolType()
+TestMixedTypeOperations()
 <: "\n=== All Tests Completed ===\n"

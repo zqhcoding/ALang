@@ -4,7 +4,7 @@
 import modules/services/api
 import modules/services/v2/endpoints
 
-function test_multi_level_path() {
+function TestMultiLevelPath() {
   <: "Test multi-level path import:\n"
 
   <: %"  api.BASE_URL = {api.BASE_URL}\n"
@@ -20,5 +20,5 @@ function test_multi_level_path() {
 }
 
 <: "=== Multi-Level Path Import Tests ===\n"
-test_multi_level_path()
+TestMultiLevelPath()
 <: "\n=== All Tests Completed ===\n"

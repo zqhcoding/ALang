@@ -1,7 +1,7 @@
 #!al
 # Test loop variable capture semantics
 
-function test_loop_var_after_loop() {
+function TestLoopVarAfterLoop() {
   <: "Test loop variable after loop completes:\n"
 
   for i : [0, 1, 2, 3, 4] {
@@ -16,7 +16,7 @@ function test_loop_var_after_loop() {
   }
 }
 
-function test_nested_loop_vars() {
+function TestNestedLoopVars() {
   <: "\nTest nested loop variables:\n"
 
   for i : [0, 1, 2] {
@@ -33,25 +33,25 @@ function test_nested_loop_vars() {
   }
 }
 
-function test_closure_in_loop() {
+function TestClosureInLoop() {
   <: "\nTest closure inside loop:\n"
 
   for i : [0, 1, 2] {
-    function get_val() {
+    function GetVal() {
       return i
     }
-    val = get_val()
+    val = GetVal()
     <: %"  loop iteration {i}: get_val() = {val}\n"
   }
 
   <: %"  after loop: i = {i}\n"
 
   # Define closure after loop that captures final i
-  function get_final_i() {
+  function GetFinalI() {
     return i
   }
 
-  result = get_final_i()
+  result = GetFinalI()
   <: %"  closure defined after loop returns: {result}\n"
 
   assert(result == 2)
@@ -61,7 +61,7 @@ function test_closure_in_loop() {
 }
 
 <: "=== Loop Variable Capture Tests ===\n"
-test_loop_var_after_loop()
-test_nested_loop_vars()
-test_closure_in_loop()
+TestLoopVarAfterLoop()
+TestNestedLoopVars()
+TestClosureInLoop()
 <: "\n=== All Tests Completed ===\n"

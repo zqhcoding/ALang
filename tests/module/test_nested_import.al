@@ -1,7 +1,7 @@
 #!al
 # Test nested import: A imports B, C imports A
 
-function test_nested_import_chain() {
+function TestNestedImportChain() {
   <: "Test nested import chain:\n"
 
   # module_test_b imports module_test_a
@@ -12,18 +12,18 @@ function test_nested_import_chain() {
   <: "  PASS: nested import chain\n"
 }
 
-function test_import_module_that_imports() {
+function TestImportModuleThatImports() {
   <: "\nTest import module with internal import:\n"
 
   import module_test_b
 
   # module_test_b should have access to module_test_a's exports
-  <: %"  module_test_b.add_via_a(1, 2) = {module_test_b.add_via_a(1, 2)}\n"
+  <: %"  module_test_b.add_via_a(1, 2) = {module_test_b.AddViaA(1, 2)}\n"
 
   <: "  PASS: module with internal import\n"
 }
 
-function test_two_level_import() {
+function TestTwoLevelImport() {
   <: "\nTest two-level import:\n"
 
   import module_test_a
@@ -36,7 +36,7 @@ function test_two_level_import() {
   <: "  PASS: two-level import\n"
 }
 
-function test_import_with_dependencies() {
+function TestImportWithDependencies() {
   <: "\nTest import with dependencies:\n"
 
   import module_test_b
@@ -48,7 +48,7 @@ function test_import_with_dependencies() {
   <: "  PASS: import with dependencies\n"
 }
 
-function test_import_both_levels() {
+function TestImportBothLevels() {
   <: "\nTest import at both levels:\n"
 
   import module_test_a
@@ -61,7 +61,7 @@ function test_import_both_levels() {
   <: "  PASS: both level import\n"
 }
 
-function test_import_order() {
+function TestImportOrder() {
   <: "\nTest import order independence:\n"
 
   # Import in reverse order
@@ -75,10 +75,10 @@ function test_import_order() {
 }
 
 <: "=== Nested Import Tests ===\n"
-test_nested_import_chain()
-test_import_module_that_imports()
-test_two_level_import()
-test_import_with_dependencies()
-test_import_both_levels()
-test_import_order()
+TestNestedImportChain()
+TestImportModuleThatImports()
+TestTwoLevelImport()
+TestImportWithDependencies()
+TestImportBothLevels()
+TestImportOrder()
 <: "\n=== All Tests Completed ===\n"

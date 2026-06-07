@@ -3,7 +3,7 @@
 # obj.ref = obj — a trivial cycle
 # GC must collect these objects
 
-function cycle_self(count) {
+function CycleSelf(count) {
   class Node {
     val = 0
     ref = void
@@ -18,5 +18,5 @@ function cycle_self(count) {
   }
 }
 
-cycle_self(50000)
+CycleSelf(50000)
 <: "done\n"

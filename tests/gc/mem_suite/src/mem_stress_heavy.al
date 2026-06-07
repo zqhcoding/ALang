@@ -8,7 +8,7 @@ class Node {
   prev = void
 }
 
-function build_chain(n) {
+function BuildChain(n) {
   head = Node()
   head.val = 0
   prev = head
@@ -24,7 +24,7 @@ function build_chain(n) {
   return head  # Return head so caller can traverse
 }
 
-function make_dataset(size) {
+function MakeDataset(size) {
   data = []
   j = 0
   while j < size {
@@ -37,10 +37,10 @@ function make_dataset(size) {
 i = 0
 while i < 500 {
   # Mix 1: chain of objects (RC-released when chain goes out of scope)
-  head = build_chain(200)
+  head = BuildChain(200)
 
   # Mix 2: datasets
-  ds = make_dataset(100)
+  ds = MakeDataset(100)
 
   # Mix 3: dicts with nested lists
   d = {"chain": head, "data": ds, "meta": {"iter": i, "type": "stress"}}

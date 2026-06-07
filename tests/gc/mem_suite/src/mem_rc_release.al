@@ -2,7 +2,7 @@
 # RC: function scope release
 # Allocates objects inside a function, verifies RC frees them on return
 
-function rc_release() {
+function RcRelease() {
   i = 0
   while i < 500 {
     # Allocate a mix of object types — each iteration creates then discards
@@ -18,7 +18,7 @@ function rc_release() {
 
 outer = 0
 while outer < 200 {
-  rc_release()
+  RcRelease()
   outer = outer + 1
 }
 <: "done\n"

@@ -1,7 +1,7 @@
 #!al
 # Test class attributes: read, set, dynamic
 
-function test_attribute_read() {
+function TestAttributeRead() {
   <: "Test attribute read:\n"
 
   class Data {
@@ -19,7 +19,7 @@ function test_attribute_read() {
   <: "  PASS: attribute read\n"
 }
 
-function test_attribute_write() {
+function TestAttributeWrite() {
   <: "\nTest attribute write:\n"
 
   class Config {
@@ -40,7 +40,7 @@ function test_attribute_write() {
   }
 }
 
-function test_attribute_from_expression() {
+function TestAttributeFromExpression() {
   <: "\nTest attribute from expression:\n"
 
   class Calc {
@@ -60,7 +60,7 @@ function test_attribute_from_expression() {
   }
 }
 
-function test_nested_attribute() {
+function TestNestedAttribute() {
   <: "\nTest nested attribute access:\n"
 
   class Inner {
@@ -83,7 +83,7 @@ function test_nested_attribute() {
   }
 }
 
-function test_attribute_in_expression() {
+function TestAttributeInExpression() {
   <: "\nTest attribute in expression:\n"
 
   class Point {
@@ -104,7 +104,7 @@ function test_attribute_in_expression() {
   }
 }
 
-function test_attribute_in_condition() {
+function TestAttributeInCondition() {
   <: "\nTest attribute in condition:\n"
 
   class Threshold {
@@ -124,7 +124,7 @@ function test_attribute_in_condition() {
   <: "  PASS: attribute in condition\n"
 }
 
-function test_attribute_iteration() {
+function TestAttributeIteration() {
   <: "\nTest attribute iteration:\n"
 
   class Items {
@@ -145,7 +145,7 @@ function test_attribute_iteration() {
   }
 }
 
-function test_dynamic_attribute() {
+function TestDynamicAttribute() {
   <: "\nTest dynamic attribute addition:\n"
 
   class Dynamic {
@@ -163,7 +163,7 @@ function test_dynamic_attribute() {
   <: "  PASS: dynamic attribute\n"
 }
 
-function test_attribute_chain() {
+function TestAttributeChain() {
   <: "\nTest attribute chain:\n"
 
   class A {
@@ -188,13 +188,13 @@ function test_attribute_chain() {
 }
 
 <: "=== Class Attribute Tests ===\n"
-test_attribute_read()
-test_attribute_write()
-test_attribute_from_expression()
-test_nested_attribute()
-test_attribute_in_expression()
-test_attribute_in_condition()
-test_attribute_iteration()
-test_dynamic_attribute()
-test_attribute_chain()
+TestAttributeRead()
+TestAttributeWrite()
+TestAttributeFromExpression()
+TestNestedAttribute()
+TestAttributeInExpression()
+TestAttributeInCondition()
+TestAttributeIteration()
+TestDynamicAttribute()
+TestAttributeChain()
 <: "\n=== All Tests Completed ===\n"

@@ -1,6 +1,6 @@
 # Test: Set heterogeneous member types and type preservation
 # Covers: float, bool, mixed-type members, pop() type preservation,
-#         to_list() type preservation, contains reverse mismatch,
+#         toList() type preservation, contains reverse mismatch,
 #         map/filter with float/mixed-type, union/intersection/difference mixed-type,
 #         class object members
 
@@ -57,9 +57,9 @@ p4 = s8.pop()
 assert(s8.len == 1)
 assert(p4 == true || p4 == false)
 
-# ===== to_list() preserves original types =====
+# ===== toList() preserves original types =====
 s9 = {1, 2, 3}
-l1 = s9.to_list()
+l1 = s9.toList()
 assert(l1.len == 3)
 # Verify int members come back as ints by checking arithmetic
 for elem : l1 {
@@ -67,21 +67,21 @@ for elem : l1 {
 }
 
 s10 = {"a", "b"}
-l2 = s10.to_list()
+l2 = s10.toList()
 assert(l2.len == 2)
 for elem : l2 {
   assert(elem.len == 1)  # string length
 }
 
 s11 = {1.5, 2.5}
-l3 = s11.to_list()
+l3 = s11.toList()
 assert(l3.len == 2)
 for elem : l3 {
   assert(elem > 0.0)  # float comparison
 }
 
 s12 = {true, false}
-l4 = s12.to_list()
+l4 = s12.toList()
 assert(l4.len == 2)
 
 # ===== contains reverse mismatch: string set checked with int =====
@@ -211,7 +211,7 @@ s35 = {1, "a", true}
 j = s35.join(",")
 assert(j.len > 0)
 
-# ===== to_string with mixed-type members =====
+# ===== toString with mixed-type members =====
 s36 = {1, "hello"}
-s = s36.to_string()
+s = s36.toString()
 assert(s.len > 0)

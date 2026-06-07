@@ -164,7 +164,7 @@ d18 = {"a": 1, 2: "two"}
 j = d18.join(",")
 assert(j.len > 0)
 
-# ===== to_string with mixed-type keys =====
+# ===== toString with mixed-type keys =====
 d19 = {1: "one", "a": 2}
-s = d19.to_string()
+s = d19.toString()
 assert(s.len > 0)

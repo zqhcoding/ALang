@@ -1,21 +1,21 @@
 #!al
 # Test array creation syntax []
 
-function test_basic_array() {
+function TestBasicArray() {
   <: "Test basic array creation:\n"
 
   # Integer array
-  int_arr = [1, 2, 3, 4, 5]
-  <: %"  int_arr = {int_arr}\n"
-  <: %"  int_arr.len = {int_arr.len}\n"
+  intArr = [1, 2, 3, 4, 5]
+  <: %"  intArr = {intArr}\n"
+  <: %"  intArr.len = {intArr.len}\n"
 
-  assert(int_arr.len == 5)
-  if int_arr.len == 5 {
+  assert(intArr.len == 5)
+  if intArr.len == 5 {
     <: "  PASS: basic integer array\n"
   }
 }
 
-function test_single_element() {
+function TestSingleElement() {
   <: "\nTest single element array:\n"
 
   # Single element list (use [] syntax)
@@ -29,7 +29,7 @@ function test_single_element() {
   }
 }
 
-function test_large_array() {
+function TestLargeArray() {
   <: "\nTest large array:\n"
 
   # 20 elements
@@ -49,7 +49,7 @@ function test_large_array() {
   }
 }
 
-function test_variable_elements() {
+function TestVariableElements() {
   <: "\nTest array with variable elements:\n"
 
   a = 10
@@ -57,50 +57,50 @@ function test_variable_elements() {
   c = 30
 
   # Variables as elements
-  var_arr = [a, b, c, a + b]
-  <: %"  var_arr = {var_arr}\n"
-  <: %"  var_arr[3] = {var_arr[3]}\n"
+  varArr = [a, b, c, a + b]
+  <: %"  varArr = {varArr}\n"
+  <: %"  varArr[3] = {varArr[3]}\n"
 
-  assert(var_arr[3] == 30)
-  if var_arr[3] == 30 {
+  assert(varArr[3] == 30)
+  if varArr[3] == 30 {
     <: "  PASS: variable elements\n"
   }
 }
 
-function test_expression_elements() {
+function TestExpressionElements() {
   <: "\nTest array with expression elements:\n"
 
   # Expressions as elements
-  expr_arr = [1 + 1, 2 * 2, 10 - 5, 100 / 10]
-  <: %"  expr_arr = {expr_arr}\n"
+  exprArr = [1 + 1, 2 * 2, 10 - 5, 100 / 10]
+  <: %"  exprArr = {exprArr}\n"
 
-  <: %"  expr_arr[0] = {expr_arr[0]}\n"
-  <: %"  expr_arr[1] = {expr_arr[1]}\n"
+  <: %"  exprArr[0] = {exprArr[0]}\n"
+  <: %"  exprArr[1] = {exprArr[1]}\n"
 
-  assert(expr_arr[0] == 2 && expr_arr[1] == 4)
-  if expr_arr[0] == 2 && expr_arr[1] == 4 {
+  assert(exprArr[0] == 2 && exprArr[1] == 4)
+  if exprArr[0] == 2 && exprArr[1] == 4 {
     <: "  PASS: expression elements\n"
   }
 }
 
-function test_array_from_function() {
+function TestArrayFromFunction() {
   <: "\nTest array returned from function:\n"
 
-  function make_array(n) {
+  function MakeArray(n) {
     arr = [n, n * 2, n * 3]
     return arr
   }
 
-  result_arr = make_array(5)
-  <: %"  make_array(5) = {result_arr}\n"
+  resultArr = MakeArray(5)
+  <: %"  MakeArray(5) = {resultArr}\n"
 
-  assert(result_arr[2] == 15)
-  if result_arr[2] == 15 {
+  assert(resultArr[2] == 15)
+  if resultArr[2] == 15 {
     <: "  PASS: array from function\n"
   }
 }
 
-function test_array_in_expression() {
+function TestArrayInExpression() {
   <: "\nTest array in expressions:\n"
 
   arr1 = [1, 2, 3]
@@ -116,7 +116,7 @@ function test_array_in_expression() {
   }
 }
 
-function test_array_comparison() {
+function TestArrayComparison() {
   <: "\nTest array element comparison:\n"
 
   arr = [5, 10, 15]
@@ -128,12 +128,12 @@ function test_array_comparison() {
 }
 
 <: "=== Array Creation Tests ===\n"
-test_basic_array()
-test_single_element()
-test_large_array()
-test_variable_elements()
-test_expression_elements()
-test_array_from_function()
-test_array_in_expression()
-test_array_comparison()
+TestBasicArray()
+TestSingleElement()
+TestLargeArray()
+TestVariableElements()
+TestExpressionElements()
+TestArrayFromFunction()
+TestArrayInExpression()
+TestArrayComparison()
 <: "\n=== All Tests Completed ===\n"

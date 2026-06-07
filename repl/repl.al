@@ -6,4 +6,4 @@
 # Import core module and run the REPL
 import repl_core/core
 
-core.repl_loop()
+core.ReplLoop()

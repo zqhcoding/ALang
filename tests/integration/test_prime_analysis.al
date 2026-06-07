@@ -3,7 +3,7 @@
 # Demonstrates: functions, recursion, loops, conditions, mathematical operations
 
 # Check if a number is prime
-function is_prime(n) {
+function IsPrime(n) {
   if n <= 1 {
     return 0
   }
@@ -24,11 +24,11 @@ function is_prime(n) {
 }
 
 # Count primes up to n
-function count_primes(limit) {
+function CountPrimes(limit) {
   count = 0
   i = 2
   while i <= limit {
-    if is_prime(i) == 1 {
+    if IsPrime(i) == 1 {
       count = count + 1
     }
     i = i + 1
@@ -37,11 +37,11 @@ function count_primes(limit) {
 }
 
 # Find nth prime number
-function nth_prime(n) {
+function NthPrime(n) {
   count = 0
   candidate = 2
   while count < n {
-    if is_prime(candidate) == 1 {
+    if IsPrime(candidate) == 1 {
       count = count + 1
       if count == n {
         return candidate
@@ -53,12 +53,12 @@ function nth_prime(n) {
 }
 
 # Sum of first n primes
-function sum_primes(n) {
+function SumPrimes(n) {
   total = 0
   count = 0
   candidate = 2
   while count < n {
-    if is_prime(candidate) == 1 {
+    if IsPrime(candidate) == 1 {
       total = total + candidate
       count = count + 1
     }
@@ -73,11 +73,11 @@ print("")
 
 # Test prime check
 print("Prime check test:")
-result1 = is_prime(17)
+result1 = IsPrime(17)
 print("is_prime(17):")
 print(result1)
 
-result2 = is_prime(18)
+result2 = IsPrime(18)
 print("is_prime(18):")
 print(result2)
 
@@ -86,15 +86,15 @@ print("=== Prime Statistics ===")
 
 # Count primes in ranges
 print("Primes up to 10:")
-c1 = count_primes(10)
+c1 = CountPrimes(10)
 print(c1)
 
 print("Primes up to 50:")
-c2 = count_primes(50)
+c2 = CountPrimes(50)
 print(c2)
 
 print("Primes up to 100:")
-c3 = count_primes(100)
+c3 = CountPrimes(100)
 print(c3)
 
 print("")
@@ -102,15 +102,15 @@ print("=== Finding Prime Numbers ===")
 
 # Find specific primes
 print("1st prime:")
-p1 = nth_prime(1)
+p1 = NthPrime(1)
 print(p1)
 
 print("5th prime:")
-p2 = nth_prime(5)
+p2 = NthPrime(5)
 print(p2)
 
 print("10th prime:")
-p3 = nth_prime(10)
+p3 = NthPrime(10)
 print(p3)
 
 print("")
@@ -118,11 +118,11 @@ print("=== Prime Summations ===")
 
 # Sum primes
 print("Sum of first 5 primes:")
-s1 = sum_primes(5)
+s1 = SumPrimes(5)
 print(s1)
 
 print("Sum of first 10 primes:")
-s2 = sum_primes(10)
+s2 = SumPrimes(10)
 print(s2)
 
 print("")

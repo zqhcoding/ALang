@@ -1,7 +1,7 @@
 #!al
 # Test function parameters, default values, and type inference
 
-function test_no_params() {
+function TestNoParams() {
   <: "Test no parameters:\n"
 
   function constant() {
@@ -11,11 +11,11 @@ function test_no_params() {
   val = constant()
   <: %"  constant() = {val}\n"
 
-  function say_hi() {
+  function SayHi() {
     <: "    hi!\n"
   }
 
-  say_hi()
+  SayHi()
 
   assert(val == 42)
   if val == 42 {
@@ -23,7 +23,7 @@ function test_no_params() {
   }
 }
 
-function test_various_param_counts() {
+function TestVariousParamCounts() {
   <: "\nTest various parameter counts:\n"
 
   function one(a) {
@@ -53,19 +53,19 @@ function test_various_param_counts() {
   }
 }
 
-function test_default_params() {
+function TestDefaultParams() {
   <: "\nTest default parameter values:\n"
 
   # Function with default value
-  function greet_name(name = "World") {
+  function GreetName(name = "World") {
     <: %"    Hello, {name}!\n"
   }
 
   # Call with explicit argument
-  greet_name("Alice")
+  GreetName("Alice")
 
   # Call without argument (uses default)
-  greet_name()
+  GreetName()
 
   <: "  PASS: default params\n"
 
@@ -85,62 +85,62 @@ function test_default_params() {
   <: %"  power(2, 5) = {power(2, 5)} (2^5)\n"
 }
 
-function test_mixed_params() {
+function TestMixedParams() {
   <: "\nTest mixed required and default params:\n"
 
-  function format_msg(prefix, msg = "default message", suffix = "!") {
+  function FormatMsg(prefix, msg = "default message", suffix = "!") {
     return prefix + msg + suffix
   }
 
-  m1 = format_msg(">>")
+  m1 = FormatMsg(">>")
   <: %"  format_msg(\">>\") = \"{m1}\"\n"
 
-  m2 = format_msg(">>", "custom")
+  m2 = FormatMsg(">>", "custom")
   <: %"  format_msg(\">>\", \"custom\") = \"{m2}\"\n"
 
-  m3 = format_msg(">>", "custom", "!!!")
+  m3 = FormatMsg(">>", "custom", "!!!")
   <: %"  format_msg(\">>\", \"custom\", \"!!!\") = \"{m3}\"\n"
 
   <: "  PASS: mixed params\n"
 }
 
-function test_param_type_inference() {
+function TestParamTypeInference() {
   <: "\nTest parameter type inference:\n"
 
   # Int parameter
-  function process_int(n) {
+  function ProcessInt(n) {
     return n * 10
   }
 
-  <: %"  process_int(5) = {process_int(5)}\n"
+  <: %"  process_int(5) = {ProcessInt(5)}\n"
 
   # Float parameter
-  function process_float(f) {
+  function ProcessFloat(f) {
     return f + 0.5
   }
 
-  <: %"  process_float(2.5) = {process_float(2.5)}\n"
+  <: %"  process_float(2.5) = {ProcessFloat(2.5)}\n"
 
   # String parameter
-  function process_str(s) {
+  function ProcessStr(s) {
     return s + "!"
   }
 
-  <: %"  process_str(\"hi\") = \"{process_str(\"hi\")}\"\n"
+  <: %"  process_str(\"hi\") = \"{ProcessStr(\"hi\")}\"\n"
 
   <: "  PASS: param type inference\n"
 }
 
-function test_param_modification() {
+function TestParamModification() {
   <: "\nTest parameter modification inside function:\n"
 
-  function modify_param(x) {
+  function ModifyParam(x) {
     x = x + 10  # Local modification
     return x
   }
 
   original = 5
-  result = modify_param(original)
+  result = ModifyParam(original)
 
   <: %"  original={original}, result={result}\n"
 
@@ -151,10 +151,10 @@ function test_param_modification() {
   }
 }
 
-function test_array_as_param() {
+function TestArrayAsParam() {
   <: "\nTest array as parameter:\n"
 
-  function sum_array(arr) {
+  function SumArray(arr) {
     total = 0
     for x : arr {
       total = total + x
@@ -163,7 +163,7 @@ function test_array_as_param() {
   }
 
   nums = [1, 2, 3, 4, 5]
-  s = sum_array(nums)
+  s = SumArray(nums)
   <: %"  sum_array((1,2,3,4,5)) = {s}\n"
 
   assert(s == 15)
@@ -172,28 +172,28 @@ function test_array_as_param() {
   }
 }
 
-function test_function_as_param() {
+function TestFunctionAsParam() {
   <: "\nTest passing function reference:\n"
 
   # Note: This may not work depending on implementation
-  function apply_operation(val) {
+  function ApplyOperation(val) {
     return val * 2
   }
 
   # Direct call
-  r = apply_operation(10)
+  r = ApplyOperation(10)
   <: %"  apply_operation(10) = {r}\n"
 
   <: "  PASS: function reference\n"
 }
 
 <: "=== Function Parameter Tests ===\n"
-test_no_params()
-test_various_param_counts()
-test_default_params()
-test_mixed_params()
-test_param_type_inference()
-test_param_modification()
-test_array_as_param()
-test_function_as_param()
+TestNoParams()
+TestVariousParamCounts()
+TestDefaultParams()
+TestMixedParams()
+TestParamTypeInference()
+TestParamModification()
+TestArrayAsParam()
+TestFunctionAsParam()
 <: "\n=== All Tests Completed ===\n"

@@ -10,12 +10,12 @@ function main() {
     <: "\n"
     messages = []
     messages.append({"role": "system", "content": react.SYSTEM_PROMPT})
-    empty_count = 0
+    emptyCount = 0
 
     while true {
         try {
             <: "user> "
-            user = readline()
+            user = readLine()
         } catch e {
             <: "\n"
             return
@@ -28,14 +28,14 @@ function main() {
 
         user = user.trim()
         if user.len == 0 {
-            empty_count = empty_count + 1
+            emptyCount = emptyCount + 1
             # After 1 consecutive empty read, assume EOF and exit
-            if empty_count > 1 {
+            if emptyCount > 1 {
                 return
             }
             continue
         }
-        empty_count = 0
+        emptyCount = 0
 
         if user == "quit" || user == "exit" { return }
 
@@ -49,19 +49,19 @@ function main() {
         if user == "/history" {
             i = 0
             for msg : messages {
-                role_str = msg["role"]
-                content_str = msg["content"].replace("\n", "\\n")
-                if content_str.len > 1000 {
-                    content_str = content_str.slice(0, 1000) + "..."
+                roleStr = msg["role"]
+                contentStr = msg["content"].replace("\n", "\\n")
+                if contentStr.len > 1000 {
+                    contentStr = contentStr.slice(0, 1000) + "..."
                 }
-                <: %"[{i}] {role_str}: {content_str}\n"
+                <: %"[{i}] {roleStr}: {contentStr}\n"
                 i += 1
             }
             continue
         }
 
         messages.append({"role": "user", "content": user})
-        answer = react.agent_turn(messages, 8)
+        answer = react.AgentTurn(messages, 8)
         <: %"\nassistant> {answer}\n"
     }
 }

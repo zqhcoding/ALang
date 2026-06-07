@@ -1,7 +1,7 @@
 #!al
 # Test while loop control flow
 
-function test_basic_while() {
+function TestBasicWhile() {
   <: "Test basic while loop:\n"
 
   # Simple counting loop
@@ -18,7 +18,7 @@ function test_basic_while() {
   }
 }
 
-function test_while_false_condition() {
+function TestWhileFalseCondition() {
   <: "\nTest while with false condition:\n"
 
   # Condition false from start
@@ -36,7 +36,7 @@ function test_while_false_condition() {
   }
 }
 
-function test_while_with_accumulator() {
+function TestWhileWithAccumulator() {
   <: "\nTest while with accumulator:\n"
 
   # Sum with while
@@ -68,7 +68,7 @@ function test_while_with_accumulator() {
   }
 }
 
-function test_nested_while() {
+function TestNestedWhile() {
   <: "\nTest nested while loops:\n"
 
   # Simple nesting
@@ -108,7 +108,7 @@ function test_nested_while() {
   }
 }
 
-function test_while_with_complex_condition() {
+function TestWhileWithComplexCondition() {
   <: "\nTest while with complex condition:\n"
 
   # Multiple conditions with &&/||
@@ -139,7 +139,7 @@ function test_while_with_complex_condition() {
   }
 }
 
-function test_while_early_exit() {
+function TestWhileEarlyExit() {
   <: "\nTest while early exit via condition:\n"
 
   # Exit when target found
@@ -160,7 +160,7 @@ function test_while_early_exit() {
   }
 }
 
-function test_infinite_while_break() {
+function TestInfiniteWhileBreak() {
   <: "\nTest while with manual exit:\n"
 
   # Would be infinite without manual change
@@ -181,11 +181,11 @@ function test_infinite_while_break() {
 }
 
 <: "=== While Loop Tests ===\n"
-test_basic_while()
-test_while_false_condition()
-test_while_with_accumulator()
-test_nested_while()
-test_while_with_complex_condition()
-test_while_early_exit()
-test_infinite_while_break()
+TestBasicWhile()
+TestWhileFalseCondition()
+TestWhileWithAccumulator()
+TestNestedWhile()
+TestWhileWithComplexCondition()
+TestWhileEarlyExit()
+TestInfiniteWhileBreak()
 <: "\n=== All Tests Completed ===\n"

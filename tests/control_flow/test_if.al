@@ -1,7 +1,7 @@
 #!al
 # Test if/else/if-else chain control flow
 
-function test_single_if() {
+function TestSingleIf() {
   <: "Test single if:\n"
 
   # Simple if
@@ -25,7 +25,7 @@ function test_single_if() {
   }
 }
 
-function test_if_else() {
+function TestIfElse() {
   <: "\nTest if-else:\n"
 
   # Basic if-else (true branch)
@@ -55,7 +55,7 @@ function test_if_else() {
   }
 }
 
-function test_if_elseif_else() {
+function TestIfElseifElse() {
   <: "\nTest if-elseif-else chain:\n"
 
   # Multiple elseif branches
@@ -99,7 +99,7 @@ function test_if_elseif_else() {
   }
 }
 
-function test_nested_if() {
+function TestNestedIf() {
   <: "\nTest nested if:\n"
 
   # Nested if in if
@@ -145,7 +145,7 @@ function test_nested_if() {
   }
 }
 
-function test_if_in_loop() {
+function TestIfInLoop() {
   <: "\nTest if inside loop:\n"
 
   count = 0
@@ -164,7 +164,7 @@ function test_if_in_loop() {
   }
 }
 
-function test_empty_if_block() {
+function TestEmptyIfBlock() {
   <: "\nTest empty if block:\n"
 
   # Empty if body (should be valid)
@@ -185,10 +185,10 @@ function test_empty_if_block() {
 }
 
 <: "=== If Control Flow Tests ===\n"
-test_single_if()
-test_if_else()
-test_if_elseif_else()
-test_nested_if()
-test_if_in_loop()
-test_empty_if_block()
+TestSingleIf()
+TestIfElse()
+TestIfElseifElse()
+TestNestedIf()
+TestIfInLoop()
+TestEmptyIfBlock()
 <: "\n=== All Tests Completed ===\n"

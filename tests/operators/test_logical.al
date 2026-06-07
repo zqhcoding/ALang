@@ -1,7 +1,7 @@
 #!al
 # Test logical operators: && (and), || (or), not
 
-function test_logical_and() {
+function TestLogicalAnd() {
   <: "Test logical and (&&):\n"
 
   # Both true
@@ -32,7 +32,7 @@ function test_logical_and() {
   }
 }
 
-function test_logical_or() {
+function TestLogicalOr() {
   <: "\nTest logical or (||):\n"
 
   # Both true
@@ -63,7 +63,7 @@ function test_logical_or() {
   }
 }
 
-function test_logical_not() {
+function TestLogicalNot() {
   <: "\nTest logical not (not):\n"
 
   # Not true
@@ -94,7 +94,7 @@ function test_logical_not() {
   }
 }
 
-function test_short_circuit_and() {
+function TestShortCircuitAnd() {
   <: "\nTest short-circuit evaluation (&&):\n"
 
   # In &&, second expression should not be evaluated if first is false
@@ -115,7 +115,7 @@ function test_short_circuit_and() {
   }
 }
 
-function test_short_circuit_or() {
+function TestShortCircuitOr() {
   <: "\nTest short-circuit evaluation (||):\n"
 
   # In ||, second expression should not be evaluated if first is true
@@ -135,7 +135,7 @@ function test_short_circuit_or() {
   }
 }
 
-function test_complex_logical() {
+function TestComplexLogical() {
   <: "\nTest complex logical expressions:\n"
 
   # Mixed && and ||
@@ -166,10 +166,10 @@ function test_complex_logical() {
 }
 
 <: "=== Logical Operator Tests ===\n"
-test_logical_and()
-test_logical_or()
-test_logical_not()
-test_short_circuit_and()
-test_short_circuit_or()
-test_complex_logical()
+TestLogicalAnd()
+TestLogicalOr()
+TestLogicalNot()
+TestShortCircuitAnd()
+TestShortCircuitOr()
+TestComplexLogical()
 <: "\n=== All Tests Completed ===\n"

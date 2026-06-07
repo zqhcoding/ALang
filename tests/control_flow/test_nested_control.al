@@ -1,11 +1,11 @@
 #!al
 # Test complex nested control flow combinations
 
-function test_if_while_nested() {
+function TestIfWhileNested() {
   <: "Test if inside while inside if:\n"
 
-  outer_val = 10
-  if outer_val > 5 {
+  outerVal = 10
+  if outerVal > 5 {
     i = 0
     while i < 3 {
       if i == 1 {
@@ -19,10 +19,10 @@ function test_if_while_nested() {
   <: "  PASS: if-while-if nesting\n"
 }
 
-function test_while_for_nested() {
+function TestWhileForNested() {
   <: "\nTest while with for inside:\n"
 
-  outer_count = 0
+  outerCount = 0
   iteration = 0
   while iteration < 3 {
     arr = [1, 2, 3]
@@ -31,60 +31,60 @@ function test_while_for_nested() {
         <: %"    skipping x=2 in iteration {iteration}\n"
         continue
       }
-      outer_count = outer_count + x
+      outerCount = outerCount + x
     }
     iteration = iteration + 1
   }
-  <: %"  outer_count={outer_count}\n"
+  <: %"  outer_count={outerCount}\n"
 
   # Each iteration: 1+3 = 4, total 3 iterations = 12
-  assert(outer_count == 12)
-  if outer_count == 12 {
+  assert(outerCount == 12)
+  if outerCount == 12 {
     <: "  PASS: while-for nesting\n"
   }
 }
 
-function test_multi_level_break() {
+function TestMultiLevelBreak() {
   <: "\nTest multi-level break with flags:\n"
 
-  found_target = false
-  outer_pos = 0
-  inner_pos = 0
+  foundTarget = false
+  outerPos = 0
+  innerPos = 0
 
-  while outer_pos < 5 && not found_target {
-    inner_pos = 0
-    while inner_pos < 5 {
-      target = outer_pos * 10 + inner_pos
+  while outerPos < 5 && not foundTarget {
+    innerPos = 0
+    while innerPos < 5 {
+      target = outerPos * 10 + innerPos
       if target == 23 {
-        found_target = true
-        <: %"  found at outer={outer_pos}, inner={inner_pos}\n"
+        foundTarget = true
+        <: %"  found at outer={outerPos}, inner={innerPos}\n"
         break
       }
-      inner_pos = inner_pos + 1
+      innerPos = innerPos + 1
     }
-    if not found_target {
-      outer_pos = outer_pos + 1
+    if not foundTarget {
+      outerPos = outerPos + 1
     }
   }
 
-  assert(found_target && outer_pos == 2 && inner_pos == 3)
-  if found_target && outer_pos == 2 && inner_pos == 3 {
+  assert(foundTarget && outerPos == 2 && innerPos == 3)
+  if foundTarget && outerPos == 2 && innerPos == 3 {
     <: "  PASS: multi-level break\n"
   }
 }
 
-function test_complex_break_continue() {
+function TestComplexBreakContinue() {
   <: "\nTest complex break/continue patterns:\n"
 
   result = 0
-  skip_count = 0
+  skipCount = 0
   stop = false
 
   i = 0
   while i < 10 && not stop {
     if i % 3 == 0 {
       <: %"  skip i={i}\n"
-      skip_count = skip_count + 1
+      skipCount = skipCount + 1
       i = i + 1
       continue
     }
@@ -101,7 +101,7 @@ function test_complex_break_continue() {
     i = i + 1
   }
 
-  <: %"  final result={result}, skipped={skip_count}\n"
+  <: %"  final result={result}, skipped={skipCount}\n"
 
   assert(result >= 15)
   if result >= 15 {
@@ -109,7 +109,7 @@ function test_complex_break_continue() {
   }
 }
 
-function test_all_controls_combined() {
+function TestAllControlsCombined() {
   <: "\nTest all controls combined:\n"
 
   # Complex structure: if-elseif-while-for-break-continue
@@ -120,9 +120,9 @@ function test_all_controls_combined() {
     total = 0
     batches = [[1, 2, 3], [4, 5, 6], [7, 8, 9]]
 
-    batch_idx = 0
-    while batch_idx < 3 {
-      batch = batches[batch_idx]
+    batchIdx = 0
+    while batchIdx < 3 {
+      batch = batches[batchIdx]
       for val : batch {
         if val == 5 {
           <: "    skipping 5\n"
@@ -135,14 +135,14 @@ function test_all_controls_combined() {
         total = total + val
         <: %"    added {val}, total={total}\n"
       }
-      batch_idx = batch_idx + 1
+      batchIdx = batchIdx + 1
 
-      if batch_idx == 3 {
+      if batchIdx == 3 {
         <: "  completed all batches\n"
-      } else if batch_idx == 2 {
+      } else if batchIdx == 2 {
         <: "  processed 2 batches\n"
       } else {
-        <: %"  processing batch {batch_idx}\n"
+        <: %"  processing batch {batchIdx}\n"
       }
     }
 
@@ -157,7 +157,7 @@ function test_all_controls_combined() {
   }
 }
 
-function test_nested_with_pass() {
+function TestNestedWithPass() {
   <: "\nTest nested with pass statements:\n"
 
   i = 0
@@ -178,7 +178,7 @@ function test_nested_with_pass() {
   <: "  PASS: nested with pass\n"
 }
 
-function test_depth_five_nesting() {
+function TestDepthFiveNesting() {
   <: "\nTest 5-level deep nesting:\n"
 
   l1 = true
@@ -203,11 +203,11 @@ function test_depth_five_nesting() {
 }
 
 <: "=== Nested Control Flow Tests ===\n"
-test_if_while_nested()
-test_while_for_nested()
-test_multi_level_break()
-test_complex_break_continue()
-test_all_controls_combined()
-test_nested_with_pass()
-test_depth_five_nesting()
+TestIfWhileNested()
+TestWhileForNested()
+TestMultiLevelBreak()
+TestComplexBreakContinue()
+TestAllControlsCombined()
+TestNestedWithPass()
+TestDepthFiveNesting()
 <: "\n=== All Tests Completed ===\n"

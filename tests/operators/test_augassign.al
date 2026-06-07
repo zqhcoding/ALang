@@ -1,7 +1,7 @@
 #!al
 # Test augmented assignment operators: +=, -=, *=, /=, %=
 
-function test_add_assign() {
+function TestAddAssign() {
   <: "Test add assign (+=):\n"
 
   # Basic += with int
@@ -25,7 +25,7 @@ function test_add_assign() {
   }
 }
 
-function test_sub_assign() {
+function TestSubAssign() {
   <: "\nTest subtract assign (-=):\n"
 
   # Basic -= with int
@@ -49,7 +49,7 @@ function test_sub_assign() {
   }
 }
 
-function test_mul_assign() {
+function TestMulAssign() {
   <: "\nTest multiply assign (*=):\n"
 
   # Basic *= with int
@@ -73,7 +73,7 @@ function test_mul_assign() {
   }
 }
 
-function test_div_assign() {
+function TestDivAssign() {
   <: "\nTest divide assign (/=):\n"
 
   # Basic /= with int
@@ -97,7 +97,7 @@ function test_div_assign() {
   }
 }
 
-function test_mod_assign() {
+function TestModAssign() {
   <: "\nTest modulo assign (%=):\n"
 
   # Basic %= with int
@@ -123,7 +123,7 @@ function test_mod_assign() {
   }
 }
 
-function test_chained_augassign() {
+function TestChainedAugassign() {
   <: "\nTest chained augmented assignment:\n"
 
   val = 100
@@ -148,7 +148,7 @@ function test_chained_augassign() {
   }
 }
 
-function test_augassign_in_loop() {
+function TestAugassignInLoop() {
   <: "\nTest augmented assignment in loop:\n"
 
   sum = 0
@@ -174,11 +174,11 @@ function test_augassign_in_loop() {
 }
 
 <: "=== Augmented Assignment Tests ===\n"
-test_add_assign()
-test_sub_assign()
-test_mul_assign()
-test_div_assign()
-test_mod_assign()
-test_chained_augassign()
-test_augassign_in_loop()
+TestAddAssign()
+TestSubAssign()
+TestMulAssign()
+TestDivAssign()
+TestModAssign()
+TestChainedAugassign()
+TestAugassignInLoop()
 <: "\n=== All Tests Completed ===\n"

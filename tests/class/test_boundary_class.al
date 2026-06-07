@@ -9,7 +9,7 @@ class MinimalClass {
   x = 0
 }
 
-function test_boundary_class() {
+function TestBoundaryClass() {
   <: "Test boundary class conditions:\n"
 
   # Empty class instantiation
@@ -23,4 +23,4 @@ function test_boundary_class() {
   <: "  PASS: boundary class conditions\n"
 }
 
-test_boundary_class()
+TestBoundaryClass()

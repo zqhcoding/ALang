@@ -1,7 +1,7 @@
 #!al
 # Test empty array syntax ()
 
-function test_empty_array() {
+function TestEmptyArray() {
   <: "Test empty array:\n"
 
   # Empty array literal
@@ -15,13 +15,13 @@ function test_empty_array() {
   }
 }
 
-function test_empty_array_iteration() {
+function TestEmptyArrayIteration() {
   <: "\nTest iteration over empty array:\n"
 
-  empty_arr = []
+  emptyArr = []
   count = 0
 
-  for x : empty_arr {
+  for x : emptyArr {
     count = count + 1
   }
 
@@ -33,7 +33,7 @@ function test_empty_array_iteration() {
   }
 }
 
-function test_empty_array_methods() {
+function TestEmptyArrayMethods() {
   <: "\nTest properties on empty array:\n"
 
   empty = []
@@ -48,7 +48,7 @@ function test_empty_array_methods() {
   }
 }
 
-function test_empty_vs_none() {
+function TestEmptyVsNone() {
   <: "\nTest empty array vs undefined:\n"
 
   empty = []
@@ -61,7 +61,7 @@ function test_empty_vs_none() {
   }
 }
 
-function test_empty_array_as_param() {
+function TestEmptyArrayAsParam() {
   <: "\nTest empty array as parameter:\n"
 
   function process(arr) {
@@ -80,7 +80,7 @@ function test_empty_array_as_param() {
   }
 }
 
-function test_empty_array_condition() {
+function TestEmptyArrayCondition() {
   <: "\nTest empty array in condition:\n"
 
   empty = []
@@ -94,10 +94,10 @@ function test_empty_array_condition() {
 }
 
 <: "=== Empty Array Tests ===\n"
-test_empty_array()
-test_empty_array_iteration()
-test_empty_array_methods()
-test_empty_vs_none()
-test_empty_array_as_param()
-test_empty_array_condition()
+TestEmptyArray()
+TestEmptyArrayIteration()
+TestEmptyArrayMethods()
+TestEmptyVsNone()
+TestEmptyArrayAsParam()
+TestEmptyArrayCondition()
 <: "\n=== All Tests Completed ===\n"

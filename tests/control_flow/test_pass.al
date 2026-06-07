@@ -1,7 +1,7 @@
 #!al
 # Test pass statement (no-op)
 
-function test_pass_empty_body() {
+function TestPassEmptyBody() {
   <: "Test pass as empty body:\n"
 
   # Pass in if
@@ -20,7 +20,7 @@ function test_pass_empty_body() {
   <: "  PASS: pass in else body\n"
 }
 
-function test_pass_in_while() {
+function TestPassInWhile() {
   <: "\nTest pass in while:\n"
 
   # Empty loop body with pass
@@ -37,7 +37,7 @@ function test_pass_in_while() {
   }
 }
 
-function test_pass_in_for() {
+function TestPassInFor() {
   <: "\nTest pass in for:\n"
 
   # Empty for body
@@ -58,29 +58,29 @@ function test_pass_in_for() {
   <: "  PASS: conditional pass in for\n"
 }
 
-function test_pass_in_function() {
+function TestPassInFunction() {
   <: "\nTest pass in function:\n"
 
   # Empty function body
-  function empty_func() {
+  function EmptyFunc() {
     pass
   }
 
-  empty_func()
+  EmptyFunc()
   <: "  PASS: pass in function body\n"
 
   # Function with only pass
-  function pass_only() {
+  function PassOnly() {
     pass
     pass
     pass
   }
 
-  pass_only()
+  PassOnly()
   <: "  PASS: multiple pass statements\n"
 }
 
-function test_pass_in_class() {
+function TestPassInClass() {
   <: "\nTest pass in class:\n"
 
   # Empty class body
@@ -102,7 +102,7 @@ function test_pass_in_class() {
   <: "  PASS: method with pass\n"
 }
 
-function test_pass_placeholder() {
+function TestPassPlaceholder() {
   <: "\nTest pass as placeholder:\n"
 
   # Placeholder for future implementation
@@ -114,8 +114,8 @@ function test_pass_placeholder() {
   <: "  PASS: pass as placeholder\n"
 
   # Conditional placeholder
-  feature_enabled = false
-  if feature_enabled {
+  featureEnabled = false
+  if featureEnabled {
     # Would have real implementation
     <: "  feature enabled\n"
   } else {
@@ -124,7 +124,7 @@ function test_pass_placeholder() {
   <: "  PASS: conditional placeholder pass\n"
 }
 
-function test_pass_after_statement() {
+function TestPassAfterStatement() {
   <: "\nTest pass after other statements:\n"
 
   # Pass after valid code
@@ -143,11 +143,11 @@ function test_pass_after_statement() {
 }
 
 <: "=== Pass Statement Tests ===\n"
-test_pass_empty_body()
-test_pass_in_while()
-test_pass_in_for()
-test_pass_in_function()
-test_pass_in_class()
-test_pass_placeholder()
-test_pass_after_statement()
+TestPassEmptyBody()
+TestPassInWhile()
+TestPassInFor()
+TestPassInFunction()
+TestPassInClass()
+TestPassPlaceholder()
+TestPassAfterStatement()
 <: "\n=== All Tests Completed ===\n"

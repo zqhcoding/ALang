@@ -1,7 +1,7 @@
 #!al
 # Test multi-catch and type-specific catch
 
-function test_type_specific_str_catch() {
+function TestTypeSpecificStrCatch() {
   try {
     throw "string error"
   } catch e : str {
@@ -11,7 +11,7 @@ function test_type_specific_str_catch() {
   }
 }
 
-function test_type_specific_int_catch() {
+function TestTypeSpecificIntCatch() {
   try {
     throw 42
   } catch e : str {
@@ -21,7 +21,7 @@ function test_type_specific_int_catch() {
   }
 }
 
-function test_type_specific_fallback() {
+function TestTypeSpecificFallback() {
   try {
     throw false
   } catch e : str {
@@ -33,7 +33,7 @@ function test_type_specific_fallback() {
   }
 }
 
-function test_multi_catch_with_finally() {
+function TestMultiCatchWithFinally() {
   result = ""
   try {
     throw "err"
@@ -47,7 +47,7 @@ function test_multi_catch_with_finally() {
   assert(result == "str_finally")
 }
 
-function test_multi_catch_int_then_finally() {
+function TestMultiCatchIntThenFinally() {
   result = ""
   try {
     throw 99
@@ -61,7 +61,7 @@ function test_multi_catch_int_then_finally() {
   assert(result == "int_finally")
 }
 
-function test_uncaught_with_finally_propagates() {
+function TestUncaughtWithFinallyPropagates() {
   result = ""
   try {
     try {
@@ -77,7 +77,7 @@ function test_uncaught_with_finally_propagates() {
   assert(result == "_finally_outer")
 }
 
-function test_bare_rethrow() {
+function TestBareRethrow() {
   result = ""
   try {
     try {
@@ -91,7 +91,7 @@ function test_bare_rethrow() {
   assert(result == "deep")
 }
 
-function test_rethrow_in_finally() {
+function TestRethrowInFinally() {
   result = ""
   try {
     try {
@@ -105,13 +105,13 @@ function test_rethrow_in_finally() {
   assert(result == "cleanup_caught")
 }
 
-test_type_specific_str_catch()
-test_type_specific_int_catch()
-test_type_specific_fallback()
-test_multi_catch_with_finally()
-test_multi_catch_int_then_finally()
-test_uncaught_with_finally_propagates()
-test_bare_rethrow()
-test_rethrow_in_finally()
+TestTypeSpecificStrCatch()
+TestTypeSpecificIntCatch()
+TestTypeSpecificFallback()
+TestMultiCatchWithFinally()
+TestMultiCatchIntThenFinally()
+TestUncaughtWithFinallyPropagates()
+TestBareRethrow()
+TestRethrowInFinally()
 
 <: "All multi-catch tests passed!\n"

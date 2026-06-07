@@ -94,27 +94,27 @@ Implement basic string operations that A-Lang lacks:
 - `trim_left(s)` — remove leading whitespace
 - `trim_right(s)` — remove trailing whitespace
 - `trim(s)` — remove both leading and trailing whitespace
-- `string_startswith(s, prefix)` — check if string starts with prefix
-- `string_length(s)` — get string length (use `.len` property)
-- `string_is_empty(s)` — check if string is empty
+- `StringStartswith(s, prefix)` — check if string starts with prefix
+- `StringLength(s)` — get string length (use `.len` property)
+- `StringIsEmpty(s)` — check if string is empty
 
 **Note**: Since A-Lang has no string subscript or character access, some string operations will be limited. We'll use what's available (`.len`, concatenation, comparison) and work around limitations creatively.
 
 ### Task 2: Array Utilities Module (`repl/repl_utils/array_utils.al`)
 Implement array operations for managing REPL state:
-- `array_contains(arr, value)` — check if array contains a value
-- `array_find(arr, value)` — find index of value in array
-- `array_append(arr, value)` — append value to array (workaround for no `push`)
-- `array_slice(arr, start, end)` — slice array from start to end index
+- `ArrayContains(arr, value)` — check if array contains a value
+- `ArrayFind(arr, value)` — find index of value in array
+- `ArrayAppend(arr, value)` — append value to array (workaround for no `push`)
+- `ArraySlice(arr, start, end)` — slice array from start to end index
 
 **Note**: Since A-Lang has no `push/append` for arrays, we'll use concatenation or pre-allocated arrays with index tracking.
 
 ### Task 3: I/O Utilities Module (`repl/repl_utils/io_utils.al`)
 Implement I/O helper functions:
-- `read_line()` — read a line from stdin using `>:input`
-- `write_line(s)` — write a string followed by newline using `<:`
-- `write_prompt(prompt)` — display the REPL prompt
-- `format_value(val)` — format a value for display (type-aware)
+- `ReadLine()` — read a line from stdin using `>:input`
+- `WriteLine(s)` — write a string followed by newline using `<:`
+- `WritePrompt(prompt)` — display the REPL prompt
+- `FormatValue(val)` — format a value for display (type-aware)
 
 ### Task 4: REPL Configuration Module (`repl/repl_core/config.al`)
 Define REPL configuration constants:
@@ -127,13 +127,13 @@ Define REPL configuration constants:
 
 ### Task 5: REPL Commands Module (`repl/repl_core/commands.al`)
 Implement REPL command handlers:
-- `cmd_help()` — display help information
-- `cmd_quit()` — exit the REPL (set running flag to false)
-- `cmd_history()` — display command history
-- `cmd_clear()` — clear history and reset state
-- `cmd_version()` — display REPL version
-- `is_repl_command(input)` — check if input is a REPL command (starts with `:`)
-- `handle_command(cmd)` — dispatch and execute a REPL command
+- `HandleHelp()` — display help information
+- `HandleQuit()` — exit the REPL (set running flag to false)
+- `HandleHistory()` — display command history
+- `HandleClear()` — clear history and reset state
+- `HandleVersion()` — display REPL version
+- `IsReplCommand(input)` — check if input is a REPL command (starts with `:`)
+- `HandleCommand(cmd)` — dispatch and execute a REPL command
 
 ### Task 6: History Management Module (`repl/repl_display/history.al`)
 Implement command/result history tracking:
@@ -142,30 +142,30 @@ Implement command/result history tracking:
   - `results` array — past results
   - `cmd_index` — current command index
   - `result_index` — current result index
-- `add_command(history, cmd)` — add command to history
-- `add_result(history, result)` — add result to history
-- `get_last_result(history)` — get last result (simulates `*1`)
-- `get_nth_result(history, n)` — get nth result (simulates `*1`, `*2`, `*3`)
-- `show_history(history)` — display all history entries
-- `clear_history(history)` — clear all history
+- `AddCommand(history, cmd)` — add command to history
+- `AddResult(history, result)` — add result to history
+- `GetLastResult(history)` — get last result (simulates `*1`)
+- `GetNthResult(history, n)` — get nth result (simulates `*1`, `*2`, `*3`)
+- `ShowHistory(history)` — display all history entries
+- `ClearHistory(history)` — clear all history
 
 ### Task 7: Display Formatting Module (`repl/repl_display/display.al`)
 Implement output formatting:
-- `display_result(value)` — format and display an evaluation result
-- `display_error(msg)` — format and display an error message
-- `display_welcome()` — display welcome banner
-- `display_type(value)` — show the type of a value
-- `format_array(arr)` — format array for display
-- `format_string(s)` — format string for display (with quotes)
+- `DisplayResult(value)` — format and display an evaluation result
+- `DisplayError(msg)` — format and display an error message
+- `DisplayWelcome()` — display welcome banner
+- `DisplayType(value)` — show the type of a value
+- `FormatArray(arr)` — format array for display
+- `FormatString(s)` — format string for display (with quotes)
 
 ### Task 8: REPL Specials Module (`repl/repl_state/specials.al`)
 Implement REPL special variables simulation:
 - `Specials` class — tracks `*1`, `*2`, `*3`, `*e` equivalents
   - `r1`, `r2`, `r3` — last 3 results
-  - `last_error` — last error message
-- `update_specials(specials, result)` — rotate results after each eval
-- `update_error(specials, err_msg)` — capture error message
-- `show_specials(specials)` — display current special values
+  - `lastError` — last error message
+- `UpdateSpecials(specials, result)` — rotate results after each eval
+- `UpdateError(specials, errorMsg)` — capture error message
+- `ShowSpecials(specials)` — display current special values
 
 ### Task 9: REPL State Module (`repl/repl_state/state.al`)
 Implement REPL session state management:
@@ -175,12 +175,12 @@ Implement REPL session state management:
   - `specials` — Specials instance
   - `input_count` — number of inputs processed
   - `awaiting_continuation` — are we waiting for more input?
-- `init_state()` — create and initialize a fresh ReplState
-- `reset_state(state)` — reset state for a new session
+- `InitState()` — create and initialize a fresh ReplState
+- `ResetState(state)` — reset state for a new session
 
 ### Task 10: Core REPL Loop Module (`repl/repl_core/core.al`)
 Implement the main REPL loop logic:
-- `repl_loop(state)` — the main while loop:
+- `ReplLoop(state)` — the main while loop:
   1. Display prompt
   2. Read input line
   3. Check if REPL command -> handle it
@@ -189,8 +189,8 @@ Implement the main REPL loop logic:
   6. Display the input (since we can't eval, we echo and track)
   7. Rotate specials
   8. Loop back
-- `repl_read(state)` — read phase: get input from user
-- `repl_print(state, value)` — print phase: display result
+- `ReplRead(state)` — read phase: get input from user
+- `ReplPrint(state, value)` — print phase: display result
 
 ### Task 11: Main Entry Point (`repl/repl.al`)
 The top-level program that ties everything together:

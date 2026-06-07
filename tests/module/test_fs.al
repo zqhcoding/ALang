@@ -1,16 +1,16 @@
 # Test fs module
 import fs
 
-# write then read a file
+# writeFile then readFile
 content = "Hello from A-Lang fs module!"
-fs.write_file("/tmp/alang_test_fs.txt", content)
-<: fs.read_file("/tmp/alang_test_fs.txt")
+fs.writeFile("/tmp/alang_test_fs.txt", content)
+<: fs.readFile("/tmp/alang_test_fs.txt")
 <: "\n"
 
-# exists and isfile
+# exists and isFile
 <: fs.exists("/tmp/alang_test_fs.txt")
 <: "\n"
-<: fs.isfile("/tmp/alang_test_fs.txt")
+<: fs.isFile("/tmp/alang_test_fs.txt")
 <: "\n"
 
 # file size
@@ -21,17 +21,17 @@ fs.write_file("/tmp/alang_test_fs.txt", content)
 <: fs.cwd()
 <: "\n"
 
-# listdir
-<: len(fs.listdir("/tmp"))
+# listDir
+<: len(fs.listDir("/tmp"))
 <: "\n"
 
-# mkdir and isdir
+# mkdir and isDir
 fs.mkdir("/tmp/alang_test_dir")
-<: fs.isdir("/tmp/alang_test_dir")
+<: fs.isDir("/tmp/alang_test_dir")
 <: "\n"
 
 # cleanup
 fs.remove("/tmp/alang_test_fs.txt")
-fs.rmdir("/tmp/alang_test_dir")
+fs.rmDir("/tmp/alang_test_dir")
 <: fs.exists("/tmp/alang_test_fs.txt")
 <: "\n"

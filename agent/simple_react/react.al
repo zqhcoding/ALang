@@ -4,35 +4,35 @@
 import llm
 import tools
 
-_TOOL_DOCS = tools.docs()
-SYSTEM_PROMPT = %"You are a ReAct agent. Answer questions by interleaving short Thoughts and Actions.\n\nAvailable actions:\n{_TOOL_DOCS}\n\nOUTPUT FORMAT (every assistant message must follow this exactly):\nThought: <one short sentence of reasoning>\nAction: <action_name>[<input>]\n\nAfter writing one Action, STOP. The environment will reply with an Observation as a user message. Then continue with another Thought / Action. When you have the final answer, use finish[...].\n\nIf a tool can answer part of a question, use it first instead of answering from memory.\n\nIf an Observation starts with 'Error from', treat it as feedback: analyze what went wrong and try a different Action. Do not finish[Error] on the first failure."
+_TOOL_DOCS = tools.Docs()
+SYSTEM_PROMPT = %"You are a ReAct agent. Answer questions by interleaving short Thoughts and Actions.\n\nAvailable actions:\n{_TOOL_DOCS}\n\nOUTPUT FORMAT (every assistant message must follow this exactly):\nThought: <one short sentence of reasoning>\nAction: <actionName>[<input>]\n\nAfter writing one Action, STOP. The environment will reply with an Observation as a user message. Then continue with another Thought / Action. When you have the final answer, use finish[...].\n\nIf a tool can answer part of a question, use it first instead of answering from memory.\n\nIf an Observation starts with 'Error from', treat it as feedback: analyze what went wrong and try a different Action. Do not finish[Error] on the first failure."
 
-function parse_action(text) {
+function ParseAction(text) {
     # TODO: no regex; using find/slice instead of
     #       re.compile(r"Action:\s*(\w+)\s*\[(.*?)\]", re.DOTALL).search()
-    action_pos = text.find("Action:")
-    if action_pos == -1 {
+    actionPos = text.find("Action:")
+    if actionPos == -1 {
         return [text.trim(), void, void]
     }
 
-    thought = text.slice(0, action_pos).trim()
+    thought = text.slice(0, actionPos).trim()
     # TODO: no regex; using startswith/slice instead of
     #       re.sub(r"^\s*Thought:\s*", "", thought, count=1).strip()
-    if thought.startswith("Thought:") {
+    if thought.startsWith("Thought:") {
         thought = thought.slice(8).trim()
     }
 
-    after_action = text.slice(action_pos + 7).trim()
+    afterAction = text.slice(actionPos + 7).trim()
 
-    bracket_open = after_action.find("[")
-    if bracket_open == -1 {
-        return [thought, after_action, ""]
+    bracketOpen = afterAction.find("[")
+    if bracketOpen == -1 {
+        return [thought, afterAction, ""]
     }
 
-    name = after_action.slice(0, bracket_open).trim()
-    bracket_close = after_action.find("]")
-    if bracket_close != -1 && bracket_close > bracket_open {
-        arg = after_action.slice(bracket_open + 1, bracket_close).trim()
+    name = afterAction.slice(0, bracketOpen).trim()
+    bracketClose = afterAction.find("]")
+    if bracketClose != -1 && bracketClose > bracketOpen {
+        arg = afterAction.slice(bracketOpen + 1, bracketClose).trim()
     } else {
         arg = ""
     }
@@ -40,20 +40,20 @@ function parse_action(text) {
     return [thought, name, arg]
 }
 
-function agent_turn(messages, max_steps) {
+function AgentTurn(messages, maxSteps) {
     step = 1
-    while step <= max_steps {
-        reply = llm.chat(messages, ["Observation:"], 0.0)
+    while step <= maxSteps {
+        reply = llm.Chat(messages, ["Observation:"], 0.0)
         messages.append({"role": "assistant", "content": reply})
 
-        parsed = parse_action(reply)
+        parsed = ParseAction(reply)
         thought = parsed[0]
-        action_name = parsed[1]
+        actionName = parsed[1]
         arg = parsed[2]
 
         <: %"[step {step}] thought: {thought}\n"
 
-        if action_name == void {
+        if actionName == void {
             <: %"[step {step}] (no action - using reply as final)\n"
             if thought.len > 0 {
                 return thought
@@ -61,16 +61,16 @@ function agent_turn(messages, max_steps) {
             return reply.trim()
         }
 
-        <: %"[step {step}] action:  {action_name}[{arg}]\n"
+        <: %"[step {step}] action:  {actionName}[{arg}]\n"
 
-        if action_name == "finish" {
+        if actionName == "finish" {
             return arg
         }
 
         try {
-            observation = tools.dispatch(action_name, arg)
+            observation = tools.Dispatch(actionName, arg)
         } catch exc {
-            observation = "Error from " + action_name + ": " + exc
+            observation = "Error from " + actionName + ": " + exc
         }
 
         preview = observation
@@ -83,5 +83,5 @@ function agent_turn(messages, max_steps) {
         step = step + 1
     }
 
-    return "(stopped: max_steps reached without finish)"
+    return "(stopped: maxSteps reached without finish)"
 }

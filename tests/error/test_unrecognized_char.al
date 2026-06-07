@@ -2,7 +2,7 @@
 # Test unrecognized character error handling (negative test)
 # NOTE: This test should FAIL or report errors
 
-function test_at_sign() {
+function TestAtSign() {
   <: "Test @ sign detection:\n"
   <: "  NOTE: This should fail with unrecognized character '@'\n"
 
@@ -11,7 +11,7 @@ function test_at_sign() {
   <: "  If this runs, error detection works\n"
 }
 
-function test_backtick() {
+function TestBacktick() {
   <: "\nTest backtick detection:\n"
   <: "  NOTE: This should fail with unrecognized character '`'\n"
 
@@ -23,6 +23,6 @@ function test_backtick() {
 <: "=== Unrecognized Character Tests ===\n"
 <: "These tests should FAIL or report errors\n"
 <: "They test error detection for unrecognized characters\n"
-test_at_sign()
-test_backtick()
+TestAtSign()
+TestBacktick()
 <: "\n=== All Tests Completed ===\n"

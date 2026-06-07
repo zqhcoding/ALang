@@ -701,14 +701,17 @@ Slot VM::HandleStringMethod(GcString *gs, const std::string &method, const std::
     size_t pos = strVal.find(args[0].value.str_);
     result.type = SlotInt;
     result.value.int_ = (pos == std::string::npos) ? -1 : static_cast<ssize_t>(pos);
-  } else if (method == "rfind") {
+  } else if (method == "rFind") {
     if (args.empty() || args[0].type != SlotString) {
-      throw RuntimeError("error: str.rfind() requires a string argument", GetCurrentLineno(), GetCurrentColStart(),
+      throw RuntimeError("error: str.rFind() requires a string argument", GetCurrentLineno(), GetCurrentColStart(),
                          GetCurrentColLen());
     }
     size_t pos = strVal.rfind(args[0].value.str_);
     result.type = SlotInt;
     result.value.int_ = (pos == std::string::npos) ? -1 : static_cast<ssize_t>(pos);
+  } else if (method == "rfind") {
+    throw RuntimeError("error: 'rfind' is incorrect, use 'rFind'", GetCurrentLineno(), GetCurrentColStart(),
+                       GetCurrentColLen());
   } else if (method == "contains") {
     if (args.empty() || args[0].type != SlotString) {
       throw RuntimeError("error: str.contains() requires a string argument", GetCurrentLineno(), GetCurrentColStart(),
@@ -716,23 +719,29 @@ Slot VM::HandleStringMethod(GcString *gs, const std::string &method, const std::
     }
     result.type = SlotBool;
     result.value.bool_ = strVal.find(args[0].value.str_) != std::string::npos;
-  } else if (method == "startswith") {
+  } else if (method == "startsWith") {
     if (args.empty() || args[0].type != SlotString) {
-      throw RuntimeError("error: str.startswith() requires a string argument", GetCurrentLineno(), GetCurrentColStart(),
+      throw RuntimeError("error: str.startsWith() requires a string argument", GetCurrentLineno(), GetCurrentColStart(),
                          GetCurrentColLen());
     }
     const std::string &prefix = args[0].value.str_;
     result.type = SlotBool;
     result.value.bool_ = (strVal.size() >= prefix.size()) && (strVal.compare(0, prefix.size(), prefix) == 0);
-  } else if (method == "endswith") {
+  } else if (method == "startswith") {
+    throw RuntimeError("error: 'startswith' is incorrect, use 'startsWith'", GetCurrentLineno(), GetCurrentColStart(),
+                       GetCurrentColLen());
+  } else if (method == "endsWith") {
     if (args.empty() || args[0].type != SlotString) {
-      throw RuntimeError("error: str.endswith() requires a string argument", GetCurrentLineno(), GetCurrentColStart(),
+      throw RuntimeError("error: str.endsWith() requires a string argument", GetCurrentLineno(), GetCurrentColStart(),
                          GetCurrentColLen());
     }
     const std::string &suffix = args[0].value.str_;
     result.type = SlotBool;
     result.value.bool_ =
       (strVal.size() >= suffix.size()) && (strVal.compare(strVal.size() - suffix.size(), suffix.size(), suffix) == 0);
+  } else if (method == "endswith") {
+    throw RuntimeError("error: 'endswith' is incorrect, use 'endsWith'", GetCurrentLineno(), GetCurrentColStart(),
+                       GetCurrentColLen());
   } else if (method == "replace") {
     if (args.size() < 2 || args[0].type != SlotString || args[1].type != SlotString) {
       throw RuntimeError("error: str.replace() requires two string arguments", GetCurrentLineno(), GetCurrentColStart(),
@@ -843,9 +852,9 @@ Slot VM::HandleStringMethod(GcString *gs, const std::string &method, const std::
     } else {
       return Slot::WrapString(gs);
     }
-  } else if (method == "rstrip") {
+  } else if (method == "rStrip") {
     if (args.empty() || args[0].type != SlotString) {
-      throw RuntimeError("error: str.rstrip() requires a string argument", GetCurrentLineno(), GetCurrentColStart(),
+      throw RuntimeError("error: str.rStrip() requires a string argument", GetCurrentLineno(), GetCurrentColStart(),
                          GetCurrentColLen());
     }
     const std::string &suffix = args[0].value.str_;
@@ -855,6 +864,9 @@ Slot VM::HandleStringMethod(GcString *gs, const std::string &method, const std::
     } else {
       return Slot::WrapString(gs);
     }
+  } else if (method == "rstrip") {
+    throw RuntimeError("error: 'rstrip' is incorrect, use 'rStrip'", GetCurrentLineno(), GetCurrentColStart(),
+                       GetCurrentColLen());
   } else if (method == "slice") {
     // str.slice(start[, end[, step]) — functional alternative to str[start:end:step] syntax
     ssize_t strLen = static_cast<ssize_t>(strVal.size());
@@ -1518,9 +1530,12 @@ Slot VM::HandleArrayMethod(Object *arr, const std::string &method, const std::ve
       }
       result = std::move(accumulator);
     }
-  } else if (method == "to_string") {
+  } else if (method == "toString") {
     std::string arrStr = ToString(Slot::WrapObject(arr));
     result = Slot::WrapString(stringPool_.Intern(arrStr));
+  } else if (method == "to_string") {
+    throw RuntimeError("error: 'to_string' is incorrect, use 'toString'", GetCurrentLineno(), GetCurrentColStart(),
+                       GetCurrentColLen());
   } else {
     throw RuntimeError("error: unknown array method '" + method + "'", GetCurrentLineno(), GetCurrentColStart(),
                        GetCurrentColLen());
@@ -1785,9 +1800,12 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const std:
       ++i;
     }
     result = Slot::WrapString(stringPool_.StoreUnique(std::move(joined)));
-  } else if (method == "to_string") {
+  } else if (method == "toString") {
     std::string dictStr = ToString(Slot::WrapObject(dictObj));
     result = Slot::WrapString(stringPool_.Intern(dictStr));
+  } else if (method == "to_string") {
+    throw RuntimeError("error: 'to_string' is incorrect, use 'toString'", GetCurrentLineno(), GetCurrentColStart(),
+                       GetCurrentColLen());
   } else {
     throw RuntimeError("error: unknown dict method '" + method + "'", GetCurrentLineno(), GetCurrentColStart(),
                        GetCurrentColLen());
@@ -1912,7 +1930,7 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const std::v
       }
     }
     result = Slot::WrapObject(newObj);
-  } else if (method == "to_list") {
+  } else if (method == "toList") {
     Object *listObj = GcNew<Object>();
     listObj->className = "list";
     listObj->classCodeIndex = 0;
@@ -1923,6 +1941,9 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const std::v
       arrData->elements.emplace_back(m);
     }
     result = Slot::WrapObject(listObj);
+  } else if (method == "to_list") {
+    throw RuntimeError("error: 'to_list' is incorrect, use 'toList'", GetCurrentLineno(), GetCurrentColStart(),
+                       GetCurrentColLen());
   } else if (method == "map") {
     if (args.empty() || args[0].type != SlotFunction) {
       throw RuntimeError("error: set.map() requires a function argument", GetCurrentLineno(), GetCurrentColStart(),
@@ -1989,9 +2010,12 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const std::v
       ++i;
     }
     result = Slot::WrapString(stringPool_.StoreUnique(std::move(joined)));
-  } else if (method == "to_string") {
+  } else if (method == "toString") {
     std::string setStr = ToString(Slot::WrapObject(setObj));
     result = Slot::WrapString(stringPool_.Intern(setStr));
+  } else if (method == "to_string") {
+    throw RuntimeError("error: 'to_string' is incorrect, use 'toString'", GetCurrentLineno(), GetCurrentColStart(),
+                       GetCurrentColLen());
   } else {
     throw RuntimeError("error: unknown set method '" + method + "'", GetCurrentLineno(), GetCurrentColStart(),
                        GetCurrentColLen());
@@ -3447,8 +3471,8 @@ void VM::InstLoadIntrin(ssize_t offset) {
       intrinSlot.value.intr = intrinsic::IntrinsicType_exec;
       break;
     }
-    case intrinsic::IntrinsicType_readline: {
-      intrinSlot.value.intr = intrinsic::IntrinsicType_readline;
+    case intrinsic::IntrinsicType_readLine: {
+      intrinSlot.value.intr = intrinsic::IntrinsicType_readLine;
       break;
     }
     case intrinsic::IntrinsicType_type: {
@@ -4005,7 +4029,7 @@ void VM::InstCallIntrin(ssize_t offset) {
       }
       break;
     }
-    case intrinsic::IntrinsicType_readline: {
+    case intrinsic::IntrinsicType_readLine: {
       std::string line;
       getline(std::cin, line);
       resultSlot = Slot::WrapString(stringPool_.Intern(line));

@@ -3,7 +3,7 @@
 # NOTE: Circular imports may cause issues
 # This test checks if the system handles them gracefully
 
-function test_circular_import_direct() {
+function TestCircularImportDirect() {
   <: "Test circular import (direct):\n"
   <: "  NOTE: Circular imports may not work\n"
 
@@ -14,7 +14,7 @@ function test_circular_import_direct() {
   <: "  If this runs, circular import works\n"
 }
 
-function test_import_chain_circular() {
+function TestImportChainCircular() {
   <: "\nTest import chain circular:\n"
   <: "  NOTE: May not work\n"
 
@@ -24,7 +24,7 @@ function test_import_chain_circular() {
   <: "  If this runs, chain circular works\n"
 }
 
-function test_self_import() {
+function TestSelfImport() {
   <: "\nTest self import (not recommended):\n"
   <: "  NOTE: Self import should be handled\n"
 
@@ -34,7 +34,7 @@ function test_self_import() {
   <: "  PASS: self import handled\n"
 }
 
-function test_mutual_import() {
+function TestMutualImport() {
   <: "\nTest mutual import:\n"
   <: "  NOTE: May cause initialization issues\n"
 
@@ -44,7 +44,7 @@ function test_mutual_import() {
   <: "  PASS: mutual import handled\n"
 }
 
-function test_delayed_import_usage() {
+function TestDelayedImportUsage() {
   <: "\nTest delayed import usage:\n"
 
   # Import first, use later to avoid circular at load time
@@ -58,7 +58,7 @@ function test_delayed_import_usage() {
   <: "  PASS: delayed usage\n"
 }
 
-function test_import_in_nested_functions() {
+function TestImportInNestedFunctions() {
   <: "\nTest import in nested functions:\n"
 
   function level1() {
@@ -78,10 +78,10 @@ function test_import_in_nested_functions() {
 
 <: "=== Circular Import Tests ===\n"
 <: "These tests may fail if circular imports not supported\n"
-test_circular_import_direct()
-test_import_chain_circular()
-test_self_import()
-test_mutual_import()
-test_delayed_import_usage()
-test_import_in_nested_functions()
+TestCircularImportDirect()
+TestImportChainCircular()
+TestSelfImport()
+TestMutualImport()
+TestDelayedImportUsage()
+TestImportInNestedFunctions()
 <: "\n=== All Tests Completed ===\n"

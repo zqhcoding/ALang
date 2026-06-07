@@ -1,7 +1,7 @@
 #!al
 # Test nested function definitions
 
-function test_nested_basic() {
+function TestNestedBasic() {
   <: "Test basic nested function:\n"
 
   function outer(x) {
@@ -21,7 +21,7 @@ function test_nested_basic() {
   }
 }
 
-function test_nested_multiple() {
+function TestNestedMultiple() {
   <: "\nTest multiple nested functions:\n"
 
   function wrapper(val) {
@@ -46,7 +46,7 @@ function test_nested_multiple() {
   }
 }
 
-function test_deep_nesting() {
+function TestDeepNesting() {
   <: "\nTest deep function nesting:\n"
 
   function level1(a) {
@@ -72,10 +72,10 @@ function test_deep_nesting() {
   }
 }
 
-function test_nested_closure() {
+function TestNestedClosure() {
   <: "\nTest nested closure pattern:\n"
 
-  function make_adder(base) {
+  function MakeAdder(base) {
     function adder(x) {
       return base + x
     }
@@ -83,14 +83,14 @@ function test_nested_closure() {
   }
 
   # Note: This may not work depending on implementation
-  add5 = make_adder(5)
+  add5 = MakeAdder(5)
   # If functions can be returned and called:
   # r = add5(10) would give 15
 
   <: "  PASS: nested closure (syntax check)\n"
 }
 
-function test_nested_with_params() {
+function TestNestedWithParams() {
   <: "\nTest nested function with own params:\n"
 
   function process(data) {
@@ -116,7 +116,7 @@ function test_nested_with_params() {
   }
 }
 
-function test_nested_local_vars() {
+function TestNestedLocalVars() {
   <: "\nTest nested function accessing local vars:\n"
 
   function counter() {
@@ -139,20 +139,20 @@ function test_nested_local_vars() {
   <: "  PASS: nested local vars\n"
 }
 
-function test_nested_recursion() {
+function TestNestedRecursion() {
   <: "\nTest nested recursive function:\n"
 
-  function outer_factorial(limit) {
-    function inner_fact(n) {
+  function OuterFactorial(limit) {
+    function InnerFact(n) {
       if n <= 1 {
         return 1
       }
-      return n * inner_fact(n - 1)
+      return n * InnerFact(n - 1)
     }
-    return inner_fact(limit)
+    return InnerFact(limit)
   }
 
-  f = outer_factorial(5)
+  f = OuterFactorial(5)
   <: %"  outer_factorial(5) = {f}\n"
 
   assert(f == 120)
@@ -161,7 +161,7 @@ function test_nested_recursion() {
   }
 }
 
-function test_sibling_nested() {
+function TestSiblingNested() {
   <: "\nTest sibling nested functions:\n"
 
   function calculator(x, y) {
@@ -187,12 +187,12 @@ function test_sibling_nested() {
 }
 
 <: "=== Nested Function Tests ===\n"
-test_nested_basic()
-test_nested_multiple()
-test_deep_nesting()
-test_nested_closure()
-test_nested_with_params()
-test_nested_local_vars()
-test_nested_recursion()
-test_sibling_nested()
+TestNestedBasic()
+TestNestedMultiple()
+TestDeepNesting()
+TestNestedClosure()
+TestNestedWithParams()
+TestNestedLocalVars()
+TestNestedRecursion()
+TestSiblingNested()
 <: "\n=== All Tests Completed ===\n"

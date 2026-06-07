@@ -1,27 +1,27 @@
 # Tool functions for the ReAct agent.
 # Mirrors tools.py from Simple-ReAct-Agent.
 
-function calculate(expression) {
+function Calculate(expression) {
     # TODO: no ast module for safe expression evaluation
     #       Python uses ast.parse() with whitelisted operators (ast.Add, ast.Sub, ...);
     #       A-Lang has eval() but it's unsafe (no AST whitelist control).
-    print(%"[TODO] calculate({expression})\n")
+    print(%"[TODO] Calculate({expression})\n")
     return ""
 }
 
-function web_search(query) {
+function WebSearch(query) {
     # TODO: no HTTP client; DuckDuckGo search unavailable
     #       Python: with DDGS() as ddgs: hits = list(ddgs.text(query, max_results=2))
-    print(%"[TODO] web_search({query})\n")
+    print(%"[TODO] WebSearch({query})\n")
     return ""
 }
 
 TOOLS = {
-    "calculate": %"calculate[expression]  - evaluate a math expression. Example: calculate[2**10 + 1889]",
-    "web_search": %"web_search[query]      - top web snippets via DuckDuckGo. Example: web_search[Eiffel Tower height]"
+    "calculate": %"Calculate[expression]  - evaluate a math expression. Example: Calculate[2**10 + 1889]",
+    "websearch": %"WebSearch[query]      - top web snippets via DuckDuckGo. Example: WebSearch[Eiffel Tower height]"
 }
 
-function docs() {
+function Docs() {
     result = ""
     for key : TOOLS.keys() {
         if result.len > 0 {
@@ -36,11 +36,11 @@ function docs() {
     return result
 }
 
-function dispatch(name, arg) {
+function Dispatch(name, arg) {
     if name == "calculate" {
-        return calculate(arg)
-    } else if name == "web_search" {
-        return web_search(arg)
+        return Calculate(arg)
+    } else if name == "websearch" {
+        return WebSearch(arg)
     } else if name == "finish" {
         return arg
     } else {

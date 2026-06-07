@@ -5,10 +5,10 @@ import circular_b
 
 VALUE_A = 100
 
-function get_a() {
+function GetA() {
   return VALUE_A
 }
 
-function get_combined() {
+function GetCombined() {
   return VALUE_A + circular_b.VALUE_B
 }

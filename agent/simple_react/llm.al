@@ -7,7 +7,7 @@ import net
 OLLAMA_URL = "http://localhost:11434/api/chat"
 MODEL = "llama3.2:3b"
 
-function _json_escape(s) {
+function JsonEscape(s) {
     s = s.replace("\\", "\\\\")
     s = s.replace("\"", "\\\"")
     s = s.replace("\n", "\\n")
@@ -16,7 +16,7 @@ function _json_escape(s) {
     return s
 }
 
-function _serialize_messages(messages) {
+function SerializeMessages(messages) {
     result = "["
     first = true
     for msg : messages {
@@ -24,15 +24,15 @@ function _serialize_messages(messages) {
             result = result + ","
         }
         first = false
-        role = _json_escape(msg["role"])
-        content = _json_escape(msg["content"])
+        role = JsonEscape(msg["role"])
+        content = JsonEscape(msg["content"])
         result = result + "{\"role\":\"" + role + "\",\"content\":\"" + content + "\"}"
     }
     result = result + "]"
     return result
 }
 
-function _parse_content(response) {
+function ParseContent(response) {
     marker = "\"content\":\""
     pos = response.find(marker)
     if pos == -1 {
@@ -71,9 +71,9 @@ function _parse_content(response) {
     return reply
 }
 
-function chat(messages, stop, temperature) {
+function Chat(messages, stop, temperature) {
     payload = "{\"model\":\"" + MODEL
-    payload = payload + "\",\"messages\":" + _serialize_messages(messages)
+    payload = payload + "\",\"messages\":" + SerializeMessages(messages)
     payload = payload + ",\"stream\":false"
     payload = payload + ",\"options\":{\"temperature\":" + str(temperature)
 
@@ -85,20 +85,20 @@ function chat(messages, stop, temperature) {
                 payload = payload + ","
             }
             first = false
-            payload = payload + "\"" + _json_escape(s) + "\""
+            payload = payload + "\"" + JsonEscape(s) + "\""
         }
         payload = payload + "]"
     }
 
     payload = payload + "}}"
 
-    response = net.http_post(OLLAMA_URL, payload, "application/json")
+    response = net.httpPost(OLLAMA_URL, payload, "application/json")
 
     if response == void {
         return "Error: HTTP request to Ollama at " + OLLAMA_URL + " failed"
     }
 
-    result = _parse_content(response)
+    result = ParseContent(response)
     if result.len == 0 {
         return "Error: could not parse LLM response"
     }

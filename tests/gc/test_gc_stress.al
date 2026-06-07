@@ -2,7 +2,7 @@
 # Test: GC stress test — allocate many objects in loops
 # Verifies that RC+GC doesn't crash under heavy allocation
 
-function test_stress_list() {
+function TestStressList() {
   i = 0
   while i < 200 {
     lst = [1, 2, 3, 4, 5]
@@ -12,7 +12,7 @@ function test_stress_list() {
   <: "  PASS: list stress (200 iterations)\n"
 }
 
-function test_stress_dict() {
+function TestStressDict() {
   i = 0
   while i < 200 {
     d = {"a": 1, "b": 2, "c": 3}
@@ -22,17 +22,17 @@ function test_stress_dict() {
   <: "  PASS: dict stress (200 iterations)\n"
 }
 
-function test_stress_set() {
+function TestStressSet() {
   i = 0
   while i < 200 {
     s = {1, 2, 3, 4, 5}
-    s2 = s.to_list()
+    s2 = s.toList()
     i = i + 1
   }
   <: "  PASS: set stress (200 iterations)\n"
 }
 
-function test_stress_string() {
+function TestStressString() {
   i = 0
   while i < 200 {
     s = "hello world " + str(i)
@@ -42,7 +42,7 @@ function test_stress_string() {
   <: "  PASS: string stress (200 iterations)\n"
 }
 
-function test_stress_object() {
+function TestStressObject() {
   class Item {
     x = 0
     y = 0
@@ -62,9 +62,9 @@ function test_stress_object() {
 }
 
 <: "GC stress tests:\n"
-test_stress_list()
-test_stress_dict()
-test_stress_set()
-test_stress_string()
-test_stress_object()
+TestStressList()
+TestStressDict()
+TestStressSet()
+TestStressString()
+TestStressObject()
 <: "All GC stress tests passed.\n"

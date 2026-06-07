@@ -3,7 +3,7 @@
 # Currently supports: catch (var), bare catch, throw expr
 # Type-specific catch, multiple catch, finally not yet supported
 
-function test_catch_string_exception() {
+function TestCatchStringException() {
   <: "Test catching string exception:\n"
 
   try {
@@ -15,7 +15,7 @@ function test_catch_string_exception() {
   }
 }
 
-function test_catch_int_exception() {
+function TestCatchIntException() {
   <: "Test catching integer exception:\n"
 
   try {
@@ -27,7 +27,7 @@ function test_catch_int_exception() {
   }
 }
 
-function test_catch_bool_exception() {
+function TestCatchBoolException() {
   <: "Test catching boolean exception:\n"
 
   try {
@@ -39,7 +39,7 @@ function test_catch_bool_exception() {
   }
 }
 
-function test_exception_with_condition() {
+function TestExceptionWithCondition() {
   <: "Test exception with condition in catch:\n"
 
   try {
@@ -53,7 +53,7 @@ function test_exception_with_condition() {
   }
 }
 
-function test_exception_value_comparison() {
+function TestExceptionValueComparison() {
   <: "Test comparing caught exception value:\n"
 
   result = "none"
@@ -71,7 +71,7 @@ function test_exception_value_comparison() {
   <: "\n"
 }
 
-function test_catch_runtime_void_access() {
+function TestCatchRuntimeVoidAccess() {
   <: "Test catching runtime error (uninitialized var):\n"
 
   try {
@@ -85,10 +85,10 @@ function test_catch_runtime_void_access() {
 }
 
 <: "=== Exception Type Tests ===\n"
-test_catch_string_exception()
-test_catch_int_exception()
-test_catch_bool_exception()
-test_exception_with_condition()
-test_exception_value_comparison()
-test_catch_runtime_void_access()
+TestCatchStringException()
+TestCatchIntException()
+TestCatchBoolException()
+TestExceptionWithCondition()
+TestExceptionValueComparison()
+TestCatchRuntimeVoidAccess()
 <: "\n=== All Exception Type Tests Completed ===\n"

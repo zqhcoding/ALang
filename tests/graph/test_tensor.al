@@ -1,7 +1,7 @@
 #!al
 # Test tensor type and creation
 
-function test_tensor_type() {
+function TestTensorType() {
   <: "Test tensor type:\n"
 
   # Tensor type annotation
@@ -11,7 +11,7 @@ function test_tensor_type() {
   <: "  PASS: tensor type\n"
 }
 
-function test_tensor_creation() {
+function TestTensorCreation() {
   <: "\nTest tensor creation:\n"
 
   # Create tensor
@@ -21,10 +21,10 @@ function test_tensor_creation() {
   <: "  PASS: tensor creation\n"
 }
 
-function test_tensor_in_graph() {
+function TestTensorInGraph() {
   <: "\nTest tensor in graph:\n"
 
-  graph tensor_net(x : tensor) {
+  graph tensorNet(x : tensor) {
     y = ops.relu(x)
     return y
   }
@@ -32,7 +32,7 @@ function test_tensor_in_graph() {
   <: "  PASS: tensor in graph\n"
 }
 
-function test_tensor_operations() {
+function TestTensorOperations() {
   <: "\nTest tensor operations:\n"
 
   a = tensor([1, 2])
@@ -43,7 +43,7 @@ function test_tensor_operations() {
   <: "  PASS: tensor operations\n"
 }
 
-function test_tensor_dimensions() {
+function TestTensorDimensions() {
   <: "\nTest tensor dimensions:\n"
 
   # 2D tensor
@@ -57,7 +57,7 @@ function test_tensor_dimensions() {
   <: "  PASS: tensor dimensions\n"
 }
 
-function test_tensor_shape() {
+function TestTensorShape() {
   <: "\nTest tensor shape:\n"
 
   t = tensor([10, 20, 30])
@@ -68,21 +68,21 @@ function test_tensor_shape() {
   <: "  PASS: tensor shape\n"
 }
 
-function test_tensor_dtype() {
+function TestTensorDtype() {
   <: "\nTest tensor dtype:\n"
 
   # Float tensor
-  float_t = tensor([1.0, 2.0, 3.0])
+  floatT = tensor([1.0, 2.0, 3.0])
 
   # Int tensor
-  int_t = tensor([1, 2, 3])
+  intT = tensor([1, 2, 3])
 
   <: %"  tensors with different types\n"
 
   <: "  PASS: tensor dtype\n"
 }
 
-function test_tensor_from_array() {
+function TestTensorFromArray() {
   <: "\nTest tensor from array:\n"
 
   arr = [1, 2, 3, 4, 5]
@@ -94,12 +94,12 @@ function test_tensor_from_array() {
 }
 
 <: "=== Tensor Tests ===\n"
-test_tensor_type()
-test_tensor_creation()
-test_tensor_in_graph()
-test_tensor_operations()
-test_tensor_dimensions()
-test_tensor_shape()
-test_tensor_dtype()
-test_tensor_from_array()
+TestTensorType()
+TestTensorCreation()
+TestTensorInGraph()
+TestTensorOperations()
+TestTensorDimensions()
+TestTensorShape()
+TestTensorDtype()
+TestTensorFromArray()
 <: "\n=== All Tests Completed ===\n"

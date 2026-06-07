@@ -4,39 +4,39 @@
 import config as cfg
 import ../repl_utils/array_utils as arr_utils
 
-function is_repl_command(input) {
+function IsReplCommand(input) {
     commands = ["/", "/help", "/quit", "/history", "/clear", "/version", "/about",
                 "/specials", "/status", "/h", "/q", "/hi", "/c", "/v", "/a", "/s", "/st"]
-    return arr_utils.array_contains(commands, input)
+    return arr_utils.ArrayContains(commands, input)
 }
 
-function handle_help() {
+function HandleHelp() {
     for line : cfg.REPL_HELP_TEXT {
         <: line + "\n"
     }
 }
 
-function handle_about() {
+function HandleAbout() {
     for line : cfg.REPL_ABOUT_TEXT {
         <: line + "\n"
     }
 }
 
-function handle_version() {
+function HandleVersion() {
     <: %"A-Lang REPL v{cfg.REPL_VERSION}\n"
 }
 
-function handle_command(cmd) {
+function HandleCommand(cmd) {
     if cmd == "/" {
-        handle_help()
+        HandleHelp()
         return "continue"
     }
     if cmd == "/help" {
-        handle_help()
+        HandleHelp()
         return "continue"
     }
     if cmd == "/h" {
-        handle_help()
+        HandleHelp()
         return "continue"
     }
     if cmd == "/quit" {
@@ -46,19 +46,19 @@ function handle_command(cmd) {
         return "quit"
     }
     if cmd == "/about" {
-        handle_about()
+        HandleAbout()
         return "continue"
     }
     if cmd == "/a" {
-        handle_about()
+        HandleAbout()
         return "continue"
     }
     if cmd == "/version" {
-        handle_version()
+        HandleVersion()
         return "continue"
     }
     if cmd == "/v" {
-        handle_version()
+        HandleVersion()
         return "continue"
     }
     if cmd == "/clear" {

@@ -29,7 +29,7 @@ enum IntrinsicType {
   IntrinsicType_assert,
   IntrinsicType_eval,
   IntrinsicType_exec,
-  IntrinsicType_readline,
+  IntrinsicType_readLine,
   IntrinsicType_type,
   IntrinsicType_len,
   IntrinsicType_range,

@@ -13,8 +13,8 @@ c = time.clock()
 <: type(c).name
 <: "\n"
 
-# localtime() returns dict with year/month/day/hour/min/sec
-lt = time.localtime(t)
+# localTime() returns dict with year/month/day/hour/min/sec
+lt = time.localTime(t)
 <: lt["year"]
 <: "\n"
 <: lt["month"]

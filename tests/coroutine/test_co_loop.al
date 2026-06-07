@@ -1,5 +1,5 @@
 # Test: coroutine with long loop (more than 100 instructions, tests preemption)
-function long_loop(n) {
+function LongLoop(n) {
     i = 0
     sum = 0
     while i < n {
@@ -10,5 +10,5 @@ function long_loop(n) {
 }
 
 # 500 iterations — forces multiple preemption slices
-c = co long_loop(500)
+c = co LongLoop(500)
 <: c.result

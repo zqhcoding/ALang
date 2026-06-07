@@ -2,7 +2,7 @@
 # Test comment syntax
 # This is a # style comment
 
-function test_hash_comments() {
+function TestHashComments() {
   <: "Test # style comments:\n"
 
   # Single line # comment
@@ -26,7 +26,7 @@ function test_hash_comments() {
   }
 }
 
-function test_double_slash_comments() {
+function TestDoubleSlashComments() {
   <: "\nTest // style comments:\n"
 
   // Single line // comment
@@ -49,7 +49,7 @@ function test_double_slash_comments() {
   }
 }
 
-function test_mixed_comments() {
+function TestMixedComments() {
   <: "\nTest mixed comment styles:\n"
 
   # Hash comment
@@ -70,7 +70,7 @@ function test_mixed_comments() {
   }
 }
 
-function test_comments_in_blocks() {
+function TestCommentsInBlocks() {
   <: "\nTest comments inside code blocks:\n"
 
   # Comment before block
@@ -85,8 +85,8 @@ function test_comments_in_blocks() {
 }
 
 <: "=== Comment Tests ===\n"
-test_hash_comments()
-test_double_slash_comments()
-test_mixed_comments()
-test_comments_in_blocks()
+TestHashComments()
+TestDoubleSlashComments()
+TestMixedComments()
+TestCommentsInBlocks()
 <: "\n=== All Tests Completed ===\n"

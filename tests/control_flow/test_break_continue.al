@@ -1,7 +1,7 @@
 #!al
 # Test break and continue functionality
 
-function test_break_in_while() {
+function TestBreakInWhile() {
   <: "Test break in while loop:\n"
   i = 0
   while i < 10 {
@@ -15,7 +15,7 @@ function test_break_in_while() {
   <: "  PASS: break exits loop early\n"
 }
 
-function test_continue_in_while() {
+function TestContinueInWhile() {
   <: "\nTest continue in while loop:\n"
   i = 0
   count = 0
@@ -37,7 +37,7 @@ function test_continue_in_while() {
   }
 }
 
-function test_break_in_for() {
+function TestBreakInFor() {
   <: "\nTest break in for loop:\n"
   arr = [1, 2, 3, 4, 5, 6, 7]
   for x : arr {
@@ -50,7 +50,7 @@ function test_break_in_for() {
   <: "  PASS: break exits for loop early\n"
 }
 
-function test_continue_in_for() {
+function TestContinueInFor() {
   <: "\nTest continue in for loop:\n"
   arr = [1, 2, 3, 4, 5]
   sum = 0
@@ -72,8 +72,8 @@ function test_continue_in_for() {
 }
 
 <: "=== Break/Continue Tests ===\n"
-test_break_in_while()
-test_continue_in_while()
-test_break_in_for()
-test_continue_in_for()
+TestBreakInWhile()
+TestContinueInWhile()
+TestBreakInFor()
+TestContinueInFor()
 <: "\n=== All Tests Completed ===\n"

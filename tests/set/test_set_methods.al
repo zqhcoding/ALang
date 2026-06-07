@@ -1,6 +1,6 @@
 # Test: Set methods (all 15)
 # Covers: add, remove, pop, clear, contains/has, empty, copy,
-#         union, intersection, difference, to_list, map, filter, join, to_string
+#         union, intersection, difference, toList, map, filter, join, toString
 
 # ===== add =====
 s1 = {1, 2, 3}
@@ -85,9 +85,9 @@ assert(s19.len == 1)
 assert(s19.contains(1) == true)
 assert(s19.contains(2) == false)
 
-# ===== to_list =====
+# ===== toList =====
 s20 = {1, 2, 3}
-l = s20.to_list()
+l = s20.toList()
 assert(l.len == 3)
 
 # ===== join =====
@@ -95,9 +95,9 @@ s21 = {1, 2, 3}
 j = s21.join(",")
 assert(j.len > 0)
 
-# ===== to_string =====
+# ===== toString =====
 s22 = {1}
-assert(s22.to_string().len > 0)
+assert(s22.toString().len > 0)
 
 # ===== len =====
 s23 = {1, 2, 3}

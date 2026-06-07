@@ -1,29 +1,29 @@
 #!al
 # Test class initializer with expression default values
 
-function test_class_with_class_attr_default() {
+function TestClassWithClassAttrDefault() {
   <: "Test class with class expression as default:\n"
 
   class Inner {
-    inner_val = 20
+    InnerVal = 20
   }
 
   class Outer {
-    outer_val = 10
+    OuterVal = 10
     inner = Inner()
   }
 
   o = Outer()
-  <: %"  o.outer_val = {o.outer_val}\n"
-  <: %"  o.inner.inner_val = {o.inner.inner_val}\n"
+  <: %"  o.outer_val = {o.OuterVal}\n"
+  <: %"  o.inner.inner_val = {o.inner.InnerVal}\n"
 
-  assert(o.outer_val == 10 && o.inner.inner_val == 20)
-  if o.outer_val == 10 && o.inner.inner_val == 20 {
+  assert(o.OuterVal == 10 && o.inner.InnerVal == 20)
+  if o.OuterVal == 10 && o.inner.InnerVal == 20 {
     <: "  PASS: class with class attr default\n"
   }
 }
 
-function test_class_with_expr_default() {
+function TestClassWithExprDefault() {
   <: "\nTest class with expression default:\n"
 
   class Config {
@@ -41,7 +41,7 @@ function test_class_with_expr_default() {
   }
 }
 
-function test_class_with_array_default() {
+function TestClassWithArrayDefault() {
   <: "\nTest class with array default:\n"
 
   class Collection {
@@ -58,7 +58,7 @@ function test_class_with_array_default() {
   }
 }
 
-function test_class_with_string_default() {
+function TestClassWithStringDefault() {
   <: "\nTest class with string expression default:\n"
 
   class Message {
@@ -78,8 +78,8 @@ function test_class_with_string_default() {
 }
 
 <: "=== Class Expression Default Tests ===\n"
-test_class_with_class_attr_default()
-test_class_with_expr_default()
-test_class_with_array_default()
-test_class_with_string_default()
+TestClassWithClassAttrDefault()
+TestClassWithExprDefault()
+TestClassWithArrayDefault()
+TestClassWithStringDefault()
 <: "\n=== All Tests Completed ===\n"

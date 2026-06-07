@@ -10,7 +10,7 @@ class TestComments {
   // Another comment
 }
 
-function test_c_style_comments() {
+function TestCStyleComments() {
   <: "Test C-style comments:\n"
   // Comment in function
   t = TestComments()
@@ -19,4 +19,4 @@ function test_c_style_comments() {
   <: "  PASS: C-style comments\n"
 }
 
-test_c_style_comments()
+TestCStyleComments()

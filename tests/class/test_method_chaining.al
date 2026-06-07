@@ -1,7 +1,7 @@
 #!al
 # Test method chaining: obj.method1().method2().method3()
 
-function test_simple_chain() {
+function TestSimpleChain() {
   <: "Test simple method chain:\n"
 
   class ChainTest {
@@ -25,7 +25,7 @@ function test_simple_chain() {
   <: "  PASS: simple method chain\n"
 }
 
-function test_chain_with_returns() {
+function TestChainWithReturns() {
   <: "\nTest chain with return values:\n"
 
   class MathChain {
@@ -59,7 +59,7 @@ function test_chain_with_returns() {
   <: "  PASS: chain with returns\n"
 }
 
-function test_chain_with_condition() {
+function TestChainWithCondition() {
   <: "\nTest chain with conditional:\n"
 
   class ConditionalChain {
@@ -71,7 +71,7 @@ function test_chain_with_condition() {
       return this
     }
 
-    function add_if(x) {
+    function AddIf(x) {
       if this.enabled {
         this.value = this.value + x
       }
@@ -84,14 +84,14 @@ function test_chain_with_condition() {
   }
 
   cc = ConditionalChain()
-  cc.add_if(10).add_if(20).toggle().add_if(30)
+  cc.AddIf(10).AddIf(20).toggle().AddIf(30)
 
   <: %"  value = {cc.get()}\n"
 
   <: "  PASS: chain with condition\n"
 }
 
-function test_chain_in_expression() {
+function TestChainInExpression() {
   <: "\nTest chain in expression:\n"
 
   class Builder {
@@ -118,7 +118,7 @@ function test_chain_in_expression() {
   }
 }
 
-function test_nested_chain() {
+function TestNestedChain() {
   <: "\nTest nested chain:\n"
 
   class Inner {
@@ -137,20 +137,20 @@ function test_nested_chain() {
   class Outer {
     inner = Inner()
 
-    function do_inner() {
+    function DoInner() {
       return this.inner
     }
   }
 
   o = Outer()
-  val = o.do_inner().set(50).get()
+  val = o.DoInner().set(50).get()
 
   <: %"  nested chain value = {val}\n"
 
   <: "  PASS: nested chain\n"
 }
 
-function test_chain_with_array() {
+function TestChainWithArray() {
   <: "\nTest chain with array operations:\n"
 
   class Collection {
@@ -167,7 +167,7 @@ function test_chain_with_array() {
       return this
     }
 
-    function get_arr() {
+    function GetArr() {
       return this.items
     }
   }
@@ -175,25 +175,25 @@ function test_chain_with_array() {
   c = Collection()
   c.set(1).next().set(2).next().set(3)
 
-  <: %"  items = {c.get_arr()}\n"
+  <: %"  items = {c.GetArr()}\n"
 
   <: "  PASS: chain with array\n"
 }
 
-function test_chain_break() {
+function TestChainBreak() {
   <: "\nTest chain break:\n"
 
   class Breaker {
     value = 0
-    should_stop = false
+    ShouldStop = false
 
     function process(x) {
-      if this.should_stop {
+      if this.ShouldStop {
         return this
       }
       this.value = this.value + x
       if this.value > 30 {
-        this.should_stop = true
+        this.ShouldStop = true
       }
       return this
     }
@@ -212,11 +212,11 @@ function test_chain_break() {
 }
 
 <: "=== Method Chaining Tests ===\n"
-test_simple_chain()
-test_chain_with_returns()
-test_chain_with_condition()
-test_chain_in_expression()
-test_nested_chain()
-test_chain_with_array()
-test_chain_break()
+TestSimpleChain()
+TestChainWithReturns()
+TestChainWithCondition()
+TestChainInExpression()
+TestNestedChain()
+TestChainWithArray()
+TestChainBreak()
 <: "\n=== All Tests Completed ===\n"

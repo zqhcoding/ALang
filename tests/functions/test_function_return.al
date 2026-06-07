@@ -1,14 +1,14 @@
 #!al
 # Test function return values
 
-function test_single_return() {
+function TestSingleReturn() {
   <: "Test single return statement:\n"
 
-  function get_value() {
+  function GetValue() {
     return 42
   }
 
-  v = get_value()
+  v = GetValue()
   <: %"  get_value() = {v}\n"
 
   assert(v == 42)
@@ -17,26 +17,26 @@ function test_single_return() {
   }
 }
 
-function test_early_return() {
+function TestEarlyReturn() {
   <: "\nTest early return:\n"
 
-  function check_positive(n) {
+  function CheckPositive(n) {
     if n < 0 {
       return false
     }
     return true
   }
 
-  <: %"  check_positive(5) = {check_positive(5)}\n"
-  <: %"  check_positive(-3) = {check_positive(-3)}\n"
+  <: %"  check_positive(5) = {CheckPositive(5)}\n"
+  <: %"  check_positive(-3) = {CheckPositive(-3)}\n"
 
-  assert(check_positive(5) && not check_positive(-3))
-  if check_positive(5) && not check_positive(-3) {
+  assert(CheckPositive(5) && not CheckPositive(-3))
+  if CheckPositive(5) && not CheckPositive(-3) {
     <: "  PASS: early return\n"
   }
 }
 
-function test_multiple_return_paths() {
+function TestMultipleReturnPaths() {
   <: "\nTest multiple return paths:\n"
 
   function classify(n) {
@@ -62,7 +62,7 @@ function test_multiple_return_paths() {
   }
 }
 
-function test_return_expression() {
+function TestReturnExpression() {
   <: "\nTest return with complex expression:\n"
 
   function compute(a, b, c) {
@@ -79,10 +79,10 @@ function test_return_expression() {
   }
 }
 
-function test_return_in_loop() {
+function TestReturnInLoop() {
   <: "\nTest return inside loop:\n"
 
-  function find_first(arr, target) {
+  function FindFirst(arr, target) {
     for x : arr {
       if x == target {
         return x
@@ -93,69 +93,69 @@ function test_return_in_loop() {
 
   arr = [10, 20, 30, 40, 50]
 
-  <: %"  find_first(arr, 30) = {find_first(arr, 30)}\n"
-  <: %"  find_first(arr, 25) = {find_first(arr, 25)}\n"
+  <: %"  find_first(arr, 30) = {FindFirst(arr, 30)}\n"
+  <: %"  find_first(arr, 25) = {FindFirst(arr, 25)}\n"
 
-  assert(find_first(arr, 30) == 30 && find_first(arr, 25) == -1)
-  if find_first(arr, 30) == 30 && find_first(arr, 25) == -1 {
+  assert(FindFirst(arr, 30) == 30 && FindFirst(arr, 25) == -1)
+  if FindFirst(arr, 30) == 30 && FindFirst(arr, 25) == -1 {
     <: "  PASS: return in loop\n"
   }
 }
 
-function test_no_return_value() {
+function TestNoReturnValue() {
   <: "\nTest function without return value:\n"
 
-  function do_something(x) {
+  function DoSomething(x) {
     <: %"    processing {x}\n"
     # No return statement
   }
 
-  do_something(100)
+  DoSomething(100)
 
   <: "  PASS: function without return\n"
 }
 
-function test_return_void_explicit() {
+function TestReturnVoidExplicit() {
   <: "\nTest explicit void return:\n"
 
-  function void_func(x) {
+  function VoidFunc(x) {
     <: %"    value: {x}\n"
     return  # Explicit void return
   }
 
-  void_func(50)
+  VoidFunc(50)
 
   <: "  PASS: explicit void return\n"
 }
 
-function test_return_different_types() {
+function TestReturnDifferentTypes() {
   <: "\nTest returning different types:\n"
 
-  function return_int() {
+  function ReturnInt() {
     return 100
   }
 
-  function return_float() {
+  function ReturnFloat() {
     return 3.14159
   }
 
-  function return_str() {
+  function ReturnStr() {
     return "hello"
   }
 
-  function return_bool() {
+  function ReturnBool() {
     return true
   }
 
-  <: %"  int: {return_int()}\n"
-  <: %"  float: {return_float()}\n"
-  <: %"  str: {return_str()}\n"
-  <: %"  bool: {return_bool()}\n"
+  <: %"  int: {ReturnInt()}\n"
+  <: %"  float: {ReturnFloat()}\n"
+  <: %"  str: {ReturnStr()}\n"
+  <: %"  bool: {ReturnBool()}\n"
 
   <: "  PASS: return different types\n"
 }
 
-function test_nested_return() {
+function TestNestedReturn() {
   <: "\nTest nested function return:\n"
 
   function outer(x) {
@@ -176,13 +176,13 @@ function test_nested_return() {
 }
 
 <: "=== Function Return Tests ===\n"
-test_single_return()
-test_early_return()
-test_multiple_return_paths()
-test_return_expression()
-test_return_in_loop()
-test_no_return_value()
-test_return_void_explicit()
-test_return_different_types()
-test_nested_return()
+TestSingleReturn()
+TestEarlyReturn()
+TestMultipleReturnPaths()
+TestReturnExpression()
+TestReturnInLoop()
+TestNoReturnValue()
+TestReturnVoidExplicit()
+TestReturnDifferentTypes()
+TestNestedReturn()
 <: "\n=== All Tests Completed ===\n"

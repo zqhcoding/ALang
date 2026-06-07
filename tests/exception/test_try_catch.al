@@ -1,7 +1,7 @@
 #!al
 # Test try/catch exception handling
 
-function test_basic_try_catch() {
+function TestBasicTryCatch() {
   <: "Test basic try/catch:\n"
 
   # Basic try-catch: catch an explicit throw
@@ -14,7 +14,7 @@ function test_basic_try_catch() {
   }
 }
 
-function test_bare_catch() {
+function TestBareCatch() {
   <: "Test bare catch (no variable):\n"
 
   try {
@@ -24,7 +24,7 @@ function test_bare_catch() {
   }
 }
 
-function test_catch_runtime_div_zero() {
+function TestCatchRuntimeDivZero() {
   <: "Test catching division by zero:\n"
 
   try {
@@ -37,7 +37,7 @@ function test_catch_runtime_div_zero() {
   }
 }
 
-function test_catch_runtime_type_error() {
+function TestCatchRuntimeTypeError() {
   <: "Test catching type mismatch:\n"
 
   try {
@@ -49,7 +49,7 @@ function test_catch_runtime_type_error() {
   }
 }
 
-function test_try_no_exception() {
+function TestTryNoException() {
   <: "Test try block with no exception:\n"
 
   result = 0
@@ -63,30 +63,30 @@ function test_try_no_exception() {
   <: "\n"
 }
 
-function test_nested_try_catch() {
+function TestNestedTryCatch() {
   <: "Test nested try/catch:\n"
 
-  outer_result = "none"
-  inner_result = "none"
+  outerResult = "none"
+  innerResult = "none"
   try {
     try {
       throw "inner error"
     } catch e {
-      inner_result = e
+      innerResult = e
     }
     throw "outer error"
   } catch e {
-    outer_result = e
+    outerResult = e
   }
   <: "  inner: "
-  <: inner_result
+  <: innerResult
   <: "\n"
   <: "  outer: "
-  <: outer_result
+  <: outerResult
   <: "\n"
 }
 
-function test_exception_in_function() {
+function TestExceptionInFunction() {
   <: "Test exception propagating through function:\n"
 
   function risky() {
@@ -104,7 +104,7 @@ function test_exception_in_function() {
   <: "\n"
 }
 
-function test_catch_dict_key_error() {
+function TestCatchDictKeyError() {
   <: "Test catching dict key not found:\n"
 
   d = dict("name", "alice", "age", 30)
@@ -118,7 +118,7 @@ function test_catch_dict_key_error() {
   }
 }
 
-function test_catch_array_index_error() {
+function TestCatchArrayIndexError() {
   <: "Test catching array out of bounds:\n"
 
   arr = [1, 2, 3]
@@ -133,13 +133,13 @@ function test_catch_array_index_error() {
 }
 
 <: "=== Try/Catch Tests ===\n"
-test_basic_try_catch()
-test_bare_catch()
-test_catch_runtime_div_zero()
-test_catch_runtime_type_error()
-test_try_no_exception()
-test_nested_try_catch()
-test_exception_in_function()
-test_catch_dict_key_error()
-test_catch_array_index_error()
+TestBasicTryCatch()
+TestBareCatch()
+TestCatchRuntimeDivZero()
+TestCatchRuntimeTypeError()
+TestTryNoException()
+TestNestedTryCatch()
+TestExceptionInFunction()
+TestCatchDictKeyError()
+TestCatchArrayIndexError()
 <: "\n=== All Try/Catch Tests Completed ===\n"

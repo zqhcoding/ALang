@@ -1,7 +1,7 @@
 #!al
 # Test basic import statement: import module
 
-function test_import_module() {
+function TestImportModule() {
   <: "Test import module:\n"
 
   import module_test_a
@@ -12,7 +12,7 @@ function test_import_module() {
   <: "  PASS: import module\n"
 }
 
-function test_import_multiple_modules() {
+function TestImportMultipleModules() {
   <: "\nTest import multiple modules:\n"
 
   import module_test_a
@@ -24,21 +24,21 @@ function test_import_multiple_modules() {
   <: "  PASS: import multiple modules\n"
 }
 
-function test_import_in_function() {
+function TestImportInFunction() {
   <: "\nTest import in function scope:\n"
 
-  function use_import() {
+  function UseImport() {
     import module_test_a
     return module_test_a.add(1, 2)
   }
 
-  result = use_import()
+  result = UseImport()
   <: %"  use_import() = {result}\n"
 
   <: "  PASS: import in function\n"
 }
 
-function test_import_nested_call() {
+function TestImportNestedCall() {
   <: "\nTest import with nested function calls:\n"
 
   import module_test_a
@@ -53,7 +53,7 @@ function test_import_nested_call() {
   <: "  PASS: import nested call\n"
 }
 
-function test_import_multiple_times() {
+function TestImportMultipleTimes() {
   <: "\nTest multiple import statements:\n"
 
   # Import same module twice (should not cause issues)
@@ -65,7 +65,7 @@ function test_import_multiple_times() {
   <: "  PASS: multiple imports\n"
 }
 
-function test_import_and_override() {
+function TestImportAndOverride() {
   <: "\nTest import and use in different scopes:\n"
 
   import module_test_a
@@ -85,10 +85,10 @@ function test_import_and_override() {
 }
 
 <: "=== Import Basic Tests ===\n"
-test_import_module()
-test_import_multiple_modules()
-test_import_in_function()
-test_import_nested_call()
-test_import_multiple_times()
-test_import_and_override()
+TestImportModule()
+TestImportMultipleModules()
+TestImportInFunction()
+TestImportNestedCall()
+TestImportMultipleTimes()
+TestImportAndOverride()
 <: "\n=== All Tests Completed ===\n"

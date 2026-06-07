@@ -5,7 +5,7 @@
 
 '''SKIP
 
-function test_const_modifier() {
+function TestConstModifier() {
   <: "Test 'const' keyword modifier:\n"
   <: "  NOTE: This keyword is NOT IMPLEMENTED\n"
 
@@ -14,23 +14,23 @@ function test_const_modifier() {
 
   <: %"  const PI = {PI}\n"
 
-  function circle_area(radius) {
+  function CircleArea(radius) {
     const factor = PI * 2
     return factor * radius
   }
 
-  <: %"  circle_area(5) = {circle_area(5)}\n"
+  <: %"  circle_area(5) = {CircleArea(5)}\n"
   <: "  If this runs, syntax parsing works\n"
 }
 
-function test_const_in_class() {
+function TestConstInClass() {
   <: "\nTest const in class:\n"
   <: "  NOTE: This keyword is NOT IMPLEMENTED\n"
 
   class Constants {
     const MAX_SIZE = 100
 
-    function check_size(size) {
+    function CheckSize(size) {
       if size > MAX_SIZE {
         return false
       }
@@ -42,19 +42,19 @@ function test_const_in_class() {
   <: "  If this runs, syntax parsing works\n"
 }
 
-function test_const_function() {
+function TestConstFunction() {
   <: "\nTest const function modifier:\n"
   <: "  NOTE: This keyword is NOT IMPLEMENTED\n"
 
-  const function pure_func(x) {
+  const function PureFunc(x) {
     return x * 2
   }
 
-  <: %"  const pure_func(10) = {pure_func(10)}\n"
+  <: %"  const pure_func(10) = {PureFunc(10)}\n"
   <: "  If this runs, syntax parsing works\n"
 }
 
-function test_const_immutable() {
+function TestConstImmutable() {
   <: "\nTest const immutability (should fail modification):\n"
   <: "  NOTE: This keyword is NOT IMPLEMENTED\n"
 
@@ -70,10 +70,10 @@ function test_const_immutable() {
 
 <: "=== Const Keyword Tests (Syntax Parsing) ===\n"
 <: "These tests verify syntax parsing for unimplemented modifier\n"
-test_const_modifier()
-test_const_in_class()
-test_const_function()
-test_const_immutable()
+TestConstModifier()
+TestConstInClass()
+TestConstFunction()
+TestConstImmutable()
 <: "\n=== All Tests Completed ===\n"
 
 '''

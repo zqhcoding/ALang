@@ -32,14 +32,35 @@ PYTHONPATH=build/py:py/python python py/python/check_api.py
 - **ALL comments must be in English only** - Never use Chinese or other non-English text in code comments
 - Before committing, verify no non-ASCII characters in comments: `git diff --cached | grep "^+" | grep -P '[^\x00-\x7F]'`
 - **All control flow statements (`if`/`else`/`while`/`for`/`elif`) must use braces `{}` even for single-line bodies. Never write `if (cond) stmt;` or `if (cond)\n    stmt;` without braces.**
-- **Naming conventions (camelCase/PascalCase, NO snake_case):**
-  - **PascalCase** for: type names, struct names, function definitions, enum values (e.g., `LangSlot`, `LangModuleApi`, `NetHvAddTimer`, `SlotBool`)
-  - **camelCase** for: local variables, function parameters, struct member variables (e.g., `delayMs`, `peerHost`, `ctxPtr`, `argCount`)
-  - **camelCase_** (trailing underscore) for: class member variables (e.g., `readyQueue_`, `blockingPumpFunc_`)
-  - **camelCase** for: getter/setter methods (no trailing underscore on methods)
-  - **Macro constants**: UPPER_SNAKE_CASE (e.g., `LANG_SLOT_BOOL`, `LANG_MODULE_API_VERSION`)
-  - **C standard library types/functions**: preserve original naming (e.g., `sockaddr_in`, `getaddrinfo`, `hevent_userdata`)
-  - Avoid `alang_` prefix; use `Lang` prefix for public API types (e.g., `LangSlot`, not `alang_slot_t`)
+## Naming Conventions
+
+### C++ Code (lang/c/, modules/, lang/ir/, lang/rt/, py/)
+
+- **PascalCase** for: type names, struct names, function definitions, enum values (e.g., `LangSlot`, `LangModuleApi`, `NetHvAddTimer`, `SlotBool`)
+- **camelCase** for: local variables, function parameters, struct member variables (e.g., `delayMs`, `peerHost`, `ctxPtr`, `argCount`)
+- **camelCase_** (trailing underscore) for: class member variables (e.g., `readyQueue_`, `blockingPumpFunc_`)
+- **camelCase** for: getter/setter methods (no trailing underscore on methods)
+- **Macro constants**: UPPER_SNAKE_CASE (e.g., `LANG_SLOT_BOOL`, `LANG_MODULE_API_VERSION`)
+- **C standard library types/functions**: preserve original naming (e.g., `sockaddr_in`, `getaddrinfo`, `hevent_userdata`)
+- Avoid `alang_` prefix; use `Lang` prefix for public API types (e.g., `LangSlot`, not `alang_slot_t`)
+- NO snake_case for identifiers (except macros and C stdlib names)
+
+### A-Lang Source Code (*.al files — the language itself)
+
+- **PascalCase** for: function definitions and calls (e.g., `ParseAction`, `AgentTurn`, `WebSearch`, `TestLenProperty`)
+- **camelCase** for: local variables, parameters, class attributes (e.g., `actionPos`, `emptyCount`, `baseVal`)
+- **PascalCase** for: class method definitions (e.g., `SetName`, `IsAlive`, `TakeDamage`)
+- **camelCase** for: built-in type methods (e.g., `.append()`, `.toString()`, `.startsWith()` — these are lowercase-starting because they're methods on built-in types, not user-defined functions)
+- **snake_case NOT allowed** for user-defined identifiers — use PascalCase/camelCase instead
+- **File and directory names**: snake_case is allowed (e.g., `test_array_methods.al`, `repl_utils/`, `simple_react/`)
+- String literals are NOT affected by naming conventions — preserve their original content
+
+### Built-in Method / Intrinsic Names (user-facing API)
+
+- **camelCase** for built-in type methods (e.g., `.toString()`, `.startsWith()`, `.rFind()`, `.toList()`)
+- **camelCase** for module function names (e.g., `net.httpGet`, `fs.readFile`, `time.timeNs`, `os.getEnv`)
+- **PascalCase** for intrinsic/global functions (e.g., `readLine`, `type`, `range`)
+- snake_case names must be **rejected with explicit errors** directing users to the correct form (e.g., `'to_string' is incorrect, use 'toString'`). When adding new built-in methods or intrinsics, also add error checks for common snake_case misspellings.
 
 ## Git Commit Rules
 

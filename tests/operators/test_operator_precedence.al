@@ -1,7 +1,7 @@
 #!al
 # Test operator precedence
 
-function test_arithmetic_precedence() {
+function TestArithmeticPrecedence() {
   <: "Test arithmetic precedence:\n"
 
   # * and / have higher precedence than + and -
@@ -30,7 +30,7 @@ function test_arithmetic_precedence() {
   }
 }
 
-function test_comparison_precedence() {
+function TestComparisonPrecedence() {
   <: "\nTest comparison precedence:\n"
 
   # Comparison lower than arithmetic
@@ -49,7 +49,7 @@ function test_comparison_precedence() {
   }
 }
 
-function test_logical_precedence() {
+function TestLogicalPrecedence() {
   <: "\nTest logical precedence:\n"
 
   # && has higher precedence than ||
@@ -75,7 +75,7 @@ function test_logical_precedence() {
   }
 }
 
-function test_parentheses_override() {
+function TestParenthesesOverride() {
   <: "\nTest parentheses override precedence:\n"
 
   # Override arithmetic
@@ -105,7 +105,7 @@ function test_parentheses_override() {
   }
 }
 
-function test_mixed_precedence() {
+function TestMixedPrecedence() {
   <: "\nTest mixed operator precedence:\n"
 
   # Arithmetic + comparison + logical
@@ -129,9 +129,9 @@ function test_mixed_precedence() {
 }
 
 <: "=== Operator Precedence Tests ===\n"
-test_arithmetic_precedence()
-test_comparison_precedence()
-test_logical_precedence()
-test_parentheses_override()
-test_mixed_precedence()
+TestArithmeticPrecedence()
+TestComparisonPrecedence()
+TestLogicalPrecedence()
+TestParenthesesOverride()
+TestMixedPrecedence()
 <: "\n=== All Tests Completed ===\n"

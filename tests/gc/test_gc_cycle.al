@@ -2,7 +2,7 @@
 # Test: GC cycle collection — circular references
 # Verifies that mark-sweep collects cycles that RC alone cannot
 
-function test_cycle_two_objects() {
+function TestCycleTwoObjects() {
   class Node {
     val = 0
     ref = void
@@ -21,7 +21,7 @@ function test_cycle_two_objects() {
   <: "  PASS: two-object cycle (50 iterations)\n"
 }
 
-function test_cycle_three_objects() {
+function TestCycleThreeObjects() {
   class Node {
     val = 0
     ref = void
@@ -43,7 +43,7 @@ function test_cycle_three_objects() {
   <: "  PASS: three-object cycle (50 iterations)\n"
 }
 
-function test_cycle_self_reference() {
+function TestCycleSelfReference() {
   class SelfRef {
     val = 0
     ref = void
@@ -59,7 +59,7 @@ function test_cycle_self_reference() {
   <: "  PASS: self-referencing object (50 iterations)\n"
 }
 
-function test_cycle_parent_child() {
+function TestCycleParentChild() {
   class Parent {
     name = ""
     child = void
@@ -67,7 +67,7 @@ function test_cycle_parent_child() {
 
   class Child {
     name = ""
-    parent_ref = void
+    ParentRef = void
   }
 
   i = 0
@@ -77,15 +77,15 @@ function test_cycle_parent_child() {
     parent.name = "parent"
     child.name = "child"
     parent.child = child
-    child.parent_ref = parent
-    result = child.parent_ref.name
+    child.ParentRef = parent
+    result = child.ParentRef.name
     assert(result == "parent")
     i = i + 1
   }
   <: "  PASS: parent-child cycle with access (50 iterations)\n"
 }
 
-function test_mixed_cycle() {
+function TestMixedCycle() {
   class Container {
     items = void
     meta = void
@@ -110,9 +110,9 @@ function test_mixed_cycle() {
 }
 
 <: "GC cycle tests:\n"
-test_cycle_two_objects()
-test_cycle_three_objects()
-test_cycle_self_reference()
-test_cycle_parent_child()
-test_mixed_cycle()
+TestCycleTwoObjects()
+TestCycleThreeObjects()
+TestCycleSelfReference()
+TestCycleParentChild()
+TestMixedCycle()
 <: "All GC cycle tests passed.\n"

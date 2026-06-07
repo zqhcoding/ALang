@@ -1,7 +1,7 @@
 #!al
 # Test graph parameters
 
-function test_single_param() {
+function TestSingleParam() {
   <: "Test graph with single param:\n"
 
   graph single(x) {
@@ -11,10 +11,10 @@ function test_single_param() {
   <: "  PASS: single param\n"
 }
 
-function test_two_params() {
+function TestTwoParams() {
   <: "\nTest graph with two params:\n"
 
-  graph two_param(a, b) {
+  graph twoParam(a, b) {
     result = ops.add(a, b)
     return result
   }
@@ -22,7 +22,7 @@ function test_two_params() {
   <: "  PASS: two params\n"
 }
 
-function test_multiple_params() {
+function TestMultipleParams() {
   <: "\nTest graph with multiple params:\n"
 
   graph multi(x, y, z, w) {
@@ -35,7 +35,7 @@ function test_multiple_params() {
   <: "  PASS: multiple params\n"
 }
 
-function test_param_with_type() {
+function TestParamWithType() {
   <: "\nTest graph param with type annotation:\n"
 
   graph annotated(x : tensor, y : tensor) {
@@ -46,10 +46,10 @@ function test_param_with_type() {
   <: "  PASS: param with type\n"
 }
 
-function test_param_default() {
+function TestParamDefault() {
   <: "\nTest graph param with default:\n"
 
-  graph with_default(x, scale = 1.0) {
+  graph withDefault(x, scale = 1.0) {
     result = ops.mul(x, scale)
     return result
   }
@@ -57,7 +57,7 @@ function test_param_default() {
   <: "  PASS: param with default\n"
 }
 
-function test_param_variadic() {
+function TestParamVariadic() {
   <: "\nTest graph with variadic params:\n"
   <: "  NOTE: Variadic may not be supported\n"
 
@@ -69,10 +69,10 @@ function test_param_variadic() {
   <: "  PASS: variadic params\n"
 }
 
-function test_param_unused() {
+function TestParamUnused() {
   <: "\nTest graph with unused param:\n"
 
-  graph unused_param(x, unused) {
+  graph unusedParam(x, unused) {
     return x
   }
 
@@ -80,11 +80,11 @@ function test_param_unused() {
 }
 
 <: "=== Graph Params Tests ===\n"
-test_single_param()
-test_two_params()
-test_multiple_params()
-test_param_with_type()
-test_param_default()
-test_param_variadic()
-test_param_unused()
+TestSingleParam()
+TestTwoParams()
+TestMultipleParams()
+TestParamWithType()
+TestParamDefault()
+TestParamVariadic()
+TestParamUnused()
 <: "\n=== All Tests Completed ===\n"

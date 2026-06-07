@@ -2,7 +2,7 @@
 # Test runtime error handling (negative tests)
 # NOTE: These tests should FAIL or crash at runtime
 
-function test_division_by_zero() {
+function TestDivisionByZero() {
   <: "Test division by zero:\n"
   <: "  NOTE: This should fail\n"
 
@@ -14,7 +14,7 @@ function test_division_by_zero() {
   <: "  If this runs, error handling works\n"
 }
 
-function test_array_out_of_bounds() {
+function TestArrayOutOfBounds() {
   <: "\nTest array out of bounds:\n"
   <: "  NOTE: This should fail\n"
 
@@ -25,7 +25,7 @@ function test_array_out_of_bounds() {
   <: "  If this runs, error handling works\n"
 }
 
-function test_negative_index() {
+function TestNegativeIndex() {
   <: "\nTest negative index:\n"
   <: "  NOTE: This may fail\n"
 
@@ -36,17 +36,17 @@ function test_negative_index() {
   <: "  PASS: negative index test\n"
 }
 
-function test_undefined_variable() {
+function TestUndefinedVariable() {
   <: "\nTest undefined variable:\n"
   <: "  NOTE: This should fail\n"
 
-  val = nonexistent_var
+  val = nonexistentVar
 
   <: %"  val = {val}\n"
   <: "  If this runs, error handling works\n"
 }
 
-function test_null_access() {
+function TestNullAccess() {
   <: "\nTest null access:\n"
   <: "  NOTE: This should fail\n"
 
@@ -57,7 +57,7 @@ function test_null_access() {
   <: "  If this runs, error handling works\n"
 }
 
-function test_type_mismatch() {
+function TestTypeMismatch() {
   <: "\nTest type mismatch:\n"
   <: "  NOTE: Behavior depends on implementation\n"
 
@@ -68,7 +68,7 @@ function test_type_mismatch() {
   <: "  PASS: type mismatch test\n"
 }
 
-function test_infinite_loop_prevention() {
+function TestInfiniteLoopPrevention() {
   <: "\nTest infinite loop prevention:\n"
   <: "  NOTE: Should timeout or break\n"
 
@@ -85,7 +85,7 @@ function test_infinite_loop_prevention() {
   <: "  PASS: infinite loop prevention\n"
 }
 
-function test_stack_overflow() {
+function TestStackOverflow() {
   <: "\nTest stack overflow:\n"
   <: "  NOTE: Should fail for deep recursion\n"
 
@@ -105,12 +105,12 @@ function test_stack_overflow() {
 <: "=== Runtime Error Tests ===\n"
 <: "These tests should FAIL or crash at runtime\n"
 <: "They test error detection mechanisms\n"
-test_division_by_zero()
-test_array_out_of_bounds()
-test_negative_index()
-test_undefined_variable()
-test_null_access()
-test_type_mismatch()
-test_infinite_loop_prevention()
-test_stack_overflow()
+TestDivisionByZero()
+TestArrayOutOfBounds()
+TestNegativeIndex()
+TestUndefinedVariable()
+TestNullAccess()
+TestTypeMismatch()
+TestInfiniteLoopPrevention()
+TestStackOverflow()
 <: "\n=== All Tests Completed ===\n"

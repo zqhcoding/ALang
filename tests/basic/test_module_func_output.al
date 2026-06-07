@@ -1,4 +1,4 @@
-# Test: Module-level function call output (bug: <: func_call() at module scope suppressed output)
+# Test: Module-level function call output (bug: <: FuncCall() at module scope suppressed output)
 function add(a, b) {
     return a + b
 }

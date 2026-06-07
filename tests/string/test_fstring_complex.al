@@ -1,7 +1,7 @@
 #!al
 # Test complex f-string cases
 
-function test_array_subscript_fstring() {
+function TestArraySubscriptFstring() {
   <: "Test array subscript in f-string:\n"
 
   arr = [10, 20, 30, 40, 50]
@@ -19,7 +19,7 @@ function test_array_subscript_fstring() {
   <: "  PASS: array subscript f-string\n"
 }
 
-function test_nested_array_fstring() {
+function TestNestedArrayFstring() {
   <: "\nTest nested array in f-string:\n"
 
   matrix = [[1, 2], [3, 4]]
@@ -33,7 +33,7 @@ function test_nested_array_fstring() {
   }
 }
 
-function test_attribute_fstring() {
+function TestAttributeFstring() {
   <: "\nTest attribute access in f-string:\n"
 
   class Point {
@@ -51,7 +51,7 @@ function test_attribute_fstring() {
   <: "  PASS: attribute f-string\n"
 }
 
-function test_method_call_fstring() {
+function TestMethodCallFstring() {
   <: "\nTest property access in f-string:\n"
 
   arr = [1, 2, 3]
@@ -65,7 +65,7 @@ function test_method_call_fstring() {
   }
 }
 
-function test_comparison_in_fstring() {
+function TestComparisonInFstring() {
   <: "\nTest comparison in f-string:\n"
 
   x = 5
@@ -80,7 +80,7 @@ function test_comparison_in_fstring() {
   <: "  PASS: comparison f-string\n"
 }
 
-function test_logical_in_fstring() {
+function TestLogicalInFstring() {
   <: "\nTest logical in f-string:\n"
 
   a = true
@@ -95,7 +95,7 @@ function test_logical_in_fstring() {
   <: "  PASS: logical f-string\n"
 }
 
-function test_unary_in_fstring() {
+function TestUnaryInFstring() {
   <: "\nTest unary in f-string:\n"
 
   x = 10
@@ -110,7 +110,7 @@ function test_unary_in_fstring() {
   <: "  PASS: unary f-string\n"
 }
 
-function test_nested_parentheses() {
+function TestNestedParentheses() {
   <: "\nTest nested parentheses in f-string:\n"
 
   x = 10
@@ -122,7 +122,7 @@ function test_nested_parentheses() {
   <: "  PASS: nested parentheses\n"
 }
 
-function test_multiple_nested() {
+function TestMultipleNested() {
   <: "\nTest multiple nested in f-string:\n"
 
   arr = [[1, 2], [3, 4]]
@@ -134,7 +134,7 @@ function test_multiple_nested() {
   <: "  PASS: multiple nested\n"
 }
 
-function test_complex_combined() {
+function TestComplexCombined() {
   <: "\nTest complex combined f-string:\n"
 
   arr = [1, 2, 3]
@@ -146,7 +146,7 @@ function test_complex_combined() {
   <: "  PASS: complex combined\n"
 }
 
-function test_fstring_as_array_element() {
+function TestFstringAsArrayElement() {
   <: "\nTest f-string as array element:\n"
 
   x = 5
@@ -157,7 +157,7 @@ function test_fstring_as_array_element() {
   <: "  PASS: f-string as array element\n"
 }
 
-function test_single_quote_fstring() {
+function TestSingleQuoteFstring() {
   <: "\nTest single-quote f-string (%'...'):\n"
 
   name = "world"
@@ -170,7 +170,7 @@ function test_single_quote_fstring() {
   }
 }
 
-function test_modulo_in_expression() {
+function TestModuloInExpression() {
   <: "\nTest modulo operator in f-string expression:\n"
 
   a = 10
@@ -184,7 +184,7 @@ function test_modulo_in_expression() {
   }
 }
 
-function test_string_method_in_fstring() {
+function TestStringMethodInFstring() {
   <: "\nTest string method call in f-string:\n"
 
   s = "hello"
@@ -197,7 +197,7 @@ function test_string_method_in_fstring() {
   }
 }
 
-function test_escape_with_interpolation() {
+function TestEscapeWithInterpolation() {
   <: "\nTest escape sequences with interpolation:\n"
 
   x = 42
@@ -207,7 +207,7 @@ function test_escape_with_interpolation() {
   <: "  PASS: escape with interpolation\n"
 }
 
-function test_empty_interpolation() {
+function TestEmptyInterpolation() {
   <: "\nTest empty interpolation {}:\n"
 
   str = %"a{}b"
@@ -219,7 +219,7 @@ function test_empty_interpolation() {
   }
 }
 
-function test_fstring_as_function_arg() {
+function TestFstringAsFunctionArg() {
   <: "\nTest f-string as function argument:\n"
 
   function greet(name) {
@@ -235,7 +235,7 @@ function test_fstring_as_function_arg() {
   }
 }
 
-function test_mixed_quotes() {
+function TestMixedQuotes() {
   <: "\nTest mixed quotes in f-string:\n"
 
   str1 = %"it's fine"
@@ -253,7 +253,7 @@ function test_mixed_quotes() {
   }
 }
 
-function test_modulo_before_fstring() {
+function TestModuloBeforeFstring() {
   <: "\nTest modulo operator before f-string:\n"
 
   a = 10
@@ -265,7 +265,7 @@ function test_modulo_before_fstring() {
   <: "  PASS: modulo before f-string\n"
 }
 
-function test_class_method_in_fstring() {
+function TestClassMethodInFstring() {
   <: "\nTest class method in f-string:\n"
 
   class Greeter {
@@ -283,7 +283,7 @@ function test_class_method_in_fstring() {
   <: "  PASS: class method in f-string\n"
 }
 
-function test_complex_long_expression() {
+function TestComplexLongExpression() {
   <: "\nTest long complex expression in f-string:\n"
 
   a = 2
@@ -299,7 +299,7 @@ function test_complex_long_expression() {
   }
 }
 
-function test_backward_compat_f() {
+function TestBackwardCompatF() {
   <: "\nTest backward compatibility with f\"...\" syntax:\n"
 
   x = 99
@@ -312,7 +312,7 @@ function test_backward_compat_f() {
   }
 }
 
-function test_multiline_fstring() {
+function TestMultilineFstring() {
   <: "\nTest multi-line f-string:\n"
 
   x = 42
@@ -326,7 +326,7 @@ function test_multiline_fstring() {
   }
 }
 
-function test_escaped_braces() {
+function TestEscapedBraces() {
   <: "\nTest escaped braces {{ }}:\n"
 
   str1 = %"literal {{ brace"
@@ -351,7 +351,7 @@ function test_escaped_braces() {
   }
 }
 
-function test_escaped_braces_with_interp() {
+function TestEscapedBracesWithInterp() {
   <: "\nTest escaped braces with interpolation:\n"
 
   x = 42
@@ -364,7 +364,7 @@ function test_escaped_braces_with_interp() {
   }
 }
 
-function test_mixed_escape_and_interp() {
+function TestMixedEscapeAndInterp() {
   <: "\nTest mixed escape and interpolation:\n"
 
   a = 1
@@ -379,30 +379,30 @@ function test_mixed_escape_and_interp() {
 }
 
 <: "=== Complex F-String Tests ===\n"
-test_array_subscript_fstring()
-test_nested_array_fstring()
-test_attribute_fstring()
-test_method_call_fstring()
-test_comparison_in_fstring()
-test_logical_in_fstring()
-test_unary_in_fstring()
-test_nested_parentheses()
-test_multiple_nested()
-test_complex_combined()
-test_fstring_as_array_element()
-test_single_quote_fstring()
-test_modulo_in_expression()
-test_string_method_in_fstring()
-test_escape_with_interpolation()
-test_empty_interpolation()
-test_fstring_as_function_arg()
-test_mixed_quotes()
-test_modulo_before_fstring()
-test_class_method_in_fstring()
-test_complex_long_expression()
-test_backward_compat_f()
-test_multiline_fstring()
-test_escaped_braces()
-test_escaped_braces_with_interp()
-test_mixed_escape_and_interp()
+TestArraySubscriptFstring()
+TestNestedArrayFstring()
+TestAttributeFstring()
+TestMethodCallFstring()
+TestComparisonInFstring()
+TestLogicalInFstring()
+TestUnaryInFstring()
+TestNestedParentheses()
+TestMultipleNested()
+TestComplexCombined()
+TestFstringAsArrayElement()
+TestSingleQuoteFstring()
+TestModuloInExpression()
+TestStringMethodInFstring()
+TestEscapeWithInterpolation()
+TestEmptyInterpolation()
+TestFstringAsFunctionArg()
+TestMixedQuotes()
+TestModuloBeforeFstring()
+TestClassMethodInFstring()
+TestComplexLongExpression()
+TestBackwardCompatF()
+TestMultilineFstring()
+TestEscapedBraces()
+TestEscapedBracesWithInterp()
+TestMixedEscapeAndInterp()
 <: "\n=== All Tests Completed ===\n"

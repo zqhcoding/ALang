@@ -2,7 +2,7 @@
 # GC: multi-object mixed cycles — objects + arrays + dicts
 # Complex reference patterns to stress-test GC cycle detection
 
-function cycle_mixed(count) {
+function CycleMixed(count) {
   class Node {
     val = 0
     ref = void
@@ -29,5 +29,5 @@ function cycle_mixed(count) {
   }
 }
 
-cycle_mixed(20000)
+CycleMixed(20000)
 <: "done\n"

@@ -3,47 +3,47 @@
 # Inherited methods can access nested classes from parent class (like Python, Java, C++)
 
 class BaseWithNested {
-  base_val = 10
+  BaseVal = 10
 
   class NestedInBase {
-    nested_val = 20
+    NestedVal = 20
   }
 
-  function get_nested() {
+  function GetNested() {
     return NestedInBase()
   }
 }
 
 class DerivedFromBase(BaseWithNested) {
-  derived_val = 30
+  DerivedVal = 30
 
   function combined() {
-    n = this.get_nested()
-    return this.base_val + this.derived_val + n.nested_val
+    n = this.GetNested()
+    return this.BaseVal + this.DerivedVal + n.NestedVal
   }
 }
 
-function test_parent_nested_class() {
+function TestParentNestedClass() {
   <: "Test parent class nested class:\n"
 
   b = BaseWithNested()
-  <: %"  base_val = {b.base_val}\n"
+  <: %"  base_val = {b.BaseVal}\n"
 
-  n = b.get_nested()
-  <: %"  nested_val = {n.nested_val}\n"
+  n = b.GetNested()
+  <: %"  nested_val = {n.NestedVal}\n"
 
   <: "  PASS: parent class nested class\n"
 }
 
-function test_inheritance_chain() {
+function TestInheritanceChain() {
   <: "\nTest inheritance chain with nested classes:\n"
 
   d = DerivedFromBase()
-  <: %"  base_val = {d.base_val}\n"
-  <: %"  derived_val = {d.derived_val}\n"
+  <: %"  base_val = {d.BaseVal}\n"
+  <: %"  derived_val = {d.DerivedVal}\n"
 
-  n = d.get_nested()
-  <: %"  nested_val = {n.nested_val}\n"
+  n = d.GetNested()
+  <: %"  nested_val = {n.NestedVal}\n"
 
   total = d.combined()
   <: %"  combined = {total}\n"
@@ -54,5 +54,5 @@ function test_inheritance_chain() {
   }
 }
 
-test_parent_nested_class()
-test_inheritance_chain()
+TestParentNestedClass()
+TestInheritanceChain()

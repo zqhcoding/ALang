@@ -10,7 +10,7 @@ function subtract(a, b) {
   return a - b
 }
 
-function add_via_a(x, y) {
+function AddViaA(x, y) {
   return module_test_a.add(x, y)
 }
 

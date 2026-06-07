@@ -4,7 +4,7 @@
 
 import ../repl_core/config as cfg
 
-function display_welcome() {
+function DisplayWelcome() {
     <: "\n"
     <: "========================================\n"
     <: %"  {cfg.REPL_WELCOME_MSG}\n"
@@ -13,43 +13,43 @@ function display_welcome() {
     <: "\n"
 }
 
-function display_exit() {
+function DisplayExit() {
     <: "\n"
     <: %"{cfg.REPL_EXIT_MSG}\n"
 }
 
-function display_result(value) {
-    value_str = %"{value}"
-    if value_str != "void" {
+function DisplayResult(value) {
+    valueStr = %"{value}"
+    if valueStr != "void" {
         <: %"=> {value}\n"
     }
 }
 
-function display_result_typed(value) {
+function DisplayResultTyped(value) {
     <: %"=> {value} (type: inferred)\n"
 }
 
-function display_error(msg) {
+function DisplayError(msg) {
     <: %"!! Error: {msg}\n"
 }
 
-function display_input_echo(cmd_num, input) {
-    <: %"[{cmd_num}] {input}\n"
+function DisplayInputEcho(cmdNum, input) {
+    <: %"[{cmdNum}] {input}\n"
 }
 
-function display_separator() {
+function DisplaySeparator() {
     <: "---\n"
 }
 
-function display_prompt(prompt) {
+function DisplayPrompt(prompt) {
     <: prompt
 }
 
-function display_blank_line() {
+function DisplayBlankLine() {
     <: "\n"
 }
 
-function format_array_display(arr) {
+function FormatArrayDisplay(arr) {
     <: "["
     idx = 0
     for element : arr {
@@ -62,8 +62,8 @@ function format_array_display(arr) {
     <: "]\n"
 }
 
-function format_multiline(msg_lines) {
-    for line : msg_lines {
+function FormatMultiline(msgLines) {
+    for line : msgLines {
         <: line + "\n"
     }
 }

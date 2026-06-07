@@ -1,7 +1,7 @@
 #!al
 # Test array subscript functionality (0-based indexing)
 
-function test_basic_subscript() {
+function TestBasicSubscript() {
   arr = [10, 20, 30, 40, 50]
 
   <: "Test basic subscript (0-based indexing):\n"
@@ -24,7 +24,7 @@ function test_basic_subscript() {
   }
 }
 
-function test_array_iteration() {
+function TestArrayIteration() {
   arr = [1, 2, 3, 4, 5]
 
   <: "\nTest array iteration:\n"
@@ -44,7 +44,7 @@ function test_array_iteration() {
   }
 }
 
-function test_fstring_interpolation() {
+function TestFstringInterpolation() {
   arr = [100, 200, 300]
 
   <: "\nTest f-string interpolation:\n"
@@ -57,7 +57,7 @@ function test_fstring_interpolation() {
 }
 
 <: "=== Array Subscript Tests ===\n"
-test_basic_subscript()
-test_array_iteration()
-test_fstring_interpolation()
+TestBasicSubscript()
+TestArrayIteration()
+TestFstringInterpolation()
 <: "\n=== All Tests Completed ===\n"

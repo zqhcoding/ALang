@@ -1,7 +1,7 @@
 #!al
 # Test 'cls' keyword alias for class definition
 
-function test_cls_keyword() {
+function TestClsKeyword() {
   <: "Test 'cls' keyword alias:\n"
 
   # Use 'cls' instead of 'class'
@@ -22,7 +22,7 @@ function test_cls_keyword() {
   }
 }
 
-function test_cls_with_methods() {
+function TestClsWithMethods() {
   <: "\nTest 'cls' with methods:\n"
 
   cls Calculator {
@@ -49,27 +49,27 @@ function test_cls_with_methods() {
   }
 }
 
-function test_cls_nested() {
+function TestClsNested() {
   <: "\nTest nested cls definition:\n"
 
   cls Outer {
-    outer_val = 100
+    outerVal = 100
 
     cls Inner {
-      inner_val = 200
+      innerVal = 200
     }
 
     inner = Inner()
   }
 
   o = Outer()
-  <: %"  o.outer_val = {o.outer_val}\n"
-  <: %"  o.inner.inner_val = {o.inner.inner_val}\n"
+  <: %"  o.outer_val = {o.outerVal}\n"
+  <: %"  o.inner.inner_val = {o.inner.innerVal}\n"
 
   <: "  PASS: nested cls\n"
 }
 
-function test_mixed_keywords() {
+function TestMixedKeywords() {
   <: "\nTest mixed class and cls keywords:\n"
 
   class ClassA {
@@ -89,10 +89,10 @@ function test_mixed_keywords() {
   <: "  PASS: mixed keywords\n"
 }
 
-function test_cls_in_function() {
+function TestClsInFunction() {
   <: "\nTest cls defined in function:\n"
 
-  function create_type() {
+  function CreateType() {
     cls LocalType {
       data = 50
     }
@@ -100,13 +100,13 @@ function test_cls_in_function() {
     return obj
   }
 
-  obj = create_type()
+  obj = CreateType()
   <: %"  obj.data = {obj.data}\n"
 
   <: "  PASS: cls in function\n"
 }
 
-function test_cls_array() {
+function TestClsArray() {
   <: "\nTest cls objects in array:\n"
 
   cls Item {
@@ -123,7 +123,7 @@ function test_cls_array() {
   <: "  PASS: cls objects in array\n"
 }
 
-function test_cls_alias_consistency() {
+function TestClsAliasConsistency() {
   <: "\nTest cls alias consistency:\n"
 
   # Both should behave identically
@@ -151,11 +151,11 @@ function test_cls_alias_consistency() {
 }
 
 <: "=== Class Keyword Alias Tests ===\n"
-test_cls_keyword()
-test_cls_with_methods()
-test_cls_nested()
-test_mixed_keywords()
-test_cls_in_function()
-test_cls_array()
-test_cls_alias_consistency()
+TestClsKeyword()
+TestClsWithMethods()
+TestClsNested()
+TestMixedKeywords()
+TestClsInFunction()
+TestClsArray()
+TestClsAliasConsistency()
 <: "\n=== All Tests Completed ===\n"

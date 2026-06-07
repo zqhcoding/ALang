@@ -5080,7 +5080,7 @@ void Compiler::InitIntrinsicSymbols() {
   AddGlobalSymbol("assert");
   AddGlobalSymbol("eval");
   AddGlobalSymbol("exec");
-  AddGlobalSymbol("readline");
+  AddGlobalSymbol("readLine");
   AddGlobalSymbol("type");
   AddGlobalSymbol("len");
   AddGlobalSymbol("range");

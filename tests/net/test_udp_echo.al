@@ -1,10 +1,10 @@
 import net
-s = net.udp_bind("127.0.0.1", 19995)
+s = net.udpBind("127.0.0.1", 19995)
 
 function client() {
-    sent = net.udp_sendto(s, "hello udp", "127.0.0.1", 19995)
-    data = net.udp_recvfrom(s)
-    net.udp_close(s)
+    sent = net.udpSendto(s, "hello udp", "127.0.0.1", 19995)
+    data = net.udpRecvfrom(s)
+    net.udpClose(s)
     if sent != 9 { exit(1) }
     if data != "hello udp" { exit(1) }
 }

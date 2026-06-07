@@ -1,7 +1,7 @@
 #!al
 # Test nested arrays: [[1,2], [3,4]]
 
-function test_basic_nested_array() {
+function TestBasicNestedArray() {
   <: "Test basic nested array:\n"
 
   # 2D array
@@ -20,7 +20,7 @@ function test_basic_nested_array() {
   }
 }
 
-function test_3x3_matrix() {
+function Test3x3Matrix() {
   <: "\nTest 3x3 matrix:\n"
 
   grid = [[1, 2, 3], [4, 5, 6], [7, 8, 9]]
@@ -32,16 +32,16 @@ function test_3x3_matrix() {
   <: %"  grid[1][1] = {center}\n"
 
   # Sum a row
-  sum_row0 = grid[0][0] + grid[0][1] + grid[0][2]
-  <: %"  sum row 0 = {sum_row0}\n"
+  sumRow0 = grid[0][0] + grid[0][1] + grid[0][2]
+  <: %"  sum row 0 = {sumRow0}\n"
 
-  assert(center == 5 && sum_row0 == 6)
-  if center == 5 && sum_row0 == 6 {
+  assert(center == 5 && sumRow0 == 6)
+  if center == 5 && sumRow0 == 6 {
     <: "  PASS: 3x3 matrix\n"
   }
 }
 
-function test_nested_iteration() {
+function TestNestedIteration() {
   <: "\nTest nested iteration:\n"
 
   matrix = [[1, 2], [3, 4]]
@@ -60,7 +60,7 @@ function test_nested_iteration() {
   }
 }
 
-function test_nested_row_access() {
+function TestNestedRowAccess() {
   <: "\nTest nested row access:\n"
 
   rows = [[10, 20], [30, 40], [50, 60]]
@@ -74,7 +74,7 @@ function test_nested_row_access() {
   <: "  PASS: nested row access\n"
 }
 
-function test_nested_column_extract() {
+function TestNestedColumnExtract() {
   <: "\nTest column extraction:\n"
 
   matrix = [[1, 10], [2, 20], [3, 30]]
@@ -83,19 +83,19 @@ function test_nested_column_extract() {
   col = [matrix[0][1], matrix[1][1], matrix[2][1]]
   <: %"  column 1 = {col}\n"
 
-  col_sum = 0
+  colSum = 0
   for x : col {
-    col_sum = col_sum + x
+    colSum = colSum + x
   }
-  <: %"  column sum = {col_sum}\n"
+  <: %"  column sum = {colSum}\n"
 
-  assert(col_sum == 60)
-  if col_sum == 60 {
+  assert(colSum == 60)
+  if colSum == 60 {
     <: "  PASS: column extract\n"
   }
 }
 
-function test_nested_assignment() {
+function TestNestedAssignment() {
   <: "\nTest nested element assignment:\n"
 
   matrix = [[0, 0], [0, 0]]
@@ -112,7 +112,7 @@ function test_nested_assignment() {
   }
 }
 
-function test_triple_nesting() {
+function TestTripleNesting() {
   <: "\nTest triple nesting:\n"
 
   # 3D: list of matrices
@@ -129,10 +129,10 @@ function test_triple_nesting() {
   }
 }
 
-function test_nested_as_function_param() {
+function TestNestedAsFunctionParam() {
   <: "\nTest nested array as param:\n"
 
-  function sum_matrix(mat) {
+  function SumMatrix(mat) {
     total = 0
     for row : mat {
       for val : row {
@@ -143,8 +143,8 @@ function test_nested_as_function_param() {
   }
 
   m = [[1, 2], [3, 4]]
-  sum = sum_matrix(m)
-  <: %"  sum_matrix([[1,2],[3,4]]) = {sum}\n"
+  sum = SumMatrix(m)
+  <: %"  SumMatrix([[1,2],[3,4]]) = {sum}\n"
 
   assert(sum == 10)
   if sum == 10 {
@@ -153,12 +153,12 @@ function test_nested_as_function_param() {
 }
 
 <: "=== Nested Array Tests ===\n"
-test_basic_nested_array()
-test_3x3_matrix()
-test_nested_iteration()
-test_nested_row_access()
-test_nested_column_extract()
-test_nested_assignment()
-test_triple_nesting()
-test_nested_as_function_param()
+TestBasicNestedArray()
+Test3x3Matrix()
+TestNestedIteration()
+TestNestedRowAccess()
+TestNestedColumnExtract()
+TestNestedAssignment()
+TestTripleNesting()
+TestNestedAsFunctionParam()
 <: "\n=== All Tests Completed ===\n"

@@ -1,9 +1,9 @@
 #!al
-# Test readline() intrinsic
+# Test readLine() intrinsic
 # Reads from stdin (empty in test runner, returns "")
 
-s = readline()
+s = readLine()
 assert(s.len == 0)
 assert(s == "")
 
-<: "readline test passed!\n"
+<: "readLine test passed!\n"

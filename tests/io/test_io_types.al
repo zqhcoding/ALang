@@ -1,7 +1,7 @@
 #!al
 # Test output of various types
 
-function test_output_int() {
+function TestOutputInt() {
   <: "Test output int:\n"
 
   <: 0
@@ -19,7 +19,7 @@ function test_output_int() {
   <: "  PASS: int output\n"
 }
 
-function test_output_float() {
+function TestOutputFloat() {
   <: "\nTest output float:\n"
 
   <: 3.14
@@ -37,7 +37,7 @@ function test_output_float() {
   <: "  PASS: float output\n"
 }
 
-function test_output_string() {
+function TestOutputString() {
   <: "\nTest output string:\n"
 
   <: "hello"
@@ -55,7 +55,7 @@ function test_output_string() {
   <: "  PASS: string output\n"
 }
 
-function test_output_bool() {
+function TestOutputBool() {
   <: "\nTest output bool:\n"
 
   <: true
@@ -67,7 +67,7 @@ function test_output_bool() {
   <: "  PASS: bool output\n"
 }
 
-function test_output_array() {
+function TestOutputArray() {
   <: "\nTest output array:\n"
 
   <: [1, 2, 3]
@@ -82,7 +82,7 @@ function test_output_array() {
   <: "  PASS: array output\n"
 }
 
-function test_output_expression() {
+function TestOutputExpression() {
   <: "\nTest output expression:\n"
 
   <: 5 + 10
@@ -103,7 +103,7 @@ function test_output_expression() {
   <: "  PASS: expression output\n"
 }
 
-function test_output_object() {
+function TestOutputObject() {
   <: "\nTest output object:\n"
 
   class Point {
@@ -118,7 +118,7 @@ function test_output_object() {
   <: "  PASS: object output\n"
 }
 
-function test_output_fstring() {
+function TestOutputFstring() {
   <: "\nTest output f-string:\n"
 
   x = 100
@@ -129,7 +129,7 @@ function test_output_fstring() {
   <: "  PASS: f-string output\n"
 }
 
-function test_output_mixed_line() {
+function TestOutputMixedLine() {
   <: "\nTest mixed types on line:\n"
 
   <: "int: "
@@ -144,13 +144,13 @@ function test_output_mixed_line() {
 }
 
 <: "=== Output Type Tests ===\n"
-test_output_int()
-test_output_float()
-test_output_string()
-test_output_bool()
-test_output_array()
-test_output_expression()
-test_output_object()
-test_output_fstring()
-test_output_mixed_line()
+TestOutputInt()
+TestOutputFloat()
+TestOutputString()
+TestOutputBool()
+TestOutputArray()
+TestOutputExpression()
+TestOutputObject()
+TestOutputFstring()
+TestOutputMixedLine()
 <: "\n=== All Tests Completed ===\n"

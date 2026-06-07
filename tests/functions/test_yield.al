@@ -5,12 +5,12 @@
 
 '''SKIP
 
-function test_basic_yield() {
+function TestBasicYield() {
   <: "Test basic yield statement:\n"
   <: "  NOTE: This keyword is NOT IMPLEMENTED\n"
 
   # Attempt generator function syntax
-  function simple_gen() {
+  function SimpleGen() {
     yield 1
     yield 2
     yield 3
@@ -20,11 +20,11 @@ function test_basic_yield() {
   <: "  If this runs, syntax parsing works\n"
 }
 
-function test_yield_in_loop() {
+function TestYieldInLoop() {
   <: "\nTest yield in loop:\n"
   <: "  NOTE: This keyword is NOT IMPLEMENTED\n"
 
-  function range_gen(start, end) {
+  function RangeGen(start, end) {
     i = start
     while i < end {
       yield i
@@ -36,11 +36,11 @@ function test_yield_in_loop() {
   <: "  If this runs, syntax parsing works\n"
 }
 
-function test_yield_with_condition() {
+function TestYieldWithCondition() {
   <: "\nTest yield with condition:\n"
   <: "  NOTE: This keyword is NOT IMPLEMENTED\n"
 
-  function filter_gen(arr) {
+  function FilterGen(arr) {
     for x : arr {
       if x > 10 {
         yield x
@@ -52,11 +52,11 @@ function test_yield_with_condition() {
   <: "  If this runs, syntax parsing works\n"
 }
 
-function test_yield_from() {
+function TestYieldFrom() {
   <: "\nTest yield from expression:\n"
   <: "  NOTE: This keyword is NOT IMPLEMENTED\n"
 
-  function double_yield(x) {
+  function DoubleYield(x) {
     yield x
     yield x * 2
   }
@@ -65,18 +65,18 @@ function test_yield_from() {
   <: "  If this runs, syntax parsing works\n"
 }
 
-function test_generator_consumption() {
+function TestGeneratorConsumption() {
   <: "\nTest generator consumption pattern:\n"
   <: "  NOTE: This keyword is NOT IMPLEMENTED\n"
 
-  function number_gen() {
+  function NumberGen() {
     yield 10
     yield 20
     yield 30
   }
 
   # Attempt iteration over generator
-  gen = number_gen()
+  gen = NumberGen()
   for value : gen {
     <: %"    yielded: {value}\n"
   }
@@ -86,11 +86,11 @@ function test_generator_consumption() {
 
 <: "=== Yield Keyword Tests (Syntax Parsing) ===\n"
 <: "These tests verify syntax parsing for unimplemented generator keyword\n"
-test_basic_yield()
-test_yield_in_loop()
-test_yield_with_condition()
-test_yield_from()
-test_generator_consumption()
+TestBasicYield()
+TestYieldInLoop()
+TestYieldWithCondition()
+TestYieldFrom()
+TestGeneratorConsumption()
 <: "\n=== All Tests Completed ===\n"
 
 '''

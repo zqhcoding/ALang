@@ -1,7 +1,7 @@
 #!al
 # Test for loop functionality
 
-function test_basic_for_loop() {
+function TestBasicForLoop() {
   arr = [1, 2, 3, 4, 5]
 
   <: "Test basic for loop:\n"
@@ -11,7 +11,7 @@ function test_basic_for_loop() {
   <: "  PASS: for loop iterates all elements\n"
 }
 
-function test_for_with_inline_array() {
+function TestForWithInlineArray() {
   <: "\nTest for loop with inline array:\n"
   for x : [1, 2, 3, 4, 5] {
     <: %"  x = {x}\n"
@@ -19,7 +19,7 @@ function test_for_with_inline_array() {
   <: "  PASS: for loop with inline array\n"
 }
 
-function test_for_loop_sum() {
+function TestForLoopSum() {
   arr = [10, 20, 30, 40, 50]
 
   <: "\nTest for loop with sum:\n"
@@ -37,7 +37,7 @@ function test_for_loop_sum() {
   }
 }
 
-function test_nested_for_loop() {
+function TestNestedForLoop() {
   <: "\nTest nested for loop:\n"
   arr1 = [1, 2]
   arr2 = [10, 20]
@@ -51,8 +51,8 @@ function test_nested_for_loop() {
 }
 
 <: "=== For Loop Tests ===\n"
-test_basic_for_loop()
-test_for_with_inline_array()
-test_for_loop_sum()
-test_nested_for_loop()
+TestBasicForLoop()
+TestForWithInlineArray()
+TestForLoopSum()
+TestNestedForLoop()
 <: "\n=== All Tests Completed ===\n"

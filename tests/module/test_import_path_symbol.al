@@ -2,20 +2,20 @@
 # Test path + symbol import: import dir/module.symbol
 
 import modules/utils/math.PI
-import modules/utils/math.add as add_func
+import modules/utils/math.add as addFunc
 
-function test_path_symbol_import() {
+function TestPathSymbolImport() {
   <: "Test path + symbol import:\n"
 
   <: %"  PI = {PI}\n"
-  <: %"  add_func(2, 3) = {add_func(2, 3)}\n"
+  <: %"  add_func(2, 3) = {addFunc(2, 3)}\n"
 
-  assert(PI == 3.14159 && add_func(2, 3) == 5)
-  if PI == 3.14159 && add_func(2, 3) == 5 {
+  assert(PI == 3.14159 && addFunc(2, 3) == 5)
+  if PI == 3.14159 && addFunc(2, 3) == 5 {
     <: "  PASS: path + symbol import\n"
   }
 }
 
 <: "=== Path + Symbol Import Tests ===\n"
-test_path_symbol_import()
+TestPathSymbolImport()
 <: "\n=== All Tests Completed ===\n"

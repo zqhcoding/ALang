@@ -3,7 +3,7 @@
 # NOTE: Interactive input tests require user interaction
 # These tests demonstrate syntax but may need manual verification
 
-function test_input_syntax() {
+function TestInputSyntax() {
   <: "Test input syntax >:\n"
   <: "  NOTE: Requires interactive testing\n"
 
@@ -13,7 +13,7 @@ function test_input_syntax() {
   <: "  PASS: input syntax understood\n"
 }
 
-function test_input_into_variable() {
+function TestInputIntoVariable() {
   <: "\nTest input into variable:\n"
   <: "  NOTE: Requires interactive testing\n"
 
@@ -26,7 +26,7 @@ function test_input_into_variable() {
   <: "  PASS: input variable pattern\n"
 }
 
-function test_input_number() {
+function TestInputNumber() {
   <: "\nTest input number:\n"
   <: "  NOTE: Requires interactive testing\n"
 
@@ -36,7 +36,7 @@ function test_input_number() {
   <: "  PASS: input number pattern\n"
 }
 
-function test_input_string() {
+function TestInputString() {
   <: "\nTest input string:\n"
   <: "  NOTE: Requires interactive testing\n"
 
@@ -46,7 +46,7 @@ function test_input_string() {
   <: "  PASS: input string pattern\n"
 }
 
-function test_input_in_loop() {
+function TestInputInLoop() {
   <: "\nTest input in loop:\n"
   <: "  NOTE: Requires interactive testing\n"
 
@@ -59,7 +59,7 @@ function test_input_in_loop() {
   <: "  PASS: input loop pattern\n"
 }
 
-function test_input_with_prompt() {
+function TestInputWithPrompt() {
   <: "\nTest input with prompt:\n"
   <: "  NOTE: Requires interactive testing\n"
 
@@ -71,7 +71,7 @@ function test_input_with_prompt() {
   <: "  PASS: input prompt pattern\n"
 }
 
-function test_input_validation() {
+function TestInputValidation() {
   <: "\nTest input validation:\n"
   <: "  NOTE: Requires interactive testing\n"
 
@@ -88,11 +88,11 @@ function test_input_validation() {
 
 <: "=== Standard Input Tests ===\n"
 <: "These tests show syntax patterns for interactive input\n"
-test_input_syntax()
-test_input_into_variable()
-test_input_number()
-test_input_string()
-test_input_in_loop()
-test_input_with_prompt()
-test_input_validation()
+TestInputSyntax()
+TestInputIntoVariable()
+TestInputNumber()
+TestInputString()
+TestInputInLoop()
+TestInputWithPrompt()
+TestInputValidation()
 <: "\n=== All Tests Completed ===\n"

@@ -7,93 +7,93 @@ import commands as cmd
 import ../repl_display/display as disp
 
 # State variables (module-level, managed inline)
-repl_running = true
-repl_commands = []
-repl_cmd_count = 0
-repl_r1 = ""
-repl_r2 = ""
-repl_r3 = ""
-repl_input_count = 0
+replRunning = true
+replCommands = []
+replCmdCount = 0
+replR1 = ""
+replR2 = ""
+replR3 = ""
+replInputCount = 0
 
-function repl_loop() {
-    repl_running = true
-    repl_commands = []
-    repl_cmd_count = 0
-    repl_r1 = ""
-    repl_r2 = ""
-    repl_r3 = ""
-    repl_input_count = 0
+function ReplLoop() {
+    replRunning = true
+    replCommands = []
+    replCmdCount = 0
+    replR1 = ""
+    replR2 = ""
+    replR3 = ""
+    replInputCount = 0
 
-    disp.display_welcome()
+    disp.DisplayWelcome()
 
-    while repl_running {
+    while replRunning {
         <: cfg.REPL_PROMPT
 
-        input_str = readline()
+        inputStr = readLine()
 
-        if cmd.is_repl_command(input_str) {
-            result = cmd.handle_command(input_str)
+        if cmd.IsReplCommand(inputStr) {
+            result = cmd.HandleCommand(inputStr)
             if result == "quit" {
-                repl_running = false
+                replRunning = false
                 break
             }
             if result == "clear" {
-                repl_commands = []
-                repl_cmd_count = 0
-                repl_r1 = ""
-                repl_r2 = ""
-                repl_r3 = ""
-                repl_input_count = 0
+                replCommands = []
+                replCmdCount = 0
+                replR1 = ""
+                replR2 = ""
+                replR3 = ""
+                replInputCount = 0
                 <: "History and state cleared.\n"
             }
             if result == "history" {
-                show_history()
+                ShowHistory()
             }
             if result == "specials" {
-                show_specials()
+                ShowSpecials()
             }
             if result == "status" {
-                show_status()
+                ShowStatus()
             }
             continue
         }
 
-        if input_str.len == 0 {
+        if inputStr.len == 0 {
             continue
         }
 
-        repl_input_count += 1
-        repl_commands = repl_commands + [input_str]
-        repl_cmd_count += 1
+        replInputCount += 1
+        replCommands = replCommands + [inputStr]
+        replCmdCount += 1
 
-        repl_r3 = repl_r2
-        repl_r2 = repl_r1
-        repl_r1 = input_str
+        replR3 = replR2
+        replR2 = replR1
+        replR1 = inputStr
 
-        result = eval(input_str)
-        disp.display_result(result)
+        result = eval(inputStr)
+        disp.DisplayResult(result)
     }
 
-    disp.display_exit()
+    disp.DisplayExit()
 }
 
-function show_history() {
-    <: %"=== Command History ({repl_cmd_count} entries) ===\n"
+function ShowHistory() {
+    <: %"=== Command History ({replCmdCount} entries) ===\n"
     i = 1
-    for c : repl_commands {
+    for c : replCommands {
         <: %"  [{i}] {c}\n"
         i += 1
     }
 }
 
-function show_specials() {
+function ShowSpecials() {
     <: "REPL Special Variables:\n"
-    <: %"  *1 = {repl_r1}\n"
-    <: %"  *2 = {repl_r2}\n"
-    <: %"  *3 = {repl_r3}\n"
+    <: %"  *1 = {replR1}\n"
+    <: %"  *2 = {replR2}\n"
+    <: %"  *3 = {replR3}\n"
 }
 
-function show_status() {
-    <: %"Inputs processed: {repl_input_count}\n"
-    <: %"Commands in history: {repl_cmd_count}\n"
+function ShowStatus() {
+    <: %"Inputs processed: {replInputCount}\n"
+    <: %"Commands in history: {replCmdCount}\n"
 }

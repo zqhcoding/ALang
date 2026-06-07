@@ -1,7 +1,7 @@
 #!al
 # Test f-string interpolation: %"value = {x}"
 
-function test_basic_fstring() {
+function TestBasicFstring() {
   <: "Test basic f-string:\n"
 
   x = 10
@@ -14,7 +14,7 @@ function test_basic_fstring() {
   }
 }
 
-function test_multiple_variables() {
+function TestMultipleVariables() {
   <: "\nTest multiple variables in f-string:\n"
 
   a = 1
@@ -30,7 +30,7 @@ function test_multiple_variables() {
   }
 }
 
-function test_expression_in_fstring() {
+function TestExpressionInFstring() {
   <: "\nTest expression in f-string:\n"
 
   x = 5
@@ -48,7 +48,7 @@ function test_expression_in_fstring() {
   }
 }
 
-function test_complex_expression() {
+function TestComplexExpression() {
   <: "\nTest complex expression in f-string:\n"
 
   a = 10
@@ -63,7 +63,7 @@ function test_complex_expression() {
   }
 }
 
-function test_nested_fstring() {
+function TestNestedFstring() {
   <: "\nTest nested expressions:\n"
 
   arr = [1, 2, 3]
@@ -80,7 +80,7 @@ function test_nested_fstring() {
   }
 }
 
-function test_fstring_with_function_call() {
+function TestFstringWithFunctionCall() {
   <: "\nTest function call in f-string:\n"
 
   function double(n) {
@@ -94,7 +94,7 @@ function test_fstring_with_function_call() {
   <: "  PASS: function call in f-string\n"
 }
 
-function test_fstring_string_variable() {
+function TestFstringStringVariable() {
   <: "\nTest string variable in f-string:\n"
 
   name = "world"
@@ -107,7 +107,7 @@ function test_fstring_string_variable() {
   }
 }
 
-function test_fstring_float() {
+function TestFstringFloat() {
   <: "\nTest float in f-string:\n"
 
   pi = 3.14159
@@ -117,7 +117,7 @@ function test_fstring_float() {
   <: "  PASS: float in f-string\n"
 }
 
-function test_fstring_bool() {
+function TestFstringBool() {
   <: "\nTest boolean in f-string:\n"
 
   flag = true
@@ -127,7 +127,7 @@ function test_fstring_bool() {
   <: "  PASS: bool in f-string\n"
 }
 
-function test_fstring_in_output() {
+function TestFstringInOutput() {
   <: "\nTest f-string directly in output:\n"
 
   val = 123
@@ -136,7 +136,7 @@ function test_fstring_in_output() {
   <: "  PASS: f-string in output\n"
 }
 
-function test_empty_fstring() {
+function TestEmptyFstring() {
   <: "\nTest f-string without interpolation:\n"
 
   str = %"plain text"
@@ -148,7 +148,7 @@ function test_empty_fstring() {
   }
 }
 
-function test_adjacent_interpolations() {
+function TestAdjacentInterpolations() {
   <: "\nTest adjacent interpolations:\n"
 
   a = 1
@@ -163,16 +163,16 @@ function test_adjacent_interpolations() {
 }
 
 <: "=== F-String Tests ===\n"
-test_basic_fstring()
-test_multiple_variables()
-test_expression_in_fstring()
-test_complex_expression()
-test_nested_fstring()
-test_fstring_with_function_call()
-test_fstring_string_variable()
-test_fstring_float()
-test_fstring_bool()
-test_fstring_in_output()
-test_empty_fstring()
-test_adjacent_interpolations()
+TestBasicFstring()
+TestMultipleVariables()
+TestExpressionInFstring()
+TestComplexExpression()
+TestNestedFstring()
+TestFstringWithFunctionCall()
+TestFstringStringVariable()
+TestFstringFloat()
+TestFstringBool()
+TestFstringInOutput()
+TestEmptyFstring()
+TestAdjacentInterpolations()
 <: "\n=== All Tests Completed ===\n"

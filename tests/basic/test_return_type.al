@@ -13,11 +13,11 @@ function greet(name) : string {
   return "Hello, " + name
 }
 
-function is_positive(n) : bool {
+function IsPositive(n) : bool {
   return n > 0
 }
 
-function no_return() : void {
+function NoReturn() : void {
   <: "This function returns void"
 }
 
@@ -41,12 +41,12 @@ result3 = greet("World")
 <: "\n"
 assert(result3 == "Hello, World")
 
-result4 = is_positive(5)
+result4 = IsPositive(5)
 <: "is_positive(5) = "
 <: result4
 <: "\n"
 assert(result4)
 
-no_return()
+NoReturn()
 
 <: "\n=== All Tests Passed ===\n"

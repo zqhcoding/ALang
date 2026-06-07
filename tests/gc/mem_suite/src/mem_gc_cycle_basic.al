@@ -3,7 +3,7 @@
 # a→b→a cycle — RC drops to refcount=1 for each when scope exits
 # GC mark-sweep must collect the cycle
 
-function cycle_pair(count) {
+function CyclePair(count) {
   class Node {
     val = 0
     ref = void
@@ -22,5 +22,5 @@ function cycle_pair(count) {
   }
 }
 
-cycle_pair(50000)
+CyclePair(50000)
 <: "done\n"

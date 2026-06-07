@@ -17,7 +17,7 @@ assert(num() == 3)
 <: "PASS: basic closure with shared mutation\n"
 
 # 2. Multiple closures sharing same upvalue
-function shared_state() {
+function SharedState() {
   x = 0
   function getter() {
     return x
@@ -28,7 +28,7 @@ function shared_state() {
   return [getter, setter]
 }
 
-funcs = shared_state()
+funcs = SharedState()
 getter = funcs[0]
 setter = funcs[1]
 setter(42)
@@ -38,14 +38,14 @@ assert(getter() == 100)
 <: "PASS: multiple closures sharing same upvalue\n"
 
 # 3. Closure capturing function parameter
-function make_adder(n) {
+function MakeAdder(n) {
   return function _(x) {
     return x + n
   }
 }
 
-add5 = make_adder(5)
-add10 = make_adder(10)
+add5 = MakeAdder(5)
+add10 = MakeAdder(10)
 assert(add5(3) == 8)
 assert(add10(3) == 13)
 <: "PASS: closure capturing parameter\n"
@@ -67,14 +67,14 @@ assert(fn() == 30)
 <: "PASS: nested closure (3 levels)\n"
 
 # 5. Escaping closure (returned from parent, upvalue closes)
-function escaping_closure() {
+function EscapingClosure() {
   val = 999
   return function _() {
     return val
   }
 }
 
-fn = escaping_closure()
+fn = EscapingClosure()
 assert(fn() == 999)
 <: "PASS: escaping closure with closed upvalue\n"
 
@@ -95,21 +95,21 @@ assert(acc(5) == 35)
 <: "PASS: accumulator closure\n"
 
 # 7. Independent closures (no sharing)
-function make_pair() {
+function MakePair() {
   a = 0
   b = 0
-  function inc_a() {
+  function IncA() {
     a = a + 1
     return a
   }
-  function inc_b() {
+  function IncB() {
     b = b + 1
     return b
   }
-  return [inc_a, inc_b]
+  return [IncA, IncB]
 }
 
-pair = make_pair()
+pair = MakePair()
 ia = pair[0]
 ib = pair[1]
 assert(ia() == 1)

@@ -1,7 +1,7 @@
 #!al
 # Test block comment syntax: /* */, ''', """
 
-function test_block_single_line() {
+function TestBlockSingleLine() {
   <: "Test /* */ single-line:\n"
   /* single line */
   x = 10
@@ -10,7 +10,7 @@ function test_block_single_line() {
   <: "  PASS\n"
 }
 
-function test_block_inline() {
+function TestBlockInline() {
   <: "\nTest /* */ inline with code:\n"
   x = 5 /* inline comment */ + 3
   <: %"  x = {x}\n"
@@ -18,7 +18,7 @@ function test_block_inline() {
   <: "  PASS\n"
 }
 
-function test_block_multi_line() {
+function TestBlockMultiLine() {
   <: "\nTest /* */ multi-line:\n"
   /*
     multi
@@ -32,7 +32,7 @@ function test_block_multi_line() {
   <: "  PASS\n"
 }
 
-function test_triple_single_quote() {
+function TestTripleSingleQuote() {
   <: "\nTest ''' single-line:\n"
   '''triple single quote block'''
   x = 20
@@ -41,7 +41,7 @@ function test_triple_single_quote() {
   <: "  PASS\n"
 }
 
-function test_triple_single_quote_multi() {
+function TestTripleSingleQuoteMulti() {
   <: "\nTest ''' multi-line:\n"
   '''
   multi line
@@ -53,7 +53,7 @@ function test_triple_single_quote_multi() {
   <: "  PASS\n"
 }
 
-function test_triple_single_quote_inline() {
+function TestTripleSingleQuoteInline() {
   <: "\nTest ''' inline with code:\n"
   x = 3 '''comment''' + 4
   <: %"  x = {x}\n"
@@ -61,7 +61,7 @@ function test_triple_single_quote_inline() {
   <: "  PASS\n"
 }
 
-function test_triple_double_quote() {
+function TestTripleDoubleQuote() {
   <: "\nTest \"\"\" single-line:\n"
   """triple double quote block"""
   x = 30
@@ -70,7 +70,7 @@ function test_triple_double_quote() {
   <: "  PASS\n"
 }
 
-function test_triple_double_quote_multi() {
+function TestTripleDoubleQuoteMulti() {
   <: "\nTest \"\"\" multi-line:\n"
   """
   multi line
@@ -82,7 +82,7 @@ function test_triple_double_quote_multi() {
   <: "  PASS\n"
 }
 
-function test_triple_double_quote_inline() {
+function TestTripleDoubleQuoteInline() {
   <: "\nTest \"\"\" inline with code:\n"
   x = 9 """comment""" + 1
   <: %"  x = {x}\n"
@@ -90,7 +90,7 @@ function test_triple_double_quote_inline() {
   <: "  PASS\n"
 }
 
-function test_mixed_styles() {
+function TestMixedStyles() {
   <: "\nTest mixed comment styles:\n"
   # hash before
   val1 = 1 /* block */ val2 = 2 '''triple'''
@@ -103,7 +103,7 @@ function test_mixed_styles() {
   <: "  PASS\n"
 }
 
-function test_single_line_inline() {
+function TestSingleLineInline() {
   <: "\nTest // and # between expression operands:\n"
   a = 5 // comment
     + 3
@@ -130,15 +130,15 @@ function test_single_line_inline() {
 }
 
 <: "\n=== Block and Triple-Quote Comment Tests ===\n"
-test_block_single_line()
-test_block_inline()
-test_block_multi_line()
-test_triple_single_quote()
-test_triple_single_quote_multi()
-test_triple_single_quote_inline()
-test_triple_double_quote()
-test_triple_double_quote_multi()
-test_triple_double_quote_inline()
-test_mixed_styles()
-test_single_line_inline()
+TestBlockSingleLine()
+TestBlockInline()
+TestBlockMultiLine()
+TestTripleSingleQuote()
+TestTripleSingleQuoteMulti()
+TestTripleSingleQuoteInline()
+TestTripleDoubleQuote()
+TestTripleDoubleQuoteMulti()
+TestTripleDoubleQuoteInline()
+TestMixedStyles()
+TestSingleLineInline()
 <: "\n=== All Tests Completed ===\n"

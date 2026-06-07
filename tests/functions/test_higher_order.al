@@ -1,10 +1,10 @@
 #!al
 # Test higher-order functions (functions that return functions or take functions as args)
 
-function test_function_returning_function() {
+function TestFunctionReturningFunction() {
   <: "Test function returning function:\n"
 
-  function make_multiplier(factor) {
+  function MakeMultiplier(factor) {
     function multiplier(x) {
       return x * factor
     }
@@ -12,8 +12,8 @@ function test_function_returning_function() {
   }
 
   # Create multiplier functions
-  double = make_multiplier(2)
-  triple = make_multiplier(3)
+  double = MakeMultiplier(2)
+  triple = MakeMultiplier(3)
 
   <: %"  double(10) = {double(10)}\n"
   <: %"  triple(10) = {triple(10)}\n"
@@ -24,7 +24,7 @@ function test_function_returning_function() {
   }
 }
 
-function test_higher_order_call_chain() {
+function TestHigherOrderCallChain() {
   <: "\nTest higher-order call chain:\n"
 
   function step1(x) {
@@ -44,7 +44,7 @@ function test_higher_order_call_chain() {
   }
 }
 
-function test_nested_higher_order() {
+function TestNestedHigherOrder() {
   <: "\nTest nested higher-order:\n"
 
   function outer(val) {
@@ -68,10 +68,10 @@ function test_nested_higher_order() {
   }
 }
 
-function test_function_factory() {
+function TestFunctionFactory() {
   <: "\nTest function factory pattern:\n"
 
-  function make_counter() {
+  function MakeCounter() {
     count = 0
 
     function counter() {
@@ -82,7 +82,7 @@ function test_function_factory() {
     return counter
   }
 
-  cnt = make_counter()
+  cnt = MakeCounter()
   <: %"  cnt() = {cnt()}\n"
   <: %"  cnt() = {cnt()}\n"
   <: %"  cnt() = {cnt()}\n"
@@ -90,7 +90,7 @@ function test_function_factory() {
   <: "  PASS: function factory\n"
 }
 
-function test_partial_application() {
+function TestPartialApplication() {
   <: "\nTest partial application pattern:\n"
 
   function add(a, b) {
@@ -110,7 +110,7 @@ function test_partial_application() {
   }
 }
 
-function test_composition() {
+function TestComposition() {
   <: "\nTest function composition:\n"
 
   function double(x) {
@@ -122,46 +122,46 @@ function test_composition() {
   }
 
   # Manual composition
-  function compose_then(x) {
+  function ComposeThen(x) {
     return add10(double(x))
   }
 
-  <: %"  compose_then(5) = {compose_then(5)}\n"
+  <: %"  compose_then(5) = {ComposeThen(5)}\n"
 
   # double(5) = 10, add10(10) = 20
-  assert(compose_then(5) == 20)
-  if compose_then(5) == 20 {
+  assert(ComposeThen(5) == 20)
+  if ComposeThen(5) == 20 {
     <: "  PASS: function composition\n"
   }
 }
 
-function test_predicate_factory() {
+function TestPredicateFactory() {
   <: "\nTest predicate factory:\n"
 
-  function make_greater_than(threshold) {
-    function is_greater(x) {
+  function MakeGreaterThan(threshold) {
+    function IsGreater(x) {
       return x > threshold
     }
-    return is_greater
+    return IsGreater
   }
 
-  greater_than_10 = make_greater_than(10)
+  greaterThan10 = MakeGreaterThan(10)
 
-  <: %"  greater_than_10(5) = {greater_than_10(5)}\n"
-  <: %"  greater_than_10(15) = {greater_than_10(15)}\n"
+  <: %"  greater_than_10(5) = {greaterThan10(5)}\n"
+  <: %"  greater_than_10(15) = {greaterThan10(15)}\n"
 
-  assert(not greater_than_10(5) && greater_than_10(15))
-  if not greater_than_10(5) && greater_than_10(15) {
+  assert(not greaterThan10(5) && greaterThan10(15))
+  if not greaterThan10(5) && greaterThan10(15) {
     <: "  PASS: predicate factory\n"
   }
 }
 
 <: "=== Higher-Order Function Tests ===\n"
-test_function_returning_function()
-test_higher_order_call_chain()
-test_nested_higher_order()
-test_function_factory()
-test_partial_application()
-test_composition()
-test_predicate_factory()
+TestFunctionReturningFunction()
+TestHigherOrderCallChain()
+TestNestedHigherOrder()
+TestFunctionFactory()
+TestPartialApplication()
+TestComposition()
+TestPredicateFactory()
 <: "\n=== All Tests Completed ===\n"

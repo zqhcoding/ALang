@@ -1,8 +1,8 @@
 #!al
 # Test function return type mismatch error
 
-function wrong_return() : int {
+function WrongReturn() : int {
   return "string instead of int"
 }
 
-wrong_return()
+WrongReturn()

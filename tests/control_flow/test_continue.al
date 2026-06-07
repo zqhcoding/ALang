@@ -1,7 +1,7 @@
 #!al
 # Test continue statement in loops
 
-function test_continue_in_while() {
+function TestContinueInWhile() {
   <: "Test continue in while loop:\n"
 
   # Skip even numbers
@@ -25,7 +25,7 @@ function test_continue_in_while() {
   }
 }
 
-function test_continue_skip_specific() {
+function TestContinueSkipSpecific() {
   <: "\nTest continue skip specific values:\n"
 
   # Skip value 3
@@ -50,14 +50,14 @@ function test_continue_skip_specific() {
   }
 }
 
-function test_continue_in_nested_while() {
+function TestContinueInNestedWhile() {
   <: "\nTest continue in nested while:\n"
 
   # Continue in inner loop
-  outer_sum = 0
+  outerSum = 0
   outer = 0
   while outer < 3 {
-    inner_sum = 0
+    innerSum = 0
     inner = 0
     while inner < 5 {
       inner = inner + 1
@@ -65,86 +65,86 @@ function test_continue_in_nested_while() {
         <: %"  inner continue at outer={outer}, inner={inner}\n"
         continue
       }
-      inner_sum = inner_sum + inner
+      innerSum = innerSum + inner
     }
-    outer_sum = outer_sum + inner_sum
-    <: %"  outer={outer}, inner_sum={inner_sum}\n"
+    outerSum = outerSum + innerSum
+    <: %"  outer={outer}, inner_sum={innerSum}\n"
     outer = outer + 1
   }
-  <: %"  outer_sum={outer_sum}\n"
+  <: %"  outer_sum={outerSum}\n"
 
-  # inner_sum = 1+2+4+5 = 12 each time, outer_sum = 12*3 = 36
-  assert(outer_sum == 36)
-  if outer_sum == 36 {
+  # innerSum = 1+2+4+5 = 12 each time, outerSum = 12*3 = 36
+  assert(outerSum == 36)
+  if outerSum == 36 {
     <: "  PASS: continue in nested while\n"
   }
 }
 
-function test_continue_vs_break() {
+function TestContinueVsBreak() {
   <: "\nTest continue vs break difference:\n"
 
   # Using continue - all iterations run
-  cont_sum = 0
+  contSum = 0
   i = 0
   while i < 5 {
     i = i + 1
     if i == 3 {
       continue
     }
-    cont_sum = cont_sum + i
+    contSum = contSum + i
   }
-  <: %"  continue: sum={cont_sum}\n"
+  <: %"  continue: sum={contSum}\n"
 
   # Using break - stops at 3
-  break_sum = 0
+  breakSum = 0
   j = 0
   while j < 5 {
     j = j + 1
     if j == 3 {
       break
     }
-    break_sum = break_sum + j
+    breakSum = breakSum + j
   }
-  <: %"  break: sum={break_sum}\n"
+  <: %"  break: sum={breakSum}\n"
 
   # continue: 1+2+4+5 = 12
   # break: 1+2 = 3
-  assert(cont_sum == 12 && break_sum == 3)
-  if cont_sum == 12 && break_sum == 3 {
+  assert(contSum == 12 && breakSum == 3)
+  if contSum == 12 && breakSum == 3 {
     <: "  PASS: continue vs break difference\n"
   }
 }
 
-function test_continue_in_for() {
+function TestContinueInFor() {
   <: "\nTest continue in for loop:\n"
 
   arr = [10, 20, 30, 40, 50]
-  filtered_sum = 0
-  skipped_count = 0
+  filteredSum = 0
+  skippedCount = 0
   for x : arr {
     if x == 30 {
       <: %"  skipping x={x}\n"
-      skipped_count = skipped_count + 1
+      skippedCount = skippedCount + 1
       continue
     }
-    filtered_sum = filtered_sum + x
-    <: %"  added x={x}, sum={filtered_sum}\n"
+    filteredSum = filteredSum + x
+    <: %"  added x={x}, sum={filteredSum}\n"
   }
-  <: %"  filtered_sum={filtered_sum}, skipped={skipped_count}\n"
+  <: %"  filtered_sum={filteredSum}, skipped={skippedCount}\n"
 
   # 10+20+40+50 = 120
-  assert(filtered_sum == 120 && skipped_count == 1)
-  if filtered_sum == 120 && skipped_count == 1 {
+  assert(filteredSum == 120 && skippedCount == 1)
+  if filteredSum == 120 && skippedCount == 1 {
     <: "  PASS: continue in for loop\n"
   }
 }
 
-function test_continue_filter_pattern() {
+function TestContinueFilterPattern() {
   <: "\nTest continue filter pattern:\n"
 
   # Filter and transform
   items = [5, 15, 25, 35, 45, 55]
-  result_sum = 0
+  resultSum = 0
   for item : items {
     # Skip if less than 30
     if item < 30 {
@@ -152,19 +152,19 @@ function test_continue_filter_pattern() {
       continue
     }
     # Process remaining
-    result_sum = result_sum + item
-    <: %"  processing {item}, sum={result_sum}\n"
+    resultSum = resultSum + item
+    <: %"  processing {item}, sum={resultSum}\n"
   }
-  <: %"  result_sum={result_sum}\n"
+  <: %"  result_sum={resultSum}\n"
 
   # 35+45+55 = 135
-  assert(result_sum == 135)
-  if result_sum == 135 {
+  assert(resultSum == 135)
+  if resultSum == 135 {
     <: "  PASS: continue filter pattern\n"
   }
 }
 
-function test_continue_at_end() {
+function TestContinueAtEnd() {
   <: "\nTest continue at end of loop body:\n"
 
   # Continue at end (effectively same as normal end)
@@ -187,11 +187,11 @@ function test_continue_at_end() {
 }
 
 <: "=== Continue Statement Tests ===\n"
-test_continue_in_while()
-test_continue_skip_specific()
-test_continue_in_nested_while()
-test_continue_vs_break()
-test_continue_in_for()
-test_continue_filter_pattern()
-test_continue_at_end()
+TestContinueInWhile()
+TestContinueSkipSpecific()
+TestContinueInNestedWhile()
+TestContinueVsBreak()
+TestContinueInFor()
+TestContinueFilterPattern()
+TestContinueAtEnd()
 <: "\n=== All Tests Completed ===\n"

@@ -1,7 +1,7 @@
 #!al
 # Test strings as function parameters and return values
 
-function test_string_param() {
+function TestStringParam() {
   <: "Test string as parameter:\n"
 
   function greet(name) {
@@ -14,14 +14,14 @@ function test_string_param() {
   <: "  PASS: string parameter\n"
 }
 
-function test_string_return() {
+function TestStringReturn() {
   <: "\nTest string return value:\n"
 
-  function make_msg(prefix, content) {
+  function MakeMsg(prefix, content) {
     return prefix + ": " + content
   }
 
-  msg = make_msg("Error", "not found")
+  msg = MakeMsg("Error", "not found")
   <: %"  \"{msg}\"\n"
 
   assert(msg == "Error: not found")
@@ -30,15 +30,15 @@ function test_string_return() {
   }
 }
 
-function test_string_param_transform() {
+function TestStringParamTransform() {
   <: "\nTest string parameter transformation:\n"
 
-  function add_prefix(str) {
+  function AddPrefix(str) {
     return ">> " + str
   }
 
-  result1 = add_prefix("message 1")
-  result2 = add_prefix("message 2")
+  result1 = AddPrefix("message 1")
+  result2 = AddPrefix("message 2")
 
   <: %"  result1 = \"{result1}\"\n"
   <: %"  result2 = \"{result2}\"\n"
@@ -46,10 +46,10 @@ function test_string_param_transform() {
   <: "  PASS: string transform\n"
 }
 
-function test_string_array_param() {
+function TestStringArrayParam() {
   <: "\nTest array of strings as parameter:\n"
 
-  function concat_all(strs) {
+  function ConcatAll(strs) {
     result = ""
     for s : strs {
       result = result + s
@@ -58,7 +58,7 @@ function test_string_array_param() {
   }
 
   arr = ["a", "b", "c"]
-  combined = concat_all(arr)
+  combined = ConcatAll(arr)
   <: %"  combined = \"{combined}\"\n"
 
   assert(combined == "abc")
@@ -67,13 +67,13 @@ function test_string_array_param() {
   }
 }
 
-function test_string_in_class_method() {
+function TestStringInClassMethod() {
   <: "\nTest string in class method:\n"
 
   class TextProcessor {
     prefix = ""
 
-    function set_prefix(p) {
+    function SetPrefix(p) {
       prefix = p
     }
 
@@ -83,7 +83,7 @@ function test_string_in_class_method() {
   }
 
   proc = TextProcessor()
-  proc.set_prefix(">>> ")
+  proc.SetPrefix(">>> ")
   result = proc.process("hello")
 
   <: %"  \"{result}\"\n"
@@ -91,7 +91,7 @@ function test_string_in_class_method() {
   <: "  PASS: string in class method\n"
 }
 
-function test_string_condition_param() {
+function TestStringConditionParam() {
   <: "\nTest string in conditional function:\n"
 
   function classify(text) {
@@ -111,37 +111,37 @@ function test_string_condition_param() {
   <: "  PASS: string condition param\n"
 }
 
-function test_string_with_default_param() {
+function TestStringWithDefaultParam() {
   <: "\nTest string with default parameter:\n"
 
-  function greet_name(name = "Guest") {
+  function GreetName(name = "Guest") {
     return "Hello, " + name + "!"
   }
 
-  <: %"  \"{greet_name()}\"\n"
-  <: %"  \"{greet_name(\"User\")}\"\n"
+  <: %"  \"{GreetName()}\"\n"
+  <: %"  \"{GreetName(\"User\")}\"\n"
 
   <: "  PASS: string default param\n"
 }
 
-function test_multiline_string_param() {
+function TestMultilineStringParam() {
   <: "\nTest multiline string as parameter:\n"
 
-  function format_block(text) {
+  function FormatBlock(text) {
     <: "  --- block start ---\n"
     <: text
     <: "\n  --- block end ---\n"
   }
 
-  format_block("Line 1\nLine 2\nLine 3")
+  FormatBlock("Line 1\nLine 2\nLine 3")
 
   <: "  PASS: multiline string param\n"
 }
 
-function test_string_builder() {
+function TestStringBuilder() {
   <: "\nTest string builder pattern:\n"
 
-  function build_sentence(words) {
+  function BuildSentence(words) {
     sentence = ""
     count = 0
     for w : words {
@@ -155,20 +155,20 @@ function test_string_builder() {
   }
 
   words = ["The", "quick", "brown", "fox"]
-  result = build_sentence(words)
+  result = BuildSentence(words)
   <: %"  \"{result}\"\n"
 
   <: "  PASS: string builder\n"
 }
 
 <: "=== String Function Tests ===\n"
-test_string_param()
-test_string_return()
-test_string_param_transform()
-test_string_array_param()
-test_string_in_class_method()
-test_string_condition_param()
-test_string_with_default_param()
-test_multiline_string_param()
-test_string_builder()
+TestStringParam()
+TestStringReturn()
+TestStringParamTransform()
+TestStringArrayParam()
+TestStringInClassMethod()
+TestStringConditionParam()
+TestStringWithDefaultParam()
+TestMultilineStringParam()
+TestStringBuilder()
 <: "\n=== All Tests Completed ===\n"

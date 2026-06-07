@@ -51,7 +51,7 @@ REPL_ABOUT_TEXT = [
     "  - Module imports",
     "  - Control flow (if/else, while, for-in, break/continue)",
     "  - eval() for dynamic expression evaluation",
-    "  - readline() for raw string input",
+    "  - readLine() for raw string input",
     "",
     "Type /help for a list of REPL commands."
 ]

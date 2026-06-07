@@ -27,20 +27,20 @@ AL_API int LangModuleInit(LangModuleApi *api) {
 
   // Register net functions
   api->RegisterFunction(api, "sleep", (LangNativeFunc)NetSleep, 1);
-  api->RegisterFunction(api, "dns_resolve", (LangNativeFunc)NetDnsResolve, 1);
-  api->RegisterFunction(api, "tcp_listen", (LangNativeFunc)NetTcpListen, 3);
-  api->RegisterFunction(api, "tcp_connect", (LangNativeFunc)NetTcpConnect, 2);
-  api->RegisterFunction(api, "tcp_send", (LangNativeFunc)NetTcpSend, 2);
-  api->RegisterFunction(api, "tcp_recv", (LangNativeFunc)NetTcpRecv, 1);
-  api->RegisterFunction(api, "tcp_close", (LangNativeFunc)NetTcpClose, 1);
-  api->RegisterFunction(api, "udp_bind", (LangNativeFunc)NetUdpBind, 2);
-  api->RegisterFunction(api, "udp_sendto", (LangNativeFunc)NetUdpSendto, 4);
-  api->RegisterFunction(api, "udp_recvfrom", (LangNativeFunc)NetUdpRecvfrom, 1);
-  api->RegisterFunction(api, "udp_close", (LangNativeFunc)NetUdpClose, 1);
-  api->RegisterFunction(api, "http_get", (LangNativeFunc)NetHttpGet, 1);
-  api->RegisterFunction(api, "http_post", (LangNativeFunc)NetHttpPost, 3);
-  api->RegisterFunction(api, "http_serve", (LangNativeFunc)NetHttpServe, 3);
-  api->RegisterFunction(api, "http_close", (LangNativeFunc)NetHttpClose, 1);
+  api->RegisterFunction(api, "dnsResolve", (LangNativeFunc)NetDnsResolve, 1);
+  api->RegisterFunction(api, "tcpListen", (LangNativeFunc)NetTcpListen, 3);
+  api->RegisterFunction(api, "tcpConnect", (LangNativeFunc)NetTcpConnect, 2);
+  api->RegisterFunction(api, "tcpSend", (LangNativeFunc)NetTcpSend, 2);
+  api->RegisterFunction(api, "tcpRecv", (LangNativeFunc)NetTcpRecv, 1);
+  api->RegisterFunction(api, "tcpClose", (LangNativeFunc)NetTcpClose, 1);
+  api->RegisterFunction(api, "udpBind", (LangNativeFunc)NetUdpBind, 2);
+  api->RegisterFunction(api, "udpSendto", (LangNativeFunc)NetUdpSendto, 4);
+  api->RegisterFunction(api, "udpRecvfrom", (LangNativeFunc)NetUdpRecvfrom, 1);
+  api->RegisterFunction(api, "udpClose", (LangNativeFunc)NetUdpClose, 1);
+  api->RegisterFunction(api, "httpGet", (LangNativeFunc)NetHttpGet, 1);
+  api->RegisterFunction(api, "httpPost", (LangNativeFunc)NetHttpPost, 3);
+  api->RegisterFunction(api, "httpServe", (LangNativeFunc)NetHttpServe, 3);
+  api->RegisterFunction(api, "httpClose", (LangNativeFunc)NetHttpClose, 1);
 
   return 0;
 }

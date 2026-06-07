@@ -1,7 +1,7 @@
 #!al
 # Test variable definition, assignment, and scope
 
-function test_variable_definition() {
+function TestVariableDefinition() {
   <: "Test variable definition:\n"
 
   # Simple variable definition
@@ -25,7 +25,7 @@ function test_variable_definition() {
   }
 }
 
-function test_variable_assignment() {
+function TestVariableAssignment() {
   <: "\nTest variable assignment:\n"
 
   # Assign and reassign
@@ -47,54 +47,54 @@ function test_variable_assignment() {
   }
 }
 
-function test_global_vs_local() {
+function TestGlobalVsLocal() {
   <: "\nTest global vs local scope:\n"
 
   # Global variable
-  global_var = 999
-  <: %"  global_var = {global_var}\n"
+  globalVar = 999
+  <: %"  global_var = {globalVar}\n"
 
   # Local variable in function
   function inner() {
-    local_var = 111
-    <: %"    inner: local_var = {local_var}\n"
-    <: %"    inner: global_var = {global_var}\n"
-    return local_var
+    localVar = 111
+    <: %"    inner: local_var = {localVar}\n"
+    <: %"    inner: global_var = {globalVar}\n"
+    return localVar
   }
 
-  inner_result = inner()
-  <: %"  outer: inner_result = {inner_result}\n"
+  innerResult = inner()
+  <: %"  outer: inner_result = {innerResult}\n"
 
   # Local shadows global?
-  function shadow_test() {
-    global_var = 777  # local shadow
-    <: %"    shadow: global_var = {global_var}\n"
+  function ShadowTest() {
+    globalVar = 777  # local shadow
+    <: %"    shadow: global_var = {globalVar}\n"
   }
 
-  shadow_test()
-  <: %"  after shadow: global_var = {global_var}\n"
-  assert(global_var == 777)
-  if global_var == 777 {
+  ShadowTest()
+  <: %"  after shadow: global_var = {globalVar}\n"
+  assert(globalVar == 777)
+  if globalVar == 777 {
     <: "  PASS: inner function can modify outer variable\n"
   }
 }
 
-function test_nested_scope() {
+function TestNestedScope() {
   <: "\nTest nested scope:\n"
 
-  outer_var = "outer"
-  <: %"  outer_var = {outer_var}\n"
+  outerVar = "outer"
+  <: %"  outer_var = {outerVar}\n"
 
   function level1() {
-    level1_var = "level1"
-    <: %"    level1: level1_var = {level1_var}\n"
-    <: %"    level1: outer_var = {outer_var}\n"
+    level1Var = "level1"
+    <: %"    level1: level1_var = {level1Var}\n"
+    <: %"    level1: outer_var = {outerVar}\n"
 
     function level2() {
-      level2_var = "level2"
-      <: %"      level2: level2_var = {level2_var}\n"
-      <: %"      level2: level1_var = {level1_var}\n"
-      <: %"      level2: outer_var = {outer_var}\n"
+      level2Var = "level2"
+      <: %"      level2: level2_var = {level2Var}\n"
+      <: %"      level2: level1_var = {level1Var}\n"
+      <: %"      level2: outer_var = {outerVar}\n"
     }
 
     level2()
@@ -105,8 +105,8 @@ function test_nested_scope() {
 }
 
 <: "=== Variable Tests ===\n"
-test_variable_definition()
-test_variable_assignment()
-test_global_vs_local()
-test_nested_scope()
+TestVariableDefinition()
+TestVariableAssignment()
+TestGlobalVsLocal()
+TestNestedScope()
 <: "\n=== All Tests Completed ===\n"

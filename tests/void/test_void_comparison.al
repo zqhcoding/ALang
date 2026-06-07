@@ -6,7 +6,7 @@ x = void
 assert(x == void)
 assert(void == void)
 
-# void != anything_else → true
+# void != anythingElse → true
 assert(x != 0)
 assert(x != 1)
 assert(x != false)
@@ -16,7 +16,7 @@ assert(x != "hello")
 assert(x != 0.0)
 assert(x != 1.5)
 
-# void == anything_else → false
+# void == anythingElse → false
 assert(not (x == 0))
 assert(not (x == false))
 assert(not (x == 1))

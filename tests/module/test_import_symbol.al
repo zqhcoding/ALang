@@ -1,7 +1,7 @@
 #!al
 # Test symbol import: import module.symbol
 
-function test_import_single_symbol() {
+function TestImportSingleSymbol() {
   <: "Test import single symbol:\n"
 
   import module_test_a.PI
@@ -11,7 +11,7 @@ function test_import_single_symbol() {
   <: "  PASS: import single symbol\n"
 }
 
-function test_import_multiple_symbols() {
+function TestImportMultipleSymbols() {
   <: "\nTest import multiple symbols:\n"
 
   import module_test_a.PI
@@ -23,7 +23,7 @@ function test_import_multiple_symbols() {
   <: "  PASS: import multiple symbols\n"
 }
 
-function test_import_symbol_different_modules() {
+function TestImportSymbolDifferentModules() {
   <: "\nTest symbols from different modules:\n"
 
   import module_test_a.PI
@@ -35,7 +35,7 @@ function test_import_symbol_different_modules() {
   <: "  PASS: symbols from different modules\n"
 }
 
-function test_import_symbol_in_expression() {
+function TestImportSymbolInExpression() {
   <: "\nTest imported symbol in expression:\n"
 
   import module_test_a.PI
@@ -47,21 +47,21 @@ function test_import_symbol_in_expression() {
   <: "  PASS: symbol in expression\n"
 }
 
-function test_import_symbol_in_function() {
+function TestImportSymbolInFunction() {
   <: "\nTest imported symbol in function:\n"
 
   import module_test_a.PI
 
-  function use_pi(radius) {
+  function UsePi(radius) {
     return 2 * PI * radius
   }
 
-  <: %"  use_pi(5) = {use_pi(5)}\n"
+  <: %"  use_pi(5) = {UsePi(5)}\n"
 
   <: "  PASS: symbol in function\n"
 }
 
-function test_import_symbol_loop() {
+function TestImportSymbolLoop() {
   <: "\nTest imported symbol in loop:\n"
 
   import module_test_a.add
@@ -77,7 +77,7 @@ function test_import_symbol_loop() {
   <: "  PASS: symbol in loop\n"
 }
 
-function test_import_symbol_vs_namespace() {
+function TestImportSymbolVsNamespace() {
   <: "\nTest symbol import vs namespace access:\n"
 
   # Direct symbol import
@@ -96,11 +96,11 @@ function test_import_symbol_vs_namespace() {
 }
 
 <: "=== Import Symbol Tests ===\n"
-test_import_single_symbol()
-test_import_multiple_symbols()
-test_import_symbol_different_modules()
-test_import_symbol_in_expression()
-test_import_symbol_in_function()
-test_import_symbol_loop()
-test_import_symbol_vs_namespace()
+TestImportSingleSymbol()
+TestImportMultipleSymbols()
+TestImportSymbolDifferentModules()
+TestImportSymbolInExpression()
+TestImportSymbolInFunction()
+TestImportSymbolLoop()
+TestImportSymbolVsNamespace()
 <: "\n=== All Tests Completed ===\n"

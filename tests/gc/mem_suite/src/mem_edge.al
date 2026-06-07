@@ -1,7 +1,7 @@
 #!al
 # Edge cases: empty containers, rapid alloc/free, large objects (>256B slab limit)
 
-function edge_empty() {
+function EdgeEmpty() {
   # Empty containers — create and discard
   i = 0
   while i < 10000 {
@@ -14,7 +14,7 @@ function edge_empty() {
   }
 }
 
-function edge_rapid() {
+function EdgeRapid() {
   # Rapid alloc/dealloc — stress the allocator's free path
   i = 0
   while i < 50000 {
@@ -25,7 +25,7 @@ function edge_rapid() {
   }
 }
 
-function edge_large() {
+function EdgeLarge() {
   # Large objects > 256 bytes (exceeds slab allocator block size)
   # Must use malloc path in GcAllocator
   class BigContainer {
@@ -34,7 +34,7 @@ function edge_large() {
     extra = void
   }
 
-  function make_big_string() {
+  function MakeBigString() {
     s = ""
     j = 0
     while j < 100 {
@@ -47,14 +47,14 @@ function edge_large() {
   i = 0
   while i < 2000 {
     bc = BigContainer()
-    bc.data = make_big_string()
-    bc.meta = make_big_string()
+    bc.data = MakeBigString()
+    bc.meta = MakeBigString()
     bc.extra = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     i = i + 1
   }
 }
 
-edge_empty()
-edge_rapid()
-edge_large()
+EdgeEmpty()
+EdgeRapid()
+EdgeLarge()
 <: "done\n"

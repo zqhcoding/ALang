@@ -1,7 +1,7 @@
 #!al
 # Test function keyword aliases: func, def, method
 
-function test_func_keyword() {
+function TestFuncKeyword() {
   <: "Test 'func' keyword alias:\n"
 
   # Using 'func' instead of 'function'
@@ -18,7 +18,7 @@ function test_func_keyword() {
   }
 }
 
-function test_def_keyword() {
+function TestDefKeyword() {
   <: "\nTest 'de%' keyword alias:\n"
 
   # Using 'de%' instead of 'function'
@@ -35,7 +35,7 @@ function test_def_keyword() {
   }
 }
 
-function test_method_keyword() {
+function TestMethodKeyword() {
   <: "\nTest 'method' keyword alias:\n"
 
   # Using 'method' instead of 'function'
@@ -52,7 +52,7 @@ function test_method_keyword() {
   }
 }
 
-function test_mixed_keywords() {
+function TestMixedKeywords() {
   <: "\nTest mixed keyword usage:\n"
 
   # Different keywords for different functions
@@ -78,7 +78,7 @@ function test_mixed_keywords() {
   }
 }
 
-function test_aliases_in_class() {
+function TestAliasesInClass() {
   <: "\nTest aliases in class methods:\n"
 
   class Calculator {
@@ -107,7 +107,7 @@ function test_aliases_in_class() {
   }
 }
 
-function test_nested_aliases() {
+function TestNestedAliases() {
   <: "\nTest nested function with aliases:\n"
 
   function outer(x) {
@@ -127,10 +127,10 @@ function test_nested_aliases() {
 }
 
 <: "=== Function Keyword Alias Tests ===\n"
-test_func_keyword()
-test_def_keyword()
-test_method_keyword()
-test_mixed_keywords()
-test_aliases_in_class()
-test_nested_aliases()
+TestFuncKeyword()
+TestDefKeyword()
+TestMethodKeyword()
+TestMixedKeywords()
+TestAliasesInClass()
+TestNestedAliases()
 <: "\n=== All Tests Completed ===\n"

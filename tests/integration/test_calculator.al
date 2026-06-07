@@ -46,7 +46,7 @@ class Calculator {
   }
 }
 
-function test_basic_operations() {
+function TestBasicOperations() {
   <: "Test basic calculator operations:\n"
 
   calc = Calculator()
@@ -59,7 +59,7 @@ function test_basic_operations() {
   }
 }
 
-function test_chained_operations() {
+function TestChainedOperations() {
   <: "\nTest chained operations:\n"
 
   calc = Calculator()
@@ -72,15 +72,15 @@ function test_chained_operations() {
   <: "  PASS: chained operations\n"
 }
 
-function test_expression_parser() {
+function TestExpressionParser() {
   <: "\nTest expression parser:\n"
 
   # Parse simple expressions
-  function eval_expr(a, b, c) {
+  function EvalExpr(a, b, c) {
     return (a + b) * c - a / b
   }
 
-  result = eval_expr(10, 5, 3)
+  result = EvalExpr(10, 5, 3)
   <: %"  (10 + 5) * 3 - 10 / 5 = {result}\n"
 
   assert(result == 43)
@@ -89,7 +89,7 @@ function test_expression_parser() {
   }
 }
 
-function test_complex_calculation() {
+function TestComplexCalculation() {
   <: "\nTest complex calculation:\n"
 
   calc = Calculator()
@@ -107,10 +107,10 @@ function test_complex_calculation() {
   <: "  PASS: complex calculation\n"
 }
 
-function test_calculator_functions() {
+function TestCalculatorFunctions() {
   <: "\nTest calculator with functions:\n"
 
-  function apply_ops(calc, ops) {
+  function ApplyOps(calc, ops) {
     for op : ops {
       # Simulated operation application
       <: %"    op: {op}\n"
@@ -126,7 +126,7 @@ function test_calculator_functions() {
   <: "  PASS: calculator functions\n"
 }
 
-function test_multiple_calculators() {
+function TestMultipleCalculators() {
   <: "\nTest multiple calculator instances:\n"
 
   calc1 = Calculator()
@@ -141,7 +141,7 @@ function test_multiple_calculators() {
   <: "  PASS: multiple calculators\n"
 }
 
-function test_formula_evaluation() {
+function TestFormulaEvaluation() {
   <: "\nTest formula evaluation:\n"
 
   function formula(x) {
@@ -158,11 +158,11 @@ function test_formula_evaluation() {
 }
 
 <: "=== Calculator Integration Tests ===\n"
-test_basic_operations()
-test_chained_operations()
-test_expression_parser()
-test_complex_calculation()
-test_calculator_functions()
-test_multiple_calculators()
-test_formula_evaluation()
+TestBasicOperations()
+TestChainedOperations()
+TestExpressionParser()
+TestComplexCalculation()
+TestCalculatorFunctions()
+TestMultipleCalculators()
+TestFormulaEvaluation()
 <: "\n=== All Tests Completed ===\n"

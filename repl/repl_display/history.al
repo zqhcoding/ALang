@@ -7,46 +7,46 @@ import ../repl_utils/array_utils as arr_utils
 class History {
     commands = []
     results = []
-    cmd_count = 0
-    result_count = 0
+    cmdCount = 0
+    resultCount = 0
 
     function AddCommand(cmd) {
-        this.commands = arr_utils.array_append(this.commands, cmd)
-        this.cmd_count += 1
+        this.commands = arr_utils.ArrayAppend(this.commands, cmd)
+        this.cmdCount += 1
     }
 
     function AddResult(result) {
-        this.results = arr_utils.array_append(this.results, result)
-        this.result_count += 1
+        this.results = arr_utils.ArrayAppend(this.results, result)
+        this.resultCount += 1
     }
 
     function GetLastResult() {
-        if this.result_count == 0 {
+        if this.resultCount == 0 {
             return ""
         }
-        return arr_utils.array_last(this.results)
+        return arr_utils.ArrayLast(this.results)
     }
 
     function GetResult(n) {
-        if n > this.result_count {
+        if n > this.resultCount {
             return ""
         }
         if n <= 0 {
             return ""
         }
-        idx = this.result_count - n
+        idx = this.resultCount - n
         return this.results[idx]
     }
 
     function GetLastCommand() {
-        if this.cmd_count == 0 {
+        if this.cmdCount == 0 {
             return ""
         }
-        return arr_utils.array_last(this.commands)
+        return arr_utils.ArrayLast(this.commands)
     }
 
     function GetCommand(n) {
-        if n > this.cmd_count {
+        if n > this.cmdCount {
             return ""
         }
         if n <= 0 {
@@ -57,13 +57,13 @@ class History {
     }
 
     function Show() {
-        <: %"=== Command History ({this.cmd_count} entries) ===\n"
+        <: %"=== Command History ({this.cmdCount} entries) ===\n"
         i = 1
         for cmd : this.commands {
             <: %"  [{i}] {cmd}\n"
             i += 1
         }
-        <: %"=== Result History ({this.result_count} entries) ===\n"
+        <: %"=== Result History ({this.resultCount} entries) ===\n"
         i = 1
         for result : this.results {
             <: %"  [{i}] {result}\n"
@@ -74,15 +74,15 @@ class History {
     function Clear() {
         this.commands = []
         this.results = []
-        this.cmd_count = 0
-        this.result_count = 0
+        this.cmdCount = 0
+        this.resultCount = 0
     }
 
     function CommandCount() {
-        return this.cmd_count
+        return this.cmdCount
     }
 
     function ResultCount() {
-        return this.result_count
+        return this.resultCount
     }
 }

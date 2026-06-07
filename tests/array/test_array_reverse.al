@@ -1,7 +1,7 @@
 #!al
 # Test array reverse via ~ operator and reversed for loop
 
-function test_reverse_basic() {
+function TestReverseBasic() {
   <: "Test ~arr basic reverse:\n"
   arr = [1, 2, 3, 4, 5]
   rev = ~arr
@@ -16,7 +16,7 @@ function test_reverse_basic() {
   }
 }
 
-function test_reverse_original_unchanged() {
+function TestReverseOriginalUnchanged() {
   <: "\nTest original array unchanged after ~:\n"
   arr = [10, 20, 30]
   rev = ~arr
@@ -29,7 +29,7 @@ function test_reverse_original_unchanged() {
   }
 }
 
-function test_reverse_empty() {
+function TestReverseEmpty() {
   <: "\nTest reverse empty array:\n"
   arr = []
   rev = ~arr
@@ -40,7 +40,7 @@ function test_reverse_empty() {
   }
 }
 
-function test_reverse_single() {
+function TestReverseSingle() {
   <: "\nTest reverse single element:\n"
   arr = [42]
   rev = ~arr
@@ -51,7 +51,7 @@ function test_reverse_single() {
   }
 }
 
-function test_reverse_in_expression() {
+function TestReverseInExpression() {
   <: "\nTest reverse in expression:\n"
   arr = [1, 2]
   val = (~arr)[0]
@@ -62,7 +62,7 @@ function test_reverse_in_expression() {
   }
 }
 
-function test_for_reverse() {
+function TestForReverse() {
   <: "\nTest for v : ~arr reversed iteration:\n"
   arr = [1, 2, 3, 4, 5]
   <: "  reversed:"
@@ -82,7 +82,7 @@ function test_for_reverse() {
   }
 }
 
-function test_for_reverse_count() {
+function TestForReverseCount() {
   <: "\nTest reversed for count elements:\n"
   arr = [10, 20, 30, 40]
   count = 0
@@ -99,7 +99,7 @@ function test_for_reverse_count() {
   }
 }
 
-function test_for_reverse_empty() {
+function TestForReverseEmpty() {
   <: "\nTest reversed for over empty array:\n"
   arr = []
   count = 0
@@ -113,7 +113,7 @@ function test_for_reverse_empty() {
   }
 }
 
-function test_for_reverse_with_break() {
+function TestForReverseWithBreak() {
   <: "\nTest reversed for with break:\n"
   arr = [1, 2, 3, 4, 5]
   result = []
@@ -134,7 +134,7 @@ function test_for_reverse_with_break() {
   }
 }
 
-function test_for_reverse_with_continue() {
+function TestForReverseWithContinue() {
   <: "\nTest reversed for with continue:\n"
   arr = [1, 2, 3, 4, 5]
   result = []
@@ -155,7 +155,7 @@ function test_for_reverse_with_continue() {
   }
 }
 
-function test_reverse_twice() {
+function TestReverseTwice() {
   <: "\nTest reverse twice returns original:\n"
   arr = [1, 2, 3]
   rev = ~arr
@@ -170,15 +170,15 @@ function test_reverse_twice() {
 }
 
 <: "=== Array Reverse Tests ===\n"
-test_reverse_basic()
-test_reverse_original_unchanged()
-test_reverse_empty()
-test_reverse_single()
-test_reverse_in_expression()
-test_for_reverse()
-test_for_reverse_count()
-test_for_reverse_empty()
-test_for_reverse_with_break()
-test_for_reverse_with_continue()
-test_reverse_twice()
+TestReverseBasic()
+TestReverseOriginalUnchanged()
+TestReverseEmpty()
+TestReverseSingle()
+TestReverseInExpression()
+TestForReverse()
+TestForReverseCount()
+TestForReverseEmpty()
+TestForReverseWithBreak()
+TestForReverseWithContinue()
+TestReverseTwice()
 <: "\n=== All Tests Completed ===\n"

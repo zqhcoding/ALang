@@ -1,27 +1,27 @@
 #!al
 # Test nested class definitions
 
-function test_nested_class_definition() {
+function TestNestedClassDefinition() {
   <: "Test nested class inside class:\n"
 
   class Outer {
-    outer_val = 10
+    OuterVal = 10
 
     class Inner {
-      inner_val = 20
+      InnerVal = 20
     }
 
     inner = Inner()
   }
 
   o = Outer()
-  <: %"  o.outer_val = {o.outer_val}\n"
-  <: %"  o.inner.inner_val = {o.inner.inner_val}\n"
+  <: %"  o.outer_val = {o.OuterVal}\n"
+  <: %"  o.inner.inner_val = {o.inner.InnerVal}\n"
 
   <: "  PASS: nested class definition\n"
 }
 
-function test_nested_class_method() {
+function TestNestedClassMethod() {
   <: "\nTest nested class with methods:\n"
 
   class Container {
@@ -49,7 +49,7 @@ function test_nested_class_method() {
   <: "  PASS: nested class with methods\n"
 }
 
-function test_deep_nested_class() {
+function TestDeepNestedClass() {
   <: "\nTest deeply nested class:\n"
 
   class Level1 {
@@ -62,21 +62,21 @@ function test_deep_nested_class() {
         l3 = 3
       }
 
-      l3_obj = Level3()
+      L3Obj = Level3()
     }
 
-    l2_obj = Level2()
+    L2Obj = Level2()
   }
 
   l1 = Level1()
   <: %"  l1.l1 = {l1.l1}\n"
-  <: %"  l1.l2_obj.l2 = {l1.l2_obj.l2}\n"
-  <: %"  l1.l2_obj.l3_obj.l3 = {l1.l2_obj.l3_obj.l3}\n"
+  <: %"  l1.l2_obj.l2 = {l1.L2Obj.l2}\n"
+  <: %"  l1.l2_obj.l3_obj.l3 = {l1.L2Obj.L3Obj.l3}\n"
 
   <: "  PASS: deeply nested class\n"
 }
 
-function test_nested_class_instances() {
+function TestNestedClassInstances() {
   <: "\nTest multiple instances of nested class:\n"
 
   class Factory {
@@ -84,7 +84,7 @@ function test_nested_class_instances() {
       id = 0
     }
 
-    function create_products() {
+    function CreateProducts() {
       p1 = Product()
       p2 = Product()
       p1.id = 1
@@ -94,7 +94,7 @@ function test_nested_class_instances() {
   }
 
   f = Factory()
-  products = f.create_products()
+  products = f.CreateProducts()
 
   <: %"  product[0].id = {products[0].id}\n"
   <: %"  product[1].id = {products[1].id}\n"
@@ -102,7 +102,7 @@ function test_nested_class_instances() {
   <: "  PASS: nested class instances\n"
 }
 
-function test_nested_class_as_param() {
+function TestNestedClassAsParam() {
   <: "\nTest nested class object as parameter:\n"
 
   class Wrapper {
@@ -110,24 +110,24 @@ function test_nested_class_as_param() {
       data = 100
     }
 
-    inner_obj = Inner()
+    InnerObj = Inner()
   }
 
-  function process_inner(i) {
+  function ProcessInner(i) {
     return i.data * 10
   }
 
   w = Wrapper()
-  result = process_inner(w.inner_obj)
+  result = ProcessInner(w.InnerObj)
   <: %"  result = {result}\n"
 
   <: "  PASS: nested class as param\n"
 }
 
-function test_nested_in_function() {
+function TestNestedInFunction() {
   <: "\nTest class defined in function:\n"
 
-  function create_wrapper() {
+  function CreateWrapper() {
     class LocalClass {
       val = 50
     }
@@ -135,17 +135,17 @@ function test_nested_in_function() {
     return obj
   }
 
-  obj = create_wrapper()
+  obj = CreateWrapper()
   <: %"  obj.val = {obj.val}\n"
 
   <: "  PASS: class in function\n"
 }
 
 <: "=== Nested Class Tests ===\n"
-test_nested_class_definition()
-test_nested_class_method()
-test_deep_nested_class()
-test_nested_class_instances()
-test_nested_class_as_param()
-test_nested_in_function()
+TestNestedClassDefinition()
+TestNestedClassMethod()
+TestDeepNestedClass()
+TestNestedClassInstances()
+TestNestedClassAsParam()
+TestNestedInFunction()
 <: "\n=== All Tests Completed ===\n"

@@ -1,7 +1,7 @@
 #!al
 # Test class initializer syntax: (), named (attr=val), sequential (val1, val2)
 
-function test_empty_initializer() {
+function TestEmptyInitializer() {
   class Point {
     x = 0
     y = 0
@@ -11,7 +11,7 @@ function test_empty_initializer() {
   <: %"  Point().y = {p.y}\n"
 }
 
-function test_named_initializer() {
+function TestNamedInitializer() {
   class Contact {
     email = "default"
     phone = "000"
@@ -21,7 +21,7 @@ function test_named_initializer() {
   <: %"  Contact(email=...).phone = {c.phone}\n"
 }
 
-function test_sequential_initializer() {
+function TestSequentialInitializer() {
   class Point {
     x = 0
     y = 0
@@ -31,7 +31,7 @@ function test_sequential_initializer() {
   <: %"  Point(5, 3).y = {p.y}\n"
 }
 
-function test_partial_sequential() {
+function TestPartialSequential() {
   class Contact {
     email = "default"
     phone = "000"
@@ -41,7 +41,7 @@ function test_partial_sequential() {
   <: %"  Contact(\"...\").phone = {c.phone}\n"
 }
 
-function test_no_default_value() {
+function TestNoDefaultValue() {
   class Required {
     name
     value = 0
@@ -51,7 +51,7 @@ function test_no_default_value() {
   <: %"  Required(name=...).value = {r.value}\n"
 }
 
-function test_class_alias() {
+function TestClassAlias() {
   class Point {
     x = 0
     y = 0
@@ -62,7 +62,7 @@ function test_class_alias() {
   <: %"  alias(5, 3).y = {p.y}\n"
 }
 
-function test_alias_named_initializer() {
+function TestAliasNamedInitializer() {
   class Contact {
     email = "default"
     phone = "000"
@@ -73,7 +73,7 @@ function test_alias_named_initializer() {
   <: %"  alias(email=...).phone = {c.phone}\n"
 }
 
-function test_alias_partial_sequential() {
+function TestAliasPartialSequential() {
   class Contact {
     email = "default"
     phone = "000"
@@ -84,11 +84,11 @@ function test_alias_partial_sequential() {
   <: %"  alias(\"...\").phone = {c.phone}\n"
 }
 
-test_empty_initializer()
-test_named_initializer()
-test_sequential_initializer()
-test_partial_sequential()
-test_no_default_value()
-test_class_alias()
-test_alias_named_initializer()
-test_alias_partial_sequential()
+TestEmptyInitializer()
+TestNamedInitializer()
+TestSequentialInitializer()
+TestPartialSequential()
+TestNoDefaultValue()
+TestClassAlias()
+TestAliasNamedInitializer()
+TestAliasPartialSequential()

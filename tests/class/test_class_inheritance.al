@@ -1,65 +1,65 @@
 #!al
 # Test class inheritance: class Child(Parent)
 
-function test_basic_inheritance() {
+function TestBasicInheritance() {
   <: "Test basic inheritance:\n"
 
   class Parent {
-    base_val = 100
+    BaseVal = 100
 
-    function base_method() {
-      return this.base_val
+    function BaseMethod() {
+      return this.BaseVal
     }
   }
 
   class Child(Parent) {
-    extra_val = 50
+    ExtraVal = 50
 
     function combined() {
-      return this.base_val + this.extra_val
+      return this.BaseVal + this.ExtraVal
     }
   }
 
   c = Child()
-  <: %"  c.base_val = {c.base_val}\n"
-  <: %"  c.extra_val = {c.extra_val}\n"
+  <: %"  c.base_val = {c.BaseVal}\n"
+  <: %"  c.extra_val = {c.ExtraVal}\n"
 
-  result = c.base_method()
+  result = c.BaseMethod()
   <: %"  c.base_method() = {result}\n"
 
-  assert(c.base_val == 100 && c.extra_val == 50 && result == 100)
-  if c.base_val == 100 && c.extra_val == 50 && result == 100 {
+  assert(c.BaseVal == 100 && c.ExtraVal == 50 && result == 100)
+  if c.BaseVal == 100 && c.ExtraVal == 50 && result == 100 {
     <: "  PASS: basic inheritance\n"
   }
 }
 
-function test_multi_level_inheritance() {
+function TestMultiLevelInheritance() {
   <: "\nTest multi-level inheritance:\n"
 
   class GrandParent {
-    gp_val = 10
+    GpVal = 10
   }
 
   class Parent(GrandParent) {
-    p_val = 20
+    PVal = 20
   }
 
   class Child(Parent) {
-    c_val = 30
+    CVal = 30
   }
 
   c = Child()
-  <: %"  c.gp_val = {c.gp_val}\n"
-  <: %"  c.p_val = {c.p_val}\n"
-  <: %"  c.c_val = {c.c_val}\n"
+  <: %"  c.gp_val = {c.GpVal}\n"
+  <: %"  c.PVal = {c.PVal}\n"
+  <: %"  c.c_val = {c.CVal}\n"
 
-  assert(c.gp_val == 10 && c.p_val == 20 && c.c_val == 30)
-  if c.gp_val == 10 && c.p_val == 20 && c.c_val == 30 {
+  assert(c.GpVal == 10 && c.PVal == 20 && c.CVal == 30)
+  if c.GpVal == 10 && c.PVal == 20 && c.CVal == 30 {
     <: "  PASS: multi-level inheritance\n"
   }
 }
 
-function test_method_override() {
+function TestMethodOverride() {
   <: "\nTest method override:\n"
 
   class Base {
@@ -86,7 +86,7 @@ function test_method_override() {
   }
 }
 
-function test_inheritance_with_new_attrs() {
+function TestInheritanceWithNewAttrs() {
   <: "\nTest inheritance adding attributes:\n"
 
   class Animal {
@@ -95,7 +95,7 @@ function test_inheritance_with_new_attrs() {
 
   class Dog(Animal) {
     breed = ""
-    bark_volume = 5
+    BarkVolume = 5
   }
 
   d = Dog()
@@ -104,60 +104,60 @@ function test_inheritance_with_new_attrs() {
 
   <: %"  d.name = {d.name}\n"
   <: %"  d.breed = {d.breed}\n"
-  <: %"  d.bark_volume = {d.bark_volume}\n"
+  <: %"  d.bark_volume = {d.BarkVolume}\n"
 
-  assert(d.name == "Rex" && d.breed == "Labrador" && d.bark_volume == 5)
-  if d.name == "Rex" && d.breed == "Labrador" && d.bark_volume == 5 {
+  assert(d.name == "Rex" && d.breed == "Labrador" && d.BarkVolume == 5)
+  if d.name == "Rex" && d.breed == "Labrador" && d.BarkVolume == 5 {
     <: "  PASS: inheritance adding attributes\n"
   }
 }
 
-function test_parent_method_call() {
+function TestParentMethodCall() {
   <: "\nTest parent class method call:\n"
 
   class Base {
-    base_val = 100
+    BaseVal = 100
 
-    function base_method() {
-      return this.base_val + 10
+    function BaseMethod() {
+      return this.BaseVal + 10
     }
   }
 
   class Derived(Base) {
-    base_val = 200  # Override parent attribute
+    BaseVal = 200  # Override parent attribute
 
-    function base_method() {
-      return this.base_val + 20  # Different implementation
+    function BaseMethod() {
+      return this.BaseVal + 20  # Different implementation
     }
 
-    function call_parent_method() {
+    function CallParentMethod() {
       # Call parent's method directly - uses this's attributes
-      # this.base_val is 200 (Derived's override), so result is 200 + 10 = 210
-      return Base.base_method()
+      # this.BaseVal is 200 (Derived's override), so result is 200 + 10 = 210
+      return Base.BaseMethod()
     }
   }
 
   d = Derived()
-  <: %"  d.base_val = {d.base_val}\n"
-  <: %"  d.base_method() = {d.base_method()}\n"
-  <: %"  d.call_parent_method() = {d.call_parent_method()}\n"
+  <: %"  d.base_val = {d.BaseVal}\n"
+  <: %"  d.base_method() = {d.BaseMethod()}\n"
+  <: %"  d.call_parent_method() = {d.CallParentMethod()}\n"
 
-  # d.base_method() uses Derived's implementation: 200 + 20 = 220
-  # Base.base_method() uses Base's implementation with d's attribute: 200 + 10 = 210
-  assert(d.base_val == 200 && d.base_method() == 220 && d.call_parent_method() == 210)
-  if d.base_val == 200 && d.base_method() == 220 && d.call_parent_method() == 210 {
+  # d.BaseMethod() uses Derived's implementation: 200 + 20 = 220
+  # Base.BaseMethod() uses Base's implementation with d's attribute: 200 + 10 = 210
+  assert(d.BaseVal == 200 && d.BaseMethod() == 220 && d.CallParentMethod() == 210)
+  if d.BaseVal == 200 && d.BaseMethod() == 220 && d.CallParentMethod() == 210 {
     <: "  PASS: parent method call\n"
   }
 }
 
-function test_multiple_inheritance() {
+function TestMultipleInheritance() {
   <: "\nTest multiple inheritance:\n"
 
   class A {
-    a_val = 1
+    AVal = 1
 
-    function method_a() {
-      return this.a_val
+    function MethodA() {
+      return this.AVal
     }
 
     function common() {
@@ -166,10 +166,10 @@ function test_multiple_inheritance() {
   }
 
   class B {
-    b_val = 2
+    BVal = 2
 
-    function method_b() {
-      return this.b_val
+    function MethodB() {
+      return this.BVal
     }
 
     function common() {
@@ -178,33 +178,33 @@ function test_multiple_inheritance() {
   }
 
   class C(A, B) {
-    c_val = 3
+    CVal = 3
 
     function combined() {
-      return this.a_val + this.b_val + this.c_val
+      return this.AVal + this.BVal + this.CVal
     }
   }
 
   c = C()
-  <: %"  c.a_val = {c.a_val}\n"
-  <: %"  c.b_val = {c.b_val}\n"
-  <: %"  c.c_val = {c.c_val}\n"
+  <: %"  c.a_val = {c.AVal}\n"
+  <: %"  c.b_val = {c.BVal}\n"
+  <: %"  c.c_val = {c.CVal}\n"
 
-  <: %"  c.method_a() = {c.method_a()}\n"
-  <: %"  c.method_b() = {c.method_b()}\n"
+  <: %"  c.method_a() = {c.MethodA()}\n"
+  <: %"  c.method_b() = {c.MethodB()}\n"
 
   # Method resolution: left-to-right (A first, then B)
   <: %"  c.common() = {c.common()}\n"
 
   <: %"  c.combined() = {c.combined()}\n"
 
-  assert(c.a_val == 1 && c.b_val == 2 && c.c_val == 3)
-  if c.a_val == 1 && c.b_val == 2 && c.c_val == 3 {
+  assert(c.AVal == 1 && c.BVal == 2 && c.CVal == 3)
+  if c.AVal == 1 && c.BVal == 2 && c.CVal == 3 {
     <: "  PASS: multiple inheritance attributes\n"
   }
 
-  assert(c.method_a() == 1 && c.method_b() == 2)
-  if c.method_a() == 1 && c.method_b() == 2 {
+  assert(c.MethodA() == 1 && c.MethodB() == 2)
+  if c.MethodA() == 1 && c.MethodB() == 2 {
     <: "  PASS: multiple inheritance methods\n"
   }
 
@@ -219,62 +219,62 @@ function test_multiple_inheritance() {
   }
 }
 
-function test_multiple_inheritance_parent_call() {
+function TestMultipleInheritanceParentCall() {
   <: "\nTest multiple inheritance parent method call:\n"
 
   class X {
-    x_val = 10
+    XVal = 10
 
-    function get_x() {
-      return this.x_val
+    function GetX() {
+      return this.XVal
     }
   }
 
   class Y {
-    y_val = 20
+    YVal = 20
 
-    function get_y() {
-      return this.y_val
+    function GetY() {
+      return this.YVal
     }
   }
 
   class Z(X, Y) {
-    z_val = 30
+    ZVal = 30
 
-    function get_parent_x() {
-      return X.get_x()
+    function GetParentX() {
+      return X.GetX()
     }
 
-    function get_parent_y() {
-      return Y.get_y()
+    function GetParentY() {
+      return Y.GetY()
     }
   }
 
   z = Z()
-  <: %"  z.x_val = {z.x_val}\n"
-  <: %"  z.y_val = {z.y_val}\n"
-  <: %"  z.z_val = {z.z_val}\n"
+  <: %"  z.x_val = {z.XVal}\n"
+  <: %"  z.y_val = {z.YVal}\n"
+  <: %"  z.z_val = {z.ZVal}\n"
 
-  <: %"  z.get_parent_x() = {z.get_parent_x()}\n"
-  <: %"  z.get_parent_y() = {z.get_parent_y()}\n"
+  <: %"  z.get_parent_x() = {z.GetParentX()}\n"
+  <: %"  z.get_parent_y() = {z.GetParentY()}\n"
 
-  assert(z.x_val == 10 && z.y_val == 20 && z.z_val == 30)
-  if z.x_val == 10 && z.y_val == 20 && z.z_val == 30 {
+  assert(z.XVal == 10 && z.YVal == 20 && z.ZVal == 30)
+  if z.XVal == 10 && z.YVal == 20 && z.ZVal == 30 {
     <: "  PASS: Z inherits from X and Y\n"
   }
 
-  assert(z.get_parent_x() == 10 && z.get_parent_y() == 20)
-  if z.get_parent_x() == 10 && z.get_parent_y() == 20 {
+  assert(z.GetParentX() == 10 && z.GetParentY() == 20)
+  if z.GetParentX() == 10 && z.GetParentY() == 20 {
     <: "  PASS: call specific parent methods\n"
   }
 }
 
 <: "=== Class Inheritance Tests ===\n"
-test_basic_inheritance()
-test_multi_level_inheritance()
-test_method_override()
-test_inheritance_with_new_attrs()
-test_parent_method_call()
-test_multiple_inheritance()
-test_multiple_inheritance_parent_call()
+TestBasicInheritance()
+TestMultiLevelInheritance()
+TestMethodOverride()
+TestInheritanceWithNewAttrs()
+TestParentMethodCall()
+TestMultipleInheritance()
+TestMultipleInheritanceParentCall()
 <: "\n=== All Tests Completed ===\n"

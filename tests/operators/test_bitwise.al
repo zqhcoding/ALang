@@ -5,50 +5,50 @@
 
 '''SKIP
 
-function test_shift_left() {
+function TestShiftLeft() {
   <: "Test shift left (<<):\n"
   <: "  NOTE: This operator is NOT IMPLEMENTED\n"
 
   # Attempt shift left syntax
   # Expected: 1 << 2 = 4 (if implemented)
-  try_shift_left = 1 << 2
-  <: %"  1 << 2 = {try_shift_left}\n"
+  tryShiftLeft = 1 << 2
+  <: %"  1 << 2 = {tryShiftLeft}\n"
 
   <: "  If this runs, syntax parsing works\n"
 }
 
-function test_shift_right() {
+function TestShiftRight() {
   <: "\nTest shift right (>>):\n"
   <: "  NOTE: This operator is NOT IMPLEMENTED\n"
 
   # Attempt shift right syntax
   # Expected: 4 >> 2 = 1 (if implemented)
-  try_shift_right = 4 >> 2
-  <: %"  4 >> 2 = {try_shift_right}\n"
+  tryShiftRight = 4 >> 2
+  <: %"  4 >> 2 = {tryShiftRight}\n"
 
   <: "  If this runs, syntax parsing works\n"
 }
 
-function test_bitwise_combinations() {
+function TestBitwiseCombinations() {
   <: "\nTest bitwise combinations:\n"
   <: "  NOTE: These operators are NOT IMPLEMENTED\n"
 
   # Multiple shifts
-  try_multi = 1 << 2 << 1
-  <: %"  1 << 2 << 1 = {try_multi}\n"
+  tryMulti = 1 << 2 << 1
+  <: %"  1 << 2 << 1 = {tryMulti}\n"
 
   # Shift with other operators
-  try_mixed = 8 >> 1 + 2
-  <: %"  8 >> 1 + 2 = {try_mixed}\n"
+  tryMixed = 8 >> 1 + 2
+  <: %"  8 >> 1 + 2 = {tryMixed}\n"
 
   <: "  If this runs, syntax parsing works\n"
 }
 
 <: "=== Bitwise Operator Tests (Syntax Parsing) ===\n"
 <: "These tests verify syntax parsing for unimplemented operators\n"
-test_shift_left()
-test_shift_right()
-test_bitwise_combinations()
+TestShiftLeft()
+TestShiftRight()
+TestBitwiseCombinations()
 <: "\n=== All Tests Completed ===\n"
 
 '''

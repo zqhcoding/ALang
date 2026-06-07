@@ -1,7 +1,7 @@
 #!al
 # Test arrays with mixed types: (int, float, string)
 
-function test_int_float_mixed() {
+function TestIntFloatMixed() {
   <: "Test int and float mixed:\n"
 
   arr = [1, 2.5, 3, 4.75]
@@ -20,7 +20,7 @@ function test_int_float_mixed() {
   <: "  PASS: int/float mixed\n"
 }
 
-function test_number_string_mixed() {
+function TestNumberStringMixed() {
   <: "\nTest number and string mixed:\n"
 
   arr = [10, "hello", 20, "world"]
@@ -32,7 +32,7 @@ function test_number_string_mixed() {
   <: "  PASS: number/str mixed\n"
 }
 
-function test_all_types_mixed() {
+function TestAllTypesMixed() {
   <: "\nTest all types mixed:\n"
 
   arr = [1, 2.5, "text", true, false]
@@ -47,7 +47,7 @@ function test_all_types_mixed() {
   <: "  PASS: all types mixed\n"
 }
 
-function test_mixed_iteration() {
+function TestMixedIteration() {
   <: "\nTest mixed iteration:\n"
 
   arr = [100, 3.14, "test"]
@@ -59,16 +59,16 @@ function test_mixed_iteration() {
   <: "  PASS: mixed iteration\n"
 }
 
-function test_mixed_as_param() {
+function TestMixedAsParam() {
   <: "\nTest mixed as param:\n"
 
-  function process_mixed(mix) {
+  function ProcessMixed(mix) {
     <: %"  received: {mix}\n"
     <: %"  len: {mix.len}\n"
     return mix.len
   }
 
-  result = process_mixed([1, "two", 3.0])
+  result = ProcessMixed([1, "two", 3.0])
   <: %"  result = {result}\n"
 
   assert(result == 3)
@@ -77,7 +77,7 @@ function test_mixed_as_param() {
   }
 }
 
-function test_mixed_with_bool() {
+function TestMixedWithBool() {
   <: "\nTest mixed with booleans:\n"
 
   arr = [true, false, 1, 0]
@@ -89,7 +89,7 @@ function test_mixed_with_bool() {
   <: "  PASS: mixed with bool\n"
 }
 
-function test_mixed_operations() {
+function TestMixedOperations() {
   <: "\nTest operations on mixed:\n"
 
   # Only numeric operations
@@ -107,7 +107,7 @@ function test_mixed_operations() {
   }
 }
 
-function test_mixed_array_len() {
+function TestMixedArrayLen() {
   <: "\nTest mixed array .len:\n"
 
   arr = [1, 2.5, "x", true, [1, 2]]
@@ -120,12 +120,12 @@ function test_mixed_array_len() {
 }
 
 <: "=== Mixed Type Array Tests ===\n"
-test_int_float_mixed()
-test_number_string_mixed()
-test_all_types_mixed()
-test_mixed_iteration()
-test_mixed_as_param()
-test_mixed_with_bool()
-test_mixed_operations()
-test_mixed_array_len()
+TestIntFloatMixed()
+TestNumberStringMixed()
+TestAllTypesMixed()
+TestMixedIteration()
+TestMixedAsParam()
+TestMixedWithBool()
+TestMixedOperations()
+TestMixedArrayLen()
 <: "\n=== All Tests Completed ===\n"

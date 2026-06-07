@@ -2,15 +2,15 @@
 # Array utility functions for the REPL
 # A-Lang supports arrays with 0-based indexing, .len, for-in iteration
 
-function array_length(arr) {
+function ArrayLength(arr) {
     return arr.len
 }
 
-function array_is_empty(arr) {
+function ArrayIsEmpty(arr) {
     return arr.len == 0
 }
 
-function array_contains(arr, value) {
+function ArrayContains(arr, value) {
     # Check if array contains a value
     for element : arr {
         if element == value {
@@ -20,7 +20,7 @@ function array_contains(arr, value) {
     return false
 }
 
-function array_find(arr, value) {
+function ArrayFind(arr, value) {
     # Find the index of a value in array, -1 if not found
     idx = 0
     for element : arr {
@@ -32,7 +32,7 @@ function array_find(arr, value) {
     return -1
 }
 
-function array_get(arr, idx) {
+function ArrayGet(arr, idx) {
     # Get element at index, returns "" if out of bounds
     if idx < 0 {
         return ""
@@ -43,7 +43,7 @@ function array_get(arr, idx) {
     return arr[idx]
 }
 
-function array_slice(arr, start, end) {
+function ArraySlice(arr, start, end) {
     # Slice array from start to end (exclusive)
     # Since A-Lang has no array slice, we build a new array manually
     result = []
@@ -59,18 +59,18 @@ function array_slice(arr, start, end) {
     return result
 }
 
-function array_append(arr, value) {
+function ArrayAppend(arr, value) {
     # Append a single value to an array
     # Since A-Lang has no push/append, use array concatenation
     return arr + [value]
 }
 
-function array_extend(arr, values) {
+function ArrayExtend(arr, values) {
     # Append multiple values to an array
     return arr + values
 }
 
-function array_last(arr) {
+function ArrayLast(arr) {
     # Get the last element of an array
     if arr.len == 0 {
         return ""
@@ -78,7 +78,7 @@ function array_last(arr) {
     return arr[arr.len - 1]
 }
 
-function array_join_string(arr, separator) {
+function ArrayJoinString(arr, separator) {
     # Join array elements as strings with separator
     result = ""
     idx = 0
@@ -92,16 +92,16 @@ function array_join_string(arr, separator) {
     return result
 }
 
-function array_take_last(arr, n) {
+function ArrayTakeLast(arr, n) {
     # Take the last n elements from an array
     if n >= arr.len {
         return arr
     }
     start = arr.len - n
-    return array_slice(arr, start, arr.len)
+    return ArraySlice(arr, start, arr.len)
 }
 
-function array_reverse(arr) {
+function ArrayReverse(arr) {
     # Reverse an array
     result = []
     idx = arr.len - 1

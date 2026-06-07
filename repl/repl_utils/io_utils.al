@@ -2,7 +2,7 @@
 # I/O utility functions for the REPL
 # Uses A-Lang's <: output operator and >:input for stdin reading
 
-function read_line() {
+function ReadLine() {
     # Read a line from stdin
     # >:input auto-detects type: quoted input becomes string,
     # input with . becomes float, otherwise becomes int
@@ -11,26 +11,26 @@ function read_line() {
     return line
 }
 
-function write_line(s) {
+function WriteLine(s) {
     <: %"{s}\n"
 }
 
-function write_string(s) {
+function WriteString(s) {
     <: s
 }
 
-function write_prompt(prompt) {
+function WritePrompt(prompt) {
     <: prompt
 }
 
-function write_error(s) {
+function WriteError(s) {
     <: %"Error: {s}\n"
 }
 
-function write_info(s) {
+function WriteInfo(s) {
     <: %"  {s}\n"
 }
 
-function format_value(val) {
+function FormatValue(val) {
     return %"{val}"
 }

@@ -8,11 +8,11 @@ class Player {
   xp = 0
   gold = 0
 
-  function is_alive() {
+  function IsAlive() {
     return this.health > 0
   }
 
-  function take_damage(amount) {
+  function TakeDamage(amount) {
     this.health = this.health - amount
     if this.health < 0 {
       this.health = 0
@@ -30,7 +30,7 @@ class Player {
     return this
   }
 
-  function gain_xp(amount) {
+  function GainXp(amount) {
     this.xp = this.xp + amount
     # Level up every 100 XP
     if this.xp >= this.level * 100 {
@@ -41,7 +41,7 @@ class Player {
     return this
   }
 
-  function gain_gold(amount) {
+  function GainGold(amount) {
     this.gold = this.gold + amount
     return this
   }
@@ -55,14 +55,14 @@ class Enemy {
   name = "Monster"
   health = 50
   damage = 10
-  xp_reward = 20
-  gold_reward = 10
+  XpReward = 20
+  GoldReward = 10
 
-  function is_alive() {
+  function IsAlive() {
     return this.health > 0
   }
 
-  function take_damage(amount) {
+  function TakeDamage(amount) {
     this.health = this.health - amount
     if this.health < 0 {
       this.health = 0
@@ -75,31 +75,31 @@ function battle(player, enemy) {
   <: %"  Battle: {player.name} vs {enemy.name}\n"
 
   round = 1
-  while player.is_alive() && enemy.is_alive() {
+  while player.IsAlive() && enemy.IsAlive() {
     <: %"    Round {round}\n"
 
     # Player attacks enemy
-    player_damage = 10 + player.level * 2
-    enemy.take_damage(player_damage)
+    playerDamage = 10 + player.level * 2
+    enemy.TakeDamage(playerDamage)
 
     # Enemy attacks player (if alive)
-    if enemy.is_alive() {
-      player.take_damage(enemy.damage)
+    if enemy.IsAlive() {
+      player.TakeDamage(enemy.damage)
     }
 
     round = round + 1
   }
 
-  if player.is_alive() {
+  if player.IsAlive() {
     <: %"    {player.name} wins!\n"
-    player.gain_xp(enemy.xp_reward)
-    player.gain_gold(enemy.gold_reward)
+    player.GainXp(enemy.XpReward)
+    player.GainGold(enemy.GoldReward)
   } else {
     <: %"    {player.name} defeated!\n"
   }
 }
 
-function test_player_creation() {
+function TestPlayerCreation() {
   <: "Test player creation:\n"
 
   hero = Player()
@@ -109,12 +109,12 @@ function test_player_creation() {
   <: "  PASS: player creation\n"
 }
 
-function test_player_damage() {
+function TestPlayerDamage() {
   <: "\nTest player damage:\n"
 
   hero = Player()
   hero.name = "Hero"
-  hero.take_damage(30)
+  hero.TakeDamage(30)
   hero.status()
 
   assert(hero.health == 70)
@@ -123,12 +123,12 @@ function test_player_damage() {
   }
 }
 
-function test_player_healing() {
+function TestPlayerHealing() {
   <: "\nTest player healing:\n"
 
   hero = Player()
   hero.name = "Hero"
-  hero.take_damage(50)
+  hero.TakeDamage(50)
   hero.heal(20)
   hero.status()
 
@@ -138,14 +138,14 @@ function test_player_healing() {
   }
 }
 
-function test_level_up() {
+function TestLevelUp() {
   <: "\nTest level up:\n"
 
   hero = Player()
   hero.name = "Hero"
 
   # Gain enough XP to level up
-  hero.gain_xp(100)
+  hero.GainXp(100)
   hero.status()
 
   assert(hero.level == 2)
@@ -154,7 +154,7 @@ function test_level_up() {
   }
 }
 
-function test_battle() {
+function TestBattle() {
   <: "\nTest battle:\n"
 
   hero = Player()
@@ -171,7 +171,7 @@ function test_battle() {
   <: "  PASS: battle\n"
 }
 
-function test_multiple_battles() {
+function TestMultipleBattles() {
   <: "\nTest multiple battles:\n"
 
   hero = Player()
@@ -199,13 +199,13 @@ function test_multiple_battles() {
   <: "  PASS: multiple battles\n"
 }
 
-function test_gold_system() {
+function TestGoldSystem() {
   <: "\nTest gold system:\n"
 
   hero = Player()
   hero.name = "Hero"
-  hero.gain_gold(50)
-  hero.gain_gold(25)
+  hero.GainGold(50)
+  hero.GainGold(25)
   <: %"  total gold: {hero.gold}\n"
 
   assert(hero.gold == 75)
@@ -215,11 +215,11 @@ function test_gold_system() {
 }
 
 <: "=== Game Simulation Integration Tests ===\n"
-test_player_creation()
-test_player_damage()
-test_player_healing()
-test_level_up()
-test_battle()
-test_multiple_battles()
-test_gold_system()
+TestPlayerCreation()
+TestPlayerDamage()
+TestPlayerHealing()
+TestLevelUp()
+TestBattle()
+TestMultipleBattles()
+TestGoldSystem()
 <: "\n=== All Tests Completed ===\n"

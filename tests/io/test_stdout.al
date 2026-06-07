@@ -1,7 +1,7 @@
 #!al
 # Test standard output operator <: (stdout)
 
-function test_basic_output() {
+function TestBasicOutput() {
   print("Test basic output <: :\n")  #  print() is a built-in function, as well as <: (stdout)
 
   # Output string
@@ -18,7 +18,7 @@ function test_basic_output() {
   <: "  PASS: basic output\n"
 }
 
-function test_output_multiple() {
+function TestOutputMultiple() {
   <: "\nTest multiple outputs:\n"
 
   # Multiple values on same line
@@ -31,7 +31,7 @@ function test_output_multiple() {
   <: "  PASS: multiple outputs\n"
 }
 
-function test_output_variables() {
+function TestOutputVariables() {
   <: "\nTest output variables:\n"
 
   x = 42
@@ -53,7 +53,7 @@ function test_output_variables() {
   <: "  PASS: output variables\n"
 }
 
-function test_output_array() {
+function TestOutputArray() {
   <: "\nTest output array:\n"
 
   arr = [1, 2, 3, 4, 5]
@@ -64,7 +64,7 @@ function test_output_array() {
   <: "  PASS: output array\n"
 }
 
-function test_output_in_loop() {
+function TestOutputInLoop() {
   <: "\nTest output in loop:\n"
 
   i = 0
@@ -78,23 +78,23 @@ function test_output_in_loop() {
   <: "  PASS: output in loop\n"
 }
 
-function test_output_in_function() {
+function TestOutputInFunction() {
   <: "\nTest output in function:\n"
 
-  function print_line(n) {
+  function PrintLine(n) {
     <: "    line "
     <: n
     <: "\n"
   }
 
-  print_line(1)
-  print_line(2)
-  print_line(3)
+  PrintLine(1)
+  PrintLine(2)
+  PrintLine(3)
 
   <: "  PASS: output in function\n"
 }
 
-function test_output_conditional() {
+function TestOutputConditional() {
   <: "\nTest output in conditional:\n"
 
   x = 10
@@ -108,7 +108,7 @@ function test_output_conditional() {
   <: "  PASS: output conditional\n"
 }
 
-function test_output_with_newline() {
+function TestOutputWithNewline() {
   <: "\nTest output with explicit newline:\n"
 
   <: "line1\nline2\nline3\n"
@@ -116,7 +116,7 @@ function test_output_with_newline() {
   <: "  PASS: output with newline\n"
 }
 
-function test_output_empty() {
+function TestOutputEmpty() {
   <: "\nTest output empty string:\n"
 
   <: ""
@@ -126,13 +126,13 @@ function test_output_empty() {
 }
 
 <: "=== Standard Output Tests ===\n"
-test_basic_output()
-test_output_multiple()
-test_output_variables()
-test_output_array()
-test_output_in_loop()
-test_output_in_function()
-test_output_conditional()
-test_output_with_newline()
-test_output_empty()
+TestBasicOutput()
+TestOutputMultiple()
+TestOutputVariables()
+TestOutputArray()
+TestOutputInLoop()
+TestOutputInFunction()
+TestOutputConditional()
+TestOutputWithNewline()
+TestOutputEmpty()
 <: "\n=== All Tests Completed ===\n"

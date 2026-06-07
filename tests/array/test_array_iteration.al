@@ -1,7 +1,7 @@
 #!al
 # Test array iteration with while and for loops
 
-function test_for_basic() {
+function TestForBasic() {
   <: "Test basic for iteration:\n"
 
   arr = [10, 20, 30, 40, 50]
@@ -13,7 +13,7 @@ function test_for_basic() {
   <: "  PASS: basic for iteration\n"
 }
 
-function test_for_sum() {
+function TestForSum() {
   <: "\nTest for sum:\n"
 
   nums = [1, 2, 3, 4, 5]
@@ -31,7 +31,7 @@ function test_for_sum() {
   }
 }
 
-function test_for_find() {
+function TestForFind() {
   <: "\nTest for find element:\n"
 
   arr = [5, 10, 15, 20, 25]
@@ -51,7 +51,7 @@ function test_for_find() {
   }
 }
 
-function test_while_index_iteration() {
+function TestWhileIndexIteration() {
   <: "\nTest while with index:\n"
 
   arr = [100, 200, 300]
@@ -65,7 +65,7 @@ function test_while_index_iteration() {
   <: "  PASS: while index iteration\n"
 }
 
-function test_while_reverse_iteration() {
+function TestWhileReverseIteration() {
   <: "\nTest while reverse iteration:\n"
 
   arr = [1, 2, 3, 4, 5]
@@ -79,7 +79,7 @@ function test_while_reverse_iteration() {
   <: "  PASS: while reverse iteration\n"
 }
 
-function test_nested_for_iteration() {
+function TestNestedForIteration() {
   <: "\nTest nested for iteration:\n"
 
   matrix = [[1, 2], [3, 4]]
@@ -99,7 +99,7 @@ function test_nested_for_iteration() {
   }
 }
 
-function test_for_with_break() {
+function TestForWithBreak() {
   <: "\nTest for with break:\n"
 
   arr = [1, 2, 3, 4, 5]
@@ -120,7 +120,7 @@ function test_for_with_break() {
   }
 }
 
-function test_for_with_continue() {
+function TestForWithContinue() {
   <: "\nTest for with continue:\n"
 
   arr = [1, 2, 3, 4, 5]
@@ -142,7 +142,7 @@ function test_for_with_continue() {
   }
 }
 
-function test_iteration_empty() {
+function TestIterationEmpty() {
   <: "\nTest iteration over empty:\n"
 
   empty = []
@@ -160,7 +160,7 @@ function test_iteration_empty() {
   }
 }
 
-function test_iteration_transform() {
+function TestIterationTransform() {
   <: "\nTest iteration transform:\n"
 
   arr = [1, 2, 3]
@@ -175,14 +175,14 @@ function test_iteration_transform() {
 }
 
 <: "=== Array Iteration Tests ===\n"
-test_for_basic()
-test_for_sum()
-test_for_find()
-test_while_index_iteration()
-test_while_reverse_iteration()
-test_nested_for_iteration()
-test_for_with_break()
-test_for_with_continue()
-test_iteration_empty()
-test_iteration_transform()
+TestForBasic()
+TestForSum()
+TestForFind()
+TestWhileIndexIteration()
+TestWhileReverseIteration()
+TestNestedForIteration()
+TestForWithBreak()
+TestForWithContinue()
+TestIterationEmpty()
+TestIterationTransform()
 <: "\n=== All Tests Completed ===\n"

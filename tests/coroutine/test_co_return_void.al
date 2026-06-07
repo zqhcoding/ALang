@@ -1,9 +1,9 @@
 # Test: coroutine that returns void (no explicit return)
-function do_nothing() {
+function DoNothing() {
     x = 42
 }
 
-c = co do_nothing()
+c = co DoNothing()
 <: c.done
 r = c.result
 <: r

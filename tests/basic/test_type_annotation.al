@@ -1,7 +1,7 @@
 #!al
 # Test explicit type annotation syntax
 
-function test_int_annotation() {
+function TestIntAnnotation() {
   <: "Test int type annotation:\n"
 
   # Explicit int annotation
@@ -20,7 +20,7 @@ function test_int_annotation() {
   }
 }
 
-function test_float_annotation() {
+function TestFloatAnnotation() {
   <: "\nTest float type annotation:\n"
 
   # Explicit float annotation
@@ -39,30 +39,30 @@ function test_float_annotation() {
   }
 }
 
-function test_annotation_with_expression() {
+function TestAnnotationWithExpression() {
   <: "\nTest annotation with expression:\n"
 
   # Annotation after expression
-  expr_val = 5 * 10 : int
-  <: %"  expr_val = 5 * 10 : int => {expr_val}\n"
+  exprVal = 5 * 10 : int
+  <: %"  expr_val = 5 * 10 : int => {exprVal}\n"
 
-  expr_float = 1.5 + 2.5 : float
-  <: %"  expr_float = 1.5 + 2.5 : float => {expr_float}\n"
+  exprFloat = 1.5 + 2.5 : float
+  <: %"  expr_float = 1.5 + 2.5 : float => {exprFloat}\n"
 
-  assert(expr_val == 50)
-  if expr_val == 50 {
+  assert(exprVal == 50)
+  if exprVal == 50 {
     <: "  PASS: annotation with expression works\n"
   }
 }
 
-function test_annotation_in_function() {
+function TestAnnotationInFunction() {
   <: "\nTest annotation in function:\n"
 
-  function annotated_params(a : int, b : int) {
+  function AnnotatedParams(a : int, b : int) {
     return a + b
   }
 
-  result = annotated_params(5, 10)
+  result = AnnotatedParams(5, 10)
   <: %"  annotated_params(5, 10) = {result}\n"
 
   assert(result == 15)
@@ -72,8 +72,8 @@ function test_annotation_in_function() {
 }
 
 <: "=== Type Annotation Tests ===\n"
-test_int_annotation()
-test_float_annotation()
-test_annotation_with_expression()
-test_annotation_in_function()
+TestIntAnnotation()
+TestFloatAnnotation()
+TestAnnotationWithExpression()
+TestAnnotationInFunction()
 <: "\n=== All Tests Completed ===\n"

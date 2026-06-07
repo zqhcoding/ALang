@@ -1,7 +1,7 @@
 #!al
 # Test array append via += and + operators
 
-function test_append_augassign() {
+function TestAppendAugassign() {
   <: "Test += append element:\n"
 
   arr = [1, 2, 3]
@@ -15,7 +15,7 @@ function test_append_augassign() {
   }
 }
 
-function test_append_binary_new() {
+function TestAppendBinaryNew() {
   <: "\nTest + creates new array (original unchanged):\n"
 
   arr = [1, 2]
@@ -30,7 +30,7 @@ function test_append_binary_new() {
   }
 }
 
-function test_append_twice() {
+function TestAppendTwice() {
   <: "\nTest append multiple elements:\n"
 
   arr = [1]
@@ -46,7 +46,7 @@ function test_append_twice() {
   }
 }
 
-function test_append_to_empty() {
+function TestAppendToEmpty() {
   <: "\nTest append to empty array:\n"
 
   arr = []
@@ -60,7 +60,7 @@ function test_append_to_empty() {
   }
 }
 
-function test_append_different_types() {
+function TestAppendDifferentTypes() {
   <: "\nTest append different types:\n"
 
   arr = [1]
@@ -79,7 +79,7 @@ function test_append_different_types() {
   }
 }
 
-function test_array_concat_via_plus() {
+function TestArrayConcatViaPlus() {
   <: "\nTest array + array concatenation:\n"
 
   arr1 = [1, 2]
@@ -104,10 +104,10 @@ function test_array_concat_via_plus() {
 }
 
 <: "=== Array Append Tests ===\n"
-test_append_augassign()
-test_append_binary_new()
-test_append_twice()
-test_append_to_empty()
-test_append_different_types()
-test_array_concat_via_plus()
+TestAppendAugassign()
+TestAppendBinaryNew()
+TestAppendTwice()
+TestAppendToEmpty()
+TestAppendDifferentTypes()
+TestArrayConcatViaPlus()
 <: "\n=== All Tests Completed ===\n"

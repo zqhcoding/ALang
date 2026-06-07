@@ -1,7 +1,7 @@
 #!al
 # Test object creation with NewObject instruction
 
-function test_new_object_basic() {
+function TestNewObjectBasic() {
   <: "Test basic object creation:\n"
 
   class Empty {}
@@ -12,7 +12,7 @@ function test_new_object_basic() {
   <: "  PASS: basic object creation\n"
 }
 
-function test_new_object_with_defaults() {
+function TestNewObjectWithDefaults() {
   <: "\nTest object with default values:\n"
 
   class Defaults {
@@ -30,7 +30,7 @@ function test_new_object_with_defaults() {
   }
 }
 
-function test_new_object_multiple() {
+function TestNewObjectMultiple() {
   <: "\nTest multiple object creation:\n"
 
   class Item {
@@ -52,7 +52,7 @@ function test_new_object_multiple() {
   <: "  PASS: multiple object creation\n"
 }
 
-function test_new_object_in_array() {
+function TestNewObjectInArray() {
   <: "\nTest object creation in array:\n"
 
   class Node {
@@ -72,7 +72,7 @@ function test_new_object_in_array() {
   <: "  PASS: object in array\n"
 }
 
-function test_new_object_from_function() {
+function TestNewObjectFromFunction() {
   <: "\nTest object creation from function:\n"
 
   class Result {
@@ -80,21 +80,21 @@ function test_new_object_from_function() {
     value = 0
   }
 
-  function make_result(s, v) {
+  function MakeResult(s, v) {
     r = Result()
     r.status = s
     r.value = v
     return r
   }
 
-  res = make_result("ok", 42)
+  res = MakeResult("ok", 42)
   <: %"  res.status = \"{res.status}\"\n"
   <: %"  res.value = {res.value}\n"
 
   <: "  PASS: object from function\n"
 }
 
-function test_new_object_in_loop() {
+function TestNewObjectInLoop() {
   <: "\nTest object creation in loop:\n"
 
   class Counter {
@@ -114,7 +114,7 @@ function test_new_object_in_loop() {
   <: "  PASS: object in loop\n"
 }
 
-function test_new_object_with_nested() {
+function TestNewObjectWithNested() {
   <: "\nTest object with nested object:\n"
 
   class Inner {
@@ -133,7 +133,7 @@ function test_new_object_with_nested() {
   <: "  PASS: nested object creation\n"
 }
 
-function test_new_object_attribute_init() {
+function TestNewObjectAttributeInit() {
   <: "\nTest attribute initialization after creation:\n"
 
   class Config {
@@ -155,12 +155,12 @@ function test_new_object_attribute_init() {
 }
 
 <: "=== Object Creation Tests ===\n"
-test_new_object_basic()
-test_new_object_with_defaults()
-test_new_object_multiple()
-test_new_object_in_array()
-test_new_object_from_function()
-test_new_object_in_loop()
-test_new_object_with_nested()
-test_new_object_attribute_init()
+TestNewObjectBasic()
+TestNewObjectWithDefaults()
+TestNewObjectMultiple()
+TestNewObjectInArray()
+TestNewObjectFromFunction()
+TestNewObjectInLoop()
+TestNewObjectWithNested()
+TestNewObjectAttributeInit()
 <: "\n=== All Tests Completed ===\n"

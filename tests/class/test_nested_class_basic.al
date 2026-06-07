@@ -1,113 +1,113 @@
 #!al
 # Test basic nested class functionality
 
-function test_simple_nested_class() {
+function TestSimpleNestedClass() {
   <: "Test simple nested class:\n"
 
   class Outer {
-    outer_val = 10
+    OuterVal = 10
     class Inner {
-      inner_val = 20
+      InnerVal = 20
     }
     inner = Inner()
   }
 
   o = Outer()
-  <: %"  o.outer_val = {o.outer_val}\n"
-  <: %"  o.inner.inner_val = {o.inner.inner_val}\n"
+  <: %"  o.outer_val = {o.OuterVal}\n"
+  <: %"  o.inner.inner_val = {o.inner.InnerVal}\n"
 
-  assert(o.outer_val == 10 && o.inner.inner_val == 20)
-  if o.outer_val == 10 && o.inner.inner_val == 20 {
+  assert(o.OuterVal == 10 && o.inner.InnerVal == 20)
+  if o.OuterVal == 10 && o.inner.InnerVal == 20 {
     <: "  PASS: simple nested class\n"
   }
 }
 
-function test_nested_class_with_outer_attr() {
+function TestNestedClassWithOuterAttr() {
   <: "\nTest nested class with outer attribute:\n"
 
   class Container {
-    outer_val = 100
+    OuterVal = 100
     class Item {
-      item_val = 50
+      ItemVal = 50
     }
     item = Item()
   }
 
   c = Container()
-  <: %"  c.outer_val = {c.outer_val}\n"
-  <: %"  c.item.item_val = {c.item.item_val}\n"
+  <: %"  c.outer_val = {c.OuterVal}\n"
+  <: %"  c.item.item_val = {c.item.ItemVal}\n"
 
-  assert(c.outer_val == 100 && c.item.item_val == 50)
-  if c.outer_val == 100 && c.item.item_val == 50 {
+  assert(c.OuterVal == 100 && c.item.ItemVal == 50)
+  if c.OuterVal == 100 && c.item.ItemVal == 50 {
     <: "  PASS: nested class with outer attr\n"
   }
 }
 
-function test_multiple_nested_classes() {
+function TestMultipleNestedClasses() {
   <: "\nTest multiple nested classes:\n"
 
   class Factory {
-    factory_id = 1
+    FactoryId = 1
     class ProductA {
       type = "A"
     }
     class ProductB {
       type = "B"
     }
-    prod_a = ProductA()
-    prod_b = ProductB()
+    ProdA = ProductA()
+    ProdB = ProductB()
   }
 
   f = Factory()
-  <: %"  f.factory_id = {f.factory_id}\n"
-  <: %"  f.prod_a.type = {f.prod_a.type}\n"
-  <: %"  f.prod_b.type = {f.prod_b.type}\n"
+  <: %"  f.factory_id = {f.FactoryId}\n"
+  <: %"  f.prod_a.type = {f.ProdA.type}\n"
+  <: %"  f.prod_b.type = {f.ProdB.type}\n"
 
-  assert(f.factory_id == 1 && f.prod_a.type == "A" && f.prod_b.type == "B")
-  if f.factory_id == 1 && f.prod_a.type == "A" && f.prod_b.type == "B" {
+  assert(f.FactoryId == 1 && f.ProdA.type == "A" && f.ProdB.type == "B")
+  if f.FactoryId == 1 && f.ProdA.type == "A" && f.ProdB.type == "B" {
     <: "  PASS: multiple nested classes\n"
   }
 }
 
-function test_nested_class_different_defaults() {
+function TestNestedClassDifferentDefaults() {
   <: "\nTest nested class with different default values:\n"
 
   class Parent {
-    parent_name = "default_parent"
+    ParentName = "default_parent"
     class Child {
-      child_name = "default_child"
-      child_age = 0
+      ChildName = "default_child"
+      ChildAge = 0
     }
     child = Child()
   }
 
   p = Parent()
-  <: %"  p.parent_name = {p.parent_name}\n"
-  <: %"  p.child.child_name = {p.child.child_name}\n"
-  <: %"  p.child.child_age = {p.child.child_age}\n"
+  <: %"  p.parent_name = {p.ParentName}\n"
+  <: %"  p.child.child_name = {p.child.ChildName}\n"
+  <: %"  p.child.child_age = {p.child.ChildAge}\n"
 
-  assert(p.parent_name == "default_parent" && p.child.child_name == "default_child" && p.child.child_age == 0)
-  if p.parent_name == "default_parent" && p.child.child_name == "default_child" && p.child.child_age == 0 {
+  assert(p.ParentName == "default_parent" && p.child.ChildName == "default_child" && p.child.ChildAge == 0)
+  if p.ParentName == "default_parent" && p.child.ChildName == "default_child" && p.child.ChildAge == 0 {
     <: "  PASS: nested class different defaults\n"
   }
 }
 
-function test_nested_class_in_function() {
+function TestNestedClassInFunction() {
   <: "\nTest nested class defined in function:\n"
 
-  function create_outer() {
+  function CreateOuter() {
     class Outer {
-      outer_val = 5
+      OuterVal = 5
       class Inner {
-        inner_val = 10
+        InnerVal = 10
       }
       inner = Inner()
     }
     o = Outer()
-    return o.outer_val + o.inner.inner_val
+    return o.OuterVal + o.inner.InnerVal
   }
 
-  result = create_outer()
+  result = CreateOuter()
   <: %"  result = {result}\n"
 
   assert(result == 15)
@@ -116,15 +116,15 @@ function test_nested_class_in_function() {
   }
 }
 
-function test_nested_class_access_chain() {
+function TestNestedClassAccessChain() {
   <: "\nTest nested class access chain:\n"
 
   class Root {
-    root_val = 1
+    RootVal = 1
     class Level1 {
-      l1_val = 2
+      L1Val = 2
       class Level2 {
-        l2_val = 3
+        L2Val = 3
       }
       l2 = Level2()
     }
@@ -132,21 +132,21 @@ function test_nested_class_access_chain() {
   }
 
   r = Root()
-  <: %"  r.root_val = {r.root_val}\n"
-  <: %"  r.l1.l1_val = {r.l1.l1_val}\n"
-  <: %"  r.l1.l2.l2_val = {r.l1.l2.l2_val}\n"
+  <: %"  r.root_val = {r.RootVal}\n"
+  <: %"  r.l1.l1_val = {r.l1.L1Val}\n"
+  <: %"  r.l1.l2.l2_val = {r.l1.l2.L2Val}\n"
 
-  assert(r.root_val == 1 && r.l1.l1_val == 2 && r.l1.l2.l2_val == 3)
-  if r.root_val == 1 && r.l1.l1_val == 2 && r.l1.l2.l2_val == 3 {
+  assert(r.RootVal == 1 && r.l1.L1Val == 2 && r.l1.l2.L2Val == 3)
+  if r.RootVal == 1 && r.l1.L1Val == 2 && r.l1.l2.L2Val == 3 {
     <: "  PASS: nested class access chain\n"
   }
 }
 
 <: "=== Basic Nested Class Tests ===\n"
-test_simple_nested_class()
-test_nested_class_with_outer_attr()
-test_multiple_nested_classes()
-test_nested_class_different_defaults()
-test_nested_class_in_function()
-test_nested_class_access_chain()
+TestSimpleNestedClass()
+TestNestedClassWithOuterAttr()
+TestMultipleNestedClasses()
+TestNestedClassDifferentDefaults()
+TestNestedClassInFunction()
+TestNestedClassAccessChain()
 <: "\n=== All Tests Completed ===\n"

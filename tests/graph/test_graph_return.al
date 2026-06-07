@@ -1,7 +1,7 @@
 #!al
 # Test graph return statements
 
-function test_simple_return() {
+function TestSimpleReturn() {
   <: "Test simple graph return:\n"
 
   graph simple(x) {
@@ -11,7 +11,7 @@ function test_simple_return() {
   <: "  PASS: simple return\n"
 }
 
-function test_computed_return() {
+function TestComputedReturn() {
   <: "\nTest computed return:\n"
 
   graph compute(x, y) {
@@ -22,7 +22,7 @@ function test_computed_return() {
   <: "  PASS: computed return\n"
 }
 
-function test_multiple_ops_return() {
+function TestMultipleOpsReturn() {
   <: "\nTest multiple ops return:\n"
 
   graph pipeline(x) {
@@ -35,7 +35,7 @@ function test_multiple_ops_return() {
   <: "  PASS: multiple ops return\n"
 }
 
-function test_conditional_return() {
+function TestConditionalReturn() {
   <: "\nTest conditional return:\n"
 
   graph conditional(x, flag) {
@@ -49,7 +49,7 @@ function test_conditional_return() {
   <: "  PASS: conditional return\n"
 }
 
-function test_early_return() {
+function TestEarlyReturn() {
   <: "\nTest early return:\n"
 
   graph early(x) {
@@ -63,7 +63,7 @@ function test_early_return() {
   <: "  PASS: early return\n"
 }
 
-function test_multi_value_return() {
+function TestMultiValueReturn() {
   <: "\nTest multi-value return:\n"
 
   graph multi(x, y) {
@@ -75,7 +75,7 @@ function test_multi_value_return() {
   <: "  PASS: multi-value return\n"
 }
 
-function test_nested_return() {
+function TestNestedReturn() {
   <: "\nTest nested return:\n"
 
   graph nested(x) {
@@ -90,11 +90,11 @@ function test_nested_return() {
 }
 
 <: "=== Graph Return Tests ===\n"
-test_simple_return()
-test_computed_return()
-test_multiple_ops_return()
-test_conditional_return()
-test_early_return()
-test_multi_value_return()
-test_nested_return()
+TestSimpleReturn()
+TestComputedReturn()
+TestMultipleOpsReturn()
+TestConditionalReturn()
+TestEarlyReturn()
+TestMultiValueReturn()
+TestNestedReturn()
 <: "\n=== All Tests Completed ===\n"

@@ -1,7 +1,7 @@
 #!al
 # Test basic function definition and calling
 
-function test_simple_function() {
+function TestSimpleFunction() {
   <: "Test simple function definition:\n"
 
   # Define and call no-param function
@@ -13,7 +13,7 @@ function test_simple_function() {
   <: "  PASS: simple function called\n"
 }
 
-function test_single_param() {
+function TestSingleParam() {
   <: "\nTest single parameter function:\n"
 
   function square(x) {
@@ -32,7 +32,7 @@ function test_single_param() {
   }
 }
 
-function test_multiple_params() {
+function TestMultipleParams() {
   <: "\nTest multiple parameter function:\n"
 
   function add3(a, b, c) {
@@ -51,7 +51,7 @@ function test_multiple_params() {
   }
 }
 
-function test_function_in_expression() {
+function TestFunctionInExpression() {
   <: "\nTest function call in expression:\n"
 
   function double(x) {
@@ -73,18 +73,18 @@ function test_function_in_expression() {
   }
 }
 
-function test_function_calling_other() {
+function TestFunctionCallingOther() {
   <: "\nTest function calling other function:\n"
 
   function add(a, b) {
     return a + b
   }
 
-  function triple_add(x) {
+  function TripleAdd(x) {
     return add(x, add(x, x))
   }
 
-  tri = triple_add(10)
+  tri = TripleAdd(10)
   <: %"  triple_add(10) = {tri}\n"
 
   assert(tri == 30)
@@ -93,21 +93,21 @@ function test_function_calling_other() {
   }
 }
 
-function test_void_function() {
+function TestVoidFunction() {
   <: "\nTest void function (no return):\n"
 
-  function print_msg(msg) {
+  function PrintMsg(msg) {
     <: msg
     <: "\n"
   }
 
-  print_msg("  message 1")
-  print_msg("  message 2")
+  PrintMsg("  message 1")
+  PrintMsg("  message 2")
 
   <: "  PASS: void function called\n"
 }
 
-function test_nested_call() {
+function TestNestedCall() {
   <: "\nTest nested function calls:\n"
 
   function f1(x) {
@@ -138,7 +138,7 @@ function test_nested_call() {
   }
 }
 
-function test_recursive_call() {
+function TestRecursiveCall() {
   <: "\nTest recursive function:\n"
 
   function countdown(n) {
@@ -156,12 +156,12 @@ function test_recursive_call() {
 }
 
 <: "=== Basic Function Tests ===\n"
-test_simple_function()
-test_single_param()
-test_multiple_params()
-test_function_in_expression()
-test_function_calling_other()
-test_void_function()
-test_nested_call()
-test_recursive_call()
+TestSimpleFunction()
+TestSingleParam()
+TestMultipleParams()
+TestFunctionInExpression()
+TestFunctionCallingOther()
+TestVoidFunction()
+TestNestedCall()
+TestRecursiveCall()
 <: "\n=== All Tests Completed ===\n"

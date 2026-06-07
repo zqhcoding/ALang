@@ -1,7 +1,7 @@
 #!al
 # Test basic string definition and operations
 
-function test_string_definition() {
+function TestStringDefinition() {
   <: "Test string definition:\n"
 
   # Basic string
@@ -22,7 +22,7 @@ function test_string_definition() {
   }
 }
 
-function test_string_with_spaces() {
+function TestStringWithSpaces() {
   <: "\nTest string with spaces:\n"
 
   # Leading/trailing spaces
@@ -43,7 +43,7 @@ function test_string_with_spaces() {
   <: "  PASS: string with spaces\n"
 }
 
-function test_string_comparison() {
+function TestStringComparison() {
   <: "\nTest string comparison:\n"
 
   str1 = "hello"
@@ -63,7 +63,7 @@ function test_string_comparison() {
   <: "  PASS: string comparison\n"
 }
 
-function test_string_in_variable() {
+function TestStringInVariable() {
   <: "\nTest string in variable:\n"
 
   msg = "test message"
@@ -79,14 +79,14 @@ function test_string_in_variable() {
   }
 }
 
-function test_string_from_function() {
+function TestStringFromFunction() {
   <: "\nTest string from function:\n"
 
-  function get_greeting(name) {
+  function GetGreeting(name) {
     return "hello " + name
   }
 
-  greeting = get_greeting("world")
+  greeting = GetGreeting("world")
   <: %"  greeting = \"{greeting}\"\n"
 
   assert(greeting == "hello world")
@@ -95,7 +95,7 @@ function test_string_from_function() {
   }
 }
 
-function test_string_in_array() {
+function TestStringInArray() {
   <: "\nTest string in array:\n"
 
   strs = ["one", "two", "three"]
@@ -107,15 +107,15 @@ function test_string_in_array() {
   <: "  PASS: string in array\n"
 }
 
-function test_string_as_parameter() {
+function TestStringAsParameter() {
   <: "\nTest string as parameter:\n"
 
-  function echo_str(s) {
+  function EchoStr(s) {
     <: %"  received: \"{s}\"\n"
     return s
   }
 
-  result = echo_str("parameter test")
+  result = EchoStr("parameter test")
   <: %"  returned: \"{result}\"\n"
 
   assert(result == "parameter test")
@@ -124,17 +124,17 @@ function test_string_as_parameter() {
   }
 }
 
-function test_string_in_class() {
+function TestStringInClass() {
   <: "\nTest string in class:\n"
 
   class Message {
     text = "default"
 
-    function set_text(new_text) {
-      this.text = new_text
+    function SetText(NewText) {
+      this.text = NewText
     }
 
-    function get_text() {
+    function GetText() {
       return this.text
     }
   }
@@ -142,19 +142,19 @@ function test_string_in_class() {
   msg = Message()
   <: %"  msg.text = \"{msg.text}\"\n"
 
-  msg.set_text("updated")
-  <: %"  after update: \"{msg.get_text()}\"\n"
+  msg.SetText("updated")
+  <: %"  after update: \"{msg.GetText()}\"\n"
 
   <: "  PASS: string in class\n"
 }
 
 <: "=== Basic String Tests ===\n"
-test_string_definition()
-test_string_with_spaces()
-test_string_comparison()
-test_string_in_variable()
-test_string_from_function()
-test_string_in_array()
-test_string_as_parameter()
-test_string_in_class()
+TestStringDefinition()
+TestStringWithSpaces()
+TestStringComparison()
+TestStringInVariable()
+TestStringFromFunction()
+TestStringInArray()
+TestStringAsParameter()
+TestStringInClass()
 <: "\n=== All Tests Completed ===\n"

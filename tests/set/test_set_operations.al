@@ -31,10 +31,10 @@ assert(s11.len == 2)
 assert(s11.contains(1) == true)
 assert(s11.contains(3) == true)
 
-# ===== iteration via to_list =====
+# ===== iteration via toList =====
 s12 = {1, 2, 3}
 total = 0
-for m : s12.to_list() {
+for m : s12.toList() {
   total = total + 1
 }
 assert(total == 3)

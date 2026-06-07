@@ -1,7 +1,7 @@
 #!al
 # Test basic class definition and object creation
 
-function test_simple_class() {
+function TestSimpleClass() {
   <: "Test simple class definition:\n"
 
   class Point {
@@ -18,7 +18,7 @@ function test_simple_class() {
   }
 }
 
-function test_class_with_init() {
+function TestClassWithInit() {
   <: "\nTest class with initial values:\n"
 
   class Counter {
@@ -34,7 +34,7 @@ function test_class_with_init() {
   }
 }
 
-function test_class_multiple_objects() {
+function TestClassMultipleObjects() {
   <: "\nTest multiple objects from same class:\n"
 
   class Box {
@@ -57,7 +57,7 @@ function test_class_multiple_objects() {
   }
 }
 
-function test_class_attribute_access() {
+function TestClassAttributeAccess() {
   <: "\nTest attribute access:\n"
 
   class Person {
@@ -77,7 +77,7 @@ function test_class_attribute_access() {
   }
 }
 
-function test_class_nested_objects() {
+function TestClassNestedObjects() {
   <: "\nTest nested objects:\n"
 
   class Inner {
@@ -100,7 +100,7 @@ function test_class_nested_objects() {
   }
 }
 
-function test_class_in_array() {
+function TestClassInArray() {
   <: "\nTest objects in array:\n"
 
   class Item {
@@ -123,21 +123,21 @@ function test_class_in_array() {
   }
 }
 
-function test_class_as_param() {
+function TestClassAsParam() {
   <: "\nTest class object as parameter:\n"
 
   class Data {
     value = 0
   }
 
-  function process_data(d) {
+  function ProcessData(d) {
     return d.value * 10
   }
 
   data = Data()
   data.value = 5
 
-  result = process_data(data)
+  result = ProcessData(data)
   <: %"  process_data(data) = {result}\n"
 
   assert(result == 50)
@@ -146,7 +146,7 @@ function test_class_as_param() {
   }
 }
 
-function test_class_return_from_function() {
+function TestClassReturnFromFunction() {
   <: "\nTest return object from function:\n"
 
   class Result {
@@ -154,14 +154,14 @@ function test_class_return_from_function() {
     code = 0
   }
 
-  function make_result(s, c) {
+  function MakeResult(s, c) {
     r = Result()
     r.status = s
     r.code = c
     return r
   }
 
-  res = make_result("success", 200)
+  res = MakeResult("success", 200)
   <: %"  res.status = \"{res.status}\"\n"
   <: %"  res.code = {res.code}\n"
 
@@ -169,12 +169,12 @@ function test_class_return_from_function() {
 }
 
 <: "=== Basic Class Tests ===\n"
-test_simple_class()
-test_class_with_init()
-test_class_multiple_objects()
-test_class_attribute_access()
-test_class_nested_objects()
-test_class_in_array()
-test_class_as_param()
-test_class_return_from_function()
+TestSimpleClass()
+TestClassWithInit()
+TestClassMultipleObjects()
+TestClassAttributeAccess()
+TestClassNestedObjects()
+TestClassInArray()
+TestClassAsParam()
+TestClassReturnFromFunction()
 <: "\n=== All Tests Completed ===\n"

@@ -1,14 +1,14 @@
 #!al
 # Test Fibonacci as comprehensive example
 
-function fibonacci_recursive(n) {
+function FibonacciRecursive(n) {
   if n <= 1 {
     return n
   }
-  return fibonacci_recursive(n - 1) + fibonacci_recursive(n - 2)
+  return FibonacciRecursive(n - 1) + FibonacciRecursive(n - 2)
 }
 
-function fibonacci_iterative(n) {
+function FibonacciIterative(n) {
   if n <= 1 {
     return n
   }
@@ -25,19 +25,19 @@ function fibonacci_iterative(n) {
   return b
 }
 
-function test_fib_small() {
+function TestFibSmall() {
   <: "Test Fibonacci small values:\n"
 
-  fib0 = fibonacci_recursive(0)
+  fib0 = FibonacciRecursive(0)
   <: %"  fib(0) = {fib0}\n"
 
-  fib1 = fibonacci_recursive(1)
+  fib1 = FibonacciRecursive(1)
   <: %"  fib(1) = {fib1}\n"
 
-  fib5 = fibonacci_recursive(5)
+  fib5 = FibonacciRecursive(5)
   <: %"  fib(5) = {fib5}\n"
 
-  fib10 = fibonacci_recursive(10)
+  fib10 = FibonacciRecursive(10)
   <: %"  fib(10) = {fib10}\n"
 
   assert(fib0 == 0 && fib1 == 1 && fib5 == 5 && fib10 == 55)
@@ -46,12 +46,12 @@ function test_fib_small() {
   }
 }
 
-function test_fib_iterative_vs_recursive() {
+function TestFibIterativeVsRecursive() {
   <: "\nTest iterative vs recursive:\n"
 
   n = 15
-  rec = fibonacci_recursive(n)
-  itr = fibonacci_iterative(n)
+  rec = FibonacciRecursive(n)
+  itr = FibonacciIterative(n)
 
   <: %"  fib({n}) recursive = {rec}\n"
   <: %"  fib({n}) iterative = {itr}\n"
@@ -62,13 +62,13 @@ function test_fib_iterative_vs_recursive() {
   }
 }
 
-function test_fib_sequence() {
+function TestFibSequence() {
   <: "\nTest Fibonacci sequence generation:\n"
 
   <: "  sequence: "
   i = 0
   while i < 10 {
-    val = fibonacci_iterative(i)
+    val = FibonacciIterative(i)
     <: %"{val}"
     if i < 9 {
       <: ", "
@@ -80,12 +80,12 @@ function test_fib_sequence() {
   <: "  PASS: sequence generation\n"
 }
 
-function test_fib_performance() {
+function TestFibPerformance() {
   <: "\nTest Fibonacci performance:\n"
 
   # Test larger value
   n = 20
-  result = fibonacci_iterative(n)
+  result = FibonacciIterative(n)
   <: %"  fib(20) = {result}\n"
 
   assert(result == 6765)
@@ -94,21 +94,21 @@ function test_fib_performance() {
   }
 }
 
-function test_fib_memoization() {
+function TestFibMemoization() {
   <: "\nTest Fibonacci with memoization pattern:\n"
 
   # Simulated memoization using array
   memo = [0, 1, 0, 0, 0, 0, 0, 0, 0, 0]
 
-  function fib_memo(n) {
+  function FibMemo(n) {
     if memo[n] != 0 || n <= 1 {
       return memo[n]
     }
-    memo[n] = fib_memo(n - 1) + fib_memo(n - 2)
+    memo[n] = FibMemo(n - 1) + FibMemo(n - 2)
     return memo[n]
   }
 
-  result = fib_memo(9)
+  result = FibMemo(9)
   <: %"  fib_memo(9) = {result}\n"
 
   assert(result == 34)
@@ -117,7 +117,7 @@ function test_fib_memoization() {
   }
 }
 
-function test_fib_in_class() {
+function TestFibInClass() {
   <: "\nTest Fibonacci in class:\n"
 
   class FibonacciCalculator {
@@ -133,8 +133,8 @@ function test_fib_in_class() {
     }
   }
 
-  fib_calc = FibonacciCalculator()
-  r = fib_calc.calc(15)
+  FibCalc = FibonacciCalculator()
+  r = FibCalc.calc(15)
   <: %"  class fib(15) = {r}\n"
 
   assert(r == 610)
@@ -144,10 +144,10 @@ function test_fib_in_class() {
 }
 
 <: "=== Fibonacci Integration Tests ===\n"
-test_fib_small()
-test_fib_iterative_vs_recursive()
-test_fib_sequence()
-test_fib_performance()
-test_fib_memoization()
-test_fib_in_class()
+TestFibSmall()
+TestFibIterativeVsRecursive()
+TestFibSequence()
+TestFibPerformance()
+TestFibMemoization()
+TestFibInClass()
 <: "\n=== All Tests Completed ===\n"

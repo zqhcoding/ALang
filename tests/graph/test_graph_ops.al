@@ -1,10 +1,10 @@
 #!al
 # Test graph tensor operations
 
-function test_ops_matmul() {
+function TestOpsMatmul() {
   <: "Test ops.matmul:\n"
 
-  graph matmul_net(x, y) {
+  graph matmulNet(x, y) {
     result = ops.matmul(x, y)
     return result
   }
@@ -13,10 +13,10 @@ function test_ops_matmul() {
   <: "  PASS: ops.matmul\n"
 }
 
-function test_ops_add() {
+function TestOpsAdd() {
   <: "\nTest ops.add:\n"
 
-  graph add_net(a, b) {
+  graph addNet(a, b) {
     result = ops.add(a, b)
     return result
   }
@@ -25,10 +25,10 @@ function test_ops_add() {
   <: "  PASS: ops.add\n"
 }
 
-function test_ops_relu() {
+function TestOpsRelu() {
   <: "\nTest ops.relu:\n"
 
-  graph relu_net(x) {
+  graph reluNet(x) {
     result = ops.relu(x)
     return result
   }
@@ -37,10 +37,10 @@ function test_ops_relu() {
   <: "  PASS: ops.relu\n"
 }
 
-function test_ops_gelu() {
+function TestOpsGelu() {
   <: "\nTest ops.gelu:\n"
 
-  graph gelu_net(x) {
+  graph geluNet(x) {
     result = ops.gelu(x)
     return result
   }
@@ -49,10 +49,10 @@ function test_ops_gelu() {
   <: "  PASS: ops.gelu\n"
 }
 
-function test_ops_softmax() {
+function TestOpsSoftmax() {
   <: "\nTest ops.softmax:\n"
 
-  graph softmax_net(x) {
+  graph softmaxNet(x) {
     result = ops.softmax(x)
     return result
   }
@@ -61,10 +61,10 @@ function test_ops_softmax() {
   <: "  PASS: ops.softmax\n"
 }
 
-function test_ops_norm() {
+function TestOpsNorm() {
   <: "\nTest ops.norm:\n"
 
-  graph norm_net(x) {
+  graph normNet(x) {
     result = ops.norm(x)
     return result
   }
@@ -73,10 +73,10 @@ function test_ops_norm() {
   <: "  PASS: ops.norm\n"
 }
 
-function test_ops_concat() {
+function TestOpsConcat() {
   <: "\nTest ops.concat:\n"
 
-  graph concat_net(a, b) {
+  graph concatNet(a, b) {
     result = ops.concat(a, b)
     return result
   }
@@ -85,10 +85,10 @@ function test_ops_concat() {
   <: "  PASS: ops.concat\n"
 }
 
-function test_ops_multi() {
+function TestOpsMulti() {
   <: "\nTest multiple ops in graph:\n"
 
-  graph multi_net(x, y) {
+  graph multiNet(x, y) {
     a = ops.matmul(x, y)
     b = ops.add(a, y)
     c = ops.relu(b)
@@ -101,12 +101,12 @@ function test_ops_multi() {
 }
 
 <: "=== Graph Ops Tests ===\n"
-test_ops_matmul()
-test_ops_add()
-test_ops_relu()
-test_ops_gelu()
-test_ops_softmax()
-test_ops_norm()
-test_ops_concat()
-test_ops_multi()
+TestOpsMatmul()
+TestOpsAdd()
+TestOpsRelu()
+TestOpsGelu()
+TestOpsSoftmax()
+TestOpsNorm()
+TestOpsConcat()
+TestOpsMulti()
 <: "\n=== All Tests Completed ===\n"

@@ -1,7 +1,7 @@
 #!al
 # Test string escape sequences: \n, \t, \\, \"
 
-function test_newline_escape() {
+function TestNewlineEscape() {
   <: "Test newline escape \\n:\n"
 
   str = "hello\nworld"
@@ -11,7 +11,7 @@ function test_newline_escape() {
   <: "  PASS: newline escape\n"
 }
 
-function test_tab_escape() {
+function TestTabEscape() {
   <: "\nTest tab escape \\t:\n"
 
   str = "col1\tcol2\tcol3"
@@ -21,7 +21,7 @@ function test_tab_escape() {
   <: "  PASS: tab escape\n"
 }
 
-function test_backslash_escape() {
+function TestBackslashEscape() {
   <: "\nTest backslash escape \\:\n"
 
   # Escaped backslash
@@ -31,7 +31,7 @@ function test_backslash_escape() {
   <: "  PASS: backslash escape\n"
 }
 
-function test_quote_escape() {
+function TestQuoteEscape() {
   <: "\nTest quote escape \\\":\n"
 
   # Escaped quotes inside string
@@ -41,7 +41,7 @@ function test_quote_escape() {
   <: "  PASS: quote escape\n"
 }
 
-function test_mixed_escapes() {
+function TestMixedEscapes() {
   <: "\nTest mixed escape sequences:\n"
 
   str = "line1\nline2\t\"quoted\"\nline3\\path"
@@ -52,7 +52,7 @@ function test_mixed_escapes() {
   <: "  PASS: mixed escapes\n"
 }
 
-function test_escape_at_start_end() {
+function TestEscapeAtStartEnd() {
   <: "\nTest escape at boundaries:\n"
 
   start = "\nleading newline"
@@ -66,7 +66,7 @@ function test_escape_at_start_end() {
   <: "  PASS: escape at boundaries\n"
 }
 
-function test_double_escape() {
+function TestDoubleEscape() {
   <: "\nTest double escape sequences:\n"
 
   str = "two\\n\\nnewlines"
@@ -75,7 +75,7 @@ function test_double_escape() {
   <: "  PASS: double escape\n"
 }
 
-function test_escape_in_concat() {
+function TestEscapeInConcat() {
   <: "\nTest escape in concatenation:\n"
 
   line1 = "first\n"
@@ -90,7 +90,7 @@ function test_escape_in_concat() {
   <: "  PASS: escape in concat\n"
 }
 
-function test_escape_comparison() {
+function TestEscapeComparison() {
   <: "\nTest escape string comparison:\n"
 
   str1 = "hello\nworld"
@@ -104,7 +104,7 @@ function test_escape_comparison() {
   }
 }
 
-function test_escape_in_fstring() {
+function TestEscapeInFstring() {
   <: "\nTest escape in f-string:\n"
 
   name = "test"
@@ -117,14 +117,14 @@ function test_escape_in_fstring() {
 }
 
 <: "=== String Escape Tests ===\n"
-test_newline_escape()
-test_tab_escape()
-test_backslash_escape()
-test_quote_escape()
-test_mixed_escapes()
-test_escape_at_start_end()
-test_double_escape()
-test_escape_in_concat()
-test_escape_comparison()
-test_escape_in_fstring()
+TestNewlineEscape()
+TestTabEscape()
+TestBackslashEscape()
+TestQuoteEscape()
+TestMixedEscapes()
+TestEscapeAtStartEnd()
+TestDoubleEscape()
+TestEscapeInConcat()
+TestEscapeComparison()
+TestEscapeInFstring()
 <: "\n=== All Tests Completed ===\n"

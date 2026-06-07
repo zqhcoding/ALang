@@ -1,7 +1,7 @@
 #!al
 # Test unary operator functionality
 
-function test_unary_minus() {
+function TestUnaryMinus() {
   <: "Test unary minus:\n"
 
   x = 10
@@ -38,5 +38,5 @@ function test_unary_minus() {
 }
 
 <: "=== Unary Operator Tests ===\n"
-test_unary_minus()
+TestUnaryMinus()
 <: "\n=== Tests Completed ===\n"

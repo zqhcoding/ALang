@@ -2,7 +2,7 @@
 # Test type error handling (negative tests)
 # NOTE: These tests should FAIL or produce unexpected results
 
-function test_number_string_add() {
+function TestNumberStringAdd() {
   <: "Test number + string type error:\n"
   <: "  NOTE: Behavior depends on implementation\n"
 
@@ -14,7 +14,7 @@ function test_number_string_add() {
   <: "  PASS: number + string test\n"
 }
 
-function test_number_string_compare() {
+function TestNumberStringCompare() {
   <: "\nTest number == string comparison:\n"
   <: "  NOTE: Behavior depends on implementation\n"
 
@@ -26,7 +26,7 @@ function test_number_string_compare() {
   <: "  PASS: number == string test\n"
 }
 
-function test_bool_arithmetic() {
+function TestBoolArithmetic() {
   <: "\nTest bool arithmetic:\n"
   <: "  NOTE: Behavior depends on implementation\n"
 
@@ -38,7 +38,7 @@ function test_bool_arithmetic() {
   <: "  PASS: bool arithmetic test\n"
 }
 
-function test_array_number_add() {
+function TestArrayNumberAdd() {
   <: "\nTest array + number:\n"
   <: "  NOTE: Should fail or produce error\n"
 
@@ -49,7 +49,7 @@ function test_array_number_add() {
   <: "  PASS: array + number test\n"
 }
 
-function test_string_multiply() {
+function TestStringMultiply() {
   <: "\nTest string * number:\n"
   <: "  NOTE: Behavior depends on implementation\n"
 
@@ -60,7 +60,7 @@ function test_string_multiply() {
   <: "  PASS: string * number test\n"
 }
 
-function test_array_comparison() {
+function TestArrayComparison() {
   <: "\nTest array == array:\n"
 
   arr1 = [1, 2, 3]
@@ -71,22 +71,22 @@ function test_array_comparison() {
   <: "  PASS: array comparison test\n"
 }
 
-function test_function_as_value() {
+function TestFunctionAsValue() {
   <: "\nTest function used as value:\n"
   <: "  NOTE: Behavior depends on implementation\n"
 
-  function my_func(x) {
+  function MyFunc(x) {
     return x
   }
 
   # Use function as value
-  val = my_func + 10
+  val = MyFunc + 10
 
   <: %"  func + 10 = {val}\n"
   <: "  PASS: function as value test\n"
 }
 
-function test_object_arithmetic() {
+function TestObjectArithmetic() {
   <: "\nTest object arithmetic:\n"
   <: "  NOTE: Should fail\n"
 
@@ -104,12 +104,12 @@ function test_object_arithmetic() {
 <: "=== Type Error Tests ===\n"
 <: "These tests should FAIL or produce unexpected results\n"
 <: "They test type mismatch handling\n"
-test_number_string_add()
-test_number_string_compare()
-test_bool_arithmetic()
-test_array_number_add()
-test_string_multiply()
-test_array_comparison()
-test_function_as_value()
-test_object_arithmetic()
+TestNumberStringAdd()
+TestNumberStringCompare()
+TestBoolArithmetic()
+TestArrayNumberAdd()
+TestStringMultiply()
+TestArrayComparison()
+TestFunctionAsValue()
+TestObjectArithmetic()
 <: "\n=== All Tests Completed ===\n"

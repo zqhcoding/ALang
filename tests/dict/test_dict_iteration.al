@@ -3,29 +3,29 @@
 
 # ===== iterate keys =====
 d1 = {"a": 1, "b": 2, "c": 3}
-total_keys = 0
+totalKeys = 0
 for k : d1.keys() {
-  total_keys = total_keys + 1
+  totalKeys = totalKeys + 1
 }
-assert(total_keys == 3)
+assert(totalKeys == 3)
 
 # ===== iterate values =====
-total_vals = 0
+totalVals = 0
 for v : d1.values() {
-  total_vals = total_vals + v
+  totalVals = totalVals + v
 }
-assert(total_vals == 6)
+assert(totalVals == 6)
 
 # ===== iterate items =====
 d2 = {"x": 10, "y": 20}
-result_keys = ""
-result_vals = 0
+resultKeys = ""
+resultVals = 0
 for pair : d2.items() {
-  result_keys = result_keys + pair[0]
-  result_vals = result_vals + pair[1]
+  resultKeys = resultKeys + pair[0]
+  resultVals = resultVals + pair[1]
 }
-assert(result_vals == 30)
-assert(result_keys.len == 2)
+assert(resultVals == 30)
+assert(resultKeys.len == 2)
 
 # ===== build dict in loop =====
 d3 = {}

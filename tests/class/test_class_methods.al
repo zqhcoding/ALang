@@ -1,7 +1,7 @@
 #!al
 # Test class methods and this/self keyword
 
-function test_basic_method() {
+function TestBasicMethod() {
   <: "Test basic class method:\n"
 
   class Calculator {
@@ -28,7 +28,7 @@ function test_basic_method() {
   }
 }
 
-function test_method_with_return() {
+function TestMethodWithReturn() {
   <: "\nTest method with return:\n"
 
   class Math {
@@ -51,7 +51,7 @@ function test_method_with_return() {
   }
 }
 
-function test_this_keyword() {
+function TestThisKeyword() {
   <: "\nTest 'this' keyword:\n"
 
   class Counter {
@@ -79,7 +79,7 @@ function test_this_keyword() {
   }
 }
 
-function test_self_keyword() {
+function TestSelfKeyword() {
   <: "\nTest 'sel%' keyword alias:\n"
 
   class Value {
@@ -105,33 +105,33 @@ function test_self_keyword() {
   }
 }
 
-function test_method_with_param() {
+function TestMethodWithParam() {
   <: "\nTest method with parameter:\n"
 
   class Adder {
     base = 0
 
-    function set_base(b) {
+    function SetBase(b) {
       base = b
     }
 
-    function add_to_base(n) {
+    function AddToBase(n) {
       return base + n
     }
   }
 
   adder = Adder()
-  adder.set_base(100)
+  adder.SetBase(100)
 
-  <: %"  add_to_base(50) = {adder.add_to_base(50)}\n"
+  <: %"  add_to_base(50) = {adder.AddToBase(50)}\n"
 
-  assert(adder.add_to_base(50) == 150)
-  if adder.add_to_base(50) == 150 {
+  assert(adder.AddToBase(50) == 150)
+  if adder.AddToBase(50) == 150 {
     <: "  PASS: method with param\n"
   }
 }
 
-function test_method_chaining() {
+function TestMethodChaining() {
   <: "\nTest method chaining:\n"
 
   class Chain {
@@ -162,7 +162,7 @@ function test_method_chaining() {
   <: "  PASS: method chaining\n"
 }
 
-function test_method_calls_other_method() {
+function TestMethodCallsOtherMethod() {
   <: "\nTest method calling other method:\n"
 
   class Processor {
@@ -188,7 +188,7 @@ function test_method_calls_other_method() {
   <: "  PASS: method calling method\n"
 }
 
-function test_private_like_method() {
+function TestPrivateLikeMethod() {
   <: "\nTest helper methods:\n"
 
   class Validator {
@@ -202,7 +202,7 @@ function test_private_like_method() {
       return true
     }
 
-    function validate_range(arr) {
+    function ValidateRange(arr) {
       for x : arr {
         if not this.check(x) {
           return false
@@ -216,19 +216,19 @@ function test_private_like_method() {
   arr1 = [10, 20, 30]
   arr2 = [10, 200, 30]
 
-  <: %"  validate arr1: {v.validate_range(arr1)}\n"
-  <: %"  validate arr2: {v.validate_range(arr2)}\n"
+  <: %"  validate arr1: {v.ValidateRange(arr1)}\n"
+  <: %"  validate arr2: {v.ValidateRange(arr2)}\n"
 
   <: "  PASS: helper methods\n"
 }
 
 <: "=== Class Method Tests ===\n"
-test_basic_method()
-test_method_with_return()
-test_this_keyword()
-test_self_keyword()
-test_method_with_param()
-test_method_chaining()
-test_method_calls_other_method()
-test_private_like_method()
+TestBasicMethod()
+TestMethodWithReturn()
+TestThisKeyword()
+TestSelfKeyword()
+TestMethodWithParam()
+TestMethodChaining()
+TestMethodCallsOtherMethod()
+TestPrivateLikeMethod()
 <: "\n=== All Tests Completed ===\n"

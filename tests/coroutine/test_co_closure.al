@@ -1,5 +1,5 @@
 # Test: coroutine with closure (captures outer variable)
-function make_counter(n) {
+function MakeCounter(n) {
     count = 0
     function step() {
         count = count + 1
@@ -8,6 +8,6 @@ function make_counter(n) {
     return step
 }
 
-fn = make_counter(10)
+fn = MakeCounter(10)
 c = co fn()
 <: c.result

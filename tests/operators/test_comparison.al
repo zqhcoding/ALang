@@ -1,7 +1,7 @@
 #!al
 # Test comparison operators: ==, !=, <, >, <=, >=
 
-function test_equality() {
+function TestEquality() {
   <: "Test equality (==):\n"
 
   # Integer equality
@@ -32,7 +32,7 @@ function test_equality() {
   }
 }
 
-function test_inequality() {
+function TestInequality() {
   <: "\nTest inequality (!=):\n"
 
   # Integer inequality
@@ -56,7 +56,7 @@ function test_inequality() {
   }
 }
 
-function test_less_than() {
+function TestLessThan() {
   <: "\nTest less than (<):\n"
 
   # Integer less than
@@ -83,7 +83,7 @@ function test_less_than() {
   }
 }
 
-function test_greater_than() {
+function TestGreaterThan() {
   <: "\nTest greater than (>):\n"
 
   # Integer greater than
@@ -110,7 +110,7 @@ function test_greater_than() {
   }
 }
 
-function test_less_equal() {
+function TestLessEqual() {
   <: "\nTest less or equal (<=):\n"
 
   # Integer less or equal
@@ -136,7 +136,7 @@ function test_less_equal() {
   }
 }
 
-function test_greater_equal() {
+function TestGreaterEqual() {
   <: "\nTest greater or equal (>=):\n"
 
   # Integer greater or equal
@@ -162,7 +162,7 @@ function test_greater_equal() {
   }
 }
 
-function test_chained_comparison() {
+function TestChainedComparison() {
   <: "\nTest chained comparisons:\n"
 
   # Chain in if condition
@@ -174,21 +174,21 @@ function test_chained_comparison() {
 
   # Chain in expression
   y = 15
-  in_range = y >= 10 && y <= 20
-  <: %"  y=15 in [10,20]: {in_range}\n"
+  inRange = y >= 10 && y <= 20
+  <: %"  y=15 in [10,20]: {inRange}\n"
 
-  assert(in_range)
-  if in_range {
+  assert(inRange)
+  if inRange {
     <: "  PASS: chained comparison works\n"
   }
 }
 
 <: "=== Comparison Operator Tests ===\n"
-test_equality()
-test_inequality()
-test_less_than()
-test_greater_than()
-test_less_equal()
-test_greater_equal()
-test_chained_comparison()
+TestEquality()
+TestInequality()
+TestLessThan()
+TestGreaterThan()
+TestLessEqual()
+TestGreaterEqual()
+TestChainedComparison()
 <: "\n=== All Tests Completed ===\n"

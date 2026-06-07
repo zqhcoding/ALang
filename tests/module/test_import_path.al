@@ -3,7 +3,7 @@
 
 import modules/utils/math
 
-function test_basic_path_import() {
+function TestBasicPathImport() {
   <: "Test basic path import:\n"
 
   <: %"  math.PI = {math.PI}\n"
@@ -18,5 +18,5 @@ function test_basic_path_import() {
 }
 
 <: "=== Path Import Tests ===\n"
-test_basic_path_import()
+TestBasicPathImport()
 <: "\n=== All Tests Completed ===\n"

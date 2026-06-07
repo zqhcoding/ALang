@@ -5,13 +5,13 @@ import os
 <: os.pid()
 <: "\n"
 
-# getenv/setenv
-os.setenv("ALANG_TEST_VAR", "hello")
-<: os.getenv("ALANG_TEST_VAR")
+# getEnv/setEnv
+os.setEnv("ALANG_TEST_VAR", "hello")
+<: os.getEnv("ALANG_TEST_VAR")
 <: "\n"
 
-# getcwd
-<: os.getcwd()
+# getCwd
+<: os.getCwd()
 <: "\n"
 
 # uname

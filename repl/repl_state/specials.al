@@ -8,8 +8,8 @@ class Specials {
     r2 = ""
     r3 = ""
     # Last error (like *e)
-    last_error = ""
-    error_count = 0
+    lastError = ""
+    errorCount = 0
 
     function UpdateResults(result) {
         # Rotate results: r3 <- r2 <- r1 <- result
@@ -18,10 +18,10 @@ class Specials {
         this.r1 = result
     }
 
-    function UpdateError(error_msg) {
+    function UpdateError(errorMsg) {
         # Capture an error message
-        this.last_error = error_msg
-        this.error_count += 1
+        this.lastError = errorMsg
+        this.errorCount += 1
     }
 
     function GetResult1() {
@@ -41,7 +41,7 @@ class Specials {
 
     function GetLastError() {
         # *e - most recent error
-        return this.last_error
+        return this.lastError
     }
 
     function Show() {
@@ -50,8 +50,8 @@ class Specials {
         <: %"  *1 = {this.r1}\n"
         <: %"  *2 = {this.r2}\n"
         <: %"  *3 = {this.r3}\n"
-        if this.error_count > 0 {
-            <: %"  *e = {this.last_error}\n"
+        if this.errorCount > 0 {
+            <: %"  *e = {this.lastError}\n"
         } else {
             <: "  *e = (no errors)\n"
         }
@@ -62,7 +62,7 @@ class Specials {
         this.r1 = ""
         this.r2 = ""
         this.r3 = ""
-        this.last_error = ""
-        this.error_count = 0
+        this.lastError = ""
+        this.errorCount = 0
     }
 }

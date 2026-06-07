@@ -1,7 +1,7 @@
 #!al
 # Test array element assignment: arr[i] = x
 
-function test_basic_element_assign() {
+function TestBasicElementAssign() {
   <: "Test basic element assignment:\n"
 
   # Create array
@@ -21,7 +21,7 @@ function test_basic_element_assign() {
   }
 }
 
-function test_assign_from_variable() {
+function TestAssignFromVariable() {
   <: "\nTest assign from variable:\n"
 
   arr = [0, 0, 0]
@@ -41,7 +41,7 @@ function test_assign_from_variable() {
   }
 }
 
-function test_assign_from_expression() {
+function TestAssignFromExpression() {
   <: "\nTest assign from expression:\n"
 
   arr = [0, 0, 0]
@@ -61,7 +61,7 @@ function test_assign_from_expression() {
   }
 }
 
-function test_assign_in_loop() {
+function TestAssignInLoop() {
   <: "\nTest assign in loop:\n"
 
   arr = [0, 0, 0, 0, 0]
@@ -80,7 +80,7 @@ function test_assign_in_loop() {
   }
 }
 
-function test_assign_all_elements() {
+function TestAssignAllElements() {
   <: "\nTest assign all elements:\n"
 
   arr = [1, 2, 3]
@@ -103,7 +103,7 @@ function test_assign_all_elements() {
   }
 }
 
-function test_assign_nested_index() {
+function TestAssignNestedIndex() {
   <: "\nTest nested index assignment:\n"
 
   arr = [10, 20, 30]
@@ -123,7 +123,7 @@ function test_assign_nested_index() {
   }
 }
 
-function test_assign_with_swap() {
+function TestAssignWithSwap() {
   <: "\nTest swap using assignment:\n"
 
   arr = [1, 2]
@@ -144,11 +144,11 @@ function test_assign_with_swap() {
 }
 
 <: "=== Array Element Assignment Tests ===\n"
-test_basic_element_assign()
-test_assign_from_variable()
-test_assign_from_expression()
-test_assign_in_loop()
-test_assign_all_elements()
-test_assign_nested_index()
-test_assign_with_swap()
+TestBasicElementAssign()
+TestAssignFromVariable()
+TestAssignFromExpression()
+TestAssignInLoop()
+TestAssignAllElements()
+TestAssignNestedIndex()
+TestAssignWithSwap()
 <: "\n=== All Tests Completed ===\n"

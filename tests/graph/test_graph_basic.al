@@ -1,11 +1,11 @@
 #!al
 # Test basic graph definition
 
-function test_graph_definition() {
+function TestGraphDefinition() {
   <: "Test graph definition:\n"
 
   # Basic graph syntax
-  graph simple_net(x) {
+  graph simpleNet(x) {
     y = x * 2
     return y
   }
@@ -14,10 +14,10 @@ function test_graph_definition() {
   <: "  PASS: graph definition\n"
 }
 
-function test_graph_with_params() {
+function TestGraphWithParams() {
   <: "\nTest graph with parameters:\n"
 
-  graph multi_param_net(a, b, c) {
+  graph multiParamNet(a, b, c) {
     result = a + b + c
     return result
   }
@@ -26,7 +26,7 @@ function test_graph_with_params() {
   <: "  PASS: graph with params\n"
 }
 
-function test_graph_return_tensor() {
+function TestGraphReturnTensor() {
   <: "\nTest graph returning tensor:\n"
 
   graph identity(x) {
@@ -37,7 +37,7 @@ function test_graph_return_tensor() {
   <: "  PASS: graph return\n"
 }
 
-function test_graph_with_ops() {
+function TestGraphWithOps() {
   <: "\nTest graph with tensor operations:\n"
 
   graph net(x, y) {
@@ -49,10 +49,10 @@ function test_graph_with_ops() {
   <: "  PASS: graph with ops\n"
 }
 
-function test_graph_chained_ops() {
+function TestGraphChainedOps() {
   <: "\nTest graph with chained operations:\n"
 
-  graph deep_net(x) {
+  graph deepNet(x) {
     a = ops.relu(x)
     b = ops.matmul(a, x)
     c = ops.gelu(b)
@@ -63,7 +63,7 @@ function test_graph_chained_ops() {
   <: "  PASS: graph chained ops\n"
 }
 
-function test_graph_nested() {
+function TestGraphNested() {
   <: "\nTest nested graph definition:\n"
 
   # Note: Nested graphs may not be supported
@@ -78,10 +78,10 @@ function test_graph_nested() {
 }
 
 <: "=== Graph Basic Tests ===\n"
-test_graph_definition()
-test_graph_with_params()
-test_graph_return_tensor()
-test_graph_with_ops()
-test_graph_chained_ops()
-test_graph_nested()
+TestGraphDefinition()
+TestGraphWithParams()
+TestGraphReturnTensor()
+TestGraphWithOps()
+TestGraphChainedOps()
+TestGraphNested()
 <: "\n=== All Tests Completed ===\n"

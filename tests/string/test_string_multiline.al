@@ -1,7 +1,7 @@
 #!al
 # Test multi-line strings with embedded newlines
 
-function test_embedded_newline() {
+function TestEmbeddedNewline() {
   <: "Test embedded newline in string:\n"
 
   # String with explicit newline
@@ -13,7 +13,7 @@ function test_embedded_newline() {
   <: "  PASS: embedded newline\n"
 }
 
-function test_multiple_newlines() {
+function TestMultipleNewlines() {
   <: "\nTest multiple newlines:\n"
 
   multi = "a\nb\n\nc"
@@ -24,29 +24,29 @@ function test_multiple_newlines() {
   <: "  PASS: multiple newlines\n"
 }
 
-function test_newline_at_end() {
+function TestNewlineAtEnd() {
   <: "\nTest newline at end:\n"
 
-  end_nl = "text\n"
+  endNl = "text\n"
   <: "  with trailing newline:\n"
-  <: end_nl
+  <: endNl
   <: "---\n"
 
   <: "  PASS: newline at end\n"
 }
 
-function test_newline_at_start() {
+function TestNewlineAtStart() {
   <: "\nTest newline at start:\n"
 
-  start_nl = "\ntext"
+  startNl = "\ntext"
   <: "  with leading newline:\n"
-  <: start_nl
+  <: startNl
   <: "\n"
 
   <: "  PASS: newline at start\n"
 }
 
-function test_literal_multiline() {
+function TestLiteralMultiline() {
   <: "\nTest literal multiline string:\n"
 
   # Literal multi-line string in source
@@ -60,7 +60,7 @@ multiline string"
   <: "  PASS: literal multiline\n"
 }
 
-function test_multiline_concat() {
+function TestMultilineConcat() {
   <: "\nTest multiline concatenation:\n"
 
   line1 = "first line\n"
@@ -75,7 +75,7 @@ function test_multiline_concat() {
   <: "  PASS: multiline concat\n"
 }
 
-function test_multiline_in_array() {
+function TestMultilineInArray() {
   <: "\nTest multiline string in array:\n"
 
   arr = ["line one\nline two", "single line"]
@@ -88,27 +88,27 @@ function test_multiline_in_array() {
   <: "  PASS: multiline in array\n"
 }
 
-function test_multiline_as_param() {
+function TestMultilineAsParam() {
   <: "\nTest multiline as parameter:\n"
 
-  function print_multi(s) {
+  function PrintMulti(s) {
     <: "  received:\n"
     <: s
     <: "\n"
   }
 
-  print_multi("param line1\nparam line2")
+  PrintMulti("param line1\nparam line2")
 
   <: "  PASS: multiline as param\n"
 }
 
 <: "=== Multiline String Tests ===\n"
-test_embedded_newline()
-test_multiple_newlines()
-test_newline_at_end()
-test_newline_at_start()
-test_literal_multiline()
-test_multiline_concat()
-test_multiline_in_array()
-test_multiline_as_param()
+TestEmbeddedNewline()
+TestMultipleNewlines()
+TestNewlineAtEnd()
+TestNewlineAtStart()
+TestLiteralMultiline()
+TestMultilineConcat()
+TestMultilineInArray()
+TestMultilineAsParam()
 <: "\n=== All Tests Completed ===\n"

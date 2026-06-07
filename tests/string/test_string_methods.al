@@ -1,6 +1,6 @@
 # Test: String methods
-# Covers: upper, lower, trim, find, rfind, contains, startswith, endswith,
-#         replace, split, repeat, reverse, count, strip, rstrip, slice, len
+# Covers: upper, lower, trim, find, rFind, contains, startsWith, endsWith,
+#         replace, split, repeat, reverse, count, strip, rStrip, slice, len
 
 # ===== upper / lower =====
 s = "Hello World"
@@ -24,18 +24,18 @@ t3 = "  "
 t4 = "hello"
 <: t4.trim()      # "hello"
 
-# ===== find / rfind =====
+# ===== find / rFind =====
 f1 = "hello world"
 <: f1.find("world")  # 6
 <: f1.find("hello")  # 0
 <: f1.find("xyz")    # -1
 f2 = "hello hello"
-<: f2.rfind("hello") # 6
+<: f2.rFind("hello") # 6
 f3 = "hello"
-<: f3.rfind("xyz")   # -1
+<: f3.rFind("xyz")   # -1
 f4 = "abcabc"
 <: f4.find("abc")    # 0
-<: f4.rfind("abc")   # 3
+<: f4.rFind("abc")   # 3
 
 # ===== contains =====
 c1 = "hello world"
@@ -44,17 +44,17 @@ c1 = "hello world"
 c2 = "hello"
 <: c2.contains("ell")    # true
 
-# ===== startswith / endswith =====
+# ===== startsWith / endsWith =====
 sw1 = "hello world"
-<: sw1.startswith("hello")  # true
-<: sw1.startswith("world")  # false
-<: sw1.endswith("world")    # true
-<: sw1.endswith("hello")    # false
+<: sw1.startsWith("hello")  # true
+<: sw1.startsWith("world")  # false
+<: sw1.endsWith("world")    # true
+<: sw1.endsWith("hello")    # false
 sw2 = "hello"
-<: sw2.startswith("hel")    # true
-<: sw2.endswith("llo")      # true
+<: sw2.startsWith("hel")    # true
+<: sw2.endsWith("llo")      # true
 sw3 = ""
-<: sw3.startswith("x")     # false
+<: sw3.startsWith("x")     # false
 
 # ===== replace =====
 r1 = "hello world"
@@ -119,17 +119,17 @@ cnt4 = "hello"
 cnt5 = "aabbaabb"
 <: cnt5.count("aa")   # 2
 
-# ===== strip / rstrip (prefix/suffix removal) =====
+# ===== strip / rStrip (prefix/suffix removal) =====
 st1 = "hello.py"
 <: st1.strip("hello.")  # "py"
-<: st1.rstrip(".py")    # "hello"
+<: st1.rStrip(".py")    # "hello"
 st2 = "prefix_name"
 <: st2.strip("prefix_") # "name"
 st3 = "name_suffix"
-<: st3.rstrip("_suffix") # "name"
+<: st3.rStrip("_suffix") # "name"
 st4 = "hello"
 <: st4.strip("xyz")  # "hello"
-<: st4.rstrip("xyz") # "hello"
+<: st4.rStrip("xyz") # "hello"
 
 # ===== slice (method syntax) =====
 sl1 = "hello world"

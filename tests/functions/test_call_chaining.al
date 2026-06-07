@@ -1,7 +1,7 @@
 #!al
 # Test function call chaining: foo().bar().baz()
 
-function test_simple_call_chain() {
+function TestSimpleCallChain() {
   <: "Test simple call chain:\n"
 
   function step1(x) {
@@ -21,7 +21,7 @@ function test_simple_call_chain() {
   }
 }
 
-function test_built_in_chain() {
+function TestBuiltInChain() {
   <: "\nTest built-in property chain:\n"
 
   # Chain string properties
@@ -35,7 +35,7 @@ function test_built_in_chain() {
   }
 }
 
-function test_method_chain_in_class() {
+function TestMethodChainInClass() {
   <: "\nTest method chain in class:\n"
 
   class ChainBuilder {
@@ -64,7 +64,7 @@ function test_method_chain_in_class() {
   <: "  PASS: method chain in class\n"
 }
 
-function test_nested_chain() {
+function TestNestedChain() {
   <: "\nTest nested function chain:\n"
 
   function outer(a) {
@@ -87,7 +87,7 @@ function test_nested_chain() {
   }
 }
 
-function test_chain_with_array() {
+function TestChainWithArray() {
   <: "\nTest chain with array operations:\n"
 
   arr = [1, 2, 3, 4, 5]
@@ -99,10 +99,10 @@ function test_chain_with_array() {
   <: "  PASS: chain with array\n"
 }
 
-function test_chain_in_expression() {
+function TestChainInExpression() {
   <: "\nTest chain in expression:\n"
 
-  function make_val(x) {
+  function MakeVal(x) {
     function inner() {
       return x * 10
     }
@@ -110,7 +110,7 @@ function test_chain_in_expression() {
   }
 
   # Chain call in expression
-  result = make_val(5)() + 20
+  result = MakeVal(5)() + 20
   <: %"  make_val(5)() + 20 = {result}\n"
 
   # 5*10 + 20 = 70
@@ -120,7 +120,7 @@ function test_chain_in_expression() {
   }
 }
 
-function test_complex_chain() {
+function TestComplexChain() {
   <: "\nTest complex chain pattern:\n"
 
   function f1(x) {
@@ -144,11 +144,11 @@ function test_complex_chain() {
 }
 
 <: "=== Call Chaining Tests ===\n"
-test_simple_call_chain()
-test_built_in_chain()
-test_method_chain_in_class()
-test_nested_chain()
-test_chain_with_array()
-test_chain_in_expression()
-test_complex_chain()
+TestSimpleCallChain()
+TestBuiltInChain()
+TestMethodChainInClass()
+TestNestedChain()
+TestChainWithArray()
+TestChainInExpression()
+TestComplexChain()
 <: "\n=== All Tests Completed ===\n"

@@ -1,7 +1,7 @@
 #!al
 # Test array properties: .len, .get(), .empty()
 
-function test_len_property() {
+function TestLenProperty() {
   <: "Test .len property:\n"
 
   arr1 = [1, 2, 3, 4, 5]
@@ -19,7 +19,7 @@ function test_len_property() {
   }
 }
 
-function test_len_in_condition() {
+function TestLenInCondition() {
   <: "\nTest .len in condition:\n"
 
   arr = [1, 2, 3]
@@ -34,7 +34,7 @@ function test_len_in_condition() {
   }
 }
 
-function test_len_in_expression() {
+function TestLenInExpression() {
   <: "\nTest .len in expression:\n"
 
   arr = [10, 20, 30, 40]
@@ -42,17 +42,17 @@ function test_len_in_expression() {
   val = arr.len * 10
   <: %"  arr.len * 10 = {val}\n"
 
-  last_index = arr.len - 1
-  <: %"  last index = {last_index}\n"
-  <: %"  last element = {arr[last_index]}\n"
+  lastIndex = arr.len - 1
+  <: %"  last index = {lastIndex}\n"
+  <: %"  last element = {arr[lastIndex]}\n"
 
-  assert(val == 40 && last_index == 3)
-  if val == 40 && last_index == 3 {
+  assert(val == 40 && lastIndex == 3)
+  if val == 40 && lastIndex == 3 {
     <: "  PASS: .len in expression\n"
   }
 }
 
-function test_get_vs_subscript() {
+function TestGetVsSubscript() {
   <: "\nTest subscript access:\n"
 
   arr = [1, 2, 3]
@@ -71,26 +71,26 @@ function test_get_vs_subscript() {
   }
 }
 
-function test_empty_check() {
+function TestEmptyCheck() {
   <: "\nTest empty check:\n"
 
   # Empty array
   empty = []
-  is_empty = empty.len == 0
-  <: %"  empty.len == 0 = {is_empty}\n"
+  isEmpty = empty.len == 0
+  <: %"  empty.len == 0 = {isEmpty}\n"
 
   # Non-empty array
-  not_empty = [1, 2, 3]
-  is_not_empty = not_empty.len > 0
-  <: %"  (1,2,3).len > 0 = {is_not_empty}\n"
+  notEmpty = [1, 2, 3]
+  is_notEmpty = notEmpty.len > 0
+  <: %"  (1,2,3).len > 0 = {is_notEmpty}\n"
 
-  assert(is_empty && is_not_empty)
-  if is_empty && is_not_empty {
+  assert(isEmpty && is_notEmpty)
+  if isEmpty && is_notEmpty {
     <: "  PASS: empty check using .len\n"
   }
 }
 
-function test_property_chain() {
+function TestPropertyChain() {
   <: "\nTest property chaining:\n"
 
   arr = [1, 2, 3, 4, 5]
@@ -102,24 +102,24 @@ function test_property_chain() {
   <: "  PASS: property chain\n"
 }
 
-function test_property_on_expression() {
+function TestPropertyOnExpression() {
   <: "\nTest property on expression result:\n"
 
-  function make_arr() {
+  function MakeArr() {
     return [10, 20, 30]
   }
 
   # Property on function return
-  len_val = make_arr().len
-  <: %"  make_arr().len = {len_val}\n"
+  lenVal = MakeArr().len
+  <: %"  MakeArr().len = {lenVal}\n"
 
-  assert(len_val == 3)
-  if len_val == 3 {
+  assert(lenVal == 3)
+  if lenVal == 3 {
     <: "  PASS: property on expression\n"
   }
 }
 
-function test_property_in_loop() {
+function TestPropertyInLoop() {
   <: "\nTest property in loop:\n"
 
   arr = [1, 2, 3, 4, 5]
@@ -134,12 +134,12 @@ function test_property_in_loop() {
 }
 
 <: "=== Array Properties Tests ===\n"
-test_len_property()
-test_len_in_condition()
-test_len_in_expression()
-test_get_vs_subscript()
-test_empty_check()
-test_property_chain()
-test_property_on_expression()
-test_property_in_loop()
+TestLenProperty()
+TestLenInCondition()
+TestLenInExpression()
+TestGetVsSubscript()
+TestEmptyCheck()
+TestPropertyChain()
+TestPropertyOnExpression()
+TestPropertyInLoop()
 <: "\n=== All Tests Completed ===\n"

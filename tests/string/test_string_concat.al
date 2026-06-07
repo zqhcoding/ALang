@@ -1,7 +1,7 @@
 #!al
 # Test string concatenation with + operator
 
-function test_basic_concat() {
+function TestBasicConcat() {
   <: "Test basic string concatenation:\n"
 
   str1 = "hello"
@@ -16,7 +16,7 @@ function test_basic_concat() {
   }
 }
 
-function test_concat_with_space() {
+function TestConcatWithSpace() {
   <: "\nTest concatenation with space:\n"
 
   a = "hello"
@@ -32,7 +32,7 @@ function test_concat_with_space() {
   }
 }
 
-function test_multi_string_concat() {
+function TestMultiStringConcat() {
   <: "\nTest multiple string concatenation:\n"
 
   result = "a" + "b" + "c" + "d" + "e"
@@ -44,7 +44,7 @@ function test_multi_string_concat() {
   }
 }
 
-function test_concat_with_variable() {
+function TestConcatWithVariable() {
   <: "\nTest concatenation with variable:\n"
 
   prefix = "prefix_"
@@ -59,16 +59,16 @@ function test_concat_with_variable() {
   }
 }
 
-function test_concat_empty() {
+function TestConcatEmpty() {
   <: "\nTest concatenation with empty string:\n"
 
   empty = ""
-  non_empty = "text"
+  nonEmpty = "text"
 
-  result1 = empty + non_empty
+  result1 = empty + nonEmpty
   <: %"  \"\" + \"text\" = \"{result1}\"\n"
 
-  result2 = non_empty + empty
+  result2 = nonEmpty + empty
   <: %"  \"text\" + \"\" = \"{result2}\"\n"
 
   assert(result1 == "text" && result2 == "text")
@@ -77,7 +77,7 @@ function test_concat_empty() {
   }
 }
 
-function test_concat_in_loop() {
+function TestConcatInLoop() {
   <: "\nTest concatenation in loop:\n"
 
   result = ""
@@ -94,7 +94,7 @@ function test_concat_in_loop() {
   }
 }
 
-function test_concat_number_to_string() {
+function TestConcatNumberToString() {
   <: "\nTest number concatenation (implicit conversion):\n"
 
   num = 10
@@ -106,14 +106,14 @@ function test_concat_number_to_string() {
   <: "  PASS: number to string concat\n"
 }
 
-function test_concat_from_function() {
+function TestConcatFromFunction() {
   <: "\nTest concatenation from function:\n"
 
-  function make_sentence(who, action, what) {
+  function MakeSentence(who, action, what) {
     return who + " " + action + " " + what
   }
 
-  sentence = make_sentence("cat", "eats", "fish")
+  sentence = MakeSentence("cat", "eats", "fish")
   <: %"  sentence = \"{sentence}\"\n"
 
   assert(sentence == "cat eats fish")
@@ -122,7 +122,7 @@ function test_concat_from_function() {
   }
 }
 
-function test_concat_chain_expression() {
+function TestConcatChainExpression() {
   <: "\nTest concatenation in expression:\n"
 
   x = "x"
@@ -139,13 +139,13 @@ function test_concat_chain_expression() {
 }
 
 <: "=== String Concatenation Tests ===\n"
-test_basic_concat()
-test_concat_with_space()
-test_multi_string_concat()
-test_concat_with_variable()
-test_concat_empty()
-test_concat_in_loop()
-test_concat_number_to_string()
-test_concat_from_function()
-test_concat_chain_expression()
+TestBasicConcat()
+TestConcatWithSpace()
+TestMultiStringConcat()
+TestConcatWithVariable()
+TestConcatEmpty()
+TestConcatInLoop()
+TestConcatNumberToString()
+TestConcatFromFunction()
+TestConcatChainExpression()
 <: "\n=== All Tests Completed ===\n"

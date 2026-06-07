@@ -5,7 +5,7 @@
 
 '''SKIP
 
-function test_goto_syntax() {
+function TestGotoSyntax() {
   <: "Test goto syntax:\n"
   <: "  NOTE: This construct is NOT IMPLEMENTED\n"
 
@@ -25,64 +25,64 @@ function test_goto_syntax() {
   <: "  If this runs, syntax parsing works\n"
 }
 
-function test_goto_forward() {
+function TestGotoForward() {
   <: "\nTest forward goto:\n"
   <: "  NOTE: This construct is NOT IMPLEMENTED\n"
 
   x = 10
   if x > 5 {
-    goto skip_processing
+    goto skipProcessing
   }
 
   <: "  processing...\n"
   x = x * 2
 
-  skip_processing:
+  skipProcessing:
   <: %"  after skip: x={x}\n"
   <: "  If this runs, syntax parsing works\n"
 }
 
-function test_goto_in_loop() {
+function TestGotoInLoop() {
   <: "\nTest goto in loop:\n"
   <: "  NOTE: This construct is NOT IMPLEMENTED\n"
 
   i = 0
-  loop_start:
+  loopStart:
   i = i + 1
   <: %"  i={i}\n"
 
   if i == 5 {
-    goto loop_end
+    goto loopEnd
   }
 
-  goto loop_start
+  goto loopStart
 
-  loop_end:
+  loopEnd:
   <: %"  loop ended at i={i}\n"
   <: "  If this runs, syntax parsing works\n"
 }
 
-function test_goto_with_labels() {
+function TestGotoWithLabels() {
   <: "\nTest multiple labels:\n"
   <: "  NOTE: This construct is NOT IMPLEMENTED\n"
 
   state = 1
 
-  label_a:
+  labelA:
   <: "  state A\n"
   state = 2
   if state == 2 {
-    goto label_b
+    goto labelB
   }
 
-  label_b:
+  labelB:
   <: "  state B\n"
   state = 3
   if state == 3 {
-    goto label_c
+    goto labelC
   }
 
-  label_c:
+  labelC:
   <: "  state C\n"
   <: %"  final state={state}\n"
   <: "  If this runs, syntax parsing works\n"
@@ -90,10 +90,10 @@ function test_goto_with_labels() {
 
 <: "=== Goto Tests (Syntax Parsing) ===\n"
 <: "These tests verify syntax parsing for unimplemented construct\n"
-test_goto_syntax()
-test_goto_forward()
-test_goto_in_loop()
-test_goto_with_labels()
+TestGotoSyntax()
+TestGotoForward()
+TestGotoInLoop()
+TestGotoWithLabels()
 <: "\n=== All Tests Completed ===\n"
 
 '''

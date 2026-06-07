@@ -1,7 +1,7 @@
 # Test: Dict methods (all 18)
 # Covers: put, insert, pop, pop(key,default), remove, clear, merge,
 #         contains, has, get, get(key,default), keys, values, items,
-#         empty, copy, slice, join, to_string, chaining
+#         empty, copy, slice, join, toString, chaining
 
 # ===== put / insert =====
 d1 = {"a": 1}
@@ -99,9 +99,9 @@ assert(d16["c"] == 3)
 d17 = {"x": 10, "y": 20}
 assert(d17.join(",").len > 0)
 
-# ===== to_string =====
+# ===== toString =====
 d18 = {"a": 1}
-assert(d18.to_string().len > 0)
+assert(d18.toString().len > 0)
 
 # ===== chaining =====
 d19 = {"a": 1}

@@ -7,22 +7,22 @@ class Student {
   id = 0
   grades = []
 
-  function set_name(n) {
+  function SetName(n) {
     this.name = n
     return this
   }
 
-  function set_age(a) {
+  function SetAge(a) {
     this.age = a
     return this
   }
 
-  function set_id(i) {
+  function SetId(i) {
     this.id = i
     return this
   }
 
-  function add_grade(g) {
+  function AddGrade(g) {
     this.grades = [g]  # Simplified
     return this
   }
@@ -50,83 +50,83 @@ class StudentManager {
   students = []
   count = 0
 
-  function add_student(name, age, id) {
+  function AddStudent(name, age, id) {
     s = Student()
-    s.set_name(name).set_age(age).set_id(id)
+    s.SetName(name).SetAge(age).SetId(id)
     # Would normally append to students array
     this.count = this.count + 1
     <: %"  Added student: {name}\n"
     return s
   }
 
-  function get_count() {
+  function GetCount() {
     return this.count
   }
 
-  function list_all() {
+  function ListAll() {
     <: %"  Total students: {this.count}\n"
   }
 }
 
-function test_student_creation() {
+function TestStudentCreation() {
   <: "Test student creation:\n"
 
   s = Student()
-  s.set_name("Alice").set_age(20).set_id(1001)
+  s.SetName("Alice").SetAge(20).SetId(1001)
   s.info()
 
   <: "  PASS: student creation\n"
 }
 
-function test_student_grades() {
+function TestStudentGrades() {
   <: "\nTest student grades:\n"
 
   s = Student()
-  s.set_name("Bob").set_age(21)
-  s.add_grade(85)
-  s.add_grade(90)
-  s.add_grade(78)
+  s.SetName("Bob").SetAge(21)
+  s.AddGrade(85)
+  s.AddGrade(90)
+  s.AddGrade(78)
 
   <: %"  Average: {s.average()}\n"
 
   <: "  PASS: student grades\n"
 }
 
-function test_manager_creation() {
+function TestManagerCreation() {
   <: "\nTest manager creation:\n"
 
   manager = StudentManager()
-  <: %"  Manager created, count: {manager.get_count()}\n"
+  <: %"  Manager created, count: {manager.GetCount()}\n"
 
   <: "  PASS: manager creation\n"
 }
 
-function test_add_students() {
+function TestAddStudents() {
   <: "\nTest adding students:\n"
 
   manager = StudentManager()
 
-  s1 = manager.add_student("Alice", 20, 1001)
-  s2 = manager.add_student("Bob", 21, 1002)
-  s3 = manager.add_student("Charlie", 22, 1003)
+  s1 = manager.AddStudent("Alice", 20, 1001)
+  s2 = manager.AddStudent("Bob", 21, 1002)
+  s3 = manager.AddStudent("Charlie", 22, 1003)
 
-  <: %"  Total: {manager.get_count()}\n"
+  <: %"  Total: {manager.GetCount()}\n"
 
   <: "  PASS: adding students\n"
 }
 
-function test_student_search() {
+function TestStudentSearch() {
   <: "\nTest student search pattern:\n"
 
   students = [Student(), Student()]
-  students[0].set_name("Alice").set_id(1001)
-  students[1].set_name("Bob").set_id(1002)
+  students[0].SetName("Alice").SetId(1001)
+  students[1].SetName("Bob").SetId(1002)
 
   # Search by ID
-  target_id = 1001
+  targetId = 1001
   found = false
   for s : students {
-    if s.id == target_id {
+    if s.id == targetId {
       <: %"    Found: {s.name}\n"
       found = true
     }
@@ -138,41 +138,41 @@ function test_student_search() {
   }
 }
 
-function test_grade_analysis() {
+function TestGradeAnalysis() {
   <: "\nTest grade analysis:\n"
 
-  function analyze_grades(students) {
-    total_avg = 0
+  function AnalyzeGrades(students) {
+    totalAvg = 0
     for s : students {
-      total_avg = total_avg + s.average()
+      totalAvg = totalAvg + s.average()
     }
-    return total_avg
+    return totalAvg
   }
 
   s1 = Student()
-  s1.set_name("Test1")
-  s1.add_grade(80)
-  s1.add_grade(90)
+  s1.SetName("Test1")
+  s1.AddGrade(80)
+  s1.AddGrade(90)
 
   s2 = Student()
-  s2.set_name("Test2")
-  s2.add_grade(70)
-  s2.add_grade(85)
+  s2.SetName("Test2")
+  s2.AddGrade(70)
+  s2.AddGrade(85)
 
   <: %"  Analysis result placeholder\n"
 
   <: "  PASS: grade analysis\n"
 }
 
-function test_student_update() {
+function TestStudentUpdate() {
   <: "\nTest student update:\n"
 
   s = Student()
-  s.set_name("Dave").set_age(25)
+  s.SetName("Dave").SetAge(25)
 
   <: %"  Before: age={s.age}\n"
 
-  s.set_age(26)
+  s.SetAge(26)
 
   <: %"  After: age={s.age}\n"
 
@@ -183,11 +183,11 @@ function test_student_update() {
 }
 
 <: "=== Student Management Integration Tests ===\n"
-test_student_creation()
-test_student_grades()
-test_manager_creation()
-test_add_students()
-test_student_search()
-test_grade_analysis()
-test_student_update()
+TestStudentCreation()
+TestStudentGrades()
+TestManagerCreation()
+TestAddStudents()
+TestStudentSearch()
+TestGradeAnalysis()
+TestStudentUpdate()
 <: "\n=== All Tests Completed ===\n"

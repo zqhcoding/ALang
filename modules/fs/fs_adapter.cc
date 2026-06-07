@@ -50,8 +50,8 @@ LangSlot FsOpen(LangModuleApi *api, LangSlot *args, int argc) {
   api->RegisterObjectMethod(api, obj.value.objVal, "close", FsFileClose, 0);
   api->RegisterObjectMethod(api, obj.value.objVal, "seek", FsFileSeek, 2);
   api->RegisterObjectMethod(api, obj.value.objVal, "tell", FsFileTell, 0);
-  api->RegisterObjectMethod(api, obj.value.objVal, "readline", FsFileReadline, 0);
-  api->RegisterObjectMethod(api, obj.value.objVal, "readlines", FsFileReadlines, 0);
+  api->RegisterObjectMethod(api, obj.value.objVal, "readLine", FsFileReadline, 0);
+  api->RegisterObjectMethod(api, obj.value.objVal, "readLines", FsFileReadlines, 0);
 
   return obj;
 }

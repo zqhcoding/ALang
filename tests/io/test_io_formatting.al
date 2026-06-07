@@ -1,7 +1,7 @@
 #!al
 # Test output formatting
 
-function test_basic_formatting() {
+function TestBasicFormatting() {
   <: "Test basic formatting:\n"
 
   # Simple line
@@ -15,7 +15,7 @@ function test_basic_formatting() {
   <: "  PASS: basic formatting\n"
 }
 
-function test_tab_alignment() {
+function TestTabAlignment() {
   <: "\nTest tab alignment:\n"
 
   <: "column1\tcolumn2\tcolumn3\n"
@@ -25,7 +25,7 @@ function test_tab_alignment() {
   <: "  PASS: tab alignment\n"
 }
 
-function test_table_format() {
+function TestTableFormat() {
   <: "\nTest table format:\n"
 
   <: "Name\t\tAge\t\tScore\n"
@@ -36,7 +36,7 @@ function test_table_format() {
   <: "  PASS: table format\n"
 }
 
-function test_spaced_output() {
+function TestSpacedOutput() {
   <: "\nTest spaced output:\n"
 
   <: "  indented text\n"
@@ -46,7 +46,7 @@ function test_spaced_output() {
   <: "  PASS: spaced output\n"
 }
 
-function test_line_separators() {
+function TestLineSeparators() {
   <: "\nTest line separators:\n"
 
   <: "=== Section 1 ===\n"
@@ -58,7 +58,7 @@ function test_line_separators() {
   <: "  PASS: line separators\n"
 }
 
-function test_fstring_format() {
+function TestFstringFormat() {
   <: "\nTest f-string formatting:\n"
 
   x = 42
@@ -72,7 +72,7 @@ function test_fstring_format() {
   <: "  PASS: f-string format\n"
 }
 
-function test_aligned_numbers() {
+function TestAlignedNumbers() {
   <: "\nTest aligned numbers:\n"
 
   <: %"{1}\t\t{10}\t\t{100}\n"
@@ -82,7 +82,7 @@ function test_aligned_numbers() {
   <: "  PASS: aligned numbers\n"
 }
 
-function test_header_footer() {
+function TestHeaderFooter() {
   <: "\nTest header/footer format:\n"
 
   <: "=================================\n"
@@ -95,7 +95,7 @@ function test_header_footer() {
   <: "  PASS: header/footer\n"
 }
 
-function test_inline_format() {
+function TestInlineFormat() {
   <: "\nTest inline format:\n"
 
   <: "[INFO] message 1\n"
@@ -105,7 +105,7 @@ function test_inline_format() {
   <: "  PASS: inline format\n"
 }
 
-function test_multiline_block() {
+function TestMultilineBlock() {
   <: "\nTest multiline block:\n"
 
   <: "/*\n"
@@ -117,14 +117,14 @@ function test_multiline_block() {
 }
 
 <: "=== Output Formatting Tests ===\n"
-test_basic_formatting()
-test_tab_alignment()
-test_table_format()
-test_spaced_output()
-test_line_separators()
-test_fstring_format()
-test_aligned_numbers()
-test_header_footer()
-test_inline_format()
-test_multiline_block()
+TestBasicFormatting()
+TestTabAlignment()
+TestTableFormat()
+TestSpacedOutput()
+TestLineSeparators()
+TestFstringFormat()
+TestAlignedNumbers()
+TestHeaderFooter()
+TestInlineFormat()
+TestMultilineBlock()
 <: "\n=== All Tests Completed ===\n"

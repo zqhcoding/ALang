@@ -3,6 +3,6 @@
 
 value = "deep_level3_value"
 
-function get_value() {
+function GetValue() {
   return value
 }

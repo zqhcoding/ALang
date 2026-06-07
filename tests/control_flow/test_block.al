@@ -1,7 +1,7 @@
 #!al
 # Test standalone code blocks {}
 
-function test_basic_block() {
+function TestBasicBlock() {
   <: "Test basic standalone block:\n"
 
   # Simple block
@@ -12,31 +12,31 @@ function test_basic_block() {
   <: "  PASS: basic block executed\n"
 }
 
-function test_block_variable_scope() {
+function TestBlockVariableScope() {
   <: "\nTest block variable scope:\n"
 
   # Variable inside block
-  outer_var = 100
-  <: %"  before block: outer_var={outer_var}\n"
+  outerVar = 100
+  <: %"  before block: outer_var={outerVar}\n"
 
   {
-    inner_var = 200
-    <: %"  inside block: inner_var={inner_var}\n"
-    <: %"  inside block: outer_var={outer_var}\n"
+    innerVar = 200
+    <: %"  inside block: inner_var={innerVar}\n"
+    <: %"  inside block: outer_var={outerVar}\n"
 
     # Can modify outer
-    outer_var = outer_var + 50
+    outerVar = outerVar + 50
   }
 
-  <: %"  after block: outer_var={outer_var}\n"
+  <: %"  after block: outer_var={outerVar}\n"
 
-  assert(outer_var == 150)
-  if outer_var == 150 {
+  assert(outerVar == 150)
+  if outerVar == 150 {
     <: "  PASS: block can modify outer variable\n"
   }
 }
 
-function test_nested_blocks() {
+function TestNestedBlocks() {
   <: "\nTest nested blocks:\n"
 
   {
@@ -60,7 +60,7 @@ function test_nested_blocks() {
   <: "  PASS: nested blocks work\n"
 }
 
-function test_block_with_control_flow() {
+function TestBlockWithControlFlow() {
   <: "\nTest block with control flow:\n"
 
   # Block with if inside
@@ -88,7 +88,7 @@ function test_block_with_control_flow() {
   }
 }
 
-function test_block_after_condition() {
+function TestBlockAfterCondition() {
   <: "\nTest block after condition:\n"
 
   # Block after if
@@ -99,8 +99,8 @@ function test_block_after_condition() {
 
   {
     <: "  block after condition\n"
-    block_val = val * 2
-    <: %"  block_val={block_val}\n"
+    blockVal = val * 2
+    <: %"  block_val={blockVal}\n"
   }
 
   assert(val == 10)
@@ -109,7 +109,7 @@ function test_block_after_condition() {
   }
 }
 
-function test_block_sequence() {
+function TestBlockSequence() {
   <: "\nTest sequence of blocks:\n"
 
   total = 0
@@ -137,10 +137,10 @@ function test_block_sequence() {
   }
 }
 
-function test_block_in_function() {
+function TestBlockInFunction() {
   <: "\nTest block inside function:\n"
 
-  function func_with_block() {
+  function FuncWithBlock() {
     outer = "func"
 
     {
@@ -153,18 +153,18 @@ function test_block_in_function() {
     return outer
   }
 
-  result = func_with_block()
+  result = FuncWithBlock()
   <: %"  function returned: {result}\n"
 
   <: "  PASS: block in function\n"
 }
 
 <: "=== Standalone Block Tests ===\n"
-test_basic_block()
-test_block_variable_scope()
-test_nested_blocks()
-test_block_with_control_flow()
-test_block_after_condition()
-test_block_sequence()
-test_block_in_function()
+TestBasicBlock()
+TestBlockVariableScope()
+TestNestedBlocks()
+TestBlockWithControlFlow()
+TestBlockAfterCondition()
+TestBlockSequence()
+TestBlockInFunction()
 <: "\n=== All Tests Completed ===\n"

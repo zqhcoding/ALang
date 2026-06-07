@@ -1,7 +1,7 @@
-# Test: net.dns_resolve (async DNS with coroutines)
+# Test: net.dnsResolve (async DNS with coroutines)
 import net
-function dns_test(host) {
-    return net.dns_resolve(host)
+function DnsTest(host) {
+    return net.dnsResolve(host)
 }
-c = co dns_test("localhost")
+c = co DnsTest("localhost")
 <: c.result

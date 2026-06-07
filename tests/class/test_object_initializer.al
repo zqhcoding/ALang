@@ -1,7 +1,7 @@
 #!al
 # Test object initializer syntax: Config(attr = value)
 
-function test_paren_initializer() {
+function TestParenInitializer() {
   <: "Test parenthesis initializer syntax:\n"
 
   class Config {
@@ -24,7 +24,7 @@ function test_paren_initializer() {
   }
 }
 
-function test_initializer_with_comma() {
+function TestInitializerWithComma() {
   <: "\nTest initializer with comma separators:\n"
 
   class Point {
@@ -45,7 +45,7 @@ function test_initializer_with_comma() {
   }
 }
 
-function test_partial_initializer() {
+function TestPartialInitializer() {
   <: "\nTest partial initializer (some attributes omitted):\n"
 
   class Settings {
@@ -69,7 +69,7 @@ function test_partial_initializer() {
   }
 }
 
-function test_initializer_with_expressions() {
+function TestInitializerWithExpressions() {
   <: "\nTest initializer with expression values:\n"
 
   class Bounds {
@@ -95,7 +95,7 @@ function test_initializer_with_expressions() {
   }
 }
 
-function test_nested_initializer() {
+function TestNestedInitializer() {
   <: "\nTest nested object initializer:\n"
 
   class Contact {
@@ -127,7 +127,7 @@ function test_nested_initializer() {
   }
 }
 
-function test_initializer_in_function() {
+function TestInitializerInFunction() {
   <: "\nTest initializer returned from function:\n"
 
   class Record {
@@ -135,14 +135,14 @@ function test_initializer_in_function() {
     value = ""
   }
 
-  function make_record(id, val) {
+  function MakeRecord(id, val) {
     return Record(
       id = id
       value = val
     )
   }
 
-  r = make_record(42, "test")
+  r = MakeRecord(42, "test")
   <: %"  Record(id={r.id}, value={r.value})\n"
 
   assert(r.id == 42 && r.value == "test")
@@ -152,10 +152,10 @@ function test_initializer_in_function() {
 }
 
 <: "=== Object Initializer Tests ===\n"
-test_paren_initializer()
-test_initializer_with_comma()
-test_partial_initializer()
-test_initializer_with_expressions()
-test_nested_initializer()
-test_initializer_in_function()
+TestParenInitializer()
+TestInitializerWithComma()
+TestPartialInitializer()
+TestInitializerWithExpressions()
+TestNestedInitializer()
+TestInitializerInFunction()
 <: "\n=== All Tests Completed ===\n"

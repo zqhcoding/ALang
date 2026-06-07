@@ -3,23 +3,23 @@
 # A-Lang has limited string operations (.len, +, ==, f-string)
 # We provide what we can and acknowledge limitations
 
-function string_length(s) {
+function StringLength(s) {
     return s.len
 }
 
-function string_is_empty(s) {
+function StringIsEmpty(s) {
     return s.len == 0
 }
 
-function string_equals(s1, s2) {
+function StringEquals(s1, s2) {
     return s1 == s2
 }
 
-function string_concat(s1, s2) {
+function StringConcat(s1, s2) {
     return s1 + s2
 }
 
-function string_concat_multi(parts) {
+function StringConcatMulti(parts) {
     result = ""
     for part : parts {
         result = result + part
@@ -27,7 +27,7 @@ function string_concat_multi(parts) {
     return result
 }
 
-function string_repeat(s, n) {
+function StringRepeat(s, n) {
     result = ""
     i = 0
     while i < n {
@@ -37,7 +37,7 @@ function string_repeat(s, n) {
     return result
 }
 
-function string_startswith(s, prefix) {
+function StringStartswith(s, prefix) {
     # Check if string s starts with prefix
     # We compare s against prefix + suffix for all possible suffix lengths
     # Since we can't slice, we check by length comparison
@@ -63,7 +63,7 @@ function string_startswith(s, prefix) {
     return false
 }
 
-function string_startswith_exact(s, prefix) {
+function StringStartswithExact(s, prefix) {
     # Exact startswith check using f-string reconstruction
     # Only works when we can reconstruct the expected full string
     # For REPL commands, we know the expected patterns
@@ -77,12 +77,12 @@ function string_startswith_exact(s, prefix) {
     return false
 }
 
-function format_string(s) {
+function FormatString(s) {
     # Format a string for display (with surrounding quotes)
     return %'"{s}"'
 }
 
-function indent_string(s, indent_str) {
+function IndentString(s, indentStr) {
     # Add indentation to a string
-    return indent_str + s
+    return indentStr + s
 }

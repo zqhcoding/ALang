@@ -14,37 +14,37 @@ class Level1 {
         val4 = 4
       }
 
-      function create_l4() {
+      function CreateL4() {
         return Level4()
       }
     }
 
-    function create_l3() {
+    function CreateL3() {
       return Level3()
     }
   }
 
-  function create_l2() {
+  function CreateL2() {
     return Level2()
   }
 }
 
-function test_deeply_nested() {
+function TestDeeplyNested() {
   <: "Test deeply nested class:\n"
 
   l1 = Level1()
   <: %"  Level1.val1 = {l1.val1}\n"
 
-  l2 = l1.create_l2()
+  l2 = l1.CreateL2()
   <: %"  Level2.val2 = {l2.val2}\n"
 
-  l3 = l2.create_l3()
+  l3 = l2.CreateL3()
   <: %"  Level3.val3 = {l3.val3}\n"
 
-  l4 = l3.create_l4()
+  l4 = l3.CreateL4()
   <: %"  Level4.val4 = {l4.val4}\n"
 
   <: "  PASS: deeply nested class\n"
 }
 
-test_deeply_nested()
+TestDeeplyNested()

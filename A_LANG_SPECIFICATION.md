@@ -2817,20 +2817,20 @@ s = "  hello  "
 s = "hello world"
 <: s.find("world")   # 6
 <: s.find("xyz")     # -1
-<: s.rfind("hello")  # 0
+<: s.rFind("hello")  # 0
 <: s.contains("world")  # true
 ```
 
 - `find(sub)` — 从左查找子串位置，未找到返回 -1
-- `rfind(sub)` — 从右查找子串位置，未找到返回 -1
+- `rFind(sub)` — 从右查找子串位置，未找到返回 -1
 - `contains(sub)` — 是否包含子串，返回 bool
 
 #### 9.6.5 前缀/后缀判断
 
 ```al
 s = "hello world"
-<: s.startswith("hello")  # true
-<: s.endswith("world")    # true
+<: s.startsWith("hello")  # true
+<: s.endsWith("world")    # true
 ```
 
 #### 9.6.6 替换
@@ -2877,11 +2877,11 @@ result = "a,b,c".split(",")
 
 ```al
 <: "hello.py".strip("hello.")  # "py"
-<: "hello.py".rstrip(".py")    # "hello"
+<: "hello.py".rStrip(".py")    # "hello"
 ```
 
 - `strip(prefix)` — 若匹配前缀则删除，否则不变
-- `rstrip(suffix)` — 若匹配后缀则删除，否则不变
+- `rStrip(suffix)` — 若匹配后缀则删除，否则不变
 
 #### 9.6.12 字符串下标访问
 
@@ -3215,13 +3215,13 @@ d = {"a": 1, "b": 2, "c": 3}
 <: d.join(",")  # "a,b,c" (order depends on hash)
 ```
 
-#### 10.5.18 to_string
+#### 10.5.18 toString
 
-`d.to_string()` 返回字典的字符串表示：
+`d.toString()` 返回字典的字符串表示：
 
 ```al
 d = {"a": 1}
-<: d.to_string()  # "{a: 1}"
+<: d.toString()  # "{a: 1}"
 ```
 
 ---
@@ -3373,13 +3373,13 @@ s3 = s1.difference(s2)
 <: s3.len   # 1 (elements: 1)
 ```
 
-#### 11.3.11 to_list
+#### 11.3.11 toList
 
 返回包含所有元素的列表：
 
 ```al
 s = {1, 2, 3}
-l = s.to_list()
+l = s.toList()
 <: l.len    # 3
 ```
 
@@ -3419,13 +3419,13 @@ s = {1, 2, 3}
 <: s.join(",")  # "1,2,3" (order depends on hash)
 ```
 
-#### 11.3.15 to_string
+#### 11.3.15 toString
 
-`s.to_string()` 返回集合的字符串表示：
+`s.toString()` 返回集合的字符串表示：
 
 ```al
 s = {1, 2, 3}
-<: s.to_string()  # "{1, 2, 3}" (order depends on hash)
+<: s.toString()  # "{1, 2, 3}" (order depends on hash)
 ```
 
 ---
@@ -3738,50 +3738,50 @@ import net
 | 函数 | 签名 | 说明 |
 |------|------|------|
 | `net.sleep(ms)` | `(int) -> void` | 让出协程指定毫秒数后恢复 |
-| `net.dns_resolve(host)` | `(str) -> str` | 异步 DNS 解析 |
+| `net.dnsResolve(host)` | `(str) -> str` | 异步 DNS 解析 |
 
 **TCP API：**
 
 | 函数 | 签名 | 说明 |
 |------|------|------|
-| `net.tcp_listen(host, port)` | `(str, int) -> str` | 启动 TCP 服务，返回句柄 |
-| `net.tcp_connect(host, port)` | `(str, int) -> obj` | 连接 TCP 服务，返回连接对象 |
-| `net.tcp_send(conn, data)` | `(obj, str) -> int` | 发送数据，返回字节数 |
-| `net.tcp_recv(conn)` | `(obj) -> str` | 接收数据（协程等待直到数据到达） |
-| `net.tcp_close(conn)` | `(obj) -> void` | 关闭连接 |
+| `net.tcpListen(host, port)` | `(str, int) -> str` | 启动 TCP 服务，返回句柄 |
+| `net.tcpConnect(host, port)` | `(str, int) -> obj` | 连接 TCP 服务，返回连接对象 |
+| `net.tcpSend(conn, data)` | `(obj, str) -> int` | 发送数据，返回字节数 |
+| `net.tcpRecv(conn)` | `(obj) -> str` | 接收数据（协程等待直到数据到达） |
+| `net.tcpClose(conn)` | `(obj) -> void` | 关闭连接 |
 
 **UDP API：**
 
 | 函数 | 签名 | 说明 |
 |------|------|------|
-| `net.udp_bind(host, port)` | `(str, int) -> str` | 绑定 UDP 端口，返回句柄 |
-| `net.udp_sendto(handle, data, host, port)` | `(str, str, str, int) -> int` | 发送数据报 |
-| `net.udp_recvfrom(handle)` | `(str) -> str` | 接收数据报（协程等待） |
-| `net.udp_close(handle)` | `(str) -> void` | 关闭 UDP 套接字 |
+| `net.udpBind(host, port)` | `(str, int) -> str` | 绑定 UDP 端口，返回句柄 |
+| `net.udpSendto(handle, data, host, port)` | `(str, str, str, int) -> int` | 发送数据报 |
+| `net.udpRecvfrom(handle)` | `(str) -> str` | 接收数据报（协程等待） |
+| `net.udpClose(handle)` | `(str) -> void` | 关闭 UDP 套接字 |
 
 **HTTP 客户端：**
 
 | 函数 | 签名 | 说明 |
 |------|------|------|
-| `net.http_get(url)` | `(str) -> str` | HTTP GET 请求，返回响应体 |
-| `net.http_post(url, body, contentType)` | `(str, str, str) -> str` | HTTP POST 请求，返回响应体 |
+| `net.httpGet(url)` | `(str) -> str` | HTTP GET 请求，返回响应体 |
+| `net.httpPost(url, body, contentType)` | `(str, str, str) -> str` | HTTP POST 请求，返回响应体 |
 
 **HTTP 服务器：**
 
 | 函数 | 签名 | 说明 |
 |------|------|------|
-| `net.http_serve(host, port[, routes])` | `(str, int[, dict]) -> str` | 启动 HTTP 服务，可选路由 |
-| `net.http_close(server)` | `(str) -> void` | 关闭 HTTP 服务 |
+| `net.httpServe(host, port[, routes])` | `(str, int[, dict]) -> str` | 启动 HTTP 服务，可选路由 |
+| `net.httpClose(server)` | `(str) -> void` | 关闭 HTTP 服务 |
 
 **与协程集成：**
 
-所有网络 I/O 操作（`tcp_connect`、`tcp_recv`、`udp_recvfrom` 等）会自动让出当前协程，在 I/O 完成后恢复执行。必须在 `co` 协程中使用：
+所有网络 I/O 操作（`tcpConnect`、`tcpRecv`、`udpRecvfrom` 等）会自动让出当前协程，在 I/O 完成后恢复执行。必须在 `co` 协程中使用：
 
 ```al
 import net
 
 function fetch_data(url) {
-  response = net.http_get(url)
+  response = net.httpGet(url)
   return response
 }
 
@@ -3795,15 +3795,15 @@ result = c.result  # 等待协程完成
 import net
 
 function echo_server(port) {
-  handle = net.tcp_listen("127.0.0.1", port)
+  handle = net.tcpListen("127.0.0.1", port)
   # 实际场景中需在循环中接收连接
 }
 
 function echo_client(port) {
-  conn = net.tcp_connect("127.0.0.1", port)
-  net.tcp_send(conn, "hello")
-  response = net.tcp_recv(conn)
-  net.tcp_close(conn)
+  conn = net.tcpConnect("127.0.0.1", port)
+  net.tcpSend(conn, "hello")
+  response = net.tcpRecv(conn)
+  net.tcpClose(conn)
   return response
 }
 
@@ -3884,17 +3884,17 @@ import fs
 | 函数 | 签名 | 说明 |
 |------|------|------|
 | `fs.open(path, mode)` | `(str, str) -> FileObj` | 打开文件，返回文件对象（mode: "r"/"w"/"a" 等） |
-| `fs.read_file(path)` | `(str) -> str` | 读取整个文件内容 |
-| `fs.write_file(path, content)` | `(str, str) -> int` | 写入文件，返回字节数 |
+| `fs.readFile(path)` | `(str) -> str` | 读取整个文件内容 |
+| `fs.writeFile(path, content)` | `(str, str) -> int` | 写入文件，返回字节数 |
 | `fs.exists(path)` | `(str) -> bool` | 判断路径是否存在 |
 | `fs.remove(path)` | `(str) -> bool` | 删除文件 |
 | `fs.rename(old, new)` | `(str, str) -> bool` | 重命名文件 |
 | `fs.copy(src, dst)` | `(str, str) -> bool` | 复制文件 |
 | `fs.mkdir(path)` | `(str) -> bool` | 创建目录 |
-| `fs.rmdir(path)` | `(str) -> bool` | 删除空目录 |
-| `fs.listdir(path)` | `(str) -> list` | 列出目录内容 |
-| `fs.isdir(path)` | `(str) -> bool` | 判断是否为目录 |
-| `fs.isfile(path)` | `(str) -> bool` | 判断是否为文件 |
+| `fs.rmDir(path)` | `(str) -> bool` | 删除空目录 |
+| `fs.listDir(path)` | `(str) -> list` | 列出目录内容 |
+| `fs.isDir(path)` | `(str) -> bool` | 判断是否为目录 |
+| `fs.isFile(path)` | `(str) -> bool` | 判断是否为文件 |
 | `fs.size(path)` | `(str) -> int` | 返回文件大小（字节） |
 | `fs.cwd()` | `() -> str` | 返回当前工作目录 |
 
@@ -3909,21 +3909,21 @@ import fs
 | `f.close()` | `() -> void` | 关闭文件 |
 | `f.seek(offset, whence)` | `(int, int) -> void` | 设置文件位置（whence: 0=开头, 1=当前, 2=末尾） |
 | `f.tell()` | `() -> int` | 返回当前文件位置 |
-| `f.readline()` | `() -> str` | 读取一行 |
-| `f.readlines()` | `() -> list` | 读取所有行到列表 |
+| `f.readLine()` | `() -> str` | 读取一行 |
+| `f.readLines()` | `() -> list` | 读取所有行到列表 |
 
 **示例：**
 ```al
 import fs
 
 # 读写文件
-fs.write_file("/tmp/test.txt", "hello world")
-content = fs.read_file("/tmp/test.txt")
+fs.writeFile("/tmp/test.txt", "hello world")
+content = fs.readFile("/tmp/test.txt")
 <: content                 # "hello world"
 
 # 文件对象操作
 f = fs.open("/tmp/test.txt", "r")
-line = f.readline()
+line = f.readLine()
 f.close()
 
 # 路径操作
@@ -3945,14 +3945,14 @@ import time
 | 函数 | 签名 | 说明 |
 |------|------|------|
 | `time.time()` | `() -> float` | 返回当前时间戳（秒，Unix epoch） |
-| `time.time_ns()` | `() -> int` | 返回当前时间戳（纳秒） |
+| `time.timeNs()` | `() -> int` | 返回当前时间戳（纳秒） |
 | `time.sleep(seconds)` | `(int|float) -> void` | 休眠指定秒数 |
 | `time.strftime(format, timestamp)` | `(str, float) -> str` | 格式化时间戳为字符串 |
-| `time.localtime(timestamp)` | `(float) -> dict` | 转换为本地时间字典 |
-| `time.gmtime(timestamp)` | `(float) -> dict` | 转换为 UTC 时间字典 |
+| `time.localTime(timestamp)` | `(float) -> dict` | 转换为本地时间字典 |
+| `time.gmTime(timestamp)` | `(float) -> dict` | 转换为 UTC 时间字典 |
 | `time.clock()` | `() -> float` | 返回进程 CPU 时间（秒） |
 
-`localtime`/`gmtime` 返回的字典包含以下字段：
+`localTime`/`gmTime` 返回的字典包含以下字段：
 
 | 字段 | 类型 | 说明 |
 |------|------|------|
@@ -3973,7 +3973,7 @@ import time
 ts = time.time()
 <: ts                          # 1700000000.0（示例）
 
-d = time.localtime(ts)
+d = time.localTime(ts)
 <: d.year                      # 2023
 <: d.month                     # 11
 
@@ -3996,12 +3996,12 @@ import os
 
 | 函数 | 签名 | 说明 |
 |------|------|------|
-| `os.getenv(name)` | `(str) -> str` | 获取环境变量 |
-| `os.setenv(name, value)` | `(str, str) -> bool` | 设置环境变量 |
-| `os.unsetenv(name)` | `(str) -> bool` | 删除环境变量 |
+| `os.getEnv(name)` | `(str) -> str` | 获取环境变量 |
+| `os.setEnv(name, value)` | `(str, str) -> bool` | 设置环境变量 |
+| `os.unsetEnv(name)` | `(str) -> bool` | 删除环境变量 |
 | `os.system(cmd)` | `(str) -> int` | 执行系统命令，返回退出码 |
 | `os.popen(cmd, mode)` | `(str, str) -> str` | 执行命令并返回输出字符串 |
-| `os.getcwd()` | `() -> str` | 获取当前工作目录 |
+| `os.getCwd()` | `() -> str` | 获取当前工作目录 |
 | `os.chdir(path)` | `(str) -> bool` | 切换工作目录 |
 | `os.uname()` | `() -> dict` | 返回系统信息字典 |
 | `os.pid()` | `() -> int` | 返回当前进程 ID |
@@ -4022,8 +4022,8 @@ import os
 import os
 
 <: os.pid()                    # 当前进程 ID
-os.setenv("MY_VAR", "hello")
-<: os.getenv("MY_VAR")         # "hello"
+os.setEnv("MY_VAR", "hello")
+<: os.getEnv("MY_VAR")         # "hello"
 
 output = os.popen("echo hi", "r")
 <: output                      # "hi\n"
@@ -4156,7 +4156,7 @@ result = c.result
 - 每个协程每次执行最多 100 条指令（时间片）
 - 时间片用完后自动让出，将执行权交还给调度器
 - 调度器按就绪队列顺序轮转执行各协程
-- I/O 操作（如 `net.sleep`、`net.tcp_recv`）会主动让出协程，等待 I/O 完成后恢复
+- I/O 操作（如 `net.sleep`、`net.tcpRecv`）会主动让出协程，等待 I/O 完成后恢复
 
 ```al
 # 验证抢占式时间片调度
@@ -4246,14 +4246,14 @@ try {
 
 ### 13.7 与 net 模块集成
 
-`net` 模块的 I/O 操作（`net.sleep`、`net.tcp_recv`、`net.udp_recvfrom` 等）会自动让出协程，实现异步非阻塞 I/O：
+`net` 模块的 I/O 操作（`net.sleep`、`net.tcpRecv`、`net.udpRecvfrom` 等）会自动让出协程，实现异步非阻塞 I/O：
 
 ```al
 import net
 
 function fetch_with_delay(url) {
   net.sleep(100)  # 让出 100ms
-  return net.http_get(url)
+  return net.httpGet(url)
 }
 
 c = co fetch_with_delay("http://example.com")
@@ -4271,7 +4271,7 @@ result = c.result
 | `CORO_READY` | 就绪，等待调度 |
 | `CORO_RUNNING` | 正在执行 |
 | `CORO_SUSPENDED` | 时间片用完，等待下次调度 |
-| `CORO_WAITING` | I/O 等待中（如 `tcp_recv`） |
+| `CORO_WAITING` | I/O 等待中（如 `tcpRecv`） |
 | `CORO_DONE` | 执行完成 |
 
 ---
@@ -4857,7 +4857,7 @@ A-Lang 提供以下内置函数，无需导入即可直接使用：
 | `print(x)` | `(any) -> void` | 输出到标准输出（等同于 `<:`） |
 | `assert(x)` | `(bool) -> void` | 运行时断言，false 时抛出 RuntimeError |
 | `eval(code)` | `(str) -> any` | 动态编译并执行代码字符串 |
-| `readline()` | `() -> str` | 从标准输入读取一行 |
+| `readLine()` | `() -> str` | 从标准输入读取一行 |
 | `type(x)` | `(any) -> TypeDesc` | 获取类型描述符，`.name` 返回类型名字符串 |
 
 **集合构造函数：**

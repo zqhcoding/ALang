@@ -1,30 +1,30 @@
 #!al
 # Test various literal types
 
-function test_integer_literals() {
+function TestIntegerLiterals() {
   <: "Test integer literals:\n"
 
   # Positive integers
-  pos_int = 42
-  <: %"  pos_int = {pos_int}\n"
+  posInt = 42
+  <: %"  pos_int = {posInt}\n"
 
   zero = 0
   <: %"  zero = {zero}\n"
 
-  large_int = 999999
-  <: %"  large_int = {large_int}\n"
+  largeInt = 999999
+  <: %"  large_int = {largeInt}\n"
 
   # Negative integer (expression)
-  neg_int = -17
-  <: %"  neg_int = {neg_int}\n"
+  negInt = -17
+  <: %"  neg_int = {negInt}\n"
 
-  assert(pos_int == 42)
-  if pos_int == 42 {
+  assert(posInt == 42)
+  if posInt == 42 {
     <: "  PASS: integer literals work\n"
   }
 }
 
-function test_float_literals() {
+function TestFloatLiterals() {
   <: "\nTest float literals:\n"
 
   # Basic floats
@@ -35,12 +35,12 @@ function test_float_literals() {
   <: %"  float2 = {float2}\n"
 
   # Large floats
-  large_float = 12345.6789
-  <: %"  large_float = {large_float}\n"
+  largeFloat = 12345.6789
+  <: %"  large_float = {largeFloat}\n"
 
   # Negative float (expression)
-  neg_float = -2.718
-  <: %"  neg_float = {neg_float}\n"
+  negFloat = -2.718
+  <: %"  neg_float = {negFloat}\n"
 
   assert(float1 > 3.0)
   if float1 > 3.0 {
@@ -48,7 +48,7 @@ function test_float_literals() {
   }
 }
 
-function test_string_literals() {
+function TestStringLiterals() {
   <: "\nTest string literals:\n"
 
   # Basic strings
@@ -67,8 +67,8 @@ function test_string_literals() {
   <: %"  spaced = {spaced}\n"
 
   # Multi-word string
-  multi_word = "the quick brown fox"
-  <: %"  multi_word = {multi_word}\n"
+  multiWord = "the quick brown fox"
+  <: %"  multi_word = {multiWord}\n"
 
   assert(str1 == "hello")
   if str1 == "hello" {
@@ -76,7 +76,7 @@ function test_string_literals() {
   }
 }
 
-function test_bool_literals() {
+function TestBoolLiterals() {
   <: "\nTest boolean literals:\n"
 
   # True literal
@@ -88,11 +88,11 @@ function test_bool_literals() {
   <: %"  false = {f}\n"
 
   # Boolean in expression
-  bool_and = true && true
-  <: %"  true && true = {bool_and}\n"
+  boolAnd = true && true
+  <: %"  true && true = {boolAnd}\n"
 
-  bool_or = false || true
-  <: %"  false || true = {bool_or}\n"
+  boolOr = false || true
+  <: %"  false || true = {boolOr}\n"
 
   assert(t)
   if t {
@@ -100,16 +100,16 @@ function test_bool_literals() {
   }
 }
 
-function test_special_literals() {
+function TestSpecialLiterals() {
   <: "\nTest special string literals:\n"
 
   # String with numbers
-  num_str = "12345"
-  <: %"  num_str = {num_str}\n"
+  numStr = "12345"
+  <: %"  num_str = {numStr}\n"
 
   # String with punctuation
-  punct_str = "hello, world!"
-  <: %"  punct_str = {punct_str}\n"
+  punctStr = "hello, world!"
+  <: %"  punct_str = {punctStr}\n"
 
   # String with mixed content
   mixed = "abc123xyz!@#"
@@ -119,9 +119,9 @@ function test_special_literals() {
 }
 
 <: "=== Literal Tests ===\n"
-test_integer_literals()
-test_float_literals()
-test_string_literals()
-test_bool_literals()
-test_special_literals()
+TestIntegerLiterals()
+TestFloatLiterals()
+TestStringLiterals()
+TestBoolLiterals()
+TestSpecialLiterals()
 <: "\n=== All Tests Completed ===\n"
