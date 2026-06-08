@@ -2,11 +2,12 @@
 # Mirrors repl.py from Simple-ReAct-Agent.
 
 import react
+import style
 
 BANNER = %"Local ReAct agent (Qwen3 8B via Ollama).\nType a question. Multi-turn: each follow-up sees the full prior conversation.\nCommands: 'quit' or Ctrl-D to exit, '/clear' to clear history, '/history' to dump messages."
 
 function main() {
-    <: BANNER
+    style.ColorPrintBold(style.ANSI_CYAN, BANNER)
     <: "\n"
     messages = []
     messages.append({"role": "system", "content": react.SYSTEM_PROMPT})
@@ -14,7 +15,7 @@ function main() {
 
     while true {
         try {
-            <: "user> "
+            style.ColorPrintBold(style.ANSI_CYAN, "user> ")
             user = readLine()
         } catch e {
             <: "\n"
@@ -42,7 +43,7 @@ function main() {
         if user == "/clear" {
             messages = []
             messages.append({"role": "system", "content": react.SYSTEM_PROMPT})
-            <: "(history cleared)\n"
+            style.ColorPrint(style.ANSI_YELLOW, "(history cleared)\n")
             continue
         }
 
@@ -54,7 +55,8 @@ function main() {
                 if contentStr.len > 1000 {
                     contentStr = contentStr.slice(0, 1000) + "..."
                 }
-                <: %"[{i}] {roleStr}: {contentStr}\n"
+                style.ColorPrintBold(style.ANSI_CYAN, %"[{i}] {roleStr}: ")
+                <: contentStr + "\n"
                 i += 1
             }
             continue
@@ -62,7 +64,7 @@ function main() {
 
         messages.append({"role": "user", "content": user})
         answer = react.AgentTurn(messages, 8)
-        <: %"\nassistant> {answer}\n"
+        style.ColorPrintBold(style.ANSI_GREEN, %"\nassistant> {answer}\n")
     }
 }
 

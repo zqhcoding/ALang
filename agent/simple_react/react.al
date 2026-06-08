@@ -3,6 +3,7 @@
 
 import llm
 import tools
+import style
 
 _TOOL_DOCS = tools.Docs()
 SYSTEM_PROMPT = %"You are a ReAct agent. Answer questions by interleaving short Thoughts and Actions.\n\nAvailable actions:\n{_TOOL_DOCS}\n\nOUTPUT FORMAT (every assistant message must follow this exactly):\nThought: <one short sentence of reasoning>\nAction: <actionName>[<input>]\n\nAfter writing one Action, STOP. The environment will reply with an Observation as a user message. Then continue with another Thought / Action. When you have the final answer, use finish[...].\n\nIf a tool can answer part of a question, use it first instead of answering from memory.\n\nIf an Observation starts with 'Error from', treat it as feedback: analyze what went wrong and try a different Action. Do not finish[Error] on the first failure."
@@ -47,17 +48,17 @@ function AgentTurn(messages, maxSteps) {
         actionName = parsed[1]
         arg = parsed[2]
 
-        <: %"[step {step}] thought: {thought}\n"
+        style.ColorPrint(style.ANSI_YELLOW, %"# {step}: thought: {thought}\n")
 
         if actionName == void {
-            <: %"[step {step}] (no action - using reply as final)\n"
+            style.ColorPrint(style.ANSI_DIM + style.ANSI_YELLOW, %"# {step}: (no action - using reply as final)\n")
             if thought.len > 0 {
                 return thought
             }
             return reply.trim()
         }
 
-        <: %"[step {step}] action:  {actionName}[{arg}]\n"
+        style.ColorPrintBold(style.ANSI_BLUE, %"# {step}: action:  {actionName}[{arg}]\n")
 
         if actionName == "finish" {
             return arg
@@ -73,7 +74,7 @@ function AgentTurn(messages, maxSteps) {
         if observation.len > 120 {
             preview = observation.slice(0, 120) + "..."
         }
-        <: %"[step {step}] observ:  {preview}\n"
+        style.ColorPrint(style.ANSI_GREEN, %"# {step}: observation: {preview}\n")
 
         messages.append({"role": "user", "content": "Observation: " + observation})
         step = step + 1
