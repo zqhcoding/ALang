@@ -13,43 +13,81 @@ function Calculate(expression) {
     }
 }
 
+function StripHtmlTags(s) {
+    result = s.replace("<span class=\"searchmatch\">", "")
+    result = result.replace("</span>", "")
+    result = result.replace("<span >", "")
+    return result
+}
+
 function WebSearch(query) {
     # TODO: replace with net.httpGet when net module supports SSL (see CLAUDE.md)
-    queryEncoded = query.replace("'", "%27")
-    queryEncoded = queryEncoded.replace(" ", "%20")
-    url = %"https://en.wikipedia.org/w/api.php?action=opensearch&search={queryEncoded}&limit=3&format=json"
-    cmd = %"curl -s --connect-timeout 5 '{url}'"
-    responseJson = os.popen(cmd, "r")
-    if responseJson.len == 0 {
-        return "Error: WebSearch request failed"
+    seenTitles = []
+    results = []
+    domains = ["zh", "en"]
+    querySafe = query.replace("'", "'\\''")
+
+    for domainIdx : [0, 1] {
+        subdomain = domains[domainIdx]
+        url = %"https://{subdomain}.wikipedia.org/w/api.php"
+        cmd = %"curl -s --connect-timeout 5 -G '{url}' --data-urlencode 'action=query' --data-urlencode 'list=search' --data-urlencode 'srsearch={querySafe}' --data-urlencode 'format=json' --data-urlencode 'srlimit=5'"
+        responseJson = os.popen(cmd, "r")
+        if responseJson.len == 0 {
+            continue
+        }
+        data = json.parse(responseJson)
+        if data == void {
+            continue
+        }
+        if not data.contains("query") {
+            continue
+        }
+        queryData = data["query"]
+        if not queryData.contains("search") {
+            continue
+        }
+        searchItems = queryData["search"]
+        for item : searchItems {
+            if results.len >= 3 {
+                break
+            }
+            title = item["title"]
+            isNew = true
+            for seen : seenTitles {
+                if title == seen {
+                    isNew = false
+                    break
+                }
+            }
+            if not isNew {
+                continue
+            }
+            seenTitles.append(title)
+            snippet = StripHtmlTags(item["snippet"])
+            pageUrl = %"https://{subdomain}.wikipedia.org/wiki/{title.replace(' ', '_')}"
+            entry = title
+            if snippet.len > 0 {
+                entry = entry + "\n   " + snippet
+            }
+            entry = entry + "\n   " + pageUrl
+            results.append(entry)
+        }
     }
-    data = json.parse(responseJson)
-    if data == void || data.len < 2 {
+
+    if results.len == 0 {
         return "Error: no results found"
     }
-    titles = data[1]
-    snippets = data[2]
-    urls = data[3]
-    result = ""
+
+    output = ""
     idx = 1
-    for title : titles {
-        result = result + idx + ". " + title + "\n"
-        if idx <= snippets.len {
-            snippet = snippets[idx - 1]
-            if snippet.len > 0 {
-                result = result + "   " + snippet + "\n"
-            }
+    for r : results {
+        if output.len > 0 {
+            output = output + "\n"
         }
-        if idx <= urls.len {
-            result = result + "   " + urls[idx - 1] + "\n"
-        }
+        output = output + idx + ". " + r
         idx = idx + 1
     }
-    result = result.trim()
-    if result.len == 0 {
-        return "Error: no results found"
-    }
-    return result
+    return output
 }
 
 TOOLS = {
