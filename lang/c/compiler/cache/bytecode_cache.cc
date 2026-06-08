@@ -679,16 +679,26 @@ std::array<uint8_t, kHashSize> BytecodeCache::ComputeHash(const std::string &fil
   std::vector<uint8_t> content((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
   in.close();
 
-  // Simple XOR-based hash for content validation
-  // Not cryptographically secure, but good enough for cache invalidation
+  // FNV-1a hash for content validation (much better collision resistance than XOR-fold)
+  // Two independent 64-bit FNV-1a hashes fill the 16-byte hash array for stronger validation
+  constexpr uint64_t kFNVOffset64 = 0xcbf29ce484222325ULL;
+  constexpr uint64_t kFNVPrime64 = 0x100000001b3ULL;
+  // Second hash uses different initial value (prime offset) for independence
+  constexpr uint64_t kFNVOffset64_2 = 0x9af8d96f22b2c525ULL;
+
+  uint64_t h1 = kFNVOffset64;
+  uint64_t h2 = kFNVOffset64_2;
   for (size_t i = 0; i < content.size(); ++i) {
-    hash[i % kHashSize] ^= content[i];
+    h1 ^= content[i];
+    h1 *= kFNVPrime64;
+    h2 ^= content[i];
+    h2 *= kFNVPrime64;
   }
 
-  // Add size-based mixing
-  uint64_t size = content.size();
-  for (size_t i = 0; i < kHashSize; ++i) {
-    hash[i] ^= static_cast<uint8_t>(size >> (i * 8));
+  // Store two 64-bit hashes in the 16-byte array
+  for (int i = 0; i < 8; ++i) {
+    hash[i] = static_cast<uint8_t>((h1 >> (i * 8)) & 0xFF);
+    hash[i + 8] = static_cast<uint8_t>((h2 >> (i * 8)) & 0xFF);
   }
 
   return hash;

@@ -89,7 +89,7 @@ constexpr size_t kHashSize = 16;
  * Notes:
  * - string_ref: uint32 index into String Pool (avoids duplicate storage)
  * - All integers stored in little-endian format
- * - Content hash: XOR-based hash for quick validation (not crypto)
+ * - Content hash: FNV-1a dual 64-bit hash for content validation
  * - Timestamp: source file modification time (cache invalidation)
  */
 
