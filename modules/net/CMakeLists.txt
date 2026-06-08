@@ -35,6 +35,7 @@ set(LIBHV_SRC_PATH "${CMAKE_CURRENT_SOURCE_DIR}/libhv-src")
 if(EXISTS ${LIBHV_SRC_PATH})
     message("-- libhv already exists at ${LIBHV_SRC_PATH}")
     set(BUILD_SHARED_LIBS ON)
+    set(WITH_OPENSSL ON)
     add_subdirectory(${LIBHV_SRC_PATH})
     set(LIBHV_BINARY_DIR "${CMAKE_CURRENT_BINARY_DIR}/libhv-src")
 else()
@@ -48,6 +49,7 @@ else()
         GIT_TAG v1.3.4
         GIT_SHALLOW TRUE
     )
+    set(WITH_OPENSSL ON)
     FetchContent_MakeAvailable(libhv)
     message("-- libhv source: ${libhv_SOURCE_DIR}")
     message("-- libhv build:  ${libhv_BINARY_DIR}")
@@ -75,11 +77,14 @@ add_library(net SHARED ${NET_SRC_FILES})
 
 # Threading (for std::thread in async DNS)
 find_package(Threads REQUIRED)
+find_package(OpenSSL REQUIRED)
 
-# Link dependencies: libhv target + pthread
+# Link dependencies: libhv target + pthread + OpenSSL
 target_link_libraries(net PRIVATE
   hv
   Threads::Threads
+  OpenSSL::SSL
+  OpenSSL::Crypto
 )
 
 # RPATH so libnet.so finds libhv.so at runtime
