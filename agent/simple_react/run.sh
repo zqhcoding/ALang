@@ -25,6 +25,22 @@ if ! curl -sf http://localhost:11434/api/tags > /dev/null 2>&1; then
     exit 1
 fi
 
+# Proxy auto-detection for WebSearch (Wikipedia requires HTTPS)
+if [ -z "${https_proxy}" ] && [ -z "${HTTPS_PROXY}" ]; then
+    for port in 12334 7890 1080 8080 3128; do
+        candidate="http://127.0.0.1:${port}"
+        if curl -sf --connect-timeout 1 --proxy "$candidate" \
+             "http://example.com" > /dev/null 2>&1; then
+            export https_proxy="$candidate"
+            echo "[run.sh] Using proxy: ${https_proxy}"
+            break
+        fi
+    done
+    if [ -z "${https_proxy}" ]; then
+        echo "[run.sh] Note: https_proxy not set. WebSearch may fail if HTTPS is blocked."
+    fi
+fi
+
 # Clear bytecode cache (workaround for known .alc reload bug)
 rm -rf "$PROJECT_DIR/.alc"
 
