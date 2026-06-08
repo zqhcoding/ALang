@@ -664,6 +664,36 @@ static bool CompareSlots(const Slot &lhs, const Slot &rhs, ssize_t compareOp) {
   }
 }
 
+// UTF-8 character length from start byte
+static size_t CharLen(const std::string &str, size_t pos) {
+  if (pos >= str.size()) return 0;
+  unsigned char c = static_cast<unsigned char>(str[pos]);
+  if (c < 0x80) return 1;
+  if (c >= 0xC0 && c <= 0xDF) return 2;
+  if (c >= 0xE0 && c <= 0xEF) return 3;
+  if (c >= 0xF0 && c <= 0xF7) return 4;
+  return 1;
+}
+
+// Adjust exclusive slice end backward to nearest UTF-8 character boundary.
+// The byte at str[end] is the first byte NOT included in the slice.
+static ssize_t AdjustToCharBoundary(const std::string &str, ssize_t end) {
+  if (end <= 0 || end >= static_cast<ssize_t>(str.size())) {
+    return end;
+  }
+  unsigned char c = static_cast<unsigned char>(str[end]);
+  if (!(c >= 0x80 && c <= 0xBF)) {
+    return end;
+  }
+  // Backtrack past continuation bytes to the start byte
+  while (end > 0) {
+    --end;
+    c = static_cast<unsigned char>(str[end]);
+    if (!(c >= 0x80 && c <= 0xBF)) break;
+  }
+  return end;
+}
+
 // Handle string method dispatch
 Slot VM::HandleStringMethod(GcString *gs, const std::string &method, const std::vector<Slot> &args) {
   const char *str = gs ? gs->data.c_str() : nullptr;
@@ -674,14 +704,24 @@ Slot VM::HandleStringMethod(GcString *gs, const std::string &method, const std::
     std::string upperStr;
     upperStr.reserve(strVal.size());
     for (char c : strVal) {
-      upperStr += static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+      unsigned char uc = static_cast<unsigned char>(c);
+      if (uc < 128) {
+        upperStr += static_cast<char>(std::toupper(uc));
+      } else {
+        upperStr += c;
+      }
     }
     result = Slot::WrapString(stringPool_.StoreUnique(std::move(upperStr)));
   } else if (method == "lower") {
     std::string lowerStr;
     lowerStr.reserve(strVal.size());
     for (char c : strVal) {
-      lowerStr += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+      unsigned char uc = static_cast<unsigned char>(c);
+      if (uc < 128) {
+        lowerStr += static_cast<char>(std::tolower(uc));
+      } else {
+        lowerStr += c;
+      }
     }
     result = Slot::WrapString(stringPool_.StoreUnique(std::move(lowerStr)));
   } else if (method == "trim") {
@@ -776,10 +816,15 @@ Slot VM::HandleStringMethod(GcString *gs, const std::string &method, const std::
     splitObj->arrayData = splitData;
 
     if (delim.empty()) {
-      // Split by each character
-      for (char c : strVal) {
-        Slot elem = Slot::WrapString(stringPool_.Intern(std::string(1, c)));
+      // Split into UTF-8 characters (not bytes)
+      for (size_t i = 0; i < strVal.size();) {
+        size_t clen = CharLen(strVal, i);
+        if (i + clen > strVal.size()) {
+          clen = strVal.size() - i;
+        }
+        Slot elem = Slot::WrapString(stringPool_.StoreUnique(strVal.substr(i, clen)));
         splitData->elements.emplace_back(std::move(elem));
+        i += clen;
       }
     } else {
       size_t pos = 0;
@@ -819,7 +864,19 @@ Slot VM::HandleStringMethod(GcString *gs, const std::string &method, const std::
       result = Slot::WrapString(stringPool_.StoreUnique(std::move(repeated)));
     }
   } else if (method == "reverse") {
-    std::string reversed(strVal.rbegin(), strVal.rend());
+    std::string reversed;
+    size_t pos = strVal.size();
+    while (pos > 0) {
+      size_t charEnd = pos;
+      --pos;
+      // Backtrack to start byte of current character
+      while (pos > 0) {
+        unsigned char c = static_cast<unsigned char>(strVal[pos]);
+        if (!(c >= 0x80 && c <= 0xBF)) break;
+        --pos;
+      }
+      reversed += strVal.substr(pos, charEnd - pos);
+    }
     result = Slot::WrapString(stringPool_.StoreUnique(std::move(reversed)));
   } else if (method == "count") {
     if (args.empty() || args[0].type != SlotString) {
@@ -867,6 +924,32 @@ Slot VM::HandleStringMethod(GcString *gs, const std::string &method, const std::
   } else if (method == "rstrip") {
     throw RuntimeError("error: 'rstrip' is incorrect, use 'rStrip'", GetCurrentLineno(), GetCurrentColStart(),
                        GetCurrentColLen());
+  } else if (method == "char") {
+    // str.char(i) — return complete UTF-8 character at byte position i
+    if (args.size() < 1 || args[0].type != SlotInt) {
+      throw RuntimeError("error: str.char() requires an integer argument", GetCurrentLineno(), GetCurrentColStart(),
+                         GetCurrentColLen());
+    }
+    ssize_t index = args[0].value.int_;
+    ssize_t strLen = static_cast<ssize_t>(strVal.size());
+    if (index < 0) {
+      index += strLen;
+    }
+    if (index < 0 || index >= strLen) {
+      throw RuntimeError("error: str.char() index out of bounds: " + std::to_string(index), GetCurrentLineno(),
+                         GetCurrentColStart(), GetCurrentColLen());
+    }
+    size_t uindex = static_cast<size_t>(index);
+    unsigned char c = static_cast<unsigned char>(strVal[uindex]);
+    if (c >= 0x80 && c <= 0xBF) {
+      throw RuntimeError("error: byte index " + std::to_string(index) + " is not a character boundary",
+                         GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    }
+    size_t clen = CharLen(strVal, uindex);
+    if (uindex + clen > strVal.size()) {
+      clen = strVal.size() - uindex;
+    }
+    result = Slot::WrapString(stringPool_.StoreUnique(strVal.substr(uindex, clen)));
   } else if (method == "slice") {
     // str.slice(start[, end[, step]) — functional alternative to str[start:end:step] syntax
     ssize_t strLen = static_cast<ssize_t>(strVal.size());
@@ -931,9 +1014,12 @@ Slot VM::HandleStringMethod(GcString *gs, const std::string &method, const std::
 
     std::string sliceStr;
     if (step > 0 && start < end) {
-      sliceStr.reserve(static_cast<size_t>((end - start) / step + 1));
-      for (ssize_t i = start; i < end; i += step) {
-        sliceStr += strVal[static_cast<size_t>(i)];
+      end = AdjustToCharBoundary(strVal, end);
+      if (start < end) {
+        sliceStr.reserve(static_cast<size_t>((end - start) / step + 1));
+        for (ssize_t i = start; i < end; i += step) {
+          sliceStr += strVal[static_cast<size_t>(i)];
+        }
       }
     } else if (step < 0 && start > end) {
       sliceStr.reserve(static_cast<size_t>((start - end) / (-step) + 1));
@@ -5457,9 +5543,12 @@ void VM::InstLoadSlice(ssize_t offset) {
     // Build result string by stepping
     std::string sliceStr;
     if (step > 0 && start < end) {
-      sliceStr.reserve(static_cast<size_t>((end - start) / step + 1));
-      for (ssize_t i = start; i < end; i += step) {
-        sliceStr += strVal[static_cast<size_t>(i)];
+      end = AdjustToCharBoundary(strVal, end);
+      if (start < end) {
+        sliceStr.reserve(static_cast<size_t>((end - start) / step + 1));
+        for (ssize_t i = start; i < end; i += step) {
+          sliceStr += strVal[static_cast<size_t>(i)];
+        }
       }
     } else if (step < 0 && start > end) {
       sliceStr.reserve(static_cast<size_t>((start - end) / (-step) + 1));
