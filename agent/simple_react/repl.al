@@ -15,7 +15,7 @@ function main() {
 
     while true {
         try {
-            style.ColorPrintBold(style.ANSI_CYAN, "user> ")
+            style.ColorPrintBold(style.ANSI_GREEN, "user> ")
             user = readLine()
         } catch e {
             <: "\n"
@@ -64,7 +64,7 @@ function main() {
 
         messages.append({"role": "user", "content": user})
         answer = react.AgentTurn(messages, 8)
-        style.ColorPrintBold(style.ANSI_GREEN, %"\nassistant> {answer}\n")
+        style.ColorPrintBold(style.ANSI_BLUE, %"\nassistant> {answer}\n")
     }
 }
 

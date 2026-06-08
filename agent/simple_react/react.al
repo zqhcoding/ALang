@@ -38,6 +38,7 @@ function ParseAction(text) {
 }
 
 function AgentTurn(messages, maxSteps) {
+    style.ColorPrint(style.ANSI_GRAY, "---\n")
     step = 1
     while step <= maxSteps {
         reply = llm.Chat(messages, ["Observation:"], 0.0)
@@ -48,7 +49,7 @@ function AgentTurn(messages, maxSteps) {
         actionName = parsed[1]
         arg = parsed[2]
 
-        style.ColorPrint(style.ANSI_YELLOW, %"# {step}: thought: {thought}\n")
+        style.ColorPrint(style.ANSI_GRAY, %"# {step}: thought: {thought}\n")
 
         if actionName == void {
             style.ColorPrint(style.ANSI_DIM + style.ANSI_YELLOW, %"# {step}: (no action - using reply as final)\n")
@@ -58,7 +59,7 @@ function AgentTurn(messages, maxSteps) {
             return reply.trim()
         }
 
-        style.ColorPrintBold(style.ANSI_BLUE, %"# {step}: action:  {actionName}[{arg}]\n")
+        style.ColorPrintBold(style.ANSI_GRAY, %"# {step}: action:  {actionName}[{arg}]\n")
 
         if actionName == "finish" {
             return arg
@@ -74,11 +75,12 @@ function AgentTurn(messages, maxSteps) {
         if observation.len > 120 {
             preview = observation.slice(0, 120) + "..."
         }
-        style.ColorPrint(style.ANSI_GREEN, %"# {step}: observation: {preview}\n")
+        style.ColorPrint(style.ANSI_GRAY, %"# {step}: observation: {preview}\n")
 
         messages.append({"role": "user", "content": "Observation: " + observation})
         step = step + 1
     }
+    style.ColorPrint(style.ANSI_GRAY, "---\n")
 
     return "(stopped: maxSteps reached without finish)"
 }
