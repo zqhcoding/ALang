@@ -5,7 +5,7 @@
 import net
 
 OLLAMA_URL = "http://localhost:11434/api/chat"
-MODEL = "llama3.2:3b"
+MODEL = "qwen3:8b"
 
 function JsonEscape(s) {
     s = s.replace("\\", "\\\\")
@@ -48,20 +48,20 @@ function ParseContent(response) {
                 esc = response[pos]
                 if esc == "n" {
                     reply = reply + "\n"
-                } elif esc == "t" {
+                } else if esc == "t" {
                     reply = reply + "\t"
-                } elif esc == "r" {
+                } else if esc == "r" {
                     reply = reply + "\r"
-                } elif esc == "\"" {
+                } else if esc == "\"" {
                     reply = reply + "\""
-                } elif esc == "\\" {
+                } else if esc == "\\" {
                     reply = reply + "\\"
                 } else {
                     reply = reply + esc
                 }
                 pos = pos + 1
             }
-        } elif c == "\"" {
+        } else if c == "\"" {
             break
         } else {
             reply = reply + c

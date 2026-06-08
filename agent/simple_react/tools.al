@@ -2,11 +2,12 @@
 # Mirrors tools.py from Simple-ReAct-Agent.
 
 function Calculate(expression) {
-    # TODO: no ast module for safe expression evaluation
-    #       Python uses ast.parse() with whitelisted operators (ast.Add, ast.Sub, ...);
-    #       A-Lang has eval() but it's unsafe (no AST whitelist control).
-    print(%"[TODO] Calculate({expression})\n")
-    return ""
+    try {
+        r = eval(expression)
+        return str(r)
+    } catch e {
+        return "Error: " + e
+    }
 }
 
 function WebSearch(query) {
@@ -37,11 +38,12 @@ function Docs() {
 }
 
 function Dispatch(name, arg) {
-    if name == "calculate" {
+    lcName = name.lower()
+    if lcName == "calculate" {
         return Calculate(arg)
-    } else if name == "websearch" {
+    } else if lcName == "websearch" {
         return WebSearch(arg)
-    } else if name == "finish" {
+    } else if lcName == "finish" {
         return arg
     } else {
         return "Error from " + name + ": unknown action"

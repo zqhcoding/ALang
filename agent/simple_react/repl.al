@@ -3,7 +3,7 @@
 
 import react
 
-BANNER = %"Local ReAct agent (Llama 3.2 3B via Ollama).\nType a question. Multi-turn: each follow-up sees the full prior conversation.\nCommands: 'quit' or Ctrl-D to exit, '/clear' to clear history, '/history' to dump messages."
+BANNER = %"Local ReAct agent (Qwen3 8B via Ollama).\nType a question. Multi-turn: each follow-up sees the full prior conversation.\nCommands: 'quit' or Ctrl-D to exit, '/clear' to clear history, '/history' to dump messages."
 
 function main() {
     <: BANNER
