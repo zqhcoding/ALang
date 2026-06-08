@@ -595,3 +595,13 @@ Key syntax features:
 - `d.reduce(func[, initial])` — Accumulate with func(accumulator, key, value)
 - `d.join(sep)` — Join keys with separator (returns string)
 - `d.to_string()` — Dict as string representation
+
+### TODO: Enable SSL Support for net Module
+
+- Enable SSL/TLS in libhv so that `net.httpGet`/`net.httpPost` can make HTTPS requests
+- Steps:
+  1. Install OpenSSL headers: `apt install libssl-dev`
+  2. Modify `modules/net/CMakeLists.txt` to find and link OpenSSL
+  3. Modify `modules/net/libhv-src/hconfig.h` to `#define WITH_OPENSSL 1`
+  4. Rebuild the net module
+- Once done: update `agent/simple_react/tools.al` WebSearch to use `net.httpGet` instead of `os.popen("curl...")`
