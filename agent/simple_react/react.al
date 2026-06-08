@@ -72,7 +72,7 @@ function AgentTurn(messages, maxSteps) {
 
         preview = observation
         if observation.len > 120 {
-            preview = observation.slice(0, 120) + "..."
+            preview = style.SafeSlice(observation, 120) + "..."
         }
         style.ColorPrint(style.ANSI_GREEN, %"# {step}: observation: {preview}\n")
 

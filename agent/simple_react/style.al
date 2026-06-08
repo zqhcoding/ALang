@@ -16,3 +16,28 @@ function ColorPrint(color, text) {
 function ColorPrintBold(color, text) {
     <: ANSI_BOLD + color + text + ANSI_RESET
 }
+
+function SafeSlice(s, maxLen) {
+    if s.len <= maxLen {
+        return s
+    }
+    end = maxLen
+    while end > 0 {
+        byteVal = ord(s[end - 1])
+        if byteVal < -64 {
+            end = end - 1
+        } else {
+            break
+        }
+    }
+    if end > 0 {
+        byteVal = ord(s[end - 1])
+        if byteVal < 0 {
+            end = end - 1
+        }
+    }
+    if end == 0 {
+        end = maxLen
+    }
+    return s.slice(0, end)
+}
