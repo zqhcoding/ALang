@@ -2332,6 +2332,25 @@ bool Compiler::CompilePass(StmtConstPtr stmt) {
   return true;
 }
 
+void Compiler::StabilizeModuleCodes(std::vector<Code> &moduleCodes) {
+  for (auto &code : moduleCodes) {
+    for (auto &cons : code.constants) {
+      if (cons.type == ConstType_str || cons.type == ConstType_fstr) {
+        if (cons.value.str != nullptr) {
+          cons.value.str = importedStringPool_.emplace(std::string(cons.value.str)).first->c_str();
+        }
+      }
+    }
+    for (auto &cons : code.argDefaults) {
+      if (cons.type == ConstType_str || cons.type == ConstType_fstr) {
+        if (cons.value.str != nullptr) {
+          cons.value.str = importedStringPool_.emplace(std::string(cons.value.str)).first->c_str();
+        }
+      }
+    }
+  }
+}
+
 bool Compiler::CompileImport(StmtConstPtr stmt) {
   CHECK_IF_NULL(stmt);
   LOG_OUT << ToString(stmt);
@@ -2547,7 +2566,6 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
     ModuleInfo info;
     info.isNative = true;
     info.nativePath = moduleFile;
-    info.moduleCodeIndex = -1;  // No bytecode code index
     moduleInfos_[moduleName] = info;
 
     emitNativeImport();
@@ -2607,6 +2625,13 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
     compilingModules_.erase(moduleName);
     compilingModulePath_.pop_back();
 
+    // Store module codes for PreLoadModules (avoids runtime re-compilation)
+    // Stabilize string pointers into importedStringPool_ before storing
+    // (moduleCompiler is a local — its importedStringPool_ dies after this scope)
+    auto &codes = moduleCodesMap_[moduleName];
+    codes = moduleCompiler.codes();
+    StabilizeModuleCodes(codes);
+
     // Save module's own codes to .alc cache (module-local indices, no sub-imports)
     if (bytecodeCache_ != nullptr && !moduleCompiler.codes().empty()) {
       std::string cachePath = bytecodeCache_->GetCachePath(moduleName, moduleFile);
@@ -2622,6 +2647,10 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
   }
 
   // Cache path: module codes loaded from .alc cache, not merged into main codes
+  // Store module codes for PreLoadModules (avoids runtime re-compilation)
+  moduleCodesMap_[moduleName] = cachedCodes;
+    // Stabilize string pointers (BytecodeCache's stablePool_ is local to cache-load scope)
+    StabilizeModuleCodes(moduleCodesMap_[moduleName]);
   // Emit Inst_LoadModule — VM will dynamically load this module at runtime
   emitImport();
   LOG_OUT << "Module '" << moduleName << "' imported from cache";

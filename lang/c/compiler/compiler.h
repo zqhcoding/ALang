@@ -159,6 +159,7 @@ class Compiler {
 
   const std::string &filename() const { return filename_; }
   const std::vector<Code> &codes() const { return codes_; }
+  const std::unordered_map<std::string, std::vector<Code>> &moduleCodesMap() const { return moduleCodesMap_; }
 
   // Return true if stmt was handled, otherwise return false.
   bool CallStmtHandler(StmtConstPtr stmt) { return (this->*stmtHandlers_[stmt->type])(stmt); }
@@ -332,11 +333,17 @@ class Compiler {
   struct ModuleInfo {
     std::vector<std::string> varNames;      // Variable names list (in definition order)
     std::vector<ExprConstPtr> varDefaults;  // Default value expressions (null means no default)
-    size_t moduleCodeIndex;                 // Index of module code in codes_
     bool isNative{false};                   // true for .so native modules
     std::string nativePath;                 // Path to .so file (if isNative)
   };
   std::map<std::string, ModuleInfo> moduleInfos_;
+
+  // Module codes collected during CompileImport — passed to VM to avoid runtime re-compilation
+  std::unordered_map<std::string, std::vector<Code>> moduleCodesMap_;
+
+  // Intern string constant pointers into importedStringPool_ for lifetime stability.
+  // Called before storing module codes into moduleCodesMap_ (which persists beyond child Compiler).
+  void StabilizeModuleCodes(std::vector<Code> &moduleCodes);
 
   // Track class aliases: aliasName -> className
   // Used to generate NewObject for alias() calls instead of DoCall

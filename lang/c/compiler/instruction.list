@@ -38,7 +38,7 @@ INSTRUCTION(CallOps)     // Call ops. Like Call.
 INSTRUCTION(ReturnVal)   // Return the value to caller frame.
 INSTRUCTION(DefineFunc)  // Make a new function with context.
 INSTRUCTION(DefineGraph) // Make a new graph with context.
-INSTRUCTION(DefineModule) // Make a new module with context.
+INSTRUCTION(DefineModule) // Legacy: replaced by LoadModule for new bytecode. Kept for backward cache compat.
 INSTRUCTION(LoadModule)   // Load module by name: offset = constIndex of module name string.
 INSTRUCTION(EnterBlock)  // Enter a block with context.
 INSTRUCTION(Compare)     // Compare two operand by ==, !=, >, <, >=, or <=.

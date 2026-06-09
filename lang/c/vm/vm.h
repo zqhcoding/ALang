@@ -691,6 +691,10 @@ class VM {
     GcCollector::instance().SetVM(nullptr);
   }
 
+  // Pre-load module codes from Compiler to avoid runtime re-compilation/deserialization.
+  // Called before Run() so InstLoadModule finds modules already in moduleRegistry_.
+  void PreLoadModules(const std::unordered_map<std::string, std::vector<Code>> &moduleCodesMap);
+
   Result Run(const std::vector<Argument> &args = std::vector<Argument>());
 
   // Intern a C string into the VM's string pool (for native module API)

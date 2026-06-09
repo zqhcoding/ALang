@@ -281,6 +281,9 @@ int main(int argc, char **argv) {
     // Pass correct filename to VM
     std::string vmFilename = useMainCache ? cachedHeader.sourcePath : filename;
     auto vm = vm::VM(codesToRun, vmFilename);
+    if (!useMainCache && compiler != nullptr) {
+      vm.PreLoadModules(compiler->moduleCodesMap());
+    }
     auto tVmConstructEnd = std::chrono::high_resolution_clock::now();
     vm.Run();
     auto tVmRunEnd = std::chrono::high_resolution_clock::now();

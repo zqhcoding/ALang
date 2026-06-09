@@ -2460,11 +2460,7 @@ Slot VM::EvalOrExec(const char *codeStr, Object *globalDict, Object *localDict, 
     // Intern all string constants so the cached codes survive compiler deletion
     evalCodes = evalCompiler->codes();
     for (auto &code : evalCodes) {
-      for (auto &cons : code.constants) {
-        if (cons.type == ConstType_str || cons.type == ConstType_fstr) {
-          cons.value.str = stringPool_.Intern(cons.value.str)->c_str();
-        }
-      }
+      StabilizeConstants(code.constants);
     }
 
     // Cache before deleting the compiler
@@ -2502,7 +2498,8 @@ Slot VM::EvalOrExec(const char *codeStr, Object *globalDict, Object *localDict, 
   // Step 4: Adjust code index offsets for DefineFunc/DefineGraph/DefineClass/CallDirect
   for (size_t i = 0; i < evalCodes.size(); ++i) {
     for (auto &inst : codes_[baseIdx + i].insts) {
-      if (inst.inst == Inst_DefineFunc || inst.inst == Inst_DefineGraph || inst.inst == Inst_DefineClass) {
+      if (inst.inst == Inst_DefineFunc || inst.inst == Inst_DefineGraph || inst.inst == Inst_DefineClass ||
+          inst.inst == Inst_DefineModule || inst.inst == Inst_EnterBlock) {
         inst.offset += baseIdx;
       } else if (inst.inst == Inst_CallDirect) {
         uint64_t packed = static_cast<uint64_t>(inst.offset);
@@ -4884,7 +4881,6 @@ void VM::InstLoadModule(ssize_t offset) {
     lexer::Lexer moduleLexer(moduleFile);
     parser::Parser moduleParser(&moduleLexer);
     moduleParser.ParseCode();
-    compiler::Compiler::SetBytecodeCacheEnabled(true);
     compiler::Compiler moduleCompiler(&moduleParser, false, false, true, true);
     moduleCompiler.Compile();
     moduleCodes = moduleCompiler.codes();
@@ -4988,6 +4984,15 @@ void VM::StabilizeConstants(std::vector<Constant> &constants) {
         cons.value.str = stringPool_.Intern(cons.value.str)->c_str();
       }
     }
+  }
+}
+
+void VM::PreLoadModules(const std::unordered_map<std::string, std::vector<Code>> &moduleCodesMap) {
+  for (const auto &[moduleName, moduleCodes] : moduleCodesMap) {
+    if (moduleRegistry_.count(moduleName)) {
+      continue;  // Already loaded
+    }
+    LoadModuleCodes(moduleCodes, moduleName);
   }
 }
 
