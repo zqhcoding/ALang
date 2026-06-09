@@ -411,6 +411,8 @@ function RunTests() {
         Skip()
     } else if r.startsWith("Error: no results") {
         Pass()
+    } else if r.startsWith("Error: network error") {
+        Skip()
     } else if r.startsWith("Error:") {
         Skip()
     } else {
@@ -421,6 +423,8 @@ function RunTests() {
     r = tools.WebSearch('{"query": "C++ programming language"}')
     <: %'\n==>{r}\n'
     if r == void {
+        Skip()
+    } else if r.startsWith("Error: network error") {
         Skip()
     } else if r.startsWith("Error:") {
         Skip()

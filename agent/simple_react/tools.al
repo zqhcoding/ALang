@@ -231,7 +231,13 @@ function Grep(args) {
 
 # Fetch content from a URL via HTTP GET. JSON args: {url: str}.
 # Uses the net module's httpGet (supports HTTPS since SSL was enabled).
-# Returns the raw response body (HTML for web pages, JSON for APIs).
+#
+# Return values:
+#   string  — The raw response body (HTML for web pages, JSON for APIs).
+#   void    — Network error or connection failure (e.g. no internet, DNS
+#             resolution failed, connection refused, request timed out).
+#             Caller MUST check for void before using the result.
+#   "Error: ..."  — if json.parse fails or url is missing.
 function WebFetch(args) {
     data = json.parse(args)
     if data == void {
@@ -252,6 +258,18 @@ function WebFetch(args) {
 # Uses curl via os.popen to call the JSON API. Deduplicates results by title.
 # Strips HTML tags from snippets. Returns up to 3 numbered results with URL.
 # TODO: replace curl with net.httpGet when net module's JSON API handling is ready.
+#
+# Return values:
+#   string  (starts with "1.") — Numbered search results, one per line.
+#   string  "Error: no results found"
+#           — API was reachable but returned zero results for the query.
+#             This is the expected result for gibberish/nonsense queries.
+#   string  "Error: network error: cannot reach Wikipedia API"
+#           — Could not reach the Wikipedia API (no internet, DNS failure,
+#             connection timeout, or the response was not valid JSON).
+#             Both zh.wikipedia.org and en.wikipedia.org were tried.
+#   string  "Error: invalid JSON arguments ..."  — json.parse failure.
+#   string  "Error: 'query' is required"          — missing/empty query.
 function WebSearch(args) {
     data = json.parse(args)
     if data == void {
@@ -263,6 +281,7 @@ function WebSearch(args) {
     }
     seenTitles = []
     results = []
+    hadAnyValidResponse = false
     domains = ["zh", "en"]
     querySafe = query.replace("'", "'\\''")
 
@@ -285,6 +304,7 @@ function WebSearch(args) {
         if not queryData.contains("search") {
             continue
         }
+        hadAnyValidResponse = true
         searchItems = queryData["search"]
         for item : searchItems {
             if results.len >= 3 {
@@ -314,7 +334,10 @@ function WebSearch(args) {
     }
 
     if results.len == 0 {
-        return "Error: no results found"
+        if hadAnyValidResponse {
+            return "Error: no results found"
+        }
+        return "Error: network error: cannot reach Wikipedia API"
     }
 
     output = ""
