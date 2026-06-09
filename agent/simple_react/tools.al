@@ -5,10 +5,10 @@ import json
 import fs
 import net
 
-import html_to_md
-import web_search
-import preapproved
-import cache
+import lib/html_to_md
+import lib/web_search
+import lib/preapproved
+import lib/cache
 
 # WebFetch cache: 100 entries, 15 min TTL
 webCache = cache.NewCache(100, 900000)
@@ -281,8 +281,9 @@ function WebFetch(args) {
 }
 
 
-# Search the web using multi-engine search. JSON args: {query: str}.
-# Delegates to web_search.WebSearch() which tries Bing CN -> 360 -> Sogou.
+# Search the web using multi-engine search. JSON args: {query: str, allowedDomains?: [str], blockedDomains?: [str]}.
+# Delegates to web_search.SearchResults() + FilterResults() + FormatResults().
+# Tries Bing CN -> 360 -> Sogou sequentially until enough results are found.
 #
 # Return values:
 #   string  (starts with "1.") -- Numbered search results, one per line.
@@ -300,7 +301,19 @@ function WebSearch(args) {
     if query == void || query.len == 0 {
         return "Error: 'query' is required"
     }
-    return web_search.WebSearch(query)
+    allowedDomains = data.get("allowedDomains")
+    blockedDomains = data.get("blockedDomains")
+    results = web_search.SearchResults(query)
+    if results.len == 0 {
+        return "Error: no results found"
+    }
+    if allowedDomains != void || blockedDomains != void {
+        results = web_search.FilterResults(results, allowedDomains, blockedDomains)
+        if results.len == 0 {
+            return "Error: no results found (filtered by domain rules)"
+        }
+    }
+    return web_search.FormatResults(results)
 }
 
 TOOLS = {
@@ -311,7 +324,7 @@ TOOLS = {
     "glob": 'Glob[args] - find files by name pattern. JSON: {"pattern": <str>, "path": <str>}. Example: Glob[{"pattern": "*.al", "path": "./agent/"}]',
     "grep": 'Grep[args] - search file contents. JSON: {"pattern": <str>, "path": <str>, "output_mode": <str>}. Example: Grep[{"pattern": "TODO", "path": "./src/"}]',
     "webfetch": 'WebFetch[args] - fetch a URL. JSON: {"url": <str>}. Example: WebFetch[{"url": "https://example.com"}]',
-    "websearch": 'WebSearch[args] - search the web. JSON: {"query": <str>}. Example: WebSearch[{"query": "Eiffel Tower height"}]'
+    "websearch": 'WebSearch[args] - search the web. JSON: {"query": <str>, "allowedDomains": [<str>], "blockedDomains": [<str>]}. Example: WebSearch[{"query": "Eiffel Tower height"}]'
 }
 
 function Docs() {

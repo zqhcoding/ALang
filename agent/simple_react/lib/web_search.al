@@ -331,6 +331,114 @@ function FormatResults(results) {
     return output
 }
 
+function GetDomain(url) {
+    if url == void || url.len == 0 { return "" }
+    protocolEnd = url.find("://")
+    if protocolEnd == -1 { return "" }
+    afterProto = protocolEnd + 3
+    pathStart = url.find("/", afterProto)
+    if pathStart == -1 { pathStart = url.len }
+    colonPos = url.find(":", afterProto)
+    if colonPos != -1 && colonPos < pathStart {
+        pathStart = colonPos
+    }
+    domain = url.slice(afterProto, pathStart)
+    if domain.startsWith("www.") {
+        domain = domain.slice(4)
+    }
+    return domain
+}
+
+function FilterResults(results, allowedDomains, blockedDomains) {
+    filtered = []
+    for r : results {
+        domain = GetDomain(r[1])
+        if blockedDomains != void {
+            blocked = false
+            for b : blockedDomains {
+                if domain == b || domain.endsWith("." + b) {
+                    blocked = true
+                    break
+                }
+            }
+            if blocked { continue }
+        }
+        if allowedDomains != void {
+            allowed = false
+            for a : allowedDomains {
+                if domain == a || domain.endsWith("." + a) {
+                    allowed = true
+                    break
+                }
+            }
+            if not allowed { continue }
+        }
+        filtered.append(r)
+    }
+    return filtered
+}
+
+function SearchResults(query) {
+    if query == void || query.len == 0 {
+        return []
+    }
+    allResults = []
+    hadAnyValidResponse = false
+
+    # Engine 1: Bing CN
+    response = CurlGetSearch("https://cn.bing.com/search", query, "count=10")
+    if response != void && response.len > 0 {
+        results = ParseBingResults(response)
+        if results.len > 0 {
+            hadAnyValidResponse = true
+            for r : results {
+                if not IsDuplicate(allResults, r[0]) {
+                    allResults.append(r)
+                }
+            }
+        } else {
+            hadAnyValidResponse = true
+        }
+    }
+
+    # Engine 2: 360 Search (so.com)
+    if allResults.len < 5 {
+        response = CurlGetSearch("https://www.so.com/s", query, "")
+        if response != void && response.len > 0 {
+            results = Parse360Results(response)
+            if results.len > 0 {
+                hadAnyValidResponse = true
+                for r : results {
+                    if not IsDuplicate(allResults, r[0]) {
+                        allResults.append(r)
+                    }
+                }
+            } else {
+                hadAnyValidResponse = true
+            }
+        }
+    }
+
+    # Engine 3: Sogou
+    if allResults.len < 5 {
+        response = CurlGetSearch("https://www.sogou.com/web", query, "")
+        if response != void && response.len > 0 {
+            results = ParseSogouResults(response)
+            if results.len > 0 {
+                hadAnyValidResponse = true
+                for r : results {
+                    if not IsDuplicate(allResults, r[0]) {
+                        allResults.append(r)
+                    }
+                }
+            } else {
+                hadAnyValidResponse = true
+            }
+        }
+    }
+    return allResults
+}
+
 function WebSearch(query) {
     if query == void || query.len == 0 {
         return "Error: query is required"

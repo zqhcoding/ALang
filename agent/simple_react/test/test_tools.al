@@ -1,8 +1,8 @@
 # Unit tests for tools.al
-# Usage: ./output/bin/alang agent/simple_react/test_tools.al
+# Usage: ./output/bin/alang agent/simple_react/test/test_tools.al
 
 function RunTests() {
-    import tools
+    import ../tools
     import os
     import fs
 
