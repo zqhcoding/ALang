@@ -999,6 +999,11 @@ bool Compiler::CompileReturn(StmtConstPtr stmt) {
   if (stmt->type != StmtType_Return) {
     return false;
   }
+  // Pop any active exception handlers before returning
+  for (size_t i = 0; i < tryDepth_; ++i) {
+    AddInstruction({.inst = Inst_TryExit, .offset = 0, .lineno = stmt->lineStart, .colStart = stmt->columnStart,
+                    .colLen = 0});
+  }
   // Handle return value.
   const auto &returnVal = stmt->stmt.Return.value;
   const auto lineno = stmt->lineStart;
@@ -2274,6 +2279,11 @@ bool Compiler::CompileBreak(StmtConstPtr stmt) {
     return false;
   }
 
+  // Pop any active exception handlers before jumping to loop exit
+  for (size_t i = 0; i < tryDepth_; ++i) {
+    AddInstruction({.inst = Inst_TryExit, .offset = 0, .lineno = stmt->lineStart, .colStart = stmt->columnStart,
+                    .colLen = 0});
+  }
   // Generate jump to loop exit
   // The actual jump target will be patched by the enclosing loop (while/for)
   // We use a placeholder offset that will be fixed up later
@@ -2303,6 +2313,11 @@ bool Compiler::CompileContinue(StmtConstPtr stmt) {
     return false;
   }
 
+  // Pop any active exception handlers before jumping to loop condition
+  for (size_t i = 0; i < tryDepth_; ++i) {
+    AddInstruction({.inst = Inst_TryExit, .offset = 0, .lineno = stmt->lineStart, .colStart = stmt->columnStart,
+                    .colLen = 0});
+  }
   // Generate jump to loop condition/increment
   // The actual jump target will be patched by the enclosing loop (while/for)
   int continueColLen = stmt->columnEnd - stmt->columnStart;
@@ -2761,9 +2776,11 @@ bool Compiler::CompileTry(StmtConstPtr stmt) {
   }
 
   // --- Compile try body ---
+  ++tryDepth_;
   for (size_t i = 0; i < tryStmt.tryLen; ++i) {
     CallStmtHandler(tryStmt.tryBody[i]);
   }
+  --tryDepth_;
 
   // --- Normal path: pop all catch handlers, inline finally, jump past ---
   for (size_t i = catchCount; i > 0; --i) {

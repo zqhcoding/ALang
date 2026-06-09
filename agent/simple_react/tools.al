@@ -41,11 +41,11 @@ function Bash(args) {
     if data == void {
         return "Error: invalid JSON arguments (use Bash[{\"command\": \"...\", \"description\": \"...\"}])"
     }
-    cmd = data["command"]
+    cmd = data.get("command")
     if cmd == void || cmd.len == 0 {
         return "Error: 'command' is required"
     }
-    desc = data["description"]
+    desc = data.get("description")
     if desc == void {
         desc = cmd
     }
@@ -71,7 +71,7 @@ function Read(args) {
     if data == void {
         return "Error: invalid JSON arguments (use Read[{\"path\": \"...\"}])"
     }
-    path = data["path"]
+    path = data.get("path")
     if path == void || path.len == 0 {
         return "Error: 'path' is required"
     }
@@ -93,8 +93,8 @@ function Write(args) {
     if data == void {
         return "Error: invalid JSON arguments (use Write[{\"path\": \"...\", \"content\": \"...\"}])"
     }
-    path = data["path"]
-    content = data["content"]
+    path = data.get("path")
+    content = data.get("content")
     if path == void || path.len == 0 {
         return "Error: 'path' is required"
     }
@@ -121,9 +121,9 @@ function Edit(args) {
     if data == void {
         return "Error: invalid JSON arguments (use Edit[{\"filePath\": \"...\", \"oldString\": \"...\", \"newString\": \"...\"}])"
     }
-    filePath = data["filePath"]
-    oldStr = data["oldString"]
-    newStr = data["newString"]
+    filePath = data.get("filePath")
+    oldStr = data.get("oldString")
+    newStr = data.get("newString")
     if filePath == void || filePath.len == 0 {
         return "Error: 'filePath' is required"
     }
@@ -167,8 +167,8 @@ function Glob(args) {
     if data == void {
         return "Error: invalid JSON arguments (use Glob[{\"pattern\": \"...\", \"path\": \"...\"}])"
     }
-    pattern = data["pattern"]
-    searchPath = data["path"]
+    pattern = data.get("pattern")
+    searchPath = data.get("path")
     if searchPath == void {
         searchPath = "."
     }
@@ -197,12 +197,12 @@ function Grep(args) {
     if data == void {
         return "Error: invalid JSON arguments (use Grep[{\"pattern\": \"...\", \"path\": \"...\", \"output_mode\": \"...\"}])"
     }
-    pattern = data["pattern"]
-    searchPath = data["path"]
+    pattern = data.get("pattern")
+    searchPath = data.get("path")
     if searchPath == void {
         searchPath = "."
     }
-    outputMode = data["output_mode"]
+    outputMode = data.get("output_mode")
     if outputMode == void {
         outputMode = "content"
     }
@@ -237,7 +237,7 @@ function WebFetch(args) {
     if data == void {
         return "Error: invalid JSON arguments (use WebFetch[{\"url\": \"...\"}])"
     }
-    url = data["url"]
+    url = data.get("url")
     if url == void || url.len == 0 {
         return "Error: 'url' is required"
     }
@@ -257,7 +257,7 @@ function WebSearch(args) {
     if data == void {
         return "Error: invalid JSON arguments (use WebSearch[{\"query\": \"...\"}])"
     }
-    query = data["query"]
+    query = data.get("query")
     if query == void || query.len == 0 {
         return "Error: 'query' is required"
     }

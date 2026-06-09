@@ -433,6 +433,9 @@ class Compiler {
   void ValidateTypeAnnotation(const std::string &varName, size_t symIndex, ExprConstPtr valueExpr,
                               const TypeAnnotation &annotation);
 
+  // Track try/catch nesting depth for proper exception handler cleanup on return/break/continue
+  size_t tryDepth_{0};
+
   // Static containers to track modules being compiled (for circular import detection)
   static std::set<std::string> compilingModules_;        // For fast lookup
   static std::vector<std::string> compilingModulePath_;  // For building error chain
