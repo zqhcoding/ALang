@@ -29,6 +29,7 @@
 #include "lexer/lexer.h"
 #include "parser/parser.h"
 #include "compiler/compiler.h"
+#include "compiler/cache/bytecode_cache.h"
 #include "vm/intrinsic.h"
 
 #if !defined(_WIN32)
@@ -4827,6 +4828,167 @@ void VM::InstDefineModule(ssize_t offset) {
   moduleSlot.value.offset = offset;
   moduleSlot.ext.funcExt_.module_ = nullptr;
   CurrentStack().emplace_back(std::move(moduleSlot));
+}
+
+void VM::InstLoadModule(ssize_t offset) {
+  // offset = constIndex in current Code's constant pool, holding the module name string
+  const auto &constVal = consts()[static_cast<size_t>(offset)];
+  if (constVal.type != ConstType_str || constVal.value.str == nullptr) {
+    throw RuntimeError("error: LoadModule expects string constant for module name", GetCurrentLineno(),
+                       GetCurrentColStart(), GetCurrentColLen());
+  }
+  const std::string moduleName(constVal.value.str);
+
+  // Check if module is already loaded in registry
+  auto it = moduleRegistry_.find(moduleName);
+  if (it != moduleRegistry_.end()) {
+    // Module already loaded — push existing SlotModule
+    Slot moduleSlot;
+    moduleSlot.type = SlotModule;
+    moduleSlot.value.offset = static_cast<ssize_t>(it->second);
+    moduleSlot.ext.funcExt_.module_ = nullptr;
+    CurrentStack().emplace_back(std::move(moduleSlot));
+    LOG_OUT << "Module '" << moduleName << "' already loaded at index " << it->second;
+    return;
+  }
+
+  // Module not yet loaded — need to compile/load it dynamically
+  // Use the current frame's code name (source path) as reference for relative imports
+  std::string currentSourcePath = codes_[frame_->code].name;
+  // For the main program frame, fall back to filename_
+  if (currentSourcePath.empty() || codes_[frame_->code].type != CodeModule) {
+    currentSourcePath = filename_;
+  }
+  std::string moduleFile = nativeModuleLoader_.FindModuleFile(moduleName, currentSourcePath);
+  if (moduleFile.empty()) {
+    throw RuntimeError("error: module '" + moduleName + "' not found during dynamic load", GetCurrentLineno(),
+                       GetCurrentColStart(), GetCurrentColLen());
+  }
+
+  // Try loading from .alc cache first
+  compiler::BytecodeCache cache;
+  std::string cachePath = cache.GetCachePath(moduleName, moduleFile);
+  std::vector<compiler::Code> moduleCodes;
+  compiler::CachedHeader cachedHeader;
+  bool fromCache = false;
+
+  if (cache.IsValid(cachePath, moduleFile)) {
+    if (cache.Load(cachePath, moduleCodes, cachedHeader)) {
+      fromCache = true;
+      LOG_OUT << "Loaded module '" << moduleName << "' from .alc cache: " << cachePath;
+    }
+  }
+
+  if (!fromCache) {
+    // Compile from source
+    lexer::Lexer moduleLexer(moduleFile);
+    parser::Parser moduleParser(&moduleLexer);
+    moduleParser.ParseCode();
+    compiler::Compiler::SetBytecodeCacheEnabled(true);
+    compiler::Compiler moduleCompiler(&moduleParser, false, false, true, true);
+    moduleCompiler.Compile();
+    moduleCodes = moduleCompiler.codes();
+
+    // Save to cache
+    if (!moduleCompiler.codes().empty()) {
+      cache.Save(cachePath, moduleCompiler.codes(), moduleName, moduleFile);
+      LOG_OUT << "Saved module '" << moduleName << "' to .alc cache: " << cachePath;
+    }
+  }
+
+  // Load module codes into VM's codes vector with index remapping
+  size_t moduleCodeIndex = LoadModuleCodes(moduleCodes, moduleName);
+
+  // Push SlotModule pointing to the loaded module
+  Slot moduleSlot;
+  moduleSlot.type = SlotModule;
+  moduleSlot.value.offset = static_cast<ssize_t>(moduleCodeIndex);
+  moduleSlot.ext.funcExt_.module_ = nullptr;
+  CurrentStack().emplace_back(std::move(moduleSlot));
+  LOG_OUT << "Module '" << moduleName << "' loaded dynamically at index " << moduleCodeIndex;
+}
+
+size_t VM::LoadModuleCodes(const std::vector<Code> &moduleCodes, const std::string &moduleName) {
+  if (moduleCodes.empty()) {
+    throw RuntimeError("error: module '" + moduleName + "' has no compiled codes", GetCurrentLineno(),
+                       GetCurrentColStart(), GetCurrentColLen());
+  }
+
+  size_t baseIdx = codes_.size();
+
+  // Append module codes to codes_ (deep copy with index remapping)
+  size_t moduleSize = moduleCodes.size();
+  for (size_t i = 0; i < moduleSize; ++i) {
+    const auto &src = moduleCodes[i];
+    Code dst;
+    dst.type = src.type;
+    dst.name = src.name;
+    dst.symbols = src.symbols;
+    dst.symbolIndex = src.symbolIndex;
+    dst.baseClassNames = src.baseClassNames;
+
+    // Remap methodTable (values are code indices, module-local → absolute)
+    for (const auto &kv : src.methodTable) {
+      dst.methodTable[kv.first] = kv.second + baseIdx;
+    }
+
+    // Remap parentClassCodeIndex
+    dst.parentClassCodeIndex = src.parentClassCodeIndex + baseIdx;
+
+    // Copy constants, stabilizing string pointers into VM's stringPool_
+    dst.constants = src.constants;
+    StabilizeConstants(dst.constants);
+
+    // Copy instructions with remapping
+    dst.insts = src.insts;
+    for (auto &inst : dst.insts) {
+      if (inst.inst == Inst_DefineFunc || inst.inst == Inst_DefineGraph || inst.inst == Inst_DefineClass ||
+          inst.inst == Inst_DefineModule || inst.inst == Inst_EnterBlock) {
+        inst.offset += baseIdx;
+      } else if (inst.inst == Inst_CallDirect) {
+        uint64_t packed = static_cast<uint64_t>(inst.offset);
+        size_t codeIdx = static_cast<size_t>(packed >> 32);
+        size_t argsSize = static_cast<size_t>(packed & 0xFFFFFFFFULL);
+        inst.offset =
+          static_cast<ssize_t>((static_cast<uint64_t>(codeIdx + baseIdx) << 32) | static_cast<uint64_t>(argsSize));
+      } else if (inst.inst == Inst_CallDirectLocalConstSub) {
+        uint64_t packed = static_cast<uint64_t>(inst.offset);
+        size_t codeIdx = static_cast<size_t>(packed >> 32);
+        size_t localIdx = static_cast<size_t>((packed >> 16) & 0xFFFFULL);
+        size_t constIdx = static_cast<size_t>(packed & 0xFFFFULL);
+        inst.offset = static_cast<ssize_t>((static_cast<uint64_t>(codeIdx + baseIdx) << 32) |
+                                           (static_cast<uint64_t>(localIdx) << 16) | static_cast<uint64_t>(constIdx));
+      }
+      // Inst_LoadModule: offset is constIndex (not a code index) — no remapping needed
+    }
+
+    dst.argNames = src.argNames;
+    dst.argIndexes = src.argIndexes;
+    dst.argTypes = src.argTypes;
+    dst.varTypes = src.varTypes;
+    dst.argDefaults = src.argDefaults;
+    StabilizeConstants(dst.argDefaults);
+    dst.returnType = src.returnType;
+    dst.freeVarNames = src.freeVarNames;
+
+    codes_.emplace_back(std::move(dst));
+  }
+
+  // Register module in registry
+  moduleRegistry_[moduleName] = baseIdx;
+
+  LOG_OUT << "Loaded module '" << moduleName << "' codes (" << moduleSize << " entries) at base index " << baseIdx;
+  return baseIdx;
+}
+
+void VM::StabilizeConstants(std::vector<Constant> &constants) {
+  for (auto &cons : constants) {
+    if (cons.type == ConstType_str || cons.type == ConstType_fstr) {
+      if (cons.value.str != nullptr) {
+        cons.value.str = stringPool_.Intern(cons.value.str)->c_str();
+      }
+    }
+  }
 }
 
 // Push a new frame for block.

@@ -2373,13 +2373,20 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
     importColLen = 1;
   }
 
-  auto emitImport = [&](size_t moduleCodeIndex) {
-    InstCall defineModule = {.inst = Inst_DefineModule,
-                             .offset = static_cast<ssize_t>(moduleCodeIndex),
-                             .lineno = lineno,
-                             .colStart = stmt->columnStart,
-                             .colLen = importColLen};
-    AddInstruction(defineModule);
+  auto emitImport = [&]() {
+    // Emit Inst_LoadModule with module name string constant
+    // (VM will dynamically load module codes at runtime)
+    Constant moduleNameConst;
+    moduleNameConst.type = ConstType_str;
+    moduleNameConst.value.str = importedStringPool_.emplace(moduleName).first->c_str();
+    ssize_t moduleNameConstIndex = static_cast<ssize_t>(CurrentCode().constants.size());
+    CurrentCode().constants.emplace_back(moduleNameConst);
+    InstCall loadModule = {.inst = Inst_LoadModule,
+                           .offset = moduleNameConstIndex,
+                           .lineno = lineno,
+                           .colStart = stmt->columnStart,
+                           .colLen = importColLen};
+    AddInstruction(loadModule);
 
     size_t initializerPairCount = 0;
     if (initializerList != nullptr) {
@@ -2471,7 +2478,7 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
       LOG_OUT << "Native module '" << moduleName << "' re-imported (cached at VM level)";
       return true;
     }
-    emitImport(existingModuleIter->second.moduleCodeIndex);
+    emitImport();
     LOG_OUT << "Module '" << moduleName << "' imported from existing module code";
     return true;
   }
@@ -2585,139 +2592,14 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
     }
   }
 
-  // Lambda to merge module codes into main program
-  auto mergeModuleCodes = [&](const std::vector<Code> &moduleCodes) {
-    if (moduleCodes.empty()) {
-      LOG_OUT << "Module '" << moduleName << "' has no compiled codes";
-      return;
-    }
-
-    std::vector<size_t> codeRemap(moduleCodes.size());
-    const size_t baseCodeIndex = codes_.size();
-    for (size_t i = 0; i < moduleCodes.size(); ++i) {
-      codeRemap[i] = baseCodeIndex + i;
-    }
-
-    for (size_t i = 0; i < moduleCodes.size(); ++i) {
-      const auto &src = moduleCodes[i];
-      Code dst;
-      dst.type = src.type;
-      dst.name = (i == 0) ? moduleName : src.name;
-      dst.symbols = src.symbols;
-      dst.symbolIndex = src.symbolIndex;
-      dst.baseClassNames = src.baseClassNames;
-      for (const auto &kv : src.methodTable) {
-        if (kv.second < codeRemap.size()) {
-          dst.methodTable[kv.first] = codeRemap[kv.second];
-        } else {
-          dst.methodTable[kv.first] = kv.second;
-        }
-      }
-      dst.parentClassCodeIndex =
-        src.parentClassCodeIndex < codeRemap.size() ? codeRemap[src.parentClassCodeIndex] : src.parentClassCodeIndex;
-      for (const auto &cons : src.constants) {
-        Constant newCons;
-        newCons.type = cons.type;
-        switch (cons.type) {
-          case ConstType_int:
-            newCons.value.int_ = cons.value.int_;
-            break;
-          case ConstType_float:
-            newCons.value.float_ = cons.value.float_;
-            break;
-          case ConstType_bool:
-            newCons.value.bool_ = cons.value.bool_;
-            break;
-          case ConstType_str:
-          case ConstType_fstr:
-            if (cons.value.str != nullptr) {
-              newCons.value.str = importedStringPool_.emplace(std::string(cons.value.str)).first->c_str();
-            }
-            break;
-          default:
-            if (cons.value.str != nullptr) {
-              newCons.value.str = importedStringPool_.emplace(std::string(cons.value.str)).first->c_str();
-            }
-            break;
-        }
-        dst.constants.emplace_back(newCons);
-      }
-      dst.insts = src.insts;
-      for (auto &inst : dst.insts) {
-        if ((inst.inst == Inst_DefineFunc || inst.inst == Inst_DefineGraph || inst.inst == Inst_DefineClass ||
-             inst.inst == Inst_DefineModule || inst.inst == Inst_EnterBlock) &&
-            inst.offset >= 0 && inst.offset < static_cast<ssize_t>(codeRemap.size())) {
-          inst.offset = static_cast<ssize_t>(codeRemap[inst.offset]);
-        } else if (inst.inst == Inst_CallDirect) {
-          uint64_t packed = static_cast<uint64_t>(inst.offset);
-          size_t codeIdx = static_cast<size_t>(packed >> 32);
-          if (codeIdx < codeRemap.size()) {
-            size_t argsSize = static_cast<size_t>(packed & 0xFFFFFFFFULL);
-            inst.offset =
-              static_cast<ssize_t>((static_cast<uint64_t>(codeRemap[codeIdx]) << 32) | static_cast<uint64_t>(argsSize));
-          }
-        } else if (inst.inst == Inst_CallDirectLocalConstSub) {
-          uint64_t packed = static_cast<uint64_t>(inst.offset);
-          size_t codeIdx = static_cast<size_t>(packed >> 32);
-          if (codeIdx < codeRemap.size()) {
-            size_t localIdx = static_cast<size_t>((packed >> 16) & 0xFFFFULL);
-            size_t constIdx = static_cast<size_t>(packed & 0xFFFFULL);
-            inst.offset =
-              static_cast<ssize_t>((static_cast<uint64_t>(codeRemap[codeIdx]) << 32) |
-                                   (static_cast<uint64_t>(localIdx) << 16) | static_cast<uint64_t>(constIdx));
-          }
-        }
-      }
-      dst.argNames = src.argNames;
-      dst.argIndexes = src.argIndexes;
-      dst.argTypes = src.argTypes;
-      dst.varTypes = src.varTypes;
-      for (const auto &cons : src.argDefaults) {
-        Constant newCons;
-        newCons.type = cons.type;
-        switch (cons.type) {
-          case ConstType_int:
-            newCons.value.int_ = cons.value.int_;
-            break;
-          case ConstType_float:
-            newCons.value.float_ = cons.value.float_;
-            break;
-          case ConstType_bool:
-            newCons.value.bool_ = cons.value.bool_;
-            break;
-          case ConstType_str:
-          case ConstType_fstr:
-            if (cons.value.str != nullptr) {
-              newCons.value.str = importedStringPool_.emplace(std::string(cons.value.str)).first->c_str();
-            }
-            break;
-          default:
-            if (cons.value.str != nullptr) {
-              newCons.value.str = importedStringPool_.emplace(std::string(cons.value.str)).first->c_str();
-            }
-            break;
-        }
-        dst.argDefaults.emplace_back(newCons);
-      }
-      dst.baseClassNames = src.baseClassNames;
-      dst.returnType = src.returnType;
-      codes_.emplace_back(std::move(dst));
-    }
-
-    // Track module info for initializer compilation
-    const size_t moduleCodeIndex = codeRemap[0];
-    ModuleInfo moduleInfo;
-    moduleInfo.moduleCodeIndex = moduleCodeIndex;
-    moduleInfos_[moduleName] = moduleInfo;
-    emitImport(moduleCodeIndex);
-  };
-
   if (!useCache) {
     // Mark module as being compiled (for circular import detection)
     compilingModules_.insert(moduleName);
     compilingModulePath_.push_back(moduleName);
 
-    // Compile the imported module with importModule=true to prevent pool clearing
+    // Compile the imported module independently.
+    // Module codes stay independent — not merged into main program codes_.
+    // VM will load module codes dynamically at runtime via Inst_LoadModule.
     Compiler moduleCompiler(moduleFile, false, false, true, true);
     moduleCompiler.Compile();
 
@@ -2725,22 +2607,23 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
     compilingModules_.erase(moduleName);
     compilingModulePath_.pop_back();
 
-    // Merge module codes BEFORE moduleCompiler is destroyed to avoid dangling string pointers
-    mergeModuleCodes(moduleCompiler.codes());
-
-    // Save to cache if enabled
+    // Save module's own codes to .alc cache (module-local indices, no sub-imports)
     if (bytecodeCache_ != nullptr && !moduleCompiler.codes().empty()) {
       std::string cachePath = bytecodeCache_->GetCachePath(moduleName, moduleFile);
       bytecodeCache_->Save(cachePath, moduleCompiler.codes(), moduleName, moduleFile);
       LOG_OUT << "Saved module '" << moduleName << "' to bytecode cache: " << cachePath;
     }
 
+    // Emit Inst_LoadModule — VM will dynamically load this module at runtime
+    emitImport();
+
     LOG_OUT << "Module '" << moduleName << "' imported (non-cache path)";
     return true;
   }
 
-  // Cache path: merge loaded cached codes (strings already stable from BytecodeCache.stablePool_)
-  mergeModuleCodes(cachedCodes);
+  // Cache path: module codes loaded from .alc cache, not merged into main codes
+  // Emit Inst_LoadModule — VM will dynamically load this module at runtime
+  emitImport();
   LOG_OUT << "Module '" << moduleName << "' imported from cache";
 
   return true;

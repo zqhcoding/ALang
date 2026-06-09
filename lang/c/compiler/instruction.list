@@ -39,6 +39,7 @@ INSTRUCTION(ReturnVal)   // Return the value to caller frame.
 INSTRUCTION(DefineFunc)  // Make a new function with context.
 INSTRUCTION(DefineGraph) // Make a new graph with context.
 INSTRUCTION(DefineModule) // Make a new module with context.
+INSTRUCTION(LoadModule)   // Load module by name: offset = constIndex of module name string.
 INSTRUCTION(EnterBlock)  // Enter a block with context.
 INSTRUCTION(Compare)     // Compare two operand by ==, !=, >, <, >=, or <=.
 INSTRUCTION(JumpTrue)    // Jump to offset if the condition is true.

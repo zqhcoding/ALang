@@ -730,6 +730,7 @@ class VM {
   void InstDefineFunc(ssize_t offset);
   void InstDefineGraph(ssize_t offset);
   void InstDefineModule(ssize_t offset);
+  void InstLoadModule(ssize_t offset);
   void InstEnterBlock(ssize_t offset);
   void InstCompare(ssize_t offset);
   void InstJumpTrue(ssize_t offset);
@@ -1003,6 +1004,19 @@ class VM {
     size_t moduleSymCount;    // codes_[0].symbols.size() at cache time
   };
   std::unordered_map<std::string, EvalCacheEntry> evalCache_;
+
+  // Module registry: maps module name to its loaded code entry index in codes_.
+  // Modules are loaded dynamically at runtime (like eval/exec), appended to codes_
+  // with index remapping. Each module's .alc cache contains module-local indices only.
+  std::unordered_map<std::string, size_t> moduleRegistry_;  // moduleName -> codeIndex of module entry code in codes_
+
+  // Dynamically load a module's codes into codes_ and remap indices.
+  // Returns the absolute code index of the module's entry code in codes_.
+  // This follows the same pattern as EvalOrExec: append + remap.
+  size_t LoadModuleCodes(const std::vector<Code> &moduleCodes, const std::string &moduleName);
+
+  // Intern string constant pointers into VM's stringPool_ for lifetime stability.
+  void StabilizeConstants(std::vector<Constant> &constants);
 };
 
 #define BINARY_OP(OpName, OpSymbol)                                                                                  \
