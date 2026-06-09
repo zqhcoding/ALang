@@ -762,6 +762,7 @@ val = 123
 <: %"direct output: {val}\n"
 ```
 注： `print()` 是内置函数，作用等同于 `<:` ，用于标准输出。
+`input()` 是内置函数，作用等同于 `>:input` ，用于标准输入并自动推断类型。
 
 #### 4.7.2 输入运算符 (>:)
 
@@ -778,9 +779,15 @@ age = >:input
 text = >:input
 ```
 
+**使用 input() 内置函数（函数形式的 >:）：**
+```al
+name = input()           # 自动推断类型，等同于 >:input
+<: type(name).name       # 输出类型名
+```
+
 **输入验证模式：**
 ```al
-num = >:input
+num = input()            # 使用 input() 函数
 if num > 0 {
   <: "valid\n"
 } else {
@@ -4912,7 +4919,9 @@ A-Lang 提供以下内置函数，无需导入即可直接使用：
 | `print(x)` | `(any) -> void` | 输出到标准输出（等同于 `<:`） |
 | `assert(x)` | `(bool) -> void` | 运行时断言，false 时抛出 RuntimeError |
 | `eval(code)` | `(str) -> any` | 动态编译并执行代码字符串 |
-| `readLine()` | `() -> str` | 从标准输入读取一行 |
+| `readLine()` | `() -> str` | 从标准输入读取一行（始终返回字符串） |
+| `input()` | `() -> int|float|str` | 从标准输入读取值，自动类型推断（等同于 `>:input`） |
+| `feedInput(str)` | `(str) -> void` | 预置输入到内部队列，供 `input()`/`readLine()`/`>:input` 消费 |
 | `type(x)` | `(any) -> TypeDesc` | 获取类型描述符，`.name` 返回类型名字符串 |
 
 **集合构造函数：**

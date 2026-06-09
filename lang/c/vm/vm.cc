@@ -3729,6 +3729,14 @@ void VM::InstLoadIntrin(ssize_t offset) {
       intrinSlot.value.intr = intrinsic::IntrinsicType_exit;
       break;
     }
+    case intrinsic::IntrinsicType_input: {
+      intrinSlot.value.intr = intrinsic::IntrinsicType_input;
+      break;
+    }
+    case intrinsic::IntrinsicType_feedInput: {
+      intrinSlot.value.intr = intrinsic::IntrinsicType_feedInput;
+      break;
+    }
     default:
       break;
   }
@@ -4276,6 +4284,13 @@ void VM::InstCallIntrin(ssize_t offset) {
       break;
     }
     case intrinsic::IntrinsicType_readLine: {
+      // Check input queue first (for testing via feedInput)
+      if (!inputQueue_.empty()) {
+        std::string line = std::move(inputQueue_.front());
+        inputQueue_.pop_front();
+        resultSlot = Slot::WrapString(stringPool_.Intern(line));
+        break;
+      }
       std::string line;
 #if defined(_WIN32)
       getline(std::cin, line);
@@ -4583,6 +4598,50 @@ void VM::InstCallIntrin(ssize_t offset) {
         code = static_cast<int>(arg.value.float_);
       }
       std::exit(code);
+      break;
+    }
+    case intrinsic::IntrinsicType_input: {
+      if (argsSize != 0) {
+        throw RuntimeError("error: input() requires 0 arguments", GetCurrentLineno(), GetCurrentColStart(),
+                           GetCurrentColLen());
+      }
+      std::string str = ReadInputLine();
+      if ((str.front() == '\'' && str.back() == '\'') ||
+          (str.front() == '\"' && str.back() == '\"')) {
+        resultSlot = Slot::WrapString(stringPool_.Intern(str.substr(1, str.size() - 2)));
+      } else if (str.find('.') != std::string::npos) {
+        resultSlot.type = SlotFloat;
+        try {
+          resultSlot.value.float_ = std::stod(str);
+        } catch (std::invalid_argument &ex) {
+          throw RuntimeError("error: invalid input for float type: " + str, GetCurrentLineno(), GetCurrentColStart(),
+                             GetCurrentColLen());
+        } catch (std::out_of_range &ex) {
+          throw RuntimeError("error: out of range as float type: " + str, GetCurrentLineno(), GetCurrentColStart(),
+                             GetCurrentColLen());
+        }
+      } else {
+        resultSlot.type = SlotInt;
+        try {
+          resultSlot.value.int_ = std::stoi(str);
+        } catch (std::invalid_argument &ex) {
+          throw RuntimeError("error: invalid input for int type: " + str, GetCurrentLineno(), GetCurrentColStart(),
+                             GetCurrentColLen());
+        } catch (std::out_of_range &ex) {
+          throw RuntimeError("error: out of range as int type: " + str, GetCurrentLineno(), GetCurrentColStart(),
+                             GetCurrentColLen());
+        }
+      }
+      break;
+    }
+    case intrinsic::IntrinsicType_feedInput: {
+      if (argsSize != 1) {
+        throw RuntimeError("error: feedInput() requires exactly 1 argument", GetCurrentLineno(), GetCurrentColStart(),
+                           GetCurrentColLen());
+      }
+      const auto &arg = CurrentStack()[CurrentStack().size() - argsSize];
+      inputQueue_.push_back(ToString(arg));
+      resultSlot.type = SlotVoid;
       break;
     }
     default:
@@ -5260,13 +5319,24 @@ void VM::InstCallDirectLocalConstSub(ssize_t offset) {
   AnchorIP();
 }
 
+// Read a line from input queue or stdin.
+std::string VM::ReadInputLine() {
+  if (!inputQueue_.empty()) {
+    std::string line = std::move(inputQueue_.front());
+    inputQueue_.pop_front();
+    return line;
+  }
+  std::string line;
+  getline(std::cin, line);
+  return line;
+}
+
 // Input from standard input stream.
 void VM::InstStdCin(ssize_t offset) {
   auto *slot = &LocalVars()[offset];
 
   // Get input.
-  std::string str;
-  getline(std::cin, str);
+  std::string str = ReadInputLine();
   CHECK_IF_NULL(slot);
   if ((str.front() == '\'' && str.back() == '\'') || (str.front() == '\"' && str.back() == '\"')) {
     *slot = Slot::WrapString(stringPool_.Intern(str.substr(1, str.size() - 2)));

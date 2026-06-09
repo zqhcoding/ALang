@@ -799,6 +799,10 @@ class VM {
   };
   std::unordered_map<std::string, NativeModuleEntry> nativeModuleCache_;
 
+  // Input queue for testing — fed by feedInput(), consumed by input() / readLine() / >:
+  std::deque<std::string> inputQueue_;
+  std::string ReadInputLine();
+
   // === Optimized instructions (instruction_opt.list order) ===
   void InstBinaryAddConst(ssize_t offset);
   void InstBinarySubConst(ssize_t offset);

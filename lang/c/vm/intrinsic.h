@@ -39,6 +39,8 @@ enum IntrinsicType {
   IntrinsicType_min,
   IntrinsicType_max,
   IntrinsicType_exit,
+  IntrinsicType_input,
+  IntrinsicType_feedInput,
 };
 #undef TYPE
 

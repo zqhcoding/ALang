@@ -5019,6 +5019,8 @@ void Compiler::InitIntrinsicSymbols() {
   AddGlobalSymbol("min");
   AddGlobalSymbol("max");
   AddGlobalSymbol("exit");
+  AddGlobalSymbol("input");
+  AddGlobalSymbol("feedInput");
   intrinsicSize_ = symbolPool(0).size();
 }
 
