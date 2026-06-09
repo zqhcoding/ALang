@@ -8,6 +8,10 @@ import net
 import html_to_md
 import web_search
 import preapproved
+import cache
+
+# WebFetch cache: 100 entries, 15 min TTL
+webCache = cache.NewCache(100, 900000)
 # Strip Wikipedia HTML formatting tags from search result snippets.
 # Removes <span class="searchmatch">, </span>, and <span > tags only.
 function StripHtmlTags(s) {
@@ -250,6 +254,10 @@ function WebFetch(args) {
     if url == void || url.len == 0 {
         return "Error: 'url' is required"
     }
+    cached = cache.CacheGet(webCache, url)
+    if cached != void {
+        return cached
+    }
     try {
         response = net.httpGet(url)
         if response != void && response.len > 0 {
@@ -260,10 +268,12 @@ function WebFetch(args) {
             if htmlStart != -1 {
                 md = html_to_md.ConvertHtml(response)
                 if md.len > 0 {
+                    cache.CacheSet(webCache, url, md)
                     return md
                 }
             }
         }
+        cache.CacheSet(webCache, url, response)
         return response
     } catch e {
         return "Error: " + e
