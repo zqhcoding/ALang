@@ -2503,7 +2503,7 @@ Slot VM::EvalOrExec(const char *codeStr, Object *globalDict, Object *localDict, 
   for (size_t i = 0; i < evalCodes.size(); ++i) {
     for (auto &inst : codes_[baseIdx + i].insts) {
       if (inst.inst == Inst_DefineFunc || inst.inst == Inst_DefineGraph || inst.inst == Inst_DefineClass ||
-          inst.inst == Inst_DefineModule || inst.inst == Inst_EnterBlock) {
+          inst.inst == Inst_EnterBlock) {
         inst.offset += baseIdx;
       } else if (inst.inst == Inst_CallDirect) {
         uint64_t packed = static_cast<uint64_t>(inst.offset);
@@ -4880,91 +4880,124 @@ void VM::InstDefineGraph(ssize_t offset) {
   CurrentStack().emplace_back(std::move(graphSlot));
 }
 
-void VM::InstDefineModule(ssize_t offset) {
-  const auto &module = codes()[offset];
-  LOG_OUT << "offset: " << offset << ", module: " << module.name;
-  Slot moduleSlot;
-  moduleSlot.type = SlotModule;
-  moduleSlot.value.offset = offset;
-  moduleSlot.ext.funcExt_.module_ = nullptr;
-  CurrentStack().emplace_back(std::move(moduleSlot));
-}
+// Import and initialize module: offset packs (constIdx << 20) | pairCount
+// Fused LoadModule + ImportModule into one instruction.
+// 1. Load module by name from constant pool (dynamic load or registry lookup)
+// 2. Pop initializer pairs from stack (pairCount * 2 slots)
+// 3. Initialize module, push namespace object result onto stack
+void VM::InstImportModule(ssize_t offset) {
+  const auto packed = static_cast<uint64_t>(offset);
+  size_t constIdx = static_cast<size_t>(packed >> 20);
+  size_t pairCount = static_cast<size_t>(packed & 0xFFFFFULL);
+  size_t argsSize = pairCount * 2;
 
-void VM::InstLoadModule(ssize_t offset) {
-  // offset = constIndex in current Code's constant pool, holding the module name string
-  const auto &constVal = consts()[static_cast<size_t>(offset)];
+  // Step 1: Load module by name from constant pool
+  const auto &constVal = consts()[static_cast<size_t>(constIdx)];
   if (constVal.type != ConstType_str || constVal.value.str == nullptr) {
-    throw RuntimeError("error: LoadModule expects string constant for module name", GetCurrentLineno(),
+    throw RuntimeError("error: ImportModule expects string constant for module name", GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
   }
   const std::string moduleName(constVal.value.str);
 
   // Check if module is already loaded in registry
+  size_t moduleCodeIndex = 0;
   auto it = moduleRegistry_.find(moduleName);
   if (it != moduleRegistry_.end()) {
-    // Module already loaded — push existing SlotModule
-    Slot moduleSlot;
-    moduleSlot.type = SlotModule;
-    moduleSlot.value.offset = static_cast<ssize_t>(it->second);
-    moduleSlot.ext.funcExt_.module_ = nullptr;
-    CurrentStack().emplace_back(std::move(moduleSlot));
-    LOG_OUT << "Module '" << moduleName << "' already loaded at index " << it->second;
-    return;
+    moduleCodeIndex = it->second;
+    LOG_OUT << "Module '" << moduleName << "' already loaded at index " << moduleCodeIndex;
+  } else {
+    // Module not yet loaded — compile/load dynamically
+    std::string currentSourcePath = codes_[frame_->code].name;
+    if (currentSourcePath.empty() || codes_[frame_->code].type != CodeModule) {
+      currentSourcePath = filename_;
+    }
+    std::string moduleFile = nativeModuleLoader_.FindModuleFile(moduleName, currentSourcePath);
+    if (moduleFile.empty()) {
+      throw RuntimeError("error: module '" + moduleName + "' not found", GetCurrentLineno(),
+                         GetCurrentColStart(), GetCurrentColLen());
+    }
+
+    // Try loading from .alc cache first
+    compiler::BytecodeCache cache;
+    std::string cachePath = cache.GetCachePath(moduleName, moduleFile);
+    std::vector<compiler::Code> moduleCodes;
+    compiler::CachedHeader cachedHeader;
+    bool fromCache = false;
+
+    if (cache.IsValid(cachePath, moduleFile)) {
+      if (cache.Load(cachePath, moduleCodes, cachedHeader)) {
+        fromCache = true;
+        LOG_OUT << "Loaded module '" << moduleName << "' from .alc cache: " << cachePath;
+      }
+    }
+
+    if (!fromCache) {
+      // Compile from source
+      lexer::Lexer moduleLexer(moduleFile);
+      parser::Parser moduleParser(&moduleLexer);
+      moduleParser.ParseCode();
+      compiler::Compiler moduleCompiler(&moduleParser, false, false, true, true);
+      moduleCompiler.Compile();
+      moduleCodes = moduleCompiler.codes();
+
+      // Save to cache
+      if (!moduleCompiler.codes().empty()) {
+        cache.Save(cachePath, moduleCompiler.codes(), moduleName, moduleFile);
+        LOG_OUT << "Saved module '" << moduleName << "' to .alc cache: " << cachePath;
+      }
+    }
+
+    moduleCodeIndex = LoadModuleCodes(moduleCodes, moduleName);
+    LOG_OUT << "Module '" << moduleName << "' loaded dynamically at index " << moduleCodeIndex;
   }
 
-  // Module not yet loaded — need to compile/load it dynamically
-  // Use the current frame's code name (source path) as reference for relative imports
-  std::string currentSourcePath = codes_[frame_->code].name;
-  // For the main program frame, fall back to filename_
-  if (currentSourcePath.empty() || codes_[frame_->code].type != CodeModule) {
-    currentSourcePath = filename_;
-  }
-  std::string moduleFile = nativeModuleLoader_.FindModuleFile(moduleName, currentSourcePath);
-  if (moduleFile.empty()) {
-    throw RuntimeError("error: module '" + moduleName + "' not found during dynamic load", GetCurrentLineno(),
-                       GetCurrentColStart(), GetCurrentColLen());
+  // Step 2: Pop initializer pairs from stack
+  std::vector<Slot> initArgs(argsSize);
+  if (argsSize > 0) {
+    if (CurrentStack().size() < argsSize) {
+      throw RuntimeError("error: not enough slots for ImportModule initializer args", GetCurrentLineno(),
+                         GetCurrentColStart(), GetCurrentColLen());
+    }
+    auto argStartIndex = CurrentStack().size() - argsSize;
+    for (size_t i = 0; i < argsSize; ++i) {
+      initArgs[i] = CurrentStack()[argStartIndex + i];
+    }
+    CurrentStack().erase(CurrentStack().begin() + argStartIndex, CurrentStack().end());
   }
 
-  // Try loading from .alc cache first
-  compiler::BytecodeCache cache;
-  std::string cachePath = cache.GetCachePath(moduleName, moduleFile);
-  std::vector<compiler::Code> moduleCodes;
-  compiler::CachedHeader cachedHeader;
-  bool fromCache = false;
-
-  if (cache.IsValid(cachePath, moduleFile)) {
-    if (cache.Load(cachePath, moduleCodes, cachedHeader)) {
-      fromCache = true;
-      LOG_OUT << "Loaded module '" << moduleName << "' from .alc cache: " << cachePath;
+  // Step 3: Initialize module and push namespace result
+  if (pairCount == 0) {
+    auto cachedIter = moduleCache_.find(moduleCodeIndex);
+    if (cachedIter != moduleCache_.end()) {
+      CurrentStack().emplace_back(cachedIter->second);
+      LOG_OUT << "Reused module namespace: " << moduleName;
+      return;
     }
   }
 
-  if (!fromCache) {
-    // Compile from source
-    lexer::Lexer moduleLexer(moduleFile);
-    parser::Parser moduleParser(&moduleLexer);
-    moduleParser.ParseCode();
-    compiler::Compiler moduleCompiler(&moduleParser, false, false, true, true);
-    moduleCompiler.Compile();
-    moduleCodes = moduleCompiler.codes();
+  Object *namespaceObj = GcNew<Object>();
+  namespaceObj->className = moduleName;
+  namespaceObj->classCodeIndex = moduleCodeIndex;
 
-    // Save to cache
-    if (!moduleCompiler.codes().empty()) {
-      cache.Save(cachePath, moduleCompiler.codes(), moduleName, moduleFile);
-      LOG_OUT << "Saved module '" << moduleName << "' to .alc cache: " << cachePath;
+  frame_ = PushFrame(moduleCodeIndex);
+  frame_->type = CodeModule;
+  frame_->moduleObject = namespaceObj;
+  frame_->returnModuleToCaller = true;
+  frame_->cacheModule = (pairCount == 0);
+
+  for (size_t i = 0; i < pairCount; ++i) {
+    const auto &nameSlot = initArgs[i * 2];
+    const auto &valueSlot = initArgs[i * 2 + 1];
+    if (nameSlot.type != SlotString) {
+      throw RuntimeError("error: module initializer name must be string", GetCurrentLineno(), GetCurrentColStart(),
+                         GetCurrentColLen());
     }
+    frame_->initializerOverrides[nameSlot.value.str_] = valueSlot;
   }
 
-  // Load module codes into VM's codes vector with index remapping
-  size_t moduleCodeIndex = LoadModuleCodes(moduleCodes, moduleName);
+  AnchorIP();
 
-  // Push SlotModule pointing to the loaded module
-  Slot moduleSlot;
-  moduleSlot.type = SlotModule;
-  moduleSlot.value.offset = static_cast<ssize_t>(moduleCodeIndex);
-  moduleSlot.ext.funcExt_.module_ = nullptr;
-  CurrentStack().emplace_back(std::move(moduleSlot));
-  LOG_OUT << "Module '" << moduleName << "' loaded dynamically at index " << moduleCodeIndex;
+  LOG_OUT << "Executing module namespace: " << moduleName << " with " << pairCount << " initializer overrides";
 }
 
 size_t VM::LoadModuleCodes(const std::vector<Code> &moduleCodes, const std::string &moduleName) {
@@ -5002,7 +5035,7 @@ size_t VM::LoadModuleCodes(const std::vector<Code> &moduleCodes, const std::stri
     dst.insts = src.insts;
     for (auto &inst : dst.insts) {
       if (inst.inst == Inst_DefineFunc || inst.inst == Inst_DefineGraph || inst.inst == Inst_DefineClass ||
-          inst.inst == Inst_DefineModule || inst.inst == Inst_EnterBlock) {
+          inst.inst == Inst_EnterBlock) {
         inst.offset += baseIdx;
       } else if (inst.inst == Inst_CallDirect) {
         uint64_t packed = static_cast<uint64_t>(inst.offset);
@@ -5018,7 +5051,6 @@ size_t VM::LoadModuleCodes(const std::vector<Code> &moduleCodes, const std::stri
         inst.offset = static_cast<ssize_t>((static_cast<uint64_t>(codeIdx + baseIdx) << 32) |
                                            (static_cast<uint64_t>(localIdx) << 16) | static_cast<uint64_t>(constIdx));
       }
-      // Inst_LoadModule: offset is constIndex (not a code index) — no remapping needed
     }
 
     dst.argNames = src.argNames;
@@ -6460,70 +6492,6 @@ void VM::InstCallMethodExplicit(ssize_t offset) {
 
   LOG_OUT << "Call method explicit: " << targetClassName << "." << methodName << " on object of class "
           << obj->className;
-}
-
-// Import and initialize module with optional name/value initializer overrides.
-void VM::InstImportModule(ssize_t offset) {
-  LOG_OUT << "offset: " << offset;
-  size_t pairCount = static_cast<size_t>(offset);
-  size_t argsSize = pairCount * 2;
-
-  if (CurrentStack().size() < argsSize + 1) {
-    throw RuntimeError("error: not enough slots for ImportModule. stack size: " + std::to_string(CurrentStack().size()),
-                       GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
-  }
-
-  std::vector<Slot> initArgs(argsSize);
-  auto argStartIndex = CurrentStack().size() - argsSize;
-  for (size_t i = 0; i < argsSize; ++i) {
-    initArgs[i] = CurrentStack()[argStartIndex + i];
-  }
-  CurrentStack().erase(CurrentStack().begin() + argStartIndex, CurrentStack().end());
-
-  Slot moduleSlot = CurrentStack().back();
-  CurrentStack().pop_back();
-
-  if (moduleSlot.type != SlotModule) {
-    throw RuntimeError("error: expected module slot for ImportModule, got: " + std::string(GetSlotTypeStr(moduleSlot)),
-                       GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
-  }
-
-  size_t moduleCodeIndex = moduleSlot.value.offset;
-  const Code &moduleCode = codes_[moduleCodeIndex];
-  const std::string &moduleName = moduleCode.name;
-
-  if (pairCount == 0) {
-    auto cachedIter = moduleCache_.find(moduleCodeIndex);
-    if (cachedIter != moduleCache_.end()) {
-      CurrentStack().emplace_back(cachedIter->second);
-      LOG_OUT << "Reused module namespace: " << moduleName;
-      return;
-    }
-  }
-
-  Object *namespaceObj = GcNew<Object>();
-  namespaceObj->className = moduleName;
-  namespaceObj->classCodeIndex = moduleCodeIndex;
-
-  frame_ = PushFrame(moduleCodeIndex);
-  frame_->type = CodeModule;
-  frame_->moduleObject = namespaceObj;
-  frame_->returnModuleToCaller = true;
-  frame_->cacheModule = (pairCount == 0);
-
-  for (size_t i = 0; i < pairCount; ++i) {
-    const auto &nameSlot = initArgs[i * 2];
-    const auto &valueSlot = initArgs[i * 2 + 1];
-    if (nameSlot.type != SlotString) {
-      throw RuntimeError("error: module initializer name must be string", GetCurrentLineno(), GetCurrentColStart(),
-                         GetCurrentColLen());
-    }
-    frame_->initializerOverrides[nameSlot.value.str_] = valueSlot;
-  }
-
-  AnchorIP();
-
-  LOG_OUT << "Executing module namespace: " << moduleName << " with " << pairCount << " initializer overrides";
 }
 
 // Unary tilde: list reverse (~arr)

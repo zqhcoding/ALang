@@ -1,0 +1,382 @@
+--------------------
+----- bytecode -----
+total codes: 2
+----------
+code: <module '/home/zqh/repo/alang/lang/sample/insts/allin.al'>
+instructions:
+8       0       ImportModule    const=0 pairs=0 (allin_base)
+        1       StoreLocal      24 (symbol:allin_base)
+
+9       2       ImportModule    const=1 pairs=0 (allin_class)
+        3       StoreLocal      25 (symbol:allin_class)
+
+10      4       ImportModule    const=2 pairs=0 (allin_closure)
+        5       StoreLocal      26 (symbol:allin_closure)
+
+11      6       ImportModule    const=3 pairs=0 (allin_exception)
+        7       StoreLocal      27 (symbol:allin_exception)
+
+12      8       ImportModule    const=4 pairs=0 (allin_co)
+        9       StoreLocal      28 (symbol:allin_co)
+
+15      10      ImportModule    const=5 pairs=0 (allin_class)
+        11      StoreLocal      29 (symbol:cls_mod)
+
+18      12      ImportModule    const=6 pairs=0 (allin_closure)
+        13      LoadAttr        30 (MakeAdder)
+        14      StoreLocal      30 (symbol:MakeAdder)
+
+21      15      LoadConst       7 ('math')
+        16      ImportNativeModulepairs=0
+        17      StoreLocal      31 (symbol:math)
+
+22      18      LoadConst       8 ('os')
+        19      ImportNativeModulepairs=0
+        20      StoreLocal      32 (symbol:os)
+
+23      21      LoadConst       9 ('time')
+        22      ImportNativeModulepairs=0
+        23      StoreLocal      33 (symbol:time)
+
+24      24      LoadConst       10 ('json')
+        25      ImportNativeModulepairs=0
+        26      StoreLocal      34 (symbol:json)
+
+25      27      LoadConst       11 ('fs')
+        28      ImportNativeModulepairs=0
+        29      StoreLocal      35 (symbol:fs)
+
+26      30      LoadConst       12 ('re')
+        31      ImportNativeModulepairs=0
+        32      StoreLocal      36 (symbol:re)
+
+27      33      LoadConst       13 ('net')
+        34      ImportNativeModulepairs=0
+        35      StoreLocal      37 (symbol:net)
+
+30      36      LoadLocal       31 (symbol:math)
+        37      LoadAttr        38 (PI)
+        38      StdCout
+
+31      39      LoadConst       14 ('\n')
+        40      StdCout
+
+32      41      LoadLocal       31 (symbol:math)
+        42      LoadAttr        39 (E)
+        43      StdCout
+
+33      44      LoadConst       14 ('\n')
+        45      StdCout
+
+34      46      LoadLocal       31 (symbol:math)
+        47      LoadConst       15 ('sin')
+        48      LoadConst       16 (1)
+        49      CallMethod      method=0 argc=1
+        50      StdCout
+
+35      51      LoadConst       14 ('\n')
+        52      StdCout
+
+36      53      LoadLocal       31 (symbol:math)
+        54      LoadConst       17 ('sqrt')
+        55      LoadConst       18 (4)
+        56      CallMethod      method=0 argc=1
+        57      StdCout
+
+37      58      LoadConst       14 ('\n')
+        59      StdCout
+
+39      60      LoadLocal       32 (symbol:os)
+        61      LoadConst       19 ('getEnv')
+        62      LoadConst       20 ('HOME')
+        63      CallMethod      method=0 argc=1
+        64      StdCout
+
+40      65      LoadConst       14 ('\n')
+        66      StdCout
+
+42      67      LoadLocal       33 (symbol:time)
+        68      LoadConst       21 ('timeNs')
+        69      CallMethod      method=0 argc=0
+        70      StdCout
+
+43      71      LoadConst       14 ('\n')
+        72      StdCout
+
+45      73      LoadLocal       34 (symbol:json)
+        74      LoadConst       22 ('encode')
+        75      LoadIntrin      7 (dict)
+        76      LoadConst       23 ('key')
+        77      LoadConst       24 ('value')
+        78      CallIntrin
+        79      CallMethod      method=0 argc=1
+        80      StoreLocal      45 (symbol:jsonData)
+
+46      81      LoadLocal       45 (symbol:jsonData)
+        82      StdCout
+
+47      83      LoadConst       14 ('\n')
+        84      StdCout
+
+49      85      LoadLocal       35 (symbol:fs)
+        86      LoadConst       25 ('exists')
+        87      LoadConst       26 ('lang/sample/insts/allin.al')
+        88      CallMethod      method=0 argc=1
+        89      StdCout
+
+50      90      LoadConst       14 ('\n')
+        91      StdCout
+
+54      92      LoadLocal       26 (symbol:allin_closure)
+        93      LoadConst       27 ('MakeAdder')
+        94      LoadConst       28 (5)
+        95      CallMethod      method=0 argc=1
+        96      StoreLocal      47 (symbol:adder5)
+
+55      97      LoadLocal       47 (symbol:adder5)
+        98      LoadConst       29 (10)
+        99      DoCall
+        100     StdCout
+
+56      101     LoadConst       14 ('\n')
+        102     StdCout
+
+59      103     LoadLocal       29 (symbol:cls_mod)
+        104     LoadConst       30 ('Animal')
+        105     CallMethod      method=0 argc=0
+        106     StoreLocal      49 (symbol:cObj)
+
+60      107     LoadLocal       49 (symbol:cObj)
+        108     LoadConst       31 ('SetName')
+        109     LoadConst       32 ('Parrot')
+        110     CallMethod      method=0 argc=1
+        111     PopTop
+
+61      112     LoadLocal       49 (symbol:cObj)
+        113     LoadConst       33 ('Speak')
+        114     CallMethod      method=0 argc=0
+        115     PopTop
+
+64      116     LoadLocal       30 (symbol:MakeAdder)
+        117     LoadConst       34 (7)
+        118     DoCall
+        119     StoreLocal      52 (symbol:directAdder)
+
+65      120     LoadLocal       52 (symbol:directAdder)
+        121     LoadConst       35 (3)
+        122     DoCall
+        123     StdCout
+
+66      124     LoadConst       14 ('\n')
+        125     StdCout
+
+69      126     DefineGraph
+        127     StoreGlobal     53 (TinyNet)
+
+74      128     LoadConst       36 ('=== allin.al complete ===\n')
+        129     StdCout
+symbols:
+0       bool
+1       int
+2       float
+3       str
+4       fstr
+5       list
+6       set
+7       dict
+8       tensor
+9       void
+10      print
+11      assert
+12      eval
+13      exec
+14      readLine
+15      type
+16      len
+17      range
+18      chr
+19      ord
+20      abs
+21      min
+22      max
+23      exit
+24      allin_base
+25      allin_class
+26      allin_closure
+27      allin_exception
+28      allin_co
+29      cls_mod
+30      MakeAdder
+31      math
+32      os
+33      time
+34      json
+35      fs
+36      re
+37      net
+38      PI
+39      E
+40      sin
+41      sqrt
+42      getEnv
+43      timeNs
+44      encode
+45      jsonData
+46      exists
+47      adder5
+48      Animal
+49      cObj
+50      SetName
+51      Speak
+52      directAdder
+53      TinyNet
+constants:
+0       str     'allin_base'
+1       str     'allin_class'
+2       str     'allin_closure'
+3       str     'allin_exception'
+4       str     'allin_co'
+5       str     'allin_class'
+6       str     'allin_closure'
+7       str     'math'
+8       str     'os'
+9       str     'time'
+10      str     'json'
+11      str     'fs'
+12      str     're'
+13      str     'net'
+14      str     '\n'
+15      str     'sin'
+16      float   1
+17      str     'sqrt'
+18      float   4
+19      str     'getEnv'
+20      str     'HOME'
+21      str     'timeNs'
+22      str     'encode'
+23      str     'key'
+24      str     'value'
+25      str     'exists'
+26      str     'lang/sample/insts/allin.al'
+27      str     'MakeAdder'
+28      int     5
+29      int     10
+30      str     'Animal'
+31      str     'SetName'
+32      str     'Parrot'
+33      str     'Speak'
+34      int     7
+35      int     3
+36      str     '=== allin.al complete ===\n'
+----------
+code: <graph 'TinyNet'>
+arguments:
+0       x 0
+instructions:
+70      0       LoadOps         0 (add)
+        1       LoadLocal       0 (symbol:x)
+        2       LoadLocal       0 (symbol:x)
+        3       CallOps
+        4       StoreLocal      1 (symbol:y)
+
+71      5       LoadLocalReturn 1 (y)
+symbols:
+0       x
+1       y
+constants:
+positive
+0
+2
+0123442
+Hello World
+Hi A-Lang
+StdCout output
+HELLO WORLD
+hello world
+3
+hello A-Lang
+1,1,3,4,5
+5
+[2, 4, 6]
+[c, b, a]
+3
+1
+true
+[30, 20, 10]
+int
+str
+list
+3
+A
+65
+5
+3
+7
+false
+3
+42
+42
+999
+3
+50
+5
+10
+2
+13
+a < b
+18
+3
+7.5
+7.5
+8
+flag is true
+inside block
+31I am Dog
+I am Cat
+I am Buddy, a Golden
+Derived.Method1
+Base2.Method2
+Derived.Method1
+Base2.Method2
+Child.Hello
+Parent.Hello
+20
+hello
+42
+(3,4)
+8
+13
+105
+115
+11
+12
+12.566370614359172
+42
+error message
+Caught int: 42
+Caught bool: false
+Caught string: string error
+Caught int: 99
+Caught with bare catch
+In try
+Finally always runs
+Caught: error
+Cleanup done
+Caught div error: error: should not div 0
+Inner catch: inner
+Outer catch: outer
+First catch: original
+Re-thrown: original
+Wrapped: from Risky
+false
+Hello from coroutine
+42
+true
+Computing 10 + 20
+30
+3.1415926535897931
+2.7182818284590451
+0.8414709848078965
+2
+/home/zqh
+1781054315686861295

@@ -38,8 +38,6 @@ INSTRUCTION(CallOps)     // Call ops. Like Call.
 INSTRUCTION(ReturnVal)   // Return the value to caller frame.
 INSTRUCTION(DefineFunc)  // Make a new function with context.
 INSTRUCTION(DefineGraph) // Make a new graph with context.
-INSTRUCTION(DefineModule) // Legacy: replaced by LoadModule for new bytecode. Kept for backward cache compat.
-INSTRUCTION(LoadModule)   // Load module by name: offset = constIndex of module name string.
 INSTRUCTION(EnterBlock)  // Enter a block with context.
 INSTRUCTION(Compare)     // Compare two operand by ==, !=, >, <, >=, or <=.
 INSTRUCTION(JumpTrue)    // Jump to offset if the condition is true.
@@ -59,7 +57,7 @@ INSTRUCTION(LoadSlice)    // Load slice from array/string (arr[start:end] / str[
 INSTRUCTION(StoreSlice)   // Store slice to array/list (arr[start:end] = val).
 INSTRUCTION(CallMethod)  // Call method on object.
 INSTRUCTION(CallMethodExplicit) // Call method with explicit target class (ParentClass.method()).
-INSTRUCTION(ImportModule) // Import and initialize module with args.
+INSTRUCTION(ImportModule) // Import and initialize module: offset packs (constIdx << 20) | pairCount
 INSTRUCTION(ImportNativeModule) // Import native .so module: offset = initializer pair count
 INSTRUCTION(UnaryTilde)  // Do unary tilde operation (list reverse).
 INSTRUCTION(TryEnter)       // Push exception handler: offset packs (catchPc << 20) | catchVarIndex

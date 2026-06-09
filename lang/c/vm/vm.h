@@ -733,8 +733,6 @@ class VM {
   void InstReturnVal(ssize_t offset);
   void InstDefineFunc(ssize_t offset);
   void InstDefineGraph(ssize_t offset);
-  void InstDefineModule(ssize_t offset);
-  void InstLoadModule(ssize_t offset);
   void InstEnterBlock(ssize_t offset);
   void InstCompare(ssize_t offset);
   void InstJumpTrue(ssize_t offset);
