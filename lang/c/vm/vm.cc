@@ -873,7 +873,11 @@ Slot VM::HandleStringMethod(GcString *gs, const std::string &method, const std::
       throw RuntimeError("error: str.find() requires a string argument", GetCurrentLineno(), GetCurrentColStart(),
                          GetCurrentColLen());
     }
-    size_t pos = strVal.find(args[0].value.str_);
+    size_t startPos = 0;
+    if (args.size() >= 2 && args[1].type == SlotInt) {
+      startPos = static_cast<size_t>(args[1].value.int_);
+    }
+    size_t pos = strVal.find(args[0].value.str_, startPos);
     result.type = SlotInt;
     result.value.int_ = (pos == std::string::npos) ? -1 : static_cast<ssize_t>(pos);
   } else if (method == "rFind") {

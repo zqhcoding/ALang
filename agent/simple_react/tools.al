@@ -5,6 +5,9 @@ import json
 import fs
 import net
 
+import html_to_md
+import web_search
+import preapproved
 # Strip Wikipedia HTML formatting tags from search result snippets.
 # Removes <span class="searchmatch">, </span>, and <span > tags only.
 function StripHtmlTags(s) {
@@ -248,28 +251,36 @@ function WebFetch(args) {
         return "Error: 'url' is required"
     }
     try {
-        return net.httpGet(url)
+        response = net.httpGet(url)
+        if response != void && response.len > 0 {
+            htmlStart = response.find("<html")
+            if htmlStart == -1 { htmlStart = response.find("<!DOCTYPE") }
+            if htmlStart == -1 { htmlStart = response.find("<!doctype") }
+            if htmlStart == -1 { htmlStart = response.find("<HTML") }
+            if htmlStart != -1 {
+                md = html_to_md.ConvertHtml(response)
+                if md.len > 0 {
+                    return md
+                }
+            }
+        }
+        return response
     } catch e {
         return "Error: " + e
     }
 }
 
-# Search Wikipedia (Chinese + English) via the MediaWiki API. JSON args: {query: str}.
-# Uses curl via os.popen to call the JSON API. Deduplicates results by title.
-# Strips HTML tags from snippets. Returns up to 3 numbered results with URL.
-# TODO: replace curl with net.httpGet when net module's JSON API handling is ready.
+
+# Search the web using multi-engine search. JSON args: {query: str}.
+# Delegates to web_search.WebSearch() which tries Bing CN -> 360 -> Sogou.
 #
 # Return values:
-#   string  (starts with "1.") — Numbered search results, one per line.
-#   string  "Error: no results found"
-#           — API was reachable but returned zero results for the query.
-#             This is the expected result for gibberish/nonsense queries.
-#   string  "Error: network error: cannot reach Wikipedia API"
-#           — Could not reach the Wikipedia API (no internet, DNS failure,
-#             connection timeout, or the response was not valid JSON).
-#             Both zh.wikipedia.org and en.wikipedia.org were tried.
-#   string  "Error: invalid JSON arguments ..."  — json.parse failure.
-#   string  "Error: 'query' is required"          — missing/empty query.
+#   string  (starts with "1.") -- Numbered search results, one per line.
+#   string  "Error: no results found" -- Engines were reachable but returned nothing.
+#   string  "Error: network error: cannot reach search engine"
+#           -- All engines unreachable (no internet, DNS failure, timeout).
+#   string  "Error: invalid JSON arguments ..." -- json.parse failure.
+#   string  "Error: query is required" -- missing/empty query.
 function WebSearch(args) {
     data = json.parse(args)
     if data == void {
@@ -279,77 +290,7 @@ function WebSearch(args) {
     if query == void || query.len == 0 {
         return "Error: 'query' is required"
     }
-    seenTitles = []
-    results = []
-    hadAnyValidResponse = false
-    domains = ["zh", "en"]
-    querySafe = query.replace("'", "'\\''")
-
-    for domainIdx : [0, 1] {
-        subdomain = domains[domainIdx]
-        url = %"https://{subdomain}.wikipedia.org/w/api.php"
-        cmd = %"curl -s --connect-timeout 5 -G '{url}' --data-urlencode 'action=query' --data-urlencode 'list=search' --data-urlencode 'srsearch={querySafe}' --data-urlencode 'format=json' --data-urlencode 'srlimit=5'"
-        responseJson = os.popen(cmd, "r")
-        if responseJson.len == 0 {
-            continue
-        }
-        data = json.parse(responseJson)
-        if data == void {
-            continue
-        }
-        if not data.contains("query") {
-            continue
-        }
-        queryData = data["query"]
-        if not queryData.contains("search") {
-            continue
-        }
-        hadAnyValidResponse = true
-        searchItems = queryData["search"]
-        for item : searchItems {
-            if results.len >= 3 {
-                break
-            }
-            title = item["title"]
-            isNew = true
-            for seen : seenTitles {
-                if title == seen {
-                    isNew = false
-                    break
-                }
-            }
-            if not isNew {
-                continue
-            }
-            seenTitles.append(title)
-            snippet = StripHtmlTags(item["snippet"])
-            pageUrl = %"https://{subdomain}.wikipedia.org/wiki/{title.replace(' ', '_')}"
-            entry = title
-            if snippet.len > 0 {
-                entry = entry + "\n   " + snippet
-            }
-            entry = entry + "\n   " + pageUrl
-            results.append(entry)
-        }
-    }
-
-    if results.len == 0 {
-        if hadAnyValidResponse {
-            return "Error: no results found"
-        }
-        return "Error: network error: cannot reach Wikipedia API"
-    }
-
-    output = ""
-    idx = 1
-    for r : results {
-        if output.len > 0 {
-            output = output + "\n"
-        }
-        output = output + idx + ". " + r
-        idx = idx + 1
-    }
-    return output
+    return web_search.WebSearch(query)
 }
 
 TOOLS = {
@@ -363,9 +304,6 @@ TOOLS = {
     "websearch": 'WebSearch[args] - search the web. JSON: {"query": <str>}. Example: WebSearch[{"query": "Eiffel Tower height"}]'
 }
 
-# Build the tool documentation string shown to the LLM in the system prompt.
-# Iterates the TOOLS dict and renders one "- name - description" line per tool.
-# Appends the built-in 'finish' pseudo-tool at the end of the list.
 function Docs() {
     result = ""
     for key : TOOLS.keys() {

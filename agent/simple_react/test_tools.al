@@ -153,7 +153,7 @@ function RunTests() {
     Pass()
 
     Test("Read existing file (tools.al)")
-    r = tools.Read('{"path": "agent/simple_react/tools.al"}')
+    r = tools.Read('{"path": "tools.al"}')
     assert(r != void)
     assert(r.len > 0)
     assert(r.find("function Bash") != -1)
@@ -307,7 +307,7 @@ function RunTests() {
     Pass()
 
     Test("Glob find .al files in agent/simple_react")
-    r = tools.Glob('{"pattern": "*.al", "path": "agent/simple_react"}')
+    r = tools.Glob('{"pattern": "*.al", "path": "."}')
     assert(r != void)
     assert(r.len > 0)
     assert(r.find("tools.al") != -1)
@@ -335,21 +335,21 @@ function RunTests() {
     Pass()
 
     Test("Grep content mode")
-    r = tools.Grep('{"pattern": "function Bash", "path": "agent/simple_react/tools.al", "output_mode": "content"}')
+    r = tools.Grep('{"pattern": "function Bash", "path": "tools.al", "output_mode": "content"}')
     assert(r != void)
     assert(r.len > 0)
     assert(r.find("function Bash") != -1)
     Pass()
 
     Test("Grep files_with_matches mode")
-    r = tools.Grep('{"pattern": "import", "path": "agent/simple_react", "output_mode": "files_with_matches"}')
+    r = tools.Grep('{"pattern": "import", "path": ".", "output_mode": "files_with_matches"}')
     assert(r != void)
     assert(r.len > 0)
     assert(r.find("tools.al") != -1)
     Pass()
 
     Test("Grep count mode")
-    r = tools.Grep('{"pattern": "import", "path": "agent/simple_react/tools.al", "output_mode": "count"}')
+    r = tools.Grep('{"pattern": "import", "path": "tools.al", "output_mode": "count"}')
     assert(r != void)
     assert(r.len > 0)
     assert(r.trim().len > 0)
