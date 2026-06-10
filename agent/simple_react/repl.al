@@ -3,12 +3,10 @@
 
 import agent/react
 import agent/style
-
-BANNER = %"Local ReAct agent (Qwen3 8B via Ollama).\nType a question. Multi-turn: each follow-up sees the full prior conversation.\nCommands: 'quit' or Ctrl-D to exit, '/clear' to clear history, '/history' to dump messages."
+import agent/banner
 
 function main() {
-    style.ColorPrintBold(style.ANSI_CYAN, BANNER)
-    <: "\n"
+    banner.ShowBanner()
     messages = []
     messages.append({"role": "system", "content": react.SYSTEM_PROMPT})
     emptyCount = 0

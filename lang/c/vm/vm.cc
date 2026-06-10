@@ -4288,6 +4288,8 @@ void VM::InstCallIntrin(ssize_t offset) {
       break;
     }
     case intrinsic::IntrinsicType_readLine: {
+      // Flush stdout before reading input to ensure prompt is visible
+      std::cout << std::flush;
       // Check input queue first (for testing via feedInput)
       if (!inputQueue_.empty()) {
         std::string line = std::move(inputQueue_.front());
