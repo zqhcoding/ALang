@@ -605,3 +605,10 @@ Key syntax features:
   3. Modify `modules/net/libhv-src/hconfig.h` to `#define WITH_OPENSSL 1`
   4. Rebuild the net module
 - Once done: update `agent/simple_react/tools.al` WebSearch to use `net.httpGet` instead of `os.popen("curl...")`
+
+### TODO: Support Unicode in Lexer/Parser
+
+- The lexer/parser currently rejects non-ASCII characters in source code (identifiers, operators produce "unrecognized character" errors)
+- `chr()` wraps modulo 256 — only single bytes, not full Unicode
+- For banner: must use `chr(226)+chr(150)+chr(145)` at runtime instead of literal `░▒▓█`
+- To fix: update lexer to accept UTF-8 multi-byte sequences in identifiers/string literals
