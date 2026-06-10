@@ -109,16 +109,10 @@ std::string BytecodeCache::GetCachePath(const std::string &moduleName, const std
   return cachePath;
 }
 
-bool BytecodeCache::IsValid(const std::string &cachePath, const std::string &sourceFile) {
+bool BytecodeCache::IsValid(const std::string &cachePath, const std::string &sourceFile, bool skipSourceValidation) {
   // Check cache file exists
   struct stat cacheStat;
   if (stat(cachePath.c_str(), &cacheStat) != 0) {
-    return false;
-  }
-
-  // Check source file exists
-  struct stat sourceStat;
-  if (stat(sourceFile.c_str(), &sourceStat) != 0) {
     return false;
   }
 
@@ -145,7 +139,25 @@ bool BytecodeCache::IsValid(const std::string &cachePath, const std::string &sou
   header.fileSize = ReadU32(in);
   in.read(reinterpret_cast<char *>(header.contentHash.data()), kHashSize);
 
+  // Read dependency list (after content hash, before string pool)
+  uint32_t depCount = ReadVarintU32(in);
+  header.dependencies.resize(depCount);
+  for (uint32_t i = 0; i < depCount; ++i) {
+    header.dependencies[i] = ReadString(in);
+  }
+
   in.close();
+
+  if (skipSourceValidation) {
+    // For standalone .alc execution: only check magic + version, skip source file checks
+    return true;
+  }
+
+  // Check source file exists
+  struct stat sourceStat;
+  if (stat(sourceFile.c_str(), &sourceStat) != 0) {
+    return false;
+  }
 
   // Compare file size first (fast check)
   if (static_cast<uint32_t>(sourceStat.st_size) != header.fileSize) {
@@ -185,6 +197,9 @@ bool BytecodeCache::Save(const std::string &cachePath, const std::vector<Code> &
 
   auto contentHash = ComputeHash(sourceFile);
 
+  // Extract dependencies from codes
+  auto dependencies = ExtractDependencies(codes);
+
   // Write header
   WriteU32(out, kCacheMagic);
   WriteU32(out, kCacheVersion);
@@ -193,6 +208,12 @@ bool BytecodeCache::Save(const std::string &cachePath, const std::vector<Code> &
   WriteU64(out, static_cast<uint64_t>(sourceStat.st_mtime));
   WriteU32(out, static_cast<uint32_t>(sourceStat.st_size));
   out.write(reinterpret_cast<const char *>(contentHash.data()), kHashSize);
+
+  // Write dependency list
+  WriteVarintU32(out, static_cast<uint32_t>(dependencies.size()));
+  for (const auto &dep : dependencies) {
+    WriteString(out, dep);
+  }
 
   // Build string pool
   auto stringPool = BuildStringPool(codes);
@@ -244,6 +265,13 @@ bool BytecodeCache::Load(const std::string &cachePath, std::vector<Code> &codes,
   header.fileSize = ReadU32(in);
   in.read(reinterpret_cast<char *>(header.contentHash.data()), kHashSize);
 
+  // Read dependency list (after content hash, before string pool)
+  uint32_t depCount = ReadVarintU32(in);
+  header.dependencies.resize(depCount);
+  for (uint32_t i = 0; i < depCount; ++i) {
+    header.dependencies[i] = ReadString(in);
+  }
+
   // Read string pool - use varint for size
   uint32_t poolSize = ReadVarintU32(in);
   std::vector<std::string> stringPool(poolSize);
@@ -273,9 +301,81 @@ void BytecodeCache::ClearCache(const std::string &cacheDir) {
   (void)ret;
 }
 
-void BytecodeCache::Dump(const std::vector<Code> &codes) {
+std::vector<std::string> BytecodeCache::ExtractDependencies(const std::vector<Code> &codes) {
+  std::vector<std::string> dependencies;
+  std::unordered_set<std::string> seen;
+  for (const auto &code : codes) {
+    for (const auto &inst : code.insts) {
+      if (inst.inst == Inst_ImportModule) {
+        auto packed = static_cast<uint64_t>(inst.offset);
+        size_t constIdx = static_cast<size_t>(packed >> 20);
+        if (constIdx < code.constants.size()) {
+          const auto &cons = code.constants[constIdx];
+          if (cons.type == ConstType_str && cons.value.str != nullptr) {
+            std::string modName(cons.value.str);
+            if (!seen.count(modName)) {
+              seen.insert(modName);
+              dependencies.push_back(modName);
+            }
+          }
+        }
+      }
+    }
+  }
+  return dependencies;
+}
+
+bool BytecodeCache::SaveStandalone(const std::string &cachePath, const std::vector<Code> &codes,
+                                   const std::string &moduleName) {
+  std::ofstream out(cachePath, std::ios::binary);
+  if (!out) {
+    LOG_ERROR << "Failed to open cache file for writing: " << cachePath;
+    return false;
+  }
+
+  // Extract dependencies from codes
+  auto dependencies = ExtractDependencies(codes);
+
+  // Write header with zero source metadata (no source dependency)
+  WriteU32(out, kCacheMagic);
+  WriteU32(out, kCacheVersion);
+  WriteString(out, moduleName);
+  WriteString(out, moduleName);  // sourcePath = moduleName for standalone
+  WriteU64(out, 0);              // timestamp = 0
+  WriteU32(out, 0);              // fileSize = 0
+  std::array<uint8_t, kHashSize> zeroHash = {};
+  out.write(reinterpret_cast<const char *>(zeroHash.data()), kHashSize);
+
+  // Write dependency list
+  WriteVarintU32(out, static_cast<uint32_t>(dependencies.size()));
+  for (const auto &dep : dependencies) {
+    WriteString(out, dep);
+  }
+
+  // Build string pool
+  auto stringPool = BuildStringPool(codes);
+  auto stringIndex = BuildStringIndex(stringPool);
+
+  // Write string pool
+  WriteVarintU32(out, static_cast<uint32_t>(stringPool.size()));
+  for (const auto &s : stringPool) {
+    WriteString(out, s);
+  }
+
+  // Write codes
+  WriteVarintU32(out, static_cast<uint32_t>(codes.size()));
+  for (const auto &code : codes) {
+    SerializeCode(out, code, stringPool, stringIndex);
+  }
+
+  out.close();
+  LOG_OUT << "Saved standalone bytecode cache: " << cachePath << " (" << codes.size() << " codes)";
+  return true;
+}
+
+void BytecodeCache::Dump(const std::vector<Code> &codes, const std::string &moduleName) {
   std::cout << "--------------------" << std::endl;
-  std::cout << "----- bytecode -----" << std::endl;
+  std::cout << "----- bytecode [" << moduleName << "] -----" << std::endl;
   std::cout << "total codes: " << codes.size() << std::endl;
   for (size_t codeIndex = 0; codeIndex < codes.size(); ++codeIndex) {
     const auto &code = codes[codeIndex];

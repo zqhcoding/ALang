@@ -1001,8 +1001,8 @@ bool Compiler::CompileReturn(StmtConstPtr stmt) {
   }
   // Pop any active exception handlers before returning
   for (size_t i = 0; i < tryDepth_; ++i) {
-    AddInstruction({.inst = Inst_TryExit, .offset = 0, .lineno = stmt->lineStart, .colStart = stmt->columnStart,
-                    .colLen = 0});
+    AddInstruction(
+      {.inst = Inst_TryExit, .offset = 0, .lineno = stmt->lineStart, .colStart = stmt->columnStart, .colLen = 0});
   }
   // Handle return value.
   const auto &returnVal = stmt->stmt.Return.value;
@@ -2281,8 +2281,8 @@ bool Compiler::CompileBreak(StmtConstPtr stmt) {
 
   // Pop any active exception handlers before jumping to loop exit
   for (size_t i = 0; i < tryDepth_; ++i) {
-    AddInstruction({.inst = Inst_TryExit, .offset = 0, .lineno = stmt->lineStart, .colStart = stmt->columnStart,
-                    .colLen = 0});
+    AddInstruction(
+      {.inst = Inst_TryExit, .offset = 0, .lineno = stmt->lineStart, .colStart = stmt->columnStart, .colLen = 0});
   }
   // Generate jump to loop exit
   // The actual jump target will be patched by the enclosing loop (while/for)
@@ -2315,8 +2315,8 @@ bool Compiler::CompileContinue(StmtConstPtr stmt) {
 
   // Pop any active exception handlers before jumping to loop condition
   for (size_t i = 0; i < tryDepth_; ++i) {
-    AddInstruction({.inst = Inst_TryExit, .offset = 0, .lineno = stmt->lineStart, .colStart = stmt->columnStart,
-                    .colLen = 0});
+    AddInstruction(
+      {.inst = Inst_TryExit, .offset = 0, .lineno = stmt->lineStart, .colStart = stmt->columnStart, .colLen = 0});
   }
   // Generate jump to loop condition/increment
   // The actual jump target will be patched by the enclosing loop (while/for)
@@ -5103,556 +5103,63 @@ bool Compiler::CompileWildcard(ExprConstPtr expr) {
 }
 
 void Compiler::Dump() {
-  std::cout << "--------------------" << std::endl;
-  std::cout << "----- bytecode -----" << std::endl;
-  std::cout << "total codes: " << codes().size() << std::endl;
-  for (size_t codeIndex = 0; codeIndex < codes().size(); ++codeIndex) {
-    const auto &code = codes()[codeIndex];
-    std::cout << "----------" << std::endl;
-    std::cout << "code: <" << ToStr(code.type) << " '" << code.name << "'>";
-    std::cout << std::endl;
-    if (!code.argNames.empty()) {
-      std::cout << "arguments:" << std::endl;
-      for (size_t i = 0; i < code.argNames.size(); ++i) {
-        const auto &arg = code.argNames[i];
-        const auto idx = code.argIndexes[i];
-        const auto &def = code.argDefaults[i];
-        std::cout << std::setfill(' ') << std::setw(8) << std::left << i;
-        // Handle pre-converted constants based on type
-        bool hasDefault = false;
-        std::string defaultStr;
-        switch (def.type) {
-          case ConstType_int:
-            hasDefault = true;
-            defaultStr = std::to_string(def.value.int_);
-            break;
-          case ConstType_float:
-            hasDefault = true;
-            defaultStr = std::to_string(def.value.float_);
-            break;
-          case ConstType_bool:
-            hasDefault = true;
-            defaultStr = def.value.bool_ ? "true" : "false";
-            break;
-          case ConstType_str:
-          case ConstType_fstr:
-            hasDefault = (def.value.str != nullptr);
-            if (hasDefault) {
-              defaultStr = def.value.str;
-            }
-            break;
-          case ConstType_void:
-            hasDefault = true;
-            defaultStr = "void";
-            break;
-          default:
-            hasDefault = false;
-            break;
-        }
-        if (hasDefault && !defaultStr.empty()) {
-          std::cout << std::setfill(' ') << std::setw(8) << std::left << arg << ' ' << idx << ' ';
-          std::cout << defaultStr;
-        } else {
-          std::cout << arg << ' ' << idx;
-        }
-        std::cout << std::endl;
-      }
-    }
+  BytecodeCache::Dump(codes_, filename_);
+  // Dump all imported modules (direct + transitive)
+  auto allModuleCodes = CollectTransitiveModuleCodes();
+  for (const auto &[modName, modCodes] : allModuleCodes) {
+    BytecodeCache::Dump(modCodes, modName);
+  }
+}
 
-    std::cout << "instructions:" << std::endl;
-    ssize_t lastLineno = -1;
-    for (size_t i = 0; i < code.insts.size(); ++i) {
-      const auto &inst = code.insts[i];
-      // Print lineno.
-      std::cout << std::setfill(' ') << std::setw(8) << std::left;
-      if (lastLineno != inst.lineno) {
-        if (lastLineno != -1) {  // Print blank line between lines.
-          std::cout << std::endl;
-        }
-        lastLineno = inst.lineno;
-        std::cout << lastLineno;
-      } else {
-        std::cout << ' ';
-      }
-      // Print instruction number.
-      std::cout << std::setfill(' ') << std::setw(8) << std::left << i;
-      // Print instruction.
-      // Determine if this instruction has parameters that need alignment.
-      // Every instruction is explicitly listed — no implicit default value.
-      bool hasParam;
-      switch (inst.inst) {
-        // --- Instructions with parameters (hasParam = true) ---
-        case Inst_LoadConst:                   // offset = constant pool index
-        case Inst_LoadName:                    // offset = symbol pool index
-        case Inst_StoreName:                   // offset = symbol pool index
-        case Inst_LoadLocal:                   // offset = symbol pool index
-        case Inst_StoreLocal:                  // offset = symbol pool index
-        case Inst_DeclareVar:                  // offset = symbol pool index
-        case Inst_LoadGlobal:                  // offset = global symbol pool index
-        case Inst_StoreGlobal:                 // offset = global symbol pool index
-        case Inst_LoadIntrin:                  // offset = global symbol pool index
-        case Inst_LoadOps:                     // offset = ops enum index
-        case Inst_StdCin:                      // offset = symbol pool index
-        case Inst_Compare:                     // offset = compare op id
-        case Inst_JumpTrue:                    // offset = jump target
-        case Inst_JumpFalse:                   // offset = jump target
-        case Inst_Jump:                        // offset = jump target
-        case Inst_CallDirect:                  // offset packs (codeIndex << 32) | argc
-        case Inst_CallDirectLocalConstSub:     // offset packs (code << 32) | (local << 16) | const
-        case Inst_CompareLocalConstJumpFalse:  // offset packs (op << 56) | (local << 40) | (const << 24) | jump
-        case Inst_LoadLocalReturn:             // offset = symbol pool index
-        case Inst_IncLocal:                    // offset packs (local << 16) | const
-        case Inst_IncLocalInt:                 // offset packs (local << 16) | const
-        case Inst_IncLocalFloat:               // offset packs (local << 16) | const
-        case Inst_EnterBlock:                  // offset = sub-code index
-        case Inst_DefineClass:                 // offset = sub-code index
-        case Inst_NewObject:                   // offset = class code index
-        case Inst_LoadAttr:                    // offset = symbol pool index
-        case Inst_StoreAttr:                   // offset = symbol pool index
-        case Inst_LoadSubscript:               // offset unused (args on stack)
-        case Inst_StoreSubscript:              // offset unused (args on stack)
-        case Inst_LoadSlice:                   // offset unused (args on stack)
-        case Inst_StoreSlice:                  // offset unused (args on stack)
-        case Inst_CallMethod:                  // offset packs (methodIdx << 20) | argc
-        case Inst_CallMethodExplicit:          // offset packs (classIdx << 32) | (methodIdx << 16) | argc
-        case Inst_ImportModule:                // offset packs (constIdx << 20) | pairCount
-        case Inst_ImportNativeModule:          // offset = initializer pair count
-        case Inst_TryEnter:                    // offset packs (catchPc << 20) | catchVarIndex
-        case Inst_Throw:                       // offset = -1 for bare re-throw, 0 for throw value
-        case Inst_TypeCheck:                   // offset = constant pool index (type name str)
-        case Inst_LoadUpvalue:                 // offset = upvalue index
-        case Inst_StoreUpvalue:                // offset = upvalue index
-        case Inst_Co:                          // offset = argc
-        case Inst_BinaryAddConst:              // offset = const pool index
-        case Inst_BinarySubConst:              // offset = const pool index
-        case Inst_BinaryMulConst:              // offset = const pool index
-        case Inst_BinaryDivConst:              // offset = const pool index
-        case Inst_CompareJumpTrue:             // offset packs (op << 8) | jumpTarget
-        case Inst_CompareJumpFalse:            // offset packs (op << 8) | jumpTarget
-        case Inst_BinaryAddReturn:             // offset unused (pops 2, pushes result, returns)
-        case Inst_ArithAddLocal:               // offset packs (a << 16) | b
-        case Inst_ArithSubLocal:               // offset packs (a << 16) | b
-        case Inst_ArithMulLocal:               // offset packs (a << 16) | b
-        case Inst_ArithDivLocal:               // offset packs (a << 16) | b
-        case Inst_DecLocalInt:                 // offset packs (local << 16) | const
-        case Inst_DecLocalFloat:               // offset packs (local << 16) | const
-        case Inst_MulLocalInt:                 // offset packs (local << 16) | const
-        case Inst_MulLocalFloat:               // offset packs (local << 16) | const
-        case Inst_DivLocalInt:                 // offset packs (local << 16) | const
-        case Inst_DivLocalFloat:               // offset packs (local << 16) | const
-        case Inst_CompareLocalLocalJumpFalse:  // offset packs (op << 56) | (a << 40) | (b << 24) | jump
-        case Inst_TailCallSelf:                // offset = argc
-        case Inst_StoreLocalFast:              // offset = local index
-          hasParam = true;
-          break;
-        // --- Instructions without parameters (hasParam = false) ---
-        case Inst_PopTop:       // no offset
-        case Inst_BinaryAdd:    // no offset (pops 2, pushes result)
-        case Inst_BinarySub:    // no offset (pops 2, pushes result)
-        case Inst_BinaryMul:    // no offset (pops 2, pushes result)
-        case Inst_BinaryDiv:    // no offset (pops 2, pushes result)
-        case Inst_BinaryMod:    // no offset (pops 2, pushes result)
-        case Inst_UnaryMinus:   // no offset (pops 1, pushes result)
-        case Inst_UnaryNot:     // no offset (pops 1, pushes result)
-        case Inst_UnaryTilde:   // no offset (pops 1, pushes result)
-        case Inst_DoCall:       // no offset (argc on stack)
-        case Inst_CallIntrin:   // no offset (argc on stack)
-        case Inst_CallOps:      // no offset (argc on stack)
-        case Inst_ReturnVal:    // no offset (return value on stack)
-        case Inst_DefineFunc:   // offset handled by sub-code (name from codes[])
-        case Inst_DefineGraph:  // offset handled by sub-code
-        case Inst_StdCout:      // no offset (value on stack)
-        case Inst_TryExit:      // no offset (pop handler)
-        case Inst_DupTop:       // no offset (dup stack top)
-          hasParam = false;
-          break;
-        default:
-          hasParam = false;
-          break;
-      }
-      // Print instruction name: use setw(16) for alignment if has params, otherwise just the name.
-      if (hasParam) {
-        std::cout << std::setfill(' ') << std::setw(16) << std::left << GetInstStr(inst.inst);
-      } else {
-        std::cout << GetInstStr(inst.inst);
-      }
-      // Print variable names or constants.
-      switch (inst.inst) {
-        case Inst_LoadName:
-        case Inst_StoreName:
-        case Inst_LoadLocal:
-        case Inst_StoreLocal:
-        case Inst_LoadUpvalue:
-        case Inst_StoreUpvalue: {
-          if (inst.offset >= 0 && static_cast<size_t>(inst.offset) < symbolPool(codeIndex).size()) {
-            std::cout << inst.offset << " (" << symbolPool(codeIndex)[inst.offset] << ')';
-          } else {
-            std::cout << inst.offset << " (out of bounds: symbol pool size=" << symbolPool(codeIndex).size() << ")";
-          }
-          break;
-        }
-        case Inst_LoadGlobal:
-        case Inst_StoreGlobal:
-        case Inst_LoadIntrin: {
-          LOG_OUT << "size: " << symbolPool(0).size() << ", index: " << inst.offset;
-          if (inst.offset >= 0 && static_cast<size_t>(inst.offset) < symbolPool(0).size()) {
-            std::cout << inst.offset << " (" << symbolPool(0)[inst.offset] << ')';
-          } else {
-            std::cout << inst.offset << " (out of bounds: global symbol pool size=" << symbolPool(0).size() << ")";
-          }
-          break;
-        }
-        case Inst_LoadOps: {
-          std::cout << inst.offset << " (" << ops::ToStr((ops::Op)inst.offset) << ')';
-          break;
-        }
-        case Inst_StdCin: {
-          if (inst.offset >= 0 && static_cast<size_t>(inst.offset) < symbolPool(codeIndex).size()) {
-            std::cout << inst.offset << " (" << symbolPool(codeIndex)[inst.offset] << ')';
-          } else {
-            std::cout << inst.offset << " (out of bounds: symbol pool size=" << symbolPool(codeIndex).size() << ")";
-          }
-          break;
-        }
-        case Inst_DeclareVar: {
-          if (inst.offset >= 0 && static_cast<size_t>(inst.offset) < symbolPool(codeIndex).size()) {
-            std::cout << inst.offset << " (" << symbolPool(codeIndex)[inst.offset] << ')';
-          } else {
-            std::cout << inst.offset;
-          }
-          break;
-        }
-        case Inst_JumpTrue:
-        case Inst_JumpFalse: {
-          std::cout << inst.offset;
-          break;
-        }
-        case Inst_Jump: {
-          std::cout << inst.offset;
-          break;
-        }
-        case Inst_CallDirect: {
-          const auto codeIdx = static_cast<size_t>(static_cast<uint64_t>(inst.offset) >> 32);
-          const auto argc = static_cast<size_t>(static_cast<uint64_t>(inst.offset) & 0xFFFFFFFFULL);
-          std::cout << "code=" << codeIdx << " argc=" << argc;
-          if (codeIdx < codes().size()) {
-            std::cout << " (" << codes()[codeIdx].name << ')';
-          }
-          break;
-        }
-        case Inst_CallDirectLocalConstSub: {
-          const auto packed = static_cast<uint64_t>(inst.offset);
-          const auto targetCode = static_cast<size_t>(packed >> 32);
-          const auto localIndex = static_cast<size_t>((packed >> 16) & 0xFFFFULL);
-          const auto constIndex = static_cast<size_t>(packed & 0xFFFFULL);
-          std::cout << "code=" << targetCode << " local=" << localIndex << " const=" << constIndex;
-          if (targetCode < codes().size()) {
-            std::cout << " (" << codes()[targetCode].name << ')';
-          }
-          break;
-        }
-        case Inst_CompareLocalConstJumpFalse: {
-          const auto packed = static_cast<uint64_t>(inst.offset);
-          const auto compareOp = static_cast<size_t>(packed >> 56);
-          const auto localIndex = static_cast<size_t>((packed >> 40) & 0xFFFFULL);
-          const auto constIndex = static_cast<size_t>((packed >> 24) & 0xFFFFULL);
-          const auto jumpTarget = static_cast<size_t>(packed & 0xFFFFFFULL);
-          std::cout << "op=" << compareOp << " local=" << localIndex << " const=" << constIndex
-                    << " jump=" << jumpTarget;
-          break;
-        }
-        case Inst_CompareLocalLocalJumpFalse: {
-          const auto packed = static_cast<uint64_t>(inst.offset);
-          const auto compareOp = static_cast<size_t>(packed >> 56);
-          const auto localA = static_cast<size_t>((packed >> 40) & 0xFFFFULL);
-          const auto localB = static_cast<size_t>((packed >> 24) & 0xFFFFULL);
-          const auto jumpTarget = static_cast<size_t>(packed & 0xFFFFFFULL);
-          std::cout << "op=" << compareOp << " localA=" << localA << " localB=" << localB << " jump=" << jumpTarget;
-          break;
-        }
-        case Inst_LoadLocalReturn: {
-          if (inst.offset >= 0 && static_cast<size_t>(inst.offset) < symbolPool(codeIndex).size()) {
-            std::cout << inst.offset << " (" << symbolPool(codeIndex)[inst.offset] << ')';
-          } else {
-            std::cout << inst.offset << " (out of bounds: symbol pool size=" << symbolPool(codeIndex).size() << ")";
-          }
-          break;
-        }
-        case Inst_IncLocal: {
-          const auto localIndex = static_cast<size_t>(static_cast<uint64_t>(inst.offset) >> 16);
-          const auto constIndex = static_cast<size_t>(static_cast<uint64_t>(inst.offset) & 0xFFFFULL);
-          std::cout << "local=" << localIndex << " (" << symbolPool(codeIndex)[localIndex]
-                    << ") += const=" << constIndex;
-          break;
-        }
-        case Inst_IncLocalInt: {
-          const auto localIndex = static_cast<size_t>(static_cast<uint64_t>(inst.offset) >> 16);
-          const auto constIndex = static_cast<size_t>(static_cast<uint64_t>(inst.offset) & 0xFFFFULL);
-          std::cout << "local=" << localIndex << " const=" << constIndex;
-          break;
-        }
-        case Inst_IncLocalFloat: {
-          const auto localIndex = static_cast<size_t>(static_cast<uint64_t>(inst.offset) >> 16);
-          const auto constIndex = static_cast<size_t>(static_cast<uint64_t>(inst.offset) & 0xFFFFULL);
-          std::cout << "local=" << localIndex << " const=" << constIndex;
-          break;
-        }
-        case Inst_Compare: {
-          std::cout << inst.offset << " (";
-          switch (inst.offset) {
-            case OpId_Equal: {
-              std::cout << "==" << ')';
-              break;
-            }
-            case OpId_NotEqual: {
-              std::cout << "!=" << ')';
-              break;
-            }
-            case OpId_GreaterThan: {
-              std::cout << ">" << ')';
-              break;
-            }
-            case OpId_LessThan: {
-              std::cout << "<" << ')';
-              break;
-            }
-            case OpId_GreaterEqual: {
-              std::cout << ">=" << ')';
-              break;
-            }
-            case OpId_LessEqual: {
-              std::cout << "<=" << ')';
-              break;
-            }
-            default: {
-              std::cout << "error" << ')';
-              break;
-            }
-          }
-          break;
-        }
-        case Inst_LoadConst: {
-          std::cout << inst.offset << " (";
-          if (inst.offset >= 0 && static_cast<size_t>(inst.offset) < constantPool(codeIndex).size()) {
-            const auto &cons = constantPool(codeIndex)[inst.offset];
-            switch (cons.type) {
-              case ConstType_int:
-                std::cout << cons.value.int_;
-                break;
-              case ConstType_float:
-                std::cout << cons.value.float_;
-                break;
-              case ConstType_bool:
-                std::cout << (cons.value.bool_ ? "true" : "false");
-                break;
-              case ConstType_str:
-              case ConstType_fstr:
-                std::cout << "'";
-                if (cons.value.str != nullptr) {
-                  std::cout << ConvertEscapeString(std::string(cons.value.str));
-                }
-                std::cout << "'";
-                break;
-              case ConstType_void:
-                std::cout << "void";
-                break;
-              default:
-                if (cons.value.str != nullptr) {
-                  std::cout << ConvertEscapeString(std::string(cons.value.str));
-                }
-                break;
-            }
-          } else {
-            std::cout << "out of bounds";
-          }
-          std::cout << ')';
-          break;
-        }
-        case Inst_EnterBlock: {
-          std::cout << inst.offset;
-          break;
-        }
-        case Inst_DefineClass: {
-          std::cout << inst.offset;
-          if (static_cast<size_t>(inst.offset) < codes().size()) {
-            std::cout << " (" << codes()[inst.offset].name << ')';
-          }
-          break;
-        }
-        case Inst_NewObject: {
-          std::cout << inst.offset;
-          if (static_cast<size_t>(inst.offset) < codes().size()) {
-            std::cout << " (" << codes()[inst.offset].name << ')';
-          }
-          break;
-        }
-        case Inst_ImportModule: {
-          const auto packed = static_cast<uint64_t>(inst.offset);
-          const auto constIdx = static_cast<size_t>(packed >> 20);
-          const auto pairCount = static_cast<size_t>(packed & 0xFFFFULL);
-          std::cout << "const=" << constIdx << " pairs=" << pairCount;
-          if (constIdx < constantPool(CurrentCodeIndex()).size()) {
-            const auto &cons = constantPool(CurrentCodeIndex())[constIdx];
-            if (cons.type == ConstType_str && cons.value.str != nullptr) {
-              std::cout << " (" << cons.value.str << ")";
-            }
-          }
-          break;
-        }
-        case Inst_ImportNativeModule: {
-          std::cout << "pairs=" << inst.offset;
-          break;
-        }
-        case Inst_TryEnter: {
-          const auto packed = static_cast<uint64_t>(inst.offset);
-          const auto catchPc = static_cast<size_t>(packed >> 20);
-          const auto catchVarIndex = static_cast<size_t>(packed & 0xFFFFULL);
-          std::cout << "catchPc=" << catchPc << " catchVar=" << catchVarIndex;
-          break;
-        }
-        case Inst_Throw: {
-          std::cout << inst.offset;
-          break;
-        }
-        case Inst_TypeCheck: {
-          std::cout << inst.offset;
-          if (inst.offset >= 0 && static_cast<size_t>(inst.offset) < constantPool(codeIndex).size()) {
-            const auto &cons = constantPool(codeIndex)[inst.offset];
-            if (cons.type == ConstType_str && cons.value.str != nullptr) {
-              std::cout << " (" << cons.value.str << ")";
-            }
-          }
-          break;
-        }
-        case Inst_LoadAttr:
-        case Inst_StoreAttr: {
-          if (inst.offset >= 0 && static_cast<size_t>(inst.offset) < symbolPool(codeIndex).size()) {
-            std::cout << inst.offset << " (" << symbolPool(codeIndex)[inst.offset] << ')';
-          } else {
-            std::cout << inst.offset << " (out of bounds: symbol pool size=" << symbolPool(codeIndex).size() << ")";
-          }
-          break;
-        }
-        case Inst_CallMethod: {
-          const auto packed = static_cast<uint64_t>(inst.offset);
-          const auto methodIdx = static_cast<size_t>(packed >> 20);
-          const auto argc = static_cast<size_t>(packed & 0xFFFFULL);
-          std::cout << "method=" << methodIdx << " argc=" << argc;
-          break;
-        }
-        case Inst_CallMethodExplicit: {
-          const auto packed = static_cast<uint64_t>(inst.offset);
-          const auto classIdx = static_cast<size_t>(packed >> 32);
-          const auto methodIdx = static_cast<size_t>((packed >> 16) & 0xFFFFULL);
-          const auto argc = static_cast<size_t>(packed & 0xFFFFULL);
-          std::cout << "class=" << classIdx << " method=" << methodIdx << " argc=" << argc;
-          break;
-        }
-        case Inst_Co: {
-          std::cout << "argc=" << inst.offset;
-          break;
-        }
-        case Inst_BinaryAddConst:
-        case Inst_BinarySubConst:
-        case Inst_BinaryMulConst:
-        case Inst_BinaryDivConst: {
-          std::cout << inst.offset;
-          if (inst.offset >= 0 && static_cast<size_t>(inst.offset) < constantPool(codeIndex).size()) {
-            const auto &cons = constantPool(codeIndex)[inst.offset];
-            std::cout << " (" << cons.value.int_ << ')';
-          }
-          break;
-        }
-        case Inst_CompareJumpTrue:
-        case Inst_CompareJumpFalse: {
-          const auto packed = static_cast<uint64_t>(inst.offset);
-          const auto compareOp = static_cast<size_t>(packed >> 8);
-          const auto jumpTarget = static_cast<size_t>(packed & 0xFFULL);
-          std::cout << "op=" << compareOp << " jump=" << jumpTarget;
-          break;
-        }
-        case Inst_ArithAddLocal:
-        case Inst_ArithSubLocal:
-        case Inst_ArithMulLocal:
-        case Inst_ArithDivLocal: {
-          const auto localA = static_cast<size_t>(static_cast<uint64_t>(inst.offset) >> 16);
-          const auto localB = static_cast<size_t>(static_cast<uint64_t>(inst.offset) & 0xFFFFULL);
-          std::cout << "a=" << localA << " b=" << localB;
-          break;
-        }
-        case Inst_DecLocalInt:
-        case Inst_DecLocalFloat:
-        case Inst_MulLocalInt:
-        case Inst_MulLocalFloat:
-        case Inst_DivLocalInt:
-        case Inst_DivLocalFloat: {
-          const auto localIndex = static_cast<size_t>(static_cast<uint64_t>(inst.offset) >> 16);
-          const auto constIndex = static_cast<size_t>(static_cast<uint64_t>(inst.offset) & 0xFFFFULL);
-          std::cout << "local=" << localIndex << " const=" << constIndex;
-          break;
-        }
-        case Inst_TailCallSelf: {
-          std::cout << "argc=" << inst.offset;
-          break;
-        }
-        case Inst_StoreLocalFast: {
-          if (inst.offset >= 0 && static_cast<size_t>(inst.offset) < symbolPool(codeIndex).size()) {
-            std::cout << inst.offset << " (" << symbolPool(codeIndex)[inst.offset] << ')';
-          } else {
-            std::cout << inst.offset;
-          }
-          break;
-        }
-        case Inst_BinaryAddReturn: {
-          // No meaningful offset to display
-          break;
-        }
-        default:
-          break;
-      }
-      std::cout << std::endl;
+std::unordered_map<std::string, std::vector<Code>> Compiler::CollectTransitiveModuleCodes() {
+  auto result = moduleCodesMap_;
+  // BFS walk: load transitive module .alc caches via dependency list
+  std::vector<std::string> queue;
+  std::unordered_set<std::string> visited;
+  for (const auto &[name, _] : result) {
+    queue.push_back(name);
+    visited.insert(name);
+  }
+  while (!queue.empty()) {
+    std::string modName = queue.back();
+    queue.pop_back();
+    // Get this module's dependencies from its .alc cache header
+    BytecodeCache modCache;
+    std::string modSourcePath;
+    // Find the .al source file to derive the .alc path
+    auto modAlPath = moduleLoader_->FindAlModuleFile(modName, filename_);
+    if (modAlPath.empty()) {
+      continue;
     }
-
-    std::cout << "symbols:" << std::endl;
-    for (size_t i = 0; i < code.symbols.size(); ++i) {
-      const auto &var = code.symbols[i];
-      std::cout << std::setfill(' ') << std::setw(8) << std::left << i;
-      std::cout << var << std::endl;
+    std::string modCachePath = modCache.GetCachePath(modName, modAlPath);
+    std::vector<Code> modCodes;
+    CachedHeader modHeader;
+    if (!modCache.IsValid(modCachePath, modAlPath) || !modCache.Load(modCachePath, modCodes, modHeader)) {
+      continue;
     }
-
-    std::cout << "constants:" << std::endl;
-    for (size_t i = 0; i < code.constants.size(); ++i) {
-      const auto &cons = code.constants[i];
-      std::cout << std::setfill(' ') << std::setw(8) << std::left << i;
-      std::cout << std::setfill(' ') << std::setw(8) << std::left << lexer::ToStr(static_cast<LtId>(cons.type));
-      switch (cons.type) {
-        case ConstType_int:
-          std::cout << cons.value.int_;
-          break;
-        case ConstType_float:
-          std::cout << cons.value.float_;
-          break;
-        case ConstType_bool:
-          std::cout << (cons.value.bool_ ? "true" : "false");
-          break;
-        case ConstType_str:
-        case ConstType_fstr:
-          std::cout << "'";
-          if (cons.value.str != nullptr) {
-            std::cout << ConvertEscapeString(std::string(cons.value.str));
+    // Add dependencies to the queue for further traversal
+    for (const auto &dep : modHeader.dependencies) {
+      if (!visited.count(dep)) {
+        visited.insert(dep);
+        queue.push_back(dep);
+        // Load the dependency's codes if not already in result
+        if (!result.count(dep)) {
+          BytecodeCache depCache;
+          auto depAlPath = moduleLoader_->FindAlModuleFile(dep, filename_);
+          if (!depAlPath.empty()) {
+            std::string depCachePath = depCache.GetCachePath(dep, depAlPath);
+            std::vector<Code> depCodes;
+            CachedHeader depHeader;
+            if (depCache.IsValid(depCachePath, depAlPath) && depCache.Load(depCachePath, depCodes, depHeader)) {
+              result[dep] = depCodes;
+              StabilizeModuleCodes(result[dep]);
+            }
           }
-          std::cout << "'";
-          break;
-        case ConstType_void:
-          std::cout << "void";
-          break;
-        default:
-          std::cout << "(invalid type)";
-          break;
+        }
       }
-      std::cout << std::endl;
     }
   }
+  return result;
 }
 
 #define STMT(type) stmtHandlers_[StmtType_##type] = &Compiler::Compile##type;

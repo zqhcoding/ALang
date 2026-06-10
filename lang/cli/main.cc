@@ -21,6 +21,7 @@
 #include "lexer/lexer.h"
 #include "options.h"
 #include "parser/parser.h"
+#include "parser/module_loader.h"
 #include "vm/vm.h"
 
 #include <chrono>
@@ -266,7 +267,41 @@ int main(int argc, char **argv) {
   } else {
     // Using cache - dump cached bytecode if requested
     if (args.compile && !args.silent) {
-      compiler::BytecodeCache::Dump(cachedCodes);
+      compiler::BytecodeCache::Dump(cachedCodes, cachedHeader.moduleName);
+
+      // Dump transitive module caches via BFS walk using dependency list
+      std::unordered_set<std::string> dumpedModules;
+      dumpedModules.insert(cachedHeader.moduleName);
+      std::vector<std::string> dumpQueue = cachedHeader.dependencies;
+
+      parser::ModuleLoader moduleLoader;
+      while (!dumpQueue.empty()) {
+        std::string modName = dumpQueue.back();
+        dumpQueue.pop_back();
+        if (dumpedModules.count(modName)) {
+          continue;
+        }
+        dumpedModules.insert(modName);
+
+        compiler::BytecodeCache modCache;
+        std::vector<compiler::Code> modCodes;
+        compiler::CachedHeader modHeader;
+        // Find the .al source file to derive the .alc cache path
+        auto modAlPath = moduleLoader.FindAlModuleFile(modName, cachedHeader.sourcePath);
+        if (modAlPath.empty()) {
+          continue;
+        }
+        std::string modCachePath = modCache.GetCachePath(modName, modAlPath);
+        if (modCache.IsValid(modCachePath, modAlPath) && modCache.Load(modCachePath, modCodes, modHeader)) {
+          compiler::BytecodeCache::Dump(modCodes, modName);
+          // Add this module's dependencies to the queue
+          for (const auto &dep : modHeader.dependencies) {
+            if (!dumpedModules.count(dep)) {
+              dumpQueue.push_back(dep);
+            }
+          }
+        }
+      }
     }
   }
 

@@ -169,6 +169,10 @@ class Compiler {
 
   void Dump();
 
+  // Collect direct + transitive module codes for recursive dump
+  // Only called when -v (dump) is active — no compile-time overhead
+  std::unordered_map<std::string, std::vector<Code>> CollectTransitiveModuleCodes();
+
   // Import symbols from another module into the current code's symbol pool.
   // Used by eval() to make existing globals visible to dynamically compiled code.
   void ImportSymbols(const std::vector<std::string> &symbols) {

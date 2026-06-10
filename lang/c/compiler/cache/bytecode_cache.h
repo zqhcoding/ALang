@@ -99,6 +99,7 @@ struct CachedHeader {
   uint64_t timestamp;
   uint32_t fileSize;
   std::array<uint8_t, kHashSize> contentHash;
+  std::vector<std::string> dependencies;  // Imported module names for transitive discovery
 };
 
 class BytecodeCache {
@@ -110,17 +111,23 @@ class BytecodeCache {
   std::string GetCachePath(const std::string &moduleName, const std::string &sourceFile);
 
   // Check if cache is valid (exists and matches source)
-  bool IsValid(const std::string &cachePath, const std::string &sourceFile);
+  bool IsValid(const std::string &cachePath, const std::string &sourceFile, bool skipSourceValidation = false);
 
   // Save compiled codes to cache file
   bool Save(const std::string &cachePath, const std::vector<Code> &codes, const std::string &moduleName,
             const std::string &sourceFile);
 
+  // Save standalone .alc (no source file dependency, for bundling)
+  bool SaveStandalone(const std::string &cachePath, const std::vector<Code> &codes, const std::string &moduleName);
+
   // Load codes from cache file
   bool Load(const std::string &cachePath, std::vector<Code> &codes, CachedHeader &header);
 
   // Dump loaded codes (same format as Compiler::Dump)
-  static void Dump(const std::vector<Code> &codes);
+  static void Dump(const std::vector<Code> &codes, const std::string &moduleName = "(main)");
+
+  // Extract imported module names from Inst_ImportModule instructions
+  static std::vector<std::string> ExtractDependencies(const std::vector<Code> &codes);
 
   // Clear all cached modules (for clean rebuild)
   void ClearCache(const std::string &cacheDir);
