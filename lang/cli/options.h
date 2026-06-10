@@ -29,12 +29,15 @@ struct arguments {
   bool interpret;
   bool timing; /* Print phase timing information */
   const char *output;
-  bool emitC;             /* Emit C code */
-  bool compileC;          /* Compile emitted C code */
-  bool runC;              /* Run compiled executable */
-  const char *cOutput;    /* C output filename */
-  const char *codeString; /* Program code passed as string */
-  bool bytecodeCache;     /* Enable module bytecode caching (default: true) */
+  bool emitC;               /* Emit C code */
+  bool compileC;            /* Compile emitted C code */
+  bool runC;                /* Run compiled executable */
+  const char *cOutput;      /* C output filename */
+  const char *codeString;   /* Program code passed as string */
+  bool bytecodeCache;       /* Enable module bytecode caching (default: true) */
+  bool fromCache;           /* Force standalone .alc execution (skip source validation) */
+  bool createBundle;        /* Create .alb bundle directory from compiled program */
+  const char *bundleOutput; /* Output bundle directory path */
 };
 
 struct arguments GetOptions(int argc, char **argv);

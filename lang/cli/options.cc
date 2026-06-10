@@ -98,6 +98,9 @@ static struct argp_option options[] = {
   {"code", 2, "<CODE>", 0, "Execute code string. Auto-detected if arg is not .al file"},
   {"bytecode-cache", 'b', "<ENABLED>", 0,
    "Enable module bytecode cache (default: enabled). Use --bytecode-cache=disable to disable"},
+  {"from-cache", 'f', 0, 0, "Run from .alc bytecode cache without source files"},
+  {"bundle", 'B', 0, 0, "Create .alb bundle directory from compiled program"},
+  {"bundle-output", 3, "<DIR>", 0, "Output bundle directory path (used with --bundle)"},
   {0}};
 
 /* Parse a single option. */
@@ -159,6 +162,19 @@ static error_t ParseOption(int key, char *arg, struct argp_state *state) {
       arguments->bytecodeCache = strcmp(arg, "disable") == 0 || strcmp(arg, "0") == 0 ? false : true;
       break;
 
+    case 'f': /* --from-cache option */
+      arguments->fromCache = true;
+      break;
+
+    case 'B': /* --bundle option */
+      arguments->createBundle = true;
+      arguments->interpret = false; /* Don't run VM when creating bundle */
+      break;
+
+    case 3: /* --bundle-output option */
+      arguments->bundleOutput = arg;
+      break;
+
     case ARGP_KEY_INIT:
       break;
 
@@ -210,6 +226,9 @@ struct arguments GetOptions(int argc, char **argv) {
   arguments.cOutput = nullptr;
   arguments.codeString = nullptr;
   arguments.bytecodeCache = true; /* Default: enabled */
+  arguments.fromCache = false;
+  arguments.createBundle = false;
+  arguments.bundleOutput = nullptr;
 
   argp_parse(&argp, argc, argv, 0, 0, &arguments);
   return arguments;

@@ -29,9 +29,9 @@ namespace parser {
 
 // Module info: stores parsed module and its exported symbols
 struct ModuleInfo {
-  std::string name;      // Module name (e.g., "module_a")
-  std::string filepath;  // Full path to module file
-  bool isNative{false};  // true for .so native modules
+  std::string name;        // Module name (e.g., "module_a")
+  std::string filepath;    // Full path to module file
+  bool isNative{false};    // true for .so native modules
   std::string nativePath;  // Path to .so file (if isNative)
 
   // Exported symbols (collected from module-level statements)
@@ -72,6 +72,9 @@ class ModuleLoader {
 
   // Find .al module file by name
   std::string FindAlModuleFile(const std::string &moduleName, const std::string &currentFile);
+
+  // Find .alc bytecode cache file by name (mirrors FindAlModuleFile search order)
+  std::string FindAlcModuleFile(const std::string &moduleName, const std::string &currentFile);
 
  private:
   // Parse module and extract exported symbols

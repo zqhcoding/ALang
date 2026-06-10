@@ -17,6 +17,7 @@
 #include "common/common.h"
 #include "compiler/compiler.h"
 #include "compiler/cache/bytecode_cache.h"
+#include "compiler/cache/bundle_cache.h"
 #include "emit/c_emitter.h"
 #include "lexer/lexer.h"
 #include "options.h"
@@ -65,18 +66,34 @@ int main(int argc, char **argv) {
   auto tCacheEnd = tStart;
 
   // Auto-detect: if --code not explicitly used, check if args[0] is a file
+  bool isAlcFile = false;
+  bool isAlbBundle = false;
   if (!usingCodeString) {
     const std::string arg0 = args.args[0];
-    // If it ends with .al OR exists as a file, treat as file
+    // Check for .alc bytecode cache file
+    isAlcFile = (arg0.size() >= 4 && arg0.substr(arg0.size() - 4) == ".alc");
+    if (args.fromCache && !isAlcFile) {
+      // --from-cache forces .alc mode for any file
+      isAlcFile = true;
+    }
+    // Check for .alb bundle directory
+    if (!isAlcFile) {
+      try {
+        isAlbBundle = fs::is_directory(arg0) && fs::exists(fs::path(arg0) / "manifest.alb");
+      } catch (...) {
+        isAlbBundle = false;
+      }
+    }
+    // If it ends with .al OR exists as a file, treat as source file
     bool isFile = (arg0.size() >= 3 && arg0.substr(arg0.size() - 3) == ".al");
-    if (!isFile) {
+    if (!isFile && !isAlcFile && !isAlbBundle) {
       try {
         isFile = fs::exists(arg0);
       } catch (...) {
         isFile = false;
       }
     }
-    if (!isFile) {
+    if (!isFile && !isAlcFile && !isAlbBundle) {
       // Treat as code string
       usingCodeString = true;
       args.codeString = args.args[0];
@@ -108,6 +125,154 @@ int main(int argc, char **argv) {
     if (lastDot != std::string::npos) {
       mainModuleName = mainModuleName.substr(0, lastDot);
     }
+  }
+
+  // --- Standalone .alc execution ---
+  if (isAlcFile && args.interpret) {
+    compiler::BytecodeCache mainAlcCache;
+    std::vector<compiler::Code> alcCodes;
+    compiler::CachedHeader alcHeader;
+    if (!mainAlcCache.IsValid(filename, "", true) || !mainAlcCache.Load(filename, alcCodes, alcHeader)) {
+      std::cerr << "error: failed to load .alc file: " << filename << std::endl;
+      exit(EXIT_FAILURE);
+    }
+
+    // Dump if requested
+    if (args.compile && !args.silent) {
+      compiler::BytecodeCache::Dump(alcCodes, alcHeader.moduleName);
+    }
+
+    // BFS walk: load transitive module .alc caches via dependency list
+    // Keep BytecodeCache objects alive to maintain stablePool_ string lifetimes
+    std::vector<std::unique_ptr<compiler::BytecodeCache>> modCachePool;
+    std::unordered_map<std::string, std::vector<compiler::Code>> moduleCodesMap;
+    std::unordered_set<std::string> loadedModules;
+    loadedModules.insert(alcHeader.moduleName);
+    std::vector<std::string> loadQueue = alcHeader.dependencies;
+
+    parser::ModuleLoader alcModuleLoader;
+    while (!loadQueue.empty()) {
+      std::string modName = loadQueue.back();
+      loadQueue.pop_back();
+      if (loadedModules.count(modName)) {
+        continue;
+      }
+      loadedModules.insert(modName);
+
+      // Find module .alc file: search relative to main .alc, then import paths
+      std::string modAlcPath;
+      auto modAlPath = alcModuleLoader.FindAlModuleFile(modName, alcHeader.sourcePath);
+      if (!modAlPath.empty()) {
+        // Derive .alc path from .al source path (standard cache structure)
+        compiler::BytecodeCache pathCache;
+        modAlcPath = pathCache.GetCachePath(modName, modAlPath);
+      } else {
+        // Try direct .alc search alongside main .alc
+        modAlcPath = alcModuleLoader.FindAlcModuleFile(modName, filename);
+      }
+
+      auto modCache = std::make_unique<compiler::BytecodeCache>();
+      std::vector<compiler::Code> modCodes;
+      compiler::CachedHeader modHeader;
+      if (!modAlcPath.empty() && modCache->IsValid(modAlcPath, "", true) &&
+          modCache->Load(modAlcPath, modCodes, modHeader)) {
+        moduleCodesMap[modName] = modCodes;
+        modCachePool.push_back(std::move(modCache));  // Keep cache alive for string lifetime
+        for (const auto &dep : modHeader.dependencies) {
+          if (!loadedModules.count(dep)) {
+            loadQueue.push_back(dep);
+          }
+        }
+
+        // Dump if requested
+        if (args.compile && !args.silent) {
+          compiler::BytecodeCache::Dump(modCodes, modName);
+        }
+      } else {
+        std::cerr << "warning: module '" << modName << "' .alc not found" << std::endl;
+      }
+    }
+
+    // Execute
+    auto vm = vm::VM(alcCodes, alcHeader.sourcePath);
+    vm.PreLoadModules(moduleCodesMap);
+    vm.Run();
+
+    // Clean up
+    return 0;
+  }
+
+  // --- Bundle execution (.alb directory) ---
+  if (isAlbBundle && args.interpret) {
+    compiler::BundleCache bundleCache;
+    compiler::BundleManifest manifest;
+    std::string manifestPath = std::string(filename) + "/manifest.alb";
+
+    if (!bundleCache.LoadManifest(manifestPath, manifest)) {
+      std::cerr << "error: failed to load bundle manifest: " << manifestPath << std::endl;
+      exit(EXIT_FAILURE);
+    }
+
+    // Find main module .alc in bundle
+    std::string mainAlcPath;
+    for (const auto &entry : manifest.modules) {
+      if (entry.moduleName == manifest.mainModule) {
+        mainAlcPath = std::string(filename) + "/" + entry.alcRelativePath;
+        break;
+      }
+    }
+    if (mainAlcPath.empty()) {
+      std::cerr << "error: main module '" << manifest.mainModule << "' not found in manifest" << std::endl;
+      exit(EXIT_FAILURE);
+    }
+
+    // Load main module .alc
+    compiler::BytecodeCache mainAlcCache;
+    std::vector<compiler::Code> mainCodes;
+    compiler::CachedHeader mainHeader;
+    if (!mainAlcCache.IsValid(mainAlcPath, "", true) || !mainAlcCache.Load(mainAlcPath, mainCodes, mainHeader)) {
+      std::cerr << "error: failed to load main .alc from bundle: " << mainAlcPath << std::endl;
+      exit(EXIT_FAILURE);
+    }
+
+    // Dump if requested
+    if (args.compile && !args.silent) {
+      compiler::BytecodeCache::Dump(mainCodes, manifest.mainModule);
+    }
+
+    // Load all module .alc files from bundle
+    // Keep BytecodeCache objects alive to maintain stablePool_ string lifetimes
+    std::vector<std::unique_ptr<compiler::BytecodeCache>> bundleCachePool;
+    std::unordered_map<std::string, std::vector<compiler::Code>> moduleCodesMap;
+    for (const auto &entry : manifest.modules) {
+      if (entry.moduleName == manifest.mainModule) {
+        continue;
+      }
+      std::string alcPath = std::string(filename) + "/" + entry.alcRelativePath;
+
+      auto modCache = std::make_unique<compiler::BytecodeCache>();
+      std::vector<compiler::Code> modCodes;
+      compiler::CachedHeader modHeader;
+      if (modCache->IsValid(alcPath, "", true) && modCache->Load(alcPath, modCodes, modHeader)) {
+        moduleCodesMap[entry.moduleName] = modCodes;
+        bundleCachePool.push_back(std::move(modCache));
+
+        // Dump if requested
+        if (args.compile && !args.silent) {
+          compiler::BytecodeCache::Dump(modCodes, entry.moduleName);
+        }
+      } else {
+        std::cerr << "warning: failed to load module '" << entry.moduleName << "' from bundle" << std::endl;
+      }
+    }
+
+    // Execute
+    auto vm = vm::VM(mainCodes, mainHeader.sourcePath);
+    vm.PreLoadModules(moduleCodesMap);
+    vm.Run();
+
+    // Clean up
+    return 0;
   }
 
   // Bytecode caching variables
@@ -303,6 +468,64 @@ int main(int argc, char **argv) {
         }
       }
     }
+  }
+
+  // --- Bundle creation (--bundle) ---
+  if (args.createBundle && compiler != nullptr) {
+    std::string bundleDir = args.bundleOutput ? args.bundleOutput : (mainModuleName + ".alb");
+    fs::create_directories(bundleDir);
+
+    // Save main module as standalone .alc (no source dependency)
+    compiler::BytecodeCache mainAlcCache;
+    std::string mainAlcPath = std::string(bundleDir) + "/main.alc";
+    mainAlcCache.SaveStandalone(mainAlcPath, compiler->codes(), mainModuleName);
+
+    // Collect all transitive module codes
+    auto allModuleCodes = compiler->CollectTransitiveModuleCodes();
+
+    // Build manifest module entries
+    compiler::BundleManifest manifest;
+    manifest.mainModule = mainModuleName;
+    compiler::BundleModuleEntry mainEntry;
+    mainEntry.moduleName = mainModuleName;
+    mainEntry.alcRelativePath = "main.alc";
+    mainEntry.dependencies = compiler::BytecodeCache::ExtractDependencies(compiler->codes());
+    manifest.modules.push_back(mainEntry);
+
+    // Save each imported module as standalone .alc (preserving path hierarchy)
+    for (const auto &[modName, modCodes] : allModuleCodes) {
+      // Convert module name to file path: "subpkg/helper" → "subpkg/helper.alc"
+      std::string alcRelPath = modName + ".alc";
+      std::string alcFullPath = std::string(bundleDir) + "/" + alcRelPath;
+
+      // Create subdirectories for hierarchical module names
+      fs::path alcDir = fs::path(alcFullPath).parent_path();
+      if (!alcDir.empty()) {
+        fs::create_directories(alcDir);
+      }
+
+      compiler::BytecodeCache modAlcCache;
+      modAlcCache.SaveStandalone(alcFullPath, modCodes, modName);
+
+      compiler::BundleModuleEntry entry;
+      entry.moduleName = modName;
+      entry.alcRelativePath = alcRelPath;
+      entry.dependencies = compiler::BytecodeCache::ExtractDependencies(modCodes);
+      manifest.modules.push_back(entry);
+    }
+
+    // Write manifest
+    compiler::BundleCache bundleCache;
+    std::string manifestPath = std::string(bundleDir) + "/manifest.alb";
+    bundleCache.SaveManifest(manifestPath, manifest);
+
+    std::cout << "Bundle created: " << bundleDir << " (" << manifest.modules.size() << " modules)" << std::endl;
+
+    // Clean up and exit
+    delete lexer;
+    delete parser;
+    delete compiler;
+    return EXIT_SUCCESS;
   }
 
   // VM execution

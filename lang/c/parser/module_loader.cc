@@ -152,12 +152,32 @@ std::string ModuleLoader::FindAlModuleFile(const std::string &moduleName, const 
   return "";
 }
 
+std::string ModuleLoader::FindAlcModuleFile(const std::string &moduleName, const std::string &currentFile) {
+  std::string moduleFile = moduleName + ".alc";
+
+  // Search relative to current file's directory (same order as FindAlModuleFile)
+  if (!currentFile.empty()) {
+    fs::path currentDir = fs::path(currentFile).parent_path();
+    fs::path candidate = currentDir / moduleFile;
+    if (fs::exists(candidate)) {
+      return candidate.string();
+    }
+  }
+
+  // Search in import paths
+  for (const auto &path : importPaths_) {
+    fs::path candidate = fs::path(path) / moduleFile;
+    if (fs::exists(candidate)) {
+      return candidate.string();
+    }
+  }
+
+  return "";
+}
+
 std::string ModuleLoader::FindNativeModuleFile(const std::string &moduleName, const std::string &currentFile) {
   // Try both <name>.so and lib<name>.so patterns
-  std::string patterns[] = {
-    "lib" + moduleName + ".so",
-    moduleName + ".so"
-  };
+  std::string patterns[] = {"lib" + moduleName + ".so", moduleName + ".so"};
 
   for (const auto &moduleFile : patterns) {
     // Search relative to current file's directory

@@ -28,6 +28,7 @@
 
 #include "api/lang_module.h"
 #include "compiler/compiler.h"
+#include "compiler/cache/bytecode_cache.h"
 #include "ops/ops_name.h"
 #include "runtime/executor.h"
 #include "vm/intrinsic.h"
@@ -1015,6 +1016,9 @@ class VM {
   // Modules are loaded dynamically at runtime (like eval/exec), appended to codes_
   // with index remapping. Each module's .alc cache contains module-local indices only.
   std::unordered_map<std::string, size_t> moduleRegistry_;  // moduleName -> codeIndex of module entry code in codes_
+
+  // Keep BytecodeCache objects alive for standalone .alc module string lifetime
+  std::vector<std::unique_ptr<compiler::BytecodeCache>> alcCachePool_;
 
   // Dynamically load a module's codes into codes_ and remap indices.
   // Returns the absolute code index of the module's entry code in codes_.

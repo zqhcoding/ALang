@@ -4612,8 +4612,7 @@ void VM::InstCallIntrin(ssize_t offset) {
                            GetCurrentColLen());
       }
       std::string str = ReadInputLine();
-      if ((str.front() == '\'' && str.back() == '\'') ||
-          (str.front() == '\"' && str.back() == '\"')) {
+      if ((str.front() == '\'' && str.back() == '\'') || (str.front() == '\"' && str.back() == '\"')) {
         resultSlot = Slot::WrapString(stringPool_.Intern(str.substr(1, str.size() - 2)));
       } else if (str.find('.') != std::string::npos) {
         resultSlot.type = SlotFloat;
@@ -4915,8 +4914,22 @@ void VM::InstImportModule(ssize_t offset) {
     }
     std::string moduleFile = nativeModuleLoader_.FindModuleFile(moduleName, currentSourcePath);
     if (moduleFile.empty()) {
-      throw RuntimeError("error: module '" + moduleName + "' not found", GetCurrentLineno(),
-                         GetCurrentColStart(), GetCurrentColLen());
+      // No .al source found — try standalone .alc search (for bundle/cache-only execution)
+      std::string alcFile = nativeModuleLoader_.FindAlcModuleFile(moduleName, currentSourcePath);
+      if (!alcFile.empty()) {
+        compiler::BytecodeCache alcCache;
+        std::vector<compiler::Code> alcModuleCodes;
+        compiler::CachedHeader alcCachedHeader;
+        if (alcCache.IsValid(alcFile, "", true) && alcCache.Load(alcFile, alcModuleCodes, alcCachedHeader)) {
+          alcCachePool_.push_back(std::make_unique<compiler::BytecodeCache>(std::move(alcCache)));
+          moduleCodeIndex = LoadModuleCodes(alcModuleCodes, moduleName);
+          LOG_OUT << "Module '" << moduleName << "' loaded from standalone .alc: " << alcFile;
+          // Skip to step 2 (initializer handling)
+          goto importModuleInitStep;
+        }
+      }
+      throw RuntimeError("error: module '" + moduleName + "' not found", GetCurrentLineno(), GetCurrentColStart(),
+                         GetCurrentColLen());
     }
 
     // Try loading from .alc cache first
@@ -4953,6 +4966,7 @@ void VM::InstImportModule(ssize_t offset) {
     LOG_OUT << "Module '" << moduleName << "' loaded dynamically at index " << moduleCodeIndex;
   }
 
+importModuleInitStep:
   // Step 2: Pop initializer pairs from stack
   std::vector<Slot> initArgs(argsSize);
   if (argsSize > 0) {
