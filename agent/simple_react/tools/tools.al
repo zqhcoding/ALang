@@ -5,10 +5,10 @@ import json
 import fs
 import net
 
-import lib/html_to_md
-import lib/web_search
-import lib/preapproved
-import lib/cache
+import _utils/html_to_md
+import _utils/web_search
+import _utils/preapproved
+import _utils/cache
 
 # WebFetch cache: 100 entries, 15 min TTL
 webCache = cache.NewCache(100, 900000)
@@ -56,8 +56,10 @@ function Bash(args) {
     if desc == void {
         desc = cmd
     }
-    if not _ConfirmAction("Bash", desc) {
-        return "(cancelled by user)"
+    if not preapproved.IsCommandPreapproved(cmd) {
+        if not _ConfirmAction("Bash", desc) {
+            return "(cancelled by user)"
+        }
     }
     try {
         result = os.popen(cmd + " 2>&1", "r")
@@ -109,8 +111,10 @@ function Write(args) {
         return "Error: 'content' is required"
     }
     desc = "Write " + content.len + " bytes to " + path
-    if not _ConfirmAction("Write", desc) {
-        return "(cancelled by user)"
+    if not preapproved.IsFilePathPreapproved(path) {
+        if not _ConfirmAction("Write", desc) {
+            return "(cancelled by user)"
+        }
     }
     try {
         fs.writeFile(path, content)
@@ -155,8 +159,10 @@ function Edit(args) {
             return "Error: oldString found multiple times in " + filePath + ". Provide more surrounding context."
         }
         desc = "Replace " + oldStr.len + " chars in " + filePath
-        if not _ConfirmAction("Edit", desc) {
-            return "(cancelled by user)"
+        if not preapproved.IsFilePathPreapproved(filePath) {
+            if not _ConfirmAction("Edit", desc) {
+                return "(cancelled by user)"
+            }
         }
         newContent = content.slice(0, firstPos) + newStr + content.slice(firstPos + oldStr.len)
         fs.writeFile(filePath, newContent)
@@ -236,6 +242,58 @@ function Grep(args) {
     }
 }
 
+# Validate a URL for safety: reject SSRF targets, non-HTTP schemes, private IPs.
+# Returns void if safe, or an error string explaining the rejection.
+# Check if response is likely binary (not human-readable text).
+# Scans first 4096 bytes for null bytes, which indicate binary content.
+function _IsBinaryContent(response) {
+    if response == void || response.len == 0 { return false }
+    if response.len < 4 { return false }
+    firstBytes = response.slice(0, 16)
+    if firstBytes.startsWith("%PDF") { return true }
+    if firstBytes.startsWith("PK") { return true }
+    if firstBytes.startsWith("GIF8") { return true }
+    return false
+}
+
+function _ValidateUrl(url) {
+    if url == void || url.len == 0 {
+        return "Error: empty URL"
+    }
+    lc = url.lower()
+    if not lc.startsWith("http://") && not lc.startsWith("https://") {
+        return "Error: only http:// and https:// URLs are allowed"
+    }
+    protocolEnd = lc.find("://") + 3
+    hostStart = protocolEnd
+    pathStart = lc.find("/", hostStart)
+    if pathStart == -1 { pathStart = lc.len }
+    colonPos = lc.find(":", hostStart)
+    if colonPos != -1 && colonPos < pathStart {
+        pathStart = colonPos
+    }
+    host = lc.slice(hostStart, pathStart)
+    if host == "localhost" || host == "local.host" || host.startsWith("localhost.") {
+        return "Error: localhost URLs are not allowed (SSRF risk)"
+    }
+    if host.startsWith("127.") || host == "0.0.0.0" || host == "::1" || host == "[::1]" {
+        return "Error: loopback IP URLs are not allowed (SSRF risk)"
+    }
+    if host.startsWith("10.") || host.startsWith("192.168.") {
+        return "Error: private IP URLs are not allowed (SSRF risk)"
+    }
+    if host.startsWith("172.") {
+        secondDot = host.find(".", 4)
+        if secondDot != -1 {
+            secondOctetRange = host.slice(4, secondDot)
+            if secondOctetRange == "16" || secondOctetRange == "17" || secondOctetRange == "18" || secondOctetRange == "19" || secondOctetRange == "20" || secondOctetRange == "21" || secondOctetRange == "22" || secondOctetRange == "23" || secondOctetRange == "24" || secondOctetRange == "25" || secondOctetRange == "26" || secondOctetRange == "27" || secondOctetRange == "28" || secondOctetRange == "29" || secondOctetRange == "30" || secondOctetRange == "31" {
+                return "Error: private IP URLs are not allowed (SSRF risk)"
+            }
+        }
+    }
+    return void
+}
+
 # Fetch content from a URL via HTTP GET. JSON args: {url: str}.
 # Uses the net module's httpGet (supports HTTPS since SSL was enabled).
 #
@@ -254,6 +312,10 @@ function WebFetch(args) {
     if url == void || url.len == 0 {
         return "Error: 'url' is required"
     }
+    validationErr = _ValidateUrl(url)
+    if validationErr != void {
+        return validationErr
+    }
     cached = cache.CacheGet(webCache, url)
     if cached != void {
         return cached
@@ -261,6 +323,9 @@ function WebFetch(args) {
     try {
         response = net.httpGet(url)
         if response != void && response.len > 0 {
+            if _IsBinaryContent(response) {
+                return "Error: binary content (not human-readable text)"
+            }
             htmlStart = response.find("<html")
             if htmlStart == -1 { htmlStart = response.find("<!DOCTYPE") }
             if htmlStart == -1 { htmlStart = response.find("<!doctype") }

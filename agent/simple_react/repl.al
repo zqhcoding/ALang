@@ -1,8 +1,8 @@
 # Multi-turn REPL outer loop for the ReAct agent.
 # Mirrors repl.py from Simple-ReAct-Agent.
 
-import react
-import style
+import agent/react
+import agent/style
 
 BANNER = %"Local ReAct agent (Qwen3 8B via Ollama).\nType a question. Multi-turn: each follow-up sees the full prior conversation.\nCommands: 'quit' or Ctrl-D to exit, '/clear' to clear history, '/history' to dump messages."
 

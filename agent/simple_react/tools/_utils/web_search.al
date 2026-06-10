@@ -3,6 +3,7 @@
 # Each engine is tried sequentially until results are found.
 
 import os
+import time
 
 function ExtractAttr(html, attrName) {
     target = attrName + "="
@@ -86,6 +87,24 @@ function CurlGetSearch(baseUrl, query, extraParams) {
         }
     }
     return os.popen(cmd, "r")
+}
+
+function RetryCurlGetSearch(baseUrl, query, extraParams, maxRetries, initialDelaySecs) {
+    delaySecs = initialDelaySecs
+    attempt = 0
+    total = maxRetries + 1
+    while attempt < total {
+        response = CurlGetSearch(baseUrl, query, extraParams)
+        if response != void && response.len > 0 {
+            return response
+        }
+        attempt = attempt + 1
+        if attempt < total {
+            time.sleep(delaySecs)
+            delaySecs = delaySecs * 2.0
+        }
+    }
+    return response
 }
 
 function ParseBingResults(html) {
@@ -386,7 +405,7 @@ function SearchResults(query) {
     hadAnyValidResponse = false
 
     # Engine 1: Bing CN
-    response = CurlGetSearch("https://cn.bing.com/search", query, "count=10")
+    response = RetryCurlGetSearch("https://cn.bing.com/search", query, "count=10", 2, 1)
     if response != void && response.len > 0 {
         results = ParseBingResults(response)
         if results.len > 0 {
@@ -403,7 +422,7 @@ function SearchResults(query) {
 
     # Engine 2: 360 Search (so.com)
     if allResults.len < 5 {
-        response = CurlGetSearch("https://www.so.com/s", query, "")
+        response = RetryCurlGetSearch("https://www.so.com/s", query, "", 2, 1)
         if response != void && response.len > 0 {
             results = Parse360Results(response)
             if results.len > 0 {
@@ -421,7 +440,7 @@ function SearchResults(query) {
 
     # Engine 3: Sogou
     if allResults.len < 5 {
-        response = CurlGetSearch("https://www.sogou.com/web", query, "")
+        response = RetryCurlGetSearch("https://www.sogou.com/web", query, "", 2, 1)
         if response != void && response.len > 0 {
             results = ParseSogouResults(response)
             if results.len > 0 {
@@ -447,7 +466,7 @@ function WebSearch(query) {
     hadAnyValidResponse = false
 
     # Engine 1: Bing CN
-    response = CurlGetSearch("https://cn.bing.com/search", query, "count=10")
+    response = RetryCurlGetSearch("https://cn.bing.com/search", query, "count=10", 2, 1)
     if response != void && response.len > 0 {
         results = ParseBingResults(response)
         if results.len > 0 {
@@ -464,7 +483,7 @@ function WebSearch(query) {
 
     # Engine 2: 360 Search (so.com)
     if allResults.len < 5 {
-        response = CurlGetSearch("https://www.so.com/s", query, "")
+        response = RetryCurlGetSearch("https://www.so.com/s", query, "", 2, 1)
         if response != void && response.len > 0 {
             results = Parse360Results(response)
             if results.len > 0 {
@@ -482,7 +501,7 @@ function WebSearch(query) {
 
     # Engine 3: Sogou
     if allResults.len < 5 {
-        response = CurlGetSearch("https://www.sogou.com/web", query, "")
+        response = RetryCurlGetSearch("https://www.sogou.com/web", query, "", 2, 1)
         if response != void && response.len > 0 {
             results = ParseSogouResults(response)
             if results.len > 0 {

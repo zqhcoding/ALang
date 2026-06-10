@@ -1,9 +1,9 @@
 # Inner ReAct loop: one user turn -> Thought/Action/Observation cycles -> answer.
 # Mirrors react.py from Simple-ReAct-Agent.
 
-import llm
-import tools
-import style
+import ./llm
+import ../tools/tools
+import ./style
 
 _TOOL_DOCS = tools.Docs()
 SYSTEM_PROMPT = %"You are a ReAct agent. Answer questions by interleaving short Thoughts and Actions.\n\nAvailable actions:\n{_TOOL_DOCS}\n\nOUTPUT FORMAT (every assistant message must follow this exactly):\nThought: <one short sentence of reasoning>\nAction: <actionName>[<input>]\n\nAfter writing one Action, STOP. The environment will reply with an Observation as a user message. Then continue with another Thought / Action. When you have the final answer, use finish[...].\n\nIf a tool can answer part of a question, use it first instead of answering from memory.\n\nIf an Observation starts with 'Error from', treat it as feedback: analyze what went wrong and try a different Action. Do not finish[Error] on the first failure."

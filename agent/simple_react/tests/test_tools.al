@@ -1,8 +1,9 @@
 # Unit tests for tools.al
-# Usage: ./output/bin/alang agent/simple_react/test/test_tools.al
+# Usage: ./output/bin/alang agent/simple_react/tests/test_tools.al
 
 function RunTests() {
-    import ../tools
+    import ../tools/tools
+    import ../tools/_utils/web_search
     import os
     import fs
 
@@ -152,8 +153,8 @@ function RunTests() {
     assert(r.find("Error: file not found") != -1)
     Pass()
 
-    Test("Read existing file (tools.al)")
-    r = tools.Read('{"path": "tools.al"}')
+    Test("Read existing file (tools/tools.al)")
+    r = tools.Read('{"path": "tools/tools.al"}')
     assert(r != void)
     assert(r.len > 0)
     assert(r.find("function Bash") != -1)
@@ -179,14 +180,13 @@ function RunTests() {
     assert(r.find("'content' is required") != -1)
     Pass()
 
-    Test("Write cancelled")
+    Test("Write cancelled (non-preapproved path)")
     feedInput("n")
-    r = tools.Write('{"path": "/tmp/_alang_write_test.txt", "content": "hello"}')
+    r = tools.Write('{"path": "/nonexistent_preapproval_test/write.txt", "content": "hello"}')
     assert(r == "(cancelled by user)")
     Pass()
 
-    Test("Write success (feedInput)")
-    feedInput("y")
+    Test("Write success (preapproved /tmp/ path auto-confirmed)")
     r = tools.Write('{"path": "/tmp/_alang_write_test.txt", "content": "hello"}')
     assert(r.startsWith("OK: wrote"))
     content = fs.readFile("/tmp/_alang_write_test.txt").trim()
@@ -237,14 +237,15 @@ function RunTests() {
     assert(r.find("found multiple times") != -1)
     Pass()
 
-    Test("Edit cancelled")
+    Test("Edit cancelled (non-preapproved path)")
+    fs.writeFile("/dev/shm/_alang_edit_cancel.txt", "hello world")
     feedInput("n")
-    r = tools.Edit('{"filePath": "/tmp/_alang_edit_test.txt", "oldString": "hello", "newString": "world"}')
+    r = tools.Edit('{"filePath": "/dev/shm/_alang_edit_cancel.txt", "oldString": "hello", "newString": "world"}')
     assert(r == "(cancelled by user)")
+    fs.remove("/dev/shm/_alang_edit_cancel.txt")
     Pass()
 
-    Test("Edit success (feedInput)")
-    feedInput("y")
+    Test("Edit success (preapproved /tmp/ path auto-confirmed)")
     r = tools.Edit('{"filePath": "/tmp/_alang_edit_test.txt", "oldString": "hello", "newString": "hi"}')
     assert(r.startsWith("OK: replaced"))
     content = fs.readFile("/tmp/_alang_edit_test.txt").trim()
@@ -273,20 +274,18 @@ function RunTests() {
     assert(r.find("'command' is required") != -1)
     Pass()
 
-    Test("Bash cancelled")
+    Test("Bash cancelled (non-preapproved command)")
     feedInput("n")
-    r = tools.Bash('{"command": "echo hi", "description": "test desc"}')
+    r = tools.Bash('{"command": "sudo echo test", "description": "test desc"}')
     assert(r == "(cancelled by user)")
     Pass()
 
-    Test("Bash success with description (feedInput)")
-    feedInput("y")
+    Test("Bash success with description (preapproved auto-confirmed)")
     r = tools.Bash('{"command": "echo hello_world_test", "description": "test echo"}')
     assert(r.trim() == "hello_world_test")
     Pass()
 
-    Test("Bash description fallback to command (feedInput)")
-    feedInput("y")
+    Test("Bash description fallback to command (preapproved auto-confirmed)")
     r = tools.Bash('{"command": "echo fallback_test"}')
     assert(r.trim() == "fallback_test")
     Pass()
@@ -335,7 +334,7 @@ function RunTests() {
     Pass()
 
     Test("Grep content mode")
-    r = tools.Grep('{"pattern": "function Bash", "path": "tools.al", "output_mode": "content"}')
+    r = tools.Grep('{"pattern": "function Bash", "path": "tools/tools.al", "output_mode": "content"}')
     assert(r != void)
     assert(r.len > 0)
     assert(r.find("function Bash") != -1)
@@ -349,7 +348,7 @@ function RunTests() {
     Pass()
 
     Test("Grep count mode")
-    r = tools.Grep('{"pattern": "import", "path": "tools.al", "output_mode": "count"}')
+    r = tools.Grep('{"pattern": "import", "path": "tools/tools.al", "output_mode": "count"}')
     assert(r != void)
     assert(r.len > 0)
     assert(r.trim().len > 0)
@@ -435,9 +434,193 @@ function RunTests() {
     }
 
     # ================================================================
-    # 12. Underlying mechanisms
+    # 12. Domain Filtering
     # ================================================================
-    <: "\n=== 12. Underlying mechanisms ===\n"
+    <: "\n=== 12. Domain Filtering ===\n"
+
+    Test("GetDomain simple URL")
+    assert(web_search.GetDomain("https://example.com/page") == "example.com")
+    Pass()
+
+    Test("GetDomain strips www")
+    assert(web_search.GetDomain("https://www.example.com/page") == "example.com")
+    Pass()
+
+    Test("GetDomain with port")
+    assert(web_search.GetDomain("https://example.com:8080/page") == "example.com")
+    Pass()
+
+    Test("GetDomain subdomain preserved")
+    assert(web_search.GetDomain("https://sub.example.com/page") == "sub.example.com")
+    Pass()
+
+    Test("GetDomain empty string")
+    assert(web_search.GetDomain("") == "")
+    Pass()
+
+    Test("GetDomain void returns empty")
+    assert(web_search.GetDomain(void) == "")
+    Pass()
+
+    Test("GetDomain no protocol returns empty")
+    assert(web_search.GetDomain("example.com") == "")
+    Pass()
+
+    Test("FilterResults blockedDomains")
+    results = []
+    results.append(["Title1", "https://evil.com/page", "snippet"])
+    results.append(["Title2", "https://good.com/page", "snippet"])
+    filtered = web_search.FilterResults(results, void, ["evil.com"])
+    assert(filtered.len == 1)
+    assert(filtered[0][1] == "https://good.com/page")
+    Pass()
+
+    Test("FilterResults blockedDomains subdomain match")
+    results = []
+    results.append(["Title1", "https://sub.evil.com/page", "snippet"])
+    results.append(["Title2", "https://good.com/page", "snippet"])
+    filtered = web_search.FilterResults(results, void, ["evil.com"])
+    assert(filtered.len == 1)
+    assert(filtered[0][1] == "https://good.com/page")
+    Pass()
+
+    Test("FilterResults allowedDomains")
+    results = []
+    results.append(["Title1", "https://evil.com/page", "snippet"])
+    results.append(["Title2", "https://good.com/page", "snippet"])
+    filtered = web_search.FilterResults(results, ["good.com"], void)
+    assert(filtered.len == 1)
+    assert(filtered[0][1] == "https://good.com/page")
+    Pass()
+
+    Test("FilterResults both allowed and blocked")
+    results = []
+    results.append(["Title1", "https://evil.com/page", "snippet"])
+    results.append(["Title2", "https://good.com/page", "snippet"])
+    results.append(["Title3", "https://ok.org/page", "snippet"])
+    filtered = web_search.FilterResults(results, ["good.com", "ok.org"], ["good.com"])
+    assert(filtered.len == 1)
+    assert(filtered[0][1] == "https://ok.org/page")
+    Pass()
+
+    Test("FilterResults all blocked returns empty")
+    results = []
+    results.append(["Title1", "https://evil.com/page", "snippet"])
+    filtered = web_search.FilterResults(results, void, ["evil.com"])
+    assert(filtered.len == 0)
+    Pass()
+
+    Test("FilterResults no filters passes all")
+    results = []
+    results.append(["Title1", "https://good.com/page", "snippet"])
+    filtered = web_search.FilterResults(results, void, void)
+    assert(filtered.len == 1)
+    Pass()
+
+    Test("FilterResults empty input")
+    filtered = web_search.FilterResults([], ["good.com"], void)
+    assert(filtered.len == 0)
+    Pass()
+
+    # ================================================================
+    # 13. URL Validation
+    # ================================================================
+    <: "\n=== 13. URL Validation ===\n"
+
+    Test("ValidateUrl rejects file://")
+    r = tools.WebFetch('{"url": "file:///etc/passwd"}')
+    assert(r.find("only http:// and https://") != -1)
+    Pass()
+
+    Test("ValidateUrl rejects ftp://")
+    r = tools.WebFetch('{"url": "ftp://example.com/file"}')
+    assert(r.find("only http:// and https://") != -1)
+    Pass()
+
+    Test("ValidateUrl rejects localhost")
+    r = tools.WebFetch('{"url": "http://localhost:8080/api"}')
+    assert(r.find("localhost") != -1)
+    assert(r.find("SSRF") != -1)
+    Pass()
+
+    Test("ValidateUrl rejects 127.0.0.1")
+    r = tools.WebFetch('{"url": "http://127.0.0.1/api"}')
+    assert(r.find("loopback") != -1)
+    assert(r.find("SSRF") != -1)
+    Pass()
+
+    Test("ValidateUrl rejects 0.0.0.0")
+    r = tools.WebFetch('{"url": "http://0.0.0.0/api"}')
+    assert(r.find("SSRF") != -1)
+    Pass()
+
+    Test("ValidateUrl rejects private 10.x.x.x")
+    r = tools.WebFetch('{"url": "http://10.0.0.1/api"}')
+    assert(r.find("private IP") != -1)
+    assert(r.find("SSRF") != -1)
+    Pass()
+
+    Test("ValidateUrl rejects private 192.168.x.x")
+    r = tools.WebFetch('{"url": "http://192.168.1.1/api"}')
+    assert(r.find("private IP") != -1)
+    assert(r.find("SSRF") != -1)
+    Pass()
+
+    Test("ValidateUrl rejects private 172.16.x.x")
+    r = tools.WebFetch('{"url": "http://172.16.0.1/api"}')
+    assert(r.find("private IP") != -1)
+    assert(r.find("SSRF") != -1)
+    Pass()
+
+    Test("ValidateUrl allows valid public URL")
+    r = tools.WebFetch('{"url": "http://example.com"}')
+    assert(r != "Error: only http:// and https:// URLs are allowed")
+    Pass()
+
+    # ================================================================
+    # 14. Binary Content Detection
+    # ================================================================
+    <: "\n=== 14. Binary Content Detection ===\n"
+
+    Test("_IsBinaryContent empty string")
+    r = tools._IsBinaryContent("")
+    assert(r == false)
+    Pass()
+
+    Test("_IsBinaryContent void")
+    r = tools._IsBinaryContent(void)
+    assert(r == false)
+    Pass()
+
+    Test("_IsBinaryContent normal text")
+    r = tools._IsBinaryContent("hello world\nthis is text\n")
+    assert(r == false)
+    Pass()
+
+    Test("_IsBinaryContent detects PDF magic")
+    r = tools._IsBinaryContent("%PDF-1.4 some pdf content")
+    assert(r == true)
+    Pass()
+
+    Test("_IsBinaryContent detects ZIP magic")
+    r = tools._IsBinaryContent("PK some zip content")
+    assert(r == true)
+    Pass()
+
+    Test("_IsBinaryContent detects GIF magic")
+    r = tools._IsBinaryContent("GIF89a some gif content")
+    assert(r == true)
+    Pass()
+
+    Test("_IsBinaryContent HTML is not binary")
+    r = tools._IsBinaryContent("<html><body>Hello</body></html>")
+    assert(r == false)
+    Pass()
+
+    # ================================================================
+    # 14. Underlying mechanisms
+    # ================================================================
+    <: "\n=== 15. Underlying mechanisms ===\n"
 
     Test("os.popen basic command")
     r = os.popen("echo hello_test_123", "r")
