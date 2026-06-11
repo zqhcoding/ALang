@@ -5,12 +5,12 @@ import os
 '''
 Path searching priority (higher overwrites lower):
   1. env variable: ALAGENT_CONFIG
-  2. project: CWD/.alagent.json
+  2. project: CWD/.lamed.json
   3. global (first existing found):
-     - Windows: %APPDATA%/alagent/alagent.json
-     - Linux: $HOME/.config/alagent/alagent.json
-     - macOS: $HOME/.config/alagent/alagent.json
-              or $HOME/Library/Application Support/alagent/alagent.json
+     - Windows: %APPDATA%/lamed/lamed.json
+     - Linux: $HOME/.config/lamed/lamed.json
+     - macOS: $HOME/.config/lamed/lamed.json
+              or $HOME/Library/Application Support/lamed/lamed.json
 
 Sample config file:
 {
@@ -49,19 +49,19 @@ function _GetGlobalConfigPaths() {
 
     appData = os.getEnv("APPDATA")
     if appData != void && appData.len > 0 {
-        paths.append(appData + "/alagent/alagent.json")
+        paths.append(appData + "/lamed/lamed.json")
     }
 
     home = os.getEnv("HOME")
     if home != void && home.len > 0 {
-        paths.append(home + "/.config/alagent/alagent.json")
-        paths.append(home + "/Library/Application Support/alagent/alagent.json")
+        paths.append(home + "/.config/lamed/lamed.json")
+        paths.append(home + "/Library/Application Support/lamed/lamed.json")
     }
 
     userProfile = os.getEnv("USERPROFILE")
     if userProfile != void && userProfile.len > 0 {
         if appData == void || appData.len == 0 {
-            paths.append(userProfile + "/.config/alagent/alagent.json")
+            paths.append(userProfile + "/.config/lamed/lamed.json")
         }
     }
 
@@ -107,8 +107,8 @@ function GetConfig() {
         }
     }
 
-    if fs.exists(".alagent.json") {
-        projectCfg = _LoadJsonFile(".alagent.json")
+    if fs.exists(".lamed.json") {
+        projectCfg = _LoadJsonFile(".lamed.json")
         if projectCfg != void {
             config = _MergeConfig(config, projectCfg)
         }

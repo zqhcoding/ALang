@@ -1,4 +1,5 @@
 import os
+import _config
 
 _ESC = chr(27)
 _RESET = _ESC + "[0m"
@@ -23,9 +24,9 @@ _M = [
 ]
 
 _TEXT = [
-    "Λ-Lang ReAct Agent",
-    "Qwen3 8B · Ollama",
-    "~/repo/alang"
+    "Λ-gent",
+    "",
+    ""
 ]
 
 _TEXT_COLOR = [
@@ -44,6 +45,21 @@ function PrintShade(idx) {
 }
 
 function ShowBanner() {
+    _TEXT[0] = "Λ-gent"
+
+    _cfg = _config.GetConfig()
+    if _cfg.has("defaultProvider") && _cfg["defaultProvider"] != void {
+        _provName = _cfg["defaultProvider"]
+    } else {
+        _provName = void
+    }
+    _modelName = _config.GetActiveModel()
+    if _modelName != void && _provName != void {
+        _TEXT[1] = _modelName + " · " + _provName
+    } else {
+        _TEXT[1] = "(no config)"
+    }
+
     cwd = os.getCwd()
     home = os.getEnv("HOME")
     if home != void && cwd.startsWith(home) {

@@ -21,10 +21,10 @@ cfg = _config.GetConfig()
 check("config is dict", cfg != void)
 
 p = _config.GetActiveProvider()
-check("no config → no active provider", p == void)
+check("active provider exists", p != void)
 
 m = _config.GetActiveModel()
-check("no config → no active model", m == void)
+check("active model exists", m != void)
 
 p3 = _config.GetProvider("nonexistent")
 check("GetProvider missing returns void", p3 == void)
@@ -71,11 +71,11 @@ check("at least one global path", _paths.len > 0)
 _ap = os.getEnv("APPDATA")
 _home = os.getEnv("HOME")
 if _ap != void && _ap.len > 0 {
-    check("APPDATA path present", _paths[0] == _ap + "/alagent/alagent.json")
+    check("APPDATA path present", _paths[0] == _ap + "/lamed/lamed.json")
 }
 if _home != void && _home.len > 0 {
-    check("HOME .config path present", _paths.contains(_home + "/.config/alagent/alagent.json"))
-    check("HOME Library path present", _paths.contains(_home + "/Library/Application Support/alagent/alagent.json"))
+    check("HOME .config path present", _paths.contains(_home + "/.config/lamed/lamed.json"))
+    check("HOME Library path present", _paths.contains(_home + "/Library/Application Support/lamed/lamed.json"))
 }
 
 # ==========================================

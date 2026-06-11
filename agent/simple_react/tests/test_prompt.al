@@ -35,7 +35,7 @@ check("self_improvement.CONTENT is string", self_improvement.CONTENT != void && 
 # ==========================================
 # 2. Fragment content contains key markers
 # ==========================================
-check("identity has ALAgent", identity.CONTENT.contains("ALAgent"))
+check("identity has Lamed", identity.CONTENT.contains("Lamed"))
 check("output_format has Thought:", output_format.CONTENT.contains("Thought:"))
 check("output_format has Action:", output_format.CONTENT.contains("Action:"))
 check("tone has backticks", tone.CONTENT.contains("`backticks`"))
