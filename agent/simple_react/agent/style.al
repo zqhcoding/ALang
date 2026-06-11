@@ -1,20 +1,38 @@
 _ESC = chr(27)
-ANSI_RESET = _ESC + "[0m"
-ANSI_BOLD = _ESC + "[1m"
-ANSI_DIM = _ESC + "[2m"
-ANSI_CYAN = _ESC + "[36m"
-ANSI_YELLOW = _ESC + "[33m"
-ANSI_GREEN = _ESC + "[32m"
-ANSI_BLUE = _ESC + "[34m"
-ANSI_RED = _ESC + "[31m"
-ANSI_GRAY = _ESC + "[90m"
+RESET = _ESC + "[0m"
+BOLD  = _ESC + "[1m"
+DIM   = _ESC + "[2m"
 
-function ColorPrint(color, text) {
-    <: color + text + ANSI_RESET
+# === 24-bit Truecolor Semantic Palette ===
+C_BRAND   = _ESC + "[38;2;99;149;241m"   # Blue brand
+C_TEXT    = _ESC + "[38;2;255;255;255m"   # White
+C_ASSIST  = _ESC + "[38;2;177;185;249m"   # Light blue-purple
+C_WARN    = _ESC + "[38;2;255;184;108m"   # Amber
+C_ERROR   = _ESC + "[38;2;255;77;77m"     # Bright red
+C_SUCCESS = _ESC + "[38;2;80;250;123m"    # Bright green
+C_MUTED   = _ESC + "[38;2;136;136;136m"   # Medium gray
+C_DIM     = _ESC + "[38;2;102;102;102m"   # Dark gray
+
+# === Unicode Symbols (UTF-8 bytes for lexer compat) ===
+S_CIRCLE   = chr(226) + chr(151) + chr(143)   # ● U+25CF
+S_BAR      = chr(226) + chr(150) + chr(142)   # ▎ U+258E
+S_TRIANGLE = chr(226) + chr(150) + chr(182)   # ▶ U+25B6
+
+# === Shading Characters (for banner pixel art) ===
+SH_LIGHT = chr(226) + chr(150) + chr(145)   # ░ U+2591
+SH_MED   = chr(226) + chr(150) + chr(146)   # ▒ U+2592
+SH_DARK  = chr(226) + chr(150) + chr(147)   # ▓ U+2593
+SH_SOLID = chr(226) + chr(150) + chr(136)   # █ U+2588
+
+# === Low-level Output Helpers ===
+function Print(color, text) {
+    <: color + text + RESET
 }
 
-function ColorPrintBold(color, text) {
-    <: ANSI_BOLD + color + text + ANSI_RESET
+function PrintBold(color, text) {
+    <: BOLD + color + text + RESET
 }
 
-
+function PrintDim(color, text) {
+    <: DIM + color + text + RESET
+}

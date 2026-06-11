@@ -5,7 +5,7 @@ import llm
 import _config
 import prompt
 import ../tools/tools
-import style
+import ui
 
 _cfg = _config.GetConfig()
 if _cfg.has("systemPrompt") && _cfg["systemPrompt"] != void && _cfg["systemPrompt"].len > 0 {
@@ -58,7 +58,6 @@ function AgentTurn(messages, maxSteps) {
         _maxSteps = _cfg["maxSteps"]
     }
 
-    style.ColorPrint(style.ANSI_GRAY, "---\n")
     step = 1
     while step <= _maxSteps {
         reply = llm.Chat(messages, _stop, _temperature)
@@ -69,17 +68,17 @@ function AgentTurn(messages, maxSteps) {
         actionName = parsed[1]
         arg = parsed[2]
 
-        style.ColorPrint(style.ANSI_GRAY, %"# {step}: thought: {thought}\n")
+        ui.PrintThought(thought)
 
         if actionName == void {
-            style.ColorPrint(style.ANSI_DIM + style.ANSI_YELLOW, %"# {step}: (no action - using reply as final)\n")
+            ui.PrintNoAction()
             if thought.len > 0 {
                 return thought
             }
             return reply.trim()
         }
 
-        style.ColorPrintBold(style.ANSI_GRAY, %"# {step}: action:  {actionName}[{arg}]\n")
+        ui.PrintAction(actionName, arg)
 
         if actionName == "finish" {
             return arg
@@ -95,12 +94,12 @@ function AgentTurn(messages, maxSteps) {
         if observation.len > 120 {
             preview = observation.slice(0, 120) + "..."
         }
-        style.ColorPrint(style.ANSI_GRAY, %"# {step}: observation: {preview}\n")
+        ui.PrintObservation(preview)
 
         messages.append({"role": "user", "content": "Observation: " + observation})
         step = step + 1
     }
-    style.ColorPrint(style.ANSI_GRAY, "---\n")
 
+    ui.PrintMaxSteps()
     return "(stopped: maxSteps reached without finish)"
 }

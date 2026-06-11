@@ -2,18 +2,17 @@
 # Mirrors repl.py from Simple-ReAct-Agent.
 
 import agent/react
-import agent/style
-import agent/banner
+import agent/ui
 
 function main() {
-    banner.ShowBanner()
+    ui.PrintBanner()
     messages = []
     messages.append({"role": "system", "content": react.SYSTEM_PROMPT})
     emptyCount = 0
 
     while true {
         try {
-            style.ColorPrintBold(style.ANSI_GREEN, "user> ")
+            ui.PrintUserPrompt()
             user = readLine()
         } catch e {
             <: "\n"
@@ -41,28 +40,18 @@ function main() {
         if user == "/clear" {
             messages = []
             messages.append({"role": "system", "content": react.SYSTEM_PROMPT})
-            style.ColorPrint(style.ANSI_YELLOW, "(history cleared)\n")
+            ui.PrintClear()
             continue
         }
 
         if user == "/history" {
-            i = 0
-            for msg : messages {
-                roleStr = msg["role"]
-                contentStr = msg["content"].replace("\n", "\\n")
-                if contentStr.len > 1000 {
-                    contentStr = contentStr.slice(0, 1000) + "..."
-                }
-                style.ColorPrintBold(style.ANSI_CYAN, %"[{i}] {roleStr}: ")
-                <: contentStr + "\n"
-                i += 1
-            }
+            ui.PrintHistory(messages)
             continue
         }
 
         messages.append({"role": "user", "content": user})
         answer = react.AgentTurn(messages, 8)
-        style.ColorPrintBold(style.ANSI_BLUE, %"\nassistant> {answer}\n")
+        ui.PrintAssistant(answer)
     }
 }
 

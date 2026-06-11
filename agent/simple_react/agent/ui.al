@@ -1,0 +1,79 @@
+import style
+import banner
+
+function PrintBanner() {
+    _data = banner.GetBannerData()
+    _M = _data["matrix"]
+    _TEXT = _data["text"]
+
+    for r : range(3) {
+        for p : range(9) {
+            shadeIdx = _M[r][p]
+            if shadeIdx > 0 {
+                if shadeIdx == 1 { style.Print(style.C_BRAND, style.SH_LIGHT) }
+                if shadeIdx == 2 { style.Print(style.C_BRAND, style.SH_MED) }
+                if shadeIdx == 3 { style.Print(style.C_BRAND, style.SH_DARK) }
+                if shadeIdx == 4 { style.Print(style.C_BRAND, style.SH_SOLID) }
+            } else {
+                <: " "
+            }
+        }
+        <: "   "
+        style.PrintBold(style.C_BRAND, _TEXT[r] + "\n")
+    }
+}
+
+function PrintUserPrompt() {
+    style.PrintBold(style.C_TEXT, "> ")
+}
+
+function PrintAssistant(text) {
+    <: "\n"
+    style.PrintBold(style.C_ASSIST, style.S_CIRCLE + " " + text + "\n")
+}
+
+function PrintThought(text) {
+    if text.len > 0 {
+        style.PrintDim(style.C_DIM, "  " + style.S_BAR + " " + text + "\n")
+    }
+}
+
+function PrintAction(name, arg) {
+    style.PrintBold(style.C_WARN, "  " + style.S_TRIANGLE + " action: " + name + "[" + arg + "]\n")
+}
+
+function PrintObservation(text) {
+    style.PrintDim(style.C_DIM, "  " + style.S_BAR + " " + text + "\n")
+}
+
+function PrintNoAction() {
+    style.Print(style.C_WARN, "  " + style.S_TRIANGLE + " (no action - using reply)\n")
+}
+
+function PrintMaxSteps() {
+    style.Print(style.C_WARN, "  " + style.S_TRIANGLE + " stopped: max steps reached\n")
+}
+
+function PrintClear() {
+    style.Print(style.C_MUTED, "(history cleared)\n")
+}
+
+function PrintHistory(messages) {
+    i = 0
+    for msg : messages {
+        roleStr = msg["role"]
+        contentStr = msg["content"].replace("\n", "\\n")
+        if contentStr.len > 1000 {
+            contentStr = contentStr.slice(0, 1000) + "..."
+        }
+        if roleStr == "user" {
+            style.PrintBold(style.C_TEXT, %"[{i}] >  {contentStr}\n")
+        } else if roleStr == "assistant" {
+            style.PrintBold(style.C_ASSIST, %"[{i}] {style.S_CIRCLE}  {contentStr}\n")
+        } else {
+            style.PrintBold(style.C_MUTED, %"[{i}] {roleStr}: ")
+            <: contentStr + "\n"
+        }
+        i += 1
+    }
+}
