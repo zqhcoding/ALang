@@ -35,7 +35,7 @@ function PrintAssistant(text) {
 
 function PrintThought(text) {
     if text.len > 0 {
-        if status._running {
+        if status.IsRunning() {
             status.Log(style.DIM + style.C_DIM + "  " + style.S_BAR + " " + text + style.RESET + "\n")
         } else {
             style.PrintDim(style.C_DIM, "  " + style.S_BAR + " " + text + "\n")
@@ -44,7 +44,7 @@ function PrintThought(text) {
 }
 
 function PrintAction(name, arg) {
-    if status._running {
+    if status.IsRunning() {
         status.Log(style.BOLD + style.C_WARN + "  " + style.S_TRIANGLE + " action: " + name + "[" + arg + "]" + style.RESET + "\n")
     } else {
         style.PrintBold(style.C_WARN, "  " + style.S_TRIANGLE + " action: " + name + "[" + arg + "]\n")
@@ -52,7 +52,7 @@ function PrintAction(name, arg) {
 }
 
 function PrintObservation(text) {
-    if status._running {
+    if status.IsRunning() {
         status.Log(style.DIM + style.C_DIM + "  " + style.S_BAR + " " + text + style.RESET + "\n")
     } else {
         style.PrintDim(style.C_DIM, "  " + style.S_BAR + " " + text + "\n")

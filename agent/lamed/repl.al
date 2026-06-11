@@ -56,12 +56,12 @@ function main() {
             answerCo = co core.AgentTurn(messages, 8)
             spinCo = co status.SpinnerRun()
             answer = answerCo.result
-            status._running = false
+            status.Stop()
             spinCo.result
             <: style.CLEAR_LINE
             <: style.SHOW_CURSOR
         } catch e {
-            status._running = false
+            status.Stop()
             <: style.CLEAR_LINE
             <: style.SHOW_CURSOR
             throw

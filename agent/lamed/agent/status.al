@@ -16,6 +16,16 @@ function _RenderStatus(frame) {
     return style.DIM + "  " + frame + " Thinking..." + style.RESET
 }
 
+# API: check if spinner is currently animating
+function IsRunning() {
+    return _running
+}
+
+# API: signal spinner coroutine to stop
+function Stop() {
+    _running = false
+}
+
 # Spinner coroutine: renders animated status line while agent is running
 function SpinnerRun() {
     _running = true
