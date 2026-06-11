@@ -338,79 +338,83 @@ void NetHvUdpClose(void *handle) {
   }
 }
 
-// HTTP client — synchronous (blocks current thread)
+// HTTP client — async (via libhv's internal async thread + hloop_post_event marshal)
 #include <hv/HttpClient.h>
 #include <hv/HttpMessage.h>
 
-int NetHvHttpGet(const char *url, int *status, char **body, int *bodyLen) {
-  if (url == nullptr) return -1;
+// Holds user callback + HTTP result across the thread marshal step
+struct HttpMarshalCtx {
+  NetHvHttpCallback userCb;
+  void *userCtx;
+  NetHvHttpResult *result;
+};
 
-  HttpRequest req;
-  req.method = HTTP_GET;
-  req.url = url;
-
-  HttpResponse res;
-  int ret = http_client_send(&req, &res);
-  if (ret != 0) {
-    return ret;
+static void HttpMarshalCallback(void *ctx) {
+  auto *m = (HttpMarshalCtx *)ctx;
+  if (m->userCb != nullptr) {
+    m->userCb(m->userCtx, m->result);
   }
-
-  if (status != nullptr) {
-    *status = res.status_code;
+  if (m->result != nullptr) {
+    free(m->result->body);
+    free(m->result);
   }
-
-  if (body != nullptr && bodyLen != nullptr) {
-    const std::string &bodyStr = res.Body();
-    *bodyLen = (int)bodyStr.size();
-    *body = (char *)malloc(*bodyLen + 1);
-    if (*body != nullptr) {
-      memcpy(*body, bodyStr.c_str(), *bodyLen);
-      (*body)[*bodyLen] = '\0';
-    }
-  }
-
-  return 0;
+  delete m;
 }
 
-int NetHvHttpPost(const char *url, const char *postBody, int postLen,
-                   int *status, char **respBody, int *respLen,
-                   NetHvHttpHeader *headers, int numHeaders) {
-  if (url == nullptr) return -1;
+static void NetHvHttpDoAsync(const char *method, const char *url,
+                              const char *body, int bodyLen,
+                              NetHvHttpHeader *headers, int numHeaders,
+                              NetHvHttpCallback cb, void *ctx) {
+  if (url == nullptr) {
+    cb(ctx, nullptr);
+    return;
+  }
 
-  HttpRequest req;
-  req.method = HTTP_POST;
-  req.url = url;
-  if (postBody != nullptr && postLen > 0) {
-    req.body = std::string(postBody, postLen);
+  auto req = std::make_shared<HttpRequest>();
+  req->method = (method[0] == 'P') ? HTTP_POST : HTTP_GET;
+  req->url = url;
+  req->timeout = 30;
+
+  if (body != nullptr && bodyLen > 0) {
+    req->body = std::string(body, bodyLen);
   }
 
   for (int i = 0; i < numHeaders; ++i) {
     if (headers[i].name != nullptr && headers[i].value != nullptr) {
-      req.headers[headers[i].name] = headers[i].value;
+      req->headers[headers[i].name] = headers[i].value;
     }
   }
 
-  HttpResponse res;
-  int ret = http_client_send(&req, &res);
-  if (ret != 0) {
-    return ret;
-  }
+  auto *marshal = new HttpMarshalCtx{cb, ctx, nullptr};
 
-  if (status != nullptr) {
-    *status = res.status_code;
-  }
-
-  if (respBody != nullptr && respLen != nullptr) {
-    const std::string &bodyStr = res.Body();
-    *respLen = (int)bodyStr.size();
-    *respBody = (char *)malloc(*respLen + 1);
-    if (*respBody != nullptr) {
-      memcpy(*respBody, bodyStr.c_str(), *respLen);
-      (*respBody)[*respLen] = '\0';
+  http_client_send_async(req, [marshal](HttpResponsePtr resp) {
+    // Runs on libhv's internal async thread — copy result, then marshal back to our hloop
+    auto *result = (NetHvHttpResult *)calloc(1, sizeof(NetHvHttpResult));
+    if (resp != nullptr) {
+      result->status = resp->status_code;
+      const std::string &bodyStr = resp->Body();
+      result->bodyLen = (int)bodyStr.size();
+      result->body = (char *)malloc(result->bodyLen + 1);
+      if (result->body != nullptr) {
+        memcpy(result->body, bodyStr.c_str(), result->bodyLen);
+        result->body[result->bodyLen] = '\0';
+      }
     }
-  }
+    marshal->result = result;
 
-  return 0;
+    // Post to our hloop for thread-safe callback delivery
+    NetHvPostCallback(NetHvGetLoop(), HttpMarshalCallback, marshal);
+  });
+}
+
+void NetHvHttpGetAsync(const char *url, NetHvHttpCallback cb, void *ctx) {
+  NetHvHttpDoAsync("GET", url, nullptr, 0, nullptr, 0, cb, ctx);
+}
+
+void NetHvHttpPostAsync(const char *url, const char *body, int bodyLen,
+                         NetHvHttpHeader *headers, int numHeaders,
+                         NetHvHttpCallback cb, void *ctx) {
+  NetHvHttpDoAsync("POST", url, body, bodyLen, headers, numHeaders, cb, ctx);
 }
 
 // HTTP server wrapper — holds both server and service for proper cleanup

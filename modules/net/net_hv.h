@@ -58,8 +58,16 @@ void *NetHvUdpBind(void *loop, const char *host, int port,
 int NetHvUdpSendto(void *handle, const char *data, int len, const char *host, int port);
 void NetHvUdpClose(void *handle);
 
-// HTTP client (synchronous — blocks current thread, no yield)
-int NetHvHttpGet(const char *url, int *status, char **body, int *bodyLen);
+// HTTP response result — allocated by net_hv, freed by net_adapter
+struct NetHvHttpResult {
+  int status;
+  char *body;
+  int bodyLen;
+};
+
+// HTTP client — async (callback runs in our hloop via NetHvPostCallback marshal)
+typedef void (*NetHvHttpCallback)(void *ctx, NetHvHttpResult *result);
+void NetHvHttpGetAsync(const char *url, NetHvHttpCallback cb, void *ctx);
 
 // HTTP header name-value pair for custom request headers
 struct NetHvHttpHeader {
@@ -67,9 +75,9 @@ struct NetHvHttpHeader {
   const char *value;
 };
 
-int NetHvHttpPost(const char *url, const char *body, int bodyLen,
-                   int *status, char **respBody, int *respLen,
-                   NetHvHttpHeader *headers, int numHeaders);
+void NetHvHttpPostAsync(const char *url, const char *body, int bodyLen,
+                         NetHvHttpHeader *headers, int numHeaders,
+                         NetHvHttpCallback cb, void *ctx);
 
 // HTTP server route — path → response body string
 struct NetHvHttpRoute {

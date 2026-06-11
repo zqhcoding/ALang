@@ -486,35 +486,78 @@ LangSlot NetUdpClose(LangModuleApi *api, LangSlot *args, int argc) {
   return api->MakeVoid();
 }
 
-// HTTP GET: synchronous HTTP GET request
+// HTTP response callback — called on our hloop via NetHvPostCallback marshal
+static void OnHttpResponse(void *ctxPtr, NetHvHttpResult *result) {
+  NetContext *ctx = (NetContext *)ctxPtr;
+  if (ctx == nullptr) return;
+
+  if (result != nullptr && result->body != nullptr) {
+    // Store result body string in NetContext (ownership transferred)
+    ctx->resultStr = result->body;  // result->body will be freed by NetContextFree
+    result->body = nullptr;  // Prevent double-free in HttpMarshalCallback
+    ctx->resultInt = result->bodyLen;
+    ctx->resultType = 3;  // string result
+  } else {
+    ctx->resultStr = nullptr;
+    ctx->resultType = 0;  // void result (error)
+  }
+
+  auto *api = (LangModuleApi *)ctx->alangApi;
+  NetAdapterResumeCoro(api, ctx->alangCoro, ctx);
+}
+
+// HTTP GET: async HTTP GET request (CoroPause pattern)
 // args[0] = url string
 // Returns response body as string, or void on error
 LangSlot NetHttpGet(LangModuleApi *api, LangSlot *args, int argc) {
+  // Check if this is a resume from I/O wait
+  NetContext *ctx = (NetContext *)api->resumeContext;
+  if (ctx != nullptr) {
+    // Resume: HTTP response available in ctx->resultStr
+    if (ctx->resultStr != nullptr) {
+      LangSlot result = api->MakeString(ctx->resultStr);
+      NetContextFree(ctx);
+      return result;
+    }
+    NetContextFree(ctx);
+    return api->MakeVoid();
+  }
+
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
     return api->MakeVoid();
   }
 
   const char *url = args[0].value.strVal;
 
-  int status = 0;
-  char *body = nullptr;
-  int bodyLen = 0;
+  // First call: create context, fire async HTTP request, yield
+  ctx = NetContextNew();
+  ctx->alangCoro = api->heapFrame;
+  ctx->alangApi = api;
 
-  int ret = NetHvHttpGet(url, &status, &body, &bodyLen);
-  if (ret != 0 || body == nullptr) {
-    free(body);
-    return api->MakeVoid();
-  }
+  NetHvHttpGetAsync(url, OnHttpResponse, ctx);
 
-  LangSlot result = api->MakeString(body);
-  free(body);
-  return result;
+  // Yield coroutine — the HTTP callback will resume this coroutine
+  api->CoroPause(api, ctx);
+  return api->MakeVoid();
 }
 
-// HTTP POST: synchronous HTTP POST request
+// HTTP POST: async HTTP POST request (CoroPause pattern)
 // args[0] = url string, args[1] = body string, args[2] = headers dict (optional)
 // Returns response body as string, or void on error
 LangSlot NetHttpPost(LangModuleApi *api, LangSlot *args, int argc) {
+  // Check if this is a resume from I/O wait
+  NetContext *ctx = (NetContext *)api->resumeContext;
+  if (ctx != nullptr) {
+    // Resume: HTTP response available in ctx->resultStr
+    if (ctx->resultStr != nullptr) {
+      LangSlot result = api->MakeString(ctx->resultStr);
+      NetContextFree(ctx);
+      return result;
+    }
+    NetContextFree(ctx);
+    return api->MakeVoid();
+  }
+
   if (argc < 2 ||
       args[0].type != LANG_SLOT_STRING ||
       args[1].type != LANG_SLOT_STRING) {
@@ -539,20 +582,17 @@ LangSlot NetHttpPost(LangModuleApi *api, LangSlot *args, int argc) {
       }, &headers);
   }
 
-  int status = 0;
-  char *respBody = nullptr;
-  int respLen = 0;
+  // First call: create context, fire async HTTP request, yield
+  ctx = NetContextNew();
+  ctx->alangCoro = api->heapFrame;
+  ctx->alangApi = api;
 
-  int ret = NetHvHttpPost(url, postBody, postLen, &status, &respBody, &respLen,
-                           headers.data(), (int)headers.size());
-  if (ret != 0 || respBody == nullptr) {
-    free(respBody);
-    return api->MakeVoid();
-  }
+  NetHvHttpPostAsync(url, postBody, postLen, headers.data(), (int)headers.size(),
+                      OnHttpResponse, ctx);
 
-  LangSlot result = api->MakeString(respBody);
-  free(respBody);
-  return result;
+  // Yield coroutine — the HTTP callback will resume this coroutine
+  api->CoroPause(api, ctx);
+  return api->MakeVoid();
 }
 
 // HTTP server: start HTTP server on host:port
