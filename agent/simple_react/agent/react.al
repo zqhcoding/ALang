@@ -10,9 +10,13 @@ _TOOL_DOCS = tools.Docs()
 _DEFAULT_SYSTEM_PROMPT = %"You are a ReAct agent. Answer questions by interleaving short Thoughts and Actions.\n\nAvailable actions:\n{_TOOL_DOCS}\n\nOUTPUT FORMAT (every assistant message must follow this exactly):\nThought: <one short sentence of reasoning>\nAction: <actionName>[<input>]\n\nAfter writing one Action, STOP. The environment will reply with an Observation as a user message. Then continue with another Thought / Action. When you have the final answer, use finish[...].\n\nIf a tool can answer part of a question, use it first instead of answering from memory.\n\nIf an Observation starts with 'Error from', treat it as feedback: analyze what went wrong and try a different Action. Do not finish[Error] on the first failure."
 
 _cfg = _config.GetConfig()
-_sysOverride = _cfg["systemPrompt"]
-if _sysOverride != void && _sysOverride.len > 0 {
-    SYSTEM_PROMPT = _sysOverride
+if _cfg.has("systemPrompt") {
+    _sysOverride = _cfg["systemPrompt"]
+    if _sysOverride != void && _sysOverride.len > 0 {
+        SYSTEM_PROMPT = _sysOverride
+    } else {
+        SYSTEM_PROMPT = _DEFAULT_SYSTEM_PROMPT
+    }
 } else {
     SYSTEM_PROMPT = _DEFAULT_SYSTEM_PROMPT
 }
@@ -48,12 +52,18 @@ function ParseAction(text) {
 
 function AgentTurn(messages, maxSteps) {
     _cfg = _config.GetConfig()
-    _stop = _cfg["stop"]
-    _temperature = _cfg["temperature"]
-    _maxSteps = _cfg["maxSteps"]
-    if _stop == void { _stop = ["Observation:"] }
-    if _temperature == void { _temperature = 0.0 }
-    if _maxSteps == void { _maxSteps = maxSteps }
+    _stop = ["Observation:"]
+    if _cfg.has("stop") && _cfg["stop"] != void {
+        _stop = _cfg["stop"]
+    }
+    _temperature = 0.0
+    if _cfg.has("temperature") && _cfg["temperature"] != void {
+        _temperature = _cfg["temperature"]
+    }
+    _maxSteps = maxSteps
+    if _cfg.has("maxSteps") && _cfg["maxSteps"] != void {
+        _maxSteps = _cfg["maxSteps"]
+    }
 
     style.ColorPrint(style.ANSI_GRAY, "---\n")
     step = 1

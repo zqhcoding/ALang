@@ -3,13 +3,14 @@ import fs
 import os
 
 '''
-Path searching priority:
-1. env variable: ALAGENT_CONFIG
-2. project: CWD/.alagent.json
-3. global: $HOME/.config/alagent/config.json, 
-   - Linux: $HOME/.config/alagent/config.json
-   - macOS: $HOME/.config/alagent/config.json or $HOME/Library/Application Support/alagent/config.json
-   - Windows: %APPDATA%/alagent/config.json
+Path searching priority (higher overwrites lower):
+  1. env variable: ALAGENT_CONFIG
+  2. project: CWD/.alagent.json
+  3. global (first existing found):
+     - Windows: %APPDATA%/alagent/alagent.json
+     - Linux: $HOME/.config/alagent/alagent.json
+     - macOS: $HOME/.config/alagent/alagent.json
+              or $HOME/Library/Application Support/alagent/alagent.json
 
 Sample config file:
 {
@@ -40,35 +41,31 @@ Sample config file:
   }
 }
 '''
-_DEFAULT_JSON = "{\"defaultProvider\":\"ollama\",\"defaultModel\":\"qwen3:8b\",\"temperature\":0.0,\"topP\":1.0,\"maxTokens\":4096,\"stop\":[\"Observation:\"],\"maxSteps\":8,\"systemPrompt\":\"\",\"providers\":{\"ollama\":{\"type\":\"ollama\",\"baseURL\":\"http://localhost:11434\",\"models\":{\"qwen3:8b\":{\"name\":\"qwen3:8b\"}}}}}"
 
 _cachedConfig = void
-_defaultConfig = void
 
-function _GetDefaults() {
-    if _defaultConfig == void {
-        _defaultConfig = json.parse(_DEFAULT_JSON)
+function _GetGlobalConfigPaths() {
+    paths = []
+
+    appData = os.getEnv("APPDATA")
+    if appData != void && appData.len > 0 {
+        paths.append(appData + "/alagent/alagent.json")
     }
-    return _defaultConfig.copy()
-}
 
-function _GetConfigDir() {
     home = os.getEnv("HOME")
-    if home == void || home.len == 0 {
-        home = os.getEnv("USERPROFILE")
+    if home != void && home.len > 0 {
+        paths.append(home + "/.config/alagent/alagent.json")
+        paths.append(home + "/Library/Application Support/alagent/alagent.json")
     }
-    if home == void || home.len == 0 {
-        return void
-    }
-    return home + "/.config/alagent"
-}
 
-function _GetGlobalConfigPath() {
-    dir = _GetConfigDir()
-    if dir == void {
-        return void
+    userProfile = os.getEnv("USERPROFILE")
+    if userProfile != void && userProfile.len > 0 {
+        if appData == void || appData.len == 0 {
+            paths.append(userProfile + "/.config/alagent/alagent.json")
+        }
     }
-    return dir + "/alagent.json"
+
+    return paths
 }
 
 function _LoadJsonFile(path) {
@@ -99,13 +96,14 @@ function GetConfig() {
         return _cachedConfig
     }
 
-    config = _GetDefaults()
+    config = {}
 
-    globalPath = _GetGlobalConfigPath()
-    if globalPath != void {
-        globalCfg = _LoadJsonFile(globalPath)
-        if globalCfg != void {
-            config = _MergeConfig(config, globalCfg)
+    globalPaths = _GetGlobalConfigPaths()
+    for path : globalPaths {
+        fileCfg = _LoadJsonFile(path)
+        if fileCfg != void {
+            config = _MergeConfig(config, fileCfg)
+            break
         }
     }
 
@@ -130,6 +128,9 @@ function GetConfig() {
 
 function GetProvider(name) {
     config = GetConfig()
+    if config.has("providers") == false {
+        return void
+    }
     providers = config["providers"]
     if providers == void {
         return void
@@ -142,6 +143,9 @@ function GetProvider(name) {
 
 function GetActiveProvider() {
     config = GetConfig()
+    if config.has("defaultProvider") == false {
+        return void
+    }
     name = config["defaultProvider"]
     if name == void {
         return void
@@ -151,6 +155,9 @@ function GetActiveProvider() {
 
 function GetActiveModel() {
     config = GetConfig()
+    if config.has("defaultModel") == false {
+        return void
+    }
     return config["defaultModel"]
 }
 

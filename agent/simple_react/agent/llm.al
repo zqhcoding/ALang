@@ -16,6 +16,10 @@ function Chat(messages, stop, temperature) {
     }
 
     model = _config.GetActiveModel()
+    if model == void || model.len == 0 {
+        return "Error: no active model configured"
+    }
+
     apiKey = provider["apiKey"]
 
     body = {}
@@ -23,7 +27,10 @@ function Chat(messages, stop, temperature) {
     body["messages"] = messages
     body["stream"] = false
     body["temperature"] = temperature
-    body["max_tokens"] = config["maxTokens"]
+    maxTokens = config["maxTokens"]
+    if maxTokens != void {
+        body["max_tokens"] = maxTokens
+    }
 
     topP = config["topP"]
     if topP != void {

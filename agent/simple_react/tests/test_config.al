@@ -1,5 +1,6 @@
 import ../agent/_config
 import json
+import os
 
 passed = 0
 failed = 0
@@ -14,51 +15,25 @@ function check(name, cond) {
 }
 
 # ==========================================
-# 1. Default config values
+# 1. No config file → void defaults
 # ==========================================
 cfg = _config.GetConfig()
-check("defaultProvider is ollama", cfg["defaultProvider"] == "ollama")
-check("defaultModel is qwen3:8b", cfg["defaultModel"] == "qwen3:8b")
-check("temperature default 0.0", cfg["temperature"] == 0.0)
-check("topP default 1.0", cfg["topP"] == 1.0)
-check("maxTokens default 4096", cfg["maxTokens"] == 4096)
-check("maxSteps default 8", cfg["maxSteps"] == 8)
-check("systemPrompt default empty", cfg["systemPrompt"] == "")
-stop = cfg["stop"]
-check("stop is list", stop != void)
-check("stop has Observation", stop.len > 0 && stop[0] == "Observation:")
+check("config is dict", cfg != void)
 
-providers = cfg["providers"]
-check("providers exists", providers != void)
-check("ollama provider exists", providers["ollama"] != void)
-
-# ==========================================
-# 2. Provider lookup
-# ==========================================
 p = _config.GetActiveProvider()
-check("active provider is ollama type", p["type"] == "ollama")
-check("active provider baseURL", p["baseURL"] == "http://localhost:11434")
-models = p["models"]
-check("ollama has models", models != void)
-check("ollama has qwen3:8b", models["qwen3:8b"] != void)
+check("no config → no active provider", p == void)
 
 m = _config.GetActiveModel()
-check("active model is qwen3:8b", m == "qwen3:8b")
-
-p2 = _config.GetProvider("ollama")
+check("no config → no active model", m == void)
 
 p3 = _config.GetProvider("nonexistent")
 check("GetProvider missing returns void", p3 == void)
 
-p2Type = p2["type"]
-p2Url = p2["baseURL"]
-check("GetProvider ollama type", p2Type == "ollama")
-check("GetProvider ollama url", p2Url == "http://localhost:11434")
-
 # ==========================================
-# 3. URL building
+# 2. URL building (providers built programmatically)
 # ==========================================
-check("Ollama URL v1/chat/completions", _config.BuildUrl(p) == "http://localhost:11434/v1/chat/completions")
+ollamaProv = json.parse("{\"type\":\"ollama\",\"baseURL\":\"http://localhost:11434\"}")
+check("Ollama URL v1/chat/completions", _config.BuildUrl(ollamaProv) == "http://localhost:11434/v1/chat/completions")
 
 openaiProv = json.parse("{\"type\":\"openai\",\"baseURL\":\"http://xxx:8080/v1\"}")
 check("OpenAI URL with /v1", _config.BuildUrl(openaiProv) == "http://xxx:8080/v1/chat/completions")
@@ -78,7 +53,7 @@ noUrlProv = json.parse("{\"type\":\"ollama\"}")
 check("BuildUrl no baseURL", _config.BuildUrl(noUrlProv) == void)
 
 # ==========================================
-# 4. Config merging (write .alagent.json test)
+# 3. Config merging
 # ==========================================
 _mergeBase = json.parse("{\"a\":1,\"b\":2}")
 _mergeOv = json.parse("{\"b\":3,\"c\":4}")
@@ -87,14 +62,21 @@ check("merge overwrites", _merged["a"] == 1 && _merged["b"] == 3)
 check("merge adds new", _merged["c"] == 4)
 
 # ==========================================
-# 5. Config dir detection
+# 4. Global config paths
 # ==========================================
-_homeDir = _config._GetConfigDir()
-check("config dir found", _homeDir != void)
-check("config dir ends with alagent", _homeDir.endsWith("alagent"))
+_paths = _config._GetGlobalConfigPaths()
+check("at least one global path", _paths.len > 0)
 
-_globalPath = _config._GetGlobalConfigPath()
-check("global path ends with alagent.json", _globalPath.endsWith("alagent.json"))
+# Check path content for known platforms
+_ap = os.getEnv("APPDATA")
+_home = os.getEnv("HOME")
+if _ap != void && _ap.len > 0 {
+    check("APPDATA path present", _paths[0] == _ap + "/alagent/alagent.json")
+}
+if _home != void && _home.len > 0 {
+    check("HOME .config path present", _paths.contains(_home + "/.config/alagent/alagent.json"))
+    check("HOME Library path present", _paths.contains(_home + "/Library/Application Support/alagent/alagent.json"))
+}
 
 # ==========================================
 <: "=== " + str(passed) + "/" + str(passed + failed) + " passed ===\n"
