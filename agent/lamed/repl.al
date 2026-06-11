@@ -2,6 +2,8 @@
 
 import agent/core
 import agent/ui
+import agent/status
+import agent/style
 
 function main() {
     ui.PrintBanner()
@@ -49,7 +51,21 @@ function main() {
         }
 
         messages.append({"role": "user", "content": user})
-        answer = core.AgentTurn(messages, 8)
+        try {
+            <: style.HIDE_CURSOR
+            answerCo = co core.AgentTurn(messages, 8)
+            spinCo = co status.SpinnerRun()
+            answer = answerCo.result
+            status._running = false
+            spinCo.result
+            <: style.CLEAR_LINE
+            <: style.SHOW_CURSOR
+        } catch e {
+            status._running = false
+            <: style.CLEAR_LINE
+            <: style.SHOW_CURSOR
+            throw
+        }
         ui.PrintAssistant(answer)
     }
 }

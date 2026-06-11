@@ -18,6 +18,11 @@ S_CIRCLE   = chr(226) + chr(151) + chr(143)   # ● U+25CF
 S_BAR      = chr(226) + chr(150) + chr(142)   # ▎ U+258E
 S_TRIANGLE = chr(226) + chr(150) + chr(182)   # ▶ U+25B6
 
+# === Cursor and Animation Codes ===
+HIDE_CURSOR = _ESC + "[?25l"
+SHOW_CURSOR = _ESC + "[?25h"
+CLEAR_LINE  = "\r" + _ESC + "[K"
+
 # === Shading Characters (for banner pixel art) ===
 SH_LIGHT = chr(226) + chr(150) + chr(145)   # ░ U+2591
 SH_MED   = chr(226) + chr(150) + chr(146)   # ▒ U+2592

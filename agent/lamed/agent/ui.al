@@ -1,5 +1,6 @@
 import style
 import banner
+import status
 
 function PrintBanner() {
     _data = banner.GetBannerData()
@@ -34,16 +35,28 @@ function PrintAssistant(text) {
 
 function PrintThought(text) {
     if text.len > 0 {
-        style.PrintDim(style.C_DIM, "  " + style.S_BAR + " " + text + "\n")
+        if status._running {
+            status.Log(style.DIM + style.C_DIM + "  " + style.S_BAR + " " + text + style.RESET + "\n")
+        } else {
+            style.PrintDim(style.C_DIM, "  " + style.S_BAR + " " + text + "\n")
+        }
     }
 }
 
 function PrintAction(name, arg) {
-    style.PrintBold(style.C_WARN, "  " + style.S_TRIANGLE + " action: " + name + "[" + arg + "]\n")
+    if status._running {
+        status.Log(style.BOLD + style.C_WARN + "  " + style.S_TRIANGLE + " action: " + name + "[" + arg + "]" + style.RESET + "\n")
+    } else {
+        style.PrintBold(style.C_WARN, "  " + style.S_TRIANGLE + " action: " + name + "[" + arg + "]\n")
+    }
 }
 
 function PrintObservation(text) {
-    style.PrintDim(style.C_DIM, "  " + style.S_BAR + " " + text + "\n")
+    if status._running {
+        status.Log(style.DIM + style.C_DIM + "  " + style.S_BAR + " " + text + style.RESET + "\n")
+    } else {
+        style.PrintDim(style.C_DIM, "  " + style.S_BAR + " " + text + "\n")
+    }
 }
 
 function PrintNoAction() {
