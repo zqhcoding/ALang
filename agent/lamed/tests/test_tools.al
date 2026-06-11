@@ -1,5 +1,5 @@
 # Unit tests for tools.al
-# Usage: ./output/bin/alang agent/simple_react/tests/test_tools.al
+# Usage: ./output/bin/alang agent/lamed/tests/test_tools.al
 
 function RunTests() {
     import ../tools/tools
@@ -305,12 +305,12 @@ function RunTests() {
     assert(r.find("'pattern' is required") != -1)
     Pass()
 
-    Test("Glob find .al files in agent/simple_react")
+    Test("Glob find .al files in agent/lamed")
     r = tools.Glob('{"pattern": "*.al", "path": "."}')
     assert(r != void)
     assert(r.len > 0)
     assert(r.find("tools.al") != -1)
-    assert(r.find("react.al") != -1)
+    assert(r.find("core.al") != -1)
     Pass()
 
     Test("Glob no matches returns (no matches)")

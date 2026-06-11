@@ -1,5 +1,4 @@
-# Inner ReAct loop: one user turn -> Thought/Action/Observation cycles -> answer.
-# Mirrors react.py from Simple-ReAct-Agent.
+# Agent loop: one user turn -> Thought/Action/Observation cycles -> answer.
 
 import llm
 import _config

@@ -1,6 +1,6 @@
 #!/bin/bash
-# Simple ReAct Agent launcher
-# Usage: ./agent/simple_react/run.sh
+# Lamed Agent launcher
+# Usage: ./agent/lamed/run.sh
 # Requires: Ollama running at http://localhost:11434
 
 set -e

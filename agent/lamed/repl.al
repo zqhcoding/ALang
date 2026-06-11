@@ -1,13 +1,12 @@
-# Multi-turn REPL outer loop for the ReAct agent.
-# Mirrors repl.py from Simple-ReAct-Agent.
+# Multi-turn REPL outer loop.
 
-import agent/react
+import agent/core
 import agent/ui
 
 function main() {
     ui.PrintBanner()
     messages = []
-    messages.append({"role": "system", "content": react.SYSTEM_PROMPT})
+    messages.append({"role": "system", "content": core.SYSTEM_PROMPT})
     emptyCount = 0
 
     while true {
@@ -39,7 +38,7 @@ function main() {
 
         if user == "/clear" {
             messages = []
-            messages.append({"role": "system", "content": react.SYSTEM_PROMPT})
+            messages.append({"role": "system", "content": core.SYSTEM_PROMPT})
             ui.PrintClear()
             continue
         }
@@ -50,7 +49,7 @@ function main() {
         }
 
         messages.append({"role": "user", "content": user})
-        answer = react.AgentTurn(messages, 8)
+        answer = core.AgentTurn(messages, 8)
         ui.PrintAssistant(answer)
     }
 }
