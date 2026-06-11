@@ -950,6 +950,7 @@ Slot VM::HandleStringMethod(GcString *gs, const std::string &method, const std::
     }
     const std::string &delim = args[0].value.str_;
     Object *splitObj = GcNew<Object>();
+    GcAnchor anchor(reinterpret_cast<GcHeader *>(splitObj));
     splitObj->className = "list";
     splitObj->classCodeIndex = 0;
     Array *splitData = GcNew<Array>();
@@ -1588,6 +1589,7 @@ Slot VM::HandleArrayMethod(Object *arr, const std::string &method, const std::ve
     }
 
     Object *newObj = GcNew<Object>();
+    GcAnchor anchor(reinterpret_cast<GcHeader *>(newObj));
     newObj->className = "list";
     newObj->classCodeIndex = 0;
     Array *newData = GcNew<Array>();
@@ -1611,6 +1613,7 @@ Slot VM::HandleArrayMethod(Object *arr, const std::string &method, const std::ve
     result = Slot::WrapObject(newObj);
   } else if (method == "flatten") {
     Object *newObj = GcNew<Object>();
+    GcAnchor anchor(reinterpret_cast<GcHeader *>(newObj));
     newObj->className = "list";
     newObj->classCodeIndex = 0;
     Array *newData = GcNew<Array>();
@@ -1641,6 +1644,7 @@ Slot VM::HandleArrayMethod(Object *arr, const std::string &method, const std::ve
     // Deduplicate while preserving order
     std::unordered_set<std::string> seen;
     Object *newObj = GcNew<Object>();
+    GcAnchor anchor(reinterpret_cast<GcHeader *>(newObj));
     newObj->className = "list";
     newObj->classCodeIndex = 0;
     Array *newData = GcNew<Array>();
@@ -1670,6 +1674,7 @@ Slot VM::HandleArrayMethod(Object *arr, const std::string &method, const std::ve
     Upvalue **funcUpvalues = args[0].ext.funcExt_.upvalues_;
 
     Object *newObj = GcNew<Object>();
+    GcAnchor anchor(reinterpret_cast<GcHeader *>(newObj));
     newObj->className = "list";
     newObj->classCodeIndex = 0;
     Array *newData = GcNew<Array>();
@@ -1701,6 +1706,7 @@ Slot VM::HandleArrayMethod(Object *arr, const std::string &method, const std::ve
     Upvalue **funcUpvalues = args[0].ext.funcExt_.upvalues_;
 
     Object *newObj = GcNew<Object>();
+    GcAnchor anchor(reinterpret_cast<GcHeader *>(newObj));
     newObj->className = "list";
     newObj->classCodeIndex = 0;
     Array *newData = GcNew<Array>();
@@ -1849,6 +1855,7 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const std:
     }
   } else if (method == "keys") {
     Object *listObj = GcNew<Object>();
+    GcAnchor anchor(reinterpret_cast<GcHeader *>(listObj));
     listObj->className = "list";
     listObj->classCodeIndex = 0;
     Array *arrData = GcNew<Array>();
@@ -1860,6 +1867,7 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const std:
     result = Slot::WrapObject(listObj);
   } else if (method == "values") {
     Object *listObj = GcNew<Object>();
+    GcAnchor anchor(reinterpret_cast<GcHeader *>(listObj));
     listObj->className = "list";
     listObj->classCodeIndex = 0;
     Array *arrData = GcNew<Array>();
@@ -1871,6 +1879,7 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const std:
     result = Slot::WrapObject(listObj);
   } else if (method == "items") {
     Object *listObj = GcNew<Object>();
+    GcAnchor anchor(reinterpret_cast<GcHeader *>(listObj));
     listObj->className = "list";
     listObj->classCodeIndex = 0;
     Array *arrData = GcNew<Array>();
@@ -1878,6 +1887,7 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const std:
     arrData->elements.reserve(entries.size());
     for (auto &kv : entries) {
       Object *pairObj = GcNew<Object>();
+      GcAnchor pairAnchor(reinterpret_cast<GcHeader *>(pairObj));
       pairObj->className = "list";
       pairObj->classCodeIndex = 0;
       Array *pairArr = GcNew<Array>();
@@ -1896,6 +1906,7 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const std:
 
   } else if (method == "copy") {
     Object *newObj = GcNew<Object>();
+    GcAnchor anchor(reinterpret_cast<GcHeader *>(newObj));
     newObj->className = "dict";
     newObj->classCodeIndex = 0;
     Dict *newDict = GcNew<Dict>();
@@ -1912,6 +1923,7 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const std:
     Upvalue **funcUpvalues = args[0].ext.funcExt_.upvalues_;
 
     Object *newObj = GcNew<Object>();
+    GcAnchor anchor(reinterpret_cast<GcHeader *>(newObj));
     newObj->className = "dict";
     newObj->classCodeIndex = 0;
     Dict *newDict = GcNew<Dict>();
@@ -1936,6 +1948,7 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const std:
     Upvalue **funcUpvalues = args[0].ext.funcExt_.upvalues_;
 
     Object *newObj = GcNew<Object>();
+    GcAnchor anchor(reinterpret_cast<GcHeader *>(newObj));
     newObj->className = "dict";
     newObj->classCodeIndex = 0;
     Dict *newDict = GcNew<Dict>();
@@ -1995,6 +2008,7 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const std:
     }
 
     Object *newObj = GcNew<Object>();
+    GcAnchor anchor(reinterpret_cast<GcHeader *>(newObj));
     newObj->className = "dict";
     newObj->classCodeIndex = 0;
     Dict *newDict = GcNew<Dict>();
@@ -2088,6 +2102,7 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const std::v
 
   } else if (method == "copy") {
     Object *newObj = GcNew<Object>();
+    GcAnchor anchor(reinterpret_cast<GcHeader *>(newObj));
     newObj->className = "set";
     newObj->classCodeIndex = 0;
     Set *newSet = GcNew<Set>();
@@ -2105,6 +2120,7 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const std::v
                          GetCurrentColLen());
     }
     Object *newObj = GcNew<Object>();
+    GcAnchor anchor(reinterpret_cast<GcHeader *>(newObj));
     newObj->className = "set";
     newObj->classCodeIndex = 0;
     Set *newSet = GcNew<Set>();
@@ -2125,6 +2141,7 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const std::v
                          GetCurrentColLen());
     }
     Object *newObj = GcNew<Object>();
+    GcAnchor anchor(reinterpret_cast<GcHeader *>(newObj));
     newObj->className = "set";
     newObj->classCodeIndex = 0;
     Set *newSet = GcNew<Set>();
@@ -2146,6 +2163,7 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const std::v
                          GetCurrentColLen());
     }
     Object *newObj = GcNew<Object>();
+    GcAnchor anchor(reinterpret_cast<GcHeader *>(newObj));
     newObj->className = "set";
     newObj->classCodeIndex = 0;
     Set *newSet = GcNew<Set>();
@@ -2158,6 +2176,7 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const std::v
     result = Slot::WrapObject(newObj);
   } else if (method == "toList") {
     Object *listObj = GcNew<Object>();
+    GcAnchor anchor(reinterpret_cast<GcHeader *>(listObj));
     listObj->className = "list";
     listObj->classCodeIndex = 0;
     Array *arrData = GcNew<Array>();
@@ -2180,6 +2199,7 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const std::v
     Upvalue **funcUpvalues = args[0].ext.funcExt_.upvalues_;
 
     Object *newObj = GcNew<Object>();
+    GcAnchor anchor(reinterpret_cast<GcHeader *>(newObj));
     newObj->className = "set";
     newObj->classCodeIndex = 0;
     Set *newSet = GcNew<Set>();
@@ -2204,6 +2224,7 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const std::v
     Upvalue **funcUpvalues = args[0].ext.funcExt_.upvalues_;
 
     Object *newObj = GcNew<Object>();
+    GcAnchor anchor(reinterpret_cast<GcHeader *>(newObj));
     newObj->className = "set";
     newObj->classCodeIndex = 0;
     Set *newSet = GcNew<Set>();
@@ -3817,6 +3838,7 @@ void VM::InstBinaryAdd(ssize_t offset) {
     Object *srcObj = static_cast<Object *>(lhs.value.addr);
     Array *srcData = srcObj->arrayData;
     Object *newObj = GcNew<Object>();
+    GcAnchor anchor(reinterpret_cast<GcHeader *>(newObj));
     newObj->className = "list";
     newObj->classCodeIndex = 0;
     Array *newData = GcNew<Array>();
@@ -4124,6 +4146,7 @@ void VM::InstCallIntrin(ssize_t offset) {
     case intrinsic::IntrinsicType_list: {
       // Create a list object with elements using optimized Array storage
       Object *listObj = GcNew<Object>();
+      GcAnchor anchor(reinterpret_cast<GcHeader *>(listObj));
       listObj->className = "list";
       listObj->classCodeIndex = 0;
       Array *arrayData = GcNew<Array>();
@@ -4148,6 +4171,7 @@ void VM::InstCallIntrin(ssize_t offset) {
     case intrinsic::IntrinsicType_set: {
       // Create a set object with elements from args
       Object *setObj = GcNew<Object>();
+      GcAnchor anchor(reinterpret_cast<GcHeader *>(setObj));
       setObj->className = "set";
       setObj->classCodeIndex = 0;
       Set *setData = GcNew<Set>();
@@ -4175,6 +4199,7 @@ void VM::InstCallIntrin(ssize_t offset) {
     case intrinsic::IntrinsicType_dict: {
       // Create a dict object with key-value pairs from args
       Object *dictObj = GcNew<Object>();
+      GcAnchor anchor(reinterpret_cast<GcHeader *>(dictObj));
       dictObj->className = "dict";
       dictObj->classCodeIndex = 0;
       Dict *dictData = GcNew<Dict>();
@@ -4465,6 +4490,7 @@ void VM::InstCallIntrin(ssize_t offset) {
         }
       }
       Object *listObj = GcNew<Object>();
+      GcAnchor anchor(reinterpret_cast<GcHeader *>(listObj));
       listObj->className = "list";
       listObj->classCodeIndex = 0;
       Array *arrayData = GcNew<Array>();
@@ -5009,6 +5035,7 @@ void VM::InitImportedModule(size_t moduleCodeIndex, const std::string &moduleNam
   }
 
   Object *namespaceObj = GcNew<Object>();
+  GcAnchor nsAnchor(reinterpret_cast<GcHeader *>(namespaceObj));
   namespaceObj->className = moduleName;
   namespaceObj->classCodeIndex = moduleCodeIndex;
 
@@ -5536,6 +5563,7 @@ void VM::InstNewObject(ssize_t offset) {
 
   // 7. Create object from vars
   Object *obj = GcNew<Object>();
+  GcAnchor objAnchor(reinterpret_cast<GcHeader *>(obj));
   obj->className = className;
   obj->classCodeIndex = classCodeIndex;
   Slot objSlot = Slot::WrapObject(obj);
@@ -6122,6 +6150,7 @@ void VM::InstLoadSlice(ssize_t offset) {
 
     // Create new list object for slice result
     Object *sliceObj = GcNew<Object>();
+    GcAnchor anchor(reinterpret_cast<GcHeader *>(sliceObj));
     sliceObj->className = "list";
     sliceObj->classCodeIndex = 0;
     Array *sliceData = GcNew<Array>();
@@ -6541,6 +6570,7 @@ void VM::InstUnaryTilde(ssize_t offset) {
     if (srcObj->arrayData != nullptr) {
       Array *srcData = srcObj->arrayData;
       Object *newObj = GcNew<Object>();
+      GcAnchor anchor(reinterpret_cast<GcHeader *>(newObj));
       newObj->className = "list";
       newObj->classCodeIndex = 0;
       Array *newData = GcNew<Array>();
@@ -7024,6 +7054,7 @@ void VM::InstImportNativeModule(ssize_t offset) {
 
   // Create namespace Object
   Object *namespaceObj = GcNew<Object>();
+  GcAnchor nsAnchor(reinterpret_cast<GcHeader *>(namespaceObj));
   namespaceObj->className = moduleName;
   namespaceObj->classCodeIndex = 0;
 
@@ -7066,6 +7097,7 @@ void VM::InstBinaryAddConst(ssize_t offset) {
     Object *srcObj = static_cast<Object *>(lhs.value.addr);
     Array *srcData = srcObj->arrayData;
     Object *newObj = GcNew<Object>();
+    GcAnchor anchor(reinterpret_cast<GcHeader *>(newObj));
     newObj->className = "list";
     newObj->classCodeIndex = 0;
     Array *newData = GcNew<Array>();
@@ -7103,6 +7135,7 @@ void VM::InstBinaryAddConst(ssize_t offset) {
     Object *srcObj = static_cast<Object *>(lhs.value.addr);
     Array *srcData = srcObj->arrayData;
     Object *newObj = GcNew<Object>();
+    GcAnchor anchor(reinterpret_cast<GcHeader *>(newObj));
     newObj->className = "list";
     newObj->classCodeIndex = 0;
     Array *newData = GcNew<Array>();

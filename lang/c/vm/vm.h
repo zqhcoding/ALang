@@ -85,6 +85,24 @@ enum SlotType {
   SlotEnd
 };
 
+// RAII anchor that GcRef's a header on construction and GcUnref's on destruction.
+// Used to protect newly-allocated GC objects from collection between GcNew and WrapObject.
+struct GcAnchor {
+  GcHeader *h_;
+  explicit GcAnchor(GcHeader *h) : h_(h) {
+    if (h_) {
+      GcRef(h_);
+    }
+  }
+  ~GcAnchor() {
+    if (h_) {
+      GcUnref(h_);
+    }
+  }
+  GcAnchor(const GcAnchor &) = delete;
+  GcAnchor &operator=(const GcAnchor &) = delete;
+};
+
 struct Slot {
   SlotType type;
   union {
