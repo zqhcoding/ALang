@@ -74,6 +74,22 @@ PYTHONPATH=build/py:py/python python py/python/check_api.py
 - Commit after verifying the fix works, before moving to the next subtask
 - **NEVER use git push** — Do not push to remote repository unless explicitly asked by the user
 
+## Crash Handling Rules
+
+When encountering crashes, segfaults, heap corruptions, or other serious runtime bugs:
+
+1. **Record as a TODO subtask immediately** — before proceeding with the primary task, create a todo item describing the crash.
+
+2. **Complete the current primary task first** — continue working on whatever feature/fix was originally requested.
+
+3. **After the primary task is complete, investigate and fix each recorded crash** — do not leave crashes unaddressed.
+
+4. **Investigation workflow for memory bugs:**
+   - If the crash reproduces with AddressSanitizer (`-fsanitize=address -g -O1`), use the ASAN stack trace to find the exact write that overflows.
+   - If the crash is optimizer-dependent (only at `-O3`), try `-O2` with ASAN, then `valgrind`.
+   - If the crash path is path-dependent, the bug is likely a use-after-free or buffer overflow exposed by heap layout — test with different file paths and input sizes.
+   - Always verify a fix by running both the crashing command and the full test suite.
+
 ## Development Workflow Rules
 
 **Pre-work (before first subtask each session):**
