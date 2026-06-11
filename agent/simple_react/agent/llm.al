@@ -1,107 +1,86 @@
-# LLM interface for the ReAct agent.
-# Mirrors llm.py from Simple-ReAct-Agent.
-# Uses net module for HTTP POST to Ollama API.
+import os
+import json
+import _config
 
-import net
-
-OLLAMA_URL = "http://localhost:11434/api/chat"
-MODEL = "qwen3:8b"
-
-function JsonEscape(s) {
-    s = s.replace("\\", "\\\\")
-    s = s.replace("\"", "\\\"")
-    s = s.replace("\n", "\\n")
-    s = s.replace("\t", "\\t")
-    s = s.replace("\r", "\\r")
-    return s
-}
-
-function SerializeMessages(messages) {
-    result = "["
-    first = true
-    for msg : messages {
-        if first == false {
-            result = result + ","
-        }
-        first = false
-        role = JsonEscape(msg["role"])
-        content = JsonEscape(msg["content"])
-        result = result + "{\"role\":\"" + role + "\",\"content\":\"" + content + "\"}"
-    }
-    result = result + "]"
-    return result
-}
-
-function ParseContent(response) {
-    marker = "\"content\":\""
-    pos = response.find(marker)
-    if pos == -1 {
-        return ""
-    }
-    pos = pos + marker.len
-    reply = ""
-    while pos < response.len {
-        c = response[pos]
-        if c == "\\" {
-            pos = pos + 1
-            if pos < response.len {
-                esc = response[pos]
-                if esc == "n" {
-                    reply = reply + "\n"
-                } else if esc == "t" {
-                    reply = reply + "\t"
-                } else if esc == "r" {
-                    reply = reply + "\r"
-                } else if esc == "\"" {
-                    reply = reply + "\""
-                } else if esc == "\\" {
-                    reply = reply + "\\"
-                } else {
-                    reply = reply + esc
-                }
-                pos = pos + 1
-            }
-        } else if c == "\"" {
-            break
-        } else {
-            reply = reply + c
-            pos = pos + 1
-        }
-    }
-    return reply
+function _EscapeShellSingle(s) {
+    return s.replace("'", "'\\''")
 }
 
 function Chat(messages, stop, temperature) {
-    payload = "{\"model\":\"" + MODEL
-    payload = payload + "\",\"messages\":" + SerializeMessages(messages)
-    payload = payload + ",\"stream\":false"
-    payload = payload + ",\"options\":{\"temperature\":" + str(temperature)
+    config = _config.GetConfig()
+    provider = _config.GetActiveProvider()
 
-    if stop.len > 0 {
-        payload = payload + ",\"stop\":["
-        first = true
-        for s : stop {
-            if first == false {
-                payload = payload + ","
-            }
-            first = false
-            payload = payload + "\"" + JsonEscape(s) + "\""
-        }
-        payload = payload + "]"
+    if provider == void {
+        return "Error: no active provider configured"
     }
 
-    payload = payload + "}}"
-
-    response = net.httpPost(OLLAMA_URL, payload, "application/json")
-
-    if response == void {
-        return "Error: HTTP request to Ollama at " + OLLAMA_URL + " failed"
+    url = _config.BuildUrl(provider)
+    if url == void {
+        return "Error: could not build API URL from provider config"
     }
 
-    result = ParseContent(response)
-    if result.len == 0 {
+    model = _config.GetActiveModel()
+    apiKey = provider["apiKey"]
+
+    body = {}
+    body["model"] = model
+    body["messages"] = messages
+    body["stream"] = false
+    body["temperature"] = temperature
+    body["max_tokens"] = config["maxTokens"]
+
+    topP = config["topP"]
+    if topP != void {
+        body["top_p"] = topP
+    }
+
+    if stop != void && stop.len > 0 {
+        body["stop"] = stop
+    }
+
+    bodyJson = json.stringify(body)
+
+    # TODO: replace curl with net.httpPost when headers support is added
+    cmd = "curl -s --max-time 120 -X POST '"
+    cmd = cmd + _EscapeShellSingle(url) + "' "
+    cmd = cmd + "-H 'Content-Type: application/json' "
+    if apiKey != void && apiKey.len > 0 {
+        cmd = cmd + "-H 'Authorization: Bearer " + _EscapeShellSingle(apiKey) + "' "
+    }
+    cmd = cmd + "-d '" + _EscapeShellSingle(bodyJson) + "'"
+
+    response = os.popen(cmd)
+
+    if response == void || response.len == 0 {
+        return "Error: HTTP request to " + url + " failed"
+    }
+
+    parsed = json.parse(response)
+    if parsed == void {
         return "Error: could not parse LLM response"
     }
 
-    return result
+    errorObj = parsed["error"]
+    if errorObj != void {
+        errorMsg = errorObj["message"]
+        if errorMsg == void {
+            errorMsg = json.stringify(errorObj)
+        }
+        return "Error from LLM API: " + errorMsg
+    }
+
+    choices = parsed["choices"]
+    if choices == void || choices.len == 0 {
+        return "Error: empty choices in LLM response"
+    }
+    message = choices[0]["message"]
+    if message == void {
+        return "Error: missing message in LLM response"
+    }
+    content = message["content"]
+    if content == void {
+        return "Error: missing content in LLM response"
+    }
+
+    return content
 }
