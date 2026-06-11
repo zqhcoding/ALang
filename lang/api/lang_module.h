@@ -141,6 +141,16 @@ struct LangModuleApi {
   // Create a plain object (no array/dict/set data).
   // The returned object has an empty attrs map. Use SetAttr to add attributes.
   LangSlot (*MakeObject)(LangModuleApi *api);
+
+  // List iteration — calls callback for each element in a list/array object.
+  // Callback receives (api, elem, userCtx) for each entry. Return 0 to continue, non-zero to stop.
+  void (*ListIter)(LangModuleApi *api, LangSlot *list,
+                   int (*callback)(LangModuleApi *api, LangSlot *elem, void *userCtx), void *userCtx);
+
+  // Set iteration — calls callback for each element in a set object.
+  // Callback receives (api, elem, userCtx) for each entry. Return 0 to continue, non-zero to stop.
+  void (*SetIter)(LangModuleApi *api, LangSlot *set,
+                  int (*callback)(LangModuleApi *api, LangSlot *elem, void *userCtx), void *userCtx);
 };
 
 // ---------- Module entry point ----------

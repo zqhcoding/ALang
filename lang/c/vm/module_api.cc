@@ -309,6 +309,42 @@ static void ApiDictIter(LangModuleApi *api, LangSlot *dict,
   }
 }
 
+static void ApiListIter(LangModuleApi *api, LangSlot *list,
+                          int (*callback)(LangModuleApi *api, LangSlot *elem, void *userCtx),
+                          void *userCtx) {
+  if (list == nullptr || list->type != LANG_SLOT_OBJECT || callback == nullptr) {
+    return;
+  }
+  auto *obj = static_cast<Object *>(list->value.objVal);
+  if (obj == nullptr || obj->arrayData == nullptr) {
+    return;
+  }
+  for (auto &elem : obj->arrayData->elements) {
+    LangSlot langElem = ConvertVmSlotToAlangSlot(elem);
+    if (callback(api, &langElem, userCtx) != 0) {
+      break;
+    }
+  }
+}
+
+static void ApiSetIter(LangModuleApi *api, LangSlot *set,
+                         int (*callback)(LangModuleApi *api, LangSlot *elem, void *userCtx),
+                         void *userCtx) {
+  if (set == nullptr || set->type != LANG_SLOT_OBJECT || callback == nullptr) {
+    return;
+  }
+  auto *obj = static_cast<Object *>(set->value.objVal);
+  if (obj == nullptr || obj->setData == nullptr) {
+    return;
+  }
+  for (auto &elem : obj->setData->members) {
+    LangSlot langElem = ConvertVmSlotToAlangSlot(elem);
+    if (callback(api, &langElem, userCtx) != 0) {
+      break;
+    }
+  }
+}
+
 // ========== PopulateModuleApi ==========
 
 void PopulateModuleApi(LangModuleApi *api, VM *vm, Object *namespaceObj) {
@@ -333,6 +369,8 @@ void PopulateModuleApi(LangModuleApi *api, VM *vm, Object *namespaceObj) {
   api->SetAttr = ApiSetAttr;
   api->RegisterObjectMethod = ApiRegisterObjectMethod;
   api->DictIter = ApiDictIter;
+  api->ListIter = ApiListIter;
+  api->SetIter = ApiSetIter;
   api->vm = vm;
   api->namespaceObj = namespaceObj;
   api->heapFrame = nullptr;

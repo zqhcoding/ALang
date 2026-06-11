@@ -65,15 +65,12 @@ static cJSON *SlotToCjsonItem(LangModuleApi *api, LangSlot *slot) {
     case LANG_SLOT_VOID:
       return cJSON_CreateNull();
     case LANG_SLOT_OBJECT: {
-      // Try dict iteration — if the object has dict entries, serialize as JSON object
-      struct IterCtx {
-        cJSON *result;
-        int count;
-      };
-      IterCtx ctx = {cJSON_CreateObject(), 0};
+      // Try dict iteration first
+      struct DictIterCtx { cJSON *result; int count; };
+      DictIterCtx dictCtx = {cJSON_CreateObject(), 0};
       api->DictIter(api, slot,
                     [](LangModuleApi *a, LangSlot *key, LangSlot *val, void *userCtx) -> int {
-                      auto *c = static_cast<IterCtx *>(userCtx);
+                      auto *c = static_cast<DictIterCtx *>(userCtx);
                       char *keyStr = nullptr;
                       if (key->type == LANG_SLOT_STRING) {
                         keyStr = strdup(key->value.strVal);
@@ -91,13 +88,45 @@ static cJSON *SlotToCjsonItem(LangModuleApi *api, LangSlot *slot) {
                       c->count++;
                       return 0;
                     },
-                    &ctx);
-      if (ctx.count > 0) {
-        return ctx.result;
+                    &dictCtx);
+      if (dictCtx.count > 0) {
+        return dictCtx.result;
       }
-      cJSON_Delete(ctx.result);
-      // No dict entries — treat as array (list/set)
-      // Module API doesn't support list/set iteration, return empty array
+      cJSON_Delete(dictCtx.result);
+
+      // No dict entries — try list/array iteration
+      struct ListIterCtx { cJSON *result; int count; };
+      ListIterCtx listCtx = {cJSON_CreateArray(), 0};
+      api->ListIter(api, slot,
+                    [](LangModuleApi *a, LangSlot *elem, void *userCtx) -> int {
+                      auto *c = static_cast<ListIterCtx *>(userCtx);
+                      cJSON_AddItemToArray(c->result, SlotToCjsonItem(a, elem));
+                      c->count++;
+                      return 0;
+                    },
+                    &listCtx);
+      if (listCtx.count > 0) {
+        return listCtx.result;
+      }
+      cJSON_Delete(listCtx.result);
+
+      // No dict/list entries — try set iteration
+      struct SetIterCtx { cJSON *result; int count; };
+      SetIterCtx setCtx = {cJSON_CreateArray(), 0};
+      api->SetIter(api, slot,
+                   [](LangModuleApi *a, LangSlot *elem, void *userCtx) -> int {
+                     auto *c = static_cast<SetIterCtx *>(userCtx);
+                     cJSON_AddItemToArray(c->result, SlotToCjsonItem(a, elem));
+                     c->count++;
+                     return 0;
+                   },
+                   &setCtx);
+      if (setCtx.count > 0) {
+        return setCtx.result;
+      }
+      cJSON_Delete(setCtx.result);
+
+      // Empty/unrecognized object
       return cJSON_CreateArray();
     }
     default:
