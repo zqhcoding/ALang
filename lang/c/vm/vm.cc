@@ -4277,7 +4277,7 @@ void VM::InstCallIntrin(ssize_t offset) {
     case intrinsic::IntrinsicType_print: {
       // Print the value.
       const auto &slot = CurrentStack().back();
-      std::cout << ToString(slot);
+      std::cout << ToString(slot) << std::flush;
       break;
     }
     case intrinsic::IntrinsicType_assert: {
@@ -5506,7 +5506,7 @@ void VM::InstStdCout(ssize_t offset) {
   }
   // Print the value.
   const auto &slot = CurrentStack().back();
-  std::cout << ToString(slot);
+  std::cout << ToString(slot) << std::flush;
   CurrentStack().pop_back();
 }
 
