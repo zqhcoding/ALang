@@ -24,6 +24,7 @@
 #include <numeric>
 #include <string_view>
 #include <unordered_set>
+#include <filesystem>
 
 #include "common/common.h"
 #include "lexer/lexer.h"
@@ -4916,6 +4917,14 @@ void VM::InstImportModule(ssize_t offset) {
     if (moduleFile.empty()) {
       // No .al source found — try standalone .alc search (for bundle/cache-only execution)
       std::string alcFile = nativeModuleLoader_.FindAlcModuleFile(moduleName, currentSourcePath);
+      if (alcFile.empty()) {
+        // Also try standard .alc/ cache structure (GetCachePath-style, basename)
+        compiler::BytecodeCache pathCache;
+        alcFile = pathCache.GetCachePath(moduleName, currentSourcePath);
+        if (!std::filesystem::exists(alcFile)) {
+          alcFile.clear();
+        }
+      }
       if (!alcFile.empty()) {
         compiler::BytecodeCache alcCache;
         std::vector<compiler::Code> alcModuleCodes;
@@ -4924,8 +4933,8 @@ void VM::InstImportModule(ssize_t offset) {
           alcCachePool_.push_back(std::make_unique<compiler::BytecodeCache>(std::move(alcCache)));
           moduleCodeIndex = LoadModuleCodes(alcModuleCodes, moduleName);
           LOG_OUT << "Module '" << moduleName << "' loaded from standalone .alc: " << alcFile;
-          // Skip to step 2 (initializer handling)
-          goto importModuleInitStep;
+          InitImportedModule(moduleCodeIndex, moduleName, pairCount, argsSize);
+          return;
         }
       }
       throw RuntimeError("error: module '" + moduleName + "' not found", GetCurrentLineno(), GetCurrentColStart(),
@@ -4966,8 +4975,11 @@ void VM::InstImportModule(ssize_t offset) {
     LOG_OUT << "Module '" << moduleName << "' loaded dynamically at index " << moduleCodeIndex;
   }
 
-importModuleInitStep:
-  // Step 2: Pop initializer pairs from stack
+  InitImportedModule(moduleCodeIndex, moduleName, pairCount, argsSize);
+}
+
+void VM::InitImportedModule(size_t moduleCodeIndex, const std::string &moduleName, size_t pairCount, size_t argsSize) {
+  // Pop initializer pairs from stack
   std::vector<Slot> initArgs(argsSize);
   if (argsSize > 0) {
     if (CurrentStack().size() < argsSize) {
@@ -4981,7 +4993,7 @@ importModuleInitStep:
     CurrentStack().erase(CurrentStack().begin() + argStartIndex, CurrentStack().end());
   }
 
-  // Step 3: Initialize module and push namespace result
+  // Initialize module and push namespace result
   if (pairCount == 0) {
     auto cachedIter = moduleCache_.find(moduleCodeIndex);
     if (cachedIter != moduleCache_.end()) {

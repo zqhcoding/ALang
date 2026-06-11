@@ -57,6 +57,8 @@ constexpr size_t kHashSize = 16;
  * │   Timestamp: uint64 (8 bytes)       │
  * │   File size: uint32 (4 bytes)       │
  * │   Content hash: 16 bytes            │
+ * │   Dependency count: varint_uint32    │
+ * │   Dependencies: [varint_len+bytes].. │
  * ├─────────────────────────────────────┤
  * │ String Pool (all strings pooled)    │
  * │   Count: uint32                     │
