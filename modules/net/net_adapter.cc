@@ -512,7 +512,7 @@ LangSlot NetHttpGet(LangModuleApi *api, LangSlot *args, int argc) {
 }
 
 // HTTP POST: synchronous HTTP POST request
-// args[0] = url string, args[1] = body string, args[2] = contentType string (optional)
+// args[0] = url string, args[1] = body string, args[2] = headers dict (optional)
 // Returns response body as string, or void on error
 LangSlot NetHttpPost(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 2 ||
@@ -524,13 +524,27 @@ LangSlot NetHttpPost(LangModuleApi *api, LangSlot *args, int argc) {
   const char *url = args[0].value.strVal;
   const char *postBody = args[1].value.strVal;
   int postLen = (int)strlen(postBody);
-  const char *contentType = (argc >= 3 && args[2].type == LANG_SLOT_STRING) ? args[2].value.strVal : nullptr;
+
+  // Extract optional headers dict (args[2])
+  std::vector<NetHvHttpHeader> headers;
+  if (argc >= 3 && args[2].type == LANG_SLOT_OBJECT) {
+    api->DictIter(api, &args[2],
+      [](LangModuleApi *api, LangSlot *key, LangSlot *val, void *userCtx) -> int {
+        (void)api;
+        if (key->type == LANG_SLOT_STRING && val->type == LANG_SLOT_STRING) {
+          auto *headers = static_cast<std::vector<NetHvHttpHeader> *>(userCtx);
+          headers->push_back({key->value.strVal, val->value.strVal});
+        }
+        return 0;
+      }, &headers);
+  }
 
   int status = 0;
   char *respBody = nullptr;
   int respLen = 0;
 
-  int ret = NetHvHttpPost(url, postBody, postLen, contentType, &status, &respBody, &respLen);
+  int ret = NetHvHttpPost(url, postBody, postLen, &status, &respBody, &respLen,
+                           headers.data(), (int)headers.size());
   if (ret != 0 || respBody == nullptr) {
     free(respBody);
     return api->MakeVoid();

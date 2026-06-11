@@ -3826,7 +3826,7 @@ import net
 | 函数 | 签名 | 说明 |
 |------|------|------|
 | `net.httpGet(url)` | `(str) -> str` | HTTP GET 请求，返回响应体 |
-| `net.httpPost(url, body, contentType)` | `(str, str, str) -> str` | HTTP POST 请求，返回响应体 |
+| `net.httpPost(url, body, headers)` | `(str, str, dict) -> str` | HTTP POST 请求，返回响应体 |
 
 **HTTP 服务器：**
 

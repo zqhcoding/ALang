@@ -60,8 +60,16 @@ void NetHvUdpClose(void *handle);
 
 // HTTP client (synchronous — blocks current thread, no yield)
 int NetHvHttpGet(const char *url, int *status, char **body, int *bodyLen);
-int NetHvHttpPost(const char *url, const char *body, int bodyLen, const char *contentType,
-                   int *status, char **respBody, int *respLen);
+
+// HTTP header name-value pair for custom request headers
+struct NetHvHttpHeader {
+  const char *name;
+  const char *value;
+};
+
+int NetHvHttpPost(const char *url, const char *body, int bodyLen,
+                   int *status, char **respBody, int *respLen,
+                   NetHvHttpHeader *headers, int numHeaders);
 
 // HTTP server route — path → response body string
 struct NetHvHttpRoute {

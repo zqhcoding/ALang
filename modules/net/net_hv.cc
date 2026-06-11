@@ -372,8 +372,9 @@ int NetHvHttpGet(const char *url, int *status, char **body, int *bodyLen) {
   return 0;
 }
 
-int NetHvHttpPost(const char *url, const char *postBody, int postLen, const char *contentType,
-                   int *status, char **respBody, int *respLen) {
+int NetHvHttpPost(const char *url, const char *postBody, int postLen,
+                   int *status, char **respBody, int *respLen,
+                   NetHvHttpHeader *headers, int numHeaders) {
   if (url == nullptr) return -1;
 
   HttpRequest req;
@@ -382,8 +383,11 @@ int NetHvHttpPost(const char *url, const char *postBody, int postLen, const char
   if (postBody != nullptr && postLen > 0) {
     req.body = std::string(postBody, postLen);
   }
-  if (contentType != nullptr) {
-    req.headers["Content-Type"] = contentType;
+
+  for (int i = 0; i < numHeaders; ++i) {
+    if (headers[i].name != nullptr && headers[i].value != nullptr) {
+      req.headers[headers[i].name] = headers[i].value;
+    }
   }
 
   HttpResponse res;
@@ -432,12 +436,31 @@ void *NetHvHttpServe(void *loop, const char *host, int port,
         resp->body = body;
         return 200;
       });
+      // POST: echo request body + X-Test header for verification
+      service->POST(path.c_str(), [](HttpRequest *req, HttpResponse *resp) {
+        std::string result = req->body;
+        auto it = req->headers.find("X-Test");
+        if (it != req->headers.end()) {
+          result += "|X-Test:" + it->second;
+        }
+        resp->body = result;
+        return 200;
+      });
     }
   } else {
     // Default route
     service->GET("/", [](HttpRequest *req, HttpResponse *resp) {
       (void)req;
       resp->body = "Hello from A-Lang HTTP Server\n";
+      return 200;
+    });
+    service->POST("/", [](HttpRequest *req, HttpResponse *resp) {
+      std::string result = req->body;
+      auto it = req->headers.find("X-Test");
+      if (it != req->headers.end()) {
+        result += "|X-Test:" + it->second;
+      }
+      resp->body = result;
       return 200;
     });
   }
