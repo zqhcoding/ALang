@@ -2,6 +2,44 @@ import json
 import fs
 import os
 
+'''
+Path searching priority:
+1. env variable: ALAGENT_CONFIG
+2. project: CWD/.alagent.json
+3. global: $HOME/.config/alagent/config.json, 
+   - Linux: $HOME/.config/alagent/config.json
+   - macOS: $HOME/.config/alagent/config.json or $HOME/Library/Application Support/alagent/config.json
+   - Windows: %APPDATA%/alagent/config.json
+
+Sample config file:
+{
+  "defaultProvider": "volce",
+  "defaultModel": "GLM-5.1",
+  "temperature": 0.7,
+  "topP": 0.9,
+  "maxTokens": 8192,
+  "stop": ["Observation:"],
+  "maxSteps": 12,
+  "systemPrompt": "You are a helpful assistant.",
+  "providers": {
+    "ollama": {
+      "type": "ollama",
+      "baseURL": "http://localhost:11434",
+      "models": {
+        "qwen3:8b": { "name": "qwen3:8b" }
+      }
+    },
+    "volce": {
+      "type": "openai",
+      "baseURL": "http://113.46.219.251:8080/v1",
+      "apiKey": "sk-xxx",
+      "models": {
+        "GLM-5.1": { "name": "GLM-5.1" }
+      }
+    }
+  }
+}
+'''
 _DEFAULT_JSON = "{\"defaultProvider\":\"ollama\",\"defaultModel\":\"qwen3:8b\",\"temperature\":0.0,\"topP\":1.0,\"maxTokens\":4096,\"stop\":[\"Observation:\"],\"maxSteps\":8,\"systemPrompt\":\"\",\"providers\":{\"ollama\":{\"type\":\"ollama\",\"baseURL\":\"http://localhost:11434\",\"models\":{\"qwen3:8b\":{\"name\":\"qwen3:8b\"}}}}}"
 
 _cachedConfig = void
