@@ -1,10 +1,6 @@
-import os
+import net
 import json
 import _config
-
-function _EscapeShellSingle(s) {
-    return s.replace("'", "'\\''")
-}
 
 function Chat(messages, stop, temperature) {
     config = _config.GetConfig()
@@ -40,18 +36,14 @@ function Chat(messages, stop, temperature) {
 
     bodyJson = json.stringify(body)
 
-    # TODO: replace curl with net.httpPost when headers support is added
-    cmd = "curl -s --max-time 120 -X POST '"
-    cmd = cmd + _EscapeShellSingle(url) + "' "
-    cmd = cmd + "-H 'Content-Type: application/json' "
+    headers = {}
+    headers["Content-Type"] = "application/json"
     if apiKey != void && apiKey.len > 0 {
-        cmd = cmd + "-H 'Authorization: Bearer " + _EscapeShellSingle(apiKey) + "' "
+        headers["Authorization"] = "Bearer " + apiKey
     }
-    cmd = cmd + "-d '" + _EscapeShellSingle(bodyJson) + "'"
 
-    response = os.popen(cmd)
-
-    if response == void || response.len == 0 {
+    response = net.httpPost(url, bodyJson, headers)
+    if response == void {
         return "Error: HTTP request to " + url + " failed"
     }
 
