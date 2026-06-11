@@ -59,24 +59,24 @@ function Chat(messages, stop, temperature) {
         return "Error: could not parse LLM response"
     }
 
-    errorObj = parsed["error"]
+    errorObj = parsed.get("error")
     if errorObj != void {
-        errorMsg = errorObj["message"]
+        errorMsg = errorObj.get("message")
         if errorMsg == void {
             errorMsg = json.stringify(errorObj)
         }
         return "Error from LLM API: " + errorMsg
     }
 
-    choices = parsed["choices"]
+    choices = parsed.get("choices")
     if choices == void || choices.len == 0 {
         return "Error: empty choices in LLM response"
     }
-    message = choices[0]["message"]
+    message = choices[0].get("message")
     if message == void {
         return "Error: missing message in LLM response"
     }
-    content = message["content"]
+    content = message.get("content")
     if content == void {
         return "Error: missing content in LLM response"
     }
