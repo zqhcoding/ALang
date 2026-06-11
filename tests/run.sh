@@ -88,6 +88,19 @@ run_test_round() {
     total_tests=$((total_tests + 1))
     echo
 
+    # Run Cache Consistency Suite
+    echo "Running Cache Consistency Suite ..."
+    echo "-----------------------------------------"
+    if bash "$SCRIPT_DIR/cache/test_cache_consistency.sh"; then
+        echo "✓ Cache Consistency Suite: PASS"
+        passed_tests=$((passed_tests + 1))
+    else
+        echo "✗ Cache Consistency Suite: FAIL"
+        failed_tests+=("cache/consistency")
+    fi
+    total_tests=$((total_tests + 1))
+    echo
+
     echo "========================================="
     echo "  $round_label Summary"
     echo "========================================="

@@ -1,0 +1,365 @@
+#!/bin/bash
+# BytecodeCache Consistency Test Suite
+#
+# Tests that cache invalidation and reload produces correct output,
+# verifying the lifetime safety of string constant pointers across
+# all cache scenarios.
+#
+# Scenarios:
+#   1. Basic cache lifecycle (fresh → create → load)
+#   2. Cache invalidation — modify module string constant
+#   3. Cache invalidation — modify module numeric constant
+#   4. Cache invalidation — modify module function body
+#   5. Repeated invalidation cycles
+#   6. Multiple imported modules — invalidate one
+#   7. Module with chr() and string concatenation (ANSI/Unicode-like)
+#   8. Invalidate main module (not imported module)
+#   9. Both main and imported module invalidated
+#
+set -e
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PROJECT_ROOT="$(dirname "$(dirname "$SCRIPT_DIR")")"
+
+if [ -z "$ALANG_BIN" ]; then
+    ALANG_BIN="$PROJECT_ROOT/output/bin/alang"
+fi
+
+if [ ! -x "$ALANG_BIN" ]; then
+    echo "error: alang binary not found at $ALANG_BIN"
+    exit 1
+fi
+
+# Temp directory for test modules (isolated from real test files)
+# Module files must be in the same directory as the main file for alang's
+# module resolution (it searches for moduleName.al relative to the main file)
+TEST_DIR=$(mktemp -d)
+trap "rm -rf $TEST_DIR" EXIT
+
+PASS=0
+FAIL=0
+
+assert_output() {
+    local label="$1"
+    local expected="$2"
+    local actual="$3"
+
+    if [ "$expected" = "$actual" ]; then
+        echo "  ✓ $label"
+        PASS=$((PASS + 1))
+    else
+        echo "  ✗ $label"
+        echo "    expected: |$expected|"
+        echo "    actual:   |$actual|"
+        FAIL=$((FAIL + 1))
+    fi
+}
+
+run_alang() {
+    local file="$1"
+    $ALANG_BIN "$file" 2>/dev/null || true
+}
+
+clear_cache() {
+    rm -rf "$PROJECT_ROOT/.alc"
+}
+
+# =====================================================================
+# Test 1: Basic cache lifecycle (fresh → create → load)
+# =====================================================================
+echo "Test 1: Basic cache lifecycle"
+
+cat > "$TEST_DIR/t1_main.al" <<'EOF'
+import t1_helper
+<: t1_helper.msg
+<: t1_helper.val
+<: "\n"
+EOF
+
+cat > "$TEST_DIR/t1_helper.al" <<'EOF'
+msg = "hello"
+val = 42
+EOF
+
+clear_cache
+
+OUT_FRESH=$(run_alang "$TEST_DIR/t1_main.al")
+OUT_CREATE=$(run_alang "$TEST_DIR/t1_main.al")
+OUT_LOAD=$(run_alang "$TEST_DIR/t1_main.al")
+
+assert_output "Fresh run output" "hello42" "$OUT_FRESH"
+assert_output "Cache create matches fresh" "$OUT_FRESH" "$OUT_CREATE"
+assert_output "Cache load matches fresh" "$OUT_FRESH" "$OUT_LOAD"
+
+# =====================================================================
+# Test 2: Cache invalidation — modify module string constant
+# =====================================================================
+echo "Test 2: Cache invalidation — modify module string constant"
+
+cat > "$TEST_DIR/t2_main.al" <<'EOF'
+import t2_helper
+<: t2_helper.msg
+<: "\n"
+EOF
+
+cat > "$TEST_DIR/t2_helper.al" <<'EOF'
+msg = "original"
+EOF
+
+clear_cache
+
+OUT_BEFORE=$(run_alang "$TEST_DIR/t2_main.al")
+
+# Modify the module source — cache invalid, recompile from source
+# Before the fix, this produced garbled output because StabilizeConstants
+# read dangling const char* pointers from a destroyed Compiler
+cat > "$TEST_DIR/t2_helper.al" <<'EOF'
+msg = "modified"
+EOF
+
+OUT_AFTER_INVALIDATE=$(run_alang "$TEST_DIR/t2_main.al")
+OUT_NEW_CACHE=$(run_alang "$TEST_DIR/t2_main.al")
+
+assert_output "Before modification" "original" "$OUT_BEFORE"
+assert_output "After cache invalidation" "modified" "$OUT_AFTER_INVALIDATE"
+assert_output "New cache load" "modified" "$OUT_NEW_CACHE"
+
+# =====================================================================
+# Test 3: Cache invalidation — modify module numeric constant
+# =====================================================================
+echo "Test 3: Cache invalidation — modify module numeric constant"
+
+cat > "$TEST_DIR/t3_main.al" <<'EOF'
+import t3_helper
+<: t3_helper.val
+<: "\n"
+EOF
+
+cat > "$TEST_DIR/t3_helper.al" <<'EOF'
+val = 100
+EOF
+
+clear_cache
+
+OUT_BEFORE=$(run_alang "$TEST_DIR/t3_main.al")
+
+cat > "$TEST_DIR/t3_helper.al" <<'EOF'
+val = 200
+EOF
+
+OUT_AFTER=$(run_alang "$TEST_DIR/t3_main.al")
+OUT_CACHE=$(run_alang "$TEST_DIR/t3_main.al")
+
+assert_output "Before modification" "100" "$OUT_BEFORE"
+assert_output "After invalidation" "200" "$OUT_AFTER"
+assert_output "New cache load" "200" "$OUT_CACHE"
+
+# =====================================================================
+# Test 4: Cache invalidation — modify module function body
+# =====================================================================
+echo "Test 4: Cache invalidation — modify module function body"
+
+cat > "$TEST_DIR/t4_main.al" <<'EOF'
+import t4_helper
+<: t4_helper.compute(5)
+<: "\n"
+EOF
+
+cat > "$TEST_DIR/t4_helper.al" <<'EOF'
+function compute(x) {
+    return x * 2
+}
+EOF
+
+clear_cache
+
+OUT_BEFORE=$(run_alang "$TEST_DIR/t4_main.al")
+
+cat > "$TEST_DIR/t4_helper.al" <<'EOF'
+function compute(x) {
+    return x * 3
+}
+EOF
+
+OUT_AFTER=$(run_alang "$TEST_DIR/t4_main.al")
+OUT_CACHE=$(run_alang "$TEST_DIR/t4_main.al")
+
+assert_output "Before modification" "10" "$OUT_BEFORE"
+assert_output "After invalidation" "15" "$OUT_AFTER"
+assert_output "New cache load" "15" "$OUT_CACHE"
+
+# =====================================================================
+# Test 5: Repeated invalidation cycles
+# =====================================================================
+echo "Test 5: Repeated invalidation cycles"
+
+cat > "$TEST_DIR/t5_main.al" <<'EOF'
+import t5_helper
+<: t5_helper.label
+<: "\n"
+EOF
+
+clear_cache
+
+for i in 1 2 3 4 5; do
+    cat > "$TEST_DIR/t5_helper.al" <<EOF
+label = "cycle$i"
+EOF
+    OUT=$(run_alang "$TEST_DIR/t5_main.al")
+    assert_output "Cycle $i" "cycle$i" "$OUT"
+done
+
+# =====================================================================
+# Test 6: Multiple imported modules — invalidate one
+# =====================================================================
+echo "Test 6: Multiple modules — invalidate one"
+
+cat > "$TEST_DIR/t6_main.al" <<'EOF'
+import t6_mod_a
+import t6_mod_b
+<: t6_mod_a.name
+<: t6_mod_b.value
+<: "\n"
+EOF
+
+cat > "$TEST_DIR/t6_mod_a.al" <<'EOF'
+name = "alpha"
+EOF
+cat > "$TEST_DIR/t6_mod_b.al" <<'EOF'
+value = 99
+EOF
+
+clear_cache
+
+OUT_BEFORE=$(run_alang "$TEST_DIR/t6_main.al")
+
+# Only modify t6_mod_a, t6_mod_b cache stays valid
+cat > "$TEST_DIR/t6_mod_a.al" <<'EOF'
+name = "beta"
+EOF
+
+OUT_AFTER=$(run_alang "$TEST_DIR/t6_main.al")
+OUT_CACHE=$(run_alang "$TEST_DIR/t6_main.al")
+
+assert_output "Before modification" "alpha99" "$OUT_BEFORE"
+assert_output "After invalidation (mod_a only)" "beta99" "$OUT_AFTER"
+assert_output "New cache load" "beta99" "$OUT_CACHE"
+
+# =====================================================================
+# Test 7: Module with chr() and string concatenation (ANSI-like)
+# =====================================================================
+echo "Test 7: Module with chr() and string concatenation"
+
+cat > "$TEST_DIR/t7_main.al" <<'EOF'
+import t7_helper
+<: t7_helper.prefix
+<: t7_helper.body
+<: "\n"
+EOF
+
+cat > "$TEST_DIR/t7_helper.al" <<'EOF'
+ESC = chr(27)
+prefix = ESC + "[31m"
+body = "RedText"
+EOF
+
+clear_cache
+
+OUT_BEFORE=$(run_alang "$TEST_DIR/t7_main.al")
+
+# Change color code from [31m (red) to [32m (green)
+cat > "$TEST_DIR/t7_helper.al" <<'EOF'
+ESC = chr(27)
+prefix = ESC + "[32m"
+body = "GreenText"
+EOF
+
+OUT_AFTER=$(run_alang "$TEST_DIR/t7_main.al")
+OUT_CACHE=$(run_alang "$TEST_DIR/t7_main.al")
+
+# ANSI escape codes are non-printable, so we check text parts via grep
+assert_output "Contains RedText before" "1" "$(echo "$OUT_BEFORE" | grep -c 'RedText')"
+assert_output "Contains GreenText after" "1" "$(echo "$OUT_AFTER" | grep -c 'GreenText')"
+assert_output "No RedText after" "0" "$(echo "$OUT_AFTER" | grep -c 'RedText')"
+assert_output "Contains GreenText on cache load" "1" "$(echo "$OUT_CACHE" | grep -c 'GreenText')"
+
+# =====================================================================
+# Test 8: Invalidate main module (not imported module)
+# =====================================================================
+echo "Test 8: Invalidate main module"
+
+cat > "$TEST_DIR/t8_main.al" <<'EOF'
+<: "version1"
+<: "\n"
+EOF
+
+clear_cache
+
+OUT_BEFORE=$(run_alang "$TEST_DIR/t8_main.al")
+
+cat > "$TEST_DIR/t8_main.al" <<'EOF'
+<: "version2"
+<: "\n"
+EOF
+
+OUT_AFTER=$(run_alang "$TEST_DIR/t8_main.al")
+OUT_CACHE=$(run_alang "$TEST_DIR/t8_main.al")
+
+assert_output "Before modification" "version1" "$OUT_BEFORE"
+assert_output "After invalidation" "version2" "$OUT_AFTER"
+assert_output "New cache load" "version2" "$OUT_CACHE"
+
+# =====================================================================
+# Test 9: Both main and imported module invalidated
+# =====================================================================
+echo "Test 9: Both main and imported module invalidated"
+
+cat > "$TEST_DIR/t9_main.al" <<'EOF'
+import t9_helper
+<: "main_v1_"
+<: t9_helper.tag
+<: "\n"
+EOF
+
+cat > "$TEST_DIR/t9_helper.al" <<'EOF'
+tag = "mod_v1"
+EOF
+
+clear_cache
+
+OUT_BEFORE=$(run_alang "$TEST_DIR/t9_main.al")
+
+# Modify both files
+cat > "$TEST_DIR/t9_main.al" <<'EOF'
+import t9_helper
+<: "main_v2_"
+<: t9_helper.tag
+<: "\n"
+EOF
+cat > "$TEST_DIR/t9_helper.al" <<'EOF'
+tag = "mod_v2"
+EOF
+
+OUT_AFTER=$(run_alang "$TEST_DIR/t9_main.al")
+OUT_CACHE=$(run_alang "$TEST_DIR/t9_main.al")
+
+assert_output "Before modification" "main_v1_mod_v1" "$OUT_BEFORE"
+assert_output "After both invalidated" "main_v2_mod_v2" "$OUT_AFTER"
+assert_output "New cache load" "main_v2_mod_v2" "$OUT_CACHE"
+
+# =====================================================================
+# Summary
+# =====================================================================
+echo ""
+echo "========================================="
+echo "  Cache Consistency Test Summary"
+echo "========================================="
+echo "Passed: $PASS, Failed: $FAIL"
+
+if [ $FAIL -eq 0 ]; then
+    echo "✓ All cache consistency tests passed!"
+    exit 0
+else
+    echo "✗ Some tests failed!"
+    exit 1
+fi
