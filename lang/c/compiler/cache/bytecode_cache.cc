@@ -1249,6 +1249,18 @@ void BytecodeCache::SerializeCode(std::ostream &out, const Code &code, const std
   for (const auto &freeVar : code.freeVarNames) {
     WriteVarintU32(out, GetStringIndex(stringIndex, freeVar));
   }
+
+  // Symbol private flags - use varint for size and bit-packed values
+  WriteVarintU32(out, static_cast<uint32_t>(code.symbolPrivate.size()));
+  for (const auto &priv : code.symbolPrivate) {
+    WriteVarintU32(out, priv ? 1u : 0u);
+  }
+
+  // Private method names - use varint for size and refs
+  WriteVarintU32(out, static_cast<uint32_t>(code.privateMethods.size()));
+  for (const auto &privMethod : code.privateMethods) {
+    WriteVarintU32(out, GetStringIndex(stringIndex, privMethod));
+  }
 }
 
 void BytecodeCache::SerializeConstant(std::ostream &out, const Constant &cons,
@@ -1415,6 +1427,20 @@ Code BytecodeCache::DeserializeCode(std::istream &in, const std::vector<std::str
   for (uint32_t i = 0; i < freeVarCount; ++i) {
     uint32_t ref = ReadVarintU32(in);
     code.freeVarNames[i] = stringPool[ref];
+  }
+
+  // Symbol private flags - use varint
+  uint32_t privCount = ReadVarintU32(in);
+  code.symbolPrivate.resize(privCount);
+  for (uint32_t i = 0; i < privCount; ++i) {
+    code.symbolPrivate[i] = ReadVarintU32(in) != 0;
+  }
+
+  // Private method names - use varint
+  uint32_t privMethodCount = ReadVarintU32(in);
+  for (uint32_t i = 0; i < privMethodCount; ++i) {
+    uint32_t ref = ReadVarintU32(in);
+    code.privateMethods.insert(stringPool[ref]);
   }
 
   return code;

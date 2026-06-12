@@ -5155,6 +5155,8 @@ size_t VM::LoadModuleCodes(const std::vector<Code> &moduleCodes, const std::stri
     StabilizeConstants(dst.argDefaults);
     dst.returnType = src.returnType;
     dst.freeVarNames = src.freeVarNames;
+    dst.symbolPrivate = src.symbolPrivate;
+    dst.privateMethods = src.privateMethods;
 
     codes_.emplace_back(std::move(dst));
   }

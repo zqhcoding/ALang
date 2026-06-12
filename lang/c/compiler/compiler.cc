@@ -1850,6 +1850,7 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
   for (const auto &attr : classAttrs) {
     info.attrNames.emplace_back(attr.first);
     info.attrDefaults.emplace_back(attr.second);
+    info.attrPrivate.emplace_back(!attr.first.empty() && attr.first[0] == '_');
   }
   info.baseClassNames = classCode.baseClassNames;
   info.nestedClassNames = nestedClassNames;  // Store nested class names
@@ -1885,6 +1886,10 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
       if (colonPos != std::string::npos && colonPos + 2 < fullName.size()) {
         std::string methodName = fullName.substr(colonPos + 2);
         codes_[classCodeIndex].methodTable[methodName] = i;
+        // Mark _-prefix methods as private
+        if (!methodName.empty() && methodName[0] == '_') {
+          codes_[classCodeIndex].privateMethods.insert(methodName);
+        }
       }
     }
   }
@@ -2693,6 +2698,17 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
     Compiler moduleCompiler(moduleFile, false, false, true, true);
     moduleCompiler.currentModuleName_ = moduleName;
     moduleCompiler.Compile();
+
+    // Store module info with private flags from module's top-level code symbols
+    {
+      ModuleInfo info;
+      const auto &moduleTopCode = moduleCompiler.codes()[0];
+      for (size_t si = 0; si < moduleTopCode.symbols.size(); ++si) {
+        info.varNames.emplace_back(moduleTopCode.symbols[si]);
+        info.varPrivate.emplace_back(si < moduleTopCode.symbolPrivate.size() ? moduleTopCode.symbolPrivate[si] : false);
+      }
+      moduleInfos_[moduleName] = info;
+    }
 
     // Remove from compiling set after compilation completes
     compilingModules_.erase(moduleName);
