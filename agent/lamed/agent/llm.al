@@ -20,7 +20,7 @@ function Chat(messages, stop, temperature) {
         return "Error: no active model configured"
     }
 
-    apiKey = provider["apiKey"]
+    apiKey = provider.get("apiKey")
 
     body = {}
     body["model"] = model
