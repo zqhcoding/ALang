@@ -361,6 +361,10 @@ static void HttpMarshalCallback(void *ctx) {
   delete m;
 }
 
+// Our own async HTTP client (not the hidden libhv default) so we can
+// destroy it cleanly before dlclose unmaps this library.
+static http_client_t *s_httpClient = nullptr;
+
 static void NetHvHttpDoAsync(const char *method, const char *url,
                               const char *body, int bodyLen,
                               NetHvHttpHeader *headers, int numHeaders,
@@ -387,7 +391,10 @@ static void NetHvHttpDoAsync(const char *method, const char *url,
 
   auto *marshal = new HttpMarshalCtx{cb, ctx, nullptr};
 
-  http_client_send_async(req, [marshal](HttpResponsePtr resp) {
+  if (s_httpClient == nullptr) {
+    s_httpClient = http_client_new();
+  }
+  http_client_send_async(s_httpClient, req, [marshal](HttpResponsePtr resp) {
     // Runs on libhv's internal async thread — copy result, then marshal back to our hloop
     auto *result = (NetHvHttpResult *)calloc(1, sizeof(NetHvHttpResult));
     if (resp != nullptr) {
@@ -494,4 +501,18 @@ void NetHvHttpClose(void *server) {
   delete wrapper->server;
   delete wrapper->service;
   delete wrapper;
+}
+
+// Cleanup runs during dlclose, BEFORE library code is unmapped.
+// Joins libhv background thread + frees hloop — eliminates segfault from
+// callback into unmapped code and fixes gLoop leak.
+__attribute__((destructor)) static void NetHvCleanup() {
+  if (s_httpClient) {
+    http_client_del(s_httpClient);
+    s_httpClient = nullptr;
+  }
+  if (gLoop) {
+    hloop_free(&gLoop);
+    gLoop = nullptr;
+  }
 }

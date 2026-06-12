@@ -529,6 +529,13 @@ LangSlot NetHttpGet(LangModuleApi *api, LangSlot *args, int argc) {
 
   const char *url = args[0].value.strVal;
 
+  // Only send async request when inside a coroutine (heapFrame != null).
+  // On main thread the async request would never complete and the background
+  // thread races with dlclose during VM shutdown, causing a segfault.
+  if (api->heapFrame == nullptr) {
+    return api->MakeVoid();
+  }
+
   // First call: create context, fire async HTTP request, yield
   ctx = NetContextNew();
   ctx->alangCoro = api->heapFrame;
@@ -580,6 +587,13 @@ LangSlot NetHttpPost(LangModuleApi *api, LangSlot *args, int argc) {
         }
         return 0;
       }, &headers);
+  }
+
+  // Only send async request when inside a coroutine (heapFrame != null).
+  // On main thread the async request would never complete and the background
+  // thread races with dlclose during VM shutdown, causing a segfault.
+  if (api->heapFrame == nullptr) {
+    return api->MakeVoid();
   }
 
   // First call: create context, fire async HTTP request, yield
