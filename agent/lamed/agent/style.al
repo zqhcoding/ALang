@@ -22,6 +22,16 @@ S_TRIANGLE = chr(226) + chr(150) + chr(182)   # ▶ U+25B6
 HIDE_CURSOR = _ESC + "[?25l"
 SHOW_CURSOR = _ESC + "[?25h"
 CLEAR_LINE  = "\r" + _ESC + "[K"
+CURSOR_UP   = _ESC + "[2A"     # Move cursor up 2 lines (into input box)
+CURSOR_FWD  = _ESC + "[4C"     # Move cursor forward 4 columns (past "│ > ")
+
+# === Box Drawing Characters ===
+B_TL = chr(226) + chr(149) + chr(173)   # ╭ U+256D
+B_TR = chr(226) + chr(149) + chr(174)   # ╮ U+256E
+B_BL = chr(226) + chr(149) + chr(176)   # ╰ U+2570
+B_BR = chr(226) + chr(149) + chr(175)   # ╯ U+256F
+B_V  = chr(226) + chr(148) + chr(130)   # │ U+2502
+B_H  = chr(226) + chr(148) + chr(128)   # ─ U+2500
 
 # === Shading Characters (for banner pixel art) ===
 SH_LIGHT = chr(226) + chr(150) + chr(145)   # ░ U+2591

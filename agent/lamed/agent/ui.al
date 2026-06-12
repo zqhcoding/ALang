@@ -1,5 +1,6 @@
 import style
 import banner
+import os
 import status
 
 function PrintBanner() {
@@ -22,6 +23,57 @@ function PrintBanner() {
         <: "   "
         style.PrintBold(style.C_BRAND, _TEXT[r] + "\n")
     }
+}
+
+function GetTermWidth() {
+    try {
+        result = os.popen("tput cols", "r")
+        w = result.trim()
+        cols = int(w)
+        if cols >= 40 { return cols }
+    } catch e {}
+    return 80
+}
+
+function PrintInputBox() {
+    w = GetTermWidth()
+    inner = w - 2
+
+    # Top border
+    line = style.C_MUTED + style.B_TL
+    i = 0
+    while i < inner {
+        line = line + style.B_H
+        i = i + 1
+    }
+    line = line + style.B_TR + "\n"
+    <: line
+
+    # Content line: " > Ask anything..." = 18 visible chars
+    <: style.C_MUTED + style.B_V + style.RESET + " "
+    style.PrintBold(style.C_TEXT, "> ")
+    style.PrintDim(style.C_DIM, "Ask anything...")
+    # Pad to fill the inner width
+    j = 18
+    while j < inner {
+        <: " "
+        j = j + 1
+    }
+    <: style.C_MUTED + style.B_V + style.RESET + "\n"
+
+    # Bottom border
+    line = style.C_MUTED + style.B_BL
+    k = 0
+    while k < inner {
+        line = line + style.B_H
+        k = k + 1
+    }
+    line = line + style.B_BR + style.RESET + "\n"
+    <: line
+
+    # Move cursor back into the input box (│ > _│)
+    <: style.CURSOR_UP
+    <: style.CURSOR_FWD
 }
 
 function PrintUserPrompt() {

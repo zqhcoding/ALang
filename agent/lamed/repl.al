@@ -13,7 +13,7 @@ function main() {
 
     while true {
         try {
-            ui.PrintUserPrompt()
+            ui.PrintInputBox()
             user = readLine()
         } catch e {
             <: "\n"
