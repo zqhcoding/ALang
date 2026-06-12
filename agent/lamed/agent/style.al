@@ -22,6 +22,7 @@ S_TRIANGLE = chr(226) + chr(150) + chr(182)   # ▶ U+25B6
 HIDE_CURSOR = _ESC + "[?25l"
 SHOW_CURSOR = _ESC + "[?25h"
 CLEAR_LINE  = "\r" + _ESC + "[K"
+CLEAR_EOL   = _ESC + "[K"       # Clear from cursor to end of line (no \r)
 CURSOR_UP   = _ESC + "[2A"     # Move cursor up 2 lines (into input box)
 CURSOR_FWD  = _ESC + "[4C"     # Move cursor forward 4 columns (past "│ > ")
 

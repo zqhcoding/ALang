@@ -74,6 +74,7 @@ function PrintInputBox() {
     # Move cursor back into the input box (│ > _│)
     <: style.CURSOR_UP
     <: style.CURSOR_FWD
+    <: style.CLEAR_EOL
 }
 
 function PrintUserPrompt() {
