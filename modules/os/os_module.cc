@@ -16,6 +16,7 @@ AL_API int LangModuleInit(LangModuleApi *api) {
   api->RegisterFunction(api, "uname", OsUname, 0);
   api->RegisterFunction(api, "pid", OsPid, 0);
   api->RegisterFunction(api, "ppid", OsPpid, 0);
+  api->RegisterFunction(api, "getTermSize", OsGetTermSize, 0);
 
   return 0;
 }

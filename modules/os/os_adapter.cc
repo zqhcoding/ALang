@@ -5,6 +5,7 @@
 #include <string>
 #include <unistd.h>
 #include <sys/utsname.h>
+#include <sys/ioctl.h>
 
 LangSlot OsGetenv(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
@@ -91,4 +92,18 @@ LangSlot OsPid(LangModuleApi *api, LangSlot *args, int argc) {
 
 LangSlot OsPpid(LangModuleApi *api, LangSlot *args, int argc) {
   return api->MakeInt(static_cast<long>(getppid()));
+}
+
+LangSlot OsGetTermSize(LangModuleApi *api, LangSlot *args, int argc) {
+  struct winsize ws;
+  if (ioctl(STDOUT_FILENO, TIOCGWINSZ, &ws) == -1) {
+    LangSlot dict = api->MakeDict(api);
+    api->DictPut(api, &dict, api->MakeString("cols"), api->MakeInt(80));
+    api->DictPut(api, &dict, api->MakeString("rows"), api->MakeInt(24));
+    return dict;
+  }
+  LangSlot dict = api->MakeDict(api);
+  api->DictPut(api, &dict, api->MakeString("cols"), api->MakeInt(static_cast<long>(ws.ws_col)));
+  api->DictPut(api, &dict, api->MakeString("rows"), api->MakeInt(static_cast<long>(ws.ws_row)));
+  return dict;
 }

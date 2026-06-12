@@ -2,10 +2,14 @@ import style
 import net
 import os
 
-# === Shared state (accessible from coroutines via module scope) ===
-_running = false
+# === Shared state (accessible from coroutines via shared dict) ===
+# Must use a dict for mutable state shared with coroutines.
+# Module-level var `_running = false` gets COPIED when co SpinnerRun() executes,
+# so the coroutine sees its own copy and never sees status.Stop().
+_state = {"running": false}
 _frame = 0
 _lastWidth = 0
+_onResize = void
 
 # Spinner frames (UTF-8 bytes for lexer compat)
 _S_F0 = chr(226) + chr(157) + chr(137)  # ❉ U+2749
@@ -20,9 +24,8 @@ function _RenderStatus(frame) {
 
 function GetTermWidth() {
     try {
-        result = os.popen("tput cols", "r")
-        w = result.trim()
-        cols = int(w)
+        ts = os.getTermSize()
+        cols = ts["cols"]
         if cols >= 40 { return cols }
     } catch e {}
     return 80
@@ -32,6 +35,10 @@ function GetTermWidth() {
 # Updates _lastWidth and returns true if resize detected.
 function CheckResize() {
     w = GetTermWidth()
+    if _lastWidth == 0 {
+        _lastWidth = w
+        return false
+    }
     if w != _lastWidth {
         _lastWidth = w
         return true
@@ -41,24 +48,38 @@ function CheckResize() {
 
 # API: check if spinner is currently animating
 function IsRunning() {
-    return _running
+    return _state["running"]
 }
 
 # API: signal spinner coroutine to stop
 function Stop() {
-    _running = false
+    _state["running"] = false
 }
 
-# Spinner coroutine: renders animated status line while agent is running
+# Register a callback invoked when terminal resize is detected during spinner animation.
+# The callback is expected to redraw the banner (ui.PrintBanner).
+function SetResizeCallback(fn) {
+    _onResize = fn
+}
+
+# Spinner coroutine: renders animated status line while agent is running.
+# Checks terminal resize every frame (~80ms). ioctl is sub-microsecond, so
+# the per-frame check is essentially free compared to the old popen approach.
+# On resize: saves cursor, redraws banner at home, restores cursor — no CLEAR_SCR.
 function SpinnerRun() {
-    _running = true
+    _state["running"] = true
+    _lastWidth = GetTermWidth()
     i = 0
-    while _running {
-        # Check for terminal resize every 10 frames (~800ms)
-        if i % 10 == 0 {
-            if CheckResize() {
-                <: style.CLEAR_SCR
+    while _state["running"] {
+        w = GetTermWidth()
+        if w != _lastWidth {
+            _lastWidth = w
+            <: style.CURSOR_SAVE
+            <: style.CURSOR_HOME
+            if _onResize != void {
+                _onResize()
             }
+            <: style.CURSOR_RESTORE
         }
         _frame = i
         f = _FRAMES[i % _FRAMES.len]

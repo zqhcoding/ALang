@@ -2,6 +2,22 @@ import style
 import banner
 import status
 
+# Prefix each line of text with the given prefix string.
+# Handles multi-line text (containing \n) so all lines get consistent indentation.
+function _PrefixLines(text, prefix) {
+    lines = text.split("\n")
+    result = ""
+    i = 0
+    while i < lines.len {
+        result = result + prefix + lines[i]
+        if i < lines.len - 1 {
+            result = result + "\n"
+        }
+        i = i + 1
+    }
+    return result
+}
+
 function PrintBanner() {
     _data = banner.GetBannerData()
     _M = _data["matrix"]
@@ -20,15 +36,18 @@ function PrintBanner() {
             }
         }
         <: "   "
-        style.PrintBold(style.C_BRAND, _TEXT[r] + "\n")
+        style.PrintBold(style.C_BRAND, _TEXT[r])
+        <: style.CLEAR_EOL + "\n"
     }
 }
 
 function PrintInputBox() {
     w = status.GetTermWidth()
     if status.CheckResize() {
-        <: style.CLEAR_SCR
+        <: style.CURSOR_SAVE
+        <: style.CURSOR_HOME
         PrintBanner()
+        <: style.CURSOR_RESTORE
     }
     inner = w - 2
 
@@ -75,32 +94,39 @@ function PrintUserPrompt() {
 
 function PrintAssistant(text) {
     <: "\n"
-    style.PrintBold(style.C_ASSIST, style.S_CIRCLE + " " + text + "\n")
+    prefix = style.BOLD + style.C_ASSIST + style.S_CIRCLE + " "
+    <: _PrefixLines(text, prefix) + style.RESET + "\n"
 }
 
 function PrintThought(text) {
     if text.len > 0 {
+        prefix = style.DIM + style.C_DIM + "  " + style.S_BAR + " "
+        formatted = _PrefixLines(text, prefix) + style.RESET + "\n"
         if status.IsRunning() {
-            status.Log(style.DIM + style.C_DIM + "  " + style.S_BAR + " " + text + style.RESET + "\n")
+            status.Log(formatted)
         } else {
-            style.PrintDim(style.C_DIM, "  " + style.S_BAR + " " + text + "\n")
+            <: formatted
         }
     }
 }
 
 function PrintAction(name, arg) {
+    prefix = style.BOLD + style.C_WARN + "  " + style.S_TRIANGLE + " action: "
+    formatted = prefix + name + "[" + arg + "]" + style.RESET + "\n"
     if status.IsRunning() {
-        status.Log(style.BOLD + style.C_WARN + "  " + style.S_TRIANGLE + " action: " + name + "[" + arg + "]" + style.RESET + "\n")
+        status.Log(formatted)
     } else {
-        style.PrintBold(style.C_WARN, "  " + style.S_TRIANGLE + " action: " + name + "[" + arg + "]\n")
+        <: formatted
     }
 }
 
 function PrintObservation(text) {
+    prefix = style.DIM + style.C_DIM + "  " + style.S_BAR + " "
+    formatted = _PrefixLines(text, prefix) + style.RESET + "\n"
     if status.IsRunning() {
-        status.Log(style.DIM + style.C_DIM + "  " + style.S_BAR + " " + text + style.RESET + "\n")
+        status.Log(formatted)
     } else {
-        style.PrintDim(style.C_DIM, "  " + style.S_BAR + " " + text + "\n")
+        <: formatted
     }
 }
 
@@ -135,3 +161,8 @@ function PrintHistory(messages) {
         i += 1
     }
 }
+
+# Register banner redraw callback for terminal resize during agent execution.
+# status.al cannot import ui.al (circular dependency), so we wire the callback here
+# after PrintBanner is defined.
+status.SetResizeCallback(PrintBanner)

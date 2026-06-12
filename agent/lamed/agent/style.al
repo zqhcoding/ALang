@@ -26,6 +26,9 @@ CLEAR_EOL   = _ESC + "[K"       # Clear from cursor to end of line (no \r)
 CLEAR_SCR   = _ESC + "[2J" + _ESC + "[H"  # Clear entire screen, cursor to home
 CURSOR_UP   = _ESC + "[2A"     # Move cursor up 2 lines (into input box)
 CURSOR_FWD  = _ESC + "[4C"     # Move cursor forward 4 columns (past "│ > ")
+CURSOR_SAVE    = _ESC + "[s"       # Save cursor position
+CURSOR_RESTORE = _ESC + "[u"       # Restore cursor position
+CURSOR_HOME    = _ESC + "[H"       # Move cursor to (1,1)
 
 # === Box Drawing Characters ===
 B_TL = chr(226) + chr(149) + chr(173)   # ╭ U+256D
