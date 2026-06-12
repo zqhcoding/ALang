@@ -23,6 +23,7 @@ HIDE_CURSOR = _ESC + "[?25l"
 SHOW_CURSOR = _ESC + "[?25h"
 CLEAR_LINE  = "\r" + _ESC + "[K"
 CLEAR_EOL   = _ESC + "[K"       # Clear from cursor to end of line (no \r)
+CLEAR_SCR   = _ESC + "[2J" + _ESC + "[H"  # Clear entire screen, cursor to home
 CURSOR_UP   = _ESC + "[2A"     # Move cursor up 2 lines (into input box)
 CURSOR_FWD  = _ESC + "[4C"     # Move cursor forward 4 columns (past "│ > ")
 

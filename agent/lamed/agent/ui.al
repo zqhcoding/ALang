@@ -25,6 +25,8 @@ function PrintBanner() {
     }
 }
 
+_lastWidth = 0
+
 function GetTermWidth() {
     try {
         result = os.popen("tput cols", "r")
@@ -37,6 +39,11 @@ function GetTermWidth() {
 
 function PrintInputBox() {
     w = GetTermWidth()
+    if w != _lastWidth {
+        _lastWidth = w
+        <: style.CLEAR_SCR
+        PrintBanner()
+    }
     inner = w - 2
 
     # Top border
