@@ -2443,6 +2443,10 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
   bool isSingleSymbolImport = (symbolName != nullptr);
   std::string bindName =
     isSingleSymbolImport ? ((alias != nullptr) ? *alias : *symbolName) : ((alias != nullptr) ? *alias : namespaceName);
+
+  // Track namespace name → module name for private access checks
+  importedNamespaceToModule_[bindName] = moduleName;
+
   int importColLen = stmt->columnEnd - stmt->columnStart;
   if (importColLen < 1) {
     importColLen = 1;
@@ -2687,6 +2691,7 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
     // Module codes stay independent — not merged into main program codes_.
     // VM will load module codes dynamically at runtime via ImportModule.
     Compiler moduleCompiler(moduleFile, false, false, true, true);
+    moduleCompiler.currentModuleName_ = moduleName;
     moduleCompiler.Compile();
 
     // Remove from compiling set after compilation completes

@@ -140,6 +140,8 @@ struct Code {
   // Pre-computed method table: methodName -> codeIndex (includes inherited methods via MRO)
   std::unordered_map<std::string, size_t> methodTable;
   std::vector<std::string> freeVarNames;  // Free variables captured from enclosing scopes
+  std::vector<bool> symbolPrivate;        // Parallel to symbols[], true if symbol is _-prefix (private)
+  std::set<std::string> privateMethods;   // Method names starting with _ (private access restricted)
 };
 typedef Code *CodePtr;
 
@@ -260,6 +262,8 @@ class Compiler {
     ssize_t index = symbols.size();
     symbols.emplace_back(name);
     indexMap[name] = index;
+    // Mark _-prefix symbols as private
+    CurrentCode().symbolPrivate.emplace_back(!name.empty() && name[0] == '_');
     return index;
   }
   // Add symbol to global (module) scope (reuse existing if found)
@@ -273,6 +277,8 @@ class Compiler {
     ssize_t index = symbols.size();
     symbols.emplace_back(name);
     indexMap[name] = index;
+    // Mark _-prefix symbols as private
+    codes_[0].symbolPrivate.emplace_back(!name.empty() && name[0] == '_');
     return index;
   }
   // Add symbol to a specific code index (reuse existing if found)
@@ -286,6 +292,8 @@ class Compiler {
     ssize_t index = symbols.size();
     symbols.emplace_back(name);
     indexMap[name] = index;
+    // Mark _-prefix symbols as private
+    codes_[codeIndex].symbolPrivate.emplace_back(!name.empty() && name[0] == '_');
     return index;
   }
 
@@ -327,6 +335,7 @@ class Compiler {
   struct ClassInfo {
     std::vector<std::string> attrNames;         // Attribute names list (in definition order)
     std::vector<ExprConstPtr> attrDefaults;     // Default value expressions (null means no default)
+    std::vector<bool> attrPrivate;              // Parallel to attrNames[], true if _-prefix (private)
     std::vector<std::string> baseClassNames;    // Base class names (for inheritance tracking)
     std::vector<std::string> nestedClassNames;  // Nested class names (for initializer compilation)
     size_t classCodeIndex;                      // Code index of this class
@@ -337,6 +346,7 @@ class Compiler {
   struct ModuleInfo {
     std::vector<std::string> varNames;      // Variable names list (in definition order)
     std::vector<ExprConstPtr> varDefaults;  // Default value expressions (null means no default)
+    std::vector<bool> varPrivate;           // Parallel to varNames[], true if _-prefix (private)
     bool isNative{false};                   // true for .so native modules
     std::string nativePath;                 // Path to .so file (if isNative)
   };
@@ -439,6 +449,13 @@ class Compiler {
 
   // Track try/catch nesting depth for proper exception handler cleanup on return/break/continue
   size_t tryDepth_{0};
+
+  // Module name being compiled (empty for main program); used for private access checks
+  std::string currentModuleName_;
+
+  // Map namespace bind names to module names; used for private access checks
+  // e.g., import module_test_a as mta → importedNamespaceToModule_["mta"] = "module_test_a"
+  std::map<std::string, std::string> importedNamespaceToModule_;
 
   // Static containers to track modules being compiled (for circular import detection)
   static std::set<std::string> compilingModules_;        // For fast lookup
