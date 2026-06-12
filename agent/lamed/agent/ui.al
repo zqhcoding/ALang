@@ -1,6 +1,5 @@
 import style
 import banner
-import os
 import status
 
 function PrintBanner() {
@@ -25,22 +24,9 @@ function PrintBanner() {
     }
 }
 
-_lastWidth = 0
-
-function GetTermWidth() {
-    try {
-        result = os.popen("tput cols", "r")
-        w = result.trim()
-        cols = int(w)
-        if cols >= 40 { return cols }
-    } catch e {}
-    return 80
-}
-
 function PrintInputBox() {
-    w = GetTermWidth()
-    if w != _lastWidth {
-        _lastWidth = w
+    w = status.GetTermWidth()
+    if status.CheckResize() {
         <: style.CLEAR_SCR
         PrintBanner()
     }
@@ -81,7 +67,6 @@ function PrintInputBox() {
     # Move cursor back into the input box (│ > _│)
     <: style.CURSOR_UP
     <: style.CURSOR_FWD
-    <: style.CLEAR_EOL
 }
 
 function PrintUserPrompt() {

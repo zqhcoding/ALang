@@ -28,10 +28,14 @@ function ParseAction(text) {
 
     bracketOpen = afterAction.find("[")
     if bracketOpen == -1 {
-        return [thought, afterAction, ""]
+        return [thought, void, ""]
     }
 
     name = afterAction.slice(0, bracketOpen).trim()
+    if name.len == 0 {
+        return [thought, void, ""]
+    }
+
     bracketClose = afterAction.find("]")
     if bracketClose != -1 && bracketClose > bracketOpen {
         arg = afterAction.slice(bracketOpen + 1, bracketClose).trim()

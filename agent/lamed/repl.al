@@ -16,27 +16,34 @@ function main() {
             ui.PrintInputBox()
             user = readLine()
         } catch e {
-            <: "\n"
+            <: "\n\n"
             return
         }
 
         if user == void {
-            <: "\n"
+            <: "\n\n"
             return
         }
+
+        # Move cursor past the bottom border of the input box
+        <: "\n"
 
         user = user.trim()
         if user.len == 0 {
             emptyCount = emptyCount + 1
             # After 1 consecutive empty read, assume EOF and exit
             if emptyCount > 1 {
+                <: "\n\n"
                 return
             }
             continue
         }
         emptyCount = 0
 
-        if user == "quit" || user == "exit" { return }
+        if user == "quit" || user == "exit" {
+            <: "\n\n"
+            return
+        }
 
         if user == "/clear" {
             messages = []
