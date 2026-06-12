@@ -64,6 +64,7 @@ function main() {
             status.Stop()
             <: style.CLEAR_LINE
             <: style.SHOW_CURSOR
+            <: style.C_WARN + e + style.RESET + chr(10)
             throw
         }
         ui.PrintAssistant(answer)

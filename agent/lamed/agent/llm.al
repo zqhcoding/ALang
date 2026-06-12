@@ -27,12 +27,14 @@ function Chat(messages, stop, temperature) {
     body["messages"] = messages
     body["stream"] = false
     body["temperature"] = temperature
-    maxTokens = config["maxTokens"]
+    maxTokens = void
+    if config.has("maxTokens") { maxTokens = config["maxTokens"] }
     if maxTokens != void {
         body["max_tokens"] = maxTokens
     }
 
-    topP = config["topP"]
+    topP = void
+    if config.has("topP") { topP = config["topP"] }
     if topP != void {
         body["top_p"] = topP
     }
