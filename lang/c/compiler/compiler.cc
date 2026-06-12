@@ -782,18 +782,59 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
       const auto &entityName = *entity->expr.Name.identifier;
       // Value is already on stack from CallExprHandler(stmt->stmt.Assign.value) above
       // Stack: [..., value]
-      // Load object (either 'this' or any other named object)
-      ssize_t entityIndex = FindSymbolIndex(entityName);
-      if (entityIndex == -1) {
+
+      // Three-tier entity resolution (mirrors CompileAttribute for cross-module access)
+      bool entityLoaded = false;
+
+      // 1. Try local symbol pool
+      ssize_t localIndex = FindSymbolIndex(entityName);
+      if (localIndex != -1) {
+        InstCall loadEntity = {.inst = Inst_LoadLocal,
+                               .offset = localIndex,
+                               .lineno = lineno,
+                               .colStart = target->columnStart,
+                               .colLen = targetColLen};
+        AddInstruction(loadEntity);
+        entityLoaded = true;
+      }
+
+      // 2. Try global symbol pool (for module namespace objects stored as globals)
+      if (!entityLoaded) {
+        ssize_t globalIndex = FindGlobalSymbolIndex(entityName);
+        if (globalIndex != -1) {
+          InstCall loadEntity = {.inst = Inst_LoadGlobal,
+                                 .offset = globalIndex,
+                                 .lineno = lineno,
+                                 .colStart = target->columnStart,
+                                 .colLen = targetColLen};
+          AddInstruction(loadEntity);
+          entityLoaded = true;
+        }
+      }
+
+      // 3. Try scope chain (for namespace objects from enclosing scopes / upvalues)
+      if (!entityLoaded) {
+        size_t foundCodeIndex;
+        int depth;
+        auto scopeChainIndex = FindSymbolInScopeChain(entityName, foundCodeIndex, depth);
+        if (scopeChainIndex != -1 && depth > 0) {
+          ssize_t upvalIndex = UpvalueIndexForName(entityName);
+          PropagateFreeVar(entityName, depth);
+          InstCall loadEntity = {.inst = Inst_LoadUpvalue,
+                                 .offset = upvalIndex,
+                                 .lineno = lineno,
+                                 .colStart = target->columnStart,
+                                 .colLen = targetColLen};
+          AddInstruction(loadEntity);
+          entityLoaded = true;
+        }
+      }
+
+      if (!entityLoaded) {
         ReportError(parser_->filename(), lineno, target->columnStart, "error: '" + entityName + "' not defined");
         exit(EXIT_FAILURE);
       }
-      InstCall loadEntity = {.inst = Inst_LoadLocal,
-                             .offset = entityIndex,
-                             .lineno = lineno,
-                             .colStart = target->columnStart,
-                             .colLen = targetColLen};
-      AddInstruction(loadEntity);
+
       // Now stack: [..., value, object]
 
       // Store attribute
