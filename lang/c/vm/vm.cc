@@ -105,44 +105,112 @@ int CharWidth(const std::string &buf, size_t pos) {
   return 2;  // 4-byte (emoji, supplementary)
 }
 
-// Remove the last UTF-8 character from buf, return its display width.
-int PopLastChar(std::string &buf) {
-  if (buf.empty()) {
-    return 0;
-  }
-  size_t end = buf.size();
-  size_t start = end;
-  while (start > 0) {
-    auto c = static_cast<unsigned char>(buf[start - 1]);
-    if ((c & 0xC0) != 0x80) {
-      break;
+// Consume an escape sequence after ESC (0x1B).
+// Returns the parsed key code, or -1 if unrecognized (should be ignored).
+// Key codes: 'A'=Up, 'B'=Down, 'C'=Right, 'D'=Left, 'H'=Home, 'F'=End,
+// '1'..'6' for ~-terminated sequences (1=Home, 3=Delete, 4=End).
+int ReadEscapeSeq() {
+  int n1 = ReadByte();
+  if (n1 == -1) { return -1; }
+  if (n1 == '[' || n1 == 'O') {
+    int n2 = ReadByte();
+    if (n2 == -1) { return -1; }
+    // Read parameter bytes and final byte
+    int params[3] = {0, 0, 0};
+    int paramIdx = 0;
+    int c = n2;
+    while (c >= 0x30 && c <= 0x3F) {
+      if (c == ';') {
+        if (paramIdx < 2) { paramIdx++; }
+      } else {
+        params[paramIdx] = params[paramIdx] * 10 + (c - 0x30);
+      }
+      c = ReadByte();
+      if (c == -1) { return -1; }
     }
-    --start;
+    // c is the final byte (0x40–0x7E)
+    if (c == '~') {
+      // ~-terminated sequences
+      if (params[0] == 1) { return '1'; }   // Home
+      if (params[0] == 3) { return '3'; }   // Delete
+      if (params[0] == 4) { return '4'; }   // End
+      return -1;
+    }
+    // Letter-terminated sequences (A/B/C/D/H/F)
+    return c;
   }
-  if (start > 0) {
-    --start;
+  return -1;
+}
+
+// Display width of the entire string buf.
+int StrDisplayWidth(const std::string &buf) {
+  int w = 0;
+  size_t pos = 0;
+  while (pos < buf.size()) {
+    w += CharWidth(buf, pos);
+    auto c = static_cast<unsigned char>(buf[pos]);
+    if (c < 0x80) { pos += 1; }
+    else if (c < 0xE0) { pos += 2; }
+    else if (c < 0xF0) { pos += 3; }
+    else { pos += 4; }
   }
-  int w = CharWidth(buf, start);
-  buf.resize(start);
   return w;
 }
 
-// Consume an escape sequence after ESC (0x1B).
-void SkipEscapeSeq() {
-  int n1 = ReadByte();
-  if (n1 == '[' || n1 == 'O') {
-    int n2 = ReadByte();
-    while (n2 >= 0x30 && n2 <= 0x3F) {
-      n2 = ReadByte();
-    }  // parameter bytes
-    // n2 is final byte (0x40–0x7E), already consumed
+// Redraw from cursor position to end of buffer, then reposition cursor.
+// Called after insert/delete operations that change the buffer.
+void RedrawFromCursor(const std::string &buf, size_t pos) {
+  // Clear from cursor to end of line
+  WriteBytes("\x1b[K", 3);
+  // Write the rest of the buffer
+  size_t i = pos;
+  while (i < buf.size()) {
+    auto c = static_cast<unsigned char>(buf[i]);
+    if (c < 0x80) {
+      WriteBytes(reinterpret_cast<const char *>(&buf[i]), 1);
+      i += 1;
+    } else {
+      size_t start = i;
+      if (c < 0xE0) { i += 2; }
+      else if (c < 0xF0) { i += 3; }
+      else { i += 4; }
+      WriteBytes(buf.data() + start, i - start);
+    }
   }
+  // Move cursor back to pos
+  if (i > pos) {
+    int w = 0;
+    size_t p = pos;
+    while (p < i) {
+      w += CharWidth(buf, p);
+      auto pc = static_cast<unsigned char>(buf[p]);
+      if (pc < 0x80) { p += 1; }
+      else if (pc < 0xE0) { p += 2; }
+      else if (pc < 0xF0) { p += 3; }
+      else { p += 4; }
+    }
+    std::string moveBack = "\x1b[" + std::to_string(w) + "D";
+    WriteBytes(moveBack.c_str(), moveBack.size());
+  }
+}
+
+// Move cursor left by one UTF-8 character's display width.
+void CursorLeft(int width) {
+  std::string cmd = "\x1b[" + std::to_string(width) + "D";
+  WriteBytes(cmd.c_str(), cmd.size());
+}
+
+// Move cursor right by one UTF-8 character's display width.
+void CursorRight(int width) {
+  std::string cmd = "\x1b[" + std::to_string(width) + "C";
+  WriteBytes(cmd.c_str(), cmd.size());
 }
 
 std::string ReadLineRaw(bool &isEOF) {
   isEOF = false;
   EnableRaw();
   std::string buf;
+  size_t pos = 0;  // cursor position in buffer (byte offset)
   while (true) {
     int c = ReadByte();
     if (c == -1) {
@@ -154,21 +222,112 @@ std::string ReadLineRaw(bool &isEOF) {
       break;
     }
 
-    if (c == 0x7f || c == 0x08) {  // Backspace
-      if (!buf.empty()) {
-        int w = PopLastChar(buf);
-        for (int i = 0; i < w; ++i) {
-          WriteBytes("\b \b", 3);
+    if (c == 0x01) {  // Ctrl-A: Home
+      if (pos > 0) {
+        CursorLeft(StrDisplayWidth(buf.substr(0, pos)));
+        pos = 0;
+      }
+    } else if (c == 0x05) {  // Ctrl-E: End
+      if (pos < buf.size()) {
+        CursorRight(StrDisplayWidth(buf.substr(pos)));
+        pos = buf.size();
+      }
+    } else if (c == 0x7f) {  // Backspace (DEL)
+      if (pos > 0) {
+        // Remove the char before cursor
+        size_t oldPos = pos;
+        size_t start = pos;
+        while (start > 0) {
+          auto sc = static_cast<unsigned char>(buf[start - 1]);
+          if ((sc & 0xC0) != 0x80) { break; }
+          --start;
         }
+        if (start > 0) { --start; }
+        int w = CharWidth(buf, start);
+        // Move cursor left by the char's width
+        CursorLeft(w);
+        // Remove from buffer
+        buf.erase(start, oldPos - start);
+        pos = start;
+        // Redraw rest of buffer
+        RedrawFromCursor(buf, pos);
+      }
+    } else if (c == 0x08) {  // Ctrl-H (Backspace)
+      if (pos > 0) {
+        size_t oldPos = pos;
+        size_t start = pos;
+        while (start > 0) {
+          auto sc = static_cast<unsigned char>(buf[start - 1]);
+          if ((sc & 0xC0) != 0x80) { break; }
+          --start;
+        }
+        if (start > 0) { --start; }
+        int w = CharWidth(buf, start);
+        CursorLeft(w);
+        buf.erase(start, oldPos - start);
+        pos = start;
+        RedrawFromCursor(buf, pos);
       }
     } else if (c == 0x04 && buf.empty()) {  // Ctrl-D on empty line
       isEOF = true;
       break;
-    } else if (c == 0x1B) {  // Escape sequence (arrow keys etc.)
-      SkipEscapeSeq();
+    } else if (c == 0x1B) {  // Escape sequence
+      int key = ReadEscapeSeq();
+      if (key == 'C') {  // Right arrow
+        if (pos < buf.size()) {
+          auto pc = static_cast<unsigned char>(buf[pos]);
+          size_t next = pos;
+          if (pc < 0x80) { next = pos + 1; }
+          else if (pc < 0xE0) { next = pos + 2; }
+          else if (pc < 0xF0) { next = pos + 3; }
+          else { next = pos + 4; }
+          int w = CharWidth(buf, pos);
+          CursorRight(w);
+          pos = next;
+        }
+      } else if (key == 'D') {  // Left arrow
+        if (pos > 0) {
+          size_t start = pos;
+          while (start > 0) {
+            auto sc = static_cast<unsigned char>(buf[start - 1]);
+            if ((sc & 0xC0) != 0x80) { break; }
+            --start;
+          }
+          if (start > 0) { --start; }
+          int w = CharWidth(buf, start);
+          CursorLeft(w);
+          pos = start;
+        }
+      } else if (key == 'H' || key == '1') {  // Home
+        if (pos > 0) {
+          CursorLeft(StrDisplayWidth(buf.substr(0, pos)));
+          pos = 0;
+        }
+      } else if (key == 'F' || key == '4') {  // End
+        if (pos < buf.size()) {
+          CursorRight(StrDisplayWidth(buf.substr(pos)));
+          pos = buf.size();
+        }
+      } else if (key == '3') {  // Delete
+        if (pos < buf.size()) {
+          auto pc = static_cast<unsigned char>(buf[pos]);
+          size_t next = pos;
+          if (pc < 0x80) { next = pos + 1; }
+          else if (pc < 0xE0) { next = pos + 2; }
+          else if (pc < 0xF0) { next = pos + 3; }
+          else { next = pos + 4; }
+          buf.erase(pos, next - pos);
+          RedrawFromCursor(buf, pos);
+        }
+      }
+      // Other escape sequences ignored
     } else if (static_cast<unsigned char>(c) >= 0x20) {  // Printable
-      buf += static_cast<char>(c);
+      // Insert at cursor position
+      buf.insert(pos, 1, static_cast<char>(c));
       WriteBytes(reinterpret_cast<const char *>(&c), 1);
+      pos += 1;
+      // Redraw the rest of the buffer (after the inserted char)
+      RedrawFromCursor(buf, pos);
     }
     // Other control chars ignored
   }

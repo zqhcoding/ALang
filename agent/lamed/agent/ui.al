@@ -94,8 +94,18 @@ function PrintUserPrompt() {
 
 function PrintAssistant(text) {
     <: "\n"
-    prefix = style.BOLD + style.C_ASSIST + style.S_CIRCLE + " "
-    <: _PrefixLines(text, prefix) + style.RESET + "\n"
+    lines = text.split("\n")
+    firstPrefix = style.BOLD + style.C_ASSIST + "  " + style.S_CIRCLE + " "
+    contPrefix = "    "
+    i = 0
+    while i < lines.len {
+        if i == 0 {
+            <: firstPrefix + lines[i] + style.RESET + "\n"
+        } else {
+            <: style.C_ASSIST + contPrefix + lines[i] + style.RESET + "\n"
+        }
+        i = i + 1
+    }
 }
 
 function PrintThought(text) {
@@ -162,7 +172,17 @@ function PrintHistory(messages) {
     }
 }
 
-# Register banner redraw callback for terminal resize during agent execution.
-# status.al cannot import ui.al (circular dependency), so we wire the callback here
-# after PrintBanner is defined.
-status.SetResizeCallback(PrintBanner)
+# Register the resize callback for terminal resize during agent execution.
+# On resize, redraws banner and the current user query, then the input box
+# will be redrawn by the REPL loop on the next iteration.
+function _onResizeRedraw() {
+    PrintBanner()
+    query = status.GetUserQuery()
+    if query.len > 0 {
+        <: "\n"
+        style.PrintBold(style.C_TEXT, "> ")
+        <: query + "\n"
+    }
+    <: "\n"
+}
+status.SetResizeCallback(_onResizeRedraw)

@@ -25,13 +25,9 @@ function main() {
             return
         }
 
-        # Move cursor past the bottom border of the input box
-        <: "\n"
-
         user = user.trim()
         if user.len == 0 {
             emptyCount = emptyCount + 1
-            # After 1 consecutive empty read, assume EOF and exit
             if emptyCount > 1 {
                 <: "\n\n"
                 return
@@ -57,7 +53,21 @@ function main() {
             continue
         }
 
+        # Replace the input box with the user's query line.
+        # After readLine, cursor is on the bottom border line (readLine wrote \r\n).
+        # Move up to the top border, clear all 3 box lines, print user query.
+        <: style.CURSOR_UP1
+        <: style.CURSOR_UP1
+        <: style.CLEAR_LINE
+        <: "\n"
+        <: style.CLEAR_LINE
+        ui.PrintUserPrompt()
+        <: user + "\n"
+        <: style.CLEAR_LINE
+        <: "\n"
+
         messages.append({"role": "user", "content": user})
+        status.SetUserQuery(user)
         try {
             <: style.HIDE_CURSOR
             answerCo = co core.AgentTurn(messages, 8)

@@ -10,6 +10,7 @@ _state = {"running": false}
 _frame = 0
 _lastWidth = 0
 _onResize = void
+_userQuery = ""
 
 # Spinner frames (UTF-8 bytes for lexer compat)
 _S_F0 = chr(226) + chr(157) + chr(137)  # ❉ U+2749
@@ -62,10 +63,19 @@ function SetResizeCallback(fn) {
     _onResize = fn
 }
 
+# Store the current user query for redraw on resize.
+function SetUserQuery(query) {
+    _userQuery = query
+}
+
+function GetUserQuery() {
+    return _userQuery
+}
+
 # Spinner coroutine: renders animated status line while agent is running.
 # Checks terminal resize every frame (~80ms). ioctl is sub-microsecond, so
 # the per-frame check is essentially free compared to the old popen approach.
-# On resize: saves cursor, redraws banner at home, restores cursor — no CLEAR_SCR.
+# On resize: clears screen, redraws banner + input box at new width, continues spinner.
 function SpinnerRun() {
     _state["running"] = true
     _lastWidth = GetTermWidth()
@@ -74,12 +84,11 @@ function SpinnerRun() {
         w = GetTermWidth()
         if w != _lastWidth {
             _lastWidth = w
-            <: style.CURSOR_SAVE
-            <: style.CURSOR_HOME
+            <: style.CLEAR_SCR
             if _onResize != void {
                 _onResize()
             }
-            <: style.CURSOR_RESTORE
+            <: "\n\n"
         }
         _frame = i
         f = _FRAMES[i % _FRAMES.len]
@@ -93,8 +102,6 @@ function SpinnerRun() {
 # Takes a fully formatted string (including ANSI and newline).
 # Called from ui functions when in animated mode.
 function Log(formattedLine) {
-    <: style.CLEAR_LINE
-    <: formattedLine
     f = _FRAMES[_frame % _FRAMES.len]
-    <: _RenderStatus(f)
+    <: style.CLEAR_LINE + formattedLine + _RenderStatus(f)
 }

@@ -21,10 +21,12 @@ S_TRIANGLE = chr(226) + chr(150) + chr(182)   # ▶ U+25B6
 # === Cursor and Animation Codes ===
 HIDE_CURSOR = _ESC + "[?25l"
 SHOW_CURSOR = _ESC + "[?25h"
-CLEAR_LINE  = "\r" + _ESC + "[K"
+CLEAR_LINE  = _ESC + "[2K\r"   # Clear entire line, move to column 0
 CLEAR_EOL   = _ESC + "[K"       # Clear from cursor to end of line (no \r)
 CLEAR_SCR   = _ESC + "[2J" + _ESC + "[H"  # Clear entire screen, cursor to home
 CURSOR_UP   = _ESC + "[2A"     # Move cursor up 2 lines (into input box)
+CURSOR_UP1  = _ESC + "[1A"     # Move cursor up 1 line
+CURSOR_DOWN = _ESC + "[1B"     # Move cursor down 1 line
 CURSOR_FWD  = _ESC + "[4C"     # Move cursor forward 4 columns (past "│ > ")
 CURSOR_SAVE    = _ESC + "[s"       # Save cursor position
 CURSOR_RESTORE = _ESC + "[u"       # Restore cursor position
