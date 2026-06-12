@@ -85,24 +85,6 @@ enum SlotType {
   SlotEnd
 };
 
-// RAII anchor that GcRef's a header on construction and GcUnref's on destruction.
-// Used to protect newly-allocated GC objects from collection between GcNew and WrapObject.
-struct GcAnchor {
-  GcHeader *h_;
-  explicit GcAnchor(GcHeader *h) : h_(h) {
-    if (h_) {
-      GcRef(h_);
-    }
-  }
-  ~GcAnchor() {
-    if (h_) {
-      GcUnref(h_);
-    }
-  }
-  GcAnchor(const GcAnchor &) = delete;
-  GcAnchor &operator=(const GcAnchor &) = delete;
-};
-
 struct Slot {
   SlotType type;
   union {
@@ -706,6 +688,19 @@ class VM {
       delete entry.api;
     }
     nativeModuleCache_.clear();
+    // Destroy all Slot-holding containers BEFORE clearing string pool.
+    for (auto &f : frameStack_) {
+      f.slots.clear();
+      f.vars.clear();
+      f.names.clear();
+      f.savedVars.clear();
+      f.initializerOverrides.clear();
+      f.usedInitializerOverrides.clear();
+    }
+    moduleCache_.clear();
+    upvaluePool_.Clear();
+    exceptionHandlers_.clear();
+    thrownValue_.type = SlotInvalid;
     stringPool_.Clear();
     GcCollector::instance().SetVM(nullptr);
   }
