@@ -480,10 +480,6 @@ void BytecodeCache::Dump(const std::vector<Code> &codes, const std::string &modu
         case Inst_NewObject:                   // offset = class code index
         case Inst_LoadAttr:                    // offset = symbol pool index
         case Inst_StoreAttr:                   // offset = symbol pool index
-        case Inst_LoadSubscript:               // offset unused (args on stack)
-        case Inst_StoreSubscript:              // offset unused (args on stack)
-        case Inst_LoadSlice:                   // offset unused (args on stack)
-        case Inst_StoreSlice:                  // offset unused (args on stack)
         case Inst_CallMethod:                  // offset packs (methodIdx << 20) | argc
         case Inst_CallMethodExplicit:          // offset packs (classIdx << 32) | (methodIdx << 16) | argc
         case Inst_ImportModule:                // offset packs (constIdx << 20) | pairCount
@@ -500,7 +496,6 @@ void BytecodeCache::Dump(const std::vector<Code> &codes, const std::string &modu
         case Inst_BinaryDivConst:              // offset = const pool index
         case Inst_CompareJumpTrue:             // offset packs (op << 8) | jumpTarget
         case Inst_CompareJumpFalse:            // offset packs (op << 8) | jumpTarget
-        case Inst_BinaryAddReturn:             // offset unused (pops 2, pushes result, returns)
         case Inst_ArithAddLocal:               // offset packs (a << 16) | b
         case Inst_ArithSubLocal:               // offset packs (a << 16) | b
         case Inst_ArithMulLocal:               // offset packs (a << 16) | b
@@ -517,24 +512,29 @@ void BytecodeCache::Dump(const std::vector<Code> &codes, const std::string &modu
           hasParam = true;
           break;
         // --- Instructions without parameters (hasParam = false) ---
-        case Inst_PopTop:       // no offset
-        case Inst_BinaryAdd:    // no offset (pops 2, pushes result)
-        case Inst_BinarySub:    // no offset (pops 2, pushes result)
-        case Inst_BinaryMul:    // no offset (pops 2, pushes result)
-        case Inst_BinaryDiv:    // no offset (pops 2, pushes result)
-        case Inst_BinaryMod:    // no offset (pops 2, pushes result)
-        case Inst_UnaryMinus:   // no offset (pops 1, pushes result)
-        case Inst_UnaryNot:     // no offset (pops 1, pushes result)
-        case Inst_UnaryTilde:   // no offset (pops 1, pushes result)
-        case Inst_DoCall:       // no offset (argc on stack)
-        case Inst_CallIntrin:   // no offset (argc on stack)
-        case Inst_CallOps:      // no offset (argc on stack)
-        case Inst_ReturnVal:    // no offset (return value on stack)
-        case Inst_DefineFunc:   // offset handled by sub-code (name from codes[])
-        case Inst_DefineGraph:  // offset handled by sub-code
-        case Inst_StdCout:      // no offset (value on stack)
-        case Inst_TryExit:      // no offset (pop handler)
-        case Inst_DupTop:       // no offset (dup stack top)
+        case Inst_PopTop:           // no offset
+        case Inst_BinaryAdd:        // no offset (pops 2, pushes result)
+        case Inst_BinarySub:        // no offset (pops 2, pushes result)
+        case Inst_BinaryMul:        // no offset (pops 2, pushes result)
+        case Inst_BinaryDiv:        // no offset (pops 2, pushes result)
+        case Inst_BinaryMod:        // no offset (pops 2, pushes result)
+        case Inst_UnaryMinus:       // no offset (pops 1, pushes result)
+        case Inst_UnaryNot:         // no offset (pops 1, pushes result)
+        case Inst_UnaryTilde:       // no offset (pops 1, pushes result)
+        case Inst_BinaryAddReturn:  // no offset (pops 2, pushes result, returns)
+        case Inst_DoCall:           // no offset (argc on stack)
+        case Inst_CallIntrin:       // no offset (argc on stack)
+        case Inst_CallOps:          // no offset (argc on stack)
+        case Inst_ReturnVal:        // no offset (return value on stack)
+        case Inst_DefineFunc:       // offset handled by sub-code (name from codes[])
+        case Inst_DefineGraph:      // offset handled by sub-code
+        case Inst_StdCout:          // no offset (value on stack)
+        case Inst_TryExit:          // no offset (pop handler)
+        case Inst_DupTop:           // no offset (dup stack top)
+        case Inst_LoadSubscript:    // no offset (args on stack)
+        case Inst_StoreSubscript:   // no offset (args on stack)
+        case Inst_LoadSlice:        // no offset (args on stack)
+        case Inst_StoreSlice:       // no offset (args on stack)
           hasParam = false;
           break;
         default:
