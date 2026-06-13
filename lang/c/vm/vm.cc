@@ -199,14 +199,19 @@ void RedrawFromCursor(const std::string &buf, size_t pos, int maxDisplayWidth) {
   }
   // Handle trailing area beyond the written content
   if (maxDisplayWidth > 0) {
-    // Pad with spaces up to maxDisplayWidth to erase old trailing characters.
-    // This avoids \x1b[K which would erase the right box border.
-    int spaces = (writtenWidth < maxDisplayWidth) ? (maxDisplayWidth - writtenWidth) : 0;
-    for (int s = 0; s < spaces; s++) { WriteBytes(" ", 1); }
+    // Pad with spaces to erase old trailing characters, but do not reach
+    // column maxDisplayWidth (where the box border sits). This avoids
+    // \x1b[K which would erase the right box border.
+    int totalBufWidth = StrDisplayWidth(buf);
+    int spaces = (totalBufWidth < maxDisplayWidth) ? (maxDisplayWidth - totalBufWidth) : 0;
+    if (spaces > 0) {
+      std::string padding(spaces, ' ');
+      WriteBytes(padding.c_str(), padding.size());
+    }
     // Move cursor back past content + padding to original pos
-    int totalWidth = writtenWidth + spaces;
-    if (totalWidth > 0) {
-      std::string moveBack = "\x1b[" + std::to_string(totalWidth) + "D";
+    int totalBack = writtenWidth + spaces;
+    if (totalBack > 0) {
+      std::string moveBack = "\x1b[" + std::to_string(totalBack) + "D";
       WriteBytes(moveBack.c_str(), moveBack.size());
     }
   } else {
