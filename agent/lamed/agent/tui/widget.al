@@ -75,3 +75,11 @@ function TextNode(segments, style) {
     if style == void { style = {} }
     return {"type": "TextNode", "props": {"segments": segments}, "children": [], "style": style}
 }
+
+function ScrollBar(props, style) {
+    if props == void { props = {} }
+    if style == void { style = {} }
+    defaults = {"direction": "vertical", "viewportSize": 0, "totalSize": 0, "scrollOffset": 0}
+    merged = _MergeDict(defaults, props)
+    return {"type": "ScrollBar", "props": merged, "children": [], "style": style}
+}

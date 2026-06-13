@@ -166,6 +166,68 @@ function _RenderTextNode(w) {
     }
 }
 
+function _RenderScrollBar(w) {
+    direction = w["props"].get("direction", "vertical")
+    viewportSize = w["props"].get("viewportSize", 0)
+    totalSize = w["props"].get("totalSize", 0)
+    scrollOffset = w["props"].get("scrollOffset", 0)
+
+    if totalSize <= 0 || viewportSize <= 0 { return }
+    if totalSize <= viewportSize { return }
+
+    x = w["_x"]
+    y = w["_y"]
+    barStyle = w["style"]
+
+    # Use float division for ratio calculations
+    vpF = viewportSize * 1.0
+    totalF = totalSize * 1.0
+    offsetF = scrollOffset * 1.0
+
+    if direction == "vertical" {
+        trackLen = w["_height"]
+        thumbRatio = vpF / totalF
+        thumbSize = max(1, trackLen * thumbRatio)
+        if thumbSize > trackLen { thumbSize = trackLen }
+        scrollRange = totalF - vpF
+        if scrollRange <= 0 { scrollRange = 1.0 }
+        scrollRatio = offsetF / scrollRange
+        thumbPos = scrollRatio * (trackLen - thumbSize)
+
+        line = 0
+        while line < trackLen {
+            if line >= thumbPos && line < thumbPos + thumbSize {
+                ch = ansi.SH_SOLID
+            } else {
+                ch = ansi.SH_LIGHT
+            }
+            <: ansi.CURSOR_POS(y + line, x) + style.Wrap(ch, barStyle)
+            line = line + 1
+        }
+    } else {
+        trackLen = w["_width"]
+        thumbRatio = vpF / totalF
+        thumbSize = max(1, trackLen * thumbRatio)
+        if thumbSize > trackLen { thumbSize = trackLen }
+        scrollRange = totalF - vpF
+        if scrollRange <= 0 { scrollRange = 1.0 }
+        scrollRatio = offsetF / scrollRange
+        thumbPos = scrollRatio * (trackLen - thumbSize)
+
+        col = 0
+        result = ""
+        while col < trackLen {
+            if col >= thumbPos && col < thumbPos + thumbSize {
+                result = result + ansi.SH_SOLID
+            } else {
+                result = result + ansi.SH_LIGHT
+            }
+            col = col + 1
+        }
+        <: ansi.CURSOR_POS(y, x) + style.Wrap(result, barStyle)
+    }
+}
+
 function _RenderWidget(w) {
     t = w["type"]
     if t == "Text" { _RenderText(w) }
@@ -177,6 +239,7 @@ function _RenderWidget(w) {
     else if t == "Progress" { _RenderProgress(w) }
     else if t == "ScrollView" { _RenderScrollView(w) }
     else if t == "TextNode" { _RenderTextNode(w) }
+    else if t == "ScrollBar" { _RenderScrollBar(w) }
     else if t == "App" {
         for child : w["children"] { _RenderWidget(child) }
     }
