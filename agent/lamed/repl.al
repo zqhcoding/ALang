@@ -21,12 +21,11 @@ function main() {
     ui.PrintBanner()
 
     w = tui.GetWidth()
-    h = tui.GetHeight()
 
     messages = []
     messages.append({"role": "system", "content": core.SYSTEM_PROMPT})
     emptyCount = 0
-    ui.PrintInputBox()
+    ui.PrintInputBox(tui.GetWidth())
 
     while true {
         try {
@@ -65,13 +64,13 @@ function main() {
             messages = []
             messages.append({"role": "system", "content": core.SYSTEM_PROMPT})
             ui.PrintClear()
-            ui.PrintInputBox()
+            ui.PrintInputBox(tui.GetWidth())
             continue
         }
 
         if user == "/history" {
             ui.PrintHistory(messages)
-            ui.PrintInputBox()
+            ui.PrintInputBox(tui.GetWidth())
             continue
         }
 
@@ -101,7 +100,7 @@ function main() {
 
         tui.EnterInputMode()
         ui.PrintAssistant(answer)
-        ui.PrintInputBox()
+        ui.PrintInputBox(tui.GetWidth())
     }
 }
 

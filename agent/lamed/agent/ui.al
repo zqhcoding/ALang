@@ -1,7 +1,6 @@
 import style
 import banner
 import status
-import tui/tui
 
 # Prefix each line of text with the given prefix string.
 # Handles multi-line text (containing \n) so all lines get consistent indentation.
@@ -42,8 +41,9 @@ function PrintBanner() {
     }
 }
 
-function PrintInputBox() {
-    w = tui.GetWidth()
+function PrintInputBox(boxWidth) {
+    if boxWidth == void { boxWidth = 80 }
+    w = boxWidth
     if w < 4 { w = 80 }
     inner = w - 2
 
