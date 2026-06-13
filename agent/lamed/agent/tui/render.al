@@ -154,31 +154,15 @@ function _RenderScrollView(w) {
 function _RenderWidget(w) {
     t = w["type"]
     if t == "Text" { _RenderText(w) }
-    else {
-        if t == "Box" { _RenderBox(w) }
-        else {
-            if t == "HLine" { _RenderHLine(w) }
-            else {
-                if t == "Input" { _RenderInput(w) }
-                else {
-                    if t == "Spinner" { _RenderSpinner(w) }
-                    else {
-                        if t == "List" { _RenderList(w) }
-                        else {
-                            if t == "Progress" { _RenderProgress(w) }
-                            else {
-                                if t == "ScrollView" { _RenderScrollView(w) }
-                                else {
-                                    if t == "App" {
-                                        for child : w["children"] { _RenderWidget(child) }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
+    else if t == "Box" { _RenderBox(w) }
+    else if t == "HLine" { _RenderHLine(w) }
+    else if t == "Input" { _RenderInput(w) }
+    else if t == "Spinner" { _RenderSpinner(w) }
+    else if t == "List" { _RenderList(w) }
+    else if t == "Progress" { _RenderProgress(w) }
+    else if t == "ScrollView" { _RenderScrollView(w) }
+    else if t == "App" {
+        for child : w["children"] { _RenderWidget(child) }
     }
 }
 
