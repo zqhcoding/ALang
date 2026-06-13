@@ -45,6 +45,13 @@ A-Lang 中的标识符（变量名、函数名、类名、模块名等）必须�
 - 不允许使用 `-`、`.` 或其他特殊字符
 - 例如：`utils`、`math_v2` 有效；`my-utils`、`math.v2` 无效
 
+**私有成员约定：**
+- 以单个下划线 `_` 开头的标识符（如 `_balance`、`_helper`）为私有成员
+- 模块级私有：`_var`、`_func()` 只能在定义它的模块内部访问
+- 类级私有：`_attr`、`_method()` 只能在类方法内部通过 `this._attr` 访问
+- 从外部访问 `_` 开头的成员（如 `module._var`、`obj._attr`）会导致编译错误和运行时错误
+- 注意：以 `_` 开头的标识符仍然符合标识符命名规则，但具有访问限制语义
+
 ---
 
 ## 1. 注释
@@ -2159,6 +2166,36 @@ d = DerivedFromBase()
 <: d.combined()               # 60 (10 + 30 + 20)
 ```
 
+### 7.10 私有属性和方法
+
+以 `_` 开头的类属性和方法为类私有成员，只能在类方法内部通过 `this` 访问：
+
+```al
+class Account {
+  _balance = 0
+
+  function deposit(amount) {
+    this._balance = this._balance + amount   # 内部访问，允许
+  }
+
+  function get() {
+    return this._balance                      # 内部访问，允许
+  }
+}
+
+acc = Account()
+acc.deposit(100)
+<: acc.get()              # 100（通过公共方法间接访问）
+
+# acc._balance            # 错误：不能从外部访问私有成员 '_balance'
+# acc._balance = 50       # 错误：不能从外部赋值私有成员 '_balance'
+```
+
+**规则：**
+- 类级私有：`_attr`、`_method()` 只能在类方法内部通过 `this._attr` / `this._method()` 访问
+- `obj._attr` 和 `obj._method()` 从外部访问会触发编译错误
+- 以 `_` 开头的标识符仍符合命名规则，但具有访问限制语义
+
 ---
 
 ## 8. 数组/列表
@@ -3641,6 +3678,45 @@ function use_import() {
 
 result = use_import()  # 3
 ```
+
+#### 12.1.9 模块变量赋值
+
+导入的模块变量可以通过命名空间进行赋值（跨模块写入）：
+
+```al
+import module_test_a
+
+# 读取模块变量（之前已支持）
+<: module_test_a.PI       # 3.14159
+
+# 跨模块赋值（新支持）
+module_test_a.PI = 2.718
+<: module_test_a.PI       # 2.718
+```
+
+#### 12.1.10 私有成员访问
+
+以 `_` 开头的模块变量、函数为模块私有成员，只能在模块内部访问：
+
+```al
+# private_module.al
+_secret = "internal data"
+function _helper() { return _secret }
+function publicApi() { return _helper() }  # 模块内部访问，允许
+
+# main.al
+import private_module
+<: private_module.publicApi()    # 允许：访问公共成员
+# private_module._secret         # 错误：不能访问私有成员 '_secret' of module 'private_module'
+# private_module._helper()       # 错误：不能访问私有成员 '_helper' of module 'private_module'
+```
+
+**规则：**
+- 模块级私有：`_var`、`_func()` 只能在定义它的模块内部访问（`currentModuleName_` 匹配）
+- 类级私有：`_attr`、`_method()` 只能在类方法内部通过 `this._attr` 访问
+- 从外部访问 `_` 开头的成员会导致编译错误和运行时错误
+- 以 `_` 开头的标识符仍然符合标识符命名规则，但具有访问限制语义
+- 模块内部直接访问 `_var`（不加模块前缀）不受限制
 
 ### 12.2 模块初始化器
 
