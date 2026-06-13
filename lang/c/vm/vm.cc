@@ -4521,10 +4521,20 @@ void VM::InstCallIntrin(ssize_t offset) {
       break;
     }
     case intrinsic::IntrinsicType_assert: {
-      const auto &cond = CurrentStack().back();
-      const bool isTrue = (cond.type == SlotBool && cond.value.bool_);
+      // assert(cond) or assert(cond, message)
+      // First argument is the condition, second (optional) is the message string
+      const size_t stackSize = CurrentStack().size();
+      const auto &condSlot = CurrentStack()[stackSize - argsSize];
+      const bool isTrue = (condSlot.type == SlotBool && condSlot.value.bool_);
       if (!isTrue) {
-        throw RuntimeError("error: assertion failed, got " + ToString(cond), GetCurrentLineno(), GetCurrentColStart(),
+        std::string msg = "assertion failed, got " + ToString(condSlot);
+        if (argsSize >= 2) {
+          const auto &msgSlot = CurrentStack()[stackSize - argsSize + 1];
+          if (msgSlot.type == SlotString) {
+            msg = msgSlot.ext.gcStr_->data;
+          }
+        }
+        throw RuntimeError("error: " + msg, GetCurrentLineno(), GetCurrentColStart(),
                            GetCurrentColLen());
       }
       break;
