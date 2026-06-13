@@ -29,6 +29,7 @@ function main() {
 
     while true {
         try {
+            w = tui.GetWidth()
             user = readLine(w - 4)
         } catch e {
             <: "\n"
