@@ -780,6 +780,17 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
 
     if (entity->type == ExprType_Name) {
       const auto &entityName = *entity->expr.Name.identifier;
+
+      // Private access check: block assignment to _-prefix members from outside
+      if (attr->type == ExprType_Name) {
+        const auto &attrName = *attr->expr.Name.identifier;
+        std::string privErrorMsg;
+        if (IsPrivateAccess(entityName, attrName, privErrorMsg)) {
+          ReportError(parser_->filename(), lineno, target->columnStart, privErrorMsg);
+          exit(EXIT_FAILURE);
+        }
+      }
+
       // Value is already on stack from CallExprHandler(stmt->stmt.Assign.value) above
       // Stack: [..., value]
 
@@ -3242,6 +3253,16 @@ bool Compiler::CompileAttribute(ExprConstPtr expr) {
   if (entity->type == ExprType_Name) {
     const auto &entityName = *entity->expr.Name.identifier;
 
+    // Private access check: block access to _-prefix members from outside
+    if (attr->type == ExprType_Name) {
+      const auto &attrName = *attr->expr.Name.identifier;
+      std::string privErrorMsg;
+      if (IsPrivateAccess(entityName, attrName, privErrorMsg)) {
+        ReportError(parser_->filename(), lineno, expr->columnStart, privErrorMsg);
+        exit(EXIT_FAILURE);
+      }
+    }
+
     // Check if this is a namespace
     auto nsIter = moduleNamespaces_.find(entityName);
     if (nsIter != moduleNamespaces_.end()) {
@@ -3636,6 +3657,13 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
       const auto &entityName = *entity->expr.Name.identifier;
       const auto &funcName = *attr->expr.Name.identifier;
       const auto lineno = funcNameExpr->lineStart;
+
+      // Private access check: block calls to _-prefix methods from outside
+      std::string privErrorMsg;
+      if (IsPrivateAccess(entityName, funcName, privErrorMsg)) {
+        ReportError(parser_->filename(), lineno, funcNameExpr->columnStart, privErrorMsg);
+        exit(EXIT_FAILURE);
+      }
 
       // Support ops.xxx for tensor operations.
       if (entityName == lexer::ToStr(KwId_ops) && FindSymbolIndex(entityName) == -1) {
@@ -4846,6 +4874,39 @@ bool Compiler::CompileLiteral(ExprConstPtr expr) {
 }
 
 // Return -1 if not found.
+bool Compiler::IsPrivateAccess(const std::string &entityName, const std::string &memberName, std::string &errorMsg) {
+  if (memberName.empty() || memberName[0] != '_') {
+    return false;
+  }
+
+  // Check module-level private: entityName is an imported module namespace
+  auto nsModuleIter = importedNamespaceToModule_.find(entityName);
+  if (nsModuleIter != importedNamespaceToModule_.end()) {
+    const auto &targetModuleName = nsModuleIter->second;
+    // Allowed if we're inside the same module (currentModuleName_ matches)
+    if (targetModuleName != currentModuleName_) {
+      errorMsg = "error: cannot access private member '" + memberName + "' of module '" + entityName + "'";
+      return true;
+    }
+    return false;
+  }
+
+  // Check if entityName refers to the current module itself (self-reference)
+  if (!currentModuleName_.empty() && entityName == currentModuleName_) {
+    // Accessing own module's private member via namespace name - allowed
+    return false;
+  }
+
+  // Check class/object-level private: entityName is NOT this/self
+  if (entityName != "this" && entityName != "self") {
+    errorMsg = "error: cannot access private member '" + memberName + "'";
+    return true;
+  }
+
+  // this._attr inside a method - allowed
+  return false;
+}
+
 ssize_t Compiler::FindSymbolIndex(const std::string &name) {
   auto &indexMap = symbolIndexMap(CurrentCodeIndex());
   auto iter = indexMap.find(name);

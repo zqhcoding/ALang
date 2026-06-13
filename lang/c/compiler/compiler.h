@@ -187,6 +187,12 @@ class Compiler {
   void setUseDictAccess(bool v) { useDictAccess_ = v; }
   bool UseDictAccess() { return useDictAccess_ && CurrentCode().type == CodeModule; }
   InstType LoadInst() { return UseDictAccess() ? Inst_LoadName : Inst_LoadLocal; }
+
+  // Check if accessing a private member (name starts with _) from outside its defining scope.
+  // Returns true and sets errorMsg if the access should be blocked.
+  // entityName: the object/module name (e.g., "status" or "obj")
+  // memberName: the attribute/method name (e.g., "_running" or "_helper")
+  bool IsPrivateAccess(const std::string &entityName, const std::string &memberName, std::string &errorMsg);
   InstType StoreInst() { return UseDictAccess() ? Inst_StoreName : Inst_StoreLocal; }
 
  private:
