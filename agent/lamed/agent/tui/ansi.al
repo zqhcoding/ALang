@@ -45,6 +45,19 @@ SH_MED   = chr(226) + chr(150) + chr(146)
 SH_DARK  = chr(226) + chr(150) + chr(147)
 SH_SOLID = chr(226) + chr(150) + chr(136)
 
+# Table grid drawing chars (light box intersections)
+TB_TJ_TOP = chr(226) + chr(148) + chr(172)   # ┬ top T-junction
+TB_BJ_BOT = chr(226) + chr(148) + chr(180)   # ┴ bottom T-junction
+TB_TJ     = chr(226) + chr(148) + chr(156)   # ├ left T-junction
+TB_BJ     = chr(226) + chr(148) + chr(164)   # ┤ right T-junction
+TB_X      = chr(226) + chr(148) + chr(188)   # ┼ cross intersection
+
+# Scrollbar block chars
+SB_UPPER = chr(226) + chr(150) + chr(128)    # ▀ upper half block
+SB_LOWER = chr(226) + chr(150) + chr(132)    # ▄ lower half block
+SB_LEFT  = chr(226) + chr(150) + chr(140)    # ▌ left half block
+SB_RIGHT = chr(226) + chr(150) + chr(144)    # ▐ right half block
+
 function RGB(r, g, b) { return ESC + "[38;2;" + r + ";" + g + ";" + b + "m" }
 function BGRGB(r, g, b) { return ESC + "[48;2;" + r + ";" + g + ";" + b + "m" }
 
