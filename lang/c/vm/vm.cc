@@ -91,13 +91,18 @@ void WriteBytes(const char *data, size_t len) {
 int CharWidth(const std::string &buf, size_t pos) {
   auto c = static_cast<unsigned char>(buf[pos]);
   if (c < 0x80) {
-    return 1;
+    return 1;  // ASCII
   }
   if (c < 0xE0) {
-    return 1;
+    return 1;  // 2-byte UTF-8 (Latin extended, etc.) — single-width
   }
   if (c < 0xF0) {
-    if ((c >= 0xE4 && c <= 0xE9) || c == 0xEE || c == 0xEF) {
+    // 3-byte UTF-8 (U+0800 to U+FFFF).
+    // Width=2 for CJK ranges: 0xE3 (U+3000-U+3FFF: CJK symbols, kana,
+    // CJK Ext-A low), 0xE4-0xE9 (U+4000-U+9FFF: CJK Unified, Yi,
+    // main ideographs), 0xEA-0xEC (U+A000-U+CFFF: Yi, Hangul), EE
+    // (private use), EF (compat/fullwidth).
+    if ((c >= 0xE3 && c <= 0xEC) || c == 0xEE || c == 0xEF) {
       return 2;
     }
     return 1;
@@ -171,10 +176,14 @@ void RedrawFromCursor(const std::string &buf, size_t pos) {
       i += 1;
     } else {
       size_t start = i;
-      if (c < 0xE0) { i += 2; }
-      else if (c < 0xF0) { i += 3; }
-      else { i += 4; }
-      WriteBytes(buf.data() + start, i - start);
+      size_t expectedLen;
+      if (c < 0xE0) { expectedLen = 2; }
+      else if (c < 0xF0) { expectedLen = 3; }
+      else { expectedLen = 4; }
+      // Guard against incomplete sequences at end of buffer
+      size_t actualLen = (buf.size() - start < expectedLen) ? (buf.size() - start) : expectedLen;
+      WriteBytes(buf.data() + start, actualLen);
+      i += actualLen;
     }
   }
   // Move cursor back to pos
@@ -206,7 +215,7 @@ void CursorRight(int width) {
   WriteBytes(cmd.c_str(), cmd.size());
 }
 
-std::string ReadLineRaw(bool &isEOF) {
+std::string ReadLineRaw(bool &isEOF, int maxDisplayWidth = 0) {
   isEOF = false;
   EnableRaw();
   std::string buf;
@@ -321,11 +330,32 @@ std::string ReadLineRaw(bool &isEOF) {
         }
       }
       // Other escape sequences ignored
-    } else if (static_cast<unsigned char>(c) >= 0x20) {  // Printable
+    } else if (static_cast<unsigned char>(c) >= 0x20) {  // Printable or UTF-8
+      // Collect complete UTF-8 character (multi-byte sequences)
+      std::string charBuf;
+      charBuf += static_cast<char>(c);
+      auto uc = static_cast<unsigned char>(c);
+      int expectedLen = 1;
+      if (uc >= 0xF0) { expectedLen = 4; }
+      else if (uc >= 0xE0) { expectedLen = 3; }
+      else if (uc >= 0xC0) { expectedLen = 2; }
+      while (static_cast<int>(charBuf.size()) < expectedLen) {
+        int next = ReadByte();
+        if (next == -1) { break; }
+        charBuf += static_cast<char>(next);
+      }
+      // Check max display width constraint
+      if (maxDisplayWidth > 0) {
+        std::string newBuf = buf;
+        newBuf.insert(pos, charBuf);
+        if (StrDisplayWidth(newBuf) > maxDisplayWidth) {
+          continue;  // Skip character — would exceed max width
+        }
+      }
       // Insert at cursor position
-      buf.insert(pos, 1, static_cast<char>(c));
-      WriteBytes(reinterpret_cast<const char *>(&c), 1);
-      pos += 1;
+      buf.insert(pos, charBuf);
+      WriteBytes(charBuf.data(), charBuf.size());
+      pos += charBuf.size();
       // Redraw the rest of the buffer (after the inserted char)
       RedrawFromCursor(buf, pos);
     }
@@ -4538,6 +4568,22 @@ void VM::InstCallIntrin(ssize_t offset) {
     case intrinsic::IntrinsicType_readLine: {
       // Flush stdout before reading input to ensure prompt is visible
       std::cout << std::flush;
+
+      // Parse optional maxDisplayWidth argument
+      int maxDisplayWidth = 0;
+      if (argsSize >= 1) {
+        const auto &arg = CurrentStack()[CurrentStack().size() - argsSize];
+        if (arg.type != SlotInt) {
+          throw RuntimeError("error: readLine() argument must be int", GetCurrentLineno(), GetCurrentColStart(),
+                             GetCurrentColLen());
+        }
+        maxDisplayWidth = static_cast<int>(arg.value.int_);
+      }
+      if (argsSize > 1) {
+        throw RuntimeError("error: readLine() takes 0 or 1 arguments", GetCurrentLineno(), GetCurrentColStart(),
+                           GetCurrentColLen());
+      }
+
       // Check input queue first (for testing via feedInput)
       if (!inputQueue_.empty()) {
         std::string line = std::move(inputQueue_.front());
@@ -4557,7 +4603,7 @@ void VM::InstCallIntrin(ssize_t offset) {
 #else
       if (isatty(STDIN_FILENO)) {
         bool isEOF = false;
-        line = ReadLineRaw(isEOF);
+        line = ReadLineRaw(isEOF, maxDisplayWidth);
         if (isEOF) {
           resultSlot.type = SlotVoid;
         } else {
