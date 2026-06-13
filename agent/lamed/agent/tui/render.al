@@ -151,6 +151,21 @@ function _RenderScrollView(w) {
     }
 }
 
+function _RenderTextNode(w) {
+    x = w["_x"]
+    y = w["_y"]
+    parentStyle = w["style"]
+    segments = w["props"].get("segments", [])
+    result = ""
+    for seg : segments {
+        segStyle = style.MergeStyles(parentStyle, seg.get("style", {}))
+        result = result + style.Wrap(seg.get("text", ""), segStyle)
+    }
+    if result.len > 0 {
+        <: ansi.CURSOR_POS(y, x) + result
+    }
+}
+
 function _RenderWidget(w) {
     t = w["type"]
     if t == "Text" { _RenderText(w) }
@@ -161,6 +176,7 @@ function _RenderWidget(w) {
     else if t == "List" { _RenderList(w) }
     else if t == "Progress" { _RenderProgress(w) }
     else if t == "ScrollView" { _RenderScrollView(w) }
+    else if t == "TextNode" { _RenderTextNode(w) }
     else if t == "App" {
         for child : w["children"] { _RenderWidget(child) }
     }

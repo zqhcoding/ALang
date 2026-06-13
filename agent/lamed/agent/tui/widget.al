@@ -69,3 +69,9 @@ function Progress(value, width, style) {
     if style == void { style = {} }
     return {"type": "Progress", "props": {"value": value, "width": width}, "children": [], "style": style}
 }
+
+function TextNode(segments, style) {
+    if segments == void { segments = [] }
+    if style == void { style = {} }
+    return {"type": "TextNode", "props": {"segments": segments}, "children": [], "style": style}
+}
