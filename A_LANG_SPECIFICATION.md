@@ -46,9 +46,10 @@ A-Lang 中的标识符（变量名、函数名、类名、模块名等）必须�
 - 例如：`utils`、`math_v2` 有效；`my-utils`、`math.v2` 无效
 
 **私有成员约定：**
-- 以单个下划线 `_` 开头的标识符（如 `_balance`、`_helper`）为私有成员
+- 以 `_` 开头的标识符（如 `_balance`、`_helper`、`__internal`）为私有成员
+- 任何首字符为 `_` 的标识符都是私有，包括双下划线 `__` 开头
 - 模块级私有：`_var`、`_func()` 只能在定义它的模块内部访问
-- 类级私有：`_attr`、`_method()` 只能在类方法内部通过 `this._attr` 访问
+- 类级私有：`_attr`、`_method()` 只能在类方法内部访问（可直接 `_attr` 或 `this._attr`）
 - 从外部访问 `_` 开头的成员（如 `module._var`、`obj._attr`）会导致编译错误和运行时错误
 - 注意：以 `_` 开头的标识符仍然符合标识符命名规则，但具有访问限制语义
 
@@ -2168,31 +2169,46 @@ d = DerivedFromBase()
 
 ### 7.10 私有属性和方法
 
-以 `_` 开头的类属性和方法为类私有成员，只能在类方法内部通过 `this` 访问：
+以 `_` 开头（包括 `_` 和 `__`）的类属性和方法为类私有成员，只能在类方法内部访问：
 
 ```al
 class Account {
   _balance = 0
+  __id = 0
 
   function deposit(amount) {
-    this._balance = this._balance + amount   # 内部访问，允许
+    # 内部访问：可直接使用私有属性（不加 this 前缀）
+    _balance = _balance + amount
+  }
+
+  function set_id(val) {
+    # 内部访问：也可通过 this 前缀
+    this.__id = val
   }
 
   function get() {
-    return this._balance                      # 内部访问，允许
+    return _balance       # 直接访问私有属性
+  }
+
+  function get_id() {
+    return this.__id      # 通过 this 访问私有属性
   }
 }
 
 acc = Account()
 acc.deposit(100)
+acc.set_id(42)
 <: acc.get()              # 100（通过公共方法间接访问）
+<: acc.get_id()           # 42
 
 # acc._balance            # 错误：不能从外部访问私有成员 '_balance'
 # acc._balance = 50       # 错误：不能从外部赋值私有成员 '_balance'
+# acc.__id                # 错误：不能从外部访问私有成员 '__id'
 ```
 
 **规则：**
-- 类级私有：`_attr`、`_method()` 只能在类方法内部通过 `this._attr` / `this._method()` 访问
+- 类级私有：以 `_` 开头（包括 `__`）的属性和方法只能在类方法内部访问
+- 类方法内可直接访问 `_attr`（不加 `this` 前缀），也可通过 `this._attr` 访问
 - `obj._attr` 和 `obj._method()` 从外部访问会触发编译错误
 - 以 `_` 开头的标识符仍符合命名规则，但具有访问限制语义
 
@@ -3696,12 +3712,14 @@ module_test_a.PI = 2.718
 
 #### 12.1.10 私有成员访问
 
-以 `_` 开头的模块变量、函数为模块私有成员，只能在模块内部访问：
+以 `_` 开头（包括 `_` 和 `__`）的模块变量、函数为模块私有成员，只能在模块内部访问：
 
 ```al
 # private_module.al
 _secret = "internal data"
+__internalId = 7
 function _helper() { return _secret }
+function __deepCheck() { return __internalId }
 function publicApi() { return _helper() }  # 模块内部访问，允许
 
 # main.al
@@ -3709,11 +3727,13 @@ import private_module
 <: private_module.publicApi()    # 允许：访问公共成员
 # private_module._secret         # 错误：不能访问私有成员 '_secret' of module 'private_module'
 # private_module._helper()       # 错误：不能访问私有成员 '_helper' of module 'private_module'
+# private_module.__internalId    # 错误：不能访问私有成员 '__internalId' of module 'private_module'
+# private_module.__deepCheck()   # 错误：不能访问私有成员 '__deepCheck' of module 'private_module'
 ```
 
 **规则：**
-- 模块级私有：`_var`、`_func()` 只能在定义它的模块内部访问（`currentModuleName_` 匹配）
-- 类级私有：`_attr`、`_method()` 只能在类方法内部通过 `this._attr` 访问
+- 模块级私有：以 `_` 开头（包括 `__`）的变量和函数只能在定义它的模块内部访问
+- 类级私有：以 `_` 开头（包括 `__`）的属性和方法只能在类方法内部访问（可通过 `this._attr` 或直接 `_attr` 访问）
 - 从外部访问 `_` 开头的成员会导致编译错误和运行时错误
 - 以 `_` 开头的标识符仍然符合标识符命名规则，但具有访问限制语义
 - 模块内部直接访问 `_var`（不加模块前缀）不受限制
