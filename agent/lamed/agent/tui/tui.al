@@ -40,7 +40,11 @@ function EnterContentMode() {
 }
 
 function EnterInputMode() {
+    UpdateSize()
     <: ansi.SCROLL_RESET
+    bottom = _state["height"] - _state["boxHeight"]
+    if bottom < 1 { bottom = 1 }
+    <: ansi.CURSOR_POS(bottom, 1)
     cb = _state["onResizeCb"]
     if cb != void { cb() }
 }

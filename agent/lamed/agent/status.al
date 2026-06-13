@@ -1,6 +1,7 @@
 import style
 import net
 import os
+import tui/tui
 
 # === Shared state (accessible from coroutines via shared dict) ===
 # Must use a dict for mutable state shared with coroutines.
@@ -48,6 +49,7 @@ function SpinnerRun() {
     _state["running"] = true
     i = 0
     while _state["running"] {
+        tui.UpdateSize()
         _frame = i
         f = _FRAMES[i % _FRAMES.len]
         <: style.CLEAR_LINE + _RenderStatus(f)

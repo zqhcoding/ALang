@@ -29,6 +29,7 @@ function main() {
 
     while true {
         try {
+            tui.UpdateSize()
             w = tui.GetWidth()
             user = readLine(w - 4)
         } catch e {
@@ -90,10 +91,12 @@ function main() {
             status.Stop()
             spinCo.result
             <: style.CLEAR_LINE
+            <: "\n"
             <: style.SHOW_CURSOR
         } catch e {
             status.Stop()
             <: style.CLEAR_LINE
+            <: "\n"
             <: style.SHOW_CURSOR
             <: style.C_WARN + e + style.RESET + chr(10)
             throw
