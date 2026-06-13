@@ -17,3 +17,16 @@ function Wrap(text, style) {
     }
     return text
 }
+
+function MergeStyles(base, override) {
+    if base == void { return override }
+    if override == void { return base }
+    result = base.copy()
+    keys = override.keys()
+    i = 0
+    while i < keys.len {
+        result[keys[i]] = override[keys[i]]
+        i = i + 1
+    }
+    return result
+}
