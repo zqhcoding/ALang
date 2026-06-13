@@ -1,0 +1,188 @@
+import ansi
+import style
+import layout
+import net
+
+function _RenderText(w) {
+    content = w["props"].get("content", "")
+    if content.len == 0 { return }
+    x = w["_x"]
+    y = w["_y"]
+    txtStyle = w["style"]
+    styled = style.Wrap(content, txtStyle)
+    <: ansi.CURSOR_POS(y, x) + styled
+}
+
+function _RepeatChar(ch, count) {
+    result = ""
+    i = 0
+    while i < count {
+        result = result + ch
+        i = i + 1
+    }
+    return result
+}
+
+function _GetPadding(w) {
+    return w["props"].get("padding", 0)
+}
+
+function _RenderBox(w) {
+    x = w["_x"]
+    y = w["_y"]
+    wd = w["_width"]
+    ht = w["_height"]
+    if wd < 3 { wd = 3 }
+    if ht < 1 { ht = 1 }
+
+    hasBorder = w["props"].get("border", false)
+    title = w["props"].get("title", "")
+
+    if hasBorder == true {
+        inner = wd - 2
+        if title.len > 0 {
+            titleStr = " " + title + " "
+            titleLen = titleStr.len
+            leftChars = (inner - titleLen) / 2
+            rightChars = inner - leftChars - titleLen
+            <: ansi.CURSOR_POS(y, x)
+            <: ansi.B_TL + _RepeatChar(ansi.B_H, leftChars) + titleStr + _RepeatChar(ansi.B_H, rightChars) + ansi.B_TR + "\n"
+        } else {
+            <: ansi.CURSOR_POS(y, x)
+            <: ansi.B_TL + _RepeatChar(ansi.B_H, inner) + ansi.B_TR + "\n"
+        }
+
+        bodyH = ht - 2
+        line = 0
+        while line < bodyH {
+            <: ansi.CURSOR_POS(y + 1 + line, x)
+            <: ansi.B_V + _RepeatChar(" ", inner) + ansi.B_V + "\n"
+            line = line + 1
+        }
+
+        <: ansi.CURSOR_POS(y + ht - 1, x)
+        <: ansi.B_BL + _RepeatChar(ansi.B_H, inner) + ansi.B_BR + "\n"
+    }
+
+    for child : w["children"] {
+        _RenderWidget(child)
+    }
+}
+
+function _RenderHLine(w) {
+    x = w["_x"]
+    y = w["_y"]
+    wd = w["_width"]
+    <: ansi.CURSOR_POS(y, x) + _RepeatChar(ansi.B_H, wd) + "\n"
+}
+
+function _RenderInput(w) {
+    x = w["_x"]
+    y = w["_y"]
+    prompt = w["props"].get("prompt", "> ")
+    maxW = w["props"].get("maxWidth", 0)
+
+    <: ansi.CURSOR_POS(y, x)
+    <: prompt
+    value = readLine(maxW)
+    if value != void {
+        w["props"]["value"] = value
+    }
+}
+
+function _RenderSpinner(w) {
+    x = w["_x"]
+    y = w["_y"]
+    running = w["props"].get("running", false)
+    if running == true {
+        frames = w["props"].get("frames")
+        if frames == void { frames = ansi.S_FRAMES }
+        fr = w["props"].get("frameRate", 80)
+        i = 0
+        while running {
+            f = frames[i % frames.len]
+            <: ansi.CURSOR_POS(y, x) + ansi.CLEAR_LINE + f + " " + ansi.RESET
+            i = i + 1
+            net.sleep(fr)
+            running = w["props"].get("running", false)
+        }
+        <: ansi.CURSOR_POS(y, x) + ansi.CLEAR_LINE
+    }
+}
+
+function _RenderList(w) {
+    x = w["_x"]
+    y = w["_y"]
+    items = w["props"].get("items", [])
+    sel = w["props"].get("selectedIndex", 0)
+
+    i = 0
+    while i < items.len {
+        line = items[i]
+        if i == sel {
+            <: ansi.CURSOR_POS(y + i, x) + "> " + line + " " + ansi.RESET + "\n"
+        } else {
+            <: ansi.CURSOR_POS(y + i, x) + "  " + line + " " + ansi.RESET + "\n"
+        }
+        i = i + 1
+    }
+}
+
+function _RenderProgress(w) {
+    x = w["_x"]
+    y = w["_y"]
+    val = w["props"].get("value", 0.0)
+    wd = w["props"].get("width", 20)
+    if val < 0.0 { val = 0.0 }
+    if val > 1.0 { val = 1.0 }
+    filled = val * wd
+    empty = wd - filled
+
+    bar = "[" + _RepeatChar(ansi.SH_SOLID, filled) + _RepeatChar(" ", empty) + "]"
+    <: ansi.CURSOR_POS(y, x) + bar + "\n"
+}
+
+function _RenderScrollView(w) {
+    scrollY = w["props"].get("scrollY", 0)
+    for child : w["children"] {
+        if child["_y"] + child["_height"] > scrollY && child["_y"] < scrollY + w["_height"] {
+            _RenderWidget(child)
+        }
+    }
+}
+
+function _RenderWidget(w) {
+    t = w["type"]
+    if t == "Text" { _RenderText(w) }
+    else {
+        if t == "Box" { _RenderBox(w) }
+        else {
+            if t == "HLine" { _RenderHLine(w) }
+            else {
+                if t == "Input" { _RenderInput(w) }
+                else {
+                    if t == "Spinner" { _RenderSpinner(w) }
+                    else {
+                        if t == "List" { _RenderList(w) }
+                        else {
+                            if t == "Progress" { _RenderProgress(w) }
+                            else {
+                                if t == "ScrollView" { _RenderScrollView(w) }
+                                else {
+                                    if t == "App" {
+                                        for child : w["children"] { _RenderWidget(child) }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+function RenderTree(widget, screenW, screenH) {
+    layout.LayoutRoot(widget, screenW, screenH)
+    _RenderWidget(widget)
+}

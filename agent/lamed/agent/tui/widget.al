@@ -1,0 +1,71 @@
+function _MergeDict(base, override) {
+    if override == void { return base }
+    result = base.copy()
+    keys = override.keys()
+    i = 0
+    while i < keys.len {
+        result[keys[i]] = override[keys[i]]
+        i = i + 1
+    }
+    return result
+}
+
+function App(props, children) {
+    if props == void { props = {} }
+    if children == void { children = [] }
+    return {"type": "App", "props": props, "children": children, "style": {}}
+}
+
+function Box(props, children) {
+    if props == void { props = {} }
+    if children == void { children = [] }
+    defaults = {"border": false, "borderStyle": "single", "title": "", "padding": 0, "layout": "vertical", "width": "auto", "height": "auto"}
+    merged = _MergeDict(defaults, props)
+    return {"type": "Box", "props": merged, "children": children, "style": {}}
+}
+
+function Text(content, style) {
+    if content == void { content = "" }
+    if style == void { style = {} }
+    return {"type": "Text", "props": {"content": content, "wrap": true}, "children": [], "style": style}
+}
+
+function Input(maxWidth, prompt, style) {
+    if maxWidth == void { maxWidth = 0 }
+    if prompt == void { prompt = "> " }
+    if style == void { style = {} }
+    return {"type": "Input", "props": {"maxWidth": maxWidth, "prompt": prompt, "value": ""}, "children": [], "style": style}
+}
+
+function HLine(style) {
+    if style == void { style = {} }
+    return {"type": "HLine", "props": {}, "children": [], "style": style}
+}
+
+function Spinner(frames, frameRate, running) {
+    if frameRate == void { frameRate = 80 }
+    if running == void { running = false }
+    return {"type": "Spinner", "props": {"frames": frames, "frameRate": frameRate, "running": running}, "children": [], "style": {}}
+}
+
+function ScrollView(props, children) {
+    if props == void { props = {} }
+    if children == void { children = [] }
+    defaults = {"width": "auto", "height": "auto", "scrollY": 0}
+    merged = _MergeDict(defaults, props)
+    return {"type": "ScrollView", "props": merged, "children": children, "style": {}}
+}
+
+function List(props) {
+    if props == void { props = {} }
+    defaults = {"items": [], "selectedIndex": 0, "keymap": {}}
+    merged = _MergeDict(defaults, props)
+    return {"type": "List", "props": merged, "children": [], "style": {}}
+}
+
+function Progress(value, width, style) {
+    if value == void { value = 0.0 }
+    if width == void { width = 20 }
+    if style == void { style = {} }
+    return {"type": "Progress", "props": {"value": value, "width": width}, "children": [], "style": style}
+}

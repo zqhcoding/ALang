@@ -1,50 +1,52 @@
-_ESC = chr(27)
-RESET = _ESC + "[0m"
-BOLD  = _ESC + "[1m"
-DIM   = _ESC + "[2m"
+import tui/ansi
 
 # === 24-bit Truecolor Semantic Palette ===
-C_BRAND   = _ESC + "[38;2;99;149;241m"   # Blue brand
-C_TEXT    = _ESC + "[38;2;255;255;255m"   # White
-C_ASSIST  = _ESC + "[38;2;177;185;249m"   # Light blue-purple
-C_WARN    = _ESC + "[38;2;255;184;108m"   # Amber
-C_ERROR   = _ESC + "[38;2;255;77;77m"     # Bright red
-C_SUCCESS = _ESC + "[38;2;80;250;123m"    # Bright green
-C_MUTED   = _ESC + "[38;2;136;136;136m"   # Medium gray
-C_DIM     = _ESC + "[38;2;102;102;102m"   # Dark gray
+C_BRAND   = ansi.RGB(99, 149, 241)       # Blue brand
+C_TEXT    = ansi.RGB(255, 255, 255)       # White
+C_ASSIST  = ansi.RGB(177, 185, 249)       # Light blue-purple
+C_WARN    = ansi.RGB(255, 184, 108)       # Amber
+C_ERROR   = ansi.RGB(255, 77, 77)         # Bright red
+C_SUCCESS = ansi.RGB(80, 250, 123)        # Bright green
+C_MUTED   = ansi.RGB(136, 136, 136)       # Medium gray
+C_DIM     = ansi.RGB(102, 102, 102)       # Dark gray
 
 # === Unicode Symbols (UTF-8 bytes for lexer compat) ===
-S_CIRCLE   = chr(226) + chr(151) + chr(143)   # ● U+25CF
-S_BAR      = chr(226) + chr(150) + chr(142)   # ▎ U+258E
-S_TRIANGLE = chr(226) + chr(150) + chr(182)   # ▶ U+25B6
+S_CIRCLE   = ansi.S_CIRCLE
+S_BAR      = ansi.S_BAR
+S_TRIANGLE = ansi.S_TRIANGLE
 
 # === Cursor and Animation Codes ===
-HIDE_CURSOR = _ESC + "[?25l"
-SHOW_CURSOR = _ESC + "[?25h"
-CLEAR_LINE  = _ESC + "[2K\r"   # Clear entire line, move to column 0
-CLEAR_EOL   = _ESC + "[K"       # Clear from cursor to end of line (no \r)
-CLEAR_SCR   = _ESC + "[2J" + _ESC + "[H"  # Clear entire screen, cursor to home
-CURSOR_UP   = _ESC + "[2A"     # Move cursor up 2 lines (into input box)
-CURSOR_UP1  = _ESC + "[1A"     # Move cursor up 1 line
-CURSOR_DOWN = _ESC + "[1B"     # Move cursor down 1 line
-CURSOR_FWD  = _ESC + "[4C"     # Move cursor forward 4 columns (past "│ > ")
-CURSOR_SAVE    = _ESC + "[s"       # Save cursor position
-CURSOR_RESTORE = _ESC + "[u"       # Restore cursor position
-CURSOR_HOME    = _ESC + "[H"       # Move cursor to (1,1)
+HIDE_CURSOR = ansi.HIDE_CURSOR
+SHOW_CURSOR = ansi.SHOW_CURSOR
+CLEAR_LINE  = ansi.CLEAR_LINE
+CLEAR_EOL   = ansi.CLEAR_EOL
+CLEAR_SCR   = ansi.CLEAR_SCR
+CURSOR_UP   = ansi.CURSOR_UP2
+CURSOR_UP1  = ansi.CURSOR_UP1
+CURSOR_DOWN = ansi.CURSOR_DOWN1
+CURSOR_FWD  = ansi.CURSOR_FWD4
+CURSOR_SAVE    = ansi.CURSOR_SAVE
+CURSOR_RESTORE = ansi.CURSOR_RESTORE
+CURSOR_HOME    = ansi.CURSOR_HOME
 
 # === Box Drawing Characters ===
-B_TL = chr(226) + chr(149) + chr(173)   # ╭ U+256D
-B_TR = chr(226) + chr(149) + chr(174)   # ╮ U+256E
-B_BL = chr(226) + chr(149) + chr(176)   # ╰ U+2570
-B_BR = chr(226) + chr(149) + chr(175)   # ╯ U+256F
-B_V  = chr(226) + chr(148) + chr(130)   # │ U+2502
-B_H  = chr(226) + chr(148) + chr(128)   # ─ U+2500
+B_TL = ansi.B_TL
+B_TR = ansi.B_TR
+B_BL = ansi.B_BL
+B_BR = ansi.B_BR
+B_V  = ansi.B_V
+B_H  = ansi.B_H
 
 # === Shading Characters (for banner pixel art) ===
-SH_LIGHT = chr(226) + chr(150) + chr(145)   # ░ U+2591
-SH_MED   = chr(226) + chr(150) + chr(146)   # ▒ U+2592
-SH_DARK  = chr(226) + chr(150) + chr(147)   # ▓ U+2593
-SH_SOLID = chr(226) + chr(150) + chr(136)   # █ U+2588
+SH_LIGHT = ansi.SH_LIGHT
+SH_MED   = ansi.SH_MED
+SH_DARK  = ansi.SH_DARK
+SH_SOLID = ansi.SH_SOLID
+
+# === Re-export ansi constants used externally ===
+RESET = ansi.RESET
+BOLD  = ansi.BOLD
+DIM   = ansi.DIM
 
 # === Low-level Output Helpers ===
 function Print(color, text) {
