@@ -164,9 +164,9 @@ int StrDisplayWidth(const std::string &buf) {
 
 // Redraw from cursor position to end of buffer, then reposition cursor.
 // Called after insert/delete operations that change the buffer.
-void RedrawFromCursor(const std::string &buf, size_t pos) {
-  // Clear from cursor to end of line
-  WriteBytes("\x1b[K", 3);
+// If maxDisplayWidth > 0, pads with spaces instead of \x1b[K to preserve
+// characters beyond the input area (e.g. box borders).
+void RedrawFromCursor(const std::string &buf, size_t pos, int maxDisplayWidth) {
   // Write the rest of the buffer
   size_t i = pos;
   while (i < buf.size()) {
@@ -186,20 +186,36 @@ void RedrawFromCursor(const std::string &buf, size_t pos) {
       i += actualLen;
     }
   }
-  // Move cursor back to pos
-  if (i > pos) {
-    int w = 0;
-    size_t p = pos;
-    while (p < i) {
-      w += CharWidth(buf, p);
-      auto pc = static_cast<unsigned char>(buf[p]);
-      if (pc < 0x80) { p += 1; }
-      else if (pc < 0xE0) { p += 2; }
-      else if (pc < 0xF0) { p += 3; }
-      else { p += 4; }
+  // Compute display width of buf[pos..i] (what was just written)
+  int writtenWidth = 0;
+  size_t p = pos;
+  while (p < i) {
+    writtenWidth += CharWidth(buf, p);
+    auto pc = static_cast<unsigned char>(buf[p]);
+    if (pc < 0x80) { p += 1; }
+    else if (pc < 0xE0) { p += 2; }
+    else if (pc < 0xF0) { p += 3; }
+    else { p += 4; }
+  }
+  // Handle trailing area beyond the written content
+  if (maxDisplayWidth > 0) {
+    // Pad with spaces up to maxDisplayWidth to erase old trailing characters.
+    // This avoids \x1b[K which would erase the right box border.
+    int spaces = (writtenWidth < maxDisplayWidth) ? (maxDisplayWidth - writtenWidth) : 0;
+    for (int s = 0; s < spaces; s++) { WriteBytes(" ", 1); }
+    // Move cursor back past content + padding to original pos
+    int totalWidth = writtenWidth + spaces;
+    if (totalWidth > 0) {
+      std::string moveBack = "\x1b[" + std::to_string(totalWidth) + "D";
+      WriteBytes(moveBack.c_str(), moveBack.size());
     }
-    std::string moveBack = "\x1b[" + std::to_string(w) + "D";
-    WriteBytes(moveBack.c_str(), moveBack.size());
+  } else {
+    // No width limit: use \x1b[K to clear to end of line (old behavior)
+    WriteBytes("\x1b[K", 3);
+    if (i > pos) {
+      std::string moveBack = "\x1b[" + std::to_string(writtenWidth) + "D";
+      WriteBytes(moveBack.c_str(), moveBack.size());
+    }
   }
 }
 
@@ -259,7 +275,7 @@ std::string ReadLineRaw(bool &isEOF, int maxDisplayWidth = 0) {
         buf.erase(start, oldPos - start);
         pos = start;
         // Redraw rest of buffer
-        RedrawFromCursor(buf, pos);
+        RedrawFromCursor(buf, pos, maxDisplayWidth);
       }
     } else if (c == 0x08) {  // Ctrl-H (Backspace)
       if (pos > 0) {
@@ -275,7 +291,7 @@ std::string ReadLineRaw(bool &isEOF, int maxDisplayWidth = 0) {
         CursorLeft(w);
         buf.erase(start, oldPos - start);
         pos = start;
-        RedrawFromCursor(buf, pos);
+        RedrawFromCursor(buf, pos, maxDisplayWidth);
       }
     } else if (c == 0x04 && buf.empty()) {  // Ctrl-D on empty line
       isEOF = true;
@@ -326,7 +342,7 @@ std::string ReadLineRaw(bool &isEOF, int maxDisplayWidth = 0) {
           else if (pc < 0xF0) { next = pos + 3; }
           else { next = pos + 4; }
           buf.erase(pos, next - pos);
-          RedrawFromCursor(buf, pos);
+          RedrawFromCursor(buf, pos, maxDisplayWidth);
         }
       }
       // Other escape sequences ignored
@@ -357,7 +373,7 @@ std::string ReadLineRaw(bool &isEOF, int maxDisplayWidth = 0) {
       WriteBytes(charBuf.data(), charBuf.size());
       pos += charBuf.size();
       // Redraw the rest of the buffer (after the inserted char)
-      RedrawFromCursor(buf, pos);
+      RedrawFromCursor(buf, pos, maxDisplayWidth);
     }
     // Other control chars ignored
   }
