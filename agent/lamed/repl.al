@@ -1,27 +1,45 @@
-# Multi-turn REPL outer loop.
-
 import agent/core
 import agent/ui
 import agent/status
 import agent/style
+import agent/tui/tui
+
+function _replaceBoxWithUserInput(user) {
+    <: style.CURSOR_UP1
+    <: style.CURSOR_UP1
+    <: style.CLEAR_LINE
+    <: "\n"
+    <: style.CLEAR_LINE
+    ui.PrintUserPrompt()
+    <: user + "\n"
+    <: style.CLEAR_LINE
+    <: "\n"
+}
 
 function main() {
+    tui.Init()
     ui.PrintBanner()
+
+    w = tui.GetWidth()
+    h = tui.GetHeight()
+
     messages = []
     messages.append({"role": "system", "content": core.SYSTEM_PROMPT})
     emptyCount = 0
+    ui.PrintInputBox()
 
     while true {
         try {
-            ui.PrintInputBox()
-            user = readLine()
+            user = readLine(w - 4)
         } catch e {
-            <: "\n\n"
+            <: "\n"
+            tui.Cleanup()
             return
         }
 
         if user == void {
-            <: "\n\n"
+            <: "\n"
+            tui.Cleanup()
             return
         }
 
@@ -29,7 +47,8 @@ function main() {
         if user.len == 0 {
             emptyCount = emptyCount + 1
             if emptyCount > 1 {
-                <: "\n\n"
+                <: "\n"
+                tui.Cleanup()
                 return
             }
             continue
@@ -37,7 +56,8 @@ function main() {
         emptyCount = 0
 
         if user == "quit" || user == "exit" {
-            <: "\n\n"
+            <: "\n"
+            tui.Cleanup()
             return
         }
 
@@ -45,29 +65,23 @@ function main() {
             messages = []
             messages.append({"role": "system", "content": core.SYSTEM_PROMPT})
             ui.PrintClear()
+            ui.PrintInputBox()
             continue
         }
 
         if user == "/history" {
             ui.PrintHistory(messages)
+            ui.PrintInputBox()
             continue
         }
 
-        # Replace the input box with the user's query line.
-        # After readLine, cursor is on the bottom border line (readLine wrote \r\n).
-        # Move up to the top border, clear all 3 box lines, print user query.
-        <: style.CURSOR_UP1
-        <: style.CURSOR_UP1
-        <: style.CLEAR_LINE
-        <: "\n"
-        <: style.CLEAR_LINE
-        ui.PrintUserPrompt()
-        <: user + "\n"
-        <: style.CLEAR_LINE
-        <: "\n"
+        _replaceBoxWithUserInput(user)
 
         messages.append({"role": "user", "content": user})
-        status.SetUserQuery(user)
+
+        tui.UpdateSize()
+        tui.EnterContentMode()
+
         try {
             <: style.HIDE_CURSOR
             answerCo = co core.AgentTurn(messages, 8)
@@ -84,7 +98,10 @@ function main() {
             <: style.C_WARN + e + style.RESET + chr(10)
             throw
         }
+
+        tui.EnterInputMode()
         ui.PrintAssistant(answer)
+        ui.PrintInputBox()
     }
 }
 

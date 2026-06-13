@@ -1,6 +1,7 @@
 import style
 import banner
 import status
+import tui/tui
 
 # Prefix each line of text with the given prefix string.
 # Handles multi-line text (containing \n) so all lines get consistent indentation.
@@ -42,13 +43,8 @@ function PrintBanner() {
 }
 
 function PrintInputBox() {
-    w = status.GetTermWidth()
-    if status.CheckResize() {
-        <: style.CURSOR_SAVE
-        <: style.CURSOR_HOME
-        PrintBanner()
-        <: style.CURSOR_RESTORE
-    }
+    w = tui.GetWidth()
+    if w < 4 { w = 80 }
     inner = w - 2
 
     # Top border
@@ -65,7 +61,7 @@ function PrintInputBox() {
     <: style.C_MUTED + style.B_V + style.RESET + " "
     style.PrintBold(style.C_TEXT, "> ")
     style.PrintDim(style.C_DIM, "Ask anything...")
-    # Pad to fill the inner width
+    # Pad to fill the inner width (minus 1 for the left border already printed)
     j = 18
     while j < inner {
         <: " "
@@ -93,7 +89,6 @@ function PrintUserPrompt() {
 }
 
 function PrintAssistant(text) {
-    <: "\n"
     lines = text.split("\n")
     firstPrefix = style.BOLD + style.C_ASSIST + "  " + style.S_CIRCLE + " "
     contPrefix = "    "
@@ -172,17 +167,3 @@ function PrintHistory(messages) {
     }
 }
 
-# Register the resize callback for terminal resize during agent execution.
-# On resize, redraws banner and the current user query, then the input box
-# will be redrawn by the REPL loop on the next iteration.
-function _onResizeRedraw() {
-    PrintBanner()
-    query = status.GetUserQuery()
-    if query.len > 0 {
-        <: "\n"
-        style.PrintBold(style.C_TEXT, "> ")
-        <: query + "\n"
-    }
-    <: "\n"
-}
-status.SetResizeCallback(_onResizeRedraw)

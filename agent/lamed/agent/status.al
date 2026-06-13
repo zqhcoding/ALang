@@ -8,9 +8,6 @@ import os
 # so the coroutine sees its own copy and never sees status.Stop().
 _state = {"running": false}
 _frame = 0
-_lastWidth = 0
-_onResize = void
-_userQuery = ""
 
 # Spinner frames (UTF-8 bytes for lexer compat)
 _S_F0 = chr(226) + chr(157) + chr(137)  # ❉ U+2749
@@ -32,21 +29,6 @@ function GetTermWidth() {
     return 80
 }
 
-# Check if terminal width changed since last check.
-# Updates _lastWidth and returns true if resize detected.
-function CheckResize() {
-    w = GetTermWidth()
-    if _lastWidth == 0 {
-        _lastWidth = w
-        return false
-    }
-    if w != _lastWidth {
-        _lastWidth = w
-        return true
-    }
-    return false
-}
-
 # API: check if spinner is currently animating
 function IsRunning() {
     return _state["running"]
@@ -57,39 +39,15 @@ function Stop() {
     _state["running"] = false
 }
 
-# Register a callback invoked when terminal resize is detected during spinner animation.
-# The callback is expected to redraw the banner (ui.PrintBanner).
-function SetResizeCallback(fn) {
-    _onResize = fn
-}
-
-# Store the current user query for redraw on resize.
-function SetUserQuery(query) {
-    _userQuery = query
-}
-
-function GetUserQuery() {
-    return _userQuery
-}
-
 # Spinner coroutine: renders animated status line while agent is running.
 # Checks terminal resize every frame (~80ms). ioctl is sub-microsecond, so
 # the per-frame check is essentially free compared to the old popen approach.
-# On resize: clears screen, redraws banner + input box at new width, continues spinner.
+# On resize: just updates _lastWidth and starts a fresh spinner line.
+# Does NOT use CLEAR_SCR — that would destroy the input box and output.
 function SpinnerRun() {
     _state["running"] = true
-    _lastWidth = GetTermWidth()
     i = 0
     while _state["running"] {
-        w = GetTermWidth()
-        if w != _lastWidth {
-            _lastWidth = w
-            <: style.CLEAR_SCR
-            if _onResize != void {
-                _onResize()
-            }
-            <: "\n\n"
-        }
         _frame = i
         f = _FRAMES[i % _FRAMES.len]
         <: style.CLEAR_LINE + _RenderStatus(f)
