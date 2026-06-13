@@ -14,6 +14,8 @@ function GetWidth() { return _state["width"] }
 
 function GetHeight() { return _state["height"] }
 
+function GetBoxHeight() { return _state["boxHeight"] }
+
 function ContentHeight() { return _state["height"] - _state["boxHeight"] }
 
 function OnResize(cb) { _state["onResizeCb"] = cb }
@@ -51,5 +53,7 @@ function EnterInputMode() {
 
 function Cleanup() {
     <: ansi.SCROLL_RESET
+    ts = os.getTermSize()
+    <: ansi.CURSOR_POS(ts["rows"], 1)
     <: ansi.SHOW_CURSOR
 }
