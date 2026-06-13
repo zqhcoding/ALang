@@ -203,7 +203,7 @@ void RedrawFromCursor(const std::string &buf, size_t pos, int maxDisplayWidth) {
     // column maxDisplayWidth (where the box border sits). This avoids
     // \x1b[K which would erase the right box border.
     int totalBufWidth = StrDisplayWidth(buf);
-    int spaces = (totalBufWidth < maxDisplayWidth) ? (maxDisplayWidth - totalBufWidth) : 0;
+    int spaces = (totalBufWidth < maxDisplayWidth) ? (maxDisplayWidth - 1 - totalBufWidth) : 0;
     if (spaces > 0) {
       std::string padding(spaces, ' ');
       WriteBytes(padding.c_str(), padding.size());
