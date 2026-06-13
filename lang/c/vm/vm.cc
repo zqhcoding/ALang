@@ -2783,6 +2783,36 @@ void VM::SyncModuleAttr(const std::string &name, const Slot &slot) {
   frame_->moduleObject->attrs[name] = slot;
 }
 
+// Check private access restriction: _-prefix members blocked from outside scope
+void VM::CheckPrivateAccess(Object *obj, const std::string &memberName) {
+  if (memberName.empty() || memberName[0] != '_') {
+    return;  // Not a private member, no restriction
+  }
+
+  // Determine if this is a module namespace or a class object
+  const auto &targetCode = codes_[obj->classCodeIndex];
+
+  if (targetCode.type == CodeModule) {
+    // Module-level private: allowed only if current frame's moduleObject IS the target
+    if (frame_->moduleObject != nullptr && frame_->moduleObject == obj) {
+      return;  // Same module, internal access allowed
+    }
+    throw RuntimeError("error: cannot access private member '" + memberName + "' of module '" + obj->className + "'",
+                       GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+
+  // Class/object-level private: allowed only if 'this' in current frame IS the target
+  if (!LocalVars().empty() && LocalVars()[0].type == SlotObject) {
+    Object *thisObj = static_cast<Object *>(LocalVars()[0].value.addr);
+    if (thisObj == obj) {
+      return;  // Same object (this._attr), internal access allowed
+    }
+  }
+
+  throw RuntimeError("error: cannot access private member '" + memberName + "'",
+                     GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+}
+
 // Convert closure references to values when a function escapes current scope
 // This prevents stale pointers when parent frame is destroyed
 // Return nullptr if not found.
@@ -5696,6 +5726,9 @@ void VM::InstLoadAttr(ssize_t offset) {
 
   Object *obj = static_cast<Object *>(objSlot.value.addr);
 
+  // Private access check: _-prefix members blocked from outside
+  CheckPrivateAccess(obj, attrName);
+
   // Handle array.len specially (array elements stored in arrayData)
   if (attrName == "len" && obj->arrayData != nullptr) {
     Slot lenSlot;
@@ -5815,6 +5848,10 @@ void VM::InstStoreAttr(ssize_t offset) {
   }
 
   Object *obj = static_cast<Object *>(objSlot.value.addr);
+
+  // Private access check: _-prefix members blocked from outside
+  CheckPrivateAccess(obj, attrName);
+
   obj->attrs[attrName] = valueSlot;
 
   // Pop both value and object
@@ -6320,6 +6357,11 @@ void VM::InstCallMethod(ssize_t offset) {
 
   Object *obj = objSlot.type == SlotObject ? static_cast<Object *>(objSlot.value.addr) : nullptr;
   const std::string &methodName = methodNameSlot.value.str_ ? methodNameSlot.value.str_ : "";
+
+  // Private access check: _-prefix methods blocked from outside
+  if (obj != nullptr) {
+    CheckPrivateAccess(obj, methodName);
+  }
 
   // Capture caller stack before PushFrame changes CurrentStack()
   auto &callerStack = CurrentStack();

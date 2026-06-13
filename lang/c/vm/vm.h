@@ -888,6 +888,9 @@ class VM {
   Slot ApplyModuleInitializerOverride(const std::string &name, Slot slot);
   void SyncModuleAttr(const std::string &name, const Slot &slot);
 
+  // Check private access restriction: _-prefix members blocked from outside
+  void CheckPrivateAccess(Object *obj, const std::string &memberName);
+
   // Find class code index by class name
   size_t FindClassCodeIndex(const std::string &className);
 
