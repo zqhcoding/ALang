@@ -91,3 +91,24 @@ function ScrollBox(props, children) {
     merged = _MergeDict(defaults, props)
     return {"type": "ScrollBox", "props": merged, "children": children, "style": {}}
 }
+
+function Markdown(content, props, style) {
+    if content == void { content = "" }
+    if props == void { props = {} }
+    if style == void { style = {} }
+    defaults = {"conceal": true, "width": "auto"}
+    merged = _MergeDict(defaults, props)
+    merged["content"] = content
+    return {"type": "Markdown", "props": merged, "children": [], "style": style}
+}
+
+function Code(source, language, props, style) {
+    if source == void { source = "" }
+    if language == void { language = "" }
+    if props == void { props = {} }
+    if style == void { style = {} }
+    defaults = {"lineNumbers": true, "width": "auto", "language": language}
+    merged = _MergeDict(defaults, props)
+    merged["source"] = source
+    return {"type": "Code", "props": merged, "children": [], "style": style}
+}
