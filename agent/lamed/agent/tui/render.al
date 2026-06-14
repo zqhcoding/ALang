@@ -438,6 +438,204 @@ function _RenderCode(w) {
     }
 }
 
+function ComputeColWidths(headers, rows) {
+    widths = []
+    colCount = headers.len
+    if colCount == 0 {
+        if rows.len > 0 { colCount = rows[0].len }
+    }
+    if colCount == 0 { return widths }
+    i = 0
+    while i < colCount {
+        maxW = 0
+        if i < headers.len {
+            hText = headers[i]
+            if hText.len > maxW { maxW = hText.len }
+        }
+        for row : rows {
+            if i < row.len {
+                cellText = row[i]
+                if cellText.len > maxW { maxW = cellText.len }
+            }
+        }
+        widths.append(maxW)
+        i = i + 1
+    }
+    return widths
+}
+
+function PadCell(text, width, align) {
+    if text.len >= width { return text }
+    pad = width - text.len
+    if align == "center" {
+        left = pad / 2
+        right = pad - left
+        return _RepeatChar(" ", left) + text + _RepeatChar(" ", right)
+    }
+    else if align == "right" {
+        return _RepeatChar(" ", pad) + text
+    }
+    else {
+        return text + _RepeatChar(" ", pad)
+    }
+}
+
+function _RenderTextTable(w) {
+    x = w["_x"]
+    y = w["_y"]
+    headers = w["props"].get("headers", [])
+    rows = w["props"].get("rows", [])
+    colWidths = w["props"].get("colWidths", [])
+    hasBorder = w["props"].get("border", true)
+    headerStyle = w["props"].get("headerStyle", {"bold": true})
+    colAlign = w["props"].get("colAlign", [])
+
+    # Compute column widths if not provided
+    if colWidths.len == 0 {
+        colWidths = ComputeColWidths(headers, rows)
+    }
+
+    colCount = colWidths.len
+    if colCount == 0 { return }
+
+    # Compute total table width
+    totalW = 0
+    for cw : colWidths { totalW = totalW + cw }
+    if hasBorder {
+        totalW = totalW + colCount + 1  # separators + borders
+    }
+
+    lineIdx = 0
+
+    if hasBorder {
+        # Top border
+        topLine = ansi.B_TL
+        i = 0
+        while i < colCount {
+            topLine = topLine + _RepeatChar(ansi.B_H, colWidths[i])
+            if i < colCount - 1 { topLine = topLine + ansi.TB_TJ_TOP }
+            else { topLine = topLine + ansi.B_TR }
+            i = i + 1
+        }
+        <: ansi.CURSOR_POS(y + lineIdx, x) + topLine + "\n"
+        lineIdx = lineIdx + 1
+    }
+
+    # Header row
+    if headers.len > 0 {
+        headerLine = ""
+        if hasBorder { headerLine = ansi.B_V }
+        i = 0
+        while i < colCount {
+            align = "left"
+            if i < colAlign.len { align = colAlign[i] }
+            cellText = ""
+            if i < headers.len { cellText = headers[i] }
+            padded = PadCell(cellText, colWidths[i], align)
+            headerLine = headerLine + style.Wrap(padded, headerStyle) + ansi.RESET
+            if hasBorder {
+                if i < colCount - 1 { headerLine = headerLine + ansi.B_V }
+                else { headerLine = headerLine + ansi.B_V }
+            }
+            else {
+                if i < colCount - 1 { headerLine = headerLine + "  " }
+            }
+            i = i + 1
+        }
+        <: ansi.CURSOR_POS(y + lineIdx, x) + headerLine + "\n"
+        lineIdx = lineIdx + 1
+
+        if hasBorder {
+            # Header/data separator
+            sepLine = ansi.TB_TJ
+            i = 0
+            while i < colCount {
+                sepLine = sepLine + _RepeatChar(ansi.B_H, colWidths[i])
+                if i < colCount - 1 { sepLine = sepLine + ansi.TB_X }
+                else { sepLine = sepLine + ansi.BJ }
+                i = i + 1
+            }
+            <: ansi.CURSOR_POS(y + lineIdx, x) + sepLine + "\n"
+            lineIdx = lineIdx + 1
+        }
+    }
+
+    # Data rows
+    for row : rows {
+        rowLine = ""
+        if hasBorder { rowLine = ansi.B_V }
+        i = 0
+        while i < colCount {
+            align = "left"
+            if i < colAlign.len { align = colAlign[i] }
+            cellText = ""
+            if i < row.len { cellText = row[i] }
+            padded = PadCell(cellText, colWidths[i], align)
+            rowLine = rowLine + padded
+            if hasBorder {
+                if i < colCount - 1 { rowLine = rowLine + ansi.B_V }
+                else { rowLine = rowLine + ansi.B_V }
+            }
+            else {
+                if i < colCount - 1 { rowLine = rowLine + "  " }
+            }
+            i = i + 1
+        }
+        <: ansi.CURSOR_POS(y + lineIdx, x) + rowLine + "\n"
+        lineIdx = lineIdx + 1
+    }
+
+    if hasBorder {
+        # Bottom border
+        botLine = ansi.B_BL
+        i = 0
+        while i < colCount {
+            botLine = botLine + _RepeatChar(ansi.B_H, colWidths[i])
+            if i < colCount - 1 { botLine = botLine + ansi.TB_BJ_BOT }
+            else { botLine = botLine + ansi.B_BR }
+            i = i + 1
+        }
+        <: ansi.CURSOR_POS(y + lineIdx, x) + botLine + "\n"
+    }
+}
+
+function _RenderTextarea(w) {
+    x = w["_x"]
+    y = w["_y"]
+    lines = w["props"].get("lines", [])
+    cursorRow = w["props"].get("cursorRow", 0)
+    cursorCol = w["props"].get("cursorCol", 0)
+    scrollY = w["props"].get("scrollY", 0)
+    placeholder = w["props"].get("placeholder", "")
+    viewportH = w["_height"]
+    viewportW = w["_width"]
+
+    # Render visible lines
+    lineIdx = 0
+    while lineIdx < viewportH {
+        lineNum = scrollY + lineIdx
+        if lineNum < lines.len {
+            content = lines[lineNum]
+            if content.len > viewportW { content = content.slice(0, viewportW) }
+            <: ansi.CURSOR_POS(y + lineIdx, x) + content + ansi.CLEAR_EOL + "\n"
+        } else {
+            if lines.len == 0 && lineIdx == 0 && placeholder.len > 0 {
+                <: ansi.CURSOR_POS(y + lineIdx, x) + ansi.DIM + placeholder + ansi.RESET + ansi.CLEAR_EOL + "\n"
+            } else {
+                <: ansi.CURSOR_POS(y + lineIdx, x) + ansi.CLEAR_EOL + "\n"
+            }
+        }
+        lineIdx = lineIdx + 1
+    }
+
+    # Position cursor
+    cursorScreenRow = cursorRow - scrollY
+    if cursorScreenRow >= 0 && cursorScreenRow < viewportH {
+        <: ansi.CURSOR_POS(y + cursorScreenRow, x + cursorCol)
+    }
+    <: ansi.SHOW_CURSOR
+}
+
 function _RenderWidget(w) {
     t = w["type"]
     if t == "Text" { _RenderText(w) }
@@ -453,6 +651,8 @@ function _RenderWidget(w) {
     else if t == "ScrollBox" { _RenderScrollBox(w) }
     else if t == "Markdown" { _RenderMarkdown(w) }
     else if t == "Code" { _RenderCode(w) }
+    else if t == "TextTable" { _RenderTextTable(w) }
+    else if t == "Textarea" { _RenderTextarea(w) }
     else if t == "App" {
         for child : w["children"] { _RenderWidget(child) }
     }

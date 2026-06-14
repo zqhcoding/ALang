@@ -112,3 +112,19 @@ function Code(source, language, props, style) {
     merged["source"] = source
     return {"type": "Code", "props": merged, "children": [], "style": style}
 }
+
+function TextTable(props, style) {
+    if props == void { props = {} }
+    if style == void { style = {} }
+    defaults = {"headers": [], "rows": [], "colWidths": [], "border": true, "headerStyle": {"bold": true}, "colAlign": [], "width": "auto", "height": "auto"}
+    merged = _MergeDict(defaults, props)
+    return {"type": "TextTable", "props": merged, "children": [], "style": style}
+}
+
+function Textarea(props, style) {
+    if props == void { props = {} }
+    if style == void { style = {} }
+    defaults = {"lines": [], "cursorRow": 0, "cursorCol": 0, "scrollY": 0, "placeholder": "", "editable": true, "width": "auto", "height": "auto"}
+    merged = _MergeDict(defaults, props)
+    return {"type": "Textarea", "props": merged, "children": [], "style": style}
+}
