@@ -598,7 +598,6 @@ ExprPtr Parser::ParseList(bool allowGrouping) {
     Exprs elements;
     if (ExprPattern::ListPattern::MatchStart(CurrentToken())) {
       TokenConstPtr start = GetToken();  // [
-      bool hasComma = false;
       ExprPtr expr = ParseExpr();
       if (expr != nullptr) {  // Not empty list.
         // The first element.
@@ -610,7 +609,6 @@ ExprPtr Parser::ParseList(bool allowGrouping) {
             break;
           }
           RemoveToken();  // ,
-          hasComma = true;
           // The middle and last elements.
           expr = ParseExpr();
           if (expr != nullptr) {
@@ -626,12 +624,7 @@ ExprPtr Parser::ParseList(bool allowGrouping) {
       }
       if (ExprPattern::ListPattern::MatchEnd(CurrentToken())) {
         TokenConstPtr end = GetToken();  // ]
-        // Note: [] syntax for lists does not support grouping behavior like () did.
         // [expr] is always a single-element list, not expression grouping.
-        if (allowGrouping && !hasComma && elements.size() == 1 && elements[0]->type != ExprType_Literal &&
-            elements[0]->type != ExprType_Name) {
-          return elements[0];
-        }
         return MakeListExpr(start, end, elements);
       } else {  // Abnormal group expression.
         std::stringstream ss;
