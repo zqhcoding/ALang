@@ -29,12 +29,12 @@ CLEAR_LINE = ESC + "[2K\r"
 CLEAR_EOL  = ESC + "[K"
 CLEAR_SCR  = ESC + "[2J" + ESC + "[H"
 
-B_TL = "+"
-B_TR = "+"
-B_BL = "+"
-B_BR = "+"
-B_V  = "|"
-B_H  = "-"
+B_TL = chr(226) + chr(149) + chr(173)
+B_TR = chr(226) + chr(149) + chr(174)
+B_BL = chr(226) + chr(149) + chr(176)
+B_BR = chr(226) + chr(149) + chr(175)
+B_V  = chr(226) + chr(148) + chr(130)
+B_H  = chr(226) + chr(148) + chr(128)
 
 S_CIRCLE   = chr(226) + chr(151) + chr(143)
 S_BAR      = chr(226) + chr(150) + chr(142)
