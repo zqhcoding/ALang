@@ -83,3 +83,11 @@ function ScrollBar(props, style) {
     merged = _MergeDict(defaults, props)
     return {"type": "ScrollBar", "props": merged, "children": [], "style": style}
 }
+
+function ScrollBox(props, children) {
+    if props == void { props = {} }
+    if children == void { children = [] }
+    defaults = {"border": false, "scrollY": 0, "showScrollBar": true, "scrollBarWidth": 1, "width": "auto", "height": "auto"}
+    merged = _MergeDict(defaults, props)
+    return {"type": "ScrollBox", "props": merged, "children": children, "style": {}}
+}

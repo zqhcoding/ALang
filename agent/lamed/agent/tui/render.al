@@ -228,6 +228,87 @@ function _RenderScrollBar(w) {
     }
 }
 
+function _RenderScrollBox(w) {
+    x = w["_x"]
+    y = w["_y"]
+    wd = w["_width"]
+    ht = w["_height"]
+    scrollY = w["props"].get("scrollY", 0)
+    showBar = w["props"].get("showScrollBar", true)
+    barWidth = w["props"].get("scrollBarWidth", 1)
+    hasBorder = w["props"].get("border", false)
+
+    # Compute content area
+    contentW = wd
+    contentH = ht
+    innerX = x
+    innerY = y
+    if hasBorder == true {
+        contentW = wd - 2
+        contentH = ht - 2
+        innerX = x + 1
+        innerY = y + 1
+        # Draw border
+        inner = contentW
+        <: ansi.CURSOR_POS(y, x) + ansi.B_TL + _RepeatChar(ansi.B_H, inner) + ansi.B_TR + "\n"
+        bodyH = contentH
+        line = 0
+        while line < bodyH {
+            <: ansi.CURSOR_POS(y + 1 + line, x) + ansi.B_V + _RepeatChar(" ", inner) + ansi.B_V + "\n"
+            line = line + 1
+        }
+        <: ansi.CURSOR_POS(y + ht - 1, x) + ansi.B_BL + _RepeatChar(ansi.B_H, inner) + ansi.B_BR + "\n"
+    }
+
+    if showBar == true {
+        contentW = contentW - barWidth
+    }
+
+    # Calculate total content height from children
+    totalContentH = 0
+    for child : w["children"] {
+        if child["_height"] != void {
+            totalContentH = totalContentH + child["_height"]
+        }
+    }
+
+    # Render children with viewport culling
+    for child : w["children"] {
+        childY = child["_y"]
+        childH = child["_height"]
+        # Check if child intersects the visible viewport
+        visibleTop = scrollY
+        visibleBot = scrollY + contentH
+        if childY + childH > visibleTop && childY < visibleBot {
+            # Adjust child position relative to viewport
+            adjustedY = innerY + childY - scrollY
+            if adjustedY < innerY { adjustedY = innerY }
+            # Render child at adjusted position
+            child["_y"] = adjustedY
+            _RenderWidget(child)
+            # Restore original position
+            child["_y"] = childY
+        }
+    }
+
+    # Render scroll bar on the right side
+    if showBar == true && totalContentH > contentH {
+        barX = innerX + contentW
+        barY = innerY
+        barDict = ScrollBar({
+            "direction": "vertical",
+            "viewportSize": contentH,
+            "totalSize": totalContentH,
+            "scrollOffset": scrollY
+        }, w["style"])
+        barDict["_x"] = barX
+        barDict["_y"] = barY
+        barDict["_width"] = barWidth
+        barDict["_height"] = contentH
+        _RenderScrollBar(barDict)
+    }
+}
+
 function _RenderWidget(w) {
     t = w["type"]
     if t == "Text" { _RenderText(w) }
@@ -240,6 +321,7 @@ function _RenderWidget(w) {
     else if t == "ScrollView" { _RenderScrollView(w) }
     else if t == "TextNode" { _RenderTextNode(w) }
     else if t == "ScrollBar" { _RenderScrollBar(w) }
+    else if t == "ScrollBox" { _RenderScrollBox(w) }
     else if t == "App" {
         for child : w["children"] { _RenderWidget(child) }
     }

@@ -148,3 +148,45 @@ function LayoutRoot(widget, screenW, screenH) {
         LayoutVertical(widget, 1, 1, screenW, screenH)
     }
 }
+
+function LayoutScrollBox(widget, x, y, availW, availH) {
+    widget["_x"] = x
+    widget["_y"] = y
+    widget["_width"] = availW
+    widget["_height"] = availH
+
+    children = widget["children"]
+    if children.len == 0 { return }
+
+    hasBorder = widget["props"].get("border", false)
+    showBar = widget["props"].get("showScrollBar", true)
+    barWidth = widget["props"].get("scrollBarWidth", 1)
+
+    # Compute inner dimensions
+    innerW = availW
+    innerH = availH
+    offsetX = 0
+    offsetY = 0
+    if hasBorder {
+        innerW = innerW - 2
+        innerH = innerH - 2
+        offsetX = 1
+        offsetY = 1
+    }
+    if showBar {
+        innerW = innerW - barWidth
+    }
+
+    # Lay out children vertically inside the content area
+    cy = 0
+    for c : children {
+        ph = _GetHeight(c)
+        pw = _GetWidth(c)
+        childH = ph
+        if childH == "auto" { childH = 1 }
+        childW = pw
+        if childW == "auto" { childW = innerW }
+        LayoutVertical(c, x + offsetX, y + offsetY + cy, childW, childH)
+        cy = cy + childH
+    }
+}
