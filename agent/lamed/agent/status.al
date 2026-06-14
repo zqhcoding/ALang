@@ -50,6 +50,9 @@ function SpinnerRun() {
     i = 0
     while _state["running"] {
         tui.UpdateSize()
+        if tui.WidthChanged() {
+            tui.RedrawFixedBox()
+        }
         _frame = i
         f = _FRAMES[i % _FRAMES.len]
         <: style.CLEAR_LINE + _RenderStatus(f)

@@ -91,12 +91,10 @@ function main() {
             status.Stop()
             spinCo.result
             <: style.CLEAR_LINE
-            <: "\n"
             <: style.SHOW_CURSOR
         } catch e {
             status.Stop()
             <: style.CLEAR_LINE
-            <: "\n"
             <: style.SHOW_CURSOR
             <: style.C_WARN + e + style.RESET + chr(10)
             throw
