@@ -54,7 +54,7 @@ function PrintInputBox(boxWidth) {
         line = line + style.B_H
         i = i + 1
     }
-    line = line + style.B_TR + "\n"
+    line = line + style.B_TR + style.CLEAR_EOL + "\n"
     <: line
 
     # Content line: " > Ask anything..." = 18 visible chars
@@ -67,7 +67,7 @@ function PrintInputBox(boxWidth) {
         <: " "
         j = j + 1
     }
-    <: style.C_MUTED + style.B_V + style.RESET + "\n"
+    <: style.C_MUTED + style.B_V + style.RESET + style.CLEAR_EOL + "\n"
 
     # Bottom border
     line = style.C_MUTED + style.B_BL
@@ -76,7 +76,7 @@ function PrintInputBox(boxWidth) {
         line = line + style.B_H
         k = k + 1
     }
-    line = line + style.B_BR + style.RESET + "\n"
+    line = line + style.B_BR + style.RESET + style.CLEAR_EOL + "\n"
     <: line
 
     # Move cursor back into the input box (│ > _│)

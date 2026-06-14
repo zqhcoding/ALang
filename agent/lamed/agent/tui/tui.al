@@ -34,10 +34,51 @@ function HandleResize() {
     if cb != void { cb() }
 }
 
+function DrawInputBox() {
+    w = _state["width"]
+    h = _state["height"]
+    inner = w - 2
+    C = ansi.RGB(136, 136, 136)
+
+    <: ansi.CURSOR_SAVE
+
+    <: ansi.CURSOR_POS(h - 2, 1)
+    line1 = C + ansi.B_TL
+    i = 0
+    while i < inner {
+        line1 = line1 + ansi.B_H
+        i = i + 1
+    }
+    <: line1 + ansi.B_TR + ansi.RESET + ansi.CLEAR_EOL
+
+    <: ansi.CURSOR_POS(h - 1, 1)
+    <: C + ansi.B_V + ansi.RESET + " "
+    <: ansi.BOLD + ansi.RGB(255, 255, 255) + "> " + ansi.RESET
+    <: ansi.DIM + ansi.RGB(102, 102, 102) + "Ask anything..." + ansi.RESET
+    j = 18
+    while j < inner {
+        <: " "
+        j = j + 1
+    }
+    <: C + ansi.B_V + ansi.RESET + ansi.CLEAR_EOL
+
+    <: ansi.CURSOR_POS(h, 1)
+    line3 = C + ansi.B_BL
+    k = 0
+    while k < inner {
+        line3 = line3 + ansi.B_H
+        k = k + 1
+    }
+    <: line3 + ansi.B_BR + ansi.RESET + ansi.CLEAR_EOL
+
+    <: ansi.CURSOR_RESTORE
+}
+
 function EnterContentMode() {
     bottom = _state["height"] - _state["boxHeight"]
     if bottom < 1 { bottom = 1 }
     <: ansi.SCROLL_SET(bottom)
+    DrawInputBox()
     <: ansi.CURSOR_POS(bottom, 1)
 }
 

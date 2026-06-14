@@ -90,12 +90,12 @@ function main() {
             answer = answerCo.result
             status.Stop()
             spinCo.result
-            <: style.CLEAR_LINE
+            <: "\r" + chr(27) + "[K"
             <: "\n"
             <: style.SHOW_CURSOR
         } catch e {
             status.Stop()
-            <: style.CLEAR_LINE
+            <: "\r" + chr(27) + "[K"
             <: "\n"
             <: style.SHOW_CURSOR
             <: style.C_WARN + e + style.RESET + chr(10)
