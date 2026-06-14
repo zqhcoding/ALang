@@ -5014,6 +5014,7 @@ A-Lang 提供以下内置函数，无需导入即可直接使用：
 | `exit(code)` | `(int|float) -> void` | 终止进程 |
 | `print(x)` | `(any) -> void` | 输出到标准输出（等同于 `<:`） |
 | `assert(x)` | `(bool) -> void` | 运行时断言，false 时抛出 RuntimeError |
+| `assert(x, msg)` | `(bool, str) -> void` | 运行时断言，false 时抛出 RuntimeError 并显示 msg |
 | `eval(code)` | `(str) -> any` | 动态编译并执行代码字符串 |
 | `readLine()` | `() -> str` | 从标准输入读取一行（始终返回字符串） |
 | `input()` | `() -> int|float|str` | 从标准输入读取值，自动类型推断（等同于 `>:input`） |
