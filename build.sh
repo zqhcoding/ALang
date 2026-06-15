@@ -150,8 +150,13 @@ else
   echo "Warning: libhv.so not found in build tree, skipping copy"
 fi
 
-# Copy install script
-cp "${SCRIPT_PATH}/install.sh" "${OUTPUT_DIR}/install.sh"
+# Fix RPATH for libnet.so so it finds libhv.so alongside at runtime
+# The build tree embeds BUILD_RPATH (absolute path); override to $ORIGIN for portability
+if command -v patchelf &>/dev/null; then
+  patchelf --set-rpath '$ORIGIN' "${OUTPUT_DIR}/lib/libnet.so"
+else
+  echo "Warning: patchelf not found, libnet.so may not find libhv.so on other systems"
+fi
 
 echo "=============================="
 echo "Artifacts collected to ${OUTPUT_DIR}/"
@@ -164,5 +169,4 @@ echo "  ${OUTPUT_DIR}/lib/libfs.so"
 echo "  ${OUTPUT_DIR}/lib/libtime.so"
 echo "  ${OUTPUT_DIR}/lib/libos.so"
 echo "  ${OUTPUT_DIR}/lib/libjson.so"
-echo "  ${OUTPUT_DIR}/install.sh"
 echo "=============================="
