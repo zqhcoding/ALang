@@ -4751,10 +4751,22 @@ void VM::InstCallIntrin(ssize_t offset) {
       int n = std::max(1, static_cast<int>(arg.value.int_));
       std::string buf;
       buf.reserve(n);
-      while (static_cast<int>(buf.size()) < n) {
-        int c = ReadByte();
-        if (c == -1) { break; }
-        buf += static_cast<char>(c);
+      // Check input queue first (for testing via feedInput)
+      if (!inputQueue_.empty()) {
+        std::string &line = inputQueue_.front();
+        size_t toCopy = std::min(static_cast<size_t>(n), line.size());
+        buf = line.substr(0, toCopy);
+        if (toCopy < line.size()) {
+          line = line.substr(toCopy);
+        } else {
+          inputQueue_.pop_front();
+        }
+      } else {
+        while (static_cast<int>(buf.size()) < n) {
+          int c = ReadByte();
+          if (c == -1) { break; }
+          buf += static_cast<char>(c);
+        }
       }
       if (buf.empty()) {
         resultSlot.type = SlotVoid;

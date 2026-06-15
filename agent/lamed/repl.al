@@ -3,6 +3,7 @@ import agent/ui
 import agent/status
 import agent/style
 import agent/tui/tui
+import agent/tui/input
 
 function _replaceBoxWithUserInput(user) {
     <: style.CURSOR_UP1
@@ -31,7 +32,7 @@ function main() {
         try {
             tui.UpdateSize()
             w = tui.GetWidth()
-            user = readLine(w - 4)
+            user = input.ReadLine(w - 4)
         } catch e {
             <: "\n"
             tui.Cleanup()
