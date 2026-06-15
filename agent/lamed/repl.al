@@ -32,7 +32,7 @@ function main() {
         try {
             tui.UpdateSize()
             w = tui.GetWidth()
-            user = input.ReadLine(w - 4)
+            user = input.ReadLine(w - 4, 4)
         } catch e {
             <: "\n"
             tui.Cleanup()

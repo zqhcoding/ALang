@@ -3,6 +3,7 @@ import ansi
 _history = []
 _historyPos = 0
 _draftInput = ""
+_promptWidth = 0
 
 function _ReadKey() {
     b = readRaw(1)
@@ -29,30 +30,30 @@ function _ReadKey() {
     return b
 }
 
-function _ClearLine(maxWidth) {
-    <: "\r"
-    if maxWidth != void && maxWidth > 0 {
-        <: chr(27) + "[" + (maxWidth - 1) + "X"
-    } else {
-        <: chr(27) + "[2K"
-    }
-}
-
 function _StrDisplayWidth(s) {
     return s.len
 }
 
 function _Redraw(buf, pos, maxWidth) {
-    _ClearLine(maxWidth)
+    <: "\r"
+    if _promptWidth > 0 {
+        <: chr(27) + "[" + _promptWidth + "C"
+    }
+    if maxWidth != void && maxWidth > 0 {
+        <: chr(27) + "[" + (maxWidth - 1) + "X"
+    } else {
+        <: chr(27) + "[K"
+    }
     <: buf
-    totalWidth = _StrDisplayWidth(buf)
-    beforeWidth = _StrDisplayWidth(buf.slice(0, pos))
-    if totalWidth > beforeWidth {
-        <: chr(27) + "[" + (totalWidth - beforeWidth) + "D"
+    if buf.len > pos {
+        <: chr(27) + "[" + (buf.len - pos) + "D"
     }
 }
 
-function ReadLine(maxWidth) {
+function ReadLine(maxWidth, promptWidth) {
+    if promptWidth == void { promptWidth = 0 }
+    extern _promptWidth
+    _promptWidth = promptWidth
     buf = ""
     pos = 0
     setRawMode(true)
@@ -156,7 +157,7 @@ function ReadLine(maxWidth) {
             continue
         }
         if maxWidth != void && maxWidth > 0 {
-            if _StrDisplayWidth(buf) >= maxWidth - 1 {
+            if _promptWidth + _StrDisplayWidth(buf) >= maxWidth - 1 {
                 continue
             }
         }
