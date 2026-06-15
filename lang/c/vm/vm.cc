@@ -82,309 +82,7 @@ int ReadByte() {
   return n <= 0 ? -1 : static_cast<int>(c);
 }
 
-void WriteBytes(const char *data, size_t len) {
-  ssize_t r = write(STDOUT_FILENO, data, len);
-  (void)r;
-}
 
-// Display width of the UTF-8 character starting at buf[pos].
-int CharWidth(const std::string &buf, size_t pos) {
-  auto c = static_cast<unsigned char>(buf[pos]);
-  if (c < 0x80) {
-    return 1;  // ASCII
-  }
-  if (c < 0xE0) {
-    return 1;  // 2-byte UTF-8 (Latin extended, etc.) — single-width
-  }
-  if (c < 0xF0) {
-    // 3-byte UTF-8 (U+0800 to U+FFFF).
-    // Width=2 for CJK ranges: 0xE3 (U+3000-U+3FFF: CJK symbols, kana,
-    // CJK Ext-A low), 0xE4-0xE9 (U+4000-U+9FFF: CJK Unified, Yi,
-    // main ideographs), 0xEA-0xEC (U+A000-U+CFFF: Yi, Hangul), EE
-    // (private use), EF (compat/fullwidth).
-    if ((c >= 0xE3 && c <= 0xEC) || c == 0xEE || c == 0xEF) {
-      return 2;
-    }
-    return 1;
-  }
-  return 2;  // 4-byte (emoji, supplementary)
-}
-
-// Consume an escape sequence after ESC (0x1B).
-// Returns the parsed key code, or -1 if unrecognized (should be ignored).
-// Key codes: 'A'=Up, 'B'=Down, 'C'=Right, 'D'=Left, 'H'=Home, 'F'=End,
-// '1'..'6' for ~-terminated sequences (1=Home, 3=Delete, 4=End).
-int ReadEscapeSeq() {
-  int n1 = ReadByte();
-  if (n1 == -1) { return -1; }
-  if (n1 == '[' || n1 == 'O') {
-    int n2 = ReadByte();
-    if (n2 == -1) { return -1; }
-    // Read parameter bytes and final byte
-    int params[3] = {0, 0, 0};
-    int paramIdx = 0;
-    int c = n2;
-    while (c >= 0x30 && c <= 0x3F) {
-      if (c == ';') {
-        if (paramIdx < 2) { paramIdx++; }
-      } else {
-        params[paramIdx] = params[paramIdx] * 10 + (c - 0x30);
-      }
-      c = ReadByte();
-      if (c == -1) { return -1; }
-    }
-    // c is the final byte (0x40–0x7E)
-    if (c == '~') {
-      // ~-terminated sequences
-      if (params[0] == 1) { return '1'; }   // Home
-      if (params[0] == 3) { return '3'; }   // Delete
-      if (params[0] == 4) { return '4'; }   // End
-      return -1;
-    }
-    // Letter-terminated sequences (A/B/C/D/H/F)
-    return c;
-  }
-  return -1;
-}
-
-// Display width of the entire string buf.
-int StrDisplayWidth(const std::string &buf) {
-  int w = 0;
-  size_t pos = 0;
-  while (pos < buf.size()) {
-    w += CharWidth(buf, pos);
-    auto c = static_cast<unsigned char>(buf[pos]);
-    if (c < 0x80) { pos += 1; }
-    else if (c < 0xE0) { pos += 2; }
-    else if (c < 0xF0) { pos += 3; }
-    else { pos += 4; }
-  }
-  return w;
-}
-
-// Redraw from cursor position to end of buffer, then reposition cursor.
-// Called after insert/delete operations that change the buffer.
-// If maxDisplayWidth > 0, pads with spaces instead of \x1b[K to preserve
-// characters beyond the input area (e.g. box borders).
-void RedrawFromCursor(const std::string &buf, size_t pos, int maxDisplayWidth) {
-  // Write the rest of the buffer
-  size_t i = pos;
-  while (i < buf.size()) {
-    auto c = static_cast<unsigned char>(buf[i]);
-    if (c < 0x80) {
-      WriteBytes(reinterpret_cast<const char *>(&buf[i]), 1);
-      i += 1;
-    } else {
-      size_t start = i;
-      size_t expectedLen;
-      if (c < 0xE0) { expectedLen = 2; }
-      else if (c < 0xF0) { expectedLen = 3; }
-      else { expectedLen = 4; }
-      // Guard against incomplete sequences at end of buffer
-      size_t actualLen = (buf.size() - start < expectedLen) ? (buf.size() - start) : expectedLen;
-      WriteBytes(buf.data() + start, actualLen);
-      i += actualLen;
-    }
-  }
-  // Compute display width of buf[pos..i] (what was just written)
-  int writtenWidth = 0;
-  size_t p = pos;
-  while (p < i) {
-    writtenWidth += CharWidth(buf, p);
-    auto pc = static_cast<unsigned char>(buf[p]);
-    if (pc < 0x80) { p += 1; }
-    else if (pc < 0xE0) { p += 2; }
-    else if (pc < 0xF0) { p += 3; }
-    else { p += 4; }
-  }
-  // Handle trailing area beyond the written content
-  if (maxDisplayWidth > 0) {
-    // Pad with spaces to erase old trailing characters, but do not reach
-    // column maxDisplayWidth (where the box border sits). This avoids
-    // \x1b[K which would erase the right box border.
-    int totalBufWidth = StrDisplayWidth(buf);
-    int spaces = (totalBufWidth < maxDisplayWidth) ? (maxDisplayWidth - 1 - totalBufWidth) : 0;
-    if (spaces > 0) {
-      std::string padding(spaces, ' ');
-      WriteBytes(padding.c_str(), padding.size());
-    }
-    // Move cursor back past content + padding to original pos
-    int totalBack = writtenWidth + spaces;
-    if (totalBack > 0) {
-      std::string moveBack = "\x1b[" + std::to_string(totalBack) + "D";
-      WriteBytes(moveBack.c_str(), moveBack.size());
-    }
-  } else {
-    // No width limit: use \x1b[K to clear to end of line (old behavior)
-    WriteBytes("\x1b[K", 3);
-    if (i > pos) {
-      std::string moveBack = "\x1b[" + std::to_string(writtenWidth) + "D";
-      WriteBytes(moveBack.c_str(), moveBack.size());
-    }
-  }
-}
-
-// Move cursor left by one UTF-8 character's display width.
-void CursorLeft(int width) {
-  std::string cmd = "\x1b[" + std::to_string(width) + "D";
-  WriteBytes(cmd.c_str(), cmd.size());
-}
-
-// Move cursor right by one UTF-8 character's display width.
-void CursorRight(int width) {
-  std::string cmd = "\x1b[" + std::to_string(width) + "C";
-  WriteBytes(cmd.c_str(), cmd.size());
-}
-
-std::string ReadLineRaw(bool &isEOF, int maxDisplayWidth = 0) {
-  isEOF = false;
-  EnableRaw();
-  std::string buf;
-  size_t pos = 0;  // cursor position in buffer (byte offset)
-  while (true) {
-    int c = ReadByte();
-    if (c == -1) {
-      isEOF = buf.empty();
-      break;
-    }
-    if (c == '\n' || c == '\r') {
-      WriteBytes("\r\n", 2);
-      break;
-    }
-
-    if (c == 0x01) {  // Ctrl-A: Home
-      if (pos > 0) {
-        CursorLeft(StrDisplayWidth(buf.substr(0, pos)));
-        pos = 0;
-      }
-    } else if (c == 0x05) {  // Ctrl-E: End
-      if (pos < buf.size()) {
-        CursorRight(StrDisplayWidth(buf.substr(pos)));
-        pos = buf.size();
-      }
-    } else if (c == 0x7f) {  // Backspace (DEL)
-      if (pos > 0) {
-        // Remove the char before cursor
-        size_t oldPos = pos;
-        size_t start = pos;
-        while (start > 0) {
-          auto sc = static_cast<unsigned char>(buf[start - 1]);
-          if ((sc & 0xC0) != 0x80) { break; }
-          --start;
-        }
-        if (start > 0) { --start; }
-        int w = CharWidth(buf, start);
-        // Move cursor left by the char's width
-        CursorLeft(w);
-        // Remove from buffer
-        buf.erase(start, oldPos - start);
-        pos = start;
-        // Redraw rest of buffer
-        RedrawFromCursor(buf, pos, maxDisplayWidth);
-      }
-    } else if (c == 0x08) {  // Ctrl-H (Backspace)
-      if (pos > 0) {
-        size_t oldPos = pos;
-        size_t start = pos;
-        while (start > 0) {
-          auto sc = static_cast<unsigned char>(buf[start - 1]);
-          if ((sc & 0xC0) != 0x80) { break; }
-          --start;
-        }
-        if (start > 0) { --start; }
-        int w = CharWidth(buf, start);
-        CursorLeft(w);
-        buf.erase(start, oldPos - start);
-        pos = start;
-        RedrawFromCursor(buf, pos, maxDisplayWidth);
-      }
-    } else if (c == 0x04 && buf.empty()) {  // Ctrl-D on empty line
-      isEOF = true;
-      break;
-    } else if (c == 0x1B) {  // Escape sequence
-      int key = ReadEscapeSeq();
-      if (key == 'C') {  // Right arrow
-        if (pos < buf.size()) {
-          auto pc = static_cast<unsigned char>(buf[pos]);
-          size_t next = pos;
-          if (pc < 0x80) { next = pos + 1; }
-          else if (pc < 0xE0) { next = pos + 2; }
-          else if (pc < 0xF0) { next = pos + 3; }
-          else { next = pos + 4; }
-          int w = CharWidth(buf, pos);
-          CursorRight(w);
-          pos = next;
-        }
-      } else if (key == 'D') {  // Left arrow
-        if (pos > 0) {
-          size_t start = pos;
-          while (start > 0) {
-            auto sc = static_cast<unsigned char>(buf[start - 1]);
-            if ((sc & 0xC0) != 0x80) { break; }
-            --start;
-          }
-          if (start > 0) { --start; }
-          int w = CharWidth(buf, start);
-          CursorLeft(w);
-          pos = start;
-        }
-      } else if (key == 'H' || key == '1') {  // Home
-        if (pos > 0) {
-          CursorLeft(StrDisplayWidth(buf.substr(0, pos)));
-          pos = 0;
-        }
-      } else if (key == 'F' || key == '4') {  // End
-        if (pos < buf.size()) {
-          CursorRight(StrDisplayWidth(buf.substr(pos)));
-          pos = buf.size();
-        }
-      } else if (key == '3') {  // Delete
-        if (pos < buf.size()) {
-          auto pc = static_cast<unsigned char>(buf[pos]);
-          size_t next = pos;
-          if (pc < 0x80) { next = pos + 1; }
-          else if (pc < 0xE0) { next = pos + 2; }
-          else if (pc < 0xF0) { next = pos + 3; }
-          else { next = pos + 4; }
-          buf.erase(pos, next - pos);
-          RedrawFromCursor(buf, pos, maxDisplayWidth);
-        }
-      }
-      // Other escape sequences ignored
-    } else if (static_cast<unsigned char>(c) >= 0x20) {  // Printable or UTF-8
-      // Collect complete UTF-8 character (multi-byte sequences)
-      std::string charBuf;
-      charBuf += static_cast<char>(c);
-      auto uc = static_cast<unsigned char>(c);
-      int expectedLen = 1;
-      if (uc >= 0xF0) { expectedLen = 4; }
-      else if (uc >= 0xE0) { expectedLen = 3; }
-      else if (uc >= 0xC0) { expectedLen = 2; }
-      while (static_cast<int>(charBuf.size()) < expectedLen) {
-        int next = ReadByte();
-        if (next == -1) { break; }
-        charBuf += static_cast<char>(next);
-      }
-      // Check max display width constraint
-      if (maxDisplayWidth > 0) {
-        std::string newBuf = buf;
-        newBuf.insert(pos, charBuf);
-        if (StrDisplayWidth(newBuf) > maxDisplayWidth) {
-          continue;  // Skip character — would exceed max width
-        }
-      }
-      // Insert at cursor position
-      buf.insert(pos, charBuf);
-      WriteBytes(charBuf.data(), charBuf.size());
-      pos += charBuf.size();
-      // Redraw the rest of the buffer (after the inserted char)
-      RedrawFromCursor(buf, pos, maxDisplayWidth);
-    }
-    // Other control chars ignored
-  }
-  DisableRaw();
-  return buf;
-}
 #endif  // !_WIN32
 }  // namespace
 
@@ -4600,15 +4298,13 @@ void VM::InstCallIntrin(ssize_t offset) {
       // Flush stdout before reading input to ensure prompt is visible
       std::cout << std::flush;
 
-      // Parse optional maxDisplayWidth argument
-      int maxDisplayWidth = 0;
+      // Accept 0 or 1 int argument (maxDisplayWidth — kept for backward compat)
       if (argsSize >= 1) {
         const auto &arg = CurrentStack()[CurrentStack().size() - argsSize];
         if (arg.type != SlotInt) {
           throw RuntimeError("error: readLine() argument must be int", GetCurrentLineno(), GetCurrentColStart(),
                              GetCurrentColLen());
         }
-        maxDisplayWidth = static_cast<int>(arg.value.int_);
       }
       if (argsSize > 1) {
         throw RuntimeError("error: readLine() takes 0 or 1 arguments", GetCurrentLineno(), GetCurrentColStart(),
@@ -4633,12 +4329,32 @@ void VM::InstCallIntrin(ssize_t offset) {
       }
 #else
       if (isatty(STDIN_FILENO)) {
+        EnableRaw();
         bool isEOF = false;
-        line = ReadLineRaw(isEOF, maxDisplayWidth);
+        std::string buf;
+        while (true) {
+          int c = ReadByte();
+          if (c == -1) { isEOF = buf.empty(); break; }
+          if (c == '\n' || c == '\r') {
+            [[maybe_unused]] ssize_t _ = write(STDOUT_FILENO, "\r\n", 2);
+            break;
+          }
+          if (c == 0x04 && buf.empty()) { isEOF = true; break; }
+          if ((c == 0x7f || c == 0x08) && !buf.empty()) {
+            buf.pop_back();
+            [[maybe_unused]] ssize_t _ = write(STDOUT_FILENO, "\b \b", 3);
+            continue;
+          }
+          if (static_cast<unsigned char>(c) >= 0x20) {
+            buf += static_cast<char>(c);
+            [[maybe_unused]] ssize_t _ = write(STDOUT_FILENO, &buf.back(), 1);
+          }
+        }
+        DisableRaw();
         if (isEOF) {
           resultSlot.type = SlotVoid;
         } else {
-          resultSlot = Slot::WrapString(stringPool_.Intern(line));
+          resultSlot = Slot::WrapString(stringPool_.Intern(buf));
         }
       } else {
         getline(std::cin, line);
