@@ -10,6 +10,7 @@
 
 #include "net_hv.h"
 
+#include <hv/hlog.h>
 #include <hv/hloop.h>
 #include <arpa/inet.h>
 #include <cstdlib>
@@ -507,6 +508,12 @@ void NetHvHttpClose(void *server) {
 // Joins libhv background thread + frees hloop — eliminates segfault from
 // callback into unmapped code and fixes gLoop leak.
 __attribute__((destructor)) static void NetHvCleanup() {
+  // If hv_destroy_default_logger (registered via atexit inside
+  // hv_default_logger) already ran, any hlog* call during cleanup would
+  // create a NEW default logger with level=INFO, creating libhv.YYYYMMDD.log.
+  // Silence it preemptively to prevent this.
+  hlog_set_level(LOG_LEVEL_SILENT);
+
   if (s_httpClient) {
     http_client_del(s_httpClient);
     s_httpClient = nullptr;

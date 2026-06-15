@@ -14,8 +14,12 @@
 #include <hv/hlog.h>
 
 AL_API int LangModuleInit(LangModuleApi *api) {
-#ifndef ENABLE_LIBHV_LOG
-  // Suppress libhv default file logger (creates libhv.YYYYMMDD.log in CWD)
+#ifdef ENABLE_LIBHV_LOG
+  // -L flag: enable libhv file logging (libhv.YYYYMMDD.log)
+  hlog_set_file("libhv");
+  hlog_set_level(LOG_LEVEL_INFO);
+#else
+  // Default: suppress libhv log file entirely (file never created)
   hlog_disable();
 #endif
   if (api->version != LANG_MODULE_API_VERSION) {

@@ -63,9 +63,7 @@ default_options
 process_options $@
 LANG_CMAKE_ARGS="${LANG_CMAKE_ARGS} $BUILD_TYPE $DEBUG $DEBUG_LOG_OUT $RUN_TENSOR"
 PY_CMAKE_ARGS="${PY_CMAKE_ARGS} $BUILD_TYPE $DEBUG $DEBUG_LOG_OUT $RUN_TENSOR"
-if [ "${ENABLE_LIBHV_LOG}" = "1" ]; then
-  LANG_CMAKE_ARGS="${LANG_CMAKE_ARGS} -DENABLE_LIBHV_LOG=ON"
-fi
+# ENABLE_LIBHV_LOG env var is exported by -L flag; cmake reads it directly.
 
 
 ##################################################
