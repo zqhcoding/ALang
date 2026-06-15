@@ -4,7 +4,7 @@ import os
 
 '''
 Path searching priority (higher overwrites lower):
-  1. env variable: ALAGENT_CONFIG
+  1. env variable: LAMED_CONFIG_PATH
   2. project: CWD/.lamed.json
   3. global (first existing found):
      - Windows: %APPDATA%/lamed/lamed.json
@@ -14,14 +14,14 @@ Path searching priority (higher overwrites lower):
 
 Sample config file:
 {
-  "defaultProvider": "volce",
-  "defaultModel": "GLM-5.1",
-  "temperature": 0.7,
-  "topP": 0.9,
+  "defaultProvider": "ollama",
+  "defaultModel": "qwen3:8b",
+  "temperature": 0.0,
+  "topP": 1.0,
   "maxTokens": 8192,
   "stop": ["Observation:"],
-  "maxSteps": 12,
-  "systemPrompt": "You are a helpful assistant.",
+  "maxSteps": 15,
+  "systemPrompt": "",
   "providers": {
     "ollama": {
       "type": "ollama",
@@ -30,12 +30,12 @@ Sample config file:
         "qwen3:8b": { "name": "qwen3:8b" }
       }
     },
-    "volce": {
+    "xxx": {
       "type": "openai",
-      "baseURL": "http://113.46.219.251:8080/v1",
-      "apiKey": "sk-xxx",
+      "baseURL": "http://xxx.xxx/v1",
+      "apiKey": "sk-xxx-xxx",
       "models": {
-        "GLM-5.1": { "name": "GLM-5.1" }
+        "xxx": { "name": "xxx" }
       }
     }
   }
@@ -114,7 +114,7 @@ function GetConfig() {
         }
     }
 
-    envPath = os.getEnv("ALAGENT_CONFIG")
+    envPath = os.getEnv("LAMED_CONFIG_PATH")
     if envPath != void && envPath.len > 0 {
         envCfg = _LoadJsonFile(envPath)
         if envCfg != void {
