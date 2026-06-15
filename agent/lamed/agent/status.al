@@ -10,11 +10,11 @@ import tui/tui
 _state = {"running": false}
 _frame = 0
 
-# Spinner frames (UTF-8 bytes for lexer compat)
-_S_F0 = chr(226) + chr(157) + chr(137)  # ❉ U+2749
-_S_F1 = chr(226) + chr(156) + chr(187)  # ✻ U+273B
-_S_F2 = chr(226) + chr(156) + chr(190)  # ✾ U+273E
-_S_F3 = chr(226) + chr(157) + chr(139)  # ❋ U+274B
+# Spinner frames (Unicode codepoints)
+_S_F0 = chr(10057)  # ❉ U+2749
+_S_F1 = chr(10043)  # ✻ U+273B
+_S_F2 = chr(10046)  # ✾ U+273E
+_S_F3 = chr(10059)  # ❋ U+274B
 _FRAMES = [_S_F0, _S_F1, _S_F2, _S_F3]
 
 function _RenderStatus(frame) {

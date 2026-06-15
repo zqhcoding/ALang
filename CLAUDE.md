@@ -625,6 +625,6 @@ Key syntax features:
 ### TODO: Support Unicode in Lexer/Parser
 
 - The lexer/parser currently rejects non-ASCII characters in source code (identifiers, operators produce "unrecognized character" errors)
-- `chr()` wraps modulo 256 — only single bytes, not full Unicode
-- For banner: must use `chr(226)+chr(150)+chr(145)` at runtime instead of literal `░▒▓█`
+- `chr()` now encodes full Unicode (0–0x10FFFF) as UTF-8 (fixed — no longer modulo 256)
+- Banner chars use `chr(codepoint)` directly (e.g., `chr(9617)` for `░`)
 - To fix: update lexer to accept UTF-8 multi-byte sequences in identifiers/string literals

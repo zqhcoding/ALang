@@ -5006,8 +5006,8 @@ A-Lang 提供以下内置函数，无需导入即可直接使用：
 |------|------|------|
 | `len(x)` | `(any) -> int` | 返回长度（字符串/数组/字典/集合） |
 | `range(n)` / `range(s, e)` / `range(s, e, step)` | `(int[, int[, int]]) -> list` | 生成整数列表 |
-| `chr(n)` | `(int) -> str` | 将整数（Unicode 码点）转换为单字符字符串 |
-| `ord(s)` | `(str) -> int` | 将单字符字符串转换为 Unicode 码点 |
+| `chr(n)` | `(int) -> str` | 将整数（Unicode 码点 0–0x10FFFF）编码为 UTF-8 字符串 |
+| `ord(s)` | `(str) -> int` | 从第一个字符解码 UTF-8 → Unicode 码点 |
 | `abs(x)` | `(int|float) -> int|float` | 绝对值 |
 | `min(a, b)` | `(int|float, int|float) -> int|float` | 两数最小值（混合类型→float） |
 | `max(a, b)` | `(int|float, int|float) -> int|float` | 两数最大值（混合类型→float） |
@@ -5016,9 +5016,11 @@ A-Lang 提供以下内置函数，无需导入即可直接使用：
 | `assert(x)` | `(bool) -> void` | 运行时断言，false 时抛出 RuntimeError |
 | `assert(x, msg)` | `(bool, str) -> void` | 运行时断言，false 时抛出 RuntimeError 并显示 msg |
 | `eval(code)` | `(str) -> any` | 动态编译并执行代码字符串 |
-| `readLine()` | `() -> str` | 从标准输入读取一行（始终返回字符串） |
+| `readLine()` | `() -> str` | 从标准输入读取一行（始终返回字符串，仅支持回车/退格/echo） |
+| `setRawMode(bool)` | `(bool) -> void` | 启用/禁用终端原始模式 |
+| `readRaw(n)` | `(int) -> str\|void` | 阻塞读取 stdin 的 n 个原始字节（EOF 返回 void） |
 | `input()` | `() -> int|float|str` | 从标准输入读取值，自动类型推断（等同于 `>:input`） |
-| `feedInput(str)` | `(str) -> void` | 预置输入到内部队列，供 `input()`/`readLine()`/`>:input` 消费 |
+| `feedInput(str)` | `(str) -> void` | 预置输入到内部队列，供 `input()`/`readLine()`/`readRaw()`/`>:input` 消费 |
 | `type(x)` | `(any) -> TypeDesc` | 获取类型描述符，`.name` 返回类型名字符串 |
 
 **集合构造函数：**
@@ -5045,6 +5047,12 @@ nums = range(2, 8)  # [2, 3, 4, 5, 6, 7]
 nums = range(0, 10, 2)  # [0, 2, 4, 6, 8]
 <: chr(65)          # "A"
 <: ord("A")         # 65
+<: chr(0x4E2D)      # "中"（UTF-8: 3 bytes）
+<: ord("🀄")        # 126980（从 UTF-8 解码为码点）
+setRawMode(true)
+key = readRaw(1)    # 读 1 个原始字节
+setRawMode(false)
+feedInput("hello")  # 预置输入供 readRaw/readLine 消费
 <: abs(-5)          # 5
 <: min(3, 7)        # 3
 <: max(3, 7)        # 7
