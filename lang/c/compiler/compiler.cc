@@ -5156,6 +5156,8 @@ void Compiler::InitIntrinsicSymbols() {
   AddGlobalSymbol("exit");
   AddGlobalSymbol("input");
   AddGlobalSymbol("feedInput");
+  AddGlobalSymbol("setRawMode");
+  AddGlobalSymbol("readRaw");
   intrinsicSize_ = symbolPool(0).size();
 }
 

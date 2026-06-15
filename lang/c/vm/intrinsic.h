@@ -41,6 +41,8 @@ enum IntrinsicType {
   IntrinsicType_exit,
   IntrinsicType_input,
   IntrinsicType_feedInput,
+  IntrinsicType_setRawMode,
+  IntrinsicType_readRaw,
 };
 #undef TYPE
 

@@ -3730,6 +3730,14 @@ void VM::InstLoadIntrin(ssize_t offset) {
       intrinSlot.value.intr = intrinsic::IntrinsicType_feedInput;
       break;
     }
+    case intrinsic::IntrinsicType_setRawMode: {
+      intrinSlot.value.intr = intrinsic::IntrinsicType_setRawMode;
+      break;
+    }
+    case intrinsic::IntrinsicType_readRaw: {
+      intrinSlot.value.intr = intrinsic::IntrinsicType_readRaw;
+      break;
+    }
     default:
       break;
   }
@@ -4714,6 +4722,45 @@ void VM::InstCallIntrin(ssize_t offset) {
       const auto &arg = CurrentStack()[CurrentStack().size() - argsSize];
       inputQueue_.push_back(ToString(arg));
       resultSlot.type = SlotVoid;
+      break;
+    }
+    case intrinsic::IntrinsicType_setRawMode: {
+      if (argsSize != 1) {
+        throw RuntimeError("error: setRawMode() requires exactly 1 argument", GetCurrentLineno(), GetCurrentColStart(),
+                           GetCurrentColLen());
+      }
+      const auto &arg = CurrentStack()[CurrentStack().size() - argsSize];
+      if (arg.type != SlotBool) {
+        throw RuntimeError("error: setRawMode() requires bool argument", GetCurrentLineno(), GetCurrentColStart(),
+                           GetCurrentColLen());
+      }
+      if (arg.value.bool_) { EnableRaw(); } else { DisableRaw(); }
+      resultSlot.type = SlotVoid;
+      break;
+    }
+    case intrinsic::IntrinsicType_readRaw: {
+      if (argsSize != 1) {
+        throw RuntimeError("error: readRaw() requires exactly 1 argument", GetCurrentLineno(), GetCurrentColStart(),
+                           GetCurrentColLen());
+      }
+      const auto &arg = CurrentStack()[CurrentStack().size() - argsSize];
+      if (arg.type != SlotInt) {
+        throw RuntimeError("error: readRaw() requires int argument", GetCurrentLineno(), GetCurrentColStart(),
+                           GetCurrentColLen());
+      }
+      int n = std::max(1, static_cast<int>(arg.value.int_));
+      std::string buf;
+      buf.reserve(n);
+      while (static_cast<int>(buf.size()) < n) {
+        int c = ReadByte();
+        if (c == -1) { break; }
+        buf += static_cast<char>(c);
+      }
+      if (buf.empty()) {
+        resultSlot.type = SlotVoid;
+      } else {
+        resultSlot = Slot::WrapString(stringPool_.Intern(buf));
+      }
       break;
     }
     default:
