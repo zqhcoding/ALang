@@ -4847,7 +4847,20 @@ void VM::InstCallIntrin(ssize_t offset) {
                            GetCurrentColLen());
       }
       resultSlot.type = SlotInt;
-      resultSlot.value.int_ = static_cast<ssize_t>(arg.value.str_[0]);
+      // Decode UTF-8 sequence starting at str_[0] to full Unicode code point
+      auto uc = static_cast<unsigned char>(arg.value.str_[0]);
+      if (uc < 0x80) {
+        resultSlot.value.int_ = uc;
+      } else if (uc < 0xE0) {
+        resultSlot.value.int_ = ((uc & 0x1F) << 6) | (static_cast<unsigned char>(arg.value.str_[1]) & 0x3F);
+      } else if (uc < 0xF0) {
+        resultSlot.value.int_ = ((uc & 0x0F) << 12) | ((static_cast<unsigned char>(arg.value.str_[1]) & 0x3F) << 6) |
+                                (static_cast<unsigned char>(arg.value.str_[2]) & 0x3F);
+      } else {
+        resultSlot.value.int_ = ((uc & 0x07) << 18) | ((static_cast<unsigned char>(arg.value.str_[1]) & 0x3F) << 12) |
+                                ((static_cast<unsigned char>(arg.value.str_[2]) & 0x3F) << 6) |
+                                (static_cast<unsigned char>(arg.value.str_[3]) & 0x3F);
+      }
       break;
     }
     case intrinsic::IntrinsicType_abs: {
