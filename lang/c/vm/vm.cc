@@ -4824,10 +4824,21 @@ void VM::InstCallIntrin(ssize_t offset) {
                            GetCurrentColLen());
       }
       char buf[5] = {};
-      if (arg.value.int_ >= 0 && arg.value.int_ < 128) {
-        buf[0] = static_cast<char>(arg.value.int_);
-      } else {
-        snprintf(buf, sizeof(buf), "%c", static_cast<int>(arg.value.int_));
+      int v = static_cast<int>(arg.value.int_);
+      if (v < 0x80) {
+        buf[0] = static_cast<char>(v);
+      } else if (v < 0x800) {
+        buf[0] = static_cast<char>(0xC0 | (v >> 6));
+        buf[1] = static_cast<char>(0x80 | (v & 0x3F));
+      } else if (v < 0x10000) {
+        buf[0] = static_cast<char>(0xE0 | (v >> 12));
+        buf[1] = static_cast<char>(0x80 | ((v >> 6) & 0x3F));
+        buf[2] = static_cast<char>(0x80 | (v & 0x3F));
+      } else if (v <= 0x10FFFF) {
+        buf[0] = static_cast<char>(0xF0 | (v >> 18));
+        buf[1] = static_cast<char>(0x80 | ((v >> 12) & 0x3F));
+        buf[2] = static_cast<char>(0x80 | ((v >> 6) & 0x3F));
+        buf[3] = static_cast<char>(0x80 | (v & 0x3F));
       }
       resultSlot = Slot::WrapString(stringPool_.Intern(std::string(buf)));
       break;
