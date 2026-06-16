@@ -94,6 +94,43 @@ function TestLogicalNot() {
   }
 }
 
+function TestBangOperator() {
+  <: "\nTest logical not (!):\n"
+
+  # ! true
+  b1 = !true
+  <: %"  !true = {b1}\n"
+
+  # ! false
+  b2 = !false
+  <: %"  !false = {b2}\n"
+
+  # ! expression
+  b3 = !(5 > 10)
+  <: %"  !(5 > 10) = {b3}\n"
+
+  b4 = !(10 > 5)
+  <: %"  !(10 > 5) = {b4}\n"
+
+  # Double !
+  b5 = !!true
+  <: %"  !!true = {b5}\n"
+
+  b6 = !!false
+  <: %"  !!false = {b6}\n"
+
+  # ! with not (verify equivalence)
+  b7 = !true == not true
+  <: %"  !true == not true = {b7}\n"
+
+  assert(b1 == false && b2 == true)
+  assert(b5 == true && b6 == false)
+  assert(b7)
+  if b1 == false && b2 == true {
+    <: "  PASS: ! operator works\n"
+  }
+}
+
 function TestShortCircuitAnd() {
   <: "\nTest short-circuit evaluation (&&):\n"
 

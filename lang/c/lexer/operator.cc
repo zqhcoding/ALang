@@ -20,7 +20,7 @@
 namespace lang {
 namespace lexer {
 NameToOpId _operators[] = {
-  {"==", OpId_Equal},      {"!=", OpId_NotEqual},   {"<=", OpId_LessEqual},   {">=", OpId_GreaterEqual},
+  {"==", OpId_Equal},      {"!=", OpId_NotEqual},   {"!", OpId_LogicalNot},    {"<=", OpId_LessEqual},   {">=", OpId_GreaterEqual},
   {"||", OpId_LogicalOr},  {"&&", OpId_LogicalAnd}, {"not", OpId_LogicalNot}, {">>=", OpId_ShiftRightAssign},
   {">>", OpId_ShiftRight}, {"<<=", OpId_ShiftLeftAssign}, {"<<", OpId_ShiftLeft},
   {">:", OpId_StdCin},     {"<:", OpId_StdCout},     {"<", OpId_LessThan},
