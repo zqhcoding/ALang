@@ -1,0 +1,4 @@
+# Expected: caught error, then .done is true
+// EXIT_CODE=0
+caught:
+true

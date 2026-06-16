@@ -1,0 +1,3 @@
+# Expected: caught message with coroutine error info
+// EXIT_CODE=0
+caught:

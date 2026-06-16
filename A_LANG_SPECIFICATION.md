@@ -5065,6 +5065,42 @@ try {
 
 无匹配的 catch 处理器时，打印错误信息（带 `^~~~` 跨度标记）并退出。
 
+##### exception 类型（RuntimeError 捕获后的异常对象）
+
+捕获 `RuntimeError` 时，`catch e` 获得的 `e` 数据类型为 **exception**（`type(e).name` 返回 `"exception"`），携带完整的错误元数据：
+
+```al
+try {
+  x = 10 / 0
+} catch e {
+  <: type(e).name            # "exception"
+
+  # 属性访问
+  <: e.message               # 错误消息字符串，如 "error: division by zero"
+  <: e.filename              # 源文件名
+  <: e.lineno                # 行号（int）
+  <: e.colStart              # 列起始（int）
+  <: e.colLen                # 列长度（int）
+
+  # <: 默认输出格式
+  <: e                       # <filename:lineno:colno>: <message>
+}
+
+# 用户使用 throw 抛出的值保持原类型不变
+try {
+  throw "hello"
+} catch e {
+  <: type(e).name            # "str"（不变，用户抛什么就是什么）
+  <: e                       # "hello"（原值输出）
+}
+```
+
+**特性说明：**
+- `type(e).name` 返回 `"exception"`（仅限 RuntimeError），用户 `throw` 的值保持原始类型
+- `<: e` 格式：`<filename:lineno:colno>: <message>`，包含源代码位置信息
+- exception 类型可作为 dict key 使用，按对象指针比较
+- 异常对象使用 GC 自动管理生命周期
+
 ### 18.2 void 类型
 
 void 是特殊类型，表示"无值"或"未找到"。

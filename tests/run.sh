@@ -49,8 +49,11 @@ run_test_round() {
     local total_tests=0
     local passed_tests=0
 
-    for category in basic operators control_flow functions array dict set string class module io exception graph error integration cache void coroutine net gc re; do
+    for category in basic operators control_flow functions array dict set string class module io exception graph error integration cache void coroutine net gc re error_lineno; do
         subdir="$SCRIPT_DIR/$category"
+        if [ ! -d "$subdir" ] && [ -d "$SCRIPT_DIR/coroutine/$category" ]; then
+            subdir="$SCRIPT_DIR/coroutine/$category"
+        fi
         if [ -d "$subdir" ]; then
             echo "Running tests in: $category"
             echo "-----------------------------------------"
@@ -62,12 +65,60 @@ run_test_round() {
 
                     echo -n "  Running: $test_name ... "
 
-                    if $ALANG_BIN $all_opts "$test_file" < /dev/null > /dev/null 2>&1; then
-                        echo "✓ PASS"
-                        passed_tests=$((passed_tests + 1))
+                    expected_file="${test_file%.al}.expected"
+                    if [ -f "$expected_file" ]; then
+                        # Expected-output based verification
+                        # set -e is active: use sentinel approach to capture exit code
+                        # without aborting. "echo" always succeeds, so $() returns 0.
+                        output=$($ALANG_BIN $all_opts "$test_file" 2>&1; echo "EXITCODE=$?")
+                        exit_code="${output##*EXITCODE=}"
+                        output="${output%EXITCODE=*}"
+
+                        # Parse .expected file
+                        exp_exit_code=1
+                        patterns=()
+                        while IFS= read -r line; do
+                            trimmed="$(echo "$line" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+                            case "$trimmed" in
+                                \#*) continue ;;
+                                //[[:space:]]*EXIT_CODE=*) exp_exit_code="${trimmed##*=}" ;;
+                                //EXIT_CODE=*) exp_exit_code="${trimmed#//EXIT_CODE=}" ;;
+                                *) [ -n "$trimmed" ] && patterns+=("$trimmed") ;;
+                            esac
+                        done < "$expected_file"
+
+                        ok=true
+                        # Check exit code
+                        if [ "$exp_exit_code" != "any" ] && [ "$exit_code" -ne "$exp_exit_code" 2>/dev/null ]; then
+                            ok=false
+                        fi
+                        # Check all patterns appear in output
+                        for p in "${patterns[@]}"; do
+                            if ! echo "$output" | grep -qF "$p"; then
+                                ok=false
+                            fi
+                        done
+
+                        if $ok; then
+                            echo "✓ PASS"
+                            passed_tests=$((passed_tests + 1))
+                        else
+                            echo "✗ FAIL"
+                            failed_tests+=("$category/$test_name")
+                            echo "--- output ---" >&2
+                            echo "$output" >&2
+                            echo "--- expected patterns ---" >&2
+                            cat "$expected_file" >&2
+                        fi
                     else
-                        echo "✗ FAIL"
-                        failed_tests+=("$category/$test_name")
+                        # Standard pass/fail test
+                        if $ALANG_BIN $all_opts "$test_file" < /dev/null > /dev/null 2>&1; then
+                            echo "✓ PASS"
+                            passed_tests=$((passed_tests + 1))
+                        else
+                            echo "✗ FAIL"
+                            failed_tests+=("$category/$test_name")
+                        fi
                     fi
                 fi
             done

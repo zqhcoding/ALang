@@ -194,6 +194,22 @@ void AppendSlotStrRecursive(const Slot &slot, std::string &result, int depth) {
       result += ops::ToStr(slot.value.op);
       break;
     }
+    case SlotException: {
+      auto *ex = static_cast<ExceptionInfo *>(slot.value.addr);
+      if (ex != nullptr) {
+        result += ex->filename;
+        result += ':';
+        result += std::to_string(ex->lineno);
+        result += ':';
+        result += std::to_string(ex->colStart);
+        result += ':';
+        result += ' ';
+        result += ex->message;
+      } else {
+        result += "<null exception>";
+      }
+      break;
+    }
     case SlotInvalid: {
       result += "<invalid>";
       break;
@@ -2515,7 +2531,13 @@ Slot VM::EvalOrExec(const char *codeStr, Object *globalDict, Object *localDict, 
       }
       thrownValue_ = ex.value();
       if (thrownValue_.type == SlotVoid && ex.isRuntimeError()) {
-        thrownValue_ = Slot::WrapString(stringPool_.Intern(ex.what()));
+        auto *info = GcNew<ExceptionInfo>();
+        info->filename = stringPool_.Intern(filename())->data.c_str();
+        info->message = stringPool_.Intern(ex.what())->data.c_str();
+        info->lineno = ex.lineno();
+        info->colStart = ex.colStart();
+        info->colLen = ex.colLen();
+        thrownValue_ = Slot::WrapException(info);
       }
       if (handler.catchPc != 0 && frameDepth_ > 0) {
         if (!handler.isFinally && handler.catchVarIndex != -1) {
@@ -3074,8 +3096,13 @@ Result VM::Run(const std::vector<Argument> &args) {
         // Store thrown value
         thrownValue_ = ex.value();
         if (thrownValue_.type == SlotVoid && ex.isRuntimeError()) {
-          // Convert runtime error to string for catch block
-          thrownValue_ = Slot::WrapString(stringPool_.Intern(ex.what()));
+          auto *info = GcNew<ExceptionInfo>();
+          info->filename = stringPool_.Intern(filename())->data.c_str();
+          info->message = stringPool_.Intern(ex.what())->data.c_str();
+          info->lineno = ex.lineno();
+          info->colStart = ex.colStart();
+          info->colLen = ex.colLen();
+          thrownValue_ = Slot::WrapException(info);
         }
 
         // Route to catch/finally landing pad
@@ -3175,7 +3202,13 @@ Result VM::Run(const std::vector<Argument> &args) {
         }
         thrownValue_ = ex.value();
         if (thrownValue_.type == SlotVoid && ex.isRuntimeError()) {
-          thrownValue_ = Slot::WrapString(stringPool_.Intern(ex.what()));
+          auto *info = GcNew<ExceptionInfo>();
+          info->filename = stringPool_.Intern(filename())->data.c_str();
+          info->message = stringPool_.Intern(ex.what())->data.c_str();
+          info->lineno = ex.lineno();
+          info->colStart = ex.colStart();
+          info->colLen = ex.colLen();
+          thrownValue_ = Slot::WrapException(info);
         }
         if (handler.catchPc != 0 && frameDepth_ > 0) {
           if (!handler.isFinally && handler.catchVarIndex != -1) {
@@ -4291,7 +4324,7 @@ void VM::InstCallIntrin(ssize_t offset) {
           const auto &valSlot = CurrentStack()[argStartIndex + 2 * i + 1];
 
           if (keySlot.type == SlotInt || keySlot.type == SlotFloat || keySlot.type == SlotBool ||
-              keySlot.type == SlotString || keySlot.type == SlotObject) {
+              keySlot.type == SlotString || keySlot.type == SlotObject || keySlot.type == SlotException) {
             dictData->entries[keySlot] = valSlot;
           } else {
             throw RuntimeError("error: dict key must be int, float, bool, string, or object", GetCurrentLineno(),
@@ -4524,6 +4557,9 @@ void VM::InstCallIntrin(ssize_t offset) {
           break;
         case SlotTypeType:
           resultSlot = Slot::MakeTypeType(stringPool_.Intern("type"));
+          break;
+        case SlotException:
+          resultSlot = Slot::MakeTypeType(stringPool_.Intern("exception"));
           break;
         default:
           resultSlot = Slot::MakeTypeType(stringPool_.Intern("unknown"));
@@ -5439,6 +5475,10 @@ void VM::InstJumpTrue(ssize_t offset) {
       condition = true;
       break;
     }
+    case SlotException: {
+      condition = true;
+      break;
+    }
     default: {
       throw RuntimeError("error: the condition type is not usable as boolean: '" + ToString(slot) + "'.",
                          GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
@@ -5479,6 +5519,10 @@ void VM::InstJumpFalse(ssize_t offset) {
       break;
     }
     case SlotTypeType: {
+      condition = true;
+      break;
+    }
+    case SlotException: {
       condition = true;
       break;
     }
@@ -5797,6 +5841,34 @@ void VM::InstLoadAttr(ssize_t offset) {
     }
     throw RuntimeError("error: type descriptor has no attribute '" + attrName + "'", GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
+  }
+  if (objSlot.type == SlotException) {
+    auto *ex = static_cast<ExceptionInfo *>(objSlot.value.addr);
+    if (ex == nullptr) {
+      throw RuntimeError("error: invalid exception info", GetCurrentLineno(), GetCurrentColStart(),
+                         GetCurrentColLen());
+    }
+    Slot result;
+    if (attrName == "message") {
+      result = Slot::WrapString(stringPool_.Intern(ex->message));
+    } else if (attrName == "filename") {
+      result = Slot::WrapString(stringPool_.Intern(ex->filename));
+    } else if (attrName == "lineno") {
+      result.type = SlotInt;
+      result.value.int_ = ex->lineno;
+    } else if (attrName == "colStart") {
+      result.type = SlotInt;
+      result.value.int_ = ex->colStart;
+    } else if (attrName == "colLen") {
+      result.type = SlotInt;
+      result.value.int_ = ex->colLen;
+    } else {
+      throw RuntimeError("error: exception info has no attribute '" + attrName + "'", GetCurrentLineno(),
+                         GetCurrentColStart(), GetCurrentColLen());
+    }
+    CurrentStack().pop_back();
+    CurrentStack().emplace_back(std::move(result));
+    return;
   }
   if (objSlot.type == SlotString && attrName == "len") {
     Slot lenSlot;
@@ -7129,6 +7201,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
     coroExceptionLineno_ = e.lineno();
     coroExceptionColStart_ = e.colStart();
     coroExceptionColLen_ = e.colLen();
+    hf->result = e.value();
     if (e.isRuntimeError()) {
       coroExceptionValue_ = e.value();
     } else {
@@ -7138,19 +7211,22 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
   }
 
   // Save coroutine stack before restoring main
-  if (frameDepth_ == 0) {
+  if (exceptionHit) {
+    hf->state = CORO_DONE;
+    frameStack_.clear();
+  } else if (frameDepth_ == 0) {
     if (!frameStack_.empty() && !frameStack_[0].slots.empty()) {
       hf->result = std::move(frameStack_[0].slots.back());
     }
     hf->state = CORO_DONE;
-    frameStack_.clear();  // Discard old stack
+    frameStack_.clear();
   } else {
     // Save frames from frameStack_ into hf->stack
     hf->stack.clear();
     for (size_t i = 0; i < frameDepth_; ++i) {
       hf->stack.push_back(std::move(frameStack_[i]));
     }
-    hf->stack.resize(32);  // Keep pre-allocated capacity for next slice
+    hf->stack.resize(32);
     hf->stackDepth = frameDepth_;
     frameStack_.clear();
     if (!coroYieldRequested_ && hf->state != CORO_WAITING) {
@@ -7174,9 +7250,15 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
 
   if (exceptionHit) {
     coroYieldRequested_ = false;
-    // Preserve original exception value/message for diagnostics
-    throw RuntimeError("error: unhandled exception in coroutine: " + coroExceptionMsg_, coroExceptionLineno_,
-                       coroExceptionColStart_, coroExceptionColLen_);
+    // Avoid duplicating the "error: unhandled exception in coroutine: " prefix
+    // when re-throwing from a nested coroutine error.
+    const std::string kCoroErrPrefix = "error: unhandled exception in coroutine: ";
+    const std::string &msg = coroExceptionMsg_;
+    if (msg.size() >= kCoroErrPrefix.size() && msg.compare(0, kCoroErrPrefix.size(), kCoroErrPrefix) == 0) {
+      throw RuntimeError(msg, coroExceptionLineno_, coroExceptionColStart_, coroExceptionColLen_);
+    } else {
+      throw RuntimeError(kCoroErrPrefix + msg, coroExceptionLineno_, coroExceptionColStart_, coroExceptionColLen_);
+    }
   }
 
   return instCount;

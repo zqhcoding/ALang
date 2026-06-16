@@ -65,6 +65,12 @@ void GcCollector::FreeObject(GcHeader *obj) {
       hf->~HeapFrame();
       break;
     }
+    case GcType_ExceptionInfo: {
+      auto *ex = reinterpret_cast<ExceptionInfo *>(obj);
+      size = sizeof(ExceptionInfo);
+      ex->~ExceptionInfo();
+      break;
+    }
     default: {
       return;
     }
@@ -183,6 +189,9 @@ void GcCollector::TraceObject(GcHeader *obj) {
       TraceSlot(hf->result);
       break;
     }
+    case GcType_ExceptionInfo: {
+      break;  // No GC children to trace (message/filename are interned strings)
+    }
     default: {
       break;
     }
@@ -272,6 +281,9 @@ void GcCollector::ClearChildSlots(GcHeader *obj) {
       }
       hf->result.type = SlotInvalid;
       break;
+    }
+    case GcType_ExceptionInfo: {
+      break;  // No child slots to clear
     }
     default: {
       break;

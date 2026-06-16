@@ -82,8 +82,13 @@ enum SlotType {
   // Native C function (from .so module).
   SlotNativeFunc,
 
+  // Exception info (caught exception metadata).
+  SlotException,
+
   SlotEnd
 };
+
+struct ExceptionInfo;  // Forward declaration (defined below)
 
 struct Slot {
   SlotType type;
@@ -166,6 +171,8 @@ struct Slot {
         return reinterpret_cast<GcHeader *>(ext.gcStr_);
       case SlotCoro:
         return reinterpret_cast<GcHeader *>(value.addr);
+      case SlotException:
+        return reinterpret_cast<GcHeader *>(value.addr);
       case SlotNativeFunc:
         return nullptr;  // Native function pointers are not GC-managed
       default:
@@ -215,6 +222,17 @@ struct Slot {
       s.type = SlotCoro;
       s.value.addr = hf;
       GcRef(reinterpret_cast<GcHeader *>(hf));
+    }
+    return s;
+  }
+
+  // Factory for exception info (SlotException)
+  static Slot WrapException(ExceptionInfo *info) {
+    Slot s;
+    if (info != nullptr) {
+      s.type = SlotException;
+      s.value.addr = info;
+      GcRef(reinterpret_cast<GcHeader *>(info));
     }
     return s;
   }
@@ -298,6 +316,9 @@ struct SlotHash {
       case SlotCoro:
         h ^= std::hash<const void *>{}(s.value.addr);
         break;
+      case SlotException:
+        h ^= std::hash<const void *>{}(s.value.addr);
+        break;
       case SlotNativeFunc:
         h ^= std::hash<const void *>{}(s.value.addr);
         break;
@@ -330,6 +351,8 @@ struct SlotEqual {
         return lhs.value.addr == rhs.value.addr;
       case SlotCoro:
         return lhs.value.addr == rhs.value.addr;
+      case SlotException:
+        return lhs.value.addr == rhs.value.addr;
       case SlotNativeFunc:
         return lhs.value.addr == rhs.value.addr;
       default:
@@ -338,7 +361,6 @@ struct SlotEqual {
   }
 };
 
-// Array: contiguous storage for list elements (optimized vs hash table)
 struct Array {
   GcHeader header;  // GC header (MUST be first field)
   std::vector<Slot> elements;
@@ -440,6 +462,21 @@ struct GcTypeFor<lang::vm::HeapFrame> {
   static constexpr GcType value = GcType_HeapFrame;
 };
 
+// Exception info: stores caught exception metadata for SlotException slots.
+struct ExceptionInfo {
+  GcHeader header;
+  const char *filename;  // Interned source filename (no ownership needed)
+  const char *message;   // Interned error message (no ownership needed)
+  ssize_t lineno;
+  int colStart;
+  int colLen;
+};
+
+template <>
+struct GcTypeFor<lang::vm::ExceptionInfo> {
+  static constexpr GcType value = GcType_ExceptionInfo;
+};
+
 inline const char *GetSlotTypeStr(const Slot &slot) {
   switch (slot.type) {
     case SlotBool: {
@@ -489,6 +526,9 @@ inline const char *GetSlotTypeStr(const Slot &slot) {
     }
     case SlotNativeFunc: {
       return "native";
+    }
+    case SlotException: {
+      return "exception";
     }
     case SlotInvalid: {
       return "<invalid>";
@@ -585,6 +625,15 @@ inline void GetSlotStr(const Slot &slot, std::stringstream &ss) {
       ss << slot.value.str_;
       break;
     }
+    case SlotException: {
+      auto *ex = static_cast<ExceptionInfo *>(slot.value.addr);
+      if (ex != nullptr) {
+        ss << ex->filename << ":" << ex->lineno << ":" << ex->colStart << ": " << ex->message;
+      } else {
+        ss << "<null exception>";
+      }
+      break;
+    }
     case SlotInvalid: {
       ss << "<invalid>";
       break;
@@ -618,6 +667,8 @@ inline size_t GetSlotStrLen(const Slot &slot) {
       return 10;  // "<coroutine>"
     case SlotNativeFunc:
       return 8;  // "<native>"
+    case SlotException:
+      return 32;  // conservative for "<file:lineno:col> message"
     default:
       return 16;  // conservative
   }
@@ -645,6 +696,22 @@ inline void AppendSlotStr(const Slot &slot, std::string &result) {
       break;
     case SlotObject: {
       AppendSlotStrRecursive(slot, result, 0);
+      break;
+    }
+    case SlotException: {
+      auto *ex = static_cast<ExceptionInfo *>(slot.value.addr);
+      if (ex != nullptr) {
+        result += ex->filename;
+        result += ':';
+        result += std::to_string(ex->lineno);
+        result += ':';
+        result += std::to_string(ex->colStart);
+        result += ':';
+        result += ' ';
+        result += ex->message;
+      } else {
+        result += "<null exception>";
+      }
       break;
     }
     case SlotCoro:
@@ -1231,6 +1298,12 @@ class VM {
     } else if (lhs.type == SlotVoid || rhs.type == SlotVoid) {                                                         \
       bool res = (strcmp(#CompareOpSymbol, "!=") == 0);                                                                \
       LOG_OUT << "compare VX result: " << (res ? "true" : "false") << ", " << ToString(lhs) << ' ' << #CompareOpSymbol \
+              << ' ' << ToString(rhs);                                                                                 \
+      return res;                                                                                                      \
+    } else if (lhs.type == SlotException && rhs.type == SlotException) {                                               \
+      bool res = (strcmp(#CompareOpSymbol, "==") == 0) ? (lhs.value.addr == rhs.value.addr) : true;                    \
+      if (strcmp(#CompareOpSymbol, "!=") == 0) res = (lhs.value.addr != rhs.value.addr);                               \
+      LOG_OUT << "compare EX result: " << (res ? "true" : "false") << ", " << ToString(lhs) << ' ' << #CompareOpSymbol \
               << ' ' << ToString(rhs);                                                                                 \
       return res;                                                                                                      \
     } else {                                                                                                           \

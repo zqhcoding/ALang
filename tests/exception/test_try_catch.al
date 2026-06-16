@@ -132,6 +132,131 @@ function TestCatchArrayIndexError() {
   }
 }
 
+function TestExceptionType() {
+  <: "Test exception type name:\n"
+
+  try {
+    x = 10 / 0
+  } catch e {
+    <: "  type(e).name = "
+    <: type(e).name
+    <: "\n"
+  }
+
+  # User-thrown values keep their original type
+  try {
+    throw "hello"
+  } catch e {
+    <: "  type(e).name for throw str = "
+    <: type(e).name
+    <: "\n"
+  }
+}
+
+function TestExceptionMessage() {
+  <: "Test e.message attribute:\n"
+
+  try {
+    x = 10 / 0
+  } catch e {
+    <: "  message: "
+    <: e.message
+    <: "\n"
+  }
+}
+
+function TestExceptionLineno() {
+  <: "Test e.lineno attribute:\n"
+
+  try {
+    x = 10 / 0
+  } catch e {
+    <: "  lineno: "
+    <: e.lineno
+    <: "\n"
+  }
+}
+
+function TestExceptionColStart() {
+  <: "Test e.colStart attribute:\n"
+
+  try {
+    x = 10 / 0
+  } catch e {
+    <: "  colStart: "
+    <: e.colStart
+    <: "\n"
+  }
+}
+
+function TestExceptionColLen() {
+  <: "Test e.colLen attribute:\n"
+
+  try {
+    x = 10 / 0
+  } catch e {
+    <: "  colLen: "
+    <: e.colLen
+    <: "\n"
+  }
+}
+
+function TestExceptionFilename() {
+  <: "Test e.filename attribute:\n"
+
+  try {
+    x = 10 / 0
+  } catch e {
+    <: "  filename: "
+    <: e.filename
+    <: "\n"
+  }
+}
+
+function TestExceptionToString() {
+  <: "Test <: e format (implicit toString):\n"
+
+  try {
+    x = 10 / 0
+  } catch e {
+    <: "  caught: "
+    <: e
+    <: "\n"
+  }
+}
+
+function TestExceptionEquality() {
+  <: "Test exception equality:\n"
+
+  try {
+    x = 10 / 0
+  } catch e1 {
+    try {
+      x = 20 / 0
+    } catch e2 {
+      <: "  e1 == e2: "
+      <: e1 == e2
+      <: "\n"
+      <: "  e1 != e2: "
+      <: e1 != e2
+      <: "\n"
+    }
+  }
+}
+
+function TestExceptionHash() {
+  <: "Test exception as dict key:\n"
+
+  try {
+    x = 10 / 0
+  } catch e {
+    d = dict(e, "caught_error")
+    <: "  d[e] = "
+    <: d[e]
+    <: "\n"
+  }
+}
+
 <: "=== Try/Catch Tests ===\n"
 TestBasicTryCatch()
 TestBareCatch()
@@ -142,4 +267,13 @@ TestNestedTryCatch()
 TestExceptionInFunction()
 TestCatchDictKeyError()
 TestCatchArrayIndexError()
+TestExceptionType()
+TestExceptionMessage()
+TestExceptionLineno()
+TestExceptionColStart()
+TestExceptionColLen()
+TestExceptionFilename()
+TestExceptionToString()
+TestExceptionEquality()
+TestExceptionHash()
 <: "\n=== All Try/Catch Tests Completed ===\n"

@@ -1,0 +1,3 @@
+# Expected: error at line 3 (return x / y in Div)
+// EXIT_CODE=1
+:3:
