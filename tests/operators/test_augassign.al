@@ -123,6 +123,96 @@ function TestModAssign() {
   }
 }
 
+function TestBitwiseAndAssign() {
+  <: "\nTest bitwise AND assign (&=):\n"
+
+  x = 5
+  x &= 3
+  <: %"  x=5, x&=3 => x = {x}\n"
+
+  y = 12
+  y &= 10
+  <: %"  y=12, y&=10 => y = {y}\n"
+
+  assert(x == 1)
+  assert(y == 8)
+  if x == 1 && y == 8 {
+    <: "  PASS: &= works\n"
+  }
+}
+
+function TestBitwiseOrAssign() {
+  <: "\nTest bitwise OR assign (|=):\n"
+
+  x = 5
+  x |= 3
+  <: %"  x=5, x|=3 => x = {x}\n"
+
+  y = 12
+  y |= 10
+  <: %"  y=12, y|=10 => y = {y}\n"
+
+  assert(x == 7)
+  assert(y == 14)
+  if x == 7 && y == 14 {
+    <: "  PASS: |= works\n"
+  }
+}
+
+function TestBitwiseXorAssign() {
+  <: "\nTest bitwise XOR assign (^=):\n"
+
+  x = 5
+  x ^= 3
+  <: %"  x=5, x^=3 => x = {x}\n"
+
+  y = 255
+  y ^= 255
+  <: %"  y=255, y^=255 => y = {y}\n"
+
+  assert(x == 6)
+  assert(y == 0)
+  if x == 6 && y == 0 {
+    <: "  PASS: ^= works\n"
+  }
+}
+
+function TestShiftLeftAssign() {
+  <: "\nTest left shift assign (<<=):\n"
+
+  x = 1
+  x <<= 4
+  <: %"  x=1, x<<=4 => x = {x}\n"
+
+  y = 3
+  y <<= 2
+  <: %"  y=3, y<<=2 => y = {y}\n"
+
+  assert(x == 16)
+  assert(y == 12)
+  if x == 16 && y == 12 {
+    <: "  PASS: <<= works\n"
+  }
+}
+
+function TestShiftRightAssign() {
+  <: "\nTest right shift assign (>>=):\n"
+
+  x = 256
+  x >>= 3
+  <: %"  x=256, x>>=3 => x = {x}\n"
+
+  y = 100
+  y >>= 3
+  <: %"  y=100, y>>=3 => y = {y}\n"
+
+  assert(x == 32)
+  assert(y == 12)
+  if x == 32 && y == 12 {
+    <: "  PASS: >>= works\n"
+  }
+}
+
 function TestChainedAugassign() {
   <: "\nTest chained augmented assignment:\n"
 
@@ -179,6 +269,11 @@ TestSubAssign()
 TestMulAssign()
 TestDivAssign()
 TestModAssign()
+TestBitwiseAndAssign()
+TestBitwiseOrAssign()
+TestBitwiseXorAssign()
+TestShiftLeftAssign()
+TestShiftRightAssign()
 TestChainedAugassign()
 TestAugassignInLoop()
 <: "\n=== All Tests Completed ===\n"

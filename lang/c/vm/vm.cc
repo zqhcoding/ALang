@@ -3901,6 +3901,101 @@ void VM::InstBinaryMod(ssize_t offset) {
   CurrentStack().emplace_back(std::move(slot));
 }
 
+// Bitwise AND: lhs & rhs (int only)
+void VM::InstBinaryBitwiseAnd(ssize_t offset) {
+  Slot rhs = std::move(CurrentStack().back());
+  CurrentStack().pop_back();
+  Slot lhs = std::move(CurrentStack().back());
+  CurrentStack().pop_back();
+  if (lhs.type == SlotInt && rhs.type == SlotInt) {
+    Slot slot;
+    slot.type = SlotInt;
+    slot.value.int_ = lhs.value.int_ & rhs.value.int_;
+    LOG_OUT << "result: " << ToString(lhs) << " & " << ToString(rhs) << " = " << ToString(slot);
+    CurrentStack().emplace_back(std::move(slot));
+  } else {
+    throw RuntimeError(
+      "error: bitwise AND only supports int, but got {" + ToString(lhs) + ", " + ToString(rhs) + "}.",
+      GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+}
+
+// Bitwise OR: lhs | rhs (int only)
+void VM::InstBinaryBitwiseOr(ssize_t offset) {
+  Slot rhs = std::move(CurrentStack().back());
+  CurrentStack().pop_back();
+  Slot lhs = std::move(CurrentStack().back());
+  CurrentStack().pop_back();
+  if (lhs.type == SlotInt && rhs.type == SlotInt) {
+    Slot slot;
+    slot.type = SlotInt;
+    slot.value.int_ = lhs.value.int_ | rhs.value.int_;
+    LOG_OUT << "result: " << ToString(lhs) << " | " << ToString(rhs) << " = " << ToString(slot);
+    CurrentStack().emplace_back(std::move(slot));
+  } else {
+    throw RuntimeError(
+      "error: bitwise OR only supports int, but got {" + ToString(lhs) + ", " + ToString(rhs) + "}.",
+      GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+}
+
+// Bitwise XOR: lhs ^ rhs (int only)
+void VM::InstBinaryBitwiseXor(ssize_t offset) {
+  Slot rhs = std::move(CurrentStack().back());
+  CurrentStack().pop_back();
+  Slot lhs = std::move(CurrentStack().back());
+  CurrentStack().pop_back();
+  if (lhs.type == SlotInt && rhs.type == SlotInt) {
+    Slot slot;
+    slot.type = SlotInt;
+    slot.value.int_ = lhs.value.int_ ^ rhs.value.int_;
+    LOG_OUT << "result: " << ToString(lhs) << " ^ " << ToString(rhs) << " = " << ToString(slot);
+    CurrentStack().emplace_back(std::move(slot));
+  } else {
+    throw RuntimeError(
+      "error: bitwise XOR only supports int, but got {" + ToString(lhs) + ", " + ToString(rhs) + "}.",
+      GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+}
+
+// Left shift: lhs << rhs (int only)
+void VM::InstBinaryShiftLeft(ssize_t offset) {
+  Slot rhs = std::move(CurrentStack().back());
+  CurrentStack().pop_back();
+  Slot lhs = std::move(CurrentStack().back());
+  CurrentStack().pop_back();
+  if (lhs.type == SlotInt && rhs.type == SlotInt) {
+    Slot slot;
+    slot.type = SlotInt;
+    slot.value.int_ = lhs.value.int_ << rhs.value.int_;
+    LOG_OUT << "result: " << ToString(lhs) << " << " << ToString(rhs) << " = " << ToString(slot);
+    CurrentStack().emplace_back(std::move(slot));
+  } else {
+    throw RuntimeError(
+      "error: left shift only supports int, but got {" + ToString(lhs) + ", " + ToString(rhs) + "}.",
+      GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+}
+
+// Right shift: lhs >> rhs (int only, arithmetic shift)
+void VM::InstBinaryShiftRight(ssize_t offset) {
+  Slot rhs = std::move(CurrentStack().back());
+  CurrentStack().pop_back();
+  Slot lhs = std::move(CurrentStack().back());
+  CurrentStack().pop_back();
+  if (lhs.type == SlotInt && rhs.type == SlotInt) {
+    Slot slot;
+    slot.type = SlotInt;
+    slot.value.int_ = lhs.value.int_ >> rhs.value.int_;
+    LOG_OUT << "result: " << ToString(lhs) << " >> " << ToString(rhs) << " = " << ToString(slot);
+    CurrentStack().emplace_back(std::move(slot));
+  } else {
+    throw RuntimeError(
+      "error: right shift only supports int, but got {" + ToString(lhs) + ", " + ToString(rhs) + "}.",
+      GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+}
+
 // Unary operations
 UNARY_MINUS_OP()  // VM::InstUnaryMinus
 UNARY_NOT_OP()    // VM::InstUnaryNot
@@ -6671,7 +6766,7 @@ void VM::InstCallMethodExplicit(ssize_t offset) {
           << obj->className;
 }
 
-// Unary tilde: list reverse (~arr)
+// Unary tilde: bitwise NOT on int, list reverse (~arr)
 void VM::InstUnaryTilde(ssize_t offset) {
   (void)offset;
   if (CurrentStack().empty()) {
@@ -6680,7 +6775,14 @@ void VM::InstUnaryTilde(ssize_t offset) {
   }
   Slot val = std::move(CurrentStack().back());
   CurrentStack().pop_back();
-  if (val.type == SlotObject) {
+  if (val.type == SlotInt) {
+    Slot slot;
+    slot.type = SlotInt;
+    slot.value.int_ = ~val.value.int_;
+    LOG_OUT << "unary tilde: ~" << ToString(val) << " = " << ToString(slot);
+    CurrentStack().emplace_back(std::move(slot));
+    return;
+  } else if (val.type == SlotObject) {
     Object *srcObj = static_cast<Object *>(val.value.addr);
     if (srcObj->arrayData != nullptr) {
       Array *srcData = srcObj->arrayData;
@@ -6701,7 +6803,7 @@ void VM::InstUnaryTilde(ssize_t offset) {
       return;
     }
   }
-  throw RuntimeError("error: unary tilde only supports array/list, got: " + ToString(val), GetCurrentLineno(),
+  throw RuntimeError("error: unary tilde only supports int or array/list, got: " + ToString(val), GetCurrentLineno(),
                      GetCurrentColStart(), GetCurrentColLen());
 }
 

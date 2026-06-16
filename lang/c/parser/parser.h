@@ -47,6 +47,10 @@ class Parser {
   ExprPtr ParseLogicalOr();
   ExprPtr ParseLogicalAnd();
   ExprPtr ParseLogical();
+  ExprPtr ParseBitwiseOr();
+  ExprPtr ParseBitwiseXor();
+  ExprPtr ParseBitwiseAnd();
+  ExprPtr ParseShift();
   ExprPtr ParseComparison();
   ExprPtr ParseAdditive();
   ExprPtr ParseMultiplicative();

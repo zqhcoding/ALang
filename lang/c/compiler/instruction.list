@@ -30,6 +30,11 @@ INSTRUCTION(BinarySub)   // Do binary sub operation.
 INSTRUCTION(BinaryMul)   // Do binary mul operation.
 INSTRUCTION(BinaryDiv)   // Do binary div operation.
 INSTRUCTION(BinaryMod)   // Do binary modulo operation.
+INSTRUCTION(BinaryBitwiseAnd)  // Do binary bitwise AND operation.
+INSTRUCTION(BinaryBitwiseOr)   // Do binary bitwise OR operation.
+INSTRUCTION(BinaryBitwiseXor)  // Do binary bitwise XOR operation.
+INSTRUCTION(BinaryShiftLeft)   // Do binary left shift operation.
+INSTRUCTION(BinaryShiftRight)  // Do binary right shift operation.
 INSTRUCTION(UnaryMinus)  // Do unary minus operation (negate value).
 INSTRUCTION(UnaryNot)    // Do unary logical not operation (invert boolean).
 INSTRUCTION(DoCall)      // Call function or graph in new frame.

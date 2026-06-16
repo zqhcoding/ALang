@@ -30,12 +30,20 @@ OPERATOR(SubAssign)     // -=
 OPERATOR(MulAssign)     // *=
 OPERATOR(DivAssign)     // /=
 OPERATOR(ModAssign)     // %=
+OPERATOR(BitwiseAnd)    // &
+OPERATOR(BitwiseOr)     // |
+OPERATOR(BitwiseXor)    // ^
+OPERATOR(AndAssign)     // &=
+OPERATOR(OrAssign)      // |=
+OPERATOR(XorAssign)     // ^=
+OPERATOR(ShiftLeftAssign) // <<=
+OPERATOR(ShiftRightAssign) // >>=
 OPERATOR(Assign)        // =
 OPERATOR(Add)           // +
 OPERATOR(Sub)           // -
 OPERATOR(Mul)           // *
 OPERATOR(Div)           // /
 OPERATOR(Mod)           // %
-OPERATOR(Tilde)         // ~ (list reverse operator)
+OPERATOR(Tilde)         // ~ (bitwise not on int, list reverse on list)
 OPERATOR(StdCin)        // <:
 OPERATOR(StdCout)       // >:

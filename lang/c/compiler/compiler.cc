@@ -940,6 +940,36 @@ bool Compiler::CompileAugAssign(StmtConstPtr stmt) {
       AddInstruction(call);
       break;
     }
+    case OpId_BitwiseAnd: {
+      InstCall call = {
+        .inst = Inst_BinaryBitwiseAnd, .offset = 0, .lineno = lineno, .colStart = target->columnStart, .colLen = targetColLen};
+      AddInstruction(call);
+      break;
+    }
+    case OpId_BitwiseOr: {
+      InstCall call = {
+        .inst = Inst_BinaryBitwiseOr, .offset = 0, .lineno = lineno, .colStart = target->columnStart, .colLen = targetColLen};
+      AddInstruction(call);
+      break;
+    }
+    case OpId_BitwiseXor: {
+      InstCall call = {
+        .inst = Inst_BinaryBitwiseXor, .offset = 0, .lineno = lineno, .colStart = target->columnStart, .colLen = targetColLen};
+      AddInstruction(call);
+      break;
+    }
+    case OpId_ShiftLeft: {
+      InstCall call = {
+        .inst = Inst_BinaryShiftLeft, .offset = 0, .lineno = lineno, .colStart = target->columnStart, .colLen = targetColLen};
+      AddInstruction(call);
+      break;
+    }
+    case OpId_ShiftRight: {
+      InstCall call = {
+        .inst = Inst_BinaryShiftRight, .offset = 0, .lineno = lineno, .colStart = target->columnStart, .colLen = targetColLen};
+      AddInstruction(call);
+      break;
+    }
     default: {
       LOG_ERROR << "Unsupported augmented assignment operator: " << op;
       return false;
@@ -3162,6 +3192,26 @@ bool Compiler::CompileBinary(ExprConstPtr expr) {
     case OpId_Mod: {
       AddInstruction(
         {.inst = Inst_BinaryMod, .offset = 0, .lineno = lineno, .colStart = expr->columnStart, .colLen = binColLen});
+      return true;
+    }
+    case OpId_BitwiseAnd: {
+      AddInstruction({.inst = Inst_BinaryBitwiseAnd, .offset = 0, .lineno = lineno, .colStart = expr->columnStart, .colLen = binColLen});
+      return true;
+    }
+    case OpId_BitwiseOr: {
+      AddInstruction({.inst = Inst_BinaryBitwiseOr, .offset = 0, .lineno = lineno, .colStart = expr->columnStart, .colLen = binColLen});
+      return true;
+    }
+    case OpId_BitwiseXor: {
+      AddInstruction({.inst = Inst_BinaryBitwiseXor, .offset = 0, .lineno = lineno, .colStart = expr->columnStart, .colLen = binColLen});
+      return true;
+    }
+    case OpId_ShiftLeft: {
+      AddInstruction({.inst = Inst_BinaryShiftLeft, .offset = 0, .lineno = lineno, .colStart = expr->columnStart, .colLen = binColLen});
+      return true;
+    }
+    case OpId_ShiftRight: {
+      AddInstruction({.inst = Inst_BinaryShiftRight, .offset = 0, .lineno = lineno, .colStart = expr->columnStart, .colLen = binColLen});
       return true;
     }
     case OpId_Equal:

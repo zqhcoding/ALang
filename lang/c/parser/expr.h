@@ -59,6 +59,55 @@ static inline bool MatchAnd(TokenConstPtr token) {
 }
 }  // namespace LogicalPattern
 
+namespace BitwiseOrPattern {
+static inline bool Match(TokenConstPtr token) {
+  if (token == nullptr) {
+    return false;
+  }
+  if (token->type == TokenType_Operator && token->data.op == OpId_BitwiseOr) {
+    return true;
+  }
+  return false;
+}
+}  // namespace BitwiseOrPattern
+
+namespace BitwiseXorPattern {
+static inline bool Match(TokenConstPtr token) {
+  if (token == nullptr) {
+    return false;
+  }
+  if (token->type == TokenType_Operator && token->data.op == OpId_BitwiseXor) {
+    return true;
+  }
+  return false;
+}
+}  // namespace BitwiseXorPattern
+
+namespace BitwiseAndPattern {
+static inline bool Match(TokenConstPtr token) {
+  if (token == nullptr) {
+    return false;
+  }
+  if (token->type == TokenType_Operator && token->data.op == OpId_BitwiseAnd) {
+    return true;
+  }
+  return false;
+}
+}  // namespace BitwiseAndPattern
+
+namespace ShiftPattern {
+static inline bool Match(TokenConstPtr token) {
+  if (token == nullptr) {
+    return false;
+  }
+  if (token->type == TokenType_Operator &&
+      (token->data.op == OpId_ShiftLeft || token->data.op == OpId_ShiftRight)) {
+    return true;
+  }
+  return false;
+}
+}  // namespace ShiftPattern
+
 namespace ComparisonPattern {
 static inline bool Match(TokenConstPtr token) {
   if (token == nullptr) {

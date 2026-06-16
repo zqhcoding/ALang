@@ -50,7 +50,9 @@ static inline bool Match(TokenConstPtr token) {
   }
   if (token->type == TokenType_Operator &&
       (token->data.op == OpId_AddAssign || token->data.op == OpId_SubAssign || token->data.op == OpId_MulAssign ||
-       token->data.op == OpId_DivAssign || token->data.op == OpId_ModAssign)) {
+       token->data.op == OpId_DivAssign || token->data.op == OpId_ModAssign ||
+       token->data.op == OpId_AndAssign || token->data.op == OpId_OrAssign || token->data.op == OpId_XorAssign ||
+       token->data.op == OpId_ShiftLeftAssign || token->data.op == OpId_ShiftRightAssign)) {
     return true;
   }
   return false;
@@ -598,6 +600,26 @@ static inline StmtPtr MakeAugAssignStmt(ExprConstPtr target, OpId op, ExprConstP
     }
     case OpId_ModAssign: {
       stmt->stmt.AugAssign.op = OpId_Mod;
+      break;
+    }
+    case OpId_AndAssign: {
+      stmt->stmt.AugAssign.op = OpId_BitwiseAnd;
+      break;
+    }
+    case OpId_OrAssign: {
+      stmt->stmt.AugAssign.op = OpId_BitwiseOr;
+      break;
+    }
+    case OpId_XorAssign: {
+      stmt->stmt.AugAssign.op = OpId_BitwiseXor;
+      break;
+    }
+    case OpId_ShiftLeftAssign: {
+      stmt->stmt.AugAssign.op = OpId_ShiftLeft;
+      break;
+    }
+    case OpId_ShiftRightAssign: {
+      stmt->stmt.AugAssign.op = OpId_ShiftRight;
       break;
     }
     default: {

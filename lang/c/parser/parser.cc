@@ -79,13 +79,73 @@ ExprPtr Parser::ParseLogicalOr() {
 }
 
 ExprPtr Parser::ParseLogicalAnd() {
-  ExprPtr left = ParseComparison();
+  ExprPtr left = ParseBitwiseOr();
   if (left == nullptr) {
     return nullptr;
   }
   for (EVER) {
     SkipCommentTokens();
     if (!ExprPattern::LogicalPattern::MatchAnd(CurrentToken())) {
+      break;
+    }
+    TokenConstPtr op = GetToken();
+    ExprPtr right = ParseBitwiseOr();
+    if (right == nullptr) {
+      return nullptr;
+    }
+    left = MakeBinaryExpr(op, left, right);
+  }
+  return left;
+}
+
+ExprPtr Parser::ParseBitwiseOr() {
+  ExprPtr left = ParseBitwiseXor();
+  if (left == nullptr) {
+    return nullptr;
+  }
+  for (EVER) {
+    SkipCommentTokens();
+    if (!ExprPattern::BitwiseOrPattern::Match(CurrentToken())) {
+      break;
+    }
+    TokenConstPtr op = GetToken();
+    ExprPtr right = ParseBitwiseXor();
+    if (right == nullptr) {
+      return nullptr;
+    }
+    left = MakeBinaryExpr(op, left, right);
+  }
+  return left;
+}
+
+ExprPtr Parser::ParseBitwiseXor() {
+  ExprPtr left = ParseBitwiseAnd();
+  if (left == nullptr) {
+    return nullptr;
+  }
+  for (EVER) {
+    SkipCommentTokens();
+    if (!ExprPattern::BitwiseXorPattern::Match(CurrentToken())) {
+      break;
+    }
+    TokenConstPtr op = GetToken();
+    ExprPtr right = ParseBitwiseAnd();
+    if (right == nullptr) {
+      return nullptr;
+    }
+    left = MakeBinaryExpr(op, left, right);
+  }
+  return left;
+}
+
+ExprPtr Parser::ParseBitwiseAnd() {
+  ExprPtr left = ParseComparison();
+  if (left == nullptr) {
+    return nullptr;
+  }
+  for (EVER) {
+    SkipCommentTokens();
+    if (!ExprPattern::BitwiseAndPattern::Match(CurrentToken())) {
       break;
     }
     TokenConstPtr op = GetToken();
@@ -101,13 +161,33 @@ ExprPtr Parser::ParseLogicalAnd() {
 ExprPtr Parser::ParseLogical() { return ParseLogicalOr(); }
 
 ExprPtr Parser::ParseComparison() {
-  ExprPtr left = ParseAdditive();
+  ExprPtr left = ParseShift();
   if (left == nullptr) {
     return nullptr;
   }
   for (EVER) {
     SkipCommentTokens();
     if (!ExprPattern::ComparisonPattern::Match(CurrentToken())) {
+      break;
+    }
+    TokenConstPtr op = GetToken();
+    ExprPtr right = ParseShift();
+    if (right == nullptr) {
+      return nullptr;
+    }
+    left = MakeBinaryExpr(op, left, right);
+  }
+  return left;
+}
+
+ExprPtr Parser::ParseShift() {
+  ExprPtr left = ParseAdditive();
+  if (left == nullptr) {
+    return nullptr;
+  }
+  for (EVER) {
+    SkipCommentTokens();
+    if (!ExprPattern::ShiftPattern::Match(CurrentToken())) {
       break;
     }
     TokenConstPtr op = GetToken();
