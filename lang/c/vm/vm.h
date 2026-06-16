@@ -1346,6 +1346,12 @@ class VM {
       LOG_OUT << "compare NC result: " << (res ? "true" : "false") << ", " << ToString(lhs) << ' ' << #CompareOpSymbol \
               << ' ' << ToString(rhs);                                                                                 \
       return res;                                                                                                      \
+    } else if (lhs.type == SlotObject && rhs.type == SlotObject) {                                                     \
+      bool res = (strcmp(#CompareOpSymbol, "==") == 0) ? (lhs.value.addr == rhs.value.addr) : true;                    \
+      if (strcmp(#CompareOpSymbol, "!=") == 0) res = (lhs.value.addr != rhs.value.addr);                               \
+      LOG_OUT << "compare OO result: " << (res ? "true" : "false") << ", " << ToString(lhs) << ' ' << #CompareOpSymbol \
+              << ' ' << ToString(rhs);                                                                                 \
+      return res;                                                                                                      \
     } else {                                                                                                           \
       throw std::runtime_error("Unexcepted constant");                                                                 \
     }                                                                                                                  \

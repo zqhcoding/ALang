@@ -2344,6 +2344,35 @@ acc.set_id(42)
 - `obj._attr` 和 `obj._method()` 从外部访问会触发编译错误
 - 以 `_` 开头的标识符仍符合命名规则，但具有访问限制语义
 
+### 7.11 原生类（Native Classes）
+
+原生类是由 C++ 后端在运行时注册的特殊类。它们与普通 A-Lang 类的使用方式相同——通过 `ClassName(args)` 构造函数创建实例，可访问属性、赋值变量。
+
+当前 A-Lang 内置的原生类：
+
+| 类名 | 属性 | 说明 |
+|---|---|---|
+| `Exception` | `message` | 异常对象，可通过 `throw Exception("msg")` 抛出 |
+
+```al
+# 通过构造语法创建原生类实例
+e = Exception("error message")
+
+# 属性访问
+<: e.message              # "error message"
+
+# 类型检查
+<: type(e).name           # "exception"
+
+# 作为函数参数
+throw Exception("fail")
+```
+
+**限制：**
+- 原生类的定义和注册只能在 C++ 侧完成，用户代码无法定义新的原生类
+- 普通 A-Lang 类目前无法继承原生类
+- 原生类的构造函数使用位置参数（不支持命名参数），未提供的参数对应属性使用默认值或 void
+
 ---
 
 ## 8. 数组/列表
@@ -5015,6 +5044,10 @@ throw "message"
 throw 404
 throw %"invalid value: {x}"
 
+# 使用 Exception 原生类
+throw Exception("custom error")
+throw Exception(%"invalid value: {x}")
+
 # 捕获运行时错误（类型不匹配、除零等）
 try {
   x = 10 / 0
@@ -5095,8 +5128,31 @@ try {
 }
 ```
 
+##### Exception 原生类
+
+A-Lang 内置了一个名为 `Exception` 的**原生类（native class）**，可通过构造函数直接创建异常对象：
+
+```al
+e = Exception("something went wrong")
+<: e                      # <filename:lineno:colno>: something went wrong
+<: e.message              # "something went wrong"
+<: type(e).name           # "exception"
+```
+
+`Exception` 对象可以通过 `throw` 抛出，在 `catch` 中捕获后访问其 `.message` 属性：
+
+```al
+try {
+  throw Exception("custom error")
+} catch e {
+  <: e.message            # "custom error"
+  <: type(e).name          # "exception"
+}
+```
+
 **特性说明：**
-- `type(e).name` 返回 `"exception"`（仅限 RuntimeError），用户 `throw` 的值保持原始类型
+- `type(e).name` 返回 `"exception"`——无论是主动构造的 `Exception("msg")` 还是捕获的 RuntimeError
+- 用户 `throw` 的值保持原始类型（如 `throw "hello"` 仍为 `str`）
 - `<: e` 格式：`<filename:lineno:colno>: <message>`，包含源代码位置信息
 - exception 类型可作为 dict key 使用，按对象指针比较
 - 异常对象使用 GC 自动管理生命周期
