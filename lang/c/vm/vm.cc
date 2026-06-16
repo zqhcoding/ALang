@@ -36,6 +36,37 @@
 #if !defined(_WIN32)
 #include <termios.h>
 #include <unistd.h>
+
+namespace lang {
+namespace native {
+
+void RegisterNativeClassHandlers(vm::VM &vm) {
+  for (const auto &def : NativeClassRegistry::Instance().All()) {
+    if (def.factory) {
+      vm.RegisterNativeClass(def.name, def.attrNames, def.factory);
+    }
+  }
+}
+
+}  // namespace native
+
+namespace vm {
+
+void VM::RegisterNativeClass(const std::string &name,
+                              const std::vector<std::string> &attrNames,
+                              native::NativeClassFactory factory) {
+  nativeClassIndex_[name] = nativeClasses_.size();
+  nativeClasses_.push_back({name, attrNames,
+      [factory](VM *vm, const std::vector<Slot> &args,
+                 const std::string &filename,
+                 int lineno, int colStart, int colLen) -> Slot {
+        return factory(args, filename, lineno, colStart, colLen);
+      }});
+}
+
+}  // namespace vm
+}  // namespace lang
+
 #endif
 
 namespace lang {
@@ -3603,6 +3634,16 @@ void VM::InstLoadGlobal(ssize_t offset) {
   auto *slot = &GlobalVars()[offset];
   LOG_OUT << "load: " << ToString(*slot);
   if (slot->type == SlotInvalid || slot->type == SlotEnd) {
+    // Check if this name is a registered native class (lazy creation).
+    auto ncIt = nativeClassIndex_.find(name);
+    if (ncIt != nativeClassIndex_.end()) {
+      Slot ncSlot;
+      ncSlot.type = SlotNativeClass;
+      ncSlot.value.offset = static_cast<int64_t>(ncIt->second);
+      *slot = ncSlot;
+      CurrentStack().emplace_back(ncSlot);
+      return;
+    }
     throw RuntimeError("error: undefined symbol '" + name + "'", GetCurrentLineno(), GetCurrentColStart(),
                        GetCurrentColLen());
   }
@@ -5479,6 +5520,10 @@ void VM::InstJumpTrue(ssize_t offset) {
       condition = true;
       break;
     }
+    case SlotNativeClass: {
+      condition = true;
+      break;
+    }
     default: {
       throw RuntimeError("error: the condition type is not usable as boolean: '" + ToString(slot) + "'.",
                          GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
@@ -5523,6 +5568,10 @@ void VM::InstJumpFalse(ssize_t offset) {
       break;
     }
     case SlotException: {
+      condition = true;
+      break;
+    }
+    case SlotNativeClass: {
       condition = true;
       break;
     }
@@ -5748,6 +5797,20 @@ void VM::InstNewObject(ssize_t offset) {
   // 2. Pop class slot (analogous to DoCall pop function slot)
   const Slot &classSlot = CurrentStack().back();
   CurrentStack().pop_back();
+
+  if (classSlot.type == SlotNativeClass) {
+    // Native class instantiation — call registered factory directly.
+    size_t ncIndex = static_cast<size_t>(classSlot.value.offset);
+    if (ncIndex >= nativeClasses_.size()) {
+      throw RuntimeError("error: invalid native class index", GetCurrentLineno(),
+                         GetCurrentColStart(), GetCurrentColLen());
+    }
+    auto &entry = nativeClasses_[ncIndex];
+    Slot result = entry.factory(this, initArgs, filename_,
+                                GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    CurrentStack().emplace_back(std::move(result));
+    return;
+  }
 
   if (classSlot.type != SlotClass) {
     throw RuntimeError("error: expected class slot for NewObject, got: " + std::string(GetSlotTypeStr(classSlot)),

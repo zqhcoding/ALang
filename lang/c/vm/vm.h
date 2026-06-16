@@ -26,7 +26,10 @@
 #include <unordered_map>
 #include <unordered_set>
 
+#include <functional>
+
 #include "api/lang_module.h"
+#include "native/native_class.h"
 #include "compiler/compiler.h"
 #include "compiler/cache/bytecode_cache.h"
 #include "ops/ops_name.h"
@@ -84,6 +87,9 @@ enum SlotType {
 
   // Exception info (caught exception metadata).
   SlotException,
+
+  // Native class (C++ registered).
+  SlotNativeClass,
 
   SlotEnd
 };
@@ -322,6 +328,9 @@ struct SlotHash {
       case SlotNativeFunc:
         h ^= std::hash<const void *>{}(s.value.addr);
         break;
+      case SlotNativeClass:
+        h ^= std::hash<size_t>{}(s.value.offset);
+        break;
       default:
         break;
     }
@@ -355,6 +364,8 @@ struct SlotEqual {
         return lhs.value.addr == rhs.value.addr;
       case SlotNativeFunc:
         return lhs.value.addr == rhs.value.addr;
+      case SlotNativeClass:
+        return lhs.value.offset == rhs.value.offset;
       default:
         return false;
     }
@@ -465,8 +476,8 @@ struct GcTypeFor<lang::vm::HeapFrame> {
 // Exception info: stores caught exception metadata for SlotException slots.
 struct ExceptionInfo {
   GcHeader header;
-  const char *filename;  // Interned source filename (no ownership needed)
-  const char *message;   // Interned error message (no ownership needed)
+  std::string filename;
+  std::string message;
   ssize_t lineno;
   int colStart;
   int colLen;
@@ -498,6 +509,9 @@ inline const char *GetSlotTypeStr(const Slot &slot) {
       return "graph";
     }
     case SlotClass: {
+      return "class";
+    }
+    case SlotNativeClass: {
       return "class";
     }
     case SlotModule: {
@@ -599,6 +613,10 @@ inline void GetSlotStr(const Slot &slot, std::stringstream &ss) {
     }
     case SlotClass: {
       ss << "class:" << slot.value.addr;
+      break;
+    }
+    case SlotNativeClass: {
+      ss << "native:" << slot.value.offset;
       break;
     }
     case SlotModule: {
@@ -736,6 +754,7 @@ class VM {
       : codes_{compiler->codes()}, filename_{compiler->filename()}, singleFunctionMode_{singleFunctionMode} {
     thrownValue_.type = SlotVoid;
     GcCollector::instance().SetVM(this);
+    native::RegisterNativeClassHandlers(*this);
     // GraphExecutor is lazily initialized when graph mode is actually needed
     // This avoids allocating 256MB memory pool for simple bytecode execution
   }
@@ -744,8 +763,14 @@ class VM {
       : codes_{codes}, filename_{filename}, singleFunctionMode_{singleFunctionMode} {
     thrownValue_.type = SlotVoid;
     GcCollector::instance().SetVM(this);
+    native::RegisterNativeClassHandlers(*this);
     // GraphExecutor is lazily initialized when graph mode is actually needed
   }
+  // Register a native class: name, attr names, and factory function.
+  void RegisterNativeClass(const std::string &name,
+                           const std::vector<std::string> &attrNames,
+                           native::NativeClassFactory factory);
+
   virtual ~VM() {
     // Close dlopen handles for native modules
     for (auto &[name, entry] : nativeModuleCache_) {
@@ -1037,6 +1062,15 @@ class VM {
 
   std::string filename_;
 
+  // Native class registration.
+  struct NativeClassEntry {
+    std::string name;
+    std::vector<std::string> attrNames;
+    std::function<Slot(VM*, const std::vector<Slot>&, const std::string&, int, int, int)> factory;
+  };
+  std::unordered_map<std::string, size_t> nativeClassIndex_;
+  std::vector<NativeClassEntry> nativeClasses_;
+
   parser::ModuleLoader nativeModuleLoader_;
   GcStringPool stringPool_;
   UpvaluePool upvaluePool_;
@@ -1304,6 +1338,12 @@ class VM {
       bool res = (strcmp(#CompareOpSymbol, "==") == 0) ? (lhs.value.addr == rhs.value.addr) : true;                    \
       if (strcmp(#CompareOpSymbol, "!=") == 0) res = (lhs.value.addr != rhs.value.addr);                               \
       LOG_OUT << "compare EX result: " << (res ? "true" : "false") << ", " << ToString(lhs) << ' ' << #CompareOpSymbol \
+              << ' ' << ToString(rhs);                                                                                 \
+      return res;                                                                                                      \
+    } else if (lhs.type == SlotNativeClass && rhs.type == SlotNativeClass) {                                           \
+      bool res = (strcmp(#CompareOpSymbol, "==") == 0) ? (lhs.value.offset == rhs.value.offset) : true;                \
+      if (strcmp(#CompareOpSymbol, "!=") == 0) res = (lhs.value.offset != rhs.value.offset);                           \
+      LOG_OUT << "compare NC result: " << (res ? "true" : "false") << ", " << ToString(lhs) << ' ' << #CompareOpSymbol \
               << ' ' << ToString(rhs);                                                                                 \
       return res;                                                                                                      \
     } else {                                                                                                           \

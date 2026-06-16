@@ -20,6 +20,8 @@
 
 #include "common/common.h"
 #include "ops/ops_name.h"
+#include "native/native_class.h"
+#include "native/exception.h"
 
 #include <memory>
 
@@ -4367,6 +4369,31 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
           exit(EXIT_FAILURE);
         }
 
+        // Native class path: info.classCodeIndex == static_cast<size_t>(-1) sentinel.
+        if (info.classCodeIndex == static_cast<size_t>(-1)) {
+          // Native classes have no Code entry. Push args in attrNames order.
+          for (size_t i = 0; i < info.attrNames.size(); ++i) {
+            if (i < argsList.len) {
+              CallExprHandler(argsList.values[i]);
+            } else {
+              // No user value — push void (factory receives SlotVoid for unspecified attrs).
+              InstCall loadVoid = {.inst = Inst_LoadConst,
+                                   .offset = -1,
+                                   .lineno = lineno,
+                                   .colStart = funcNameExpr->columnStart,
+                                   .colLen = callColLen};
+              AddInstruction(loadVoid);
+            }
+          }
+          InstCall newObj = {.inst = Inst_NewObject,
+                             .offset = static_cast<ssize_t>(info.attrNames.size()),
+                             .lineno = expr->lineStart,
+                             .colStart = expr->columnStart,
+                             .colLen = callColLen};
+          AddInstruction(newObj);
+          return true;
+        }
+
         // IMPORTANT: Push arguments in SYMBOL order, not attribute order
         // Symbols include nested classes at the front, which need placeholders
         // For nested classes (found in parent scope via scope chain):
@@ -5174,6 +5201,25 @@ void Compiler::Init() {
     codes_.emplace_back(Code{.type = CodeModule, .name = parser_->filename()});  // Preset module code.
   }
   InitIntrinsicSymbols();
+  InitNativeClasses();
+}
+
+void Compiler::InitNativeClasses() {
+  // Register all native classes.
+  native::RegisterException();
+
+  auto &registry = native::NativeClassRegistry::Instance();
+  for (const auto &def : registry.All()) {
+    // Register as a global symbol so the compiler can reference it.
+    AddGlobalSymbol(def.name);
+    // Track as a declared class so CompileCall emits InstNewObject instead of InstCall.
+    declaredClasses_.insert(def.name);
+    // Store ClassInfo with attribute names for initializer compilation.
+    ClassInfo info;
+    info.attrNames = def.attrNames;
+    info.classCodeIndex = static_cast<size_t>(-1);  // Sentinel: no Code entry for native classes
+    classInfos_[def.name] = info;
+  }
 }
 
 void Compiler::InitIntrinsicSymbols() {

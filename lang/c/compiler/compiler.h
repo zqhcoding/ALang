@@ -201,6 +201,7 @@ class Compiler {
   void RunDefaultPassPipeline();
   static void BuildDefaultPassPipeline(pass::PassManager *pm);
   void InitIntrinsicSymbols();
+  void InitNativeClasses();
 
   // Compile statement.
   bool CompileModule(StmtConstPtr stmt);
