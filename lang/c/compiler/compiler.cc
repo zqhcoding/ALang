@@ -1305,7 +1305,7 @@ bool Compiler::CompileFunction(StmtConstPtr stmt) {
       // Pre-convert default value at compile time
       switch (literal.kind) {
         case ConstType_int:
-          defaultValue.value.int_ = std::stoi(defaultParam);
+          defaultValue.value.int_ = std::stol(defaultParam, nullptr, 0);
           break;
         case ConstType_float:
           defaultValue.value.float_ = std::stod(defaultParam);
@@ -1811,7 +1811,7 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
         const auto &value = *iter->second->expr.Literal.value;
         switch (iter->second->expr.Literal.kind) {
           case ConstType_int:
-            cons.value.int_ = std::stoi(value);
+            cons.value.int_ = std::stol(value, nullptr, 0);
             break;
           case ConstType_float:
             cons.value.float_ = std::stod(value);
@@ -4102,7 +4102,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
             constIndex = static_cast<ssize_t>(constantPool(CurrentCodeIndex()).size());
             Constant cons = {.type = static_cast<ConstType>(constKind)};
             if (constKind == ConstType_int) {
-              cons.value.int_ = std::stoi(constValue);
+              cons.value.int_ = std::stol(constValue, nullptr, 0);
             } else {
               cons.value.float_ = std::stod(constValue);
             }
@@ -4899,7 +4899,7 @@ bool Compiler::CompileLiteral(ExprConstPtr expr) {
     // Pre-convert at compile time - store native values directly
     switch (kind) {
       case ConstType_int:
-        cons.value.int_ = std::stoi(value);
+        cons.value.int_ = std::stol(value, nullptr, 0);
         break;
       case ConstType_float:
         cons.value.float_ = std::stod(value);
@@ -5121,7 +5121,7 @@ ssize_t Compiler::FindConstantIndex(const std::string &str, int kind) {
         case ConstType_int: {
           try {
             size_t pos;
-            int val = std::stoi(str, &pos);
+            ssize_t val = std::stol(str, &pos, 0);
             return pos == str.size() && cons.value.int_ == val;
           } catch (...) {
             return false;

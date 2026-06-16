@@ -279,7 +279,7 @@ Slot VM::ConvertConstType(ConstType type, const std::string &value) {
     }
     case ConstType_int: {
       slot.type = SlotInt;
-      slot.value.int_ = std::stoi(value);
+      slot.value.int_ = std::stol(value, nullptr, 0);
       return slot;
     }
     case ConstType_float: {
@@ -4149,7 +4149,7 @@ void VM::InstCallIntrin(ssize_t offset) {
           break;
         case SlotString:
           try {
-            resultSlot.value.int_ = std::stoll(arg.value.str_);
+            resultSlot.value.int_ = std::stoll(arg.value.str_, nullptr, 0);
           } catch (...) {
             throw RuntimeError("error: cannot convert string to int: '" + std::string(arg.value.str_) + "'",
                                GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
@@ -4798,7 +4798,7 @@ void VM::InstCallIntrin(ssize_t offset) {
       } else {
         resultSlot.type = SlotInt;
         try {
-          resultSlot.value.int_ = std::stoi(str);
+          resultSlot.value.int_ = std::stol(str, nullptr, 0);
         } catch (std::invalid_argument &ex) {
           throw RuntimeError("error: invalid input for int type: " + str, GetCurrentLineno(), GetCurrentColStart(),
                              GetCurrentColLen());
@@ -5646,7 +5646,7 @@ void VM::InstStdCin(ssize_t offset) {
   } else {
     slot->type = SlotInt;
     try {
-      slot->value.int_ = std::stoi(str);
+      slot->value.int_ = std::stol(str, nullptr, 0);
     } catch (std::invalid_argument &ex) {
       throw RuntimeError("error: invalid input for int type: " + str, GetCurrentLineno(), GetCurrentColStart(),
                          GetCurrentColLen());

@@ -103,7 +103,7 @@ struct Constant {
   ConstType type{End};  // Constant type, default to invalid sentinel.
   union {
     void *addr{nullptr};
-    int int_;
+    ssize_t int_;
     double float_;
     bool bool_;
     const char *str;

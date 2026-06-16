@@ -56,10 +56,15 @@ function TestBitwiseXor() {
   bxor4 = 240 ^ 15
   <: %"  240 ^ 15 = {bxor4}\n"
 
+  # Hex versions
+  bxor5 = 0xFF ^ 0x0F
+  <: %"  0xFF ^ 0x0F = {bxor5}\n"
+
   assert(bxor1 == 6)
   assert(bxor2 == 6)
   assert(bxor3 == 0)
   assert(bxor4 == 255)
+  assert(bxor5 == 240)
   <: "  PASS: ^ works\n"
 }
 

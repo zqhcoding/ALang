@@ -91,6 +91,22 @@ int MatchBoolean(const char *start) {
   return pos;
 }
 
+int MatchHex(const char *start) {
+  int pos = 0;
+  if (start[pos] == '0' && (start[pos + 1] == 'x' || start[pos + 1] == 'X')) {
+    pos += 2;
+  } else {
+    return 0;
+  }
+  if (_hexadecimal.find(start[pos]) == _hexadecimal.end()) {
+    return 0;
+  }
+  while (_hexadecimal.find(start[pos]) != _hexadecimal.end()) {
+    ++pos;
+  }
+  return pos;
+}
+
 int MatchDecimal(const char *start) {
   int pos = 0;
   bool has_dot = false;
@@ -172,6 +188,22 @@ Token FindLiteral(const char *start) {
     token.data.lt = LiteralId_bool;
     token.start = start;
     token.len = pos;
+    token.name.assign(start, pos);
+    return token;
+  }
+  // Hexadecimal integer
+  pos = MatchHex(start);
+  if (pos != 0) {
+    Token token{.type = TokenType_Literal};
+    size_t count = 0;
+    LtId li = MatchLiteralType(start + pos, &count);
+    if (li == LiteralId_End) {
+      count = 0;
+      li = LiteralId_int;
+    }
+    token.data.lt = li;
+    token.start = start;
+    token.len = pos + count;
     token.name.assign(start, pos);
     return token;
   }
