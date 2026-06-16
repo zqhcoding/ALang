@@ -11,7 +11,7 @@ echo "========================================="
 echo
 
 # Check if build exists
-if [ ! -f "$PROJECT_ROOT/build/lang/alang" ]; then
+if [ ! -f "$PROJECT_ROOT/build/lang/al" ]; then
     echo "Error: Build not found. Please run 'bash build.sh' first."
     exit 1
 fi
@@ -78,7 +78,7 @@ if [ -d "$EXAMPLES_DIR" ]; then
             C_FILE="/tmp/${name%.al}.c"
             EXE_FILE="/tmp/${name%.al}"
 
-            $PROJECT_ROOT/build/lang/alang -e "$example" > "$C_FILE" 2>&1
+            $PROJECT_ROOT/build/lang/al -e "$example" > "$C_FILE" 2>&1
             if [ $? -ne 0 ]; then
                 echo "  ✗ Emit failed"
                 FAILED=$((FAILED + 1))

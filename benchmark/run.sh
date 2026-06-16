@@ -6,7 +6,7 @@ set -e
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(dirname "$SCRIPT_DIR")"
-ALANG_BIN="$PROJECT_ROOT/build/lang/alang"
+ALANG_BIN="$PROJECT_ROOT/build/lang/al"
 WARMUP=3    # Warmup runs (stabilize CPU cache, branch prediction, NUMA locality)
 RUNS=7      # Measured runs (take median, more runs = more stable)
 

@@ -1,6 +1,7 @@
 #!/bin/bash
 set -e
 
+VERSION="v0.1"
 
 ##################################################
 # Process build options
@@ -61,7 +62,7 @@ process_options()
 
 default_options
 process_options $@
-LANG_CMAKE_ARGS="${LANG_CMAKE_ARGS} $BUILD_TYPE $DEBUG $DEBUG_LOG_OUT $RUN_TENSOR"
+LANG_CMAKE_ARGS="${LANG_CMAKE_ARGS} -DLANG_VERSION=${VERSION} $BUILD_TYPE $DEBUG $DEBUG_LOG_OUT $RUN_TENSOR"
 PY_CMAKE_ARGS="${PY_CMAKE_ARGS} $BUILD_TYPE $DEBUG $DEBUG_LOG_OUT $RUN_TENSOR"
 # ENABLE_LIBHV_LOG env var is exported by -L flag; cmake reads it directly.
 
@@ -106,13 +107,13 @@ make
 ##################################################
 # Run essential test
 ##################################################
-# Run alang test
+# Run al test
 echo "=============================="
-echo "Run alang execution test cases:"
-echo "# 1/2: ./alang sample/fibonacci_20.al"
-$BUILD_DIR/lang/alang $LANG_PATH/lang/sample/fibonacci_20.al
-echo "# 2/2: ./alang sample/llm_sample.al"
-$BUILD_DIR/lang/alang $LANG_PATH/lang/sample/llm_sample.al
+echo "Run al execution test cases:"
+echo "# 1/2: ./al sample/fibonacci_20.al"
+$BUILD_DIR/lang/al $LANG_PATH/lang/sample/fibonacci_20.al
+echo "# 2/2: ./al sample/llm_sample.al"
+$BUILD_DIR/lang/al $LANG_PATH/lang/sample/llm_sample.al
 echo "=============================="
 
 # Run apy test
@@ -126,47 +127,65 @@ python $LANG_PATH/py/python/check_api.py
 
 
 ##################################################
-# Collect artifacts into ./output/
+# Collect artifacts
 ##################################################
 OUTPUT_DIR="${CURRENT_PATH}/output"
-mkdir -p "${OUTPUT_DIR}/bin" "${OUTPUT_DIR}/lib"
+AGENT_DIR="${CURRENT_PATH}/agent/lamed/.al"
 
-# Copy alang binary
-cp "${BUILD_DIR}/lang/alang" "${OUTPUT_DIR}/bin/alang"
+collect_to_dir() {
+  local target_dir="$1"
+  local need_patchelf="$2"
 
-# Copy native modules + libhv dependency
-cp "${BUILD_DIR}/modules/net/libnet.so" "${OUTPUT_DIR}/lib/libnet.so"
-cp "${BUILD_DIR}/modules/re/libre.so" "${OUTPUT_DIR}/lib/libre.so"
-cp "${BUILD_DIR}/modules/math/libmath.so" "${OUTPUT_DIR}/lib/libmath.so"
-cp "${BUILD_DIR}/modules/fs/libfs.so" "${OUTPUT_DIR}/lib/libfs.so"
-cp "${BUILD_DIR}/modules/time/libtime.so" "${OUTPUT_DIR}/lib/libtime.so"
-cp "${BUILD_DIR}/modules/os/libos.so" "${OUTPUT_DIR}/lib/libos.so"
-cp "${BUILD_DIR}/modules/json/libjson.so" "${OUTPUT_DIR}/lib/libjson.so"
+  # Clean target directory before copy
+  rm -rf "${target_dir:?}/"*
 
-# libhv.so is built by FetchContent
-if [ -f "${BUILD_DIR}/lib/libhv.so" ]; then
-  cp "${BUILD_DIR}/lib/libhv.so" "${OUTPUT_DIR}/lib/libhv.so"
-else
-  echo "Warning: libhv.so not found in build tree, skipping copy"
-fi
+  mkdir -p "${target_dir}/bin" "${target_dir}/lib"
 
-# Fix RPATH for libnet.so so it finds libhv.so alongside at runtime
-# The build tree embeds BUILD_RPATH (absolute path); override to $ORIGIN for portability
-if command -v patchelf &>/dev/null; then
-  patchelf --set-rpath '$ORIGIN' "${OUTPUT_DIR}/lib/libnet.so"
-else
-  echo "Warning: patchelf not found, libnet.so may not find libhv.so on other systems"
-fi
+  # Copy al binary and create alang symlink
+  cp "${BUILD_DIR}/lang/al" "${target_dir}/bin/al"
+  ln -sf "al" "${target_dir}/bin/alang"
+
+  # Copy native modules + libhv dependency
+  cp "${BUILD_DIR}/modules/net/libnet.so" "${target_dir}/lib/libnet.so"
+  cp "${BUILD_DIR}/modules/re/libre.so" "${target_dir}/lib/libre.so"
+  cp "${BUILD_DIR}/modules/math/libmath.so" "${target_dir}/lib/libmath.so"
+  cp "${BUILD_DIR}/modules/fs/libfs.so" "${target_dir}/lib/libfs.so"
+  cp "${BUILD_DIR}/modules/time/libtime.so" "${target_dir}/lib/libtime.so"
+  cp "${BUILD_DIR}/modules/os/libos.so" "${target_dir}/lib/libos.so"
+  cp "${BUILD_DIR}/modules/json/libjson.so" "${target_dir}/lib/libjson.so"
+
+  # libhv.so is built by FetchContent
+  if [ -f "${BUILD_DIR}/lib/libhv.so" ]; then
+    cp "${BUILD_DIR}/lib/libhv.so" "${target_dir}/lib/libhv.so"
+  fi
+
+  # Fix RPATH for libnet.so so it finds libhv.so alongside at runtime
+  if [ "$need_patchelf" = "yes" ] && command -v patchelf &>/dev/null; then
+    patchelf --set-rpath '$ORIGIN' "${target_dir}/lib/libnet.so"
+  fi
+
+  # Copy spec with version suffix
+  cp "${CURRENT_PATH}/A_LANG_SPECIFICATION.md" "${target_dir}/A_LANG_SPECIFICATION_${VERSION}.md"
+
+  echo "  ${target_dir}/bin/al"
+  echo "  ${target_dir}/bin/alang -> al"
+  echo "  ${target_dir}/A_LANG_SPECIFICATION_${VERSION}.md"
+}
 
 echo "=============================="
-echo "Artifacts collected to ${OUTPUT_DIR}/"
-echo "  ${OUTPUT_DIR}/bin/alang"
-echo "  ${OUTPUT_DIR}/lib/libnet.so"
-echo "  ${OUTPUT_DIR}/lib/libhv.so"
-echo "  ${OUTPUT_DIR}/lib/libre.so"
-echo "  ${OUTPUT_DIR}/lib/libmath.so"
-echo "  ${OUTPUT_DIR}/lib/libfs.so"
-echo "  ${OUTPUT_DIR}/lib/libtime.so"
-echo "  ${OUTPUT_DIR}/lib/libos.so"
-echo "  ${OUTPUT_DIR}/lib/libjson.so"
+echo "Collecting artifacts..."
+echo "=============================="
+
+# Collect to output/
+collect_to_dir "${OUTPUT_DIR}" "yes"
+
+# Collect to agent/lamed/.al/
+collect_to_dir "${AGENT_DIR}" "yes"
+
+if [ -f "${BUILD_DIR}/lib/libhv.so" ]; then
+  echo "  (libhv.so included)"
+else
+  echo "  Warning: libhv.so not found in build tree, skipping copy" >&2
+fi
+
 echo "=============================="

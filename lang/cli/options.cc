@@ -71,11 +71,14 @@ fields will be defaulted to 0, and need not be specified):
 
 An options vector should be terminated by an option with all fields zero.*/
 
-const char *argp_program_version = "a-lang v0.1";
+#ifndef LANG_VERSION
+#error "LANG_VERSION not defined. Set it via cmake -DLANG_VERSION=<version> in build.sh"
+#endif
+const char *argp_program_version = "Λ-Lang " LANG_VERSION;
 const char *argp_program_bug_address = "<zqhcoder@gmail.com>";
 
 /* Program documentation. */
-static char doc[] = "alang -- a program to compile and run a-lang codes.";
+static char doc[] = "Λ-Lang -- a program to compile and run Λ-Lang codes.";
 
 /* A description of the arguments we accept. */
 static char args_doc[] = "[*.al or 'code string']"; /* Auto-detected: .al file or code string */
@@ -101,6 +104,7 @@ static struct argp_option options[] = {
   {"from-cache", 'f', 0, 0, "Run from .alc bytecode cache without source files"},
   {"bundle", 'B', 0, 0, "Create .alb bundle directory from compiled program"},
   {"bundle-output", 3, "<DIR>", 0, "Output bundle directory path (used with --bundle)"},
+  {"version", 'V', 0, 0, "Show program version"},
   {0}};
 
 /* Parse a single option. */
@@ -174,6 +178,10 @@ static error_t ParseOption(int key, char *arg, struct argp_state *state) {
     case 3: /* --bundle-output option */
       arguments->bundleOutput = arg;
       break;
+
+    case 'V': /* --version option */
+      std::cout << argp_program_version << std::endl;
+      exit(0);
 
     case ARGP_KEY_INIT:
       break;

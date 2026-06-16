@@ -33,8 +33,13 @@ add_subdirectory(rt)
 set(ALANG_OBJ lexer_obj parser_obj pass_obj compiler_obj vm_obj tensor_obj runtime_obj ops_obj ir_pass_obj emit_obj dl)
 
 # Create alang execution file
-add_executable(alang cli/main.cc cli/options.cc)
-target_link_libraries(alang ${ALANG_OBJ})
+add_executable(al cli/main.cc cli/options.cc)
+target_link_libraries(al ${ALANG_OBJ})
+
+# Pass version from build.sh to C++ code
+if(DEFINED LANG_VERSION)
+  target_compile_definitions(al PRIVATE LANG_VERSION="${LANG_VERSION}")
+endif()
 
 # Create shared library. target_compile_options(lang PRIVATE -fPIC)
 add_library(lang SHARED api/c_api.cc)

@@ -23,8 +23,8 @@ echo "[Step 1] Building project..."
 cd "$PROJECT_DIR"
 bash build.sh 2>&1 | tee -a "$LOG_FILE"
 
-if [ ! -f "${BUILD_DIR}/lang/alang" ]; then
-    echo "ERROR: Build failed - alang executable not found"
+if [ ! -f "${BUILD_DIR}/lang/al" ]; then
+    echo "ERROR: Build failed - al executable not found"
     exit 1
 fi
 echo "Build successful"
@@ -36,7 +36,7 @@ VM_PASS=0
 VM_FAIL=0
 
 for sample in lang/sample/*.al; do
-    if timeout 5 "${BUILD_DIR}/lang/alang" "$sample" > /tmp/vm_test_output.txt 2>&1; then
+    if timeout 5 "${BUILD_DIR}/lang/al" "$sample" > /tmp/vm_test_output.txt 2>&1; then
         VM_PASS=$((VM_PASS + 1))
         echo "  [VM PASS] $sample"
     else
@@ -59,7 +59,7 @@ for test_file in tests/samples/*.al; do
         echo "  Testing: $test_file"
 
         # Generate C code
-        "${BUILD_DIR}/lang/alang" -e "$test_file" > /tmp/test_emit.c 2>&1
+        "${BUILD_DIR}/lang/al" -e "$test_file" > /tmp/test_emit.c 2>&1
 
         # Compile C code
         if gcc -o /tmp/test_emit /tmp/test_emit.c 2>&1; then
@@ -67,7 +67,7 @@ for test_file in tests/samples/*.al; do
             timeout 5 /tmp/test_emit > /tmp/c_output.txt 2>&1
 
             # Run VM for comparison
-            timeout 5 "${BUILD_DIR}/lang/alang" "$test_file" > /tmp/vm_output.txt 2>&1
+            timeout 5 "${BUILD_DIR}/lang/al" "$test_file" > /tmp/vm_output.txt 2>&1
 
             echo "    [PASS] $test_file"
         else

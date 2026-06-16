@@ -6,7 +6,7 @@ set -e
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
-ALANG_EXEC="${PROJECT_DIR}/build/lang/alang"
+ALANG_EXEC="${PROJECT_DIR}/build/lang/al"
 TEST_DIR="${PROJECT_DIR}/tests"
 SAMPLE_DIR="${PROJECT_DIR}/lang/sample"
 

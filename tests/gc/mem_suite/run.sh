@@ -6,7 +6,7 @@ set -e
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/../../.." && pwd)"
-ALANG_BIN="${ALANG_BIN:-$PROJECT_ROOT/build/lang/alang}"
+ALANG_BIN="${ALANG_BIN:-$PROJECT_ROOT/build/lang/al}"
 MONITOR="$SCRIPT_DIR/mem_monitor.py"
 SRC_DIR="$SCRIPT_DIR/src"
 RESULTS_DIR="$SCRIPT_DIR/results"

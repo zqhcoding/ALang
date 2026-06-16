@@ -1,8 +1,8 @@
-# A-Lang 语言规格说明书
+# Λ-Lang (ALang) 语言规格说明书
 
 ## 概述
 
-A-Lang 是一门**字节码解释型**编程语言，支持函数式和面向对象编程范式。
+Λ-Lang (ALang) 是一门**字节码解释型**编程语言，支持函数式和面向对象编程范式。
 
 ### 核心设计
 - **类 C 风格块语法**：使用 `{ }` 定义代码块，空格/tab用于分隔，分号不用于语句分隔，缩进无语法作用
@@ -26,7 +26,7 @@ A-Lang 是一门**字节码解释型**编程语言，支持函数式和面向对
 
 ### 标识符命名规则
 
-A-Lang 中的标识符（变量名、函数名、类名、模块名等）必须遵循以下规则：
+标识符（变量名、函数名、类名、模块名等）必须遵循以下规则：
 
 **基本规则：**
 - **首字符**：必须为字母（`a-z`、`A-Z`）或下划线 `_`
@@ -57,7 +57,7 @@ A-Lang 中的标识符（变量名、函数名、类名、模块名等）必须�
 
 ## 1. 注释
 
-A-Lang 支持多种注释语法。包括单行注释：`//`，`#`，和块注释：`/*...*/`，三引号块注释：`'''...'''` / `"""..."""`。多种注释风格可以在同一文件中混用，但建议风格统一。
+支持多种注释语法。包括单行注释：`//`，`#`，和块注释：`/*...*/`，三引号块注释：`'''...'''` / `"""..."""`。多种注释风格可以在同一文件中混用，但建议风格统一。
 
 ### 1.1 单行注释
 
@@ -276,7 +276,7 @@ f = false
 
 ### 2.6 数组字面量
 
-**重要：A-Lang 使用方括号 `[ ]` 定义数组。**
+**重要：使用方括号 `[ ]` 定义数组。**
 
 **基本数组：**
 ```al
@@ -346,7 +346,7 @@ result = 5 * 10 + 3  # 表达式赋值
 
 ### 3.3 类型注解
 
-A-Lang 支持多种类型注解语法：
+支持多种类型注解语法：
 
 #### 3.3.1 值后注解
 
@@ -795,7 +795,7 @@ sum = 10 + 20
 a = -sum        # a = -30
 ```
 
-**注意：** A-Lang 中 `(expr)` 是表达式分组（与 `[expr]` 单元素数组区分），因此可以直接对括号内的表达式应用一元运算符：
+**注意：** `(expr)` 是表达式分组（与 `[expr]` 单元素数组区分），因此可以直接对括号内的表达式应用一元运算符：
 
 ```al
 # 正确方式（表达式分组）:
@@ -1353,7 +1353,7 @@ function return_bool() {
 
 **命名规则：** 函数名遵循标识符通用规则（见概述「标识符命名规则」）。推荐使用 **PascalCase** 命名风格（如 `ComputeSum`、`ProcessData`），也支持下划线风格（如 `calculate_average`）。
 
-A-Lang 支持多种函数定义关键字：`function`、`func`、`def`、`method`。
+支持多种函数定义关键字：`function`、`func`、`def`、`method`。
 
 #### 6.1.1 无参数函数
 
@@ -1639,7 +1639,7 @@ function fib_with_memo() {
 
 ### 6.6 函数别名关键字
 
-A-Lang 支持多种函数定义关键字：
+支持多种函数定义关键字：
 
 | 关键字 | 说明 |
 |--------|------|
@@ -1674,7 +1674,7 @@ method method_style() {
 
 **命名规则：** 类名遵循标识符通用规则（见概述「标识符命名规则」）。推荐使用 **PascalCase** 命名风格（如 `HttpClient`、`Point2D`），也支持下划线风格（如 `vector_3d`）。
 
-A-Lang 支持两种类定义关键字：`class`、`cls`。
+支持两种类定义关键字：`class`、`cls`。
 
 #### 7.1.1 基本类定义
 
@@ -1733,7 +1733,7 @@ b2.width = 20
 
 ### 7.2 对象创建（初始化器）
 
-A-Lang 使用圆括号 `()` 进行对象初始化，支持多种初始化方式。
+使用圆括号 `()` 进行对象初始化，支持多种初始化方式。
 
 #### 7.2.1 空初始化器
 
@@ -2115,7 +2115,7 @@ res = make_result("success", 200)
 
 ### 7.9 类继承
 
-A-Lang 支持单继承、多重继承和方法覆盖。
+支持单继承、多重继承和方法覆盖。
 
 #### 7.9.1 单继承
 
@@ -2317,7 +2317,7 @@ acc.set_id(42)
 
 ## 8. 数组/列表
 
-**重要：** A-Lang 使用方括号 `[ ]` 定义数组和下标访问，圆括号 `( )` 用于表达式分组和函数调用。
+**重要：** 使用方括号 `[ ]` 定义数组和下标访问，圆括号 `( )` 用于表达式分组和函数调用。
 
 ### 8.1 数组创建
 
@@ -2386,7 +2386,7 @@ nested = [[1, 2], [3, 4]]
 
 #### 8.2.1 下标访问（0-based）
 
-A-Lang 使用 0-based 索引，支持负数索引（`-1` 表示最后一个元素）。
+使用 0-based 索引，支持负数索引（`-1` 表示最后一个元素）。
 
 ```al
 arr = [10, 20, 30, 40, 50]
@@ -3661,7 +3661,7 @@ import module_name
 
 #### 12.1.2 目录路径导入
 
-A-Lang 支持从目录结构导入模块，使用 `/` 作为路径分隔符。
+支持从目录结构导入模块，使用 `/` 作为路径分隔符。
 
 **基本路径导入：**
 ```al
@@ -3895,7 +3895,7 @@ function multiply(a, b) {
 
 原生模块是以 `.so` 动态库形式提供的模块，使用 `import module_name` 导入，通过 `module_name.function()` 方式调用。原生模块与内置函数（builtin）不同，它们在运行时动态加载，并有独立的命名空间。
 
-目前 A-Lang 提供以下原生模块：re、net、math、fs、time、os、json。
+目前提供以下原生模块：re、net、math、fs、time、os、json。
 
 #### 12.3.1 re 模块（正则表达式）
 
@@ -4304,14 +4304,14 @@ import json
 
 | 函数 | 签名 | 说明 |
 |------|------|------|
-| `json.parse(text)` | `(str) -> dict|list` | 解析 JSON 字符串为 A-Lang 对象 |
-| `json.stringify(value)` | `(dict|list) -> str` | 将 A-Lang 对象序列化为 JSON 字符串 |
+| `json.parse(text)` | `(str) -> dict|list` | 解析 JSON 字符串为 对象 |
+| `json.stringify(value)` | `(dict|list) -> str` | 将 对象 序列化为 JSON 字符串 |
 | `json.loads(text)` | `(str) -> dict|list` | `parse` 的别名 |
 | `json.dumps(value)` | `(dict|list) -> str` | `stringify` 的别名 |
 
 **类型映射：**
 
-| JSON 类型 | A-Lang 类型 |
+| JSON 类型 | 语言类型 |
 |-----------|-------------|
 | number（整数） | int |
 | number（非整数） | float |
@@ -4344,7 +4344,7 @@ data2 = json.loads("[1, 2, 3]")
 
 ## 13. 协程（Coroutine）
 
-A-Lang 支持轻量级协程（coroutine），用于并发执行和异步 I/O 操作。协程采用协作式调度，通过 `co` 关键字创建。
+支持轻量级协程（coroutine），用于并发执行和异步 I/O 操作。协程采用协作式调度，通过 `co` 关键字创建。
 
 ### 13.1 协程创建
 
@@ -4626,7 +4626,7 @@ if 0 < x && x < 10 {
 | 模块初始化器 | `import m(level=3)` | 导入时覆盖模块变量默认值 |
 
 **语法规则：**
-- A-Lang 的 `if`/`while` 等控制流语句的条件表达式**不要求**用括号包裹（`if x > 5 {` 而非 `if (x > 5) {`）；如果写了括号，它只是表达式分组的一部分，非语法强制
+- `if`/`while` 等控制流语句的条件表达式**不要求**用括号包裹（`if x > 5 {` 而非 `if (x > 5) {`）；如果写了括号，它只是表达式分组的一部分，非语法强制
 - 圆括号内的逗号分隔多个表达式或参数
 - 对象初始化支持命名参数 `(key=val)` 和顺序参数 `(val1, val2)` 两种语法
 - `(expr)` 是表达式分组，**不是**单元素数组（与 `[expr]` 区分）
@@ -4920,12 +4920,12 @@ function foo() {
 
 ```al
 #!al
-# A-Lang script
+# Λ-Lang (ALang) script
 ```
 
 ### 17.4 `:` 冒号的多重用途
 
-`:` 是 A-Lang 中用途最多的符号，根据上下文不同含义不同：
+`:` 是多用途的符号，根据上下文不同含义不同：
 
 | 上下文 | 用途 | 示例 |
 |--------|------|------|
@@ -5027,15 +5027,15 @@ try {
 }
 ```
 
-#### 18.1.4 Exception 类型
+#### 18.1.4 exception 类型
 
 运行时错误（除零、类型不匹配、未定义变量等）均可被捕获（从 `exit(EXIT_FAILURE)` 改为 `throw RuntimeError`）。
 
 无匹配的 catch 处理器时，打印错误信息（带 `^~~~` 跨度标记）并退出。
 
-### 18.2 Void 类型
+### 18.2 void 类型
 
-Void 是 A-Lang 中的特殊类型，表示"无值"或"未找到"。
+void 是特殊类型，表示"无值"或"未找到"。
 
 ```al
 x = void           # void 字面值
@@ -5111,7 +5111,7 @@ x : void = 5         # OK（void 注解无约束）
 
 ### 18.6 内置函数
 
-A-Lang 提供以下内置函数，无需导入即可直接使用：
+当前提供以下内置函数，无需导入即可直接使用：
 
 **类型转换函数：**
 
@@ -5194,7 +5194,7 @@ result = ~arr        # [3, 2, 1]（等同于 arr.reverse()，但返回新数组�
 
 ### 18.8 图（Graph）计算
 
-A-Lang 支持神经网络图计算，使用 `graph` 关键字定义计算图。
+支持神经网络图计算，使用 `graph` 关键字定义计算图。
 
 #### 18.8.1 图定义
 
@@ -5311,7 +5311,7 @@ goto label     # 未实现
 # Hello World 示例
 
 function main() {
-  <: "Hello, A-Lang!\n"
+  <: "Hello, Λ-Lang!\n"
   
   x = 10
   y = 20
@@ -5366,16 +5366,13 @@ result = math.factorial(5)
 import config(environment="production")
 <: %"Environment: {config.environment}\n"
 ```
+## 20. 模块字节码缓存
 
----
+支持模块字节码缓存以加快导入性能。当导入模块时，其编译后的字节码可以缓存到磁盘上，避免后续运行时重新编译。
 
-## 20. Module Bytecode Caching
+### 20.1 缓存文件格式 (.alc)
 
-A-Lang supports module bytecode caching to speed up repeated imports. When a module is imported, its compiled bytecode can be cached to disk, avoiding recompilation on subsequent runs.
-
-### 20.1 Cache File Format (.alc)
-
-Module bytecode is cached in `.alc` files (A-Lang Cache) with a binary format:
+模块字节码以二进制格式缓存在 .alc 文件中，文件格式结构为：
 
 ```
 ┌─────────────────────────────────────┐
@@ -5407,15 +5404,15 @@ Module bytecode is cached in `.alc` files (A-Lang Cache) with a binary format:
 └─────────────────────────────────────┘
 ```
 
-**Notes**:
-- **string_ref**: uint32 index into String Pool (avoids duplicate storage)
-- **All integers**: little-endian format
-- **Content hash**: XOR-based hash for quick validation (not cryptographic)
-- **Timestamp**: source file modification time for cache invalidation
+**说明**：
+- **string_ref**：指向字符串池的 uint32 索引（避免重复存储）
+- **所有整数**：小端格式
+- **内容哈希**：基于 XOR 的哈希用于快速验证（非加密哈希）
+- **时间戳**：源文件修改时间用于缓存失效判断
 
-### 20.2 Cache Location
+### 20.2 缓存位置
 
-Cache files are stored next to the source module, preserving directory hierarchy:
+缓存文件存储在源模块旁边，保持目录层次结构：
 
 ```
 # Example directory structure:
@@ -5426,38 +5423,38 @@ lang/
       calc.al        → math/calc.alc (cache)
 ```
 
-### 20.3 Cache Validation
+### 20.3 缓存验证
 
-Cache validity is checked using three criteria:
-1. **Timestamp**: Source file must not be newer than cache
-2. **File size**: Must match original size
-3. **Content hash**: Must match computed hash
+使用三个标准检查缓存有效性：
+1. **Timestamp**：源文件不能比缓存更新
+2. **File size**：必须与原始大小匹配
+3. **Content hash**：必须与计算的哈希匹配
 
-If any check fails, the cache is invalidated and the module is recompiled.
+如果任何检查失败，则使缓存失效并重新编译模块。
 
-### 20.4 Usage
+### 20.4 使用方法
 
-**Enable caching (default)**:
+**启用缓存（默认）**：
 ```bash
-./alang program.al
-./alang --bytecode-cache=enabled program.al
+./al program.al
+./al --bytecode-cache=enabled program.al
 ```
 
-**Disable caching**:
+**禁用缓存**：
 ```bash
-./alang --bytecode-cache=disable program.al
+./al --bytecode-cache=disable program.al
 ```
 
-**Clear cache manually**:
+**手动清除缓存**：
 ```bash
 rm -f lang/**/*.alc
 ```
 
-### 20.5 Performance Impact
+### 20.5 性能影响
 
-- **First import**: Compiles module, saves cache (~100ms for large modules)
-- **Cached import**: Loads bytecode directly (~1-2ms, 50-100x speedup)
-- **Cache hit rate**: Depends on module stability
+- **首次导入**：编译模块，保存缓存（大型模块约 100ms）
+- **缓存导入**：直接加载字节码（约 1-2ms，加速 50-100 倍）
+- **缓存命中率**：取决于模块稳定性
 
 ---
 
