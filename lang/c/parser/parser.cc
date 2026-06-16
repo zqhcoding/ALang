@@ -1333,10 +1333,11 @@ StmtPtr Parser::ParseBlock() {
   return MakeBlockStmt(stmts);
 }
 
-StmtPtr Parser::ParseIf() {
-  // if
-  if (StmtPattern::IfPattern::MatchIf(CurrentToken())) {
-    RemoveToken();                         // if
+StmtPtr Parser::ParseIf(bool allowElif) {
+  // if or elif (elif only allowed in else-if chain via allowElif)
+  if (StmtPattern::IfPattern::MatchIf(CurrentToken()) ||
+      (allowElif && StmtPattern::IfPattern::MatchElif(CurrentToken()))) {
+    RemoveToken();                         // if or elif
     ExprConstPtr condition = ParseExpr();  // condition
     if (condition == nullptr) {
       std::stringstream ss;
@@ -1367,7 +1368,7 @@ StmtPtr Parser::ParseIf() {
     }
     RemoveToken();  // }
 
-    // else
+    // else / elif
     Stmts elseBodyStmts;
     if (StmtPattern::IfPattern::MatchElse(CurrentToken())) {
       RemoveToken();  // else
@@ -1398,6 +1399,11 @@ StmtPtr Parser::ParseIf() {
         exit(EXIT_FAILURE);
       }
       RemoveToken();  // }
+    } else if (StmtPattern::IfPattern::MatchElif(CurrentToken())) {
+      // Don't consume 'elif' — let the recursive ParseIf(true) handle it
+      auto elseIfStmt = ParseIf(true);
+      (void)elseBodyStmts.emplace_back(elseIfStmt);
+      return MakeIfStmt(condition, ifBodyStmts, elseBodyStmts);
     }
     return MakeIfStmt(condition, ifBodyStmts, elseBodyStmts);
   }

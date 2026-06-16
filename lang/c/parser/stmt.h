@@ -293,6 +293,16 @@ static inline bool MatchElse(TokenConstPtr token) {
   return false;
 }
 
+static inline bool MatchElif(TokenConstPtr token) {
+  if (token == nullptr) {
+    return false;
+  }
+  if (token->type == TokenType_Keyword && token->data.kw == KwId_elif) {
+    return true;
+  }
+  return false;
+}
+
 static inline bool MatchBodyStart(TokenConstPtr token) {
   if (token == nullptr) {
     return false;

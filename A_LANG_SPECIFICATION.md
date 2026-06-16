@@ -987,14 +987,28 @@ grade = 85
 
 if grade >= 90 {
   <: "Grade: A"
-} else if grade >= 80 {
+} elif grade >= 80 {
   <: "Grade: B"
-} else if grade >= 70 {
+} elif grade >= 70 {
   <: "Grade: C"
 } else {
   <: "Grade: F"
 }
 ```
+
+`elif` 与 `else if` 完全等价，可混合使用：
+
+```al
+if x > 0 {
+  <: "positive"
+} else if x == 0 {
+  <: "zero"
+} elif x < 0 {
+  <: "negative"
+}
+```
+
+> **注意：** `elif` 不能单独出现，必须跟在 `if` 或另一个 `elif` 之后。`elif` 前如果没有 `if` 是编译错误。
 
 **多分支匹配：**
 ```al
@@ -4561,6 +4575,7 @@ result = c.result
 | `function` | `func`, `def`, `method` | 函数定义 |
 | `class` | `cls` | 类定义 |
 | `if` | - | 条件语句 |
+| `elif` | - | else-if 缩写，等价于 `else if` |
 | `else` | - | else分支 |
 | `for` | - | for-in循环 |
 | `while` | - | while循环 |

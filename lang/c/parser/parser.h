@@ -83,7 +83,7 @@ class Parser {
   StmtPtr ParseFunctionDef();
   StmtPtr ParseClassDef();
   StmtPtr ParseStdCinCout();
-  StmtPtr ParseIf();
+  StmtPtr ParseIf(bool allowElif = false);
   StmtPtr ParseFor();
   StmtPtr ParseWhile();
   StmtPtr ParseBreak();
