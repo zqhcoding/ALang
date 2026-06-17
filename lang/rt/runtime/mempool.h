@@ -36,7 +36,7 @@ using memoryFreeFunc = std::function<void(void *)>;
 
 class MemoryPool {
  public:
-  MemoryPool() = default;
+  MemoryPool() : freeFunc_(std::free) {}
   ~MemoryPool() = default;
 
   void Reset() { memUsed = 0; }

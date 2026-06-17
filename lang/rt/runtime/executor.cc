@@ -157,7 +157,7 @@ void GraphExecutor::OptGraph() {
   pass::TensorCreator tensorCreator =
     std::bind((ALTensor * (GraphExecutor::*)(ops::Op, ALTensor **, size_t)) & GraphExecutor::AddTensor, this,
               std::placeholders::_1, std::placeholders::_2, std::placeholders::_3);
-  pass::PassManager::Instance().Run(graph_, tensorCreator);
+  pass::GraphPassManager::Instance().Run(graph_, tensorCreator);
 }
 
 // Build DAKernels for graph.

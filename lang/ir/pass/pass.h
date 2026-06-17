@@ -48,13 +48,13 @@ class NodePass {
   ALTensor *NewTensor(ops::Op op, const std::vector<ALTensor *> &inputs);
 };
 
-class PassManager {
+class GraphPassManager {
  public:
-  PassManager() = default;
+  GraphPassManager() = default;
 
-  static PassManager &Instance() {
-    static PassManager instance;
-    LOG_OUT << "PassManager instance: '" << &instance << "'";
+  static GraphPassManager &Instance() {
+    static GraphPassManager instance;
+    LOG_OUT << "GraphPassManager instance: '" << &instance << "'";
     return instance;
   }
 
@@ -78,10 +78,6 @@ class PassManager {
  private:
   using TensorList = std::list<const ALTensor *>;
 
-  bool Replace(const ALTensor *oldNode, const ALTensor *newNode);
-  void RemoveOrderedNodes(const ALTensor *owner, size_t index, const ALTensor *node);
-  void InsertOrderedNodes(const ALTensor *owner, size_t index, const ALTensor *anchor, const ALTensor *node);
-
   class OrderedNodes {
    public:
     OrderedNodes() = default;
@@ -103,7 +99,11 @@ class PassManager {
    private:
     TensorList tensorList_;
     std::unordered_map<const ALTensor *, TensorList::iterator> tensorMap_;
-  } orderedNodes_;
+  };
+
+  bool Replace(OrderedNodes &orderedNodes, const ALTensor *oldNode, const ALTensor *newNode);
+  void RemoveOrderedNodes(OrderedNodes &orderedNodes, const ALTensor *owner, size_t index, const ALTensor *node);
+  void InsertOrderedNodes(OrderedNodes &orderedNodes, const ALTensor *owner, size_t index, const ALTensor *anchor, const ALTensor *node);
 
   std::vector<std::pair<std::string, NodePass *>> passes_;
   UserDef ud_;
@@ -115,7 +115,7 @@ class PassRegister {
  public:
   PassRegister(const std::string &name, const NodePass &pass) {
     LOG_OUT << "Register pass '" << name;
-    PassManager::Instance().AddPass(name, pass);
+    GraphPassManager::Instance().AddPass(name, pass);
   }
 };
 

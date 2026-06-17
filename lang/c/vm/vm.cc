@@ -2965,6 +2965,7 @@ void VM::FinishGraph(const Frame &frame) {
     graphExecutor().OptGraph();
     if (!EnableDummyRun()) {
       graphExecutor().BuildKernels();
+      graphExecutor().RecordTensorRefCount();
     }
     graphExecutor().DumpGraph();
   } else {
