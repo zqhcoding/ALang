@@ -491,6 +491,10 @@ ExprPtr Parser::ParseAttribute(ExprPtr entity) {
     }
     RemoveToken();  // .
     ExprPtr id = ParseIdentifier();
+    if (id == nullptr) {
+      ReportError("expected identifier after '.'");
+      return attr;
+    }
     attr = MakeAttributeExpr(attr, id);
   }
   return attr;
@@ -2068,7 +2072,9 @@ TokenConstPtr Parser::CurrentToken() {
 
 TokenConstPtr Parser::GetToken() {
   if (tokenPos_ >= lexer_->Tokens().size()) {
-    ReportError(&lexer_->Tokens().back(), "warning: tokens were exhausted");
+    if (!lexer_->Tokens().empty()) {
+      ReportError(&lexer_->Tokens().back(), "warning: tokens were exhausted");
+    }
     exit(EXIT_FAILURE);
   }
   const auto *token = &lexer_->Tokens()[tokenPos_];
@@ -2078,7 +2084,9 @@ TokenConstPtr Parser::GetToken() {
 
 void Parser::RemoveToken() {
   if (tokenPos_ >= lexer_->Tokens().size()) {
-    ReportError(&lexer_->Tokens().back(), "warning: tokens were exhausted");
+    if (!lexer_->Tokens().empty()) {
+      ReportError(&lexer_->Tokens().back(), "warning: tokens were exhausted");
+    }
     exit(EXIT_FAILURE);
   }
   ++tokenPos_;
@@ -2097,6 +2105,10 @@ void Parser::SetTokenPos(size_t pos) { tokenPos_ = pos; }
 bool Parser::Finish() { return tokenPos_ == lexer_->Tokens().size(); }
 
 const std::string Parser::LineString(TokenConstPtr token) {
+  if (token == nullptr) {
+    ReportError("error: null token in LineString");
+    exit(EXIT_FAILURE);
+  }
   int len = token->columnEnd - token->columnStart;
   if (len < 1) {
     len = 1;
@@ -2133,6 +2145,10 @@ void Parser::ReportError(const std::string &msg) {
     token = PreviousToken();
   } else {
     token = CurrentToken();
+  }
+  if (token == nullptr) {
+    ::ReportError(filename(), 0, 0, 0, msg);
+    return;
   }
   int len = (token->columnEnd > token->columnStart) ? (token->columnEnd - token->columnStart) : 1;
   ::ReportError(filename(), token->lineStart, token->columnStart, len, msg);

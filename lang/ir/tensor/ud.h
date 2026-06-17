@@ -33,6 +33,8 @@ class UserDef {
   explicit UserDef(const ALGraph *graph) : graph_{graph} { BuildUD(); }
 
   void BuildUD() {
+    CHECK_IF_NULL(graph_);
+    CHECK_IF_FAIL(graph_->nodeSize > 0);
     root_ = graph_->node[graph_->nodeSize - 1];
     for (ssize_t i = graph_->nodeSize - 1; i >= 0; --i) {
       const auto tensor = graph_->node[i];

@@ -81,6 +81,7 @@ void ProcessMakeTuple(ALTensor *makeTupleNode) {
   auto **tensorList = static_cast<ALTensor **>(makeTupleNode->data);
   CHECK_IF_NULL(tensorList);
   for (size_t i = 0; i < makeTupleNode->inputSize; ++i) {
+    CHECK_IF_NULL(tensorList[i]);
     tensorList[i]->data = makeTupleNode->input[i]->data;
     CloneALTensorShape(tensorList[i], makeTupleNode->input[i]);
   }
@@ -96,6 +97,7 @@ void ProcessTupleGetItem(ALTensor *tupleGetItemNode) {
   CHECK_IF_FAIL(index < tupleGetItemNode->input[kFirstInput]->shape[0]);
   auto **inputTensorList = static_cast<ALTensor **>(tupleGetItemNode->input[kFirstInput]->data);
   CHECK_IF_NULL(inputTensorList);
+  CHECK_IF_NULL(inputTensorList[index]);
   tupleGetItemNode->data = inputTensorList[index]->data;
   CloneALTensorShape(tupleGetItemNode, inputTensorList[index]);
 }
@@ -316,6 +318,7 @@ void GraphExecutor::RunTensor(ALTensor *node) {
 void GraphExecutor::FreeGraphOutputs() {
   CHECK_IF_NULL(graph_);
   CHECK_IF_NULL(recycler_);
+  CHECK_IF_FAIL(graph_->nodeSize > 0);
   auto returnNode = graph_->node[graph_->nodeSize - 1];
   CHECK_IF_FAIL(returnNode->op == ops::Op_return);
   recycler_->FreeUnusedNodes(returnNode);

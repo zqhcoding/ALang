@@ -103,7 +103,9 @@ struct ALTensor {
 };
 
 inline std::string ToString(const ALTensor *tensor) {
-  // CHECK_IF_NULL(tensor);
+  if (tensor == nullptr) {
+    return "tensor{null}";
+  }
   std::stringstream ss;
   ss << "tensor{";
   ss << ops::ToStr(tensor->op);

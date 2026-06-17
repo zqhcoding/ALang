@@ -30,6 +30,10 @@ DAContext *NewDAContext(size_t deviceId, size_t memSize) {
       context.deviceId = deviceId;
       context.memSize = memSize;
       context.memPool = malloc(memSize);
+      if (context.memPool == nullptr) {
+        LOG_ERROR << "Failed to allocate memory pool of size " << memSize;
+        return nullptr;
+      }
       LOG_OUT << "Create a new DAContext " << &context << ", pool size: " << memSize;
       return &context;
     }

@@ -28,6 +28,7 @@ void MemoryPool::Free(ALTensor *tensor) const {
     auto **tensorList = reinterpret_cast<ALTensor **>(tensor->data);
     CHECK_IF_NULL(tensorList);
     for (size_t i = 0; i < tensor->shape[0]; ++i) {
+      CHECK_IF_NULL(tensorList[i]);
       CHECK_IF_NULL(tensorList[i]->data);
       freeFunc_(tensorList[i]->data);
     }

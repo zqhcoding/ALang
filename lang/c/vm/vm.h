@@ -1154,6 +1154,9 @@ class VM {
 
 #define BINARY_OP(OpName, OpSymbol)                                                                                  \
   void VM::InstBinary##OpName(ssize_t offset) {                                                                      \
+    if (CurrentStack().size() < 2) {                                                                                 \
+      throw RuntimeError("error: stack too small for binary " #OpSymbol " (" #OpName ")", 0, 0, 0);                  \
+    }                                                                                                                \
     Slot rhs = std::move(CurrentStack().back());                                                                     \
     CurrentStack().pop_back();                                                                                       \
     Slot lhs = std::move(CurrentStack().back());                                                                     \

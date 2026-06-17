@@ -3415,7 +3415,7 @@ void VM::InstLoadConst(ssize_t offset) {
 
 // Load a value by name which stored before.
 void VM::InstLoadName(ssize_t offset) {
-  // Bounds check removed - compiler guarantees valid offset
+  CHECK_IF_FAIL(offset >= 0 && static_cast<size_t>(offset) < LocalSyms().size());
   const auto &name = LocalSyms()[offset];
 
   LOG_OUT << "offset: " << offset << ", name: " << name;
@@ -3531,6 +3531,7 @@ void VM::InstStoreName(ssize_t offset) {
 
 // Load a value by offset which stored before.
 void VM::InstLoadLocal(ssize_t offset) {
+  CHECK_IF_FAIL(offset >= 0 && static_cast<size_t>(offset) < LocalVars().size());
   auto &slot = LocalVars()[offset];
   if (slot.type == SlotInvalid) {
     // SlotInvalid means the variable was never assigned in this scope.
@@ -3561,6 +3562,7 @@ void VM::InstStoreLocal(ssize_t offset) {
                        GetCurrentColLen());
   }
   auto slot = CurrentStack().back();
+  CHECK_IF_FAIL(offset >= 0 && static_cast<size_t>(offset) < LocalSyms().size());
   if (frame_->moduleObject != nullptr) {
     // Module frame: needs name lookup, initializer override, module attr sync
     const auto &name = LocalSyms()[offset];
@@ -3626,7 +3628,10 @@ void VM::InstLoadGlobal(ssize_t offset) {
       return;
     }
   }
-  // Global symbol pool bounds check removed - compiler guarantees valid offset
+  if (offset < 0 || static_cast<size_t>(offset) >= GlobalSyms().size()) {
+    throw RuntimeError("error: global symbol offset out of bounds: " + std::to_string(offset), GetCurrentLineno(),
+                       GetCurrentColStart(), GetCurrentColLen());
+  }
   const auto &name = GlobalSyms()[offset];
   LOG_OUT << "offset: " << offset << "/" << GlobalVars().size() << ", name: " << name;
   if (offset >= static_cast<ssize_t>(GlobalVars().size())) {
@@ -3884,7 +3889,7 @@ void VM::InstBinaryAdd(ssize_t offset) {
     slot.value.float_ = res;
     LOG_OUT << "result: " << ToString(lhs) << " + " << ToString(rhs) << " = " << ToString(slot);
     CurrentStack().emplace_back(std::move(slot));
-  } else if (lhs.type == SlotObject && static_cast<Object *>(lhs.value.addr)->arrayData != nullptr) {
+  } else if (lhs.type == SlotObject && lhs.value.addr != nullptr && static_cast<Object *>(lhs.value.addr)->arrayData != nullptr) {
     Object *srcObj = static_cast<Object *>(lhs.value.addr);
     Array *srcData = srcObj->arrayData;
     Object *newObj = GcNew<Object>();
@@ -3894,7 +3899,7 @@ void VM::InstBinaryAdd(ssize_t offset) {
     Array *newData = GcNew<Array>();
     newObj->arrayData = newData;
     newData->elements = srcData->elements;
-    if (rhs.type == SlotObject && static_cast<Object *>(rhs.value.addr)->arrayData != nullptr) {
+    if (rhs.type == SlotObject && rhs.value.addr != nullptr && static_cast<Object *>(rhs.value.addr)->arrayData != nullptr) {
       Array *rhsData = static_cast<Object *>(rhs.value.addr)->arrayData;
       newData->elements.insert(newData->elements.end(), rhsData->elements.begin(), rhsData->elements.end());
     } else {
@@ -3929,6 +3934,9 @@ BINARY_OP(Div, /)  // VM::InstBinaryDiv
 
 // Modulo operation - special handling for float types (requires fmod)
 void VM::InstBinaryMod(ssize_t offset) {
+  if (CurrentStack().size() < 2) {
+    throw RuntimeError("error: stack too small for binary mod", 0, 0, 0);
+  }
   Slot rhs = std::move(CurrentStack().back());
   CurrentStack().pop_back();
   Slot lhs = std::move(CurrentStack().back());
@@ -3978,6 +3986,9 @@ void VM::InstBinaryMod(ssize_t offset) {
 
 // Bitwise AND: lhs & rhs (int only)
 void VM::InstBinaryBitwiseAnd(ssize_t offset) {
+  if (CurrentStack().size() < 2) {
+    throw RuntimeError("error: stack too small for binary &", 0, 0, 0);
+  }
   Slot rhs = std::move(CurrentStack().back());
   CurrentStack().pop_back();
   Slot lhs = std::move(CurrentStack().back());
@@ -3997,6 +4008,9 @@ void VM::InstBinaryBitwiseAnd(ssize_t offset) {
 
 // Bitwise OR: lhs | rhs (int only)
 void VM::InstBinaryBitwiseOr(ssize_t offset) {
+  if (CurrentStack().size() < 2) {
+    throw RuntimeError("error: stack too small for binary |", 0, 0, 0);
+  }
   Slot rhs = std::move(CurrentStack().back());
   CurrentStack().pop_back();
   Slot lhs = std::move(CurrentStack().back());
@@ -4016,6 +4030,9 @@ void VM::InstBinaryBitwiseOr(ssize_t offset) {
 
 // Bitwise XOR: lhs ^ rhs (int only)
 void VM::InstBinaryBitwiseXor(ssize_t offset) {
+  if (CurrentStack().size() < 2) {
+    throw RuntimeError("error: stack too small for binary ^", 0, 0, 0);
+  }
   Slot rhs = std::move(CurrentStack().back());
   CurrentStack().pop_back();
   Slot lhs = std::move(CurrentStack().back());
@@ -4035,6 +4052,9 @@ void VM::InstBinaryBitwiseXor(ssize_t offset) {
 
 // Left shift: lhs << rhs (int only)
 void VM::InstBinaryShiftLeft(ssize_t offset) {
+  if (CurrentStack().size() < 2) {
+    throw RuntimeError("error: stack too small for binary <<", 0, 0, 0);
+  }
   Slot rhs = std::move(CurrentStack().back());
   CurrentStack().pop_back();
   Slot lhs = std::move(CurrentStack().back());
@@ -4054,6 +4074,9 @@ void VM::InstBinaryShiftLeft(ssize_t offset) {
 
 // Right shift: lhs >> rhs (int only, arithmetic shift)
 void VM::InstBinaryShiftRight(ssize_t offset) {
+  if (CurrentStack().size() < 2) {
+    throw RuntimeError("error: stack too small for binary >>", 0, 0, 0);
+  }
   Slot rhs = std::move(CurrentStack().back());
   CurrentStack().pop_back();
   Slot lhs = std::move(CurrentStack().back());
@@ -4140,6 +4163,7 @@ void VM::InstDoCall(ssize_t offset) {
   }
 
   const auto codeIndex = funcNameSlot.value.offset;
+  CHECK_IF_FAIL(codeIndex >= 0 && static_cast<size_t>(codeIndex) < codes().size());
   const auto moduleObject = static_cast<Object *>(funcNameSlot.ext.funcExt_.module_);
   const auto upvalues = funcNameSlot.ext.funcExt_.upvalues_;
   const auto &callCode = codes()[codeIndex];
@@ -5428,12 +5452,16 @@ void VM::PreLoadModules(const std::unordered_map<std::string, std::vector<Code>>
 // Push a new frame for block.
 // The code of block can be accessed by offset.
 void VM::InstEnterBlock(ssize_t offset) {
+  CHECK_IF_FAIL(offset >= 0 && static_cast<size_t>(offset) < codes().size());
   const auto &block = codes()[offset];
   LOG_OUT << "offset: " << offset << ", block: " << block.name;
 }
 
 void VM::InstCompare(ssize_t offset) {
   LOG_OUT << "offset: " << offset;
+  if (CurrentStack().size() < 2) {
+    throw RuntimeError("error: stack too small for compare", 0, 0, 0);
+  }
   Slot rhs = std::move(CurrentStack().back());
   CurrentStack().pop_back();
   Slot lhs = std::move(CurrentStack().back());
@@ -5490,6 +5518,10 @@ void VM::InstCompare(ssize_t offset) {
 // Change the pc to offset if the condition is true.
 void VM::InstJumpTrue(ssize_t offset) {
   LOG_OUT << "offset: " << offset;
+  if (CurrentStack().empty()) {
+    throw RuntimeError("error: stack is empty for JumpTrue", GetCurrentLineno(), GetCurrentColStart(),
+                       GetCurrentColLen());
+  }
   const auto &slot = CurrentStack().back();
   bool condition;
   switch (slot.type) {
@@ -5541,6 +5573,10 @@ void VM::InstJumpTrue(ssize_t offset) {
 // Change the pc to offset if the condition is false.
 void VM::InstJumpFalse(ssize_t offset) {
   LOG_OUT << "offset: " << offset;
+  if (CurrentStack().empty()) {
+    throw RuntimeError("error: stack is empty for JumpFalse", GetCurrentLineno(), GetCurrentColStart(),
+                       GetCurrentColLen());
+  }
   const auto &slot = CurrentStack().back();
   bool condition;
   switch (slot.type) {
@@ -5887,7 +5923,7 @@ void VM::InstNewObject(ssize_t offset) {
 
 // Load attribute from object (obj.attr)
 void VM::InstLoadAttr(ssize_t offset) {
-  // Symbol pool bounds check removed - compiler guarantees valid offset
+  CHECK_IF_FAIL(offset >= 0 && static_cast<size_t>(offset) < LocalSyms().size());
   const std::string &attrName = LocalSyms()[offset];
   LOG_OUT << "offset: " << offset << ", attrName: " << attrName;
 
@@ -5988,6 +6024,11 @@ void VM::InstLoadAttr(ssize_t offset) {
   if (objSlot.type != SlotObject) {
     throw RuntimeError("error: expected object slot for LoadAttr, got: " + std::string(GetSlotTypeStr(objSlot)),
                        GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+
+  if (objSlot.value.addr == nullptr) {
+    throw RuntimeError("error: null object in LoadAttr", GetCurrentLineno(),
+                       GetCurrentColStart(), GetCurrentColLen());
   }
 
   Object *obj = static_cast<Object *>(objSlot.value.addr);
@@ -6113,6 +6154,11 @@ void VM::InstStoreAttr(ssize_t offset) {
                        GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 
+  if (objSlot.value.addr == nullptr) {
+    throw RuntimeError("error: null object in StoreAttr", GetCurrentLineno(),
+                       GetCurrentColStart(), GetCurrentColLen());
+  }
+
   Object *obj = static_cast<Object *>(objSlot.value.addr);
 
   // Private access check: _-prefix members blocked from outside
@@ -6167,7 +6213,7 @@ void VM::InstLoadSubscript(ssize_t offset) {
   }
 
   // Dict subscript access: d[key] where key can be any hashable type
-  if (entitySlot.type == SlotObject) {
+  if (entitySlot.type == SlotObject && entitySlot.value.addr != nullptr) {
     Object *obj = static_cast<Object *>(entitySlot.value.addr);
     if (obj->dictData != nullptr) {
       Dict *dict = obj->dictData;
@@ -6188,6 +6234,11 @@ void VM::InstLoadSubscript(ssize_t offset) {
     throw RuntimeError(
       "error: expected object or string slot for subscript, got: " + std::string(GetSlotTypeStr(entitySlot)),
       GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+
+  if (entitySlot.value.addr == nullptr) {
+    throw RuntimeError("error: null object in array subscript", GetCurrentLineno(),
+                       GetCurrentColStart(), GetCurrentColLen());
   }
 
   if (indexSlot.type != SlotInt) {
@@ -6249,6 +6300,11 @@ void VM::InstStoreSubscript(ssize_t offset) {
     throw RuntimeError(
       "error: expected object slot for array subscript, got: " + std::string(GetSlotTypeStr(arraySlot)),
       GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+
+  if (arraySlot.value.addr == nullptr) {
+    throw RuntimeError("error: null object in array subscript store", GetCurrentLineno(),
+                       GetCurrentColStart(), GetCurrentColLen());
   }
 
   Object *obj = static_cast<Object *>(arraySlot.value.addr);
@@ -6818,6 +6874,11 @@ void VM::InstCallMethodExplicit(ssize_t offset) {
       GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 
+  if (objSlot.value.addr == nullptr) {
+    throw RuntimeError("error: null object in CallMethodExplicit", GetCurrentLineno(),
+                       GetCurrentColStart(), GetCurrentColLen());
+  }
+
   Object *obj = static_cast<Object *>(objSlot.value.addr);
   const std::string &methodName = methodNameSlot.value.str_ ? methodNameSlot.value.str_ : "";
   const std::string &targetClassName = targetClassNameSlot.value.str_ ? targetClassNameSlot.value.str_ : "";
@@ -6918,7 +6979,7 @@ void VM::InstUnaryTilde(ssize_t offset) {
     LOG_OUT << "unary tilde: ~" << ToString(val) << " = " << ToString(slot);
     CurrentStack().emplace_back(std::move(slot));
     return;
-  } else if (val.type == SlotObject) {
+  } else if (val.type == SlotObject && val.value.addr != nullptr) {
     Object *srcObj = static_cast<Object *>(val.value.addr);
     if (srcObj->arrayData != nullptr) {
       Array *srcData = srcObj->arrayData;
@@ -7450,7 +7511,11 @@ void VM::InstImportNativeModule(ssize_t offset) {
 }
 
 void VM::InstBinaryAddConst(ssize_t offset) {
+  CHECK_IF_FAIL(offset >= 0 && static_cast<size_t>(offset) < consts().size());
   const auto &cons = consts()[offset];
+  if (CurrentStack().empty()) {
+    throw RuntimeError("error: stack empty for binary add const", 0, 0, 0);
+  }
   auto lhs = std::move(CurrentStack().back());
   CurrentStack().pop_back();
   if (lhs.type == SlotInt && cons.type == ConstType_int) {
@@ -7458,7 +7523,7 @@ void VM::InstBinaryAddConst(ssize_t offset) {
     slot.type = SlotInt;
     slot.value.int_ = lhs.value.int_ + cons.value.int_;
     CurrentStack().emplace_back(std::move(slot));
-  } else if (lhs.type == SlotObject && static_cast<Object *>(lhs.value.addr)->arrayData != nullptr) {
+  } else if (lhs.type == SlotObject && lhs.value.addr != nullptr && static_cast<Object *>(lhs.value.addr)->arrayData != nullptr) {
     // Array + const: create new array with appended element
     Object *srcObj = static_cast<Object *>(lhs.value.addr);
     Array *srcData = srcObj->arrayData;
@@ -7497,7 +7562,7 @@ void VM::InstBinaryAddConst(ssize_t offset) {
     slot.type = SlotFloat;
     slot.value.float_ = lhs.value.float_ + cons.value.int_;
     CurrentStack().emplace_back(std::move(slot));
-  } else if (lhs.type == SlotObject && static_cast<Object *>(lhs.value.addr)->arrayData != nullptr) {
+  } else if (lhs.type == SlotObject && lhs.value.addr != nullptr && static_cast<Object *>(lhs.value.addr)->arrayData != nullptr) {
     // Array + const: create new array with appended element
     Object *srcObj = static_cast<Object *>(lhs.value.addr);
     Array *srcData = srcObj->arrayData;
@@ -7528,7 +7593,11 @@ void VM::InstBinaryAddConst(ssize_t offset) {
 }
 
 void VM::InstBinarySubConst(ssize_t offset) {
+  CHECK_IF_FAIL(offset >= 0 && static_cast<size_t>(offset) < consts().size());
   const auto &cons = consts()[offset];
+  if (CurrentStack().empty()) {
+    throw RuntimeError("error: stack empty for binary sub const", 0, 0, 0);
+  }
   auto lhs = std::move(CurrentStack().back());
   CurrentStack().pop_back();
   if (lhs.type == SlotInt && cons.type == ConstType_int) {
@@ -7558,7 +7627,11 @@ void VM::InstBinarySubConst(ssize_t offset) {
 }
 
 void VM::InstBinaryMulConst(ssize_t offset) {
+  CHECK_IF_FAIL(offset >= 0 && static_cast<size_t>(offset) < consts().size());
   const auto &cons = consts()[offset];
+  if (CurrentStack().empty()) {
+    throw RuntimeError("error: stack empty for binary mul const", 0, 0, 0);
+  }
   auto lhs = std::move(CurrentStack().back());
   CurrentStack().pop_back();
   if (lhs.type == SlotInt && cons.type == ConstType_int) {
@@ -7588,7 +7661,11 @@ void VM::InstBinaryMulConst(ssize_t offset) {
 }
 
 void VM::InstBinaryDivConst(ssize_t offset) {
+  CHECK_IF_FAIL(offset >= 0 && static_cast<size_t>(offset) < consts().size());
   const auto &cons = consts()[offset];
+  if (CurrentStack().empty()) {
+    throw RuntimeError("error: stack empty for binary div const", 0, 0, 0);
+  }
   auto lhs = std::move(CurrentStack().back());
   CurrentStack().pop_back();
   if (lhs.type == SlotInt && cons.type == ConstType_int) {
@@ -7638,12 +7715,15 @@ void VM::InstCompareLocalConstJumpFalse(ssize_t offset) {
   const auto localIndex = static_cast<size_t>((packed >> 40) & 0xFFFFULL);
   const auto constIndex = static_cast<size_t>((packed >> 24) & 0xFFFFULL);
   const auto jumpTarget = static_cast<ssize_t>(packed & 0xFFFFFFULL);
+  CHECK_IF_FAIL(localIndex < LocalVars().size());
   const auto &lhs = LocalVars()[localIndex];
   if (lhs.type == SlotInvalid) {
+    CHECK_IF_FAIL(localIndex < LocalSyms().size());
     const auto &name = LocalSyms()[localIndex];
     throw RuntimeError("error: variable '" + name + "' used before initialization.", GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
   }
+  CHECK_IF_FAIL(constIndex < consts().size());
   const auto &cons = consts()[constIndex];
 
   bool res;
@@ -7899,6 +7979,8 @@ void VM::InstIncLocalFloat(ssize_t offset) {
 void VM::InstArithAddLocal(ssize_t offset) {
   const auto a = static_cast<size_t>(static_cast<uint64_t>(offset) >> 16);
   const auto b = static_cast<size_t>(static_cast<uint64_t>(offset) & 0xFFFFULL);
+  CHECK_IF_FAIL(a < LocalVars().size());
+  CHECK_IF_FAIL(b < LocalVars().size());
   auto &lhs = LocalVars()[a];
   auto &rhs = LocalVars()[b];
 
@@ -7926,7 +8008,7 @@ void VM::InstArithAddLocal(ssize_t offset) {
     AppendSlotStr(lhs, result);
     AppendSlotStr(rhs, result);
     lhs = Slot::WrapString(stringPool_.StoreUnique(std::move(result)));
-  } else if (lhs.type == SlotObject && static_cast<Object *>(lhs.value.addr)->arrayData != nullptr) {
+  } else if (lhs.type == SlotObject && lhs.value.addr != nullptr && static_cast<Object *>(lhs.value.addr)->arrayData != nullptr) {
     // Array + element/array: fall back to stack-based approach
     CurrentStack().emplace_back(std::move(lhs));
     CurrentStack().emplace_back(std::move(rhs));
@@ -7943,6 +8025,8 @@ void VM::InstArithAddLocal(ssize_t offset) {
 void VM::InstArithSubLocal(ssize_t offset) {
   const auto a = static_cast<size_t>(static_cast<uint64_t>(offset) >> 16);
   const auto b = static_cast<size_t>(static_cast<uint64_t>(offset) & 0xFFFFULL);
+  CHECK_IF_FAIL(a < LocalVars().size());
+  CHECK_IF_FAIL(b < LocalVars().size());
   auto &lhs = LocalVars()[a];
   auto &rhs = LocalVars()[b];
 
@@ -7974,6 +8058,8 @@ void VM::InstArithSubLocal(ssize_t offset) {
 void VM::InstArithMulLocal(ssize_t offset) {
   const auto a = static_cast<size_t>(static_cast<uint64_t>(offset) >> 16);
   const auto b = static_cast<size_t>(static_cast<uint64_t>(offset) & 0xFFFFULL);
+  CHECK_IF_FAIL(a < LocalVars().size());
+  CHECK_IF_FAIL(b < LocalVars().size());
   auto &lhs = LocalVars()[a];
   auto &rhs = LocalVars()[b];
 
@@ -8005,6 +8091,8 @@ void VM::InstArithMulLocal(ssize_t offset) {
 void VM::InstArithDivLocal(ssize_t offset) {
   const auto a = static_cast<size_t>(static_cast<uint64_t>(offset) >> 16);
   const auto b = static_cast<size_t>(static_cast<uint64_t>(offset) & 0xFFFFULL);
+  CHECK_IF_FAIL(a < LocalVars().size());
+  CHECK_IF_FAIL(b < LocalVars().size());
   auto &lhs = LocalVars()[a];
   auto &rhs = LocalVars()[b];
 
@@ -8052,6 +8140,8 @@ void VM::InstArithDivLocal(ssize_t offset) {
 void VM::InstDecLocalInt(ssize_t offset) {
   const auto a = static_cast<size_t>(static_cast<uint64_t>(offset) >> 16);
   const auto c = static_cast<size_t>(static_cast<uint64_t>(offset) & 0xFFFFULL);
+  CHECK_IF_FAIL(a < LocalVars().size());
+  CHECK_IF_FAIL(c < consts().size());
   auto &lhs = LocalVars()[a];
   if (lhs.type == SlotInvalid) {
     throw RuntimeError("error: variable '" + LocalSyms()[a] + "' used before initialization.", GetCurrentLineno(),
@@ -8064,6 +8154,8 @@ void VM::InstDecLocalInt(ssize_t offset) {
 void VM::InstDecLocalFloat(ssize_t offset) {
   const auto a = static_cast<size_t>(static_cast<uint64_t>(offset) >> 16);
   const auto c = static_cast<size_t>(static_cast<uint64_t>(offset) & 0xFFFFULL);
+  CHECK_IF_FAIL(a < LocalVars().size());
+  CHECK_IF_FAIL(c < consts().size());
   auto &lhs = LocalVars()[a];
   if (lhs.type == SlotInvalid) {
     throw RuntimeError("error: variable '" + LocalSyms()[a] + "' used before initialization.", GetCurrentLineno(),
@@ -8080,6 +8172,8 @@ void VM::InstDecLocalFloat(ssize_t offset) {
 void VM::InstMulLocalInt(ssize_t offset) {
   const auto a = static_cast<size_t>(static_cast<uint64_t>(offset) >> 16);
   const auto c = static_cast<size_t>(static_cast<uint64_t>(offset) & 0xFFFFULL);
+  CHECK_IF_FAIL(a < LocalVars().size());
+  CHECK_IF_FAIL(c < consts().size());
   auto &lhs = LocalVars()[a];
   if (lhs.type == SlotInvalid) {
     throw RuntimeError("error: variable '" + LocalSyms()[a] + "' used before initialization.", GetCurrentLineno(),
@@ -8092,6 +8186,8 @@ void VM::InstMulLocalInt(ssize_t offset) {
 void VM::InstMulLocalFloat(ssize_t offset) {
   const auto a = static_cast<size_t>(static_cast<uint64_t>(offset) >> 16);
   const auto c = static_cast<size_t>(static_cast<uint64_t>(offset) & 0xFFFFULL);
+  CHECK_IF_FAIL(a < LocalVars().size());
+  CHECK_IF_FAIL(c < consts().size());
   auto &lhs = LocalVars()[a];
   if (lhs.type == SlotInvalid) {
     throw RuntimeError("error: variable '" + LocalSyms()[a] + "' used before initialization.", GetCurrentLineno(),
@@ -8108,6 +8204,8 @@ void VM::InstMulLocalFloat(ssize_t offset) {
 void VM::InstDivLocalInt(ssize_t offset) {
   const auto a = static_cast<size_t>(static_cast<uint64_t>(offset) >> 16);
   const auto c = static_cast<size_t>(static_cast<uint64_t>(offset) & 0xFFFFULL);
+  CHECK_IF_FAIL(a < LocalVars().size());
+  CHECK_IF_FAIL(c < consts().size());
   auto &lhs = LocalVars()[a];
   if (lhs.type == SlotInvalid) {
     throw RuntimeError("error: variable '" + LocalSyms()[a] + "' used before initialization.", GetCurrentLineno(),
@@ -8123,6 +8221,8 @@ void VM::InstDivLocalInt(ssize_t offset) {
 void VM::InstDivLocalFloat(ssize_t offset) {
   const auto a = static_cast<size_t>(static_cast<uint64_t>(offset) >> 16);
   const auto c = static_cast<size_t>(static_cast<uint64_t>(offset) & 0xFFFFULL);
+  CHECK_IF_FAIL(a < LocalVars().size());
+  CHECK_IF_FAIL(c < consts().size());
   auto &lhs = LocalVars()[a];
   if (lhs.type == SlotInvalid) {
     throw RuntimeError("error: variable '" + LocalSyms()[a] + "' used before initialization.", GetCurrentLineno(),
@@ -8150,14 +8250,18 @@ void VM::InstCompareLocalLocalJumpFalse(ssize_t offset) {
   const auto aIdx = static_cast<size_t>((packed >> 40) & 0xFFFFULL);
   const auto bIdx = static_cast<size_t>((packed >> 24) & 0xFFFFULL);
   const auto jumpTarget = static_cast<ssize_t>(packed & 0xFFFFFFULL);
+  CHECK_IF_FAIL(aIdx < LocalVars().size());
+  CHECK_IF_FAIL(bIdx < LocalVars().size());
   const auto &lhs = LocalVars()[aIdx];
   const auto &rhs = LocalVars()[bIdx];
 
   if (lhs.type == SlotInvalid) {
+    CHECK_IF_FAIL(aIdx < LocalSyms().size());
     throw RuntimeError("error: variable '" + LocalSyms()[aIdx] + "' used before initialization.", GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
   }
   if (rhs.type == SlotInvalid) {
+    CHECK_IF_FAIL(bIdx < LocalSyms().size());
     throw RuntimeError("error: variable '" + LocalSyms()[bIdx] + "' used before initialization.", GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
   }
@@ -8198,6 +8302,7 @@ void VM::InstTailCallSelf(ssize_t offset) {
 }
 
 void VM::InstStoreLocalFast(ssize_t offset) {
+  CHECK_IF_FAIL(offset >= 0 && static_cast<size_t>(offset) < LocalVars().size());
   LocalVars()[offset] = std::move(CurrentStack().back());
   CurrentStack().pop_back();
 }

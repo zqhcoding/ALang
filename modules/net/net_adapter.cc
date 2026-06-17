@@ -232,7 +232,7 @@ LangSlot NetTcpConnect(LangModuleApi *api, LangSlot *args, int argc) {
 
 // TCP send: write data to connection via libhv write queue (synchronous — no yield)
 LangSlot NetTcpSend(LangModuleApi *api, LangSlot *args, int argc) {
-  if (argc < 2) {
+  if (argc < 2 || args[0].type != LANG_SLOT_OBJECT) {
     return api->MakeVoid();
   }
 
@@ -242,13 +242,12 @@ LangSlot NetTcpSend(LangModuleApi *api, LangSlot *args, int argc) {
     return api->MakeVoid();
   }
 
-  const char *data = args[1].value.strVal;
-  int len = (args[1].type == LANG_SLOT_STRING) ? (int)strlen(data) : 0;
+  int len = (args[1].type == LANG_SLOT_STRING) ? (int)strlen(args[1].value.strVal) : 0;
   if (len == 0) {
     return api->MakeInt(0);
   }
 
-  int sent = NetHvTcpWrite(ctx->handle, data, len);
+  int sent = NetHvTcpWrite(ctx->handle, args[1].value.strVal, len);
   return api->MakeInt(sent);
 }
 
@@ -267,7 +266,7 @@ LangSlot NetTcpRecv(LangModuleApi *api, LangSlot *args, int argc) {
     return api->MakeVoid();
   }
 
-  if (argc < 1) {
+  if (argc < 1 || args[0].type != LANG_SLOT_OBJECT) {
     return api->MakeVoid();
   }
 
@@ -295,7 +294,7 @@ LangSlot NetTcpRecv(LangModuleApi *api, LangSlot *args, int argc) {
 
 // TCP close: close connection (synchronous — no yield)
 LangSlot NetTcpClose(LangModuleApi *api, LangSlot *args, int argc) {
-  if (argc < 1) {
+  if (argc < 1 || args[0].type != LANG_SLOT_OBJECT) {
     return api->MakeVoid();
   }
 

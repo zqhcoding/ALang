@@ -73,8 +73,14 @@ LangSlot FsFileRead(LangModuleApi *api, LangSlot *args, int argc) {
 
   if (argc >= 1 && args[0].type == LANG_SLOT_INT) {
     long count = args[0].value.intVal;
-    char *buf = (char *)malloc(count + 1);
-    size_t nRead = fread(buf, 1, count, ctx->fileHandle);
+    if (count <= 0) {
+      return api->MakeString("");
+    }
+    char *buf = (char *)malloc(static_cast<size_t>(count) + 1);
+    if (buf == nullptr) {
+      return api->MakeString("");
+    }
+    size_t nRead = fread(buf, 1, static_cast<size_t>(count), ctx->fileHandle);
     buf[nRead] = '\0';
     LangSlot result = api->MakeString(buf);
     free(buf);
@@ -82,11 +88,20 @@ LangSlot FsFileRead(LangModuleApi *api, LangSlot *args, int argc) {
   }
 
   // Read entire remaining content
-  fseek(ctx->fileHandle, 0, SEEK_END);
+  if (fseek(ctx->fileHandle, 0, SEEK_END) != 0) {
+    return api->MakeString("");
+  }
   long fileSize = ftell(ctx->fileHandle);
+  if (fileSize <= 0) {
+    fseek(ctx->fileHandle, 0, SEEK_SET);
+    return api->MakeString("");
+  }
   fseek(ctx->fileHandle, 0, SEEK_SET);
-  char *buf = (char *)malloc(fileSize + 1);
-  size_t nRead = fread(buf, 1, fileSize, ctx->fileHandle);
+  char *buf = (char *)malloc(static_cast<size_t>(fileSize) + 1);
+  if (buf == nullptr) {
+    return api->MakeString("");
+  }
+  size_t nRead = fread(buf, 1, static_cast<size_t>(fileSize), ctx->fileHandle);
   buf[nRead] = '\0';
   LangSlot result = api->MakeString(buf);
   free(buf);
@@ -172,11 +187,22 @@ LangSlot FsReadFile(LangModuleApi *api, LangSlot *args, int argc) {
   if (fp == nullptr) {
     return api->MakeString("");
   }
-  fseek(fp, 0, SEEK_END);
+  if (fseek(fp, 0, SEEK_END) != 0) {
+    fclose(fp);
+    return api->MakeString("");
+  }
   long fileSize = ftell(fp);
+  if (fileSize <= 0) {
+    fclose(fp);
+    return api->MakeString("");
+  }
   fseek(fp, 0, SEEK_SET);
-  char *buf = (char *)malloc(fileSize + 1);
-  size_t nRead = fread(buf, 1, fileSize, fp);
+  char *buf = (char *)malloc(static_cast<size_t>(fileSize) + 1);
+  if (buf == nullptr) {
+    fclose(fp);
+    return api->MakeString("");
+  }
+  size_t nRead = fread(buf, 1, static_cast<size_t>(fileSize), fp);
   buf[nRead] = '\0';
   fclose(fp);
   LangSlot result = api->MakeString(buf);
