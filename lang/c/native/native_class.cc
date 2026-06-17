@@ -14,6 +14,25 @@ void NativeClassRegistry::Register(const NativeClassDef& def) {
     names_.insert(def.name);
 }
 
+void NativeClassRegistry::SetFactory(const std::string& name, NativeClassFactory factory) {
+    for (auto& d : defs_) {
+        if (d.name == name) {
+            d.factory = std::move(factory);
+            return;
+        }
+    }
+}
+
+void NativeClassRegistry::SetAttrNames(const std::string& name,
+                                        const std::vector<std::string>& attrNames) {
+    for (auto& d : defs_) {
+        if (d.name == name) {
+            d.attrNames = attrNames;
+            return;
+        }
+    }
+}
+
 bool NativeClassRegistry::IsNative(const std::string& name) const {
     return names_.count(name) > 0;
 }

@@ -1,0 +1,9 @@
+// EXIT_CODE=0
+TestCounterCreate:
+  PASS
+TestCounterDefault:
+  PASS
+TestCounterMultiple:
+  PASS
+
+=== All Counter Native Class Tests Passed ===

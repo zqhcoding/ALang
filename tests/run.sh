@@ -58,6 +58,15 @@ run_test_round() {
             echo "Running tests in: $category"
             echo "-----------------------------------------"
 
+            # Build native class .so plugins before running native tests
+            native_env=""
+            if [ "$category" = "native" ]; then
+                echo "  Building native class plugins ..."
+                mkdir -p "$SCRIPT_DIR/native/build"
+                (cd "$SCRIPT_DIR/native/build" && cmake "$SCRIPT_DIR/native" -DCMAKE_BUILD_TYPE=Release && make -j$(nproc)) 2>&1 | tail -3
+                native_env="ALANG_NATIVE_CLASS_PATH=$SCRIPT_DIR/native"
+            fi
+
             for test_file in "$subdir"/test_*.al; do
                 if [ -f "$test_file" ]; then
                     test_name=$(basename "$test_file")
@@ -70,7 +79,7 @@ run_test_round() {
                         # Expected-output based verification
                         # set -e is active: use sentinel approach to capture exit code
                         # without aborting. "echo" always succeeds, so $() returns 0.
-                        output=$($ALANG_BIN $all_opts "$test_file" 2>&1; echo "EXITCODE=$?")
+                        output=$(env $native_env $ALANG_BIN $all_opts "$test_file" 2>&1; echo "EXITCODE=$?")
                         exit_code="${output##*EXITCODE=}"
                         output="${output%EXITCODE=*}"
 
@@ -112,7 +121,7 @@ run_test_round() {
                         fi
                     else
                         # Standard pass/fail test
-                        if $ALANG_BIN $all_opts "$test_file" < /dev/null > /dev/null 2>&1; then
+                        if env $native_env $ALANG_BIN $all_opts "$test_file" < /dev/null > /dev/null 2>&1; then
                             echo "✓ PASS"
                             passed_tests=$((passed_tests + 1))
                         else
