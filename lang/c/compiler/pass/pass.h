@@ -25,6 +25,7 @@
 #include "compiler/compiler.h"
 
 namespace lang {
+namespace compiler {
 namespace pass {
 
 struct PassContext {
@@ -96,6 +97,7 @@ class PassManager {
 };
 
 }  // namespace pass
+}  // namespace compiler
 }  // namespace lang
 
 #endif  // __LANG_C_PASS_PASS_H__

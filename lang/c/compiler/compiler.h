@@ -30,10 +30,10 @@
 #include "parser/parser.h"
 
 namespace lang {
+namespace compiler {
 namespace pass {
 class PassManager;
 }
-namespace compiler {
 using namespace parser;
 
 // Forward declaration (avoid circular dependency with cache/bytecode_cache.h)

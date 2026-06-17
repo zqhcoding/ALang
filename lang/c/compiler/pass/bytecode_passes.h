@@ -20,6 +20,7 @@
 #include "compiler/pass/pass.h"
 
 namespace lang {
+namespace compiler {
 namespace pass {
 
 class IncLocalFusionPass : public CodePass {
@@ -95,6 +96,7 @@ class StoreLocalFastPass : public CodePass {
 };
 
 }  // namespace pass
+}  // namespace compiler
 }  // namespace lang
 
 #endif  // __LANG_C_PASS_BYTECODE_PASSES_H__

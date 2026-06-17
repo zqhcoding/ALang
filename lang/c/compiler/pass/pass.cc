@@ -17,6 +17,7 @@
 #include "compiler/pass/pass.h"
 
 namespace lang {
+namespace compiler {
 namespace pass {
 
 PreservedAnalyses PreservedAnalyses::All() {
@@ -74,4 +75,5 @@ PassResult PassManager::Run(PassContext *context) {
 }
 
 }  // namespace pass
+}  // namespace compiler
 }  // namespace lang

@@ -17,5 +17,7 @@
 #include "vm/intrinsic.h"
 
 namespace lang {
+namespace vm {
 namespace intrinsic {}
+}  // namespace vm
 }  // namespace lang

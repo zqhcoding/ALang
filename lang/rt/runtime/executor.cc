@@ -154,10 +154,10 @@ void GraphExecutor::EndGraph() {
 void GraphExecutor::OptGraph() {
   LOG_OUT << "Opt graph";
   CHECK_IF_NULL(graph_);
-  pass::TensorCreator tensorCreator =
+  ir::pass::TensorCreator tensorCreator =
     std::bind((ALTensor * (GraphExecutor::*)(ops::Op, ALTensor **, size_t)) & GraphExecutor::AddTensor, this,
               std::placeholders::_1, std::placeholders::_2, std::placeholders::_3);
-  pass::GraphPassManager::Instance().Run(graph_, tensorCreator);
+  ir::pass::GraphPassManager::Instance().Run(graph_, tensorCreator);
 }
 
 // Build DAKernels for graph.

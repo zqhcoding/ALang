@@ -17,6 +17,7 @@
 #include "ir/pass/pass.h"
 
 namespace lang {
+namespace ir {
 namespace pass {
 inline ALTensor *NodePass::NewTensor(ops::Op op, ALTensor **start, size_t size) {
   return GraphPassManager::Instance().NewTensor(op, start, size);
@@ -191,4 +192,5 @@ class ManualSamplePass : public NodePass {
 
 DA_REGISTER_PASS("ManualSamplePass", ManualSamplePass);
 }  // namespace pass
+}  // namespace ir
 }  // namespace lang

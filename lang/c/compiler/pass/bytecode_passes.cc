@@ -17,6 +17,7 @@
 #include "compiler/pass/bytecode_passes.h"
 
 namespace lang {
+namespace compiler {
 namespace pass {
 
 using namespace compiler;
@@ -273,9 +274,11 @@ PassResult ReturnFusionPass::RunOnCode(PassContext *context, size_t codeIndex, C
 }
 
 }  // namespace pass
+}  // namespace compiler
 }  // namespace lang
 
 namespace lang {
+namespace compiler {
 namespace pass {
 
 PassResult ArithLocalFusionPass::RunOnCode(PassContext *context, size_t codeIndex, Code *code) {
@@ -492,4 +495,5 @@ PassResult StoreLocalFastPass::RunOnCode(PassContext *context, size_t codeIndex,
 }
 
 }  // namespace pass
+}  // namespace compiler
 }  // namespace lang

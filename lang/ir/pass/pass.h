@@ -29,6 +29,7 @@
 #include "tensor/ud.h"
 
 namespace lang {
+namespace ir {
 namespace pass {
 using tensor::ALGraph;
 using tensor::ALTensor;
@@ -123,6 +124,7 @@ class PassRegister {
   static const PASS __pass_##PASS##__;    \
   static const PassRegister __passRegister_##PASS##__(PASS_NAME, __pass_##PASS##__);
 }  // namespace pass
+}  // namespace ir
 }  // namespace lang
 
 #endif  // __PASS_PASS_H__

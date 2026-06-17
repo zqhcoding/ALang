@@ -20,6 +20,7 @@
 #include "tensor/tensor.h"
 
 namespace lang {
+namespace vm {
 namespace intrinsic {
 
 #define TYPE(t) IntrinsicType_##t,
@@ -47,6 +48,7 @@ enum IntrinsicType {
 #undef TYPE
 
 }  // namespace intrinsic
+}  // namespace vm
 }  // namespace lang
 
 #endif  // __VM_INTRINSIC_H__
