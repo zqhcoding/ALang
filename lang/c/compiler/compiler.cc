@@ -3876,7 +3876,6 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
           AddInstruction(loadTargetClass);
 
           // Load method name as string constant
-          AddSymbol(funcName);
           ssize_t methodNameIndex = constantPool(CurrentCodeIndex()).size();
           Constant methodConst;
           methodConst.type = ConstType_str;
@@ -3928,7 +3927,6 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
         AddInstruction(loadThis);
 
         // Load method name as string
-        AddSymbol(funcName);
         ssize_t methodNameIndex = constantPool(CurrentCodeIndex()).size();
         Constant methodConst;
         methodConst.type = ConstType_str;
@@ -4048,7 +4046,6 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
       if (callColLen < 1) {
         callColLen = 1;
       }
-      AddSymbol(funcName);
       ssize_t methodNameIndex = constantPool(CurrentCodeIndex()).size();
       Constant methodConst;
       methodConst.type = ConstType_str;
@@ -4709,7 +4706,6 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
         AddInstruction(loadThis);
 
         // Load method name as string constant
-        AddSymbol(funcName);
         ssize_t methodNameIndex = constantPool(CurrentCodeIndex()).size();
         Constant methodConst;
         methodConst.type = ConstType_str;

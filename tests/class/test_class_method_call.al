@@ -242,6 +242,129 @@ function TestClassInstantiationPriority() {
     <: "PASS (class inst > method)\n"
 }
 
+# ─── Test 16: Double call — same method twice without this. ────────────
+function TestDoubleCallImplicit() {
+    <: "  TestDoubleCallImplicit: "
+    class Counter {
+        count = 0
+        function Inc() { count = count + 1 }
+        function DoubleInc() {
+            Inc()
+            Inc()
+        }
+    }
+    c = Counter()
+    c.DoubleInc()
+    assert(c.count == 2)
+    <: "PASS\n"
+}
+
+# ─── Test 17: Triple call — same method three times without this. ──────
+function TestTripleCallImplicit() {
+    <: "  TestTripleCallImplicit: "
+    class Counter {
+        count = 0
+        function Inc() { count = count + 1 }
+        function TripleInc() {
+            Inc()
+            Inc()
+            Inc()
+        }
+    }
+    c = Counter()
+    c.TripleInc()
+    assert(c.count == 3)
+    <: "PASS\n"
+}
+
+# ─── Test 18: Mixed explicit/implicit — this. and bare method calls ────
+function TestMixedExplicitImplicit() {
+    <: "  TestMixedExplicitImplicit: "
+    class Stack {
+        items = []
+        function Push(x) { items.append(x) }
+        function Pop() { return items.pop() }
+        function Len() { return items.len }
+        function PushTwice(a, b) {
+            this.Push(a)
+            Push(b)
+        }
+    }
+    s = Stack()
+    s.PushTwice(10, 20)
+    assert(s.Len() == 2)
+    assert(s.Pop() == 20)
+    assert(s.Pop() == 10)
+    <: "PASS\n"
+}
+
+# ─── Test 19: Module-level function with same name defined AFTER class ─
+function TestModuleFuncAfterClass() {
+    <: "  TestModuleFuncAfterClass: "
+    class Container {
+        items = []
+        function Store(x) { items.append(x) }
+        function StoreTwo(a, b) {
+            Store(a)
+            Store(b)
+        }
+        function Get(idx) { return items[idx] }
+    }
+    function Store(x) {
+        # This module-level function should NOT be called from Container methods
+        assert(false, "module-level Store was called instead of method")
+    }
+    c = Container()
+    c.StoreTwo("first", "second")
+    assert(c.Get(0) == "first")
+    assert(c.Get(1) == "second")
+    <: "PASS\n"
+}
+
+# ─── Test 20: Method with arguments and return values ──────────────────
+function TestMethodWithArgsAndReturns() {
+    <: "  TestMethodWithArgsAndReturns: "
+    class Calc {
+        function Add(a, b) { return a + b }
+        function Mul(a, b) { return a * b }
+        function Compute(x, y) {
+            sum = Add(x, y)
+            return Mul(sum, 2)
+        }
+    }
+    c = Calc()
+    result = c.Compute(3, 4)
+    assert(result == 14)
+    <: "PASS\n"
+}
+
+# ─── Test 21: Conditional calls — method called inside if/while ────────
+function TestConditionalImplicitCall() {
+    <: "  TestConditionalImplicitCall: "
+    class Worker {
+        count = 0
+        result = []
+        function Push(x) {
+            result.append(x)
+            count = count + 1
+        }
+        function Process(items) {
+            for item : items {
+                if item > 0 {
+                    Push(item)
+                }
+            }
+        }
+    }
+    w = Worker()
+    w.Process([-1, 2, -3, 4, 5])
+    assert(w.count == 3)
+    assert(w.result[0] == 2)
+    assert(w.result[1] == 4)
+    assert(w.result[2] == 5)
+    <: "PASS\n"
+}
+
 # ─── Test 15: Global function recursive call (non-method, fast path) ───────
 function fibonacci(n) {
     if n <= 1 { return n }
@@ -275,6 +398,14 @@ TestClassInstantiationPriority()
 # Compatibility
 TestSelfKeywordImplicit()
 TestThisExplicitStillWorks()
+
+# Multi-call and edge cases (guard against AddSymbol pollution bug)
+TestDoubleCallImplicit()
+TestTripleCallImplicit()
+TestMixedExplicitImplicit()
+TestModuleFuncAfterClass()
+TestMethodWithArgsAndReturns()
+TestConditionalImplicitCall()
 
 # Non-method recursion
 TestNonMethodRecursive()
