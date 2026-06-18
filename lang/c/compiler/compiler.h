@@ -18,6 +18,7 @@
 #define __PARSER_COMPILER_COMPILER_H__
 
 #include <algorithm>
+#include <memory>
 #include <set>
 #include <stack>
 #include <unordered_map>
@@ -361,6 +362,10 @@ class Compiler {
 
   // Module codes collected during CompileImport — passed to VM to avoid runtime re-compilation
   std::unordered_map<std::string, std::vector<Code>> moduleCodesMap_;
+  // Map resolved file path to first-used module name for deduplication.
+  // When the same physical file is imported under different names, ensures
+  // only one set of codes is stored and one module namespace is created.
+  std::shared_ptr<std::unordered_map<std::string, std::string>> moduleFilePathToName_;
 
   // Intern string constant pointers into importedStringPool_ for lifetime stability.
   // Called before storing module codes into moduleCodesMap_ (which persists beyond child Compiler).

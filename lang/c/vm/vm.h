@@ -1139,6 +1139,7 @@ class VM {
   // Modules are loaded dynamically at runtime (like eval/exec), appended to codes_
   // with index remapping. Each module's .alc cache contains module-local indices only.
   std::unordered_map<std::string, size_t> moduleRegistry_;  // moduleName -> codeIndex of module entry code in codes_
+  std::unordered_map<std::string, size_t> moduleSourcePathToIndex_;  // canonical .al path -> codeIndex (file-path dedup)
 
   // Keep BytecodeCache objects alive for standalone .alc module string lifetime
   std::vector<std::unique_ptr<compiler::BytecodeCache>> alcCachePool_;

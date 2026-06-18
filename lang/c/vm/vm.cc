@@ -5263,6 +5263,22 @@ void VM::InstImportModule(ssize_t offset) {
                          GetCurrentColLen());
     }
 
+    // Dedup by canonical file path: check if same .al file was already loaded under a different name
+    {
+      std::string canonicalPath = std::filesystem::weakly_canonical(moduleFile).string();
+      auto pathIter = moduleSourcePathToIndex_.find(canonicalPath);
+      if (pathIter != moduleSourcePathToIndex_.end()) {
+        moduleCodeIndex = pathIter->second;
+        moduleRegistry_[moduleName] = moduleCodeIndex;
+        LOG_OUT << "Module '" << moduleName << "' reuses already-loaded file '" << canonicalPath << "' at index "
+                << moduleCodeIndex;
+      }
+    }
+    if (moduleCodeIndex != 0) {
+      InitImportedModule(moduleCodeIndex, moduleName, pairCount, argsSize);
+      return;
+    }
+
     // Try loading from .alc cache first
     auto modCache = std::make_unique<compiler::BytecodeCache>();
     std::string cachePath = modCache->GetCachePath(moduleName, moduleFile);
@@ -5299,6 +5315,11 @@ void VM::InstImportModule(ssize_t offset) {
 
       moduleCodeIndex = LoadModuleCodes(moduleCompiler.codes(), moduleName);
       LOG_OUT << "Module '" << moduleName << "' compiled from source at index " << moduleCodeIndex;
+    }
+
+    // Register file path for future dedup checks
+    if (moduleCodeIndex != 0 && !moduleFile.empty()) {
+      moduleSourcePathToIndex_[std::filesystem::weakly_canonical(moduleFile).string()] = moduleCodeIndex;
     }
   }
 
@@ -5445,7 +5466,12 @@ void VM::PreLoadModules(const std::unordered_map<std::string, std::vector<Code>>
     if (moduleRegistry_.count(moduleName)) {
       continue;  // Already loaded
     }
-    LoadModuleCodes(moduleCodes, moduleName);
+    size_t baseIdx = LoadModuleCodes(moduleCodes, moduleName);
+    // Try to resolve file path and register for dedup checks
+    std::string modFilePath = nativeModuleLoader_.FindAlModuleFile(moduleName, filename_);
+    if (!modFilePath.empty()) {
+      moduleSourcePathToIndex_[std::filesystem::weakly_canonical(modFilePath).string()] = baseIdx;
+    }
   }
 }
 

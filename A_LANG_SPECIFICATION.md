@@ -3980,6 +3980,35 @@ import private_module
 - 以 `_` 开头的标识符仍然符合标识符命名规则，但具有访问限制语义
 - 模块内部直接访问 `_var`（不加模块前缀）不受限制
 
+#### 12.1.11 模块标识与文件路径去重
+
+每个物理文件（`.al`）在运行时只对应一个模块实例。即使同一个文件被以不同路径名导入，也共享同一命名空间对象：
+
+```al
+# 场景：main.al 通过全路径导入，而子模块通过简单名导入
+# modules/shared.al 包含一个计数器
+# modules/consumer.al: import shared  （从 modules/ 目录解析 shared.al）
+
+# main.al
+import modules/shared
+import modules/consumer
+
+shared.IncrementCounter()      # counter = 1
+consumer.DoIncrement()         # counter = 2（consumer 看到的是同一个 shared）
+assert(shared.GetCounter() == 2)  # 通过
+```
+
+**去重规则：**
+- 编译器和运行时都使用规范化后的文件路径（`weakly_canonical`）进行去重
+- 同一个物理文件的所有导入共享同一份字节码和同一个命名空间
+- 通过任何一个命名空间的写入都对所有其他命名空间可见
+- 依赖链中的导入也会被去重（菱形依赖 A→B→C, A→D→C 中的 C 只会实例化一次）
+- 深层嵌套目录中的模块（如 `deep/level1/level2/bottom`）也遵循同样的去重规则
+
+**注意事项：**
+- 不同物理文件中名字相同的模块是完全不同的实例
+- 去重基于规范化后的实际文件路径，而非导入时使用的字符串名
+
 ### 12.2 模块初始化器
 
 模块导入时支持使用初始化器覆盖模块变量的默认值。

@@ -90,7 +90,8 @@ Compiler::Compiler(const std::string &filename, bool singleFunctionMode, bool fo
       forceGraphMode_{forceGraphMode},
       walker_{new CompilerNodeVisitor(this)},
       moduleLoader_{new ModuleLoader()},
-      bytecodeCache_{enableBytecodeCache && bytecodeCacheEnabled_ ? new BytecodeCache() : nullptr} {
+      bytecodeCache_{enableBytecodeCache && bytecodeCacheEnabled_ ? new BytecodeCache() : nullptr},
+      moduleFilePathToName_(std::make_shared<std::unordered_map<std::string, std::string>>()) {
   parser_ = new Parser(filename, importModule);  // Pass importModule flag to Parser
   Init();
 }
@@ -104,7 +105,8 @@ Compiler::Compiler(Parser *parser, bool singleFunctionMode, bool forceGraphMode,
       forceGraphMode_{forceGraphMode},
       walker_{new CompilerNodeVisitor(this)},
       moduleLoader_{new ModuleLoader()},
-      bytecodeCache_{enableBytecodeCache && bytecodeCacheEnabled_ ? new BytecodeCache() : nullptr} {
+      bytecodeCache_{enableBytecodeCache && bytecodeCacheEnabled_ ? new BytecodeCache() : nullptr},
+      moduleFilePathToName_(std::make_shared<std::unordered_map<std::string, std::string>>()) {
   parser_->SetSkipPoolClear(importModule);  // Set skip pool clear flag
   Init();
 }
@@ -2491,7 +2493,7 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
     return false;
   }
 
-  const std::string &moduleName = *stmt->stmt.Import.module_name->expr.Name.identifier;
+  std::string moduleName = *stmt->stmt.Import.module_name->expr.Name.identifier;
   const auto lineno = stmt->lineStart;
 
   // Extract namespace name (last segment after /, or moduleName if no path)
@@ -2647,6 +2649,19 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
     exit(EXIT_FAILURE);
   }
 
+  // Dedup by canonical file path: check if same .al file was already imported under a different name.
+  {
+    auto dedupIter = moduleFilePathToName_->find(moduleFile);
+    if (dedupIter != moduleFilePathToName_->end() && dedupIter->second != moduleName) {
+      LOG_OUT << "Module '" << moduleName << "' reuses '" << dedupIter->second << "' (compiler file-path dedup)";
+      moduleName = dedupIter->second;
+      importedNamespaceToModule_[bindName] = moduleName;
+      emitImport();
+      return true;
+    }
+  }
+  (*moduleFilePathToName_)[moduleFile] = moduleName;
+
   // Check if this is a native .so module
   bool isNativeModule = moduleFile.size() >= 3 && moduleFile.substr(moduleFile.size() - 3) == ".so";
   if (isNativeModule) {
@@ -2764,6 +2779,7 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
     // VM will load module codes dynamically at runtime via ImportModule.
     Compiler moduleCompiler(moduleFile, false, false, true, true);
     moduleCompiler.currentModuleName_ = moduleName;
+    moduleCompiler.moduleFilePathToName_ = moduleFilePathToName_;
     moduleCompiler.Compile();
 
     // Store module info with private flags from module's top-level code symbols
