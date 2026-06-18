@@ -2020,16 +2020,18 @@ adder.set_base(100)
 
 #### 7.5.5 方法调用其他方法
 
+方法内部调用其他成员方法或成员变量时，`this.`/`self.` 前缀是可选的。以下两种写法等价：
+
 ```al
 class Processor {
   data = ""
 
-  function set(d) {
-    data = d
+  function set(data) {
+    this.data = data         # 显式 this（this前缀指定使用类成员变量）
   }
 
   function transform() {
-    return this.prefix(this.data)
+    return prefix(data)      # 隐式 this（推荐写法，this前缀仅用于命名冲突场景）
   }
 
   function prefix(s) {
@@ -2088,6 +2090,85 @@ class Level1 {
 
 l1 = Level1()
 <: l1.l2_obj.l3_obj.l3  # 3
+```
+
+#### 7.5.7 方法内部名称解析优先级
+
+在类方法内部，当引用一个裸名（如调用 `method()` 或读取 `attr`）时，按以下优先级逐级解析：
+
+| 优先级 | 分类 | 说明 | 示例 |
+|--------|------|------|------|
+| 1 | **内置函数** | 语言内置的全局函数，`type()`、`assert()`、`range()` 等 | `type(42).name` 返回 `"int"` |
+| 2 | **类实例化** | 当前作用域已知的类名，直接创建对象 | `User()` 创建 `User` 实例 |
+| 3 | **局部函数/闭包** | 方法内部定义的嵌套函数或 lambda | `function helper() {}` |
+| 4 | **方法表（隐式 this）** | 当前类或父类的方法（含递归调自身） | `Add(x)` 等价于 `this.Add(x)` |
+| 5 | **全局函数** | 模块级别定义的函数 | `topLevelFunc()` |
+| 6 | **上值/作用域链函数** | 外部函数作用域捕获的函数 | 外层函数中定义的函数 |
+| 7 | **未定义** | 以上均不匹配时引发运行时错误 | `nonexistent()` → error |
+
+> **注意：** 非类函数的递归自调用（如 `fibonacci(n-1)`）在优先级上属于"全局函数"，编译器会为这类调用自动生成 `CallDirect` 快速路径优化，避免 `LoadGlobal` + `DoCall` 的 slot 间接开销。
+
+`this.` 和 `self.` 在方法内部调用其他方法或访问属性时均为可选项。`self` 是 `this` 的词法别名，两者完全等价。
+
+**综合示例：**
+
+```al
+# 全局函数（优先级 5）
+function lookup() { return "global" }
+
+# 外部函数（优先级 6）
+function wrapper() {
+    function upval() { return "upvalue" }
+
+    class Demo {
+        data = "Demo"
+
+        # 类方法（优先级 4）
+        function lookup() { return "method" }
+        function upval() { return "method" }
+
+        function run() {
+            # 优先级 1：内置函数 > 方法
+            <: type(42)          # "int"（非 "method"）
+
+            # 优先级 2：类实例化 > 方法
+            # 假设有同名的 Nested 类，Nested() 创建对象而非调方法
+
+            # 优先级 3：局部函数 > 方法
+            function helper() { return "local" }
+            <: helper()          # "local"（局部优先于类方法）
+
+            # 优先级 4：隐式 this 方法调用（含递归调自身）
+            <: lookup()          # "method"（隐式 this.lookup() 优先于全局 lookup）
+            # Sum(n) { return Sum(n-1) + n }  方法递归调自身
+
+            # 优先级 5：全局函数
+            # 若方法 lookup 不存在，则调全局 lookup()
+            # 递归自调用（fibonacci(n-1)）属于此优先级，编译器自动生成 CallDirect 优化
+
+            # 优先级 6：上值函数
+            # upval() → "method"（方法优先于外部作用域捕获的函数）
+
+            # 优先级 7：未定义 → 运行时错误
+            # nonexistent() → error
+        }
+    }
+}
+```
+
+**与属性访问的关系：**
+
+类属性（`data`）同样支持隐式 `this.` 前缀。在方法内部读写属性时，以下三种方式等价：
+
+```al
+class Example {
+  value = 0
+
+  function set_v1(x) { this.value = x }    # 显式 this.
+  function set_v2(x) { value = x }          # 隐式 this.（属性写入）
+  function get_v1() { return this.value }   # 显式 this.
+  function get_v2() { return value }        # 隐式 this.（属性读取）
+}
 ```
 
 ### 7.6 对象在数组中

@@ -4174,66 +4174,6 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
     int depth;
     auto scopeChainIndex = FindSymbolInScopeChain(funcName, foundCodeIndex, depth);
 
-    if (CurrentCode().type == CodeFunction && funcName == CurrentCode().name && localIndex == -1) {
-      const auto &argsList = expr->expr.Call.list->expr.List;
-      if (argsList.len == 1 && argsList.values[0]->type == ExprType_Binary &&
-          argsList.values[0]->expr.Binary.op == OpId_Sub &&
-          argsList.values[0]->expr.Binary.left->type == ExprType_Name &&
-          argsList.values[0]->expr.Binary.right->type == ExprType_Literal) {
-        const auto &leftName = *argsList.values[0]->expr.Binary.left->expr.Name.identifier;
-        const auto argLocalIndex = FindSymbolIndex(leftName);
-        const auto &literal = argsList.values[0]->expr.Binary.right->expr.Literal;
-        const auto constKind = static_cast<ConstType>(literal.kind);
-        if (argLocalIndex >= 0 && argLocalIndex <= 0xFFFF &&
-            (constKind == ConstType_int || constKind == ConstType_float)) {
-          const auto &constValue = *literal.value;
-          auto constIndex = FindConstantIndex(constValue, constKind);
-          if (constIndex == -1) {
-            constIndex = static_cast<ssize_t>(constantPool(CurrentCodeIndex()).size());
-            Constant cons = {.type = static_cast<ConstType>(constKind)};
-            if (constKind == ConstType_int) {
-              cons.value.int_ = std::stol(constValue, nullptr, 0);
-            } else {
-              cons.value.float_ = std::stod(constValue);
-            }
-            constantPool(CurrentCodeIndex()).emplace_back(cons);
-          }
-          if (constIndex <= 0xFFFF && CurrentCodeIndex() <= 0xFFFFFFFFULL) {
-            const auto packedOffset = (static_cast<ssize_t>(CurrentCodeIndex()) << 32) |
-                                      (static_cast<ssize_t>(argLocalIndex) << 16) | static_cast<ssize_t>(constIndex);
-            int callColLen = expr->columnEnd - expr->columnStart;
-            if (callColLen < 1) {
-              callColLen = 1;
-            }
-            InstCall call = {.inst = Inst_CallDirectLocalConstSub,
-                             .offset = packedOffset,
-                             .lineno = expr->lineStart,
-                             .colStart = funcNameExpr->columnStart,
-                             .colLen = callColLen};
-            AddInstruction(call);
-            LOG_OUT << "Call direct self function with local-const arg: " << funcName;
-            return true;
-          }
-        }
-      }
-      for (size_t i = 0; i < argsList.len; ++i) {
-        CallExprHandler(argsList.values[i]);
-      }
-      const auto packedOffset = (static_cast<ssize_t>(CurrentCodeIndex()) << 32) | static_cast<ssize_t>(argsList.len);
-      int callColLen = expr->columnEnd - expr->columnStart;
-      if (callColLen < 1) {
-        callColLen = 1;
-      }
-      InstCall call = {.inst = Inst_CallDirect,
-                       .offset = packedOffset,
-                       .lineno = expr->lineStart,
-                       .colStart = expr->columnStart,
-                       .colLen = callColLen};
-      AddInstruction(call);
-      LOG_OUT << "Call direct self function: " << funcName << " with " << argsList.len << " args";
-      return true;
-    }
-
     // Check if this is a class or class alias (before checking local/global function)
     // Classes use NewObject, aliases of classes also use NewObject
     std::string actualClassName;
@@ -4692,7 +4632,180 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
       AddInstruction(call);
       LOG_OUT << "Call local function: " << funcName << " with " << argsList.len << " args, inst: " << loadInst;
       return true;
-    } else if (index != -1) {
+    }
+
+    // (4) Method table: implicit this.method() call (including recursion within methods).
+    // Priority after local functions (3), before global functions (5).
+    // A bare name matching a class method compiles as this.method(args).
+    // Scans codes_ directly because methodTable is populated only after
+    // ALL methods are compiled (at the end of CompileClass).
+    bool isMethodCall = false;
+    if (CurrentCode().type == CodeFunction) {
+      size_t classIdx = CurrentCode().parentClassCodeIndex;
+      if (classIdx > 0 && classIdx < codes_.size() && codes_[classIdx].type == CodeClass) {
+        // Scan codes_ for methods of this class that are already compiled
+        for (size_t ci = classIdx + 1; ci < codes_.size(); ++ci) {
+          if (codes_[ci].type == CodeFunction && codes_[ci].parentClassCodeIndex == classIdx) {
+            const auto &fullName = codes_[ci].name;
+            size_t pos = fullName.find("::");
+            if (pos != std::string::npos && pos + 2 < fullName.size() &&
+                fullName.substr(pos + 2) == funcName) {
+              isMethodCall = true;
+              break;
+            }
+          }
+        }
+        // Also check the methodTable for inherited methods (already populated
+        // from parent classes during CompileClass)
+        if (!isMethodCall) {
+          isMethodCall = (codes_[classIdx].methodTable.count(funcName) > 0);
+        }
+        // If still not found, check parent class codes for inherited methods
+        // (useful during compilation when methodTable is not yet built)
+        if (!isMethodCall) {
+          for (const auto &baseName : codes_[classIdx].baseClassNames) {
+            for (size_t j = codes_.size(); j > 0; --j) {
+              size_t ci = j - 1;
+              if (codes_[ci].type == CodeClass && codes_[ci].name == baseName) {
+                // Check this parent's methodTable first (already populated)
+                if (codes_[ci].methodTable.count(funcName) > 0) {
+                  isMethodCall = true;
+                  break;
+                }
+                // Also scan parent's methods in codes_
+                for (size_t k = ci + 1; k < codes_.size(); ++k) {
+                  if (codes_[k].type == CodeFunction && codes_[k].parentClassCodeIndex == ci) {
+                    const auto &fullName = codes_[k].name;
+                    size_t pos = fullName.find("::");
+                    if (pos != std::string::npos && pos + 2 < fullName.size() &&
+                        fullName.substr(pos + 2) == funcName) {
+                      isMethodCall = true;
+                      break;
+                    }
+                  }
+                }
+                if (isMethodCall) { break; }
+              }
+            }
+            if (isMethodCall) { break; }
+          }
+        }
+      }
+    }
+    if (isMethodCall) {
+      ssize_t thisIndex = FindSymbolIndex("this");
+      if (thisIndex != -1) {
+        int callColLen = expr->columnEnd - expr->columnStart;
+        if (callColLen < 1) {
+          callColLen = 1;
+        }
+
+        // Load 'this' object
+        InstCall loadThis = {.inst = Inst_LoadLocal,
+                             .offset = thisIndex,
+                             .lineno = lineno,
+                             .colStart = funcNameExpr->columnStart,
+                             .colLen = callColLen};
+        AddInstruction(loadThis);
+
+        // Load method name as string constant
+        AddSymbol(funcName);
+        ssize_t methodNameIndex = constantPool(CurrentCodeIndex()).size();
+        Constant methodConst;
+        methodConst.type = ConstType_str;
+        methodConst.value.str = funcName.c_str();
+        constantPool(CurrentCodeIndex()).emplace_back(methodConst);
+        InstCall loadMethodName = {.inst = Inst_LoadConst,
+                                   .offset = methodNameIndex,
+                                   .lineno = lineno,
+                                   .colStart = funcNameExpr->columnStart,
+                                   .colLen = callColLen};
+        AddInstruction(loadMethodName);
+
+        // Push arguments
+        const auto &argsList = expr->expr.Call.list->expr.List;
+        for (size_t i = 0; i < argsList.len; ++i) {
+          CallExprHandler(argsList.values[i]);
+        }
+
+        // CallMethod instruction
+        InstCall callMethod = {.inst = Inst_CallMethod,
+                               .offset = static_cast<ssize_t>(argsList.len),
+                               .lineno = expr->lineStart,
+                               .colStart = expr->columnStart,
+                               .colLen = callColLen};
+        AddInstruction(callMethod);
+        LOG_OUT << "Call method (implicit this): " << funcName << " with " << argsList.len << " args";
+        return true;
+      }
+    }
+
+    // Recursive self-call optimization (fast path for non-method functions).
+    // Performance: avoids LoadGlobal + DoCall slot indirection by using
+    // CallDirect (direct jump to code index). Only applies when the
+    // function calls itself by name (e.g., fibonacci(n-1)).
+    // For class methods, recursive calls are already handled by (4) above.
+    if (CurrentCode().type == CodeFunction && funcName == CurrentCode().name && localIndex == -1) {
+      const auto &argsList = expr->expr.Call.list->expr.List;
+      if (argsList.len == 1 && argsList.values[0]->type == ExprType_Binary &&
+          argsList.values[0]->expr.Binary.op == OpId_Sub &&
+          argsList.values[0]->expr.Binary.left->type == ExprType_Name &&
+          argsList.values[0]->expr.Binary.right->type == ExprType_Literal) {
+        const auto &leftName = *argsList.values[0]->expr.Binary.left->expr.Name.identifier;
+        const auto argLocalIndex = FindSymbolIndex(leftName);
+        const auto &literal = argsList.values[0]->expr.Binary.right->expr.Literal;
+        const auto constKind = static_cast<ConstType>(literal.kind);
+        if (argLocalIndex >= 0 && argLocalIndex <= 0xFFFF &&
+            (constKind == ConstType_int || constKind == ConstType_float)) {
+          const auto &constValue = *literal.value;
+          auto constIndex = FindConstantIndex(constValue, constKind);
+          if (constIndex == -1) {
+            constIndex = static_cast<ssize_t>(constantPool(CurrentCodeIndex()).size());
+            Constant cons = {.type = static_cast<ConstType>(constKind)};
+            if (constKind == ConstType_int) {
+              cons.value.int_ = std::stol(constValue, nullptr, 0);
+            } else {
+              cons.value.float_ = std::stod(constValue);
+            }
+            constantPool(CurrentCodeIndex()).emplace_back(cons);
+          }
+          if (constIndex <= 0xFFFF && CurrentCodeIndex() <= 0xFFFFFFFFULL) {
+            const auto packedOffset = (static_cast<ssize_t>(CurrentCodeIndex()) << 32) |
+                                      (static_cast<ssize_t>(argLocalIndex) << 16) | static_cast<ssize_t>(constIndex);
+            int callColLen = expr->columnEnd - expr->columnStart;
+            if (callColLen < 1) {
+              callColLen = 1;
+            }
+            InstCall call = {.inst = Inst_CallDirectLocalConstSub,
+                             .offset = packedOffset,
+                             .lineno = expr->lineStart,
+                             .colStart = funcNameExpr->columnStart,
+                             .colLen = callColLen};
+            AddInstruction(call);
+            LOG_OUT << "Call direct self function with local-const arg: " << funcName;
+            return true;
+          }
+        }
+      }
+      for (size_t i = 0; i < argsList.len; ++i) {
+        CallExprHandler(argsList.values[i]);
+      }
+      const auto packedOffset = (static_cast<ssize_t>(CurrentCodeIndex()) << 32) | static_cast<ssize_t>(argsList.len);
+      int callColLen = expr->columnEnd - expr->columnStart;
+      if (callColLen < 1) {
+        callColLen = 1;
+      }
+      InstCall call = {.inst = Inst_CallDirect,
+                       .offset = packedOffset,
+                       .lineno = expr->lineStart,
+                       .colStart = expr->columnStart,
+                       .colLen = callColLen};
+      AddInstruction(call);
+      LOG_OUT << "Call direct self function: " << funcName << " with " << argsList.len << " args";
+      return true;
+    }
+
+    if (index != -1) {
       // This is a function - generate DoCall (classes and aliases already handled above)
       const auto &argsList = expr->expr.Call.list->expr.List;
       auto funcIter = funcNameToCodeIndex_.find(funcName);

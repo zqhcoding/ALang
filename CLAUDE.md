@@ -103,6 +103,8 @@ When encountering crashes, segfaults, heap corruptions, or other serious runtime
 4. `git commit` (only your modified files)
 5. Move to next subtask
 
+**.alc cache rule:** When modifying compiler or VM code paths (compiler.cc, vm.cc, instruction.list, etc.), always delete `.alc` cache files before reproducing bugs: `find . -name "*.alc" -type f -delete`. Stale `.alc` files cache compiled bytecode and will mask changes to compilation behavior.
+
 **Code modification rules (IMPORTANT):**
 - For speculative/guess-based code changes: if verification shows no effect, REVERT the change immediately
 - Do NOT leave unverified guess-based changes in the codebase
