@@ -192,11 +192,11 @@ neg_float = -2.718  # 使用一元负号
 
 ### 2.3 字符串字面量
 
-使用双引号定义字符串。
+使用双引号或者单引号定义字符串。
 
 ```al
 str1 = "hello"
-str2 = "world"
+str2 = 'world'
 empty = ""
 spaced = "  hello world  "
 multi_word = "the quick brown fox"
@@ -1179,6 +1179,37 @@ for n : arr {
 <: %"sum = {sum}"  # sum = 150
 ```
 
+**逆向迭代 `~arr`：**
+
+使用 `~arr` 语法对数组进行逆向迭代（编译器自动生成逆序遍历字节码）：
+
+```al
+arr = [1, 2, 3, 4, 5]
+
+for x : ~arr {
+  <: %"x = {x}"
+}
+# 输出: 5, 4, 3, 2, 1
+```
+
+**累加逆向：**
+```al
+arr = [10, 20, 30]
+sum = 0
+for n : ~arr {
+  sum = sum + n
+}
+<: sum  # 60（但遍历顺序为 30→20→10）
+```
+
+**`~` 运算符返回原数组的逆序副本（原数组不变），因此可用于任何需要数组的上下文：**
+
+```al
+arr = [1, 2, 3]
+reversed = ~arr      # [3, 2, 1]（新数组）
+<: arr[0]            # 1（原数组不变）
+```
+
 **嵌套 for：**
 ```al
 arr1 = [1, 2]
@@ -1696,6 +1727,101 @@ method method_style() {
   return 4
 }
 ```
+
+### 6.7 extern 关键字
+
+`extern` 用于在嵌套函数中声明变量来自外层作用域（父函数或全局），让嵌套函数可以显式访问和修改外层变量。
+
+```al
+function Outer() {
+  x = 10
+
+  function Inner() {
+    extern x          # 声明 x 来自外层作用域
+    x = x + 1         # 修改 Outer 中的 x
+  }
+
+  Inner()
+  return x            # 11
+}
+```
+
+**多个变量：**
+```al
+function Outer() {
+  a = 1
+  b = 2
+
+  function Inner() {
+    extern a, b        # 逗号分隔多个外部变量
+    a = a + b
+  }
+}
+```
+
+**指向全局作用域：**
+```al
+globalVar = 100
+
+function Outer() {
+  function Inner() {
+    extern globalVar   # 引用全局变量
+    globalVar = globalVar + 1
+  }
+
+  Inner()
+}
+```
+
+**原理说明：** `extern` 是编译时指令，只在编译期起作用。编译器将其标记的变量名解析到最近的外层作用域（通过 `LoadUpvalue`/`StoreUpvalue` 或 `LoadGlobal`/`StoreGlobal` 指令），运行时无额外的 `extern` 开销。
+
+### 6.7.1 extern 的实际作用范围
+
+`extern` 的效果因变量所在作用域不同而有所差异。以下对比表说明各场景下的读取和写入行为：
+
+| 场景 | 变量位置 | 无 extern 读取 | 无 extern 写入 | 带 extern 行为 |
+|------|---------|---------------|---------------|---------------|
+| 父函数局部变量 | 直接外层函数作用域 | ✅ 自动通过 upvalue 读取 | ✅ 自动通过 upvalue 写入（**不会**创建局部变量） | 显式声明，效果相同 |
+| 模块级全局变量 | 模块顶层作用域 | ✅ 自动解析为全局读取 | ❌ **创建新局部变量**，屏蔽全局变量 | 写入指向全局变量 |
+
+**场景一：父函数局部变量（extern 可选，纯文档性）**
+
+当变量定义在**直接外层函数**中时，编译器会自动通过 upvalue 机制处理读取和写入——**无论是否使用 `extern`，行为完全一致**。这是因为编译器在检查 `extern` 之前，已通过 `FindSymbolInScopeChain` 在父作用域中找到该变量并生成 upvalue 指令：
+
+```al
+function Outer() {
+  planMode = false
+
+  function Inner() {
+    # 有无 extern 行为相同：都通过 upvalue 修改 Outer.planMode
+    extern planMode
+    planMode = true
+  }
+}
+```
+
+此场景下 `extern` 不改变编译结果，仅作为变量来源的文档性标注。
+
+**注意：** 当前实现中，内层函数无法定义与父函数变量同名的局部变量——对内层函数中出现的同名变量名，编译器总是解析为父函数的 upvalue（通过 `FindSymbolInScopeChain`），而非创建新的局部作用域符号。这是当前设计的一个已知限制。
+
+**场景二：模块级全局变量（extern 必选才能写入）**
+
+当变量定义在**模块顶层**（全局作用域）时，无 `extern` 的首次写入会**创建新的局部变量**而非修改全局变量。必须使用 `extern` 才能正确写入全局变量：
+
+```al
+planMode = false           # 模块级全局变量
+
+function SetPlanModeWrong() {
+  planMode = true          # ⚠️ 创建局部 planMode，不修改全局！
+}
+
+function SetPlanModeCorrect() {
+  extern planMode          # 声明 planMode 来自外层作用域
+  planMode = true          # ✅ 正确修改全局 planMode
+}
+```
+
+**建议：** 对于模块级全局变量（场景二），首次写入时建议使用 `extern` 确保写入指向全局作用域而非创建局部变量。对于父函数局部变量（场景一），`extern` 纯属可选，不改变行为，按需用于为读者标注变量来源。
 
 ---
 
@@ -2888,13 +3014,13 @@ result = arr.map(double)
 闭包函数：
 
 ```al
-function makeMultiplier(factor) {
-  function multiply(x) {
+function MakeMultiplier(factor) {
+  function Multiply(x) {
     return x * factor
   }
-  return multiply
+  return Multiply
 }
-double = makeMultiplier(2)
+double = MakeMultiplier(2)
 arr = [1, 2, 3]
 <: arr.map(double)[0]  # 2
 ```
@@ -3241,6 +3367,26 @@ s = "你好"
 ```
 
 如果 `i` 落在多字节字符的中间字节（续延字节）上，`s.char(i)` 会抛出运行时错误：
+
+#### 9.6.13 char（UTF-8 字符访问）
+
+`s.char(i)` 返回**完整的 UTF-8 字符**（而非单字节）。支持负数索引：
+
+```al
+s = "你好"
+<: s.char(0)   # "你"（3字节，完整字符）
+<: s.char(3)   # "好"（完整字符）
+<: s.char(-1)  # "好"（反向索引）
+```
+
+`s.char(i)` 与 `s[i]` 的区别：
+
+| 操作 | `s[i]` | `s.char(i)` |
+|------|--------|-------------|
+| 返回 | 单字节 | 完整 UTF-8 字符 |
+| 对 ASCII | 相同 | 相同 |
+| 对多字节 | 返回字节片段 | 返回完整字符 |
+| 续延字节 | 无错误 | 抛出 RuntimeError |
 
 ### 9.7 字符串/列表切片
 
@@ -4732,21 +4878,23 @@ result = c.result
 | `catch` | - | 异常捕获 |
 | `throw` | - | 抛出异常 |
 | `finally` | - | finally 块 |
-| `void` | - | 空值类型 |
+| `void` | - | 空值类型 / 字面量 |
 | `co` | - | 协程创建 |
 | `graph` | - | 图定义 |
 | `ops` | - | 张量运算命名空间 |
+| `extern` | - | 外部变量声明（嵌套函数引用外层作用域） |
 
-### 14.2 未实现/保留关键字
+### 14.2 保留关键字
 
-| 关键字 | 说明 | 状态 |
-|--------|------|------|
-| `inline` | 内联函数 | 未实现 |
-| `static` | 静态修饰符 | 未实现 |
-| `const` | 常量修饰符 | 未实现 |
-| `goto` | 跳转语句 | 未实现 |
-| `yield` | 生成器 | 未实现 |
-| `super` | 父类引用 | 未实现 |
+| 关键字 | 说明 | 解析行为 |
+|--------|------|---------|
+| `inline` | 内联修饰符 | 静默忽略（无语义效果） |
+| `static` | 静态修饰符 | 静默忽略（无语义效果） |
+| `const` | 常量修饰符 | 静默忽略（无语义效果） |
+| `do` | do-while 循环 | 保留；使用会导致解析错误 |
+| `goto` | 无条件跳转 | 保留；使用会导致解析错误 |
+| `yield` | 生成器/协程让出 | 保留；使用会导致解析错误 |
+| `super` | 父类引用 | 保留；未实现 |
 
 ---
 
@@ -5017,13 +5165,15 @@ function skipped() {
 | 符号 | 用途 | 示例 |
 |------|------|------|
 | `,` | 参数/元素/表达式分隔（可选） | `foo(1, 2)`, `[1, 2, 3]` |
-| `;` | 语句分隔（可选，一行多条语句时使用） | `a = 1; b = 2` |
+| `;` | 模块初始化器内可选参数分隔 | `import m(name="a"; level=3)` |
 | `.` | 属性/方法访问 | `obj.attr`, `str.method()` |
 | `:` | for-in 循环分隔符 | `for x : arr { }` |
 | `:` | 类型注解 | `a : int`, `x = 5 : int` |
 | `:` | 切片语法分隔符 | `arr[1:5:2]` |
 | `:` | 字典键值对分隔 | `{"key": "value"}` |
 | `:` | 函数返回类型注解 | `function foo() : int` |
+
+**注意：** `;` 在语句末尾会产生**编译错误**——错误消息为 `"semicolons are not used as separators for statements or expressions. use whitespace and newlines instead — remove ';'"`。分号仅可在模块初始化器（§12.2）的括号内作为可选的参数分隔符使用（与 `,` 等价）。
 
 ### 16.9 注释符号
 
@@ -5371,13 +5521,16 @@ x : void = 5         # OK（void 注解无约束）
 | `print(x)` | `(any) -> void` | 输出到标准输出（等同于 `<:`） |
 | `assert(x)` | `(bool) -> void` | 运行时断言，false 时抛出 RuntimeError |
 | `assert(x, msg)` | `(bool, str) -> void` | 运行时断言，false 时抛出 RuntimeError 并显示 msg |
-| `eval(code)` | `(str) -> any` | 动态编译并执行代码字符串 |
+| `eval(code[, globals, locals])` | `(str[, dict, dict]) -> any` | 动态编译并执行代码字符串（可选全局/局部字典） |
+| `exec(code[, globals, locals])` | `(str[, dict, dict]) -> void` | 动态编译并执行语句（可选全局/局部字典） |
 | `readLine()` | `() -> str` | 从标准输入读取一行（始终返回字符串，仅支持回车/退格/echo） |
 | `setRawMode(bool)` | `(bool) -> void` | 启用/禁用终端原始模式 |
 | `readRaw(n)` | `(int) -> str\|void` | 阻塞读取 stdin 的 n 个原始字节（EOF 返回 void） |
 | `input()` | `() -> int|float|str` | 从标准输入读取值，自动类型推断（等同于 `>:input`） |
 | `feedInput(str)` | `(str) -> void` | 预置输入到内部队列，供 `input()`/`readLine()`/`readRaw()`/`>:input` 消费 |
 | `type(x)` | `(any) -> TypeDesc` | 获取类型描述符，`.name` 返回类型名字符串 |
+
+**注意：** `len(x)` 函数与 `.len` 属性功能相同。字符串、数组、字典、集合同时支持 `len(x)` 函数形式和 `x.len` 属性形式（`arr.len`、`str.len`、`d.len`、`s.len`）。
 
 **集合构造函数：**
 
@@ -5477,16 +5630,29 @@ graph deep_net(x) {
 }
 ```
 
-#### 18.8.3 支持的运算
+#### 18.8.3 支持的运算（41 种）
 
 | 运算 | 说明 |
 |------|------|
-| `ops.add` | 加法 |
-| `ops.matmul` | 矩阵乘法 |
-| `ops.relu` | ReLU激活 |
-| `ops.gelu` | GELU激活 |
-| `ops.norm` | 归一化 |
+| `ops.add` / `ops.sub` / `ops.mul` / `ops.div` | 逐元素算术运算 |
+| `ops.matmul` / `ops.batch_matmul` | 矩阵乘法（含批量） |
+| `ops.neg` / `ops.square` | 取反 / 平方 |
+| `ops.relu` / `ops.gelu` / `ops.silu` / `ops.sigmoid` | 激活函数 |
+| `ops.norm` / `ops.rmsnorm` / `ops.add_rmsnorm` | 归一化（含融合运算） |
 | `ops.softmax` | Softmax |
+| `ops.cast` | 类型转换 |
+| `ops.concat` / `ops.split_with_size` | 拼接 / 分割 |
+| `ops.reshape` / `ops.reshape_ext` / `ops.expand_dims` / `ops.tile` / `ops.transpose` | 形状操作 |
+| `ops.gather` | 元素收集 |
+| `ops.reduce_mean` / `ops.cumsum_ext` | 归约 / 累加和 |
+| `ops.rsqrt` | 平方根倒数 |
+| `ops.not_equal` | 不等比较 |
+| `ops.shape` / `ops.strided_slice` | 形状查询 / 步长切片 |
+| `ops.apply_rotary_pos_emb` | 旋转位置编码 |
+| `ops.reshape_and_cache` / `ops.update_state` / `ops.load` / `ops.depend` | KV 缓存与状态管理 |
+| `ops.flash_attention_score` / `ops.paged_attention` | 注意力计算 |
+| `ops.make_tuple` / `ops.tuple_getitem` | 元组操作 |
+| `ops.return` | 图返回值 |
 
 #### 18.8.4 嵌套图
 
@@ -5508,30 +5674,24 @@ graph outer(x) {
 result = condition ? value1 : value2  # 未实现
 ```
 
-**位运算符：**
-```al
-left_shift = a << b    # 未实现
-right_shift = a >> b   # 未实现
-```
-
-**静态/内联/常量修饰符：**
-```al
-static function helper() { }   # 未实现
-inline function fast() { }     # 未实现
-const MAX_VALUE = 100          # 未实现
-```
-
 **生成器（yield）：**
 ```al
-function generate() {
-  yield value  # 未实现
+function Generate() {
+  yield value  # 保留关键字，解析时产生错误
 }
 ```
 
 **标签和跳转：**
 ```al
-label:         # 未实现
+label:         # 保留关键字 goto 会导致解析错误
 goto label     # 未实现
+```
+
+**语义修饰符（解析器识别为关键字，但静默忽略，无语义效果）：**
+```al
+static function helper() { }   # 静默忽略
+inline function Fast() { }     # 静默忽略
+const MAX = 100                # 静默忽略
 ```
 
 ---
