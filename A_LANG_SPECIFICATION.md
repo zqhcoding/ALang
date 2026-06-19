@@ -1730,7 +1730,7 @@ method method_style() {
 
 ### 6.7 extern 关键字
 
-`extern` 用于在嵌套函数中声明变量来自外层作用域（父函数或全局），让嵌套函数可以显式访问和修改外层变量。
+`extern` 用于在嵌套函数中声明变量来自外层作用域（父函数或全局）。**写入**外层变量（包括父函数局部变量和模块级全局变量）时必须使用 `extern`，否则编译器会创建一个新的局部变量。**读取**外层变量则无需 `extern`，编译器会自动通过 upvalue 或全局机制解析。
 
 ```al
 function Outer() {
@@ -1738,11 +1738,26 @@ function Outer() {
 
   function Inner() {
     extern x          # 声明 x 来自外层作用域
-    x = x + 1         # 修改 Outer 中的 x
+    x = x + 1         # ✅ 修改 Outer 中的 x
   }
 
   Inner()
   return x            # 11
+}
+```
+
+**不带 extern 的写入会创建局部变量（同名覆盖）：**
+```al
+function Outer() {
+  msg = "outer"
+
+  function Inner() {
+    msg = "inner"     # ⚠️ 创建新的局部变量 msg，不修改 Outer 的 msg
+    <: msg            # "inner"（局部）
+  }
+
+  Inner()
+  <: msg              # "outer"（外部未被修改）
 }
 ```
 
@@ -1773,55 +1788,94 @@ function Outer() {
 }
 ```
 
-**原理说明：** `extern` 是编译时指令，只在编译期起作用。编译器将其标记的变量名解析到最近的外层作用域（通过 `LoadUpvalue`/`StoreUpvalue` 或 `LoadGlobal`/`StoreGlobal` 指令），运行时无额外的 `extern` 开销。
+**原理说明：** `extern` 是编译时指令，只在编译期起作用。编译器将其标记的变量名写入解析到最近的外层作用域（通过 `StoreUpvalue` 或 `StoreGlobal` 指令），读取则始终自动解析。运行时无额外的 `extern` 开销。
 
 ### 6.7.1 extern 的实际作用范围
 
-`extern` 的效果因变量所在作用域不同而有所差异。以下对比表说明各场景下的读取和写入行为：
+`extern` 的效果统一适用于所有外层作用域：
 
-| 场景 | 变量位置 | 无 extern 读取 | 无 extern 写入 | 带 extern 行为 |
-|------|---------|---------------|---------------|---------------|
-| 父函数局部变量 | 直接外层函数作用域 | ✅ 自动通过 upvalue 读取 | ✅ 自动通过 upvalue 写入（**不会**创建局部变量） | 显式声明，效果相同 |
-| 模块级全局变量 | 模块顶层作用域 | ✅ 自动解析为全局读取 | ❌ **创建新局部变量**，屏蔽全局变量 | 写入指向全局变量 |
+| 场景 | 变量位置 | 读取（无 extern） | 写入（无 extern） | 写入（带 extern） |
+|------|---------|-----------------|-----------------|-----------------|
+| 父函数局部变量 | 直接外层函数 | ✅ 自动 upvalue | ❌ **创建局部变量**（同名覆盖） | ✅ 修改外层变量 |
+| 模块级全局变量 | 模块顶层 | ✅ 自动全局 | ❌ **创建局部变量**（同名覆盖） | ✅ 修改全局变量 |
 
-**场景一：父函数局部变量（extern 可选，纯文档性）**
+**读取始终自动解析：**
 
-当变量定义在**直接外层函数**中时，编译器会自动通过 upvalue 机制处理读取和写入——**无论是否使用 `extern`，行为完全一致**。这是因为编译器在检查 `extern` 之前，已通过 `FindSymbolInScopeChain` 在父作用域中找到该变量并生成 upvalue 指令：
+无论变量在父函数还是模块顶层，读取时都无需 `extern`：
 
 ```al
 function Outer() {
-  planMode = false
+  outerMsg = "hello"
+  globalMsg = "world"
 
   function Inner() {
-    # 有无 extern 行为相同：都通过 upvalue 修改 Outer.planMode
-    extern planMode
-    planMode = true
+    <: outerMsg        # ✅ 自动读取父函数变量
+    <: globalMsg       # ✅ 自动读取全局变量
   }
 }
 ```
 
-此场景下 `extern` 不改变编译结果，仅作为变量来源的文档性标注。
-
-**注意：** 当前实现中，内层函数无法定义与父函数变量同名的局部变量——对内层函数中出现的同名变量名，编译器总是解析为父函数的 upvalue（通过 `FindSymbolInScopeChain`），而非创建新的局部作用域符号。这是当前设计的一个已知限制。
-
-**场景二：模块级全局变量（extern 必选才能写入）**
-
-当变量定义在**模块顶层**（全局作用域）时，无 `extern` 的首次写入会**创建新的局部变量**而非修改全局变量。必须使用 `extern` 才能正确写入全局变量：
+**写入必须使用 extern（否则创建新局部变量）：**
 
 ```al
-planMode = false           # 模块级全局变量
+function Outer() {
+  x = 10
 
-function SetPlanModeWrong() {
-  planMode = true          # ⚠️ 创建局部 planMode，不修改全局！
-}
+  function Inner() {
+    x = 99            # ⚠️ 创建局部 x=99
+    <: x              # 99（局部）
 
-function SetPlanModeCorrect() {
-  extern planMode          # 声明 planMode 来自外层作用域
-  planMode = true          # ✅ 正确修改全局 planMode
+    extern x
+    x = 88            # ✅ 修改 Outer.x=88
+  }
+
+  Inner()
+  <: x                # 88（已被 extern 写入修改）
 }
 ```
 
-**建议：** 对于模块级全局变量（场景二），首次写入时建议使用 `extern` 确保写入指向全局作用域而非创建局部变量。对于父函数局部变量（场景一），`extern` 纯属可选，不改变行为，按需用于为读者标注变量来源。
+**模块级全局变量同理：**
+
+```al
+shared = 0
+
+function Modify() {
+  shared = 1          # ⚠️ 创建局部 shared=1，不修改全局
+}
+
+function ExternModify() {
+  extern shared
+  shared = 1          # ✅ 修改全局 shared=1
+}
+
+Modify()
+<: shared             # 0（全局未被修改）
+
+ExternModify()
+<: shared             # 1（全局被修改）
+```
+
+**闭包中的读写模式：**
+
+由于读取自动解析、写入需 `extern`，闭包函数对共享可变状态的每一次写入都必须显式标记 `extern`：
+
+```al
+function MakeCounter() {
+  i = 0
+  return function _() {
+    extern i            # 必须：否则每次调用创建新的局部 i
+    i = i + 1           # 写入需 extern，读取自动
+    return i
+  }
+}
+
+counter = MakeCounter()
+<: counter()            # 1
+<: counter()            # 2
+<: counter()            # 3
+```
+
+**建议：** 对于外层作用域的写入（无论父函数还是模块级），始终使用 `extern` 显式声明变量来源。对于只读访问，无需 `extern`。
 
 ---
 

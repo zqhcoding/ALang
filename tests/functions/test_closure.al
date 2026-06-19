@@ -5,6 +5,7 @@
 function counter() {
   i = 0
   return function _() {
+    extern i
     i = i + 1
     return i
   }
@@ -23,6 +24,7 @@ function SharedState() {
     return x
   }
   function setter(val) {
+    extern x
     x = val
   }
   return [getter, setter]
@@ -82,6 +84,7 @@ assert(fn() == 999)
 function accumulator() {
   total = 0
   function add(n) {
+    extern total
     total = total + n
     return total
   }
@@ -99,10 +102,12 @@ function MakePair() {
   a = 0
   b = 0
   function IncA() {
+    extern a
     a = a + 1
     return a
   }
   function IncB() {
+    extern b
     b = b + 1
     return b
   }

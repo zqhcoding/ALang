@@ -605,18 +605,6 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
         }
       }
 
-      // Found in parent function scope - use Inst_StoreUpvalue for closure
-      ssize_t upvalIndex = UpvalueIndexForName(targetName);
-      PropagateFreeVar(targetName, depth);
-
-      InstCall call = {.inst = Inst_StoreUpvalue,
-                       .offset = upvalIndex,
-                       .lineno = lineno,
-                       .colStart = target->columnStart,
-                       .colLen = targetColLen};
-      LOG_OUT << "closure assign: " << targetName << ", depth: " << depth << ", upval index: " << call.offset;
-      AddInstruction(call);
-      return true;
     }
 
     // Check if name was declared with 'extern' — store to nearest enclosing scope
@@ -684,6 +672,15 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
                        .colLen = targetColLen};
       if (localIndex == -1) {  // Not used before.
         const auto symIdx = AddSymbol(targetName);
+        // If a prior CompileName read (e.g. in RHS expr like `i = i + 1`) marked
+        // this name as an outer scope symbol via PropagateFreeVar, clear that flag
+        // so subsequent reads find the newly-created local instead.
+        {
+          auto &idxMap = outerScopeSymbolIndex_.back();
+          if (idxMap.count(targetName) > 0) {
+            idxMap.erase(targetName);
+          }
+        }
         // Store type annotation from `a : int = value` or `a : list[str] = value`
         if (stmt->stmt.Assign.typeName != nullptr) {
           ConstType vt = End;
@@ -1057,16 +1054,23 @@ bool Compiler::CompileAugAssign(StmtConstPtr stmt) {
         // Simple variable: StoreName (dict) or StoreLocal
         auto index = FindSymbolIndex(name);
         if (index == -1) {
-          index = FindGlobalSymbolIndex(name);
-          if (index == -1) {
-            index = AddGlobalSymbol(name);
+          // Create new local variable
+          index = AddSymbol(name);
+          // If a prior CompileName read (for the augassign load path) marked
+          // this name as an outer scope symbol via PropagateFreeVar, clear that
+          // flag so subsequent reads find the newly-created local instead.
+          auto &idxMap = outerScopeSymbolIndex_.back();
+          if (idxMap.count(name) > 0) {
+            idxMap.erase(name);
           }
-          InstCall storeGlobal = {.inst = Inst_StoreGlobal,
-                                  .offset = index,
-                                  .lineno = lineno,
-                                  .colStart = target->columnStart,
-                                  .colLen = targetColLen};
-          AddInstruction(storeGlobal);
+          InstCall storeLocal = {.inst = UseDictAccess() ? Inst_StoreName : Inst_StoreLocal,
+                                 .offset = index,
+                                 .lineno = lineno,
+                                 .colStart = target->columnStart,
+                                 .colLen = targetColLen};
+          LOG_OUT << "augassign store (new local): " << name << ", index: " << storeLocal.offset
+                  << (UseDictAccess() ? " (dict)" : "");
+          AddInstruction(storeLocal);
         } else {
           InstCall storeLocal = {.inst = UseDictAccess() ? Inst_StoreName : Inst_StoreLocal,
                                  .offset = index,

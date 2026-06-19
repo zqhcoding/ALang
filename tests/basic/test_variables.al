@@ -67,15 +67,15 @@ function TestGlobalVsLocal() {
 
   # Local shadows global?
   function ShadowTest() {
-    globalVar = 777  # local shadow
+    globalVar = 777  # creates local shadow (does not modify outer)
     <: %"    shadow: global_var = {globalVar}\n"
   }
 
   ShadowTest()
   <: %"  after shadow: global_var = {globalVar}\n"
-  assert(globalVar == 777)
-  if globalVar == 777 {
-    <: "  PASS: inner function can modify outer variable\n"
+  assert(globalVar == 999)  # outer value unchanged by shadow
+  if globalVar == 999 {
+    <: "  PASS: local shadow created, outer variable unchanged\n"
   }
 }
 

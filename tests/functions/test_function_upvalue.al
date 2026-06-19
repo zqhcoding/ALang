@@ -4,6 +4,7 @@
 function counter() {
   i = 0
   return function _() {
+    extern i
     i = i + 1
     return i
   }
