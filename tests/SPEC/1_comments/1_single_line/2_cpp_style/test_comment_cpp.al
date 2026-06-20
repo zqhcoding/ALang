@@ -1,6 +1,6 @@
 #!al
 
-# §1.1.2: // 注释 — single-line C++ style
+# §1.1.2: // double-slash single-line comments
 
 // Single line comment
 x = 10  // inline comment

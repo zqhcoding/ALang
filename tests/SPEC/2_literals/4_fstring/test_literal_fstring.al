@@ -1,6 +1,6 @@
 #!al
 
-# §2.4: 格式化字符串 %"..." / f"..."
+# §2.4: formatted string literals %"..." / f"..."
 
 # Basic variable interpolation with %"
 x = 42

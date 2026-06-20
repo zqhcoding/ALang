@@ -1,6 +1,6 @@
 #!al
 
-# §2.1: 整数字面量
+# §2.1: integer literals
 
 # Decimal
 assert(42 == 42)

@@ -7732,8 +7732,8 @@ void VM::InstBinaryDivConst(ssize_t offset) {
       throw RuntimeError("error: should not div 0", GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
     }
     Slot slot;
-    slot.type = SlotInt;
-    slot.value.int_ = lhs.value.int_ / cons.value.int_;
+    slot.type = SlotFloat;
+    slot.value.float_ = static_cast<double>(lhs.value.int_) / static_cast<double>(cons.value.int_);
     CurrentStack().emplace_back(std::move(slot));
   } else if (lhs.type == SlotFloat && cons.type == ConstType_float) {
     if (cons.value.float_ == 0.0) {
@@ -8168,7 +8168,10 @@ void VM::InstArithDivLocal(ssize_t offset) {
     if (rhs.value.int_ == 0) {
       throw RuntimeError("error: division by zero", GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
     }
-    lhs.value.int_ /= rhs.value.int_;
+    Slot result;
+    result.type = SlotFloat;
+    result.value.float_ = static_cast<double>(lhs.value.int_) / static_cast<double>(rhs.value.int_);
+    lhs = std::move(result);
   } else if (lhs.type == SlotFloat && rhs.type == SlotFloat) {
     if (rhs.value.float_ == 0.0) {
       throw RuntimeError("error: division by zero", GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
@@ -8274,7 +8277,10 @@ void VM::InstDivLocalInt(ssize_t offset) {
   if (cons.value.int_ == 0) {
     throw RuntimeError("error: division by zero", GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
-  lhs.value.int_ /= cons.value.int_;
+  Slot result;
+  result.type = SlotFloat;
+  result.value.float_ = static_cast<double>(lhs.value.int_) / static_cast<double>(cons.value.int_);
+  lhs = std::move(result);
 }
 
 void VM::InstDivLocalFloat(ssize_t offset) {

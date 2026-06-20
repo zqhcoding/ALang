@@ -1,21 +1,16 @@
 #!al
 # §18.1.2: try/finally
-# TODO: finally keyword not yet implemented in lexer
-# Tests below require finally support — kept as spec reference
-# finally = false
-# try { } finally { finally = true }
-# assert(finally)
-# 
-# finally2 = false
-# caught = false
-# try { throw "err" } catch e { caught = true } finally { finally2 = true }
-# assert(caught && finally2)
-# 
-# finally3 = false
-# try { try { throw "inner" } finally { finally3 = true } } catch e { }
-# assert(finally3)
+fin1 = false
+try { } finally { fin1 = true }
+assert(fin1)
 
-# catch e : type multi-catch with finally pattern from spec (finally not supported, skip)
-<: "PASS: §18.1.2 try/finally (TODO: finally not implemented)\n"
+fin2 = false
+caught = false
+try { throw "err" } catch e { caught = true } finally { fin2 = true }
+assert(caught && fin2)
+
+fin3 = false
+try { try { throw "inner" } finally { fin3 = true } } catch e { }
+assert(fin3)
 
 <: "PASS: §18.1.2 try/finally\n"

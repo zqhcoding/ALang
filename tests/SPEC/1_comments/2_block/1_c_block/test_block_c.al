@@ -1,6 +1,6 @@
 #!al
 
-# §1.2.1: /*...*/ 块注释
+# §1.2.1: /*...*/ block comments
 
 /* single line block comment */
 x = 5 /* inline comment */ + 3

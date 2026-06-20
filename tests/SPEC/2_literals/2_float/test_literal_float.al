@@ -1,6 +1,6 @@
 #!al
 
-# §2.2: 浮点数字面量
+# §2.2: float literals
 
 assert(3.14 == 3.14)
 <: "PASS: float 3.14\n"

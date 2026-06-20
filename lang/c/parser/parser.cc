@@ -867,6 +867,18 @@ ExprPtr Parser::ParseIdentifier() {
     return MakeNameExpr(GetToken());
   }
   if (ExprPattern::PrimaryPattern::MatchKeywordThis(CurrentToken())) {
+    auto *selfTok = CurrentToken();
+    if (selfTok->name == "self") {
+      ExprPtr expr = NewExpr();
+      expr->type = ExprType_Name;
+      expr->expr.Name.identifier = new std::string("this");
+      expr->lineStart = selfTok->lineStart;
+      expr->lineEnd = selfTok->lineEnd;
+      expr->columnStart = selfTok->columnStart;
+      expr->columnEnd = selfTok->columnEnd;
+      RemoveToken();
+      RETURN_AND_TRACE_EXPR_NODE(expr);
+    }
     return MakeNameExpr(GetToken());
   }
   if (ExprPattern::PrimaryPattern::MatchKeywordVoid(CurrentToken())) {

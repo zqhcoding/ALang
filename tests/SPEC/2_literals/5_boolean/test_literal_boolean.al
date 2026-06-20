@@ -1,6 +1,6 @@
 #!al
 
-# §2.5: 布尔字面量
+# §2.5: boolean literals
 
 t = true
 f = false

@@ -1,6 +1,6 @@
 #!al
 
-# §2.3: 字符串字面量
+# §2.3: string literals
 
 # Double-quoted strings
 assert("hello" == "hello")

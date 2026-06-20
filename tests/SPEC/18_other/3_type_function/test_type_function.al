@@ -6,6 +6,12 @@ assert(type(true).name == "bool")
 assert(type([1, 2]).name == "list")
 assert(type(3.14).name == "float")
 
-# TODO: type descriptor comparison via == not yet supported
+# Type descriptor comparison via == and !=
+assert(type(42) == type(99))
+assert(type("hello") == type("world"))
+assert(type(true) == type(false))
+assert(type(42) != type("hello"))
+assert(type(3.14) != type(42))
+assert(type(true) != type(1))
 
 <: "PASS: §18.3 type() function\n"

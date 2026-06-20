@@ -1168,12 +1168,23 @@ class VM {
       if (rhsVal == 0 && strcmp(#OpSymbol, "/") == 0) {                                                              \
         throw RuntimeError("error: division by zero", GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen()); \
       }                                                                                                              \
-      auto res = lhsVal OpSymbol rhsVal;                                                                             \
-      Slot slot;                                                                                                     \
-      slot.type = SlotInt;                                                                                           \
-      slot.value.int_ = res;                                                                                         \
-      LOG_OUT << "result: " << ToString(lhs) << ' ' << #OpSymbol << ' ' << ToString(rhs) << " = " << ToString(slot); \
-      CurrentStack().emplace_back(std::move(slot));                                                                  \
+      if (strcmp(#OpSymbol, "/") == 0) {                                                                             \
+        auto res = (double)lhsVal / (double)rhsVal;                                                                 \
+        Slot slot;                                                                                                   \
+        slot.type = SlotFloat;                                                                                       \
+        slot.value.float_ = res;                                                                                     \
+        LOG_OUT << "result: " << ToString(lhs) << ' ' << #OpSymbol << ' ' << ToString(rhs) << " = "                  \
+                << ToString(slot);                                                                                   \
+        CurrentStack().emplace_back(std::move(slot));                                                                \
+      } else {                                                                                                       \
+        auto res = lhsVal OpSymbol rhsVal;                                                                           \
+        Slot slot;                                                                                                   \
+        slot.type = SlotInt;                                                                                         \
+        slot.value.int_ = res;                                                                                       \
+        LOG_OUT << "result: " << ToString(lhs) << ' ' << #OpSymbol << ' ' << ToString(rhs) << " = "                  \
+                << ToString(slot);                                                                                   \
+        CurrentStack().emplace_back(std::move(slot));                                                                \
+      }                                                                                                              \
     } else if (lhs.type == SlotFloat && rhs.type == SlotFloat) {                                                     \
       auto lhsVal = lhs.value.float_;                                                                                \
       auto rhsVal = rhs.value.float_;                                                                                \

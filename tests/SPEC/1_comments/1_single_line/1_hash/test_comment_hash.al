@@ -1,6 +1,6 @@
 #!al
 
-# §1.1.1: # 注释 — single-line comments
+# §1.1.1: # hash single-line comments
 
 # Comment before code
 x = 10  # inline comment

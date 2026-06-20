@@ -18,6 +18,15 @@ d = 20
 d /= 4
 assert(d == 5.0)
 
+d2 = 10
+d2 /= 3
+assert(d2 > 3.333 && d2 < 3.334)
+
+g : int = 10
+g /= 3
+assert(type(g).name == "float")
+assert(g > 3.333 && g < 3.334)
+
 r = 17
 r %= 5
 assert(r == 2)

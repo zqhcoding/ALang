@@ -1,6 +1,6 @@
 #!al
 
-# §2.6: 数组字面量
+# §2.6: array literals
 
 # Basic array
 arr = [1, 2, 3]

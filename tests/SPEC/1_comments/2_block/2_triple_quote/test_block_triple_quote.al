@@ -1,6 +1,6 @@
 #!al
 
-# §1.2.2: '''...''' / """...""" 三引号块注释
+# §1.2.2: '''...''' / """...""" triple-quote block comments
 
 '''SKIP
 function skipped_code() {
