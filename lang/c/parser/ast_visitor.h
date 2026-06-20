@@ -45,6 +45,18 @@ class NodeVisitor {
         Visit(stmt->stmt.Assign.value);
         break;
       }
+      case StmtType_MultiAssign: {
+        for (size_t i = 0; i < stmt->stmt.MultiAssign.targetsLen; ++i) {
+          Visit(stmt->stmt.MultiAssign.targets[i]);
+        }
+        for (size_t i = 0; i < stmt->stmt.MultiAssign.targetsLen; ++i) {
+          if (stmt->stmt.MultiAssign.typeAnnotations[i] != nullptr) {
+            Visit(stmt->stmt.MultiAssign.typeAnnotations[i]);
+          }
+        }
+        Visit(stmt->stmt.MultiAssign.value);
+        break;
+      }
       case StmtType_AugAssign: {
         Visit(stmt->stmt.AugAssign.target);
         Visit(stmt->stmt.AugAssign.value);

@@ -911,6 +911,196 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
   exit(EXIT_FAILURE);
 }
 
+bool Compiler::CompileMultiAssign(StmtConstPtr stmt) {
+  CHECK_IF_NULL(stmt);
+  LOG_OUT << ToString(stmt);
+  if (stmt->type != StmtType_MultiAssign) {
+    return false;
+  }
+
+  auto &multi = stmt->stmt.MultiAssign;
+  const auto lineno = stmt->lineStart;
+  int stmtColLen = stmt->columnEnd - stmt->columnStart;
+  if (stmtColLen < 1) {
+    stmtColLen = 1;
+  }
+
+  // 1. Compile RHS (pushes list onto stack)
+  CallExprHandler(multi.value);
+
+  // 2. Store to temp variable
+  std::string tempName = "__tmp_multi_assign";
+  ssize_t tempIndex = FindSymbolIndex(tempName);
+  if (tempIndex == -1) {
+    tempIndex = AddSymbol(tempName);
+  }
+
+  Inst instType = UseDictAccess() ? Inst_StoreName : Inst_StoreLocal;
+  Inst loadInstType = UseDictAccess() ? Inst_LoadName : Inst_LoadLocal;
+
+  {
+    InstCall store = {.inst = instType,
+                      .offset = tempIndex,
+                      .lineno = lineno,
+                      .colStart = stmt->columnStart,
+                      .colLen = stmtColLen};
+    AddInstruction(store);
+  }
+
+  // 3. For each target, load temp[i] and store to target
+  for (size_t i = 0; i < multi.targetsLen; i++) {
+    // Load temp list
+    InstCall load = {.inst = loadInstType,
+                      .offset = tempIndex,
+                      .lineno = lineno,
+                      .colStart = stmt->columnStart,
+                      .colLen = stmtColLen};
+    AddInstruction(load);
+
+    // Push index i as constant
+    std::string idxStr = std::to_string(i);
+    ssize_t constIdx = FindConstantIndex(idxStr, ConstType_int);
+    if (constIdx == -1) {
+      constIdx = static_cast<ssize_t>(constantPool(CurrentCodeIndex()).size());
+      Constant idxConst;
+      idxConst.type = ConstType_int;
+      idxConst.value.int_ = static_cast<int64_t>(i);
+      constantPool(CurrentCodeIndex()).emplace_back(idxConst);
+    }
+    InstCall loadIdx = {.inst = Inst_LoadConst,
+                         .offset = constIdx,
+                         .lineno = lineno,
+                         .colStart = stmt->columnStart,
+                         .colLen = stmtColLen};
+    AddInstruction(loadIdx);
+
+    // Load subscript: list[i]
+    InstCall loadSub = {.inst = Inst_LoadSubscript,
+                         .offset = 0,
+                         .lineno = lineno,
+                         .colStart = stmt->columnStart,
+                         .colLen = stmtColLen};
+    AddInstruction(loadSub);
+
+    // Store to target
+    ExprConstPtr target = multi.targets[i];
+    if (target->type == ExprType_Name) {
+      const auto &name = *target->expr.Name.identifier;
+      ssize_t symIdx = FindSymbolIndex(name);
+      if (symIdx == -1) {
+        symIdx = AddSymbol(name);
+        // Handle type annotation for new variables
+        ExprConstPtr typeAnn = (multi.typeAnnotations != nullptr && i < multi.targetsLen)
+                                   ? multi.typeAnnotations[i]
+                                   : nullptr;
+        if (typeAnn != nullptr) {
+          ConstType vt = End;
+          TypeAnnotation ann;
+          if (typeAnn->type == ExprType_Name) {
+            const auto &typeStr = *typeAnn->expr.Name.identifier;
+            ann.baseType = typeStr;
+            if (typeStr == "int") {
+              vt = ConstType_int;
+            } else if (typeStr == "float") {
+              vt = ConstType_float;
+            } else if (typeStr == "bool") {
+              vt = ConstType_bool;
+            } else if (typeStr == "string" || typeStr == "str") {
+              vt = ConstType_str;
+            } else if (typeStr == "list") {
+              vt = ConstType_list;
+            } else if (typeStr == "set") {
+              vt = ConstType_set;
+            } else if (typeStr == "dict") {
+              vt = ConstType_dict;
+            } else if (typeStr == "tensor") {
+              vt = ConstType_tensor;
+            } else if (typeStr == "void") {
+              vt = ConstType_void;
+            }
+          } else if (typeAnn->type == ExprType_TypeAnnotated) {
+            const auto &annotated = typeAnn->expr.TypeAnnotated;
+            if (annotated.baseType != nullptr && annotated.baseType->type == ExprType_Name) {
+              const auto &baseStr = *annotated.baseType->expr.Name.identifier;
+              ann.baseType = baseStr;
+              if (baseStr == "list") {
+                vt = ConstType_list;
+              } else if (baseStr == "set") {
+                vt = ConstType_set;
+              } else if (baseStr == "dict") {
+                vt = ConstType_dict;
+              }
+              for (size_t pi = 0; pi < annotated.paramsLen; ++pi) {
+                ExprConstPtr param = annotated.params[pi];
+                if (param->type == ExprType_Name) {
+                  ann.paramTypes.push_back(*param->expr.Name.identifier);
+                } else if (param->type == ExprType_Wildcard) {
+                  ann.wildcard = true;
+                  ann.paramTypes.push_back("*");
+                } else if (param->type == ExprType_TypeAnnotated &&
+                           param->expr.TypeAnnotated.baseType != nullptr &&
+                           param->expr.TypeAnnotated.baseType->type == ExprType_Name) {
+                  ann.paramTypes.push_back(
+                    *param->expr.TypeAnnotated.baseType->expr.Name.identifier);
+                }
+              }
+            }
+          }
+          auto &cd = CurrentCode();
+          if (static_cast<size_t>(symIdx) >= cd.varTypes.size()) {
+            cd.varTypes.resize(symIdx + 1, End);
+          }
+          cd.varTypes[symIdx] = vt;
+          if (static_cast<size_t>(symIdx) >= cd.varAnnotations.size()) {
+            cd.varAnnotations.resize(symIdx + 1);
+          }
+          cd.varAnnotations[symIdx] = ann;
+        }
+      }
+      InstCall store = {.inst = instType,
+                         .offset = symIdx,
+                         .lineno = lineno,
+                         .colStart = stmt->columnStart,
+                         .colLen = stmtColLen};
+      AddInstruction(store);
+      lastInst_ = store;
+    } else if (target->type == ExprType_Subscript) {
+      // arr[index] = list[i]
+      CallExprHandler(target->expr.Subscript.entity);
+      CallExprHandler(target->expr.Subscript.index);
+      InstCall storeSub = {.inst = Inst_StoreSubscript,
+                            .offset = 0,
+                            .lineno = lineno,
+                            .colStart = stmt->columnStart,
+                            .colLen = stmtColLen};
+      AddInstruction(storeSub);
+      lastInst_ = storeSub;
+    } else if (target->type == ExprType_Attribute) {
+      // obj.attr = list[i]
+      CallExprHandler(target->expr.Attribute.entity);
+      if (target->expr.Attribute.attribute->type == ExprType_Name) {
+        const auto &attrName = *target->expr.Attribute.attribute->expr.Name.identifier;
+        ssize_t attrIndex = AddSymbol(attrName);
+        InstCall storeAttr = {.inst = Inst_StoreAttr,
+                               .offset = attrIndex,
+                               .lineno = lineno,
+                               .colStart = stmt->columnStart,
+                               .colLen = stmtColLen};
+        AddInstruction(storeAttr);
+        lastInst_ = storeAttr;
+      } else {
+        LOG_ERROR << "Attribute name must be a Name expression in multi-assign";
+        exit(EXIT_FAILURE);
+      }
+    } else {
+      LOG_ERROR << "Invalid target type in multi-assign: " << ToString(target);
+      exit(EXIT_FAILURE);
+    }
+  }
+
+  return true;
+}
+
 bool Compiler::CompileAugAssign(StmtConstPtr stmt) {
   CHECK_IF_NULL(stmt);
   LOG_OUT << ToString(stmt);

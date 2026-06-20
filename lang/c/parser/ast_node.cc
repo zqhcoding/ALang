@@ -207,6 +207,21 @@ void ClearStmtTryMemory(StmtPtr stmt) {
   }
 }
 
+void ClearStmtMultiAssignMemory(StmtPtr stmt) {
+  if (stmt->type != StmtType_MultiAssign) {
+    return;
+  }
+  if (stmt->stmt.MultiAssign.targets != nullptr) {
+    free(stmt->stmt.MultiAssign.targets);
+    stmt->stmt.MultiAssign.targets = nullptr;
+  }
+  if (stmt->stmt.MultiAssign.typeAnnotations != nullptr) {
+    free(stmt->stmt.MultiAssign.typeAnnotations);
+    stmt->stmt.MultiAssign.typeAnnotations = nullptr;
+  }
+  stmt->stmt.MultiAssign.targetsLen = 0;
+}
+
 void ClearStmtExternMemory(StmtPtr stmt) {
   if (stmt->type != StmtType_Extern) {
     return;
@@ -230,6 +245,7 @@ void ClearStmtPool() {
     ClearStmtForMemory(stmt);
     ClearStmtWhileMemory(stmt);
     ClearStmtTryMemory(stmt);
+    ClearStmtMultiAssignMemory(stmt);
     ClearStmtExternMemory(stmt);
     free(stmt);
   }
@@ -245,6 +261,9 @@ const std::string ToString(StmtConstPtr stmt) {
     }
     case StmtType_Assign: {
       return "Assign";
+    }
+    case StmtType_MultiAssign: {
+      return "MultiAssign{len:" + std::to_string(stmt->stmt.MultiAssign.targetsLen) + "}";
     }
     case StmtType_AugAssign: {
       return "AugAssign{" + std::string(ToStr(stmt->stmt.AugAssign.op)) + '}';

@@ -942,6 +942,12 @@ StmtPtr Parser::ParseTypeDecl() {
     SetTokenPos(reservedTokenPos);
     return nullptr;
   }
+  // Check that next token is not ',' (that would be multi-assign with type annotations)
+  if (CurrentToken() != nullptr && CurrentToken()->type == TokenType_Separator &&
+      CurrentToken()->data.sp == SpId_Comma) {
+    SetTokenPos(reservedTokenPos);
+    return nullptr;
+  }
   return MakeTypeDeclStmt(name, typeName);
 }
 
@@ -951,7 +957,54 @@ StmtPtr Parser::ParseAssign() {
   if (stmt == nullptr) {
     return nullptr;
   }
-  ExprPtr typeAnnotation = ParseTypeAnnotation();  // pre-assignment type: `a : int = 5`
+  ExprPtr firstTypeAnnotation = ParseTypeAnnotation();  // pre-assignment type: `a : int = 5`
+  // Check for multi-assignment: a, b = expr  or  a : int, b : str = expr
+  if (stmt->type == StmtType_Expr && stmt->stmt.Expr.value != nullptr &&
+      CurrentToken() != nullptr && CurrentToken()->type == TokenType_Separator &&
+      CurrentToken()->data.sp == SpId_Comma) {
+    // Multi-assignment detected
+    std::vector<ExprConstPtr> targets;
+    std::vector<ExprConstPtr> typeAnnotations;
+    targets.push_back(stmt->stmt.Expr.value);
+    typeAnnotations.push_back(firstTypeAnnotation);
+    RemoveToken();  // consume first comma
+    while (true) {
+      StmtPtr nextStmt = ParseStmtExpr();
+      if (nextStmt == nullptr || nextStmt->type != StmtType_Expr) {
+        SetTokenPos(reservedTokenPos);
+        return nullptr;
+      }
+      targets.push_back(nextStmt->stmt.Expr.value);
+      ExprPtr ann = ParseTypeAnnotation();
+      typeAnnotations.push_back(ann);
+      if (CurrentToken() != nullptr && CurrentToken()->type == TokenType_Separator &&
+          CurrentToken()->data.sp == SpId_Comma) {
+        RemoveToken();
+      } else {
+        break;
+      }
+    }
+    // Expect =
+    if (StmtPattern::AssignPattern::Match(CurrentToken())) {
+      RemoveToken();  // =
+      ExprConstPtr value = ParseExpr();
+      if (value == nullptr) {
+        SetTokenPos(reservedTokenPos);
+        return nullptr;
+      }
+      size_t n = targets.size();
+      ExprConstPtr *targetsArr = (ExprConstPtr *)malloc(sizeof(ExprConstPtr) * n);
+      ExprConstPtr *annsArr = (ExprConstPtr *)malloc(sizeof(ExprConstPtr) * n);
+      for (size_t i = 0; i < n; ++i) {
+        targetsArr[i] = targets[i];
+        annsArr[i] = typeAnnotations[i];
+      }
+      return MakeMultiAssignStmt(targetsArr, annsArr, n, value);
+    }
+    SetTokenPos(reservedTokenPos);
+    return nullptr;
+  }
+  // Single-target assignment
   if (StmtPattern::AssignPattern::Match(CurrentToken())) {
     ExprConstPtr target = stmt->stmt.Expr.value;
     RemoveToken();  // =
@@ -960,7 +1013,7 @@ StmtPtr Parser::ParseAssign() {
       return nullptr;
     }
     ParseTypeAnnotation();  // post-value type: `a = 5 : int` (discarded)
-    return MakeAssignStmt(target, value, typeAnnotation);
+    return MakeAssignStmt(target, value, firstTypeAnnotation);
   }
   SetTokenPos(reservedTokenPos);
   return nullptr;
@@ -990,8 +1043,34 @@ StmtPtr Parser::ParseAugAssign() {
 StmtPtr Parser::ParseReturn() {
   if (StmtPattern::ReturnPattern::Match(CurrentToken())) {
     RemoveToken();  // return
-    ExprConstPtr value = ParseExpr();
-    return MakeReturnStmt(value);
+    ExprPtr firstExpr = ParseExpr();
+    // Check for comma => multi-return: `return a, b` => `return [a, b]`
+    if (firstExpr != nullptr && CurrentToken() != nullptr &&
+        CurrentToken()->type == TokenType_Separator && CurrentToken()->data.sp == SpId_Comma) {
+      Exprs elements;
+      elements.push_back(firstExpr);
+      while (CurrentToken() != nullptr && CurrentToken()->type == TokenType_Separator &&
+             CurrentToken()->data.sp == SpId_Comma) {
+        RemoveToken();  // ,
+        ExprPtr nextExpr = ParseExpr();
+        if (nextExpr == nullptr) break;
+        elements.push_back(nextExpr);
+      }
+      // Build list expression [a, b, ...] and return it
+      ExprPtr listExpr = NewExpr();
+      listExpr->type = ExprType_List;
+      listExpr->expr.List.len = elements.size();
+      listExpr->expr.List.values = (ExprConstPtr *)malloc(sizeof(ExprConstPtr) * elements.size());
+      for (size_t i = 0; i < elements.size(); ++i) {
+        listExpr->expr.List.values[i] = elements[i];
+      }
+      listExpr->lineStart = elements[0]->lineStart;
+      listExpr->lineEnd = elements.back()->lineEnd;
+      listExpr->columnStart = elements[0]->columnStart;
+      listExpr->columnEnd = elements.back()->columnEnd;
+      return MakeReturnStmt(listExpr);
+    }
+    return MakeReturnStmt(firstExpr);
   }
   return nullptr;
 }

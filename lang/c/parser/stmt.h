@@ -587,6 +587,29 @@ static inline StmtPtr MakeAssignStmt(ExprConstPtr target, ExprConstPtr value, Ex
   RETURN_AND_TRACE_STMT_NODE(stmt);
 }
 
+static inline StmtPtr MakeMultiAssignStmt(ExprConstPtr *targets, ExprConstPtr *typeAnnotations, size_t targetsLen,
+                                          ExprConstPtr value) {
+  StmtPtr stmt = NewStmt();
+  stmt->type = StmtType_MultiAssign;
+  stmt->stmt.MultiAssign.targetsLen = targetsLen;
+  if (targetsLen > 0) {
+    stmt->stmt.MultiAssign.targets = (ExprConstPtr *)malloc(sizeof(ExprConstPtr) * targetsLen);
+    for (size_t i = 0; i < targetsLen; ++i) {
+      stmt->stmt.MultiAssign.targets[i] = targets[i];
+    }
+    stmt->stmt.MultiAssign.typeAnnotations = (ExprConstPtr *)malloc(sizeof(ExprConstPtr) * targetsLen);
+    for (size_t i = 0; i < targetsLen; ++i) {
+      stmt->stmt.MultiAssign.typeAnnotations[i] = typeAnnotations[i];
+    }
+    stmt->stmt.MultiAssign.value = value;
+    stmt->lineStart = targets[0]->lineStart;
+    stmt->lineEnd = value->lineEnd;
+    stmt->columnStart = targets[0]->columnStart;
+    stmt->columnEnd = value->columnEnd;
+  }
+  RETURN_AND_TRACE_STMT_NODE(stmt);
+}
+
 static inline StmtPtr MakeAugAssignStmt(ExprConstPtr target, OpId op, ExprConstPtr value) {
   StmtPtr stmt = NewStmt();
   stmt->type = StmtType_AugAssign;

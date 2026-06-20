@@ -79,6 +79,12 @@ typedef struct StmtNode {
       ExprConstPtr typeName{nullptr};
     } Assign;
     struct {
+      ExprConstPtr *targets{nullptr};
+      size_t targetsLen{0};
+      ExprConstPtr *typeAnnotations{nullptr};  // per-target type annotations (nullptr = no annotation)
+      ExprConstPtr value{nullptr};
+    } MultiAssign;
+    struct {
       ExprConstPtr target{nullptr};
       OpId op;
       ExprConstPtr value{nullptr};

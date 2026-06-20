@@ -19,17 +19,19 @@ usage()
   echo "    -D Debug version (O0 + debug symbols), default Release version (O3)"
   echo "    -r Enable run tensor, default off"
   echo "    -L Enable libhv file logging (libhv.YYYYMMDD.log), default off"
+  echo "    -A Enable AddressSanitizer (ASAN), default off"
 }
 
 default_options()
 {
     export RUN_TENSOR="-DENABLE_RUN_TENSOR=off"
     export BUILD_TYPE="-DCMAKE_BUILD_TYPE=Release"
+    export ASAN=""
 }
 
 process_options()
 {
-    while getopts 'Dd:hirL' OPT; do
+    while getopts 'Dd:hirLA' OPT; do
         case $OPT in
             D)
                 # Debug version or not.
@@ -48,6 +50,11 @@ process_options()
             i) export INC_BUILD=1;;
             r) export RUN_TENSOR="-DENABLE_RUN_TENSOR=on";;
             L) export ENABLE_LIBHV_LOG=1;;
+            A)
+                # AddressSanitizer
+                export DEBUG="-DDEBUG=on"
+                export BUILD_TYPE="-DCMAKE_BUILD_TYPE=Debug"
+                export ASAN="-DENABLE_ASAN=on";;
             h)
                 usage
                 exit 0
@@ -62,8 +69,8 @@ process_options()
 
 default_options
 process_options $@
-LANG_CMAKE_ARGS="${LANG_CMAKE_ARGS} -DLANG_VERSION=${VERSION} $BUILD_TYPE $DEBUG $DEBUG_LOG_OUT $RUN_TENSOR"
-PY_CMAKE_ARGS="${PY_CMAKE_ARGS} $BUILD_TYPE $DEBUG $DEBUG_LOG_OUT $RUN_TENSOR"
+LANG_CMAKE_ARGS="${LANG_CMAKE_ARGS} -DLANG_VERSION=${VERSION} $BUILD_TYPE $DEBUG $DEBUG_LOG_OUT $RUN_TENSOR $ASAN"
+PY_CMAKE_ARGS="${PY_CMAKE_ARGS} $BUILD_TYPE $DEBUG $DEBUG_LOG_OUT $RUN_TENSOR $ASAN"
 # ENABLE_LIBHV_LOG env var is exported by -L flag; cmake reads it directly.
 
 

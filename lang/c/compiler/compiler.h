@@ -209,6 +209,7 @@ class Compiler {
   bool CompileExpr(StmtConstPtr stmt);
   bool CompileTypeDecl(StmtConstPtr stmt);
   bool CompileAssign(StmtConstPtr stmt);
+  bool CompileMultiAssign(StmtConstPtr stmt);
   bool CompileAugAssign(StmtConstPtr stmt);
   bool CompileReturn(StmtConstPtr stmt);
   bool CompileGraph(StmtConstPtr stmt);
