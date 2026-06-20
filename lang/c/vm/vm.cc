@@ -4604,6 +4604,14 @@ void VM::InstCallIntrin(ssize_t offset) {
             resultSlot = Slot::MakeTypeType(stringPool_.Intern("set"));
           } else if (obj->dictData) {
             resultSlot = Slot::MakeTypeType(stringPool_.Intern("dict"));
+          } else if (obj->classCodeIndex > 0 &&
+                     obj->classCodeIndex < codes_.size() &&
+                     codes_[obj->classCodeIndex].type == CodeClass) {
+            resultSlot = Slot::MakeTypeType(stringPool_.Intern("class"));
+          } else if (obj->classCodeIndex > 0 &&
+                     obj->classCodeIndex < codes_.size() &&
+                     codes_[obj->classCodeIndex].type == CodeModule) {
+            resultSlot = Slot::MakeTypeType(stringPool_.Intern("module"));
           } else {
             resultSlot = Slot::MakeTypeType(stringPool_.Intern("object"));
           }
@@ -7278,6 +7286,19 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
   exceptionHandlers_.clear();
   thrownValue_ = Slot();
 
+  // Sync global vars from main module to coroutine root frame so
+  // the coroutine sees interleaved modifications from other coroutines.
+  if (hf->stackDepth > 0 && hf->stack[0].type == CodeModule && !savedStack.empty() && savedStack[0].type == CodeModule) {
+    auto &coroVars = hf->stack[0].vars;
+    auto &mainVars = savedStack[0].vars;
+    size_t copySize = std::min(coroVars.size(), mainVars.size());
+    for (size_t i = 0; i < copySize; ++i) {
+      if (mainVars[i].type != SlotInvalid && mainVars[i].type != SlotEnd) {
+        coroVars[i] = mainVars[i];
+      }
+    }
+  }
+
   // Restore coroutine stack
   frameStack_.swap(hf->stack);
   frameDepth_ = hf->stackDepth;
@@ -7358,6 +7379,18 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
     } else {
       // User-thrown value — the thrown Slot is the exception's value
       coroExceptionValue_ = e.value();
+    }
+  }
+
+  // Propagate modified global variables from coroutine root frame back to main module
+  if (!frameStack_.empty() && !savedStack.empty() && frameStack_[0].type == CodeModule && savedStack[0].type == CodeModule) {
+    auto &coroVars = frameStack_[0].vars;
+    auto &mainVars = savedStack[0].vars;
+    size_t copySize = std::min(coroVars.size(), mainVars.size());
+    for (size_t i = 0; i < copySize; ++i) {
+      if (coroVars[i].type != SlotInvalid && coroVars[i].type != SlotEnd) {
+        mainVars[i] = coroVars[i];
+      }
     }
   }
 

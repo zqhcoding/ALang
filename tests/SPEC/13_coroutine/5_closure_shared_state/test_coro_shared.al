@@ -1,9 +1,5 @@
 #!al
 # §13.5: Coroutines sharing a module-level variable with extern
-# TODO: mismatch — spec §13.5 shows modifying module-level variable inside
-# coroutine function without extern, but implementation creates local shadow.
-# With extern, out-of-scope error occurs for coroutine-executed functions.
-# Test attempts to mirror spec semantics.
 counter = 0
 function inc(n) {
   extern counter

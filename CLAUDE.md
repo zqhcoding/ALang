@@ -635,6 +635,16 @@ Key syntax features:
   4. Rebuild the net module
 - Once done: update `agent/lamed/tools.al` WebSearch to use `net.httpGet` instead of `os.popen("curl...")`
 
+## Note: Use `output/bin/al` for Testing, Not `build/lang/al`
+
+The build script copies the final binary and native `.so` modules to `output/`:
+- `output/bin/al` — the runnable binary (searches `output/lib/` for native modules)
+- `output/lib/libre.so`, `output/lib/libnet.so`, etc. — native modules
+
+Always use `./output/bin/al` when running tests or scripts. The intermediate `build/lang/al` won't
+find native modules because `build/lib/` only contains `libhv.so` (the native modules are in
+`build/modules/<name>/lib<name>.so` which is not a search path).
+
 ### TODO: Support Unicode in Lexer/Parser
 
 - The lexer/parser currently rejects non-ASCII characters in source code (identifiers, operators produce "unrecognized character" errors)
