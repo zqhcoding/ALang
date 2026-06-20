@@ -1,0 +1,46 @@
+#!/bin/bash
+# Run all SPEC validation tests
+# Usage: bash tests/SPEC/run.sh [alang options]
+set -e
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PROJECT_ROOT="$(dirname "$(dirname "$SCRIPT_DIR")")"
+
+# Default binary
+if [ -z "$ALANG_BIN" ]; then
+    ALANG_BIN="$PROJECT_ROOT/output/bin/alang"
+fi
+
+failed_tests=()
+total_tests=0
+passed_tests=0
+
+while IFS= read -r -d '' test_file; do
+    test_name="${test_file#$SCRIPT_DIR/}"
+    total_tests=$((total_tests + 1))
+    echo -n "  Running: $test_name ... "
+    if "$ALANG_BIN" "$@" "$test_file" < /dev/null > /dev/null 2>&1; then
+        echo "✓ PASS"
+        passed_tests=$((passed_tests + 1))
+    else
+        echo "✗ FAIL"
+        failed_tests+=("$test_name")
+    fi
+done < <(find "$SCRIPT_DIR" -name 'test_*.al' -type f -print0 | sort -z)
+
+echo
+echo "========================================="
+echo "  SPEC Test Summary"
+echo "========================================="
+echo "Total: $total_tests, Passed: $passed_tests, Failed: ${#failed_tests[@]}"
+
+if [ ${#failed_tests[@]} -eq 0 ]; then
+    echo "✓ All SPEC tests passed!"
+    exit 0
+else
+    echo "✗ Failed tests:"
+    for test in "${failed_tests[@]}"; do
+        echo "  - $test"
+    done
+    exit 1
+fi

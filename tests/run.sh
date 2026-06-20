@@ -21,10 +21,13 @@ fi
 
 # Parse our own flags, pass the rest to alang
 RUN_MODE="triple"  # triple: 3 rounds; single: 1 round
+RUN_SPEC=false
 ALANG_OPTS=""
 for arg in "$@"; do
     if [ "$arg" = "--single" ]; then
         RUN_MODE="single"
+    elif [ "$arg" = "--spec" ]; then
+        RUN_SPEC=true
     else
         ALANG_OPTS="$ALANG_OPTS $arg"
     fi
@@ -135,8 +138,22 @@ run_test_round() {
         fi
     done
 
+    # Run SPEC Validation Tests
+    if $RUN_SPEC; then
+        echo "Running SPEC Validation Tests ..."
+        echo "-----------------------------------------"
+        if bash "$SCRIPT_DIR/SPEC/run.sh" $all_opts; then
+            echo "✓ SPEC Tests: PASS"
+            passed_tests=$((passed_tests + 1))
+        else
+            echo "✗ SPEC Tests: FAIL"
+            failed_tests+=("SPEC")
+        fi
+        total_tests=$((total_tests + 1))
+        echo
+    fi
+
     # Run GC Memory Verification Suite
-    echo "Running GC Memory Verification Suite ..."
     echo "-----------------------------------------"
     if bash "$SCRIPT_DIR/gc/mem_suite/run.sh"; then
         echo "✓ GC Memory Suite: PASS"
