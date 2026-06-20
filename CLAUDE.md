@@ -127,6 +127,17 @@ When encountering crashes, segfaults, heap corruptions, or other serious runtime
 - Run tests with timeout to prevent infinite loops: `timeout 120 bash tests/run.sh`
 - Run benchmarks: `bash benchmark/run.sh`
 
+## SPEC Test Maintenance
+
+The `tests/SPEC/` directory mirrors `A_LANG_SPECIFICATION.md` with validation tests for every testable section.
+
+**Rules:**
+1. When `A_LANG_SPECIFICATION.md` is updated (any section modified/added/removed), the corresponding SPEC tests MUST be updated in sync
+2. SPEC tests use `assert()` to validate spec claims; error cases match what the spec describes
+3. If implementation disagrees with spec: write test as the spec describes, add `# TODO: mismatch — spec says X but impl does Y` in the test file
+4. Non-testable sections (pure reference tables, version info, etc.) can be skipped
+5. Each `####` spec heading gets its own subdirectory under `tests/SPEC/<chapter>_<name>/<section>_<name>/<subsection>_<name>/` with a thin validation test
+
 ## Language Feature Requirements
 
 **Type annotations:**

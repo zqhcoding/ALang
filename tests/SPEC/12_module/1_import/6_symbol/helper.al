@@ -1,0 +1,3 @@
+#!al
+value = 42
+name = "test"
