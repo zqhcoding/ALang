@@ -353,6 +353,30 @@ val = 200  # 重新赋值
 result = 5 * 10 + 3  # 表达式赋值
 ```
 
+#### 3.2.1 多重赋值（解构）
+
+支持一次将多个变量赋值为一个列表中的各个元素：
+
+```al
+# 从函数返回值解构
+a, b = MakePair(10, 20)          # a=10, b=20
+
+# 从已有列表解构
+c = [1, 2, 3, 4, 5]
+x, y = c                          # x=1, y=2
+
+# 左侧变量可以少于右侧列表元素
+m, n = [10, 20, 30, 40]          # m=10, n=20（多余元素被忽略）
+
+# 带类型注解
+p : int, q : float = Pair()      # per-target 类型注解
+
+# 下标/属性作为目标
+arr[0], obj.attr = val
+```
+
+左侧变量可以是标识符、下标表达式（`arr[i]`）或属性访问（`obj.attr`）。右侧可以是任何表达式，编译器将其值作为列表处理，按 0 基索引逐个提取。
+
 ### 3.3 类型注解
 
 支持多种类型注解语法：
@@ -1385,6 +1409,38 @@ function no_return(x) {
   <: %"processing {x}"
   # 无 return 语句
 }
+```
+
+#### 5.4.7 多返回值
+
+`return` 后跟逗号分隔的多个表达式，等价于返回一个包含这些表达式的列表：
+
+```al
+function MakePair(a, b) {
+  return a, b           # 等价于 return [a, b]
+}
+
+function MakeTriple(a, b, c) {
+  return a, b, c        # 等价于 return [a, b, c]
+}
+
+result = MakePair(10, 20)        # result = [10, 20]
+assert(result[0] == 10)
+assert(result[1] == 20)
+
+result = MakeTriple(1, 2, 3)     # result = [1, 2, 3]
+assert(result[0] == 1)
+assert(result[1] == 2)
+assert(result[2] == 3)
+```
+
+`return` 多返回值与 `3.2.1 多重赋值（解构）` 配合使用效果最佳：
+
+```al
+function MakePair(a, b) {
+  return a, b
+}
+x, y = MakePair(10, 20)  # x=10, y=20
 ```
 
 #### 5.4.7 返回不同类型
