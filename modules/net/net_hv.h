@@ -88,6 +88,10 @@ struct NetHvHttpRoute {
 // HTTP server
 void *NetHvHttpServe(void *loop, const char *host, int port,
                       NetHvHttpRoute *routes, int numRoutes);
+
+// HTTP static file server — serve files from `dir` under URL path `/`
+void *NetHvHttpServeDir(void *loop, const char *host, int port,
+                         const char *dir);
 void NetHvHttpClose(void *server);
 
 #endif  // __NET_HV_H__

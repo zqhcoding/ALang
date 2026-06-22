@@ -44,6 +44,7 @@ AL_API int LangModuleInit(LangModuleApi *api) {
   api->RegisterFunction(api, "httpGet", (LangNativeFunc)NetHttpGet, 1);
   api->RegisterFunction(api, "httpPost", (LangNativeFunc)NetHttpPost, 3);
   api->RegisterFunction(api, "httpServe", (LangNativeFunc)NetHttpServe, 3);
+  api->RegisterFunction(api, "httpListenAndServe", (LangNativeFunc)NetHttpListenAndServe, 3);
   api->RegisterFunction(api, "httpClose", (LangNativeFunc)NetHttpClose, 1);
 
   return 0;

@@ -46,6 +46,7 @@ LangSlot NetHttpPost(LangModuleApi *api, LangSlot *args, int argc);
 
 // HTTP server
 LangSlot NetHttpServe(LangModuleApi *api, LangSlot *args, int argc);
+LangSlot NetHttpListenAndServe(LangModuleApi *api, LangSlot *args, int argc);
 LangSlot NetHttpClose(LangModuleApi *api, LangSlot *args, int argc);
 
 #endif  // __NET_ADAPTER_H__

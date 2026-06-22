@@ -432,6 +432,32 @@ struct HttpServerWrapper {
   HttpService *service;
 };
 
+void *NetHvHttpServeDir(void *loop, const char *host, int port,
+                         const char *dir) {
+  (void)loop;
+  (void)dir;
+
+  auto *service = new HttpService();
+  service->Static("/", dir);
+
+  auto *wrapper = new HttpServerWrapper();
+  wrapper->server = new hv::HttpServer(service);
+  wrapper->service = service;
+  wrapper->server->setHost(host);
+  wrapper->server->setPort(port);
+  wrapper->server->setThreadNum(1);
+
+  int ret = wrapper->server->start();
+  if (ret != 0) {
+    delete wrapper->server;
+    delete service;
+    delete wrapper;
+    return nullptr;
+  }
+
+  return (void *)wrapper;
+}
+
 void *NetHvHttpServe(void *loop, const char *host, int port,
                       NetHvHttpRoute *routes, int numRoutes) {
   (void)loop;

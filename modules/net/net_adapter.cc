@@ -525,13 +525,6 @@ LangSlot NetHttpGet(LangModuleApi *api, LangSlot *args, int argc) {
 
   const char *url = args[0].value.strVal;
 
-  // Only send async request when inside a coroutine (heapFrame != null).
-  // On main thread the async request would never complete and the background
-  // thread races with dlclose during VM shutdown, causing a segfault.
-  if (api->heapFrame == nullptr) {
-    return api->MakeVoid();
-  }
-
   // First call: create context, fire async HTTP request, yield
   ctx = NetContextNew();
   ctx->alangCoro = api->heapFrame;
@@ -585,13 +578,6 @@ LangSlot NetHttpPost(LangModuleApi *api, LangSlot *args, int argc) {
       &headers);
   }
 
-  // Only send async request when inside a coroutine (heapFrame != null).
-  // On main thread the async request would never complete and the background
-  // thread races with dlclose during VM shutdown, causing a segfault.
-  if (api->heapFrame == nullptr) {
-    return api->MakeVoid();
-  }
-
   // First call: create context, fire async HTTP request, yield
   ctx = NetContextNew();
   ctx->alangCoro = api->heapFrame;
@@ -617,6 +603,16 @@ LangSlot NetHttpServe(LangModuleApi *api, LangSlot *args, int argc) {
   int port = (int)args[1].value.intVal;
 
   // Extract routes from dict (optional args[2]) using DictIter API
+  // Also supports string args[2] for directory-based static file serving
+  if (argc >= 3 && args[2].type == LANG_SLOT_STRING) {
+    // Dir mode: serve static files from directory
+    void *server = NetHvHttpServeDir(nullptr, host, port, args[2].value.strVal);
+    if (server == nullptr) {
+      return api->MakeVoid();
+    }
+    return PtrToSlot(api, server);
+  }
+
   std::vector<NetHvHttpRoute> routes;
   if (argc >= 3 && args[2].type == LANG_SLOT_OBJECT) {
     api->DictIter(
@@ -638,4 +634,49 @@ LangSlot NetHttpServe(LangModuleApi *api, LangSlot *args, int argc) {
   }
 
   return PtrToSlot(api, server);
+}
+
+// HTTP listen and serve: start a file server and block the current coroutine.
+// This is the A-Lang equivalent of Go's http.ListenAndServe.
+// args[0] = host string, args[1] = port int, args[2] = dir string
+LangSlot NetHttpListenAndServe(LangModuleApi *api, LangSlot *args, int argc) {
+  NetContext *ctx = (NetContext *)api->resumeContext;
+  if (ctx != nullptr) {
+    // Resume from signal handler (e.g., SIGINT) — close server and exit
+    if (ctx->handle != nullptr) {
+      NetHvHttpClose(ctx->handle);
+      ctx->handle = nullptr;
+    }
+    NetContextFree(ctx);
+    return api->MakeVoid();
+  }
+
+  if (argc < 3 ||
+      args[0].type != LANG_SLOT_STRING ||
+      args[1].type != LANG_SLOT_INT ||
+      args[2].type != LANG_SLOT_STRING) {
+    return api->MakeVoid();
+  }
+
+  const char *host = args[0].value.strVal;
+  int port = (int)args[1].value.intVal;
+  const char *dir = args[2].value.strVal;
+
+  // Start the file server in background thread
+  void *server = NetHvHttpServeDir(nullptr, host, port, dir);
+  if (server == nullptr) {
+    return api->MakeVoid();
+  }
+
+  // Create context with server handle for cleanup on resume
+  ctx = NetContextNew();
+  ctx->alangCoro = api->heapFrame;
+  ctx->alangApi = api;
+  ctx->handle = server;
+
+  // Block current coroutine — the scheduler pump keeps the event loop running.
+  // HTTP requests are handled by the server's background thread.
+  // Ctrl+C terminates the process (SIGINT handling can be added later).
+  api->CoroBlock(api, ctx);
+  return api->MakeVoid();
 }
