@@ -22,17 +22,17 @@
 // Per-connection/per-request state struct.
 // Opaque to net_adapter — only net_hv knows the actual handle types.
 typedef struct NetContext {
-    void *handle;         // libhv handle: hio_t* / htimer_t* / http_client_t* etc.
-    void *alangCoro;      // HeapFrame* — coroutine that initiated this I/O
-    void *alangApi;       // alang_module_api_t* — for CoroResume
-    void *userData;       // Optional user-provided context
-    int resultType;       // 0=void, 1=int, 2=float, 3=string, 4=object
-    long resultInt;
-    double resultFloat;
-    const char *resultStr;
-    void *resultObj;
-    int resultPort;       // Peer port (for UDP recvfrom)
-    const char *peerHost; // Peer host string (for UDP recvfrom, strdup'd)
+  void *handle;     // libhv handle: hio_t* / htimer_t* / http_client_t* etc.
+  void *alangCoro;  // HeapFrame* — coroutine that initiated this I/O
+  void *alangApi;   // alang_module_api_t* — for CoroUnblock
+  void *userData;   // Optional user-provided context
+  int resultType;   // 0=void, 1=int, 2=float, 3=string, 4=object
+  long resultInt;
+  double resultFloat;
+  const char *resultStr;
+  void *resultObj;
+  int resultPort;        // Peer port (for UDP recvfrom)
+  const char *peerHost;  // Peer host string (for UDP recvfrom, strdup'd)
 } NetContext;
 
 // Create/destroy NetContext

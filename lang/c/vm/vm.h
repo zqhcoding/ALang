@@ -880,7 +880,7 @@ class VM {
   static constexpr int kCoroYieldInterval = 100;
   int RunCoroSlice(HeapFrame *hf, int maxInsts);
   void RunCoroUntilDone(HeapFrame *hf);
-  void CoroPause(HeapFrame *hf);
+  void CoroBlock(HeapFrame *hf);
   bool coroYieldRequested_{false};
   std::vector<HeapFrame *> readyQueue_;
 
@@ -968,7 +968,7 @@ class VM {
   void GcMarkRoots();
 
   // Resume a coroutine from I/O-waiting state (called by native module API)
-  void CoroResumeFromNative(HeapFrame *hf, void *io_context);
+  void CoroUnblock(HeapFrame *hf, void *io_context);
 
   // Register a blocking pump function (called by native module API during init)
   void RegisterBlockingPump(void (*pump)(void *ctx), void *ctx);

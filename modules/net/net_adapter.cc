@@ -47,7 +47,7 @@ void NetAdapterBlockingPump(void *ctx) {
 // After resuming, stop the event loop so the blocking pump returns
 void NetAdapterResumeCoro(void *api, void *hf, void *ioContext) {
   auto *alangApi = static_cast<LangModuleApi *>(api);
-  alangApi->CoroResume(alangApi, hf, ioContext);
+  alangApi->CoroUnblock(alangApi, hf, ioContext);
   // Stop event loop so blocking pump returns to RunCoroUntilDone
   NetHvStopLoop(NetHvGetLoop());
 }
@@ -86,7 +86,7 @@ LangSlot NetSleep(LangModuleApi *api, LangSlot *args, int argc) {
   ctx->handle = NetHvAddTimer(NetHvGetLoop(), delayMs, OnTimerExpired, ctx, 0);
 
   // Yield coroutine — the timer callback will resume this coroutine
-  api->CoroPause(api, ctx);
+  api->CoroBlock(api, ctx);
   return api->MakeVoid();
 }
 
@@ -100,7 +100,7 @@ static void OnDnsResolved(void *ctxPtr) {
   NetAdapterResumeCoro(api, ctx->alangCoro, ctx);
 }
 
-// DNS: async resolution using getaddrinfo in background thread + hloop_post_event + CoroPause yield
+// DNS: async resolution using getaddrinfo in background thread + hloop_post_event + CoroBlock yield
 LangSlot NetDnsResolve(LangModuleApi *api, LangSlot *args, int argc) {
   // Check if this is a resume from I/O wait
   NetContext *ctx = (NetContext *)api->resumeContext;
@@ -155,7 +155,7 @@ LangSlot NetDnsResolve(LangModuleApi *api, LangSlot *args, int argc) {
   }).detach();
 
   // Yield coroutine — background thread will resume via timer callback
-  api->CoroPause(api, ctx);
+  api->CoroBlock(api, ctx);
   return api->MakeVoid();
 }
 
@@ -226,7 +226,7 @@ LangSlot NetTcpConnect(LangModuleApi *api, LangSlot *args, int argc) {
   ctx->handle = handle;
 
   // Yield coroutine — wait for connection to establish
-  api->CoroPause(api, ctx);
+  api->CoroBlock(api, ctx);
   return api->MakeVoid();
 }
 
@@ -288,7 +288,7 @@ LangSlot NetTcpRecv(LangModuleApi *api, LangSlot *args, int argc) {
 
   NetHvTcpReadStart(ctx->handle);
 
-  api->CoroPause(api, ctx);
+  api->CoroBlock(api, ctx);
   return api->MakeVoid();
 }
 
@@ -408,11 +408,8 @@ LangSlot NetHttpClose(LangModuleApi *api, LangSlot *args, int argc) {
 // UDP sendto: send datagram to specified host:port
 // args[0] = handle string, args[1] = data string, args[2] = host string, args[3] = port int
 LangSlot NetUdpSendto(LangModuleApi *api, LangSlot *args, int argc) {
-  if (argc < 4 ||
-      args[0].type != LANG_SLOT_STRING ||
-      args[1].type != LANG_SLOT_STRING ||
-      args[2].type != LANG_SLOT_STRING ||
-      args[3].type != LANG_SLOT_INT) {
+  if (argc < 4 || args[0].type != LANG_SLOT_STRING || args[1].type != LANG_SLOT_STRING ||
+      args[2].type != LANG_SLOT_STRING || args[3].type != LANG_SLOT_INT) {
     return api->MakeVoid();
   }
 
@@ -460,7 +457,7 @@ LangSlot NetUdpRecvfrom(LangModuleApi *api, LangSlot *args, int argc) {
   ctx->alangApi = api;
 
   // Yield coroutine — wait for data to arrive
-  api->CoroPause(api, ctx);
+  api->CoroBlock(api, ctx);
   return api->MakeVoid();
 }
 
@@ -493,7 +490,7 @@ static void OnHttpResponse(void *ctxPtr, NetHvHttpResult *result) {
   if (result != nullptr && result->body != nullptr) {
     // Store result body string in NetContext (ownership transferred)
     ctx->resultStr = result->body;  // result->body will be freed by NetContextFree
-    result->body = nullptr;  // Prevent double-free in HttpMarshalCallback
+    result->body = nullptr;         // Prevent double-free in HttpMarshalCallback
     ctx->resultInt = result->bodyLen;
     ctx->resultType = 3;  // string result
   } else {
@@ -505,7 +502,7 @@ static void OnHttpResponse(void *ctxPtr, NetHvHttpResult *result) {
   NetAdapterResumeCoro(api, ctx->alangCoro, ctx);
 }
 
-// HTTP GET: async HTTP GET request (CoroPause pattern)
+// HTTP GET: async HTTP GET request (CoroBlock pattern)
 // args[0] = url string
 // Returns response body as string, or void on error
 LangSlot NetHttpGet(LangModuleApi *api, LangSlot *args, int argc) {
@@ -543,11 +540,11 @@ LangSlot NetHttpGet(LangModuleApi *api, LangSlot *args, int argc) {
   NetHvHttpGetAsync(url, OnHttpResponse, ctx);
 
   // Yield coroutine — the HTTP callback will resume this coroutine
-  api->CoroPause(api, ctx);
+  api->CoroBlock(api, ctx);
   return api->MakeVoid();
 }
 
-// HTTP POST: async HTTP POST request (CoroPause pattern)
+// HTTP POST: async HTTP POST request (CoroBlock pattern)
 // args[0] = url string, args[1] = body string, args[2] = headers dict (optional)
 // Returns response body as string, or void on error
 LangSlot NetHttpPost(LangModuleApi *api, LangSlot *args, int argc) {
@@ -564,9 +561,7 @@ LangSlot NetHttpPost(LangModuleApi *api, LangSlot *args, int argc) {
     return api->MakeVoid();
   }
 
-  if (argc < 2 ||
-      args[0].type != LANG_SLOT_STRING ||
-      args[1].type != LANG_SLOT_STRING) {
+  if (argc < 2 || args[0].type != LANG_SLOT_STRING || args[1].type != LANG_SLOT_STRING) {
     return api->MakeVoid();
   }
 
@@ -577,7 +572,8 @@ LangSlot NetHttpPost(LangModuleApi *api, LangSlot *args, int argc) {
   // Extract optional headers dict (args[2])
   std::vector<NetHvHttpHeader> headers;
   if (argc >= 3 && args[2].type == LANG_SLOT_OBJECT) {
-    api->DictIter(api, &args[2],
+    api->DictIter(
+      api, &args[2],
       [](LangModuleApi *api, LangSlot *key, LangSlot *val, void *userCtx) -> int {
         (void)api;
         if (key->type == LANG_SLOT_STRING && val->type == LANG_SLOT_STRING) {
@@ -585,7 +581,8 @@ LangSlot NetHttpPost(LangModuleApi *api, LangSlot *args, int argc) {
           headers->push_back({key->value.strVal, val->value.strVal});
         }
         return 0;
-      }, &headers);
+      },
+      &headers);
   }
 
   // Only send async request when inside a coroutine (heapFrame != null).
@@ -600,11 +597,10 @@ LangSlot NetHttpPost(LangModuleApi *api, LangSlot *args, int argc) {
   ctx->alangCoro = api->heapFrame;
   ctx->alangApi = api;
 
-  NetHvHttpPostAsync(url, postBody, postLen, headers.data(), (int)headers.size(),
-                      OnHttpResponse, ctx);
+  NetHvHttpPostAsync(url, postBody, postLen, headers.data(), (int)headers.size(), OnHttpResponse, ctx);
 
   // Yield coroutine — the HTTP callback will resume this coroutine
-  api->CoroPause(api, ctx);
+  api->CoroBlock(api, ctx);
   return api->MakeVoid();
 }
 
@@ -623,7 +619,8 @@ LangSlot NetHttpServe(LangModuleApi *api, LangSlot *args, int argc) {
   // Extract routes from dict (optional args[2]) using DictIter API
   std::vector<NetHvHttpRoute> routes;
   if (argc >= 3 && args[2].type == LANG_SLOT_OBJECT) {
-    api->DictIter(api, &args[2],
+    api->DictIter(
+      api, &args[2],
       [](LangModuleApi *api, LangSlot *key, LangSlot *val, void *userCtx) -> int {
         (void)api;
         if (key->type == LANG_SLOT_STRING && val->type == LANG_SLOT_STRING) {
@@ -631,7 +628,8 @@ LangSlot NetHttpServe(LangModuleApi *api, LangSlot *args, int argc) {
           routes->push_back({key->value.strVal, val->value.strVal});
         }
         return 0;
-      }, &routes);
+      },
+      &routes);
   }
 
   void *server = NetHvHttpServe(nullptr, host, port, routes.data(), (int)routes.size());

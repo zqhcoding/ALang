@@ -94,7 +94,7 @@ struct LangModuleApi {
   // On first call: native func should save state in ioContext and return MakeVoid().
   // On resume: the native func is re-called, and api->resumeContext contains
   //   the previously saved ioContext. The func should check this to continue.
-  int (*CoroPause)(LangModuleApi *api, void *ioContext);
+  int (*CoroBlock)(LangModuleApi *api, void *ioContext);
 
   // === Event loop integration (OPTIONAL — only registered by native modules like net.so) ===
   // All default to nullptr in PopulateModuleApi. Only set during LangModuleInit.
@@ -103,13 +103,13 @@ struct LangModuleApi {
   // Register a blocking pump function. When all coroutines are I/O-waiting,
   // RunCoroUntilDone calls this function instead of throwing a stall error.
   // The pump should block until at least one coroutine resumes (e.g., run hloop
-  // until an I/O callback fires and calls CoroResume).
+  // until an I/O callback fires and calls CoroUnblock).
   void (*RegisterBlockingPump)(LangModuleApi *api, void (*pump)(void *ctx), void *ctx);
 
-  // Resume a coroutine from I/O-waiting state.
+  // Unblock(Resume) a coroutine from I/O-waiting state.
   // Called inside the blocking pump when an I/O event completes.
   // Sets hf->state = CORO_READY, adds hf back to readyQueue_.
-  void (*CoroResume)(LangModuleApi *api, void *hf, void *ioContext);
+  void (*CoroUnblock)(LangModuleApi *api, void *hf, void *ioContext);
 
   // Object attribute access (for creating connection objects with methods)
   LangSlot (*GetAttr)(LangModuleApi *api, void *obj, const char *attrName);
@@ -118,8 +118,7 @@ struct LangModuleApi {
   // Register a native function as a method on an arbitrary object.
   // Similar to RegisterFunction but for any object, not just the module namespace.
   // When called as obj.method(args...), api->namespaceObj is set to obj.
-  void (*RegisterObjectMethod)(LangModuleApi *api, void *obj, const char *name,
-                               LangNativeFunc func, int argCount);
+  void (*RegisterObjectMethod)(LangModuleApi *api, void *obj, const char *name, LangNativeFunc func, int argCount);
 
   // Dict iteration — calls callback for each key-value pair in a dict object.
   // Callback receives (api, key, value, userCtx) for each entry. Return 0 to continue, non-zero to stop.
@@ -149,8 +148,8 @@ struct LangModuleApi {
 
   // Set iteration — calls callback for each element in a set object.
   // Callback receives (api, elem, userCtx) for each entry. Return 0 to continue, non-zero to stop.
-  void (*SetIter)(LangModuleApi *api, LangSlot *set,
-                  int (*callback)(LangModuleApi *api, LangSlot *elem, void *userCtx), void *userCtx);
+  void (*SetIter)(LangModuleApi *api, LangSlot *set, int (*callback)(LangModuleApi *api, LangSlot *elem, void *userCtx),
+                  void *userCtx);
 };
 
 // ---------- Module entry point ----------

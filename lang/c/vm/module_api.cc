@@ -236,7 +236,7 @@ static void ApiSetAdd(LangModuleApi *api, LangSlot *set, LangSlot elem) {
   obj->setData->members.insert(std::move(vmElem));
 }
 
-static int ApiCoroPause(LangModuleApi *api, void *ioContext) {
+static int ApiCoroBlock(LangModuleApi *api, void *ioContext) {
   auto *hf = static_cast<HeapFrame *>(api->heapFrame);
   if (hf == nullptr) {
     // Not in coroutine context — synchronous fallback, just continue
@@ -260,10 +260,10 @@ static void ApiRegisterBlockingPump(LangModuleApi *api, void (*pump)(void *ctx),
   vm->RegisterBlockingPump(pump, ctx);
 }
 
-static void ApiCoroResume(LangModuleApi *api, void *hfPtr, void *ioContext) {
+static void ApiCoroUnblock(LangModuleApi *api, void *hfPtr, void *ioContext) {
   auto *vm = static_cast<VM *>(api->vm);
   auto *hf = static_cast<HeapFrame *>(hfPtr);
-  vm->CoroResumeFromNative(hf, ioContext);
+  vm->CoroUnblock(hf, ioContext);
 }
 
 static LangSlot ApiGetAttr(LangModuleApi *api, void *objPtr, const char *attrName) {
@@ -277,8 +277,8 @@ static LangSlot ApiGetAttr(LangModuleApi *api, void *objPtr, const char *attrNam
   return result;
 }
 
-static void ApiRegisterObjectMethod(LangModuleApi *api, void *objPtr, const char *name,
-                                     LangNativeFunc func, int argCount) {
+static void ApiRegisterObjectMethod(LangModuleApi *api, void *objPtr, const char *name, LangNativeFunc func,
+                                    int argCount) {
   auto *obj = static_cast<Object *>(objPtr);
   Slot nativeSlot = Slot::WrapNativeFunc(reinterpret_cast<void *>(func), api, argCount);
   obj->attrs[name] = std::move(nativeSlot);
@@ -291,8 +291,8 @@ static void ApiSetAttr(LangModuleApi *api, void *objPtr, const char *attrName, L
 }
 
 static void ApiDictIter(LangModuleApi *api, LangSlot *dict,
-                          int (*callback)(LangModuleApi *api, LangSlot *key, LangSlot *val, void *userCtx),
-                          void *userCtx) {
+                        int (*callback)(LangModuleApi *api, LangSlot *key, LangSlot *val, void *userCtx),
+                        void *userCtx) {
   if (dict == nullptr || dict->type != LANG_SLOT_OBJECT || callback == nullptr) {
     return;
   }
@@ -310,8 +310,7 @@ static void ApiDictIter(LangModuleApi *api, LangSlot *dict,
 }
 
 static void ApiListIter(LangModuleApi *api, LangSlot *list,
-                          int (*callback)(LangModuleApi *api, LangSlot *elem, void *userCtx),
-                          void *userCtx) {
+                        int (*callback)(LangModuleApi *api, LangSlot *elem, void *userCtx), void *userCtx) {
   if (list == nullptr || list->type != LANG_SLOT_OBJECT || callback == nullptr) {
     return;
   }
@@ -328,8 +327,7 @@ static void ApiListIter(LangModuleApi *api, LangSlot *list,
 }
 
 static void ApiSetIter(LangModuleApi *api, LangSlot *set,
-                         int (*callback)(LangModuleApi *api, LangSlot *elem, void *userCtx),
-                         void *userCtx) {
+                       int (*callback)(LangModuleApi *api, LangSlot *elem, void *userCtx), void *userCtx) {
   if (set == nullptr || set->type != LANG_SLOT_OBJECT || callback == nullptr) {
     return;
   }
@@ -362,9 +360,9 @@ void PopulateModuleApi(LangModuleApi *api, VM *vm, Object *namespaceObj) {
   api->ListAppend = ApiListAppend;
   api->DictPut = ApiDictPut;
   api->SetAdd = ApiSetAdd;
-  api->CoroPause = ApiCoroPause;
+  api->CoroBlock = ApiCoroBlock;
   api->RegisterBlockingPump = ApiRegisterBlockingPump;
-  api->CoroResume = ApiCoroResume;
+  api->CoroUnblock = ApiCoroUnblock;
   api->GetAttr = ApiGetAttr;
   api->SetAttr = ApiSetAttr;
   api->RegisterObjectMethod = ApiRegisterObjectMethod;

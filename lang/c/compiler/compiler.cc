@@ -604,7 +604,6 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
           return true;
         }
       }
-
     }
 
     // Check if name was declared with 'extern' — store to nearest enclosing scope
@@ -939,22 +938,16 @@ bool Compiler::CompileMultiAssign(StmtConstPtr stmt) {
   Inst loadInstType = UseDictAccess() ? Inst_LoadName : Inst_LoadLocal;
 
   {
-    InstCall store = {.inst = instType,
-                      .offset = tempIndex,
-                      .lineno = lineno,
-                      .colStart = stmt->columnStart,
-                      .colLen = stmtColLen};
+    InstCall store = {
+      .inst = instType, .offset = tempIndex, .lineno = lineno, .colStart = stmt->columnStart, .colLen = stmtColLen};
     AddInstruction(store);
   }
 
   // 3. For each target, load temp[i] and store to target
   for (size_t i = 0; i < multi.targetsLen; i++) {
     // Load temp list
-    InstCall load = {.inst = loadInstType,
-                      .offset = tempIndex,
-                      .lineno = lineno,
-                      .colStart = stmt->columnStart,
-                      .colLen = stmtColLen};
+    InstCall load = {
+      .inst = loadInstType, .offset = tempIndex, .lineno = lineno, .colStart = stmt->columnStart, .colLen = stmtColLen};
     AddInstruction(load);
 
     // Push index i as constant
@@ -968,18 +961,15 @@ bool Compiler::CompileMultiAssign(StmtConstPtr stmt) {
       constantPool(CurrentCodeIndex()).emplace_back(idxConst);
     }
     InstCall loadIdx = {.inst = Inst_LoadConst,
-                         .offset = constIdx,
-                         .lineno = lineno,
-                         .colStart = stmt->columnStart,
-                         .colLen = stmtColLen};
+                        .offset = constIdx,
+                        .lineno = lineno,
+                        .colStart = stmt->columnStart,
+                        .colLen = stmtColLen};
     AddInstruction(loadIdx);
 
     // Load subscript: list[i]
-    InstCall loadSub = {.inst = Inst_LoadSubscript,
-                         .offset = 0,
-                         .lineno = lineno,
-                         .colStart = stmt->columnStart,
-                         .colLen = stmtColLen};
+    InstCall loadSub = {
+      .inst = Inst_LoadSubscript, .offset = 0, .lineno = lineno, .colStart = stmt->columnStart, .colLen = stmtColLen};
     AddInstruction(loadSub);
 
     // Store to target
@@ -990,9 +980,8 @@ bool Compiler::CompileMultiAssign(StmtConstPtr stmt) {
       if (symIdx == -1) {
         symIdx = AddSymbol(name);
         // Handle type annotation for new variables
-        ExprConstPtr typeAnn = (multi.typeAnnotations != nullptr && i < multi.targetsLen)
-                                   ? multi.typeAnnotations[i]
-                                   : nullptr;
+        ExprConstPtr typeAnn =
+          (multi.typeAnnotations != nullptr && i < multi.targetsLen) ? multi.typeAnnotations[i] : nullptr;
         if (typeAnn != nullptr) {
           ConstType vt = End;
           TypeAnnotation ann;
@@ -1037,11 +1026,9 @@ bool Compiler::CompileMultiAssign(StmtConstPtr stmt) {
                 } else if (param->type == ExprType_Wildcard) {
                   ann.wildcard = true;
                   ann.paramTypes.push_back("*");
-                } else if (param->type == ExprType_TypeAnnotated &&
-                           param->expr.TypeAnnotated.baseType != nullptr &&
+                } else if (param->type == ExprType_TypeAnnotated && param->expr.TypeAnnotated.baseType != nullptr &&
                            param->expr.TypeAnnotated.baseType->type == ExprType_Name) {
-                  ann.paramTypes.push_back(
-                    *param->expr.TypeAnnotated.baseType->expr.Name.identifier);
+                  ann.paramTypes.push_back(*param->expr.TypeAnnotated.baseType->expr.Name.identifier);
                 }
               }
             }
@@ -1057,11 +1044,8 @@ bool Compiler::CompileMultiAssign(StmtConstPtr stmt) {
           cd.varAnnotations[symIdx] = ann;
         }
       }
-      InstCall store = {.inst = instType,
-                         .offset = symIdx,
-                         .lineno = lineno,
-                         .colStart = stmt->columnStart,
-                         .colLen = stmtColLen};
+      InstCall store = {
+        .inst = instType, .offset = symIdx, .lineno = lineno, .colStart = stmt->columnStart, .colLen = stmtColLen};
       AddInstruction(store);
       lastInst_ = store;
     } else if (target->type == ExprType_Subscript) {
@@ -1069,10 +1053,10 @@ bool Compiler::CompileMultiAssign(StmtConstPtr stmt) {
       CallExprHandler(target->expr.Subscript.entity);
       CallExprHandler(target->expr.Subscript.index);
       InstCall storeSub = {.inst = Inst_StoreSubscript,
-                            .offset = 0,
-                            .lineno = lineno,
-                            .colStart = stmt->columnStart,
-                            .colLen = stmtColLen};
+                           .offset = 0,
+                           .lineno = lineno,
+                           .colStart = stmt->columnStart,
+                           .colLen = stmtColLen};
       AddInstruction(storeSub);
       lastInst_ = storeSub;
     } else if (target->type == ExprType_Attribute) {
@@ -1082,10 +1066,10 @@ bool Compiler::CompileMultiAssign(StmtConstPtr stmt) {
         const auto &attrName = *target->expr.Attribute.attribute->expr.Name.identifier;
         ssize_t attrIndex = AddSymbol(attrName);
         InstCall storeAttr = {.inst = Inst_StoreAttr,
-                               .offset = attrIndex,
-                               .lineno = lineno,
-                               .colStart = stmt->columnStart,
-                               .colLen = stmtColLen};
+                              .offset = attrIndex,
+                              .lineno = lineno,
+                              .colStart = stmt->columnStart,
+                              .colLen = stmtColLen};
         AddInstruction(storeAttr);
         lastInst_ = storeAttr;
       } else {
@@ -1156,32 +1140,47 @@ bool Compiler::CompileAugAssign(StmtConstPtr stmt) {
       break;
     }
     case OpId_BitwiseAnd: {
-      InstCall call = {
-        .inst = Inst_BinaryBitwiseAnd, .offset = 0, .lineno = lineno, .colStart = target->columnStart, .colLen = targetColLen};
+      InstCall call = {.inst = Inst_BinaryBitwiseAnd,
+                       .offset = 0,
+                       .lineno = lineno,
+                       .colStart = target->columnStart,
+                       .colLen = targetColLen};
       AddInstruction(call);
       break;
     }
     case OpId_BitwiseOr: {
-      InstCall call = {
-        .inst = Inst_BinaryBitwiseOr, .offset = 0, .lineno = lineno, .colStart = target->columnStart, .colLen = targetColLen};
+      InstCall call = {.inst = Inst_BinaryBitwiseOr,
+                       .offset = 0,
+                       .lineno = lineno,
+                       .colStart = target->columnStart,
+                       .colLen = targetColLen};
       AddInstruction(call);
       break;
     }
     case OpId_BitwiseXor: {
-      InstCall call = {
-        .inst = Inst_BinaryBitwiseXor, .offset = 0, .lineno = lineno, .colStart = target->columnStart, .colLen = targetColLen};
+      InstCall call = {.inst = Inst_BinaryBitwiseXor,
+                       .offset = 0,
+                       .lineno = lineno,
+                       .colStart = target->columnStart,
+                       .colLen = targetColLen};
       AddInstruction(call);
       break;
     }
     case OpId_ShiftLeft: {
-      InstCall call = {
-        .inst = Inst_BinaryShiftLeft, .offset = 0, .lineno = lineno, .colStart = target->columnStart, .colLen = targetColLen};
+      InstCall call = {.inst = Inst_BinaryShiftLeft,
+                       .offset = 0,
+                       .lineno = lineno,
+                       .colStart = target->columnStart,
+                       .colLen = targetColLen};
       AddInstruction(call);
       break;
     }
     case OpId_ShiftRight: {
-      InstCall call = {
-        .inst = Inst_BinaryShiftRight, .offset = 0, .lineno = lineno, .colStart = target->columnStart, .colLen = targetColLen};
+      InstCall call = {.inst = Inst_BinaryShiftRight,
+                       .offset = 0,
+                       .lineno = lineno,
+                       .colStart = target->columnStart,
+                       .colLen = targetColLen};
       AddInstruction(call);
       break;
     }
@@ -2244,7 +2243,7 @@ bool Compiler::CompileIf(StmtConstPtr stmt) {
   // Add jump instruction for true branch, skip false branch instructions.
   const auto elseLen = stmt->stmt.If.elseLen;
   bool hasLastStmtRetInIfBody = (ifLen != 0 && ifBody[ifLen - 1]->type == StmtType_Return);
-  size_t pendingJumpIndex;
+  size_t pendingJumpIndex = 0;
   if (elseLen != 0 && !hasLastStmtRetInIfBody) {
     int condColLen = cond->columnEnd - cond->columnStart;
     if (condColLen < 1) {
@@ -2289,7 +2288,7 @@ bool Compiler::CompileWhile(StmtConstPtr stmt) {
   const auto &cond = stmt->stmt.While.condition;
   CallExprHandler(cond);
 
-  size_t pendingJumpIndex;
+  size_t pendingJumpIndex = 0;
   int condColLen = cond->columnEnd - cond->columnStart;
   if (condColLen < 1) {
     condColLen = 1;
@@ -3431,23 +3430,43 @@ bool Compiler::CompileBinary(ExprConstPtr expr) {
       return true;
     }
     case OpId_BitwiseAnd: {
-      AddInstruction({.inst = Inst_BinaryBitwiseAnd, .offset = 0, .lineno = lineno, .colStart = expr->columnStart, .colLen = binColLen});
+      AddInstruction({.inst = Inst_BinaryBitwiseAnd,
+                      .offset = 0,
+                      .lineno = lineno,
+                      .colStart = expr->columnStart,
+                      .colLen = binColLen});
       return true;
     }
     case OpId_BitwiseOr: {
-      AddInstruction({.inst = Inst_BinaryBitwiseOr, .offset = 0, .lineno = lineno, .colStart = expr->columnStart, .colLen = binColLen});
+      AddInstruction({.inst = Inst_BinaryBitwiseOr,
+                      .offset = 0,
+                      .lineno = lineno,
+                      .colStart = expr->columnStart,
+                      .colLen = binColLen});
       return true;
     }
     case OpId_BitwiseXor: {
-      AddInstruction({.inst = Inst_BinaryBitwiseXor, .offset = 0, .lineno = lineno, .colStart = expr->columnStart, .colLen = binColLen});
+      AddInstruction({.inst = Inst_BinaryBitwiseXor,
+                      .offset = 0,
+                      .lineno = lineno,
+                      .colStart = expr->columnStart,
+                      .colLen = binColLen});
       return true;
     }
     case OpId_ShiftLeft: {
-      AddInstruction({.inst = Inst_BinaryShiftLeft, .offset = 0, .lineno = lineno, .colStart = expr->columnStart, .colLen = binColLen});
+      AddInstruction({.inst = Inst_BinaryShiftLeft,
+                      .offset = 0,
+                      .lineno = lineno,
+                      .colStart = expr->columnStart,
+                      .colLen = binColLen});
       return true;
     }
     case OpId_ShiftRight: {
-      AddInstruction({.inst = Inst_BinaryShiftRight, .offset = 0, .lineno = lineno, .colStart = expr->columnStart, .colLen = binColLen});
+      AddInstruction({.inst = Inst_BinaryShiftRight,
+                      .offset = 0,
+                      .lineno = lineno,
+                      .colStart = expr->columnStart,
+                      .colLen = binColLen});
       return true;
     }
     case OpId_Equal:
@@ -4855,8 +4874,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
           if (codes_[ci].type == CodeFunction && codes_[ci].parentClassCodeIndex == classIdx) {
             const auto &fullName = codes_[ci].name;
             size_t pos = fullName.find("::");
-            if (pos != std::string::npos && pos + 2 < fullName.size() &&
-                fullName.substr(pos + 2) == funcName) {
+            if (pos != std::string::npos && pos + 2 < fullName.size() && fullName.substr(pos + 2) == funcName) {
               isMethodCall = true;
               break;
             }
@@ -4884,17 +4902,20 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
                   if (codes_[k].type == CodeFunction && codes_[k].parentClassCodeIndex == ci) {
                     const auto &fullName = codes_[k].name;
                     size_t pos = fullName.find("::");
-                    if (pos != std::string::npos && pos + 2 < fullName.size() &&
-                        fullName.substr(pos + 2) == funcName) {
+                    if (pos != std::string::npos && pos + 2 < fullName.size() && fullName.substr(pos + 2) == funcName) {
                       isMethodCall = true;
                       break;
                     }
                   }
                 }
-                if (isMethodCall) { break; }
+                if (isMethodCall) {
+                  break;
+                }
               }
             }
-            if (isMethodCall) { break; }
+            if (isMethodCall) {
+              break;
+            }
           }
         }
       }
@@ -5692,10 +5713,14 @@ bool Compiler::CompileCo(ExprConstPtr expr) {
     methodConst.value.str = attrName.c_str();
     constantPool(CurrentCodeIndex()).emplace_back(methodConst);
     int colLen = callExpr->columnEnd - callExpr->columnStart;
-    if (colLen < 1) { colLen = 1; }
-    InstCall loadMethodName = {
-      .inst = Inst_LoadConst, .offset = methodNameIndex,
-      .lineno = callExpr->lineStart, .colStart = callExpr->columnStart, .colLen = colLen};
+    if (colLen < 1) {
+      colLen = 1;
+    }
+    InstCall loadMethodName = {.inst = Inst_LoadConst,
+                               .offset = methodNameIndex,
+                               .lineno = callExpr->lineStart,
+                               .colStart = callExpr->columnStart,
+                               .colLen = colLen};
     AddInstruction(loadMethodName);
 
     // Compile arguments
@@ -5713,8 +5738,11 @@ bool Compiler::CompileCo(ExprConstPtr expr) {
     }
 
     // Emit Inst_Co (offset = argc, same encoding as function coroutine)
-    InstCall inst = {.inst = Inst_Co, .offset = static_cast<ssize_t>(argc),
-                     .lineno = callExpr->lineStart, .colStart = callExpr->columnStart, .colLen = colLen};
+    InstCall inst = {.inst = Inst_Co,
+                     .offset = static_cast<ssize_t>(argc),
+                     .lineno = callExpr->lineStart,
+                     .colStart = callExpr->columnStart,
+                     .colLen = colLen};
     AddInstruction(inst);
     return true;
   }

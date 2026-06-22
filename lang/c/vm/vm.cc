@@ -52,16 +52,13 @@ void RegisterNativeClassHandlers(vm::VM &vm) {
 
 namespace vm {
 
-void VM::RegisterNativeClass(const std::string &name,
-                              const std::vector<std::string> &attrNames,
-                              native::NativeClassFactory factory) {
+void VM::RegisterNativeClass(const std::string &name, const std::vector<std::string> &attrNames,
+                             native::NativeClassFactory factory) {
   nativeClassIndex_[name] = nativeClasses_.size();
-  nativeClasses_.push_back({name, attrNames,
-      [factory](VM *vm, const std::vector<Slot> &args,
-                 const std::string &filename,
-                 int lineno, int colStart, int colLen) -> Slot {
-        return factory(args, filename, lineno, colStart, colLen);
-      }});
+  nativeClasses_.push_back(
+    {name, attrNames,
+     [factory](VM *vm, const std::vector<Slot> &args, const std::string &filename, int lineno, int colStart,
+               int colLen) -> Slot { return factory(args, filename, lineno, colStart, colLen); }});
 }
 
 }  // namespace vm
@@ -112,7 +109,6 @@ int ReadByte() {
   int n = read(STDIN_FILENO, &c, 1);
   return n <= 0 ? -1 : static_cast<int>(c);
 }
-
 
 #endif  // !_WIN32
 }  // namespace
@@ -2770,8 +2766,8 @@ void VM::CheckPrivateAccess(Object *obj, const std::string &memberName) {
     }
   }
 
-  throw RuntimeError("error: cannot access private member '" + memberName + "'",
-                     GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  throw RuntimeError("error: cannot access private member '" + memberName + "'", GetCurrentLineno(),
+                     GetCurrentColStart(), GetCurrentColLen());
 }
 
 // Convert closure references to values when a function escapes current scope
@@ -3046,8 +3042,7 @@ Result VM::Run(const std::vector<Argument> &args) {
     // for the main coroutine — main errors should use the original format.
     std::string msg = ex.what();
     const std::string kCoroPrefix = "error: unhandled exception in coroutine: ";
-    if (msg.size() >= kCoroPrefix.size() &&
-        msg.compare(0, kCoroPrefix.size(), kCoroPrefix) == 0) {
+    if (msg.size() >= kCoroPrefix.size() && msg.compare(0, kCoroPrefix.size(), kCoroPrefix) == 0) {
       msg = msg.substr(kCoroPrefix.size());
     }
     int line = ex.lineno() != -1 ? ex.lineno() : GetCurrentLineno();
@@ -3076,7 +3071,7 @@ void VM::DumpStack() {
   }
 }
 
-void VM::CoroResumeFromNative(HeapFrame *hf, void *io_context) {
+void VM::CoroUnblock(HeapFrame *hf, void *io_context) {
   hf->state = CORO_READY;
   hf->coroNativeContext = io_context;
   auto it = std::find(readyQueue_.begin(), readyQueue_.end(), hf);
@@ -3691,7 +3686,8 @@ void VM::InstBinaryAdd(ssize_t offset) {
     slot.value.float_ = res;
     LOG_OUT << "result: " << ToString(lhs) << " + " << ToString(rhs) << " = " << ToString(slot);
     CurrentStack().emplace_back(std::move(slot));
-  } else if (lhs.type == SlotObject && lhs.value.addr != nullptr && static_cast<Object *>(lhs.value.addr)->arrayData != nullptr) {
+  } else if (lhs.type == SlotObject && lhs.value.addr != nullptr &&
+             static_cast<Object *>(lhs.value.addr)->arrayData != nullptr) {
     Object *srcObj = static_cast<Object *>(lhs.value.addr);
     Array *srcData = srcObj->arrayData;
     Object *newObj = GcNew<Object>();
@@ -3701,7 +3697,8 @@ void VM::InstBinaryAdd(ssize_t offset) {
     Array *newData = GcNew<Array>();
     newObj->arrayData = newData;
     newData->elements = srcData->elements;
-    if (rhs.type == SlotObject && rhs.value.addr != nullptr && static_cast<Object *>(rhs.value.addr)->arrayData != nullptr) {
+    if (rhs.type == SlotObject && rhs.value.addr != nullptr &&
+        static_cast<Object *>(rhs.value.addr)->arrayData != nullptr) {
       Array *rhsData = static_cast<Object *>(rhs.value.addr)->arrayData;
       newData->elements.insert(newData->elements.end(), rhsData->elements.begin(), rhsData->elements.end());
     } else {
@@ -3802,9 +3799,8 @@ void VM::InstBinaryBitwiseAnd(ssize_t offset) {
     LOG_OUT << "result: " << ToString(lhs) << " & " << ToString(rhs) << " = " << ToString(slot);
     CurrentStack().emplace_back(std::move(slot));
   } else {
-    throw RuntimeError(
-      "error: bitwise AND only supports int, but got {" + ToString(lhs) + ", " + ToString(rhs) + "}.",
-      GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    throw RuntimeError("error: bitwise AND only supports int, but got {" + ToString(lhs) + ", " + ToString(rhs) + "}.",
+                       GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 }
 
@@ -3824,9 +3820,8 @@ void VM::InstBinaryBitwiseOr(ssize_t offset) {
     LOG_OUT << "result: " << ToString(lhs) << " | " << ToString(rhs) << " = " << ToString(slot);
     CurrentStack().emplace_back(std::move(slot));
   } else {
-    throw RuntimeError(
-      "error: bitwise OR only supports int, but got {" + ToString(lhs) + ", " + ToString(rhs) + "}.",
-      GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    throw RuntimeError("error: bitwise OR only supports int, but got {" + ToString(lhs) + ", " + ToString(rhs) + "}.",
+                       GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 }
 
@@ -3846,9 +3841,8 @@ void VM::InstBinaryBitwiseXor(ssize_t offset) {
     LOG_OUT << "result: " << ToString(lhs) << " ^ " << ToString(rhs) << " = " << ToString(slot);
     CurrentStack().emplace_back(std::move(slot));
   } else {
-    throw RuntimeError(
-      "error: bitwise XOR only supports int, but got {" + ToString(lhs) + ", " + ToString(rhs) + "}.",
-      GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    throw RuntimeError("error: bitwise XOR only supports int, but got {" + ToString(lhs) + ", " + ToString(rhs) + "}.",
+                       GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 }
 
@@ -3868,9 +3862,8 @@ void VM::InstBinaryShiftLeft(ssize_t offset) {
     LOG_OUT << "result: " << ToString(lhs) << " << " << ToString(rhs) << " = " << ToString(slot);
     CurrentStack().emplace_back(std::move(slot));
   } else {
-    throw RuntimeError(
-      "error: left shift only supports int, but got {" + ToString(lhs) + ", " + ToString(rhs) + "}.",
-      GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    throw RuntimeError("error: left shift only supports int, but got {" + ToString(lhs) + ", " + ToString(rhs) + "}.",
+                       GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 }
 
@@ -3890,9 +3883,8 @@ void VM::InstBinaryShiftRight(ssize_t offset) {
     LOG_OUT << "result: " << ToString(lhs) << " >> " << ToString(rhs) << " = " << ToString(slot);
     CurrentStack().emplace_back(std::move(slot));
   } else {
-    throw RuntimeError(
-      "error: right shift only supports int, but got {" + ToString(lhs) + ", " + ToString(rhs) + "}.",
-      GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    throw RuntimeError("error: right shift only supports int, but got {" + ToString(lhs) + ", " + ToString(rhs) + "}.",
+                       GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 }
 
@@ -3939,7 +3931,7 @@ void VM::InstDoCall(ssize_t offset) {
     // Call native function
     LangSlot resultSlot = nativeFunc(apiStruct, alangArgs.data(), static_cast<int>(argsSize));
 
-    // If CoroPause was called (yield), rewind PC so instruction is re-dispatched on resume
+    // If CoroBlock was called (yield), rewind PC so instruction is re-dispatched on resume
     if (currentCoro_ != nullptr && currentCoro_->state == CORO_WAITING) {
       // Don't pop func+args — they'll be needed when instruction re-dispatches on resume
       ip_ = frame_->instsBase + frame_->pc - 1;
@@ -4236,8 +4228,7 @@ void VM::InstCallIntrin(ssize_t offset) {
             msg = msgSlot.ext.gcStr_->data;
           }
         }
-        throw RuntimeError("error: " + msg, GetCurrentLineno(), GetCurrentColStart(),
-                           GetCurrentColLen());
+        throw RuntimeError("error: " + msg, GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
       }
       break;
     }
@@ -4338,12 +4329,18 @@ void VM::InstCallIntrin(ssize_t offset) {
         std::string buf;
         while (true) {
           int c = ReadByte();
-          if (c == -1) { isEOF = buf.empty(); break; }
+          if (c == -1) {
+            isEOF = buf.empty();
+            break;
+          }
           if (c == '\n' || c == '\r') {
             [[maybe_unused]] ssize_t _ = write(STDOUT_FILENO, "\r\n", 2);
             break;
           }
-          if (c == 0x04 && buf.empty()) { isEOF = true; break; }
+          if (c == 0x04 && buf.empty()) {
+            isEOF = true;
+            break;
+          }
           if ((c == 0x7f || c == 0x08) && !buf.empty()) {
             buf.pop_back();
             [[maybe_unused]] ssize_t _ = write(STDOUT_FILENO, "\b \b", 3);
@@ -4406,12 +4403,10 @@ void VM::InstCallIntrin(ssize_t offset) {
             resultSlot = Slot::MakeTypeType(stringPool_.Intern("set"));
           } else if (obj->dictData) {
             resultSlot = Slot::MakeTypeType(stringPool_.Intern("dict"));
-          } else if (obj->classCodeIndex > 0 &&
-                     obj->classCodeIndex < codes_.size() &&
+          } else if (obj->classCodeIndex > 0 && obj->classCodeIndex < codes_.size() &&
                      codes_[obj->classCodeIndex].type == CodeClass) {
             resultSlot = Slot::MakeTypeType(stringPool_.Intern("class"));
-          } else if (obj->classCodeIndex > 0 &&
-                     obj->classCodeIndex < codes_.size() &&
+          } else if (obj->classCodeIndex > 0 && obj->classCodeIndex < codes_.size() &&
                      codes_[obj->classCodeIndex].type == CodeModule) {
             resultSlot = Slot::MakeTypeType(stringPool_.Intern("module"));
           } else {
@@ -4741,7 +4736,11 @@ void VM::InstCallIntrin(ssize_t offset) {
         throw RuntimeError("error: setRawMode() requires bool argument", GetCurrentLineno(), GetCurrentColStart(),
                            GetCurrentColLen());
       }
-      if (arg.value.bool_) { EnableRaw(); } else { DisableRaw(); }
+      if (arg.value.bool_) {
+        EnableRaw();
+      } else {
+        DisableRaw();
+      }
       resultSlot.type = SlotVoid;
       break;
     }
@@ -4771,7 +4770,9 @@ void VM::InstCallIntrin(ssize_t offset) {
       } else {
         while (static_cast<int>(buf.size()) < n) {
           int c = ReadByte();
-          if (c == -1) { break; }
+          if (c == -1) {
+            break;
+          }
           buf += static_cast<char>(c);
         }
       }
@@ -5675,12 +5676,12 @@ void VM::InstNewObject(ssize_t offset) {
     // Native class instantiation — call registered factory directly.
     size_t ncIndex = static_cast<size_t>(classSlot.value.offset);
     if (ncIndex >= nativeClasses_.size()) {
-      throw RuntimeError("error: invalid native class index", GetCurrentLineno(),
-                         GetCurrentColStart(), GetCurrentColLen());
+      throw RuntimeError("error: invalid native class index", GetCurrentLineno(), GetCurrentColStart(),
+                         GetCurrentColLen());
     }
     auto &entry = nativeClasses_[ncIndex];
-    Slot result = entry.factory(this, initArgs, filename_,
-                                GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    Slot result =
+      entry.factory(this, initArgs, filename_, GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
     CurrentStack().emplace_back(std::move(result));
     return;
   }
@@ -5782,8 +5783,7 @@ void VM::InstLoadAttr(ssize_t offset) {
   if (objSlot.type == SlotException) {
     auto *ex = static_cast<ExceptionInfo *>(objSlot.value.addr);
     if (ex == nullptr) {
-      throw RuntimeError("error: invalid exception info", GetCurrentLineno(), GetCurrentColStart(),
-                         GetCurrentColLen());
+      throw RuntimeError("error: invalid exception info", GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
     }
     Slot result;
     if (attrName == "message") {
@@ -5864,8 +5864,7 @@ void VM::InstLoadAttr(ssize_t offset) {
   }
 
   if (objSlot.value.addr == nullptr) {
-    throw RuntimeError("error: null object in LoadAttr", GetCurrentLineno(),
-                       GetCurrentColStart(), GetCurrentColLen());
+    throw RuntimeError("error: null object in LoadAttr", GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 
   Object *obj = static_cast<Object *>(objSlot.value.addr);
@@ -6005,8 +6004,7 @@ void VM::InstStoreAttr(ssize_t offset) {
   }
 
   if (objSlot.value.addr == nullptr) {
-    throw RuntimeError("error: null object in StoreAttr", GetCurrentLineno(),
-                       GetCurrentColStart(), GetCurrentColLen());
+    throw RuntimeError("error: null object in StoreAttr", GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 
   Object *obj = static_cast<Object *>(objSlot.value.addr);
@@ -6087,8 +6085,8 @@ void VM::InstLoadSubscript(ssize_t offset) {
   }
 
   if (entitySlot.value.addr == nullptr) {
-    throw RuntimeError("error: null object in array subscript", GetCurrentLineno(),
-                       GetCurrentColStart(), GetCurrentColLen());
+    throw RuntimeError("error: null object in array subscript", GetCurrentLineno(), GetCurrentColStart(),
+                       GetCurrentColLen());
   }
 
   if (indexSlot.type != SlotInt) {
@@ -6153,8 +6151,8 @@ void VM::InstStoreSubscript(ssize_t offset) {
   }
 
   if (arraySlot.value.addr == nullptr) {
-    throw RuntimeError("error: null object in array subscript store", GetCurrentLineno(),
-                       GetCurrentColStart(), GetCurrentColLen());
+    throw RuntimeError("error: null object in array subscript store", GetCurrentLineno(), GetCurrentColStart(),
+                       GetCurrentColLen());
   }
 
   Object *obj = static_cast<Object *>(arraySlot.value.addr);
@@ -6584,7 +6582,7 @@ void VM::InstCallMethod(ssize_t offset) {
 
       LangSlot resultSlot = nativeFunc(apiStruct, alangArgs.data(), static_cast<int>(argsSize));
 
-      // If CoroPause was called (yield), rewind PC so instruction is re-dispatched on resume
+      // If CoroBlock was called (yield), rewind PC so instruction is re-dispatched on resume
       if (currentCoro_ != nullptr && currentCoro_->state == CORO_WAITING) {
         ip_ = frame_->instsBase + frame_->pc - 1;
         frame_->pc = ip_ - frame_->instsBase;  // Must update pc too — AnchorIP() uses it on resume
@@ -6733,8 +6731,8 @@ void VM::InstCallMethodExplicit(ssize_t offset) {
   }
 
   if (objSlot.value.addr == nullptr) {
-    throw RuntimeError("error: null object in CallMethodExplicit", GetCurrentLineno(),
-                       GetCurrentColStart(), GetCurrentColLen());
+    throw RuntimeError("error: null object in CallMethodExplicit", GetCurrentLineno(), GetCurrentColStart(),
+                       GetCurrentColLen());
   }
 
   Object *obj = static_cast<Object *>(objSlot.value.addr);
@@ -7025,8 +7023,9 @@ void VM::InstCo(ssize_t offset) {
     moduleObject = static_cast<Object *>(funcNameSlot.ext.funcExt_.module_);
     upvalues = funcNameSlot.ext.funcExt_.upvalues_;
   } else {
-    throw RuntimeError("error: coroutine expects a function or method, got: " + std::string(GetSlotTypeStr(funcNameSlot)),
-                       GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    throw RuntimeError(
+      "error: coroutine expects a function or method, got: " + std::string(GetSlotTypeStr(funcNameSlot)),
+      GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 
   HeapFrame *hf = GcNew<HeapFrame>();
@@ -7143,7 +7142,7 @@ void VM::InstCo(ssize_t offset) {
   LOG_OUT << "InstCo: spawned coroutine codeIndex=" << codeIndex << ", name=" << callCode->name;
 }
 
-void VM::CoroPause(HeapFrame *hf) {
+void VM::CoroBlock(HeapFrame *hf) {
   hf->retryPc = frame_->pc - 1;
   hf->state = CORO_WAITING;
   coroYieldRequested_ = true;
@@ -7155,10 +7154,10 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
     return 0;
   }
 
-  // Reset yield flag from previous slice (may have been set by CoroPause)
+  // Reset yield flag from previous slice (may have been set by CoroBlock)
   coroYieldRequested_ = false;
 
-  // Track current coroutine for native module CoroPause support
+  // Track current coroutine for native module CoroBlock support
   currentCoro_ = hf;
 
   // Save main VM state
@@ -7185,7 +7184,8 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
 
   // Sync global vars from main module to coroutine root frame so
   // the coroutine sees interleaved modifications from other coroutines.
-  if (hf->stackDepth > 0 && hf->stack[0].type == CodeModule && !savedStack.empty() && savedStack[0].type == CodeModule) {
+  if (hf->stackDepth > 0 && hf->stack[0].type == CodeModule && !savedStack.empty() &&
+      savedStack[0].type == CodeModule) {
     auto &coroVars = hf->stack[0].vars;
     auto &mainVars = savedStack[0].vars;
     size_t copySize = std::min(coroVars.size(), mainVars.size());
@@ -7206,7 +7206,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
   // from hf->coroNativeContext when re-dispatching the yielded instruction.
 
   hf->state = CORO_RUNNING;
-  // If coroNativeContext is set (from CoroResume), mark that we're resuming
+  // If coroNativeContext is set (from CoroUnblock), mark that we're resuming
   // a yielded native instruction so resume_context is properly set
   if (hf->coroNativeContext != nullptr) {
     hf->coroResumingNative = true;
@@ -7280,7 +7280,8 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
   }
 
   // Propagate modified global variables from coroutine root frame back to main module
-  if (!frameStack_.empty() && !savedStack.empty() && frameStack_[0].type == CodeModule && savedStack[0].type == CodeModule) {
+  if (!frameStack_.empty() && !savedStack.empty() && frameStack_[0].type == CodeModule &&
+      savedStack[0].type == CodeModule) {
     auto &coroVars = frameStack_[0].vars;
     auto &mainVars = savedStack[0].vars;
     size_t copySize = std::min(coroVars.size(), mainVars.size());
@@ -7358,7 +7359,7 @@ void VM::RunCoroUntilDone(HeapFrame *hf) {
         totalInsts += RunCoroSlice(other, kCoroYieldInterval);
       }
     }
-    // Detect I/O-wait: coroutine yielded via CoroPause — call blocking pump
+    // Detect I/O-wait: coroutine yielded via CoroBlock — call blocking pump
     if (hf->state == CORO_WAITING) {
       if (blockingPumpFunc_) {
         blockingPumpFunc_(blockingPumpCtx_);  // Block until I/O events resume coroutines
@@ -7479,7 +7480,8 @@ void VM::InstBinaryAddConst(ssize_t offset) {
     slot.type = SlotInt;
     slot.value.int_ = lhs.value.int_ + cons.value.int_;
     CurrentStack().emplace_back(std::move(slot));
-  } else if (lhs.type == SlotObject && lhs.value.addr != nullptr && static_cast<Object *>(lhs.value.addr)->arrayData != nullptr) {
+  } else if (lhs.type == SlotObject && lhs.value.addr != nullptr &&
+             static_cast<Object *>(lhs.value.addr)->arrayData != nullptr) {
     // Array + const: create new array with appended element
     Object *srcObj = static_cast<Object *>(lhs.value.addr);
     Array *srcData = srcObj->arrayData;
@@ -7518,7 +7520,8 @@ void VM::InstBinaryAddConst(ssize_t offset) {
     slot.type = SlotFloat;
     slot.value.float_ = lhs.value.float_ + cons.value.int_;
     CurrentStack().emplace_back(std::move(slot));
-  } else if (lhs.type == SlotObject && lhs.value.addr != nullptr && static_cast<Object *>(lhs.value.addr)->arrayData != nullptr) {
+  } else if (lhs.type == SlotObject && lhs.value.addr != nullptr &&
+             static_cast<Object *>(lhs.value.addr)->arrayData != nullptr) {
     // Array + const: create new array with appended element
     Object *srcObj = static_cast<Object *>(lhs.value.addr);
     Array *srcData = srcObj->arrayData;
@@ -7964,7 +7967,8 @@ void VM::InstArithAddLocal(ssize_t offset) {
     AppendSlotStr(lhs, result);
     AppendSlotStr(rhs, result);
     lhs = Slot::WrapString(stringPool_.StoreUnique(std::move(result)));
-  } else if (lhs.type == SlotObject && lhs.value.addr != nullptr && static_cast<Object *>(lhs.value.addr)->arrayData != nullptr) {
+  } else if (lhs.type == SlotObject && lhs.value.addr != nullptr &&
+             static_cast<Object *>(lhs.value.addr)->arrayData != nullptr) {
     // Array + element/array: fall back to stack-based approach
     CurrentStack().emplace_back(std::move(lhs));
     CurrentStack().emplace_back(std::move(rhs));
