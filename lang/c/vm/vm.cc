@@ -7172,21 +7172,67 @@ void VM::InstCo(ssize_t offset) {
   }
   const auto argsSize = static_cast<size_t>(offset);
   const auto &funcNameSlot = *(stack.crbegin() + argsSize);
+  const size_t stackSize = stack.size();
 
-  if (funcNameSlot.type != SlotFunction) {
-    throw RuntimeError("error: coroutine expects a function, got: " + std::string(GetSlotTypeStr(funcNameSlot)),
+  size_t codeIndex;
+  const Code *callCode = nullptr;
+  Object *moduleObject = nullptr;
+  Upvalue **upvalues = nullptr;
+  bool isMethod = false;
+
+  if (funcNameSlot.type == SlotString) {
+    // Method coroutine: co obj.Method(args)
+    // Stack: [obj, "MethodName", arg1, arg2, ...]
+    isMethod = true;
+    if (stackSize < argsSize + 2) {
+      throw RuntimeError("error: invalid coroutine method call", GetCurrentLineno(), GetCurrentColStart(),
+                         GetCurrentColLen());
+    }
+    const auto &objSlot = *(stack.crbegin() + argsSize + 1);
+    if (objSlot.type != SlotObject) {
+      throw RuntimeError("error: coroutine method call expects an object, got: " + std::string(GetSlotTypeStr(objSlot)),
+                         GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    }
+    Object *obj = static_cast<Object *>(objSlot.value.addr);
+    const std::string &methodName = funcNameSlot.value.str_ ? funcNameSlot.value.str_ : "";
+
+    // Look up method in class methodTable
+    size_t classCodeIndex = obj->classCodeIndex;
+    const auto &methodTable = codes_[classCodeIndex].methodTable;
+    auto methodIter = methodTable.find(methodName);
+    if (methodIter == methodTable.end()) {
+      // Check instance attrs for a callable (dynamically attached function)
+      auto attrIter = obj->attrs.find(methodName);
+      if (attrIter != obj->attrs.end() && attrIter->second.type == SlotFunction) {
+        codeIndex = attrIter->second.value.offset;
+        moduleObject = static_cast<Object *>(attrIter->second.ext.funcExt_.module_);
+        upvalues = attrIter->second.ext.funcExt_.upvalues_;
+      } else {
+        throw RuntimeError("error: class '" + obj->className + "' has no method '" + methodName + "'",
+                           GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+      }
+    } else {
+      codeIndex = methodIter->second;
+    }
+    callCode = &codes()[codeIndex];
+    if (callCode->type != CodeFunction) {
+      throw RuntimeError("error: 'co' requires a function, not a graph", GetCurrentLineno(), GetCurrentColStart(),
+                         GetCurrentColLen());
+    }
+  } else if (funcNameSlot.type == SlotFunction) {
+    // Function coroutine: co func(args)
+    codeIndex = funcNameSlot.value.offset;
+    callCode = &codes()[codeIndex];
+    if (callCode->type != CodeFunction) {
+      throw RuntimeError("error: 'co' requires a function, not a graph", GetCurrentLineno(), GetCurrentColStart(),
+                         GetCurrentColLen());
+    }
+    moduleObject = static_cast<Object *>(funcNameSlot.ext.funcExt_.module_);
+    upvalues = funcNameSlot.ext.funcExt_.upvalues_;
+  } else {
+    throw RuntimeError("error: coroutine expects a function or method, got: " + std::string(GetSlotTypeStr(funcNameSlot)),
                        GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
-
-  const auto codeIndex = funcNameSlot.value.offset;
-  const auto &callCode = codes()[codeIndex];
-  if (callCode.type != CodeFunction) {
-    throw RuntimeError("error: 'co' requires a function, not a graph", GetCurrentLineno(), GetCurrentColStart(),
-                       GetCurrentColLen());
-  }
-
-  const auto moduleObject = static_cast<Object *>(funcNameSlot.ext.funcExt_.module_);
-  const auto upvalues = funcNameSlot.ext.funcExt_.upvalues_;
 
   HeapFrame *hf = GcNew<HeapFrame>();
   GcRef(reinterpret_cast<GcHeader *>(hf));
@@ -7234,39 +7280,58 @@ void VM::InstCo(ssize_t offset) {
     }
   }
 
-  // Build function frame with args
+  // Build function/method frame with args
   Frame funcFrame;
   funcFrame.type = CodeFunction;
   funcFrame.code = codeIndex;
   funcFrame.pc = 0;
-  funcFrame.instsBase = callCode.insts.data();
-  funcFrame.instsCount = callCode.insts.size();
-  funcFrame.numVars = callCode.symbols.size();
-  funcFrame.numArgs = callCode.argNames.size();
+  funcFrame.instsBase = callCode->insts.data();
+  funcFrame.instsCount = callCode->insts.size();
+  funcFrame.numVars = callCode->symbols.size();
+  funcFrame.numArgs = callCode->argNames.size();
   funcFrame.moduleObject = moduleObject;
   funcFrame.upvalues = upvalues;
-  funcFrame.vars.assign(callCode.symbols.size(), Slot());
+  funcFrame.vars.assign(callCode->symbols.size(), Slot());
   for (auto &v : funcFrame.vars) {
     v.type = SlotInvalid;
   }
 
-  auto paramsSize = callCode.argNames.size();
-  if (argsSize > paramsSize) {
-    GcUnref(reinterpret_cast<GcHeader *>(hf));
-    throw RuntimeError("error: coroutine arguments size(" + std::to_string(argsSize) +
-                         ") should not exceed parameters size(" + std::to_string(paramsSize) + ").",
-                       GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
-  }
-  if (argsSize > 0) {
-    auto argStartIndex = stack.size() - argsSize;
-    for (size_t i = 0; i < argsSize; ++i) {
-      funcFrame.vars[i] = std::move(stack[argStartIndex + i]);
+  auto paramsSize = callCode->argNames.size();
+
+  if (isMethod) {
+    // Method: vars[0] = this (the object), vars[1..] = args
+    if (argsSize + 1 > paramsSize) {
+      GcUnref(reinterpret_cast<GcHeader *>(hf));
+      throw RuntimeError("error: coroutine arguments size(" + std::to_string(argsSize) +
+                           ") should not exceed parameters size(" + std::to_string(paramsSize) + ").",
+                         GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
     }
-    stack.resize(argStartIndex);
-  }
-  // Pop function slot
-  if (!stack.empty()) {
-    stack.pop_back();
+    const auto &objSlot = *(stack.crbegin() + argsSize + 1);
+    funcFrame.vars[0] = objSlot;  // 'this' binding
+    for (size_t i = 0; i < argsSize; ++i) {
+      funcFrame.vars[i + 1] = std::move(stack[stackSize - argsSize + i]);
+    }
+    // Pop obj + methodName + args
+    stack.resize(stackSize - argsSize - 2);
+  } else {
+    // Function: vars[0..] = args (no 'this')
+    if (argsSize > paramsSize) {
+      GcUnref(reinterpret_cast<GcHeader *>(hf));
+      throw RuntimeError("error: coroutine arguments size(" + std::to_string(argsSize) +
+                           ") should not exceed parameters size(" + std::to_string(paramsSize) + ").",
+                         GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    }
+    if (argsSize > 0) {
+      auto argStartIndex = stackSize - argsSize;
+      for (size_t i = 0; i < argsSize; ++i) {
+        funcFrame.vars[i] = std::move(stack[argStartIndex + i]);
+      }
+      stack.resize(argStartIndex);
+    }
+    // Pop function slot
+    if (!stack.empty()) {
+      stack.pop_back();
+    }
   }
 
   hf->state = CORO_READY;
@@ -7280,7 +7345,7 @@ void VM::InstCo(ssize_t offset) {
   Slot coroSlot = Slot::WrapCoro(hf);
   GcUnref(reinterpret_cast<GcHeader *>(hf));
   stack.emplace_back(std::move(coroSlot));
-  LOG_OUT << "InstCo: spawned coroutine codeIndex=" << codeIndex << ", name=" << callCode.name;
+  LOG_OUT << "InstCo: spawned coroutine codeIndex=" << codeIndex << ", name=" << callCode->name;
 }
 
 void VM::CoroPause(HeapFrame *hf) {

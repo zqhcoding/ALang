@@ -5677,7 +5677,50 @@ bool Compiler::CompileCo(ExprConstPtr expr) {
     exit(EXIT_FAILURE);
   }
 
-  // Check that the function is not an intrinsic (they have no codeIndex)
+  // Method call: co obj.Method(args)
+  if (callExpr->expr.Call.function->type == ExprType_Attribute) {
+    const auto &attr = callExpr->expr.Call.function->expr.Attribute;
+    const auto &attrName = *attr.attribute->expr.Name.identifier;
+
+    // Load the object
+    CallExprHandler(attr.entity);
+
+    // Load method name as string constant
+    ssize_t methodNameIndex = constantPool(CurrentCodeIndex()).size();
+    Constant methodConst;
+    methodConst.type = ConstType_str;
+    methodConst.value.str = attrName.c_str();
+    constantPool(CurrentCodeIndex()).emplace_back(methodConst);
+    int colLen = callExpr->columnEnd - callExpr->columnStart;
+    if (colLen < 1) { colLen = 1; }
+    InstCall loadMethodName = {
+      .inst = Inst_LoadConst, .offset = methodNameIndex,
+      .lineno = callExpr->lineStart, .colStart = callExpr->columnStart, .colLen = colLen};
+    AddInstruction(loadMethodName);
+
+    // Compile arguments
+    int argc = 0;
+    if (callExpr->expr.Call.list != nullptr) {
+      if (callExpr->expr.Call.list->type == ExprType_List) {
+        argc = static_cast<int>(callExpr->expr.Call.list->expr.List.len);
+        for (size_t i = 0; i < static_cast<size_t>(argc); ++i) {
+          CallExprHandler(callExpr->expr.Call.list->expr.List.values[i]);
+        }
+      } else {
+        argc = 1;
+        CallExprHandler(callExpr->expr.Call.list);
+      }
+    }
+
+    // Emit Inst_Co (offset = argc, same encoding as function coroutine)
+    InstCall inst = {.inst = Inst_Co, .offset = static_cast<ssize_t>(argc),
+                     .lineno = callExpr->lineStart, .colStart = callExpr->columnStart, .colLen = colLen};
+    AddInstruction(inst);
+    return true;
+  }
+
+  // Module-level function call: co func(args)
+  // Check that the function is not an intrinsic
   if (callExpr->expr.Call.function->type == ExprType_Name) {
     const auto &funcName = *callExpr->expr.Call.function->expr.Name.identifier;
     auto symIndex = FindGlobalSymbolIndex(funcName);
@@ -5700,7 +5743,6 @@ bool Compiler::CompileCo(ExprConstPtr expr) {
         CallExprHandler(callExpr->expr.Call.list->expr.List.values[i]);
       }
     } else {
-      // Single argument (not wrapped in a List)
       argc = 1;
       CallExprHandler(callExpr->expr.Call.list);
     }
