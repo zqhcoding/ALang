@@ -6112,15 +6112,20 @@ void VM::InstLoadAttr(ssize_t offset) {
   }
 
   auto attrIter = obj->attrs.find(attrName);
-  if (attrIter != obj->attrs.end() && attrIter->second.type != SlotVoid && attrIter->second.type != SlotInvalid) {
-    // Pop object, push attribute value
-    CurrentStack().pop_back();
-    CurrentStack().emplace_back(attrIter->second);
-    LOG_OUT << "Loaded attr: " << attrName << " = " << ToString(attrIter->second);
-    return;
+  if (attrIter != obj->attrs.end() && attrIter->second.type != SlotInvalid) {
+    if (attrIter->second.type != SlotVoid) {
+      // Non-void attr: return immediately
+      CurrentStack().pop_back();
+      CurrentStack().emplace_back(attrIter->second);
+      LOG_OUT << "Loaded attr: " << attrName << " = " << ToString(attrIter->second);
+      return;
+    }
+    // Void attr: fall through to hierarchy search — if hierarchy finds
+    // a match (e.g. nested class inherited from parent), use that instead.
+    // If hierarchy finds nothing, return void below.
   }
 
-  // Attribute not found or void/invalid — search class hierarchy (inherited nested classes)
+  // Attribute not found or void — search class hierarchy (inherited nested classes)
   std::set<size_t> visited;
   std::vector<size_t> toSearch;
   toSearch.push_back(obj->classCodeIndex);
@@ -6163,6 +6168,14 @@ void VM::InstLoadAttr(ssize_t offset) {
         }
       }
     }
+  }
+
+  // If attr was explicitly stored as void (e.g. `cache = void` default), return void
+  if (attrIter != obj->attrs.end() && attrIter->second.type == SlotVoid) {
+    CurrentStack().pop_back();
+    CurrentStack().emplace_back(attrIter->second);
+    LOG_OUT << "Loaded void attr: " << attrName;
+    return;
   }
 
   throw RuntimeError("error: object has no attribute '" + attrName + "'", GetCurrentLineno(), GetCurrentColStart(),
