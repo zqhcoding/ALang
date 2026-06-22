@@ -3026,246 +3026,41 @@ Result VM::Run(const std::vector<Argument> &args) {
     PrepareArguments(frameStack_[0], args);
   }
 
-  // Threaded dispatch with instruction pointer cache.
-  // Uses GCC computed goto (&&label) for direct dispatch, eliminating switch overhead.
-  // IP cache eliminates 3-pointer dereference chain per instruction cycle.
-#ifdef __GNUC__
+  // Go-like scheduler: main code runs as a HeapFrame (coroutine) via RunCoroUntilDone.
+  // This replaces the old inline dispatch loop — the scheduler handles instruction dispatch,
+  // I/O pumping, and cooperative multitasking among all ready coroutines.
+  HeapFrame *mainCoro = GcNew<HeapFrame>();
+  mainCoro->state = CORO_READY;
+  mainCoro->stack.reserve(32);
+  mainCoro->stack.push_back(std::move(frameStack_[0]));
+  mainCoro->stack.resize(32);
+  mainCoro->stackDepth = 1;
+  readyQueue_.push_back(mainCoro);
+  frameStack_.clear();
+  frameDepth_ = 0;
 
-  // Build dispatch table: maps instruction enum values to label addresses
-#define INSTRUCTION(I) &&do_##I,
-  static void *dispatch_table[] = {
-#include "compiler/instruction.list"
-#include "compiler/instruction_opt.list"
-#undef INSTRUCTION
-    &&do_End};
-
-  for (;;) {
-    try {
-      while (frameDepth_ > 0) {
-        frame_ = &frameStack_[frameDepth_ - 1];
-        AnchorIP();
-        while (ip_ < ipEnd_) {
-          ssize_t offset = ip_->offset;
-          int instType = ip_->inst;
-          ++ip_;
-          frame_->pc = ip_ - frame_->instsBase;
-          goto *dispatch_table[instType];
-
-#define INSTRUCTION(I)                               \
-  do_##I : Inst##I(offset);                          \
-  if (moduleReturnedFlag_) goto module_return_check; \
-  continue;
-#include "compiler/instruction.list"
-#include "compiler/instruction_opt.list"
-#undef INSTRUCTION
-
-        do_End:
-          break;
-
-        module_return_check:
-          // Reset the flag first
-          moduleReturnedFlag_ = false;
-          // If frame stack is empty after ReturnVal, exit cleanly
-          if (frameDepth_ == 0) {
-            LOG_OUT << "Run finish";
-            {
-              Slot resultVoid;
-              resultVoid.type = SlotVoid;
-              return resultVoid;
-            }
-          }
-          // Module-level return: any return instruction that exhausted all instructions
-          if (frameDepth_ == 1 && CurrentStack().size() == 1 && frame_->pc >= frame_->instsCount) {
-            if (singleFunctionMode_) {
-              FinishGraph(frameStack_[0]);
-              return CurrentStack().back();
-            }
-            break;  // Exit inner while loop, continue to frame recycling in outer loop
-          }
-          continue;
-        }
-        // Recycle exhausted frame (access frame_ before PopFrame).
-        if (frame_->returnModuleToCaller && frame_->moduleObject != nullptr) {
-          Slot namespaceSlot = Slot::WrapObject(frame_->moduleObject);
-          GcUnref(reinterpret_cast<GcHeader *>(frame_->moduleObject));
-          namespaceSlot.ext.funcExt_.module_ = nullptr;
-          if (frame_->cacheModule) {
-            moduleCache_[frame_->code] = namespaceSlot;
-          }
-          if (frameDepth_ >= 2) {
-            frameStack_[frameDepth_ - 2].slots.emplace_back(std::move(namespaceSlot));
-          }
-        }
-        CloseUpvaluesForFrame(frame_);
-        PopFrame();
-      }
-      {
-        Slot resultVoid;
-        resultVoid.type = SlotVoid;
-        return resultVoid;
-      }
-    } catch (Exception &ex) {
-      // Find exception handler
-      bool handlerFound = false;
-      while (!exceptionHandlers_.empty()) {
-        auto handler = exceptionHandlers_.back();
-        exceptionHandlers_.pop_back();
-
-        // Unwind frames to handler depth
-        while (frameDepth_ > handler.frameDepth) {
-          if (frame_->returnModuleToCaller && frame_->moduleObject != nullptr) {
-            moduleCache_.erase(frame_->code);
-          }
-          CloseUpvaluesForFrame(frame_);
-          PopFrame();
-        }
-
-        // Restore frame pointer
-        if (frameDepth_ > 0) {
-          frame_ = &frameStack_[frameDepth_ - 1];
-        }
-
-        // Unwind stack to handler depth
-        if (frameDepth_ > 0) {
-          while (CurrentStack().size() > handler.stackDepth) {
-            CurrentStack().pop_back();
-          }
-        }
-
-        // Store thrown value
-        thrownValue_ = ex.value();
-        if (thrownValue_.type == SlotVoid && ex.isRuntimeError()) {
-          auto *info = GcNew<ExceptionInfo>();
-          info->filename = stringPool_.Intern(filename())->data.c_str();
-          info->message = stringPool_.Intern(ex.what())->data.c_str();
-          info->lineno = ex.lineno();
-          info->colStart = ex.colStart();
-          info->colLen = ex.colLen();
-          thrownValue_ = Slot::WrapException(info);
-        }
-
-        // Route to catch/finally landing pad
-        if (handler.catchPc != 0 && frameDepth_ > 0) {
-          if (!handler.isFinally && handler.catchVarIndex != -1) {
-            CurrentStack().emplace_back(thrownValue_);
-          }
-          frame_->pc = handler.catchPc;
-          AnchorIP();
-          handlerFound = true;
-          break;  // Exit handler search loop
-        }
-      }
-      if (handlerFound) {
-        continue;  // Re-enter for(;;) dispatch loop at catchPc
-      }
-      // No handler found: print error and exit
-      int line = ex.lineno() != -1 ? ex.lineno() : GetCurrentLineno();
-      int col = ex.colStart();
-      int colLen = ex.colLen();
-      ::ReportError(filename(), line, col, colLen, ex.what());
-      exit(EXIT_FAILURE);
+  try {
+    RunCoroUntilDone(mainCoro);
+  } catch (Exception &ex) {
+    // Strip "unhandled exception in coroutine: " prefix added by RunCoroSlice
+    // for the main coroutine — main errors should use the original format.
+    std::string msg = ex.what();
+    const std::string kCoroPrefix = "error: unhandled exception in coroutine: ";
+    if (msg.size() >= kCoroPrefix.size() &&
+        msg.compare(0, kCoroPrefix.size(), kCoroPrefix) == 0) {
+      msg = msg.substr(kCoroPrefix.size());
     }
+    int line = ex.lineno() != -1 ? ex.lineno() : GetCurrentLineno();
+    ::ReportError(filename(), line, ex.colStart(), ex.colLen(), msg);
+    exit(EXIT_FAILURE);
   }
-  for (;;) {
-    try {
-      while (frameDepth_ > 0) {
-        frame_ = &frameStack_[frameDepth_ - 1];
-        AnchorIP();
-        while (ip_ < ipEnd_) {
-          ssize_t offset = ip_->offset;
-          int instType = ip_->inst;
-          ++ip_;
-          frame_->pc = ip_ - frame_->instsBase;
 
-#include "instruction_switch.inc"
-
-          // Check for module return after instruction execution
-          if (moduleReturnedFlag_) {
-            moduleReturnedFlag_ = false;
-            if (frameDepth_ == 1 && CurrentStack().size() == 1 && frame_->pc >= frame_->instsCount) {
-              if (singleFunctionMode_) {
-                FinishGraph(frameStack_[0]);
-                return CurrentStack().back();
-              }
-              break;
-            }
-
-            if (frameDepth_ == 0) {
-              LOG_OUT << "Run finish";
-              {
-                Slot resultVoid;
-                resultVoid.type = SlotVoid;
-                return resultVoid;
-              }
-            }
-            LOG_OUT << "frame size: " << frameDepth_ << ", stack size: " << CurrentStack().size()
-                    << ", inst size: " << (ipEnd_ - ip_) << ", pc: " << frame_->pc;
-          }
-        }
-        // Recycle exhausted frame (access frame_ before PopFrame).
-        if (frame_->returnModuleToCaller && frame_->moduleObject != nullptr) {
-          Slot namespaceSlot = Slot::WrapObject(frame_->moduleObject);
-          GcUnref(reinterpret_cast<GcHeader *>(frame_->moduleObject));
-          namespaceSlot.ext.funcExt_.module_ = nullptr;
-          if (frame_->cacheModule) {
-            moduleCache_[frame_->code] = namespaceSlot;
-          }
-          if (frameDepth_ >= 2) {
-            frameStack_[frameDepth_ - 2].slots.emplace_back(std::move(namespaceSlot));
-          }
-        }
-        CloseUpvaluesForFrame(frame_);
-        PopFrame();
-      }
-      {
-        Slot resultVoid;
-        resultVoid.type = SlotVoid;
-        return resultVoid;
-      }
-    } catch (Exception &ex) {
-      while (!exceptionHandlers_.empty()) {
-        auto handler = exceptionHandlers_.back();
-        exceptionHandlers_.pop_back();
-        while (frameDepth_ > handler.frameDepth) {
-          if (frame_->returnModuleToCaller && frame_->moduleObject != nullptr) {
-            moduleCache_.erase(frame_->code);
-          }
-          CloseUpvaluesForFrame(frame_);
-          PopFrame();
-        }
-        if (frameDepth_ > 0) {
-          frame_ = &frameStack_[frameDepth_ - 1];
-          while (CurrentStack().size() > handler.stackDepth) {
-            CurrentStack().pop_back();
-          }
-        }
-        thrownValue_ = ex.value();
-        if (thrownValue_.type == SlotVoid && ex.isRuntimeError()) {
-          auto *info = GcNew<ExceptionInfo>();
-          info->filename = stringPool_.Intern(filename())->data.c_str();
-          info->message = stringPool_.Intern(ex.what())->data.c_str();
-          info->lineno = ex.lineno();
-          info->colStart = ex.colStart();
-          info->colLen = ex.colLen();
-          thrownValue_ = Slot::WrapException(info);
-        }
-        if (handler.catchPc != 0 && frameDepth_ > 0) {
-          if (!handler.isFinally && handler.catchVarIndex != -1) {
-            CurrentStack().emplace_back(thrownValue_);
-          }
-          frame_->pc = handler.catchPc;
-          AnchorIP();
-          continue;
-        }
-      }
-      int line = ex.lineno() != -1 ? ex.lineno() : GetCurrentLineno();
-      int col = ex.colStart();
-      int colLen = ex.colLen();
-      ::ReportError(filename(), line, col, colLen, ex.what());
-      exit(EXIT_FAILURE);
-    }
+  if (mainCoro->result.type != SlotVoid) {
+    return mainCoro->result;
   }
-#endif  // __GNUC__ (threaded dispatch vs switch dispatch)
+  Slot resultVoid;
+  resultVoid.type = SlotVoid;
+  return resultVoid;
 }
 
 void VM::DumpStack() {
