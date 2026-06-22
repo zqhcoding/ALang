@@ -2927,7 +2927,14 @@ const std::vector<Constant> &VM::consts() const { return codes()[frame_->code].c
 
 const std::vector<InstCall> &VM::insts() const { return codes()[frame_->code].insts; }
 
-const std::string &VM::filename() const { return filename_; }
+const std::string &VM::filename() const {
+  for (int i = static_cast<int>(frameDepth_) - 1; i >= 0; --i) {
+    if (codes_[frameStack_[i].code].type == CodeModule) {
+      return codes_[frameStack_[i].code].name;
+    }
+  }
+  return filename_;
+}
 
 void VM::ReportError(const std::string &msg) {
   int line = GetCurrentLineno();
@@ -3563,7 +3570,7 @@ void VM::InstStoreLocal(ssize_t offset) {
   }
   auto slot = CurrentStack().back();
   CHECK_IF_FAIL(offset >= 0 && static_cast<size_t>(offset) < LocalSyms().size());
-  if (frame_->moduleObject != nullptr) {
+  if (frame_->moduleObject != nullptr && frame_->type == CodeModule) {
     // Module frame: needs name lookup, initializer override, module attr sync
     const auto &name = LocalSyms()[offset];
     slot = ApplyModuleInitializerOverride(name, slot);
@@ -5895,6 +5902,7 @@ void VM::InstNewObject(ssize_t offset) {
   // 3. Push a frame for class initialization
   frame_ = PushFrame(classCodeIndex);
   frame_->type = CodeClass;
+  frame_->moduleObject = static_cast<Object *>(classSlot.ext.funcExt_.module_);
 
   // Initialize vars with initArgs (bind by attribute order)
   // Use classCode.constants for default values if not provided
@@ -6813,6 +6821,14 @@ void VM::InstCallMethod(ssize_t offset) {
   frame_ = PushFrame(methodCodeIndex);
   frame_->type = CodeFunction;
 
+  // Set moduleObject from the nearest parent frame with a module context
+  for (int fi = static_cast<int>(frameDepth_) - 2; fi >= 0; --fi) {
+    if (frameStack_[fi].moduleObject != nullptr) {
+      frame_->moduleObject = frameStack_[fi].moduleObject;
+      break;
+    }
+  }
+
   // Push 'this' (the object) as first argument
   frame_->vars[0] = objSlot;
 
@@ -6947,6 +6963,14 @@ void VM::InstCallMethodExplicit(ssize_t offset) {
   const auto &methodCode = codes_[methodCodeIndex];
   frame_ = PushFrame(methodCodeIndex);
   frame_->type = CodeFunction;
+
+  // Set moduleObject from the nearest parent frame with a module context
+  for (int fi = static_cast<int>(frameDepth_) - 2; fi >= 0; --fi) {
+    if (frameStack_[fi].moduleObject != nullptr) {
+      frame_->moduleObject = frameStack_[fi].moduleObject;
+      break;
+    }
+  }
 
   // Push 'this' (the object) as first argument
   frame_->vars[0] = objSlot;
