@@ -1,0 +1,4 @@
+// EXIT_CODE=1
+=== Type Error Tests ===
+PASS: number + string test
+not support to do
