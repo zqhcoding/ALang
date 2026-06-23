@@ -5252,6 +5252,7 @@ size_t VM::LoadModuleCodes(const std::vector<Code> &moduleCodes, const std::stri
     dst.varTypes = src.varTypes;
     dst.argDefaults = src.argDefaults;
     StabilizeConstants(dst.argDefaults);
+    dst.sourceFile = src.sourceFile;
     dst.returnType = src.returnType;
     dst.freeVarNames = src.freeVarNames;
     dst.symbolPrivate = src.symbolPrivate;
