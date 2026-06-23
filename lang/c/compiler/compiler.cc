@@ -877,6 +877,7 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
       if (attr->type == ExprType_Name) {
         const auto &attrName = *attr->expr.Name.identifier;
         ssize_t attrIndex = AddSymbol(attrName);
+        MarkClassAttrRef(attrName);
         InstCall storeAttr = {.inst = Inst_StoreAttr,
                               .offset = attrIndex,
                               .lineno = lineno,
@@ -895,6 +896,9 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
       if (attr->type == ExprType_Name) {
         const auto &attrName = *attr->expr.Name.identifier;
         ssize_t attrIndex = AddSymbol(attrName);
+        if (entity->type == ExprType_Name && *entity->expr.Name.identifier == "this") {
+          MarkClassAttrRef(attrName);
+        }
         InstCall storeAttr = {.inst = Inst_StoreAttr,
                               .offset = attrIndex,
                               .lineno = lineno,
@@ -1062,10 +1066,14 @@ bool Compiler::CompileMultiAssign(StmtConstPtr stmt) {
       lastInst_ = storeSub;
     } else if (target->type == ExprType_Attribute) {
       // obj.attr = list[i]
-      CallExprHandler(target->expr.Attribute.entity);
+      const auto &maEntity = target->expr.Attribute.entity;
+      CallExprHandler(maEntity);
       if (target->expr.Attribute.attribute->type == ExprType_Name) {
         const auto &attrName = *target->expr.Attribute.attribute->expr.Name.identifier;
         ssize_t attrIndex = AddSymbol(attrName);
+        if (maEntity->type == ExprType_Name && *maEntity->expr.Name.identifier == "this") {
+          MarkClassAttrRef(attrName);
+        }
         InstCall storeAttr = {.inst = Inst_StoreAttr,
                               .offset = attrIndex,
                               .lineno = lineno,
@@ -1315,6 +1323,9 @@ bool Compiler::CompileAugAssign(StmtConstPtr stmt) {
     if (attr->type == ExprType_Name) {
       const auto &attrName = *attr->expr.Name.identifier;
       ssize_t attrIndex = AddSymbol(attrName);
+      if (obj->type == ExprType_Name && *obj->expr.Name.identifier == "this") {
+        MarkClassAttrRef(attrName);
+      }
       InstCall storeAttr = {.inst = Inst_StoreAttr,
                             .offset = attrIndex,
                             .lineno = lineno,
