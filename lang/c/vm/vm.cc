@@ -7119,6 +7119,15 @@ void VM::InstCo(ssize_t offset) {
   auto paramsSize = callCode->argNames.size();
 
   if (isMethod) {
+    // Module functions called via module.func() go through the same SlotString path
+    // but don't have 'this' in their argNames — treat them as regular functions.
+    bool hasThis = !callCode->argNames.empty() && callCode->argNames[0] == "this";
+    if (!hasThis) {
+      isMethod = false;
+    }
+  }
+
+  if (isMethod) {
     // Method: vars[0] = this (the object), vars[1..] = args
     if (argsSize + 1 > paramsSize) {
       GcUnref(reinterpret_cast<GcHeader *>(hf));

@@ -594,6 +594,7 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
           AddInstruction(loadThis);
           // Store attribute: this.attr = value
           ssize_t attrIndex = AddSymbol(targetName);
+          MarkClassAttrRef(targetName);
           InstCall storeAttr = {.inst = Inst_StoreAttr,
                                 .offset = attrIndex,
                                 .lineno = lineno,
@@ -1239,6 +1240,39 @@ bool Compiler::CompileAugAssign(StmtConstPtr stmt) {
                           .colLen = targetColLen};
         LOG_OUT << "augassign global ref: " << name << ", index: " << store.offset;
         AddInstruction(store);
+      } else if (!classAttrRefs_.empty() && classAttrRefs_.back().count(name) > 0) {
+        // Class attribute augmented assignment: this.attr op= val
+        // The read path (CallExprHandler) already resolved via CompileName
+        // scope chain → LoadLocal(this) + LoadAttr(name). Write back via StoreAttr.
+        ssize_t thisIndex = FindSymbolIndex("this");
+        if (thisIndex != -1) {
+          InstCall loadThis = {.inst = Inst_LoadLocal,
+                               .offset = thisIndex,
+                               .lineno = lineno,
+                               .colStart = target->columnStart,
+                               .colLen = targetColLen};
+          AddInstruction(loadThis);
+          ssize_t attrIndex = AddSymbol(name);
+          InstCall storeAttr = {.inst = Inst_StoreAttr,
+                                .offset = attrIndex,
+                                .lineno = lineno,
+                                .colStart = target->columnStart,
+                                .colLen = targetColLen};
+          AddInstruction(storeAttr);
+          LOG_OUT << "class attr augassign via this." << name;
+        } else {
+          // Fallback: no 'this' available — treat as local
+          auto index = FindSymbolIndex(name);
+          if (index == -1) {
+            index = AddSymbol(name);
+          }
+          InstCall storeLocal = {.inst = UseDictAccess() ? Inst_StoreName : Inst_StoreLocal,
+                                 .offset = index,
+                                 .lineno = lineno,
+                                 .colStart = target->columnStart,
+                                 .colLen = targetColLen};
+          AddInstruction(storeLocal);
+        }
       } else {
         // Simple variable: StoreName (dict) or StoreLocal
         auto index = FindSymbolIndex(name);
@@ -3711,6 +3745,7 @@ bool Compiler::CompileAttribute(ExprConstPtr expr) {
       if (attr->type == ExprType_Name) {
         const auto &attrName = *attr->expr.Name.identifier;
         ssize_t attrIndex = AddSymbol(attrName);
+        MarkClassAttrRef(attrName);
         InstCall loadAttr = {.inst = Inst_LoadAttr,
                              .offset = attrIndex,
                              .lineno = lineno,
@@ -5767,6 +5802,113 @@ bool Compiler::CompileCo(ExprConstPtr expr) {
                   "error: 'co' cannot be used with intrinsic functions");
       exit(EXIT_FAILURE);
     }
+  }
+
+  // Check for bare-name class method call: co methodName(args) inside another method
+  // Uses the same detection logic as CompileCall's isMethodCall (methodTable scan).
+  bool isBareMethodCoro = false;
+  if (callExpr->expr.Call.function->type == ExprType_Name) {
+    const auto &bareFuncName = *callExpr->expr.Call.function->expr.Name.identifier;
+    if (CurrentCode().type == CodeFunction) {
+      size_t classIdx = CurrentCode().parentClassCodeIndex;
+      if (classIdx > 0 && classIdx < codes_.size() && codes_[classIdx].type == CodeClass) {
+        for (size_t ci = classIdx + 1; ci < codes_.size(); ++ci) {
+          if (codes_[ci].type == CodeFunction && codes_[ci].parentClassCodeIndex == classIdx) {
+            const auto &fullName = codes_[ci].name;
+            size_t pos = fullName.find("::");
+            if (pos != std::string::npos && pos + 2 < fullName.size() && fullName.substr(pos + 2) == bareFuncName) {
+              isBareMethodCoro = true;
+              break;
+            }
+          }
+        }
+        if (!isBareMethodCoro) {
+          isBareMethodCoro = (codes_[classIdx].methodTable.count(bareFuncName) > 0);
+        }
+        if (!isBareMethodCoro) {
+          for (const auto &baseName : codes_[classIdx].baseClassNames) {
+            for (size_t j = codes_.size(); j > 0; --j) {
+              size_t ci = j - 1;
+              if (codes_[ci].type == CodeClass && codes_[ci].name == baseName) {
+                if (codes_[ci].methodTable.count(bareFuncName) > 0) {
+                  isBareMethodCoro = true;
+                  break;
+                }
+                for (size_t k = ci + 1; k < codes_.size(); ++k) {
+                  if (codes_[k].type == CodeFunction && codes_[k].parentClassCodeIndex == ci) {
+                    const auto &fullName = codes_[k].name;
+                    size_t pos = fullName.find("::");
+                    if (pos != std::string::npos && pos + 2 < fullName.size() && fullName.substr(pos + 2) == bareFuncName) {
+                      isBareMethodCoro = true;
+                      break;
+                    }
+                  }
+                }
+                if (isBareMethodCoro) break;
+              }
+            }
+            if (isBareMethodCoro) break;
+          }
+        }
+      }
+    }
+  }
+
+  if (isBareMethodCoro) {
+    // Bare-name method coroutine: co methodName(args)
+    // Compile as method-call pattern: LoadLocal(this) + LoadConst("methodName") + args + Inst_Co
+    const auto &bareFuncName = *callExpr->expr.Call.function->expr.Name.identifier;
+    ssize_t thisIndex = FindSymbolIndex("this");
+
+    int colLen = callExpr->columnEnd - callExpr->columnStart;
+    if (colLen < 1) {
+      colLen = 1;
+    }
+
+    // Load 'this' object
+    InstCall loadThis = {.inst = Inst_LoadLocal,
+                         .offset = thisIndex,
+                         .lineno = callExpr->lineStart,
+                         .colStart = callExpr->columnStart,
+                         .colLen = colLen};
+    AddInstruction(loadThis);
+
+    // Load method name as string constant
+    ssize_t methodNameIndex = constantPool(CurrentCodeIndex()).size();
+    Constant methodConst;
+    methodConst.type = ConstType_str;
+    methodConst.value.str = bareFuncName.c_str();
+    constantPool(CurrentCodeIndex()).emplace_back(methodConst);
+    InstCall loadMethodName = {.inst = Inst_LoadConst,
+                               .offset = methodNameIndex,
+                               .lineno = callExpr->lineStart,
+                               .colStart = callExpr->columnStart,
+                               .colLen = colLen};
+    AddInstruction(loadMethodName);
+
+    // Compile arguments
+    int argc = 0;
+    if (callExpr->expr.Call.list != nullptr) {
+      if (callExpr->expr.Call.list->type == ExprType_List) {
+        argc = static_cast<int>(callExpr->expr.Call.list->expr.List.len);
+        for (size_t i = 0; i < static_cast<size_t>(argc); ++i) {
+          CallExprHandler(callExpr->expr.Call.list->expr.List.values[i]);
+        }
+      } else {
+        argc = 1;
+        CallExprHandler(callExpr->expr.Call.list);
+      }
+    }
+
+    // Emit Inst_Co (method path — InstCo sees SlotString and binds this)
+    InstCall inst = {.inst = Inst_Co,
+                     .offset = static_cast<ssize_t>(argc),
+                     .lineno = callExpr->lineStart,
+                     .colStart = callExpr->columnStart,
+                     .colLen = colLen};
+    AddInstruction(inst);
+    LOG_OUT << "bare-name method coroutine: this." << bareFuncName;
+    return true;
   }
 
   // Compile the function expression (pushes function reference onto stack)
