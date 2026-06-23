@@ -965,6 +965,30 @@ class VM {
   const std::string &filename() const;
 
  public:
+  int GetCurrentLineno() {
+    if (frame_ != nullptr && frame_->pc > 0 && frame_->pc <= insts().size()) {
+      return insts()[frame_->pc - 1].lineno;
+    }
+    return 0;
+  }
+
+  int GetCurrentColStart() {
+    if (frame_ != nullptr && frame_->pc > 0 && frame_->pc <= insts().size()) {
+      return insts()[frame_->pc - 1].colStart;
+    }
+    return -1;
+  }
+
+  int GetCurrentColLen() {
+    if (frame_ != nullptr && frame_->pc > 0 && frame_->pc <= insts().size()) {
+      int len = insts()[frame_->pc - 1].colLen;
+      return len >= 0 ? len : 1;
+    }
+    return 1;
+  }
+
+  void ReportError(const std::string &msg);
+
   void GcMarkRoots();
 
   // Resume a coroutine from I/O-waiting state (called by native module API)
@@ -1023,31 +1047,6 @@ class VM {
   void AddGraphParameter(const Code &code, const Slot &arg);
   bool CallCode(size_t codeIndex, size_t argsSize, Object *moduleObject, Upvalue **upvalues);
   bool TryRunRecursiveAddSub(size_t codeIndex, const Slot &arg, Slot &result);
-
-  // Get line number from current instruction (pc-1 because pc was incremented before handler call)
-  int GetCurrentLineno() {
-    if (frame_->pc > 0 && frame_->pc <= insts().size()) {
-      return insts()[frame_->pc - 1].lineno;
-    }
-    return 0;
-  }
-
-  int GetCurrentColStart() {
-    if (frame_->pc > 0 && frame_->pc <= insts().size()) {
-      return insts()[frame_->pc - 1].colStart;
-    }
-    return -1;
-  }
-
-  int GetCurrentColLen() {
-    if (frame_->pc > 0 && frame_->pc <= insts().size()) {
-      int len = insts()[frame_->pc - 1].colLen;
-      return len >= 0 ? len : 1;
-    }
-    return 1;
-  }
-
-  void ReportError(const std::string &msg);
 
   // Sync eval frame's names dict entries to GlobalVars. Called on frame
   // exhaustion in EvalOrExec and also from the exception handler when a

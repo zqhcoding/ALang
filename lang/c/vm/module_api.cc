@@ -343,6 +343,21 @@ static void ApiSetIter(LangModuleApi *api, LangSlot *set,
   }
 }
 
+// ========== ApiThrowError ==========
+
+static void ApiThrowError(LangModuleApi *api, const char *msg) {
+  auto *vm = static_cast<VM *>(api->vm);
+  int lineno = 0;
+  int colStart = 0;
+  int colLen = 1;
+  if (vm != nullptr) {
+    lineno = vm->GetCurrentLineno();
+    colStart = vm->GetCurrentColStart();
+    colLen = vm->GetCurrentColLen();
+  }
+  throw RuntimeError(msg, lineno, colStart, colLen);
+}
+
 // ========== PopulateModuleApi ==========
 
 void PopulateModuleApi(LangModuleApi *api, VM *vm, Object *namespaceObj) {
@@ -369,6 +384,7 @@ void PopulateModuleApi(LangModuleApi *api, VM *vm, Object *namespaceObj) {
   api->DictIter = ApiDictIter;
   api->ListIter = ApiListIter;
   api->SetIter = ApiSetIter;
+  api->ThrowError = ApiThrowError;
   api->vm = vm;
   api->namespaceObj = namespaceObj;
   api->heapFrame = nullptr;

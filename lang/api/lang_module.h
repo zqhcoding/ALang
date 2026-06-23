@@ -150,6 +150,10 @@ struct LangModuleApi {
   // Callback receives (api, elem, userCtx) for each entry. Return 0 to continue, non-zero to stop.
   void (*SetIter)(LangModuleApi *api, LangSlot *set, int (*callback)(LangModuleApi *api, LangSlot *elem, void *userCtx),
                   void *userCtx);
+
+  // Report an error from a native function.
+  // Throws a catchable RuntimeError with the current source location.
+  void (*ThrowError)(LangModuleApi *api, const char *msg);
 };
 
 // ---------- Module entry point ----------

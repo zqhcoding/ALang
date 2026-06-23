@@ -651,16 +651,19 @@ LangSlot NetHttpListenAndServe(LangModuleApi *api, LangSlot *args, int argc) {
     return api->MakeVoid();
   }
 
-  if (argc < 3 ||
-      args[0].type != LANG_SLOT_STRING ||
-      args[1].type != LANG_SLOT_INT ||
-      args[2].type != LANG_SLOT_STRING) {
-    return api->MakeVoid();
+  if (argc < 2) {
+    api->ThrowError(api, "httpListenAndServe: expected at least 2 arguments (host, port)");
+  }
+  if (args[0].type != LANG_SLOT_STRING) {
+    api->ThrowError(api, "httpListenAndServe: argument 'host' must be a string");
+  }
+  if (args[1].type != LANG_SLOT_INT) {
+    api->ThrowError(api, "httpListenAndServe: argument 'port' must be an integer");
   }
 
   const char *host = args[0].value.strVal;
   int port = (int)args[1].value.intVal;
-  const char *dir = args[2].value.strVal;
+  const char *dir = (argc >= 3 && args[2].type == LANG_SLOT_STRING) ? args[2].value.strVal : ".";
 
   // Start the file server in background thread
   void *server = NetHvHttpServeDir(nullptr, host, port, dir);
