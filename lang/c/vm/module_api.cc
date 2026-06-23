@@ -347,15 +347,17 @@ static void ApiSetIter(LangModuleApi *api, LangSlot *set,
 
 static void ApiThrowError(LangModuleApi *api, const char *msg) {
   auto *vm = static_cast<VM *>(api->vm);
+  std::string filename;
   int lineno = 0;
   int colStart = 0;
   int colLen = 1;
   if (vm != nullptr) {
+    filename = vm->GetCurrentFileName();
     lineno = vm->GetCurrentLineno();
     colStart = vm->GetCurrentColStart();
     colLen = vm->GetCurrentColLen();
   }
-  throw RuntimeError(msg, lineno, colStart, colLen);
+  throw RuntimeError(msg, filename, lineno, colStart, colLen);
 }
 
 // ========== PopulateModuleApi ==========

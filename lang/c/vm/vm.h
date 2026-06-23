@@ -287,10 +287,11 @@ class Exception : public std::exception {
 // RuntimeError — VM runtime errors (type mismatch, div by zero, etc.)
 class RuntimeError : public Exception {
  public:
-  RuntimeError(const std::string &msg, ssize_t lineno, int colStart = 0, int colLen = 1,
-               const std::string &filename = "")
+  RuntimeError(const std::string &msg, const std::string &filename, ssize_t lineno, int colStart, int colLen)
       : Exception(msg, lineno, colStart, colLen) {
-    if (!filename.empty()) setFilename(filename);
+    if (!filename.empty()) {
+      setFilename(filename);
+    }
   }
   bool isRuntimeError() const noexcept override { return true; }
 };
@@ -468,8 +469,8 @@ struct HeapFrame : public GcHeader {
   size_t stackDepth{0};      // Current frame depth into stack
   size_t retryPc{0};         // For I/O retry (Phase 2)
   Slot result;
-  void *coroNativeContext{nullptr};  // Saved native function context for I/O resume
-  bool coroResumingNative{false};    // True when re-dispatching yielded native instruction
+  void *coroNativeContext{nullptr};                 // Saved native function context for I/O resume
+  bool coroResumingNative{false};                   // True when re-dispatching yielded native instruction
   std::vector<ExceptionHandler> exceptionHandlers;  // Persisted across coroutine slices
   HeapFrame() { refcount = 0; }
   ~HeapFrame() = default;
@@ -774,8 +775,7 @@ class VM {
     // GraphExecutor is lazily initialized when graph mode is actually needed
   }
   // Register a native class: name, attr names, and factory function.
-  void RegisterNativeClass(const std::string &name,
-                           const std::vector<std::string> &attrNames,
+  void RegisterNativeClass(const std::string &name, const std::vector<std::string> &attrNames,
                            native::NativeClassFactory factory);
 
   virtual ~VM() {
@@ -994,6 +994,8 @@ class VM {
     return 1;
   }
 
+  const std::string &GetCurrentFileName() { return filename(); }
+
   void ReportError(const std::string &msg);
 
   void GcMarkRoots();
@@ -1072,7 +1074,7 @@ class VM {
   struct NativeClassEntry {
     std::string name;
     std::vector<std::string> attrNames;
-    std::function<Slot(VM*, const std::vector<Slot>&, const std::string&, int, int, int)> factory;
+    std::function<Slot(VM *, const std::vector<Slot> &, const std::string &, int, int, int)> factory;
   };
   std::unordered_map<std::string, size_t> nativeClassIndex_;
   std::vector<NativeClassEntry> nativeClasses_;
@@ -1145,7 +1147,8 @@ class VM {
   // Modules are loaded dynamically at runtime (like eval/exec), appended to codes_
   // with index remapping. Each module's .alc cache contains module-local indices only.
   std::unordered_map<std::string, size_t> moduleRegistry_;  // moduleName -> codeIndex of module entry code in codes_
-  std::unordered_map<std::string, size_t> moduleSourcePathToIndex_;  // canonical .al path -> codeIndex (file-path dedup)
+  std::unordered_map<std::string, size_t>
+    moduleSourcePathToIndex_;  // canonical .al path -> codeIndex (file-path dedup)
 
   // Keep BytecodeCache objects alive for standalone .alc module string lifetime
   std::vector<std::unique_ptr<compiler::BytecodeCache>> alcCachePool_;
@@ -1159,143 +1162,146 @@ class VM {
   void StabilizeConstants(std::vector<Constant> &constants);
 };
 
-#define BINARY_OP(OpName, OpSymbol)                                                                                  \
-  void VM::InstBinary##OpName(ssize_t offset) {                                                                      \
-    if (CurrentStack().size() < 2) {                                                                                 \
-      throw RuntimeError("error: stack too small for binary " #OpSymbol " (" #OpName ")", 0, 0, 0);                  \
-    }                                                                                                                \
-    Slot rhs = std::move(CurrentStack().back());                                                                     \
-    CurrentStack().pop_back();                                                                                       \
-    Slot lhs = std::move(CurrentStack().back());                                                                     \
-    CurrentStack().pop_back();                                                                                       \
-    if (lhs.type == SlotInt && rhs.type == SlotInt) {                                                                \
-      auto lhsVal = lhs.value.int_;                                                                                  \
-      auto rhsVal = rhs.value.int_;                                                                                  \
-      if (rhsVal == 0 && strcmp(#OpSymbol, "/") == 0) {                                                              \
-        throw RuntimeError("error: division by zero", GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen()); \
-      }                                                                                                              \
-      if (strcmp(#OpSymbol, "/") == 0) {                                                                             \
-        auto res = (double)lhsVal / (double)rhsVal;                                                                 \
-        Slot slot;                                                                                                   \
-        slot.type = SlotFloat;                                                                                       \
-        slot.value.float_ = res;                                                                                     \
-        LOG_OUT << "result: " << ToString(lhs) << ' ' << #OpSymbol << ' ' << ToString(rhs) << " = "                  \
-                << ToString(slot);                                                                                   \
-        CurrentStack().emplace_back(std::move(slot));                                                                \
-      } else {                                                                                                       \
-        auto res = lhsVal OpSymbol rhsVal;                                                                           \
-        Slot slot;                                                                                                   \
-        slot.type = SlotInt;                                                                                         \
-        slot.value.int_ = res;                                                                                       \
-        LOG_OUT << "result: " << ToString(lhs) << ' ' << #OpSymbol << ' ' << ToString(rhs) << " = "                  \
-                << ToString(slot);                                                                                   \
-        CurrentStack().emplace_back(std::move(slot));                                                                \
-      }                                                                                                              \
-    } else if (lhs.type == SlotFloat && rhs.type == SlotFloat) {                                                     \
-      auto lhsVal = lhs.value.float_;                                                                                \
-      auto rhsVal = rhs.value.float_;                                                                                \
-      if (rhsVal == 0.0 && strcmp(#OpSymbol, "/") == 0) {                                                            \
-        throw RuntimeError("error: division by zero", GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen()); \
-      }                                                                                                              \
-      auto res = lhsVal OpSymbol rhsVal;                                                                             \
-      Slot slot;                                                                                                     \
-      slot.type = SlotFloat;                                                                                         \
-      slot.value.float_ = res;                                                                                       \
-      LOG_OUT << "result: " << ToString(lhs) << ' ' << #OpSymbol << ' ' << ToString(rhs) << " = " << ToString(slot); \
-      CurrentStack().emplace_back(std::move(slot));                                                                  \
-    } else if (lhs.type == SlotInt && rhs.type == SlotFloat) {                                                       \
-      auto lhsVal = lhs.value.int_;                                                                                  \
-      auto rhsVal = rhs.value.float_;                                                                                \
-      if (rhsVal == 0.0 && strcmp(#OpSymbol, "/") == 0) {                                                            \
-        throw RuntimeError("error: division by zero", GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen()); \
-      }                                                                                                              \
-      auto res = ((double)lhsVal)OpSymbol rhsVal;                                                                    \
-      Slot slot;                                                                                                     \
-      slot.type = SlotFloat;                                                                                         \
-      slot.value.float_ = res;                                                                                       \
-      LOG_OUT << "result: " << ToString(lhs) << ' ' << #OpSymbol << ' ' << ToString(rhs) << " = " << ToString(slot); \
-      CurrentStack().emplace_back(std::move(slot));                                                                  \
-    } else if (lhs.type == SlotFloat && rhs.type == SlotInt) {                                                       \
-      auto lhsVal = lhs.value.float_;                                                                                \
-      auto rhsVal = rhs.value.int_;                                                                                  \
-      if (rhsVal == 0 && strcmp(#OpSymbol, "/") == 0) {                                                              \
-        throw RuntimeError("error: division by zero", GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen()); \
-      }                                                                                                              \
-      auto res = lhsVal OpSymbol((double)rhsVal);                                                                    \
-      Slot slot;                                                                                                     \
-      slot.type = SlotFloat;                                                                                         \
-      slot.value.float_ = res;                                                                                       \
-      LOG_OUT << "result: " << ToString(lhs) << ' ' << #OpSymbol << ' ' << ToString(rhs) << " = " << ToString(slot); \
-      CurrentStack().emplace_back(std::move(slot));                                                                  \
-    } else if (lhs.type == SlotString || rhs.type == SlotString) {                                                   \
-      if (strcmp(#OpSymbol, "+") != 0) {                                                                             \
-        throw RuntimeError("error: only '+' is supported for string operation", GetCurrentLineno(),                  \
-                           GetCurrentColStart(), GetCurrentColLen());                                                \
-      }                                                                                                              \
-      std::string result;                                                                                            \
-      result.reserve(GetSlotStrLen(lhs) + GetSlotStrLen(rhs));                                                       \
-      AppendSlotStr(lhs, result);                                                                                    \
-      AppendSlotStr(rhs, result);                                                                                    \
-      GcString *gs = stringPool_.StoreUnique(std::move(result));                                                     \
-      Slot slot = Slot::WrapString(gs);                                                                              \
-      LOG_OUT << "result: " << ToString(lhs) << ' ' << #OpSymbol << ' ' << ToString(rhs) << " = " << ToString(slot); \
-      CurrentStack().emplace_back(std::move(slot));                                                                  \
-    } else {                                                                                                         \
-      throw RuntimeError("error: unsupported types for binary operation[" #OpSymbol "]: {" + ToString(lhs) + ", " +  \
-                           ToString(rhs) + "}",                                                                      \
-                         GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());                              \
-    }                                                                                                                \
+#define BINARY_OP(OpName, OpSymbol)                                                                                    \
+  void VM::InstBinary##OpName(ssize_t offset) {                                                                        \
+    if (CurrentStack().size() < 2) {                                                                                   \
+      throw RuntimeError("error: stack too small for binary " #OpSymbol " (" #OpName ")", GetCurrentFileName(),        \
+                         GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());                                \
+    }                                                                                                                  \
+    Slot rhs = std::move(CurrentStack().back());                                                                       \
+    CurrentStack().pop_back();                                                                                         \
+    Slot lhs = std::move(CurrentStack().back());                                                                       \
+    CurrentStack().pop_back();                                                                                         \
+    if (lhs.type == SlotInt && rhs.type == SlotInt) {                                                                  \
+      auto lhsVal = lhs.value.int_;                                                                                    \
+      auto rhsVal = rhs.value.int_;                                                                                    \
+      if (rhsVal == 0 && strcmp(#OpSymbol, "/") == 0) {                                                                \
+        throw RuntimeError("error: division by zero", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),  \
+                           GetCurrentColLen());                                                                        \
+      }                                                                                                                \
+      if (strcmp(#OpSymbol, "/") == 0) {                                                                               \
+        auto res = (double)lhsVal / (double)rhsVal;                                                                    \
+        Slot slot;                                                                                                     \
+        slot.type = SlotFloat;                                                                                         \
+        slot.value.float_ = res;                                                                                       \
+        LOG_OUT << "result: " << ToString(lhs) << ' ' << #OpSymbol << ' ' << ToString(rhs) << " = " << ToString(slot); \
+        CurrentStack().emplace_back(std::move(slot));                                                                  \
+      } else {                                                                                                         \
+        auto res = lhsVal OpSymbol rhsVal;                                                                             \
+        Slot slot;                                                                                                     \
+        slot.type = SlotInt;                                                                                           \
+        slot.value.int_ = res;                                                                                         \
+        LOG_OUT << "result: " << ToString(lhs) << ' ' << #OpSymbol << ' ' << ToString(rhs) << " = " << ToString(slot); \
+        CurrentStack().emplace_back(std::move(slot));                                                                  \
+      }                                                                                                                \
+    } else if (lhs.type == SlotFloat && rhs.type == SlotFloat) {                                                       \
+      auto lhsVal = lhs.value.float_;                                                                                  \
+      auto rhsVal = rhs.value.float_;                                                                                  \
+      if (rhsVal == 0.0 && strcmp(#OpSymbol, "/") == 0) {                                                              \
+        throw RuntimeError("error: division by zero", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),  \
+                           GetCurrentColLen());                                                                        \
+      }                                                                                                                \
+      auto res = lhsVal OpSymbol rhsVal;                                                                               \
+      Slot slot;                                                                                                       \
+      slot.type = SlotFloat;                                                                                           \
+      slot.value.float_ = res;                                                                                         \
+      LOG_OUT << "result: " << ToString(lhs) << ' ' << #OpSymbol << ' ' << ToString(rhs) << " = " << ToString(slot);   \
+      CurrentStack().emplace_back(std::move(slot));                                                                    \
+    } else if (lhs.type == SlotInt && rhs.type == SlotFloat) {                                                         \
+      auto lhsVal = lhs.value.int_;                                                                                    \
+      auto rhsVal = rhs.value.float_;                                                                                  \
+      if (rhsVal == 0.0 && strcmp(#OpSymbol, "/") == 0) {                                                              \
+        throw RuntimeError("error: division by zero", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),  \
+                           GetCurrentColLen());                                                                        \
+      }                                                                                                                \
+      auto res = ((double)lhsVal)OpSymbol rhsVal;                                                                      \
+      Slot slot;                                                                                                       \
+      slot.type = SlotFloat;                                                                                           \
+      slot.value.float_ = res;                                                                                         \
+      LOG_OUT << "result: " << ToString(lhs) << ' ' << #OpSymbol << ' ' << ToString(rhs) << " = " << ToString(slot);   \
+      CurrentStack().emplace_back(std::move(slot));                                                                    \
+    } else if (lhs.type == SlotFloat && rhs.type == SlotInt) {                                                         \
+      auto lhsVal = lhs.value.float_;                                                                                  \
+      auto rhsVal = rhs.value.int_;                                                                                    \
+      if (rhsVal == 0 && strcmp(#OpSymbol, "/") == 0) {                                                                \
+        throw RuntimeError("error: division by zero", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),  \
+                           GetCurrentColLen());                                                                        \
+      }                                                                                                                \
+      auto res = lhsVal OpSymbol((double)rhsVal);                                                                      \
+      Slot slot;                                                                                                       \
+      slot.type = SlotFloat;                                                                                           \
+      slot.value.float_ = res;                                                                                         \
+      LOG_OUT << "result: " << ToString(lhs) << ' ' << #OpSymbol << ' ' << ToString(rhs) << " = " << ToString(slot);   \
+      CurrentStack().emplace_back(std::move(slot));                                                                    \
+    } else if (lhs.type == SlotString || rhs.type == SlotString) {                                                     \
+      if (strcmp(#OpSymbol, "+") != 0) {                                                                               \
+        throw RuntimeError("error: only '+' is supported for string operation", GetCurrentFileName(),                  \
+                           GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());                              \
+      }                                                                                                                \
+      std::string result;                                                                                              \
+      result.reserve(GetSlotStrLen(lhs) + GetSlotStrLen(rhs));                                                         \
+      AppendSlotStr(lhs, result);                                                                                      \
+      AppendSlotStr(rhs, result);                                                                                      \
+      GcString *gs = stringPool_.StoreUnique(std::move(result));                                                       \
+      Slot slot = Slot::WrapString(gs);                                                                                \
+      LOG_OUT << "result: " << ToString(lhs) << ' ' << #OpSymbol << ' ' << ToString(rhs) << " = " << ToString(slot);   \
+      CurrentStack().emplace_back(std::move(slot));                                                                    \
+    } else {                                                                                                           \
+      throw RuntimeError("error: unsupported types for binary operation[" #OpSymbol "]: {" + ToString(lhs) + ", " +    \
+                           ToString(rhs) + "}",                                                                        \
+                         GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());          \
+    }                                                                                                                  \
   }
 
 // Unary minus operation (negate value)
-#define UNARY_MINUS_OP()                                                                                             \
-  void VM::InstUnaryMinus(ssize_t offset) {                                                                          \
-    if (CurrentStack().empty()) {                                                                                    \
-      throw RuntimeError("error: stack is empty for unary minus", GetCurrentLineno(), GetCurrentColStart(),          \
-                         GetCurrentColLen());                                                                        \
-    }                                                                                                                \
-    Slot val = std::move(CurrentStack().back());                                                                     \
-    CurrentStack().pop_back();                                                                                       \
-    Slot result;                                                                                                     \
-    if (val.type == SlotInt) {                                                                                       \
-      result.type = SlotInt;                                                                                         \
-      result.value.int_ = -val.value.int_;                                                                           \
-    } else if (val.type == SlotFloat) {                                                                              \
-      result.type = SlotFloat;                                                                                       \
-      result.value.float_ = -val.value.float_;                                                                       \
-    } else {                                                                                                         \
-      throw RuntimeError("error: unary minus only supports int or float, got: " + ToString(val), GetCurrentLineno(), \
-                         GetCurrentColStart(), GetCurrentColLen());                                                  \
-    }                                                                                                                \
-    LOG_OUT << "unary minus: -" << ToString(val) << " = " << ToString(result);                                       \
-    CurrentStack().emplace_back(std::move(result));                                                                  \
+#define UNARY_MINUS_OP()                                                                                               \
+  void VM::InstUnaryMinus(ssize_t offset) {                                                                            \
+    if (CurrentStack().empty()) {                                                                                      \
+      throw RuntimeError("error: stack is empty for unary minus", GetCurrentFileName(), GetCurrentLineno(),            \
+                         GetCurrentColStart(), GetCurrentColLen());                                                    \
+    }                                                                                                                  \
+    Slot val = std::move(CurrentStack().back());                                                                       \
+    CurrentStack().pop_back();                                                                                         \
+    Slot result;                                                                                                       \
+    if (val.type == SlotInt) {                                                                                         \
+      result.type = SlotInt;                                                                                           \
+      result.value.int_ = -val.value.int_;                                                                             \
+    } else if (val.type == SlotFloat) {                                                                                \
+      result.type = SlotFloat;                                                                                         \
+      result.value.float_ = -val.value.float_;                                                                         \
+    } else {                                                                                                           \
+      throw RuntimeError("error: unary minus only supports int or float, got: " + ToString(val), GetCurrentFileName(), \
+                         GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());                                \
+    }                                                                                                                  \
+    LOG_OUT << "unary minus: -" << ToString(val) << " = " << ToString(result);                                         \
+    CurrentStack().emplace_back(std::move(result));                                                                    \
   }
 
 // Unary logical not operation (invert boolean)
-#define UNARY_NOT_OP()                                                                                    \
-  void VM::InstUnaryNot(ssize_t offset) {                                                                 \
-    if (CurrentStack().empty()) {                                                                         \
-      throw RuntimeError("error: stack is empty for unary not", GetCurrentLineno(), GetCurrentColStart(), \
-                         GetCurrentColLen());                                                             \
-    }                                                                                                     \
-    Slot val = std::move(CurrentStack().back());                                                          \
-    CurrentStack().pop_back();                                                                            \
-    Slot result;                                                                                          \
-    result.type = SlotBool;                                                                               \
-    if (val.type == SlotBool) {                                                                           \
-      result.value.bool_ = !val.value.bool_;                                                              \
-    } else if (val.type == SlotVoid) {                                                                    \
-      result.value.bool_ = true;                                                                          \
-    } else if (val.type == SlotInt) {                                                                     \
-      result.value.bool_ = (val.value.int_ == 0);                                                         \
-    } else if (val.type == SlotFloat) {                                                                   \
-      result.value.bool_ = (val.value.float_ == 0.0);                                                     \
-    } else {                                                                                              \
-      throw RuntimeError("error: unary not only supports bool, int or float, got: " + ToString(val),      \
-                         GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());                   \
-    }                                                                                                     \
-    LOG_OUT << "unary not: not " << ToString(val) << " = " << ToString(result);                           \
-    CurrentStack().emplace_back(std::move(result));                                                       \
+#define UNARY_NOT_OP()                                                                                        \
+  void VM::InstUnaryNot(ssize_t offset) {                                                                     \
+    if (CurrentStack().empty()) {                                                                             \
+      throw RuntimeError("error: stack is empty for unary not", GetCurrentFileName(), GetCurrentLineno(),     \
+                         GetCurrentColStart(), GetCurrentColLen());                                           \
+    }                                                                                                         \
+    Slot val = std::move(CurrentStack().back());                                                              \
+    CurrentStack().pop_back();                                                                                \
+    Slot result;                                                                                              \
+    result.type = SlotBool;                                                                                   \
+    if (val.type == SlotBool) {                                                                               \
+      result.value.bool_ = !val.value.bool_;                                                                  \
+    } else if (val.type == SlotVoid) {                                                                        \
+      result.value.bool_ = true;                                                                              \
+    } else if (val.type == SlotInt) {                                                                         \
+      result.value.bool_ = (val.value.int_ == 0);                                                             \
+    } else if (val.type == SlotFloat) {                                                                       \
+      result.value.bool_ = (val.value.float_ == 0.0);                                                         \
+    } else {                                                                                                  \
+      throw RuntimeError("error: unary not only supports bool, int or float, got: " + ToString(val),          \
+                         GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen()); \
+    }                                                                                                         \
+    LOG_OUT << "unary not: not " << ToString(val) << " = " << ToString(result);                               \
+    CurrentStack().emplace_back(std::move(result));                                                           \
   }
 
 #define COMPARE_OP(CompareOpSymbol)                                                                                    \
