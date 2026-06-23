@@ -228,6 +228,7 @@ class Compiler {
   bool CompileStdCout(StmtConstPtr stmt);
   bool CompileTry(StmtConstPtr stmt);
   bool CompileThrow(StmtConstPtr stmt);
+  bool CompileYield(StmtConstPtr stmt);
   bool CompileExtern(StmtConstPtr stmt);
 
   // Compile expression.

@@ -127,6 +127,10 @@ class NodeVisitor {
         Visit(stmt->stmt.Expr.value);
         break;
       }
+      case StmtType_Yield: {
+        // No child nodes.
+        break;
+      }
       case StmtType_Extern: {
         VisitList(stmt->stmt.Extern.len, stmt->stmt.Extern.names);
         break;

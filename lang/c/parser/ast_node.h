@@ -163,6 +163,9 @@ typedef struct StmtNode {
       ExprConstPtr value{nullptr};  // nullptr for bare throw (re-throw)
     } Throw;
     struct {
+      // no fields
+    } Yield;
+    struct {
       size_t len{0};
       ExprConstPtr *names{nullptr};
     } Extern;
