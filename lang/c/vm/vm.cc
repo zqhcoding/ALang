@@ -2245,6 +2245,50 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const std::v
   return result;
 }
 
+Slot VM::HandleWaitGroupMethod(Object *wgObj, const std::string &method, const std::vector<Slot> &args) {
+  Slot result;
+  WaitGroupData *data = wgObj->waitData;
+  if (data == nullptr) {
+    throw RuntimeError("error: invalid waitGroup object", GetCurrentFileName(), GetCurrentLineno(),
+                       GetCurrentColStart(), GetCurrentColLen());
+  }
+
+  if (method == "add") {
+    if (args.empty() || args[0].type != SlotInt) {
+      throw RuntimeError("error: wg.add() requires an integer argument", GetCurrentFileName(), GetCurrentLineno(),
+                         GetCurrentColStart(), GetCurrentColLen());
+    }
+    data->counter += static_cast<int>(args[0].value.int_);
+    result = Slot::WrapObject(wgObj);
+  } else if (method == "done") {
+    if (data->counter <= 0) {
+      // Negative done — similar to Go's panic
+      throw RuntimeError("error: wg.done() called more times than wg.add()", GetCurrentFileName(), GetCurrentLineno(),
+                         GetCurrentColStart(), GetCurrentColLen());
+    }
+    data->counter--;
+    if (data->counter <= 0) {
+      // Wake all waiters
+      for (auto *hf : data->waiters) {
+        hf->state = CORO_READY;
+        readyQueue_.push_back(hf);
+      }
+      data->waiters.clear();
+    }
+    result = Slot::WrapObject(wgObj);
+  } else if (method == "wait") {
+    if (data->counter > 0) {
+      data->waiters.push_back(currentCoro_);
+      CoroBlock(currentCoro_);
+    }
+    result.type = SlotVoid;
+  } else {
+    throw RuntimeError("error: unknown waitGroup method '" + method + "'", GetCurrentFileName(), GetCurrentLineno(),
+                       GetCurrentColStart(), GetCurrentColLen());
+  }
+  return result;
+}
+
 // Call a function and collect its return value using a local execution loop.
 // PushFrame for the function, execute instructions until InstReturnVal pops the frame,
 // then collect the result from the caller frame's stack.
@@ -3622,6 +3666,10 @@ void VM::InstLoadIntrin(ssize_t offset) {
       intrinSlot.value.intr = intrinsic::IntrinsicType_readRaw;
       break;
     }
+    case intrinsic::IntrinsicType_waitGroup: {
+      intrinSlot.value.intr = intrinsic::IntrinsicType_waitGroup;
+      break;
+    }
     default:
       break;
   }
@@ -4802,6 +4850,16 @@ void VM::InstCallIntrin(ssize_t offset) {
       }
       break;
     }
+    case intrinsic::IntrinsicType_waitGroup: {
+      Object *wgObj = GcNew<Object>();
+      GcRef(reinterpret_cast<GcHeader *>(wgObj));
+      wgObj->className = "waitGroup";
+      wgObj->classCodeIndex = 0;
+      wgObj->waitData = new WaitGroupData();
+      resultSlot = Slot::WrapObject(wgObj);
+      GcUnref(reinterpret_cast<GcHeader *>(wgObj));
+      break;
+    }
     default:
       throw RuntimeError("error: invalid intrinsic", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
                          GetCurrentColLen());
@@ -5882,6 +5940,33 @@ void VM::InstLoadAttr(ssize_t offset) {
       CurrentStack().emplace_back(doneSlot);
       return;
     }
+    if (attrName == "state") {
+      const char *stateStr = "";
+      switch (coroHf->state) {
+        case CORO_READY:
+          stateStr = "ready";
+          break;
+        case CORO_RUNNING:
+          stateStr = "running";
+          break;
+        case CORO_SUSPENDED:
+          stateStr = "suspended";
+          break;
+        case CORO_WAITING:
+          stateStr = "waiting";
+          break;
+        case CORO_DONE:
+          stateStr = "done";
+          break;
+        default:
+          stateStr = "unknown";
+          break;
+      }
+      Slot stateSlot = Slot::WrapString(stringPool_.Intern(stateStr));
+      CurrentStack().pop_back();
+      CurrentStack().emplace_back(stateSlot);
+      return;
+    }
     throw RuntimeError("error: coroutine has no attribute '" + attrName + "'", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
   }
@@ -6553,6 +6638,20 @@ void VM::InstCallMethod(ssize_t offset) {
       CurrentStack().emplace_back(std::move(result));
       return;
     }
+    // WaitGroup method dispatch
+    if (obj->waitData != nullptr) {
+      const std::string &methodName = methodNameSlot.value.str_ ? methodNameSlot.value.str_ : "";
+      std::vector<Slot> args;
+      for (size_t i = 0; i < argsSize; ++i) {
+        args.emplace_back(*(CurrentStack().rbegin() + argsSize - 1 - i));
+      }
+      Slot result = HandleWaitGroupMethod(obj, methodName, args);
+      for (size_t i = 0; i < argsSize + 2; ++i) {
+        CurrentStack().pop_back();
+      }
+      CurrentStack().emplace_back(std::move(result));
+      return;
+    }
   }
 
   Object *obj = objSlot.type == SlotObject ? static_cast<Object *>(objSlot.value.addr) : nullptr;
@@ -7183,6 +7282,8 @@ void VM::InstCo(ssize_t offset) {
   LOG_OUT << "InstCo: spawned coroutine codeIndex=" << codeIndex << ", name=" << callCode->name;
 }
 
+void VM::InstYield(ssize_t offset) { coroYieldRequested_ = true; }
+
 void VM::CoroBlock(HeapFrame *hf) {
   hf->retryPc = frame_->pc - 1;
   hf->state = CORO_WAITING;
@@ -7263,7 +7364,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
 #include "compiler/instruction.list"
 #include "compiler/instruction_opt.list"
 #undef INSTRUCTION
-      &&do_End};
+    &&do_End};
 #endif
 
   try {
@@ -7446,7 +7547,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
     frameStack_.clear();
     // Persist exception handlers for continuation in next slice
     hf->exceptionHandlers = std::move(exceptionHandlers_);
-    if (!coroYieldRequested_ && hf->state != CORO_WAITING) {
+    if (hf->state != CORO_WAITING) {
       hf->state = CORO_SUSPENDED;
     }
   }

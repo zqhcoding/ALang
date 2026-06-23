@@ -2663,9 +2663,9 @@ acc.set_id(42)
 
 ### 7.11 原生类（Native Classes）
 
-原生类是由 C++ 后端在运行时注册的特殊类。它们与普通 A-Lang 类的使用方式相同——通过 `ClassName(args)` 构造函数创建实例，可访问属性、赋值变量。
+原生类是由 C++ 后端在运行时注册的特殊类。它们与普通类的使用方式相同——通过 `ClassName(args)` 构造函数创建实例，可访问属性、赋值变量。
 
-当前 A-Lang 内置的原生类：
+当前内置的原生类：
 
 | 类名 | 属性 | 说明 |
 |---|---|---|
@@ -2687,7 +2687,7 @@ throw Exception("fail")
 
 **限制：**
 - 原生类的定义和注册只能在 C++ 侧完成，用户代码无法定义新的原生类
-- 普通 A-Lang 类目前无法继承原生类
+- 普通类目前暂时无法继承原生类（待支持）
 - 原生类的构造函数使用位置参数（不支持命名参数），未提供的参数对应属性使用默认值或 void
 
 ---
@@ -4834,6 +4834,27 @@ result = c.result
 <: c.done     # true（.result 返回时一定已完成）
 ```
 
+#### 13.2.3 .state（协程状态查询）
+
+`.state` 返回字符串，指示协程当前状态：
+
+| 返回值 | 对应状态 | 说明 |
+|--------|----------|------|
+| `"ready"` | CORO_READY | 就绪，等待调度 |
+| `"running"` | CORO_RUNNING | 正在执行 |
+| `"suspended"` | CORO_SUSPENDED | 时间片用完，等待下次调度 |
+| `"waiting"` | CORO_WAITING | I/O 或同步操作等待中（如 `waitGroup.wait()`） |
+| `"done"` | CORO_DONE | 执行完成 |
+
+```al
+function fn() { return 42 }
+c = co fn()
+s = c.state            # "ready" 或 "running"
+assert(s == "ready" || s == "running")
+r = c.result
+assert(c.state == "done")
+```
+
 ### 13.3 调度机制
 
 协程采用**协作式轮转调度**：
@@ -4844,7 +4865,7 @@ result = c.result
 - I/O 操作（如 `net.sleep`、`net.tcpRecv`）会主动让出协程，等待 I/O 完成后恢复
 
 ```al
-# 验证抢占式时间片调度
+  # 验证协作式时间片调度
 function loop(n) {
   i = 0
   while i < n {
@@ -4949,15 +4970,75 @@ result = c.result
 
 ### 13.8 协程状态
 
-协程在其生命周期中经历以下状态：
+协程在其生命周期中经历以下状态（可通过 `.state` 属性查询，见 13.2.3）：
 
-| 状态 | 说明 |
+| 状态 | `.state` 返回值 | 说明 |
+|------|-----------------|------|
+| `CORO_READY` | `"ready"` | 就绪，等待调度 |
+| `CORO_RUNNING` | `"running"` | 正在执行 |
+| `CORO_SUSPENDED` | `"suspended"` | 时间片用完，等待下次调度 |
+| `CORO_WAITING` | `"waiting"` | I/O 或同步等待中（如 `tcpRecv`、`waitGroup.wait()`） |
+| `CORO_DONE` | `"done"` | 执行完成 |
+
+### 13.9 yield 显式让出
+
+`yield` 是**语句**（非表达式），让当前协程立即让出剩余时间片，将执行权交还给调度器。其他就绪协程获得执行机会后，当前协程在下一轮调度中恢复执行。
+
+```al
+function worker(id, n) {
+  i = 0
+  while i < n {
+    if i % 10 == 0 { yield }   # 每 10 次迭代让出一次
+    i = i + 1
+  }
+  return id * 1000 + i
+}
+
+# 两个协程因 yield 而交错执行
+c1 = co worker(1, 50)
+c2 = co worker(2, 50)
+r1 = c1.result   # 1050
+r2 = c2.result   # 2050
+```
+
+**规则：**
+- `yield` 是语句，不返回值，不能用作表达式
+- 在主协程（顶层代码）中使用 `yield`，会让出时间片后立即恢复，通常无可见副作用
+- 常用于计算密集型循环中，避免阻塞其他协程
+
+### 13.10 waitGroup（协程同步）
+
+`waitGroup` 提供多协程同步机制，类似 Go 的 `sync.WaitGroup`。通过 `waitGroup()` 创建。
+
+```al
+function worker(n, wg) {
+  i = 0
+  while i < n {
+    if i % 20 == 0 { yield }
+    i = i + 1
+  }
+  wg.done()        # 完成后递减计数器
+}
+
+wg = waitGroup()   # 创建 WaitGroup（counter=0）
+wg.add(1)          # 递增计数器
+co worker(100, wg)
+wg.wait()          # 阻塞直到 counter=0
+<: "all done"
+```
+
+**方法：**
+
+| 方法 | 说明 |
 |------|------|
-| `CORO_READY` | 就绪，等待调度 |
-| `CORO_RUNNING` | 正在执行 |
-| `CORO_SUSPENDED` | 时间片用完，等待下次调度 |
-| `CORO_WAITING` | I/O 等待中（如 `tcpRecv`） |
-| `CORO_DONE` | 执行完成 |
+| `wg.add(n)` | 将计数器增加 n（n 为整数） |
+| `wg.done()` | 将计数器减 1；计数器降至 0 时唤醒所有等待者 |
+| `wg.wait()` | 阻塞当前协程，直到计数器降至 0；若已为 0 则立即返回 |
+
+**规则：**
+- `done()` 调用次数超过 `add()` 总和（计数器负值）时抛出运行时错误
+- 支持多协程同时等待同一个 `waitGroup`
+- 可在部分协程启动后继续 `add()`，实现动态工作添加
 
 ---
 
@@ -4989,6 +5070,7 @@ result = c.result
 | `throw` | - | 抛出异常 |
 | `finally` | - | finally 块 |
 | `void` | - | 空值类型 / 字面量 |
+| `yield` | - | 协程显式让出 |
 | `co` | - | 协程创建 |
 | `graph` | - | 图定义 |
 | `ops` | - | 张量运算命名空间 |
@@ -5003,7 +5085,6 @@ result = c.result
 | `const` | 常量修饰符 | 静默忽略（无语义效果） |
 | `do` | do-while 循环 | 保留；使用会导致解析错误 |
 | `goto` | 无条件跳转 | 保留；使用会导致解析错误 |
-| `yield` | 生成器/协程让出 | 保留；使用会导致解析错误 |
 | `super` | 父类引用 | 保留；未实现 |
 
 ---
@@ -5500,7 +5581,7 @@ try {
 
 ##### Exception 原生类
 
-A-Lang 内置了一个名为 `Exception` 的**原生类（native class）**，可通过构造函数直接创建异常对象：
+内置了名为 `Exception` 的**原生类（native class）**，可通过构造函数直接创建异常对象：
 
 ```al
 e = Exception("something went wrong")
@@ -5638,6 +5719,7 @@ x : void = 5         # OK（void 注解无约束）
 | `readRaw(n)` | `(int) -> str\|void` | 阻塞读取 stdin 的 n 个原始字节（EOF 返回 void） |
 | `input()` | `() -> int|float|str` | 从标准输入读取值，自动类型推断（等同于 `>:input`） |
 | `feedInput(str)` | `(str) -> void` | 预置输入到内部队列，供 `input()`/`readLine()`/`readRaw()`/`>:input` 消费 |
+| `waitGroup()` | `() -> waitGroup` | 创建 WaitGroup 同步原语（counter=0），支持 `.add(n)`/`.done()`/`.wait()`（见 13.10） |
 | `type(x)` | `(any) -> TypeDesc` | 获取类型描述符，`.name` 返回类型名字符串 |
 
 **注意：** `len(x)` 函数与 `.len` 属性功能相同。字符串、数组、字典、集合同时支持 `len(x)` 函数形式和 `x.len` 属性形式（`arr.len`、`str.len`、`d.len`、`s.len`）。
