@@ -7243,6 +7243,15 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
   bool exceptionHit = false;
   std::string caughtFilename;
 
+#ifdef __GNUC__
+#define INSTRUCTION(I) &&do_##I,
+  static void *dispatch_table[] = {
+#include "compiler/instruction.list"
+#include "compiler/instruction_opt.list"
+#undef INSTRUCTION
+      &&do_End};
+#endif
+
   try {
     while (frameDepth_ > 0 && instCount < maxInsts && !coroYieldRequested_) {
       frame_ = &frameStack_[frameDepth_ - 1];
@@ -7255,6 +7264,28 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
         ++instCount;
 
         try {
+#ifdef __GNUC__
+          goto *dispatch_table[instType];
+
+#define INSTRUCTION(I)                               \
+  do_##I : Inst##I(offset);                          \
+  if (coroYieldRequested_) break;                     \
+  if (moduleReturnedFlag_) goto module_check;         \
+  continue;
+#include "compiler/instruction.list"
+#include "compiler/instruction_opt.list"
+#undef INSTRUCTION
+
+        do_End:
+          break;
+
+        module_check:
+          moduleReturnedFlag_ = false;
+          if (frameDepth_ == 0) break;
+          if (frame_->pc >= frame_->instsCount) break;
+          continue;
+
+#else  // !__GNUC__
           switch (instType) {
 #define INSTRUCTION(I) \
   case Inst_##I:       \
@@ -7269,6 +7300,8 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
               throw RuntimeError("error: internal VM error in coroutine", GetCurrentFileName(), GetCurrentLineno(),
                                  GetCurrentColStart(), GetCurrentColLen());
           }
+#endif  // __GNUC__
+
         } catch (Exception &ex) {
           // Search exception handlers (same logic as routeEvalException)
           bool handled = false;
@@ -7311,13 +7344,13 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
           throw;                  // no handler found — re-throw to outer catch
         }
 
+#ifndef __GNUC__
         if (coroYieldRequested_) break;
         moduleReturnedFlag_ = false;
-
         if (frameDepth_ == 0) break;
-
         frame_ = &frameStack_[frameDepth_ - 1];
         AnchorIP();
+#endif
       }
       if (coroYieldRequested_) break;
       if (instCount >= maxInsts) break;
