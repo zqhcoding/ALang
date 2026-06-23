@@ -126,6 +126,7 @@ When encountering crashes, segfaults, heap corruptions, or other serious runtime
 - Tests for unimplemented features should remain as "syntax parsing tests" to validate the parser
 - Run tests with timeout to prevent infinite loops: `timeout 120 bash tests/run.sh`
 - Run benchmarks: `bash benchmark/run.sh`
+- **All test cases must use `assert()` to validate results** — NEVER rely on printing `FAIL`/`PASS` messages alone. Every `FAIL` print path must be accompanied by `assert(false)` (or equivalent) to terminate with non-zero exit code. Any new test that only prints `FAIL` without asserting will be rejected.
 
 ## SPEC Test Maintenance
 

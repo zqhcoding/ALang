@@ -40,6 +40,7 @@ if actualLen == expectedLen {
     <: %"Test2 PASS: cross-module list append visible (len={actualLen})\n"
 } else {
     <: %"Test2 FAIL: cross-module list append NOT visible (expected={expectedLen}, actual={actualLen})\n"
+    assert(false, 'cross-module list append not visible')
 }
 
 # ============================================================
@@ -56,6 +57,7 @@ if actualConfigLen == expectedConfigLen {
     <: %"Test3 PASS: cross-module dict mutation visible (len={actualConfigLen})\n"
 } else {
     <: %"Test3 FAIL: cross-module dict mutation NOT visible (expected={expectedConfigLen}, actual={actualConfigLen})\n"
+    assert(false, 'cross-module dict mutation not visible')
 }
 
 # ============================================================
@@ -69,6 +71,7 @@ if singleton_service.GetName() == "caller-name" {
     <: "Test4 PASS: cross-module string mutation visible\n"
 } else {
     <: %"Test4 FAIL: cross-module string mutation NOT visible (expected=caller-name, actual={singleton_service.GetName()})\n"
+    assert(false, 'cross-module string mutation not visible')
 }
 
 # ============================================================
@@ -86,6 +89,7 @@ if actualItemsLen == expectedItemsLen {
     <: %"Test5 PASS: cross-module module-level list append visible (len={actualItemsLen})\n"
 } else {
     <: %"Test5 FAIL: cross-module module-level list append NOT visible (expected={expectedItemsLen}, actual={actualItemsLen})\n"
+    assert(false, 'cross-module module-level list append not visible')
 }
 
 # ============================================================
@@ -103,6 +107,7 @@ if actualSettingsLen == expectedSettingsLen {
     <: %"Test6 PASS: cross-module module-level dict mutation visible (len={actualSettingsLen})\n"
 } else {
     <: %"Test6 FAIL: cross-module module-level dict mutation NOT visible (expected={expectedSettingsLen}, actual={actualSettingsLen})\n"
+    assert(false, 'cross-module module-level dict mutation not visible')
 }
 
 # ============================================================
@@ -117,6 +122,7 @@ if logData.len == expectedEntries.len {
         if logData[i] != expectedEntries[i] {
             allMatch = false
             <: %"Test7 FAIL: log[{i}] mismatch (expected={expectedEntries[i]}, actual={logData[i]})\n"
+            assert(false, 'log entry content mismatch')
         }
         i = i + 1
     }
@@ -125,6 +131,7 @@ if logData.len == expectedEntries.len {
     }
 } else {
     <: %"Test7 SKIP: log length mismatch (len={logData.len}), cannot verify content\n"
+    assert(false, 'log length mismatch, cannot verify')
 }
 
 <: "=== Cross-module singleton mutation tests complete ===\n"

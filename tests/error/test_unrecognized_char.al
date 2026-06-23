@@ -8,7 +8,7 @@ function TestAtSign() {
 
   x = 1 @ 2
 
-  <: "  If this runs, error detection works\n"
+  assert(false, 'lexer should reject @ sign')
 }
 
 function TestBacktick() {
@@ -17,7 +17,7 @@ function TestBacktick() {
 
   x = `hello`
 
-  <: "  If this runs, error detection works\n"
+  assert(false, 'lexer should reject backtick')
 }
 
 <: "=== Unrecognized Character Tests ===\n"

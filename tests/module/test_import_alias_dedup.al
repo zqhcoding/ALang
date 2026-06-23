@@ -34,4 +34,5 @@ if countViaAlias2 == 2 {
     <: "FAIL: module dedup broken — each alias creates separate instance\n"
     <: "BUG: import X as alias1 and import X as alias2 should share\n"
     <: "      the same module instance (per spec 12.1.7), but they don't.\n"
+    assert(false, 'module dedup broken via aliases')
 }

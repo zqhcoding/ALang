@@ -11,7 +11,7 @@ function TestDivisionByZero() {
   result = x / y
 
   <: %"  result = {result}\n"
-  <: "  If this runs, error handling works\n"
+  assert(false, 'division by zero should error')
 }
 
 function TestArrayOutOfBounds() {
@@ -22,7 +22,7 @@ function TestArrayOutOfBounds() {
   val = arr[100]  # Index beyond length
 
   <: %"  arr[100] = {val}\n"
-  <: "  If this runs, error handling works\n"
+  assert(false, 'array out of bounds should error')
 }
 
 function TestNegativeIndex() {
@@ -43,7 +43,7 @@ function TestUndefinedVariable() {
   val = nonexistentVar
 
   <: %"  val = {val}\n"
-  <: "  If this runs, error handling works\n"
+  assert(false, 'undefined variable should error')
 }
 
 function TestNullAccess() {
@@ -54,7 +54,7 @@ function TestNullAccess() {
   val = obj.attr
 
   <: %"  val = {val}\n"
-  <: "  If this runs, error handling works\n"
+  assert(false, 'null access should error')
 }
 
 function TestTypeMismatch() {

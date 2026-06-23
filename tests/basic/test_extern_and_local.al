@@ -21,6 +21,7 @@ if result == 0 {
     <: "PASS: reassignment visible\n"
 } else {
     <: "FAIL: reassignment NOT visible (result=" + result + ")\n"
+    assert(false, 'reassignment NOT visible')
 }
 
 SetX(42)
@@ -30,4 +31,5 @@ if result == 42 {
     <: "PASS: reassignment visible\n"
 } else {
     <: "FAIL: reassignment NOT visible (result=" + result + ")\n"
+    assert(false, 'reassignment NOT visible')
 }

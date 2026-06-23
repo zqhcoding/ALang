@@ -41,4 +41,5 @@ if totalCount == 5 {
     <: %"BUG: caller sees count={callerCount}, main sees count={totalCount}\n"
     <: "      Same physical file (dedup/counter.al) imported via different paths\n"
     <: "      should share ONE module instance (per spec 12.1.7).\n"
+    assert(false, 'cross-module dedup broken')
 }
