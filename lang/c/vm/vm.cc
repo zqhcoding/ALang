@@ -7257,6 +7257,11 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
         Slot namespaceSlot = Slot::WrapObject(frame_->moduleObject);
         GcUnref(reinterpret_cast<GcHeader *>(frame_->moduleObject));
         namespaceSlot.ext.funcExt_.module_ = nullptr;
+        // Cache module namespace to avoid re-execution on subsequent imports
+        if (frame_->cacheModule) {
+          GcRef(reinterpret_cast<GcHeader *>(frame_->moduleObject));
+          moduleCache_[frame_->code] = namespaceSlot;
+        }
         if (frameDepth_ >= 2) {
           frameStack_[frameDepth_ - 2].slots.emplace_back(std::move(namespaceSlot));
         }
