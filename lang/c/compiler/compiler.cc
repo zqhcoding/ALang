@@ -1359,6 +1359,7 @@ bool Compiler::CompileGraph(StmtConstPtr stmt) {
                           .colLen = nameColLen};
   AddInstruction(defineGraph);
   Code code{.type = CodeGraph, .name = graphName};
+  code.sourceFile = filename_;
   // Push the graph.
   codeStack_.emplace(codes_.size());
   codes_.emplace_back(std::move(code));
@@ -1489,6 +1490,7 @@ bool Compiler::CompileFunction(StmtConstPtr stmt) {
     AddInstruction(defineFunc);
 
     Code code{.type = CodeFunction, .name = funcName};
+    code.sourceFile = filename_;
     // Push the function.
     codeStack_.emplace(codes_.size());
     outerScopeSymbolVec_.emplace_back();
@@ -1733,6 +1735,7 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
 
   size_t classCodeIndex = codes_.size();  // Save the index before pushing
   Code classCode{.type = CodeClass, .name = className};
+  classCode.sourceFile = filename_;
 
   // Handle inheritance: check base classes
   ExprConstPtr bases = classStmt.bases;
@@ -1907,6 +1910,7 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
 
         Code methodCode{.type = CodeFunction, .name = className + "::" + mName};
         methodCode.parentClassCodeIndex = classCodeIndex;  // Record parent class for inherited method closure
+        methodCode.sourceFile = filename_;
         codeStack_.emplace(codes_.size());
         outerScopeSymbolVec_.emplace_back();
         outerScopeSymbolIndex_.emplace_back();
@@ -5621,12 +5625,18 @@ void Compiler::Init() {
   classAttrRefs_.emplace_back();
   if (singleFunctionMode_) {
     if (forceGraphMode_) {
-      codes_.emplace_back(Code{.type = CodeGraph, .name = "@single/"});  // Preset module code.
+      Code singleCode{.type = CodeGraph, .name = "@single/"};
+      singleCode.sourceFile = filename_;
+      codes_.emplace_back(std::move(singleCode));  // Preset module code.
     } else {
-      codes_.emplace_back(Code{.type = CodeFunction, .name = "@single/"});  // Preset module code.
+      Code singleCode{.type = CodeFunction, .name = "@single/"};
+      singleCode.sourceFile = filename_;
+      codes_.emplace_back(std::move(singleCode));  // Preset module code.
     }
   } else {
-    codes_.emplace_back(Code{.type = CodeModule, .name = parser_->filename()});  // Preset module code.
+    Code moduleCode{.type = CodeModule, .name = parser_->filename()};
+    moduleCode.sourceFile = filename_;
+    codes_.emplace_back(std::move(moduleCode));  // Preset module code.
   }
   InitIntrinsicSymbols();
   InitNativeClasses();

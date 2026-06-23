@@ -69,6 +69,7 @@ constexpr size_t kHashSize = 16;
  * │   For each Code:                    │
  * │     type: uint32                    │
  * │     name: string_ref (uint32)       │
+ * │     sourceFile: string_ref (uint32) │
  * │     symbols: [string_refs]          │
  * │     symbolIndex: [(string_ref,      │
  * │                    ssize_t)]        │

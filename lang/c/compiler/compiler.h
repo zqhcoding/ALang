@@ -125,6 +125,7 @@ struct TypeAnnotation {
 struct Code {
   CodeType type;                                         // Type of block/function/graph/module.
   std::string name;                                      // Function, graph or module name.
+  std::string sourceFile;                                // Source file where this code was defined.
   std::vector<std::string> symbols;                      // Symbol pool in the namespace.
   std::unordered_map<std::string, ssize_t> symbolIndex;  // Symbol name -> index for O(1) lookup
   std::vector<Constant> constants;                       // Constant pool in the namespace.

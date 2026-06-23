@@ -2924,9 +2924,14 @@ const std::vector<Constant> &VM::consts() const { return codes()[frame_->code].c
 const std::vector<InstCall> &VM::insts() const { return codes()[frame_->code].insts; }
 
 const std::string &VM::filename() const {
-  for (int i = static_cast<int>(frameDepth_) - 1; i >= 0; --i) {
-    if (codes_[frameStack_[i].code].type == CodeModule) {
-      return codes_[frameStack_[i].code].name;
+  // Return the source file of the current frame's code, or fall back to the
+  // original filename.  Using sourceFile is more accurate because it reflects
+  // the file where the code was actually defined, not the outermost module in
+  // the frame stack.
+  if (frame_ != nullptr && frame_->code < codes_.size()) {
+    const auto &code = codes_[frame_->code];
+    if (!code.sourceFile.empty()) {
+      return code.sourceFile;
     }
   }
   return filename_;

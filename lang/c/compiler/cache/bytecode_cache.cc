@@ -381,6 +381,9 @@ void BytecodeCache::Dump(const std::vector<Code> &codes, const std::string &modu
     const auto &code = codes[codeIndex];
     std::cout << "----------" << std::endl;
     std::cout << "code: <" << ToStr(code.type) << " '" << code.name << "'>";
+    if (!code.sourceFile.empty()) {
+      std::cout << " source: " << code.sourceFile;
+    }
     std::cout << std::endl;
     if (!code.argNames.empty()) {
       std::cout << "arguments:" << std::endl;
@@ -1079,6 +1082,12 @@ std::vector<std::string> BytecodeCache::BuildStringPool(const std::vector<Code> 
       seen[code.name] = pool.size() - 1;
     }
 
+    // Source file
+    if (!code.sourceFile.empty() && seen.find(code.sourceFile) == seen.end()) {
+      pool.push_back(code.sourceFile);
+      seen[code.sourceFile] = pool.size() - 1;
+    }
+
     // Symbols
     for (const auto &sym : code.symbols) {
       if (seen.find(sym) == seen.end()) {
@@ -1181,6 +1190,9 @@ void BytecodeCache::SerializeCode(std::ostream &out, const Code &code, const std
 
   // Name (string ref) - use varint and hash lookup
   WriteVarintU32(out, GetStringIndex(stringIndex, code.name));
+
+  // Source file (string ref) - use varint
+  WriteVarintU32(out, GetStringIndex(stringIndex, code.sourceFile));
 
   // Symbols - use varint for size and refs
   WriteVarintU32(out, static_cast<uint32_t>(code.symbols.size()));
@@ -1344,6 +1356,10 @@ Code BytecodeCache::DeserializeCode(std::istream &in, const std::vector<std::str
   // Name - use varint
   uint32_t nameRef = ReadVarintU32(in);
   code.name = stringPool[nameRef];
+
+  // Source file - use varint
+  uint32_t sourceRef = ReadVarintU32(in);
+  code.sourceFile = stringPool[sourceRef];
 
   // Symbols - use varint
   uint32_t symCount = ReadVarintU32(in);
