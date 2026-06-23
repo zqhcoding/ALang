@@ -7180,7 +7180,8 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
   // Clear inline caches — they use absolute frameStack_ indices that are invalid after swap
   inlineCache_.clear();
   storeCache_.clear();
-  exceptionHandlers_.clear();
+  // Restore exception handlers from previous slice (persisted in HeapFrame)
+  exceptionHandlers_ = std::move(hf->exceptionHandlers);
   thrownValue_ = Slot();
 
   // Sync global vars from main module to coroutine root frame so
@@ -7226,7 +7227,8 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
         frame_->pc = ip_ - frame_->instsBase;
         ++instCount;
 
-        switch (instType) {
+        try {
+          switch (instType) {
 #define INSTRUCTION(I) \
   case Inst_##I:       \
     Inst##I(offset);   \
@@ -7234,11 +7236,52 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
 #include "compiler/instruction.list"
 #include "compiler/instruction_opt.list"
 #undef INSTRUCTION
-          case Inst_End:
-            break;
-          default:
-            throw RuntimeError("error: internal VM error in coroutine", GetCurrentLineno(), GetCurrentColStart(),
-                               GetCurrentColLen());
+            case Inst_End:
+              break;
+            default:
+              throw RuntimeError("error: internal VM error in coroutine", GetCurrentLineno(), GetCurrentColStart(),
+                                 GetCurrentColLen());
+          }
+        } catch (Exception &ex) {
+          // Search exception handlers (same logic as routeEvalException)
+          bool handled = false;
+          while (!exceptionHandlers_.empty()) {
+            auto handler = exceptionHandlers_.back();
+            exceptionHandlers_.pop_back();
+            if (frameDepth_ > handler.frameDepth) {
+              while (frameDepth_ > handler.frameDepth) {
+                PopFrame();
+              }
+              frame_ = &frameStack_[frameDepth_ - 1];
+              AnchorIP();
+            }
+            if (frameDepth_ > 0) {
+              while (CurrentStack().size() > handler.stackDepth) {
+                CurrentStack().pop_back();
+              }
+            }
+            thrownValue_ = ex.value();
+            if (thrownValue_.type == SlotVoid && ex.isRuntimeError()) {
+              auto *info = GcNew<ExceptionInfo>();
+              info->filename = stringPool_.Intern(filename())->data.c_str();
+              info->message = stringPool_.Intern(ex.what())->data.c_str();
+              info->lineno = ex.lineno();
+              info->colStart = ex.colStart();
+              info->colLen = ex.colLen();
+              thrownValue_ = Slot::WrapException(info);
+            }
+            if (handler.catchPc != 0 && frameDepth_ > 0) {
+              if (!handler.isFinally && handler.catchVarIndex != -1) {
+                CurrentStack().emplace_back(thrownValue_);
+              }
+              frame_->pc = handler.catchPc;
+              AnchorIP();
+              handled = true;
+              break;
+            }
+          }
+          if (handled) continue;  // continue inner while loop with handler's pc
+          throw;  // no handler found — re-throw to outer catch
         }
 
         if (coroYieldRequested_) break;
@@ -7317,6 +7360,8 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
     hf->stack.resize(32);
     hf->stackDepth = frameDepth_;
     frameStack_.clear();
+    // Persist exception handlers for continuation in next slice
+    hf->exceptionHandlers = std::move(exceptionHandlers_);
     if (!coroYieldRequested_ && hf->state != CORO_WAITING) {
       hf->state = CORO_SUSPENDED;
     }

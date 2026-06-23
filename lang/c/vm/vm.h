@@ -464,6 +464,7 @@ struct HeapFrame : public GcHeader {
   Slot result;
   void *coroNativeContext{nullptr};  // Saved native function context for I/O resume
   bool coroResumingNative{false};    // True when re-dispatching yielded native instruction
+  std::vector<ExceptionHandler> exceptionHandlers;  // Persisted across coroutine slices
   HeapFrame() { refcount = 0; }
   ~HeapFrame() = default;
 };

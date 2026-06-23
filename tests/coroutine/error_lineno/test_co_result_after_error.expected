@@ -1,2 +1,2 @@
-// EXIT_CODE=1
-division by zero
+// EXIT_CODE=0
+caught:
