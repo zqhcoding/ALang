@@ -7134,6 +7134,7 @@ void VM::InstCo(ssize_t offset) {
   hf->stack.resize(32);  // Pre-allocate to avoid reallocation during nested calls
   hf->stackDepth = 2;
 
+  GcRef(reinterpret_cast<GcHeader *>(hf));
   readyQueue_.push_back(hf);
 
   Slot coroSlot = Slot::WrapCoro(hf);
@@ -7326,14 +7327,17 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
   coroSavedStack_ = nullptr;  // Clear GC visibility pointer first
   frameStack_.swap(savedStack);
   frameDepth_ = savedDepth;
+  frame_ = nullptr;
   moduleReturnedFlag_ = savedModuleReturned;
   openUpvalues_ = savedOpenUpvalues;
   exceptionHandlers_ = std::move(savedExceptionHandlers);
   thrownValue_ = std::move(savedThrownValue);
   inlineCache_ = std::move(savedInlineCache);
   storeCache_ = std::move(savedStoreCache);
-  frame_ = &frameStack_[frameDepth_ - 1];
-  AnchorIP();
+  if (frameDepth_ > 0) {
+    frame_ = &frameStack_[frameDepth_ - 1];
+    AnchorIP();
+  }
 
   if (exceptionHit) {
     coroYieldRequested_ = false;
@@ -7359,9 +7363,21 @@ void VM::RunCoroUntilDone(HeapFrame *hf) {
   while (hf->state != CORO_DONE) {
     int totalInsts = 0;
     totalInsts += RunCoroSlice(hf, kCoroYieldInterval);
-    for (auto *other : readyQueue_) {
-      if (other != hf && (other->state == CORO_READY || other->state == CORO_SUSPENDED)) {
+    for (size_t ri = 0; ri < readyQueue_.size();) {
+      auto *other = readyQueue_[ri];
+      if (other == hf) {
+        ++ri;
+        continue;
+      }
+      if (other->state == CORO_READY || other->state == CORO_SUSPENDED) {
         totalInsts += RunCoroSlice(other, kCoroYieldInterval);
+        ++ri;
+      } else if (other->state == CORO_DONE) {
+        GcUnref(reinterpret_cast<GcHeader *>(other));
+        readyQueue_[ri] = readyQueue_.back();
+        readyQueue_.pop_back();
+      } else {
+        ++ri;
       }
     }
     // Detect I/O-wait: coroutine yielded via CoroBlock — call blocking pump
@@ -7378,10 +7394,11 @@ void VM::RunCoroUntilDone(HeapFrame *hf) {
       stallCount = 0;
     }
   }
-  auto it = std::find(readyQueue_.begin(), readyQueue_.end(), hf);
-  if (it != readyQueue_.end()) {
-    readyQueue_.erase(it);
+  // Clean up main coroutine (and any remaining coroutines) from readyQueue_
+  for (auto *remaining : readyQueue_) {
+    GcUnref(reinterpret_cast<GcHeader *>(remaining));
   }
+  readyQueue_.clear();
 }
 
 void VM::InstImportNativeModule(ssize_t offset) {
