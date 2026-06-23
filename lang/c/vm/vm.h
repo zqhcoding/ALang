@@ -265,6 +265,7 @@ class Exception : public std::exception {
   ssize_t lineno_;
   int colStart_;
   int colLen_;
+  std::string filename_;
 
  public:
   Exception(const std::string &msg, ssize_t lineno, int colStart = 0, int colLen = 1)
@@ -278,14 +279,19 @@ class Exception : public std::exception {
   ssize_t lineno() const noexcept { return lineno_; }
   int colStart() const noexcept { return colStart_; }
   int colLen() const noexcept { return colLen_; }
+  const std::string &filename() const noexcept { return filename_; }
+  void setFilename(const std::string &f) { filename_ = f; }
   virtual bool isRuntimeError() const noexcept { return false; }
 };
 
 // RuntimeError — VM runtime errors (type mismatch, div by zero, etc.)
 class RuntimeError : public Exception {
  public:
-  RuntimeError(const std::string &msg, ssize_t lineno, int colStart = 0, int colLen = 1)
-      : Exception(msg, lineno, colStart, colLen) {}
+  RuntimeError(const std::string &msg, ssize_t lineno, int colStart = 0, int colLen = 1,
+               const std::string &filename = "")
+      : Exception(msg, lineno, colStart, colLen) {
+    if (!filename.empty()) setFilename(filename);
+  }
   bool isRuntimeError() const noexcept override { return true; }
 };
 

@@ -2924,10 +2924,6 @@ const std::vector<Constant> &VM::consts() const { return codes()[frame_->code].c
 const std::vector<InstCall> &VM::insts() const { return codes()[frame_->code].insts; }
 
 const std::string &VM::filename() const {
-  // Return the source file of the current frame's code, or fall back to the
-  // original filename.  Using sourceFile is more accurate because it reflects
-  // the file where the code was actually defined, not the outermost module in
-  // the frame stack.
   if (frame_ != nullptr && frame_->code < codes_.size()) {
     const auto &code = codes_[frame_->code];
     if (!code.sourceFile.empty()) {
@@ -3051,7 +3047,8 @@ Result VM::Run(const std::vector<Argument> &args) {
       msg = msg.substr(kCoroPrefix.size());
     }
     int line = ex.lineno() != -1 ? ex.lineno() : GetCurrentLineno();
-    ::ReportError(filename(), line, ex.colStart(), ex.colLen(), msg);
+    const std::string &fn = !ex.filename().empty() ? ex.filename() : filename();
+    ::ReportError(fn, line, ex.colStart(), ex.colLen(), msg);
     exit(EXIT_FAILURE);
   }
 
@@ -7221,6 +7218,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
   }
   int instCount = 0;
   bool exceptionHit = false;
+  std::string caughtFilename;
 
   try {
     while (frameDepth_ > 0 && instCount < maxInsts && !coroYieldRequested_) {
@@ -7321,6 +7319,8 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
     }
   } catch (Exception &e) {
     exceptionHit = true;
+    caughtFilename = filename();
+    e.setFilename(caughtFilename);
     coroExceptionMsg_ = e.what();
     coroExceptionLineno_ = e.lineno();
     coroExceptionColStart_ = e.colStart();
@@ -7397,9 +7397,10 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
     const std::string kCoroErrPrefix = "error: unhandled exception in coroutine: ";
     const std::string &msg = coroExceptionMsg_;
     if (msg.size() >= kCoroErrPrefix.size() && msg.compare(0, kCoroErrPrefix.size(), kCoroErrPrefix) == 0) {
-      throw RuntimeError(msg, coroExceptionLineno_, coroExceptionColStart_, coroExceptionColLen_);
+      throw RuntimeError(msg, coroExceptionLineno_, coroExceptionColStart_, coroExceptionColLen_, caughtFilename);
     } else {
-      throw RuntimeError(kCoroErrPrefix + msg, coroExceptionLineno_, coroExceptionColStart_, coroExceptionColLen_);
+      throw RuntimeError(kCoroErrPrefix + msg, coroExceptionLineno_, coroExceptionColStart_, coroExceptionColLen_,
+                         caughtFilename);
     }
   }
 
