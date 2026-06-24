@@ -144,6 +144,9 @@ struct Code {
   std::vector<std::string> freeVarNames;  // Free variables captured from enclosing scopes
   std::vector<bool> symbolPrivate;        // Parallel to symbols[], true if symbol is _-prefix (private)
   std::set<std::string> privateMethods;   // Method names starting with _ (private access restricted)
+  // Member name sets for O(1) implicit this detection (populated during CompileClass)
+  std::unordered_set<std::string> classMethodNames;  // Method names of this class (including inherited)
+  std::unordered_set<std::string> classAttrNames;    // Attribute names of this class (including inherited)
 };
 typedef Code *CodePtr;
 

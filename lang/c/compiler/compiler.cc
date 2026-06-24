@@ -1847,6 +1847,18 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
               LOG_OUT << "Inherited nested class: " << nestedName << " from " << baseName;
             }
           }
+
+          // Propagate inherited method and attribute names from parent's code entry
+          // so they are available during method body compilation (forward ref support).
+          size_t parentCodeIdx = baseInfo.classCodeIndex;
+          if (parentCodeIdx < codes_.size() && codes_[parentCodeIdx].type == CodeClass) {
+            for (const auto &mn : codes_[parentCodeIdx].classMethodNames) {
+              codes_[classCodeIndex].classMethodNames.insert(mn);
+            }
+            for (const auto &an : codes_[parentCodeIdx].classAttrNames) {
+              codes_[classCodeIndex].classAttrNames.insert(an);
+            }
+          }
         }
       }
     }
@@ -1910,6 +1922,7 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
 
         // Add to classAttrs for tracking
         classAttrs.emplace_back(attrName, assignStmt.value);
+        codes_[classCodeIndex].classAttrNames.insert(attrName);
 
         // Add constant placeholder (empty if no default, actual value if has default)
         if (assignStmt.value != nullptr) {
@@ -1930,6 +1943,7 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
 
         // No default value
         classAttrs.emplace_back(attrName, nullptr);
+        codes_[classCodeIndex].classAttrNames.insert(attrName);
         LOG_OUT << "Class attribute: " << attrName << " (no default, expr stmt)";
       }
     }
@@ -1966,6 +1980,7 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
         size_t methodCodeIdx = codes_.size();
         codes_.emplace_back(std::move(methodCode));
         methodCodeMap[mName] = methodCodeIdx;
+        codes_[classCodeIndex].classMethodNames.insert(mName);
       }
     }
   }
@@ -2211,6 +2226,13 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
           if (codes_[classCodeIndex].methodTable.find(methodEntry.first) == codes_[classCodeIndex].methodTable.end()) {
             codes_[classCodeIndex].methodTable[methodEntry.first] = methodEntry.second;
           }
+        }
+        // Propagate inherited method and attribute names from parent
+        for (const auto &mn : codes_[j - 1].classMethodNames) {
+          codes_[classCodeIndex].classMethodNames.insert(mn);
+        }
+        for (const auto &an : codes_[j - 1].classAttrNames) {
+          codes_[classCodeIndex].classAttrNames.insert(an);
         }
         break;
       }
@@ -4939,110 +4961,58 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
       return true;
     }
 
-    // (4) Method table: implicit this.method() call (including recursion within methods).
+    // (4) Implicit this.method() call via pre-built class member sets.
     // Priority after local functions (3), before global functions (5).
-    // A bare name matching a class method compiles as this.method(args).
-    // Scans codes_ directly because methodTable is populated only after
-    // ALL methods are compiled (at the end of CompileClass).
-    bool isMethodCall = false;
+    // Uses O(1) set lookup instead of scanning codes_.
     if (CurrentCode().type == CodeFunction) {
       size_t classIdx = CurrentCode().parentClassCodeIndex;
-      if (classIdx > 0 && classIdx < codes_.size() && codes_[classIdx].type == CodeClass) {
-        // Scan codes_ for methods of this class that are already compiled
-        for (size_t ci = classIdx + 1; ci < codes_.size(); ++ci) {
-          if (codes_[ci].type == CodeFunction && codes_[ci].parentClassCodeIndex == classIdx) {
-            const auto &fullName = codes_[ci].name;
-            size_t pos = fullName.find("::");
-            if (pos != std::string::npos && pos + 2 < fullName.size() && fullName.substr(pos + 2) == funcName) {
-              isMethodCall = true;
-              break;
-            }
+      if (classIdx > 0 && classIdx < codes_.size() && codes_[classIdx].type == CodeClass &&
+          (codes_[classIdx].classMethodNames.count(funcName) ||
+           codes_[classIdx].classAttrNames.count(funcName))) {
+        ssize_t thisIndex = FindSymbolIndex("this");
+        if (thisIndex != -1) {
+          int callColLen = expr->columnEnd - expr->columnStart;
+          if (callColLen < 1) {
+            callColLen = 1;
           }
-        }
-        // Also check the methodTable for inherited methods (already populated
-        // from parent classes during CompileClass)
-        if (!isMethodCall) {
-          isMethodCall = (codes_[classIdx].methodTable.count(funcName) > 0);
-        }
-        // If still not found, check parent class codes for inherited methods
-        // (useful during compilation when methodTable is not yet built)
-        if (!isMethodCall) {
-          for (const auto &baseName : codes_[classIdx].baseClassNames) {
-            for (size_t j = codes_.size(); j > 0; --j) {
-              size_t ci = j - 1;
-              if (codes_[ci].type == CodeClass && codes_[ci].name == baseName) {
-                // Check this parent's methodTable first (already populated)
-                if (codes_[ci].methodTable.count(funcName) > 0) {
-                  isMethodCall = true;
-                  break;
-                }
-                // Also scan parent's methods in codes_
-                for (size_t k = ci + 1; k < codes_.size(); ++k) {
-                  if (codes_[k].type == CodeFunction && codes_[k].parentClassCodeIndex == ci) {
-                    const auto &fullName = codes_[k].name;
-                    size_t pos = fullName.find("::");
-                    if (pos != std::string::npos && pos + 2 < fullName.size() && fullName.substr(pos + 2) == funcName) {
-                      isMethodCall = true;
-                      break;
-                    }
-                  }
-                }
-                if (isMethodCall) {
-                  break;
-                }
-              }
-            }
-            if (isMethodCall) {
-              break;
-            }
-          }
-        }
-      }
-    }
-    if (isMethodCall) {
-      ssize_t thisIndex = FindSymbolIndex("this");
-      if (thisIndex != -1) {
-        int callColLen = expr->columnEnd - expr->columnStart;
-        if (callColLen < 1) {
-          callColLen = 1;
-        }
 
-        // Load 'this' object
-        InstCall loadThis = {.inst = Inst_LoadLocal,
-                             .offset = thisIndex,
-                             .lineno = lineno,
-                             .colStart = funcNameExpr->columnStart,
-                             .colLen = callColLen};
-        AddInstruction(loadThis);
-
-        // Load method name as string constant
-        ssize_t methodNameIndex = constantPool(CurrentCodeIndex()).size();
-        Constant methodConst;
-        methodConst.type = ConstType_str;
-        methodConst.value.str = funcName.c_str();
-        constantPool(CurrentCodeIndex()).emplace_back(methodConst);
-        InstCall loadMethodName = {.inst = Inst_LoadConst,
-                                   .offset = methodNameIndex,
-                                   .lineno = lineno,
-                                   .colStart = funcNameExpr->columnStart,
-                                   .colLen = callColLen};
-        AddInstruction(loadMethodName);
-
-        // Push arguments
-        const auto &argsList = expr->expr.Call.list->expr.List;
-        for (size_t i = 0; i < argsList.len; ++i) {
-          CallExprHandler(argsList.values[i]);
-        }
-
-        // CallMethod instruction
-        InstCall callMethod = {.inst = Inst_CallMethod,
-                               .offset = static_cast<ssize_t>(argsList.len),
-                               .lineno = expr->lineStart,
-                               .colStart = expr->columnStart,
+          // Load 'this' object
+          InstCall loadThis = {.inst = Inst_LoadLocal,
+                               .offset = thisIndex,
+                               .lineno = lineno,
+                               .colStart = funcNameExpr->columnStart,
                                .colLen = callColLen};
-        AddInstruction(callMethod);
-        LOG_OUT << "Call method (implicit this): " << funcName << " with " << argsList.len << " args";
-        return true;
+          AddInstruction(loadThis);
+
+          // Load method name as string constant
+          ssize_t methodNameIndex = constantPool(CurrentCodeIndex()).size();
+          Constant methodConst;
+          methodConst.type = ConstType_str;
+          methodConst.value.str = funcName.c_str();
+          constantPool(CurrentCodeIndex()).emplace_back(methodConst);
+          InstCall loadMethodName = {.inst = Inst_LoadConst,
+                                     .offset = methodNameIndex,
+                                     .lineno = lineno,
+                                     .colStart = funcNameExpr->columnStart,
+                                     .colLen = callColLen};
+          AddInstruction(loadMethodName);
+
+          // Push arguments
+          const auto &argsList = expr->expr.Call.list->expr.List;
+          for (size_t i = 0; i < argsList.len; ++i) {
+            CallExprHandler(argsList.values[i]);
+          }
+
+          // CallMethod instruction
+          InstCall callMethod = {.inst = Inst_CallMethod,
+                                 .offset = static_cast<ssize_t>(argsList.len),
+                                 .lineno = expr->lineStart,
+                                 .colStart = expr->columnStart,
+                                 .colLen = callColLen};
+          AddInstruction(callMethod);
+          LOG_OUT << "Call method (implicit this): " << funcName << " with " << argsList.len << " args";
+          return true;
+        }
       }
     }
 
@@ -5320,15 +5290,13 @@ bool Compiler::CompileName(ExprConstPtr expr) {
     return true;
   }
 
-  // Try scope chain (parent scopes for closure/class nesting)
-  size_t foundCodeIndex;
-  int depth;
-  auto scopeIndex = FindSymbolInScopeChain(name, foundCodeIndex, depth);
-
-  if (scopeIndex != -1 && depth > 0) {
-    // Check if the found scope is a class — class attributes are on the object instance,
-    // accessible via this.attr, not as upvalues (init frame is temporary and destroyed).
-    if (codes_[foundCodeIndex].type == CodeClass) {
+  // Check if name is a class member (implicit this.xxx) via O(1) set lookup.
+  // Priority: local vars (above) > class members > scope chain > globals.
+  if (CurrentCode().type == CodeFunction) {
+    size_t classIdx = CurrentCode().parentClassCodeIndex;
+    if (classIdx > 0 && classIdx < codes_.size() && codes_[classIdx].type == CodeClass &&
+        (codes_[classIdx].classMethodNames.count(name) ||
+         codes_[classIdx].classAttrNames.count(name))) {
       ssize_t thisIndex = FindSymbolIndex("this");
       if (thisIndex != -1) {
         InstCall loadThis = {.inst = Inst_LoadLocal,
@@ -5345,11 +5313,18 @@ bool Compiler::CompileName(ExprConstPtr expr) {
                              .colStart = expr->columnStart,
                              .colLen = nameColLen};
         AddInstruction(loadAttr);
-        LOG_OUT << "name: " << name << ", class attr via this." << name << " (depth " << depth << ")";
+        LOG_OUT << "name: " << name << ", class member via this." << name;
         return true;
       }
     }
+  }
 
+  // Try scope chain (parent scopes for closure/class nesting)
+  size_t foundCodeIndex;
+  int depth;
+  auto scopeIndex = FindSymbolInScopeChain(name, foundCodeIndex, depth);
+
+  if (scopeIndex != -1 && depth > 0) {
     // Found in parent function/class scope - use Inst_LoadUpvalue
     ssize_t upvalIndex = UpvalueIndexForName(name);
     PropagateFreeVar(name, depth);
