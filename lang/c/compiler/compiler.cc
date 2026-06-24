@@ -1934,36 +1934,71 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
       }
     }
 
-    // Methods are Function statements inside class
-    if (child->type == StmtType_Function) {
+    // (Methods are handled in separate passes below)
+  }
+
+  // Pre-create method CodeFunction entries for forward reference support.
+  // This ensures all method code entries exist in codes_ before any method
+  // body is compiled, so forward references (A1 -> A2 where A2 is defined later) work.
+  std::unordered_map<std::string, size_t> methodCodeMap;
+  for (size_t i = 0; i < classStmt.len; ++i) {
+    StmtConstPtr child = classStmt.body[i];
+    if (child != nullptr && child->type == StmtType_Function) {
       const auto &methodStmt = child->stmt.Function;
       ExprConstPtr methodName = methodStmt.name;
       if (methodName != nullptr && methodName->type == ExprType_Name) {
         const auto mName = *methodName->expr.Name.identifier;
 
-        // Create method code entry
         int methodColLen = methodName->columnEnd - methodName->columnStart;
         if (methodColLen < 1) {
           methodColLen = 1;
         }
         InstCall defineMethod = {.inst = Inst_DefineFunc,
-                                 .offset = static_cast<ssize_t>(codes().size()),
+                                 .offset = static_cast<ssize_t>(codes_.size()),
                                  .lineno = methodName->lineStart,
                                  .colStart = methodName->columnStart,
                                  .colLen = methodColLen};
         AddInstruction(defineMethod);
 
         Code methodCode{.type = CodeFunction, .name = className + "::" + mName};
-        methodCode.parentClassCodeIndex = classCodeIndex;  // Record parent class for inherited method closure
+        methodCode.parentClassCodeIndex = classCodeIndex;
         methodCode.sourceFile = filename_;
-        codeStack_.emplace(codes_.size());
+        size_t methodCodeIdx = codes_.size();
+        codes_.emplace_back(std::move(methodCode));
+        methodCodeMap[mName] = methodCodeIdx;
+      }
+    }
+  }
+
+  // Compile method bodies using pre-created CodeFunction entries.
+  // Method bodies are compiled after all entries exist in codes_, allowing
+  // forward references to resolve correctly during CompileCall.
+  for (size_t i = 0; i < classStmt.len; ++i) {
+    StmtConstPtr child = classStmt.body[i];
+    if (child != nullptr && child->type == StmtType_Function) {
+      const auto &methodStmt = child->stmt.Function;
+      ExprConstPtr methodName = methodStmt.name;
+      if (methodName != nullptr && methodName->type == ExprType_Name) {
+        const auto mName = *methodName->expr.Name.identifier;
+
+        auto mapIt = methodCodeMap.find(mName);
+        if (mapIt == methodCodeMap.end()) {
+          continue;
+        }
+        size_t methodCodeIdx = mapIt->second;
+
+        int methodColLen = methodName->columnEnd - methodName->columnStart;
+        if (methodColLen < 1) {
+          methodColLen = 1;
+        }
+
+        codeStack_.emplace(methodCodeIdx);
         outerScopeSymbolVec_.emplace_back();
         outerScopeSymbolIndex_.emplace_back();
         classAttrRefs_.emplace_back();
         globalRefNames_.emplace_back();
-        codes_.emplace_back(std::move(methodCode));
 
-        Code *mCode = &codes_.back();
+        Code *mCode = &codes_[methodCodeIdx];
 
         // Add 'this' as first parameter
         mCode->argNames.emplace_back("this");
@@ -1996,7 +2031,6 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
 
         // Constructors should return 'this' object
         if (mName == className) {
-          // Load 'this' and return it
           InstCall loadThis = {.inst = Inst_LoadLocal,
                                .offset = thisIndex,
                                .lineno = methodName->lineStart,
@@ -2010,7 +2044,6 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
                               .colLen = methodColLen};
           AddInstruction(retThis);
         } else {
-          // Add implicit return void if needed
           if (!IsReturnLikeInst(lastInst_.inst)) {
             InstCall ret = {.inst = Inst_ReturnVal,
                             .offset = -1,
@@ -2022,7 +2055,6 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
         }
 
         // Snapshot free variables for this method
-        size_t methodCodeIdx = codeStack_.top();
         codes_[methodCodeIdx].freeVarNames = std::move(CurrentOuterScopeSymbols());
         outerScopeSymbolVec_.pop_back();
         outerScopeSymbolIndex_.pop_back();
@@ -2030,9 +2062,6 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
         globalRefNames_.pop_back();
         codeStack_.pop();
       }
-    } else {
-      // Non-function statements in class body: skip (already handled as attributes above)
-      // Attributes are pure metadata, no execution instructions needed
     }
   }
 
