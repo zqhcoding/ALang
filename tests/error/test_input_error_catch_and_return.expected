@@ -1,0 +1,2 @@
+// EXIT_CODE=0
+e: /media/zqh/data/repo/alang/tests/error/test_input_error_catch_and_return.al:5:8: error: invalid input for int type: 

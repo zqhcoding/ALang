@@ -4923,8 +4923,11 @@ void VM::InstReturnVal(ssize_t offset) {
   }
 
   // Module-level return (frameDepth_ == 1): no parent frame to pass value to.
-  // The dispatch loop's module_return_check handler will return the stack value.
+  // The dispatch loop's module_check handler will break out of the inner loop
+  // when pc >= instsCount. Set pc to instsCount so that a return in the middle
+  // of the bytecode (e.g. inside a try/catch body) correctly stops execution.
   if (frameDepth_ == 1) {
+    frame_->pc = frame_->instsCount;
     moduleReturnedFlag_ = true;
     return;
   }
@@ -7377,10 +7380,14 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
 #ifdef __GNUC__
           goto *dispatch_table[instType];
 
-#define INSTRUCTION(I)                               \
-  do_##I : Inst##I(offset);                          \
-  if (coroYieldRequested_) break;                     \
-  if (moduleReturnedFlag_) goto module_check;         \
+#define INSTRUCTION(I)       \
+  do_##I : Inst##I(offset);  \
+  if (coroYieldRequested_) { \
+    break;                   \
+  }                          \
+  if (moduleReturnedFlag_) { \
+    goto module_check;       \
+  }                          \
   continue;
 #include "compiler/instruction.list"
 #include "compiler/instruction_opt.list"
@@ -7391,8 +7398,12 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
 
         module_check:
           moduleReturnedFlag_ = false;
-          if (frameDepth_ == 0) break;
-          if (frame_->pc >= frame_->instsCount) break;
+          if (frameDepth_ == 0) {
+            break;
+          }
+          if (frame_->pc >= frame_->instsCount) {
+            break;
+          }
           continue;
 
 #else  // !__GNUC__
@@ -8069,7 +8080,10 @@ void VM::InstBinaryAddReturn(ssize_t offset) {
   }
 
   // Module-level return (frameDepth_ == 1): result already on CurrentStack.
+  // Set pc to instsCount so the dispatch loop's module_check breaks
+  // out of the inner loop instead of continuing past the return.
   if (frameDepth_ == 1) {
+    frame_->pc = frame_->instsCount;
     moduleReturnedFlag_ = true;
     return;
   }
