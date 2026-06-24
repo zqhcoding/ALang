@@ -242,10 +242,6 @@ void GcCollector::ClearChildSlots(GcHeader *obj) {
       o->arrayData = nullptr;
       o->dictData = nullptr;
       o->setData = nullptr;
-      if (o->waitData != nullptr) {
-        delete o->waitData;
-        o->waitData = nullptr;
-      }
       break;
     }
     case GcType_Array: {

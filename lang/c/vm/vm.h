@@ -397,11 +397,6 @@ struct Set {
 };
 
 // Object instance: stores attributes and reference to class definition
-struct WaitGroupData {
-  int counter{0};
-  std::vector<HeapFrame *> waiters;
-};
-
 struct Object {
   GcHeader header;                              // GC header (MUST be first field)
   std::string className;                        // Class name
@@ -410,7 +405,6 @@ struct Object {
   Array *arrayData{nullptr};                    // Optional array data for list objects
   Dict *dictData{nullptr};                      // Optional dict data for dict objects
   Set *setData{nullptr};                        // Optional set data for set objects
-  WaitGroupData *waitData{nullptr};             // Optional waitGroup data
 };
 
 using Argument = Slot;  // Argument is also a Slot.
@@ -887,7 +881,6 @@ class VM {
   void InstLoadUpvalue(ssize_t offset);
   void InstStoreUpvalue(ssize_t offset);
   void InstCo(ssize_t offset);
-  void InstYield(ssize_t offset);
   void InstImportNativeModule(ssize_t offset);
 
   // === Coroutine scheduler ===
@@ -1042,7 +1035,6 @@ class VM {
 
   // Handle set method dispatch
   Slot HandleSetMethod(Object *set, const std::string &method, const std::vector<Slot> &args);
-  Slot HandleWaitGroupMethod(Object *wg, const std::string &method, const std::vector<Slot> &args);
 
   // Call a function and collect its return value (local execution loop)
   Slot CallFunctionAndReturn(size_t codeIndex, Object *moduleObject, Upvalue **upvalues,

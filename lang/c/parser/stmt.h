@@ -532,18 +532,6 @@ static inline bool Match(TokenConstPtr token) {
   return false;
 }
 }  // namespace ExternPattern
-
-namespace YieldPattern {
-static inline bool Match(TokenConstPtr token) {
-  if (token == nullptr) {
-    return false;
-  }
-  if (token->type == TokenType_Keyword && token->data.kw == KwId_yield) {
-    return true;
-  }
-  return false;
-}
-}  // namespace YieldPattern
 }  // namespace StmtPattern
 
 #ifdef DEBUG
@@ -1047,16 +1035,6 @@ static inline StmtPtr MakeThrowStmt(ExprConstPtr value) {
     stmt->columnStart = value->columnStart;
     stmt->columnEnd = value->columnEnd;
   }
-  RETURN_AND_TRACE_STMT_NODE(stmt);
-}
-
-static inline StmtPtr MakeYieldStmt(TokenConstPtr token) {
-  StmtPtr stmt = NewStmt();
-  stmt->type = StmtType_Yield;
-  stmt->lineStart = token->lineStart;
-  stmt->lineEnd = token->lineEnd;
-  stmt->columnStart = token->columnStart;
-  stmt->columnEnd = token->columnEnd;
   RETURN_AND_TRACE_STMT_NODE(stmt);
 }
 

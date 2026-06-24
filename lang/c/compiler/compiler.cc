@@ -3313,21 +3313,6 @@ bool Compiler::CompileThrow(StmtConstPtr stmt) {
   return true;
 }
 
-bool Compiler::CompileYield(StmtConstPtr stmt) {
-  CHECK_IF_NULL(stmt);
-  LOG_OUT << ToString(stmt);
-  if (stmt->type != StmtType_Yield) {
-    return false;
-  }
-  int yieldColLen = stmt->columnEnd - stmt->columnStart;
-  if (yieldColLen < 1) {
-    yieldColLen = 1;
-  }
-  AddInstruction(
-    {.inst = Inst_Yield, .offset = 0, .lineno = stmt->lineStart, .colStart = stmt->columnStart, .colLen = yieldColLen});
-  return true;
-}
-
 bool Compiler::CompileExtern(StmtConstPtr stmt) {
   CHECK_IF_NULL(stmt);
   LOG_OUT << ToString(stmt);
@@ -5753,7 +5738,6 @@ void Compiler::InitIntrinsicSymbols() {
   AddGlobalSymbol("feedInput");
   AddGlobalSymbol("setRawMode");
   AddGlobalSymbol("readRaw");
-  AddGlobalSymbol("waitGroup");
   intrinsicSize_ = symbolPool(0).size();
 }
 

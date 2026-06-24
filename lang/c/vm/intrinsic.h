@@ -44,7 +44,6 @@ enum IntrinsicType {
   IntrinsicType_feedInput,
   IntrinsicType_setRawMode,
   IntrinsicType_readRaw,
-  IntrinsicType_waitGroup,
 };
 #undef TYPE
 

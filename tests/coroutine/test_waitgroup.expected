@@ -1,6 +1,0 @@
-// EXIT_CODE=0
-single done
-multi done
-add after start done
-immediate done
-all waitGroup tests passed

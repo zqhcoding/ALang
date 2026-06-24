@@ -337,9 +337,6 @@ const std::string ToString(StmtConstPtr stmt) {
       }
       return result + "}";
     }
-    case StmtType_Yield: {
-      return "Yield";
-    }
     case StmtType_Extern: {
       return "Extern";
     }

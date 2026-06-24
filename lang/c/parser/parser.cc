@@ -1948,15 +1948,6 @@ StmtPtr Parser::ParseThrow() {
   return stmt;
 }
 
-StmtPtr Parser::ParseYield() {
-  if (StmtPattern::YieldPattern::Match(CurrentToken())) {
-    TokenConstPtr token = CurrentToken();
-    RemoveToken();
-    return MakeYieldStmt(token);
-  }
-  return nullptr;
-}
-
 StmtPtr Parser::ParseExtern() {
   if (!StmtPattern::ExternPattern::Match(CurrentToken())) {
     return nullptr;
@@ -2090,11 +2081,6 @@ StmtPtr Parser::ParserCode() {
   }
   // Throw statement.
   stmt = ParseThrow();
-  if (stmt != nullptr || Finish()) {
-    return stmt;
-  }
-  // Yield statement.
-  stmt = ParseYield();
   if (stmt != nullptr || Finish()) {
     return stmt;
   }
