@@ -390,6 +390,8 @@ static void NetHvHttpDoAsync(const char *method, const char *url,
     }
   }
 
+  hlogi("[HTTP] >>> %s %s bodySize=%d headers=%d", method, url, bodyLen, numHeaders);
+
   auto *marshal = new HttpMarshalCtx{cb, ctx, nullptr};
 
   if (s_httpClient == nullptr) {

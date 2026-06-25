@@ -12,12 +12,21 @@
 #include "lang_module.h"
 
 #include <hv/hlog.h>
+#include <cstdlib>
 
 AL_API int LangModuleInit(LangModuleApi *api) {
 #ifdef ENABLE_LIBHV_LOG
-  // -L flag: enable libhv file logging (libhv.YYYYMMDD.log)
+  // Enable libhv file logging (libhv.YYYYMMDD.log).
+  // Runtime level controlled by AL_NET_LOG env var (numeric):
+  //   0=VERBOSE, 1=DEBUG, 2=INFO, 6=SILENT, unset=DISABLED (default)
   hlog_set_file("libhv");
-  hlog_set_level(LOG_LEVEL_INFO);
+  const char *netLog = getenv("AL_NET_LOG");
+  if (netLog != nullptr && netLog[0] != '\0') {
+    int level = atoi(netLog);
+    hlog_set_level(level);
+  } else {
+    hlog_disable();
+  }
 #else
   // Default: suppress libhv log file entirely (file never created)
   hlog_disable();

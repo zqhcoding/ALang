@@ -21,12 +21,14 @@ check_debug_log_out()
 include_directories(${PROJECT_SOURCE_DIR}/lang/api)
 include_directories(${CMAKE_CURRENT_SOURCE_DIR})
 
-# Enable libhv file logging (libhv.YYYYMMDD.log). Set by build.sh -L flag via
-# the ENABLE_LIBHV_LOG environment variable. NOT a cached cmake option so that
-# incremental builds after a prior -L build correctly default to OFF.
-if(DEFINED ENV{ENABLE_LIBHV_LOG} AND "$ENV{ENABLE_LIBHV_LOG}" STREQUAL "1")
+# Enable libhv file logging (libhv.YYYYMMDD.log). Default ON via build.sh.
+# Use -L OFF to disable at compile time.
+# Runtime log level controlled by AL_NET_LOG env var (numeric: 0=VERBOSE, 1=DEBUG, 2=INFO, 6=SILENT).
+if(NOT "$ENV{ENABLE_LIBHV_LOG}" STREQUAL "0")
   add_definitions(-DENABLE_LIBHV_LOG)
-  message("-- libhv file logging ENABLED for net module")
+  message("-- libhv file logging ENABLED (use -L OFF to disable)")
+else()
+  message("-- libhv file logging DISABLED by -L OFF")
 endif()
 
 # Prepare libhv module

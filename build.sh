@@ -9,7 +9,7 @@ VERSION="v0.1"
 usage()
 {
   echo "Usage:"
-  echo "bash build.sh [-D] [-d [lexer,parser,compiler,vm,tensor,ops,runtime,py]] [-i] [-h] [-L]"
+  echo "bash build.sh [-D] [-d [lexer,parser,compiler,vm,tensor,ops,runtime,py]] [-i] [-h] [-L ON|OFF]"
   echo ""
   echo "Options:"
   echo "    -d Enable log print of modules, separated by comma(eg. -d parser,compiler),"
@@ -18,7 +18,7 @@ usage()
   echo "    -i Enable increment building, default off"
   echo "    -D Debug version (O0 + debug symbols), default Release version (O3)"
   echo "    -r Enable run tensor, default off"
-  echo "    -L Enable libhv file logging (libhv.YYYYMMDD.log), default off"
+  echo "    -L ON|OFF Enable/disable libhv file logging (libhv.YYYYMMDD.log), default ON"
   echo "    -A Enable AddressSanitizer (ASAN), default off"
 }
 
@@ -31,7 +31,7 @@ default_options()
 
 process_options()
 {
-    while getopts 'Dd:hirLA' OPT; do
+    while getopts 'Dd:hirL:A' OPT; do
         case $OPT in
             D)
                 # Debug version or not.
@@ -49,7 +49,7 @@ process_options()
                 ;;
             i) export INC_BUILD=1;;
             r) export RUN_TENSOR="-DENABLE_RUN_TENSOR=on";;
-            L) export ENABLE_LIBHV_LOG=1;;
+            L) export ENABLE_LIBHV_LOG="$OPTARG";;
             A)
                 # AddressSanitizer
                 export DEBUG="-DDEBUG=on"

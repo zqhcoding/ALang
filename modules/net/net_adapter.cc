@@ -11,6 +11,8 @@
 #include "net_adapter.h"
 #include "net_hv.h"
 
+#include <hv/hlog.h>
+
 #include <cstdlib>
 #include <cstring>
 #include <cstdio>
@@ -493,9 +495,20 @@ static void OnHttpResponse(void *ctxPtr, NetHvHttpResult *result) {
     result->body = nullptr;         // Prevent double-free in HttpMarshalCallback
     ctx->resultInt = result->bodyLen;
     ctx->resultType = 3;  // string result
+
+    hlogi("[HTTP] <<< status=%d bodyLen=%d", result->status, result->bodyLen);
+    if (result->bodyLen == 0) {
+      hlogw("[HTTP] Empty body! status=%d — may indicate stale keep-alive or server issue", result->status);
+    }
   } else {
     ctx->resultStr = nullptr;
     ctx->resultType = 0;  // void result (error)
+
+    if (result != nullptr) {
+      hloge("[HTTP] <<< status=%d (body is null)", result->status);
+    } else {
+      hloge("[HTTP] <<< result is null (request failed or timed out)");
+    }
   }
 
   auto *api = (LangModuleApi *)ctx->alangApi;
