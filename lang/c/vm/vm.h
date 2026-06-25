@@ -1388,8 +1388,19 @@ class VM {
       LOG_OUT << "compare OO result: " << (res ? "true" : "false") << ", " << ToString(lhs) << ' ' << #CompareOpSymbol \
               << ' ' << ToString(rhs);                                                                                 \
       return res;                                                                                                      \
+    } else if (lhs.type == rhs.type) {                                                                                 \
+      /* Same unhandled type: compare by offset/addr */                                                                \
+      bool res = (strcmp(#CompareOpSymbol, "==") == 0) ? (lhs.value.offset == rhs.value.offset) : true;                \
+      if (strcmp(#CompareOpSymbol, "!=") == 0) res = (lhs.value.offset != rhs.value.offset);                           \
+      LOG_OUT << "compare TT result: " << (res ? "true" : "false") << ", " << ToString(lhs) << ' ' << #CompareOpSymbol \
+              << ' ' << ToString(rhs);                                                                                 \
+      return res;                                                                                                      \
     } else {                                                                                                           \
-      throw std::runtime_error("Unexcepted constant");                                                                 \
+      /* Different types: != is true, == is false, ordering is false */                                                \
+      bool res = (strcmp(#CompareOpSymbol, "!=") == 0);                                                                \
+      LOG_OUT << "compare XX result: " << (res ? "true" : "false") << ", " << ToString(lhs) << ' ' << #CompareOpSymbol \
+              << ' ' << ToString(rhs);                                                                                 \
+      return res;                                                                                                      \
     }                                                                                                                  \
   }
 // Slot conversion helpers (defined in module_api.cc)
