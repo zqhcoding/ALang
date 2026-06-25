@@ -436,7 +436,7 @@ static inline ExprPtr MakeUnaryExpr(TokenConstPtr op, ExprConstPtr operand) {
 static inline ExprPtr MakeNameExpr(TokenConstPtr name) {
   ExprPtr expr = NewExpr();
   expr->type = ExprType_Name;
-  expr->expr.Name.identifier = &name->name;
+  expr->expr.Name.identifier = new std::string(name->name);
   expr->lineStart = name->lineStart;
   expr->lineEnd = name->lineEnd;
   expr->columnStart = name->columnStart;
@@ -471,7 +471,7 @@ static inline ExprPtr MakeListExpr(TokenConstPtr start, TokenConstPtr end, Exprs
   ExprPtr expr = NewExpr();
   expr->type = ExprType_List;
   expr->expr.List.len = elements.size();
-  expr->expr.List.values = (ExprConstPtr *)malloc(sizeof(ExprConstPtr) * elements.size());
+  expr->expr.List.values = elements.size() > 0 ? (ExprConstPtr *)malloc(sizeof(ExprConstPtr) * elements.size()) : nullptr;
   for (size_t i = 0; i < elements.size(); ++i) {
     expr->expr.List.values[i] = elements[i];
   }
@@ -486,8 +486,8 @@ static inline ExprPtr MakeDictExpr(TokenConstPtr start, TokenConstPtr end, Exprs
   ExprPtr expr = NewExpr();
   expr->type = ExprType_Dict;
   expr->expr.Dict.len = keys.size();
-  expr->expr.Dict.keys = (ExprConstPtr *)malloc(sizeof(ExprConstPtr) * keys.size());
-  expr->expr.Dict.values = (ExprConstPtr *)malloc(sizeof(ExprConstPtr) * values.size());
+  expr->expr.Dict.keys = keys.size() > 0 ? (ExprConstPtr *)malloc(sizeof(ExprConstPtr) * keys.size()) : nullptr;
+  expr->expr.Dict.values = values.size() > 0 ? (ExprConstPtr *)malloc(sizeof(ExprConstPtr) * values.size()) : nullptr;
   for (size_t i = 0; i < keys.size(); ++i) {
     expr->expr.Dict.keys[i] = keys[i];
     expr->expr.Dict.values[i] = values[i];
@@ -503,7 +503,7 @@ static inline ExprPtr MakeSetExpr(TokenConstPtr start, TokenConstPtr end, Exprs 
   ExprPtr expr = NewExpr();
   expr->type = ExprType_Set;
   expr->expr.Set.len = elements.size();
-  expr->expr.Set.values = (ExprConstPtr *)malloc(sizeof(ExprConstPtr) * elements.size());
+  expr->expr.Set.values = elements.size() > 0 ? (ExprConstPtr *)malloc(sizeof(ExprConstPtr) * elements.size()) : nullptr;
   for (size_t i = 0; i < elements.size(); ++i) {
     expr->expr.Set.values[i] = elements[i];
   }

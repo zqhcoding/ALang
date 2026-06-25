@@ -697,12 +697,12 @@ static inline StmtPtr MakeGraphStmt(ExprConstPtr id, const Stmts &args, const St
   stmt->type = StmtType_Graph;
   stmt->stmt.Graph.name = id;
   stmt->stmt.Graph.argsLen = args.size();
-  stmt->stmt.Graph.args = (StmtConstPtr *)malloc(sizeof(StmtConstPtr) * args.size());
+  stmt->stmt.Graph.args = args.size() > 0 ? (StmtConstPtr *)malloc(sizeof(StmtConstPtr) * args.size()) : nullptr;
   for (size_t i = 0; i < args.size(); ++i) {
     stmt->stmt.Graph.args[i] = args[i];
   }
   stmt->stmt.Graph.len = body.size();
-  stmt->stmt.Graph.body = (StmtConstPtr *)malloc(sizeof(StmtConstPtr) * body.size());
+  stmt->stmt.Graph.body = body.size() > 0 ? (StmtConstPtr *)malloc(sizeof(StmtConstPtr) * body.size()) : nullptr;
   for (size_t i = 0; i < body.size(); ++i) {
     stmt->stmt.Graph.body[i] = body[i];
   }
@@ -723,12 +723,12 @@ static inline StmtPtr MakeFunctionStmt(ExprConstPtr id, const Stmts &args, const
   stmt->type = StmtType_Function;
   stmt->stmt.Function.name = id;
   stmt->stmt.Function.argsLen = args.size();
-  stmt->stmt.Function.args = (StmtConstPtr *)malloc(sizeof(StmtConstPtr) * args.size());
+  stmt->stmt.Function.args = args.size() > 0 ? (StmtConstPtr *)malloc(sizeof(StmtConstPtr) * args.size()) : nullptr;
   for (size_t i = 0; i < args.size(); ++i) {
     stmt->stmt.Function.args[i] = args[i];
   }
   stmt->stmt.Function.len = body.size();
-  stmt->stmt.Function.body = (StmtConstPtr *)malloc(sizeof(StmtConstPtr) * body.size());
+  stmt->stmt.Function.body = body.size() > 0 ? (StmtConstPtr *)malloc(sizeof(StmtConstPtr) * body.size()) : nullptr;
   for (size_t i = 0; i < body.size(); ++i) {
     stmt->stmt.Function.body[i] = body[i];
   }
@@ -750,7 +750,7 @@ static inline StmtPtr MakeClassStmt(ExprConstPtr id, ExprConstPtr bases, const S
   stmt->stmt.Class.name = id;
   stmt->stmt.Class.bases = bases;
   stmt->stmt.Class.len = body.size();
-  stmt->stmt.Class.body = (StmtConstPtr *)malloc(sizeof(StmtConstPtr) * body.size());
+  stmt->stmt.Class.body = body.size() > 0 ? (StmtConstPtr *)malloc(sizeof(StmtConstPtr) * body.size()) : nullptr;
   for (size_t i = 0; i < body.size(); ++i) {
     stmt->stmt.Class.body[i] = body[i];
   }
@@ -777,7 +777,7 @@ static inline StmtPtr MakeBlockStmt(const Stmts &body) {
   StmtPtr stmt = NewStmt();
   stmt->type = StmtType_Block;
   stmt->stmt.Block.len = body.size();
-  stmt->stmt.Block.body = (StmtConstPtr *)malloc(sizeof(StmtConstPtr) * body.size());
+  stmt->stmt.Block.body = body.size() > 0 ? (StmtConstPtr *)malloc(sizeof(StmtConstPtr) * body.size()) : nullptr;
   for (size_t i = 0; i < body.size(); ++i) {
     stmt->stmt.Block.body[i] = body[i];
   }
@@ -822,12 +822,12 @@ static inline StmtPtr MakeIfStmt(ExprConstPtr cond, const Stmts &ifBody, const S
   stmt->type = StmtType_If;
   stmt->stmt.If.condition = cond;
   stmt->stmt.If.ifLen = ifBody.size();
-  stmt->stmt.If.ifBody = (StmtConstPtr *)malloc(sizeof(StmtConstPtr) * ifBody.size());
+  stmt->stmt.If.ifBody = ifBody.size() > 0 ? (StmtConstPtr *)malloc(sizeof(StmtConstPtr) * ifBody.size()) : nullptr;
   for (size_t i = 0; i < ifBody.size(); ++i) {
     stmt->stmt.If.ifBody[i] = ifBody[i];
   }
   stmt->stmt.If.elseLen = elseBody.size();
-  stmt->stmt.If.elseBody = (StmtConstPtr *)malloc(sizeof(StmtConstPtr) * elseBody.size());
+  stmt->stmt.If.elseBody = elseBody.size() > 0 ? (StmtConstPtr *)malloc(sizeof(StmtConstPtr) * elseBody.size()) : nullptr;
   for (size_t i = 0; i < elseBody.size(); ++i) {
     stmt->stmt.If.elseBody[i] = elseBody[i];
   }
@@ -860,7 +860,7 @@ static inline StmtPtr MakeForStmt(ExprConstPtr elem, ExprConstPtr iter, const St
   stmt->stmt.For.element = elem;
   stmt->stmt.For.iterator = iter;
   stmt->stmt.For.len = body.size();
-  stmt->stmt.For.body = (StmtConstPtr *)malloc(sizeof(StmtConstPtr) * body.size());
+  stmt->stmt.For.body = body.size() > 0 ? (StmtConstPtr *)malloc(sizeof(StmtConstPtr) * body.size()) : nullptr;
   for (size_t i = 0; i < body.size(); ++i) {
     stmt->stmt.For.body[i] = body[i];
   }
@@ -888,7 +888,7 @@ static inline StmtPtr MakeWhileStmt(ExprConstPtr cond, const Stmts &body) {
   stmt->type = StmtType_While;
   stmt->stmt.While.condition = cond;
   stmt->stmt.While.len = body.size();
-  stmt->stmt.While.body = (StmtConstPtr *)malloc(sizeof(StmtConstPtr) * body.size());
+  stmt->stmt.While.body = body.size() > 0 ? (StmtConstPtr *)malloc(sizeof(StmtConstPtr) * body.size()) : nullptr;
   for (size_t i = 0; i < body.size(); ++i) {
     stmt->stmt.While.body[i] = body[i];
   }
@@ -933,7 +933,7 @@ static inline StmtPtr MakeExternStmt(const std::vector<ExprConstPtr> &names) {
   StmtPtr stmt = NewStmt();
   stmt->type = StmtType_Extern;
   stmt->stmt.Extern.len = names.size();
-  stmt->stmt.Extern.names = (ExprConstPtr *)malloc(sizeof(ExprConstPtr) * names.size());
+  stmt->stmt.Extern.names = names.size() > 0 ? (ExprConstPtr *)malloc(sizeof(ExprConstPtr) * names.size()) : nullptr;
   for (size_t i = 0; i < names.size(); ++i) {
     stmt->stmt.Extern.names[i] = names[i];
   }
@@ -950,7 +950,7 @@ static inline StmtPtr MakeModuleStmt(const Stmts &body) {
   StmtPtr stmt = NewStmt();
   stmt->type = StmtType_Module;
   stmt->stmt.Module.len = body.size();
-  stmt->stmt.Module.body = (StmtConstPtr *)malloc(sizeof(StmtConstPtr) * body.size());
+  stmt->stmt.Module.body = body.size() > 0 ? (StmtConstPtr *)malloc(sizeof(StmtConstPtr) * body.size()) : nullptr;
   for (size_t i = 0; i < body.size(); ++i) {
     stmt->stmt.Module.body[i] = body[i];
   }
@@ -1000,7 +1000,7 @@ static inline StmtPtr MakeTryStmt(const Stmts &tryBody, const std::vector<CatchC
   StmtPtr stmt = NewStmt();
   stmt->type = StmtType_Try;
   stmt->stmt.Try.tryLen = tryBody.size();
-  stmt->stmt.Try.tryBody = (StmtConstPtr *)malloc(sizeof(StmtConstPtr) * tryBody.size());
+  stmt->stmt.Try.tryBody = tryBody.size() > 0 ? (StmtConstPtr *)malloc(sizeof(StmtConstPtr) * tryBody.size()) : nullptr;
   memcpy(stmt->stmt.Try.tryBody, tryBody.data(), sizeof(StmtConstPtr) * tryBody.size());
   stmt->stmt.Try.catchCount = catches.size();
   if (catches.size() > 0) {
@@ -1022,7 +1022,7 @@ static inline StmtPtr MakeTryStmt(const Stmts &tryBody, const std::vector<CatchC
     stmt->stmt.Try.catchBodies = nullptr;
   }
   stmt->stmt.Try.finallyLen = finallyBody.size();
-  stmt->stmt.Try.finallyBody = (StmtConstPtr *)malloc(sizeof(StmtConstPtr) * finallyBody.size());
+  stmt->stmt.Try.finallyBody = finallyBody.size() > 0 ? (StmtConstPtr *)malloc(sizeof(StmtConstPtr) * finallyBody.size()) : nullptr;
   memcpy(stmt->stmt.Try.finallyBody, finallyBody.data(), sizeof(StmtConstPtr) * finallyBody.size());
   if (tryBody.size() > 0) {
     stmt->lineStart = tryBody[0]->lineStart;

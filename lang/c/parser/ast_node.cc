@@ -62,6 +62,10 @@ void ClearExprListMemory(ExprPtr expr) {
 
 void ClearExprPool() {
   for (ExprPtr expr : gExprPool) {
+    if (expr->type == ExprType_Name && expr->expr.Name.identifier != nullptr) {
+      delete expr->expr.Name.identifier;
+      expr->expr.Name.identifier = nullptr;
+    }
     ClearExprListMemory(expr);
     free(expr);
   }
@@ -247,6 +251,7 @@ void ClearStmtPool() {
     ClearStmtTryMemory(stmt);
     ClearStmtMultiAssignMemory(stmt);
     ClearStmtExternMemory(stmt);
+    ClearStmtModuleMemory(stmt);
     free(stmt);
   }
   gStmtPool.clear();

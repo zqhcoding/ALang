@@ -624,12 +624,12 @@ int main(int argc, char **argv) {
     std::cout << "===========================\n";
   }
 
-  // Clean up
-  if (lexer != nullptr) {
-    delete lexer;
-  }
+  // Clean up (parser before lexer: some Name expressions reference Token strings)
   if (parser != nullptr) {
     delete parser;
+  }
+  if (lexer != nullptr) {
+    delete lexer;
   }
   if (compiler != nullptr) {
     delete compiler;
