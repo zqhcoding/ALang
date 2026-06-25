@@ -3653,6 +3653,7 @@ void VM::InstPopTop(ssize_t offset) {
 
 // Custom InstBinaryAdd: extends the BINARY_OP macro pattern with array support
 void VM::InstBinaryAdd(ssize_t offset) {
+  GcGuard _g;
   Slot rhs = std::move(CurrentStack().back());
   CurrentStack().pop_back();
   Slot lhs = std::move(CurrentStack().back());
@@ -5868,8 +5869,9 @@ void VM::InstLoadAttr(ssize_t offset) {
       if (coroHf->state != CORO_DONE) {
         RunCoroUntilDone(coroHf);
       }
+      Slot result = coroHf->result;
       CurrentStack().pop_back();
-      CurrentStack().emplace_back(coroHf->result);
+      CurrentStack().emplace_back(std::move(result));
       return;
     }
     if (attrName == "done") {
@@ -7621,6 +7623,7 @@ void VM::InstImportNativeModule(ssize_t offset) {
 }
 
 void VM::InstBinaryAddConst(ssize_t offset) {
+  GcGuard _g;
   CHECK_IF_FAIL(offset >= 0 && static_cast<size_t>(offset) < consts().size());
   const auto &cons = consts()[offset];
   if (CurrentStack().empty()) {
@@ -7673,31 +7676,6 @@ void VM::InstBinaryAddConst(ssize_t offset) {
     Slot slot;
     slot.type = SlotFloat;
     slot.value.float_ = lhs.value.float_ + cons.value.int_;
-    CurrentStack().emplace_back(std::move(slot));
-  } else if (lhs.type == SlotObject && lhs.value.addr != nullptr &&
-             static_cast<Object *>(lhs.value.addr)->arrayData != nullptr) {
-    // Array + const: create new array with appended element
-    Object *srcObj = static_cast<Object *>(lhs.value.addr);
-    Array *srcData = srcObj->arrayData;
-    Object *newObj = GcNew<Object>();
-    GcRef(reinterpret_cast<GcHeader *>(newObj));
-    newObj->className = "list";
-    newObj->classCodeIndex = 0;
-    Array *newData = GcNew<Array>();
-    newObj->arrayData = newData;
-    newData->elements = srcData->elements;
-    Slot rhs = ConvertConstType(cons);
-    newData->elements.push_back(std::move(rhs));
-    Slot slot = Slot::WrapObject(newObj);
-    GcUnref(reinterpret_cast<GcHeader *>(newObj));
-    CurrentStack().emplace_back(std::move(slot));
-  } else if (lhs.type == SlotString || cons.type == ConstType_str || cons.type == ConstType_fstr) {
-    Slot rhs = ConvertConstType(cons);
-    std::string result;
-    result.reserve(GetSlotStrLen(lhs) + GetSlotStrLen(rhs));
-    AppendSlotStr(lhs, result);
-    AppendSlotStr(rhs, result);
-    Slot slot = Slot::WrapString(stringPool_.StoreUnique(std::move(result)));
     CurrentStack().emplace_back(std::move(slot));
   } else {
     throw RuntimeError("error: binary add const with unsupported type", GetCurrentFileName(), GetCurrentLineno(),
@@ -7998,6 +7976,7 @@ void VM::InstBinaryAddReturn(ssize_t offset) {
 // Offset packed: (localIndex << 16) | constIndex
 // Effect: vars[localIndex] += consts[constIndex]
 void VM::InstIncLocal(ssize_t offset) {
+  GcGuard _g;
   const auto localIndex = static_cast<size_t>(static_cast<uint64_t>(offset) >> 16);
   const auto constIndex = static_cast<size_t>(static_cast<uint64_t>(offset) & 0xFFFFULL);
   auto &lhs = LocalVars()[localIndex];

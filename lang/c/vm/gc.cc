@@ -90,19 +90,26 @@ void GcCollector::SweepPhase() {
   // so accessing obj->prev/next after free would be use-after-free.
   // Must also clear ALL child slots before freeing ANY object, because
   // destructors call ~Slot which may GcUnref other objects being swept.
+  //
+  // GcStrings cannot form reference cycles, so refcount > 0 means alive
+  // even when unmarked (e.g., held by C++ local variables invisible to
+  // GcMarkRoots). Safely skip them.
   std::vector<GcHeader *> toFree;
   GcHeader *cur = sentinel_.next;
   while (cur != &sentinel_) {
     GcHeader *next = cur->next;
     if (!cur->marked) {
-      cur->prev->next = cur->next;
-      cur->next->prev = cur->prev;
-      // Detach so FreeObject's unlink is a no-op (self-referencing)
-      cur->prev = cur;
-      cur->next = cur;
-      toFree.push_back(cur);
+      if (cur->type == GcType_String && cur->refcount > 0) {
+        cur->marked = false;
+      } else {
+        cur->prev->next = cur->next;
+        cur->next->prev = cur->prev;
+        cur->prev = cur;
+        cur->next = cur;
+        toFree.push_back(cur);
+      }
     } else {
-      cur->marked = false;  // Reset for next GC cycle
+      cur->marked = false;
     }
     cur = next;
   }
@@ -198,13 +205,28 @@ void GcCollector::TraceObject(GcHeader *obj) {
   }
 }
 
-void GcCollector::OnAlloc() {
-  if (++allocCount_ >= threshold()) {
+void GcCollector::EnableGC() {
+  if (--gcDisableCount_ == 0 && gcDeferred_) {
+    gcDeferred_ = false;
     if (vm_ != nullptr) {
       vm_->GcMarkRoots();
     }
     Collect();
     allocCount_ = 0;
+  }
+}
+
+void GcCollector::OnAlloc() {
+  if (++allocCount_ >= threshold()) {
+    if (gcDisableCount_ > 0) {
+      gcDeferred_ = true;
+    } else {
+      if (vm_ != nullptr) {
+        vm_->GcMarkRoots();
+      }
+      Collect();
+      allocCount_ = 0;
+    }
   }
 }
 

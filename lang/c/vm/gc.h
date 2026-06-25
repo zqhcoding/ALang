@@ -140,6 +140,12 @@ class GcCollector {
 
   void OnAlloc();  // Defined in gc.cc (needs full VM type)
 
+  // GC re-entrancy guard: defer sweep when C++ code holds GC references
+  // in local variables invisible to GcMarkRoots.
+  void DisableGC() { ++gcDisableCount_; }
+  void EnableGC();  // Defined in gc.cc (needs full VM type)
+  int gcDisableCount() const { return gcDisableCount_; }
+
   void SetVM(VM *vm) { vm_ = vm; }
   void SetThreshold(int threshold) {
     gcThreshold_ = threshold;
@@ -184,6 +190,21 @@ class GcCollector {
   int gcThreshold_;
   double growthFactor_;
   bool fixedMode_;
+  int gcDisableCount_{0};
+  bool gcDeferred_{false};
+};
+
+// ========== GcGuard: RAII re-entrancy guard ==========
+//
+// Prevents GC sweep while C++ code holds GC-referenced Slots in
+// local variables not visible to GcMarkRoots. Deferred GC runs
+// when the guard goes out of scope.
+class GcGuard {
+ public:
+  GcGuard() { GcCollector::instance().DisableGC(); }
+  ~GcGuard() { GcCollector::instance().EnableGC(); }
+  GcGuard(const GcGuard &) = delete;
+  GcGuard &operator=(const GcGuard &) = delete;
 };
 
 // ========== GcUnref (after GcCollector is fully defined) ==========
