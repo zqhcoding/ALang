@@ -7527,11 +7527,18 @@ void VM::RunCoroUntilDone(HeapFrame *hf) {
       stallCount = 0;
     }
   }
-  // Clean up main coroutine (and any remaining coroutines) from readyQueue_
-  for (auto *remaining : readyQueue_) {
-    GcUnref(reinterpret_cast<GcHeader *>(remaining));
+  // Clean up only DONE coroutines from readyQueue_ (preserve READY/SUSPENDED ones such
+  // as mainCoro which may still be running in an outer RunCoroUntilDone context).
+  for (size_t ri = 0; ri < readyQueue_.size();) {
+    auto *remaining = readyQueue_[ri];
+    if (remaining->state == CORO_DONE) {
+      GcUnref(reinterpret_cast<GcHeader *>(remaining));
+      readyQueue_[ri] = readyQueue_.back();
+      readyQueue_.pop_back();
+    } else {
+      ++ri;
+    }
   }
-  readyQueue_.clear();
 }
 
 void VM::InstImportNativeModule(ssize_t offset) {
