@@ -896,6 +896,7 @@ class VM {
   void RunCoroUntilDone(HeapFrame *hf);
   void CoroBlock(HeapFrame *hf);
   bool coroYieldRequested_{false};
+  bool intrinsicYieldRequested_{false};
   std::vector<HeapFrame *> readyQueue_;
 
   // Event loop integration — nullptr unless registered by native module (e.g. net.so)

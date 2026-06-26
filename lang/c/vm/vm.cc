@@ -36,6 +36,7 @@
 #if !defined(_WIN32)
 #include <termios.h>
 #include <unistd.h>
+#include <sys/select.h>
 
 namespace lang {
 namespace native {
@@ -4380,6 +4381,21 @@ void VM::InstCallIntrin(ssize_t offset) {
         resultSlot = Slot::WrapString(stringPool_.Intern(line));
         break;
       }
+      // Non-blocking stdin check before blocking I/O (coroutine-friendly)
+#if !defined(_WIN32)
+      {
+        fd_set rfds;
+        FD_ZERO(&rfds);
+        FD_SET(STDIN_FILENO, &rfds);
+        struct timeval tv = {0, 0};
+        int selRet = select(STDIN_FILENO + 1, &rfds, nullptr, nullptr, &tv);
+        if (selRet <= 0 && currentCoro_ != nullptr) {
+          intrinsicYieldRequested_ = true;
+          coroYieldRequested_ = true;
+          break;
+        }
+      }
+#endif
       std::string line;
 #if defined(_WIN32)
       getline(std::cin, line);
@@ -4755,6 +4771,21 @@ void VM::InstCallIntrin(ssize_t offset) {
         throw RuntimeError("error: input() requires 0 arguments", GetCurrentFileName(), GetCurrentLineno(),
                            GetCurrentColStart(), GetCurrentColLen());
       }
+      // Non-blocking stdin check before blocking I/O (coroutine-friendly)
+      if (inputQueue_.empty()) {
+#if !defined(_WIN32)
+        fd_set rfds;
+        FD_ZERO(&rfds);
+        FD_SET(STDIN_FILENO, &rfds);
+        struct timeval tv = {0, 0};
+        int selRet = select(STDIN_FILENO + 1, &rfds, nullptr, nullptr, &tv);
+        if (selRet <= 0 && currentCoro_ != nullptr) {
+          intrinsicYieldRequested_ = true;
+          coroYieldRequested_ = true;
+          break;
+        }
+#endif
+      }
       std::string str = ReadInputLine();
       if ((str.front() == '\'' && str.back() == '\'') || (str.front() == '\"' && str.back() == '\"')) {
         resultSlot = Slot::WrapString(stringPool_.Intern(str.substr(1, str.size() - 2)));
@@ -4835,13 +4866,40 @@ void VM::InstCallIntrin(ssize_t offset) {
           inputQueue_.pop_front();
         }
       } else {
-        while (static_cast<int>(buf.size()) < n) {
-          int c = ReadByte();
-          if (c == -1) {
-            break;
+#if !defined(_WIN32)
+        // Non-blocking poll: check if stdin has data available
+        fd_set rfds;
+        FD_ZERO(&rfds);
+        FD_SET(STDIN_FILENO, &rfds);
+        struct timeval tv = {0, 0};
+        int selRet = select(STDIN_FILENO + 1, &rfds, nullptr, nullptr, &tv);
+
+        if (selRet > 0 && FD_ISSET(STDIN_FILENO, &rfds)) {
+          // Data available — read it (won't block since select() confirmed data)
+          while (static_cast<int>(buf.size()) < n) {
+            int c = ReadByte();
+            if (c == -1) break;
+            buf += static_cast<char>(c);
           }
-          buf += static_cast<char>(c);
+        } else if (currentCoro_ != nullptr) {
+          // No data in coroutine context — yield and re-dispatch on next slice
+          intrinsicYieldRequested_ = true;
+          coroYieldRequested_ = true;
+          break;
         }
+        // Non-coroutine context or select error: fall back to blocking read
+        if (buf.empty()) {
+#endif
+          while (static_cast<int>(buf.size()) < n) {
+            int c = ReadByte();
+            if (c == -1) {
+              break;
+            }
+            buf += static_cast<char>(c);
+          }
+#if !defined(_WIN32)
+        }
+#endif
       }
       if (buf.empty()) {
         resultSlot.type = SlotVoid;
@@ -4865,6 +4923,16 @@ void VM::InstCallIntrin(ssize_t offset) {
                          GetCurrentColLen());
   }
   LOG_OUT << "Call intrisic. argsSize: " << argsSize;
+
+  // If intrinsic yielded (e.g. readRaw with no data), rewind PC so the same
+  // instruction is re-dispatched on next slice. Stack args are preserved.
+  if (intrinsicYieldRequested_) {
+    intrinsicYieldRequested_ = false;
+    ip_ = frame_->instsBase + frame_->pc - 1;
+    frame_->pc = ip_ - frame_->instsBase;
+    // coroYieldRequested_ is already set by the intrinsic
+    return;
+  }
 
   if (argsSize > 0) {  // Has arguments.
     // Erase all arguments.
