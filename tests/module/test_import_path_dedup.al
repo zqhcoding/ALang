@@ -2,7 +2,7 @@
 # Bug reproduction: module deduplication fails for class instances
 # when the same physical .al file is imported from different relative paths.
 #
-# This simulates the real lamed scenario:
+# This simulates the real lama scenario:
 # - commands.al (in agent/) imports "mode"
 # - tools.al (in tools/) imports "agent/mode"
 # Both point to the same physical file but use different path strings,

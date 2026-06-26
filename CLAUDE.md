@@ -52,7 +52,7 @@ PYTHONPATH=build/py:py/python python py/python/check_api.py
 - **PascalCase** for: class method definitions (e.g., `SetName`, `IsAlive`, `TakeDamage`)
 - **camelCase** for: built-in type methods (e.g., `.append()`, `.toString()`, `.startsWith()` — these are lowercase-starting because they're methods on built-in types, not user-defined functions)
 - **snake_case NOT allowed** for user-defined identifiers — use PascalCase/camelCase instead
-- **File and directory names**: snake_case is allowed (e.g., `test_array_methods.al`, `repl_utils/`, `lamed/`)
+- **File and directory names**: snake_case is allowed (e.g., `test_array_methods.al`, `repl_utils/`, `lama)
 - String literals are NOT affected by naming conventions — preserve their original content
 
 ### Built-in Method / Intrinsic Names (user-facing API)
@@ -634,7 +634,7 @@ Key syntax features:
   2. Modify `modules/net/CMakeLists.txt` to find and link OpenSSL
   3. Modify `modules/net/libhv-src/hconfig.h` to `#define WITH_OPENSSL 1`
   4. Rebuild the net module
-- Once done: update `agent/lamed/tools.al` WebSearch to use `net.httpGet` instead of `os.popen("curl...")`
+- Once done: update `agent/lamaools.al` WebSearch to use `net.httpGet` instead of `os.popen("curl...")`
 
 ## Note: Use `output/bin/al` for Testing, Not `build/lang/al`
 

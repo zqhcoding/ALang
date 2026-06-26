@@ -137,7 +137,7 @@ python $LANG_PATH/py/python/check_api.py
 # Collect artifacts
 ##################################################
 OUTPUT_DIR="${CURRENT_PATH}/output"
-AGENT_DIR="${CURRENT_PATH}/agent/lamed/.al"
+AGENT_DIR="${CURRENT_PATH}/agent/lama/.al"
 
 collect_to_dir() {
   local target_dir="$1"
@@ -186,7 +186,7 @@ echo "=============================="
 # Collect to output/
 collect_to_dir "${OUTPUT_DIR}" "yes"
 
-# Collect to agent/lamed/.al/
+# Collect to agent/lama/.al/
 collect_to_dir "${AGENT_DIR}" "yes"
 
 if [ -f "${BUILD_DIR}/lib/libhv.so" ]; then

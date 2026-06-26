@@ -46,5 +46,5 @@ Makefile
 # Temporary test generated files
 tests/gc/mem_suite/results
 
-# Ignore agent/lamed which is separate repo now
-agent/lamed
+# Ignore agent/lama which is separate repo now
+agent/lama
