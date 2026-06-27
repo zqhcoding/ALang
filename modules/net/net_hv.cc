@@ -20,7 +20,7 @@
 // Singleton event loop
 static hloop_t *gLoop = nullptr;
 
-void *NetHvGetLoop(void) {
+AL_API void *NetHvGetLoop(void) {
   if (gLoop == nullptr) {
     gLoop = hloop_new(0);  // No flags — loop persists across stop/run cycles
   }
@@ -107,7 +107,7 @@ static void HvPostCallbackEvent(hevent_t *ev) {
   }
 }
 
-void NetHvPostCallback(void *loop, void (*cb)(void *ctx), void *ctx) {
+AL_API void NetHvPostCallback(void *loop, void (*cb)(void *ctx), void *ctx) {
   if (loop == nullptr) {
     loop = NetHvGetLoop();
   }

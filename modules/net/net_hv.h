@@ -14,11 +14,30 @@
 #include "net_context.h"
 #include <stdint.h>
 
+// AL_API: export symbol from .so with default visibility for cross-module dlsym access
+#ifndef AL_API
+#ifdef _WIN32
+#define AL_API __declspec(dllexport)
+#else
+#define AL_API __attribute__((visibility("default")))
+#endif
+#endif
+
 // All direct libhv calls live here.
 // net_adapter calls these functions — never libhv directly.
 
-// Event loop management
-void *NetHvGetLoop(void);   // Returns singleton hloop_t*
+// Event loop management — GetLoop and PostCallback are AL_API-exported for
+// cross-module coroutine completion notification (fs/os/time dlsym these).
+// Wrapped in extern "C" so dlsym can find them by unmangled C names.
+#ifdef __cplusplus
+extern "C" {
+#endif
+AL_API void *NetHvGetLoop(void);  // Returns singleton hloop_t*
+AL_API void NetHvPostCallback(void *loop, void (*cb)(void *ctx), void *ctx);
+#ifdef __cplusplus
+}
+#endif
+
 void NetHvBlockingPump(void *loop);  // Run loop until I/O events fire
 void NetHvStopLoop(void *loop);     // Stop loop so blocking pump returns
 
@@ -27,9 +46,6 @@ void *NetHvAddTimer(void *loop, uint32_t delayMs, void (*cb)(void *ctx), void *c
 void NetHvDelTimer(void *timer);
 
 // DNS — handled directly by net_adapter using background thread + timer callback
-
-// Post a callback to the event loop from another thread (thread-safe via hloop_post_event)
-void NetHvPostCallback(void *loop, void (*cb)(void *ctx), void *ctx);
 
 // TCP connect info structure — used by net_adapter to pass callbacks to net_hv
 struct TcpConnectInfo {
