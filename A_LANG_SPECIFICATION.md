@@ -945,6 +945,8 @@ if num > 0 {
 }
 ```
 
+**注意：** `>:input` 在协程上下文（见 §13）中使用非阻塞检查（见 §13.3），无输入时自动让出协程；在主协程（顶层代码）中保持阻塞行为不变。在协程中使用 `>:input` 前可配合 `feedInput()` 预置输入，或通过其他协程提供输入。
+
 ---
 
 ## 5. 控制流
@@ -4863,6 +4865,7 @@ assert(c.state == "done")
 - 时间片用完后自动让出，将执行权交还给调度器
 - 调度器按就绪队列顺序轮转执行各协程
 - I/O 操作（如 `net.sleep`、`net.tcpRecv`）会主动让出协程，等待 I/O 完成后恢复
+- 内置 I/O 函数（`readRaw`、`readLine`、`input`、`>:input`）在协程上下文中使用非阻塞策略：当内部输入队列（`inputQueue_`）为空且无预先填充数据时，立即让出协程（SUSPENDED 状态），等待下次调度时重试。在主协程（非协程上下文）中保持传统的阻塞读取行为不变。这允许通过配对协程模式实现异步输入：一个协程调用 `feedInput()` 提供数据，另一个协程读取数据。
 
 ```al
   # 验证协作式时间片调度
@@ -5714,10 +5717,10 @@ x : void = 5         # OK（void 注解无约束）
 | `assert(x, msg)` | `(bool, str) -> void` | 运行时断言，false 时抛出 RuntimeError 并显示 msg |
 | `eval(code[, globals, locals])` | `(str[, dict, dict]) -> any` | 动态编译并执行代码字符串（可选全局/局部字典） |
 | `exec(code[, globals, locals])` | `(str[, dict, dict]) -> void` | 动态编译并执行语句（可选全局/局部字典） |
-| `readLine()` | `() -> str` | 从标准输入读取一行（始终返回字符串，仅支持回车/退格/echo） |
+| `readLine()` | `() -> str` | 从标准输入读取一行（始终返回字符串，仅支持回车/退格/echo）。协程感知：在协程上下文中当输入队列为空时自动让出协程 |
 | `setRawMode(bool)` | `(bool) -> void` | 启用/禁用终端原始模式 |
-| `readRaw(n)` | `(int) -> str\|void` | 阻塞读取 stdin 的 n 个原始字节（EOF 返回 void） |
-| `input()` | `() -> int|float|str` | 从标准输入读取值，自动类型推断（等同于 `>:input`） |
+| `readRaw(n)` | `(int) -> str\|void` | 读取 stdin 的 n 个原始字节（EOF 返回 void）。协程感知：在协程上下文中当输入队列为空时自动让出协程；在主协程中阻塞 |
+| `input()` | `() -> int|float|str` | 从标准输入读取值，自动类型推断（等同于 `>:input`）。协程感知：在协程上下文中当输入队列为空时自动让出协程 |
 | `feedInput(str)` | `(str) -> void` | 预置输入到内部队列，供 `input()`/`readLine()`/`readRaw()`/`>:input` 消费 |
 | `waitGroup()` | `() -> waitGroup` | 创建 WaitGroup 同步原语（counter=0），支持 `.add(n)`/`.done()`/`.wait()`（见 13.10） |
 | `type(x)` | `(any) -> TypeDesc` | 获取类型描述符，`.name` 返回类型名字符串 |

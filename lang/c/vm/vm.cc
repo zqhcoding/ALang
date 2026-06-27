@@ -4381,21 +4381,12 @@ void VM::InstCallIntrin(ssize_t offset) {
         resultSlot = Slot::WrapString(stringPool_.Intern(line));
         break;
       }
-      // Non-blocking stdin check before blocking I/O (coroutine-friendly)
-#if !defined(_WIN32)
-      {
-        fd_set rfds;
-        FD_ZERO(&rfds);
-        FD_SET(STDIN_FILENO, &rfds);
-        struct timeval tv = {0, 0};
-        int selRet = select(STDIN_FILENO + 1, &rfds, nullptr, nullptr, &tv);
-        if (selRet <= 0 && currentCoro_ != nullptr) {
-          intrinsicYieldRequested_ = true;
-          coroYieldRequested_ = true;
-          break;
-        }
+      // Coroutine-friendly: yield if no queued data, allowing feeder to provide input
+      if (currentCoro_ != nullptr) {
+        intrinsicYieldRequested_ = true;
+        coroYieldRequested_ = true;
+        break;
       }
-#endif
       std::string line;
 #if defined(_WIN32)
       getline(std::cin, line);
@@ -4771,20 +4762,11 @@ void VM::InstCallIntrin(ssize_t offset) {
         throw RuntimeError("error: input() requires 0 arguments", GetCurrentFileName(), GetCurrentLineno(),
                            GetCurrentColStart(), GetCurrentColLen());
       }
-      // Non-blocking stdin check before blocking I/O (coroutine-friendly)
-      if (inputQueue_.empty()) {
-#if !defined(_WIN32)
-        fd_set rfds;
-        FD_ZERO(&rfds);
-        FD_SET(STDIN_FILENO, &rfds);
-        struct timeval tv = {0, 0};
-        int selRet = select(STDIN_FILENO + 1, &rfds, nullptr, nullptr, &tv);
-        if (selRet <= 0 && currentCoro_ != nullptr) {
-          intrinsicYieldRequested_ = true;
-          coroYieldRequested_ = true;
-          break;
-        }
-#endif
+      // Coroutine-friendly: yield if no queued data, allowing feeder to provide input
+      if (inputQueue_.empty() && currentCoro_ != nullptr) {
+        intrinsicYieldRequested_ = true;
+        coroYieldRequested_ = true;
+        break;
       }
       std::string str = ReadInputLine();
       if ((str.front() == '\'' && str.back() == '\'') || (str.front() == '\"' && str.back() == '\"')) {
@@ -4866,40 +4848,20 @@ void VM::InstCallIntrin(ssize_t offset) {
           inputQueue_.pop_front();
         }
       } else {
-#if !defined(_WIN32)
-        // Non-blocking poll: check if stdin has data available
-        fd_set rfds;
-        FD_ZERO(&rfds);
-        FD_SET(STDIN_FILENO, &rfds);
-        struct timeval tv = {0, 0};
-        int selRet = select(STDIN_FILENO + 1, &rfds, nullptr, nullptr, &tv);
-
-        if (selRet > 0 && FD_ISSET(STDIN_FILENO, &rfds)) {
-          // Data available — read it (won't block since select() confirmed data)
-          while (static_cast<int>(buf.size()) < n) {
-            int c = ReadByte();
-            if (c == -1) break;
-            buf += static_cast<char>(c);
-          }
-        } else if (currentCoro_ != nullptr) {
-          // No data in coroutine context — yield and re-dispatch on next slice
+        // Coroutine-friendly: yield if no queued data, allowing feeder to provide input
+        if (currentCoro_ != nullptr) {
           intrinsicYieldRequested_ = true;
           coroYieldRequested_ = true;
           break;
         }
-        // Non-coroutine context or select error: fall back to blocking read
-        if (buf.empty()) {
-#endif
-          while (static_cast<int>(buf.size()) < n) {
-            int c = ReadByte();
-            if (c == -1) {
-              break;
-            }
-            buf += static_cast<char>(c);
+        // Non-coroutine: blocking read (traditional behavior preserved)
+        while (static_cast<int>(buf.size()) < n) {
+          int c = ReadByte();
+          if (c == -1) {
+            break;
           }
-#if !defined(_WIN32)
+          buf += static_cast<char>(c);
         }
-#endif
       }
       if (buf.empty()) {
         resultSlot.type = SlotVoid;
@@ -5744,6 +5706,15 @@ std::string VM::ReadInputLine() {
 // Input from standard input stream.
 void VM::InstStdCin(ssize_t offset) {
   auto *slot = &LocalVars()[offset];
+
+  // Coroutine-friendly: yield if no queued data, allowing feeder to provide input
+  if (inputQueue_.empty() && currentCoro_ != nullptr) {
+    coroYieldRequested_ = true;
+    // Rewind PC so the same instruction is re-dispatched on next slice
+    ip_ = frame_->instsBase + frame_->pc - 1;
+    frame_->pc = ip_ - frame_->instsBase;
+    return;
+  }
 
   // Get input.
   std::string str = ReadInputLine();
