@@ -2,15 +2,40 @@
 #define __FS_CONTEXT_H__
 
 #include <stdio.h>
+#include <stdint.h>
 
 typedef struct FsContext {
   FILE *fileHandle;
   char *path;
   char *mode;
   int isOpen;
+  int pendingAsync;   // Set to 1 during async operation, prevents close
 } FsContext;
 
 FsContext *FsContextNew(const char *path, const char *mode);
 void FsContextFree(FsContext *ctx);
+
+// Async operation context for CoroBlock pattern
+typedef struct FsAsyncContext {
+  void *alangCoro;     // HeapFrame* — coroutine to resume
+  void *alangApi;      // LangModuleApi* — for CoroUnblock call
+  // Operation parameters and results
+  char *path;           // strdup'd path (for readFile/writeFile/copy/open)
+  char *mode;           // strdup'd mode (for open)
+  char *destPath;       // strdup'd destination path (for copy)
+  char *content;        // content to write or read result (malloc'd)
+  long contentLen;      // content length
+  long resultInt;       // integer result (bytes written, exit code)
+  int resultBool;       // boolean result (writeFile/copy success)
+  char *errorMsg;       // error message (nullptr if no error)
+  // File object operation fields
+  FsContext *fsCtx;     // existing FsContext (for file object methods)
+  long readCount;       // bytes to read (-1 = read all)
+  // File object created on resume (for open)
+  void *resultObj;      // created Object* on resume (for open)
+} FsAsyncContext;
+
+FsAsyncContext *FsAsyncContextNew(void);
+void FsAsyncContextFree(FsAsyncContext *ctx);
 
 #endif  // __FS_CONTEXT_H__

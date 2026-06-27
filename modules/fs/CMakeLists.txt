@@ -18,10 +18,14 @@ check_debug_log_out()
 
 include_directories(${PROJECT_SOURCE_DIR}/lang/api)
 include_directories(${CMAKE_CURRENT_SOURCE_DIR})
+include_directories(${PROJECT_SOURCE_DIR}/modules/common)
 
 file(GLOB_RECURSE FS_SRC_FILES RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} "*.cc")
 
+find_package(Threads REQUIRED)
+
 add_library(fs SHARED ${FS_SRC_FILES})
+target_link_libraries(fs PRIVATE blocking_common Threads::Threads)
 
 set_target_properties(fs PROPERTIES
   INSTALL_RPATH "\$ORIGIN"
