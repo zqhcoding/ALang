@@ -18,10 +18,14 @@ check_debug_log_out()
 
 include_directories(${PROJECT_SOURCE_DIR}/lang/api)
 include_directories(${CMAKE_CURRENT_SOURCE_DIR})
+include_directories(${PROJECT_SOURCE_DIR}/modules/common)
 
 file(GLOB_RECURSE OS_SRC_FILES RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} "*.cc")
 
+find_package(Threads REQUIRED)
+
 add_library(os SHARED ${OS_SRC_FILES})
+target_link_libraries(os PRIVATE blocking_common Threads::Threads)
 
 set_target_properties(os PROPERTIES
   INSTALL_RPATH "\$ORIGIN"

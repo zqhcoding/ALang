@@ -1,4 +1,7 @@
 #include "os_adapter.h"
+#include "os_context.h"
+#include "blocking_queue.h"
+#include "coro_completion.h"
 
 #include <cstdlib>
 #include <cstring>
@@ -33,28 +36,141 @@ LangSlot OsUnsetenv(LangModuleApi *api, LangSlot *args, int argc) {
 }
 
 LangSlot OsSystem(LangModuleApi *api, LangSlot *args, int argc) {
+  // Resume: extract result and return
+  if (api->resumeContext != nullptr) {
+    OsAsyncContext *ctx = (OsAsyncContext *)api->resumeContext;
+    LangSlot result = api->MakeInt(ctx->resultInt);
+    if (ctx->errorMsg != nullptr) {
+      api->ThrowError(api, ctx->errorMsg);
+    }
+    OsAsyncContextFree(ctx);
+    return result;
+  }
+
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
     return api->MakeInt(-1);
   }
-  int result = system(args[0].value.strVal);
-  return api->MakeInt(static_cast<long>(result));
+
+  // Not in coroutine context — synchronous fallback
+  if (api->heapFrame == nullptr) {
+    int result = system(args[0].value.strVal);
+    return api->MakeInt(static_cast<long>(result));
+  }
+
+  // First call: create context, dispatch to background thread, yield
+  OsAsyncContext *ctx = OsAsyncContextNew();
+  ctx->alangCoro = api->heapFrame;
+  ctx->alangApi = api;
+  ctx->cmd = strdup(args[0].value.strVal);
+  ctx->resultInt = -1;
+
+  CoroCompletionHub::Instance().Initialize();
+  CoroCompletionHub::Instance().RegisterStandalonePumpIfNeeded(api);
+
+  BlockingWorkQueue::Instance().Submit({
+    .func = [](void *c) {
+      auto *oc = (OsAsyncContext *)c;
+      oc->resultInt = static_cast<long>(system(oc->cmd));
+    },
+    .ctx = ctx,
+    .onComplete = [](void *c) {
+      CoroCompletionHub::Instance().PostCompletion(
+        [](void *c2) {
+          auto *oc = (OsAsyncContext *)c2;
+          auto *api = (LangModuleApi *)oc->alangApi;
+          api->CoroUnblock(api, oc->alangCoro, oc);
+        },
+        c);
+    },
+  });
+
+  api->CoroBlock(api, ctx);
+  return api->MakeInt(-1);
 }
 
 LangSlot OsPopen(LangModuleApi *api, LangSlot *args, int argc) {
+  // Resume: extract result string and return
+  if (api->resumeContext != nullptr) {
+    OsAsyncContext *ctx = (OsAsyncContext *)api->resumeContext;
+    if (ctx->errorMsg != nullptr) {
+      api->ThrowError(api, ctx->errorMsg);
+      OsAsyncContextFree(ctx);
+      return api->MakeString("");
+    }
+    LangSlot result;
+    if (ctx->resultStr != nullptr) {
+      result = api->MakeString(ctx->resultStr);
+    } else {
+      result = api->MakeString("");
+    }
+    OsAsyncContextFree(ctx);
+    return result;
+  }
+
   if (argc < 2 || args[0].type != LANG_SLOT_STRING || args[1].type != LANG_SLOT_STRING) {
     return api->MakeString("");
   }
-  FILE *fp = popen(args[0].value.strVal, args[1].value.strVal);
-  if (fp == nullptr) {
-    return api->MakeString("");
+
+  // Not in coroutine context — synchronous fallback
+  if (api->heapFrame == nullptr) {
+    FILE *fp = popen(args[0].value.strVal, args[1].value.strVal);
+    if (fp == nullptr) {
+      return api->MakeString("");
+    }
+    std::string output;
+    char buf[4096];
+    while (fgets(buf, sizeof(buf), fp) != nullptr) {
+      output += buf;
+    }
+    pclose(fp);
+    return api->MakeString(output.c_str());
   }
-  std::string output;
-  char buf[4096];
-  while (fgets(buf, sizeof(buf), fp) != nullptr) {
-    output += buf;
-  }
-  pclose(fp);
-  return api->MakeString(output.c_str());
+
+  // First call: create context, dispatch to background thread, yield
+  OsAsyncContext *ctx = OsAsyncContextNew();
+  ctx->alangCoro = api->heapFrame;
+  ctx->alangApi = api;
+  ctx->cmd = strdup(args[0].value.strVal);
+  ctx->mode = strdup(args[1].value.strVal);
+  ctx->resultStr = nullptr;
+  ctx->resultStrLen = 0;
+
+  CoroCompletionHub::Instance().Initialize();
+  CoroCompletionHub::Instance().RegisterStandalonePumpIfNeeded(api);
+
+  BlockingWorkQueue::Instance().Submit({
+    .func = [](void *c) {
+      auto *oc = (OsAsyncContext *)c;
+      FILE *fp = popen(oc->cmd, oc->mode);
+      if (fp == nullptr) {
+        oc->errorMsg = strdup("popen failed");
+        return;
+      }
+      std::string output;
+      char buf[4096];
+      while (fgets(buf, sizeof(buf), fp) != nullptr) {
+        output += buf;
+      }
+      oc->resultInt = static_cast<long>(pclose(fp));
+      oc->resultStrLen = static_cast<int>(output.size());
+      oc->resultStr = (char *)malloc(output.size() + 1);
+      memcpy(oc->resultStr, output.c_str(), output.size());
+      oc->resultStr[output.size()] = '\0';
+    },
+    .ctx = ctx,
+    .onComplete = [](void *c) {
+      CoroCompletionHub::Instance().PostCompletion(
+        [](void *c2) {
+          auto *oc = (OsAsyncContext *)c2;
+          auto *api = (LangModuleApi *)oc->alangApi;
+          api->CoroUnblock(api, oc->alangCoro, oc);
+        },
+        c);
+    },
+  });
+
+  api->CoroBlock(api, ctx);
+  return api->MakeString("");
 }
 
 LangSlot OsGetcwd(LangModuleApi *api, LangSlot *args, int argc) {
