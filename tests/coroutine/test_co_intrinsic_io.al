@@ -1,5 +1,6 @@
 #!al
 # Test: readRaw/readLine/input/>:input in coroutine context (intrinsic I/O yielding)
+# Uses feeder-pair pattern: one coroutine reads, another provides data via feedInput
 
 function ReaderRaw() {
     ch = readRaw(1)
