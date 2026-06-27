@@ -9,7 +9,6 @@ typedef struct FsContext {
   char *path;
   char *mode;
   int isOpen;
-  int pendingAsync;   // Set to 1 during async operation, prevents close
 } FsContext;
 
 FsContext *FsContextNew(const char *path, const char *mode);

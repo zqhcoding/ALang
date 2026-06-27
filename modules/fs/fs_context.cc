@@ -11,7 +11,6 @@ FsContext *FsContextNew(const char *path, const char *mode) {
   ctx->mode = strdup(mode);
   ctx->isOpen = 0;
   ctx->fileHandle = nullptr;
-  ctx->pendingAsync = 0;
   return ctx;
 }
 

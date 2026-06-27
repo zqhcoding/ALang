@@ -1,7 +1,6 @@
 #include "os_context.h"
 
 #include <cstdlib>
-#include <cstring>
 
 OsAsyncContext *OsAsyncContextNew(void) {
   OsAsyncContext *ctx = (OsAsyncContext *)calloc(1, sizeof(OsAsyncContext));
