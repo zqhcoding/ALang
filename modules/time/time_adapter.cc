@@ -1,4 +1,7 @@
 #include "time_adapter.h"
+#include "time_context.h"
+#include "blocking_queue.h"
+#include "coro_completion.h"
 
 #include <chrono>
 #include <ctime>
@@ -17,7 +20,27 @@ LangSlot TimeTimeNs(LangModuleApi *api, LangSlot *args, int argc) {
   return api->MakeInt(static_cast<long>(ns));
 }
 
+// Timer callback for hloop mode — called when timer expires, resumes coroutine
+static void OnTimeSleepExpired(void *ctx) {
+  auto *tc = (TimeAsyncContext *)ctx;
+  auto *api = (LangModuleApi *)tc->alangApi;
+  api->CoroUnblock(api, tc->alangCoro, tc);
+  // hloop callback — stop loop so blocking pump returns to RunCoroUntilDone
+  auto &hub = CoroCompletionHub::Instance();
+  if (hub.IsHloopMode()) {
+    // PostCompletion with a no-op callback also stops the loop
+    hub.PostCompletion([](void *) {}, nullptr);
+  }
+}
+
 LangSlot TimeSleep(LangModuleApi *api, LangSlot *args, int argc) {
+  // Resume: free context and return void
+  if (api->resumeContext != nullptr) {
+    TimeAsyncContext *ctx = (TimeAsyncContext *)api->resumeContext;
+    TimeAsyncContextFree(ctx);
+    return api->MakeVoid();
+  }
+
   if (argc < 1) {
     return api->MakeVoid();
   }
@@ -27,7 +50,49 @@ LangSlot TimeSleep(LangModuleApi *api, LangSlot *args, int argc) {
   } else if (args[0].type == LANG_SLOT_INT) {
     secs = static_cast<double>(args[0].value.intVal);
   }
-  std::this_thread::sleep_for(std::chrono::duration<double>(secs));
+
+  // Not in coroutine context — synchronous fallback
+  if (api->heapFrame == nullptr) {
+    std::this_thread::sleep_for(std::chrono::duration<double>(secs));
+    return api->MakeVoid();
+  }
+
+  uint32_t delayMs = (uint32_t)(secs * 1000.0);
+
+  TimeAsyncContext *ctx = TimeAsyncContextNew();
+  ctx->alangCoro = api->heapFrame;
+  ctx->alangApi = api;
+  ctx->delayMs = delayMs;
+
+  CoroCompletionHub::Instance().Initialize();
+  CoroCompletionHub::Instance().RegisterStandalonePumpIfNeeded(api);
+
+  if (CoroCompletionHub::Instance().IsHloopMode()) {
+    // hloop mode: use NetHvAddTimer for zero-thread overhead (same as NetSleep)
+    ctx->handle = CoroCompletionHub::Instance().AddTimer(delayMs, OnTimeSleepExpired, ctx);
+    api->CoroBlock(api, ctx);
+    return api->MakeVoid();
+  }
+
+  // Standalone mode: submit sleep_for to thread pool
+  BlockingWorkQueue::Instance().Submit({
+    .func = [](void *c) {
+      auto *tc = (TimeAsyncContext *)c;
+      std::this_thread::sleep_for(std::chrono::milliseconds(tc->delayMs));
+    },
+    .ctx = ctx,
+    .onComplete = [](void *c) {
+      CoroCompletionHub::Instance().PostCompletion(
+        [](void *c2) {
+          auto *tc = (TimeAsyncContext *)c2;
+          auto *api = (LangModuleApi *)tc->alangApi;
+          api->CoroUnblock(api, tc->alangCoro, tc);
+        },
+        c);
+    },
+  });
+
+  api->CoroBlock(api, ctx);
   return api->MakeVoid();
 }
 
