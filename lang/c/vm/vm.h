@@ -28,6 +28,7 @@
 
 #include <functional>
 
+#include "lang_event_loop.h"
 #include "api/lang_module.h"
 #include "native/native_class.h"
 #include "compiler/compiler.h"
@@ -769,8 +770,7 @@ class VM {
     thrownValue_.type = SlotVoid;
     GcCollector::instance().SetVM(this);
     native::RegisterNativeClassHandlers(*this);
-    // GraphExecutor is lazily initialized when graph mode is actually needed
-    // This avoids allocating 256MB memory pool for simple bytecode execution
+    InitEventLoop();
   }
   // Constructor for cached codes (bypasses Compiler)
   VM(const std::vector<Code> &codes, const std::string &filename = "<cached>", bool singleFunctionMode = false)
@@ -778,7 +778,7 @@ class VM {
     thrownValue_.type = SlotVoid;
     GcCollector::instance().SetVM(this);
     native::RegisterNativeClassHandlers(*this);
-    // GraphExecutor is lazily initialized when graph mode is actually needed
+    InitEventLoop();
   }
   // Register a native class: name, attr names, and factory function.
   void RegisterNativeClass(const std::string &name, const std::vector<std::string> &attrNames,
@@ -808,11 +808,21 @@ class VM {
     thrownValue_.type = SlotInvalid;
     stringPool_.Clear();
     GcCollector::instance().SetVM(nullptr);
+    // Free event loop
+    if (eventLoop_ != nullptr) {
+      LangEventLoopFree(eventLoop_);
+      eventLoop_ = nullptr;
+    }
   }
 
   // Pre-load module codes from Compiler to avoid runtime re-compilation/deserialization.
   // Called before Run() so InstLoadModule finds modules already in moduleRegistry_.
   void PreLoadModules(const std::unordered_map<std::string, std::vector<Code>> &moduleCodesMap);
+
+  // Initialize event loop and register VM blocking pump
+  void InitEventLoop();
+  // VM blocking pump — runs LangEventLoop until a coroutine is unblocked
+  static void VMBlockingPump(void *ctx);
 
   Result Run(const std::vector<Argument> &args = std::vector<Argument>());
 
@@ -902,6 +912,9 @@ class VM {
   // Event loop integration — nullptr unless registered by native module (e.g. net.so)
   void (*blockingPumpFunc_)(void *ctx) = nullptr;
   void *blockingPumpCtx_ = nullptr;
+
+  // LangEventLoop — self-hosted event loop for VM-internal I/O (stdin, timers)
+  LangEventLoop *eventLoop_{nullptr};
   HeapFrame *currentCoro_ = nullptr;  // Tracks executing coroutine during RunCoroSlice
 
   // Coroutine exception info — preserved across stack swap for diagnostic propagation

@@ -41,6 +41,10 @@ typedef struct LangEventLoop LangEventLoop;
 LANG_EV_API LangEventLoop *LangEventLoopNew(void);
 LANG_EV_API void LangEventLoopFree(LangEventLoop *loop);
 
+// --- Query ---
+// Check if the loop has any externally-registered watchers or timers.
+LANG_EV_API bool LangEventLoopHasWatchers(LangEventLoop *loop);
+
 // --- Run/Stop ---
 LANG_EV_API void LangEventLoopRun(LangEventLoop *loop);
 LANG_EV_API void LangEventLoopStop(LangEventLoop *loop);

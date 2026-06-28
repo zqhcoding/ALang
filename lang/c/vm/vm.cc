@@ -3137,6 +3137,17 @@ void VM::RegisterBlockingPump(void (*pump)(void *ctx), void *ctx) {
   blockingPumpCtx_ = ctx;
 }
 
+void VM::InitEventLoop() {
+  eventLoop_ = LangEventLoopNew();
+}
+
+void VM::VMBlockingPump(void *ctx) {
+  auto *vm = static_cast<VM *>(ctx);
+  if (vm->eventLoop_ != nullptr) {
+    LangEventLoopRun(vm->eventLoop_);
+  }
+}
+
 void VM::GcMarkRoots() {
   auto &gc = GcCollector::instance();
 
@@ -7757,6 +7768,10 @@ void VM::RunCoroUntilDone(HeapFrame *hf) {
           throw RuntimeError("error: coroutine stalled on I/O — no event loop available", GetCurrentFileName(),
                              GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
         }
+      }
+      // Also pump the VM's own event loop (stdin, timers) if it has active watchers
+      if (eventLoop_ != nullptr && LangEventLoopHasWatchers(eventLoop_)) {
+        LangEventLoopRun(eventLoop_);
       }
     } else {
       stallCount = 0;

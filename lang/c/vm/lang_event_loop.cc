@@ -349,6 +349,14 @@ void LangEventLoopDelTimer(LangEventLoop *loop, void *timerHandle) {
       loop->watchers.end());
 }
 
+// --- Query ---
+bool LangEventLoopHasWatchers(LangEventLoop *loop) {
+  if (loop == nullptr) {
+    return false;
+  }
+  return !loop->watchers.empty() || !loop->timers.empty();
+}
+
 // --- Thread-safe Callback Posting ---
 void LangEventLoopPostCallback(LangEventLoop *loop,
                                 LangPostedCallback callback, void *ctx) {
