@@ -153,6 +153,51 @@ run_test_round() {
         echo
     fi
 
+    # Run C++ Unit Tests (tests/ut/)
+    echo "Running C++ Unit Tests ..."
+    echo "-----------------------------------------"
+    ut_passed=0
+    ut_total=0
+    for ut_dir in "$SCRIPT_DIR"/ut/*/; do
+        if [ -d "$ut_dir" ]; then
+            ut_name=$(basename "$ut_dir")
+            echo "  Building $ut_name ..."
+            ut_bin="/tmp/alang_ut_$ut_name"
+            # Compile all .cc files in the ut directory
+            ut_srcs=$(find "$ut_dir" -name "*.cc" -not -name "test_*")
+            test_srcs=$(find "$ut_dir" -name "test_*.cc")
+            if [ -z "$test_srcs" ]; then
+                echo "    No test files found, skipping"
+                continue
+            fi
+            # Collect vm source files needed for linking
+            vm_dir="$PROJECT_ROOT/lang/c/vm"
+            vm_srcs="$vm_dir/lang_event_loop.cc"
+            g++ -std=c++17 -O2 -o "$ut_bin" $test_srcs $vm_srcs -I "$PROJECT_ROOT/lang/c" -I "$vm_dir" -lpthread 2>&1
+            if [ $? -ne 0 ]; then
+                echo "    ✗ Build failed for $ut_name"
+                failed_tests+=("ut/$ut_name")
+                ut_total=$((ut_total + 1))
+                continue
+            fi
+            echo "  Running $ut_name ..."
+            if "$ut_bin" > /dev/null 2>&1; then
+                echo "    ✓ PASS"
+                ut_passed=$((ut_passed + 1))
+            else
+                echo "    ✗ FAIL"
+                failed_tests+=("ut/$ut_name")
+            fi
+            ut_total=$((ut_total + 1))
+            rm -f "$ut_bin"
+        fi
+    done
+    if [ $ut_total -gt 0 ]; then
+        passed_tests=$((passed_tests + ut_passed))
+        total_tests=$((total_tests + ut_total))
+    fi
+    echo
+
     # Run GC Memory Verification Suite
     echo "-----------------------------------------"
     if bash "$SCRIPT_DIR/gc/mem_suite/run.sh"; then
