@@ -803,8 +803,9 @@ class VM {
  public:
   // Accessors for StdinReadyCallback (static function needs public access)
   void PushInputQueue(const std::string &s) { inputQueue_.push_back(s); }
-  HeapFrame *GetStdinBlockedCoro() const { return stdinBlockedCoro_; }
-  void SetStdinBlockedCoro(HeapFrame *hf) { stdinBlockedCoro_ = hf; }
+  void AddStdinBlockedCoro(HeapFrame *hf) { stdinBlockedCoros_.push_back(hf); }
+  void ClearStdinBlockedCoros() { stdinBlockedCoros_.clear(); }
+  const std::vector<HeapFrame *> &GetStdinBlockedCoros() const { return stdinBlockedCoros_; }
   lang::EventLoop *GetEventLoop() const { return eventLoop_; }
 
   VM() = delete;
@@ -960,7 +961,7 @@ class VM {
   // lang::EventLoop — self-hosted event loop for VM-internal I/O (stdin, timers)
   lang::EventLoop *eventLoop_{nullptr};
   bool stdinWatching_{false};          // STDIN_FILENO registered on lang::EventLoop
-  HeapFrame *stdinBlockedCoro_{nullptr};  // Coroutine blocked on stdin read
+  std::vector<HeapFrame *> stdinBlockedCoros_;  // Coroutines blocked on stdin read
   HeapFrame *currentCoro_ = nullptr;  // Tracks executing coroutine during RunCoroSlice
 
   // Coroutine exception info — preserved across stack swap for diagnostic propagation

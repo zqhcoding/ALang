@@ -70,8 +70,8 @@ void VM::RegisterNativeClass(const std::string &name, const std::vector<std::str
 namespace lang {
 namespace vm {
 
-// Stdin ready callback for lang::EventLoop — reads available data and wakes blocked coroutine
-// On EOF (n==0), pushes empty string to signal EOF so the coroutine can detect it
+// Stdin ready callback for lang::EventLoop — reads available data and wakes all blocked coroutines
+// On EOF (n==0), pushes empty string to signal EOF so coroutines can detect it
 static void StdinReadyCallback(void *vmCtx, int fd, uint32_t events) {
   (void)events;
   auto *vm = static_cast<VM *>(vmCtx);
@@ -80,13 +80,14 @@ static void StdinReadyCallback(void *vmCtx, int fd, uint32_t events) {
   if (n > 0) {
     vm->PushInputQueue(std::string(buf, static_cast<size_t>(n)));
   } else if (n == 0) {
-    // EOF — push empty string as sentinel so the coroutine knows stdin is closed
+    // EOF — push empty string as sentinel so coroutines know stdin is closed
     vm->PushInputQueue("");
   }
-  if (vm->GetStdinBlockedCoro() != nullptr) {
-    vm->CoroUnblock(vm->GetStdinBlockedCoro(), nullptr);
-    vm->SetStdinBlockedCoro(nullptr);
+  // Wake all coroutines blocked on stdin — they'll re-check inputQueue_ on resume
+  for (auto *hf : vm->GetStdinBlockedCoros()) {
+    vm->CoroUnblock(hf, nullptr);
   }
+  vm->ClearStdinBlockedCoros();
   lang::StopEventLoop(vm->GetEventLoop());
 }
 
@@ -4430,25 +4431,23 @@ void VM::InstCallIntrin(ssize_t offset) {
         resultSlot = Slot::WrapString(stringPool_.Intern(line));
         break;
       }
-      // Coroutine context: no data available — CoroBlock on stdin if epoll supports it
+      // Coroutine context: no data available — CoroBlock regardless of epoll support
       if (currentCoro_ != nullptr) {
-        bool canWatchStdin = stdinWatching_;
-        if (!canWatchStdin && eventLoop_ != nullptr) {
+        // Try to register stdin watcher on event loop for real stdin events
+        if (!stdinWatching_ && eventLoop_ != nullptr) {
           int ret = lang::WatchFd(eventLoop_, STDIN_FILENO, lang::kEventRead, StdinReadyCallback, this);
           if (ret == 0) {
             stdinWatching_ = true;
-            canWatchStdin = true;
           }
+          // If WatchFd fails (stdin not epollable), CoroBlock still works —
+          // feedInput() explicitly wakes stdinBlockedCoros_ on data arrival
         }
-        if (canWatchStdin) {
-          stdinBlockedCoro_ = currentCoro_;
-          currentCoro_->retryPc = frame_->pc - 1;
-          currentCoro_->state = CORO_WAITING;
-          coroYieldRequested_ = true;
-          resultSlot.type = SlotVoid;
-          break;
-        }
-        // stdin not epollable (e.g. /dev/null) — fall through to blocking read
+        stdinBlockedCoros_.push_back(currentCoro_);
+        currentCoro_->retryPc = frame_->pc - 1;
+        currentCoro_->state = CORO_WAITING;
+        coroYieldRequested_ = true;
+        resultSlot.type = SlotVoid;
+        break;
       }
       std::string line;
 #if defined(_WIN32)
@@ -4825,25 +4824,23 @@ void VM::InstCallIntrin(ssize_t offset) {
         throw RuntimeError("error: input() requires 0 arguments", GetCurrentFileName(), GetCurrentLineno(),
                            GetCurrentColStart(), GetCurrentColLen());
       }
-      // Coroutine context: no data available — CoroBlock on stdin if epoll supports it
+      // Coroutine context: no data available — CoroBlock regardless of epoll support
       if (inputQueue_.empty() && currentCoro_ != nullptr) {
-        bool canWatchStdin = stdinWatching_;
-        if (!canWatchStdin && eventLoop_ != nullptr) {
+        // Try to register stdin watcher on event loop for real stdin events
+        if (!stdinWatching_ && eventLoop_ != nullptr) {
           int ret = lang::WatchFd(eventLoop_, STDIN_FILENO, lang::kEventRead, StdinReadyCallback, this);
           if (ret == 0) {
             stdinWatching_ = true;
-            canWatchStdin = true;
           }
+          // If WatchFd fails (stdin not epollable), CoroBlock still works —
+          // feedInput() explicitly wakes stdinBlockedCoros_ on data arrival
         }
-        if (canWatchStdin) {
-          stdinBlockedCoro_ = currentCoro_;
-          currentCoro_->retryPc = frame_->pc - 1;
-          currentCoro_->state = CORO_WAITING;
-          coroYieldRequested_ = true;
-          resultSlot.type = SlotVoid;
-          break;
-        }
-        // stdin not epollable (e.g. /dev/null) — fall through to blocking read
+        stdinBlockedCoros_.push_back(currentCoro_);
+        currentCoro_->retryPc = frame_->pc - 1;
+        currentCoro_->state = CORO_WAITING;
+        coroYieldRequested_ = true;
+        resultSlot.type = SlotVoid;
+        break;
       }
       std::string str = ReadInputLine();
       if ((str.front() == '\'' && str.back() == '\'') || (str.front() == '\"' && str.back() == '\"')) {
@@ -4880,13 +4877,13 @@ void VM::InstCallIntrin(ssize_t offset) {
       }
       const auto &arg = CurrentStack()[CurrentStack().size() - argsSize];
       inputQueue_.push_back(ToString(arg));
-      // Wake coroutine blocked on stdin read
-      if (stdinBlockedCoro_ != nullptr) {
-        CoroUnblock(stdinBlockedCoro_, nullptr);
-        stdinBlockedCoro_ = nullptr;
-        if (eventLoop_ != nullptr) {
-          lang::StopEventLoop(eventLoop_);
-        }
+      // Wake all coroutines blocked on stdin read
+      for (auto *hf : stdinBlockedCoros_) {
+        CoroUnblock(hf, nullptr);
+      }
+      stdinBlockedCoros_.clear();
+      if (eventLoop_ != nullptr) {
+        lang::StopEventLoop(eventLoop_);
       }
       resultSlot.type = SlotVoid;
       break;
@@ -4933,25 +4930,23 @@ void VM::InstCallIntrin(ssize_t offset) {
           inputQueue_.pop_front();
         }
       } else {
-        // Coroutine context: no data available — CoroBlock on stdin if epoll supports it
+        // Coroutine context: no data available — CoroBlock regardless of epoll support
         if (currentCoro_ != nullptr) {
-          bool canWatchStdin = stdinWatching_;
-          if (!canWatchStdin && eventLoop_ != nullptr) {
+          // Try to register stdin watcher on event loop for real stdin events
+          if (!stdinWatching_ && eventLoop_ != nullptr) {
             int ret = lang::WatchFd(eventLoop_, STDIN_FILENO, lang::kEventRead, StdinReadyCallback, this);
             if (ret == 0) {
               stdinWatching_ = true;
-              canWatchStdin = true;
             }
+            // If WatchFd fails (stdin not epollable), CoroBlock still works —
+            // feedInput() explicitly wakes stdinBlockedCoros_ on data arrival
           }
-          if (canWatchStdin) {
-            stdinBlockedCoro_ = currentCoro_;
-            currentCoro_->retryPc = frame_->pc - 1;
-            currentCoro_->state = CORO_WAITING;
-            coroYieldRequested_ = true;
-            resultSlot.type = SlotVoid;
-            break;
-          }
-          // stdin not epollable (e.g. /dev/null) — fall through to blocking read
+          stdinBlockedCoros_.push_back(currentCoro_);
+          currentCoro_->retryPc = frame_->pc - 1;
+          currentCoro_->state = CORO_WAITING;
+          coroYieldRequested_ = true;
+          resultSlot.type = SlotVoid;
+          break;
         }
         // Non-coroutine context: fall back to blocking read
         while (static_cast<int>(buf.size()) < n) {
@@ -5813,26 +5808,24 @@ std::string VM::ReadInputLine() {
 void VM::InstStdCin(ssize_t offset) {
   auto *slot = &LocalVars()[offset];
 
-  // Coroutine context: no data available — CoroBlock on stdin if epoll supports it
+  // Coroutine context: no data available — CoroBlock regardless of epoll support
   if (inputQueue_.empty() && currentCoro_ != nullptr) {
-    bool canWatchStdin = stdinWatching_;
-    if (!canWatchStdin && eventLoop_ != nullptr) {
+    // Try to register stdin watcher on event loop for real stdin events
+    if (!stdinWatching_ && eventLoop_ != nullptr) {
       int ret = lang::WatchFd(eventLoop_, STDIN_FILENO, lang::kEventRead, StdinReadyCallback, this);
       if (ret == 0) {
         stdinWatching_ = true;
-        canWatchStdin = true;
       }
+      // If WatchFd fails (stdin not epollable), CoroBlock still works —
+      // feedInput() explicitly wakes stdinBlockedCoros_ on data arrival
     }
-    if (canWatchStdin) {
-      stdinBlockedCoro_ = currentCoro_;
-      currentCoro_->retryPc = frame_->pc - 1;
-      currentCoro_->state = CORO_WAITING;
-      coroYieldRequested_ = true;
-      frame_->pc--;  // Rewind PC so this instruction re-dispatches on resume
-      ip_ = frame_->instsBase + frame_->pc;
-      return;
-    }
-    // stdin not epollable (e.g. /dev/null) — fall through to blocking read
+    stdinBlockedCoros_.push_back(currentCoro_);
+    currentCoro_->retryPc = frame_->pc - 1;
+    currentCoro_->state = CORO_WAITING;
+    coroYieldRequested_ = true;
+    frame_->pc--;  // Rewind PC so this instruction re-dispatches on resume
+    ip_ = frame_->instsBase + frame_->pc;
+    return;
   }
 
   // Get input.
@@ -7771,18 +7764,35 @@ void VM::RunCoroUntilDone(HeapFrame *hf) {
         ++ri;
       }
     }
-    // Detect I/O-wait: coroutine yielded via CoroBlock — call blocking pump
-    if (hf->state == CORO_WAITING) {
+    // Detect I/O-wait: any coroutine yielded via CoroBlock — call blocking pump
+    // Must check ALL coroutines, not just hf — child coroutines doing I/O may be
+    // CORO_WAITING while hf itself is running/suspended waiting for child's .result
+    bool anyWaiting = (hf->state == CORO_WAITING);
+    for (size_t ri = 0; ri < readyQueue_.size(); ++ri) {
+      if (readyQueue_[ri]->state == CORO_WAITING) {
+        anyWaiting = true;
+        break;
+      }
+    }
+    if (anyWaiting) {
       // Net module's pump (if registered) — runs hloop_run for network I/O
       if (blockingPumpFunc_) {
         blockingPumpFunc_(blockingPumpCtx_);
       }
-      // lang::EventLoop pump — always available (stdin, timers, posted callbacks)
-      // Handles completions from fs/os/time modules and will block on epoll_wait
-      // until a posted callback wakes it via eventfd
-      if (eventLoop_ != nullptr) {
+      // lang::EventLoop pump — only if still needed after net pump
+      // Net pump may have already unblocked all coroutines, so re-check
+      bool stillWaiting = (hf->state == CORO_WAITING);
+      if (!stillWaiting) {
+        for (size_t ri = 0; ri < readyQueue_.size(); ++ri) {
+          if (readyQueue_[ri]->state == CORO_WAITING) {
+            stillWaiting = true;
+            break;
+          }
+        }
+      }
+      if (stillWaiting && eventLoop_ != nullptr && lang::HasWatchers(eventLoop_)) {
         lang::RunEventLoop(eventLoop_);
-      } else if (!blockingPumpFunc_) {
+      } else if (stillWaiting && !blockingPumpFunc_ && eventLoop_ == nullptr) {
         ++stallCount;
         if (stallCount >= 100) {
           throw RuntimeError("error: coroutine stalled on I/O — no event loop available", GetCurrentFileName(),
