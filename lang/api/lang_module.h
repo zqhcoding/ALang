@@ -18,6 +18,7 @@
 #define __LANG_MODULE_H__
 
 #include <stddef.h>
+#include <stdint.h>
 
 // AL_API visibility macro: export symbol from .so with default visibility
 #if (defined(_WIN32) || defined(__WIN32__) || defined(WIN32) || defined(__CYGWIN__))
@@ -154,6 +155,25 @@ struct LangModuleApi {
   // Report an error from a native function.
   // Throws a catchable RuntimeError with the current source location.
   void (*ThrowError)(LangModuleApi *api, const char *msg);
+
+  // === lang::EventLoop integration (set by VM, always available) ===
+  // Modules use these to post completions and add timers for CoroBlock resume.
+  // No dlsym needed — the VM sets these during PopulateModuleApi.
+
+  // Get the default lang::EventLoop instance (always non-null after VM init)
+  void *(*GetEventLoop)(void);
+
+  // Post a callback into the event loop (thread-safe). Fires inside RunEventLoop.
+  void (*PostEventLoopCallback)(void *loop, void (*callback)(void *ctx), void *ctx);
+
+  // Add a one-shot timer (returns handle for DelEventLoopTimer)
+  void *(*AddEventLoopTimer)(void *loop, uint32_t delayMs, void (*cb)(void *ctx, int, uint32_t), void *ctx);
+
+  // Delete a previously added timer
+  void (*DelEventLoopTimer)(void *loop, void *handle);
+
+  // Stop the event loop so blocking pump returns to RunCoroUntilDone
+  void (*StopEventLoop)(void *loop);
 };
 
 // ---------- Module entry point ----------

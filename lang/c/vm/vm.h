@@ -28,7 +28,7 @@
 
 #include <functional>
 
-#include "lang_event_loop.h"
+#include "event_loop.h"
 #include "api/lang_module.h"
 #include "native/native_class.h"
 #include "compiler/compiler.h"
@@ -257,7 +257,13 @@ struct Slot {
 
 // ========== Coroutine types ==========
 
-enum CoroState { CORO_READY, CORO_RUNNING, CORO_SUSPENDED, CORO_WAITING, CORO_DONE };
+enum CoroState {
+  CORO_READY,      // Runnable — waiting to be scheduled (newly created or resumed after yield)
+  CORO_RUNNING,    // Currently executing instructions (set by RunCoroSlice, cleared on yield)
+  CORO_SUSPENDED,  // Cooperative yield — paused via `co yield` or intrinsic yield, resumes on next scheduler tick
+  CORO_WAITING,    // I/O blocked — waiting for external event (CoroBlock), resumes via CoroUnblock callback
+  CORO_DONE        // Finished execution — result available, awaiting cleanup
+};
 
 // Exception base class — used for user-thrown values (throw expr)
 class Exception : public std::exception {
@@ -810,7 +816,7 @@ class VM {
     GcCollector::instance().SetVM(nullptr);
     // Free event loop
     if (eventLoop_ != nullptr) {
-      LangEventLoopFree(eventLoop_);
+      lang::FreeEventLoop(eventLoop_);
       eventLoop_ = nullptr;
     }
   }
@@ -821,7 +827,7 @@ class VM {
 
   // Initialize event loop and register VM blocking pump
   void InitEventLoop();
-  // VM blocking pump — runs LangEventLoop until a coroutine is unblocked
+  // VM blocking pump — runs lang::EventLoop until a coroutine is unblocked
   static void VMBlockingPump(void *ctx);
 
   Result Run(const std::vector<Argument> &args = std::vector<Argument>());
@@ -913,8 +919,8 @@ class VM {
   void (*blockingPumpFunc_)(void *ctx) = nullptr;
   void *blockingPumpCtx_ = nullptr;
 
-  // LangEventLoop — self-hosted event loop for VM-internal I/O (stdin, timers)
-  LangEventLoop *eventLoop_{nullptr};
+  // lang::EventLoop — self-hosted event loop for VM-internal I/O (stdin, timers)
+  lang::EventLoop *eventLoop_{nullptr};
   HeapFrame *currentCoro_ = nullptr;  // Tracks executing coroutine during RunCoroSlice
 
   // Coroutine exception info — preserved across stack swap for diagnostic propagation

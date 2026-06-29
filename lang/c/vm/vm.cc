@@ -3138,13 +3138,14 @@ void VM::RegisterBlockingPump(void (*pump)(void *ctx), void *ctx) {
 }
 
 void VM::InitEventLoop() {
-  eventLoop_ = LangEventLoopNew();
+  eventLoop_ = lang::NewEventLoop();
+  lang::SetDefaultEventLoop(eventLoop_);
 }
 
 void VM::VMBlockingPump(void *ctx) {
   auto *vm = static_cast<VM *>(ctx);
   if (vm->eventLoop_ != nullptr) {
-    LangEventLoopRun(vm->eventLoop_);
+    lang::RunEventLoop(vm->eventLoop_);
   }
 }
 
@@ -7760,18 +7761,21 @@ void VM::RunCoroUntilDone(HeapFrame *hf) {
     }
     // Detect I/O-wait: coroutine yielded via CoroBlock — call blocking pump
     if (hf->state == CORO_WAITING) {
+      // Net module's pump (if registered) — runs hloop_run for network I/O
       if (blockingPumpFunc_) {
-        blockingPumpFunc_(blockingPumpCtx_);  // Block until I/O events resume coroutines
-      } else {
+        blockingPumpFunc_(blockingPumpCtx_);
+      }
+      // lang::EventLoop pump — always available (stdin, timers, posted callbacks)
+      // Handles completions from fs/os/time modules and will block on epoll_wait
+      // until a posted callback wakes it via eventfd
+      if (eventLoop_ != nullptr) {
+        lang::RunEventLoop(eventLoop_);
+      } else if (!blockingPumpFunc_) {
         ++stallCount;
         if (stallCount >= 100) {
           throw RuntimeError("error: coroutine stalled on I/O — no event loop available", GetCurrentFileName(),
                              GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
         }
-      }
-      // Also pump the VM's own event loop (stdin, timers) if it has active watchers
-      if (eventLoop_ != nullptr && LangEventLoopHasWatchers(eventLoop_)) {
-        LangEventLoopRun(eventLoop_);
       }
     } else {
       stallCount = 0;

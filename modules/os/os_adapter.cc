@@ -64,8 +64,7 @@ LangSlot OsSystem(LangModuleApi *api, LangSlot *args, int argc) {
   ctx->cmd = strdup(args[0].value.strVal);
   ctx->resultInt = -1;
 
-  CoroCompletionHub::Instance().Initialize();
-  CoroCompletionHub::Instance().RegisterStandalonePumpIfNeeded(api);
+  CoroCompletionHub::Instance().Initialize(api);
 
   BlockingWorkQueue::Instance().Submit({
     .func = [](void *c) {
@@ -135,8 +134,7 @@ LangSlot OsPopen(LangModuleApi *api, LangSlot *args, int argc) {
   ctx->resultStr = nullptr;
   ctx->resultStrLen = 0;
 
-  CoroCompletionHub::Instance().Initialize();
-  CoroCompletionHub::Instance().RegisterStandalonePumpIfNeeded(api);
+  CoroCompletionHub::Instance().Initialize(api);
 
   BlockingWorkQueue::Instance().Submit({
     .func = [](void *c) {

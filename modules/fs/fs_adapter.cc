@@ -25,8 +25,7 @@ static FsContext *GetFileCtx(LangModuleApi *api) {
 }
 
 static void FsInitCoro(LangModuleApi *api) {
-  CoroCompletionHub::Instance().Initialize();
-  CoroCompletionHub::Instance().RegisterStandalonePumpIfNeeded(api);
+  CoroCompletionHub::Instance().Initialize(api);
 }
 
 static LangSlot MakeFileObject(LangModuleApi *api, FsContext *ctx) {

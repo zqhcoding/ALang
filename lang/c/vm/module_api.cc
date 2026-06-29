@@ -15,6 +15,7 @@
  */
 
 #include "api/lang_module.h"
+#include "vm/event_loop.h"
 #include "vm/vm.h"
 
 #include <dlfcn.h>
@@ -360,6 +361,30 @@ static void ApiThrowError(LangModuleApi *api, const char *msg) {
   throw RuntimeError(msg, filename, lineno, colStart, colLen);
 }
 
+// ========== lang::EventLoop API wrappers ==========
+
+static void *ApiGetEventLoop(void) {
+  return lang::GetDefaultEventLoop();
+}
+
+static void ApiPostEventLoopCallback(void *loop, void (*callback)(void *ctx), void *ctx) {
+  lang::PostCallback(static_cast<lang::EventLoop *>(loop),
+                     reinterpret_cast<lang::PostedCallback>(callback), ctx);
+}
+
+static void *ApiAddEventLoopTimer(void *loop, uint32_t delayMs, void (*cb)(void *ctx, int, uint32_t), void *ctx) {
+  return lang::AddTimer(static_cast<lang::EventLoop *>(loop), delayMs,
+                        reinterpret_cast<lang::EventCallback>(cb), ctx);
+}
+
+static void ApiDelEventLoopTimer(void *loop, void *handle) {
+  lang::DelTimer(static_cast<lang::EventLoop *>(loop), handle);
+}
+
+static void ApiStopEventLoop(void *loop) {
+  lang::StopEventLoop(static_cast<lang::EventLoop *>(loop));
+}
+
 // ========== PopulateModuleApi ==========
 
 void PopulateModuleApi(LangModuleApi *api, VM *vm, Object *namespaceObj) {
@@ -387,6 +412,11 @@ void PopulateModuleApi(LangModuleApi *api, VM *vm, Object *namespaceObj) {
   api->ListIter = ApiListIter;
   api->SetIter = ApiSetIter;
   api->ThrowError = ApiThrowError;
+  api->GetEventLoop = ApiGetEventLoop;
+  api->PostEventLoopCallback = ApiPostEventLoopCallback;
+  api->AddEventLoopTimer = ApiAddEventLoopTimer;
+  api->DelEventLoopTimer = ApiDelEventLoopTimer;
+  api->StopEventLoop = ApiStopEventLoop;
   api->vm = vm;
   api->namespaceObj = namespaceObj;
   api->heapFrame = nullptr;

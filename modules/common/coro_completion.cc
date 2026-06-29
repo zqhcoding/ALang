@@ -11,81 +11,59 @@
 #include "coro_completion.h"
 #include "lang_module.h"
 
-#include <dlfcn.h>
-#include <fcntl.h>
-#include <sys/eventfd.h>
-#include <unistd.h>
-
 CoroCompletionHub &CoroCompletionHub::Instance() {
   static CoroCompletionHub instance;
   return instance;
 }
 
-CoroCompletionHub::CoroCompletionHub() {
-}
+CoroCompletionHub::CoroCompletionHub() {}
 
-CoroCompletionHub::~CoroCompletionHub() {
-  if (eventFd_ >= 0) {
-    close(eventFd_);
-    eventFd_ = -1;
-  }
-}
+CoroCompletionHub::~CoroCompletionHub() {}
 
-void CoroCompletionHub::Initialize() {
+void CoroCompletionHub::Initialize(void *api) {
   if (mode_ != kModeUninitialized) {
     return;
   }
 
-  // Try to find net module symbols via dlsym
-  getLoopFn_ = (void *(*)(void))dlsym(RTLD_DEFAULT, "NetHvGetLoop");
-  postCallbackFn_ =
-      (void (*)(void *, void (*)(void *), void *))dlsym(RTLD_DEFAULT, "NetHvPostCallback");
+  // Extract lang::EventLoop function pointers from the LangModuleApi struct
+  if (api != nullptr) {
+    auto *langApi = static_cast<LangModuleApi *>(api);
+    if (langApi->GetEventLoop != nullptr && langApi->PostEventLoopCallback != nullptr) {
+      getLoopFn_ = langApi->GetEventLoop;
+      postCallbackFn_ = langApi->PostEventLoopCallback;
+      addTimerFn_ = langApi->AddEventLoopTimer;
+      delTimerFn_ = langApi->DelEventLoopTimer;
+      stopLoopFn_ = langApi->StopEventLoop;
 
-  if (getLoopFn_ != nullptr && postCallbackFn_ != nullptr) {
-    // hloop mode — net module is loaded
-    addTimerFn_ = (void *(*)(void *, uint32_t, void (*)(void *), void *, uint32_t))
-        dlsym(RTLD_DEFAULT, "NetHvAddTimer");
-    delTimerFn_ = (void (*)(void *))dlsym(RTLD_DEFAULT, "NetHvDelTimer");
-    stopLoopFn_ = (void (*)(void *))dlsym(RTLD_DEFAULT, "NetHvStopLoop");
-    mode_ = kModeHloop;
-    return;
+      mode_ = kModeEventLoop;
+      return;
+    }
   }
 
-  // Standalone mode — no net module loaded. Use eventfd + blocking pump.
-  mode_ = kModeStandalone;
-  eventFd_ = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
-  if (eventFd_ < 0) {
-    // Fallback: eventfd creation failed — treat as uninitialized (sync fallback)
-    mode_ = kModeUninitialized;
-  }
+  // lang::EventLoop not available — remain uninitialized (sync fallback)
+  mode_ = kModeUninitialized;
 }
 
 void CoroCompletionHub::PostCompletion(void (*cb)(void *ctx), void *ctx) {
-  if (mode_ == kModeHloop && postCallbackFn_ != nullptr && getLoopFn_ != nullptr) {
-    // Route completion through net module's hloop
-    // The callback will be executed inside the event loop, which drives CoroUnblock
-    // and stops the loop so RunCoroUntilDone can resume scheduling.
-    auto wrapper = new std::pair<void (*)(void *), void *>(cb, ctx);
-    postCallbackFn_(getLoopFn_(), [](void *w) {
-      auto *pair = static_cast<std::pair<void (*)(void *), void *> *>(w);
-      pair->first(pair->second);
-      delete pair;
-    }, wrapper);
-    // After callback fires, need to stop the loop so blocking pump returns
-    if (stopLoopFn_ != nullptr) {
-      stopLoopFn_(getLoopFn_());
-    }
-    return;
-  }
-
-  if (mode_ == kModeStandalone && eventFd_ >= 0) {
-    {
-      std::lock_guard<std::mutex> lock(completionMutex_);
-      pendingCompletions_.push_back({cb, ctx});
-    }
-    // Signal eventfd to wake up the blocking pump
-    uint64_t val = 1;
-    write(eventFd_, &val, sizeof(val));
+  if (mode_ == kModeEventLoop && postCallbackFn_ != nullptr && getLoopFn_ != nullptr) {
+    // Route completion through lang::EventLoop
+    // The posted callback executes inside RunEventLoop. After it runs
+    // (which calls CoroUnblock), we need to stop the loop so the blocking
+    // pump returns to RunCoroUntilDone.
+    // Wrap user callback: execute it, then stop the loop.
+    struct WrapperCtx {
+      void (*userCb)(void *);
+      void *userCtx;
+      void (*stopFn)(void *);
+      void *loop;
+    };
+    auto *wc = new WrapperCtx{cb, ctx, stopLoopFn_, getLoopFn_()};
+    postCallbackFn_(wc->loop, [](void *w) {
+      auto *wc = static_cast<WrapperCtx *>(w);
+      wc->userCb(wc->userCtx);
+      wc->stopFn(wc->loop);
+      delete wc;
+    }, wc);
     return;
   }
 
@@ -96,70 +74,18 @@ void CoroCompletionHub::PostCompletion(void (*cb)(void *ctx), void *ctx) {
 }
 
 void *CoroCompletionHub::AddTimer(uint32_t delayMs, void (*cb)(void *ctx), void *ctx) {
-  if (mode_ == kModeHloop && addTimerFn_ != nullptr && getLoopFn_ != nullptr) {
-    return addTimerFn_(getLoopFn_(), delayMs, cb, ctx, 0);
+  if (mode_ == kModeEventLoop && addTimerFn_ != nullptr && getLoopFn_ != nullptr) {
+    // lang::EventCallback signature: void (*)(void *ctx, int fd, uint32_t events)
+    // The completion callback has signature: void (*)(void *ctx)
+    // Cast is safe because the timer callback ignores fd and events parameters.
+    auto timerCb = reinterpret_cast<void (*)(void *, int, uint32_t)>(cb);
+    return addTimerFn_(getLoopFn_(), delayMs, timerCb, ctx);
   }
   return nullptr;
 }
 
 void CoroCompletionHub::DelTimer(void *handle) {
-  if (mode_ == kModeHloop && delTimerFn_ != nullptr) {
-    delTimerFn_(handle);
+  if (mode_ == kModeEventLoop && delTimerFn_ != nullptr && getLoopFn_ != nullptr) {
+    delTimerFn_(getLoopFn_(), handle);
   }
-}
-
-void CoroCompletionHub::ProcessCompletions() {
-  // Drain eventfd
-  if (eventFd_ >= 0) {
-    uint64_t val;
-    while (read(eventFd_, &val, sizeof(val)) > 0) {
-      // Keep draining
-    }
-  }
-
-  // Execute all pending completions
-  std::vector<std::pair<void (*)(void *), void *>> completions;
-  {
-    std::lock_guard<std::mutex> lock(completionMutex_);
-    completions = std::move(pendingCompletions_);
-    pendingCompletions_.clear();
-  }
-
-  for (auto &pair : completions) {
-    if (pair.first != nullptr) {
-      pair.first(pair.second);
-    }
-  }
-}
-
-void CoroCompletionHub::StandalonePumpFunc(void *hubPtr) {
-  auto *hub = static_cast<CoroCompletionHub *>(hubPtr);
-
-  // Block on eventfd read until a completion is posted
-  uint64_t val;
-  if (hub->eventFd_ >= 0) {
-    // Clear the nonblock flag temporarily so read blocks
-    int flags = fcntl(hub->eventFd_, F_GETFL);
-    fcntl(hub->eventFd_, F_SETFL, flags & ~EFD_NONBLOCK);
-    read(hub->eventFd_, &val, sizeof(val));
-    fcntl(hub->eventFd_, F_SETFL, flags);  // Restore nonblock
-  }
-
-  hub->ProcessCompletions();
-}
-
-void CoroCompletionHub::RegisterStandalonePumpIfNeeded(void *api) {
-  if (mode_ == kModeHloop) {
-    // hloop mode: net module already registered a pump — no standalone pump needed
-    return;
-  }
-
-  if (pumpRegistered_.exchange(true)) {
-    // Already registered — avoid double registration
-    return;
-  }
-
-  // api is LangModuleApi* — call RegisterBlockingPump via the struct
-  auto *langApi = static_cast<struct LangModuleApi *>(api);
-  langApi->RegisterBlockingPump(langApi, StandalonePumpFunc, this);
 }

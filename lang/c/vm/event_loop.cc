@@ -1,7 +1,7 @@
 /**
  * Copyright 2024 ZQH
  *
- * LangEventLoop implementation — Linux epoll + timerfd + eventfd.
+ * lang::EventLoop implementation — Linux epoll + timerfd + eventfd.
  *
  * Design notes:
  * - Uses level-triggered epoll (not edge-triggered) for simplicity
@@ -11,7 +11,7 @@
  * - Callbacks are looked up from the watchers/timers lists by fd number
  */
 
-#include "lang_event_loop.h"
+#include "event_loop.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -25,48 +25,49 @@
 #include <mutex>
 #include <algorithm>
 
-// --- Internal structures ---
+namespace lang {
 
+// --- Internal structures ---
 struct WatchEntry {
   int fd;
   uint32_t events;
-  LangEventCallback callback;
+  EventCallback callback;
   void *ctx;
 };
 
 struct PostedCallbackEntry {
-  LangPostedCallback callback;
+  PostedCallback callback;
   void *ctx;
 };
 
 struct TimerEntry {
   int timerFd;
-  LangEventCallback callback;
+  EventCallback callback;
   void *ctx;
 };
 
-struct LangEventLoop {
+struct EventLoop {
   int epollFd{-1};
   int stopFd{-1};       // eventfd for stop notification
   int postFd{-1};       // eventfd for posted callback notification
   std::atomic<bool> running{false};
   std::atomic<bool> stopped{false};
+  std::atomic<bool> hasPendingPosts{false};
 
   std::vector<WatchEntry> watchers;
   std::vector<PostedCallbackEntry> postedQueue;
   std::mutex postedMutex;
   std::vector<TimerEntry> timers;
 
-  static LangEventLoop *defaultInstance;
+  static EventLoop *defaultInstance;
   static std::mutex defaultMutex;
 };
 
-LangEventLoop *LangEventLoop::defaultInstance = nullptr;
-std::mutex LangEventLoop::defaultMutex;
+EventLoop *EventLoop::defaultInstance = nullptr;
+std::mutex EventLoop::defaultMutex;
 
 // --- Internal helpers ---
-
-static WatchEntry *FindWatcher(LangEventLoop *loop, int fd) {
+static WatchEntry *FindWatcher(EventLoop *loop, int fd) {
   for (auto &w : loop->watchers) {
     if (w.fd == fd) {
       return &w;
@@ -75,7 +76,7 @@ static WatchEntry *FindWatcher(LangEventLoop *loop, int fd) {
   return nullptr;
 }
 
-static TimerEntry *FindTimer(LangEventLoop *loop, int timerFd) {
+static TimerEntry *FindTimer(EventLoop *loop, int timerFd) {
   for (auto &t : loop->timers) {
     if (t.timerFd == timerFd) {
       return &t;
@@ -84,7 +85,7 @@ static TimerEntry *FindTimer(LangEventLoop *loop, int timerFd) {
   return nullptr;
 }
 
-static void ProcessPostedCallbacks(LangEventLoop *loop) {
+static void ProcessPostedCallbacks(EventLoop *loop) {
   uint64_t val;
   read(loop->postFd, &val, sizeof(val));
 
@@ -93,6 +94,7 @@ static void ProcessPostedCallbacks(LangEventLoop *loop) {
     std::lock_guard<std::mutex> lock(loop->postedMutex);
     localQueue.swap(loop->postedQueue);
   }
+  loop->hasPendingPosts = false;
   for (auto &entry : localQueue) {
     if (entry.callback != nullptr) {
       entry.callback(entry.ctx);
@@ -101,8 +103,8 @@ static void ProcessPostedCallbacks(LangEventLoop *loop) {
 }
 
 // --- Lifecycle ---
-LangEventLoop *LangEventLoopNew(void) {
-  LangEventLoop *loop = new LangEventLoop();
+EventLoop *NewEventLoop(void) {
+  EventLoop *loop = new EventLoop();
 
   loop->epollFd = epoll_create1(EPOLL_CLOEXEC);
   if (loop->epollFd < 0) {
@@ -139,7 +141,7 @@ LangEventLoop *LangEventLoopNew(void) {
   return loop;
 }
 
-void LangEventLoopFree(LangEventLoop *loop) {
+void FreeEventLoop(EventLoop *loop) {
   if (loop == nullptr) {
     return;
   }
@@ -159,7 +161,7 @@ void LangEventLoopFree(LangEventLoop *loop) {
 }
 
 // --- Run/Stop ---
-void LangEventLoopRun(LangEventLoop *loop) {
+void RunEventLoop(EventLoop *loop) {
   if (loop == nullptr) {
     return;
   }
@@ -225,7 +227,7 @@ void LangEventLoopRun(LangEventLoop *loop) {
   loop->running.store(false);
 }
 
-void LangEventLoopStop(LangEventLoop *loop) {
+void StopEventLoop(EventLoop *loop) {
   if (loop == nullptr) {
     return;
   }
@@ -235,8 +237,7 @@ void LangEventLoopStop(LangEventLoop *loop) {
 }
 
 // --- FD Watching ---
-int LangEventLoopWatchFd(LangEventLoop *loop, int fd, uint32_t events,
-                          LangEventCallback cb, void *ctx) {
+int WatchFd(EventLoop *loop, int fd, uint32_t events, EventCallback cb, void *ctx) {
   if (loop == nullptr) {
     return -1;
   }
@@ -271,7 +272,7 @@ int LangEventLoopWatchFd(LangEventLoop *loop, int fd, uint32_t events,
   return 0;
 }
 
-void LangEventLoopUnwatchFd(LangEventLoop *loop, int fd) {
+void UnwatchFd(EventLoop *loop, int fd) {
   if (loop == nullptr) {
     return;
   }
@@ -283,8 +284,7 @@ void LangEventLoopUnwatchFd(LangEventLoop *loop, int fd) {
 }
 
 // --- Timer ---
-void *LangEventLoopAddTimer(LangEventLoop *loop, uint32_t delayMs,
-                             LangEventCallback cb, void *ctx) {
+void *AddTimer(EventLoop *loop, uint32_t delayMs, EventCallback cb, void *ctx) {
   if (loop == nullptr) {
     return nullptr;
   }
@@ -332,7 +332,7 @@ void *LangEventLoopAddTimer(LangEventLoop *loop, uint32_t delayMs,
   return reinterpret_cast<void *>(static_cast<intptr_t>(tfd));
 }
 
-void LangEventLoopDelTimer(LangEventLoop *loop, void *timerHandle) {
+void DelTimer(EventLoop *loop, void *timerHandle) {
   if (loop == nullptr || timerHandle == nullptr) {
     return;
   }
@@ -350,16 +350,15 @@ void LangEventLoopDelTimer(LangEventLoop *loop, void *timerHandle) {
 }
 
 // --- Query ---
-bool LangEventLoopHasWatchers(LangEventLoop *loop) {
+bool HasWatchers(EventLoop *loop) {
   if (loop == nullptr) {
     return false;
   }
-  return !loop->watchers.empty() || !loop->timers.empty();
+  return !loop->watchers.empty() || !loop->timers.empty() || loop->hasPendingPosts;
 }
 
 // --- Thread-safe Callback Posting ---
-void LangEventLoopPostCallback(LangEventLoop *loop,
-                                LangPostedCallback callback, void *ctx) {
+void PostCallback(EventLoop *loop, PostedCallback callback, void *ctx) {
   if (loop == nullptr) {
     return;
   }
@@ -367,15 +366,78 @@ void LangEventLoopPostCallback(LangEventLoop *loop,
     std::lock_guard<std::mutex> lock(loop->postedMutex);
     loop->postedQueue.push_back({callback, ctx});
   }
+  loop->hasPendingPosts = true;
   uint64_t val = 1;
   write(loop->postFd, &val, sizeof(val));
 }
 
 // --- Default singleton ---
-LangEventLoop *LangEventLoopGetDefault(void) {
-  std::lock_guard<std::mutex> lock(LangEventLoop::defaultMutex);
-  if (LangEventLoop::defaultInstance == nullptr) {
-    LangEventLoop::defaultInstance = LangEventLoopNew();
+EventLoop *GetDefaultEventLoop(void) {
+  std::lock_guard<std::mutex> lock(EventLoop::defaultMutex);
+  if (EventLoop::defaultInstance == nullptr) {
+    EventLoop::defaultInstance = NewEventLoop();
   }
-  return LangEventLoop::defaultInstance;
+  return EventLoop::defaultInstance;
+}
+
+void SetDefaultEventLoop(EventLoop *loop) {
+  std::lock_guard<std::mutex> lock(EventLoop::defaultMutex);
+  EventLoop::defaultInstance = loop;
+}
+
+}  // namespace lang
+
+// --- C API wrappers (extern "C", Lang prefix) ---
+// These wrap the namespace-lang C++ API for dlsym compatibility and
+// C-language callers (module .so files that can't use C++ namespaces).
+
+lang::EventLoop *LangEventLoopNew(void) {
+  return lang::NewEventLoop();
+}
+
+void LangEventLoopFree(lang::EventLoop *loop) {
+  lang::FreeEventLoop(loop);
+}
+
+bool LangEventLoopHasWatchers(lang::EventLoop *loop) {
+  return lang::HasWatchers(loop);
+}
+
+void LangEventLoopRun(lang::EventLoop *loop) {
+  lang::RunEventLoop(loop);
+}
+
+void LangEventLoopStop(lang::EventLoop *loop) {
+  lang::StopEventLoop(loop);
+}
+
+int LangEventLoopWatchFd(lang::EventLoop *loop, int fd, uint32_t events,
+                          lang::EventCallback cb, void *ctx) {
+  return lang::WatchFd(loop, fd, events, cb, ctx);
+}
+
+void LangEventLoopUnwatchFd(lang::EventLoop *loop, int fd) {
+  lang::UnwatchFd(loop, fd);
+}
+
+void *LangEventLoopAddTimer(lang::EventLoop *loop, uint32_t delayMs,
+                             lang::EventCallback cb, void *ctx) {
+  return lang::AddTimer(loop, delayMs, cb, ctx);
+}
+
+void LangEventLoopDelTimer(lang::EventLoop *loop, void *timerHandle) {
+  lang::DelTimer(loop, timerHandle);
+}
+
+void LangEventLoopPostCallback(lang::EventLoop *loop,
+                                lang::PostedCallback callback, void *ctx) {
+  lang::PostCallback(loop, callback, ctx);
+}
+
+lang::EventLoop *LangEventLoopGetDefault(void) {
+  return lang::GetDefaultEventLoop();
+}
+
+void LangEventLoopSetDefault(lang::EventLoop *loop) {
+  lang::SetDefaultEventLoop(loop);
 }

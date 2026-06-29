@@ -163,17 +163,13 @@ run_test_round() {
             ut_name=$(basename "$ut_dir")
             echo "  Building $ut_name ..."
             ut_bin="/tmp/alang_ut_$ut_name"
-            # Compile all .cc files in the ut directory
-            ut_srcs=$(find "$ut_dir" -name "*.cc" -not -name "test_*")
             test_srcs=$(find "$ut_dir" -name "test_*.cc")
             if [ -z "$test_srcs" ]; then
                 echo "    No test files found, skipping"
                 continue
             fi
-            # Collect vm source files needed for linking
             vm_dir="$PROJECT_ROOT/lang/c/vm"
-            vm_srcs="$vm_dir/lang_event_loop.cc"
-            g++ -std=c++17 -O2 -o "$ut_bin" $test_srcs $vm_srcs -I "$PROJECT_ROOT/lang/c" -I "$vm_dir" -lpthread 2>&1
+            g++ -std=c++17 -O2 -o "$ut_bin" $test_srcs "$vm_dir"/event_loop.cc -I "$vm_dir" -lpthread 2>&1
             if [ $? -ne 0 ]; then
                 echo "    ✗ Build failed for $ut_name"
                 failed_tests+=("ut/$ut_name")
@@ -181,7 +177,7 @@ run_test_round() {
                 continue
             fi
             echo "  Running $ut_name ..."
-            if "$ut_bin" > /dev/null 2>&1; then
+            if timeout 10 "$ut_bin" > /dev/null 2>&1; then
                 echo "    ✓ PASS"
                 ut_passed=$((ut_passed + 1))
             else

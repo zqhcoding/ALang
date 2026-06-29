@@ -20,16 +20,14 @@ LangSlot TimeTimeNs(LangModuleApi *api, LangSlot *args, int argc) {
   return api->MakeInt(static_cast<long>(ns));
 }
 
-// Timer callback for hloop mode — called when timer expires, resumes coroutine
+// Timer callback for lang::EventLoop mode — called when timer expires, resumes coroutine
 static void OnTimeSleepExpired(void *ctx) {
   auto *tc = (TimeAsyncContext *)ctx;
   auto *api = (LangModuleApi *)tc->alangApi;
   api->CoroUnblock(api, tc->alangCoro, tc);
-  // hloop callback — stop loop so blocking pump returns to RunCoroUntilDone
-  auto &hub = CoroCompletionHub::Instance();
-  if (hub.IsHloopMode()) {
-    // PostCompletion with a no-op callback also stops the loop
-    hub.PostCompletion([](void *) {}, nullptr);
+  // Stop lang::EventLoop so blocking pump returns to RunCoroUntilDone
+  if (api->StopEventLoop != nullptr) {
+    api->StopEventLoop(api->GetEventLoop());
   }
 }
 
@@ -64,11 +62,10 @@ LangSlot TimeSleep(LangModuleApi *api, LangSlot *args, int argc) {
   ctx->alangApi = api;
   ctx->delayMs = delayMs;
 
-  CoroCompletionHub::Instance().Initialize();
-  CoroCompletionHub::Instance().RegisterStandalonePumpIfNeeded(api);
+  CoroCompletionHub::Instance().Initialize(api);
 
-  if (CoroCompletionHub::Instance().IsHloopMode()) {
-    // hloop mode: use NetHvAddTimer for zero-thread overhead (same as NetSleep)
+  if (CoroCompletionHub::Instance().IsEventLoopMode()) {
+    // lang::EventLoop mode: use AddTimer for zero-thread overhead
     ctx->handle = CoroCompletionHub::Instance().AddTimer(delayMs, OnTimeSleepExpired, ctx);
     api->CoroBlock(api, ctx);
     return api->MakeVoid();

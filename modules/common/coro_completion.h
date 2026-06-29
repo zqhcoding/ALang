@@ -12,62 +12,45 @@
 #define __CORO_COMPLETION_H__
 
 #include <stddef.h>
+#include <stdint.h>
 
 #ifdef __cplusplus
 
-#include <atomic>
-#include <functional>
-#include <mutex>
-#include <vector>
-
-enum CoroCompletionMode { kModeUninitialized, kModeHloop, kModeStandalone };
+enum CoroCompletionMode { kModeUninitialized, kModeEventLoop };
 
 class CoroCompletionHub {
  public:
   static CoroCompletionHub &Instance();
 
-  // Detect mode: check if net module's hloop is available via dlsym
-  void Initialize();
+  // Initialize with the LangModuleApi struct from the VM.
+  // Sets lang::EventLoop function pointers directly from the api struct (no dlsym needed).
+  void Initialize(void *api = nullptr);
 
   CoroCompletionMode Mode() const { return mode_; }
-  bool IsHloopMode() const { return mode_ == kModeHloop; }
+  bool IsEventLoopMode() const { return mode_ == kModeEventLoop; }
 
-  // Thread-safe: post a completion callback. Routes to hloop or standalone.
+  // Thread-safe: post a completion callback via lang::EventLoop
   void PostCompletion(void (*cb)(void *ctx), void *ctx);
 
-  // hloop mode: add a timer (for time.sleep). Returns timer handle.
+  // Add a one-shot timer via lang::EventLoop. Returns timer handle (void*).
   void *AddTimer(uint32_t delayMs, void (*cb)(void *ctx), void *ctx);
 
   // Delete a previously added timer.
   void DelTimer(void *handle);
 
-  // Register standalone blocking pump if no pump is registered yet.
-  // api is the LangModuleApi struct pointer.
-  void RegisterStandalonePumpIfNeeded(void *api);
-
-  // Standalone blocking pump function — called by RunCoroUntilDone
-  static void StandalonePumpFunc(void *ctx);
-
  private:
   CoroCompletionHub();
   ~CoroCompletionHub();
 
-  void ProcessCompletions();
-
   CoroCompletionMode mode_{kModeUninitialized};
 
-  // hloop mode: dlsym'd function pointers (set during Initialize)
+  // lang::EventLoop function pointers (set from LangModuleApi during Initialize)
   void *(*getLoopFn_)() = nullptr;
-  void (*postCallbackFn_)(void *loop, void (*cb)(void *), void *) = nullptr;
-  void *(*addTimerFn_)(void *loop, uint32_t, void (*)(void *), void *, uint32_t) = nullptr;
-  void (*delTimerFn_)(void *) = nullptr;
-  void (*stopLoopFn_)(void *) = nullptr;
-
-  // standalone mode: eventfd for blocking pump wakeup + completion queue
-  int eventFd_{-1};
-  std::vector<std::pair<void (*)(void *), void *>> pendingCompletions_;
-  std::mutex completionMutex_;
-  std::atomic<bool> pumpRegistered_{false};
+  void (*postCallbackFn_)(void *loop, void (*callback)(void *), void *ctx) = nullptr;
+  void *(*addTimerFn_)(void *loop, uint32_t delayMs, void (*cb)(void *ctx, int, uint32_t),
+                       void *ctx) = nullptr;
+  void (*delTimerFn_)(void *loop, void *handle) = nullptr;
+  void (*stopLoopFn_)(void *loop) = nullptr;
 };
 
 #endif  // __cplusplus
