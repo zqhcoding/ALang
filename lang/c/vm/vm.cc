@@ -7806,16 +7806,21 @@ void VM::RunCoroUntilDone(HeapFrame *hf) {
           }
         }
       }
-      if (stillWaiting && !anyRunnable && eventLoop_ != nullptr && lang::HasWatchers(eventLoop_)) {
+      // If any coroutine made progress (totalInsts includes instructions from both hf
+      // and other dispatched coroutines), skip pump and re-dispatch — a SUSPENDED
+      // coroutine executing instructions (e.g. a spin loop before calling feedInput)
+      // will eventually unblock the WAITING one.
+      if (totalInsts > 0) {
+        stallCount = 0;
+      } else if (stillWaiting && eventLoop_ != nullptr && lang::HasWatchers(eventLoop_)) {
         lang::RunEventLoop(eventLoop_);
-      } else if (stillWaiting && !anyRunnable && !blockingPumpFunc_ && eventLoop_ == nullptr) {
+      } else if (stillWaiting && !blockingPumpFunc_ &&
+                 (eventLoop_ == nullptr || !lang::HasWatchers(eventLoop_))) {
         ++stallCount;
         if (stallCount >= 100) {
-          throw RuntimeError("error: coroutine stalled on I/O — no event loop available", GetCurrentFileName(),
-                             GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+          throw RuntimeError("error: coroutine stalled on I/O — no event loop available or no watchers registered",
+                             GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
         }
-      } else if (anyRunnable) {
-        stallCount = 0;
       }
     } else {
       stallCount = 0;
