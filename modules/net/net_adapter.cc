@@ -23,22 +23,6 @@
 #include <arpa/inet.h>
 #include <sys/socket.h>
 
-// Encode/decode opaque pointers as strings for cross-boundary handle passing.
-// Uses uintptr_t instead of %p for reliable round-trip (C standard makes %p
-// format implementation-defined).
-static LangSlot PtrToSlot(LangModuleApi *api, void *ptr) {
-  char buf[32];
-  snprintf(buf, sizeof(buf), "%lu", (uintptr_t)ptr);
-  return api->MakeString(buf);
-}
-
-static void *SlotToPtr(const LangSlot &slot) {
-  if (slot.type != LANG_SLOT_STRING) return nullptr;
-  uintptr_t val = 0;
-  sscanf(slot.value.strVal, "%lu", &val);
-  return (void *)val;
-}
-
 // Blocking pump — called by VM when all coroutines are I/O-waiting
 void NetAdapterBlockingPump(void *ctx) {
   (void)ctx;
@@ -202,7 +186,7 @@ LangSlot NetTcpConnect(LangModuleApi *api, LangSlot *args, int argc) {
 
     // Store NetContext pointer as string attr on the connection object
     // Use SetAttr (not DictPut) — GetAttr looks up obj->attrs map
-    api->SetAttr(api, connObj.value.objVal, "__ctx__", PtrToSlot(api, ctx));
+    api->SetAttr(api, connObj.value.objVal, "__ctx__", api->MakePtr(ctx));
 
     return connObj;
   }
@@ -239,7 +223,10 @@ LangSlot NetTcpSend(LangModuleApi *api, LangSlot *args, int argc) {
   }
 
   LangSlot ctxSlot = api->GetAttr(api, args[0].value.objVal, "__ctx__");
-  NetContext *ctx = (NetContext *)SlotToPtr(ctxSlot);
+  if (ctxSlot.type != LANG_SLOT_PTR) {
+    return api->MakeVoid();
+  }
+  NetContext *ctx = (NetContext *)ctxSlot.value.ptrVal;
   if (ctx == nullptr || ctx->handle == nullptr) {
     return api->MakeVoid();
   }
@@ -274,11 +261,11 @@ LangSlot NetTcpRecv(LangModuleApi *api, LangSlot *args, int argc) {
 
   // First call: yield until data arrives
   LangSlot ctxSlot = api->GetAttr(api, args[0].value.objVal, "__ctx__");
-  if (ctxSlot.type != LANG_SLOT_STRING) {
+  if (ctxSlot.type != LANG_SLOT_PTR) {
     return api->MakeVoid();
   }
 
-  ctx = (NetContext *)SlotToPtr(ctxSlot);
+  ctx = (NetContext *)ctxSlot.value.ptrVal;
   if (ctx == nullptr) {
     return api->MakeVoid();
   }
@@ -301,7 +288,10 @@ LangSlot NetTcpClose(LangModuleApi *api, LangSlot *args, int argc) {
   }
 
   LangSlot ctxSlot = api->GetAttr(api, args[0].value.objVal, "__ctx__");
-  NetContext *ctx = (NetContext *)SlotToPtr(ctxSlot);
+  if (ctxSlot.type != LANG_SLOT_PTR) {
+    return api->MakeVoid();
+  }
+  NetContext *ctx = (NetContext *)ctxSlot.value.ptrVal;
   if (ctx == nullptr) {
     return api->MakeVoid();
   }
@@ -333,7 +323,7 @@ LangSlot NetTcpListen(LangModuleApi *api, LangSlot *args, int argc) {
     return api->MakeVoid();
   }
 
-  return PtrToSlot(api, server);
+  return api->MakePtr(server);
 }
 
 // UDP read callback — called by libhv when UDP data arrives
@@ -389,7 +379,7 @@ LangSlot NetUdpBind(LangModuleApi *api, LangSlot *args, int argc) {
 
   ctx->handle = handle;
 
-  return PtrToSlot(api, ctx);
+  return api->MakePtr(ctx);
 }
 
 // HTTP close: stop HTTP server and free resources
@@ -398,10 +388,10 @@ LangSlot NetHttpClose(LangModuleApi *api, LangSlot *args, int argc) {
     return api->MakeVoid();
   }
 
-  void *server = SlotToPtr(args[0]);
-  if (server == nullptr) {
+  if (args[0].type != LANG_SLOT_PTR) {
     return api->MakeVoid();
   }
+  void *server = args[0].value.ptrVal;
 
   NetHvHttpClose(server);
   return api->MakeVoid();
@@ -410,13 +400,12 @@ LangSlot NetHttpClose(LangModuleApi *api, LangSlot *args, int argc) {
 // UDP sendto: send datagram to specified host:port
 // args[0] = handle string, args[1] = data string, args[2] = host string, args[3] = port int
 LangSlot NetUdpSendto(LangModuleApi *api, LangSlot *args, int argc) {
-  if (argc < 4 || args[0].type != LANG_SLOT_STRING || args[1].type != LANG_SLOT_STRING ||
+  if (argc < 4 || args[0].type != LANG_SLOT_PTR || args[1].type != LANG_SLOT_STRING ||
       args[2].type != LANG_SLOT_STRING || args[3].type != LANG_SLOT_INT) {
     return api->MakeVoid();
   }
 
-  // Extract NetContext from handle string
-  NetContext *ctx = (NetContext *)SlotToPtr(args[0]);
+  NetContext *ctx = (NetContext *)args[0].value.ptrVal;
   if (ctx == nullptr || ctx->handle == nullptr) {
     return api->MakeInt(-1);
   }
@@ -445,12 +434,11 @@ LangSlot NetUdpRecvfrom(LangModuleApi *api, LangSlot *args, int argc) {
     return api->MakeVoid();
   }
 
-  if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
+  if (argc < 1 || args[0].type != LANG_SLOT_PTR) {
     return api->MakeVoid();
   }
 
-  // First call: extract context from handle string
-  ctx = (NetContext *)SlotToPtr(args[0]);
+  ctx = (NetContext *)args[0].value.ptrVal;
   if (ctx == nullptr || ctx->handle == nullptr) {
     return api->MakeVoid();
   }
@@ -465,11 +453,11 @@ LangSlot NetUdpRecvfrom(LangModuleApi *api, LangSlot *args, int argc) {
 
 // UDP close: close UDP socket and cleanup
 LangSlot NetUdpClose(LangModuleApi *api, LangSlot *args, int argc) {
-  if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
+  if (argc < 1 || args[0].type != LANG_SLOT_PTR) {
     return api->MakeVoid();
   }
 
-  NetContext *ctx = (NetContext *)SlotToPtr(args[0]);
+  NetContext *ctx = (NetContext *)args[0].value.ptrVal;
   if (ctx == nullptr) {
     return api->MakeVoid();
   }
@@ -623,7 +611,7 @@ LangSlot NetHttpServe(LangModuleApi *api, LangSlot *args, int argc) {
     if (server == nullptr) {
       return api->MakeVoid();
     }
-    return PtrToSlot(api, server);
+    return api->MakePtr(server);
   }
 
   std::vector<NetHvHttpRoute> routes;
@@ -646,7 +634,7 @@ LangSlot NetHttpServe(LangModuleApi *api, LangSlot *args, int argc) {
     return api->MakeVoid();
   }
 
-  return PtrToSlot(api, server);
+  return api->MakePtr(server);
 }
 
 // HTTP listen and serve: start a file server and block the current coroutine.

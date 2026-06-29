@@ -38,8 +38,9 @@ typedef enum {
   LANG_SLOT_INT = 2,
   LANG_SLOT_FLOAT = 3,
   LANG_SLOT_STRING = 4,
-  LANG_SLOT_OBJECT = 5,
-  LANG_SLOT_VOID = 6,
+  LANG_SLOT_PTR = 5,
+  LANG_SLOT_OBJECT = 6,
+  LANG_SLOT_VOID = 7,
 } LangSlotType;
 
 // ---------- Slot value struct ----------
@@ -50,6 +51,7 @@ typedef struct {
     long intVal;
     double floatVal;
     const char *strVal;
+    void *ptrVal;
     void *objVal;
   } value;
 } LangSlot;
@@ -141,6 +143,9 @@ struct LangModuleApi {
   // Create a plain object (no array/dict/set data).
   // The returned object has an empty attrs map. Use SetAttr to add attributes.
   LangSlot (*MakeObject)(LangModuleApi *api);
+
+  // Create an opaque pointer slot — stores a raw void* without GC management.
+  LangSlot (*MakePtr)(void *ptr);
 
   // List iteration — calls callback for each element in a list/array object.
   // Callback receives (api, elem, userCtx) for each entry. Return 0 to continue, non-zero to stop.

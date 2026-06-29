@@ -52,6 +52,11 @@ LangSlot ConvertVmSlotToAlangSlot(const Slot &slot) {
       result.value.strVal = slot.value.str_;
       break;
     }
+    case SlotPtr: {
+      result.type = LANG_SLOT_PTR;
+      result.value.ptrVal = slot.value.addr;
+      break;
+    }
     case SlotObject: {
       result.type = LANG_SLOT_OBJECT;
       result.value.objVal = slot.value.addr;
@@ -94,6 +99,9 @@ Slot ConvertAlangSlotToVmSlot(VM *vm, const LangSlot &aslot) {
       Slot result = Slot::WrapString(vm->InternString(aslot.value.strVal));
       free((void *)aslot.value.strVal);  // Free the strdup'd copy from ApiMakeString
       return result;
+    }
+    case LANG_SLOT_PTR: {
+      return Slot::WrapPtr(aslot.value.ptrVal);
     }
     case LANG_SLOT_OBJECT: {
       auto *obj = static_cast<Object *>(aslot.value.objVal);
@@ -167,6 +175,13 @@ static LangSlot ApiMakeObject(LangModuleApi *api) {
   LangSlot result;
   result.type = LANG_SLOT_OBJECT;
   result.value.objVal = obj;
+  return result;
+}
+
+static LangSlot ApiMakePtr(void *ptr) {
+  LangSlot result;
+  result.type = LANG_SLOT_PTR;
+  result.value.ptrVal = ptr;
   return result;
 }
 
@@ -396,6 +411,7 @@ void PopulateModuleApi(LangModuleApi *api, VM *vm, Object *namespaceObj) {
   api->MakeString = ApiMakeString;
   api->MakeVoid = ApiMakeVoid;
   api->MakeObject = ApiMakeObject;
+  api->MakePtr = ApiMakePtr;
   api->MakeList = ApiMakeList;
   api->MakeDict = ApiMakeDict;
   api->MakeSet = ApiMakeSet;

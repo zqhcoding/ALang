@@ -209,6 +209,12 @@ void AppendSlotStrRecursive(const Slot &slot, std::string &result, int depth) {
       result += "module";
       break;
     }
+    case SlotPtr: {
+      char buf[32];
+      snprintf(buf, sizeof(buf), "<ptr:%p>", slot.value.addr);
+      result += buf;
+      break;
+    }
     case SlotIntrinsic: {
       result += "intrinsic";
       break;
@@ -738,6 +744,16 @@ static bool CompareSlots(const Slot &lhs, const Slot &rhs, ssize_t compareOp) {
         return l >= r;
       case OpId_LessEqual:
         return l <= r;
+      default:
+        return false;
+    }
+  }
+  if (lhs.type == SlotPtr && rhs.type == SlotPtr) {
+    switch (compareOp) {
+      case OpId_Equal:
+        return lhs.value.addr == rhs.value.addr;
+      case OpId_NotEqual:
+        return lhs.value.addr != rhs.value.addr;
       default:
         return false;
     }
@@ -5596,6 +5612,10 @@ void VM::InstJumpTrue(ssize_t offset) {
       condition = true;
       break;
     }
+    case SlotPtr: {
+      condition = (slot.value.addr != nullptr);
+      break;
+    }
     default: {
       throw RuntimeError("error: the condition type is not usable as boolean: '" + ToString(slot) + "'.",
                          GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
@@ -5649,6 +5669,10 @@ void VM::InstJumpFalse(ssize_t offset) {
     }
     case SlotNativeClass: {
       condition = true;
+      break;
+    }
+    case SlotPtr: {
+      condition = (slot.value.addr != nullptr);
       break;
     }
     default: {

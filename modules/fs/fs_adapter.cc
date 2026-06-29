@@ -13,15 +13,12 @@
 #include <vector>
 #include <cstdint>
 
-// Store FsContext* as LANG_SLOT_INT (pointer casted to long) to avoid
-// GcRef corruption — LANG_SLOT_OBJECT would call WrapObject→GcRef on
-// the FsContext pointer, corrupting its first 4 bytes (fileHandle).
 static FsContext *GetFileCtx(LangModuleApi *api) {
   LangSlot ctxSlot = api->GetAttr(api, api->namespaceObj, "__ctx");
-  if (ctxSlot.type != LANG_SLOT_INT) {
+  if (ctxSlot.type != LANG_SLOT_PTR) {
     return nullptr;
   }
-  return (FsContext *)(uintptr_t)ctxSlot.value.intVal;
+  return (FsContext *)ctxSlot.value.ptrVal;
 }
 
 static void FsInitCoro(LangModuleApi *api) {
@@ -35,8 +32,8 @@ static LangSlot MakeFileObject(LangModuleApi *api, FsContext *ctx) {
   }
 
   LangSlot ctxSlot;
-  ctxSlot.type = LANG_SLOT_INT;
-  ctxSlot.value.intVal = (long)(uintptr_t)ctx;
+  ctxSlot.type = LANG_SLOT_PTR;
+  ctxSlot.value.ptrVal = ctx;
   api->SetAttr(api, obj.value.objVal, "__ctx", ctxSlot);
 
   api->RegisterObjectMethod(api, obj.value.objVal, "read", FsFileRead, -1);

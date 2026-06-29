@@ -26,6 +26,7 @@
 #include <unordered_map>
 #include <unordered_set>
 
+#include <cstdio>
 #include <functional>
 
 #include "event_loop.h"
@@ -68,9 +69,10 @@ enum SlotType {
   SlotInt,
   SlotFloat,
   SlotString,
-  SlotTensor,
+  SlotPtr,
 
   // Extension type.
+  SlotTensor,
   SlotVoid,
 
   // Intrinsic function.
@@ -180,6 +182,7 @@ struct Slot {
         return reinterpret_cast<GcHeader *>(value.addr);
       case SlotException:
         return reinterpret_cast<GcHeader *>(value.addr);
+      case SlotPtr:
       case SlotNativeFunc:
         return nullptr;  // Native function pointers are not GC-managed
       default:
@@ -251,6 +254,14 @@ struct Slot {
     s.value.addr = func;
     s.ext.nativeExt_.api_ = api;
     s.ext.nativeExt_.argCount_ = argCount;
+    return s;
+  }
+
+  // Factory for opaque pointer (SlotPtr) — stores a raw void* without GC management.
+  static Slot WrapPtr(void *ptr) {
+    Slot s;
+    s.type = SlotPtr;
+    s.value.addr = ptr;
     return s;
   }
 };
@@ -342,6 +353,9 @@ struct SlotHash {
       case SlotNativeFunc:
         h ^= std::hash<const void *>{}(s.value.addr);
         break;
+      case SlotPtr:
+        h ^= std::hash<const void *>{}(s.value.addr);
+        break;
       case SlotNativeClass:
         h ^= std::hash<size_t>{}(s.value.offset);
         break;
@@ -377,6 +391,8 @@ struct SlotEqual {
       case SlotException:
         return lhs.value.addr == rhs.value.addr;
       case SlotNativeFunc:
+        return lhs.value.addr == rhs.value.addr;
+      case SlotPtr:
         return lhs.value.addr == rhs.value.addr;
       case SlotNativeClass:
         return lhs.value.offset == rhs.value.offset;
@@ -559,6 +575,9 @@ inline const char *GetSlotTypeStr(const Slot &slot) {
     case SlotCoro: {
       return "coro";
     }
+    case SlotPtr: {
+      return "ptr";
+    }
     case SlotNativeFunc: {
       return "native";
     }
@@ -664,6 +683,10 @@ inline void GetSlotStr(const Slot &slot, std::stringstream &ss) {
       ss << slot.value.str_;
       break;
     }
+    case SlotPtr: {
+      ss << "<ptr:" << slot.value.addr << ">";
+      break;
+    }
     case SlotException: {
       auto *ex = static_cast<ExceptionInfo *>(slot.value.addr);
       if (ex != nullptr) {
@@ -702,6 +725,8 @@ inline size_t GetSlotStrLen(const Slot &slot) {
       return strlen(slot.value.str_);
     case SlotTypeType:
       return strlen(slot.value.str_);
+    case SlotPtr:
+      return 24;  // "<ptr:0x...>"
     case SlotCoro:
       return 10;  // "<coroutine>"
     case SlotNativeFunc:
@@ -735,6 +760,12 @@ inline void AppendSlotStr(const Slot &slot, std::string &result) {
       break;
     case SlotObject: {
       AppendSlotStrRecursive(slot, result, 0);
+      break;
+    }
+    case SlotPtr: {
+      char buf[32];
+      snprintf(buf, sizeof(buf), "<ptr:%p>", slot.value.addr);
+      result += buf;
       break;
     }
     case SlotException: {
@@ -1394,6 +1425,12 @@ class VM {
       bool res = (strcmp(#CompareOpSymbol, "==") == 0) ? (lhs.value.addr == rhs.value.addr) : true;                    \
       if (strcmp(#CompareOpSymbol, "!=") == 0) res = (lhs.value.addr != rhs.value.addr);                               \
       LOG_OUT << "compare EX result: " << (res ? "true" : "false") << ", " << ToString(lhs) << ' ' << #CompareOpSymbol \
+              << ' ' << ToString(rhs);                                                                                 \
+      return res;                                                                                                      \
+    } else if (lhs.type == SlotPtr && rhs.type == SlotPtr) {                                                             \
+      bool res = (strcmp(#CompareOpSymbol, "==") == 0) ? (lhs.value.addr == rhs.value.addr) : true;                    \
+      if (strcmp(#CompareOpSymbol, "!=") == 0) res = (lhs.value.addr != rhs.value.addr);                               \
+      LOG_OUT << "compare PP result: " << (res ? "true" : "false") << ", " << ToString(lhs) << ' ' << #CompareOpSymbol \
               << ' ' << ToString(rhs);                                                                                 \
       return res;                                                                                                      \
     } else if (lhs.type == SlotNativeClass && rhs.type == SlotNativeClass) {                                           \
