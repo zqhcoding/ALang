@@ -7790,14 +7790,29 @@ void VM::RunCoroUntilDone(HeapFrame *hf) {
           }
         }
       }
-      if (stillWaiting && eventLoop_ != nullptr && lang::HasWatchers(eventLoop_)) {
+      // If net pump unblocked any coroutine (CORO_READY), skip event loop and
+      // re-dispatch those coroutines before blocking on stdin. CORO_SUSPENDED
+      // (voluntary yield) does not count — otherwise a busy-spinning coroutine
+      // (e.g. spinner polling time.timeNs()) would starve the event loop.
+      bool anyRunnable = (hf->state == CORO_READY);
+      if (!anyRunnable) {
+        for (size_t ri = 0; ri < readyQueue_.size(); ++ri) {
+          if (readyQueue_[ri]->state == CORO_READY) {
+            anyRunnable = true;
+            break;
+          }
+        }
+      }
+      if (stillWaiting && !anyRunnable && eventLoop_ != nullptr && lang::HasWatchers(eventLoop_)) {
         lang::RunEventLoop(eventLoop_);
-      } else if (stillWaiting && !blockingPumpFunc_ && eventLoop_ == nullptr) {
+      } else if (stillWaiting && !anyRunnable && !blockingPumpFunc_ && eventLoop_ == nullptr) {
         ++stallCount;
         if (stallCount >= 100) {
           throw RuntimeError("error: coroutine stalled on I/O — no event loop available", GetCurrentFileName(),
                              GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
         }
+      } else if (anyRunnable) {
+        stallCount = 0;
       }
     } else {
       stallCount = 0;
