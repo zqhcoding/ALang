@@ -69,6 +69,27 @@ void VM::RegisterNativeClass(const std::string &name, const std::vector<std::str
 
 namespace lang {
 namespace vm {
+
+// Stdin ready callback for lang::EventLoop — reads available data and wakes blocked coroutine
+// On EOF (n==0), pushes empty string to signal EOF so the coroutine can detect it
+static void StdinReadyCallback(void *vmCtx, int fd, uint32_t events) {
+  (void)events;
+  auto *vm = static_cast<VM *>(vmCtx);
+  char buf[256];
+  int n = ::read(fd, buf, sizeof(buf));
+  if (n > 0) {
+    vm->PushInputQueue(std::string(buf, static_cast<size_t>(n)));
+  } else if (n == 0) {
+    // EOF — push empty string as sentinel so the coroutine knows stdin is closed
+    vm->PushInputQueue("");
+  }
+  if (vm->GetStdinBlockedCoro() != nullptr) {
+    vm->CoroUnblock(vm->GetStdinBlockedCoro(), nullptr);
+    vm->SetStdinBlockedCoro(nullptr);
+  }
+  lang::StopEventLoop(vm->GetEventLoop());
+}
+
 namespace {
 inline bool EnableDummyRun() {
   static const char dummyRunEnvName[] = "DUMMY_RUN";
@@ -4409,35 +4430,26 @@ void VM::InstCallIntrin(ssize_t offset) {
         resultSlot = Slot::WrapString(stringPool_.Intern(line));
         break;
       }
-      // Non-blocking stdin check before blocking I/O (coroutine-friendly)
-      // Only yield if there are other coroutines to schedule (user coroutines).
-#if !defined(_WIN32)
-      {
-        fd_set rfds;
-        FD_ZERO(&rfds);
-        FD_SET(STDIN_FILENO, &rfds);
-        struct timeval tv = {0, 0};
-        int selRet = select(STDIN_FILENO + 1, &rfds, nullptr, nullptr, &tv);
-        bool hasUserCoros = readyQueue_.size() > 1;
-        if (selRet <= 0 && currentCoro_ != nullptr && hasUserCoros) {
-          intrinsicYieldRequested_ = true;
-          coroYieldRequested_ = true;
-          break;
-        }
-        if (selRet > 0 && currentCoro_ != nullptr && hasUserCoros) {
-          unsigned char peek;
-          int n = read(STDIN_FILENO, &peek, 1);
-          if (n == 0) {
-            // EOF in user coroutine: yield rather than consume EOF
-            intrinsicYieldRequested_ = true;
-            coroYieldRequested_ = true;
-            break;
-          } else if (n == 1) {
-            inputQueue_.push_front(std::string(1, static_cast<char>(peek)));
+      // Coroutine context: no data available — CoroBlock on stdin if epoll supports it
+      if (currentCoro_ != nullptr) {
+        bool canWatchStdin = stdinWatching_;
+        if (!canWatchStdin && eventLoop_ != nullptr) {
+          int ret = lang::WatchFd(eventLoop_, STDIN_FILENO, lang::kEventRead, StdinReadyCallback, this);
+          if (ret == 0) {
+            stdinWatching_ = true;
+            canWatchStdin = true;
           }
         }
+        if (canWatchStdin) {
+          stdinBlockedCoro_ = currentCoro_;
+          currentCoro_->retryPc = frame_->pc - 1;
+          currentCoro_->state = CORO_WAITING;
+          coroYieldRequested_ = true;
+          resultSlot.type = SlotVoid;
+          break;
+        }
+        // stdin not epollable (e.g. /dev/null) — fall through to blocking read
       }
-#endif
       std::string line;
 #if defined(_WIN32)
       getline(std::cin, line);
@@ -4813,32 +4825,25 @@ void VM::InstCallIntrin(ssize_t offset) {
         throw RuntimeError("error: input() requires 0 arguments", GetCurrentFileName(), GetCurrentLineno(),
                            GetCurrentColStart(), GetCurrentColLen());
       }
-      // Non-blocking stdin check before blocking I/O (coroutine-friendly)
-      if (inputQueue_.empty()) {
-#if !defined(_WIN32)
-        bool hasUserCoros = readyQueue_.size() > 1;
-        fd_set rfds;
-        FD_ZERO(&rfds);
-        FD_SET(STDIN_FILENO, &rfds);
-        struct timeval tv = {0, 0};
-        int selRet = select(STDIN_FILENO + 1, &rfds, nullptr, nullptr, &tv);
-        if (selRet <= 0 && currentCoro_ != nullptr && hasUserCoros) {
-          intrinsicYieldRequested_ = true;
-          coroYieldRequested_ = true;
-          break;
-        }
-        if (selRet > 0 && currentCoro_ != nullptr && hasUserCoros) {
-          unsigned char peek;
-          int n = read(STDIN_FILENO, &peek, 1);
-          if (n == 0) {
-            intrinsicYieldRequested_ = true;
-            coroYieldRequested_ = true;
-            break;
-          } else if (n == 1) {
-            inputQueue_.push_front(std::string(1, static_cast<char>(peek)));
+      // Coroutine context: no data available — CoroBlock on stdin if epoll supports it
+      if (inputQueue_.empty() && currentCoro_ != nullptr) {
+        bool canWatchStdin = stdinWatching_;
+        if (!canWatchStdin && eventLoop_ != nullptr) {
+          int ret = lang::WatchFd(eventLoop_, STDIN_FILENO, lang::kEventRead, StdinReadyCallback, this);
+          if (ret == 0) {
+            stdinWatching_ = true;
+            canWatchStdin = true;
           }
         }
-#endif
+        if (canWatchStdin) {
+          stdinBlockedCoro_ = currentCoro_;
+          currentCoro_->retryPc = frame_->pc - 1;
+          currentCoro_->state = CORO_WAITING;
+          coroYieldRequested_ = true;
+          resultSlot.type = SlotVoid;
+          break;
+        }
+        // stdin not epollable (e.g. /dev/null) — fall through to blocking read
       }
       std::string str = ReadInputLine();
       if ((str.front() == '\'' && str.back() == '\'') || (str.front() == '\"' && str.back() == '\"')) {
@@ -4875,6 +4880,14 @@ void VM::InstCallIntrin(ssize_t offset) {
       }
       const auto &arg = CurrentStack()[CurrentStack().size() - argsSize];
       inputQueue_.push_back(ToString(arg));
+      // Wake coroutine blocked on stdin read
+      if (stdinBlockedCoro_ != nullptr) {
+        CoroUnblock(stdinBlockedCoro_, nullptr);
+        stdinBlockedCoro_ = nullptr;
+        if (eventLoop_ != nullptr) {
+          lang::StopEventLoop(eventLoop_);
+        }
+      }
       resultSlot.type = SlotVoid;
       break;
     }
@@ -4920,53 +4933,34 @@ void VM::InstCallIntrin(ssize_t offset) {
           inputQueue_.pop_front();
         }
       } else {
-#if !defined(_WIN32)
-        // Non-blocking poll: check if stdin has data available
-        fd_set rfds;
-        FD_ZERO(&rfds);
-        FD_SET(STDIN_FILENO, &rfds);
-        struct timeval tv = {0, 0};
-        int selRet = select(STDIN_FILENO + 1, &rfds, nullptr, nullptr, &tv);
-        bool hasUserCoros = readyQueue_.size() > 1;
-
-        if (selRet > 0 && FD_ISSET(STDIN_FILENO, &rfds)) {
-          // Data or EOF available — read without blocking
-          unsigned char peek;
-          int n = read(STDIN_FILENO, &peek, 1);
-          if (n == 1) {
-            buf += static_cast<char>(peek);
-            // Read remaining bytes (now guaranteed by select)
-            while (static_cast<int>(buf.size()) < n) {
-              int c = ReadByte();
-              if (c == -1) break;
-              buf += static_cast<char>(c);
+        // Coroutine context: no data available — CoroBlock on stdin if epoll supports it
+        if (currentCoro_ != nullptr) {
+          bool canWatchStdin = stdinWatching_;
+          if (!canWatchStdin && eventLoop_ != nullptr) {
+            int ret = lang::WatchFd(eventLoop_, STDIN_FILENO, lang::kEventRead, StdinReadyCallback, this);
+            if (ret == 0) {
+              stdinWatching_ = true;
+              canWatchStdin = true;
             }
-          } else if (n == 0 && currentCoro_ != nullptr && hasUserCoros) {
-            // EOF in user coroutine: yield
-            intrinsicYieldRequested_ = true;
+          }
+          if (canWatchStdin) {
+            stdinBlockedCoro_ = currentCoro_;
+            currentCoro_->retryPc = frame_->pc - 1;
+            currentCoro_->state = CORO_WAITING;
             coroYieldRequested_ = true;
+            resultSlot.type = SlotVoid;
             break;
           }
-          // n == 0 without user coros, or n < 0: fall through
-        } else if (currentCoro_ != nullptr && hasUserCoros) {
-          // No data in user coroutine context — yield
-          intrinsicYieldRequested_ = true;
-          coroYieldRequested_ = true;
-          break;
+          // stdin not epollable (e.g. /dev/null) — fall through to blocking read
         }
-        // Non-coroutine context or select error: fall back to blocking read
-        if (buf.empty()) {
-#endif
-          while (static_cast<int>(buf.size()) < n) {
-            int c = ReadByte();
-            if (c == -1) {
-              break;
-            }
-            buf += static_cast<char>(c);
+        // Non-coroutine context: fall back to blocking read
+        while (static_cast<int>(buf.size()) < n) {
+          int c = ReadByte();
+          if (c == -1) {
+            break;
           }
-#if !defined(_WIN32)
+          buf += static_cast<char>(c);
         }
-#endif
       }
       if (buf.empty()) {
         resultSlot.type = SlotVoid;
@@ -4991,8 +4985,16 @@ void VM::InstCallIntrin(ssize_t offset) {
   }
   LOG_OUT << "Call intrisic. argsSize: " << argsSize;
 
-  // If intrinsic yielded (e.g. readRaw with no data), rewind PC so the same
-  // instruction is re-dispatched on next slice. Stack args are preserved.
+  // Intrinsic CoroBlock: coroutine entered CORO_WAITING for stdin I/O
+  // Rewind PC so the intrinsic instruction re-dispatches on resume
+  if (currentCoro_ != nullptr && currentCoro_->state == CORO_WAITING) {
+    ip_ = frame_->instsBase + frame_->pc - 1;
+    frame_->pc = ip_ - frame_->instsBase;
+    coroYieldRequested_ = true;
+    return;
+  }
+
+  // Legacy intrinsic yield (kept temporarily for any remaining uses)
   if (intrinsicYieldRequested_) {
     intrinsicYieldRequested_ = false;
     ip_ = frame_->instsBase + frame_->pc - 1;
@@ -5820,31 +5822,26 @@ std::string VM::ReadInputLine() {
 void VM::InstStdCin(ssize_t offset) {
   auto *slot = &LocalVars()[offset];
 
-  // Non-blocking stdin check before blocking I/O (coroutine-friendly)
-  if (inputQueue_.empty() && currentCoro_ != nullptr && readyQueue_.size() > 1) {
-#if !defined(_WIN32)
-    fd_set rfds;
-    FD_ZERO(&rfds);
-    FD_SET(STDIN_FILENO, &rfds);
-    struct timeval tv = {0, 0};
-    int selRet = select(STDIN_FILENO + 1, &rfds, nullptr, nullptr, &tv);
-    if (selRet <= 0) {
+  // Coroutine context: no data available — CoroBlock on stdin if epoll supports it
+  if (inputQueue_.empty() && currentCoro_ != nullptr) {
+    bool canWatchStdin = stdinWatching_;
+    if (!canWatchStdin && eventLoop_ != nullptr) {
+      int ret = lang::WatchFd(eventLoop_, STDIN_FILENO, lang::kEventRead, StdinReadyCallback, this);
+      if (ret == 0) {
+        stdinWatching_ = true;
+        canWatchStdin = true;
+      }
+    }
+    if (canWatchStdin) {
+      stdinBlockedCoro_ = currentCoro_;
+      currentCoro_->retryPc = frame_->pc - 1;
+      currentCoro_->state = CORO_WAITING;
       coroYieldRequested_ = true;
-      ip_ = frame_->instsBase + frame_->pc - 1;
-      frame_->pc = ip_ - frame_->instsBase;
+      frame_->pc--;  // Rewind PC so this instruction re-dispatches on resume
+      ip_ = frame_->instsBase + frame_->pc;
       return;
     }
-    unsigned char peek;
-    int n = read(STDIN_FILENO, &peek, 1);
-    if (n == 0) {
-      coroYieldRequested_ = true;
-      ip_ = frame_->instsBase + frame_->pc - 1;
-      frame_->pc = ip_ - frame_->instsBase;
-      return;
-    } else if (n == 1) {
-      inputQueue_.push_front(std::string(1, static_cast<char>(peek)));
-    }
-#endif
+    // stdin not epollable (e.g. /dev/null) — fall through to blocking read
   }
 
   // Get input.

@@ -801,6 +801,12 @@ inline void AppendSlotStr(const Slot &slot, std::string &result) {
 
 class VM {
  public:
+  // Accessors for StdinReadyCallback (static function needs public access)
+  void PushInputQueue(const std::string &s) { inputQueue_.push_back(s); }
+  HeapFrame *GetStdinBlockedCoro() const { return stdinBlockedCoro_; }
+  void SetStdinBlockedCoro(HeapFrame *hf) { stdinBlockedCoro_ = hf; }
+  lang::EventLoop *GetEventLoop() const { return eventLoop_; }
+
   VM() = delete;
   VM(Compiler *compiler, bool singleFunctionMode = false)
       : codes_{compiler->codes()}, filename_{compiler->filename()}, singleFunctionMode_{singleFunctionMode} {
@@ -946,12 +952,16 @@ class VM {
   bool intrinsicYieldRequested_{false};
   std::vector<HeapFrame *> readyQueue_;
 
+
+
   // Event loop integration — nullptr unless registered by native module (e.g. net.so)
   void (*blockingPumpFunc_)(void *ctx) = nullptr;
   void *blockingPumpCtx_ = nullptr;
 
   // lang::EventLoop — self-hosted event loop for VM-internal I/O (stdin, timers)
   lang::EventLoop *eventLoop_{nullptr};
+  bool stdinWatching_{false};          // STDIN_FILENO registered on lang::EventLoop
+  HeapFrame *stdinBlockedCoro_{nullptr};  // Coroutine blocked on stdin read
   HeapFrame *currentCoro_ = nullptr;  // Tracks executing coroutine during RunCoroSlice
 
   // Coroutine exception info — preserved across stack swap for diagnostic propagation
