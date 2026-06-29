@@ -7793,23 +7793,11 @@ void VM::RunCoroUntilDone(HeapFrame *hf) {
           }
         }
       }
-      // If net pump unblocked any coroutine (CORO_READY), skip event loop and
-      // re-dispatch those coroutines before blocking on stdin. CORO_SUSPENDED
-      // (voluntary yield) does not count — otherwise a busy-spinning coroutine
-      // (e.g. spinner polling time.timeNs()) would starve the event loop.
-      bool anyRunnable = (hf->state == CORO_READY);
-      if (!anyRunnable) {
-        for (size_t ri = 0; ri < readyQueue_.size(); ++ri) {
-          if (readyQueue_[ri]->state == CORO_READY) {
-            anyRunnable = true;
-            break;
-          }
-        }
-      }
-      // If any coroutine made progress (totalInsts includes instructions from both hf
-      // and other dispatched coroutines), skip pump and re-dispatch — a SUSPENDED
-      // coroutine executing instructions (e.g. a spin loop before calling feedInput)
-      // will eventually unblock the WAITING one.
+      // If any coroutine executed instructions this round (totalInsts > 0), there
+      // is potential for progress from SUSPENDED coroutines (e.g. a spin loop before
+      // calling feedInput). Skip the blocking pump and re-dispatch instead — otherwise
+      // RunEventLoop may block on epoll_wait waiting for stdin while the only data
+      // source (feedInput) lives in a SUSPENDED coroutine that cannot run.
       if (totalInsts > 0) {
         stallCount = 0;
       } else if (stillWaiting && eventLoop_ != nullptr && lang::HasWatchers(eventLoop_)) {
