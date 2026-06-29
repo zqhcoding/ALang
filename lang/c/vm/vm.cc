@@ -4994,15 +4994,6 @@ void VM::InstCallIntrin(ssize_t offset) {
     return;
   }
 
-  // Legacy intrinsic yield (kept temporarily for any remaining uses)
-  if (intrinsicYieldRequested_) {
-    intrinsicYieldRequested_ = false;
-    ip_ = frame_->instsBase + frame_->pc - 1;
-    frame_->pc = ip_ - frame_->instsBase;
-    // coroYieldRequested_ is already set by the intrinsic
-    return;
-  }
-
   if (argsSize > 0) {  // Has arguments.
     // Erase all arguments.
     auto argStartIndex = CurrentStack().size() - argsSize;

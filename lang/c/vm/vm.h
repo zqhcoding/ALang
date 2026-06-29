@@ -949,7 +949,6 @@ class VM {
   void RunCoroUntilDone(HeapFrame *hf);
   void CoroBlock(HeapFrame *hf);
   bool coroYieldRequested_{false};
-  bool intrinsicYieldRequested_{false};
   std::vector<HeapFrame *> readyQueue_;
 
 
