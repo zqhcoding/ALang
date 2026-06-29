@@ -13,6 +13,7 @@
 
 #include "event_loop.h"
 
+#include <stdio.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <unistd.h>
@@ -87,7 +88,12 @@ static TimerEntry *FindTimer(EventLoop *loop, int timerFd) {
 
 static void ProcessPostedCallbacks(EventLoop *loop) {
   uint64_t val;
-  read(loop->postFd, &val, sizeof(val));
+  ssize_t n = read(loop->postFd, &val, sizeof(val));
+  if (n != (ssize_t)sizeof(val)) {
+    fprintf(stderr, "[EventLoop] ProcessPostedCallbacks: read(postFd=%d) expected %zu bytes, got %zd\n",
+            loop->postFd, sizeof(val), n);
+    perror("[EventLoop] ProcessPostedCallbacks: read");
+  }
 
   std::vector<PostedCallbackEntry> localQueue;
   {
@@ -184,7 +190,12 @@ void RunEventLoop(EventLoop *loop) {
       // Check for stop signal
       if (eventFd == loop->stopFd) {
         uint64_t val;
-        read(loop->stopFd, &val, sizeof(val));
+        ssize_t n = read(loop->stopFd, &val, sizeof(val));
+        if (n != (ssize_t)sizeof(val)) {
+          fprintf(stderr, "[EventLoop] RunEventLoop: read(stopFd=%d) expected %zu bytes, got %zd\n",
+                  loop->stopFd, sizeof(val), n);
+          perror("[EventLoop] RunEventLoop: read");
+        }
         loop->stopped.store(true);
         break;
       }
@@ -199,7 +210,12 @@ void RunEventLoop(EventLoop *loop) {
       TimerEntry *timer = FindTimer(loop, eventFd);
       if (timer != nullptr) {
         uint64_t expirations;
-        read(timer->timerFd, &expirations, sizeof(expirations));
+        ssize_t n = read(timer->timerFd, &expirations, sizeof(expirations));
+        if (n != (ssize_t)sizeof(expirations)) {
+          fprintf(stderr, "[EventLoop] RunEventLoop: read(timerFd=%d) expected %zu bytes, got %zd\n",
+                  timer->timerFd, sizeof(expirations), n);
+          perror("[EventLoop] RunEventLoop: read");
+        }
         if (timer->callback != nullptr) {
           timer->callback(timer->ctx, timer->timerFd, 0);
         }
@@ -233,7 +249,12 @@ void StopEventLoop(EventLoop *loop) {
   }
   loop->stopped.store(true);
   uint64_t val = 1;
-  write(loop->stopFd, &val, sizeof(val));
+  ssize_t n = write(loop->stopFd, &val, sizeof(val));
+  if (n != (ssize_t)sizeof(val)) {
+    fprintf(stderr, "[EventLoop] StopEventLoop: write(stopFd=%d) expected %zu bytes, got %zd\n",
+            loop->stopFd, sizeof(val), n);
+    perror("[EventLoop] StopEventLoop: write");
+  }
 }
 
 // --- FD Watching ---
@@ -368,7 +389,12 @@ void PostCallback(EventLoop *loop, PostedCallback callback, void *ctx) {
   }
   loop->hasPendingPosts = true;
   uint64_t val = 1;
-  write(loop->postFd, &val, sizeof(val));
+  ssize_t n = write(loop->postFd, &val, sizeof(val));
+  if (n != (ssize_t)sizeof(val)) {
+    fprintf(stderr, "[EventLoop] PostCallback: write(postFd=%d) expected %zu bytes, got %zd\n",
+            loop->postFd, sizeof(val), n);
+    perror("[EventLoop] PostCallback: write");
+  }
 }
 
 // --- Default singleton ---
