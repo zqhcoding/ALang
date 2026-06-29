@@ -89,7 +89,7 @@ static void OnFdRead(void *ctx, int fd, uint32_t events) {
   (void)events;
   g_fdFired = true;
   char buf[64];
-  read(fd, buf, sizeof(buf));
+  assert(read(fd, buf, sizeof(buf)) >= 0);
   EventLoop *loop = static_cast<EventLoop *>(ctx);
   StopEventLoop(loop);
 }
@@ -99,7 +99,7 @@ static bool TestFdWatch() {
   g_fdFired = false;
 
   int pipeFd[2];
-  pipe(pipeFd);
+  assert(pipe(pipeFd) == 0);
   g_pipeReadFd = pipeFd[0];
 
   WatchFd(loop, pipeFd[0], kEventRead, OnFdRead, loop);
@@ -114,7 +114,7 @@ static bool TestFdWatch() {
   auto writeFunc = [](void *a) -> void * {
     WriteArg *wa = static_cast<WriteArg *>(a);
     usleep(50000);
-    write(wa->fd, "hello", 5);
+    assert(write(wa->fd, "hello", 5) == 5);
     return nullptr;
   };
   pthread_create(&thread, nullptr, writeFunc, &arg);
@@ -198,7 +198,7 @@ static void OnMultiFdRead(void *ctx, int fd, uint32_t events) {
   (void)events;
   g_multiFdFired = true;
   char buf[64];
-  read(fd, buf, sizeof(buf));
+  assert(read(fd, buf, sizeof(buf)) >= 0);
   g_multiCount++;
   if (g_multiCount >= 2) {
     EventLoop *loop = static_cast<EventLoop *>(ctx);
@@ -213,7 +213,7 @@ static bool TestMultiEvent() {
   g_multiCount = 0;
 
   int pipeFd[2];
-  pipe(pipeFd);
+  assert(pipe(pipeFd) == 0);
 
   WatchFd(loop, pipeFd[0], kEventRead, OnMultiFdRead, loop);
   AddTimer(loop, 50, OnMultiTimer, loop);
@@ -228,7 +228,7 @@ static bool TestMultiEvent() {
   auto writeFunc = [](void *a) -> void * {
     WriteArg *wa = static_cast<WriteArg *>(a);
     usleep(30000);
-    write(wa->fd, "data", 4);
+    assert(write(wa->fd, "data", 4) == 4);
     return nullptr;
   };
   pthread_create(&thread, nullptr, writeFunc, &arg);
