@@ -4568,6 +4568,9 @@ void VM::InstCallIntrin(ssize_t offset) {
         case SlotException:
           resultSlot = Slot::MakeTypeType(stringPool_.Intern("exception"));
           break;
+        case SlotCoro:
+          resultSlot = Slot::MakeTypeType(stringPool_.Intern("coro"));
+          break;
         default:
           resultSlot = Slot::MakeTypeType(stringPool_.Intern("unknown"));
           break;
