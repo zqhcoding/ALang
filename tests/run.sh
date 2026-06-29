@@ -80,9 +80,20 @@ run_test_round() {
                     expected_file="${test_file%.al}.expected"
                     if [ -f "$expected_file" ]; then
                         # Expected-output based verification
-                        # set -e is active: use sentinel approach to capture exit code
-                        # without aborting. "echo" always succeeds, so $() returns 0.
-                        output=$(env $native_env $ALANG_BIN $all_opts "$test_file" 2>&1; echo "EXITCODE=$?")
+                        # Use timeout to prevent hanging on I/O-blocked coroutines.
+                        # Temporarily disable set -e to safely capture exit code.
+                        set +e
+                        timeout 30 env $native_env $ALANG_BIN $all_opts "$test_file" > /tmp/al_test_out.$$ 2>&1
+                        exit_code=$?
+                        set -e
+                        if [ $exit_code -eq 124 ]; then
+                            echo "TIMEOUT"
+                            failed_tests+=("$category/$test_name")
+                            rm -f /tmp/al_test_out.$$
+                            continue
+                        fi
+                        output=$(cat /tmp/al_test_out.$$; echo "EXITCODE=$exit_code")
+                        rm -f /tmp/al_test_out.$$
                         exit_code="${output##*EXITCODE=}"
                         output="${output%EXITCODE=*}"
 
@@ -124,7 +135,9 @@ run_test_round() {
                         fi
                     else
                         # Standard pass/fail test
-                        if env $native_env $ALANG_BIN $all_opts "$test_file" < /dev/null > /dev/null 2>&1; then
+                        # timeout prevents hanging on I/O-blocked coroutines
+                        # No stdin redirect: test behavior matches standalone execution
+                        if timeout 30 env $native_env $ALANG_BIN $all_opts "$test_file" > /dev/null 2>&1; then
                             echo "✓ PASS"
                             passed_tests=$((passed_tests + 1))
                         else
