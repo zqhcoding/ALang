@@ -5824,21 +5824,83 @@ bool Compiler::CompileCo(ExprConstPtr expr) {
   }
 
   // Module-level function call: co func(args)
-  // Check that the function is not an intrinsic
+  // For intrinsic functions (e.g. co readLine()), generate a synthetic wrapper
+  // function that calls the intrinsic, so InstCo creates a normal coroutine
+  // with bytecode that can properly handle CoroBlock and retryPc.
+  bool isIntrinsicCoro = false;
   if (callExpr->expr.Call.function->type == ExprType_Name) {
     const auto &funcName = *callExpr->expr.Call.function->expr.Name.identifier;
     auto symIndex = FindGlobalSymbolIndex(funcName);
     if (symIndex >= 0 && symIndex < intrinsicSize_) {
-      ReportError(parser_->filename(), expr->lineStart, expr->columnStart,
-                  "error: 'co' cannot be used with intrinsic functions");
-      exit(EXIT_FAILURE);
+      isIntrinsicCoro = true;
+
+      // Count arguments
+      int argc = 0;
+      if (callExpr->expr.Call.list != nullptr) {
+        if (callExpr->expr.Call.list->type == ExprType_List) {
+          argc = static_cast<int>(callExpr->expr.Call.list->expr.List.len);
+        } else {
+          argc = 1;
+        }
+      }
+
+      // Generate unique wrapper name
+      std::string wrapperName = "__co_intr_" + funcName + "_" + std::to_string(codes_.size());
+
+      // Create wrapper Code entry
+      Code wrapperCode;
+      wrapperCode.type = CodeFunction;
+      wrapperCode.name = wrapperName;
+      wrapperCode.sourceFile = filename_;
+
+      // Symbols for args (so funcFrame.vars is big enough for InstCo to store args)
+      for (int i = 0; i < argc; ++i) {
+        std::string argName = "__co_intr_arg" + std::to_string(i);
+        wrapperCode.symbols.push_back(argName);
+        wrapperCode.argNames.push_back(argName);
+      }
+
+      int colLen = callExpr->columnEnd - callExpr->columnStart;
+      if (colLen < 1) colLen = 1;
+
+      // Bytecode: LoadIntrin <symIndex>, then for each arg: LoadLocal <i>,
+      // then CallIntrin <argc>, then ReturnVal
+      InstCall loadIntrin = {.inst = Inst_LoadIntrin, .offset = symIndex,
+                              .lineno = callExpr->lineStart, .colStart = callExpr->columnStart, .colLen = colLen};
+      wrapperCode.insts.push_back(loadIntrin);
+
+      for (int i = 0; i < argc; ++i) {
+        InstCall loadArg = {.inst = Inst_LoadLocal, .offset = i,
+                            .lineno = callExpr->lineStart, .colStart = callExpr->columnStart, .colLen = colLen};
+        wrapperCode.insts.push_back(loadArg);
+      }
+
+      InstCall callIntrin = {.inst = Inst_CallIntrin, .offset = argc,
+                              .lineno = callExpr->lineStart, .colStart = callExpr->columnStart, .colLen = colLen};
+      wrapperCode.insts.push_back(callIntrin);
+
+      InstCall ret = {.inst = Inst_ReturnVal, .offset = 0,
+                      .lineno = callExpr->lineStart, .colStart = callExpr->columnStart, .colLen = colLen};
+      wrapperCode.insts.push_back(ret);
+
+      // Emit DefineFunc before args so the function slot is on the stack
+      size_t wrapperCodeIndex = codes_.size();
+      InstCall defineFunc = {.inst = Inst_DefineFunc, .offset = static_cast<ssize_t>(wrapperCodeIndex),
+                              .lineno = callExpr->lineStart, .colStart = callExpr->columnStart, .colLen = colLen};
+      AddInstruction(defineFunc);
+
+      // Add wrapper code to codes_
+      codes_.emplace_back(std::move(wrapperCode));
+      funcNameToCodeIndex_[wrapperName] = codes_.size() - 1;
+
+      LOG_OUT << "Generated intrinsic coroutine wrapper: " << wrapperName;
     }
   }
 
   // Check for bare-name class method call: co methodName(args) inside another method
   // Uses the same detection logic as CompileCall's isMethodCall (methodTable scan).
   bool isBareMethodCoro = false;
-  if (callExpr->expr.Call.function->type == ExprType_Name) {
+  if (!isIntrinsicCoro && callExpr->expr.Call.function->type == ExprType_Name) {
     const auto &bareFuncName = *callExpr->expr.Call.function->expr.Name.identifier;
     if (CurrentCode().type == CodeFunction) {
       size_t classIdx = CurrentCode().parentClassCodeIndex;
@@ -5943,7 +6005,10 @@ bool Compiler::CompileCo(ExprConstPtr expr) {
   }
 
   // Compile the function expression (pushes function reference onto stack)
-  CallExprHandler(callExpr->expr.Call.function);
+  // For intrinsic coroutines, DefineFunc already pushed the wrapper function slot
+  if (!isIntrinsicCoro) {
+    CallExprHandler(callExpr->expr.Call.function);
+  }
 
   // Compile arguments
   int argc = 0;
