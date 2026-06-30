@@ -174,6 +174,14 @@ void RunEventLoop(EventLoop *loop) {
   loop->running.store(true);
   loop->stopped.store(false);
 
+  // Drain stale stop signal from eventfd (left over from a previous
+  // StopEventLoop call when the event loop exited before reading it).
+  uint64_t stale;
+  ssize_t sr = read(loop->stopFd, &stale, sizeof(stale));
+  if (sr < 0 && errno != EAGAIN) {
+    perror("[EventLoop] RunEventLoop: drain(stopFd)");
+  }
+
   while (!loop->stopped.load()) {
     struct epoll_event events[64];
     int nfds = epoll_wait(loop->epollFd, events, 64, -1);

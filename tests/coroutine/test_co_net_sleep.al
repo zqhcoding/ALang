@@ -1,7 +1,7 @@
 # Test: coroutine yield/resume via net.sleep
-import net
+import time
 function sleeper() {
-    net.sleep(10)
+    time.sleep(10)
 }
 c = co sleeper()
 <: c.result

@@ -46,7 +46,8 @@ LangSlot TimeSleep(LangModuleApi *api, LangSlot *args, int argc) {
   if (args[0].type == LANG_SLOT_FLOAT) {
     secs = args[0].value.floatVal;
   } else if (args[0].type == LANG_SLOT_INT) {
-    secs = static_cast<double>(args[0].value.intVal);
+    // int → milliseconds, float → seconds
+    secs = static_cast<double>(args[0].value.intVal) / 1000.0;
   }
 
   // Not in coroutine context — synchronous fallback

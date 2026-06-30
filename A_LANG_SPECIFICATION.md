@@ -4633,7 +4633,7 @@ import time
 |------|------|------|
 | `time.time()` | `() -> float` | 返回当前时间戳（秒，Unix epoch） |
 | `time.timeNs()` | `() -> int` | 返回当前时间戳（纳秒） |
-| `time.sleep(seconds)` | `(int|float) -> void` | 休眠指定秒数 |
+| `time.sleep(delay)` | `(int|float) -> void` | 休眠；int=毫秒，float=秒 |
 | `time.strftime(format, timestamp)` | `(str, float) -> str` | 格式化时间戳为字符串 |
 | `time.localTime(timestamp)` | `(float) -> dict` | 转换为本地时间字典 |
 | `time.gmTime(timestamp)` | `(float) -> dict` | 转换为 UTC 时间字典 |
