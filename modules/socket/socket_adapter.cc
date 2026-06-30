@@ -247,10 +247,11 @@ static void OnClientReadEvent(void *ctxVoid, int fd, uint32_t events) {
   char buf[4096];
   int n = (int)read(fd, buf, sizeof(buf));
   if (n > 0) {
-    if (write(fd, buf, (size_t)n) < 0) {
+    ssize_t written = write(fd, buf, (size_t)n);
+    if (written < 0) {
       close(fd);
     }
-  } else if (n == 0) {
+  } else {
     close(fd);
   }
 }
