@@ -7800,14 +7800,17 @@ void VM::RunCoroUntilDone(HeapFrame *hf) {
       // source (feedInput) lives in a SUSPENDED coroutine that cannot run.
       if (totalInsts > 0) {
         stallCount = 0;
-      } else if (stillWaiting && eventLoop_ != nullptr && lang::HasWatchers(eventLoop_)) {
+      } else if (stillWaiting && eventLoop_ != nullptr) {
+        // Block on event loop: it handles posted completions from background
+        // I/O threads (BlockingWorkQueue + CoroCompletionHub), stdin watchers,
+        // and timers. The internal postFd is always in the epoll set so
+        // completions are always deliverable even without external watchers.
         lang::RunEventLoop(eventLoop_);
-      } else if (stillWaiting && !blockingPumpFunc_ &&
-                 (eventLoop_ == nullptr || !lang::HasWatchers(eventLoop_))) {
+      } else if (stillWaiting && !blockingPumpFunc_ && eventLoop_ == nullptr) {
         ++stallCount;
         if (stallCount >= 100) {
-          throw RuntimeError("error: coroutine stalled on I/O — no event loop available or no watchers registered",
-                             GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+          throw RuntimeError("error: coroutine stalled on I/O — no event loop available", GetCurrentFileName(),
+                             GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
         }
       }
     } else {
