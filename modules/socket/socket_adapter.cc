@@ -120,6 +120,8 @@ static void OnTcpReadEvent(void *ctxVoid, int fd, uint32_t events) {
     api->UnwatchFd(api->GetEventLoop(), fd);
     close(fd);
     ctx->handle = nullptr;
+    api->CoroUnblock(api, ctx->alangCoro, ctx);
+    api->StopEventLoop(api->GetEventLoop());
   }
 }
 
