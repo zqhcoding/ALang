@@ -22,7 +22,7 @@ static hloop_t *gLoop = nullptr;
 
 AL_API void *NetHvGetLoop(void) {
   if (gLoop == nullptr) {
-    gLoop = hloop_new(0);  // No flags — loop persists across stop/run cycles
+    gLoop = hloop_new(HLOOP_FLAG_QUIT_WHEN_NO_ACTIVE_EVENTS);  // Quit when no active I/O
   }
   return gLoop;
 }
