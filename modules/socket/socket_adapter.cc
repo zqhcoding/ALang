@@ -271,8 +271,11 @@ static void OnTcpAcceptEvent(void *ctxVoid, int listenFd, uint32_t events) {
   }
 
   auto *api = static_cast<LangModuleApi *>(listenCtx->alangApi);
-  api->WatchFd(api->GetEventLoop(), clientFd, LANG_EVENT_READ,
-               OnClientReadEvent, nullptr);
+  int ret = api->WatchFd(api->GetEventLoop(), clientFd, LANG_EVENT_READ,
+                          OnClientReadEvent, nullptr);
+  if (ret != 0) {
+    close(clientFd);
+  }
 }
 
 LangSlot SocketTcpListen(LangModuleApi *api, LangSlot *args, int argc) {
