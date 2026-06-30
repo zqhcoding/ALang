@@ -5,6 +5,7 @@
 #include <cstring>
 #include <cstdio>
 #include <cstdint>
+#include <cerrno>
 #include <fcntl.h>
 #include <arpa/inet.h>
 #include <unistd.h>
@@ -117,6 +118,16 @@ static void OnTcpReadEvent(void *ctxVoid, int fd, uint32_t events) {
     api->StopEventLoop(api->GetEventLoop());
   } else if (n == 0) {
     // Connection closed by peer
+    api->UnwatchFd(api->GetEventLoop(), fd);
+    close(fd);
+    ctx->handle = nullptr;
+    api->CoroUnblock(api, ctx->alangCoro, ctx);
+    api->StopEventLoop(api->GetEventLoop());
+  } else {
+    // read() error
+    if (errno == EAGAIN || errno == EINTR) {
+      return;  // Keep watching
+    }
     api->UnwatchFd(api->GetEventLoop(), fd);
     close(fd);
     ctx->handle = nullptr;
