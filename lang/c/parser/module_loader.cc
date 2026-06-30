@@ -43,7 +43,7 @@ ModuleLoader::ModuleLoader() {
   }
 
   // Add path relative to the alang binary's directory
-  // Layout: bin/alang + lib/libnet.so   → binary_dir/../lib/
+  // Layout: bin/alang + lib/libsocket.so  → binary_dir/../lib/
   // Works for both system install (/usr/local/bin/alang → /usr/local/lib/)
   // and standalone (./output/bin/alang → ./output/lib/)
   char selfPath[PATH_MAX];

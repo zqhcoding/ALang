@@ -2,10 +2,10 @@
 # SPEC §13.10: waitGroup — coroutine synchronization
 # waitGroup() creates a WaitGroup; add(n)/done()/wait() synchronize coroutines.
 
-import net
+import time
 
 function worker(id, wg) {
-  net.sleep(1)
+  time.sleep(1)
   wg.done()
 }
 

@@ -400,6 +400,16 @@ static void ApiStopEventLoop(void *loop) {
   lang::StopEventLoop(static_cast<lang::EventLoop *>(loop));
 }
 
+static int ApiWatchFd(void *loop, int fd, uint32_t events,
+                       void (*cb)(void *ctx, int fd, uint32_t events), void *ctx) {
+  return lang::WatchFd(static_cast<lang::EventLoop *>(loop), fd, events,
+                       reinterpret_cast<lang::EventCallback>(cb), ctx);
+}
+
+static void ApiUnwatchFd(void *loop, int fd) {
+  lang::UnwatchFd(static_cast<lang::EventLoop *>(loop), fd);
+}
+
 // ========== PopulateModuleApi ==========
 
 void PopulateModuleApi(LangModuleApi *api, VM *vm, Object *namespaceObj) {
@@ -433,6 +443,8 @@ void PopulateModuleApi(LangModuleApi *api, VM *vm, Object *namespaceObj) {
   api->AddEventLoopTimer = ApiAddEventLoopTimer;
   api->DelEventLoopTimer = ApiDelEventLoopTimer;
   api->StopEventLoop = ApiStopEventLoop;
+  api->WatchFd = ApiWatchFd;
+  api->UnwatchFd = ApiUnwatchFd;
   api->vm = vm;
   api->namespaceObj = namespaceObj;
   api->heapFrame = nullptr;

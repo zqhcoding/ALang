@@ -153,7 +153,8 @@ collect_to_dir() {
   ln -sf "al" "${target_dir}/bin/alang"
 
   # Copy native modules + libhv dependency
-  cp "${BUILD_DIR}/modules/net/libnet.so" "${target_dir}/lib/libnet.so"
+  cp "${BUILD_DIR}/modules/socket/libsocket.so" "${target_dir}/lib/libsocket.so"
+  cp "${BUILD_DIR}/modules/http/libhttp.so" "${target_dir}/lib/libhttp.so"
   cp "${BUILD_DIR}/modules/re/libre.so" "${target_dir}/lib/libre.so"
   cp "${BUILD_DIR}/modules/math/libmath.so" "${target_dir}/lib/libmath.so"
   cp "${BUILD_DIR}/modules/fs/libfs.so" "${target_dir}/lib/libfs.so"
@@ -161,14 +162,16 @@ collect_to_dir() {
   cp "${BUILD_DIR}/modules/os/libos.so" "${target_dir}/lib/libos.so"
   cp "${BUILD_DIR}/modules/json/libjson.so" "${target_dir}/lib/libjson.so"
 
-  # libhv.so is built by FetchContent
+  # libhv.so is built by FetchContent or from http module's libhv-src
   if [ -f "${BUILD_DIR}/lib/libhv.so" ]; then
     cp "${BUILD_DIR}/lib/libhv.so" "${target_dir}/lib/libhv.so"
+  elif [ -f "${BUILD_DIR}/modules/http/libhv-src/lib/libhv.so" ]; then
+    cp "${BUILD_DIR}/modules/http/libhv-src/lib/libhv.so" "${target_dir}/lib/libhv.so"
   fi
 
-  # Fix RPATH for libnet.so so it finds libhv.so alongside at runtime
+  # Fix RPATH for libhttp.so so it finds libhv.so alongside at runtime
   if [ "$need_patchelf" = "yes" ] && command -v patchelf &>/dev/null; then
-    patchelf --set-rpath '$ORIGIN' "${target_dir}/lib/libnet.so"
+    patchelf --set-rpath '$ORIGIN' "${target_dir}/lib/libhttp.so"
   fi
 
   # Copy spec with version suffix

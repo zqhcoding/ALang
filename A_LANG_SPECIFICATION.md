@@ -12,7 +12,7 @@
 ### 主要特性
 - **内置数据结构**：数组 `[1, 2, 3]`、字典 `{"a": 1}`、集合 `{1, 2, 3}`、字符串（含切片 `s[1:5:2]` 和方法链）
 - **异常处理**：`try`/`catch e`/`finally`/`throw`，支持类型匹配和多 catch 块
-- **标准库**：re（正则）、net（网络）、math（数学）、fs（文件系统）、time（时间）、os（操作系统）、json（JSON）
+- **标准库**：re（正则）、socket（TCP/UDP/DNS）、http（HTTP）、math（数学）、fs（文件系统）、time（时间）、os（操作系统）、json（JSON）
 - **控制流**：`if`/`else`、`while`、`for x : arr`、`for x : ~arr` 迭代，支持 `break`/`continue`，条件块不使用括号
 
 ### 语法速览
@@ -4323,7 +4323,7 @@ function multiply(a, b) {
 
 原生模块是以 `.so` 动态库形式提供的模块，使用 `import module_name` 导入，通过 `module_name.function()` 方式调用。原生模块与内置函数（builtin）不同，它们在运行时动态加载，并有独立的命名空间。
 
-目前提供以下原生模块：re、net、math、fs、time、os、json。
+目前提供以下原生模块：re、socket、http、math、fs、time、os、json。
 
 #### 12.3.1 re 模块（正则表达式）
 
@@ -4411,64 +4411,73 @@ parts = re.split("\\s+", "a b   c")
 <: parts.len        # 3
 ```
 
-#### 12.3.2 net 模块（网络）
+#### 12.3.2 socket 模块（TCP/UDP/DNS）
 
-`net` 模块提供基于协程异步 I/O 的网络功能，底层使用 libhv 事件循环。所有 I/O 操作通过协程机制实现非阻塞，需在 `co` 协程中使用。
+`socket` 模块提供基于原始 POSIX socket 的协程异步 I/O 功能，底层使用 `lang::EventLoop`（epoll + timerfd）。所有 I/O 操作通过 `WatchFd`/`CoroBlock` 机制实现非阻塞，需在 `co` 协程中使用。
 
 **导入方式：**
 ```al
-import net
+import socket
 ```
 
-**定时器/工具：**
+**DNS 解析：**
 
 | 函数 | 签名 | 说明 |
 |------|------|------|
-| `net.sleep(ms)` | `(int) -> void` | 让出协程指定毫秒数后恢复 |
-| `net.dnsResolve(host)` | `(str) -> str` | 异步 DNS 解析 |
+| `socket.dnsResolve(host)` | `(str) -> str` | 异步 DNS 解析（后台线程 + PostEventLoopCallback） |
 
 **TCP API：**
 
 | 函数 | 签名 | 说明 |
 |------|------|------|
-| `net.tcpListen(host, port)` | `(str, int) -> str` | 启动 TCP 服务，返回句柄 |
-| `net.tcpConnect(host, port)` | `(str, int) -> obj` | 连接 TCP 服务，返回连接对象 |
-| `net.tcpSend(conn, data)` | `(obj, str) -> int` | 发送数据，返回字节数 |
-| `net.tcpRecv(conn)` | `(obj) -> str` | 接收数据（协程等待直到数据到达） |
-| `net.tcpClose(conn)` | `(obj) -> void` | 关闭连接 |
+| `socket.tcpListen(host, port)` | `(str, int) -> ptr` | 启动 TCP 服务，返回文件描述符句柄 |
+| `socket.tcpConnect(host, port)` | `(str, int) -> obj` | 连接 TCP 服务，返回连接对象 |
+| `socket.tcpSend(conn, data)` | `(obj, str) -> int` | 发送数据，返回字节数 |
+| `socket.tcpRecv(conn)` | `(obj) -> str` | 接收数据（协程等待直到数据到达） |
+| `socket.tcpClose(conn)` | `(obj) -> void` | 关闭连接 |
 
 **UDP API：**
 
 | 函数 | 签名 | 说明 |
 |------|------|------|
-| `net.udpBind(host, port)` | `(str, int) -> str` | 绑定 UDP 端口，返回句柄 |
-| `net.udpSendto(handle, data, host, port)` | `(str, str, str, int) -> int` | 发送数据报 |
-| `net.udpRecvfrom(handle)` | `(str) -> str` | 接收数据报（协程等待） |
-| `net.udpClose(handle)` | `(str) -> void` | 关闭 UDP 套接字 |
+| `socket.udpBind(host, port)` | `(str, int) -> ptr` | 绑定 UDP 端口，返回句柄 |
+| `socket.udpSendto(handle, data, host, port)` | `(ptr, str, str, int) -> int` | 发送数据报 |
+| `socket.udpRecvfrom(handle)` | `(ptr) -> str` | 接收数据报（协程等待） |
+| `socket.udpClose(handle)` | `(ptr) -> void` | 关闭 UDP 套接字 |
+
+#### 12.3.3 http 模块（HTTP 客户端/服务器）
+
+`http` 模块提供基于 libhv 的 HTTP 客户端和服务器功能，使用 `lang::EventLoop` 驱动事件循环。所有 HTTP 请求通过协程机制实现非阻塞。
+
+**导入方式：**
+```al
+import http
+```
 
 **HTTP 客户端：**
 
 | 函数 | 签名 | 说明 |
 |------|------|------|
-| `net.httpGet(url)` | `(str) -> str` | HTTP GET 请求，返回响应体 |
-| `net.httpPost(url, body, headers)` | `(str, str, dict) -> str` | HTTP POST 请求，返回响应体 |
+| `http.get(url)` | `(str) -> str` | HTTP GET 请求，返回响应体 |
+| `http.post(url, body, headers)` | `(str, str, dict) -> str` | HTTP POST 请求，返回响应体 |
 
 **HTTP 服务器：**
 
 | 函数 | 签名 | 说明 |
 |------|------|------|
-| `net.httpServe(host, port[, routes])` | `(str, int[, dict]) -> str` | 启动 HTTP 服务，可选路由 |
-| `net.httpClose(server)` | `(str) -> void` | 关闭 HTTP 服务 |
+| `http.serve(host, port[, routes])` | `(str, int[, dict]) -> str` | 启动 HTTP 服务，可选路由 |
+| `http.listenAndServe(host, port)` | `(str, int) -> str` | 启动 HTTP 服务（等能力同 serve） |
+| `http.close(server)` | `(str) -> void` | 关闭 HTTP 服务 |
 
 **与协程集成：**
 
-所有网络 I/O 操作（`tcpConnect`、`tcpRecv`、`udpRecvfrom` 等）会自动让出当前协程，在 I/O 完成后恢复执行。必须在 `co` 协程中使用：
+所有网络 I/O 操作（`socket.tcpConnect`、`socket.tcpRecv`、`http.get` 等）会自动让出当前协程，在 I/O 完成后恢复执行。必须在 `co` 协程中使用：
 
 ```al
-import net
+import http
 
 function fetch_data(url) {
-  response = net.httpGet(url)
+  response = http.get(url)
   return response
 }
 
@@ -4477,20 +4486,19 @@ result = c.result  # 等待协程完成
 <: result
 ```
 
-**TCP Echo 示例：**
+**TCP Echo 示例（socket 模块）：**
 ```al
-import net
+import socket
 
 function echo_server(port) {
-  handle = net.tcpListen("127.0.0.1", port)
-  # 实际场景中需在循环中接收连接
+  handle = socket.tcpListen("127.0.0.1", port)
 }
 
 function echo_client(port) {
-  conn = net.tcpConnect("127.0.0.1", port)
-  net.tcpSend(conn, "hello")
-  response = net.tcpRecv(conn)
-  net.tcpClose(conn)
+  conn = socket.tcpConnect("127.0.0.1", port)
+  socket.tcpSend(conn, "hello")
+  response = socket.tcpRecv(conn)
+  socket.tcpClose(conn)
   return response
 }
 
@@ -4864,7 +4872,7 @@ assert(c.state == "done")
 - 每个协程每次执行最多 100 条指令（时间片）
 - 时间片用完后自动让出，将执行权交还给调度器
 - 调度器按就绪队列顺序轮转执行各协程
-- I/O 操作（如 `net.sleep`、`net.tcpRecv`）会主动让出协程，等待 I/O 完成后恢复
+- I/O 操作（如 `time.sleep`、`socket.tcpRecv`、`http.get`）会主动让出协程，等待 I/O 完成后恢复
 - 内置 I/O 函数（`readRaw`、`readLine`、`input`、`>:input`）在协程上下文中使用非阻塞策略：当内部输入队列（`inputQueue_`）为空且无预先填充数据时，立即让出协程（SUSPENDED 状态），等待下次调度时重试。在主协程（非协程上下文）中保持传统的阻塞读取行为不变。这允许多协程模式下通过配对协程模式实现异步输入：一个协程调用 `feedInput()` 提供数据，另一个协程读取数据。仅当存在用户创建的协程（即就绪队列中有多个协程）时才会让出；主协程（单协程模式）保持阻塞行为不变。
 
 ```al
@@ -4953,23 +4961,24 @@ try {
 }
 ```
 
-### 13.7 与 net 模块集成
+### 13.7 与 socket/http 模块集成
 
-`net` 模块的 I/O 操作（`net.sleep`、`net.tcpRecv`、`net.udpRecvfrom` 等）会自动让出协程，实现异步非阻塞 I/O：
+`socket` 和 `http` 模块的 I/O 操作（`socket.tcpRecv`、`socket.udpRecvfrom`、`http.get` 等）会自动让出协程，实现异步非阻塞 I/O：
 
 ```al
-import net
+import time
+import http
 
 function fetch_with_delay(url) {
-  net.sleep(100)  # 让出 100ms
-  return net.httpGet(url)
+  time.sleep(100)  # 让出 100ms
+  return http.get(url)
 }
 
 c = co fetch_with_delay("http://example.com")
 result = c.result
 ```
 
-详细网络 API 见 12.3.2 net 模块。
+详细网络 API 见 12.3.2 socket 模块和 12.3.3 http 模块。
 
 ### 13.8 协程状态
 

@@ -5,7 +5,7 @@
 build/
 output/
 py/pybind11-src/
-modules/net/libhv-src/
+modules/http/libhv-src/
 modules/re/pcre2-src/
 modules/json/cjson-src/
 deps/

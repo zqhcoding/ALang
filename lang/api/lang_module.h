@@ -27,6 +27,11 @@
 #define AL_API __attribute__((visibility("default")))
 #endif
 
+// Event loop event flags (for WatchFd)
+#define LANG_EVENT_READ  0x001
+#define LANG_EVENT_WRITE 0x004
+#define LANG_EVENT_ERROR 0x008
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -179,6 +184,14 @@ struct LangModuleApi {
 
   // Stop the event loop so blocking pump returns to RunCoroUntilDone
   void (*StopEventLoop)(void *loop);
+
+  // Watch a file descriptor on the event loop (must be non-blocking)
+  // events: bitmask of kEventRead/kEventWrite/kEventError
+  int (*WatchFd)(void *loop, int fd, uint32_t events,
+                 void (*cb)(void *ctx, int fd, uint32_t events), void *ctx);
+
+  // Unwatch a previously watched file descriptor
+  void (*UnwatchFd)(void *loop, int fd);
 };
 
 // ---------- Module entry point ----------

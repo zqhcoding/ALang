@@ -32,6 +32,7 @@ PYTHONPATH=build/py:py/python python py/python/check_api.py
 - **ALL comments must be in English only** - Never use Chinese or other non-English text in code comments
 - Before committing, verify no non-ASCII characters in comments: `git diff --cached | grep "^+" | grep -P '[^\x00-\x7F]'`
 - **All control flow statements (`if`/`else`/`while`/`for`/`elif`) must use braces `{}` even for single-line bodies. Never write `if (cond) stmt;` or `if (cond)\n    stmt;` without braces.**
+- **Never suppress unused-result warnings with `(void)` cast** — always properly handle the return value (check for errors, close resources, report appropriately).
 ## Naming Conventions
 
 ### C++ Code (lang/c/, modules/, lang/ir/, lang/rt/, py/)
@@ -58,7 +59,7 @@ PYTHONPATH=build/py:py/python python py/python/check_api.py
 ### Built-in Method / Intrinsic Names (user-facing API)
 
 - **camelCase** for built-in type methods (e.g., `.toString()`, `.startsWith()`, `.rFind()`, `.toList()`)
-- **camelCase** for module function names (e.g., `net.httpGet`, `fs.readFile`, `time.timeNs`, `os.getEnv`)
+- **camelCase** for module function names (e.g., `socket.tcpConnect`, `http.get`, `fs.readFile`, `time.timeNs`, `os.getEnv`)
 - **PascalCase** for intrinsic/global functions (e.g., `readLine`, `type`, `range`)
 - snake_case names must be **rejected with explicit errors** directing users to the correct form (e.g., `'to_string' is incorrect, use 'toString'`). When adding new built-in methods or intrinsics, also add error checks for common snake_case misspellings.
 
@@ -626,21 +627,15 @@ Key syntax features:
 - `d.join(sep)` — Join keys with separator (returns string)
 - `d.to_string()` — Dict as string representation
 
-### TODO: Enable SSL Support for net Module
+### SSL Support
 
-- Enable SSL/TLS in libhv so that `net.httpGet`/`net.httpPost` can make HTTPS requests
-- Steps:
-  1. Install OpenSSL headers: `apt install libssl-dev`
-  2. Modify `modules/net/CMakeLists.txt` to find and link OpenSSL
-  3. Modify `modules/net/libhv-src/hconfig.h` to `#define WITH_OPENSSL 1`
-  4. Rebuild the net module
-- Once done: update `agent/lamaools.al` WebSearch to use `net.httpGet` instead of `os.popen("curl...")`
+The http module uses libhv with OpenSSL enabled (`WITH_OPENSSL=ON`). HTTPS requests via `http.get`/`http.post` work out of the box (libhv is built with `find_package(OpenSSL REQUIRED)`).
 
 ## Note: Use `output/bin/al` for Testing, Not `build/lang/al`
 
 The build script copies the final binary and native `.so` modules to `output/`:
 - `output/bin/al` — the runnable binary (searches `output/lib/` for native modules)
-- `output/lib/libre.so`, `output/lib/libnet.so`, etc. — native modules
+- `output/lib/libre.so`, `output/lib/libsocket.so`, `output/lib/libhttp.so`, etc. — native modules
 
 Always use `./output/bin/al` when running tests or scripts. The intermediate `build/lang/al` won't
 find native modules because `build/lib/` only contains `libhv.so` (the native modules are in

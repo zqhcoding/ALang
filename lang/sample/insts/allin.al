@@ -24,7 +24,7 @@ import time
 import json
 import fs
 import re
-import net
+import socket
 
 # === EXERCISE NATIVE MODULES (CallIntrin / CallOps patterns) ===
 <: math.PI

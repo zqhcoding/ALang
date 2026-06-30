@@ -1,14 +1,14 @@
-import net
+import socket
 
 function EchoServer() {
-    s = net.tcpListen("127.0.0.1", 19997)
+    s = socket.tcpListen("127.0.0.1", 19997)
 }
 
 function FetchData(host, port) {
-    conn = net.tcpConnect(host, port)
-    net.tcpSend(conn, "ping")
-    response = net.tcpRecv(conn)
-    net.tcpClose(conn)
+    conn = socket.tcpConnect(host, port)
+    socket.tcpSend(conn, "ping")
+    response = socket.tcpRecv(conn)
+    socket.tcpClose(conn)
     return response
 }
 
