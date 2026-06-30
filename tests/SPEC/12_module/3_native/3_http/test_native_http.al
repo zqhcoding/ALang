@@ -1,1 +1,3 @@
-#!/al\nimport http\nassert(type(http).name == "object")\n
+#!al
+import http
+assert(type(http).name == "object")
