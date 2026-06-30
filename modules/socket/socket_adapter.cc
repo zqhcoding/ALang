@@ -243,7 +243,6 @@ static void OnClientReadEvent(void *ctxVoid, int fd, uint32_t events) {
 }
 
 static void OnTcpAcceptEvent(void *ctxVoid, int listenFd, uint32_t events) {
-  (void)ctxVoid;
   (void)events;
   struct sockaddr_in clientAddr;
   socklen_t addrlen = sizeof(clientAddr);
@@ -254,16 +253,8 @@ static void OnTcpAcceptEvent(void *ctxVoid, int listenFd, uint32_t events) {
   int flags = fcntl(clientFd, F_GETFL, 0);
   fcntl(clientFd, F_SETFL, flags | O_NONBLOCK);
 
-  // Since we don't have the api pointer here, we can't register WatchFd for echo.
-  // Use SocketTcpAccept which returns client fd; the listen callback will handle
-  // WatchFd registration via a global map (like the old socket_hv did).
-  // Actually for now, let's use the SocketHvTcpSetEcho approach via a lookup.
-
-  // Simplified: for echo server, store client fd and let a lookup handle it
-  // on the next event loop pump.
-  // But we need the api pointer. Let's store it in the SocketContext for the listen socket.
-  // Since this is a fire-and-forget echo, we'll do a blocking-style echo here.
-  // Actually, we can use the context stored in the listen SocketContext.
+  // Accept client connection and register read watcher for echo.
+  // listenCtx (stored in SocketTcpListen) provides the api pointer.
   SocketContext *listenCtx = static_cast<SocketContext *>(ctxVoid);
   if (listenCtx == nullptr) {
     close(clientFd);
