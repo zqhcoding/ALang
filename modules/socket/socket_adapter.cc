@@ -13,6 +13,7 @@
 // Forward declarations of static callbacks
 static void OnTcpConnectEvent(void *ctx, int fd, uint32_t events);
 static void OnTcpReadEvent(void *ctx, int fd, uint32_t events);
+static void OnTcpConnectReady(void *ctx, int fd);
 static void OnTcpAcceptEvent(void *ctx, int fd, uint32_t events);
 static void OnUdpReadEvent(void *ctx, int fd, uint32_t events);
 static void OnDnsResolved(void *ctx, const char *result);
@@ -43,22 +44,8 @@ LangSlot SocketTcpConnect(LangModuleApi *api, LangSlot *args, int argc) {
   ctx->alangCoro = api->heapFrame;
   ctx->alangApi = api;
 
-  int fd = SocketTcpConnect(host, port);
-  if (fd < 0) {
-    SocketContextFree(ctx);
-    return api->MakeVoid();
-  }
-
-  ctx->handle = reinterpret_cast<void *>(static_cast<intptr_t>(fd));
-
-  // Register for connect completion (EPOLLOUT)
-  int ret = api->WatchFd(api->GetEventLoop(), fd, LANG_EVENT_WRITE,
-                          OnTcpConnectEvent, ctx);
-  if (ret != 0) {
-    close(fd);
-    SocketContextFree(ctx);
-    return api->MakeVoid();
-  }
+  // Launch async DNS + connect in background thread
+  SocketTcpConnectAsync(host, port, api, OnTcpConnectReady, ctx);
 
   api->CoroBlock(api, ctx);
   return api->MakeVoid();
@@ -134,6 +121,32 @@ static void OnTcpReadEvent(void *ctxVoid, int fd, uint32_t events) {
     api->CoroUnblock(api, ctx->alangCoro, ctx);
     api->StopEventLoop(api->GetEventLoop());
   }
+}
+
+// Called on event loop thread after async DNS + connect completes
+static void OnTcpConnectReady(void *ctxVoid, int fd) {
+  SocketContext *ctx = static_cast<SocketContext *>(ctxVoid);
+  auto *api = static_cast<LangModuleApi *>(ctx->alangApi);
+
+  if (fd < 0) {
+    ctx->handle = nullptr;
+    api->CoroUnblock(api, ctx->alangCoro, ctx);
+    api->StopEventLoop(api->GetEventLoop());
+    return;
+  }
+
+  ctx->handle = reinterpret_cast<void *>(static_cast<intptr_t>(fd));
+
+  int ret = api->WatchFd(api->GetEventLoop(), fd, LANG_EVENT_WRITE,
+                          OnTcpConnectEvent, ctx);
+  if (ret != 0) {
+    close(fd);
+    ctx->handle = nullptr;
+    api->CoroUnblock(api, ctx->alangCoro, ctx);
+    api->StopEventLoop(api->GetEventLoop());
+    return;
+  }
+  // Don't unblock — wait for EPOLLOUT (connect completion) via OnTcpConnectEvent
 }
 
 // ========== TCP Send ==========

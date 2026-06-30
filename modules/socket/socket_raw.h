@@ -19,4 +19,10 @@ void SocketUdpClose(int fd);
 void SocketDnsResolve(const char *hostname, LangModuleApi *api,
                        void (*cb)(void *ctx, const char *result), void *ctx);
 
+// Async connect: resolves DNS + creates socket + starts non-blocking connect
+// in a background thread. Posts result back via event loop callback.
+// cb(ctx, fd) is called on the event loop thread; fd < 0 on failure.
+void SocketTcpConnectAsync(const char *host, int port, LangModuleApi *api,
+                            void (*cb)(void *ctx, int fd), void *userCtx);
+
 #endif

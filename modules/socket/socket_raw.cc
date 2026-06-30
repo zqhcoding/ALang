@@ -202,3 +202,53 @@ void SocketDnsResolve(const char *hostname, LangModuleApi *api,
   char *hostnameCopy = strdup(hostname);
   std::thread(RunDnsResolve, dnsCtx, hostnameCopy).detach();
 }
+
+// --- Async TCP Connect (background thread) ---
+
+struct TcpConnectTask {
+  LangModuleApi *api;
+  void (*cb)(void *ctx, int fd);
+  void *userCtx;
+  char *host;
+  int port;
+};
+
+struct TcpConnectPostData {
+  void (*cb)(void *ctx, int fd);
+  void *userCtx;
+  int fd;
+};
+
+static void TcpConnectPostedCallback(void *ptr) {
+  auto *pd = (TcpConnectPostData *)ptr;
+  if (pd->cb) pd->cb(pd->userCtx, pd->fd);
+  free(pd);
+}
+
+static void RunTcpConnectTask(TcpConnectTask *task) {
+  int fd = SocketTcpConnect(task->host, task->port);
+
+  auto *pd = (TcpConnectPostData *)calloc(1, sizeof(TcpConnectPostData));
+  pd->cb = task->cb;
+  pd->userCtx = task->userCtx;
+  pd->fd = fd;
+  free(task->host);
+
+  LangModuleApi *api = task->api;
+  free(task);
+
+  api->PostEventLoopCallback(api->GetEventLoop(),
+                              TcpConnectPostedCallback, pd);
+}
+
+void SocketTcpConnectAsync(const char *host, int port, LangModuleApi *api,
+                            void (*cb)(void *ctx, int fd), void *userCtx) {
+  auto *task = (TcpConnectTask *)calloc(1, sizeof(TcpConnectTask));
+  task->api = api;
+  task->cb = cb;
+  task->userCtx = userCtx;
+  task->host = strdup(host);
+  task->port = port;
+
+  std::thread(RunTcpConnectTask, task).detach();
+}
