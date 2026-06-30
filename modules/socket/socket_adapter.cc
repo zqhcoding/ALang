@@ -21,6 +21,10 @@ static void OnDnsResolved(void *ctx, const char *result);
 LangSlot SocketTcpConnect(LangModuleApi *api, LangSlot *args, int argc) {
   SocketContext *ctx = static_cast<SocketContext *>(api->resumeContext);
   if (ctx != nullptr) {
+    if (ctx->handle == nullptr) {
+      SocketContextFree(ctx);
+      return api->MakeVoid();
+    }
     // Resume: connect completed, return connection dict
     LangSlot connObj = api->MakeDict(api);
     api->SetAttr(api, connObj.value.objVal, "__ctx__", api->MakePtr(ctx));
@@ -71,8 +75,11 @@ static void OnTcpConnectEvent(void *ctxVoid, int fd, uint32_t events) {
   socklen_t errlen = sizeof(err);
   getsockopt(fd, SOL_SOCKET, SO_ERROR, &err, &errlen);
   if (err != 0) {
+    api->UnwatchFd(api->GetEventLoop(), fd);
     close(fd);
     ctx->handle = nullptr;
+    api->CoroUnblock(api, ctx->alangCoro, ctx);
+    api->StopEventLoop(api->GetEventLoop());
     return;
   }
 
