@@ -1,4 +1,5 @@
 #include "http_adapter.h"
+#include "http_hv.h"
 #include "lang_module.h"
 
 #include <hv/hlog.h>
@@ -26,6 +27,11 @@ AL_API int LangModuleInit(LangModuleApi *api) {
   api->RegisterFunction(api, "serve", (LangNativeFunc)HttpServe, 3);
   api->RegisterFunction(api, "listenAndServe", (LangNativeFunc)HttpListenAndServe, 3);
   api->RegisterFunction(api, "close", (LangNativeFunc)HttpClose, 1);
+
+  // Register cleanup to run BEFORE hv_destroy_default_logger (atexit inverse order),
+  // so that any hlogi() calls during http cleanup see the logger with SILENT level
+  // and do NOT create libhv.YYYYMMDD.log unexpectedly.
+  atexit(HttpHvCleanupClient);
 
   return 0;
 }

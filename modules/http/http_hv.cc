@@ -184,7 +184,7 @@ void HttpHvClose(void *server) {
   delete wrapper;
 }
 
-__attribute__((destructor)) static void HttpHvCleanup() {
+void HttpHvCleanupClient() {
   if (s_httpClient) {
     http_client_del(s_httpClient);
     s_httpClient = nullptr;

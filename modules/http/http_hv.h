@@ -45,4 +45,6 @@ void *HttpHvServeDir(const char *host, int port,
 
 void HttpHvClose(void *server);
 
+void HttpHvCleanupClient(void);
+
 #endif
