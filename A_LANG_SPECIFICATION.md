@@ -4256,6 +4256,50 @@ consumer.DoIncrement()         # counter = 2（consumer 看到的是同一个 sh
 assert(shared.GetCounter() == 2)  # 通过
 ```
 
+#### 12.1.12 跨模块类实例化
+
+通过模块命名空间可以直接实例化其他模块中定义的类：
+
+```al
+# defmod.al
+class Box {
+  function init(value) {
+    this.value = value
+  }
+}
+
+# main.al
+import defmod
+
+b = defmod.Box(42)
+<: b.value  # 42
+```
+
+也支持导入类符号后直接使用：
+
+```al
+import defmod.Box
+b = Box(99)
+<: b.value  # 99
+```
+
+支持别名导入：
+
+```al
+import defmod as dm
+b = dm.Box(7)
+<: b.value  # 7
+```
+
+支持赋值后调用：
+
+```al
+import defmod
+local = defmod.Box
+b = local(5)
+<: b.value  # 5
+```
+
 **去重规则：**
 - 编译器和运行时都使用规范化后的文件路径（`weakly_canonical`）进行去重
 - 同一个物理文件的所有导入共享同一份字节码和同一个命名空间

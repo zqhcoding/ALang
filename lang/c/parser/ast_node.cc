@@ -299,11 +299,11 @@ const std::string ToString(StmtConstPtr stmt) {
     }
     case StmtType_Import: {
       std::string result = "Import{module=";
-      if (stmt->stmt.Import.module_name != nullptr) {
-        result += *stmt->stmt.Import.module_name->expr.Name.identifier;
+      if (stmt->stmt.Import.moduleName != nullptr) {
+        result += *stmt->stmt.Import.moduleName->expr.Name.identifier;
       }
-      if (stmt->stmt.Import.symbol_name != nullptr) {
-        result += ", symbol=" + *stmt->stmt.Import.symbol_name->expr.Name.identifier;
+      if (stmt->stmt.Import.symbolName != nullptr) {
+        result += ", symbol=" + *stmt->stmt.Import.symbolName->expr.Name.identifier;
       }
       if (stmt->stmt.Import.alias != nullptr) {
         result += ", alias=" + *stmt->stmt.Import.alias->expr.Name.identifier;

@@ -1949,8 +1949,8 @@ void CEmitter::EmitImport(StmtConstPtr stmt) {
   // Import statement - generate include or extern declarations
   // For now, emit as comment placeholder for future module linking
   std::string moduleName = "";
-  if (stmt->stmt.Import.module_name != nullptr && stmt->stmt.Import.module_name->type == ExprType_Name) {
-    moduleName = *stmt->stmt.Import.module_name->expr.Name.identifier;
+  if (stmt->stmt.Import.moduleName != nullptr && stmt->stmt.Import.moduleName->type == ExprType_Name) {
+    moduleName = *stmt->stmt.Import.moduleName->expr.Name.identifier;
   }
   EmitIndent();
   output_ << "/* import " << moduleName << " */\n";

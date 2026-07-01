@@ -363,6 +363,7 @@ class Compiler {
     std::vector<bool> varPrivate;           // Parallel to varNames[], true if _-prefix (private)
     bool isNative{false};                   // true for .so native modules
     std::string nativePath;                 // Path to .so file (if isNative)
+    std::unordered_set<std::string> classNames;  // Class names defined in this module
   };
   std::map<std::string, ModuleInfo> moduleInfos_;
 
@@ -474,6 +475,9 @@ class Compiler {
   // Map namespace bind names to module names; used for private access checks
   // e.g., import module_test_a as mta → importedNamespaceToModule_["mta"] = "module_test_a"
   std::map<std::string, std::string> importedNamespaceToModule_;
+  // Module namespace aliases only (not symbol imports): alias → actual module name
+  // Used by CompileCall to resolve module.ClassName() for cross-module class instantiation.
+  std::map<std::string, std::string> moduleAliasToName_;
 
   // Static containers to track modules being compiled (for circular import detection)
   static std::set<std::string> compilingModules_;        // For fast lookup

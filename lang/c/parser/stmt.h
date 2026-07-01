@@ -963,29 +963,29 @@ static inline StmtPtr MakeModuleStmt(const Stmts &body) {
   RETURN_AND_TRACE_STMT_NODE(stmt);
 }
 
-static inline StmtPtr MakeImportStmt(ExprConstPtr module_name, ExprConstPtr symbol_name = nullptr,
-                                     ExprConstPtr alias = nullptr, ExprConstPtr initializer_list = nullptr) {
+static inline StmtPtr MakeImportStmt(ExprConstPtr moduleName, ExprConstPtr symbolName = nullptr,
+                                     ExprConstPtr alias = nullptr, ExprConstPtr initializerList = nullptr) {
   StmtPtr stmt = NewStmt();
   stmt->type = StmtType_Import;
-  stmt->stmt.Import.module_name = module_name;
-  stmt->stmt.Import.symbol_name = symbol_name;
+  stmt->stmt.Import.moduleName = moduleName;
+  stmt->stmt.Import.symbolName = symbolName;
   stmt->stmt.Import.alias = alias;
-  stmt->stmt.Import.initializer_list = initializer_list;
-  if (module_name != nullptr) {
-    stmt->lineStart = module_name->lineStart;
-    stmt->lineEnd = module_name->lineEnd;
-    stmt->columnStart = module_name->columnStart;
-    stmt->columnEnd = module_name->columnEnd;
+  stmt->stmt.Import.initializerList = initializerList;
+  if (moduleName != nullptr) {
+    stmt->lineStart = moduleName->lineStart;
+    stmt->lineEnd = moduleName->lineEnd;
+    stmt->columnStart = moduleName->columnStart;
+    stmt->columnEnd = moduleName->columnEnd;
   }
-  if (initializer_list != nullptr) {
-    stmt->lineEnd = initializer_list->lineEnd;
-    stmt->columnEnd = initializer_list->columnEnd;
+  if (initializerList != nullptr) {
+    stmt->lineEnd = initializerList->lineEnd;
+    stmt->columnEnd = initializerList->columnEnd;
   } else if (alias != nullptr) {
     stmt->lineEnd = alias->lineEnd;
     stmt->columnEnd = alias->columnEnd;
-  } else if (symbol_name != nullptr) {
-    stmt->lineEnd = symbol_name->lineEnd;
-    stmt->columnEnd = symbol_name->columnEnd;
+  } else if (symbolName != nullptr) {
+    stmt->lineEnd = symbolName->lineEnd;
+    stmt->columnEnd = symbolName->columnEnd;
   }
   RETURN_AND_TRACE_STMT_NODE(stmt);
 }

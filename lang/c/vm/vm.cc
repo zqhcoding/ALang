@@ -4068,6 +4068,24 @@ void VM::InstDoCall(ssize_t offset) {
     return;
   }
 
+  // Handle class instantiation via SlotClass (e.g., local = mod.ClassName; local())
+  if (funcNameSlot.type == SlotClass) {
+    Slot classSlot = funcNameSlot;
+    auto &s = CurrentStack();
+    std::vector<Slot> args(argsSize);
+    for (size_t i = 0; i < argsSize; ++i) {
+      args[argsSize - 1 - i] = s.back();
+      s.pop_back();
+    }
+    s.pop_back();  // pop func slot (class)
+    s.emplace_back(std::move(classSlot));
+    for (auto &arg : args) {
+      s.emplace_back(std::move(arg));
+    }
+    InstNewObject(static_cast<ssize_t>(argsSize));
+    return;
+  }
+
   if (funcNameSlot.type != SlotFunction && funcNameSlot.type != SlotGraph) {
     throw RuntimeError("error: expected callable slot, got: " + std::string(GetSlotTypeStr(funcNameSlot)),
                        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());

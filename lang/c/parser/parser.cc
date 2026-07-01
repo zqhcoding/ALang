@@ -1703,17 +1703,17 @@ StmtPtr Parser::ParseImport() {
       break;
     }
 
-    // Create module_name expression with the full path
+    // Create moduleName expression with the full path
     int endLine = PreviousToken() ? PreviousToken()->lineEnd : startLine;
-    ExprPtr module_name = MakeNameExpr(pathStr, startLine, endLine);
+    ExprPtr moduleName = MakeNameExpr(pathStr, startLine, endLine);
 
     // Check for '.' (import path.symbol - symbol import from module)
-    ExprConstPtr symbol_name = nullptr;
+    ExprConstPtr symbolName = nullptr;
     TokenConstPtr dotTok = CurrentToken();
     if (dotTok != nullptr && dotTok->type == TokenType_Separator && dotTok->data.sp == SpId_Dot) {
       RemoveToken();  // .
-      symbol_name = ParseIdentifier();
-      if (symbol_name == nullptr) {
+      symbolName = ParseIdentifier();
+      if (symbolName == nullptr) {
         std::stringstream ss;
         ss << "error: invalid import statement, expected symbol name after '.'";
         ReportError(ss.str());
@@ -1736,7 +1736,7 @@ StmtPtr Parser::ParseImport() {
     }
 
     // Check for initializer list (e.g., import config(name="production", level=3))
-    ExprConstPtr initializer_list = nullptr;
+    ExprConstPtr initializerList = nullptr;
     TokenConstPtr parenTok = CurrentToken();
     if (parenTok != nullptr && parenTok->type == TokenType_Separator && parenTok->data.sp == SpId_LeftParenthesis) {
       TokenConstPtr startTok = CurrentToken();  // Save start token (() without consuming
@@ -1814,11 +1814,11 @@ StmtPtr Parser::ParseImport() {
 
       // Create list expression from elements
       if (!elements.empty()) {
-        initializer_list = MakeListExpr(startTok, lastTok ? lastTok : startTok, elements);
+        initializerList = MakeListExpr(startTok, lastTok ? lastTok : startTok, elements);
       }
     }
 
-    StmtPtr importStmt = MakeImportStmt(module_name, symbol_name, alias, initializer_list);
+    StmtPtr importStmt = MakeImportStmt(moduleName, symbolName, alias, initializerList);
     importStmt->columnStart = importColStart;
     importStmt->columnEnd = importColEnd;
     return importStmt;

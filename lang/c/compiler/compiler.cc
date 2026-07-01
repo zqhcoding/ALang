@@ -2782,11 +2782,11 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
   }
 
   // Get module name
-  if (stmt->stmt.Import.module_name == nullptr || stmt->stmt.Import.module_name->type != ExprType_Name) {
+  if (stmt->stmt.Import.moduleName == nullptr || stmt->stmt.Import.moduleName->type != ExprType_Name) {
     return false;
   }
 
-  std::string moduleName = *stmt->stmt.Import.module_name->expr.Name.identifier;
+  std::string moduleName = *stmt->stmt.Import.moduleName->expr.Name.identifier;
   const auto lineno = stmt->lineStart;
 
   // Extract namespace name (last segment after /, or moduleName if no path)
@@ -2797,8 +2797,8 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
   }
 
   const std::string *symbolName = nullptr;
-  if (stmt->stmt.Import.symbol_name != nullptr && stmt->stmt.Import.symbol_name->type == ExprType_Name) {
-    symbolName = stmt->stmt.Import.symbol_name->expr.Name.identifier;
+  if (stmt->stmt.Import.symbolName != nullptr && stmt->stmt.Import.symbolName->type == ExprType_Name) {
+    symbolName = stmt->stmt.Import.symbolName->expr.Name.identifier;
   }
 
   const std::string *alias = nullptr;
@@ -2806,13 +2806,17 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
     alias = stmt->stmt.Import.alias->expr.Name.identifier;
   }
 
-  ExprConstPtr initializerList = stmt->stmt.Import.initializer_list;
+  ExprConstPtr initializerList = stmt->stmt.Import.initializerList;
   bool isSingleSymbolImport = (symbolName != nullptr);
   std::string bindName =
     isSingleSymbolImport ? ((alias != nullptr) ? *alias : *symbolName) : ((alias != nullptr) ? *alias : namespaceName);
 
   // Track namespace name → module name for private access checks
   importedNamespaceToModule_[bindName] = moduleName;
+  // Track module namespace aliases (not symbol imports) for cross-module class instantiation
+  if (!isSingleSymbolImport) {
+    moduleAliasToName_[bindName] = moduleName;
+  }
 
   int importColLen = stmt->columnEnd - stmt->columnStart;
   if (importColLen < 1) {
@@ -2931,6 +2935,13 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
       return true;
     }
     emitImport();
+    // Register class alias for imported class symbol
+    if (symbolName != nullptr) {
+      auto infoIter = moduleInfos_.find(moduleName);
+      if (infoIter != moduleInfos_.end() && infoIter->second.classNames.count(*symbolName) > 0) {
+        aliasToClass_[bindName] = *symbolName;
+      }
+    }
     LOG_OUT << "Module '" << moduleName << "' imported from existing module code";
     return true;
   }
@@ -2949,6 +2960,9 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
       LOG_OUT << "Module '" << moduleName << "' reuses '" << dedupIter->second << "' (compiler file-path dedup)";
       moduleName = dedupIter->second;
       importedNamespaceToModule_[bindName] = moduleName;
+      if (!isSingleSymbolImport) {
+        moduleAliasToName_[bindName] = moduleName;
+      }
       emitImport();
       return true;
     }
@@ -2958,7 +2972,7 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
   // Check if this is a native .so module
   bool isNativeModule = moduleFile.size() >= 3 && moduleFile.substr(moduleFile.size() - 3) == ".so";
   if (isNativeModule) {
-    // Native module: emit LoadConst(module_name) + ImportNativeModule(pairCount)
+    // Native module: emit LoadConst(moduleName) + ImportNativeModule(pairCount)
     // No bytecode compilation needed
     auto emitNativeImport = [&]() {
       // Load module name as string constant
@@ -3083,6 +3097,12 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
         info.varNames.emplace_back(moduleTopCode.symbols[si]);
         info.varPrivate.emplace_back(si < moduleTopCode.symbolPrivate.size() ? moduleTopCode.symbolPrivate[si] : false);
       }
+      // Extract class names from compiled module codes
+      for (size_t ci = 1; ci < moduleCompiler.codes().size(); ++ci) {
+        if (moduleCompiler.codes()[ci].type == CodeClass) {
+          info.classNames.insert(moduleCompiler.codes()[ci].name);
+        }
+      }
       moduleInfos_[moduleName] = info;
     }
 
@@ -3106,18 +3126,47 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
 
     // Emit ImportModule — VM will dynamically load this module at runtime
     emitImport();
+    // Register class alias for imported class symbol
+    if (symbolName != nullptr) {
+      auto infoIter = moduleInfos_.find(moduleName);
+      if (infoIter != moduleInfos_.end() && infoIter->second.classNames.count(*symbolName) > 0) {
+        aliasToClass_[bindName] = *symbolName;
+      }
+    }
 
     LOG_OUT << "Module '" << moduleName << "' imported (non-cache path)";
     return true;
   }
 
   // Cache path: module codes loaded from .alc cache, not merged into main codes
+  // Store module info
+  {
+    ModuleInfo info;
+    const auto &cachedTopCode = cachedCodes[0];
+    for (size_t si = 0; si < cachedTopCode.symbols.size(); ++si) {
+      info.varNames.emplace_back(cachedTopCode.symbols[si]);
+      info.varPrivate.emplace_back(si < cachedTopCode.symbolPrivate.size() ? cachedTopCode.symbolPrivate[si] : false);
+    }
+    for (size_t ci = 1; ci < cachedCodes.size(); ++ci) {
+      if (cachedCodes[ci].type == CodeClass) {
+        info.classNames.insert(cachedCodes[ci].name);
+      }
+    }
+    moduleInfos_[moduleName] = info;
+  }
   // Store module codes for PreLoadModules (avoids runtime re-compilation)
   moduleCodesMap_[moduleName] = cachedCodes;
   // Stabilize string pointers (BytecodeCache's stablePool_ is local to cache-load scope)
   StabilizeModuleCodes(moduleCodesMap_[moduleName]);
   // Emit ImportModule — VM will dynamically load this module at runtime
   emitImport();
+  // Register class alias for imported class symbol
+  if (symbolName != nullptr) {
+    auto infoIter = moduleInfos_.find(moduleName);
+    if (infoIter != moduleInfos_.end() && infoIter->second.classNames.count(*symbolName) > 0) {
+      aliasToClass_[bindName] = *symbolName;
+    }
+  }
   LOG_OUT << "Module '" << moduleName << "' imported from cache";
 
   return true;
@@ -4189,6 +4238,59 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
         return true;
       }
 
+      // Cross-module class instantiation: module.ClassName(args)
+      {
+        // Resolve entity name to actual module name (handle aliases like `import mod as ns`)
+        std::string modName = entityName;
+        auto aliasIter = moduleAliasToName_.find(entityName);
+        if (aliasIter != moduleAliasToName_.end()) {
+          modName = aliasIter->second;
+        }
+        auto modInfoIter = moduleInfos_.find(modName);
+        if (modInfoIter != moduleInfos_.end() && modInfoIter->second.classNames.count(funcName) > 0) {
+          // Load module namespace object
+          ssize_t modLocal = FindSymbolIndex(entityName);
+          ssize_t modGlobal = (modLocal == -1) ? FindGlobalSymbolIndex(entityName) : -1;
+          if (modLocal == -1 && modGlobal == -1) {
+            ReportError(parser_->filename(), lineno, funcNameExpr->columnStart,
+                        "error: module '" + entityName + "' not found");
+            exit(EXIT_FAILURE);
+          }
+          int callColLen = expr->columnEnd - expr->columnStart;
+          if (callColLen < 1) { callColLen = 1; }
+          InstCall loadMod = {
+            .inst = (modGlobal != -1) ? Inst_LoadGlobal : (UseDictAccess() ? Inst_LoadName : Inst_LoadLocal),
+            .offset = (modGlobal != -1) ? modGlobal : modLocal,
+            .lineno = lineno,
+            .colStart = funcNameExpr->columnStart,
+            .colLen = callColLen};
+          AddInstruction(loadMod);
+          // Load class attribute from module
+          ssize_t attrIndex = AddSymbol(funcName);
+          InstCall loadAttr = {.inst = Inst_LoadAttr,
+                               .offset = attrIndex,
+                               .lineno = lineno,
+                               .colStart = funcNameExpr->columnStart,
+                               .colLen = callColLen};
+          AddInstruction(loadAttr);
+          // Push arguments
+          const auto &argsList = expr->expr.Call.list->expr.List;
+          for (size_t i = 0; i < argsList.len; ++i) {
+            CallExprHandler(argsList.values[i]);
+          }
+          // Emit NewObject
+          InstCall newObj = {.inst = Inst_NewObject,
+                             .offset = static_cast<ssize_t>(argsList.len),
+                             .lineno = expr->lineStart,
+                             .colStart = expr->columnStart,
+                             .colLen = callColLen};
+          AddInstruction(newObj);
+          LOG_OUT << "Cross-module class instantiation: " << entityName << "." << funcName << " with "
+                  << argsList.len << " args";
+          return true;
+        }
+      }
+
       // Parent class method call: ParentClass.method(args)
       // Check if entityName is a known class and we have 'this' (inside a method)
       if (declaredClasses_.count(entityName) > 0) {
@@ -4731,6 +4833,22 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
         return true;
       } else {
         // Case 2 or 4: Sequential initializer - Class() or Class(val1, val2)
+        // Imported class alias — no local class info, push args as-is
+        if (aliasToClass_.count(funcName) > 0) {
+          for (size_t i = 0; i < argsList.len; ++i) {
+            CallExprHandler(argsList.values[i]);
+          }
+          int seqColLen = expr->columnEnd - expr->columnStart;
+          if (seqColLen < 1) { seqColLen = 1; }
+          InstCall newObj = {.inst = Inst_NewObject,
+                             .offset = static_cast<ssize_t>(argsList.len),
+                             .lineno = expr->lineStart,
+                             .colStart = expr->columnStart,
+                             .colLen = seqColLen};
+          AddInstruction(newObj);
+          LOG_OUT << "Imported class sequential init: " << funcName << " with " << argsList.len << " args";
+          return true;
+        }
         // Check args count <= attr count (allow fewer, fill with defaults)
         if (argsList.len > info.attrNames.size()) {
           ReportError(parser_->filename(), lineno, 0,
