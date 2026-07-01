@@ -4776,6 +4776,66 @@ data2 = json.loads("[1, 2, 3]")
 <: data2.len                    # 3
 ```
 
+#### 12.3.8 pty 模块（伪终端）
+
+`pty` 模块提供伪终端（pseudo-terminal）功能，通过 Linux `forkpty()` 系统调用创建 PTY 对（master/slave），
+用于驱动基于 TTY 的交互式程序。支持字符级输入模拟和超时读取。
+
+**导入方式：**
+```al
+import pty
+```
+
+**函数：**
+
+| 函数 | 签名 | 说明 |
+|------|------|------|
+| `pty.open(argv, rows?, cols?)` | `(list, int?, int?) -> object` | 创建 PTY 并执行命令，返回 PTY 对象 |
+
+`pty.open()` 参数：
+
+| 参数 | 类型 | 说明 |
+|------|------|------|
+| `argv` | `list[str]` | 命令及参数数组（至少需要命令名） |
+| `rows` | `int`（可选） | 终端行数（默认 24） |
+| `cols` | `int`（可选） | 终端列数（默认 80） |
+
+**PTY 对象方法：**
+
+| 方法 | 签名 | 说明 |
+|------|------|------|
+| `pty:write(data)` | `(str) -> void` | 向 PTY master 写入数据（同步） |
+| `pty:read(timeoutMs)` | `(int) -> str` | 从 PTY master 读取数据，超时返回空字符串 |
+| `pty:poll()` | `() -> bool` | 检查子进程是否存活（`true`=存活） |
+| `pty:pid()` | `() -> int` | 返回子进程 PID |
+| `pty:wait()` | `() -> int` | 等待子进程退出，返回退出状态码 |
+| `pty:close()` | `() -> void` | 发送 SIGTERM 终止子进程，关闭 PTY |
+| `pty:setSize(rows, cols)` | `(int, int) -> void` | 调整终端尺寸 |
+| `pty:fd()` | `() -> int` | 返回 PTY master 文件描述符编号 |
+
+**示例：**
+```al
+import pty
+import time
+
+# 创建 PTY 运行 echo 命令
+p = pty.open(["echo", "hello world"], 24, 80)
+
+# 读取输出
+output = p.read(2000)
+<: output          # "hello world\r\n"
+
+# 创建交互式 PTY
+p2 = pty.open(["bash"], 40, 120)
+p2.write("echo hello\n")
+time.sleep(100)
+result = p2.read(1000)
+<: result
+
+# 关闭
+p2.close()
+```
+
 ---
 
 ## 13. 协程（Coroutine）
