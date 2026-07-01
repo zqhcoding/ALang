@@ -6928,11 +6928,15 @@ void VM::InstCallMethod(ssize_t offset) {
   frame_ = PushFrame(methodCodeIndex);
   frame_->type = CodeFunction;
 
-  // Set moduleObject from the nearest parent frame with a module context
-  for (int fi = static_cast<int>(frameDepth_) - 2; fi >= 0; --fi) {
-    if (frameStack_[fi].moduleObject != nullptr) {
-      frame_->moduleObject = frameStack_[fi].moduleObject;
-      break;
+  // Set moduleObject — prefer class slot's stored module (set at definition time)
+  if (objSlot.type == SlotClass && objSlot.ext.funcExt_.module_ != nullptr) {
+    frame_->moduleObject = static_cast<Object *>(objSlot.ext.funcExt_.module_);
+  } else {
+    for (int fi = static_cast<int>(frameDepth_) - 2; fi >= 0; --fi) {
+      if (frameStack_[fi].moduleObject != nullptr) {
+        frame_->moduleObject = frameStack_[fi].moduleObject;
+        break;
+      }
     }
   }
 
