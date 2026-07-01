@@ -1974,6 +1974,16 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
                                  .colLen = methodColLen};
         AddInstruction(defineMethod);
 
+        ssize_t methodSymIndex = AddSymbolTo(classCodeIndex, mName);
+        if (methodSymIndex >= 0) {
+          InstCall storeMethod = {.inst = Inst_StoreLocal,
+                                  .offset = methodSymIndex,
+                                  .lineno = methodName->lineStart,
+                                  .colStart = methodName->columnStart,
+                                  .colLen = methodColLen};
+          AddInstruction(storeMethod);
+        }
+
         Code methodCode{.type = CodeFunction, .name = className + "::" + mName};
         methodCode.parentClassCodeIndex = classCodeIndex;
         methodCode.sourceFile = filename_;
@@ -4952,6 +4962,11 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
         size_t argsPushed = 0;
         for (size_t symIdx = 0; symIdx < classSymbols.size(); ++symIdx) {
           const auto &sym = classSymbols[symIdx];
+
+          // Skip method names — methods are not initializer args
+          if (codes_[classCodeIdx].classMethodNames.count(sym) > 0) {
+            continue;
+          }
 
           // Check if this symbol is a nested class
           bool isNestedClass = std::find(nestedClassNamesInThisClass.begin(), nestedClassNamesInThisClass.end(), sym) !=
