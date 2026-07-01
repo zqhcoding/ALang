@@ -134,13 +134,9 @@ void *HttpHvServe(const char *host, int port,
         resp->body = body;
         return 200;
       });
-      service->POST(path.c_str(), [](HttpRequest *req, HttpResponse *resp) {
-        std::string result = req->body;
-        auto it = req->headers.find("X-Test");
-        if (it != req->headers.end()) {
-          result += "|X-Test:" + it->second;
-        }
-        resp->body = result;
+      service->POST(path.c_str(), [body](HttpRequest *req, HttpResponse *resp) {
+        (void)req;
+        resp->body = body;
         return 200;
       });
     }
