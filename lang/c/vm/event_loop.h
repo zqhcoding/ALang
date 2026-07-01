@@ -91,6 +91,10 @@ LANG_EV_API void LangEventLoopPostCallback(lang::EventLoop *loop,
 LANG_EV_API lang::EventLoop *LangEventLoopGetDefault(void);
 LANG_EV_API void LangEventLoopSetDefault(lang::EventLoop *loop);
 
+// Non-blocking: process posted I/O completion callbacks without entering epoll_wait.
+// Safe to call at any time — reads postFd eventfd and executes the posted queue.
+LANG_EV_API void LangEventLoopProcessPosts(lang::EventLoop *loop);
+
 #ifdef __cplusplus
 }
 #endif

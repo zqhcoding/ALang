@@ -7828,11 +7828,16 @@ void VM::RunCoroUntilDone(HeapFrame *hf) {
       }
       // If any coroutine executed instructions this round (totalInsts > 0), there
       // is potential for progress from SUSPENDED coroutines (e.g. a spin loop before
-      // calling feedInput). Skip the blocking pump and re-dispatch instead — otherwise
-      // RunEventLoop may block on epoll_wait waiting for stdin while the only data
-      // source (feedInput) lives in a SUSPENDED coroutine that cannot run.
+      // calling feedInput). However, posted I/O completion callbacks from background
+      // threads must also be processed promptly. Call ProcessPosts (non-blocking)
+      // instead of skipping the event loop entirely — otherwise RunEventLoop may
+      // block on epoll_wait waiting for stdin while the only data source (feedInput)
+      // lives in a SUSPENDED coroutine that cannot run.
       if (totalInsts > 0) {
         stallCount = 0;
+        if (stillWaiting && eventLoop_ != nullptr) {
+          LangEventLoopProcessPosts(eventLoop_);
+        }
       } else if (stillWaiting && eventLoop_ != nullptr) {
         // Block on event loop: it handles posted completions from background
         // I/O threads (BlockingWorkQueue + CoroCompletionHub), stdin watchers,

@@ -90,9 +90,12 @@ static void ProcessPostedCallbacks(EventLoop *loop) {
   uint64_t val;
   ssize_t n = read(loop->postFd, &val, sizeof(val));
   if (n != (ssize_t)sizeof(val)) {
-    fprintf(stderr, "[EventLoop] ProcessPostedCallbacks: read(postFd=%d) expected %zu bytes, got %zd\n",
-            loop->postFd, sizeof(val), n);
-    perror("[EventLoop] ProcessPostedCallbacks: read");
+    // EAGAIN is expected when postFd is empty (no pending posts) — not an error.
+    // Only log genuine read failures (unexpected errno).
+    if (errno != EAGAIN) {
+      fprintf(stderr, "[EventLoop] ProcessPostedCallbacks: read(postFd=%d) expected %zu bytes, got %zd (errno=%d)\n",
+              loop->postFd, sizeof(val), n, errno);
+    }
   }
 
   std::vector<PostedCallbackEntry> localQueue;
@@ -474,4 +477,11 @@ lang::EventLoop *LangEventLoopGetDefault(void) {
 
 void LangEventLoopSetDefault(lang::EventLoop *loop) {
   lang::SetDefaultEventLoop(loop);
+}
+
+void LangEventLoopProcessPosts(lang::EventLoop *loop) {
+  if (loop == nullptr) {
+    return;
+  }
+  ProcessPostedCallbacks(loop);
 }
