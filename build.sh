@@ -161,6 +161,7 @@ collect_to_dir() {
   cp "${BUILD_DIR}/modules/time/libtime.so" "${target_dir}/lib/libtime.so"
   cp "${BUILD_DIR}/modules/os/libos.so" "${target_dir}/lib/libos.so"
   cp "${BUILD_DIR}/modules/json/libjson.so" "${target_dir}/lib/libjson.so"
+  cp "${BUILD_DIR}/modules/pty/libpty.so" "${target_dir}/lib/libpty.so"
 
   # libhv.so is built by FetchContent or from http module's libhv-src
   if [ -f "${BUILD_DIR}/lib/libhv.so" ]; then
