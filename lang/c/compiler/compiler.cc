@@ -1974,14 +1974,20 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
                                  .colLen = methodColLen};
         AddInstruction(defineMethod);
 
-        ssize_t methodSymIndex = AddSymbolTo(classCodeIndex, mName);
-        if (methodSymIndex >= 0) {
-          InstCall storeMethod = {.inst = Inst_StoreLocal,
-                                  .offset = methodSymIndex,
-                                  .lineno = methodName->lineStart,
-                                  .colStart = methodName->columnStart,
-                                  .colLen = methodColLen};
-          AddInstruction(storeMethod);
+        bool isAttrName = codes_[classCodeIndex].classAttrNames.count(mName) > 0;
+        if (isAttrName) {
+          // Name collides with an attribute — skip symbol pool addition
+          // Method stays accessible through methodTable only, attr keeps its value
+        } else {
+          ssize_t methodSymIndex = AddSymbolTo(classCodeIndex, mName);
+          if (methodSymIndex >= 0) {
+            InstCall storeMethod = {.inst = Inst_StoreLocal,
+                                    .offset = methodSymIndex,
+                                    .lineno = methodName->lineStart,
+                                    .colStart = methodName->columnStart,
+                                    .colLen = methodColLen};
+            AddInstruction(storeMethod);
+          }
         }
 
         Code methodCode{.type = CodeFunction, .name = className + "::" + mName};
