@@ -46,6 +46,7 @@ typedef enum {
   LANG_SLOT_PTR = 5,
   LANG_SLOT_OBJECT = 6,
   LANG_SLOT_VOID = 7,
+  LANG_SLOT_FUNCTION = 8,
 } LangSlotType;
 
 // ---------- Slot value struct ----------
@@ -60,6 +61,15 @@ typedef struct {
     void *objVal;
   } value;
 } LangSlot;
+
+// ---------- A-Lang function reference (opaque to native modules) ----------
+// Stores the info needed to call an A-Lang function from native code.
+typedef struct LangFuncRef {
+  size_t codeIndex;
+  void *moduleObj;
+  void *upvalues;
+  void *vm;
+} LangFuncRef;
 
 // ---------- Native function signature ----------
 // Receives: api pointer, argument array, argument count.
@@ -161,6 +171,20 @@ struct LangModuleApi {
   // Callback receives (api, elem, userCtx) for each entry. Return 0 to continue, non-zero to stop.
   void (*SetIter)(LangModuleApi *api, LangSlot *set, int (*callback)(LangModuleApi *api, LangSlot *elem, void *userCtx),
                   void *userCtx);
+
+  // Create a function reference from a LangSlot obtained from arguments.
+  // Returns a new LangSlot with type LANG_SLOT_FUNCTION.
+  // The reference remains valid until freed.
+  LangSlot (*MakeFunction)(LangModuleApi *api, LangSlot funcSlot);
+
+  // Call an A-Lang function and return its result.
+  // 'func' must be a LANG_SLOT_FUNCTION obtained from MakeFunction.
+  // 'args' is an array of LangSlot arguments.
+  // Must be called on the main VM thread (not from libhv worker threads).
+  LangSlot (*CallFunction)(LangModuleApi *api, LangSlot func, LangSlot *args, int argc);
+
+  // Free a function reference created by MakeFunction.
+  void (*FreeFunction)(LangModuleApi *api, LangSlot func);
 
   // Report an error from a native function.
   // Throws a catchable RuntimeError with the current source location.

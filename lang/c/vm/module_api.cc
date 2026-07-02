@@ -26,7 +26,7 @@ namespace vm {
 
 // ========== Slot conversion ==========
 
-LangSlot ConvertVmSlotToAlangSlot(const Slot &slot) {
+LangSlot ConvertVmSlotToAlangSlot(VM *vm, const Slot &slot) {
   LangSlot result;
   result.type = LANG_SLOT_INVALID;
   memset(&result.value, 0, sizeof(result.value));
@@ -60,6 +60,16 @@ LangSlot ConvertVmSlotToAlangSlot(const Slot &slot) {
     case SlotObject: {
       result.type = LANG_SLOT_OBJECT;
       result.value.objVal = slot.value.addr;
+      break;
+    }
+    case SlotFunction: {
+      auto *ref = new LangFuncRef();
+      ref->codeIndex = slot.value.offset;
+      ref->moduleObj = slot.ext.funcExt_.module_;
+      ref->upvalues = slot.ext.funcExt_.upvalues_;
+      ref->vm = vm;
+      result.type = LANG_SLOT_FUNCTION;
+      result.value.ptrVal = ref;
       break;
     }
     case SlotVoid: {
@@ -106,6 +116,20 @@ Slot ConvertAlangSlotToVmSlot(VM *vm, const LangSlot &aslot) {
     case LANG_SLOT_OBJECT: {
       auto *obj = static_cast<Object *>(aslot.value.objVal);
       return Slot::WrapObject(obj);
+    }
+    case LANG_SLOT_FUNCTION: {
+      auto *ref = static_cast<LangFuncRef *>(aslot.value.ptrVal);
+      if (ref == nullptr) {
+        Slot s;
+        s.type = SlotVoid;
+        return s;
+      }
+      Slot s;
+      s.type = SlotFunction;
+      s.value.offset = ref->codeIndex;
+      s.ext.funcExt_.module_ = ref->moduleObj;
+      s.ext.funcExt_.upvalues_ = static_cast<Upvalue **>(ref->upvalues);
+      return s;
     }
     case LANG_SLOT_VOID: {
       Slot s;
@@ -286,7 +310,8 @@ static LangSlot ApiGetAttr(LangModuleApi *api, void *objPtr, const char *attrNam
   auto *obj = static_cast<Object *>(objPtr);
   auto it = obj->attrs.find(attrName);
   if (it != obj->attrs.end()) {
-    return ConvertVmSlotToAlangSlot(it->second);
+    auto *vm = static_cast<VM *>(api->vm);
+    return ConvertVmSlotToAlangSlot(vm, it->second);
   }
   LangSlot result;
   result.type = LANG_SLOT_VOID;
@@ -316,9 +341,10 @@ static void ApiDictIter(LangModuleApi *api, LangSlot *dict,
   if (obj == nullptr || obj->dictData == nullptr) {
     return;
   }
+  auto *vm = static_cast<VM *>(api->vm);
   for (auto &[key, val] : obj->dictData->entries) {
-    LangSlot langKey = ConvertVmSlotToAlangSlot(key);
-    LangSlot langVal = ConvertVmSlotToAlangSlot(val);
+    LangSlot langKey = ConvertVmSlotToAlangSlot(vm, key);
+    LangSlot langVal = ConvertVmSlotToAlangSlot(vm, val);
     if (callback(api, &langKey, &langVal, userCtx) != 0) {
       break;
     }
@@ -334,8 +360,9 @@ static void ApiListIter(LangModuleApi *api, LangSlot *list,
   if (obj == nullptr || obj->arrayData == nullptr) {
     return;
   }
+  auto *vm = static_cast<VM *>(api->vm);
   for (auto &elem : obj->arrayData->elements) {
-    LangSlot langElem = ConvertVmSlotToAlangSlot(elem);
+    LangSlot langElem = ConvertVmSlotToAlangSlot(vm, elem);
     if (callback(api, &langElem, userCtx) != 0) {
       break;
     }
@@ -351,11 +378,74 @@ static void ApiSetIter(LangModuleApi *api, LangSlot *set,
   if (obj == nullptr || obj->setData == nullptr) {
     return;
   }
+  auto *vm = static_cast<VM *>(api->vm);
   for (auto &elem : obj->setData->members) {
-    LangSlot langElem = ConvertVmSlotToAlangSlot(elem);
+    LangSlot langElem = ConvertVmSlotToAlangSlot(vm, elem);
     if (callback(api, &langElem, userCtx) != 0) {
       break;
     }
+  }
+}
+
+// ========== Function Reference API ==========
+
+static LangSlot ApiMakeFunction(LangModuleApi *api, LangSlot funcSlot) {
+  if (funcSlot.type != LANG_SLOT_FUNCTION) {
+    LangSlot result;
+    result.type = LANG_SLOT_VOID;
+    return result;
+  }
+  // The funcSlot already contains a LangFuncRef* in ptrVal.
+  // We need to create a new copy so the caller owns it.
+  auto *srcRef = static_cast<LangFuncRef *>(funcSlot.value.ptrVal);
+  auto *newRef = new LangFuncRef();
+  newRef->codeIndex = srcRef->codeIndex;
+  newRef->moduleObj = srcRef->moduleObj;
+  newRef->upvalues = srcRef->upvalues;
+  newRef->vm = srcRef->vm;
+
+  LangSlot result;
+  result.type = LANG_SLOT_FUNCTION;
+  result.value.ptrVal = newRef;
+  return result;
+}
+
+static LangSlot ApiCallFunction(LangModuleApi *api, LangSlot func, LangSlot *args, int argc) {
+  if (func.type != LANG_SLOT_FUNCTION) {
+    auto *vm = static_cast<VM *>(api->vm);
+    throw RuntimeError("error: CallFunction requires a LANG_SLOT_FUNCTION", vm->GetCurrentFileName(),
+                       vm->GetCurrentLineno(), vm->GetCurrentColStart(), vm->GetCurrentColLen());
+  }
+
+  auto *ref = static_cast<LangFuncRef *>(func.value.ptrVal);
+  if (ref == nullptr) {
+    auto *vm = static_cast<VM *>(api->vm);
+    throw RuntimeError("error: CallFunction: null function reference", vm->GetCurrentFileName(),
+                       vm->GetCurrentLineno(), vm->GetCurrentColStart(), vm->GetCurrentColLen());
+  }
+
+  auto *vm = static_cast<VM *>(ref->vm);
+
+  // Convert LangSlot arguments to internal Slot arguments
+  std::vector<Slot> vmArgs(static_cast<size_t>(argc));
+  for (int i = 0; i < argc; ++i) {
+    vmArgs[static_cast<size_t>(i)] = ConvertAlangSlotToVmSlot(vm, args[i]);
+  }
+
+  // Call the function through the VM
+  auto *moduleObj = static_cast<Object *>(ref->moduleObj);
+  auto *upvalues = static_cast<Upvalue **>(ref->upvalues);
+  Slot result = vm->CallFunctionAndReturn(ref->codeIndex, moduleObj, upvalues, vmArgs);
+
+  // Convert result back to LangSlot
+  return ConvertVmSlotToAlangSlot(vm, result);
+}
+
+static void ApiFreeFunction(LangModuleApi *api, LangSlot func) {
+  (void)api;
+  if (func.type == LANG_SLOT_FUNCTION) {
+    auto *ref = static_cast<LangFuncRef *>(func.value.ptrVal);
+    delete ref;
   }
 }
 
@@ -437,6 +527,9 @@ void PopulateModuleApi(LangModuleApi *api, VM *vm, Object *namespaceObj) {
   api->DictIter = ApiDictIter;
   api->ListIter = ApiListIter;
   api->SetIter = ApiSetIter;
+  api->MakeFunction = ApiMakeFunction;
+  api->CallFunction = ApiCallFunction;
+  api->FreeFunction = ApiFreeFunction;
   api->ThrowError = ApiThrowError;
   api->GetEventLoop = ApiGetEventLoop;
   api->PostEventLoopCallback = ApiPostEventLoopCallback;

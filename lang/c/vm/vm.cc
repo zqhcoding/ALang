@@ -4042,7 +4042,7 @@ void VM::InstDoCall(ssize_t offset) {
     std::vector<LangSlot> alangArgs(argsSize);
     auto argStartIndex = stack.size() - argsSize;
     for (size_t i = 0; i < argsSize; ++i) {
-      alangArgs[i] = ConvertVmSlotToAlangSlot(stack[argStartIndex + i]);
+      alangArgs[i] = ConvertVmSlotToAlangSlot(this, stack[argStartIndex + i]);
     }
 
     // Call native function
@@ -6889,7 +6889,7 @@ void VM::InstCallMethod(ssize_t offset) {
       // Convert args to LangSlot array
       std::vector<LangSlot> alangArgs(argsSize);
       for (size_t i = 0; i < argsSize; ++i) {
-        alangArgs[i] = ConvertVmSlotToAlangSlot(*(callerStack.rbegin() + argsSize - 1 - i));
+        alangArgs[i] = ConvertVmSlotToAlangSlot(this, *(callerStack.rbegin() + argsSize - 1 - i));
       }
 
       LangSlot resultSlot = nativeFunc(apiStruct, alangArgs.data(), static_cast<int>(argsSize));
@@ -7464,8 +7464,9 @@ void VM::InstCo(ssize_t offset) {
   readyQueue_.push_back(hf);
 
   Slot coroSlot = Slot::WrapCoro(hf);
-  GcUnref(reinterpret_cast<GcHeader *>(hf));
   stack.emplace_back(std::move(coroSlot));
+  // Refcount: 1 from GcRef at line 7452 (for readyQueue_) + 1 from WrapCoro (for slot) = 2.
+  // readyQueue_ cleanup calls GcUnref; slot destruction also calls GcUnref to reach zero.
   LOG_OUT << "InstCo: spawned coroutine codeIndex=" << codeIndex << ", name=" << callCode->name;
 }
 
@@ -7514,7 +7515,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
 
   // Sync global vars from main module to coroutine root frame so
   // the coroutine sees interleaved modifications from other coroutines.
-  if (hf->stackDepth > 0 && hf->stack[0].type == CodeModule && !savedStack.empty() &&
+  if (hf->stackDepth > 0 && hf->stack.size() > 0 && hf->stack[0].type == CodeModule && !savedStack.empty() &&
       savedStack[0].type == CodeModule) {
     auto &coroVars = hf->stack[0].vars;
     auto &mainVars = savedStack[0].vars;
@@ -7726,6 +7727,9 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
   } else {
     // Save frames from frameStack_ into hf->stack
     hf->stack.clear();
+    if (frameDepth_ > frameStack_.size()) {
+      frameDepth_ = frameStack_.size();
+    }
     for (size_t i = 0; i < frameDepth_; ++i) {
       hf->stack.push_back(std::move(frameStack_[i]));
     }

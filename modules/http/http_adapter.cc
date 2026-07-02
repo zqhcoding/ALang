@@ -3,10 +3,12 @@
 
 #include <hv/hlog.h>
 
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <cstdio>
 #include <vector>
+#include <string>
 
 static void HttpResumeCoro(void *api, void *hf, void *ioContext) {
   auto *alangApi = static_cast<LangModuleApi *>(api);
@@ -116,6 +118,45 @@ LangSlot HttpPost(LangModuleApi *api, LangSlot *args, int argc) {
   return api->MakeVoid();
 }
 
+// ========== Wakeup from libhv thread ==========
+
+struct HttpHandlerWakeupCtx {
+  void *alangCoro;
+  void *alangApi;
+  void *handlerCtx;  // The context to pass as ioContext on resume
+};
+
+// Marshalled coroutine resume — posted to event loop to avoid
+// thread-safety issues with CoroUnblock modifying readyQueue_
+// from a libhv worker thread while the scheduler iterates it.
+struct HttpCoroResumeCtx {
+  void *alangApi;
+  void *alangCoro;
+  void *ioContext;
+};
+
+static void HttpCoroResumeCallback(void *ctx) {
+  auto *rc = static_cast<HttpCoroResumeCtx *>(ctx);
+  auto *api = static_cast<LangModuleApi *>(rc->alangApi);
+  api->CoroUnblock(api, rc->alangCoro, rc->ioContext);
+  api->StopEventLoop(api->GetEventLoop());
+  delete rc;
+}
+
+static void HttpHandlerDoWakeup(void *ctx) {
+  auto *w = static_cast<HttpHandlerWakeupCtx *>(ctx);
+  auto *api = static_cast<LangModuleApi *>(w->alangApi);
+  auto *rc = new HttpCoroResumeCtx();
+  rc->alangApi = w->alangApi;
+  rc->alangCoro = w->alangCoro;
+  rc->ioContext = w->handlerCtx;
+  api->PostEventLoopCallback(api->GetEventLoop(), HttpCoroResumeCallback, rc);
+}
+
+// ========== HttpServe (dispatches to callback mode for LANG_SLOT_FUNCTION) ==========
+
+static LangSlot HttpServeHandlerImpl(LangModuleApi *api, LangSlot *args, int argc);
+
 LangSlot HttpServe(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 2 || args[0].type != LANG_SLOT_STRING || args[1].type != LANG_SLOT_INT) {
     return api->MakeVoid();
@@ -123,6 +164,11 @@ LangSlot HttpServe(LangModuleApi *api, LangSlot *args, int argc) {
 
   const char *host = args[0].value.strVal;
   int port = (int)args[1].value.intVal;
+
+  // If 3rd arg is a function, dispatch to callback serve mode (blocking)
+  if (argc >= 3 && args[2].type == LANG_SLOT_FUNCTION) {
+    return HttpServeHandlerImpl(api, args, argc);
+  }
 
   if (argc >= 3 && args[2].type == LANG_SLOT_STRING) {
     void *server = HttpHvServeDir(host, port, args[2].value.strVal);
@@ -153,6 +199,166 @@ LangSlot HttpServe(LangModuleApi *api, LangSlot *args, int argc) {
   }
 
   return api->MakePtr(server);
+}
+
+// Handler context for callback mode (persists across CoroBlock yields)
+struct HttpHandlerCtx {
+  void *queueServer;
+  LangSlot handlerFunc;
+  HttpHandlerWakeupCtx *wakeupCtx;
+};
+
+// Build a request dict from an HttpQueueRequest
+static LangSlot BuildRequestDict(LangModuleApi *api, HttpQueueRequest *req) {
+  LangSlot dict = api->MakeDict(api);
+
+  // method
+  {
+    LangSlot key = api->MakeString("method");
+    LangSlot val = api->MakeString(HttpHvRequestMethod(req));
+    api->DictPut(api, &dict, key, val);
+  }
+
+  // path
+  {
+    LangSlot key = api->MakeString("path");
+    LangSlot val = api->MakeString(HttpHvRequestPath(req));
+    api->DictPut(api, &dict, key, val);
+  }
+
+  // body
+  {
+    const char *body = HttpHvRequestBody(req);
+    LangSlot key = api->MakeString("body");
+    LangSlot val = api->MakeString(body ? body : "");
+    api->DictPut(api, &dict, key, val);
+  }
+
+  // headers (as sub-dict)
+  {
+    LangSlot key = api->MakeString("headers");
+    LangSlot headersDict = api->MakeDict(api);
+    int numHeaders = HttpHvRequestNumHeaders(req);
+    for (int i = 0; i < numHeaders; ++i) {
+      const char *hdrName = HttpHvRequestHeaderName(req, i);
+      const char *hdrVal = HttpHvRequestHeaderValue(req, i);
+      if (hdrName != nullptr && hdrVal != nullptr) {
+        LangSlot hk = api->MakeString(hdrName);
+        LangSlot hv = api->MakeString(hdrVal);
+        api->DictPut(api, &headersDict, hk, hv);
+      }
+    }
+    api->DictPut(api, &dict, key, headersDict);
+  }
+
+  return dict;
+}
+
+// Process a dequeued request: call handler, send response
+static void HandleOneRequest(LangModuleApi *api,
+                              HttpHandlerCtx *handlerCtx,
+                              HttpQueueRequest *req) {
+  // Build request dict
+  LangSlot reqDict = BuildRequestDict(api, req);
+
+  // Call handler function
+  LangSlot result = api->CallFunction(api, handlerCtx->handlerFunc, &reqDict, 1);
+
+  // Determine response
+  int statusCode = 200;
+  const char *responseBody = "";
+  const char *contentType = "text/plain";
+
+  if (result.type == LANG_SLOT_STRING) {
+    responseBody = result.value.strVal;
+  } else if (result.type == LANG_SLOT_OBJECT) {
+    LangSlot statusVal = api->GetAttr(api, result.value.objVal, "status");
+    if (statusVal.type == LANG_SLOT_INT) {
+      statusCode = (int)statusVal.value.intVal;
+    } else if (statusVal.type == LANG_SLOT_FLOAT) {
+      statusCode = (int)statusVal.value.floatVal;
+    }
+    LangSlot bodyVal = api->GetAttr(api, result.value.objVal, "body");
+    if (bodyVal.type == LANG_SLOT_STRING) {
+      responseBody = bodyVal.value.strVal;
+    }
+    LangSlot ctVal = api->GetAttr(api, result.value.objVal, "contentType");
+    if (ctVal.type == LANG_SLOT_STRING) {
+      contentType = ctVal.value.strVal;
+    }
+  } else if (result.type == LANG_SLOT_VOID) {
+    statusCode = 204;
+    responseBody = "";
+  }
+
+  fprintf(stderr, "[HANDLER] responding\n");
+  HttpHvRespondRequest(req, statusCode, responseBody, contentType);
+  fprintf(stderr, "[HANDLER] responded ok\n");
+}
+
+// HttpServeHandlerImpl: blocking callback-mode HTTP server.
+// Uses multi-yield coroutine pattern. On each resume, processes all
+// queued requests, then yields until the next request arrives.
+static LangSlot HttpServeHandlerImpl(LangModuleApi *api, LangSlot *args, int argc) {
+  (void)argc;
+
+  auto *handlerCtx = static_cast<HttpHandlerCtx *>(api->resumeContext);
+  // Clear resumeContext immediately so subsequent CoroBlock calls within this
+  // native function invocation (e.g. the while-yield loop) can yield properly.
+  api->resumeContext = nullptr;
+
+  if (handlerCtx == nullptr) {
+    // ===== First call: initialize =====
+    if (argc < 3) {
+      return api->MakeVoid();
+    }
+    const char *host = args[0].value.strVal;
+    int port = (int)args[1].value.intVal;
+    LangSlot handlerFunc = args[2];
+
+    handlerCtx = new HttpHandlerCtx();
+    handlerCtx->queueServer = nullptr;
+    handlerCtx->wakeupCtx = nullptr;
+
+    // Store handler function reference
+    handlerCtx->handlerFunc = api->MakeFunction(api, handlerFunc);
+    if (handlerCtx->handlerFunc.type != LANG_SLOT_FUNCTION) {
+      delete handlerCtx;
+      return api->MakeVoid();
+    }
+
+    // Create wakeup context (for CoroUnblock from libhv thread)
+    handlerCtx->wakeupCtx = new HttpHandlerWakeupCtx();
+    handlerCtx->wakeupCtx->alangCoro = api->heapFrame;
+    handlerCtx->wakeupCtx->alangApi = api;
+    handlerCtx->wakeupCtx->handlerCtx = handlerCtx;
+
+    // Start queue server
+    handlerCtx->queueServer = HttpHvServeQueue(host, port,
+                                                HttpHandlerDoWakeup,
+                                                handlerCtx->wakeupCtx);
+    if (handlerCtx->queueServer == nullptr) {
+      delete handlerCtx->wakeupCtx;
+      api->FreeFunction(api, handlerCtx->handlerFunc);
+      delete handlerCtx;
+      return api->MakeVoid();
+    }
+  }
+
+  // ===== Process loop: handle all pending requests =====
+  while (true) {
+    fprintf(stderr, "[SERVE] dequeueing...\n");
+    HttpQueueRequest *req = HttpHvDequeueRequest(handlerCtx->queueServer);
+    if (req == nullptr) {
+      fprintf(stderr, "[SERVE] no pending — yielding\n");
+      api->CoroBlock(api, handlerCtx);
+      return api->MakeVoid();
+    }
+
+    fprintf(stderr, "[SERVE] got request\n");
+    HandleOneRequest(api, handlerCtx, req);
+    fprintf(stderr, "[SERVE] done with request\n");
+  }
 }
 
 LangSlot HttpListenAndServe(LangModuleApi *api, LangSlot *args, int argc) {
@@ -206,4 +412,9 @@ LangSlot HttpClose(LangModuleApi *api, LangSlot *args, int argc) {
 
   HttpHvClose(server);
   return api->MakeVoid();
+}
+
+// Export for http_adapter.h
+LangSlot HttpServeHandler(LangModuleApi *api, LangSlot *args, int argc) {
+  return HttpServeHandlerImpl(api, args, argc);
 }

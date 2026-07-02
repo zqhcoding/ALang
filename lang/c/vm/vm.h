@@ -1074,6 +1074,11 @@ class VM {
   // Register a blocking pump function (called by native module API during init)
   void RegisterBlockingPump(void (*pump)(void *ctx), void *ctx);
 
+  // Call a function and collect its return value (local execution loop)
+  // Made public for native module API (CallFunction).
+  Slot CallFunctionAndReturn(size_t codeIndex, Object *moduleObject, Upvalue **upvalues,
+                             const std::vector<Slot> &callArgs);
+
  private:
   Slot ConvertConstType(ConstType type, const std::string &value);
   Slot ConvertConstType(const Constant &cons);
@@ -1104,10 +1109,6 @@ class VM {
   // Handle set method dispatch
   Slot HandleSetMethod(Object *set, const std::string &method, const std::vector<Slot> &args);
   Slot HandleWaitGroupMethod(Object *wg, const std::string &method, const std::vector<Slot> &args);
-
-  // Call a function and collect its return value (local execution loop)
-  Slot CallFunctionAndReturn(size_t codeIndex, Object *moduleObject, Upvalue **upvalues,
-                             const std::vector<Slot> &callArgs);
 
   // Core eval/exec implementation with optional dict-based namespaces
   Slot EvalOrExec(const char *codeStr, Object *globalDict, Object *localDict, bool isEval);
@@ -1471,7 +1472,7 @@ class VM {
     }                                                                                                                  \
   }
 // Slot conversion helpers (defined in module_api.cc)
-LangSlot ConvertVmSlotToAlangSlot(const Slot &slot);
+LangSlot ConvertVmSlotToAlangSlot(VM *vm, const Slot &slot);
 Slot ConvertAlangSlotToVmSlot(VM *vm, const LangSlot &aslot);
 
 }  // namespace vm

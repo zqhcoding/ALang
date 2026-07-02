@@ -7,6 +7,14 @@
 
 #include <cstdlib>
 #include <cstring>
+#include <queue>
+#include <mutex>
+#include <condition_variable>
+#include <atomic>
+#include <string>
+#include <vector>
+#include <map>
+#include <chrono>
 
 struct HttpMarshalCtx {
   LangModuleApi *api;
@@ -91,7 +99,16 @@ void HttpHvPostAsync(const char *url, const char *body, int bodyLen,
   HttpHvDoAsync("POST", url, body, bodyLen, headers, numHeaders, api, cb, ctx);
 }
 
-struct HttpServerWrapper {
+// ========== Common server base (type tag for HttpHvClose dispatch) ==========
+
+enum { kServerTypeWrapper = 0, kServerTypeQueue = 1 };
+
+struct HttpServerBase {
+  int type_;
+};
+
+struct HttpServerWrapper : HttpServerBase {
+  HttpServerWrapper() { type_ = kServerTypeWrapper; }
   hv::HttpServer *server;
   HttpService *service;
 };
@@ -175,13 +192,188 @@ void *HttpHvServe(const char *host, int port,
   return (void *)wrapper;
 }
 
+// ========== Queue-mode server ==========
+
+struct HttpQueueRequest {
+  int id;
+  std::string method;
+  std::string path;
+  std::string body;
+  std::vector<std::pair<std::string, std::string>> headers;
+  std::mutex mtx;
+  std::condition_variable cv;
+  bool responseReady{false};
+  int statusCode{200};
+  std::string responseBody;
+  std::string contentType;
+};
+
+struct HttpQueueServer : HttpServerBase {
+  HttpQueueServer() { type_ = kServerTypeQueue; }
+  hv::HttpServer *server;
+  HttpService *service;
+  std::mutex mtx;
+  std::condition_variable cv;
+  std::queue<HttpQueueRequest *> pendingRequests;
+  std::atomic<bool> running{true};
+  int nextId{1};
+  void (*wakeupCb)(void *ctx){nullptr};
+  void *wakeupCtx{nullptr};
+};
+
+void *HttpHvServeQueue(const char *host, int port,
+                        void (*wakeupCb)(void *ctx), void *wakeupCtx) {
+  auto *qs = new HttpQueueServer();
+  qs->wakeupCb = wakeupCb;
+  qs->wakeupCtx = wakeupCtx;
+
+  qs->service = new HttpService();
+
+  auto handlerFactory = [qs](HttpRequest *hvReq, HttpResponse *hvResp) -> int {
+    if (!qs->running) return 404;
+
+    auto *req = new HttpQueueRequest();
+    {
+      std::lock_guard<std::mutex> lock(qs->mtx);
+      req->id = qs->nextId++;
+    }
+    req->method = hvReq->method == HTTP_POST ? "POST" : "GET";
+    req->path = hvReq->path;
+    req->body = hvReq->body;
+
+    for (auto &[name, value] : hvReq->headers) {
+      req->headers.emplace_back(name, value);
+    }
+
+    {
+      std::lock_guard<std::mutex> lock(qs->mtx);
+      qs->pendingRequests.push(req);
+    }
+
+    if (qs->wakeupCb != nullptr) {
+      qs->wakeupCb(qs->wakeupCtx);
+    }
+
+    // Wait for response with short polling loop to allow clean shutdown
+    {
+      std::unique_lock<std::mutex> lock(req->mtx);
+      while (qs->running && !req->responseReady) {
+        req->cv.wait_for(lock, std::chrono::milliseconds(100));
+      }
+    }
+
+    if (!qs->running && !req->responseReady) {
+      delete req;
+      return 503;
+    }
+
+    hvResp->body = req->responseBody;
+    if (!req->contentType.empty()) {
+      hvResp->SetContentType(req->contentType.c_str());
+    }
+    int status = req->responseReady ? req->statusCode : 503;
+
+    delete req;
+    return status;
+  };
+
+  qs->service->GET("/{path}", handlerFactory);
+  qs->service->POST("/{path}", handlerFactory);
+  qs->service->PUT("/{path}", handlerFactory);
+
+  qs->server = new hv::HttpServer(qs->service);
+  qs->server->setHost(host);
+  qs->server->setPort(port);
+  qs->server->setThreadNum(1);
+
+  int ret = qs->server->start();
+  if (ret != 0) {
+    delete qs->server;
+    delete qs->service;
+    delete qs;
+    return nullptr;
+  }
+
+  return (void *)qs;
+}
+
+HttpQueueRequest *HttpHvDequeueRequest(void *server) {
+  auto *qs = static_cast<HttpQueueServer *>(server);
+  std::lock_guard<std::mutex> lock(qs->mtx);
+  if (qs->pendingRequests.empty()) {
+    return nullptr;
+  }
+  auto *req = qs->pendingRequests.front();
+  qs->pendingRequests.pop();
+  return req;
+}
+
+const char *HttpHvRequestMethod(HttpQueueRequest *req) {
+  return req->method.c_str();
+}
+
+const char *HttpHvRequestPath(HttpQueueRequest *req) {
+  return req->path.c_str();
+}
+
+const char *HttpHvRequestBody(HttpQueueRequest *req) {
+  return req->body.c_str();
+}
+
+int HttpHvRequestNumHeaders(HttpQueueRequest *req) {
+  return (int)req->headers.size();
+}
+
+const char *HttpHvRequestHeaderName(HttpQueueRequest *req, int i) {
+  if (i < 0 || (size_t)i >= req->headers.size()) return nullptr;
+  return req->headers[(size_t)i].first.c_str();
+}
+
+const char *HttpHvRequestHeaderValue(HttpQueueRequest *req, int i) {
+  if (i < 0 || (size_t)i >= req->headers.size()) return nullptr;
+  return req->headers[(size_t)i].second.c_str();
+}
+
+void HttpHvRespondRequest(HttpQueueRequest *req,
+                           int statusCode, const char *body,
+                           const char *contentType) {
+  std::lock_guard<std::mutex> lock(req->mtx);
+  req->statusCode = statusCode;
+  if (body != nullptr) {
+    req->responseBody = body;
+  }
+  if (contentType != nullptr) {
+    req->contentType = contentType;
+  }
+  req->responseReady = true;
+  req->cv.notify_one();
+}
+
 void HttpHvClose(void *server) {
-  auto *wrapper = (HttpServerWrapper *)server;
-  if (wrapper == nullptr) return;
-  wrapper->server->stop();
-  delete wrapper->server;
-  delete wrapper->service;
-  delete wrapper;
+  if (server == nullptr) return;
+  int type = *static_cast<int *>(server);
+
+  if (type == kServerTypeWrapper) {
+    auto *w = static_cast<HttpServerWrapper *>(server);
+    w->server->stop();
+    delete w->server;
+    delete w->service;
+    delete w;
+  } else if (type == kServerTypeQueue) {
+    auto *q = static_cast<HttpQueueServer *>(server);
+    q->running = false;
+    {
+      std::lock_guard<std::mutex> lock(q->mtx);
+      // Discard pending requests — they'll be freed when their handlers time out
+      std::queue<HttpQueueRequest *> empty;
+      std::swap(q->pendingRequests, empty);
+    }
+    q->cv.notify_all();
+    q->server->stop();
+    delete q->server;
+    delete q->service;
+    delete q;
+  }
 }
 
 void HttpHvCleanupClient() {

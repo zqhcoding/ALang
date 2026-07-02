@@ -4,6 +4,7 @@
 #include "http_context.h"
 #include "lang_module.h"
 #include <stdint.h>
+#include <stddef.h>
 
 #ifndef AL_API
 #ifdef _WIN32
@@ -42,6 +43,30 @@ void *HttpHvServe(const char *host, int port,
 
 void *HttpHvServeDir(const char *host, int port,
                       const char *dir);
+
+// Queue-mode request info (opaque)
+typedef struct HttpQueueRequest HttpQueueRequest;
+
+// Queue-mode server: starts libhv with request queueing.
+// The wakeupCb is called from the libhv worker thread when a new request arrives.
+void *HttpHvServeQueue(const char *host, int port,
+                        void (*wakeupCb)(void *ctx), void *wakeupCtx);
+
+// Dequeue a pending request (returns NULL if queue empty).
+HttpQueueRequest *HttpHvDequeueRequest(void *server);
+
+// Get request info (caller should copy strings before responding).
+const char *HttpHvRequestMethod(HttpQueueRequest *req);
+const char *HttpHvRequestPath(HttpQueueRequest *req);
+const char *HttpHvRequestBody(HttpQueueRequest *req);
+int HttpHvRequestNumHeaders(HttpQueueRequest *req);
+const char *HttpHvRequestHeaderName(HttpQueueRequest *req, int i);
+const char *HttpHvRequestHeaderValue(HttpQueueRequest *req, int i);
+
+// Set the response on a request and signal the waiting libhv thread.
+void HttpHvRespondRequest(HttpQueueRequest *req,
+                           int statusCode, const char *body,
+                           const char *contentType);
 
 void HttpHvClose(void *server);
 
