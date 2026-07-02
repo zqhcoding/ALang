@@ -4959,18 +4959,20 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
         ssize_t classCodeIdx = -1;
         ssize_t parentCodeIdx = -1;  // Parent class code index (for nestedClassNames lookup)
         if (depth > 0 && scopeChainIndex != -1) {
-          // This is a nested class found in parent scope
-          // parentCodeIdx is where the nested class symbol was found
+          // This may be a nested class found in parent scope, or a false positive
+          // from a method name added by AddSymbolTo (492dc33). Try forward search
+          // first; if it fails, fall through to the backwards search below.
           parentCodeIdx = static_cast<ssize_t>(foundCodeIndex);
-          // Find the nested class's actual code index
           for (size_t c = static_cast<size_t>(parentCodeIdx) + 1; c < codes().size(); ++c) {
             if (codes()[c].name == actualClassName && codes()[c].type == CodeClass) {
               classCodeIdx = static_cast<ssize_t>(c);
               break;
             }
           }
-        } else {
-          // Top-level class - search backwards for most recently compiled class
+        }
+        if (classCodeIdx == -1) {
+          // Top-level class (or nested class whose symbol was shadowed by a
+          // method name) — search backwards for most recently compiled class.
           for (size_t c = codes().size(); c > 0; --c) {
             if (codes()[c - 1].name == actualClassName && codes()[c - 1].type == CodeClass) {
               classCodeIdx = static_cast<ssize_t>(c - 1);
