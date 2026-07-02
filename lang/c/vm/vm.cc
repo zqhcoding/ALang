@@ -6845,8 +6845,19 @@ void VM::InstCallMethod(ssize_t offset) {
       frame_->moduleObject = static_cast<Object *>(callable.ext.funcExt_.module_);
       frame_->upvalues = callable.ext.funcExt_.upvalues_;
 
-      for (size_t i = 0; i < argsSize; ++i) {
-        frame_->vars[i] = *(callerStack.rbegin() + argsSize - 1 - i);
+      // For class instance methods, push 'this' (receiver) as vars[0];
+      // user args follow at vars[1..]. For module function calls
+      // (module.func()), don't push 'this' — the function expects
+      // only the user arguments.
+      if (obj->classCodeIndex < codes_.size() && codes_[obj->classCodeIndex].type == CodeClass) {
+        frame_->vars[0] = objSlot;
+        for (size_t i = 0; i < argsSize; ++i) {
+          frame_->vars[i + 1] = *(callerStack.rbegin() + argsSize - 1 - i);
+        }
+      } else {
+        for (size_t i = 0; i < argsSize; ++i) {
+          frame_->vars[i] = *(callerStack.rbegin() + argsSize - 1 - i);
+        }
       }
 
       for (size_t i = 0; i < argsSize + 2; ++i) {
