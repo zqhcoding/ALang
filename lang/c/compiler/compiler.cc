@@ -2098,6 +2098,34 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
 
   codeStack_.pop();
 
+  // Phase 1: Propagate inherited method names into the derived class's symbol pool.
+  // This ensures inherited methods get function slot entries in obj->attrs so the
+  // VM's fast path (which correctly uses ext.funcExt_.module_) handles them.
+  std::vector<std::pair<std::string, ssize_t>> inheritedMethods;
+  if (!codes_[classCodeIndex].baseClassNames.empty()) {
+    for (const auto &baseName : codes_[classCodeIndex].baseClassNames) {
+      for (size_t j = codes_.size(); j > 0; --j) {
+        if (codes_[j - 1].type == CodeClass && codes_[j - 1].name == baseName) {
+          for (const auto &mn : codes_[j - 1].classMethodNames) {
+            // Skip if this method name is already in the class's symbol pool.
+            // This handles:
+            //   1. Derived class defines its own version (override).
+            //   2. Already inherited from an earlier parent in MRO.
+            //   3. Method name collides with a class attribute.
+            if (codes_[classCodeIndex].symbolIndex.find(mn) != codes_[classCodeIndex].symbolIndex.end()) {
+              continue;
+            }
+            ssize_t symIdx = AddSymbolTo(classCodeIndex, mn);
+            if (symIdx >= 0) {
+              inheritedMethods.emplace_back(mn, symIdx);
+            }
+          }
+          break;
+        }
+      }
+    }
+  }
+
   // Class bytecode contains initialization instructions for attributes
   // NewObject will execute these instructions to initialize attributes
 
@@ -2270,6 +2298,31 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
         }
       }
     }
+  }
+
+  // Phase 2: Emit InstDefineFunc + InstStoreLocal for inherited methods.
+  // This stores their function slots (with correct module_) in the derived
+  // class's object attrs, enabling the VM's fast path for cross-module calls.
+  if (!inheritedMethods.empty()) {
+    codeStack_.emplace(classCodeIndex);
+    for (const auto &[mn, symIdx] : inheritedMethods) {
+      auto mtIter = codes_[classCodeIndex].methodTable.find(mn);
+      if (mtIter != codes_[classCodeIndex].methodTable.end()) {
+        InstCall defineMethod = {.inst = Inst_DefineFunc,
+                                 .offset = static_cast<ssize_t>(mtIter->second),
+                                 .lineno = 0,
+                                 .colStart = 0,
+                                 .colLen = 1};
+        AddInstruction(defineMethod);
+        InstCall storeMethod = {.inst = Inst_StoreLocal,
+                                .offset = symIdx,
+                                .lineno = 0,
+                                .colStart = 0,
+                                .colLen = 1};
+        AddInstruction(storeMethod);
+      }
+    }
+    codeStack_.pop();
   }
 
   // Snapshot free variables for this class
