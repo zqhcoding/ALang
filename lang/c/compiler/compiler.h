@@ -147,6 +147,9 @@ struct Code {
   // Member name sets for O(1) implicit this detection (populated during CompileClass)
   std::unordered_set<std::string> classMethodNames;  // Method names of this class (including inherited)
   std::unordered_set<std::string> classAttrNames;    // Attribute names of this class (including inherited)
+  // Cross-module base class info: (moduleName, classCodeIndexInModuleCodes)
+  // Used when a parent class is defined in another .al file (cross-file inheritance).
+  std::vector<std::pair<std::string, size_t>> crossModuleBaseClasses;
 };
 typedef Code *CodePtr;
 

@@ -1864,6 +1864,45 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
     }
   }
 
+  // Handle cross-module base classes (defined in imported modules)
+  std::vector<std::pair<std::string, size_t>> crossModuleBases; // (moduleName, classCodeIndex)
+  if (!codes_[classCodeIndex].baseClassNames.empty()) {
+    for (const auto &baseName : codes_[classCodeIndex].baseClassNames) {
+      if (classInfos_.count(baseName) > 0) continue; // Already handled in same-module block above
+      for (auto &[modName, modCodes] : moduleCodesMap_) {
+        auto modInfoIter = moduleInfos_.find(modName);
+        if (modInfoIter == moduleInfos_.end()) continue;
+        if (modInfoIter->second.classNames.count(baseName) == 0) continue;
+        for (size_t ci = 0; ci < modCodes.size(); ++ci) {
+          if (modCodes[ci].type == CodeClass && modCodes[ci].name == baseName) {
+            crossModuleBases.emplace_back(modName, ci);
+            codes_[classCodeIndex].crossModuleBaseClasses.emplace_back(modName, ci);
+            LOG_OUT << "Cross-module inheritance: '" << className << "' inherits from '" << baseName
+                    << "' in module '" << modName << "' (code index " << ci << ")";
+            break;
+          }
+        }
+      }
+    }
+  }
+
+  // Import attribute names from cross-module parents into child's symbol pool
+  for (const auto &cmb : crossModuleBases) {
+    const auto &modCodes = moduleCodesMap_[cmb.first];
+    const auto &parentCode = modCodes[cmb.second];
+    const auto &parentClassName = parentCode.name;
+    for (size_t si = 0; si < parentCode.symbols.size(); ++si) {
+      const auto &sym = parentCode.symbols[si];
+      if (parentCode.classMethodNames.count(sym) > 0) continue; // Skip methods
+      // Skip if already in child's symbol pool
+      if (FindStringPoolIndex(symbolPool(classCodeIndex), sym) != -1) continue;
+      AddSymbolTo(classCodeIndex, sym);
+      classAttrs.emplace_back(sym, nullptr);
+      codes_[classCodeIndex].classAttrNames.insert(sym);
+      LOG_OUT << "Cross-module inherited attribute: " << sym << " from " << cmb.first << "." << parentClassName;
+    }
+  }
+
   // First pass: identify nested classes (don't compile yet)
   for (size_t i = 0; i < classStmt.len; ++i) {
     StmtConstPtr child = classStmt.body[i];
@@ -1998,6 +2037,86 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
         methodCodeMap[mName] = methodCodeIdx;
         codes_[classCodeIndex].classMethodNames.insert(mName);
       }
+    }
+  }
+
+  // Import methods from cross-module parent classes into the child class.
+  // Copies the method code from the module's codes_ into the current codes_
+  // so that InstDefineFunc can reference it with a correct absolute index.
+  for (const auto &cmb : crossModuleBases) {
+    const auto &modCodes = moduleCodesMap_[cmb.first];
+    const auto &parentCode = modCodes[cmb.second];
+    for (const auto &methodName : parentCode.classMethodNames) {
+      // Skip if child already has this method (override) or if already imported
+      if (methodCodeMap.count(methodName) > 0) continue;
+      if (codes_[classCodeIndex].classMethodNames.count(methodName) > 0) continue;
+      auto mit = parentCode.methodTable.find(methodName);
+      if (mit == parentCode.methodTable.end()) continue;
+      size_t srcMethodIdx = mit->second;
+
+      // Add method name to child's symbol pool
+      bool isAttrName = codes_[classCodeIndex].classAttrNames.count(methodName) > 0;
+      if (isAttrName) continue; // Name collides with attribute — skip
+      ssize_t methodSymIndex = AddSymbolTo(classCodeIndex, methodName);
+      if (methodSymIndex < 0) continue;
+
+      // Copy the method code entry from the module
+      const auto &srcCode = modCodes[srcMethodIdx];
+      Code methodCode;
+      methodCode.type = CodeFunction;
+      methodCode.name = srcCode.name;
+      methodCode.sourceFile = srcCode.sourceFile;
+      methodCode.parentClassCodeIndex = classCodeIndex;
+      methodCode.symbols = srcCode.symbols;
+      methodCode.symbolIndex = srcCode.symbolIndex;
+      methodCode.argNames = srcCode.argNames;
+      methodCode.argIndexes = srcCode.argIndexes;
+      methodCode.argTypes = srcCode.argTypes;
+      methodCode.argDefaults = srcCode.argDefaults;
+      for (auto &ad : methodCode.argDefaults) {
+        if (ad.type == ConstType_str || ad.type == ConstType_fstr) {
+          if (ad.value.str != nullptr)
+            ad.value.str = importedStringPool_.emplace(ad.value.str).first->c_str();
+        }
+      }
+      methodCode.varTypes = srcCode.varTypes;
+      methodCode.varAnnotations = srcCode.varAnnotations;
+      methodCode.returnType = srcCode.returnType;
+      methodCode.freeVarNames = srcCode.freeVarNames;
+      methodCode.symbolPrivate = srcCode.symbolPrivate;
+      methodCode.privateMethods = srcCode.privateMethods;
+      methodCode.insts = srcCode.insts;
+      methodCode.constants = srcCode.constants;
+      for (auto &cons : methodCode.constants) {
+        if (cons.type == ConstType_str || cons.type == ConstType_fstr) {
+          if (cons.value.str != nullptr)
+            cons.value.str = importedStringPool_.emplace(cons.value.str).first->c_str();
+        }
+      }
+
+      size_t methodCodeIdx = codes_.size();
+      codes_.emplace_back(std::move(methodCode));
+
+      // Generate InstDefineFunc referencing the imported code
+      InstCall defineFunc = {.inst = Inst_DefineFunc,
+                             .offset = static_cast<ssize_t>(methodCodeIdx),
+                             .lineno = lineno,
+                             .colStart = name->columnStart,
+                             .colLen = nameColLen};
+      AddInstruction(defineFunc);
+
+      // Generate InstStoreLocal to store the method in the class's var slot
+      InstCall storeMethod = {.inst = Inst_StoreLocal,
+                              .offset = methodSymIndex,
+                              .lineno = lineno,
+                              .colStart = name->columnStart,
+                              .colLen = nameColLen};
+      AddInstruction(storeMethod);
+
+      methodCodeMap[methodName] = methodCodeIdx;
+      codes_[classCodeIndex].classMethodNames.insert(methodName);
+      codes_[classCodeIndex].methodTable[methodName] = methodCodeIdx;
+      LOG_OUT << "Cross-module inherited method: " << methodName << " from " << cmb.first << "::" << parentCode.name;
     }
   }
 
@@ -2199,6 +2318,59 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
       placeholder.type = End;
       placeholder.value.str = emptyStr.c_str();
       codes_[classCodeIndex].constants.emplace_back(placeholder);
+    }
+  }
+
+  // Patch constants for cross-module inherited attributes with their parent's values
+  for (const auto &cmb : crossModuleBases) {
+    const auto &modCodes = moduleCodesMap_[cmb.first];
+    const auto &parentCode = modCodes[cmb.second];
+    for (size_t si = 0; si < parentCode.symbols.size(); ++si) {
+      const auto &sym = parentCode.symbols[si];
+      if (parentCode.classMethodNames.count(sym) > 0) continue;
+      // Find this symbol in child's symbol pool
+      auto symIdxIt = codes_[classCodeIndex].symbolIndex.find(sym);
+      if (symIdxIt == codes_[classCodeIndex].symbolIndex.end()) continue;
+      size_t childSymIdx = static_cast<size_t>(symIdxIt->second);
+      // Update constant if parent has one (not End type)
+      if (si < parentCode.constants.size() && parentCode.constants[si].type != End &&
+          childSymIdx < codes_[classCodeIndex].constants.size() &&
+          codes_[classCodeIndex].constants[childSymIdx].type == End) {
+        codes_[classCodeIndex].constants[childSymIdx] = parentCode.constants[si];
+        auto &cons = codes_[classCodeIndex].constants[childSymIdx];
+        if (cons.type == ConstType_str || cons.type == ConstType_fstr) {
+          if (cons.value.str != nullptr)
+            cons.value.str = importedStringPool_.emplace(cons.value.str).first->c_str();
+        }
+      }
+    }
+  }
+
+  // Patch constants from same-module base classes (these may themselves have cross-module parents,
+  // so our cross-module patching above wouldn't reach them).
+  for (const auto &baseName : codes_[classCodeIndex].baseClassNames) {
+    auto baseInfoIt = classInfos_.find(baseName);
+    if (baseInfoIt == classInfos_.end()) continue;
+    size_t baseCodeIdx = baseInfoIt->second.classCodeIndex;
+    if (baseCodeIdx >= codes_.size() || codes_[baseCodeIdx].type != CodeClass) continue;
+    auto &baseCode = codes_[baseCodeIdx];
+    for (size_t j = 0; j < baseInfoIt->second.attrNames.size(); ++j) {
+      const auto &attrName = baseInfoIt->second.attrNames[j];
+      auto baseSymIt = baseCode.symbolIndex.find(attrName);
+      if (baseSymIt == baseCode.symbolIndex.end()) continue;
+      size_t baseSymIdx = static_cast<size_t>(baseSymIt->second);
+      if (baseSymIdx >= baseCode.constants.size() || baseCode.constants[baseSymIdx].type == End) continue;
+      auto childSymIt = codes_[classCodeIndex].symbolIndex.find(attrName);
+      if (childSymIt == codes_[classCodeIndex].symbolIndex.end()) continue;
+      size_t childSymIdx = static_cast<size_t>(childSymIt->second);
+      if (childSymIdx >= codes_[classCodeIndex].constants.size()) continue;
+      if (codes_[classCodeIndex].constants[childSymIdx].type != End) continue;
+      codes_[classCodeIndex].constants[childSymIdx] = baseCode.constants[baseSymIdx];
+      auto &cons = codes_[classCodeIndex].constants[childSymIdx];
+      if (cons.type == ConstType_str || cons.type == ConstType_fstr) {
+        if (cons.value.str != nullptr)
+          cons.value.str = importedStringPool_.emplace(cons.value.str).first->c_str();
+      }
     }
   }
 
@@ -5015,7 +5187,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
           } else if (info.attrDefaults[i] != nullptr) {
             attrValueMap[info.attrNames[i]] = {false, info.attrDefaults[i]};
           } else {
-            attrValueMap[info.attrNames[i]] = {false, nullptr};  // No default
+            // No default expression — skip map entry; will fall through to constants check below
           }
         }
 
