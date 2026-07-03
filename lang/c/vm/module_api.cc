@@ -308,11 +308,24 @@ static void ApiCoroUnblock(LangModuleApi *api, void *hfPtr, void *ioContext) {
 
 static LangSlot ApiGetAttr(LangModuleApi *api, void *objPtr, const char *attrName) {
   auto *obj = static_cast<Object *>(objPtr);
+  auto *vm = static_cast<VM *>(api->vm);
+
+  // First check object attrs (class instance attributes)
   auto it = obj->attrs.find(attrName);
   if (it != obj->attrs.end()) {
-    auto *vm = static_cast<VM *>(api->vm);
     return ConvertVmSlotToAlangSlot(vm, it->second);
   }
+
+  // Then check dictData entries (dict key access)
+  if (obj->dictData != nullptr) {
+    GcString *gs = vm->InternString(attrName);
+    Slot keySlot = Slot::WrapString(gs);
+    auto dit = obj->dictData->entries.find(keySlot);
+    if (dit != obj->dictData->entries.end()) {
+      return ConvertVmSlotToAlangSlot(vm, dit->second);
+    }
+  }
+
   LangSlot result;
   result.type = LANG_SLOT_VOID;
   return result;

@@ -48,6 +48,7 @@ void *HttpHvServeDir(const char *host, int port,
 typedef struct HttpQueueRequest HttpQueueRequest;
 
 // Queue-mode server: starts libhv with request queueing.
+// Uses http_ctx_handler for SSE streaming support (HttpResponseWriter access).
 // The wakeupCb is called from the libhv worker thread when a new request arrives.
 void *HttpHvServeQueue(const char *host, int port,
                         void (*wakeupCb)(void *ctx), void *wakeupCtx);
@@ -67,6 +68,18 @@ const char *HttpHvRequestHeaderValue(HttpQueueRequest *req, int i);
 void HttpHvRespondRequest(HttpQueueRequest *req,
                            int statusCode, const char *body,
                            const char *contentType);
+
+// Start a streaming (SSE) response — sends headers via HttpResponseWriter,
+// keeps connection open. The writer is stored in req for subsequent SSE writes.
+void HttpHvStreamStart(HttpQueueRequest *req,
+                       int statusCode, const char *contentType);
+
+// Write an SSE event to the streaming response via HttpResponseWriter.
+// Data is sent immediately to the client (not buffered).
+void HttpHvStreamWrite(HttpQueueRequest *req, const char *data, int dataLen);
+
+// End the streaming response — closes the connection via HttpResponseWriter.
+void HttpHvStreamEnd(HttpQueueRequest *req);
 
 void HttpHvClose(void *server);
 

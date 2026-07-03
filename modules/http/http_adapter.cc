@@ -8,7 +8,11 @@
 #include <cstring>
 #include <cstdio>
 #include <vector>
+
+// Module-level pointer to the active streaming request (SSE).
+// Set when handler returns {stream:true}, used by streamWrite/streamEnd.
 #include <string>
+static HttpQueueRequest *g_currentStreamReq{nullptr};
 
 static void HttpResumeCoro(void *api, void *hf, void *ioContext) {
   auto *alangApi = static_cast<LangModuleApi *>(api);
@@ -268,10 +272,18 @@ static void HandleOneRequest(LangModuleApi *api,
   int statusCode = 200;
   const char *responseBody = "";
   const char *contentType = "text/plain";
+  bool isStream = false;
 
   if (result.type == LANG_SLOT_STRING) {
     responseBody = result.value.strVal;
   } else if (result.type == LANG_SLOT_OBJECT) {
+    LangSlot streamVal = api->GetAttr(api, result.value.objVal, "stream");
+    if (streamVal.type == LANG_SLOT_BOOL && streamVal.value.boolVal) {
+      isStream = true;
+    } else if (streamVal.type == LANG_SLOT_INT && streamVal.value.intVal != 0) {
+      isStream = true;
+    }
+
     LangSlot statusVal = api->GetAttr(api, result.value.objVal, "status");
     if (statusVal.type == LANG_SLOT_INT) {
       statusCode = (int)statusVal.value.intVal;
@@ -291,9 +303,18 @@ static void HandleOneRequest(LangModuleApi *api,
     responseBody = "";
   }
 
-  fprintf(stderr, "[HANDLER] responding\n");
-  HttpHvRespondRequest(req, statusCode, responseBody, contentType);
-  fprintf(stderr, "[HANDLER] responded ok\n");
+  if (isStream) {
+    // Streaming response (SSE): keep connection open.
+    // Store the request in the global pointer for streamWrite/streamEnd access.
+    // HttpHvStreamStart marks req as isStream=true and signals the ctx_handler.
+    // The ctx_handler returns HTTP_STATUS_NEXT (0) so the HttpResponseWriter
+    // stays active. Subsequent streamWrite calls use writer->SSEvent() to
+    // write data directly to the socket in real time.
+    g_currentStreamReq = req;
+    HttpHvStreamStart(req, statusCode, contentType);
+  } else {
+    HttpHvRespondRequest(req, statusCode, responseBody, contentType);
+  }
 }
 
 // HttpServeHandlerImpl: blocking callback-mode HTTP server.
@@ -347,17 +368,13 @@ static LangSlot HttpServeHandlerImpl(LangModuleApi *api, LangSlot *args, int arg
 
   // ===== Process loop: handle all pending requests =====
   while (true) {
-    fprintf(stderr, "[SERVE] dequeueing...\n");
     HttpQueueRequest *req = HttpHvDequeueRequest(handlerCtx->queueServer);
     if (req == nullptr) {
-      fprintf(stderr, "[SERVE] no pending — yielding\n");
       api->CoroBlock(api, handlerCtx);
       return api->MakeVoid();
     }
 
-    fprintf(stderr, "[SERVE] got request\n");
     HandleOneRequest(api, handlerCtx, req);
-    fprintf(stderr, "[SERVE] done with request\n");
   }
 }
 
@@ -417,4 +434,34 @@ LangSlot HttpClose(LangModuleApi *api, LangSlot *args, int argc) {
 // Export for http_adapter.h
 LangSlot HttpServeHandler(LangModuleApi *api, LangSlot *args, int argc) {
   return HttpServeHandlerImpl(api, args, argc);
+}
+
+// ========== http.streamWrite and http.streamEnd ==========
+
+LangSlot HttpStreamWrite(LangModuleApi *api, LangSlot *args, int argc) {
+  if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
+    return api->MakeVoid();
+  }
+
+  if (g_currentStreamReq == nullptr) {
+    return api->MakeVoid();
+  }
+
+  const char *data = args[0].value.strVal;
+  int dataLen = (int)strlen(data);
+
+  HttpHvStreamWrite(g_currentStreamReq, data, dataLen);
+  return api->MakeVoid();
+}
+
+LangSlot HttpStreamEnd(LangModuleApi *api, LangSlot *args, int argc) {
+  (void)argc;
+
+  if (g_currentStreamReq == nullptr) {
+    return api->MakeVoid();
+  }
+
+  HttpHvStreamEnd(g_currentStreamReq);
+  g_currentStreamReq = nullptr;
+  return api->MakeVoid();
 }

@@ -7,8 +7,8 @@ AL_API int LangModuleInit(LangModuleApi *api) {
   }
 
   api->RegisterFunction(api, "parse", JsonParse, 1);
-  api->RegisterFunction(api, "stringify", JsonStringify, 1);
-  api->RegisterFunction(api, "dumps", JsonDumps, 1);
+  api->RegisterFunction(api, "stringify", JsonStringify, 2);
+  api->RegisterFunction(api, "dumps", JsonDumps, 2);
   api->RegisterFunction(api, "loads", JsonLoads, 1);
 
   return 0;

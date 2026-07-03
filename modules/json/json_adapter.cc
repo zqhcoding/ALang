@@ -155,7 +155,18 @@ LangSlot JsonStringify(LangModuleApi *api, LangSlot *args, int argc) {
   if (!root) {
     return api->MakeString("");
   }
-  char *jsonStr = cJSON_Print(root);
+
+  // If second argument is truthy (bool true or non-zero int), use compact format
+  bool compact = false;
+  if (argc >= 2) {
+    if (args[1].type == LANG_SLOT_BOOL && args[1].value.boolVal) {
+      compact = true;
+    } else if (args[1].type == LANG_SLOT_INT && args[1].value.intVal != 0) {
+      compact = true;
+    }
+  }
+
+  char *jsonStr = compact ? cJSON_PrintUnformatted(root) : cJSON_Print(root);
   cJSON_Delete(root);
   if (!jsonStr) {
     return api->MakeString("");

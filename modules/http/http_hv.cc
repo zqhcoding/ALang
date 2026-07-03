@@ -4,6 +4,7 @@
 #include <hv/HttpClient.h>
 #include <hv/HttpMessage.h>
 #include <hv/HttpServer.h>
+#include <hv/HttpContext.h>
 
 #include <cstdlib>
 #include <cstring>
@@ -210,6 +211,10 @@ struct HttpQueueRequest {
   int statusCode{200};
   std::string responseBody;
   std::string contentType;
+  // SSE streaming via HttpResponseWriter (set by ctx_handler)
+  bool isStream{false};
+  HttpResponseWriterPtr writer;  // Owns the SSE writer for incremental writes
+  bool streamDone{false};
 };
 
 struct HttpQueueServer : HttpServerBase {
@@ -233,8 +238,15 @@ void *HttpHvServeQueue(const char *host, int port,
 
   qs->service = new HttpService();
 
-  auto handlerFactory = [qs](HttpRequest *hvReq, HttpResponse *hvResp) -> int {
-    if (!qs->running) return 404;
+  // Use http_ctx_handler to get access to HttpResponseWriterPtr for SSE streaming.
+  // For non-streaming requests: block until response is ready, then End().
+  // For streaming requests: store writer in req, return HTTP_STATUS_NEXT (0) so
+  // the handler is NOT finalized — subsequent SSEvent() calls write directly to socket.
+  auto ctxHandlerFactory = [qs](const HttpContextPtr &ctx) -> int {
+    if (!qs->running) return 503;
+
+    HttpRequest *hvReq = ctx->request.get();
+    HttpResponseWriterPtr writer = ctx->writer;
 
     auto *req = new HttpQueueRequest();
     {
@@ -244,6 +256,7 @@ void *HttpHvServeQueue(const char *host, int port,
     req->method = hvReq->method == HTTP_POST ? "POST" : "GET";
     req->path = hvReq->path;
     req->body = hvReq->body;
+    req->writer = writer;  // Store writer for SSE streaming access
 
     for (auto &[name, value] : hvReq->headers) {
       req->headers.emplace_back(name, value);
@@ -258,7 +271,8 @@ void *HttpHvServeQueue(const char *host, int port,
       qs->wakeupCb(qs->wakeupCtx);
     }
 
-    // Wait for response with short polling loop to allow clean shutdown
+    // Wait for A-Lang handler to process the request and indicate
+    // whether it's a normal response or a streaming (SSE) response
     {
       std::unique_lock<std::mutex> lock(req->mtx);
       while (qs->running && !req->responseReady) {
@@ -271,19 +285,31 @@ void *HttpHvServeQueue(const char *host, int port,
       return 503;
     }
 
-    hvResp->body = req->responseBody;
-    if (!req->contentType.empty()) {
-      hvResp->SetContentType(req->contentType.c_str());
+    // If streaming (SSE): the writer was stored in req->writer.
+    // A-Lang's streamWrite/streamEnd will use writer->SSEvent()/writer->End()
+    // directly. We return HTTP_STATUS_NEXT (0) so the handler is NOT finalized
+    // and the connection stays open for subsequent writes.
+    if (req->isStream) {
+      // SSE headers are sent by writer->SSEvent() on first call (it calls EndHeaders).
+      // Return 0 (HTTP_STATUS_NEXT) — handler not finalized, writer remains active.
+      return HTTP_STATUS_NEXT;
     }
-    int status = req->responseReady ? req->statusCode : 503;
 
+    // Non-streaming: build response and finalize
+    writer->response->status_code = (http_status)req->statusCode;
+    writer->response->body = req->responseBody;
+    if (!req->contentType.empty()) {
+      writer->response->SetContentType(req->contentType.c_str());
+    }
+    writer->End();
+    int statusCode = req->statusCode;
     delete req;
-    return status;
+    return statusCode;
   };
 
-  qs->service->GET("/{path}", handlerFactory);
-  qs->service->POST("/{path}", handlerFactory);
-  qs->service->PUT("/{path}", handlerFactory);
+  qs->service->GET("/{path}", ctxHandlerFactory);
+  qs->service->POST("/{path}", ctxHandlerFactory);
+  qs->service->PUT("/{path}", ctxHandlerFactory);
 
   qs->server = new hv::HttpServer(qs->service);
   qs->server->setHost(host);
@@ -351,6 +377,37 @@ void HttpHvRespondRequest(HttpQueueRequest *req,
   }
   req->responseReady = true;
   req->cv.notify_one();
+}
+
+void HttpHvStreamStart(HttpQueueRequest *req,
+                        int statusCode, const char *contentType) {
+  std::lock_guard<std::mutex> lock(req->mtx);
+  req->statusCode = statusCode;
+  if (contentType != nullptr) {
+    req->contentType = contentType;
+  }
+  req->isStream = true;
+  req->responseReady = true;
+  req->cv.notify_one();
+  // The ctx_handler will see isStream=true and return HTTP_STATUS_NEXT,
+  // keeping the writer active. SSE headers are sent on the first SSEvent() call.
+}
+
+void HttpHvStreamWrite(HttpQueueRequest *req, const char *data, int dataLen) {
+  // Use HttpResponseWriter::SSEvent() for real-time SSE delivery.
+  // Each call writes data directly to the socket — no buffering.
+  if (req->writer != nullptr && data != nullptr) {
+    std::string payload(data, dataLen > 0 ? dataLen : strlen(data));
+    req->writer->SSEvent(payload);
+  }
+}
+
+void HttpHvStreamEnd(HttpQueueRequest *req) {
+  // Finalize the SSE stream: close the writer connection.
+  // SSE responses must close the connection to signal end of stream to the client.
+  if (req->writer != nullptr) {
+    req->writer->close(true);  // Force close the connection (not keepalive)
+  }
 }
 
 void HttpHvClose(void *server) {
