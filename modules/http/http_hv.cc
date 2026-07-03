@@ -307,11 +307,15 @@ void *HttpHvServeQueue(const char *host, int port,
     return statusCode;
   };
 
-  // Use wildcard * pattern to match all paths (single-segment {path} doesn't match
-  // multi-level paths like /events/live). The actual path dispatching is done by
-  // the A-Lang handler callback, not by libhv routing.
+  // Register catch-all routes. libhv wildcard "/*" matches multi-segment paths
+  // like /events/live but NOT the root path "/" (wildcard requires at least one
+  // char after the prefix). So we register both "/" and "/*" to cover all paths.
+  // Actual path dispatching is done by the A-Lang handler callback, not libhv routing.
+  qs->service->GET("/", ctxHandlerFactory);
   qs->service->GET("/*", ctxHandlerFactory);
+  qs->service->POST("/", ctxHandlerFactory);
   qs->service->POST("/*", ctxHandlerFactory);
+  qs->service->PUT("/", ctxHandlerFactory);
   qs->service->PUT("/*", ctxHandlerFactory);
 
   qs->server = new hv::HttpServer(qs->service);
