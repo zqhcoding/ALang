@@ -307,9 +307,12 @@ void *HttpHvServeQueue(const char *host, int port,
     return statusCode;
   };
 
-  qs->service->GET("/{path}", ctxHandlerFactory);
-  qs->service->POST("/{path}", ctxHandlerFactory);
-  qs->service->PUT("/{path}", ctxHandlerFactory);
+  // Use wildcard * pattern to match all paths (single-segment {path} doesn't match
+  // multi-level paths like /events/live). The actual path dispatching is done by
+  // the A-Lang handler callback, not by libhv routing.
+  qs->service->GET("/*", ctxHandlerFactory);
+  qs->service->POST("/*", ctxHandlerFactory);
+  qs->service->PUT("/*", ctxHandlerFactory);
 
   qs->server = new hv::HttpServer(qs->service);
   qs->server->setHost(host);
