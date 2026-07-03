@@ -5901,6 +5901,7 @@ void VM::InstDefineClass(ssize_t offset) {
   classSlot.type = SlotClass;
   classSlot.value.offset = offset;
   classSlot.ext.funcExt_.module_ = frame_->moduleObject;
+  classDefiningModule_[offset] = frame_->moduleObject;
   CurrentStack().emplace_back(std::move(classSlot));
 }
 
@@ -6939,9 +6940,25 @@ void VM::InstCallMethod(ssize_t offset) {
   frame_ = PushFrame(methodCodeIndex);
   frame_->type = CodeFunction;
 
-  // Set moduleObject — prefer class slot's stored module (set at definition time)
+  // Set moduleObject — prefer the class's defining module (set at definition time)
   if (objSlot.type == SlotClass && objSlot.ext.funcExt_.module_ != nullptr) {
     frame_->moduleObject = static_cast<Object *>(objSlot.ext.funcExt_.module_);
+  } else if (objSlot.type == SlotObject) {
+    // For instance method calls, use the defining module of the class.
+    // InstLoadGlobal offsets are compiled relative to the defining module's symbol pool,
+    // so using the caller's moduleObject would resolve to wrong names (the bug).
+    size_t ccIdx = obj->classCodeIndex;
+    auto modIt = classDefiningModule_.find(ccIdx);
+    if (modIt != classDefiningModule_.end() && modIt->second != nullptr) {
+      frame_->moduleObject = modIt->second;
+    } else {
+      for (int fi = static_cast<int>(frameDepth_) - 2; fi >= 0; --fi) {
+        if (frameStack_[fi].moduleObject != nullptr) {
+          frame_->moduleObject = frameStack_[fi].moduleObject;
+          break;
+        }
+      }
+    }
   } else {
     for (int fi = static_cast<int>(frameDepth_) - 2; fi >= 0; --fi) {
       if (frameStack_[fi].moduleObject != nullptr) {
@@ -7086,11 +7103,18 @@ void VM::InstCallMethodExplicit(ssize_t offset) {
   frame_ = PushFrame(methodCodeIndex);
   frame_->type = CodeFunction;
 
-  // Set moduleObject from the nearest parent frame with a module context
-  for (int fi = static_cast<int>(frameDepth_) - 2; fi >= 0; --fi) {
-    if (frameStack_[fi].moduleObject != nullptr) {
-      frame_->moduleObject = frameStack_[fi].moduleObject;
-      break;
+  // Set moduleObject — use the target class's defining module
+  {
+    auto modIt = classDefiningModule_.find(targetClassIndex);
+    if (modIt != classDefiningModule_.end() && modIt->second != nullptr) {
+      frame_->moduleObject = modIt->second;
+    } else {
+      for (int fi = static_cast<int>(frameDepth_) - 2; fi >= 0; --fi) {
+        if (frameStack_[fi].moduleObject != nullptr) {
+          frame_->moduleObject = frameStack_[fi].moduleObject;
+          break;
+        }
+      }
     }
   }
 
