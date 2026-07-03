@@ -6,6 +6,11 @@ t = time.time()
 assert(type(t).name == "float")
 assert(t > 0)
 
+# time.timeMs()
+ms = time.timeMs()
+assert(type(ms).name == "int")
+assert(ms > 0)
+
 # time.timeNs()
 ns = time.timeNs()
 assert(type(ns).name == "int")

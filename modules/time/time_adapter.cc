@@ -14,6 +14,12 @@ LangSlot TimeTime(LangModuleApi *api, LangSlot *args, int argc) {
   return api->MakeFloat(secs);
 }
 
+LangSlot TimeTimeMs(LangModuleApi *api, LangSlot *args, int argc) {
+  auto now = std::chrono::system_clock::now();
+  auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count();
+  return api->MakeInt(static_cast<long>(ms));
+}
+
 LangSlot TimeTimeNs(LangModuleApi *api, LangSlot *args, int argc) {
   auto now = std::chrono::system_clock::now();
   auto ns = std::chrono::duration_cast<std::chrono::nanoseconds>(now.time_since_epoch()).count();

@@ -7,6 +7,7 @@ AL_API int LangModuleInit(LangModuleApi *api) {
   }
 
   api->RegisterFunction(api, "time", TimeTime, 0);
+  api->RegisterFunction(api, "timeMs", TimeTimeMs, 0);
   api->RegisterFunction(api, "timeNs", TimeTimeNs, 0);
   api->RegisterFunction(api, "sleep", TimeSleep, 1);
   api->RegisterFunction(api, "strftime", TimeStrftime, 2);

@@ -4,6 +4,7 @@
 #include "lang_module.h"
 
 LangSlot TimeTime(LangModuleApi *api, LangSlot *args, int argc);
+LangSlot TimeTimeMs(LangModuleApi *api, LangSlot *args, int argc);
 LangSlot TimeTimeNs(LangModuleApi *api, LangSlot *args, int argc);
 LangSlot TimeSleep(LangModuleApi *api, LangSlot *args, int argc);
 LangSlot TimeStrftime(LangModuleApi *api, LangSlot *args, int argc);

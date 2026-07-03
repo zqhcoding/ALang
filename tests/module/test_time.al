@@ -1,27 +1,93 @@
 # Test time module
 import time
 
-# time() returns float timestamp
+# ── time() returns float ──
 t = time.time()
-<: type(t).name
-<: "\n"
-<: bool(t > 0)
-<: "\n"
+assert(type(t).name == "float")
+assert(t > 0)
 
-# clock() returns monotonic float
+# ── timeMs() returns int, ~1000x time() ──
+ms = time.timeMs()
+assert(type(ms).name == "int")
+assert(ms > 0)
+
+# timeMs() and time() should be roughly consistent
+# (within a few seconds of each other)
+assert(ms > t * 1000 - 5000)
+assert(ms < t * 1000 + 5000)
+
+# ── timeNs() returns int, ~1000000x timeMs() ──
+ns = time.timeNs()
+assert(type(ns).name == "int")
+assert(ns > 0)
+
+assert(ns > ms * 1000000 - 5000000000)
+assert(ns < ms * 1000000 + 5000000000)
+
+# ── clock() returns monotonic float ──
 c = time.clock()
-<: type(c).name
-<: "\n"
+assert(type(c).name == "float")
+assert(c >= 0)
 
-# localTime() returns dict with year/month/day/hour/min/sec
+# ── sleep(int) — milliseconds ──
+t0 = time.time()
+time.sleep(100)
+t1 = time.time()
+d = t1 - t0
+assert(d >= 0.08)
+assert(d < 0.5)
+
+# ── sleep(float) — seconds ──
+t0 = time.time()
+time.sleep(0.1)
+t1 = time.time()
+d = t1 - t0
+assert(d >= 0.08)
+assert(d < 0.5)
+
+# ── localTime() returns dict ──
 lt = time.localTime(t)
-<: lt["year"]
-<: "\n"
-<: lt["month"]
-<: "\n"
-<: lt["day"]
-<: "\n"
+assert(type(lt).name == "dict")
+assert(lt.contains("year"))
+assert(lt.contains("month"))
+assert(lt.contains("day"))
+assert(lt.contains("hour"))
+assert(lt.contains("min"))
+assert(lt.contains("sec"))
+assert(lt.contains("wday"))
+assert(lt.contains("yday"))
+assert(lt.contains("isdst"))
+y = lt["year"]
+assert(type(y).name == "int")
+assert(y >= 2024)
 
-# strftime format
-<: time.strftime("%Y-%m-%d", t)
-<: "\n"
+# ── gmTime() returns dict ──
+gt = time.gmTime(t)
+assert(type(gt).name == "dict")
+assert(gt.contains("year"))
+assert(gt.contains("month"))
+
+# localTime and gmTime may differ in hour (timezone offset)
+# but year/month/day should match
+assert(lt["year"] == gt["year"])
+assert(lt["month"] == gt["month"])
+assert(lt["day"] == gt["day"])
+
+# ── strftime ──
+fmt = time.strftime("%Y-%m-%d", t)
+assert(type(fmt).name == "str")
+assert(fmt.len == 10)
+
+# ── timeMs() monotonic check ──
+m0 = time.timeMs()
+time.sleep(50)
+m1 = time.timeMs()
+assert(m1 >= m0)
+
+# ── timeNs() monotonic check ──
+n0 = time.timeNs()
+time.sleep(50)
+n1 = time.timeNs()
+assert(n1 >= n0)
+
+<: "All time module tests passed!\n"
