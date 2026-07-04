@@ -431,6 +431,11 @@ bool VM::CallCode(size_t codeIndex, size_t argsSize, Object *moduleObject, Upval
   frame_ = PushFrame(codeIndex);
   frame_->moduleObject = moduleObject;
   frame_->upvalues = upvalues;
+  // Trace hook: "call" event for function call via CallCode
+  if (traceActive_) {
+    lastTraceLineno_ = 0;  // Reset so first line in callee triggers "line" event
+    CallTraceHook("call", Slot::WrapString(InternString(callCode.name.c_str())));
+  }
   auto paramsSize = callCode.argNames.size();
   if (argsSize > paramsSize) {
     std::stringstream ss;
@@ -2358,6 +2363,15 @@ Slot VM::CallFunctionAndReturn(size_t codeIndex, Object *moduleObject, Upvalue *
       ++ip_;
       frame_->pc = ip_ - frame_->instsBase;
 
+      // Trace hook: "line" event in local execution loop
+      if (traceActive_) {
+        int curLineno = (ip_ - 1)->lineno;
+        if (curLineno != lastTraceLineno_ && curLineno > 0) {
+          lastTraceLineno_ = curLineno;
+          CallTraceHook("line", Slot());
+        }
+      }
+
       switch (instType) {
 #define INSTRUCTION(I) \
   case Inst_##I:       \
@@ -3029,6 +3043,95 @@ void VM::ReportError(const std::string &msg) {
   ::ReportError(filename(), line, colStart, colLen, msg);
 }
 
+void VM::SetTraceHook(const Slot &func) {
+  traceHook_ = func;
+  traceActive_ = (func.type == SlotFunction);
+  lastTraceLineno_ = 0;
+}
+
+Slot VM::GetTraceHook() const {
+  return traceHook_;
+}
+
+void VM::CallTraceHook(const char *event, const Slot &arg) {
+  if (!traceActive_ || traceHook_.type != SlotFunction) {
+    return;
+  }
+  // Suppress re-entrancy: temporarily disable tracing while calling the hook
+  bool wasActive = traceActive_;
+  traceActive_ = false;
+
+  // Build frame info dict
+  auto *frameDict = GcNew<Dict>();
+  auto *frameObj = GcNew<Object>();
+  frameObj->className = "dict";
+  frameObj->classCodeIndex = 0;
+  frameObj->dictData = frameDict;
+
+  // Populate frame dict entries
+  Slot filenameSlot = Slot::WrapString(InternString(GetCurrentFileName().c_str()));
+  Slot linenoSlot;
+  linenoSlot.type = SlotInt;
+  linenoSlot.value.int_ = GetCurrentLineno();
+  Slot colStartSlot;
+  colStartSlot.type = SlotInt;
+  colStartSlot.value.int_ = GetCurrentColStart();
+  Slot codeNameSlot = Slot::WrapString(InternString(code().name.c_str()));
+  Slot codeTypeSlot;
+  codeTypeSlot.type = SlotString;
+  const char *codeTypeStr = "block";
+  switch (code().type) {
+    case CodeFunction: codeTypeStr = "function"; break;
+    case CodeModule: codeTypeStr = "module"; break;
+    case CodeClass: codeTypeStr = "class"; break;
+    case CodeBlock: codeTypeStr = "block"; break;
+    case CodeGraph: codeTypeStr = "graph"; break;
+    default: break;
+  }
+  codeTypeSlot = Slot::WrapString(InternString(codeTypeStr));
+
+  // Dict key strings
+  GcString *keyFilename = InternString("filename");
+  GcString *keyLineno = InternString("lineno");
+  GcString *keyColStart = InternString("colStart");
+  GcString *keyCodeName = InternString("codeName");
+  GcString *keyCodeType = InternString("codeType");
+
+  Slot keyF = Slot::WrapString(keyFilename);
+  Slot keyL = Slot::WrapString(keyLineno);
+  Slot keyC = Slot::WrapString(keyColStart);
+  Slot keyN = Slot::WrapString(keyCodeName);
+  Slot keyT = Slot::WrapString(keyCodeType);
+
+  frameDict->entries[keyF] = std::move(filenameSlot);
+  frameDict->entries[keyL] = std::move(linenoSlot);
+  frameDict->entries[keyC] = std::move(colStartSlot);
+  frameDict->entries[keyN] = std::move(codeNameSlot);
+  frameDict->entries[keyT] = std::move(codeTypeSlot);
+
+  // Build event string
+  Slot eventSlot = Slot::WrapString(InternString(event));
+
+  // Call trace hook: traceHook(frameDict, event, arg)
+  Slot frameSlot = Slot::WrapObject(frameObj);
+  std::vector<Slot> callArgs;
+  callArgs.emplace_back(std::move(frameSlot));
+  callArgs.emplace_back(std::move(eventSlot));
+  callArgs.emplace_back(arg);
+
+  auto *moduleObj = static_cast<Object *>(traceHook_.ext.funcExt_.module_);
+  auto *upvalues = traceHook_.ext.funcExt_.upvalues_;
+  Slot result = CallFunctionAndReturn(static_cast<size_t>(traceHook_.value.offset), moduleObj, upvalues, callArgs);
+
+  // If the hook returned a function, update the local trace hook (Python-style local trace)
+  if (result.type == SlotFunction) {
+    traceHook_ = std::move(result);
+  }
+
+  // Restore tracing state
+  traceActive_ = wasActive;
+}
+
 bool VM::StartGraph(const Code &code) {  // If call a graph.
   if (code.type == CodeGraph) {
     LOG_OUT << "Call ALGraph: " << code.name;
@@ -3263,6 +3366,9 @@ void VM::GcMarkRoots() {
 
   // 6. Interned strings in string pool
   stringPool_.GcTraceAll();
+
+  // 7. Trace hook function (sys.setTrace)
+  gc.TraceSlot(traceHook_);
 }
 
 // Load the constants by index from const pool.
@@ -5072,6 +5178,12 @@ void VM::InstReturnVal(ssize_t offset) {
   // when pc >= instsCount. Set pc to instsCount so that a return in the middle
   // of the bytecode (e.g. inside a try/catch body) correctly stops execution.
   if (frameDepth_ == 1) {
+    // Trace hook: "return" event for module-level return
+    if (traceActive_) {
+      Slot retVal;
+      retVal.type = SlotVoid;
+      CallTraceHook("return", retVal);
+    }
     frame_->pc = frame_->instsCount;
     moduleReturnedFlag_ = true;
     return;
@@ -5153,6 +5265,17 @@ void VM::InstReturnVal(ssize_t offset) {
   FinishGraph(frameStack_[frameDepth_ - 1]);
 
   const bool returningFromModule = frame_->type == CodeModule;
+
+  // Trace hook: "return" event for function return
+  if (traceActive_) {
+    Slot retVal;
+    if (offset == 0 && !CurrentStack().empty()) {
+      retVal = CurrentStack().back();
+    } else {
+      retVal.type = SlotVoid;
+    }
+    CallTraceHook("return", retVal);
+  }
 
   // Pop the current frame.
   CloseUpvaluesForFrame(frame_);
@@ -5743,6 +5866,11 @@ void VM::InstCallDirect(ssize_t offset) {
     Object *callerModuleObject = frame_->moduleObject;
     frame_ = PushFrame(codeIndex);
     frame_->moduleObject = callerModuleObject;
+    // Trace hook: "call" event for direct function call
+    if (traceActive_) {
+      lastTraceLineno_ = 0;  // Reset so first line in callee triggers "line" event
+      CallTraceHook("call", Slot::WrapString(InternString(callCode.name.c_str())));
+    }
     for (size_t i = 0; i < argsSize; ++i) {
       frame_->vars[i] = std::move(callerStack[argStartIndex + i]);
     }
@@ -7590,6 +7718,15 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
         frame_->pc = ip_ - frame_->instsBase;
         ++instCount;
 
+        // Trace hook: "line" event fires when lineno changes
+        if (traceActive_) {
+          int curLineno = (ip_ - 1)->lineno;
+          if (curLineno != lastTraceLineno_ && curLineno > 0) {
+            lastTraceLineno_ = curLineno;
+            CallTraceHook("line", Slot());
+          }
+        }
+
         try {
 #ifdef __GNUC__
           goto *dispatch_table[instType];
@@ -7638,6 +7775,12 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
 #endif  // __GNUC__
 
         } catch (Exception &ex) {
+          // Trace hook: "exception" event
+          if (traceActive_) {
+            Slot exValue = ex.value();
+            CallTraceHook("exception", exValue);
+          }
+
           // Search exception handlers (same logic as routeEvalException)
           bool handled = false;
           while (!exceptionHandlers_.empty()) {

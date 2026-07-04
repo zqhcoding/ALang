@@ -513,6 +513,20 @@ static void ApiUnwatchFd(void *loop, int fd) {
   lang::UnwatchFd(static_cast<lang::EventLoop *>(loop), fd);
 }
 
+// ========== Trace Hook API ==========
+
+static void ApiSetTraceHook(LangModuleApi *api, LangSlot func) {
+  auto *vm = static_cast<VM *>(api->vm);
+  Slot vmSlot = ConvertAlangSlotToVmSlot(vm, func);
+  vm->SetTraceHook(vmSlot);
+}
+
+static LangSlot ApiGetTraceHook(LangModuleApi *api) {
+  auto *vm = static_cast<VM *>(api->vm);
+  Slot hook = vm->GetTraceHook();
+  return ConvertVmSlotToAlangSlot(vm, hook);
+}
+
 // ========== PopulateModuleApi ==========
 
 void PopulateModuleApi(LangModuleApi *api, VM *vm, Object *namespaceObj) {
@@ -551,6 +565,8 @@ void PopulateModuleApi(LangModuleApi *api, VM *vm, Object *namespaceObj) {
   api->StopEventLoop = ApiStopEventLoop;
   api->WatchFd = ApiWatchFd;
   api->UnwatchFd = ApiUnwatchFd;
+  api->SetTraceHook = ApiSetTraceHook;
+  api->GetTraceHook = ApiGetTraceHook;
   api->vm = vm;
   api->namespaceObj = namespaceObj;
   api->heapFrame = nullptr;

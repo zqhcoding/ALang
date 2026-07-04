@@ -1064,6 +1064,11 @@ class VM {
 
   const std::string &GetCurrentFileName() { return filename(); }
 
+  // === Trace hook API (sys.setTrace) ===
+  void SetTraceHook(const Slot &func);
+  Slot GetTraceHook() const;
+  void CallTraceHook(const char *event, const Slot &arg);
+
   void ReportError(const std::string &msg);
 
   void GcMarkRoots();
@@ -1236,6 +1241,11 @@ class VM {
 
   // Intern string constant pointers into VM's stringPool_ for lifetime stability.
   void StabilizeConstants(std::vector<Constant> &constants);
+
+  // === Trace hook (sys.setTrace) ===
+  Slot traceHook_;            // The installed trace function (SlotFunction when active, SlotVoid when not)
+  bool traceActive_{false};   // Quick check — zero-cost branch when false
+  int lastTraceLineno_{0};    // Tracks line changes to suppress redundant "line" events
 };
 
 #define BINARY_OP(OpName, OpSymbol)                                                                                    \

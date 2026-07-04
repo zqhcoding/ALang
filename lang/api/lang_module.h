@@ -216,6 +216,14 @@ struct LangModuleApi {
 
   // Unwatch a previously watched file descriptor
   void (*UnwatchFd)(void *loop, int fd);
+
+  // === Trace hook API (for sys.setTrace / debug module) ===
+  // Install or clear a trace hook function. When active, the VM calls
+  // the hook at call/line/return/exception events.
+  // Pass a LANG_SLOT_FUNCTION to install, or LANG_SLOT_VOID to clear.
+  void (*SetTraceHook)(struct LangModuleApi *api, LangSlot func);
+  // Get the currently installed trace hook (LANG_SLOT_FUNCTION or LANG_SLOT_VOID).
+  LangSlot (*GetTraceHook)(struct LangModuleApi *api);
 };
 
 // ---------- Module entry point ----------
