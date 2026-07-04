@@ -5389,6 +5389,22 @@ void VM::InstImportModule(ssize_t offset) {
       currentSourcePath = filename_;
     }
     std::string moduleFile = nativeModuleLoader_.FindModuleFile(moduleName, currentSourcePath);
+    // Check if FindModuleFile returned a .alc file — load bytecode directly
+    if (!moduleFile.empty() && moduleFile.size() >= 4 &&
+        moduleFile.substr(moduleFile.size() - 4) == ".alc") {
+      auto alcCache = std::make_unique<compiler::BytecodeCache>();
+      std::vector<compiler::Code> alcModuleCodes;
+      compiler::CachedHeader alcCachedHeader;
+      if (alcCache->IsValid(moduleFile, "", true) && alcCache->Load(moduleFile, alcModuleCodes, alcCachedHeader)) {
+        moduleCodeIndex = LoadModuleCodes(alcModuleCodes, moduleName);
+        alcCachePool_.push_back(std::move(alcCache));
+        LOG_OUT << "Module '" << moduleName << "' loaded from pre-compiled .alc: " << moduleFile;
+        InitImportedModule(moduleCodeIndex, moduleName, pairCount, argsSize);
+        return;
+      }
+      throw RuntimeError("error: failed to load pre-compiled .alc module '" + moduleName + "'", GetCurrentFileName(),
+                         GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    }
     if (moduleFile.empty()) {
       // No .al source found — try standalone .alc search (for bundle/cache-only execution)
       std::string alcFile = nativeModuleLoader_.FindAlcModuleFile(moduleName, currentSourcePath);

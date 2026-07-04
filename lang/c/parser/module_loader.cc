@@ -80,6 +80,9 @@ ModuleInfo *ModuleLoader::LoadModule(const std::string &moduleName, const std::s
   // Check if native module (.so)
   bool isNative = filepath.size() >= 3 && filepath.substr(filepath.size() - 3) == ".so";
 
+  // Check if pre-compiled bytecode module (.alc)
+  bool isAlc = filepath.size() >= 4 && filepath.substr(filepath.size() - 4) == ".alc";
+
   if (isNative) {
     // Create ModuleInfo for native module (no parsing needed)
     auto info = std::make_unique<ModuleInfo>();
@@ -89,6 +92,18 @@ ModuleInfo *ModuleLoader::LoadModule(const std::string &moduleName, const std::s
     info->nativePath = filepath;
     loadedModules_[moduleName] = std::move(info);
     LOG_OUT << "Loading native module: " << moduleName << " from " << filepath;
+    return loadedModules_[moduleName].get();
+  }
+
+  if (isAlc) {
+    // Create ModuleInfo for pre-compiled .alc module (no parsing needed)
+    auto info = std::make_unique<ModuleInfo>();
+    info->name = moduleName;
+    info->filepath = filepath;
+    info->isNative = true;  // Treat as pre-compiled (skip source parsing)
+    info->nativePath = filepath;
+    loadedModules_[moduleName] = std::move(info);
+    LOG_OUT << "Loading pre-compiled .alc module: " << moduleName << " from " << filepath;
     return loadedModules_[moduleName].get();
   }
 
@@ -113,10 +128,16 @@ const std::map<std::string, std::unique_ptr<ModuleInfo>> &ModuleLoader::GetLoade
 }
 
 std::string ModuleLoader::FindModuleFile(const std::string &moduleName, const std::string &currentFile) {
-  // First, try .al (bytecode module — preferred)
+  // First, try .al (source module — preferred)
   std::string alPath = FindAlModuleFile(moduleName, currentFile);
   if (!alPath.empty()) {
     return alPath;
+  }
+
+  // Then, try .alc (bytecode cache module — for stdlib .al modules compiled to .alc)
+  std::string alcPath = FindAlcModuleFile(moduleName, currentFile);
+  if (!alcPath.empty()) {
+    return alcPath;
   }
 
   // Then, try .so (native module)

@@ -134,6 +134,58 @@ python $LANG_PATH/py/python/check_api.py
 
 
 ##################################################
+# Compile stdlib .al modules to .alc
+##################################################
+echo "=============================="
+echo "Compiling stdlib modules..."
+echo "=============================="
+STDLIB_DIR="${CURRENT_PATH}/stdlib"
+if [ -d "$STDLIB_DIR" ]; then
+  mkdir -p "${BUILD_DIR}/stdlib"
+  for al_file in "$STDLIB_DIR"/*.al; do
+    [ -f "$al_file" ] || continue
+    module_name=$(basename "$al_file" .al)
+    echo "  Compiling stdlib module: $module_name"
+    # Create a temporary directory with all native .so modules for ALANG_PATH
+    STDLIB_NATIVE_DIR="${BUILD_DIR}/stdlib_native"
+    mkdir -p "$STDLIB_NATIVE_DIR"
+    for so_file in "${BUILD_DIR}/modules/"*/lib*.so; do
+      [ -f "$so_file" ] && cp "$so_file" "$STDLIB_NATIVE_DIR/"
+    done
+    # Also copy libhv.so if it exists (dependency of http module)
+    if [ -f "${BUILD_DIR}/lib/libhv.so" ]; then
+      cp "${BUILD_DIR}/lib/libhv.so" "$STDLIB_NATIVE_DIR/"
+    elif [ -f "${BUILD_DIR}/modules/http/libhv-src/lib/libhv.so" ]; then
+      cp "${BUILD_DIR}/modules/http/libhv-src/lib/libhv.so" "$STDLIB_NATIVE_DIR/"
+    fi
+    export ALANG_PATH="$STDLIB_NATIVE_DIR"
+    "${BUILD_DIR}/lang/al" "$al_file" 2>/dev/null || true
+    unset ALANG_PATH
+    # Find the generated .alc cache (standard location: alongside source or in cache structure)
+    alc_found=""
+    # Search in standard cache path structure: .alc/<module_name>/<module_name>.alc relative to source
+    for alc_candidate in $(find "$STDLIB_DIR" -name "${module_name}.alc" -type f 2>/dev/null); do
+      alc_found="$alc_candidate"
+      break
+    done
+    # Also search in current directory (some cache structures use cwd)
+    if [ -z "$alc_found" ]; then
+      for alc_candidate in $(find . -path "*/${module_name}.alc" -type f -newer "$al_file" 2>/dev/null); do
+        alc_found="$alc_candidate"
+        break
+      done
+    fi
+    if [ -n "$alc_found" ]; then
+      cp "$alc_found" "${BUILD_DIR}/stdlib/${module_name}.alc"
+      echo "  Found .alc: $alc_found"
+    else
+      echo "  Warning: .alc not found for $module_name, skipping"
+    fi
+  done
+fi
+
+
+##################################################
 # Collect artifacts
 ##################################################
 OUTPUT_DIR="${CURRENT_PATH}/output"
@@ -174,6 +226,13 @@ collect_to_dir() {
   # Fix RPATH for libhttp.so so it finds libhv.so alongside at runtime
   if [ "$need_patchelf" = "yes" ] && command -v patchelf &>/dev/null; then
     patchelf --set-rpath '$ORIGIN' "${target_dir}/lib/libhttp.so"
+  fi
+
+  # Copy stdlib .alc modules (A-Lang source-based builtin modules)
+  if [ -d "${BUILD_DIR}/stdlib" ]; then
+    for alc in "${BUILD_DIR}/stdlib/"*.alc; do
+      [ -f "$alc" ] && cp "$alc" "${target_dir}/lib/"
+    done
   fi
 
   # Copy spec with version suffix

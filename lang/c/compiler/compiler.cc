@@ -3212,6 +3212,8 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
 
   // Check if this is a native .so module
   bool isNativeModule = moduleFile.size() >= 3 && moduleFile.substr(moduleFile.size() - 3) == ".so";
+  // Check if this is a pre-compiled .alc stdlib module (no .al source available)
+  bool isAlcModule = moduleFile.size() >= 4 && moduleFile.substr(moduleFile.size() - 4) == ".alc";
   if (isNativeModule) {
     // Native module: emit LoadConst(moduleName) + ImportNativeModule(pairCount)
     // No bytecode compilation needed
@@ -3277,6 +3279,23 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
 
     emitNativeImport();
     LOG_OUT << "Native module '" << moduleName << "' import emitted";
+    return true;
+  }
+
+  // Handle .alc stdlib modules: emit ImportModule without source compilation
+  // The VM will dynamically load the .alc at runtime
+  if (isAlcModule) {
+    LOG_OUT << "Detected .alc module: " << moduleFile;
+    // Store module info (minimal — no exported symbols known at compile time)
+    {
+      ModuleInfo info;
+      info.isNative = true;  // Treat as pre-compiled (no source parsing)
+      info.nativePath = moduleFile;
+      moduleInfos_[moduleName] = info;
+    }
+
+    emitImport();
+    LOG_OUT << "Pre-compiled .alc module '" << moduleName << "' import emitted";
     return true;
   }
 

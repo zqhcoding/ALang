@@ -4960,6 +4960,76 @@ sys.clearTrace()
 
 ---
 
+### 12.4 内置源码模块（stdlib）
+
+内置源码模块是以 A-Lang 语言本身编写的标准库模块，编译为 `.alc` 字节码后打包到 `output/lib/` 目录中。与原生 `.so` 模块不同，内置源码模块使用 A-Lang 语言实现，通过 `import module_name` 导入后与原生模块行为一致——用户无需关心模块的实现方式。
+
+导入方式和命名空间访问方式与原生模块相同：
+```al
+import logging
+logging.warning("message")
+```
+
+#### 12.4.1 logging 模块（日志输出）
+
+`logging` 模块提供分级日志输出功能，支持 debug、info、warning、error、critical 五个级别。
+
+**导入方式：**
+```al
+import logging
+```
+
+**日志级别常量：**
+
+| 常量 | 值 | 说明 |
+|------|------|------|
+| `logging.DEBUG` | `10` | 调试级别 |
+| `logging.INFO` | `20` | 信息级别 |
+| `logging.WARNING` | `30` | 警告级别（默认） |
+| `logging.ERROR` | `40` | 错误级别 |
+| `logging.CRITICAL` | `50` | 严重级别 |
+
+**模块级函数：**
+
+| 函数 | 签名 | 说明 |
+|------|------|------|
+| `logging.basicConfig(level)` | `(int) -> void` | 设置根日志级别 |
+| `logging.getLogger(name)` | `(str) -> dict` | 获取命名日志器（返回字典） |
+| `logging.debug(message)` | `(str) -> void` | 根日志器 debug 级别输出 |
+| `logging.info(message)` | `(str) -> void` | 根日志器 info 级别输出 |
+| `logging.warning(message)` | `(str) -> void` | 根日志器 warning 级别输出 |
+| `logging.error(message)` | `(str) -> void` | 根日志器 error 级别输出 |
+| `logging.critical(message)` | `(str) -> void` | 根日志器 critical 级别输出 |
+| `logging.levelName(level)` | `(int) -> str` | 返回级别名称字符串 |
+| `logging.formatMessage(name, level, message)` | `(str, int, str) -> str` | 格式化日志消息 |
+
+**日志器字典结构（`getLogger` 返回值）：**
+
+| 键 | 类型 | 说明 |
+|------|------|------|
+| `"name"` | `str` | 日志器名称 |
+| `"level"` | `int` | 日志器级别 |
+
+**示例：**
+```al
+import logging
+
+# 使用根日志器便捷函数
+logging.warning("这是一条警告")
+logging.error("这是一条错误")
+
+# 设置日志级别（低于此级别的消息将被过滤）
+logging.basicConfig(level=logging.ERROR)
+logging.warning("这条不会输出")
+logging.error("这条会输出")
+
+# 获取命名日志器
+logger = logging.getLogger("myapp")
+assert(logger["name"] == "myapp")
+```
+
+---
+
 ## 13. 协程（Coroutine）
 
 支持轻量级协程（coroutine），用于并发执行和异步 I/O 操作。协程采用协作式调度，通过 `co` 关键字创建。
