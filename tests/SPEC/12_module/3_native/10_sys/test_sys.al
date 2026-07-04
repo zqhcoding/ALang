@@ -1,0 +1,63 @@
+#!al
+import sys
+
+# Test sys.version attribute
+assert(sys.version == "v0.1")
+
+# Test sys.platform attribute
+assert(sys.platform == "linux")
+
+# Test sys.setTrace and sys.clearTrace
+callCount = 0
+lineCount = 0
+returnCount = 0
+
+function traceFunc(frame, event, arg) {
+    if event == "call" {
+        callCount = callCount + 1
+    }
+    if event == "line" {
+        lineCount = lineCount + 1
+    }
+    if event == "return" {
+        returnCount = returnCount + 1
+    }
+    return void
+}
+
+sys.setTrace(traceFunc)
+
+function testFunc(x) {
+    return x * 2
+}
+
+result = testFunc(5)
+assert(result == 10)
+
+sys.clearTrace()
+
+# Verify trace events were recorded
+assert(callCount >= 1)
+assert(returnCount >= 1)
+assert(lineCount >= 1)
+
+# Test frame dict structure
+frameKeysValid = true
+function frameCheck(frame, event, arg) {
+    if event == "call" {
+        # Verify frame dict has expected keys
+        if frame["filename"] == void { frameKeysValid = false }
+        if frame["lineno"] == void { frameKeysValid = false }
+        if frame["codeName"] == void { frameKeysValid = false }
+        if frame["codeType"] == void { frameKeysValid = false }
+    }
+    return void
+}
+
+sys.setTrace(frameCheck)
+dummy = testFunc(1)
+sys.clearTrace()
+
+assert(frameKeysValid == true)
+
+<: "PASS: sys module SPEC tests"

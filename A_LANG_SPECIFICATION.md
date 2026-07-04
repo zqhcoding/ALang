@@ -4880,6 +4880,84 @@ result = p2.read(1000)
 p2.close()
 ```
 
+#### 12.3.9 sys 模块（系统与调试钩子）
+
+`sys` 模块提供系统级信息访问和执行追踪钩子（trace hook）功能。`sys.setTrace()` 可安装回调函数，在函数调用、行执行、函数返回和异常抛出时触发，用于调试、性能分析和代码覆盖率等场景。
+
+**导入方式：**
+```al
+import sys
+```
+
+**模块属性：**
+
+| 属性 | 类型 | 说明 |
+|------|------|------|
+| `sys.version` | `str` | 语言版本号（如 `"v0.1"`） |
+| `sys.platform` | `str` | 平台标识（如 `"linux"`） |
+
+**模块级函数：**
+
+| 函数 | 签名 | 说明 |
+|------|------|------|
+| `sys.setTrace(func)` | `(function) -> void` | 安装追踪钩子；func 接收 (frameDict, event, arg) |
+| `sys.clearTrace()` | `() -> void` | 清除已安装的追踪钩子 |
+| `sys.exit(code)` | `(int) -> void` | 退出程序，返回指定退出码 |
+
+**setTrace 回调参数：**
+
+追踪钩子函数签名为 `function traceFunc(frame, event, arg)`：
+
+- `frame`：dict，包含当前执行帧信息：
+
+| 键 | 类型 | 说明 |
+|------|------|------|
+| `filename` | `str` | 当前源文件路径 |
+| `lineno` | `int` | 当前行号 |
+| `colStart` | `int` | 当前列起始偏移 |
+| `codeName` | `str` | 函数/模块/类名称 |
+| `codeType` | `str` | 代码类型：`"function"`、`"module"`、`"class"`、`"block"` |
+
+- `event`：str，事件类型：
+
+| 事件 | 说明 | arg 含义 |
+|------|------|------|
+| `"call"` | 函数即将被调用 | 函数名字符串 |
+| `"line"` | 即将执行新行 | void |
+| `"return"` | 函数即将返回 | 返回值 |
+| `"exception"` | 异常被抛出 | 异常值 |
+
+**回调返回值规则：**
+
+- 回调返回 `void`：保持当前钩子不变
+- 回调返回函数：替换为新的局部钩子（仅对该帧生效，类似 Python 的局部追踪器）
+- 回调抛出异常：自动清除钩子
+
+**性能说明：**
+
+`sys.setTrace` 未安装时（默认状态）为零开销：VM 在每条指令处检查 `traceActive_` 布尔标志，该分支在 CPU 预测器中始终为"不执行"，不产生实际性能损失。
+
+**示例：**
+```al
+import sys
+
+function myTrace(frame, event, arg) {
+  <: event + " @ line " + frame["lineno"] + " in " + frame["codeName"]
+  return void
+}
+
+sys.setTrace(myTrace)
+
+function add(a, b) {
+  return a + b
+}
+
+r = add(3, 4)
+<: "Result: " + r
+
+sys.clearTrace()
+```
+
 ---
 
 ## 13. 协程（Coroutine）

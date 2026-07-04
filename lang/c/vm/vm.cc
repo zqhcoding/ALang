@@ -5173,17 +5173,22 @@ void VM::InstReturnVal(ssize_t offset) {
                        GetCurrentColStart(), GetCurrentColLen());
   }
 
+  // Trace hook: "return" event — fires at every return point
+  if (traceActive_) {
+    Slot retVal;
+    if (offset == 0 && !CurrentStack().empty()) {
+      retVal = CurrentStack().back();
+    } else {
+      retVal.type = SlotVoid;
+    }
+    CallTraceHook("return", retVal);
+  }
+
   // Module-level return (frameDepth_ == 1): no parent frame to pass value to.
   // The dispatch loop's module_check handler will break out of the inner loop
   // when pc >= instsCount. Set pc to instsCount so that a return in the middle
   // of the bytecode (e.g. inside a try/catch body) correctly stops execution.
   if (frameDepth_ == 1) {
-    // Trace hook: "return" event for module-level return
-    if (traceActive_) {
-      Slot retVal;
-      retVal.type = SlotVoid;
-      CallTraceHook("return", retVal);
-    }
     frame_->pc = frame_->instsCount;
     moduleReturnedFlag_ = true;
     return;
@@ -5265,17 +5270,6 @@ void VM::InstReturnVal(ssize_t offset) {
   FinishGraph(frameStack_[frameDepth_ - 1]);
 
   const bool returningFromModule = frame_->type == CodeModule;
-
-  // Trace hook: "return" event for function return
-  if (traceActive_) {
-    Slot retVal;
-    if (offset == 0 && !CurrentStack().empty()) {
-      retVal = CurrentStack().back();
-    } else {
-      retVal.type = SlotVoid;
-    }
-    CallTraceHook("return", retVal);
-  }
 
   // Pop the current frame.
   CloseUpvaluesForFrame(frame_);
@@ -8405,6 +8399,11 @@ void VM::InstCompareLocalConstJumpFalse(ssize_t offset) {
 }
 
 void VM::InstLoadLocalReturn(ssize_t offset) {
+  // Trace hook: "return" event
+  if (traceActive_) {
+    CallTraceHook("return", LocalVars()[offset]);
+  }
+
   auto &slot = LocalVars()[offset];
   if (slot.type == SlotInvalid) {
     const auto &name = LocalSyms()[offset];
@@ -8446,6 +8445,11 @@ void VM::InstLoadLocalReturn(ssize_t offset) {
 
 void VM::InstBinaryAddReturn(ssize_t offset) {
   InstBinaryAdd(offset);
+
+  // Trace hook: "return" event — result is on stack after InstBinaryAdd
+  if (traceActive_ && !CurrentStack().empty()) {
+    CallTraceHook("return", CurrentStack().back());
+  }
 
   // Self-recursive return: result already on CurrentStack()
   if (!frame_->returnStack.empty()) {
