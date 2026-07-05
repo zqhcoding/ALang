@@ -3264,16 +3264,36 @@ Slot VM::GetFrameInfo(int depth) {
 }
 
 Slot VM::EvalInFrame(int depth, const std::string &expr) {
-  // Evaluate a string expression in the context of a specific frame
-  // This is a simplified version that compiles and runs the expression
-  // using the current VM state
   if (depth < 0 || static_cast<size_t>(depth) >= frameDepth_) {
     Slot s;
     s.type = SlotVoid;
     return s;
   }
-  // For now, return void — full eval-in-frame is complex
-  // TODO: implement expression evaluation in paused frame context
+
+  const Frame &f = frameStack_[static_cast<size_t>(depth)];
+  const Code &c = codes_[f.code];
+
+  // Simple variable lookup: if expr is a plain identifier, look up directly
+  bool isSimpleVar = true;
+  for (char ch : expr) {
+    if (ch == ' ' || ch == '+' || ch == '-' || ch == '*' || ch == '/' || ch == '(' || ch == ')' || ch == '.' ||
+        ch == '[' || ch == '=' || ch == '<' || ch == '>' || ch == '!' || ch == '&' || ch == '|') {
+      isSimpleVar = false;
+      break;
+    }
+  }
+
+  if (isSimpleVar) {
+    auto iter = c.symbolIndex.find(expr);
+    if (iter != c.symbolIndex.end()) {
+      size_t idx = static_cast<size_t>(iter->second);
+      if (idx < f.vars.size() && f.vars[idx].type != SlotInvalid) {
+        return f.vars[idx];
+      }
+    }
+  }
+
+  // Complex expressions not yet supported — return void for now
   Slot s;
   s.type = SlotVoid;
   return s;

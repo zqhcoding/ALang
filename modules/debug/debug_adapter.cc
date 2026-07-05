@@ -69,7 +69,11 @@ LangSlot DebugPrintExpr(LangModuleApi *api, LangSlot *args, int argc) {
     api->ThrowError(api, "debug.printExpr expects an expression string");
     return api->MakeVoid();
   }
-  return api->EvalInFrame(api, 0, args[0].value.strVal);
+  // When paused in a debug callback, evaluate at the paused frame (excluding callback frames).
+  // When not paused, evaluate at the topmost frame.
+  int pausedDepth = api->GetPausedFrameDepth(api);
+  int evalDepth = (pausedDepth > 0) ? (pausedDepth - 1) : (api->GetFrameDepth(api) - 1);
+  return api->EvalInFrame(api, evalDepth, args[0].value.strVal);
 }
 
 LangSlot DebugSetHook(LangModuleApi *api, LangSlot *args, int argc) {

@@ -561,6 +561,11 @@ static int ApiGetFrameDepth(LangModuleApi *api) {
   return static_cast<int>(vm->GetFrameDepth());
 }
 
+static int ApiGetPausedFrameDepth(LangModuleApi *api) {
+  auto *vm = static_cast<VM *>(api->vm);
+  return vm->GetPausedFrameDepth();
+}
+
 static LangSlot ApiGetFrameInfo(LangModuleApi *api, int depth) {
   auto *vm = static_cast<VM *>(api->vm);
   Slot info = vm->GetFrameInfo(depth);
@@ -636,6 +641,7 @@ void PopulateModuleApi(LangModuleApi *api, VM *vm, Object *namespaceObj) {
   api->GetBreakPointCount = ApiGetBreakPointCount;
   api->GetBreakPointAt = ApiGetBreakPointAt;
   api->GetFrameDepth = ApiGetFrameDepth;
+  api->GetPausedFrameDepth = ApiGetPausedFrameDepth;
   api->GetFrameInfo = ApiGetFrameInfo;
   api->EvalInFrame = ApiEvalInFrame;
   api->SetDebugStepMode = ApiSetDebugStepMode;

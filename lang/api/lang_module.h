@@ -238,6 +238,8 @@ struct LangModuleApi {
   LangSlot (*GetBreakPointAt)(struct LangModuleApi *api, int index);
   // Get current frame depth (call stack size)
   int (*GetFrameDepth)(struct LangModuleApi *api);
+  // Get paused frame depth (frame depth at breakpoint/step trigger, excluding callback frames)
+  int (*GetPausedFrameDepth)(struct LangModuleApi *api);
   // Get frame info dict at depth (contains filename, lineno, codeName, codeType, locals dict)
   LangSlot (*GetFrameInfo)(struct LangModuleApi *api, int depth);
   // Evaluate expression string in context of frame at depth

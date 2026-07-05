@@ -1082,6 +1082,7 @@ class VM {
   int GetBreakPointCount();
   Slot GetBreakPointAt(int index);
   int GetFrameDepth();
+  int GetPausedFrameDepth() const { return debugPausedFrameDepth_; }
   Slot GetFrameInfo(int depth);
   Slot EvalInFrame(int depth, const std::string &expr);
   void SetDebugStepMode(int mode);

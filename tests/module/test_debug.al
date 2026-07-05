@@ -43,4 +43,23 @@ debug.step()
 debug.next()
 debug.continueExec()
 
+# Test 8: printExpr — evaluate simple variable in current frame context
+x = 42
+resultX = debug.printExpr("x")
+assert(resultX == 42, "printExpr should evaluate 'x' to 42")
+
+# Test 9: setHook/getHook
+hook = debug.getHook()
+assert(hook == void, "hook should be void before setHook")
+
+function dummyHook(eventType, filename, lineno) {
+    return void
+}
+debug.setHook(dummyHook)
+hook2 = debug.getHook()
+assert(hook2 != void, "hook should be set after setHook")
+
+# Clear hook for cleanliness
+debug.clearAllBreakPoints()
+
 <: "All debug module tests passed!"
