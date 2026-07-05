@@ -224,6 +224,31 @@ struct LangModuleApi {
   void (*SetTraceHook)(struct LangModuleApi *api, LangSlot func);
   // Get the currently installed trace hook (LANG_SLOT_FUNCTION or LANG_SLOT_VOID).
   LangSlot (*GetTraceHook)(struct LangModuleApi *api);
+
+  // === Debug module API (for breakpoint, stepping, frame inspection) ===
+  // Set breakpoint at file:line (adds to VM breakpoint table)
+  void (*SetBreakPoint)(struct LangModuleApi *api, const char *filename, int lineno);
+  // Remove breakpoint at file:line
+  void (*ClearBreakPoint)(struct LangModuleApi *api, const char *filename, int lineno);
+  // Remove all breakpoints
+  void (*ClearAllBreakPoints)(struct LangModuleApi *api);
+  // Get number of active breakpoints
+  int (*GetBreakPointCount)(struct LangModuleApi *api);
+  // Get breakpoint at index (returns LANG_SLOT_OBJECT dict with "file" and "lineno" keys)
+  LangSlot (*GetBreakPointAt)(struct LangModuleApi *api, int index);
+  // Get current frame depth (call stack size)
+  int (*GetFrameDepth)(struct LangModuleApi *api);
+  // Get frame info dict at depth (contains filename, lineno, codeName, codeType, locals dict)
+  LangSlot (*GetFrameInfo)(struct LangModuleApi *api, int depth);
+  // Evaluate expression string in context of frame at depth
+  LangSlot (*EvalInFrame)(struct LangModuleApi *api, int depth, const char *expr);
+  // Set debug stepping mode: 0=continue, 1=step into, 2=step over
+  void (*SetDebugStepMode)(struct LangModuleApi *api, int mode);
+  // Set the debug callback function (called when breakpoint/step triggers)
+  // Pass LANG_SLOT_FUNCTION to install, LANG_SLOT_VOID to clear.
+  void (*SetDebugCallback)(struct LangModuleApi *api, LangSlot func);
+  // Get the currently installed debug callback
+  LangSlot (*GetDebugCallback)(struct LangModuleApi *api);
 };
 
 // ---------- Module entry point ----------

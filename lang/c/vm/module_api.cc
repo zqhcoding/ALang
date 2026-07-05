@@ -527,6 +527,68 @@ static LangSlot ApiGetTraceHook(LangModuleApi *api) {
   return ConvertVmSlotToAlangSlot(vm, hook);
 }
 
+// ========== Debug Module API ==========
+
+static void ApiSetBreakPoint(LangModuleApi *api, const char *filename, int lineno) {
+  auto *vm = static_cast<VM *>(api->vm);
+  vm->SetBreakPoint(filename, lineno);
+}
+
+static void ApiClearBreakPoint(LangModuleApi *api, const char *filename, int lineno) {
+  auto *vm = static_cast<VM *>(api->vm);
+  vm->ClearBreakPoint(filename, lineno);
+}
+
+static void ApiClearAllBreakPoints(LangModuleApi *api) {
+  auto *vm = static_cast<VM *>(api->vm);
+  vm->ClearAllBreakPoints();
+}
+
+static int ApiGetBreakPointCount(LangModuleApi *api) {
+  auto *vm = static_cast<VM *>(api->vm);
+  return vm->GetBreakPointCount();
+}
+
+static LangSlot ApiGetBreakPointAt(LangModuleApi *api, int index) {
+  auto *vm = static_cast<VM *>(api->vm);
+  Slot bpSlot = vm->GetBreakPointAt(index);
+  return ConvertVmSlotToAlangSlot(vm, bpSlot);
+}
+
+static int ApiGetFrameDepth(LangModuleApi *api) {
+  auto *vm = static_cast<VM *>(api->vm);
+  return static_cast<int>(vm->GetFrameDepth());
+}
+
+static LangSlot ApiGetFrameInfo(LangModuleApi *api, int depth) {
+  auto *vm = static_cast<VM *>(api->vm);
+  Slot info = vm->GetFrameInfo(depth);
+  return ConvertVmSlotToAlangSlot(vm, info);
+}
+
+static LangSlot ApiEvalInFrame(LangModuleApi *api, int depth, const char *expr) {
+  auto *vm = static_cast<VM *>(api->vm);
+  Slot result = vm->EvalInFrame(depth, expr);
+  return ConvertVmSlotToAlangSlot(vm, result);
+}
+
+static void ApiSetDebugStepMode(LangModuleApi *api, int mode) {
+  auto *vm = static_cast<VM *>(api->vm);
+  vm->SetDebugStepMode(mode);
+}
+
+static void ApiSetDebugCallback(LangModuleApi *api, LangSlot func) {
+  auto *vm = static_cast<VM *>(api->vm);
+  Slot vmSlot = ConvertAlangSlotToVmSlot(vm, func);
+  vm->SetDebugCallback(vmSlot);
+}
+
+static LangSlot ApiGetDebugCallback(LangModuleApi *api) {
+  auto *vm = static_cast<VM *>(api->vm);
+  Slot result = vm->GetDebugCallback();
+  return ConvertVmSlotToAlangSlot(vm, result);
+}
+
 // ========== PopulateModuleApi ==========
 
 void PopulateModuleApi(LangModuleApi *api, VM *vm, Object *namespaceObj) {
@@ -567,6 +629,17 @@ void PopulateModuleApi(LangModuleApi *api, VM *vm, Object *namespaceObj) {
   api->UnwatchFd = ApiUnwatchFd;
   api->SetTraceHook = ApiSetTraceHook;
   api->GetTraceHook = ApiGetTraceHook;
+  api->SetBreakPoint = ApiSetBreakPoint;
+  api->ClearBreakPoint = ApiClearBreakPoint;
+  api->ClearAllBreakPoints = ApiClearAllBreakPoints;
+  api->GetBreakPointCount = ApiGetBreakPointCount;
+  api->GetBreakPointAt = ApiGetBreakPointAt;
+  api->GetFrameDepth = ApiGetFrameDepth;
+  api->GetFrameInfo = ApiGetFrameInfo;
+  api->EvalInFrame = ApiEvalInFrame;
+  api->SetDebugStepMode = ApiSetDebugStepMode;
+  api->SetDebugCallback = ApiSetDebugCallback;
+  api->GetDebugCallback = ApiGetDebugCallback;
   api->vm = vm;
   api->namespaceObj = namespaceObj;
   api->heapFrame = nullptr;

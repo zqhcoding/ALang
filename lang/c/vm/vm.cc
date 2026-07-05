@@ -2372,6 +2372,11 @@ Slot VM::CallFunctionAndReturn(size_t codeIndex, Object *moduleObject, Upvalue *
         }
       }
 
+      // Debug breakpoint/step check in local execution loop
+      if (!debugPaused_ && debugCallback_.type == SlotFunction) {
+        CheckDebugBreak();
+      }
+
       switch (instType) {
 #define INSTRUCTION(I) \
   case Inst_##I:       \
@@ -3132,6 +3137,214 @@ void VM::CallTraceHook(const char *event, const Slot &arg) {
   traceActive_ = wasActive;
 }
 
+// ========== Debug Module API ==========
+
+void VM::SetBreakPoint(const std::string &filename, int lineno) {
+  for (const auto &bp : breakPoints_) {
+    if (bp.filename == filename && bp.lineno == lineno) {
+      return;  // Already exists
+    }
+  }
+  breakPoints_.push_back({filename, lineno});
+}
+
+void VM::ClearBreakPoint(const std::string &filename, int lineno) {
+  breakPoints_.erase(
+    std::remove_if(breakPoints_.begin(), breakPoints_.end(),
+                   [&](const BreakPoint &bp) { return bp.filename == filename && bp.lineno == lineno; }),
+    breakPoints_.end());
+}
+
+void VM::ClearAllBreakPoints() { breakPoints_.clear(); }
+
+int VM::GetBreakPointCount() { return static_cast<int>(breakPoints_.size()); }
+
+Slot VM::GetBreakPointAt(int index) {
+  if (index < 0 || static_cast<size_t>(index) >= breakPoints_.size()) {
+    Slot s;
+    s.type = SlotVoid;
+    return s;
+  }
+  const auto &bp = breakPoints_[index];
+  auto *dict = GcNew<Dict>();
+  auto *obj = GcNew<Object>();
+  obj->className = "dict";
+  obj->classCodeIndex = 0;
+  obj->dictData = dict;
+
+  GcString *keyFile = InternString("file");
+  GcString *keyLine = InternString("lineno");
+  Slot keyF = Slot::WrapString(keyFile);
+  Slot keyL = Slot::WrapString(keyLine);
+
+  Slot fileSlot = Slot::WrapString(InternString(bp.filename.c_str()));
+  Slot lineSlot;
+  lineSlot.type = SlotInt;
+  lineSlot.value.int_ = bp.lineno;
+
+  dict->entries[keyF] = std::move(fileSlot);
+  dict->entries[keyL] = std::move(lineSlot);
+
+  return Slot::WrapObject(obj);
+}
+
+int VM::GetFrameDepth() { return static_cast<int>(frameDepth_); }
+
+Slot VM::GetFrameInfo(int depth) {
+  if (depth < 0 || static_cast<size_t>(depth) >= frameDepth_) {
+    Slot s;
+    s.type = SlotVoid;
+    return s;
+  }
+  const Frame &f = frameStack_[static_cast<size_t>(depth)];
+  const Code &c = codes_[f.code];
+
+  auto *dict = GcNew<Dict>();
+  auto *obj = GcNew<Object>();
+  obj->className = "dict";
+  obj->classCodeIndex = 0;
+  obj->dictData = dict;
+
+  // Build frame info dict
+  GcString *keyFilename = InternString("filename");
+  GcString *keyLineno = InternString("lineno");
+  GcString *keyCodeName = InternString("codeName");
+  GcString *keyCodeType = InternString("codeType");
+  GcString *keyLocals = InternString("locals");
+
+  dict->entries[Slot::WrapString(keyFilename)] = Slot::WrapString(InternString(c.sourceFile.c_str()));
+
+  Slot linenoSlot;
+  linenoSlot.type = SlotInt;
+  if (f.pc > 0 && f.pc <= c.insts.size()) {
+    linenoSlot.value.int_ = c.insts[f.pc - 1].lineno;
+  } else {
+    linenoSlot.value.int_ = 0;
+  }
+  dict->entries[Slot::WrapString(keyLineno)] = linenoSlot;
+  dict->entries[Slot::WrapString(keyCodeName)] = Slot::WrapString(InternString(c.name.c_str()));
+
+  const char *codeTypeStr = "block";
+  switch (c.type) {
+    case CodeFunction: codeTypeStr = "function"; break;
+    case CodeModule: codeTypeStr = "module"; break;
+    case CodeClass: codeTypeStr = "class"; break;
+    case CodeBlock: codeTypeStr = "block"; break;
+    case CodeGraph: codeTypeStr = "graph"; break;
+    default: break;
+  }
+  dict->entries[Slot::WrapString(keyCodeType)] = Slot::WrapString(InternString(codeTypeStr));
+
+  // Build locals dict
+  auto *localsDict = GcNew<Dict>();
+  auto *localsObj = GcNew<Object>();
+  localsObj->className = "dict";
+  localsObj->classCodeIndex = 0;
+  localsObj->dictData = localsDict;
+
+  for (size_t i = 0; i < c.symbols.size() && i < f.vars.size(); ++i) {
+    if (f.vars[i].type != SlotInvalid && f.vars[i].type != SlotEnd) {
+      GcString *varKey = InternString(c.symbols[i].c_str());
+      localsDict->entries[Slot::WrapString(varKey)] = f.vars[i];
+    }
+  }
+  dict->entries[Slot::WrapString(keyLocals)] = Slot::WrapObject(localsObj);
+
+  return Slot::WrapObject(obj);
+}
+
+Slot VM::EvalInFrame(int depth, const std::string &expr) {
+  // Evaluate a string expression in the context of a specific frame
+  // This is a simplified version that compiles and runs the expression
+  // using the current VM state
+  if (depth < 0 || static_cast<size_t>(depth) >= frameDepth_) {
+    Slot s;
+    s.type = SlotVoid;
+    return s;
+  }
+  // For now, return void — full eval-in-frame is complex
+  // TODO: implement expression evaluation in paused frame context
+  Slot s;
+  s.type = SlotVoid;
+  return s;
+}
+
+void VM::SetDebugStepMode(int mode) {
+  debugStepMode_ = mode;
+  if (mode == 2) {
+    stepOverFrameDepth_ = static_cast<int>(frameDepth_);
+  }
+}
+
+void VM::SetDebugCallback(const Slot &func) {
+  debugCallback_ = func;
+}
+
+Slot VM::GetDebugCallback() const {
+  return debugCallback_;
+}
+
+void VM::CheckDebugBreak() {
+  if (debugCallback_.type != SlotFunction) {
+    return;
+  }
+
+  const std::string &curFile = filename();
+  int curLineno = GetCurrentLineno();
+
+  // Check breakpoints
+  bool hitBreakPoint = false;
+  for (const auto &bp : breakPoints_) {
+    if (bp.filename == curFile && bp.lineno == curLineno) {
+      hitBreakPoint = true;
+      break;
+    }
+  }
+
+  // Check stepping
+  bool hitStep = false;
+  if (debugStepMode_ == 1) {
+    // Step into: stop at every line
+    hitStep = true;
+  } else if (debugStepMode_ == 2) {
+    // Step over: stop only when frame depth matches
+    if (static_cast<int>(frameDepth_) <= stepOverFrameDepth_) {
+      hitStep = true;
+    }
+  }
+
+  if (!hitBreakPoint && !hitStep) {
+    return;
+  }
+
+  // Suppress debug re-entrancy
+  debugPaused_ = true;
+  Slot savedCallback = debugCallback_;
+
+  // Reset step mode after triggering (one-shot)
+  if (hitStep) {
+    debugStepMode_ = 0;
+  }
+
+  // Build event string
+  const char *eventType = hitBreakPoint ? "breakPoint" : "step";
+
+  // Call debug callback: debugCallback(eventType, filename, lineno)
+  std::vector<Slot> callArgs;
+  callArgs.emplace_back(Slot::WrapString(InternString(eventType)));
+  callArgs.emplace_back(Slot::WrapString(InternString(curFile.c_str())));
+  Slot linenoSlot;
+  linenoSlot.type = SlotInt;
+  linenoSlot.value.int_ = curLineno;
+  callArgs.emplace_back(std::move(linenoSlot));
+
+  auto *moduleObj = static_cast<Object *>(savedCallback.ext.funcExt_.module_);
+  auto *upvalues = savedCallback.ext.funcExt_.upvalues_;
+  CallFunctionAndReturn(static_cast<size_t>(savedCallback.value.offset), moduleObj, upvalues, callArgs);
+
+  debugPaused_ = false;
+}
+
 bool VM::StartGraph(const Code &code) {  // If call a graph.
   if (code.type == CodeGraph) {
     LOG_OUT << "Call ALGraph: " << code.name;
@@ -3369,6 +3582,9 @@ void VM::GcMarkRoots() {
 
   // 7. Trace hook function (sys.setTrace)
   gc.TraceSlot(traceHook_);
+
+  // 8. Debug callback function (debug module)
+  gc.TraceSlot(debugCallback_);
 }
 
 // Load the constants by index from const pool.
@@ -7735,6 +7951,11 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
             lastTraceLineno_ = curLineno;
             CallTraceHook("line", Slot());
           }
+        }
+
+        // Debug breakpoint/step check
+        if (!debugPaused_ && debugCallback_.type == SlotFunction) {
+          CheckDebugBreak();
         }
 
         try {

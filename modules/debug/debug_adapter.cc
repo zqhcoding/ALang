@@ -1,0 +1,86 @@
+#include "debug_adapter.h"
+
+#include <cstring>
+#include <string>
+
+LangSlot DebugBreakPoint(LangModuleApi *api, LangSlot *args, int argc) {
+  if (argc < 2 || args[0].type != LANG_SLOT_STRING || args[1].type != LANG_SLOT_INT) {
+    api->ThrowError(api, "debug.breakPoint expects (filename, lineno)");
+    return api->MakeVoid();
+  }
+  // Store breakpoint via SetBreakPoint API
+  api->SetBreakPoint(api, args[0].value.strVal, static_cast<int>(args[1].value.intVal));
+  return api->MakeVoid();
+}
+
+LangSlot DebugClearBreakPoint(LangModuleApi *api, LangSlot *args, int argc) {
+  if (argc < 2 || args[0].type != LANG_SLOT_STRING || args[1].type != LANG_SLOT_INT) {
+    api->ThrowError(api, "debug.clearBreakPoint expects (filename, lineno)");
+    return api->MakeVoid();
+  }
+  api->ClearBreakPoint(api, args[0].value.strVal, static_cast<int>(args[1].value.intVal));
+  return api->MakeVoid();
+}
+
+LangSlot DebugClearAllBreakPoints(LangModuleApi *api, LangSlot *args, int argc) {
+  api->ClearAllBreakPoints(api);
+  return api->MakeVoid();
+}
+
+LangSlot DebugBreakPoints(LangModuleApi *api, LangSlot *args, int argc) {
+  // Return a list of [filename, lineno] pairs
+  LangSlot list = api->MakeList(api);
+  int bpCount = api->GetBreakPointCount(api);
+  for (int i = 0; i < bpCount; ++i) {
+    LangSlot bp = api->GetBreakPointAt(api, i);
+    api->ListAppend(api, &list, bp);
+  }
+  return list;
+}
+
+LangSlot DebugWhere(LangModuleApi *api, LangSlot *args, int argc) {
+  // Return stack trace as a list of dicts
+  LangSlot list = api->MakeList(api);
+  int depth = api->GetFrameDepth(api);
+  for (int i = depth - 1; i >= 0; --i) {
+    LangSlot frameDict = api->GetFrameInfo(api, i);
+    api->ListAppend(api, &list, frameDict);
+  }
+  return list;
+}
+
+LangSlot DebugStep(LangModuleApi *api, LangSlot *args, int argc) {
+  api->SetDebugStepMode(api, 1);  // Step into: stop at every line
+  return api->MakeVoid();
+}
+
+LangSlot DebugNext(LangModuleApi *api, LangSlot *args, int argc) {
+  api->SetDebugStepMode(api, 2);  // Step over: stop at next line in same frame
+  return api->MakeVoid();
+}
+
+LangSlot DebugContinueExec(LangModuleApi *api, LangSlot *args, int argc) {
+  api->SetDebugStepMode(api, 0);  // Continue: run until next breakpoint
+  return api->MakeVoid();
+}
+
+LangSlot DebugPrintExpr(LangModuleApi *api, LangSlot *args, int argc) {
+  if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
+    api->ThrowError(api, "debug.printExpr expects an expression string");
+    return api->MakeVoid();
+  }
+  return api->EvalInFrame(api, 0, args[0].value.strVal);
+}
+
+LangSlot DebugSetHook(LangModuleApi *api, LangSlot *args, int argc) {
+  if (argc < 1 || args[0].type != LANG_SLOT_FUNCTION) {
+    api->ThrowError(api, "debug.setHook expects a function argument");
+    return api->MakeVoid();
+  }
+  api->SetDebugCallback(api, args[0]);
+  return api->MakeVoid();
+}
+
+LangSlot DebugGetHook(LangModuleApi *api, LangSlot *args, int argc) {
+  return api->GetDebugCallback(api);
+}

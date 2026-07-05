@@ -1069,6 +1069,20 @@ class VM {
   Slot GetTraceHook() const;
   void CallTraceHook(const char *event, const Slot &arg);
 
+  // === Debug module API ===
+  void SetBreakPoint(const std::string &filename, int lineno);
+  void ClearBreakPoint(const std::string &filename, int lineno);
+  void ClearAllBreakPoints();
+  int GetBreakPointCount();
+  Slot GetBreakPointAt(int index);
+  int GetFrameDepth();
+  Slot GetFrameInfo(int depth);
+  Slot EvalInFrame(int depth, const std::string &expr);
+  void SetDebugStepMode(int mode);
+  void SetDebugCallback(const Slot &func);
+  Slot GetDebugCallback() const;
+  void CheckDebugBreak();
+
   void ReportError(const std::string &msg);
 
   void GcMarkRoots();
@@ -1246,6 +1260,17 @@ class VM {
   Slot traceHook_;            // The installed trace function (SlotFunction when active, SlotVoid when not)
   bool traceActive_{false};   // Quick check — zero-cost branch when false
   int lastTraceLineno_{0};    // Tracks line changes to suppress redundant "line" events
+
+  // === Debug module (breakpoint, stepping) ===
+  struct BreakPoint {
+    std::string filename;
+    int lineno;
+  };
+  std::vector<BreakPoint> breakPoints_;
+  Slot debugCallback_;    // The debug hook function (called when breakpoint/step triggers)
+  int debugStepMode_{0};  // 0=continue, 1=step into, 2=step over
+  int stepOverFrameDepth_{0};  // For step-over: original frame depth at step command
+  bool debugPaused_{false};    // True when VM is paused at a breakpoint/step
 };
 
 #define BINARY_OP(OpName, OpSymbol)                                                                                    \

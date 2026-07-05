@@ -1,0 +1,46 @@
+# Debug module test
+import debug
+
+# Test 1: import and basic breakpoint operations
+debug.breakPoint("test_debug.al", 10)
+bpCount = debug.breakPoints()
+assert(bpCount.len == 1, "breakpoint count should be 1")
+
+# Test 2: clear breakpoint
+debug.clearBreakPoint("test_debug.al", 10)
+bpCount2 = debug.breakPoints()
+assert(bpCount2.len == 0, "breakpoint count should be 0 after clear")
+
+# Test 3: set multiple breakpoints
+debug.breakPoint("test_debug.al", 1)
+debug.breakPoint("test_debug.al", 5)
+debug.breakPoint("test_debug.al", 20)
+bpList = debug.breakPoints()
+assert(bpList.len == 3, "should have 3 breakpoints")
+
+# Test 4: clear all breakpoints
+debug.clearAllBreakPoints()
+bpList2 = debug.breakPoints()
+assert(bpList2.len == 0, "should have 0 breakpoints after clearAll")
+
+# Test 5: where() returns frame stack info
+frameStack = debug.where()
+assert(frameStack.len > 0, "frame stack should not be empty")
+
+# Test 6: frame info dict structure
+frameStack2 = debug.where()
+if frameStack2.len > 0 {
+    firstFrame = frameStack2[0]
+    # Frame dict should contain filename, lineno, codeName, codeType keys
+    assert(firstFrame.contains("filename"), "frame should have filename key")
+    assert(firstFrame.contains("lineno"), "frame should have lineno key")
+    assert(firstFrame.contains("codeName"), "frame should have codeName key")
+    assert(firstFrame.contains("codeType"), "frame should have codeType key")
+}
+
+# Test 7: step/next/continueExec modes
+debug.step()
+debug.next()
+debug.continueExec()
+
+<: "All debug module tests passed!"
