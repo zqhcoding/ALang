@@ -4367,7 +4367,7 @@ function multiply(a, b) {
 
 原生模块是以 `.so` 动态库形式提供的模块，使用 `import module_name` 导入，通过 `module_name.function()` 方式调用。原生模块与内置函数（builtin）不同，它们在运行时动态加载，并有独立的命名空间。
 
-目前提供以下原生模块：re、socket、http、math、fs、time、os、json。
+目前提供以下原生模块：re、socket、http、math、fs、time、os、json、pty、sys、debug。
 
 #### 12.3.1 re 模块（正则表达式）
 
@@ -4394,14 +4394,14 @@ import re
 
 **标志常量：**
 
-| 名称 | 别名 | 说明 |
-|------|------|------|
-| `re.I` | `re.IGNORECASE` | 忽略大小写 |
-| `re.M` | `re.MULTILINE` | 多行模式（`^`/`$` 匹配行首尾） |
-| `re.S` | `re.DOTALL` | 点号匹配换行 |
-| `re.A` | `re.ASCII` | ASCII 模式 |
+| 名称 | 别名 | 值 | 说明 |
+|------|------|-----|------|
+| `re.I` | `re.IGNORECASE` | `1` | 忽略大小写 |
+| `re.M` | `re.MULTILINE` | `2` | 多行模式（`^`/`$` 匹配行首尾） |
+| `re.S` | `re.DOTALL` | `4` | 点号匹配换行 |
+| `re.A` | `re.ASCII` | `8` | ASCII 模式 |
 
-标志可通过加法组合：`re.I + re.M + re.S`
+标志通过加法组合：`re.I + re.M + re.S`（或按位或 `re.I | re.M | re.S`）
 
 **匹配对象方法：**
 
@@ -4489,9 +4489,47 @@ import socket
 | `socket.udpRecvfrom(handle)` | `(ptr) -> str` | 接收数据报（协程等待） |
 | `socket.udpClose(handle)` | `(ptr) -> void` | 关闭 UDP 套接字 |
 
+**示例：**
+
+```al
+import socket
+
+# TCP 客户端
+function httpGet(host, port, path) {
+  conn = socket.tcpConnect(host, port)
+  data = "GET " + path + " HTTP/1.0\r\nHost: " + host + "\r\n\r\n"
+  socket.tcpSend(conn, data)
+  response = socket.tcpRecv(conn)
+  socket.tcpClose(conn)
+  return response
+}
+
+c = co httpGet("example.com", 80, "/")
+result = c.result
+<: result
+```
+
+```al
+# UDP 通信
+import socket
+
+function udpEcho() {
+  # 服务器端
+  srv = socket.udpBind("127.0.0.1", 9999)
+  # 客户端发送
+  sent = socket.udpSendto(srv, "hello", "127.0.0.1", 9999)
+  # 接收回显
+  data = socket.udpRecvfrom(srv)
+  socket.udpClose(srv)
+  return data
+}
+
+co udpEcho()
+```
+
 #### 12.3.3 http 模块（HTTP 客户端/服务器）
 
-`http` 模块提供基于 libhv 的 HTTP 客户端和服务器功能，使用 `lang::EventLoop` 驱动事件循环。所有 HTTP 请求通过协程机制实现非阻塞。
+`http` 模块提供基于 libhv 的 HTTP 客户端和服务器功能，使用 `lang::EventLoop` 驱动事件循环。所有 HTTP 请求和服务器处理通过协程机制实现非阻塞。
 
 **导入方式：**
 ```al
@@ -4502,58 +4540,114 @@ import http
 
 | 函数 | 签名 | 说明 |
 |------|------|------|
-| `http.get(url)` | `(str) -> str` | HTTP GET 请求，返回响应体 |
-| `http.post(url, body, headers)` | `(str, str, dict) -> str` | HTTP POST 请求，返回响应体 |
+| `http.get(url)` | `(str) -> str` | HTTP GET 请求，返回响应体字符串 |
+| `http.post(url, body[, headers])` | `(str, str[, dict]) -> str` | HTTP POST 请求；`headers` 为可选字典（字符串到字符串），返回响应体字符串 |
 
 **HTTP 服务器：**
 
 | 函数 | 签名 | 说明 |
 |------|------|------|
-| `http.serve(host, port[, routes])` | `(str, int[, dict]) -> str` | 启动 HTTP 服务，可选路由 |
-| `http.listenAndServe(host, port)` | `(str, int) -> str` | 启动 HTTP 服务（等能力同 serve） |
-| `http.close(server)` | `(str) -> void` | 关闭 HTTP 服务 |
+| `http.serve(host, port[, arg])` | `(str, int[, any]) -> ptr` | 启动 HTTP 服务（见下方 4 种模式）；返回服务器指针 |
+| `http.listenAndServe(host, port[, dir])` | `(str, int[, str]) -> void` | 启动静态文件服务，`dir` 默认 `"."`，阻塞直到服务关闭 |
+| `http.close(server)` | `(ptr) -> void` | 关闭 HTTP 服务 |
+
+**serve() 的 4 种模式：**
+
+`http.serve()` 的行为取决于第三个参数 `arg` 的类型：
+
+| 模式 | arg 类型 | 行为 |
+|------|----------|------|
+| **Handler 函数** | `function` | 定义请求处理函数，接收请求字典，返回响应字符串/字典 |
+| **静态目录** | `str` | 将 `arg` 作为根目录提供静态文件服务 |
+| **路由字典** | `dict` | 将路径映射到响应文本：`{"/hello": "Hello!", "/api": "{...}"}` |
+| **默认** | 无 | 所有路径返回默认 "Hello" 响应 |
+
+**请求字典结构（Handler 函数接收的 `req` 参数）：**
+
+| 键 | 类型 | 说明 |
+|------|------|------|
+| `method` | `str` | HTTP 方法（如 `"GET"`、`"POST"`） |
+| `path` | `str` | 请求路径（如 `"/hello"`） |
+| `body` | `str` | 请求体 |
+| `headers` | `dict` | 请求头字典（字符串→字符串） |
+
+**Handler 函数返回值：**
+
+| 返回类型 | 效果 |
+|----------|------|
+| `str` | 状态码 200，`Content-Type: text/plain`，返回字符串作为响应体 |
+| `dict` | 可包含 `body`（响应体字符串）、`status`（状态码 int，可选）、`contentType`（Content-Type 字符串，可选）等字段 |
+| `void` | 状态码 204，无响应体 |
+
+**SSE 服务端推送：**
+
+当 handler 返回的字典包含 `{"stream": true}` 时，连接保持为 SSE（Server-Sent Events）流，可通过以下函数推送数据：
+
+| 函数 | 签名 | 说明 |
+|------|------|------|
+| `http.streamWrite(data)` | `(str) -> void` | 向当前 SSE 流写入数据 |
+| `http.streamEnd()` | `() -> void` | 结束当前 SSE 流 |
+
+**示例：**
+
+```al
+import http
+import time
+
+# Handler 模式
+function handleRequest(req) {
+  if req["method"] == "GET" {
+    return "Hello from A-Lang!"
+  }
+  return "Not Found"
+}
+
+server = http.serve("127.0.0.1", 8080, handleRequest)
+time.sleep(2000)
+http.close(server)
+```
+
+```al
+# SSE 流式示例
+function handleSSE(req) {
+  return {"stream": true}  # 保持连接
+}
+
+function producer() {
+  for i : range(5) {
+    http.streamWrite("data: event " + i + "\n\n")
+    time.sleep(500)
+  }
+  http.streamEnd()
+}
+
+server = http.serve("127.0.0.1", 8081, handleSSE)
+c = co producer()
+```
+
+```al
+# 静态文件服务
+http.listenAndServe("0.0.0.0", 3000, "/var/www")
+```
 
 **与协程集成：**
 
-所有网络 I/O 操作（`socket.tcpConnect`、`socket.tcpRecv`、`http.get` 等）会自动让出当前协程，在 I/O 完成后恢复执行。必须在 `co` 协程中使用：
+所有网络 I/O 操作（`http.get`、`http.post` 等）会自动让出当前协程，在 I/O 完成后恢复执行。必须在 `co` 协程中使用：
 
 ```al
 import http
 
-function fetch_data(url) {
+function fetchData(url) {
   response = http.get(url)
   return response
 }
 
-c = co fetch_data("http://example.com")
+c = co fetchData("http://example.com")
 result = c.result  # 等待协程完成
 <: result
 ```
 
-**TCP Echo 示例（socket 模块）：**
-```al
-import socket
-
-function echo_server(port) {
-  handle = socket.tcpListen("127.0.0.1", port)
-}
-
-function echo_client(port) {
-  conn = socket.tcpConnect("127.0.0.1", port)
-  socket.tcpSend(conn, "hello")
-  response = socket.tcpRecv(conn)
-  socket.tcpClose(conn)
-  return response
-}
-
-port = 19992
-s = co echo_server(port)
-c = co echo_client(port)
-result = c.result
-<: result
-```
-
-#### 12.3.3 math 模块（数学）
+#### 12.3.4 math 模块（数学）
 
 `math` 模块提供数学函数和常量，底层使用 libm（C 标准数学库）。
 
@@ -4609,7 +4703,7 @@ import math
 r = math.random()       # 0.0 ~ 1.0 随机值
 ```
 
-#### 12.3.4 fs 模块（文件系统）
+#### 12.3.5 fs 模块（文件系统）
 
 `fs` 模块提供文件 I/O 和路径操作功能。
 
@@ -4624,7 +4718,7 @@ import fs
 |------|------|------|
 | `fs.open(path, mode)` | `(str, str) -> FileObj` | 打开文件，返回文件对象（mode: "r"/"w"/"a" 等） |
 | `fs.readFile(path)` | `(str) -> str` | 读取整个文件内容 |
-| `fs.writeFile(path, content)` | `(str, str) -> int` | 写入文件，返回字节数 |
+| `fs.writeFile(path, content)` | `(str, str) -> bool` | 写入文件，返回是否成功 |
 | `fs.exists(path)` | `(str) -> bool` | 判断路径是否存在 |
 | `fs.remove(path)` | `(str) -> bool` | 删除文件 |
 | `fs.rename(old, new)` | `(str, str) -> bool` | 重命名文件 |
@@ -4670,7 +4764,7 @@ f.close()
 <: fs.cwd()                    # 当前工作目录
 ```
 
-#### 12.3.5 time 模块（时间）
+#### 12.3.6 time 模块（时间）
 
 `time` 模块提供时间戳、日期格式化和休眠功能。
 
@@ -4684,12 +4778,13 @@ import time
 | 函数 | 签名 | 说明 |
 |------|------|------|
 | `time.time()` | `() -> float` | 返回当前时间戳（秒，Unix epoch） |
+| `time.timeMs()` | `() -> int` | 返回当前时间戳（毫秒，Unix epoch） |
 | `time.timeNs()` | `() -> int` | 返回当前时间戳（纳秒） |
 | `time.sleep(delay)` | `(int|float) -> void` | 休眠；int=毫秒，float=秒 |
 | `time.strftime(format, timestamp)` | `(str, float) -> str` | 格式化时间戳为字符串 |
 | `time.localTime(timestamp)` | `(float) -> dict` | 转换为本地时间字典 |
 | `time.gmTime(timestamp)` | `(float) -> dict` | 转换为 UTC 时间字典 |
-| `time.clock()` | `() -> float` | 返回进程 CPU 时间（秒） |
+| `time.clock()` | `() -> float` | 返回单调时钟时间（秒，steady_clock，适合测量间隔） |
 
 `localTime`/`gmTime` 返回的字典包含以下字段：
 
@@ -4711,6 +4806,7 @@ import time
 
 ts = time.time()
 <: ts                          # 1700000000.0（示例）
+<: time.timeMs()               # 1700000000123（毫秒）
 
 d = time.localTime(ts)
 <: d.year                      # 2023
@@ -4722,7 +4818,7 @@ str = time.strftime("%Y-%m-%d %H:%M:%S", ts)
 time.sleep(1)                   # 休眠 1 秒
 ```
 
-#### 12.3.6 os 模块（操作系统）
+#### 12.3.7 os 模块（操作系统）
 
 `os` 模块提供操作系统交互功能（环境变量、进程、命令执行等）。
 
@@ -4745,16 +4841,17 @@ import os
 | `os.uname()` | `() -> dict` | 返回系统信息字典 |
 | `os.pid()` | `() -> int` | 返回当前进程 ID |
 | `os.ppid()` | `() -> int` | 返回父进程 ID |
+| `os.getTermSize()` | `() -> dict` | 返回终端尺寸字典 `{cols: int, rows: int}`（非 TTY 默认 80×24） |
 
 `os.uname()` 返回的字典包含以下字段：
 
-| 字段 | 说明 |
-|------|------|
-| `sysname` | 操作系统名称 |
-| `nodename` | 主机名 |
-| `release` | 内核版本 |
-| `version` | 内核版本字符串 |
-| `machine` | 硬件架构 |
+| 字段 | 类型 | 说明 |
+|------|------|------|
+| `sysname` | `str` | 操作系统名称 |
+| `nodename` | `str` | 主机名 |
+| `release` | `str` | 内核版本 |
+| `version` | `str` | 内核版本字符串 |
+| `machine` | `str` | 硬件架构 |
 
 **示例：**
 ```al
@@ -4769,9 +4866,12 @@ output = os.popen("echo hi", "r")
 
 info = os.uname()
 <: info.sysname                 # "Linux"
+
+term = os.getTermSize()
+<: "cols: " + term.cols + ", rows: " + term.rows
 ```
 
-#### 12.3.7 json 模块（JSON）
+#### 12.3.8 json 模块（JSON）
 
 `json` 模块提供 JSON 解析和序列化功能，底层使用 cJSON v1.7.18。
 
@@ -4785,9 +4885,9 @@ import json
 | 函数 | 签名 | 说明 |
 |------|------|------|
 | `json.parse(text)` | `(str) -> dict|list` | 解析 JSON 字符串为 对象 |
-| `json.stringify(value)` | `(dict|list) -> str` | 将 对象 序列化为 JSON 字符串 |
+| `json.stringify(value[, compact])` | `(dict|list[, bool]) -> str` | 将对象序列化为 JSON 字符串；`compact=true` 输出无格式紧凑文本 |
 | `json.loads(text)` | `(str) -> dict|list` | `parse` 的别名 |
-| `json.dumps(value)` | `(dict|list) -> str` | `stringify` 的别名 |
+| `json.dumps(value[, compact])` | `(dict|list[, bool]) -> str` | `stringify` 的别名 |
 
 **类型映射：**
 
@@ -4815,12 +4915,16 @@ obj = {"x": 1, "y": [2, 3]}
 str = json.stringify(obj)
 <: str                          # {"x":1,"y":[2,3]}
 
+# 紧凑格式（无换行缩进）
+str2 = json.stringify(obj, true)
+<: str2                         # {"x":1,"y":[2,3]}
+
 # 别名用法
 data2 = json.loads("[1, 2, 3]")
 <: data2.len                    # 3
 ```
 
-#### 12.3.8 pty 模块（伪终端）
+#### 12.3.9 pty 模块（伪终端）
 
 `pty` 模块提供伪终端（pseudo-terminal）功能，通过 Linux `forkpty()` 系统调用创建 PTY 对（master/slave），
 用于驱动基于 TTY 的交互式程序。支持字符级输入模拟和超时读取。
@@ -4880,7 +4984,7 @@ result = p2.read(1000)
 p2.close()
 ```
 
-#### 12.3.9 sys 模块（系统与调试钩子）
+#### 12.3.10 sys 模块（系统与调试钩子）
 
 `sys` 模块提供系统级信息访问和执行追踪钩子（trace hook）功能。`sys.setTrace()` 可安装回调函数，在函数调用、行执行、函数返回和异常抛出时触发，用于调试、性能分析和代码覆盖率等场景。
 
@@ -4960,7 +5064,7 @@ sys.clearTrace()
 
 ---
 
-#### 12.3.10 debug 模块（交互式调试器）
+#### 12.3.11 debug 模块（交互式调试器）
 
 `debug` 模块提供交互式调试功能，参照 Python 的 pdb 模块设计。支持断点设置、逐步执行、帧栈检查和表达式求值等调试操作。
 
