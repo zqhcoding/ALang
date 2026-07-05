@@ -3293,10 +3293,28 @@ Slot VM::EvalInFrame(int depth, const std::string &expr) {
     }
   }
 
-  // Complex expressions not yet supported — return void for now
-  Slot s;
-  s.type = SlotVoid;
-  return s;
+  // Complex expression: evaluate using EvalOrExec with local variable dict
+  auto *localsDict = GcNew<Dict>();
+  auto *localsObj = GcNew<Object>();
+  localsObj->className = "dict";
+  localsObj->classCodeIndex = 0;
+  localsObj->dictData = localsDict;
+
+  for (size_t i = 0; i < c.symbols.size() && i < f.vars.size(); ++i) {
+    if (f.vars[i].type != SlotInvalid && f.vars[i].type != SlotEnd) {
+      GcString *varKey = InternString(c.symbols[i].c_str());
+      localsDict->entries[Slot::WrapString(varKey)] = f.vars[i];
+    }
+  }
+
+  Object *globalObj = f.moduleObject;
+  Slot result;
+  try {
+    result = EvalOrExec(expr.c_str(), globalObj, localsObj, true);
+  } catch (...) {
+    result.type = SlotVoid;
+  }
+  return result;
 }
 
 void VM::SetDebugStepMode(int mode) {

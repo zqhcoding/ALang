@@ -48,7 +48,16 @@ x = 42
 resultX = debug.printExpr("x")
 assert(resultX == 42, "printExpr should evaluate 'x' to 42")
 
-# Test 9: setHook/getHook
+# Test 9: printExpr — evaluate string variable
+y = "hello"
+resultY = debug.printExpr("y")
+assert(resultY == "hello", "printExpr should evaluate 'y' to 'hello'")
+
+# Test 10: printExpr — evaluate complex expression (arithmetic)
+resultExpr = debug.printExpr("x + 8")
+assert(resultExpr == 50, "printExpr should evaluate 'x + 8' to 50")
+
+# Test 11: setHook/getHook
 hook = debug.getHook()
 assert(hook == void, "hook should be void before setHook")
 

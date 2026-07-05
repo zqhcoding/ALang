@@ -49,7 +49,8 @@ LangSlot ConvertVmSlotToAlangSlot(VM *vm, const Slot &slot) {
     }
     case SlotString: {
       result.type = LANG_SLOT_STRING;
-      result.value.strVal = slot.value.str_;
+      // strdup so ConvertAlangSlotToVmSlot can safely free() it
+      result.value.strVal = strdup(slot.value.str_ ? slot.value.str_ : "");
       break;
     }
     case SlotPtr: {
