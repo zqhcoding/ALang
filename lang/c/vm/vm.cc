@@ -2993,29 +2993,6 @@ Frame *VM::PushFrame(size_t codeIndex) {
   frame.type = callCode.type;
   frame.code = codeIndex;
   frame.pc = 0;
-  // Clear child slots of all GC-managed objects BEFORE destroying the slots
-  // themselves. This prevents cascading GcUnref during vector::clear()/assign():
-  // if Object X's destructor frees Object Y (via attrs/dict/array elements),
-  // but Object Y is also referenced by another Slot in the same container,
-  // that other Slot's destructor would use-after-free Object Y.
-  {
-    auto &gc = GcCollector::instance();
-    for (auto &s : frame.slots) {
-      if (auto *h = s.GcPtr()) { gc.ClearChildSlots(h); }
-    }
-    for (auto &nv : frame.names) {
-      if (auto *h = nv.second.GcPtr()) { gc.ClearChildSlots(h); }
-    }
-    for (auto &s : frame.savedVars) {
-      if (auto *h = s.GcPtr()) { gc.ClearChildSlots(h); }
-    }
-    for (auto &ov : frame.initializerOverrides) {
-      if (auto *h = ov.second.GcPtr()) { gc.ClearChildSlots(h); }
-    }
-    for (auto &s : frame.vars) {
-      if (auto *h = s.GcPtr()) { gc.ClearChildSlots(h); }
-    }
-  }
   frame.slots.clear();
   frame.vars.assign(callCode.symbols.size(), Slot());
   for (auto &v : frame.vars) {

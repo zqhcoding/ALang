@@ -214,6 +214,10 @@ inline void GcUnref(GcHeader *h) {
     return;
   }
   if (--h->refcount == 0) {
+    // Clear all child slots before freeing, so the object's destructor
+    // doesn't cascade GcUnref into sibling objects that are also being
+    // destroyed (e.g. during vector<Slot>::clear()).
+    GcCollector::instance().ClearChildSlots(h);
     GcCollector::instance().FreeObject(h);
   }
 }
