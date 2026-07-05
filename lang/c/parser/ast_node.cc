@@ -356,6 +356,19 @@ const std::string ToString(StmtConstPtr stmt) {
   }
 }
 
+namespace {
+
+struct AstPoolCleaner {
+  ~AstPoolCleaner() {
+    ClearExprPool();
+    ClearStmtPool();
+  }
+};
+
+static AstPoolCleaner poolCleaner;
+
+}  // namespace
+
 const std::string ToString(ExprConstPtr expr) {
   if (expr == nullptr) {
     return "Expr{null}";
