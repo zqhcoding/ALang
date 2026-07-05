@@ -100,7 +100,8 @@ ModuleInfo *ModuleLoader::LoadModule(const std::string &moduleName, const std::s
     auto info = std::make_unique<ModuleInfo>();
     info->name = moduleName;
     info->filepath = filepath;
-    info->isNative = true;  // Treat as pre-compiled (skip source parsing)
+    info->isAlc = true;
+    info->isNative = false;  // .alc is bytecode, not native .so
     info->nativePath = filepath;
     loadedModules_[moduleName] = std::move(info);
     LOG_OUT << "Loading pre-compiled .alc module: " << moduleName << " from " << filepath;

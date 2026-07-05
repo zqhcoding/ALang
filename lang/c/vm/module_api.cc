@@ -129,6 +129,7 @@ Slot ConvertAlangSlotToVmSlot(VM *vm, const LangSlot &aslot) {
       s.value.offset = ref->codeIndex;
       s.ext.funcExt_.module_ = ref->moduleObj;
       s.ext.funcExt_.upvalues_ = static_cast<Upvalue **>(ref->upvalues);
+      delete ref;  // Free the LangFuncRef allocated by ConvertVmSlotToAlangSlot
       return s;
     }
     case LANG_SLOT_VOID: {

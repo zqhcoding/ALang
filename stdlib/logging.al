@@ -25,6 +25,16 @@ function formatMessage(name, level, message) {
     return "[" + name + "] " + lvl + ": " + message
 }
 
+# Helper: get or create a named logger dict
+function ensureLogger(name) {
+    if _loggers.contains(name) {
+        return _loggers[name]
+    }
+    loggerDict = {"name": name, "level": WARNING}
+    _loggers.put(name, loggerDict)
+    return loggerDict
+}
+
 # Root logger output function
 function rootLog(level, message) {
     if level >= _rootLevel {
@@ -35,14 +45,7 @@ function rootLog(level, message) {
 
 # Named logger output function
 function namedLog(name, level, message) {
-    loggerDict = void
-    if _loggers.contains(name) {
-        loggerDict = _loggers[name]
-    }
-    if loggerDict == void {
-        loggerDict = {"name": name, "level": WARNING, "handlers": []}
-        _loggers.put(name, loggerDict)
-    }
+    loggerDict = ensureLogger(name)
     lvl = loggerDict["level"]
     if lvl == void { lvl = _rootLevel }
     if level >= lvl {
@@ -58,15 +61,7 @@ function basicConfig(level) {
 
 # Get a named logger (returns dict)
 function getLogger(name) {
-    loggerDict = void
-    if _loggers.contains(name) {
-        loggerDict = _loggers[name]
-    }
-    if loggerDict == void {
-        loggerDict = {"name": name, "level": WARNING, "handlers": []}
-        _loggers.put(name, loggerDict)
-    }
-    return loggerDict
+    return ensureLogger(name)
 }
 
 # Convenience functions for root logger

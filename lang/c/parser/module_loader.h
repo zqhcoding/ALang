@@ -32,7 +32,8 @@ struct ModuleInfo {
   std::string name;        // Module name (e.g., "module_a")
   std::string filepath;    // Full path to module file
   bool isNative{false};    // true for .so native modules
-  std::string nativePath;  // Path to .so file (if isNative)
+  bool isAlc{false};       // true for .alc pre-compiled bytecode modules
+  std::string nativePath;  // Path to .so/.alc file (if isNative or isAlc)
 
   // Exported symbols (collected from module-level statements)
   std::vector<std::string> exportedVars;     // Global variables

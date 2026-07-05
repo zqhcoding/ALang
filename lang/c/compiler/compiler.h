@@ -365,7 +365,8 @@ class Compiler {
     std::vector<ExprConstPtr> varDefaults;  // Default value expressions (null means no default)
     std::vector<bool> varPrivate;           // Parallel to varNames[], true if _-prefix (private)
     bool isNative{false};                   // true for .so native modules
-    std::string nativePath;                 // Path to .so file (if isNative)
+    bool isAlc{false};                      // true for .alc pre-compiled bytecode modules
+    std::string nativePath;                 // Path to .so/.alc file (if isNative or isAlc)
     std::unordered_set<std::string> classNames;  // Class names defined in this module
   };
   std::map<std::string, ModuleInfo> moduleInfos_;

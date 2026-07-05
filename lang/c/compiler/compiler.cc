@@ -3289,7 +3289,8 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
     // Store module info (minimal — no exported symbols known at compile time)
     {
       ModuleInfo info;
-      info.isNative = true;  // Treat as pre-compiled (no source parsing)
+      info.isAlc = true;
+      info.isNative = false;
       info.nativePath = moduleFile;
       moduleInfos_[moduleName] = info;
     }

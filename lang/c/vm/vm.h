@@ -1089,6 +1089,8 @@ class VM {
   Slot GetDebugCallback() const;
   void CheckDebugBreak();
   void UpdateDebugActive();
+  size_t LoadAlcBytecode(const std::string &alcPath, const std::string &moduleName,
+                          const std::string &sourcePath = "");
 
   void ReportError(const std::string &msg);
 

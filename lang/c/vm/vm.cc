@@ -3297,6 +3297,19 @@ void VM::UpdateDebugActive() {
   debugActive_ = !debugPaused_ && debugCallback_.type == SlotFunction && (!breakPoints_.empty() || debugStepMode_ != 0);
 }
 
+size_t VM::LoadAlcBytecode(const std::string &alcPath, const std::string &moduleName,
+                            const std::string &sourcePath) {
+  auto alcCache = std::make_unique<compiler::BytecodeCache>();
+  std::vector<compiler::Code> alcModuleCodes;
+  compiler::CachedHeader alcCachedHeader;
+  if (alcCache->IsValid(alcPath, sourcePath, sourcePath.empty()) && alcCache->Load(alcPath, alcModuleCodes, alcCachedHeader)) {
+    size_t codeIndex = LoadModuleCodes(alcModuleCodes, moduleName);
+    alcCachePool_.push_back(std::move(alcCache));
+    return codeIndex;
+  }
+  return 0;
+}
+
 Slot VM::GetDebugCallback() const {
   return debugCallback_;
 }
@@ -5656,12 +5669,8 @@ void VM::InstImportModule(ssize_t offset) {
     // Check if FindModuleFile returned a .alc file — load bytecode directly
     if (!moduleFile.empty() && moduleFile.size() >= 4 &&
         moduleFile.substr(moduleFile.size() - 4) == ".alc") {
-      auto alcCache = std::make_unique<compiler::BytecodeCache>();
-      std::vector<compiler::Code> alcModuleCodes;
-      compiler::CachedHeader alcCachedHeader;
-      if (alcCache->IsValid(moduleFile, "", true) && alcCache->Load(moduleFile, alcModuleCodes, alcCachedHeader)) {
-        moduleCodeIndex = LoadModuleCodes(alcModuleCodes, moduleName);
-        alcCachePool_.push_back(std::move(alcCache));
+      moduleCodeIndex = LoadAlcBytecode(moduleFile, moduleName);
+      if (moduleCodeIndex != 0) {
         LOG_OUT << "Module '" << moduleName << "' loaded from pre-compiled .alc: " << moduleFile;
         InitImportedModule(moduleCodeIndex, moduleName, pairCount, argsSize);
         return;
@@ -5681,12 +5690,8 @@ void VM::InstImportModule(ssize_t offset) {
         }
       }
       if (!alcFile.empty()) {
-        auto alcCache = std::make_unique<compiler::BytecodeCache>();
-        std::vector<compiler::Code> alcModuleCodes;
-        compiler::CachedHeader alcCachedHeader;
-        if (alcCache->IsValid(alcFile, "", true) && alcCache->Load(alcFile, alcModuleCodes, alcCachedHeader)) {
-          moduleCodeIndex = LoadModuleCodes(alcModuleCodes, moduleName);
-          alcCachePool_.push_back(std::move(alcCache));
+        moduleCodeIndex = LoadAlcBytecode(alcFile, moduleName);
+        if (moduleCodeIndex != 0) {
           LOG_OUT << "Module '" << moduleName << "' loaded from standalone .alc: " << alcFile;
           InitImportedModule(moduleCodeIndex, moduleName, pairCount, argsSize);
           return;
@@ -5713,19 +5718,11 @@ void VM::InstImportModule(ssize_t offset) {
     }
 
     // Try loading from .alc cache first
-    auto modCache = std::make_unique<compiler::BytecodeCache>();
-    std::string cachePath = modCache->GetCachePath(moduleName, moduleFile);
-
-    if (modCache->IsValid(cachePath, moduleFile)) {
-      std::vector<compiler::Code> moduleCodes;
-      compiler::CachedHeader cachedHeader;
-      if (modCache->Load(cachePath, moduleCodes, cachedHeader)) {
-        // LoadModuleCodes must run while modCache (and its stablePool_) is alive,
-        // because StabilizeConstants reads const char* pointers from stablePool_.
-        moduleCodeIndex = LoadModuleCodes(moduleCodes, moduleName);
-        alcCachePool_.push_back(std::move(modCache));
-        LOG_OUT << "Loaded module '" << moduleName << "' from .alc cache: " << cachePath;
-      }
+    compiler::BytecodeCache pathCache;
+    std::string cachePath = pathCache.GetCachePath(moduleName, moduleFile);
+    moduleCodeIndex = LoadAlcBytecode(cachePath, moduleName, moduleFile);
+    if (moduleCodeIndex != 0) {
+      LOG_OUT << "Loaded module '" << moduleName << "' from .alc cache: " << cachePath;
     }
 
     if (moduleCodeIndex == 0) {
