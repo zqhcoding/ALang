@@ -2354,30 +2354,31 @@ Slot VM::CallFunctionAndReturn(size_t codeIndex, Object *moduleObject, Upvalue *
 
   // Local execution loop: run instructions until frameDepth_ drops back
   // to savedFrameDepth, which means the function has returned.
-  while (frameDepth_ > savedFrameDepth) {
-    frame_ = &frameStack_[frameDepth_ - 1];
-    AnchorIP();
-    while (ip_ < ipEnd_) {
-      ssize_t offset = ip_->offset;
-      int instType = ip_->inst;
-      ++ip_;
-      frame_->pc = ip_ - frame_->instsBase;
+  try {
+    while (frameDepth_ > savedFrameDepth) {
+      frame_ = &frameStack_[frameDepth_ - 1];
+      AnchorIP();
+      while (ip_ < ipEnd_) {
+        ssize_t offset = ip_->offset;
+        int instType = ip_->inst;
+        ++ip_;
+        frame_->pc = ip_ - frame_->instsBase;
 
-      // Trace hook: "line" event in local execution loop
-      if (traceActive_) {
-        int curLineno = (ip_ - 1)->lineno;
-        if (curLineno != lastTraceLineno_ && curLineno > 0) {
-          lastTraceLineno_ = curLineno;
-          CallTraceHook("line", Slot());
+        // Trace hook: "line" event in local execution loop
+        if (traceActive_) {
+          int curLineno = (ip_ - 1)->lineno;
+          if (curLineno != lastTraceLineno_ && curLineno > 0) {
+            lastTraceLineno_ = curLineno;
+            CallTraceHook("line", Slot());
+          }
         }
-      }
 
-      // Debug breakpoint/step check in local execution loop
-      if (debugActive_) {
-        CheckDebugBreak();
-      }
+        // Debug breakpoint/step check in local execution loop
+        if (debugActive_) {
+          CheckDebugBreak();
+        }
 
-      switch (instType) {
+        switch (instType) {
 #define INSTRUCTION(I) \
   case Inst_##I:       \
     Inst##I(offset);   \
@@ -2385,22 +2386,29 @@ Slot VM::CallFunctionAndReturn(size_t codeIndex, Object *moduleObject, Upvalue *
 #include "compiler/instruction.list"
 #include "compiler/instruction_opt.list"
 #undef INSTRUCTION
-        case Inst_End:
+          case Inst_End:
+            break;
+          default:
+            throw RuntimeError("error: internal VM error", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+                               GetCurrentColLen());
+        }
+
+        // If the function returned (frameDepth_ dropped), break inner loop
+        if (frameDepth_ <= savedFrameDepth) {
           break;
-        default:
-          throw RuntimeError("error: internal VM error", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
-                             GetCurrentColLen());
-      }
+        }
 
-      // If the function returned (frameDepth_ dropped), break inner loop
-      if (frameDepth_ <= savedFrameDepth) {
-        break;
+        // Re-anchor if frame changed (e.g., after PushFrame or PopFrame from nested calls)
+        frame_ = &frameStack_[frameDepth_ - 1];
+        AnchorIP();
       }
-
-      // Re-anchor if frame changed (e.g., after PushFrame or PopFrame from nested calls)
-      frame_ = &frameStack_[frameDepth_ - 1];
-      AnchorIP();
     }
+  } catch (Exception &ex) {
+    // Fire "exception" trace event in local execution loop
+    if (traceActive_) {
+      CallTraceHook("exception", ex.value());
+    }
+    throw;  // Re-throw so caller can handle it
   }
 
   // The result was pushed onto the caller frame's stack by InstReturnVal
@@ -6106,6 +6114,11 @@ void VM::InstCallDirect(ssize_t offset) {
 
     // Self-recursive fast path: reuse current frame, save/restore vars
     if (codeIndex == frame_->code) {
+      // Self-recursive call — fire "call" trace event before resetting frame
+      if (traceActive_) {
+        lastTraceLineno_ = 0;
+        CallTraceHook("call", Slot::WrapString(InternString(callCode.name.c_str())));
+      }
       // Bit 63: 1 = vars saved, 0 = tail call (no save needed)
       bool isTailCall = (ip_ < ipEnd_ && (ip_->inst == Inst_ReturnVal || ip_->inst == Inst_LoadLocalReturn ||
                                           ip_->inst == Inst_BinaryAddReturn));
@@ -6180,6 +6193,10 @@ void VM::InstCallDirectLocalConstSub(ssize_t offset) {
 
   // Self-recursive fast path: reuse frame, save/restore vars
   if (codeIndex == frame_->code) {
+    if (traceActive_) {
+      lastTraceLineno_ = 0;
+      CallTraceHook("call", Slot::WrapString(InternString(codes_[codeIndex].name.c_str())));
+    }
     // Bit 63: 1 = vars saved, 0 = tail call (no save needed)
     bool isTailCall = (ip_ < ipEnd_ && (ip_->inst == Inst_ReturnVal || ip_->inst == Inst_LoadLocalReturn ||
                                         ip_->inst == Inst_BinaryAddReturn));
@@ -7240,6 +7257,11 @@ void VM::InstCallMethod(ssize_t offset) {
       frame_->moduleObject = static_cast<Object *>(callable.ext.funcExt_.module_);
       frame_->upvalues = callable.ext.funcExt_.upvalues_;
 
+      if (traceActive_) {
+        lastTraceLineno_ = 0;
+        CallTraceHook("call", Slot::WrapString(InternString(methodName.c_str())));
+      }
+
       // For class instance methods, push 'this' (receiver) as vars[0];
       // user args follow at vars[1..]. For module function calls
       // (module.func()), don't push 'this' — the function expects
@@ -7368,6 +7390,11 @@ void VM::InstCallMethod(ssize_t offset) {
   // Copy other arguments (in order from bottom)
   for (size_t i = 0; i < argsSize; ++i) {
     frame_->vars[i + 1] = *(callerStack.rbegin() + argsSize - 1 - i);
+  }
+
+  if (traceActive_) {
+    lastTraceLineno_ = 0;
+    CallTraceHook("call", Slot::WrapString(InternString(methodName.c_str())));
   }
 
   // Restore closure for inherited methods
@@ -7518,6 +7545,11 @@ void VM::InstCallMethodExplicit(ssize_t offset) {
   // Copy other arguments (in order from bottom)
   for (size_t i = 0; i < argsSize; ++i) {
     frame_->vars[i + 1] = *(callerStack.rbegin() + argsSize - 1 - i);
+  }
+
+  if (traceActive_) {
+    lastTraceLineno_ = 0;
+    CallTraceHook("call", Slot::WrapString(InternString(methodName.c_str())));
   }
 
   // Restore closure for inherited methods (same logic as CallMethod)
@@ -9200,6 +9232,10 @@ void VM::InstTailCallSelf(ssize_t offset) {
   }
   // Jump to start of function — no returnStack push means this is a true tail call.
   // Non-tail self-recursive calls in the same chain keep their returnStack entries.
+  if (traceActive_) {
+    lastTraceLineno_ = 0;
+    CallTraceHook("call", Slot::WrapString(InternString(code().name.c_str())));
+  }
   frame_->pc = 0;
   AnchorIP();
 }
