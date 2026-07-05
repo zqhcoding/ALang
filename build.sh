@@ -196,7 +196,7 @@ collect_to_dir() {
   local need_patchelf="$2"
 
   # Clean target directory before copy
-  rm -rf "${target_dir:?}/"*
+  rm -rf "${target_dir:?}/"* || true
 
   mkdir -p "${target_dir}/bin" "${target_dir}/lib"
 
