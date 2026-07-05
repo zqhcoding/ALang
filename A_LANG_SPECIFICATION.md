@@ -4960,6 +4960,79 @@ sys.clearTrace()
 
 ---
 
+#### 12.3.10 debug 模块（交互式调试器）
+
+`debug` 模块提供交互式调试功能，参照 Python 的 pdb 模块设计。支持断点设置、逐步执行、帧栈检查和表达式求值等调试操作。
+
+**导入方式：**
+```al
+import debug
+```
+
+**模块级函数：**
+
+| 函数 | 签名 | 说明 |
+|------|------|------|
+| `debug.breakPoint(filename, lineno)` | `(str, int) -> void` | 在指定文件行号设置断点 |
+| `debug.clearBreakPoint(filename, lineno)` | `(str, int) -> void` | 清除指定文件行号的断点 |
+| `debug.clearAllBreakPoints()` | `() -> void` | 清除所有断点 |
+| `debug.breakPoints()` | `() -> list` | 返回所有断点列表（每项为包含 `file` 和 `lineno` 的 dict） |
+| `debug.where()` | `() -> list` | 返回当前帧栈信息列表（每项为 frame dict） |
+| `debug.step()` | `() -> void` | 进入逐步模式（stop at every line） |
+| `debug.next()` | `() -> void` | 步过模式（stop at next line in same frame depth） |
+| `debug.continueExec()` | `() -> void` | 继续执行（run until next breakpoint） |
+| `debug.printExpr(expr)` | `(str) -> Slot` | 在当前帧上下文中求值表达式字符串 |
+| `debug.setHook(func)` | `(function) -> void` | 设置调试回调函数 |
+| `debug.getHook()` | `() -> function\|void` | 获取当前调试回调函数 |
+
+**断点与步进机制：**
+
+断点和步进通过 VM 内部的 `CheckDebugBreak()` 实现。在每条指令的行号变化时（同 trace hook 的 "line" 事件检测），VM 检查：
+
+1. **断点匹配**：当前文件的行号是否命中 `breakPoints_` 表中的某个断点
+2. **步进模式**：
+   - `step`（step into）：每行都暂停
+   - `next`（step over）：仅在帧深度 ≤ 原始帧深度时暂停
+   - `continueExec`：仅在断点命中时暂停
+
+命中断点或步进触发时，VM 调用已注册的 `debugCallback_` 函数，传递三个参数：
+- `eventType`：`"breakPoint"` 或 `"step"`
+- `filename`：当前源文件路径
+- `lineno`：当前行号
+
+回调函数可在暂停期间使用 `debug.where()`、`debug.printExpr()` 等检查程序状态，然后通过 `debug.step()`/`debug.next()`/`debug.continueExec()` 控制后续执行。
+
+**where() 返回的帧 dict 结构：**
+
+| 键 | 类型 | 说明 |
+|------|------|------|
+| `filename` | `str` | 源文件路径 |
+| `lineno` | `int` | 当前行号 |
+| `codeName` | `str` | 函数/模块/类名称 |
+| `codeType` | `str` | 代码类型：`"function"`、`"module"`、`"class"`、`"block"` |
+| `locals` | `dict` | 当前帧的局部变量（变量名 → 值） |
+
+**示例：**
+```al
+import debug
+
+# Set breakpoint at line 5 of target script
+debug.breakPoint("target.al", 5)
+
+# Define debug callback — called when breakpoint/step triggers
+function onDebug(eventType, filename, lineno) {
+  <: "[" + eventType + "] " + filename + ":" + lineno
+  frames = debug.where()
+  <: "Frame depth: " + frames.len
+  # Continue execution after inspection
+  debug.continueExec()
+}
+
+debug.setHook(onDebug)
+```
+
+---
+
 ### 12.4 内置源码模块（stdlib）
 
 内置源码模块是以 A-Lang 语言本身编写的标准库模块，编译为 `.alc` 字节码后打包到 `output/lib/` 目录中。与原生 `.so` 模块不同，内置源码模块使用 A-Lang 语言实现，通过 `import module_name` 导入后与原生模块行为一致——用户无需关心模块的实现方式。
