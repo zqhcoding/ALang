@@ -2,8 +2,8 @@
 # SPEC §13.8: 协程状态 — verify .state returns correct strings for each state
 
 # CORO_READY → "ready": coroutine created but not yet run
-function empty() { return 42 }
-c = co empty()
+function Empty() { return 42 }
+c = co Empty()
 s = c.state
 assert(s == "ready" || s == "running")
 r = c.result
@@ -14,7 +14,7 @@ assert(c.done == true)
 assert(c.state == "done")
 
 # CORO_SUSPENDED → "suspended": after yield
-function slow(n) {
+function Slow(n) {
   i = 0
   while i < n {
     if i % 10 == 0 { yield }
@@ -22,7 +22,7 @@ function slow(n) {
   }
   return i
 }
-c2 = co slow(100)
+c2 = co Slow(100)
 # At this point c2 may be ready, running, or suspended
 s2 = c2.state
 assert(s2 == "ready" || s2 == "running" || s2 == "suspended")

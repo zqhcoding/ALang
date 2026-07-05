@@ -6,7 +6,7 @@ _LOW_GC = 500
 _PASS = 0
 _FAIL = 0
 
-function check(name, cond) {
+function Check(name, cond) {
   extern _PASS
   extern _FAIL
   if cond {
@@ -18,7 +18,7 @@ function check(name, cond) {
   }
 }
 
-function gcTrigger(count) {
+function GcTrigger(count) {
   _garbage = []
   for i : range(count) {
     _garbage.append(str(i))
@@ -33,7 +33,7 @@ function TestStringConcatGC() {
       _s = _s[0:100]
     }
   }
-  check("string concat under GC pressure", type(_s).name == "str")
+  Check("string concat under GC pressure", type(_s).name == "str")
 }
 
 function TestArrayAddGC() {
@@ -41,8 +41,8 @@ function TestArrayAddGC() {
   for i : range(500) {
     _arr = _arr + [i]
   }
-  check("array concat under GC pressure", len(_arr) == 500)
-  check("array elements correct", _arr[499] == 499)
+  Check("array concat under GC pressure", len(_arr) == 500)
+  Check("array elements correct", _arr[499] == 499)
 }
 
 function TestMixedGC() {
@@ -55,7 +55,7 @@ function TestMixedGC() {
       _items = []
     }
   }
-  check("mixed string+array GC", type(_result).name == "str")
+  Check("mixed string+array GC", type(_result).name == "str")
 }
 
 function TestStringIncConstGC() {
@@ -66,10 +66,10 @@ function TestStringIncConstGC() {
       _s = _s[0:50]
     }
   }
-  check("string += const under GC", type(_s).name == "str")
+  Check("string += const under GC", type(_s).name == "str")
 }
 
-function makeString(prefix, n) {
+function MakeString(prefix, n) {
   _r = prefix
   for i : range(n) {
     _r = _r + str(i) + "|"
@@ -78,10 +78,10 @@ function makeString(prefix, n) {
 }
 
 function TestNestedConcatGC() {
-  _a = makeString("a", 100)
-  _b = makeString("b", 100)
-  _c = _a + _b + makeString("c", 100)
-  check("nested concat under GC", len(_c) > 0)
+  _a = MakeString("a", 100)
+  _b = MakeString("b", 100)
+  _c = _a + _b + MakeString("c", 100)
+  Check("nested concat under GC", len(_c) > 0)
 }
 
 function TestBinaryOpsGC() {
@@ -91,7 +91,7 @@ function TestBinaryOpsGC() {
     _x = _x - 1
     _y = _y * 2 / 3 + 1
   }
-  check("binary ops under GC pressure", _x == 900)
+  Check("binary ops under GC pressure", _x == 900)
 }
 
 function TestLargeStringGC() {
@@ -103,7 +103,7 @@ function TestLargeStringGC() {
   for _s : _parts {
     _combined = _combined + _s + ";"
   }
-  check("large string concat under GC", len(_combined) > 1000)
+  Check("large string concat under GC", len(_combined) > 1000)
 }
 
 function TestFStringGC() {
@@ -111,10 +111,10 @@ function TestFStringGC() {
   for i : range(200) {
     _r = %"iteration {i}: value={i*2}, cubed={i*i*i}"
     if i % 10 == 0 {
-      gcTrigger(10)
+      GcTrigger(10)
     }
   }
-  check("f-string under GC pressure", type(_r).name == "str")
+  Check("f-string under GC pressure", type(_r).name == "str")
 }
 
 function TestStringJoinGC() {
@@ -123,7 +123,7 @@ function TestStringJoinGC() {
     _words.append("word" + str(i))
   }
   _joined = _words.join(" ")
-  check("string join under GC", len(_joined) > 0)
+  Check("string join under GC", len(_joined) > 0)
 }
 
 function TestRapidStringGC() {
@@ -134,7 +134,7 @@ function TestRapidStringGC() {
       _s = _s[::-1]
     }
   }
-  check("rapid string ops under GC", len(_s) == 500)
+  Check("rapid string ops under GC", len(_s) == 500)
 }
 
 <: "\n=== GC Stress Tests ==="

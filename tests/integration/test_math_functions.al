@@ -1,7 +1,7 @@
 #!al
 # Test math functions as comprehensive example
 
-function abs(x) {
+function Abs(x) {
   if x < 0 {
     return -x
   }
@@ -11,17 +11,17 @@ function abs(x) {
 function TestAbs() {
   <: "Test abs function:\n"
 
-  <: %"  abs(5) = {abs(5)}\n"
-  <: %"  abs(-5) = {abs(-5)}\n"
-  <: %"  abs(0) = {abs(0)}\n"
+  <: %"  Abs(5) = {Abs(5)}\n"
+  <: %"  Abs(-5) = {Abs(-5)}\n"
+  <: %"  Abs(0) = {Abs(0)}\n"
 
-  assert(abs(-5) == 5)
-  if abs(-5) == 5 {
+  assert(Abs(-5) == 5)
+  if Abs(-5) == 5 {
     <: "  PASS: abs function\n"
   }
 }
 
-function sign(x) {
+function Sign(x) {
   if x > 0 {
     return 1
   } else if x < 0 {
@@ -33,17 +33,17 @@ function sign(x) {
 function TestSign() {
   <: "\nTest sign function:\n"
 
-  <: %"  sign(10) = {sign(10)}\n"
-  <: %"  sign(-10) = {sign(-10)}\n"
-  <: %"  sign(0) = {sign(0)}\n"
+  <: %"  Sign(10) = {Sign(10)}\n"
+  <: %"  Sign(-10) = {Sign(-10)}\n"
+  <: %"  Sign(0) = {Sign(0)}\n"
 
-  assert(sign(10) == 1 && sign(-10) == -1 && sign(0) == 0)
-  if sign(10) == 1 && sign(-10) == -1 && sign(0) == 0 {
+  assert(Sign(10) == 1 && Sign(-10) == -1 && Sign(0) == 0)
+  if Sign(10) == 1 && Sign(-10) == -1 && Sign(0) == 0 {
     <: "  PASS: sign function\n"
   }
 }
 
-function gcd(a, b) {
+function Gcd(a, b) {
   while b != 0 {
     temp = b
     b = a % b
@@ -55,28 +55,28 @@ function gcd(a, b) {
 function TestGcd() {
   <: "\nTest gcd function:\n"
 
-  <: %"  gcd(12, 8) = {gcd(12, 8)}\n"
-  <: %"  gcd(15, 10) = {gcd(15, 10)}\n"
-  <: %"  gcd(100, 25) = {gcd(100, 25)}\n"
+  <: %"  Gcd(12, 8) = {Gcd(12, 8)}\n"
+  <: %"  Gcd(15, 10) = {Gcd(15, 10)}\n"
+  <: %"  Gcd(100, 25) = {Gcd(100, 25)}\n"
 
-  assert(gcd(12, 8) == 4 && gcd(100, 25) == 25)
-  if gcd(12, 8) == 4 && gcd(100, 25) == 25 {
+  assert(Gcd(12, 8) == 4 && Gcd(100, 25) == 25)
+  if Gcd(12, 8) == 4 && Gcd(100, 25) == 25 {
     <: "  PASS: gcd function\n"
   }
 }
 
-function lcm(a, b) {
-  return abs(a * b) / gcd(a, b)
+function Lcm(a, b) {
+  return Abs(a * b) / Gcd(a, b)
 }
 
 function TestLcm() {
   <: "\nTest lcm function:\n"
 
-  <: %"  lcm(4, 6) = {lcm(4, 6)}\n"
-  <: %"  lcm(3, 5) = {lcm(3, 5)}\n"
+  <: %"  Lcm(4, 6) = {Lcm(4, 6)}\n"
+  <: %"  Lcm(3, 5) = {Lcm(3, 5)}\n"
 
-  assert(lcm(4, 6) == 12)
-  if lcm(4, 6) == 12 {
+  assert(Lcm(4, 6) == 12)
+  if Lcm(4, 6) == 12 {
     <: "  PASS: lcm function\n"
   }
 }
@@ -116,7 +116,7 @@ function TestIsPrime() {
   }
 }
 
-function factorial(n) {
+function Factorial(n) {
   if n <= 1 {
     return 1
   }
@@ -132,18 +132,18 @@ function factorial(n) {
 function TestFactorial() {
   <: "\nTest factorial function:\n"
 
-  <: %"  factorial(0) = {factorial(0)}\n"
-  <: %"  factorial(1) = {factorial(1)}\n"
-  <: %"  factorial(5) = {factorial(5)}\n"
-  <: %"  factorial(10) = {factorial(10)}\n"
+  <: %"  Factorial(0) = {Factorial(0)}\n"
+  <: %"  Factorial(1) = {Factorial(1)}\n"
+  <: %"  Factorial(5) = {Factorial(5)}\n"
+  <: %"  Factorial(10) = {Factorial(10)}\n"
 
-  assert(factorial(5) == 120 && factorial(10) == 3628800)
-  if factorial(5) == 120 && factorial(10) == 3628800 {
+  assert(Factorial(5) == 120 && Factorial(10) == 3628800)
+  if Factorial(5) == 120 && Factorial(10) == 3628800 {
     <: "  PASS: factorial function\n"
   }
 }
 
-function power(base, exp) {
+function Power(base, exp) {
   result = 1
   i = 0
   while i < exp {
@@ -156,16 +156,16 @@ function power(base, exp) {
 function TestPower() {
   <: "\nTest power function:\n"
 
-  <: %"  power(2, 3) = {power(2, 3)}\n"
-  <: %"  power(5, 4) = {power(5, 4)}\n"
+  <: %"  Power(2, 3) = {Power(2, 3)}\n"
+  <: %"  Power(5, 4) = {Power(5, 4)}\n"
 
-  assert(power(2, 3) == 8 && power(5, 4) == 625)
-  if power(2, 3) == 8 && power(5, 4) == 625 {
+  assert(Power(2, 3) == 8 && Power(5, 4) == 625)
+  if Power(2, 3) == 8 && Power(5, 4) == 625 {
     <: "  PASS: power function\n"
   }
 }
 
-function fibonacci(n) {
+function Fibonacci(n) {
   if n <= 1 {
     return n
   }
@@ -184,12 +184,12 @@ function fibonacci(n) {
 function TestFibonacci() {
   <: "\nTest fibonacci function:\n"
 
-  <: %"  fib(0) = {fibonacci(0)}\n"
-  <: %"  fib(1) = {fibonacci(1)}\n"
-  <: %"  fib(10) = {fibonacci(10)}\n"
+  <: %"  fib(0) = {Fibonacci(0)}\n"
+  <: %"  fib(1) = {Fibonacci(1)}\n"
+  <: %"  fib(10) = {Fibonacci(10)}\n"
 
-  assert(fibonacci(10) == 55)
-  if fibonacci(10) == 55 {
+  assert(Fibonacci(10) == 55)
+  if Fibonacci(10) == 55 {
     <: "  PASS: fibonacci function\n"
   }
 }

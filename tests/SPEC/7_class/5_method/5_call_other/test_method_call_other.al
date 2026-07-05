@@ -1,9 +1,9 @@
 #!al
 # §7.5.5: method calling another method on same object
 class C {
-  function a() { return 5 }
-  function b() { return this.a() + 3 }
+  function A() { return 5 }
+  function B() { return this.A() + 3 }
 }
 c = C()
-assert(c.b() == 8)
+assert(c.B() == 8)
 <: "PASS: §7.5.5 method calling other method\n"

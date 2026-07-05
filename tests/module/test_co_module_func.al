@@ -7,21 +7,21 @@
 import module_test_a
 
 function TestCoAdd() {
-    h = co module_test_a.add(3, 4)
+    h = co module_test_a.Add(3, 4)
     result = h.result
     assert(result == 7, "co add(3,4) should be 7, got " + str(result))
     <: "PASS: co module.func(args) works"
 }
 
 function TestCoMultiply() {
-    h = co module_test_a.multiply(6, 7)
+    h = co module_test_a.Multiply(6, 7)
     result = h.result
     assert(result == 42, "co multiply(6,7) should be 42, got " + str(result))
     <: "PASS: co module.func(args) with more args works"
 }
 
 function TestCoNoArgs() {
-    h = co module_test_a.description()
+    h = co module_test_a.Description()
     result = h.result
     assert(result == "Module A with PI and basic math", "co description() should return string")
     <: "PASS: co module.func() with no args works"

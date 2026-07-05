@@ -23,7 +23,7 @@ function ProcessList(lst) {
   return result
 }
 
-function chain(size) {
+function Chain(size) {
   a = MakeList(size)
   b = ProcessList(a)
   return b
@@ -31,7 +31,7 @@ function chain(size) {
 
 i = 0
 while i < 2000 {
-  result = chain(50)
+  result = Chain(50)
   # result goes out of scope — RC frees the whole chain
   i = i + 1
 }

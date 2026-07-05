@@ -59,8 +59,8 @@ assert(s10.contains(99) == false)
 assert(s10.contains("1") == false)
 
 # ===== set returned from function =====
-function makeSet() {
+function MakeSet() {
   return {1, 2, 3}
 }
-s11 = makeSet()
+s11 = MakeSet()
 assert(s11.len == 3)

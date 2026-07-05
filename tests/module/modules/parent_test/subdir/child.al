@@ -11,5 +11,5 @@ function GetParentPi() {
 }
 
 function CallParentAdd(a, b) {
-  return math.add(a, b)
+  return math.Add(a, b)
 }

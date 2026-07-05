@@ -1,9 +1,9 @@
 #!al
 # §13.6: Exception in coroutine propagates to .result caller
-function risky() {
+function Risky() {
   x = 10 / 0
 }
-c = co risky()
+c = co Risky()
 ok = false
 try {
   c.result

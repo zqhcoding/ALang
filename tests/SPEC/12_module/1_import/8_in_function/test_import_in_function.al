@@ -1,11 +1,11 @@
 #!al
-function getValue() {
+function GetValue() {
   import helper
   return helper.value
 }
-function compute(a, b) {
+function Compute(a, b) {
   import helper
   return helper.add(a, b)
 }
-assert(getValue() == 42)
-assert(compute(10, 20) == 30)
+assert(GetValue() == 42)
+assert(Compute(10, 20) == 30)

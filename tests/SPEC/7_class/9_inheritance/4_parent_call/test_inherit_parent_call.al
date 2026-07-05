@@ -1,11 +1,11 @@
 #!al
 # §7.9.4: explicit parent method call — Base.method()
 class A {
-  function f() { return "A" }
+  function F() { return "A" }
 }
 class B(A) {
-  function f() { return "B" + A.f() }
+  function F() { return "B" + A.F() }
 }
 b = B()
-assert(b.f() == "BA")
+assert(b.F() == "BA")
 <: "PASS: §7.9.4 parent method call\n"

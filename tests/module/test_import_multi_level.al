@@ -8,13 +8,13 @@ function TestMultiLevelPath() {
   <: "Test multi-level path import:\n"
 
   <: %"  api.BASE_URL = {api.BASE_URL}\n"
-  <: %"  api.get('/test') = {api.get('/test')}\n"
+  <: %"  api.Get('/test') = {api.Get('/test')}\n"
 
   <: %"  endpoints.VERSION = {endpoints.VERSION}\n"
-  <: %"  endpoints.users() = {endpoints.users()}\n"
+  <: %"  endpoints.Users() = {endpoints.Users()}\n"
 
-  assert(endpoints.users() == "/users/v2")
-  if endpoints.users() == "/users/v2" {
+  assert(endpoints.Users() == "/users/v2")
+  if endpoints.Users() == "/users/v2" {
     <: "  PASS: multi-level path import\n"
   }
 }

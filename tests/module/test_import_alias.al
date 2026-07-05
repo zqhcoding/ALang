@@ -7,7 +7,7 @@ function TestImportAsAlias() {
   import module_test_a as mta
 
   <: %"  mta.PI = {mta.PI}\n"
-  <: %"  mta.add(2, 3) = {mta.add(2, 3)}\n"
+  <: %"  mta.Add(2, 3) = {mta.Add(2, 3)}\n"
 
   <: "  PASS: import as alias\n"
 }
@@ -43,7 +43,7 @@ function TestAliasInFunction() {
   import module_test_a as math
 
   function compute(x) {
-    return math.multiply(x, math.PI)
+    return math.Multiply(x, math.PI)
   }
 
   result = compute(2)
@@ -59,7 +59,7 @@ function TestAliasChained() {
 
   # Chain access through alias
   val1 = m.PI
-  val2 = m.add(val1, 10)
+  val2 = m.Add(val1, 10)
 
   <: %"  m.PI + 10 = {val2}\n"
 

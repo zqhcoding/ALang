@@ -3,10 +3,10 @@
 
 BASE_URL = "https://api.example.com"
 
-function get(endpoint) {
+function Get(endpoint) {
   return BASE_URL + endpoint
 }
 
-function post(endpoint, data) {
+function Post(endpoint, data) {
   return BASE_URL + endpoint + "?" + data
 }

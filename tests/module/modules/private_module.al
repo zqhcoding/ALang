@@ -13,24 +13,24 @@ function __deep_check() {
   return __internal_id
 }
 
-function public_func() {
+function PublicFunc() {
   return _helper()
 }
 
-function get_secret() {
+function GetSecret() {
   return _secret
 }
 
-function set_secret(val) {
+function SetSecret(val) {
   _secret = val
   return _secret
 }
 
-function get_id() {
+function GetId() {
   return __internal_id
 }
 
-function set_id(val) {
+function SetId(val) {
   __internal_id = val
   return __internal_id
 }

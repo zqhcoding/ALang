@@ -2,12 +2,12 @@
 
 # §11.3.13: filter
 
-function odd(x) {
+function Odd(x) {
   return x % 2 == 1
 }
 
 s = {1, 2, 3, 4}
-f = s.filter(odd)
+f = s.filter(Odd)
 assert(f.len == 2)
 assert(f.contains(1) && f.contains(3))
 

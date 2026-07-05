@@ -3,4 +3,4 @@
 import module_test_a(PI=2.718)
 <: module_test_a.PI
 <: module_test_a.VERSION
-<: module_test_a.add(3, 7)
+<: module_test_a.Add(3, 7)

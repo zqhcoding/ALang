@@ -1,20 +1,20 @@
 # Large file test for cache performance
 
-function helper1(x) { return x + 1 }
-function helper2(x) { return x * 2 }
-function helper3(x) { return x - 3 }
-function helper4(x) { return x / 4 }
-function helper5(x) { return x % 5 }
+function Helper1(x) { return x + 1 }
+function Helper2(x) { return x * 2 }
+function Helper3(x) { return x - 3 }
+function Helper4(x) { return x / 4 }
+function Helper5(x) { return x % 5 }
 
-function process(val) {
-    a = helper1(val)
-    b = helper2(a)
-    c = helper3(b)
-    d = helper4(c)
-    e = helper5(d)
+function Process(val) {
+    a = Helper1(val)
+    b = Helper2(a)
+    c = Helper3(b)
+    d = Helper4(c)
+    e = Helper5(d)
     return e
 }
 
 # Main test
-result = process(100)
+result = Process(100)
 <: %"Result: {result}\n"

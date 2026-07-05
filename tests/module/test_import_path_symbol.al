@@ -2,7 +2,7 @@
 # Test path + symbol import: import dir/module.symbol
 
 import modules/utils/math.PI
-import modules/utils/math.add as addFunc
+import modules/utils/math.Add as addFunc
 
 function TestPathSymbolImport() {
   <: "Test path + symbol import:\n"

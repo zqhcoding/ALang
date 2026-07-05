@@ -217,65 +217,65 @@ a35 = [1, 2, 3]
 <: a35.index(3)      # 2
 
 # ===== map =====
-function double(x) {
+function Double(x) {
   return x * 2
 }
 a36 = [1, 2, 3, 4, 5]
-r9 = a36.map(double)
+r9 = a36.map(Double)
 <: r9.len     # 5
 <: r9[0]      # 2
 <: r9[1]      # 4
 <: r9[4]      # 10
 
-function square(x) {
+function Square(x) {
   return x * x
 }
 a37 = [1, 2, 3]
-r10 = a37.map(square)
+r10 = a37.map(Square)
 <: r10[0]     # 1
 <: r10[1]     # 4
 <: r10[2]     # 9
 
 # ===== filter =====
-function isEven(x) {
+function IsEven(x) {
   return x % 2 == 0
 }
 a38 = [1, 2, 3, 4, 5, 6]
-r11 = a38.filter(isEven)
+r11 = a38.filter(IsEven)
 <: r11.len    # 3
 <: r11[0]     # 2
 <: r11[1]     # 4
 <: r11[2]     # 6
 
-function isPositive(x) {
+function IsPositive(x) {
   return x > 0
 }
 a39 = [-1, 2, -3, 4, 5]
-r12 = a39.filter(isPositive)
+r12 = a39.filter(IsPositive)
 <: r12.len    # 3
 <: r12[0]     # 2
 <: r12[1]     # 4
 <: r12[2]     # 5
 
 # ===== reduce =====
-function add(a, b) {
+function Add(a, b) {
   return a + b
 }
 a40 = [1, 2, 3, 4, 5]
-<: a40.reduce(add)      # 15
+<: a40.reduce(Add)      # 15
 
 a41 = [1, 2, 3]
-<: a41.reduce(add, 10)  # 16
+<: a41.reduce(Add, 10)  # 16
 
-function multiply(a, b) {
+function Multiply(a, b) {
   return a * b
 }
 a42 = [1, 2, 3, 4]
-<: a42.reduce(multiply, 1)  # 24
+<: a42.reduce(Multiply, 1)  # 24
 
 # ===== map/filter chaining =====
 a43 = [-1, 2, -3, 4, 5]
-r13 = a43.filter(isPositive).map(double)
+r13 = a43.filter(IsPositive).map(Double)
 <: r13.len    # 3
 <: r13[0]     # 4
 <: r13[1]     # 8

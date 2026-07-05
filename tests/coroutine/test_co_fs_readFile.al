@@ -6,20 +6,20 @@ import fs
 # Write a test file first (synchronous)
 fs.writeFile("/tmp/co_test_read.txt", "hello_coroutine_read")
 
-function readWorker() {
+function ReadWorker() {
     content = fs.readFile("/tmp/co_test_read.txt")
     return content
 }
 
-function counter() {
+function Counter() {
     i = 0
     while i < 5000 { i = i + 1 }
     return i
 }
 
 # Coroutine test: readFile yields, counter should progress
-c1 = co readWorker()
-c2 = co counter()
+c1 = co ReadWorker()
+c2 = co Counter()
 assert(c1.result == "hello_coroutine_read")
 assert(c2.result == 5000)
 

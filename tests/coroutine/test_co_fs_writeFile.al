@@ -3,20 +3,20 @@
 
 import fs
 
-function writeWorker() {
+function WriteWorker() {
     result = fs.writeFile("/tmp/co_test_write.txt", "hello_coroutine_write")
     return result
 }
 
-function counter() {
+function Counter() {
     i = 0
     while i < 5000 { i = i + 1 }
     return i
 }
 
 # Coroutine test: writeFile yields, counter should progress
-c1 = co writeWorker()
-c2 = co counter()
+c1 = co WriteWorker()
+c2 = co Counter()
 assert(c1.result == true)
 assert(c2.result == 5000)
 

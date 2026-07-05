@@ -12,7 +12,7 @@ callCount = 0
 lineCount = 0
 returnCount = 0
 
-function traceFunc(frame, event, arg) {
+function TraceFunc(frame, event, arg) {
     if event == "call" {
         callCount = callCount + 1
     }
@@ -25,13 +25,13 @@ function traceFunc(frame, event, arg) {
     return void
 }
 
-sys.setTrace(traceFunc)
+sys.setTrace(TraceFunc)
 
-function testFunc(x) {
+function TestFunc(x) {
     return x * 2
 }
 
-result = testFunc(5)
+result = TestFunc(5)
 assert(result == 10)
 
 sys.clearTrace()
@@ -43,7 +43,7 @@ assert(lineCount >= 1)
 
 # Test frame dict structure
 frameKeysValid = true
-function frameCheck(frame, event, arg) {
+function FrameCheck(frame, event, arg) {
     if event == "call" {
         # Verify frame dict has expected keys
         if frame["filename"] == void { frameKeysValid = false }
@@ -54,8 +54,8 @@ function frameCheck(frame, event, arg) {
     return void
 }
 
-sys.setTrace(frameCheck)
-dummy = testFunc(1)
+sys.setTrace(FrameCheck)
+dummy = TestFunc(1)
 sys.clearTrace()
 
 assert(frameKeysValid == true)

@@ -61,10 +61,10 @@ assert(resultExpr == 50, "printExpr should evaluate 'x + 8' to 50")
 hook = debug.getHook()
 assert(hook == void, "hook should be void before setHook")
 
-function dummyHook(eventType, filename, lineno) {
+function DummyHook(eventType, filename, lineno) {
     return void
 }
-debug.setHook(dummyHook)
+debug.setHook(DummyHook)
 hook2 = debug.getHook()
 assert(hook2 != void, "hook should be set after setHook")
 

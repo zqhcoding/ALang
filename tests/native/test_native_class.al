@@ -24,10 +24,10 @@ function TestCounterMultiple() {
     <: "  PASS\n"
 }
 
-function main() {
+function Main() {
     TestCounterCreate()
     TestCounterDefault()
     TestCounterMultiple()
     <: "\n=== All Counter Native Class Tests Passed ===\n"
 }
-main()
+Main()

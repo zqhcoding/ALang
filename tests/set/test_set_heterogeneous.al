@@ -122,35 +122,35 @@ assert(s17.contains(2.5) == true)
 assert(s17.contains(true) == true)
 
 # ===== map with float members =====
-function doubleFloat(x) {
+function DoubleFloat(x) {
   return x * 2.0
 }
 s18 = {1.5, 2.5}
-s19 = s18.map(doubleFloat)
+s19 = s18.map(DoubleFloat)
 assert(s19.len == 2)
 assert(s19.contains(3.0) == true)
 assert(s19.contains(5.0) == true)
 
 # ===== filter with float members =====
-function greaterThanTwo(x) {
+function GreaterThanTwo(x) {
   return x > 2.0
 }
 s20 = {1.5, 2.5, 3.5}
-s21 = s20.filter(greaterThanTwo)
+s21 = s20.filter(GreaterThanTwo)
 assert(s21.len == 2)
 assert(s21.contains(2.5) == true)
 assert(s21.contains(3.5) == true)
 
 # ===== map on mixed-type set =====
-function toStringElem(x) {
+function ToStringElem(x) {
   return x + ""
 }
 s22 = {1, "hello", 2.5}
-s23 = s22.map(toStringElem)
+s23 = s22.map(ToStringElem)
 assert(s23.len == 3)
 
 # ===== filter on mixed-type set =====
-function isIntOrString(x) {
+function IsIntOrString(x) {
   # Use type-preserving check: int + 0 == int, string has .len
   if x + 0 == x {
     return true

@@ -8,7 +8,7 @@ import fs
 # Write a test file first
 fs.writeFile("/tmp/co_test_open.txt", "hello_file_sync")
 
-function openReadWorker() {
+function OpenReadWorker() {
     f = fs.open("/tmp/co_test_open.txt", "r")
     content = f.read()
     f.close()
@@ -17,7 +17,7 @@ function openReadWorker() {
 
 # In coroutine context, file.open/read/close are synchronous
 # (but readFile/writeFile/copy are async)
-c1 = co openReadWorker()
+c1 = co OpenReadWorker()
 assert(c1.result == "hello_file_sync")
 
 # Non-coroutine backward compat

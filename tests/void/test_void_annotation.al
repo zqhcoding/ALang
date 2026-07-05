@@ -2,15 +2,15 @@
 # Test void type annotation (void = no type constraint)
 
 # Function with :void annotation can return any type
-function foo() : void {
+function Foo() : void {
   return 42
 }
-assert(foo() == 42)
+assert(Foo() == 42)
 
 # Function with :void annotation can have implicit return
-function bar() : void {
+function Bar() : void {
 }
-assert(bar() == void)
+assert(Bar() == void)
 
 # Variable with :void annotation accepts any type
 x : void = 5

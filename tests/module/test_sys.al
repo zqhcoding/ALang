@@ -9,7 +9,7 @@ assert(sys.platform == "linux")
 callEvents = []
 returnEvents = []
 
-function traceLogger(frame, event, arg) {
+function TraceLogger(frame, event, arg) {
     if event == "call" {
         callEvents.append(frame["codeName"])
     }
@@ -19,18 +19,18 @@ function traceLogger(frame, event, arg) {
     return void
 }
 
-sys.setTrace(traceLogger)
+sys.setTrace(TraceLogger)
 
-function add(a, b) {
+function Add(a, b) {
     return a + b
 }
 
-function mul(a, b) {
+function Mul(a, b) {
     return a * b
 }
 
-r1 = add(3, 4)
-r2 = mul(2, 5)
+r1 = Add(3, 4)
+r2 = Mul(2, 5)
 assert(r1 == 7)
 assert(r2 == 10)
 
@@ -46,14 +46,14 @@ assert(returnEvents.contains("mul"))
 
 # Test line event counting
 lineCount = 0
-function lineCounter(frame, event, arg) {
+function LineCounter(frame, event, arg) {
     if event == "line" {
         lineCount = lineCount + 1
     }
     return void
 }
 
-sys.setTrace(lineCounter)
+sys.setTrace(LineCounter)
 x = 1 + 2
 y = x * 3
 sys.clearTrace()
@@ -62,24 +62,24 @@ assert(lineCount > 0)
 
 # Test nested function calls
 nestedCalls = []
-function nestedTrace(frame, event, arg) {
+function NestedTrace(frame, event, arg) {
     if event == "call" {
         nestedCalls.append(frame["codeName"])
     }
     return void
 }
 
-sys.setTrace(nestedTrace)
+sys.setTrace(NestedTrace)
 
-function outer() {
-    return inner(10)
+function Outer() {
+    return Inner(10)
 }
 
-function inner(n) {
+function Inner(n) {
     return n + 1
 }
 
-r = outer()
+r = Outer()
 assert(r == 11)
 
 sys.clearTrace()
@@ -91,12 +91,12 @@ assert(nestedCalls.contains("inner"))
 # so events from that call may fire before the hook is removed.
 # We verify that after clearTrace, no further events fire.
 postClearCount = 0
-function countingTrace(frame, event, arg) {
+function CountingTrace(frame, event, arg) {
     postClearCount = postClearCount + 1
     return void
 }
 
-sys.setTrace(countingTrace)
+sys.setTrace(CountingTrace)
 # Execute some code while trace is active
 tmp = 1 + 1
 eventsDuringActive = postClearCount

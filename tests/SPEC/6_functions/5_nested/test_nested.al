@@ -1,12 +1,12 @@
 #!al
-function outer() {
+function Outer() {
   x = 10
-  function inner() {
+  function Inner() {
     extern x
     x = x + 1
   }
-  inner()
+  Inner()
   return x
 }
-assert(outer() == 11)
+assert(Outer() == 11)
 <: "PASS: §6.5 nested function\n"

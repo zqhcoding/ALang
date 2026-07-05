@@ -1,7 +1,7 @@
 #!al
 # Test: closure and upvalue
 
-function counter() {
+function Counter() {
   i = 0
   return function _() {
     extern i
@@ -10,6 +10,6 @@ function counter() {
   }
 }
 
-num = counter()
+num = Counter()
 assert(num() == 1)
 assert(num() == 2)

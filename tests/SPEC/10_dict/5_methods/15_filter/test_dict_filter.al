@@ -2,11 +2,11 @@
 
 # §10.5.15: filter
 
-function isEven(k, v) {
+function IsEven(k, v) {
   return v % 2 == 0
 }
 d = {"a": 1, "b": 2, "c": 3, "d": 4}
-r = d.filter(isEven)
+r = d.filter(IsEven)
 assert(r.len == 2)
 assert(r["b"] == 2)
 assert(r["d"] == 4)

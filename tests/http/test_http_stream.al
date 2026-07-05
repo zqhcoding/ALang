@@ -5,7 +5,7 @@ import time
 # Handler returns {stream: true, contentType: "..."} to start a stream,
 # then http.streamWrite sends SSE events, http.streamEnd closes.
 
-function handleRequest(req) {
+function HandleRequest(req) {
     path = req["path"]
     if path == "/stream" {
         return {"stream": true, "contentType": "text/event-stream; charset=utf-8"}
@@ -16,11 +16,11 @@ function handleRequest(req) {
     return "Fallback"
 }
 
-function serveTask() {
-    http.serve("127.0.0.1", 19002, handleRequest)
+function ServeTask() {
+    http.serve("127.0.0.1", 19002, HandleRequest)
 }
 
-co serveTask()
+co ServeTask()
 time.sleep(200)
 
 # Test 1: Normal response still works alongside stream support
@@ -30,10 +30,10 @@ assert(result1 == "Normal response", "Normal response: got '" + result1 + "'")
 # Test 2: Streaming (SSE) response
 # Handler returns {stream:true} → SSE mode. streamWrite sends events,
 # streamEnd closes the connection so http.get receives the complete response.
-function fetchStream() {
+function FetchStream() {
     return http.get("http://127.0.0.1:19002/stream")
 }
-coStream = co fetchStream()
+coStream = co FetchStream()
 
 # Wait for server to process the request and enter stream mode
 time.sleep(500)

@@ -1,6 +1,6 @@
-function fortytwo() {
+function Fortytwo() {
     return 42
 }
 
-c = co fortytwo()
+c = co Fortytwo()
 <: c.result

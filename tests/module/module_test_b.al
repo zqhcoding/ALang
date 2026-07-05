@@ -6,18 +6,18 @@ import module_test_a
 E = 2.71828
 VERSION = "1.0"
 
-function subtract(a, b) {
+function Subtract(a, b) {
   return a - b
 }
 
 function AddViaA(x, y) {
-  return module_test_a.add(x, y)
+  return module_test_a.Add(x, y)
 }
 
-function combined() {
+function Combined() {
   return module_test_a.PI + E
 }
 
-function description() {
+function Description() {
   return "Module B with E and access to A"
 }

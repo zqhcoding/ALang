@@ -105,31 +105,31 @@ assert(s23.len == 3)
 
 # ===== map =====
 # set members preserve type, map receives original type elements
-function addPrefix(x) {
+function AddPrefix(x) {
   return "item_" + x
 }
 s24 = {1, 2, 3}
-s25 = s24.map(addPrefix)
+s25 = s24.map(AddPrefix)
 assert(s25.len == 3)
 assert(s25.contains("item_1") == true)
 assert(s25.contains("item_2") == true)
 
 # ===== filter =====
 # filter receives original type (int), use numeric predicate
-function greaterThan5(x) {
+function GreaterThan5(x) {
   return x > 5
 }
 s26 = {1, 2, 10, 3}
-s27 = s26.filter(greaterThan5)
+s27 = s26.filter(GreaterThan5)
 assert(s27.len == 1)
 assert(s27.contains(10) == true)
 
 # filter with string members
-function startsWithH(x) {
+function StartsWithH(x) {
   return x[0] == "h"
 }
 s28 = {"hello", "world", "hi"}
-s29 = s28.filter(startsWithH)
+s29 = s28.filter(StartsWithH)
 assert(s29.len == 2)
 assert(s29.contains("hello") == true)
 assert(s29.contains("hi") == true)

@@ -12,6 +12,6 @@ function __deep_check() {
   return __internal_id
 }
 
-function public_func() {
+function PublicFunc() {
   return _helper()
 }

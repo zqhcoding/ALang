@@ -2,8 +2,8 @@
 # SPEC §13.2.3: .state — coroutine state string attribute
 # Returns "ready", "running", "suspended", "waiting", or "done"
 
-function fn() { return 42 }
-c = co fn()
+function Fn() { return 42 }
+c = co Fn()
 s = c.state
 assert(s == "ready" || s == "running")
 r = c.result

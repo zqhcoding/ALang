@@ -1,27 +1,27 @@
 # Test: Module-level function call output (bug: <: FuncCall() at module scope suppressed output)
-function add(a, b) {
+function Add(a, b) {
     return a + b
 }
 
-result1 = add(3, 4)
+result1 = Add(3, 4)
 <: result1 <: '\n'
 assert(result1 == 7)
 
-function fibonacci(n) {
+function Fibonacci(n) {
     if n <= 1 {
         return n
     }
-    return fibonacci(n - 1) + fibonacci(n - 2)
+    return Fibonacci(n - 1) + Fibonacci(n - 2)
 }
 
-result2 = fibonacci(10)
+result2 = Fibonacci(10)
 <: result2 <: '\n'
 assert(result2 == 55)
 
-function multiply(x, y) {
+function Multiply(x, y) {
     return x * y
 }
 
-result = multiply(6, 7)
+result = Multiply(6, 7)
 <: result <: '\n'
 assert(result == 42)

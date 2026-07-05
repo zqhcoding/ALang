@@ -71,7 +71,7 @@ class Enemy {
   }
 }
 
-function battle(player, enemy) {
+function Battle(player, enemy) {
   <: %"  Battle: {player.name} vs {enemy.name}\n"
 
   round = 1
@@ -165,7 +165,7 @@ function TestBattle() {
   goblin.health = 30
   goblin.damage = 5
 
-  battle(hero, goblin)
+  Battle(hero, goblin)
   hero.status()
 
   <: "  PASS: battle\n"
@@ -183,7 +183,7 @@ function TestMultipleBattles() {
   goblin1 = Enemy()
   goblin1.name = "Goblin1"
   goblin1.health = 20
-  battle(hero, goblin1)
+  Battle(hero, goblin1)
 
   # Heal between battles
   hero.heal(50)
@@ -192,7 +192,7 @@ function TestMultipleBattles() {
   goblin2 = Enemy()
   goblin2.name = "Goblin2"
   goblin2.health = 30
-  battle(hero, goblin2)
+  Battle(hero, goblin2)
 
   hero.status()
 

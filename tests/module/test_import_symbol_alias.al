@@ -15,7 +15,7 @@ function TestImportMultipleSymbolAliases() {
   <: "\nTest multiple symbols with aliases:\n"
 
   import module_test_a.PI as P
-  import module_test_a.add as PLUS
+  import module_test_a.Add as PLUS
 
   <: %"  P = {P}\n"
   <: %"  PLUS(3, 4) = {PLUS(3, 4)}\n"
@@ -40,8 +40,8 @@ function TestSymbolAliasAvoidConflict() {
 function TestSymbolAliasShort() {
   <: "\nTest short symbol alias:\n"
 
-  import module_test_a.add as a
-  import module_test_a.multiply as m
+  import module_test_a.Add as a
+  import module_test_a.Multiply as m
 
   <: %"  a(1, 2) = {a(1, 2)}\n"
   <: %"  m(3, 4) = {m(3, 4)}\n"
@@ -53,7 +53,7 @@ function TestSymbolAliasInExpression() {
   <: "\nTest symbol alias in expression:\n"
 
   import module_test_a.PI as pi
-  import module_test_a.add as sum
+  import module_test_a.Add as sum
 
   result = sum(pi, 100)
   <: %"  sum(pi, 100) = {result}\n"
@@ -64,7 +64,7 @@ function TestSymbolAliasInExpression() {
 function TestSymbolAliasInFunction() {
   <: "\nTest symbol alias in function:\n"
 
-  import module_test_a.add as plus
+  import module_test_a.Add as plus
 
   function calculate(x, y) {
     return plus(x, y) * 2

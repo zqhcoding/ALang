@@ -3,20 +3,20 @@
 
 import time
 
-function sleeper() {
+function Sleeper() {
     time.sleep(0.1)
     return "woke"
 }
 
-function counter() {
+function Counter() {
     i = 0
     while i < 5000 { i = i + 1 }
     return i
 }
 
 # Coroutine test: sleep yields, counter should progress
-c1 = co sleeper()
-c2 = co counter()
+c1 = co Sleeper()
+c2 = co Counter()
 assert(c1.result == "woke")
 assert(c2.result == 5000)
 

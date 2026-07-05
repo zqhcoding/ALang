@@ -4,14 +4,14 @@
 PI = 3.14159
 VERSION = "1.0.0"
 
-function add(a, b) {
+function Add(a, b) {
   return a + b
 }
 
-function subtract(a, b) {
+function Subtract(a, b) {
   return a - b
 }
 
-function multiply(a, b) {
+function Multiply(a, b) {
   return a * b
 }

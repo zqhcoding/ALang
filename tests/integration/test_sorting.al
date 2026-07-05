@@ -84,7 +84,7 @@ function SumArray(arr) {
   return total
 }
 
-function average(arr) {
+function Average(arr) {
   total = SumArray(arr)
   return total / arr.len
 }
@@ -98,7 +98,7 @@ function TestArrayStats() {
   total = SumArray(arr)
   <: %"  sum = {total}\n"
 
-  avg = average(arr)
+  avg = Average(arr)
   <: %"  average = {avg}\n"
 
   assert(total == 150 && avg == 30)

@@ -1,5 +1,5 @@
-function foo(a : int) {
+function Foo(a : int) {
     return a
 }
-assert(foo(5) == 5)
+assert(Foo(5) == 5)
 <: "PASS: §3.3.4 function parameter type annotation\n"

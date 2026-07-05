@@ -1,12 +1,12 @@
 #!al
-function outer() {
+function Outer() {
   x = 0
-  function inner() {
+  function Inner() {
     extern x
     x = x + 5
   }
-  inner()
+  Inner()
   return x
 }
-assert(outer() == 5)
+assert(Outer() == 5)
 <: "PASS: §6.7 extern keyword\n"

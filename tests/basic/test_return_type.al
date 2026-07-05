@@ -1,15 +1,15 @@
 #!al
 # Test function return type annotation
 
-function add(a, b) : int {
+function Add(a, b) : int {
   return a + b
 }
 
-function multiply(x, y) : float {
+function Multiply(x, y) : float {
   return x * y
 }
 
-function greet(name) : string {
+function Greet(name) : string {
   return "Hello, " + name
 }
 
@@ -23,20 +23,20 @@ function NoReturn() : void {
 
 <: "=== Return Type Annotation Tests ===\n"
 
-result1 = add(10, 20)
-<: "add(10, 20) = "
+result1 = Add(10, 20)
+<: "Add(10, 20) = "
 <: result1
 <: "\n"
 assert(result1 == 30)
 
-result2 = multiply(3.0, 4.0)
-<: "multiply(3.0, 4.0) = "
+result2 = Multiply(3.0, 4.0)
+<: "Multiply(3.0, 4.0) = "
 <: result2
 <: "\n"
 assert(result2 == 12.0)
 
-result3 = greet("World")
-<: "greet('World') = "
+result3 = Greet("World")
+<: "Greet('World') = "
 <: result3
 <: "\n"
 assert(result3 == "Hello, World")

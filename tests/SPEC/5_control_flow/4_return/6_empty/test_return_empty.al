@@ -1,6 +1,6 @@
 #!al
-function f() {
+function F() {
   return
 }
-assert(f() == void)
+assert(F() == void)
 <: "PASS: §5.4.6 empty return\n"

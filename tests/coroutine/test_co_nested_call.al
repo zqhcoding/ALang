@@ -1,13 +1,13 @@
 # Test: coroutine calling another function (multi-frame stack)
-function helper(x) {
+function Helper(x) {
     return x * 3
 }
 
-function compute(n) {
-    a = helper(n)
-    b = helper(n + 1)
+function Compute(n) {
+    a = Helper(n)
+    b = Helper(n + 1)
     return a + b
 }
 
-c = co compute(5)
+c = co Compute(5)
 <: c.result

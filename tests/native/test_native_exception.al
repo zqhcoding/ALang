@@ -33,11 +33,11 @@ function TestExceptionNoArg() {
     <: "  PASS\n"
 }
 
-function main() {
+function Main() {
     TestExceptionCreate()
     TestExceptionThrowCatch()
     TestExceptionTypeName()
     TestExceptionNoArg()
     <: "\n=== All Native Class Tests Passed ===\n"
 }
-main()
+Main()

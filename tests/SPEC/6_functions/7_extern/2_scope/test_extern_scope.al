@@ -1,15 +1,15 @@
 #!al
-function outer() {
+function Outer() {
   msg = "outer"
-  function inner() {
+  function Inner() {
     return msg
   }
-  function writer() {
+  function Writer() {
     extern msg
     msg = "changed"
   }
-  writer()
-  return inner()
+  Writer()
+  return Inner()
 }
-assert(outer() == "changed")
+assert(Outer() == "changed")
 <: "PASS: §6.7.1 extern scope rules\n"

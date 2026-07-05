@@ -7,7 +7,7 @@ function TestImportModule() {
   import module_test_a
 
   <: %"  module_test_a.PI = {module_test_a.PI}\n"
-  <: %"  module_test_a.add(3, 7) = {module_test_a.add(3, 7)}\n"
+  <: %"  module_test_a.Add(3, 7) = {module_test_a.Add(3, 7)}\n"
 
   <: "  PASS: import module\n"
 }
@@ -29,7 +29,7 @@ function TestImportInFunction() {
 
   function UseImport() {
     import module_test_a
-    return module_test_a.add(1, 2)
+    return module_test_a.Add(1, 2)
   }
 
   result = UseImport()
@@ -44,7 +44,7 @@ function TestImportNestedCall() {
   import module_test_a
 
   function process(x) {
-    return module_test_a.multiply(x, 10)
+    return module_test_a.Multiply(x, 10)
   }
 
   result = process(5)
@@ -75,7 +75,7 @@ function TestImportAndOverride() {
   }
 
   function scope2() {
-    <: %"    scope2: add = {module_test_a.add(5, 5)}\n"
+    <: %"    scope2: add = {module_test_a.Add(5, 5)}\n"
   }
 
   scope1()

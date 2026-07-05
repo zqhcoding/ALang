@@ -8,7 +8,7 @@ function TestNamespaceAccess() {
 
   # Access via namespace
   <: %"  module_test_a.PI = {module_test_a.PI}\n"
-  <: %"  module_test_a.add(1, 2) = {module_test_a.add(1, 2)}\n"
+  <: %"  module_test_a.Add(1, 2) = {module_test_a.Add(1, 2)}\n"
 
   <: "  PASS: namespace access\n"
 }
@@ -30,8 +30,8 @@ function TestNamespaceFunctionAccess() {
 
   import module_test_a
 
-  result1 = module_test_a.add(10, 20)
-  result2 = module_test_a.multiply(5, 6)
+  result1 = module_test_a.Add(10, 20)
+  result2 = module_test_a.Multiply(5, 6)
 
   <: %"  add(10, 20) = {result1}\n"
   <: %"  multiply(5, 6) = {result2}\n"
@@ -45,7 +45,7 @@ function TestNamespaceInExpression() {
   import module_test_a
 
   # Use in complex expression
-  result = module_test_a.add(5, module_test_a.multiply(2, 3))
+  result = module_test_a.Add(5, module_test_a.Multiply(2, 3))
   <: %"  add(5, multiply(2,3)) = {result}\n"
 
   <: "  PASS: namespace in expression\n"
@@ -68,7 +68,7 @@ function TestNamespaceNested() {
 
   import module_test_a
 
-  result = module_test_a.add(module_test_a.PI, module_test_a.add(1, 2))
+  result = module_test_a.Add(module_test_a.PI, module_test_a.Add(1, 2))
   <: %"  nested calls result = {result}\n"
 
   <: "  PASS: nested namespace\n"
@@ -80,7 +80,7 @@ function TestNamespaceAliasComparison() {
   import module_test_a as math
 
   <: %"  math.PI = {math.PI}\n"
-  <: %"  math.add(3, 4) = {math.add(3, 4)}\n"
+  <: %"  math.Add(3, 4) = {math.Add(3, 4)}\n"
 
   <: "  PASS: namespace alias\n"
 }
@@ -91,8 +91,8 @@ function TestNamespaceChained() {
   import module_test_a as a
   import module_test_b as b
 
-  result = a.add(a.PI, b.E)
-  <: %"  a.add(a.PI, b.E) = {result}\n"
+  result = a.Add(a.PI, b.E)
+  <: %"  a.Add(a.PI, b.E) = {result}\n"
 
   <: "  PASS: chained namespace\n"
 }

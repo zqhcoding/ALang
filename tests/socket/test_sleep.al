@@ -1,7 +1,7 @@
 # Test: time.sleep basic (coroutine sleep)
 import time
-function sleeper() {
+function Sleeper() {
     time.sleep(100)
     <: "woke up"
 }
-co sleeper()
+co Sleeper()

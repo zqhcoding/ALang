@@ -1,5 +1,5 @@
-# SPEC test: 12.3.10 debug module
-# Validates debug module API per A_LANG_SPECIFICATION.md section 12.3.10
+# SPEC test: 12.3.11 debug module
+# Validates debug module API per A_LANG_SPECIFICATION.md section 12.3.11
 
 import debug
 
@@ -49,14 +49,26 @@ debug.continueExec() # mode 0: continue
 hook = debug.getHook()
 assert(hook == void, "hook should be void before setHook")
 
-function dummyHook(eventType, filename, lineno) {
+function DummyHook(eventType, filename, lineno) {
     return void
 }
-debug.setHook(dummyHook)
+debug.setHook(DummyHook)
 hook2 = debug.getHook()
 assert(hook2 != void, "hook should be set after setHook")
+
+# Spec: debug.printExpr(expr) evaluates expression in paused frame context
+x = 42
+resultX = debug.printExpr("x")
+assert(resultX == 42, "printExpr should evaluate 'x' to 42")
+
+y = "hello"
+resultY = debug.printExpr("y")
+assert(resultY == "hello", "printExpr should evaluate 'y' to 'hello'")
+
+resultExpr = debug.printExpr("x + 8")
+assert(resultExpr == 50, "printExpr should evaluate 'x + 8' to 50")
 
 # Clear hook for cleanliness
 debug.clearAllBreakPoints()
 
-<: "SPEC 12.3.10 debug module tests passed!"
+<: "SPEC 12.3.11 debug module tests passed!"

@@ -1,7 +1,7 @@
 import http
 import time
 
-function handleRequest(req) {
+function HandleRequest(req) {
     p = req["path"]
     m = req["method"]
     b = req["body"]
@@ -18,12 +18,12 @@ function handleRequest(req) {
 }
 
 // Wrap native serve in a regular function for coroutine
-function serveTask() {
-    http.serve("127.0.0.1", 18999, handleRequest)
+function ServeTask() {
+    http.serve("127.0.0.1", 18999, HandleRequest)
 }
 
 // Start server with handler callback in a coroutine
-co serveTask()
+co ServeTask()
 
 // Wait for server to start
 time.sleep(100)

@@ -30,7 +30,7 @@ function TestTwoLevelImport() {
   import module_test_b
 
   # Use both directly
-  result = module_test_a.add(module_test_b.E, 10)
+  result = module_test_a.Add(module_test_b.E, 10)
   <: %"  a.add(b.E, 10) = {result}\n"
 
   <: "  PASS: two-level import\n"
@@ -43,7 +43,7 @@ function TestImportWithDependencies() {
 
   # module_test_b uses module_test_a internally
   <: %"  b.E = {module_test_b.E}\n"
-  <: %"  b.combined = {module_test_b.combined}\n"
+  <: %"  b.combined = {module_test_b.Combined}\n"
 
   <: "  PASS: import with dependencies\n"
 }

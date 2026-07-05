@@ -3,20 +3,20 @@
 
 import os
 
-function popenWorker() {
+function PopenWorker() {
     result = os.popen("echo hello_coro", "r")
     return result
 }
 
-function counter() {
+function Counter() {
     i = 0
     while i < 5000 { i = i + 1 }
     return i
 }
 
 # Coroutine test: popen yields, counter should progress
-c1 = co popenWorker()
-c2 = co counter()
+c1 = co PopenWorker()
+c2 = co Counter()
 result = c1.result
 assert(result == "hello_coro\n")
 assert(c2.result == 5000)

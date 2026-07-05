@@ -15,10 +15,10 @@ function TestImportMultipleSymbols() {
   <: "\nTest import multiple symbols:\n"
 
   import module_test_a.PI
-  import module_test_a.add
+  import module_test_a.Add
 
   <: %"  PI = {PI}\n"
-  <: %"  add(5, 10) = {add(5, 10)}\n"
+  <: %"  Add(5, 10) = {Add(5, 10)}\n"
 
   <: "  PASS: import multiple symbols\n"
 }
@@ -39,10 +39,10 @@ function TestImportSymbolInExpression() {
   <: "\nTest imported symbol in expression:\n"
 
   import module_test_a.PI
-  import module_test_a.add
+  import module_test_a.Add
 
-  result = add(PI, 10)
-  <: %"  add(PI, 10) = {result}\n"
+  result = Add(PI, 10)
+  <: %"  Add(PI, 10) = {result}\n"
 
   <: "  PASS: symbol in expression\n"
 }
@@ -64,12 +64,12 @@ function TestImportSymbolInFunction() {
 function TestImportSymbolLoop() {
   <: "\nTest imported symbol in loop:\n"
 
-  import module_test_a.add
+  import module_test_a.Add
 
   arr = [1, 2, 3, 4, 5]
   sum = 0
   for x : arr {
-    sum = add(sum, x)
+    sum = Add(sum, x)
   }
 
   <: %"  sum = {sum}\n"

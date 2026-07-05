@@ -1,17 +1,17 @@
 sideEffect = false
 
-function setSideEffect() {
+function SetSideEffect() {
     sideEffect = true
     return true
 }
 
 # && short-circuit: false && ... does not evaluate RHS
-result = false && setSideEffect()
+result = false && SetSideEffect()
 assert(result == false)
 assert(sideEffect == false)
 
 # || short-circuit: true || ... does not evaluate RHS
-result = true || setSideEffect()
+result = true || SetSideEffect()
 assert(result == true)
 assert(sideEffect == false)
 

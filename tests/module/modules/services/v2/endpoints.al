@@ -3,10 +3,10 @@
 
 VERSION = "v2.0"
 
-function users() {
+function Users() {
   return "/users/v2"
 }
 
-function items() {
+function Items() {
   return "/items/v2"
 }

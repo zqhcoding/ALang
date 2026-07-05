@@ -4,7 +4,7 @@
 
 counter = 0
 
-function increment(n) {
+function Increment(n) {
     i = 0
     while i < n {
         i = i + 1
@@ -12,5 +12,5 @@ function increment(n) {
     return n
 }
 
-c1 = co increment(100)
+c1 = co Increment(100)
 <: c1.result

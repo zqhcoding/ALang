@@ -3,20 +3,20 @@
 
 import os
 
-function systemWorker() {
+function SystemWorker() {
     code = os.system("true")
     return code
 }
 
-function counter() {
+function Counter() {
     i = 0
     while i < 5000 { i = i + 1 }
     return i
 }
 
 # Coroutine test: system yields, counter should progress
-c1 = co systemWorker()
-c2 = co counter()
+c1 = co SystemWorker()
+c2 = co Counter()
 # system("true") returns 0 on success
 assert(c1.result == 0)
 assert(c2.result == 5000)

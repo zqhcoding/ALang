@@ -4,14 +4,14 @@
 
 import time
 
-function worker(id, wg) {
+function Worker(id, wg) {
   time.sleep(1)
   wg.done()
 }
 
 wg = waitGroup()
 wg.add(2)
-co worker(1, wg)
-co worker(2, wg)
+co Worker(1, wg)
+co Worker(2, wg)
 wg.wait()
 <: "waitGroup spec OK"

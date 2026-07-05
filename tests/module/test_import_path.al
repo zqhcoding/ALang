@@ -8,11 +8,11 @@ function TestBasicPathImport() {
 
   <: %"  math.PI = {math.PI}\n"
   <: %"  math.VERSION = {math.VERSION}\n"
-  <: %"  math.add(2, 3) = {math.add(2, 3)}\n"
-  <: %"  math.subtract(5, 2) = {math.subtract(5, 2)}\n"
+  <: %"  math.Add(2, 3) = {math.Add(2, 3)}\n"
+  <: %"  math.Subtract(5, 2) = {math.Subtract(5, 2)}\n"
 
-  assert(math.add(2, 3) == 5)
-  if math.add(2, 3) == 5 {
+  assert(math.Add(2, 3) == 5)
+  if math.Add(2, 3) == 5 {
     <: "  PASS: basic path import\n"
   }
 }

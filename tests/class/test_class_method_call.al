@@ -9,7 +9,7 @@
 #   5. Global function             — module-level function
 #   6. Upvalue / scope chain       — function from outer function scope
 #   7. Undefined                   — runtime error
-# Note: Non-method recursive self-call (e.g. fibonacci(n-1)) falls under
+# Note: Non-method recursive self-call (e.g. Fibonacci(n-1)) falls under
 #   priority 5 (global function); the compiler emits CallDirect as optimization.
 
 # ─── Test 1: Basic implicit method call ─────────────────────────────────────
@@ -366,13 +366,13 @@ function TestConditionalImplicitCall() {
 }
 
 # ─── Test 15: Global function recursive call (non-method, fast path) ───────
-function fibonacci(n) {
+function Fibonacci(n) {
     if n <= 1 { return n }
-    return fibonacci(n - 1) + fibonacci(n - 2)
+    return Fibonacci(n - 1) + Fibonacci(n - 2)
 }
 function TestNonMethodRecursive() {
     <: "  TestNonMethodRecursive: "
-    result = fibonacci(10)
+    result = Fibonacci(10)
     assert(result == 55)
     <: "PASS (non-method recursive)\n"
 }

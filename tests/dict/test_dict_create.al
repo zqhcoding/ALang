@@ -45,9 +45,9 @@ assert(d9.len == 1)
 assert(d9["inner"].len == 2)
 
 # ===== dict returned from function =====
-function makeDict() {
+function MakeDict() {
   return {"result": 42}
 }
-d10 = makeDict()
+d10 = MakeDict()
 assert(d10.len == 1)
 assert(d10["result"] == 42)

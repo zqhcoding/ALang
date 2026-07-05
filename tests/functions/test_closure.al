@@ -2,7 +2,7 @@
 # Test: comprehensive closure and upvalue scenarios
 
 # 1. Basic closure: return function captures outer variable
-function counter() {
+function Counter() {
   i = 0
   return function _() {
     extern i
@@ -11,7 +11,7 @@ function counter() {
   }
 }
 
-num = counter()
+num = Counter()
 assert(num() == 1)
 assert(num() == 2)
 assert(num() == 3)
@@ -53,7 +53,7 @@ assert(add10(3) == 13)
 <: "PASS: closure capturing parameter\n"
 
 # 4. Nested closure (closure inside closure)
-function outer() {
+function Outer() {
   x = 10
   function middle() {
     y = 20
@@ -64,7 +64,7 @@ function outer() {
   return middle()
 }
 
-fn = outer()
+fn = Outer()
 assert(fn() == 30)
 <: "PASS: nested closure (3 levels)\n"
 
@@ -81,7 +81,7 @@ assert(fn() == 999)
 <: "PASS: escaping closure with closed upvalue\n"
 
 # 6. Closure modifying outer scope variable (shared mutation)
-function accumulator() {
+function Accumulator() {
   total = 0
   function add(n) {
     extern total
@@ -91,7 +91,7 @@ function accumulator() {
   return add
 }
 
-acc = accumulator()
+acc = Accumulator()
 assert(acc(10) == 10)
 assert(acc(20) == 30)
 assert(acc(5) == 35)

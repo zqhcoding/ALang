@@ -2,8 +2,8 @@
 # §18.9: unimplemented features
 # Features that silently ignore: static, inline, const
 
-static function helper() { return 1 }
-x = helper()
+static function Helper() { return 1 }
+x = Helper()
 assert(x == 1)
 
 inline function Fast() { return 2 }
@@ -14,8 +14,8 @@ const MAX = 100
 z = MAX
 assert(z == 100)
 
-function f() { return 42 }
-const C = f()
+function F() { return 42 }
+const C = F()
 assert(C == 42)
 
 # Note: ternary (cond ? a : b) and goto are parse errors, not tested here

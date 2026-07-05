@@ -2,7 +2,7 @@
 # Test eval/exec complex scenarios
 
 # 1. eval return value
-function testEvalReturn() {
+function TestEvalReturn() {
   result = eval("42")
   assert(result == 42)
   result = eval("3.14")
@@ -12,7 +12,7 @@ function testEvalReturn() {
 }
 
 # 2. eval expression result
-function testEvalExpr() {
+function TestEvalExpr() {
   result = eval("2 + 3 * 4")
   assert(result == 14)
   result = eval("10 / 3 > 2")
@@ -20,7 +20,7 @@ function testEvalExpr() {
 }
 
 # 3. exec basic
-function testExecBasic() {
+function TestExecBasic() {
   exec("x = 42")
   assert(x == 42)
   exec("x = x + 1")
@@ -28,7 +28,7 @@ function testExecBasic() {
 }
 
 # 4. exec with multiple statements
-function testExecMultiple() {
+function TestExecMultiple() {
   exec("a = 10\nb = 20\nc = a + b")
   assert(a == 10)
   assert(b == 20)
@@ -36,29 +36,29 @@ function testExecMultiple() {
 }
 
 # 5. eval inside a function
-function doEval(code) {
+function DoEval(code) {
   return eval(code)
 }
 
-function testEvalInFunc() {
-  result = doEval("99")
+function TestEvalInFunc() {
+  result = DoEval("99")
   assert(result == 99)
-  doEval("z = 100")
+  DoEval("z = 100")
   assert(z == 100)
 }
 
 # 6. eval with while loop
-function testEvalWhile() {
+function TestEvalWhile() {
   eval("i = 0\ns = 0\nwhile i < 5 {\n  s = s + i\n  i = i + 1\n}\nassert(s == 10)")
 }
 
 # 7. eval with for loop
-function testEvalFor() {
+function TestEvalFor() {
   eval("arr = [1, 2, 3, 4, 5]\nsum = 0\nfor elem : arr {\n  sum = sum + elem\n}\nassert(sum == 15)")
 }
 
 # 8. Cross-eval with arrays
-function testEvalCrossArray() {
+function TestEvalCrossArray() {
   eval("arr = [10, 20, 30]")
   eval("assert(arr[0] == 10)")
   eval("assert(arr[1] == 20)")
@@ -68,7 +68,7 @@ function testEvalCrossArray() {
 }
 
 # 9. eval with dict
-function testEvalDict() {
+function TestEvalDict() {
   eval("d = {\"a\": 1, \"b\": 2}")
   eval("assert(d[\"a\"] == 1)")
   eval("assert(d[\"b\"] == 2)")
@@ -78,14 +78,14 @@ function testEvalDict() {
 }
 
 # 10. eval with set
-function testEvalSet() {
+function TestEvalSet() {
   eval("s = {1, 2, 3}")
   eval("assert(s.contains(1))")
   eval("assert(not s.contains(4))")
 }
 
 # 11. eval with string methods
-function testEvalStringMethods() {
+function TestEvalStringMethods() {
   eval("s = \"Hello World\"")
   eval("assert(s.upper() == \"HELLO WORLD\")")
   eval("assert(s.lower() == \"hello world\")")
@@ -93,7 +93,7 @@ function testEvalStringMethods() {
 }
 
 # 12. eval with slice
-function testEvalSlice() {
+function TestEvalSlice() {
   eval("arr = [1, 2, 3, 4, 5]")
   eval("sub = arr[1:4]")
   eval("assert(sub[0] == 2)")
@@ -105,37 +105,37 @@ function testEvalSlice() {
 }
 
 # 13. eval with try/catch inside
-function testEvalTryCatch() {
+function TestEvalTryCatch() {
   eval("try {\n  throw \"error msg\"\n} catch e {\n  caught = e\n}")
   eval("assert(caught == \"error msg\")")
 }
 
 # 14. Nested eval: eval inside eval
-function testEvalNestedCall() {
+function TestEvalNestedCall() {
   result = eval("eval(\"1 + 2\")")
   assert(result == 3)
 }
 
 # 15. Many repeated evals (stress test)
-function testEvalStress() {
+function TestEvalStress() {
   eval("total = 0\ni = 0\nwhile i < 10 {\n  total = total + i\n  i = i + 1\n}\nassert(total == 45)")
 }
 
 # 16. exec with control flow
-function testExecControlFlow() {
+function TestExecControlFlow() {
   exec("if true {\n  flag = 1\n} else {\n  flag = 0\n}")
   exec("assert(flag == 1)")
 }
 
 # 17. eval closure function
-function testEvalClosure() {
+function TestEvalClosure() {
   eval("function makeCounter(start) {\n  function count() {\n    return start\n  }\n  return count\n}")
   eval("c = makeCounter(42)")
   eval("assert(c() == 42)")
 }
 
 # 18. exec modifying existing variables
-function testExecModify() {
+function TestExecModify() {
   exec("base = 100")
   exec("base = base + 50")
   exec("assert(base == 150)")
@@ -144,7 +144,7 @@ function testExecModify() {
 }
 
 # 19. eval with type annotation
-function testEvalTypeAnnot() {
+function TestEvalTypeAnnot() {
   eval("a : int = 5")
   eval("assert(a == 5)")
   eval("b : str = \"hello\"")
@@ -152,7 +152,7 @@ function testEvalTypeAnnot() {
 }
 
 # 20. Cross-eval function with closure
-function testEvalCrossClosure() {
+function TestEvalCrossClosure() {
   eval("function genAdder(x) {\n  function adder(n) {\n    return x + n\n  }\n  return adder\n}")
   eval("add5 = genAdder(5)")
   eval("add10 = genAdder(10)")
@@ -161,20 +161,20 @@ function testEvalCrossClosure() {
 }
 
 # 21. eval recursion
-function testEvalRecursion() {
+function TestEvalRecursion() {
   eval("function fact(n) {\n  if n <= 1 {\n    return 1\n  }\n  return n * fact(n - 1)\n}")
   eval("assert(fact(5) == 120)")
   eval("assert(fact(10) == 3628800)")
 }
 
 # 22. exec inside eval and vice versa
-function testEvalExecNest() {
+function TestEvalExecNest() {
   exec("eval(\"nested_val = 999\")")
   exec("assert(nested_val == 999)")
 }
 
 # 23. eval(str, globals) — custom global dict for eval
-function testEvalCustomGlobals() {
+function TestEvalCustomGlobals() {
   g = {"x": 10, "y": 20}
   result = eval("x + y", g)
   assert(result == 30)
@@ -185,7 +185,7 @@ function testEvalCustomGlobals() {
 }
 
 # 24. exec(str, globals) — custom global dict for exec
-function testExecCustomGlobals() {
+function TestExecCustomGlobals() {
   g = {"base": 100}
   exec("result = base * 2", g)
   assert(g["result"] == 200)
@@ -193,7 +193,7 @@ function testExecCustomGlobals() {
 }
 
 # 25. exec(str, globals, locals) — separate global/local dicts
-function testExecCustomGlobalsLocals() {
+function TestExecCustomGlobalsLocals() {
   g = {"factor": 10}
   l = {"x": 5}
   exec("y = x * factor", g, l)
@@ -207,7 +207,7 @@ function testExecCustomGlobalsLocals() {
 }
 
 # 26. eval(str, globals, locals) — eval with separate global/local
-function testEvalCustomGlobalsLocals() {
+function TestEvalCustomGlobalsLocals() {
   g = {"pi": 3.14}
   l = {"r": 10}
   area = eval("pi * r * r", g, l)
@@ -218,7 +218,7 @@ function testEvalCustomGlobalsLocals() {
 }
 
 # 27. Multiple exec calls sharing same globals dict
-function testExecMultipleCustom() {
+function TestExecMultipleCustom() {
   ns = {}
   exec("a = 1", ns)
   exec("b = 2", ns)
@@ -229,7 +229,7 @@ function testExecMultipleCustom() {
 }
 
 # 28. exec with custom globals dict: cross-referencing prior results
-function testExecCrossCustom() {
+function TestExecCrossCustom() {
   ns = {"start": 5}
   exec("total = start", ns)
   exec("total = total + 10", ns)
@@ -239,7 +239,7 @@ function testExecCrossCustom() {
 }
 
 # 29. exec in custom globals with arrays
-function testExecCustomArray() {
+function TestExecCustomArray() {
   ns = {}
   exec("arr = [1, 2, 3]", ns)
   exec("arr[0] = 99", ns)
@@ -251,7 +251,7 @@ function testExecCustomArray() {
 }
 
 # 30. exec in custom globals with control flow
-function testExecCustomControlFlow() {
+function TestExecCustomControlFlow() {
   ns = {"n": 5}
   exec("if n > 0 {\n  sign = \"positive\"\n} else {\n  sign = \"non-positive\"\n}", ns)
   assert(ns["sign"] == "positive")
@@ -260,13 +260,13 @@ function testExecCustomControlFlow() {
 }
 
 # 31. exec in custom dict with while loop
-function testExecCustomWhile() {
+function TestExecCustomWhile() {
   ns = {"limit": 3}
   exec("i = 0\nwhile i < limit {\n  i = i + 1\n}\nassert(i == 3)", ns)
 }
 
 # 32. Custom namespace isolation: different dicts don't leak
-function testExecCustomIsolation() {
+function TestExecCustomIsolation() {
   ns1 = {}
   ns2 = {}
   exec("v = 10", ns1)
@@ -278,14 +278,14 @@ function testExecCustomIsolation() {
 }
 
 # 33. eval/exec with empty globals dict (no pre-defined names)
-function testExecEmptyCustom() {
+function TestExecEmptyCustom() {
   ns = {}
   exec("x = 1 + 2", ns)
   assert(ns["x"] == 3)
 }
 
 # 34. Mixed: default exec + custom exec
-function testExecMixedDefaultCustom() {
+function TestExecMixedDefaultCustom() {
   # Default exec modifies module scope
   exec("module_val = 77")
   assert(module_val == 77)
@@ -299,73 +299,73 @@ function testExecMixedDefaultCustom() {
 }
 
 # Run all tests
-testEvalReturn()
+TestEvalReturn()
 <: "01 testEvalReturn done"
-testEvalExpr()
+TestEvalExpr()
 <: "02 testEvalExpr done"
-testExecBasic()
+TestExecBasic()
 <: "03 testExecBasic done"
-testExecMultiple()
+TestExecMultiple()
 <: "04 testExecMultiple done"
-testEvalInFunc()
+TestEvalInFunc()
 <: "05 testEvalInFunc done"
-testEvalWhile()
+TestEvalWhile()
 <: "06 testEvalWhile done"
-testEvalFor()
+TestEvalFor()
 <: "07 testEvalFor done"
-testEvalCrossArray()
+TestEvalCrossArray()
 <: "08 testEvalCrossArray done"
-testEvalDict()
+TestEvalDict()
 <: "09 testEvalDict done"
-testEvalSet()
+TestEvalSet()
 <: "10 testEvalSet done"
-testEvalStringMethods()
+TestEvalStringMethods()
 <: "11 testEvalStringMethods done"
-testEvalSlice()
+TestEvalSlice()
 <: "12 testEvalSlice done"
-testEvalTryCatch()
+TestEvalTryCatch()
 <: "13 testEvalTryCatch done"
-testEvalNestedCall()
+TestEvalNestedCall()
 <: "14 testEvalNestedCall done"
-testEvalStress()
+TestEvalStress()
 <: "15 testEvalStress done"
-testExecControlFlow()
+TestExecControlFlow()
 <: "16 testExecControlFlow done"
-testEvalClosure()
+TestEvalClosure()
 <: "17 testEvalClosure done"
-testExecModify()
+TestExecModify()
 <: "18 testExecModify done"
-testEvalTypeAnnot()
+TestEvalTypeAnnot()
 <: "19 testEvalTypeAnnot done"
-testEvalCrossClosure()
+TestEvalCrossClosure()
 <: "20 testEvalCrossClosure done"
-testEvalRecursion()
+TestEvalRecursion()
 <: "21 testEvalRecursion done"
-testEvalExecNest()
+TestEvalExecNest()
 <: "22 testEvalExecNest done"
-testEvalCustomGlobals()
+TestEvalCustomGlobals()
 <: "23 testEvalCustomGlobals done"
-testExecCustomGlobals()
+TestExecCustomGlobals()
 <: "24 testExecCustomGlobals done"
-testExecCustomGlobalsLocals()
+TestExecCustomGlobalsLocals()
 <: "25 testExecCustomGlobalsLocals done"
-testEvalCustomGlobalsLocals()
+TestEvalCustomGlobalsLocals()
 <: "26 testEvalCustomGlobalsLocals done"
-testExecMultipleCustom()
+TestExecMultipleCustom()
 <: "27 testExecMultipleCustom done"
-testExecCrossCustom()
+TestExecCrossCustom()
 <: "28 testExecCrossCustom done"
-testExecCustomArray()
+TestExecCustomArray()
 <: "29 testExecCustomArray done"
-testExecCustomControlFlow()
+TestExecCustomControlFlow()
 <: "30 testExecCustomControlFlow done"
-testExecCustomWhile()
+TestExecCustomWhile()
 <: "31 testExecCustomWhile done"
-testExecCustomIsolation()
+TestExecCustomIsolation()
 <: "32 testExecCustomIsolation done"
-testExecEmptyCustom()
+TestExecEmptyCustom()
 <: "33 testExecEmptyCustom done"
-testExecMixedDefaultCustom()
+TestExecMixedDefaultCustom()
 <: "34 testExecMixedDefaultCustom done"
 
 <: "All complex eval/exec tests passed!\n"
