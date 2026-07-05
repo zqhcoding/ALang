@@ -1818,6 +1818,18 @@ StmtPtr Parser::ParseImport() {
       }
     }
 
+    // Detect mistaken {} initializer syntax — user wrote import config{ name=... }
+    // instead of the correct import config(name=...)
+    TokenConstPtr braceTok = CurrentToken();
+    if (braceTok != nullptr && braceTok->type == TokenType_Separator && braceTok->data.sp == SpId_LeftBrace) {
+      if (braceTok->lineStart == startLine) {
+        std::stringstream ss;
+        ss << "error: module initializer uses '()' not '{}', e.g. import config(name=\"production\")";
+        ReportError(ss.str());
+        exit(EXIT_FAILURE);
+      }
+    }
+
     StmtPtr importStmt = MakeImportStmt(moduleName, symbolName, alias, initializerList);
     importStmt->columnStart = importColStart;
     importStmt->columnEnd = importColEnd;

@@ -19,7 +19,7 @@
 ```
 # 方括号 [ ] → 数组字面量和下标访问
 # 圆括号 ( ) → 表达式分组、函数调用、类初始化、模块初始化
-# 花括号 { } → 代码块、字典/集合字面量、格式化字符串插值、模块初始化
+# 花括号 { } → 代码块、字典/集合字面量、格式化字符串插值
 #
 # <: 输出 | >:input 输入 | %"text {x}" 格式化字符串
 ```
@@ -136,7 +136,7 @@ y = 10
 
 ```al
 '''SKIP
-function skipped_code() {
+function SkippedCode() {
   return 42
 }
 '''
@@ -244,11 +244,11 @@ str2 = %"arr[1] + arr[2] = {arr[1] + arr[2]}"  # 结果: "arr[1] + arr[2] = 5"
 
 **函数调用插值：**
 ```al
-function double(n) {
+function Double(n) {
   return n * 2
 }
 x = 10
-str = %"double({x}) = {double(x)}"  # 结果: "double(10) = 20"
+str = %"Double({x}) = {Double(x)}"  # 结果: "Double(10) = 20"
 ```
 
 **相邻插值：**
@@ -407,7 +407,7 @@ a = 10            # 使用前必须赋值，否则运行时错误
 #### 3.3.4 函数参数类型注解
 
 ```al
-function foo(a : int, b : float) {
+function Foo(a : int, b : float) {
   return a + b
 }
 ```
@@ -415,15 +415,15 @@ function foo(a : int, b : float) {
 #### 3.3.5 函数返回类型注解
 
 ```al
-function bar() : int {
+function Bar() : int {
   return 42
 }
 
-function process() : str {
+function Process() : str {
   return "result"
 }
 
-function empty() : void {
+function Empty() : void {
   # 无返回值函数
 }
 ```
@@ -439,7 +439,7 @@ global_var = 999  # 全局变量
 
 **局部变量：**
 ```al
-function inner() {
+function Inner() {
   local_var = 111  # 局部变量
   return local_var
 }
@@ -449,15 +449,15 @@ function inner() {
 ```al
 outer_var = "outer"
 
-function level1() {
+function Level1() {
   level1_var = "level1"
   
-  function level2() {
+  function Level2() {
     level2_var = "level2"
     <: %"level2: {outer_var}"  # 可访问外层变量
   }
   
-  level2()
+  Level2()
 }
 ```
 
@@ -526,8 +526,10 @@ complex = 10 + 5 * 2 - 8 / 4  # 运算符优先级: 10 + 10 - 2 = 18
 - 中上：加法/减法 (`+`, `-`)
 - 中：移位 (`<<`, `>>`)
 - 中下：比较运算符
-- 低：位运算 (`&`, `^`, `|`)
-- 最低：逻辑运算符 (`&&`, `||`)
+- 低：位与 (`&`)
+- 更低：位异或 (`^`)
+- 最低：位或 (`|`)
+- 最最低：逻辑运算符 (`&&`, `||`)
 
 ### 4.3 位运算符
 
@@ -1320,7 +1322,7 @@ if x > 5 {
   pass  # 空块
 }
 
-function placeholder() {
+function Placeholder() {
   pass  # 占位函数
 }
 ```
@@ -1330,31 +1332,31 @@ function placeholder() {
 #### 5.4.1 单返回值
 
 ```al
-function get_value() {
+function GetValue() {
   return 42
 }
 
-v = get_value()  # v = 42
+v = GetValue()  # v = 42
 ```
 
 #### 5.4.2 早返回
 
 ```al
-function check_positive(n) {
+function CheckPositive(n) {
   if n < 0 {
     return false
   }
   return true
 }
 
-result1 = check_positive(5)   # true
-result2 = check_positive(-3)  # false
+result1 = CheckPositive(5)   # true
+result2 = CheckPositive(-3)  # false
 ```
 
 #### 5.4.3 多返回路径
 
 ```al
-function classify(n) {
+function Classify(n) {
   if n < 0 {
     return "negative"
   } else if n == 0 {
@@ -1366,26 +1368,26 @@ function classify(n) {
   }
 }
 
-c1 = classify(-5)   # "negative"
-c2 = classify(0)    # "zero"
-c3 = classify(5)    # "small"
-c4 = classify(100)  # "large"
+c1 = Classify(-5)   # "negative"
+c2 = Classify(0)    # "zero"
+c3 = Classify(5)    # "small"
+c4 = Classify(100)  # "large"
 ```
 
 #### 5.4.4 返回表达式
 
 ```al
-function compute(a, b, c) {
+function Compute(a, b, c) {
   return a + b * c
 }
 
-result = compute(10, 5, 3)  # 25
+result = Compute(10, 5, 3)  # 25
 ```
 
 #### 5.4.5 循环中返回
 
 ```al
-function find_first(arr, target) {
+function FindFirst(arr, target) {
   for x : arr {
     if x == target {
       return x
@@ -1395,19 +1397,19 @@ function find_first(arr, target) {
 }
 
 arr = [10, 20, 30, 40, 50]
-result1 = find_first(arr, 30)  # 30
-result2 = find_first(arr, 25)  # -1
+result1 = FindFirst(arr, 30)  # 30
+result2 = FindFirst(arr, 25)  # -1
 ```
 
 #### 5.4.6 空返回
 
 ```al
-function void_func(x) {
+function VoidFunc(x) {
   <: %"value: {x}"
   return  # 无返回值
 }
 
-function no_return(x) {
+function NoReturn(x) {
   <: %"processing {x}"
   # 无 return 语句
 }
@@ -1445,22 +1447,22 @@ function MakePair(a, b) {
 x, y = MakePair(10, 20)  # x=10, y=20
 ```
 
-#### 5.4.7 返回不同类型
+#### 5.4.8 返回不同类型
 
 ```al
-function return_int() {
+function ReturnInt() {
   return 100
 }
 
-function return_float() {
+function ReturnFloat() {
   return 3.14159
 }
 
-function return_str() {
+function ReturnStr() {
   return "hello"
 }
 
-function return_bool() {
+function ReturnBool() {
   return true
 }
 ```
@@ -1478,41 +1480,41 @@ function return_bool() {
 #### 6.1.1 无参数函数
 
 ```al
-function greet() {
+function Greet() {
   <: "Hello from greet!"
 }
 
-greet()
+Greet()
 ```
 
 #### 6.1.2 单参数函数
 
 ```al
-function square(x) {
+function Square(x) {
   return x * x
 }
 
-sq = square(5)  # 25
-sq2 = square(10)  # 100
+sq = Square(5)  # 25
+sq2 = Square(10)  # 100
 ```
 
 #### 6.1.3 多参数函数
 
 ```al
-function add3(a, b, c) {
+function Add3(a, b, c) {
   return a + b + c
 }
 
-sum = add3(1, 2, 3)  # 6
-sum2 = add3(10, 20, 30)  # 60
+sum = Add3(1, 2, 3)  # 6
+sum2 = Add3(10, 20, 30)  # 60
 ```
 
 ```al
-function five(a, b, c, d, e) {
+function Five(a, b, c, d, e) {
   return a + b + c + d + e
 }
 
-total = five(1, 2, 3, 4, 5)  # 15
+total = Five(1, 2, 3, 4, 5)  # 15
 ```
 
 ### 6.2 函数参数
@@ -1520,17 +1522,17 @@ total = five(1, 2, 3, 4, 5)  # 15
 #### 6.2.1 默认参数值
 
 ```al
-function greet_name(name = "World") {
+function GreetName(name = "World") {
   <: %"Hello, {name}!"
 }
 
-greet_name("Alice")  # Hello, Alice!
-greet_name()         # Hello, World!
+GreetName("Alice")  # Hello, Alice!
+GreetName()         # Hello, World!
 ```
 
 **多默认参数：**
 ```al
-function power(base = 2, exponent = 3) {
+function Power(base = 2, exponent = 3) {
   result = 1
   i = 0
   while i < exponent {
@@ -1540,41 +1542,41 @@ function power(base = 2, exponent = 3) {
   return result
 }
 
-p1 = power()      # 8 (2^3)
-p2 = power(3)     # 27 (3^3)
-p3 = power(2, 5)  # 32 (2^5)
+p1 = Power()      # 8 (2^3)
+p2 = Power(3)     # 27 (3^3)
+p3 = Power(2, 5)  # 32 (2^5)
 ```
 
 #### 6.2.2 混合参数（必需和默认）
 
 ```al
-function format_msg(prefix, msg = "default message", suffix = "!") {
+function FormatMsg(prefix, msg = "default message", suffix = "!") {
   return prefix + msg + suffix
 }
 
-m1 = format_msg(">>")                    # ">>default message!"
-m2 = format_msg(">>", "custom")          # ">>custom!"
-m3 = format_msg(">>", "custom", "!!!")   # ">>custom!!!"
+m1 = FormatMsg(">>")                    # ">>default message!"
+m2 = FormatMsg(">>", "custom")          # ">>custom!"
+m3 = FormatMsg(">>", "custom", "!!!")   # ">>custom!!!"
 ```
 
 #### 6.2.3 参数类型推断
 
 ```al
-function process_int(n) {
+function ProcessInt(n) {
   return n * 10
 }
 
-function process_float(f) {
+function ProcessFloat(f) {
   return f + 0.5
 }
 
-function process_str(s) {
+function ProcessStr(s) {
   return s + "!"
 }
 
-process_int(5)     # 50
-process_float(2.5) # 3.0
-process_str("hi")  # "hi!"
+ProcessInt(5)     # 50
+ProcessFloat(2.5) # 3.0
+ProcessStr("hi")  # "hi!"
 ```
 
 #### 6.2.4 参数修改
@@ -1582,13 +1584,13 @@ process_str("hi")  # "hi!"
 函数内部修改参数不影响原始值（值传递）。
 
 ```al
-function modify_param(x) {
+function ModifyParam(x) {
   x = x + 10  # 局部修改
   return x
 }
 
 original = 5
-result = modify_param(original)
+result = ModifyParam(original)
 
 <: original  # 5（未改变）
 <: result    # 15
@@ -1597,7 +1599,7 @@ result = modify_param(original)
 #### 6.2.5 数组作为参数
 
 ```al
-function sum_array(arr) {
+function SumArray(arr) {
   total = 0
   for x : arr {
     total = total + x
@@ -1606,7 +1608,7 @@ function sum_array(arr) {
 }
 
 nums = [1, 2, 3, 4, 5]
-s = sum_array(nums)  # 15
+s = SumArray(nums)  # 15
 ```
 
 ### 6.3 函数调用
@@ -1614,84 +1616,84 @@ s = sum_array(nums)  # 15
 #### 6.3.1 基本调用
 
 ```al
-function add(a, b) {
+function Add(a, b) {
   return a + b
 }
 
-result = add(3, 7)
+result = Add(3, 7)
 ```
 
 #### 6.3.2 函数在表达式中
 
 ```al
-function double(x) {
+function Double(x) {
   return x * 2
 }
 
-result1 = double(5) + 10         # 20
-result2 = double(5) * double(3)  # 30
-result3 = 100 - double(20)       # 60
+result1 = Double(5) + 10         # 20
+result2 = Double(5) * Double(3)  # 30
+result3 = 100 - Double(20)       # 60
 ```
 
 #### 6.3.3 链式调用
 
 ```al
-function f1(x) {
+function F1(x) {
   return x + 1
 }
 
-function f2(x) {
-  return f1(x) * 2
+function F2(x) {
+  return F1(x) * 2
 }
 
-function f3(x) {
-  return f2(f1(x))
+function F3(x) {
+  return F2(F1(x))
 }
 
-r1 = f1(10)  # 11
-r2 = f2(10)  # 22
-r3 = f3(10)  # 24
+r1 = F1(10)  # 11
+r2 = F2(10)  # 22
+r3 = F3(10)  # 24
 ```
 
 #### 6.3.4 嵌套调用
 
 ```al
-function add(a, b) {
+function Add(a, b) {
   return a + b
 }
 
-function triple_add(x) {
-  return add(x, add(x, x))
+function TripleAdd(x) {
+  return Add(x, Add(x, x))
 }
 
-tri = triple_add(10)  # 30
+tri = TripleAdd(10)  # 30
 ```
 
 ### 6.4 递归函数
 
 ```al
-function countdown(n) {
+function Countdown(n) {
   <: %"countdown: {n}"
   if n <= 0 {
     <: "done!"
     return
   }
-  countdown(n - 1)
+  Countdown(n - 1)
 }
 
-countdown(5)
+Countdown(5)
 ```
 
 **斐波那契递归：**
 ```al
-function fibonacci(n) {
+function Fibonacci(n) {
   if n <= 1 {
     return n
   }
-  return fibonacci(n - 1) + fibonacci(n - 2)
+  return Fibonacci(n - 1) + Fibonacci(n - 2)
 }
 
-fib = fibonacci(10)  # 55
+fib = Fibonacci(10)  # 55
 ```
 
 ### 6.5 嵌套函数
@@ -1700,60 +1702,60 @@ fib = fibonacci(10)  # 55
 
 **基本嵌套函数：**
 ```al
-function outer(x) {
-  function inner(y) {
+function Outer(x) {
+  function Inner(y) {
     return y * 2
   }
-  return inner(x) + 10
+  return Inner(x) + 10
 }
 
-r = outer(5)  # 20
+r = Outer(5)  # 20
 ```
 
 **访问外层变量：**
 ```al
-function make_counter() {
+function MakeCounter() {
   count = 0
 
-  function increment() {
+  function Increment() {
     count = count + 1  # 访问外层的 count
     return count
   }
 
-  increment()
-  increment()
-  increment()
+  Increment()
+  Increment()
+  Increment()
   return count  # 3
 }
 ```
 
 **嵌套函数访问外层模块导入：**
 ```al
-function use_module() {
+function UseModule() {
   import math_utils as math
 
-  function compute(x) {
+  function Compute(x) {
     return math.multiply(x, 2)  # 访问外层导入的 math
   }
 
-  return compute(5)  # 10
+  return Compute(5)  # 10
 }
 ```
 
 **记忆化模式：**
 ```al
-function fib_with_memo() {
+function FibWithMemo() {
   memo = [0, 1, 0, 0, 0, 0, 0, 0, 0, 0]
 
-  function fib_memo(n) {
+  function FibMemo(n) {
     if memo[n] != 0 || n <= 1 {
       return memo[n]
     }
-    memo[n] = fib_memo(n - 1) + fib_memo(n - 2)  # 访问并修改外层 memo
+    memo[n] = FibMemo(n - 1) + FibMemo(n - 2)  # 访问并修改外层 memo
     return memo[n]
   }
 
-  return fib_memo(9)  # 34
+  return FibMemo(9)  # 34
 }
 ```
 
@@ -1769,7 +1771,7 @@ function fib_with_memo() {
 | `method` | 方法定义 |
 
 ```al
-function standard() {
+function Standard() {
   return 1
 }
 
@@ -2160,37 +2162,37 @@ o.inner.value = 100
 class Calculator {
   result = 0
 
-  function add(x) {
+  function Add(x) {
     result = result + x
   }
 
-  function get() {
+  function Get() {
     return result
   }
 }
 
 calc = Calculator()
-calc.add(10)
-calc.add(20)
-<: calc.get()  # 30
+calc.Add(10)
+calc.Add(20)
+<: calc.Get()  # 30
 ```
 
 #### 7.5.2 带返回值的方法
 
 ```al
 class Math {
-  function square(x) {
+  function Square(x) {
     return x * x
   }
 
-  function cube(x) {
+  function Cube(x) {
     return x * x * x
   }
 }
 
 m = Math()
-<: m.square(5)  # 25
-<: m.cube(3)    # 27
+<: m.Square(5)  # 25
+<: m.Cube(3)    # 27
 ```
 
 #### 7.5.3 this/self 关键字
@@ -2201,20 +2203,20 @@ m = Math()
 class Counter {
   count = 0
 
-  function increment() {
+  function Increment() {
     this.count = this.count + 1
   }
 
-  function get() {
+  function Get() {
     return this.count
   }
 }
 
 c = Counter()
-c.increment()
-c.increment()
-c.increment()
-<: c.get()  # 3
+c.Increment()
+c.Increment()
+c.Increment()
+<: c.Get()  # 3
 ```
 
 **self 关键字别名：**
@@ -2222,18 +2224,18 @@ c.increment()
 class Value {
   val = 100
 
-  function double() {
+  function Double() {
     this.val = this.val * 2
   }
 
-  function show() {
+  function Show() {
     return this.val
   }
 }
 
 v = Value()
-v.double()
-<: v.show()  # 200
+v.Double()
+<: v.Show()  # 200
 ```
 
 #### 7.5.4 带参数的方法
@@ -2242,18 +2244,18 @@ v.double()
 class Adder {
   base = 0
 
-  function set_base(b) {
+  function SetBase(b) {
     base = b
   }
 
-  function add_to_base(n) {
+  function AddToBase(n) {
     return base + n
   }
 }
 
 adder = Adder()
-adder.set_base(100)
-<: adder.add_to_base(50)  # 150
+adder.SetBase(100)
+<: adder.AddToBase(50)  # 150
 ```
 
 #### 7.5.5 方法调用其他方法
@@ -2264,22 +2266,22 @@ adder.set_base(100)
 class Processor {
   data = ""
 
-  function set(data) {
+  function Set(data) {
     this.data = data         # 显式 this（this前缀指定使用类成员变量）
   }
 
-  function transform() {
-    return prefix(data)      # 隐式 this（推荐写法，this前缀仅用于命名冲突场景）
+  function Transform() {
+    return Prefix(data)      # 隐式 this（推荐写法，this前缀仅用于命名冲突场景）
   }
 
-  function prefix(s) {
+  function Prefix(s) {
     return ">> " + s
   }
 }
 
 p = Processor()
-p.set("test")
-<: p.transform()  # ">> test"
+p.Set("test")
+<: p.Transform()  # ">> test"
 ```
 
 #### 7.5.6 嵌套类
@@ -2293,7 +2295,7 @@ class Factory {
     name = ""
   }
 
-  function create_products() {
+  function CreateProducts() {
     p1 = Product()  # 直接实例化嵌套类
     p2 = Product()
     p1.id = 1
@@ -2303,7 +2305,7 @@ class Factory {
 }
 
 f = Factory()
-products = f.create_products()
+products = f.CreateProducts()
 <: products[0].id  # 1
 <: products[1].id  # 2
 ```
@@ -2352,20 +2354,20 @@ l1 = Level1()
 
 ```al
 # 全局函数（优先级 5）
-function lookup() { return "global" }
+function Lookup() { return "global" }
 
 # 外部函数（优先级 6）
-function wrapper() {
-    function upval() { return "upvalue" }
+function Wrapper() {
+    function Upval() { return "upvalue" }
 
     class Demo {
         data = "Demo"
 
         # 类方法（优先级 4）
-        function lookup() { return "method" }
-        function upval() { return "method" }
+        function Lookup() { return "method" }
+        function Upval() { return "method" }
 
-        function run() {
+        function Run() {
             # 优先级 1：内置函数 > 方法
             <: type(42)          # "int"（非 "method"）
 
@@ -2373,19 +2375,19 @@ function wrapper() {
             # 假设有同名的 Nested 类，Nested() 创建对象而非调方法
 
             # 优先级 3：局部函数 > 方法
-            function helper() { return "local" }
-            <: helper()          # "local"（局部优先于类方法）
+            function Helper() { return "local" }
+            <: Helper()          # "local"（局部优先于类方法）
 
             # 优先级 4：隐式 this 方法调用（含递归调自身）
-            <: lookup()          # "method"（隐式 this.lookup() 优先于全局 lookup）
+            <: Lookup()          # "method"（隐式 this.Lookup() 优先于全局 lookup）
             # Sum(n) { return Sum(n-1) + n }  方法递归调自身
 
             # 优先级 5：全局函数
-            # 若方法 lookup 不存在，则调全局 lookup()
+            # 若方法 lookup 不存在，则调全局 Lookup()
             # 递归自调用（fibonacci(n-1)）属于此优先级，编译器自动生成 CallDirect 优化
 
             # 优先级 6：上值函数
-            # upval() → "method"（方法优先于外部作用域捕获的函数）
+            # Upval() → "method"（方法优先于外部作用域捕获的函数）
 
             # 优先级 7：未定义 → 运行时错误
             # nonexistent() → error
@@ -2402,10 +2404,10 @@ function wrapper() {
 class Example {
   value = 0
 
-  function set_v1(x) { this.value = x }    # 显式 this.
-  function set_v2(x) { value = x }          # 隐式 this.（属性写入）
-  function get_v1() { return this.value }   # 显式 this.
-  function get_v2() { return value }        # 隐式 this.（属性读取）
+  function SetV1(x) { this.value = x }    # 显式 this.
+  function SetV2(x) { value = x }          # 隐式 this.（属性写入）
+  function GetV1() { return this.value }   # 显式 this.
+  function GetV2() { return value }        # 隐式 this.（属性读取）
 }
 ```
 
@@ -2434,13 +2436,13 @@ class Data {
   value = 0
 }
 
-function process_data(d) {
+function ProcessData(d) {
   return d.value * 10
 }
 
 data = Data()
 data.value = 5
-<: process_data(data)  # 50
+<: ProcessData(data)  # 50
 ```
 
 ### 7.8 从函数返回对象
@@ -2451,14 +2453,14 @@ class Result {
   code = 0
 }
 
-function make_result(s, c) {
+function MakeResult(s, c) {
   r = Result()
   r.status = s
   r.code = c
   return r
 }
 
-res = make_result("success", 200)
+res = MakeResult("success", 200)
 <: res.status  # "success"
 <: res.code    # 200
 ```
@@ -2473,7 +2475,7 @@ res = make_result("success", 200)
 class Parent {
   base_val = 100
 
-  function base_method() {
+  function BaseMethod() {
     return this.base_val
   }
 }
@@ -2481,7 +2483,7 @@ class Parent {
 class Child(Parent) {
   extra_val = 50
 
-  function combined() {
+  function Combined() {
     return this.base_val + this.extra_val
   }
 }
@@ -2489,7 +2491,7 @@ class Child(Parent) {
 c = Child()
 <: c.base_val    # 100 (继承自Parent)
 <: c.extra_val   # 50 (Child自己的属性)
-<: c.base_method()  # 100 (继承的方法)
+<: c.BaseMethod()  # 100 (继承的方法)
 ```
 
 #### 7.9.2 多重继承
@@ -2497,19 +2499,19 @@ c = Child()
 ```al
 class A {
   a_val = 1
-  function method_a() { return this.a_val }
-  function common() { return "A" }
+  function MethodA() { return this.a_val }
+  function Common() { return "A" }
 }
 
 class B {
   b_val = 2
-  function method_b() { return this.b_val }
-  function common() { return "B" }
+  function MethodB() { return this.b_val }
+  function Common() { return "B" }
 }
 
 class C(A, B) {
   c_val = 3
-  function combined() {
+  function Combined() {
     return this.a_val + this.b_val + this.c_val
   }
 }
@@ -2518,8 +2520,8 @@ c = C()
 <: c.a_val       # 1 (继承自A)
 <: c.b_val       # 2 (继承自B)
 <: c.c_val       # 3 (C自己的)
-<: c.common()    # "A" (MRO: A优先于B)
-<: c.combined()  # 6
+<: c.Common()    # "A" (MRO: A优先于B)
+<: c.Combined()  # 6
 ```
 
 #### 7.9.3 MRO（Method Resolution Order）
@@ -2536,26 +2538,26 @@ c = C()
 ```al
 class X {
   x_val = 10
-  function get_x() { return this.x_val }
+  function GetX() { return this.x_val }
 }
 
 class Y {
   y_val = 20
-  function get_y() { return this.y_val }
+  function GetY() { return this.y_val }
 }
 
 class Z(X, Y) {
-  function call_parent_x() {
-    return X.get_x()  # 调用X的方法，隐式传递this
+  function CallParentX() {
+    return X.GetX()  # 调用X的方法，隐式传递this
   }
-  function call_parent_y() {
-    return Y.get_y()  # 调用Y的方法，隐式传递this
+  function CallParentY() {
+    return Y.GetY()  # 调用Y的方法，隐式传递this
   }
 }
 
 z = Z()
-<: z.call_parent_x()  # 10
-<: z.call_parent_y()  # 20
+<: z.CallParentX()  # 10
+<: z.CallParentY()  # 20
 ```
 
 注意：父类方法调用时，`this`仍然指向当前对象，因此方法中访问`this.attr`使用的是当前对象的属性值（如果有覆盖）。
@@ -2566,25 +2568,25 @@ z = Z()
 class Base {
   base_val = 100
 
-  function base_method() { return this.base_val + 10 }
-  function compute() { return this.base_val * 2 }
+  function BaseMethod() { return this.base_val + 10 }
+  function Compute() { return this.base_val * 2 }
 }
 
 class Derived(Base) {
   base_val = 200  # 覆盖父类属性
 
-  function base_method() { return this.base_val + 20 }  # 覆盖父类方法
+  function BaseMethod() { return this.base_val + 20 }  # 覆盖父类方法
 
-  function call_explicit_parent() {
-    return Base.base_method()  # 显式调用父类方法
+  function CallExplicitParent() {
+    return Base.BaseMethod()  # 显式调用父类方法
   }
 }
 
 d = Derived()
 <: d.base_val              # 200 (覆盖后的值)
-<: d.base_method()         # 220 (Derived的覆盖方法)
-<: d.compute()             # 400 (MRO向上找到Base.compute)
-<: d.call_explicit_parent()  # 210 (Base.base_method用this.base_val=200)
+<: d.BaseMethod()         # 220 (Derived的覆盖方法)
+<: d.Compute()             # 400 (MRO向上找到Base.compute)
+<: d.CallExplicitParent()  # 210 (Base.base_method用this.base_val=200)
 ```
 
 #### 7.9.6 嵌套类与继承
@@ -2599,7 +2601,7 @@ class BaseWithNested {
     nested_val = 20
   }
 
-  function get_nested() {
+  function GetNested() {
     return NestedInBase()
   }
 }
@@ -2607,15 +2609,15 @@ class BaseWithNested {
 class DerivedFromBase(BaseWithNested) {
   derived_val = 30
 
-  function combined() {
-    n = this.get_nested()  # 调用继承的方法，返回父类的嵌套类实例
+  function Combined() {
+    n = this.GetNested()  # 调用继承的方法，返回父类的嵌套类实例
     return this.base_val + this.derived_val + n.nested_val
   }
 }
 
 d = DerivedFromBase()
-<: d.get_nested().nested_val  # 20 (父类的嵌套类)
-<: d.combined()               # 60 (10 + 30 + 20)
+<: d.GetNested().nested_val  # 20 (父类的嵌套类)
+<: d.Combined()               # 60 (10 + 30 + 20)
 ```
 
 ### 7.10 私有属性和方法
@@ -2627,30 +2629,30 @@ class Account {
   _balance = 0
   __id = 0
 
-  function deposit(amount) {
+  function Deposit(amount) {
     # 内部访问：可直接使用私有属性（不加 this 前缀）
     _balance = _balance + amount
   }
 
-  function set_id(val) {
+  function SetId(val) {
     # 内部访问：也可通过 this 前缀
     this.__id = val
   }
 
-  function get() {
+  function Get() {
     return _balance       # 直接访问私有属性
   }
 
-  function get_id() {
+  function GetId() {
     return this.__id      # 通过 this 访问私有属性
   }
 }
 
 acc = Account()
-acc.deposit(100)
-acc.set_id(42)
-<: acc.get()              # 100（通过公共方法间接访问）
-<: acc.get_id()           # 42
+acc.Deposit(100)
+acc.SetId(42)
+<: acc.Get()              # 100（通过公共方法间接访问）
+<: acc.GetId()           # 42
 
 # acc._balance            # 错误：不能从外部访问私有成员 '_balance'
 # acc._balance = 50       # 错误：不能从外部赋值私有成员 '_balance'
@@ -2918,12 +2920,12 @@ val = arr1[0] + arr2[0]
 ### 8.6 从函数返回数组
 
 ```al
-function make_array(n) {
+function MakeArray(n) {
   arr = [n, n * 2, n * 3]
   return arr
 }
 
-result = make_array(5)
+result = MakeArray(5)
 <: result[2]  # 15
 ```
 
@@ -3114,7 +3116,7 @@ arr = [1, 2, 2, 3, 3, 4]
 对每个元素应用函数，返回新数组。支持闭包函数。
 
 ```al
-function double(x) {
+function Double(x) {
   return x * 2
 }
 arr = [1, 2, 3, 4, 5]
@@ -3142,7 +3144,7 @@ arr = [1, 2, 3]
 保留函数返回 true 的元素，返回新数组。
 
 ```al
-function isEven(x) {
+function IsEven(x) {
   return x % 2 == 0
 }
 arr = [1, 2, 3, 4, 5, 6]
@@ -3156,7 +3158,7 @@ result = arr.filter(isEven)
 用两参数函数累积数组元素。
 
 ```al
-function add(a, b) {
+function Add(a, b) {
   return a + b
 }
 arr = [1, 2, 3, 4, 5]
@@ -3520,7 +3522,7 @@ s = "hello world"
 s = "abcdefghij"
 <: s[::2]     # "acegi"
 <: s[::-1]    # "jihgfedcba"
-<: s[1:7:2]   # "bd%"
+<: s[1:7:2]   # "bdf"
 ```
 
 列表切片：
@@ -3785,7 +3787,7 @@ d2 = d.slice(["a", "c"])
 `d.map(func)` 对每个键值对调用 `func(key, value)`，返回新字典：
 
 ```al
-function doubleVal(k, v) {
+function DoubleVal(k, v) {
   return v * 2
 }
 d = {"a": 1, "b": 2, "c": 3}
@@ -3799,7 +3801,7 @@ r = d.map(doubleVal)
 `d.filter(func)` 对每个键值对调用 `func(key, value)`，保留返回 true 的条目：
 
 ```al
-function isEven(k, v) {
+function IsEven(k, v) {
   return v % 2 == 0
 }
 d = {"a": 1, "b": 2, "c": 3, "d": 4}
@@ -3813,7 +3815,7 @@ r = d.filter(isEven)
 `d.reduce(func[, initial])` 使用 `func(accumulator, key, value)` 累积值：
 
 ```al
-function sumAll(acc, k, v) {
+function SumAll(acc, k, v) {
   return acc + v
 }
 d = {"a": 1, "b": 2, "c": 3}
@@ -4003,7 +4005,7 @@ l = s.toList()
 `s.map(func)` 对每个元素调用 `func(elem)`，返回新集合：
 
 ```al
-function addPrefix(x) {
+function AddPrefix(x) {
   return "item_" + x
 }
 s = {1, 2, 3}
@@ -4016,7 +4018,7 @@ r = s.map(addPrefix)
 `s.filter(func)` 保留 func 返回 true 的元素，返回新集合：
 
 ```al
-function startsWith1(x) {
+function StartsWith1(x) {
   return x[0] == "1"
 }
 s = {1, 2, 10, 3}
@@ -4187,12 +4189,12 @@ import module_name.symbol_name as alias
 #### 12.1.8 在函数中导入
 
 ```al
-function use_import() {
+function UseImport() {
   import module_test_a
   return module_test_a.add(1, 2)
 }
 
-result = use_import()  # 3
+result = UseImport()  # 3
 ```
 
 #### 12.1.9 模块变量赋值
@@ -4220,7 +4222,7 @@ _secret = "internal data"
 __internalId = 7
 function _helper() { return _secret }
 function __deepCheck() { return __internalId }
-function publicApi() { return _helper() }  # 模块内部访问，允许
+function PublicApi() { return _helper() }  # 模块内部访问，允许
 
 # main.al
 import private_module
@@ -4263,7 +4265,7 @@ assert(shared.GetCounter() == 2)  # 通过
 ```al
 # defmod.al
 class Box {
-  function init(value) {
+  function Init(value) {
     this.value = value
   }
 }
@@ -4354,11 +4356,11 @@ import module_test_a(PI=3.0, VERSION="2.0")
 PI = 3.14159
 VERSION = "1.0"
 
-function add(a, b) {
+function Add(a, b) {
   return a + b
 }
 
-function multiply(a, b) {
+function Multiply(a, b) {
   return a * b
 }
 ```
@@ -4495,7 +4497,7 @@ import socket
 import socket
 
 # TCP 客户端
-function httpGet(host, port, path) {
+function HttpGet(host, port, path) {
   conn = socket.tcpConnect(host, port)
   data = "GET " + path + " HTTP/1.0\r\nHost: " + host + "\r\n\r\n"
   socket.tcpSend(conn, data)
@@ -4504,7 +4506,7 @@ function httpGet(host, port, path) {
   return response
 }
 
-c = co httpGet("example.com", 80, "/")
+c = co HttpGet("example.com", 80, "/")
 result = c.result
 <: result
 ```
@@ -4513,7 +4515,7 @@ result = c.result
 # UDP 通信
 import socket
 
-function udpEcho() {
+function UdpEcho() {
   # 服务器端
   srv = socket.udpBind("127.0.0.1", 9999)
   # 客户端发送
@@ -4524,7 +4526,7 @@ function udpEcho() {
   return data
 }
 
-co udpEcho()
+co UdpEcho()
 ```
 
 #### 12.3.3 http 模块（HTTP 客户端/服务器）
@@ -4595,25 +4597,25 @@ import http
 import time
 
 # Handler 模式
-function handleRequest(req) {
+function HandleRequest(req) {
   if req["method"] == "GET" {
-    return "Hello from A-Lang!"
+    return "Hello from ALang!"
   }
   return "Not Found"
 }
 
-server = http.serve("127.0.0.1", 8080, handleRequest)
+server = http.serve("127.0.0.1", 8080, HandleRequest)
 time.sleep(2000)
 http.close(server)
 ```
 
 ```al
 # SSE 流式示例
-function handleSSE(req) {
+function HandleSSE(req) {
   return {"stream": true}  # 保持连接
 }
 
-function producer() {
+function Producer() {
   for i : range(5) {
     http.streamWrite("data: event " + i + "\n\n")
     time.sleep(500)
@@ -4621,8 +4623,8 @@ function producer() {
   http.streamEnd()
 }
 
-server = http.serve("127.0.0.1", 8081, handleSSE)
-c = co producer()
+server = http.serve("127.0.0.1", 8081, HandleSSE)
+c = co Producer()
 ```
 
 ```al
@@ -4637,12 +4639,12 @@ http.listenAndServe("0.0.0.0", 3000, "/var/www")
 ```al
 import http
 
-function fetchData(url) {
+function FetchData(url) {
   response = http.get(url)
   return response
 }
 
-c = co fetchData("http://example.com")
+c = co FetchData("http://example.com")
 result = c.result  # 等待协程完成
 <: result
 ```
@@ -5045,18 +5047,18 @@ import sys
 ```al
 import sys
 
-function myTrace(frame, event, arg) {
+function MyTrace(frame, event, arg) {
   <: event + " @ line " + frame["lineno"] + " in " + frame["codeName"]
   return void
 }
 
 sys.setTrace(myTrace)
 
-function add(a, b) {
+function Add(a, b) {
   return a + b
 }
 
-r = add(3, 4)
+r = Add(3, 4)
 <: "Result: " + r
 
 sys.clearTrace()
@@ -5124,7 +5126,7 @@ import debug
 debug.breakPoint("target.al", 5)
 
 # Define debug callback — called when breakpoint/step triggers
-function onDebug(eventType, filename, lineno) {
+function OnDebug(eventType, filename, lineno) {
   <: "[" + eventType + "] " + filename + ":" + lineno
   frames = debug.where()
   <: "Frame depth: " + frames.len
@@ -5139,7 +5141,7 @@ debug.setHook(onDebug)
 
 ### 12.4 内置源码模块（stdlib）
 
-内置源码模块是以 A-Lang 语言本身编写的标准库模块，编译为 `.alc` 字节码后打包到 `output/lib/` 目录中。与原生 `.so` 模块不同，内置源码模块使用 A-Lang 语言实现，通过 `import module_name` 导入后与原生模块行为一致——用户无需关心模块的实现方式。
+内置源码模块是以 Λ-Lang (ALang) 语言本身编写的标准库模块，编译为 `.alc` 字节码后打包到 `output/lib/` 目录中。与原生 `.so` 模块不同，内置源码模块使用 Λ-Lang (ALang) 语言实现，通过 `import module_name` 导入后与原生模块行为一致——用户无需关心模块的实现方式。
 
 导入方式和命名空间访问方式与原生模块相同：
 ```al
@@ -5213,34 +5215,34 @@ assert(logger["name"] == "myapp")
 
 ### 13.1 协程创建
 
-使用 `co func(args)` 语法创建并启动协程：
+使用 `co Func(args)` 语法创建并启动协程：
 
 ```al
-function add(a, b) {
+function Add(a, b) {
   return a + b
 }
 
-c = co add(3, 4)   # 创建协程，异步执行 add(3, 4)
+c = co Add(3, 4)   # 创建协程，异步执行 Add(3, 4)
 ```
 
 `co` 接受一个函数调用表达式，立即启动该函数在独立执行栈中运行，并返回一个协程句柄。
 
 **无参数协程：**
 ```al
-function fortytwo() {
+function Fortytwo() {
   return 42
 }
 
-c = co fortytwo()
+c = co Fortytwo()
 ```
 
 **多参数协程：**
 ```al
-function sum3(a, b, c) {
+function Sum3(a, b, c) {
   return a + b + c
 }
 
-c = co sum3(1, 2, 3)
+c = co Sum3(1, 2, 3)
 ```
 
 ### 13.2 协程句柄
@@ -5252,12 +5254,12 @@ c = co sum3(1, 2, 3)
 `.result` 阻塞等待协程执行完成，并返回其返回值。在等待期间，调度器会以协作式轮转方式执行其他就绪队列中的协程。
 
 ```al
-c1 = co add(3, 4)
+c1 = co Add(3, 4)
 result = c1.result     # 阻塞等待，result = 7
 
 # 多协程并发
-c1 = co task1()
-c2 = co task2()
+c1 = co Task1()
+c2 = co Task2()
 r1 = c1.result         # 等待 c1 完成（期间也会执行 c2）
 r2 = c2.result         # c2 通常已完成，立即返回
 ```
@@ -5267,7 +5269,7 @@ r2 = c2.result         # c2 通常已完成，立即返回
 `.done` 返回布尔值，检查协程是否已执行完成。
 
 ```al
-c = co long_task()
+c = co LongTask()
 <: c.done     # false（大概率尚未完成）
 result = c.result
 <: c.done     # true（.result 返回时一定已完成）
@@ -5286,8 +5288,8 @@ result = c.result
 | `"done"` | CORO_DONE | 执行完成 |
 
 ```al
-function fn() { return 42 }
-c = co fn()
+function Fn() { return 42 }
+c = co Fn()
 s = c.state            # "ready" 或 "running"
 assert(s == "ready" || s == "running")
 r = c.result
@@ -5306,7 +5308,7 @@ assert(c.state == "done")
 
 ```al
   # 验证协作式时间片调度
-function loop(n) {
+function Loop(n) {
   i = 0
   while i < n {
     i = i + 1
@@ -5314,8 +5316,8 @@ function loop(n) {
   return i
 }
 
-c1 = co loop(500)
-c2 = co loop(500)
+c1 = co Loop(500)
+c2 = co Loop(500)
 # 两个协程交错执行（每 100 条指令切换）
 r1 = c1.result
 r2 = c2.result
@@ -5326,16 +5328,16 @@ r2 = c2.result
 协程内部可以创建新的协程：
 
 ```al
-function inner(n) {
+function Inner(n) {
   return n * 2
 }
 
-function outer(n) {
-  c = co inner(n + 1)
-  return c.result + inner(n)
+function Outer(n) {
+  c = co Inner(n + 1)
+  return c.result + Inner(n)
 }
 
-result = outer(10)  # 先执行 inner(11)，再执行 inner(10)，结果为 42
+result = Outer(10)  # 先执行 Inner(11)，再执行 Inner(10)，结果为 42
 ```
 
 ### 13.5 闭包与共享状态
@@ -5344,21 +5346,21 @@ result = outer(10)  # 先执行 inner(11)，再执行 inner(10)，结果为 42
 
 ```al
 # 闭包
-function makeTask(factor) {
-  function multiply(x) {
+function MakeTask(factor) {
+  function Multiply(x) {
     return x * factor
   }
   return multiply
 }
 
-f = makeTask(10)
+f = MakeTask(10)
 c = co f(5)
 <: c.result  # 50
 
 # 共享模块级变量
 counter = 0
 
-function increment(n) {
+function Increment(n) {
   i = 0
   while i < n {
     counter = counter + 1
@@ -5366,8 +5368,8 @@ function increment(n) {
   }
 }
 
-c1 = co increment(100)
-c2 = co increment(200)
+c1 = co Increment(100)
+c2 = co Increment(200)
 c1.result
 c2.result
 <: counter  # 300
@@ -5378,11 +5380,11 @@ c2.result
 协程内部抛出的异常会传播到等待 `.result` 的调用方：
 
 ```al
-function risky() {
+function Risky() {
   x = 10 / 0  # 除零异常
 }
 
-c = co risky()
+c = co Risky()
 try {
   c.result
 } catch e {
@@ -5398,12 +5400,12 @@ try {
 import time
 import http
 
-function fetch_with_delay(url) {
+function FetchWithDelay(url) {
   time.sleep(100)  # 让出 100ms
   return http.get(url)
 }
 
-c = co fetch_with_delay("http://example.com")
+c = co FetchWithDelay("http://example.com")
 result = c.result
 ```
 
@@ -5426,7 +5428,7 @@ result = c.result
 `yield` 是**语句**（非表达式），让当前协程立即让出剩余时间片，将执行权交还给调度器。其他就绪协程获得执行机会后，当前协程在下一轮调度中恢复执行。
 
 ```al
-function worker(id, n) {
+function Worker(id, n) {
   i = 0
   while i < n {
     if i % 10 == 0 { yield }   # 每 10 次迭代让出一次
@@ -5436,8 +5438,8 @@ function worker(id, n) {
 }
 
 # 两个协程因 yield 而交错执行
-c1 = co worker(1, 50)
-c2 = co worker(2, 50)
+c1 = co Worker(1, 50)
+c2 = co Worker(2, 50)
 r1 = c1.result   # 1050
 r2 = c2.result   # 2050
 ```
@@ -5452,7 +5454,7 @@ r2 = c2.result   # 2050
 `waitGroup` 提供多协程同步机制，类似 Go 的 `sync.WaitGroup`。通过 `waitGroup()` 创建。
 
 ```al
-function worker(n, wg) {
+function Worker(n, wg) {
   i = 0
   while i < n {
     if i % 20 == 0 { yield }
@@ -5463,7 +5465,7 @@ function worker(n, wg) {
 
 wg = waitGroup()   # 创建 WaitGroup（counter=0）
 wg.add(1)          # 递增计数器
-co worker(100, wg)
+co Worker(100, wg)
 wg.wait()          # 阻塞直到 counter=0
 <: "all done"
 ```
@@ -5541,7 +5543,7 @@ wg.wait()          # 阻塞直到 counter=0
 | 中下 | `==`, `!=`, `<`, `>`, `<=`, `>=` | 比较 |
 | 低 | `&` | 位与 |
 | 更低 | `^` | 位异或 |
-| 更低 | `\|` | 位或 |
+| 最低 | `\|` | 位或 |
 | 最低 | `&&`, `\|\|` | 逻辑 |
 
 **示例：**
@@ -5677,7 +5679,7 @@ if 0 < x && x < 10 {
 # 此处代码被语法分析器Parser直接忽略
 # 适用于临时禁用大段代码
 
-function skipped_code() {
+function SkippedCode() {
   return 42
 }
 '''
@@ -5697,7 +5699,7 @@ function skipped_code() {
 ```al
 """SKIP
 # 此处代码被语法分析器Parser直接忽略
-function skipped() {
+function Skipped() {
   return 0
 }
 """
@@ -5709,14 +5711,14 @@ function skipped() {
 - 支持单行、行内、多行三种形式（同 16.1.7）
 - 两个引号 `""` 为空字符串字面量（不是注释）
 
-#### 16.1.8 `/*...*/` 块注释符号（块注释）
+#### 16.1.9 `/*...*/` 块注释符号（块注释）
 
 与三引号完全等价：
 
 ```al
 /*SKIP
 # 此处代码被语法分析器Parser直接忽略
-function skipped() {
+function Skipped() {
   return 0
 }
 */
@@ -5859,7 +5861,7 @@ if x > 5 {
   <: "greater"
 }
 
-function foo() {
+function Foo() {
   x = 10
   return x
 }
@@ -6068,7 +6070,7 @@ if void { }         # 不执行
 not void            # true
 
 # void 类型注解表示无约束
-function foo() : void { }  # 可以返回任意类型
+function Foo() : void { }  # 可以返回任意类型
 d.get("missing") == void   # true
 ```
 
@@ -6104,7 +6106,7 @@ d : list[dict] = [{"k": 1}]          # 嵌套类型
 
 e : dict = {"k": 1}                  # 无参数时仅检查基础类型
 
-function foo() : list[str] { return ["a", "b"] }
+function Foo() : list[str] { return ["a", "b"] }
 ```
 
 ### 18.5 编译时类型推断与验证
@@ -6322,7 +6324,7 @@ goto label     # 未实现
 
 **语义修饰符（解析器识别为关键字，但静默忽略，无语义效果）：**
 ```al
-static function helper() { }   # 静默忽略
+static function Helper() { }   # 静默忽略
 inline function Fast() { }     # 静默忽略
 const MAX = 100                # 静默忽略
 ```
@@ -6337,7 +6339,7 @@ const MAX = 100                # 静默忽略
 #!al
 # Hello World 示例
 
-function main() {
+function Main() {
   <: "Hello, Λ-Lang!\n"
   
   x = 10
@@ -6352,7 +6354,7 @@ function main() {
   <: %"sum of array = {sum}\n"
 }
 
-main()
+Main()
 ```
 
 ### 19.2 类示例
@@ -6365,18 +6367,18 @@ class Person {
   name = "unknown"
   age = 0
   
-  function greet() {
+  function Greet() {
     <: %"Hello, I'm {this.name}, age {this.age}\n"
   }
   
-  function set_age(a) {
+  function SetAge(a) {
     this.age = a
   }
 }
 
 p = Person(name="Alice")
-p.set_age(25)
-p.greet()
+p.SetAge(25)
+p.Greet()
 ```
 
 ### 19.3 模块示例
