@@ -999,7 +999,10 @@ StmtPtr Parser::ParseAssign() {
         targetsArr[i] = targets[i];
         annsArr[i] = typeAnnotations[i];
       }
-      return MakeMultiAssignStmt(targetsArr, annsArr, n, value);
+      StmtPtr result = MakeMultiAssignStmt(targetsArr, annsArr, n, value);
+      free(targetsArr);
+      free(annsArr);
+      return result;
     }
     SetTokenPos(reservedTokenPos);
     return nullptr;

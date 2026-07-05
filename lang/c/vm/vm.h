@@ -1527,6 +1527,7 @@ class VM {
 // Slot conversion helpers (defined in module_api.cc)
 LangSlot ConvertVmSlotToAlangSlot(VM *vm, const Slot &slot);
 Slot ConvertAlangSlotToVmSlot(VM *vm, const LangSlot &aslot);
+void CleanupUnconsumedArgs(LangSlot *args, size_t count);
 
 }  // namespace vm
 }  // namespace lang

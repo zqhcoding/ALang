@@ -4471,6 +4471,13 @@ void VM::InstDoCall(ssize_t offset) {
 
     // If CoroBlock was called (yield), rewind PC so instruction is re-dispatched on resume
     if (currentCoro_ != nullptr && currentCoro_->state == CORO_WAITING) {
+      // The native function returned a result before yielding (typically
+      // MakeString("") / MakeVoid()). ConvertAlangSlotToVmSlot would free
+      // the strdup'd string — but since we skip conversion, free it here.
+      if (resultSlot.type == LANG_SLOT_STRING) {
+        free((void *)resultSlot.value.strVal);
+      }
+      CleanupUnconsumedArgs(alangArgs.data(), argsSize);
       // Don't pop func+args — they'll be needed when instruction re-dispatches on resume
       ip_ = frame_->instsBase + frame_->pc - 1;
       frame_->pc = ip_ - frame_->instsBase;  // Must update pc too — AnchorIP() uses it on resume
@@ -4480,6 +4487,8 @@ void VM::InstDoCall(ssize_t offset) {
 
     // Convert result back to VM Slot
     Slot vmResult = ConvertAlangSlotToVmSlot(this, resultSlot);
+
+    CleanupUnconsumedArgs(alangArgs.data(), argsSize);
 
     // Pop func + args from stack, push result
     for (size_t i = 0; i < argsSize + 1; ++i) {
@@ -7348,21 +7357,27 @@ void VM::InstCallMethod(ssize_t offset) {
 
       // If CoroBlock was called (yield), rewind PC so instruction is re-dispatched on resume
       if (currentCoro_ != nullptr && currentCoro_->state == CORO_WAITING) {
-        ip_ = frame_->instsBase + frame_->pc - 1;
-        frame_->pc = ip_ - frame_->instsBase;  // Must update pc too — AnchorIP() uses it on resume
-        coroYieldRequested_ = true;            // Exit dispatch loop so pump can be called
-        return;
+      if (resultSlot.type == LANG_SLOT_STRING) {
+        free((void *)resultSlot.value.strVal);
       }
-
-      Slot vmResult = ConvertAlangSlotToVmSlot(this, resultSlot);
-
-      // Pop obj + methodName + args from stack, push result
-      for (size_t i = 0; i < argsSize + 2; ++i) {
-        callerStack.pop_back();
-      }
-      callerStack.emplace_back(std::move(vmResult));
-      LOG_OUT << "Call native method: " << obj->className << "." << methodName;
+      CleanupUnconsumedArgs(alangArgs.data(), argsSize);
+      ip_ = frame_->instsBase + frame_->pc - 1;
+      frame_->pc = ip_ - frame_->instsBase;  // Must update pc too — AnchorIP() uses it on resume
+      coroYieldRequested_ = true;            // Exit dispatch loop so pump can be called
       return;
+    }
+
+    Slot vmResult = ConvertAlangSlotToVmSlot(this, resultSlot);
+
+    CleanupUnconsumedArgs(alangArgs.data(), argsSize);
+
+    // Pop obj + methodName + args from stack, push result
+    for (size_t i = 0; i < argsSize + 2; ++i) {
+      callerStack.pop_back();
+    }
+    callerStack.emplace_back(std::move(vmResult));
+    LOG_OUT << "Call native method: " << obj->className << "." << methodName;
+    return;
     }
   }
 

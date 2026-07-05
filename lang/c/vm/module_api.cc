@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+#include <unordered_set>
 #include "api/lang_module.h"
 #include "vm/event_loop.h"
 #include "vm/vm.h"
@@ -23,6 +24,28 @@
 
 namespace lang {
 namespace vm {
+
+// Thread-local set tracking which LangSlot resources have been freed by
+// ConvertAlangSlotToVmSlot. After a native function call, CleanupUnconsumedArgs
+// checks this set to free any leftover (unconsumed) resources without double-free.
+static thread_local std::unordered_set<const void *> s_freedLangResources;
+
+void CleanupUnconsumedArgs(LangSlot *args, size_t count) {
+  for (size_t i = 0; i < count; ++i) {
+    if (args[i].type == LANG_SLOT_STRING && args[i].value.strVal != nullptr) {
+      if (s_freedLangResources.find(args[i].value.strVal) == s_freedLangResources.end()) {
+        free((void *)args[i].value.strVal);
+      }
+      args[i].value.strVal = nullptr;
+    } else if (args[i].type == LANG_SLOT_FUNCTION && args[i].value.ptrVal != nullptr) {
+      if (s_freedLangResources.find(args[i].value.ptrVal) == s_freedLangResources.end()) {
+        delete static_cast<LangFuncRef *>(args[i].value.ptrVal);
+      }
+      args[i].value.ptrVal = nullptr;
+    }
+  }
+  s_freedLangResources.clear();
+}
 
 // ========== Slot conversion ==========
 
@@ -49,7 +72,6 @@ LangSlot ConvertVmSlotToAlangSlot(VM *vm, const Slot &slot) {
     }
     case SlotString: {
       result.type = LANG_SLOT_STRING;
-      // strdup so ConvertAlangSlotToVmSlot can safely free() it
       result.value.strVal = strdup(slot.value.str_ ? slot.value.str_ : "");
       break;
     }
@@ -108,7 +130,8 @@ Slot ConvertAlangSlotToVmSlot(VM *vm, const LangSlot &aslot) {
     }
     case LANG_SLOT_STRING: {
       Slot result = Slot::WrapString(vm->InternString(aslot.value.strVal));
-      free((void *)aslot.value.strVal);  // Free the strdup'd copy from ApiMakeString
+      s_freedLangResources.insert(aslot.value.strVal);
+      free((void *)aslot.value.strVal);
       return result;
     }
     case LANG_SLOT_PTR: {
@@ -130,7 +153,8 @@ Slot ConvertAlangSlotToVmSlot(VM *vm, const LangSlot &aslot) {
       s.value.offset = ref->codeIndex;
       s.ext.funcExt_.module_ = ref->moduleObj;
       s.ext.funcExt_.upvalues_ = static_cast<Upvalue **>(ref->upvalues);
-      delete ref;  // Free the LangFuncRef allocated by ConvertVmSlotToAlangSlot
+      s_freedLangResources.insert(ref);
+      delete ref;
       return s;
     }
     case LANG_SLOT_VOID: {
