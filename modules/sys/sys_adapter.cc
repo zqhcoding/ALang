@@ -24,13 +24,5 @@ LangSlot SysExit(LangModuleApi *api, LangSlot *args, int argc) {
     code = static_cast<int>(args[0].value.intVal);
   }
   std::exit(code);
-  return api->MakeVoid();  // unreachable
-}
-
-LangSlot SysVersion(LangModuleApi *api, LangSlot *args, int argc) {
-  return api->MakeString("v0.1");
-}
-
-LangSlot SysPlatform(LangModuleApi *api, LangSlot *args, int argc) {
-  return api->MakeString("linux");
+  return api->MakeVoid();
 }

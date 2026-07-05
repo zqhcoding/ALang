@@ -2373,7 +2373,7 @@ Slot VM::CallFunctionAndReturn(size_t codeIndex, Object *moduleObject, Upvalue *
       }
 
       // Debug breakpoint/step check in local execution loop
-      if (!debugPaused_ && debugCallback_.type == SlotFunction) {
+      if (debugActive_) {
         CheckDebugBreak();
       }
 
@@ -3142,10 +3142,11 @@ void VM::CallTraceHook(const char *event, const Slot &arg) {
 void VM::SetBreakPoint(const std::string &filename, int lineno) {
   for (const auto &bp : breakPoints_) {
     if (bp.filename == filename && bp.lineno == lineno) {
-      return;  // Already exists
+      return;
     }
   }
   breakPoints_.push_back({filename, lineno});
+  UpdateDebugActive();
 }
 
 void VM::ClearBreakPoint(const std::string &filename, int lineno) {
@@ -3153,9 +3154,10 @@ void VM::ClearBreakPoint(const std::string &filename, int lineno) {
     std::remove_if(breakPoints_.begin(), breakPoints_.end(),
                    [&](const BreakPoint &bp) { return bp.filename == filename && bp.lineno == lineno; }),
     breakPoints_.end());
+  UpdateDebugActive();
 }
 
-void VM::ClearAllBreakPoints() { breakPoints_.clear(); }
+void VM::ClearAllBreakPoints() { breakPoints_.clear(); UpdateDebugActive(); }
 
 int VM::GetBreakPointCount() { return static_cast<int>(breakPoints_.size()); }
 
@@ -3272,12 +3274,19 @@ Slot VM::EvalInFrame(int depth, const std::string &expr) {
 void VM::SetDebugStepMode(int mode) {
   debugStepMode_ = mode;
   if (mode == 2) {
-    stepOverFrameDepth_ = static_cast<int>(frameDepth_);
+    // Use paused frame depth (excluding callback frames) for step-over
+    stepOverFrameDepth_ = debugPaused_ ? debugPausedFrameDepth_ : static_cast<int>(frameDepth_);
   }
+  UpdateDebugActive();
 }
 
 void VM::SetDebugCallback(const Slot &func) {
   debugCallback_ = func;
+  UpdateDebugActive();
+}
+
+void VM::UpdateDebugActive() {
+  debugActive_ = !debugPaused_ && debugCallback_.type == SlotFunction && (!breakPoints_.empty() || debugStepMode_ != 0);
 }
 
 Slot VM::GetDebugCallback() const {
@@ -3319,6 +3328,7 @@ void VM::CheckDebugBreak() {
 
   // Suppress debug re-entrancy
   debugPaused_ = true;
+  debugPausedFrameDepth_ = static_cast<int>(frameDepth_);
   Slot savedCallback = debugCallback_;
 
   // Reset step mode after triggering (one-shot)
@@ -3340,9 +3350,14 @@ void VM::CheckDebugBreak() {
 
   auto *moduleObj = static_cast<Object *>(savedCallback.ext.funcExt_.module_);
   auto *upvalues = savedCallback.ext.funcExt_.upvalues_;
-  CallFunctionAndReturn(static_cast<size_t>(savedCallback.value.offset), moduleObj, upvalues, callArgs);
+  try {
+    CallFunctionAndReturn(static_cast<size_t>(savedCallback.value.offset), moduleObj, upvalues, callArgs);
+  } catch (...) {
+    // Exception-safety: always clear debugPaused_ even if callback throws
+  }
 
   debugPaused_ = false;
+  UpdateDebugActive();
 }
 
 bool VM::StartGraph(const Code &code) {  // If call a graph.
@@ -3582,9 +3597,34 @@ void VM::GcMarkRoots() {
 
   // 7. Trace hook function (sys.setTrace)
   gc.TraceSlot(traceHook_);
+  // Trace trace hook upvalues (SlotFunction captures upvalues not in openUpvalues_ chain)
+  if (traceHook_.type == SlotFunction && traceHook_.ext.funcExt_.upvalues_ != nullptr) {
+    const Code &tc = codes_[traceHook_.value.offset];
+    size_t uvCount = tc.freeVarNames.size();
+    for (size_t i = 0; i < uvCount && traceHook_.ext.funcExt_.upvalues_[i] != nullptr; ++i) {
+      Upvalue *uv = traceHook_.ext.funcExt_.upvalues_[i];
+      if (uv->isClosed) {
+        gc.TraceSlot(uv->heapValue);
+      } else if (uv->stackPtr != nullptr) {
+        gc.TraceSlot(*uv->stackPtr);
+      }
+    }
+  }
 
   // 8. Debug callback function (debug module)
   gc.TraceSlot(debugCallback_);
+  if (debugCallback_.type == SlotFunction && debugCallback_.ext.funcExt_.upvalues_ != nullptr) {
+    const Code &dc = codes_[debugCallback_.value.offset];
+    size_t uvCount = dc.freeVarNames.size();
+    for (size_t i = 0; i < uvCount && debugCallback_.ext.funcExt_.upvalues_[i] != nullptr; ++i) {
+      Upvalue *uv = debugCallback_.ext.funcExt_.upvalues_[i];
+      if (uv->isClosed) {
+        gc.TraceSlot(uv->heapValue);
+      } else if (uv->stackPtr != nullptr) {
+        gc.TraceSlot(*uv->stackPtr);
+      }
+    }
+  }
 }
 
 // Load the constants by index from const pool.
@@ -7954,7 +7994,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
         }
 
         // Debug breakpoint/step check
-        if (!debugPaused_ && debugCallback_.type == SlotFunction) {
+        if (debugActive_) {
           CheckDebugBreak();
         }
 

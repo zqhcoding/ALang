@@ -182,6 +182,12 @@ struct Slot {
         return reinterpret_cast<GcHeader *>(value.addr);
       case SlotException:
         return reinterpret_cast<GcHeader *>(value.addr);
+      case SlotFunction:
+        // SlotFunction holds module object and upvalues that need GC tracing
+        if (ext.funcExt_.module_ != nullptr) {
+          return reinterpret_cast<GcHeader *>(ext.funcExt_.module_);
+        }
+        return nullptr;
       case SlotPtr:
       case SlotNativeFunc:
         return nullptr;  // Native function pointers are not GC-managed
@@ -1082,6 +1088,7 @@ class VM {
   void SetDebugCallback(const Slot &func);
   Slot GetDebugCallback() const;
   void CheckDebugBreak();
+  void UpdateDebugActive();
 
   void ReportError(const std::string &msg);
 
@@ -1268,8 +1275,10 @@ class VM {
   };
   std::vector<BreakPoint> breakPoints_;
   Slot debugCallback_;    // The debug hook function (called when breakpoint/step triggers)
+  bool debugActive_{false};  // Quick check — zero-cost branch when no hook installed
   int debugStepMode_{0};  // 0=continue, 1=step into, 2=step over
   int stepOverFrameDepth_{0};  // For step-over: original frame depth at step command
+  int debugPausedFrameDepth_{0};  // Frame depth at the point where debug paused (excluding callback frames)
   bool debugPaused_{false};    // True when VM is paused at a breakpoint/step
 };
 
