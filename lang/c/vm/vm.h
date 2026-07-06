@@ -815,21 +815,8 @@ class VM {
   lang::EventLoop *GetEventLoop() const { return eventLoop_; }
 
   VM() = delete;
-  VM(Compiler *compiler, bool singleFunctionMode = false)
-      : codes_{compiler->codes()}, filename_{compiler->filename()}, singleFunctionMode_{singleFunctionMode} {
-    thrownValue_.type = SlotVoid;
-    GcCollector::instance().SetVM(this);
-    native::RegisterNativeClassHandlers(*this);
-    InitEventLoop();
-  }
-  // Constructor for cached codes (bypasses Compiler)
-  VM(const std::vector<Code> &codes, const std::string &filename = "<cached>", bool singleFunctionMode = false)
-      : codes_{codes}, filename_{filename}, singleFunctionMode_{singleFunctionMode} {
-    thrownValue_.type = SlotVoid;
-    GcCollector::instance().SetVM(this);
-    native::RegisterNativeClassHandlers(*this);
-    InitEventLoop();
-  }
+  VM(Compiler *compiler, bool singleFunctionMode = false);
+  VM(const std::vector<Code> &codes, const std::string &filename = "<cached>", bool singleFunctionMode = false);
   // Register a native class: name, attr names, and factory function.
   void RegisterNativeClass(const std::string &name, const std::vector<std::string> &attrNames,
                            native::NativeClassFactory factory);

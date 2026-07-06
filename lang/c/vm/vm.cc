@@ -62,6 +62,32 @@ void VM::RegisterNativeClass(const std::string &name, const std::vector<std::str
                int colLen) -> Slot { return factory(args, filename, lineno, colStart, colLen); }});
 }
 
+VM::VM(Compiler *compiler, bool singleFunctionMode)
+    : codes_{compiler->codes()}, filename_{compiler->filename()}, singleFunctionMode_{singleFunctionMode} {
+  thrownValue_.type = SlotVoid;
+  GcCollector::instance().SetVM(this);
+  native::RegisterNativeClassHandlers(*this);
+  // Fix string pointers after copy: Compiler's Code.stringPool storage may be freed
+  for (auto &code : codes_) {
+    StabilizeConstants(code.constants);
+    StabilizeConstants(code.argDefaults);
+  }
+  InitEventLoop();
+}
+
+VM::VM(const std::vector<Code> &codes, const std::string &filename, bool singleFunctionMode)
+    : codes_{codes}, filename_{filename}, singleFunctionMode_{singleFunctionMode} {
+  thrownValue_.type = SlotVoid;
+  GcCollector::instance().SetVM(this);
+  native::RegisterNativeClassHandlers(*this);
+  // Fix string pointers after copy: source stringPool may be freed later
+  for (auto &code : codes_) {
+    StabilizeConstants(code.constants);
+    StabilizeConstants(code.argDefaults);
+  }
+  InitEventLoop();
+}
+
 }  // namespace vm
 }  // namespace lang
 

@@ -1583,10 +1583,10 @@ bool Compiler::CompileFunction(StmtConstPtr stmt) {
           break;
         case ConstType_str:
         case ConstType_fstr:
-          defaultValue.value.str = importedStringPool_.emplace(defaultParam).first->c_str();
+          defaultValue.value.str = InternString(defaultParam);
           break;
         default:
-          defaultValue.value.str = importedStringPool_.emplace(defaultParam).first->c_str();
+          defaultValue.value.str = InternString(defaultParam);
           break;
       }
       funcCode->argNames.emplace_back(argName);
@@ -2076,7 +2076,7 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
       for (auto &ad : methodCode.argDefaults) {
         if (ad.type == ConstType_str || ad.type == ConstType_fstr) {
           if (ad.value.str != nullptr)
-            ad.value.str = importedStringPool_.emplace(ad.value.str).first->c_str();
+            ad.value.str = InternString(ad.value.str);
         }
       }
       methodCode.varTypes = srcCode.varTypes;
@@ -2090,7 +2090,7 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
       for (auto &cons : methodCode.constants) {
         if (cons.type == ConstType_str || cons.type == ConstType_fstr) {
           if (cons.value.str != nullptr)
-            cons.value.str = importedStringPool_.emplace(cons.value.str).first->c_str();
+            cons.value.str = InternString(cons.value.str);
         }
       }
 
@@ -2261,7 +2261,7 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
 
   // Add constants in symbols order (MUST maintain index alignment: constants[i] corresponds to symbols[i])
   // Nested classes and methods have empty placeholders, attributes have their default values
-  // Use importedStringPool_ for stable string storage
+  // Use per-Code stringPool for stable string storage
   static const std::string emptyStr = "";
 
   for (const auto &sym : classSymbols) {
@@ -2298,10 +2298,10 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
             break;
           case ConstType_str:
           case ConstType_fstr:
-            cons.value.str = importedStringPool_.emplace(value).first->c_str();
+            cons.value.str = InternString(value);
             break;
           default:
-            cons.value.str = importedStringPool_.emplace(value).first->c_str();
+            cons.value.str = InternString(value);
             break;
         }
         codes_[classCodeIndex].constants.emplace_back(cons);
@@ -2340,7 +2340,7 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
         auto &cons = codes_[classCodeIndex].constants[childSymIdx];
         if (cons.type == ConstType_str || cons.type == ConstType_fstr) {
           if (cons.value.str != nullptr)
-            cons.value.str = importedStringPool_.emplace(cons.value.str).first->c_str();
+            cons.value.str = InternString(cons.value.str);
         }
       }
     }
@@ -2369,7 +2369,7 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
       auto &cons = codes_[classCodeIndex].constants[childSymIdx];
       if (cons.type == ConstType_str || cons.type == ConstType_fstr) {
         if (cons.value.str != nullptr)
-          cons.value.str = importedStringPool_.emplace(cons.value.str).first->c_str();
+          cons.value.str = InternString(cons.value.str);
       }
     }
   }
@@ -3001,14 +3001,16 @@ void Compiler::StabilizeModuleCodes(std::vector<Code> &moduleCodes) {
     for (auto &cons : code.constants) {
       if (cons.type == ConstType_str || cons.type == ConstType_fstr) {
         if (cons.value.str != nullptr) {
-          cons.value.str = importedStringPool_.emplace(std::string(cons.value.str)).first->c_str();
+          code.stringPool.emplace_back(cons.value.str);
+          cons.value.str = code.stringPool.back().c_str();
         }
       }
     }
     for (auto &cons : code.argDefaults) {
       if (cons.type == ConstType_str || cons.type == ConstType_fstr) {
         if (cons.value.str != nullptr) {
-          cons.value.str = importedStringPool_.emplace(std::string(cons.value.str)).first->c_str();
+          code.stringPool.emplace_back(cons.value.str);
+          cons.value.str = code.stringPool.back().c_str();
         }
       }
     }
@@ -3068,7 +3070,7 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
     // Emit module name string constant for ImportModule
     Constant moduleNameConst;
     moduleNameConst.type = ConstType_str;
-    moduleNameConst.value.str = importedStringPool_.emplace(moduleName).first->c_str();
+    moduleNameConst.value.str = InternString(moduleName);
     ssize_t moduleNameConstIndex = static_cast<ssize_t>(CurrentCode().constants.size());
     CurrentCode().constants.emplace_back(moduleNameConst);
 
@@ -3092,7 +3094,7 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
           const auto &varName = *elem->expr.Call.function->expr.Name.identifier;
           Constant nameConst;
           nameConst.type = ConstType_str;
-          nameConst.value.str = importedStringPool_.emplace(varName).first->c_str();
+          nameConst.value.str = InternString(varName);
           ssize_t constIndex = CurrentCode().constants.size();
           CurrentCode().constants.emplace_back(nameConst);
           InstCall loadName = {.inst = Inst_LoadConst,
@@ -3146,7 +3148,7 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
       auto emitNativeImport = [&]() {
         Constant nameConst;
         nameConst.type = ConstType_str;
-        nameConst.value.str = importedStringPool_.emplace(moduleName).first->c_str();
+        nameConst.value.str = InternString(moduleName);
         ssize_t constIndex = static_cast<ssize_t>(CurrentCode().constants.size());
         CurrentCode().constants.emplace_back(nameConst);
         AddInstruction({.inst = Inst_LoadConst,
@@ -3221,7 +3223,7 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
       // Load module name as string constant
       Constant nameConst;
       nameConst.type = ConstType_str;
-      nameConst.value.str = importedStringPool_.emplace(moduleName).first->c_str();
+      nameConst.value.str = InternString(moduleName);
       ssize_t constIndex = static_cast<ssize_t>(CurrentCode().constants.size());
       CurrentCode().constants.emplace_back(nameConst);
       AddInstruction({.inst = Inst_LoadConst,
@@ -3372,8 +3374,8 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
     compilingModulePath_.pop_back();
 
     // Store module codes for PreLoadModules (avoids runtime re-compilation)
-    // Stabilize string pointers into importedStringPool_ before storing
-    // (moduleCompiler is a local — its importedStringPool_ dies after this scope)
+    // Stabilize string pointers into each Code's stringPool before storing
+    // (moduleCompiler is a local — its pool dies after this scope)
     auto &codes = moduleCodesMap_[moduleName];
     codes = moduleCompiler.codes();
     StabilizeModuleCodes(codes);
@@ -3579,7 +3581,7 @@ bool Compiler::CompileTry(StmtConstPtr stmt) {
         pool.emplace_back(Constant{
           .type = ConstType_str,
           .value = {.str =
-                      importedStringPool_.emplace(*tryStmt.catchTypeNames[ci]->expr.Name.identifier).first->c_str()}});
+                      InternString(*tryStmt.catchTypeNames[ci]->expr.Name.identifier)}});
       }
       AddInstruction({.inst = Inst_TypeCheck,
                       .offset = tcIdx,
@@ -5820,11 +5822,11 @@ bool Compiler::CompileLiteral(ExprConstPtr expr) {
       case ConstType_str:
       case ConstType_fstr:
         // Strings interned for stable storage
-        cons.value.str = importedStringPool_.emplace(value).first->c_str();
+        cons.value.str = InternString(value);
         break;
       default:
         // list, set, dict, tensor - not literal constants, handled by intrinsics
-        cons.value.str = importedStringPool_.emplace(value).first->c_str();
+        cons.value.str = InternString(value);
         break;
     }
     constantPool(CurrentCodeIndex()).emplace_back(cons);

@@ -18,6 +18,7 @@
 #define __PARSER_COMPILER_COMPILER_H__
 
 #include <algorithm>
+#include <deque>
 #include <memory>
 #include <set>
 #include <stack>
@@ -141,6 +142,7 @@ struct Code {
   size_t parentClassCodeIndex = 0;                       // For class methods: the class code index they belong to
   // Pre-computed method table: methodName -> codeIndex (includes inherited methods via MRO)
   std::unordered_map<std::string, size_t> methodTable;
+  std::deque<std::string> stringPool;    // Stable string storage for Constant::value.str
   std::vector<std::string> freeVarNames;  // Free variables captured from enclosing scopes
   std::vector<bool> symbolPrivate;        // Parallel to symbols[], true if symbol is _-prefix (private)
   std::set<std::string> privateMethods;   // Method names starting with _ (private access restricted)
@@ -332,6 +334,7 @@ class Compiler {
   std::stack<size_t> codeStack_;
   ssize_t intrinsicSize_{0};
   ModuleLoader *moduleLoader_{nullptr};    // Module loader for imports
+  friend class BytecodeCache;             // Allow cache to stabilize string pools
   BytecodeCache *bytecodeCache_{nullptr};  // Bytecode cache for modules
 
   // Global bytecode cache control (shared across all Compiler instances)
@@ -378,9 +381,18 @@ class Compiler {
   // only one set of codes is stored and one module namespace is created.
   std::shared_ptr<std::unordered_map<std::string, std::string>> moduleFilePathToName_;
 
-  // Intern string constant pointers into importedStringPool_ for lifetime stability.
-  // Called before storing module codes into moduleCodesMap_ (which persists beyond child Compiler).
-  void StabilizeModuleCodes(std::vector<Code> &moduleCodes);
+ public:
+  // Copies string constants into each Code's own stringPool for lifetime stability.
+  // Called before storing module codes into moduleCodesMap_ (outlives the child Compiler).
+  static void StabilizeModuleCodes(std::vector<Code> &moduleCodes);
+
+ private:
+  // Stable string storage: inserts string into CurrentCode().stringPool
+  // and returns a const char* that lives as long as the Code.
+  const char *InternString(const std::string &s) {
+    CurrentCode().stringPool.push_back(s);
+    return CurrentCode().stringPool.back().c_str();
+  }
 
   // Track class aliases: aliasName -> className
   // Used to generate NewObject for alias() calls instead of DoCall
@@ -388,9 +400,6 @@ class Compiler {
 
   // Track nested initializer depth for unique temp variable names
   size_t initializerNestingDepth_{0};
-
-  // String pool for imported constants (stable string storage)
-  std::set<std::string> importedStringPool_;
 
   // Track symbols loaded from outer scopes (closure variables)
   // Per-scope vector: each nested scope has its own vector, indexed like codeStack_

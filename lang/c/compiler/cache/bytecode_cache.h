@@ -136,10 +136,7 @@ class BytecodeCache {
   void ClearCache(const std::string &cacheDir);
 
  private:
-  // Stable string pool for loaded cache (lifetime management)
-  // Must persist after Load() returns because Constant.const char* str pointers reference these strings
-  // Changed from std::set (red-black tree O(log n)) to unordered_set (hash table O(1))
-  std::unordered_set<std::string> stablePool_;
+  // (stablePool_ removed — per-Code stringPool handles string lifetime)
 
   // Helper functions for binary I/O (little-endian)
   void WriteU32(std::ostream &out, uint32_t v);

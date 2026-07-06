@@ -279,15 +279,16 @@ bool BytecodeCache::Load(const std::string &cachePath, std::vector<Code> &codes,
     stringPool[i] = ReadString(in);  // Keep ReadString for actual string content
   }
 
-  // Clear stable pool before loading new cache
-  stablePool_.clear();
-
   // Read codes - use varint for size
   uint32_t codeCount = ReadVarintU32(in);
   codes.resize(codeCount);
   for (uint32_t i = 0; i < codeCount; ++i) {
     codes[i] = DeserializeCode(in, stringPool);
   }
+
+  // Stabilize string pointers into each Code's own deque-based stringPool
+  // before the local stringPool goes out of scope
+  Compiler::StabilizeModuleCodes(codes);
 
   in.close();
   LOG_OUT << "Loaded bytecode cache: " << cachePath << " (" << codes.size() << " codes)";
@@ -1491,10 +1492,7 @@ Constant BytecodeCache::DeserializeConstant(std::istream &in, const std::vector<
     case ConstType_fstr: {
       uint32_t ref = ReadVarintU32(in);
       if (ref < stringPool.size()) {
-        std::string str = stringPool[ref];
-        // Stabilize string pointer via set (lifetime management)
-        const char *stable = stablePool_.insert(str).first->c_str();
-        cons.value.str = stable;
+        cons.value.str = stringPool[ref].c_str();
       } else {
         cons.value.str = nullptr;
       }
