@@ -612,7 +612,7 @@ ExprPtr Parser::ParseCall(ExprPtr func) {
       ExprPtr pairsList = NewExpr();
       pairsList->type = ExprType_List;
       pairsList->expr.List.len = elements.size();
-      pairsList->expr.List.values = elements.empty() ? nullptr : new ExprConstPtr[elements.size()];
+      pairsList->expr.List.values = elements.empty() ? nullptr : (ExprConstPtr *)malloc(sizeof(ExprConstPtr) * elements.size());
       for (size_t i = 0; i < elements.size(); ++i) {
         pairsList->expr.List.values[i] = elements[i];
       }
