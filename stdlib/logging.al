@@ -11,6 +11,7 @@ import time
 import fs
 import http
 import socket
+import sys
 
 # ============================================================
 # Level Constants
@@ -417,7 +418,20 @@ class _Logger {
     }
 
     method makeRecord(level, msg) {
+        return _makeRecord(level, msg, void, void, void)
+    }
+
+    method _makeRecord(level, msg, pathname, lineno, codeName) {
         _initLevelNames()
+        fn = ""
+        if pathname != void {
+            dot = pathname.rFind("/")
+            if dot >= 0 {
+                fn = pathname.slice(dot + 1, pathname.len)
+            } else {
+                fn = pathname
+            }
+        }
         return {
             "name": name,
             "level": level,
@@ -425,25 +439,60 @@ class _Logger {
             "message": msg,
             "created": time.time(),
             "asctime": "",
-            "funcName": "",
-            "lineno": 0,
-            "pathname": "",
-            "filename": ""
+            "funcName": codeName != void ? codeName : "",
+            "lineno": lineno != void ? lineno : 0,
+            "pathname": pathname != void ? pathname : "",
+            "filename": fn,
         }
     }
 
-    method log(level, msg) {
+    method log(level, msg, pathname=void, lineno=void, codeName=void) {
         if disabled { return }
         if !isEnabledFor(level) { return }
-        record = makeRecord(level, msg)
+        record = _makeRecord(level, msg, pathname, lineno, codeName)
         callHandlers(record)
     }
 
-    method debug(msg) { log(DEBUG, msg) }
-    method info(msg) { log(INFO, msg) }
-    method warning(msg) { log(WARNING, msg) }
-    method error(msg) { log(ERROR, msg) }
-    method critical(msg) { log(CRITICAL, msg) }
+    method debug(msg, pathname=void, lineno=void, codeName=void) {
+        if pathname == void {
+            loc = sys.frame(1)
+            log(DEBUG, msg, loc["filename"], loc["lineno"], loc["codeName"])
+        } else {
+            log(DEBUG, msg, pathname, lineno, codeName)
+        }
+    }
+    method info(msg, pathname=void, lineno=void, codeName=void) {
+        if pathname == void {
+            loc = sys.frame(1)
+            log(INFO, msg, loc["filename"], loc["lineno"], loc["codeName"])
+        } else {
+            log(INFO, msg, pathname, lineno, codeName)
+        }
+    }
+    method warning(msg, pathname=void, lineno=void, codeName=void) {
+        if pathname == void {
+            loc = sys.frame(1)
+            log(WARNING, msg, loc["filename"], loc["lineno"], loc["codeName"])
+        } else {
+            log(WARNING, msg, pathname, lineno, codeName)
+        }
+    }
+    method error(msg, pathname=void, lineno=void, codeName=void) {
+        if pathname == void {
+            loc = sys.frame(1)
+            log(ERROR, msg, loc["filename"], loc["lineno"], loc["codeName"])
+        } else {
+            log(ERROR, msg, pathname, lineno, codeName)
+        }
+    }
+    method critical(msg, pathname=void, lineno=void, codeName=void) {
+        if pathname == void {
+            loc = sys.frame(1)
+            log(CRITICAL, msg, loc["filename"], loc["lineno"], loc["codeName"])
+        } else {
+            log(CRITICAL, msg, pathname, lineno, codeName)
+        }
+    }
 }
 
 # ============================================================
@@ -540,11 +589,46 @@ function basicConfig(level, fmt, filename, filemode, style) {
 # ============================================================
 # Root Convenience Functions
 # ============================================================
-function debug(msg) { getLogger("").debug(msg) }
-function info(msg) { getLogger("").info(msg) }
-function warning(msg) { getLogger("").warning(msg) }
-function error(msg) { getLogger("").error(msg) }
-function critical(msg) { getLogger("").critical(msg) }
+function debug(msg, pathname=void, lineno=void, codeName=void) {
+    if pathname == void {
+        loc = sys.frame(1)
+        getLogger("").debug(msg, loc["filename"], loc["lineno"], loc["codeName"])
+    } else {
+        getLogger("").debug(msg, pathname, lineno, codeName)
+    }
+}
+function info(msg, pathname=void, lineno=void, codeName=void) {
+    if pathname == void {
+        loc = sys.frame(1)
+        getLogger("").info(msg, loc["filename"], loc["lineno"], loc["codeName"])
+    } else {
+        getLogger("").info(msg, pathname, lineno, codeName)
+    }
+}
+function warning(msg, pathname=void, lineno=void, codeName=void) {
+    if pathname == void {
+        loc = sys.frame(1)
+        getLogger("").warning(msg, loc["filename"], loc["lineno"], loc["codeName"])
+    } else {
+        getLogger("").warning(msg, pathname, lineno, codeName)
+    }
+}
+function error(msg, pathname=void, lineno=void, codeName=void) {
+    if pathname == void {
+        loc = sys.frame(1)
+        getLogger("").error(msg, loc["filename"], loc["lineno"], loc["codeName"])
+    } else {
+        getLogger("").error(msg, pathname, lineno, codeName)
+    }
+}
+function critical(msg, pathname=void, lineno=void, codeName=void) {
+    if pathname == void {
+        loc = sys.frame(1)
+        getLogger("").critical(msg, loc["filename"], loc["lineno"], loc["codeName"])
+    } else {
+        getLogger("").critical(msg, pathname, lineno, codeName)
+    }
+}
 
 # Legacy compatibility
 function levelName(level) { return getLevelName(level) }

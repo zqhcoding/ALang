@@ -13,6 +13,9 @@ AL_API int LangModuleInit(LangModuleApi *api) {
   // System info and control
   api->RegisterFunction(api, "exit", SysExit, 1);
 
+  // Stack frame introspection
+  api->RegisterFunction(api, "frame", SysFrame, 1);
+
   // Attributes: sys.version and sys.platform are read as attributes (not function calls)
   api->SetAttr(api, api->namespaceObj, "version", api->MakeString("v0.1"));
   api->SetAttr(api, api->namespaceObj, "platform", api->MakeString("linux"));

@@ -86,6 +86,35 @@ sys.clearTrace()
 assert(nestedCalls.contains("Outer"))
 assert(nestedCalls.contains("Inner"))
 
+# Test sys.frame() — stack frame introspection
+assert(sys.frame != void)
+
+# sys.frame(0) returns the immediate caller
+function TestFrame() {
+    f0 = sys.frame(0)
+    # f0 should be TestFrame itself
+    assert(f0["codeName"] == "TestFrame")
+    assert(f0["lineno"] >= 0)
+
+    # sys.frame(1) returns the caller of TestFrame
+    f1 = sys.frame(1)
+    assert(f1["codeName"] != void)
+}
+
+TestFrame()
+
+# sys.frame with skip beyond available frames should return bottom-most frame
+deep = sys.frame(100)
+assert(deep != void)
+assert(deep["filename"] != "")
+
+# sys.frame() with no arg defaults to depth=0
+function TestFrameDefault() {
+    f = sys.frame()
+    assert(f["codeName"] == "TestFrameDefault")
+}
+TestFrameDefault()
+
 # Test that clearTrace stops all events after being called
 # Note: sys.clearTrace() itself is called while trace is active,
 # so events from that call may fire before the hook is removed.

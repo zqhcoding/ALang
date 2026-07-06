@@ -5009,6 +5009,42 @@ import sys
 | `sys.setTrace(func)` | `(function) -> void` | 安装追踪钩子；func 接收 (frameDict, event, arg) |
 | `sys.clearTrace()` | `() -> void` | 清除已安装的追踪钩子 |
 | `sys.exit(code)` | `(int) -> void` | 退出程序，返回指定退出码 |
+| `sys.frame(depth)` | `(int) -> dict` | 获取调用栈中指定深度的帧信息；depth=0 返回调用者帧，depth=1 返回调用者的调用者，依此类推 |
+
+**sys.frame 帧信息：**
+
+返回的 dict 包含以下键：
+
+| 键 | 类型 | 说明 |
+|------|------|------|
+| `filename` | `str` | 源文件完整路径 |
+| `lineno` | `int` | 当前行号 |
+| `codeName` | `str` | 函数/模块/类名称 |
+| `codeType` | `str` | 代码类型：`"function"`、`"module"`、`"class"`、`"block"` |
+
+`sys.frame(depth)` 的 depth 参数表示向上回溯的层数：
+- **depth=0**：返回调用 `sys.frame()` 的函数的信息
+- **depth=1**：返回调用者的调用者的信息
+- **depth≥栈深度**：返回栈底（最顶层帧）的信息
+
+**示例：**
+```al
+import sys
+
+function Inner() {
+    f0 = sys.frame(0)  # Inner 自身的帧
+    f1 = sys.frame(1)  # Outer 的帧
+    f2 = sys.frame(2)  # 模块层帧
+    return f1["codeName"]
+}
+
+function Outer() {
+    return Inner()
+}
+
+name = Outer()
+assert(name == "outer")
+```
 
 **setTrace 回调参数：**
 
