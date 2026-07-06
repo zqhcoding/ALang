@@ -1448,6 +1448,7 @@ bool Compiler::CompileGraph(StmtConstPtr stmt) {
 
   // Graph body.
   LOG_OUT << "graph body len: " << graphStmt.len;
+  lastInst_ = {.inst = Inst_End, .offset = 0, .lineno = 0, .colStart = 0, .colLen = 0};
   for (size_t i = 0; i < graphStmt.len; ++i) {
     const auto &stmt = graphStmt.body[i];
     CallStmtHandler(stmt);
@@ -1645,6 +1646,7 @@ bool Compiler::CompileFunction(StmtConstPtr stmt) {
   std::unordered_set<std::string> savedExternDeclared = std::move(externDeclaredNames_);
   externDeclaredNames_.clear();
   LOG_OUT << "func body len: " << funcStmt.len;
+  lastInst_ = {.inst = Inst_End, .offset = 0, .lineno = 0, .colStart = 0, .colLen = 0};
   for (size_t i = 0; i < funcStmt.len; ++i) {
     const auto &stmt = funcStmt.body[i];
     CallStmtHandler(stmt);
@@ -2175,6 +2177,7 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
         }
 
         // Process method body
+        lastInst_ = {.inst = Inst_End, .offset = 0, .lineno = 0, .colStart = 0, .colLen = 0};
         for (size_t j = 0; j < methodStmt.len; ++j) {
           CallStmtHandler(methodStmt.body[j]);
         }
@@ -5332,6 +5335,20 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
         LOG_OUT << "Sequential initializer: " << funcName << " (class " << actualClassName << ") with " << argsList.len
                 << " args, " << argsPushed << " total symbols";
         return true;
+      }
+    }
+
+    // Not a class or alias - reject initializer-style arguments (name=value)
+    if (expr->expr.Call.list != nullptr) {
+      const auto &argsList = expr->expr.Call.list->expr.List;
+      if (argsList.len > 0) {
+        ExprConstPtr firstElem = argsList.values[0];
+        if (firstElem != nullptr && firstElem->type == ExprType_Call && firstElem->expr.Call.function != nullptr &&
+            firstElem->expr.Call.function->type == ExprType_Name) {
+          ReportError(parser_->filename(), expr->lineStart, expr->columnStart,
+                      "error: keyword arguments (name=value) are only for class initializers, not function calls");
+          exit(EXIT_FAILURE);
+        }
       }
     }
 
