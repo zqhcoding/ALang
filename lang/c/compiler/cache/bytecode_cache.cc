@@ -286,7 +286,7 @@ bool BytecodeCache::Load(const std::string &cachePath, std::vector<Code> &codes,
     codes[i] = DeserializeCode(in, stringPool);
   }
 
-  // Stabilize string pointers into each Code's own deque-based stringPool
+  // Stabilize string pointers into each Code's own stringPool
   // before the local stringPool goes out of scope
   Compiler::StabilizeModuleCodes(codes);
 

@@ -18,7 +18,7 @@
 #define __PARSER_COMPILER_COMPILER_H__
 
 #include <algorithm>
-#include <deque>
+#include <list>
 #include <memory>
 #include <set>
 #include <stack>
@@ -142,7 +142,7 @@ struct Code {
   size_t parentClassCodeIndex = 0;                       // For class methods: the class code index they belong to
   // Pre-computed method table: methodName -> codeIndex (includes inherited methods via MRO)
   std::unordered_map<std::string, size_t> methodTable;
-  std::deque<std::string> stringPool;    // Stable string storage for Constant::value.str
+  std::list<std::string> stringPool;     // Stable string storage for Constant::value.str
   std::vector<std::string> freeVarNames;  // Free variables captured from enclosing scopes
   std::vector<bool> symbolPrivate;        // Parallel to symbols[], true if symbol is _-prefix (private)
   std::set<std::string> privateMethods;   // Method names starting with _ (private access restricted)
