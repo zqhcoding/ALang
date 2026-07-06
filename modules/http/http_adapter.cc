@@ -266,7 +266,13 @@ static void HandleOneRequest(LangModuleApi *api,
   LangSlot reqDict = BuildRequestDict(api, req);
 
   // Call handler function
+  // IMPORTANT: ApiCallFunction returns a LangSlot whose underlying GC object
+  // may have ref=0 (the VM's internal Slot destructor can free it). Retain
+  // the object to prevent GC collection while we extract attributes.
   LangSlot result = api->CallFunction(api, handlerCtx->handlerFunc, &reqDict, 1);
+  if (result.type == LANG_SLOT_OBJECT) {
+    api->RetainObject(api, result.value.objVal);
+  }
 
   // Determine response
   int statusCode = 200;
@@ -298,6 +304,8 @@ static void HandleOneRequest(LangModuleApi *api,
     if (ctVal.type == LANG_SLOT_STRING) {
       contentType = ctVal.value.strVal;
     }
+
+    api->ReleaseObject(api, result.value.objVal);
   } else if (result.type == LANG_SLOT_VOID) {
     statusCode = 204;
     responseBody = "";

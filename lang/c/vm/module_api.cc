@@ -449,6 +449,11 @@ static LangSlot ApiMakeFunction(LangModuleApi *api, LangSlot funcSlot) {
   return result;
 }
 
+// Thread-local auto-retainer for objects returned by ApiCallFunction.
+// Prevents GC collection when the internal Slot destructor runs but the
+// caller still has a LangSlot pointing to the object.
+static thread_local std::unordered_set<Object *> s_callResultRetainer;
+
 static LangSlot ApiCallFunction(LangModuleApi *api, LangSlot func, LangSlot *args, int argc) {
   if (func.type != LANG_SLOT_FUNCTION) {
     auto *vm = static_cast<VM *>(api->vm);
@@ -477,7 +482,19 @@ static LangSlot ApiCallFunction(LangModuleApi *api, LangSlot func, LangSlot *arg
   Slot result = vm->CallFunctionAndReturn(ref->codeIndex, moduleObj, upvalues, vmArgs);
 
   // Convert result back to LangSlot
-  return ConvertVmSlotToAlangSlot(vm, result);
+  LangSlot langResult = ConvertVmSlotToAlangSlot(vm, result);
+
+  // Auto-retain object results: the internal Slot 'result' will be destroyed
+  // when this function returns, which would GC-free the object. The returned
+  // LangSlot's objVal would then be dangling. We keep an extra GC reference
+  // via s_callResultRetainer until the caller explicitly releases it.
+  if (result.type == SlotObject) {
+    Object *obj = reinterpret_cast<Object *>(result.value.addr);
+    s_callResultRetainer.insert(obj);
+    GcRef(reinterpret_cast<GcHeader *>(obj));
+  }
+
+  return langResult;
 }
 
 static void ApiFreeFunction(LangModuleApi *api, LangSlot func) {
@@ -485,6 +502,24 @@ static void ApiFreeFunction(LangModuleApi *api, LangSlot func) {
   if (func.type == LANG_SLOT_FUNCTION) {
     auto *ref = static_cast<LangFuncRef *>(func.value.ptrVal);
     delete ref;
+  }
+}
+
+static void ApiRetainObject(LangModuleApi *api, void *objPtr) {
+  if (objPtr == nullptr) return;
+  (void)api;
+  auto *obj = static_cast<Object *>(objPtr);
+  if (s_callResultRetainer.insert(obj).second) {
+    GcRef(reinterpret_cast<GcHeader *>(obj));
+  }
+}
+
+static void ApiReleaseObject(LangModuleApi *api, void *objPtr) {
+  if (objPtr == nullptr) return;
+  (void)api;
+  auto *obj = static_cast<Object *>(objPtr);
+  if (s_callResultRetainer.erase(obj)) {
+    GcUnref(reinterpret_cast<GcHeader *>(obj));
   }
 }
 
@@ -649,6 +684,8 @@ void PopulateModuleApi(LangModuleApi *api, VM *vm, Object *namespaceObj) {
   api->SetIter = ApiSetIter;
   api->MakeFunction = ApiMakeFunction;
   api->CallFunction = ApiCallFunction;
+  api->RetainObject = ApiRetainObject;
+  api->ReleaseObject = ApiReleaseObject;
   api->FreeFunction = ApiFreeFunction;
   api->ThrowError = ApiThrowError;
   api->GetEventLoop = ApiGetEventLoop;

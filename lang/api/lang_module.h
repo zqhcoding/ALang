@@ -251,6 +251,15 @@ struct LangModuleApi {
   void (*SetDebugCallback)(struct LangModuleApi *api, LangSlot func);
   // Get the currently installed debug callback
   LangSlot (*GetDebugCallback)(struct LangModuleApi *api);
+
+  // Retain an object returned by CallFunction to prevent GC from collecting it.
+  // CallFunction returns a LangSlot whose underlying GC object may have ref=0
+  // (collected when the VM's internal Slot goes out of scope). Call RetainObject
+  // on the result to keep it alive, then ReleaseObject when done.
+  // Pass LANG_SLOT_OBJECT to retain, other types are no-ops.
+  void (*RetainObject)(LangModuleApi *api, void *objPtr);
+  // Release a previously retained object.
+  void (*ReleaseObject)(LangModuleApi *api, void *objPtr);
 };
 
 // ---------- Module entry point ----------
