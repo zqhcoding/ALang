@@ -52,7 +52,7 @@ run_test_round() {
     local total_tests=0
     local passed_tests=0
 
-    for category in basic operators control_flow functions array dict set string class class/cross_module_import module io exception graph error integration cache void coroutine socket http gc re error_lineno native module_dedup go_like; do
+    for category in basic operators control_flow functions array dict set string class class/cross_module_import logging module io exception graph error integration cache void coroutine socket http gc re error_lineno native module_dedup go_like; do
         subdir="$SCRIPT_DIR/$category"
         if [ ! -d "$subdir" ] && [ -d "$SCRIPT_DIR/coroutine/$category" ]; then
             subdir="$SCRIPT_DIR/coroutine/$category"

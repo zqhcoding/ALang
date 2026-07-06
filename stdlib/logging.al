@@ -62,31 +62,31 @@ class _Formatter {
     _style = "%"
 
     method set(fmt, datefmt, style) {
-        if fmt != void { this._fmt = fmt }
-        if datefmt != void { this._datefmt = datefmt }
-        if style != void { this._style = style }
+        if fmt != void { _fmt = fmt }
+        if datefmt != void { _datefmt = datefmt }
+        if style != void { _style = style }
         return this
     }
 
     method usesTime() {
-        if this._style == "%" {
-            return this._fmt.contains("%(asctime)")
+        if _style == "%" {
+            return _fmt.contains("%(asctime)")
         }
-        if this._style == "{" {
-            return this._fmt.contains("{asctime}")
+        if _style == "{" {
+            return _fmt.contains("{asctime}")
         }
-        if this._style == "$" {
-            return this._fmt.contains("$asctime") || this._fmt.contains("${asctime}")
+        if _style == "$" {
+            return _fmt.contains("$asctime") || _fmt.contains("${asctime}")
         }
         return false
     }
 
     method format(record) {
         if usesTime() {
-            record["asctime"] = time.strftime(this._datefmt, record["created"])
+            record["asctime"] = time.strftime(_datefmt, record["created"])
         }
-        msg = this._fmt
-        if this._style == "%" {
+        msg = _fmt
+        if _style == "%" {
             msg = msg.replace("%(name)s", record["name"])
             msg = msg.replace("%(levelname)s", record["levelname"])
             msg = msg.replace("%(message)s", record["message"])
@@ -96,7 +96,7 @@ class _Formatter {
             msg = msg.replace("%(filename)s", record["filename"])
             msg = msg.replace("%(lineno)d", "" + record["lineno"])
             msg = msg.replace("%(levelno)d", "" + record["level"])
-        } elif this._style == "{" {
+        } elif _style == "{" {
             msg = msg.replace("{name}", record["name"])
             msg = msg.replace("{levelname}", record["levelname"])
             msg = msg.replace("{message}", record["message"])
@@ -106,7 +106,7 @@ class _Formatter {
             msg = msg.replace("{filename}", record["filename"])
             msg = msg.replace("{lineno}", "" + record["lineno"])
             msg = msg.replace("{levelno}", "" + record["level"])
-        } elif this._style == "$" {
+        } elif _style == "$" {
             msg = msg.replace("$name", record["name"])
             msg = msg.replace("$levelname", record["levelname"])
             msg = msg.replace("$message", record["message"])
@@ -136,22 +136,22 @@ class _Handler {
     _formatter = void
 
     method setLevel(level) {
-        this._level = level
+        _level = level
     }
 
     method setFormatter(formatter) {
-        this._formatter = formatter
+        _formatter = formatter
     }
 
     method format(record) {
-        if this._formatter != void {
-            return this._formatter.format(record)
+        if _formatter != void {
+            return _formatter.format(record)
         }
         return "[" + record["name"] + "] " + record["levelname"] + ": " + record["message"]
     }
 
     method handle(record) {
-        if record["level"] >= this._level {
+        if record["level"] >= _level {
             record["formatted"] = format(record)
             emit(record)
         }
@@ -178,28 +178,28 @@ class _FileHandler(_Handler) {
     _file = void
 
     method config(filename, mode) {
-        if filename != void { this._filename = filename }
-        if mode != void { this._mode = mode }
+        if filename != void { _filename = filename }
+        if mode != void { _mode = mode }
         return this
     }
 
     method _ensureOpen() {
-        if this._file == void {
-            this._file = fs.open(this._filename, this._mode)
+        if _file == void {
+            _file = fs.open(_filename, _mode)
         }
     }
 
     method emit(record) {
         _ensureOpen()
-        if this._file != void {
-            this._file.write(record["formatted"] + "\n")
+        if _file != void {
+            _file.write(record["formatted"] + "\n")
         }
     }
 
     method close() {
-        if this._file != void {
-            this._file.close()
-            this._file = void
+        if _file != void {
+            _file.close()
+            _file = void
         }
     }
 }
@@ -214,51 +214,55 @@ class _NullHandler(_Handler) {
 class _RotatingFileHandler(_FileHandler) {
     _maxBytes = 0
     _backupCount = 0
+    _currentSize = 0
 
     method config(filename, mode, maxBytes, backupCount) {
-        if filename != void { this._filename = filename }
-        if mode != void { this._mode = mode }
-        if maxBytes != void { this._maxBytes = maxBytes }
-        if backupCount != void { this._backupCount = backupCount }
+        if filename != void { _filename = filename }
+        if mode != void { _mode = mode }
+        if maxBytes != void { _maxBytes = maxBytes }
+        if backupCount != void { _backupCount = backupCount }
+        _currentSize = 0
         return this
     }
 
     method doRollover() {
-        if this._backupCount > 0 {
-            lastName = this._filename + "." + this._backupCount
+        if _backupCount > 0 {
+            lastName = _filename + "." + _backupCount
             if fs.exists(lastName) {
                 fs.remove(lastName)
             }
-            i = this._backupCount - 1
+            i = _backupCount - 1
             while i >= 1 {
-                oldName = this._filename + "." + i
-                newName = this._filename + "." + (i + 1)
+                oldName = _filename + "." + i
+                newName = _filename + "." + (i + 1)
                 if fs.exists(oldName) {
                     fs.rename(oldName, newName)
                 }
                 i = i - 1
             }
-            if fs.exists(this._filename) {
+            if fs.exists(_filename) {
                 close()
-                fs.rename(this._filename, this._filename + ".1")
+                fs.rename(_filename, _filename + ".1")
             }
         }
     }
 
     method emit(record) {
-        if this._maxBytes > 0 {
+        if _maxBytes > 0 {
             _ensureOpen()
-            if this._file != void {
-                size = fs.size(this._filename)
-                if size >= this._maxBytes {
+            if _file != void {
+                if _currentSize >= _maxBytes {
                     doRollover()
-                    this._file = void
+                    _file = void
+                    _currentSize = 0
                 }
             }
         }
         _ensureOpen()
-        if this._file != void {
-            this._file.write(record["formatted"] + "\n")
+        if _file != void {
+            line = record["formatted"] + "\n"
+            _file.write(line)
+            _currentSize = _currentSize + line.len
         }
     }
 }
@@ -272,12 +276,12 @@ class _TimedRotatingFileHandler(_FileHandler) {
     _lastRollover = 0
 
     method config(filename, when, interval, backupCount, utc) {
-        if filename != void { this._filename = filename }
-        if when != void { this._when = when }
-        if interval != void { this._interval = interval }
-        if backupCount != void { this._backupCount = backupCount }
-        if utc != void { this._utc = utc }
-        this._lastRollover = time.time()
+        if filename != void { _filename = filename }
+        if when != void { _when = when }
+        if interval != void { _interval = interval }
+        if backupCount != void { _backupCount = backupCount }
+        if utc != void { _utc = utc }
+        _lastRollover = time.time()
         return this
     }
 
@@ -292,29 +296,29 @@ class _TimedRotatingFileHandler(_FileHandler) {
     }
 
     method doRollover() {
-        if this._file != void {
-            this._file.close()
-            this._file = void
+        if _file != void {
+            _file.close()
+            _file = void
         }
-        suffix = time.strftime("%Y%m%d_%H%M%S", this._lastRollover)
-        if fs.exists(this._filename) {
-            fs.rename(this._filename, this._filename + "." + suffix)
+        suffix = time.strftime("%Y%m%d_%H%M%S", _lastRollover)
+        if fs.exists(_filename) {
+            fs.rename(_filename, _filename + "." + suffix)
         }
-        this._lastRollover = time.time()
+        _lastRollover = time.time()
     }
 
     method emit(record) {
         _ensureOpen()
-        if this._file == void { return }
+        if _file == void { return }
         now = time.time()
-        elapsed = now - this._lastRollover
-        interval = this._interval * _intervalSeconds(this._when)
+        elapsed = now - _lastRollover
+        interval = _interval * _intervalSeconds(_when)
         if elapsed >= interval {
             doRollover()
             _ensureOpen()
-            if this._file == void { return }
+            if _file == void { return }
         }
-        this._file.write(record["formatted"] + "\n")
+        _file.write(record["formatted"] + "\n")
     }
 }
 
@@ -324,14 +328,14 @@ class _HTTPHandler(_Handler) {
     _method = "POST"
 
     method config(url, httpMethod) {
-        if url != void { this._url = url }
-        if httpMethod != void { this._method = httpMethod }
+        if url != void { _url = url }
+        if httpMethod != void { _method = httpMethod }
         return this
     }
 
     method emit(record) {
         headers = {"Content-Type": "text/plain"}
-        http.post(this._url, record["formatted"], headers)
+        http.post(_url, record["formatted"], headers)
     }
 }
 
@@ -341,13 +345,13 @@ class _SocketHandler(_Handler) {
     _port = 0
 
     method config(host, port) {
-        if host != void { this._host = host }
-        if port != void { this._port = port }
+        if host != void { _host = host }
+        if port != void { _port = port }
         return this
     }
 
     method emit(record) {
-        sock = socket.tcpConnect(this._host, this._port)
+        sock = socket.tcpConnect(_host, _port)
         if sock != void {
             socket.tcpSend(sock, record["formatted"] + "\n")
             socket.tcpClose(sock)
@@ -381,41 +385,41 @@ class _Logger {
     }
 
     method isEnabledFor(level) {
-        if this.disabled { return false }
+        if disabled { return false }
         return level >= getEffectiveLevel()
     }
 
     method addHandler(handler) {
-        this._handlers.append(handler)
+        _handlers.append(handler)
     }
 
     method removeHandler(handler) {
-        this._handlers.remove(handler)
+        _handlers.remove(handler)
     }
 
     method clearHandlers() {
-        this._handlers = []
+        _handlers = []
     }
 
     method handlers() {
-        return this._handlers
+        return _handlers
     }
 
     method callHandlers(record) {
         i = 0
-        while i < this._handlers.len {
-            this._handlers[i].handle(record)
+        while i < _handlers.len {
+            _handlers[i].handle(record)
             i = i + 1
         }
-        if this.propagate && this.parent != void {
-            this.parent.callHandlers(record)
+        if propagate && parent != void {
+            parent.callHandlers(record)
         }
     }
 
     method makeRecord(level, msg) {
         _initLevelNames()
         return {
-            "name": this.name,
+            "name": name,
             "level": level,
             "levelname": _levelToName.get(level, "Level " + level),
             "message": msg,
@@ -429,7 +433,7 @@ class _Logger {
     }
 
     method log(level, msg) {
-        if this.disabled { return }
+        if disabled { return }
         if !isEnabledFor(level) { return }
         record = makeRecord(level, msg)
         callHandlers(record)

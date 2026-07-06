@@ -5151,7 +5151,7 @@ logging.warning("message")
 
 #### 12.4.1 logging 模块（日志输出）
 
-`logging` 模块提供分级日志输出功能，支持 debug、info、warning、error、critical 五个级别。
+`logging` 模块提供分级日志输出功能，支持 debug、info、warning、error、critical 五个级别，支持日志器层级命名、日志传播、多种输出目标（终端、文件、循环文件、网络等）。
 
 **导入方式：**
 ```al
@@ -5162,6 +5162,7 @@ import logging
 
 | 常量 | 值 | 说明 |
 |------|------|------|
+| `logging.NOTSET` | `0` | 未设置（继承父日志器级别） |
 | `logging.DEBUG` | `10` | 调试级别 |
 | `logging.INFO` | `20` | 信息级别 |
 | `logging.WARNING` | `30` | 警告级别（默认） |
@@ -5170,41 +5171,278 @@ import logging
 
 **模块级函数：**
 
-| 函数 | 签名 | 说明 |
+| 函数 | 参数 | 返回值 | 说明 |
+|------|------|--------|------|
+| `getLogger(name)` | `name: str` | `Logger` 对象 | 获取或创建命名日志器。`name` 支持点号分隔的层级命名（如 `"a.b.c"`），会自动创建父日志器。传入空字符串 `""` 返回根日志器。必须传入 `name` 参数，不可省略。 |
+| `getLevelName(level)` | `level: int` | `str` | 返回级别名称（如 `getLevelName(10)` 返回 `"DEBUG"`）。未知级别返回 `"Level N"` 格式。 |
+| `addLevelName(level, name)` | `level: int, name: str` | `void` | 注册自定义级别名称。可覆盖已有级别名称。 |
+| `basicConfig(level, fmt, filename, filemode, style)` | `level: int, fmt: str, filename: str, filemode: str, style: str` | `void` | 配置根日志器。设置日志级别，并在根日志器尚无处理器时添加默认处理器。所有参数以位置方式传入（不支持命名参数语法）。 |
+| `debug(msg)` | `msg: str` | `void` | 根日志器 debug 级别输出 |
+| `info(msg)` | `msg: str` | `void` | 根日志器 info 级别输出 |
+| `warning(msg)` | `msg: str` | `void` | 根日志器 warning 级别输出 |
+| `error(msg)` | `msg: str` | `void` | 根日志器 error 级别输出 |
+| `critical(msg)` | `msg: str` | `void` | 根日志器 critical 级别输出 |
+
+**工厂函数：**
+
+工厂函数用于创建处理器和格式化器实例，均接受零个参数。创建后调用 `.config()` 或 `.set()` 方法配置参数。
+
+| 函数 | 返回值类型 | 说明 |
+|------|-----------|------|
+| `Formatter()` | `_Formatter` 对象 | 创建格式化器 |
+| `StreamHandler()` | `_StreamHandler` 对象 | 创建流处理器（输出到 stdout） |
+| `FileHandler()` | `_FileHandler` 对象 | 创建文件处理器 |
+| `NullHandler()` | `_NullHandler` 对象 | 创建空处理器（丢弃消息） |
+| `RotatingFileHandler()` | `_RotatingFileHandler` 对象 | 创建按文件大小循环的处理器 |
+| `TimedRotatingFileHandler()` | `_TimedRotatingFileHandler` 对象 | 创建按时间间隔循环的处理器 |
+| `HTTPHandler()` | `_HTTPHandler` 对象 | 创建 HTTP 处理器（发送 POST 请求） |
+| `SocketHandler()` | `_SocketHandler` 对象 | 创建 Socket 处理器（发送 TCP 消息） |
+
+**Logger 对象方法：**
+
+`getLogger()` 返回 Logger 对象，其属性包括 `name`（日志器名称）、`level`（日志级别）、`parent`（父日志器）、`propagate`（是否传播，默认为 true）、`disabled`（是否禁用，默认为 false）。
+
+| 方法 | 参数 | 返回值 | 说明 |
+|------|------|--------|------|
+| `setLevel(level)` | `level: int` | `void` | 设置日志器级别 |
+| `getEffectiveLevel()` | 无 | `int` | 获取生效级别。如果当前日志器为 NOTSET，则沿父链向上查找 |
+| `isEnabledFor(level)` | `level: int` | `bool` | 检查指定级别是否启用。如果 `disabled` 为 true 则返回 false |
+| `addHandler(handler)` | `handler: Handler` | `void` | 添加处理器 |
+| `removeHandler(handler)` | `handler: Handler` | `void` | 移除指定处理器 |
+| `clearHandlers()` | 无 | `void` | 清除所有处理器 |
+| `handlers()` | 无 | `list` | 返回处理器列表 |
+| `log(level, msg)` | `level: int, msg: str` | `void` | 以指定级别记录消息 |
+| `debug(msg)` | `msg: str` | `void` | debug 级别记录 |
+| `info(msg)` | `msg: str` | `void` | info 级别记录 |
+| `warning(msg)` | `msg: str` | `void` | warning 级别记录 |
+| `error(msg)` | `msg: str` | `void` | error 级别记录 |
+| `critical(msg)` | `msg: str` | `void` | critical 级别记录 |
+
+**Handler 基类方法：**
+
+所有处理器继承自 Handler 基类，基类提供以下方法：
+
+| 方法 | 参数 | 返回值 | 说明 |
+|------|------|--------|------|
+| `setLevel(level)` | `level: int` | `void` | 设置处理器级别（低于此级别的消息被过滤） |
+| `setFormatter(formatter)` | `formatter: Formatter` | `void` | 设置格式化器 |
+| `format(record)` | `record: dict` | `str` | 格式化日志记录。若无格式化器，使用默认格式 `[name] LEVELNAME: message` |
+| `handle(record)` | `record: dict` | `void` | 处理日志记录。先判断级别是否 >= 处理器级别，通过后调用 `emit()` |
+| `close()` | 无 | `void` | 关闭处理器（释放资源） |
+
+**Formatter 对象方法：**
+
+| 方法 | 参数 | 返回值 | 说明 |
+|------|------|--------|------|
+| `set(fmt, datefmt, style)` | `fmt: str, datefmt: str, style: str` | `this` | 设置格式字符串、日期格式（`time.strftime` 格式）、样式（`"%"`/`"{"`/`"$"`） |
+| `usesTime()` | 无 | `bool` | 检查格式字符串是否包含时间字段（`%(asctime)`/`{asctime}`/`$asctime`） |
+| `format(record)` | `record: dict` | `str` | 格式化日志记录 |
+
+**格式化样式：**
+
+| 样式 | 值 | 示例字段 |
+|------|-----|---------|
+| `%` 风格 | `"%"` | `%(name)s`, `%(levelname)s`, `%(message)s`, `%(asctime)s`, `%(funcName)s`, `%(pathname)s`, `%(filename)s`, `%(lineno)d`, `%(levelno)d` |
+| `{` 风格 | `"{"` | `{name}`, `{levelname}`, `{message}`, `{asctime}`, `{funcName}`, `{pathname}`, `{filename}`, `{lineno}`, `{levelno}` |
+| `$` 风格 | `"$"` | `$name`, `$levelname`, `$message`, `$asctime`, `$funcName`, `$pathname`, `$filename`, `$lineno`, `$levelno`（也支持 `${name}` 等形式） |
+
+支持的日志记录字段：
+
+| 字段 | 类型 | 说明 |
 |------|------|------|
-| `logging.basicConfig(level)` | `(int) -> void` | 设置根日志级别 |
-| `logging.getLogger(name)` | `(str) -> dict` | 获取命名日志器（返回字典） |
-| `logging.debug(message)` | `(str) -> void` | 根日志器 debug 级别输出 |
-| `logging.info(message)` | `(str) -> void` | 根日志器 info 级别输出 |
-| `logging.warning(message)` | `(str) -> void` | 根日志器 warning 级别输出 |
-| `logging.error(message)` | `(str) -> void` | 根日志器 error 级别输出 |
-| `logging.critical(message)` | `(str) -> void` | 根日志器 critical 级别输出 |
-| `logging.levelName(level)` | `(int) -> str` | 返回级别名称字符串 |
-| `logging.formatMessage(name, level, message)` | `(str, int, str) -> str` | 格式化日志消息 |
+| `name` | `str` | 日志器名称 |
+| `level` | `int` | 日志级别数值 |
+| `levelname` | `str` | 日志级别名称 |
+| `message` | `str` | 日志消息 |
+| `asctime` | `str` | 格式化时间（由 `usesTime()` 触发填充） |
+| `created` | `float` | 创建时间戳（Unix 时间） |
+| `funcName` | `str` | 函数名称 |
+| `lineno` | `int` | 行号 |
+| `pathname` | `str` | 源文件路径 |
+| `filename` | `str` | 源文件名 |
 
-**日志器字典结构（`getLogger` 返回值）：**
+**StreamHandler：**
 
-| 键 | 类型 | 说明 |
-|------|------|------|
-| `"name"` | `str` | 日志器名称 |
-| `"level"` | `int` | 日志器级别 |
+向标准输出（stdout）输出日志消息。默认格式化器输出格式为 `[name] LEVELNAME: message`。
 
-**示例：**
+```al
+handler = logging.StreamHandler()
+handler.setLevel(logging.WARNING)
+handler.setFormatter(logging.Formatter())
+```
+
+**FileHandler：**
+
+向文件输出日志消息。通过 `.config(filename, mode)` 配置文件名和打开模式（`"w"` 覆盖、`"a"` 追加）。
+
+```al
+fh = logging.FileHandler()
+fh.config("/tmp/app.log", "a")
+fh.setLevel(logging.DEBUG)
+```
+
+**NullHandler：**
+
+丢弃所有日志消息。用于测试或抑制输出。
+
+```al
+nullH = logging.NullHandler()
+nullH.setLevel(logging.DEBUG)
+```
+
+**RotatingFileHandler：**
+
+按文件大小循环的处理器。当日志文件达到指定大小（`maxBytes`）时，自动重命名并创建新文件。`backupCount` 指定保留的备份文件数量。
+
+```al
+rfh = logging.RotatingFileHandler()
+rfh.config("/tmp/app.log", "w", 1024, 5)
+#         filename    mode  maxBytes backupCount
+rfh.setLevel(logging.DEBUG)
+```
+
+循环规则：当当前文件大小 >= `maxBytes` 时，将 `.1` 重命名为 `.2`、`.2` 重命名为 `.3` 等，再将原文件重命名为 `.1`，然后写入新文件。`maxBytes=0` 表示不循环。
+
+**TimedRotatingFileHandler：**
+
+按时间间隔循环的处理器。`when` 参数支持以下单位：`"s"`（秒）、`"m"`（分钟）、`"h"`（小时）、`"d"`（天）、`"w"`（周）、`"midnight"`（每天午夜）。`interval` 指定间隔数量。`backupCount` 指定保留的备份文件数量。
+
+```al
+tfh = logging.TimedRotatingFileHandler()
+tfh.config("/tmp/app.log", "s", 60, 7, false)
+#         filename    when interval backupCount utc
+tfh.setLevel(logging.DEBUG)
+```
+
+**HTTPHandler：**
+
+通过 HTTP POST 请求发送日志消息。`.config(url, httpMethod)` 配置目标 URL 和 HTTP 方法。
+
+```al
+hh = logging.HTTPHandler()
+hh.config("http://example.com/log", "POST")
+```
+
+**SocketHandler：**
+
+通过 TCP Socket 发送日志消息。`.config(host, port)` 配置目标主机和端口。
+
+```al
+sh = logging.SocketHandler()
+sh.config("127.0.0.1", 9000)
+```
+
+**日志器层级与传播：**
+
+日志器名称支持点号分隔的层级结构。`getLogger("a.b.c")` 会自动创建父日志器 `a.b` 和 `a`。子日志器的消息默认传播给父日志器的处理器：
+
+```al
+parent = logging.getLogger("app")
+child = logging.getLogger("app.db")
+assert(child.parent == parent)
+
+child.setLevel(logging.DEBUG)
+child.addHandler(logging.StreamHandler())
+child.info("这条消息会被 child 的处理器处理")
+
+# 子日志器的消息也会传播给父日志器的处理器
+parent.addHandler(logging.FileHandler())
+parent.handlers()[0].config("/tmp/app.log", "a")
+child.warning("这条消息也会被父日志器的文件处理器记录")
+```
+
+可通过设置 `propagate = false` 禁止传播：
+```al
+child.propagate = false
+child.info("这条消息不会传播给父日志器")
+```
+
+可通过设置 `disabled = true` 完全禁用日志器：
+```al
+child.disabled = true
+child.warning("这条消息不会输出")
+```
+
+**生效级别计算：**
+
+当日志器级别为 NOTSET（0）时，`getEffectiveLevel()` 沿父链向上查找第一个非 NOTSET 的级别。如果所有祖先都是 NOTSET，则返回 WARNING（30）。
+
+```al
+logger = logging.getLogger("myapp")
+assert(logger.level == logging.NOTSET)
+assert(logger.getEffectiveLevel() == logging.WARNING)
+
+parent = logging.getLogger("myapp")
+parent.setLevel(logging.ERROR)
+child = logging.getLogger("myapp.db")
+assert(child.getEffectiveLevel() == logging.ERROR)  # 继承父级别
+```
+
+**日志记录格式（`log()` 流程）：**
+
+调用 `log(level, msg)` 时：
+1. 如果 `disabled` 为 true，直接返回
+2. 调用 `isEnabledFor(level)` 检查级别是否启用
+3. 调用 `makeRecord(level, msg)` 创建日志记录字典
+4. 调用 `callHandlers(record)` 遍历所有处理器处理消息
+5. 如果 `propagate` 为 true 且存在父日志器，递归调用父日志器的 `callHandlers()`
+
+**basicConfig 配置说明：**
+
+`basicConfig()` 用于简化根日志器配置。所有参数以位置方式传入：
+
+```al
+logging.basicConfig(logging.ERROR, void, void, void, void)
+#                   level           fmt   filename filemode style
+```
+
+参数说明：
+- `level`：设置根日志器级别（必须提供，不可为 void）
+- `fmt`：格式化字符串（void 表示使用默认格式）
+- `filename`：日志文件路径（void 表示输出到 stdout）
+- `filemode`：文件打开模式（`"w"` 或 `"a"`，默认 `"a"`；仅在 filename 不为 void 时生效）
+- `style`：格式化样式（`"%"`/`"{"`/`"$"`，默认 `"%"`；仅在 fmt 不为 void 时生效）
+
+注意：`basicConfig()` 不支持命名参数语法（如 `level=logging.ERROR`），所有参数必须以位置方式传递。
+
+如果根日志器已有处理器（如通过 `getLogger("")` 自动创建），后续调用 `basicConfig()` 只会修改日志级别，不会添加新处理器。
+
+**向后兼容接口：**
+
+以下函数为旧版接口，保持可用：
+
+```al
+assert(logging.levelName(10) == "DEBUG")      # 同 getLevelName
+assert(logging.formatMessage("app", 30, "hi") == "[app] WARNING: hi")
+```
+
+**完整示例：**
 ```al
 import logging
+import fs
 
-# 使用根日志器便捷函数
-logging.warning("这是一条警告")
-logging.error("这是一条错误")
+# 配置根日志器
+logging.basicConfig(logging.DEBUG, "%(levelname)s: %(message)s", void, void, "%")
+logging.info("应用启动")
 
-# 设置日志级别（低于此级别的消息将被过滤）
-logging.basicConfig(level=logging.ERROR)
-logging.warning("这条不会输出")
-logging.error("这条会输出")
+# 创建子日志器
+dbLogger = logging.getLogger("app.db")
+dbLogger.setLevel(logging.WARNING)
 
-# 获取命名日志器
-logger = logging.getLogger("myapp")
-assert(logger["name"] == "myapp")
+# 添加文件处理器
+fh = logging.FileHandler()
+fh.config("/tmp/app.log", "a")
+fmt = logging.Formatter()
+fmt.set("%(asctime)s %(levelname)s %(name)s: %(message)s", void, "%")
+fh.setFormatter(fmt)
+dbLogger.addHandler(fh)
+
+dbLogger.warning("数据库连接超时")
+dbLogger.error("数据库查询失败")
+
+# 移除处理器
+dbLogger.removeHandler(fh)
+fh.close()
 ```
 
 ---
