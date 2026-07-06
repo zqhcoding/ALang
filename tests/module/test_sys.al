@@ -37,12 +37,12 @@ assert(r2 == 10)
 sys.clearTrace()
 
 # Verify call events include the called functions
-assert(callEvents.contains("add"))
-assert(callEvents.contains("mul"))
+assert(callEvents.contains("Add"))
+assert(callEvents.contains("Mul"))
 
 # Verify return events include the returned functions
-assert(returnEvents.contains("add"))
-assert(returnEvents.contains("mul"))
+assert(returnEvents.contains("Add"))
+assert(returnEvents.contains("Mul"))
 
 # Test line event counting
 lineCount = 0
@@ -83,8 +83,8 @@ r = Outer()
 assert(r == 11)
 
 sys.clearTrace()
-assert(nestedCalls.contains("outer"))
-assert(nestedCalls.contains("inner"))
+assert(nestedCalls.contains("Outer"))
+assert(nestedCalls.contains("Inner"))
 
 # Test that clearTrace stops all events after being called
 # Note: sys.clearTrace() itself is called while trace is active,

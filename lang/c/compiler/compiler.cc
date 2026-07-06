@@ -1494,6 +1494,7 @@ bool Compiler::CompileFunction(StmtConstPtr stmt) {
   if (stmt->type != StmtType_Function) {
     return false;
   }
+  lastInst_ = {};
   const auto &funcStmt = stmt->stmt.Function;
   // Function name.
   ExprConstPtr name = funcStmt.name;
@@ -5339,12 +5340,16 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
     }
 
     // Not a class or alias - reject initializer-style arguments (name=value)
+    // In initializer pairs, each arg is ExprType_Call where:
+    //   function = identifier (ExprType_Name), list = single value (NOT ExprType_List)
+    // In normal function call args, Call.list is ExprType_List with multiple args
     if (expr->expr.Call.list != nullptr) {
       const auto &argsList = expr->expr.Call.list->expr.List;
       if (argsList.len > 0) {
         ExprConstPtr firstElem = argsList.values[0];
         if (firstElem != nullptr && firstElem->type == ExprType_Call && firstElem->expr.Call.function != nullptr &&
-            firstElem->expr.Call.function->type == ExprType_Name) {
+            firstElem->expr.Call.function->type == ExprType_Name &&
+            firstElem->expr.Call.list != nullptr && firstElem->expr.Call.list->type != ExprType_List) {
           ReportError(parser_->filename(), expr->lineStart, expr->columnStart,
                       "error: keyword arguments (name=value) are only for class initializers, not function calls");
           exit(EXIT_FAILURE);

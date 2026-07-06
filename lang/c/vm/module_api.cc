@@ -30,9 +30,15 @@ namespace vm {
 // checks this set to free any leftover (unconsumed) resources without double-free.
 static thread_local std::unordered_set<const void *> s_freedLangResources;
 
-void CleanupUnconsumedArgs(LangSlot *args, size_t count) {
+// Thread-local set tracking all strdup'd strings created by ConvertVmSlotToAlangSlot.
+// Strings are removed when consumed by ConvertAlangSlotToVmSlot, and any remaining
+// strings are freed after each native function call to prevent leaks.
+static thread_local std::unordered_set<const void *> s_langSlotOwnedStrings;
+
+void CleanupLangSlotArgs(LangSlot *args, size_t count) {
   for (size_t i = 0; i < count; ++i) {
     if (args[i].type == LANG_SLOT_STRING && args[i].value.strVal != nullptr) {
+      s_langSlotOwnedStrings.erase(args[i].value.strVal);
       if (s_freedLangResources.find(args[i].value.strVal) == s_freedLangResources.end()) {
         free((void *)args[i].value.strVal);
       }
@@ -42,8 +48,31 @@ void CleanupUnconsumedArgs(LangSlot *args, size_t count) {
         delete static_cast<LangFuncRef *>(args[i].value.ptrVal);
       }
       args[i].value.ptrVal = nullptr;
+    } else if (args[i].type == LANG_SLOT_OBJECT && args[i].value.objVal != nullptr) {
+      if (s_freedLangResources.find(args[i].value.objVal) == s_freedLangResources.end()) {
+        GcUnref(reinterpret_cast<GcHeader *>(args[i].value.objVal));
+      }
+      args[i].value.objVal = nullptr;
     }
   }
+}
+
+void FreeLangSlotString(const char *str) {
+  if (str != nullptr) {
+    s_langSlotOwnedStrings.erase(str);
+    free(const_cast<char *>(str));
+  }
+}
+
+void CleanupUnconsumedArgs(LangSlot *args, size_t count) {
+  CleanupLangSlotArgs(args, count);
+  // Also free any strdup'd strings created during the call that were not consumed
+  for (auto *ptr : s_langSlotOwnedStrings) {
+    if (s_freedLangResources.find(ptr) == s_freedLangResources.end()) {
+      free(const_cast<void *>(ptr));
+    }
+  }
+  s_langSlotOwnedStrings.clear();
   s_freedLangResources.clear();
 }
 
@@ -73,6 +102,7 @@ LangSlot ConvertVmSlotToAlangSlot(VM *vm, const Slot &slot) {
     case SlotString: {
       result.type = LANG_SLOT_STRING;
       result.value.strVal = strdup(slot.value.str_ ? slot.value.str_ : "");
+      s_langSlotOwnedStrings.insert(result.value.strVal);
       break;
     }
     case SlotPtr: {
@@ -83,6 +113,7 @@ LangSlot ConvertVmSlotToAlangSlot(VM *vm, const Slot &slot) {
     case SlotObject: {
       result.type = LANG_SLOT_OBJECT;
       result.value.objVal = slot.value.addr;
+      GcRef(reinterpret_cast<GcHeader *>(slot.value.addr));
       break;
     }
     case SlotFunction: {
@@ -131,6 +162,7 @@ Slot ConvertAlangSlotToVmSlot(VM *vm, const LangSlot &aslot) {
     case LANG_SLOT_STRING: {
       Slot result = Slot::WrapString(vm->InternString(aslot.value.strVal));
       s_freedLangResources.insert(aslot.value.strVal);
+      s_langSlotOwnedStrings.erase(aslot.value.strVal);
       free((void *)aslot.value.strVal);
       return result;
     }
@@ -139,7 +171,9 @@ Slot ConvertAlangSlotToVmSlot(VM *vm, const LangSlot &aslot) {
     }
     case LANG_SLOT_OBJECT: {
       auto *obj = static_cast<Object *>(aslot.value.objVal);
-      return Slot::WrapObject(obj);
+      Slot s = Slot::WrapObject(obj);
+      GcUnref(reinterpret_cast<GcHeader *>(obj));
+      return s;
     }
     case LANG_SLOT_FUNCTION: {
       auto *ref = static_cast<LangFuncRef *>(aslot.value.ptrVal);
@@ -220,11 +254,11 @@ static LangSlot ApiMakeObject(LangModuleApi *api) {
   auto *obj = GcNew<Object>();
   obj->className = "object";
   obj->classCodeIndex = 0;
-  // arrayData/dictData/setData are already nullptr from default init
 
   LangSlot result;
   result.type = LANG_SLOT_OBJECT;
   result.value.objVal = obj;
+  GcRef(reinterpret_cast<GcHeader *>(obj));
   return result;
 }
 
@@ -244,6 +278,7 @@ static LangSlot ApiMakeList(LangModuleApi *api) {
   LangSlot result;
   result.type = LANG_SLOT_OBJECT;
   result.value.objVal = obj;
+  GcRef(reinterpret_cast<GcHeader *>(obj));
   return result;
 }
 
@@ -256,6 +291,7 @@ static LangSlot ApiMakeDict(LangModuleApi *api) {
   LangSlot result;
   result.type = LANG_SLOT_OBJECT;
   result.value.objVal = obj;
+  GcRef(reinterpret_cast<GcHeader *>(obj));
   return result;
 }
 
@@ -268,6 +304,7 @@ static LangSlot ApiMakeSet(LangModuleApi *api) {
   LangSlot result;
   result.type = LANG_SLOT_OBJECT;
   result.value.objVal = obj;
+  GcRef(reinterpret_cast<GcHeader *>(obj));
   return result;
 }
 
@@ -384,9 +421,28 @@ static void ApiDictIter(LangModuleApi *api, LangSlot *dict,
   for (auto &[key, val] : obj->dictData->entries) {
     LangSlot langKey = ConvertVmSlotToAlangSlot(vm, key);
     LangSlot langVal = ConvertVmSlotToAlangSlot(vm, val);
-    if (callback(api, &langKey, &langVal, userCtx) != 0) {
-      break;
+    int cbRet = callback(api, &langKey, &langVal, userCtx);
+    if (langKey.type == LANG_SLOT_STRING && langKey.value.strVal) {
+      s_langSlotOwnedStrings.erase(langKey.value.strVal);
+      if (s_freedLangResources.find(langKey.value.strVal) == s_freedLangResources.end()) {
+        free((void *)langKey.value.strVal);
+      }
+    } else if (langKey.type == LANG_SLOT_OBJECT && langKey.value.objVal) {
+      if (s_freedLangResources.find(langKey.value.objVal) == s_freedLangResources.end()) {
+        GcUnref(reinterpret_cast<GcHeader *>(langKey.value.objVal));
+      }
     }
+    if (langVal.type == LANG_SLOT_STRING && langVal.value.strVal) {
+      s_langSlotOwnedStrings.erase(langVal.value.strVal);
+      if (s_freedLangResources.find(langVal.value.strVal) == s_freedLangResources.end()) {
+        free((void *)langVal.value.strVal);
+      }
+    } else if (langVal.type == LANG_SLOT_OBJECT && langVal.value.objVal) {
+      if (s_freedLangResources.find(langVal.value.objVal) == s_freedLangResources.end()) {
+        GcUnref(reinterpret_cast<GcHeader *>(langVal.value.objVal));
+      }
+    }
+    if (cbRet != 0) break;
   }
 }
 
@@ -402,9 +458,18 @@ static void ApiListIter(LangModuleApi *api, LangSlot *list,
   auto *vm = static_cast<VM *>(api->vm);
   for (auto &elem : obj->arrayData->elements) {
     LangSlot langElem = ConvertVmSlotToAlangSlot(vm, elem);
-    if (callback(api, &langElem, userCtx) != 0) {
-      break;
+    int cbRet = callback(api, &langElem, userCtx);
+    if (langElem.type == LANG_SLOT_STRING && langElem.value.strVal) {
+      s_langSlotOwnedStrings.erase(langElem.value.strVal);
+      if (s_freedLangResources.find(langElem.value.strVal) == s_freedLangResources.end()) {
+        free((void *)langElem.value.strVal);
+      }
+    } else if (langElem.type == LANG_SLOT_OBJECT && langElem.value.objVal) {
+      if (s_freedLangResources.find(langElem.value.objVal) == s_freedLangResources.end()) {
+        GcUnref(reinterpret_cast<GcHeader *>(langElem.value.objVal));
+      }
     }
+    if (cbRet != 0) break;
   }
 }
 
@@ -420,9 +485,17 @@ static void ApiSetIter(LangModuleApi *api, LangSlot *set,
   auto *vm = static_cast<VM *>(api->vm);
   for (auto &elem : obj->setData->members) {
     LangSlot langElem = ConvertVmSlotToAlangSlot(vm, elem);
-    if (callback(api, &langElem, userCtx) != 0) {
-      break;
+    int cbRet = callback(api, &langElem, userCtx);
+    if (langElem.type == LANG_SLOT_STRING && langElem.value.strVal) {
+      if (s_freedLangResources.find(langElem.value.strVal) == s_freedLangResources.end()) {
+        free((void *)langElem.value.strVal);
+      }
+    } else if (langElem.type == LANG_SLOT_OBJECT && langElem.value.objVal) {
+      if (s_freedLangResources.find(langElem.value.objVal) == s_freedLangResources.end()) {
+        GcUnref(reinterpret_cast<GcHeader *>(langElem.value.objVal));
+      }
     }
+    if (cbRet != 0) break;
   }
 }
 

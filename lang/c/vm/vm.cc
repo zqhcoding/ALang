@@ -4501,7 +4501,7 @@ void VM::InstDoCall(ssize_t offset) {
       // MakeString("") / MakeVoid()). ConvertAlangSlotToVmSlot would free
       // the strdup'd string — but since we skip conversion, free it here.
       if (resultSlot.type == LANG_SLOT_STRING) {
-        free((void *)resultSlot.value.strVal);
+        FreeLangSlotString(resultSlot.value.strVal);
       }
       CleanupUnconsumedArgs(alangArgs.data(), argsSize);
       // Don't pop func+args — they'll be needed when instruction re-dispatches on resume
@@ -7384,7 +7384,7 @@ void VM::InstCallMethod(ssize_t offset) {
       // If CoroBlock was called (yield), rewind PC so instruction is re-dispatched on resume
       if (currentCoro_ != nullptr && currentCoro_->state == CORO_WAITING) {
       if (resultSlot.type == LANG_SLOT_STRING) {
-        free((void *)resultSlot.value.strVal);
+        FreeLangSlotString(resultSlot.value.strVal);
       }
       CleanupUnconsumedArgs(alangArgs.data(), argsSize);
       ip_ = frame_->instsBase + frame_->pc - 1;

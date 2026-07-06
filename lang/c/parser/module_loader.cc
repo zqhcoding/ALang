@@ -56,6 +56,17 @@ ModuleLoader::ModuleLoader() {
 
   // Add system path for native modules
   importPaths_.push_back("/usr/lib/alang");
+
+  // Add stdlib directory (relative to binary, development layout)
+  // layout: output/bin/alang + stdlib/  → binary_dir/../../stdlib/
+  if (len > 0) {
+    selfPath[len] = '\0';
+    fs::path binDir = fs::path(selfPath).parent_path();
+    fs::path stdlibPath = (binDir / ".." / ".." / "stdlib").lexically_normal();
+    if (fs::exists(stdlibPath)) {
+      importPaths_.push_back(stdlibPath.string());
+    }
+  }
 }
 
 ModuleLoader::~ModuleLoader() { LOG_OUT << "Call ~ModuleLoader"; }
