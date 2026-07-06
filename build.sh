@@ -73,7 +73,6 @@ LANG_CMAKE_ARGS="${LANG_CMAKE_ARGS} -DLANG_VERSION=${VERSION} $BUILD_TYPE $DEBUG
 PY_CMAKE_ARGS="${PY_CMAKE_ARGS} $BUILD_TYPE $DEBUG $DEBUG_LOG_OUT $RUN_TENSOR $ASAN"
 # ENABLE_LIBHV_LOG env var is exported by -L flag; cmake reads it directly.
 
-
 ##################################################
 # Prepare source and build directories
 ##################################################
@@ -82,6 +81,20 @@ SCRIPT_PATH=$(cd "$(dirname "$0")" && pwd)
 
 LANG_PATH=$CURRENT_PATH
 BUILD_DIR=$CURRENT_PATH/build
+OUTPUT_DIR="${CURRENT_PATH}/output"
+AGENT_DIR="${CURRENT_PATH}/agent/lama/.al"
+
+# When ASAN is enabled, wrap al/python invocations with LD_PRELOAD so the ASan
+# runtime is loaded before any dlopen'd shared libraries (avoids "ASan runtime
+# does not come first in initial library list" error).
+ASAN_ENV=""
+if [ -n "$ASAN" ]; then
+    ASAN_LIB=$(gcc -print-file-name=libasan.so 2>/dev/null)
+    if [ -n "$ASAN_LIB" ] && [ "$ASAN_LIB" != "libasan.so" ]; then
+        ASAN_ENV="env LD_PRELOAD=$ASAN_LIB ASAN_OPTIONS=detect_odr_violation=0"
+    fi
+fi
+ALANG_RUN="$ASAN_ENV $OUTPUT_DIR/bin/al"
 
 # Make sure the build directory exists
 make_sure_build_dir()
@@ -112,28 +125,6 @@ make
 
 
 ##################################################
-# Run essential test
-##################################################
-# Run al test
-echo "=============================="
-echo "Run al execution test cases:"
-echo "# 1/2: ./al sample/fibonacci_20.al"
-$BUILD_DIR/lang/al $LANG_PATH/lang/sample/fibonacci_20.al
-echo "# 2/2: ./al sample/llm_sample.al"
-$BUILD_DIR/lang/al $LANG_PATH/lang/sample/llm_sample.al
-echo "=============================="
-
-# Run apy test
-echo "=============================="
-echo "Run py test case:"
-echo "python check_api.py"
-echo "=============================="
-export PYTHONPATH=$BUILD_DIR/py:$LANG_PATH/py/python
-echo "PYTHONPATH=$PYTHONPATH"
-python $LANG_PATH/py/python/check_api.py
-
-
-##################################################
 # Compile stdlib .al modules to .alc
 ##################################################
 echo "=============================="
@@ -159,7 +150,7 @@ if [ -d "$STDLIB_DIR" ]; then
       cp "${BUILD_DIR}/modules/http/libhv-src/lib/libhv.so" "$STDLIB_NATIVE_DIR/"
     fi
     export ALANG_PATH="$STDLIB_NATIVE_DIR"
-    "${BUILD_DIR}/lang/al" "$al_file" 2>/dev/null || true
+    $ASAN_ENV "${BUILD_DIR}/lang/al" "$al_file" 2>/dev/null || true
     unset ALANG_PATH
     # Find the generated .alc cache (standard location: alongside source or in cache structure)
     alc_found=""
@@ -188,8 +179,6 @@ fi
 ##################################################
 # Collect artifacts
 ##################################################
-OUTPUT_DIR="${CURRENT_PATH}/output"
-AGENT_DIR="${CURRENT_PATH}/agent/lama/.al"
 
 collect_to_dir() {
   local target_dir="$1"
@@ -259,5 +248,29 @@ if [ -f "${BUILD_DIR}/lib/libhv.so" ]; then
 else
   echo "  Warning: libhv.so not found in build tree, skipping copy" >&2
 fi
+
+echo "=============================="
+
+
+##################################################
+# Run essential test
+##################################################
+# Run al test
+echo "=============================="
+echo "Run al execution test cases:"
+echo "# 1/2: ./al sample/fibonacci_20.al"
+$ALANG_RUN $LANG_PATH/lang/sample/fibonacci_20.al
+echo "# 2/2: ./al sample/llm_sample.al"
+$ALANG_RUN $LANG_PATH/lang/sample/llm_sample.al
+echo "=============================="
+
+# Run apy test
+echo "=============================="
+echo "Run py test case:"
+echo "python check_api.py"
+echo "=============================="
+export PYTHONPATH=$BUILD_DIR/py:$LANG_PATH/py/python
+echo "PYTHONPATH=$PYTHONPATH"
+$ASAN_ENV python $LANG_PATH/py/python/check_api.py
 
 echo "=============================="
