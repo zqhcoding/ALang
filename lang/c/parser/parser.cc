@@ -22,6 +22,7 @@
 #include "parser/expr.h"
 #include "parser/parser.h"
 #include "parser/stmt.h"
+#include <unordered_set>
 
 namespace lang {
 namespace parser {
@@ -642,13 +643,54 @@ ExprPtr Parser::ParseCall(ExprPtr func) {
 
 ExprPtr Parser::ParseCallArgs() {
   // Parse function call arguments using () syntax
+  // Supports keyword arguments: foo(1, b=2, c=3)
+  // Keyword args must come after all positional args
   if (ExprPattern::CallPattern::Match(CurrentToken())) {
     Exprs elements;
     if (ExprPattern::CallPattern::MatchStart(CurrentToken())) {
       TokenConstPtr start = GetToken();  // (
       ExprPtr expr = ParseExpr();
       if (expr != nullptr) {  // Not empty args.
-        elements.emplace_back(expr);
+        bool seenKeyword = false;
+        std::unordered_set<std::string> seenKeywordNames;
+
+        // Check if first arg is a keyword arg (name=value)
+        // Directly check for Name followed by = since ParseExpr() treats
+        // SpId_Assign as a statement-level construct, not as expression-level binary op.
+        SkipCommentTokens();
+        if (expr != nullptr && expr->type == ExprType_Name &&
+            CurrentToken() != nullptr && CurrentToken()->type == TokenType_Operator &&
+            CurrentToken()->data.op == OpId_Assign) {
+          const auto &kwName = *expr->expr.Name.identifier;
+          if (seenKeywordNames.count(kwName)) {
+            std::stringstream ss;
+            ss << "warning: duplicate keyword argument '" << kwName << "'";
+            ReportError(ss.str());
+            exit(EXIT_FAILURE);
+          }
+          seenKeywordNames.insert(kwName);
+          GetToken();  // consume =
+          ExprPtr valExpr = ParseExpr();
+          if (valExpr == nullptr) {
+            std::stringstream ss;
+            ss << "warning: expected value after '=' in keyword argument";
+            ReportError(ss.str());
+            exit(EXIT_FAILURE);
+          }
+          // Transform into ExprType_Call pair (same encoding as initializer mode)
+          ExprPtr pairExpr = NewExpr();
+          pairExpr->type = ExprType_Call;
+          pairExpr->expr.Call.function = expr;
+          pairExpr->expr.Call.list = valExpr;
+          pairExpr->lineStart = expr->lineStart;
+          pairExpr->lineEnd = valExpr->lineEnd;
+          pairExpr->columnStart = expr->columnStart;
+          pairExpr->columnEnd = valExpr->columnEnd;
+          elements.emplace_back(pairExpr);
+          seenKeyword = true;
+        } else {
+          elements.emplace_back(expr);
+        }
 
         for (EVER) {
           SkipCommentTokens();
@@ -658,7 +700,51 @@ ExprPtr Parser::ParseCallArgs() {
           RemoveToken();  // ,
           expr = ParseExpr();
           if (expr != nullptr) {
-            elements.emplace_back(expr);
+            // Check for keyword arg pattern (name = value)
+            // Directly check for Name followed by = since ParseExpr() treats
+            // SpId_Assign as a statement-level construct.
+            SkipCommentTokens();
+            if (expr->type == ExprType_Name &&
+                CurrentToken() != nullptr && CurrentToken()->type == TokenType_Operator &&
+                CurrentToken()->data.op == OpId_Assign) {
+              const auto &kwName = *expr->expr.Name.identifier;
+              if (seenKeywordNames.count(kwName)) {
+                std::stringstream ss;
+                ss << "warning: duplicate keyword argument '" << kwName << "'";
+                ReportError(ss.str());
+                exit(EXIT_FAILURE);
+              }
+              seenKeywordNames.insert(kwName);
+              if (!seenKeyword) {
+                seenKeyword = true;
+              }
+              GetToken();  // consume =
+              ExprPtr valExpr = ParseExpr();
+              if (valExpr == nullptr) {
+                std::stringstream ss;
+                ss << "warning: expected value after '=' in keyword argument";
+                ReportError(ss.str());
+                exit(EXIT_FAILURE);
+              }
+              ExprPtr pairExpr = NewExpr();
+              pairExpr->type = ExprType_Call;
+              pairExpr->expr.Call.function = expr;
+              pairExpr->expr.Call.list = valExpr;
+              pairExpr->lineStart = expr->lineStart;
+              pairExpr->lineEnd = valExpr->lineEnd;
+              pairExpr->columnStart = expr->columnStart;
+              pairExpr->columnEnd = valExpr->columnEnd;
+              elements.emplace_back(pairExpr);
+            } else {
+              // Positional arg after keyword arg is not allowed
+              if (seenKeyword) {
+                std::stringstream ss;
+                ss << "warning: positional argument cannot follow keyword argument";
+                ReportError(ss.str());
+                exit(EXIT_FAILURE);
+              }
+              elements.emplace_back(expr);
+            }
           } else {
             std::stringstream ss;
             ss << "warning: invalid call arguments. unexpected token: ";

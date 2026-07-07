@@ -4570,6 +4570,162 @@ void VM::InstDoCall(ssize_t offset) {
   }
 }
 
+// Call function with keyword args. offset = (posCount << 20) | kwPairCount
+// Stack layout: [func_slot, posArg0..posArgN-1, kwNameStr0, kwVal0, kwNameStr1, kwVal1, ...]
+void VM::InstDoCallKw(ssize_t offset) {
+  auto posCount = static_cast<size_t>(offset >> 20);
+  auto kwPairCount = static_cast<size_t>(offset & 0xFFFFF);
+  auto &stack = CurrentStack();
+  auto totalSlotsOnStack = posCount + kwPairCount * 2 + 1;  // func + pos args + kw pairs
+  if (stack.size() < totalSlotsOnStack) {
+    throw RuntimeError("error: invalid keyword call. stack size: " + std::to_string(stack.size()),
+                       GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+
+  // Pop keyword pairs from stack (kwNameStr, kwValue)
+  std::vector<std::pair<std::string, Slot>> kwPairs(kwPairCount);
+  for (size_t i = kwPairCount; i > 0; --i) {
+    kwPairs[i - 1].second = stack.back();
+    stack.pop_back();  // kwValue
+    const Slot &kwNameSlot = stack.back();
+    kwPairs[i - 1].first = kwNameSlot.ext.gcStr_->data;
+    stack.pop_back();  // kwNameStr
+  }
+
+  // Pop positional args from stack
+  std::vector<Slot> posArgs(posCount);
+  for (size_t i = posCount; i > 0; --i) {
+    posArgs[i - 1] = stack.back();
+    stack.pop_back();
+  }
+
+  // Pop function slot
+  const Slot funcSlot = stack.back();
+  stack.pop_back();
+
+  // Handle class instantiation via SlotClass
+  if (funcSlot.type == SlotClass) {
+    const auto &classCode = codes_[funcSlot.value.offset];
+    auto paramsSize = classCode.argNames.size();
+    std::vector<Slot> initArgs(paramsSize);
+  for (auto &s : initArgs) {
+    s.type = SlotVoid;
+  }
+    // Fill positional args
+    for (size_t i = 0; i < posCount && i < paramsSize; ++i) {
+      initArgs[i] = std::move(posArgs[i]);
+    }
+    // Fill keyword args by name
+    std::unordered_set<std::string> filledNames;
+    for (size_t i = 0; i < posCount && i < paramsSize; ++i) {
+      filledNames.insert(classCode.argNames[i]);
+    }
+    for (auto &kw : kwPairs) {
+      ssize_t paramIdx = -1;
+      for (size_t pi = 0; pi < classCode.argNames.size(); ++pi) {
+        if (classCode.argNames[pi] == kw.first) {
+          paramIdx = static_cast<ssize_t>(pi);
+          break;
+        }
+      }
+      if (paramIdx == -1) {
+        throw RuntimeError("error: class '" + classCode.name + "' has no attribute named '" + kw.first + "'",
+                           GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+      }
+      if (filledNames.count(kw.first)) {
+        throw RuntimeError("error: attribute '" + kw.first + "' already provided as positional argument",
+                           GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+      }
+      initArgs[paramIdx] = std::move(kw.second);
+      filledNames.insert(kw.first);
+    }
+    // Push class slot + reordered args, delegate to InstNewObject
+    stack.emplace_back(funcSlot);
+    for (auto &arg : initArgs) {
+      stack.emplace_back(std::move(arg));
+    }
+    InstNewObject(static_cast<ssize_t>(paramsSize));
+    return;
+  }
+
+  // Handle native function - keyword args not supported
+  if (funcSlot.type == SlotNativeFunc) {
+    throw RuntimeError("error: native functions do not support keyword arguments",
+                       GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+
+  if (funcSlot.type != SlotFunction && funcSlot.type != SlotGraph) {
+    throw RuntimeError("error: expected callable slot, got: " + std::string(GetSlotTypeStr(funcSlot)),
+                       GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+
+  const auto codeIndex = funcSlot.value.offset;
+  CHECK_IF_FAIL(codeIndex >= 0 && static_cast<size_t>(codeIndex) < codes_.size());
+  const auto moduleObject = static_cast<Object *>(funcSlot.ext.funcExt_.module_);
+  const auto upvalues = funcSlot.ext.funcExt_.upvalues_;
+  const auto &callCode = codes_[codeIndex];
+  auto paramsSize = callCode.argNames.size();
+
+  if (posCount > paramsSize) {
+    throw RuntimeError("error: too many positional arguments (" + std::to_string(posCount) +
+                       ") for function '" + callCode.name + "' (max: " + std::to_string(paramsSize) + ")",
+                       GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+
+  // Build reordered args by parameter order
+  std::vector<Slot> reorderedArgs(paramsSize);
+  std::unordered_set<std::string> filledNames;
+  // Fill positional args
+  for (size_t i = 0; i < posCount; ++i) {
+    reorderedArgs[i] = std::move(posArgs[i]);
+    filledNames.insert(callCode.argNames[i]);
+  }
+  // Fill keyword args by name
+  for (auto &kw : kwPairs) {
+    ssize_t paramIdx = -1;
+    for (size_t pi = 0; pi < callCode.argNames.size(); ++pi) {
+      if (callCode.argNames[pi] == kw.first) {
+        paramIdx = static_cast<ssize_t>(pi);
+        break;
+      }
+    }
+    if (paramIdx == -1) {
+      throw RuntimeError("error: function '" + callCode.name + "' has no parameter named '" + kw.first + "'",
+                         GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    }
+    if (filledNames.count(kw.first)) {
+      throw RuntimeError("error: parameter '" + kw.first + "' already provided as positional argument",
+                         GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    }
+    reorderedArgs[paramIdx] = std::move(kw.second);
+    filledNames.insert(kw.first);
+  }
+  // Fill defaults for unfilled slots
+  for (size_t i = 0; i < paramsSize; ++i) {
+    if (!filledNames.count(callCode.argNames[i])) {
+      const auto &def = callCode.argDefaults[i];
+      bool hasDef = (def.type == ConstType_int || def.type == ConstType_float ||
+                     def.type == ConstType_bool ||
+                     ((def.type == ConstType_str || def.type == ConstType_fstr) && def.value.str != nullptr));
+      if (hasDef) {
+        reorderedArgs[i] = ConvertConstType(def);
+      } else {
+        throw RuntimeError("error: missing required argument '" + callCode.argNames[i] +
+                           "' for function '" + callCode.name + "'",
+                           GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+      }
+    }
+  }
+
+  // Push reordered args onto stack and call
+  for (auto &arg : reorderedArgs) {
+    stack.emplace_back(std::move(arg));
+  }
+  if (CallCode(codeIndex, paramsSize, moduleObject, upvalues)) {
+    // CallCode consumed the args; no func slot to pop (we already popped it)
+  }
+}
+
 // Call an intrinsic.
 void VM::InstCallIntrin(ssize_t offset) {
   if (CurrentStack().size() < 1) {
@@ -7520,6 +7676,151 @@ void VM::InstCallMethod(ssize_t offset) {
   AnchorIP();
 
   LOG_OUT << "Call method: " << className << "." << methodName;
+}
+
+// Call method with keyword args. offset = (posCount << 20) | kwPairCount
+// Stack layout: [obj, methodName, posArg0..posArgN-1, kwNameStr0, kwVal0, ...]
+void VM::InstCallMethodKw(ssize_t offset) {
+  auto posCount = static_cast<size_t>(offset >> 20);
+  auto kwPairCount = static_cast<size_t>(offset & 0xFFFFF);
+  auto &stack = CurrentStack();
+  auto totalSlotsOnStack = posCount + kwPairCount * 2 + 2;  // obj + methodName + pos args + kw pairs
+  if (stack.size() < totalSlotsOnStack) {
+    throw RuntimeError("error: invalid keyword method call. stack size: " + std::to_string(stack.size()),
+                       GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+
+  // Pop keyword pairs from stack
+  std::vector<std::pair<std::string, Slot>> kwPairs(kwPairCount);
+  for (size_t i = kwPairCount; i > 0; --i) {
+    kwPairs[i - 1].second = stack.back();
+    stack.pop_back();  // kwValue
+    const Slot &kwNameSlot = stack.back();
+    kwPairs[i - 1].first = kwNameSlot.ext.gcStr_->data;
+    stack.pop_back();  // kwNameStr
+  }
+
+  // Pop positional args from stack
+  std::vector<Slot> posArgs(posCount);
+  for (size_t i = posCount; i > 0; --i) {
+    posArgs[i - 1] = stack.back();
+    stack.pop_back();
+  }
+
+  // Pop method name and object
+  Slot methodNameSlot = stack.back();
+  stack.pop_back();
+  Slot objSlot = stack.back();
+  stack.pop_back();
+
+  // Resolve the method and reorder keyword args
+  // This follows a similar pattern to InstCallMethod but with keyword arg resolution
+  const std::string methodName = methodNameSlot.ext.gcStr_->data;
+
+  // For string/array/dict/set built-in methods, keyword args are not supported
+  if (objSlot.type == SlotString) {
+    throw RuntimeError("error: string method '" + methodName + "' does not support keyword arguments",
+                       GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+  if (objSlot.type != SlotObject) {
+    throw RuntimeError("error: keyword method calls require an object, got: " + std::string(GetSlotTypeStr(objSlot)),
+                       GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+  Object *obj = static_cast<Object *>(objSlot.value.addr);
+  CHECK_IF_FAIL(obj != nullptr);
+
+  // Check for built-in container methods
+  if (obj->arrayData != nullptr || obj->dictData != nullptr || obj->setData != nullptr || obj->waitData != nullptr) {
+    // Push everything back and delegate to InstCallMethod (keyword args on built-in methods = positional)
+    // But built-in methods don't have named params, so reject keyword args
+    throw RuntimeError("error: built-in method '" + methodName + "' does not support keyword arguments",
+                       GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+
+  // Find method via class methodTable
+  if (obj->classCodeIndex >= codes_.size() || codes_[obj->classCodeIndex].type != CodeClass) {
+    throw RuntimeError("error: object has no class for method call '" + methodName + "'",
+                       GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+  const auto &classCode = codes_[obj->classCodeIndex];
+  auto methodIter = classCode.methodTable.find(methodName);
+  if (methodIter == classCode.methodTable.end()) {
+    throw RuntimeError("error: class '" + classCode.name + "' has no method named '" + methodName + "'",
+                       GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+
+  size_t methodCodeIndex = methodIter->second;
+  const auto &methodCode = codes_[methodCodeIndex];
+  const auto &methodArgNames = methodCode.argNames;
+
+  // Count user-visible params (skip 'this' at argNames[0])
+  size_t thisSlotOffset = 0;
+  if (!methodArgNames.empty() && methodArgNames[0] == "this") {
+    thisSlotOffset = 1;
+  }
+  size_t userParamCount = methodArgNames.size() - thisSlotOffset;
+
+  if (posCount > userParamCount) {
+    throw RuntimeError("error: too many positional arguments (" + std::to_string(posCount) +
+                       ") for method '" + methodName + "' (max: " + std::to_string(userParamCount) + ")",
+                       GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+
+  // Build reordered args by parameter order
+  std::vector<Slot> reorderedArgs(userParamCount);
+  std::unordered_set<std::string> filledNames;
+  // Fill positional args
+  for (size_t i = 0; i < posCount; ++i) {
+    reorderedArgs[i] = std::move(posArgs[i]);
+    filledNames.insert(methodArgNames[i + thisSlotOffset]);
+  }
+  // Fill keyword args by name
+  for (auto &kw : kwPairs) {
+    ssize_t paramIdx = -1;
+    for (size_t pi = 0; pi < userParamCount; ++pi) {
+      if (methodArgNames[pi + thisSlotOffset] == kw.first) {
+        paramIdx = static_cast<ssize_t>(pi);
+        break;
+      }
+    }
+    if (paramIdx == -1) {
+      throw RuntimeError("error: method '" + methodName + "' has no parameter named '" + kw.first + "'",
+                         GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    }
+    if (filledNames.count(kw.first)) {
+      throw RuntimeError("error: parameter '" + kw.first + "' already provided as positional argument",
+                         GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    }
+    reorderedArgs[paramIdx] = std::move(kw.second);
+    filledNames.insert(kw.first);
+  }
+  // Fill defaults for unfilled slots
+  for (size_t i = 0; i < userParamCount; ++i) {
+    if (!filledNames.count(methodArgNames[i + thisSlotOffset])) {
+      size_t argIdx = i + thisSlotOffset;
+      if (argIdx < methodCode.argDefaults.size()) {
+        const auto &def = methodCode.argDefaults[argIdx];
+        bool hasDef = (def.type == ConstType_int || def.type == ConstType_float ||
+                       def.type == ConstType_bool ||
+                       ((def.type == ConstType_str || def.type == ConstType_fstr) && def.value.str != nullptr));
+        if (hasDef) {
+          reorderedArgs[i] = ConvertConstType(def);
+          continue;
+        }
+      }
+      throw RuntimeError("error: missing required argument '" + methodArgNames[i + thisSlotOffset] +
+                         "' for method '" + methodName + "'",
+                         GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    }
+  }
+
+  // Push obj, methodName, reordered args, then delegate to InstCallMethod
+  stack.emplace_back(objSlot);
+  stack.emplace_back(methodNameSlot);
+  for (auto &arg : reorderedArgs) {
+    stack.emplace_back(std::move(arg));
+  }
+  InstCallMethod(static_cast<ssize_t>(userParamCount));
 }
 
 // Call method with explicit target class (ParentClass.method())

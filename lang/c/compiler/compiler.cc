@@ -4407,6 +4407,129 @@ bool Compiler::CompileSet(ExprConstPtr expr) {
   return true;
 }
 
+// Check if an expression node is a keyword arg pair (name=value)
+// Keyword args are encoded as ExprType_Call nodes where:
+//   Call.function = Name expr, Call.list = single value (NOT ExprType_List)
+static bool IsKeywordArgPair(ExprConstPtr elem) {
+  return elem != nullptr && elem->type == ExprType_Call && elem->expr.Call.function != nullptr &&
+         elem->expr.Call.function->type == ExprType_Name &&
+         elem->expr.Call.list != nullptr && elem->expr.Call.list->type != ExprType_List;
+}
+
+// Extract keyword name from a keyword arg pair node
+static const std::string &GetKeywordArgName(ExprConstPtr pair) {
+  return *pair->expr.Call.function->expr.Name.identifier;
+}
+
+// Extract keyword value expression from a keyword arg pair node
+static ExprConstPtr GetKeywordArgValue(ExprConstPtr pair) {
+  return pair->expr.Call.list;
+}
+
+// Emit keyword args as DoCallKw/CallMethodKw stack layout: posArgs, then kwNameStr+kwValue pairs
+void Compiler::EmitKeywordArgs(const std::vector<ExprConstPtr> &positionalArgs,
+                                const std::vector<std::pair<std::string, ExprConstPtr>> &keywordPairs,
+                                int lineno, int colStart, int colLen) {
+  for (size_t i = 0; i < positionalArgs.size(); ++i) {
+    CallExprHandler(positionalArgs[i]);
+  }
+  for (size_t i = 0; i < keywordPairs.size(); ++i) {
+    ssize_t kwNameIndex = constantPool(CurrentCodeIndex()).size();
+    Constant kwNameConst;
+    kwNameConst.type = ConstType_str;
+    kwNameConst.value.str = InternString(keywordPairs[i].first);
+    constantPool(CurrentCodeIndex()).emplace_back(kwNameConst);
+    InstCall loadKwName = {.inst = Inst_LoadConst,
+                           .offset = kwNameIndex,
+                           .lineno = lineno,
+                           .colStart = colStart,
+                           .colLen = colLen};
+    AddInstruction(loadKwName);
+    CallExprHandler(keywordPairs[i].second);
+  }
+}
+
+// De-kwargs: reorder keyword args to match target function's parameter order
+// and emit reordered positional args on stack (including default values for unfilled slots).
+// For method calls, thisSlotOffset=1 to skip 'this' in argNames[0].
+// Returns the total number of args pushed (userParamCount after reordering).
+size_t Compiler::DeKwargsAndEmitArgs(size_t codeIndex, size_t thisSlotOffset,
+                                      const std::vector<ExprConstPtr> &positionalArgs,
+                                      const std::vector<std::pair<std::string, ExprConstPtr>> &keywordPairs,
+                                      const std::string &funcName, int lineno, int colStart, int colLen) {
+  const auto &targetCode = codes_[codeIndex];
+  const auto &argNames = targetCode.argNames;
+  size_t userParamCount = argNames.size() - thisSlotOffset;
+  std::vector<ExprConstPtr> reorderedArgs(userParamCount, nullptr);
+  // Track the source of each filled parameter for better error messages.
+  // key=paramName, value="positional" or "keyword"
+  std::unordered_map<std::string, std::string> filledNames;
+
+  // Fill positional args
+  for (size_t pi = 0; pi < userParamCount && pi < positionalArgs.size(); ++pi) {
+    reorderedArgs[pi] = positionalArgs[pi];
+    filledNames[argNames[pi + thisSlotOffset]] = "positional";
+  }
+  // Check positional arg count doesn't exceed params
+  if (positionalArgs.size() > userParamCount) {
+    ReportError(parser_->filename(), lineno, 0,
+                "error: too many positional arguments (" + std::to_string(positionalArgs.size()) +
+                ") for function '" + funcName + "' (max: " + std::to_string(userParamCount) + ")");
+    exit(EXIT_FAILURE);
+  }
+  // Fill keyword args
+  for (const auto &kw : keywordPairs) {
+    ssize_t paramIdx = -1;
+    for (size_t pi = 0; pi < userParamCount; ++pi) {
+      if (argNames[pi + thisSlotOffset] == kw.first) {
+        paramIdx = static_cast<ssize_t>(pi);
+        break;
+      }
+    }
+    if (paramIdx == -1) {
+      ReportError(parser_->filename(), lineno, 0,
+                  "error: function '" + funcName + "' has no parameter named '" + kw.first + "'");
+      exit(EXIT_FAILURE);
+    }
+    if (filledNames.count(kw.first)) {
+      ReportError(parser_->filename(), lineno, 0,
+                  "error: parameter '" + kw.first + "' already provided as " + filledNames[kw.first] + " argument");
+      exit(EXIT_FAILURE);
+    }
+    reorderedArgs[paramIdx] = kw.second;
+    filledNames[kw.first] = "keyword";
+  }
+  // Emit all args in parameter order, fill defaults for unfilled slots
+  for (size_t pi = 0; pi < userParamCount; ++pi) {
+    if (reorderedArgs[pi] == nullptr) {
+      size_t argIdx = pi + thisSlotOffset;
+      if (argIdx < targetCode.argDefaults.size()) {
+        const auto &def = targetCode.argDefaults[argIdx];
+        bool hasDef = (def.type == ConstType_int || def.type == ConstType_float ||
+                       def.type == ConstType_bool ||
+                       ((def.type == ConstType_str || def.type == ConstType_fstr) && def.value.str != nullptr));
+        if (hasDef) {
+          size_t constIdx = constantPool(CurrentCodeIndex()).size();
+          constantPool(CurrentCodeIndex()).emplace_back(def);
+          InstCall loadDef = {.inst = Inst_LoadConst,
+                              .offset = static_cast<ssize_t>(constIdx),
+                              .lineno = lineno,
+                              .colStart = colStart,
+                              .colLen = colLen};
+          AddInstruction(loadDef);
+          continue;
+        }
+      }
+      ReportError(parser_->filename(), lineno, 0,
+                  "error: missing required argument '" + argNames[pi + thisSlotOffset] +
+                  "' for function '" + funcName + "'");
+      exit(EXIT_FAILURE);
+    }
+    CallExprHandler(reorderedArgs[pi]);
+  }
+  return userParamCount;
+}
+
 bool Compiler::CompileCall(ExprConstPtr expr) {
   CHECK_IF_NULL(expr);
   LOG_OUT << ToString(expr);
@@ -4423,6 +4546,23 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
     const auto &entity = funcNameExpr->expr.Attribute.entity;
     const auto &attr = funcNameExpr->expr.Attribute.attribute;
 
+    // Separate positional args and keyword arg pairs from the args list
+    std::vector<ExprConstPtr> attrPosArgs;
+    std::vector<std::pair<std::string, ExprConstPtr>> attrKwPairs;
+    bool attrHasKw = false;
+    if (expr->expr.Call.list != nullptr) {
+      const auto &attrArgsList = expr->expr.Call.list->expr.List;
+      for (size_t i = 0; i < attrArgsList.len; ++i) {
+        if (IsKeywordArgPair(attrArgsList.values[i])) {
+          attrKwPairs.emplace_back(GetKeywordArgName(attrArgsList.values[i]),
+                                   GetKeywordArgValue(attrArgsList.values[i]));
+        } else {
+          attrPosArgs.emplace_back(attrArgsList.values[i]);
+        }
+      }
+      attrHasKw = !attrKwPairs.empty();
+    }
+
     if (entity->type == ExprType_Name && attr->type == ExprType_Name) {
       const auto &entityName = *entity->expr.Name.identifier;
       const auto &funcName = *attr->expr.Name.identifier;
@@ -4437,6 +4577,12 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
 
       // Support ops.xxx for tensor operations.
       if (entityName == lexer::ToStr(KwId_ops) && FindSymbolIndex(entityName) == -1) {
+        // Ops don't support keyword arguments
+        if (attrHasKw) {
+          ReportError(parser_->filename(), lineno, funcNameExpr->columnStart,
+                      "error: ops functions do not support keyword arguments");
+          exit(EXIT_FAILURE);
+        }
         LOG_OUT << "Call ops." << funcName;
         const auto index = ops::MatchOp(funcName.c_str());
         int callColLen = expr->columnEnd - expr->columnStart;
@@ -4488,20 +4634,34 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
                              .colLen = callColLen};
         AddInstruction(loadFunc);
 
-        // Push arguments (iterate through list elements, not the list itself)
-        const auto &argsList = expr->expr.Call.list->expr.List;
-        for (size_t i = 0; i < argsList.len; ++i) {
-          CallExprHandler(argsList.values[i]);
-        }
-
-        // DoCall
-        InstCall call = {.inst = Inst_DoCall,
-                         .offset = static_cast<ssize_t>(argsList.len),
-                         .lineno = expr->lineStart,
-                         .colStart = expr->columnStart,
-                         .colLen = callColLen};
+        if (!attrHasKw) {
+          // Push arguments (iterate through list elements, not the list itself)
+          const auto &argsList = expr->expr.Call.list->expr.List;
+          for (size_t i = 0; i < argsList.len; ++i) {
+            CallExprHandler(argsList.values[i]);
+          }
+          // DoCall
+          InstCall call = {.inst = Inst_DoCall,
+                           .offset = static_cast<ssize_t>(argsList.len),
+                           .lineno = expr->lineStart,
+                           .colStart = expr->columnStart,
+                           .colLen = callColLen};
         AddInstruction(call);
         LOG_OUT << "Call namespace function: " << fullFuncName << " with " << argsList.len << " args";
+        } else {
+          // Has keyword args - use DoCallKw (dynamic namespace function)
+          EmitKeywordArgs(attrPosArgs, attrKwPairs, lineno, funcNameExpr->columnStart, callColLen);
+          ssize_t packedOffset = (static_cast<ssize_t>(attrPosArgs.size()) << 20) |
+                                 static_cast<ssize_t>(attrKwPairs.size());
+          InstCall call = {.inst = Inst_DoCallKw,
+                           .offset = packedOffset,
+                           .lineno = expr->lineStart,
+                           .colStart = expr->columnStart,
+                           .colLen = callColLen};
+          AddInstruction(call);
+          LOG_OUT << "Call namespace function (kw): " << fullFuncName << " with " << attrPosArgs.size()
+                  << " pos args, " << attrKwPairs.size() << " kw args";
+        }
         return true;
       }
 
@@ -4602,20 +4762,56 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
                                      .colLen = callColLen};
           AddInstruction(loadMethodName);
 
-          // Push arguments (iterate through list elements, not the list itself)
-          const auto &argsList = expr->expr.Call.list->expr.List;
-          for (size_t i = 0; i < argsList.len; ++i) {
-            CallExprHandler(argsList.values[i]);
+          // Push arguments
+          if (!attrHasKw) {
+            const auto &argsList = expr->expr.Call.list->expr.List;
+            for (size_t i = 0; i < argsList.len; ++i) {
+              CallExprHandler(argsList.values[i]);
+            }
+            // Call method with explicit target class
+            InstCall callMethodExplicit = {.inst = Inst_CallMethodExplicit,
+                                           .offset = static_cast<ssize_t>(argsList.len),
+                                           .lineno = expr->lineStart,
+                                           .colStart = expr->columnStart,
+                                           .colLen = callColLen};
+            AddInstruction(callMethodExplicit);
+            LOG_OUT << "Call parent class method: " << entityName << "." << funcName << " with implicit this";
+          } else {
+            // Has keyword args - de-kwargs if method code index is known
+            // Find parent class code index by searching backwards in codes_
+            size_t parentClassCodeIdx = 0;
+            for (size_t c = codes_.size(); c > 0; --c) {
+              if (codes_[c - 1].name == entityName && codes_[c - 1].type == CodeClass) {
+                parentClassCodeIdx = c - 1;
+                break;
+              }
+            }
+            if (parentClassCodeIdx == 0) {
+              ReportError(parser_->filename(), lineno, funcNameExpr->columnStart,
+                          "error: class '" + entityName + "' code not found");
+              exit(EXIT_FAILURE);
+            }
+            auto methodIter = codes_[parentClassCodeIdx].methodTable.find(funcName);
+            if (methodIter != codes_[parentClassCodeIdx].methodTable.end()) {
+              // Known method - de-kwargs
+              size_t totalArgs = DeKwargsAndEmitArgs(methodIter->second, 1, attrPosArgs, attrKwPairs,
+                                                     funcName, lineno, funcNameExpr->columnStart, callColLen);
+              InstCall callMethodExplicit = {.inst = Inst_CallMethodExplicit,
+                                             .offset = static_cast<ssize_t>(totalArgs),
+                                             .lineno = expr->lineStart,
+                                             .colStart = expr->columnStart,
+                                             .colLen = callColLen};
+              AddInstruction(callMethodExplicit);
+              LOG_OUT << "Call parent class method (de-kwargs): " << entityName << "." << funcName << " with "
+                      << totalArgs << " reordered args";
+            } else {
+              // Unknown method - can't de-kwargs, report error
+              ReportError(parser_->filename(), lineno, funcNameExpr->columnStart,
+                          "error: cannot resolve keyword arguments for method '" + funcName +
+                          "' on parent class '" + entityName + "'");
+              exit(EXIT_FAILURE);
+            }
           }
-
-          // Call method with explicit target class
-          InstCall callMethodExplicit = {.inst = Inst_CallMethodExplicit,
-                                         .offset = static_cast<ssize_t>(argsList.len),
-                                         .lineno = expr->lineStart,
-                                         .colStart = expr->columnStart,
-                                         .colLen = callColLen};
-          AddInstruction(callMethodExplicit);
-          LOG_OUT << "Call parent class method: " << entityName << "." << funcName << " with implicit this";
           return true;
         }
       }
@@ -4653,20 +4849,49 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
                                    .colLen = callColLen};
         AddInstruction(loadMethodName);
 
-        // Push arguments (iterate through list elements, not the list itself)
-        const auto &argsList = expr->expr.Call.list->expr.List;
-        for (size_t i = 0; i < argsList.len; ++i) {
-          CallExprHandler(argsList.values[i]);
+        // Push arguments
+        if (!attrHasKw) {
+          const auto &argsList = expr->expr.Call.list->expr.List;
+          for (size_t i = 0; i < argsList.len; ++i) {
+            CallExprHandler(argsList.values[i]);
+          }
+          // Call method
+          InstCall callMethod = {.inst = Inst_CallMethod,
+                                 .offset = static_cast<ssize_t>(argsList.len),
+                                 .lineno = expr->lineStart,
+                                 .colStart = expr->columnStart,
+                                 .colLen = callColLen};
+          AddInstruction(callMethod);
+          LOG_OUT << "Call method this." << funcName;
+        } else {
+          // Has keyword args - try de-kwargs via class methodTable
+          size_t classIdx = CurrentCode().parentClassCodeIndex;
+          auto methodIter = codes_[classIdx].methodTable.find(funcName);
+          if (methodIter != codes_[classIdx].methodTable.end()) {
+            size_t totalArgs = DeKwargsAndEmitArgs(methodIter->second, 1, attrPosArgs, attrKwPairs,
+                                                   funcName, lineno, funcNameExpr->columnStart, callColLen);
+            InstCall callMethod = {.inst = Inst_CallMethod,
+                                   .offset = static_cast<ssize_t>(totalArgs),
+                                   .lineno = expr->lineStart,
+                                   .colStart = expr->columnStart,
+                                   .colLen = callColLen};
+            AddInstruction(callMethod);
+            LOG_OUT << "Call method this." << funcName << " (de-kwargs) with " << totalArgs << " args";
+          } else {
+            // Method code index not known - use CallMethodKw
+            EmitKeywordArgs(attrPosArgs, attrKwPairs, lineno, funcNameExpr->columnStart, callColLen);
+            ssize_t packedOffset = (static_cast<ssize_t>(attrPosArgs.size()) << 20) |
+                                   static_cast<ssize_t>(attrKwPairs.size());
+            InstCall callMethod = {.inst = Inst_CallMethodKw,
+                                   .offset = packedOffset,
+                                   .lineno = expr->lineStart,
+                                   .colStart = expr->columnStart,
+                                   .colLen = callColLen};
+            AddInstruction(callMethod);
+            LOG_OUT << "Call method this." << funcName << " (kw) with " << attrPosArgs.size()
+                    << " pos args, " << attrKwPairs.size() << " kw args";
+          }
         }
-
-        // Call method
-        InstCall callMethod = {.inst = Inst_CallMethod,
-                               .offset = static_cast<ssize_t>(argsList.len),
-                               .lineno = expr->lineStart,
-                               .colStart = expr->columnStart,
-                               .colLen = callColLen};
-        AddInstruction(callMethod);
-        LOG_OUT << "Call method this." << funcName;
         return true;
       }
 
@@ -4772,19 +4997,33 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
                                  .colLen = callColLen};
       AddInstruction(loadMethodName);
 
-      // Push arguments (iterate through list elements, not the list itself)
-      const auto &argsList = expr->expr.Call.list->expr.List;
-      for (size_t i = 0; i < argsList.len; ++i) {
-        CallExprHandler(argsList.values[i]);
+      // Push arguments
+      if (!attrHasKw) {
+        const auto &argsList = expr->expr.Call.list->expr.List;
+        for (size_t i = 0; i < argsList.len; ++i) {
+          CallExprHandler(argsList.values[i]);
+        }
+        InstCall callMethod = {.inst = Inst_CallMethod,
+                               .offset = static_cast<ssize_t>(argsList.len),
+                               .lineno = expr->lineStart,
+                               .colStart = expr->columnStart,
+                               .colLen = callColLen};
+        AddInstruction(callMethod);
+        LOG_OUT << "Call method " << entityName << "." << funcName;
+      } else {
+        // Has keyword args - use CallMethodKw (dynamic target, object type unknown)
+        EmitKeywordArgs(attrPosArgs, attrKwPairs, lineno, funcNameExpr->columnStart, callColLen);
+        ssize_t packedOffset = (static_cast<ssize_t>(attrPosArgs.size()) << 20) |
+                               static_cast<ssize_t>(attrKwPairs.size());
+        InstCall callMethod = {.inst = Inst_CallMethodKw,
+                               .offset = packedOffset,
+                               .lineno = expr->lineStart,
+                               .colStart = expr->columnStart,
+                               .colLen = callColLen};
+        AddInstruction(callMethod);
+        LOG_OUT << "Call method " << entityName << "." << funcName << " (kw) with " << attrPosArgs.size()
+                << " pos args, " << attrKwPairs.size() << " kw args";
       }
-
-      InstCall callMethod = {.inst = Inst_CallMethod,
-                             .offset = static_cast<ssize_t>(argsList.len),
-                             .lineno = expr->lineStart,
-                             .colStart = expr->columnStart,
-                             .colLen = callColLen};
-      AddInstruction(callMethod);
-      LOG_OUT << "Call method " << entityName << "." << funcName;
       return true;
     }
 
@@ -4814,27 +5053,64 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
     AddInstruction(loadMethodName);
 
     // Push arguments
-    const auto &argsList = expr->expr.Call.list->expr.List;
-    for (size_t i = 0; i < argsList.len; ++i) {
-      CallExprHandler(argsList.values[i]);
+    if (!attrHasKw) {
+      const auto &argsList = expr->expr.Call.list->expr.List;
+      for (size_t i = 0; i < argsList.len; ++i) {
+        CallExprHandler(argsList.values[i]);
+      }
+      // CallMethod instruction (stack: [object, methodName, args...])
+      InstCall callMethod = {.inst = Inst_CallMethod,
+                             .offset = static_cast<ssize_t>(argsList.len),
+                             .lineno = expr->lineStart,
+                             .colStart = expr->columnStart,
+                             .colLen = callColLen};
+      AddInstruction(callMethod);
+      LOG_OUT << "Call method: " << attrName << " with " << argsList.len << " args";
+    } else {
+      // Has keyword args - use CallMethodKw (dynamic target)
+      EmitKeywordArgs(attrPosArgs, attrKwPairs, funcNameExpr->lineStart, funcNameExpr->columnStart, callColLen);
+      ssize_t packedOffset = (static_cast<ssize_t>(attrPosArgs.size()) << 20) |
+                             static_cast<ssize_t>(attrKwPairs.size());
+      InstCall callMethod = {.inst = Inst_CallMethodKw,
+                             .offset = packedOffset,
+                             .lineno = expr->lineStart,
+                             .colStart = expr->columnStart,
+                             .colLen = callColLen};
+      AddInstruction(callMethod);
+      LOG_OUT << "Call method: " << attrName << " (kw) with " << attrPosArgs.size()
+              << " pos args, " << attrKwPairs.size() << " kw args";
     }
-
-    // CallMethod instruction (stack: [object, methodName, args...])
-    InstCall callMethod = {.inst = Inst_CallMethod,
-                           .offset = static_cast<ssize_t>(argsList.len),
-                           .lineno = expr->lineStart,
-                           .colStart = expr->columnStart,
-                           .colLen = callColLen};
-    AddInstruction(callMethod);
-    LOG_OUT << "Call method: " << attrName << " with " << argsList.len << " args";
     return true;
   }
 
   if (funcNameExpr->type == ExprType_Name) {
     const auto &funcName = *funcNameExpr->expr.Name.identifier;
     const auto lineno = funcNameExpr->lineStart;
+
+    // Separate positional args and keyword arg pairs from the args list
+    std::vector<ExprConstPtr> positionalArgs;
+    std::vector<std::pair<std::string, ExprConstPtr>> keywordPairs;
+    bool hasKeywordArgs = false;
+    if (expr->expr.Call.list != nullptr) {
+      const auto &argsList = expr->expr.Call.list->expr.List;
+      for (size_t i = 0; i < argsList.len; ++i) {
+        if (IsKeywordArgPair(argsList.values[i])) {
+          keywordPairs.emplace_back(GetKeywordArgName(argsList.values[i]), GetKeywordArgValue(argsList.values[i]));
+        } else {
+          positionalArgs.emplace_back(argsList.values[i]);
+        }
+      }
+      hasKeywordArgs = !keywordPairs.empty();
+    }
+
     const auto index = FindGlobalSymbolIndex(funcName);
     if (index != -1 && index < intrinsicSize_) {  // Call intrinsic.
+      // Intrinsics don't support keyword arguments
+      if (hasKeywordArgs) {
+        ReportError(parser_->filename(), lineno, funcNameExpr->columnStart,
+                    "error: intrinsic function '" + funcName + "' does not support keyword arguments");
+        exit(EXIT_FAILURE);
+      }
       int callColLen = expr->columnEnd - expr->columnStart;
       if (callColLen < 1) {
         callColLen = 1;
@@ -5339,24 +5615,6 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
       }
     }
 
-    // Not a class or alias - reject initializer-style arguments (name=value)
-    // In initializer pairs, each arg is ExprType_Call where:
-    //   function = identifier (ExprType_Name), list = single value (NOT ExprType_List)
-    // In normal function call args, Call.list is ExprType_List with multiple args
-    if (expr->expr.Call.list != nullptr) {
-      const auto &argsList = expr->expr.Call.list->expr.List;
-      if (argsList.len > 0) {
-        ExprConstPtr firstElem = argsList.values[0];
-        if (firstElem != nullptr && firstElem->type == ExprType_Call && firstElem->expr.Call.function != nullptr &&
-            firstElem->expr.Call.function->type == ExprType_Name &&
-            firstElem->expr.Call.list != nullptr && firstElem->expr.Call.list->type != ExprType_List) {
-          ReportError(parser_->filename(), expr->lineStart, expr->columnStart,
-                      "error: keyword arguments (name=value) are only for class initializers, not function calls");
-          exit(EXIT_FAILURE);
-        }
-      }
-    }
-
     // Not a class or alias - check local and global function calls
     // But skip symbols that were added for outer scope access (they're not local vars)
     if (localIndex != -1 && !IsOuterScopeSymbol(funcName)) {
@@ -5372,17 +5630,32 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
                            .colLen = callColLen};
       AddInstruction(loadFunc);
 
-      const auto &argsList = expr->expr.Call.list->expr.List;
-      for (size_t i = 0; i < argsList.len; ++i) {
-        CallExprHandler(argsList.values[i]);
+      if (!hasKeywordArgs) {
+        // No keyword args - standard positional call
+        const auto &argsList = expr->expr.Call.list->expr.List;
+        for (size_t i = 0; i < argsList.len; ++i) {
+          CallExprHandler(argsList.values[i]);
+        }
+        InstCall call = {.inst = Inst_DoCall,
+                         .offset = static_cast<ssize_t>(argsList.len),
+                         .lineno = expr->lineStart,
+                         .colStart = expr->columnStart,
+                         .colLen = callColLen};
+        AddInstruction(call);
+        LOG_OUT << "Call local function: " << funcName << " with " << argsList.len << " args, inst: " << loadInst;
+      } else {
+        // Has keyword args - use DoCallKw (dynamic target, cannot de-kwargs at compile time)
+        EmitKeywordArgs(positionalArgs, keywordPairs, lineno, funcNameExpr->columnStart, callColLen);
+        ssize_t packedOffset = (static_cast<ssize_t>(positionalArgs.size()) << 20) | static_cast<ssize_t>(keywordPairs.size());
+        InstCall call = {.inst = Inst_DoCallKw,
+                         .offset = packedOffset,
+                         .lineno = expr->lineStart,
+                         .colStart = expr->columnStart,
+                         .colLen = callColLen};
+        AddInstruction(call);
+        LOG_OUT << "Call local function (kw): " << funcName << " with " << positionalArgs.size()
+                << " pos args, " << keywordPairs.size() << " kw args, inst: " << loadInst;
       }
-      InstCall call = {.inst = Inst_DoCall,
-                       .offset = static_cast<ssize_t>(argsList.len),
-                       .lineno = expr->lineStart,
-                       .colStart = expr->columnStart,
-                       .colLen = callColLen};
-      AddInstruction(call);
-      LOG_OUT << "Call local function: " << funcName << " with " << argsList.len << " args, inst: " << loadInst;
       return true;
     }
 
@@ -5422,20 +5695,49 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
                                      .colLen = callColLen};
           AddInstruction(loadMethodName);
 
-          // Push arguments
-          const auto &argsList = expr->expr.Call.list->expr.List;
-          for (size_t i = 0; i < argsList.len; ++i) {
-            CallExprHandler(argsList.values[i]);
+          if (!hasKeywordArgs) {
+            // No keyword args - push arguments and CallMethod
+            const auto &argsList = expr->expr.Call.list->expr.List;
+            for (size_t i = 0; i < argsList.len; ++i) {
+              CallExprHandler(argsList.values[i]);
+            }
+            InstCall callMethod = {.inst = Inst_CallMethod,
+                                   .offset = static_cast<ssize_t>(argsList.len),
+                                   .lineno = expr->lineStart,
+                                   .colStart = expr->columnStart,
+                                   .colLen = callColLen};
+            AddInstruction(callMethod);
+            LOG_OUT << "Call method (implicit this): " << funcName << " with " << argsList.len << " args";
+          } else {
+            // Has keyword args - try de-kwargs if method code index is known
+            auto methodIter = codes_[classIdx].methodTable.find(funcName);
+            if (methodIter != codes_[classIdx].methodTable.end()) {
+              // Known method - de-kwargs: reorder keyword args by parameter order
+              size_t totalArgs = DeKwargsAndEmitArgs(methodIter->second, 1, positionalArgs, keywordPairs,
+                                                     funcName, lineno, funcNameExpr->columnStart, callColLen);
+              InstCall callMethod = {.inst = Inst_CallMethod,
+                                     .offset = static_cast<ssize_t>(totalArgs),
+                                     .lineno = expr->lineStart,
+                                     .colStart = expr->columnStart,
+                                     .colLen = callColLen};
+              AddInstruction(callMethod);
+              LOG_OUT << "Call method (implicit this, de-kwargs): " << funcName << " with " << totalArgs
+                      << " reordered args";
+            } else {
+              // Method code index not known - use CallMethodKw for runtime resolution
+              EmitKeywordArgs(positionalArgs, keywordPairs, lineno, funcNameExpr->columnStart, callColLen);
+              ssize_t packedOffset = (static_cast<ssize_t>(positionalArgs.size()) << 20) |
+                                     static_cast<ssize_t>(keywordPairs.size());
+              InstCall callMethod = {.inst = Inst_CallMethodKw,
+                                     .offset = packedOffset,
+                                     .lineno = expr->lineStart,
+                                     .colStart = expr->columnStart,
+                                     .colLen = callColLen};
+              AddInstruction(callMethod);
+              LOG_OUT << "Call method (implicit this, kw): " << funcName << " with " << positionalArgs.size()
+                      << " pos args, " << keywordPairs.size() << " kw args";
+            }
           }
-
-          // CallMethod instruction
-          InstCall callMethod = {.inst = Inst_CallMethod,
-                                 .offset = static_cast<ssize_t>(argsList.len),
-                                 .lineno = expr->lineStart,
-                                 .colStart = expr->columnStart,
-                                 .colLen = callColLen};
-          AddInstruction(callMethod);
-          LOG_OUT << "Call method (implicit this): " << funcName << " with " << argsList.len << " args";
           return true;
         }
       }
@@ -5446,7 +5748,8 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
     // CallDirect (direct jump to code index). Only applies when the
     // function calls itself by name (e.g., fibonacci(n-1)).
     // For class methods, recursive calls are already handled by (4) above.
-    if (CurrentCode().type == CodeFunction && funcName == CurrentCode().name && localIndex == -1) {
+    // Skip this optimization if keyword args are present (de-kwargs needed).
+    if (CurrentCode().type == CodeFunction && funcName == CurrentCode().name && localIndex == -1 && !hasKeywordArgs) {
       const auto &argsList = expr->expr.Call.list->expr.List;
       if (argsList.len == 1 && argsList.values[0]->type == ExprType_Binary &&
           argsList.values[0]->expr.Binary.op == OpId_Sub &&
@@ -5508,27 +5811,43 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
 
     if (index != -1) {
       // This is a function - generate DoCall (classes and aliases already handled above)
-      const auto &argsList = expr->expr.Call.list->expr.List;
       auto funcIter = funcNameToCodeIndex_.find(funcName);
       if (funcIter != funcNameToCodeIndex_.end()) {
         // Known function: use CallDirect (avoids LoadGlobal + slot indirection)
-        for (size_t i = 0; i < argsList.len; ++i) {
-          CallExprHandler(argsList.values[i]);
-        }
         const auto codeIndex = funcIter->second;
-        const auto packedOffset = (static_cast<ssize_t>(codeIndex) << 32) | static_cast<ssize_t>(argsList.len);
         int callColLen = expr->columnEnd - expr->columnStart;
         if (callColLen < 1) {
           callColLen = 1;
         }
-        InstCall call = {.inst = Inst_CallDirect,
-                         .offset = packedOffset,
-                         .lineno = expr->lineStart,
-                         .colStart = expr->columnStart,
-                         .colLen = callColLen};
-        AddInstruction(call);
-        LOG_OUT << "Call direct function: " << funcName << " (code " << codeIndex << ") with " << argsList.len
-                << " args";
+        if (!hasKeywordArgs) {
+          // No keyword args - push positional args directly
+          const auto &argsList = expr->expr.Call.list->expr.List;
+          for (size_t i = 0; i < argsList.len; ++i) {
+            CallExprHandler(argsList.values[i]);
+          }
+          const auto packedOffset = (static_cast<ssize_t>(codeIndex) << 32) | static_cast<ssize_t>(argsList.len);
+          InstCall call = {.inst = Inst_CallDirect,
+                           .offset = packedOffset,
+                           .lineno = expr->lineStart,
+                           .colStart = expr->columnStart,
+                           .colLen = callColLen};
+          AddInstruction(call);
+          LOG_OUT << "Call direct function: " << funcName << " (code " << codeIndex << ") with " << argsList.len
+                  << " args";
+        } else {
+          // Has keyword args - de-kwargs: reorder to match target parameter order
+          size_t totalArgs = DeKwargsAndEmitArgs(codeIndex, 0, positionalArgs, keywordPairs,
+                                                 funcName, lineno, funcNameExpr->columnStart, callColLen);
+          const auto packedOffset = (static_cast<ssize_t>(codeIndex) << 32) | static_cast<ssize_t>(totalArgs);
+          InstCall call = {.inst = Inst_CallDirect,
+                           .offset = packedOffset,
+                           .lineno = expr->lineStart,
+                           .colStart = expr->columnStart,
+                           .colLen = callColLen};
+          AddInstruction(call);
+          LOG_OUT << "Call direct function (de-kwargs): " << funcName << " (code " << codeIndex << ") with " << totalArgs
+                  << " reordered args";
+        }
       } else {
         // Unknown function: use LoadGlobal + DoCall
         int callColLen = expr->columnEnd - expr->columnStart;
@@ -5541,16 +5860,32 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
                              .colStart = funcNameExpr->columnStart,
                              .colLen = callColLen};
         AddInstruction(loadFunc);
-        for (size_t i = 0; i < argsList.len; ++i) {
-          CallExprHandler(argsList.values[i]);
+        if (!hasKeywordArgs) {
+          const auto &argsList = expr->expr.Call.list->expr.List;
+          for (size_t i = 0; i < argsList.len; ++i) {
+            CallExprHandler(argsList.values[i]);
+          }
+          InstCall call = {.inst = Inst_DoCall,
+                           .offset = static_cast<ssize_t>(argsList.len),
+                           .lineno = expr->lineStart,
+                           .colStart = expr->columnStart,
+                           .colLen = callColLen};
+          AddInstruction(call);
+          LOG_OUT << "Call function: " << funcName << " with " << argsList.len << " args";
+        } else {
+          // Has keyword args - use DoCallKw (dynamic target)
+          EmitKeywordArgs(positionalArgs, keywordPairs, lineno, funcNameExpr->columnStart, callColLen);
+          ssize_t packedOffset = (static_cast<ssize_t>(positionalArgs.size()) << 20) |
+                                 static_cast<ssize_t>(keywordPairs.size());
+          InstCall call = {.inst = Inst_DoCallKw,
+                           .offset = packedOffset,
+                           .lineno = expr->lineStart,
+                           .colStart = expr->columnStart,
+                           .colLen = callColLen};
+          AddInstruction(call);
+          LOG_OUT << "Call function (kw): " << funcName << " with " << positionalArgs.size()
+                  << " pos args, " << keywordPairs.size() << " kw args";
         }
-        InstCall call = {.inst = Inst_DoCall,
-                         .offset = static_cast<ssize_t>(argsList.len),
-                         .lineno = expr->lineStart,
-                         .colStart = expr->columnStart,
-                         .colLen = callColLen};
-        AddInstruction(call);
-        LOG_OUT << "Call function: " << funcName << " with " << argsList.len << " args";
       }
       return true;
     } else if (scopeChainIndex != -1 && depth > 0) {
@@ -5568,18 +5903,32 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
                            .colLen = callColLen};
       AddInstruction(loadFunc);
 
-      const auto &argsList = expr->expr.Call.list->expr.List;
-      for (size_t i = 0; i < argsList.len; ++i) {
-        CallExprHandler(argsList.values[i]);
+      if (!hasKeywordArgs) {
+        const auto &argsList = expr->expr.Call.list->expr.List;
+        for (size_t i = 0; i < argsList.len; ++i) {
+          CallExprHandler(argsList.values[i]);
+        }
+        InstCall call = {.inst = Inst_DoCall,
+                         .offset = static_cast<ssize_t>(argsList.len),
+                         .lineno = expr->lineStart,
+                         .colStart = expr->columnStart,
+                         .colLen = callColLen};
+        AddInstruction(call);
+        LOG_OUT << "Call function from outer scope: " << funcName << " with " << argsList.len << " args (depth " << depth
+                << ")";
+      } else {
+        EmitKeywordArgs(positionalArgs, keywordPairs, lineno, funcNameExpr->columnStart, callColLen);
+        ssize_t packedOffset = (static_cast<ssize_t>(positionalArgs.size()) << 20) |
+                               static_cast<ssize_t>(keywordPairs.size());
+        InstCall call = {.inst = Inst_DoCallKw,
+                         .offset = packedOffset,
+                         .lineno = expr->lineStart,
+                         .colStart = expr->columnStart,
+                         .colLen = callColLen};
+        AddInstruction(call);
+        LOG_OUT << "Call function from outer scope (kw): " << funcName << " with " << positionalArgs.size()
+                << " pos args, " << keywordPairs.size() << " kw args (depth " << depth << ")";
       }
-      InstCall call = {.inst = Inst_DoCall,
-                       .offset = static_cast<ssize_t>(argsList.len),
-                       .lineno = expr->lineStart,
-                       .colStart = expr->columnStart,
-                       .colLen = callColLen};
-      AddInstruction(call);
-      LOG_OUT << "Call function from outer scope: " << funcName << " with " << argsList.len << " args (depth " << depth
-              << ")";
       return true;
     } else {  // Call undefined function
       int callColLen = expr->columnEnd - expr->columnStart;
@@ -5613,20 +5962,47 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
   }
   CallExprHandler(funcNameExpr);
   const auto &argsList = expr->expr.Call.list->expr.List;
+  std::vector<ExprConstPtr> callablePosArgs;
+  std::vector<std::pair<std::string, ExprConstPtr>> callableKwPairs;
+  bool callableHasKw = false;
   for (size_t i = 0; i < argsList.len; ++i) {
-    CallExprHandler(argsList.values[i]);
+    if (IsKeywordArgPair(argsList.values[i])) {
+      callableKwPairs.emplace_back(GetKeywordArgName(argsList.values[i]),
+                                    GetKeywordArgValue(argsList.values[i]));
+    } else {
+      callablePosArgs.emplace_back(argsList.values[i]);
+    }
   }
+  callableHasKw = !callableKwPairs.empty();
   int callColLen = expr->columnEnd - expr->columnStart;
   if (callColLen < 1) {
     callColLen = 1;
   }
-  InstCall call = {.inst = Inst_DoCall,
-                   .offset = static_cast<ssize_t>(argsList.len),
-                   .lineno = expr->lineStart,
-                   .colStart = expr->columnStart,
-                   .colLen = callColLen};
-  AddInstruction(call);
-  LOG_OUT << "Call callable expression with " << argsList.len << " args";
+  if (callableHasKw) {
+    EmitKeywordArgs(callablePosArgs, callableKwPairs,
+                    expr->lineStart, expr->columnStart, callColLen);
+    ssize_t packedOffset = (static_cast<ssize_t>(callablePosArgs.size()) << 20) |
+                            static_cast<ssize_t>(callableKwPairs.size());
+    InstCall call = {.inst = Inst_DoCallKw,
+                     .offset = packedOffset,
+                     .lineno = expr->lineStart,
+                     .colStart = expr->columnStart,
+                     .colLen = callColLen};
+    AddInstruction(call);
+    LOG_OUT << "Call callable expression (kw) with " << callablePosArgs.size() << " pos + "
+            << callableKwPairs.size() << " kw pairs";
+  } else {
+    for (size_t i = 0; i < argsList.len; ++i) {
+      CallExprHandler(argsList.values[i]);
+    }
+    InstCall call = {.inst = Inst_DoCall,
+                     .offset = static_cast<ssize_t>(argsList.len),
+                     .lineno = expr->lineStart,
+                     .colStart = expr->columnStart,
+                     .colLen = callColLen};
+    AddInstruction(call);
+    LOG_OUT << "Call callable expression with " << argsList.len << " args";
+  }
   return true;
 }
 

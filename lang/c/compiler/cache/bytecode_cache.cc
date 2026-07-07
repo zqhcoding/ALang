@@ -486,6 +486,8 @@ void BytecodeCache::Dump(const std::vector<Code> &codes, const std::string &modu
         case Inst_StoreAttr:                   // offset = symbol pool index
         case Inst_CallMethod:                  // offset packs (methodIdx << 20) | argc
         case Inst_CallMethodExplicit:          // offset packs (classIdx << 32) | (methodIdx << 16) | argc
+        case Inst_DoCallKw:                   // offset packs (posCount << 20) | kwPairCount
+        case Inst_CallMethodKw:               // offset packs (posCount << 20) | kwPairCount
         case Inst_ImportModule:                // offset packs (constIdx << 20) | pairCount
         case Inst_ImportNativeModule:          // offset = initializer pair count
         case Inst_TryEnter:                    // offset packs (catchPc << 20) | catchVarIndex
@@ -824,6 +826,18 @@ void BytecodeCache::Dump(const std::vector<Code> &codes, const std::string &modu
           const auto methodIdx = static_cast<size_t>((packed >> 16) & 0xFFFFULL);
           const auto argc = static_cast<size_t>(packed & 0xFFFFULL);
           std::cout << "class=" << classIdx << " method=" << methodIdx << " argc=" << argc;
+          break;
+        }
+        case Inst_DoCallKw: {
+          const auto posCount = static_cast<size_t>(inst.offset >> 20);
+          const auto kwPairCount = static_cast<size_t>(inst.offset & 0xFFFFF);
+          std::cout << "posCount=" << posCount << " kwPairCount=" << kwPairCount;
+          break;
+        }
+        case Inst_CallMethodKw: {
+          const auto posCount = static_cast<size_t>(inst.offset >> 20);
+          const auto kwPairCount = static_cast<size_t>(inst.offset & 0xFFFFF);
+          std::cout << "posCount=" << posCount << " kwPairCount=" << kwPairCount;
           break;
         }
         case Inst_Co: {

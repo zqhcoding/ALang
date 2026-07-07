@@ -923,6 +923,8 @@ class VM {
   void InstStoreSlice(ssize_t offset);
   void InstCallMethod(ssize_t offset);
   void InstCallMethodExplicit(ssize_t offset);
+  void InstDoCallKw(ssize_t offset);
+  void InstCallMethodKw(ssize_t offset);
   void InstImportModule(ssize_t offset);
   void InitImportedModule(size_t moduleCodeIndex, const std::string &moduleName, size_t pairCount, size_t argsSize);
   void InstUnaryTilde(ssize_t offset);

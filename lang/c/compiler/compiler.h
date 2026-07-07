@@ -249,6 +249,13 @@ class Compiler {
   bool CompileDict(ExprConstPtr expr);
   bool CompileSet(ExprConstPtr expr);
   bool CompileCall(ExprConstPtr expr);
+  void EmitKeywordArgs(const std::vector<ExprConstPtr> &positionalArgs,
+                       const std::vector<std::pair<std::string, ExprConstPtr>> &keywordPairs,
+                       int lineno, int colStart, int colLen);
+  size_t DeKwargsAndEmitArgs(size_t codeIndex, size_t thisSlotOffset,
+                             const std::vector<ExprConstPtr> &positionalArgs,
+                             const std::vector<std::pair<std::string, ExprConstPtr>> &keywordPairs,
+                             const std::string &funcName, int lineno, int colStart, int colLen);
   bool CompileName(ExprConstPtr expr);
   bool CompileLiteral(ExprConstPtr expr);
   bool CompileTypeAnnotated(ExprConstPtr expr);
