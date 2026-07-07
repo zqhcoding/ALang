@@ -112,6 +112,9 @@ When encountering crashes, segfaults, heap corruptions, or other serious runtime
 - All changes must have clear rationale and evidence — never modify code without a justified reason
 - After verification passes, always re-review the diff: eliminate redundant code, dead code, or unnecessary changes
 
+**Build optimization:**
+- For routine code changes (non-structural, e.g., fixing bugs, adding features, refactoring), use `bash build.sh -i` (incremental build) to reuse the existing build directory and save time. Only use full `bash build.sh` when the build system itself changes (e.g., CMakeLists.txt, new source files requiring cmake re-configuration, dependency changes).
+
 **Test failure handling:**
 - Fix the implementation (lexer/parser/compiler/VM), NOT the test case
 - Never modify test cases to avoid failures — tests serve as guardians; keep them intact
