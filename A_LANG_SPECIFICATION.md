@@ -1521,6 +1521,8 @@ total = Five(1, 2, 3, 4, 5)  # 15
 
 #### 6.2.1 默认参数值
 
+默认参数允许在函数定义时通过 `name = value` 语法为参数指定默认值。调用时可以省略对应参数。
+
 ```al
 function GreetName(name = "World") {
   <: %"Hello, {name}!"
@@ -1529,6 +1531,17 @@ function GreetName(name = "World") {
 GreetName("Alice")  # Hello, Alice!
 GreetName()         # Hello, World!
 ```
+
+**支持的默认值类型：**
+
+默认值必须是编译期字面量，不支持任意表达式。
+
+| 类型 | 示例 |
+|------|------|
+| int | `count = 0`, `step = -1`, `size = 0xFF` |
+| float | `rate = 1.5`, `eps = 1e-6` |
+| bool | `verbose = true`, `enabled = false` |
+| str | `name = "World"`, `prefix = ""` |
 
 **多默认参数：**
 ```al
@@ -1547,7 +1560,9 @@ p2 = Power(3)     # 27 (3^3)
 p3 = Power(2, 5)  # 32 (2^5)
 ```
 
-#### 6.2.2 混合参数（必需和默认）
+**混合必需参数和默认参数：**
+
+必需参数必须排在默认参数之前。
 
 ```al
 function FormatMsg(prefix, msg = "default message", suffix = "!") {
@@ -1558,6 +1573,69 @@ m1 = FormatMsg(">>")                    # ">>default message!"
 m2 = FormatMsg(">>", "custom")          # ">>custom!"
 m3 = FormatMsg(">>", "custom", "!!!")   # ">>custom!!!"
 ```
+
+如果省略了必需参数（没有默认值的参数），运行时报错：
+
+```al
+FormatMsg()                   # 错误：missing required argument 'prefix'
+```
+
+**与关键字参数结合：**
+
+利用关键字参数可以跳过中间默认参数，直接为靠后的参数传值：
+
+```al
+function Greet(name = "World", greeting = "Hello") {
+  return greeting + ", " + name + "!"
+}
+
+g1 = Greet()                       # "Hello, World!"
+g2 = Greet(name = "Alice")         # "Hello, Alice!"
+g3 = Greet(greeting = "Hi")        # "Hi, World!"
+g4 = Greet("Bob", greeting = "Hey")  # "Hey, Bob!"
+```
+
+**方法中的默认参数：**
+
+类方法定义同样支持默认参数：
+
+```al
+class Counter {
+  count = 0
+  function Inc(step = 1) {
+    this.count = this.count + step
+  }
+  function GetCount() {
+    return this.count
+  }
+}
+
+c = Counter()
+c.Inc()        # count = 1
+c.Inc(5)       # count = 6
+```
+
+方法默认参数也可以与关键字参数混合使用。
+
+**动态函数中的默认参数：**
+
+通过变量间接调用的函数（动态分发）同样支持默认参数：
+
+```al
+function Add(a, b = 10) {
+  return a + b
+}
+
+f = Add
+assert(f(a = 5) == 15)   # 使用默认 b=10
+assert(f(5, 20) == 25)    # 覆盖默认
+```
+
+**限制：**
+- 默认值必须是正数字面量（int、float、bool、str），不支持负数、变量引用、表达式或 fstr
+- 必需参数必须位于默认参数之前（`function F(a, b = 1)` 合法，`function F(a = 1, b)` 非法——解析器会报语法错误）
+- 调用时若省略无默认值的参数，运行时抛出 `missing required argument` 错误
+- 若省略有默认值的参数，该参数取默认值
 
 #### 6.2.3 参数类型推断
 
