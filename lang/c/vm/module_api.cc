@@ -15,6 +15,7 @@
  */
 
 #include <unordered_set>
+#include <vector>
 #include "api/lang_module.h"
 #include "vm/event_loop.h"
 #include "vm/vm.h"
@@ -34,6 +35,34 @@ static thread_local std::unordered_set<const void *> s_freedLangResources;
 // Strings are removed when consumed by ConvertAlangSlotToVmSlot, and any remaining
 // strings are freed after each native function call to prevent leaks.
 static thread_local std::unordered_set<const void *> s_langSlotOwnedStrings;
+
+// Thread-local stack to scope tracking sets across nested native calls.
+// Inner calls must not free strings owned by outer calls' ConvertVmSlotToAlangSlot.
+// PushLangSlotScope saves current state; PopLangSlotScope restores it after inner cleanup.
+struct LangSlotScope {
+  std::unordered_set<const void *> savedStrings;
+  std::unordered_set<const void *> savedFreed;
+};
+static thread_local std::vector<LangSlotScope> s_langSlotScopeStack;
+
+void PushLangSlotScope() {
+  LangSlotScope scope;
+  scope.savedStrings = s_langSlotOwnedStrings;
+  scope.savedFreed = s_freedLangResources;
+  s_langSlotScopeStack.push_back(std::move(scope));
+  s_langSlotOwnedStrings.clear();
+  s_freedLangResources.clear();
+}
+
+void PopLangSlotScope() {
+  if (s_langSlotScopeStack.empty()) {
+    return;
+  }
+  LangSlotScope scope = std::move(s_langSlotScopeStack.back());
+  s_langSlotScopeStack.pop_back();
+  s_langSlotOwnedStrings = std::move(scope.savedStrings);
+  s_freedLangResources = std::move(scope.savedFreed);
+}
 
 void CleanupLangSlotArgs(LangSlot *args, size_t count) {
   for (size_t i = 0; i < count; ++i) {
@@ -171,9 +200,7 @@ Slot ConvertAlangSlotToVmSlot(VM *vm, const LangSlot &aslot) {
     }
     case LANG_SLOT_OBJECT: {
       auto *obj = static_cast<Object *>(aslot.value.objVal);
-      Slot s = Slot::WrapObject(obj);
-      GcUnref(reinterpret_cast<GcHeader *>(obj));
-      return s;
+      return Slot::WrapObject(obj);
     }
     case LANG_SLOT_FUNCTION: {
       auto *ref = static_cast<LangFuncRef *>(aslot.value.ptrVal);

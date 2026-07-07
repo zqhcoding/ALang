@@ -4487,6 +4487,7 @@ void VM::InstDoCall(ssize_t offset) {
     }
 
     // Convert stack Slots to LangSlot array
+    PushLangSlotScope();
     std::vector<LangSlot> alangArgs(argsSize);
     auto argStartIndex = stack.size() - argsSize;
     for (size_t i = 0; i < argsSize; ++i) {
@@ -4505,6 +4506,7 @@ void VM::InstDoCall(ssize_t offset) {
         FreeLangSlotString(resultSlot.value.strVal);
       }
       CleanupUnconsumedArgs(alangArgs.data(), argsSize);
+      PopLangSlotScope();
       // Don't pop func+args — they'll be needed when instruction re-dispatches on resume
       ip_ = frame_->instsBase + frame_->pc - 1;
       frame_->pc = ip_ - frame_->instsBase;  // Must update pc too — AnchorIP() uses it on resume
@@ -4516,6 +4518,7 @@ void VM::InstDoCall(ssize_t offset) {
     Slot vmResult = ConvertAlangSlotToVmSlot(this, resultSlot);
 
     CleanupUnconsumedArgs(alangArgs.data(), argsSize);
+    PopLangSlotScope();
 
     // Pop func + args from stack, push result
     for (size_t i = 0; i < argsSize + 1; ++i) {
@@ -7556,6 +7559,7 @@ void VM::InstCallMethod(ssize_t offset) {
       }
 
       // Convert args to LangSlot array
+      PushLangSlotScope();
       std::vector<LangSlot> alangArgs(argsSize);
       for (size_t i = 0; i < argsSize; ++i) {
         alangArgs[i] = ConvertVmSlotToAlangSlot(this, *(callerStack.rbegin() + argsSize - 1 - i));
@@ -7569,6 +7573,7 @@ void VM::InstCallMethod(ssize_t offset) {
         FreeLangSlotString(resultSlot.value.strVal);
       }
       CleanupUnconsumedArgs(alangArgs.data(), argsSize);
+      PopLangSlotScope();
       ip_ = frame_->instsBase + frame_->pc - 1;
       frame_->pc = ip_ - frame_->instsBase;  // Must update pc too — AnchorIP() uses it on resume
       coroYieldRequested_ = true;            // Exit dispatch loop so pump can be called
@@ -7578,6 +7583,7 @@ void VM::InstCallMethod(ssize_t offset) {
     Slot vmResult = ConvertAlangSlotToVmSlot(this, resultSlot);
 
     CleanupUnconsumedArgs(alangArgs.data(), argsSize);
+    PopLangSlotScope();
 
     // Pop obj + methodName + args from stack, push result
     for (size_t i = 0; i < argsSize + 2; ++i) {
