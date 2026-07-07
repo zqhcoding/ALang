@@ -408,6 +408,10 @@ void CEmitter::ScanFunctionCallsInExpr(ExprConstPtr expr) {
         }
       }
       break;
+    case ExprType_KwPair:
+      ScanFunctionCallsInExpr(expr->expr.KwPair.name);
+      ScanFunctionCallsInExpr(expr->expr.KwPair.value);
+      break;
     case ExprType_List:
       for (size_t i = 0; i < expr->expr.List.len; ++i) {
         ScanFunctionCallsInExpr(expr->expr.List.values[i]);
@@ -588,6 +592,8 @@ std::string CEmitter::InferParamTypeFromExpr(ExprConstPtr expr, const std::strin
         }
       }
       break;
+    case ExprType_KwPair:
+      return InferParamTypeFromExpr(expr->expr.KwPair.value, paramName);
     case ExprType_List:
       for (size_t i = 0; i < expr->expr.List.len; ++i) {
         std::string t = InferParamTypeFromExpr(expr->expr.List.values[i], paramName);
@@ -2017,6 +2023,9 @@ std::string CEmitter::EmitExpr(ExprConstPtr expr) {
       return EmitUnary(expr);
     case ExprType_Call:
       return EmitCall(expr);
+    case ExprType_KwPair:
+      // Keyword arg pairs not supported in C emission
+      return EmitExpr(expr->expr.KwPair.value);
     case ExprType_List:
       return EmitList(expr);
     case ExprType_Attribute:
@@ -2506,6 +2515,11 @@ void CEmitter::PreScanExpr(ExprConstPtr expr) {
       if (expr->expr.Call.list != nullptr) {
         PreScanExpr(expr->expr.Call.list);
       }
+      break;
+    }
+    case ExprType_KwPair: {
+      PreScanExpr(expr->expr.KwPair.name);
+      PreScanExpr(expr->expr.KwPair.value);
       break;
     }
     case ExprType_List: {

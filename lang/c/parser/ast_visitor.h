@@ -190,6 +190,11 @@ class NodeVisitor {
         Visit(expr->expr.Call.list);
         break;
       }
+      case ExprType_KwPair: {
+        Visit(expr->expr.KwPair.name);
+        Visit(expr->expr.KwPair.value);
+        break;
+      }
       case ExprType_Attribute: {
         Visit(expr->expr.Attribute.entity);
         Visit(expr->expr.Attribute.attribute);

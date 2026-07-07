@@ -507,130 +507,9 @@ ExprPtr Parser::ParseCall(ExprPtr func) {
   }
   // If continuous call. such as [func](args)...(args)
 
-  // Check for parenthesis initializer: Class(attr = val)
-  // Note: Class() without args is a normal call, not an initializer
-  if (ExprPattern::CallPattern::MatchStart(CurrentToken())) {
-    size_t savedPos = TokenPos();
-    RemoveToken();  // consume (
-
-    // Skip whitespace
-    TokenConstPtr tok = CurrentToken();
-    while (tok != nullptr && tok->IsSeparatorSpace()) {
-      RemoveToken();
-      tok = CurrentToken();
-    }
-
-    // Check if first content is identifier followed by = (initializer pattern)
-    bool isInitializer = false;
-    TokenConstPtr firstTok = CurrentToken();
-    if (firstTok != nullptr && firstTok->type == TokenType_Identifier) {
-      size_t peekPos = TokenPos();
-      RemoveToken();  // consume identifier
-      TokenConstPtr nextTok = CurrentToken();
-      SetTokenPos(peekPos);  // restore position
-      if (nextTok != nullptr && nextTok->type == TokenType_Operator && nextTok->data.op == OpId_Assign) {
-        isInitializer = true;
-      }
-    }
-
-    if (isInitializer) {
-      // Parse initializer assignments: (attr = val, attr2 = val2)
-      Exprs elements;
-
-      for (EVER) {
-        TokenConstPtr curTok = CurrentToken();
-        if (curTok == nullptr) {
-          std::stringstream ss;
-          ss << "warning: object initializer unexpected end of tokens";
-          ReportError(ss.str());
-          exit(EXIT_FAILURE);
-        }
-
-        // Check for closing )
-        if (ExprPattern::CallPattern::MatchEnd(curTok)) {
-          break;
-        }
-
-        // Parse attribute name
-        ExprPtr attrName = ParseIdentifier();
-        if (attrName == nullptr) {
-          std::stringstream ss;
-          ss << "warning: object initializer expects attribute name, got: ";
-          ss << ToString(curTok);
-          ReportError(ss.str());
-          exit(EXIT_FAILURE);
-        }
-
-        // Expect =
-        curTok = CurrentToken();
-        if (curTok == nullptr || curTok->type != TokenType_Operator || curTok->data.op != OpId_Assign) {
-          std::stringstream ss;
-          ss << "warning: object initializer expects '=' after attribute name, got: ";
-          ss << ToString(curTok);
-          ReportError(ss.str());
-          exit(EXIT_FAILURE);
-        }
-
-        RemoveToken();  // consume =
-
-        // Parse value expression
-        ExprPtr value = ParseExpr();
-        if (value == nullptr) {
-          std::stringstream ss;
-          ss << "warning: object initializer expects value after '=', got: ";
-          ss << ToString(CurrentToken());
-          ReportError(ss.str());
-          exit(EXIT_FAILURE);
-        }
-
-        // Create pair expression: use Call type to store (attrName, value) pair
-        ExprPtr pairExpr = NewExpr();
-        pairExpr->type = ExprType_Call;
-        pairExpr->expr.Call.function = attrName;
-        pairExpr->expr.Call.list = value;
-        pairExpr->lineStart = attrName->lineStart;
-        pairExpr->lineEnd = value->lineEnd;
-        pairExpr->columnStart = attrName->columnStart;
-        pairExpr->columnEnd = value->columnEnd;
-        elements.emplace_back(pairExpr);
-
-        // Optional comma separator
-        curTok = CurrentToken();
-        if (curTok != nullptr && ExprPattern::CallPattern::MatchSplit(curTok)) {
-          RemoveToken();  // consume , (optional)
-        }
-      }
-
-      RemoveToken();  // consume )
-
-      // Create initializer expression (reuse Call type with special marker)
-      ExprPtr initializerExpr = NewExpr();
-      initializerExpr->type = ExprType_Call;
-      initializerExpr->expr.Call.function = func;
-
-      // Store pairs in list field (compiler will handle specially)
-      // Always create list, even if empty (indicates parentheses were present)
-      ExprPtr pairsList = NewExpr();
-      pairsList->type = ExprType_List;
-      pairsList->expr.List.len = elements.size();
-      pairsList->expr.List.values = elements.empty() ? nullptr : (ExprConstPtr *)malloc(sizeof(ExprConstPtr) * elements.size());
-      for (size_t i = 0; i < elements.size(); ++i) {
-        pairsList->expr.List.values[i] = elements[i];
-      }
-      initializerExpr->expr.Call.list = pairsList;
-      initializerExpr->lineStart = func->lineStart;
-      TokenConstPtr prevTok = PreviousToken();
-      initializerExpr->lineEnd = prevTok ? prevTok->lineEnd : func->lineEnd;
-      initializerExpr->columnStart = func->columnStart;
-      initializerExpr->columnEnd = prevTok ? prevTok->columnEnd : func->columnEnd;
-
-      LOG_OUT << "Parsed object initializer (parens) with " << elements.size() << " pairs";
-      return initializerExpr;
-    }
-
-    // Not an initializer, restore position and fall through to normal call parsing
-    SetTokenPos(savedPos);
-  }
+  // All call arguments (including keyword args like a=1) are handled by ParseCallArgs().
+  // Class initializer handling (Point(x=1, y=2)) is resolved at compile time, not at parse time.
+  // The parser no longer has a separate initializer mode — keyword arg pairs use ExprType_KwPair.
 
   for (EVER) {
     ExprPtr args = ParseCallArgs();
@@ -656,7 +535,7 @@ ExprPtr Parser::ParseCallArgs() {
 
         // Check if first arg is a keyword arg (name=value)
         // Directly check for Name followed by = since ParseExpr() treats
-        // SpId_Assign as a statement-level construct, not as expression-level binary op.
+        // OpId_Assign as a statement-level construct, not as expression-level binary op.
         SkipCommentTokens();
         if (expr != nullptr && expr->type == ExprType_Name &&
             CurrentToken() != nullptr && CurrentToken()->type == TokenType_Operator &&
@@ -677,15 +556,8 @@ ExprPtr Parser::ParseCallArgs() {
             ReportError(ss.str());
             exit(EXIT_FAILURE);
           }
-          // Transform into ExprType_Call pair (same encoding as initializer mode)
-          ExprPtr pairExpr = NewExpr();
-          pairExpr->type = ExprType_Call;
-          pairExpr->expr.Call.function = expr;
-          pairExpr->expr.Call.list = valExpr;
-          pairExpr->lineStart = expr->lineStart;
-          pairExpr->lineEnd = valExpr->lineEnd;
-          pairExpr->columnStart = expr->columnStart;
-          pairExpr->columnEnd = valExpr->columnEnd;
+          // Transform into ExprType_KwPair node (name=value keyword arg)
+          ExprPtr pairExpr = MakeKwPairExpr(expr, valExpr);
           elements.emplace_back(pairExpr);
           seenKeyword = true;
         } else {
@@ -694,15 +566,21 @@ ExprPtr Parser::ParseCallArgs() {
 
         for (EVER) {
           SkipCommentTokens();
-          if (!ExprPattern::CallPattern::MatchSplit(CurrentToken())) {
+          if (ExprPattern::CallPattern::MatchEnd(CurrentToken())) {
             break;
           }
-          RemoveToken();  // ,
+          // Comma is optional between keyword args (initializer-style), required between positional args
+          if (ExprPattern::CallPattern::MatchSplit(CurrentToken())) {
+            RemoveToken();  // ,
+          } else if (!seenKeyword) {
+            // No comma and no keyword seen — must be end of args
+            break;
+          }
           expr = ParseExpr();
           if (expr != nullptr) {
             // Check for keyword arg pattern (name = value)
             // Directly check for Name followed by = since ParseExpr() treats
-            // SpId_Assign as a statement-level construct.
+            // OpId_Assign as a statement-level construct.
             SkipCommentTokens();
             if (expr->type == ExprType_Name &&
                 CurrentToken() != nullptr && CurrentToken()->type == TokenType_Operator &&
@@ -715,9 +593,7 @@ ExprPtr Parser::ParseCallArgs() {
                 exit(EXIT_FAILURE);
               }
               seenKeywordNames.insert(kwName);
-              if (!seenKeyword) {
-                seenKeyword = true;
-              }
+              seenKeyword = true;
               GetToken();  // consume =
               ExprPtr valExpr = ParseExpr();
               if (valExpr == nullptr) {
@@ -726,14 +602,7 @@ ExprPtr Parser::ParseCallArgs() {
                 ReportError(ss.str());
                 exit(EXIT_FAILURE);
               }
-              ExprPtr pairExpr = NewExpr();
-              pairExpr->type = ExprType_Call;
-              pairExpr->expr.Call.function = expr;
-              pairExpr->expr.Call.list = valExpr;
-              pairExpr->lineStart = expr->lineStart;
-              pairExpr->lineEnd = valExpr->lineEnd;
-              pairExpr->columnStart = expr->columnStart;
-              pairExpr->columnEnd = valExpr->columnEnd;
+              ExprPtr pairExpr = MakeKwPairExpr(expr, valExpr);
               elements.emplace_back(pairExpr);
             } else {
               // Positional arg after keyword arg is not allowed

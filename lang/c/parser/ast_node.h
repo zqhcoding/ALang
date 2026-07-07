@@ -220,6 +220,10 @@ typedef struct ExprNode {
       ExprConstPtr list{nullptr};
     } Call;
     struct {
+      ExprConstPtr name{nullptr};   // keyword name (ExprType_Name node)
+      ExprConstPtr value{nullptr};  // keyword value expression
+    } KwPair;
+    struct {
       ExprConstPtr entity{nullptr};
       ExprConstPtr attribute{nullptr};
     } Attribute;

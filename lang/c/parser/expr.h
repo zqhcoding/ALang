@@ -526,6 +526,18 @@ static inline ExprPtr MakeCallExpr(ExprConstPtr func, ExprConstPtr group) {
   RETURN_AND_TRACE_EXPR_NODE(expr);
 }
 
+static inline ExprPtr MakeKwPairExpr(ExprConstPtr name, ExprConstPtr value) {
+  ExprPtr expr = NewExpr();
+  expr->type = ExprType_KwPair;
+  expr->expr.KwPair.name = name;
+  expr->expr.KwPair.value = value;
+  expr->lineStart = name->lineStart;
+  expr->lineEnd = value->lineEnd;
+  expr->columnStart = name->columnStart;
+  expr->columnEnd = value->columnEnd;
+  RETURN_AND_TRACE_EXPR_NODE(expr);
+}
+
 static inline ExprPtr MakeAttributeExpr(ExprConstPtr entity, ExprConstPtr attribute) {
   ExprPtr expr = NewExpr();
   expr->type = ExprType_Attribute;

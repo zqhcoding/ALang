@@ -249,6 +249,7 @@ class Compiler {
   bool CompileDict(ExprConstPtr expr);
   bool CompileSet(ExprConstPtr expr);
   bool CompileCall(ExprConstPtr expr);
+  bool CompileKwPair(ExprConstPtr expr);
   void EmitKeywordArgs(const std::vector<ExprConstPtr> &positionalArgs,
                        const std::vector<std::pair<std::string, ExprConstPtr>> &keywordPairs,
                        int lineno, int colStart, int colLen);

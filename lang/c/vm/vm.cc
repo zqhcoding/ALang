@@ -4589,7 +4589,7 @@ void VM::InstDoCallKw(ssize_t offset) {
     kwPairs[i - 1].second = stack.back();
     stack.pop_back();  // kwValue
     const Slot &kwNameSlot = stack.back();
-    kwPairs[i - 1].first = kwNameSlot.ext.gcStr_->data;
+    kwPairs[i - 1].first = kwNameSlot.value.str_;
     stack.pop_back();  // kwNameStr
   }
 
@@ -4612,42 +4612,46 @@ void VM::InstDoCallKw(ssize_t offset) {
   for (auto &s : initArgs) {
     s.type = SlotVoid;
   }
-    // Fill positional args
-    for (size_t i = 0; i < posCount && i < paramsSize; ++i) {
-      initArgs[i] = std::move(posArgs[i]);
-    }
-    // Fill keyword args by name
-    std::unordered_map<std::string, std::string> filledNames;
-    for (size_t i = 0; i < posCount && i < paramsSize; ++i) {
-      filledNames[classCode.argNames[i]] = "positional";
-    }
-    for (auto &kw : kwPairs) {
-      ssize_t paramIdx = -1;
-      for (size_t pi = 0; pi < classCode.argNames.size(); ++pi) {
-        if (classCode.argNames[pi] == kw.first) {
-          paramIdx = static_cast<ssize_t>(pi);
-          break;
-        }
-      }
-      if (paramIdx == -1) {
-        throw RuntimeError("error: class '" + classCode.name + "' has no attribute named '" + kw.first + "'",
-                           GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
-      }
-      if (filledNames.count(kw.first)) {
-        throw RuntimeError("error: attribute '" + kw.first + "' already provided as " + filledNames[kw.first] + " argument",
-                           GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
-      }
-      initArgs[paramIdx] = std::move(kw.second);
-      filledNames[kw.first] = "keyword";
-    }
-    // Push class slot + reordered args, delegate to InstNewObject
-    stack.emplace_back(funcSlot);
-    for (auto &arg : initArgs) {
-      stack.emplace_back(std::move(arg));
-    }
-    InstNewObject(static_cast<ssize_t>(paramsSize));
-    return;
+  // Fill positional args
+  for (size_t i = 0; i < posCount && i < paramsSize; ++i) {
+    initArgs[i] = std::move(posArgs[i]);
   }
+  // Fill keyword args by name
+  std::unordered_map<std::string, std::string> filledNames;
+  for (size_t i = 0; i < posCount && i < paramsSize; ++i) {
+    filledNames[classCode.argNames[i]] = "positional";
+  }
+  for (auto &kw : kwPairs) {
+    if (kw.first.empty()) {
+      throw RuntimeError("error: invalid keyword argument name (empty string)",
+                         GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    }
+    ssize_t paramIdx = -1;
+    for (size_t pi = 0; pi < classCode.argNames.size(); ++pi) {
+      if (classCode.argNames[pi] == kw.first) {
+        paramIdx = static_cast<ssize_t>(pi);
+        break;
+      }
+    }
+    if (paramIdx == -1) {
+      throw RuntimeError("error: class '" + classCode.name + "' has no attribute named '" + kw.first + "'",
+                         GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    }
+    if (filledNames.count(kw.first)) {
+      throw RuntimeError("error: attribute '" + kw.first + "' already provided as " + filledNames[kw.first] + " argument",
+                         GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    }
+    initArgs[paramIdx] = std::move(kw.second);
+    filledNames[kw.first] = "keyword";
+  }
+  // Push class slot + reordered args, delegate to InstNewObject
+  stack.emplace_back(funcSlot);
+  for (auto &arg : initArgs) {
+    stack.emplace_back(std::move(arg));
+  }
+  InstNewObject(static_cast<ssize_t>(paramsSize));
+  return;
+}
 
   // Handle native function - keyword args not supported
   if (funcSlot.type == SlotNativeFunc) {
@@ -4683,6 +4687,10 @@ void VM::InstDoCallKw(ssize_t offset) {
   }
   // Fill keyword args by name
   for (auto &kw : kwPairs) {
+    if (kw.first.empty()) {
+      throw RuntimeError("error: invalid keyword argument name (empty string)",
+                         GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    }
     ssize_t paramIdx = -1;
     for (size_t pi = 0; pi < callCode.argNames.size(); ++pi) {
       if (callCode.argNames[pi] == kw.first) {
@@ -7729,7 +7737,7 @@ void VM::InstCallMethodKw(ssize_t offset) {
     kwPairs[i - 1].second = stack.back();
     stack.pop_back();  // kwValue
     const Slot &kwNameSlot = stack.back();
-    kwPairs[i - 1].first = kwNameSlot.ext.gcStr_->data;
+    kwPairs[i - 1].first = kwNameSlot.value.str_;
     stack.pop_back();  // kwNameStr
   }
 
@@ -7748,7 +7756,7 @@ void VM::InstCallMethodKw(ssize_t offset) {
 
   // Resolve the method and reorder keyword args
   // This follows a similar pattern to InstCallMethod but with keyword arg resolution
-  const std::string methodName = methodNameSlot.ext.gcStr_->data;
+  const std::string methodName = methodNameSlot.value.str_;
 
   // For string/array/dict/set built-in methods, keyword args are not supported
   if (objSlot.type == SlotString) {
@@ -7800,6 +7808,10 @@ void VM::InstCallMethodKw(ssize_t offset) {
       filledNames[funcArgNames[i + thisSlotOffset]] = "positional";
     }
     for (auto &kw : kwPairs) {
+      if (kw.first.empty()) {
+        throw RuntimeError("error: invalid keyword argument name (empty string)",
+                           GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+      }
       ssize_t paramIdx = -1;
       for (size_t pi = 0; pi < userParamCount; ++pi) {
         if (funcArgNames[pi + thisSlotOffset] == kw.first) {

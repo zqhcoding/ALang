@@ -400,6 +400,9 @@ const std::string ToString(ExprConstPtr expr) {
     case ExprType_Call: {
       return "Call";
     }
+    case ExprType_KwPair: {
+      return "KwPair";
+    }
     case ExprType_Attribute: {
       return "Attribute";
     }

@@ -4432,22 +4432,19 @@ bool Compiler::CompileSet(ExprConstPtr expr) {
 }
 
 // Check if an expression node is a keyword arg pair (name=value)
-// Keyword args are encoded as ExprType_Call nodes where:
-//   Call.function = Name expr, Call.list = single value (NOT ExprType_List)
 static bool IsKeywordArgPair(ExprConstPtr elem) {
-  return elem != nullptr && elem->type == ExprType_Call && elem->expr.Call.function != nullptr &&
-         elem->expr.Call.function->type == ExprType_Name &&
-         elem->expr.Call.list != nullptr && elem->expr.Call.list->type != ExprType_List;
+  return elem != nullptr && elem->type == ExprType_KwPair && elem->expr.KwPair.name != nullptr &&
+         elem->expr.KwPair.name->type == ExprType_Name && elem->expr.KwPair.value != nullptr;
 }
 
 // Extract keyword name from a keyword arg pair node
 static const std::string &GetKeywordArgName(ExprConstPtr pair) {
-  return *pair->expr.Call.function->expr.Name.identifier;
+  return *pair->expr.KwPair.name->expr.Name.identifier;
 }
 
 // Extract keyword value expression from a keyword arg pair node
 static ExprConstPtr GetKeywordArgValue(ExprConstPtr pair) {
-  return pair->expr.Call.list;
+  return pair->expr.KwPair.value;
 }
 
 // Emit keyword args as DoCallKw/CallMethodKw stack layout: posArgs, then kwNameStr+kwValue pairs
@@ -4725,20 +4722,36 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
                                .colStart = funcNameExpr->columnStart,
                                .colLen = callColLen};
           AddInstruction(loadAttr);
-          // Push arguments
-          const auto &argsList = expr->expr.Call.list->expr.List;
-          for (size_t i = 0; i < argsList.len; ++i) {
-            CallExprHandler(argsList.values[i]);
+
+          if (attrHasKw) {
+            // Cross-module class instantiation with keyword args
+            EmitKeywordArgs(attrPosArgs, attrKwPairs, lineno, funcNameExpr->columnStart, callColLen);
+            ssize_t packedOffset = (static_cast<ssize_t>(attrPosArgs.size()) << 20) |
+                                   static_cast<ssize_t>(attrKwPairs.size());
+            InstCall newObjKw = {.inst = Inst_DoCallKw,
+                                 .offset = packedOffset,
+                                 .lineno = expr->lineStart,
+                                 .colStart = expr->columnStart,
+                                 .colLen = callColLen};
+            AddInstruction(newObjKw);
+            LOG_OUT << "Cross-module class instantiation (kw): " << entityName << "." << funcName << " with "
+                    << attrPosArgs.size() << " pos args, " << attrKwPairs.size() << " kw args";
+          } else {
+            // Push positional arguments
+            const auto &argsList = expr->expr.Call.list->expr.List;
+            for (size_t i = 0; i < argsList.len; ++i) {
+              CallExprHandler(argsList.values[i]);
+            }
+            // Emit NewObject
+            InstCall newObj = {.inst = Inst_NewObject,
+                               .offset = static_cast<ssize_t>(argsList.len),
+                               .lineno = expr->lineStart,
+                               .colStart = expr->columnStart,
+                               .colLen = callColLen};
+            AddInstruction(newObj);
+            LOG_OUT << "Cross-module class instantiation: " << entityName << "." << funcName << " with "
+                    << argsList.len << " args";
           }
-          // Emit NewObject
-          InstCall newObj = {.inst = Inst_NewObject,
-                             .offset = static_cast<ssize_t>(argsList.len),
-                             .lineno = expr->lineStart,
-                             .colStart = expr->columnStart,
-                             .colLen = callColLen};
-          AddInstruction(newObj);
-          LOG_OUT << "Cross-module class instantiation: " << entityName << "." << funcName << " with "
-                  << argsList.len << " args";
           return true;
         }
       }
@@ -5335,10 +5348,11 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
       // Determine initializer style: named (attr=val) or sequential (val1, val2)
       bool isNamedInitializer = false;
       if (argsList.len > 0) {
-        // Check first element: if it's ExprType_Call with ExprType_Name function, it's named style
         ExprConstPtr firstElem = argsList.values[0];
-        if (firstElem != nullptr && firstElem->type == ExprType_Call && firstElem->expr.Call.function != nullptr &&
-            firstElem->expr.Call.function->type == ExprType_Name) {
+        if (IsKeywordArgPair(firstElem)) {
+          isNamedInitializer = true;
+        } else if (firstElem != nullptr && firstElem->type == ExprType_Call && firstElem->expr.Call.function != nullptr &&
+                   firstElem->expr.Call.function->type == ExprType_Name) {
           isNamedInitializer = true;
         }
       }
@@ -5349,8 +5363,11 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
         std::unordered_map<std::string, ExprConstPtr> userValues;
         for (size_t i = 0; i < argsList.len; ++i) {
           ExprConstPtr pairExpr = argsList.values[i];
-          if (pairExpr != nullptr && pairExpr->type == ExprType_Call && pairExpr->expr.Call.function != nullptr &&
-              pairExpr->expr.Call.function->type == ExprType_Name) {
+          if (IsKeywordArgPair(pairExpr)) {
+            const auto &attrName = GetKeywordArgName(pairExpr);
+            userValues[attrName] = GetKeywordArgValue(pairExpr);
+          } else if (pairExpr != nullptr && pairExpr->type == ExprType_Call && pairExpr->expr.Call.function != nullptr &&
+                     pairExpr->expr.Call.function->type == ExprType_Name) {
             const auto &attrName = *pairExpr->expr.Call.function->expr.Name.identifier;
             userValues[attrName] = pairExpr->expr.Call.list;
           }
@@ -5971,17 +5988,28 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
       LOG_OUT << "function name: " << funcName << ", index: " << loadFunc.offset;
       AddInstruction(loadFunc);
 
-      // Push arguments (iterate through list elements, not the list itself)
-      const auto &argsList = expr->expr.Call.list->expr.List;
-      for (size_t i = 0; i < argsList.len; ++i) {
-        CallExprHandler(argsList.values[i]);
+      if (hasKeywordArgs) {
+        EmitKeywordArgs(positionalArgs, keywordPairs, lineno, funcNameExpr->columnStart, callColLen);
+        ssize_t packedOffset = (static_cast<ssize_t>(positionalArgs.size()) << 20) |
+                               static_cast<ssize_t>(keywordPairs.size());
+        InstCall call = {.inst = Inst_DoCallKw,
+                         .offset = packedOffset,
+                         .lineno = expr->lineStart,
+                         .colStart = expr->columnStart,
+                         .colLen = callColLen};
+        AddInstruction(call);
+      } else {
+        const auto &argsList = expr->expr.Call.list->expr.List;
+        for (size_t i = 0; i < argsList.len; ++i) {
+          CallExprHandler(argsList.values[i]);
+        }
+        InstCall call = {.inst = Inst_DoCall,
+                         .offset = static_cast<ssize_t>(argsList.len),  // Set arguments size as offset.
+                         .lineno = expr->lineStart,
+                         .colStart = expr->columnStart,
+                         .colLen = callColLen};
+        AddInstruction(call);
       }
-      InstCall call = {.inst = Inst_DoCall,
-                       .offset = static_cast<ssize_t>(argsList.len),  // Set arguments size as offset.
-                       .lineno = expr->lineStart,
-                       .colStart = expr->columnStart,
-                       .colLen = callColLen};
-      AddInstruction(call);
       return true;
     }
   }
@@ -6570,6 +6598,19 @@ void Compiler::InitIntrinsicSymbols() {
   AddGlobalSymbol("readRaw");
   AddGlobalSymbol("waitGroup");
   intrinsicSize_ = symbolPool(0).size();
+}
+
+bool Compiler::CompileKwPair(ExprConstPtr expr) {
+  CHECK_IF_NULL(expr);
+  LOG_OUT << ToString(expr);
+  if (expr->type != ExprType_KwPair) {
+    return false;
+  }
+  // KwPair nodes should only appear inside argument lists, never as standalone expressions.
+  // If reached here, it means a keyword arg pair was encountered outside a call context.
+  ReportError(parser_->filename(), expr->lineStart, expr->columnStart,
+              "error: keyword argument pair cannot be used as a standalone expression");
+  exit(EXIT_FAILURE);
 }
 
 bool Compiler::CompileCo(ExprConstPtr expr) {
