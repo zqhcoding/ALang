@@ -1669,6 +1669,63 @@ function TripleAdd(x) {
 tri = TripleAdd(10)  # 30
 ```
 
+#### 6.3.5 关键字参数
+
+函数调用支持使用 `name=value` 语法按参数名传参（关键字参数），不依赖参数位置顺序。
+
+**全关键字调用：**
+```al
+function Foo(a, b, c) {
+  return a + b + c
+}
+
+r1 = Foo(a=1, b=2, c=3)  # 6
+r2 = Foo(c=3, a=1, b=2)  # 6（顺序无关）
+r3 = Foo(b=2, c=3, a=1)  # 6
+```
+
+关键字参数可任意排列，不要求与函数定义中的参数顺序一致。
+
+**位置参数 + 关键字参数混合：**
+```al
+function Foo(a, b, c) {
+  return a * b - c
+}
+
+r = Foo(2, b=5, c=3)  # 2*5-3=7
+```
+
+位置参数必须排在关键字参数之前，否则编译报错：
+```al
+Foo(b=2, 5)  # 错误：positional argument cannot follow keyword argument
+```
+
+**与默认参数值结合：**
+```al
+function Greet(name = "World", greeting = "Hello") {
+  return greeting + ", " + name + "!"
+}
+
+g1 = Greet()                  # "Hello, World!"
+g2 = Greet(name="Alice")      # "Hello, Alice!"
+g3 = Greet(greeting="Hi")     # "Hi, World!"
+g4 = Greet("Bob", greeting="Hey")  # "Hey, Bob!"
+```
+
+利用关键字参数可以跳过中间默认参数，直接为靠后的参数传值。
+
+**限制：**
+- 关键字参数必须出现在所有位置参数之后
+- 同一参数名不能重复出现（编译或运行时报错）
+- 未知参数名报错（函数没有名为该名的参数）
+- 不能与内置函数（如 `Print`、`ReadLine`、`range` 等）混用
+- 不支持 `*args`/`**kwargs` 展开语法
+
+**实现细节：**
+- 已知函数（直接调用函数名）：编译器在编译期将关键字参数按函数参数顺序重排，生成 `CallDirect` 指令，运行期无额外开销
+- 动态函数（通过变量、闭包上值、方法调度等间接调用）：编译器生成 `DoCallKw` 或 `CallMethodKw` 指令，运行期按参数名匹配
+- 编译器会为缺失参数填充默认值，无默认值时报 missing required argument 错误
+
 ### 6.4 递归函数
 
 ```al

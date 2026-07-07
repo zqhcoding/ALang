@@ -2164,14 +2164,38 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
         for (size_t j = 0; j < methodStmt.argsLen; ++j) {
           const auto &argStmt = methodStmt.args[j];
           std::string argName;
+          Constant defaultVal;
           if (argStmt->type == StmtType_Expr && argStmt->stmt.Expr.value->type == ExprType_Name) {
             argName = *argStmt->stmt.Expr.value->expr.Name.identifier;
           } else if (argStmt->type == StmtType_Assign && argStmt->stmt.Assign.target->type == ExprType_Name) {
             argName = *argStmt->stmt.Assign.target->expr.Name.identifier;
+            if (argStmt->stmt.Assign.value->type == ExprType_Literal) {
+              const auto &literal = argStmt->stmt.Assign.value->expr.Literal;
+              const auto &defaultParam = *literal.value;
+              defaultVal.type = static_cast<ConstType>(literal.kind);
+              switch (literal.kind) {
+                case ConstType_int:
+                  defaultVal.value.int_ = std::stol(defaultParam, nullptr, 0);
+                  break;
+                case ConstType_float:
+                  defaultVal.value.float_ = std::stod(defaultParam);
+                  break;
+                case ConstType_bool:
+                  defaultVal.value.bool_ = (defaultParam == "true");
+                  break;
+                case ConstType_str:
+                case ConstType_fstr:
+                  defaultVal.value.str = InternString(defaultParam);
+                  break;
+                default:
+                  defaultVal.value.str = InternString(defaultParam);
+                  break;
+              }
+            }
           }
           if (!argName.empty()) {
             mCode->argNames.emplace_back(argName);
-            mCode->argDefaults.emplace_back(Constant());
+            mCode->argDefaults.emplace_back(defaultVal);
             ssize_t argIndex = AddSymbol(argName);
             mCode->argIndexes.emplace_back(argIndex);
           }
@@ -4537,6 +4561,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
     return false;
   }
 
+
   // Not CallExprHandler(expr->expr.Call.function) to LoadLocal, but LoadGlobal
   // for function name.
   const auto &funcNameExpr = expr->expr.Call.function;
@@ -5837,7 +5862,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
         } else {
           // Has keyword args - de-kwargs: reorder to match target parameter order
           size_t totalArgs = DeKwargsAndEmitArgs(codeIndex, 0, positionalArgs, keywordPairs,
-                                                 funcName, lineno, funcNameExpr->columnStart, callColLen);
+                                                  funcName, lineno, funcNameExpr->columnStart, callColLen);
           const auto packedOffset = (static_cast<ssize_t>(codeIndex) << 32) | static_cast<ssize_t>(totalArgs);
           InstCall call = {.inst = Inst_CallDirect,
                            .offset = packedOffset,

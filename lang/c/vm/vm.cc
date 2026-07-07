@@ -23,6 +23,7 @@
 #include <functional>
 #include <numeric>
 #include <string_view>
+#include <unordered_map>
 #include <unordered_set>
 #include <filesystem>
 
@@ -4616,9 +4617,9 @@ void VM::InstDoCallKw(ssize_t offset) {
       initArgs[i] = std::move(posArgs[i]);
     }
     // Fill keyword args by name
-    std::unordered_set<std::string> filledNames;
+    std::unordered_map<std::string, std::string> filledNames;
     for (size_t i = 0; i < posCount && i < paramsSize; ++i) {
-      filledNames.insert(classCode.argNames[i]);
+      filledNames[classCode.argNames[i]] = "positional";
     }
     for (auto &kw : kwPairs) {
       ssize_t paramIdx = -1;
@@ -4633,11 +4634,11 @@ void VM::InstDoCallKw(ssize_t offset) {
                            GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
       }
       if (filledNames.count(kw.first)) {
-        throw RuntimeError("error: attribute '" + kw.first + "' already provided as positional argument",
+        throw RuntimeError("error: attribute '" + kw.first + "' already provided as " + filledNames[kw.first] + " argument",
                            GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
       }
       initArgs[paramIdx] = std::move(kw.second);
-      filledNames.insert(kw.first);
+      filledNames[kw.first] = "keyword";
     }
     // Push class slot + reordered args, delegate to InstNewObject
     stack.emplace_back(funcSlot);
@@ -4674,11 +4675,11 @@ void VM::InstDoCallKw(ssize_t offset) {
 
   // Build reordered args by parameter order
   std::vector<Slot> reorderedArgs(paramsSize);
-  std::unordered_set<std::string> filledNames;
+  std::unordered_map<std::string, std::string> filledNames;
   // Fill positional args
   for (size_t i = 0; i < posCount; ++i) {
     reorderedArgs[i] = std::move(posArgs[i]);
-    filledNames.insert(callCode.argNames[i]);
+    filledNames[callCode.argNames[i]] = "positional";
   }
   // Fill keyword args by name
   for (auto &kw : kwPairs) {
@@ -4694,11 +4695,11 @@ void VM::InstDoCallKw(ssize_t offset) {
                          GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
     }
     if (filledNames.count(kw.first)) {
-      throw RuntimeError("error: parameter '" + kw.first + "' already provided as positional argument",
+      throw RuntimeError("error: parameter '" + kw.first + "' already provided as " + filledNames[kw.first] + " argument",
                          GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
     }
     reorderedArgs[paramIdx] = std::move(kw.second);
-    filledNames.insert(kw.first);
+    filledNames[kw.first] = "keyword";
   }
   // Fill defaults for unfilled slots
   for (size_t i = 0; i < paramsSize; ++i) {
@@ -7497,6 +7498,23 @@ void VM::InstCallMethod(ssize_t offset) {
         for (size_t i = 0; i < argsSize; ++i) {
           frame_->vars[i + 1] = *(callerStack.rbegin() + argsSize - 1 - i);
         }
+        // Fill default values for omitted arguments
+        size_t methodCodeIdxAttr = callable.value.offset;
+        const auto &methodCodeAttr = codes_[methodCodeIdxAttr];
+        size_t paramsSizeAttr = methodCodeAttr.argNames.size();
+        for (size_t i = argsSize + 1; i < paramsSizeAttr; ++i) {
+          const auto &defaultVal = methodCodeAttr.argDefaults[i];
+          bool hasDefault = (defaultVal.type == ConstType_int || defaultVal.type == ConstType_float ||
+                             defaultVal.type == ConstType_bool ||
+                             ((defaultVal.type == ConstType_str || defaultVal.type == ConstType_fstr) &&
+                              defaultVal.value.str != nullptr));
+          if (!hasDefault) {
+            throw RuntimeError("error: missing required argument '" + methodCodeAttr.argNames[i] +
+                               "' for method '" + methodName + "'",
+                               GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+          }
+          frame_->vars[i] = ConvertConstType(defaultVal);
+        }
       } else {
         for (size_t i = 0; i < argsSize; ++i) {
           frame_->vars[i] = *(callerStack.rbegin() + argsSize - 1 - i);
@@ -7622,6 +7640,21 @@ void VM::InstCallMethod(ssize_t offset) {
   // Copy other arguments (in order from bottom)
   for (size_t i = 0; i < argsSize; ++i) {
     frame_->vars[i + 1] = *(callerStack.rbegin() + argsSize - 1 - i);
+  }
+  // Fill default values for omitted arguments
+  size_t paramsSize = methodCode.argNames.size();
+  for (size_t i = argsSize + 1; i < paramsSize; ++i) {
+    const auto &defaultVal = methodCode.argDefaults[i];
+    bool hasDefault = (defaultVal.type == ConstType_int || defaultVal.type == ConstType_float ||
+                       defaultVal.type == ConstType_bool ||
+                       ((defaultVal.type == ConstType_str || defaultVal.type == ConstType_fstr) &&
+                        defaultVal.value.str != nullptr));
+    if (!hasDefault) {
+      throw RuntimeError("error: missing required argument '" + methodCode.argNames[i] +
+                         "' for method '" + methodName + "'",
+                         GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    }
+    frame_->vars[i] = ConvertConstType(defaultVal);
   }
 
   if (traceActive_) {
@@ -7768,11 +7801,11 @@ void VM::InstCallMethodKw(ssize_t offset) {
 
   // Build reordered args by parameter order
   std::vector<Slot> reorderedArgs(userParamCount);
-  std::unordered_set<std::string> filledNames;
+  std::unordered_map<std::string, std::string> filledNames;
   // Fill positional args
   for (size_t i = 0; i < posCount; ++i) {
     reorderedArgs[i] = std::move(posArgs[i]);
-    filledNames.insert(methodArgNames[i + thisSlotOffset]);
+    filledNames[methodArgNames[i + thisSlotOffset]] = "positional";
   }
   // Fill keyword args by name
   for (auto &kw : kwPairs) {
@@ -7788,11 +7821,11 @@ void VM::InstCallMethodKw(ssize_t offset) {
                          GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
     }
     if (filledNames.count(kw.first)) {
-      throw RuntimeError("error: parameter '" + kw.first + "' already provided as positional argument",
+      throw RuntimeError("error: parameter '" + kw.first + "' already provided as " + filledNames[kw.first] + " argument",
                          GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
     }
     reorderedArgs[paramIdx] = std::move(kw.second);
-    filledNames.insert(kw.first);
+    filledNames[kw.first] = "keyword";
   }
   // Fill defaults for unfilled slots
   for (size_t i = 0; i < userParamCount; ++i) {
