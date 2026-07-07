@@ -399,7 +399,7 @@ class _Logger {
     }
 
     method clearHandlers() {
-        _handlers = []
+        _handlers.clear()
     }
 
     method handlers() {
@@ -553,23 +553,22 @@ function basicConfig(level, fmt, filename, filemode, style) {
     if level != void {
         root.setLevel(level)
     }
-    if root.handlers().empty() {
-        handler = void
-        if filename != void {
-            if filemode == void { filemode = "a" }
-            handler = FileHandler()
-            handler.config(filename, filemode)
-        } else {
-            handler = StreamHandler()
-        }
-        if fmt != void {
-            if style == void { style = "%" }
-            formatter = Formatter()
-            formatter.set(fmt, void, style)
-            handler.setFormatter(formatter)
-        }
-        root.addHandler(handler)
+    root.clearHandlers()
+    handler = void
+    if filename != void {
+        if filemode == void { filemode = "a" }
+        handler = FileHandler()
+        handler.config(filename, filemode)
+    } else {
+        handler = StreamHandler()
     }
+    if fmt != void {
+        if style == void { style = "%" }
+        formatter = Formatter()
+        formatter.set(fmt, void, style)
+        handler.setFormatter(formatter)
+    }
+    root.addHandler(handler)
 }
 
 # ============================================================

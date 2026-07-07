@@ -7770,6 +7770,85 @@ void VM::InstCallMethodKw(ssize_t offset) {
                        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 
+  // Fallback for non-class objects (module functions, etc.):
+  // look up method in object's attrs, de-kwargs against the function's parameter names.
+  auto attrIter = obj->attrs.find(methodName);
+  if (attrIter != obj->attrs.end() && (attrIter->second.type == SlotFunction || attrIter->second.type == SlotGraph)) {
+    const Slot &callable = attrIter->second;
+    size_t funcCodeIndex = callable.value.offset;
+    CHECK_IF_FAIL(funcCodeIndex < codes_.size());
+    const auto &funcCode = codes_[funcCodeIndex];
+    const auto &funcArgNames = funcCode.argNames;
+
+    // Handle 'this' slot for class methods found via attrs
+    size_t thisSlotOffset = 0;
+    if (!funcArgNames.empty() && funcArgNames[0] == "this") {
+      thisSlotOffset = 1;
+    }
+    size_t userParamCount = funcArgNames.size() - thisSlotOffset;
+
+    if (posCount > userParamCount) {
+      throw RuntimeError("error: too many positional arguments (" + std::to_string(posCount) +
+                         ") for function '" + methodName + "' (max: " + std::to_string(userParamCount) + ")",
+                         GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    }
+
+    std::vector<Slot> reorderedArgs(userParamCount);
+    std::unordered_map<std::string, std::string> filledNames;
+    for (size_t i = 0; i < posCount; ++i) {
+      reorderedArgs[i] = std::move(posArgs[i]);
+      filledNames[funcArgNames[i + thisSlotOffset]] = "positional";
+    }
+    for (auto &kw : kwPairs) {
+      ssize_t paramIdx = -1;
+      for (size_t pi = 0; pi < userParamCount; ++pi) {
+        if (funcArgNames[pi + thisSlotOffset] == kw.first) {
+          paramIdx = static_cast<ssize_t>(pi);
+          break;
+        }
+      }
+      if (paramIdx == -1) {
+        throw RuntimeError("error: function '" + methodName + "' has no parameter named '" + kw.first + "'",
+                           GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+      }
+      if (filledNames.count(kw.first)) {
+        throw RuntimeError("error: parameter '" + kw.first + "' already provided as " + filledNames[kw.first] + " argument",
+                           GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+      }
+      reorderedArgs[paramIdx] = std::move(kw.second);
+      filledNames[kw.first] = "keyword";
+    }
+    for (size_t i = 0; i < userParamCount; ++i) {
+      if (!filledNames.count(funcArgNames[i + thisSlotOffset])) {
+        size_t argIdx = i + thisSlotOffset;
+        if (argIdx < funcCode.argDefaults.size()) {
+          const auto &def = funcCode.argDefaults[argIdx];
+          bool hasDef = (def.type == ConstType_int || def.type == ConstType_float ||
+                         def.type == ConstType_bool ||
+                         ((def.type == ConstType_str || def.type == ConstType_fstr) && def.value.str != nullptr));
+          if (hasDef) {
+            reorderedArgs[i] = ConvertConstType(def);
+            continue;
+          }
+        }
+        throw RuntimeError("error: missing required argument '" + funcArgNames[i + thisSlotOffset] +
+                           "' for function '" + methodName + "'",
+                           GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+      }
+    }
+
+    // Push 'this' (receiver) then reordered user args, so CallCode maps
+    // vars[0]=this, vars[1..]=user params matching argNames order.
+    stack.emplace_back(objSlot);
+    for (auto &arg : reorderedArgs) {
+      stack.emplace_back(std::move(arg));
+    }
+    auto *moduleObject = static_cast<Object *>(callable.ext.funcExt_.module_);
+    auto *upvalues = callable.ext.funcExt_.upvalues_;
+    CallCode(funcCodeIndex, funcArgNames.size(), moduleObject, upvalues);
+    return;
+  }
+
   // Find method via class methodTable
   if (obj->classCodeIndex >= codes_.size() || codes_[obj->classCodeIndex].type != CodeClass) {
     throw RuntimeError("error: object has no class for method call '" + methodName + "'",
