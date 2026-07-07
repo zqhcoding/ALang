@@ -105,7 +105,7 @@ LangSlot HttpPost(LangModuleApi *api, LangSlot *args, int argc) {
         (void)api;
         if (key->type == LANG_SLOT_STRING && val->type == LANG_SLOT_STRING) {
           auto *headers = static_cast<std::vector<HttpHvHeader> *>(userCtx);
-          headers->push_back({key->value.strVal, val->value.strVal});
+          headers->push_back({strdup(key->value.strVal), strdup(val->value.strVal)});
         }
         return 0;
       },
@@ -117,6 +117,11 @@ LangSlot HttpPost(LangModuleApi *api, LangSlot *args, int argc) {
   ctx->alangApi = api;
 
   HttpHvPostAsync(url, postBody, postLen, headers.data(), (int)headers.size(), api, HttpOnResponse, ctx);
+
+  for (const auto &h : headers) {
+    free((void *)h.name);
+    free((void *)h.value);
+  }
 
   api->CoroBlock(api, ctx);
   return api->MakeVoid();
@@ -190,7 +195,7 @@ LangSlot HttpServe(LangModuleApi *api, LangSlot *args, int argc) {
         (void)api;
         if (key->type == LANG_SLOT_STRING && val->type == LANG_SLOT_STRING) {
           auto *routes = static_cast<std::vector<HttpHvRoute> *>(userCtx);
-          routes->push_back({key->value.strVal, val->value.strVal});
+          routes->push_back({strdup(key->value.strVal), strdup(val->value.strVal)});
         }
         return 0;
       },
@@ -198,6 +203,12 @@ LangSlot HttpServe(LangModuleApi *api, LangSlot *args, int argc) {
   }
 
   void *server = HttpHvServe(host, port, routes.data(), (int)routes.size());
+
+  for (const auto &r : routes) {
+    free((void *)r.path);
+    free((void *)r.body);
+  }
+
   if (server == nullptr) {
     return api->MakeVoid();
   }

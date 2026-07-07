@@ -452,7 +452,7 @@ class _Logger {
         }
     }
 
-    method log(level, msg, pathname, lineno, codeName) {
+    method log(level, msg, pathname = "", lineno = 0, codeName = "") {
         if disabled { return }
         if !isEnabledFor(level) { return }
         record = _makeRecord(level, msg, pathname, lineno, codeName)
