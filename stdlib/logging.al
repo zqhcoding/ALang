@@ -38,6 +38,19 @@ function _initLevelNames() {
     _levelToName[CRITICAL] = "CRITICAL"
 }
 
+function _resolveLevel(level) {
+    if type(level).name != "str" {
+        return level
+    }
+    if level == "NOTSET" { return NOTSET }
+    if level == "DEBUG" { return DEBUG }
+    if level == "INFO" { return INFO }
+    if level == "WARNING" { return WARNING }
+    if level == "ERROR" { return ERROR }
+    if level == "CRITICAL" { return CRITICAL }
+    return level
+}
+
 function getLevelName(level) {
     _initLevelNames()
     name = _levelToName.get(level)
@@ -137,7 +150,7 @@ class _Handler {
     _formatter = void
 
     method setLevel(level) {
-        _level = level
+        _level = _resolveLevel(level)
     }
 
     method setFormatter(formatter) {
@@ -370,7 +383,7 @@ class _Logger {
     disabled = false
 
     method setLevel(level) {
-        this.level = level
+        this.level = _resolveLevel(level)
     }
 
     method getEffectiveLevel() {
@@ -551,7 +564,7 @@ function getLogger(name) {
 function basicConfig(level, fmt, filename, filemode, style) {
     root = getLogger("")
     if level != void {
-        root.setLevel(level)
+        root.setLevel(_resolveLevel(level))
     }
     root.clearHandlers()
     handler = void

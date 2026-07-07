@@ -9,9 +9,13 @@
 #include <dirent.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <pwd.h>
 #include <string>
 #include <vector>
 #include <cstdint>
+#include <filesystem>
+#include <system_error>
+namespace fs = std::filesystem;
 
 static FsContext *GetFileCtx(LangModuleApi *api) {
   LangSlot ctxSlot = api->GetAttr(api, api->namespaceObj, "__ctx");
@@ -23,6 +27,48 @@ static FsContext *GetFileCtx(LangModuleApi *api) {
 
 static void FsInitCoro(LangModuleApi *api) {
   CoroCompletionHub::Instance().Initialize(api);
+}
+
+static std::string ResolvePath(const char *path) {
+  if (path == nullptr) return "";
+
+  std::string result(path);
+
+  // Step 1: Expand ~ and ~user to home directory
+  if (!result.empty() && result[0] == '~') {
+    size_t slashPos = result.find('/');
+    std::string tildePart =
+        (slashPos == std::string::npos)
+            ? result.substr(1)
+            : result.substr(1, slashPos - 1);
+
+    std::string homeDir;
+    if (tildePart.empty()) {
+      const char *home = getenv("HOME");
+      if (home != nullptr) homeDir = home;
+    } else {
+      struct passwd pw;
+      struct passwd *pwResult = nullptr;
+      char buf[16384];
+      if (getpwnam_r(tildePart.c_str(), &pw, buf, sizeof(buf), &pwResult) == 0 &&
+          pwResult != nullptr) {
+        homeDir = pw.pw_dir;
+      }
+    }
+
+    if (!homeDir.empty()) {
+      result = (slashPos == std::string::npos)
+                   ? homeDir
+                   : homeDir + result.substr(slashPos);
+    }
+  }
+
+  // Step 2: Normalize ., .., symlinks, and relative paths
+  std::error_code ec;
+  auto normalized = fs::weakly_canonical(result, ec);
+  if (!ec) result = normalized.string();
+
+  return result;
 }
 
 static LangSlot MakeFileObject(LangModuleApi *api, FsContext *ctx) {
@@ -54,15 +100,15 @@ LangSlot FsOpen(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 2 || args[0].type != LANG_SLOT_STRING || args[1].type != LANG_SLOT_STRING) {
     return api->MakeVoid();
   }
-  const char *path = args[0].value.strVal;
+  std::string resolvedPath = ResolvePath(args[0].value.strVal);
   const char *mode = args[1].value.strVal;
 
-  FILE *fp = fopen(path, mode);
+  FILE *fp = fopen(resolvedPath.c_str(), mode);
   if (fp == nullptr) {
     return api->MakeVoid();
   }
 
-  FsContext *ctx = FsContextNew(path, mode);
+  FsContext *ctx = FsContextNew(resolvedPath.c_str(), mode);
   ctx->fileHandle = fp;
   ctx->isOpen = 1;
 
@@ -135,6 +181,7 @@ LangSlot FsFileWrite(LangModuleApi *api, LangSlot *args, int argc) {
     return api->MakeInt(0);
   }
   size_t written = fwrite(args[0].value.strVal, 1, strlen(args[0].value.strVal), ctx->fileHandle);
+  fflush(ctx->fileHandle);
   return api->MakeInt(static_cast<long>(written));
 }
 
@@ -222,9 +269,11 @@ LangSlot FsReadFile(LangModuleApi *api, LangSlot *args, int argc) {
     return api->MakeString("");
   }
 
+  std::string resolvedPath = ResolvePath(args[0].value.strVal);
+
   // Not in coroutine context — synchronous fallback
   if (api->heapFrame == nullptr) {
-    FILE *fp = fopen(args[0].value.strVal, "rb");
+    FILE *fp = fopen(resolvedPath.c_str(), "rb");
     if (fp == nullptr) {
       return api->MakeString("");
     }
@@ -255,7 +304,7 @@ LangSlot FsReadFile(LangModuleApi *api, LangSlot *args, int argc) {
   FsAsyncContext *actx = FsAsyncContextNew();
   actx->alangCoro = api->heapFrame;
   actx->alangApi = api;
-  actx->path = strdup(args[0].value.strVal);
+  actx->path = strdup(resolvedPath.c_str());
 
   FsInitCoro(api);
 
@@ -323,9 +372,11 @@ LangSlot FsWriteFile(LangModuleApi *api, LangSlot *args, int argc) {
     return api->MakeBool(0);
   }
 
+  std::string resolvedPath = ResolvePath(args[0].value.strVal);
+
   // Not in coroutine context — synchronous fallback
   if (api->heapFrame == nullptr) {
-    FILE *fp = fopen(args[0].value.strVal, "w");
+    FILE *fp = fopen(resolvedPath.c_str(), "w");
     if (fp == nullptr) {
       return api->MakeBool(0);
     }
@@ -338,7 +389,7 @@ LangSlot FsWriteFile(LangModuleApi *api, LangSlot *args, int argc) {
   FsAsyncContext *actx = FsAsyncContextNew();
   actx->alangCoro = api->heapFrame;
   actx->alangApi = api;
-  actx->path = strdup(args[0].value.strVal);
+  actx->path = strdup(resolvedPath.c_str());
   actx->content = strdup(args[1].value.strVal);
   actx->contentLen = static_cast<long>(strlen(args[1].value.strVal));
   actx->resultBool = 0;
@@ -378,22 +429,26 @@ LangSlot FsExists(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
     return api->MakeBool(0);
   }
+  std::string resolvedPath = ResolvePath(args[0].value.strVal);
   struct stat st;
-  return api->MakeBool(stat(args[0].value.strVal, &st) == 0);
+  return api->MakeBool(stat(resolvedPath.c_str(), &st) == 0);
 }
 
 LangSlot FsRemove(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
     return api->MakeBool(0);
   }
-  return api->MakeBool(remove(args[0].value.strVal) == 0);
+  std::string resolvedPath = ResolvePath(args[0].value.strVal);
+  return api->MakeBool(remove(resolvedPath.c_str()) == 0);
 }
 
 LangSlot FsRename(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 2 || args[0].type != LANG_SLOT_STRING || args[1].type != LANG_SLOT_STRING) {
     return api->MakeBool(0);
   }
-  return api->MakeBool(rename(args[0].value.strVal, args[1].value.strVal) == 0);
+  std::string resolvedOld = ResolvePath(args[0].value.strVal);
+  std::string resolvedNew = ResolvePath(args[1].value.strVal);
+  return api->MakeBool(rename(resolvedOld.c_str(), resolvedNew.c_str()) == 0);
 }
 
 LangSlot FsCopy(LangModuleApi *api, LangSlot *args, int argc) {
@@ -413,13 +468,16 @@ LangSlot FsCopy(LangModuleApi *api, LangSlot *args, int argc) {
     return api->MakeBool(0);
   }
 
+  std::string resolvedSrc = ResolvePath(args[0].value.strVal);
+  std::string resolvedDst = ResolvePath(args[1].value.strVal);
+
   // Not in coroutine context — synchronous fallback
   if (api->heapFrame == nullptr) {
-    FILE *src = fopen(args[0].value.strVal, "rb");
+    FILE *src = fopen(resolvedSrc.c_str(), "rb");
     if (src == nullptr) {
       return api->MakeBool(0);
     }
-    FILE *dst = fopen(args[1].value.strVal, "wb");
+    FILE *dst = fopen(resolvedDst.c_str(), "wb");
     if (dst == nullptr) {
       fclose(src);
       return api->MakeBool(0);
@@ -441,8 +499,8 @@ LangSlot FsCopy(LangModuleApi *api, LangSlot *args, int argc) {
   FsAsyncContext *actx = FsAsyncContextNew();
   actx->alangCoro = api->heapFrame;
   actx->alangApi = api;
-  actx->path = strdup(args[0].value.strVal);
-  actx->destPath = strdup(args[1].value.strVal);
+  actx->path = strdup(resolvedSrc.c_str());
+  actx->destPath = strdup(resolvedDst.c_str());
   actx->resultBool = 0;
 
   FsInitCoro(api);
@@ -494,21 +552,24 @@ LangSlot FsMkdir(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
     return api->MakeBool(0);
   }
-  return api->MakeBool(mkdir(args[0].value.strVal, 0755) == 0);
+  std::string resolvedPath = ResolvePath(args[0].value.strVal);
+  return api->MakeBool(mkdir(resolvedPath.c_str(), 0755) == 0);
 }
 
 LangSlot FsRmdir(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
     return api->MakeBool(0);
   }
-  return api->MakeBool(rmdir(args[0].value.strVal) == 0);
+  std::string resolvedPath = ResolvePath(args[0].value.strVal);
+  return api->MakeBool(rmdir(resolvedPath.c_str()) == 0);
 }
 
 LangSlot FsListdir(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
     return api->MakeList(api);
   }
-  DIR *dir = opendir(args[0].value.strVal);
+  std::string resolvedPath = ResolvePath(args[0].value.strVal);
+  DIR *dir = opendir(resolvedPath.c_str());
   if (dir == nullptr) {
     return api->MakeList(api);
   }
@@ -528,8 +589,9 @@ LangSlot FsIsdir(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
     return api->MakeBool(0);
   }
+  std::string resolvedPath = ResolvePath(args[0].value.strVal);
   struct stat st;
-  if (stat(args[0].value.strVal, &st) != 0) {
+  if (stat(resolvedPath.c_str(), &st) != 0) {
     return api->MakeBool(0);
   }
   return api->MakeBool(S_ISDIR(st.st_mode));
@@ -539,8 +601,9 @@ LangSlot FsIsfile(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
     return api->MakeBool(0);
   }
+  std::string resolvedPath = ResolvePath(args[0].value.strVal);
   struct stat st;
-  if (stat(args[0].value.strVal, &st) != 0) {
+  if (stat(resolvedPath.c_str(), &st) != 0) {
     return api->MakeBool(0);
   }
   return api->MakeBool(S_ISREG(st.st_mode));
@@ -550,8 +613,9 @@ LangSlot FsSize(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
     return api->MakeInt(0);
   }
+  std::string resolvedPath = ResolvePath(args[0].value.strVal);
   struct stat st;
-  if (stat(args[0].value.strVal, &st) != 0) {
+  if (stat(resolvedPath.c_str(), &st) != 0) {
     return api->MakeInt(-1);
   }
   return api->MakeInt(static_cast<long>(st.st_size));
