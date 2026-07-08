@@ -171,7 +171,7 @@ class Compiler {
 
   const std::string &filename() const { return filename_; }
   const std::vector<Code> &codes() const { return codes_; }
-  const std::unordered_map<std::string, std::vector<Code>> &moduleCodesMap() const { return moduleCodesMap_; }
+  const std::unordered_map<std::string, std::vector<Code>> &moduleCodesMap() const { return sharedModuleData_->codes; }
 
   // Return true if stmt was handled, otherwise return false.
   bool CallStmtHandler(StmtConstPtr stmt) { return (this->*stmtHandlers_[stmt->type])(stmt); }
@@ -380,18 +380,24 @@ class Compiler {
     std::string nativePath;                 // Path to .so/.alc file (if isNative or isAlc)
     std::unordered_set<std::string> classNames;  // Class names defined in this module
   };
-  std::map<std::string, ModuleInfo> moduleInfos_;
-
-  // Module codes collected during CompileImport — passed to VM to avoid runtime re-compilation
-  std::unordered_map<std::string, std::vector<Code>> moduleCodesMap_;
   // Map resolved file path to first-used module name for deduplication.
   // When the same physical file is imported under different names, ensures
   // only one set of codes is stored and one module namespace is created.
   std::shared_ptr<std::unordered_map<std::string, std::string>> moduleFilePathToName_;
 
+  // Shared module data accessible by this compiler and all its children.
+  // Child compilers inherit parent's module codes/infos so cross-module class
+  // inheritance lookups (CompileClass) can find base class methods regardless
+  // of which compiler level loaded the module.
+  struct SharedModuleData {
+    std::map<std::string, ModuleInfo> infos;
+    std::unordered_map<std::string, std::vector<Code>> codes;
+  };
+  std::shared_ptr<SharedModuleData> sharedModuleData_;
+
  public:
   // Copies string constants into each Code's own stringPool for lifetime stability.
-  // Called before storing module codes into moduleCodesMap_ (outlives the child Compiler).
+  // Called before storing module codes into sharedModuleData_->codes (outlives the child Compiler).
   static void StabilizeModuleCodes(std::vector<Code> &moduleCodes);
 
  private:

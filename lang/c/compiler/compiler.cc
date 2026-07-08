@@ -24,6 +24,7 @@
 #include "native/exception.h"
 
 #include <memory>
+#include <filesystem>
 
 #define TO_STR(s) #s
 #define INSTRUCTION(I) TO_STR(I),
@@ -91,7 +92,8 @@ Compiler::Compiler(const std::string &filename, bool singleFunctionMode, bool fo
       walker_{new CompilerNodeVisitor(this)},
       moduleLoader_{new ModuleLoader()},
       bytecodeCache_{enableBytecodeCache && bytecodeCacheEnabled_ ? new BytecodeCache() : nullptr},
-      moduleFilePathToName_(std::make_shared<std::unordered_map<std::string, std::string>>()) {
+      moduleFilePathToName_(std::make_shared<std::unordered_map<std::string, std::string>>()),
+      sharedModuleData_(std::make_shared<SharedModuleData>()) {
   parser_ = new Parser(filename, importModule);  // Pass importModule flag to Parser
   Init();
 }
@@ -106,7 +108,8 @@ Compiler::Compiler(Parser *parser, bool singleFunctionMode, bool forceGraphMode,
       walker_{new CompilerNodeVisitor(this)},
       moduleLoader_{new ModuleLoader()},
       bytecodeCache_{enableBytecodeCache && bytecodeCacheEnabled_ ? new BytecodeCache() : nullptr},
-      moduleFilePathToName_(std::make_shared<std::unordered_map<std::string, std::string>>()) {
+      moduleFilePathToName_(std::make_shared<std::unordered_map<std::string, std::string>>()),
+      sharedModuleData_(std::make_shared<SharedModuleData>()) {
   parser_->SetSkipPoolClear(importModule);  // Set skip pool clear flag
   Init();
 }
@@ -1872,9 +1875,9 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
   if (!codes_[classCodeIndex].baseClassNames.empty()) {
     for (const auto &baseName : codes_[classCodeIndex].baseClassNames) {
       if (classInfos_.count(baseName) > 0) continue; // Already handled in same-module block above
-      for (auto &[modName, modCodes] : moduleCodesMap_) {
-        auto modInfoIter = moduleInfos_.find(modName);
-        if (modInfoIter == moduleInfos_.end()) continue;
+      for (auto &[modName, modCodes] : sharedModuleData_->codes) {
+        auto modInfoIter = sharedModuleData_->infos.find(modName);
+        if (modInfoIter == sharedModuleData_->infos.end()) continue;
         if (modInfoIter->second.classNames.count(baseName) == 0) continue;
         for (size_t ci = 0; ci < modCodes.size(); ++ci) {
           if (modCodes[ci].type == CodeClass && modCodes[ci].name == baseName) {
@@ -1891,7 +1894,7 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
 
   // Import attribute names from cross-module parents into child's symbol pool
   for (const auto &cmb : crossModuleBases) {
-    const auto &modCodes = moduleCodesMap_[cmb.first];
+    const auto &modCodes = sharedModuleData_->codes[cmb.first];
     const auto &parentCode = modCodes[cmb.second];
     const auto &parentClassName = parentCode.name;
     for (size_t si = 0; si < parentCode.symbols.size(); ++si) {
@@ -2047,7 +2050,7 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
   // Copies the method code from the module's codes_ into the current codes_
   // so that InstDefineFunc can reference it with a correct absolute index.
   for (const auto &cmb : crossModuleBases) {
-    const auto &modCodes = moduleCodesMap_[cmb.first];
+    const auto &modCodes = sharedModuleData_->codes[cmb.first];
     const auto &parentCode = modCodes[cmb.second];
     for (const auto &methodName : parentCode.classMethodNames) {
       // Skip if child already has this method (override) or if already imported
@@ -2351,7 +2354,7 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
 
   // Patch constants for cross-module inherited attributes with their parent's values
   for (const auto &cmb : crossModuleBases) {
-    const auto &modCodes = moduleCodesMap_[cmb.first];
+    const auto &modCodes = sharedModuleData_->codes[cmb.first];
     const auto &parentCode = modCodes[cmb.second];
     for (size_t si = 0; si < parentCode.symbols.size(); ++si) {
       const auto &sym = parentCode.symbols[si];
@@ -3169,8 +3172,8 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
     AddInstruction(store);
   };
 
-  auto existingModuleIter = moduleInfos_.find(moduleName);
-  if (existingModuleIter != moduleInfos_.end()) {
+  auto existingModuleIter = sharedModuleData_->infos.find(moduleName);
+  if (existingModuleIter != sharedModuleData_->infos.end()) {
     if (existingModuleIter->second.isNative) {
       // Native module: re-emit LoadConst + ImportNativeModule + StoreLocal
       auto emitNativeImport = [&]() {
@@ -3208,8 +3211,8 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
     emitImport();
     // Register class alias for imported class symbol
     if (symbolName != nullptr) {
-      auto infoIter = moduleInfos_.find(moduleName);
-      if (infoIter != moduleInfos_.end() && infoIter->second.classNames.count(*symbolName) > 0) {
+      auto infoIter = sharedModuleData_->infos.find(moduleName);
+      if (infoIter != sharedModuleData_->infos.end() && infoIter->second.classNames.count(*symbolName) > 0) {
         aliasToClass_[bindName] = *symbolName;
       }
     }
@@ -3224,9 +3227,12 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
     exit(EXIT_FAILURE);
   }
 
+  // Normalize the path for dedup (resolves ../../ relative segments)
+  std::string canonicalFile = std::filesystem::weakly_canonical(moduleFile).string();
+
   // Dedup by canonical file path: check if same .al file was already imported under a different name.
   {
-    auto dedupIter = moduleFilePathToName_->find(moduleFile);
+    auto dedupIter = moduleFilePathToName_->find(canonicalFile);
     if (dedupIter != moduleFilePathToName_->end() && dedupIter->second != moduleName) {
       LOG_OUT << "Module '" << moduleName << "' reuses '" << dedupIter->second << "' (compiler file-path dedup)";
       moduleName = dedupIter->second;
@@ -3238,7 +3244,7 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
       return true;
     }
   }
-  (*moduleFilePathToName_)[moduleFile] = moduleName;
+  (*moduleFilePathToName_)[canonicalFile] = moduleName;
 
   // Check if this is a native .so module
   bool isNativeModule = moduleFile.size() >= 3 && moduleFile.substr(moduleFile.size() - 3) == ".so";
@@ -3305,7 +3311,7 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
     ModuleInfo info;
     info.isNative = true;
     info.nativePath = moduleFile;
-    moduleInfos_[moduleName] = info;
+    sharedModuleData_->infos[moduleName] = info;
 
     emitNativeImport();
     LOG_OUT << "Native module '" << moduleName << "' import emitted";
@@ -3322,7 +3328,7 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
       info.isAlc = true;
       info.isNative = false;
       info.nativePath = moduleFile;
-      moduleInfos_[moduleName] = info;
+      sharedModuleData_->infos[moduleName] = info;
     }
 
     emitImport();
@@ -3378,6 +3384,7 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
     Compiler moduleCompiler(moduleFile, false, false, true, true);
     moduleCompiler.currentModuleName_ = moduleName;
     moduleCompiler.moduleFilePathToName_ = moduleFilePathToName_;
+    moduleCompiler.sharedModuleData_ = sharedModuleData_;
     moduleCompiler.Compile();
 
     // Store module info with private flags from module's top-level code symbols
@@ -3394,7 +3401,7 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
           info.classNames.insert(moduleCompiler.codes()[ci].name);
         }
       }
-      moduleInfos_[moduleName] = info;
+      sharedModuleData_->infos[moduleName] = info;
     }
 
     // Remove from compiling set after compilation completes
@@ -3404,7 +3411,7 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
     // Store module codes for PreLoadModules (avoids runtime re-compilation)
     // Stabilize string pointers into each Code's stringPool before storing
     // (moduleCompiler is a local — its pool dies after this scope)
-    auto &codes = moduleCodesMap_[moduleName];
+    auto &codes = sharedModuleData_->codes[moduleName];
     codes = moduleCompiler.codes();
     StabilizeModuleCodes(codes);
 
@@ -3419,8 +3426,8 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
     emitImport();
     // Register class alias for imported class symbol
     if (symbolName != nullptr) {
-      auto infoIter = moduleInfos_.find(moduleName);
-      if (infoIter != moduleInfos_.end() && infoIter->second.classNames.count(*symbolName) > 0) {
+      auto infoIter = sharedModuleData_->infos.find(moduleName);
+      if (infoIter != sharedModuleData_->infos.end() && infoIter->second.classNames.count(*symbolName) > 0) {
         aliasToClass_[bindName] = *symbolName;
       }
     }
@@ -3443,18 +3450,18 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
         info.classNames.insert(cachedCodes[ci].name);
       }
     }
-    moduleInfos_[moduleName] = info;
+    sharedModuleData_->infos[moduleName] = info;
   }
   // Store module codes for PreLoadModules (avoids runtime re-compilation)
-  moduleCodesMap_[moduleName] = cachedCodes;
+  sharedModuleData_->codes[moduleName] = cachedCodes;
   // Stabilize string pointers (BytecodeCache's stablePool_ is local to cache-load scope)
-  StabilizeModuleCodes(moduleCodesMap_[moduleName]);
+  StabilizeModuleCodes(sharedModuleData_->codes[moduleName]);
   // Emit ImportModule — VM will dynamically load this module at runtime
   emitImport();
   // Register class alias for imported class symbol
   if (symbolName != nullptr) {
-    auto infoIter = moduleInfos_.find(moduleName);
-    if (infoIter != moduleInfos_.end() && infoIter->second.classNames.count(*symbolName) > 0) {
+    auto infoIter = sharedModuleData_->infos.find(moduleName);
+    if (infoIter != sharedModuleData_->infos.end() && infoIter->second.classNames.count(*symbolName) > 0) {
       aliasToClass_[bindName] = *symbolName;
     }
   }
@@ -4695,8 +4702,8 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
         if (aliasIter != moduleAliasToName_.end()) {
           modName = aliasIter->second;
         }
-        auto modInfoIter = moduleInfos_.find(modName);
-        if (modInfoIter != moduleInfos_.end() && modInfoIter->second.classNames.count(funcName) > 0) {
+        auto modInfoIter = sharedModuleData_->infos.find(modName);
+        if (modInfoIter != sharedModuleData_->infos.end() && modInfoIter->second.classNames.count(funcName) > 0) {
           // Load module namespace object
           ssize_t modLocal = FindSymbolIndex(entityName);
           ssize_t modGlobal = (modLocal == -1) ? FindGlobalSymbolIndex(entityName) : -1;
@@ -6910,7 +6917,7 @@ void Compiler::Dump() {
 }
 
 std::unordered_map<std::string, std::vector<Code>> Compiler::CollectTransitiveModuleCodes() {
-  auto result = moduleCodesMap_;
+  auto result = sharedModuleData_->codes;
   // BFS walk: load transitive module .alc caches via dependency list
   std::vector<std::string> queue;
   std::unordered_set<std::string> visited;
