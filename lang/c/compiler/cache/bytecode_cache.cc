@@ -21,6 +21,7 @@
 #include <cstdint>
 #include <cstring>
 #include <dirent.h>
+#include <filesystem>
 #include <iomanip>
 #include <iostream>
 #include <sys/stat.h>
@@ -41,7 +42,12 @@ BytecodeCache::~BytecodeCache() {}
 
 std::string BytecodeCache::GetCachePath(const std::string &moduleName, const std::string &sourceFile) {
   // Cache directory: .alc/ in current working directory
-  // Structure: .alc/<relative_path>/<module_name>.alc
+  // Structure: .alc/<relative_path>/<module_basename>.alc
+
+  // Normalize sourceFile to canonical path so that different relative paths
+  // (e.g., "tests/../agent/events.al" vs "agent/events.al") produce the same
+  // cache path for the same physical file.
+  std::string normSource = std::filesystem::weakly_canonical(sourceFile).string();
 
   // Get current working directory
   std::string cwd;
@@ -53,7 +59,7 @@ std::string BytecodeCache::GetCachePath(const std::string &moduleName, const std
   }
 
   // Compute relative path from cwd to sourceFile's directory
-  std::string sourceDir = sourceFile;
+  std::string sourceDir = normSource;
   size_t lastSlash = sourceDir.find_last_of('/');
   if (lastSlash != std::string::npos) {
     sourceDir = sourceDir.substr(0, lastSlash);

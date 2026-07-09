@@ -3231,14 +3231,18 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
   std::string canonicalFile = std::filesystem::weakly_canonical(moduleFile).string();
 
   // Dedup by canonical file path: check if same .al file was already imported under a different name.
+  // When dedup triggers, the emitImport uses the ORIGINAL moduleName (from the import statement),
+  // not the first import's name. This ensures the VM resolves imports correctly relative to the
+  // current module's context at runtime, avoiding "module not found" errors from stale relative paths.
   {
     auto dedupIter = moduleFilePathToName_->find(canonicalFile);
     if (dedupIter != moduleFilePathToName_->end() && dedupIter->second != moduleName) {
       LOG_OUT << "Module '" << moduleName << "' reuses '" << dedupIter->second << "' (compiler file-path dedup)";
-      moduleName = dedupIter->second;
-      importedNamespaceToModule_[bindName] = moduleName;
+      // Keep original moduleName for emitImport (correct context-relative name for VM resolution).
+      // Use dedup name for internal tracking (sharedModuleData_ is keyed by first import's name).
+      importedNamespaceToModule_[bindName] = dedupIter->second;
       if (!isSingleSymbolImport) {
-        moduleAliasToName_[bindName] = moduleName;
+        moduleAliasToName_[bindName] = dedupIter->second;
       }
       emitImport();
       return true;
