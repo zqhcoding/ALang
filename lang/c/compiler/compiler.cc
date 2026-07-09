@@ -3385,7 +3385,10 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
     // Compile the imported module independently.
     // Module codes stay independent — not merged into main program codes_.
     // VM will load module codes dynamically at runtime via ImportModule.
-    Compiler moduleCompiler(moduleFile, false, false, true, true);
+    // Use canonicalFile (already normalized) so code.name and code.sourceFile
+    // are canonical paths, avoiding "module not found" errors from unresolved
+    // relative segments (e.g., "tests/../agent/events.al").
+    Compiler moduleCompiler(canonicalFile, false, false, true, true);
     moduleCompiler.currentModuleName_ = moduleName;
     moduleCompiler.moduleFilePathToName_ = moduleFilePathToName_;
     moduleCompiler.sharedModuleData_ = sharedModuleData_;

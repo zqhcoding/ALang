@@ -3175,19 +3175,21 @@ void VM::CallTraceHook(const char *event, const Slot &arg) {
 // ========== Debug Module API ==========
 
 void VM::SetBreakPoint(const std::string &filename, int lineno) {
+  std::string normFile = std::filesystem::weakly_canonical(filename).string();
   for (const auto &bp : breakPoints_) {
-    if (bp.filename == filename && bp.lineno == lineno) {
+    if (bp.filename == normFile && bp.lineno == lineno) {
       return;
     }
   }
-  breakPoints_.push_back({filename, lineno});
+  breakPoints_.push_back({normFile, lineno});
   UpdateDebugActive();
 }
 
 void VM::ClearBreakPoint(const std::string &filename, int lineno) {
+  std::string normFile = std::filesystem::weakly_canonical(filename).string();
   breakPoints_.erase(
     std::remove_if(breakPoints_.begin(), breakPoints_.end(),
-                   [&](const BreakPoint &bp) { return bp.filename == filename && bp.lineno == lineno; }),
+                   [&](const BreakPoint &bp) { return bp.filename == normFile && bp.lineno == lineno; }),
     breakPoints_.end());
   UpdateDebugActive();
 }
@@ -6062,7 +6064,10 @@ size_t VM::LoadModuleCodes(const std::vector<Code> &moduleCodes, const std::stri
     const auto &src = moduleCodes[i];
     Code dst;
     dst.type = src.type;
-    dst.name = src.name;
+    // Normalize path fields to resolve ../ segments — ensures consistent
+    // filename() across all VM consumers (error messages, breakpoint matching,
+    // module resolution) regardless of how the path entered the system.
+    dst.name = std::filesystem::weakly_canonical(src.name).string();
     dst.symbols = src.symbols;
     dst.symbolIndex = src.symbolIndex;
     dst.baseClassNames = src.baseClassNames;
@@ -6107,7 +6112,7 @@ size_t VM::LoadModuleCodes(const std::vector<Code> &moduleCodes, const std::stri
     dst.varTypes = src.varTypes;
     dst.argDefaults = src.argDefaults;
     StabilizeConstants(dst.argDefaults);
-    dst.sourceFile = src.sourceFile;
+    dst.sourceFile = std::filesystem::weakly_canonical(src.sourceFile).string();
     dst.returnType = src.returnType;
     dst.freeVarNames = src.freeVarNames;
     dst.symbolPrivate = src.symbolPrivate;

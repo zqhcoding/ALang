@@ -168,7 +168,7 @@ std::string ModuleLoader::FindAlModuleFile(const std::string &moduleName, const 
   // Search relative to current file's directory
   if (!currentFile.empty()) {
     fs::path currentDir = fs::path(currentFile).parent_path();
-    fs::path candidate = currentDir / moduleFile;
+    fs::path candidate = fs::weakly_canonical(currentDir / moduleFile);
     if (fs::exists(candidate)) {
       return candidate.string();
     }
@@ -176,7 +176,7 @@ std::string ModuleLoader::FindAlModuleFile(const std::string &moduleName, const 
 
   // Search in import paths
   for (const auto &path : importPaths_) {
-    fs::path candidate = fs::path(path) / moduleFile;
+    fs::path candidate = fs::weakly_canonical(fs::path(path) / moduleFile);
     if (fs::exists(candidate)) {
       return candidate.string();
     }
@@ -191,7 +191,7 @@ std::string ModuleLoader::FindAlcModuleFile(const std::string &moduleName, const
   // Search relative to current file's directory (same order as FindAlModuleFile)
   if (!currentFile.empty()) {
     fs::path currentDir = fs::path(currentFile).parent_path();
-    fs::path candidate = currentDir / moduleFile;
+    fs::path candidate = fs::weakly_canonical(currentDir / moduleFile);
     if (fs::exists(candidate)) {
       return candidate.string();
     }
@@ -199,7 +199,7 @@ std::string ModuleLoader::FindAlcModuleFile(const std::string &moduleName, const
 
   // Search in import paths
   for (const auto &path : importPaths_) {
-    fs::path candidate = fs::path(path) / moduleFile;
+    fs::path candidate = fs::weakly_canonical(fs::path(path) / moduleFile);
     if (fs::exists(candidate)) {
       return candidate.string();
     }
@@ -216,7 +216,7 @@ std::string ModuleLoader::FindNativeModuleFile(const std::string &moduleName, co
     // Search relative to current file's directory
     if (!currentFile.empty()) {
       fs::path currentDir = fs::path(currentFile).parent_path();
-      fs::path candidate = currentDir / moduleFile;
+      fs::path candidate = fs::weakly_canonical(currentDir / moduleFile);
       if (fs::exists(candidate)) {
         return candidate.string();
       }
@@ -224,7 +224,7 @@ std::string ModuleLoader::FindNativeModuleFile(const std::string &moduleName, co
 
     // Search in import paths
     for (const auto &path : importPaths_) {
-      fs::path candidate = fs::path(path) / moduleFile;
+      fs::path candidate = fs::weakly_canonical(fs::path(path) / moduleFile);
       if (fs::exists(candidate)) {
         return candidate.string();
       }
