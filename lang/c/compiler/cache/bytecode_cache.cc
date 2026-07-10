@@ -40,25 +40,34 @@ BytecodeCache::BytecodeCache() {}
 
 BytecodeCache::~BytecodeCache() {}
 
-std::string BytecodeCache::GetCachePath(const std::string &moduleName, const std::string &sourceFile) {
-  // Cache directory: .alc/ in current working directory
+std::string BytecodeCache::GetCachePath(const std::string &moduleName, const std::string &sourceFile,
+                                        const std::string &baseDir) {
+  // Cache directory: .alc/ under baseDir (entry script directory or sourceFile parent)
   // Structure: .alc/<relative_path>/<module_basename>.alc
+  // This replaces cwd-based cache paths, making cache location independent of
+  // where the user runs the program.
 
   // Normalize sourceFile to canonical path so that different relative paths
   // (e.g., "tests/../agent/events.al" vs "agent/events.al") produce the same
   // cache path for the same physical file.
   std::string normSource = std::filesystem::weakly_canonical(sourceFile).string();
 
-  // Get current working directory
-  std::string cwd;
-  char cwdBuf[PATH_MAX];
-  if (getcwd(cwdBuf, sizeof(cwdBuf)) != nullptr) {
-    cwd = cwdBuf;
+  // Determine base directory for cache storage
+  std::string cacheBase;
+  if (!baseDir.empty()) {
+    cacheBase = std::filesystem::weakly_canonical(baseDir).string();
   } else {
-    cwd = ".";
+    // Fallback: use sourceFile's parent directory as cache base
+    cacheBase = normSource;
+    size_t lastSlash = cacheBase.find_last_of('/');
+    if (lastSlash != std::string::npos) {
+      cacheBase = cacheBase.substr(0, lastSlash);
+    } else {
+      cacheBase = ".";
+    }
   }
 
-  // Compute relative path from cwd to sourceFile's directory
+  // Compute relative path from cacheBase to sourceFile's directory
   std::string sourceDir = normSource;
   size_t lastSlash = sourceDir.find_last_of('/');
   if (lastSlash != std::string::npos) {
@@ -67,17 +76,31 @@ std::string BytecodeCache::GetCachePath(const std::string &moduleName, const std
     sourceDir = ".";
   }
 
-  // Get relative path from cwd to sourceDir
+  // Get relative path from cacheBase to sourceDir
   std::string relativeDir;
-  if (sourceDir.find(cwd) == 0 && sourceDir.length() > cwd.length()) {
-    relativeDir = sourceDir.substr(cwd.length() + 1);  // Skip cwd + '/'
-  } else if (sourceDir == cwd) {
+  if (sourceDir.find(cacheBase) == 0 && sourceDir.length() > cacheBase.length() &&
+      sourceDir[cacheBase.length()] == '/') {
+    relativeDir = sourceDir.substr(cacheBase.length() + 1);
+  } else if (sourceDir == cacheBase) {
     relativeDir = "";
   } else {
-    // sourceDir is already relative, use it directly
-    relativeDir = sourceDir;
-    if (relativeDir == ".") {
-      relativeDir = "";
+    // sourceDir is not under cacheBase — use sourceDir directly as relative path
+    // This happens for stdlib modules that are in a different directory tree
+    // Walk up from sourceDir to find a relative path
+    std::string rel = std::filesystem::relative(sourceDir, cacheBase).string();
+    if (rel.size() > 3 && rel.substr(rel.size() - 3) == "/..") {
+      // Source is outside cacheBase — just use flat name under cacheBase/.alc/
+      size_t srcSlash = sourceDir.find_last_of('/');
+      if (srcSlash != std::string::npos) {
+        relativeDir = sourceDir.substr(srcSlash + 1);
+      } else {
+        relativeDir = sourceDir;
+      }
+    } else {
+      relativeDir = rel;
+      if (relativeDir == ".") {
+        relativeDir = "";
+      }
     }
   }
 
@@ -88,8 +111,8 @@ std::string BytecodeCache::GetCachePath(const std::string &moduleName, const std
     moduleBasename = moduleName.substr(moduleSlash + 1);
   }
 
-  // Build cache path: .alc/<relativeDir>/<moduleBasename>.alc
-  std::string cacheDir = cwd + "/.alc";
+  // Build cache path: cacheBase/.alc/<relativeDir>/<moduleBasename>.alc
+  std::string cacheDir = cacheBase + "/.alc";
   std::string cachePath;
   if (relativeDir.empty()) {
     cachePath = cacheDir + "/" + moduleBasename + ".alc";

@@ -94,7 +94,10 @@ Compiler::Compiler(const std::string &filename, bool singleFunctionMode, bool fo
       bytecodeCache_{enableBytecodeCache && bytecodeCacheEnabled_ ? new BytecodeCache() : nullptr},
       moduleFilePathToName_(std::make_shared<std::unordered_map<std::string, std::string>>()),
       sharedModuleData_(std::make_shared<SharedModuleData>()) {
-  parser_ = new Parser(filename, importModule);  // Pass importModule flag to Parser
+  parser_ = new Parser(filename, importModule);
+  std::string entryDir = std::filesystem::path(filename_).parent_path().string();
+  moduleLoader_->SetEntryDirectory(entryDir);
+  rootEntryDirectory_ = moduleLoader_->GetEntryDirectory();
   Init();
 }
 
@@ -110,7 +113,10 @@ Compiler::Compiler(Parser *parser, bool singleFunctionMode, bool forceGraphMode,
       bytecodeCache_{enableBytecodeCache && bytecodeCacheEnabled_ ? new BytecodeCache() : nullptr},
       moduleFilePathToName_(std::make_shared<std::unordered_map<std::string, std::string>>()),
       sharedModuleData_(std::make_shared<SharedModuleData>()) {
-  parser_->SetSkipPoolClear(importModule);  // Set skip pool clear flag
+  parser_->SetSkipPoolClear(importModule);
+  std::string entryDir = std::filesystem::path(filename_).parent_path().string();
+  moduleLoader_->SetEntryDirectory(entryDir);
+  rootEntryDirectory_ = moduleLoader_->GetEntryDirectory();
   Init();
 }
 
@@ -3231,29 +3237,58 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
   std::string canonicalFile = std::filesystem::weakly_canonical(moduleFile).string();
 
   // Dedup by canonical file path: check if same .al file was already imported under a different name.
-  // When dedup triggers, the emitImport uses the ORIGINAL moduleName (from the import statement),
-  // not the first import's name. This ensures the VM resolves imports correctly relative to the
-  // current module's context at runtime, avoiding "module not found" errors from stale relative paths.
+  // The moduleFilePathToName_ map stores canonical-module-name (relative to entryDir, without .al suffix)
+  // so that all imports of the same physical file produce the same canonical module name.
+  // When dedup triggers, moduleName is overridden with the stored canonical name,
+  // ensuring Inst_ImportModule emits a consistent name for VM deduplication.
   {
     auto dedupIter = moduleFilePathToName_->find(canonicalFile);
     if (dedupIter != moduleFilePathToName_->end() && dedupIter->second != moduleName) {
       LOG_OUT << "Module '" << moduleName << "' reuses '" << dedupIter->second << "' (compiler file-path dedup)";
-      // Keep original moduleName for emitImport (correct context-relative name for VM resolution).
-      // Use dedup name for internal tracking (sharedModuleData_ is keyed by first import's name).
-      importedNamespaceToModule_[bindName] = dedupIter->second;
+      moduleName = dedupIter->second;
+      importedNamespaceToModule_[bindName] = moduleName;
       if (!isSingleSymbolImport) {
-        moduleAliasToName_[bindName] = dedupIter->second;
+        moduleAliasToName_[bindName] = moduleName;
       }
       emitImport();
       return true;
     }
   }
-  (*moduleFilePathToName_)[canonicalFile] = moduleName;
 
-  // Check if this is a native .so module
+  // Compute canonical module name for .al source modules only.
+  // For native .so and pre-compiled .alc modules, keep the original moduleName
+  // (they are resolved by name at runtime, not by file path).
   bool isNativeModule = moduleFile.size() >= 3 && moduleFile.substr(moduleFile.size() - 3) == ".so";
-  // Check if this is a pre-compiled .alc stdlib module (no .al source available)
   bool isAlcModule = moduleFile.size() >= 4 && moduleFile.substr(moduleFile.size() - 4) == ".alc";
+
+  if (!isNativeModule && !isAlcModule) {
+    std::string canonicalModName = moduleName;
+    std::string canonNoExt = canonicalFile;
+    if (canonNoExt.size() >= 3 && canonNoExt.substr(canonNoExt.size() - 3) == ".al") {
+      canonNoExt = canonNoExt.substr(0, canonNoExt.size() - 3);
+    }
+    if (!rootEntryDirectory_.empty() && canonNoExt.size() > rootEntryDirectory_.size() + 1 &&
+        canonNoExt.find(rootEntryDirectory_) == 0) {
+      canonicalModName = canonNoExt.substr(rootEntryDirectory_.size() + 1);
+    } else if (!rootEntryDirectory_.empty() && canonNoExt.size() == rootEntryDirectory_.size() &&
+               canonNoExt == rootEntryDirectory_) {
+      size_t lastSlash = canonNoExt.find_last_of('/');
+      if (lastSlash != std::string::npos) {
+        canonicalModName = canonNoExt.substr(lastSlash + 1);
+      }
+    } else {
+      size_t lastSlash = canonNoExt.find_last_of('/');
+      if (lastSlash != std::string::npos) {
+        canonicalModName = canonNoExt.substr(lastSlash + 1);
+      }
+    }
+    (*moduleFilePathToName_)[canonicalFile] = canonicalModName;
+    moduleName = canonicalModName;
+  } else {
+    (*moduleFilePathToName_)[canonicalFile] = moduleName;
+  }
+
+  // Check if this is a native .so module (isNativeModule/isAlcModule already computed above)
   if (isNativeModule) {
     // Native module: emit LoadConst(moduleName) + ImportNativeModule(pairCount)
     // No bytecode compilation needed
@@ -3368,7 +3403,7 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
   bool useCache = false;
 
   if (bytecodeCache_ != nullptr) {
-    std::string cachePath = bytecodeCache_->GetCachePath(moduleName, moduleFile);
+    std::string cachePath = bytecodeCache_->GetCachePath(moduleName, moduleFile, rootEntryDirectory_);
     if (bytecodeCache_->IsValid(cachePath, moduleFile)) {
       if (bytecodeCache_->Load(cachePath, cachedCodes, cachedHeader)) {
         useCache = true;
@@ -3392,6 +3427,10 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
     moduleCompiler.currentModuleName_ = moduleName;
     moduleCompiler.moduleFilePathToName_ = moduleFilePathToName_;
     moduleCompiler.sharedModuleData_ = sharedModuleData_;
+    moduleCompiler.rootEntryDirectory_ = rootEntryDirectory_;
+    if (!rootEntryDirectory_.empty()) {
+      moduleCompiler.AddModuleImportPath(rootEntryDirectory_);
+    }
     moduleCompiler.Compile();
 
     // Store module info with private flags from module's top-level code symbols
@@ -3424,7 +3463,7 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
 
     // Save module's own codes to .alc cache (module-local indices, no sub-imports)
     if (bytecodeCache_ != nullptr && !moduleCompiler.codes().empty()) {
-      std::string cachePath = bytecodeCache_->GetCachePath(moduleName, moduleFile);
+      std::string cachePath = bytecodeCache_->GetCachePath(moduleName, moduleFile, rootEntryDirectory_);
       bytecodeCache_->Save(cachePath, moduleCompiler.codes(), moduleName, moduleFile);
       LOG_OUT << "Saved module '" << moduleName << "' to bytecode cache: " << cachePath;
     }
@@ -6943,7 +6982,7 @@ std::unordered_map<std::string, std::vector<Code>> Compiler::CollectTransitiveMo
     if (modAlPath.empty()) {
       continue;
     }
-    std::string modCachePath = modCache.GetCachePath(modName, modAlPath);
+    std::string modCachePath = modCache.GetCachePath(modName, modAlPath, rootEntryDirectory_);
     std::vector<Code> modCodes;
     CachedHeader modHeader;
     if (!modCache.IsValid(modCachePath, modAlPath) || !modCache.Load(modCachePath, modCodes, modHeader)) {
@@ -6953,13 +6992,12 @@ std::unordered_map<std::string, std::vector<Code>> Compiler::CollectTransitiveMo
     for (const auto &dep : modHeader.dependencies) {
       if (!visited.count(dep)) {
         visited.insert(dep);
-        queue.push_back(dep);
         // Load the dependency's codes if not already in result
         if (!result.count(dep)) {
           BytecodeCache depCache;
           auto depAlPath = moduleLoader_->FindAlModuleFile(dep, filename_);
           if (!depAlPath.empty()) {
-            std::string depCachePath = depCache.GetCachePath(dep, depAlPath);
+            std::string depCachePath = depCache.GetCachePath(dep, depAlPath, rootEntryDirectory_);
             std::vector<Code> depCodes;
             CachedHeader depHeader;
             if (depCache.IsValid(depCachePath, depAlPath) && depCache.Load(depCachePath, depCodes, depHeader)) {

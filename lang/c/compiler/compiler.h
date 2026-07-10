@@ -173,6 +173,9 @@ class Compiler {
   const std::vector<Code> &codes() const { return codes_; }
   const std::unordered_map<std::string, std::vector<Code>> &moduleCodesMap() const { return sharedModuleData_->codes; }
 
+  // Add an import path to the module loader (for VM to add root entry dir to child compilers)
+  void AddModuleImportPath(const std::string &path) { moduleLoader_->AddImportPath(path); }
+
   // Return true if stmt was handled, otherwise return false.
   bool CallStmtHandler(StmtConstPtr stmt) { return (this->*stmtHandlers_[stmt->type])(stmt); }
 
@@ -383,7 +386,13 @@ class Compiler {
   // Map resolved file path to first-used module name for deduplication.
   // When the same physical file is imported under different names, ensures
   // only one set of codes is stored and one module namespace is created.
+  // The stored name is a canonical module name (relative to rootEntryDirectory_),
+  // so that different import paths to the same file produce the same name.
   std::shared_ptr<std::unordered_map<std::string, std::string>> moduleFilePathToName_;
+
+  // Root entry directory (the entry script's directory). Shared across child compilers
+  // so that canonical module name computation always uses the same anchor point.
+  std::string rootEntryDirectory_;
 
   // Shared module data accessible by this compiler and all its children.
   // Child compilers inherit parent's module codes/infos so cross-module class

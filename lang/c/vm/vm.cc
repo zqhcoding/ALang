@@ -3513,6 +3513,11 @@ Result VM::Run(const std::vector<Argument> &args) {
     throw RuntimeError("error: no executable code", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
                        GetCurrentColLen());
   }
+
+  // Set entry script directory as primary module search path (replaces cwd)
+  std::string entryDir = std::filesystem::path(filename_).parent_path().string();
+  nativeModuleLoader_.SetEntryDirectory(entryDir);
+
   constexpr size_t codeIndex = 0;
   const auto &topCode = codes()[codeIndex];
 
@@ -5938,7 +5943,7 @@ void VM::InstImportModule(ssize_t offset) {
       if (alcFile.empty()) {
         // Also try standard .alc/ cache structure (GetCachePath-style, basename)
         compiler::BytecodeCache pathCache;
-        alcFile = pathCache.GetCachePath(moduleName, currentSourcePath);
+        alcFile = pathCache.GetCachePath(moduleName, currentSourcePath, nativeModuleLoader_.GetEntryDirectory());
         if (!std::filesystem::exists(alcFile)) {
           alcFile.clear();
         }
@@ -5973,7 +5978,7 @@ void VM::InstImportModule(ssize_t offset) {
 
     // Try loading from .alc cache first
     compiler::BytecodeCache pathCache;
-    std::string cachePath = pathCache.GetCachePath(moduleName, moduleFile);
+    std::string cachePath = pathCache.GetCachePath(moduleName, moduleFile, nativeModuleLoader_.GetEntryDirectory());
     moduleCodeIndex = LoadAlcBytecode(cachePath, moduleName, moduleFile);
     if (moduleCodeIndex != 0) {
       LOG_OUT << "Loaded module '" << moduleName << "' from .alc cache: " << cachePath;
@@ -5987,12 +5992,16 @@ void VM::InstImportModule(ssize_t offset) {
       parser::Parser moduleParser(&moduleLexer);
       moduleParser.ParseCode();
       compiler::Compiler moduleCompiler(&moduleParser, false, false, true, true);
+      std::string vmEntryDir = nativeModuleLoader_.GetEntryDirectory();
+      if (!vmEntryDir.empty()) {
+        moduleCompiler.AddModuleImportPath(vmEntryDir);
+      }
       moduleCompiler.Compile();
 
       // Save to cache before loading (uses Compiler's codes directly, still valid)
       if (!moduleCompiler.codes().empty()) {
         compiler::BytecodeCache saveCache;
-        std::string savePath = saveCache.GetCachePath(moduleName, moduleFile);
+        std::string savePath = saveCache.GetCachePath(moduleName, moduleFile, nativeModuleLoader_.GetEntryDirectory());
         saveCache.Save(savePath, moduleCompiler.codes(), moduleName, moduleFile);
         LOG_OUT << "Saved module '" << moduleName << "' to .alc cache: " << savePath;
       }

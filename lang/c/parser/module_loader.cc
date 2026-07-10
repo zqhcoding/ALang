@@ -33,8 +33,9 @@ namespace parser {
 namespace fs = std::filesystem;
 
 ModuleLoader::ModuleLoader() {
-  // Add default import paths
-  importPaths_.push_back(".");  // Current directory
+  // No cwd in importPaths_ — entry directory (set by SetEntryDirectory)
+  // replaces cwd as the primary search path, making import resolution
+  // independent of where the user runs the program.
 
   // Add path from environment variable if set
   const char *alangPath = std::getenv("ALANG_PATH");
@@ -67,6 +68,32 @@ ModuleLoader::ModuleLoader() {
       importPaths_.push_back(stdlibPath.string());
     }
   }
+}
+
+void ModuleLoader::SetEntryDirectory(const std::string &entryDir) {
+  if (!entryDir.empty()) {
+    std::string canonical = fs::weakly_canonical(entryDir).string();
+    if (canonical.empty() || canonical == "." || !fs::is_directory(canonical)) {
+      char cwdBuf[PATH_MAX];
+      if (getcwd(cwdBuf, sizeof(cwdBuf)) != nullptr) {
+        canonical = cwdBuf;
+      } else {
+        return;
+      }
+    }
+    entryDirectory_ = canonical;
+    // Remove any previously set entry directory from importPaths_
+    if (!importPaths_.empty() && importPaths_[0] == entryDirectory_) {
+      importPaths_[0] = canonical;
+    } else {
+      // Insert at front (highest priority after source-relative search)
+      importPaths_.insert(importPaths_.begin(), canonical);
+    }
+  }
+}
+
+std::string ModuleLoader::GetEntryDirectory() const {
+  return entryDirectory_;
 }
 
 ModuleLoader::~ModuleLoader() { LOG_OUT << "Call ~ModuleLoader"; }
@@ -195,13 +222,24 @@ std::string ModuleLoader::FindAlcModuleFile(const std::string &moduleName, const
     if (fs::exists(candidate)) {
       return candidate.string();
     }
+    // Also check .alc/ cache directory structure under current file's directory
+    fs::path cacheCandidate = fs::weakly_canonical(currentDir / ".alc" / moduleFile);
+    if (fs::exists(cacheCandidate)) {
+      return cacheCandidate.string();
+    }
   }
 
   // Search in import paths
   for (const auto &path : importPaths_) {
+    // Direct search: importPath/<moduleName>.alc
     fs::path candidate = fs::weakly_canonical(fs::path(path) / moduleFile);
     if (fs::exists(candidate)) {
       return candidate.string();
+    }
+    // Cache directory search: importPath/.alc/<moduleName>.alc
+    fs::path cacheCandidate = fs::weakly_canonical(fs::path(path) / ".alc" / moduleFile);
+    if (fs::exists(cacheCandidate)) {
+      return cacheCandidate.string();
     }
   }
 

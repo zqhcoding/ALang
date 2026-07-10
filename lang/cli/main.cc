@@ -78,8 +78,9 @@ LoadedModules LoadAlcWithDependencies(const std::string &alcPath, const struct a
     auto modAlPath = alcModuleLoader.FindAlModuleFile(modName, alcHeader.sourcePath);
     if (!modAlPath.empty()) {
       // Derive .alc path from .al source path (standard cache structure)
+      std::string alcEntryDir = fs::path(alcHeader.sourcePath).parent_path().string();
       compiler::BytecodeCache pathCache;
-      modAlcPath = pathCache.GetCachePath(modName, modAlPath);
+      modAlcPath = pathCache.GetCachePath(modName, modAlPath, alcEntryDir);
     } else {
       // Try direct .alc search alongside main .alc
       modAlcPath = alcModuleLoader.FindAlcModuleFile(modName, alcPath);
@@ -313,7 +314,8 @@ int main(int argc, char **argv) {
 
   if (!usingCodeString && args.bytecodeCache && args.interpret) {
     // Check cache BEFORE running lexer/parser/compiler
-    cachePath = mainCache.GetCachePath(mainModuleName, filename);
+    std::string entryDir = fs::path(filename).parent_path().string();
+    cachePath = mainCache.GetCachePath(mainModuleName, filename, entryDir);
     if (mainCache.IsValid(cachePath, filename)) {
       tCacheStart = std::chrono::high_resolution_clock::now();
       if (mainCache.Load(cachePath, cachedCodes, cachedHeader)) {
@@ -454,7 +456,8 @@ int main(int argc, char **argv) {
 
     // Save to cache (if not using cache, create new cache)
     if (!usingCodeString && args.bytecodeCache && compiler != nullptr) {
-      std::string saveCachePath = mainCache.GetCachePath(mainModuleName, filename);
+      std::string entryDir = fs::path(filename).parent_path().string();
+      std::string saveCachePath = mainCache.GetCachePath(mainModuleName, filename, entryDir);
       mainCache.Save(saveCachePath, compiler->codes(), mainModuleName, filename);
       LOG_OUT << "Saved main program to cache: " << saveCachePath;
     }
@@ -485,7 +488,7 @@ int main(int argc, char **argv) {
         if (modAlPath.empty()) {
           continue;
         }
-        std::string modCachePath = modCache.GetCachePath(modName, modAlPath);
+        std::string modCachePath = modCache.GetCachePath(modName, modAlPath, fs::path(cachedHeader.sourcePath).parent_path().string());
         if (modCache.IsValid(modCachePath, modAlPath) && modCache.Load(modCachePath, modCodes, modHeader)) {
           compiler::BytecodeCache::Dump(modCodes, modName);
           // Add this module's dependencies to the queue

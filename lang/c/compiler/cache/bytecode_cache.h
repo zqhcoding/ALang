@@ -110,8 +110,11 @@ class BytecodeCache {
   BytecodeCache();
   ~BytecodeCache();
 
-  // Get cache file path for a module (next to source file, preserve hierarchy)
-  std::string GetCachePath(const std::string &moduleName, const std::string &sourceFile);
+  // Get cache file path for a module.
+  // baseDir: the entry script's directory (replaces cwd for cache path computation).
+  // If empty, uses the sourceFile's parent directory as base.
+  std::string GetCachePath(const std::string &moduleName, const std::string &sourceFile,
+                           const std::string &baseDir = "");
 
   // Check if cache is valid (exists and matches source)
   bool IsValid(const std::string &cachePath, const std::string &sourceFile, bool skipSourceValidation = false);

@@ -62,6 +62,12 @@ class ModuleLoader {
   // Add import search path
   void AddImportPath(const std::string &path);
 
+  // Set the entry script directory (replaces cwd as primary search path)
+  void SetEntryDirectory(const std::string &entryDir);
+
+  // Get the entry script directory
+  std::string GetEntryDirectory() const;
+
   // Get all loaded modules
   const std::map<std::string, std::unique_ptr<ModuleInfo>> &GetLoadedModules() const;
 
@@ -86,6 +92,9 @@ class ModuleLoader {
 
   // Import search paths
   std::vector<std::string> importPaths_;
+
+  // Entry script directory (replaces cwd as primary module search path)
+  std::string entryDirectory_;
 
   // Loaded modules cache
   std::map<std::string, std::unique_ptr<ModuleInfo>> loadedModules_;
