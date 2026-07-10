@@ -322,9 +322,5 @@ ModuleInfo *ModuleLoader::ParseModuleFile(const std::string &filepath, const std
   return loadedModules_[moduleName].get();
 }
 
-void ModuleLoader::ExtractExports(ModuleInfo *info) {
-  // Deprecated - symbols extracted directly in ParseModuleFile
-}
-
 }  // namespace parser
 }  // namespace lang

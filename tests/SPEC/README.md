@@ -40,7 +40,7 @@ tests/SPEC/<chapter>_<name>/<section>_<name>/<subsection>_<name>/test_<purpose>.
 | 9 — 字符串 | 9_string/ | 22 |
 | 10 — 字典/映射 | 10_dict/ | 20 |
 | 11 — 集合 | 11_set/ | 15 |
-| 12 — 模块 | 12_module/ | 22 |
+| 12 — 模块 | 12_module/ | 24 |
 | 13 — 协程 | 13_coroutine/ | 8 |
 | 15 — 运算符优先级 | 15_operator_precedence/ | 1 |
 | 16.1 — 配对符号 | 16_special_symbols/1_paired/ | 3 |

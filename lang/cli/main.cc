@@ -25,6 +25,7 @@
 #include "parser/module_loader.h"
 #include "vm/vm.h"
 #include "native/native_class_plugin.h"
+#include "native/exception.h"
 
 #include <chrono>
 #include <filesystem>
@@ -207,6 +208,8 @@ int main(int argc, char **argv) {
   if (const char* nativeClassDir = std::getenv("ALANG_NATIVE_CLASS_PATH")) {
     native::InitNativeClassPlugins(nativeClassDir);
   }
+  // Register built-in native classes (must happen before cache check and VM construction).
+  native::RegisterException();
 
   // Determine input source: code string or file
   std::string filename;

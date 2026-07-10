@@ -6600,9 +6600,7 @@ void Compiler::Init() {
 }
 
 void Compiler::InitNativeClasses() {
-  // Register all native classes.
-  native::RegisterException();
-
+  // Iterates the registry to set up compiler-side state.
   auto &registry = native::NativeClassRegistry::Instance();
   for (const auto &def : registry.All()) {
     // Register as a global symbol so the compiler can reference it.

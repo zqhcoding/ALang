@@ -87,9 +87,6 @@ class ModuleLoader {
   // Parse module and extract exported symbols
   ModuleInfo *ParseModuleFile(const std::string &filepath, const std::string &moduleName);
 
-  // Extract exported symbols from module AST
-  void ExtractExports(ModuleInfo *info);
-
   // Import search paths
   std::vector<std::string> importPaths_;
 
