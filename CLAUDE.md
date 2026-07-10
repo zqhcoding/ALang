@@ -456,7 +456,7 @@ The GC uses a hybrid ref-counting + mark-sweep approach:
 
 ### Known Trade-offs (Intentional)
 
-1. **LangSlot object ref leak**: Each native function call that passes/receives objects adds +1 GcRef to the object (via `ConvertVmSlotToAlangSlot` on args + `ApiMakeObject` on result). These extra refs are never consumed because LangSlot has no destructor. The GC sweep recovers them. Not a crash, not a permanent leak.
+1. **LangSlot object ref leak (partially fixed)**: Each native function call that passes/receives objects adds +1 GcRef to the object (via `ConvertVmSlotToAlangSlot` on args + `ApiMakeObject` on result). The args ref is consumed by `CleanupLangSlotArgs`. The result ref (`ApiMakeObject`) was never consumed — **now fixed**: `GcUnref` added in `InstDoCall`/`InstCallMethod` after `ConvertAlangSlotToVmSlot` (`vm.cc`).
 2. **ClearChildSlots skips child GcUnref**: When `GcUnref` frees an object (refcount=0), `ClearChildSlots` sets child Slot types to `SlotInvalid` without calling `GcUnref` on children. This prevents cascading frees during destructors. Children are freed by the next GC sweep. Intentional to avoid double-free when both RC and sweep paths collide.
 3. **sweeping_ flag removed**: The original `ClearSlot` helper tried to distinguish sweep vs non-sweep GcUnref contexts using a `sweeping_` flag, but this caused heap corruption when native function results triggered RC frees during sweep. Removed in favor of sweep-only child cleanup.
 

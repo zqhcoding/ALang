@@ -91,11 +91,10 @@ static LangSlot NativeMakeSet(LangModuleApi *api, LangSlot *args, int argc) {
   return set;
 }
 
-// return_arg(idx) — returns the argument at position idx as-is (arg ref-count test)
+// return_arg(idx) — returns a copy of the argument at position idx
 static LangSlot NativeReturnArg(LangModuleApi *api, LangSlot *args, int argc) {
   long idx = (argc > 0 && args[0].type == LANG_SLOT_INT) ? args[0].value.intVal : 0;
   if (idx >= 0 && idx < (long)argc) {
-    // Return a copy of the argument. For strings, need to make a proper copy.
     LangSlot src = args[(size_t)idx];
     if (src.type == LANG_SLOT_STRING) {
       return api->MakeString(src.value.strVal);
@@ -110,11 +109,60 @@ static LangSlot NativeReturnArg(LangModuleApi *api, LangSlot *args, int argc) {
       return api->MakeBool(src.value.boolVal);
     }
     if (src.type == LANG_SLOT_OBJECT) {
-      return api->MakeVoid();
+      // Create a new object and copy .value attribute as a demonstration
+      LangSlot obj = api->MakeObject(api);
+      LangSlot val = api->GetAttr(api, src.value.objVal, "value");
+      if (val.type != LANG_SLOT_VOID) {
+        api->SetAttr(api, obj.value.objVal, "value", val);
+      }
+      return obj;
     }
   }
   return api->MakeVoid();
 }
+
+// return_arg_as_object(obj) — returns the same object arg (defensive test:
+// must bypass ApiMakeObject to test VM's defense against over-GcUnref).
+// VM should handle this correctly via pointer comparison.
+static LangSlot NativeReturnArgAsObject(LangModuleApi *api, LangSlot *args, int argc) {
+  (void)api;
+  if (argc < 1 || args[0].type != LANG_SLOT_OBJECT) {
+    LangSlot v;
+    v.type = LANG_SLOT_VOID;
+    return v;
+  }
+  // Return the same pointer without ApiMakeObject: this tests the defensive
+  // pointer-comparison in InstDoCall/InstCallMethod.
+  LangSlot result;
+  result.type = LANG_SLOT_OBJECT;
+  result.value.objVal = args[0].value.objVal;
+  return result;
+}
+
+// make_linked_obj(obj) — creates a new object, links args[0] as .ref, returns new object.
+static LangSlot NativeMakeLinkedObject(LangModuleApi *api, LangSlot *args, int argc) {
+  LangSlot obj = api->MakeObject(api);
+  api->SetAttr(api, obj.value.objVal, "value", api->MakeInt(99));
+  if (argc > 0 && args[0].type == LANG_SLOT_OBJECT) {
+    api->SetAttr(api, obj.value.objVal, "ref", args[0]);
+  }
+  return obj;
+}
+
+// make_temp_obj(count) — creates 'count' temporary objects internally but
+// returns only a list of integers. Tests that temp objects' GcRef from
+// ApiMakeObject don't leak permanently (GC sweep recovers them).
+static LangSlot NativeMakeTempObjects(LangModuleApi *api, LangSlot *args, int argc) {
+  long count = (argc > 0 && args[0].type == LANG_SLOT_INT) ? args[0].value.intVal : 10;
+  for (long i = 0; i < count; ++i) {
+    LangSlot tmp = api->MakeObject(api);
+    api->SetAttr(api, tmp.value.objVal, "n", api->MakeInt(i));
+    // tmp goes out of scope — GcRef from ApiMakeObject leaks until next GC sweep
+  }
+  return api->MakeInt(count);
+}
+
+
 
 AL_API int LangModuleInit(LangModuleApi *api) {
   api->RegisterFunction(api, "add", (LangNativeFunc)NativeAdd, 2);
@@ -127,5 +175,8 @@ AL_API int LangModuleInit(LangModuleApi *api) {
   api->RegisterFunction(api, "make_dict", (LangNativeFunc)NativeMakeDict, 1);
   api->RegisterFunction(api, "make_set", (LangNativeFunc)NativeMakeSet, 1);
   api->RegisterFunction(api, "return_arg", (LangNativeFunc)NativeReturnArg, -1);
+  api->RegisterFunction(api, "return_arg_as_object", (LangNativeFunc)NativeReturnArgAsObject, 1);
+  api->RegisterFunction(api, "make_linked_obj", (LangNativeFunc)NativeMakeLinkedObject, 1);
+  api->RegisterFunction(api, "make_temp_objs", (LangNativeFunc)NativeMakeTempObjects, 1);
   return 0;
 }

@@ -4511,6 +4511,10 @@ void VM::InstDoCall(ssize_t offset) {
       if (resultSlot.type == LANG_SLOT_STRING) {
         FreeLangSlotString(resultSlot.value.strVal);
       }
+      // Consume ApiMakeObject GcRef on yield-path result (defensive)
+      if (resultSlot.type == LANG_SLOT_OBJECT && resultSlot.value.objVal != nullptr) {
+        GcUnref(reinterpret_cast<GcHeader *>(resultSlot.value.objVal));
+      }
       CleanupUnconsumedArgs(alangArgs.data(), argsSize);
       // ~LangSlotScopeGuard calls PopLangSlotScope()
       // Don't pop func+args — they'll be needed when instruction re-dispatches on resume
@@ -4523,9 +4527,21 @@ void VM::InstDoCall(ssize_t offset) {
     // Convert result back to VM Slot
     Slot vmResult = ConvertAlangSlotToVmSlot(this, resultSlot);
 
-    // Consume the LangSlot's GcRef from ApiMakeObject (LangSlot has no destructor)
+    // Consume the LangSlot's GcRef from ApiMakeObject (LangSlot has no destructor).
+    // Defensive: skip if result object is the same pointer as any arg (the arg's
+    // GcRef from ConvertVmSlotToAlangSlot is consumed by CleanupLangSlotArgs).
     if (resultSlot.type == LANG_SLOT_OBJECT && resultSlot.value.objVal != nullptr) {
-      GcUnref(reinterpret_cast<GcHeader *>(resultSlot.value.objVal));
+      bool isNewObject = true;
+      for (size_t ai = 0; ai < argsSize; ++ai) {
+        if (alangArgs[ai].type == LANG_SLOT_OBJECT &&
+            alangArgs[ai].value.objVal == resultSlot.value.objVal) {
+          isNewObject = false;
+          break;
+        }
+      }
+      if (isNewObject) {
+        GcUnref(reinterpret_cast<GcHeader *>(resultSlot.value.objVal));
+      }
     }
 
     CleanupUnconsumedArgs(alangArgs.data(), argsSize);
@@ -7586,6 +7602,10 @@ void VM::InstCallMethod(ssize_t offset) {
       if (resultSlot.type == LANG_SLOT_STRING) {
         FreeLangSlotString(resultSlot.value.strVal);
       }
+      // Consume ApiMakeObject GcRef on yield-path result (defensive)
+      if (resultSlot.type == LANG_SLOT_OBJECT && resultSlot.value.objVal != nullptr) {
+        GcUnref(reinterpret_cast<GcHeader *>(resultSlot.value.objVal));
+      }
       CleanupUnconsumedArgs(alangArgs.data(), argsSize);
       // ~LangSlotScopeGuard calls PopLangSlotScope()
       ip_ = frame_->instsBase + frame_->pc - 1;
@@ -7596,9 +7616,21 @@ void VM::InstCallMethod(ssize_t offset) {
 
     Slot vmResult = ConvertAlangSlotToVmSlot(this, resultSlot);
 
-    // Consume the LangSlot's GcRef from ApiMakeObject (LangSlot has no destructor)
+    // Consume the LangSlot's GcRef from ApiMakeObject (LangSlot has no destructor).
+    // Defensive: skip if result object is the same pointer as any arg (the arg's
+    // GcRef from ConvertVmSlotToAlangSlot is consumed by CleanupLangSlotArgs).
     if (resultSlot.type == LANG_SLOT_OBJECT && resultSlot.value.objVal != nullptr) {
-      GcUnref(reinterpret_cast<GcHeader *>(resultSlot.value.objVal));
+      bool isNewObject = true;
+      for (size_t ai = 0; ai < argsSize; ++ai) {
+        if (alangArgs[ai].type == LANG_SLOT_OBJECT &&
+            alangArgs[ai].value.objVal == resultSlot.value.objVal) {
+          isNewObject = false;
+          break;
+        }
+      }
+      if (isNewObject) {
+        GcUnref(reinterpret_cast<GcHeader *>(resultSlot.value.objVal));
+      }
     }
 
     CleanupUnconsumedArgs(alangArgs.data(), argsSize);

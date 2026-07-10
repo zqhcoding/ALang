@@ -7034,10 +7034,359 @@ rm -f lang/**/*.alc
 
 ---
 
-## 21. 版本信息
+## 21. 原生模块（Native Module）
+
+原生模块是用 C/C++ 编写的动态链接库（`.so`），通过 `import` 语法加载到 A-Lang 中。原生模块可以提供高性能计算、系统调用、网络操作等能力。
+
+### 21.1 模块结构
+
+每个原生模块是一个动态库，导出 `LangModuleInit` 函数作为入口点：
+
+```cpp
+#include "lang_module.h"
+
+AL_API int LangModuleInit(LangModuleApi *api) {
+  api->RegisterFunction(api, "my_func", (LangNativeFunc)MyFunc, 2);
+  return 0;  // 0 = success
+}
+```
+
+`LangModuleInit` 在模块被 `import` 时调用一次。模块通过 `RegisterFunction` 注册所有对外暴露的函数。
+
+### 21.2 函数签名
+
+每个原生函数的签名必须为：
+
+```cpp
+LangSlot MyFunction(LangModuleApi *api, LangSlot *args, int argc);
+```
+
+参数：
+- `api` — 模块 API 接口指针，用于创建值、操作容器、访问运行时功能
+- `args` — 参数数组，顺序与 A-Lang 调用侧一致
+- `argc` — 参数个数
+
+返回值：`LangSlot` 结构体，表示函数返回的值。
+
+### 21.3 LangSlot 类型系统
+
+`LangSlot` 是一个 C 结构体（trivially copyable），由类型标签和值联合体组成：
+
+```cpp
+typedef struct {
+  LangSlotType type;       // 类型标签
+  union {
+    int boolVal;           // LANG_SLOT_BOOL
+    long intVal;           // LANG_SLOT_INT
+    double floatVal;       // LANG_SLOT_FLOAT
+    const char *strVal;    // LANG_SLOT_STRING（strdup 的字符串，调用方负责释放）
+    void *ptrVal;          // LANG_SLOT_PTR / LANG_SLOT_FUNCTION
+    void *objVal;          // LANG_SLOT_OBJECT（GC 管理对象）
+  } value;
+} LangSlot;
+```
+
+可用的类型常量：
+- `LANG_SLOT_INVALID` — 未初始化
+- `LANG_SLOT_BOOL` — 布尔值（`value.boolVal`）
+- `LANG_SLOT_INT` — 整数值（`value.intVal`）
+- `LANG_SLOT_FLOAT` — 浮点值（`value.floatVal`）
+- `LANG_SLOT_STRING` — 字符串（`value.strVal`，strdup 的 `char*`）
+- `LANG_SLOT_PTR` — 不透明指针（`value.ptrVal`，不参与 GC）
+- `LANG_SLOT_OBJECT` — GC 管理对象（`value.objVal`，`Object*`）
+- `LANG_SLOT_VOID` — 空值
+- `LANG_SLOT_FUNCTION` — A-Lang 函数引用（`value.ptrVal`，`LangFuncRef*`）
+
+### 21.4 创建返回值：必须使用 Make* 函数
+
+原生函数的**返回值必须通过 `api->Make*` 工厂函数创建**。这是最重要的规则。
+
+#### 正确的做法
+
+```cpp
+// ✓ 正确：通过 Make* 工厂函数创建返回值
+static LangSlot MyFunc(LangModuleApi *api, LangSlot *args, int argc) {
+  return api->MakeInt(42);                          // 整数
+  return api->MakeFloat(3.14);                      // 浮点
+  return api->MakeString("hello");                  // 字符串
+  return api->MakeBool(true);                       // 布尔
+  return api->MakeVoid();                           // 空
+  return api->MakeObject(api);                      // 新对象
+  return api->MakeList(api);                        // 新列表
+  return api->MakeDict(api);                        // 新字典
+  return api->MakeSet(api);                         // 新集合
+  return api->MakePtr(ptr);                         // 不透明指针
+}
+```
+
+#### 错误的做法
+
+```cpp
+// ✗ 错误：直接返回 args[i]
+static LangSlot BadReturn(LangModuleApi *api, LangSlot *args, int argc) {
+  if (argc > 0 && args[0].type == LANG_SLOT_OBJECT) {
+    return args[0];  // 直接复制 LangSlot，绕过了引用计数管理！
+  }
+  return api->MakeVoid();
+}
+```
+
+#### 风险说明
+
+`LangSlot` 是一个没有析构函数的 C 结构体。当它被复制、传递或返回时，**不会自动调整 GC 引用计数**。`Make*` 函数内部会正确设置引用计数（`GcRef`），确保 GC 对象在原生函数调用期间不被回收。
+
+**直接返回 `args[i]`（不经过 `Make*`）的风险：**
+
+1. **对象过早释放**：返回的 LangSlot 不拥有独立的 GC 引用。VM 的 `ConvertAlangSlotToVmSlot` 在转换结果时会添加 `GcRef`（通过 `WrapObject`），但 VM 会假设此 `GcRef` 是**唯一**的引用。如果该对象原本只被 `args[i]` 的 LangSlot 引用（引用计数为 1），转换后的 VM Slot 会将其增加到 2。然而当 `CleanupLangSlotArgs` 释放 `args[i]` 的引用时，引用计数降为 1，导致对象泄漏（直到 GC 扫描回收）。更严重的是，defensive `GcUnref` 逻辑会将此引用过度递减，导致**引用计数归零 → RC 立即释放 → 后续 VM Slot 成为悬空指针 → use-after-free 崩溃**。
+
+2. **字符串双重释放**：直接返回 `args[i]`（类型 `LANG_SLOT_STRING`）会使字符串的 `strdup` 指针被两个 LangSlot 共享。当两个 LangSlot 都被清理时，会调用 `free()` 两次 → **double-free**。
+
+3. **函数引用双重释放**：直接返回 `args[i]`（类型 `LANG_SLOT_FUNCTION`）会使 `LangFuncRef*` 被两个 LangSlot 共享，导致 `delete` 两次 → **double-free**。
+
+**本质原因**：`LangSlot` 是纯 C 结构体，没有所有权语义。`Make*` 函数通过 `LangModuleApi` 内部机制（`GcRef`、`strdup`、`new`）为返回值建立独立的资源所有权。绕过 `Make*` 意味着绕过所有权管理，导致资源生命周期混乱。
+
+#### 正确返回参数值的方法
+
+如果需要返回参数值，必须通过 `Make*` 创建新值：
+
+```cpp
+static LangSlot ReturnArgSafely(LangModuleApi *api, LangSlot *args, int argc) {
+  if (argc < 1) return api->MakeVoid();
+
+  switch (args[0].type) {
+    case LANG_SLOT_INT:
+      return api->MakeInt(args[0].value.intVal);
+    case LANG_SLOT_FLOAT:
+      return api->MakeFloat(args[0].value.floatVal);
+    case LANG_SLOT_BOOL:
+      return api->MakeBool(args[0].value.boolVal);
+    case LANG_SLOT_STRING:
+      return api->MakeString(args[0].value.strVal);  // MakeString 内部会 strdup
+    case LANG_SLOT_OBJECT:
+      // 需要返回对象时，创建一个新对象并复制属性
+      return api->MakeVoid();  // 或通过其他方式返回
+    default:
+      return api->MakeVoid();
+  }
+}
+```
+
+### 21.5 创建和操作对象
+
+#### 创建对象并设置属性
+
+```cpp
+static LangSlot MakePerson(LangModuleApi *api, LangSlot *args, int argc) {
+  LangSlot obj = api->MakeObject(api);
+  api->SetAttr(api, obj.value.objVal, "name", api->MakeString("Alice"));
+  api->SetAttr(api, obj.value.objVal, "age", api->MakeInt(30));
+  return obj;
+}
+```
+
+#### 创建列表
+
+```cpp
+static LangSlot MakeNumberList(LangModuleApi *api, LangSlot *args, int argc) {
+  long n = (argc > 0 && args[0].type == LANG_SLOT_INT) ? args[0].value.intVal : 10;
+  LangSlot list = api->MakeList(api);
+  for (long i = 0; i < n; ++i) {
+    api->ListAppend(api, &list, api->MakeInt(i));
+  }
+  return list;
+}
+```
+
+#### 创建字典
+
+```cpp
+static LangSlot MakeConfig(LangModuleApi *api, LangSlot *args, int argc) {
+  LangSlot dict = api->MakeDict(api);
+  api->DictPut(api, &dict, api->MakeString("host"), api->MakeString("localhost"));
+  api->DictPut(api, &dict, api->MakeString("port"), api->MakeInt(8080));
+  return dict;
+}
+```
+
+#### 创建集合
+
+```cpp
+static LangSlot MakeIdSet(LangModuleApi *api, LangSlot *args, int argc) {
+  LangSlot set = api->MakeSet(api);
+  api->SetAdd(api, &set, api->MakeInt(1));
+  api->SetAdd(api, &set, api->MakeInt(2));
+  api->SetAdd(api, &set, api->MakeInt(3));
+  return set;
+}
+```
+
+### 21.6 字符串所有权规则
+
+`LANG_SLOT_STRING` 类型的字符串通过 `strdup` 复制传入。所有权规则：
+
+1. **`api->MakeString(str)`**：内部 `strdup` 传入的 `str`，返回的 LangSlot 拥有该副本的所有权。VM 在转换结果时会释放这个 `strdup` 的副本
+2. **参数中的字符串**：`args[i].value.strVal` 是 VM 通过 `strdup` 创建的副本，模块可以安全读取
+3. **模块不应直接释放参数字符串**：参数清理由 VM 的 `CleanupLangSlotArgs` 自动处理
+4. **返回参数字符串**：必须通过 `api->MakeString(args[i].value.strVal)` 创建新的 `strdup` 副本，不要直接返回 `args[i]`
+
+### 21.7 GC 引用计数规则
+
+`LANG_SLOT_OBJECT` 类型的对象由 GC 管理。引用计数规则：
+
+1. **`api->MakeObject(api)`**：创建新对象并增加一次 GC 引用（`GcRef`）。返回的 LangSlot 拥有此引用
+2. **参数中的对象**：`args[i].value.objVal` 已由 VM 的 `ConvertVmSlotToAlangSlot` 增加了 `GcRef`，模块可以安全使用
+3. **模块内部临时对象**：通过 `MakeObject` 创建的临时对象如果不返回给调用方，其 GC 引用不会被显式释放。这些对象会在下次 GC 扫描时被回收
+4. **GC 安全性**：`MakeObject` 创建的对象在返回调用方之前保持活跃。如果在 `MakeObject` 和 `return` 之间触发了 GC（例如通过大量 ListAppend 分配），新对象可能被回收。但 `MakeObject` 在创建时设置 `marked = true`，GC 扫描不会回收标记为 true 的对象。**重要**：如果模块在 `MakeObject` 之后长时间持有对象引用而不返回，且期间触发了 GC 扫描，对象可能被取消标记 → 在下次扫描时被回收。对于这种情况，应使用 `api->RetainObject`/`api->ReleaseObject`（见 21.8 节）
+5. **不要直接使用 `GcRef`/`GcUnref`**：这些是内部 API，模块不应直接调用。所有引用管理通过 `Make*` 和 `CleanupLangSlotArgs` 自动完成
+
+### 21.8 CallFunction 和 RetainObject/ReleaseObject
+
+模块可以通过 `api->CallFunction` 调用 A-Lang 函数：
+
+```cpp
+static LangSlot CallALangFunc(LangModuleApi *api, LangSlot *args, int argc) {
+  // args[0] 是一个 A-Lang 函数
+  LangSlot func = api->MakeFunction(api, args[0]);
+  LangSlot callArgs[2] = { api->MakeInt(1), api->MakeInt(2) };
+  LangSlot result = api->CallFunction(api, func, callArgs, 2);
+  api->FreeFunction(api, func);
+  return result;
+}
+```
+
+**重要**：`CallFunction` 返回的 `LangSlot` 中的对象引用计数可能为 0（当 VM 内部 Slot 在函数返回后销毁时）。如果需要在 `CallFunction` 返回的结果上提取属性，必须先 `RetainObject`，用完后 `ReleaseObject`：
+
+```cpp
+LangSlot result = api->CallFunction(api, func, callArgs, 2);
+if (result.type == LANG_SLOT_OBJECT) {
+  api->RetainObject(api, result.value.objVal);     // 防止 GC 回收
+  // ... 访问 result.value.objVal 的属性 ...
+  LangSlot name = api->GetAttr(api, result.value.objVal, "name");
+  // ... 使用 name ...
+  api->ReleaseObject(api, result.value.objVal);    // 释放临时保留
+}
+return result;  // 正常返回 result，VM 会处理引用
+```
+
+### 21.9 协程支持（yield）
+
+原生模块可以支持协程 yield，用于异步操作。基本模式：
+
+```cpp
+// 异步上下文结构体
+struct MyAsyncCtx {
+  LangModuleApi *api;
+  void *coro;       // api->heapFrame
+  int someData;
+};
+
+// 回调函数：操作完成时恢复协程
+static void OnComplete(void *ctx) {
+  auto *mc = (MyAsyncCtx *)ctx;
+  mc->api->CoroUnblock(mc->api, mc->coro, mc);
+  if (mc->api->StopEventLoop != nullptr) {
+    mc->api->StopEventLoop(mc->api->GetEventLoop());
+  }
+}
+
+// 原生函数
+static LangSlot MyAsyncFunc(LangModuleApi *api, LangSlot *args, int argc) {
+  // 恢复路径：返回结果
+  if (api->resumeContext != nullptr) {
+    auto *ctx = (MyAsyncCtx *)api->resumeContext;
+    LangSlot result = api->MakeString(ctx->someData ? "done" : "");
+    delete ctx;
+    return result;
+  }
+
+  // 首次调用：启动异步操作并 yield
+  auto *ctx = new MyAsyncCtx{api, api->heapFrame, 42};
+  StartAsyncOperation(ctx);            // 启动异步
+  api->CoroBlock(api, ctx);            // yield
+  return api->MakeVoid();              // yield 路径的返回值（会被丢弃）
+}
+```
+
+**yield 路径说明**：
+- `CoroBlock` 设置协程状态为 `CORO_WAITING`，暂停当前协程
+- 之后返回的 `LangSlot`（通常是 `MakeVoid()` 或 `MakeString("")`）会被 VM 丢弃（走 yield 路径）。协程恢复后，指令重新派发，函数被再次调用
+- 第二次调用时 `api->resumeContext != nullptr`，函数进入恢复路径，返回真正的结果
+
+### 21.10 错误处理
+
+使用 `api->ThrowError` 抛出可捕获的运行时错误：
+
+```cpp
+static LangSlot SafeDivide(LangModuleApi *api, LangSlot *args, int argc) {
+  if (argc < 2 || args[0].type != LANG_SLOT_INT || args[1].type != LANG_SLOT_INT) {
+    api->ThrowError(api, "divide requires two integers");
+    return api->MakeVoid();  // ThrowError 不返回，此行不会执行
+  }
+  if (args[1].value.intVal == 0) {
+    api->ThrowError(api, "division by zero");
+    return api->MakeVoid();
+  }
+  return api->MakeInt(args[0].value.intVal / args[1].value.intVal);
+}
+```
+
+`ThrowError` 会抛出一个可在 A-Lang 侧通过 `try`/`catch` 捕获的异常。
+
+### 21.11 完整示例
+
+以下是一个完整的原生模块示例：
+
+```cpp
+// my_module.cc
+#include "lang_module.h"
+#include <cstring>
+
+static LangSlot Hello(LangModuleApi *api, LangSlot *args, int argc) {
+  const char *name = (argc > 0 && args[0].type == LANG_SLOT_STRING)
+                     ? args[0].value.strVal : "world";
+  char buf[256];
+  snprintf(buf, sizeof(buf), "Hello, %s!", name);
+  return api->MakeString(buf);
+}
+
+static LangSlot MakePerson(LangModuleApi *api, LangSlot *args, int argc) {
+  LangSlot obj = api->MakeObject(api);
+  api->SetAttr(api, obj.value.objVal, "name",
+               (argc > 0) ? args[0] : api->MakeString("unknown"));
+  api->SetAttr(api, obj.value.objVal, "score", api->MakeInt(100));
+  return obj;
+}
+
+AL_API int LangModuleInit(LangModuleApi *api) {
+  api->RegisterFunction(api, "hello", (LangNativeFunc)Hello, 1);
+  api->RegisterFunction(api, "makePerson", (LangNativeFunc)MakePerson, 1);
+  return 0;
+}
+```
+
+编译：
+```bash
+g++ -shared -fPIC -o libmy_module.so my_module.cc -I/path/to/lang/api
+```
+
+在 A-Lang 中使用：
+```
+import my_module
+
+msg = my_module.hello("Alice")
+assert(msg == "Hello, Alice!")
+
+p = my_module.makePerson("Bob")
+assert(p.name == "Bob")
+assert(p.score == 100)
+```
+
+---
+
+## 22. 版本信息
 
 - **语言版本**: 1.0
-- **文档最后更新**: 2026-06-05
+- **文档最后更新**: 2026-07-10
 - **实现状态**: 核心特性已实现。
 
 ---
