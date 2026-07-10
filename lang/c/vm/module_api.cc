@@ -640,6 +640,22 @@ static void ApiReleaseObject(LangModuleApi *api, void *objPtr) {
   }
 }
 
+void FreeLangSlotFunction(LangSlot &slot) {
+  if (slot.type == LANG_SLOT_FUNCTION && slot.value.ptrVal != nullptr) {
+    auto *ref = static_cast<LangFuncRef *>(slot.value.ptrVal);
+    if (s_freedLangResources.find(ref) == s_freedLangResources.end()) {
+      delete ref;
+    }
+    slot.value.ptrVal = nullptr;
+  }
+}
+
+void GcTraceCallResultRetainers(GcCollector &gc) {
+  for (auto *obj : s_callResultRetainer) {
+    gc.TraceObject(reinterpret_cast<GcHeader *>(obj));
+  }
+}
+
 // ========== ApiThrowError ==========
 
 static void ApiThrowError(LangModuleApi *api, const char *msg) {

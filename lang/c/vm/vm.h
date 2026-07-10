@@ -1527,6 +1527,8 @@ Slot ConvertAlangSlotToVmSlot(VM *vm, const LangSlot &aslot);
 void CleanupUnconsumedArgs(LangSlot *args, size_t count);
 void FreeLangSlotString(const char *str);
 void ConsumeLangSlotGCRef(const LangSlot &resultSlot, const LangSlot *alangArgs, size_t argsSize);
+void FreeLangSlotFunction(LangSlot &slot);
+void GcTraceCallResultRetainers(GcCollector &gc);
 void PushLangSlotScope();
 void PopLangSlotScope();
 

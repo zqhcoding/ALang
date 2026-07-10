@@ -3717,6 +3717,9 @@ void VM::GcMarkRoots() {
       }
     }
   }
+
+  // 9. CallFunction auto-retainer objects (thread_local in module_api.cc)
+  GcTraceCallResultRetainers(gc);
 }
 
 // Load the constants by index from const pool.
@@ -4511,6 +4514,7 @@ void VM::InstDoCall(ssize_t offset) {
       if (resultSlot.type == LANG_SLOT_STRING) {
         FreeLangSlotString(resultSlot.value.strVal);
       }
+      FreeLangSlotFunction(resultSlot);
       ConsumeLangSlotGCRef(resultSlot, alangArgs.data(), argsSize);
       CleanupUnconsumedArgs(alangArgs.data(), argsSize);
       // ~LangSlotScopeGuard calls PopLangSlotScope()
@@ -7584,6 +7588,7 @@ void VM::InstCallMethod(ssize_t offset) {
       if (resultSlot.type == LANG_SLOT_STRING) {
         FreeLangSlotString(resultSlot.value.strVal);
       }
+      FreeLangSlotFunction(resultSlot);
       ConsumeLangSlotGCRef(resultSlot, alangArgs.data(), argsSize);
       CleanupUnconsumedArgs(alangArgs.data(), argsSize);
       // ~LangSlotScopeGuard calls PopLangSlotScope()
