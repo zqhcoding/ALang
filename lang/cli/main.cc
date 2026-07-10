@@ -93,6 +93,9 @@ LoadedModules LoadAlcWithDependencies(const std::string &alcPath, const struct a
     if (!modAlcPath.empty() && modCache->IsValid(modAlcPath, "", true) &&
         modCache->Load(modAlcPath, modCodes, modHeader)) {
       result.moduleCodesMap[modName] = modCodes;
+      // Restabilize string pointers into the copy's own stringPool
+      // (the original modCodes goes out of scope, invalidating its stringPool)
+      compiler::Compiler::StabilizeModuleCodes(result.moduleCodesMap[modName]);
       result.cachePool.push_back(std::move(modCache));
       for (const auto &dep : modHeader.dependencies) {
         if (!loadedModules.count(dep)) {

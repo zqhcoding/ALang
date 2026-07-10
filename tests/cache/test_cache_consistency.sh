@@ -348,6 +348,120 @@ assert_output "After both invalidated" "main_v2_mod_v2" "$OUT_AFTER"
 assert_output "New cache load" "main_v2_mod_v2" "$OUT_CACHE"
 
 # =====================================================================
+# Test 10: Standalone .alc execution — simple module import
+# =====================================================================
+echo "Test 10: Standalone .alc execution — simple module import"
+
+cat > "$TEST_DIR/t10_main.al" <<'EOF'
+import t10_helper
+<: t10_helper.msg
+<: t10_helper.val
+<: "\n"
+EOF
+
+cat > "$TEST_DIR/t10_helper.al" <<'EOF'
+msg = "alc_works"
+val = 123
+EOF
+
+clear_cache
+
+# Run .al first to create .alc cache
+OUT_AL=$(run_alang "$TEST_DIR/t10_main.al")
+
+# Verify .al run works
+assert_output "t10 .al run" "alc_works123" "$OUT_AL"
+
+# Now rename .al files to simulate .alc-only environment
+mv "$TEST_DIR/t10_main.al" "$TEST_DIR/t10_main.al.bak"
+mv "$TEST_DIR/t10_helper.al" "$TEST_DIR/t10_helper.al.bak"
+
+# Run .alc file directly
+OUT_ALC=$(run_alang "$TEST_DIR/.alc/t10_main.alc")
+
+mv "$TEST_DIR/t10_main.al.bak" "$TEST_DIR/t10_main.al"
+mv "$TEST_DIR/t10_helper.al.bak" "$TEST_DIR/t10_helper.al"
+
+assert_output "t10 standalone .alc" "alc_works123" "$OUT_ALC"
+
+# =====================================================================
+# Test 11: Standalone .alc execution — hierarchical module import
+# =====================================================================
+echo "Test 11: Standalone .alc execution — hierarchical module import"
+
+mkdir -p "$TEST_DIR/subpkg"
+
+cat > "$TEST_DIR/t11_main.al" <<'EOF'
+import subpkg/t11_helper
+<: t11_helper.greet
+<: t11_helper.num
+<: "\n"
+EOF
+
+cat > "$TEST_DIR/subpkg/t11_helper.al" <<'EOF'
+greet = "hi_from_sub"
+num = 456
+EOF
+
+clear_cache
+
+OUT_AL=$(run_alang "$TEST_DIR/t11_main.al")
+assert_output "t11 .al run" "hi_from_sub456" "$OUT_AL"
+
+mv "$TEST_DIR/t11_main.al" "$TEST_DIR/t11_main.al.bak"
+mv "$TEST_DIR/subpkg/t11_helper.al" "$TEST_DIR/subpkg/t11_helper.al.bak"
+
+OUT_ALC=$(run_alang "$TEST_DIR/.alc/t11_main.alc")
+
+mv "$TEST_DIR/t11_main.al.bak" "$TEST_DIR/t11_main.al"
+mv "$TEST_DIR/subpkg/t11_helper.al.bak" "$TEST_DIR/subpkg/t11_helper.al"
+rmdir "$TEST_DIR/subpkg" 2>/dev/null || true
+
+assert_output "t11 standalone .alc (hierarchical)" "hi_from_sub456" "$OUT_ALC"
+
+# =====================================================================
+# Test 12: Standalone .alc execution — transitive dependencies (A imports B, B imports C)
+# =====================================================================
+echo "Test 12: Standalone .alc execution — transitive dependencies"
+
+mkdir -p "$TEST_DIR/lib"
+
+cat > "$TEST_DIR/t12_main.al" <<'EOF'
+import lib/t12_mid
+<: t12_mid.getVal()
+<: "\n"
+EOF
+
+cat > "$TEST_DIR/lib/t12_mid.al" <<'EOF'
+import lib/t12_deep
+function getVal() {
+    return t12_deep.deepVal
+}
+EOF
+
+cat > "$TEST_DIR/lib/t12_deep.al" <<'EOF'
+deepVal = 789
+EOF
+
+clear_cache
+
+OUT_AL=$(run_alang "$TEST_DIR/t12_main.al")
+assert_output "t12 .al run" "789" "$OUT_AL"
+
+mv "$TEST_DIR/t12_main.al" "$TEST_DIR/t12_main.al.bak"
+mv "$TEST_DIR/lib/t12_mid.al" "$TEST_DIR/lib/t12_mid.al.bak"
+mv "$TEST_DIR/lib/t12_deep.al" "$TEST_DIR/lib/t12_deep.al.bak"
+
+OUT_ALC=$(run_alang "$TEST_DIR/.alc/t12_main.alc")
+
+mv "$TEST_DIR/t12_main.al.bak" "$TEST_DIR/t12_main.al"
+mv "$TEST_DIR/lib/t12_mid.al.bak" "$TEST_DIR/lib/t12_mid.al"
+mv "$TEST_DIR/lib/t12_deep.al.bak" "$TEST_DIR/lib/t12_deep.al"
+rmdir "$TEST_DIR/lib" 2>/dev/null || true
+
+assert_output "t12 standalone .alc (transitive)" "789" "$OUT_ALC"
+
+# =====================================================================
 # Summary
 # =====================================================================
 echo ""

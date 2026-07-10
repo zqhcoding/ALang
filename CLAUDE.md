@@ -104,7 +104,11 @@ When encountering crashes, segfaults, heap corruptions, or other serious runtime
 4. `git commit` (only your modified files)
 5. Move to next subtask
 
-**.alc cache rule:** When modifying compiler or VM code paths (compiler.cc, vm.cc, instruction.list, etc.), always delete `.alc` cache files before reproducing bugs: `find . -name "*.alc" -type f -delete`. Stale `.alc` files cache compiled bytecode and will mask changes to compilation behavior.
+**.alc cache rule:** When modifying compiler or VM code paths (compiler.cc, vm.cc, instruction.list, etc.), stale `.alc` cache files may mask changes. To clear caches:
+  - Safe: delete only entry-directory caches — `rm -rf <entry_dir>/.alc` (e.g., `rm -rf agent/lama/.alc`)
+  - Safe: delete per-test caches — `rm -rf tests/<category>/.alc`
+  - **NEVER** run `find . -name "*.alc" -type f -delete` — this destroys pre-compiled standard library modules (e.g., `stdlib/.alc/logging.alc`, `.al/lib/logging.alc`) that have no `.al` source equivalent.
+  - Pre-compiled stdlib `.alc` files (under `stdlib/.alc/`, `.al/lib/`) must never be deleted.
 
 **Code modification rules (IMPORTANT):**
 - For speculative/guess-based code changes: if verification shows no effect, REVERT the change immediately
