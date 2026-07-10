@@ -7145,6 +7145,26 @@ static LangSlot BadReturn(LangModuleApi *api, LangSlot *args, int argc) {
 
 **本质原因**：`LangSlot` 是纯 C 结构体，没有所有权语义。`Make*` 函数通过 `LangModuleApi` 内部机制（`GcRef`、`strdup`、`new`）为返回值建立独立的资源所有权。绕过 `Make*` 意味着绕过所有权管理，导致资源生命周期混乱。
 
+#### 安全使用 `args[i]` 的例外：容器操作函数
+
+以下 `LangModuleApi` 函数**可以安全地接受 `args[i]`**，因为它们在内部通过 `ConvertAlangSlotToVmSlot` 正确处理了引用计数和字符串所有权：
+
+```cpp
+// ✓ 安全：SetAttr 内部调用 ConvertAlangSlotToVmSlot（为对象 +1 GcRef，为字符串 strdup）
+api->SetAttr(api, obj.value.objVal, "ref", args[0]);
+
+// ✓ 安全：ListAppend 内部同样处理
+api->ListAppend(api, &list, args[1]);
+
+// ✓ 安全：DictPut 内部同样处理
+api->DictPut(api, &dict, api->MakeString("key"), args[2]);
+
+// ✓ 安全：SetAdd 内部同样处理
+api->SetAdd(api, &set, args[3]);
+```
+
+这些函数是例外，因为它们不返回 `LangSlot`，而是将参数值存入容器。容器中存储的 `Slot` 拥有独立的 `GcRef`，而原始 `args[i]` 的引用由 `CleanupLangSlotArgs` 正常释放。
+
 #### 正确返回参数值的方法
 
 如果需要返回参数值，必须通过 `Make*` 创建新值：

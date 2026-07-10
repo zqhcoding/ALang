@@ -162,7 +162,63 @@ static LangSlot NativeMakeTempObjects(LangModuleApi *api, LangSlot *args, int ar
   return api->MakeInt(count);
 }
 
+// yield_make_object() — yields (CoroBlock), then creates and returns an object
+// on resume. Tests the coroutine yield path in InstDoCall for object-returning
+// native functions. Uses a zero-delay timer to unblock.
+struct YieldObjCtx {
+  LangModuleApi *api;
+  void *coro;
+};
 
+static void OnYieldPostUnblock(void *ctx) {
+  auto *data = static_cast<YieldObjCtx *>(ctx);
+  data->api->CoroUnblock(data->api, data->coro, data);
+  if (data->api->StopEventLoop != nullptr) {
+    data->api->StopEventLoop(data->api->GetEventLoop());
+  }
+}
+
+static LangSlot NativeYieldMakeObject(LangModuleApi *api, LangSlot *args, int argc) {
+  (void)args;
+  (void)argc;
+  // Second call (resume): return the created object
+  if (api->resumeContext != nullptr) {
+    auto *ctx = static_cast<YieldObjCtx *>(api->resumeContext);
+    LangSlot obj = api->MakeObject(api);
+    api->SetAttr(api, obj.value.objVal, "value", api->MakeInt(42));
+    delete ctx;
+    return obj;
+  }
+  // First call: schedule unblock via posted callback (processed by
+  // LangEventLoopProcessPosts, no timer needed) and yield.
+  auto *ctx = new YieldObjCtx{api, api->heapFrame};
+  api->PostEventLoopCallback(api->GetEventLoop(), OnYieldPostUnblock, ctx);
+  api->CoroBlock(api, ctx);
+  return api->MakeVoid();
+}
+
+// call_func(func, ...) — calls an A-Lang function (args[0]) with remaining
+// args. Tests the CallFunction API.
+static LangSlot NativeCallFunc(LangModuleApi *api, LangSlot *args, int argc) {
+  if (argc < 1 || args[0].type != LANG_SLOT_FUNCTION) {
+    return api->MakeVoid();
+  }
+  LangSlot func = api->MakeFunction(api, args[0]);
+  LangSlot *callArgs = (argc > 1) ? &args[1] : nullptr;
+  int callArgc = (argc > 1) ? (argc - 1) : 0;
+  LangSlot result = api->CallFunction(api, func, callArgs, callArgc);
+  api->FreeFunction(api, func);
+  return result;
+}
+
+// make_obj_42() — creates a simple object with value=42. Used with call_func.
+static LangSlot NativeMakeObj42(LangModuleApi *api, LangSlot *args, int argc) {
+  (void)args;
+  (void)argc;
+  LangSlot obj = api->MakeObject(api);
+  api->SetAttr(api, obj.value.objVal, "value", api->MakeInt(42));
+  return obj;
+}
 
 AL_API int LangModuleInit(LangModuleApi *api) {
   api->RegisterFunction(api, "add", (LangNativeFunc)NativeAdd, 2);
@@ -178,5 +234,8 @@ AL_API int LangModuleInit(LangModuleApi *api) {
   api->RegisterFunction(api, "return_arg_as_object", (LangNativeFunc)NativeReturnArgAsObject, 1);
   api->RegisterFunction(api, "make_linked_obj", (LangNativeFunc)NativeMakeLinkedObject, 1);
   api->RegisterFunction(api, "make_temp_objs", (LangNativeFunc)NativeMakeTempObjects, 1);
+  api->RegisterFunction(api, "yield_make_object", (LangNativeFunc)NativeYieldMakeObject, 0);
+  api->RegisterFunction(api, "call_func", (LangNativeFunc)NativeCallFunc, -1);
+  api->RegisterFunction(api, "make_obj_42", (LangNativeFunc)NativeMakeObj42, 0);
   return 0;
 }

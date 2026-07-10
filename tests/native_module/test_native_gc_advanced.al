@@ -134,4 +134,29 @@ for i : range(50) {
 voidResult = testNativeMod.return_arg_as_object(42)
 assert(voidResult == void)
 
+# ============================================================
+# 12. Coroutine yield path: native function yields then creates object
+# Tests the yield path in InstDoCall/InstCallMethod for object-returning
+# native functions. Uses NativeYieldMakeObject which yields via
+# CoroBlock (0-delay timer unblock) and creates object on resume.
+# ============================================================
+function testYieldGC() {
+    obj = testNativeMod.yield_make_object()
+    assert(obj.value == 42)
+    return obj
+}
+coResult = co testYieldGC()
+ret = coResult.result
+assert(ret.value == 42)
+
+# ============================================================
+# 13. CallFunction: native module calls an A-Lang function
+# Tests the CallFunction API with a function that returns an object.
+# ============================================================
+function makeObj42() {
+    return testNativeMod.make_obj_42()
+}
+called = testNativeMod.call_func(makeObj42)
+assert(called.value == 42)
+
 <: "All advanced native GC tests passed"

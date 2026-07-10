@@ -105,6 +105,22 @@ void CleanupUnconsumedArgs(LangSlot *args, size_t count) {
   s_freedLangResources.clear();
 }
 
+void ConsumeLangSlotGCRef(const LangSlot &resultSlot, const LangSlot *alangArgs, size_t argsSize) {
+  if (resultSlot.type == LANG_SLOT_OBJECT && resultSlot.value.objVal != nullptr) {
+    bool isNewObject = true;
+    for (size_t ai = 0; ai < argsSize; ++ai) {
+      if (alangArgs[ai].type == LANG_SLOT_OBJECT &&
+          alangArgs[ai].value.objVal == resultSlot.value.objVal) {
+        isNewObject = false;
+        break;
+      }
+    }
+    if (isNewObject) {
+      GcUnref(reinterpret_cast<GcHeader *>(resultSlot.value.objVal));
+    }
+  }
+}
+
 // ========== Slot conversion ==========
 
 LangSlot ConvertVmSlotToAlangSlot(VM *vm, const Slot &slot) {
