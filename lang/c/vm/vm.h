@@ -1035,6 +1035,11 @@ class VM {
   const std::string &filename() const;
 
  public:
+  const std::vector<std::string> &GetScriptOpts() const { return scriptOpts_; }
+  const std::string &GetScriptFilename() const { return scriptFilename_; }
+  void SetScriptOpts(const std::vector<std::string> &opts) { scriptOpts_ = opts; }
+  void SetScriptFilename(const std::string &fn) { scriptFilename_ = fn; }
+
   int GetCurrentLineno() {
     if (frame_ != nullptr && frame_->pc > 0 && frame_->pc <= insts().size()) {
       return insts()[frame_->pc - 1].lineno;
@@ -1208,6 +1213,9 @@ class VM {
 
   bool singleFunctionMode_{false};
   std::unordered_map<size_t, Slot> moduleCache_;
+
+  std::vector<std::string> scriptOpts_;
+  std::string scriptFilename_;
 
   // Flag for threaded dispatch: set by InstReturnVal when it may trigger module-level exit
   bool moduleReturnedFlag_{false};

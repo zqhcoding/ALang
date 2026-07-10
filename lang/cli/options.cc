@@ -20,70 +20,15 @@
 #include <cstring>
 #include <iostream>
 
-/* ...snippet
-
-We now use the first four fields in ARGP, so here's a description of them:
-  OPTIONS  -- A pointer to a vector of struct argp_option (see below)
-  PARSER   -- A function to parse a single option, called by argp
-  ARGS_DOC -- A string describing how the non-option arguments should look
-  DOC      -- A descriptive string about this program; if it contains a
-              vertical tab character (\v), the part after it will be
-              printed *following* the options
-
-The function PARSER takes the following arguments:
-  KEY  -- An integer specifying which option this is (taken
-          from the KEY field in each struct argp_option), or
-          a special key specifying something else; the only
-          special keys we use here are ARGP_KEY_ARG, meaning
-          a non-option argument, and ARGP_KEY_END, meaning
-          that all arguments have been parsed
-  ARG  -- For an option KEY, the string value of its
-          argument, or NULL if it has none
-  STATE-- A pointer to a struct argp_state, containing
-          various useful information about the parsing state; used here
-          are the INPUT field, which reflects the INPUT argument to
-          argp_parse, and the ARG_NUM field, which is the number of the
-          current non-option argument being parsed
-It should return either 0, meaning success, ARGP_ERR_UNKNOWN, meaning the
-given KEY wasn't recognized, or an errno value indicating some other
-error.
-
-Note that in this example, main uses a structure to communicate with the
-parse_opt function, a pointer to which it passes in the INPUT argument to
-argp_parse.  Of course, it's also possible to use global variables
-instead, but this is somewhat more flexible.
-
-The OPTIONS field contains a pointer to a vector of struct argp_option's;
-that structure has the following fields (if you assign your option
-structures using array initialization like this example, unspecified
-fields will be defaulted to 0, and need not be specified):
-  NAME   -- The name of this option's long option (may be zero)
-  KEY    -- The KEY to pass to the PARSER function when parsing this option,
-            *and* the name of this option's short option, if it is a
-            printable ascii character
-  ARG    -- The name of this option's argument, if any
-  FLAGS  -- Flags describing this option; some of them are:
-              OPTION_ARG_OPTIONAL -- The argument to this option is optional
-              OPTION_ALIAS        -- This option is an alias for the
-                                      previous option
-              OPTION_HIDDEN       -- Don't show this option in --help output
-  DOC    -- A documentation string for this option, shown in --help output
-
-An options vector should be terminated by an option with all fields zero.*/
-
 #ifndef LANG_VERSION
 #error "LANG_VERSION not defined. Set it via cmake -DLANG_VERSION=<version> in build.sh"
 #endif
 const char *argp_program_version = "Λ-Lang " LANG_VERSION;
 const char *argp_program_bug_address = "<zqhcoder@gmail.com>";
 
-/* Program documentation. */
 static char doc[] = "Λ-Lang -- a program to compile and run Λ-Lang codes.";
+static char args_doc[] = "[*.al or 'code string'] [-- script-options...]";
 
-/* A description of the arguments we accept. */
-static char args_doc[] = "[*.al or 'code string']"; /* Auto-detected: .al file or code string */
-
-/* The options we provide. */
 static struct argp_option options[] = {
   {"verbose", 'v', 0, 0, "Print verbose output (tokens, AST, bytecode). Equivalent to -l -p -c"},
   {"silent", 's', 0, 0, "Don't print compile output. Opposite of -v"},
@@ -107,10 +52,7 @@ static struct argp_option options[] = {
   {"version", 'V', 0, 0, "Show program version"},
   {0}};
 
-/* Parse a single option. */
 static error_t ParseOption(int key, char *arg, struct argp_state *state) {
-  /* Get the input argument from argp_parse, which we
-     know is a pointer to our arguments structure. */
   struct arguments *arguments = (struct arguments *)state->input;
   LOG_OUT << "key: " << std::hex << key;
   switch (key) {
@@ -145,7 +87,7 @@ static error_t ParseOption(int key, char *arg, struct argp_state *state) {
 
     case 'e':
       arguments->emitC = true;
-      arguments->interpret = false; /* Disable VM when emitting C */
+      arguments->interpret = false;
       break;
     case 'C':
       arguments->compileC = true;
@@ -154,32 +96,32 @@ static error_t ParseOption(int key, char *arg, struct argp_state *state) {
       arguments->cOutput = arg;
       break;
 
-    case 1: /* --run-c special key */
+    case 1:
       arguments->runC = true;
       break;
 
-    case 2: /* --code option */
+    case 2:
       arguments->codeString = arg;
       break;
 
-    case 'b': /* --bytecode-cache option */
+    case 'b':
       arguments->bytecodeCache = strcmp(arg, "disable") == 0 || strcmp(arg, "0") == 0 ? false : true;
       break;
 
-    case 'f': /* --from-cache option */
+    case 'f':
       arguments->fromCache = true;
       break;
 
-    case 'B': /* --bundle option */
+    case 'B':
       arguments->createBundle = true;
-      arguments->interpret = false; /* Don't run VM when creating bundle */
+      arguments->interpret = false;
       break;
 
-    case 3: /* --bundle-output option */
+    case 3:
       arguments->bundleOutput = arg;
       break;
 
-    case 'V': /* --version option */
+    case 'V':
       std::cout << argp_program_version << std::endl;
       exit(0);
 
@@ -192,15 +134,13 @@ static error_t ParseOption(int key, char *arg, struct argp_state *state) {
     case ARGP_KEY_ARG:
       LOG_OUT << "state->arg_num: " << state->arg_num;
       if (state->arg_num >= 1) {
-        /* Too many arguments. */
         argp_usage(state);
       }
-      arguments->args[state->arg_num] = arg;
+      arguments->scriptFile = arg;
       break;
 
     case ARGP_KEY_END:
       if (state->arg_num < 1 && arguments->codeString == nullptr) {
-        /* Not enough arguments and no code string provided. */
         argp_usage(state);
       }
       break;
@@ -208,19 +148,68 @@ static error_t ParseOption(int key, char *arg, struct argp_state *state) {
     default:
       return ARGP_ERR_UNKNOWN;
   }
-  LOG_OUT << "args: " << arguments->args[0] << ", " << arguments->lex << ", " << arguments->parse << ", "
+  LOG_OUT << "scriptFile: " << arguments->scriptFile << ", " << arguments->lex << ", " << arguments->parse << ", "
           << arguments->compile << ", " << arguments->interpret << ", " << arguments->output;
   return 0;
 }
 
-/* Our argp parser. */
 static struct argp argp = {options, ParseOption, args_doc, doc};
+
+static bool ShortOptionTakesArg(char c) { return c == 'r' || c == 'o' || c == 'O' || c == 'b'; }
+
+static bool LongOptionTakesArg(const char *name) {
+  return strcmp(name, "run") == 0 || strcmp(name, "interpret") == 0 || strcmp(name, "output") == 0 ||
+         strcmp(name, "c-output") == 0 || strcmp(name, "code") == 0 || strcmp(name, "bytecode-cache") == 0 ||
+         strcmp(name, "bundle-output") == 0;
+}
+
+static int FindArgBoundary(int argc, char **argv) {
+  for (int i = 1; i < argc; ++i) {
+    if (strcmp(argv[i], "--") == 0) {
+      return i;
+    }
+
+    if (argv[i][0] == '-' && argv[i][1] == '-') {
+      if (argv[i][2] != '\0') {
+        const char *eqPos = strchr(argv[i], '=');
+        if (eqPos != nullptr) {
+          continue;
+        }
+        std::string nameOnly = std::string(argv[i] + 2);
+        if (LongOptionTakesArg(nameOnly.c_str()) && i + 1 < argc) {
+          ++i;
+        }
+      }
+      continue;
+    }
+
+    if (argv[i][0] == '-' && argv[i][1] != '-' && argv[i][1] != '\0') {
+      bool hasInlineArg = (argv[i][2] != '\0');
+      if (!hasInlineArg) {
+        bool anyTakesArg = false;
+        for (size_t j = 1; argv[i][j] != '\0'; ++j) {
+          if (ShortOptionTakesArg(argv[i][j])) {
+            anyTakesArg = true;
+            break;
+          }
+        }
+        if (anyTakesArg && i + 1 < argc) {
+          ++i;
+        }
+      }
+      continue;
+    }
+
+    return i + 1;
+  }
+
+  return argc;
+}
 
 struct arguments GetOptions(int argc, char **argv) {
   struct arguments arguments = {0};
 
-  /* Default values. */
-  arguments.args[0] = "?";
+  arguments.scriptFile = "?";
   arguments.lex = false;
   arguments.parse = false;
   arguments.compile = false;
@@ -233,11 +222,27 @@ struct arguments GetOptions(int argc, char **argv) {
   arguments.runC = false;
   arguments.cOutput = nullptr;
   arguments.codeString = nullptr;
-  arguments.bytecodeCache = true; /* Default: enabled */
+  arguments.bytecodeCache = true;
   arguments.fromCache = false;
   arguments.createBundle = false;
   arguments.bundleOutput = nullptr;
 
-  argp_parse(&argp, argc, argv, 0, 0, &arguments);
+  int boundary = FindArgBoundary(argc, argv);
+
+  int scriptArgStart = boundary;
+  if (boundary < argc && strcmp(argv[boundary], "--") == 0) {
+    scriptArgStart = boundary + 1;
+  }
+  for (int i = scriptArgStart; i < argc; ++i) {
+    arguments.scriptOpts.push_back(argv[i]);
+  }
+
+  std::vector<char *> interpArgv;
+  for (int i = 0; i < boundary; ++i) {
+    interpArgv.push_back(argv[i]);
+  }
+  interpArgv.push_back(nullptr);
+
+  argp_parse(&argp, static_cast<int>(interpArgv.size()) - 1, interpArgv.data(), 0, 0, &arguments);
   return arguments;
 }

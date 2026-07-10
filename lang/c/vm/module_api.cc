@@ -755,6 +755,47 @@ static LangSlot ApiGetDebugCallback(LangModuleApi *api) {
   return ConvertVmSlotToAlangSlot(vm, result);
 }
 
+static LangSlot ApiGetScriptArgv(LangModuleApi *api) {
+  auto *vm = static_cast<VM *>(api->vm);
+  LangSlot list = ApiMakeList(api);
+  ApiListAppend(api, &list, ApiMakeString(vm->GetScriptFilename().c_str()));
+  for (const auto &arg : vm->GetScriptOpts()) {
+    ApiListAppend(api, &list, ApiMakeString(arg.c_str()));
+  }
+  return list;
+}
+
+static LangSlot ApiGetScriptOpts(LangModuleApi *api) {
+  auto *vm = static_cast<VM *>(api->vm);
+  LangSlot dict = ApiMakeDict(api);
+  const auto &opts = vm->GetScriptOpts();
+  for (size_t i = 0; i < opts.size(); ++i) {
+    if (opts[i].size() >= 3 && opts[i][0] == '-' && opts[i][1] == '-') {
+      if (opts[i] == "--") {
+        continue;
+      }
+      std::string key;
+      std::string value;
+      size_t eqPos = opts[i].find('=');
+      if (eqPos != std::string::npos) {
+        key = opts[i].substr(2, eqPos - 2);
+        value = opts[i].substr(eqPos + 1);
+        ApiDictPut(api, &dict, ApiMakeString(key.c_str()), ApiMakeString(value.c_str()));
+      } else {
+        key = opts[i].substr(2);
+        if (i + 1 < opts.size() && (opts[i + 1].empty() || opts[i + 1][0] != '-')) {
+          value = opts[i + 1];
+          ++i;
+          ApiDictPut(api, &dict, ApiMakeString(key.c_str()), ApiMakeString(value.c_str()));
+        } else {
+          ApiDictPut(api, &dict, ApiMakeString(key.c_str()), ApiMakeBool(1));
+        }
+      }
+    }
+  }
+  return dict;
+}
+
 // ========== PopulateModuleApi ==========
 
 void PopulateModuleApi(LangModuleApi *api, VM *vm, Object *namespaceObj) {
@@ -809,6 +850,8 @@ void PopulateModuleApi(LangModuleApi *api, VM *vm, Object *namespaceObj) {
   api->SetDebugStepMode = ApiSetDebugStepMode;
   api->SetDebugCallback = ApiSetDebugCallback;
   api->GetDebugCallback = ApiGetDebugCallback;
+  api->GetScriptArgv = ApiGetScriptArgv;
+  api->GetScriptOpts = ApiGetScriptOpts;
   api->vm = vm;
   api->namespaceObj = namespaceObj;
   api->heapFrame = nullptr;

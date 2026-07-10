@@ -252,6 +252,11 @@ struct LangModuleApi {
   // Get the currently installed debug callback
   LangSlot (*GetDebugCallback)(struct LangModuleApi *api);
 
+  // Get script argv as a list (argv[0] = script filename, argv[1..] = script options)
+  LangSlot (*GetScriptArgv)(LangModuleApi *api);
+  // Get script named opts as a dict (--key value / --key=value pairs)
+  LangSlot (*GetScriptOpts)(LangModuleApi *api);
+
   // Retain an object returned by CallFunction to prevent GC from collecting it.
   // CallFunction returns a LangSlot whose underlying GC object may have ref=0
   // (collected when the VM's internal Slot goes out of scope). Call RetainObject

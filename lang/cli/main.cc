@@ -178,9 +178,12 @@ LoadedModules LoadBundleModules(const std::string &bundleDir, const struct argum
 }
 
 // Execute loaded modules with VM
-void ExecuteLoadedModules(const LoadedModules &loaded) {
+void ExecuteLoadedModules(const LoadedModules &loaded, const std::vector<std::string> &scriptOpts,
+                          const std::string &filename) {
   auto vm = vm::VM(loaded.mainCodes, loaded.mainSourcePath);
   vm.PreLoadModules(loaded.moduleCodesMap);
+  vm.SetScriptOpts(scriptOpts);
+  vm.SetScriptFilename(filename);
   vm.Run();
 }
 
@@ -196,8 +199,8 @@ double ToMs(const Duration &d) {
 int main(int argc, char **argv) {
   struct arguments args = GetOptions(argc, argv);
 
-  LOG_OUT << "args: " << args.args[0] << ", " << args.lex << ", " << args.parse << ", " << args.compile << ", "
-          << args.silent << ", " << args.interpret << ", " << args.output;
+  LOG_OUT << "scriptFile: " << args.scriptFile << ", " << args.lex << ", " << args.parse << ", " << args.compile
+          << ", " << args.silent << ", " << args.interpret << ", " << args.output;
 
   // Phase 1: Scan native class plugins (compiler-agnostic metadata).
   if (const char* nativeClassDir = std::getenv("ALANG_NATIVE_CLASS_PATH")) {
@@ -229,7 +232,7 @@ int main(int argc, char **argv) {
   bool isAlcFile = false;
   bool isAlbBundle = false;
   if (!usingCodeString) {
-    const std::string arg0 = args.args[0];
+    const std::string arg0 = args.scriptFile;
     // Check for .alc bytecode cache file
     isAlcFile = (arg0.size() >= 4 && arg0.substr(arg0.size() - 4) == ".alc");
     if (args.fromCache && !isAlcFile) {
@@ -256,14 +259,14 @@ int main(int argc, char **argv) {
     if (!isFile && !isAlcFile && !isAlbBundle) {
       // Treat as code string
       usingCodeString = true;
-      args.codeString = args.args[0];
+      args.codeString = args.scriptFile;
       filename = "<code-string>";
     }
   }
 
   // Resolve filename for file input
   if (!usingCodeString) {
-    const std::string filenameArg = args.args[0];
+    const std::string filenameArg = args.scriptFile;
     const auto path = fs::path(filenameArg);
     try {
       filename = fs::canonical(path).string();
@@ -290,14 +293,14 @@ int main(int argc, char **argv) {
   // --- Standalone .alc execution ---
   if (isAlcFile && args.interpret) {
     LoadedModules loaded = LoadAlcWithDependencies(filename, args);
-    ExecuteLoadedModules(loaded);
+    ExecuteLoadedModules(loaded, args.scriptOpts, filename);
     return 0;
   }
 
   // --- Bundle execution (.alb directory) ---
   if (isAlbBundle && args.interpret) {
     LoadedModules loaded = LoadBundleModules(filename, args);
-    ExecuteLoadedModules(loaded);
+    ExecuteLoadedModules(loaded, args.scriptOpts, filename);
     return 0;
   }
 
@@ -568,6 +571,8 @@ int main(int argc, char **argv) {
     if (!useMainCache && compiler != nullptr) {
       vm.PreLoadModules(compiler->moduleCodesMap());
     }
+    vm.SetScriptOpts(args.scriptOpts);
+    vm.SetScriptFilename(vmFilename);
     auto tVmConstructEnd = std::chrono::high_resolution_clock::now();
     vm.Run();
     auto tVmRunEnd = std::chrono::high_resolution_clock::now();

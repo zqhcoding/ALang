@@ -5136,6 +5136,8 @@ import sys
 |------|------|------|
 | `sys.version` | `str` | 语言版本号（如 `"v0.1"`） |
 | `sys.platform` | `str` | 平台标识（如 `"linux"`） |
+| `sys.argv` | `list` | 命令行参数原始列表；argv[0] 为脚本文件名，argv[1..] 为脚本启动参数 |
+| `sys.opts` | `dict` | 命令行命名选项字典；从 argv 中解析的 `--key` 键值对（详见 12.4 节） |
 
 **模块级函数：**
 
@@ -5233,6 +5235,142 @@ r = Add(3, 4)
 <: "Result: " + r
 
 sys.clearTrace()
+```
+
+---
+
+#### 12.4 命令行参数（sys.argv 与 sys.opts）
+
+ALang 程序可通过命令行启动参数传入配置信息，在程序内通过 `sys.argv`（原始参数列表）和 `sys.opts`（命名选项字典）访问。此设计参照 Python 的 `sys.argv` 机制，同时增加了结构化的命名选项字典 `sys.opts`，提供两种互补的数据视角。
+
+##### 12.4.1 程序调用语法
+
+```bash
+al [解释器选项] script.al [脚本选项...]
+al [解释器选项] --code "代码字符串" [脚本选项...]
+al [解释器选项] script.al -- [脚本选项...]   # 显式分隔符
+```
+
+**参数转发规则：**
+
+| 规则 | 说明 |
+|------|------|
+| 解释器选项前置 | 解释器选项（如 `-l`、`-p`、`-c`、`--bytecode-cache` 等）必须位于脚本文件名之前 |
+| 脚本文件名作为分界 | 脚本文件名是天然的参数边界：其后的所有参数自动转发给脚本程序 |
+| `--` 显式分隔符 | 可用于明确标记解释器选项与脚本选项的分界（主要用于 `--code` 模式或边界情况） |
+| 未知选项前置报错 | 解释器选项之前出现的未知 `--flag` 被视为解释器错误（argp 拒绝），有助于捕获拼写错误 |
+| 选项后置则转发 | 脚本文件名之后出现的 `--flag` 参数自动作为脚本选项转发，不被解释器解析 |
+
+**示例：**
+
+```bash
+# 常用形式：脚本文件名后直接传递命名选项
+al script.al --log lama.log --output out.json
+
+# 解释器选项在脚本文件名之前
+al -l script.al --verbose
+# -l 是解释器选项（打印词法分析结果），--verbose 是脚本选项
+
+# 裸位置参数
+al script.al arg1 arg2
+
+# --code 模式需用 -- 分隔符
+al --code "print(sys.argv)" -- --log test.log
+
+# 显式 -- 分隔符（选项可能与解释器选项冲突时）
+al script.al -- --output result.json
+```
+
+##### 12.4.2 sys.argv（原始参数列表）
+
+`sys.argv` 是一个 `list`，包含所有传递给脚本程序的原始命令行参数，不做任何结构化解析。
+
+| 规则 | 说明 |
+|------|------|
+| argv[0] | 脚本文件名（命令行中给出的路径） |
+| argv[1..] | 脚本文件名之后的所有参数，保持原始顺序和形式 |
+| 无脚本选项 | argv 仅包含 argv[0]（脚本文件名） |
+| `--` 分隔符 | 不出现在 argv 中（由 CLI 层消费） |
+
+**示例：**
+
+```bash
+al script.al --log lama.log --output out.json pos_arg
+```
+
+```al
+import sys
+# sys.argv = ["script.al", "--log", "lama.log", "--output", "out.json", "pos_arg"]
+assert(sys.argv[0] == "script.al")
+assert(sys.argv[1] == "--log")
+assert(sys.argv.len == 6)
+```
+
+##### 12.4.3 sys.opts（命名选项字典）
+
+`sys.opts` 是一个 `dict`，从命令行参数中自动解析 `--key value` 和 `--key=value` 形式的命名选项。提供结构化的选项访问方式，与 `sys.argv` 的原始列表互补。
+
+**仅解析双横线（`--`）长选项格式。** 单横线（`-x`）短选项和裸位置参数不参与 `sys.opts` 解析，仅在 `sys.argv` 中保留。
+
+**解析规则：**
+
+| 输入格式 | 解析结果 | 说明 |
+|----------|----------|------|
+| `--key value` | `{key: "value"}`（str） | value 为紧跟的下一个参数，且该参数不以 `-` 开头 |
+| `--key=value` | `{key: "value"}`（str） | 等号语法，value 为 `=` 之后的所有内容 |
+| `--flag` | `{flag: true}`（bool） | 布尔标志：后续参数以 `-` 开头或不存在后续参数 |
+| `--key -3` | `{key: true}`（bool） | 下一个参数以 `-` 开头 → 视为布尔标志；负数请用 `--key=-3` |
+| `--` | 不进入字典 | 裸分隔符，跳过 |
+| `-x value` | 不进入字典 | 单横线选项仅在 argv 中保留 |
+| `pos_arg` | 不进入字典 | 裸位置参数仅在 argv 中保留 |
+
+**键名提取：** 剻除参数的 `--` 前缀作为键名。`--key=value` 格式在 `=` 处分割。
+
+**值确定规则（按优先级）：**
+
+1. 参数含 `=`（`--key=value`）：值为 `=` 之后的所有内容，类型为 `str`
+2. 参数不含 `=`，且下一个参数不以 `-` 开头：下一个参数为值，类型为 `str`；该参数跳过
+3. 参数不含 `=`，且下一个参数以 `-` 开头或无后续参数：值为 `true`，类型为 `bool`
+
+**重复键名：** 同一个 `--key` 多次出现时，字典中保留最后一次的值。
+
+**示例：**
+
+```bash
+al script.al --log lama.log --output out.json --verbose --count=10
+```
+
+```al
+import sys
+# sys.argv = ["script.al", "--log", "lama.log", "--output", "out.json", "--verbose", "--count=10"]
+# sys.opts = {"log": "lama.log", "output": "out.json", "verbose": true, "count": "10"}
+
+assert(sys.opts["log"] == "lama.log")
+assert(sys.opts["output"] == "out.json")
+assert(sys.opts["verbose"] == true)
+assert(sys.opts["count"] == "10")
+assert(sys.opts.len == 4)
+```
+
+**布尔选项检查：**
+
+```al
+import sys
+if sys.opts.contains("verbose") {
+    <: "verbose mode enabled"
+}
+```
+
+**负数值传递：**
+
+```bash
+# 错误：--offset -5 会将 -5 视为新选项而非值
+al script.al --offset -5
+# sys.opts = {"offset": true}  # -5 以 - 开头，视为布尔标志
+
+# 正确：使用等号语法传递负数
+al script.al --offset=-5
+# sys.opts = {"offset": "-5"}  # 等号语法，值为字符串 "-5"
 ```
 
 ---
