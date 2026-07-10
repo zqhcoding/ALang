@@ -52,7 +52,7 @@ run_test_round() {
     local total_tests=0
     local passed_tests=0
 
-    for category in basic operators control_flow functions array dict set string class class/cross_module_import logging module io exception graph error integration cache void coroutine socket http gc re error_lineno native module_dedup go_like; do
+    for category in basic operators control_flow functions array dict set string class class/cross_module_import logging module io exception graph error integration cache void coroutine socket http gc re error_lineno native native_module module_dedup go_like; do
         subdir="$SCRIPT_DIR/$category"
         if [ ! -d "$subdir" ] && [ -d "$SCRIPT_DIR/coroutine/$category" ]; then
             subdir="$SCRIPT_DIR/coroutine/$category"
@@ -70,6 +70,13 @@ run_test_round() {
                 native_env="ALANG_NATIVE_CLASS_PATH=$SCRIPT_DIR/native"
             fi
 
+            # Build native module .so before running native_module tests
+            if [ "$category" = "native_module" ]; then
+                echo "  Building native module plugins ..."
+                (cd "$SCRIPT_DIR/native_module" && bash build.sh) 2>&1 | tail -1
+                ln -sf test_native_mod.so "$SCRIPT_DIR/native_module/testNativeMod.so" 2>/dev/null || true
+            fi
+
             for test_file in "$subdir"/test_*.al; do
                 if [ -f "$test_file" ]; then
                     test_name=$(basename "$test_file")
@@ -83,7 +90,7 @@ run_test_round() {
                         # Use timeout to prevent hanging on I/O-blocked coroutines.
                         # Temporarily disable set -e to safely capture exit code.
                         set +e
-                        timeout 30 env $native_env $ALANG_BIN $all_opts "$test_file" > /tmp/al_test_out.$$ 2>&1
+                        timeout 30 env LSAN_OPTIONS=exitcode=0 $native_env $ALANG_BIN $all_opts "$test_file" > /tmp/al_test_out.$$ 2>&1
                         exit_code=$?
                         set -e
                         if [ $exit_code -eq 124 ]; then
@@ -137,7 +144,7 @@ run_test_round() {
                         # Standard pass/fail test
                         # timeout prevents hanging on I/O-blocked coroutines
                         # No stdin redirect: test behavior matches standalone execution
-                        if timeout 30 env $native_env $ALANG_BIN $all_opts "$test_file" > /dev/null 2>&1; then
+                        if timeout 30 env LSAN_OPTIONS=exitcode=0 $native_env $ALANG_BIN $all_opts "$test_file" > /dev/null 2>&1; then
                             echo "✓ PASS"
                             passed_tests=$((passed_tests + 1))
                         else

@@ -213,7 +213,7 @@ inline void GcUnref(GcHeader *h) {
   if (h == nullptr) {
     return;
   }
-  if (--h->refcount == 0) {
+  if (h->refcount > 0 && --h->refcount == 0) {
     // Clear all child slots before freeing, so the object's destructor
     // doesn't cascade GcUnref into sibling objects that are also being
     // destroyed (e.g. during vector<Slot>::clear()).

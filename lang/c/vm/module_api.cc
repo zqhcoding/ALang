@@ -267,7 +267,7 @@ static LangSlot ApiMakeString(const char *str) {
   // strdup to avoid stack-use-after-return: InternString in ConvertAlangSlotToVmSlot
   // copies the string (so the strdup'd copy leaks harmlessly), but intermediate stack
   // reuse could corrupt the original pointer before InternString reads it.
-  result.value.strVal = strdup(str);
+  result.value.strVal = strdup(str ? str : "");
   return result;
 }
 
@@ -514,6 +514,7 @@ static void ApiSetIter(LangModuleApi *api, LangSlot *set,
     LangSlot langElem = ConvertVmSlotToAlangSlot(vm, elem);
     int cbRet = callback(api, &langElem, userCtx);
     if (langElem.type == LANG_SLOT_STRING && langElem.value.strVal) {
+      s_langSlotOwnedStrings.erase(langElem.value.strVal);
       if (s_freedLangResources.find(langElem.value.strVal) == s_freedLangResources.end()) {
         free((void *)langElem.value.strVal);
       }

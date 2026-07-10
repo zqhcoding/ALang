@@ -1529,6 +1529,16 @@ void FreeLangSlotString(const char *str);
 void PushLangSlotScope();
 void PopLangSlotScope();
 
+// RAII guard for LangSlot scope — ensures PopLangSlotScope is called on scope exit
+// (including exception paths).
+class LangSlotScopeGuard {
+ public:
+  LangSlotScopeGuard() { PushLangSlotScope(); }
+  ~LangSlotScopeGuard() { PopLangSlotScope(); }
+  LangSlotScopeGuard(const LangSlotScopeGuard &) = delete;
+  LangSlotScopeGuard &operator=(const LangSlotScopeGuard &) = delete;
+};
+
 }  // namespace vm
 }  // namespace lang
 #endif  // __VM_VM_H__

@@ -278,7 +278,6 @@ void GcCollector::ClearChildSlots(GcHeader *obj) {
     }
     case GcType_Dict: {
       auto *d = reinterpret_cast<Dict *>(obj);
-      // const_cast is safe here: we're freeing the entire dict, hash integrity is irrelevant
       for (auto &[k, v] : d->entries) {
         const_cast<Slot &>(k).type = SlotInvalid;
         const_cast<Slot &>(v).type = SlotInvalid;
@@ -293,7 +292,7 @@ void GcCollector::ClearChildSlots(GcHeader *obj) {
       break;
     }
     case GcType_String: {
-      break;  // No children to clear
+      break;
     }
     case GcType_HeapFrame: {
       auto *hf = reinterpret_cast<HeapFrame *>(obj);
@@ -309,7 +308,7 @@ void GcCollector::ClearChildSlots(GcHeader *obj) {
       break;
     }
     case GcType_ExceptionInfo: {
-      break;  // No child slots to clear
+      break;
     }
     default: {
       break;

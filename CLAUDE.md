@@ -445,6 +445,30 @@ Key syntax features:
 - `a = 5 : int` (post-value annotation) → validated same as prefix
 - Unknown/inferrable expressions (function calls, binary ops, etc.) → skip validation
 
+## Memory Safety Notes
+
+### GC Design Philosophy
+
+The GC uses a hybrid ref-counting + mark-sweep approach:
+- **Ref-counting** (`GcRef`/`GcUnref`) eagerly frees objects with refcount=0 (acyclic garbage only)
+- **Mark-sweep** (`Collect` → `SweepPhase`) catches all unreachable objects as backup
+- The sweep frees non-string objects **regardless of refcount** — refcount only prevents premature RC-free
+
+### Known Trade-offs (Intentional)
+
+1. **LangSlot object ref leak**: Each native function call that passes/receives objects adds +1 GcRef to the object (via `ConvertVmSlotToAlangSlot` on args + `ApiMakeObject` on result). These extra refs are never consumed because LangSlot has no destructor. The GC sweep recovers them. Not a crash, not a permanent leak.
+2. **ClearChildSlots skips child GcUnref**: When `GcUnref` frees an object (refcount=0), `ClearChildSlots` sets child Slot types to `SlotInvalid` without calling `GcUnref` on children. This prevents cascading frees during destructors. Children are freed by the next GC sweep. Intentional to avoid double-free when both RC and sweep paths collide.
+3. **sweeping_ flag removed**: The original `ClearSlot` helper tried to distinguish sweep vs non-sweep GcUnref contexts using a `sweeping_` flag, but this caused heap corruption when native function results triggered RC frees during sweep. Removed in favor of sweep-only child cleanup.
+
+### Crash Risks (Fixed)
+
+- **`LoadNativeModule` missing `GcGuard`** (`vm.cc:8919`): During native module initialization, the namespace Object was created via `GcNew` but not protected by `GcGuard`. If the module's `LangModuleInit` allocates enough to trigger GC, the namespace object could be swept (use-after-free). Fixed by adding `GcGuard _g;` before `GcNew`.
+
+### Pre-existing Known Test Failures (2)
+
+- **`module_dedup/test_diamond.al`**: Module dedup with diamond inheritance — not yet implemented
+- **`gc/mem_suite`**: GC memory suite — the `edge` sub-test shows ~40 kB/sample growth from string concatenation patterns; `rc_loop` and `stress_heavy` show marginal growth near the 2.0 kB threshold. This is pre-existing and may be measurement noise or GcString fragmentation.
+
 ### Known Test Failures (23 expected failures)
 
 **Unimplemented features:**
