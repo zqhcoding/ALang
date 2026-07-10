@@ -4523,6 +4523,11 @@ void VM::InstDoCall(ssize_t offset) {
     // Convert result back to VM Slot
     Slot vmResult = ConvertAlangSlotToVmSlot(this, resultSlot);
 
+    // Consume the LangSlot's GcRef from ApiMakeObject (LangSlot has no destructor)
+    if (resultSlot.type == LANG_SLOT_OBJECT && resultSlot.value.objVal != nullptr) {
+      GcUnref(reinterpret_cast<GcHeader *>(resultSlot.value.objVal));
+    }
+
     CleanupUnconsumedArgs(alangArgs.data(), argsSize);
     // ~LangSlotScopeGuard calls PopLangSlotScope()
 
@@ -7590,6 +7595,11 @@ void VM::InstCallMethod(ssize_t offset) {
     }
 
     Slot vmResult = ConvertAlangSlotToVmSlot(this, resultSlot);
+
+    // Consume the LangSlot's GcRef from ApiMakeObject (LangSlot has no destructor)
+    if (resultSlot.type == LANG_SLOT_OBJECT && resultSlot.value.objVal != nullptr) {
+      GcUnref(reinterpret_cast<GcHeader *>(resultSlot.value.objVal));
+    }
 
     CleanupUnconsumedArgs(alangArgs.data(), argsSize);
     // ~LangSlotScopeGuard calls PopLangSlotScope()
