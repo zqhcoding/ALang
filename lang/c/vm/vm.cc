@@ -7499,7 +7499,7 @@ void VM::InstCallMethod(ssize_t offset) {
 
   if (obj != nullptr) {
     auto attrIter = obj->attrs.find(methodName);
-    if (attrIter != obj->attrs.end() && attrIter->second.type == SlotClass) {
+    if (attrIter != obj->attrs.end() && (attrIter->second.type == SlotClass || attrIter->second.type == SlotNativeClass)) {
       // Class instantiation via module.ClassName() or obj.ClassName()
       // e.g., basic.Basic() — Basic is a class attr on the module object
       Slot classSlot = attrIter->second;
