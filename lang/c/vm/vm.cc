@@ -448,6 +448,13 @@ Slot VM::ConvertConstType(const Constant &cons) {
   return slot;
 }
 
+bool VM::HasArgDefault(const Constant &cons) {
+  return cons.type == ConstType_int || cons.type == ConstType_float ||
+         cons.type == ConstType_bool ||
+         ((cons.type == ConstType_str || cons.type == ConstType_fstr) &&
+          cons.value.str != nullptr);
+}
+
 bool VM::CallCode(size_t codeIndex, size_t argsSize, Object *moduleObject, Upvalue **upvalues) {
   const auto &callCode = codes()[codeIndex];
   if (StartGraph(callCode)) {
@@ -492,26 +499,7 @@ bool VM::CallCode(size_t codeIndex, size_t argsSize, Object *moduleObject, Upval
   for (size_t i = argsSize; i < paramsSize; ++i) {
     const auto &defaultValue = callCode.argDefaults[i];
     // Check if default value exists - for pre-converted, check union value based on type
-    bool hasDefault = false;
-    switch (defaultValue.type) {
-      case ConstType_bool:
-        hasDefault = true;
-        break;
-      case ConstType_int:
-        hasDefault = true;
-        break;
-      case ConstType_float:
-        hasDefault = true;
-        break;
-      case ConstType_str:
-      case ConstType_fstr:
-        hasDefault = (defaultValue.value.str != nullptr);
-        break;
-      default:
-        hasDefault = false;
-        break;
-    }
-    if (!hasDefault) {
+    if (!HasArgDefault(defaultValue)) {
       throw RuntimeError("error: missing required argument '" + callCode.argNames[i] + "' for " + callCode.name + ".",
                          GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
     }
@@ -4734,10 +4722,7 @@ void VM::InstDoCallKw(ssize_t offset) {
   for (size_t i = 0; i < paramsSize; ++i) {
     if (!filledNames.count(callCode.argNames[i])) {
       const auto &def = callCode.argDefaults[i];
-      bool hasDef = (def.type == ConstType_int || def.type == ConstType_float ||
-                     def.type == ConstType_bool ||
-                     ((def.type == ConstType_str || def.type == ConstType_fstr) && def.value.str != nullptr));
-      if (hasDef) {
+      if (HasArgDefault(def)) {
         reorderedArgs[i] = ConvertConstType(def);
       } else {
         throw RuntimeError("error: missing required argument '" + callCode.argNames[i] +
@@ -7540,11 +7525,7 @@ void VM::InstCallMethod(ssize_t offset) {
         size_t paramsSizeAttr = methodCodeAttr.argNames.size();
         for (size_t i = argsSize + 1; i < paramsSizeAttr; ++i) {
           const auto &defaultVal = methodCodeAttr.argDefaults[i];
-          bool hasDefault = (defaultVal.type == ConstType_int || defaultVal.type == ConstType_float ||
-                             defaultVal.type == ConstType_bool ||
-                             ((defaultVal.type == ConstType_str || defaultVal.type == ConstType_fstr) &&
-                              defaultVal.value.str != nullptr));
-          if (!hasDefault) {
+          if (!HasArgDefault(defaultVal)) {
             throw RuntimeError("error: missing required argument '" + methodCodeAttr.argNames[i] +
                                "' for method '" + methodName + "'",
                                GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
@@ -7560,11 +7541,7 @@ void VM::InstCallMethod(ssize_t offset) {
         size_t callableParamsSize = callableCode.argNames.size();
         for (size_t i = argsSize; i < callableParamsSize; ++i) {
           const auto &defaultVal = callableCode.argDefaults[i];
-          bool hasDefault = (defaultVal.type == ConstType_int || defaultVal.type == ConstType_float ||
-                             defaultVal.type == ConstType_bool ||
-                             ((defaultVal.type == ConstType_str || defaultVal.type == ConstType_fstr) &&
-                              defaultVal.value.str != nullptr));
-          if (!hasDefault) {
+          if (!HasArgDefault(defaultVal)) {
             throw RuntimeError("error: missing required argument '" + callableCode.argNames[i] +
                                "' for " + callableCode.name + "'.",
                                GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
@@ -7704,11 +7681,7 @@ void VM::InstCallMethod(ssize_t offset) {
   size_t paramsSize = methodCode.argNames.size();
   for (size_t i = argsSize + 1; i < paramsSize; ++i) {
     const auto &defaultVal = methodCode.argDefaults[i];
-    bool hasDefault = (defaultVal.type == ConstType_int || defaultVal.type == ConstType_float ||
-                       defaultVal.type == ConstType_bool ||
-                       ((defaultVal.type == ConstType_str || defaultVal.type == ConstType_fstr) &&
-                        defaultVal.value.str != nullptr));
-    if (!hasDefault) {
+    if (!HasArgDefault(defaultVal)) {
       throw RuntimeError("error: missing required argument '" + methodCode.argNames[i] +
                          "' for method '" + methodName + "'",
                          GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
@@ -7886,10 +7859,7 @@ void VM::InstCallMethodKw(ssize_t offset) {
         size_t argIdx = i + thisSlotOffset;
         if (argIdx < funcCode.argDefaults.size()) {
           const auto &def = funcCode.argDefaults[argIdx];
-          bool hasDef = (def.type == ConstType_int || def.type == ConstType_float ||
-                         def.type == ConstType_bool ||
-                         ((def.type == ConstType_str || def.type == ConstType_fstr) && def.value.str != nullptr));
-          if (hasDef) {
+          if (HasArgDefault(def)) {
             reorderedArgs[i] = ConvertConstType(def);
             continue;
           }
@@ -7975,10 +7945,7 @@ void VM::InstCallMethodKw(ssize_t offset) {
       size_t argIdx = i + thisSlotOffset;
       if (argIdx < methodCode.argDefaults.size()) {
         const auto &def = methodCode.argDefaults[argIdx];
-        bool hasDef = (def.type == ConstType_int || def.type == ConstType_float ||
-                       def.type == ConstType_bool ||
-                       ((def.type == ConstType_str || def.type == ConstType_fstr) && def.value.str != nullptr));
-        if (hasDef) {
+        if (HasArgDefault(def)) {
           reorderedArgs[i] = ConvertConstType(def);
           continue;
         }
@@ -8005,31 +7972,35 @@ void VM::InstCallMethodExplicit(ssize_t offset) {
   LOG_OUT << "offset: " << offset;
   size_t argsSize = static_cast<size_t>(offset);
 
+  // Stack layout (from compiler): [obj, targetClassName, methodName, args...]
+  // Total items on stack: argsSize + 3
+
   if (CurrentStack().size() < argsSize + 3) {
     throw RuntimeError(
       "error: not enough slots for CallMethodExplicit. stack size: " + std::to_string(CurrentStack().size()),
       GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 
-  // Pop methodName (string)
-  Slot methodNameSlot = CurrentStack().back();
-  CurrentStack().pop_back();
+  // Read from stack top using rbegin (same pattern as InstCallMethod):
+  // stack top = last arg, then more args, then methodName, targetClassName, obj
+  auto &callerStack = CurrentStack();
+
+  // methodName is at position (argsSize + 0) from top (just below args)
+  Slot methodNameSlot = *(callerStack.rbegin() + argsSize);
   if (methodNameSlot.type != SlotString) {
     throw RuntimeError("error: expected string slot for methodName in CallMethodExplicit", GetCurrentFileName(),
                        GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 
-  // Pop target class name (string)
-  Slot targetClassNameSlot = CurrentStack().back();
-  CurrentStack().pop_back();
+  // targetClassName is at position (argsSize + 1) from top
+  Slot targetClassNameSlot = *(callerStack.rbegin() + argsSize + 1);
   if (targetClassNameSlot.type != SlotString) {
-    throw RuntimeError("error: expected string slot for targetClassName in CallMethodExplicit", GetCurrentFileName(),
-                       GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    throw RuntimeError("error: expected string slot for targetClassName in CallMethodExplicit",
+                       GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 
-  // Pop object (this)
-  Slot objSlot = CurrentStack().back();
-  CurrentStack().pop_back();
+  // obj is at position (argsSize + 2) from top
+  Slot objSlot = *(callerStack.rbegin() + argsSize + 2);
   if (objSlot.type != SlotObject) {
     throw RuntimeError(
       "error: expected object slot for CallMethodExplicit, got: " + std::string(GetSlotTypeStr(objSlot)),
@@ -8068,9 +8039,6 @@ void VM::InstCallMethodExplicit(ssize_t offset) {
                        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 
-  // Capture caller stack before PushFrame changes CurrentStack()
-  auto &callerStack = CurrentStack();
-
   // Create new frame for method call
   const auto &methodCode = codes_[methodCodeIndex];
   frame_ = PushFrame(methodCodeIndex);
@@ -8094,9 +8062,21 @@ void VM::InstCallMethodExplicit(ssize_t offset) {
   // Push 'this' (the object) as first argument
   frame_->vars[0] = objSlot;
 
-  // Copy other arguments (in order from bottom)
+  // Copy positional arguments from callerStack (same rbegin pattern as InstCallMethod)
   for (size_t i = 0; i < argsSize; ++i) {
     frame_->vars[i + 1] = *(callerStack.rbegin() + argsSize - 1 - i);
+  }
+
+  // Fill default values for omitted arguments (vars[0] is 'this', user params start at vars[1])
+  size_t paramsSize = methodCode.argNames.size();
+  for (size_t i = argsSize + 1; i < paramsSize; ++i) {
+    const auto &defaultVal = methodCode.argDefaults[i];
+    if (!HasArgDefault(defaultVal)) {
+      throw RuntimeError("error: missing required argument '" + methodCode.argNames[i] +
+                         "' for method '" + methodName + "'",
+                         GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    }
+    frame_->vars[i] = ConvertConstType(defaultVal);
   }
 
   if (traceActive_) {
@@ -8134,8 +8114,8 @@ void VM::InstCallMethodExplicit(ssize_t offset) {
     LOG_OUT << "CallMethodExplicit: restored closure from parent class " << parentClassCode.name;
   }
 
-  // Pop arguments
-  for (size_t i = 0; i < argsSize; ++i) {
+  // Pop all items from caller stack: args + methodName + targetClassName + obj = argsSize + 3
+  for (size_t i = 0; i < argsSize + 3; ++i) {
     callerStack.pop_back();
   }
 

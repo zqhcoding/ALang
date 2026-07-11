@@ -1,21 +1,33 @@
 #!al
-# Test: default param values work when function is called from an imported module
-# Bug: the VM throws "variable 'X' used before initialization" when a default-valued
-# parameter is used inside the function body, if the function is in an imported module.
-# Expected: calling Foo(1) should use default b=0 and return 0.
+# Extended test: cross-module default param values for all literal types
+# and multiple defaults, required+default mixing.
 
 import test_default_params_cross_module_helper
 
-r = test_default_params_cross_module_helper.Foo(1)
-assert(r == 0)
+# int default (already tested, keep for completeness)
+assert(test_default_params_cross_module_helper.Foo(1) == 0)
+assert(test_default_params_cross_module_helper.Foo(5, 3) == 3)
 
-r2 = test_default_params_cross_module_helper.Foo(5, 3)
-assert(r2 == 3)
+# string default
+assert(test_default_params_cross_module_helper.Greet() == "Hello, World!")
+assert(test_default_params_cross_module_helper.Greet("Alice") == "Hello, Alice!")
 
-r3 = test_default_params_cross_module_helper.Greet()
-assert(r3 == "Hello, World!")
+# float default
+assert(test_default_params_cross_module_helper.WithFloat(10) == 10.5)
+assert(test_default_params_cross_module_helper.WithFloat(10, 3.7) == 13.7)
 
-r4 = test_default_params_cross_module_helper.Greet("Alice")
-assert(r4 == "Hello, Alice!")
+# bool default
+assert(test_default_params_cross_module_helper.WithBool() == false)
+assert(test_default_params_cross_module_helper.WithBool(true) == true)
 
-<: "All cross-module default param tests passed\n"
+# multiple defaults
+assert(test_default_params_cross_module_helper.MultiDefaults() == 10)
+assert(test_default_params_cross_module_helper.MultiDefaults(10) == 19)
+assert(test_default_params_cross_module_helper.MultiDefaults(10, 20) == 37)
+
+# required + default
+assert(test_default_params_cross_module_helper.RequiredDefault(1) == 31)
+assert(test_default_params_cross_module_helper.RequiredDefault(1, 2) == 23)
+assert(test_default_params_cross_module_helper.RequiredDefault(1, 2, 3) == 6)
+
+<: "All extended cross-module default param tests passed\n"

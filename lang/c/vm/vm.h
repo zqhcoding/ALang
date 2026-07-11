@@ -1105,6 +1105,7 @@ class VM {
  private:
   Slot ConvertConstType(ConstType type, const std::string &value);
   Slot ConvertConstType(const Constant &cons);
+  static bool HasArgDefault(const Constant &cons);
 
   bool ReplaceEscapeStr(std::string &dst);
 
