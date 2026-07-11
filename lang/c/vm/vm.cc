@@ -7555,6 +7555,22 @@ void VM::InstCallMethod(ssize_t offset) {
         for (size_t i = 0; i < argsSize; ++i) {
           frame_->vars[i] = *(callerStack.rbegin() + argsSize - 1 - i);
         }
+        size_t callableCodeIdx = callable.value.offset;
+        const auto &callableCode = codes_[callableCodeIdx];
+        size_t callableParamsSize = callableCode.argNames.size();
+        for (size_t i = argsSize; i < callableParamsSize; ++i) {
+          const auto &defaultVal = callableCode.argDefaults[i];
+          bool hasDefault = (defaultVal.type == ConstType_int || defaultVal.type == ConstType_float ||
+                             defaultVal.type == ConstType_bool ||
+                             ((defaultVal.type == ConstType_str || defaultVal.type == ConstType_fstr) &&
+                              defaultVal.value.str != nullptr));
+          if (!hasDefault) {
+            throw RuntimeError("error: missing required argument '" + callableCode.argNames[i] +
+                               "' for " + callableCode.name + "'.",
+                               GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+          }
+          frame_->vars[i] = ConvertConstType(defaultVal);
+        }
       }
 
       for (size_t i = 0; i < argsSize + 2; ++i) {
