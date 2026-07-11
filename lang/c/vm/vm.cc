@@ -7501,17 +7501,16 @@ void VM::InstCallMethod(ssize_t offset) {
     auto attrIter = obj->attrs.find(methodName);
     if (attrIter != obj->attrs.end() && (attrIter->second.type == SlotClass || attrIter->second.type == SlotNativeClass)) {
       // Class instantiation via module.ClassName() or obj.ClassName()
-      // e.g., basic.Basic() — Basic is a class attr on the module object
+      // Stack: [obj, methodName, args...] → [classSlot, args...]
       Slot classSlot = attrIter->second;
-      // Rearrange stack: remove obj+methodName+args, push classSlot+args
-      // then delegate to InstNewObject
+      // Read args via rbegin (same pattern as other InstCallMethod paths),
+      // then truncate + rebuild for InstNewObject.
+      // argsSize is typically 0-3, so the vector allocation is negligible.
       std::vector<Slot> savedArgs(argsSize);
       for (size_t i = 0; i < argsSize; ++i) {
-        savedArgs[argsSize - 1 - i] = callerStack.back();
-        callerStack.pop_back();
+        savedArgs[i] = *(callerStack.rbegin() + argsSize - 1 - i);
       }
-      callerStack.pop_back();  // methodName
-      callerStack.pop_back();  // obj
+      callerStack.resize(callerStack.size() - argsSize - 2);
       callerStack.emplace_back(std::move(classSlot));
       for (auto &arg : savedArgs) {
         callerStack.emplace_back(std::move(arg));
