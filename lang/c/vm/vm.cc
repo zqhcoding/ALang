@@ -7499,6 +7499,26 @@ void VM::InstCallMethod(ssize_t offset) {
 
   if (obj != nullptr) {
     auto attrIter = obj->attrs.find(methodName);
+    if (attrIter != obj->attrs.end() && attrIter->second.type == SlotClass) {
+      // Class instantiation via module.ClassName() or obj.ClassName()
+      // e.g., basic.Basic() — Basic is a class attr on the module object
+      Slot classSlot = attrIter->second;
+      // Rearrange stack: remove obj+methodName+args, push classSlot+args
+      // then delegate to InstNewObject
+      std::vector<Slot> savedArgs(argsSize);
+      for (size_t i = 0; i < argsSize; ++i) {
+        savedArgs[argsSize - 1 - i] = callerStack.back();
+        callerStack.pop_back();
+      }
+      callerStack.pop_back();  // methodName
+      callerStack.pop_back();  // obj
+      callerStack.emplace_back(std::move(classSlot));
+      for (auto &arg : savedArgs) {
+        callerStack.emplace_back(std::move(arg));
+      }
+      InstNewObject(static_cast<ssize_t>(argsSize));
+      return;
+    }
     if (attrIter != obj->attrs.end() && (attrIter->second.type == SlotFunction || attrIter->second.type == SlotGraph)) {
       const Slot callable = attrIter->second;
       frame_ = PushFrame(callable.value.offset);
