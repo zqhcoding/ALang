@@ -6999,8 +6999,8 @@ void VM::InstLoadSubscript(ssize_t offset) {
         "error: expected integer index for string subscript, got: " + std::string(GetSlotTypeStr(indexSlot)),
         GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
     }
-    const std::string strVal(entitySlot.value.str_ ? entitySlot.value.str_ : "");
-    ssize_t strLen = static_cast<ssize_t>(strVal.size());
+    const char *strPtr = entitySlot.value.str_ ? entitySlot.value.str_ : "";
+    ssize_t strLen = static_cast<ssize_t>(strlen(strPtr));
     ssize_t index = indexSlot.value.int_;
     if (index < 0) {
       index += strLen;
@@ -7009,7 +7009,7 @@ void VM::InstLoadSubscript(ssize_t offset) {
       throw RuntimeError("error: string index out of bounds: " + std::to_string(index), GetCurrentFileName(),
                          GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
     }
-    Slot result = Slot::WrapString(stringPool_.Intern(std::string(1, strVal[static_cast<size_t>(index)])));
+    Slot result = Slot::WrapString(InternChar(strPtr[static_cast<size_t>(index)]));
     CurrentStack().pop_back();  // pop index
     CurrentStack().pop_back();  // pop string
     CurrentStack().emplace_back(std::move(result));

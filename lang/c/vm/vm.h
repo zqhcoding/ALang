@@ -865,6 +865,17 @@ class VM {
 
   // Intern a C string into the VM's string pool (for native module API)
   GcString *InternString(const char *str) { return stringPool_.Intern(str); }
+  // Fast path for single-char string — uses pre-interned ASCII cache
+  GcString *InternChar(char c) {
+    unsigned char uc = static_cast<unsigned char>(c);
+    if (uc < 128) {
+      if (singleCharCache_[uc] == nullptr) {
+        singleCharCache_[uc] = stringPool_.Intern(std::string(1, c));
+      }
+      return singleCharCache_[uc];
+    }
+    return stringPool_.Intern(std::string(1, c));
+  }
 
   runtime::GraphExecutor &graphExecutor() {
     if (!graphExecutor_) {
@@ -1233,6 +1244,9 @@ class VM {
   std::unordered_map<uint64_t, std::tuple<ssize_t, ssize_t, bool>> inlineCache_;
   // Store inline cache: key = (codeIndex << 32) | pc, value = {frameDepth, varIndex, isVars}
   std::unordered_map<uint64_t, std::tuple<ssize_t, ssize_t, bool>> storeCache_;
+  // Single-char cache for str[i] subscript — pre-interned ASCII chars (0-127)
+  // Avoids Intern hash lookup + GcNew for the most common character access pattern.
+  GcString *singleCharCache_[128]{nullptr};
 
   // Eval/exec compilation cache: key = code string, value = compiled codes.
   // Avoids re-lexing/re-parsing/re-compiling the same eval/exec string on
