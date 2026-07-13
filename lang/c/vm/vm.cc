@@ -4857,8 +4857,14 @@ void VM::InstCallIntrin(ssize_t offset) {
                            GetCurrentColStart(), GetCurrentColLen());
       }
       const auto &arg = CurrentStack()[CurrentStack().size() - argsSize];
-      std::string strVal = ToString(arg);
-      resultSlot = Slot::WrapString(stringPool_.Intern(strVal));
+      if (arg.type == SlotInt) {
+        resultSlot = Slot::WrapString(stringPool_.StoreUnique(std::to_string(arg.value.int_)));
+      } else if (arg.type == SlotFloat) {
+        resultSlot = Slot::WrapString(stringPool_.StoreUnique(std::to_string(arg.value.float_)));
+      } else {
+        std::string strVal = ToString(arg);
+        resultSlot = Slot::WrapString(stringPool_.Intern(strVal));
+      }
       break;
     }
     case intrinsic::IntrinsicType_fstr: {
