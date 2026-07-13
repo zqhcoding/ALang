@@ -27,10 +27,12 @@ static LangSlot SocketTcpFinalize(LangModuleApi *api, LangSlot *args, int argc) 
   if (ctx != nullptr) {
     if (ctx->handle != nullptr) {
       int fd = static_cast<int>(reinterpret_cast<intptr_t>(ctx->handle));
+      api->UnwatchFd(api->GetEventLoop(), fd);
       close(fd);
       ctx->handle = nullptr;
     }
     SocketContextFree(ctx);
+    api->SetAttr(api, api->namespaceObj, "__ctx__", api->MakeVoid());
   }
   return api->MakeVoid();
 }
@@ -253,6 +255,7 @@ LangSlot SocketTcpClose(LangModuleApi *api, LangSlot *args, int argc) {
     ctx->handle = nullptr;
   }
   SocketContextFree(ctx);
+  api->SetAttr(api, args[0].value.objVal, "__ctx__", api->MakeVoid());
 
   return api->MakeVoid();
 }
@@ -281,19 +284,10 @@ static void OnTcpAcceptEvent(void *ctxVoid, int listenFd, uint32_t events) {
   int clientFd = accept(listenFd, (struct sockaddr *)&clientAddr, &addrlen);
   if (clientFd < 0) return;
 
-  // Set non-blocking
   int flags = fcntl(clientFd, F_GETFL, 0);
   fcntl(clientFd, F_SETFL, flags | O_NONBLOCK);
 
-  // Accept client connection and register read watcher for echo.
-  // listenCtx (stored in SocketTcpListen) provides the api pointer.
-  SocketContext *listenCtx = static_cast<SocketContext *>(ctxVoid);
-  if (listenCtx == nullptr) {
-    close(clientFd);
-    return;
-  }
-
-  auto *api = static_cast<LangModuleApi *>(listenCtx->alangApi);
+  auto *api = static_cast<LangModuleApi *>(ctxVoid);
   int ret = api->WatchFd(api->GetEventLoop(), clientFd, LANG_EVENT_READ,
                           OnClientReadEvent, nullptr);
   if (ret != 0) {
@@ -314,15 +308,10 @@ LangSlot SocketTcpListen(LangModuleApi *api, LangSlot *args, int argc) {
     return api->MakeVoid();
   }
 
-  // Store api in a context for the accept callback to use
-  SocketContext *listenCtx = SocketContextNew();
-  listenCtx->alangApi = api;
-
   int ret = api->WatchFd(api->GetEventLoop(), fd, LANG_EVENT_READ,
-                          OnTcpAcceptEvent, listenCtx);
+                          OnTcpAcceptEvent, api);
   if (ret != 0) {
     close(fd);
-    SocketContextFree(listenCtx);
     return api->MakeVoid();
   }
 
