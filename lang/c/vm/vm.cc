@@ -2958,8 +2958,10 @@ Slot *VM::FindLoadedName(const std::string &str) {
       Slot *slot = &nameIter->second;
       return slot;
     }
-    auto symIdxIter = frame.symbolIndex.find(str);
-    if (symIdxIter == frame.symbolIndex.end()) {
+    // Read symbol index directly from Code (immutable per Code; only codes_[0]
+    // grows at runtime and is kept in sync). Avoids Frame::symbolIndex copy.
+    auto symIdxIter = codes_[frame.code].symbolIndex.find(str);
+    if (symIdxIter == codes_[frame.code].symbolIndex.end()) {
       // Check moduleObject for module-level symbols (coroutine frames use this field
       // instead of vars[0] to store module context)
       if (frame.moduleObject != nullptr) {
@@ -3023,10 +3025,9 @@ Frame *VM::PushFrame(size_t codeIndex) {
   frame.instsCount = callCode.insts.size();
   frame.numVars = callCode.symbols.size();
   frame.numArgs = callCode.argNames.size();
+  // Frame::symbolIndex is no longer rebuilt here — readers use Code::symbolIndex
+  // (immutable per Code, kept in sync for codes_[0]). Saves O(N) hashing per call.
   frame.symbolIndex.clear();
-  for (size_t i = 0; i < callCode.symbols.size(); ++i) {
-    frame.symbolIndex[callCode.symbols[i]] = static_cast<ssize_t>(i);
-  }
   frame.returnStack.clear();
   frame.savedVars.clear();
   return &frame;
@@ -5824,8 +5825,8 @@ void VM::InstDefineFunc(ssize_t offset) {
       bool resolved = false;
 
       // 1. Try current frame's vars (allow SlotInvalid for forward-referenced sibling symbols)
-      auto symIdxIter = frame_->symbolIndex.find(freeVarName);
-      if (symIdxIter != frame_->symbolIndex.end()) {
+      auto symIdxIter = codes_[frame_->code].symbolIndex.find(freeVarName);
+      if (symIdxIter != codes_[frame_->code].symbolIndex.end()) {
         auto idx = static_cast<size_t>(symIdxIter->second);
         if (idx < LocalVars().size()) {
           Upvalue *uv = FindOrCreateOpenUpvalue(&LocalVars()[idx]);
