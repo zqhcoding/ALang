@@ -231,6 +231,11 @@ class Compiler {
   bool CompileIf(StmtConstPtr stmt);
   bool CompileWhile(StmtConstPtr stmt);
   bool CompileFor(StmtConstPtr stmt);
+  // T9: Specialized lowering for `for elem : range(N)` (single-arg range).
+  // Skips list allocation; uses elem directly as the loop counter.
+  bool CompileForRangeSingle(StmtConstPtr stmt, ExprConstPtr rangeArg,
+                             const std::string &elemName, ssize_t elemIndex, int lineno,
+                             ExprConstPtr element, size_t len, const StmtConstPtr *body);
   bool CompileBreak(StmtConstPtr stmt);
   bool CompileContinue(StmtConstPtr stmt);
   bool CompilePass(StmtConstPtr stmt);

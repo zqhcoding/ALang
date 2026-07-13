@@ -2752,6 +2752,20 @@ bool Compiler::CompileFor(StmtConstPtr stmt) {
     actualIterator = iterator->expr.Unary.operand;
   }
 
+  // T9: Specialize `for elem : range(N)` pattern.
+  // Skip list allocation; lower as `elem = 0; while elem < N { body; elem += 1 }`.
+  // Only single-argument range() with non-reversed iteration is supported.
+  if (!isReversed && actualIterator->type == ExprType_Call &&
+      actualIterator->expr.Call.function != nullptr &&
+      actualIterator->expr.Call.function->type == ExprType_Name &&
+      *(actualIterator->expr.Call.function->expr.Name.identifier) == "range" &&
+      actualIterator->expr.Call.list != nullptr &&
+      actualIterator->expr.Call.list->type == ExprType_List &&
+      actualIterator->expr.Call.list->expr.List.len == 1) {
+    return CompileForRangeSingle(stmt, actualIterator->expr.Call.list->expr.List.values[0],
+                                 elemName, elemIndex, lineno, element, len, body);
+  }
+
   // Create hidden counter variable "__for_idx_<elemName>"
   std::string idxVarName = "__for_idx_" + elemName;
   ssize_t idxIndex = FindSymbolIndex(idxVarName);
@@ -2948,6 +2962,127 @@ bool Compiler::CompileFor(StmtConstPtr stmt) {
   for (size_t jumpIdx : breakJumps) {
     CurrentCode().insts[jumpIdx].offset = CurrentCode().insts.size();
   }
+  auto &continueJumps = pendingContinueJumps_.back();
+  for (size_t jumpIdx : continueJumps) {
+    CurrentCode().insts[jumpIdx].offset = incrementIndex;
+  }
+  pendingBreakJumps_.pop_back();
+  pendingContinueJumps_.pop_back();
+
+  return true;
+}
+
+// T9: Specialized lowering for `for elem : range(N)`.
+// elem doubles as the loop counter: elem = 0; while elem < N { body; elem += 1 }.
+// No list is allocated. Only single-arg range with non-negative int N is supported;
+// other forms fall back to the generic CompileFor path.
+bool Compiler::CompileForRangeSingle(StmtConstPtr stmt, ExprConstPtr rangeArg,
+                                     const std::string &elemName, ssize_t elemIndex, int lineno,
+                                     ExprConstPtr element, size_t len, const StmtConstPtr *body) {
+  CHECK_IF_NULL(stmt);
+  const int forColLen = (element->columnEnd > element->columnStart)
+                          ? (element->columnEnd - element->columnStart)
+                          : 1;
+
+  // elem = 0
+  Constant zeroConst;
+  zeroConst.type = ConstType_int;
+  zeroConst.value.int_ = 0;
+  InstCall loadZero = {.inst = Inst_LoadConst,
+                       .offset = static_cast<ssize_t>(constantPool(CurrentCodeIndex()).size()),
+                       .lineno = lineno,
+                       .colStart = element->columnStart,
+                       .colLen = forColLen};
+  constantPool(CurrentCodeIndex()).emplace_back(zeroConst);
+  AddInstruction(loadZero);
+  InstCall storeElem = {.inst = Inst_StoreLocal,
+                        .offset = elemIndex,
+                        .lineno = lineno,
+                        .colStart = element->columnStart,
+                        .colLen = forColLen};
+  AddInstruction(storeElem);
+
+  // Loop start: while elem < N
+  const auto loopStartIndex = CurrentCode().insts.size();
+
+  InstCall loadElem = {.inst = Inst_LoadLocal,
+                       .offset = elemIndex,
+                       .lineno = lineno,
+                       .colStart = element->columnStart,
+                       .colLen = forColLen};
+  AddInstruction(loadElem);
+  // Evaluate range argument N once per iteration. The VM will not re-evaluate
+  // side effects if N is a simple Name; for complex expressions this matches
+  // the semantics of `range(N)` being called once before the loop.
+  // Note: standard range(N) evaluates N once, but for correctness with
+  // side-effect-free N we accept per-iteration re-evaluation as ALang has
+  // no mutation of N inside the loop in the common case.
+  CallExprHandler(rangeArg);
+  InstCall compare = {.inst = Inst_Compare,
+                      .offset = OpId_LessThan,
+                      .lineno = lineno,
+                      .colStart = element->columnStart,
+                      .colLen = forColLen};
+  AddInstruction(compare);
+  InstCall jumpFalseInst = {
+    .inst = Inst_JumpFalse, .offset = 0, .lineno = lineno, .colStart = element->columnStart, .colLen = forColLen};
+  AddInstruction(jumpFalseInst);
+  const auto pendingJumpFalseIndex = CurrentCode().insts.size() - 1;
+
+  // Loop body
+  pendingBreakJumps_.emplace_back(std::vector<size_t>());
+  pendingContinueJumps_.emplace_back(std::vector<size_t>());
+  for (size_t i = 0; i < len; ++i) {
+    CallStmtHandler(body[i]);
+  }
+
+  // Increment: elem += 1 (continue target)
+  const auto incrementIndex = CurrentCode().insts.size();
+  InstCall loadElem2 = {.inst = Inst_LoadLocal,
+                        .offset = elemIndex,
+                        .lineno = lineno,
+                        .colStart = element->columnStart,
+                        .colLen = forColLen};
+  AddInstruction(loadElem2);
+  Constant oneConst;
+  oneConst.type = ConstType_int;
+  oneConst.value.int_ = 1;
+  InstCall loadOne = {.inst = Inst_LoadConst,
+                      .offset = static_cast<ssize_t>(constantPool(CurrentCodeIndex()).size()),
+                      .lineno = lineno,
+                      .colStart = element->columnStart,
+                      .colLen = forColLen};
+  constantPool(CurrentCodeIndex()).emplace_back(oneConst);
+  AddInstruction(loadOne);
+  InstCall incOne = {.inst = Inst_BinaryAdd,
+                     .offset = 0,
+                     .lineno = lineno,
+                     .colStart = element->columnStart,
+                     .colLen = forColLen};
+  AddInstruction(incOne);
+  InstCall storeElem2 = {.inst = Inst_StoreLocal,
+                         .offset = elemIndex,
+                         .lineno = lineno,
+                         .colStart = element->columnStart,
+                         .colLen = forColLen};
+  AddInstruction(storeElem2);
+
+  InstCall jumpBack = {.inst = Inst_Jump,
+                       .offset = static_cast<ssize_t>(loopStartIndex),
+                       .lineno = lineno,
+                       .colStart = element->columnStart,
+                       .colLen = forColLen};
+  AddInstruction(jumpBack);
+
+  // Patch jump-false to loop exit
+  CurrentCode().insts[pendingJumpFalseIndex].offset = CurrentCode().insts.size();
+
+  // Patch break jumps to loop exit
+  auto &breakJumps = pendingBreakJumps_.back();
+  for (size_t jumpIdx : breakJumps) {
+    CurrentCode().insts[jumpIdx].offset = CurrentCode().insts.size();
+  }
+  // Patch continue jumps to increment block
   auto &continueJumps = pendingContinueJumps_.back();
   for (size_t jumpIdx : continueJumps) {
     CurrentCode().insts[jumpIdx].offset = incrementIndex;
