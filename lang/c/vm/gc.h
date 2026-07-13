@@ -136,6 +136,7 @@ class GcCollector {
   void SweepPhase();
   void TraceSlot(const Slot &slot);
   void TraceObject(GcHeader *obj);
+  void UnrefChildSlots(GcHeader *obj);
   void ClearChildSlots(GcHeader *obj);
   void CallFinalizer(GcHeader *obj);
 
@@ -216,7 +217,9 @@ inline void GcUnref(GcHeader *h) {
   }
   if (h->refcount > 0 && --h->refcount == 0) {
     GcCollector::instance().CallFinalizer(h);
-    GcCollector::instance().ClearChildSlots(h);
+    GcCollector::instance().UnrefChildSlots(h);
+    h->prev->next = h->next;
+    h->next->prev = h->prev;
     GcCollector::instance().FreeObject(h);
   }
 }

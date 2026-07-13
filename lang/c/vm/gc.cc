@@ -261,6 +261,102 @@ void GcCollector::AdjustThreshold() {
   }
 }
 
+void GcCollector::UnrefChildSlots(GcHeader *obj) {
+  switch (obj->type) {
+    case GcType_Object: {
+      auto *o = reinterpret_cast<Object *>(obj);
+      for (auto &[_, v] : o->attrs) {
+        GcHeader *h = v.GcPtr();
+        if (h != nullptr && h->type == GcType_String && h->refcount > 0) {
+          --h->refcount;
+        }
+        v.type = SlotInvalid;
+      }
+      o->arrayData = nullptr;
+      o->dictData = nullptr;
+      o->setData = nullptr;
+      if (o->waitData != nullptr) {
+        delete o->waitData;
+        o->waitData = nullptr;
+      }
+      break;
+    }
+    case GcType_Array: {
+      for (auto &e : reinterpret_cast<Array *>(obj)->elements) {
+        GcHeader *h = e.GcPtr();
+        if (h != nullptr && h->type == GcType_String && h->refcount > 0) {
+          --h->refcount;
+        }
+        e.type = SlotInvalid;
+      }
+      break;
+    }
+    case GcType_Dict: {
+      auto *d = reinterpret_cast<Dict *>(obj);
+      for (auto &[k, v] : d->entries) {
+        GcHeader *kh = const_cast<Slot &>(k).GcPtr();
+        GcHeader *vh = v.GcPtr();
+        if (kh != nullptr && kh->type == GcType_String && kh->refcount > 0) {
+          --kh->refcount;
+        }
+        if (vh != nullptr && vh->type == GcType_String && vh->refcount > 0) {
+          --vh->refcount;
+        }
+        const_cast<Slot &>(k).type = SlotInvalid;
+        v.type = SlotInvalid;
+      }
+      break;
+    }
+    case GcType_Set: {
+      auto *s = reinterpret_cast<Set *>(obj);
+      for (auto &m : s->members) {
+        GcHeader *h = const_cast<Slot &>(m).GcPtr();
+        if (h != nullptr && h->type == GcType_String && h->refcount > 0) {
+          --h->refcount;
+        }
+        const_cast<Slot &>(m).type = SlotInvalid;
+      }
+      break;
+    }
+    case GcType_String: {
+      break;
+    }
+    case GcType_HeapFrame: {
+      auto *hf = reinterpret_cast<HeapFrame *>(obj);
+      for (auto &f : hf->stack) {
+        for (auto &s : f.slots) {
+          GcHeader *h = s.GcPtr();
+          if (h != nullptr && h->type == GcType_String && h->refcount > 0) {
+            --h->refcount;
+          }
+          s.type = SlotInvalid;
+        }
+        for (auto &s : f.vars) {
+          GcHeader *h = s.GcPtr();
+          if (h != nullptr && h->type == GcType_String && h->refcount > 0) {
+            --h->refcount;
+          }
+          s.type = SlotInvalid;
+        }
+      }
+      {
+        GcHeader *h = hf->result.GcPtr();
+        if (h != nullptr && h->type == GcType_String && h->refcount > 0) {
+          --h->refcount;
+        }
+        hf->result.type = SlotInvalid;
+      }
+      break;
+    }
+    case GcType_ExceptionInfo: {
+      break;
+    }
+    default: {
+      break;
+    }
+  }
+}
+
 void GcCollector::ClearChildSlots(GcHeader *obj) {
   switch (obj->type) {
     case GcType_Object: {
