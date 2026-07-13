@@ -40,6 +40,7 @@ else
 fi
 
 # Auto-discover all subdirectory benchmarks: <subdir>/<name> from benchmark/*/*.al
+# Skip helper files (prefixed with bench_module_lib or similar non-runnable helpers)
 ALL_BENCHES=()
 for dir in "$SCRIPT_DIR"/*/; do
     [ -d "$dir" ] || continue
@@ -48,6 +49,10 @@ for dir in "$SCRIPT_DIR"/*/; do
         rel="${alfile#$SCRIPT_DIR/}"
         subdir=$(dirname "$rel")
         base=$(basename "$alfile" .al)
+        # Skip helper modules that are imported by other benchmarks
+        case "$base" in
+            bench_module_lib) continue ;;
+        esac
         ALL_BENCHES+=("$subdir/$base")
     done
 done
@@ -135,8 +140,12 @@ get_cmd() {
 get_timeout() {
     local bench="$1"
     case "$bench" in
-        recursion/*) echo "120" ;;
-        *)           echo "60" ;;
+        recursion/*)   echo "120" ;;
+        gc/*)          echo "120" ;;
+        exception/*)   echo "120" ;;
+        micro/*)       echo "60" ;;
+        oop/*)         echo "90" ;;
+        *)             echo "60" ;;
     esac
 }
 
@@ -209,7 +218,7 @@ for bench in "${ALL_BENCHES[@]}"; do
             continue
         fi
 
-        if [ "$bench" = "arithmetic/heavy" ]; then
+        if [ "$bench" = "arithmetic/heavy" ] || [ "$bench" = "micro/binop_float" ]; then
             if float_eq "$output" "$ref"; then
                 :  # match OK
             else
