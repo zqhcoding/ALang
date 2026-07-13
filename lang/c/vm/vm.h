@@ -1302,7 +1302,6 @@ class VM {
 
 #define BINARY_OP(OpName, OpSymbol)                                                                                    \
   void VM::InstBinary##OpName(ssize_t offset) {                                                                        \
-    GcGuard _g;                                                                                                        \
     if (CurrentStack().size() < 2) {                                                                                   \
       throw RuntimeError("error: stack too small for binary " #OpSymbol " (" #OpName ")", GetCurrentFileName(),        \
                          GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());                                \
@@ -1377,6 +1376,7 @@ class VM {
         throw RuntimeError("error: only '+' is supported for string operation", GetCurrentFileName(),                  \
                            GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());                              \
       }                                                                                                                \
+      GcGuard _g;                                                                                                     \
       std::string result;                                                                                              \
       result.reserve(GetSlotStrLen(lhs) + GetSlotStrLen(rhs));                                                         \
       AppendSlotStr(lhs, result);                                                                                      \
