@@ -8987,7 +8987,9 @@ void VM::InstImportNativeModule(ssize_t offset) {
   GcUnref(reinterpret_cast<GcHeader *>(namespaceObj));
 }
 
-void VM::InstBinaryAddConst(ssize_t offset) {
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wattributes"
+void __attribute__((always_inline)) VM::InstBinaryAddConst(ssize_t offset) {
   GcGuard _g;
   CHECK_IF_FAIL(offset >= 0 && static_cast<size_t>(offset) < consts().size());
   const auto &cons = consts()[offset];
@@ -9047,6 +9049,7 @@ void VM::InstBinaryAddConst(ssize_t offset) {
                        GetCurrentColStart(), GetCurrentColLen());
   }
 }
+#pragma GCC diagnostic pop
 
 void VM::InstBinarySubConst(ssize_t offset) {
   CHECK_IF_FAIL(offset >= 0 && static_cast<size_t>(offset) < consts().size());
@@ -9456,7 +9459,9 @@ void VM::InstIncLocalFloat(ssize_t offset) {
 // --- ArithLocal fused instructions ---
 // Operate directly on vars[] slots, bypassing operand stack entirely.
 // Each replaces: LoadLocal a + LoadLocal b + BinaryOp + StoreLocal a
-void VM::InstArithAddLocal(ssize_t offset) {
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wattributes"
+void __attribute__((always_inline)) VM::InstArithAddLocal(ssize_t offset) {
   const auto a = static_cast<size_t>(static_cast<uint64_t>(offset) >> 16);
   const auto b = static_cast<size_t>(static_cast<uint64_t>(offset) & 0xFFFFULL);
   CHECK_IF_FAIL(a < LocalVars().size());

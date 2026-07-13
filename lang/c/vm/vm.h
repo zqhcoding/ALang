@@ -986,7 +986,7 @@ class VM {
   std::string ReadInputLine();
 
   // === Optimized instructions (instruction_opt.list order) ===
-  void InstBinaryAddConst(ssize_t offset);
+  void InstBinaryAddConst(ssize_t offset) __attribute__((always_inline));
   void InstBinarySubConst(ssize_t offset);
   void InstBinaryMulConst(ssize_t offset);
   void InstBinaryDivConst(ssize_t offset);
@@ -998,7 +998,7 @@ class VM {
   void InstIncLocal(ssize_t offset);
   void InstIncLocalInt(ssize_t offset) __attribute__((always_inline));
   void InstIncLocalFloat(ssize_t offset);
-  void InstArithAddLocal(ssize_t offset);
+  void InstArithAddLocal(ssize_t offset) __attribute__((always_inline));
   void InstArithSubLocal(ssize_t offset);
   void InstArithMulLocal(ssize_t offset);
   void InstArithDivLocal(ssize_t offset);
