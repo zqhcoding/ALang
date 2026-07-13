@@ -338,6 +338,20 @@ void GcCollector::UnrefChildSlots(GcHeader *obj) {
           }
           s.type = SlotInvalid;
         }
+        for (auto &[_, s] : f.names) {
+          GcHeader *h = s.GcPtr();
+          if (h != nullptr && h->type == GcType_String && h->refcount > 0) {
+            --h->refcount;
+          }
+          const_cast<Slot &>(s).type = SlotInvalid;
+        }
+        for (auto &sv : f.savedVars) {
+          GcHeader *h = sv.GcPtr();
+          if (h != nullptr && h->type == GcType_String && h->refcount > 0) {
+            --h->refcount;
+          }
+          sv.type = SlotInvalid;
+        }
       }
       {
         GcHeader *h = hf->result.GcPtr();
@@ -405,6 +419,12 @@ void GcCollector::ClearChildSlots(GcHeader *obj) {
         }
         for (auto &s : f.vars) {
           s.type = SlotInvalid;
+        }
+        for (auto &[_, s] : f.names) {
+          const_cast<Slot &>(s).type = SlotInvalid;
+        }
+        for (auto &sv : f.savedVars) {
+          sv.type = SlotInvalid;
         }
       }
       hf->result.type = SlotInvalid;

@@ -183,14 +183,14 @@ struct Slot {
       case SlotException:
         return reinterpret_cast<GcHeader *>(value.addr);
       case SlotFunction:
-        // SlotFunction holds module object and upvalues that need GC tracing
+      case SlotClass:
         if (ext.funcExt_.module_ != nullptr) {
           return reinterpret_cast<GcHeader *>(ext.funcExt_.module_);
         }
         return nullptr;
       case SlotPtr:
       case SlotNativeFunc:
-        return nullptr;  // Native function pointers are not GC-managed
+        return nullptr;
       default:
         return nullptr;
     }
