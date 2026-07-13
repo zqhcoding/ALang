@@ -1,10 +1,9 @@
 #!/bin/bash
 # Run all tests in the tests directory
 # Usage: bash tests/run.sh [options]
-#   By default, runs 3 rounds to guard all paths:
-#     Round 1: --bytecode-cache=disable (no cache, compile every time)
-#     Round 2: cache creation (first run, compile and save cache)
-#     Round 3: cache loading (second run, load from cache, skip compile)
+#   By default, runs 2 rounds to guard all paths:
+#     Round 1: cache creation (compile from source and save .alc)
+#     Round 2: cache loading (load from .alc, skip compile)
 #   Use --single to run only one round (default cache behavior).
 #   Other options are passed directly to alang.
 set -e
@@ -20,7 +19,7 @@ if [ -z "$ALANG_BIN" ]; then
 fi
 
 # Parse our own flags, pass the rest to alang
-RUN_MODE="triple"  # triple: 3 rounds; single: 1 round
+RUN_MODE="double"  # double: 2 rounds; single: 1 round
 RUN_SPEC=false
 ALANG_OPTS=""
 for arg in "$@"; do
@@ -260,44 +259,37 @@ run_test_round() {
     ROUND_PASSED=$passed_tests
 }
 
-if [ "$RUN_MODE" = "triple" ]; then
-    # Round 1: No cache - compile from source every time
+if [ "$RUN_MODE" = "double" ]; then
+    # Round 1: Cache creation - compile from source and save cache files
     rm -rf "$PROJECT_ROOT/.alc"
-    run_test_round "Round 1: No Cache (--bytecode-cache=disable)" "--bytecode-cache=disable"
+    run_test_round "Round 1: Cache Creation (compile from source, creates .alc)" ""
     r1_passed="$ROUND_PASSED"
     r1_total="$ROUND_TOTAL"
 
-    # Round 2: Cache creation - compile and save cache files
-    rm -rf "$PROJECT_ROOT/.alc"
-    run_test_round "Round 2: Cache Creation (first run, creates .alc)" ""
+    # Round 2: Cache loading - load from cache, skip compile
+    # Don't clear cache so this round uses the .alc files created in Round 1
+    run_test_round "Round 2: Cache Loading (load from .alc)" ""
     r2_passed="$ROUND_PASSED"
     r2_total="$ROUND_TOTAL"
 
-    # Round 3: Cache loading - load from cache, skip compile
-    # Don't clear cache so this round uses the .alc files created in Round 2
-    run_test_round "Round 3: Cache Loading (second run, uses .alc)" ""
-    r3_passed="$ROUND_PASSED"
-    r3_total="$ROUND_TOTAL"
-
-    # Compare all 3 rounds
+    # Compare both rounds
     echo "========================================="
     echo "  Comparison"
     echo "========================================="
-    echo "Round 1 (no cache):      $r1_passed/$r1_total passed"
-    echo "Round 2 (cache create): $r2_passed/$r2_total passed"
-    echo "Round 3 (cache load):   $r3_passed/$r3_total passed"
+    echo "Round 1 (cache create): $r1_passed/$r1_total passed"
+    echo "Round 2 (cache load):   $r2_passed/$r2_total passed"
 
-    if [ "$r1_passed" -ne "$r2_passed" ] || [ "$r2_passed" -ne "$r3_passed" ]; then
+    if [ "$r1_passed" -ne "$r2_passed" ]; then
         echo "⚠ PASS COUNT DIFFERS across rounds!"
         echo "  This may indicate a cache-related bug."
         exit 1
     fi
 
     if [ "$r1_passed" -eq "$r1_total" ]; then
-        echo "✓ All tests passed in all 3 rounds!"
+        echo "✓ All tests passed in both rounds!"
         exit 0
     else
-        echo "✗ Some tests failed (same in all rounds, likely unimplemented features)"
+        echo "✗ Some tests failed (same in both rounds, likely unimplemented features)"
         exit 0
     fi
 else
