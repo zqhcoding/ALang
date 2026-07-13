@@ -7,7 +7,7 @@ public class list_index {
         for (int i = 0; i < 1000; i++) {
             arr.add(i);
         }
-        int n = 100000;
+        int n = 1000;
         long sum = 0;
         for (int i = 0; i < n; i++) {
             for (int j = 0; j < 1000; j++) {

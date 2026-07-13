@@ -6,7 +6,7 @@ function bench_list_index() {
         arr.append(i)
         i = i + 1
     }
-    n = 100000 : int
+    n = 1000 : int
     sum = 0 : int
     i = 0 : int
     while i < n {

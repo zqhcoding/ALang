@@ -4,7 +4,7 @@ function benchListIndex(): void {
     for (let i = 0; i < 1000; i++) {
         arr.push(i);
     }
-    const n = 100000;
+    const n = 1000;
     let sum = 0;
     for (let i = 0; i < n; i++) {
         for (let j = 0; j < 1000; j++) {

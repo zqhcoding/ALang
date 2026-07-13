@@ -5,7 +5,7 @@ def bench_list_index():
     while i < 1000:
         arr.append(i)
         i += 1
-    n = 100000
+    n = 1000
     sum = 0
     i = 0
     while i < n:
