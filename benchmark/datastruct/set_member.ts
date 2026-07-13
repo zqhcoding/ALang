@@ -4,7 +4,7 @@ function benchSetMember(): void {
     for (let i = 0; i < 1000; i++) {
         s.add(i);
     }
-    const n = 100000;
+    const n = 10000;
     let sum = 0;
     for (let i = 0; i < n; i++) {
         for (let j = 0; j < 1000; j++) {

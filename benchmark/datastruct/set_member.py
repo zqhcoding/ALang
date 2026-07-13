@@ -5,7 +5,7 @@ def bench_set_member():
     while i < 1000:
         s.add(i)
         i += 1
-    n = 100000
+    n = 10000
     sum = 0
     i = 0
     while i < n:
