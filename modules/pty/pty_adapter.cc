@@ -8,6 +8,8 @@
 #include <sys/poll.h>
 #include <sys/wait.h>
 #include <signal.h>
+
+static LangSlot PtyFinalize(LangModuleApi *api, LangSlot *args, int argc);
 #include <unistd.h>
 
 #include <cstdlib>
@@ -137,6 +139,7 @@ LangSlot PtyOpen(LangModuleApi *api, LangSlot *args, int argc) {
   api->RegisterObjectMethod(api, obj.value.objVal, "close", PtyClose, 0);
   api->RegisterObjectMethod(api, obj.value.objVal, "setSize", PtySetSize, 2);
   api->RegisterObjectMethod(api, obj.value.objVal, "fd", PtyFd, 0);
+  api->RegisterObjectMethod(api, obj.value.objVal, "__finalize", PtyFinalize, 0);
 
   return obj;
 }
@@ -308,6 +311,21 @@ LangSlot PtyWait(LangModuleApi *api, LangSlot *args, int argc) {
 }
 
 // ========== PtyClose ==========
+
+static LangSlot PtyFinalize(LangModuleApi *api, LangSlot *args, int argc) {
+  void *obj = api->namespaceObj;
+  LangSlot fdSlot = api->GetAttr(api, obj, "__masterFd");
+  if (fdSlot.type == LANG_SLOT_INT && fdSlot.value.intVal >= 0) {
+    close(static_cast<int>(fdSlot.value.intVal));
+  }
+  pid_t childPid = GetChildPid(api, obj);
+  if (childPid > 0) {
+    kill(childPid, SIGTERM);
+    int status;
+    waitpid(childPid, &status, 0);
+  }
+  return api->MakeVoid();
+}
 
 LangSlot PtyClose(LangModuleApi *api, LangSlot *args, int argc) {
   void *obj = api->namespaceObj;

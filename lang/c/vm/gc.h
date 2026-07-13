@@ -137,6 +137,7 @@ class GcCollector {
   void TraceSlot(const Slot &slot);
   void TraceObject(GcHeader *obj);
   void ClearChildSlots(GcHeader *obj);
+  void CallFinalizer(GcHeader *obj);
 
   void OnAlloc();  // Defined in gc.cc (needs full VM type)
 
@@ -214,9 +215,7 @@ inline void GcUnref(GcHeader *h) {
     return;
   }
   if (h->refcount > 0 && --h->refcount == 0) {
-    // Clear all child slots before freeing, so the object's destructor
-    // doesn't cascade GcUnref into sibling objects that are also being
-    // destroyed (e.g. during vector<Slot>::clear()).
+    GcCollector::instance().CallFinalizer(h);
     GcCollector::instance().ClearChildSlots(h);
     GcCollector::instance().FreeObject(h);
   }

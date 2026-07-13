@@ -113,6 +113,13 @@ void GcCollector::SweepPhase() {
     }
     cur = next;
   }
+  // Call __finalize on objects with native C heap resources before clearing slots.
+  // This frees native resources (e.g., FsContext for file objects) while the Object's
+  // attrs are still intact so the finalizer can read __ctx pointers.
+  for (auto *obj : toFree) {
+    CallFinalizer(obj);
+  }
+
   // Clear all child slots first so destructors don't trigger GcUnref on freed objects
   for (auto *obj : toFree) {
     ClearChildSlots(obj);
@@ -313,6 +320,23 @@ void GcCollector::ClearChildSlots(GcHeader *obj) {
     default: {
       break;
     }
+  }
+}
+
+void GcCollector::CallFinalizer(GcHeader *obj) {
+  if (obj->type != GcType_Object) {
+    return;
+  }
+  auto *o = reinterpret_cast<Object *>(obj);
+  auto it = o->attrs.find("__finalize");
+  if (it != o->attrs.end() && it->second.type == SlotNativeFunc) {
+    auto nativeFunc = reinterpret_cast<LangNativeFunc>(it->second.value.addr);
+    auto *apiStruct = static_cast<LangModuleApi *>(it->second.ext.nativeExt_.api_);
+    apiStruct->heapFrame = nullptr;
+    apiStruct->resumeContext = nullptr;
+    apiStruct->namespaceObj = o;
+    LangSlot args[1];
+    nativeFunc(apiStruct, args, 0);
   }
 }
 

@@ -25,6 +25,18 @@ static FsContext *GetFileCtx(LangModuleApi *api) {
   return (FsContext *)ctxSlot.value.ptrVal;
 }
 
+static LangSlot FsFileFinalize(LangModuleApi *api, LangSlot *args, int argc) {
+  LangSlot ctxSlot = api->GetAttr(api, api->namespaceObj, "__ctx");
+  if (ctxSlot.type != LANG_SLOT_PTR) {
+    return api->MakeVoid();
+  }
+  FsContext *ctx = (FsContext *)ctxSlot.value.ptrVal;
+  if (ctx != nullptr) {
+    FsContextFree(ctx);
+  }
+  return api->MakeVoid();
+}
+
 static void FsInitCoro(LangModuleApi *api) {
   CoroCompletionHub::Instance().Initialize(api);
 }
@@ -89,6 +101,7 @@ static LangSlot MakeFileObject(LangModuleApi *api, FsContext *ctx) {
   api->RegisterObjectMethod(api, obj.value.objVal, "tell", FsFileTell, 0);
   api->RegisterObjectMethod(api, obj.value.objVal, "readLine", FsFileReadline, 0);
   api->RegisterObjectMethod(api, obj.value.objVal, "readLines", FsFileReadlines, 0);
+  api->RegisterObjectMethod(api, obj.value.objVal, "__finalize", FsFileFinalize, 0);
 
   return obj;
 }
@@ -117,10 +130,16 @@ LangSlot FsOpen(LangModuleApi *api, LangSlot *args, int argc) {
 }
 
 LangSlot FsFileClose(LangModuleApi *api, LangSlot *args, int argc) {
-  FsContext *ctx = GetFileCtx(api);
-  if (ctx != nullptr && ctx->isOpen) {
-    fclose(ctx->fileHandle);
-    ctx->isOpen = 0;
+  LangSlot ctxSlot = api->GetAttr(api, api->namespaceObj, "__ctx");
+  if (ctxSlot.type != LANG_SLOT_PTR) {
+    return api->MakeVoid();
+  }
+  FsContext *ctx = (FsContext *)ctxSlot.value.ptrVal;
+  if (ctx != nullptr) {
+    FsContextFree(ctx);
+    LangSlot nullSlot;
+    nullSlot.type = LANG_SLOT_VOID;
+    api->SetAttr(api, api->namespaceObj, "__ctx", nullSlot);
   }
   return api->MakeVoid();
 }

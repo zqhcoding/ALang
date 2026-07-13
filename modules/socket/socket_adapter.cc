@@ -18,6 +18,23 @@ static void OnTcpAcceptEvent(void *ctx, int fd, uint32_t events);
 static void OnUdpReadEvent(void *ctx, int fd, uint32_t events);
 static void OnDnsResolved(void *ctx, const char *result);
 
+static LangSlot SocketTcpFinalize(LangModuleApi *api, LangSlot *args, int argc) {
+  LangSlot ctxSlot = api->GetAttr(api, api->namespaceObj, "__ctx__");
+  if (ctxSlot.type != LANG_SLOT_PTR) {
+    return api->MakeVoid();
+  }
+  SocketContext *ctx = static_cast<SocketContext *>(ctxSlot.value.ptrVal);
+  if (ctx != nullptr) {
+    if (ctx->handle != nullptr) {
+      int fd = static_cast<int>(reinterpret_cast<intptr_t>(ctx->handle));
+      close(fd);
+      ctx->handle = nullptr;
+    }
+    SocketContextFree(ctx);
+  }
+  return api->MakeVoid();
+}
+
 // ========== TCP Connect ==========
 
 LangSlot SocketTcpConnect(LangModuleApi *api, LangSlot *args, int argc) {
@@ -30,6 +47,7 @@ LangSlot SocketTcpConnect(LangModuleApi *api, LangSlot *args, int argc) {
     // Resume: connect completed, return connection dict
     LangSlot connObj = api->MakeDict(api);
     api->SetAttr(api, connObj.value.objVal, "__ctx__", api->MakePtr(ctx));
+    api->RegisterObjectMethod(api, connObj.value.objVal, "__finalize", SocketTcpFinalize, 0);
     return connObj;
   }
 

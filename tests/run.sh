@@ -90,7 +90,7 @@ run_test_round() {
                         # Use timeout to prevent hanging on I/O-blocked coroutines.
                         # Temporarily disable set -e to safely capture exit code.
                         set +e
-                        timeout 30 env LSAN_OPTIONS=exitcode=0 $native_env $ALANG_BIN $all_opts "$test_file" > /tmp/al_test_out.$$ 2>&1
+                        timeout 30 env $native_env $ALANG_BIN $all_opts "$test_file" > /tmp/al_test_out.$$ 2>&1
                         exit_code=$?
                         set -e
                         if [ $exit_code -eq 124 ]; then
@@ -144,7 +144,7 @@ run_test_round() {
                         # Standard pass/fail test
                         # timeout prevents hanging on I/O-blocked coroutines
                         # No stdin redirect: test behavior matches standalone execution
-                        if timeout 30 env LSAN_OPTIONS=exitcode=0 $native_env $ALANG_BIN $all_opts "$test_file" > /dev/null 2>&1; then
+                        if timeout 30 env $native_env $ALANG_BIN $all_opts "$test_file" > /dev/null 2>&1; then
                             echo "✓ PASS"
                             passed_tests=$((passed_tests + 1))
                         else
