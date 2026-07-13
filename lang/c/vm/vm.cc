@@ -3880,7 +3880,9 @@ void VM::InstStoreName(ssize_t offset) {
 }
 
 // Load a value by offset which stored before.
-void VM::InstLoadLocal(ssize_t offset) {
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wattributes"
+void __attribute__((always_inline)) VM::InstLoadLocal(ssize_t offset) {
   CHECK_IF_FAIL(offset >= 0 && static_cast<size_t>(offset) < LocalVars().size());
   auto &slot = LocalVars()[offset];
   if (slot.type == SlotInvalid) {
@@ -3904,6 +3906,7 @@ void VM::InstLoadLocal(ssize_t offset) {
 #endif
   CurrentStack().emplace_back(slot);
 }
+#pragma GCC diagnostic pop
 
 // Store a slot by offset for latish load.
 void VM::InstStoreLocal(ssize_t offset) {
@@ -9415,7 +9418,9 @@ void VM::InstIncLocal(ssize_t offset) {
   LOG_OUT << "IncLocal: local[" << localIndex << "] += const[" << constIndex << "] = " << ToString(lhs);
 }
 
-void VM::InstIncLocalInt(ssize_t offset) {
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wattributes"
+void __attribute__((always_inline)) VM::InstIncLocalInt(ssize_t offset) {
   const auto localIndex = static_cast<size_t>(static_cast<uint64_t>(offset) >> 16);
   const auto constIndex = static_cast<size_t>(static_cast<uint64_t>(offset) & 0xFFFFULL);
   auto &lhs = LocalVars()[localIndex];
@@ -9428,6 +9433,7 @@ void VM::InstIncLocalInt(ssize_t offset) {
   lhs.value.int_ += cons.value.int_;
   LOG_OUT << "IncLocalInt: local[" << localIndex << "] += const[" << constIndex << "] = " << ToString(lhs);
 }
+#pragma GCC diagnostic pop
 
 void VM::InstIncLocalFloat(ssize_t offset) {
   const auto localIndex = static_cast<size_t>(static_cast<uint64_t>(offset) >> 16);
@@ -9732,7 +9738,9 @@ void VM::InstDivLocalFloat(ssize_t offset) {
   lhs.value.float_ /= divisor;
 }
 
-void VM::InstCompareLocalLocalJumpFalse(ssize_t offset) {
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wattributes"
+void __attribute__((always_inline)) VM::InstCompareLocalLocalJumpFalse(ssize_t offset) {
   const auto packed = static_cast<uint64_t>(offset);
   const auto compareOp = static_cast<ssize_t>(packed >> 56);
   const auto aIdx = static_cast<size_t>((packed >> 40) & 0xFFFFULL);
@@ -9762,6 +9770,7 @@ void VM::InstCompareLocalLocalJumpFalse(ssize_t offset) {
   }
   LOG_OUT << "CompareLocalLocalJumpFalse: op=" << compareOp << ", res=" << res << ", jumpTo=" << jumpTarget;
 }
+#pragma GCC diagnostic pop
 
 void VM::InstTailCallSelf(ssize_t offset) {
   const size_t argc = static_cast<size_t>(offset);
@@ -9793,11 +9802,14 @@ void VM::InstTailCallSelf(ssize_t offset) {
   AnchorIP();
 }
 
-void VM::InstStoreLocalFast(ssize_t offset) {
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wattributes"
+void __attribute__((always_inline)) VM::InstStoreLocalFast(ssize_t offset) {
   CHECK_IF_FAIL(offset >= 0 && static_cast<size_t>(offset) < LocalVars().size());
   LocalVars()[offset] = std::move(CurrentStack().back());
   CurrentStack().pop_back();
 }
+#pragma GCC diagnostic pop
 
 }  // namespace vm
 }  // namespace lang

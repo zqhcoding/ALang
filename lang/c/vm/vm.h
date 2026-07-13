@@ -878,7 +878,9 @@ class VM {
   void InstLoadConst(ssize_t offset);
   void InstLoadName(ssize_t offset);
   void InstStoreName(ssize_t offset);
-  void InstLoadLocal(ssize_t offset);
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wattributes"
+  void InstLoadLocal(ssize_t offset) __attribute__((always_inline));
   void InstStoreLocal(ssize_t offset);
   void InstDeclareVar(ssize_t offset);
   void InstLoadGlobal(ssize_t offset);
@@ -994,7 +996,7 @@ class VM {
   void InstLoadLocalReturn(ssize_t offset);
   void InstBinaryAddReturn(ssize_t offset);
   void InstIncLocal(ssize_t offset);
-  void InstIncLocalInt(ssize_t offset);
+  void InstIncLocalInt(ssize_t offset) __attribute__((always_inline));
   void InstIncLocalFloat(ssize_t offset);
   void InstArithAddLocal(ssize_t offset);
   void InstArithSubLocal(ssize_t offset);
@@ -1006,9 +1008,10 @@ class VM {
   void InstMulLocalFloat(ssize_t offset);
   void InstDivLocalInt(ssize_t offset);
   void InstDivLocalFloat(ssize_t offset);
-  void InstCompareLocalLocalJumpFalse(ssize_t offset);
+  void InstCompareLocalLocalJumpFalse(ssize_t offset) __attribute__((always_inline));
   void InstTailCallSelf(ssize_t offset);
-  void InstStoreLocalFast(ssize_t offset);
+  void InstStoreLocalFast(ssize_t offset) __attribute__((always_inline));
+#pragma GCC diagnostic pop
 
   void PrepareArguments(Frame &topFrame, const std::vector<Argument> &args);
 
