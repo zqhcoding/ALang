@@ -236,6 +236,10 @@ class Compiler {
   bool CompileForRangeSingle(StmtConstPtr stmt, ExprConstPtr rangeArg,
                              const std::string &elemName, ssize_t elemIndex, int lineno,
                              ExprConstPtr element, size_t len, const StmtConstPtr *body);
+  // T8: Returns true if the loop body does not mutate the length of the
+  // iterable named `iterName` (no append/pop/clear/insert/remove/extend/erase
+  // calls on it). Conservative: returns false if unsure.
+  bool IsReadOnlyLoopBody(const StmtConstPtr *body, size_t len, const std::string &iterName);
   bool CompileBreak(StmtConstPtr stmt);
   bool CompileContinue(StmtConstPtr stmt);
   bool CompilePass(StmtConstPtr stmt);
