@@ -7816,6 +7816,138 @@ void VM::InstCallMethod(ssize_t offset) {
   LOG_OUT << "Call method: " << className << "." << methodName;
 }
 
+// Call method with method name from constant pool (fused: removes LoadConst dispatch + stack slot).
+// Stack: [object, arg1, ..., argN] — no method name on stack. offset = (argCount << 24) | constIdx.
+// Handles pointer-comparison fast paths inline to avoid vector insert overhead for hot methods.
+// Falls through to InstCallMethod (with insert) for dynamic dispatch (class methods, native calls).
+void VM::InstCallMethodImm(ssize_t offset) {
+  LOG_OUT << "offset: " << offset;
+  size_t argsSize = static_cast<size_t>(offset) >> 24;
+  size_t methodNameIdx = static_cast<size_t>(offset) & 0xFFFFFF;
+
+  if (CurrentStack().size() < argsSize + 1) {
+    throw RuntimeError(
+      "error: not enough slots for CallMethodImm. stack size: " + std::to_string(CurrentStack().size()),
+      GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+
+  const auto &objSlot = *(CurrentStack().rbegin() + argsSize);
+  const char *methodStr = codes_[frame_->code].constants[methodNameIdx].value.str;
+
+  // String method dispatch
+  if (objSlot.type == SlotString) {
+    goto callmethodimm_fallback;
+  }
+
+  // Array method dispatch (pointer-comparison fast paths)
+  if (objSlot.type == SlotObject) {
+    Object *obj = static_cast<Object *>(objSlot.value.addr);
+    if (obj->arrayData != nullptr) {
+      if (methodStr) {
+        if (argsSize >= 1 && methodStr == CachedMethodName(0)) {
+          auto &elements = obj->arrayData->elements;
+          elements.push_back(CurrentStack().back());
+          for (size_t i = 0; i < argsSize + 1; ++i) CurrentStack().pop_back();
+          CurrentStack().emplace_back(Slot::WrapObject(obj));
+          return;
+        }
+        if (argsSize == 0 && methodStr == CachedMethodName(1)) {
+          auto &elements = obj->arrayData->elements;
+          if (elements.empty()) {
+            throw RuntimeError("error: arr.pop() on empty array", GetCurrentFileName(), GetCurrentLineno(),
+                               GetCurrentColStart(), GetCurrentColLen());
+          }
+          Slot result = std::move(elements.back());
+          elements.pop_back();
+          for (size_t i = 0; i < argsSize + 1; ++i) CurrentStack().pop_back();
+          CurrentStack().emplace_back(std::move(result));
+          return;
+        }
+      }
+      const std::string &methodName = methodStr ? methodStr : "";
+      const Slot *argsBase = argsSize > 0 ? (CurrentStack().data() + CurrentStack().size() - argsSize) : nullptr;
+      SlotArgsView argsView(argsBase, argsSize);
+      Slot result = HandleArrayMethod(obj, methodName, argsView);
+      for (size_t i = 0; i < argsSize + 1; ++i) CurrentStack().pop_back();
+      CurrentStack().emplace_back(std::move(result));
+      return;
+    }
+    // Dict method dispatch (pointer-comparison fast paths)
+    if (obj->dictData != nullptr) {
+      if (methodStr) {
+        if (argsSize >= 1 && methodStr == CachedMethodName(3)) {
+          bool found = obj->dictData->entries.find(CurrentStack().back()) != obj->dictData->entries.end();
+          for (size_t i = 0; i < argsSize + 1; ++i) CurrentStack().pop_back();
+          Slot result;
+          result.type = SlotBool;
+          result.value.bool_ = found;
+          CurrentStack().emplace_back(std::move(result));
+          return;
+        }
+        if (argsSize >= 1 && methodStr == CachedMethodName(4)) {
+          auto it = obj->dictData->entries.find(CurrentStack().back());
+          if (it == obj->dictData->entries.end()) {
+            Slot result;
+            if (argsSize >= 2) {
+              result = CurrentStack().back();
+            } else {
+              result.type = SlotVoid;
+            }
+            for (size_t i = 0; i < argsSize + 1; ++i) CurrentStack().pop_back();
+            CurrentStack().emplace_back(std::move(result));
+            return;
+          }
+          for (size_t i = 0; i < argsSize + 1; ++i) CurrentStack().pop_back();
+          CurrentStack().emplace_back(it->second);
+          return;
+        }
+      }
+      const std::string &methodName = methodStr ? methodStr : "";
+      const Slot *argsBase = argsSize > 0 ? (CurrentStack().data() + CurrentStack().size() - argsSize) : nullptr;
+      SlotArgsView argsView(argsBase, argsSize);
+      Slot result = HandleDictMethod(obj, methodName, argsView);
+      for (size_t i = 0; i < argsSize + 1; ++i) CurrentStack().pop_back();
+      CurrentStack().emplace_back(std::move(result));
+      return;
+    }
+    // Set method dispatch (no pointer-cmp fast paths currently)
+    if (obj->setData != nullptr) {
+      const std::string &methodName = methodStr ? methodStr : "";
+      const Slot *argsBase = argsSize > 0 ? (CurrentStack().data() + CurrentStack().size() - argsSize) : nullptr;
+      SlotArgsView argsView(argsBase, argsSize);
+      Slot result = HandleSetMethod(obj, methodName, argsView);
+      for (size_t i = 0; i < argsSize + 1; ++i) CurrentStack().pop_back();
+      CurrentStack().emplace_back(std::move(result));
+      return;
+    }
+    // WaitGroup method dispatch (no pointer-cmp fast paths currently)
+    if (obj->waitData != nullptr) {
+      const std::string &methodName = methodStr ? methodStr : "";
+      const Slot *argsBase = argsSize > 0 ? (CurrentStack().data() + CurrentStack().size() - argsSize) : nullptr;
+      SlotArgsView argsView(argsBase, argsSize);
+      Slot result = HandleWaitGroupMethod(obj, methodName, argsView);
+      for (size_t i = 0; i < argsSize + 1; ++i) CurrentStack().pop_back();
+      CurrentStack().emplace_back(std::move(result));
+      return;
+    }
+  }
+
+callmethodimm_fallback:
+  // Fallback: insert method name from const pool and delegate to InstCallMethod.
+  // This handles class method dispatch, native calls, inheritance, etc.
+  {
+    Slot methodNameSlot = ConvertConstType(codes_[frame_->code].constants[methodNameIdx]);
+    CurrentStack().insert(CurrentStack().end() - static_cast<ssize_t>(argsSize), std::move(methodNameSlot));
+    InstCallMethod(static_cast<ssize_t>(argsSize));
+    // If the native function yielded (coroutine block via CoroBlock), InstCallMethod rewound ip_
+    // to re-dispatch the same CallMethodImm on resume. The method name we inserted above is now
+    // dangling on the stack — remove it so the resume dispatch sees the correct [obj, args...] layout.
+    if (coroYieldRequested_) {
+      CurrentStack().erase(CurrentStack().begin() + (CurrentStack().size() - argsSize - 1));
+    }
+  }
+}
+
 // Call method with keyword args. offset = (posCount << 20) | kwPairCount
 // Stack layout: [obj, methodName, posArg0..posArgN-1, kwNameStr0, kwVal0, ...]
 void VM::InstCallMethodKw(ssize_t offset) {

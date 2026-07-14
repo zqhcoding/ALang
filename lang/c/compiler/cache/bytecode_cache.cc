@@ -544,6 +544,7 @@ void BytecodeCache::Dump(const std::vector<Code> &codes, const std::string &modu
         case Inst_CompareLocalLocalJumpFalse:  // offset packs (op << 56) | (a << 40) | (b << 24) | jump
         case Inst_TailCallSelf:                // offset = argc
         case Inst_StoreLocalFast:              // offset = local index
+        case Inst_CallMethodImm:               // offset packs (argCount << 24) | constIdx
           hasParam = true;
           break;
         // --- Instructions without parameters (hasParam = false) ---
@@ -847,6 +848,15 @@ void BytecodeCache::Dump(const std::vector<Code> &codes, const std::string &modu
           const auto methodIdx = static_cast<size_t>(packed >> 20);
           const auto argc = static_cast<size_t>(packed & 0xFFFFULL);
           std::cout << "method=" << methodIdx << " argc=" << argc;
+          break;
+        }
+        case Inst_CallMethodImm: {
+          const auto argCount = static_cast<size_t>(inst.offset) >> 24;
+          const auto constIdx = static_cast<size_t>(inst.offset) & 0xFFFFFF;
+          std::cout << "argc=" << argCount << " const=" << constIdx;
+          if (constIdx < code.constants.size()) {
+            std::cout << " (" << code.constants[constIdx].value.str << ')';
+          }
           break;
         }
         case Inst_CallMethodExplicit: {

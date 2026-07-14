@@ -5239,18 +5239,12 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
                              .colLen = callColLen};
         AddInstruction(loadThis);
 
-        // Load method name as string
+        // Get method name index for CallMethodImm encoding
         ssize_t methodNameIndex = constantPool(CurrentCodeIndex()).size();
         Constant methodConst;
         methodConst.type = ConstType_str;
         methodConst.value.str = funcName.c_str();
         constantPool(CurrentCodeIndex()).emplace_back(methodConst);
-        InstCall loadMethodName = {.inst = Inst_LoadConst,
-                                   .offset = methodNameIndex,
-                                   .lineno = lineno,
-                                   .colStart = funcNameExpr->columnStart,
-                                   .colLen = callColLen};
-        AddInstruction(loadMethodName);
 
         // Push arguments
         if (!attrHasKw) {
@@ -5258,9 +5252,9 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
           for (size_t i = 0; i < argsList.len; ++i) {
             CallExprHandler(argsList.values[i]);
           }
-          // Call method
-          InstCall callMethod = {.inst = Inst_CallMethod,
-                                 .offset = static_cast<ssize_t>(argsList.len),
+          // Call method (method name from const pool, no LoadConst needed)
+          InstCall callMethod = {.inst = Inst_CallMethodImm,
+                                 .offset = (static_cast<ssize_t>(argsList.len) << 24) | methodNameIndex,
                                  .lineno = expr->lineStart,
                                  .colStart = expr->columnStart,
                                  .colLen = callColLen};
@@ -5273,15 +5267,21 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
           if (methodIter != codes_[classIdx].methodTable.end()) {
             size_t totalArgs = DeKwargsAndEmitArgs(methodIter->second, 1, attrPosArgs, attrKwPairs,
                                                    funcName, lineno, funcNameExpr->columnStart, callColLen);
-            InstCall callMethod = {.inst = Inst_CallMethod,
-                                   .offset = static_cast<ssize_t>(totalArgs),
+            InstCall callMethod = {.inst = Inst_CallMethodImm,
+                                   .offset = (static_cast<ssize_t>(totalArgs) << 24) | methodNameIndex,
                                    .lineno = expr->lineStart,
                                    .colStart = expr->columnStart,
                                    .colLen = callColLen};
             AddInstruction(callMethod);
             LOG_OUT << "Call method this." << funcName << " (de-kwargs) with " << totalArgs << " args";
           } else {
-            // Method code index not known - use CallMethodKw
+            // Method code index not known - use CallMethodKw (needs method name on stack)
+            InstCall loadMethodName = {.inst = Inst_LoadConst,
+                                       .offset = methodNameIndex,
+                                       .lineno = lineno,
+                                       .colStart = funcNameExpr->columnStart,
+                                       .colLen = callColLen};
+            AddInstruction(loadMethodName);
             EmitKeywordArgs(attrPosArgs, attrKwPairs, lineno, funcNameExpr->columnStart, callColLen);
             ssize_t packedOffset = (static_cast<ssize_t>(attrPosArgs.size()) << 20) |
                                    static_cast<ssize_t>(attrKwPairs.size());
@@ -5383,7 +5383,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
         AddInstruction(loadObj);
       }
 
-      // Load method name as string
+      // Get method name index for CallMethodImm encoding
       int callColLen = expr->columnEnd - expr->columnStart;
       if (callColLen < 1) {
         callColLen = 1;
@@ -5393,12 +5393,6 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
       methodConst.type = ConstType_str;
       methodConst.value.str = funcName.c_str();
       constantPool(CurrentCodeIndex()).emplace_back(methodConst);
-      InstCall loadMethodName = {.inst = Inst_LoadConst,
-                                 .offset = methodNameIndex,
-                                 .lineno = lineno,
-                                 .colStart = funcNameExpr->columnStart,
-                                 .colLen = callColLen};
-      AddInstruction(loadMethodName);
 
       // Push arguments
       if (!attrHasKw) {
@@ -5406,8 +5400,8 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
         for (size_t i = 0; i < argsList.len; ++i) {
           CallExprHandler(argsList.values[i]);
         }
-        InstCall callMethod = {.inst = Inst_CallMethod,
-                               .offset = static_cast<ssize_t>(argsList.len),
+        InstCall callMethod = {.inst = Inst_CallMethodImm,
+                               .offset = (static_cast<ssize_t>(argsList.len) << 24) | methodNameIndex,
                                .lineno = expr->lineStart,
                                .colStart = expr->columnStart,
                                .colLen = callColLen};
@@ -5415,6 +5409,12 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
         LOG_OUT << "Call method " << entityName << "." << funcName;
       } else {
         // Has keyword args - use CallMethodKw (dynamic target, object type unknown)
+        InstCall loadMethodName = {.inst = Inst_LoadConst,
+                                   .offset = methodNameIndex,
+                                   .lineno = lineno,
+                                   .colStart = funcNameExpr->columnStart,
+                                   .colLen = callColLen};
+        AddInstruction(loadMethodName);
         EmitKeywordArgs(attrPosArgs, attrKwPairs, lineno, funcNameExpr->columnStart, callColLen);
         ssize_t packedOffset = (static_cast<ssize_t>(attrPosArgs.size()) << 20) |
                                static_cast<ssize_t>(attrKwPairs.size());
@@ -5436,7 +5436,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
     // Load the object
     CallExprHandler(entity);
 
-    // Get method name as string constant
+    // Get method name index for CallMethodImm encoding
     const auto &attrName = *attr->expr.Name.identifier;
     AddSymbol(attrName);
     ssize_t methodNameIndex = constantPool(CurrentCodeIndex()).size();
@@ -5448,12 +5448,6 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
     if (callColLen < 1) {
       callColLen = 1;
     }
-    InstCall loadMethodName = {.inst = Inst_LoadConst,
-                               .offset = methodNameIndex,
-                               .lineno = funcNameExpr->lineStart,
-                               .colStart = funcNameExpr->columnStart,
-                               .colLen = callColLen};
-    AddInstruction(loadMethodName);
 
     // Push arguments
     if (!attrHasKw) {
@@ -5461,9 +5455,9 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
       for (size_t i = 0; i < argsList.len; ++i) {
         CallExprHandler(argsList.values[i]);
       }
-      // CallMethod instruction (stack: [object, methodName, args...])
-      InstCall callMethod = {.inst = Inst_CallMethod,
-                             .offset = static_cast<ssize_t>(argsList.len),
+      // CallMethodImm instruction (stack: [object, args...], method name from const pool)
+      InstCall callMethod = {.inst = Inst_CallMethodImm,
+                             .offset = (static_cast<ssize_t>(argsList.len) << 24) | methodNameIndex,
                              .lineno = expr->lineStart,
                              .colStart = expr->columnStart,
                              .colLen = callColLen};
@@ -5471,6 +5465,12 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
       LOG_OUT << "Call method: " << attrName << " with " << argsList.len << " args";
     } else {
       // Has keyword args - use CallMethodKw (dynamic target)
+      InstCall loadMethodName = {.inst = Inst_LoadConst,
+                                 .offset = methodNameIndex,
+                                 .lineno = funcNameExpr->lineStart,
+                                 .colStart = funcNameExpr->columnStart,
+                                 .colLen = callColLen};
+      AddInstruction(loadMethodName);
       EmitKeywordArgs(attrPosArgs, attrKwPairs, funcNameExpr->lineStart, funcNameExpr->columnStart, callColLen);
       ssize_t packedOffset = (static_cast<ssize_t>(attrPosArgs.size()) << 20) |
                              static_cast<ssize_t>(attrKwPairs.size());
@@ -6089,18 +6089,12 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
                                .colLen = callColLen};
           AddInstruction(loadThis);
 
-          // Load method name as string constant
+          // Get method name index for CallMethodImm encoding
           ssize_t methodNameIndex = constantPool(CurrentCodeIndex()).size();
           Constant methodConst;
           methodConst.type = ConstType_str;
           methodConst.value.str = funcName.c_str();
           constantPool(CurrentCodeIndex()).emplace_back(methodConst);
-          InstCall loadMethodName = {.inst = Inst_LoadConst,
-                                     .offset = methodNameIndex,
-                                     .lineno = lineno,
-                                     .colStart = funcNameExpr->columnStart,
-                                     .colLen = callColLen};
-          AddInstruction(loadMethodName);
 
           if (!hasKeywordArgs) {
             // No keyword args - push arguments and CallMethod
@@ -6108,8 +6102,8 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
             for (size_t i = 0; i < argsList.len; ++i) {
               CallExprHandler(argsList.values[i]);
             }
-            InstCall callMethod = {.inst = Inst_CallMethod,
-                                   .offset = static_cast<ssize_t>(argsList.len),
+            InstCall callMethod = {.inst = Inst_CallMethodImm,
+                                   .offset = (static_cast<ssize_t>(argsList.len) << 24) | methodNameIndex,
                                    .lineno = expr->lineStart,
                                    .colStart = expr->columnStart,
                                    .colLen = callColLen};
@@ -6122,8 +6116,8 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
               // Known method - de-kwargs: reorder keyword args by parameter order
               size_t totalArgs = DeKwargsAndEmitArgs(methodIter->second, 1, positionalArgs, keywordPairs,
                                                      funcName, lineno, funcNameExpr->columnStart, callColLen);
-              InstCall callMethod = {.inst = Inst_CallMethod,
-                                     .offset = static_cast<ssize_t>(totalArgs),
+              InstCall callMethod = {.inst = Inst_CallMethodImm,
+                                     .offset = (static_cast<ssize_t>(totalArgs) << 24) | methodNameIndex,
                                      .lineno = expr->lineStart,
                                      .colStart = expr->columnStart,
                                      .colLen = callColLen};
@@ -6132,6 +6126,12 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
                       << " reordered args";
             } else {
               // Method code index not known - use CallMethodKw for runtime resolution
+              InstCall loadMethodName = {.inst = Inst_LoadConst,
+                                         .offset = methodNameIndex,
+                                         .lineno = lineno,
+                                         .colStart = funcNameExpr->columnStart,
+                                         .colLen = callColLen};
+              AddInstruction(loadMethodName);
               EmitKeywordArgs(positionalArgs, keywordPairs, lineno, funcNameExpr->columnStart, callColLen);
               ssize_t packedOffset = (static_cast<ssize_t>(positionalArgs.size()) << 20) |
                                      static_cast<ssize_t>(keywordPairs.size());
