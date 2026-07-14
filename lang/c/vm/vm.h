@@ -934,7 +934,23 @@ class VM {
   void InstStoreSubscript(ssize_t offset);
   void InstLoadSlice(ssize_t offset);
   void InstStoreSlice(ssize_t offset);
+  // Built-in method IDs for Inst_CallBuiltinMethod. Must match kBuiltinMethodNames_ order.
+  enum BuiltinMethod : uint8_t {
+    BUILTIN_APPEND = 0,
+    BUILTIN_POP = 1,
+    BUILTIN_ADD = 2,
+    BUILTIN_CONTAINS = 3,
+    BUILTIN_GET = 4,
+    BUILTIN_PUT = 5,
+    BUILTIN_LEN = 6,
+    BUILTIN_REMOVE = 7,
+  };
+  static constexpr const char *kBuiltinMethodNames_[8] = {
+    "append", "pop", "add", "contains", "get", "put", "len", "remove"
+  };
+
   void InstCallMethod(ssize_t offset);
+  void InstCallBuiltinMethod(ssize_t offset);
   void InstCallMethodExplicit(ssize_t offset);
   void InstDoCallKw(ssize_t offset);
   void InstCallMethodKw(ssize_t offset);
@@ -1266,12 +1282,9 @@ class VM {
   // Lazy-initialized via CachedMethodName(). Each entry is the interned char* for
   // a well-known built-in method name, enabling O(1) method dispatch.
   mutable const char *methodNameCache_[8]{nullptr};
-  static constexpr const char *kMethodNameStrings_[8] = {
-    "append", "pop", "add", "contains", "get", "put", "len", "remove"
-  };
   const char *CachedMethodName(int id) {
     if (methodNameCache_[id] == nullptr) {
-      GcString *gs = stringPool_.Intern(kMethodNameStrings_[id]);
+      GcString *gs = stringPool_.Intern(kBuiltinMethodNames_[id]);
       methodNameCache_[id] = gs->data.c_str();
     }
     return methodNameCache_[id];
@@ -1503,7 +1516,13 @@ class VM {
               << ' ' << ToString(rhs);                                                                                 \
       return res;                                                                                                      \
     } else if (lhs.type == SlotString && rhs.type == SlotString) {                                                     \
-      auto res = strcmp(lhs.value.str_, rhs.value.str_) CompareOpSymbol 0;                                             \
+      int cmp_res;                                                                                                      \
+      if (lhs.value.str_ == rhs.value.str_) {                                                                           \
+        cmp_res = 0;                                                                                                    \
+      } else {                                                                                                          \
+        cmp_res = strcmp(lhs.value.str_, rhs.value.str_);                                                               \
+      }                                                                                                                 \
+      auto res = cmp_res CompareOpSymbol 0;                                                                             \
       LOG_OUT << "compare STR result: " << (res ? "true" : "false") << ", " << ToString(lhs) << ' '                    \
               << #CompareOpSymbol << ' ' << ToString(rhs);                                                             \
       return res;                                                                                                      \

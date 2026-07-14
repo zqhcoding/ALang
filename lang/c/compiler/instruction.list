@@ -61,6 +61,7 @@ INSTRUCTION(StoreSubscript) // Store element to array/list (arr[index] = val).
 INSTRUCTION(LoadSlice)    // Load slice from array/string (arr[start:end] / str[start:end]).
 INSTRUCTION(StoreSlice)   // Store slice to array/list (arr[start:end] = val).
 INSTRUCTION(CallMethod)  // Call method on object.
+INSTRUCTION(CallBuiltinMethod) // Call known built-in method. offset = (methodId << 24) | argCount. Stack: [obj, args...]
 INSTRUCTION(CallMethodExplicit) // Call method with explicit target class (ParentClass.method()).
 INSTRUCTION(DoCallKw)        // Call function with keyword args. offset = (posCount << 20) | kwPairCount.
 INSTRUCTION(CallMethodKw)    // Call method with keyword args. offset = (posCount << 20) | kwPairCount.

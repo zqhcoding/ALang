@@ -4206,7 +4206,6 @@ void VM::InstPopTop(ssize_t offset) {
 
 // Custom InstBinaryAdd: extends the BINARY_OP macro pattern with array support
 void VM::InstBinaryAdd(ssize_t offset) {
-  GcGuard _g;
   Slot rhs = std::move(CurrentStack().back());
   CurrentStack().pop_back();
   Slot lhs = std::move(CurrentStack().back());
@@ -4249,6 +4248,7 @@ void VM::InstBinaryAdd(ssize_t offset) {
     CurrentStack().emplace_back(std::move(slot));
   } else if (lhs.type == SlotObject && lhs.value.addr != nullptr &&
              static_cast<Object *>(lhs.value.addr)->arrayData != nullptr) {
+    GcGuard _g;
     Object *srcObj = static_cast<Object *>(lhs.value.addr);
     Array *srcData = srcObj->arrayData;
     Object *newObj = GcNew<Object>();
@@ -4270,6 +4270,7 @@ void VM::InstBinaryAdd(ssize_t offset) {
     LOG_OUT << "result: array + " << ToString(rhs) << " = array[" << newData->elements.size() << "]";
     CurrentStack().emplace_back(std::move(slot));
   } else if (lhs.type == SlotString || rhs.type == SlotString) {
+    GcGuard _g;
     // Direct concatenation without stringstream or interning hash lookup
     std::string result;
     result.reserve(GetSlotStrLen(lhs) + GetSlotStrLen(rhs));
@@ -7488,9 +7489,15 @@ void VM::InstCallMethod(ssize_t offset) {
         if (argsSize >= 1 && methodStr == CachedMethodName(4)) {
           auto it = obj->dictData->entries.find(CurrentStack()[CurrentStack().size() - argsSize]);
           if (it == obj->dictData->entries.end()) {
-            throw RuntimeError("error: dict.get() key not found: " +
-                               ToString(CurrentStack()[CurrentStack().size() - argsSize]),
-                               GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+            Slot result;
+            if (argsSize >= 2) {
+              result = CurrentStack().back();
+            } else {
+              result.type = SlotVoid;
+            }
+            for (size_t i = 0; i < argsSize + 2; ++i) CurrentStack().pop_back();
+            CurrentStack().emplace_back(std::move(result));
+            return;
           }
           for (size_t i = 0; i < argsSize + 2; ++i) CurrentStack().pop_back();
           CurrentStack().emplace_back(it->second);
@@ -8029,6 +8036,132 @@ void VM::InstCallMethodKw(ssize_t offset) {
     stack.emplace_back(std::move(arg));
   }
   InstCallMethod(static_cast<ssize_t>(userParamCount));
+}
+
+// Call known built-in method. Stack: [object, arg1, ..., argN]
+// Offset packs: (methodId << 24) | argCount. No method name string on stack.
+void VM::InstCallBuiltinMethod(ssize_t offset) {
+  LOG_OUT << "offset: " << offset;
+  int methodId = static_cast<int>((static_cast<size_t>(offset) >> 24) & 0xFF);
+  size_t argsSize = static_cast<size_t>(offset & 0xFFFFFF);
+
+  if (CurrentStack().size() < argsSize + 1) {
+    throw RuntimeError("error: not enough slots for CallBuiltinMethod. stack size: " +
+                       std::to_string(CurrentStack().size()),
+                       GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+
+  const auto &objSlot = *(CurrentStack().rbegin() + argsSize);
+
+  switch (methodId) {
+    case BUILTIN_APPEND: {
+      if (objSlot.type != SlotObject || argsSize < 1) {
+        throw RuntimeError("error: arr.append() requires an array and an argument", GetCurrentFileName(),
+                           GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+      }
+      Object *obj = static_cast<Object *>(objSlot.value.addr);
+      if (!obj->arrayData) {
+        throw RuntimeError("error: arr.append() called on non-array object", GetCurrentFileName(),
+                           GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+      }
+      obj->arrayData->elements.push_back(CurrentStack().back());
+      for (size_t i = 0; i < argsSize + 1; ++i) CurrentStack().pop_back();
+      CurrentStack().emplace_back(Slot::WrapObject(obj));
+      return;
+    }
+    case BUILTIN_POP: {
+      if (objSlot.type != SlotObject) {
+        throw RuntimeError("error: arr.pop() requires an array", GetCurrentFileName(), GetCurrentLineno(),
+                           GetCurrentColStart(), GetCurrentColLen());
+      }
+      Object *obj = static_cast<Object *>(objSlot.value.addr);
+      if (!obj->arrayData || obj->arrayData->elements.empty()) {
+        throw RuntimeError("error: arr.pop() on empty array", GetCurrentFileName(), GetCurrentLineno(),
+                           GetCurrentColStart(), GetCurrentColLen());
+      }
+      auto &elements = obj->arrayData->elements;
+      Slot result = std::move(elements.back());
+      elements.pop_back();
+      for (size_t i = 0; i < argsSize + 1; ++i) CurrentStack().pop_back();
+      CurrentStack().emplace_back(std::move(result));
+      return;
+    }
+    case BUILTIN_CONTAINS: {
+      if (objSlot.type != SlotObject || argsSize < 1) {
+        throw RuntimeError("error: contains() requires an object and a key argument", GetCurrentFileName(),
+                           GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+      }
+      Object *obj = static_cast<Object *>(objSlot.value.addr);
+      bool found = false;
+      if (obj->dictData) {
+        found = obj->dictData->entries.find(CurrentStack().back()) != obj->dictData->entries.end();
+      } else if (obj->setData) {
+        found = obj->setData->members.find(CurrentStack().back()) != obj->setData->members.end();
+      } else {
+        throw RuntimeError("error: contains() called on non-dict/non-set object", GetCurrentFileName(),
+                           GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+      }
+      for (size_t i = 0; i < argsSize + 1; ++i) CurrentStack().pop_back();
+      Slot result;
+      result.type = SlotBool;
+      result.value.bool_ = found;
+      CurrentStack().emplace_back(std::move(result));
+      return;
+    }
+    case BUILTIN_GET: {
+      if (objSlot.type != SlotObject || argsSize < 1) {
+        throw RuntimeError("error: dict.get() requires a dict and a key argument", GetCurrentFileName(),
+                           GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+      }
+      Object *obj = static_cast<Object *>(objSlot.value.addr);
+      if (!obj->dictData) {
+        throw RuntimeError("error: dict.get() called on non-dict object", GetCurrentFileName(),
+                           GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+      }
+      auto it = obj->dictData->entries.find(CurrentStack().back());
+      if (it == obj->dictData->entries.end()) {
+        throw RuntimeError("error: dict.get() key not found: " + ToString(CurrentStack().back()),
+                           GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+      }
+      for (size_t i = 0; i < argsSize + 1; ++i) CurrentStack().pop_back();
+      CurrentStack().emplace_back(it->second);
+      return;
+    }
+    case BUILTIN_PUT: {
+      if (objSlot.type != SlotObject || argsSize < 2) {
+        throw RuntimeError("error: dict.put() requires a dict, key, and value", GetCurrentFileName(),
+                           GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+      }
+      Object *obj = static_cast<Object *>(objSlot.value.addr);
+      if (!obj->dictData) {
+        throw RuntimeError("error: dict.put() called on non-dict object", GetCurrentFileName(),
+                           GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+      }
+      // Stack: [..., obj, key, val] with val on top
+      obj->dictData->entries[*(CurrentStack().rbegin() + 1)] = CurrentStack().back();
+      for (size_t i = 0; i < argsSize + 1; ++i) CurrentStack().pop_back();
+      CurrentStack().emplace_back(Slot::WrapObject(obj));
+      return;
+    }
+    case BUILTIN_ADD: {
+      if (objSlot.type != SlotObject || argsSize < 1) {
+        throw RuntimeError("error: set.add() requires a set and an element", GetCurrentFileName(),
+                           GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+      }
+      Object *obj = static_cast<Object *>(objSlot.value.addr);
+      if (!obj->setData) {
+        throw RuntimeError("error: set.add() called on non-set object", GetCurrentFileName(),
+                           GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+      }
+      obj->setData->members.insert(CurrentStack().back());
+      for (size_t i = 0; i < argsSize + 1; ++i) CurrentStack().pop_back();
+      CurrentStack().emplace_back(Slot::WrapObject(obj));
+      return;
+    }
+    default:
+      throw RuntimeError("error: unknown builtin method ID: " + std::to_string(methodId), GetCurrentFileName(),
+                         GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
 }
 
 // Call method with explicit target class (ParentClass.method())
