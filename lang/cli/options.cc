@@ -42,6 +42,8 @@ static struct argp_option options[] = {
   {"code", 2, "<CODE>", 0, "Execute code string. Auto-detected if arg is not .al file"},
   {"bytecode-cache", 'b', "<ENABLED>", 0,
    "Enable module bytecode cache (default: enabled). Use --bytecode-cache=disable to disable"},
+  {"jit", 'j', "<ENABLED>", 0,
+   "Enable JIT compilation (default: enabled). Use --jit=disable to disable"},
   {"from-cache", 'f', 0, 0, "Run from .alc bytecode cache without source files"},
   {"bundle", 'B', 0, 0, "Create .alb bundle directory from compiled program"},
   {"bundle-output", 3, "<DIR>", 0, "Output bundle directory path (used with --bundle)"},
@@ -87,6 +89,10 @@ static error_t ParseOption(int key, char *arg, struct argp_state *state) {
 
     case 'b':
       arguments->bytecodeCache = strcmp(arg, "disable") == 0 || strcmp(arg, "0") == 0 ? false : true;
+      break;
+
+    case 'j':
+      arguments->jitEnabled = strcmp(arg, "disable") == 0 || strcmp(arg, "0") == 0 ? false : true;
       break;
 
     case 'f':
@@ -136,11 +142,11 @@ static error_t ParseOption(int key, char *arg, struct argp_state *state) {
 
 static struct argp argp = {options, ParseOption, args_doc, doc};
 
-static bool ShortOptionTakesArg(char c) { return c == 'r' || c == 'o' || c == 'b'; }
+static bool ShortOptionTakesArg(char c) { return c == 'r' || c == 'o' || c == 'O' || c == 'b' || c == 'j'; }
 
 static bool LongOptionTakesArg(const char *name) {
   return strcmp(name, "run") == 0 || strcmp(name, "interpret") == 0 || strcmp(name, "output") == 0 ||
-         strcmp(name, "code") == 0 || strcmp(name, "bytecode-cache") == 0 ||
+         strcmp(name, "code") == 0 || strcmp(name, "bytecode-cache") == 0 || strcmp(name, "jit") == 0 ||
          strcmp(name, "bundle-output") == 0;
 }
 
@@ -203,6 +209,7 @@ struct arguments GetOptions(int argc, char **argv) {
   arguments.fromCache = false;
   arguments.createBundle = false;
   arguments.bundleOutput = nullptr;
+  arguments.jitEnabled = true;
 
   int boundary = FindArgBoundary(argc, argv);
 

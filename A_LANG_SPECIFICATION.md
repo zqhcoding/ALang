@@ -2,7 +2,7 @@
 
 ## 概述
 
-Λ-Lang (ALang) 是一门**字节码解释型**编程语言，支持函数式和面向对象编程范式。
+Λ-Lang (ALang) 是一门**字节码解释型 + JIT 即时编译**编程语言，支持函数式和面向对象编程范式。
 
 ### 核心设计
 - **类 C 风格块语法**：使用 `{ }` 定义代码块，空格/tab用于分隔，分号不用于语句分隔，缩进无语法作用
@@ -7425,11 +7425,444 @@ assert(p.score == 100)
 
 ---
 
-## 22. 版本信息
+## 22. ALang 语言底层设计与运行时架构
+
+本节描述 ALang 语言的底层实现架构，包括编译管线、执行模型、值表示、内存管理和即时编译（JIT）等核心运行时特性。
+
+### 22.1 编译与执行管线
+
+ALang 程序的执行流程为经典的 **词法分析 → 语法分析 → 字节码编译 → VM 解释执行** 四阶段管线：
+
+```
+源代码 (.al)
+  → Lexer (词法分析, 生成 Token 流)
+  → Parser (语法分析, 生成 AST)
+  → Compiler (字节码编译, 生成 Code 对象 + InstCall 指令序列)
+  → Bytecode Optimization Passes (编译后优化, 指令融合/特化)
+  → VM (堆栈式字节码解释器, 执行 InstCall 指令)
+```
+
+**各阶段职责：**
+
+| 阶段 | 输入 | 输出 | 主要工作 |
+|------|------|------|----------|
+| Lexer | `.al` 源文件或代码字符串 | Token 流（含缩进级别跟踪，自动插入 `}` 闭合块） | 词法分析、关键字/运算符/字面量识别、缩进块闭合 |
+| Parser | Token 流 | AST（抽象语法树） | 递归下降解析、表达式/语句/函数/类/图节点构建 |
+| Compiler | AST | `Code` 对象数组 + `InstCall` 指令序列 | Visitor 模式遍历 AST、符号池/常量池构建、字节码生成 |
+| Pass Manager | `Code` 对象 | 优化后的 `Code` 对象 | 9 个编译后优化 Pass（指令融合、常量折叠等） |
+| VM | `Code` 对象数组 | 程序执行结果 | 堆栈式字节码解释执行、GC、异常处理、协程调度 |
+
+**编译后优化 Pass（9 个）：**
+
+| Pass | 优化模式 | 融合指令 | 效果 |
+|------|----------|----------|------|
+| IncLocalFusion | 4 → 1 | `IncLocalInt`/`IncLocalFloat`/`IncLocal` | `LoadLocal+LoadConst+BinaryAdd+StoreLocal` → 单条增量指令 |
+| BinaryConstFusion | 2 → 1 | `BinaryAddConst`/`BinarySubConst`/等 | `LoadConst+BinaryOp` → 常量二元运算 |
+| CompareJumpFusion | 4 → 1 或 2 → 1 | `CompareLocalConstJumpFalse`/等 | 比较与跳转融合，跳过中间 bool Slot |
+| ReturnFusion | 2 → 1 | `LoadLocalReturn`/`BinaryAddReturn` | 返回值加载与返回指令融合 |
+| ArithLocalFusion | 4 → 1 | `ArithAddLocal`/等 | 两个局部变量算术运算 + 存回局部变量 |
+| ArithAugLocalFusion | 4 → 1 | `DecLocalInt`/`MulLocalInt`/等 | 局部变量与常量增强赋值 |
+| CompareLocalLocalFusion | 4 → 1 | `CompareLocalLocalJumpFalse` | 两个局部变量比较 + 条件跳转 |
+| TailCallOptimization | 2 → 1 | `TailCallSelf` | 自递归尾调用 → 复用当前帧 |
+| StoreLocalFast | 1 → 1 | `StoreLocalFast` | 函数内 StoreLocal → 跳过模块对象检查 |
+
+### 22.2 执行模型
+
+ALang 使用 **堆栈式字节码解释器**（Stack-based Bytecode Interpreter）作为主要执行引擎。
+
+**执行特性：**
+
+- **解释执行**：VM 直接解释执行字节码指令，无需预先编译为机器码
+- **堆栈式架构**：每个函数调用对应一个 Frame，Frame 内含 operand stack（`slots`）和 local variables（`vars`）
+- **计算 goto 分派**：在 GCC 编译器下使用 `goto *dispatch_table[instType]` 实现指令分派，比 switch/case 约 15-25% 更快；非 GCC 编译器回退到 switch/case
+- **协程分片调度**：VM 以 `kCoroYieldInterval = 100` 条指令为粒度切换协程，支持 I/O 阻塞的异步协作调度
+- **指令指针缓存**：`ip_`/`ipEnd_` 直接指向当前指令数组，避免三级间接寻址
+- **内联缓存**：LoadName/StoreName 使用 `unordered_map<(codeIndex<<32)|pc, ...>` 缓存，命中时跳过作用域链遍历
+- **自递归快路径**：CallDirect 指令在目标函数与当前函数相同时复用 Frame，避免 PushFrame/PopFrame 开销
+
+**指令格式（InstCall）：**
+
+```c
+struct InstCall {
+  Inst inst;         // 指令类型枚举（79 基础 + 24 优化 = 103 种）
+  ssize_t offset;    // 操作数：常量池索引、跳转目标、位打包多字段等
+  ssize_t lineno;    // 源代码行号
+  int colStart;      // 列起始（-1 = 未知）
+  int colLen;        // 列长度（-1 = 未知）
+};
+```
+
+`offset` 字段根据指令类型编码不同含义，优化指令常将多个字段位打包：
+
+| 指令 | offset 编码 |
+|------|-------------|
+| `LoadConst`/`LoadLocal`/`StoreLocal` | 简单索引 |
+| `CallDirect` | `(codeIndex << 32) | argc` |
+| `CallDirectLocalConstSub` | `(codeIndex << 32) | (localIndex << 16) | constIndex` |
+| `IncLocalInt` | `(localIndex << 16) | constIndex` |
+| `CompareLocalConstJumpFalse` | `(compareOp << 56) | (localIndex << 40) | (constIndex << 24) | jumpTarget` |
+| `ArithAddLocal` | `(a << 16) | b`（a、b 为局部变量索引） |
+
+### 22.3 值表示（Slot）
+
+ALang 的所有运行时值使用 **带标签的联合体（Tagged Union）** 表示，称为 `Slot`。
+
+```c
+enum SlotType {
+  SlotInvalid, SlotFunction, SlotGraph, SlotClass, SlotModule,
+  SlotObject, SlotBool, SlotInt, SlotFloat, SlotString, SlotPtr,
+  SlotTensor, SlotVoid, SlotOps, SlotIntrinsic, SlotTypeType,
+  SlotCoro, SlotNativeFunc, SlotException, SlotNativeClass,
+  SlotEnd
+};
+
+struct Slot {
+  SlotType type;                          // 类型标签（4 字节）
+  union {                                 // 主值联合体（8 字节）
+    void *addr;       // SlotObject/Function/Module/等
+    size_t offset;    // SlotGraph/Class
+    bool bool_;       // SlotBool
+    ssize_t int_;     // SlotInt
+    double float_;    // SlotFloat
+    const char *str_; // SlotString/SlotTypeType
+    ops::Op op;       // SlotOps
+    intrinsic::IntrinsicType intr;  // SlotIntrinsic
+  } value;
+  union {                                 // 扩展值联合体（16 字节）
+    void *tensor_;              // SlotTensor: ALTensor 指针
+    GcString *gcStr_;           // SlotString/SlotTypeType: GC 管理字符串
+    struct {
+      void *module_;            // SlotFunction/Graph/Class: 模块 Object 指针
+      Upvalue **upvalues_;      // SlotFunction: upvalue 指针数组
+    } funcExt_;
+    struct {
+      void *api_;               // SlotNativeFunc: LangModuleApi 指针
+      int argCount_;            // SlotNativeFunc: 声明参数数量
+    } nativeExt_;
+  } ext;
+};
+```
+
+**sizeof(Slot) ≈ 32 字节**（4 字节 type + 4 字节 padding + 8 字节 value + 16 字节 ext）。
+
+**设计要点：**
+
+- **非 NaN-boxing**：Slot 使用显式标签 + 联合体，而非将类型信息编码在浮点数的 NaN 位中。优点是实现简洁、可读性好；缺点是每个值占用 32 字节而非 8 字节，cache 效率较低
+- **GC 引用计数**：Slot 的拷贝构造/析构函数自动调用 `GcRef`/`GcUnref` 管理 GC 对象的引用计数
+- **字符串双指针**：`SlotString` 同时存储 `value.str_`（原始 `const char*`）和 `ext.gcStr_`（`GcString*` GC 管理指针），允许快速 `const char*` 访问同时保持 GC 可追踪性
+- **公共 API 简化**：外部 C API 使用 16 字节的 `LangSlot`（不含 ext 联合体），与内部 32 字节 `Slot` 通过 `ConvertVmSlotToAlangSlot`/`ConvertAlangSlotToVmSlot` 双向转换
+
+### 22.4 堆栈帧（Frame）
+
+每个函数调用对应一个 Frame，存储操作数栈、局部变量和执行状态：
+
+```c
+struct Frame {
+  CodeType type;                                // CodeBlock/CodeFunction/CodeGraph/CodeClass/CodeModule
+  size_t code;                                  // codes_ 数组索引
+  size_t pc;                                    // 程序计数器
+  std::vector<Slot> slots;                      // 操作数栈
+  std::vector<Slot> vars;                       // 局部变量（索引 = 符号池索引）
+  std::unordered_map<std::string, Slot> names;  // 模块级名称存储
+  Upvalue **upvalues;                           // 闭包 upvalue 指针数组
+  Object *moduleObject;                         // 模块命名空间对象
+  const InstCall *instsBase;                    // 缓存的指令数组基指针
+  size_t instsCount;                            // 缓存的指令数量
+  size_t numVars;                               // 缓存的符号数量
+  std::vector<size_t> returnStack;              // 自递归调用返回地址栈
+  std::vector<Slot> savedVars;                  // 自递归调用保存的局部变量
+};
+```
+
+**帧池机制：** Frame 存储在预分配的 `std::vector<Frame> frameStack_` 中（初始 64 个槽位，溢出时翻倍扩容）。`PushFrame` 复用已有槽位（调用 `clear()` 清空向量），避免反复分配/释放 Frame 对象。
+
+### 22.5 垃圾回收（GC）
+
+ALang 使用 **混合引用计数 + 标记-清除** GC 策略：
+
+- **引用计数（Ref-Counting）**：`GcRef`/`GcUnref` 即时释放 refcount=0 的对象（仅处理非循环垃圾）
+- **标记-清除（Mark-Sweep）**：`Collect` → `SweepPhase` 作为补充，回收所有不可达对象（包括循环引用）
+- **清除阶段不依赖 refcount**：sweep 释放非字符串对象时**无视 refcount 值**，refcount 仅用于防止 RC 释放路径的过早回收
+
+**GC 管理的对象类型：**
+
+| 类型 | GcType 枚举 | 说明 |
+|------|-------------|------|
+| Object | GcType_Object | 类实例/容器（含可选 arrayData/dictData/setData） |
+| GcString | GcType_String | GC 管理字符串 |
+| Array | GcType_Array | 数组底层数据 |
+| Dict | GcType_Dict | 字典底层数据 |
+| Set | GcType_Set | 集合底层数据 |
+| HeapFrame | GcType_Coroutine | 协程帧（含完整调用栈） |
+
+**GC 关键设计决策：**
+
+- **GcHeader 必须为第一个字段**：所有 GC 管理结构体的第一个成员为 `GcHeader`（含 refcount、type、marked、prev/next 链表指针），允许 `reinterpret_cast<GcHeader*>(obj)` 安全访问
+- **ClearChildSlots 不对子对象调用 GcUnref**：当 `GcUnref` 释放一个对象（refcount=0）时，`ClearChildSlots` 仅将子 Slot 的类型设为 `SlotInvalid`，不递归 `GcUnref`。子对象由下一次 GC sweep 回收。此设计避免析构器中的双重释放
+- **字符串池（GcStringPool）**：`Intern()` 方法在哈希表中维护字符串唯一性，首次 Intern 分配 `GcNew<GcString>`，后续返回缓存指针
+- **单字符缓存**：`singleCharCache_[128]` 预 Intern ASCII 0-127 字符，避免 `str[i]` 下标访问时的哈希查找 + GC 分配
+
+### 22.6 即时编译（JIT）
+
+ALang 在字节码解释器之上增加了 **Trace-based JIT（基于执行路径的即时编译）**，以提升计算密集型代码的运行性能。
+
+#### 22.6.1 JIT 架构概述
+
+JIT 的核心思路：**运行时收集类型信息，将热点循环编译为原生机器码**。
+
+与解释执行相比，JIT 编译的代码消除了以下开销：
+- 每条指令的类型标签检查和类型分发
+- 32 字节 Slot 的 push/pop 操作（JIT 中值直接映射到 CPU 寄存器）
+- `GcRef`/`GcUnref` 引用计数操作（JIT 作用域内的局部变量无需 refcount）
+- 指令分派循环本身（computed goto / switch/case）
+
+JIT 采用类似 LuaJIT 的 **trace 录制 + 类型特化 + guard 守卫** 模型：
+
+```
+VM 正常解释执行字节码
+  → Jump 回跳计数超过阈值（热点检测）
+  → 开启 trace 录制模式
+  → 执行每条字节码指令时，同步翻译为 SSA IR 节点
+  → IR 中嵌入 guard（运行时类型守卫条件）
+  → trace 结束（回到循环头）
+  → SSA IR → x86-64 机器码编译
+  → 安装到 Jump 指令入口
+  → 下次执行该循环时直接跳入 JIT 代码
+  → guard 失败时退出 trace，回到 VM 解释器
+```
+
+**SSA IR 设计：**
+
+JIT 使用 **静态单赋值（SSA）** 中间表示，每个操作产生一个 SSA 值，guard 是副作用节点：
+
+```c
+enum IrType { IR_INT, IR_FLOAT, IR_PTR, IR_VOID };
+enum IrOp {
+  IR_LOAD_CONST,    // 加载常量值
+  IR_LOAD_LOCAL,    // 加载局部变量（带类型 guard）
+  IR_STORE_LOCAL,   // 存储局部变量
+  IR_ADD,           // 加法（类型特化：int+int, float+float）
+  IR_SUB, IR_MUL, IR_DIV, IR_MOD,
+  IR_NEG,           // 取负
+  IR_CMP_LT, IR_CMP_LE, IR_CMP_EQ, IR_CMP_NE, IR_CMP_GT, IR_CMP_GE,
+  IR_GUARD_TYPE,    // 类型守卫：值必须为指定类型
+  IR_GUARD_CMP,     // 比较守卫：条件必须成立
+  IR_GUARD_NO_OVERFLOW,  // 整数溢出守卫
+  IR_JUMP,          // 无条件跳转
+  IR_CALL_RUNTIME,  // 调用运行时辅助函数
+  IR_SIDE_EXIT,     // guard 失败退出点
+};
+```
+
+**Trace 录制与类型特化示例：**
+
+对以下 ALang 循环：
+```
+while i < n {
+    sum = sum + i * 2 - 1
+    i = i + 1
+}
+```
+
+当 VM 执行到循环体且观察到 `i`、`n`、`sum` 均为 `SlotInt` 时，trace recorder 生成如下 IR：
+
+```
+; guard: i is int, n is int, sum is int
+v0 = IR_LOAD_LOCAL(2, IR_INT)     ; i (guard: type == SlotInt)
+v1 = IR_LOAD_LOCAL(0, IR_INT)     ; n (guard: type == SlotInt)
+v2 = IR_GUARD_CMP(v0, v1, LT)     ; guard: i < n, 否则 side exit
+v3 = IR_LOAD_LOCAL(1, IR_INT)     ; sum (guard: type == SlotInt)
+v4 = IR_MUL(v0, const_2)          ; i * 2
+v5 = IR_ADD(v3, v4)               ; sum + i*2
+v6 = IR_SUB(v5, const_1)          ; sum + i*2 - 1
+v7 = IR_STORE_LOCAL(1, v6)        ; sum = result
+v8 = IR_ADD(v0, const_1)          ; i + 1
+v9 = IR_STORE_LOCAL(2, v8)        ; i = i + 1
+IR_JUMP(loop_start)               ; 回到循环头
+```
+
+编译为 x86-64 机器码后，`v0`~`v9` 直接映射到 CPU 寄存器（如 RAX、RBX 等），guard 生成紧凑的比较+跳转指令，side exit 跳回 VM 解释器恢复执行。
+
+#### 22.6.2 阶段1：整数/浮点算术循环 JIT
+
+**目标：** 将 `while`/`for` 循环中的纯整数和浮点算术运算 JIT 编译为原生机器码，使基准性能达到 C `-O0` 级别的 80%。
+
+**覆盖范围：**
+
+| 特性 | 阶段1 支持 |
+|------|-----------|
+| 整数算术（`+`, `-`, `*`, `/`, `%`） | ✅ 特化为 64-bit `add`/`sub`/`imul`/`idiv` 指令 |
+| 浮点算术 | ✅ 特化为 XMM 寄存器 `addsd`/`subsd`/`mulsd`/`divsd` 指令 |
+| 比较 + 条件跳转 | ✅ 融合为 `cmp` + `jl`/`jle`/`je` 等 + guard |
+| 局部变量 Load/Store | ✅ 直接映射到寄存器或栈槽，跳过 Slot 32 字节开销 |
+| 常量加载 | ✅ 立即数或 XMM 常量 |
+| 整数溢出处理 | ✅ overflow guard → 退出 trace 回到 VM |
+| 字符串操作 | ❌ 回退 VM |
+| 对象/类操作 | ❌ 回退 VM |
+| 函数调用 | ❌ 回退 VM（循环内的 CallDirect 仍走解释器） |
+| 闭包/upvalue | ❌ 回退 VM |
+| 异常 try/catch | ❌ 回退 VM |
+
+**热点检测机制：**
+
+- VM 在每条 `Jump` 指令（向后跳转，即循环回跳）处递增对应 `(codeIndex, pc)` 的计数器
+- 计数器超过阈值 `kHotThreshold = 1000` 时触发 trace 录制
+- 热点计数器使用扁平数组 `std::unordered_map<uint64_t, uint32_t>`，键为 `(codeIndex << 32) | pc`
+
+**Side Exit（守卫退出）机制：**
+
+- 每个 guard 编译为一段紧凑的 x86-64 比较指令
+- Guard 失败时跳转到 side exit 代码段
+- Side exit 代码段负责：恢复 VM Frame 状态（pc、ip_）、将 JIT 寄存器值写回 Frame.vars、跳回 VM dispatch 循环继续解释执行
+- Side exit 不影响程序正确性——仅影响性能（guard 失败意味着 JIT 特化假设不成立，需要回退）
+
+**JIT 代码存储：**
+
+- JIT 编译的机器码存储在 `mmap` 分配的可执行内存页中
+- 每个 trace 占用一块连续内存，末尾预留 side exit 代码空间
+- VM 维护 `JitTraceCache`：`(codeIndex, loopPc) → trace 入口地址` 的映射
+
+#### 22.6.3 阶段2：对象属性与方法分发内联
+
+**目标：** 将类实例的属性读写和方法调用 JIT 内联展开，消除方法分发开销。
+
+**覆盖范围扩展：**
+
+| 特性 | 阶段2 支持 |
+|------|-----------|
+| 对象属性读 `obj.attr` | ✅ 内联展开为直接内存偏移访问 + guard（classCodeIndex == expected） |
+| 对象属性写 `obj.attr = val` | ✅ 内联展开为直接内存写入 |
+| 方法分发 `obj.method()` | ✅ 内联展开为直接函数调用 + guard（method 版本号 == expected） |
+| 字符串拼接 `str + x` | ✅ 调用运行时 helper，但跳过类型检查 |
+| 字符串方法 `.len()`, `.find()` 等 | ✅ 调用运行时 helper |
+| 数组方法 `.append()`, `.pop()` 等 | ✅ 调用运行时 helper |
+| 函数调用（小函数内联） | ✅ CallDirect 内联展开（函数体 < N 条指令） |
+| 函数调用（大函数） | ❌ 回退 VM |
+| dict/set 操作 | ❌ 回退 VM |
+| 闭包/upvalue | ❌ 回退 VM |
+
+**属性访问内联示例：**
+
+```
+; ALang: this.count = this.count + 1
+; JIT IR:
+v0 = IR_LOAD_ATTR(this, "count", expected_offset=16, guard: classCodeIndex == 1)
+v1 = IR_ADD(v0, const_1)
+IR_STORE_ATTR(this, "count", v1, expected_offset=16, guard: classCodeIndex == 1)
+```
+
+**方法分发内联示例：**
+
+```
+; ALang: c.Inc()
+; JIT IR:
+v0 = IR_GUARD_CLASS(c, expected=Counter_classCodeIndex)  ; guard: c 是 Counter
+v1 = IR_LOAD_METHOD(c, "Inc", expected_methodCodeIndex=3)  ; guard: Inc 方法版本不变
+v2 = IR_INLINE_CALL(v1, args=[c])  ; 内联展开 Inc 函数体
+```
+
+#### 22.6.4 阶段3：高级优化
+
+**目标：** 在阶段2基础上增加高级编译优化，逼近 C `-O2` 级别性能。
+
+**覆盖范围扩展：**
+
+| 特性 | 阶段3 支持 |
+|------|-----------|
+| Trace Stitching（路径拼接） | ✅ 多条 trace 拼接成更长的优化路径 |
+| 循环不变量外提 | ✅ 循环内不变表达式移到循环前 |
+| 强度削减 | ✅ `i*2` → `i<<1`，`i*constant` → 乘法分解为移位+加法 |
+| 逃逸分析 | ✅ 方法内创建的短生命周期对象栈上分配 |
+| 类型注解驱动优化 | ✅ `i : int` 注解消除 type guard |
+| 闭包/upvalue 优化 | ✅ 开放 upvalue 直接访问栈槽 |
+| dict/set 快速路径 | ✅ hash 查找内联 + guard |
+| 死代码消除 | ✅ 移除不可达 IR 节点 |
+| 常量折叠 | ✅ `2 + 3` → `5` |
+
+**类型注解优化：**
+
+当变量有 `: int` 类型注解时，JIT 可以利用此信息消除 type guard：
+
+```
+; 无注解: i = i + 1
+v0 = IR_LOAD_LOCAL(2, IR_INT, guard: type == SlotInt)  ; 需要 guard
+v1 = IR_ADD(v0, const_1)
+
+; 有注解: i : int = ...; i = i + 1
+v0 = IR_LOAD_LOCAL_TYPED(2, IR_INT)  ; 无 guard（类型注解保证）
+v1 = IR_ADD(v0, const_1)
+```
+
+#### 22.6.5 JIT 控制选项
+
+JIT 功能通过 CLI 选项控制，默认启用：
+
+```
+--jit=enable      # 启用 JIT（默认）
+--jit=disable     # 关闭 JIT，纯解释执行
+```
+
+**设计保证：**
+
+- **关闭 JIT 时行为与当前解释器完全一致**：VM 跳过所有热点计数、trace 录制和 JIT 代码缓存，执行路径与无 JIT 时相同
+- **关闭 JIT 时零额外开销**：VM dispatch 循环中 JIT 检查为单个 bool 分支（`if (jitEnabled_) {...}`），该分支始终为 true/false，CPU 分支预测器 100% 周期命中，无 pipeline stall
+- **JIT 代码失败不影响正确性**：guard 失败时自动回退到解释器继续执行，保证程序结果与纯解释执行一致
+- **可直接对比性能**：使用 `--jit=disable` 运行同一程序，比较 JIT 开启与关闭的性能差异
+
+**规划中的辅助选项（阶段2+）：**
+
+```
+--jit-threshold=N       # 热点触发阈值（默认 1000）
+--jit-verbose           # 打印 JIT trace 录制/编译日志
+--jit-max-traces=N      # 最大 trace 数量限制
+```
+
+#### 22.6.6 JIT 与解释器的协作模型
+
+JIT 编译的 trace 和解释器共享同一套 Frame/vars 数据结构。当 JIT 代码执行时：
+
+- **局部变量**：JIT 从 `Frame.vars[index]` 读取值（跳过 Slot type tag，直接访问 `value.int_`/`value.float_`），写回时同步更新 Slot type tag
+- **guard 失败恢复**：side exit 代码将 JIT 寄存器中所有活跃值写回 `Frame.vars`，恢复 `Frame.pc` 为正确的解释器位置，然后跳回 VM dispatch 循环
+- **GC 安全**：JIT 代码中创建的 GC 对象（字符串拼接结果等）通过 `IR_CALL_RUNTIME` 调用 VM 运行时函数分配，确保 GC 可追踪
+- **协程交互**：JIT trace 在检测到 `coroYieldRequested_` 标志时立即退出回到 VM（通过 side exit），确保协程调度不受影响
+
+### 22.7 模块与字节码缓存
+
+ALang 支持三种模块加载方式：
+
+| 方式 | 执行路径 | 说明 |
+|------|----------|------|
+| `.al` 源码 | Lexer → Parser → Compiler → VM | 默认方式，首次执行 |
+| `.alc` 缓存 | VM 直接反序列化字节码 | 缓存命中时跳过编译三阶段 |
+| `.so` 原生模块 | `dlopen` + `LangModuleInit` | C/C++ 编写的原生模块 |
+
+**字节码缓存格式（.alc）：**
+
+- 二进制格式，包含：ALC1 魔数、版本号、模块名、源路径、FNV-1a 双 64-bit 内容哈希、依赖列表、字符串池、Code 向量（含指令、常量池、符号池等）
+- 使用 varint 编码（protobuf 风格）减小文件体积
+- 缓存验证：文件大小 + 内容哈希 + 时间戳（1秒精度容忍）
+
+**原生模块 API（LangModuleApi）：**
+
+原生模块通过 C API 与 VM 交互，提供约 50 个函数指针：值创建（`MakeInt`/`MakeFloat`/`MakeString`/等）、容器操作（`ListAppend`/`DictPut`/`SetAdd`）、对象属性（`GetAttr`/`SetAttr`）、函数注册（`RegisterFunction`/`RegisterObjectMethod`）、协程集成（`CoroBlock`/`CoroUnblock`）、函数调用（`CallFunction`）、事件循环（`WatchFd`/`AddEventLoopTimer`）、GC 安全（`RetainObject`/`ReleaseObject`）、调试（`SetTraceHook`/`SetBreakPoint`）等。
+
+### 22.8 协程与事件循环
+
+ALang 支持 **协作式并发（Cooperative Concurrency）**，通过 `co`/`yield` 关键字和事件循环实现：
+
+- **协程创建**：`co` 表达式创建一个 HeapFrame（GC 管理的独立调用栈）
+- **调度策略**：VM 以 100 条指令为粒度（`kCoroYieldInterval`）分片执行各协程
+- **I/O 阻塞**：原生模块通过 `CoroBlock` 注册阻塞 pump，当 I/O 就绪时通过 `CoroUnblock` 恢复协程
+- **事件循环**：VM 维护 `lang::EventLoop`（基于 libhv），管理定时器和 I/O watcher
+- **协程间通信**：共享模块级全局变量（每次协程分片前同步主模块 vars 到协程根帧）
+
+---
+
+## 23. 版本信息
 
 - **语言版本**: 1.0
-- **文档最后更新**: 2026-07-10
-- **实现状态**: 核心特性已实现。
+- **文档最后更新**: 2026-07-14
+- **实现状态**: 核心特性已实现。JIT 阶段1（整数/浮点算术循环）实现中。
 
 ---
 

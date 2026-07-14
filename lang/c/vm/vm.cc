@@ -33,6 +33,10 @@
 #include "compiler/compiler.h"
 #include "compiler/cache/bytecode_cache.h"
 #include "vm/intrinsic.h"
+#include "jit/ir.h"
+#include "jit/trace_recorder.h"
+#include "jit/trace_compiler.h"
+#include "jit/jit_runtime.h"
 
 #if !defined(_WIN32)
 #include <termios.h>
@@ -96,6 +100,8 @@ VM::VM(const std::vector<Code> &codes, const std::string &filename, bool singleF
 
 namespace lang {
 namespace vm {
+
+VM *VM::currentVmForJit_ = nullptr;
 
 // Stdin ready callback for lang::EventLoop — reads available data and wakes all blocked coroutines
 // On EOF (n==0), pushes empty string to signal EOF so coroutines can detect it
@@ -6358,9 +6364,47 @@ void VM::InstJumpFalse(ssize_t offset) {
 void VM::InstJump(ssize_t offset) {
   LOG_OUT << "offset: " << offset;
 
+  size_t prevPc = frame_->pc;
   LOG_OUT << "Jump from " << frame_->pc << " to " << offset;
   frame_->pc = offset;
   AnchorIP();
+
+  if (jitEnabled_ && offset < static_cast<ssize_t>(prevPc)) {
+    uint64_t key = JitHotKey(frame_->code, static_cast<size_t>(offset));
+
+    if (jitTraceCache_.count(key) > 0) {
+      auto *trace = jitTraceCache_[key];
+      if (trace != nullptr && trace->isCompiled && trace->nativeCode != nullptr) {
+#ifdef __x86_64__
+        currentVmForJit_ = this;
+        Slot *varsBase = frame_->vars.data();
+        Frame *framePtr = frame_;
+        auto traceEntry = reinterpret_cast<void (*)(Slot *, Frame *)>(trace->nativeCode + trace->nativeEntryOffset);
+        traceEntry(varsBase, framePtr);
+        AnchorIP();
+        return;
+#endif
+      }
+      return;
+    }
+
+    uint64_t hotKey = JitHotKey(frame_->code, static_cast<size_t>(offset));
+    auto &counter = hotCounters_[hotKey];
+    ++counter;
+    if (counter == kHotThreshold && !jitRecording_) {
+      jitRecording_ = true;
+      if (jitRecorder_ == nullptr) {
+        jitRecorder_ = new jit::TraceRecorder(*this);
+      }
+      jitRecorder_->Start(frame_->code, static_cast<size_t>(offset));
+    }
+  }
+}
+
+void VM::HandleJitSideExit(size_t codeIndex, uint32_t pc, uint32_t exitId) {
+  frame_->pc = pc;
+  AnchorIP();
+  jitRecording_ = false;
 }
 
 void VM::InstCallDirect(ssize_t offset) {
@@ -8885,6 +8929,26 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
           if (curLineno != lastTraceLineno_ && curLineno > 0) {
             lastTraceLineno_ = curLineno;
             CallTraceHook("line", Slot());
+          }
+        }
+
+        if (jitRecording_ && jitRecorder_ != nullptr) {
+          InstCall inst = {(Inst)instType, offset, (ssize_t)(ip_ - 1)->lineno, (ip_ - 1)->colStart, (ip_ - 1)->colLen};
+          bool ok = jitRecorder_->RecordInstruction(inst, offset);
+          if (!ok) {
+            jitRecording_ = false;
+            jitRecorder_->Abort();
+          } else if (instType == Inst_Jump && static_cast<ssize_t>(offset) < static_cast<ssize_t>(frame_->pc) - 1) {
+            jitRecording_ = false;
+            jit::Trace *trace = new jit::Trace(jitRecorder_->Finish());
+            jit::TraceCompiler compiler(*trace);
+            uint8_t *nativeCode = compiler.Compile();
+            if (nativeCode != nullptr) {
+              uint64_t key = JitHotKey(trace->codeIndex, trace->loopStartPc);
+              jitTraceCache_[key] = trace;
+            } else {
+              delete trace;
+            }
           }
         }
 

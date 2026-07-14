@@ -1,0 +1,717 @@
+#include "jit/trace_compiler.h"
+#include "jit/jit_runtime.h"
+#include <sys/mman.h>
+#include <cstring>
+#include <cstdlib>
+
+namespace lang {
+namespace jit {
+
+static constexpr int32_t kSlotSize = 32;
+static constexpr int32_t kSlotTypeOff = 0;
+static constexpr int32_t kSlotValueOff = 8;
+
+static int32_t VarValueOffset(uint32_t varIndex) {
+  return static_cast<int32_t>(varIndex) * kSlotSize + kSlotValueOff;
+}
+
+static int32_t VarTypeOffset(uint32_t varIndex) {
+  return static_cast<int32_t>(varIndex) * kSlotSize + kSlotTypeOff;
+}
+
+static uint32_t JitSlotTypeToSlotTypeVal(JitSlotType jt) {
+  switch (jt) {
+    case JitSlotBool: return 6;
+    case JitSlotInt: return 7;
+    case JitSlotFloat: return 8;
+    case JitSlotString: return 9;
+    case JitSlotObject: return 5;
+    default: return 0;
+  }
+}
+
+static const X86Emitter::Reg kGpRegPool[] = {
+  X86Emitter::RAX, X86Emitter::RCX, X86Emitter::RDX,
+  X86Emitter::RSI, X86Emitter::RDI, X86Emitter::R8,
+};
+
+static const X86Emitter::XmmReg kXmmRegPool[] = {
+  X86Emitter::XMM0, X86Emitter::XMM1, X86Emitter::XMM2,
+  X86Emitter::XMM3, X86Emitter::XMM4, X86Emitter::XMM5,
+};
+
+TraceCompiler::TraceCompiler(Trace &trace)
+    : trace_(trace),
+      nativeCode_(),
+      emitter_(nativeCode_),
+      nextGpReg_(0),
+      nextXmmReg_(0) {}
+
+X86Emitter::Reg TraceCompiler::AllocGpReg(IrRef ref) {
+  auto it = irRefToGpReg_.find(ref.id);
+  if (it != irRefToGpReg_.end()) {
+    return it->second;
+  }
+  if (nextGpReg_ >= kMaxGpRegs) {
+    nextGpReg_ = 0;
+  }
+  X86Emitter::Reg reg = kGpRegPool[nextGpReg_++];
+  irRefToGpReg_[ref.id] = reg;
+  return reg;
+}
+
+X86Emitter::XmmReg TraceCompiler::AllocXmmReg(IrRef ref) {
+  auto it = irRefToXmmReg_.find(ref.id);
+  if (it != irRefToXmmReg_.end()) {
+    return it->second;
+  }
+  if (nextXmmReg_ >= kMaxXmmRegs) {
+    nextXmmReg_ = 0;
+  }
+  X86Emitter::XmmReg reg = kXmmRegPool[nextXmmReg_++];
+  irRefToXmmReg_[ref.id] = reg;
+  return reg;
+}
+
+X86Emitter::Reg TraceCompiler::GetGpReg(IrRef ref) {
+  auto it = irRefToGpReg_.find(ref.id);
+  if (it == irRefToGpReg_.end()) {
+    abort();
+  }
+  return it->second;
+}
+
+X86Emitter::XmmReg TraceCompiler::GetXmmReg(IrRef ref) {
+  auto it = irRefToXmmReg_.find(ref.id);
+  if (it == irRefToXmmReg_.end()) {
+    abort();
+  }
+  return it->second;
+}
+
+uint8_t *TraceCompiler::Compile() {
+  nativeCode_.clear();
+  irRefToGpReg_.clear();
+  irRefToXmmReg_.clear();
+  sideExitOffsets_.clear();
+  guardPatchOffsets_.clear();
+  nextGpReg_ = 0;
+  nextXmmReg_ = 0;
+  loopBackPatchOffset_ = 0;
+
+  EmitPrologue();
+
+  size_t loopBodyStart = emitter_.CurrentOffset();
+
+  for (size_t i = 0; i < trace_.nodes.size(); i++) {
+    const IrNode &node = trace_.nodes[i];
+    CompileNode(node, i);
+  }
+
+  EmitSideExitStubs();
+
+  PatchGuardJumps();
+
+  if (loopBackPatchOffset_ != 0) {
+    int32_t targetOffset = static_cast<int32_t>(loopBodyStart) -
+                           static_cast<int32_t>(loopBackPatchOffset_) - 4;
+    emitter_.PatchJmpOffset(loopBackPatchOffset_, targetOffset);
+  }
+
+  size_t nativeCodeSize = nativeCode_.size();
+  void *mem = mmap(nullptr, nativeCodeSize, PROT_READ | PROT_WRITE | PROT_EXEC,
+                   MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+  if (mem == MAP_FAILED) {
+    return nullptr;
+  }
+  memcpy(mem, nativeCode_.data(), nativeCodeSize);
+
+  trace_.nativeCode = static_cast<uint8_t *>(mem);
+  trace_.nativeCodeSize = nativeCodeSize;
+  trace_.nativeEntryOffset = 0;
+  trace_.isCompiled = true;
+
+  return trace_.nativeCode + trace_.nativeEntryOffset;
+}
+
+void TraceCompiler::EmitPrologue() {
+  emitter_.EmitPushReg(X86Emitter::RBX);
+  emitter_.EmitPushReg(X86Emitter::R13);
+
+  emitter_.EmitMovRegReg(X86Emitter::RBX, X86Emitter::RDI);
+  emitter_.EmitMovRegReg(X86Emitter::R13, X86Emitter::RSI);
+
+  for (size_t i = 0; i < trace_.nodes.size(); i++) {
+    const IrNode &node = trace_.nodes[i];
+    if (node.opcode == IR_GUARD_TYPE) {
+      EmitTypeGuard(node);
+    }
+  }
+}
+
+void TraceCompiler::EmitTypeGuard(const IrNode &node) {
+  int32_t typeOff = VarTypeOffset(node.localIndex);
+  uint32_t expectedVal = JitSlotTypeToSlotTypeVal(node.expectedSlotType);
+
+  EmitCmpDwordMemImm(X86Emitter::RBX, typeOff, static_cast<int32_t>(expectedVal));
+
+  size_t patchOffset = emitter_.CurrentOffset();
+  emitter_.EmitJcc(0x05, 0);
+  guardPatchOffsets_.push_back(patchOffset);
+
+  if (node.exitId >= sideExitOffsets_.size()) {
+    sideExitOffsets_.resize(node.exitId + 1, 0);
+  }
+}
+
+void TraceCompiler::EmitCmpDwordMemImm(X86Emitter::Reg base, int32_t disp, int32_t imm) {
+  uint8_t mod = 2;
+  uint8_t rm = static_cast<uint8_t>(base & 7);
+  bool needSib = (rm == 4);
+  bool baseExt = (base >= 8);
+
+  if (baseExt) {
+    emitter_.EmitByte(0x41);
+  }
+  emitter_.EmitByte(0x81);
+  if (needSib) {
+    emitter_.EmitByte(static_cast<uint8_t>((mod << 6) | (7 << 3) | 4));
+    emitter_.EmitByte(static_cast<uint8_t>((0 << 6) | (4 << 3) | rm));
+  } else {
+    emitter_.EmitByte(static_cast<uint8_t>((mod << 6) | (7 << 3) | rm));
+  }
+  emitter_.EmitDword(static_cast<uint32_t>(disp));
+  emitter_.EmitDword(static_cast<uint32_t>(imm));
+}
+
+void TraceCompiler::EmitMovsdXmmMem(X86Emitter::XmmReg dst, X86Emitter::Reg base, int32_t disp) {
+  uint8_t mod = 2;
+  uint8_t rm = static_cast<uint8_t>(base & 7);
+  bool needSib = (rm == 4);
+  bool dstExt = (dst >= 8);
+  bool baseExt = (base >= 8);
+
+  emitter_.EmitByte(0xF2);
+  emitter_.EmitRexW(false, dstExt, false, baseExt);
+  emitter_.EmitByte(0x0F);
+  emitter_.EmitByte(0x10);
+  if (needSib) {
+    emitter_.EmitByte(static_cast<uint8_t>((mod << 6) | ((dst & 7) << 3) | 4));
+    emitter_.EmitByte(static_cast<uint8_t>((0 << 6) | (4 << 3) | rm));
+  } else {
+    emitter_.EmitByte(static_cast<uint8_t>((mod << 6) | ((dst & 7) << 3) | rm));
+  }
+  emitter_.EmitDword(static_cast<uint32_t>(disp));
+}
+
+void TraceCompiler::EmitMovsdMemXmm(X86Emitter::Reg base, int32_t disp, X86Emitter::XmmReg src) {
+  uint8_t mod = 2;
+  uint8_t rm = static_cast<uint8_t>(base & 7);
+  bool needSib = (rm == 4);
+  bool srcExt = (src >= 8);
+  bool baseExt = (base >= 8);
+
+  emitter_.EmitByte(0xF2);
+  emitter_.EmitRexW(false, srcExt, false, baseExt);
+  emitter_.EmitByte(0x0F);
+  emitter_.EmitByte(0x11);
+  if (needSib) {
+    emitter_.EmitByte(static_cast<uint8_t>((mod << 6) | ((src & 7) << 3) | 4));
+    emitter_.EmitByte(static_cast<uint8_t>((0 << 6) | (4 << 3) | rm));
+  } else {
+    emitter_.EmitByte(static_cast<uint8_t>((mod << 6) | ((src & 7) << 3) | rm));
+  }
+  emitter_.EmitDword(static_cast<uint32_t>(disp));
+}
+
+void TraceCompiler::CompileNode(const IrNode &node, size_t nodeIndex) {
+  IrRef result(nodeIndex, node.resultType);
+
+  switch (node.opcode) {
+    case IR_NOP: break;
+    case IR_LOAD_CONST_INT: CompileLoadConstInt(node, result); break;
+    case IR_LOAD_CONST_FLOAT: CompileLoadConstFloat(node, result); break;
+    case IR_LOAD_LOCAL: CompileLoadLocal(node, result); break;
+    case IR_STORE_LOCAL: CompileStoreLocal(node); break;
+    case IR_ADD_INT: CompileAddInt(node, result); break;
+    case IR_SUB_INT: CompileSubInt(node, result); break;
+    case IR_MUL_INT: CompileMulInt(node, result); break;
+    case IR_DIV_INT: CompileDivInt(node, result); break;
+    case IR_MOD_INT: CompileModInt(node, result); break;
+    case IR_NEG_INT: CompileNegInt(node, result); break;
+    case IR_ADD_FLOAT: CompileAddFloat(node, result); break;
+    case IR_SUB_FLOAT: CompileSubFloat(node, result); break;
+    case IR_MUL_FLOAT: CompileMulFloat(node, result); break;
+    case IR_DIV_FLOAT: CompileDivFloat(node, result); break;
+    case IR_MOD_FLOAT: CompileModFloat(node, result); break;
+    case IR_NEG_FLOAT: CompileNegFloat(node, result); break;
+    case IR_INT_TO_FLOAT: CompileIntToFloat(node, result); break;
+    case IR_FLOAT_TO_INT: CompileFloatToInt(node, result); break;
+    case IR_CMP_LT_INT: CompileCmpInt(IR_CMP_LT_INT, node, result); break;
+    case IR_CMP_LE_INT: CompileCmpInt(IR_CMP_LE_INT, node, result); break;
+    case IR_CMP_EQ_INT: CompileCmpInt(IR_CMP_EQ_INT, node, result); break;
+    case IR_CMP_NE_INT: CompileCmpInt(IR_CMP_NE_INT, node, result); break;
+    case IR_CMP_GT_INT: CompileCmpInt(IR_CMP_GT_INT, node, result); break;
+    case IR_CMP_GE_INT: CompileCmpInt(IR_CMP_GE_INT, node, result); break;
+    case IR_CMP_LT_FLOAT: CompileCmpFloat(IR_CMP_LT_FLOAT, node, result); break;
+    case IR_CMP_LE_FLOAT: CompileCmpFloat(IR_CMP_LE_FLOAT, node, result); break;
+    case IR_CMP_EQ_FLOAT: CompileCmpFloat(IR_CMP_EQ_FLOAT, node, result); break;
+    case IR_CMP_NE_FLOAT: CompileCmpFloat(IR_CMP_NE_FLOAT, node, result); break;
+    case IR_CMP_GT_FLOAT: CompileCmpFloat(IR_CMP_GT_FLOAT, node, result); break;
+    case IR_CMP_GE_FLOAT: CompileCmpFloat(IR_CMP_GE_FLOAT, node, result); break;
+    case IR_GUARD_TYPE: break;
+    case IR_GUARD_CMP: CompileGuardCmp(node); break;
+    case IR_GUARD_NO_OVERFLOW: CompileGuardNoOverflow(node); break;
+    case IR_JUMP: CompileJump(node); break;
+    case IR_SIDE_EXIT: CompileSideExit(node); break;
+    case IR_CALL_RUNTIME: CompileCallRuntime(node); break;
+    default: break;
+  }
+}
+
+void TraceCompiler::CompileLoadConstInt(const IrNode &node, IrRef result) {
+  X86Emitter::Reg dst = AllocGpReg(result);
+  emitter_.EmitMovRegImm64(dst, static_cast<uint64_t>(node.constIntVal));
+}
+
+void TraceCompiler::CompileLoadConstFloat(const IrNode &node, IrRef result) {
+  X86Emitter::XmmReg dst = AllocXmmReg(result);
+  uint64_t bits;
+  memcpy(&bits, &node.constFloatVal, sizeof(bits));
+  emitter_.EmitMovRegImm64(X86Emitter::RAX, bits);
+  emitter_.EmitPushReg(X86Emitter::RAX);
+  EmitMovsdXmmMem(dst, X86Emitter::RSP, 0);
+  emitter_.EmitAddRegImm32(X86Emitter::RSP, 8);
+}
+
+void TraceCompiler::CompileLoadLocal(const IrNode &node, IrRef result) {
+  int32_t valOff = VarValueOffset(node.localIndex);
+
+  if (node.resultType == IR_INT || node.resultType == IR_BOOL) {
+    X86Emitter::Reg dst = AllocGpReg(result);
+    emitter_.EmitMovRegMem(dst, X86Emitter::RBX, valOff);
+  } else if (node.resultType == IR_FLOAT) {
+    X86Emitter::XmmReg dst = AllocXmmReg(result);
+    EmitMovsdXmmMem(dst, X86Emitter::RBX, valOff);
+  }
+}
+
+void TraceCompiler::CompileStoreLocal(const IrNode &node) {
+  int32_t valOff = VarValueOffset(node.localIndex);
+  int32_t typeOff = VarTypeOffset(node.localIndex);
+
+  if (node.operandA.type == IR_INT || node.operandA.type == IR_BOOL) {
+    X86Emitter::Reg src = GetGpReg(node.operandA);
+    emitter_.EmitMovMemReg(X86Emitter::RBX, valOff, src);
+    uint32_t slotTypeVal = (node.operandA.type == IR_INT) ? 7 : 6;
+    emitter_.EmitMovRegImm32(X86Emitter::RAX, slotTypeVal);
+    emitter_.EmitMovMemReg(X86Emitter::RBX, typeOff, X86Emitter::RAX);
+  } else if (node.operandA.type == IR_FLOAT) {
+    X86Emitter::XmmReg src = GetXmmReg(node.operandA);
+    EmitMovsdMemXmm(X86Emitter::RBX, valOff, src);
+    emitter_.EmitMovRegImm32(X86Emitter::RAX, 8);
+    emitter_.EmitMovMemReg(X86Emitter::RBX, typeOff, X86Emitter::RAX);
+  }
+}
+
+void TraceCompiler::CompileAddInt(const IrNode &node, IrRef result) {
+  X86Emitter::Reg dst = AllocGpReg(result);
+  X86Emitter::Reg srcA = GetGpReg(node.operandA);
+  X86Emitter::Reg srcB = GetGpReg(node.operandB);
+  if (dst != srcA) {
+    emitter_.EmitMovRegReg(dst, srcA);
+  }
+  emitter_.EmitAddRegReg(dst, srcB);
+}
+
+void TraceCompiler::CompileSubInt(const IrNode &node, IrRef result) {
+  X86Emitter::Reg dst = AllocGpReg(result);
+  X86Emitter::Reg srcA = GetGpReg(node.operandA);
+  X86Emitter::Reg srcB = GetGpReg(node.operandB);
+  if (dst != srcA) {
+    emitter_.EmitMovRegReg(dst, srcA);
+  }
+  emitter_.EmitSubRegReg(dst, srcB);
+}
+
+void TraceCompiler::CompileMulInt(const IrNode &node, IrRef result) {
+  X86Emitter::Reg dst = AllocGpReg(result);
+  X86Emitter::Reg srcA = GetGpReg(node.operandA);
+  X86Emitter::Reg srcB = GetGpReg(node.operandB);
+  if (dst != srcA) {
+    emitter_.EmitMovRegReg(dst, srcA);
+  }
+  emitter_.EmitImulRegReg(dst, srcB);
+}
+
+static X86Emitter::Reg PickDivisorTemp(X86Emitter::Reg srcA, X86Emitter::Reg srcB) {
+  if (srcB == X86Emitter::RAX || srcB == X86Emitter::RDX) {
+    if (srcA != X86Emitter::RCX) {
+      return X86Emitter::RCX;
+    }
+    if (srcA != X86Emitter::RSI) {
+      return X86Emitter::RSI;
+    }
+    return X86Emitter::RDI;
+  }
+  return srcB;
+}
+
+void TraceCompiler::CompileDivInt(const IrNode &node, IrRef result) {
+  X86Emitter::Reg dst = AllocGpReg(result);
+  X86Emitter::Reg srcA = GetGpReg(node.operandA);
+  X86Emitter::Reg srcB = GetGpReg(node.operandB);
+  X86Emitter::Reg divisorReg = PickDivisorTemp(srcA, srcB);
+
+  if (divisorReg != srcB) {
+    emitter_.EmitMovRegReg(divisorReg, srcB);
+  }
+
+  if (dst == X86Emitter::RDX) {
+    emitter_.EmitPushReg(X86Emitter::RDX);
+  }
+  if (dst == X86Emitter::RAX) {
+    emitter_.EmitPushReg(X86Emitter::RDX);
+  }
+
+  emitter_.EmitMovRegReg(X86Emitter::RAX, srcA);
+
+  emitter_.EmitByte(0x48);
+  emitter_.EmitByte(0x99);
+  emitter_.EmitIdivReg(divisorReg);
+
+  if (dst == X86Emitter::RDX) {
+    emitter_.EmitMovRegReg(X86Emitter::RCX, X86Emitter::RAX);
+    emitter_.EmitPopReg(X86Emitter::RDX);
+    emitter_.EmitMovRegReg(dst, X86Emitter::RCX);
+  } else if (dst == X86Emitter::RAX) {
+    emitter_.EmitPopReg(X86Emitter::RDX);
+  } else {
+    emitter_.EmitMovRegReg(dst, X86Emitter::RAX);
+  }
+}
+
+void TraceCompiler::CompileModInt(const IrNode &node, IrRef result) {
+  X86Emitter::Reg dst = AllocGpReg(result);
+  X86Emitter::Reg srcA = GetGpReg(node.operandA);
+  X86Emitter::Reg srcB = GetGpReg(node.operandB);
+  X86Emitter::Reg divisorReg = PickDivisorTemp(srcA, srcB);
+
+  if (divisorReg != srcB) {
+    emitter_.EmitMovRegReg(divisorReg, srcB);
+  }
+
+  if (dst == X86Emitter::RAX) {
+    emitter_.EmitPushReg(X86Emitter::RDX);
+  }
+  if (dst == X86Emitter::RDX) {
+    emitter_.EmitPushReg(X86Emitter::RAX);
+    emitter_.EmitPushReg(X86Emitter::RDX);
+  }
+
+  emitter_.EmitMovRegReg(X86Emitter::RAX, srcA);
+
+  emitter_.EmitByte(0x48);
+  emitter_.EmitByte(0x99);
+  emitter_.EmitIdivReg(divisorReg);
+
+  if (dst == X86Emitter::RAX) {
+    emitter_.EmitMovRegReg(dst, X86Emitter::RDX);
+    emitter_.EmitPopReg(X86Emitter::RDX);
+  } else if (dst == X86Emitter::RDX) {
+    emitter_.EmitMovRegReg(X86Emitter::RCX, X86Emitter::RDX);
+    emitter_.EmitPopReg(X86Emitter::RDX);
+    emitter_.EmitPopReg(X86Emitter::RAX);
+    emitter_.EmitMovRegReg(dst, X86Emitter::RCX);
+  } else {
+    emitter_.EmitMovRegReg(dst, X86Emitter::RDX);
+  }
+}
+
+void TraceCompiler::CompileNegInt(const IrNode &node, IrRef result) {
+  X86Emitter::Reg dst = AllocGpReg(result);
+  X86Emitter::Reg src = GetGpReg(node.operandA);
+  if (dst != src) {
+    emitter_.EmitMovRegReg(dst, src);
+  }
+  EmitNegReg(dst);
+}
+
+void TraceCompiler::EmitNegReg(X86Emitter::Reg reg) {
+  bool regExt = (reg >= 8);
+  emitter_.EmitRexW(true, false, false, regExt);
+  emitter_.EmitByte(0xF7);
+  emitter_.EmitByte(static_cast<uint8_t>((3 << 6) | (3 << 3) | (reg & 7)));
+}
+
+void TraceCompiler::CompileAddFloat(const IrNode &node, IrRef result) {
+  X86Emitter::XmmReg dst = AllocXmmReg(result);
+  X86Emitter::XmmReg srcA = GetXmmReg(node.operandA);
+  X86Emitter::XmmReg srcB = GetXmmReg(node.operandB);
+  if (dst != srcA) {
+    emitter_.EmitMovsdXmmXmm(dst, srcA);
+  }
+  emitter_.EmitAddsdXmmXmm(dst, srcB);
+}
+
+void TraceCompiler::CompileSubFloat(const IrNode &node, IrRef result) {
+  X86Emitter::XmmReg dst = AllocXmmReg(result);
+  X86Emitter::XmmReg srcA = GetXmmReg(node.operandA);
+  X86Emitter::XmmReg srcB = GetXmmReg(node.operandB);
+  if (dst != srcA) {
+    emitter_.EmitMovsdXmmXmm(dst, srcA);
+  }
+  emitter_.EmitSubsdXmmXmm(dst, srcB);
+}
+
+void TraceCompiler::CompileMulFloat(const IrNode &node, IrRef result) {
+  X86Emitter::XmmReg dst = AllocXmmReg(result);
+  X86Emitter::XmmReg srcA = GetXmmReg(node.operandA);
+  X86Emitter::XmmReg srcB = GetXmmReg(node.operandB);
+  if (dst != srcA) {
+    emitter_.EmitMovsdXmmXmm(dst, srcA);
+  }
+  emitter_.EmitMulsdXmmXmm(dst, srcB);
+}
+
+void TraceCompiler::CompileDivFloat(const IrNode &node, IrRef result) {
+  X86Emitter::XmmReg dst = AllocXmmReg(result);
+  X86Emitter::XmmReg srcA = GetXmmReg(node.operandA);
+  X86Emitter::XmmReg srcB = GetXmmReg(node.operandB);
+  if (dst != srcA) {
+    emitter_.EmitMovsdXmmXmm(dst, srcA);
+  }
+  emitter_.EmitDivsdXmmXmm(dst, srcB);
+}
+
+void TraceCompiler::CompileModFloat(const IrNode &node, IrRef result) {
+  X86Emitter::XmmReg dst = AllocXmmReg(result);
+  X86Emitter::XmmReg srcA = GetXmmReg(node.operandA);
+  X86Emitter::XmmReg srcB = GetXmmReg(node.operandB);
+  X86Emitter::XmmReg quotTmp = X86Emitter::XMM6;
+  X86Emitter::XmmReg truncQuot = X86Emitter::XMM7;
+
+  emitter_.EmitMovsdXmmXmm(quotTmp, srcA);
+  emitter_.EmitDivsdXmmXmm(quotTmp, srcB);
+  emitter_.EmitCvttsd2siRegXmm(X86Emitter::RAX, quotTmp);
+  emitter_.EmitCvtsi2sdXmmReg(truncQuot, X86Emitter::RAX);
+  emitter_.EmitMulsdXmmXmm(truncQuot, srcB);
+  if (dst != srcA) {
+    emitter_.EmitMovsdXmmXmm(dst, srcA);
+  }
+  emitter_.EmitSubsdXmmXmm(dst, truncQuot);
+}
+
+void TraceCompiler::CompileNegFloat(const IrNode &node, IrRef result) {
+  X86Emitter::XmmReg dst = AllocXmmReg(result);
+  X86Emitter::XmmReg src = GetXmmReg(node.operandA);
+  X86Emitter::XmmReg signTmp = X86Emitter::XMM6;
+
+  if (dst != src) {
+    emitter_.EmitMovsdXmmXmm(dst, src);
+  }
+  uint64_t signMask = 0x8000000000000000ULL;
+  emitter_.EmitMovRegImm64(X86Emitter::RAX, signMask);
+  emitter_.EmitPushReg(X86Emitter::RAX);
+  EmitMovsdXmmMem(signTmp, X86Emitter::RSP, 0);
+  emitter_.EmitAddRegImm32(X86Emitter::RSP, 8);
+  EmitXorpdXmmXmm(dst, signTmp);
+}
+
+void TraceCompiler::EmitXorpdXmmXmm(X86Emitter::XmmReg dst, X86Emitter::XmmReg src) {
+  bool dstExt = (dst >= 8);
+  bool srcExt = (src >= 8);
+  emitter_.EmitByte(0x66);
+  emitter_.EmitRexW(false, dstExt, false, srcExt);
+  emitter_.EmitByte(0x0F);
+  emitter_.EmitByte(0x57);
+  emitter_.EmitByte(static_cast<uint8_t>((3 << 6) | ((dst & 7) << 3) | (src & 7)));
+}
+
+void TraceCompiler::CompileIntToFloat(const IrNode &node, IrRef result) {
+  X86Emitter::XmmReg dst = AllocXmmReg(result);
+  X86Emitter::Reg src = GetGpReg(node.operandA);
+  emitter_.EmitCvtsi2sdXmmReg(dst, src);
+}
+
+void TraceCompiler::CompileFloatToInt(const IrNode &node, IrRef result) {
+  X86Emitter::Reg dst = AllocGpReg(result);
+  X86Emitter::XmmReg src = GetXmmReg(node.operandA);
+  emitter_.EmitCvttsd2siRegXmm(dst, src);
+}
+
+static uint8_t IntCmpToSetcc(IrOpcode cmpOp) {
+  switch (cmpOp) {
+    case IR_CMP_LT_INT: return 0x9C;
+    case IR_CMP_LE_INT: return 0x9E;
+    case IR_CMP_EQ_INT: return 0x94;
+    case IR_CMP_NE_INT: return 0x95;
+    case IR_CMP_GT_INT: return 0x9F;
+    case IR_CMP_GE_INT: return 0x9D;
+    default: return 0x94;
+  }
+}
+
+static uint8_t FloatCmpToSetcc(IrOpcode cmpOp) {
+  switch (cmpOp) {
+    case IR_CMP_LT_FLOAT: return 0x92;
+    case IR_CMP_LE_FLOAT: return 0x96;
+    case IR_CMP_EQ_FLOAT: return 0x94;
+    case IR_CMP_NE_FLOAT: return 0x95;
+    case IR_CMP_GT_FLOAT: return 0x97;
+    case IR_CMP_GE_FLOAT: return 0x93;
+    default: return 0x94;
+  }
+}
+
+void TraceCompiler::EmitSetcc(X86Emitter::Reg dst, uint8_t opcode) {
+  if (dst >= 8) {
+    abort();
+  }
+  emitter_.EmitByte(0x0F);
+  emitter_.EmitByte(opcode);
+  emitter_.EmitByte(static_cast<uint8_t>((3 << 6) | (0 << 3) | (dst & 7)));
+}
+
+void TraceCompiler::CompileCmpInt(IrOpcode cmpOp, const IrNode &node, IrRef result) {
+  X86Emitter::Reg dst = AllocGpReg(result);
+  X86Emitter::Reg srcA = GetGpReg(node.operandA);
+  X86Emitter::Reg srcB = GetGpReg(node.operandB);
+
+  emitter_.EmitCmpRegReg(srcA, srcB);
+  emitter_.EmitXorRegReg(dst, dst);
+  EmitSetcc(dst, IntCmpToSetcc(cmpOp));
+}
+
+void TraceCompiler::CompileCmpFloat(IrOpcode cmpOp, const IrNode &node, IrRef result) {
+  X86Emitter::Reg dst = AllocGpReg(result);
+  X86Emitter::XmmReg srcA = GetXmmReg(node.operandA);
+  X86Emitter::XmmReg srcB = GetXmmReg(node.operandB);
+
+  emitter_.EmitUcomisdXmmXmm(srcA, srcB);
+  emitter_.EmitXorRegReg(dst, dst);
+  EmitSetcc(dst, FloatCmpToSetcc(cmpOp));
+}
+
+static uint8_t CmpOpToJccInverted(IrOpcode cmpOp) {
+  switch (cmpOp) {
+    case IR_CMP_LT_INT: case IR_CMP_LT_FLOAT: return 0x0D;
+    case IR_CMP_LE_INT: case IR_CMP_LE_FLOAT: return 0x07;
+    case IR_CMP_EQ_INT: case IR_CMP_EQ_FLOAT: return 0x05;
+    case IR_CMP_NE_INT: case IR_CMP_NE_FLOAT: return 0x04;
+    case IR_CMP_GT_INT: case IR_CMP_GT_FLOAT: return 0x06;
+    case IR_CMP_GE_INT: case IR_CMP_GE_FLOAT: return 0x0C;
+    default: return 0x05;
+  }
+}
+
+void TraceCompiler::CompileGuardCmp(const IrNode &node) {
+  IrOpcode cmpOp = static_cast<IrOpcode>(node.guardId);
+  uint8_t invertedCond = CmpOpToJccInverted(cmpOp);
+
+  if (node.operandA.type == IR_INT) {
+    X86Emitter::Reg srcA = GetGpReg(node.operandA);
+    X86Emitter::Reg srcB = GetGpReg(node.operandB);
+    emitter_.EmitCmpRegReg(srcA, srcB);
+  } else if (node.operandA.type == IR_FLOAT) {
+    X86Emitter::XmmReg srcA = GetXmmReg(node.operandA);
+    X86Emitter::XmmReg srcB = GetXmmReg(node.operandB);
+    emitter_.EmitUcomisdXmmXmm(srcA, srcB);
+  }
+
+  size_t patchOffset = emitter_.CurrentOffset();
+  emitter_.EmitJcc(invertedCond, 0);
+  guardPatchOffsets_.push_back(patchOffset);
+
+  if (node.exitId >= sideExitOffsets_.size()) {
+    sideExitOffsets_.resize(node.exitId + 1, 0);
+  }
+}
+
+void TraceCompiler::CompileGuardNoOverflow(const IrNode &node) {
+  size_t patchOffset = emitter_.CurrentOffset();
+  emitter_.EmitJcc(0x00, 0);
+  guardPatchOffsets_.push_back(patchOffset);
+
+  if (node.exitId >= sideExitOffsets_.size()) {
+    sideExitOffsets_.resize(node.exitId + 1, 0);
+  }
+}
+
+void TraceCompiler::CompileJump(const IrNode &node) {
+  loopBackPatchOffset_ = emitter_.CurrentOffset();
+  emitter_.EmitJmp(0);
+}
+
+void TraceCompiler::CompileSideExit(const IrNode &node) {
+  size_t exitId = node.exitId;
+  if (exitId >= sideExitOffsets_.size()) {
+    sideExitOffsets_.resize(exitId + 1, 0);
+  }
+  sideExitOffsets_[exitId] = emitter_.CurrentOffset();
+}
+
+void TraceCompiler::CompileCallRuntime(const IrNode &node) {
+  emitter_.EmitMovRegImm64(X86Emitter::RDI, node.constIntVal);
+  emitter_.EmitMovRegImm64(X86Emitter::RSI, static_cast<uint64_t>(node.srcCodeIndex));
+  emitter_.EmitMovRegImm32(X86Emitter::RDX, node.srcPc);
+  emitter_.EmitCallReg(X86Emitter::RAX);
+}
+
+void TraceCompiler::EmitSideExitStubs() {
+  for (size_t i = 0; i < trace_.exits.size(); i++) {
+    const SideExit &exit = trace_.exits[i];
+    uint32_t exitId = exit.exitId;
+    if (exitId >= sideExitOffsets_.size()) {
+      sideExitOffsets_.resize(exitId + 1, 0);
+    }
+    if (sideExitOffsets_[exitId] != 0) {
+      continue;
+    }
+    sideExitOffsets_[exitId] = emitter_.CurrentOffset();
+
+    emitter_.EmitPopReg(X86Emitter::R13);
+    emitter_.EmitPopReg(X86Emitter::RBX);
+
+    emitter_.EmitMovRegImm64(X86Emitter::RDI, 0);
+    emitter_.EmitMovRegImm64(X86Emitter::RSI, static_cast<uint64_t>(exit.codeIndex));
+    emitter_.EmitMovRegImm32(X86Emitter::RDX, exit.pc);
+    emitter_.EmitMovRegImm32(X86Emitter::RCX, static_cast<uint32_t>(exit.exitId));
+
+    emitter_.EmitMovRegImm64(X86Emitter::RAX, reinterpret_cast<uint64_t>(JitSideExitHandler));
+    emitter_.EmitCallReg(X86Emitter::RAX);
+    emitter_.EmitRet();
+  }
+}
+
+void TraceCompiler::PatchGuardJumps() {
+  size_t guardIdx = 0;
+  for (size_t i = 0; i < trace_.nodes.size(); i++) {
+    const IrNode &node = trace_.nodes[i];
+    if (node.opcode != IR_GUARD_TYPE && node.opcode != IR_GUARD_CMP &&
+        node.opcode != IR_GUARD_NO_OVERFLOW) {
+      continue;
+    }
+    if (guardIdx >= guardPatchOffsets_.size()) {
+      break;
+    }
+    size_t patchOff = guardPatchOffsets_[guardIdx];
+    uint32_t exitId = node.exitId;
+    if (exitId < sideExitOffsets_.size() && sideExitOffsets_[exitId] != 0) {
+      int32_t targetOffset = static_cast<int32_t>(sideExitOffsets_[exitId]) -
+                             static_cast<int32_t>(patchOff) - 4;
+      emitter_.PatchJccOffset(patchOff, targetOffset);
+    }
+    guardIdx++;
+  }
+}
+
+extern "C" void JitSideExitHandler(void *vmPtr, size_t codeIndex, uint32_t pc, uint32_t exitId) {
+  (void)vmPtr;
+  (void)codeIndex;
+  (void)pc;
+  (void)exitId;
+}
+
+}  // namespace jit
+}  // namespace lang

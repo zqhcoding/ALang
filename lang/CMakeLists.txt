@@ -30,7 +30,7 @@ add_subdirectory(c)
 add_subdirectory(ir)
 add_subdirectory(rt)
 
-set(ALANG_OBJ lexer_obj parser_obj pass_obj compiler_obj vm_obj tensor_obj runtime_obj ops_obj ir_pass_obj native_obj dl)
+set(ALANG_OBJ lexer_obj parser_obj pass_obj compiler_obj vm_obj tensor_obj runtime_obj ops_obj ir_pass_obj native_obj dl jit_obj)
 
 # Create alang execution file
 add_executable(al cli/main.cc cli/options.cc)

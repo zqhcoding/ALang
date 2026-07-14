@@ -1,0 +1,171 @@
+#ifndef __JIT_IR_H__
+#define __JIT_IR_H__
+
+#include <cstdint>
+#include <vector>
+#include <string>
+
+namespace lang {
+namespace jit {
+
+enum IrType {
+  IR_VOID,
+  IR_INT,
+  IR_FLOAT,
+  IR_PTR,
+  IR_BOOL,
+};
+
+enum IrOpcode {
+  IR_NOP,
+
+  IR_LOAD_CONST_INT,
+  IR_LOAD_CONST_FLOAT,
+
+  IR_LOAD_LOCAL,
+  IR_STORE_LOCAL,
+
+  IR_ADD_INT,
+  IR_SUB_INT,
+  IR_MUL_INT,
+  IR_DIV_INT,
+  IR_MOD_INT,
+
+  IR_ADD_FLOAT,
+  IR_SUB_FLOAT,
+  IR_MUL_FLOAT,
+  IR_DIV_FLOAT,
+  IR_MOD_FLOAT,
+
+  IR_INT_TO_FLOAT,
+  IR_FLOAT_TO_INT,
+
+  IR_NEG_INT,
+  IR_NEG_FLOAT,
+
+  IR_CMP_LT_INT,
+  IR_CMP_LE_INT,
+  IR_CMP_EQ_INT,
+  IR_CMP_NE_INT,
+  IR_CMP_GT_INT,
+  IR_CMP_GE_INT,
+
+  IR_CMP_LT_FLOAT,
+  IR_CMP_LE_FLOAT,
+  IR_CMP_EQ_FLOAT,
+  IR_CMP_NE_FLOAT,
+  IR_CMP_GT_FLOAT,
+  IR_CMP_GE_FLOAT,
+
+  IR_GUARD_TYPE,
+  IR_GUARD_CMP,
+  IR_GUARD_NO_OVERFLOW,
+
+  IR_JUMP,
+  IR_SIDE_EXIT,
+
+  IR_CALL_RUNTIME,
+
+  IR_OPCODE_END,
+};
+
+enum JitSlotType {
+  JitSlotInvalid = 0,
+  JitSlotBool = 1,
+  JitSlotInt = 2,
+  JitSlotFloat = 3,
+  JitSlotString = 4,
+  JitSlotObject = 5,
+};
+
+struct IrRef {
+  uint32_t id;
+  IrType type;
+
+  IrRef() : id(0), type(IR_VOID) {}
+  IrRef(uint32_t id_, IrType type_) : id(id_), type(type_) {}
+};
+
+struct IrNode {
+  IrOpcode opcode;
+  IrType resultType;
+
+  IrRef operandA;
+  IrRef operandB;
+
+  ssize_t constIntVal;
+  double constFloatVal;
+
+  uint32_t localIndex;
+
+  ssize_t runtimeFuncId;
+
+  uint32_t guardId;
+  uint32_t exitId;
+
+  uint32_t jumpTarget;
+
+  JitSlotType expectedSlotType;
+
+  uint32_t srcPc;
+  size_t srcCodeIndex;
+
+  IrNode()
+      : opcode(IR_NOP),
+        resultType(IR_VOID),
+        operandA(),
+        operandB(),
+        constIntVal(0),
+        constFloatVal(0.0),
+        localIndex(0),
+        runtimeFuncId(0),
+        guardId(0),
+        exitId(0),
+        jumpTarget(0),
+        expectedSlotType(JitSlotInvalid),
+        srcPc(0),
+        srcCodeIndex(0) {}
+
+  const char *OpcodeName() const;
+  const char *TypeName() const;
+};
+
+struct SideExit {
+  uint32_t exitId;
+  size_t codeIndex;
+  uint32_t pc;
+  std::vector<IrRef> liveVars;
+};
+
+struct Trace {
+  uint64_t key;
+  size_t codeIndex;
+  uint32_t loopStartPc;
+  uint32_t loopEndPc;
+
+  std::vector<IrNode> nodes;
+  std::vector<SideExit> exits;
+
+  uint8_t *nativeCode;
+  size_t nativeCodeSize;
+  uint32_t nativeEntryOffset;
+
+  bool isCompiled;
+  uint32_t traceId;
+
+  Trace()
+      : key(0),
+        codeIndex(0),
+        loopStartPc(0),
+        loopEndPc(0),
+        nativeCode(nullptr),
+        nativeCodeSize(0),
+        nativeEntryOffset(0),
+        isCompiled(false),
+        traceId(0) {}
+};
+
+}  // namespace jit
+}  // namespace lang
+
+#endif  // __JIT_IR_H__

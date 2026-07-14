@@ -1,0 +1,81 @@
+#ifndef __JIT_TRACE_RECORDER_H__
+#define __JIT_TRACE_RECORDER_H__
+
+#include "jit/ir.h"
+#include "compiler/compiler.h"
+#include <vector>
+#include <unordered_map>
+
+namespace lang {
+namespace vm {
+class VM;
+}  // namespace vm
+
+namespace jit {
+
+using lang::compiler::InstCall;
+
+struct TraceRecorder {
+  lang::vm::VM &vm_;
+
+  bool recording_;
+  size_t startCodeIndex_;
+  size_t startPc_;
+  size_t currentPc_;
+
+  std::vector<IrNode> nodes_;
+  std::unordered_map<uint32_t, IrRef> localRefMap_;
+  std::unordered_map<uint32_t, IrRef> constRefMap_;
+  std::unordered_map<uint32_t, IrRef> stackRefMap_;
+
+  std::vector<SideExit> sideExits_;
+  uint32_t nextSideExitId_;
+
+  size_t maxTraceLength_;
+  size_t traceLength_;
+
+  static constexpr size_t kMaxTraceLength = 1024;
+
+  TraceRecorder(lang::vm::VM &vm)
+      : vm_(vm),
+        recording_(false),
+        startCodeIndex_(0),
+        startPc_(0),
+        currentPc_(0),
+        nextSideExitId_(0),
+        maxTraceLength_(kMaxTraceLength),
+        traceLength_(0) {}
+
+  void Start(size_t codeIndex, size_t pc);
+  void Abort();
+  bool RecordInstruction(const InstCall &inst, ssize_t offset);
+  Trace Finish();
+
+  IrRef GetOrCreateLocalRef(uint32_t varIndex, JitSlotType expectedType);
+  IrRef GetOrCreateConstRef(uint32_t constIndex, const compiler::Code &code);
+  IrRef RecordSlotStackTop(JitSlotType expectedType);
+
+  IrRef EmitGuardType(uint32_t varIndex, JitSlotType expectedType);
+  IrRef EmitGuardCmpInt(IrRef a, IrRef b, IrOpcode cmpOp);
+  IrRef EmitGuardCmpFloat(IrRef a, IrRef b, IrOpcode cmpOp);
+  IrRef EmitGuardNoOverflow(IrRef result, IrRef a, IrRef b);
+
+  IrNode &AddNode(IrOpcode opcode, IrType resultType, IrRef a = IrRef(),
+                  IrRef b = IrRef(), ssize_t constIntVal = 0, double constFloatVal = 0.0,
+                  uint32_t localIndex = 0, ssize_t runtimeFuncId = 0,
+                  uint32_t guardId = 0, uint32_t exitId = 0,
+                  size_t jumpTarget = 0, JitSlotType expectedSlotType = JitSlotInvalid,
+                  size_t srcPc = 0, size_t srcCodeIndex = 0);
+
+  IrRef NewRef(IrType type);
+
+  SideExit &NewSideExit(size_t codeIndex, size_t pc);
+
+  bool IsBackJump(ssize_t offset) const;
+  size_t GetNodeCount() const { return nodes_.size(); }
+};
+
+}  // namespace jit
+}  // namespace lang
+
+#endif  // __JIT_TRACE_RECORDER_H__

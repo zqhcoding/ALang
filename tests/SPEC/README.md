@@ -47,3 +47,5 @@ tests/SPEC/<chapter>_<name>/<section>_<name>/<subsection>_<name>/test_<purpose>.
 | 17.3 — Shebang | 17_special_syntax/3_shebang/ | 1 |
 | 18 — 其他特性 | 18_other/ | 16 |
 | 20 — 字节码缓存 | 20_bytecode_cache/ | 1 |
+| 22 — 底层设计与运行时架构 | 22_runtime_architecture/ | 0 (non-testable implementation details) |
+| 23 — 版本信息 | 23_version_info/ | 0 (non-testable reference info) |

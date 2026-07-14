@@ -41,10 +41,13 @@
 #include "vm/gc.h"
 
 namespace lang {
+namespace jit {
+struct Trace;
+class TraceRecorder;
+}  // namespace jit
+
 namespace vm {
 using namespace compiler;
-
-class VM;
 
 struct Upvalue;
 class UpvaluePool;
@@ -806,6 +809,7 @@ inline void AppendSlotStr(const Slot &slot, std::string &result) {
 // from gc.h
 
 class VM {
+  friend class jit::TraceRecorder;
  public:
   // Accessors for StdinReadyCallback (static function needs public access)
   void PushInputQueue(const std::string &s) { inputQueue_.push_back(s); }
@@ -1070,6 +1074,8 @@ class VM {
   const std::string &GetScriptFilename() const { return scriptFilename_; }
   void SetScriptOpts(const std::vector<std::string> &opts) { scriptOpts_ = opts; }
   void SetScriptFilename(const std::string &fn) { scriptFilename_ = fn; }
+  void SetJitEnabled(bool enabled) { jitEnabled_ = enabled; }
+  bool IsJitEnabled() const { return jitEnabled_; }
 
   int GetCurrentLineno() {
     if (frame_ != nullptr && frame_->pc > 0 && frame_->pc <= insts().size()) {
@@ -1341,7 +1347,23 @@ class VM {
   int stepOverFrameDepth_{0};  // For step-over: original frame depth at step command
   int debugPausedFrameDepth_{0};  // Frame depth at the point where debug paused (excluding callback frames)
   bool debugPaused_{false};    // True when VM is paused at a breakpoint/step
-};
+
+  // === JIT (Just-In-Time Compilation) ===
+  bool jitEnabled_{true};
+  std::unordered_map<uint64_t, uint32_t> hotCounters_;
+  static constexpr uint32_t kHotThreshold = 1000;
+  std::unordered_map<uint64_t, jit::Trace *> jitTraceCache_;
+  jit::TraceRecorder *jitRecorder_{nullptr};
+  bool jitRecording_{false};
+  static VM *currentVmForJit_;
+  static constexpr uint64_t JitHotKey(size_t codeIndex, size_t pc) {
+    return (static_cast<uint64_t>(codeIndex) << 32) | static_cast<uint64_t>(pc);
+  }
+
+ public:
+  static VM *GetCurrentVmForJit() { return currentVmForJit_; }
+  void HandleJitSideExit(size_t codeIndex, uint32_t pc, uint32_t exitId);
+ };
 
 #define BINARY_OP(OpName, OpSymbol)                                                                                    \
   void VM::InstBinary##OpName(ssize_t offset) {                                                                        \

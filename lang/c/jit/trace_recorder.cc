@@ -1,0 +1,942 @@
+#include "jit/trace_recorder.h"
+#include "vm/vm.h"
+#include "lexer/operator.h"
+
+namespace lang {
+namespace jit {
+
+using namespace lang::compiler;
+
+static IrOpcode CompareOpToIrCmpInt(ssize_t compareOp) {
+  switch (compareOp) {
+    case OpId_Equal: return IR_CMP_EQ_INT;
+    case OpId_NotEqual: return IR_CMP_NE_INT;
+    case OpId_GreaterThan: return IR_CMP_GT_INT;
+    case OpId_LessThan: return IR_CMP_LT_INT;
+    case OpId_GreaterEqual: return IR_CMP_GE_INT;
+    case OpId_LessEqual: return IR_CMP_LE_INT;
+    default: return IR_NOP;
+  }
+}
+
+static IrOpcode CompareOpToIrCmpFloat(ssize_t compareOp) {
+  switch (compareOp) {
+    case OpId_Equal: return IR_CMP_EQ_FLOAT;
+    case OpId_NotEqual: return IR_CMP_NE_FLOAT;
+    case OpId_GreaterThan: return IR_CMP_GT_FLOAT;
+    case OpId_LessThan: return IR_CMP_LT_FLOAT;
+    case OpId_GreaterEqual: return IR_CMP_GE_FLOAT;
+    case OpId_LessEqual: return IR_CMP_LE_FLOAT;
+    default: return IR_NOP;
+  }
+}
+
+static JitSlotType SlotTypeToJitSlotType(lang::vm::SlotType slotType) {
+  switch (slotType) {
+    case lang::vm::SlotBool: return JitSlotBool;
+    case lang::vm::SlotInt: return JitSlotInt;
+    case lang::vm::SlotFloat: return JitSlotFloat;
+    case lang::vm::SlotString: return JitSlotString;
+    case lang::vm::SlotObject: return JitSlotObject;
+    default: return JitSlotInvalid;
+  }
+}
+
+void TraceRecorder::Start(size_t codeIndex, size_t pc) {
+  recording_ = true;
+  startCodeIndex_ = codeIndex;
+  startPc_ = pc;
+  currentPc_ = pc;
+  nodes_.clear();
+  localRefMap_.clear();
+  constRefMap_.clear();
+  stackRefMap_.clear();
+  sideExits_.clear();
+  nextSideExitId_ = 0;
+  traceLength_ = 0;
+}
+
+void TraceRecorder::Abort() {
+  recording_ = false;
+  nodes_.clear();
+  localRefMap_.clear();
+  constRefMap_.clear();
+  stackRefMap_.clear();
+  sideExits_.clear();
+  nextSideExitId_ = 0;
+  traceLength_ = 0;
+}
+
+Trace TraceRecorder::Finish() {
+  recording_ = false;
+  Trace trace;
+  trace.key = (static_cast<uint64_t>(startCodeIndex_) << 32) | static_cast<uint64_t>(startPc_);
+  trace.codeIndex = startCodeIndex_;
+  trace.loopStartPc = static_cast<uint32_t>(startPc_);
+  trace.loopEndPc = static_cast<uint32_t>(currentPc_);
+  trace.nodes = std::move(nodes_);
+  trace.exits = std::move(sideExits_);
+  trace.nativeCode = nullptr;
+  trace.nativeCodeSize = 0;
+  trace.nativeEntryOffset = 0;
+  trace.isCompiled = false;
+  trace.traceId = 0;
+  nodes_.clear();
+  localRefMap_.clear();
+  constRefMap_.clear();
+  stackRefMap_.clear();
+  sideExits_.clear();
+  nextSideExitId_ = 0;
+  traceLength_ = 0;
+  return trace;
+}
+
+IrNode &TraceRecorder::AddNode(IrOpcode opcode, IrType resultType, IrRef a, IrRef b,
+                                ssize_t constIntVal, double constFloatVal,
+                                uint32_t localIndex, ssize_t runtimeFuncId,
+                                uint32_t guardId, uint32_t exitId,
+                                size_t jumpTarget, JitSlotType expectedSlotType,
+                                size_t srcPc, size_t srcCodeIndex) {
+  IrNode node;
+  node.opcode = opcode;
+  node.resultType = resultType;
+  node.operandA = a;
+  node.operandB = b;
+  node.constIntVal = constIntVal;
+  node.constFloatVal = constFloatVal;
+  node.localIndex = localIndex;
+  node.runtimeFuncId = runtimeFuncId;
+  node.guardId = guardId;
+  node.exitId = exitId;
+  node.jumpTarget = static_cast<uint32_t>(jumpTarget);
+  node.expectedSlotType = expectedSlotType;
+  node.srcPc = static_cast<uint32_t>(srcPc);
+  node.srcCodeIndex = srcCodeIndex;
+  nodes_.push_back(node);
+  return nodes_.back();
+}
+
+IrRef TraceRecorder::NewRef(IrType type) {
+  uint32_t id = static_cast<uint32_t>(nodes_.size());
+  return IrRef(id, type);
+}
+
+SideExit &TraceRecorder::NewSideExit(size_t codeIndex, size_t pc) {
+  SideExit exit;
+  exit.exitId = nextSideExitId_++;
+  exit.codeIndex = codeIndex;
+  exit.pc = static_cast<uint32_t>(pc);
+  sideExits_.push_back(exit);
+  return sideExits_.back();
+}
+
+bool TraceRecorder::IsBackJump(ssize_t offset) const {
+  return static_cast<size_t>(offset) < currentPc_;
+}
+
+IrRef TraceRecorder::GetOrCreateLocalRef(uint32_t varIndex, JitSlotType expectedType) {
+  auto it = localRefMap_.find(varIndex);
+  if (it != localRefMap_.end()) {
+    return it->second;
+  }
+  EmitGuardType(varIndex, expectedType);
+  IrType irType = (expectedType == JitSlotInt) ? IR_INT : (expectedType == JitSlotFloat) ? IR_FLOAT : IR_VOID;
+  IrRef resultRef = NewRef(irType);
+  AddNode(IR_LOAD_LOCAL, irType, IrRef(), IrRef(), 0, 0.0, varIndex, 0, 0, 0, 0,
+          expectedType, currentPc_, startCodeIndex_);
+  localRefMap_[varIndex] = resultRef;
+  return resultRef;
+}
+
+IrRef TraceRecorder::GetOrCreateConstRef(uint32_t constIndex, const compiler::Code &code) {
+  auto it = constRefMap_.find(constIndex);
+  if (it != constRefMap_.end()) {
+    return it->second;
+  }
+  const auto &cons = code.constants[constIndex];
+  IrRef resultRef;
+  if (cons.type == ConstType_int) {
+    resultRef = NewRef(IR_INT);
+    AddNode(IR_LOAD_CONST_INT, IR_INT, IrRef(), IrRef(), cons.value.int_, 0.0, 0, 0, 0, 0, 0,
+            JitSlotInvalid, currentPc_, startCodeIndex_);
+  } else if (cons.type == ConstType_float) {
+    resultRef = NewRef(IR_FLOAT);
+    AddNode(IR_LOAD_CONST_FLOAT, IR_FLOAT, IrRef(), IrRef(), 0, cons.value.float_, 0, 0, 0, 0, 0,
+            JitSlotInvalid, currentPc_, startCodeIndex_);
+  } else {
+    Abort();
+    return IrRef();
+  }
+  constRefMap_[constIndex] = resultRef;
+  return resultRef;
+}
+
+IrRef TraceRecorder::EmitGuardType(uint32_t varIndex, JitSlotType expectedType) {
+  SideExit &exit = NewSideExit(startCodeIndex_, currentPc_);
+  IrRef guardRef = NewRef(IR_BOOL);
+  AddNode(IR_GUARD_TYPE, IR_BOOL, IrRef(), IrRef(), 0, 0.0, varIndex, 0, 0, exit.exitId, 0,
+          expectedType, currentPc_, startCodeIndex_);
+  return guardRef;
+}
+
+IrRef TraceRecorder::EmitGuardCmpInt(IrRef a, IrRef b, IrOpcode cmpOp) {
+  SideExit &exit = NewSideExit(startCodeIndex_, currentPc_);
+  IrRef guardRef = NewRef(IR_BOOL);
+  AddNode(IR_GUARD_CMP, IR_BOOL, a, b, 0, 0.0, 0, 0, static_cast<uint32_t>(cmpOp), exit.exitId, 0,
+          JitSlotInvalid, currentPc_, startCodeIndex_);
+  return guardRef;
+}
+
+IrRef TraceRecorder::EmitGuardCmpFloat(IrRef a, IrRef b, IrOpcode cmpOp) {
+  SideExit &exit = NewSideExit(startCodeIndex_, currentPc_);
+  IrRef guardRef = NewRef(IR_BOOL);
+  AddNode(IR_GUARD_CMP, IR_BOOL, a, b, 0, 0.0, 0, 0, static_cast<uint32_t>(cmpOp), exit.exitId, 0,
+          JitSlotInvalid, currentPc_, startCodeIndex_);
+  return guardRef;
+}
+
+IrRef TraceRecorder::EmitGuardNoOverflow(IrRef result, IrRef a, IrRef b) {
+  SideExit &exit = NewSideExit(startCodeIndex_, currentPc_);
+  IrRef guardRef = NewRef(IR_BOOL);
+  AddNode(IR_GUARD_NO_OVERFLOW, IR_BOOL, a, b, 0, 0.0, 0, 0, 0, exit.exitId, 0,
+          JitSlotInvalid, currentPc_, startCodeIndex_);
+  return guardRef;
+}
+
+IrRef TraceRecorder::RecordSlotStackTop(JitSlotType expectedType) {
+  return IrRef();
+}
+
+bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
+  if (!recording_) {
+    return false;
+  }
+
+  if (traceLength_ >= maxTraceLength_) {
+    Abort();
+    return false;
+  }
+
+  currentPc_ = vm_.frame_->pc;
+
+  const auto &code = vm_.codes_[vm_.frame_->code];
+
+  switch (inst.inst) {
+    case Inst_LoadConst: {
+      ssize_t constIndex = offset;
+      if (constIndex < 0 || static_cast<size_t>(constIndex) >= code.constants.size()) {
+        Abort();
+        return false;
+      }
+      const auto &cons = code.constants[constIndex];
+      IrRef resultRef;
+      if (cons.type == ConstType_int) {
+        resultRef = NewRef(IR_INT);
+        AddNode(IR_LOAD_CONST_INT, IR_INT, IrRef(), IrRef(), cons.value.int_, 0.0, 0, 0, 0, 0, 0,
+                JitSlotInvalid, currentPc_, startCodeIndex_);
+      } else if (cons.type == ConstType_float) {
+        resultRef = NewRef(IR_FLOAT);
+        AddNode(IR_LOAD_CONST_FLOAT, IR_FLOAT, IrRef(), IrRef(), 0, cons.value.float_, 0, 0, 0, 0, 0,
+                JitSlotInvalid, currentPc_, startCodeIndex_);
+      } else {
+        Abort();
+        return false;
+      }
+      stackRefMap_[static_cast<uint32_t>(stackRefMap_.size())] = resultRef;
+      traceLength_++;
+      return true;
+    }
+
+    case Inst_LoadLocal: {
+      uint32_t varIndex = static_cast<uint32_t>(offset);
+      if (varIndex >= vm_.frame_->vars.size()) {
+        Abort();
+        return false;
+      }
+      const auto &slot = vm_.frame_->vars[varIndex];
+      if (slot.type == lang::vm::SlotInvalid) {
+        Abort();
+        return false;
+      }
+      JitSlotType expectedType = SlotTypeToJitSlotType(slot.type);
+      if (expectedType != JitSlotInt && expectedType != JitSlotFloat) {
+        Abort();
+        return false;
+      }
+      IrRef resultRef = GetOrCreateLocalRef(varIndex, expectedType);
+      if (!recording_) {
+        return false;
+      }
+      stackRefMap_[static_cast<uint32_t>(stackRefMap_.size())] = resultRef;
+      traceLength_++;
+      return true;
+    }
+
+    case Inst_StoreLocal:
+    case Inst_StoreLocalFast: {
+      uint32_t varIndex = static_cast<uint32_t>(offset);
+      if (stackRefMap_.empty()) {
+        Abort();
+        return false;
+      }
+      uint32_t topPos = static_cast<uint32_t>(stackRefMap_.size()) - 1;
+      auto it = stackRefMap_.find(topPos);
+      if (it == stackRefMap_.end()) {
+        Abort();
+        return false;
+      }
+      IrRef valueRef = it->second;
+      stackRefMap_.erase(it);
+      AddNode(IR_STORE_LOCAL, IR_VOID, valueRef, IrRef(), 0, 0.0, varIndex, 0, 0, 0, 0,
+              JitSlotInvalid, currentPc_, startCodeIndex_);
+      localRefMap_.erase(varIndex);
+      traceLength_++;
+      return true;
+    }
+
+    case Inst_BinaryAdd: {
+      if (stackRefMap_.size() < 2) {
+        Abort();
+        return false;
+      }
+      uint32_t rhsPos = static_cast<uint32_t>(stackRefMap_.size()) - 1;
+      auto rhsIt = stackRefMap_.find(rhsPos);
+      IrRef rhsRef = rhsIt->second;
+      stackRefMap_.erase(rhsIt);
+      uint32_t lhsPos = static_cast<uint32_t>(stackRefMap_.size()) - 1;
+      auto lhsIt = stackRefMap_.find(lhsPos);
+      IrRef lhsRef = lhsIt->second;
+      stackRefMap_.erase(lhsIt);
+
+      IrRef resultRef;
+      if (lhsRef.type == IR_INT && rhsRef.type == IR_INT) {
+        resultRef = NewRef(IR_INT);
+        AddNode(IR_ADD_INT, IR_INT, lhsRef, rhsRef, 0, 0.0, 0, 0, 0, 0, 0,
+                JitSlotInvalid, currentPc_, startCodeIndex_);
+      } else if (lhsRef.type == IR_FLOAT && rhsRef.type == IR_FLOAT) {
+        resultRef = NewRef(IR_FLOAT);
+        AddNode(IR_ADD_FLOAT, IR_FLOAT, lhsRef, rhsRef, 0, 0.0, 0, 0, 0, 0, 0,
+                JitSlotInvalid, currentPc_, startCodeIndex_);
+      } else {
+        Abort();
+        return false;
+      }
+      stackRefMap_[static_cast<uint32_t>(stackRefMap_.size())] = resultRef;
+      traceLength_++;
+      return true;
+    }
+
+    case Inst_BinarySub: {
+      if (stackRefMap_.size() < 2) {
+        Abort();
+        return false;
+      }
+      uint32_t rhsPos = static_cast<uint32_t>(stackRefMap_.size()) - 1;
+      auto rhsIt = stackRefMap_.find(rhsPos);
+      IrRef rhsRef = rhsIt->second;
+      stackRefMap_.erase(rhsIt);
+      uint32_t lhsPos = static_cast<uint32_t>(stackRefMap_.size()) - 1;
+      auto lhsIt = stackRefMap_.find(lhsPos);
+      IrRef lhsRef = lhsIt->second;
+      stackRefMap_.erase(lhsIt);
+
+      IrRef resultRef;
+      if (lhsRef.type == IR_INT && rhsRef.type == IR_INT) {
+        resultRef = NewRef(IR_INT);
+        AddNode(IR_SUB_INT, IR_INT, lhsRef, rhsRef, 0, 0.0, 0, 0, 0, 0, 0,
+                JitSlotInvalid, currentPc_, startCodeIndex_);
+      } else if (lhsRef.type == IR_FLOAT && rhsRef.type == IR_FLOAT) {
+        resultRef = NewRef(IR_FLOAT);
+        AddNode(IR_SUB_FLOAT, IR_FLOAT, lhsRef, rhsRef, 0, 0.0, 0, 0, 0, 0, 0,
+                JitSlotInvalid, currentPc_, startCodeIndex_);
+      } else {
+        Abort();
+        return false;
+      }
+      stackRefMap_[static_cast<uint32_t>(stackRefMap_.size())] = resultRef;
+      traceLength_++;
+      return true;
+    }
+
+    case Inst_BinaryMul: {
+      if (stackRefMap_.size() < 2) {
+        Abort();
+        return false;
+      }
+      uint32_t rhsPos = static_cast<uint32_t>(stackRefMap_.size()) - 1;
+      auto rhsIt = stackRefMap_.find(rhsPos);
+      IrRef rhsRef = rhsIt->second;
+      stackRefMap_.erase(rhsIt);
+      uint32_t lhsPos = static_cast<uint32_t>(stackRefMap_.size()) - 1;
+      auto lhsIt = stackRefMap_.find(lhsPos);
+      IrRef lhsRef = lhsIt->second;
+      stackRefMap_.erase(lhsIt);
+
+      IrRef resultRef;
+      if (lhsRef.type == IR_INT && rhsRef.type == IR_INT) {
+        resultRef = NewRef(IR_INT);
+        AddNode(IR_MUL_INT, IR_INT, lhsRef, rhsRef, 0, 0.0, 0, 0, 0, 0, 0,
+                JitSlotInvalid, currentPc_, startCodeIndex_);
+      } else if (lhsRef.type == IR_FLOAT && rhsRef.type == IR_FLOAT) {
+        resultRef = NewRef(IR_FLOAT);
+        AddNode(IR_MUL_FLOAT, IR_FLOAT, lhsRef, rhsRef, 0, 0.0, 0, 0, 0, 0, 0,
+                JitSlotInvalid, currentPc_, startCodeIndex_);
+      } else {
+        Abort();
+        return false;
+      }
+      stackRefMap_[static_cast<uint32_t>(stackRefMap_.size())] = resultRef;
+      traceLength_++;
+      return true;
+    }
+
+    case Inst_BinaryDiv: {
+      if (stackRefMap_.size() < 2) {
+        Abort();
+        return false;
+      }
+      uint32_t rhsPos = static_cast<uint32_t>(stackRefMap_.size()) - 1;
+      auto rhsIt = stackRefMap_.find(rhsPos);
+      IrRef rhsRef = rhsIt->second;
+      stackRefMap_.erase(rhsIt);
+      uint32_t lhsPos = static_cast<uint32_t>(stackRefMap_.size()) - 1;
+      auto lhsIt = stackRefMap_.find(lhsPos);
+      IrRef lhsRef = lhsIt->second;
+      stackRefMap_.erase(lhsIt);
+
+      IrRef resultRef;
+      if (lhsRef.type == IR_INT && rhsRef.type == IR_INT) {
+        resultRef = NewRef(IR_FLOAT);
+        AddNode(IR_DIV_INT, IR_FLOAT, lhsRef, rhsRef, 0, 0.0, 0, 0, 0, 0, 0,
+                JitSlotInvalid, currentPc_, startCodeIndex_);
+      } else if (lhsRef.type == IR_FLOAT && rhsRef.type == IR_FLOAT) {
+        resultRef = NewRef(IR_FLOAT);
+        AddNode(IR_DIV_FLOAT, IR_FLOAT, lhsRef, rhsRef, 0, 0.0, 0, 0, 0, 0, 0,
+                JitSlotInvalid, currentPc_, startCodeIndex_);
+      } else {
+        Abort();
+        return false;
+      }
+      stackRefMap_[static_cast<uint32_t>(stackRefMap_.size())] = resultRef;
+      traceLength_++;
+      return true;
+    }
+
+    case Inst_BinaryMod: {
+      if (stackRefMap_.size() < 2) {
+        Abort();
+        return false;
+      }
+      uint32_t rhsPos = static_cast<uint32_t>(stackRefMap_.size()) - 1;
+      auto rhsIt = stackRefMap_.find(rhsPos);
+      IrRef rhsRef = rhsIt->second;
+      stackRefMap_.erase(rhsIt);
+      uint32_t lhsPos = static_cast<uint32_t>(stackRefMap_.size()) - 1;
+      auto lhsIt = stackRefMap_.find(lhsPos);
+      IrRef lhsRef = lhsIt->second;
+      stackRefMap_.erase(lhsIt);
+
+      IrRef resultRef;
+      if (lhsRef.type == IR_INT && rhsRef.type == IR_INT) {
+        resultRef = NewRef(IR_INT);
+        AddNode(IR_MOD_INT, IR_INT, lhsRef, rhsRef, 0, 0.0, 0, 0, 0, 0, 0,
+                JitSlotInvalid, currentPc_, startCodeIndex_);
+      } else if (lhsRef.type == IR_FLOAT && rhsRef.type == IR_FLOAT) {
+        resultRef = NewRef(IR_FLOAT);
+        AddNode(IR_MOD_FLOAT, IR_FLOAT, lhsRef, rhsRef, 0, 0.0, 0, 0, 0, 0, 0,
+                JitSlotInvalid, currentPc_, startCodeIndex_);
+      } else {
+        Abort();
+        return false;
+      }
+      stackRefMap_[static_cast<uint32_t>(stackRefMap_.size())] = resultRef;
+      traceLength_++;
+      return true;
+    }
+
+    case Inst_BinaryAddConst: {
+      uint32_t constIndex = static_cast<uint32_t>(offset);
+      if (constIndex >= code.constants.size()) {
+        Abort();
+        return false;
+      }
+      if (stackRefMap_.empty()) {
+        Abort();
+        return false;
+      }
+      uint32_t topPos = static_cast<uint32_t>(stackRefMap_.size()) - 1;
+      auto lhsIt = stackRefMap_.find(topPos);
+      IrRef lhsRef = lhsIt->second;
+      stackRefMap_.erase(lhsIt);
+
+      IrRef constRef = GetOrCreateConstRef(constIndex, code);
+      if (!recording_) {
+        return false;
+      }
+      if (lhsRef.type != IR_INT || constRef.type != IR_INT) {
+        Abort();
+        return false;
+      }
+      IrRef resultRef = NewRef(IR_INT);
+      AddNode(IR_ADD_INT, IR_INT, lhsRef, constRef, 0, 0.0, 0, 0, 0, 0, 0,
+              JitSlotInvalid, currentPc_, startCodeIndex_);
+      stackRefMap_[static_cast<uint32_t>(stackRefMap_.size())] = resultRef;
+      traceLength_++;
+      return true;
+    }
+
+    case Inst_BinarySubConst: {
+      uint32_t constIndex = static_cast<uint32_t>(offset);
+      if (constIndex >= code.constants.size()) {
+        Abort();
+        return false;
+      }
+      if (stackRefMap_.empty()) {
+        Abort();
+        return false;
+      }
+      uint32_t topPos = static_cast<uint32_t>(stackRefMap_.size()) - 1;
+      auto lhsIt = stackRefMap_.find(topPos);
+      IrRef lhsRef = lhsIt->second;
+      stackRefMap_.erase(lhsIt);
+
+      IrRef constRef = GetOrCreateConstRef(constIndex, code);
+      if (!recording_) {
+        return false;
+      }
+      if (lhsRef.type != IR_INT || constRef.type != IR_INT) {
+        Abort();
+        return false;
+      }
+      IrRef resultRef = NewRef(IR_INT);
+      AddNode(IR_SUB_INT, IR_INT, lhsRef, constRef, 0, 0.0, 0, 0, 0, 0, 0,
+              JitSlotInvalid, currentPc_, startCodeIndex_);
+      stackRefMap_[static_cast<uint32_t>(stackRefMap_.size())] = resultRef;
+      traceLength_++;
+      return true;
+    }
+
+    case Inst_BinaryMulConst: {
+      uint32_t constIndex = static_cast<uint32_t>(offset);
+      if (constIndex >= code.constants.size()) {
+        Abort();
+        return false;
+      }
+      if (stackRefMap_.empty()) {
+        Abort();
+        return false;
+      }
+      uint32_t topPos = static_cast<uint32_t>(stackRefMap_.size()) - 1;
+      auto lhsIt = stackRefMap_.find(topPos);
+      IrRef lhsRef = lhsIt->second;
+      stackRefMap_.erase(lhsIt);
+
+      IrRef constRef = GetOrCreateConstRef(constIndex, code);
+      if (!recording_) {
+        return false;
+      }
+      if (lhsRef.type != IR_INT || constRef.type != IR_INT) {
+        Abort();
+        return false;
+      }
+      IrRef resultRef = NewRef(IR_INT);
+      AddNode(IR_MUL_INT, IR_INT, lhsRef, constRef, 0, 0.0, 0, 0, 0, 0, 0,
+              JitSlotInvalid, currentPc_, startCodeIndex_);
+      stackRefMap_[static_cast<uint32_t>(stackRefMap_.size())] = resultRef;
+      traceLength_++;
+      return true;
+    }
+
+    case Inst_BinaryDivConst: {
+      uint32_t constIndex = static_cast<uint32_t>(offset);
+      if (constIndex >= code.constants.size()) {
+        Abort();
+        return false;
+      }
+      if (stackRefMap_.empty()) {
+        Abort();
+        return false;
+      }
+      uint32_t topPos = static_cast<uint32_t>(stackRefMap_.size()) - 1;
+      auto lhsIt = stackRefMap_.find(topPos);
+      IrRef lhsRef = lhsIt->second;
+      stackRefMap_.erase(lhsIt);
+
+      IrRef constRef = GetOrCreateConstRef(constIndex, code);
+      if (!recording_) {
+        return false;
+      }
+      IrRef resultRef;
+      if (lhsRef.type == IR_INT && constRef.type == IR_INT) {
+        resultRef = NewRef(IR_FLOAT);
+        AddNode(IR_DIV_INT, IR_FLOAT, lhsRef, constRef, 0, 0.0, 0, 0, 0, 0, 0,
+                JitSlotInvalid, currentPc_, startCodeIndex_);
+      } else if (lhsRef.type == IR_FLOAT && constRef.type == IR_FLOAT) {
+        resultRef = NewRef(IR_FLOAT);
+        AddNode(IR_DIV_FLOAT, IR_FLOAT, lhsRef, constRef, 0, 0.0, 0, 0, 0, 0, 0,
+                JitSlotInvalid, currentPc_, startCodeIndex_);
+      } else {
+        Abort();
+        return false;
+      }
+      stackRefMap_[static_cast<uint32_t>(stackRefMap_.size())] = resultRef;
+      traceLength_++;
+      return true;
+    }
+
+    case Inst_CompareJumpFalse: {
+      ssize_t compareOp = offset >> 32;
+      if (stackRefMap_.size() < 2) {
+        Abort();
+        return false;
+      }
+      uint32_t rhsPos = static_cast<uint32_t>(stackRefMap_.size()) - 1;
+      auto rhsIt = stackRefMap_.find(rhsPos);
+      IrRef rhsRef = rhsIt->second;
+      stackRefMap_.erase(rhsIt);
+      uint32_t lhsPos = static_cast<uint32_t>(stackRefMap_.size()) - 1;
+      auto lhsIt = stackRefMap_.find(lhsPos);
+      IrRef lhsRef = lhsIt->second;
+      stackRefMap_.erase(lhsIt);
+
+      if (lhsRef.type == IR_INT && rhsRef.type == IR_INT) {
+        IrOpcode cmpOp = CompareOpToIrCmpInt(compareOp);
+        if (cmpOp == IR_NOP) {
+          Abort();
+          return false;
+        }
+        EmitGuardCmpInt(lhsRef, rhsRef, cmpOp);
+      } else if (lhsRef.type == IR_FLOAT && rhsRef.type == IR_FLOAT) {
+        IrOpcode cmpOp = CompareOpToIrCmpFloat(compareOp);
+        if (cmpOp == IR_NOP) {
+          Abort();
+          return false;
+        }
+        EmitGuardCmpFloat(lhsRef, rhsRef, cmpOp);
+      } else {
+        Abort();
+        return false;
+      }
+      if (!recording_) {
+        return false;
+      }
+      traceLength_++;
+      return true;
+    }
+
+    case Inst_CompareLocalConstJumpFalse: {
+      const auto packed = static_cast<uint64_t>(offset);
+      const auto compareOp = static_cast<ssize_t>(packed >> 56);
+      const auto localIndex = static_cast<uint32_t>((packed >> 40) & 0xFFFFULL);
+      const auto constIndex = static_cast<uint32_t>((packed >> 24) & 0xFFFFULL);
+
+      if (localIndex >= vm_.frame_->vars.size()) {
+        Abort();
+        return false;
+      }
+      const auto &localSlot = vm_.frame_->vars[localIndex];
+      if (localSlot.type == lang::vm::SlotInvalid) {
+        Abort();
+        return false;
+      }
+      JitSlotType localJitType = SlotTypeToJitSlotType(localSlot.type);
+      if (localJitType != JitSlotInt && localJitType != JitSlotFloat) {
+        Abort();
+        return false;
+      }
+
+      IrRef localRef = GetOrCreateLocalRef(localIndex, localJitType);
+      if (!recording_) {
+        return false;
+      }
+      IrRef constRef = GetOrCreateConstRef(constIndex, code);
+      if (!recording_) {
+        return false;
+      }
+
+      if (localRef.type == IR_INT && constRef.type == IR_INT) {
+        IrOpcode cmpOp = CompareOpToIrCmpInt(compareOp);
+        if (cmpOp == IR_NOP) {
+          Abort();
+          return false;
+        }
+        EmitGuardCmpInt(localRef, constRef, cmpOp);
+      } else if (localRef.type == IR_FLOAT && constRef.type == IR_FLOAT) {
+        IrOpcode cmpOp = CompareOpToIrCmpFloat(compareOp);
+        if (cmpOp == IR_NOP) {
+          Abort();
+          return false;
+        }
+        EmitGuardCmpFloat(localRef, constRef, cmpOp);
+      } else {
+        Abort();
+        return false;
+      }
+      if (!recording_) {
+        return false;
+      }
+      traceLength_++;
+      return true;
+    }
+
+    case Inst_CompareLocalLocalJumpFalse: {
+      const auto packed = static_cast<uint64_t>(offset);
+      const auto compareOp = static_cast<ssize_t>(packed >> 56);
+      const auto aIdx = static_cast<uint32_t>((packed >> 40) & 0xFFFFULL);
+      const auto bIdx = static_cast<uint32_t>((packed >> 24) & 0xFFFFULL);
+
+      if (aIdx >= vm_.frame_->vars.size() || bIdx >= vm_.frame_->vars.size()) {
+        Abort();
+        return false;
+      }
+      const auto &aSlot = vm_.frame_->vars[aIdx];
+      const auto &bSlot = vm_.frame_->vars[bIdx];
+      if (aSlot.type == lang::vm::SlotInvalid || bSlot.type == lang::vm::SlotInvalid) {
+        Abort();
+        return false;
+      }
+      JitSlotType aJitType = SlotTypeToJitSlotType(aSlot.type);
+      JitSlotType bJitType = SlotTypeToJitSlotType(bSlot.type);
+      if ((aJitType != JitSlotInt && aJitType != JitSlotFloat) ||
+          (bJitType != JitSlotInt && bJitType != JitSlotFloat)) {
+        Abort();
+        return false;
+      }
+
+      IrRef aRef = GetOrCreateLocalRef(aIdx, aJitType);
+      if (!recording_) {
+        return false;
+      }
+      IrRef bRef = GetOrCreateLocalRef(bIdx, bJitType);
+      if (!recording_) {
+        return false;
+      }
+
+      if (aRef.type == IR_INT && bRef.type == IR_INT) {
+        IrOpcode cmpOp = CompareOpToIrCmpInt(compareOp);
+        if (cmpOp == IR_NOP) {
+          Abort();
+          return false;
+        }
+        EmitGuardCmpInt(aRef, bRef, cmpOp);
+      } else if (aRef.type == IR_FLOAT && bRef.type == IR_FLOAT) {
+        IrOpcode cmpOp = CompareOpToIrCmpFloat(compareOp);
+        if (cmpOp == IR_NOP) {
+          Abort();
+          return false;
+        }
+        EmitGuardCmpFloat(aRef, bRef, cmpOp);
+      } else {
+        Abort();
+        return false;
+      }
+      if (!recording_) {
+        return false;
+      }
+      traceLength_++;
+      return true;
+    }
+
+    case Inst_Jump: {
+      if (IsBackJump(offset)) {
+        AddNode(IR_JUMP, IR_VOID, IrRef(), IrRef(), 0, 0.0, 0, 0, 0, 0, startPc_,
+                JitSlotInvalid, currentPc_, startCodeIndex_);
+        traceLength_++;
+        return true;
+      } else {
+        Abort();
+        return false;
+      }
+    }
+
+    case Inst_IncLocal: {
+      const auto localIndex = static_cast<uint32_t>(static_cast<uint64_t>(offset) >> 16);
+      const auto constIndex = static_cast<uint32_t>(static_cast<uint64_t>(offset) & 0xFFFFULL);
+      if (localIndex >= vm_.frame_->vars.size()) {
+        Abort();
+        return false;
+      }
+      const auto &localSlot = vm_.frame_->vars[localIndex];
+      if (localSlot.type == lang::vm::SlotInvalid) {
+        Abort();
+        return false;
+      }
+      JitSlotType localJitType = SlotTypeToJitSlotType(localSlot.type);
+      if (localJitType != JitSlotInt && localJitType != JitSlotFloat) {
+        Abort();
+        return false;
+      }
+      if (localSlot.type == lang::vm::SlotObject) {
+        Abort();
+        return false;
+      }
+
+      IrRef localRef = GetOrCreateLocalRef(localIndex, localJitType);
+      if (!recording_) {
+        return false;
+      }
+      IrRef constRef = GetOrCreateConstRef(constIndex, code);
+      if (!recording_) {
+        return false;
+      }
+
+      IrOpcode arithOp;
+      IrType resultType;
+      IrRef effectiveLocal = localRef;
+      IrRef effectiveConst = constRef;
+
+      if (localRef.type == IR_INT && constRef.type == IR_INT) {
+        arithOp = IR_ADD_INT;
+        resultType = IR_INT;
+      } else if (localRef.type == IR_FLOAT && constRef.type == IR_FLOAT) {
+        arithOp = IR_ADD_FLOAT;
+        resultType = IR_FLOAT;
+      } else if (localRef.type == IR_FLOAT && constRef.type == IR_INT) {
+        IrRef intToFloat = NewRef(IR_FLOAT);
+        AddNode(IR_INT_TO_FLOAT, IR_FLOAT, constRef, IrRef(), 0, 0.0, 0, 0, 0, 0, 0,
+                JitSlotInvalid, currentPc_, startCodeIndex_);
+        effectiveConst = intToFloat;
+        arithOp = IR_ADD_FLOAT;
+        resultType = IR_FLOAT;
+      } else if (localRef.type == IR_INT && constRef.type == IR_FLOAT) {
+        IrRef intToFloat = NewRef(IR_FLOAT);
+        AddNode(IR_INT_TO_FLOAT, IR_FLOAT, localRef, IrRef(), 0, 0.0, 0, 0, 0, 0, 0,
+                JitSlotInvalid, currentPc_, startCodeIndex_);
+        effectiveLocal = intToFloat;
+        arithOp = IR_ADD_FLOAT;
+        resultType = IR_FLOAT;
+      } else {
+        Abort();
+        return false;
+      }
+
+      IrRef addResult = NewRef(resultType);
+      AddNode(arithOp, resultType, effectiveLocal, effectiveConst, 0, 0.0, 0, 0, 0, 0, 0,
+              JitSlotInvalid, currentPc_, startCodeIndex_);
+      AddNode(IR_STORE_LOCAL, IR_VOID, addResult, IrRef(), 0, 0.0, localIndex, 0, 0, 0, 0,
+              JitSlotInvalid, currentPc_, startCodeIndex_);
+      localRefMap_.erase(localIndex);
+      traceLength_++;
+      return true;
+    }
+
+    case Inst_IncLocalInt: {
+      const auto localIndex = static_cast<uint32_t>(static_cast<uint64_t>(offset) >> 16);
+      const auto constIndex = static_cast<uint32_t>(static_cast<uint64_t>(offset) & 0xFFFFULL);
+      IrRef localRef = GetOrCreateLocalRef(localIndex, JitSlotInt);
+      if (!recording_) {
+        return false;
+      }
+      IrRef constRef = GetOrCreateConstRef(constIndex, code);
+      if (!recording_) {
+        return false;
+      }
+      IrRef addResult = NewRef(IR_INT);
+      AddNode(IR_ADD_INT, IR_INT, localRef, constRef, 0, 0.0, 0, 0, 0, 0, 0,
+              JitSlotInvalid, currentPc_, startCodeIndex_);
+      AddNode(IR_STORE_LOCAL, IR_VOID, addResult, IrRef(), 0, 0.0, localIndex, 0, 0, 0, 0,
+              JitSlotInvalid, currentPc_, startCodeIndex_);
+      localRefMap_.erase(localIndex);
+      traceLength_++;
+      return true;
+    }
+
+    case Inst_IncLocalFloat: {
+      const auto localIndex = static_cast<uint32_t>(static_cast<uint64_t>(offset) >> 16);
+      const auto constIndex = static_cast<uint32_t>(static_cast<uint64_t>(offset) & 0xFFFFULL);
+      IrRef localRef = GetOrCreateLocalRef(localIndex, JitSlotFloat);
+      if (!recording_) {
+        return false;
+      }
+      IrRef constRef = GetOrCreateConstRef(constIndex, code);
+      if (!recording_) {
+        return false;
+      }
+      if (constRef.type == IR_INT) {
+        IrRef intToFloat = NewRef(IR_FLOAT);
+        AddNode(IR_INT_TO_FLOAT, IR_FLOAT, constRef, IrRef(), 0, 0.0, 0, 0, 0, 0, 0,
+                JitSlotInvalid, currentPc_, startCodeIndex_);
+        constRef = intToFloat;
+      }
+      IrRef addResult = NewRef(IR_FLOAT);
+      AddNode(IR_ADD_FLOAT, IR_FLOAT, localRef, constRef, 0, 0.0, 0, 0, 0, 0, 0,
+              JitSlotInvalid, currentPc_, startCodeIndex_);
+      AddNode(IR_STORE_LOCAL, IR_VOID, addResult, IrRef(), 0, 0.0, localIndex, 0, 0, 0, 0,
+              JitSlotInvalid, currentPc_, startCodeIndex_);
+      localRefMap_.erase(localIndex);
+      traceLength_++;
+      return true;
+    }
+
+    case Inst_DecLocalInt: {
+      const auto localIndex = static_cast<uint32_t>(static_cast<uint64_t>(offset) >> 16);
+      const auto constIndex = static_cast<uint32_t>(static_cast<uint64_t>(offset) & 0xFFFFULL);
+      IrRef localRef = GetOrCreateLocalRef(localIndex, JitSlotInt);
+      if (!recording_) {
+        return false;
+      }
+      IrRef constRef = GetOrCreateConstRef(constIndex, code);
+      if (!recording_) {
+        return false;
+      }
+      IrRef subResult = NewRef(IR_INT);
+      AddNode(IR_SUB_INT, IR_INT, localRef, constRef, 0, 0.0, 0, 0, 0, 0, 0,
+              JitSlotInvalid, currentPc_, startCodeIndex_);
+      AddNode(IR_STORE_LOCAL, IR_VOID, subResult, IrRef(), 0, 0.0, localIndex, 0, 0, 0, 0,
+              JitSlotInvalid, currentPc_, startCodeIndex_);
+      localRefMap_.erase(localIndex);
+      traceLength_++;
+      return true;
+    }
+
+    case Inst_MulLocalInt: {
+      const auto localIndex = static_cast<uint32_t>(static_cast<uint64_t>(offset) >> 16);
+      const auto constIndex = static_cast<uint32_t>(static_cast<uint64_t>(offset) & 0xFFFFULL);
+      IrRef localRef = GetOrCreateLocalRef(localIndex, JitSlotInt);
+      if (!recording_) {
+        return false;
+      }
+      IrRef constRef = GetOrCreateConstRef(constIndex, code);
+      if (!recording_) {
+        return false;
+      }
+      IrRef mulResult = NewRef(IR_INT);
+      AddNode(IR_MUL_INT, IR_INT, localRef, constRef, 0, 0.0, 0, 0, 0, 0, 0,
+              JitSlotInvalid, currentPc_, startCodeIndex_);
+      AddNode(IR_STORE_LOCAL, IR_VOID, mulResult, IrRef(), 0, 0.0, localIndex, 0, 0, 0, 0,
+              JitSlotInvalid, currentPc_, startCodeIndex_);
+      localRefMap_.erase(localIndex);
+      traceLength_++;
+      return true;
+    }
+
+    case Inst_DivLocalInt: {
+      const auto localIndex = static_cast<uint32_t>(static_cast<uint64_t>(offset) >> 16);
+      const auto constIndex = static_cast<uint32_t>(static_cast<uint64_t>(offset) & 0xFFFFULL);
+      IrRef localRef = GetOrCreateLocalRef(localIndex, JitSlotInt);
+      if (!recording_) {
+        return false;
+      }
+      IrRef constRef = GetOrCreateConstRef(constIndex, code);
+      if (!recording_) {
+        return false;
+      }
+      IrRef divResult = NewRef(IR_FLOAT);
+      AddNode(IR_DIV_INT, IR_FLOAT, localRef, constRef, 0, 0.0, 0, 0, 0, 0, 0,
+              JitSlotInvalid, currentPc_, startCodeIndex_);
+      AddNode(IR_STORE_LOCAL, IR_VOID, divResult, IrRef(), 0, 0.0, localIndex, 0, 0, 0, 0,
+              JitSlotInvalid, currentPc_, startCodeIndex_);
+      localRefMap_.erase(localIndex);
+      traceLength_++;
+      return true;
+    }
+
+    default: {
+      Abort();
+      return false;
+    }
+  }
+}
+
+}  // namespace jit
+}  // namespace lang
