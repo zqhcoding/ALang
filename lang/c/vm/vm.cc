@@ -6999,8 +6999,9 @@ void VM::InstLoadSubscript(ssize_t offset) {
         "error: expected integer index for string subscript, got: " + std::string(GetSlotTypeStr(indexSlot)),
         GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
     }
-    const char *strPtr = entitySlot.value.str_ ? entitySlot.value.str_ : "";
-    ssize_t strLen = static_cast<ssize_t>(strlen(strPtr));
+    GcString *gs = entitySlot.ext.gcStr_;
+    const char *strPtr = gs ? gs->data.c_str() : "";
+    ssize_t strLen = gs ? static_cast<ssize_t>(gs->data.size()) : 0;
     ssize_t index = indexSlot.value.int_;
     if (index < 0) {
       index += strLen;
@@ -7472,7 +7473,31 @@ void VM::InstCallMethod(ssize_t offset) {
     }
     // Dict method dispatch
     if (obj->dictData != nullptr) {
-      const std::string &methodName = methodNameSlot.value.str_ ? methodNameSlot.value.str_ : "";
+      const char *methodStr = methodNameSlot.value.str_;
+      if (methodStr) {
+        if (argsSize >= 1 && methodStr == CachedMethodName(3)) {
+          bool found = obj->dictData->entries.find(CurrentStack()[CurrentStack().size() - argsSize]) !=
+                       obj->dictData->entries.end();
+          for (size_t i = 0; i < argsSize + 2; ++i) CurrentStack().pop_back();
+          Slot result;
+          result.type = SlotBool;
+          result.value.bool_ = found;
+          CurrentStack().emplace_back(std::move(result));
+          return;
+        }
+        if (argsSize >= 1 && methodStr == CachedMethodName(4)) {
+          auto it = obj->dictData->entries.find(CurrentStack()[CurrentStack().size() - argsSize]);
+          if (it == obj->dictData->entries.end()) {
+            throw RuntimeError("error: dict.get() key not found: " +
+                               ToString(CurrentStack()[CurrentStack().size() - argsSize]),
+                               GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+          }
+          for (size_t i = 0; i < argsSize + 2; ++i) CurrentStack().pop_back();
+          CurrentStack().emplace_back(it->second);
+          return;
+        }
+      }
+      const std::string &methodName = methodStr ? methodStr : "";
       const Slot *argsBase = argsSize > 0 ? (CurrentStack().data() + CurrentStack().size() - argsSize) : nullptr;
       SlotArgsView argsView(argsBase, argsSize);
       Slot result = HandleDictMethod(obj, methodName, argsView);
