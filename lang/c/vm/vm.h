@@ -1135,18 +1135,32 @@ class VM {
   // Find class code index by class name
   size_t FindClassCodeIndex(const std::string &className);
 
+  // Lightweight args view — avoids heap allocation in hot method dispatch paths.
+  // Points into the VM stack or a local buffer; does NOT own the slots.
+  struct SlotArgsView {
+    const Slot *data_;
+    size_t size_;
+    SlotArgsView(const Slot *data, size_t size) : data_(data), size_(size) {}
+    bool empty() const { return size_ == 0; }
+    size_t size() const { return size_; }
+    const Slot &operator[](size_t i) const { return data_[i]; }
+    const Slot *begin() const { return data_; }
+    const Slot *end() const { return data_ + size_; }
+    const Slot *data() const { return data_; }
+  };
+
   // Handle string method dispatch
-  Slot HandleStringMethod(GcString *gs, const std::string &method, const std::vector<Slot> &args);
+  Slot HandleStringMethod(GcString *gs, const std::string &method, const SlotArgsView &args);
 
   // Handle array/list method dispatch
-  Slot HandleArrayMethod(Object *arr, const std::string &method, const std::vector<Slot> &args);
+  Slot HandleArrayMethod(Object *arr, const std::string &method, const SlotArgsView &args);
 
   // Handle dict/map method dispatch
-  Slot HandleDictMethod(Object *dict, const std::string &method, const std::vector<Slot> &args);
+  Slot HandleDictMethod(Object *dict, const std::string &method, const SlotArgsView &args);
 
   // Handle set method dispatch
-  Slot HandleSetMethod(Object *set, const std::string &method, const std::vector<Slot> &args);
-  Slot HandleWaitGroupMethod(Object *wg, const std::string &method, const std::vector<Slot> &args);
+  Slot HandleSetMethod(Object *set, const std::string &method, const SlotArgsView &args);
+  Slot HandleWaitGroupMethod(Object *wg, const std::string &method, const SlotArgsView &args);
 
   // Core eval/exec implementation with optional dict-based namespaces
   Slot EvalOrExec(const char *codeStr, Object *globalDict, Object *localDict, bool isEval);

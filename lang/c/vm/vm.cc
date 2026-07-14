@@ -842,7 +842,7 @@ static ssize_t AdjustToCharBoundary(const std::string &str, ssize_t end) {
 }
 
 // Handle string method dispatch
-Slot VM::HandleStringMethod(GcString *gs, const std::string &method, const std::vector<Slot> &args) {
+Slot VM::HandleStringMethod(GcString *gs, const std::string &method, const SlotArgsView &args) {
   const char *str = gs ? gs->data.c_str() : nullptr;
   const std::string strVal(str ? str : "");
   Slot result;
@@ -1195,7 +1195,7 @@ Slot VM::HandleStringMethod(GcString *gs, const std::string &method, const std::
 }
 
 // Handle array/list method dispatch
-Slot VM::HandleArrayMethod(Object *arr, const std::string &method, const std::vector<Slot> &args) {
+Slot VM::HandleArrayMethod(Object *arr, const std::string &method, const SlotArgsView &args) {
   auto &elements = arr->arrayData->elements;
   ssize_t listLen = static_cast<ssize_t>(elements.size());
   Slot result;
@@ -1793,7 +1793,7 @@ Slot VM::HandleArrayMethod(Object *arr, const std::string &method, const std::ve
   return result;
 }
 
-Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const std::vector<Slot> &args) {
+Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const SlotArgsView &args) {
   auto &entries = dictObj->dictData->entries;
   Slot result;
 
@@ -2079,7 +2079,7 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const std:
   return result;
 }
 
-Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const std::vector<Slot> &args) {
+Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const SlotArgsView &args) {
   auto &members = setObj->setData->members;
   Slot result;
 
@@ -2304,7 +2304,7 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const std::v
   return result;
 }
 
-Slot VM::HandleWaitGroupMethod(Object *wgObj, const std::string &method, const std::vector<Slot> &args) {
+Slot VM::HandleWaitGroupMethod(Object *wgObj, const std::string &method, const SlotArgsView &args) {
   Slot result;
   WaitGroupData *data = wgObj->waitData;
   if (data == nullptr) {
@@ -7424,11 +7424,9 @@ void VM::InstCallMethod(ssize_t offset) {
   // String method dispatch
   if (objSlot.type == SlotString) {
     const std::string &methodName = methodNameSlot.value.str_ ? methodNameSlot.value.str_ : "";
-    std::vector<Slot> args;
-    for (size_t i = 0; i < argsSize; ++i) {
-      args.emplace_back(*(CurrentStack().rbegin() + argsSize - 1 - i));
-    }
-    Slot result = HandleStringMethod(objSlot.ext.gcStr_, methodName, args);
+    const Slot *argsBase = argsSize > 0 ? (CurrentStack().data() + CurrentStack().size() - argsSize) : nullptr;
+    SlotArgsView argsView(argsBase, argsSize);
+    Slot result = HandleStringMethod(objSlot.ext.gcStr_, methodName, argsView);
     for (size_t i = 0; i < argsSize + 2; ++i) {
       CurrentStack().pop_back();
     }
@@ -7441,11 +7439,9 @@ void VM::InstCallMethod(ssize_t offset) {
     Object *obj = static_cast<Object *>(objSlot.value.addr);
     if (obj->arrayData != nullptr) {
       const std::string &methodName = methodNameSlot.value.str_ ? methodNameSlot.value.str_ : "";
-      std::vector<Slot> args;
-      for (size_t i = 0; i < argsSize; ++i) {
-        args.emplace_back(*(CurrentStack().rbegin() + argsSize - 1 - i));
-      }
-      Slot result = HandleArrayMethod(obj, methodName, args);
+      const Slot *argsBase = argsSize > 0 ? (CurrentStack().data() + CurrentStack().size() - argsSize) : nullptr;
+      SlotArgsView argsView(argsBase, argsSize);
+      Slot result = HandleArrayMethod(obj, methodName, argsView);
       for (size_t i = 0; i < argsSize + 2; ++i) {
         CurrentStack().pop_back();
       }
@@ -7455,11 +7451,9 @@ void VM::InstCallMethod(ssize_t offset) {
     // Dict method dispatch
     if (obj->dictData != nullptr) {
       const std::string &methodName = methodNameSlot.value.str_ ? methodNameSlot.value.str_ : "";
-      std::vector<Slot> args;
-      for (size_t i = 0; i < argsSize; ++i) {
-        args.emplace_back(*(CurrentStack().rbegin() + argsSize - 1 - i));
-      }
-      Slot result = HandleDictMethod(obj, methodName, args);
+      const Slot *argsBase = argsSize > 0 ? (CurrentStack().data() + CurrentStack().size() - argsSize) : nullptr;
+      SlotArgsView argsView(argsBase, argsSize);
+      Slot result = HandleDictMethod(obj, methodName, argsView);
       for (size_t i = 0; i < argsSize + 2; ++i) {
         CurrentStack().pop_back();
       }
@@ -7469,11 +7463,9 @@ void VM::InstCallMethod(ssize_t offset) {
     // Set method dispatch
     if (obj->setData != nullptr) {
       const std::string &methodName = methodNameSlot.value.str_ ? methodNameSlot.value.str_ : "";
-      std::vector<Slot> args;
-      for (size_t i = 0; i < argsSize; ++i) {
-        args.emplace_back(*(CurrentStack().rbegin() + argsSize - 1 - i));
-      }
-      Slot result = HandleSetMethod(obj, methodName, args);
+      const Slot *argsBase = argsSize > 0 ? (CurrentStack().data() + CurrentStack().size() - argsSize) : nullptr;
+      SlotArgsView argsView(argsBase, argsSize);
+      Slot result = HandleSetMethod(obj, methodName, argsView);
       for (size_t i = 0; i < argsSize + 2; ++i) {
         CurrentStack().pop_back();
       }
@@ -7483,11 +7475,9 @@ void VM::InstCallMethod(ssize_t offset) {
     // WaitGroup method dispatch
     if (obj->waitData != nullptr) {
       const std::string &methodName = methodNameSlot.value.str_ ? methodNameSlot.value.str_ : "";
-      std::vector<Slot> args;
-      for (size_t i = 0; i < argsSize; ++i) {
-        args.emplace_back(*(CurrentStack().rbegin() + argsSize - 1 - i));
-      }
-      Slot result = HandleWaitGroupMethod(obj, methodName, args);
+      const Slot *argsBase = argsSize > 0 ? (CurrentStack().data() + CurrentStack().size() - argsSize) : nullptr;
+      SlotArgsView argsView(argsBase, argsSize);
+      Slot result = HandleWaitGroupMethod(obj, methodName, argsView);
       for (size_t i = 0; i < argsSize + 2; ++i) {
         CurrentStack().pop_back();
       }
