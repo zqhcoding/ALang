@@ -1,6 +1,6 @@
 #!/bin/bash
 # A-Lang Performance Benchmark Suite
-# Compares A-Lang performance against Python, C, C++, Java, and Bun/TS across multiple dimensions.
+# Compares A-Lang performance against Python, C, C++, Java, Go, and Bun/TS across multiple dimensions.
 # Usage: bash benchmark/run.sh
 set -e
 
@@ -96,6 +96,23 @@ compile_java() {
     echo "Done."
 }
 
+compile_go() {
+    GO_AVAILABLE=false
+    if command -v go &> /dev/null; then
+        GO_AVAILABLE=true
+        echo "Compiling Go benchmarks..."
+        for bench in "${ALL_BENCHES[@]}"; do
+            subdir="${bench%%/*}"
+            name="${bench#*/}"
+            go build -o "$SCRIPT_DIR/$subdir/${name}_go" "$SCRIPT_DIR/$subdir/${name}.go"
+        done
+        echo "Done."
+    else
+        echo "Warning: 'go' not found. Go benchmarks will be skipped."
+        echo "  Install Go: https://go.dev/dl/"
+    fi
+}
+
 # Run a benchmark multiple times and compute median time (ms)
 run_bench() {
     local label="$1"
@@ -129,6 +146,7 @@ get_cmd() {
     case "$lang" in
         C)       echo "$SCRIPT_DIR/$subdir/${name}_c" ;;
         C++)     echo "$SCRIPT_DIR/$subdir/${name}_cpp" ;;
+        Go)      echo "$SCRIPT_DIR/$subdir/${name}_go" ;;
         Python)  echo "python3 $SCRIPT_DIR/$subdir/${name}.py" ;;
         TS+Bun)  echo "bun run $SCRIPT_DIR/$subdir/${name}.ts" ;;
         A-Lang)  echo "$ALANG_BIN --bytecode-cache=disable $SCRIPT_DIR/$subdir/${name}.al" ;;
@@ -178,6 +196,7 @@ fi
 
 compile_native
 compile_java
+compile_go
 
 # Compare two float strings within tolerance
 float_eq() {
@@ -207,8 +226,9 @@ for bench in "${ALL_BENCHES[@]}"; do
     ref=$( timeout $tout $PIN_CMD $ref_cmd 2>/dev/null )
     echo "  $bench (C reference): $ref"
 
-    for lang in "C++" "Java" "Python" "TS+Bun" "A-Lang"; do
+    for lang in "C++" "Java" "Go" "Python" "TS+Bun" "A-Lang"; do
         [ "$lang" = "Java" ] && [ "$JAVA_AVAILABLE" != "true" ] && continue
+        [ "$lang" = "Go" ] && [ "$GO_AVAILABLE" != "true" ] && continue
         cmd=$( get_cmd "$bench" "$lang" )
         output=$( timeout $tout $PIN_CMD $cmd 2>/dev/null )
 
@@ -259,8 +279,9 @@ echo "Running benchmarks ($WARMUP warmup + $RUNS measured, reporting median)..."
 
 for bench in "${ALL_BENCHES[@]}"; do
     tout=$( get_timeout "$bench" )
-    for lang in "C" "C++" "Java" "Python" "TS+Bun" "A-Lang"; do
+    for lang in "C" "C++" "Java" "Go" "Python" "TS+Bun" "A-Lang"; do
         [ "$lang" = "Java" ] && [ "$JAVA_AVAILABLE" != "true" ] && continue
+        [ "$lang" = "Go" ] && [ "$GO_AVAILABLE" != "true" ] && continue
         echo -n "  $bench/$lang... "
         cmd=$( get_cmd "$bench" "$lang" )
         RESULTS["$bench,$lang"]=$( run_bench "$bench/$lang" "$cmd" "$tout" )
@@ -274,14 +295,15 @@ echo "  Performance Comparison Results"
 echo "==============================================="
 echo ""
 
-printf "%-20s | %-12s | %-10s | %-10s | %-10s | %-10s | %-12s | %-12s | %-12s | %-12s\n" \
-    "Benchmark" "C/C++(ms)" "Java(ms)" "Python(ms)" "Bun(ms)" "A-Lang(ms)" "AL/C" "AL/Java" "AL/Py" "AL/Bun"
-echo "-----------------------------------------------------------------------------------------------------------------"
+printf "%-20s | %-12s | %-10s | %-10s | %-10s | %-10s | %-10s | %-12s | %-12s | %-12s | %-12s | %-12s\n" \
+    "Benchmark" "C/C++(ms)" "Java(ms)" "Go(ms)" "Python(ms)" "Bun(ms)" "A-Lang(ms)" "AL/C" "AL/Java" "AL/Go" "AL/Py" "AL/Bun"
+echo "-------------------------------------------------------------------------------------------------------------------------------------------"
 
 for bench in "${ALL_BENCHES[@]}"; do
     c_ms=${RESULTS["$bench,C"]}
     cpp_ms=${RESULTS["$bench,C++"]}
     java_ms=${RESULTS["$bench,Java"]}
+    go_ms=${RESULTS["$bench,Go"]}
     py_ms=${RESULTS["$bench,Python"]}
     bun_ms=${RESULTS["$bench,TS+Bun"]}
     al_ms=${RESULTS["$bench,A-Lang"]}
@@ -325,9 +347,25 @@ for bench in "${ALL_BENCHES[@]}"; do
         java_disp="$java_ms"
     fi
 
-    printf "%-20s | %-12s | %-10s | %-10s | %-10s | %-10s | %-12s | %-12s | %-12s | %-12s\n" \
-        "$bench" "$c_ms/$cpp_ms" "$java_disp" "$py_ms" "$bun_ms" "$al_ms" \
-        "$(ratio_suffix "$al_c_ratio")" "$(ratio_suffix "$al_java_ratio")" \
+    if [ -z "$go_ms" ] || [ "$go_ms" = "" ]; then
+        go_ms="N/A"
+    fi
+
+    if [ -n "$go_ms" ] && [ "$go_ms" != "N/A" ] && [ "$go_ms" -gt 0 ] && [ -n "$al_ms" ] && [ "$al_ms" -gt 0 ]; then
+        al_go_ratio=$( echo "scale=2; $al_ms / $go_ms" | bc )
+    else
+        al_go_ratio="N/A"
+    fi
+
+    if [ "$go_ms" = "N/A" ]; then
+        go_disp="N/A"
+    else
+        go_disp="$go_ms"
+    fi
+
+    printf "%-20s | %-12s | %-10s | %-10s | %-10s | %-10s | %-10s | %-12s | %-12s | %-12s | %-12s | %-12s\n" \
+        "$bench" "$c_ms/$cpp_ms" "$java_disp" "$go_disp" "$py_ms" "$bun_ms" "$al_ms" \
+        "$(ratio_suffix "$al_c_ratio")" "$(ratio_suffix "$al_java_ratio")" "$(ratio_suffix "$al_go_ratio")" \
         "$(ratio_suffix "$al_py_ratio")" "$(ratio_suffix "$al_bun_ratio")"
 done
 
@@ -339,6 +377,7 @@ echo ""
 echo "Ratio interpretation (using C as reference for AL/C):"
 echo "  AL/C ratio    = How many times slower A-Lang is than C"
 echo "  AL/Java ratio = How many times slower (or faster) A-Lang is than Java"
+echo "  AL/Go ratio   = How many times slower (or faster) A-Lang is than Go"
 echo "  AL/Py ratio   = How many times slower (or faster) A-Lang is than Python"
 echo "  AL/Bun ratio  = How many times slower (or faster) A-Lang is than Bun/TS"
 echo "  Ratio < 1.0x means A-Lang is FASTER"
@@ -352,15 +391,18 @@ for bench in "${ALL_BENCHES[@]}"; do
     c_ms=${RESULTS["$bench,C"]}
     bun_ms=${RESULTS["$bench,TS+Bun"]}
     java_ms=${RESULTS["$bench,Java"]}
+    go_ms=${RESULTS["$bench,Go"]}
     al_ms=${al_ms:-0}
     py_ms=${py_ms:-1}
     c_ms=${c_ms:-1}
     bun_ms=${bun_ms:-1}
     java_ms=${java_ms:-1}
+    go_ms=${go_ms:-1}
     [ "$py_ms" -le 0 ] && py_ms=1
     [ "$c_ms" -le 0 ] && c_ms=1
     [ "$bun_ms" -le 0 ] && bun_ms=1
     [ "$java_ms" -le 0 ] && java_ms=1
+    [ "$go_ms" -le 0 ] && go_ms=1
     vs_py=$( echo "scale=2; $al_ms / $py_ms" | bc )
     vs_c=$( echo "scale=2; $al_ms / $c_ms" | bc )
     vs_bun=$( echo "scale=2; $al_ms / $bun_ms" | bc )
@@ -368,6 +410,10 @@ for bench in "${ALL_BENCHES[@]}"; do
     if [ -n "$java_ms" ] && [ "$java_ms" -ge 1 ]; then
         vs_java=$( echo "scale=2; $al_ms / $java_ms" | bc )
         summary="$summary, ${vs_java}x Java"
+    fi
+    if [ -n "$go_ms" ] && [ "$go_ms" -ge 1 ]; then
+        vs_go=$( echo "scale=2; $al_ms / $go_ms" | bc )
+        summary="$summary, ${vs_go}x Go"
     fi
     echo "$summary"
 done
@@ -378,6 +424,6 @@ echo "Benchmark completed at $(date)"
 for bench in "${ALL_BENCHES[@]}"; do
     subdir="${bench%%/*}"
     name="${bench#*/}"
-    rm -f "$SCRIPT_DIR/$subdir/${name}_c" "$SCRIPT_DIR/$subdir/${name}_cpp"
+    rm -f "$SCRIPT_DIR/$subdir/${name}_c" "$SCRIPT_DIR/$subdir/${name}_cpp" "$SCRIPT_DIR/$subdir/${name}_go"
     rm -f "$SCRIPT_DIR/$subdir/${name}.class"
 done
