@@ -42,4 +42,3 @@ INSTRUCTION(DivLocalFloat)  // vars[a] /= const[c] (float/mixed); offset=(a<<16)
 INSTRUCTION(CompareLocalLocalJumpFalse) // Compare vars[a] OP vars[b], jump false; offset=(compareOp<<56)|(a<<40)|(b<<24)|jumpTarget
 INSTRUCTION(TailCallSelf)      // Self-recursive tail call: reuse current frame; offset=argc
 INSTRUCTION(StoreLocalFast)    // Store to local var (fast, skips moduleObject check); offset=localIndex
-INSTRUCTION(CallMethodImm)     // Call method with method name from const pool. offset = (argCount << 24) | constIdx. Stack: [obj, args...]

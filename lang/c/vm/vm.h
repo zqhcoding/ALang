@@ -950,7 +950,6 @@ class VM {
   };
 
   void InstCallMethod(ssize_t offset);
-  void InstCallMethodImm(ssize_t offset);
   void InstCallBuiltinMethod(ssize_t offset);
   void InstCallMethodExplicit(ssize_t offset);
   void InstDoCallKw(ssize_t offset);
