@@ -1262,6 +1262,21 @@ class VM {
   // Avoids Intern hash lookup + GcNew for the most common character access pattern.
   GcString *singleCharCache_[128]{nullptr};
 
+  // Method name cache for pointer-comparison dispatch in InstCallMethod.
+  // Lazy-initialized via CachedMethodName(). Each entry is the interned char* for
+  // a well-known built-in method name, enabling O(1) method dispatch.
+  mutable const char *methodNameCache_[8]{nullptr};
+  static constexpr const char *kMethodNameStrings_[8] = {
+    "append", "pop", "add", "contains", "get", "put", "len", "remove"
+  };
+  const char *CachedMethodName(int id) {
+    if (methodNameCache_[id] == nullptr) {
+      GcString *gs = stringPool_.Intern(kMethodNameStrings_[id]);
+      methodNameCache_[id] = gs->data.c_str();
+    }
+    return methodNameCache_[id];
+  }
+
   // Eval/exec compilation cache: key = code string, value = compiled codes.
   // Avoids re-lexing/re-parsing/re-compiling the same eval/exec string on
   // repeated calls (e.g., inside a loop or in a REPL).

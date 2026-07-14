@@ -7438,7 +7438,29 @@ void VM::InstCallMethod(ssize_t offset) {
   if (objSlot.type == SlotObject) {
     Object *obj = static_cast<Object *>(objSlot.value.addr);
     if (obj->arrayData != nullptr) {
-      const std::string &methodName = methodNameSlot.value.str_ ? methodNameSlot.value.str_ : "";
+      const char *methodStr = methodNameSlot.value.str_;
+      if (methodStr) {
+        if (argsSize >= 1 && methodStr == CachedMethodName(0)) {
+          auto &elements = obj->arrayData->elements;
+          elements.push_back(CurrentStack()[CurrentStack().size() - argsSize]);
+          for (size_t i = 0; i < argsSize + 2; ++i) CurrentStack().pop_back();
+          CurrentStack().emplace_back(Slot::WrapObject(obj));
+          return;
+        }
+        if (argsSize == 0 && methodStr == CachedMethodName(1)) {
+          auto &elements = obj->arrayData->elements;
+          if (elements.empty()) {
+            throw RuntimeError("error: arr.pop() on empty array", GetCurrentFileName(), GetCurrentLineno(),
+                               GetCurrentColStart(), GetCurrentColLen());
+          }
+          Slot result = std::move(elements.back());
+          elements.pop_back();
+          for (size_t i = 0; i < argsSize + 2; ++i) CurrentStack().pop_back();
+          CurrentStack().emplace_back(std::move(result));
+          return;
+        }
+      }
+      const std::string &methodName = methodStr ? methodStr : "";
       const Slot *argsBase = argsSize > 0 ? (CurrentStack().data() + CurrentStack().size() - argsSize) : nullptr;
       SlotArgsView argsView(argsBase, argsSize);
       Slot result = HandleArrayMethod(obj, methodName, argsView);
