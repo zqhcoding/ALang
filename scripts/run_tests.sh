@@ -46,36 +46,6 @@ for sample in lang/sample/*.al; do
 done
 echo "VM Tests: $VM_PASS passed, $VM_FAIL failed"
 
-# Step 3: Run C emit tests
-echo ""
-echo "[Step 3] Running C emit tests..."
-bash scripts/test_c_emit.sh 2>&1 | tee -a "$LOG_FILE"
-
-# Step 4: Run custom test samples
-echo ""
-echo "[Step 4] Running custom test samples..."
-for test_file in tests/samples/*.al; do
-    if [ -f "$test_file" ]; then
-        echo "  Testing: $test_file"
-
-        # Generate C code
-        "${BUILD_DIR}/lang/al" -e "$test_file" > /tmp/test_emit.c 2>&1
-
-        # Compile C code
-        if gcc -o /tmp/test_emit /tmp/test_emit.c 2>&1; then
-            # Run C emit
-            timeout 5 /tmp/test_emit > /tmp/c_output.txt 2>&1
-
-            # Run VM for comparison
-            timeout 5 "${BUILD_DIR}/lang/al" "$test_file" > /tmp/vm_output.txt 2>&1
-
-            echo "    [PASS] $test_file"
-        else
-            echo "    [FAIL] $test_file - C compilation failed"
-        fi
-    fi
-done
-
 # Summary
 echo ""
 echo "========================================"

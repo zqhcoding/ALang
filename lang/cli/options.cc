@@ -39,10 +39,6 @@ static struct argp_option options[] = {
   {"run", 'r', "<ENABLED>", 0, "Interpret code (default: enabled). Use --run=disable to disable"},
   {"interpret", 0, 0, OPTION_ALIAS},
   {"output", 'o', "<FILE>", 0, "Output bytecode to FILE [to-be-supported]"},
-  {"emit-c", 'e', 0, 0, "Emit C code instead of VM bytecode"},
-  {"compile-c", 'C', 0, 0, "Compile emitted C code with gcc"},
-  {"run-c", 1, 0, 0, "Run compiled C executable"},
-  {"c-output", 'O', "<FILE>", 0, "Output C code to FILE (default: stdout)"},
   {"code", 2, "<CODE>", 0, "Execute code string. Auto-detected if arg is not .al file"},
   {"bytecode-cache", 'b', "<ENABLED>", 0,
    "Enable module bytecode cache (default: enabled). Use --bytecode-cache=disable to disable"},
@@ -83,21 +79,6 @@ static error_t ParseOption(int key, char *arg, struct argp_state *state) {
       break;
     case 'o':
       arguments->output = arg;
-      break;
-
-    case 'e':
-      arguments->emitC = true;
-      arguments->interpret = false;
-      break;
-    case 'C':
-      arguments->compileC = true;
-      break;
-    case 'O':
-      arguments->cOutput = arg;
-      break;
-
-    case 1:
-      arguments->runC = true;
       break;
 
     case 2:
@@ -155,11 +136,11 @@ static error_t ParseOption(int key, char *arg, struct argp_state *state) {
 
 static struct argp argp = {options, ParseOption, args_doc, doc};
 
-static bool ShortOptionTakesArg(char c) { return c == 'r' || c == 'o' || c == 'O' || c == 'b'; }
+static bool ShortOptionTakesArg(char c) { return c == 'r' || c == 'o' || c == 'b'; }
 
 static bool LongOptionTakesArg(const char *name) {
   return strcmp(name, "run") == 0 || strcmp(name, "interpret") == 0 || strcmp(name, "output") == 0 ||
-         strcmp(name, "c-output") == 0 || strcmp(name, "code") == 0 || strcmp(name, "bytecode-cache") == 0 ||
+         strcmp(name, "code") == 0 || strcmp(name, "bytecode-cache") == 0 ||
          strcmp(name, "bundle-output") == 0;
 }
 
@@ -217,10 +198,6 @@ struct arguments GetOptions(int argc, char **argv) {
   arguments.interpret = true;
   arguments.timing = false;
   arguments.output = "?";
-  arguments.emitC = false;
-  arguments.compileC = false;
-  arguments.runC = false;
-  arguments.cOutput = nullptr;
   arguments.codeString = nullptr;
   arguments.bytecodeCache = true;
   arguments.fromCache = false;

@@ -31,10 +31,6 @@ struct arguments {
   bool interpret;
   bool timing;
   const char *output;
-  bool emitC;
-  bool compileC;
-  bool runC;
-  const char *cOutput;
   const char *codeString;
   bool bytecodeCache;
   bool fromCache;

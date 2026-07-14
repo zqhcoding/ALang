@@ -18,7 +18,6 @@
 #include "compiler/compiler.h"
 #include "compiler/cache/bytecode_cache.h"
 #include "compiler/cache/bundle_cache.h"
-#include "emit/c_emitter.h"
 #include "lexer/lexer.h"
 #include "options.h"
 #include "parser/parser.h"
@@ -359,94 +358,6 @@ int main(int argc, char **argv) {
 
     if (args.parse && !args.silent) {
       parser->DumpAst();
-    }
-
-    // C emit mode (requires parser, so check after parsing)
-    if (args.emitC) {
-      auto emitter = emit::CEmitter(parser);
-      emitter.Emit();
-
-      std::string cOutputFile;
-      if (args.cOutput != nullptr) {
-        cOutputFile = args.cOutput;
-      } else if (args.compileC) {
-        // Generate default output filename from input
-        std::string inputFile = usingCodeString ? "code_string" : filename;
-        size_t dotPos = inputFile.rfind('.');
-        if (dotPos != std::string::npos) {
-          cOutputFile = inputFile.substr(0, dotPos) + ".c";
-        } else {
-          cOutputFile = inputFile + ".c";
-        }
-      }
-
-      if (args.cOutput != nullptr || args.compileC) {
-        emitter.WriteToFile(cOutputFile);
-        std::cout << "C code written to: " << cOutputFile << std::endl;
-      } else {
-        std::cout << emitter.GetCCode();
-      }
-
-      // Compile C code with gcc
-      if (args.compileC) {
-        std::string exeFile;
-        size_t dotPos = cOutputFile.rfind('.');
-        if (dotPos != std::string::npos) {
-          exeFile = cOutputFile.substr(0, dotPos);
-        } else {
-          exeFile = cOutputFile + ".out";
-        }
-
-        // Find runtime library path (relative to executable or cwd)
-        std::string runtimePath;
-        if (!usingCodeString) {
-          runtimePath = filename;
-          size_t slashPos = runtimePath.rfind('/');
-          if (slashPos != std::string::npos) {
-            runtimePath = runtimePath.substr(0, slashPos);
-          }
-          slashPos = runtimePath.rfind('/');
-          if (slashPos != std::string::npos) {
-            runtimePath = runtimePath.substr(0, slashPos);
-          }
-          slashPos = runtimePath.rfind('/');
-          if (slashPos != std::string::npos) {
-            runtimePath = runtimePath.substr(0, slashPos);
-          }
-        } else {
-          // For code string, use current working directory to find runtime
-          runtimePath = fs::current_path().string();
-        }
-        std::string runtimeHeader = runtimePath + "/lang/c/emit/c_runtime.h";
-        std::string runtimeLib = runtimePath + "/build/lang/c/emit/libc_runtime.a";
-
-        std::string gccCmd = "gcc -o " + exeFile + " " + cOutputFile + " -I" + runtimePath + "/lang/c/emit";
-        if (fs::exists(runtimeLib)) {
-          gccCmd += " " + runtimeLib;
-        }
-
-        std::cout << "Compiling: " << gccCmd << std::endl;
-        int ret = system(gccCmd.c_str());
-        if (ret == 0) {
-          std::cout << "Compiled successfully: " << exeFile << std::endl;
-
-          // Run the compiled executable
-          if (args.runC) {
-            std::cout << "Running: " << exeFile << std::endl;
-            std::cout << "--- Output ---" << std::endl;
-            ret = system(exeFile.c_str());
-            std::cout << "--- End ---" << std::endl;
-          }
-        } else {
-          std::cerr << "Compilation failed with code: " << ret << std::endl;
-          return EXIT_FAILURE;
-        }
-      }
-
-      // Clean up and exit for C emit mode
-      delete lexer;
-      delete parser;
-      return EXIT_SUCCESS;
     }
 
     // Compiler phase
