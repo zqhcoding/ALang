@@ -26,7 +26,11 @@ struct TraceCompiler {
   static constexpr uint32_t kMaxXmmRegs = 6;
 
   std::vector<size_t> sideExitOffsets_;
-  std::vector<size_t> guardPatchOffsets_;
+  struct GuardPatchInfo {
+    size_t patchOffset;
+    uint32_t exitId;
+  };
+  std::vector<GuardPatchInfo> guardPatches_;
   size_t loopBackPatchOffset_;
 
   explicit TraceCompiler(Trace &trace);
@@ -78,6 +82,7 @@ struct TraceCompiler {
   X86Emitter::XmmReg GetXmmReg(IrRef ref);
 
   void EmitCmpDwordMemImm(X86Emitter::Reg base, int32_t disp, int32_t imm);
+  void EmitMovDwordMemImm(X86Emitter::Reg base, int32_t disp, int32_t imm);
   void EmitMovsdXmmMem(X86Emitter::XmmReg dst, X86Emitter::Reg base, int32_t disp);
   void EmitMovsdMemXmm(X86Emitter::Reg base, int32_t disp, X86Emitter::XmmReg src);
   void EmitSetcc(X86Emitter::Reg dst, uint8_t opcode);

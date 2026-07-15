@@ -172,7 +172,7 @@ IrRef TraceRecorder::GetOrCreateConstRef(uint32_t constIndex, const compiler::Co
 }
 
 IrRef TraceRecorder::EmitGuardType(uint32_t varIndex, JitSlotType expectedType) {
-  SideExit &exit = NewSideExit(startCodeIndex_, currentPc_);
+  SideExit &exit = NewSideExit(startCodeIndex_, currentPc_ > 0 ? currentPc_ - 1 : 0);
   IrRef guardRef = NewRef(IR_BOOL);
   AddNode(IR_GUARD_TYPE, IR_BOOL, IrRef(), IrRef(), 0, 0.0, varIndex, 0, 0, exit.exitId, 0,
           expectedType, currentPc_, startCodeIndex_);
@@ -180,7 +180,7 @@ IrRef TraceRecorder::EmitGuardType(uint32_t varIndex, JitSlotType expectedType) 
 }
 
 IrRef TraceRecorder::EmitGuardCmpInt(IrRef a, IrRef b, IrOpcode cmpOp) {
-  SideExit &exit = NewSideExit(startCodeIndex_, currentPc_);
+  SideExit &exit = NewSideExit(startCodeIndex_, currentPc_ > 0 ? currentPc_ - 1 : 0);
   IrRef guardRef = NewRef(IR_BOOL);
   AddNode(IR_GUARD_CMP, IR_BOOL, a, b, 0, 0.0, 0, 0, static_cast<uint32_t>(cmpOp), exit.exitId, 0,
           JitSlotInvalid, currentPc_, startCodeIndex_);
@@ -188,7 +188,7 @@ IrRef TraceRecorder::EmitGuardCmpInt(IrRef a, IrRef b, IrOpcode cmpOp) {
 }
 
 IrRef TraceRecorder::EmitGuardCmpFloat(IrRef a, IrRef b, IrOpcode cmpOp) {
-  SideExit &exit = NewSideExit(startCodeIndex_, currentPc_);
+  SideExit &exit = NewSideExit(startCodeIndex_, currentPc_ > 0 ? currentPc_ - 1 : 0);
   IrRef guardRef = NewRef(IR_BOOL);
   AddNode(IR_GUARD_CMP, IR_BOOL, a, b, 0, 0.0, 0, 0, static_cast<uint32_t>(cmpOp), exit.exitId, 0,
           JitSlotInvalid, currentPc_, startCodeIndex_);
@@ -196,7 +196,7 @@ IrRef TraceRecorder::EmitGuardCmpFloat(IrRef a, IrRef b, IrOpcode cmpOp) {
 }
 
 IrRef TraceRecorder::EmitGuardNoOverflow(IrRef result, IrRef a, IrRef b) {
-  SideExit &exit = NewSideExit(startCodeIndex_, currentPc_);
+  SideExit &exit = NewSideExit(startCodeIndex_, currentPc_ > 0 ? currentPc_ - 1 : 0);
   IrRef guardRef = NewRef(IR_BOOL);
   AddNode(IR_GUARD_NO_OVERFLOW, IR_BOOL, a, b, 0, 0.0, 0, 0, 0, exit.exitId, 0,
           JitSlotInvalid, currentPc_, startCodeIndex_);

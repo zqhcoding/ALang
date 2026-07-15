@@ -94,7 +94,7 @@ uint8_t *TraceCompiler::Compile() {
   irRefToGpReg_.clear();
   irRefToXmmReg_.clear();
   sideExitOffsets_.clear();
-  guardPatchOffsets_.clear();
+  guardPatches_.clear();
   nextGpReg_ = 0;
   nextXmmReg_ = 0;
   loopBackPatchOffset_ = 0;
@@ -157,7 +157,7 @@ void TraceCompiler::EmitTypeGuard(const IrNode &node) {
 
   size_t patchOffset = emitter_.CurrentOffset() + 2;
   emitter_.EmitJcc(0x05, 0);
-  guardPatchOffsets_.push_back(patchOffset);
+  guardPatches_.push_back({patchOffset, node.exitId});
 
   if (node.exitId >= sideExitOffsets_.size()) {
     sideExitOffsets_.resize(node.exitId + 1, 0);
@@ -179,6 +179,26 @@ void TraceCompiler::EmitCmpDwordMemImm(X86Emitter::Reg base, int32_t disp, int32
     emitter_.EmitByte(static_cast<uint8_t>((0 << 6) | (4 << 3) | rm));
   } else {
     emitter_.EmitByte(static_cast<uint8_t>((mod << 6) | (7 << 3) | rm));
+  }
+  emitter_.EmitDword(static_cast<uint32_t>(disp));
+  emitter_.EmitDword(static_cast<uint32_t>(imm));
+}
+
+void TraceCompiler::EmitMovDwordMemImm(X86Emitter::Reg base, int32_t disp, int32_t imm) {
+  uint8_t mod = 2;
+  uint8_t rm = static_cast<uint8_t>(base & 7);
+  bool needSib = (rm == 4);
+  bool baseExt = (base >= 8);
+
+  if (baseExt) {
+    emitter_.EmitByte(0x41);
+  }
+  emitter_.EmitByte(0xC7);
+  if (needSib) {
+    emitter_.EmitByte(static_cast<uint8_t>((mod << 6) | (0 << 3) | 4));
+    emitter_.EmitByte(static_cast<uint8_t>((0 << 6) | (4 << 3) | rm));
+  } else {
+    emitter_.EmitByte(static_cast<uint8_t>((mod << 6) | (0 << 3) | rm));
   }
   emitter_.EmitDword(static_cast<uint32_t>(disp));
   emitter_.EmitDword(static_cast<uint32_t>(imm));
@@ -278,8 +298,8 @@ void TraceCompiler::CompileLoadConstFloat(const IrNode &node, IrRef result) {
   X86Emitter::XmmReg dst = AllocXmmReg(result);
   uint64_t bits;
   memcpy(&bits, &node.constFloatVal, sizeof(bits));
-  emitter_.EmitMovRegImm64(X86Emitter::RAX, bits);
-  emitter_.EmitPushReg(X86Emitter::RAX);
+  emitter_.EmitMovRegImm64(X86Emitter::R11, bits);
+  emitter_.EmitPushReg(X86Emitter::R11);
   EmitMovsdXmmMem(dst, X86Emitter::RSP, 0);
   emitter_.EmitAddRegImm32(X86Emitter::RSP, 8);
 }
@@ -304,13 +324,11 @@ void TraceCompiler::CompileStoreLocal(const IrNode &node) {
     X86Emitter::Reg src = GetGpReg(node.operandA);
     emitter_.EmitMovMemReg(X86Emitter::RBX, valOff, src);
     uint32_t slotTypeVal = (node.operandA.type == IR_INT) ? 7 : 6;
-    emitter_.EmitMovRegImm32(X86Emitter::RAX, slotTypeVal);
-    emitter_.EmitMovMemReg(X86Emitter::RBX, typeOff, X86Emitter::RAX);
+    EmitMovDwordMemImm(X86Emitter::RBX, typeOff, static_cast<int32_t>(slotTypeVal));
   } else if (node.operandA.type == IR_FLOAT) {
     X86Emitter::XmmReg src = GetXmmReg(node.operandA);
     EmitMovsdMemXmm(X86Emitter::RBX, valOff, src);
-    emitter_.EmitMovRegImm32(X86Emitter::RAX, 8);
-    emitter_.EmitMovMemReg(X86Emitter::RBX, typeOff, X86Emitter::RAX);
+    EmitMovDwordMemImm(X86Emitter::RBX, typeOff, 8);
   }
 }
 
@@ -511,8 +529,8 @@ void TraceCompiler::CompileNegFloat(const IrNode &node, IrRef result) {
     emitter_.EmitMovsdXmmXmm(dst, src);
   }
   uint64_t signMask = 0x8000000000000000ULL;
-  emitter_.EmitMovRegImm64(X86Emitter::RAX, signMask);
-  emitter_.EmitPushReg(X86Emitter::RAX);
+  emitter_.EmitMovRegImm64(X86Emitter::R11, signMask);
+  emitter_.EmitPushReg(X86Emitter::R11);
   EmitMovsdXmmMem(signTmp, X86Emitter::RSP, 0);
   emitter_.EmitAddRegImm32(X86Emitter::RSP, 8);
   EmitXorpdXmmXmm(dst, signTmp);
@@ -621,7 +639,7 @@ void TraceCompiler::CompileGuardCmp(const IrNode &node) {
 
   size_t patchOffset = emitter_.CurrentOffset() + 2;
   emitter_.EmitJcc(invertedCond, 0);
-  guardPatchOffsets_.push_back(patchOffset);
+  guardPatches_.push_back({patchOffset, node.exitId});
 
   if (node.exitId >= sideExitOffsets_.size()) {
     sideExitOffsets_.resize(node.exitId + 1, 0);
@@ -631,7 +649,7 @@ void TraceCompiler::CompileGuardCmp(const IrNode &node) {
 void TraceCompiler::CompileGuardNoOverflow(const IrNode &node) {
   size_t patchOffset = emitter_.CurrentOffset() + 2;
   emitter_.EmitJcc(0x00, 0);
-  guardPatchOffsets_.push_back(patchOffset);
+  guardPatches_.push_back({patchOffset, node.exitId});
 
   if (node.exitId >= sideExitOffsets_.size()) {
     sideExitOffsets_.resize(node.exitId + 1, 0);
@@ -673,44 +691,31 @@ void TraceCompiler::EmitSideExitStubs() {
     emitter_.EmitPopReg(X86Emitter::R13);
     emitter_.EmitPopReg(X86Emitter::RBX);
 
-    emitter_.EmitMovRegImm64(X86Emitter::RDI, 0);
-    emitter_.EmitMovRegImm64(X86Emitter::RSI, static_cast<uint64_t>(exit.codeIndex));
-    emitter_.EmitMovRegImm32(X86Emitter::RDX, exit.pc);
-    emitter_.EmitMovRegImm32(X86Emitter::RCX, static_cast<uint32_t>(exit.exitId));
+    emitter_.EmitSubRegImm32(X86Emitter::RSP, 8);
+
+    emitter_.EmitMovRegImm64(X86Emitter::RDI, static_cast<uint64_t>(exit.codeIndex));
+    emitter_.EmitMovRegImm32(X86Emitter::RSI, exit.pc);
+    emitter_.EmitMovRegImm32(X86Emitter::RDX, static_cast<uint32_t>(exit.exitId));
 
     emitter_.EmitMovRegImm64(X86Emitter::RAX, reinterpret_cast<uint64_t>(JitSideExitHandler));
     emitter_.EmitCallReg(X86Emitter::RAX);
+
+    emitter_.EmitAddRegImm32(X86Emitter::RSP, 8);
     emitter_.EmitRet();
   }
 }
 
 void TraceCompiler::PatchGuardJumps() {
-  size_t guardIdx = 0;
-  for (size_t i = 0; i < trace_.nodes.size(); i++) {
-    const IrNode &node = trace_.nodes[i];
-    if (node.opcode != IR_GUARD_TYPE && node.opcode != IR_GUARD_CMP &&
-        node.opcode != IR_GUARD_NO_OVERFLOW) {
-      continue;
-    }
-    if (guardIdx >= guardPatchOffsets_.size()) {
-      break;
-    }
-    size_t patchOff = guardPatchOffsets_[guardIdx];
-    uint32_t exitId = node.exitId;
+  for (size_t guardIdx = 0; guardIdx < guardPatches_.size(); guardIdx++) {
+    const GuardPatchInfo &info = guardPatches_[guardIdx];
+    size_t patchOff = info.patchOffset;
+    uint32_t exitId = info.exitId;
     if (exitId < sideExitOffsets_.size() && sideExitOffsets_[exitId] != 0) {
       int32_t targetOffset = static_cast<int32_t>(sideExitOffsets_[exitId]) -
                              static_cast<int32_t>(patchOff) - 4;
       emitter_.PatchJccOffset(patchOff, targetOffset);
     }
-    guardIdx++;
   }
-}
-
-extern "C" void JitSideExitHandler(void *vmPtr, size_t codeIndex, uint32_t pc, uint32_t exitId) {
-  (void)vmPtr;
-  (void)codeIndex;
-  (void)pc;
-  (void)exitId;
 }
 
 }  // namespace jit
