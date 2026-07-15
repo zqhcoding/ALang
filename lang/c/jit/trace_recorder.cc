@@ -140,7 +140,16 @@ IrRef TraceRecorder::GetOrCreateLocalRef(uint32_t varIndex, JitSlotType expected
     return it->second;
   }
   EmitGuardType(varIndex, expectedType);
-  IrType irType = (expectedType == JitSlotInt) ? IR_INT : (expectedType == JitSlotFloat) ? IR_FLOAT : IR_VOID;
+  IrType irType;
+  if (expectedType == JitSlotInt || expectedType == JitSlotObject) {
+    irType = IR_INT;
+  } else if (expectedType == JitSlotFloat) {
+    irType = IR_FLOAT;
+  } else if (expectedType == JitSlotBool) {
+    irType = IR_BOOL;
+  } else {
+    irType = IR_VOID;
+  }
   IrRef resultRef = NewRef(irType);
   AddNode(IR_LOAD_LOCAL, irType, IrRef(), IrRef(), 0, 0.0, varIndex, 0, 0, 0, 0,
           expectedType, currentPc_, startCodeIndex_);
@@ -259,7 +268,7 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
         return false;
       }
       JitSlotType expectedType = SlotTypeToJitSlotType(slot.type);
-      if (expectedType != JitSlotInt && expectedType != JitSlotFloat) {
+      if (expectedType != JitSlotInt && expectedType != JitSlotFloat && expectedType != JitSlotObject) {
         Abort();
         return false;
       }
@@ -1077,6 +1086,67 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
       AddNode(IR_STORE_LOCAL, IR_VOID, divResult, IrRef(), 0, 0.0, localIndex, 0, 0, 0, 0,
               JitSlotInvalid, currentPc_, startCodeIndex_);
       localRefMap_.erase(localIndex);
+      traceLength_++;
+      return true;
+    }
+
+    case Inst_LoadSubscript: {
+      if (stackRefMap_.size() < 2) {
+        Abort();
+        return false;
+      }
+      const auto &indexSlot = vm_.CurrentStack().back();
+      const auto &entitySlot = *(vm_.CurrentStack().rbegin() + 1);
+      if (entitySlot.type != lang::vm::SlotObject || entitySlot.value.addr == nullptr) {
+        Abort();
+        return false;
+      }
+      if (indexSlot.type != lang::vm::SlotInt) {
+        Abort();
+        return false;
+      }
+      using lang::vm::Object;
+      using lang::vm::Array;
+      Object *arrayObj = static_cast<Object *>(entitySlot.value.addr);
+      if (arrayObj->arrayData == nullptr) {
+        Abort();
+        return false;
+      }
+      ssize_t idx = indexSlot.value.int_;
+      Array *arr = arrayObj->arrayData;
+      if (idx < 0 || static_cast<size_t>(idx) >= arr->elements.size()) {
+        Abort();
+        return false;
+      }
+      const auto &elemSlot = arr->elements[static_cast<size_t>(idx)];
+      JitSlotType elemJitType = SlotTypeToJitSlotType(elemSlot.type);
+      if (elemJitType != JitSlotInt && elemJitType != JitSlotFloat) {
+        Abort();
+        return false;
+      }
+      uint32_t idxPos = static_cast<uint32_t>(stackRefMap_.size()) - 1;
+      auto idxIt = stackRefMap_.find(idxPos);
+      IrRef idxRef = idxIt->second;
+      stackRefMap_.erase(idxIt);
+      uint32_t entityPos = static_cast<uint32_t>(stackRefMap_.size()) - 1;
+      auto entityIt = stackRefMap_.find(entityPos);
+      IrRef entityRef = entityIt->second;
+      stackRefMap_.erase(entityIt);
+      if (entityRef.type != IR_INT || idxRef.type != IR_INT) {
+        Abort();
+        return false;
+      }
+      IrRef resultRef;
+      if (elemJitType == JitSlotInt) {
+        resultRef = NewRef(IR_INT);
+        AddNode(IR_LOAD_SUBSCRIPT_INT, IR_INT, entityRef, idxRef, 0, 0.0, 0, 0, 0, 0, 0,
+                JitSlotInvalid, currentPc_, startCodeIndex_);
+      } else {
+        resultRef = NewRef(IR_FLOAT);
+        AddNode(IR_LOAD_SUBSCRIPT_FLOAT, IR_FLOAT, entityRef, idxRef, 0, 0.0, 0, 0, 0, 0, 0,
+                JitSlotInvalid, currentPc_, startCodeIndex_);
+      }
+      stackRefMap_[static_cast<uint32_t>(stackRefMap_.size())] = resultRef;
       traceLength_++;
       return true;
     }

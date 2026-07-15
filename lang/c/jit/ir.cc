@@ -42,6 +42,8 @@ const char *IrNode::OpcodeName() const {
     case IR_JUMP: return "JUMP";
     case IR_SIDE_EXIT: return "SIDE_EXIT";
     case IR_CALL_RUNTIME: return "CALL_RUNTIME";
+    case IR_LOAD_SUBSCRIPT_INT: return "LOAD_SUBSCRIPT_INT";
+    case IR_LOAD_SUBSCRIPT_FLOAT: return "LOAD_SUBSCRIPT_FLOAT";
     case IR_OPCODE_END: return "OPCODE_END";
     default: return "UNKNOWN";
   }
