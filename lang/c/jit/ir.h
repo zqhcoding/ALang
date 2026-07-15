@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <vector>
 #include <string>
+#include <sys/mman.h>
 
 namespace lang {
 namespace jit {
@@ -163,6 +164,13 @@ struct Trace {
         nativeEntryOffset(0),
         isCompiled(false),
         traceId(0) {}
+
+  ~Trace() {
+    if (nativeCode != nullptr) {
+      munmap(nativeCode, nativeCodeSize);
+      nativeCode = nullptr;
+    }
+  }
 };
 
 }  // namespace jit

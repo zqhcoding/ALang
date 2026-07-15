@@ -93,6 +93,41 @@ VM::VM(const std::vector<Code> &codes, const std::string &filename, bool singleF
   InitEventLoop();
 }
 
+VM::~VM() {
+  for (auto &[key, trace] : jitTraceCache_) {
+    delete trace;
+  }
+  jitTraceCache_.clear();
+  delete jitRecorder_;
+  jitRecorder_ = nullptr;
+  currentVmForJit_ = nullptr;
+  for (auto &[name, entry] : nativeModuleCache_) {
+    if (entry.dlopenHandle != nullptr) {
+      dlclose(entry.dlopenHandle);
+    }
+    delete entry.api;
+  }
+  nativeModuleCache_.clear();
+  for (auto &f : frameStack_) {
+    f.slots.clear();
+    f.vars.clear();
+    f.names.clear();
+    f.savedVars.clear();
+    f.initializerOverrides.clear();
+    f.usedInitializerOverrides.clear();
+  }
+  moduleCache_.clear();
+  upvaluePool_.Clear();
+  exceptionHandlers_.clear();
+  thrownValue_.type = SlotInvalid;
+  stringPool_.Clear();
+  GcCollector::instance().SetVM(nullptr);
+  if (eventLoop_ != nullptr) {
+    lang::FreeEventLoop(eventLoop_);
+    eventLoop_ = nullptr;
+  }
+}
+
 }  // namespace vm
 }  // namespace lang
 

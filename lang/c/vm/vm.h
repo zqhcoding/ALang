@@ -825,36 +825,7 @@ class VM {
   void RegisterNativeClass(const std::string &name, const std::vector<std::string> &attrNames,
                            native::NativeClassFactory factory);
 
-  virtual ~VM() {
-    // Close dlopen handles for native modules
-    for (auto &[name, entry] : nativeModuleCache_) {
-      if (entry.dlopenHandle != nullptr) {
-        dlclose(entry.dlopenHandle);
-      }
-      delete entry.api;
-    }
-    nativeModuleCache_.clear();
-    // Destroy all Slot-holding containers BEFORE clearing string pool.
-    for (auto &f : frameStack_) {
-      f.slots.clear();
-      f.vars.clear();
-      f.names.clear();
-      f.savedVars.clear();
-      f.initializerOverrides.clear();
-      f.usedInitializerOverrides.clear();
-    }
-    moduleCache_.clear();
-    upvaluePool_.Clear();
-    exceptionHandlers_.clear();
-    thrownValue_.type = SlotInvalid;
-    stringPool_.Clear();
-    GcCollector::instance().SetVM(nullptr);
-    // Free event loop
-    if (eventLoop_ != nullptr) {
-      lang::FreeEventLoop(eventLoop_);
-      eventLoop_ = nullptr;
-    }
-  }
+   virtual ~VM();
 
   // Pre-load module codes from Compiler to avoid runtime re-compilation/deserialization.
   // Called before Run() so InstLoadModule finds modules already in moduleRegistry_.
