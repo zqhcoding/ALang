@@ -616,12 +616,12 @@ bool VM::TryRunRecursiveAddSub(size_t codeIndex, const Slot &arg, Slot &result) 
 }
 
 namespace {
-COMPARE_OP(==)
-COMPARE_OP(!=)
-COMPARE_OP(>)  // NOLINT(whitespace/operators)
-COMPARE_OP(<)  // NOLINT(whitespace/operators)
-COMPARE_OP(>=)
-COMPARE_OP(<=)
+__attribute__((unused)) COMPARE_OP(==)
+__attribute__((unused)) COMPARE_OP(!=)
+__attribute__((unused)) COMPARE_OP(>)  // NOLINT(whitespace/operators)
+__attribute__((unused)) COMPARE_OP(<)  // NOLINT(whitespace/operators)
+__attribute__((unused)) COMPARE_OP(>=)
+__attribute__((unused)) COMPARE_OP(<=)
 }  // namespace
 
 // Combined Compare + JumpFalse/JumpTrue superinstructions.
@@ -729,7 +729,7 @@ COMPARE_OP(<=)
     LOG_OUT << #InstName << ": op=" << compareOp << ", res=" << res << ", jumpTo=" << jumpTarget;                     \
   }
 
-static bool CompareSlots(const Slot &lhs, const Slot &rhs, ssize_t compareOp) {
+__attribute__((unused)) static bool CompareSlots(const Slot &lhs, const Slot &rhs, ssize_t compareOp) {
   if (lhs.type == SlotInt && rhs.type == SlotInt) {
     auto l = lhs.value.int_, r = rhs.value.int_;
     switch (compareOp) {
@@ -7604,9 +7604,28 @@ void VM::InstCallMethod(ssize_t offset) {
       CurrentStack().emplace_back(std::move(result));
       return;
     }
-    // Set method dispatch
+    // Set method dispatch (pointer-comparison fast paths)
     if (obj->setData != nullptr) {
-      const std::string &methodName = methodNameSlot.value.str_ ? methodNameSlot.value.str_ : "";
+      const char *methodStr = methodNameSlot.value.str_;
+      if (methodStr) {
+        if (argsSize >= 1 && methodStr == CachedMethodName(2)) {
+          obj->setData->members.insert(CurrentStack()[CurrentStack().size() - argsSize]);
+          for (size_t i = 0; i < argsSize + 2; ++i) CurrentStack().pop_back();
+          CurrentStack().emplace_back(Slot::WrapObject(obj));
+          return;
+        }
+        if (argsSize >= 1 && methodStr == CachedMethodName(3)) {
+          bool found = obj->setData->members.find(CurrentStack()[CurrentStack().size() - argsSize]) !=
+                       obj->setData->members.end();
+          for (size_t i = 0; i < argsSize + 2; ++i) CurrentStack().pop_back();
+          Slot result;
+          result.type = SlotBool;
+          result.value.bool_ = found;
+          CurrentStack().emplace_back(std::move(result));
+          return;
+        }
+      }
+      const std::string &methodName = methodStr ? methodStr : "";
       const Slot *argsBase = argsSize > 0 ? (CurrentStack().data() + CurrentStack().size() - argsSize) : nullptr;
       SlotArgsView argsView(argsBase, argsSize);
       Slot result = HandleSetMethod(obj, methodName, argsView);
@@ -8000,8 +8019,25 @@ void VM::InstCallMethodImm(ssize_t offset) {
       CurrentStack().emplace_back(std::move(result));
       return;
     }
-    // Set method dispatch (no pointer-cmp fast paths currently)
+    // Set method dispatch (pointer-comparison fast paths)
     if (obj->setData != nullptr) {
+      if (methodStr) {
+        if (argsSize >= 1 && methodStr == CachedMethodName(2)) {
+          obj->setData->members.insert(CurrentStack().back());
+          for (size_t i = 0; i < argsSize + 1; ++i) CurrentStack().pop_back();
+          CurrentStack().emplace_back(Slot::WrapObject(obj));
+          return;
+        }
+        if (argsSize >= 1 && methodStr == CachedMethodName(3)) {
+          bool found = obj->setData->members.find(CurrentStack().back()) != obj->setData->members.end();
+          for (size_t i = 0; i < argsSize + 1; ++i) CurrentStack().pop_back();
+          Slot result;
+          result.type = SlotBool;
+          result.value.bool_ = found;
+          CurrentStack().emplace_back(std::move(result));
+          return;
+        }
+      }
       const std::string &methodName = methodStr ? methodStr : "";
       const Slot *argsBase = argsSize > 0 ? (CurrentStack().data() + CurrentStack().size() - argsSize) : nullptr;
       SlotArgsView argsView(argsBase, argsSize);
@@ -8023,12 +8059,77 @@ void VM::InstCallMethodImm(ssize_t offset) {
   }
 
 callmethodimm_fallback:
+  // Inline cache check for class method dispatch: avoid hash lookups on repeated calls.
+  // Cache key = (classCodeIndex << 32) | methodNameIdx, value = methodCodeIndex.
+  size_t objClassCodeIndex = 0;
+  bool objIsClassInstance = false;
+  if (objSlot.type == SlotObject) {
+    Object *obj = static_cast<Object *>(objSlot.value.addr);
+    if (obj->classCodeIndex != 0 && obj->arrayData == nullptr &&
+        obj->dictData == nullptr && obj->setData == nullptr) {
+      objClassCodeIndex = obj->classCodeIndex;
+      objIsClassInstance = true;
+      uint64_t cacheKey = (static_cast<uint64_t>(objClassCodeIndex) << 32) | static_cast<uint64_t>(methodNameIdx);
+      auto &cache = codes_[frame_->code].methodCallCache;
+      auto cacheIter = cache.find(cacheKey);
+      if (cacheIter != cache.end()) {
+        size_t methodCodeIndex = cacheIter->second;
+        const auto &methodCode = codes_[methodCodeIndex];
+        // Copy args from caller stack before PushFrame (which may resize frameStack_)
+        Slot thisSlot = objSlot;
+        std::vector<Slot> argSlots;
+        argSlots.reserve(argsSize);
+        {
+          auto &cs = CurrentStack();
+          for (size_t i = 0; i < argsSize; ++i) {
+            argSlots.push_back(*(cs.rbegin() + argsSize - 1 - i));
+          }
+          for (size_t i = 0; i < argsSize + 1; ++i) cs.pop_back();
+        }
+        frame_ = PushFrame(methodCodeIndex);
+        frame_->type = CodeFunction;
+        auto modIt = classDefiningModule_.find(objClassCodeIndex);
+        if (modIt != classDefiningModule_.end() && modIt->second != nullptr) {
+          frame_->moduleObject = modIt->second;
+        }
+        frame_->vars[0] = thisSlot;
+        for (size_t i = 0; i < argsSize; ++i) {
+          frame_->vars[i + 1] = std::move(argSlots[i]);
+        }
+        size_t paramsSize = methodCode.argNames.size();
+        for (size_t i = argsSize + 1; i < paramsSize; ++i) {
+          const auto &defaultVal = methodCode.argDefaults[i];
+          if (!HasArgDefault(defaultVal)) {
+            throw RuntimeError("error: missing required argument for method", GetCurrentFileName(),
+                               GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+          }
+          frame_->vars[i] = ConvertConstType(defaultVal);
+        }
+        AnchorIP();
+        return;
+      }
+    }
+  }
   // Fallback: insert method name from const pool and delegate to InstCallMethod.
   // This handles class method dispatch, native calls, inheritance, etc.
   {
     Slot methodNameSlot = ConvertConstType(codes_[frame_->code].constants[methodNameIdx]);
     CurrentStack().insert(CurrentStack().end() - static_cast<ssize_t>(argsSize), std::move(methodNameSlot));
+    size_t callerCodeIndex = frame_->code;
     InstCallMethod(static_cast<ssize_t>(argsSize));
+    // After InstCallMethod returns, frame_ points to the called method.
+    // Update inline cache if it resolved a class method.
+    if (objIsClassInstance && !coroYieldRequested_) {
+      uint64_t cacheKey = (static_cast<uint64_t>(objClassCodeIndex) << 32) | static_cast<uint64_t>(methodNameIdx);
+      const auto &methodTable = codes_[objClassCodeIndex].methodTable;
+      const char *mName = codes_[callerCodeIndex].constants[methodNameIdx].value.str;
+      if (mName != nullptr) {
+        auto mIter = methodTable.find(std::string(mName));
+        if (mIter != methodTable.end()) {
+          codes_[callerCodeIndex].methodCallCache[cacheKey] = mIter->second;
+        }
+      }
+    }
     // If the native function yielded (coroutine block via CoroBlock), InstCallMethod rewound ip_
     // to re-dispatch the same CallMethodImm on resume. The method name we inserted above is now
     // dangling on the stack — remove it so the resume dispatch sees the correct [obj, args...] layout.
@@ -8376,6 +8477,54 @@ void VM::InstCallBuiltinMethod(ssize_t offset) {
                            GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
       }
       obj->setData->members.insert(CurrentStack().back());
+      for (size_t i = 0; i < argsSize + 1; ++i) CurrentStack().pop_back();
+      CurrentStack().emplace_back(Slot::WrapObject(obj));
+      return;
+    }
+    case BUILTIN_LEN: {
+      if (objSlot.type != SlotObject || argsSize != 0) {
+        throw RuntimeError("error: .len requires an object and no arguments", GetCurrentFileName(),
+                           GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+      }
+      Object *obj = static_cast<Object *>(objSlot.value.addr);
+      size_t len = 0;
+      if (obj->arrayData) {
+        len = obj->arrayData->elements.size();
+      } else if (obj->dictData) {
+        len = obj->dictData->entries.size();
+      } else if (obj->setData) {
+        len = obj->setData->members.size();
+      } else {
+        throw RuntimeError("error: .len() called on object without length", GetCurrentFileName(),
+                           GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+      }
+      for (size_t i = 0; i < argsSize + 1; ++i) CurrentStack().pop_back();
+      Slot result;
+      result.type = SlotInt;
+      result.value.int_ = static_cast<ssize_t>(len);
+      CurrentStack().emplace_back(std::move(result));
+      return;
+    }
+    case BUILTIN_REMOVE: {
+      if (objSlot.type != SlotObject || argsSize < 1) {
+        throw RuntimeError("error: .remove() requires an object and a key", GetCurrentFileName(),
+                           GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+      }
+      Object *obj = static_cast<Object *>(objSlot.value.addr);
+      if (obj->dictData) {
+        if (obj->dictData->entries.erase(CurrentStack().back()) == 0) {
+          throw RuntimeError("error: .remove() key not found in dict", GetCurrentFileName(),
+                             GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+        }
+      } else if (obj->setData) {
+        if (obj->setData->members.erase(CurrentStack().back()) == 0) {
+          throw RuntimeError("error: .remove() element not found in set", GetCurrentFileName(),
+                             GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+        }
+      } else {
+        throw RuntimeError("error: .remove() called on object without remove support", GetCurrentFileName(),
+                           GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+      }
       for (size_t i = 0; i < argsSize + 1; ++i) CurrentStack().pop_back();
       CurrentStack().emplace_back(Slot::WrapObject(obj));
       return;
