@@ -34,6 +34,7 @@ static const X86Emitter::Reg kGpRegPool[] = {
   X86Emitter::RAX, X86Emitter::RCX, X86Emitter::RDX,
   X86Emitter::RSI, X86Emitter::RDI, X86Emitter::R8,
   X86Emitter::R9, X86Emitter::R10, X86Emitter::R11,
+  X86Emitter::RBP, X86Emitter::R12, X86Emitter::R14, X86Emitter::R15,
 };
 
 static const X86Emitter::XmmReg kXmmRegPool[] = {
@@ -140,7 +141,11 @@ uint8_t *TraceCompiler::Compile() {
 
 void TraceCompiler::EmitPrologue() {
   emitter_.EmitPushReg(X86Emitter::RBX);
+  emitter_.EmitPushReg(X86Emitter::RBP);
+  emitter_.EmitPushReg(X86Emitter::R12);
   emitter_.EmitPushReg(X86Emitter::R13);
+  emitter_.EmitPushReg(X86Emitter::R14);
+  emitter_.EmitPushReg(X86Emitter::R15);
 
   emitter_.EmitMovRegReg(X86Emitter::RBX, X86Emitter::RDI);
   emitter_.EmitMovRegReg(X86Emitter::R13, X86Emitter::RSI);
@@ -692,7 +697,11 @@ void TraceCompiler::EmitSideExitStubs() {
     }
     sideExitOffsets_[exitId] = emitter_.CurrentOffset();
 
+    emitter_.EmitPopReg(X86Emitter::R15);
+    emitter_.EmitPopReg(X86Emitter::R14);
     emitter_.EmitPopReg(X86Emitter::R13);
+    emitter_.EmitPopReg(X86Emitter::R12);
+    emitter_.EmitPopReg(X86Emitter::RBP);
     emitter_.EmitPopReg(X86Emitter::RBX);
 
     emitter_.EmitSubRegImm32(X86Emitter::RSP, 8);

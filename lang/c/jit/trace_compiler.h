@@ -22,7 +22,7 @@ struct TraceCompiler {
   uint32_t nextGpReg_;
   uint32_t nextXmmReg_;
 
-  static constexpr uint32_t kMaxGpRegs = 9;
+  static constexpr uint32_t kMaxGpRegs = 13;
   static constexpr uint32_t kMaxXmmRegs = 6;
 
   std::vector<size_t> sideExitOffsets_;
