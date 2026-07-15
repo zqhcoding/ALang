@@ -6793,6 +6793,46 @@ void VM::InstLoadAttr(ssize_t offset) {
   }
 
   const auto &objSlot = CurrentStack().back();
+
+  // Fast path: .len attribute — handle immediately for all supported types
+  if (__builtin_expect(attrName == "len", false)) {
+    if (objSlot.type == SlotString) {
+      Slot lenSlot;
+      lenSlot.type = SlotInt;
+      lenSlot.value.int_ = objSlot.value.str_ == nullptr ? 0 : static_cast<ssize_t>(strlen(objSlot.value.str_));
+      CurrentStack().pop_back();
+      CurrentStack().emplace_back(lenSlot);
+      return;
+    }
+    if (objSlot.type == SlotObject && objSlot.value.addr != nullptr) {
+      Object *obj = static_cast<Object *>(objSlot.value.addr);
+      if (obj->arrayData != nullptr) {
+        Slot lenSlot;
+        lenSlot.type = SlotInt;
+        lenSlot.value.int_ = static_cast<ssize_t>(obj->arrayData->elements.size());
+        CurrentStack().pop_back();
+        CurrentStack().emplace_back(lenSlot);
+        return;
+      }
+      if (obj->dictData != nullptr) {
+        Slot lenSlot;
+        lenSlot.type = SlotInt;
+        lenSlot.value.int_ = static_cast<ssize_t>(obj->dictData->entries.size());
+        CurrentStack().pop_back();
+        CurrentStack().emplace_back(lenSlot);
+        return;
+      }
+      if (obj->setData != nullptr) {
+        Slot lenSlot;
+        lenSlot.type = SlotInt;
+        lenSlot.value.int_ = static_cast<ssize_t>(obj->setData->members.size());
+        CurrentStack().pop_back();
+        CurrentStack().emplace_back(lenSlot);
+        return;
+      }
+    }
+  }
+
   if (objSlot.type == SlotTypeType) {
     if (attrName == "name") {
       Slot nameSlot = Slot::WrapString(objSlot.ext.gcStr_);
@@ -9180,7 +9220,210 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
 
         try {
 #ifdef __GNUC__
+          // Hot instruction fast path: inline to eliminate function call overhead
+          switch (instType) {
+            case Inst_IncLocalInt: goto do_hot_IncLocalInt;
+            case Inst_IncLocalFloat: goto do_hot_IncLocalFloat;
+            case Inst_ArithAddLocal: goto do_hot_ArithAddLocal;
+            case Inst_CompareLocalLocalJumpFalse: goto do_hot_CompareLocalLocalJumpFalse;
+            case Inst_LoadLocal: goto do_hot_LoadLocal;
+            case Inst_StoreLocal: goto do_hot_StoreLocal;
+            case Inst_Jump: goto do_hot_Jump;
+            default: break;
+          }
           goto *dispatch_table[instType];
+
+          // --- Inline hot instructions ---
+          do_hot_IncLocalInt: {
+            const auto localIndex = static_cast<size_t>(static_cast<uint64_t>(offset) >> 16);
+            const auto constIndex = static_cast<size_t>(static_cast<uint64_t>(offset) & 0xFFFFULL);
+            auto &lhs = LocalVars()[localIndex];
+            if (lhs.type == SlotInvalid) {
+              const auto &name = LocalSyms()[localIndex];
+              throw RuntimeError("error: variable '" + name + "' used before initialization.",
+                                 GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+            }
+            const auto &cons = consts()[constIndex];
+            lhs.value.int_ += cons.value.int_;
+          }
+          if (coroYieldRequested_) { break; }
+          if (moduleReturnedFlag_) { goto module_check; }
+          continue;
+
+          do_hot_IncLocalFloat: {
+            const auto localIndex = static_cast<size_t>(static_cast<uint64_t>(offset) >> 16);
+            const auto constIndex = static_cast<size_t>(static_cast<uint64_t>(offset) & 0xFFFFULL);
+            auto &lhs = LocalVars()[localIndex];
+            if (lhs.type == SlotInvalid) {
+              const auto &name = LocalSyms()[localIndex];
+              throw RuntimeError("error: variable '" + name + "' used before initialization.",
+                                 GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+            }
+            const auto &cons = consts()[constIndex];
+            if (cons.type == ConstType_int) {
+              lhs.value.float_ += static_cast<double>(cons.value.int_);
+            } else {
+              lhs.value.float_ += cons.value.float_;
+            }
+          }
+          if (coroYieldRequested_) { break; }
+          if (moduleReturnedFlag_) { goto module_check; }
+          continue;
+
+          do_hot_ArithAddLocal: {
+            // CHECK_IF_FAIL(a < LocalVars().size()); CHECK_IF_FAIL(b < LocalVars().size());
+            const auto a = static_cast<size_t>(static_cast<uint64_t>(offset) >> 16);
+            const auto b = static_cast<size_t>(static_cast<uint64_t>(offset) & 0xFFFFULL);
+            if (a >= LocalVars().size() || b >= LocalVars().size()) {
+              throw RuntimeError("error: internal VM error: ArithAddLocal index out of bounds", GetCurrentFileName(),
+                                 GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+            }
+            auto &lhs = LocalVars()[a];
+            auto &rhs = LocalVars()[b];
+            if (lhs.type == SlotInvalid) {
+              throw RuntimeError("error: variable '" + LocalSyms()[a] + "' used before initialization.",
+                                 GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+            }
+            if (rhs.type == SlotInvalid) {
+              throw RuntimeError("error: variable '" + LocalSyms()[b] + "' used before initialization.",
+                                 GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+            }
+            if (lhs.type == SlotInt && rhs.type == SlotInt) {
+              lhs.value.int_ += rhs.value.int_;
+            } else if (lhs.type == SlotFloat && rhs.type == SlotFloat) {
+              lhs.value.float_ += rhs.value.float_;
+            } else if (lhs.type == SlotInt && rhs.type == SlotFloat) {
+              lhs.type = SlotFloat;
+              lhs.value.float_ = static_cast<double>(lhs.value.int_) + rhs.value.float_;
+            } else if (lhs.type == SlotFloat && rhs.type == SlotInt) {
+              lhs.value.float_ += static_cast<double>(rhs.value.int_);
+            } else if (lhs.type == SlotString || rhs.type == SlotString) {
+              std::string result;
+              result.reserve(GetSlotStrLen(lhs) + GetSlotStrLen(rhs));
+              AppendSlotStr(lhs, result);
+              AppendSlotStr(rhs, result);
+              lhs = Slot::WrapString(stringPool_.StoreUnique(std::move(result)));
+            } else if (lhs.type == SlotObject && lhs.value.addr != nullptr &&
+                       static_cast<Object *>(lhs.value.addr)->arrayData != nullptr) {
+              CurrentStack().emplace_back(std::move(lhs));
+              CurrentStack().emplace_back(std::move(rhs));
+              InstBinaryAdd(0);
+              lhs = std::move(CurrentStack().back());
+              CurrentStack().pop_back();
+            } else {
+              throw RuntimeError("error: unsupported types for binary operation[+]: {" + ToString(lhs) + ", " +
+                                 ToString(rhs) + "}",
+                                 GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+            }
+          }
+          if (coroYieldRequested_) { break; }
+          if (moduleReturnedFlag_) { goto module_check; }
+          continue;
+
+          do_hot_CompareLocalLocalJumpFalse: {
+            const auto packed = static_cast<uint64_t>(offset);
+            const auto compareOp = static_cast<ssize_t>(packed >> 56);
+            const auto aIdx = static_cast<size_t>((packed >> 40) & 0xFFFFULL);
+            const auto bIdx = static_cast<size_t>((packed >> 24) & 0xFFFFULL);
+            const auto jumpTarget = static_cast<ssize_t>(packed & 0xFFFFFFULL);
+            if (aIdx >= LocalVars().size() || bIdx >= LocalVars().size()) {
+              throw RuntimeError("error: internal VM error: CompareLocalLocalJumpFalse index out of bounds",
+                                 GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+            }
+            const auto &lhs = LocalVars()[aIdx];
+            const auto &rhs = LocalVars()[bIdx];
+            if (lhs.type == SlotInvalid) {
+              throw RuntimeError("error: variable '" + LocalSyms()[aIdx] + "' used before initialization.",
+                                 GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+            }
+            if (rhs.type == SlotInvalid) {
+              throw RuntimeError("error: variable '" + LocalSyms()[bIdx] + "' used before initialization.",
+                                 GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+            }
+            bool res = CompareSlots(lhs, rhs, compareOp);
+            if (!res) {
+              frame_->pc = jumpTarget;
+              AnchorIP();
+            }
+          }
+          if (coroYieldRequested_) { break; }
+          if (moduleReturnedFlag_) { goto module_check; }
+          continue;
+
+          do_hot_LoadLocal: {
+            if (offset < 0 || static_cast<size_t>(offset) >= LocalVars().size()) {
+              throw RuntimeError("error: internal VM error: LoadLocal index out of bounds", GetCurrentFileName(),
+                                 GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+            }
+            auto &slot = LocalVars()[offset];
+            if (slot.type == SlotInvalid) {
+              const auto &name = LocalSyms()[offset];
+              Slot *found = FindLoadedName(name);
+              if (found != nullptr) {
+                CurrentStack().emplace_back(*found);
+                if (coroYieldRequested_) { break; }
+                if (moduleReturnedFlag_) { goto module_check; }
+                continue;
+              }
+              throw RuntimeError("error: variable '" + name + "' used before initialization.",
+                                 GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+            }
+            CurrentStack().emplace_back(slot);
+          }
+          if (coroYieldRequested_) { break; }
+          if (moduleReturnedFlag_) { goto module_check; }
+          continue;
+
+          do_hot_StoreLocal: {
+            if (offset < 0 || static_cast<size_t>(offset) >= LocalVars().size()) {
+              throw RuntimeError("error: internal VM error: StoreLocal index out of bounds", GetCurrentFileName(),
+                                 GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+            }
+            if (CurrentStack().empty()) {
+              throw RuntimeError("error: stack is empty.\nfail to store local.", GetCurrentFileName(),
+                                 GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+            }
+            LocalVars()[offset] = std::move(CurrentStack().back());
+            CurrentStack().pop_back();
+          }
+          if (coroYieldRequested_) { break; }
+          if (moduleReturnedFlag_) { goto module_check; }
+          continue;
+
+          do_hot_Jump: {
+            size_t prevPc = frame_->pc;
+            frame_->pc = offset;
+            AnchorIP();
+            if (jitEnabled_ && offset < static_cast<ssize_t>(prevPc)) {
+              uint64_t key = JitHotKey(frame_->code, static_cast<size_t>(offset));
+              if (jitTraceCache_.count(key) > 0) {
+                auto *trace = jitTraceCache_[key];
+                if (trace != nullptr && trace->isCompiled && trace->nativeCode != nullptr) {
+                  currentVmForJit_ = this;
+                  Slot *varsBase = frame_->vars.data();
+                  Frame *framePtr = frame_;
+                  auto traceEntry = reinterpret_cast<void (*)(Slot *, Frame *)>(trace->nativeCode + trace->nativeEntryOffset);
+                  traceEntry(varsBase, framePtr);
+                  AnchorIP();
+                }
+                // Fall through to continue (don't increment counters, don't return from RunCoroSlice)
+              } else {
+                uint64_t hotKey = JitHotKey(frame_->code, static_cast<size_t>(offset));
+                auto &counter = hotCounters_[hotKey];
+                ++counter;
+                if (counter == kHotThreshold && !jitRecording_) {
+                  jitRecording_ = true;
+                  if (jitRecorder_ == nullptr) {
+                    jitRecorder_ = new jit::TraceRecorder(*this);
+                  }
+                  jitRecorder_->Start(frame_->code, static_cast<size_t>(offset));
+                }
+              }
+            }
+          }
+          if (coroYieldRequested_) { break; }
+          if (moduleReturnedFlag_) { goto module_check; }
+          continue;
 
 #define INSTRUCTION(I)       \
   do_##I : Inst##I(offset);  \
