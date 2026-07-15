@@ -6971,34 +6971,14 @@ void VM::InstLoadAttr(ssize_t offset) {
     }
   }
 
-  uint64_t attrCacheKey = (static_cast<uint64_t>(obj->classCodeIndex) << 32) | static_cast<uint64_t>(offset);
-  auto attrCacheIt = codes_[frame_->code].attrLoadCache.find(attrCacheKey);
-  if (attrCacheIt != codes_[frame_->code].attrLoadCache.end() && attrCacheIt->second.obj == static_cast<void *>(obj)) {
-    Slot &cached = *static_cast<Slot *>(attrCacheIt->second.slotPtr);
-    if (cached.type != SlotInvalid) {
-      CurrentStack().pop_back();
-      CurrentStack().emplace_back(cached);
-      return;
-    }
-  }
-
   auto attrIter = obj->attrs.find(attrName);
   if (attrIter != obj->attrs.end() && attrIter->second.type != SlotInvalid) {
     if (attrIter->second.type != SlotVoid) {
-      // Populate attr load cache (slotPtr points into attrs map — stable under value modification)
-      Code::AttrCacheEntry entry;
-      entry.obj = static_cast<void *>(obj);
-      entry.slotPtr = static_cast<void *>(&attrIter->second);
-      codes_[frame_->code].attrLoadCache[attrCacheKey] = entry;
-      // Non-void attr: return immediately
       CurrentStack().pop_back();
       CurrentStack().emplace_back(attrIter->second);
       LOG_OUT << "Loaded attr: " << attrName << " = " << ToString(attrIter->second);
       return;
     }
-    // Void attr: fall through to hierarchy search — if hierarchy finds
-    // a match (e.g. nested class inherited from parent), use that instead.
-    // If hierarchy finds nothing, return void below.
   }
 
   // Attribute not found or void — search class hierarchy (inherited nested classes)
