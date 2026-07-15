@@ -308,6 +308,7 @@ void TraceCompiler::CompileNode(const IrNode &node, size_t nodeIndex) {
     case IR_CALL_RUNTIME: CompileCallRuntime(node); break;
     case IR_LOAD_SUBSCRIPT_INT: CompileLoadSubscriptInt(node, result); break;
     case IR_LOAD_SUBSCRIPT_FLOAT: CompileLoadSubscriptFloat(node, result); break;
+    case IR_LOAD_ATTR: CompileLoadAttr(node, result); break;
     default: break;
   }
 }
@@ -796,6 +797,88 @@ void TraceCompiler::CompileLoadSubscriptFloat(const IrNode &node, IrRef result) 
 
   // Result on stack: (9*8 + kTotalSub) - kResultOff = (72+56)-48 = 80 bytes below RSP
   EmitMovsdXmmMem(resultXmm, X86Emitter::RSP, -80);
+}
+
+void TraceCompiler::CompileLoadAttr(const IrNode &node, IrRef result) {
+  X86Emitter::Reg objReg = GetGpReg(node.operandA);
+  ssize_t flatIdx = node.constIntVal;
+
+  if (node.resultType == IR_FLOAT) {
+    // Float attr load — save GP + XMM caller-saved regs
+    emitter_.EmitPushReg(X86Emitter::RAX);
+    emitter_.EmitPushReg(X86Emitter::RCX);
+    emitter_.EmitPushReg(X86Emitter::RDX);
+    emitter_.EmitPushReg(X86Emitter::RSI);
+    emitter_.EmitPushReg(X86Emitter::RDI);
+    emitter_.EmitPushReg(X86Emitter::R8);
+    emitter_.EmitPushReg(X86Emitter::R9);
+    emitter_.EmitPushReg(X86Emitter::R10);
+    emitter_.EmitPushReg(X86Emitter::R11);
+    static const int kXmmSaveOff = 0;
+    static const int kResultOff = 48;
+    static const int kTotalSub = 56;
+    emitter_.EmitSubRegImm32(X86Emitter::RSP, kTotalSub);
+    EmitMovsdMemXmm(X86Emitter::RSP, kXmmSaveOff + 0, X86Emitter::XMM0);
+    EmitMovsdMemXmm(X86Emitter::RSP, kXmmSaveOff + 8, X86Emitter::XMM1);
+    EmitMovsdMemXmm(X86Emitter::RSP, kXmmSaveOff + 16, X86Emitter::XMM2);
+    EmitMovsdMemXmm(X86Emitter::RSP, kXmmSaveOff + 24, X86Emitter::XMM3);
+    EmitMovsdMemXmm(X86Emitter::RSP, kXmmSaveOff + 32, X86Emitter::XMM4);
+    EmitMovsdMemXmm(X86Emitter::RSP, kXmmSaveOff + 40, X86Emitter::XMM5);
+    emitter_.EmitMovRegReg(X86Emitter::RDI, objReg);
+    emitter_.EmitMovRegImm64(X86Emitter::RSI, static_cast<uint64_t>(flatIdx));
+    emitter_.EmitLeaRegRegImm8(X86Emitter::RDX, X86Emitter::RSP, kResultOff);
+    emitter_.EmitMovRegImm64(X86Emitter::RAX, reinterpret_cast<uint64_t>(JitLoadAttrFloat));
+    emitter_.EmitCallReg(X86Emitter::RAX);
+    EmitMovsdMemXmm(X86Emitter::RSP, kResultOff, X86Emitter::XMM0);
+    EmitMovsdXmmMem(X86Emitter::XMM0, X86Emitter::RSP, kXmmSaveOff + 0);
+    EmitMovsdXmmMem(X86Emitter::XMM1, X86Emitter::RSP, kXmmSaveOff + 8);
+    EmitMovsdXmmMem(X86Emitter::XMM2, X86Emitter::RSP, kXmmSaveOff + 16);
+    EmitMovsdXmmMem(X86Emitter::XMM3, X86Emitter::RSP, kXmmSaveOff + 24);
+    EmitMovsdXmmMem(X86Emitter::XMM4, X86Emitter::RSP, kXmmSaveOff + 32);
+    EmitMovsdXmmMem(X86Emitter::XMM5, X86Emitter::RSP, kXmmSaveOff + 40);
+    emitter_.EmitAddRegImm32(X86Emitter::RSP, kTotalSub);
+    emitter_.EmitPopReg(X86Emitter::R11);
+    emitter_.EmitPopReg(X86Emitter::R10);
+    emitter_.EmitPopReg(X86Emitter::R9);
+    emitter_.EmitPopReg(X86Emitter::R8);
+    emitter_.EmitPopReg(X86Emitter::RDI);
+    emitter_.EmitPopReg(X86Emitter::RSI);
+    emitter_.EmitPopReg(X86Emitter::RDX);
+    emitter_.EmitPopReg(X86Emitter::RCX);
+    emitter_.EmitPopReg(X86Emitter::RAX);
+    X86Emitter::XmmReg resultXmm = AllocXmmReg(result);
+    EmitMovsdXmmMem(resultXmm, X86Emitter::RSP, -80);
+  } else {
+    // Int attr load
+    emitter_.EmitPushReg(X86Emitter::RAX);
+    emitter_.EmitPushReg(X86Emitter::RCX);
+    emitter_.EmitPushReg(X86Emitter::RDX);
+    emitter_.EmitPushReg(X86Emitter::RSI);
+    emitter_.EmitPushReg(X86Emitter::RDI);
+    emitter_.EmitPushReg(X86Emitter::R8);
+    emitter_.EmitPushReg(X86Emitter::R9);
+    emitter_.EmitPushReg(X86Emitter::R10);
+    emitter_.EmitPushReg(X86Emitter::R11);
+    emitter_.EmitSubRegImm32(X86Emitter::RSP, 8);
+    emitter_.EmitMovRegReg(X86Emitter::RDI, objReg);
+    emitter_.EmitMovRegImm64(X86Emitter::RSI, static_cast<uint64_t>(flatIdx));
+    emitter_.EmitLeaRegRegImm8(X86Emitter::RDX, X86Emitter::RSP, 0);
+    emitter_.EmitMovRegImm64(X86Emitter::RAX, reinterpret_cast<uint64_t>(JitLoadAttrInt));
+    emitter_.EmitCallReg(X86Emitter::RAX);
+    emitter_.EmitMovMemReg(X86Emitter::RSP, 0, X86Emitter::RAX);
+    emitter_.EmitAddRegImm32(X86Emitter::RSP, 8);
+    emitter_.EmitPopReg(X86Emitter::R11);
+    emitter_.EmitPopReg(X86Emitter::R10);
+    emitter_.EmitPopReg(X86Emitter::R9);
+    emitter_.EmitPopReg(X86Emitter::R8);
+    emitter_.EmitPopReg(X86Emitter::RDI);
+    emitter_.EmitPopReg(X86Emitter::RSI);
+    emitter_.EmitPopReg(X86Emitter::RDX);
+    emitter_.EmitPopReg(X86Emitter::RCX);
+    emitter_.EmitPopReg(X86Emitter::RAX);
+    X86Emitter::Reg resultReg = AllocGpReg(result);
+    emitter_.EmitMovRegMem(resultReg, X86Emitter::RSP, -80);
+  }
 }
 
 void TraceCompiler::EmitSideExitStubs() {

@@ -153,9 +153,25 @@ struct Code {
   // Populated at runtime by InstCallMethodImm cache miss; checked on subsequent calls.
   // Not serialized — rebuilt per session.
   std::unordered_map<uint64_t, size_t> methodCallCache;
+  // AttrLoad cache entry: cached pointer to Slot in a specific object's attrs map.
+  // Uses void* to avoid cross-namespace type issues (Code lives in compiler:: namespace,
+  // Object/Slot live in vm:: namespace).
+  struct AttrCacheEntry {
+    void *obj;
+    void *slotPtr;
+  };
+  // Inline attribute load cache: (classCodeIndex << 32) | attrNameSymIdx -> slot pointer.
+  // Populated at runtime by InstLoadAttr cache miss; checked on subsequent calls.
+  mutable std::unordered_map<uint64_t, AttrCacheEntry> attrLoadCache;
   // Cross-module base class info: (moduleName, classCodeIndexInModuleCodes)
   // Used when a parent class is defined in another .al file (cross-file inheritance).
   std::vector<std::pair<std::string, size_t>> crossModuleBaseClasses;
+  // Attribute name to flat index mapping for class codes (index in symbols[]).
+  // Populated during class compilation.
+  std::unordered_map<std::string, size_t> attrNameToFlatIndex;
+  // For method codes: maps symbol pool index (used as LoadAttr offset)
+  // to the class flat attr index. Populated during method body compilation.
+  std::unordered_map<ssize_t, size_t> symIdxToFlatAttrIndex;
 };
 typedef Code *CodePtr;
 

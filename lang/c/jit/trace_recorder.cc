@@ -1094,6 +1094,53 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
       return true;
     }
 
+    case Inst_LoadAttr: {
+      if (vm_.CurrentStack().empty()) {
+        Abort();
+        return false;
+      }
+      const auto &objSlot = vm_.CurrentStack().back();
+      if (objSlot.type != lang::vm::SlotObject || objSlot.value.addr == nullptr) {
+        Abort();
+        return false;
+      }
+      auto *obj = static_cast<lang::vm::Object *>(objSlot.value.addr);
+      if (obj->flatAttrs.empty()) {
+        Abort();
+        return false;
+      }
+      // Check for compile-time-known flat attr index
+      auto flatIt = vm_.codes()[vm_.frame_->code].symIdxToFlatAttrIndex.find(offset);
+      if (flatIt == vm_.codes()[vm_.frame_->code].symIdxToFlatAttrIndex.end()) {
+        Abort();
+        return false;
+      }
+      size_t flatIdx = flatIt->second;
+      if (flatIdx >= obj->flatAttrs.size()) {
+        Abort();
+        return false;
+      }
+      const auto &attrSlot = obj->flatAttrs[flatIdx];
+      JitSlotType attrJitType = SlotTypeToJitSlotType(attrSlot.type);
+      if (attrJitType != JitSlotInt && attrJitType != JitSlotFloat) {
+        Abort();
+        return false;
+      }
+      if (stackRefMap_.empty()) {
+        Abort();
+        return false;
+      }
+      IrRef objRef = PopStack();
+      IrType resultType = (attrJitType == JitSlotInt) ? IR_INT : IR_FLOAT;
+      IrRef resultRef = NewRef(resultType);
+      AddNode(IR_LOAD_ATTR, resultType, objRef, IrRef(),
+              static_cast<ssize_t>(flatIdx), 0.0, 0, 0, 0, 0, 0,
+              JitSlotInvalid, currentPc_, startCodeIndex_);
+      PushStack(resultRef);
+      traceLength_++;
+      return true;
+    }
+
     default: {
       Abort();
       return false;

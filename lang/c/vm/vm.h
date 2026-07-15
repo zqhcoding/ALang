@@ -443,6 +443,10 @@ struct Object {
   Dict *dictData{nullptr};                      // Optional dict data for dict objects
   Set *setData{nullptr};                        // Optional set data for set objects
   WaitGroupData *waitData{nullptr};             // Optional waitGroup data
+  // Flat attribute array for class instances — indexed by attribute position
+  // in the class Code's symbols vector. Populated during InstNewObject and
+  // kept in sync with attrs map. GC-traced alongside attrs.
+  std::vector<Slot> flatAttrs;
 };
 
 using Argument = Slot;  // Argument is also a Slot.

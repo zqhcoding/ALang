@@ -6763,6 +6763,12 @@ void VM::InstNewObject(ssize_t offset) {
   Slot objSlot = Slot::WrapObject(obj);
   GcUnref(reinterpret_cast<GcHeader *>(obj));
 
+  // Populate flat attr array (indexed by position in class symbols)
+  obj->flatAttrs.resize(classCode.symbols.size());
+  for (size_t i = 0; i < classVars.size() && i < classCode.symbols.size(); ++i) {
+    obj->flatAttrs[i] = classVars[i];
+  }
+
   // Copy vars to object attributes
   for (size_t i = 0; i < classVars.size() && i < classCode.symbols.size(); ++i) {
     const std::string &attrName = classCode.symbols[i];
@@ -6952,9 +6958,38 @@ void VM::InstLoadAttr(ssize_t offset) {
     return;
   }
 
+  // Flat attr array fast path (compile-time-known index, works across objects)
+  if (!obj->flatAttrs.empty()) {
+    auto flatIt = codes_[frame_->code].symIdxToFlatAttrIndex.find(offset);
+    if (flatIt != codes_[frame_->code].symIdxToFlatAttrIndex.end()) {
+      size_t flatIdx = flatIt->second;
+      if (flatIdx < obj->flatAttrs.size()) {
+        CurrentStack().pop_back();
+        CurrentStack().emplace_back(obj->flatAttrs[flatIdx]);
+        return;
+      }
+    }
+  }
+
+  uint64_t attrCacheKey = (static_cast<uint64_t>(obj->classCodeIndex) << 32) | static_cast<uint64_t>(offset);
+  auto attrCacheIt = codes_[frame_->code].attrLoadCache.find(attrCacheKey);
+  if (attrCacheIt != codes_[frame_->code].attrLoadCache.end() && attrCacheIt->second.obj == static_cast<void *>(obj)) {
+    Slot &cached = *static_cast<Slot *>(attrCacheIt->second.slotPtr);
+    if (cached.type != SlotInvalid) {
+      CurrentStack().pop_back();
+      CurrentStack().emplace_back(cached);
+      return;
+    }
+  }
+
   auto attrIter = obj->attrs.find(attrName);
   if (attrIter != obj->attrs.end() && attrIter->second.type != SlotInvalid) {
     if (attrIter->second.type != SlotVoid) {
+      // Populate attr load cache (slotPtr points into attrs map — stable under value modification)
+      Code::AttrCacheEntry entry;
+      entry.obj = static_cast<void *>(obj);
+      entry.slotPtr = static_cast<void *>(&attrIter->second);
+      codes_[frame_->code].attrLoadCache[attrCacheKey] = entry;
       // Non-void attr: return immediately
       CurrentStack().pop_back();
       CurrentStack().emplace_back(attrIter->second);
@@ -7061,6 +7096,17 @@ void VM::InstStoreAttr(ssize_t offset) {
   CheckPrivateAccess(obj, attrName);
 
   obj->attrs[attrName] = valueSlot;
+
+  // Keep flat attr array in sync
+  if (!obj->flatAttrs.empty()) {
+    auto flatIt = codes_[frame_->code].symIdxToFlatAttrIndex.find(offset);
+    if (flatIt != codes_[frame_->code].symIdxToFlatAttrIndex.end()) {
+      size_t flatIdx = flatIt->second;
+      if (flatIdx < obj->flatAttrs.size()) {
+        obj->flatAttrs[flatIdx] = valueSlot;
+      }
+    }
+  }
 
   // Pop both value and object
   CurrentStack().pop_back();  // pop object

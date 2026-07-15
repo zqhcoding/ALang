@@ -12,6 +12,9 @@ void JitSideExitHandler(size_t codeIndex, uint32_t pc, uint32_t exitId);
 int64_t JitLoadSubscriptInt(int64_t entityPtr, int64_t index, int32_t *status);
 double JitLoadSubscriptFloat(int64_t entityPtr, int64_t index, int32_t *status);
 
+int64_t JitLoadAttrInt(int64_t objPtr, int64_t flatIdx, int32_t *status);
+double JitLoadAttrFloat(int64_t objPtr, int64_t flatIdx, int32_t *status);
+
 }  // namespace jit
 }  // namespace lang
 

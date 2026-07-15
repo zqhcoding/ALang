@@ -78,6 +78,7 @@ struct TraceCompiler {
   void CompileCallRuntime(const IrNode &node);
   void CompileLoadSubscriptInt(const IrNode &node, IrRef result);
   void CompileLoadSubscriptFloat(const IrNode &node, IrRef result);
+  void CompileLoadAttr(const IrNode &node, IrRef result);
 
   X86Emitter::Reg AllocGpReg(IrRef ref);
   X86Emitter::XmmReg AllocXmmReg(IrRef ref);

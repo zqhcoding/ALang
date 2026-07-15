@@ -148,6 +148,9 @@ void GcCollector::TraceObject(GcHeader *obj) {
       for (auto &[_, v] : o->attrs) {
         TraceSlot(v);
       }
+      for (auto &v : o->flatAttrs) {
+        TraceSlot(v);
+      }
       if (o->arrayData != nullptr) {
         TraceObject(&o->arrayData->header);
       }
@@ -272,6 +275,13 @@ void GcCollector::UnrefChildSlots(GcHeader *obj) {
         }
         v.type = SlotInvalid;
       }
+      for (auto &v : o->flatAttrs) {
+        GcHeader *h = v.GcPtr();
+        if (h != nullptr && h->type == GcType_String && h->refcount > 0) {
+          --h->refcount;
+        }
+        v.type = SlotInvalid;
+      }
       o->arrayData = nullptr;
       o->dictData = nullptr;
       o->setData = nullptr;
@@ -376,6 +386,9 @@ void GcCollector::ClearChildSlots(GcHeader *obj) {
     case GcType_Object: {
       auto *o = reinterpret_cast<Object *>(obj);
       for (auto &[_, v] : o->attrs) {
+        v.type = SlotInvalid;
+      }
+      for (auto &v : o->flatAttrs) {
         v.type = SlotInvalid;
       }
       o->arrayData = nullptr;

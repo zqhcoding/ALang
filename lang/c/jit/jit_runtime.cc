@@ -50,5 +50,27 @@ double JitLoadSubscriptFloat(int64_t entityPtr, int64_t index, int32_t *status) 
   return arr->elements[static_cast<size_t>(index)].value.float_;
 }
 
+int64_t JitLoadAttrInt(int64_t objPtr, int64_t flatIdx, int32_t *status) {
+  using lang::vm::Object;
+  Object *obj = reinterpret_cast<Object *>(objPtr);
+  if (obj == nullptr || flatIdx < 0 || static_cast<size_t>(flatIdx) >= obj->flatAttrs.size()) {
+    *status = 1;
+    return 0;
+  }
+  *status = 0;
+  return obj->flatAttrs[static_cast<size_t>(flatIdx)].value.int_;
+}
+
+double JitLoadAttrFloat(int64_t objPtr, int64_t flatIdx, int32_t *status) {
+  using lang::vm::Object;
+  Object *obj = reinterpret_cast<Object *>(objPtr);
+  if (obj == nullptr || flatIdx < 0 || static_cast<size_t>(flatIdx) >= obj->flatAttrs.size()) {
+    *status = 1;
+    return 0.0;
+  }
+  *status = 0;
+  return obj->flatAttrs[static_cast<size_t>(flatIdx)].value.float_;
+}
+
 }  // namespace jit
 }  // namespace lang

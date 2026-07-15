@@ -603,6 +603,13 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
           AddInstruction(loadThis);
           // Store attribute: this.attr = value
           ssize_t attrIndex = AddSymbol(targetName);
+           // Record flat attr index (foundCodeIndex is the class code index)
+           {
+            auto _flatIter = codes_[foundCodeIndex].attrNameToFlatIndex.find(targetName);
+            if (_flatIter != codes_[foundCodeIndex].attrNameToFlatIndex.end()) {
+              codes_[CurrentCodeIndex()].symIdxToFlatAttrIndex[attrIndex] = _flatIter->second;
+            }
+          }
           MarkClassAttrRef(targetName);
           InstCall storeAttr = {.inst = Inst_StoreAttr,
                                 .offset = attrIndex,
@@ -906,6 +913,15 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
         const auto &attrName = *attr->expr.Name.identifier;
         ssize_t attrIndex = AddSymbol(attrName);
         if (entity->type == ExprType_Name && *entity->expr.Name.identifier == "this") {
+          {
+            size_t _classIdx = CurrentCode().parentClassCodeIndex;
+            if (_classIdx > 0 && _classIdx < codes_.size() && codes_[_classIdx].type == CodeClass) {
+              auto _flatIter = codes_[_classIdx].attrNameToFlatIndex.find(attrName);
+              if (_flatIter != codes_[_classIdx].attrNameToFlatIndex.end()) {
+                codes_[CurrentCodeIndex()].symIdxToFlatAttrIndex[attrIndex] = _flatIter->second;
+              }
+            }
+          }
           MarkClassAttrRef(attrName);
         }
         InstCall storeAttr = {.inst = Inst_StoreAttr,
@@ -1081,6 +1097,15 @@ bool Compiler::CompileMultiAssign(StmtConstPtr stmt) {
         const auto &attrName = *target->expr.Attribute.attribute->expr.Name.identifier;
         ssize_t attrIndex = AddSymbol(attrName);
         if (maEntity->type == ExprType_Name && *maEntity->expr.Name.identifier == "this") {
+          {
+            size_t _classIdx = CurrentCode().parentClassCodeIndex;
+            if (_classIdx > 0 && _classIdx < codes_.size() && codes_[_classIdx].type == CodeClass) {
+              auto _flatIter = codes_[_classIdx].attrNameToFlatIndex.find(attrName);
+              if (_flatIter != codes_[_classIdx].attrNameToFlatIndex.end()) {
+                codes_[CurrentCodeIndex()].symIdxToFlatAttrIndex[attrIndex] = _flatIter->second;
+              }
+            }
+          }
           MarkClassAttrRef(attrName);
         }
         InstCall storeAttr = {.inst = Inst_StoreAttr,
@@ -1270,6 +1295,15 @@ bool Compiler::CompileAugAssign(StmtConstPtr stmt) {
                                .colLen = targetColLen};
           AddInstruction(loadThis);
           ssize_t attrIndex = AddSymbol(name);
+          {
+            size_t _classIdx = CurrentCode().parentClassCodeIndex;
+            if (_classIdx > 0 && _classIdx < codes_.size() && codes_[_classIdx].type == CodeClass) {
+              auto _flatIter = codes_[_classIdx].attrNameToFlatIndex.find(name);
+              if (_flatIter != codes_[_classIdx].attrNameToFlatIndex.end()) {
+                codes_[CurrentCodeIndex()].symIdxToFlatAttrIndex[attrIndex] = _flatIter->second;
+              }
+            }
+          }
           InstCall storeAttr = {.inst = Inst_StoreAttr,
                                 .offset = attrIndex,
                                 .lineno = lineno,
@@ -1333,6 +1367,15 @@ bool Compiler::CompileAugAssign(StmtConstPtr stmt) {
       const auto &attrName = *attr->expr.Name.identifier;
       ssize_t attrIndex = AddSymbol(attrName);
       if (obj->type == ExprType_Name && *obj->expr.Name.identifier == "this") {
+        {
+          size_t _classIdx = CurrentCode().parentClassCodeIndex;
+          if (_classIdx > 0 && _classIdx < codes_.size() && codes_[_classIdx].type == CodeClass) {
+            auto _flatIter = codes_[_classIdx].attrNameToFlatIndex.find(attrName);
+            if (_flatIter != codes_[_classIdx].attrNameToFlatIndex.end()) {
+              codes_[CurrentCodeIndex()].symIdxToFlatAttrIndex[attrIndex] = _flatIter->second;
+            }
+          }
+        }
         MarkClassAttrRef(attrName);
       }
       InstCall storeAttr = {.inst = Inst_StoreAttr,
@@ -2540,6 +2583,11 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
   outerScopeSymbolIndex_.pop_back();
   classAttrRefs_.pop_back();
   globalRefNames_.pop_back();
+
+  // Populate class attrNameToFlatIndex from symbol pool
+  for (size_t _i = 0; _i < codes_[classCodeIndex].symbols.size(); ++_i) {
+    codes_[classCodeIndex].attrNameToFlatIndex[codes_[classCodeIndex].symbols[_i]] = _i;
+  }
 
   LOG_OUT << "Class " << className << " compiled: " << classAttrs.size() << " attributes";
 
@@ -4527,6 +4575,15 @@ bool Compiler::CompileAttribute(ExprConstPtr expr) {
       if (attr->type == ExprType_Name) {
         const auto &attrName = *attr->expr.Name.identifier;
         ssize_t attrIndex = AddSymbol(attrName);
+        {
+          size_t _classIdx = CurrentCode().parentClassCodeIndex;
+          if (_classIdx > 0 && _classIdx < codes_.size() && codes_[_classIdx].type == CodeClass) {
+            auto _flatIter = codes_[_classIdx].attrNameToFlatIndex.find(attrName);
+            if (_flatIter != codes_[_classIdx].attrNameToFlatIndex.end()) {
+              codes_[CurrentCodeIndex()].symIdxToFlatAttrIndex[attrIndex] = _flatIter->second;
+            }
+          }
+        }
         MarkClassAttrRef(attrName);
         InstCall loadAttr = {.inst = Inst_LoadAttr,
                              .offset = attrIndex,
@@ -6525,6 +6582,13 @@ bool Compiler::CompileName(ExprConstPtr expr) {
                              .colLen = nameColLen};
         AddInstruction(loadThis);
         ssize_t attrIndex = AddSymbol(name);
+        // Record flat attr index (classIdx already resolved above)
+        {
+          auto _flatIter = codes_[classIdx].attrNameToFlatIndex.find(name);
+          if (_flatIter != codes_[classIdx].attrNameToFlatIndex.end()) {
+            codes_[CurrentCodeIndex()].symIdxToFlatAttrIndex[attrIndex] = _flatIter->second;
+          }
+        }
         MarkClassAttrRef(name);
         InstCall loadAttr = {.inst = Inst_LoadAttr,
                              .offset = attrIndex,
