@@ -56,8 +56,8 @@ struct TraceRecorder {
   IrRef RecordSlotStackTop(JitSlotType expectedType);
 
   IrRef EmitGuardType(uint32_t varIndex, JitSlotType expectedType);
-  IrRef EmitGuardCmpInt(IrRef a, IrRef b, IrOpcode cmpOp);
-  IrRef EmitGuardCmpFloat(IrRef a, IrRef b, IrOpcode cmpOp);
+  IrRef EmitGuardCmpInt(IrRef a, IrRef b, IrOpcode cmpOp, size_t exitPc);
+  IrRef EmitGuardCmpFloat(IrRef a, IrRef b, IrOpcode cmpOp, size_t exitPc);
   IrRef EmitGuardNoOverflow(IrRef result, IrRef a, IrRef b);
 
   IrNode &AddNode(IrOpcode opcode, IrType resultType, IrRef a = IrRef(),

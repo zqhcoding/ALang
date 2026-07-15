@@ -166,10 +166,10 @@ struct Trace {
         traceId(0) {}
 
   ~Trace() {
-    if (nativeCode != nullptr) {
+    if (nativeCode != nullptr && nativeCodeSize > 0) {
       munmap(nativeCode, nativeCodeSize);
-      nativeCode = nullptr;
     }
+    nativeCode = nullptr;
   }
 };
 

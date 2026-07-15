@@ -33,6 +33,7 @@ static uint32_t JitSlotTypeToSlotTypeVal(JitSlotType jt) {
 static const X86Emitter::Reg kGpRegPool[] = {
   X86Emitter::RAX, X86Emitter::RCX, X86Emitter::RDX,
   X86Emitter::RSI, X86Emitter::RDI, X86Emitter::R8,
+  X86Emitter::R9, X86Emitter::R10, X86Emitter::R11,
 };
 
 static const X86Emitter::XmmReg kXmmRegPool[] = {
@@ -53,7 +54,9 @@ X86Emitter::Reg TraceCompiler::AllocGpReg(IrRef ref) {
     return it->second;
   }
   if (nextGpReg_ >= kMaxGpRegs) {
-    nextGpReg_ = 0;
+    fprintf(stderr, "JIT: GP register pool exhausted (%u refs, %u regs). Aborting trace.\n",
+            static_cast<uint32_t>(irRefToGpReg_.size()), kMaxGpRegs);
+    abort();
   }
   X86Emitter::Reg reg = kGpRegPool[nextGpReg_++];
   irRefToGpReg_[ref.id] = reg;
@@ -66,7 +69,8 @@ X86Emitter::XmmReg TraceCompiler::AllocXmmReg(IrRef ref) {
     return it->second;
   }
   if (nextXmmReg_ >= kMaxXmmRegs) {
-    nextXmmReg_ = 0;
+    fprintf(stderr, "JIT: XMM register pool exhausted. Aborting trace.\n");
+    abort();
   }
   X86Emitter::XmmReg reg = kXmmRegPool[nextXmmReg_++];
   irRefToXmmReg_[ref.id] = reg;

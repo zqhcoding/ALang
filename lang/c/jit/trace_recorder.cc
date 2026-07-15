@@ -179,16 +179,16 @@ IrRef TraceRecorder::EmitGuardType(uint32_t varIndex, JitSlotType expectedType) 
   return guardRef;
 }
 
-IrRef TraceRecorder::EmitGuardCmpInt(IrRef a, IrRef b, IrOpcode cmpOp) {
-  SideExit &exit = NewSideExit(startCodeIndex_, currentPc_ > 0 ? currentPc_ - 1 : 0);
+IrRef TraceRecorder::EmitGuardCmpInt(IrRef a, IrRef b, IrOpcode cmpOp, size_t exitPc) {
+  SideExit &exit = NewSideExit(startCodeIndex_, exitPc);
   IrRef guardRef = NewRef(IR_BOOL);
   AddNode(IR_GUARD_CMP, IR_BOOL, a, b, 0, 0.0, 0, 0, static_cast<uint32_t>(cmpOp), exit.exitId, 0,
           JitSlotInvalid, currentPc_, startCodeIndex_);
   return guardRef;
 }
 
-IrRef TraceRecorder::EmitGuardCmpFloat(IrRef a, IrRef b, IrOpcode cmpOp) {
-  SideExit &exit = NewSideExit(startCodeIndex_, currentPc_ > 0 ? currentPc_ - 1 : 0);
+IrRef TraceRecorder::EmitGuardCmpFloat(IrRef a, IrRef b, IrOpcode cmpOp, size_t exitPc) {
+  SideExit &exit = NewSideExit(startCodeIndex_, exitPc);
   IrRef guardRef = NewRef(IR_BOOL);
   AddNode(IR_GUARD_CMP, IR_BOOL, a, b, 0, 0.0, 0, 0, static_cast<uint32_t>(cmpOp), exit.exitId, 0,
           JitSlotInvalid, currentPc_, startCodeIndex_);
@@ -605,14 +605,16 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
           Abort();
           return false;
         }
-        EmitGuardCmpInt(lhsRef, rhsRef, cmpOp);
+        size_t jumpTarget = static_cast<size_t>(offset & 0xFFFFFFFFLL);
+        EmitGuardCmpInt(lhsRef, rhsRef, cmpOp, jumpTarget);
       } else if (lhsRef.type == IR_FLOAT && rhsRef.type == IR_FLOAT) {
         IrOpcode cmpOp = CompareOpToIrCmpFloat(compareOp);
         if (cmpOp == IR_NOP) {
           Abort();
           return false;
         }
-        EmitGuardCmpFloat(lhsRef, rhsRef, cmpOp);
+        size_t jumpTarget = static_cast<size_t>(offset & 0xFFFFFFFFLL);
+        EmitGuardCmpFloat(lhsRef, rhsRef, cmpOp, jumpTarget);
       } else {
         Abort();
         return false;
@@ -660,14 +662,16 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
           Abort();
           return false;
         }
-        EmitGuardCmpInt(localRef, constRef, cmpOp);
+        size_t jumpTarget = static_cast<size_t>(packed & 0xFFFFFFULL);
+        EmitGuardCmpInt(localRef, constRef, cmpOp, jumpTarget);
       } else if (localRef.type == IR_FLOAT && constRef.type == IR_FLOAT) {
         IrOpcode cmpOp = CompareOpToIrCmpFloat(compareOp);
         if (cmpOp == IR_NOP) {
           Abort();
           return false;
         }
-        EmitGuardCmpFloat(localRef, constRef, cmpOp);
+        size_t jumpTarget = static_cast<size_t>(packed & 0xFFFFFFULL);
+        EmitGuardCmpFloat(localRef, constRef, cmpOp, jumpTarget);
       } else {
         Abort();
         return false;
@@ -718,14 +722,16 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
           Abort();
           return false;
         }
-        EmitGuardCmpInt(aRef, bRef, cmpOp);
+        size_t jumpTarget = static_cast<size_t>(packed & 0xFFFFFFULL);
+        EmitGuardCmpInt(aRef, bRef, cmpOp, jumpTarget);
       } else if (aRef.type == IR_FLOAT && bRef.type == IR_FLOAT) {
         IrOpcode cmpOp = CompareOpToIrCmpFloat(compareOp);
         if (cmpOp == IR_NOP) {
           Abort();
           return false;
         }
-        EmitGuardCmpFloat(aRef, bRef, cmpOp);
+        size_t jumpTarget = static_cast<size_t>(packed & 0xFFFFFFULL);
+        EmitGuardCmpFloat(aRef, bRef, cmpOp, jumpTarget);
       } else {
         Abort();
         return false;

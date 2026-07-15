@@ -80,10 +80,10 @@ void X86Emitter::EmitSubRegReg(Reg dst, Reg src) {
 }
 
 void X86Emitter::EmitImulRegReg(Reg dst, Reg src) {
-  EmitRexW(true, src >= 8, false, dst >= 8);
+  EmitRexW(true, dst >= 8, false, src >= 8);
   EmitByte(0x0F);
   EmitByte(0xAF);
-  EmitByte(ModRM(3, src, dst));
+  EmitByte(ModRM(3, dst, src));
 }
 
 void X86Emitter::EmitIdivReg(Reg src) {

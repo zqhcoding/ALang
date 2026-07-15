@@ -717,6 +717,12 @@ COMPARE_OP(<=)
       }                                                                                                               \
     }                                                                                                                 \
     if (JumpCond) {                                                                                                   \
+      if (jitRecording_ && jitRecorder_ != nullptr) {                                                                 \
+        uint64_t hotKey = JitHotKey(frame_->code, static_cast<size_t>(jitRecorder_->startPc_));                      \
+        hotCounters_[hotKey] = kHotThreshold - 1;                                                                     \
+        jitRecording_ = false;                                                                                        \
+        jitRecorder_->Abort();                                                                                        \
+      }                                                                                                               \
       frame_->pc = jumpTarget;                                                                                        \
       AnchorIP();                                                                                                     \
     }                                                                                                                 \
@@ -9665,6 +9671,12 @@ void VM::InstCompareLocalConstJumpFalse(ssize_t offset) {
   }
 
   if (!res) {
+    if (jitRecording_ && jitRecorder_ != nullptr) {
+      uint64_t hotKey = JitHotKey(frame_->code, static_cast<size_t>(jitRecorder_->startPc_));
+      hotCounters_[hotKey] = kHotThreshold - 1;
+      jitRecording_ = false;
+      jitRecorder_->Abort();
+    }
     frame_->pc = jumpTarget;
     AnchorIP();
   }
@@ -10175,6 +10187,12 @@ void __attribute__((always_inline)) VM::InstCompareLocalLocalJumpFalse(ssize_t o
   bool res = CompareSlots(lhs, rhs, compareOp);
 
   if (!res) {
+    if (jitRecording_ && jitRecorder_ != nullptr) {
+      uint64_t hotKey = JitHotKey(frame_->code, static_cast<size_t>(jitRecorder_->startPc_));
+      hotCounters_[hotKey] = kHotThreshold - 1;
+      jitRecording_ = false;
+      jitRecorder_->Abort();
+    }
     frame_->pc = jumpTarget;
     AnchorIP();
   }
