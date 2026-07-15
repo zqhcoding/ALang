@@ -6444,6 +6444,13 @@ void VM::HandleJitSideExit(size_t codeIndex, uint32_t pc, uint32_t exitId) {
   frame_->pc = pc;
   AnchorIP();
   jitRecording_ = false;
+  uint64_t key = JitHotKey(codeIndex, static_cast<size_t>(pc));
+  auto it = jitTraceCache_.find(key);
+  if (it != jitTraceCache_.end()) {
+    delete it->second;
+    jitTraceCache_.erase(it);
+  }
+  hotCounters_.erase(key);
 }
 
 void VM::InstCallDirect(ssize_t offset) {

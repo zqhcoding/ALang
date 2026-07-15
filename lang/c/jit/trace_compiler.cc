@@ -49,7 +49,8 @@ TraceCompiler::TraceCompiler(Trace &trace)
       nativeCode_(),
       emitter_(nativeCode_),
       nextGpReg_(0),
-      nextXmmReg_(0) {}
+      nextXmmReg_(0),
+      compileFailed_(false) {}
 
 X86Emitter::Reg TraceCompiler::AllocGpReg(IrRef ref) {
   auto it = irRefToGpReg_.find(ref.id);
@@ -59,7 +60,8 @@ X86Emitter::Reg TraceCompiler::AllocGpReg(IrRef ref) {
   if (nextGpReg_ >= kMaxGpRegs) {
     fprintf(stderr, "JIT: GP register pool exhausted (%u refs, %u regs). Aborting trace.\n",
             static_cast<uint32_t>(irRefToGpReg_.size()), kMaxGpRegs);
-    abort();
+    compileFailed_ = true;
+    return X86Emitter::RAX;
   }
   X86Emitter::Reg reg = kGpRegPool[nextGpReg_++];
   irRefToGpReg_[ref.id] = reg;
@@ -73,7 +75,8 @@ X86Emitter::XmmReg TraceCompiler::AllocXmmReg(IrRef ref) {
   }
   if (nextXmmReg_ >= kMaxXmmRegs) {
     fprintf(stderr, "JIT: XMM register pool exhausted. Aborting trace.\n");
-    abort();
+    compileFailed_ = true;
+    return X86Emitter::XMM0;
   }
   X86Emitter::XmmReg reg = kXmmRegPool[nextXmmReg_++];
   irRefToXmmReg_[ref.id] = reg;
@@ -105,14 +108,21 @@ uint8_t *TraceCompiler::Compile() {
   nextGpReg_ = 0;
   nextXmmReg_ = 0;
   loopBackPatchOffset_ = 0;
+  compileFailed_ = false;
 
   EmitPrologue();
 
   size_t loopBodyStart = emitter_.CurrentOffset();
 
   for (size_t i = 0; i < trace_.nodes.size(); i++) {
+    if (compileFailed_) {
+      return nullptr;
+    }
     const IrNode &node = trace_.nodes[i];
     CompileNode(node, i);
+  }
+  if (compileFailed_) {
+    return nullptr;
   }
 
   EmitSideExitStubs();

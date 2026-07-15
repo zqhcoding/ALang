@@ -26,7 +26,7 @@ struct TraceRecorder {
   std::vector<IrNode> nodes_;
   std::unordered_map<uint32_t, IrRef> localRefMap_;
   std::unordered_map<uint32_t, IrRef> constRefMap_;
-  std::unordered_map<uint32_t, IrRef> stackRefMap_;
+  std::vector<IrRef> stackRefMap_;
 
   std::vector<SideExit> sideExits_;
   uint32_t nextSideExitId_;
@@ -73,6 +73,14 @@ struct TraceRecorder {
 
   bool IsBackJump(ssize_t offset) const;
   size_t GetNodeCount() const { return nodes_.size(); }
+
+  void PushStack(IrRef ref) { stackRefMap_.push_back(ref); }
+  IrRef PopStack() {
+    IrRef ref = stackRefMap_.back();
+    stackRefMap_.pop_back();
+    return ref;
+  }
+  IrRef StackTop() const { return stackRefMap_.back(); }
 };
 
 }  // namespace jit

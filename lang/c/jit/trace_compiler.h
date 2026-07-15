@@ -32,6 +32,7 @@ struct TraceCompiler {
   };
   std::vector<GuardPatchInfo> guardPatches_;
   size_t loopBackPatchOffset_;
+  bool compileFailed_;
 
   explicit TraceCompiler(Trace &trace);
 

@@ -251,7 +251,7 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
         Abort();
         return false;
       }
-      stackRefMap_[static_cast<uint32_t>(stackRefMap_.size())] = resultRef;
+      PushStack(resultRef);
       traceLength_++;
       return true;
     }
@@ -276,7 +276,7 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
       if (!recording_) {
         return false;
       }
-      stackRefMap_[static_cast<uint32_t>(stackRefMap_.size())] = resultRef;
+      PushStack(resultRef);
       traceLength_++;
       return true;
     }
@@ -288,14 +288,11 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
         Abort();
         return false;
       }
-      uint32_t topPos = static_cast<uint32_t>(stackRefMap_.size()) - 1;
-      auto it = stackRefMap_.find(topPos);
-      if (it == stackRefMap_.end()) {
+      if (stackRefMap_.empty()) {
         Abort();
         return false;
       }
-      IrRef valueRef = it->second;
-      stackRefMap_.erase(it);
+      IrRef valueRef = PopStack();
       AddNode(IR_STORE_LOCAL, IR_VOID, valueRef, IrRef(), 0, 0.0, varIndex, 0, 0, 0, 0,
               JitSlotInvalid, currentPc_, startCodeIndex_);
       localRefMap_.erase(varIndex);
@@ -308,14 +305,8 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
         Abort();
         return false;
       }
-      uint32_t rhsPos = static_cast<uint32_t>(stackRefMap_.size()) - 1;
-      auto rhsIt = stackRefMap_.find(rhsPos);
-      IrRef rhsRef = rhsIt->second;
-      stackRefMap_.erase(rhsIt);
-      uint32_t lhsPos = static_cast<uint32_t>(stackRefMap_.size()) - 1;
-      auto lhsIt = stackRefMap_.find(lhsPos);
-      IrRef lhsRef = lhsIt->second;
-      stackRefMap_.erase(lhsIt);
+      IrRef rhsRef = PopStack();
+      IrRef lhsRef = PopStack();
 
       IrRef resultRef;
       if (lhsRef.type == IR_INT && rhsRef.type == IR_INT) {
@@ -344,7 +335,7 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
         Abort();
         return false;
       }
-      stackRefMap_[static_cast<uint32_t>(stackRefMap_.size())] = resultRef;
+      PushStack(resultRef);
       traceLength_++;
       return true;
     }
@@ -354,14 +345,8 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
         Abort();
         return false;
       }
-      uint32_t rhsPos = static_cast<uint32_t>(stackRefMap_.size()) - 1;
-      auto rhsIt = stackRefMap_.find(rhsPos);
-      IrRef rhsRef = rhsIt->second;
-      stackRefMap_.erase(rhsIt);
-      uint32_t lhsPos = static_cast<uint32_t>(stackRefMap_.size()) - 1;
-      auto lhsIt = stackRefMap_.find(lhsPos);
-      IrRef lhsRef = lhsIt->second;
-      stackRefMap_.erase(lhsIt);
+      IrRef rhsRef = PopStack();
+      IrRef lhsRef = PopStack();
 
       IrRef resultRef;
       if (lhsRef.type == IR_INT && rhsRef.type == IR_INT) {
@@ -390,7 +375,7 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
         Abort();
         return false;
       }
-      stackRefMap_[static_cast<uint32_t>(stackRefMap_.size())] = resultRef;
+      PushStack(resultRef);
       traceLength_++;
       return true;
     }
@@ -400,14 +385,8 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
         Abort();
         return false;
       }
-      uint32_t rhsPos = static_cast<uint32_t>(stackRefMap_.size()) - 1;
-      auto rhsIt = stackRefMap_.find(rhsPos);
-      IrRef rhsRef = rhsIt->second;
-      stackRefMap_.erase(rhsIt);
-      uint32_t lhsPos = static_cast<uint32_t>(stackRefMap_.size()) - 1;
-      auto lhsIt = stackRefMap_.find(lhsPos);
-      IrRef lhsRef = lhsIt->second;
-      stackRefMap_.erase(lhsIt);
+      IrRef rhsRef = PopStack();
+      IrRef lhsRef = PopStack();
 
       IrRef resultRef;
       if (lhsRef.type == IR_INT && rhsRef.type == IR_INT) {
@@ -436,7 +415,7 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
         Abort();
         return false;
       }
-      stackRefMap_[static_cast<uint32_t>(stackRefMap_.size())] = resultRef;
+      PushStack(resultRef);
       traceLength_++;
       return true;
     }
@@ -446,19 +425,13 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
         Abort();
         return false;
       }
-      uint32_t rhsPos = static_cast<uint32_t>(stackRefMap_.size()) - 1;
-      auto rhsIt = stackRefMap_.find(rhsPos);
-      IrRef rhsRef = rhsIt->second;
-      stackRefMap_.erase(rhsIt);
-      uint32_t lhsPos = static_cast<uint32_t>(stackRefMap_.size()) - 1;
-      auto lhsIt = stackRefMap_.find(lhsPos);
-      IrRef lhsRef = lhsIt->second;
-      stackRefMap_.erase(lhsIt);
+      IrRef rhsRef = PopStack();
+      IrRef lhsRef = PopStack();
 
       IrRef resultRef;
       if (lhsRef.type == IR_INT && rhsRef.type == IR_INT) {
-        resultRef = NewRef(IR_FLOAT);
-        AddNode(IR_DIV_INT, IR_FLOAT, lhsRef, rhsRef, 0, 0.0, 0, 0, 0, 0, 0,
+        resultRef = NewRef(IR_INT);
+        AddNode(IR_DIV_INT, IR_INT, lhsRef, rhsRef, 0, 0.0, 0, 0, 0, 0, 0,
                 JitSlotInvalid, currentPc_, startCodeIndex_);
       } else if (lhsRef.type == IR_FLOAT && rhsRef.type == IR_FLOAT) {
         resultRef = NewRef(IR_FLOAT);
@@ -482,7 +455,7 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
         Abort();
         return false;
       }
-      stackRefMap_[static_cast<uint32_t>(stackRefMap_.size())] = resultRef;
+      PushStack(resultRef);
       traceLength_++;
       return true;
     }
@@ -492,14 +465,8 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
         Abort();
         return false;
       }
-      uint32_t rhsPos = static_cast<uint32_t>(stackRefMap_.size()) - 1;
-      auto rhsIt = stackRefMap_.find(rhsPos);
-      IrRef rhsRef = rhsIt->second;
-      stackRefMap_.erase(rhsIt);
-      uint32_t lhsPos = static_cast<uint32_t>(stackRefMap_.size()) - 1;
-      auto lhsIt = stackRefMap_.find(lhsPos);
-      IrRef lhsRef = lhsIt->second;
-      stackRefMap_.erase(lhsIt);
+      IrRef rhsRef = PopStack();
+      IrRef lhsRef = PopStack();
 
       IrRef resultRef;
       if (lhsRef.type == IR_INT && rhsRef.type == IR_INT) {
@@ -528,7 +495,7 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
         Abort();
         return false;
       }
-      stackRefMap_[static_cast<uint32_t>(stackRefMap_.size())] = resultRef;
+      PushStack(resultRef);
       traceLength_++;
       return true;
     }
@@ -543,10 +510,7 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
         Abort();
         return false;
       }
-      uint32_t topPos = static_cast<uint32_t>(stackRefMap_.size()) - 1;
-      auto lhsIt = stackRefMap_.find(topPos);
-      IrRef lhsRef = lhsIt->second;
-      stackRefMap_.erase(lhsIt);
+      IrRef lhsRef = PopStack();
 
       IrRef constRef = GetOrCreateConstRef(constIndex, code);
       if (!recording_) {
@@ -579,7 +543,7 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
         Abort();
         return false;
       }
-      stackRefMap_[static_cast<uint32_t>(stackRefMap_.size())] = resultRef;
+      PushStack(resultRef);
       traceLength_++;
       return true;
     }
@@ -594,10 +558,7 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
         Abort();
         return false;
       }
-      uint32_t topPos = static_cast<uint32_t>(stackRefMap_.size()) - 1;
-      auto lhsIt = stackRefMap_.find(topPos);
-      IrRef lhsRef = lhsIt->second;
-      stackRefMap_.erase(lhsIt);
+      IrRef lhsRef = PopStack();
 
       IrRef constRef = GetOrCreateConstRef(constIndex, code);
       if (!recording_) {
@@ -630,7 +591,7 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
         Abort();
         return false;
       }
-      stackRefMap_[static_cast<uint32_t>(stackRefMap_.size())] = resultRef;
+      PushStack(resultRef);
       traceLength_++;
       return true;
     }
@@ -645,10 +606,7 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
         Abort();
         return false;
       }
-      uint32_t topPos = static_cast<uint32_t>(stackRefMap_.size()) - 1;
-      auto lhsIt = stackRefMap_.find(topPos);
-      IrRef lhsRef = lhsIt->second;
-      stackRefMap_.erase(lhsIt);
+      IrRef lhsRef = PopStack();
 
       IrRef constRef = GetOrCreateConstRef(constIndex, code);
       if (!recording_) {
@@ -681,7 +639,7 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
         Abort();
         return false;
       }
-      stackRefMap_[static_cast<uint32_t>(stackRefMap_.size())] = resultRef;
+      PushStack(resultRef);
       traceLength_++;
       return true;
     }
@@ -696,10 +654,7 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
         Abort();
         return false;
       }
-      uint32_t topPos = static_cast<uint32_t>(stackRefMap_.size()) - 1;
-      auto lhsIt = stackRefMap_.find(topPos);
-      IrRef lhsRef = lhsIt->second;
-      stackRefMap_.erase(lhsIt);
+      IrRef lhsRef = PopStack();
 
       IrRef constRef = GetOrCreateConstRef(constIndex, code);
       if (!recording_) {
@@ -732,7 +687,7 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
         Abort();
         return false;
       }
-      stackRefMap_[static_cast<uint32_t>(stackRefMap_.size())] = resultRef;
+      PushStack(resultRef);
       traceLength_++;
       return true;
     }
@@ -743,14 +698,8 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
         Abort();
         return false;
       }
-      uint32_t rhsPos = static_cast<uint32_t>(stackRefMap_.size()) - 1;
-      auto rhsIt = stackRefMap_.find(rhsPos);
-      IrRef rhsRef = rhsIt->second;
-      stackRefMap_.erase(rhsIt);
-      uint32_t lhsPos = static_cast<uint32_t>(stackRefMap_.size()) - 1;
-      auto lhsIt = stackRefMap_.find(lhsPos);
-      IrRef lhsRef = lhsIt->second;
-      stackRefMap_.erase(lhsIt);
+      IrRef rhsRef = PopStack();
+      IrRef lhsRef = PopStack();
 
       if (lhsRef.type == IR_INT && rhsRef.type == IR_INT) {
         IrOpcode cmpOp = CompareOpToIrCmpInt(compareOp);
@@ -1124,14 +1073,8 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
         Abort();
         return false;
       }
-      uint32_t idxPos = static_cast<uint32_t>(stackRefMap_.size()) - 1;
-      auto idxIt = stackRefMap_.find(idxPos);
-      IrRef idxRef = idxIt->second;
-      stackRefMap_.erase(idxIt);
-      uint32_t entityPos = static_cast<uint32_t>(stackRefMap_.size()) - 1;
-      auto entityIt = stackRefMap_.find(entityPos);
-      IrRef entityRef = entityIt->second;
-      stackRefMap_.erase(entityIt);
+      IrRef idxRef = PopStack();
+      IrRef entityRef = PopStack();
       if (entityRef.type != IR_INT || idxRef.type != IR_INT) {
         Abort();
         return false;
@@ -1146,7 +1089,7 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
         AddNode(IR_LOAD_SUBSCRIPT_FLOAT, IR_FLOAT, entityRef, idxRef, 0, 0.0, 0, 0, 0, 0, 0,
                 JitSlotInvalid, currentPc_, startCodeIndex_);
       }
-      stackRefMap_[static_cast<uint32_t>(stackRefMap_.size())] = resultRef;
+      PushStack(resultRef);
       traceLength_++;
       return true;
     }
