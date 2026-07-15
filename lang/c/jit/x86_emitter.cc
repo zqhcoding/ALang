@@ -129,7 +129,7 @@ void X86Emitter::EmitCmpRegImm32(Reg reg, int32_t imm) {
 void X86Emitter::EmitCmpRegReg(Reg a, Reg b) {
   EmitRexW(true, a >= 8, false, b >= 8);
   EmitByte(0x39);
-  EmitByte(ModRM(3, a, b));
+  EmitByte(ModRM(3, b, a));
 }
 
 void X86Emitter::EmitTestRegReg(Reg a, Reg b) {

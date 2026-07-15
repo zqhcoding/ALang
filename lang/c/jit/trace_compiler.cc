@@ -155,7 +155,7 @@ void TraceCompiler::EmitTypeGuard(const IrNode &node) {
 
   EmitCmpDwordMemImm(X86Emitter::RBX, typeOff, static_cast<int32_t>(expectedVal));
 
-  size_t patchOffset = emitter_.CurrentOffset();
+  size_t patchOffset = emitter_.CurrentOffset() + 2;
   emitter_.EmitJcc(0x05, 0);
   guardPatchOffsets_.push_back(patchOffset);
 
@@ -619,7 +619,7 @@ void TraceCompiler::CompileGuardCmp(const IrNode &node) {
     emitter_.EmitUcomisdXmmXmm(srcA, srcB);
   }
 
-  size_t patchOffset = emitter_.CurrentOffset();
+  size_t patchOffset = emitter_.CurrentOffset() + 2;
   emitter_.EmitJcc(invertedCond, 0);
   guardPatchOffsets_.push_back(patchOffset);
 
@@ -629,7 +629,7 @@ void TraceCompiler::CompileGuardCmp(const IrNode &node) {
 }
 
 void TraceCompiler::CompileGuardNoOverflow(const IrNode &node) {
-  size_t patchOffset = emitter_.CurrentOffset();
+  size_t patchOffset = emitter_.CurrentOffset() + 2;
   emitter_.EmitJcc(0x00, 0);
   guardPatchOffsets_.push_back(patchOffset);
 
@@ -639,7 +639,7 @@ void TraceCompiler::CompileGuardNoOverflow(const IrNode &node) {
 }
 
 void TraceCompiler::CompileJump(const IrNode &node) {
-  loopBackPatchOffset_ = emitter_.CurrentOffset();
+  loopBackPatchOffset_ = emitter_.CurrentOffset() + 1;
   emitter_.EmitJmp(0);
 }
 

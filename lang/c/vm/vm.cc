@@ -6375,7 +6375,6 @@ void VM::InstJump(ssize_t offset) {
     if (jitTraceCache_.count(key) > 0) {
       auto *trace = jitTraceCache_[key];
       if (trace != nullptr && trace->isCompiled && trace->nativeCode != nullptr) {
-#ifdef __x86_64__
         currentVmForJit_ = this;
         Slot *varsBase = frame_->vars.data();
         Frame *framePtr = frame_;
@@ -6383,7 +6382,6 @@ void VM::InstJump(ssize_t offset) {
         traceEntry(varsBase, framePtr);
         AnchorIP();
         return;
-#endif
       }
       return;
     }
