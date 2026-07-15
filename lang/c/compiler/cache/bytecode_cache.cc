@@ -88,7 +88,9 @@ std::string BytecodeCache::GetCachePath(const std::string &moduleName, const std
     // This happens for stdlib modules that are in a different directory tree
     // Walk up from sourceDir to find a relative path
     std::string rel = std::filesystem::relative(sourceDir, cacheBase).string();
-    if (rel.size() > 3 && rel.substr(rel.size() - 3) == "/..") {
+    if (rel == ".." || rel.substr(0, 3) == "../" ||
+        rel.find("/../") != std::string::npos ||
+        (rel.size() > 3 && rel.substr(rel.size() - 3) == "/..")) {
       // Source is outside cacheBase — just use flat name under cacheBase/.alc/
       size_t srcSlash = sourceDir.find_last_of('/');
       if (srcSlash != std::string::npos) {
