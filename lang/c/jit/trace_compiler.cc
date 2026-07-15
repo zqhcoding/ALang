@@ -40,6 +40,8 @@ static const X86Emitter::Reg kGpRegPool[] = {
 static const X86Emitter::XmmReg kXmmRegPool[] = {
   X86Emitter::XMM0, X86Emitter::XMM1, X86Emitter::XMM2,
   X86Emitter::XMM3, X86Emitter::XMM4, X86Emitter::XMM5,
+  X86Emitter::XMM8, X86Emitter::XMM9, X86Emitter::XMM10,
+  X86Emitter::XMM11,
 };
 
 TraceCompiler::TraceCompiler(Trace &trace)

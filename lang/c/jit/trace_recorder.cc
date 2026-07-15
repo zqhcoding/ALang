@@ -317,6 +317,20 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
         resultRef = NewRef(IR_FLOAT);
         AddNode(IR_ADD_FLOAT, IR_FLOAT, lhsRef, rhsRef, 0, 0.0, 0, 0, 0, 0, 0,
                 JitSlotInvalid, currentPc_, startCodeIndex_);
+      } else if (lhsRef.type == IR_INT && rhsRef.type == IR_FLOAT) {
+        IrRef lhsFloat = NewRef(IR_FLOAT);
+        AddNode(IR_INT_TO_FLOAT, IR_FLOAT, lhsRef, IrRef(), 0, 0.0, 0, 0, 0, 0, 0,
+                JitSlotInvalid, currentPc_, startCodeIndex_);
+        resultRef = NewRef(IR_FLOAT);
+        AddNode(IR_ADD_FLOAT, IR_FLOAT, lhsFloat, rhsRef, 0, 0.0, 0, 0, 0, 0, 0,
+                JitSlotInvalid, currentPc_, startCodeIndex_);
+      } else if (lhsRef.type == IR_FLOAT && rhsRef.type == IR_INT) {
+        IrRef rhsFloat = NewRef(IR_FLOAT);
+        AddNode(IR_INT_TO_FLOAT, IR_FLOAT, rhsRef, IrRef(), 0, 0.0, 0, 0, 0, 0, 0,
+                JitSlotInvalid, currentPc_, startCodeIndex_);
+        resultRef = NewRef(IR_FLOAT);
+        AddNode(IR_ADD_FLOAT, IR_FLOAT, lhsRef, rhsFloat, 0, 0.0, 0, 0, 0, 0, 0,
+                JitSlotInvalid, currentPc_, startCodeIndex_);
       } else {
         Abort();
         return false;
@@ -348,6 +362,20 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
       } else if (lhsRef.type == IR_FLOAT && rhsRef.type == IR_FLOAT) {
         resultRef = NewRef(IR_FLOAT);
         AddNode(IR_SUB_FLOAT, IR_FLOAT, lhsRef, rhsRef, 0, 0.0, 0, 0, 0, 0, 0,
+                JitSlotInvalid, currentPc_, startCodeIndex_);
+      } else if (lhsRef.type == IR_INT && rhsRef.type == IR_FLOAT) {
+        IrRef lhsFloat = NewRef(IR_FLOAT);
+        AddNode(IR_INT_TO_FLOAT, IR_FLOAT, lhsRef, IrRef(), 0, 0.0, 0, 0, 0, 0, 0,
+                JitSlotInvalid, currentPc_, startCodeIndex_);
+        resultRef = NewRef(IR_FLOAT);
+        AddNode(IR_SUB_FLOAT, IR_FLOAT, lhsFloat, rhsRef, 0, 0.0, 0, 0, 0, 0, 0,
+                JitSlotInvalid, currentPc_, startCodeIndex_);
+      } else if (lhsRef.type == IR_FLOAT && rhsRef.type == IR_INT) {
+        IrRef rhsFloat = NewRef(IR_FLOAT);
+        AddNode(IR_INT_TO_FLOAT, IR_FLOAT, rhsRef, IrRef(), 0, 0.0, 0, 0, 0, 0, 0,
+                JitSlotInvalid, currentPc_, startCodeIndex_);
+        resultRef = NewRef(IR_FLOAT);
+        AddNode(IR_SUB_FLOAT, IR_FLOAT, lhsRef, rhsFloat, 0, 0.0, 0, 0, 0, 0, 0,
                 JitSlotInvalid, currentPc_, startCodeIndex_);
       } else {
         Abort();
@@ -381,6 +409,20 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
         resultRef = NewRef(IR_FLOAT);
         AddNode(IR_MUL_FLOAT, IR_FLOAT, lhsRef, rhsRef, 0, 0.0, 0, 0, 0, 0, 0,
                 JitSlotInvalid, currentPc_, startCodeIndex_);
+      } else if (lhsRef.type == IR_INT && rhsRef.type == IR_FLOAT) {
+        IrRef lhsFloat = NewRef(IR_FLOAT);
+        AddNode(IR_INT_TO_FLOAT, IR_FLOAT, lhsRef, IrRef(), 0, 0.0, 0, 0, 0, 0, 0,
+                JitSlotInvalid, currentPc_, startCodeIndex_);
+        resultRef = NewRef(IR_FLOAT);
+        AddNode(IR_MUL_FLOAT, IR_FLOAT, lhsFloat, rhsRef, 0, 0.0, 0, 0, 0, 0, 0,
+                JitSlotInvalid, currentPc_, startCodeIndex_);
+      } else if (lhsRef.type == IR_FLOAT && rhsRef.type == IR_INT) {
+        IrRef rhsFloat = NewRef(IR_FLOAT);
+        AddNode(IR_INT_TO_FLOAT, IR_FLOAT, rhsRef, IrRef(), 0, 0.0, 0, 0, 0, 0, 0,
+                JitSlotInvalid, currentPc_, startCodeIndex_);
+        resultRef = NewRef(IR_FLOAT);
+        AddNode(IR_MUL_FLOAT, IR_FLOAT, lhsRef, rhsFloat, 0, 0.0, 0, 0, 0, 0, 0,
+                JitSlotInvalid, currentPc_, startCodeIndex_);
       } else {
         Abort();
         return false;
@@ -412,6 +454,20 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
       } else if (lhsRef.type == IR_FLOAT && rhsRef.type == IR_FLOAT) {
         resultRef = NewRef(IR_FLOAT);
         AddNode(IR_DIV_FLOAT, IR_FLOAT, lhsRef, rhsRef, 0, 0.0, 0, 0, 0, 0, 0,
+                JitSlotInvalid, currentPc_, startCodeIndex_);
+      } else if (lhsRef.type == IR_INT && rhsRef.type == IR_FLOAT) {
+        IrRef lhsFloat = NewRef(IR_FLOAT);
+        AddNode(IR_INT_TO_FLOAT, IR_FLOAT, lhsRef, IrRef(), 0, 0.0, 0, 0, 0, 0, 0,
+                JitSlotInvalid, currentPc_, startCodeIndex_);
+        resultRef = NewRef(IR_FLOAT);
+        AddNode(IR_DIV_FLOAT, IR_FLOAT, lhsFloat, rhsRef, 0, 0.0, 0, 0, 0, 0, 0,
+                JitSlotInvalid, currentPc_, startCodeIndex_);
+      } else if (lhsRef.type == IR_FLOAT && rhsRef.type == IR_INT) {
+        IrRef rhsFloat = NewRef(IR_FLOAT);
+        AddNode(IR_INT_TO_FLOAT, IR_FLOAT, rhsRef, IrRef(), 0, 0.0, 0, 0, 0, 0, 0,
+                JitSlotInvalid, currentPc_, startCodeIndex_);
+        resultRef = NewRef(IR_FLOAT);
+        AddNode(IR_DIV_FLOAT, IR_FLOAT, lhsRef, rhsFloat, 0, 0.0, 0, 0, 0, 0, 0,
                 JitSlotInvalid, currentPc_, startCodeIndex_);
       } else {
         Abort();
@@ -445,6 +501,20 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
         resultRef = NewRef(IR_FLOAT);
         AddNode(IR_MOD_FLOAT, IR_FLOAT, lhsRef, rhsRef, 0, 0.0, 0, 0, 0, 0, 0,
                 JitSlotInvalid, currentPc_, startCodeIndex_);
+      } else if (lhsRef.type == IR_INT && rhsRef.type == IR_FLOAT) {
+        IrRef lhsFloat = NewRef(IR_FLOAT);
+        AddNode(IR_INT_TO_FLOAT, IR_FLOAT, lhsRef, IrRef(), 0, 0.0, 0, 0, 0, 0, 0,
+                JitSlotInvalid, currentPc_, startCodeIndex_);
+        resultRef = NewRef(IR_FLOAT);
+        AddNode(IR_MOD_FLOAT, IR_FLOAT, lhsFloat, rhsRef, 0, 0.0, 0, 0, 0, 0, 0,
+                JitSlotInvalid, currentPc_, startCodeIndex_);
+      } else if (lhsRef.type == IR_FLOAT && rhsRef.type == IR_INT) {
+        IrRef rhsFloat = NewRef(IR_FLOAT);
+        AddNode(IR_INT_TO_FLOAT, IR_FLOAT, rhsRef, IrRef(), 0, 0.0, 0, 0, 0, 0, 0,
+                JitSlotInvalid, currentPc_, startCodeIndex_);
+        resultRef = NewRef(IR_FLOAT);
+        AddNode(IR_MOD_FLOAT, IR_FLOAT, lhsRef, rhsFloat, 0, 0.0, 0, 0, 0, 0, 0,
+                JitSlotInvalid, currentPc_, startCodeIndex_);
       } else {
         Abort();
         return false;
@@ -473,13 +543,33 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
       if (!recording_) {
         return false;
       }
-      if (lhsRef.type != IR_INT || constRef.type != IR_INT) {
+      IrRef resultRef;
+      if (lhsRef.type == IR_INT && constRef.type == IR_INT) {
+        resultRef = NewRef(IR_INT);
+        AddNode(IR_ADD_INT, IR_INT, lhsRef, constRef, 0, 0.0, 0, 0, 0, 0, 0,
+                JitSlotInvalid, currentPc_, startCodeIndex_);
+      } else if (lhsRef.type == IR_FLOAT && constRef.type == IR_FLOAT) {
+        resultRef = NewRef(IR_FLOAT);
+        AddNode(IR_ADD_FLOAT, IR_FLOAT, lhsRef, constRef, 0, 0.0, 0, 0, 0, 0, 0,
+                JitSlotInvalid, currentPc_, startCodeIndex_);
+      } else if (lhsRef.type == IR_INT && constRef.type == IR_FLOAT) {
+        IrRef lhsFloat = NewRef(IR_FLOAT);
+        AddNode(IR_INT_TO_FLOAT, IR_FLOAT, lhsRef, IrRef(), 0, 0.0, 0, 0, 0, 0, 0,
+                JitSlotInvalid, currentPc_, startCodeIndex_);
+        resultRef = NewRef(IR_FLOAT);
+        AddNode(IR_ADD_FLOAT, IR_FLOAT, lhsFloat, constRef, 0, 0.0, 0, 0, 0, 0, 0,
+                JitSlotInvalid, currentPc_, startCodeIndex_);
+      } else if (lhsRef.type == IR_FLOAT && constRef.type == IR_INT) {
+        IrRef rhsFloat = NewRef(IR_FLOAT);
+        AddNode(IR_INT_TO_FLOAT, IR_FLOAT, constRef, IrRef(), 0, 0.0, 0, 0, 0, 0, 0,
+                JitSlotInvalid, currentPc_, startCodeIndex_);
+        resultRef = NewRef(IR_FLOAT);
+        AddNode(IR_ADD_FLOAT, IR_FLOAT, lhsRef, rhsFloat, 0, 0.0, 0, 0, 0, 0, 0,
+                JitSlotInvalid, currentPc_, startCodeIndex_);
+      } else {
         Abort();
         return false;
       }
-      IrRef resultRef = NewRef(IR_INT);
-      AddNode(IR_ADD_INT, IR_INT, lhsRef, constRef, 0, 0.0, 0, 0, 0, 0, 0,
-              JitSlotInvalid, currentPc_, startCodeIndex_);
       stackRefMap_[static_cast<uint32_t>(stackRefMap_.size())] = resultRef;
       traceLength_++;
       return true;
@@ -504,13 +594,33 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
       if (!recording_) {
         return false;
       }
-      if (lhsRef.type != IR_INT || constRef.type != IR_INT) {
+      IrRef resultRef;
+      if (lhsRef.type == IR_INT && constRef.type == IR_INT) {
+        resultRef = NewRef(IR_INT);
+        AddNode(IR_SUB_INT, IR_INT, lhsRef, constRef, 0, 0.0, 0, 0, 0, 0, 0,
+                JitSlotInvalid, currentPc_, startCodeIndex_);
+      } else if (lhsRef.type == IR_FLOAT && constRef.type == IR_FLOAT) {
+        resultRef = NewRef(IR_FLOAT);
+        AddNode(IR_SUB_FLOAT, IR_FLOAT, lhsRef, constRef, 0, 0.0, 0, 0, 0, 0, 0,
+                JitSlotInvalid, currentPc_, startCodeIndex_);
+      } else if (lhsRef.type == IR_INT && constRef.type == IR_FLOAT) {
+        IrRef lhsFloat = NewRef(IR_FLOAT);
+        AddNode(IR_INT_TO_FLOAT, IR_FLOAT, lhsRef, IrRef(), 0, 0.0, 0, 0, 0, 0, 0,
+                JitSlotInvalid, currentPc_, startCodeIndex_);
+        resultRef = NewRef(IR_FLOAT);
+        AddNode(IR_SUB_FLOAT, IR_FLOAT, lhsFloat, constRef, 0, 0.0, 0, 0, 0, 0, 0,
+                JitSlotInvalid, currentPc_, startCodeIndex_);
+      } else if (lhsRef.type == IR_FLOAT && constRef.type == IR_INT) {
+        IrRef rhsFloat = NewRef(IR_FLOAT);
+        AddNode(IR_INT_TO_FLOAT, IR_FLOAT, constRef, IrRef(), 0, 0.0, 0, 0, 0, 0, 0,
+                JitSlotInvalid, currentPc_, startCodeIndex_);
+        resultRef = NewRef(IR_FLOAT);
+        AddNode(IR_SUB_FLOAT, IR_FLOAT, lhsRef, rhsFloat, 0, 0.0, 0, 0, 0, 0, 0,
+                JitSlotInvalid, currentPc_, startCodeIndex_);
+      } else {
         Abort();
         return false;
       }
-      IrRef resultRef = NewRef(IR_INT);
-      AddNode(IR_SUB_INT, IR_INT, lhsRef, constRef, 0, 0.0, 0, 0, 0, 0, 0,
-              JitSlotInvalid, currentPc_, startCodeIndex_);
       stackRefMap_[static_cast<uint32_t>(stackRefMap_.size())] = resultRef;
       traceLength_++;
       return true;
@@ -535,13 +645,33 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
       if (!recording_) {
         return false;
       }
-      if (lhsRef.type != IR_INT || constRef.type != IR_INT) {
+      IrRef resultRef;
+      if (lhsRef.type == IR_INT && constRef.type == IR_INT) {
+        resultRef = NewRef(IR_INT);
+        AddNode(IR_MUL_INT, IR_INT, lhsRef, constRef, 0, 0.0, 0, 0, 0, 0, 0,
+                JitSlotInvalid, currentPc_, startCodeIndex_);
+      } else if (lhsRef.type == IR_FLOAT && constRef.type == IR_FLOAT) {
+        resultRef = NewRef(IR_FLOAT);
+        AddNode(IR_MUL_FLOAT, IR_FLOAT, lhsRef, constRef, 0, 0.0, 0, 0, 0, 0, 0,
+                JitSlotInvalid, currentPc_, startCodeIndex_);
+      } else if (lhsRef.type == IR_INT && constRef.type == IR_FLOAT) {
+        IrRef lhsFloat = NewRef(IR_FLOAT);
+        AddNode(IR_INT_TO_FLOAT, IR_FLOAT, lhsRef, IrRef(), 0, 0.0, 0, 0, 0, 0, 0,
+                JitSlotInvalid, currentPc_, startCodeIndex_);
+        resultRef = NewRef(IR_FLOAT);
+        AddNode(IR_MUL_FLOAT, IR_FLOAT, lhsFloat, constRef, 0, 0.0, 0, 0, 0, 0, 0,
+                JitSlotInvalid, currentPc_, startCodeIndex_);
+      } else if (lhsRef.type == IR_FLOAT && constRef.type == IR_INT) {
+        IrRef rhsFloat = NewRef(IR_FLOAT);
+        AddNode(IR_INT_TO_FLOAT, IR_FLOAT, constRef, IrRef(), 0, 0.0, 0, 0, 0, 0, 0,
+                JitSlotInvalid, currentPc_, startCodeIndex_);
+        resultRef = NewRef(IR_FLOAT);
+        AddNode(IR_MUL_FLOAT, IR_FLOAT, lhsRef, rhsFloat, 0, 0.0, 0, 0, 0, 0, 0,
+                JitSlotInvalid, currentPc_, startCodeIndex_);
+      } else {
         Abort();
         return false;
       }
-      IrRef resultRef = NewRef(IR_INT);
-      AddNode(IR_MUL_INT, IR_INT, lhsRef, constRef, 0, 0.0, 0, 0, 0, 0, 0,
-              JitSlotInvalid, currentPc_, startCodeIndex_);
       stackRefMap_[static_cast<uint32_t>(stackRefMap_.size())] = resultRef;
       traceLength_++;
       return true;
@@ -574,6 +704,20 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
       } else if (lhsRef.type == IR_FLOAT && constRef.type == IR_FLOAT) {
         resultRef = NewRef(IR_FLOAT);
         AddNode(IR_DIV_FLOAT, IR_FLOAT, lhsRef, constRef, 0, 0.0, 0, 0, 0, 0, 0,
+                JitSlotInvalid, currentPc_, startCodeIndex_);
+      } else if (lhsRef.type == IR_INT && constRef.type == IR_FLOAT) {
+        IrRef lhsFloat = NewRef(IR_FLOAT);
+        AddNode(IR_INT_TO_FLOAT, IR_FLOAT, lhsRef, IrRef(), 0, 0.0, 0, 0, 0, 0, 0,
+                JitSlotInvalid, currentPc_, startCodeIndex_);
+        resultRef = NewRef(IR_FLOAT);
+        AddNode(IR_DIV_FLOAT, IR_FLOAT, lhsFloat, constRef, 0, 0.0, 0, 0, 0, 0, 0,
+                JitSlotInvalid, currentPc_, startCodeIndex_);
+      } else if (lhsRef.type == IR_FLOAT && constRef.type == IR_INT) {
+        IrRef rhsFloat = NewRef(IR_FLOAT);
+        AddNode(IR_INT_TO_FLOAT, IR_FLOAT, constRef, IrRef(), 0, 0.0, 0, 0, 0, 0, 0,
+                JitSlotInvalid, currentPc_, startCodeIndex_);
+        resultRef = NewRef(IR_FLOAT);
+        AddNode(IR_DIV_FLOAT, IR_FLOAT, lhsRef, rhsFloat, 0, 0.0, 0, 0, 0, 0, 0,
                 JitSlotInvalid, currentPc_, startCodeIndex_);
       } else {
         Abort();
