@@ -15,6 +15,20 @@ double JitLoadSubscriptFloat(int64_t entityPtr, int64_t index, int32_t *status);
 int64_t JitLoadAttrInt(int64_t objPtr, int64_t flatIdx, int32_t *status);
 double JitLoadAttrFloat(int64_t objPtr, int64_t flatIdx, int32_t *status);
 
+struct JitObjectOffsets {
+  size_t arrayDataOff;
+  size_t elementsDataOff;
+  size_t elementsSizeOff;
+  size_t slotTypeOff;
+  size_t slotValueIntOff;
+  size_t slotValueFloatOff;
+  size_t slotExtOff;
+  size_t flatAttrsDataOff;
+  size_t flatAttrsSizeOff;
+};
+
+const JitObjectOffsets &GetJitObjectOffsets();
+
 }  // namespace jit
 }  // namespace lang
 

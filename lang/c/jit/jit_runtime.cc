@@ -6,6 +6,26 @@
 namespace lang {
 namespace jit {
 
+using namespace lang::vm;
+
+const JitObjectOffsets &GetJitObjectOffsets() {
+  static JitObjectOffsets offsets = [] {
+    JitObjectOffsets o;
+    Object dummyObj;
+    Array dummyArr;
+    Slot dummySlot;
+    o.arrayDataOff = reinterpret_cast<const char*>(&dummyObj.arrayData) - reinterpret_cast<const char*>(&dummyObj);
+    o.elementsDataOff = reinterpret_cast<const char*>(&dummyArr.elements) - reinterpret_cast<const char*>(&dummyArr);
+    o.slotTypeOff = reinterpret_cast<const char*>(&dummySlot.type) - reinterpret_cast<const char*>(&dummySlot);
+    o.slotValueIntOff = reinterpret_cast<const char*>(&dummySlot.value.int_) - reinterpret_cast<const char*>(&dummySlot);
+    o.slotValueFloatOff = reinterpret_cast<const char*>(&dummySlot.value.float_) - reinterpret_cast<const char*>(&dummySlot);
+    o.slotExtOff = reinterpret_cast<const char*>(&dummySlot.ext) - reinterpret_cast<const char*>(&dummySlot);
+    o.flatAttrsDataOff = reinterpret_cast<const char*>(&dummyObj.flatAttrs) - reinterpret_cast<const char*>(&dummyObj);
+    return o;
+  }();
+  return offsets;
+}
+
 void JitSideExitHandler(size_t codeIndex, uint32_t pc, uint32_t exitId) {
   lang::vm::VM *vm = lang::vm::VM::GetCurrentVmForJit();
   if (vm == nullptr) {

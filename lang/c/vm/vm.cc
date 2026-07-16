@@ -6428,7 +6428,7 @@ bool VM::IsJitTraceableLoop(size_t codeIndex, size_t loopPc) {
     Inst_IncLocal, Inst_IncLocalInt, Inst_IncLocalFloat,
     Inst_DecLocalInt, Inst_MulLocalInt, Inst_DivLocalInt,
     Inst_ArithAddLocal, Inst_ArithSubLocal, Inst_ArithMulLocal, Inst_ArithDivLocal,
-    Inst_PopTop
+    Inst_LoadSubscript, Inst_LoadAttr, Inst_PopTop
   };
   for (size_t pc = loopPc; pc < code.insts.size(); pc++) {
     auto instType = code.insts[pc].inst;
@@ -9252,7 +9252,8 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
             hotCounters_.erase(abortKey);
             jitRecording_ = false;
             jitRecorder_->Abort();
-          } else if (instType == Inst_Jump && static_cast<ssize_t>(offset) < static_cast<ssize_t>(frame_->pc) - 1) {
+          } else if (instType == Inst_Jump && static_cast<ssize_t>(offset) == static_cast<ssize_t>(jitRecorder_->startPc_)) {
+            // Only finalize trace when Jump goes back to the loop header that started recording
             jitRecording_ = false;
             jit::Trace *trace = new jit::Trace(jitRecorder_->Finish());
             jit::TraceCompiler compiler(*trace);

@@ -60,6 +60,8 @@ struct TraceRecorder {
   IrRef EmitGuardCmpFloat(IrRef a, IrRef b, IrOpcode cmpOp, size_t exitPc);
   IrRef EmitGuardNoOverflow(IrRef result, IrRef a, IrRef b);
 
+  bool RecordArithLocal(ssize_t offset, IrOpcode intOp, IrOpcode floatOp);
+
   IrNode &AddNode(IrOpcode opcode, IrType resultType, IrRef a = IrRef(),
                   IrRef b = IrRef(), ssize_t constIntVal = 0, double constFloatVal = 0.0,
                   uint32_t localIndex = 0, ssize_t runtimeFuncId = 0,

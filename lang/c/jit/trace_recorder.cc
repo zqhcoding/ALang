@@ -216,6 +216,66 @@ IrRef TraceRecorder::RecordSlotStackTop(JitSlotType expectedType) {
   return IrRef();
 }
 
+bool TraceRecorder::RecordArithLocal(ssize_t offset, IrOpcode intOp, IrOpcode floatOp) {
+  const auto aIdx = static_cast<uint32_t>(static_cast<uint64_t>(offset) >> 16);
+  const auto bIdx = static_cast<uint32_t>(static_cast<uint64_t>(offset) & 0xFFFFULL);
+  if (aIdx >= vm_.frame_->vars.size() || bIdx >= vm_.frame_->vars.size()) {
+    Abort(); return false;
+  }
+  const auto &aSlot = vm_.frame_->vars[aIdx];
+  const auto &bSlot = vm_.frame_->vars[bIdx];
+  if (aSlot.type == lang::vm::SlotInvalid || bSlot.type == lang::vm::SlotInvalid) {
+    Abort(); return false;
+  }
+  JitSlotType aJitType = SlotTypeToJitSlotType(aSlot.type);
+  JitSlotType bJitType = SlotTypeToJitSlotType(bSlot.type);
+  if ((aJitType != JitSlotInt && aJitType != JitSlotFloat) ||
+      (bJitType != JitSlotInt && bJitType != JitSlotFloat)) {
+    Abort(); return false;
+  }
+  IrRef aRef = GetOrCreateLocalRef(aIdx, aJitType);
+  if (!recording_) return false;
+  IrRef bRef = GetOrCreateLocalRef(bIdx, bJitType);
+  if (!recording_) return false;
+
+  IrOpcode arithOp;
+  IrType resultType;
+  IrRef effectiveA = aRef;
+  IrRef effectiveB = bRef;
+
+  if (aRef.type == IR_INT && bRef.type == IR_INT) {
+    arithOp = intOp;
+    resultType = IR_INT;
+  } else if (aRef.type == IR_FLOAT && bRef.type == IR_FLOAT) {
+    arithOp = floatOp;
+    resultType = IR_FLOAT;
+  } else if (aRef.type == IR_FLOAT && bRef.type == IR_INT) {
+    IrRef intToFloat = NewRef(IR_FLOAT);
+    AddNode(IR_INT_TO_FLOAT, IR_FLOAT, bRef, IrRef(), 0, 0.0, 0, 0, 0, 0, 0,
+            JitSlotInvalid, currentPc_, startCodeIndex_);
+    effectiveB = intToFloat;
+    arithOp = floatOp;
+    resultType = IR_FLOAT;
+  } else if (aRef.type == IR_INT && bRef.type == IR_FLOAT) {
+    IrRef intToFloat = NewRef(IR_FLOAT);
+    AddNode(IR_INT_TO_FLOAT, IR_FLOAT, aRef, IrRef(), 0, 0.0, 0, 0, 0, 0, 0,
+            JitSlotInvalid, currentPc_, startCodeIndex_);
+    effectiveA = intToFloat;
+    arithOp = floatOp;
+    resultType = IR_FLOAT;
+  } else {
+    Abort(); return false;
+  }
+
+  IrRef resultRef = NewRef(resultType);
+  AddNode(arithOp, resultType, effectiveA, effectiveB, 0, 0.0, 0, 0, 0, 0, 0,
+          JitSlotInvalid, currentPc_, startCodeIndex_);
+  AddNode(IR_STORE_LOCAL, IR_VOID, resultRef, IrRef(), 0, 0.0, aIdx, 0, 0, 0, 0,
+          JitSlotInvalid, currentPc_, startCodeIndex_);
+  localRefMap_.erase(aIdx);
+  return true;
+}
+
 bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
   if (!recording_) {
     return false;
@@ -846,7 +906,7 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
     }
 
     case Inst_Jump: {
-      if (IsBackJump(offset)) {
+      if (IsBackJump(offset) && static_cast<size_t>(offset) == startPc_) {
         AddNode(IR_JUMP, IR_VOID, IrRef(), IrRef(), 0, 0.0, 0, 0, 0, 0, startPc_,
                 JitSlotInvalid, currentPc_, startCodeIndex_);
         traceLength_++;
@@ -1039,60 +1099,61 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
       return true;
     }
 
-    case Inst_LoadSubscript: {
-      if (stackRefMap_.size() < 2) {
-        Abort();
-        return false;
-      }
-      const auto &indexSlot = vm_.CurrentStack().back();
-      const auto &entitySlot = *(vm_.CurrentStack().rbegin() + 1);
-      if (entitySlot.type != lang::vm::SlotObject || entitySlot.value.addr == nullptr) {
-        Abort();
-        return false;
-      }
-      if (indexSlot.type != lang::vm::SlotInt) {
-        Abort();
-        return false;
-      }
-      using lang::vm::Object;
-      using lang::vm::Array;
-      Object *arrayObj = static_cast<Object *>(entitySlot.value.addr);
-      if (arrayObj->arrayData == nullptr) {
-        Abort();
-        return false;
-      }
-      ssize_t idx = indexSlot.value.int_;
-      Array *arr = arrayObj->arrayData;
-      if (idx < 0 || static_cast<size_t>(idx) >= arr->elements.size()) {
-        Abort();
-        return false;
-      }
-      const auto &elemSlot = arr->elements[static_cast<size_t>(idx)];
-      JitSlotType elemJitType = SlotTypeToJitSlotType(elemSlot.type);
-      if (elemJitType != JitSlotInt && elemJitType != JitSlotFloat) {
-        Abort();
-        return false;
-      }
-      IrRef idxRef = PopStack();
-      IrRef entityRef = PopStack();
-      if (entityRef.type != IR_INT || idxRef.type != IR_INT) {
-        Abort();
-        return false;
-      }
-      IrRef resultRef;
-      if (elemJitType == JitSlotInt) {
-        resultRef = NewRef(IR_INT);
-        AddNode(IR_LOAD_SUBSCRIPT_INT, IR_INT, entityRef, idxRef, 0, 0.0, 0, 0, 0, 0, 0,
-                JitSlotInvalid, currentPc_, startCodeIndex_);
-      } else {
-        resultRef = NewRef(IR_FLOAT);
-        AddNode(IR_LOAD_SUBSCRIPT_FLOAT, IR_FLOAT, entityRef, idxRef, 0, 0.0, 0, 0, 0, 0, 0,
-                JitSlotInvalid, currentPc_, startCodeIndex_);
-      }
-      PushStack(resultRef);
-      traceLength_++;
-      return true;
-    }
+     case Inst_LoadSubscript: {
+       if (stackRefMap_.size() < 2) {
+         Abort();
+         return false;
+       }
+       const auto &indexSlot = vm_.CurrentStack().back();
+       const auto &entitySlot = *(vm_.CurrentStack().rbegin() + 1);
+       if (entitySlot.type != lang::vm::SlotObject || entitySlot.value.addr == nullptr) {
+         Abort();
+         return false;
+       }
+       if (indexSlot.type != lang::vm::SlotInt) {
+         Abort();
+         return false;
+       }
+       using lang::vm::Object;
+       using lang::vm::Array;
+       Object *arrayObj = static_cast<Object *>(entitySlot.value.addr);
+       if (arrayObj->arrayData == nullptr) {
+         Abort();
+         return false;
+       }
+       Array *arr = arrayObj->arrayData;
+       ssize_t idx = indexSlot.value.int_;
+       if (idx < 0 || static_cast<size_t>(idx) >= arr->elements.size()) {
+         Abort();
+         return false;
+       }
+       const auto &elemSlot = arr->elements[static_cast<size_t>(idx)];
+       JitSlotType elemJitType = SlotTypeToJitSlotType(elemSlot.type);
+       if (elemJitType != JitSlotInt && elemJitType != JitSlotFloat) {
+         Abort();
+         return false;
+       }
+       IrRef idxRef = PopStack();
+       IrRef entityRef = PopStack();
+       if (entityRef.type != IR_INT || idxRef.type != IR_INT) {
+         Abort();
+         return false;
+       }
+       SideExit &exit = NewSideExit(vm_.frame_->code, static_cast<size_t>(currentPc_));
+       IrRef resultRef;
+       if (elemJitType == JitSlotInt) {
+         resultRef = NewRef(IR_INT);
+         AddNode(IR_LOAD_SUBSCRIPT_INT, IR_INT, entityRef, idxRef, 0, 0.0, 0, 0, 0, exit.exitId, 0,
+                 JitSlotInvalid, currentPc_, startCodeIndex_);
+       } else {
+         resultRef = NewRef(IR_FLOAT);
+         AddNode(IR_LOAD_SUBSCRIPT_FLOAT, IR_FLOAT, entityRef, idxRef, 0, 0.0, 0, 0, 0, exit.exitId, 0,
+                 JitSlotInvalid, currentPc_, startCodeIndex_);
+       }
+       PushStack(resultRef);
+       traceLength_++;
+       return true;
+     }
 
     case Inst_LoadAttr: {
       if (vm_.CurrentStack().empty()) {
@@ -1137,6 +1198,30 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
               static_cast<ssize_t>(flatIdx), 0.0, 0, 0, 0, 0, 0,
               JitSlotInvalid, currentPc_, startCodeIndex_);
       PushStack(resultRef);
+      traceLength_++;
+      return true;
+    }
+
+    case Inst_ArithAddLocal: {
+      if (!RecordArithLocal(offset, IR_ADD_INT, IR_ADD_FLOAT)) return false;
+      traceLength_++;
+      return true;
+    }
+
+    case Inst_ArithSubLocal: {
+      if (!RecordArithLocal(offset, IR_SUB_INT, IR_SUB_FLOAT)) return false;
+      traceLength_++;
+      return true;
+    }
+
+    case Inst_ArithMulLocal: {
+      if (!RecordArithLocal(offset, IR_MUL_INT, IR_MUL_FLOAT)) return false;
+      traceLength_++;
+      return true;
+    }
+
+    case Inst_ArithDivLocal: {
+      if (!RecordArithLocal(offset, IR_DIV_INT, IR_DIV_FLOAT)) return false;
       traceLength_++;
       return true;
     }
