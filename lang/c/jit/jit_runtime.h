@@ -22,7 +22,6 @@ struct JitObjectOffsets {
   size_t slotTypeOff;
   size_t slotValueIntOff;
   size_t slotValueFloatOff;
-  size_t slotExtOff;
   size_t flatAttrsDataOff;
   size_t flatAttrsSizeOff;
 };

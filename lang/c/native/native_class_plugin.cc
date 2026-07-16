@@ -135,7 +135,7 @@ static int RegisterFactoryImpl(const char* name, LangNcFactory cFactory,
           break;
         case vm::SlotString:
           cArgs[i].type = LANG_NC_STRING;
-          cArgs[i].value.strVal = args[i].value.str_;
+          cArgs[i].value.strVal = args[i].value.gcStr->c_str();
           break;
         case vm::SlotObject:
           cArgs[i].type = LANG_NC_OBJECT;

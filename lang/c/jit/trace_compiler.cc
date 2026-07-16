@@ -1,5 +1,6 @@
 #include "jit/trace_compiler.h"
 #include "jit/jit_runtime.h"
+#include "vm/vm.h"
 #include <sys/mman.h>
 #include <cstring>
 #include <cstdlib>
@@ -8,7 +9,7 @@
 namespace lang {
 namespace jit {
 
-static constexpr int32_t kSlotSize = 32;
+static constexpr int32_t kSlotSize = sizeof(lang::vm::Slot);
 static constexpr int32_t kSlotTypeOff = 0;
 static constexpr int32_t kSlotValueOff = 8;
 
@@ -723,8 +724,7 @@ void TraceCompiler::CompileLoadSubscriptInt(const IrNode &node, IrRef result) {
   emitter_.EmitMovRegMem(entityReg, entityReg, static_cast<int32_t>(offs.elementsDataOff));
 
   // Compute address: elements.data() + index * sizeof(Slot) + slotValueIntOff
-  // index * 32 bytes (sizeof(Slot))
-  emitter_.EmitMovRegImm32(resultReg, 32);
+  emitter_.EmitMovRegImm32(resultReg, kSlotSize);
   emitter_.EmitImulRegReg(resultReg, indexReg);
   emitter_.EmitAddRegReg(resultReg, entityReg);
   // Add slotValueIntOff
@@ -757,7 +757,7 @@ void TraceCompiler::CompileLoadSubscriptFloat(const IrNode &node, IrRef result) 
 
   // Compute address: use resultXmm's temp GP reg for address computation
   // We need a temp GP reg for address calculation. Use RAX as scratch.
-  emitter_.EmitMovRegImm32(X86Emitter::RAX, 32);
+  emitter_.EmitMovRegImm32(X86Emitter::RAX, kSlotSize);
   emitter_.EmitImulRegReg(X86Emitter::RAX, indexReg);
   emitter_.EmitAddRegReg(X86Emitter::RAX, entityReg);
   emitter_.EmitAddRegImm32(X86Emitter::RAX, static_cast<int32_t>(offs.slotValueFloatOff));

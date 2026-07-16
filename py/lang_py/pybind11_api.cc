@@ -49,7 +49,7 @@ std::vector<Argument> DALangPy::ConvertPyArgs(const py::tuple &args) {
     } else if (py::isinstance<py::str>(arg)) {
       Argument argument;
       argument.type = lang::vm::SlotString;
-      argument.value.str_ = py::cast<std::string>(arg).c_str();
+      argument.value.addr = const_cast<char *>(py::cast<std::string>(arg).c_str());
       arguments.emplace_back(std::move(argument));
     } else {
       Argument argument;
@@ -57,7 +57,7 @@ std::vector<Argument> DALangPy::ConvertPyArgs(const py::tuple &args) {
       // get tensor data from ms tensor
       void *data = (void *)arg.ptr();
       auto tensor = callable_->graphExecutor().AddTensor(lang::tensor::Type_F32, 0, {0}, data);
-      argument.ext.tensor_ = (void *)tensor;
+      argument.value.addr = (void *)tensor;
       arguments.emplace_back(std::move(argument));
     }
   }
@@ -72,7 +72,7 @@ py::object DALangPy::ConvertPyResult(const Result &res) {
   } else if (res.type == lang::vm::SlotFloat) {
     return py::float_(res.value.float_);
   } else if (res.type == lang::vm::SlotString) {
-    return py::str(res.value.str_);
+    return py::str(res.value.gcStr->c_str());
   } else if (res.type == lang::vm::SlotTensor) {
     return py::object();
   } else if (res.type == lang::vm::SlotVoid) {

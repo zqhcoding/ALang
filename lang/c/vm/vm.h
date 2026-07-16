@@ -102,57 +102,75 @@ enum SlotType {
 
 struct ExceptionInfo;  // Forward declaration (defined below)
 
+// Heap-allocated extension for SlotFunction/Graph/Class.
+// NOT GC-managed — uses manual refcounting.
+struct CallableExt {
+  int refcount{1};
+  ssize_t codeIndex;     // Index into codes_ (was value.offset)
+  Object *module;        // Defining module (was ext.funcExt_.module_)
+  Upvalue **upvalues;    // Closure upvalues (was ext.funcExt_.upvalues_)
+
+  void retain() { ++refcount; }
+  void release() { if (--refcount == 0) delete this; }
+};
+
+// Heap-allocated extension for SlotNativeFunc.
+// NOT GC-managed — uses manual refcounting.
+struct NativeFuncExt {
+  int refcount{1};
+  void *func;            // Native C function pointer (was value.addr)
+  void *api;             // LangModuleApi* (was ext.nativeExt_.api_)
+  int argCount;          // (was ext.nativeExt_.argCount_)
+
+  void retain() { ++refcount; }
+  void release() { if (--refcount == 0) delete this; }
+};
+
 struct Slot {
   SlotType type;
   union {
-    void *addr;
-    size_t offset;
-    bool bool_;
-    ssize_t int_;
-    double float_;
-    const char *str_;
-    ops::Op op;
-    intrinsic::IntrinsicType intr;
+    void *addr;                           // SlotObject, SlotCoro, SlotException, SlotPtr, SlotTensor
+    size_t offset;                        // SlotNativeClass (native class index)
+    bool bool_;                           // SlotBool
+    ssize_t int_;                         // SlotInt
+    double float_;                        // SlotFloat
+    GcString *gcStr;                      // SlotString, SlotTypeType (was ext.gcStr_)
+    CallableExt *callable;                // SlotFunction, SlotGraph, SlotClass
+    NativeFuncExt *nativeFunc;            // SlotNativeFunc
+    ops::Op op;                           // SlotOps
+    intrinsic::IntrinsicType intr;        // SlotIntrinsic
   } value;
-  // Extension fields: mutually exclusive between SlotTensor, SlotString/TypeType, and callable types.
-  // gcStr_ is used by SlotString and SlotTypeType (for GC-managed strings).
-  // tensor_ is used by SlotTensor.
-  // funcExt_ is used by SlotFunction/Graph/Class/Module.
-  union {
-    void *tensor_;     // SlotTensor: pointer to ALTensor
-    GcString *gcStr_;  // SlotString/SlotTypeType: pointer to GC-managed GcString
-    struct {
-      void *module_;        // SlotFunction/Graph/Class: pointer to module Object
-      Upvalue **upvalues_;  // SlotFunction: pointer to upvalue pointer array (nullptr for module-level)
-    } funcExt_;
-    struct {
-      void *api_;     // SlotNativeFunc: pointer to LangModuleApi
-      int argCount_;  // SlotNativeFunc: declared argument count (-1 = variable)
-    } nativeExt_;
-  } ext;
 
   // Lifecycle management
   Slot() : type(SlotInvalid) {
     memset(&value, 0, sizeof(value));
-    memset(&ext, 0, sizeof(ext));
   }
 
   ~Slot() {
     if (auto *h = GcPtr()) {
       GcUnref(h);
     }
+    if (type == SlotFunction || type == SlotGraph || type == SlotClass) {
+      if (value.callable != nullptr) value.callable->release();
+    } else if (type == SlotNativeFunc) {
+      if (value.nativeFunc != nullptr) value.nativeFunc->release();
+    }
   }
 
-  Slot(const Slot &other) : type(other.type), value(other.value), ext(other.ext) {
+  Slot(const Slot &other) : type(other.type), value(other.value) {
+    if (type == SlotFunction || type == SlotGraph || type == SlotClass) {
+      if (value.callable != nullptr) value.callable->retain();
+    } else if (type == SlotNativeFunc) {
+      if (value.nativeFunc != nullptr) value.nativeFunc->retain();
+    }
     if (auto *h = GcPtr()) {
       GcRef(h);
     }
   }
 
-  Slot(Slot &&other) noexcept : type(other.type), value(other.value), ext(other.ext) {
+  Slot(Slot &&other) noexcept : type(other.type), value(other.value) {
     other.type = SlotInvalid;
     other.value.addr = nullptr;
-    other.ext.gcStr_ = nullptr;
   }
 
   Slot &operator=(const Slot &other) {
@@ -177,18 +195,17 @@ struct Slot {
   GcHeader *GcPtr() const {
     switch (type) {
       case SlotObject:
+      case SlotCoro:
+      case SlotException:
         return reinterpret_cast<GcHeader *>(value.addr);
       case SlotString:
       case SlotTypeType:
-        return reinterpret_cast<GcHeader *>(ext.gcStr_);
-      case SlotCoro:
-        return reinterpret_cast<GcHeader *>(value.addr);
-      case SlotException:
-        return reinterpret_cast<GcHeader *>(value.addr);
+        return reinterpret_cast<GcHeader *>(value.gcStr);
       case SlotFunction:
+      case SlotGraph:
       case SlotClass:
-        if (ext.funcExt_.module_ != nullptr) {
-          return reinterpret_cast<GcHeader *>(ext.funcExt_.module_);
+        if (value.callable != nullptr && value.callable->module != nullptr) {
+          return reinterpret_cast<GcHeader *>(value.callable->module);
         }
         return nullptr;
       case SlotPtr:
@@ -215,8 +232,7 @@ struct Slot {
     Slot s;
     if (gs != nullptr) {
       s.type = SlotString;
-      s.value.str_ = gs->data.c_str();
-      s.ext.gcStr_ = gs;
+      s.value.gcStr = gs;
       GcRef(reinterpret_cast<GcHeader *>(gs));
     }
     return s;
@@ -227,8 +243,7 @@ struct Slot {
     Slot s;
     if (gs != nullptr) {
       s.type = SlotTypeType;
-      s.value.str_ = gs->data.c_str();
-      s.ext.gcStr_ = gs;
+      s.value.gcStr = gs;
       GcRef(reinterpret_cast<GcHeader *>(gs));
     }
     return s;
@@ -260,9 +275,7 @@ struct Slot {
   static Slot WrapNativeFunc(void *func, void *api, int argCount) {
     Slot s;
     s.type = SlotNativeFunc;
-    s.value.addr = func;
-    s.ext.nativeExt_.api_ = api;
-    s.ext.nativeExt_.argCount_ = argCount;
+    s.value.nativeFunc = new NativeFuncExt{1, func, api, argCount};
     return s;
   }
 
@@ -345,10 +358,12 @@ struct SlotHash {
         h ^= std::hash<double>{}(s.value.float_);
         break;
       case SlotString:
-        h ^= std::hash<std::string_view>{}(s.value.str_ ? s.value.str_ : "");
-        break;
       case SlotTypeType:
-        h ^= std::hash<std::string_view>{}(s.value.str_ ? s.value.str_ : "");
+        if (s.value.gcStr != nullptr) {
+          h ^= std::hash<std::string>{}(s.value.gcStr->data);
+        } else {
+          h ^= std::hash<const void *>{}(s.value.gcStr);
+        }
         break;
       case SlotObject:
         h ^= std::hash<const void *>{}(s.value.addr);
@@ -360,7 +375,7 @@ struct SlotHash {
         h ^= std::hash<const void *>{}(s.value.addr);
         break;
       case SlotNativeFunc:
-        h ^= std::hash<const void *>{}(s.value.addr);
+        h ^= std::hash<const void *>{}(s.value.nativeFunc);
         break;
       case SlotPtr:
         h ^= std::hash<const void *>{}(s.value.addr);
@@ -390,9 +405,14 @@ struct SlotEqual {
       case SlotFloat:
         return lhs.value.float_ == rhs.value.float_;
       case SlotString:
-        return strcmp(lhs.value.str_ ? lhs.value.str_ : "", rhs.value.str_ ? rhs.value.str_ : "") == 0;
       case SlotTypeType:
-        return strcmp(lhs.value.str_ ? lhs.value.str_ : "", rhs.value.str_ ? rhs.value.str_ : "") == 0;
+        if (lhs.value.gcStr == nullptr && rhs.value.gcStr == nullptr) {
+          return true;
+        }
+        if (lhs.value.gcStr == nullptr || rhs.value.gcStr == nullptr) {
+          return false;
+        }
+        return lhs.value.gcStr->data == rhs.value.gcStr->data;
       case SlotObject:
         return lhs.value.addr == rhs.value.addr;
       case SlotCoro:
@@ -400,7 +420,7 @@ struct SlotEqual {
       case SlotException:
         return lhs.value.addr == rhs.value.addr;
       case SlotNativeFunc:
-        return lhs.value.addr == rhs.value.addr;
+        return lhs.value.nativeFunc == rhs.value.nativeFunc;
       case SlotPtr:
         return lhs.value.addr == rhs.value.addr;
       case SlotNativeClass:
@@ -644,7 +664,7 @@ inline void GetSlotStr(const Slot &slot, std::stringstream &ss) {
       break;
     }
     case SlotString: {
-      ss << slot.value.str_;
+      ss << slot.value.gcStr->data;
       break;
     }
     case SlotObject: {
@@ -654,15 +674,15 @@ inline void GetSlotStr(const Slot &slot, std::stringstream &ss) {
       break;
     }
     case SlotFunction: {
-      ss << "function:" << slot.value.addr;
+      ss << "function:" << slot.value.callable;
       break;
     }
     case SlotGraph: {
-      ss << "graph:" << slot.value.addr;
+      ss << "graph:" << slot.value.callable;
       break;
     }
     case SlotClass: {
-      ss << "class:" << slot.value.addr;
+      ss << "class:" << slot.value.callable;
       break;
     }
     case SlotNativeClass: {
@@ -678,7 +698,7 @@ inline void GetSlotStr(const Slot &slot, std::stringstream &ss) {
       break;
     }
     case SlotTensor: {
-      ss << "tensor:" << slot.ext.tensor_;
+      ss << "tensor:" << slot.value.addr;
       break;
     }
     case SlotOps: {
@@ -690,7 +710,7 @@ inline void GetSlotStr(const Slot &slot, std::stringstream &ss) {
       break;
     }
     case SlotTypeType: {
-      ss << slot.value.str_;
+      ss << slot.value.gcStr->data;
       break;
     }
     case SlotPtr: {
@@ -732,9 +752,8 @@ inline size_t GetSlotStrLen(const Slot &slot) {
     case SlotFloat:
       return 24;  // conservative estimate for double string
     case SlotString:
-      return strlen(slot.value.str_);
     case SlotTypeType:
-      return strlen(slot.value.str_);
+      return slot.value.gcStr != nullptr ? slot.value.gcStr->data.size() : 0;
     case SlotPtr:
       return 24;  // "<ptr:0x...>"
     case SlotCoro:
@@ -763,10 +782,10 @@ inline void AppendSlotStr(const Slot &slot, std::string &result) {
       break;
     }
     case SlotString:
-      result += slot.value.str_;
-      break;
     case SlotTypeType:
-      result += slot.value.str_;
+      if (slot.value.gcStr != nullptr) {
+        result += slot.value.gcStr->data;
+      }
       break;
     case SlotObject: {
       AppendSlotStrRecursive(slot, result, 0);
@@ -1516,10 +1535,10 @@ class VM {
       return res;                                                                                                      \
     } else if (lhs.type == SlotString && rhs.type == SlotString) {                                                     \
       int cmp_res;                                                                                                      \
-      if (lhs.value.str_ == rhs.value.str_) {                                                                           \
+      if (lhs.value.gcStr == rhs.value.gcStr) {                                                                         \
         cmp_res = 0;                                                                                                    \
       } else {                                                                                                          \
-        cmp_res = strcmp(lhs.value.str_, rhs.value.str_);                                                               \
+        cmp_res = strcmp(lhs.value.gcStr->c_str(), rhs.value.gcStr->c_str());                                           \
       }                                                                                                                 \
       auto res = cmp_res CompareOpSymbol 0;                                                                             \
       LOG_OUT << "compare STR result: " << (res ? "true" : "false") << ", " << ToString(lhs) << ' '                    \
@@ -1533,7 +1552,7 @@ class VM {
               << ' ' << ToString(rhs);                                                                                 \
       return res;                                                                                                      \
     } else if (lhs.type == SlotTypeType && rhs.type == SlotTypeType) {                                                 \
-      auto res = strcmp(lhs.value.str_, rhs.value.str_) CompareOpSymbol 0;                                             \
+      auto res = strcmp(lhs.value.gcStr->c_str(), rhs.value.gcStr->c_str()) CompareOpSymbol 0;                         \
       LOG_OUT << "compare TT result: " << (res ? "true" : "false") << ", " << ToString(lhs) << ' ' << #CompareOpSymbol \
               << ' ' << ToString(rhs);                                                                                 \
       return res;                                                                                                      \

@@ -476,6 +476,16 @@ Always use `./output/bin/al` when running tests or scripts. The intermediate `bu
 find native modules because `build/lib/` only contains `libhv.so` (the native modules are in
 `build/modules/<name>/lib<name>.so` which is not a search path).
 
+## Test Execution Rules
+
+When analyzing results from long-running test scripts (`benchmark/run.sh`, `tests/run.sh`, etc.):
+- **Never pipe output and re-run** to match different patterns. Always save the full output to a file first, then search the saved file.
+- Run once: `bash tests/run.sh > /tmp/testout.txt 2>&1`
+- Then search: `grep "pattern" /tmp/testout.txt`
+- Delete the temp file when done.
+
+This avoids the severe performance cost and interference of re-running expensive test suites.
+
 ### TODO: Support Unicode in Lexer/Parser
 
 - The lexer/parser currently rejects non-ASCII characters in source code (identifiers, operators produce "unrecognized character" errors)

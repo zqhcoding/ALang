@@ -459,8 +459,8 @@ void GcCollector::CallFinalizer(GcHeader *obj) {
   auto *o = reinterpret_cast<Object *>(obj);
   auto found = o->attrs.find("__finalize");
   if (found != o->attrs.end() && found->second.type == SlotNativeFunc) {
-    auto nativeFunc = reinterpret_cast<LangNativeFunc>(found->second.value.addr);
-    auto *apiStruct = static_cast<LangModuleApi *>(found->second.ext.nativeExt_.api_);
+    auto nativeFunc = reinterpret_cast<LangNativeFunc>(found->second.value.nativeFunc->func);
+    auto *apiStruct = static_cast<LangModuleApi *>(found->second.value.nativeFunc->api);
     apiStruct->heapFrame = nullptr;
     apiStruct->resumeContext = nullptr;
     apiStruct->namespaceObj = o;

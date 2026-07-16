@@ -19,7 +19,6 @@ const JitObjectOffsets &GetJitObjectOffsets() {
     o.slotTypeOff = reinterpret_cast<const char*>(&dummySlot.type) - reinterpret_cast<const char*>(&dummySlot);
     o.slotValueIntOff = reinterpret_cast<const char*>(&dummySlot.value.int_) - reinterpret_cast<const char*>(&dummySlot);
     o.slotValueFloatOff = reinterpret_cast<const char*>(&dummySlot.value.float_) - reinterpret_cast<const char*>(&dummySlot);
-    o.slotExtOff = reinterpret_cast<const char*>(&dummySlot.ext) - reinterpret_cast<const char*>(&dummySlot);
     o.flatAttrsDataOff = reinterpret_cast<const char*>(&dummyObj.flatAttrs) - reinterpret_cast<const char*>(&dummyObj);
     return o;
   }();

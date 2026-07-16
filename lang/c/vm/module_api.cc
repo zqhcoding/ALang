@@ -146,7 +146,7 @@ LangSlot ConvertVmSlotToAlangSlot(VM *vm, const Slot &slot) {
     }
     case SlotString: {
       result.type = LANG_SLOT_STRING;
-      result.value.strVal = strdup(slot.value.str_ ? slot.value.str_ : "");
+      result.value.strVal = strdup(slot.value.gcStr ? slot.value.gcStr->c_str() : "");
       s_langSlotOwnedStrings.insert(result.value.strVal);
       break;
     }
@@ -163,9 +163,9 @@ LangSlot ConvertVmSlotToAlangSlot(VM *vm, const Slot &slot) {
     }
     case SlotFunction: {
       auto *ref = new LangFuncRef();
-      ref->codeIndex = slot.value.offset;
-      ref->moduleObj = slot.ext.funcExt_.module_;
-      ref->upvalues = slot.ext.funcExt_.upvalues_;
+      ref->codeIndex = slot.value.callable->codeIndex;
+      ref->moduleObj = slot.value.callable->module;
+      ref->upvalues = slot.value.callable->upvalues;
       ref->vm = vm;
       result.type = LANG_SLOT_FUNCTION;
       result.value.ptrVal = ref;
@@ -227,9 +227,10 @@ Slot ConvertAlangSlotToVmSlot(VM *vm, const LangSlot &aslot) {
       }
       Slot s;
       s.type = SlotFunction;
-      s.value.offset = ref->codeIndex;
-      s.ext.funcExt_.module_ = ref->moduleObj;
-      s.ext.funcExt_.upvalues_ = static_cast<Upvalue **>(ref->upvalues);
+      s.value.callable = new CallableExt();
+      s.value.callable->codeIndex = ref->codeIndex;
+      s.value.callable->module = static_cast<Object *>(ref->moduleObj);
+      s.value.callable->upvalues = static_cast<Upvalue **>(ref->upvalues);
       s_freedLangResources.insert(ref);
       delete ref;
       return s;

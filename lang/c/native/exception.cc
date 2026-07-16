@@ -19,7 +19,7 @@ Slot CreateException(const std::vector<Slot>& args,
                      int colLen) {
     std::string msg = "exception";
     if (!args.empty() && args[0].type == SlotString) {
-        msg = args[0].ext.gcStr_->data;
+        msg = args[0].value.gcStr->data;
     }
     auto* info = GcNew<ExceptionInfo>();
     info->filename = filename;
