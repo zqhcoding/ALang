@@ -59,14 +59,12 @@ size_t StartsWithLiteralType(const char *literal, size_t *count) {
 }
 
 LtId MatchLiteralType(const char *start, size_t *matchCount) {
-  int pos = SkipWhiteSpace(start);
-  char c = start[pos];
+  char c = start[0];
   if (c != ':') {
     // No literal type, set int type in default.
     return LiteralId_int;
   }
-  ++pos;  // ':'
-  pos += SkipWhiteSpace(start + pos);
+  int pos = 1;  // ':'
   // Start to match literal type string.
   size_t count;
   auto matchIndex = StartsWithLiteralType(start + pos, &count);
