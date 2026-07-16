@@ -2,6 +2,7 @@
 #include "native_class.h"
 #include "api/lang_native_class.h"
 #include "vm/vm.h"
+#include "vm/gc.h"
 
 #include <cstring>
 #include <dlfcn.h>

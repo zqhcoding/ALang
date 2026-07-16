@@ -129,6 +129,7 @@ struct Code {
   std::string sourceFile;                                // Source file where this code was defined.
   std::vector<std::string> symbols;                      // Symbol pool in the namespace.
   std::unordered_map<std::string, ssize_t> symbolIndex;  // Symbol name -> index for O(1) lookup
+  std::vector<uint32_t> symInternIds;                    // Symbol intern IDs (filled by VM at runtime)
   std::vector<Constant> constants;                       // Constant pool in the namespace.
   std::vector<InstCall> insts;                           // Instructions in the namespace.
   std::vector<std::string> argNames;                     // Parameter names.

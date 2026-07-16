@@ -2541,12 +2541,12 @@ void VM::InternDeep(Object *obj) {
     }
   }
   // Object attributes
-  for (auto &attr : obj->attrs) {
-    if (attr.second.type == SlotString && attr.second.value.str_ != nullptr) {
-      attr.second = Slot::WrapString(stringPool_.Intern(attr.second.value.str_));
+  for (auto &[key, val] : obj->attrs) {
+    if (val.type == SlotString && val.value.str_ != nullptr) {
+      val = Slot::WrapString(stringPool_.Intern(val.value.str_));
     }
-    if (attr.second.type == SlotObject && attr.second.value.addr != nullptr) {
-      InternDeep(static_cast<Object *>(attr.second.value.addr));
+    if (val.type == SlotObject && val.value.addr != nullptr) {
+      InternDeep(static_cast<Object *>(val.value.addr));
     }
   }
 }
@@ -2913,7 +2913,7 @@ void VM::SyncModuleAttr(const std::string &name, const Slot &slot) {
   if (frame_->moduleObject == nullptr) {
     return;
   }
-  frame_->moduleObject->attrs[name] = slot;
+      frame_->moduleObject->attrs[name] = slot;
 }
 
 // Check private access restriction: _-prefix members blocked from outside scope
@@ -3013,9 +3013,9 @@ Slot *VM::FindLoadedName(const std::string &str) {
       // Check moduleObject for module-level symbols (coroutine frames use this field
       // instead of vars[0] to store module context)
       if (frame.moduleObject != nullptr) {
-        auto attrIter = frame.moduleObject->attrs.find(str);
-        if (attrIter != frame.moduleObject->attrs.end()) {
-          return &attrIter->second;
+        auto found = frame.moduleObject->attrs.find(str);
+        if (found != frame.moduleObject->attrs.end()) {
+          return &found->second;
         }
       }
       continue;
@@ -3027,17 +3027,17 @@ Slot *VM::FindLoadedName(const std::string &str) {
     if (!frame.vars.empty() && frame.vars[0].type == SlotObject) {
       Object *obj = static_cast<Object *>(frame.vars[0].value.addr);
       if (obj != nullptr) {
-        auto attrIter = obj->attrs.find(str);
-        if (attrIter != obj->attrs.end()) {
-          return &attrIter->second;
+        auto found = obj->attrs.find(str);
+        if (found != obj->attrs.end()) {
+          return &found->second;
         }
       }
     }
     // Also check moduleObject for function frames (coroutines)
     if (frame.moduleObject != nullptr) {
-      auto attrIter = frame.moduleObject->attrs.find(str);
-      if (attrIter != frame.moduleObject->attrs.end()) {
-        return &attrIter->second;
+      auto found = frame.moduleObject->attrs.find(str);
+      if (found != frame.moduleObject->attrs.end()) {
+        return &found->second;
       }
     }
   }
@@ -3059,9 +3059,19 @@ Frame *VM::PushFrame(size_t codeIndex) {
   frame.code = codeIndex;
   frame.pc = 0;
   frame.slots.clear();
-  frame.vars.assign(callCode.symbols.size(), Slot());
-  for (auto &v : frame.vars) {
-    v.type = SlotInvalid;
+  size_t nVars = callCode.symbols.size();
+  if (frame.vars.size() == nVars) {
+    for (auto &v : frame.vars) {
+      v.~Slot();
+      v.type = SlotInvalid;
+      v.value.addr = nullptr;
+      v.ext.gcStr_ = nullptr;
+    }
+  } else {
+    frame.vars.assign(nVars, Slot());
+    for (auto &v : frame.vars) {
+      v.type = SlotInvalid;
+    }
   }
   frame.names.clear();
   frame.moduleObject = nullptr;
@@ -3071,10 +3081,8 @@ Frame *VM::PushFrame(size_t codeIndex) {
   frame.usedInitializerOverrides.clear();
   frame.instsBase = callCode.insts.data();
   frame.instsCount = callCode.insts.size();
-  frame.numVars = callCode.symbols.size();
+  frame.numVars = nVars;
   frame.numArgs = callCode.argNames.size();
-  // Frame::symbolIndex is no longer rebuilt here — readers use Code::symbolIndex
-  // (immutable per Code, kept in sync for codes_[0]). Saves O(N) hashing per call.
   frame.symbolIndex.clear();
   frame.returnStack.clear();
   frame.savedVars.clear();
@@ -3093,6 +3101,7 @@ const std::vector<Code> &VM::codes() const { return codes_; }
 const Code &VM::code() const { return codes()[frame_->code]; }
 
 const std::vector<std::string> &VM::LocalSyms() const { return codes()[frame_->code].symbols; }
+
 
 const std::vector<std::string> &VM::GlobalSyms() const { return codes()[frameStack_.front().code].symbols; }
 
@@ -4019,13 +4028,13 @@ void VM::InstLoadGlobal(ssize_t offset) {
     const auto &moduleCode = codes_[frame_->moduleObject->classCodeIndex];
     if (offset >= 0 && offset < static_cast<ssize_t>(moduleCode.symbols.size())) {
       const auto &name = moduleCode.symbols[offset];
-      auto attrIter = frame_->moduleObject->attrs.find(name);
-      if (attrIter == frame_->moduleObject->attrs.end()) {
+      auto found = frame_->moduleObject->attrs.find(name);
+      if (found == frame_->moduleObject->attrs.end()) {
         throw RuntimeError("error: undefined module symbol '" + name + "'", GetCurrentFileName(), GetCurrentLineno(),
                            GetCurrentColStart(), GetCurrentColLen());
       }
-      LOG_OUT << "module global load: " << name << " = " << ToString(attrIter->second);
-      CurrentStack().emplace_back(attrIter->second);
+      LOG_OUT << "module global load: " << name << " = " << ToString(found->second);
+      CurrentStack().emplace_back(found->second);
       return;
     }
   }
@@ -4069,7 +4078,7 @@ void VM::InstStoreGlobal(ssize_t offset) {
       }
       auto slot = CurrentStack().back();
       slot = ApplyModuleInitializerOverride(name, slot);
-      frame_->moduleObject->attrs[name] = slot;
+  frame_->moduleObject->attrs[name] = slot;
       if (offset < static_cast<ssize_t>(LocalVars().size())) {
         LocalVars()[offset] = slot;
       }
@@ -5301,9 +5310,9 @@ void VM::InstCallIntrin(ssize_t offset) {
           } else if (obj->setData) {
             resultSlot.value.int_ = static_cast<ssize_t>(obj->setData->members.size());
           } else {
-            auto it = obj->attrs.find("len");
-            if (it != obj->attrs.end() && it->second.type == SlotInt) {
-              resultSlot.value.int_ = it->second.value.int_;
+            auto lenFound = obj->attrs.find("len");
+            if (lenFound != obj->attrs.end() && lenFound->second.type == SlotInt) {
+              resultSlot.value.int_ = lenFound->second.value.int_;
             } else {
               throw RuntimeError("error: object has no length", GetCurrentFileName(), GetCurrentLineno(),
                                  GetCurrentColStart(), GetCurrentColLen());
@@ -6819,9 +6828,8 @@ void VM::InstNewObject(ssize_t offset) {
 
   // Copy vars to object attributes
   for (size_t i = 0; i < classVars.size() && i < classCode.symbols.size(); ++i) {
-    const std::string &attrName = classCode.symbols[i];
-    obj->attrs[attrName] = classVars[i];
-    LOG_OUT << "  attr[" << i << "] " << attrName << " = " << ToString(classVars[i]);
+    obj->attrs[classCode.symbols[i]] = classVars[i];
+    LOG_OUT << "  attr[" << i << "] " << classCode.symbols[i] << " = " << ToString(classVars[i]);
   }
 
   // 8. Push object to caller stack
@@ -7059,12 +7067,12 @@ void VM::InstLoadAttr(ssize_t offset) {
     }
   }
 
-  auto attrIter = obj->attrs.find(attrName);
-  if (attrIter != obj->attrs.end() && attrIter->second.type != SlotInvalid) {
-    if (attrIter->second.type != SlotVoid) {
+  auto attrSlot = obj->attrs.find(attrName);
+  if (attrSlot != obj->attrs.end() && attrSlot->second.type != SlotInvalid) {
+    if (attrSlot->second.type != SlotVoid) {
       CurrentStack().pop_back();
-      CurrentStack().emplace_back(attrIter->second);
-      LOG_OUT << "Loaded attr: " << attrName << " = " << ToString(attrIter->second);
+      CurrentStack().emplace_back(attrSlot->second);
+      LOG_OUT << "Loaded attr: " << attrName << " = " << ToString(attrSlot->second);
       return;
     }
   }
@@ -7115,20 +7123,15 @@ void VM::InstLoadAttr(ssize_t offset) {
   }
 
   // If attr was explicitly stored as void (e.g. `cache = void` default), return void
-  if (attrIter != obj->attrs.end() && attrIter->second.type == SlotVoid) {
+  if (attrSlot != obj->attrs.end() && attrSlot->second.type == SlotVoid) {
     CurrentStack().pop_back();
-    CurrentStack().emplace_back(attrIter->second);
+    CurrentStack().emplace_back(attrSlot->second);
     LOG_OUT << "Loaded void attr: " << attrName;
     return;
   }
 
   throw RuntimeError("error: object has no attribute '" + attrName + "'", GetCurrentFileName(), GetCurrentLineno(),
                      GetCurrentColStart(), GetCurrentColLen());
-
-  // Pop object, push attribute value
-  CurrentStack().pop_back();
-  CurrentStack().emplace_back(attrIter->second);
-  LOG_OUT << "Loaded attr: " << attrName << " = " << ToString(attrIter->second);
 }
 
 // Store attribute to object (obj.attr = val)
@@ -7279,15 +7282,15 @@ void VM::InstLoadSubscript(ssize_t offset) {
   } else {
     // Legacy: use attrs hash table for non-array objects
     std::string indexStr = std::to_string(index);
-    auto elemIter = arrayObj->attrs.find(indexStr);
-    if (elemIter == arrayObj->attrs.end()) {
+    auto elemFound = arrayObj->attrs.find(indexStr);
+    if (elemFound == arrayObj->attrs.end()) {
       throw RuntimeError("error: array index out of bounds: " + indexStr, GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
     }
-    CurrentStack().pop_back();  // pop index
-    CurrentStack().pop_back();  // pop array
-    CurrentStack().emplace_back(elemIter->second);
-    LOG_OUT << "Loaded subscript: arr[" << index << "] = " << ToString(elemIter->second);
+    CurrentStack().pop_back();
+    CurrentStack().pop_back();
+    CurrentStack().emplace_back(elemFound->second);
+    LOG_OUT << "Loaded subscript: arr[" << index << "] = " << ToString(elemFound->second);
   }
 }
 
@@ -7360,12 +7363,11 @@ void VM::InstStoreSubscript(ssize_t offset) {
     std::string indexStr = std::to_string(index);
     arrayObj->attrs[indexStr] = valueSlot;
 
-    // Update len if index is beyond current length
-    auto lenIter = arrayObj->attrs.find("len");
-    if (lenIter != arrayObj->attrs.end() && lenIter->second.type == SlotInt) {
-      ssize_t currentLen = lenIter->second.value.int_;
+    auto lenFound = arrayObj->attrs.find("len");
+    if (lenFound != arrayObj->attrs.end() && lenFound->second.type == SlotInt) {
+      ssize_t currentLen = lenFound->second.value.int_;
       if (index >= currentLen) {
-        lenIter->second.value.int_ = index + 1;
+        lenFound->second.value.int_ = index + 1;
       }
     }
   }
@@ -7775,11 +7777,11 @@ void VM::InstCallMethod(ssize_t offset) {
   auto &callerStack = CurrentStack();
 
   if (obj != nullptr) {
-    auto attrIter = obj->attrs.find(methodName);
-    if (attrIter != obj->attrs.end() && (attrIter->second.type == SlotClass || attrIter->second.type == SlotNativeClass)) {
+    auto foundAttr = obj->attrs.find(methodName);
+    if (foundAttr != obj->attrs.end() && (foundAttr->second.type == SlotClass || foundAttr->second.type == SlotNativeClass)) {
       // Class instantiation via module.ClassName() or obj.ClassName()
       // Stack: [obj, methodName, args...] → [classSlot, args...]
-      Slot classSlot = attrIter->second;
+      Slot classSlot = foundAttr->second;
       // Read args via rbegin (same pattern as other InstCallMethod paths),
       // then truncate + rebuild for InstNewObject.
       // argsSize is typically 0-3, so the vector allocation is negligible.
@@ -7795,8 +7797,8 @@ void VM::InstCallMethod(ssize_t offset) {
       InstNewObject(static_cast<ssize_t>(argsSize));
       return;
     }
-    if (attrIter != obj->attrs.end() && (attrIter->second.type == SlotFunction || attrIter->second.type == SlotGraph)) {
-      const Slot callable = attrIter->second;
+    if (foundAttr != obj->attrs.end() && (foundAttr->second.type == SlotFunction || foundAttr->second.type == SlotGraph)) {
+      const Slot callable = foundAttr->second;
       frame_ = PushFrame(callable.value.offset);
       frame_->moduleObject = static_cast<Object *>(callable.ext.funcExt_.module_);
       frame_->upvalues = callable.ext.funcExt_.upvalues_;
@@ -7855,9 +7857,9 @@ void VM::InstCallMethod(ssize_t offset) {
       return;
     }
     // Native function in module namespace
-    if (attrIter != obj->attrs.end() && attrIter->second.type == SlotNativeFunc) {
-      auto nativeFunc = reinterpret_cast<LangNativeFunc>(attrIter->second.value.addr);
-      auto *apiStruct = static_cast<LangModuleApi *>(attrIter->second.ext.nativeExt_.api_);
+    if (foundAttr != obj->attrs.end() && foundAttr->second.type == SlotNativeFunc) {
+      auto nativeFunc = reinterpret_cast<LangNativeFunc>(foundAttr->second.value.addr);
+      auto *apiStruct = static_cast<LangModuleApi *>(foundAttr->second.ext.nativeExt_.api_);
 
       // Set namespaceObj to the receiver object so native methods can access it
       apiStruct->namespaceObj = obj;
@@ -8314,9 +8316,9 @@ void VM::InstCallMethodKw(ssize_t offset) {
 
   // Fallback for non-class objects (module functions, etc.):
   // look up method in object's attrs, de-kwargs against the function's parameter names.
-  auto attrIter = obj->attrs.find(methodName);
-  if (attrIter != obj->attrs.end() && (attrIter->second.type == SlotFunction || attrIter->second.type == SlotGraph)) {
-    const Slot &callable = attrIter->second;
+  auto foundAttr = obj->attrs.find(methodName);
+  if (foundAttr != obj->attrs.end() && (foundAttr->second.type == SlotFunction || foundAttr->second.type == SlotGraph)) {
+    const Slot &callable = foundAttr->second;
     size_t funcCodeIndex = callable.value.offset;
     CHECK_IF_FAIL(funcCodeIndex < codes_.size());
     const auto &funcCode = codes_[funcCodeIndex];
@@ -8978,11 +8980,11 @@ void VM::InstCo(ssize_t offset) {
     auto methodIter = methodTable.find(methodName);
     if (methodIter == methodTable.end()) {
       // Check instance attrs for a callable (dynamically attached function)
-      auto attrIter = obj->attrs.find(methodName);
-      if (attrIter != obj->attrs.end() && attrIter->second.type == SlotFunction) {
-        codeIndex = attrIter->second.value.offset;
-        moduleObject = static_cast<Object *>(attrIter->second.ext.funcExt_.module_);
-        upvalues = attrIter->second.ext.funcExt_.upvalues_;
+      auto foundAttr = obj->attrs.find(methodName);
+      if (foundAttr != obj->attrs.end() && foundAttr->second.type == SlotFunction) {
+        codeIndex = foundAttr->second.value.offset;
+        moduleObject = static_cast<Object *>(foundAttr->second.ext.funcExt_.module_);
+        upvalues = foundAttr->second.ext.funcExt_.upvalues_;
       } else {
         throw RuntimeError("error: class '" + obj->className + "' has no method '" + methodName + "'",
                            GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
@@ -9282,6 +9284,8 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
             case Inst_LoadLocal: goto do_hot_LoadLocal;
             case Inst_StoreLocal: goto do_hot_StoreLocal;
             case Inst_Jump: goto do_hot_Jump;
+            case Inst_PopTop: goto do_hot_PopTop;
+            case Inst_CompareLocalConstJumpFalse: goto do_hot_CompareLocalConstJumpFalse;
             default: break;
           }
           goto *dispatch_table[instType];
@@ -9487,6 +9491,51 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
                   }
                 }
               }
+            }
+          }
+          if (coroYieldRequested_) { break; }
+          if (moduleReturnedFlag_) { goto module_check; }
+          continue;
+
+          do_hot_PopTop: {
+            CurrentStack().pop_back();
+          }
+          if (coroYieldRequested_) { break; }
+          if (moduleReturnedFlag_) { goto module_check; }
+          continue;
+
+          do_hot_CompareLocalConstJumpFalse: {
+            ssize_t compareOp = static_cast<ssize_t>(static_cast<uint64_t>(offset) >> 56);
+            ssize_t localIndex = static_cast<ssize_t>(static_cast<uint64_t>(offset) >> 40 & 0xFFFFULL);
+            ssize_t constIndex = static_cast<ssize_t>(static_cast<uint64_t>(offset) >> 24 & 0xFFFFULL);
+            ssize_t jumpTarget = static_cast<ssize_t>(static_cast<uint64_t>(offset) & 0xFFFFFFULL);
+            const auto &lhs = LocalVars()[localIndex];
+            const auto &cons = consts()[constIndex];
+            bool res = false;
+            if (lhs.type == SlotInt && cons.type == ConstType_int) {
+              auto l = lhs.value.int_, r = cons.value.int_;
+              switch (compareOp) {
+                case OpId_Equal: res = l == r; break;
+                case OpId_NotEqual: res = l != r; break;
+                case OpId_LessThan: res = l < r; break;
+                case OpId_GreaterEqual: res = l >= r; break;
+                default: goto do_CompareLocalConstJumpFalse;
+              }
+            } else if (lhs.type == SlotFloat && cons.type == ConstType_float) {
+              auto l = lhs.value.float_, r = cons.value.float_;
+              switch (compareOp) {
+                case OpId_Equal: res = l == r; break;
+                case OpId_NotEqual: res = l != r; break;
+                case OpId_LessThan: res = l < r; break;
+                case OpId_GreaterEqual: res = l >= r; break;
+                default: goto do_CompareLocalConstJumpFalse;
+              }
+            } else {
+              goto do_CompareLocalConstJumpFalse;
+            }
+            if (!res) {
+              frame_->pc = jumpTarget;
+              AnchorIP();
             }
           }
           if (coroYieldRequested_) { break; }

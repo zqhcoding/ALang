@@ -437,15 +437,12 @@ struct WaitGroupData {
 struct Object {
   GcHeader header;                              // GC header (MUST be first field)
   std::string className;                        // Class name
-  std::unordered_map<std::string, Slot> attrs;  // Object attributes
+  std::unordered_map<std::string, Slot> attrs;  // Object attributes (string keys, fast with interned pointer comparison)
   size_t classCodeIndex;                        // Index to class definition in codes_
   Array *arrayData{nullptr};                    // Optional array data for list objects
   Dict *dictData{nullptr};                      // Optional dict data for dict objects
   Set *setData{nullptr};                        // Optional set data for set objects
   WaitGroupData *waitData{nullptr};             // Optional waitGroup data
-  // Flat attribute array for class instances — indexed by attribute position
-  // in the class Code's symbols vector. Populated during InstNewObject and
-  // kept in sync with attrs map. GC-traced alongside attrs.
   std::vector<Slot> flatAttrs;
 };
 
@@ -844,6 +841,7 @@ class VM {
 
   // Intern a C string into the VM's string pool (for native module API)
   GcString *InternString(const char *str) { return stringPool_.Intern(str); }
+
   // Fast path for single-char string — uses pre-interned ASCII cache
   GcString *InternChar(char c) {
     unsigned char uc = static_cast<unsigned char>(c);
@@ -1034,6 +1032,7 @@ class VM {
   const Code &code() const;
 
   const std::vector<std::string> &LocalSyms() const;
+  uint32_t LocalSymInternId(ssize_t offset);
   const std::vector<std::string> &GlobalSyms() const;
 
   const std::vector<Constant> &consts() const;

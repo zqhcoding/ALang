@@ -417,9 +417,9 @@ static LangSlot ApiGetAttr(LangModuleApi *api, void *objPtr, const char *attrNam
   auto *vm = static_cast<VM *>(api->vm);
 
   // First check object attrs (class instance attributes)
-  auto it = obj->attrs.find(attrName);
-  if (it != obj->attrs.end()) {
-    return ConvertVmSlotToAlangSlot(vm, it->second);
+  auto found = obj->attrs.find(attrName);
+  if (found != obj->attrs.end()) {
+    return ConvertVmSlotToAlangSlot(vm, found->second);
   }
 
   // Then check dictData entries (dict key access)

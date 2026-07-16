@@ -145,8 +145,8 @@ void GcCollector::TraceObject(GcHeader *obj) {
   switch (obj->type) {
     case GcType_Object: {
       auto *o = reinterpret_cast<Object *>(obj);
-      for (auto &[_, v] : o->attrs) {
-        TraceSlot(v);
+      for (auto &[key, val] : o->attrs) {
+        TraceSlot(val);
       }
       for (auto &v : o->flatAttrs) {
         TraceSlot(v);
@@ -268,12 +268,12 @@ void GcCollector::UnrefChildSlots(GcHeader *obj) {
   switch (obj->type) {
     case GcType_Object: {
       auto *o = reinterpret_cast<Object *>(obj);
-      for (auto &[_, v] : o->attrs) {
-        GcHeader *h = v.GcPtr();
+      for (auto &[key, val] : o->attrs) {
+        GcHeader *h = val.GcPtr();
         if (h != nullptr && h->type == GcType_String && h->refcount > 0) {
           --h->refcount;
         }
-        v.type = SlotInvalid;
+        val.type = SlotInvalid;
       }
       for (auto &v : o->flatAttrs) {
         GcHeader *h = v.GcPtr();
@@ -385,8 +385,8 @@ void GcCollector::ClearChildSlots(GcHeader *obj) {
   switch (obj->type) {
     case GcType_Object: {
       auto *o = reinterpret_cast<Object *>(obj);
-      for (auto &[_, v] : o->attrs) {
-        v.type = SlotInvalid;
+      for (auto &[key, val] : o->attrs) {
+        val.type = SlotInvalid;
       }
       for (auto &v : o->flatAttrs) {
         v.type = SlotInvalid;
@@ -457,10 +457,10 @@ void GcCollector::CallFinalizer(GcHeader *obj) {
     return;
   }
   auto *o = reinterpret_cast<Object *>(obj);
-  auto it = o->attrs.find("__finalize");
-  if (it != o->attrs.end() && it->second.type == SlotNativeFunc) {
-    auto nativeFunc = reinterpret_cast<LangNativeFunc>(it->second.value.addr);
-    auto *apiStruct = static_cast<LangModuleApi *>(it->second.ext.nativeExt_.api_);
+  auto found = o->attrs.find("__finalize");
+  if (found != o->attrs.end() && found->second.type == SlotNativeFunc) {
+    auto nativeFunc = reinterpret_cast<LangNativeFunc>(found->second.value.addr);
+    auto *apiStruct = static_cast<LangModuleApi *>(found->second.ext.nativeExt_.api_);
     apiStruct->heapFrame = nullptr;
     apiStruct->resumeContext = nullptr;
     apiStruct->namespaceObj = o;
