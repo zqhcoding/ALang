@@ -9383,8 +9383,17 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
               throw RuntimeError("error: stack is empty.\nfail to store local.", GetCurrentFileName(),
                                  GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
             }
-            LocalVars()[offset] = std::move(CurrentStack().back());
-            CurrentStack().pop_back();
+            if (frame_->moduleObject != nullptr && frame_->type == CodeModule) {
+              const auto &name = LocalSyms()[offset];
+              auto slot = CurrentStack().back();
+              slot = ApplyModuleInitializerOverride(name, slot);
+              LocalVars()[offset] = slot;
+              SyncModuleAttr(name, slot);
+              CurrentStack().pop_back();
+            } else {
+              LocalVars()[offset] = std::move(CurrentStack().back());
+              CurrentStack().pop_back();
+            }
           }
           if (coroYieldRequested_) { break; }
           if (moduleReturnedFlag_) { goto module_check; }
