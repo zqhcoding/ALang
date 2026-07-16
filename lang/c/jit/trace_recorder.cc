@@ -1141,6 +1141,17 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
       return true;
     }
 
+    case Inst_PopTop: {
+      PopStack();
+      traceLength_++;
+      return true;
+    }
+
+    case Inst_ReturnVal: {
+      Abort();
+      return false;
+    }
+
     default: {
       Abort();
       return false;

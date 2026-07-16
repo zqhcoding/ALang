@@ -1328,12 +1328,14 @@ class VM {
   std::unordered_map<uint64_t, uint32_t> hotCounters_;
   static constexpr uint32_t kHotThreshold = 1000;
   std::unordered_map<uint64_t, jit::Trace *> jitTraceCache_;
+  std::unordered_set<uint64_t> untraceable_;
   jit::TraceRecorder *jitRecorder_{nullptr};
   bool jitRecording_{false};
   static VM *currentVmForJit_;
   static constexpr uint64_t JitHotKey(size_t codeIndex, size_t pc) {
     return (static_cast<uint64_t>(codeIndex) << 32) | static_cast<uint64_t>(pc);
   }
+  bool IsJitTraceableLoop(size_t codeIndex, size_t loopPc);
 
  public:
   static VM *GetCurrentVmForJit() { return currentVmForJit_; }
