@@ -149,6 +149,7 @@ class GcCollector {
   int gcDisableCount() const { return gcDisableCount_; }
 
   void SetVM(VM *vm) { vm_ = vm; }
+  VM *vm() { return vm_; }
   void SetThreshold(int threshold) {
     gcThreshold_ = threshold;
     fixedMode_ = true;  // SetThreshold forces fixed-threshold mode

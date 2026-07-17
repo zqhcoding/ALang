@@ -77,6 +77,7 @@ VM::VM(Compiler *compiler, bool singleFunctionMode)
     StabilizeConstants(code.constants);
     StabilizeConstants(code.argDefaults);
   }
+  InitNameInternIds();
   InitEventLoop();
 }
 
@@ -85,11 +86,11 @@ VM::VM(const std::vector<Code> &codes, const std::string &filename, bool singleF
   thrownValue_.type = SlotVoid;
   GcCollector::instance().SetVM(this);
   native::RegisterNativeClassHandlers(*this);
-  // Fix string pointers after copy: source stringPool may be freed later
   for (auto &code : codes_) {
     StabilizeConstants(code.constants);
     StabilizeConstants(code.argDefaults);
   }
+  InitNameInternIds();
   InitEventLoop();
 }
 
@@ -1044,7 +1045,7 @@ Slot VM::HandleStringMethod(GcString *gs, const std::string &method, const SlotA
     Slot lenSlot;
     lenSlot.type = SlotInt;
     lenSlot.value.int_ = static_cast<ssize_t>(splitData->elements.size());
-    splitObj->attrs["len"] = lenSlot;
+    splitObj->attrs.Insert(LenNameId(), lenSlot);
 
     result = Slot::WrapObject(splitObj);
     GcUnref(reinterpret_cast<GcHeader *>(splitObj));
@@ -1668,7 +1669,7 @@ Slot VM::HandleArrayMethod(Object *arr, const std::string &method, const SlotArg
     Slot lenSlot;
     lenSlot.type = SlotInt;
     lenSlot.value.int_ = static_cast<ssize_t>(newData->elements.size());
-    newObj->attrs["len"] = lenSlot;
+    newObj->attrs.Insert(LenNameId(), lenSlot);
 
     result = Slot::WrapObject(newObj);
     GcUnref(reinterpret_cast<GcHeader *>(newObj));
@@ -1698,7 +1699,7 @@ Slot VM::HandleArrayMethod(Object *arr, const std::string &method, const SlotArg
     Slot lenSlot;
     lenSlot.type = SlotInt;
     lenSlot.value.int_ = static_cast<ssize_t>(newData->elements.size());
-    newObj->attrs["len"] = lenSlot;
+    newObj->attrs.Insert(LenNameId(), lenSlot);
 
     result = Slot::WrapObject(newObj);
     GcUnref(reinterpret_cast<GcHeader *>(newObj));
@@ -1723,7 +1724,7 @@ Slot VM::HandleArrayMethod(Object *arr, const std::string &method, const SlotArg
     Slot lenSlot;
     lenSlot.type = SlotInt;
     lenSlot.value.int_ = static_cast<ssize_t>(newData->elements.size());
-    newObj->attrs["len"] = lenSlot;
+    newObj->attrs.Insert(LenNameId(), lenSlot);
 
     result = Slot::WrapObject(newObj);
     GcUnref(reinterpret_cast<GcHeader *>(newObj));
@@ -1756,7 +1757,7 @@ Slot VM::HandleArrayMethod(Object *arr, const std::string &method, const SlotArg
     Slot lenSlot;
     lenSlot.type = SlotInt;
     lenSlot.value.int_ = static_cast<ssize_t>(newData->elements.size());
-    newObj->attrs["len"] = lenSlot;
+    newObj->attrs.Insert(LenNameId(), lenSlot);
 
     result = Slot::WrapObject(newObj);
     GcUnref(reinterpret_cast<GcHeader *>(newObj));
@@ -1789,7 +1790,7 @@ Slot VM::HandleArrayMethod(Object *arr, const std::string &method, const SlotArg
     Slot lenSlot;
     lenSlot.type = SlotInt;
     lenSlot.value.int_ = static_cast<ssize_t>(newData->elements.size());
-    newObj->attrs["len"] = lenSlot;
+    newObj->attrs.Insert(LenNameId(), lenSlot);
 
     result = Slot::WrapObject(newObj);
     GcUnref(reinterpret_cast<GcHeader *>(newObj));
@@ -2541,14 +2542,14 @@ void VM::InternDeep(Object *obj) {
     }
   }
   // Object attributes
-  for (auto &[key, val] : obj->attrs) {
+  obj->attrs.ForEach([&](uint32_t key, Slot &val) {
     if (val.type == SlotString && val.value.gcStr->c_str() != nullptr) {
       val = Slot::WrapString(stringPool_.Intern(val.value.gcStr->c_str()));
     }
     if (val.type == SlotObject && val.value.addr != nullptr) {
       InternDeep(static_cast<Object *>(val.value.addr));
     }
-  }
+  });
 }
 
 void VM::SyncNamesToGlobalVars(size_t savedDepth) {
@@ -2648,6 +2649,7 @@ Slot VM::EvalOrExec(const char *codeStr, Object *globalDict, Object *localDict, 
   // Step 2: Append compiled codes to VM codes_
   size_t baseIdx = codes_.size();
   codes_.insert(codes_.end(), evalCodes.begin(), evalCodes.end());
+  InternCodeSymbols(baseIdx);
 
   // Step 3: Merge all eval symbols into main module's symbol table.
   // Use name-based merging (not index-based) so cached codes work correctly
@@ -2913,7 +2915,8 @@ void VM::SyncModuleAttr(const std::string &name, const Slot &slot) {
   if (frame_->moduleObject == nullptr) {
     return;
   }
-      frame_->moduleObject->attrs[name] = slot;
+  uint32_t nameId = InternName(name);
+  frame_->moduleObject->attrs.Insert(nameId, slot);
 }
 
 // Check private access restriction: _-prefix members blocked from outside scope
@@ -2999,6 +3002,7 @@ void VM::CloseUpvaluesForFrame(Frame *frame) {
   }
 }
 Slot *VM::FindLoadedName(const std::string &str) {
+  uint32_t internId = FindNameId(str);
   for (ssize_t depth = static_cast<ssize_t>(frameDepth_) - 1; depth >= 0; --depth) {
     Frame &frame = frameStack_[depth];
     auto nameIter = frame.names.find(str);
@@ -3006,16 +3010,14 @@ Slot *VM::FindLoadedName(const std::string &str) {
       Slot *slot = &nameIter->second;
       return slot;
     }
-    // Read symbol index directly from Code (immutable per Code; only codes_[0]
-    // grows at runtime and is kept in sync). Avoids Frame::symbolIndex copy.
     auto symIdxIter = codes_[frame.code].symbolIndex.find(str);
     if (symIdxIter == codes_[frame.code].symbolIndex.end()) {
-      // Check moduleObject for module-level symbols (coroutine frames use this field
-      // instead of vars[0] to store module context)
       if (frame.moduleObject != nullptr) {
-        auto found = frame.moduleObject->attrs.find(str);
-        if (found != frame.moduleObject->attrs.end()) {
-          return &found->second;
+        if (internId != kUnknownNameId) {
+          auto *found = frame.moduleObject->attrs.Find(internId);
+          if (found != nullptr) {
+            return found;
+          }
         }
       }
       continue;
@@ -3027,17 +3029,20 @@ Slot *VM::FindLoadedName(const std::string &str) {
     if (!frame.vars.empty() && frame.vars[0].type == SlotObject) {
       Object *obj = static_cast<Object *>(frame.vars[0].value.addr);
       if (obj != nullptr) {
-        auto found = obj->attrs.find(str);
-        if (found != obj->attrs.end()) {
-          return &found->second;
+        if (internId != kUnknownNameId) {
+          auto *found = obj->attrs.Find(internId);
+          if (found != nullptr) {
+            return found;
+          }
         }
       }
     }
-    // Also check moduleObject for function frames (coroutines)
     if (frame.moduleObject != nullptr) {
-      auto found = frame.moduleObject->attrs.find(str);
-      if (found != frame.moduleObject->attrs.end()) {
-        return &found->second;
+      if (internId != kUnknownNameId) {
+        auto *found = frame.moduleObject->attrs.Find(internId);
+        if (found != nullptr) {
+          return found;
+        }
       }
     }
   }
@@ -3986,18 +3991,18 @@ void VM::InstStoreLocal(ssize_t offset) {
     LOG_OUT << "offset: " << offset << ", name: " << name << ", store: " << ToString(slot);
 #endif
   } else if (!LocalVars().empty() && LocalVars()[0].type == SlotObject) {
-    // Method frame: sync object attributes for inherited properties
-    const auto &name = LocalSyms()[offset];
     if (offset >= static_cast<ssize_t>(LocalVars().size())) {
       LocalVars().resize(offset + 1);
     }
     Object *obj = static_cast<Object *>(LocalVars()[0].value.addr);
-    if (obj != nullptr && obj->attrs.find(name) != obj->attrs.end() &&
+    uint32_t nameId = SymInternId(offset);
+    if (obj != nullptr && obj->attrs.Find(nameId) != nullptr &&
         (LocalVars()[offset].type == SlotInvalid || LocalVars()[offset].type == SlotEnd)) {
-      obj->attrs[name] = slot;
+      obj->attrs.Insert(nameId, slot);
     }
     LocalVars()[offset] = slot;
 #ifdef DEBUG_LOG_OUT
+    const auto &name = LocalSyms()[offset];
     LOG_OUT << "offset: " << offset << ", name: " << name << ", store: " << ToString(slot);
 #endif
   } else {
@@ -4028,13 +4033,14 @@ void VM::InstLoadGlobal(ssize_t offset) {
     const auto &moduleCode = codes_[frame_->moduleObject->classCodeIndex];
     if (offset >= 0 && offset < static_cast<ssize_t>(moduleCode.symbols.size())) {
       const auto &name = moduleCode.symbols[offset];
-      auto found = frame_->moduleObject->attrs.find(name);
-      if (found == frame_->moduleObject->attrs.end()) {
+      uint32_t nameId = SymInternId(frame_->moduleObject->classCodeIndex, offset);
+      auto *found = frame_->moduleObject->attrs.Find(nameId);
+      if (found == nullptr) {
         throw RuntimeError("error: undefined module symbol '" + name + "'", GetCurrentFileName(), GetCurrentLineno(),
                            GetCurrentColStart(), GetCurrentColLen());
       }
-      LOG_OUT << "module global load: " << name << " = " << ToString(found->second);
-      CurrentStack().emplace_back(found->second);
+      LOG_OUT << "module global load: " << name << " = " << ToString(*found);
+      CurrentStack().emplace_back(*found);
       return;
     }
   }
@@ -4078,7 +4084,8 @@ void VM::InstStoreGlobal(ssize_t offset) {
       }
       auto slot = CurrentStack().back();
       slot = ApplyModuleInitializerOverride(name, slot);
-  frame_->moduleObject->attrs[name] = slot;
+      uint32_t nameId = SymInternId(frame_->moduleObject->classCodeIndex, offset);
+      frame_->moduleObject->attrs.Insert(nameId, slot);
       if (offset < static_cast<ssize_t>(LocalVars().size())) {
         LocalVars()[offset] = slot;
       }
@@ -5310,9 +5317,9 @@ void VM::InstCallIntrin(ssize_t offset) {
           } else if (obj->setData) {
             resultSlot.value.int_ = static_cast<ssize_t>(obj->setData->members.size());
           } else {
-            auto lenFound = obj->attrs.find("len");
-            if (lenFound != obj->attrs.end() && lenFound->second.type == SlotInt) {
-              resultSlot.value.int_ = lenFound->second.value.int_;
+            auto *lenFound = obj->attrs.Find(LenNameId());
+            if (lenFound != nullptr && lenFound->type == SlotInt) {
+              resultSlot.value.int_ = lenFound->value.int_;
             } else {
               throw RuntimeError("error: object has no length", GetCurrentFileName(), GetCurrentLineno(),
                                  GetCurrentColStart(), GetCurrentColLen());
@@ -6200,6 +6207,7 @@ size_t VM::LoadModuleCodes(const std::vector<Code> &moduleCodes, const std::stri
   moduleRegistry_[moduleName] = baseIdx;
 
   LOG_OUT << "Loaded module '" << moduleName << "' codes (" << moduleSize << " entries) at base index " << baseIdx;
+  InternCodeSymbols(baseIdx);
   return baseIdx;
 }
 
@@ -6209,6 +6217,21 @@ void VM::StabilizeConstants(std::vector<Constant> &constants) {
       if (cons.value.str != nullptr) {
         cons.value.str = stringPool_.Intern(cons.value.str)->c_str();
       }
+    }
+  }
+}
+
+void VM::InitNameInternIds() {
+  InternCodeSymbols(0);
+}
+
+void VM::InternCodeSymbols(size_t fromIdx) {
+  for (size_t ci = fromIdx; ci < codes_.size(); ci++) {
+    auto &code = codes_[ci];
+    code.symInternIds.clear();
+    code.symInternIds.reserve(code.symbols.size());
+    for (const auto &sym : code.symbols) {
+      code.symInternIds.push_back(nameIntern_.Intern(sym));
     }
   }
 }
@@ -6834,13 +6857,14 @@ void VM::InstNewObject(ssize_t offset) {
 
   // Copy vars to object attributes
   for (size_t i = 0; i < classVars.size() && i < classCode.symbols.size(); ++i) {
-    obj->attrs[classCode.symbols[i]] = classVars[i];
+    uint32_t attrId = codes_[classCodeIndex].symInternIds[i];
+    obj->attrs.Insert(attrId, classVars[i]);
     LOG_OUT << "  attr[" << i << "] " << classCode.symbols[i] << " = " << ToString(classVars[i]);
   }
 
   // 8. Push object to caller stack
   CurrentStack().emplace_back(std::move(objSlot));
-  LOG_OUT << "Created object: " << className << " with " << obj->attrs.size() << " attributes";
+  LOG_OUT << "Created object: " << className << " with " << obj->attrs.Size() << " attributes";
 }
 
 // Load attribute from object (obj.attr)
@@ -7073,12 +7097,13 @@ void VM::InstLoadAttr(ssize_t offset) {
     }
   }
 
-  auto attrSlot = obj->attrs.find(attrName);
-  if (attrSlot != obj->attrs.end() && attrSlot->second.type != SlotInvalid) {
-    if (attrSlot->second.type != SlotVoid) {
+  uint32_t attrId = SymInternId(offset);
+  auto *attrSlot = obj->attrs.Find(attrId);
+  if (attrSlot != nullptr && attrSlot->type != SlotInvalid) {
+    if (attrSlot->type != SlotVoid) {
       CurrentStack().pop_back();
-      CurrentStack().emplace_back(attrSlot->second);
-      LOG_OUT << "Loaded attr: " << attrName << " = " << ToString(attrSlot->second);
+      CurrentStack().emplace_back(*attrSlot);
+      LOG_OUT << "Loaded attr: " << attrName << " = " << ToString(*attrSlot);
       return;
     }
   }
@@ -7130,9 +7155,9 @@ void VM::InstLoadAttr(ssize_t offset) {
   }
 
   // If attr was explicitly stored as void (e.g. `cache = void` default), return void
-  if (attrSlot != obj->attrs.end() && attrSlot->second.type == SlotVoid) {
+  if (attrSlot != nullptr && attrSlot->type == SlotVoid) {
     CurrentStack().pop_back();
-    CurrentStack().emplace_back(attrSlot->second);
+    CurrentStack().emplace_back(*attrSlot);
     LOG_OUT << "Loaded void attr: " << attrName;
     return;
   }
@@ -7173,7 +7198,8 @@ void VM::InstStoreAttr(ssize_t offset) {
   // Private access check: _-prefix members blocked from outside
   CheckPrivateAccess(obj, attrName);
 
-  obj->attrs[attrName] = valueSlot;
+  uint32_t attrId = SymInternId(offset);
+  obj->attrs.Insert(attrId, valueSlot);
 
   // Keep flat attr array in sync
   if (!obj->flatAttrs.empty()) {
@@ -7289,15 +7315,16 @@ void VM::InstLoadSubscript(ssize_t offset) {
   } else {
     // Legacy: use attrs hash table for non-array objects
     std::string indexStr = std::to_string(index);
-    auto elemFound = arrayObj->attrs.find(indexStr);
-    if (elemFound == arrayObj->attrs.end()) {
+    uint32_t indexId = InternName(indexStr);
+    auto *elemFound = arrayObj->attrs.Find(indexId);
+    if (elemFound == nullptr) {
       throw RuntimeError("error: array index out of bounds: " + indexStr, GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
     }
     CurrentStack().pop_back();
     CurrentStack().pop_back();
-    CurrentStack().emplace_back(elemFound->second);
-    LOG_OUT << "Loaded subscript: arr[" << index << "] = " << ToString(elemFound->second);
+    CurrentStack().emplace_back(*elemFound);
+    LOG_OUT << "Loaded subscript: arr[" << index << "] = " << ToString(*elemFound);
   }
 }
 
@@ -7368,13 +7395,14 @@ void VM::InstStoreSubscript(ssize_t offset) {
   } else {
     // Legacy: use attrs hash table for non-array objects
     std::string indexStr = std::to_string(index);
-    arrayObj->attrs[indexStr] = valueSlot;
+    uint32_t indexId = InternName(indexStr);
+    arrayObj->attrs.Insert(indexId, valueSlot);
 
-    auto lenFound = arrayObj->attrs.find("len");
-    if (lenFound != arrayObj->attrs.end() && lenFound->second.type == SlotInt) {
-      ssize_t currentLen = lenFound->second.value.int_;
+    auto *lenFound = arrayObj->attrs.Find(LenNameId());
+    if (lenFound != nullptr && lenFound->type == SlotInt) {
+      ssize_t currentLen = lenFound->value.int_;
       if (index >= currentLen) {
-        lenFound->second.value.int_ = index + 1;
+        lenFound->value.int_ = index + 1;
       }
     }
   }
@@ -7589,7 +7617,7 @@ void VM::InstLoadSlice(ssize_t offset) {
     Slot lenSlot;
     lenSlot.type = SlotInt;
     lenSlot.value.int_ = static_cast<ssize_t>(sliceData->elements.size());
-    sliceObj->attrs["len"] = lenSlot;
+    sliceObj->attrs.Insert(LenNameId(), lenSlot);
 
     CurrentStack().pop_back();  // pop step
     CurrentStack().pop_back();  // pop end
@@ -7784,11 +7812,10 @@ void VM::InstCallMethod(ssize_t offset) {
   auto &callerStack = CurrentStack();
 
   if (obj != nullptr) {
-    auto foundAttr = obj->attrs.find(methodName);
-    if (foundAttr != obj->attrs.end() && (foundAttr->second.type == SlotClass || foundAttr->second.type == SlotNativeClass)) {
-      // Class instantiation via module.ClassName() or obj.ClassName()
-      // Stack: [obj, methodName, args...] → [classSlot, args...]
-      Slot classSlot = foundAttr->second;
+    uint32_t methodId = InternName(methodName);
+    auto *foundAttr = obj->attrs.Find(methodId);
+    if (foundAttr != nullptr && (foundAttr->type == SlotClass || foundAttr->type == SlotNativeClass)) {
+      Slot classSlot = *foundAttr;
       // Read args via rbegin (same pattern as other InstCallMethod paths),
       // then truncate + rebuild for InstNewObject.
       // argsSize is typically 0-3, so the vector allocation is negligible.
@@ -7804,8 +7831,8 @@ void VM::InstCallMethod(ssize_t offset) {
       InstNewObject(static_cast<ssize_t>(argsSize));
       return;
     }
-    if (foundAttr != obj->attrs.end() && (foundAttr->second.type == SlotFunction || foundAttr->second.type == SlotGraph)) {
-      const Slot callable = foundAttr->second;
+    if (foundAttr != nullptr && (foundAttr->type == SlotFunction || foundAttr->type == SlotGraph)) {
+      const Slot callable = *foundAttr;
       frame_ = PushFrame(callable.value.callable->codeIndex);
       frame_->moduleObject = static_cast<Object *>(callable.value.callable->module);
       frame_->upvalues = callable.value.callable->upvalues;
@@ -7864,9 +7891,9 @@ void VM::InstCallMethod(ssize_t offset) {
       return;
     }
     // Native function in module namespace
-    if (foundAttr != obj->attrs.end() && foundAttr->second.type == SlotNativeFunc) {
-      auto nativeFunc = reinterpret_cast<LangNativeFunc>(foundAttr->second.value.nativeFunc->func);
-      auto *apiStruct = static_cast<LangModuleApi *>(foundAttr->second.value.nativeFunc->api);
+    if (foundAttr != nullptr && foundAttr->type == SlotNativeFunc) {
+      auto nativeFunc = reinterpret_cast<LangNativeFunc>(foundAttr->value.nativeFunc->func);
+      auto *apiStruct = static_cast<LangModuleApi *>(foundAttr->value.nativeFunc->api);
 
       // Set namespaceObj to the receiver object so native methods can access it
       apiStruct->namespaceObj = obj;
@@ -8325,9 +8352,10 @@ void VM::InstCallMethodKw(ssize_t offset) {
 
   // Fallback for non-class objects (module functions, etc.):
   // look up method in object's attrs, de-kwargs against the function's parameter names.
-  auto foundAttr = obj->attrs.find(methodName);
-  if (foundAttr != obj->attrs.end() && (foundAttr->second.type == SlotFunction || foundAttr->second.type == SlotGraph)) {
-    const Slot &callable = foundAttr->second;
+  uint32_t methodId = InternName(methodName);
+  auto *foundAttr = obj->attrs.Find(methodId);
+  if (foundAttr != nullptr && (foundAttr->type == SlotFunction || foundAttr->type == SlotGraph)) {
+    const Slot &callable = *foundAttr;
     size_t funcCodeIndex = callable.value.callable->codeIndex;
     CHECK_IF_FAIL(funcCodeIndex < codes_.size());
     const auto &funcCode = codes_[funcCodeIndex];
@@ -8991,11 +9019,12 @@ void VM::InstCo(ssize_t offset) {
     auto methodIter = methodTable.find(methodName);
     if (methodIter == methodTable.end()) {
       // Check instance attrs for a callable (dynamically attached function)
-      auto foundAttr = obj->attrs.find(methodName);
-      if (foundAttr != obj->attrs.end() && foundAttr->second.type == SlotFunction) {
-        codeIndex = foundAttr->second.value.callable->codeIndex;
-        moduleObject = static_cast<Object *>(foundAttr->second.value.callable->module);
-        upvalues = foundAttr->second.value.callable->upvalues;
+      uint32_t methodId = InternName(methodName);
+      auto *foundAttr = obj->attrs.Find(methodId);
+      if (foundAttr != nullptr && foundAttr->type == SlotFunction) {
+        codeIndex = foundAttr->value.callable->codeIndex;
+        moduleObject = static_cast<Object *>(foundAttr->value.callable->module);
+        upvalues = foundAttr->value.callable->upvalues;
       } else {
         throw RuntimeError("error: class '" + obj->className + "' has no method '" + methodName + "'",
                            GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());

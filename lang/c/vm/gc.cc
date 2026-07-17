@@ -145,7 +145,8 @@ void GcCollector::TraceObject(GcHeader *obj) {
   switch (obj->type) {
     case GcType_Object: {
       auto *o = reinterpret_cast<Object *>(obj);
-      for (auto &[key, val] : o->attrs) {
+      for (auto it = o->attrs.begin(); it != o->attrs.end(); ++it) {
+        auto [key, val] = *it;
         TraceSlot(val);
       }
       for (auto &v : o->flatAttrs) {
@@ -268,13 +269,13 @@ void GcCollector::UnrefChildSlots(GcHeader *obj) {
   switch (obj->type) {
     case GcType_Object: {
       auto *o = reinterpret_cast<Object *>(obj);
-      for (auto &[key, val] : o->attrs) {
+      o->attrs.ForEach([](uint32_t key, Slot &val) {
         GcHeader *h = val.GcPtr();
         if (h != nullptr && h->type == GcType_String && h->refcount > 0) {
           --h->refcount;
         }
         val.type = SlotInvalid;
-      }
+      });
       for (auto &v : o->flatAttrs) {
         GcHeader *h = v.GcPtr();
         if (h != nullptr && h->type == GcType_String && h->refcount > 0) {
@@ -385,9 +386,7 @@ void GcCollector::ClearChildSlots(GcHeader *obj) {
   switch (obj->type) {
     case GcType_Object: {
       auto *o = reinterpret_cast<Object *>(obj);
-      for (auto &[key, val] : o->attrs) {
-        val.type = SlotInvalid;
-      }
+      o->attrs.ForEach([](uint32_t key, Slot &val) { val.type = SlotInvalid; });
       for (auto &v : o->flatAttrs) {
         v.type = SlotInvalid;
       }
@@ -457,10 +456,10 @@ void GcCollector::CallFinalizer(GcHeader *obj) {
     return;
   }
   auto *o = reinterpret_cast<Object *>(obj);
-  auto found = o->attrs.find("__finalize");
-  if (found != o->attrs.end() && found->second.type == SlotNativeFunc) {
-    auto nativeFunc = reinterpret_cast<LangNativeFunc>(found->second.value.nativeFunc->func);
-    auto *apiStruct = static_cast<LangModuleApi *>(found->second.value.nativeFunc->api);
+  auto *found = o->attrs.Find(vm_->InternName("__finalize"));
+  if (found != nullptr && found->type == SlotNativeFunc) {
+    auto nativeFunc = reinterpret_cast<LangNativeFunc>(found->value.nativeFunc->func);
+    auto *apiStruct = static_cast<LangModuleApi *>(found->value.nativeFunc->api);
     apiStruct->heapFrame = nullptr;
     apiStruct->resumeContext = nullptr;
     apiStruct->namespaceObj = o;

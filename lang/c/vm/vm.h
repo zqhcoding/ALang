@@ -39,6 +39,7 @@
 #include "vm/intrinsic.h"
 
 #include "vm/gc.h"
+#include "vm/flat_hash_map.h"
 
 namespace lang {
 namespace jit {
@@ -457,7 +458,7 @@ struct WaitGroupData {
 struct Object {
   GcHeader header;                              // GC header (MUST be first field)
   std::string className;                        // Class name
-  std::unordered_map<std::string, Slot> attrs;  // Object attributes (string keys, fast with interned pointer comparison)
+  Uint32FlatMap<Slot> attrs;                    // Object attributes (interned name IDs, fast flat hash map)
   size_t classCodeIndex;                        // Index to class definition in codes_
   Array *arrayData{nullptr};                    // Optional array data for list objects
   Dict *dictData{nullptr};                      // Optional dict data for dict objects
@@ -853,6 +854,8 @@ class VM {
 
   // Initialize event loop and register VM blocking pump
   void InitEventLoop();
+  void InitNameInternIds();
+  void InternCodeSymbols(size_t fromIdx);
   // VM blocking pump — runs lang::EventLoop until a coroutine is unblocked
   static void VMBlockingPump(void *ctx);
 
@@ -860,6 +863,23 @@ class VM {
 
   // Intern a C string into the VM's string pool (for native module API)
   GcString *InternString(const char *str) { return stringPool_.Intern(str); }
+
+  uint32_t InternName(const std::string &name) { return nameIntern_.Intern(name); }
+  uint32_t InternName(const char *name) { return nameIntern_.Intern(name); }
+  uint32_t FindNameId(const std::string &name) const { return nameIntern_.FindId(name); }
+  const std::string &NameFromId(uint32_t id) const { return nameIntern_.GetString(id); }
+  static constexpr uint32_t kUnknownNameId = StringInternTable::kUnknownId;
+
+  uint32_t SymInternId(size_t codeIndex, ssize_t offset) const {
+    return codes_[codeIndex].symInternIds[static_cast<size_t>(offset)];
+  }
+  uint32_t LenNameId() {
+    if (lenNameId_ == 0) {
+      lenNameId_ = nameIntern_.Intern("len");
+    }
+    return lenNameId_;
+  }
+  uint32_t SymInternId(ssize_t offset) const { return SymInternId(frame_->code, offset); }
 
   // Fast path for single-char string — uses pre-interned ASCII cache
   GcString *InternChar(char c) {
@@ -1219,6 +1239,7 @@ class VM {
 
   parser::ModuleLoader nativeModuleLoader_;
   GcStringPool stringPool_;
+  StringInternTable nameIntern_;
   UpvaluePool upvaluePool_;
   Upvalue *openUpvalues_{nullptr};
   Upvalue *FindOrCreateOpenUpvalue(Slot *stackPtr);
@@ -1282,6 +1303,7 @@ class VM {
   // Lazy-initialized via CachedMethodName(). Each entry is the interned char* for
   // a well-known built-in method name, enabling O(1) method dispatch.
   mutable const char *methodNameCache_[8]{nullptr};
+  uint32_t lenNameId_{0};
   const char *CachedMethodName(int id) {
     if (methodNameCache_[id] == nullptr) {
       GcString *gs = stringPool_.Intern(kBuiltinMethodNames_[id]);

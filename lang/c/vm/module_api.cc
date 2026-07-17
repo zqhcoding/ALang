@@ -252,9 +252,10 @@ Slot ConvertAlangSlotToVmSlot(VM *vm, const LangSlot &aslot) {
 
 static void ApiRegisterFunction(LangModuleApi *api, const char *name, LangNativeFunc func, int argCount) {
   auto *namespaceObj = static_cast<Object *>(api->namespaceObj);
+  auto *vm = static_cast<VM *>(api->vm);
 
   Slot nativeSlot = Slot::WrapNativeFunc(reinterpret_cast<void *>(func), api, argCount);
-  namespaceObj->attrs[name] = std::move(nativeSlot);
+  namespaceObj->attrs.Insert(vm->InternName(name), std::move(nativeSlot));
 }
 
 static LangSlot ApiMakeInt(long val) {
@@ -418,9 +419,9 @@ static LangSlot ApiGetAttr(LangModuleApi *api, void *objPtr, const char *attrNam
   auto *vm = static_cast<VM *>(api->vm);
 
   // First check object attrs (class instance attributes)
-  auto found = obj->attrs.find(attrName);
-  if (found != obj->attrs.end()) {
-    return ConvertVmSlotToAlangSlot(vm, found->second);
+  auto *found = obj->attrs.Find(vm->InternName(attrName));
+  if (found != nullptr) {
+    return ConvertVmSlotToAlangSlot(vm, *found);
   }
 
   // Then check dictData entries (dict key access)
@@ -441,14 +442,15 @@ static LangSlot ApiGetAttr(LangModuleApi *api, void *objPtr, const char *attrNam
 static void ApiRegisterObjectMethod(LangModuleApi *api, void *objPtr, const char *name, LangNativeFunc func,
                                     int argCount) {
   auto *obj = static_cast<Object *>(objPtr);
+  auto *vm = static_cast<VM *>(api->vm);
   Slot nativeSlot = Slot::WrapNativeFunc(reinterpret_cast<void *>(func), api, argCount);
-  obj->attrs[name] = std::move(nativeSlot);
+  obj->attrs.Insert(vm->InternName(name), std::move(nativeSlot));
 }
 
 static void ApiSetAttr(LangModuleApi *api, void *objPtr, const char *attrName, LangSlot val) {
   auto *vm = static_cast<VM *>(api->vm);
   auto *obj = static_cast<Object *>(objPtr);
-  obj->attrs[attrName] = ConvertAlangSlotToVmSlot(vm, val);
+  obj->attrs.Insert(vm->InternName(attrName), ConvertAlangSlotToVmSlot(vm, val));
 }
 
 static void ApiDictIter(LangModuleApi *api, LangSlot *dict,

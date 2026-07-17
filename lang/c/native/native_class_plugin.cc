@@ -57,7 +57,8 @@ static void SetAttrImpl(void* objPtr, const char* name, LangNcValue val) {
       slot.type = vm::SlotVoid;
       break;
   }
-  obj->attrs[name] = slot;
+  auto *vm = vm::GcCollector::instance().vm();
+  obj->attrs.Insert(vm->InternName(name), slot);
 }
 
 static LangNcValue MakeIntImpl(int64_t val) {

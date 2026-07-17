@@ -1,127 +1,315 @@
 #ifndef __VM_FLAT_HASH_MAP_H__
 #define __VM_FLAT_HASH_MAP_H__
 
+#include <cassert>
 #include <cstdint>
-#include <vector>
 #include <functional>
 #include <string>
-#include <unordered_map>
+#include <utility>
+#include <vector>
 
 namespace lang {
 namespace vm {
 
-template <typename V>
+template <typename K, typename V, typename Hash, typename Equal>
 class FlatHashMap {
  public:
-  FlatHashMap() : buckets_(kInitialCapacity, Entry{}) {}
+  FlatHashMap() { buckets_.resize(kInitialCapacity); }
 
-  V *Find(uint32_t key) {
-    size_t idx = KeyToIdx(key);
+  V *Find(const K &key) {
+    if (buckets_.empty()) {
+      return nullptr;
+    }
+    size_t idx = HashToIdx(Hash()(key));
     for (size_t i = 0; i < buckets_.size(); i++) {
-      Entry &e = buckets_[idx];
-      if (e.key == kEmptyKey) {
+      Bucket &b = buckets_[idx];
+      if (b.dist == kDistEmpty) {
         return nullptr;
       }
-      if (e.key == key) {
-        return &e.value;
+      if (Equal()(b.key, key)) {
+        return &b.value;
       }
-      idx = (idx + 1) & (buckets_.size() - 1);
+      idx = (idx + 1) & mask_;
     }
     return nullptr;
   }
 
-  V &Insert(uint32_t key, const V &value) {
-    if (load_ * 2 >= buckets_.size()) {
-      Grow();
+  const V *Find(const K &key) const {
+    if (buckets_.empty()) {
+      return nullptr;
     }
-    size_t idx = KeyToIdx(key);
+    size_t idx = HashToIdx(Hash()(key));
     for (size_t i = 0; i < buckets_.size(); i++) {
-      Entry &e = buckets_[idx];
-      if (e.key == kEmptyKey || e.key == kTombstoneKey) {
-        e.key = key;
-        e.value = value;
-        load_++;
-        return e.value;
+      const Bucket &b = buckets_[idx];
+      if (b.dist == kDistEmpty) {
+        return nullptr;
       }
-      if (e.key == key) {
-        e.value = value;
-        return e.value;
+      if (Equal()(b.key, key)) {
+        return &b.value;
       }
-      idx = (idx + 1) & (buckets_.size() - 1);
+      idx = (idx + 1) & mask_;
     }
-    Grow();
-    return Insert(key, value);
+    return nullptr;
   }
 
-  V &operator[](uint32_t key) {
+  V &Insert(const K &key, const V &value) {
+    MaybeGrow();
+    return DoInsert(key, value);
+  }
+
+  V &Insert(const K &key, V &&value) {
+    MaybeGrow();
+    return DoInsertMove(key, std::move(value));
+  }
+
+  V &operator[](const K &key) {
     V *found = Find(key);
     if (found != nullptr) {
       return *found;
     }
-    V defaultVal{};
-    return Insert(key, defaultVal);
+    MaybeGrow();
+    return DoInsert(key, V());
   }
 
-  bool Contains(uint32_t key) const {
-    size_t idx = KeyToIdx(key);
+  bool Erase(const K &key) {
+    size_t idx = HashToIdx(Hash()(key));
     for (size_t i = 0; i < buckets_.size(); i++) {
-      const Entry &e = buckets_[idx];
-      if (e.key == kEmptyKey) {
+      Bucket &b = buckets_[idx];
+      if (b.dist == kDistEmpty) {
         return false;
       }
-      if (e.key == key) {
+      if (Equal()(b.key, key)) {
+        load_--;
+        buckets_[idx].dist = kDistEmpty;
+        buckets_[idx].key = K{};
+        buckets_[idx].value = V{};
+        ShiftBack(idx);
         return true;
       }
-      idx = (idx + 1) & (buckets_.size() - 1);
+      idx = (idx + 1) & mask_;
     }
     return false;
   }
 
+  bool Contains(const K &key) const { return Find(key) != nullptr; }
+
   size_t Size() const { return load_; }
+  bool Empty() const { return load_ == 0; }
+  size_t Capacity() const { return buckets_.size(); }
+
+  void Reserve(size_t n) {
+    size_t needed = n * 2;
+    if (needed > buckets_.size()) {
+      Rehash(needed);
+    }
+  }
 
   void Clear() {
-    for (auto &e : buckets_) {
-      e.key = kEmptyKey;
+    for (auto &b : buckets_) {
+      b.dist = kDistEmpty;
+      b.key = K{};
+      b.value = V{};
     }
     load_ = 0;
   }
 
-  void ForEach(const std::function<void(uint32_t, V &)> &fn) {
-    for (auto &e : buckets_) {
-      if (e.key != kEmptyKey && e.key != kTombstoneKey) {
-        fn(e.key, e.value);
+  void ForEach(const std::function<void(const K &, V &)> &fn) {
+    for (auto &b : buckets_) {
+      if (b.dist != kDistEmpty) {
+        fn(b.key, b.value);
       }
     }
   }
 
+  class Iterator {
+   public:
+    Iterator(FlatHashMap *map, size_t idx) : map_(map), idx_(idx) { AdvancePastEmpty(); }
+    Iterator &operator++() {
+      idx_++;
+      AdvancePastEmpty();
+      return *this;
+    }
+    bool operator!=(const Iterator &other) const { return idx_ != other.idx_; }
+    std::pair<const K &, V &> operator*() { return {map_->buckets_[idx_].key, map_->buckets_[idx_].value}; }
+
+   private:
+    void AdvancePastEmpty() {
+      while (idx_ < map_->buckets_.size() && map_->buckets_[idx_].dist == kDistEmpty) {
+        idx_++;
+      }
+    }
+    FlatHashMap *map_;
+    size_t idx_;
+  };
+
+  class ConstIterator {
+   public:
+    ConstIterator(const FlatHashMap *map, size_t idx) : map_(map), idx_(idx) { AdvancePastEmpty(); }
+    ConstIterator &operator++() {
+      idx_++;
+      AdvancePastEmpty();
+      return *this;
+    }
+    bool operator!=(const ConstIterator &other) const { return idx_ != other.idx_; }
+    std::pair<const K &, const V &> operator*() {
+      return {map_->buckets_[idx_].key, map_->buckets_[idx_].value};
+    }
+
+   private:
+    void AdvancePastEmpty() {
+      while (idx_ < map_->buckets_.size() && map_->buckets_[idx_].dist == kDistEmpty) {
+        idx_++;
+      }
+    }
+    const FlatHashMap *map_;
+    size_t idx_;
+  };
+
+  Iterator begin() { return Iterator(this, 0); }
+  Iterator end() { return Iterator(this, buckets_.size()); }
+  ConstIterator begin() const { return ConstIterator(this, 0); }
+  ConstIterator end() const { return ConstIterator(this, buckets_.size()); }
+
  private:
-  static constexpr uint32_t kEmptyKey = 0xFFFFFFFF;
-  static constexpr uint32_t kTombstoneKey = 0xFFFFFFFE;
+  static constexpr uint8_t kDistEmpty = 0;
   static constexpr size_t kInitialCapacity = 8;
 
-  struct Entry {
-    uint32_t key{kEmptyKey};
+  struct Bucket {
+    uint8_t dist{kDistEmpty};
+    K key{};
     V value{};
   };
 
-  std::vector<Entry> buckets_;
+  std::vector<Bucket> buckets_;
+  size_t mask_{kInitialCapacity - 1};
   size_t load_{0};
 
-  size_t KeyToIdx(uint32_t key) const {
-    return (static_cast<size_t>(key) * 0x9E3779B9ULL) & (buckets_.size() - 1);
+  size_t HashToIdx(size_t hash) const { return hash & mask_; }
+
+  void MaybeGrow() {
+    if (load_ * 2 >= buckets_.size()) {
+      Rehash(buckets_.size() * 2);
+    }
   }
 
-  void Grow() {
-    std::vector<Entry> old = std::move(buckets_);
-    buckets_.resize(old.size() * 2, Entry{});
+  void Rehash(size_t newCap) {
+    std::vector<Bucket> old = std::move(buckets_);
+    buckets_.resize(newCap);
+    mask_ = newCap - 1;
     load_ = 0;
-    for (auto &e : old) {
-      if (e.key != kEmptyKey && e.key != kTombstoneKey) {
-        Insert(e.key, e.value);
+    for (auto &b : old) {
+      if (b.dist != kDistEmpty) {
+        DoInsert(b.key, std::move(b.value));
       }
     }
   }
+
+  V &DoInsert(const K &key, const V &value) {
+    size_t hash = Hash()(key);
+    size_t idx = HashToIdx(hash);
+    uint8_t dist = 1;
+    K curKey = key;
+    V curValue = value;
+    for (size_t i = 0; i < buckets_.size(); i++) {
+      Bucket &b = buckets_[idx];
+      if (b.dist == kDistEmpty) {
+        b.dist = dist;
+        b.key = std::move(curKey);
+        b.value = std::move(curValue);
+        load_++;
+        return b.value;
+      }
+      if (Equal()(b.key, key)) {
+        b.value = std::move(curValue);
+        return b.value;
+      }
+      if (b.dist < dist) {
+        std::swap(b.dist, dist);
+        std::swap(b.key, curKey);
+        std::swap(b.value, curValue);
+      }
+      idx = (idx + 1) & mask_;
+      dist++;
+    }
+    Rehash(buckets_.size() * 2);
+    return DoInsert(std::move(curKey), std::move(curValue));
+  }
+
+  V &DoInsertMove(const K &key, V &&value) {
+    size_t hash = Hash()(key);
+    size_t idx = HashToIdx(hash);
+    uint8_t dist = 1;
+    K curKey = key;
+    V curValue = std::move(value);
+    for (size_t i = 0; i < buckets_.size(); i++) {
+      Bucket &b = buckets_[idx];
+      if (b.dist == kDistEmpty) {
+        b.dist = dist;
+        b.key = std::move(curKey);
+        b.value = std::move(curValue);
+        load_++;
+        return b.value;
+      }
+      if (Equal()(b.key, key)) {
+        b.value = std::move(curValue);
+        return b.value;
+      }
+      if (b.dist < dist) {
+        std::swap(b.dist, dist);
+        std::swap(b.key, curKey);
+        std::swap(b.value, curValue);
+      }
+      idx = (idx + 1) & mask_;
+      dist++;
+    }
+    Rehash(buckets_.size() * 2);
+    return DoInsertMove(std::move(curKey), std::move(curValue));
+  }
+
+  void ShiftBack(size_t holeIdx) {
+    size_t idx = (holeIdx + 1) & mask_;
+    while (buckets_[idx].dist > 1) {
+      size_t targetIdx = (idx - (buckets_[idx].dist - 1)) & mask_;
+      buckets_[holeIdx].dist = buckets_[idx].dist - 1;
+      buckets_[holeIdx].key = std::move(buckets_[idx].key);
+      buckets_[holeIdx].value = std::move(buckets_[idx].value);
+      buckets_[idx].dist = kDistEmpty;
+      buckets_[idx].key = K{};
+      buckets_[idx].value = V{};
+      holeIdx = idx;
+      idx = (idx + 1) & mask_;
+    }
+  }
 };
+
+struct Uint32Hash {
+  size_t operator()(uint32_t k) const noexcept { return static_cast<size_t>(k) * 0x9E3779B9ULL; }
+};
+
+struct Uint32Equal {
+  bool operator()(uint32_t a, uint32_t b) const noexcept { return a == b; }
+};
+
+struct Uint64Hash {
+  size_t operator()(uint64_t k) const noexcept {
+    k ^= k >> 33;
+    k *= 0xff51afd7ed558ccdULL;
+    k ^= k >> 33;
+    k *= 0xc4ceb9fe1a85ec53ULL;
+    k ^= k >> 33;
+    return k;
+  }
+};
+
+struct Uint64Equal {
+  bool operator()(uint64_t a, uint64_t b) const noexcept { return a == b; }
+};
+
+template <typename V>
+using Uint32FlatMap = FlatHashMap<uint32_t, V, Uint32Hash, Uint32Equal>;
+
+template <typename V>
+using Uint64FlatMap = FlatHashMap<uint64_t, V, Uint64Hash, Uint64Equal>;
 
 class StringInternTable {
  public:
