@@ -607,7 +607,7 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
            {
             auto _flatIter = codes_[foundCodeIndex].attrNameToFlatIndex.find(targetName);
             if (_flatIter != codes_[foundCodeIndex].attrNameToFlatIndex.end()) {
-              codes_[CurrentCodeIndex()].symIdxToFlatAttrIndex[attrIndex] = _flatIter->second;
+              codes_[CurrentCodeIndex()].symIdxToFlatAttrIndex.Insert(static_cast<uint32_t>(attrIndex), _flatIter->second);
             }
           }
           MarkClassAttrRef(targetName);
@@ -918,7 +918,7 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
             if (_classIdx > 0 && _classIdx < codes_.size() && codes_[_classIdx].type == CodeClass) {
               auto _flatIter = codes_[_classIdx].attrNameToFlatIndex.find(attrName);
               if (_flatIter != codes_[_classIdx].attrNameToFlatIndex.end()) {
-                codes_[CurrentCodeIndex()].symIdxToFlatAttrIndex[attrIndex] = _flatIter->second;
+                codes_[CurrentCodeIndex()].symIdxToFlatAttrIndex.Insert(static_cast<uint32_t>(attrIndex), _flatIter->second);
               }
             }
           }
@@ -1102,7 +1102,7 @@ bool Compiler::CompileMultiAssign(StmtConstPtr stmt) {
             if (_classIdx > 0 && _classIdx < codes_.size() && codes_[_classIdx].type == CodeClass) {
               auto _flatIter = codes_[_classIdx].attrNameToFlatIndex.find(attrName);
               if (_flatIter != codes_[_classIdx].attrNameToFlatIndex.end()) {
-                codes_[CurrentCodeIndex()].symIdxToFlatAttrIndex[attrIndex] = _flatIter->second;
+                codes_[CurrentCodeIndex()].symIdxToFlatAttrIndex.Insert(static_cast<uint32_t>(attrIndex), _flatIter->second);
               }
             }
           }
@@ -1300,7 +1300,7 @@ bool Compiler::CompileAugAssign(StmtConstPtr stmt) {
             if (_classIdx > 0 && _classIdx < codes_.size() && codes_[_classIdx].type == CodeClass) {
               auto _flatIter = codes_[_classIdx].attrNameToFlatIndex.find(name);
               if (_flatIter != codes_[_classIdx].attrNameToFlatIndex.end()) {
-                codes_[CurrentCodeIndex()].symIdxToFlatAttrIndex[attrIndex] = _flatIter->second;
+                codes_[CurrentCodeIndex()].symIdxToFlatAttrIndex.Insert(static_cast<uint32_t>(attrIndex), _flatIter->second);
               }
             }
           }
@@ -1372,7 +1372,7 @@ bool Compiler::CompileAugAssign(StmtConstPtr stmt) {
           if (_classIdx > 0 && _classIdx < codes_.size() && codes_[_classIdx].type == CodeClass) {
             auto _flatIter = codes_[_classIdx].attrNameToFlatIndex.find(attrName);
             if (_flatIter != codes_[_classIdx].attrNameToFlatIndex.end()) {
-              codes_[CurrentCodeIndex()].symIdxToFlatAttrIndex[attrIndex] = _flatIter->second;
+              codes_[CurrentCodeIndex()].symIdxToFlatAttrIndex.Insert(static_cast<uint32_t>(attrIndex), _flatIter->second);
             }
           }
         }
@@ -4580,7 +4580,7 @@ bool Compiler::CompileAttribute(ExprConstPtr expr) {
           if (_classIdx > 0 && _classIdx < codes_.size() && codes_[_classIdx].type == CodeClass) {
             auto _flatIter = codes_[_classIdx].attrNameToFlatIndex.find(attrName);
             if (_flatIter != codes_[_classIdx].attrNameToFlatIndex.end()) {
-              codes_[CurrentCodeIndex()].symIdxToFlatAttrIndex[attrIndex] = _flatIter->second;
+              codes_[CurrentCodeIndex()].symIdxToFlatAttrIndex.Insert(static_cast<uint32_t>(attrIndex), _flatIter->second);
             }
           }
         }
@@ -6586,7 +6586,7 @@ bool Compiler::CompileName(ExprConstPtr expr) {
         {
           auto _flatIter = codes_[classIdx].attrNameToFlatIndex.find(name);
           if (_flatIter != codes_[classIdx].attrNameToFlatIndex.end()) {
-            codes_[CurrentCodeIndex()].symIdxToFlatAttrIndex[attrIndex] = _flatIter->second;
+            codes_[CurrentCodeIndex()].symIdxToFlatAttrIndex.Insert(static_cast<uint32_t>(attrIndex), _flatIter->second);
           }
         }
         MarkClassAttrRef(name);

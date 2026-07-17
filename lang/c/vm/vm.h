@@ -1292,9 +1292,9 @@ class VM {
 
   // Inline cache: key = (codeIndex << 32) | pc, value = {frameDepth, varIndex, isValid}
   // Separate from Code struct to avoid modifying const codes_
-  std::unordered_map<uint64_t, std::tuple<ssize_t, ssize_t, bool>> inlineCache_;
+  Uint64FlatMap<std::tuple<ssize_t, ssize_t, bool>> inlineCache_;
   // Store inline cache: key = (codeIndex << 32) | pc, value = {frameDepth, varIndex, isVars}
-  std::unordered_map<uint64_t, std::tuple<ssize_t, ssize_t, bool>> storeCache_;
+  Uint64FlatMap<std::tuple<ssize_t, ssize_t, bool>> storeCache_;
   // Single-char cache for str[i] subscript — pre-interned ASCII chars (0-127)
   // Avoids Intern hash lookup + GcNew for the most common character access pattern.
   GcString *singleCharCache_[128]{nullptr};

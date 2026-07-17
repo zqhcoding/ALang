@@ -17,36 +17,24 @@ class FlatHashMap {
   FlatHashMap() { buckets_.resize(kInitialCapacity); }
 
   V *Find(const K &key) {
-    if (buckets_.empty()) {
-      return nullptr;
-    }
+    if (buckets_.empty()) { return nullptr; }
     size_t idx = HashToIdx(Hash()(key));
     for (size_t i = 0; i < buckets_.size(); i++) {
       Bucket &b = buckets_[idx];
-      if (b.dist == kDistEmpty) {
-        return nullptr;
-      }
-      if (Equal()(b.key, key)) {
-        return &b.value;
-      }
+      if (b.state == kStateEmpty) { return nullptr; }
+      if (b.state == kStateOccupied && Equal()(b.key, key)) { return &b.value; }
       idx = (idx + 1) & mask_;
     }
     return nullptr;
   }
 
   const V *Find(const K &key) const {
-    if (buckets_.empty()) {
-      return nullptr;
-    }
+    if (buckets_.empty()) { return nullptr; }
     size_t idx = HashToIdx(Hash()(key));
     for (size_t i = 0; i < buckets_.size(); i++) {
       const Bucket &b = buckets_[idx];
-      if (b.dist == kDistEmpty) {
-        return nullptr;
-      }
-      if (Equal()(b.key, key)) {
-        return &b.value;
-      }
+      if (b.state == kStateEmpty) { return nullptr; }
+      if (b.state == kStateOccupied && Equal()(b.key, key)) { return &b.value; }
       idx = (idx + 1) & mask_;
     }
     return nullptr;
@@ -64,9 +52,7 @@ class FlatHashMap {
 
   V &operator[](const K &key) {
     V *found = Find(key);
-    if (found != nullptr) {
-      return *found;
-    }
+    if (found != nullptr) { return *found; }
     MaybeGrow();
     return DoInsert(key, V());
   }
@@ -75,14 +61,12 @@ class FlatHashMap {
     size_t idx = HashToIdx(Hash()(key));
     for (size_t i = 0; i < buckets_.size(); i++) {
       Bucket &b = buckets_[idx];
-      if (b.dist == kDistEmpty) {
-        return false;
-      }
-      if (Equal()(b.key, key)) {
+      if (b.state == kStateEmpty) { return false; }
+      if (b.state == kStateOccupied && Equal()(b.key, key)) {
         load_--;
-        buckets_[idx].dist = kDistEmpty;
-        buckets_[idx].key = K{};
-        buckets_[idx].value = V{};
+        b.state = kStateEmpty;
+        b.key = K{};
+        b.value = V{};
         ShiftBack(idx);
         return true;
       }
@@ -92,21 +76,18 @@ class FlatHashMap {
   }
 
   bool Contains(const K &key) const { return Find(key) != nullptr; }
-
   size_t Size() const { return load_; }
   bool Empty() const { return load_ == 0; }
   size_t Capacity() const { return buckets_.size(); }
 
   void Reserve(size_t n) {
     size_t needed = n * 2;
-    if (needed > buckets_.size()) {
-      Rehash(needed);
-    }
+    if (needed > buckets_.size()) { Rehash(needed); }
   }
 
   void Clear() {
     for (auto &b : buckets_) {
-      b.dist = kDistEmpty;
+      b.state = kStateEmpty;
       b.key = K{};
       b.value = V{};
     }
@@ -115,28 +96,20 @@ class FlatHashMap {
 
   void ForEach(const std::function<void(const K &, V &)> &fn) {
     for (auto &b : buckets_) {
-      if (b.dist != kDistEmpty) {
-        fn(b.key, b.value);
-      }
+      if (b.state == kStateOccupied) { fn(b.key, b.value); }
     }
   }
 
   class Iterator {
    public:
     Iterator(FlatHashMap *map, size_t idx) : map_(map), idx_(idx) { AdvancePastEmpty(); }
-    Iterator &operator++() {
-      idx_++;
-      AdvancePastEmpty();
-      return *this;
-    }
+    Iterator &operator++() { idx_++; AdvancePastEmpty(); return *this; }
     bool operator!=(const Iterator &other) const { return idx_ != other.idx_; }
     std::pair<const K &, V &> operator*() { return {map_->buckets_[idx_].key, map_->buckets_[idx_].value}; }
 
    private:
     void AdvancePastEmpty() {
-      while (idx_ < map_->buckets_.size() && map_->buckets_[idx_].dist == kDistEmpty) {
-        idx_++;
-      }
+      while (idx_ < map_->buckets_.size() && map_->buckets_[idx_].state != kStateOccupied) { idx_++; }
     }
     FlatHashMap *map_;
     size_t idx_;
@@ -145,11 +118,7 @@ class FlatHashMap {
   class ConstIterator {
    public:
     ConstIterator(const FlatHashMap *map, size_t idx) : map_(map), idx_(idx) { AdvancePastEmpty(); }
-    ConstIterator &operator++() {
-      idx_++;
-      AdvancePastEmpty();
-      return *this;
-    }
+    ConstIterator &operator++() { idx_++; AdvancePastEmpty(); return *this; }
     bool operator!=(const ConstIterator &other) const { return idx_ != other.idx_; }
     std::pair<const K &, const V &> operator*() {
       return {map_->buckets_[idx_].key, map_->buckets_[idx_].value};
@@ -157,9 +126,7 @@ class FlatHashMap {
 
    private:
     void AdvancePastEmpty() {
-      while (idx_ < map_->buckets_.size() && map_->buckets_[idx_].dist == kDistEmpty) {
-        idx_++;
-      }
+      while (idx_ < map_->buckets_.size() && map_->buckets_[idx_].state != kStateOccupied) { idx_++; }
     }
     const FlatHashMap *map_;
     size_t idx_;
@@ -171,11 +138,12 @@ class FlatHashMap {
   ConstIterator end() const { return ConstIterator(this, buckets_.size()); }
 
  private:
-  static constexpr uint8_t kDistEmpty = 0;
+  static constexpr uint8_t kStateEmpty = 0;
+  static constexpr uint8_t kStateOccupied = 1;
   static constexpr size_t kInitialCapacity = 8;
 
   struct Bucket {
-    uint8_t dist{kDistEmpty};
+    uint8_t state{kStateEmpty};
     K key{};
     V value{};
   };
@@ -187,9 +155,7 @@ class FlatHashMap {
   size_t HashToIdx(size_t hash) const { return hash & mask_; }
 
   void MaybeGrow() {
-    if (load_ * 2 >= buckets_.size()) {
-      Rehash(buckets_.size() * 2);
-    }
+    if (load_ * 2 >= buckets_.size()) { Rehash(buckets_.size() * 2); }
   }
 
   void Rehash(size_t newCap) {
@@ -198,82 +164,67 @@ class FlatHashMap {
     mask_ = newCap - 1;
     load_ = 0;
     for (auto &b : old) {
-      if (b.dist != kDistEmpty) {
-        DoInsert(b.key, std::move(b.value));
-      }
+      if (b.state == kStateOccupied) { DoInsert(b.key, std::move(b.value)); }
     }
   }
 
   V &DoInsert(const K &key, const V &value) {
-    size_t hash = Hash()(key);
-    size_t idx = HashToIdx(hash);
-    uint8_t dist = 1;
-    K curKey = key;
-    V curValue = value;
+    if (buckets_.empty()) { Rehash(kInitialCapacity); }
+    size_t idx = HashToIdx(Hash()(key));
     for (size_t i = 0; i < buckets_.size(); i++) {
       Bucket &b = buckets_[idx];
-      if (b.dist == kDistEmpty) {
-        b.dist = dist;
-        b.key = std::move(curKey);
-        b.value = std::move(curValue);
+      if (b.state == kStateEmpty) {
+        b.state = kStateOccupied;
+        b.key = key;
+        b.value = value;
         load_++;
         return b.value;
       }
       if (Equal()(b.key, key)) {
-        b.value = std::move(curValue);
+        b.value = value;
         return b.value;
       }
-      if (b.dist < dist) {
-        std::swap(b.dist, dist);
-        std::swap(b.key, curKey);
-        std::swap(b.value, curValue);
-      }
       idx = (idx + 1) & mask_;
-      dist++;
     }
-    Rehash(buckets_.size() * 2);
-    return DoInsert(std::move(curKey), std::move(curValue));
+    Rehash(std::max(buckets_.size() * 2, kInitialCapacity));
+    return DoInsert(key, value);
   }
 
-  V &DoInsertMove(const K &key, V &&value) {
-    size_t hash = Hash()(key);
-    size_t idx = HashToIdx(hash);
-    uint8_t dist = 1;
-    K curKey = key;
-    V curValue = std::move(value);
+  V &DoInsert(const K &key, V &&value) {
+    if (buckets_.empty()) { Rehash(kInitialCapacity); }
+    size_t idx = HashToIdx(Hash()(key));
     for (size_t i = 0; i < buckets_.size(); i++) {
       Bucket &b = buckets_[idx];
-      if (b.dist == kDistEmpty) {
-        b.dist = dist;
-        b.key = std::move(curKey);
-        b.value = std::move(curValue);
+      if (b.state == kStateEmpty) {
+        b.state = kStateOccupied;
+        b.key = key;
+        b.value = std::move(value);
         load_++;
         return b.value;
       }
       if (Equal()(b.key, key)) {
-        b.value = std::move(curValue);
+        b.value = std::move(value);
         return b.value;
       }
-      if (b.dist < dist) {
-        std::swap(b.dist, dist);
-        std::swap(b.key, curKey);
-        std::swap(b.value, curValue);
-      }
       idx = (idx + 1) & mask_;
-      dist++;
     }
-    Rehash(buckets_.size() * 2);
-    return DoInsertMove(std::move(curKey), std::move(curValue));
+    Rehash(std::max(buckets_.size() * 2, kInitialCapacity));
+    return DoInsert(key, std::move(value));
   }
+
+  V &DoInsertMove(const K &key, V &&value) { return DoInsert(key, std::move(value)); }
 
   void ShiftBack(size_t holeIdx) {
     size_t idx = (holeIdx + 1) & mask_;
-    while (buckets_[idx].dist > 1) {
-      size_t targetIdx = (idx - (buckets_[idx].dist - 1)) & mask_;
-      buckets_[holeIdx].dist = buckets_[idx].dist - 1;
+    while (buckets_[idx].state == kStateOccupied) {
+      size_t idealIdx = HashToIdx(Hash()(buckets_[idx].key));
+      if (idealIdx == idx) { break; }
+      size_t curDist = (idx >= idealIdx) ? (idx - idealIdx) : (buckets_.size() - idealIdx + idx);
+      if (curDist == 1) { break; }
+      buckets_[holeIdx].state = kStateOccupied;
       buckets_[holeIdx].key = std::move(buckets_[idx].key);
       buckets_[holeIdx].value = std::move(buckets_[idx].value);
-      buckets_[idx].dist = kDistEmpty;
+      buckets_[idx].state = kStateEmpty;
       buckets_[idx].key = K{};
       buckets_[idx].value = V{};
       holeIdx = idx;
@@ -315,9 +266,7 @@ class StringInternTable {
  public:
   uint32_t Intern(const std::string &str) {
     auto it = map_.find(str);
-    if (it != map_.end()) {
-      return it->second;
-    }
+    if (it != map_.end()) { return it->second; }
     uint32_t id = nextId_++;
     strings_.push_back(str);
     map_[str] = id;

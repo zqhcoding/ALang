@@ -26,6 +26,8 @@
 #include <unordered_set>
 #include <vector>
 
+#include "vm/flat_hash_map.h"
+
 #include "parser/ast_node.h"
 #include "parser/ast_visitor.h"
 #include "parser/module_loader.h"
@@ -153,7 +155,7 @@ struct Code {
   // Inline method call cache: (classCodeIndex << 32) | methodNameIdx -> methodCodeIndex
   // Populated at runtime by InstCallMethodImm cache miss; checked on subsequent calls.
   // Not serialized — rebuilt per session.
-  std::unordered_map<uint64_t, size_t> methodCallCache;
+  vm::Uint64FlatMap<size_t> methodCallCache;
   // Cross-module base class info: (moduleName, classCodeIndexInModuleCodes)
   // Used when a parent class is defined in another .al file (cross-file inheritance).
   std::vector<std::pair<std::string, size_t>> crossModuleBaseClasses;
@@ -162,7 +164,7 @@ struct Code {
   std::unordered_map<std::string, size_t> attrNameToFlatIndex;
   // For method codes: maps symbol pool index (used as LoadAttr offset)
   // to the class flat attr index. Populated during method body compilation.
-  std::unordered_map<ssize_t, size_t> symIdxToFlatAttrIndex;
+  vm::Uint32FlatMap<size_t> symIdxToFlatAttrIndex;
 };
 typedef Code *CodePtr;
 

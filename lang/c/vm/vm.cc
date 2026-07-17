@@ -2669,6 +2669,7 @@ Slot VM::EvalOrExec(const char *codeStr, Object *globalDict, Object *localDict, 
     if (mainSyms.size() > GlobalVars().size()) {
       GlobalVars().resize(mainSyms.size());
     }
+    InternCodeSymbols(0);
   }
 
   // Step 4: Adjust code index offsets for DefineFunc/DefineGraph/DefineClass/CallDirect
@@ -3836,9 +3837,9 @@ void VM::InstLoadName(ssize_t offset) {
   // NOT for functions, classes, or closure refs which need FindLoadedName's full resolution
   size_t pc = frame_->pc - 1;  // Current instruction index (pc was already incremented)
   uint64_t cacheKey = (static_cast<uint64_t>(frame_->code) << 32) | pc;
-  auto cacheIter = inlineCache_.find(cacheKey);
-  if (cacheIter != inlineCache_.end()) {
-    auto [frameDepth, varIndex, isValid] = cacheIter->second;
+  auto *cacheVal = inlineCache_.Find(cacheKey);
+  if (cacheVal != nullptr) {
+    auto [frameDepth, varIndex, isValid] = *cacheVal;
     if (isValid && frameDepth >= 0 && frameDepth < static_cast<ssize_t>(frameStack_.size())) {
       Frame &cachedFrame = frameStack_[frameStack_.size() - 1 - frameDepth];
       if (varIndex >= 0 && varIndex < static_cast<ssize_t>(cachedFrame.vars.size())) {
@@ -3867,7 +3868,7 @@ void VM::InstLoadName(ssize_t offset) {
       Frame &f = frameStack_[frameStack_.size() - 1 - d];
       if (slot >= &f.vars[0] && slot < &f.vars[0] + f.vars.size()) {
         ssize_t idx = static_cast<ssize_t>(slot - &f.vars[0]);
-        inlineCache_[cacheKey] = {d, idx, true};
+        inlineCache_.Insert(cacheKey, {d, idx, true});
         LOG_OUT << "cached: depth=" << d << ", index=" << idx;
         break;
       }
@@ -3891,9 +3892,9 @@ void VM::InstStoreName(ssize_t offset) {
   // Check inline cache first (fast path: direct vars access)
   size_t pc = frame_->pc - 1;
   uint64_t cacheKey = (static_cast<uint64_t>(frame_->code) << 32) | pc;
-  auto cacheIter = storeCache_.find(cacheKey);
-  if (cacheIter != storeCache_.end()) {
-    auto [frameDepth, varIndex, isVars] = cacheIter->second;
+  auto *cacheVal = storeCache_.Find(cacheKey);
+  if (cacheVal != nullptr) {
+    auto [frameDepth, varIndex, isVars] = *cacheVal;
     if (frameDepth >= 0 && frameDepth < static_cast<ssize_t>(frameStack_.size())) {
       Frame &cachedFrame = frameStack_[frameStack_.size() - 1 - frameDepth];
       if (isVars && varIndex >= 0 && varIndex < static_cast<ssize_t>(cachedFrame.vars.size())) {
@@ -3931,7 +3932,7 @@ void VM::InstStoreName(ssize_t offset) {
         Frame &f = frameStack_[frameStack_.size() - 1 - d];
         if (slot >= &f.vars[0] && slot < &f.vars[0] + f.vars.size()) {
           ssize_t idx = static_cast<ssize_t>(slot - &f.vars[0]);
-          storeCache_[cacheKey] = {d, idx, true};
+          storeCache_.Insert(cacheKey, {d, idx, true});
           LOG_OUT << "store cached: depth=" << d << ", vars index=" << idx;
           break;
         }
@@ -7086,9 +7087,9 @@ void VM::InstLoadAttr(ssize_t offset) {
 
   // Flat attr array fast path (compile-time-known index, works across objects)
   if (!obj->flatAttrs.empty()) {
-    auto flatIt = codes_[frame_->code].symIdxToFlatAttrIndex.find(offset);
-    if (flatIt != codes_[frame_->code].symIdxToFlatAttrIndex.end()) {
-      size_t flatIdx = flatIt->second;
+    auto *flatVal = codes_[frame_->code].symIdxToFlatAttrIndex.Find(static_cast<uint32_t>(offset));
+    if (flatVal != nullptr) {
+      size_t flatIdx = *flatVal;
       if (flatIdx < obj->flatAttrs.size()) {
         CurrentStack().pop_back();
         CurrentStack().emplace_back(obj->flatAttrs[flatIdx]);
@@ -7203,9 +7204,9 @@ void VM::InstStoreAttr(ssize_t offset) {
 
   // Keep flat attr array in sync
   if (!obj->flatAttrs.empty()) {
-    auto flatIt = codes_[frame_->code].symIdxToFlatAttrIndex.find(offset);
-    if (flatIt != codes_[frame_->code].symIdxToFlatAttrIndex.end()) {
-      size_t flatIdx = flatIt->second;
+    auto *flatVal = codes_[frame_->code].symIdxToFlatAttrIndex.Find(static_cast<uint32_t>(offset));
+    if (flatVal != nullptr) {
+      size_t flatIdx = *flatVal;
       if (flatIdx < obj->flatAttrs.size()) {
         obj->flatAttrs[flatIdx] = valueSlot;
       }
@@ -8223,9 +8224,9 @@ callmethodimm_fallback:
       objIsClassInstance = true;
       uint64_t cacheKey = (static_cast<uint64_t>(objClassCodeIndex) << 32) | static_cast<uint64_t>(methodNameIdx);
       auto &cache = codes_[frame_->code].methodCallCache;
-      auto cacheIter = cache.find(cacheKey);
-      if (cacheIter != cache.end()) {
-        size_t methodCodeIndex = cacheIter->second;
+      auto *cacheVal = cache.Find(cacheKey);
+      if (cacheVal != nullptr) {
+        size_t methodCodeIndex = *cacheVal;
         const auto &methodCode = codes_[methodCodeIndex];
         // Copy args from caller stack before PushFrame (which may resize frameStack_)
         Slot thisSlot = objSlot;
@@ -8278,7 +8279,7 @@ callmethodimm_fallback:
       if (mName != nullptr) {
         auto mIter = methodTable.find(std::string(mName));
         if (mIter != methodTable.end()) {
-          codes_[callerCodeIndex].methodCallCache[cacheKey] = mIter->second;
+          codes_[callerCodeIndex].methodCallCache.Insert(cacheKey, mIter->second);
         }
       }
     }
@@ -9207,16 +9208,16 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
   Upvalue *savedOpenUpvalues = openUpvalues_;
   std::vector<ExceptionHandler> savedExceptionHandlers = std::move(exceptionHandlers_);
   Slot savedThrownValue = std::move(thrownValue_);
-  std::unordered_map<uint64_t, std::tuple<ssize_t, ssize_t, bool>> savedInlineCache = std::move(inlineCache_);
-  std::unordered_map<uint64_t, std::tuple<ssize_t, ssize_t, bool>> savedStoreCache = std::move(storeCache_);
+  Uint64FlatMap<std::tuple<ssize_t, ssize_t, bool>> savedInlineCache = std::move(inlineCache_);
+  Uint64FlatMap<std::tuple<ssize_t, ssize_t, bool>> savedStoreCache = std::move(storeCache_);
 
   // Store saved stack in VM member so GC can trace it during coroutine execution
   coroSavedStack_ = &savedStack;
   coroSavedDepth_ = savedDepth;
 
   // Clear inline caches — they use absolute frameStack_ indices that are invalid after swap
-  inlineCache_.clear();
-  storeCache_.clear();
+  inlineCache_.Clear();
+  storeCache_.Clear();
   // Restore exception handlers from previous slice (persisted in HeapFrame)
   exceptionHandlers_ = std::move(hf->exceptionHandlers);
   thrownValue_ = Slot();

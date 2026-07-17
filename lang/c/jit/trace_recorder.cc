@@ -1171,12 +1171,12 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
         return false;
       }
       // Check for compile-time-known flat attr index
-      auto flatIt = vm_.codes()[vm_.frame_->code].symIdxToFlatAttrIndex.find(offset);
-      if (flatIt == vm_.codes()[vm_.frame_->code].symIdxToFlatAttrIndex.end()) {
+      auto *flatVal = vm_.codes()[vm_.frame_->code].symIdxToFlatAttrIndex.Find(static_cast<uint32_t>(offset));
+      if (flatVal == nullptr) {
         Abort();
         return false;
       }
-      size_t flatIdx = flatIt->second;
+      size_t flatIdx = *flatVal;
       if (flatIdx >= obj->flatAttrs.size()) {
         Abort();
         return false;
