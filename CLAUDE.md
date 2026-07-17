@@ -492,3 +492,139 @@ This avoids the severe performance cost and interference of re-running expensive
 - `chr()` now encodes full Unicode (0–0x10FFFF) as UTF-8 (fixed — no longer modulo 256)
 - Banner chars use `chr(codepoint)` directly (e.g., `chr(9617)` for `░`)
 - To fix: update lexer to accept UTF-8 multi-byte sequences in identifiers/string literals
+
+## Performance Baseline
+
+### Machine 1: AMD Ryzen 7 9800X3D (ubuntu)
+
+**Environment:** AMD Ryzen 7 9800X3D (8C/16T, 5.27GHz), 46Gi RAM, Ubuntu 24.04, Kernel 6.17.0
+**Date:** 2026-07-17 | **Commit:** c72c253e | **Binary:** output/bin/al
+
+| Benchmark | Run1(ms) | Run2(ms) | Best(ms) | AL/C ratio |
+|-----------|----------|----------|----------|------------|
+| arithmetic/heavy | 57 | 57 | 57 | 57.00x |
+| arithmetic/loop | 2 | 2 | 2 | 2.00x |
+| builtin/conv_int_str | 226 | 226 | 226 | 11.89x |
+| builtin/len_attr | 196 | 197 | 196 | 196.00x |
+| builtin/range_iter | 43 | 46 | 43 | 43.00x |
+| builtin/type_call | 300 | 317 | 300 | 300.00x |
+| datastruct/dict_get_set | 2373 | 2351 | 2351 | 35.62x |
+| datastruct/list_append_pop | 2187 | 2174 | 2174 | 434.80x |
+| datastruct/list_index | 108 | 107 | 107 | 107.00x |
+| datastruct/set_member | 915 | 911 | 911 | 182.20x |
+| exception/throw_propagate | 210 | 211 | 210 | 210.00x |
+| exception/try_catch_hot | 318 | 317 | 317 | 317.00x |
+| format/fstr_interpolate | 291 | 292 | 291 | 58.20x |
+| func/closure_capture | 444 | 449 | 444 | 444.00x |
+| func/default_args | 230 | 230 | 230 | 230.00x |
+| func/kw_args | 283 | 281 | 281 | 281.00x |
+| func/recursive_local | 1109 | 1106 | 1106 | 221.20x |
+| gc/gc_pause | 98 | 98 | 98 | 98.00x |
+| gc/gc_throughput | 412 | 411 | 411 | 411.00x |
+| loop/for_array_sum | 240 | 239 | 239 | 239.00x |
+| loop/for_range_n | 1 | 1 | 1 | 1.00x |
+| loop/while_simple | 2 | 2 | 2 | 2.00x |
+| micro/binop_float | 248 | 248 | 248 | 124.00x |
+| micro/binop_int | 328 | 342 | 328 | 164.00x |
+| micro/cmp_jump | 185 | 194 | 185 | 185.00x |
+| micro/len_call | 181 | 184 | 181 | 181.00x |
+| micro/local_load_store | 3 | 3 | 3 | 3.00x |
+| micro/str_subscript | 199 | 192 | 192 | 192.00x |
+| micro/str_truth | 88 | 88 | 88 | 88.00x |
+| module/import_cache_hit | 501 | 496 | 496 | 496.00x |
+| oop/class_instantiate | 1186 | 1140 | 1140 | 1140.00x |
+| oop/inherit_call | 380 | 379 | 379 | 379.00x |
+| oop/method_dispatch | 650 | 649 | 649 | 649.00x |
+| oop/mro_call | 475 | 476 | 475 | 475.00x |
+| recursion/deep | 131 | 131 | 131 | 131.00x |
+| recursion/fibonacci | 2 | 2 | 2 | 1.00x |
+| recursion/mutual | 51 | 50 | 50 | 50.00x |
+| slice/multi_assign | 573 | 572 | 572 | 572.00x |
+| slice/slice_copy | 435 | 434 | 434 | 434.00x |
+| slice/slice_step | 305 | 305 | 305 | 50.83x |
+| string/char_at | 3363 | 3367 | 3363 | 560.50x |
+| string/concat | 3 | 3 | 3 | 3.00x |
+| string/find | 3 | 3 | 3 | 3.00x |
+| string/repeat | 1 | 1 | 1 | 1.00x |
+| string/replace | 2 | 2 | 2 | 2.00x |
+| string/reverse | 2 | 2 | 2 | 2.00x |
+| string/slice | 2 | 2 | 2 | 2.00x |
+| string/split | 2 | 2 | 2 | 2.00x |
+| string/starts_ends | 313 | 333 | 313 | 313.00x |
+| string/trim_count | 460 | 491 | 460 | 35.38x |
+| string/upper | 3 | 3 | 3 | 3.00x |
+| type_annot/annot_check | 224 | 224 | 224 | 224.00x |
+| type_annot/parametric_type | 1554 | 1549 | 1549 | 1549.00x |
+
+---
+
+### Machine 2: Intel Core i7-8565U (deepin)
+
+**Environment:** Intel Core i7-8565U (4C/8T, 1.80GHz, max 4.60GHz), 15Gi RAM, Linux, Kernel 6.6.84-amd64-desktop-hwe
+**Date:** 2026-07-17 | **Commit:** c72c253e | **Binary:** output/bin/al
+
+| Benchmark | Run1(ms) | Run2(ms) | Best(ms) | AL/C ratio |
+|-----------|----------|----------|----------|------------|
+| arithmetic/heavy | 209 | 212 | 209 | 52.25x |
+| arithmetic/loop | 8 | 8 | 8 | 2.00x |
+| builtin/conv_int_str | 938 | 908 | 908 | 11.87x |
+| builtin/len_attr | 726 | 758 | 726 | 242.00x |
+| builtin/range_iter | 175 | 179 | 175 | 43.75x |
+| builtin/type_call | 1236 | 1216 | 1216 | 309.00x |
+| datastruct/dict_get_set | 9700 | 9756 | 9700 | 29.66x |
+| datastruct/list_append_pop | 8566 | 8546 | 8546 | 778.72x |
+| datastruct/list_index | 425 | 414 | 414 | 106.25x |
+| datastruct/set_member | 3765 | 3789 | 3765 | 121.45x |
+| exception/throw_propagate | 790 | 862 | 790 | 263.33x |
+| exception/try_catch_hot | 1172 | 1257 | 1172 | 234.40x |
+| format/fstr_interpolate | 1616 | 1714 | 1616 | 80.80x |
+| func/closure_capture | 1718 | 1650 | 1650 | 429.50x |
+| func/default_args | 873 | 898 | 873 | 218.25x |
+| func/kw_args | 1076 | 1085 | 1076 | 358.66x |
+| func/recursive_local | 4112 | 4040 | 4040 | 342.66x |
+| gc/gc_pause | 413 | 423 | 413 | 103.25x |
+| gc/gc_throughput | 1816 | 1790 | 1790 | 454.00x |
+| loop/for_array_sum | 953 | 970 | 953 | 238.25x |
+| loop/for_range_n | 6 | 6 | 6 | 1.50x |
+| loop/while_simple | 11 | 11 | 11 | 2.75x |
+| micro/binop_float | 935 | 977 | 935 | 155.83x |
+| micro/binop_int | 1260 | 1254 | 1254 | 210.00x |
+| micro/cmp_jump | 692 | 697 | 692 | 138.40x |
+| micro/len_call | 668 | 652 | 652 | 167.00x |
+| micro/local_load_store | 13 | 12 | 12 | 2.60x |
+| micro/str_subscript | 762 | 757 | 757 | 127.00x |
+| micro/str_truth | 383 | 347 | 347 | 95.75x |
+| module/import_cache_hit | 1902 | 1944 | 1902 | 634.00x |
+| oop/class_instantiate | 4682 | 4791 | 4682 | 1170.50x |
+| oop/inherit_call | 1422 | 1448 | 1422 | 355.50x |
+| oop/method_dispatch | 2786 | 2790 | 2786 | 696.50x |
+| oop/mro_call | 1826 | 1843 | 1826 | 456.50x |
+| recursion/deep | 479 | 502 | 479 | 95.80x |
+| recursion/fibonacci | 8 | 8 | 8 | 1.14x |
+| recursion/mutual | 210 | 209 | 209 | 52.50x |
+| slice/multi_assign | 2167 | 2116 | 2116 | 541.75x |
+| slice/slice_copy | 2054 | 2033 | 2033 | 513.50x |
+| slice/slice_step | 1207 | 1238 | 1207 | 50.29x |
+| string/char_at | 13005 | 14202 | 13005 | 433.50x |
+| string/concat | 11 | 14 | 11 | 2.75x |
+| string/find | 11 | 13 | 11 | 2.75x |
+| string/repeat | 6 | 6 | 6 | 1.50x |
+| string/replace | 9 | 10 | 9 | 2.25x |
+| string/reverse | 6 | 8 | 6 | 1.50x |
+| string/slice | 6 | 7 | 6 | 1.50x |
+| string/split | 10 | 10 | 10 | 2.50x |
+| string/starts_ends | 1352 | 1414 | 1352 | 338.00x |
+| string/trim_count | 1993 | 2144 | 1993 | 41.52x |
+| string/upper | 11 | 13 | 11 | 2.75x |
+| type_annot/annot_check | 869 | 1000 | 869 | 217.25x |
+| type_annot/parametric_type | 5988 | 6886 | 5988 | 1497.00x |
+
+---
+
+## Test Baseline
+
+**Date:** 2026-07-17 | **Commit:** c72c253e | **Binary:** output/bin/al
+**Result:** 359/360 passed (1 failure)
+
+**Known failures:**
+- `gc/mem_suite` → `stress_heavy`: FAIL_LEAK (Memory growing steadily: 52.98 -> 49.32kB/sample, 12666kB not released)
