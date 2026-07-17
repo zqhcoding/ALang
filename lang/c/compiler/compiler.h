@@ -130,7 +130,8 @@ struct Code {
   std::string name;                                      // Function, graph or module name.
   std::string sourceFile;                                // Source file where this code was defined.
   std::vector<std::string> symbols;                      // Symbol pool in the namespace.
-  std::unordered_map<std::string, ssize_t> symbolIndex;  // Symbol name -> index for O(1) lookup
+  std::unordered_map<std::string, ssize_t> symbolIndex;  // Symbol name -> index (compiler, string-keyed)
+  vm::Uint32FlatMap<ssize_t> symbolIndexFlat;             // Interned name ID -> index (runtime, uint32-keyed)
   std::vector<uint32_t> symInternIds;                    // Symbol intern IDs (filled by VM at runtime)
   std::vector<Constant> constants;                       // Constant pool in the namespace.
   std::vector<InstCall> insts;                           // Instructions in the namespace.
@@ -144,7 +145,8 @@ struct Code {
   std::string returnType;                                // Return type annotation (e.g., "int", "float", "string")
   size_t parentClassCodeIndex = 0;                       // For class methods: the class code index they belong to
   // Pre-computed method table: methodName -> codeIndex (includes inherited methods via MRO)
-  std::unordered_map<std::string, size_t> methodTable;
+  std::unordered_map<std::string, size_t> methodTable;     // methodName -> codeIndex (compiler, string-keyed)
+  vm::Uint32FlatMap<size_t> methodTableFlat;               // interned name ID -> codeIndex (runtime, uint32-keyed)
   std::list<std::string> stringPool;     // Stable string storage for Constant::value.str
   std::vector<std::string> freeVarNames;  // Free variables captured from enclosing scopes
   std::vector<bool> symbolPrivate;        // Parallel to symbols[], true if symbol is _-prefix (private)

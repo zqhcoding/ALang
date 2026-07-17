@@ -3011,8 +3011,8 @@ Slot *VM::FindLoadedName(const std::string &str) {
       Slot *slot = &nameIter->second;
       return slot;
     }
-    auto symIdxIter = codes_[frame.code].symbolIndex.find(str);
-    if (symIdxIter == codes_[frame.code].symbolIndex.end()) {
+    auto *symIdxVal = codes_[frame.code].symbolIndexFlat.Find(internId);
+    if (symIdxVal == nullptr) {
       if (frame.moduleObject != nullptr) {
         if (internId != kUnknownNameId) {
           auto *found = frame.moduleObject->attrs.Find(internId);
@@ -3023,7 +3023,7 @@ Slot *VM::FindLoadedName(const std::string &str) {
       }
       continue;
     }
-    auto index = static_cast<size_t>(symIdxIter->second);
+    auto index = static_cast<size_t>(*symIdxVal);
     if (index < frame.vars.size() && frame.vars[index].type != SlotInvalid && frame.vars[index].type != SlotEnd) {
       return &frame.vars[index];
     }
@@ -6232,7 +6232,18 @@ void VM::InternCodeSymbols(size_t fromIdx) {
     code.symInternIds.clear();
     code.symInternIds.reserve(code.symbols.size());
     for (const auto &sym : code.symbols) {
-      code.symInternIds.push_back(nameIntern_.Intern(sym));
+      uint32_t id = nameIntern_.Intern(sym);
+      code.symInternIds.push_back(id);
+    }
+    code.symbolIndexFlat.Clear();
+    for (const auto &kv : code.symbolIndex) {
+      uint32_t id = nameIntern_.Intern(kv.first);
+      code.symbolIndexFlat.Insert(id, kv.second);
+    }
+    code.methodTableFlat.Clear();
+    for (const auto &kv : code.methodTable) {
+      uint32_t id = nameIntern_.Intern(kv.first);
+      code.methodTableFlat.Insert(id, kv.second);
     }
   }
 }
@@ -7958,10 +7969,11 @@ void VM::InstCallMethod(ssize_t offset) {
   size_t methodCodeIndex = 0;
   bool foundMethod = false;
 
-  const auto &methodTable = codes_[classCodeIndex].methodTable;
-  auto methodIter = methodTable.find(methodName);
-  if (methodIter != methodTable.end()) {
-    methodCodeIndex = methodIter->second;
+  const auto &methodTableFlat = codes_[classCodeIndex].methodTableFlat;
+  uint32_t methodId = InternName(methodName);
+  auto *methodVal = methodTableFlat.Find(methodId);
+  if (methodVal != nullptr) {
+    methodCodeIndex = *methodVal;
     foundMethod = true;
   }
 
@@ -8274,12 +8286,13 @@ callmethodimm_fallback:
     // Update inline cache if it resolved a class method.
     if (objIsClassInstance && !coroYieldRequested_) {
       uint64_t cacheKey = (static_cast<uint64_t>(objClassCodeIndex) << 32) | static_cast<uint64_t>(methodNameIdx);
-      const auto &methodTable = codes_[objClassCodeIndex].methodTable;
+      const auto &methodTableFlat = codes_[objClassCodeIndex].methodTableFlat;
       const char *mName = codes_[callerCodeIndex].constants[methodNameIdx].value.str;
       if (mName != nullptr) {
-        auto mIter = methodTable.find(std::string(mName));
-        if (mIter != methodTable.end()) {
-          codes_[callerCodeIndex].methodCallCache.Insert(cacheKey, mIter->second);
+        uint32_t mId = InternName(mName);
+        auto *mVal = methodTableFlat.Find(mId);
+        if (mVal != nullptr) {
+          codes_[callerCodeIndex].methodCallCache.Insert(cacheKey, *mVal);
         }
       }
     }
@@ -8438,13 +8451,14 @@ void VM::InstCallMethodKw(ssize_t offset) {
                        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
   const auto &classCode = codes_[obj->classCodeIndex];
-  auto methodIter = classCode.methodTable.find(methodName);
-  if (methodIter == classCode.methodTable.end()) {
+  uint32_t classMethodId = InternName(methodName);
+  auto *methodVal = classCode.methodTableFlat.Find(classMethodId);
+  if (methodVal == nullptr) {
     throw RuntimeError("error: class '" + classCode.name + "' has no method named '" + methodName + "'",
                        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 
-  size_t methodCodeIndex = methodIter->second;
+  size_t methodCodeIndex = *methodVal;
   const auto &methodCode = codes_[methodCodeIndex];
   const auto &methodArgNames = methodCode.argNames;
 
@@ -8751,10 +8765,11 @@ void VM::InstCallMethodExplicit(ssize_t offset) {
   size_t methodCodeIndex = 0;
   bool foundMethod = false;
 
-  const auto &methodTable = codes_[targetClassIndex].methodTable;
-  auto methodIter = methodTable.find(methodName);
-  if (methodIter != methodTable.end()) {
-    methodCodeIndex = methodIter->second;
+  const auto &methodTableFlat = codes_[targetClassIndex].methodTableFlat;
+  uint32_t methodId = InternName(methodName);
+  auto *methodVal = methodTableFlat.Find(methodId);
+  if (methodVal != nullptr) {
+    methodCodeIndex = *methodVal;
     foundMethod = true;
   }
 
@@ -9016,11 +9031,10 @@ void VM::InstCo(ssize_t offset) {
 
     // Look up method in class methodTable
     size_t classCodeIndex = obj->classCodeIndex;
-    const auto &methodTable = codes_[classCodeIndex].methodTable;
-    auto methodIter = methodTable.find(methodName);
-    if (methodIter == methodTable.end()) {
-      // Check instance attrs for a callable (dynamically attached function)
-      uint32_t methodId = InternName(methodName);
+    const auto &methodTableFlat = codes_[classCodeIndex].methodTableFlat;
+    uint32_t methodId = InternName(methodName);
+    auto *methodVal = methodTableFlat.Find(methodId);
+    if (methodVal == nullptr) {
       auto *foundAttr = obj->attrs.Find(methodId);
       if (foundAttr != nullptr && foundAttr->type == SlotFunction) {
         codeIndex = foundAttr->value.callable->codeIndex;
@@ -9031,7 +9045,7 @@ void VM::InstCo(ssize_t offset) {
                            GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
       }
     } else {
-      codeIndex = methodIter->second;
+      codeIndex = *methodVal;
     }
     callCode = &codes()[codeIndex];
     if (callCode->type != CodeFunction) {
