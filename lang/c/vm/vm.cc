@@ -7118,15 +7118,21 @@ void VM::InstLoadAttr(ssize_t offset) {
         }
       }
     }
-    // Add base classes to search
-    for (const auto &baseName : searchCode.baseClassNames) {
-      // Find the base class code index from global vars
-      auto globalVarIter = GlobalVars().begin();
-      for (size_t gi = 0; gi < GlobalSyms().size() && globalVarIter != GlobalVars().end(); ++gi, ++globalVarIter) {
-        if (GlobalSyms()[gi] == baseName && globalVarIter->Type() == SlotClass) {
-          toSearch.push_back(globalVarIter->GetCallable()->codeIndex);
+    // Add base classes to search (using cached code indexes if available)
+    if (searchCode.baseClassCodeIndexes.empty()) {
+      // First access — lazily populate from baseClassNames
+      for (const auto &baseName : searchCode.baseClassNames) {
+        auto globalVarIter = GlobalVars().begin();
+        for (size_t gi = 0; gi < GlobalSyms().size() && globalVarIter != GlobalVars().end(); ++gi, ++globalVarIter) {
+          if (GlobalSyms()[gi] == baseName && globalVarIter->IsClass()) {
+            const_cast<Code &>(searchCode).baseClassCodeIndexes.push_back(globalVarIter->GetCallable()->codeIndex);
+            break;
+          }
         }
       }
+    }
+    for (size_t baseIdx : searchCode.baseClassCodeIndexes) {
+      toSearch.push_back(baseIdx);
     }
   }
 

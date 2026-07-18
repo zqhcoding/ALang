@@ -140,6 +140,7 @@ struct Code {
   std::vector<ConstType> argTypes;                       // Parameter types.
   std::vector<Constant> argDefaults;                     // Parameter default values.
   std::vector<std::string> baseClassNames;               // Base class names (for multiple inheritance)
+  std::vector<size_t> baseClassCodeIndexes;               // Lazy-cached base class code indexes (populated at runtime)
   std::vector<ConstType> varTypes;                       // Per-variable type annotation (ConstType_End if unknown)
   std::vector<TypeAnnotation> varAnnotations;            // Per-variable full type annotation (for parameterized types)
   std::string returnType;                                // Return type annotation (e.g., "int", "float", "string")
