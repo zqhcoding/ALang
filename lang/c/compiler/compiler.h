@@ -167,6 +167,9 @@ struct Code {
   // For method codes: maps symbol pool index (used as LoadAttr offset)
   // to the class flat attr index. Populated during method body compilation.
   vm::Uint32FlatMap<size_t> symIdxToFlatAttrIndex;
+  // Cached closure for inherited method calls (lazily built on first call, shared across calls).
+  // Type-erased to avoid including vm.h in compiler.h; cast to std::unordered_map<std::string, vm::Slot>* in vm.cc.
+  void *cachedClosure = nullptr;
 };
 typedef Code *CodePtr;
 

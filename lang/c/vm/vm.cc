@@ -8008,40 +8008,57 @@ void VM::InstCallMethod(ssize_t offset) {
   size_t parentClassCodeIndex = methodCode.parentClassCodeIndex;
   if (parentClassCodeIndex != 0 && parentClassCodeIndex != classCodeIndex) {
     // Inherited method - populate frame.names from parent class symbols/constants
+    // Use cached closure if available (built on first call, shared across calls)
+    Code &methodCodeMut = const_cast<Code &>(methodCode);
     const Code &parentClassCode = codes_[parentClassCodeIndex];
-    for (size_t i = 0; i < parentClassCode.symbols.size(); ++i) {
-      const std::string &symName = parentClassCode.symbols[i];
-      Slot slot;
-      bool hasValidSlot = false;
+    using ClosureMap = std::unordered_map<std::string, Slot>;
+    auto *closureMap = static_cast<ClosureMap *>(methodCodeMut.cachedClosure);
+    if (closureMap != nullptr) {
+      // Fast path: copy cached closure directly to frame names
+      for (const auto &[symName, cachedSlot] : *closureMap) {
+        frame_->names[symName] = cachedSlot;
+      }
+      LOG_OUT << "Restored closure from cache for " << parentClassCode.name
+              << " with " << closureMap->size() << " symbols";
+    } else {
+      // Slow path: build closure from parent class symbols/constants, then cache it
+      closureMap = new ClosureMap();
+      for (size_t i = 0; i < parentClassCode.symbols.size(); ++i) {
+        const std::string &symName = parentClassCode.symbols[i];
+        Slot slot;
+        bool hasValidSlot = false;
 
-      if (i < parentClassCode.constants.size() && parentClassCode.constants[i].type != End) {
-        // Normal constant - convert to Slot (pre-converted)
-        slot = ConvertConstType(parentClassCode.constants[i]);
-        hasValidSlot = true;
-      } else {
-        // Invalid placeholder - check if it's a nested class
-        // Nested classes have their own Code entry, find by name
-        for (size_t c = parentClassCodeIndex + 1; c < codes_.size(); ++c) {
-          if (codes_[c].type == CodeClass && codes_[c].name == symName) {
-            // Found nested class - create SlotClass
-            auto *callable = new CallableExt();
-            callable->codeIndex = c;
-            callable->module = nullptr;
-            slot = Slot::Class(callable);
-            hasValidSlot = true;
-            LOG_OUT << "Found nested class " << symName << " at code index " << c;
-            break;
+        if (i < parentClassCode.constants.size() && parentClassCode.constants[i].type != End) {
+          // Normal constant - convert to Slot (pre-converted)
+          slot = ConvertConstType(parentClassCode.constants[i]);
+          hasValidSlot = true;
+        } else {
+          // Invalid placeholder - check if it's a nested class
+          // Nested classes have their own Code entry, find by name
+          for (size_t c = parentClassCodeIndex + 1; c < codes_.size(); ++c) {
+            if (codes_[c].type == CodeClass && codes_[c].name == symName) {
+              // Found nested class - create SlotClass
+              auto *callable = new CallableExt();
+              callable->codeIndex = c;
+              callable->module = nullptr;
+              slot = Slot::Class(callable);
+              hasValidSlot = true;
+              LOG_OUT << "Found nested class " << symName << " at code index " << c;
+              break;
+            }
           }
         }
-      }
 
-      if (hasValidSlot) {
-        frame_->names[symName] = slot;
-        LOG_OUT << "Restored closure symbol: " << symName;
+        if (hasValidSlot) {
+          (*closureMap)[symName] = slot;
+          frame_->names[symName] = slot;
+          LOG_OUT << "Restored closure symbol: " << symName;
+        }
       }
+      methodCodeMut.cachedClosure = closureMap;
+      LOG_OUT << "Built and cached closure from parent class " << parentClassCode.name
+              << " with " << closureMap->size() << " symbols";
     }
-    LOG_OUT << "Restored closure from parent class " << parentClassCode.name << " with " << frame_->names.size()
-            << " symbols";
   }
 
   // Pop object, method name, and arguments
