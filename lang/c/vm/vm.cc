@@ -628,7 +628,7 @@ COMPARE_OP(>)                            // NOLINT(whitespace/operators)
     Slot lhs = std::move(CurrentStack().back());                                                                      \
     CurrentStack().pop_back();                                                                                        \
     bool res;                                                                                                         \
-    if (lhs.Type() == SlotInt && rhs.Type() == SlotInt) {                                                             \
+    if (lhs.IsInt() && rhs.IsInt()) {                                                                                 \
       const auto lhsVal = lhs.GetInt();                                                                               \
       const auto rhsVal = rhs.GetInt();                                                                               \
       switch (compareOp) {                                                                                            \
@@ -661,14 +661,14 @@ COMPARE_OP(>)                            // NOLINT(whitespace/operators)
                              GetCurrentColStart(), GetCurrentColLen());                                               \
         }                                                                                                             \
       }                                                                                                               \
-    } else if (lhs.Type() == SlotVoid || rhs.Type() == SlotVoid) {                                                    \
+    } else if (lhs.IsVoid() || rhs.IsVoid()) {                                                                        \
       switch (compareOp) {                                                                                            \
         case OpId_Equal: {                                                                                            \
-          res = (lhs.Type() == SlotVoid && rhs.Type() == SlotVoid);                                                   \
+          res = (lhs.IsVoid() && rhs.IsVoid());                                                                       \
           break;                                                                                                      \
         }                                                                                                             \
         case OpId_NotEqual: {                                                                                         \
-          res = !(lhs.Type() == SlotVoid && rhs.Type() == SlotVoid);                                                  \
+          res = !(lhs.IsVoid() && rhs.IsVoid());                                                                      \
           break;                                                                                                      \
         }                                                                                                             \
         default: {                                                                                                    \
@@ -723,7 +723,7 @@ COMPARE_OP(>)                            // NOLINT(whitespace/operators)
   }
 
 __attribute__((unused)) static bool CompareSlots(const Slot &lhs, const Slot &rhs, ssize_t compareOp) {
-  if (lhs.Type() == SlotInt && rhs.Type() == SlotInt) {
+  if (lhs.IsInt() && rhs.IsInt()) {
     auto l = lhs.GetInt(), r = rhs.GetInt();
     switch (compareOp) {
       case OpId_Equal:
@@ -742,7 +742,7 @@ __attribute__((unused)) static bool CompareSlots(const Slot &lhs, const Slot &rh
         return false;
     }
   }
-  if (lhs.Type() == SlotFloat && rhs.Type() == SlotFloat) {
+  if (lhs.IsDouble() && rhs.IsDouble()) {
     auto l = lhs.GetFloat(), r = rhs.GetFloat();
     switch (compareOp) {
       case OpId_Equal:
@@ -761,7 +761,7 @@ __attribute__((unused)) static bool CompareSlots(const Slot &lhs, const Slot &rh
         return false;
     }
   }
-  if (lhs.Type() == SlotInt && rhs.Type() == SlotFloat) {
+  if (lhs.IsInt() && rhs.IsDouble()) {
     auto l = static_cast<double>(lhs.GetInt()), r = rhs.GetFloat();
     switch (compareOp) {
       case OpId_Equal:
@@ -780,7 +780,7 @@ __attribute__((unused)) static bool CompareSlots(const Slot &lhs, const Slot &rh
         return false;
     }
   }
-  if (lhs.Type() == SlotFloat && rhs.Type() == SlotInt) {
+  if (lhs.IsDouble() && rhs.IsInt()) {
     auto l = lhs.GetFloat(), r = static_cast<double>(rhs.GetInt());
     switch (compareOp) {
       case OpId_Equal:
@@ -799,7 +799,7 @@ __attribute__((unused)) static bool CompareSlots(const Slot &lhs, const Slot &rh
         return false;
     }
   }
-  if (lhs.Type() == SlotBool && rhs.Type() == SlotBool) {
+  if (lhs.IsBool() && rhs.IsBool()) {
     auto l = lhs.GetBool(), r = rhs.GetBool();
     switch (compareOp) {
       case OpId_Equal:
@@ -810,7 +810,7 @@ __attribute__((unused)) static bool CompareSlots(const Slot &lhs, const Slot &rh
         return false;
     }
   }
-  if (lhs.Type() == SlotString && rhs.Type() == SlotString) {
+  if (lhs.IsString() && rhs.IsString()) {
     std::string_view l(lhs.GetString()->c_str());
     std::string_view r(rhs.GetString()->c_str());
     switch (compareOp) {
@@ -830,7 +830,7 @@ __attribute__((unused)) static bool CompareSlots(const Slot &lhs, const Slot &rh
         return false;
     }
   }
-  if (lhs.Type() == SlotPtr && rhs.Type() == SlotPtr) {
+  if (lhs.IsPtr() && rhs.IsPtr()) {
     switch (compareOp) {
       case OpId_Equal:
         return lhs.GetPtr() == rhs.GetPtr();
@@ -4277,43 +4277,35 @@ void VM::InstBinaryAdd(ssize_t offset) {
   CurrentStack().pop_back();
   Slot lhs = std::move(CurrentStack().back());
   CurrentStack().pop_back();
-  if (lhs.Type() == SlotInt && rhs.Type() == SlotInt) {
+  if (lhs.IsInt() && rhs.IsInt()) {
     auto lhsVal = lhs.GetInt();
     auto rhsVal = rhs.GetInt();
     auto res = lhsVal + rhsVal;
-    Slot slot;
-    slot = Slot::Int(res);
-    slot = Slot::Int(res);
+    Slot slot = Slot::Int(res);
     LOG_OUT << "result: " << ToString(lhs) << " + " << ToString(rhs) << " = " << ToString(slot);
     CurrentStack().emplace_back(std::move(slot));
-  } else if (lhs.Type() == SlotFloat && rhs.Type() == SlotFloat) {
+  } else if (lhs.IsDouble() && rhs.IsDouble()) {
     auto lhsVal = lhs.GetFloat();
     auto rhsVal = rhs.GetFloat();
     auto res = lhsVal + rhsVal;
-    Slot slot;
-    slot = Slot::Float(res);
-    slot = Slot::Float(res);
+    Slot slot = Slot::Float(res);
     LOG_OUT << "result: " << ToString(lhs) << " + " << ToString(rhs) << " = " << ToString(slot);
     CurrentStack().emplace_back(std::move(slot));
-  } else if (lhs.Type() == SlotInt && rhs.Type() == SlotFloat) {
+  } else if (lhs.IsInt() && rhs.IsDouble()) {
     auto lhsVal = lhs.GetInt();
     auto rhsVal = rhs.GetFloat();
     auto res = ((double)lhsVal) + rhsVal;
-    Slot slot;
-    slot = Slot::Float(res);
-    slot = Slot::Float(res);
+    Slot slot = Slot::Float(res);
     LOG_OUT << "result: " << ToString(lhs) << " + " << ToString(rhs) << " = " << ToString(slot);
     CurrentStack().emplace_back(std::move(slot));
-  } else if (lhs.Type() == SlotFloat && rhs.Type() == SlotInt) {
+  } else if (lhs.IsDouble() && rhs.IsInt()) {
     auto lhsVal = lhs.GetFloat();
     auto rhsVal = rhs.GetInt();
     auto res = lhsVal + ((double)rhsVal);
-    Slot slot;
-    slot = Slot::Float(res);
-    slot = Slot::Float(res);
+    Slot slot = Slot::Float(res);
     LOG_OUT << "result: " << ToString(lhs) << " + " << ToString(rhs) << " = " << ToString(slot);
     CurrentStack().emplace_back(std::move(slot));
-  } else if (lhs.Type() == SlotObject && lhs.GetPtr() != nullptr &&
+  } else if (lhs.IsObject() && lhs.GetPtr() != nullptr &&
              static_cast<Object *>(lhs.GetPtr())->arrayData != nullptr) {
     GcGuard _g;
     Object *srcObj = static_cast<Object *>(lhs.GetPtr());
@@ -4325,7 +4317,7 @@ void VM::InstBinaryAdd(ssize_t offset) {
     Array *newData = GcNew<Array>();
     newObj->arrayData = newData;
     newData->elements = srcData->elements;
-    if (rhs.Type() == SlotObject && rhs.GetPtr() != nullptr &&
+    if (rhs.IsObject() && rhs.GetPtr() != nullptr &&
         static_cast<Object *>(rhs.GetPtr())->arrayData != nullptr) {
       Array *rhsData = static_cast<Object *>(rhs.GetPtr())->arrayData;
       newData->elements.insert(newData->elements.end(), rhsData->elements.begin(), rhsData->elements.end());
@@ -4336,7 +4328,7 @@ void VM::InstBinaryAdd(ssize_t offset) {
     GcUnref(reinterpret_cast<GcHeader *>(newObj));
     LOG_OUT << "result: array + " << ToString(rhs) << " = array[" << newData->elements.size() << "]";
     CurrentStack().emplace_back(std::move(slot));
-  } else if (lhs.Type() == SlotString || rhs.Type() == SlotString) {
+  } else if (lhs.IsString() || rhs.IsString()) {
     GcGuard _g;
     // Direct concatenation without stringstream or interning hash lookup
     std::string result;
@@ -4372,7 +4364,7 @@ void VM::InstBinaryMod(ssize_t offset) {
   CurrentStack().pop_back();
 
   Slot slot;
-  if (lhs.Type() == SlotInt && rhs.Type() == SlotInt) {
+  if (lhs.IsInt() && rhs.IsInt()) {
     auto lhsVal = lhs.GetInt();
     auto rhsVal = rhs.GetInt();
     if (rhsVal == 0) {
@@ -4380,8 +4372,7 @@ void VM::InstBinaryMod(ssize_t offset) {
                          GetCurrentColLen());
     }
     slot = Slot::Int(lhsVal % rhsVal);
-    slot = Slot::Int(lhsVal % rhsVal);
-  } else if (lhs.Type() == SlotFloat && rhs.Type() == SlotFloat) {
+  } else if (lhs.IsDouble() && rhs.IsDouble()) {
     auto lhsVal = lhs.GetFloat();
     auto rhsVal = rhs.GetFloat();
     if (rhsVal == 0.0) {
@@ -4389,8 +4380,7 @@ void VM::InstBinaryMod(ssize_t offset) {
                          GetCurrentColLen());
     }
     slot = Slot::Float(std::fmod(lhsVal, rhsVal));
-    slot = Slot::Float(std::fmod(lhsVal, rhsVal));
-  } else if (lhs.Type() == SlotInt && rhs.Type() == SlotFloat) {
+  } else if (lhs.IsInt() && rhs.IsDouble()) {
     auto lhsVal = lhs.GetInt();
     auto rhsVal = rhs.GetFloat();
     if (rhsVal == 0.0) {
@@ -4398,15 +4388,13 @@ void VM::InstBinaryMod(ssize_t offset) {
                          GetCurrentColLen());
     }
     slot = Slot::Float(std::fmod((double)lhsVal, rhsVal));
-    slot = Slot::Float(std::fmod((double)lhsVal, rhsVal));
-  } else if (lhs.Type() == SlotFloat && rhs.Type() == SlotInt) {
+  } else if (lhs.IsDouble() && rhs.IsInt()) {
     auto lhsVal = lhs.GetFloat();
     auto rhsVal = rhs.GetInt();
     if (rhsVal == 0) {
       throw RuntimeError("error: modulo by zero", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
                          GetCurrentColLen());
     }
-    slot = Slot::Float(std::fmod(lhsVal, (double)rhsVal));
     slot = Slot::Float(std::fmod(lhsVal, (double)rhsVal));
   } else {
     throw RuntimeError(
@@ -6886,38 +6874,29 @@ void VM::InstLoadAttr(ssize_t offset) {
 
   // Fast path: .len attribute — handle immediately for all supported types
   if (__builtin_expect(attrName == "len", false)) {
-    if (objSlot.Type() == SlotString) {
-      Slot lenSlot;
-      lenSlot = Slot::Int(
-        objSlot.GetString()->c_str() == nullptr ? 0 : static_cast<ssize_t>(strlen(objSlot.GetString()->c_str())));
-      lenSlot = Slot::Int(
+    if (objSlot.IsString()) {
+      Slot lenSlot = Slot::Int(
         objSlot.GetString()->c_str() == nullptr ? 0 : static_cast<ssize_t>(strlen(objSlot.GetString()->c_str())));
       CurrentStack().pop_back();
       CurrentStack().emplace_back(lenSlot);
       return;
     }
-    if (objSlot.Type() == SlotObject && objSlot.GetPtr() != nullptr) {
+    if (objSlot.IsObject() && objSlot.GetPtr() != nullptr) {
       Object *obj = static_cast<Object *>(objSlot.GetPtr());
       if (obj->arrayData != nullptr) {
-        Slot lenSlot;
-        lenSlot = Slot::Int(static_cast<ssize_t>(obj->arrayData->elements.size()));
-        lenSlot = Slot::Int(static_cast<ssize_t>(obj->arrayData->elements.size()));
+        Slot lenSlot = Slot::Int(static_cast<ssize_t>(obj->arrayData->elements.size()));
         CurrentStack().pop_back();
         CurrentStack().emplace_back(lenSlot);
         return;
       }
       if (obj->dictData != nullptr) {
-        Slot lenSlot;
-        lenSlot = Slot::Int(static_cast<ssize_t>(obj->dictData->entries.size()));
-        lenSlot = Slot::Int(static_cast<ssize_t>(obj->dictData->entries.size()));
+        Slot lenSlot = Slot::Int(static_cast<ssize_t>(obj->dictData->entries.size()));
         CurrentStack().pop_back();
         CurrentStack().emplace_back(lenSlot);
         return;
       }
       if (obj->setData != nullptr) {
-        Slot lenSlot;
-        lenSlot = Slot::Int(static_cast<ssize_t>(obj->setData->members.size()));
-        lenSlot = Slot::Int(static_cast<ssize_t>(obj->setData->members.size()));
+        Slot lenSlot = Slot::Int(static_cast<ssize_t>(obj->setData->members.size()));
         CurrentStack().pop_back();
         CurrentStack().emplace_back(lenSlot);
         return;
@@ -6925,7 +6904,7 @@ void VM::InstLoadAttr(ssize_t offset) {
     }
   }
 
-  if (objSlot.Type() == SlotTypeType) {
+  if (objSlot.IsTypeType()) {
     if (attrName == "name") {
       Slot nameSlot = Slot::String(objSlot.GetString());
       CurrentStack().pop_back();
@@ -6935,7 +6914,7 @@ void VM::InstLoadAttr(ssize_t offset) {
     throw RuntimeError("error: type descriptor has no attribute '" + attrName + "'", GetCurrentFileName(),
                        GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
-  if (objSlot.Type() == SlotException) {
+  if (objSlot.IsException()) {
     auto *ex = static_cast<ExceptionInfo *>(objSlot.GetPtr());
     if (ex == nullptr) {
       throw RuntimeError("error: invalid exception info", GetCurrentFileName(), GetCurrentLineno(),
@@ -6963,17 +6942,14 @@ void VM::InstLoadAttr(ssize_t offset) {
     CurrentStack().emplace_back(std::move(result));
     return;
   }
-  if (objSlot.Type() == SlotString && attrName == "len") {
-    Slot lenSlot;
-    lenSlot = Slot::Int(
-      objSlot.GetString()->c_str() == nullptr ? 0 : static_cast<ssize_t>(strlen(objSlot.GetString()->c_str())));
-    lenSlot = Slot::Int(
+  if (objSlot.IsString() && attrName == "len") {
+    Slot lenSlot = Slot::Int(
       objSlot.GetString()->c_str() == nullptr ? 0 : static_cast<ssize_t>(strlen(objSlot.GetString()->c_str())));
     CurrentStack().pop_back();
     CurrentStack().emplace_back(lenSlot);
     return;
   }
-  if (objSlot.Type() == SlotClass) {
+  if (objSlot.IsClass()) {
     const Code &classCode = codes_[objSlot.GetCallable()->codeIndex];
     auto symIter = std::find(classCode.symbols.cbegin(), classCode.symbols.cend(), attrName);
     if (symIter != classCode.symbols.cend()) {
@@ -6990,7 +6966,7 @@ void VM::InstLoadAttr(ssize_t offset) {
     throw RuntimeError("error: class has no attribute '" + attrName + "'", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
   }
-  if (objSlot.Type() == SlotCoro) {
+  if (objSlot.Tag() == Slot::kTagCoro) {
     HeapFrame *coroHf = static_cast<HeapFrame *>(objSlot.GetPtr());
     if (coroHf == nullptr) {
       throw RuntimeError("error: invalid coroutine handle", GetCurrentFileName(), GetCurrentLineno(),
@@ -7060,9 +7036,7 @@ void VM::InstLoadAttr(ssize_t offset) {
 
   // Handle array.len specially (array elements stored in arrayData)
   if (attrName == "len" && obj->arrayData != nullptr) {
-    Slot lenSlot;
-    lenSlot = Slot::Int(static_cast<ssize_t>(obj->arrayData->elements.size()));
-    lenSlot = Slot::Int(static_cast<ssize_t>(obj->arrayData->elements.size()));
+    Slot lenSlot = Slot::Int(static_cast<ssize_t>(obj->arrayData->elements.size()));
     CurrentStack().pop_back();
     CurrentStack().emplace_back(lenSlot);
     LOG_OUT << "Loaded array len: " << lenSlot.GetInt();
@@ -7071,9 +7045,7 @@ void VM::InstLoadAttr(ssize_t offset) {
 
   // Handle dict.len specially (dict entries stored in dictData)
   if (attrName == "len" && obj->dictData != nullptr) {
-    Slot lenSlot;
-    lenSlot = Slot::Int(static_cast<ssize_t>(obj->dictData->entries.size()));
-    lenSlot = Slot::Int(static_cast<ssize_t>(obj->dictData->entries.size()));
+    Slot lenSlot = Slot::Int(static_cast<ssize_t>(obj->dictData->entries.size()));
     CurrentStack().pop_back();
     CurrentStack().emplace_back(lenSlot);
     LOG_OUT << "Loaded dict len: " << lenSlot.GetInt();
@@ -7082,9 +7054,7 @@ void VM::InstLoadAttr(ssize_t offset) {
 
   // Handle set.len specially (set members stored in setData)
   if (attrName == "len" && obj->setData != nullptr) {
-    Slot lenSlot;
-    lenSlot = Slot::Int(static_cast<ssize_t>(obj->setData->members.size()));
-    lenSlot = Slot::Int(static_cast<ssize_t>(obj->setData->members.size()));
+    Slot lenSlot = Slot::Int(static_cast<ssize_t>(obj->setData->members.size()));
     CurrentStack().pop_back();
     CurrentStack().emplace_back(lenSlot);
     LOG_OUT << "Loaded set len: " << lenSlot.GetInt();
@@ -8556,7 +8526,7 @@ void VM::InstCallBuiltinMethod(ssize_t offset) {
       return;
     }
     case BUILTIN_POP: {
-      if (objSlot.Type() != SlotObject) {
+  if (!objSlot.IsObject()) {
         throw RuntimeError("error: arr.pop() requires an array", GetCurrentFileName(), GetCurrentLineno(),
                            GetCurrentColStart(), GetCurrentColLen());
       }

@@ -281,6 +281,17 @@ struct Slot {
   bool IsDouble() const { return !IsNanTagged(); }
   bool IsFloat() const { return IsDouble() || IsInt(); }
   bool IsNanTagged() const { return (data_ & kTopMask) >= kTagHigh; }
+  bool IsString() const { return Tag() == kTagString; }
+  bool IsObject() const { return Tag() == kTagObject; }
+  bool IsBool() const { return Tag() == kTagMisc && SubTag() >= kSubBoolFalse && SubTag() <= kSubBoolTrue; }
+  bool IsVoid() const { return Tag() == kTagMisc && SubTag() == kSubVoid; }
+  bool IsFunction() const { return Tag() == kTagFunction; }
+  bool IsClass() const { return Tag() == kTagClass; }
+  bool IsNativeFunc() const { return Tag() == kTagNativeFunc; }
+  bool IsTypeType() const { return Tag() == kTagTypeType; }
+  bool IsException() const { return Tag() == kTagException; }
+  bool IsPtr() const { return Tag() == kTagPtr; }
+  bool IsInvalid() const { return Tag() == kTagMisc && SubTag() == kSubInvalid; }
 
   // Raw tag / sub-tag extraction
   uint64_t Tag() const { return data_ & kTopMask; }
@@ -1611,7 +1622,7 @@ class VM {
       Slot slot = Slot::Float(res);                                                                                    \
       LOG_OUT << "result: " << ToString(lhs) << ' ' << #OpSymbol << ' ' << ToString(rhs) << " = " << ToString(slot);   \
       CurrentStack().emplace_back(std::move(slot));                                                                    \
-    } else if (lhs.Type() == SlotString || rhs.Type() == SlotString) {                                                 \
+    } else if (lhs.IsString() || rhs.IsString()) {                                                                     \
       if (strcmp(#OpSymbol, "+") != 0) {                                                                               \
         throw RuntimeError("error: only '+' is supported for string operation", GetCurrentFileName(),                  \
                            GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());                              \
@@ -1682,35 +1693,35 @@ class VM {
 
 #define COMPARE_OP(CompareOpSymbol)                                                                                    \
   bool operator CompareOpSymbol(const Slot &lhs, const Slot &rhs) {                                                    \
-    if (lhs.Type() == SlotInt && rhs.Type() == SlotInt) {                                                              \
+    if (lhs.IsInt() && rhs.IsInt()) {                                                                                  \
       auto lhsVal = lhs.GetInt();                                                                                      \
       auto rhsVal = rhs.GetInt();                                                                                      \
       auto res = lhsVal CompareOpSymbol rhsVal;                                                                        \
       LOG_OUT << "compare II result: " << (res ? "true" : "false") << ", " << ToString(lhs) << ' ' << #CompareOpSymbol \
               << ' ' << ToString(rhs);                                                                                 \
       return res;                                                                                                      \
-    } else if (lhs.Type() == SlotFloat && rhs.Type() == SlotFloat) {                                                   \
+    } else if (lhs.IsDouble() && rhs.IsDouble()) {                                                                     \
       auto lhsVal = lhs.GetFloat();                                                                                    \
       auto rhsVal = rhs.GetFloat();                                                                                    \
       auto res = lhsVal CompareOpSymbol rhsVal;                                                                        \
       LOG_OUT << "compare FF result: " << (res ? "true" : "false") << ", " << ToString(lhs) << ' ' << #CompareOpSymbol \
               << ' ' << ToString(rhs);                                                                                 \
       return res;                                                                                                      \
-    } else if (lhs.Type() == SlotInt && rhs.Type() == SlotFloat) {                                                     \
+    } else if (lhs.IsInt() && rhs.IsDouble()) {                                                                        \
       auto lhsVal = lhs.GetInt();                                                                                      \
       auto rhsVal = rhs.GetFloat();                                                                                    \
       auto res = ((double)lhsVal)CompareOpSymbol rhsVal;                                                               \
       LOG_OUT << "compare IF result: " << (res ? "true" : "false") << ", " << ToString(lhs) << ' ' << #CompareOpSymbol \
               << ' ' << ToString(rhs);                                                                                 \
       return res;                                                                                                      \
-    } else if (lhs.Type() == SlotFloat && rhs.Type() == SlotInt) {                                                     \
+    } else if (lhs.IsDouble() && rhs.IsInt()) {                                                                        \
       auto lhsVal = lhs.GetFloat();                                                                                    \
       auto rhsVal = rhs.GetInt();                                                                                      \
       auto res = lhsVal CompareOpSymbol((double)rhsVal);                                                               \
       LOG_OUT << "compare FI result: " << (res ? "true" : "false") << ", " << ToString(lhs) << ' ' << #CompareOpSymbol \
               << ' ' << ToString(rhs);                                                                                 \
       return res;                                                                                                      \
-    } else if (lhs.Type() == SlotString && rhs.Type() == SlotString) {                                                 \
+    } else if (lhs.IsString() && rhs.IsString()) {                                                                     \
       int cmp_res;                                                                                                     \
       if (lhs.GetString() == rhs.GetString()) {                                                                        \
         cmp_res = 0;                                                                                                   \
@@ -1721,53 +1732,41 @@ class VM {
       LOG_OUT << "compare STR result: " << (res ? "true" : "false") << ", " << ToString(lhs) << ' '                    \
               << #CompareOpSymbol << ' ' << ToString(rhs);                                                             \
       return res;                                                                                                      \
-    } else if (lhs.Type() == SlotBool && rhs.Type() == SlotBool) {                                                     \
+    } else if (lhs.IsBool() && rhs.IsBool()) {                                                                         \
       auto lhsVal = lhs.GetBool();                                                                                     \
       auto rhsVal = rhs.GetBool();                                                                                     \
       auto res = lhsVal CompareOpSymbol rhsVal;                                                                        \
       LOG_OUT << "compare BB result: " << (res ? "true" : "false") << ", " << ToString(lhs) << ' ' << #CompareOpSymbol \
               << ' ' << ToString(rhs);                                                                                 \
       return res;                                                                                                      \
-    } else if (lhs.Type() == SlotTypeType && rhs.Type() == SlotTypeType) {                                             \
+    } else if (lhs.IsTypeType() && rhs.IsTypeType()) {                                                                 \
       auto res = strcmp(lhs.GetString()->c_str(), rhs.GetString()->c_str()) CompareOpSymbol 0;                         \
       LOG_OUT << "compare TT result: " << (res ? "true" : "false") << ", " << ToString(lhs) << ' ' << #CompareOpSymbol \
               << ' ' << ToString(rhs);                                                                                 \
       return res;                                                                                                      \
-    } else if (lhs.Type() == SlotVoid && rhs.Type() == SlotVoid) {                                                     \
+    } else if (lhs.IsVoid() && rhs.IsVoid()) {                                                                         \
       bool res = (strcmp(#CompareOpSymbol, "==") == 0);                                                                \
       LOG_OUT << "compare VV result: " << (res ? "true" : "false") << ", " << ToString(lhs) << ' ' << #CompareOpSymbol \
               << ' ' << ToString(rhs);                                                                                 \
       return res;                                                                                                      \
-    } else if (lhs.Type() == SlotVoid || rhs.Type() == SlotVoid) {                                                     \
+    } else if (lhs.IsVoid() || rhs.IsVoid()) {                                                                         \
       bool res = (strcmp(#CompareOpSymbol, "!=") == 0);                                                                \
       LOG_OUT << "compare VX result: " << (res ? "true" : "false") << ", " << ToString(lhs) << ' ' << #CompareOpSymbol \
               << ' ' << ToString(rhs);                                                                                 \
       return res;                                                                                                      \
-    } else if (lhs.Type() == SlotException && rhs.Type() == SlotException) {                                           \
+    } else if (lhs.IsException() && rhs.IsException()) {                                                               \
       bool res = (strcmp(#CompareOpSymbol, "==") == 0) ? (lhs.GetObject() == rhs.GetObject()) : true;                  \
       if (strcmp(#CompareOpSymbol, "!=") == 0) res = (lhs.GetObject() != rhs.GetObject());                             \
       LOG_OUT << "compare EX result: " << (res ? "true" : "false") << ", " << ToString(lhs) << ' ' << #CompareOpSymbol \
               << ' ' << ToString(rhs);                                                                                 \
       return res;                                                                                                      \
-    } else if (lhs.Type() == SlotPtr && rhs.Type() == SlotPtr) {                                                       \
+    } else if (lhs.IsPtr() && rhs.IsPtr()) {                                                                           \
       bool res = (strcmp(#CompareOpSymbol, "==") == 0) ? (lhs.GetObject() == rhs.GetObject()) : true;                  \
       if (strcmp(#CompareOpSymbol, "!=") == 0) res = (lhs.GetObject() != rhs.GetObject());                             \
       LOG_OUT << "compare PP result: " << (res ? "true" : "false") << ", " << ToString(lhs) << ' ' << #CompareOpSymbol \
               << ' ' << ToString(rhs);                                                                                 \
       return res;                                                                                                      \
-    } else if (lhs.Type() == SlotNativeClass && rhs.Type() == SlotNativeClass) {                                       \
-      bool res = (strcmp(#CompareOpSymbol, "==") == 0) ? (lhs.GetOffset() == rhs.GetOffset()) : true;                  \
-      if (strcmp(#CompareOpSymbol, "!=") == 0) res = (lhs.GetOffset() != rhs.GetOffset());                             \
-      LOG_OUT << "compare NC result: " << (res ? "true" : "false") << ", " << ToString(lhs) << ' ' << #CompareOpSymbol \
-              << ' ' << ToString(rhs);                                                                                 \
-      return res;                                                                                                      \
-    } else if (lhs.Type() == SlotObject && rhs.Type() == SlotObject) {                                                 \
-      bool res = (strcmp(#CompareOpSymbol, "==") == 0) ? (lhs.GetObject() == rhs.GetObject()) : true;                  \
-      if (strcmp(#CompareOpSymbol, "!=") == 0) res = (lhs.GetObject() != rhs.GetObject());                             \
-      LOG_OUT << "compare OO result: " << (res ? "true" : "false") << ", " << ToString(lhs) << ' ' << #CompareOpSymbol \
-              << ' ' << ToString(rhs);                                                                                 \
-      return res;                                                                                                      \
-    } else if (lhs.Type() == rhs.Type()) {                                                                             \
+    } else if (lhs.Tag() == rhs.Tag()) {                                                                               \
       /* Same unhandled type: compare by offset/addr */                                                                \
       bool res = (strcmp(#CompareOpSymbol, "==") == 0) ? (lhs.GetOffset() == rhs.GetOffset()) : true;                  \
       if (strcmp(#CompareOpSymbol, "!=") == 0) res = (lhs.GetOffset() != rhs.GetOffset());                             \
