@@ -160,6 +160,7 @@ void Compiler::BuildDefaultPassPipeline(pass::PassManager *pm) {
   pm->AddCodePass(std::make_unique<pass::CompareLocalLocalFusionPass>());
   pm->AddCodePass(std::make_unique<pass::TailCallOptimizationPass>());
   pm->AddCodePass(std::make_unique<pass::StoreLocalFastPass>());
+  pm->AddCodePass(std::make_unique<pass::AttrImmFusionPass>());
 }
 
 bool Compiler::CompileModule(StmtConstPtr stmt) {
@@ -4575,22 +4576,32 @@ bool Compiler::CompileAttribute(ExprConstPtr expr) {
       if (attr->type == ExprType_Name) {
         const auto &attrName = *attr->expr.Name.identifier;
         ssize_t attrIndex = AddSymbol(attrName);
+        bool emittedImm = false;
         {
           size_t _classIdx = CurrentCode().parentClassCodeIndex;
           if (_classIdx > 0 && _classIdx < codes_.size() && codes_[_classIdx].type == CodeClass) {
             auto _flatIter = codes_[_classIdx].attrNameToFlatIndex.find(attrName);
             if (_flatIter != codes_[_classIdx].attrNameToFlatIndex.end()) {
-              codes_[CurrentCodeIndex()].symIdxToFlatAttrIndex.Insert(static_cast<uint32_t>(attrIndex), _flatIter->second);
+              // Flat index known — emit LoadAttrImm (direct access, no hash lookup)
+              InstCall loadAttrImm = {.inst = Inst_LoadAttrImm,
+                                      .offset = static_cast<ssize_t>(_flatIter->second),
+                                      .lineno = lineno,
+                                      .colStart = expr->columnStart,
+                                      .colLen = attrColLen};
+              AddInstruction(loadAttrImm);
+              emittedImm = true;
             }
           }
         }
-        MarkClassAttrRef(attrName);
-        InstCall loadAttr = {.inst = Inst_LoadAttr,
-                             .offset = attrIndex,
-                             .lineno = lineno,
-                             .colStart = expr->columnStart,
-                             .colLen = attrColLen};
-        AddInstruction(loadAttr);
+        if (!emittedImm) {
+          MarkClassAttrRef(attrName);
+          InstCall loadAttr = {.inst = Inst_LoadAttr,
+                               .offset = attrIndex,
+                               .lineno = lineno,
+                               .colStart = expr->columnStart,
+                               .colLen = attrColLen};
+          AddInstruction(loadAttr);
+        }
         LOG_OUT << "Load this." << attrName;
         return true;
       }

@@ -95,6 +95,14 @@ class StoreLocalFastPass : public CodePass {
   PassResult RunOnCode(PassContext *context, size_t codeIndex, compiler::Code *code) override;
 };
 
+class AttrImmFusionPass : public CodePass {
+ public:
+  const char *Name() const override { return "AttrImmFusionPass"; }
+
+ protected:
+  PassResult RunOnCode(PassContext *context, size_t codeIndex, compiler::Code *code) override;
+};
+
 }  // namespace pass
 }  // namespace compiler
 }  // namespace lang

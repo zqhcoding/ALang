@@ -494,6 +494,25 @@ PassResult StoreLocalFastPass::RunOnCode(PassContext *context, size_t codeIndex,
   return {.changed = changed, .preservedAnalyses = changed ? PreservedAnalyses::None() : PreservedAnalyses::All()};
 }
 
+PassResult AttrImmFusionPass::RunOnCode(PassContext *context, size_t codeIndex, Code *code) {
+  (void)context;
+  (void)codeIndex;
+  bool changed = false;
+  auto &insts = code->insts;
+  for (auto &inst : insts) {
+    if (inst.inst == Inst_LoadAttr || inst.inst == Inst_StoreAttr) {
+      auto *flatVal = code->symIdxToFlatAttrIndex.Find(static_cast<uint32_t>(inst.offset));
+      if (flatVal != nullptr) {
+        size_t flatIdx = *flatVal;
+        inst.inst = (inst.inst == Inst_LoadAttr) ? Inst_LoadAttrImm : Inst_StoreAttrImm;
+        inst.offset = static_cast<ssize_t>(flatIdx);
+        changed = true;
+      }
+    }
+  }
+  return {.changed = changed, .preservedAnalyses = changed ? PreservedAnalyses::None() : PreservedAnalyses::All()};
+}
+
 }  // namespace pass
 }  // namespace compiler
 }  // namespace lang

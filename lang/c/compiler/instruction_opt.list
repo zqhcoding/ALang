@@ -43,3 +43,5 @@ INSTRUCTION(CompareLocalLocalJumpFalse) // Compare vars[a] OP vars[b], jump fals
 INSTRUCTION(TailCallSelf)      // Self-recursive tail call: reuse current frame; offset=argc
 INSTRUCTION(StoreLocalFast)    // Store to local var (fast, skips moduleObject check); offset=localIndex
 INSTRUCTION(CallMethodImm)     // Call method with method name from const pool. offset = (argCount << 24) | constIdx. Stack: [obj, args...]
+INSTRUCTION(LoadAttrImm)       // Load attribute from object using flat index directly (no hash lookup); offset = flatAttrIndex
+INSTRUCTION(StoreAttrImm)      // Store attribute to object using flat index directly (no hash lookup); offset = flatAttrIndex

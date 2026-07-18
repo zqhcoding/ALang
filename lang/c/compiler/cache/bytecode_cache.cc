@@ -547,6 +547,8 @@ void BytecodeCache::Dump(const std::vector<Code> &codes, const std::string &modu
         case Inst_TailCallSelf:                // offset = argc
         case Inst_StoreLocalFast:              // offset = local index
         case Inst_CallMethodImm:               // offset packs (argCount << 24) | constIdx
+        case Inst_LoadAttrImm:                 // offset = flat attr index
+        case Inst_StoreAttrImm:                // offset = flat attr index
           hasParam = true;
           break;
         // --- Instructions without parameters (hasParam = false) ---

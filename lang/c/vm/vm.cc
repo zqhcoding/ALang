@@ -7197,6 +7197,53 @@ void VM::InstStoreAttr(ssize_t offset) {
   LOG_OUT << "Stored attr: " << attrName << " = " << ToString(valueSlot);
 }
 
+// Load attribute from object using flat index directly (compile-time-known)
+// Stack: [object] → [value]
+void VM::InstLoadAttrImm(ssize_t offset) {
+  size_t flatIdx = static_cast<size_t>(offset);
+  if (CurrentStack().empty()) {
+    throw RuntimeError("error: stack empty for LoadAttrImm", GetCurrentFileName(), GetCurrentLineno(),
+                       GetCurrentColStart(), GetCurrentColLen());
+  }
+  Slot &objSlot = CurrentStack().back();
+  if (!objSlot.IsObject()) {
+    throw RuntimeError("error: expected object slot for LoadAttrImm, got: " + std::string(GetSlotTypeStr(objSlot)),
+                       GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+  Object *obj = static_cast<Object *>(objSlot.GetPtr());
+  if (flatIdx < obj->flatAttrs.size()) {
+    Slot loaded = obj->flatAttrs[flatIdx];
+    CurrentStack().pop_back();
+    CurrentStack().emplace_back(loaded);
+    return;
+  }
+  throw RuntimeError("error: flat attribute index out of range", GetCurrentFileName(), GetCurrentLineno(),
+                     GetCurrentColStart(), GetCurrentColLen());
+}
+
+// Store attribute to object using flat index directly (compile-time-known)
+// Stack: [value, object] → []
+void VM::InstStoreAttrImm(ssize_t offset) {
+  size_t flatIdx = static_cast<size_t>(offset);
+  if (CurrentStack().size() < 2) {
+    throw RuntimeError(
+      "error: need value and object for StoreAttrImm. stack size: " + std::to_string(CurrentStack().size()),
+      GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+  const auto &objSlot = CurrentStack().back();
+  const auto &valueSlot = *(CurrentStack().rbegin() + 1);
+  if (!objSlot.IsObject()) {
+    throw RuntimeError("error: expected object slot for StoreAttrImm, got: " + std::string(GetSlotTypeStr(objSlot)),
+                       GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+  Object *obj = static_cast<Object *>(objSlot.GetPtr());
+  if (flatIdx < obj->flatAttrs.size()) {
+    obj->flatAttrs[flatIdx] = valueSlot;
+  }
+  CurrentStack().pop_back();  // pop object
+  CurrentStack().pop_back();  // pop value
+}
+
 // Load element from array/list (arr[index])
 // Stack order: [array, index] with index on top
 void VM::InstLoadSubscript(ssize_t offset) {

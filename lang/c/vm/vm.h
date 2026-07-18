@@ -1129,6 +1129,8 @@ class VM {
   void InstNewObject(ssize_t offset);
   void InstLoadAttr(ssize_t offset);
   void InstStoreAttr(ssize_t offset);
+  void InstLoadAttrImm(ssize_t offset);
+  void InstStoreAttrImm(ssize_t offset);
   void InstLoadSubscript(ssize_t offset);
   void InstStoreSubscript(ssize_t offset);
   void InstLoadSlice(ssize_t offset);
