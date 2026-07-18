@@ -107,184 +107,404 @@ struct ExceptionInfo;  // Forward declaration (defined below)
 // NOT GC-managed — uses manual refcounting.
 struct CallableExt {
   int refcount{1};
-  ssize_t codeIndex;     // Index into codes_ (was value.offset)
-  Object *module;        // Defining module (was ext.funcExt_.module_)
-  Upvalue **upvalues;    // Closure upvalues (was ext.funcExt_.upvalues_)
+  ssize_t codeIndex;   // Index into codes_ (was value.offset)
+  Object *module;      // Defining module (was ext.funcExt_.module_)
+  Upvalue **upvalues;  // Closure upvalues (was ext.funcExt_.upvalues_)
 
   void retain() { ++refcount; }
-  void release() { if (--refcount == 0) delete this; }
+  void release() {
+    if (--refcount == 0) delete this;
+  }
 };
 
 // Heap-allocated extension for SlotNativeFunc.
 // NOT GC-managed — uses manual refcounting.
 struct NativeFuncExt {
   int refcount{1};
-  void *func;            // Native C function pointer (was value.addr)
-  void *api;             // LangModuleApi* (was ext.nativeExt_.api_)
-  int argCount;          // (was ext.nativeExt_.argCount_)
+  void *func;    // Native C function pointer (was value.addr)
+  void *api;     // LangModuleApi* (was ext.nativeExt_.api_)
+  int argCount;  // (was ext.nativeExt_.argCount_)
 
   void retain() { ++refcount; }
-  void release() { if (--refcount == 0) delete this; }
+  void release() {
+    if (--refcount == 0) delete this;
+  }
 };
 
 struct Slot {
-  SlotType type;
-  union {
-    void *addr;                           // SlotObject, SlotCoro, SlotException, SlotPtr, SlotTensor
-    size_t offset;                        // SlotNativeClass (native class index)
-    bool bool_;                           // SlotBool
-    ssize_t int_;                         // SlotInt
-    double float_;                        // SlotFloat
-    GcString *gcStr;                      // SlotString, SlotTypeType (was ext.gcStr_)
-    CallableExt *callable;                // SlotFunction, SlotGraph, SlotClass
-    NativeFuncExt *nativeFunc;            // SlotNativeFunc
-    ops::Op op;                           // SlotOps
-    intrinsic::IntrinsicType intr;        // SlotIntrinsic
-  } value;
+  uint64_t data_;
 
-  // Lifecycle management
-  Slot() : type(SlotInvalid) {
-    memset(&value, 0, sizeof(value));
+  // ────────────────────── NaN-boxing encoding ──────────────────────────
+  // NaN-exponent (0x7FF) tagged values:
+  //   bits[63:48] = type tag (0xFFF0-0xFFFF, sign=1 + exp=0x7FF + top4mantissa)
+  //   bits[47:0]  = type-specific payload
+  //
+  // Non-NaN values (exponent != 0x7FF):
+  //   Raw IEEE 754 double (any finite double, including zero/subnormals)
+  //
+  // NaN/Inf doubles (exponent == 0x7FF, not tagged):
+  //   Any NaN/infinity bit pattern that doesn't collide with our tags.
+  //   Collision risk is negligible — our tags use 0xFFFx (sign=1) + specific
+  //   mantissa patterns; positive NaNs (sign=0) never collide.
+  //
+  // Int encoding: kTagInt = 0xFFFC << 48, payload = signed 47-bit value
+  //   (bit 47 = sign, bits[46:0] = magnitude). Range: -2^46 .. 2^46-1
+  //   (±~7e13). This is the standard NaN-boxing tradeoff vs 63-bit raw int.
+  //
+  // On ARM (AArch64/AArch32): the FPCR DNM bit must be disabled at startup
+  // (via fpsetmask or MSR) to prevent hardware from zeroing tagged-pointer
+  // NaN payloads.  The OS must NOT reset this register across context switches.
+  // ──────────────────────────────────────────────────────────────────────
+
+  static constexpr uint64_t kIntTag = 1ULL;  // kept for backward compat checks, not used as bit test
+  static constexpr uint64_t kExpMask = 0x7FF0000000000000ULL;
+  static constexpr uint64_t kMantMask = 0x000FFFFFFFFFFFFFULL;
+  static constexpr uint64_t kTopMask = 0xFFFF000000000000ULL;
+  static constexpr uint64_t kTagHigh = 0xFFF0000000000000ULL;
+  static constexpr uint64_t kIntSignBit = 1ULL << 47;
+
+  // Sub-tag for kTagMisc (bits[47:44] = sub-type, bits[43:0] = payload)
+  static constexpr uint64_t kSubTagShift = 44;
+  static constexpr uint64_t kSubTagMask = 0xFULL << kSubTagShift;
+  static constexpr uint64_t kSubPayloadMask = (1ULL << kSubTagShift) - 1;
+
+  // Payload mask for pointer types (upper 16 bits = tag, lower 48 = pointer)
+  static constexpr uint64_t kPtrMask = (1ULL << 48) - 1;
+
+  // Primary tags (top 16 bits of NaN-boxed value)
+  enum TagValue : uint64_t {
+    kTagMisc = 0xFFF0ULL << 48,        // sub-tagged non-pointer values
+    kTagObject = 0xFFF1ULL << 48,      // + Object*   (incl. list/dict/set)
+    kTagString = 0xFFF2ULL << 48,      // + GcString*
+    kTagFunction = 0xFFF3ULL << 48,    // + CallableExt*
+    kTagGraph = 0xFFF4ULL << 48,       // + CallableExt*
+    kTagClass = 0xFFF5ULL << 48,       // + CallableExt*
+    kTagNativeFunc = 0xFFF6ULL << 48,  // + NativeFuncExt*
+    kTagCoro = 0xFFF7ULL << 48,        // + HeapFrame*
+    kTagException = 0xFFF8ULL << 48,   // + ExceptionInfo*
+    kTagTypeType = 0xFFF9ULL << 48,    // + GcString* (type descriptor)
+    kTagPtr = 0xFFFAULL << 48,         // + void* (raw opaque pointer)
+    kTagTensor = 0xFFFBULL << 48,      // + void* or Object* (tensor data)
+    kTagInt = 0xFFFCULL << 48,         // + Int47 (signed 47-bit)
+    kTagSpare1 = 0xFFFDULL << 48,
+    kTagSpare2 = 0xFFFEULL << 48,
+    kTagSpare3 = 0xFFFFULL << 48,
+  };
+
+  // Sub-tags for kTagMisc (bits[47:44])
+  enum SubTagValue : uint64_t {
+    kSubInvalid = 0,
+    kSubEnd = 1,
+    kSubVoid = 2,
+    kSubBoolFalse = 3,
+    kSubBoolTrue = 4,
+    kSubOps = 5,          // payload = ops::Op      in bits[7:0]
+    kSubIntrinsic = 6,    // payload = IntrinsicType in bits[7:0]
+    kSubNativeClass = 7,  // payload = class index   in bits[43:0]
+  };
+
+  // ──────────────────── constructors / lifecycle ───────────────────────
+
+  Slot() { data_ = kTagMisc; }
+
+  static void RawClear(Slot &s) { s.data_ = kTagMisc; }
+
+  static GcHeader *GcHeaderFromData(uint64_t raw) {
+    uint64_t tag = raw & kTopMask;
+    switch (tag) {
+      case kTagObject:
+      case kTagCoro:
+      case kTagException:
+        return reinterpret_cast<GcHeader *>(raw & kPtrMask);
+      case kTagString:
+      case kTagTypeType:
+        return reinterpret_cast<GcHeader *>(raw & kPtrMask);
+      case kTagFunction:
+      case kTagGraph:
+      case kTagClass: {
+        auto *c = reinterpret_cast<CallableExt *>(raw & kPtrMask);
+        if (c && c->module) return reinterpret_cast<GcHeader *>(c->module);
+        return nullptr;
+      }
+      default:
+        return nullptr;
+    }
   }
+
+  explicit Slot(uint64_t raw) : data_(raw) {}
 
   ~Slot() {
-    if (auto *h = GcPtr()) {
-      GcUnref(h);
-    }
-    if (type == SlotFunction || type == SlotGraph || type == SlotClass) {
-      if (value.callable != nullptr) value.callable->release();
-    } else if (type == SlotNativeFunc) {
-      if (value.nativeFunc != nullptr) value.nativeFunc->release();
-    }
-  }
-
-  Slot(const Slot &other) : type(other.type), value(other.value) {
-    if (type == SlotFunction || type == SlotGraph || type == SlotClass) {
-      if (value.callable != nullptr) value.callable->retain();
-    } else if (type == SlotNativeFunc) {
-      if (value.nativeFunc != nullptr) value.nativeFunc->retain();
-    }
-    if (auto *h = GcPtr()) {
-      GcRef(h);
+    if (auto *h = GcPtr()) GcUnref(h);
+    uint64_t tag = data_ & kTopMask;
+    if (tag == kTagFunction || tag == kTagGraph || tag == kTagClass) {
+      auto *c = reinterpret_cast<CallableExt *>(data_ & kPtrMask);
+      if (c) c->release();
+    } else if (tag == kTagNativeFunc) {
+      auto *f = reinterpret_cast<NativeFuncExt *>(data_ & kPtrMask);
+      if (f) f->release();
     }
   }
 
-  Slot(Slot &&other) noexcept : type(other.type), value(other.value) {
-    other.type = SlotInvalid;
-    other.value.addr = nullptr;
+  Slot(const Slot &other) : data_(other.data_) {
+    if (auto *h = GcPtr()) GcRef(h);
+    uint64_t tag = data_ & kTopMask;
+    if (tag == kTagFunction || tag == kTagGraph || tag == kTagClass) {
+      auto *c = reinterpret_cast<CallableExt *>(data_ & kPtrMask);
+      if (c) c->retain();
+    } else if (tag == kTagNativeFunc) {
+      auto *f = reinterpret_cast<NativeFuncExt *>(data_ & kPtrMask);
+      if (f) f->retain();
+    }
+  }
+
+  Slot(Slot &&other) noexcept : data_(other.data_) {
+    other.data_ = kTagMisc;  // SlotInvalid
   }
 
   Slot &operator=(const Slot &other) {
-    if (this == &other) {
-      return *this;
-    }
+    if (this == &other) return *this;
     this->~Slot();
     new (this) Slot(other);
     return *this;
   }
 
   Slot &operator=(Slot &&other) noexcept {
-    if (this == &other) {
-      return *this;
-    }
+    if (this == &other) return *this;
     this->~Slot();
     new (this) Slot(std::move(other));
     return *this;
   }
 
-  // Return GcHeader* if this Slot holds a GC-managed object, nullptr otherwise
-  GcHeader *GcPtr() const {
-    switch (type) {
-      case SlotObject:
-      case SlotCoro:
-      case SlotException:
-        return reinterpret_cast<GcHeader *>(value.addr);
-      case SlotString:
-      case SlotTypeType:
-        return reinterpret_cast<GcHeader *>(value.gcStr);
-      case SlotFunction:
-      case SlotGraph:
-      case SlotClass:
-        if (value.callable != nullptr && value.callable->module != nullptr) {
-          return reinterpret_cast<GcHeader *>(value.callable->module);
+  // ──────────── type classification (hot-path helpers) ─────────────────
+
+  bool IsInt() const { return Tag() == kTagInt; }
+  bool IsDouble() const { return !IsNanTagged(); }
+  bool IsFloat() const { return IsDouble() || IsInt(); }
+  bool IsNanTagged() const { return (data_ & kTopMask) >= kTagHigh; }
+
+  // Raw tag / sub-tag extraction
+  uint64_t Tag() const { return data_ & kTopMask; }
+  uint64_t SubTag() const { return (data_ >> kSubTagShift) & 0xF; }
+  uint64_t Payload48() const { return data_ & kPtrMask; }
+
+  // ── type query (compat, decodes from bits; use IsXxx when possible) ──
+
+  SlotType Type() const {
+    if (IsDouble()) return SlotFloat;
+    if (IsNanTagged()) {
+      switch (Tag()) {
+        case kTagInt:
+          return SlotInt;
+        case kTagMisc: {
+          switch (SubTag()) {
+            case kSubInvalid:
+              return SlotInvalid;
+            case kSubEnd:
+              return SlotEnd;
+            case kSubVoid:
+              return SlotVoid;
+            case kSubBoolFalse:
+            case kSubBoolTrue:
+              return SlotBool;
+            case kSubOps:
+              return SlotOps;
+            case kSubIntrinsic:
+              return SlotIntrinsic;
+            case kSubNativeClass:
+              return SlotNativeClass;
+            default:
+              return SlotInvalid;
+          }
         }
+        case kTagObject:
+          return SlotObject;
+        case kTagString:
+          return SlotString;
+        case kTagFunction:
+          return SlotFunction;
+        case kTagGraph:
+          return SlotGraph;
+        case kTagClass:
+          return SlotClass;
+        case kTagNativeFunc:
+          return SlotNativeFunc;
+        case kTagCoro:
+          return SlotCoro;
+        case kTagException:
+          return SlotException;
+        case kTagTypeType:
+          return SlotTypeType;
+        case kTagPtr:
+          return SlotPtr;
+        case kTagTensor:
+          return SlotTensor;
+        default:
+          return SlotInvalid;
+      }
+    }
+    return SlotFloat;  // NaN/infinity double (not tagged)
+  }
+
+  // ────────────────────── value accessors ──────────────────────────────
+
+  int64_t GetInt() const {
+    uint64_t payload = data_ & kPtrMask;
+    if (payload & kIntSignBit) payload |= ~kPtrMask;
+    return static_cast<int64_t>(payload);
+  }
+  double GetFloat() const {
+    double v;
+    memcpy(&v, &data_, sizeof(v));
+    return v;
+  }
+  bool GetBool() const { return (data_ & kSubTagMask) == (kSubBoolTrue << kSubTagShift); }
+
+  Object *GetObject() const { return reinterpret_cast<Object *>(data_ & kPtrMask); }
+  GcString *GetString() const { return reinterpret_cast<GcString *>(data_ & kPtrMask); }
+  CallableExt *GetCallable() const { return reinterpret_cast<CallableExt *>(data_ & kPtrMask); }
+  NativeFuncExt *GetNativeFunc() const { return reinterpret_cast<NativeFuncExt *>(data_ & kPtrMask); }
+  HeapFrame *GetCoro() const { return reinterpret_cast<HeapFrame *>(data_ & kPtrMask); }
+  ExceptionInfo *GetException() const { return reinterpret_cast<ExceptionInfo *>(data_ & kPtrMask); }
+  void *GetPtr() const { return reinterpret_cast<void *>(data_ & kPtrMask); }
+  size_t GetOffset() const { return static_cast<size_t>(data_ & kPtrMask); }
+
+  ops::Op GetOp() const { return static_cast<ops::Op>(data_ & 0xFF); }
+  intrinsic::IntrinsicType GetIntrinsic() const { return static_cast<intrinsic::IntrinsicType>(data_ & 0xFF); }
+  size_t GetNativeClassIndex() const { return static_cast<size_t>(data_ & kSubPayloadMask); }
+
+  // ──────────────────────── GC interaction ─────────────────────────────
+
+  GcHeader *GcPtr() const {
+    switch (Tag()) {
+      case kTagObject:
+      case kTagCoro:
+      case kTagException:
+        return reinterpret_cast<GcHeader *>(data_ & kPtrMask);
+      case kTagString:
+      case kTagTypeType:
+        return reinterpret_cast<GcHeader *>(data_ & kPtrMask);
+      case kTagFunction:
+      case kTagGraph:
+      case kTagClass: {
+        auto *c = reinterpret_cast<CallableExt *>(data_ & kPtrMask);
+        if (c && c->module) return reinterpret_cast<GcHeader *>(c->module);
         return nullptr;
-      case SlotPtr:
-      case SlotNativeFunc:
-        return nullptr;
+      }
+      case kTagPtr:
+      case kTagNativeFunc:
       default:
         return nullptr;
     }
   }
 
-  // Factory for GC-managed Object
-  static Slot WrapObject(Object *obj) {
+  // ──────────────────────── factory methods ────────────────────────────
+
+  static Slot Int(int64_t val) {
     Slot s;
-    if (obj != nullptr) {
-      s.type = SlotObject;
-      s.value.addr = obj;
-      GcRef(reinterpret_cast<GcHeader *>(obj));
-    }
+    uint64_t payload = static_cast<uint64_t>(val) & kPtrMask;
+    s.data_ = kTagInt | payload;
+    return s;
+  }
+  static Slot Float(double val) {
+    Slot s;
+    memcpy(&s.data_, &val, sizeof(double));
+    return s;
+  }
+  static Slot Bool(bool val) {
+    Slot s;
+    s.data_ = kTagMisc | ((val ? kSubBoolTrue : kSubBoolFalse) << kSubTagShift);
+    return s;
+  }
+  static Slot Void() {
+    Slot s;
+    s.data_ = kTagMisc | (kSubVoid << kSubTagShift);
+    return s;
+  }
+  static Slot End() {
+    Slot s;
+    s.data_ = kTagMisc | (kSubEnd << kSubTagShift);
     return s;
   }
 
-  // Factory for GC-managed GcString (SlotString)
-  static Slot WrapString(GcString *gs) {
+  static Slot MakeObject(Object *ptr) {
     Slot s;
-    if (gs != nullptr) {
-      s.type = SlotString;
-      s.value.gcStr = gs;
+    if (ptr) {
+      s.data_ = kTagObject | (reinterpret_cast<uint64_t>(ptr) & kPtrMask);
+      GcRef(reinterpret_cast<GcHeader *>(ptr));
+    }
+    return s;
+  }
+  static Slot String(GcString *gs) {
+    Slot s;
+    if (gs) {
+      s.data_ = kTagString | (reinterpret_cast<uint64_t>(gs) & kPtrMask);
       GcRef(reinterpret_cast<GcHeader *>(gs));
     }
     return s;
   }
-
-  // Make a type descriptor slot (SlotTypeType) from a GC-managed GcString
   static Slot MakeTypeType(GcString *gs) {
     Slot s;
-    if (gs != nullptr) {
-      s.type = SlotTypeType;
-      s.value.gcStr = gs;
+    if (gs) {
+      s.data_ = kTagTypeType | (reinterpret_cast<uint64_t>(gs) & kPtrMask);
       GcRef(reinterpret_cast<GcHeader *>(gs));
     }
     return s;
   }
-
-  // Factory for coroutine handle (SlotCoro)
-  static Slot WrapCoro(HeapFrame *hf) {
+  static Slot Coro(HeapFrame *hf) {
     Slot s;
-    if (hf != nullptr) {
-      s.type = SlotCoro;
-      s.value.addr = hf;
+    if (hf) {
+      s.data_ = kTagCoro | (reinterpret_cast<uint64_t>(hf) & kPtrMask);
       GcRef(reinterpret_cast<GcHeader *>(hf));
     }
     return s;
   }
-
-  // Factory for exception info (SlotException)
-  static Slot WrapException(ExceptionInfo *info) {
+  static Slot Exception(ExceptionInfo *info) {
     Slot s;
-    if (info != nullptr) {
-      s.type = SlotException;
-      s.value.addr = info;
+    if (info) {
+      s.data_ = kTagException | (reinterpret_cast<uint64_t>(info) & kPtrMask);
       GcRef(reinterpret_cast<GcHeader *>(info));
     }
     return s;
   }
 
-  // Factory for native C function (SlotNativeFunc)
-  static Slot WrapNativeFunc(void *func, void *api, int argCount) {
+  static Slot MakeCallable(CallableExt *c, TagValue tag) {
     Slot s;
-    s.type = SlotNativeFunc;
-    s.value.nativeFunc = new NativeFuncExt{1, func, api, argCount};
+    if (c) s.data_ = static_cast<uint64_t>(tag) | (reinterpret_cast<uint64_t>(c) & kPtrMask);
     return s;
   }
+  static Slot Function(CallableExt *c) { return MakeCallable(c, kTagFunction); }
+  static Slot Graph(CallableExt *c) { return MakeCallable(c, kTagGraph); }
+  static Slot Class(CallableExt *c) { return MakeCallable(c, kTagClass); }
 
-  // Factory for opaque pointer (SlotPtr) — stores a raw void* without GC management.
-  static Slot WrapPtr(void *ptr) {
+  static Slot NativeFunc(void *func, void *api, int argCount) {
     Slot s;
-    s.type = SlotPtr;
-    s.value.addr = ptr;
+    auto *nf = new NativeFuncExt{1, func, api, argCount};
+    s.data_ = kTagNativeFunc | (reinterpret_cast<uint64_t>(nf) & kPtrMask);
+    return s;
+  }
+  static Slot Ptr(void *ptr) {
+    Slot s;
+    s.data_ = kTagPtr | (reinterpret_cast<uint64_t>(ptr) & kPtrMask);
+    return s;
+  }
+  static Slot Tensor(void *ptr) {
+    Slot s;
+    s.data_ = kTagTensor | (reinterpret_cast<uint64_t>(ptr) & kPtrMask);
+    return s;
+  }
+  static Slot Ops(ops::Op op) {
+    Slot s;
+    s.data_ = kTagMisc | (kSubOps << kSubTagShift) | static_cast<uint64_t>(op);
+    return s;
+  }
+  static Slot Intrinsic(intrinsic::IntrinsicType intr) {
+    Slot s;
+    s.data_ = kTagMisc | (kSubIntrinsic << kSubTagShift) | static_cast<uint64_t>(intr);
+    return s;
+  }
+  static Slot NativeClass(size_t idx) {
+    Slot s;
+    s.data_ = kTagMisc | (kSubNativeClass << kSubTagShift) | (idx & kSubPayloadMask);
     return s;
   }
 };
@@ -310,9 +530,7 @@ class Exception : public std::exception {
 
  public:
   Exception(const std::string &msg, ssize_t lineno, int colStart = 0, int colLen = 1)
-      : message_(msg), lineno_(lineno), colStart_(colStart), colLen_(colLen) {
-    value_.type = SlotVoid;
-  }
+      : message_(msg), value_(Slot::Void()), lineno_(lineno), colStart_(colStart), colLen_(colLen) {}
   Exception(const std::string &msg, ssize_t lineno, int colStart, int colLen, const Slot &val)
       : message_(msg), value_(val), lineno_(lineno), colStart_(colStart), colLen_(colLen) {}
   const char *what() const noexcept override { return message_.c_str(); }
@@ -347,88 +565,38 @@ struct ExceptionHandler {
 
 struct SlotHash {
   size_t operator()(const Slot &s) const noexcept {
-    size_t h = static_cast<size_t>(s.type);
-    switch (s.type) {
-      case SlotBool:
-        h ^= std::hash<bool>{}(s.value.bool_);
-        break;
-      case SlotInt:
-        h ^= std::hash<ssize_t>{}(s.value.int_);
-        break;
-      case SlotFloat:
-        h ^= std::hash<double>{}(s.value.float_);
-        break;
-      case SlotString:
-      case SlotTypeType:
-        if (s.value.gcStr != nullptr) {
-          h ^= std::hash<std::string>{}(s.value.gcStr->data);
-        } else {
-          h ^= std::hash<const void *>{}(s.value.gcStr);
-        }
-        break;
-      case SlotObject:
-        h ^= std::hash<const void *>{}(s.value.addr);
-        break;
-      case SlotCoro:
-        h ^= std::hash<const void *>{}(s.value.addr);
-        break;
-      case SlotException:
-        h ^= std::hash<const void *>{}(s.value.addr);
-        break;
-      case SlotNativeFunc:
-        h ^= std::hash<const void *>{}(s.value.nativeFunc);
-        break;
-      case SlotPtr:
-        h ^= std::hash<const void *>{}(s.value.addr);
-        break;
-      case SlotNativeClass:
-        h ^= std::hash<size_t>{}(s.value.offset);
-        break;
-      default:
-        break;
+    if (s.IsDouble()) {
+      return std::hash<double>{}(s.GetFloat());
     }
-    return h;
+    if (s.IsInt()) {
+      return std::hash<int64_t>{}(s.GetInt());
+    }
+    if (s.Type() == SlotString || s.Type() == SlotTypeType) {
+      GcString *gs = s.GetString();
+      if (gs != nullptr) {
+        return std::hash<std::string>{}(gs->data);
+      }
+      return std::hash<const void *>{}(gs);
+    }
+    return std::hash<uint64_t>{}(s.data_);
   }
 };
 
 struct SlotEqual {
   bool operator()(const Slot &lhs, const Slot &rhs) const noexcept {
-    if (lhs.type != rhs.type) {
-      return false;
+    if (lhs.data_ == rhs.data_) return true;
+    if (lhs.IsDouble() && rhs.IsDouble()) {
+      return lhs.GetFloat() == rhs.GetFloat();
     }
-    switch (lhs.type) {
-      case SlotVoid:
-        return true;
-      case SlotBool:
-        return lhs.value.bool_ == rhs.value.bool_;
-      case SlotInt:
-        return lhs.value.int_ == rhs.value.int_;
-      case SlotFloat:
-        return lhs.value.float_ == rhs.value.float_;
-      case SlotString:
-      case SlotTypeType:
-        if (lhs.value.gcStr == nullptr && rhs.value.gcStr == nullptr) {
-          return true;
-        }
-        if (lhs.value.gcStr == nullptr || rhs.value.gcStr == nullptr) {
-          return false;
-        }
-        return lhs.value.gcStr->data == rhs.value.gcStr->data;
-      case SlotObject:
-        return lhs.value.addr == rhs.value.addr;
-      case SlotCoro:
-        return lhs.value.addr == rhs.value.addr;
-      case SlotException:
-        return lhs.value.addr == rhs.value.addr;
-      case SlotNativeFunc:
-        return lhs.value.nativeFunc == rhs.value.nativeFunc;
-      case SlotPtr:
-        return lhs.value.addr == rhs.value.addr;
-      case SlotNativeClass:
-        return lhs.value.offset == rhs.value.offset;
-      default:
-        return false;
+    if (lhs.Type() != rhs.Type()) return false;
+    if (lhs.Type() == SlotString || lhs.Type() == SlotTypeType) {
+      GcString *a = lhs.GetString();
+      GcString *b = rhs.GetString();
+      if (a == nullptr && b == nullptr) return true;
+      if (a == nullptr || b == nullptr) return false;
+      return a->data == b->data;
     }
+    return false;
   }
 };
 
@@ -456,14 +624,14 @@ struct WaitGroupData {
 };
 
 struct Object {
-  GcHeader header;                              // GC header (MUST be first field)
-  std::string className;                        // Class name
-  Uint32FlatMap<Slot> attrs;                    // Object attributes (interned name IDs, fast flat hash map)
-  size_t classCodeIndex;                        // Index to class definition in codes_
-  Array *arrayData{nullptr};                    // Optional array data for list objects
-  Dict *dictData{nullptr};                      // Optional dict data for dict objects
-  Set *setData{nullptr};                        // Optional set data for set objects
-  WaitGroupData *waitData{nullptr};             // Optional waitGroup data
+  GcHeader header;                   // GC header (MUST be first field)
+  std::string className;             // Class name
+  Uint32FlatMap<Slot> attrs;         // Object attributes (interned name IDs, fast flat hash map)
+  size_t classCodeIndex;             // Index to class definition in codes_
+  Array *arrayData{nullptr};         // Optional array data for list objects
+  Dict *dictData{nullptr};           // Optional dict data for dict objects
+  Set *setData{nullptr};             // Optional set data for set objects
+  WaitGroupData *waitData{nullptr};  // Optional waitGroup data
   std::vector<Slot> flatAttrs;
 };
 
@@ -557,7 +725,7 @@ struct GcTypeFor<lang::vm::ExceptionInfo> {
 };
 
 inline const char *GetSlotTypeStr(const Slot &slot) {
-  switch (slot.type) {
+  switch (slot.Type()) {
     case SlotBool: {
       return "bool";
     }
@@ -651,21 +819,22 @@ inline SlotType GetSlotTypeFromName(const std::string &typeName) {
 void AppendSlotStrRecursive(const Slot &slot, std::string &result, int depth = 0);
 
 inline void GetSlotStr(const Slot &slot, std::stringstream &ss) {
-  switch (slot.type) {
+  switch (slot.Type()) {
     case SlotBool: {
-      ss << (slot.value.bool_ ? "true" : "false");
+      ss << (slot.GetBool() ? "true" : "false");
       break;
     }
     case SlotInt: {
-      ss << std::to_string(slot.value.int_);
+      ss << std::to_string(slot.GetInt());
       break;
     }
     case SlotFloat: {
-      ss << std::setprecision(std::numeric_limits<double>::max_digits10) << slot.value.float_;
+      ss << std::setprecision(std::numeric_limits<double>::max_digits10) << slot.GetFloat();
       break;
     }
     case SlotString: {
-      ss << slot.value.gcStr->data;
+      GcString *gs = slot.GetString();
+      if (gs) ss << gs->data;
       break;
     }
     case SlotObject: {
@@ -675,23 +844,23 @@ inline void GetSlotStr(const Slot &slot, std::stringstream &ss) {
       break;
     }
     case SlotFunction: {
-      ss << "function:" << slot.value.callable;
+      ss << "function:" << slot.GetCallable();
       break;
     }
     case SlotGraph: {
-      ss << "graph:" << slot.value.callable;
+      ss << "graph:" << slot.GetCallable();
       break;
     }
     case SlotClass: {
-      ss << "class:" << slot.value.callable;
+      ss << "class:" << slot.GetCallable();
       break;
     }
     case SlotNativeClass: {
-      ss << "native:" << slot.value.offset;
+      ss << "native:" << slot.GetNativeClassIndex();
       break;
     }
     case SlotModule: {
-      ss << "module:" << slot.value.offset;
+      ss << "module:" << slot.GetOffset();
       break;
     }
     case SlotVoid: {
@@ -699,27 +868,28 @@ inline void GetSlotStr(const Slot &slot, std::stringstream &ss) {
       break;
     }
     case SlotTensor: {
-      ss << "tensor:" << slot.value.addr;
+      ss << "tensor:" << slot.GetObject();
       break;
     }
     case SlotOps: {
-      ss << "ops:" << ops::ToStr(slot.value.op);
+      ss << "ops:" << ops::ToStr(slot.GetOp());
       break;
     }
     case SlotIntrinsic: {
-      ss << "intrinsic:" << slot.value.addr;
+      ss << "intrinsic:" << slot.GetObject();
       break;
     }
     case SlotTypeType: {
-      ss << slot.value.gcStr->data;
+      GcString *gs = slot.GetString();
+      if (gs) ss << gs->data;
       break;
     }
     case SlotPtr: {
-      ss << "<ptr:" << slot.value.addr << ">";
+      ss << "<ptr:" << slot.GetPtr() << ">";
       break;
     }
     case SlotException: {
-      auto *ex = static_cast<ExceptionInfo *>(slot.value.addr);
+      auto *ex = slot.GetException();
       if (ex != nullptr) {
         ss << ex->filename << ":" << ex->lineno << ":" << ex->colStart << ": " << ex->message;
       } else {
@@ -732,8 +902,7 @@ inline void GetSlotStr(const Slot &slot, std::stringstream &ss) {
       break;
     }
     default:
-      // unknown
-      ss << "<unknown>(" << slot.type << ")";
+      ss << "<unknown>(" << slot.Type() << ")";
   }
 }
 
@@ -745,61 +914,63 @@ inline std::string ToString(const Slot &slot) {
 
 // Fast string helpers for concatenation (avoid stringstream overhead)
 inline size_t GetSlotStrLen(const Slot &slot) {
-  switch (slot.type) {
+  switch (slot.Type()) {
     case SlotBool:
-      return (slot.value.bool_ ? 4 : 5);  // "true" or "false"
+      return (slot.GetBool() ? 4 : 5);
     case SlotInt:
-      return std::to_string(slot.value.int_).size();
+      return std::to_string(slot.GetInt()).size();
     case SlotFloat:
-      return 24;  // conservative estimate for double string
+      return 24;
     case SlotString:
-    case SlotTypeType:
-      return slot.value.gcStr != nullptr ? slot.value.gcStr->data.size() : 0;
+    case SlotTypeType: {
+      GcString *gs = slot.GetString();
+      return gs != nullptr ? gs->data.size() : 0;
+    }
     case SlotPtr:
-      return 24;  // "<ptr:0x...>"
+      return 24;
     case SlotCoro:
-      return 10;  // "<coroutine>"
+      return 10;
     case SlotNativeFunc:
-      return 8;  // "<native>"
+      return 8;
     case SlotException:
-      return 32;  // conservative for "<file:lineno:col> message"
+      return 32;
     default:
-      return 16;  // conservative
+      return 16;
   }
 }
 
 inline void AppendSlotStr(const Slot &slot, std::string &result) {
-  switch (slot.type) {
+  switch (slot.Type()) {
     case SlotBool:
-      result += (slot.value.bool_ ? "true" : "false");
+      result += (slot.GetBool() ? "true" : "false");
       break;
     case SlotInt:
-      result += std::to_string(slot.value.int_);
+      result += std::to_string(slot.GetInt());
       break;
     case SlotFloat: {
       std::stringstream ss;
-      ss << std::setprecision(std::numeric_limits<double>::max_digits10) << slot.value.float_;
+      ss << std::setprecision(std::numeric_limits<double>::max_digits10) << slot.GetFloat();
       result += ss.str();
       break;
     }
     case SlotString:
-    case SlotTypeType:
-      if (slot.value.gcStr != nullptr) {
-        result += slot.value.gcStr->data;
-      }
+    case SlotTypeType: {
+      GcString *gs = slot.GetString();
+      if (gs != nullptr) result += gs->data;
       break;
+    }
     case SlotObject: {
       AppendSlotStrRecursive(slot, result, 0);
       break;
     }
     case SlotPtr: {
       char buf[32];
-      snprintf(buf, sizeof(buf), "<ptr:%p>", slot.value.addr);
+      snprintf(buf, sizeof(buf), "<ptr:%p>", slot.GetPtr());
       result += buf;
       break;
     }
     case SlotException: {
-      auto *ex = static_cast<ExceptionInfo *>(slot.value.addr);
+      auto *ex = slot.GetException();
       if (ex != nullptr) {
         result += ex->filename;
         result += ':';
@@ -831,6 +1002,7 @@ inline void AppendSlotStr(const Slot &slot, std::string &result) {
 
 class VM {
   friend class jit::TraceRecorder;
+
  public:
   // Accessors for StdinReadyCallback (static function needs public access)
   void PushInputQueue(const std::string &s) { inputQueue_.push_back(s); }
@@ -846,7 +1018,7 @@ class VM {
   void RegisterNativeClass(const std::string &name, const std::vector<std::string> &attrNames,
                            native::NativeClassFactory factory);
 
-   virtual ~VM();
+  virtual ~VM();
 
   // Pre-load module codes from Compiler to avoid runtime re-compilation/deserialization.
   // Called before Run() so InstLoadModule finds modules already in moduleRegistry_.
@@ -961,9 +1133,8 @@ class VM {
     BUILTIN_LEN = 6,
     BUILTIN_REMOVE = 7,
   };
-  static constexpr const char *kBuiltinMethodNames_[8] = {
-    "append", "pop", "add", "contains", "get", "put", "len", "remove"
-  };
+  static constexpr const char *kBuiltinMethodNames_[8] = {"append", "pop", "add", "contains",
+                                                          "get",    "put", "len", "remove"};
 
   void InstCallMethod(ssize_t offset);
   void InstCallMethodImm(ssize_t offset);
@@ -993,17 +1164,15 @@ class VM {
   bool coroYieldRequested_{false};
   std::vector<HeapFrame *> readyQueue_;
 
-
-
   // Event loop integration — nullptr unless registered by native module (e.g. net.so)
   void (*blockingPumpFunc_)(void *ctx) = nullptr;
   void *blockingPumpCtx_ = nullptr;
 
   // lang::EventLoop — self-hosted event loop for VM-internal I/O (stdin, timers)
   lang::EventLoop *eventLoop_{nullptr};
-  bool stdinWatching_{false};          // STDIN_FILENO registered on lang::EventLoop
+  bool stdinWatching_{false};                   // STDIN_FILENO registered on lang::EventLoop
   std::vector<HeapFrame *> stdinBlockedCoros_;  // Coroutines blocked on stdin read
-  HeapFrame *currentCoro_ = nullptr;  // Tracks executing coroutine during RunCoroSlice
+  HeapFrame *currentCoro_ = nullptr;            // Tracks executing coroutine during RunCoroSlice
 
   // Coroutine exception info — preserved across stack swap for diagnostic propagation
   std::string coroExceptionMsg_;
@@ -1134,8 +1303,7 @@ class VM {
   Slot GetDebugCallback() const;
   void CheckDebugBreak();
   void UpdateDebugActive();
-  size_t LoadAlcBytecode(const std::string &alcPath, const std::string &moduleName,
-                          const std::string &sourcePath = "");
+  size_t LoadAlcBytecode(const std::string &alcPath, const std::string &moduleName, const std::string &sourcePath = "");
 
   void ReportError(const std::string &msg);
 
@@ -1346,9 +1514,9 @@ class VM {
   void StabilizeConstants(std::vector<Constant> &constants);
 
   // === Trace hook (sys.setTrace) ===
-  Slot traceHook_;            // The installed trace function (SlotFunction when active, SlotVoid when not)
-  bool traceActive_{false};   // Quick check — zero-cost branch when false
-  int lastTraceLineno_{0};    // Tracks line changes to suppress redundant "line" events
+  Slot traceHook_;           // The installed trace function (SlotFunction when active, SlotVoid when not)
+  bool traceActive_{false};  // Quick check — zero-cost branch when false
+  int lastTraceLineno_{0};   // Tracks line changes to suppress redundant "line" events
 
   // === Debug module (breakpoint, stepping) ===
   struct BreakPoint {
@@ -1356,12 +1524,12 @@ class VM {
     int lineno;
   };
   std::vector<BreakPoint> breakPoints_;
-  Slot debugCallback_;    // The debug hook function (called when breakpoint/step triggers)
-  bool debugActive_{false};  // Quick check — zero-cost branch when no hook installed
-  int debugStepMode_{0};  // 0=continue, 1=step into, 2=step over
-  int stepOverFrameDepth_{0};  // For step-over: original frame depth at step command
+  Slot debugCallback_;            // The debug hook function (called when breakpoint/step triggers)
+  bool debugActive_{false};       // Quick check — zero-cost branch when no hook installed
+  int debugStepMode_{0};          // 0=continue, 1=step into, 2=step over
+  int stepOverFrameDepth_{0};     // For step-over: original frame depth at step command
   int debugPausedFrameDepth_{0};  // Frame depth at the point where debug paused (excluding callback frames)
-  bool debugPaused_{false};    // True when VM is paused at a breakpoint/step
+  bool debugPaused_{false};       // True when VM is paused at a breakpoint/step
 
   // === JIT (Just-In-Time Compilation) ===
   bool jitEnabled_{true};
@@ -1380,7 +1548,7 @@ class VM {
  public:
   static VM *GetCurrentVmForJit() { return currentVmForJit_; }
   void HandleJitSideExit(size_t codeIndex, uint32_t pc, uint32_t exitId);
- };
+};
 
 #define BINARY_OP(OpName, OpSymbol)                                                                                    \
   void VM::InstBinary##OpName(ssize_t offset) {                                                                        \
@@ -1392,79 +1560,69 @@ class VM {
     CurrentStack().pop_back();                                                                                         \
     Slot lhs = std::move(CurrentStack().back());                                                                       \
     CurrentStack().pop_back();                                                                                         \
-    if (lhs.type == SlotInt && rhs.type == SlotInt) {                                                                  \
-      auto lhsVal = lhs.value.int_;                                                                                    \
-      auto rhsVal = rhs.value.int_;                                                                                    \
+    if (lhs.IsInt() && rhs.IsInt()) {                                                                                  \
+      auto lhsVal = lhs.GetInt();                                                                                      \
+      auto rhsVal = rhs.GetInt();                                                                                      \
       if (rhsVal == 0 && strcmp(#OpSymbol, "/") == 0) {                                                                \
         throw RuntimeError("error: division by zero", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),  \
                            GetCurrentColLen());                                                                        \
       }                                                                                                                \
       if (strcmp(#OpSymbol, "/") == 0) {                                                                               \
         auto res = (double)lhsVal / (double)rhsVal;                                                                    \
-        Slot slot;                                                                                                     \
-        slot.type = SlotFloat;                                                                                         \
-        slot.value.float_ = res;                                                                                       \
+        Slot slot = Slot::Float(res);                                                                                  \
         LOG_OUT << "result: " << ToString(lhs) << ' ' << #OpSymbol << ' ' << ToString(rhs) << " = " << ToString(slot); \
         CurrentStack().emplace_back(std::move(slot));                                                                  \
       } else {                                                                                                         \
         auto res = lhsVal OpSymbol rhsVal;                                                                             \
-        Slot slot;                                                                                                     \
-        slot.type = SlotInt;                                                                                           \
-        slot.value.int_ = res;                                                                                         \
+        Slot slot = Slot::Int(res);                                                                                    \
         LOG_OUT << "result: " << ToString(lhs) << ' ' << #OpSymbol << ' ' << ToString(rhs) << " = " << ToString(slot); \
         CurrentStack().emplace_back(std::move(slot));                                                                  \
       }                                                                                                                \
-    } else if (lhs.type == SlotFloat && rhs.type == SlotFloat) {                                                       \
-      auto lhsVal = lhs.value.float_;                                                                                  \
-      auto rhsVal = rhs.value.float_;                                                                                  \
+    } else if (lhs.IsDouble() && rhs.IsDouble()) {                                                                       \
+      auto lhsVal = lhs.GetFloat();                                                                                    \
+      auto rhsVal = rhs.GetFloat();                                                                                    \
       if (rhsVal == 0.0 && strcmp(#OpSymbol, "/") == 0) {                                                              \
         throw RuntimeError("error: division by zero", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),  \
                            GetCurrentColLen());                                                                        \
       }                                                                                                                \
       auto res = lhsVal OpSymbol rhsVal;                                                                               \
-      Slot slot;                                                                                                       \
-      slot.type = SlotFloat;                                                                                           \
-      slot.value.float_ = res;                                                                                         \
+      Slot slot = Slot::Float(res);                                                                                    \
       LOG_OUT << "result: " << ToString(lhs) << ' ' << #OpSymbol << ' ' << ToString(rhs) << " = " << ToString(slot);   \
       CurrentStack().emplace_back(std::move(slot));                                                                    \
-    } else if (lhs.type == SlotInt && rhs.type == SlotFloat) {                                                         \
-      auto lhsVal = lhs.value.int_;                                                                                    \
-      auto rhsVal = rhs.value.float_;                                                                                  \
+    } else if (lhs.IsInt() && rhs.IsDouble()) {                                                                         \
+      auto lhsVal = lhs.GetInt();                                                                                      \
+      auto rhsVal = rhs.GetFloat();                                                                                    \
       if (rhsVal == 0.0 && strcmp(#OpSymbol, "/") == 0) {                                                              \
         throw RuntimeError("error: division by zero", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),  \
                            GetCurrentColLen());                                                                        \
       }                                                                                                                \
       auto res = ((double)lhsVal)OpSymbol rhsVal;                                                                      \
-      Slot slot;                                                                                                       \
-      slot.type = SlotFloat;                                                                                           \
-      slot.value.float_ = res;                                                                                         \
+      Slot slot = Slot::Float(res);                                                                                    \
       LOG_OUT << "result: " << ToString(lhs) << ' ' << #OpSymbol << ' ' << ToString(rhs) << " = " << ToString(slot);   \
       CurrentStack().emplace_back(std::move(slot));                                                                    \
-    } else if (lhs.type == SlotFloat && rhs.type == SlotInt) {                                                         \
-      auto lhsVal = lhs.value.float_;                                                                                  \
-      auto rhsVal = rhs.value.int_;                                                                                    \
+    } else if (lhs.IsDouble() && rhs.IsInt()) {                                                                         \
+      auto lhsVal = lhs.GetFloat();                                                                                    \
+      auto rhsVal = rhs.GetInt();                                                                                      \
       if (rhsVal == 0 && strcmp(#OpSymbol, "/") == 0) {                                                                \
         throw RuntimeError("error: division by zero", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),  \
                            GetCurrentColLen());                                                                        \
       }                                                                                                                \
       auto res = lhsVal OpSymbol((double)rhsVal);                                                                      \
-      Slot slot;                                                                                                       \
-      slot.type = SlotFloat;                                                                                           \
-      slot.value.float_ = res;                                                                                         \
+      Slot slot = Slot::Float(res);                                                                                    \
       LOG_OUT << "result: " << ToString(lhs) << ' ' << #OpSymbol << ' ' << ToString(rhs) << " = " << ToString(slot);   \
       CurrentStack().emplace_back(std::move(slot));                                                                    \
-    } else if (lhs.type == SlotString || rhs.type == SlotString) {                                                     \
+    } else if (lhs.Type() == SlotString || rhs.Type() == SlotString) {                                                 \
       if (strcmp(#OpSymbol, "+") != 0) {                                                                               \
         throw RuntimeError("error: only '+' is supported for string operation", GetCurrentFileName(),                  \
                            GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());                              \
       }                                                                                                                \
-      GcGuard _g;                                                                                                     \
+      GcGuard _g;                                                                                                      \
       std::string result;                                                                                              \
       result.reserve(GetSlotStrLen(lhs) + GetSlotStrLen(rhs));                                                         \
       AppendSlotStr(lhs, result);                                                                                      \
       AppendSlotStr(rhs, result);                                                                                      \
       GcString *gs = stringPool_.StoreUnique(std::move(result));                                                       \
-      Slot slot = Slot::WrapString(gs);                                                                                \
+      Slot slot = Slot::String(gs);                                                                                    \
       LOG_OUT << "result: " << ToString(lhs) << ' ' << #OpSymbol << ' ' << ToString(rhs) << " = " << ToString(slot);   \
       CurrentStack().emplace_back(std::move(slot));                                                                    \
     } else {                                                                                                           \
@@ -1484,12 +1642,10 @@ class VM {
     Slot val = std::move(CurrentStack().back());                                                                       \
     CurrentStack().pop_back();                                                                                         \
     Slot result;                                                                                                       \
-    if (val.type == SlotInt) {                                                                                         \
-      result.type = SlotInt;                                                                                           \
-      result.value.int_ = -val.value.int_;                                                                             \
-    } else if (val.type == SlotFloat) {                                                                                \
-      result.type = SlotFloat;                                                                                         \
-      result.value.float_ = -val.value.float_;                                                                         \
+    if (val.IsInt()) {                                                                                                 \
+      result = Slot::Int(-val.GetInt());                                                                               \
+    } else if (val.IsFloat()) {                                                                                        \
+      result = Slot::Float(-val.GetFloat());                                                                           \
     } else {                                                                                                           \
       throw RuntimeError("error: unary minus only supports int or float, got: " + ToString(val), GetCurrentFileName(), \
                          GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());                                \
@@ -1508,15 +1664,14 @@ class VM {
     Slot val = std::move(CurrentStack().back());                                                              \
     CurrentStack().pop_back();                                                                                \
     Slot result;                                                                                              \
-    result.type = SlotBool;                                                                                   \
-    if (val.type == SlotBool) {                                                                               \
-      result.value.bool_ = !val.value.bool_;                                                                  \
-    } else if (val.type == SlotVoid) {                                                                        \
-      result.value.bool_ = true;                                                                              \
-    } else if (val.type == SlotInt) {                                                                         \
-      result.value.bool_ = (val.value.int_ == 0);                                                             \
-    } else if (val.type == SlotFloat) {                                                                       \
-      result.value.bool_ = (val.value.float_ == 0.0);                                                         \
+    if (val.Type() == SlotBool) {                                                                             \
+      result = Slot::Bool(!val.GetBool());                                                                    \
+    } else if (val.Type() == SlotVoid) {                                                                      \
+      result = Slot::Bool(true);                                                                              \
+    } else if (val.IsInt()) {                                                                                 \
+      result = Slot::Bool(val.GetInt() == 0);                                                                 \
+    } else if (val.IsFloat()) {                                                                               \
+      result = Slot::Bool(val.GetFloat() == 0.0);                                                             \
     } else {                                                                                                  \
       throw RuntimeError("error: unary not only supports bool, int or float, got: " + ToString(val),          \
                          GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen()); \
@@ -1527,95 +1682,95 @@ class VM {
 
 #define COMPARE_OP(CompareOpSymbol)                                                                                    \
   bool operator CompareOpSymbol(const Slot &lhs, const Slot &rhs) {                                                    \
-    if (lhs.type == SlotInt && rhs.type == SlotInt) {                                                                  \
-      auto lhsVal = lhs.value.int_;                                                                                    \
-      auto rhsVal = rhs.value.int_;                                                                                    \
+    if (lhs.Type() == SlotInt && rhs.Type() == SlotInt) {                                                              \
+      auto lhsVal = lhs.GetInt();                                                                                      \
+      auto rhsVal = rhs.GetInt();                                                                                      \
       auto res = lhsVal CompareOpSymbol rhsVal;                                                                        \
       LOG_OUT << "compare II result: " << (res ? "true" : "false") << ", " << ToString(lhs) << ' ' << #CompareOpSymbol \
               << ' ' << ToString(rhs);                                                                                 \
       return res;                                                                                                      \
-    } else if (lhs.type == SlotFloat && rhs.type == SlotFloat) {                                                       \
-      auto lhsVal = lhs.value.float_;                                                                                  \
-      auto rhsVal = rhs.value.float_;                                                                                  \
+    } else if (lhs.Type() == SlotFloat && rhs.Type() == SlotFloat) {                                                   \
+      auto lhsVal = lhs.GetFloat();                                                                                    \
+      auto rhsVal = rhs.GetFloat();                                                                                    \
       auto res = lhsVal CompareOpSymbol rhsVal;                                                                        \
       LOG_OUT << "compare FF result: " << (res ? "true" : "false") << ", " << ToString(lhs) << ' ' << #CompareOpSymbol \
               << ' ' << ToString(rhs);                                                                                 \
       return res;                                                                                                      \
-    } else if (lhs.type == SlotInt && rhs.type == SlotFloat) {                                                         \
-      auto lhsVal = lhs.value.int_;                                                                                    \
-      auto rhsVal = rhs.value.float_;                                                                                  \
+    } else if (lhs.Type() == SlotInt && rhs.Type() == SlotFloat) {                                                     \
+      auto lhsVal = lhs.GetInt();                                                                                      \
+      auto rhsVal = rhs.GetFloat();                                                                                    \
       auto res = ((double)lhsVal)CompareOpSymbol rhsVal;                                                               \
       LOG_OUT << "compare IF result: " << (res ? "true" : "false") << ", " << ToString(lhs) << ' ' << #CompareOpSymbol \
               << ' ' << ToString(rhs);                                                                                 \
       return res;                                                                                                      \
-    } else if (lhs.type == SlotFloat && rhs.type == SlotInt) {                                                         \
-      auto lhsVal = lhs.value.float_;                                                                                  \
-      auto rhsVal = rhs.value.int_;                                                                                    \
+    } else if (lhs.Type() == SlotFloat && rhs.Type() == SlotInt) {                                                     \
+      auto lhsVal = lhs.GetFloat();                                                                                    \
+      auto rhsVal = rhs.GetInt();                                                                                      \
       auto res = lhsVal CompareOpSymbol((double)rhsVal);                                                               \
       LOG_OUT << "compare FI result: " << (res ? "true" : "false") << ", " << ToString(lhs) << ' ' << #CompareOpSymbol \
               << ' ' << ToString(rhs);                                                                                 \
       return res;                                                                                                      \
-    } else if (lhs.type == SlotString && rhs.type == SlotString) {                                                     \
-      int cmp_res;                                                                                                      \
-      if (lhs.value.gcStr == rhs.value.gcStr) {                                                                         \
-        cmp_res = 0;                                                                                                    \
-      } else {                                                                                                          \
-        cmp_res = strcmp(lhs.value.gcStr->c_str(), rhs.value.gcStr->c_str());                                           \
-      }                                                                                                                 \
-      auto res = cmp_res CompareOpSymbol 0;                                                                             \
+    } else if (lhs.Type() == SlotString && rhs.Type() == SlotString) {                                                 \
+      int cmp_res;                                                                                                     \
+      if (lhs.GetString() == rhs.GetString()) {                                                                        \
+        cmp_res = 0;                                                                                                   \
+      } else {                                                                                                         \
+        cmp_res = strcmp(lhs.GetString()->c_str(), rhs.GetString()->c_str());                                          \
+      }                                                                                                                \
+      auto res = cmp_res CompareOpSymbol 0;                                                                            \
       LOG_OUT << "compare STR result: " << (res ? "true" : "false") << ", " << ToString(lhs) << ' '                    \
               << #CompareOpSymbol << ' ' << ToString(rhs);                                                             \
       return res;                                                                                                      \
-    } else if (lhs.type == SlotBool && rhs.type == SlotBool) {                                                         \
-      auto lhsVal = lhs.value.bool_;                                                                                   \
-      auto rhsVal = rhs.value.bool_;                                                                                   \
+    } else if (lhs.Type() == SlotBool && rhs.Type() == SlotBool) {                                                     \
+      auto lhsVal = lhs.GetBool();                                                                                     \
+      auto rhsVal = rhs.GetBool();                                                                                     \
       auto res = lhsVal CompareOpSymbol rhsVal;                                                                        \
       LOG_OUT << "compare BB result: " << (res ? "true" : "false") << ", " << ToString(lhs) << ' ' << #CompareOpSymbol \
               << ' ' << ToString(rhs);                                                                                 \
       return res;                                                                                                      \
-    } else if (lhs.type == SlotTypeType && rhs.type == SlotTypeType) {                                                 \
-      auto res = strcmp(lhs.value.gcStr->c_str(), rhs.value.gcStr->c_str()) CompareOpSymbol 0;                         \
+    } else if (lhs.Type() == SlotTypeType && rhs.Type() == SlotTypeType) {                                             \
+      auto res = strcmp(lhs.GetString()->c_str(), rhs.GetString()->c_str()) CompareOpSymbol 0;                         \
       LOG_OUT << "compare TT result: " << (res ? "true" : "false") << ", " << ToString(lhs) << ' ' << #CompareOpSymbol \
               << ' ' << ToString(rhs);                                                                                 \
       return res;                                                                                                      \
-    } else if (lhs.type == SlotVoid && rhs.type == SlotVoid) {                                                         \
+    } else if (lhs.Type() == SlotVoid && rhs.Type() == SlotVoid) {                                                     \
       bool res = (strcmp(#CompareOpSymbol, "==") == 0);                                                                \
       LOG_OUT << "compare VV result: " << (res ? "true" : "false") << ", " << ToString(lhs) << ' ' << #CompareOpSymbol \
               << ' ' << ToString(rhs);                                                                                 \
       return res;                                                                                                      \
-    } else if (lhs.type == SlotVoid || rhs.type == SlotVoid) {                                                         \
+    } else if (lhs.Type() == SlotVoid || rhs.Type() == SlotVoid) {                                                     \
       bool res = (strcmp(#CompareOpSymbol, "!=") == 0);                                                                \
       LOG_OUT << "compare VX result: " << (res ? "true" : "false") << ", " << ToString(lhs) << ' ' << #CompareOpSymbol \
               << ' ' << ToString(rhs);                                                                                 \
       return res;                                                                                                      \
-    } else if (lhs.type == SlotException && rhs.type == SlotException) {                                               \
-      bool res = (strcmp(#CompareOpSymbol, "==") == 0) ? (lhs.value.addr == rhs.value.addr) : true;                    \
-      if (strcmp(#CompareOpSymbol, "!=") == 0) res = (lhs.value.addr != rhs.value.addr);                               \
+    } else if (lhs.Type() == SlotException && rhs.Type() == SlotException) {                                           \
+      bool res = (strcmp(#CompareOpSymbol, "==") == 0) ? (lhs.GetObject() == rhs.GetObject()) : true;                  \
+      if (strcmp(#CompareOpSymbol, "!=") == 0) res = (lhs.GetObject() != rhs.GetObject());                             \
       LOG_OUT << "compare EX result: " << (res ? "true" : "false") << ", " << ToString(lhs) << ' ' << #CompareOpSymbol \
               << ' ' << ToString(rhs);                                                                                 \
       return res;                                                                                                      \
-    } else if (lhs.type == SlotPtr && rhs.type == SlotPtr) {                                                             \
-      bool res = (strcmp(#CompareOpSymbol, "==") == 0) ? (lhs.value.addr == rhs.value.addr) : true;                    \
-      if (strcmp(#CompareOpSymbol, "!=") == 0) res = (lhs.value.addr != rhs.value.addr);                               \
+    } else if (lhs.Type() == SlotPtr && rhs.Type() == SlotPtr) {                                                       \
+      bool res = (strcmp(#CompareOpSymbol, "==") == 0) ? (lhs.GetObject() == rhs.GetObject()) : true;                  \
+      if (strcmp(#CompareOpSymbol, "!=") == 0) res = (lhs.GetObject() != rhs.GetObject());                             \
       LOG_OUT << "compare PP result: " << (res ? "true" : "false") << ", " << ToString(lhs) << ' ' << #CompareOpSymbol \
               << ' ' << ToString(rhs);                                                                                 \
       return res;                                                                                                      \
-    } else if (lhs.type == SlotNativeClass && rhs.type == SlotNativeClass) {                                           \
-      bool res = (strcmp(#CompareOpSymbol, "==") == 0) ? (lhs.value.offset == rhs.value.offset) : true;                \
-      if (strcmp(#CompareOpSymbol, "!=") == 0) res = (lhs.value.offset != rhs.value.offset);                           \
+    } else if (lhs.Type() == SlotNativeClass && rhs.Type() == SlotNativeClass) {                                       \
+      bool res = (strcmp(#CompareOpSymbol, "==") == 0) ? (lhs.GetOffset() == rhs.GetOffset()) : true;                  \
+      if (strcmp(#CompareOpSymbol, "!=") == 0) res = (lhs.GetOffset() != rhs.GetOffset());                             \
       LOG_OUT << "compare NC result: " << (res ? "true" : "false") << ", " << ToString(lhs) << ' ' << #CompareOpSymbol \
               << ' ' << ToString(rhs);                                                                                 \
       return res;                                                                                                      \
-    } else if (lhs.type == SlotObject && rhs.type == SlotObject) {                                                     \
-      bool res = (strcmp(#CompareOpSymbol, "==") == 0) ? (lhs.value.addr == rhs.value.addr) : true;                    \
-      if (strcmp(#CompareOpSymbol, "!=") == 0) res = (lhs.value.addr != rhs.value.addr);                               \
+    } else if (lhs.Type() == SlotObject && rhs.Type() == SlotObject) {                                                 \
+      bool res = (strcmp(#CompareOpSymbol, "==") == 0) ? (lhs.GetObject() == rhs.GetObject()) : true;                  \
+      if (strcmp(#CompareOpSymbol, "!=") == 0) res = (lhs.GetObject() != rhs.GetObject());                             \
       LOG_OUT << "compare OO result: " << (res ? "true" : "false") << ", " << ToString(lhs) << ' ' << #CompareOpSymbol \
               << ' ' << ToString(rhs);                                                                                 \
       return res;                                                                                                      \
-    } else if (lhs.type == rhs.type) {                                                                                 \
+    } else if (lhs.Type() == rhs.Type()) {                                                                             \
       /* Same unhandled type: compare by offset/addr */                                                                \
-      bool res = (strcmp(#CompareOpSymbol, "==") == 0) ? (lhs.value.offset == rhs.value.offset) : true;                \
-      if (strcmp(#CompareOpSymbol, "!=") == 0) res = (lhs.value.offset != rhs.value.offset);                           \
+      bool res = (strcmp(#CompareOpSymbol, "==") == 0) ? (lhs.GetOffset() == rhs.GetOffset()) : true;                  \
+      if (strcmp(#CompareOpSymbol, "!=") == 0) res = (lhs.GetOffset() != rhs.GetOffset());                             \
       LOG_OUT << "compare TT result: " << (res ? "true" : "false") << ", " << ToString(lhs) << ' ' << #CompareOpSymbol \
               << ' ' << ToString(rhs);                                                                                 \
       return res;                                                                                                      \

@@ -54,9 +54,7 @@ enum : uint32_t {
   kFcvtdsXdDn = 0x9E630400,
 };
 
-void Arm64Emitter::EmitInsn(uint32_t insn) {
-  codeBuf_.push_back(insn);
-}
+void Arm64Emitter::EmitInsn(uint32_t insn) { codeBuf_.push_back(insn); }
 
 void Arm64Emitter::EmitMovzRegImm16(Reg dst, uint64_t imm, int shift) {
   int hw = shift / 16;
@@ -114,41 +112,25 @@ void Arm64Emitter::EmitAddRegRegImm(Reg dst, Reg src, int64_t imm) {
   }
 }
 
-void Arm64Emitter::EmitSubRegRegImm(Reg dst, Reg src, int64_t imm) {
-  EmitAddRegRegImm(dst, src, -imm);
-}
+void Arm64Emitter::EmitSubRegRegImm(Reg dst, Reg src, int64_t imm) { EmitAddRegRegImm(dst, src, -imm); }
 
-void Arm64Emitter::EmitAddRegReg(Reg dst, Reg src1, Reg src2) {
-  EmitInsn(kAddX | (src2 << 16) | (src1 << 5) | dst);
-}
+void Arm64Emitter::EmitAddRegReg(Reg dst, Reg src1, Reg src2) { EmitInsn(kAddX | (src2 << 16) | (src1 << 5) | dst); }
 
-void Arm64Emitter::EmitSubRegReg(Reg dst, Reg src1, Reg src2) {
-  EmitInsn(kSubX | (src2 << 16) | (src1 << 5) | dst);
-}
+void Arm64Emitter::EmitSubRegReg(Reg dst, Reg src1, Reg src2) { EmitInsn(kSubX | (src2 << 16) | (src1 << 5) | dst); }
 
-void Arm64Emitter::EmitMulRegReg(Reg dst, Reg src1, Reg src2) {
-  EmitInsn(kMulX | (src2 << 16) | (src1 << 5) | dst);
-}
+void Arm64Emitter::EmitMulRegReg(Reg dst, Reg src1, Reg src2) { EmitInsn(kMulX | (src2 << 16) | (src1 << 5) | dst); }
 
-void Arm64Emitter::EmitSdivRegReg(Reg dst, Reg src1, Reg src2) {
-  EmitInsn(kSdivX | (src2 << 16) | (src1 << 5) | dst);
-}
+void Arm64Emitter::EmitSdivRegReg(Reg dst, Reg src1, Reg src2) { EmitInsn(kSdivX | (src2 << 16) | (src1 << 5) | dst); }
 
-void Arm64Emitter::EmitUdivRegReg(Reg dst, Reg src1, Reg src2) {
-  EmitInsn(kUdivX | (src2 << 16) | (src1 << 5) | dst);
-}
+void Arm64Emitter::EmitUdivRegReg(Reg dst, Reg src1, Reg src2) { EmitInsn(kUdivX | (src2 << 16) | (src1 << 5) | dst); }
 
 void Arm64Emitter::EmitMsubRegReg(Reg dst, Reg src1, Reg src2, Reg src3) {
   EmitInsn(kMsubX | (src2 << 16) | (src3 << 10) | (src1 << 5) | dst);
 }
 
-void Arm64Emitter::EmitNegReg(Reg dst, Reg src) {
-  EmitInsn(kNegX | (src << 16) | dst);
-}
+void Arm64Emitter::EmitNegReg(Reg dst, Reg src) { EmitInsn(kNegX | (src << 16) | dst); }
 
-void Arm64Emitter::EmitOrrRegReg(Reg dst, Reg src1, Reg src2) {
-  EmitInsn(kOrrX | (src2 << 16) | (src1 << 5) | dst);
-}
+void Arm64Emitter::EmitOrrRegReg(Reg dst, Reg src1, Reg src2) { EmitInsn(kOrrX | (src2 << 16) | (src1 << 5) | dst); }
 
 void Arm64Emitter::EmitCmpRegImm(Reg reg, int64_t imm) {
   if (imm >= 0 && imm <= 4095) {
@@ -164,12 +146,9 @@ void Arm64Emitter::EmitCmpRegImm(Reg reg, int64_t imm) {
   }
 }
 
-void Arm64Emitter::EmitCmpRegReg(Reg a, Reg b) {
-  EmitInsn(kCmpXReg | (b << 16) | (a << 5) | 0x1F);
-}
+void Arm64Emitter::EmitCmpRegReg(Reg a, Reg b) { EmitInsn(kCmpXReg | (b << 16) | (a << 5) | 0x1F); }
 
-static bool EncodeLogicalImmediate(uint64_t value, uint32_t *N, uint32_t *immr,
-                                   uint32_t *imms) {
+static bool EncodeLogicalImmediate(uint64_t value, uint32_t *N, uint32_t *immr, uint32_t *imms) {
   if (value == 0 || value == ~0ULL) {
     return false;
   }
@@ -219,8 +198,7 @@ static bool EncodeLogicalImmediate(uint64_t value, uint32_t *N, uint32_t *immr,
 void Arm64Emitter::EmitTstRegImm(Reg reg, uint64_t imm) {
   uint32_t N, immr, imms;
   if (EncodeLogicalImmediate(imm, &N, &immr, &imms)) {
-    EmitInsn(kAndsXImm | (1 << 31) | (N << 22) | (immr << 16) | (imms << 10) |
-             (reg << 5) | 0x1F);
+    EmitInsn(kAndsXImm | (1 << 31) | (N << 22) | (immr << 16) | (imms << 10) | (reg << 5) | 0x1F);
   } else {
     EmitMovRegImm64(X16, imm);
     EmitInsn(kAndsXReg | (X16 << 16) | (reg << 5) | 0x1F);
@@ -237,17 +215,11 @@ void Arm64Emitter::EmitB(int32_t offset) {
   EmitInsn(kBUncond | (imm26 & 0x3FFFFFF));
 }
 
-void Arm64Emitter::EmitBrReg(Reg reg) {
-  EmitInsn(kBrX | (reg << 5));
-}
+void Arm64Emitter::EmitBrReg(Reg reg) { EmitInsn(kBrX | (reg << 5)); }
 
-void Arm64Emitter::EmitBlrReg(Reg reg) {
-  EmitInsn(kBlrX | (reg << 5));
-}
+void Arm64Emitter::EmitBlrReg(Reg reg) { EmitInsn(kBlrX | (reg << 5)); }
 
-void Arm64Emitter::EmitRet() {
-  EmitInsn(kRet);
-}
+void Arm64Emitter::EmitRet() { EmitInsn(kRet); }
 
 void Arm64Emitter::EmitFmovDRegImm(DReg dst, double imm) {
   uint64_t bits;
@@ -284,25 +256,15 @@ void Arm64Emitter::EmitFcvtdsDRegDReg(DReg dst, DReg src) {
   }
 }
 
-void Arm64Emitter::EmitFcvtdsRegDReg(Reg dst, DReg src) {
-  EmitInsn(kFcvtdsXdDn | (src << 5) | dst);
-}
+void Arm64Emitter::EmitFcvtdsRegDReg(Reg dst, DReg src) { EmitInsn(kFcvtdsXdDn | (src << 5) | dst); }
 
-void Arm64Emitter::EmitScvtfDRegReg(DReg dst, Reg src) {
-  EmitInsn(kScvtfDX | (src << 5) | dst);
-}
+void Arm64Emitter::EmitScvtfDRegReg(DReg dst, Reg src) { EmitInsn(kScvtfDX | (src << 5) | dst); }
 
-void Arm64Emitter::EmitFcvtzsRegDReg(Reg dst, DReg src) {
-  EmitInsn(kFcvtzsXD | (src << 5) | dst);
-}
+void Arm64Emitter::EmitFcvtzsRegDReg(Reg dst, DReg src) { EmitInsn(kFcvtzsXD | (src << 5) | dst); }
 
-void Arm64Emitter::EmitFcmpDRegDReg(DReg a, DReg b) {
-  EmitInsn(kFcmpDReg | (b << 16) | (a << 5));
-}
+void Arm64Emitter::EmitFcmpDRegDReg(DReg a, DReg b) { EmitInsn(kFcmpDReg | (b << 16) | (a << 5)); }
 
-void Arm64Emitter::EmitFcmpDRegImmZero(DReg a) {
-  EmitInsn(kFcmpDZero | (a << 5));
-}
+void Arm64Emitter::EmitFcmpDRegImmZero(DReg a) { EmitInsn(kFcmpDZero | (a << 5)); }
 
 void Arm64Emitter::EmitLdrRegRegImm(Reg dst, Reg base, int32_t offset) {
   int32_t scaled = offset / 8;
@@ -342,8 +304,7 @@ void Arm64Emitter::EmitLdpRegRegRegImm(Reg a, Reg b, Reg base, int32_t offset) {
   EmitInsn(kLdpX | (imm7 << 15) | (base << 10) | (a << 5) | b);
 }
 
-void Arm64Emitter::EmitStpDRegDRegRegImm(DReg a, DReg b, Reg base,
-                                          int32_t offset) {
+void Arm64Emitter::EmitStpDRegDRegRegImm(DReg a, DReg b, Reg base, int32_t offset) {
   int32_t scaled = offset / 8;
   uint32_t imm7 = static_cast<uint32_t>(scaled & 0x7F);
   if (scaled < 0) {
@@ -352,8 +313,7 @@ void Arm64Emitter::EmitStpDRegDRegRegImm(DReg a, DReg b, Reg base,
   EmitInsn(kStpD | (imm7 << 15) | (base << 10) | (a << 5) | b);
 }
 
-void Arm64Emitter::EmitLdpDRegDRegRegImm(DReg a, DReg b, Reg base,
-                                          int32_t offset) {
+void Arm64Emitter::EmitLdpDRegDRegRegImm(DReg a, DReg b, Reg base, int32_t offset) {
   int32_t scaled = offset / 8;
   uint32_t imm7 = static_cast<uint32_t>(scaled & 0x7F);
   if (scaled < 0) {
@@ -362,9 +322,7 @@ void Arm64Emitter::EmitLdpDRegDRegRegImm(DReg a, DReg b, Reg base,
   EmitInsn(kLdpD | (imm7 << 15) | (base << 10) | (a << 5) | b);
 }
 
-void Arm64Emitter::EmitNop() {
-  EmitInsn(kNop);
-}
+void Arm64Emitter::EmitNop() { EmitInsn(kNop); }
 
 void Arm64Emitter::PatchBcondOffset(size_t patchInsnIndex, int32_t targetOffset) {
   int32_t insnOffset = static_cast<int32_t>(patchInsnIndex * sizeof(uint32_t));
@@ -381,9 +339,7 @@ void Arm64Emitter::PatchBOffset(size_t patchInsnIndex, int32_t targetOffset) {
   codeBuf_[patchInsnIndex] = kBUncond | imm26;
 }
 
-int32_t Arm64Emitter::ImmToLdrOffset(int32_t byteOffset) {
-  return byteOffset / 8;
-}
+int32_t Arm64Emitter::ImmToLdrOffset(int32_t byteOffset) { return byteOffset / 8; }
 
 bool Arm64Emitter::IsValidLdrOffset(int32_t byteOffset) {
   if (byteOffset < 0) {

@@ -7,9 +7,7 @@ static uint8_t ModRM(int mod, int reg, int rm) {
   return static_cast<uint8_t>((mod << 6) | ((reg & 7) << 3) | (rm & 7));
 }
 
-void X86Emitter::EmitByte(uint8_t b) {
-  codeBuf_.push_back(b);
-}
+void X86Emitter::EmitByte(uint8_t b) { codeBuf_.push_back(b); }
 
 void X86Emitter::EmitWord(uint16_t w) {
   codeBuf_.push_back(static_cast<uint8_t>(w & 0xFF));
@@ -41,10 +39,18 @@ void X86Emitter::EmitRex(uint8_t rex) {
 
 void X86Emitter::EmitRexW(bool w, bool r, bool x, bool b) {
   uint8_t rex = 0;
-  if (w) { rex |= 0x08; }
-  if (r) { rex |= 0x04; }
-  if (x) { rex |= 0x02; }
-  if (b) { rex |= 0x01; }
+  if (w) {
+    rex |= 0x08;
+  }
+  if (r) {
+    rex |= 0x04;
+  }
+  if (x) {
+    rex |= 0x02;
+  }
+  if (b) {
+    rex |= 0x01;
+  }
   EmitRex(rex);
 }
 
@@ -98,6 +104,25 @@ void X86Emitter::EmitXorRegReg(Reg dst, Reg src) {
   EmitByte(ModRM(3, src, dst));
 }
 
+void X86Emitter::EmitAndRegReg(Reg dst, Reg src) {
+  EmitRexW(true, src >= 8, false, dst >= 8);
+  EmitByte(0x21);
+  EmitByte(ModRM(3, src, dst));
+}
+
+void X86Emitter::EmitOrRegImm32(Reg dst, uint32_t imm) {
+  EmitRexW(true, false, false, dst >= 8);
+  EmitByte(0x81);
+  EmitByte(ModRM(3, 1, dst));
+  EmitDword(imm);
+}
+
+void X86Emitter::EmitOrRegReg(Reg dst, Reg src) {
+  EmitRexW(true, src >= 8, false, dst >= 8);
+  EmitByte(0x09);
+  EmitByte(ModRM(3, src, dst));
+}
+
 void X86Emitter::EmitAddRegImm32(Reg dst, int32_t imm) {
   EmitRexW(true, false, false, dst >= 8);
   EmitByte(0x81);
@@ -126,8 +151,13 @@ void X86Emitter::EmitCmpRegImm32(Reg reg, int32_t imm) {
   EmitDword(static_cast<uint32_t>(imm));
 }
 
+void X86Emitter::EmitCmpRegImm64(Reg reg, uint64_t imm) {
+  EmitMovRegImm64(RAX, imm);
+  EmitCmpRegReg(reg, RAX);
+}
+
 void X86Emitter::EmitCmpRegReg(Reg a, Reg b) {
-  EmitRexW(true, a >= 8, false, b >= 8);
+  EmitRexW(true, b >= 8, false, a >= 8);
   EmitByte(0x39);
   EmitByte(ModRM(3, b, a));
 }
@@ -161,9 +191,7 @@ void X86Emitter::EmitCallReg(Reg reg) {
   EmitByte(ModRM(3, 2, reg));
 }
 
-void X86Emitter::EmitRet() {
-  EmitByte(0xC3);
-}
+void X86Emitter::EmitRet() { EmitByte(0xC3); }
 
 void X86Emitter::EmitMovsdXmmXmm(XmmReg dst, XmmReg src) {
   EmitByte(0xF2);
@@ -247,9 +275,7 @@ void X86Emitter::EmitPopReg(Reg reg) {
   }
 }
 
-void X86Emitter::EmitNop() {
-  EmitByte(0x90);
-}
+void X86Emitter::EmitNop() { EmitByte(0x90); }
 
 void X86Emitter::EmitLeaRegRegImm8(Reg dst, Reg base, int8_t offset) {
   EmitRexW(true, dst >= 8, false, base >= 8);

@@ -10,49 +10,40 @@ namespace lang {
 namespace jit {
 
 static constexpr int32_t kSlotSize = sizeof(lang::vm::Slot);
-static constexpr int32_t kSlotTypeOff = 0;
-static constexpr int32_t kSlotValueOff = 8;
+static constexpr int32_t kSlotDataOff = 0;
 
-static int32_t VarValueOffset(uint32_t varIndex) {
-  return static_cast<int32_t>(varIndex) * kSlotSize + kSlotValueOff;
-}
+static int32_t VarDataOffset(uint32_t varIndex) { return static_cast<int32_t>(varIndex) * kSlotSize + kSlotDataOff; }
 
-static int32_t VarTypeOffset(uint32_t varIndex) {
-  return static_cast<int32_t>(varIndex) * kSlotSize + kSlotTypeOff;
-}
-
-static uint32_t JitSlotTypeToSlotTypeVal(JitSlotType jt) {
+static uint64_t JitSlotTypeToNanTag(JitSlotType jt) {
+  using namespace lang::vm;
   switch (jt) {
-    case JitSlotBool: return 6;
-    case JitSlotInt: return 7;
-    case JitSlotFloat: return 8;
-    case JitSlotString: return 9;
-    case JitSlotObject: return 5;
-    default: return 0;
+    case JitSlotBool:
+      return Slot::kTagMisc;
+    case JitSlotInt:
+      return Slot::kTagInt;
+    case JitSlotFloat:
+      return Slot::kTagHigh;
+    case JitSlotString:
+      return Slot::kTagString;
+    case JitSlotObject:
+      return Slot::kTagObject;
+    default:
+      return 0;
   }
 }
 
 static const X86Emitter::Reg kGpRegPool[] = {
-  X86Emitter::RAX, X86Emitter::RCX, X86Emitter::RDX,
-  X86Emitter::RSI, X86Emitter::RDI, X86Emitter::R8,
-  X86Emitter::R9, X86Emitter::R10, X86Emitter::R11,
-  X86Emitter::RBP, X86Emitter::R12, X86Emitter::R14, X86Emitter::R15,
+  X86Emitter::RAX, X86Emitter::RCX, X86Emitter::RDX, X86Emitter::RSI, X86Emitter::RDI, X86Emitter::R8,  X86Emitter::R9,
+  X86Emitter::R10, X86Emitter::R11, X86Emitter::RBP, X86Emitter::R12, X86Emitter::R14, X86Emitter::R15,
 };
 
 static const X86Emitter::XmmReg kXmmRegPool[] = {
-  X86Emitter::XMM0, X86Emitter::XMM1, X86Emitter::XMM2,
-  X86Emitter::XMM3, X86Emitter::XMM4, X86Emitter::XMM5,
-  X86Emitter::XMM8, X86Emitter::XMM9, X86Emitter::XMM10,
-  X86Emitter::XMM11,
+  X86Emitter::XMM0, X86Emitter::XMM1, X86Emitter::XMM2, X86Emitter::XMM3,  X86Emitter::XMM4,
+  X86Emitter::XMM5, X86Emitter::XMM8, X86Emitter::XMM9, X86Emitter::XMM10, X86Emitter::XMM11,
 };
 
 TraceCompiler::TraceCompiler(Trace &trace)
-    : trace_(trace),
-      nativeCode_(),
-      emitter_(nativeCode_),
-      nextGpReg_(0),
-      nextXmmReg_(0),
-      compileFailed_(false) {}
+    : trace_(trace), nativeCode_(), emitter_(nativeCode_), nextGpReg_(0), nextXmmReg_(0), compileFailed_(false) {}
 
 X86Emitter::Reg TraceCompiler::AllocGpReg(IrRef ref) {
   auto it = irRefToGpReg_.find(ref.id);
@@ -132,14 +123,12 @@ uint8_t *TraceCompiler::Compile() {
   PatchGuardJumps();
 
   if (loopBackPatchOffset_ != 0) {
-    int32_t targetOffset = static_cast<int32_t>(loopBodyStart) -
-                           static_cast<int32_t>(loopBackPatchOffset_) - 4;
+    int32_t targetOffset = static_cast<int32_t>(loopBodyStart) - static_cast<int32_t>(loopBackPatchOffset_) - 4;
     emitter_.PatchJmpOffset(loopBackPatchOffset_, targetOffset);
   }
 
   size_t nativeCodeSize = nativeCode_.size();
-  void *mem = mmap(nullptr, nativeCodeSize, PROT_READ | PROT_WRITE | PROT_EXEC,
-                   MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+  void *mem = mmap(nullptr, nativeCodeSize, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
   if (mem == MAP_FAILED) {
     return nullptr;
   }
@@ -149,6 +138,12 @@ uint8_t *TraceCompiler::Compile() {
   trace_.nativeCodeSize = nativeCodeSize;
   trace_.nativeEntryOffset = 0;
   trace_.isCompiled = true;
+  fprintf(stderr, "JIT code at %p, size=%zu:\n", mem, nativeCodeSize);
+  for (size_t i = 0; i < nativeCodeSize; i++) {
+    if (i > 0 && i % 16 == 0) fprintf(stderr, "\n");
+    fprintf(stderr, "%02x ", static_cast<uint8_t>(nativeCode_[i]));
+  }
+  fprintf(stderr, "\n");
 
   return trace_.nativeCode + trace_.nativeEntryOffset;
 }
@@ -173,14 +168,25 @@ void TraceCompiler::EmitPrologue() {
 }
 
 void TraceCompiler::EmitTypeGuard(const IrNode &node) {
-  int32_t typeOff = VarTypeOffset(node.localIndex);
-  uint32_t expectedVal = JitSlotTypeToSlotTypeVal(node.expectedSlotType);
+  int32_t dataOff = VarDataOffset(node.localIndex);
+  uint64_t expectedTag = JitSlotTypeToNanTag(node.expectedSlotType);
 
-  EmitCmpDwordMemImm(X86Emitter::RBX, typeOff, static_cast<int32_t>(expectedVal));
+  X86Emitter::Reg tmpReg = X86Emitter::R11;
+  emitter_.EmitMovRegMem(tmpReg, X86Emitter::RBX, dataOff);
+  emitter_.EmitMovRegImm64(X86Emitter::RAX, lang::vm::Slot::kTopMask);
+  emitter_.EmitAndRegReg(tmpReg, X86Emitter::RAX);
 
-  size_t patchOffset = emitter_.CurrentOffset() + 2;
-  emitter_.EmitJcc(0x05, 0);
-  guardPatches_.push_back({patchOffset, node.exitId});
+  if (node.expectedSlotType == JitSlotFloat) {
+    emitter_.EmitCmpRegImm64(tmpReg, lang::vm::Slot::kTagHigh);
+    size_t patchOffset = emitter_.CurrentOffset() + 2;
+    emitter_.EmitJcc(0x03, 0);
+    guardPatches_.push_back({patchOffset, node.exitId});
+  } else {
+    emitter_.EmitCmpRegImm64(tmpReg, expectedTag);
+    size_t patchOffset = emitter_.CurrentOffset() + 2;
+    emitter_.EmitJcc(0x05, 0);
+    guardPatches_.push_back({patchOffset, node.exitId});
+  }
 
   if (node.exitId >= sideExitOffsets_.size()) {
     sideExitOffsets_.resize(node.exitId + 1, 0);
@@ -271,47 +277,126 @@ void TraceCompiler::CompileNode(const IrNode &node, size_t nodeIndex) {
   IrRef result(nodeIndex, node.resultType);
 
   switch (node.opcode) {
-    case IR_NOP: break;
-    case IR_LOAD_CONST_INT: CompileLoadConstInt(node, result); break;
-    case IR_LOAD_CONST_FLOAT: CompileLoadConstFloat(node, result); break;
-    case IR_LOAD_LOCAL: CompileLoadLocal(node, result); break;
-    case IR_STORE_LOCAL: CompileStoreLocal(node); break;
-    case IR_ADD_INT: CompileAddInt(node, result); break;
-    case IR_SUB_INT: CompileSubInt(node, result); break;
-    case IR_MUL_INT: CompileMulInt(node, result); break;
-    case IR_DIV_INT: CompileDivInt(node, result); break;
-    case IR_MOD_INT: CompileModInt(node, result); break;
-    case IR_NEG_INT: CompileNegInt(node, result); break;
-    case IR_ADD_FLOAT: CompileAddFloat(node, result); break;
-    case IR_SUB_FLOAT: CompileSubFloat(node, result); break;
-    case IR_MUL_FLOAT: CompileMulFloat(node, result); break;
-    case IR_DIV_FLOAT: CompileDivFloat(node, result); break;
-    case IR_MOD_FLOAT: CompileModFloat(node, result); break;
-    case IR_NEG_FLOAT: CompileNegFloat(node, result); break;
-    case IR_INT_TO_FLOAT: CompileIntToFloat(node, result); break;
-    case IR_FLOAT_TO_INT: CompileFloatToInt(node, result); break;
-    case IR_CMP_LT_INT: CompileCmpInt(IR_CMP_LT_INT, node, result); break;
-    case IR_CMP_LE_INT: CompileCmpInt(IR_CMP_LE_INT, node, result); break;
-    case IR_CMP_EQ_INT: CompileCmpInt(IR_CMP_EQ_INT, node, result); break;
-    case IR_CMP_NE_INT: CompileCmpInt(IR_CMP_NE_INT, node, result); break;
-    case IR_CMP_GT_INT: CompileCmpInt(IR_CMP_GT_INT, node, result); break;
-    case IR_CMP_GE_INT: CompileCmpInt(IR_CMP_GE_INT, node, result); break;
-    case IR_CMP_LT_FLOAT: CompileCmpFloat(IR_CMP_LT_FLOAT, node, result); break;
-    case IR_CMP_LE_FLOAT: CompileCmpFloat(IR_CMP_LE_FLOAT, node, result); break;
-    case IR_CMP_EQ_FLOAT: CompileCmpFloat(IR_CMP_EQ_FLOAT, node, result); break;
-    case IR_CMP_NE_FLOAT: CompileCmpFloat(IR_CMP_NE_FLOAT, node, result); break;
-    case IR_CMP_GT_FLOAT: CompileCmpFloat(IR_CMP_GT_FLOAT, node, result); break;
-    case IR_CMP_GE_FLOAT: CompileCmpFloat(IR_CMP_GE_FLOAT, node, result); break;
-    case IR_GUARD_TYPE: break;
-    case IR_GUARD_CMP: CompileGuardCmp(node); break;
-    case IR_GUARD_NO_OVERFLOW: CompileGuardNoOverflow(node); break;
-    case IR_JUMP: CompileJump(node); break;
-    case IR_SIDE_EXIT: CompileSideExit(node); break;
-    case IR_CALL_RUNTIME: CompileCallRuntime(node); break;
-    case IR_LOAD_SUBSCRIPT_INT: CompileLoadSubscriptInt(node, result); break;
-    case IR_LOAD_SUBSCRIPT_FLOAT: CompileLoadSubscriptFloat(node, result); break;
-    case IR_LOAD_ATTR: CompileLoadAttr(node, result); break;
-    default: break;
+    case IR_NOP:
+      break;
+    case IR_LOAD_CONST_INT:
+      CompileLoadConstInt(node, result);
+      break;
+    case IR_LOAD_CONST_FLOAT:
+      CompileLoadConstFloat(node, result);
+      break;
+    case IR_LOAD_LOCAL:
+      CompileLoadLocal(node, result);
+      break;
+    case IR_STORE_LOCAL:
+      CompileStoreLocal(node);
+      break;
+    case IR_ADD_INT:
+      CompileAddInt(node, result);
+      break;
+    case IR_SUB_INT:
+      CompileSubInt(node, result);
+      break;
+    case IR_MUL_INT:
+      CompileMulInt(node, result);
+      break;
+    case IR_DIV_INT:
+      CompileDivInt(node, result);
+      break;
+    case IR_MOD_INT:
+      CompileModInt(node, result);
+      break;
+    case IR_NEG_INT:
+      CompileNegInt(node, result);
+      break;
+    case IR_ADD_FLOAT:
+      CompileAddFloat(node, result);
+      break;
+    case IR_SUB_FLOAT:
+      CompileSubFloat(node, result);
+      break;
+    case IR_MUL_FLOAT:
+      CompileMulFloat(node, result);
+      break;
+    case IR_DIV_FLOAT:
+      CompileDivFloat(node, result);
+      break;
+    case IR_MOD_FLOAT:
+      CompileModFloat(node, result);
+      break;
+    case IR_NEG_FLOAT:
+      CompileNegFloat(node, result);
+      break;
+    case IR_INT_TO_FLOAT:
+      CompileIntToFloat(node, result);
+      break;
+    case IR_FLOAT_TO_INT:
+      CompileFloatToInt(node, result);
+      break;
+    case IR_CMP_LT_INT:
+      CompileCmpInt(IR_CMP_LT_INT, node, result);
+      break;
+    case IR_CMP_LE_INT:
+      CompileCmpInt(IR_CMP_LE_INT, node, result);
+      break;
+    case IR_CMP_EQ_INT:
+      CompileCmpInt(IR_CMP_EQ_INT, node, result);
+      break;
+    case IR_CMP_NE_INT:
+      CompileCmpInt(IR_CMP_NE_INT, node, result);
+      break;
+    case IR_CMP_GT_INT:
+      CompileCmpInt(IR_CMP_GT_INT, node, result);
+      break;
+    case IR_CMP_GE_INT:
+      CompileCmpInt(IR_CMP_GE_INT, node, result);
+      break;
+    case IR_CMP_LT_FLOAT:
+      CompileCmpFloat(IR_CMP_LT_FLOAT, node, result);
+      break;
+    case IR_CMP_LE_FLOAT:
+      CompileCmpFloat(IR_CMP_LE_FLOAT, node, result);
+      break;
+    case IR_CMP_EQ_FLOAT:
+      CompileCmpFloat(IR_CMP_EQ_FLOAT, node, result);
+      break;
+    case IR_CMP_NE_FLOAT:
+      CompileCmpFloat(IR_CMP_NE_FLOAT, node, result);
+      break;
+    case IR_CMP_GT_FLOAT:
+      CompileCmpFloat(IR_CMP_GT_FLOAT, node, result);
+      break;
+    case IR_CMP_GE_FLOAT:
+      CompileCmpFloat(IR_CMP_GE_FLOAT, node, result);
+      break;
+    case IR_GUARD_TYPE:
+      break;
+    case IR_GUARD_CMP:
+      CompileGuardCmp(node);
+      break;
+    case IR_GUARD_NO_OVERFLOW:
+      CompileGuardNoOverflow(node);
+      break;
+    case IR_JUMP:
+      CompileJump(node);
+      break;
+    case IR_SIDE_EXIT:
+      CompileSideExit(node);
+      break;
+    case IR_CALL_RUNTIME:
+      CompileCallRuntime(node);
+      break;
+    case IR_LOAD_SUBSCRIPT_INT:
+      CompileLoadSubscriptInt(node, result);
+      break;
+    case IR_LOAD_SUBSCRIPT_FLOAT:
+      CompileLoadSubscriptFloat(node, result);
+      break;
+    case IR_LOAD_ATTR:
+      CompileLoadAttr(node, result);
+      break;
+    default:
+      break;
   }
 }
 
@@ -331,30 +416,57 @@ void TraceCompiler::CompileLoadConstFloat(const IrNode &node, IrRef result) {
 }
 
 void TraceCompiler::CompileLoadLocal(const IrNode &node, IrRef result) {
-  int32_t valOff = VarValueOffset(node.localIndex);
+  int32_t dataOff = VarDataOffset(node.localIndex);
 
-  if (node.resultType == IR_INT || node.resultType == IR_BOOL) {
+  if (node.resultType == IR_INT) {
     X86Emitter::Reg dst = AllocGpReg(result);
-    emitter_.EmitMovRegMem(dst, X86Emitter::RBX, valOff);
+    emitter_.EmitMovRegMem(dst, X86Emitter::RBX, dataOff);
+    emitter_.EmitMovRegImm64(X86Emitter::R11, lang::vm::Slot::kPtrMask);
+    emitter_.EmitAndRegReg(dst, X86Emitter::R11);
+    emitter_.EmitMovRegImm64(X86Emitter::R11, lang::vm::Slot::kIntSignBit);
+    emitter_.EmitTestRegReg(dst, X86Emitter::R11);
+    emitter_.EmitJcc(0x04, 13);
+    emitter_.EmitMovRegImm64(X86Emitter::R11, lang::vm::Slot::kTopMask);
+    emitter_.EmitOrRegReg(dst, X86Emitter::R11);
+  } else if (node.resultType == IR_BOOL) {
+    X86Emitter::Reg dst = AllocGpReg(result);
+    emitter_.EmitMovRegMem(dst, X86Emitter::RBX, dataOff);
+    emitter_.EmitMovRegImm64(X86Emitter::R11, (static_cast<uint64_t>(lang::vm::Slot::kSubBoolTrue) << lang::vm::Slot::kSubTagShift) | lang::vm::Slot::kTagMisc);
+    emitter_.EmitCmpRegReg(dst, X86Emitter::R11);
+    emitter_.EmitMovRegImm32(dst, 1);
+    emitter_.EmitJcc(0x04, 7);
+    emitter_.EmitMovRegImm32(dst, 0);
   } else if (node.resultType == IR_FLOAT) {
     X86Emitter::XmmReg dst = AllocXmmReg(result);
-    EmitMovsdXmmMem(dst, X86Emitter::RBX, valOff);
+    EmitMovsdXmmMem(dst, X86Emitter::RBX, dataOff);
   }
 }
 
 void TraceCompiler::CompileStoreLocal(const IrNode &node) {
-  int32_t valOff = VarValueOffset(node.localIndex);
-  int32_t typeOff = VarTypeOffset(node.localIndex);
+  int32_t dataOff = VarDataOffset(node.localIndex);
 
-  if (node.operandA.type == IR_INT || node.operandA.type == IR_BOOL) {
+  if (node.operandA.type == IR_INT) {
     X86Emitter::Reg src = GetGpReg(node.operandA);
-    emitter_.EmitMovMemReg(X86Emitter::RBX, valOff, src);
-    uint32_t slotTypeVal = (node.operandA.type == IR_INT) ? 7 : 6;
-    EmitMovDwordMemImm(X86Emitter::RBX, typeOff, static_cast<int32_t>(slotTypeVal));
+    emitter_.EmitPushReg(X86Emitter::RAX);
+    emitter_.EmitMovRegReg(X86Emitter::R11, src);
+    emitter_.EmitMovRegImm64(X86Emitter::RAX, lang::vm::Slot::kPtrMask);
+    emitter_.EmitAndRegReg(X86Emitter::R11, X86Emitter::RAX);
+    emitter_.EmitMovRegImm64(X86Emitter::RAX, lang::vm::Slot::kTagInt);
+    emitter_.EmitOrRegReg(X86Emitter::R11, X86Emitter::RAX);
+    emitter_.EmitMovMemReg(X86Emitter::RBX, dataOff, X86Emitter::R11);
+    emitter_.EmitPopReg(X86Emitter::RAX);
+  } else if (node.operandA.type == IR_BOOL) {
+    X86Emitter::Reg src = GetGpReg(node.operandA);
+    emitter_.EmitCmpRegImm32(src, 0);
+    emitter_.EmitJcc(0x04, 22);
+    emitter_.EmitMovRegImm64(X86Emitter::R11, lang::vm::Slot::Bool(true).data_);
+    emitter_.EmitMovMemReg(X86Emitter::RBX, dataOff, X86Emitter::R11);
+    emitter_.EmitJmp(17);
+    emitter_.EmitMovRegImm64(X86Emitter::R11, lang::vm::Slot::Bool(false).data_);
+    emitter_.EmitMovMemReg(X86Emitter::RBX, dataOff, X86Emitter::R11);
   } else if (node.operandA.type == IR_FLOAT) {
     X86Emitter::XmmReg src = GetXmmReg(node.operandA);
-    EmitMovsdMemXmm(X86Emitter::RBX, valOff, src);
-    EmitMovDwordMemImm(X86Emitter::RBX, typeOff, 8);
+    EmitMovsdMemXmm(X86Emitter::RBX, dataOff, src);
   }
 }
 
@@ -586,25 +698,39 @@ void TraceCompiler::CompileFloatToInt(const IrNode &node, IrRef result) {
 
 static uint8_t IntCmpToSetcc(IrOpcode cmpOp) {
   switch (cmpOp) {
-    case IR_CMP_LT_INT: return 0x9C;
-    case IR_CMP_LE_INT: return 0x9E;
-    case IR_CMP_EQ_INT: return 0x94;
-    case IR_CMP_NE_INT: return 0x95;
-    case IR_CMP_GT_INT: return 0x9F;
-    case IR_CMP_GE_INT: return 0x9D;
-    default: return 0x94;
+    case IR_CMP_LT_INT:
+      return 0x9C;
+    case IR_CMP_LE_INT:
+      return 0x9E;
+    case IR_CMP_EQ_INT:
+      return 0x94;
+    case IR_CMP_NE_INT:
+      return 0x95;
+    case IR_CMP_GT_INT:
+      return 0x9F;
+    case IR_CMP_GE_INT:
+      return 0x9D;
+    default:
+      return 0x94;
   }
 }
 
 static uint8_t FloatCmpToSetcc(IrOpcode cmpOp) {
   switch (cmpOp) {
-    case IR_CMP_LT_FLOAT: return 0x92;
-    case IR_CMP_LE_FLOAT: return 0x96;
-    case IR_CMP_EQ_FLOAT: return 0x94;
-    case IR_CMP_NE_FLOAT: return 0x95;
-    case IR_CMP_GT_FLOAT: return 0x97;
-    case IR_CMP_GE_FLOAT: return 0x93;
-    default: return 0x94;
+    case IR_CMP_LT_FLOAT:
+      return 0x92;
+    case IR_CMP_LE_FLOAT:
+      return 0x96;
+    case IR_CMP_EQ_FLOAT:
+      return 0x94;
+    case IR_CMP_NE_FLOAT:
+      return 0x95;
+    case IR_CMP_GT_FLOAT:
+      return 0x97;
+    case IR_CMP_GE_FLOAT:
+      return 0x93;
+    default:
+      return 0x94;
   }
 }
 
@@ -639,13 +765,26 @@ void TraceCompiler::CompileCmpFloat(IrOpcode cmpOp, const IrNode &node, IrRef re
 
 static uint8_t CmpOpToJccInverted(IrOpcode cmpOp) {
   switch (cmpOp) {
-    case IR_CMP_LT_INT: case IR_CMP_LT_FLOAT: return 0x0D;
-    case IR_CMP_LE_INT: case IR_CMP_LE_FLOAT: return 0x07;
-    case IR_CMP_EQ_INT: case IR_CMP_EQ_FLOAT: return 0x05;
-    case IR_CMP_NE_INT: case IR_CMP_NE_FLOAT: return 0x04;
-    case IR_CMP_GT_INT: case IR_CMP_GT_FLOAT: return 0x06;
-    case IR_CMP_GE_INT: case IR_CMP_GE_FLOAT: return 0x0C;
-    default: return 0x05;
+    case IR_CMP_LT_INT:
+    case IR_CMP_LT_FLOAT:
+      return 0x0D;
+    case IR_CMP_LE_INT:
+    case IR_CMP_LE_FLOAT:
+      return 0x07;
+    case IR_CMP_EQ_INT:
+    case IR_CMP_EQ_FLOAT:
+      return 0x05;
+    case IR_CMP_NE_INT:
+    case IR_CMP_NE_FLOAT:
+      return 0x04;
+    case IR_CMP_GT_INT:
+    case IR_CMP_GT_FLOAT:
+      return 0x06;
+    case IR_CMP_GE_INT:
+    case IR_CMP_GE_FLOAT:
+      return 0x0C;
+    default:
+      return 0x05;
   }
 }
 
@@ -723,15 +862,24 @@ void TraceCompiler::CompileLoadSubscriptInt(const IrNode &node, IrRef result) {
   // Load arrayData->elements.data() (vector data pointer at offset elementsDataOff)
   emitter_.EmitMovRegMem(entityReg, entityReg, static_cast<int32_t>(offs.elementsDataOff));
 
-  // Compute address: elements.data() + index * sizeof(Slot) + slotValueIntOff
+  // Compute address: elements.data() + index * sizeof(Slot) + slotDataOff
   emitter_.EmitMovRegImm32(resultReg, kSlotSize);
   emitter_.EmitImulRegReg(resultReg, indexReg);
   emitter_.EmitAddRegReg(resultReg, entityReg);
-  // Add slotValueIntOff
-  emitter_.EmitAddRegImm32(resultReg, static_cast<int32_t>(offs.slotValueIntOff));
+  // Add slotDataOff (0 for NaN-boxed slots)
+  emitter_.EmitAddRegImm32(resultReg, static_cast<int32_t>(offs.slotDataOff));
 
-  // Load the int value from the computed address
+  // Load the NaN-boxed slot data
   emitter_.EmitMovRegMem(resultReg, resultReg, 0);
+  // Extract int payload: mask with kPtrMask
+  emitter_.EmitMovRegImm64(X86Emitter::R11, lang::vm::Slot::kPtrMask);
+  emitter_.EmitAndRegReg(resultReg, X86Emitter::R11);
+  // Sign-extend if kIntSignBit is set
+  emitter_.EmitMovRegImm64(X86Emitter::R11, lang::vm::Slot::kIntSignBit);
+  emitter_.EmitTestRegReg(resultReg, X86Emitter::R11);
+  emitter_.EmitJcc(0x04, 13);
+  emitter_.EmitMovRegImm64(X86Emitter::R11, lang::vm::Slot::kTopMask);
+  emitter_.EmitOrRegReg(resultReg, X86Emitter::R11);
 }
 
 void TraceCompiler::CompileLoadSubscriptFloat(const IrNode &node, IrRef result) {
@@ -757,13 +905,15 @@ void TraceCompiler::CompileLoadSubscriptFloat(const IrNode &node, IrRef result) 
 
   // Compute address: use resultXmm's temp GP reg for address computation
   // We need a temp GP reg for address calculation. Use RAX as scratch.
+  emitter_.EmitPushReg(X86Emitter::RAX);
   emitter_.EmitMovRegImm32(X86Emitter::RAX, kSlotSize);
   emitter_.EmitImulRegReg(X86Emitter::RAX, indexReg);
   emitter_.EmitAddRegReg(X86Emitter::RAX, entityReg);
-  emitter_.EmitAddRegImm32(X86Emitter::RAX, static_cast<int32_t>(offs.slotValueFloatOff));
+  emitter_.EmitAddRegImm32(X86Emitter::RAX, static_cast<int32_t>(offs.slotDataOff));
 
-  // Load float value from computed address
+  // Load float value from NaN-boxed slot at computed address
   EmitMovsdXmmMem(resultXmm, X86Emitter::RAX, 0);
+  emitter_.EmitPopReg(X86Emitter::RAX);
 }
 
 void TraceCompiler::CompileLoadAttr(const IrNode &node, IrRef result) {
@@ -887,8 +1037,7 @@ void TraceCompiler::PatchGuardJumps() {
     size_t patchOff = info.patchOffset;
     uint32_t exitId = info.exitId;
     if (exitId < sideExitOffsets_.size() && sideExitOffsets_[exitId] != 0) {
-      int32_t targetOffset = static_cast<int32_t>(sideExitOffsets_[exitId]) -
-                             static_cast<int32_t>(patchOff) - 4;
+      int32_t targetOffset = static_cast<int32_t>(sideExitOffsets_[exitId]) - static_cast<int32_t>(patchOff) - 4;
       emitter_.PatchJccOffset(patchOff, targetOffset);
     }
   }

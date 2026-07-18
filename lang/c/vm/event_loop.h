@@ -24,7 +24,7 @@
 namespace lang {
 
 // Event flags (compatible with EPOLLIN/EPOLLOUT)
-constexpr uint32_t kEventRead  = 0x001;
+constexpr uint32_t kEventRead = 0x001;
 constexpr uint32_t kEventWrite = 0x004;
 constexpr uint32_t kEventError = 0x008;
 
@@ -77,16 +77,13 @@ LANG_EV_API bool LangEventLoopHasWatchers(lang::EventLoop *loop);
 LANG_EV_API void LangEventLoopRun(lang::EventLoop *loop);
 LANG_EV_API void LangEventLoopStop(lang::EventLoop *loop);
 
-LANG_EV_API int LangEventLoopWatchFd(lang::EventLoop *loop, int fd, uint32_t events,
-                                      lang::EventCallback cb, void *ctx);
+LANG_EV_API int LangEventLoopWatchFd(lang::EventLoop *loop, int fd, uint32_t events, lang::EventCallback cb, void *ctx);
 LANG_EV_API void LangEventLoopUnwatchFd(lang::EventLoop *loop, int fd);
 
-LANG_EV_API void *LangEventLoopAddTimer(lang::EventLoop *loop, uint32_t delayMs,
-                                         lang::EventCallback cb, void *ctx);
+LANG_EV_API void *LangEventLoopAddTimer(lang::EventLoop *loop, uint32_t delayMs, lang::EventCallback cb, void *ctx);
 LANG_EV_API void LangEventLoopDelTimer(lang::EventLoop *loop, void *timerHandle);
 
-LANG_EV_API void LangEventLoopPostCallback(lang::EventLoop *loop,
-                                            lang::PostedCallback callback, void *ctx);
+LANG_EV_API void LangEventLoopPostCallback(lang::EventLoop *loop, lang::PostedCallback callback, void *ctx);
 
 LANG_EV_API lang::EventLoop *LangEventLoopGetDefault(void);
 LANG_EV_API void LangEventLoopSetDefault(lang::EventLoop *loop);

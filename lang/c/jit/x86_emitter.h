@@ -24,16 +24,37 @@ struct X86Emitter {
   void EmitRexW(bool w, bool r, bool x, bool b);
 
   enum Reg {
-    RAX = 0, RCX = 1, RDX = 2, RBX = 3,
-    RSP = 4, RBP = 5, RSI = 6, RDI = 7,
-    R8 = 8, R9 = 9, R10 = 10, R11 = 11,
-    R12 = 12, R13 = 13, R14 = 14, R15 = 15,
+    RAX = 0,
+    RCX = 1,
+    RDX = 2,
+    RBX = 3,
+    RSP = 4,
+    RBP = 5,
+    RSI = 6,
+    RDI = 7,
+    R8 = 8,
+    R9 = 9,
+    R10 = 10,
+    R11 = 11,
+    R12 = 12,
+    R13 = 13,
+    R14 = 14,
+    R15 = 15,
   };
 
   enum XmmReg {
-    XMM0 = 0, XMM1 = 1, XMM2 = 2, XMM3 = 3,
-    XMM4 = 4, XMM5 = 5, XMM6 = 6, XMM7 = 7,
-    XMM8 = 8, XMM9 = 9, XMM10 = 10, XMM11 = 11,
+    XMM0 = 0,
+    XMM1 = 1,
+    XMM2 = 2,
+    XMM3 = 3,
+    XMM4 = 4,
+    XMM5 = 5,
+    XMM6 = 6,
+    XMM7 = 7,
+    XMM8 = 8,
+    XMM9 = 9,
+    XMM10 = 10,
+    XMM11 = 11,
   };
 
   void EmitMovRegImm64(Reg dst, uint64_t imm);
@@ -44,12 +65,16 @@ struct X86Emitter {
   void EmitImulRegReg(Reg dst, Reg src);
   void EmitIdivReg(Reg src);
   void EmitXorRegReg(Reg dst, Reg src);
+  void EmitAndRegReg(Reg dst, Reg src);
+  void EmitOrRegImm32(Reg dst, uint32_t imm);
+  void EmitOrRegReg(Reg dst, Reg src);
 
   void EmitAddRegImm32(Reg dst, int32_t imm);
   void EmitSubRegImm32(Reg dst, int32_t imm);
   void EmitImulRegImm32(Reg dst, int32_t imm);
 
   void EmitCmpRegImm32(Reg reg, int32_t imm);
+  void EmitCmpRegImm64(Reg reg, uint64_t imm);
   void EmitCmpRegReg(Reg a, Reg b);
   void EmitTestRegReg(Reg a, Reg b);
 

@@ -109,8 +109,7 @@ void ConsumeLangSlotGCRef(const LangSlot &resultSlot, const LangSlot *alangArgs,
   if (resultSlot.type == LANG_SLOT_OBJECT && resultSlot.value.objVal != nullptr) {
     bool isNewObject = true;
     for (size_t ai = 0; ai < argsSize; ++ai) {
-      if (alangArgs[ai].type == LANG_SLOT_OBJECT &&
-          alangArgs[ai].value.objVal == resultSlot.value.objVal) {
+      if (alangArgs[ai].type == LANG_SLOT_OBJECT && alangArgs[ai].value.objVal == resultSlot.value.objVal) {
         isNewObject = false;
         break;
       }
@@ -128,44 +127,45 @@ LangSlot ConvertVmSlotToAlangSlot(VM *vm, const Slot &slot) {
   result.type = LANG_SLOT_INVALID;
   memset(&result.value, 0, sizeof(result.value));
 
-  switch (slot.type) {
+  switch (slot.Type()) {
     case SlotBool: {
       result.type = LANG_SLOT_BOOL;
-      result.value.boolVal = slot.value.bool_ ? 1 : 0;
+      result.value.boolVal = slot.GetBool() ? 1 : 0;
       break;
     }
     case SlotInt: {
       result.type = LANG_SLOT_INT;
-      result.value.intVal = slot.value.int_;
+      result.value.intVal = slot.GetInt();
       break;
     }
     case SlotFloat: {
       result.type = LANG_SLOT_FLOAT;
-      result.value.floatVal = slot.value.float_;
+      result.value.floatVal = slot.GetFloat();
       break;
     }
     case SlotString: {
       result.type = LANG_SLOT_STRING;
-      result.value.strVal = strdup(slot.value.gcStr ? slot.value.gcStr->c_str() : "");
+      result.value.strVal = strdup(slot.GetString() ? slot.GetString()->c_str() : "");
       s_langSlotOwnedStrings.insert(result.value.strVal);
       break;
     }
     case SlotPtr: {
       result.type = LANG_SLOT_PTR;
-      result.value.ptrVal = slot.value.addr;
+      result.value.ptrVal = slot.GetPtr();
       break;
     }
     case SlotObject: {
       result.type = LANG_SLOT_OBJECT;
-      result.value.objVal = slot.value.addr;
-      GcRef(reinterpret_cast<GcHeader *>(slot.value.addr));
+      result.value.objVal = slot.GetObject();
+      GcRef(reinterpret_cast<GcHeader *>(slot.GetObject()));
       break;
     }
     case SlotFunction: {
+      auto *c = slot.GetCallable();
       auto *ref = new LangFuncRef();
-      ref->codeIndex = slot.value.callable->codeIndex;
-      ref->moduleObj = slot.value.callable->module;
-      ref->upvalues = slot.value.callable->upvalues;
+      ref->codeIndex = c->codeIndex;
+      ref->moduleObj = c->module;
+      ref->upvalues = c->upvalues;
       ref->vm = vm;
       result.type = LANG_SLOT_FUNCTION;
       result.value.ptrVal = ref;
@@ -176,7 +176,6 @@ LangSlot ConvertVmSlotToAlangSlot(VM *vm, const Slot &slot) {
       break;
     }
     default: {
-      // Unsupported types (SlotFunction, SlotModule, etc.) map to VOID
       result.type = LANG_SLOT_VOID;
       break;
     }
@@ -187,63 +186,46 @@ LangSlot ConvertVmSlotToAlangSlot(VM *vm, const Slot &slot) {
 Slot ConvertAlangSlotToVmSlot(VM *vm, const LangSlot &aslot) {
   switch (aslot.type) {
     case LANG_SLOT_BOOL: {
-      Slot s;
-      s.type = SlotBool;
-      s.value.bool_ = aslot.value.boolVal != 0;
-      return s;
+      return Slot::Bool(aslot.value.boolVal != 0);
     }
     case LANG_SLOT_INT: {
-      Slot s;
-      s.type = SlotInt;
-      s.value.int_ = aslot.value.intVal;
-      return s;
+      return Slot::Int(aslot.value.intVal);
     }
     case LANG_SLOT_FLOAT: {
-      Slot s;
-      s.type = SlotFloat;
-      s.value.float_ = aslot.value.floatVal;
-      return s;
+      return Slot::Float(aslot.value.floatVal);
     }
     case LANG_SLOT_STRING: {
-      Slot result = Slot::WrapString(vm->InternString(aslot.value.strVal));
+      Slot result = Slot::String(vm->InternString(aslot.value.strVal));
       s_freedLangResources.insert(aslot.value.strVal);
       s_langSlotOwnedStrings.erase(aslot.value.strVal);
       free((void *)aslot.value.strVal);
       return result;
     }
     case LANG_SLOT_PTR: {
-      return Slot::WrapPtr(aslot.value.ptrVal);
+      return Slot::Ptr(aslot.value.ptrVal);
     }
     case LANG_SLOT_OBJECT: {
       auto *obj = static_cast<Object *>(aslot.value.objVal);
-      return Slot::WrapObject(obj);
+      return Slot::MakeObject(obj);
     }
     case LANG_SLOT_FUNCTION: {
       auto *ref = static_cast<LangFuncRef *>(aslot.value.ptrVal);
       if (ref == nullptr) {
-        Slot s;
-        s.type = SlotVoid;
-        return s;
+        return Slot::Void();
       }
-      Slot s;
-      s.type = SlotFunction;
-      s.value.callable = new CallableExt();
-      s.value.callable->codeIndex = ref->codeIndex;
-      s.value.callable->module = static_cast<Object *>(ref->moduleObj);
-      s.value.callable->upvalues = static_cast<Upvalue **>(ref->upvalues);
+      auto *c = new CallableExt();
+      c->codeIndex = ref->codeIndex;
+      c->module = static_cast<Object *>(ref->moduleObj);
+      c->upvalues = static_cast<Upvalue **>(ref->upvalues);
       s_freedLangResources.insert(ref);
       delete ref;
-      return s;
+      return Slot::MakeCallable(c, Slot::kTagFunction);
     }
     case LANG_SLOT_VOID: {
-      Slot s;
-      s.type = SlotVoid;
-      return s;
+      return Slot::Void();
     }
     default: {
-      Slot s;
-      s.type = SlotVoid;
-      return s;
+      return Slot::Void();
     }
   }
 }
@@ -254,7 +236,7 @@ static void ApiRegisterFunction(LangModuleApi *api, const char *name, LangNative
   auto *namespaceObj = static_cast<Object *>(api->namespaceObj);
   auto *vm = static_cast<VM *>(api->vm);
 
-  Slot nativeSlot = Slot::WrapNativeFunc(reinterpret_cast<void *>(func), api, argCount);
+  Slot nativeSlot = Slot::NativeFunc(reinterpret_cast<void *>(func), api, argCount);
   namespaceObj->attrs.Insert(vm->InternName(name), std::move(nativeSlot));
 }
 
@@ -427,7 +409,7 @@ static LangSlot ApiGetAttr(LangModuleApi *api, void *objPtr, const char *attrNam
   // Then check dictData entries (dict key access)
   if (obj->dictData != nullptr) {
     GcString *gs = vm->InternString(attrName);
-    Slot keySlot = Slot::WrapString(gs);
+    Slot keySlot = Slot::String(gs);
     auto dit = obj->dictData->entries.find(keySlot);
     if (dit != obj->dictData->entries.end()) {
       return ConvertVmSlotToAlangSlot(vm, dit->second);
@@ -443,7 +425,7 @@ static void ApiRegisterObjectMethod(LangModuleApi *api, void *objPtr, const char
                                     int argCount) {
   auto *obj = static_cast<Object *>(objPtr);
   auto *vm = static_cast<VM *>(api->vm);
-  Slot nativeSlot = Slot::WrapNativeFunc(reinterpret_cast<void *>(func), api, argCount);
+  Slot nativeSlot = Slot::NativeFunc(reinterpret_cast<void *>(func), api, argCount);
   obj->attrs.Insert(vm->InternName(name), std::move(nativeSlot));
 }
 
@@ -584,8 +566,8 @@ static LangSlot ApiCallFunction(LangModuleApi *api, LangSlot func, LangSlot *arg
   auto *ref = static_cast<LangFuncRef *>(func.value.ptrVal);
   if (ref == nullptr) {
     auto *vm = static_cast<VM *>(api->vm);
-    throw RuntimeError("error: CallFunction: null function reference", vm->GetCurrentFileName(),
-                       vm->GetCurrentLineno(), vm->GetCurrentColStart(), vm->GetCurrentColLen());
+    throw RuntimeError("error: CallFunction: null function reference", vm->GetCurrentFileName(), vm->GetCurrentLineno(),
+                       vm->GetCurrentColStart(), vm->GetCurrentColLen());
   }
 
   auto *vm = static_cast<VM *>(ref->vm);
@@ -608,8 +590,8 @@ static LangSlot ApiCallFunction(LangModuleApi *api, LangSlot func, LangSlot *arg
   // when this function returns, which would GC-free the object. The returned
   // LangSlot's objVal would then be dangling. We keep an extra GC reference
   // via s_callResultRetainer until the caller explicitly releases it.
-  if (result.type == SlotObject) {
-    Object *obj = reinterpret_cast<Object *>(result.value.addr);
+  if (result.Type() == SlotObject) {
+    Object *obj = result.GetObject();
     s_callResultRetainer.insert(obj);
     GcRef(reinterpret_cast<GcHeader *>(obj));
   }
@@ -678,37 +660,28 @@ static void ApiThrowError(LangModuleApi *api, const char *msg) {
 
 // ========== lang::EventLoop API wrappers ==========
 
-static void *ApiGetEventLoop(void) {
-  return lang::GetDefaultEventLoop();
-}
+static void *ApiGetEventLoop(void) { return lang::GetDefaultEventLoop(); }
 
 static void ApiPostEventLoopCallback(void *loop, void (*callback)(void *ctx), void *ctx) {
-  lang::PostCallback(static_cast<lang::EventLoop *>(loop),
-                     reinterpret_cast<lang::PostedCallback>(callback), ctx);
+  lang::PostCallback(static_cast<lang::EventLoop *>(loop), reinterpret_cast<lang::PostedCallback>(callback), ctx);
 }
 
 static void *ApiAddEventLoopTimer(void *loop, uint32_t delayMs, void (*cb)(void *ctx, int, uint32_t), void *ctx) {
-  return lang::AddTimer(static_cast<lang::EventLoop *>(loop), delayMs,
-                        reinterpret_cast<lang::EventCallback>(cb), ctx);
+  return lang::AddTimer(static_cast<lang::EventLoop *>(loop), delayMs, reinterpret_cast<lang::EventCallback>(cb), ctx);
 }
 
 static void ApiDelEventLoopTimer(void *loop, void *handle) {
   lang::DelTimer(static_cast<lang::EventLoop *>(loop), handle);
 }
 
-static void ApiStopEventLoop(void *loop) {
-  lang::StopEventLoop(static_cast<lang::EventLoop *>(loop));
+static void ApiStopEventLoop(void *loop) { lang::StopEventLoop(static_cast<lang::EventLoop *>(loop)); }
+
+static int ApiWatchFd(void *loop, int fd, uint32_t events, void (*cb)(void *ctx, int fd, uint32_t events), void *ctx) {
+  return lang::WatchFd(static_cast<lang::EventLoop *>(loop), fd, events, reinterpret_cast<lang::EventCallback>(cb),
+                       ctx);
 }
 
-static int ApiWatchFd(void *loop, int fd, uint32_t events,
-                       void (*cb)(void *ctx, int fd, uint32_t events), void *ctx) {
-  return lang::WatchFd(static_cast<lang::EventLoop *>(loop), fd, events,
-                       reinterpret_cast<lang::EventCallback>(cb), ctx);
-}
-
-static void ApiUnwatchFd(void *loop, int fd) {
-  lang::UnwatchFd(static_cast<lang::EventLoop *>(loop), fd);
-}
+static void ApiUnwatchFd(void *loop, int fd) { lang::UnwatchFd(static_cast<lang::EventLoop *>(loop), fd); }
 
 // ========== Trace Hook API ==========
 

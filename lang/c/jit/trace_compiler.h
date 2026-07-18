@@ -94,9 +94,8 @@ struct TraceCompiler {
   void EmitXorpdXmmXmm(X86Emitter::XmmReg dst, X86Emitter::XmmReg src);
 
   struct FrameLayout {
-    static constexpr int32_t kSlotSize = 16;
-    static constexpr int32_t kSlotTypeOffset = 0;
-    static constexpr int32_t kSlotValueOffset = 8;
+    static constexpr int32_t kSlotSize = 8;
+    static constexpr int32_t kSlotDataOffset = 0;
   };
 };
 

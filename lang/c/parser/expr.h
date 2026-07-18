@@ -100,8 +100,7 @@ static inline bool Match(TokenConstPtr token) {
   if (token == nullptr) {
     return false;
   }
-  if (token->type == TokenType_Operator &&
-      (token->data.op == OpId_ShiftLeft || token->data.op == OpId_ShiftRight)) {
+  if (token->type == TokenType_Operator && (token->data.op == OpId_ShiftLeft || token->data.op == OpId_ShiftRight)) {
     return true;
   }
   return false;
@@ -471,7 +470,8 @@ static inline ExprPtr MakeListExpr(TokenConstPtr start, TokenConstPtr end, Exprs
   ExprPtr expr = NewExpr();
   expr->type = ExprType_List;
   expr->expr.List.len = elements.size();
-  expr->expr.List.values = elements.size() > 0 ? (ExprConstPtr *)malloc(sizeof(ExprConstPtr) * elements.size()) : nullptr;
+  expr->expr.List.values =
+    elements.size() > 0 ? (ExprConstPtr *)malloc(sizeof(ExprConstPtr) * elements.size()) : nullptr;
   for (size_t i = 0; i < elements.size(); ++i) {
     expr->expr.List.values[i] = elements[i];
   }
@@ -503,7 +503,8 @@ static inline ExprPtr MakeSetExpr(TokenConstPtr start, TokenConstPtr end, Exprs 
   ExprPtr expr = NewExpr();
   expr->type = ExprType_Set;
   expr->expr.Set.len = elements.size();
-  expr->expr.Set.values = elements.size() > 0 ? (ExprConstPtr *)malloc(sizeof(ExprConstPtr) * elements.size()) : nullptr;
+  expr->expr.Set.values =
+    elements.size() > 0 ? (ExprConstPtr *)malloc(sizeof(ExprConstPtr) * elements.size()) : nullptr;
   for (size_t i = 0; i < elements.size(); ++i) {
     expr->expr.Set.values[i] = elements[i];
   }

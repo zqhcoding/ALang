@@ -537,9 +537,8 @@ ExprPtr Parser::ParseCallArgs() {
         // Directly check for Name followed by = since ParseExpr() treats
         // OpId_Assign as a statement-level construct, not as expression-level binary op.
         SkipCommentTokens();
-        if (expr != nullptr && expr->type == ExprType_Name &&
-            CurrentToken() != nullptr && CurrentToken()->type == TokenType_Operator &&
-            CurrentToken()->data.op == OpId_Assign) {
+        if (expr != nullptr && expr->type == ExprType_Name && CurrentToken() != nullptr &&
+            CurrentToken()->type == TokenType_Operator && CurrentToken()->data.op == OpId_Assign) {
           const auto &kwName = *expr->expr.Name.identifier;
           if (seenKeywordNames.count(kwName)) {
             std::stringstream ss;
@@ -582,9 +581,8 @@ ExprPtr Parser::ParseCallArgs() {
             // Directly check for Name followed by = since ParseExpr() treats
             // OpId_Assign as a statement-level construct.
             SkipCommentTokens();
-            if (expr->type == ExprType_Name &&
-                CurrentToken() != nullptr && CurrentToken()->type == TokenType_Operator &&
-                CurrentToken()->data.op == OpId_Assign) {
+            if (expr->type == ExprType_Name && CurrentToken() != nullptr &&
+                CurrentToken()->type == TokenType_Operator && CurrentToken()->data.op == OpId_Assign) {
               const auto &kwName = *expr->expr.Name.identifier;
               if (seenKeywordNames.count(kwName)) {
                 std::stringstream ss;
@@ -914,9 +912,8 @@ StmtPtr Parser::ParseAssign() {
   }
   ExprPtr firstTypeAnnotation = ParseTypeAnnotation();  // pre-assignment type: `a : int = 5`
   // Check for multi-assignment: a, b = expr  or  a : int, b : str = expr
-  if (stmt->type == StmtType_Expr && stmt->stmt.Expr.value != nullptr &&
-      CurrentToken() != nullptr && CurrentToken()->type == TokenType_Separator &&
-      CurrentToken()->data.sp == SpId_Comma) {
+  if (stmt->type == StmtType_Expr && stmt->stmt.Expr.value != nullptr && CurrentToken() != nullptr &&
+      CurrentToken()->type == TokenType_Separator && CurrentToken()->data.sp == SpId_Comma) {
     // Multi-assignment detected
     std::vector<ExprConstPtr> targets;
     std::vector<ExprConstPtr> typeAnnotations;
@@ -1003,8 +1000,8 @@ StmtPtr Parser::ParseReturn() {
     RemoveToken();  // return
     ExprPtr firstExpr = ParseExpr();
     // Check for comma => multi-return: `return a, b` => `return [a, b]`
-    if (firstExpr != nullptr && CurrentToken() != nullptr &&
-        CurrentToken()->type == TokenType_Separator && CurrentToken()->data.sp == SpId_Comma) {
+    if (firstExpr != nullptr && CurrentToken() != nullptr && CurrentToken()->type == TokenType_Separator &&
+        CurrentToken()->data.sp == SpId_Comma) {
       Exprs elements;
       elements.push_back(firstExpr);
       while (CurrentToken() != nullptr && CurrentToken()->type == TokenType_Separator &&

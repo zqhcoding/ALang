@@ -49,8 +49,8 @@ struct TimerEntry {
 
 struct EventLoop {
   int epollFd{-1};
-  int stopFd{-1};       // eventfd for stop notification
-  int postFd{-1};       // eventfd for posted callback notification
+  int stopFd{-1};  // eventfd for stop notification
+  int postFd{-1};  // eventfd for posted callback notification
   std::atomic<bool> running{false};
   std::atomic<bool> stopped{false};
   std::atomic<bool> hasPendingPosts{false};
@@ -203,8 +203,8 @@ void RunEventLoop(EventLoop *loop) {
         uint64_t val;
         ssize_t n = read(loop->stopFd, &val, sizeof(val));
         if (n != (ssize_t)sizeof(val)) {
-          fprintf(stderr, "[EventLoop] RunEventLoop: read(stopFd=%d) expected %zu bytes, got %zd\n",
-                  loop->stopFd, sizeof(val), n);
+          fprintf(stderr, "[EventLoop] RunEventLoop: read(stopFd=%d) expected %zu bytes, got %zd\n", loop->stopFd,
+                  sizeof(val), n);
           perror("[EventLoop] RunEventLoop: read");
         }
         loop->stopped.store(true);
@@ -223,8 +223,8 @@ void RunEventLoop(EventLoop *loop) {
         uint64_t expirations;
         ssize_t n = read(timer->timerFd, &expirations, sizeof(expirations));
         if (n != (ssize_t)sizeof(expirations)) {
-          fprintf(stderr, "[EventLoop] RunEventLoop: read(timerFd=%d) expected %zu bytes, got %zd\n",
-                  timer->timerFd, sizeof(expirations), n);
+          fprintf(stderr, "[EventLoop] RunEventLoop: read(timerFd=%d) expected %zu bytes, got %zd\n", timer->timerFd,
+                  sizeof(expirations), n);
           perror("[EventLoop] RunEventLoop: read");
         }
         if (timer->callback != nullptr) {
@@ -233,14 +233,12 @@ void RunEventLoop(EventLoop *loop) {
         // One-shot timer: auto-remove after firing
         epoll_ctl(loop->epollFd, EPOLL_CTL_DEL, timer->timerFd, nullptr);
         close(timer->timerFd);
-        loop->timers.erase(
-            std::remove_if(loop->timers.begin(), loop->timers.end(),
-                           [eventFd](const TimerEntry &t) { return t.timerFd == eventFd; }),
-            loop->timers.end());
-        loop->watchers.erase(
-            std::remove_if(loop->watchers.begin(), loop->watchers.end(),
-                           [eventFd](const WatchEntry &w) { return w.fd == eventFd; }),
-            loop->watchers.end());
+        loop->timers.erase(std::remove_if(loop->timers.begin(), loop->timers.end(),
+                                          [eventFd](const TimerEntry &t) { return t.timerFd == eventFd; }),
+                           loop->timers.end());
+        loop->watchers.erase(std::remove_if(loop->watchers.begin(), loop->watchers.end(),
+                                            [eventFd](const WatchEntry &w) { return w.fd == eventFd; }),
+                             loop->watchers.end());
         continue;
       }
 
@@ -262,8 +260,8 @@ void StopEventLoop(EventLoop *loop) {
   uint64_t val = 1;
   ssize_t n = write(loop->stopFd, &val, sizeof(val));
   if (n != (ssize_t)sizeof(val)) {
-    fprintf(stderr, "[EventLoop] StopEventLoop: write(stopFd=%d) expected %zu bytes, got %zd\n",
-            loop->stopFd, sizeof(val), n);
+    fprintf(stderr, "[EventLoop] StopEventLoop: write(stopFd=%d) expected %zu bytes, got %zd\n", loop->stopFd,
+            sizeof(val), n);
     perror("[EventLoop] StopEventLoop: write");
   }
 }
@@ -310,9 +308,8 @@ void UnwatchFd(EventLoop *loop, int fd) {
   }
   epoll_ctl(loop->epollFd, EPOLL_CTL_DEL, fd, nullptr);
   loop->watchers.erase(
-      std::remove_if(loop->watchers.begin(), loop->watchers.end(),
-                     [fd](const WatchEntry &w) { return w.fd == fd; }),
-      loop->watchers.end());
+    std::remove_if(loop->watchers.begin(), loop->watchers.end(), [fd](const WatchEntry &w) { return w.fd == fd; }),
+    loop->watchers.end());
 }
 
 // --- Timer ---
@@ -372,13 +369,11 @@ void DelTimer(EventLoop *loop, void *timerHandle) {
   epoll_ctl(loop->epollFd, EPOLL_CTL_DEL, tfd, nullptr);
   close(tfd);
   loop->timers.erase(
-      std::remove_if(loop->timers.begin(), loop->timers.end(),
-                     [tfd](const TimerEntry &t) { return t.timerFd == tfd; }),
-      loop->timers.end());
+    std::remove_if(loop->timers.begin(), loop->timers.end(), [tfd](const TimerEntry &t) { return t.timerFd == tfd; }),
+    loop->timers.end());
   loop->watchers.erase(
-      std::remove_if(loop->watchers.begin(), loop->watchers.end(),
-                     [tfd](const WatchEntry &w) { return w.fd == tfd; }),
-      loop->watchers.end());
+    std::remove_if(loop->watchers.begin(), loop->watchers.end(), [tfd](const WatchEntry &w) { return w.fd == tfd; }),
+    loop->watchers.end());
 }
 
 // --- Query ---
@@ -402,8 +397,8 @@ void PostCallback(EventLoop *loop, PostedCallback callback, void *ctx) {
   uint64_t val = 1;
   ssize_t n = write(loop->postFd, &val, sizeof(val));
   if (n != (ssize_t)sizeof(val)) {
-    fprintf(stderr, "[EventLoop] PostCallback: write(postFd=%d) expected %zu bytes, got %zd\n",
-            loop->postFd, sizeof(val), n);
+    fprintf(stderr, "[EventLoop] PostCallback: write(postFd=%d) expected %zu bytes, got %zd\n", loop->postFd,
+            sizeof(val), n);
     perror("[EventLoop] PostCallback: write");
   }
 }
@@ -428,56 +423,35 @@ void SetDefaultEventLoop(EventLoop *loop) {
 // These wrap the namespace-lang C++ API for dlsym compatibility and
 // C-language callers (module .so files that can't use C++ namespaces).
 
-lang::EventLoop *LangEventLoopNew(void) {
-  return lang::NewEventLoop();
-}
+lang::EventLoop *LangEventLoopNew(void) { return lang::NewEventLoop(); }
 
-void LangEventLoopFree(lang::EventLoop *loop) {
-  lang::FreeEventLoop(loop);
-}
+void LangEventLoopFree(lang::EventLoop *loop) { lang::FreeEventLoop(loop); }
 
-bool LangEventLoopHasWatchers(lang::EventLoop *loop) {
-  return lang::HasWatchers(loop);
-}
+bool LangEventLoopHasWatchers(lang::EventLoop *loop) { return lang::HasWatchers(loop); }
 
-void LangEventLoopRun(lang::EventLoop *loop) {
-  lang::RunEventLoop(loop);
-}
+void LangEventLoopRun(lang::EventLoop *loop) { lang::RunEventLoop(loop); }
 
-void LangEventLoopStop(lang::EventLoop *loop) {
-  lang::StopEventLoop(loop);
-}
+void LangEventLoopStop(lang::EventLoop *loop) { lang::StopEventLoop(loop); }
 
-int LangEventLoopWatchFd(lang::EventLoop *loop, int fd, uint32_t events,
-                          lang::EventCallback cb, void *ctx) {
+int LangEventLoopWatchFd(lang::EventLoop *loop, int fd, uint32_t events, lang::EventCallback cb, void *ctx) {
   return lang::WatchFd(loop, fd, events, cb, ctx);
 }
 
-void LangEventLoopUnwatchFd(lang::EventLoop *loop, int fd) {
-  lang::UnwatchFd(loop, fd);
-}
+void LangEventLoopUnwatchFd(lang::EventLoop *loop, int fd) { lang::UnwatchFd(loop, fd); }
 
-void *LangEventLoopAddTimer(lang::EventLoop *loop, uint32_t delayMs,
-                             lang::EventCallback cb, void *ctx) {
+void *LangEventLoopAddTimer(lang::EventLoop *loop, uint32_t delayMs, lang::EventCallback cb, void *ctx) {
   return lang::AddTimer(loop, delayMs, cb, ctx);
 }
 
-void LangEventLoopDelTimer(lang::EventLoop *loop, void *timerHandle) {
-  lang::DelTimer(loop, timerHandle);
-}
+void LangEventLoopDelTimer(lang::EventLoop *loop, void *timerHandle) { lang::DelTimer(loop, timerHandle); }
 
-void LangEventLoopPostCallback(lang::EventLoop *loop,
-                                lang::PostedCallback callback, void *ctx) {
+void LangEventLoopPostCallback(lang::EventLoop *loop, lang::PostedCallback callback, void *ctx) {
   lang::PostCallback(loop, callback, ctx);
 }
 
-lang::EventLoop *LangEventLoopGetDefault(void) {
-  return lang::GetDefaultEventLoop();
-}
+lang::EventLoop *LangEventLoopGetDefault(void) { return lang::GetDefaultEventLoop(); }
 
-void LangEventLoopSetDefault(lang::EventLoop *loop) {
-  lang::SetDefaultEventLoop(loop);
-}
+void LangEventLoopSetDefault(lang::EventLoop *loop) { lang::SetDefaultEventLoop(loop); }
 
 void LangEventLoopProcessPosts(lang::EventLoop *loop) {
   if (loop == nullptr) {

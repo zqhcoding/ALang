@@ -32,50 +32,35 @@ std::vector<Argument> DALangPy::ConvertPyArgs(const py::tuple &args) {
   std::vector<Argument> arguments;
   for (const auto &arg : args) {
     if (py::isinstance<py::bool_>(arg)) {
-      Argument argument;
-      argument.type = lang::vm::SlotBool;
-      argument.value.bool_ = py::cast<bool>(arg);
-      arguments.emplace_back(std::move(argument));
+      arguments.emplace_back(lang::vm::Slot::Bool(py::cast<bool>(arg)));
     } else if (py::isinstance<py::int_>(arg)) {
-      Argument argument;
-      argument.type = lang::vm::SlotInt;
-      argument.value.int_ = py::cast<int>(arg);
-      arguments.emplace_back(std::move(argument));
+      arguments.emplace_back(lang::vm::Slot::Int(py::cast<int64_t>(arg)));
     } else if (py::isinstance<py::float_>(arg)) {
-      Argument argument;
-      argument.type = lang::vm::SlotFloat;
-      argument.value.float_ = py::cast<double>(arg);
-      arguments.emplace_back(std::move(argument));
+      arguments.emplace_back(lang::vm::Slot::Float(py::cast<double>(arg)));
     } else if (py::isinstance<py::str>(arg)) {
-      Argument argument;
-      argument.type = lang::vm::SlotString;
-      argument.value.addr = const_cast<char *>(py::cast<std::string>(arg).c_str());
-      arguments.emplace_back(std::move(argument));
+      auto *gs = lang::vm::GcNew<lang::vm::GcString>(py::cast<std::string>(arg));
+      arguments.emplace_back(lang::vm::Slot::String(gs));
     } else {
-      Argument argument;
-      argument.type = lang::vm::SlotTensor;
-      // get tensor data from ms tensor
       void *data = (void *)arg.ptr();
       auto tensor = callable_->graphExecutor().AddTensor(lang::tensor::Type_F32, 0, {0}, data);
-      argument.value.addr = (void *)tensor;
-      arguments.emplace_back(std::move(argument));
+      arguments.emplace_back(lang::vm::Slot::Tensor((void *)tensor));
     }
   }
   return arguments;
 }
 
 py::object DALangPy::ConvertPyResult(const Result &res) {
-  if (res.type == lang::vm::SlotBool) {
-    return py::bool_(res.value.bool_);
-  } else if (res.type == lang::vm::SlotInt) {
-    return py::int_(res.value.int_);
-  } else if (res.type == lang::vm::SlotFloat) {
-    return py::float_(res.value.float_);
-  } else if (res.type == lang::vm::SlotString) {
-    return py::str(res.value.gcStr->c_str());
-  } else if (res.type == lang::vm::SlotTensor) {
+  if (res.Type() == lang::vm::SlotBool) {
+    return py::bool_(res.GetBool());
+  } else if (res.Type() == lang::vm::SlotInt) {
+    return py::int_(res.GetInt());
+  } else if (res.Type() == lang::vm::SlotFloat) {
+    return py::float_(res.GetFloat());
+  } else if (res.Type() == lang::vm::SlotString) {
+    return py::str(res.GetString()->c_str());
+  } else if (res.Type() == lang::vm::SlotTensor) {
     return py::object();
-  } else if (res.type == lang::vm::SlotVoid) {
+  } else if (res.Type() == lang::vm::SlotVoid) {
     return py::none();
   } else {
     return py::none();

@@ -25,36 +25,31 @@ static std::unordered_map<std::string, std::shared_ptr<NativeClassFactory>> gLaz
 
 // --- API implementations exposed to .so plugins ---
 
-static void* NewObjectImpl() {
-  return static_cast<void*>(vm::GcNew<vm::Object>());
-}
+static void *NewObjectImpl() { return static_cast<void *>(vm::GcNew<vm::Object>()); }
 
-static void SetAttrImpl(void* objPtr, const char* name, LangNcValue val) {
-  auto* obj = static_cast<vm::Object*>(objPtr);
+static void SetAttrImpl(void *objPtr, const char *name, LangNcValue val) {
+  auto *obj = static_cast<vm::Object *>(objPtr);
   vm::Slot slot;
   switch (val.type) {
     case LANG_NC_INT:
-      slot.type = vm::SlotInt;
-      slot.value.int_ = val.value.intVal;
+      slot = vm::Slot::Int(val.value.intVal);
       break;
     case LANG_NC_FLOAT:
-      slot.type = vm::SlotFloat;
-      slot.value.float_ = val.value.floatVal;
+      slot = vm::Slot::Float(val.value.floatVal);
       break;
     case LANG_NC_BOOL:
-      slot.type = vm::SlotBool;
-      slot.value.bool_ = val.value.boolVal != 0;
+      slot = vm::Slot::Bool(val.value.boolVal != 0);
       break;
     case LANG_NC_STRING: {
-      auto* gs = vm::GcNew<vm::GcString>(val.value.strVal ? val.value.strVal : "");
-      slot = vm::Slot::WrapString(gs);
+      auto *gs = vm::GcNew<vm::GcString>(val.value.strVal ? val.value.strVal : "");
+      slot = vm::Slot::String(gs);
       break;
     }
     case LANG_NC_OBJECT:
-      slot = vm::Slot::WrapObject(static_cast<vm::Object*>(val.value.objVal));
+      slot = vm::Slot::MakeObject(static_cast<vm::Object *>(val.value.objVal));
       break;
     default:
-      slot.type = vm::SlotVoid;
+      slot = vm::Slot::Void();
       break;
   }
   auto *vm = vm::GcCollector::instance().vm();
@@ -82,7 +77,7 @@ static LangNcValue MakeBoolImpl(int val) {
   return v;
 }
 
-static LangNcValue MakeStringImpl(const char* str) {
+static LangNcValue MakeStringImpl(const char *str) {
   LangNcValue v;
   v.type = LANG_NC_STRING;
   v.value.strVal = str;
@@ -95,7 +90,7 @@ static LangNcValue MakeVoidImpl() {
   return v;
 }
 
-static LangNcValue MakeObjectResultImpl(void* obj) {
+static LangNcValue MakeObjectResultImpl(void *obj) {
   LangNcValue v;
   v.type = LANG_NC_OBJECT;
   v.value.objVal = obj;
@@ -103,8 +98,7 @@ static LangNcValue MakeObjectResultImpl(void* obj) {
 }
 
 // RegisterFactoryImpl: called by .so's LangNativeClassInit to register the real factory.
-static int RegisterFactoryImpl(const char* name, LangNcFactory cFactory,
-                                const char** attrNames, int attrCount) {
+static int RegisterFactoryImpl(const char *name, LangNcFactory cFactory, const char **attrNames, int attrCount) {
   auto it = gLazyFactories.find(name);
   if (it == gLazyFactories.end()) return -1;
 
@@ -113,34 +107,32 @@ static int RegisterFactoryImpl(const char* name, LangNcFactory cFactory,
   for (int i = 0; i < attrCount; i++) names.emplace_back(attrNames[i]);
   NativeClassRegistry::Instance().SetAttrNames(name, names);
 
-    // Wrap C factory in NativeClassFactory.
-    *it->second = [cFactory, nameStr = std::string(name)](
-                    const std::vector<vm::Slot>& args,
-                    const std::string& filename,
-                    int lineno, int colStart, int colLen) -> vm::Slot {
+  // Wrap C factory in NativeClassFactory.
+  *it->second = [cFactory, nameStr = std::string(name)](const std::vector<vm::Slot> &args, const std::string &filename,
+                                                        int lineno, int colStart, int colLen) -> vm::Slot {
     // Convert args to LangNcValue.
     std::vector<LangNcValue> cArgs(args.size());
     for (size_t i = 0; i < args.size(); i++) {
-      switch (args[i].type) {
+      switch (args[i].Type()) {
         case vm::SlotInt:
           cArgs[i].type = LANG_NC_INT;
-          cArgs[i].value.intVal = args[i].value.int_;
+          cArgs[i].value.intVal = args[i].GetInt();
           break;
         case vm::SlotFloat:
           cArgs[i].type = LANG_NC_FLOAT;
-          cArgs[i].value.floatVal = args[i].value.float_;
+          cArgs[i].value.floatVal = args[i].GetFloat();
           break;
         case vm::SlotBool:
           cArgs[i].type = LANG_NC_BOOL;
-          cArgs[i].value.boolVal = args[i].value.bool_;
+          cArgs[i].value.boolVal = args[i].GetBool();
           break;
         case vm::SlotString:
           cArgs[i].type = LANG_NC_STRING;
-          cArgs[i].value.strVal = args[i].value.gcStr->c_str();
+          cArgs[i].value.strVal = args[i].GetString()->c_str();
           break;
         case vm::SlotObject:
           cArgs[i].type = LANG_NC_OBJECT;
-          cArgs[i].value.objVal = args[i].value.addr;
+          cArgs[i].value.objVal = args[i].GetObject();
           break;
         default:
           cArgs[i].type = LANG_NC_VOID;
@@ -149,7 +141,7 @@ static int RegisterFactoryImpl(const char* name, LangNcFactory cFactory,
     }
 
     // Get attr count from registry.
-    auto* def = NativeClassRegistry::Instance().Find(nameStr);
+    auto *def = NativeClassRegistry::Instance().Find(nameStr);
     int attrCnt = def ? static_cast<int>(def->attrNames.size()) : 0;
 
     // Prepare output array.
@@ -157,7 +149,7 @@ static int RegisterFactoryImpl(const char* name, LangNcFactory cFactory,
     cFactory(cArgs.data(), static_cast<int>(cArgs.size()), outAttrs.data(), attrCnt);
 
     // Create Object and set attrs.
-    auto* obj = vm::GcNew<vm::Object>();
+    auto *obj = vm::GcNew<vm::Object>();
     obj->className = nameStr;
     obj->classCodeIndex = 0;
     if (def) {
@@ -166,35 +158,27 @@ static int RegisterFactoryImpl(const char* name, LangNcFactory cFactory,
       }
     }
 
-    return vm::Slot::WrapObject(obj);
-    };
+    return vm::Slot::MakeObject(obj);
+  };
 
   return 0;
 }
 
 // Global API struct for .so plugins (permanent lifetime).
 static const LangNcApi kLangNcApi = {
-    LANG_NC_API_VERSION,
-    &RegisterFactoryImpl,
-    &NewObjectImpl,
-    &SetAttrImpl,
-    &MakeObjectResultImpl,
-    &MakeIntImpl,
-    &MakeFloatImpl,
-    &MakeBoolImpl,
-    &MakeStringImpl,
-    &MakeVoidImpl,
+  LANG_NC_API_VERSION, &RegisterFactoryImpl, &NewObjectImpl, &SetAttrImpl,    &MakeObjectResultImpl,
+  &MakeIntImpl,        &MakeFloatImpl,       &MakeBoolImpl,  &MakeStringImpl, &MakeVoidImpl,
 };
 
 // Phase 1: Scan directory for native class .so files and register skeletons.
-void InitNativeClassPlugins(const std::string& dir) {
+void InitNativeClassPlugins(const std::string &dir) {
   if (!fs::is_directory(dir)) {
     std::cerr << "warning: ALANG_NATIVE_CLASS_PATH is not a directory: " << dir << std::endl;
     return;
   }
 
   // Find plugin .so files in the directory (only top-level, no recursion).
-  for (const auto& entry : fs::directory_iterator(dir)) {
+  for (const auto &entry : fs::directory_iterator(dir)) {
     auto path = entry.path();
     if (path.extension() != ".so") continue;
 
@@ -207,11 +191,11 @@ void InitNativeClassPlugins(const std::string& dir) {
     if (usPos == std::string::npos || usPos == 0) continue;
 
     std::string countStr = stem.substr(usPos + 1);
-    char* end = nullptr;
+    char *end = nullptr;
     long attrCount = std::strtol(countStr.c_str(), &end, 10);
     if (*end != '\0' || attrCount < 0) {
-      std::cerr << "warning: invalid native class filename (expected <Name>_<N>.so): "
-                << path.filename().string() << std::endl;
+      std::cerr << "warning: invalid native class filename (expected <Name>_<N>.so): " << path.filename().string()
+                << std::endl;
       continue;
     }
 
@@ -236,34 +220,30 @@ void InitNativeClassPlugins(const std::string& dir) {
 
     // Register skeleton with lazy-loading lambda.
     NativeClassRegistry::Instance().Register({
-        className,
-        placeholderAttrs,
-        [realFactory, soPath](const std::vector<vm::Slot>& args,
-                               const std::string& filename,
-                               int lineno, int colStart, int colLen) -> vm::Slot {
-          if (!*realFactory) {
-            void* handle = dlopen(soPath.c_str(), RTLD_NOW | RTLD_GLOBAL);
-            if (!handle) {
-              throw std::runtime_error(std::string("Failed to load native class plugin: ") +
-                                        dlerror());
-            }
-            auto initFn = reinterpret_cast<int (*)(const LangNcApi*)>(
-                dlsym(handle, "LangNativeClassInit"));
-            if (!initFn) {
-              dlclose(handle);
-              throw std::runtime_error("Missing LangNativeClassInit in " + soPath);
-            }
-            int result = initFn(&kLangNcApi);
-            if (result != 0) {
-              throw std::runtime_error("LangNativeClassInit failed for " + soPath);
-            }
-            if (!*realFactory) {
-              throw std::runtime_error(
-                  "LangNativeClassInit did not register factory for " + soPath);
-            }
+      className,
+      placeholderAttrs,
+      [realFactory, soPath](const std::vector<vm::Slot> &args, const std::string &filename, int lineno, int colStart,
+                            int colLen) -> vm::Slot {
+        if (!*realFactory) {
+          void *handle = dlopen(soPath.c_str(), RTLD_NOW | RTLD_GLOBAL);
+          if (!handle) {
+            throw std::runtime_error(std::string("Failed to load native class plugin: ") + dlerror());
           }
-          return (*realFactory)(args, filename, lineno, colStart, colLen);
-        },
+          auto initFn = reinterpret_cast<int (*)(const LangNcApi *)>(dlsym(handle, "LangNativeClassInit"));
+          if (!initFn) {
+            dlclose(handle);
+            throw std::runtime_error("Missing LangNativeClassInit in " + soPath);
+          }
+          int result = initFn(&kLangNcApi);
+          if (result != 0) {
+            throw std::runtime_error("LangNativeClassInit failed for " + soPath);
+          }
+          if (!*realFactory) {
+            throw std::runtime_error("LangNativeClassInit did not register factory for " + soPath);
+          }
+        }
+        return (*realFactory)(args, filename, lineno, colStart, colLen);
+      },
     });
   }
 }

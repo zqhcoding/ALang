@@ -50,9 +50,9 @@ static inline bool Match(TokenConstPtr token) {
   }
   if (token->type == TokenType_Operator &&
       (token->data.op == OpId_AddAssign || token->data.op == OpId_SubAssign || token->data.op == OpId_MulAssign ||
-       token->data.op == OpId_DivAssign || token->data.op == OpId_ModAssign ||
-       token->data.op == OpId_AndAssign || token->data.op == OpId_OrAssign || token->data.op == OpId_XorAssign ||
-       token->data.op == OpId_ShiftLeftAssign || token->data.op == OpId_ShiftRightAssign)) {
+       token->data.op == OpId_DivAssign || token->data.op == OpId_ModAssign || token->data.op == OpId_AndAssign ||
+       token->data.op == OpId_OrAssign || token->data.op == OpId_XorAssign || token->data.op == OpId_ShiftLeftAssign ||
+       token->data.op == OpId_ShiftRightAssign)) {
     return true;
   }
   return false;
@@ -827,7 +827,8 @@ static inline StmtPtr MakeIfStmt(ExprConstPtr cond, const Stmts &ifBody, const S
     stmt->stmt.If.ifBody[i] = ifBody[i];
   }
   stmt->stmt.If.elseLen = elseBody.size();
-  stmt->stmt.If.elseBody = elseBody.size() > 0 ? (StmtConstPtr *)malloc(sizeof(StmtConstPtr) * elseBody.size()) : nullptr;
+  stmt->stmt.If.elseBody =
+    elseBody.size() > 0 ? (StmtConstPtr *)malloc(sizeof(StmtConstPtr) * elseBody.size()) : nullptr;
   for (size_t i = 0; i < elseBody.size(); ++i) {
     stmt->stmt.If.elseBody[i] = elseBody[i];
   }
@@ -1022,7 +1023,8 @@ static inline StmtPtr MakeTryStmt(const Stmts &tryBody, const std::vector<CatchC
     stmt->stmt.Try.catchBodies = nullptr;
   }
   stmt->stmt.Try.finallyLen = finallyBody.size();
-  stmt->stmt.Try.finallyBody = finallyBody.size() > 0 ? (StmtConstPtr *)malloc(sizeof(StmtConstPtr) * finallyBody.size()) : nullptr;
+  stmt->stmt.Try.finallyBody =
+    finallyBody.size() > 0 ? (StmtConstPtr *)malloc(sizeof(StmtConstPtr) * finallyBody.size()) : nullptr;
   memcpy(stmt->stmt.Try.finallyBody, finallyBody.data(), sizeof(StmtConstPtr) * finallyBody.size());
   if (tryBody.size() > 0) {
     stmt->lineStart = tryBody[0]->lineStart;

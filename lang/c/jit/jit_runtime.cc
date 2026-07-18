@@ -14,12 +14,11 @@ const JitObjectOffsets &GetJitObjectOffsets() {
     Object dummyObj;
     Array dummyArr;
     Slot dummySlot;
-    o.arrayDataOff = reinterpret_cast<const char*>(&dummyObj.arrayData) - reinterpret_cast<const char*>(&dummyObj);
-    o.elementsDataOff = reinterpret_cast<const char*>(&dummyArr.elements) - reinterpret_cast<const char*>(&dummyArr);
-    o.slotTypeOff = reinterpret_cast<const char*>(&dummySlot.type) - reinterpret_cast<const char*>(&dummySlot);
-    o.slotValueIntOff = reinterpret_cast<const char*>(&dummySlot.value.int_) - reinterpret_cast<const char*>(&dummySlot);
-    o.slotValueFloatOff = reinterpret_cast<const char*>(&dummySlot.value.float_) - reinterpret_cast<const char*>(&dummySlot);
-    o.flatAttrsDataOff = reinterpret_cast<const char*>(&dummyObj.flatAttrs) - reinterpret_cast<const char*>(&dummyObj);
+    o.arrayDataOff = reinterpret_cast<const char *>(&dummyObj.arrayData) - reinterpret_cast<const char *>(&dummyObj);
+    o.elementsDataOff = reinterpret_cast<const char *>(&dummyArr.elements) - reinterpret_cast<const char *>(&dummyArr);
+    o.slotDataOff = 0;
+    o.flatAttrsDataOff =
+      reinterpret_cast<const char *>(&dummyObj.flatAttrs) - reinterpret_cast<const char *>(&dummyObj);
     return o;
   }();
   return offsets;
@@ -36,8 +35,8 @@ void JitSideExitHandler(size_t codeIndex, uint32_t pc, uint32_t exitId) {
 }
 
 int64_t JitLoadSubscriptInt(int64_t entityPtr, int64_t index, int32_t *status) {
-  using lang::vm::Object;
   using lang::vm::Array;
+  using lang::vm::Object;
   Object *obj = reinterpret_cast<Object *>(entityPtr);
   if (obj->arrayData == nullptr) {
     *status = 1;
@@ -49,12 +48,12 @@ int64_t JitLoadSubscriptInt(int64_t entityPtr, int64_t index, int32_t *status) {
     return 0;
   }
   *status = 0;
-  return arr->elements[static_cast<size_t>(index)].value.int_;
+  return arr->elements[static_cast<size_t>(index)].GetInt();
 }
 
 double JitLoadSubscriptFloat(int64_t entityPtr, int64_t index, int32_t *status) {
-  using lang::vm::Object;
   using lang::vm::Array;
+  using lang::vm::Object;
   Object *obj = reinterpret_cast<Object *>(entityPtr);
   if (obj->arrayData == nullptr) {
     *status = 1;
@@ -66,7 +65,7 @@ double JitLoadSubscriptFloat(int64_t entityPtr, int64_t index, int32_t *status) 
     return 0.0;
   }
   *status = 0;
-  return arr->elements[static_cast<size_t>(index)].value.float_;
+  return arr->elements[static_cast<size_t>(index)].GetFloat();
 }
 
 int64_t JitLoadAttrInt(int64_t objPtr, int64_t flatIdx, int32_t *status) {
@@ -77,7 +76,7 @@ int64_t JitLoadAttrInt(int64_t objPtr, int64_t flatIdx, int32_t *status) {
     return 0;
   }
   *status = 0;
-  return obj->flatAttrs[static_cast<size_t>(flatIdx)].value.int_;
+  return obj->flatAttrs[static_cast<size_t>(flatIdx)].GetInt();
 }
 
 double JitLoadAttrFloat(int64_t objPtr, int64_t flatIdx, int32_t *status) {
@@ -88,7 +87,7 @@ double JitLoadAttrFloat(int64_t objPtr, int64_t flatIdx, int32_t *status) {
     return 0.0;
   }
   *status = 0;
-  return obj->flatAttrs[static_cast<size_t>(flatIdx)].value.float_;
+  return obj->flatAttrs[static_cast<size_t>(flatIdx)].GetFloat();
 }
 
 }  // namespace jit

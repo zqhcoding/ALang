@@ -57,7 +57,6 @@ ModuleLoader::ModuleLoader() {
 
   // Add system path for native modules
   importPaths_.push_back("/usr/lib/alang");
-
 }
 
 void ModuleLoader::SetEntryDirectory(const std::string &entryDir) {
@@ -82,9 +81,7 @@ void ModuleLoader::SetEntryDirectory(const std::string &entryDir) {
   }
 }
 
-std::string ModuleLoader::GetEntryDirectory() const {
-  return entryDirectory_;
-}
+std::string ModuleLoader::GetEntryDirectory() const { return entryDirectory_; }
 
 ModuleLoader::~ModuleLoader() { LOG_OUT << "Call ~ModuleLoader"; }
 
