@@ -71,6 +71,7 @@ enum IrOpcode {
   IR_LOAD_SUBSCRIPT_FLOAT,
 
   IR_LOAD_ATTR,
+  IR_STORE_ATTR,
 
   IR_OPCODE_END,
 };

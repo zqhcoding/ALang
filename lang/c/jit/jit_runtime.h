@@ -15,6 +15,9 @@ double JitLoadSubscriptFloat(int64_t entityPtr, int64_t index, int32_t *status);
 int64_t JitLoadAttrInt(int64_t objPtr, int64_t flatIdx, int32_t *status);
 double JitLoadAttrFloat(int64_t objPtr, int64_t flatIdx, int32_t *status);
 
+void JitStoreAttrInt(int64_t objPtr, int64_t flatIdx, int64_t value, int32_t *status);
+void JitStoreAttrFloat(int64_t objPtr, int64_t flatIdx, double value, int32_t *status);
+
 struct JitObjectOffsets {
   size_t arrayDataOff;
   size_t elementsDataOff;

@@ -61,6 +61,7 @@ struct TraceRecorder {
   IrRef EmitGuardNoOverflow(IrRef result, IrRef a, IrRef b);
 
   bool RecordArithLocal(ssize_t offset, IrOpcode intOp, IrOpcode floatOp);
+  bool RecordStoreAttrImm(ssize_t offset);
 
   IrNode &AddNode(IrOpcode opcode, IrType resultType, IrRef a = IrRef(), IrRef b = IrRef(), ssize_t constIntVal = 0,
                   double constFloatVal = 0.0, uint32_t localIndex = 0, ssize_t runtimeFuncId = 0, uint32_t guardId = 0,

@@ -293,6 +293,40 @@ bool TraceRecorder::RecordArithLocal(ssize_t offset, IrOpcode intOp, IrOpcode fl
   return true;
 }
 
+bool TraceRecorder::RecordStoreAttrImm(ssize_t offset) {
+  size_t flatIdx = static_cast<size_t>(offset);
+  if (vm_.CurrentStack().size() < 2) {
+    Abort();
+    return false;
+  }
+  const auto &objSlot = vm_.CurrentStack().back();
+  const auto &valueSlot = *(vm_.CurrentStack().rbegin() + 1);
+  if (objSlot.Type() != lang::vm::SlotObject || objSlot.GetObject() == nullptr) {
+    Abort();
+    return false;
+  }
+  auto *obj = objSlot.GetObject();
+  if (obj->flatAttrs.empty() || flatIdx >= obj->flatAttrs.size()) {
+    Abort();
+    return false;
+  }
+  JitSlotType valJitType = SlotTypeToJitSlotType(valueSlot.Type());
+  if (valJitType != JitSlotInt && valJitType != JitSlotFloat) {
+    Abort();
+    return false;
+  }
+  if (stackRefMap_.size() < 2) {
+    Abort();
+    return false;
+  }
+  IrRef valRef = PopStack();
+  IrRef objRef = PopStack();
+  AddNode(IR_STORE_ATTR, IR_VOID, objRef, valRef, static_cast<ssize_t>(flatIdx), 0.0, 0, 0, 0, 0, 0,
+          JitSlotInvalid, currentPc_, startCodeIndex_);
+  traceLength_++;
+  return true;
+}
+
 bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
   if (!recording_) {
     return false;
@@ -1211,6 +1245,83 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
       PushStack(resultRef);
       traceLength_++;
       return true;
+    }
+
+    case Inst_LoadAttrImm: {
+      if (vm_.CurrentStack().empty()) {
+        Abort();
+        return false;
+      }
+      const auto &objSlot = vm_.CurrentStack().back();
+      if (objSlot.Type() != lang::vm::SlotObject || objSlot.GetObject() == nullptr) {
+        Abort();
+        return false;
+      }
+      auto *obj = objSlot.GetObject();
+      if (obj->flatAttrs.empty()) {
+        Abort();
+        return false;
+      }
+      // Flat index is the instruction offset directly (no hash lookup needed)
+      size_t flatIdx = static_cast<size_t>(offset);
+      if (flatIdx >= obj->flatAttrs.size()) {
+        Abort();
+        return false;
+      }
+      const auto &attrSlot = obj->flatAttrs[flatIdx];
+      JitSlotType attrJitType = SlotTypeToJitSlotType(attrSlot.Type());
+      if (attrJitType != JitSlotInt && attrJitType != JitSlotFloat) {
+        Abort();
+        return false;
+      }
+      if (stackRefMap_.empty()) {
+        Abort();
+        return false;
+      }
+      IrRef objRef = PopStack();
+      IrType resultType = (attrJitType == JitSlotInt) ? IR_INT : IR_FLOAT;
+      IrRef resultRef = NewRef(resultType);
+      AddNode(IR_LOAD_ATTR, resultType, objRef, IrRef(), static_cast<ssize_t>(flatIdx), 0.0, 0, 0, 0, 0, 0,
+              JitSlotInvalid, currentPc_, startCodeIndex_);
+      PushStack(resultRef);
+      traceLength_++;
+      return true;
+    }
+
+    case Inst_StoreAttr: {
+      // Resolve flat index from symIdxToFlatAttrIndex, then delegate to store logic
+      auto *flatVal = vm_.codes()[vm_.frame_->code].symIdxToFlatAttrIndex.Find(static_cast<uint32_t>(offset));
+      if (flatVal == nullptr) {
+        Abort();
+        return false;
+      }
+      offset = static_cast<ssize_t>(*flatVal);
+      return RecordStoreAttrImm(offset);
+    }
+    case Inst_StoreAttrImm: {
+      return RecordStoreAttrImm(offset);
+    }
+
+    case Inst_LoadLocalReturn: {
+      ssize_t varIndex = offset;
+      if (varIndex < 0 || static_cast<size_t>(varIndex) >= vm_.frame_->vars.size()) {
+        Abort();
+        return false;
+      }
+      const auto &localSlot = vm_.frame_->vars[varIndex];
+      JitSlotType localJitType = SlotTypeToJitSlotType(localSlot.Type());
+      if (localJitType != JitSlotInt && localJitType != JitSlotFloat) {
+        Abort();
+        return false;
+      }
+      IrType localType = (localJitType == JitSlotInt) ? IR_INT : IR_FLOAT;
+      IrRef localRef = NewRef(localType);
+      AddNode(IR_LOAD_LOCAL, localType, IrRef(), IrRef(), 0, 0.0, static_cast<uint32_t>(varIndex), 0, 0, 0, 0,
+              JitSlotInvalid, currentPc_, startCodeIndex_);
+      PushStack(localRef);
+      traceLength_++;
+      Abort();
+      return false;
     }
 
     case Inst_ArithAddLocal: {

@@ -90,5 +90,29 @@ double JitLoadAttrFloat(int64_t objPtr, int64_t flatIdx, int32_t *status) {
   return obj->flatAttrs[static_cast<size_t>(flatIdx)].GetFloat();
 }
 
+void JitStoreAttrInt(int64_t objPtr, int64_t flatIdx, int64_t value, int32_t *status) {
+  using lang::vm::Slot;
+  using lang::vm::Object;
+  Object *obj = reinterpret_cast<Object *>(objPtr);
+  if (obj == nullptr || flatIdx < 0 || static_cast<size_t>(flatIdx) >= obj->flatAttrs.size()) {
+    *status = 1;
+    return;
+  }
+  *status = 0;
+  obj->flatAttrs[static_cast<size_t>(flatIdx)] = Slot::Int(value);
+}
+
+void JitStoreAttrFloat(int64_t objPtr, int64_t flatIdx, double value, int32_t *status) {
+  using lang::vm::Slot;
+  using lang::vm::Object;
+  Object *obj = reinterpret_cast<Object *>(objPtr);
+  if (obj == nullptr || flatIdx < 0 || static_cast<size_t>(flatIdx) >= obj->flatAttrs.size()) {
+    *status = 1;
+    return;
+  }
+  *status = 0;
+  obj->flatAttrs[static_cast<size_t>(flatIdx)] = Slot::Float(value);
+}
+
 }  // namespace jit
 }  // namespace lang
