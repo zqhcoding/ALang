@@ -6825,38 +6825,31 @@ void VM::InstNewObject(ssize_t offset) {
     }
   }
 
-  // 6. Get vars from the frame (before popping)
-  std::vector<Slot> classVars = frame_->vars;
+  // 6. Get vars from the frame (before popping) and create object
+  Object *obj = GcNew<Object>();
+  GcRef(reinterpret_cast<GcHeader *>(obj));
+  obj->className = className;
+  obj->classCodeIndex = classCodeIndex;
+
+  // Populate flat attr array directly from frame vars (fast path for class methods)
+  obj->flatAttrs.resize(classCode.symbols.size());
+  // Also populate attrs hash map for external access (non-method code)
+  for (size_t i = 0; i < frame_->vars.size() && i < classCode.symbols.size(); ++i) {
+    obj->flatAttrs[i] = frame_->vars[i];
+    uint32_t attrId = codes_[classCodeIndex].symInternIds[i];
+    obj->attrs.Insert(attrId, frame_->vars[i]);
+  }
 
   // Pop init frame
   CloseUpvaluesForFrame(frame_);
   PopFrame();
   frame_ = &frameStack_[frameDepth_ - 1];
 
-  // 7. Create object from vars
-  Object *obj = GcNew<Object>();
-  GcRef(reinterpret_cast<GcHeader *>(obj));
-  obj->className = className;
-  obj->classCodeIndex = classCodeIndex;
   Slot objSlot = Slot::MakeObject(obj);
   GcUnref(reinterpret_cast<GcHeader *>(obj));
 
-  // Populate flat attr array (indexed by position in class symbols)
-  obj->flatAttrs.resize(classCode.symbols.size());
-  for (size_t i = 0; i < classVars.size() && i < classCode.symbols.size(); ++i) {
-    obj->flatAttrs[i] = classVars[i];
-  }
-
-  // Copy vars to object attributes
-  for (size_t i = 0; i < classVars.size() && i < classCode.symbols.size(); ++i) {
-    uint32_t attrId = codes_[classCodeIndex].symInternIds[i];
-    obj->attrs.Insert(attrId, classVars[i]);
-    LOG_OUT << "  attr[" << i << "] " << classCode.symbols[i] << " = " << ToString(classVars[i]);
-  }
-
-  // 8. Push object to caller stack
+  // 7. Push object to caller stack
   CurrentStack().emplace_back(std::move(objSlot));
-  LOG_OUT << "Created object: " << className << " with " << obj->attrs.Size() << " attributes";
 }
 
 // Load attribute from object (obj.attr)
