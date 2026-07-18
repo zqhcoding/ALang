@@ -7180,18 +7180,22 @@ void VM::InstStoreAttr(ssize_t offset) {
   // Private access check: _-prefix members blocked from outside
   CheckPrivateAccess(obj, attrName);
 
-  uint32_t attrId = SymInternId(offset);
-  obj->attrs.Insert(attrId, valueSlot);
-
-  // Keep flat attr array in sync
+  // If the attribute has a compile-time-known flat index, store to flatAttrs only.
+  // flatAttrs is the canonical store for class attributes (verified in InstLoadAttr).
+  bool stored = false;
   if (!obj->flatAttrs.empty()) {
     auto *flatVal = codes_[frame_->code].symIdxToFlatAttrIndex.Find(static_cast<uint32_t>(offset));
     if (flatVal != nullptr) {
       size_t flatIdx = *flatVal;
       if (flatIdx < obj->flatAttrs.size()) {
         obj->flatAttrs[flatIdx] = valueSlot;
+        stored = true;
       }
     }
+  }
+  if (!stored) {
+    uint32_t attrId = SymInternId(offset);
+    obj->attrs.Insert(attrId, valueSlot);
   }
 
   // Pop both value and object
