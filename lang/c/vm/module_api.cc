@@ -363,7 +363,7 @@ static void ApiSetAdd(LangModuleApi *api, LangSlot *set, LangSlot elem) {
     return;
   }
   Slot vmElem = ConvertAlangSlotToVmSlot(vm, elem);
-  obj->setData->members.insert(std::move(vmElem));
+  obj->setData->members.Insert(std::move(vmElem));
 }
 
 static int ApiCoroBlock(LangModuleApi *api, void *ioContext) {

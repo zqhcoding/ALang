@@ -174,7 +174,7 @@ void GcCollector::TraceObject(GcHeader *obj) {
       break;
     }
     case GcType_Set: {
-      for (auto &m : reinterpret_cast<Set *>(obj)->members) {
+      for (const Slot &m : reinterpret_cast<Set *>(obj)->members) {
         TraceSlot(m);
       }
       break;
@@ -317,7 +317,7 @@ void GcCollector::UnrefChildSlots(GcHeader *obj) {
     }
     case GcType_Set: {
       auto *s = reinterpret_cast<Set *>(obj);
-      for (auto &m : s->members) {
+      for (const Slot &m : s->members) {
         GcHeader *h = const_cast<Slot &>(m).GcPtr();
         if (h != nullptr && h->type == GcType_String && h->refcount > 0) {
           --h->refcount;
@@ -412,7 +412,7 @@ void GcCollector::ClearChildSlots(GcHeader *obj) {
     }
     case GcType_Set: {
       auto *s = reinterpret_cast<Set *>(obj);
-      for (auto &m : s->members) {
+      for (const Slot &m : s->members) {
         Slot::RawClear(const_cast<Slot &>(m));
       }
       break;

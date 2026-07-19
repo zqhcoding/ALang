@@ -270,7 +270,7 @@ void AppendSlotStrRecursive(const Slot &slot, std::string &result, int depth) {
         result += "{";
         const auto &members = obj->setData->members;
         size_t i = 0;
-        for (const auto &m : members) {
+        for (const Slot &m : members) {
           if (i > 0) {
             result += ", ";
           }
@@ -2139,25 +2139,29 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const SlotAr
       throw RuntimeError("error: set.add() requires an element argument", GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
     }
-    members.insert(args[0]);
+    members.Insert(args[0]);
     result = Slot::MakeObject(setObj);
   } else if (method == "remove") {
     if (args.empty()) {
       throw RuntimeError("error: set.remove() requires an element argument", GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
     }
-    members.erase(args[0]);
+    members.Erase(args[0]);
     result = Slot::MakeObject(setObj);
   } else if (method == "pop") {
-    if (members.empty()) {
+    if (members.Empty()) {
       throw RuntimeError("error: set.pop() on empty set", GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
     }
-    auto it = members.begin();
-    result = *it;
-    members.erase(it);
+    Slot popped;
+    for (const Slot &m : members) {
+      popped = m;
+      break;
+    }
+    result = popped;
+    members.Erase(popped);
   } else if (method == "clear") {
-    members.clear();
+    members.Clear();
     result = Slot::MakeObject(setObj);
 
     // === Query (return value) ===
@@ -2167,11 +2171,11 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const SlotAr
       throw RuntimeError("error: set.contains() requires an element argument", GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
     }
-    result = Slot::Bool(members.find(args[0]) != members.end());
-    result = Slot::Bool(members.find(args[0]) != members.end());
+    result = Slot::Bool(members.Contains(args[0]));
+    result = Slot::Bool(members.Contains(args[0]));
   } else if (method == "empty") {
-    result = Slot::Bool(members.empty());
-    result = Slot::Bool(members.empty());
+    result = Slot::Bool(members.Empty());
+    result = Slot::Bool(members.Empty());
 
     // === Copy/transform (return new set or list) ===
 
@@ -2202,8 +2206,8 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const SlotAr
     Set *newSet = GcNew<Set>();
     newObj->setData = newSet;
     newSet->members = members;
-    for (auto &m : otherObj->setData->members) {
-      newSet->members.insert(m);
+    for (const Slot &m : otherObj->setData->members) {
+      newSet->members.Insert(m);
     }
     result = Slot::MakeObject(newObj);
     GcUnref(reinterpret_cast<GcHeader *>(newObj));
@@ -2223,9 +2227,9 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const SlotAr
     newObj->classCodeIndex = 0;
     Set *newSet = GcNew<Set>();
     newObj->setData = newSet;
-    for (auto &m : members) {
-      if (otherObj->setData->members.find(m) != otherObj->setData->members.end()) {
-        newSet->members.insert(m);
+    for (const Slot &m : members) {
+      if (otherObj->setData->members.Contains(m)) {
+        newSet->members.Insert(m);
       }
     }
     result = Slot::MakeObject(newObj);
@@ -2246,9 +2250,9 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const SlotAr
     newObj->classCodeIndex = 0;
     Set *newSet = GcNew<Set>();
     newObj->setData = newSet;
-    for (auto &m : members) {
-      if (otherObj->setData->members.find(m) == otherObj->setData->members.end()) {
-        newSet->members.insert(m);
+    for (const Slot &m : members) {
+      if (!otherObj->setData->members.Contains(m)) {
+        newSet->members.Insert(m);
       }
     }
     result = Slot::MakeObject(newObj);
@@ -2260,8 +2264,8 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const SlotAr
     listObj->classCodeIndex = 0;
     Array *arrData = GcNew<Array>();
     listObj->arrayData = arrData;
-    arrData->elements.reserve(members.size());
-    for (auto &m : members) {
+    arrData->elements.reserve(members.Size());
+    for (const Slot &m : members) {
       arrData->elements.emplace_back(m);
     }
     result = Slot::MakeObject(listObj);
@@ -2286,10 +2290,10 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const SlotAr
     newObj->setData = newSet;
     CurrentStack().push_back(Slot::MakeObject(newObj));
 
-    for (auto &m : members) {
+    for (const Slot &m : members) {
       std::vector<Slot> callArgs = {m};
       Slot mapped = CallFunctionAndReturn(funcCodeIndex, funcModule, funcUpvalues, callArgs);
-      newSet->members.insert(mapped);
+      newSet->members.Insert(mapped);
     }
 
     CurrentStack().pop_back();
@@ -2312,11 +2316,11 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const SlotAr
     newObj->setData = newSet;
     CurrentStack().push_back(Slot::MakeObject(newObj));
 
-    for (auto &m : members) {
+    for (const Slot &m : members) {
       std::vector<Slot> callArgs = {m};
       Slot filtered = CallFunctionAndReturn(funcCodeIndex, funcModule, funcUpvalues, callArgs);
       if (filtered.Type() == SlotBool && filtered.GetBool()) {
-        newSet->members.insert(m);
+        newSet->members.Insert(m);
       }
     }
 
@@ -2331,7 +2335,7 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const SlotAr
     const std::string sep(args[0].GetString()->c_str() ? args[0].GetString()->c_str() : "");
     std::string joined;
     size_t i = 0;
-    for (auto &m : members) {
+    for (const Slot &m : members) {
       if (i > 0) {
         joined += sep;
       }
@@ -2528,9 +2532,10 @@ void VM::InternDeep(Object *obj) {
   }
   // Set members
   if (obj->setData != nullptr) {
-    std::unordered_set<Slot, SlotHash, SlotEqual> oldSet = std::move(obj->setData->members);
-    obj->setData->members.clear();
-    for (auto &member : oldSet) {
+    FlatHashSet<Slot, SlotHash, SlotEqual> oldSet;
+    oldSet = obj->setData->members;
+    obj->setData->members.Clear();
+    for (const Slot &member : oldSet) {
       Slot internedMember = member;
       if (internedMember.Type() == SlotString && internedMember.GetString()->c_str() != nullptr) {
         internedMember = Slot::String(stringPool_.Intern(internedMember.GetString()->c_str()));
@@ -2538,7 +2543,7 @@ void VM::InternDeep(Object *obj) {
       if (internedMember.Type() == SlotObject && internedMember.GetPtr() != nullptr) {
         InternDeep(static_cast<Object *>(internedMember.GetPtr()));
       }
-      obj->setData->members.insert(internedMember);
+      obj->setData->members.Insert(internedMember);
     }
   }
   // Object attributes
@@ -4981,7 +4986,7 @@ void VM::InstCallIntrin(ssize_t offset) {
 
           if (elemSlot.Type() == SlotInt || elemSlot.Type() == SlotFloat || elemSlot.Type() == SlotBool ||
               elemSlot.Type() == SlotString || elemSlot.Type() == SlotObject) {
-            setData->members.insert(elemSlot);
+            setData->members.Insert(elemSlot);
           } else {
             throw RuntimeError("error: set element must be int, float, bool, string, or object", GetCurrentFileName(),
                                GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
@@ -4991,7 +4996,7 @@ void VM::InstCallIntrin(ssize_t offset) {
 
       resultSlot = Slot::MakeObject(setObj);
       GcUnref(reinterpret_cast<GcHeader *>(setObj));
-      LOG_OUT << "Created set object with " << setData->members.size() << " unique elements";
+      LOG_OUT << "Created set object with " << setData->members.Size() << " unique elements";
       break;
     }
     case intrinsic::IntrinsicType_dict: {
@@ -5308,7 +5313,7 @@ void VM::InstCallIntrin(ssize_t offset) {
           } else if (obj->dictData) {
             resultSlot = Slot::Int(static_cast<ssize_t>(obj->dictData->entries.Size()));
           } else if (obj->setData) {
-            resultSlot = Slot::Int(static_cast<ssize_t>(obj->setData->members.size()));
+            resultSlot = Slot::Int(static_cast<ssize_t>(obj->setData->members.Size()));
           } else {
             auto *lenFound = obj->attrs.Find(LenNameId());
             if (lenFound != nullptr && lenFound->Type() == SlotInt) {
@@ -6894,14 +6899,13 @@ void VM::InstLoadAttr(ssize_t offset) {
         return;
       }
       if (obj->setData != nullptr) {
-        Slot lenSlot = Slot::Int(static_cast<ssize_t>(obj->setData->members.size()));
+        Slot lenSlot = Slot::Int(static_cast<ssize_t>(obj->setData->members.Size()));
         CurrentStack().pop_back();
         CurrentStack().emplace_back(lenSlot);
         return;
       }
     }
   }
-
   if (objSlot.IsTypeType()) {
     if (attrName == "name") {
       Slot nameSlot = Slot::String(objSlot.GetString());
@@ -7052,7 +7056,7 @@ void VM::InstLoadAttr(ssize_t offset) {
 
   // Handle set.len specially (set members stored in setData)
   if (attrName == "len" && obj->setData != nullptr) {
-    Slot lenSlot = Slot::Int(static_cast<ssize_t>(obj->setData->members.size()));
+    Slot lenSlot = Slot::Int(static_cast<ssize_t>(obj->setData->members.Size()));
     CurrentStack().pop_back();
     CurrentStack().emplace_back(lenSlot);
     LOG_OUT << "Loaded set len: " << lenSlot.GetInt();
@@ -7789,14 +7793,14 @@ void VM::InstCallMethod(ssize_t offset) {
       const char *methodStr = methodNameSlot.GetString()->c_str();
       if (methodStr) {
         if (argsSize >= 1 && methodStr == CachedMethodName(2)) {
-          obj->setData->members.insert(CurrentStack()[CurrentStack().size() - argsSize]);
+          obj->setData->members.Insert(CurrentStack()[CurrentStack().size() - argsSize]);
           for (size_t i = 0; i < argsSize + 2; ++i) CurrentStack().pop_back();
           CurrentStack().emplace_back(Slot::MakeObject(obj));
           return;
         }
         if (argsSize >= 1 && methodStr == CachedMethodName(3)) {
           bool found =
-            obj->setData->members.find(CurrentStack()[CurrentStack().size() - argsSize]) != obj->setData->members.end();
+            obj->setData->members.Contains(CurrentStack()[CurrentStack().size() - argsSize]);
           for (size_t i = 0; i < argsSize + 2; ++i) CurrentStack().pop_back();
           Slot result;
           result = Slot::Bool(found);
@@ -8221,13 +8225,13 @@ void VM::InstCallMethodImm(ssize_t offset) {
     if (obj->setData != nullptr) {
       if (methodStr) {
         if (argsSize >= 1 && methodStr == CachedMethodName(2)) {
-          obj->setData->members.insert(CurrentStack().back());
+          obj->setData->members.Insert(CurrentStack().back());
           for (size_t i = 0; i < argsSize + 1; ++i) CurrentStack().pop_back();
           CurrentStack().emplace_back(Slot::MakeObject(obj));
           return;
         }
         if (argsSize >= 1 && methodStr == CachedMethodName(3)) {
-          bool found = obj->setData->members.find(CurrentStack().back()) != obj->setData->members.end();
+          bool found = obj->setData->members.Contains(CurrentStack().back());
           for (size_t i = 0; i < argsSize + 1; ++i) CurrentStack().pop_back();
           Slot result;
           result = Slot::Bool(found);
@@ -8621,7 +8625,7 @@ void VM::InstCallBuiltinMethod(ssize_t offset) {
       if (obj->dictData) {
         found = obj->dictData->entries.Contains(CurrentStack().back());
       } else if (obj->setData) {
-        found = obj->setData->members.find(CurrentStack().back()) != obj->setData->members.end();
+        found = obj->setData->members.Contains(CurrentStack().back());
       } else {
         throw RuntimeError("error: contains() called on non-dict/non-set object", GetCurrentFileName(),
                            GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
@@ -8678,7 +8682,7 @@ void VM::InstCallBuiltinMethod(ssize_t offset) {
         throw RuntimeError("error: set.add() called on non-set object", GetCurrentFileName(), GetCurrentLineno(),
                            GetCurrentColStart(), GetCurrentColLen());
       }
-      obj->setData->members.insert(CurrentStack().back());
+      obj->setData->members.Insert(CurrentStack().back());
       for (size_t i = 0; i < argsSize + 1; ++i) CurrentStack().pop_back();
       CurrentStack().emplace_back(Slot::MakeObject(obj));
       return;
@@ -8695,7 +8699,7 @@ void VM::InstCallBuiltinMethod(ssize_t offset) {
       } else if (obj->dictData) {
         len = obj->dictData->entries.Size();
       } else if (obj->setData) {
-        len = obj->setData->members.size();
+        len = obj->setData->members.Size();
       } else {
         throw RuntimeError("error: .len() called on object without length", GetCurrentFileName(), GetCurrentLineno(),
                            GetCurrentColStart(), GetCurrentColLen());
@@ -8719,7 +8723,7 @@ void VM::InstCallBuiltinMethod(ssize_t offset) {
                              GetCurrentColStart(), GetCurrentColLen());
         }
       } else if (obj->setData) {
-        if (obj->setData->members.erase(CurrentStack().back()) == 0) {
+        if (!obj->setData->members.Erase(CurrentStack().back())) {
           throw RuntimeError("error: .remove() element not found in set", GetCurrentFileName(), GetCurrentLineno(),
                              GetCurrentColStart(), GetCurrentColLen());
         }

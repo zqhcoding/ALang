@@ -678,10 +678,10 @@ struct Array {
  };
 
  // Set: hash set with heterogeneous Slot members (preserves type)
- struct Set {
-   GcHeader header;  // GC header (MUST be first field)
-   std::unordered_set<Slot, SlotHash, SlotEqual> members;
- };
+  struct Set {
+    GcHeader header;  // GC header (MUST be first field)
+    FlatHashSet<Slot, SlotHash, SlotEqual> members;
+  };
 
 // Object instance: stores attributes and reference to class definition
 struct WaitGroupData {

@@ -338,7 +338,149 @@ class StringInternTable {
   uint32_t nextId_{0};
 };
 
+template <typename K, typename Hash, typename Equal>
+class FlatHashSet {
+ public:
+  FlatHashSet() { buckets_.resize(kInitialCapacity); }
+
+  bool Contains(const K &key) const {
+    if (buckets_.empty()) return false;
+    size_t idx = HashToIdx(Hash()(key));
+    for (size_t i = 0; i < buckets_.size(); i++) {
+      const Bucket &b = buckets_[idx];
+      if (b.state == kStateEmpty) return false;
+      if (b.state == kStateOccupied && Equal()(b.key, key)) return true;
+      idx = (idx + 1) & mask_;
+    }
+    return false;
+  }
+
+  bool Insert(const K &key) {
+    MaybeGrow();
+    return DoInsert(key);
+  }
+
+  bool Erase(const K &key) {
+    size_t idx = HashToIdx(Hash()(key));
+    for (size_t i = 0; i < buckets_.size(); i++) {
+      Bucket &b = buckets_[idx];
+      if (b.state == kStateEmpty) return false;
+      if (b.state == kStateOccupied && Equal()(b.key, key)) {
+        load_--;
+        b.state = kStateEmpty;
+        b.key = K{};
+        ShiftBack(idx);
+        return true;
+      }
+      idx = (idx + 1) & mask_;
+    }
+    return false;
+  }
+
+  size_t Size() const { return load_; }
+  bool Empty() const { return load_ == 0; }
+
+  void Clear() {
+    for (auto &b : buckets_) {
+      b.state = kStateEmpty;
+      b.key = K{};
+    }
+    load_ = 0;
+  }
+
+  void ForEach(const std::function<void(const K &)> &fn) const {
+    for (auto &b : buckets_) {
+      if (b.state == kStateOccupied) fn(b.key);
+    }
+  }
+
+  class ConstIterator {
+   public:
+    ConstIterator(const FlatHashSet *map, size_t idx) : map_(map), idx_(idx) { AdvancePastEmpty(); }
+    ConstIterator &operator++() {
+      idx_++;
+      AdvancePastEmpty();
+      return *this;
+    }
+    bool operator!=(const ConstIterator &other) const { return idx_ != other.idx_; }
+    const K &operator*() const { return map_->buckets_[idx_].key; }
+
+   private:
+    void AdvancePastEmpty() {
+      while (idx_ < map_->buckets_.size() && map_->buckets_[idx_].state != kStateOccupied) idx_++;
+    }
+    const FlatHashSet *map_;
+    size_t idx_;
+  };
+
+  ConstIterator begin() const { return ConstIterator(this, 0); }
+  ConstIterator end() const { return ConstIterator(this, buckets_.size()); }
+
+ private:
+  static constexpr uint8_t kStateEmpty = 0;
+  static constexpr uint8_t kStateOccupied = 1;
+  static constexpr size_t kInitialCapacity = 8;
+
+  struct Bucket {
+    uint8_t state{kStateEmpty};
+    K key{};
+  };
+
+  std::vector<Bucket> buckets_;
+  size_t mask_{kInitialCapacity - 1};
+  size_t load_{0};
+
+  size_t HashToIdx(size_t hash) const { return hash & mask_; }
+
+  void MaybeGrow() {
+    if (load_ * 2 >= buckets_.size()) Rehash(buckets_.size() * 2);
+  }
+
+  void Rehash(size_t newCap) {
+    std::vector<Bucket> old = std::move(buckets_);
+    buckets_.resize(newCap);
+    mask_ = newCap - 1;
+    load_ = 0;
+    for (auto &b : old) {
+      if (b.state == kStateOccupied) DoInsert(b.key);
+    }
+  }
+
+  bool DoInsert(const K &key) {
+    if (buckets_.empty()) Rehash(kInitialCapacity);
+    size_t idx = HashToIdx(Hash()(key));
+    for (size_t i = 0; i < buckets_.size(); i++) {
+      Bucket &b = buckets_[idx];
+      if (b.state == kStateEmpty) {
+        b.state = kStateOccupied;
+        b.key = key;
+        load_++;
+        return true;
+      }
+      if (Equal()(b.key, key)) return false;
+      idx = (idx + 1) & mask_;
+    }
+    Rehash(std::max(buckets_.size() * 2, kInitialCapacity));
+    return DoInsert(key);
+  }
+
+  void ShiftBack(size_t holeIdx) {
+    size_t idx = (holeIdx + 1) & mask_;
+    while (buckets_[idx].state == kStateOccupied) {
+      size_t idealIdx = HashToIdx(Hash()(buckets_[idx].key));
+      if (idealIdx == idx) break;
+      size_t curDist = (idx >= idealIdx) ? (idx - idealIdx) : (buckets_.size() - idealIdx + idx);
+      if (curDist == 1) break;
+      buckets_[holeIdx].state = kStateOccupied;
+      buckets_[holeIdx].key = std::move(buckets_[idx].key);
+      buckets_[idx].state = kStateEmpty;
+      buckets_[idx].key = K{};
+      holeIdx = idx;
+      idx = (idx + 1) & mask_;
+    }
+  }
+};
+
 }  // namespace vm
 }  // namespace lang
-
 #endif  // __VM_FLAT_HASH_MAP_H__
