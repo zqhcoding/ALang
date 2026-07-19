@@ -739,22 +739,39 @@ struct Frame {
   CodeType type;
   size_t code;
   size_t pc{0};
-  std::vector<Slot> slots;                               // Slot stack.
-  std::vector<Slot> vars;                                // Variables by offset.
-  std::unordered_map<std::string, Slot> names;           // Name map.
-  std::unordered_map<std::string, ssize_t> symbolIndex;  // O(1) symbol lookup (instead of linear scan)
-  Upvalue **upvalues{nullptr};                           // Upvalue pointer array for closure variables
+  std::vector<Slot> slots;                                    // Slot stack.
+  std::vector<Slot> vars;                                     // Variables by offset.
+  std::unique_ptr<std::unordered_map<std::string, Slot>> names;
+  std::unique_ptr<std::unordered_map<std::string, ssize_t>> symbolIndex;
+  Upvalue **upvalues{nullptr};                                // Upvalue pointer array for closure variables
   Object *moduleObject{nullptr};
   bool returnModuleToCaller{false};
   bool cacheModule{false};
-  std::unordered_map<std::string, Slot> initializerOverrides;
-  std::unordered_set<std::string> usedInitializerOverrides;
+  std::unique_ptr<std::unordered_map<std::string, Slot>> initializerOverrides;
+  std::unique_ptr<std::unordered_set<std::string>> usedInitializerOverrides;
   const InstCall *instsBase{nullptr};  // Cached codes_[code].insts.data() for fast AnchorIP
   size_t instsCount{0};                // Cached codes_[code].insts.size()
   size_t numVars{0};                   // Cached codes_[code].symbols.size()
   size_t numArgs{0};                   // Cached codes_[code].argNames.size()
   std::vector<size_t> returnStack;     // Saved PCs for self-recursive call/return (paired with savedVars)
   std::vector<Slot> savedVars;         // Saved vars to restore on self-recursive return
+
+  std::unordered_map<std::string, Slot> &Names() {
+    if (!names) names = std::make_unique<std::unordered_map<std::string, Slot>>();
+    return *names;
+  }
+  std::unordered_map<std::string, ssize_t> &SymbolIndex() {
+    if (!symbolIndex) symbolIndex = std::make_unique<std::unordered_map<std::string, ssize_t>>();
+    return *symbolIndex;
+  }
+  std::unordered_map<std::string, Slot> &InitializerOverrides() {
+    if (!initializerOverrides) initializerOverrides = std::make_unique<std::unordered_map<std::string, Slot>>();
+    return *initializerOverrides;
+  }
+  std::unordered_set<std::string> &UsedInitializerOverrides() {
+    if (!usedInitializerOverrides) usedInitializerOverrides = std::make_unique<std::unordered_set<std::string>>();
+    return *usedInitializerOverrides;
+  }
 };
 
 struct HeapFrame : public GcHeader {

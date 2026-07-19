@@ -112,10 +112,10 @@ VM::~VM() {
   for (auto &f : frameStack_) {
     f.slots.clear();
     f.vars.clear();
-    f.names.clear();
+    f.names.reset();
     f.savedVars.clear();
-    f.initializerOverrides.clear();
-    f.usedInitializerOverrides.clear();
+    f.initializerOverrides.reset();
+    f.usedInitializerOverrides.reset();
   }
   moduleCache_.clear();
   upvaluePool_.Clear();
@@ -2558,8 +2558,11 @@ void VM::InternDeep(Object *obj) {
 }
 
 void VM::SyncNamesToGlobalVars(size_t savedDepth) {
-  if (frameDepth_ > savedDepth && frame_ != nullptr && !frame_->names.empty()) {
-    for (auto &kv : frame_->names) {
+  auto *names = frame_ ? frame_->names.get() : nullptr;
+  if (names == nullptr || names->empty()) {
+    return;
+  }
+  for (auto &kv : *names) {
       const std::string &name = kv.first;
       Slot &slot = kv.second;
       if (slot.Type() == SlotString && slot.GetString()->c_str() != nullptr) {
@@ -2574,7 +2577,7 @@ void VM::SyncNamesToGlobalVars(size_t savedDepth) {
         idx = static_cast<ssize_t>(codes_[0].symbols.size());
         codes_[0].symbols.emplace_back(name);
         codes_[0].symbolIndex[name] = idx;
-        frameStack_[0].symbolIndex[name] = idx;
+        frameStack_[0].SymbolIndex()[name] = idx;
       } else {
         idx = idxIter->second;
       }
@@ -2583,15 +2586,14 @@ void VM::SyncNamesToGlobalVars(size_t savedDepth) {
       }
       GlobalVars()[static_cast<size_t>(idx)] = slot;
     }
-    frame_->names.clear();
-  }
+    frame_->names.reset();
 }
 
 void VM::SyncNamesToDict(Object *dict) {
-  if (frame_ == nullptr || frame_->names.empty() || dict == nullptr || dict->dictData == nullptr) {
+  if (frame_ == nullptr || frame_->names == nullptr || frame_->names->empty() || dict == nullptr || dict->dictData == nullptr) {
     return;
   }
-  for (auto &kv : frame_->names) {
+  for (auto &kv : *frame_->names) {
     Slot &slot = kv.second;
     if (slot.Type() == SlotString && slot.GetString()->c_str() != nullptr) {
       slot = Slot::String(stringPool_.Intern(slot.GetString()->c_str()));
@@ -2602,7 +2604,7 @@ void VM::SyncNamesToDict(Object *dict) {
     Slot key = Slot::String(stringPool_.Intern(kv.first));
     dict->dictData->entries[key] = slot;
   }
-  frame_->names.clear();
+  frame_->names.reset();
 }
 
 Slot VM::EvalOrExec(const char *codeStr, Object *globalDict, Object *localDict, bool isEval) {
@@ -2668,7 +2670,7 @@ Slot VM::EvalOrExec(const char *codeStr, Object *globalDict, Object *localDict, 
         ssize_t idx = static_cast<ssize_t>(mainSyms.size());
         mainSyms.push_back(sym);
         mainSymIdx[sym] = idx;
-        frameStack_[0].symbolIndex[sym] = idx;
+        frameStack_[0].SymbolIndex()[sym] = idx;
       }
     }
     if (mainSyms.size() > GlobalVars().size()) {
@@ -2713,7 +2715,7 @@ Slot VM::EvalOrExec(const char *codeStr, Object *globalDict, Object *localDict, 
       if (dict == nullptr || dict->dictData == nullptr) return;
       dict->dictData->entries.ForEach([&](const Slot &key, Slot &val) {
         if (key.Type() == SlotString && key.GetString()->c_str() != nullptr) {
-          f->names[key.GetString()->c_str()] = val;
+          f->Names()[key.GetString()->c_str()] = val;
         }
       });
     };
@@ -2906,14 +2908,19 @@ Slot VM::ApplyModuleInitializerOverride(const std::string &name, Slot slot) {
   if (frame_->moduleObject == nullptr) {
     return slot;
   }
-  auto iter = frame_->initializerOverrides.find(name);
-  if (iter == frame_->initializerOverrides.end()) {
+  auto *overrides = frame_->initializerOverrides.get();
+  if (overrides == nullptr) {
     return slot;
   }
-  if (frame_->usedInitializerOverrides.find(name) != frame_->usedInitializerOverrides.end()) {
+  auto iter = overrides->find(name);
+  if (iter == overrides->end()) {
     return slot;
   }
-  frame_->usedInitializerOverrides.insert(name);
+  auto *used = frame_->usedInitializerOverrides.get();
+  if (used != nullptr && used->find(name) != used->end()) {
+    return slot;
+  }
+  frame_->UsedInitializerOverrides().insert(name);
   return iter->second;
 }
 
@@ -3011,10 +3018,13 @@ Slot *VM::FindLoadedName(const std::string &str) {
   uint32_t internId = FindNameId(str);
   for (ssize_t depth = static_cast<ssize_t>(frameDepth_) - 1; depth >= 0; --depth) {
     Frame &frame = frameStack_[depth];
-    auto nameIter = frame.names.find(str);
-    if (nameIter != frame.names.end()) {
-      Slot *slot = &nameIter->second;
-      return slot;
+    auto *names = frame.names.get();
+    if (names) {
+      auto nameIter = names->find(str);
+      if (nameIter != names->end()) {
+        Slot *slot = &nameIter->second;
+        return slot;
+      }
     }
     auto *symIdxVal = codes_[frame.code].symbolIndexFlat.Find(internId);
     if (symIdxVal == nullptr) {
@@ -3078,23 +3088,23 @@ Frame *VM::PushFrame(size_t codeIndex) {
   } else {
     frame.vars.assign(nVars, Slot());
   }
-  frame.names.clear();
+  frame.names.reset();
   frame.moduleObject = nullptr;
   frame.returnModuleToCaller = false;
   frame.cacheModule = false;
-  frame.initializerOverrides.clear();
-  frame.usedInitializerOverrides.clear();
+  frame.initializerOverrides.reset();
+  frame.usedInitializerOverrides.reset();
   frame.instsBase = callCode.insts.data();
   frame.instsCount = callCode.insts.size();
   frame.numVars = nVars;
   frame.numArgs = callCode.argNames.size();
-  frame.symbolIndex.clear();
+  frame.symbolIndex.reset();
   frame.returnStack.clear();
   frame.savedVars.clear();
   return &frame;
 }
 
-std::unordered_map<std::string, Slot> &VM::names() { return frame_->names; }
+std::unordered_map<std::string, Slot> &VM::names() { return frame_->Names(); }
 
 std::vector<Slot> &VM::LocalVars() { return frame_->vars; }
 std::vector<Slot> &VM::GlobalVars() { return frameStack_.front().vars; }
@@ -3595,7 +3605,7 @@ Result VM::Run(const std::vector<Argument> &args) {
   frame_ = PushFrame(codeIndex);
   frame_->type = CodeModule;
   for (size_t i = 0; i < topCode.symbols.size(); ++i) {
-    frame_->symbolIndex[topCode.symbols[i]] = static_cast<ssize_t>(i);
+    frame_->SymbolIndex()[topCode.symbols[i]] = static_cast<ssize_t>(i);
   }
   if (singleFunctionMode_) {
     StartGraph(topCode);
@@ -3690,8 +3700,10 @@ void VM::GcMarkRoots() {
     for (auto &s : f.slots) {
       gc.TraceSlot(s);
     }
-    for (auto &[_, s] : f.names) {
-      gc.TraceSlot(s);
+    if (f.names) {
+      for (auto &[_, s] : *f.names) {
+        gc.TraceSlot(s);
+      }
     }
     for (auto &sv : f.savedVars) {
       gc.TraceSlot(sv);
@@ -3711,8 +3723,10 @@ void VM::GcMarkRoots() {
       for (auto &s : f.slots) {
         gc.TraceSlot(s);
       }
-      for (auto &[_, s] : f.names) {
-        gc.TraceSlot(s);
+      if (f.names) {
+        for (auto &[_, s] : *f.names) {
+          gc.TraceSlot(s);
+        }
       }
       for (auto &sv : f.savedVars) {
         gc.TraceSlot(sv);
@@ -6105,7 +6119,7 @@ void VM::InitImportedModule(size_t moduleCodeIndex, const std::string &moduleNam
       throw RuntimeError("error: module initializer name must be string", GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
     }
-    frame_->initializerOverrides[nameSlot.GetString()->c_str()] = valueSlot;
+    frame_->InitializerOverrides()[nameSlot.GetString()->c_str()] = valueSlot;
   }
 
   AnchorIP();
@@ -8073,7 +8087,7 @@ void VM::InstCallMethod(ssize_t offset) {
     if (closureMap != nullptr) {
       // Fast path: copy cached closure directly to frame names
       for (const auto &[symName, cachedSlot] : *closureMap) {
-        frame_->names[symName] = cachedSlot;
+        frame_->Names()[symName] = cachedSlot;
       }
       LOG_OUT << "Restored closure from cache for " << parentClassCode.name
               << " with " << closureMap->size() << " symbols";
@@ -8108,7 +8122,7 @@ void VM::InstCallMethod(ssize_t offset) {
 
         if (hasValidSlot) {
           (*closureMap)[symName] = slot;
-          frame_->names[symName] = slot;
+          frame_->Names()[symName] = slot;
           LOG_OUT << "Restored closure symbol: " << symName;
         }
       }
@@ -8888,7 +8902,7 @@ void VM::InstCallMethodExplicit(ssize_t offset) {
       }
 
       if (hasValidSlot) {
-        frame_->names[symName] = slot;
+        frame_->Names()[symName] = slot;
       }
     }
     LOG_OUT << "CallMethodExplicit: restored closure from parent class " << parentClassCode.name;
@@ -9135,9 +9149,8 @@ void VM::InstCo(ssize_t offset) {
   for (auto &v : root.vars) {
     v = Slot();
   }
-  // Copy symbolIndex from the main VM's module frame for global lookup
   for (size_t i = 0; i < moduleCode.symbols.size(); ++i) {
-    root.symbolIndex[moduleCode.symbols[i]] = static_cast<ssize_t>(i);
+    root.SymbolIndex()[moduleCode.symbols[i]] = static_cast<ssize_t>(i);
   }
   // Copy global variable values from the main VM's module frame so
   // the coroutine can access already-defined module-level variables.
