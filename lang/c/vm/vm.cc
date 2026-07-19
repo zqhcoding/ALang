@@ -9393,13 +9393,14 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
           const auto localIndex = static_cast<size_t>(static_cast<uint64_t>(offset) >> 16);
           const auto constIndex = static_cast<size_t>(static_cast<uint64_t>(offset) & 0xFFFFULL);
           auto &lhs = LocalVars()[localIndex];
-          if (lhs.Type() == SlotInvalid) {
+          if (lhs.IsInvalid()) {
             const auto &name = LocalSyms()[localIndex];
             throw RuntimeError("error: variable '" + name + "' used before initialization.", GetCurrentFileName(),
                                GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
           }
           const auto &cons = consts()[constIndex];
-          lhs = Slot::Int(lhs.GetInt() + cons.value.int_);
+          int64_t sum = lhs.GetInt() + cons.value.int_;
+          lhs.data_ = Slot::kTagInt | (static_cast<uint64_t>(sum) & Slot::kPtrMask);
         }
           if (coroYieldRequested_) {
             break;
@@ -9413,7 +9414,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
           const auto localIndex = static_cast<size_t>(static_cast<uint64_t>(offset) >> 16);
           const auto constIndex = static_cast<size_t>(static_cast<uint64_t>(offset) & 0xFFFFULL);
           auto &lhs = LocalVars()[localIndex];
-          if (lhs.Type() == SlotInvalid) {
+          if (lhs.IsInvalid()) {
             const auto &name = LocalSyms()[localIndex];
             throw RuntimeError("error: variable '" + name + "' used before initialization.", GetCurrentFileName(),
                                GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
@@ -9434,7 +9435,6 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
           continue;
 
         do_hot_ArithAddLocal: {
-          // CHECK_IF_FAIL(a < LocalVars().size()); CHECK_IF_FAIL(b < LocalVars().size());
           const auto a = static_cast<size_t>(static_cast<uint64_t>(offset) >> 16);
           const auto b = static_cast<size_t>(static_cast<uint64_t>(offset) & 0xFFFFULL);
           if (a >= LocalVars().size() || b >= LocalVars().size()) {
@@ -9443,29 +9443,30 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
           }
           auto &lhs = LocalVars()[a];
           auto &rhs = LocalVars()[b];
-          if (lhs.Type() == SlotInvalid) {
+          if (lhs.IsInvalid()) {
             throw RuntimeError("error: variable '" + LocalSyms()[a] + "' used before initialization.",
                                GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
           }
-          if (rhs.Type() == SlotInvalid) {
+          if (rhs.IsInvalid()) {
             throw RuntimeError("error: variable '" + LocalSyms()[b] + "' used before initialization.",
                                GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
           }
-          if (lhs.Type() == SlotInt && rhs.Type() == SlotInt) {
-            lhs = Slot::Int(lhs.GetInt() + rhs.GetInt());
-          } else if (lhs.Type() == SlotFloat && rhs.Type() == SlotFloat) {
+          if (lhs.IsInt() && rhs.IsInt()) {
+            int64_t sum = lhs.GetInt() + rhs.GetInt();
+            lhs.data_ = Slot::kTagInt | (static_cast<uint64_t>(sum) & Slot::kPtrMask);
+          } else if (lhs.IsDouble() && rhs.IsDouble()) {
             lhs = Slot::Float(lhs.GetFloat() + rhs.GetFloat());
-          } else if (lhs.Type() == SlotInt && rhs.Type() == SlotFloat) {
+          } else if (lhs.IsInt() && rhs.IsDouble()) {
             lhs = Slot::Float(static_cast<double>(lhs.GetInt()) + rhs.GetFloat());
-          } else if (lhs.Type() == SlotFloat && rhs.Type() == SlotInt) {
+          } else if (lhs.IsDouble() && rhs.IsInt()) {
             lhs = Slot::Float(lhs.GetFloat() + static_cast<double>(rhs.GetInt()));
-          } else if (lhs.Type() == SlotString || rhs.Type() == SlotString) {
+          } else if (lhs.IsString() || rhs.IsString()) {
             std::string result;
             result.reserve(GetSlotStrLen(lhs) + GetSlotStrLen(rhs));
             AppendSlotStr(lhs, result);
             AppendSlotStr(rhs, result);
             lhs = Slot::String(stringPool_.StoreUnique(std::move(result)));
-          } else if (lhs.Type() == SlotObject && lhs.GetPtr() != nullptr &&
+          } else if (lhs.IsObject() && lhs.GetPtr() != nullptr &&
                      static_cast<Object *>(lhs.GetPtr())->arrayData != nullptr) {
             CurrentStack().emplace_back(std::move(lhs));
             CurrentStack().emplace_back(std::move(rhs));
@@ -9498,11 +9499,11 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
           }
           const auto &lhs = LocalVars()[aIdx];
           const auto &rhs = LocalVars()[bIdx];
-          if (lhs.Type() == SlotInvalid) {
+          if (lhs.IsInvalid()) {
             throw RuntimeError("error: variable '" + LocalSyms()[aIdx] + "' used before initialization.",
                                GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
           }
-          if (rhs.Type() == SlotInvalid) {
+          if (rhs.IsInvalid()) {
             throw RuntimeError("error: variable '" + LocalSyms()[bIdx] + "' used before initialization.",
                                GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
           }
@@ -9526,7 +9527,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
                                GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
           }
           auto &slot = LocalVars()[offset];
-          if (slot.Type() == SlotInvalid) {
+          if (slot.IsInvalid()) {
             const auto &name = LocalSyms()[offset];
             Slot *found = FindLoadedName(name);
             if (found != nullptr) {
@@ -9644,7 +9645,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
           const auto &lhs = LocalVars()[localIndex];
           const auto &cons = consts()[constIndex];
           bool res = false;
-          if (lhs.Type() == SlotInt && cons.type == ConstType_int) {
+          if (lhs.IsInt() && cons.type == ConstType_int) {
             auto l = lhs.GetInt(), r = cons.value.int_;
             switch (compareOp) {
               case OpId_Equal:
@@ -9662,7 +9663,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
               default:
                 goto do_CompareLocalConstJumpFalse;
             }
-          } else if (lhs.Type() == SlotFloat && cons.type == ConstType_float) {
+          } else if (lhs.IsDouble() && cons.type == ConstType_float) {
             auto l = lhs.GetFloat(), r = cons.value.float_;
             switch (compareOp) {
               case OpId_Equal:

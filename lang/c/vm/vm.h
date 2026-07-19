@@ -234,26 +234,70 @@ struct Slot {
   explicit Slot(uint64_t raw) : data_(raw) {}
 
   ~Slot() {
-    if (auto *h = GcPtr()) GcUnref(h);
+    if (!IsNanTagged()) return;
+    if (IsInt()) return;
     uint64_t tag = data_ & kTopMask;
-    if (tag == kTagFunction || tag == kTagGraph || tag == kTagClass) {
-      auto *c = reinterpret_cast<CallableExt *>(data_ & kPtrMask);
-      if (c) c->release();
-    } else if (tag == kTagNativeFunc) {
-      auto *f = reinterpret_cast<NativeFuncExt *>(data_ & kPtrMask);
-      if (f) f->release();
+    switch (tag) {
+      case kTagObject:
+      case kTagString:
+      case kTagTypeType:
+      case kTagCoro:
+      case kTagException: {
+        auto *h = reinterpret_cast<GcHeader *>(data_ & kPtrMask);
+        if (h) GcUnref(h);
+        break;
+      }
+      case kTagFunction:
+      case kTagGraph:
+      case kTagClass: {
+        auto *c = reinterpret_cast<CallableExt *>(data_ & kPtrMask);
+        if (c) c->release();
+        break;
+      }
+      case kTagNativeFunc: {
+        auto *f = reinterpret_cast<NativeFuncExt *>(data_ & kPtrMask);
+        if (f) f->release();
+        break;
+      }
+      case kTagMisc:
+      case kTagPtr:
+      case kTagTensor:
+      default:
+        break;
     }
   }
 
   Slot(const Slot &other) : data_(other.data_) {
-    if (auto *h = GcPtr()) GcRef(h);
+    if (!IsNanTagged()) return;
+    if (IsInt()) return;
     uint64_t tag = data_ & kTopMask;
-    if (tag == kTagFunction || tag == kTagGraph || tag == kTagClass) {
-      auto *c = reinterpret_cast<CallableExt *>(data_ & kPtrMask);
-      if (c) c->retain();
-    } else if (tag == kTagNativeFunc) {
-      auto *f = reinterpret_cast<NativeFuncExt *>(data_ & kPtrMask);
-      if (f) f->retain();
+    switch (tag) {
+      case kTagObject:
+      case kTagString:
+      case kTagTypeType:
+      case kTagCoro:
+      case kTagException: {
+        auto *h = reinterpret_cast<GcHeader *>(data_ & kPtrMask);
+        if (h) GcRef(h);
+        break;
+      }
+      case kTagFunction:
+      case kTagGraph:
+      case kTagClass: {
+        auto *c = reinterpret_cast<CallableExt *>(data_ & kPtrMask);
+        if (c) c->retain();
+        break;
+      }
+      case kTagNativeFunc: {
+        auto *f = reinterpret_cast<NativeFuncExt *>(data_ & kPtrMask);
+        if (f) f->retain();
+        break;
+      }
+      case kTagMisc:
+      case kTagPtr:
+      case kTagTensor:
+      default:
+        break;
     }
   }
 
@@ -277,7 +321,7 @@ struct Slot {
 
   // ──────────── type classification (hot-path helpers) ─────────────────
 
-  bool IsInt() const { return Tag() == kTagInt; }
+  bool IsInt() const { return (data_ & kTopMask) == kTagInt; }
   bool IsDouble() const { return !IsNanTagged(); }
   bool IsFloat() const { return IsDouble() || IsInt(); }
   bool IsNanTagged() const { return (data_ & kTopMask) >= kTagHigh; }
@@ -358,11 +402,7 @@ struct Slot {
 
   // ────────────────────── value accessors ──────────────────────────────
 
-  int64_t GetInt() const {
-    uint64_t payload = data_ & kPtrMask;
-    if (payload & kIntSignBit) payload |= ~kPtrMask;
-    return static_cast<int64_t>(payload);
-  }
+  int64_t GetInt() const { return static_cast<int64_t>(data_ << 16) >> 16; }
   double GetFloat() const {
     double v;
     memcpy(&v, &data_, sizeof(v));
