@@ -353,7 +353,7 @@ static void ApiDictPut(LangModuleApi *api, LangSlot *dict, LangSlot key, LangSlo
   }
   Slot vmKey = ConvertAlangSlotToVmSlot(vm, key);
   Slot vmVal = ConvertAlangSlotToVmSlot(vm, val);
-  obj->dictData->entries[vmKey] = std::move(vmVal);
+  obj->dictData->entries.Insert(vmKey, std::move(vmVal));
 }
 
 static void ApiSetAdd(LangModuleApi *api, LangSlot *set, LangSlot elem) {
@@ -410,9 +410,9 @@ static LangSlot ApiGetAttr(LangModuleApi *api, void *objPtr, const char *attrNam
   if (obj->dictData != nullptr) {
     GcString *gs = vm->InternString(attrName);
     Slot keySlot = Slot::String(gs);
-    auto dit = obj->dictData->entries.find(keySlot);
-    if (dit != obj->dictData->entries.end()) {
-      return ConvertVmSlotToAlangSlot(vm, dit->second);
+    Slot *found = obj->dictData->entries.Find(keySlot);
+    if (found != nullptr) {
+      return ConvertVmSlotToAlangSlot(vm, *found);
     }
   }
 
@@ -446,7 +446,7 @@ static void ApiDictIter(LangModuleApi *api, LangSlot *dict,
     return;
   }
   auto *vm = static_cast<VM *>(api->vm);
-  for (auto &[key, val] : obj->dictData->entries) {
+  obj->dictData->entries.ForEach([&](const Slot &key, Slot &val) {
     LangSlot langKey = ConvertVmSlotToAlangSlot(vm, key);
     LangSlot langVal = ConvertVmSlotToAlangSlot(vm, val);
     int cbRet = callback(api, &langKey, &langVal, userCtx);
@@ -470,8 +470,8 @@ static void ApiDictIter(LangModuleApi *api, LangSlot *dict,
         GcUnref(reinterpret_cast<GcHeader *>(langVal.value.objVal));
       }
     }
-    if (cbRet != 0) break;
-  }
+    if (cbRet != 0) return;
+  });
 }
 
 static void ApiListIter(LangModuleApi *api, LangSlot *list,

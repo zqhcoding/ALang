@@ -255,17 +255,16 @@ void AppendSlotStrRecursive(const Slot &slot, std::string &result, int depth) {
         result += "]";
       } else if (obj->dictData != nullptr) {
         result += "{";
-        const auto &entries = obj->dictData->entries;
         size_t i = 0;
-        for (const auto &kv : entries) {
+        obj->dictData->entries.ForEach([&](const Slot &key, Slot &val) {
           if (i > 0) {
             result += ", ";
           }
-          AppendSlotStrRecursive(kv.first, result, depth + 1);
+          AppendSlotStrRecursive(key, result, depth + 1);
           result += ": ";
-          AppendSlotStrRecursive(kv.second, result, depth + 1);
+          AppendSlotStrRecursive(val, result, depth + 1);
           ++i;
-        }
+        });
         result += "}";
       } else if (obj->setData != nullptr) {
         result += "{";
@@ -1855,27 +1854,27 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const Slot
       throw RuntimeError("error: dict.pop() requires a key argument", GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
     }
-    auto iter = entries.find(args[0]);
-    if (iter == entries.end()) {
+    Slot *found = entries.Find(args[0]);
+    if (found == nullptr) {
       if (args.size() >= 2) {
-        result = args[1];  // default value
+        result = args[1];
       } else {
         throw RuntimeError("error: dict.pop() key not found: " + ToString(args[0]), GetCurrentFileName(),
                            GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
       }
     } else {
-      result = std::move(iter->second);
-      entries.erase(iter);
+      result = std::move(*found);
+      entries.Erase(args[0]);
     }
   } else if (method == "remove") {
     if (args.empty()) {
       throw RuntimeError("error: dict.remove() requires a key argument", GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
     }
-    entries.erase(args[0]);
+    entries.Erase(args[0]);
     result = Slot::MakeObject(dictObj);
   } else if (method == "clear") {
-    entries.clear();
+    entries.Clear();
     result = Slot::MakeObject(dictObj);
   } else if (method == "merge") {
     if (args.empty() || args[0].Type() != SlotObject) {
@@ -1887,9 +1886,9 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const Slot
       throw RuntimeError("error: dict.merge() argument must be a dict", GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
     }
-    for (auto &kv : otherObj->dictData->entries) {
-      entries[kv.first] = kv.second;
-    }
+    otherObj->dictData->entries.ForEach([&](const Slot &key, Slot &val) {
+      entries[key] = val;
+    });
     result = Slot::MakeObject(dictObj);
 
     // === Query (return value) ===
@@ -1899,20 +1898,19 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const Slot
       throw RuntimeError("error: dict.contains() requires a key argument", GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
     }
-    result = Slot::Bool(entries.find(args[0]) != entries.end());
-    result = Slot::Bool(entries.find(args[0]) != entries.end());
+    result = Slot::Bool(entries.Contains(args[0]));
   } else if (method == "get") {
     if (args.empty()) {
       throw RuntimeError("error: dict.get() requires a key argument", GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
     }
-    auto iter = entries.find(args[0]);
-    if (iter != entries.end()) {
-      result = iter->second;
+    Slot *found = entries.Find(args[0]);
+    if (found != nullptr) {
+      result = *found;
     } else if (args.size() >= 2) {
-      result = args[1];  // default value
+      result = args[1];
     } else {
-      result = Slot::Void();  // nil
+      result = Slot::Void();
     }
   } else if (method == "keys") {
     Object *listObj = GcNew<Object>();
@@ -1921,10 +1919,10 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const Slot
     listObj->classCodeIndex = 0;
     Array *arrData = GcNew<Array>();
     listObj->arrayData = arrData;
-    arrData->elements.reserve(entries.size());
-    for (auto &kv : entries) {
-      arrData->elements.emplace_back(kv.first);
-    }
+    arrData->elements.reserve(entries.Size());
+    entries.ForEach([&](const Slot &key, Slot &val) {
+      arrData->elements.emplace_back(key);
+    });
     result = Slot::MakeObject(listObj);
     GcUnref(reinterpret_cast<GcHeader *>(listObj));
   } else if (method == "values") {
@@ -1934,10 +1932,10 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const Slot
     listObj->classCodeIndex = 0;
     Array *arrData = GcNew<Array>();
     listObj->arrayData = arrData;
-    arrData->elements.reserve(entries.size());
-    for (auto &kv : entries) {
-      arrData->elements.emplace_back(kv.second);
-    }
+    arrData->elements.reserve(entries.Size());
+    entries.ForEach([&](const Slot &key, Slot &val) {
+      arrData->elements.emplace_back(val);
+    });
     result = Slot::MakeObject(listObj);
     GcUnref(reinterpret_cast<GcHeader *>(listObj));
   } else if (method == "items") {
@@ -1947,25 +1945,24 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const Slot
     listObj->classCodeIndex = 0;
     Array *arrData = GcNew<Array>();
     listObj->arrayData = arrData;
-    arrData->elements.reserve(entries.size());
-    for (auto &kv : entries) {
+    arrData->elements.reserve(entries.Size());
+    entries.ForEach([&](const Slot &key, Slot &val) {
       Object *pairObj = GcNew<Object>();
       GcRef(reinterpret_cast<GcHeader *>(pairObj));
       pairObj->className = "list";
       pairObj->classCodeIndex = 0;
       Array *pairArr = GcNew<Array>();
       pairObj->arrayData = pairArr;
-      pairArr->elements.emplace_back(kv.first);
-      pairArr->elements.emplace_back(kv.second);
+      pairArr->elements.emplace_back(key);
+      pairArr->elements.emplace_back(val);
       Slot pairSlot = Slot::MakeObject(pairObj);
       GcUnref(reinterpret_cast<GcHeader *>(pairObj));
       arrData->elements.emplace_back(std::move(pairSlot));
-    }
+    });
     result = Slot::MakeObject(listObj);
     GcUnref(reinterpret_cast<GcHeader *>(listObj));
   } else if (method == "empty") {
-    result = Slot::Bool(entries.empty());
-    result = Slot::Bool(entries.empty());
+    result = Slot::Bool(entries.Empty());
 
     // === Copy/transform (return new dict or list) ===
 
@@ -1996,11 +1993,11 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const Slot
     newObj->dictData = newDict;
     CurrentStack().push_back(Slot::MakeObject(newObj));
 
-    for (auto &kv : entries) {
-      std::vector<Slot> callArgs = {kv.first, kv.second};
+    entries.ForEach([&](const Slot &key, Slot &val) {
+      std::vector<Slot> callArgs = {key, val};
       Slot mapped = CallFunctionAndReturn(funcCodeIndex, funcModule, funcUpvalues, callArgs);
-      newDict->entries[kv.first] = std::move(mapped);
-    }
+      newDict->entries[key] = std::move(mapped);
+    });
 
     CurrentStack().pop_back();
     result = Slot::MakeObject(newObj);
@@ -2022,13 +2019,13 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const Slot
     newObj->dictData = newDict;
     CurrentStack().push_back(Slot::MakeObject(newObj));
 
-    for (auto &kv : entries) {
-      std::vector<Slot> callArgs = {kv.first, kv.second};
+    entries.ForEach([&](const Slot &key, Slot &val) {
+      std::vector<Slot> callArgs = {key, val};
       Slot filtered = CallFunctionAndReturn(funcCodeIndex, funcModule, funcUpvalues, callArgs);
       if (filtered.Type() == SlotBool && filtered.GetBool()) {
-        newDict->entries[kv.first] = kv.second;
+        newDict->entries[key] = val;
       }
-    }
+    });
 
     CurrentStack().pop_back();
     result = Slot::MakeObject(newObj);
@@ -2046,20 +2043,28 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const Slot
     bool skipFirst = false;
     if (args.size() >= 2) {
       accumulator = args[1];
-    } else if (!entries.empty()) {
-      accumulator = entries.begin()->second;
+    } else if (!entries.Empty()) {
+      bool gotFirst = false;
+      Slot firstVal;
+      entries.ForEach([&](const Slot &, Slot &v) {
+        if (!gotFirst) {
+          firstVal = v;
+          gotFirst = true;
+        }
+      });
+      accumulator = std::move(firstVal);
       skipFirst = true;
     } else {
       throw RuntimeError("error: dict.reduce() on empty dict with no initial value", GetCurrentFileName(),
                          GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
     }
 
-    auto iter = entries.begin();
+    FlatHashMap<Slot, Slot, SlotHash, SlotEqual>::Iterator iter = entries.begin();
     if (skipFirst) {
       ++iter;
     }
     for (; iter != entries.end(); ++iter) {
-      std::vector<Slot> callArgs = {accumulator, iter->first, iter->second};
+      std::vector<Slot> callArgs = {accumulator, iter.Key(), iter.Value()};
       accumulator = CallFunctionAndReturn(funcCodeIndex, funcModule, funcUpvalues, callArgs);
     }
     result = std::move(accumulator);
@@ -2083,9 +2088,9 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const Slot
     newObj->dictData = newDict;
 
     for (auto &keySlot : keysObj->arrayData->elements) {
-      auto iter = entries.find(keySlot);
-      if (iter != entries.end()) {
-        newDict->entries[keySlot] = iter->second;
+      Slot *found = entries.Find(keySlot);
+      if (found != nullptr) {
+        newDict->entries[keySlot] = *found;
       }
     }
     result = Slot::MakeObject(newObj);
@@ -2101,13 +2106,13 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const Slot
     const std::string sep(args[0].GetString()->c_str() ? args[0].GetString()->c_str() : "");
     std::string joined;
     size_t i = 0;
-    for (auto &kv : entries) {
+    entries.ForEach([&](const Slot &key, Slot &val) {
       if (i > 0) {
         joined += sep;
       }
-      joined += ToString(kv.first);
+      joined += ToString(key);
       ++i;
-    }
+    });
     result = Slot::String(stringPool_.StoreUnique(std::move(joined)));
   } else if (method == "toString") {
     std::string dictStr = ToString(Slot::MakeObject(dictObj));
@@ -2491,16 +2496,16 @@ void VM::InternDeep(Object *obj) {
   if (obj->dictData != nullptr) {
     // Re-build dict with interned keys and values
     Dict oldDict = std::move(*obj->dictData);
-    obj->dictData->entries.clear();
-    for (auto &kv : oldDict.entries) {
-      Slot internedKey = kv.first;
+    obj->dictData->entries.Clear();
+    oldDict.entries.ForEach([&](const Slot &key, Slot &val) {
+      Slot internedKey = key;
       if (internedKey.Type() == SlotString && internedKey.GetString()->c_str() != nullptr) {
         internedKey = Slot::String(stringPool_.Intern(internedKey.GetString()->c_str()));
       }
       if (internedKey.Type() == SlotObject && internedKey.GetPtr() != nullptr) {
         InternDeep(static_cast<Object *>(internedKey.GetPtr()));
       }
-      Slot internedVal = kv.second;
+      Slot internedVal = val;
       if (internedVal.Type() == SlotString && internedVal.GetString()->c_str() != nullptr) {
         internedVal = Slot::String(stringPool_.Intern(internedVal.GetString()->c_str()));
       }
@@ -2508,7 +2513,7 @@ void VM::InternDeep(Object *obj) {
         InternDeep(static_cast<Object *>(internedVal.GetPtr()));
       }
       obj->dictData->entries[internedKey] = internedVal;
-    }
+    });
   }
   // Array elements
   if (obj->arrayData != nullptr) {
@@ -2701,11 +2706,11 @@ Slot VM::EvalOrExec(const char *codeStr, Object *globalDict, Object *localDict, 
     Frame *evalFrame = frame_;
     auto addDictEntries = [](Frame *f, Object *dict) {
       if (dict == nullptr || dict->dictData == nullptr) return;
-      for (auto &kv : dict->dictData->entries) {
-        if (kv.first.Type() == SlotString && kv.first.GetString()->c_str() != nullptr) {
-          f->names[kv.first.GetString()->c_str()] = kv.second;
+      dict->dictData->entries.ForEach([&](const Slot &key, Slot &val) {
+        if (key.Type() == SlotString && key.GetString()->c_str() != nullptr) {
+          f->names[key.GetString()->c_str()] = val;
         }
-      }
+      });
     };
     if (localDict != nullptr) addDictEntries(evalFrame, localDict);
     if (globalDict != nullptr && localDict != globalDict) addDictEntries(evalFrame, globalDict);
@@ -5301,7 +5306,7 @@ void VM::InstCallIntrin(ssize_t offset) {
           if (obj->arrayData) {
             resultSlot = Slot::Int(static_cast<ssize_t>(obj->arrayData->elements.size()));
           } else if (obj->dictData) {
-            resultSlot = Slot::Int(static_cast<ssize_t>(obj->dictData->entries.size()));
+            resultSlot = Slot::Int(static_cast<ssize_t>(obj->dictData->entries.Size()));
           } else if (obj->setData) {
             resultSlot = Slot::Int(static_cast<ssize_t>(obj->setData->members.size()));
           } else {
@@ -6883,7 +6888,7 @@ void VM::InstLoadAttr(ssize_t offset) {
         return;
       }
       if (obj->dictData != nullptr) {
-        Slot lenSlot = Slot::Int(static_cast<ssize_t>(obj->dictData->entries.size()));
+        Slot lenSlot = Slot::Int(static_cast<ssize_t>(obj->dictData->entries.Size()));
         CurrentStack().pop_back();
         CurrentStack().emplace_back(lenSlot);
         return;
@@ -7038,7 +7043,7 @@ void VM::InstLoadAttr(ssize_t offset) {
 
   // Handle dict.len specially (dict entries stored in dictData)
   if (attrName == "len" && obj->dictData != nullptr) {
-    Slot lenSlot = Slot::Int(static_cast<ssize_t>(obj->dictData->entries.size()));
+    Slot lenSlot = Slot::Int(static_cast<ssize_t>(obj->dictData->entries.Size()));
     CurrentStack().pop_back();
     CurrentStack().emplace_back(lenSlot);
     LOG_OUT << "Loaded dict len: " << lenSlot.GetInt();
@@ -7290,15 +7295,15 @@ void VM::InstLoadSubscript(ssize_t offset) {
     Object *obj = static_cast<Object *>(entitySlot.GetPtr());
     if (obj->dictData != nullptr) {
       Dict *dict = obj->dictData;
-      auto iter = dict->entries.find(indexSlot);
-      if (iter == dict->entries.end()) {
+      Slot *found = dict->entries.Find(indexSlot);
+      if (found == nullptr) {
         throw RuntimeError("error: dict key not found: " + ToString(indexSlot), GetCurrentFileName(),
                            GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
       }
       CurrentStack().pop_back();  // pop index
       CurrentStack().pop_back();  // pop entity
-      CurrentStack().emplace_back(iter->second);
-      LOG_OUT << "Loaded dict subscript: d[" << ToString(indexSlot) << "] = " << ToString(iter->second);
+      CurrentStack().emplace_back(*found);
+      LOG_OUT << "Loaded dict subscript: d[" << ToString(indexSlot) << "] = " << ToString(*found);
       return;
     }
   }
@@ -7744,18 +7749,16 @@ void VM::InstCallMethod(ssize_t offset) {
       const char *methodStr = methodNameSlot.GetString()->c_str();
       if (methodStr) {
         if (argsSize >= 1 && methodStr == CachedMethodName(3)) {
-          bool found = obj->dictData->entries.find(CurrentStack()[CurrentStack().size() - argsSize]) !=
-                       obj->dictData->entries.end();
+          bool found = obj->dictData->entries.Contains(CurrentStack()[CurrentStack().size() - argsSize]);
           for (size_t i = 0; i < argsSize + 2; ++i) CurrentStack().pop_back();
           Slot result;
-          result = Slot::Bool(found);
           result = Slot::Bool(found);
           CurrentStack().emplace_back(std::move(result));
           return;
         }
         if (argsSize >= 1 && methodStr == CachedMethodName(4)) {
-          auto it = obj->dictData->entries.find(CurrentStack()[CurrentStack().size() - argsSize]);
-          if (it == obj->dictData->entries.end()) {
+          Slot *found = obj->dictData->entries.Find(CurrentStack()[CurrentStack().size() - argsSize]);
+          if (found == nullptr) {
             Slot result;
             if (argsSize >= 2) {
               result = CurrentStack().back();
@@ -7767,7 +7770,7 @@ void VM::InstCallMethod(ssize_t offset) {
             return;
           }
           for (size_t i = 0; i < argsSize + 2; ++i) CurrentStack().pop_back();
-          CurrentStack().emplace_back(it->second);
+          CurrentStack().emplace_back(*found);
           return;
         }
       }
@@ -8181,17 +8184,16 @@ void VM::InstCallMethodImm(ssize_t offset) {
     if (obj->dictData != nullptr) {
       if (methodStr) {
         if (argsSize >= 1 && methodStr == CachedMethodName(3)) {
-          bool found = obj->dictData->entries.find(CurrentStack().back()) != obj->dictData->entries.end();
+          bool found = obj->dictData->entries.Contains(CurrentStack().back());
           for (size_t i = 0; i < argsSize + 1; ++i) CurrentStack().pop_back();
           Slot result;
-          result = Slot::Bool(found);
           result = Slot::Bool(found);
           CurrentStack().emplace_back(std::move(result));
           return;
         }
         if (argsSize >= 1 && methodStr == CachedMethodName(4)) {
-          auto it = obj->dictData->entries.find(CurrentStack().back());
-          if (it == obj->dictData->entries.end()) {
+          Slot *found = obj->dictData->entries.Find(CurrentStack().back());
+          if (found == nullptr) {
             Slot result;
             if (argsSize >= 2) {
               result = CurrentStack().back();
@@ -8203,7 +8205,7 @@ void VM::InstCallMethodImm(ssize_t offset) {
             return;
           }
           for (size_t i = 0; i < argsSize + 1; ++i) CurrentStack().pop_back();
-          CurrentStack().emplace_back(it->second);
+          CurrentStack().emplace_back(*found);
           return;
         }
       }
@@ -8617,7 +8619,7 @@ void VM::InstCallBuiltinMethod(ssize_t offset) {
       Object *obj = static_cast<Object *>(objSlot.GetPtr());
       bool found = false;
       if (obj->dictData) {
-        found = obj->dictData->entries.find(CurrentStack().back()) != obj->dictData->entries.end();
+        found = obj->dictData->entries.Contains(CurrentStack().back());
       } else if (obj->setData) {
         found = obj->setData->members.find(CurrentStack().back()) != obj->setData->members.end();
       } else {
@@ -8641,13 +8643,13 @@ void VM::InstCallBuiltinMethod(ssize_t offset) {
         throw RuntimeError("error: dict.get() called on non-dict object", GetCurrentFileName(), GetCurrentLineno(),
                            GetCurrentColStart(), GetCurrentColLen());
       }
-      auto it = obj->dictData->entries.find(CurrentStack().back());
-      if (it == obj->dictData->entries.end()) {
+      Slot *found = obj->dictData->entries.Find(CurrentStack().back());
+      if (found == nullptr) {
         throw RuntimeError("error: dict.get() key not found: " + ToString(CurrentStack().back()), GetCurrentFileName(),
                            GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
       }
       for (size_t i = 0; i < argsSize + 1; ++i) CurrentStack().pop_back();
-      CurrentStack().emplace_back(it->second);
+      CurrentStack().emplace_back(*found);
       return;
     }
     case BUILTIN_PUT: {
@@ -8691,7 +8693,7 @@ void VM::InstCallBuiltinMethod(ssize_t offset) {
       if (obj->arrayData) {
         len = obj->arrayData->elements.size();
       } else if (obj->dictData) {
-        len = obj->dictData->entries.size();
+        len = obj->dictData->entries.Size();
       } else if (obj->setData) {
         len = obj->setData->members.size();
       } else {
@@ -8712,7 +8714,7 @@ void VM::InstCallBuiltinMethod(ssize_t offset) {
       }
       Object *obj = static_cast<Object *>(objSlot.GetPtr());
       if (obj->dictData) {
-        if (obj->dictData->entries.erase(CurrentStack().back()) == 0) {
+        if (!obj->dictData->entries.Erase(CurrentStack().back())) {
           throw RuntimeError("error: .remove() key not found in dict", GetCurrentFileName(), GetCurrentLineno(),
                              GetCurrentColStart(), GetCurrentColLen());
         }

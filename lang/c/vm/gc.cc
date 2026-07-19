@@ -146,8 +146,7 @@ void GcCollector::TraceObject(GcHeader *obj) {
     case GcType_Object: {
       auto *o = reinterpret_cast<Object *>(obj);
       for (auto it = o->attrs.begin(); it != o->attrs.end(); ++it) {
-        auto [key, val] = *it;
-        TraceSlot(val);
+        TraceSlot(it.Value());
       }
       for (auto &v : o->flatAttrs) {
         TraceSlot(v);
@@ -170,10 +169,8 @@ void GcCollector::TraceObject(GcHeader *obj) {
       break;
     }
     case GcType_Dict: {
-      for (auto &[k, v] : reinterpret_cast<Dict *>(obj)->entries) {
-        TraceSlot(k);
-        TraceSlot(v);
-      }
+      reinterpret_cast<Dict *>(obj)->entries.ForEach(
+        [this](const Slot &key, Slot &value) { this->TraceSlot(key); this->TraceSlot(value); });
       break;
     }
     case GcType_Set: {
@@ -304,18 +301,18 @@ void GcCollector::UnrefChildSlots(GcHeader *obj) {
     }
     case GcType_Dict: {
       auto *d = reinterpret_cast<Dict *>(obj);
-      for (auto &[k, v] : d->entries) {
-        GcHeader *kh = const_cast<Slot &>(k).GcPtr();
-        GcHeader *vh = v.GcPtr();
+      d->entries.ForEach([&](const Slot &key, Slot &value) {
+        GcHeader *kh = const_cast<Slot &>(key).GcPtr();
+        GcHeader *vh = value.GcPtr();
         if (kh != nullptr && kh->type == GcType_String && kh->refcount > 0) {
           --kh->refcount;
         }
         if (vh != nullptr && vh->type == GcType_String && vh->refcount > 0) {
           --vh->refcount;
         }
-        Slot::RawClear(const_cast<Slot &>(k));
-        Slot::RawClear(v);
-      }
+        Slot::RawClear(const_cast<Slot &>(key));
+        Slot::RawClear(value);
+      });
       break;
     }
     case GcType_Set: {
@@ -407,10 +404,10 @@ void GcCollector::ClearChildSlots(GcHeader *obj) {
     }
     case GcType_Dict: {
       auto *d = reinterpret_cast<Dict *>(obj);
-      for (auto &[k, v] : d->entries) {
-        Slot::RawClear(const_cast<Slot &>(k));
-        Slot::RawClear(const_cast<Slot &>(v));
-      }
+      d->entries.ForEach([](const Slot &key, Slot &value) {
+        Slot::RawClear(const_cast<Slot &>(key));
+        Slot::RawClear(value);
+      });
       break;
     }
     case GcType_Set: {

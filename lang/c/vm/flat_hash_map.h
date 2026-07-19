@@ -129,7 +129,8 @@ class FlatHashMap {
       return *this;
     }
     bool operator!=(const Iterator &other) const { return idx_ != other.idx_; }
-    std::pair<const K &, V &> operator*() { return {map_->buckets_[idx_].key, map_->buckets_[idx_].value}; }
+    const K &Key() const { return map_->buckets_[idx_].key; }
+    V &Value() { return map_->buckets_[idx_].value; }
 
    private:
     void AdvancePastEmpty() {
@@ -150,7 +151,8 @@ class FlatHashMap {
       return *this;
     }
     bool operator!=(const ConstIterator &other) const { return idx_ != other.idx_; }
-    std::pair<const K &, const V &> operator*() { return {map_->buckets_[idx_].key, map_->buckets_[idx_].value}; }
+    const K &Key() const { return map_->buckets_[idx_].key; }
+    const V &Value() const { return map_->buckets_[idx_].value; }
 
    private:
     void AdvancePastEmpty() {

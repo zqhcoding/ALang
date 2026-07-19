@@ -234,9 +234,8 @@ struct Slot {
   explicit Slot(uint64_t raw) : data_(raw) {}
 
   ~Slot() {
-    if (!IsNanTagged()) return;
-    if (IsInt()) return;
     uint64_t tag = data_ & kTopMask;
+    if (tag == kTagInt || tag < kTagHigh) return;
     switch (tag) {
       case kTagObject:
       case kTagString:
@@ -268,9 +267,8 @@ struct Slot {
   }
 
   Slot(const Slot &other) : data_(other.data_) {
-    if (!IsNanTagged()) return;
-    if (IsInt()) return;
     uint64_t tag = data_ & kTopMask;
+    if (tag == kTagInt || tag < kTagHigh) return;
     switch (tag) {
       case kTagObject:
       case kTagString:
@@ -307,6 +305,14 @@ struct Slot {
 
   Slot &operator=(const Slot &other) {
     if (this == &other) return *this;
+    uint64_t oldTag = data_ & kTopMask;
+    uint64_t newTag = other.data_ & kTopMask;
+    if (oldTag == kTagInt || oldTag < kTagHigh) {
+      if (newTag == kTagInt || newTag < kTagHigh) {
+        data_ = other.data_;
+        return *this;
+      }
+    }
     this->~Slot();
     new (this) Slot(other);
     return *this;
@@ -314,6 +320,15 @@ struct Slot {
 
   Slot &operator=(Slot &&other) noexcept {
     if (this == &other) return *this;
+    uint64_t oldTag = data_ & kTopMask;
+    uint64_t newTag = other.data_ & kTopMask;
+    if (oldTag == kTagInt || oldTag < kTagHigh) {
+      if (newTag == kTagInt || newTag < kTagHigh) {
+        data_ = other.data_;
+        other.data_ = kTagMisc;
+        return *this;
+      }
+    }
     this->~Slot();
     new (this) Slot(std::move(other));
     return *this;
@@ -657,16 +672,16 @@ struct Array {
 };
 
 // Dict: hash table storage with heterogeneous Slot keys (preserves type)
-struct Dict {
-  GcHeader header;  // GC header (MUST be first field)
-  std::unordered_map<Slot, Slot, SlotHash, SlotEqual> entries;
-};
+ struct Dict {
+   GcHeader header;  // GC header (MUST be first field)
+   FlatHashMap<Slot, Slot, SlotHash, SlotEqual> entries;
+ };
 
-// Set: hash set with heterogeneous Slot members (preserves type)
-struct Set {
-  GcHeader header;  // GC header (MUST be first field)
-  std::unordered_set<Slot, SlotHash, SlotEqual> members;
-};
+ // Set: hash set with heterogeneous Slot members (preserves type)
+ struct Set {
+   GcHeader header;  // GC header (MUST be first field)
+   std::unordered_set<Slot, SlotHash, SlotEqual> members;
+ };
 
 // Object instance: stores attributes and reference to class definition
 struct WaitGroupData {
