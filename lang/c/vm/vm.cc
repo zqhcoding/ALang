@@ -5017,7 +5017,7 @@ void VM::InstCallIntrin(ssize_t offset) {
 
           if (keySlot.Type() == SlotInt || keySlot.Type() == SlotFloat || keySlot.Type() == SlotBool ||
               keySlot.Type() == SlotString || keySlot.Type() == SlotObject || keySlot.Type() == SlotException) {
-            dictData->entries[keySlot] = valSlot;
+            dictData->entries.Insert(keySlot, valSlot);
           } else {
             throw RuntimeError("error: dict key must be int, float, bool, string, or object", GetCurrentFileName(),
                                GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
@@ -8663,7 +8663,7 @@ void VM::InstCallBuiltinMethod(ssize_t offset) {
                            GetCurrentColStart(), GetCurrentColLen());
       }
       // Stack: [..., obj, key, val] with val on top
-      obj->dictData->entries[*(CurrentStack().rbegin() + 1)] = CurrentStack().back();
+      obj->dictData->entries.Insert(*(CurrentStack().rbegin() + 1), CurrentStack().back());
       for (size_t i = 0; i < argsSize + 1; ++i) CurrentStack().pop_back();
       CurrentStack().emplace_back(Slot::MakeObject(obj));
       return;
