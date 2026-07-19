@@ -1,7 +1,7 @@
 #!/bin/bash
 # A-Lang Performance Benchmark Suite
 # Compares A-Lang performance against Python, C, C++, Java, Go, and Bun/TS across multiple dimensions.
-# Usage: bash benchmark/run.sh
+# Usage: bash benchmark/run.sh [--alang-only]
 set -e
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -60,6 +60,13 @@ done
 # Temp directory for all compiled artifacts (C/C++/Go/Java binaries and class files)
 BUILD_TMPDIR=$(mktemp -d)
 trap "rm -rf '$BUILD_TMPDIR'" EXIT
+
+ALANG_ONLY=false
+case "${1:-}" in
+  --alang-only) ALANG_ONLY=true ;;
+  "") ;;
+  *) echo "Unknown option: $1"; echo "Usage: $0 [--alang-only]"; exit 1 ;;
+esac
 
 # Compile C/C++ benchmarks with -O3
 compile_native() {
@@ -194,15 +201,19 @@ if ! command -v bc &> /dev/null; then
     exit 1
 fi
 
-if ! command -v bun &> /dev/null; then
-    echo "ERROR: 'bun' command not found (needed for TS+Bun benchmarks)"
-    echo "Please install bun: curl -fsSL https://bun.sh/install | bash"
-    exit 1
+if ! $ALANG_ONLY; then
+  if ! command -v bun &> /dev/null; then
+      echo "ERROR: 'bun' command not found (needed for TS+Bun benchmarks)"
+      echo "Please install bun: curl -fsSL https://bun.sh/install | bash"
+      exit 1
+  fi
 fi
 
-compile_native
-compile_java
-compile_go
+if ! $ALANG_ONLY; then
+  compile_native
+  compile_java
+  compile_go
+fi
 
 # Compare two float strings within tolerance
 float_eq() {
@@ -224,6 +235,10 @@ float_eq() {
 echo ""
 echo "Verifying benchmark outputs..."
 echo "---------------------------------------------"
+
+if $ALANG_ONLY; then
+  echo "  (skipped in --alang-only mode)"
+else
 
 ALL_CORRECT=true
 for bench in "${ALL_BENCHES[@]}"; do
@@ -272,6 +287,7 @@ if [ "$ALL_CORRECT" != "true" ]; then
     exit 1
 fi
 echo "✓ All outputs match reference."
+fi  # end ! $ALANG_ONLY
 echo ""
 
 echo "==============================================="
@@ -285,7 +301,12 @@ echo "Running benchmarks ($WARMUP warmup + $RUNS measured, reporting median)..."
 
 for bench in "${ALL_BENCHES[@]}"; do
     tout=$( get_timeout "$bench" )
-    for lang in "C" "C++" "Java" "Go" "Python" "TS+Bun" "A-Lang"; do
+    if $ALANG_ONLY; then
+        LANGS=("A-Lang")
+    else
+        LANGS=("C" "C++" "Java" "Go" "Python" "TS+Bun" "A-Lang")
+    fi
+    for lang in "${LANGS[@]}"; do
         [ "$lang" = "Java" ] && [ "$JAVA_AVAILABLE" != "true" ] && continue
         [ "$lang" = "Go" ] && [ "$GO_AVAILABLE" != "true" ] && continue
         echo -n "  $bench/$lang... "
@@ -295,9 +316,20 @@ for bench in "${ALL_BENCHES[@]}"; do
     done
 done
 
-echo ""
-echo "==============================================="
-echo "  Performance Comparison Results"
+if $ALANG_ONLY; then
+  echo ""
+  echo "==============================================="
+  echo "  A-Lang Performance Results"
+  echo "==============================================="
+  echo ""
+  for bench in "${ALL_BENCHES[@]}"; do
+    al_ms=${RESULTS["$bench,A-Lang"]}
+    echo "  $bench: ${al_ms} ms"
+  done
+else
+  echo ""
+  echo "==============================================="
+  echo "  Performance Comparison Results"
 echo "==============================================="
 echo ""
 
@@ -423,6 +455,7 @@ for bench in "${ALL_BENCHES[@]}"; do
     fi
     echo "$summary"
 done
+fi  # end ! $ALANG_ONLY (report)
 
 echo ""
 echo "Benchmark completed at $(date)"
