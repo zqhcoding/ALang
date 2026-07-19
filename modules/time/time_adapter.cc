@@ -22,8 +22,8 @@ LangSlot TimeTimeMs(LangModuleApi *api, LangSlot *args, int argc) {
 
 LangSlot TimeTimeNs(LangModuleApi *api, LangSlot *args, int argc) {
   auto now = std::chrono::system_clock::now();
-  auto ns = std::chrono::duration_cast<std::chrono::nanoseconds>(now.time_since_epoch()).count();
-  return api->MakeInt(static_cast<long>(ns));
+  double ns = static_cast<double>(std::chrono::duration_cast<std::chrono::nanoseconds>(now.time_since_epoch()).count());
+  return api->MakeFloat(ns);
 }
 
 // Timer callback for lang::EventLoop mode — called when timer expires, resumes coroutine

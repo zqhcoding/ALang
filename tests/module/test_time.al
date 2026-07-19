@@ -16,13 +16,13 @@ assert(ms > 0)
 assert(ms > t * 1000 - 5000)
 assert(ms < t * 1000 + 5000)
 
-# ── timeNs() returns int, ~1000000x timeMs() ──
+# ── timeNs() returns float, ~1000000x timeMs() ──
 ns = time.timeNs()
-assert(type(ns).name == "int")
+assert(type(ns).name == "float")
 assert(ns > 0)
 
-assert(ns > ms * 1000000 - 5000000000)
-assert(ns < ms * 1000000 + 5000000000)
+assert(ns > ms * 1000000.0 - 5000000000.0)
+assert(ns < ms * 1000000.0 + 5000000000.0)
 
 # ── clock() returns monotonic float ──
 c = time.clock()

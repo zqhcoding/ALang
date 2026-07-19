@@ -179,6 +179,8 @@ hex3 = 0Xff          # 大写 X、小写字母皆可
 hex4 = 0xDEADBEEF    # 3735928559
 ```
 
+> **⚠️ 整数范围限制：** `int` 类型使用 NaN-boxing 编码，有效位数为 **48 位有符号**，取值范围 **[-2^47, 2^47-1]**（约 **-1.4×10¹⁴ ~ +1.4×10¹⁴**）。超出此范围的大整数运算（如 `ms * 1000000` 计算纳秒）会截断为低 48 位，导致符号位翻转。如需更大范围请使用 `float`。
+
 ### 2.2 浮点数字面量
 
 支持标准浮点数格式。
@@ -4938,7 +4940,7 @@ import time
 |------|------|------|
 | `time.time()` | `() -> float` | 返回当前时间戳（秒，Unix epoch） |
 | `time.timeMs()` | `() -> int` | 返回当前时间戳（毫秒，Unix epoch） |
-| `time.timeNs()` | `() -> int` | 返回当前时间戳（纳秒） |
+| `time.timeNs()` | `() -> float` | 返回当前时间戳（纳秒，float 表示，支持大范围） |
 | `time.sleep(delay)` | `(int|float) -> void` | 休眠；int=毫秒，float=秒 |
 | `time.strftime(format, timestamp)` | `(str, float) -> str` | 格式化时间戳为字符串 |
 | `time.localTime(timestamp)` | `(float) -> dict` | 转换为本地时间字典 |
@@ -7505,52 +7507,65 @@ struct InstCall {
 
 ### 22.3 值表示（Slot）
 
-ALang 的所有运行时值使用 **带标签的联合体（Tagged Union）** 表示，称为 `Slot`。
+ALang 的所有运行时值使用 **NaN-boxing** 编码，将类型标签嵌入 IEEE 754 双精度浮点数的 NaN 尾数位中，整个 Slot 仅占 **8 字节**。
 
-```c
-enum SlotType {
-  SlotInvalid, SlotFunction, SlotGraph, SlotClass, SlotModule,
-  SlotObject, SlotBool, SlotInt, SlotFloat, SlotString, SlotPtr,
-  SlotTensor, SlotVoid, SlotOps, SlotIntrinsic, SlotTypeType,
-  SlotCoro, SlotNativeFunc, SlotException, SlotNativeClass,
-  SlotEnd
-};
-
-struct Slot {
-  SlotType type;                          // 类型标签（4 字节）
-  union {                                 // 主值联合体（8 字节）
-    void *addr;       // SlotObject/Function/Module/等
-    size_t offset;    // SlotGraph/Class
-    bool bool_;       // SlotBool
-    ssize_t int_;     // SlotInt
-    double float_;    // SlotFloat
-    const char *str_; // SlotString/SlotTypeType
-    ops::Op op;       // SlotOps
-    intrinsic::IntrinsicType intr;  // SlotIntrinsic
-  } value;
-  union {                                 // 扩展值联合体（16 字节）
-    void *tensor_;              // SlotTensor: ALTensor 指针
-    GcString *gcStr_;           // SlotString/SlotTypeType: GC 管理字符串
-    struct {
-      void *module_;            // SlotFunction/Graph/Class: 模块 Object 指针
-      Upvalue **upvalues_;      // SlotFunction: upvalue 指针数组
-    } funcExt_;
-    struct {
-      void *api_;               // SlotNativeFunc: LangModuleApi 指针
-      int argCount_;            // SlotNativeFunc: 声明参数数量
-    } nativeExt_;
-  } ext;
-};
+```cpp
+// Slot 使用 uint64_t 存储值 + 类型标签（8 字节）
+// 高 16 位（bits 48-63）= 类型标签
+// 低 48 位（bits 0-47）= 值数据（或指针）
+//
+// Int 编码（kTagInt = 0xFFFC << 48）:
+//   值 = 48 位有符号整数（补码），范围 [-2^47, 2^47-1] ≈ [-1.4e14, 1.4e14]
+//
+// Double 编码:
+//   当值是一个规范 NaN（IEEE 754 NaN + 高 16 位为 kTagInt 等已知标签）时，
+//   解码为 Int/Object/等类型；否则直接按 IEEE 754 双精度浮点解释
+//
+// Object/Ptr 编码（kTagObject = 0xFFF1 << 48）:
+//   低 48 位 = 对齐的对象指针（实际地址 >> 3 后编码）
 ```
 
-**sizeof(Slot) ≈ 32 字节**（4 字节 type + 4 字节 padding + 8 字节 value + 16 字节 ext）。
+**Nan-boxing 布局：**
+
+```
+ 63  62  61  60  59  58  57  56  55  54  53  52  51  50  49  48  47 --- 0
++---+---+---+---+---+---+---+---+---+---+---+---+---+---+---+---+---------+
+| 标签 (16 bits) ...                                                      |
++------------------------------------------------------------------+------+
+                                                                    ^ 值/指针
+```
+
+**`kTagInt` = `0xFFFC << 48`** — 整数标签。值为 48 位有符号整数（补码编码）。
+**`kTagObject` = `0xFFF1 << 48`** — 对象指针。值为右移 3 位的对齐指针，解码时左移 3 位。
+
+**整数范围限制：**
+
+由于 NaN-boxing 中整数仅使用低 48 位编码（bit 47 为符号位），`int` 类型可表示的取值范围为：
+
+$$-2^{47} \leq n \leq 2^{47}-1 \quad (\approx -1.4 \times 10^{14} \text{ ~ } 1.4 \times 10^{14})$$
+
+超出此范围的大整数运算（如纳秒级时间戳、大规模乘法等）会截断为低 48 位，产生不可预期的符号位翻转。如需表示更大范围的整数，请使用 `float` 类型（IEEE 754 双精度，53 位有效数字）。
+
+**类型标签表：**
+
+| 标签值 (bits 48-63) | Slot 类型 | 值域（bits 0-47） |
+|---------------------|-----------|-------------------|
+| `0xFFFC` | SlotInt | 48 位有符号整数 [-2^47, 2^47-1] |
+| `0xFFF1` | SlotObject (指针) | 对齐地址 >> 3 |
+| `0xFFF2` | SlotString | GcString 指针 >> 3 |
+| `0xFFF3` | SlotTypeType | Interned 类型名 >> 3 |
+| `0xFFF4` | SlotFunction | Code */
+| `0xFFF5` | SlotModule | Object* >> 3 |
+| `0xFFFE` | SlotPtr | 原始指针 >> 3 |
+| 非 NaN | SlotFloat | IEEE 754 double（低 52 位为尾数） |
+| 规范 NaN | SlotBool / void / etc | 尾数区分子类型 |
 
 **设计要点：**
 
-- **非 NaN-boxing**：Slot 使用显式标签 + 联合体，而非将类型信息编码在浮点数的 NaN 位中。优点是实现简洁、可读性好；缺点是每个值占用 32 字节而非 8 字节，cache 效率较低
+- **NaN-boxing**：Slot 仅 8 字节，利用 IEEE 754 NaN 的尾数区编码非浮点类型。缓存效率高、值传递开销小
+- **整数范围 48-bit**：大部分场景（数组索引、计数器、常规数学运算）足够，极大值用 float 代替
 - **GC 引用计数**：Slot 的拷贝构造/析构函数自动调用 `GcRef`/`GcUnref` 管理 GC 对象的引用计数
-- **字符串双指针**：`SlotString` 同时存储 `value.str_`（原始 `const char*`）和 `ext.gcStr_`（`GcString*` GC 管理指针），允许快速 `const char*` 访问同时保持 GC 可追踪性
-- **公共 API 简化**：外部 C API 使用 16 字节的 `LangSlot`（不含 ext 联合体），与内部 32 字节 `Slot` 通过 `ConvertVmSlotToAlangSlot`/`ConvertAlangSlotToVmSlot` 双向转换
+- **公共 API**：外部 C API 使用 16 字节的 `LangSlot`（显式标签+联合体），与内部 8 字节 `Slot` 通过 `ConvertVmSlotToAlangSlot`/`ConvertAlangSlotToVmSlot` 双向转换
 
 ### 22.4 堆栈帧（Frame）
 
