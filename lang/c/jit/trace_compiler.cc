@@ -169,20 +169,21 @@ void TraceCompiler::EmitPrologue() {
 
 void TraceCompiler::EmitTypeGuard(const IrNode &node) {
   int32_t dataOff = VarDataOffset(node.localIndex);
-  uint64_t expectedTag = JitSlotTypeToNanTag(node.expectedSlotType);
 
   X86Emitter::Reg tmpReg = X86Emitter::R11;
   emitter_.EmitMovRegMem(tmpReg, X86Emitter::RBX, dataOff);
-  emitter_.EmitMovRegImm64(X86Emitter::RAX, lang::vm::Slot::kTopMask);
-  emitter_.EmitAndRegReg(tmpReg, X86Emitter::RAX);
+  emitter_.EmitShrRegImm8(tmpReg, 48);
 
   if (node.expectedSlotType == JitSlotFloat) {
-    emitter_.EmitCmpRegImm64(tmpReg, lang::vm::Slot::kTagHigh);
+    uint32_t tagHigh16 = static_cast<uint32_t>(lang::vm::Slot::kTagHigh >> 48);
+    emitter_.EmitCmpRegImm32(tmpReg, static_cast<int32_t>(tagHigh16));
     size_t patchOffset = emitter_.CurrentOffset() + 2;
     emitter_.EmitJcc(0x03, 0);
     guardPatches_.push_back({patchOffset, node.exitId});
   } else {
-    emitter_.EmitCmpRegImm64(tmpReg, expectedTag);
+    uint64_t expectedTag = JitSlotTypeToNanTag(node.expectedSlotType);
+    uint32_t tag16 = static_cast<uint32_t>(expectedTag >> 48);
+    emitter_.EmitCmpRegImm32(tmpReg, static_cast<int32_t>(tag16));
     size_t patchOffset = emitter_.CurrentOffset() + 2;
     emitter_.EmitJcc(0x05, 0);
     guardPatches_.push_back({patchOffset, node.exitId});
@@ -405,7 +406,12 @@ void TraceCompiler::CompileNode(const IrNode &node, size_t nodeIndex) {
 
 void TraceCompiler::CompileLoadConstInt(const IrNode &node, IrRef result) {
   X86Emitter::Reg dst = AllocGpReg(result);
-  emitter_.EmitMovRegImm64(dst, static_cast<uint64_t>(node.constIntVal));
+  int64_t val = node.constIntVal;
+  if (val >= 0 && val <= INT32_MAX) {
+    emitter_.EmitMovRegImm32(dst, static_cast<uint32_t>(val));
+  } else {
+    emitter_.EmitMovRegImm64(dst, static_cast<uint64_t>(val));
+  }
 }
 
 void TraceCompiler::CompileLoadConstFloat(const IrNode &node, IrRef result) {
