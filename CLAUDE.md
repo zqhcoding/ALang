@@ -628,3 +628,7 @@ This avoids the severe performance cost and interference of re-running expensive
 
 **Known failures:**
 - `gc/mem_suite` → `stress_heavy`: FAIL_LEAK (Memory growing steadily: 52.98 -> 49.32kB/sample, 12666kB not released)
+
+## Temp Directory Policy
+
+- `/tmp/opencode` is pre-approved for external directory access. The agent may freely use `/tmp` (or `/tmp/opencode`) for temporary files, build artifacts, and intermediate data without requesting user permission.

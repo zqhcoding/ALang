@@ -57,14 +57,18 @@ for dir in "$SCRIPT_DIR"/*/; do
     done
 done
 
+# Temp directory for all compiled artifacts (C/C++/Go/Java binaries and class files)
+BUILD_TMPDIR=$(mktemp -d)
+trap "rm -rf '$BUILD_TMPDIR'" EXIT
+
 # Compile C/C++ benchmarks with -O3
 compile_native() {
-    echo "Compiling native benchmarks..."
+    echo "Compiling native benchmarks to $BUILD_TMPDIR..."
     for bench in "${ALL_BENCHES[@]}"; do
         subdir="${bench%%/*}"
         name="${bench#*/}"
-        gcc -O3 -o "$SCRIPT_DIR/$subdir/${name}_c" "$SCRIPT_DIR/$subdir/${name}.c"
-        g++ -O3 -o "$SCRIPT_DIR/$subdir/${name}_cpp" "$SCRIPT_DIR/$subdir/${name}.cpp"
+        gcc -O3 -o "$BUILD_TMPDIR/${subdir}_${name}_c" "$SCRIPT_DIR/$subdir/${name}.c"
+        g++ -O3 -o "$BUILD_TMPDIR/${subdir}_${name}_cpp" "$SCRIPT_DIR/$subdir/${name}.cpp"
     done
     echo "Done."
 }
@@ -87,11 +91,11 @@ compile_java() {
         return
     fi
     JAVA_AVAILABLE=true
-    echo "Compiling Java benchmarks..."
+    echo "Compiling Java benchmarks to $BUILD_TMPDIR..."
     for bench in "${ALL_BENCHES[@]}"; do
         subdir="${bench%%/*}"
         name="${bench#*/}"
-        $JAVAC_CMD -d "$SCRIPT_DIR/$subdir" "$SCRIPT_DIR/$subdir/${name}.java" 2>&1
+        $JAVAC_CMD -d "$BUILD_TMPDIR" "$SCRIPT_DIR/$subdir/${name}.java" 2>&1
     done
     echo "Done."
 }
@@ -100,11 +104,11 @@ compile_go() {
     GO_AVAILABLE=false
     if command -v go &> /dev/null; then
         GO_AVAILABLE=true
-        echo "Compiling Go benchmarks..."
+        echo "Compiling Go benchmarks to $BUILD_TMPDIR..."
         for bench in "${ALL_BENCHES[@]}"; do
             subdir="${bench%%/*}"
             name="${bench#*/}"
-            go build -o "$SCRIPT_DIR/$subdir/${name}_go" "$SCRIPT_DIR/$subdir/${name}.go"
+            go build -o "$BUILD_TMPDIR/${subdir}_${name}_go" "$SCRIPT_DIR/$subdir/${name}.go"
         done
         echo "Done."
     else
@@ -144,13 +148,15 @@ get_cmd() {
     local subdir="${bench%%/*}"
     local name="${bench#*/}"
     case "$lang" in
-        C)       echo "$SCRIPT_DIR/$subdir/${name}_c" ;;
-        C++)     echo "$SCRIPT_DIR/$subdir/${name}_cpp" ;;
-        Go)      echo "$SCRIPT_DIR/$subdir/${name}_go" ;;
+        C)       echo "$BUILD_TMPDIR/${subdir}_${name}_c" ;;
+        C++)     echo "$BUILD_TMPDIR/${subdir}_${name}_cpp" ;;
+        Go)      echo "$BUILD_TMPDIR/${subdir}_${name}_go" ;;
         Python)  echo "python3 $SCRIPT_DIR/$subdir/${name}.py" ;;
         TS+Bun)  echo "bun run $SCRIPT_DIR/$subdir/${name}.ts" ;;
         A-Lang)  echo "$ALANG_BIN --bytecode-cache=disable $SCRIPT_DIR/$subdir/${name}.al" ;;
-        Java)    echo "java -cp $SCRIPT_DIR/$subdir $name" ;;
+        Java)    echo "java -cp $BUILD_TMPDIR $name" ;;
+
+
     esac
 }
 
@@ -420,10 +426,3 @@ done
 
 echo ""
 echo "Benchmark completed at $(date)"
-
-for bench in "${ALL_BENCHES[@]}"; do
-    subdir="${bench%%/*}"
-    name="${bench#*/}"
-    rm -f "$SCRIPT_DIR/$subdir/${name}_c" "$SCRIPT_DIR/$subdir/${name}_cpp" "$SCRIPT_DIR/$subdir/${name}_go"
-    rm -f "$SCRIPT_DIR/$subdir/${name}.class"
-done
