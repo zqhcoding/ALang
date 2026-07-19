@@ -33,8 +33,9 @@ struct TraceCompiler {
   std::vector<GuardPatchInfo> guardPatches_;
   size_t loopBackPatchOffset_;
   bool compileFailed_;
+  bool jitDump_;
 
-  explicit TraceCompiler(Trace &trace);
+  explicit TraceCompiler(Trace &trace, bool jitDump = false);
 
   uint8_t *Compile();
 

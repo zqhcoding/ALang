@@ -44,6 +44,8 @@ static struct argp_option options[] = {
    "Enable module bytecode cache (default: enabled). Use --bytecode-cache=disable to disable"},
   {"jit", 'j', "<ENABLED>", 0,
    "Enable JIT compilation (default: enabled). Use --jit=disable to disable"},
+  {"jit-dump", 4, 0, 0,
+   "Dump JIT compiled machine code to stderr (hex bytes) for debugging"},
   {"from-cache", 'f', 0, 0, "Run from .alc bytecode cache without source files"},
   {"bundle", 'B', 0, 0, "Create .alb bundle directory from compiled program"},
   {"bundle-output", 3, "<DIR>", 0, "Output bundle directory path (used with --bundle)"},
@@ -93,6 +95,10 @@ static error_t ParseOption(int key, char *arg, struct argp_state *state) {
 
     case 'j':
       arguments->jitEnabled = strcmp(arg, "disable") == 0 || strcmp(arg, "0") == 0 ? false : true;
+      break;
+
+    case 4:
+      arguments->jitDump = true;
       break;
 
     case 'f':
@@ -210,6 +216,7 @@ struct arguments GetOptions(int argc, char **argv) {
   arguments.createBundle = false;
   arguments.bundleOutput = nullptr;
   arguments.jitEnabled = true;
+  arguments.jitDump = false;
 
   int boundary = FindArgBoundary(argc, argv);
 

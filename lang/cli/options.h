@@ -37,6 +37,7 @@ struct arguments {
   bool createBundle;
   const char *bundleOutput;
   bool jitEnabled;
+  bool jitDump;
 };
 
 struct arguments GetOptions(int argc, char **argv);

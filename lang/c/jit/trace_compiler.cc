@@ -42,8 +42,9 @@ static const X86Emitter::XmmReg kXmmRegPool[] = {
   X86Emitter::XMM5, X86Emitter::XMM8, X86Emitter::XMM9, X86Emitter::XMM10, X86Emitter::XMM11,
 };
 
-TraceCompiler::TraceCompiler(Trace &trace)
-    : trace_(trace), nativeCode_(), emitter_(nativeCode_), nextGpReg_(0), nextXmmReg_(0), compileFailed_(false) {}
+TraceCompiler::TraceCompiler(Trace &trace, bool jitDump)
+    : trace_(trace), nativeCode_(), emitter_(nativeCode_), nextGpReg_(0), nextXmmReg_(0), compileFailed_(false),
+      jitDump_(jitDump) {}
 
 X86Emitter::Reg TraceCompiler::AllocGpReg(IrRef ref) {
   auto it = irRefToGpReg_.find(ref.id);
@@ -138,12 +139,14 @@ uint8_t *TraceCompiler::Compile() {
   trace_.nativeCodeSize = nativeCodeSize;
   trace_.nativeEntryOffset = 0;
   trace_.isCompiled = true;
-  fprintf(stderr, "JIT code at %p, size=%zu:\n", mem, nativeCodeSize);
-  for (size_t i = 0; i < nativeCodeSize; i++) {
-    if (i > 0 && i % 16 == 0) fprintf(stderr, "\n");
-    fprintf(stderr, "%02x ", static_cast<uint8_t>(nativeCode_[i]));
+  if (jitDump_) {
+    fprintf(stderr, "JIT code at %p, size=%zu:\n", mem, nativeCodeSize);
+    for (size_t i = 0; i < nativeCodeSize; i++) {
+      if (i > 0 && i % 16 == 0) fprintf(stderr, "\n");
+      fprintf(stderr, "%02x ", static_cast<uint8_t>(nativeCode_[i]));
+    }
+    fprintf(stderr, "\n");
   }
-  fprintf(stderr, "\n");
 
   return trace_.nativeCode + trace_.nativeEntryOffset;
 }

@@ -1311,6 +1311,8 @@ class VM {
   void SetScriptFilename(const std::string &fn) { scriptFilename_ = fn; }
   void SetJitEnabled(bool enabled) { jitEnabled_ = enabled; }
   bool IsJitEnabled() const { return jitEnabled_; }
+  void SetJitDump(bool enabled) { jitDump_ = enabled; }
+  bool IsJitDump() const { return jitDump_; }
 
   int GetCurrentLineno() {
     if (frame_ != nullptr && frame_->pc > 0 && frame_->pc <= insts().size()) {
@@ -1586,6 +1588,7 @@ class VM {
 
   // === JIT (Just-In-Time Compilation) ===
   bool jitEnabled_{true};
+  bool jitDump_{false};
   std::unordered_map<uint64_t, uint32_t> hotCounters_;
   static constexpr uint32_t kHotThreshold = 1000;
   std::unordered_map<uint64_t, jit::Trace *> jitTraceCache_;

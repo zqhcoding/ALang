@@ -494,6 +494,7 @@ int main(int argc, char **argv) {
     vm.SetScriptOpts(args.scriptOpts);
     vm.SetScriptFilename(vmFilename);
     vm.SetJitEnabled(args.jitEnabled);
+    vm.SetJitDump(args.jitDump);
     auto tVmConstructEnd = std::chrono::high_resolution_clock::now();
     vm.Run();
     auto tVmRunEnd = std::chrono::high_resolution_clock::now();

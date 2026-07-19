@@ -9343,7 +9343,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
             // Only finalize trace when Jump goes back to the loop header that started recording
             jitRecording_ = false;
             jit::Trace *trace = new jit::Trace(jitRecorder_->Finish());
-            jit::TraceCompiler compiler(*trace);
+            jit::TraceCompiler compiler(*trace, jitDump_);
             uint8_t *nativeCode = compiler.Compile();
             if (nativeCode != nullptr) {
               uint64_t key = JitHotKey(trace->codeIndex, trace->loopStartPc);
