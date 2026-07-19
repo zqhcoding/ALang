@@ -172,7 +172,7 @@ class FlatHashMap {
  private:
   static constexpr uint8_t kStateEmpty = 0;
   static constexpr uint8_t kStateOccupied = 1;
-  static constexpr size_t kInitialCapacity = 8;
+  static constexpr size_t kInitialCapacity = 32;
 
   struct Bucket {
     uint8_t state{kStateEmpty};
@@ -419,7 +419,7 @@ class FlatHashSet {
  private:
   static constexpr uint8_t kStateEmpty = 0;
   static constexpr uint8_t kStateOccupied = 1;
-  static constexpr size_t kInitialCapacity = 8;
+  static constexpr size_t kInitialCapacity = 32;
 
   struct Bucket {
     uint8_t state{kStateEmpty};
