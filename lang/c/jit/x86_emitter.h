@@ -69,6 +69,9 @@ struct X86Emitter {
   void EmitOrRegImm32(Reg dst, uint32_t imm);
   void EmitOrRegReg(Reg dst, Reg src);
 
+  void EmitShlRegImm8(Reg dst, uint8_t imm);
+  void EmitSarRegImm8(Reg dst, uint8_t imm);
+
   void EmitAddRegImm32(Reg dst, int32_t imm);
   void EmitSubRegImm32(Reg dst, int32_t imm);
   void EmitImulRegImm32(Reg dst, int32_t imm);

@@ -424,13 +424,8 @@ void TraceCompiler::CompileLoadLocal(const IrNode &node, IrRef result) {
   if (node.resultType == IR_INT) {
     X86Emitter::Reg dst = AllocGpReg(result);
     emitter_.EmitMovRegMem(dst, X86Emitter::RBX, dataOff);
-    emitter_.EmitMovRegImm64(X86Emitter::R11, lang::vm::Slot::kPtrMask);
-    emitter_.EmitAndRegReg(dst, X86Emitter::R11);
-    emitter_.EmitMovRegImm64(X86Emitter::R11, lang::vm::Slot::kIntSignBit);
-    emitter_.EmitTestRegReg(dst, X86Emitter::R11);
-    emitter_.EmitJcc(0x04, 13);
-    emitter_.EmitMovRegImm64(X86Emitter::R11, lang::vm::Slot::kTopMask);
-    emitter_.EmitOrRegReg(dst, X86Emitter::R11);
+    emitter_.EmitShlRegImm8(dst, 16);
+    emitter_.EmitSarRegImm8(dst, 16);
   } else if (node.resultType == IR_BOOL) {
     X86Emitter::Reg dst = AllocGpReg(result);
     emitter_.EmitMovRegMem(dst, X86Emitter::RBX, dataOff);
@@ -872,17 +867,10 @@ void TraceCompiler::CompileLoadSubscriptInt(const IrNode &node, IrRef result) {
   // Add slotDataOff (0 for NaN-boxed slots)
   emitter_.EmitAddRegImm32(resultReg, static_cast<int32_t>(offs.slotDataOff));
 
-  // Load the NaN-boxed slot data
+  // Load the NaN-boxed slot data and decode int with shift trick
   emitter_.EmitMovRegMem(resultReg, resultReg, 0);
-  // Extract int payload: mask with kPtrMask
-  emitter_.EmitMovRegImm64(X86Emitter::R11, lang::vm::Slot::kPtrMask);
-  emitter_.EmitAndRegReg(resultReg, X86Emitter::R11);
-  // Sign-extend if kIntSignBit is set
-  emitter_.EmitMovRegImm64(X86Emitter::R11, lang::vm::Slot::kIntSignBit);
-  emitter_.EmitTestRegReg(resultReg, X86Emitter::R11);
-  emitter_.EmitJcc(0x04, 13);
-  emitter_.EmitMovRegImm64(X86Emitter::R11, lang::vm::Slot::kTopMask);
-  emitter_.EmitOrRegReg(resultReg, X86Emitter::R11);
+  emitter_.EmitShlRegImm8(resultReg, 16);
+  emitter_.EmitSarRegImm8(resultReg, 16);
 }
 
 void TraceCompiler::CompileLoadSubscriptFloat(const IrNode &node, IrRef result) {

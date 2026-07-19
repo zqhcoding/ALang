@@ -123,6 +123,20 @@ void X86Emitter::EmitOrRegReg(Reg dst, Reg src) {
   EmitByte(ModRM(3, src, dst));
 }
 
+void X86Emitter::EmitShlRegImm8(Reg dst, uint8_t imm) {
+  EmitRexW(true, false, false, dst >= 8);
+  EmitByte(0xC1);
+  EmitByte(ModRM(3, 4, dst));
+  EmitByte(imm);
+}
+
+void X86Emitter::EmitSarRegImm8(Reg dst, uint8_t imm) {
+  EmitRexW(true, false, false, dst >= 8);
+  EmitByte(0xC1);
+  EmitByte(ModRM(3, 7, dst));
+  EmitByte(imm);
+}
+
 void X86Emitter::EmitAddRegImm32(Reg dst, int32_t imm) {
   EmitRexW(true, false, false, dst >= 8);
   EmitByte(0x81);
