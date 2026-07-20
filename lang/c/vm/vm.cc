@@ -9873,15 +9873,16 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
     frameStack_.clear();
   } else {
     // Save frames from frameStack_ into hf->stack
+    size_t targetDepth = std::min(frameDepth_, frameStack_.size());
     hf->stack.clear();
-    if (frameDepth_ > frameStack_.size()) {
-      frameDepth_ = frameStack_.size();
-    }
-    for (size_t i = 0; i < frameDepth_; ++i) {
+    for (size_t i = 0; i < targetDepth; ++i) {
       hf->stack.push_back(std::move(frameStack_[i]));
     }
-    hf->stack.resize(32);
-    hf->stackDepth = frameDepth_;
+    // Pre-allocate empty frames for next slice — only grow, never shrink
+    if (hf->stack.size() < 32) {
+      hf->stack.resize(32);
+    }
+    hf->stackDepth = targetDepth;
     frameStack_.clear();
     // Persist exception handlers for continuation in next slice
     hf->exceptionHandlers = std::move(exceptionHandlers_);
