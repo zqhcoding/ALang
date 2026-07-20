@@ -204,10 +204,13 @@ class GcCollector {
 // when the guard goes out of scope.
 class GcGuard {
  public:
-  GcGuard() { GcCollector::instance().DisableGC(); }
-  ~GcGuard() { GcCollector::instance().EnableGC(); }
+  GcGuard() { gc_.DisableGC(); }
+  ~GcGuard() { gc_.EnableGC(); }
   GcGuard(const GcGuard &) = delete;
   GcGuard &operator=(const GcGuard &) = delete;
+
+ private:
+  GcCollector &gc_ = GcCollector::instance();
 };
 
 // ========== GcUnref (after GcCollector is fully defined) ==========
