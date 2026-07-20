@@ -9743,8 +9743,20 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
             } else if (lhsStr == rhsGcPtr) {
               cmp_res = 0;
             } else {
-              cmp_res = strcmp(lhsStr->data.c_str(),
-                               static_cast<const GcString *>(rhsGcPtr)->data.c_str());
+              const GcString *rhsStr = static_cast<const GcString *>(rhsGcPtr);
+              size_t lhsLen = lhsStr->data.size();
+              size_t rhsLen = rhsStr->data.size();
+              if (lhsLen != rhsLen) {
+                cmp_res = (lhsLen < rhsLen) ? -1 : 1;
+              } else {
+                const char *lhsCh = lhsStr->data.c_str();
+                const char *rhsCh = rhsStr->data.c_str();
+                if (lhsCh[0] != rhsCh[0]) {
+                  cmp_res = (static_cast<unsigned char>(lhsCh[0]) < static_cast<unsigned char>(rhsCh[0])) ? -1 : 1;
+                } else {
+                  cmp_res = strcmp(lhsCh, rhsCh);
+                }
+              }
             }
             switch (compareOp) {
               case OpId_Equal:

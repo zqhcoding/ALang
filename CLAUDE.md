@@ -101,7 +101,7 @@ When encountering crashes, segfaults, heap corruptions, or other serious runtime
 1. Complete subtask implementation/analysis (add corresponding test cases for new features)
 2. Verify all works AND run full tests to confirm pass rate and benchmark is consistent (no regressions against baseline)
 3. Review your changes: is the code reasonable? any redundant or dead code to clean up?
-4. `git commit` (only your modified files)
+4. Commit code changes AND benchmark data update together in the same commit — never commit benchmark data as a separate commit
 5. Move to next subtask
 
 **.alc cache rule:** When modifying compiler or VM code paths (compiler.cc, vm.cc, instruction.list, etc.), stale `.alc` cache files may mask changes. To clear caches:
@@ -511,47 +511,47 @@ All performance optimizations must follow these rules:
 
 | Benchmark | Run1(ms) | Run2(ms) | Best(ms) | AL/C ratio |
 |-----------|----------|----------|----------|------------|
-| arithmetic/heavy | 24 | 24 | 24 | 24.00x |
+| arithmetic/heavy | 26 | 25 | 25 | 26.00x |
 | arithmetic/loop | 3 | 3 | 3 | 3.00x |
-| builtin/conv_int_str | 85 | 84 | 84 | 4.36x |
-| builtin/len_attr | 80 | 80 | 80 | 80.00x |
-| builtin/range_iter | 18 | 18 | 18 | 18.00x |
-| builtin/type_call | 150 | 148 | 148 | 149.00x |
-| datastruct/dict_get_set | 1013 | 1008 | 1008 | 16.07x |
-| datastruct/list_append_pop | 948 | 956 | 948 | 189.80x |
-| datastruct/list_index | 39 | 38 | 38 | 38.00x |
-| datastruct/set_member | 342 | 343 | 342 | 68.60x |
-| exception/throw_propagate | 173 | 172 | 172 | 187.00x |
-| exception/try_catch_hot | 136 | 134 | 134 | 149.00x |
-| format/fstr_interpolate | 255 | 256 | 255 | 50.80x |
-| func/closure_capture | 185 | 185 | 185 | 185.00x |
-| func/default_args | 88 | 91 | 88 | 93.00x |
-| func/kw_args | 107 | 109 | 107 | 107.00x |
-| func/recursive_local | 577 | 573 | 573 | 142.50x |
-| gc/gc_pause | 67 | 66 | 66 | 68.00x |
-| gc/gc_throughput | 213 | 216 | 213 | 217.00x |
-| loop/for_array_sum | 95 | 96 | 95 | 95.00x |
+| builtin/conv_int_str | 88 | 86 | 86 | 4.89x |
+| builtin/len_attr | 81 | 82 | 81 | 88.00x |
+| builtin/range_iter | 19 | 19 | 19 | 19.00x |
+| builtin/type_call | 157 | 158 | 157 | 159.00x |
+| datastruct/dict_get_set | 1046 | 1033 | 1033 | 16.83x |
+| datastruct/list_append_pop | 990 | 981 | 981 | 195.60x |
+| datastruct/list_index | 40 | 40 | 40 | 40.00x |
+| datastruct/set_member | 351 | 352 | 351 | 70.20x |
+| exception/throw_propagate | 173 | 178 | 173 | 172.00x |
+| exception/try_catch_hot | 135 | 140 | 135 | 135.00x |
+| format/fstr_interpolate | 255 | 260 | 255 | 51.20x |
+| func/closure_capture | 186 | 187 | 186 | 187.00x |
+| func/default_args | 91 | 91 | 91 | 91.00x |
+| func/kw_args | 116 | 117 | 116 | 119.00x |
+| func/recursive_local | 588 | 587 | 587 | 146.50x |
+| gc/gc_pause | 67 | 67 | 67 | 67.00x |
+| gc/gc_throughput | 210 | 210 | 210 | 206.00x |
+| loop/for_array_sum | 107 | 106 | 106 | 106.00x |
 | loop/for_range_n | 1 | 1 | 1 | 1.00x |
 | loop/while_simple | 4 | 4 | 4 | 4.00x |
-| micro/binop_float | 112 | 114 | 112 | 59.00x |
-| micro/binop_int | 140 | 140 | 140 | 73.00x |
-| micro/cmp_jump | 83 | 83 | 83 | 83.00x |
-| micro/len_call | 73 | 73 | 73 | 73.00x |
+| micro/binop_float | 123 | 124 | 123 | 62.00x |
+| micro/binop_int | 146 | 149 | 146 | 73.50x |
+| micro/cmp_jump | 89 | 90 | 89 | 89.00x |
+| micro/len_call | 76 | 77 | 76 | 76.00x |
 | micro/local_load_store | 5 | 5 | 5 | 5.00x |
-| micro/str_subscript | 61 | 61 | 61 | 60.00x |
-| micro/str_truth | 33 | 32 | 32 | 35.00x |
-| module/import_cache_hit | 274 | 271 | 271 | 270.00x |
-| oop/class_instantiate | 687 | 694 | 687 | 684.00x |
-| oop/inherit_call | 174 | 175 | 174 | 174.00x |
-| oop/method_dispatch | 292 | 301 | 292 | 299.00x |
-| oop/mro_call | 221 | 223 | 221 | 218.00x |
-| recursion/deep | 76 | 75 | 75 | 76.00x |
+| micro/str_subscript | 65 | 65 | 65 | 64.00x |
+| micro/str_truth | 32 | 32 | 32 | 33.00x |
+| module/import_cache_hit | 270 | 273 | 270 | 270.00x |
+| oop/class_instantiate | 676 | 680 | 676 | 674.00x |
+| oop/inherit_call | 174 | 178 | 174 | 188.00x |
+| oop/method_dispatch | 303 | 307 | 303 | 335.00x |
+| oop/mro_call | 226 | 225 | 225 | 231.00x |
+| recursion/deep | 76 | 77 | 76 | 79.00x |
 | recursion/fibonacci | 3 | 3 | 3 | 1.50x |
 | recursion/mutual | 19 | 19 | 19 | 19.00x |
-| slice/multi_assign | 350 | 347 | 347 | 343.00x |
-| slice/slice_copy | 295 | 295 | 295 | 291.00x |
-| slice/slice_step | 140 | 141 | 140 | 23.00x |
-| string/char_at | 1053 | 1029 | 1029 | 174.00x |
+| slice/multi_assign | 325 | 331 | 325 | 335.00x |
+| slice/slice_copy | 309 | 311 | 309 | 308.00x |
+| slice/slice_step | 139 | 141 | 139 | 23.00x |
+| string/char_at | 952 | 965 | 949 | 158.16x |
 | string/concat | 2 | 2 | 2 | 2.00x |
 | string/find | 2 | 2 | 2 | 2.00x |
 | string/repeat | 1 | 1 | 1 | 1.00x |
@@ -559,11 +559,11 @@ All performance optimizations must follow these rules:
 | string/reverse | 2 | 2 | 2 | 2.00x |
 | string/slice | 1 | 1 | 1 | 1.00x |
 | string/split | 2 | 2 | 2 | 2.00x |
-| string/starts_ends | 197 | 194 | 194 | 195.00x |
-| string/trim_count | 266 | 261 | 261 | 20.00x |
+| string/starts_ends | 200 | 202 | 200 | 199.00x |
+| string/trim_count | 275 | 282 | 275 | 21.30x |
 | string/upper | 2 | 2 | 2 | 2.00x |
-| type_annot/annot_check | 91 | 90 | 90 | 88.00x |
-| type_annot/parametric_type | 585 | 577 | 577 | 588.00x |
+| type_annot/annot_check | 90 | 91 | 90 | 92.00x |
+| type_annot/parametric_type | 602 | 607 | 602 | 608.00x |
 
 ---
 
