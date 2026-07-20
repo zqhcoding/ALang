@@ -76,6 +76,7 @@ VM::VM(Compiler *compiler, bool singleFunctionMode)
   for (auto &code : codes_) {
     StabilizeConstants(code.constants);
     StabilizeConstants(code.argDefaults);
+    PreInternCodeStringConstants(code);
   }
   InitNameInternIds();
   InitEventLoop();
@@ -89,6 +90,7 @@ VM::VM(const std::vector<Code> &codes, const std::string &filename, bool singleF
   for (auto &code : codes_) {
     StabilizeConstants(code.constants);
     StabilizeConstants(code.argDefaults);
+    PreInternCodeStringConstants(code);
   }
   InitNameInternIds();
   InitEventLoop();
@@ -6198,6 +6200,9 @@ size_t VM::LoadModuleCodes(const std::vector<Code> &moduleCodes, const std::stri
 
   LOG_OUT << "Loaded module '" << moduleName << "' codes (" << moduleSize << " entries) at base index " << baseIdx;
   InternCodeSymbols(baseIdx);
+  for (size_t ci = baseIdx; ci < codes_.size(); ci++) {
+    PreInternCodeStringConstants(codes_[ci]);
+  }
   return baseIdx;
 }
 
@@ -6207,6 +6212,18 @@ void VM::StabilizeConstants(std::vector<Constant> &constants) {
       if (cons.value.str != nullptr) {
         cons.value.str = stringPool_.Intern(cons.value.str)->c_str();
       }
+    }
+  }
+}
+
+void VM::PreInternCodeStringConstants(Code &code) {
+  code.constInternedGcStrings.clear();
+  code.constInternedGcStrings.reserve(code.constants.size());
+  for (auto &cons : code.constants) {
+    if ((cons.type == ConstType_str || cons.type == ConstType_fstr) && cons.value.str != nullptr) {
+      code.constInternedGcStrings.push_back(stringPool_.Intern(cons.value.str));
+    } else {
+      code.constInternedGcStrings.push_back(nullptr);
     }
   }
 }
@@ -9714,16 +9731,20 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
             }
           } else if (lhs.IsString() && cons.type == ConstType_str) {
             GcString *lhsStr = lhs.GetString();
-            const char *rhsCStr = cons.value.str;
+            const void *rhsGcPtr =
+              (static_cast<size_t>(constIndex) < codes_[frame_->code].constInternedGcStrings.size())
+                ? codes_[frame_->code].constInternedGcStrings[constIndex]
+                : nullptr;
             int cmp_res;
-            if (lhsStr == nullptr && rhsCStr == nullptr) {
+            if (lhsStr == nullptr && rhsGcPtr == nullptr) {
               cmp_res = 0;
-            } else if (lhsStr == nullptr || rhsCStr == nullptr) {
+            } else if (lhsStr == nullptr || rhsGcPtr == nullptr) {
               cmp_res = (lhsStr == nullptr) ? -1 : 1;
-            } else if (lhsStr->data.c_str() == rhsCStr) {
+            } else if (lhsStr == rhsGcPtr) {
               cmp_res = 0;
             } else {
-              cmp_res = strcmp(lhsStr->data.c_str(), rhsCStr);
+              cmp_res = strcmp(lhsStr->data.c_str(),
+                               static_cast<const GcString *>(rhsGcPtr)->data.c_str());
             }
             switch (compareOp) {
               case OpId_Equal:

@@ -34,6 +34,11 @@
 #include "parser/parser.h"
 
 namespace lang {
+
+namespace vm {
+struct GcString;
+}
+
 namespace compiler {
 namespace pass {
 class PassManager;
@@ -171,6 +176,10 @@ struct Code {
   // Cached closure for inherited method calls (lazily built on first call, shared across calls).
   // Type-erased to avoid including vm.h in compiler.h; cast to std::unordered_map<std::string, vm::Slot>* in vm.cc.
   void *cachedClosure = nullptr;
+  // Pre-interned GcString pointers for string constants (populated by VM at runtime).
+  // Parallel to constants[]; null for non-string constants. Enables GcString pointer
+  // comparison in CompareLocalConstJumpFalse hot path, avoiding strcmp entirely.
+  std::vector<const void *> constInternedGcStrings;
 };
 typedef Code *CodePtr;
 

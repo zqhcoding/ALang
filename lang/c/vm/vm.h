@@ -1131,6 +1131,7 @@ class VM {
   void InitEventLoop();
   void InitNameInternIds();
   void InternCodeSymbols(size_t fromIdx);
+  void PreInternCodeStringConstants(Code &code);
   // VM blocking pump — runs lang::EventLoop until a coroutine is unblocked
   static void VMBlockingPump(void *ctx);
 
