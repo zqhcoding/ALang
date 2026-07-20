@@ -43,7 +43,12 @@ static const X86Emitter::XmmReg kXmmRegPool[] = {
 };
 
 TraceCompiler::TraceCompiler(Trace &trace, bool jitDump)
-    : trace_(trace), nativeCode_(), emitter_(nativeCode_), nextGpReg_(0), nextXmmReg_(0), compileFailed_(false),
+    : trace_(trace),
+      nativeCode_(),
+      emitter_(nativeCode_),
+      nextGpReg_(0),
+      nextXmmReg_(0),
+      compileFailed_(false),
       jitDump_(jitDump) {}
 
 X86Emitter::Reg TraceCompiler::AllocGpReg(IrRef ref) {
@@ -438,7 +443,9 @@ void TraceCompiler::CompileLoadLocal(const IrNode &node, IrRef result) {
   } else if (node.resultType == IR_BOOL) {
     X86Emitter::Reg dst = AllocGpReg(result);
     emitter_.EmitMovRegMem(dst, X86Emitter::RBX, dataOff);
-    emitter_.EmitMovRegImm64(X86Emitter::R11, (static_cast<uint64_t>(lang::vm::Slot::kSubBoolTrue) << lang::vm::Slot::kSubTagShift) | lang::vm::Slot::kTagMisc);
+    emitter_.EmitMovRegImm64(
+      X86Emitter::R11,
+      (static_cast<uint64_t>(lang::vm::Slot::kSubBoolTrue) << lang::vm::Slot::kSubTagShift) | lang::vm::Slot::kTagMisc);
     emitter_.EmitCmpRegReg(dst, X86Emitter::R11);
     emitter_.EmitMovRegImm32(dst, 1);
     emitter_.EmitJcc(0x04, 7);
@@ -454,18 +461,15 @@ void TraceCompiler::CompileStoreLocal(const IrNode &node) {
 
   if (node.operandA.type == IR_INT) {
     X86Emitter::Reg src = GetGpReg(node.operandA);
-    // Encode: Slot::Int(val) = kTagInt | (val & kPtrMask)
-    // Use shift trick to clear top 16 bits: SHL+LOGICAL SHR
+    emitter_.EmitPushReg(X86Emitter::RAX);
     emitter_.EmitMovRegReg(X86Emitter::RAX, src);
     emitter_.EmitShlRegImm8(X86Emitter::RAX, 16);
     emitter_.EmitShrRegImm8(X86Emitter::RAX, 16);
-    // RAX = value & kPtrMask (top 16 bits cleared to 0)
     emitter_.EmitMovRegImm32(X86Emitter::R11, 0xFFFC);
     emitter_.EmitShlRegImm8(X86Emitter::R11, 48);
-    // R11 = kTagInt
     emitter_.EmitOrRegReg(X86Emitter::R11, X86Emitter::RAX);
-    // R11 = kTagInt | (value & kPtrMask)
     emitter_.EmitMovMemReg(X86Emitter::RBX, dataOff, X86Emitter::R11);
+    emitter_.EmitPopReg(X86Emitter::RAX);
   } else if (node.operandA.type == IR_BOOL) {
     X86Emitter::Reg src = GetGpReg(node.operandA);
     emitter_.EmitCmpRegImm32(src, 0);
