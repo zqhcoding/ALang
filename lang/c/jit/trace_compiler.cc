@@ -454,14 +454,18 @@ void TraceCompiler::CompileStoreLocal(const IrNode &node) {
 
   if (node.operandA.type == IR_INT) {
     X86Emitter::Reg src = GetGpReg(node.operandA);
-    emitter_.EmitPushReg(X86Emitter::RAX);
-    emitter_.EmitMovRegReg(X86Emitter::R11, src);
-    emitter_.EmitMovRegImm64(X86Emitter::RAX, lang::vm::Slot::kPtrMask);
-    emitter_.EmitAndRegReg(X86Emitter::R11, X86Emitter::RAX);
-    emitter_.EmitMovRegImm64(X86Emitter::RAX, lang::vm::Slot::kTagInt);
+    // Encode: Slot::Int(val) = kTagInt | (val & kPtrMask)
+    // Use shift trick to clear top 16 bits: SHL+LOGICAL SHR
+    emitter_.EmitMovRegReg(X86Emitter::RAX, src);
+    emitter_.EmitShlRegImm8(X86Emitter::RAX, 16);
+    emitter_.EmitShrRegImm8(X86Emitter::RAX, 16);
+    // RAX = value & kPtrMask (top 16 bits cleared to 0)
+    emitter_.EmitMovRegImm32(X86Emitter::R11, 0xFFFC);
+    emitter_.EmitShlRegImm8(X86Emitter::R11, 48);
+    // R11 = kTagInt
     emitter_.EmitOrRegReg(X86Emitter::R11, X86Emitter::RAX);
+    // R11 = kTagInt | (value & kPtrMask)
     emitter_.EmitMovMemReg(X86Emitter::RBX, dataOff, X86Emitter::R11);
-    emitter_.EmitPopReg(X86Emitter::RAX);
   } else if (node.operandA.type == IR_BOOL) {
     X86Emitter::Reg src = GetGpReg(node.operandA);
     emitter_.EmitCmpRegImm32(src, 0);
