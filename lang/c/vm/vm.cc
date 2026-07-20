@@ -95,10 +95,8 @@ VM::VM(const std::vector<Code> &codes, const std::string &filename, bool singleF
 }
 
 VM::~VM() {
-  for (auto &[key, trace] : jitTraceCache_) {
-    delete trace;
-  }
-  jitTraceCache_.clear();
+  jitTraceCache_.ForEach([](const uint64_t &key, jit::Trace *&trace) { delete trace; });
+  jitTraceCache_.Clear();
   delete jitRecorder_;
   jitRecorder_ = nullptr;
   currentVmForJit_ = nullptr;
@@ -6506,8 +6504,9 @@ void VM::InstJump(ssize_t offset) {
   if (jitEnabled_ && offset < static_cast<ssize_t>(prevPc)) {
     uint64_t key = JitHotKey(frame_->code, static_cast<size_t>(offset));
 
-    if (jitTraceCache_.count(key) > 0) {
-      auto *trace = jitTraceCache_[key];
+    auto *tracePtr = jitTraceCache_.Find(key);
+    if (tracePtr != nullptr) {
+      auto *trace = *tracePtr;
       if (trace != nullptr && trace->isCompiled && trace->nativeCode != nullptr) {
         currentVmForJit_ = this;
         Slot *varsBase = frame_->vars.data();
@@ -6547,10 +6546,10 @@ void VM::HandleJitSideExit(size_t codeIndex, uint32_t pc, uint32_t exitId) {
   AnchorIP();
   jitRecording_ = false;
   uint64_t key = JitHotKey(codeIndex, static_cast<size_t>(pc));
-  auto it = jitTraceCache_.find(key);
-  if (it != jitTraceCache_.end()) {
-    delete it->second;
-    jitTraceCache_.erase(it);
+  auto *tracePtr = jitTraceCache_.Find(key);
+  if (tracePtr != nullptr) {
+    delete *tracePtr;
+    jitTraceCache_.Erase(key);
   }
   hotCounters_.erase(key);
 }
@@ -9362,7 +9361,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
             uint8_t *nativeCode = compiler.Compile();
             if (nativeCode != nullptr) {
               uint64_t key = JitHotKey(trace->codeIndex, trace->loopStartPc);
-              jitTraceCache_[key] = trace;
+              jitTraceCache_.Insert(key, trace);
             } else {
               uint64_t failKey = JitHotKey(trace->codeIndex, trace->loopStartPc);
               untraceable_.insert(failKey);
@@ -9603,8 +9602,9 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
           AnchorIP();
           if (jitEnabled_ && offset < static_cast<ssize_t>(prevPc)) {
             uint64_t key = JitHotKey(frame_->code, static_cast<size_t>(offset));
-            if (jitTraceCache_.count(key) > 0) {
-              auto *trace = jitTraceCache_[key];
+            auto *tracePtr2 = jitTraceCache_.Find(key);
+            if (tracePtr2 != nullptr) {
+              auto *trace = *tracePtr2;
               if (trace != nullptr && trace->isCompiled && trace->nativeCode != nullptr) {
                 currentVmForJit_ = this;
                 Slot *varsBase = frame_->vars.data();
