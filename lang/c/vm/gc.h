@@ -288,7 +288,17 @@ class GcStringPool {
     return gs;
   }
 
-  GcString *Intern(const char *str) { return Intern(std::string(str)); }
+  GcString *Intern(const char *str) {
+    if (str != nullptr) {
+      auto it = internedPtrCache_.find(str);
+      if (it != internedPtrCache_.end()) {
+        return it->second;
+      }
+    }
+    auto *gs = Intern(std::string(str ? str : ""));
+    internedPtrCache_[gs->data.c_str()] = gs;
+    return gs;
+  }
 
   GcString *StoreUnique(std::string &&str) { return GcNew<GcString>(std::move(str)); }
 
@@ -303,10 +313,12 @@ class GcStringPool {
       GcUnref(&gs->header);
     }
     interned_.clear();
+    internedPtrCache_.clear();
   }
 
  private:
   std::unordered_map<std::string, GcString *> interned_;
+  std::unordered_map<const char *, GcString *> internedPtrCache_;
 };
 
 }  // namespace vm

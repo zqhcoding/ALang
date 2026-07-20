@@ -9391,6 +9391,8 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
               goto do_hot_LoadLocal;
             case Inst_StoreLocal:
               goto do_hot_StoreLocal;
+            case Inst_StoreLocalFast:
+              goto do_hot_StoreLocalFast;
             case Inst_Jump:
               goto do_hot_Jump;
             case Inst_PopTop:
@@ -9587,6 +9589,18 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
             LocalVars()[offset] = std::move(CurrentStack().back());
             CurrentStack().pop_back();
           }
+        }
+          if (coroYieldRequested_) {
+            break;
+          }
+          if (moduleReturnedFlag_) {
+            goto module_check;
+          }
+          continue;
+
+        do_hot_StoreLocalFast: {
+          LocalVars()[offset] = std::move(CurrentStack().back());
+          CurrentStack().pop_back();
         }
           if (coroYieldRequested_) {
             break;
