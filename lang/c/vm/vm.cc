@@ -9710,6 +9710,41 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
               default:
                 goto do_CompareLocalConstJumpFalse;
             }
+          } else if (lhs.IsString() && cons.type == ConstType_str) {
+            GcString *lhsStr = lhs.GetString();
+            const char *rhsCStr = cons.value.str;
+            int cmp_res;
+            if (lhsStr == nullptr && rhsCStr == nullptr) {
+              cmp_res = 0;
+            } else if (lhsStr == nullptr || rhsCStr == nullptr) {
+              cmp_res = (lhsStr == nullptr) ? -1 : 1;
+            } else if (lhsStr->data.c_str() == rhsCStr) {
+              cmp_res = 0;
+            } else {
+              cmp_res = strcmp(lhsStr->data.c_str(), rhsCStr);
+            }
+            switch (compareOp) {
+              case OpId_Equal:
+                res = cmp_res == 0;
+                break;
+              case OpId_NotEqual:
+                res = cmp_res != 0;
+                break;
+              case OpId_GreaterThan:
+                res = cmp_res > 0;
+                break;
+              case OpId_LessThan:
+                res = cmp_res < 0;
+                break;
+              case OpId_GreaterEqual:
+                res = cmp_res >= 0;
+                break;
+              case OpId_LessEqual:
+                res = cmp_res <= 0;
+                break;
+              default:
+                goto do_CompareLocalConstJumpFalse;
+            }
           } else {
             goto do_CompareLocalConstJumpFalse;
           }
