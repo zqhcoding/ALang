@@ -481,6 +481,8 @@ class FlatHashSet {
   }
 };
 
+using Uint64FlatSet = FlatHashSet<uint64_t, Uint64Hash, Uint64Equal>;
+
 }  // namespace vm
 }  // namespace lang
 #endif  // __VM_FLAT_HASH_MAP_H__

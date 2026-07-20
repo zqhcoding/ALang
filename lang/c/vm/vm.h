@@ -1644,7 +1644,7 @@ class VM {
   std::unordered_map<uint64_t, uint32_t> hotCounters_;
   static constexpr uint32_t kHotThreshold = 1000;
   Uint64FlatMap<jit::Trace *> jitTraceCache_;
-  std::unordered_set<uint64_t> untraceable_;
+  Uint64FlatSet untraceable_;
   jit::TraceRecorder *jitRecorder_{nullptr};
   bool jitRecording_{false};
   static VM *currentVmForJit_;

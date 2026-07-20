@@ -708,7 +708,7 @@ COMPARE_OP(>)                            // NOLINT(whitespace/operators)
     if (JumpCond) {                                                                                                   \
       if (jitRecording_ && jitRecorder_ != nullptr) {                                                                 \
         uint64_t abortKey = JitHotKey(frame_->code, static_cast<size_t>(jitRecorder_->startPc_));                     \
-        untraceable_.insert(abortKey);                                                                                \
+        untraceable_.Insert(abortKey);                                                                                \
         hotCounters_.erase(abortKey);                                                                                 \
         jitRecording_ = false;                                                                                        \
         jitRecorder_->Abort();                                                                                        \
@@ -6437,7 +6437,7 @@ void VM::InstJumpFalse(ssize_t offset) {
 
 // Change the pc unconditionally.
 bool VM::IsJitTraceableLoop(size_t codeIndex, size_t loopPc) {
-  if (untraceable_.count(JitHotKey(codeIndex, loopPc)) > 0) {
+  if (untraceable_.Contains(JitHotKey(codeIndex, loopPc)) > 0) {
     return false;
   }
   const auto &code = codes_[codeIndex];
@@ -6519,7 +6519,7 @@ void VM::InstJump(ssize_t offset) {
       return;
     }
 
-    if (untraceable_.count(key) > 0) {
+    if (untraceable_.Contains(key) > 0) {
       return;
     }
 
@@ -6528,7 +6528,7 @@ void VM::InstJump(ssize_t offset) {
     ++counter;
     if (counter == kHotThreshold && !jitRecording_) {
       if (!IsJitTraceableLoop(frame_->code, static_cast<size_t>(offset))) {
-        untraceable_.insert(key);
+        untraceable_.Insert(key);
         hotCounters_.erase(hotKey);
         return;
       }
@@ -9348,7 +9348,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
           bool ok = jitRecorder_->RecordInstruction(inst, offset);
           if (!ok) {
             uint64_t abortKey = JitHotKey(frame_->code, static_cast<size_t>(jitRecorder_->startPc_));
-            untraceable_.insert(abortKey);
+            untraceable_.Insert(abortKey);
             hotCounters_.erase(abortKey);
             jitRecording_ = false;
             jitRecorder_->Abort();
@@ -9364,7 +9364,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
               jitTraceCache_.Insert(key, trace);
             } else {
               uint64_t failKey = JitHotKey(trace->codeIndex, trace->loopStartPc);
-              untraceable_.insert(failKey);
+              untraceable_.Insert(failKey);
               delete trace;
             }
           }
@@ -9614,7 +9614,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
                 traceEntry(varsBase, framePtr);
                 AnchorIP();
               }
-            } else if (untraceable_.count(key) > 0) {
+            } else if (untraceable_.Contains(key) > 0) {
               // Already known untraceable, skip
             } else {
               uint64_t hotKey = JitHotKey(frame_->code, static_cast<size_t>(offset));
@@ -9622,7 +9622,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
               ++counter;
               if (counter == kHotThreshold && !jitRecording_) {
                 if (!IsJitTraceableLoop(frame_->code, static_cast<size_t>(offset))) {
-                  untraceable_.insert(key);
+                  untraceable_.Insert(key);
                   hotCounters_.erase(hotKey);
                 } else {
                   jitRecording_ = true;
@@ -10384,7 +10384,7 @@ void VM::InstCompareLocalConstJumpFalse(ssize_t offset) {
   if (!res) {
     if (jitRecording_ && jitRecorder_ != nullptr) {
       uint64_t abortKey = JitHotKey(frame_->code, static_cast<size_t>(jitRecorder_->startPc_));
-      untraceable_.insert(abortKey);
+      untraceable_.Insert(abortKey);
       hotCounters_.erase(abortKey);
       jitRecording_ = false;
       jitRecorder_->Abort();
@@ -10892,7 +10892,7 @@ void __attribute__((always_inline)) VM::InstCompareLocalLocalJumpFalse(ssize_t o
   if (!res) {
     if (jitRecording_ && jitRecorder_ != nullptr) {
       uint64_t abortKey = JitHotKey(frame_->code, static_cast<size_t>(jitRecorder_->startPc_));
-      untraceable_.insert(abortKey);
+      untraceable_.Insert(abortKey);
       hotCounters_.erase(abortKey);
       jitRecording_ = false;
       jitRecorder_->Abort();
