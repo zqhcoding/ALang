@@ -570,73 +570,73 @@ All performance optimizations must follow these rules:
 ### Machine 2: Intel Core i7-8565U (deepin)
 
 **Environment:** Intel Core i7-8565U (4C/8T, 1.80GHz, max 4.60GHz), 15Gi RAM, Linux, Kernel 6.6.84-amd64-desktop-hwe
-**Date:** 2026-07-20 | **Commit:** 638548ac | **Binary:** output/bin/al
+**Date:** 2026-07-20 | **Commit:** 32f4d91a | **Binary:** output/bin/al
 
 | Benchmark | Run1(ms) | Run2(ms) | Best(ms) | AL/C ratio |
 |-----------|----------|----------|----------|------------|
-| arithmetic/heavy | 104 | 103 | 103 | 25.75x |
-| arithmetic/loop | 13 | 12 | 12 | 3.00x |
-| builtin/conv_int_str | 417 | 418 | 417 | 5.28x |
-| builtin/len_attr | 385 | 374 | 374 | 93.50x |
-| builtin/range_iter | 93 | 88 | 88 | 22.00x |
-| builtin/type_call | 879 | 732 | 732 | 183.00x |
-| datastruct/dict_get_set | 6029 | 5308 | 5308 | 13.61x |
-| datastruct/list_append_pop | 5378 | 4718 | 4718 | 337.00x |
-| datastruct/list_index | 203 | 221 | 203 | 33.83x |
-| datastruct/set_member | 2221 | 2391 | 2221 | 85.42x |
-| exception/throw_propagate | 799 | 647 | 647 | 161.75x |
-| exception/try_catch_hot | 769 | 622 | 622 | 103.67x |
-| format/fstr_interpolate | 1671 | 1427 | 1427 | 59.46x |
-| func/closure_capture | 810 | 800 | 800 | 160.00x |
-| func/default_args | 451 | 422 | 422 | 105.50x |
-| func/kw_args | 570 | 517 | 517 | 129.25x |
-| func/recursive_local | 2894 | 2463 | 2463 | 153.94x |
-| gc/gc_pause | 308 | 326 | 308 | 77.00x |
-| gc/gc_throughput | 1190 | 1153 | 1153 | 230.60x |
-| loop/for_array_sum | 541 | 516 | 516 | 86.00x |
-| loop/for_range_n | 7 | 6 | 6 | 1.00x |
-| loop/while_simple | 22 | 19 | 19 | 1.58x |
-| micro/binop_float | 572 | 515 | 515 | 64.38x |
-| micro/binop_int | 745 | 693 | 693 | 115.50x |
-| micro/cmp_jump | 528 | 474 | 474 | 79.00x |
-| micro/len_call | 339 | 347 | 339 | 84.75x |
-| micro/local_load_store | 20 | 21 | 20 | 3.33x |
-| micro/str_subscript | 482 | 465 | 465 | 58.12x |
-| micro/str_truth | 218 | 201 | 201 | 50.25x |
-| module/import_cache_hit | 1552 | 1292 | 1292 | 323.00x |
-| oop/class_instantiate | 3557 | 2839 | 2839 | 709.75x |
-| oop/inherit_call | 962 | 915 | 915 | 183.00x |
-| oop/method_dispatch | 1784 | 1768 | 1768 | 353.60x |
-| oop/mro_call | 1355 | 1228 | 1228 | 307.00x |
-| recursion/deep | 393 | 378 | 378 | 63.00x |
-| recursion/fibonacci | 14 | 12 | 12 | 1.50x |
-| recursion/mutual | 104 | 90 | 90 | 22.50x |
-| slice/multi_assign | 1944 | 1488 | 1488 | 297.60x |
-| slice/slice_copy | 1834 | 1756 | 1756 | 439.00x |
-| slice/slice_step | 843 | 710 | 710 | 29.58x |
-| string/char_at | 10021 | 8295 | 8295 | 224.19x |
-| string/concat | 11 | 11 | 11 | 2.75x |
-| string/find | 13 | 12 | 12 | 3.00x |
+| arithmetic/heavy | 118 | 104 | 104 | 26.00x |
+| arithmetic/loop | 13 | 13 | 13 | 3.25x |
+| builtin/conv_int_str | 536 | 445 | 445 | 5.63x |
+| builtin/len_attr | 459 | 380 | 380 | 95.00x |
+| builtin/range_iter | 117 | 99 | 99 | 24.75x |
+| builtin/type_call | 898 | 757 | 757 | 189.25x |
+| datastruct/dict_get_set | 5418 | 5494 | 5418 | 13.89x |
+| datastruct/list_append_pop | 4881 | 5308 | 4881 | 348.64x |
+| datastruct/list_index | 219 | 248 | 219 | 36.50x |
+| datastruct/set_member | 1860 | 1743 | 1743 | 67.04x |
+| exception/throw_propagate | 865 | 753 | 753 | 188.25x |
+| exception/try_catch_hot | 828 | 695 | 695 | 115.83x |
+| format/fstr_interpolate | 1697 | 1680 | 1680 | 70.00x |
+| func/closure_capture | 1040 | 1002 | 1002 | 200.40x |
+| func/default_args | 503 | 498 | 498 | 124.50x |
+| func/kw_args | 654 | 593 | 593 | 148.25x |
+| func/recursive_local | 3300 | 2671 | 2671 | 166.94x |
+| gc/gc_pause | 399 | 354 | 354 | 88.50x |
+| gc/gc_throughput | 1121 | 1267 | 1121 | 224.20x |
+| loop/for_array_sum | 488 | 597 | 488 | 81.33x |
+| loop/for_range_n | 7 | 10 | 7 | 1.17x |
+| loop/while_simple | 19 | 24 | 19 | 1.58x |
+| micro/binop_float | 533 | 597 | 533 | 66.62x |
+| micro/binop_int | 664 | 784 | 664 | 110.67x |
+| micro/cmp_jump | 451 | 501 | 451 | 75.17x |
+| micro/len_call | 397 | 434 | 397 | 99.25x |
+| micro/local_load_store | 24 | 26 | 24 | 4.00x |
+| micro/str_subscript | 407 | 574 | 407 | 50.88x |
+| micro/str_truth | 134 | 194 | 134 | 33.50x |
+| module/import_cache_hit | 1252 | 1267 | 1252 | 313.00x |
+| oop/class_instantiate | 3133 | 3648 | 3133 | 783.25x |
+| oop/inherit_call | 1044 | 1153 | 1044 | 208.80x |
+| oop/method_dispatch | 1721 | 2034 | 1721 | 344.20x |
+| oop/mro_call | 1203 | 1149 | 1149 | 287.25x |
+| recursion/deep | 357 | 364 | 357 | 59.50x |
+| recursion/fibonacci | 15 | 14 | 14 | 1.75x |
+| recursion/mutual | 94 | 110 | 94 | 23.50x |
+| slice/multi_assign | 1560 | 1649 | 1560 | 312.00x |
+| slice/slice_copy | 1625 | 1901 | 1625 | 406.25x |
+| slice/slice_step | 810 | 896 | 810 | 33.75x |
+| string/char_at | 8115 | 7670 | 7670 | 207.30x |
+| string/concat | 10 | 12 | 10 | 2.50x |
+| string/find | 11 | 12 | 11 | 2.75x |
 | string/repeat | 6 | 6 | 6 | 1.50x |
-| string/replace | 10 | 10 | 10 | 2.00x |
-| string/reverse | 7 | 7 | 7 | 1.75x |
-| string/slice | 7 | 7 | 7 | 1.75x |
-| string/split | 10 | 10 | 10 | 2.50x |
-| string/starts_ends | 1398 | 1128 | 1128 | 125.33x |
-| string/trim_count | 1613 | 1534 | 1534 | 28.94x |
-| string/upper | 11 | 12 | 11 | 2.75x |
-| type_annot/annot_check | 491 | 416 | 416 | 104.00x |
-| type_annot/parametric_type | 3590 | 2849 | 2849 | 569.80x |
+| string/replace | 9 | 14 | 9 | 1.80x |
+| string/reverse | 7 | 10 | 7 | 1.75x |
+| string/slice | 8 | 9 | 8 | 2.00x |
+| string/split | 10 | 12 | 10 | 2.50x |
+| string/starts_ends | 1237 | 1460 | 1237 | 137.44x |
+| string/trim_count | 1468 | 1381 | 1381 | 26.06x |
+| string/upper | 10 | 11 | 10 | 2.50x |
+| type_annot/annot_check | 403 | 445 | 403 | 100.75x |
+| type_annot/parametric_type | 3369 | 3525 | 3369 | 673.80x |
 
 ---
 
 ## Test Baseline
 
-**Date:** 2026-07-20 | **Commit:** 638548ac | **Binary:** output/bin/al
+**Date:** 2026-07-20 | **Commit:** 32f4d91a | **Binary:** output/bin/al
 **Result:** 360/360 passed (1 known issue)
 
 **Known failures:**
-- `gc/mem_suite` → `stress_heavy`: FAIL_LEAK (Memory growing steadily: 13.98 -> 10.42kB/sample, 12790kB not released)
+- `gc/mem_suite` → `stress_heavy`: FAIL_LEAK (Memory growing steadily: 12.63 -> 10.26kB/sample, 10323kB not released) — fluctuates; sometimes passes
 
 ## Temp Directory Policy
 
