@@ -9399,6 +9399,8 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
               goto do_hot_PopTop;
             case Inst_CompareLocalConstJumpFalse:
               goto do_hot_CompareLocalConstJumpFalse;
+            case Inst_LoadSubscript:
+              goto do_hot_LoadSubscript;
             default:
               break;
           }
@@ -9751,6 +9753,41 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
           if (!res) {
             frame_->pc = jumpTarget;
             AnchorIP();
+          }
+        }
+          if (coroYieldRequested_) {
+            break;
+          }
+          if (moduleReturnedFlag_) {
+            goto module_check;
+          }
+          continue;
+
+        do_hot_LoadSubscript: {
+          if (CurrentStack().size() < 2) {
+            goto do_LoadSubscript;
+          }
+          const auto &indexSlot = CurrentStack().back();
+          const auto &entitySlot = *(CurrentStack().rbegin() + 1);
+          if (entitySlot.IsString()) {
+            if (!indexSlot.IsInt()) {
+              goto do_LoadSubscript;
+            }
+            GcString *gs = entitySlot.GetString();
+            const char *strPtr = gs ? gs->data.c_str() : "";
+            ssize_t strLen = gs ? static_cast<ssize_t>(gs->data.size()) : 0;
+            ssize_t index = indexSlot.GetInt();
+            if (index < 0) {
+              index += strLen;
+            }
+            if (index < 0 || index >= strLen) {
+              goto do_LoadSubscript;
+            }
+            CurrentStack().pop_back();  // pop index
+            CurrentStack().back().~Slot();  // destruct old string slot
+            new (&CurrentStack().back()) Slot(Slot::String(InternChar(strPtr[static_cast<size_t>(index)])));
+          } else {
+            goto do_LoadSubscript;
           }
         }
           if (coroYieldRequested_) {
