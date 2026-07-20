@@ -967,8 +967,8 @@ StmtPtr Parser::ParseAssign() {
     if (value == nullptr) {
       return nullptr;
     }
-    ParseTypeAnnotation();  // post-value type: `a = 5 : int` (discarded)
-    return MakeAssignStmt(target, value, firstTypeAnnotation);
+    ExprPtr postTypeAnnot = ParseTypeAnnotation();  // post-value type: `a = 5 : int`
+    return MakeAssignStmt(target, value, postTypeAnnot ? postTypeAnnot : firstTypeAnnotation);
   }
   SetTokenPos(reservedTokenPos);
   return nullptr;

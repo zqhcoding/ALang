@@ -220,11 +220,12 @@ inline void GcUnref(GcHeader *h) {
     return;
   }
   if (h->refcount > 0 && --h->refcount == 0) {
-    GcCollector::instance().CallFinalizer(h);
-    GcCollector::instance().UnrefChildSlots(h);
+    auto &gc = GcCollector::instance();
+    gc.CallFinalizer(h);
+    gc.UnrefChildSlots(h);
     h->prev->next = h->next;
     h->next->prev = h->prev;
-    GcCollector::instance().FreeObject(h);
+    gc.FreeObject(h);
   }
 }
 
