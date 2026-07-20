@@ -7031,7 +7031,7 @@ void VM::InstLoadAttr(ssize_t offset) {
                        GetCurrentColStart(), GetCurrentColLen());
   }
 
-  if (objSlot.Type() != SlotObject) {
+  if (!objSlot.IsObject()) {
     throw RuntimeError("error: expected object slot for LoadAttr, got: " + std::string(GetSlotTypeStr(objSlot)),
                        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
@@ -7177,7 +7177,7 @@ void VM::InstStoreAttr(ssize_t offset) {
   const auto &objSlot = CurrentStack().back();
   const auto &valueSlot = *(CurrentStack().rbegin() + 1);
 
-  if (objSlot.Type() != SlotObject) {
+  if (!objSlot.IsObject()) {
     throw RuntimeError("error: expected object slot for StoreAttr, got: " + std::string(GetSlotTypeStr(objSlot)),
                        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
@@ -7278,9 +7278,9 @@ void VM::InstLoadSubscript(ssize_t offset) {
   const auto &indexSlot = CurrentStack().back();
   const auto &entitySlot = *(CurrentStack().rbegin() + 1);
 
-  if (entitySlot.Type() == SlotString) {
+  if (entitySlot.IsString()) {
     // String character access
-    if (indexSlot.Type() != SlotInt) {
+    if (!indexSlot.IsInt()) {
       throw RuntimeError(
         "error: expected integer index for string subscript, got: " + std::string(GetSlotTypeStr(indexSlot)),
         GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
@@ -7305,7 +7305,7 @@ void VM::InstLoadSubscript(ssize_t offset) {
   }
 
   // Dict subscript access: d[key] where key can be any hashable type
-  if (entitySlot.Type() == SlotObject && entitySlot.GetPtr() != nullptr) {
+  if (entitySlot.IsObject() && entitySlot.GetPtr() != nullptr) {
     Object *obj = static_cast<Object *>(entitySlot.GetPtr());
     if (obj->dictData != nullptr) {
       Dict *dict = obj->dictData;
@@ -7322,7 +7322,7 @@ void VM::InstLoadSubscript(ssize_t offset) {
     }
   }
 
-  if (entitySlot.Type() != SlotObject) {
+  if (!entitySlot.IsObject()) {
     throw RuntimeError(
       "error: expected object or string slot for subscript, got: " + std::string(GetSlotTypeStr(entitySlot)),
       GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
@@ -7333,7 +7333,7 @@ void VM::InstLoadSubscript(ssize_t offset) {
                        GetCurrentColStart(), GetCurrentColLen());
   }
 
-  if (indexSlot.Type() != SlotInt) {
+  if (!indexSlot.IsInt()) {
     throw RuntimeError("error: expected integer index for subscript, got: " + std::string(GetSlotTypeStr(indexSlot)),
                        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
@@ -7389,7 +7389,7 @@ void VM::InstStoreSubscript(ssize_t offset) {
   const auto &arraySlot = *(CurrentStack().rbegin() + 1);
   const auto &valueSlot = *(CurrentStack().rbegin() + 2);
 
-  if (arraySlot.Type() != SlotObject) {
+  if (!arraySlot.IsObject()) {
     throw RuntimeError(
       "error: expected object slot for array subscript, got: " + std::string(GetSlotTypeStr(arraySlot)),
       GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
@@ -7413,7 +7413,7 @@ void VM::InstStoreSubscript(ssize_t offset) {
     return;
   }
 
-  if (indexSlot.Type() != SlotInt) {
+  if (!indexSlot.IsInt()) {
     throw RuntimeError("error: expected integer index for subscript, got: " + std::string(GetSlotTypeStr(indexSlot)),
                        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
@@ -10316,7 +10316,7 @@ void VM::InstCompareLocalConstJumpFalse(ssize_t offset) {
   const auto jumpTarget = static_cast<ssize_t>(packed & 0xFFFFFFULL);
   CHECK_IF_FAIL(localIndex < LocalVars().size());
   const auto &lhs = LocalVars()[localIndex];
-  if (lhs.Type() == SlotInvalid) {
+  if (lhs.IsInvalid()) {
     CHECK_IF_FAIL(localIndex < LocalSyms().size());
     const auto &name = LocalSyms()[localIndex];
     throw RuntimeError("error: variable '" + name + "' used before initialization.", GetCurrentFileName(),
@@ -10326,7 +10326,7 @@ void VM::InstCompareLocalConstJumpFalse(ssize_t offset) {
   const auto &cons = consts()[constIndex];
 
   bool res;
-  if (lhs.Type() == SlotInt && cons.type == ConstType_int) {
+  if (lhs.IsInt() && cons.type == ConstType_int) {
     auto lhsVal = lhs.GetInt();
     const auto rhsVal = cons.value.int_;
     switch (compareOp) {
@@ -10352,20 +10352,20 @@ void VM::InstCompareLocalConstJumpFalse(ssize_t offset) {
         throw RuntimeError("error: unsupported compare op in CompareLocalConstJumpFalse", GetCurrentFileName(),
                            GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
     }
-  } else if (lhs.Type() == SlotVoid) {
+  } else if (lhs.IsVoid()) {
     Slot rhs = ConvertConstType(cons);
     switch (compareOp) {
       case OpId_Equal:
-        res = (rhs.Type() == SlotVoid);
+        res = rhs.IsVoid();
         break;
       case OpId_NotEqual:
-        res = (rhs.Type() != SlotVoid);
+        res = !rhs.IsVoid();
         break;
       default:
         res = false;
         break;
     }
-  } else if (lhs.Type() == SlotString && cons.type == ConstType_str) {
+  } else if (lhs.IsString() && cons.type == ConstType_str) {
     GcString *lhsStr = lhs.GetString();
     const char *rhsCStr = cons.value.str;
     int cmp_res;
