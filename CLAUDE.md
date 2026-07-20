@@ -507,63 +507,63 @@ All performance optimizations must follow these rules:
 ### Machine 1: AMD Ryzen 7 9800X3D (ubuntu)
 
 **Environment:** AMD Ryzen 7 9800X3D (8C/16T, 5.27GHz), 46Gi RAM, Ubuntu 24.04, Kernel 7.0.0-28-generic
-**Date:** 2026-07-20 | **Binary:** output/bin/al
+**Date:** 2026-07-21 | **Binary:** output/bin/al
 
 | Benchmark | Run1(ms) | Run2(ms) | Best(ms) | AL/C ratio |
 |-----------|----------|----------|----------|------------|
-| arithmetic/heavy | 26 | 25 | 25 | 26.00x |
+| arithmetic/heavy | 23 | 24 | 23 | 23.00x |
 | arithmetic/loop | 3 | 3 | 3 | 3.00x |
-| builtin/conv_int_str | 88 | 86 | 86 | 4.89x |
-| builtin/len_attr | 81 | 82 | 81 | 88.00x |
-| builtin/range_iter | 19 | 19 | 19 | 19.00x |
-| builtin/type_call | 157 | 158 | 157 | 159.00x |
-| datastruct/dict_get_set | 1046 | 1033 | 1033 | 16.83x |
-| datastruct/list_append_pop | 990 | 981 | 981 | 195.60x |
-| datastruct/list_index | 40 | 40 | 40 | 40.00x |
-| datastruct/set_member | 351 | 352 | 351 | 70.20x |
-| exception/throw_propagate | 173 | 178 | 173 | 172.00x |
-| exception/try_catch_hot | 135 | 140 | 135 | 135.00x |
-| format/fstr_interpolate | 255 | 260 | 255 | 51.20x |
-| func/closure_capture | 186 | 187 | 186 | 187.00x |
-| func/default_args | 91 | 91 | 91 | 91.00x |
-| func/kw_args | 116 | 117 | 116 | 119.00x |
-| func/recursive_local | 588 | 587 | 587 | 146.50x |
-| gc/gc_pause | 67 | 67 | 67 | 67.00x |
-| gc/gc_throughput | 210 | 210 | 210 | 206.00x |
-| loop/for_array_sum | 107 | 106 | 106 | 106.00x |
+| builtin/conv_int_str | 84 | 83 | 83 | 4.42x |
+| builtin/len_attr | 77 | 78 | 77 | 77.00x |
+| builtin/range_iter | 18 | 18 | 18 | 18.00x |
+| builtin/type_call | 153 | 149 | 149 | 149.00x |
+| datastruct/dict_get_set | 984 | 990 | 984 | 15.87x |
+| datastruct/list_append_pop | 1005 | 918 | 918 | 183.60x |
+| datastruct/list_index | 37 | 39 | 37 | 37.00x |
+| datastruct/set_member | 346 | 352 | 346 | 69.20x |
+| exception/throw_propagate | 177 | 176 | 176 | 176.00x |
+| exception/try_catch_hot | 133 | 134 | 133 | 133.00x |
+| format/fstr_interpolate | 248 | 250 | 248 | 49.60x |
+| func/closure_capture | 177 | 179 | 177 | 177.00x |
+| func/default_args | 82 | 84 | 82 | 82.00x |
+| func/kw_args | 107 | 112 | 107 | 107.00x |
+| func/recursive_local | 566 | 566 | 566 | 113.20x |
+| gc/gc_pause | 67 | 68 | 67 | 67.00x |
+| gc/gc_throughput | 224 | 228 | 224 | 224.00x |
+| loop/for_array_sum | 95 | 103 | 95 | 95.00x |
 | loop/for_range_n | 1 | 1 | 1 | 1.00x |
 | loop/while_simple | 4 | 4 | 4 | 4.00x |
-| micro/binop_float | 123 | 124 | 123 | 62.00x |
-| micro/binop_int | 146 | 149 | 146 | 73.50x |
-| micro/cmp_jump | 89 | 90 | 89 | 89.00x |
-| micro/len_call | 76 | 77 | 76 | 76.00x |
+| micro/binop_float | 114 | 124 | 114 | 57.00x |
+| micro/binop_int | 140 | 145 | 140 | 70.00x |
+| micro/cmp_jump | 85 | 88 | 85 | 85.00x |
+| micro/len_call | 72 | 74 | 72 | 72.00x |
 | micro/local_load_store | 5 | 5 | 5 | 5.00x |
-| micro/str_subscript | 65 | 65 | 65 | 64.00x |
-| micro/str_truth | 32 | 32 | 32 | 33.00x |
-| module/import_cache_hit | 270 | 273 | 270 | 270.00x |
-| oop/class_instantiate | 676 | 680 | 676 | 674.00x |
-| oop/inherit_call | 174 | 178 | 174 | 188.00x |
-| oop/method_dispatch | 303 | 307 | 303 | 335.00x |
-| oop/mro_call | 226 | 225 | 225 | 231.00x |
-| recursion/deep | 76 | 77 | 76 | 79.00x |
+| micro/str_subscript | 59 | 63 | 59 | 59.00x |
+| micro/str_truth | 31 | 33 | 31 | 31.00x |
+| module/import_cache_hit | 280 | 289 | 280 | 280.00x |
+| oop/class_instantiate | 643 | 645 | 643 | 643.00x |
+| oop/inherit_call | 178 | 179 | 178 | 178.00x |
+| oop/method_dispatch | 313 | 315 | 313 | 313.00x |
+| oop/mro_call | 222 | 217 | 217 | 217.00x |
+| recursion/deep | 75 | 74 | 74 | 74.00x |
 | recursion/fibonacci | 3 | 3 | 3 | 1.50x |
 | recursion/mutual | 19 | 19 | 19 | 19.00x |
-| slice/multi_assign | 325 | 331 | 325 | 335.00x |
-| slice/slice_copy | 309 | 311 | 309 | 308.00x |
-| slice/slice_step | 139 | 141 | 139 | 23.00x |
-| string/char_at | 952 | 965 | 949 | 158.16x |
+| slice/multi_assign | 341 | 368 | 341 | 341.00x |
+| slice/slice_copy | 301 | 309 | 301 | 301.00x |
+| slice/slice_step | 135 | 136 | 135 | 22.50x |
+| string/char_at | 900 | 919 | 900 | 150.00x |
 | string/concat | 2 | 2 | 2 | 2.00x |
 | string/find | 2 | 2 | 2 | 2.00x |
 | string/repeat | 1 | 1 | 1 | 1.00x |
 | string/replace | 2 | 2 | 2 | 2.00x |
 | string/reverse | 2 | 2 | 2 | 2.00x |
-| string/slice | 1 | 1 | 1 | 1.00x |
+| string/slice | 1 | 2 | 1 | 1.00x |
 | string/split | 2 | 2 | 2 | 2.00x |
-| string/starts_ends | 200 | 202 | 200 | 199.00x |
-| string/trim_count | 275 | 282 | 275 | 21.30x |
+| string/starts_ends | 196 | 195 | 195 | 195.00x |
+| string/trim_count | 266 | 276 | 266 | 20.46x |
 | string/upper | 2 | 2 | 2 | 2.00x |
-| type_annot/annot_check | 90 | 91 | 90 | 92.00x |
-| type_annot/parametric_type | 602 | 607 | 602 | 608.00x |
+| type_annot/annot_check | 83 | 88 | 83 | 83.00x |
+| type_annot/parametric_type | 567 | 569 | 567 | 567.00x |
 
 ---
 
@@ -632,11 +632,12 @@ All performance optimizations must follow these rules:
 
 ## Test Baseline
 
-**Date:** 2026-07-20 | **Binary:** output/bin/al
-**Result:** 359/360 passed (1 known issue)
+**Date:** 2026-07-21 | **Binary:** output/bin/al
+**Result:** 358/360 passed (2 known issues)
 
 **Known failures:**
 - `gc/mem_suite` → `stress_heavy`: FAIL_LEAK (Memory growing steadily: 12.63 -> 10.26kB/sample, 10323kB not released) — fluctuates; sometimes passes
+- `module/test_time.al`: `assert(lt["day"] == gt["day"])` fails when local timezone crosses midnight boundary (UTC day != local day)
 
 ## Temp Directory Policy
 

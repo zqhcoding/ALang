@@ -4824,6 +4824,9 @@ void VM::InstDoCallKw(ssize_t offset) {
   }
 }
 
+// Forward declaration for LazyPopulateAttrs (defined later in the file but used by len() path).
+static void LazyPopulateAttrs(struct Object *obj, const struct Code &classCode);
+
 // Call an intrinsic.
 void VM::InstCallIntrin(ssize_t offset) {
   if (CurrentStack().size() < 1) {
@@ -5327,6 +5330,11 @@ void VM::InstCallIntrin(ssize_t offset) {
             resultSlot = Slot::Int(static_cast<ssize_t>(obj->setData->members.Size()));
           } else {
             auto *lenFound = obj->attrs.Find(LenNameId());
+            if (lenFound == nullptr && !obj->flatAttrs.empty() && obj->classCodeIndex > 0 &&
+                obj->classCodeIndex < codes_.size()) {
+              LazyPopulateAttrs(obj, codes_[obj->classCodeIndex]);
+              lenFound = obj->attrs.Find(LenNameId());
+            }
             if (lenFound != nullptr && lenFound->Type() == SlotInt) {
               resultSlot = Slot::Int(lenFound->GetInt());
             } else {
@@ -6869,12 +6877,11 @@ void VM::InstNewObject(ssize_t offset) {
   obj->classCodeIndex = classCodeIndex;
 
   // Populate flat attr array directly from frame vars (fast path for class methods)
+  // Note: attrs hash map is lazily populated on first use in InstLoadAttr/InstStoreAttr
+  // to avoid O(N) hash table inserts per object when flatAttrs + cache is sufficient.
   obj->flatAttrs.resize(classCode.symbols.size());
-  // Also populate attrs hash map for external access (non-method code)
   for (size_t i = 0; i < frame_->vars.size() && i < classCode.symbols.size(); ++i) {
     obj->flatAttrs[i] = frame_->vars[i];
-    uint32_t attrId = codes_[classCodeIndex].symInternIds[i];
-    obj->attrs.Insert(attrId, frame_->vars[i]);
   }
 
   // Pop init frame
@@ -6887,6 +6894,17 @@ void VM::InstNewObject(ssize_t offset) {
 
   // 7. Push object to caller stack
   CurrentStack().emplace_back(std::move(objSlot));
+}
+
+// Lazy-populate attrs hash map from flatAttrs when first accessed by name lookup.
+// This avoids O(N) hash table inserts per object when all attr access goes through
+// InstLoadAttrImm (which uses flatAttrs directly) or the inline method cache.
+static void LazyPopulateAttrs(struct Object *obj, const struct Code &classCode) {
+  for (size_t i = 0; i < obj->flatAttrs.size() && i < classCode.symInternIds.size(); ++i) {
+    if (obj->attrs.Find(classCode.symInternIds[i]) == nullptr) {
+      obj->attrs.Insert(classCode.symInternIds[i], obj->flatAttrs[i]);
+    }
+  }
 }
 
 // Load attribute from object (obj.attr)
@@ -7105,6 +7123,13 @@ void VM::InstLoadAttr(ssize_t offset) {
 
   uint32_t attrId = SymInternId(offset);
   auto *attrSlot = obj->attrs.Find(attrId);
+  // Lazy-populate attrs from flatAttrs if not found — avoids O(N) hash table
+  // inserts per object when all attr access is via InstLoadAttrImm or inline cache.
+  if (attrSlot == nullptr && !obj->flatAttrs.empty() && obj->classCodeIndex > 0 &&
+      obj->classCodeIndex < codes_.size()) {
+    LazyPopulateAttrs(obj, codes_[obj->classCodeIndex]);
+    attrSlot = obj->attrs.Find(attrId);
+  }
   if (attrSlot != nullptr && attrSlot->Type() != SlotInvalid) {
     if (attrSlot->Type() != SlotVoid) {
       CurrentStack().pop_back();
