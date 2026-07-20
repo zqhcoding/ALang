@@ -169,8 +169,10 @@ void GcCollector::TraceObject(GcHeader *obj) {
       break;
     }
     case GcType_Dict: {
-      reinterpret_cast<Dict *>(obj)->entries.ForEach(
-        [this](const Slot &key, Slot &value) { this->TraceSlot(key); this->TraceSlot(value); });
+      reinterpret_cast<Dict *>(obj)->entries.ForEach([this](const Slot &key, Slot &value) {
+        this->TraceSlot(key);
+        this->TraceSlot(value);
+      });
       break;
     }
     case GcType_Set: {
@@ -196,8 +198,10 @@ void GcCollector::TraceObject(GcHeader *obj) {
             TraceSlot(s);
           }
         }
-        for (auto &sv : f.savedVars) {
-          TraceSlot(sv);
+        if (f.savedVars != nullptr) {
+          for (auto &sv : *f.savedVars) {
+            TraceSlot(sv);
+          }
         }
         if (f.moduleObject != nullptr) {
           TraceObject(reinterpret_cast<GcHeader *>(f.moduleObject));
@@ -357,12 +361,14 @@ void GcCollector::UnrefChildSlots(GcHeader *obj) {
             Slot::RawClear(const_cast<Slot &>(s));
           }
         }
-        for (auto &sv : f.savedVars) {
-          GcHeader *h = sv.GcPtr();
-          if (h != nullptr && h->type == GcType_String && h->refcount > 0) {
-            --h->refcount;
+        if (f.savedVars != nullptr) {
+          for (auto &sv : *f.savedVars) {
+            GcHeader *h = sv.GcPtr();
+            if (h != nullptr && h->type == GcType_String && h->refcount > 0) {
+              --h->refcount;
+            }
+            Slot::RawClear(sv);
           }
-          Slot::RawClear(sv);
         }
       }
       {
@@ -438,8 +444,10 @@ void GcCollector::ClearChildSlots(GcHeader *obj) {
             Slot::RawClear(const_cast<Slot &>(s));
           }
         }
-        for (auto &sv : f.savedVars) {
-          Slot::RawClear(sv);
+        if (f.savedVars != nullptr) {
+          for (auto &sv : *f.savedVars) {
+            Slot::RawClear(sv);
+          }
         }
       }
       Slot::RawClear(hf->result);

@@ -672,16 +672,16 @@ struct Array {
 };
 
 // Dict: hash table storage with heterogeneous Slot keys (preserves type)
- struct Dict {
-   GcHeader header;  // GC header (MUST be first field)
-   FlatHashMap<Slot, Slot, SlotHash, SlotEqual> entries;
- };
+struct Dict {
+  GcHeader header;  // GC header (MUST be first field)
+  FlatHashMap<Slot, Slot, SlotHash, SlotEqual> entries;
+};
 
- // Set: hash set with heterogeneous Slot members (preserves type)
-  struct Set {
-    GcHeader header;  // GC header (MUST be first field)
-    FlatHashSet<Slot, SlotHash, SlotEqual> members;
-  };
+// Set: hash set with heterogeneous Slot members (preserves type)
+struct Set {
+  GcHeader header;  // GC header (MUST be first field)
+  FlatHashSet<Slot, SlotHash, SlotEqual> members;
+};
 
 // Object instance: stores attributes and reference to class definition
 struct WaitGroupData {
@@ -739,11 +739,11 @@ struct Frame {
   CodeType type;
   size_t code;
   size_t pc{0};
-  std::vector<Slot> slots;                                    // Slot stack.
-  std::vector<Slot> vars;                                     // Variables by offset.
+  std::vector<Slot> slots;  // Slot stack.
+  std::vector<Slot> vars;   // Variables by offset.
   std::unique_ptr<std::unordered_map<std::string, Slot>> names;
   std::unique_ptr<std::unordered_map<std::string, ssize_t>> symbolIndex;
-  Upvalue **upvalues{nullptr};                                // Upvalue pointer array for closure variables
+  Upvalue **upvalues{nullptr};  // Upvalue pointer array for closure variables
   Object *moduleObject{nullptr};
   bool returnModuleToCaller{false};
   bool cacheModule{false};
@@ -753,24 +753,44 @@ struct Frame {
   size_t instsCount{0};                // Cached codes_[code].insts.size()
   size_t numVars{0};                   // Cached codes_[code].symbols.size()
   size_t numArgs{0};                   // Cached codes_[code].argNames.size()
-  std::vector<size_t> returnStack;     // Saved PCs for self-recursive call/return (paired with savedVars)
-  std::vector<Slot> savedVars;         // Saved vars to restore on self-recursive return
+  std::unique_ptr<std::vector<size_t>> returnStack;
+  std::unique_ptr<std::vector<Slot>> savedVars;
 
   std::unordered_map<std::string, Slot> &Names() {
-    if (!names) names = std::make_unique<std::unordered_map<std::string, Slot>>();
+    if (names == nullptr) {
+      names = std::make_unique<std::unordered_map<std::string, Slot>>();
+    }
     return *names;
   }
   std::unordered_map<std::string, ssize_t> &SymbolIndex() {
-    if (!symbolIndex) symbolIndex = std::make_unique<std::unordered_map<std::string, ssize_t>>();
+    if (symbolIndex == nullptr) {
+      symbolIndex = std::make_unique<std::unordered_map<std::string, ssize_t>>();
+    }
     return *symbolIndex;
   }
   std::unordered_map<std::string, Slot> &InitializerOverrides() {
-    if (!initializerOverrides) initializerOverrides = std::make_unique<std::unordered_map<std::string, Slot>>();
+    if (initializerOverrides == nullptr) {
+      initializerOverrides = std::make_unique<std::unordered_map<std::string, Slot>>();
+    }
     return *initializerOverrides;
   }
   std::unordered_set<std::string> &UsedInitializerOverrides() {
-    if (!usedInitializerOverrides) usedInitializerOverrides = std::make_unique<std::unordered_set<std::string>>();
+    if (usedInitializerOverrides == nullptr) {
+      usedInitializerOverrides = std::make_unique<std::unordered_set<std::string>>();
+    }
     return *usedInitializerOverrides;
+  }
+  std::vector<size_t> &ReturnStack() {
+    if (returnStack == nullptr) {
+      returnStack = std::make_unique<std::vector<size_t>>();
+    }
+    return *returnStack;
+  }
+  std::vector<Slot> &SavedVars() {
+    if (savedVars == nullptr) {
+      savedVars = std::make_unique<std::vector<Slot>>();
+    }
+    return *savedVars;
   }
 };
 
@@ -1666,7 +1686,7 @@ class VM {
         LOG_OUT << "result: " << ToString(lhs) << ' ' << #OpSymbol << ' ' << ToString(rhs) << " = " << ToString(slot); \
         CurrentStack().emplace_back(std::move(slot));                                                                  \
       }                                                                                                                \
-    } else if (lhs.IsDouble() && rhs.IsDouble()) {                                                                       \
+    } else if (lhs.IsDouble() && rhs.IsDouble()) {                                                                     \
       auto lhsVal = lhs.GetFloat();                                                                                    \
       auto rhsVal = rhs.GetFloat();                                                                                    \
       if (rhsVal == 0.0 && strcmp(#OpSymbol, "/") == 0) {                                                              \
@@ -1677,7 +1697,7 @@ class VM {
       Slot slot = Slot::Float(res);                                                                                    \
       LOG_OUT << "result: " << ToString(lhs) << ' ' << #OpSymbol << ' ' << ToString(rhs) << " = " << ToString(slot);   \
       CurrentStack().emplace_back(std::move(slot));                                                                    \
-    } else if (lhs.IsInt() && rhs.IsDouble()) {                                                                         \
+    } else if (lhs.IsInt() && rhs.IsDouble()) {                                                                        \
       auto lhsVal = lhs.GetInt();                                                                                      \
       auto rhsVal = rhs.GetFloat();                                                                                    \
       if (rhsVal == 0.0 && strcmp(#OpSymbol, "/") == 0) {                                                              \
@@ -1688,7 +1708,7 @@ class VM {
       Slot slot = Slot::Float(res);                                                                                    \
       LOG_OUT << "result: " << ToString(lhs) << ' ' << #OpSymbol << ' ' << ToString(rhs) << " = " << ToString(slot);   \
       CurrentStack().emplace_back(std::move(slot));                                                                    \
-    } else if (lhs.IsDouble() && rhs.IsInt()) {                                                                         \
+    } else if (lhs.IsDouble() && rhs.IsInt()) {                                                                        \
       auto lhsVal = lhs.GetFloat();                                                                                    \
       auto rhsVal = rhs.GetInt();                                                                                      \
       if (rhsVal == 0 && strcmp(#OpSymbol, "/") == 0) {                                                                \

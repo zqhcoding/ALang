@@ -113,7 +113,7 @@ VM::~VM() {
     f.slots.clear();
     f.vars.clear();
     f.names.reset();
-    f.savedVars.clear();
+    f.savedVars.reset();
     f.initializerOverrides.reset();
     f.usedInitializerOverrides.reset();
   }
@@ -1886,9 +1886,7 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const Slot
       throw RuntimeError("error: dict.merge() argument must be a dict", GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
     }
-    otherObj->dictData->entries.ForEach([&](const Slot &key, Slot &val) {
-      entries[key] = val;
-    });
+    otherObj->dictData->entries.ForEach([&](const Slot &key, Slot &val) { entries[key] = val; });
     result = Slot::MakeObject(dictObj);
 
     // === Query (return value) ===
@@ -1920,9 +1918,7 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const Slot
     Array *arrData = GcNew<Array>();
     listObj->arrayData = arrData;
     arrData->elements.reserve(entries.Size());
-    entries.ForEach([&](const Slot &key, Slot &val) {
-      arrData->elements.emplace_back(key);
-    });
+    entries.ForEach([&](const Slot &key, Slot &val) { arrData->elements.emplace_back(key); });
     result = Slot::MakeObject(listObj);
     GcUnref(reinterpret_cast<GcHeader *>(listObj));
   } else if (method == "values") {
@@ -1933,9 +1929,7 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const Slot
     Array *arrData = GcNew<Array>();
     listObj->arrayData = arrData;
     arrData->elements.reserve(entries.Size());
-    entries.ForEach([&](const Slot &key, Slot &val) {
-      arrData->elements.emplace_back(val);
-    });
+    entries.ForEach([&](const Slot &key, Slot &val) { arrData->elements.emplace_back(val); });
     result = Slot::MakeObject(listObj);
     GcUnref(reinterpret_cast<GcHeader *>(listObj));
   } else if (method == "items") {
@@ -2563,34 +2557,35 @@ void VM::SyncNamesToGlobalVars(size_t savedDepth) {
     return;
   }
   for (auto &kv : *names) {
-      const std::string &name = kv.first;
-      Slot &slot = kv.second;
-      if (slot.Type() == SlotString && slot.GetString()->c_str() != nullptr) {
-        slot = Slot::String(stringPool_.Intern(slot.GetString()->c_str()));
-      }
-      if (slot.Type() == SlotObject && slot.GetPtr() != nullptr) {
-        InternDeep(static_cast<Object *>(slot.GetPtr()));
-      }
-      auto idxIter = codes_[0].symbolIndex.find(name);
-      ssize_t idx;
-      if (idxIter == codes_[0].symbolIndex.end()) {
-        idx = static_cast<ssize_t>(codes_[0].symbols.size());
-        codes_[0].symbols.emplace_back(name);
-        codes_[0].symbolIndex[name] = idx;
-        frameStack_[0].SymbolIndex()[name] = idx;
-      } else {
-        idx = idxIter->second;
-      }
-      if (static_cast<size_t>(idx) >= GlobalVars().size()) {
-        GlobalVars().resize(idx + 1);
-      }
-      GlobalVars()[static_cast<size_t>(idx)] = slot;
+    const std::string &name = kv.first;
+    Slot &slot = kv.second;
+    if (slot.Type() == SlotString && slot.GetString()->c_str() != nullptr) {
+      slot = Slot::String(stringPool_.Intern(slot.GetString()->c_str()));
     }
-    frame_->names.reset();
+    if (slot.Type() == SlotObject && slot.GetPtr() != nullptr) {
+      InternDeep(static_cast<Object *>(slot.GetPtr()));
+    }
+    auto idxIter = codes_[0].symbolIndex.find(name);
+    ssize_t idx;
+    if (idxIter == codes_[0].symbolIndex.end()) {
+      idx = static_cast<ssize_t>(codes_[0].symbols.size());
+      codes_[0].symbols.emplace_back(name);
+      codes_[0].symbolIndex[name] = idx;
+      frameStack_[0].SymbolIndex()[name] = idx;
+    } else {
+      idx = idxIter->second;
+    }
+    if (static_cast<size_t>(idx) >= GlobalVars().size()) {
+      GlobalVars().resize(idx + 1);
+    }
+    GlobalVars()[static_cast<size_t>(idx)] = slot;
+  }
+  frame_->names.reset();
 }
 
 void VM::SyncNamesToDict(Object *dict) {
-  if (frame_ == nullptr || frame_->names == nullptr || frame_->names->empty() || dict == nullptr || dict->dictData == nullptr) {
+  if (frame_ == nullptr || frame_->names == nullptr || frame_->names->empty() || dict == nullptr ||
+      dict->dictData == nullptr) {
     return;
   }
   for (auto &kv : *frame_->names) {
@@ -3099,8 +3094,8 @@ Frame *VM::PushFrame(size_t codeIndex) {
   frame.numVars = nVars;
   frame.numArgs = callCode.argNames.size();
   frame.symbolIndex.reset();
-  frame.returnStack.clear();
-  frame.savedVars.clear();
+  frame.returnStack.reset();
+  frame.savedVars.reset();
   return &frame;
 }
 
@@ -3705,8 +3700,10 @@ void VM::GcMarkRoots() {
         gc.TraceSlot(s);
       }
     }
-    for (auto &sv : f.savedVars) {
-      gc.TraceSlot(sv);
+    if (f.savedVars != nullptr) {
+      for (auto &sv : *f.savedVars) {
+        gc.TraceSlot(sv);
+      }
     }
     if (f.moduleObject != nullptr) {
       gc.TraceObject(reinterpret_cast<GcHeader *>(f.moduleObject));
@@ -3728,8 +3725,10 @@ void VM::GcMarkRoots() {
           gc.TraceSlot(s);
         }
       }
-      for (auto &sv : f.savedVars) {
-        gc.TraceSlot(sv);
+      if (f.savedVars != nullptr) {
+        for (auto &sv : *f.savedVars) {
+          gc.TraceSlot(sv);
+        }
       }
       if (f.moduleObject != nullptr) {
         gc.TraceObject(reinterpret_cast<GcHeader *>(f.moduleObject));
@@ -4329,8 +4328,7 @@ void VM::InstBinaryAdd(ssize_t offset) {
     Slot slot = Slot::Float(res);
     LOG_OUT << "result: " << ToString(lhs) << " + " << ToString(rhs) << " = " << ToString(slot);
     CurrentStack().emplace_back(std::move(slot));
-  } else if (lhs.IsObject() && lhs.GetPtr() != nullptr &&
-             static_cast<Object *>(lhs.GetPtr())->arrayData != nullptr) {
+  } else if (lhs.IsObject() && lhs.GetPtr() != nullptr && static_cast<Object *>(lhs.GetPtr())->arrayData != nullptr) {
     GcGuard _g;
     Object *srcObj = static_cast<Object *>(lhs.GetPtr());
     Array *srcData = srcObj->arrayData;
@@ -4341,8 +4339,7 @@ void VM::InstBinaryAdd(ssize_t offset) {
     Array *newData = GcNew<Array>();
     newObj->arrayData = newData;
     newData->elements = srcData->elements;
-    if (rhs.IsObject() && rhs.GetPtr() != nullptr &&
-        static_cast<Object *>(rhs.GetPtr())->arrayData != nullptr) {
+    if (rhs.IsObject() && rhs.GetPtr() != nullptr && static_cast<Object *>(rhs.GetPtr())->arrayData != nullptr) {
       Array *rhsData = static_cast<Object *>(rhs.GetPtr())->arrayData;
       newData->elements.insert(newData->elements.end(), rhsData->elements.begin(), rhsData->elements.end());
     } else {
@@ -5789,7 +5786,7 @@ void VM::InstReturnVal(ssize_t offset) {
   }
 
   // Self-recursive return: unwind return stack instead of frame teardown
-  if (!frame_->returnStack.empty()) {
+  if (frame_->returnStack && !frame_->returnStack->empty()) {
     if (offset != 0) {
       // Implicit void return — push void slot for InstPopTop
       Slot voidSlot;
@@ -5797,12 +5794,12 @@ void VM::InstReturnVal(ssize_t offset) {
       CurrentStack().emplace_back(std::move(voidSlot));
     }
     // Decode returnStack entry: bit 63 = saved flag, lower bits = PC
-    size_t retEntry = frame_->returnStack.back();
-    frame_->returnStack.pop_back();
+    size_t retEntry = frame_->returnStack->back();
+    frame_->returnStack->pop_back();
     if (retEntry >> 63) {
       for (size_t i = 0; i < frame_->numVars; ++i) {
-        frame_->vars[frame_->numVars - 1 - i] = std::move(frame_->savedVars.back());
-        frame_->savedVars.pop_back();
+        frame_->vars[frame_->numVars - 1 - i] = std::move(frame_->savedVars->back());
+        frame_->savedVars->pop_back();
       }
     }
     frame_->pc = retEntry & ((1ULL << 63) - 1);
@@ -6577,11 +6574,11 @@ void VM::InstCallDirect(ssize_t offset) {
       bool isTailCall = (ip_ < ipEnd_ && (ip_->inst == Inst_ReturnVal || ip_->inst == Inst_LoadLocalReturn ||
                                           ip_->inst == Inst_BinaryAddReturn));
       if (isTailCall) {
-        frame_->returnStack.push_back(frame_->pc);
+        frame_->ReturnStack().push_back(frame_->pc);
       } else {
-        frame_->returnStack.push_back(frame_->pc | (1ULL << 63));
+        frame_->ReturnStack().push_back(frame_->pc | (1ULL << 63));
         for (size_t i = 0; i < frame_->numVars; ++i) {
-          frame_->savedVars.emplace_back(std::move(frame_->vars[i]));
+          frame_->SavedVars().emplace_back(std::move(frame_->vars[i]));
         }
         for (size_t i = frame_->numArgs; i < frame_->numVars; ++i) {
           frame_->vars[i] = Slot();
@@ -6651,11 +6648,11 @@ void VM::InstCallDirectLocalConstSub(ssize_t offset) {
     bool isTailCall = (ip_ < ipEnd_ && (ip_->inst == Inst_ReturnVal || ip_->inst == Inst_LoadLocalReturn ||
                                         ip_->inst == Inst_BinaryAddReturn));
     if (isTailCall) {
-      frame_->returnStack.push_back(frame_->pc);
+      frame_->ReturnStack().push_back(frame_->pc);
     } else {
-      frame_->returnStack.push_back(frame_->pc | (1ULL << 63));
+      frame_->ReturnStack().push_back(frame_->pc | (1ULL << 63));
       for (size_t i = 0; i < frame_->numVars; ++i) {
-        frame_->savedVars.emplace_back(std::move(frame_->vars[i]));
+        frame_->SavedVars().emplace_back(std::move(frame_->vars[i]));
       }
       for (size_t i = 1; i < frame_->numVars; ++i) {
         frame_->vars[i] = Slot();
@@ -7813,8 +7810,7 @@ void VM::InstCallMethod(ssize_t offset) {
           return;
         }
         if (argsSize >= 1 && methodStr == CachedMethodName(3)) {
-          bool found =
-            obj->setData->members.Contains(CurrentStack()[CurrentStack().size() - argsSize]);
+          bool found = obj->setData->members.Contains(CurrentStack()[CurrentStack().size() - argsSize]);
           for (size_t i = 0; i < argsSize + 2; ++i) CurrentStack().pop_back();
           Slot result;
           result = Slot::Bool(found);
@@ -8089,8 +8085,8 @@ void VM::InstCallMethod(ssize_t offset) {
       for (const auto &[symName, cachedSlot] : *closureMap) {
         frame_->Names()[symName] = cachedSlot;
       }
-      LOG_OUT << "Restored closure from cache for " << parentClassCode.name
-              << " with " << closureMap->size() << " symbols";
+      LOG_OUT << "Restored closure from cache for " << parentClassCode.name << " with " << closureMap->size()
+              << " symbols";
     } else {
       // Slow path: build closure from parent class symbols/constants, then cache it
       closureMap = new ClosureMap();
@@ -8127,8 +8123,8 @@ void VM::InstCallMethod(ssize_t offset) {
         }
       }
       methodCodeMut.cachedClosure = closureMap;
-      LOG_OUT << "Built and cached closure from parent class " << parentClassCode.name
-              << " with " << closureMap->size() << " symbols";
+      LOG_OUT << "Built and cached closure from parent class " << parentClassCode.name << " with " << closureMap->size()
+              << " symbols";
     }
   }
 
@@ -8613,7 +8609,7 @@ void VM::InstCallBuiltinMethod(ssize_t offset) {
       return;
     }
     case BUILTIN_POP: {
-  if (!objSlot.IsObject()) {
+      if (!objSlot.IsObject()) {
         throw RuntimeError("error: arr.pop() requires an array", GetCurrentFileName(), GetCurrentLineno(),
                            GetCurrentColStart(), GetCurrentColLen());
       }
@@ -10414,14 +10410,14 @@ void VM::InstLoadLocalReturn(ssize_t offset) {
   Slot ret = slot;
 
   // Self-recursive return: push to CurrentStack() instead of prevFrame
-  if (!frame_->returnStack.empty()) {
+  if (frame_->returnStack && !frame_->returnStack->empty()) {
     CurrentStack().emplace_back(std::move(ret));
-    size_t retEntry = frame_->returnStack.back();
-    frame_->returnStack.pop_back();
+    size_t retEntry = frame_->returnStack->back();
+    frame_->returnStack->pop_back();
     if (retEntry >> 63) {
       for (size_t i = 0; i < frame_->numVars; ++i) {
-        frame_->vars[frame_->numVars - 1 - i] = std::move(frame_->savedVars.back());
-        frame_->savedVars.pop_back();
+        frame_->vars[frame_->numVars - 1 - i] = std::move(frame_->savedVars->back());
+        frame_->savedVars->pop_back();
       }
     }
     frame_->pc = retEntry & ((1ULL << 63) - 1);
@@ -10453,13 +10449,13 @@ void VM::InstBinaryAddReturn(ssize_t offset) {
   }
 
   // Self-recursive return: result already on CurrentStack()
-  if (!frame_->returnStack.empty()) {
-    size_t retEntry = frame_->returnStack.back();
-    frame_->returnStack.pop_back();
+  if (frame_->returnStack && !frame_->returnStack->empty()) {
+    size_t retEntry = frame_->returnStack->back();
+    frame_->returnStack->pop_back();
     if (retEntry >> 63) {
       for (size_t i = 0; i < frame_->numVars; ++i) {
-        frame_->vars[frame_->numVars - 1 - i] = std::move(frame_->savedVars.back());
-        frame_->savedVars.pop_back();
+        frame_->vars[frame_->numVars - 1 - i] = std::move(frame_->savedVars->back());
+        frame_->savedVars->pop_back();
       }
     }
     frame_->pc = retEntry & ((1ULL << 63) - 1);
