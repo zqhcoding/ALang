@@ -205,6 +205,165 @@ int ReadByte() {
 #endif  // !_WIN32
 }  // namespace
 
+// ──── Slot lifecycle slow paths (out-of-line) ────────────────────────
+
+void Slot::SlotDestroySlow() {
+  uint64_t data = data_;
+  uint64_t tag = data & kTopMask;
+  switch (tag) {
+    case kTagObject:
+    case kTagString:
+    case kTagTypeType:
+    case kTagCoro:
+    case kTagException: {
+      auto *h = reinterpret_cast<GcHeader *>(data & kPtrMask);
+      if (h) {
+        GcUnref(h);
+      }
+      break;
+    }
+    case kTagFunction:
+    case kTagGraph:
+    case kTagClass: {
+      auto *c = reinterpret_cast<CallableExt *>(data & kPtrMask);
+      if (c) {
+        c->release();
+      }
+      break;
+    }
+    case kTagNativeFunc: {
+      auto *f = reinterpret_cast<NativeFuncExt *>(data & kPtrMask);
+      if (f) {
+        f->release();
+      }
+      break;
+    }
+    default:
+      break;
+  }
+}
+
+void Slot::SlotCopySlow() {
+  uint64_t data = data_;
+  uint64_t tag = data & kTopMask;
+  switch (tag) {
+    case kTagObject:
+    case kTagString:
+    case kTagTypeType:
+    case kTagCoro:
+    case kTagException: {
+      auto *h = reinterpret_cast<GcHeader *>(data & kPtrMask);
+      if (h) {
+        GcRef(h);
+      }
+      break;
+    }
+    case kTagFunction:
+    case kTagGraph:
+    case kTagClass: {
+      auto *c = reinterpret_cast<CallableExt *>(data & kPtrMask);
+      if (c) {
+        c->retain();
+      }
+      break;
+    }
+    case kTagNativeFunc: {
+      auto *f = reinterpret_cast<NativeFuncExt *>(data & kPtrMask);
+      if (f) {
+        f->retain();
+      }
+      break;
+    }
+    default:
+      break;
+  }
+}
+
+void Slot::SlotAssignSlow(uint64_t newData) {
+  uint64_t oldTag = data_ & kTopMask;
+  if (!IsStorelessTag(oldTag)) {
+    // Destroy old value first (same as ~Slot)
+    uint64_t tag = oldTag;
+    switch (tag) {
+      case kTagObject:
+      case kTagString:
+      case kTagTypeType:
+      case kTagCoro:
+      case kTagException: {
+        auto *h = reinterpret_cast<GcHeader *>(data_ & kPtrMask);
+        if (h) {
+          GcUnref(h);
+        }
+        break;
+      }
+      case kTagFunction:
+      case kTagGraph:
+      case kTagClass: {
+        auto *c = reinterpret_cast<CallableExt *>(data_ & kPtrMask);
+        if (c) {
+          c->release();
+        }
+        break;
+      }
+      case kTagNativeFunc: {
+        auto *f = reinterpret_cast<NativeFuncExt *>(data_ & kPtrMask);
+        if (f) {
+          f->release();
+        }
+        break;
+      }
+      default:
+        break;
+    }
+  }
+  data_ = newData;
+  uint64_t newTag = newData & kTopMask;
+  if (!IsStorelessTag(newTag)) {
+    uint64_t tag = newTag;
+    switch (tag) {
+      case kTagObject:
+      case kTagString:
+      case kTagTypeType:
+      case kTagCoro:
+      case kTagException: {
+        auto *h = reinterpret_cast<GcHeader *>(newData & kPtrMask);
+        if (h) {
+          GcRef(h);
+        }
+        break;
+      }
+      case kTagFunction:
+      case kTagGraph:
+      case kTagClass: {
+        auto *c = reinterpret_cast<CallableExt *>(newData & kPtrMask);
+        if (c) {
+          c->retain();
+        }
+        break;
+      }
+      case kTagNativeFunc: {
+        auto *f = reinterpret_cast<NativeFuncExt *>(newData & kPtrMask);
+        if (f) {
+          f->retain();
+        }
+        break;
+      }
+      default:
+        break;
+    }
+  }
+}
+
+void Slot::SlotMoveAssignSlow(uint64_t newData) {
+  uint64_t oldTag = data_ & kTopMask;
+  if (!IsStorelessTag(oldTag)) {
+    SlotDestroySlow();
+  }
+  data_ = newData;
+}
+
+// ─────────────────────────────────────────────────────────────────────
+
 void AppendSlotStrRecursive(const Slot &slot, std::string &result, int depth) {
   if (depth >= 10) {
     result += "<...>";
@@ -9841,7 +10000,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
             if (index < 0 || index >= strLen) {
               goto do_LoadSubscript;
             }
-            CurrentStack().pop_back();  // pop index
+            CurrentStack().pop_back();      // pop index
             CurrentStack().back().~Slot();  // destruct old string slot
             new (&CurrentStack().back()) Slot(Slot::String(InternChar(strPtr[static_cast<size_t>(index)])));
           } else {

@@ -173,20 +173,20 @@ struct Slot {
 
   // Primary tags (top 16 bits of NaN-boxed value)
   enum TagValue : uint64_t {
-    kTagMisc = 0xFFF0ULL << 48,        // sub-tagged non-pointer values
-    kTagObject = 0xFFF1ULL << 48,      // + Object*   (incl. list/dict/set)
-    kTagString = 0xFFF2ULL << 48,      // + GcString*
-    kTagFunction = 0xFFF3ULL << 48,    // + CallableExt*
-    kTagGraph = 0xFFF4ULL << 48,       // + CallableExt*
-    kTagClass = 0xFFF5ULL << 48,       // + CallableExt*
-    kTagNativeFunc = 0xFFF6ULL << 48,  // + NativeFuncExt*
-    kTagCoro = 0xFFF7ULL << 48,        // + HeapFrame*
-    kTagException = 0xFFF8ULL << 48,   // + ExceptionInfo*
-    kTagTypeType = 0xFFF9ULL << 48,    // + GcString* (type descriptor)
-    kTagPtr = 0xFFFAULL << 48,         // + void* (raw opaque pointer)
-    kTagTensor = 0xFFFBULL << 48,      // + void* or Object* (tensor data)
-    kTagInt = 0xFFFCULL << 48,         // + Int47 (signed 47-bit)
-    kTagInternedString = 0xFFFDULL << 48, // + GcString* (borrowed ref, no GcRef/GcUnref)
+    kTagMisc = 0xFFF0ULL << 48,            // sub-tagged non-pointer values
+    kTagObject = 0xFFF1ULL << 48,          // + Object*   (incl. list/dict/set)
+    kTagString = 0xFFF2ULL << 48,          // + GcString*
+    kTagFunction = 0xFFF3ULL << 48,        // + CallableExt*
+    kTagGraph = 0xFFF4ULL << 48,           // + CallableExt*
+    kTagClass = 0xFFF5ULL << 48,           // + CallableExt*
+    kTagNativeFunc = 0xFFF6ULL << 48,      // + NativeFuncExt*
+    kTagCoro = 0xFFF7ULL << 48,            // + HeapFrame*
+    kTagException = 0xFFF8ULL << 48,       // + ExceptionInfo*
+    kTagTypeType = 0xFFF9ULL << 48,        // + GcString* (type descriptor)
+    kTagPtr = 0xFFFAULL << 48,             // + void* (raw opaque pointer)
+    kTagTensor = 0xFFFBULL << 48,          // + void* or Object* (tensor data)
+    kTagInt = 0xFFFCULL << 48,             // + Int47 (signed 47-bit)
+    kTagInternedString = 0xFFFDULL << 48,  // + GcString* (borrowed ref, no GcRef/GcUnref)
     kTagSpare2 = 0xFFFEULL << 48,
     kTagSpare3 = 0xFFFFULL << 48,
   };
@@ -233,107 +233,61 @@ struct Slot {
 
   explicit Slot(uint64_t raw) : data_(raw) {}
 
-  ~Slot() {
-    uint64_t tag = data_ & kTopMask;
-    if (tag == kTagInt || tag <= kTagHigh || tag == kTagInternedString || tag == kTagMisc || tag == kTagPtr ||
-        tag == kTagTensor) return;
-    switch (tag) {
-      case kTagObject:
-      case kTagString:
-      case kTagTypeType:
-      case kTagCoro:
-      case kTagException: {
-        auto *h = reinterpret_cast<GcHeader *>(data_ & kPtrMask);
-        if (h) GcUnref(h);
-        break;
-      }
-      case kTagFunction:
-      case kTagGraph:
-      case kTagClass: {
-        auto *c = reinterpret_cast<CallableExt *>(data_ & kPtrMask);
-        if (c) c->release();
-        break;
-      }
-      case kTagNativeFunc: {
-        auto *f = reinterpret_cast<NativeFuncExt *>(data_ & kPtrMask);
-        if (f) f->release();
-        break;
-      }
-      default:
-        break;
-    }
+  static constexpr bool IsStorelessTag(uint64_t tag) {
+    return tag == kTagInt || tag <= kTagHigh || tag == kTagInternedString || tag == kTagPtr || tag == kTagTensor;
   }
 
-  Slot(const Slot &other) : data_(other.data_) {
-    uint64_t tag = data_ & kTopMask;
-    if (tag == kTagInt || tag <= kTagHigh || tag == kTagInternedString || tag == kTagMisc || tag == kTagPtr ||
-        tag == kTagTensor) return;
-    switch (tag) {
-      case kTagObject:
-      case kTagString:
-      case kTagTypeType:
-      case kTagCoro:
-      case kTagException: {
-        auto *h = reinterpret_cast<GcHeader *>(data_ & kPtrMask);
-        if (h) GcRef(h);
-        break;
-      }
-      case kTagFunction:
-      case kTagGraph:
-      case kTagClass: {
-        auto *c = reinterpret_cast<CallableExt *>(data_ & kPtrMask);
-        if (c) c->retain();
-        break;
-      }
-      case kTagNativeFunc: {
-        auto *f = reinterpret_cast<NativeFuncExt *>(data_ & kPtrMask);
-        if (f) f->retain();
-        break;
-      }
-      default:
-        break;
+  __attribute__((always_inline)) ~Slot() {
+    if (IsStorelessTag(data_ & kTopMask)) {
+      return;
     }
+    SlotDestroySlow();
+  }
+
+  __attribute__((always_inline)) Slot(const Slot &other) : data_(other.data_) {
+    if (IsStorelessTag(data_ & kTopMask)) {
+      return;
+    }
+    SlotCopySlow();
   }
 
   Slot(Slot &&other) noexcept : data_(other.data_) {
     other.data_ = kTagMisc;  // SlotInvalid
   }
 
-  Slot &operator=(const Slot &other) {
-    if (this == &other) return *this;
-    uint64_t oldTag = data_ & kTopMask;
-    uint64_t newTag = other.data_ & kTopMask;
-    if (oldTag == kTagInt || oldTag <= kTagHigh || oldTag == kTagInternedString || oldTag == kTagMisc || oldTag == kTagPtr ||
-        oldTag == kTagTensor) {
-      if (newTag == kTagInt || newTag <= kTagHigh || newTag == kTagInternedString || newTag == kTagMisc || newTag == kTagPtr ||
-          newTag == kTagTensor) {
-        data_ = other.data_;
-        return *this;
-      }
+  __attribute__((always_inline)) Slot &operator=(const Slot &other) {
+    if (this == &other) {
+      return *this;
     }
-    this->~Slot();
-    new (this) Slot(other);
+    if (IsStorelessTag(data_ & kTopMask) && IsStorelessTag(other.data_ & kTopMask)) {
+      data_ = other.data_;
+      return *this;
+    }
+    SlotAssignSlow(other.data_);
     return *this;
   }
 
-  Slot &operator=(Slot &&other) noexcept {
-    if (this == &other) return *this;
-    uint64_t oldTag = data_ & kTopMask;
-    uint64_t newTag = other.data_ & kTopMask;
-    if (oldTag == kTagInt || oldTag <= kTagHigh || oldTag == kTagInternedString || oldTag == kTagMisc || oldTag == kTagPtr ||
-        oldTag == kTagTensor) {
-      if (newTag == kTagInt || newTag <= kTagHigh || newTag == kTagInternedString || newTag == kTagMisc || newTag == kTagPtr ||
-          newTag == kTagTensor) {
-        data_ = other.data_;
-        other.data_ = kTagMisc;
-        return *this;
-      }
+  __attribute__((always_inline)) Slot &operator=(Slot &&other) noexcept {
+    if (this == &other) {
+      return *this;
     }
-    this->~Slot();
-    new (this) Slot(std::move(other));
+    if (IsStorelessTag(data_ & kTopMask) && IsStorelessTag(other.data_ & kTopMask)) {
+      data_ = other.data_;
+      other.data_ = kTagMisc;
+      return *this;
+    }
+    SlotMoveAssignSlow(other.data_);
+    other.data_ = kTagMisc;
     return *this;
   }
 
+ private:
+  void SlotDestroySlow();
+  void SlotCopySlow();
+  void SlotAssignSlow(uint64_t newData);
+  void SlotMoveAssignSlow(uint64_t newData);
+
+ public:
   // ──────────── type classification (hot-path helpers) ─────────────────
 
   bool IsInt() const { return (data_ & kTopMask) == kTagInt; }
