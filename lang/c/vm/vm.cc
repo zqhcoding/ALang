@@ -7280,6 +7280,20 @@ void VM::InstLoadAttr(ssize_t offset) {
     }
   }
 
+  // Runtime inline cache: check if we've cached a flat index for this attr+class pair
+  if (!obj->flatAttrs.empty()) {
+    auto *cached = codes_[frame_->code].attrIcCache.Find(static_cast<uint32_t>(offset));
+    if (cached != nullptr) {
+      uint32_t classGuard = static_cast<uint32_t>(*cached >> 32);
+      size_t flatIdx = static_cast<size_t>(*cached & 0xFFFFFFFF);
+      if (obj->classCodeIndex == classGuard && flatIdx < obj->flatAttrs.size()) {
+        CurrentStack().pop_back();
+        CurrentStack().emplace_back(obj->flatAttrs[flatIdx]);
+        return;
+      }
+    }
+  }
+
   uint32_t attrId = SymInternId(offset);
   auto *attrSlot = obj->attrs.Find(attrId);
   // Lazy-populate attrs from flatAttrs if not found — avoids O(N) hash table
@@ -7291,6 +7305,17 @@ void VM::InstLoadAttr(ssize_t offset) {
   }
   if (attrSlot != nullptr && attrSlot->Type() != SlotInvalid) {
     if (attrSlot->Type() != SlotVoid) {
+      // Populate runtime inline cache for future accesses
+      if (obj->classCodeIndex > 0 && obj->classCodeIndex < codes_.size()) {
+        auto &classCode = codes_[obj->classCodeIndex];
+        for (size_t fi = 0; fi < classCode.symInternIds.size(); ++fi) {
+          if (classCode.symInternIds[fi] == attrId) {
+            uint64_t packed = (static_cast<uint64_t>(obj->classCodeIndex) << 32) | fi;
+            codes_[frame_->code].attrIcCache.Insert(static_cast<uint32_t>(offset), packed);
+            break;
+          }
+        }
+      }
       CurrentStack().pop_back();
       CurrentStack().emplace_back(*attrSlot);
       LOG_OUT << "Loaded attr: " << attrName << " = " << ToString(*attrSlot);
@@ -7406,9 +7431,39 @@ void VM::InstStoreAttr(ssize_t offset) {
       }
     }
   }
+
+  // Runtime inline cache: check if we've cached a flat index for this attr+class pair
+  if (!stored && !obj->flatAttrs.empty()) {
+    auto *cached = codes_[frame_->code].attrIcCache.Find(static_cast<uint32_t>(offset));
+    if (cached != nullptr) {
+      uint32_t classGuard = static_cast<uint32_t>(*cached >> 32);
+      size_t flatIdx = static_cast<size_t>(*cached & 0xFFFFFFFF);
+      if (obj->classCodeIndex == classGuard && flatIdx < obj->flatAttrs.size()) {
+        obj->flatAttrs[flatIdx] = valueSlot;
+        stored = true;
+      }
+    }
+  }
+
   if (!stored) {
     uint32_t attrId = SymInternId(offset);
     obj->attrs.Insert(attrId, valueSlot);
+    // Try to populate runtime IC for future accesses.
+    // When populating IC from a store, also update flatAttrs to stay in sync
+    // (the IC redirects reads to flatAttrs, so they must be current).
+    if (obj->classCodeIndex > 0 && obj->classCodeIndex < codes_.size()) {
+      auto &classCode = codes_[obj->classCodeIndex];
+      for (size_t fi = 0; fi < classCode.symInternIds.size(); ++fi) {
+        if (classCode.symInternIds[fi] == attrId) {
+          if (fi < obj->flatAttrs.size()) {
+            obj->flatAttrs[fi] = valueSlot;
+          }
+          uint64_t packed = (static_cast<uint64_t>(obj->classCodeIndex) << 32) | fi;
+          codes_[frame_->code].attrIcCache.Insert(static_cast<uint32_t>(offset), packed);
+          break;
+        }
+      }
+    }
   }
 
   // Pop both value and object
