@@ -1,7 +1,14 @@
 #!/bin/bash
 # A-Lang Performance Benchmark Suite
 # Compares A-Lang performance against Python, C, C++, Java, Go, and Bun/TS across multiple dimensions.
-# Usage: bash benchmark/run.sh [--alang-only]
+# Usage: bash benchmark/run.sh [--al-only] [--c-only]
+#   (no flags)         Run all languages (C, C++, Java, Go, Python, TS+Bun, A-Lang)
+#   --al-only       Only run A-Lang (combine with --c-only to also run C)
+#   --c-only           Only run C (combine with --al-only to also run A-Lang)
+# Examples:
+#   bash benchmark/run.sh --al-only --c-only   # Run A-Lang + C only
+#   bash benchmark/run.sh --al-only            # Run A-Lang only
+#   bash benchmark/run.sh --c-only                # Run C only
 set -e
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -61,12 +68,23 @@ done
 BUILD_TMPDIR=$(mktemp -d)
 trap "rm -rf '$BUILD_TMPDIR'" EXIT
 
-ALANG_ONLY=false
-case "${1:-}" in
-  --alang-only) ALANG_ONLY=true ;;
-  "") ;;
-  *) echo "Unknown option: $1"; echo "Usage: $0 [--alang-only]"; exit 1 ;;
-esac
+AL_ONLY=false
+C_ONLY=false
+for arg in "$@"; do
+  case "$arg" in
+    --al-only) AL_ONLY=true ;;
+    --c-only)     C_ONLY=true ;;
+    "") ;;
+    *) echo "Unknown option: $arg"; echo "Usage: $0 [--al-only] [--c-only]"; exit 1 ;;
+  esac
+done
+
+# If neither flag is set, run all languages (including A-Lang and C)
+if ! $AL_ONLY && ! $C_ONLY; then
+  RUN_ALL=true
+else
+  RUN_ALL=false
+fi
 
 # Compile C/C++ benchmarks with -O3
 compile_native() {
@@ -201,16 +219,20 @@ if ! command -v bc &> /dev/null; then
     exit 1
 fi
 
-if ! $ALANG_ONLY; then
+if ! $AL_ONLY && ! $C_ONLY; then
   if ! command -v bun &> /dev/null; then
       echo "ERROR: 'bun' command not found (needed for TS+Bun benchmarks)"
       echo "Please install bun: curl -fsSL https://bun.sh/install | bash"
+      echo "Or use --al-only to skip non-C benchmarks."
       exit 1
   fi
 fi
 
-if ! $ALANG_ONLY; then
+if $RUN_ALL || $C_ONLY; then
   compile_native
+fi
+
+if $RUN_ALL; then
   compile_java
   compile_go
 fi
@@ -236,38 +258,36 @@ echo ""
 echo "Verifying benchmark outputs..."
 echo "---------------------------------------------"
 
-if $ALANG_ONLY; then
-  echo "  (skipped in --alang-only mode)"
-else
+if $RUN_ALL; then
+  # Full verification: C reference vs all other languages
+  ALL_CORRECT=true
+  for bench in "${ALL_BENCHES[@]}"; do
+      tout=$( get_timeout "$bench" )
+      ref_cmd=$( get_cmd "$bench" "C" )
+      ref=$( timeout $tout $PIN_CMD $ref_cmd 2>/dev/null )
+      echo "  $bench (C reference): $ref"
 
-ALL_CORRECT=true
-for bench in "${ALL_BENCHES[@]}"; do
-    tout=$( get_timeout "$bench" )
-    ref_cmd=$( get_cmd "$bench" "C" )
-    ref=$( timeout $tout $PIN_CMD $ref_cmd 2>/dev/null )
-    echo "  $bench (C reference): $ref"
+      for lang in "C++" "Java" "Go" "Python" "TS+Bun" "A-Lang"; do
+          [ "$lang" = "Java" ] && [ "$JAVA_AVAILABLE" != "true" ] && continue
+          [ "$lang" = "Go" ] && [ "$GO_AVAILABLE" != "true" ] && continue
+          cmd=$( get_cmd "$bench" "$lang" )
+          output=$( timeout $tout $PIN_CMD $cmd 2>/dev/null )
 
-    for lang in "C++" "Java" "Go" "Python" "TS+Bun" "A-Lang"; do
-        [ "$lang" = "Java" ] && [ "$JAVA_AVAILABLE" != "true" ] && continue
-        [ "$lang" = "Go" ] && [ "$GO_AVAILABLE" != "true" ] && continue
-        cmd=$( get_cmd "$bench" "$lang" )
-        output=$( timeout $tout $PIN_CMD $cmd 2>/dev/null )
+          if [ -z "$output" ]; then
+              echo "    ✗ $bench/$lang: no output (timeout or execution error)"
+              ALL_CORRECT=false
+              continue
+          fi
 
-        if [ -z "$output" ]; then
-            echo "    ✗ $bench/$lang: no output (timeout or execution error)"
-            ALL_CORRECT=false
-            continue
-        fi
-
-        if [ "$bench" = "arithmetic/heavy" ] || [ "$bench" = "micro/binop_float" ]; then
-            if float_eq "$output" "$ref"; then
-                :  # match OK
-            else
-                echo "    ✗ $bench/$lang: got $output, expected $ref"
-                ALL_CORRECT=false
-            fi
-        else
-            if [ "$output" != "$ref" ]; then
+          if [ "$bench" = "arithmetic/heavy" ] || [ "$bench" = "micro/binop_float" ]; then
+              if float_eq "$output" "$ref"; then
+                  :  # match OK
+              else
+                  echo "    ✗ $bench/$lang: got $output, expected $ref"
+                  ALL_CORRECT=false
+              fi
+          else
+              if [ "$output" != "$ref" ]; then
                 echo "    ✗ $bench/$lang: got $output, expected $ref"
                 ALL_CORRECT=false
             fi
@@ -287,7 +307,52 @@ if [ "$ALL_CORRECT" != "true" ]; then
     exit 1
 fi
 echo "✓ All outputs match reference."
-fi  # end ! $ALANG_ONLY
+elif $AL_ONLY && $C_ONLY; then
+  # Combined mode: verify A-Lang against C reference
+  echo "  Verifying A-Lang against C reference..."
+  echo "---------------------------------------------"
+  ALL_CORRECT=true
+  for bench in "${ALL_BENCHES[@]}"; do
+      tout=$( get_timeout "$bench" )
+      ref_cmd=$( get_cmd "$bench" "C" )
+      ref=$( timeout $tout $PIN_CMD $ref_cmd 2>/dev/null )
+      echo "  $bench (C reference): $ref"
+
+      cmd=$( get_cmd "$bench" "A-Lang" )
+      output=$( timeout $tout $PIN_CMD $cmd 2>/dev/null )
+
+      if [ -z "$output" ]; then
+          echo "    ✗ $bench/A-Lang: no output (timeout or execution error)"
+          ALL_CORRECT=false
+          continue
+      fi
+
+      if [ "$bench" = "arithmetic/heavy" ] || [ "$bench" = "micro/binop_float" ]; then
+          if float_eq "$output" "$ref"; then
+              echo "    ✓ $bench/A-Lang: matches C reference"
+          else
+              echo "    ✗ $bench/A-Lang: got $output, expected $ref"
+              ALL_CORRECT=false
+          fi
+      else
+          if [ "$output" != "$ref" ]; then
+              echo "    ✗ $bench/A-Lang: got $output, expected $ref"
+              ALL_CORRECT=false
+          else
+              echo "    ✓ $bench/A-Lang: matches C reference"
+          fi
+      fi
+  done
+
+  echo ""
+  if [ "$ALL_CORRECT" != "true" ]; then
+      echo "✗ Some benchmarks produced incorrect output. Performance results would be meaningless."
+      exit 1
+  fi
+  echo "✓ All A-Lang outputs match C reference."
+else
+  echo "  (verification skipped in --al-only or --c-only mode; use both to verify against C)"
+fi
 echo ""
 
 echo "==============================================="
@@ -301,10 +366,14 @@ echo "Running benchmarks ($WARMUP warmup + $RUNS measured, reporting median)..."
 
 for bench in "${ALL_BENCHES[@]}"; do
     tout=$( get_timeout "$bench" )
-    if $ALANG_ONLY; then
-        LANGS=("A-Lang")
-    else
+    if $RUN_ALL; then
         LANGS=("C" "C++" "Java" "Go" "Python" "TS+Bun" "A-Lang")
+    else
+        # Build list from individual flags
+        LANGS=()
+        $C_ONLY && LANGS+=("C")
+        $AL_ONLY && LANGS+=("A-Lang")
+        [ ${#LANGS[@]} -eq 0 ] && LANGS=("A-Lang")  # fallback
     fi
     for lang in "${LANGS[@]}"; do
         [ "$lang" = "Java" ] && [ "$JAVA_AVAILABLE" != "true" ] && continue
@@ -316,17 +385,7 @@ for bench in "${ALL_BENCHES[@]}"; do
     done
 done
 
-if $ALANG_ONLY; then
-  echo ""
-  echo "==============================================="
-  echo "  A-Lang Performance Results"
-  echo "==============================================="
-  echo ""
-  for bench in "${ALL_BENCHES[@]}"; do
-    al_ms=${RESULTS["$bench,A-Lang"]}
-    echo "  $bench: ${al_ms} ms"
-  done
-else
+if $RUN_ALL; then
   echo ""
   echo "==============================================="
   echo "  Performance Comparison Results"
@@ -455,7 +514,52 @@ for bench in "${ALL_BENCHES[@]}"; do
     fi
     echo "$summary"
 done
-fi  # end ! $ALANG_ONLY (report)
+elif $AL_ONLY && $C_ONLY; then
+  # Combined mode: show C, A-Lang, and AL/C ratio
+  echo ""
+  echo "==============================================="
+  echo "  A-Lang Performance Results (vs C)"
+  echo "==============================================="
+  echo ""
+  printf "%-30s | %-10s | %-10s | %-10s\n" "Benchmark" "C(ms)" "AL(ms)" "AL/C"
+  echo "---------------------------------------------------------------"
+  for bench in "${ALL_BENCHES[@]}"; do
+    c_ms=${RESULTS["$bench,C"]}
+    al_ms=${RESULTS["$bench,A-Lang"]}
+    if [ -n "$c_ms" ] && [ "$c_ms" -gt 0 ] && [ -n "$al_ms" ] && [ "$al_ms" -gt 0 ]; then
+        al_c_ratio=$( echo "scale=2; $al_ms / $c_ms" | bc )
+    else
+        al_c_ratio="N/A"
+    fi
+    ratio_suffix() {
+        local val="$1"
+        if [ "$val" = "N/A" ]; then echo "N/A"; else echo "${val}x"; fi
+    }
+    printf "%-30s | %-10s | %-10s | %-10s\n" "$bench" "$c_ms" "$al_ms" "$(ratio_suffix "$al_c_ratio")"
+  done
+elif $AL_ONLY; then
+  # A-Lang only mode: no C reference available
+  echo ""
+  echo "==============================================="
+  echo "  A-Lang Performance Results"
+  echo "==============================================="
+  echo ""
+  for bench in "${ALL_BENCHES[@]}"; do
+    al_ms=${RESULTS["$bench,A-Lang"]}
+    echo "  $bench: ${al_ms} ms"
+  done
+elif $C_ONLY; then
+  # C only mode
+  echo ""
+  echo "==============================================="
+  echo "  C Benchmark Results"
+  echo "==============================================="
+  echo ""
+  for bench in "${ALL_BENCHES[@]}"; do
+    c_ms=${RESULTS["$bench,C"]}
+    echo "  $bench: ${c_ms} ms"
+  done
+fi  # end report block
 
 echo ""
 echo "Benchmark completed at $(date)"

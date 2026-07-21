@@ -475,7 +475,7 @@ Slot VM::ConvertConstType(const Constant &cons) {
       break;
     case ConstType_str:
     case ConstType_fstr:
-      slot = Slot::String(stringPool_.Intern(cons.value.str ? cons.value.str : ""));
+      slot = Slot::InternedString(stringPool_.Intern(cons.value.str ? cons.value.str : ""));
       return slot;
     default:
       throw RuntimeError("error: unexpected constant type " + std::to_string(cons.type), GetCurrentFileName(),
@@ -914,7 +914,7 @@ Slot VM::HandleStringMethod(GcString *gs, const std::string &method, const SlotA
     size_t startPos = strVal.find_first_not_of(" \t\n\r\f\v");
     size_t endPos = strVal.find_last_not_of(" \t\n\r\f\v");
     if (startPos == std::string::npos) {
-      result = Slot::String(stringPool_.Intern(""));
+      result = Slot::InternedString(stringPool_.Intern(""));
     } else {
       std::string trimmed = strVal.substr(startPos, endPos - startPos + 1);
       result = Slot::String(stringPool_.StoreUnique(std::move(trimmed)));
@@ -1045,7 +1045,7 @@ Slot VM::HandleStringMethod(GcString *gs, const std::string &method, const SlotA
     }
     ssize_t n = args[0].GetInt();
     if (n <= 0) {
-      result = Slot::String(stringPool_.Intern(""));
+      result = Slot::InternedString(stringPool_.Intern(""));
     } else {
       std::string repeated;
       repeated.reserve(strVal.size() * static_cast<size_t>(n));
@@ -1220,7 +1220,7 @@ Slot VM::HandleStringMethod(GcString *gs, const std::string &method, const SlotA
     }
 
     if (sliceStr.empty()) {
-      result = Slot::String(stringPool_.Intern(""));
+      result = Slot::InternedString(stringPool_.Intern(""));
     } else {
       result = Slot::String(stringPool_.StoreUnique(std::move(sliceStr)));
     }
@@ -1824,7 +1824,7 @@ Slot VM::HandleArrayMethod(Object *arr, const std::string &method, const SlotArg
     }
   } else if (method == "toString") {
     std::string arrStr = ToString(Slot::MakeObject(arr));
-    result = Slot::String(stringPool_.Intern(arrStr));
+    result = Slot::InternedString(stringPool_.Intern(arrStr));
   } else if (method == "to_string") {
     throw RuntimeError("error: 'to_string' is incorrect, use 'toString'", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
@@ -2110,7 +2110,7 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const Slot
     result = Slot::String(stringPool_.StoreUnique(std::move(joined)));
   } else if (method == "toString") {
     std::string dictStr = ToString(Slot::MakeObject(dictObj));
-    result = Slot::String(stringPool_.Intern(dictStr));
+    result = Slot::InternedString(stringPool_.Intern(dictStr));
   } else if (method == "to_string") {
     throw RuntimeError("error: 'to_string' is incorrect, use 'toString'", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
@@ -2339,7 +2339,7 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const SlotAr
     result = Slot::String(stringPool_.StoreUnique(std::move(joined)));
   } else if (method == "toString") {
     std::string setStr = ToString(Slot::MakeObject(setObj));
-    result = Slot::String(stringPool_.Intern(setStr));
+    result = Slot::InternedString(stringPool_.Intern(setStr));
   } else if (method == "to_string") {
     throw RuntimeError("error: 'to_string' is incorrect, use 'toString'", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
@@ -2498,14 +2498,14 @@ void VM::InternDeep(Object *obj) {
     oldDict.entries.ForEach([&](const Slot &key, Slot &val) {
       Slot internedKey = key;
       if (internedKey.Type() == SlotString && internedKey.GetString()->c_str() != nullptr) {
-        internedKey = Slot::String(stringPool_.Intern(internedKey.GetString()->c_str()));
+        internedKey = Slot::InternedString(stringPool_.Intern(internedKey.GetString()->c_str()));
       }
       if (internedKey.Type() == SlotObject && internedKey.GetPtr() != nullptr) {
         InternDeep(static_cast<Object *>(internedKey.GetPtr()));
       }
       Slot internedVal = val;
       if (internedVal.Type() == SlotString && internedVal.GetString()->c_str() != nullptr) {
-        internedVal = Slot::String(stringPool_.Intern(internedVal.GetString()->c_str()));
+        internedVal = Slot::InternedString(stringPool_.Intern(internedVal.GetString()->c_str()));
       }
       if (internedVal.Type() == SlotObject && internedVal.GetPtr() != nullptr) {
         InternDeep(static_cast<Object *>(internedVal.GetPtr()));
@@ -2517,7 +2517,7 @@ void VM::InternDeep(Object *obj) {
   if (obj->arrayData != nullptr) {
     for (auto &elem : obj->arrayData->elements) {
       if (elem.Type() == SlotString && elem.GetString()->c_str() != nullptr) {
-        elem = Slot::String(stringPool_.Intern(elem.GetString()->c_str()));
+        elem = Slot::InternedString(stringPool_.Intern(elem.GetString()->c_str()));
       }
       if (elem.Type() == SlotObject && elem.GetPtr() != nullptr) {
         InternDeep(static_cast<Object *>(elem.GetPtr()));
@@ -2532,7 +2532,7 @@ void VM::InternDeep(Object *obj) {
     for (const Slot &member : oldSet) {
       Slot internedMember = member;
       if (internedMember.Type() == SlotString && internedMember.GetString()->c_str() != nullptr) {
-        internedMember = Slot::String(stringPool_.Intern(internedMember.GetString()->c_str()));
+        internedMember = Slot::InternedString(stringPool_.Intern(internedMember.GetString()->c_str()));
       }
       if (internedMember.Type() == SlotObject && internedMember.GetPtr() != nullptr) {
         InternDeep(static_cast<Object *>(internedMember.GetPtr()));
@@ -2543,7 +2543,7 @@ void VM::InternDeep(Object *obj) {
   // Object attributes
   obj->attrs.ForEach([&](uint32_t key, Slot &val) {
     if (val.Type() == SlotString && val.GetString()->c_str() != nullptr) {
-      val = Slot::String(stringPool_.Intern(val.GetString()->c_str()));
+      val = Slot::InternedString(stringPool_.Intern(val.GetString()->c_str()));
     }
     if (val.Type() == SlotObject && val.GetPtr() != nullptr) {
       InternDeep(static_cast<Object *>(val.GetPtr()));
@@ -2560,7 +2560,7 @@ void VM::SyncNamesToGlobalVars(size_t savedDepth) {
     const std::string &name = kv.first;
     Slot &slot = kv.second;
     if (slot.Type() == SlotString && slot.GetString()->c_str() != nullptr) {
-      slot = Slot::String(stringPool_.Intern(slot.GetString()->c_str()));
+      slot = Slot::InternedString(stringPool_.Intern(slot.GetString()->c_str()));
     }
     if (slot.Type() == SlotObject && slot.GetPtr() != nullptr) {
       InternDeep(static_cast<Object *>(slot.GetPtr()));
@@ -2591,12 +2591,12 @@ void VM::SyncNamesToDict(Object *dict) {
   for (auto &kv : *frame_->names) {
     Slot &slot = kv.second;
     if (slot.Type() == SlotString && slot.GetString()->c_str() != nullptr) {
-      slot = Slot::String(stringPool_.Intern(slot.GetString()->c_str()));
+      slot = Slot::InternedString(stringPool_.Intern(slot.GetString()->c_str()));
     }
     if (slot.Type() == SlotObject && slot.GetPtr() != nullptr) {
       InternDeep(static_cast<Object *>(slot.GetPtr()));
     }
-    Slot key = Slot::String(stringPool_.Intern(kv.first));
+    Slot key = Slot::InternedString(stringPool_.Intern(kv.first));
     dict->dictData->entries[key] = slot;
   }
   frame_->names.reset();
@@ -3845,7 +3845,7 @@ void VM::InstLoadConst(ssize_t offset) {
       break;
     case ConstType_str:
     case ConstType_fstr:
-      slot = Slot::String(stringPool_.Intern(cons.value.str));
+      slot = Slot::InternedString(stringPool_.Intern(cons.value.str));
       break;
     default:
       throw RuntimeError("error: unexpected constant type " + std::to_string(cons.type), GetCurrentFileName(),
@@ -4942,7 +4942,7 @@ void VM::InstCallIntrin(ssize_t offset) {
         resultSlot = Slot::String(stringPool_.StoreUnique(std::to_string(arg.GetFloat())));
       } else {
         std::string strVal = ToString(arg);
-        resultSlot = Slot::String(stringPool_.Intern(strVal));
+        resultSlot = Slot::InternedString(stringPool_.Intern(strVal));
       }
       break;
     }
@@ -4955,7 +4955,7 @@ void VM::InstCallIntrin(ssize_t offset) {
           ss << ToString(CurrentStack()[argStartIndex + i]);
         }
       }
-      resultSlot = Slot::String(stringPool_.Intern(ss.str()));
+      resultSlot = Slot::InternedString(stringPool_.Intern(ss.str()));
       break;
     }
     case intrinsic::IntrinsicType_list: {
@@ -5161,7 +5161,7 @@ void VM::InstCallIntrin(ssize_t offset) {
       if (!inputQueue_.empty()) {
         std::string line = std::move(inputQueue_.front());
         inputQueue_.pop_front();
-        resultSlot = Slot::String(stringPool_.Intern(line));
+        resultSlot = Slot::InternedString(stringPool_.Intern(line));
         break;
       }
       // Coroutine context: no data available — CoroBlock regardless of epoll support
@@ -5189,7 +5189,7 @@ void VM::InstCallIntrin(ssize_t offset) {
         std::cin.clear();
         resultSlot = Slot::Void();
       } else {
-        resultSlot = Slot::String(stringPool_.Intern(line));
+        resultSlot = Slot::InternedString(stringPool_.Intern(line));
       }
 #else
       if (isatty(STDIN_FILENO)) {
@@ -5224,11 +5224,11 @@ void VM::InstCallIntrin(ssize_t offset) {
         if (isEOF) {
           resultSlot = Slot::Void();
         } else {
-          resultSlot = Slot::String(stringPool_.Intern(buf));
+          resultSlot = Slot::InternedString(stringPool_.Intern(buf));
         }
       } else {
         getline(std::cin, line);
-        resultSlot = Slot::String(stringPool_.Intern(line));
+        resultSlot = Slot::InternedString(stringPool_.Intern(line));
       }
 #endif
       break;
@@ -5440,7 +5440,7 @@ void VM::InstCallIntrin(ssize_t offset) {
         buf[2] = static_cast<char>(0x80 | ((v >> 6) & 0x3F));
         buf[3] = static_cast<char>(0x80 | (v & 0x3F));
       }
-      resultSlot = Slot::String(stringPool_.Intern(std::string(buf)));
+      resultSlot = Slot::InternedString(stringPool_.Intern(std::string(buf)));
       break;
     }
     case intrinsic::IntrinsicType_ord: {
@@ -5573,7 +5573,7 @@ void VM::InstCallIntrin(ssize_t offset) {
       }
       std::string str = ReadInputLine();
       if ((str.front() == '\'' && str.back() == '\'') || (str.front() == '\"' && str.back() == '\"')) {
-        resultSlot = Slot::String(stringPool_.Intern(str.substr(1, str.size() - 2)));
+        resultSlot = Slot::InternedString(stringPool_.Intern(str.substr(1, str.size() - 2)));
       } else if (str.find('.') != std::string::npos) {
         try {
           resultSlot = Slot::Float(std::stod(str));
@@ -5687,7 +5687,7 @@ void VM::InstCallIntrin(ssize_t offset) {
       if (buf.empty()) {
         resultSlot = Slot::Void();
       } else {
-        resultSlot = Slot::String(stringPool_.Intern(buf));
+        resultSlot = Slot::InternedString(stringPool_.Intern(buf));
       }
       break;
     }
@@ -6735,7 +6735,7 @@ void VM::InstStdCin(ssize_t offset) {
   std::string str = ReadInputLine();
   CHECK_IF_NULL(slot);
   if ((str.front() == '\'' && str.back() == '\'') || (str.front() == '\"' && str.back() == '\"')) {
-    *slot = Slot::String(stringPool_.Intern(str.substr(1, str.size() - 2)));
+    *slot = Slot::InternedString(stringPool_.Intern(str.substr(1, str.size() - 2)));
   } else if (str.find('.') != std::string::npos) {
     try {
       *slot = Slot::Float(std::stod(str));
@@ -6969,9 +6969,9 @@ void VM::InstLoadAttr(ssize_t offset) {
     }
     Slot result;
     if (attrName == "message") {
-      result = Slot::String(stringPool_.Intern(ex->message));
+      result = Slot::InternedString(stringPool_.Intern(ex->message));
     } else if (attrName == "filename") {
-      result = Slot::String(stringPool_.Intern(ex->filename));
+      result = Slot::InternedString(stringPool_.Intern(ex->filename));
     } else if (attrName == "lineno") {
       result = Slot::Int(ex->lineno);
       result = Slot::Int(ex->lineno);
@@ -7057,7 +7057,7 @@ void VM::InstLoadAttr(ssize_t offset) {
           stateStr = "unknown";
           break;
       }
-      Slot stateSlot = Slot::String(stringPool_.Intern(stateStr));
+      Slot stateSlot = Slot::InternedString(stringPool_.Intern(stateStr));
       CurrentStack().pop_back();
       CurrentStack().emplace_back(stateSlot);
       return;
@@ -7606,7 +7606,7 @@ void VM::InstLoadSlice(ssize_t offset) {
 
     Slot result;
     if (sliceStr.empty()) {
-      result = Slot::String(stringPool_.Intern(""));
+      result = Slot::InternedString(stringPool_.Intern(""));
     } else {
       result = Slot::String(stringPool_.StoreUnique(std::move(sliceStr)));
     }
@@ -10680,7 +10680,7 @@ void VM::InstIncLocal(ssize_t offset) {
     } else if (cons.type == ConstType_float) {
       rhs = Slot::Float(cons.value.float_);
     } else if (cons.type == ConstType_str || cons.type == ConstType_fstr) {
-      rhs = Slot::String(stringPool_.Intern(cons.value.str));
+      rhs = Slot::InternedString(stringPool_.Intern(cons.value.str));
     } else if (cons.type == ConstType_bool) {
       rhs = Slot::Bool(cons.value.bool_);
     } else if (cons.type == ConstType_list) {

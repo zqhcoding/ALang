@@ -186,7 +186,7 @@ struct Slot {
     kTagPtr = 0xFFFAULL << 48,         // + void* (raw opaque pointer)
     kTagTensor = 0xFFFBULL << 48,      // + void* or Object* (tensor data)
     kTagInt = 0xFFFCULL << 48,         // + Int47 (signed 47-bit)
-    kTagSpare1 = 0xFFFDULL << 48,
+    kTagInternedString = 0xFFFDULL << 48, // + GcString* (borrowed ref, no GcRef/GcUnref)
     kTagSpare2 = 0xFFFEULL << 48,
     kTagSpare3 = 0xFFFFULL << 48,
   };
@@ -235,7 +235,8 @@ struct Slot {
 
   ~Slot() {
     uint64_t tag = data_ & kTopMask;
-    if (tag == kTagInt || tag <= kTagHigh) return;
+    if (tag == kTagInt || tag <= kTagHigh || tag == kTagInternedString || tag == kTagMisc || tag == kTagPtr ||
+        tag == kTagTensor) return;
     switch (tag) {
       case kTagObject:
       case kTagString:
@@ -258,9 +259,6 @@ struct Slot {
         if (f) f->release();
         break;
       }
-      case kTagMisc:
-      case kTagPtr:
-      case kTagTensor:
       default:
         break;
     }
@@ -268,7 +266,8 @@ struct Slot {
 
   Slot(const Slot &other) : data_(other.data_) {
     uint64_t tag = data_ & kTopMask;
-    if (tag == kTagInt || tag <= kTagHigh) return;
+    if (tag == kTagInt || tag <= kTagHigh || tag == kTagInternedString || tag == kTagMisc || tag == kTagPtr ||
+        tag == kTagTensor) return;
     switch (tag) {
       case kTagObject:
       case kTagString:
@@ -291,9 +290,6 @@ struct Slot {
         if (f) f->retain();
         break;
       }
-      case kTagMisc:
-      case kTagPtr:
-      case kTagTensor:
       default:
         break;
     }
@@ -307,8 +303,10 @@ struct Slot {
     if (this == &other) return *this;
     uint64_t oldTag = data_ & kTopMask;
     uint64_t newTag = other.data_ & kTopMask;
-    if (oldTag == kTagInt || oldTag <= kTagHigh) {
-      if (newTag == kTagInt || newTag <= kTagHigh) {
+    if (oldTag == kTagInt || oldTag <= kTagHigh || oldTag == kTagInternedString || oldTag == kTagMisc || oldTag == kTagPtr ||
+        oldTag == kTagTensor) {
+      if (newTag == kTagInt || newTag <= kTagHigh || newTag == kTagInternedString || newTag == kTagMisc || newTag == kTagPtr ||
+          newTag == kTagTensor) {
         data_ = other.data_;
         return *this;
       }
@@ -322,8 +320,10 @@ struct Slot {
     if (this == &other) return *this;
     uint64_t oldTag = data_ & kTopMask;
     uint64_t newTag = other.data_ & kTopMask;
-    if (oldTag == kTagInt || oldTag <= kTagHigh) {
-      if (newTag == kTagInt || newTag <= kTagHigh) {
+    if (oldTag == kTagInt || oldTag <= kTagHigh || oldTag == kTagInternedString || oldTag == kTagMisc || oldTag == kTagPtr ||
+        oldTag == kTagTensor) {
+      if (newTag == kTagInt || newTag <= kTagHigh || newTag == kTagInternedString || newTag == kTagMisc || newTag == kTagPtr ||
+          newTag == kTagTensor) {
         data_ = other.data_;
         other.data_ = kTagMisc;
         return *this;
@@ -340,7 +340,7 @@ struct Slot {
   bool IsDouble() const { return !IsNanTagged(); }
   bool IsFloat() const { return IsDouble() || IsInt(); }
   bool IsNanTagged() const { return (data_ & kTopMask) >= kTagHigh; }
-  bool IsString() const { return Tag() == kTagString; }
+  bool IsString() const { return Tag() == kTagString || Tag() == kTagInternedString; }
   bool IsObject() const { return Tag() == kTagObject; }
   bool IsBool() const { return Tag() == kTagMisc && SubTag() >= kSubBoolFalse && SubTag() <= kSubBoolTrue; }
   bool IsVoid() const { return Tag() == kTagMisc && SubTag() == kSubVoid; }
@@ -389,6 +389,7 @@ struct Slot {
         case kTagObject:
           return SlotObject;
         case kTagString:
+        case kTagInternedString:
           return SlotString;
         case kTagFunction:
           return SlotFunction;
@@ -447,6 +448,7 @@ struct Slot {
       case kTagException:
         return reinterpret_cast<GcHeader *>(data_ & kPtrMask);
       case kTagString:
+      case kTagInternedString:
       case kTagTypeType:
         return reinterpret_cast<GcHeader *>(data_ & kPtrMask);
       case kTagFunction:
@@ -508,6 +510,14 @@ struct Slot {
     }
     return s;
   }
+  static Slot InternedString(GcString *gs) {
+    Slot s;
+    if (gs) {
+      s.data_ = kTagInternedString | (reinterpret_cast<uint64_t>(gs) & kPtrMask);
+    }
+    return s;
+  }
+  bool IsInternedString() const { return Tag() == kTagInternedString; }
   static Slot MakeTypeType(GcString *gs) {
     Slot s;
     if (gs) {

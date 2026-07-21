@@ -58,6 +58,18 @@ struct GcHeader {
   GcHeader *next;
 };
 
+static constexpr int kInternedFlag = 0x40000000;
+
+inline bool IsInterned(const GcHeader *h) {
+  return h != nullptr && (h->refcount & kInternedFlag);
+}
+
+inline void SetInterned(GcHeader *h) {
+  if (h != nullptr) {
+    h->refcount |= kInternedFlag;
+  }
+}
+
 // ========== GcRef / GcUnref ==========
 
 inline void GcRef(GcHeader *h) {
@@ -284,6 +296,7 @@ class GcStringPool {
     }
     auto *gs = GcNew<GcString>(str);
     GcRef(&gs->header);
+    SetInterned(&gs->header);
     interned_[gs->data] = gs;
     return gs;
   }

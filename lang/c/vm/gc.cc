@@ -99,7 +99,7 @@ void GcCollector::SweepPhase() {
   while (cur != &sentinel_) {
     GcHeader *next = cur->next;
     if (!cur->marked) {
-      if (cur->type == GcType_String && cur->refcount > 0) {
+      if (IsInterned(cur) || (cur->type == GcType_String && cur->refcount > 0)) {
         cur->marked = false;
       } else {
         cur->prev->next = cur->next;
@@ -274,14 +274,14 @@ void GcCollector::UnrefChildSlots(GcHeader *obj) {
       auto *o = reinterpret_cast<Object *>(obj);
       o->attrs.ForEach([](uint32_t key, Slot &val) {
         GcHeader *h = val.GcPtr();
-        if (h != nullptr && h->type == GcType_String && h->refcount > 0) {
+        if (h != nullptr && !IsInterned(h) && h->type == GcType_String && h->refcount > 0) {
           --h->refcount;
         }
         Slot::RawClear(val);
       });
       for (auto &v : o->flatAttrs) {
         GcHeader *h = v.GcPtr();
-        if (h != nullptr && h->type == GcType_String && h->refcount > 0) {
+        if (h != nullptr && !IsInterned(h) && h->type == GcType_String && h->refcount > 0) {
           --h->refcount;
         }
         Slot::RawClear(v);
@@ -298,7 +298,7 @@ void GcCollector::UnrefChildSlots(GcHeader *obj) {
     case GcType_Array: {
       for (auto &e : reinterpret_cast<Array *>(obj)->elements) {
         GcHeader *h = e.GcPtr();
-        if (h != nullptr && h->type == GcType_String && h->refcount > 0) {
+        if (h != nullptr && !IsInterned(h) && h->type == GcType_String && h->refcount > 0) {
           --h->refcount;
         }
         Slot::RawClear(e);
@@ -310,10 +310,10 @@ void GcCollector::UnrefChildSlots(GcHeader *obj) {
       d->entries.ForEach([&](const Slot &key, Slot &value) {
         GcHeader *kh = const_cast<Slot &>(key).GcPtr();
         GcHeader *vh = value.GcPtr();
-        if (kh != nullptr && kh->type == GcType_String && kh->refcount > 0) {
+        if (kh != nullptr && !IsInterned(kh) && kh->type == GcType_String && kh->refcount > 0) {
           --kh->refcount;
         }
-        if (vh != nullptr && vh->type == GcType_String && vh->refcount > 0) {
+        if (vh != nullptr && !IsInterned(vh) && vh->type == GcType_String && vh->refcount > 0) {
           --vh->refcount;
         }
         Slot::RawClear(const_cast<Slot &>(key));
@@ -325,7 +325,7 @@ void GcCollector::UnrefChildSlots(GcHeader *obj) {
       auto *s = reinterpret_cast<Set *>(obj);
       for (const Slot &m : s->members) {
         GcHeader *h = const_cast<Slot &>(m).GcPtr();
-        if (h != nullptr && h->type == GcType_String && h->refcount > 0) {
+        if (h != nullptr && !IsInterned(h) && h->type == GcType_String && h->refcount > 0) {
           --h->refcount;
         }
         Slot::RawClear(const_cast<Slot &>(m));
@@ -340,14 +340,14 @@ void GcCollector::UnrefChildSlots(GcHeader *obj) {
       for (auto &f : hf->stack) {
         for (auto &s : f.slots) {
           GcHeader *h = s.GcPtr();
-          if (h != nullptr && h->type == GcType_String && h->refcount > 0) {
+          if (h != nullptr && !IsInterned(h) && h->type == GcType_String && h->refcount > 0) {
             --h->refcount;
           }
           Slot::RawClear(s);
         }
         for (auto &s : f.vars) {
           GcHeader *h = s.GcPtr();
-          if (h != nullptr && h->type == GcType_String && h->refcount > 0) {
+          if (h != nullptr && !IsInterned(h) && h->type == GcType_String && h->refcount > 0) {
             --h->refcount;
           }
           Slot::RawClear(s);
@@ -355,7 +355,7 @@ void GcCollector::UnrefChildSlots(GcHeader *obj) {
         if (f.names) {
           for (auto &[_, s] : *f.names) {
             GcHeader *h = s.GcPtr();
-            if (h != nullptr && h->type == GcType_String && h->refcount > 0) {
+            if (h != nullptr && !IsInterned(h) && h->type == GcType_String && h->refcount > 0) {
               --h->refcount;
             }
             Slot::RawClear(const_cast<Slot &>(s));
@@ -364,7 +364,7 @@ void GcCollector::UnrefChildSlots(GcHeader *obj) {
         if (f.savedVars != nullptr) {
           for (auto &sv : *f.savedVars) {
             GcHeader *h = sv.GcPtr();
-            if (h != nullptr && h->type == GcType_String && h->refcount > 0) {
+            if (h != nullptr && !IsInterned(h) && h->type == GcType_String && h->refcount > 0) {
               --h->refcount;
             }
             Slot::RawClear(sv);
@@ -373,7 +373,7 @@ void GcCollector::UnrefChildSlots(GcHeader *obj) {
       }
       {
         GcHeader *h = hf->result.GcPtr();
-        if (h != nullptr && h->type == GcType_String && h->refcount > 0) {
+        if (h != nullptr && !IsInterned(h) && h->type == GcType_String && h->refcount > 0) {
           --h->refcount;
         }
         Slot::RawClear(hf->result);
