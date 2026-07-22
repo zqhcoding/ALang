@@ -6,16 +6,26 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <dirent.h>
-#include <sys/stat.h>
-#include <unistd.h>
-#include <pwd.h>
 #include <string>
 #include <vector>
 #include <cstdint>
 #include <filesystem>
 #include <system_error>
 namespace fs = std::filesystem;
+
+#ifdef _WIN32
+#include <windows.h>
+#include <direct.h>
+#include <io.h>
+#include <sys/stat.h>
+#define S_ISDIR(m)  ((m) & _S_IFDIR)
+#define S_ISREG(m)  ((m) & _S_IFREG)
+#else
+#include <dirent.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#include <pwd.h>
+#endif
 
 static FsContext *GetFileCtx(LangModuleApi *api) {
   LangSlot ctxSlot = api->GetAttr(api, api->namespaceObj, "__ctx");
@@ -49,6 +59,11 @@ static std::string ResolvePath(const char *path) {
   // Step 1: Expand ~ and ~user to home directory
   if (!result.empty() && result[0] == '~') {
     size_t slashPos = result.find('/');
+#ifdef _WIN32
+    size_t altSlash = result.find('\\');
+    if (slashPos == std::string::npos || (altSlash != std::string::npos && altSlash < slashPos))
+      slashPos = altSlash;
+#endif
     std::string tildePart =
         (slashPos == std::string::npos)
             ? result.substr(1)
@@ -57,8 +72,12 @@ static std::string ResolvePath(const char *path) {
     std::string homeDir;
     if (tildePart.empty()) {
       const char *home = getenv("HOME");
+#ifdef _WIN32
+      if (home == nullptr) home = getenv("USERPROFILE");
+#endif
       if (home != nullptr) homeDir = home;
     } else {
+#ifndef _WIN32
       struct passwd pw;
       struct passwd *pwResult = nullptr;
       char buf[16384];
@@ -66,6 +85,7 @@ static std::string ResolvePath(const char *path) {
           pwResult != nullptr) {
         homeDir = pw.pw_dir;
       }
+#endif
     }
 
     if (!homeDir.empty()) {
@@ -572,7 +592,11 @@ LangSlot FsMkdir(LangModuleApi *api, LangSlot *args, int argc) {
     return api->MakeBool(0);
   }
   std::string resolvedPath = ResolvePath(args[0].value.strVal);
+#ifdef _WIN32
+  return api->MakeBool(_mkdir(resolvedPath.c_str()) == 0);
+#else
   return api->MakeBool(mkdir(resolvedPath.c_str(), 0755) == 0);
+#endif
 }
 
 LangSlot FsRmdir(LangModuleApi *api, LangSlot *args, int argc) {
@@ -588,11 +612,31 @@ LangSlot FsListdir(LangModuleApi *api, LangSlot *args, int argc) {
     return api->MakeList(api);
   }
   std::string resolvedPath = ResolvePath(args[0].value.strVal);
+  LangSlot list = api->MakeList(api);
+#ifdef _WIN32
+  std::string searchPath = resolvedPath + "\\*";
+  WIN32_FIND_DATAW findData;
+  HANDLE hFind = FindFirstFileW(
+      std::wstring(searchPath.begin(), searchPath.end()).c_str(), &findData);
+  if (hFind == INVALID_HANDLE_VALUE) {
+    return list;
+  }
+  do {
+    if (wcscmp(findData.cFileName, L".") == 0 || wcscmp(findData.cFileName, L"..") == 0) {
+      continue;
+    }
+    char buf[MAX_PATH];
+    int len = WideCharToMultiByte(CP_UTF8, 0, findData.cFileName, -1, buf, sizeof(buf), nullptr, nullptr);
+    if (len > 0) {
+      api->ListAppend(api, &list, api->MakeString(buf));
+    }
+  } while (FindNextFileW(hFind, &findData));
+  FindClose(hFind);
+#else
   DIR *dir = opendir(resolvedPath.c_str());
   if (dir == nullptr) {
-    return api->MakeList(api);
+    return list;
   }
-  LangSlot list = api->MakeList(api);
   struct dirent *entry;
   while ((entry = readdir(dir)) != nullptr) {
     if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0) {
@@ -601,6 +645,7 @@ LangSlot FsListdir(LangModuleApi *api, LangSlot *args, int argc) {
     api->ListAppend(api, &list, api->MakeString(entry->d_name));
   }
   closedir(dir);
+#endif
   return list;
 }
 
