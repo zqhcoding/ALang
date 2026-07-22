@@ -37,9 +37,10 @@ static void HttpMarshalCallback(void *ctx) {
 }
 
 static http_client_t *s_httpClient = nullptr;
+static std::mutex s_httpClientMtx;
 
-static void HttpHvDoAsync(const char *method, const char *url, const char *body, int bodyLen, HttpHvHeader *headers,
-                          int numHeaders, LangModuleApi *api, HttpHvCallback cb, void *ctx) {
+void HttpHvDoAsync(const char *method, const char *url, const char *body, int bodyLen, HttpHvHeader *headers,
+                   int numHeaders, LangModuleApi *api, HttpHvCallback cb, void *ctx) {
   if (url == nullptr) {
     cb(ctx, nullptr);
     return;
@@ -67,8 +68,11 @@ static void HttpHvDoAsync(const char *method, const char *url, const char *body,
 
   auto *marshal = new HttpMarshalCtx{api, cb, ctx, nullptr};
 
-  if (s_httpClient == nullptr) {
-    s_httpClient = http_client_new();
+  {
+    std::lock_guard<std::mutex> lock(s_httpClientMtx);
+    if (s_httpClient == nullptr) {
+      s_httpClient = http_client_new();
+    }
   }
   http_client_send_async(s_httpClient, req, [marshal](HttpResponsePtr resp) {
     auto *result = (HttpHvResult *)calloc(1, sizeof(HttpHvResult));
@@ -138,32 +142,31 @@ void *HttpHvServeDir(const char *host, int port, const char *dir) {
 void *HttpHvServe(const char *host, int port, HttpHvRoute *routes, int numRoutes) {
   auto *service = new HttpService();
 
-  if (numRoutes > 0 && routes != nullptr) {
-    for (int i = 0; i < numRoutes; ++i) {
-      std::string path(routes[i].path);
-      std::string body(routes[i].body);
-      service->GET(path.c_str(), [body](HttpRequest *req, HttpResponse *resp) {
-        (void)req;
-        resp->body = body;
-        return 200;
-      });
-      service->POST(path.c_str(), [](HttpRequest *req, HttpResponse *resp) {
-        std::string result = req->body;
-        auto it = req->headers.find("X-Test");
-        if (it != req->headers.end()) {
-          result += "|X-Test:" + it->second;
-        }
-        resp->body = result;
-        return 200;
-      });
-    }
-  } else {
-    service->GET("/", [](HttpRequest *req, HttpResponse *resp) {
+  auto registerReadOnly = [&](const char *path, const std::string &body) {
+    service->GET(path, [body](HttpRequest *req, HttpResponse *resp) {
       (void)req;
-      resp->body = "Hello from A-Lang HTTP Server\n";
+      resp->body = body;
       return 200;
     });
-    service->POST("/", [](HttpRequest *req, HttpResponse *resp) {
+    service->HEAD(path, [body](HttpRequest *req, HttpResponse *resp) {
+      (void)req;
+      resp->body = body;
+      return 200;
+    });
+    service->Delete(path, [body](HttpRequest *req, HttpResponse *resp) {
+      (void)req;
+      resp->body = body;
+      return 200;
+    });
+    service->Handle("OPTIONS", path, [body](HttpRequest *req, HttpResponse *resp) {
+      (void)req;
+      resp->body = body;
+      return 200;
+    });
+  };
+
+  auto registerEcho = [&](const char *path) {
+    service->POST(path, [](HttpRequest *req, HttpResponse *resp) {
       std::string result = req->body;
       auto it = req->headers.find("X-Test");
       if (it != req->headers.end()) {
@@ -172,6 +175,37 @@ void *HttpHvServe(const char *host, int port, HttpHvRoute *routes, int numRoutes
       resp->body = result;
       return 200;
     });
+    service->PUT(path, [](HttpRequest *req, HttpResponse *resp) {
+      std::string result = req->body;
+      auto it = req->headers.find("X-Test");
+      if (it != req->headers.end()) {
+        result += "|X-Test:" + it->second;
+      }
+      resp->body = result;
+      return 200;
+    });
+    service->PATCH(path, [](HttpRequest *req, HttpResponse *resp) {
+      std::string result = req->body;
+      auto it = req->headers.find("X-Test");
+      if (it != req->headers.end()) {
+        result += "|X-Test:" + it->second;
+      }
+      resp->body = result;
+      return 200;
+    });
+  };
+
+  if (numRoutes > 0 && routes != nullptr) {
+    for (int i = 0; i < numRoutes; ++i) {
+      std::string path(routes[i].path);
+      std::string body(routes[i].body);
+      registerReadOnly(path.c_str(), body);
+      registerEcho(path.c_str());
+    }
+  } else {
+    std::string defaultBody = "Hello from A-Lang HTTP Server\n";
+    registerReadOnly("/", defaultBody);
+    registerEcho("/");
   }
 
   auto *wrapper = new HttpServerWrapper();
@@ -337,6 +371,7 @@ void *HttpHvServeQueue(const char *host, int port, void (*wakeupCb)(void *ctx), 
 }
 
 HttpQueueRequest *HttpHvDequeueRequest(void *server) {
+  if (server == nullptr) return nullptr;
   auto *qs = static_cast<HttpQueueServer *>(server);
   std::lock_guard<std::mutex> lock(qs->mtx);
   if (qs->pendingRequests.empty()) {
@@ -347,20 +382,34 @@ HttpQueueRequest *HttpHvDequeueRequest(void *server) {
   return req;
 }
 
-const char *HttpHvRequestMethod(HttpQueueRequest *req) { return req->method.c_str(); }
+const char *HttpHvRequestMethod(HttpQueueRequest *req) {
+  if (req == nullptr) return "";
+  return req->method.c_str();
+}
 
-const char *HttpHvRequestPath(HttpQueueRequest *req) { return req->path.c_str(); }
+const char *HttpHvRequestPath(HttpQueueRequest *req) {
+  if (req == nullptr) return "";
+  return req->path.c_str();
+}
 
-const char *HttpHvRequestBody(HttpQueueRequest *req) { return req->body.c_str(); }
+const char *HttpHvRequestBody(HttpQueueRequest *req) {
+  if (req == nullptr) return "";
+  return req->body.c_str();
+}
 
-int HttpHvRequestNumHeaders(HttpQueueRequest *req) { return (int)req->headers.size(); }
+int HttpHvRequestNumHeaders(HttpQueueRequest *req) {
+  if (req == nullptr) return 0;
+  return (int)req->headers.size();
+}
 
 const char *HttpHvRequestHeaderName(HttpQueueRequest *req, int i) {
+  if (req == nullptr) return nullptr;
   if (i < 0 || (size_t)i >= req->headers.size()) return nullptr;
   return req->headers[(size_t)i].first.c_str();
 }
 
 const char *HttpHvRequestHeaderValue(HttpQueueRequest *req, int i) {
+  if (req == nullptr) return nullptr;
   if (i < 0 || (size_t)i >= req->headers.size()) return nullptr;
   return req->headers[(size_t)i].second.c_str();
 }
@@ -406,6 +455,7 @@ void HttpHvStreamEnd(HttpQueueRequest *req) {
   if (req->writer != nullptr) {
     req->writer->close(true);  // Force close the connection (not keepalive)
   }
+  delete req;
 }
 
 void HttpHvClose(void *server) {

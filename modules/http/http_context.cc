@@ -1,9 +1,7 @@
 #include "http_context.h"
 #include <cstdlib>
 
-HttpContext *HttpContextNew(void) {
-  return (HttpContext *)calloc(1, sizeof(HttpContext));
-}
+HttpContext *HttpContextNew(void) { return (HttpContext *)calloc(1, sizeof(HttpContext)); }
 
 void HttpContextFree(HttpContext *ctx) {
   if (ctx == nullptr) return;

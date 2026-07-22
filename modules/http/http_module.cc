@@ -24,6 +24,11 @@ AL_API int LangModuleInit(LangModuleApi *api) {
 
   api->RegisterFunction(api, "get", (LangNativeFunc)HttpGet, 1);
   api->RegisterFunction(api, "post", (LangNativeFunc)HttpPost, 3);
+  api->RegisterFunction(api, "put", (LangNativeFunc)HttpPut, 3);
+  api->RegisterFunction(api, "delete", (LangNativeFunc)HttpDelete, 2);
+  api->RegisterFunction(api, "patch", (LangNativeFunc)HttpPatch, 3);
+  api->RegisterFunction(api, "head", (LangNativeFunc)HttpHead, 2);
+  api->RegisterFunction(api, "options", (LangNativeFunc)HttpOptions, 2);
   api->RegisterFunction(api, "serve", (LangNativeFunc)HttpServe, 3);
   api->RegisterFunction(api, "listenAndServe", (LangNativeFunc)HttpListenAndServe, 3);
   api->RegisterFunction(api, "close", (LangNativeFunc)HttpClose, 1);

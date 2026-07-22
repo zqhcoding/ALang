@@ -6,6 +6,11 @@
 
 LangSlot HttpGet(LangModuleApi *api, LangSlot *args, int argc);
 LangSlot HttpPost(LangModuleApi *api, LangSlot *args, int argc);
+LangSlot HttpPut(LangModuleApi *api, LangSlot *args, int argc);
+LangSlot HttpDelete(LangModuleApi *api, LangSlot *args, int argc);
+LangSlot HttpPatch(LangModuleApi *api, LangSlot *args, int argc);
+LangSlot HttpHead(LangModuleApi *api, LangSlot *args, int argc);
+LangSlot HttpOptions(LangModuleApi *api, LangSlot *args, int argc);
 LangSlot HttpServe(LangModuleApi *api, LangSlot *args, int argc);
 LangSlot HttpListenAndServe(LangModuleApi *api, LangSlot *args, int argc);
 LangSlot HttpClose(LangModuleApi *api, LangSlot *args, int argc);

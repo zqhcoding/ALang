@@ -270,9 +270,7 @@ static LangSlot BuildRequestDict(LangModuleApi *api, HttpQueueRequest *req) {
 }
 
 // Process a dequeued request: call handler, send response
-static void HandleOneRequest(LangModuleApi *api,
-                              HttpHandlerCtx *handlerCtx,
-                              HttpQueueRequest *req) {
+static void HandleOneRequest(LangModuleApi *api, HttpHandlerCtx *handlerCtx, HttpQueueRequest *req) {
   // Build request dict
   LangSlot reqDict = BuildRequestDict(api, req);
 
@@ -325,10 +323,14 @@ static void HandleOneRequest(LangModuleApi *api,
   if (isStream) {
     // Streaming response (SSE): keep connection open.
     // Store the request in the global pointer for streamWrite/streamEnd access.
+    // If an old SSE stream exists, end it first to prevent leak.
     // HttpHvStreamStart marks req as isStream=true and signals the ctx_handler.
     // The ctx_handler returns HTTP_STATUS_NEXT (0) so the HttpResponseWriter
     // stays active. Subsequent streamWrite calls use writer->SSEvent() to
     // write data directly to the socket in real time.
+    if (g_currentStreamReq != nullptr) {
+      HttpHvStreamEnd(g_currentStreamReq);
+    }
     g_currentStreamReq = req;
     HttpHvStreamStart(req, statusCode, contentType);
   } else {
@@ -374,9 +376,7 @@ static LangSlot HttpServeHandlerImpl(LangModuleApi *api, LangSlot *args, int arg
     handlerCtx->wakeupCtx->handlerCtx = handlerCtx;
 
     // Start queue server
-    handlerCtx->queueServer = HttpHvServeQueue(host, port,
-                                                HttpHandlerDoWakeup,
-                                                handlerCtx->wakeupCtx);
+    handlerCtx->queueServer = HttpHvServeQueue(host, port, HttpHandlerDoWakeup, handlerCtx->wakeupCtx);
     if (handlerCtx->queueServer == nullptr) {
       delete handlerCtx->wakeupCtx;
       api->FreeFunction(api, handlerCtx->handlerFunc);
@@ -453,6 +453,105 @@ LangSlot HttpClose(LangModuleApi *api, LangSlot *args, int argc) {
 // Export for http_adapter.h
 LangSlot HttpServeHandler(LangModuleApi *api, LangSlot *args, int argc) {
   return HttpServeHandlerImpl(api, args, argc);
+}
+
+// ========== HTTP method helpers with shared header-parsing logic ==========
+
+struct HttpMethodCall {
+  const char *url;
+  const char *body;
+  int bodyLen;
+  std::vector<HttpHvHeader> headers;
+};
+
+static bool ParseMethodArgs(LangModuleApi *api, LangSlot *args, int argc, HttpMethodCall &call, bool hasBody) {
+  int urlIdx = 0;
+  int bodyIdx = hasBody ? 1 : -1;
+  int hdrIdx = hasBody ? 2 : 1;
+
+  if (argc < (hasBody ? 2 : 1)) {
+    return false;
+  }
+  if (args[urlIdx].type != LANG_SLOT_STRING) {
+    return false;
+  }
+  if (hasBody && args[bodyIdx].type != LANG_SLOT_STRING) {
+    return false;
+  }
+
+  call.url = args[urlIdx].value.strVal;
+  if (hasBody) {
+    call.body = args[bodyIdx].value.strVal;
+    call.bodyLen = (int)strlen(call.body);
+  } else {
+    call.body = nullptr;
+    call.bodyLen = 0;
+  }
+
+  if (argc > hdrIdx && args[hdrIdx].type == LANG_SLOT_OBJECT) {
+    api->DictIter(
+      api, &args[hdrIdx],
+      [](LangModuleApi *api, LangSlot *key, LangSlot *val, void *userCtx) -> int {
+        (void)api;
+        if (key->type == LANG_SLOT_STRING && val->type == LANG_SLOT_STRING) {
+          auto *headers = static_cast<std::vector<HttpHvHeader> *>(userCtx);
+          headers->push_back({strdup(key->value.strVal), strdup(val->value.strVal)});
+        }
+        return 0;
+      },
+      &call.headers);
+  }
+
+  return true;
+}
+
+static LangSlot HttpDoMethod(LangModuleApi *api, LangSlot *args, int argc, const char *method, bool hasBody) {
+  HttpContext *ctx = (HttpContext *)api->resumeContext;
+  if (ctx != nullptr) {
+    if (ctx->resultStr != nullptr) {
+      LangSlot result = api->MakeString(ctx->resultStr);
+      HttpContextFree(ctx);
+      return result;
+    }
+    HttpContextFree(ctx);
+    return api->MakeVoid();
+  }
+
+  HttpMethodCall call;
+  if (!ParseMethodArgs(api, args, argc, call, hasBody)) {
+    return api->MakeVoid();
+  }
+
+  ctx = HttpContextNew();
+  ctx->alangCoro = api->heapFrame;
+  ctx->alangApi = api;
+
+  HttpHvDoAsync(method, call.url, call.body, call.bodyLen, call.headers.data(), (int)call.headers.size(), api,
+                HttpOnResponse, ctx);
+
+  for (const auto &h : call.headers) {
+    free((void *)h.name);
+    free((void *)h.value);
+  }
+
+  api->CoroBlock(api, ctx);
+  return api->MakeVoid();
+}
+
+LangSlot HttpPut(LangModuleApi *api, LangSlot *args, int argc) { return HttpDoMethod(api, args, argc, "PUT", true); }
+
+LangSlot HttpDelete(LangModuleApi *api, LangSlot *args, int argc) {
+  return HttpDoMethod(api, args, argc, "DELETE", false);
+}
+
+LangSlot HttpPatch(LangModuleApi *api, LangSlot *args, int argc) {
+  return HttpDoMethod(api, args, argc, "PATCH", true);
+}
+
+LangSlot HttpHead(LangModuleApi *api, LangSlot *args, int argc) { return HttpDoMethod(api, args, argc, "HEAD", false); }
+
+LangSlot HttpOptions(LangModuleApi *api, LangSlot *args, int argc) {
+  return HttpDoMethod(api, args, argc, "OPTIONS", false);
 }
 
 // ========== http.streamWrite and http.streamEnd ==========

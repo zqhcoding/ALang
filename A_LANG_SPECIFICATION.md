@@ -4703,6 +4703,11 @@ import http
 |------|------|------|
 | `http.get(url)` | `(str) -> str` | HTTP GET 请求，返回响应体字符串 |
 | `http.post(url, body[, headers])` | `(str, str[, dict]) -> str` | HTTP POST 请求；`headers` 为可选字典（字符串到字符串），返回响应体字符串 |
+| `http.put(url, body[, headers])` | `(str, str[, dict]) -> str` | HTTP PUT 请求；`headers` 为可选字典 |
+| `http.delete(url[, headers])` | `(str[, dict]) -> str` | HTTP DELETE 请求；`headers` 为可选字典 |
+| `http.patch(url, body[, headers])` | `(str, str[, dict]) -> str` | HTTP PATCH 请求；`headers` 为可选字典 |
+| `http.head(url[, headers])` | `(str[, dict]) -> str` | HTTP HEAD 请求（HTTP 规范中 HEAD 响应不含 body，返回值可能为空） |
+| `http.options(url[, headers])` | `(str[, dict]) -> str` | HTTP OPTIONS 请求；`headers` 为可选字典 |
 
 **HTTP 服务器：**
 
@@ -4712,7 +4717,10 @@ import http
 | `http.listenAndServe(host, port[, dir])` | `(str, int[, str]) -> void` | 启动静态文件服务，`dir` 默认 `"."`，阻塞直到服务关闭 |
 | `http.close(server)` | `(ptr) -> void` | 关闭 HTTP 服务 |
 
-**serve() 的 4 种模式：**
+**serve() 模式说明：**
+
+所有模式均支持 7 种 HTTP 方法：`GET`、`POST`、`PUT`、`DELETE`、`PATCH`、`HEAD`、`OPTIONS`。
+Handler 函数模式的 `req` 字典包含 `method` 字段，可根据方法执行不同逻辑。路由字典模式为读取类方法（GET/DELETE/HEAD/OPTIONS）返回配置的静态 body，为写入类方法（POST/PUT/PATCH）回显请求体。
 
 `http.serve()` 的行为取决于第三个参数 `arg` 的类型：
 
@@ -4742,7 +4750,7 @@ import http
 
 **SSE 服务端推送：**
 
-当 handler 返回的字典包含 `{"stream": true}` 时，连接保持为 SSE（Server-Sent Events）流，可通过以下函数推送数据：
+当 handler 返回的字典包含 `{"stream": true}` 时，连接保持为 SSE（Server-Sent Events）流，可通过以下函数推送数据。同一时刻仅支持一个活跃的 SSE 流——建立新 SSE 流时会自动关闭前一个流。
 
 | 函数 | 签名 | 说明 |
 |------|------|------|
