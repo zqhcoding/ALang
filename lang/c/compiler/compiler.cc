@@ -3620,7 +3620,15 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
   // Compute canonical module name for .al source modules only.
   // For native .so and pre-compiled .alc modules, keep the original moduleName
   // (they are resolved by name at runtime, not by file path).
-  bool isNativeModule = moduleFile.size() >= 3 && moduleFile.substr(moduleFile.size() - 3) == ".so";
+#ifdef _WIN32
+  static constexpr const char kNativeExt[] = ".dll";
+#elif defined(__APPLE__)
+  static constexpr const char kNativeExt[] = ".dylib";
+#else
+  static constexpr const char kNativeExt[] = ".so";
+#endif
+  size_t nativeExtLen = sizeof(kNativeExt) - 1;
+  bool isNativeModule = moduleFile.size() >= nativeExtLen && moduleFile.substr(moduleFile.size() - nativeExtLen) == kNativeExt;
   bool isAlcModule = moduleFile.size() >= 4 && moduleFile.substr(moduleFile.size() - 4) == ".alc";
 
   if (!isNativeModule && !isAlcModule) {

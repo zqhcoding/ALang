@@ -20,13 +20,28 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstring>
-#include <dirent.h>
 #include <filesystem>
 #include <iomanip>
 #include <iostream>
+#ifndef _WIN32
+#include <dirent.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <unistd.h>
+#else
+#include <sys/stat.h>
+#include <direct.h>
+#endif
+
+#ifdef _WIN32
+using StatT = struct _stat64;
+inline int StatFunc(const char *path, StatT *buf) { return _stat64(path, buf); }
+#else
+using StatT = struct stat;
+inline int StatFunc(const char *path, StatT *buf) { return stat(path, buf); }
+#endif
+
+namespace fs = std::filesystem;
 
 #include "common/common.h"
 #include "common/logger.h"
@@ -122,19 +137,12 @@ std::string BytecodeCache::GetCachePath(const std::string &moduleName, const std
     cachePath = cacheDir + "/" + relativeDir + "/" + moduleBasename + ".alc";
   }
 
-  // Create cache directory structure
-  mkdir(cacheDir.c_str(), 0755);
+  // Create cache directory structure (cross-platform)
   if (!relativeDir.empty()) {
-    // Create subdirectories recursively
-    std::string fullPath = cacheDir;
-    std::istringstream iss(relativeDir);
-    std::string token;
-    while (std::getline(iss, token, '/')) {
-      if (!token.empty()) {
-        fullPath += "/" + token;
-        mkdir(fullPath.c_str(), 0755);
-      }
-    }
+    fs::path fullPath = fs::path(cacheDir) / relativeDir;
+    fs::create_directories(fullPath);
+  } else {
+    fs::create_directories(cacheDir);
   }
 
   return cachePath;
@@ -142,8 +150,8 @@ std::string BytecodeCache::GetCachePath(const std::string &moduleName, const std
 
 bool BytecodeCache::IsValid(const std::string &cachePath, const std::string &sourceFile, bool skipSourceValidation) {
   // Check cache file exists
-  struct stat cacheStat;
-  if (stat(cachePath.c_str(), &cacheStat) != 0) {
+  StatT cacheStat;
+  if (StatFunc(cachePath.c_str(), &cacheStat) != 0) {
     return false;
   }
 
@@ -185,8 +193,8 @@ bool BytecodeCache::IsValid(const std::string &cachePath, const std::string &sou
   }
 
   // Check source file exists
-  struct stat sourceStat;
-  if (stat(sourceFile.c_str(), &sourceStat) != 0) {
+  StatT sourceStat;
+  if (StatFunc(sourceFile.c_str(), &sourceStat) != 0) {
     return false;
   }
 
@@ -220,8 +228,8 @@ bool BytecodeCache::Save(const std::string &cachePath, const std::vector<Code> &
   }
 
   // Get source file metadata
-  struct stat sourceStat;
-  if (stat(sourceFile.c_str(), &sourceStat) != 0) {
+  StatT sourceStat;
+  if (StatFunc(sourceFile.c_str(), &sourceStat) != 0) {
     LOG_ERROR << "Failed to stat source file: " << sourceFile;
     return false;
   }
@@ -327,8 +335,11 @@ bool BytecodeCache::Load(const std::string &cachePath, std::vector<Code> &codes,
 }
 
 void BytecodeCache::ClearCache(const std::string &cacheDir) {
-  // Remove all .alc files in directory
+#ifdef _WIN32
+  std::string cmd = "del /Q \"" + cacheDir + "\\*.alc\" 2>nul";
+#else
   std::string cmd = "rm -f " + cacheDir + "/*.alc 2>/dev/null";
+#endif
   int ret = system(cmd.c_str());
   (void)ret;
 }

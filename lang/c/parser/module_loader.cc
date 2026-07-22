@@ -102,8 +102,16 @@ ModuleInfo *ModuleLoader::LoadModule(const std::string &moduleName, const std::s
     exit(EXIT_FAILURE);
   }
 
-  // Check if native module (.so)
-  bool isNative = filepath.size() >= 3 && filepath.substr(filepath.size() - 3) == ".so";
+  // Check if native module (<platform_ext>)
+#ifdef _WIN32
+  static constexpr const char kNativeExt[] = ".dll";
+#elif defined(__APPLE__)
+  static constexpr const char kNativeExt[] = ".dylib";
+#else
+  static constexpr const char kNativeExt[] = ".so";
+#endif
+  size_t nativeExtLen = sizeof(kNativeExt) - 1;
+  bool isNative = filepath.size() >= nativeExtLen && filepath.substr(filepath.size() - nativeExtLen) == kNativeExt;
 
   // Check if pre-compiled bytecode module (.alc)
   bool isAlc = filepath.size() >= 4 && filepath.substr(filepath.size() - 4) == ".alc";

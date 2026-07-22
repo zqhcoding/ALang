@@ -20,7 +20,6 @@
 #include "vm/event_loop.h"
 #include "vm/vm.h"
 
-#include <dlfcn.h>
 #include <cstdlib>
 
 namespace lang {

@@ -5,7 +5,11 @@
 #include "vm/gc.h"
 
 #include <cstring>
+#ifdef _WIN32
+#include <windows.h>
+#else
 #include <dlfcn.h>
+#endif
 #include <filesystem>
 #include <iostream>
 #include <memory>
@@ -177,10 +181,17 @@ void InitNativeClassPlugins(const std::string &dir) {
     return;
   }
 
-  // Find plugin .so files in the directory (only top-level, no recursion).
+  // Find plugin .so/.dylib/.dll files in the directory (only top-level, no recursion).
+#ifdef _WIN32
+  static constexpr const char kPluginExt[] = ".dll";
+#elif defined(__APPLE__)
+  static constexpr const char kPluginExt[] = ".dylib";
+#else
+  static constexpr const char kPluginExt[] = ".so";
+#endif
   for (const auto &entry : fs::directory_iterator(dir)) {
     auto path = entry.path();
-    if (path.extension() != ".so") continue;
+    if (path.extension() != kPluginExt) continue;
 
     std::string stem = path.stem().string();
     if (stem.empty()) continue;
@@ -225,6 +236,23 @@ void InitNativeClassPlugins(const std::string &dir) {
       [realFactory, soPath](const std::vector<vm::Slot> &args, const std::string &filename, int lineno, int colStart,
                             int colLen) -> vm::Slot {
         if (!*realFactory) {
+#ifdef _WIN32
+          void *handle = static_cast<void *>(LoadLibraryA(soPath.c_str()));
+          if (!handle) {
+            DWORD err = GetLastError();
+            LPSTR msgBuf = nullptr;
+            FormatMessageA(FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM,
+                           nullptr, err, 0, reinterpret_cast<LPSTR>(&msgBuf), 0, nullptr);
+            std::string errMsg = msgBuf ? msgBuf : "unknown error";
+            LocalFree(msgBuf);
+            throw std::runtime_error("Failed to load native class plugin: " + errMsg);
+          }
+          auto initFn = reinterpret_cast<int (*)(const LangNcApi *)>(GetProcAddress(static_cast<HMODULE>(handle), "LangNativeClassInit"));
+          if (!initFn) {
+            FreeLibrary(static_cast<HMODULE>(handle));
+            throw std::runtime_error("Missing LangNativeClassInit in " + soPath);
+          }
+#else
           void *handle = dlopen(soPath.c_str(), RTLD_NOW | RTLD_GLOBAL);
           if (!handle) {
             throw std::runtime_error(std::string("Failed to load native class plugin: ") + dlerror());
@@ -234,6 +262,7 @@ void InitNativeClassPlugins(const std::string &dir) {
             dlclose(handle);
             throw std::runtime_error("Missing LangNativeClassInit in " + soPath);
           }
+#endif
           int result = initFn(&kLangNcApi);
           if (result != 0) {
             throw std::runtime_error("LangNativeClassInit failed for " + soPath);

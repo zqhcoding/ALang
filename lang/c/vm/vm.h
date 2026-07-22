@@ -18,7 +18,9 @@
 #define __VM_VM_H__
 
 #include <deque>
+#ifndef _WIN32
 #include <dlfcn.h>
+#endif
 #include <iomanip>
 #include <limits>
 #include <memory>

@@ -16,6 +16,13 @@ case "$(uname -s)" in
     *)      echo "Unsupported OS: $(uname -s)"; exit 1 ;;
 esac
 
+# Shared library extension
+if [ "$OS_TYPE" = "macos" ]; then
+    SHARED_LIB_EXT=".dylib"
+else
+    SHARED_LIB_EXT=".so"
+fi
+
 # Portable nproc
 if [ "$OS_TYPE" = "macos" ]; then
     NPROC=$(sysctl -n hw.logicalcpu 2>/dev/null || echo 1)
@@ -102,11 +109,11 @@ run_test_round() {
                 native_env="ALANG_NATIVE_CLASS_PATH=$SCRIPT_DIR/native"
             fi
 
-            # Build native module .so before running native_module tests
+            # Build native module before running native_module tests
             if [ "$category" = "native_module" ]; then
                 echo "  Building native module plugins ..."
                 (cd "$SCRIPT_DIR/native_module" && bash build.sh) 2>&1 | tail -1
-                ln -sf test_native_mod.so "$SCRIPT_DIR/native_module/testNativeMod.so" 2>/dev/null || true
+                ln -sf "test_native_mod${SHARED_LIB_EXT}" "$SCRIPT_DIR/native_module/testNativeMod${SHARED_LIB_EXT}" 2>/dev/null || true
             fi
 
             for test_file in "$subdir"/test_*.al; do
