@@ -513,6 +513,165 @@ PassResult AttrImmFusionPass::RunOnCode(PassContext *context, size_t codeIndex, 
   return {.changed = changed, .preservedAnalyses = changed ? PreservedAnalyses::None() : PreservedAnalyses::All()};
 }
 
+PassResult TypeSpecializeBinaryPass::RunOnCode(PassContext *context, size_t codeIndex, Code *code) {
+  (void)context;
+  (void)codeIndex;
+  bool changed = false;
+  auto &insts = code->insts;
+  const auto &varTypes = code->varTypes;
+  const auto &constants = code->constants;
+
+  // Virtual type stack: true = slot is definitely int, false = unknown.
+  // Clear on any instruction we can't track or on branch targets.
+  std::vector<bool> typeStack;
+  typeStack.reserve(16);
+
+  auto clearStack = [&]() { typeStack.clear(); };
+  auto pushInt = [&](bool isInt) { typeStack.push_back(isInt); };
+  auto popOne = [&]() {
+    if (!typeStack.empty()) typeStack.pop_back();
+  };
+
+  for (size_t i = 0; i < insts.size(); ++i) {
+    auto &inst = insts[i];
+    switch (inst.inst) {
+      case Inst_LoadLocal: {
+        size_t idx = static_cast<size_t>(inst.offset);
+        bool isInt = (idx < varTypes.size() && varTypes[idx] == ConstType_int);
+        pushInt(isInt);
+        break;
+      }
+      case Inst_LoadConst: {
+        size_t idx = static_cast<size_t>(inst.offset);
+        bool isInt = (idx < constants.size() && constants[idx].type == ConstType_int);
+        pushInt(isInt);
+        break;
+      }
+      case Inst_DupTop: {
+        pushInt(!typeStack.empty() && typeStack.back());
+        break;
+      }
+
+      case Inst_BinaryAdd:
+      case Inst_BinarySub:
+      case Inst_BinaryMul:
+      case Inst_BinaryMod: {
+        bool lhsInt = false, rhsInt = false;
+        if (typeStack.size() >= 2) {
+          rhsInt = typeStack[typeStack.size() - 1];
+          lhsInt = typeStack[typeStack.size() - 2];
+        }
+        popOne();
+        popOne();
+        if (lhsInt && rhsInt) {
+          switch (inst.inst) {
+            case Inst_BinaryAdd: inst.inst = Inst_BinaryAddInt; break;
+            case Inst_BinarySub: inst.inst = Inst_BinarySubInt; break;
+            case Inst_BinaryMul: inst.inst = Inst_BinaryMulInt; break;
+            case Inst_BinaryMod: inst.inst = Inst_BinaryModInt; break;
+            default: break;
+          }
+          changed = true;
+        }
+        pushInt(lhsInt && rhsInt);
+        break;
+      }
+
+      case Inst_BinaryMulConst:
+      case Inst_BinaryDivConst:
+      case Inst_BinaryAddConst:
+      case Inst_BinarySubConst: {
+        bool lhsInt = (!typeStack.empty() && typeStack.back());
+        size_t constIdx = static_cast<size_t>(inst.offset);
+        bool constInt = (constIdx < constants.size() && constants[constIdx].type == ConstType_int);
+        popOne();
+        if (lhsInt && constInt) {
+          if (inst.inst == Inst_BinaryMulConst) {
+            inst.inst = Inst_BinaryMulConstInt;
+            changed = true;
+          } else if (inst.inst == Inst_BinaryDivConst) {
+            inst.inst = Inst_BinaryDivConstInt;
+            changed = true;
+          }
+        }
+        bool resultInt = (lhsInt && constInt);
+        if (inst.inst == Inst_BinaryDivConstInt) {
+          resultInt = false;
+        }
+        pushInt(resultInt);
+        break;
+      }
+
+      case Inst_BinaryAddInt:
+      case Inst_BinarySubInt:
+      case Inst_BinaryMulInt:
+      case Inst_BinaryModInt: {
+        popOne();
+        popOne();
+        pushInt(true);
+        break;
+      }
+      case Inst_BinaryMulConstInt: {
+        popOne();
+        pushInt(true);
+        break;
+      }
+      case Inst_BinaryDivConstInt: {
+        popOne();
+        pushInt(false);
+        break;
+      }
+
+      case Inst_ArithAddLocal:
+      case Inst_ArithSubLocal:
+      case Inst_ArithMulLocal:
+      case Inst_ArithDivLocal:
+      case Inst_IncLocal:
+      case Inst_IncLocalInt:
+      case Inst_IncLocalFloat:
+      case Inst_DecLocalInt:
+      case Inst_DecLocalFloat:
+      case Inst_MulLocalInt:
+      case Inst_MulLocalFloat:
+      case Inst_DivLocalInt:
+      case Inst_DivLocalFloat:
+        break;
+
+      case Inst_StoreLocal:
+      case Inst_StoreLocalFast:
+      case Inst_PopTop:
+        popOne();
+        break;
+
+      case Inst_Jump:
+      case Inst_JumpTrue:
+      case Inst_JumpFalse:
+      case Inst_CompareJumpTrue:
+      case Inst_CompareJumpFalse:
+      case Inst_CompareLocalConstJumpFalse:
+      case Inst_CompareLocalLocalJumpFalse:
+      case Inst_ReturnVal:
+      case Inst_TailCallSelf:
+      case Inst_BinaryAddReturn:
+      case Inst_LoadLocalReturn:
+        clearStack();
+        break;
+
+      case Inst_Compare:
+        popOne();
+        popOne();
+        pushInt(false);
+        break;
+
+      default:
+        clearStack();
+        break;
+    }
+  }
+
+  return {.changed = changed, .preservedAnalyses = changed ? PreservedAnalyses::None() : PreservedAnalyses::All()};
+}
+
 }  // namespace pass
 }  // namespace compiler
 }  // namespace lang

@@ -10664,6 +10664,116 @@ void VM::InstBinaryDivConst(ssize_t offset) {
   }
 }
 
+// Type-specialized binary ops: assume both operands are int, type guard + fast path.
+// On type guard failure, re-push operands and delegate to the generic version.
+
+void VM::InstBinaryAddInt(ssize_t offset) {
+  (void)offset;
+  if (CurrentStack().size() < 2) {
+    throw RuntimeError("error: stack too small for BinaryAddInt", GetCurrentFileName(), GetCurrentLineno(),
+                       GetCurrentColStart(), GetCurrentColLen());
+  }
+  Slot rhs = std::move(CurrentStack().back());
+  CurrentStack().pop_back();
+  Slot &lhs = CurrentStack().back();
+  if (lhs.IsInt() && rhs.IsInt()) {
+    lhs.data_ = Slot::kTagInt | (static_cast<uint64_t>(lhs.GetInt() + rhs.GetInt()) & Slot::kPtrMask);
+    return;
+  }
+  CurrentStack().emplace_back(std::move(rhs));
+  InstBinaryAdd(0);
+}
+
+void VM::InstBinarySubInt(ssize_t offset) {
+  (void)offset;
+  if (CurrentStack().size() < 2) {
+    throw RuntimeError("error: stack too small for BinarySubInt", GetCurrentFileName(), GetCurrentLineno(),
+                       GetCurrentColStart(), GetCurrentColLen());
+  }
+  Slot rhs = std::move(CurrentStack().back());
+  CurrentStack().pop_back();
+  Slot &lhs = CurrentStack().back();
+  if (lhs.IsInt() && rhs.IsInt()) {
+    lhs.data_ = Slot::kTagInt | (static_cast<uint64_t>(lhs.GetInt() - rhs.GetInt()) & Slot::kPtrMask);
+    return;
+  }
+  CurrentStack().emplace_back(std::move(rhs));
+  InstBinarySub(0);
+}
+
+void VM::InstBinaryMulInt(ssize_t offset) {
+  (void)offset;
+  if (CurrentStack().size() < 2) {
+    throw RuntimeError("error: stack too small for BinaryMulInt", GetCurrentFileName(), GetCurrentLineno(),
+                       GetCurrentColStart(), GetCurrentColLen());
+  }
+  Slot rhs = std::move(CurrentStack().back());
+  CurrentStack().pop_back();
+  Slot &lhs = CurrentStack().back();
+  if (lhs.IsInt() && rhs.IsInt()) {
+    lhs.data_ = Slot::kTagInt | (static_cast<uint64_t>(lhs.GetInt() * rhs.GetInt()) & Slot::kPtrMask);
+    return;
+  }
+  CurrentStack().emplace_back(std::move(rhs));
+  InstBinaryMul(0);
+}
+
+void VM::InstBinaryModInt(ssize_t offset) {
+  (void)offset;
+  if (CurrentStack().size() < 2) {
+    throw RuntimeError("error: stack too small for BinaryModInt", GetCurrentFileName(), GetCurrentLineno(),
+                       GetCurrentColStart(), GetCurrentColLen());
+  }
+  Slot rhs = std::move(CurrentStack().back());
+  CurrentStack().pop_back();
+  Slot &lhs = CurrentStack().back();
+  if (lhs.IsInt() && rhs.IsInt()) {
+    if (rhs.GetInt() == 0) {
+      CurrentStack().emplace_back(std::move(rhs));
+      throw RuntimeError("error: modulo by zero", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+                         GetCurrentColLen());
+    }
+    lhs.data_ = Slot::kTagInt | (static_cast<uint64_t>(lhs.GetInt() % rhs.GetInt()) & Slot::kPtrMask);
+    return;
+  }
+  CurrentStack().emplace_back(std::move(rhs));
+  InstBinaryMod(0);
+}
+
+void VM::InstBinaryMulConstInt(ssize_t offset) {
+  CHECK_IF_FAIL(offset >= 0 && static_cast<size_t>(offset) < consts().size());
+  const auto &cons = consts()[offset];
+  if (CurrentStack().empty()) {
+    throw RuntimeError("error: stack empty for BinaryMulConstInt", GetCurrentFileName(), GetCurrentLineno(),
+                       GetCurrentColStart(), GetCurrentColLen());
+  }
+  if (CurrentStack().back().IsInt() && cons.type == ConstType_int) {
+    int64_t res = CurrentStack().back().GetInt() * cons.value.int_;
+    CurrentStack().back() = Slot::Int(res);
+    return;
+  }
+  InstBinaryMulConst(offset);
+}
+
+void VM::InstBinaryDivConstInt(ssize_t offset) {
+  CHECK_IF_FAIL(offset >= 0 && static_cast<size_t>(offset) < consts().size());
+  const auto &cons = consts()[offset];
+  if (CurrentStack().empty()) {
+    throw RuntimeError("error: stack empty for BinaryDivConstInt", GetCurrentFileName(), GetCurrentLineno(),
+                       GetCurrentColStart(), GetCurrentColLen());
+  }
+  if (CurrentStack().back().IsInt() && cons.type == ConstType_int) {
+    if (cons.value.int_ == 0) {
+      throw RuntimeError("error: division by zero", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+                         GetCurrentColLen());
+    }
+    double res = static_cast<double>(CurrentStack().back().GetInt()) / static_cast<double>(cons.value.int_);
+    CurrentStack().back() = Slot::Float(res);
+    return;
+  }
+  InstBinaryDivConst(offset);
+}
+
 COMPARE_JUMP_INST(InstCompareJumpTrue, res)
 COMPARE_JUMP_INST(InstCompareJumpFalse, !res)
 

@@ -161,6 +161,7 @@ void Compiler::BuildDefaultPassPipeline(pass::PassManager *pm) {
   pm->AddCodePass(std::make_unique<pass::TailCallOptimizationPass>());
   pm->AddCodePass(std::make_unique<pass::StoreLocalFastPass>());
   pm->AddCodePass(std::make_unique<pass::AttrImmFusionPass>());
+  pm->AddCodePass(std::make_unique<pass::TypeSpecializeBinaryPass>());
 }
 
 bool Compiler::CompileModule(StmtConstPtr stmt) {

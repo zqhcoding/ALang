@@ -45,3 +45,9 @@ INSTRUCTION(StoreLocalFast)    // Store to local var (fast, skips moduleObject c
 INSTRUCTION(CallMethodImm)     // Call method with method name from const pool. offset = (argCount << 24) | constIdx. Stack: [obj, args...]
 INSTRUCTION(LoadAttrImm)       // Load attribute from object using flat index directly (no hash lookup); offset = flatAttrIndex
 INSTRUCTION(StoreAttrImm)      // Store attribute to object using flat index directly (no hash lookup); offset = flatAttrIndex
+INSTRUCTION(BinaryAddInt)      // Type-specialized int+int add. Type guard, fallback to BinaryAdd on mismatch.
+INSTRUCTION(BinarySubInt)      // Type-specialized int-int sub. Type guard, fallback to BinarySub on mismatch.
+INSTRUCTION(BinaryMulInt)      // Type-specialized int*int mul. Type guard, fallback to BinaryMul on mismatch.
+INSTRUCTION(BinaryModInt)      // Type-specialized int%int mod. Type guard, fallback to BinaryMod on mismatch.
+INSTRUCTION(BinaryMulConstInt) // Type-specialized int*const-int mul. Fallback to BinaryMulConst on mismatch.
+INSTRUCTION(BinaryDivConstInt) // Type-specialized int/const-int div. Fallback to BinaryDivConst on mismatch.

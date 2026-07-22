@@ -531,6 +531,8 @@ void BytecodeCache::Dump(const std::vector<Code> &codes, const std::string &modu
         case Inst_BinarySubConst:              // offset = const pool index
         case Inst_BinaryMulConst:              // offset = const pool index
         case Inst_BinaryDivConst:              // offset = const pool index
+        case Inst_BinaryMulConstInt:           // offset = const pool index (type-specialized)
+        case Inst_BinaryDivConstInt:           // offset = const pool index (type-specialized)
         case Inst_CompareJumpTrue:             // offset packs (op << 8) | jumpTarget
         case Inst_CompareJumpFalse:            // offset packs (op << 8) | jumpTarget
         case Inst_ArithAddLocal:               // offset packs (a << 16) | b
@@ -558,6 +560,10 @@ void BytecodeCache::Dump(const std::vector<Code> &codes, const std::string &modu
         case Inst_BinaryMul:        // no offset (pops 2, pushes result)
         case Inst_BinaryDiv:        // no offset (pops 2, pushes result)
         case Inst_BinaryMod:        // no offset (pops 2, pushes result)
+        case Inst_BinaryAddInt:     // no offset (type-specialized int+int)
+        case Inst_BinarySubInt:     // no offset (type-specialized int-int)
+        case Inst_BinaryMulInt:     // no offset (type-specialized int*int)
+        case Inst_BinaryModInt:     // no offset (type-specialized int%int)
         case Inst_BinaryBitwiseAnd: // no offset (pops 2, pushes result)
         case Inst_BinaryBitwiseOr:  // no offset (pops 2, pushes result)
         case Inst_BinaryBitwiseXor: // no offset (pops 2, pushes result)
@@ -890,7 +896,9 @@ void BytecodeCache::Dump(const std::vector<Code> &codes, const std::string &modu
         case Inst_BinaryAddConst:
         case Inst_BinarySubConst:
         case Inst_BinaryMulConst:
-        case Inst_BinaryDivConst: {
+        case Inst_BinaryDivConst:
+        case Inst_BinaryMulConstInt:
+        case Inst_BinaryDivConstInt: {
           std::cout << inst.offset;
           if (inst.offset >= 0 && static_cast<size_t>(inst.offset) < code.constants.size()) {
             const auto &cons = code.constants[inst.offset];

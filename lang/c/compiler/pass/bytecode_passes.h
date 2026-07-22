@@ -103,6 +103,14 @@ class AttrImmFusionPass : public CodePass {
   PassResult RunOnCode(PassContext *context, size_t codeIndex, compiler::Code *code) override;
 };
 
+class TypeSpecializeBinaryPass : public CodePass {
+ public:
+  const char *Name() const override { return "TypeSpecializeBinaryPass"; }
+
+ protected:
+  PassResult RunOnCode(PassContext *context, size_t codeIndex, compiler::Code *code) override;
+};
+
 }  // namespace pass
 }  // namespace compiler
 }  // namespace lang

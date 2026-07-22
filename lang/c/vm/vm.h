@@ -1294,6 +1294,12 @@ class VM {
   void InstCompareLocalLocalJumpFalse(ssize_t offset) __attribute__((always_inline));
   void InstTailCallSelf(ssize_t offset);
   void InstStoreLocalFast(ssize_t offset) __attribute__((always_inline));
+  void InstBinaryAddInt(ssize_t offset);
+  void InstBinarySubInt(ssize_t offset);
+  void InstBinaryMulInt(ssize_t offset);
+  void InstBinaryModInt(ssize_t offset);
+  void InstBinaryMulConstInt(ssize_t offset);
+  void InstBinaryDivConstInt(ssize_t offset);
 #pragma GCC diagnostic pop
 
   void PrepareArguments(Frame &topFrame, const std::vector<Argument> &args);
