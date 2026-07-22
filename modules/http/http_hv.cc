@@ -38,18 +38,18 @@ static void HttpMarshalCallback(void *ctx) {
 
 static http_client_t *s_httpClient = nullptr;
 
-static void HttpHvDoAsync(const char *method, const char *url,
-                           const char *body, int bodyLen,
-                           HttpHvHeader *headers, int numHeaders,
-                           LangModuleApi *api,
-                           HttpHvCallback cb, void *ctx) {
+static void HttpHvDoAsync(const char *method, const char *url, const char *body, int bodyLen, HttpHvHeader *headers,
+                          int numHeaders, LangModuleApi *api, HttpHvCallback cb, void *ctx) {
   if (url == nullptr) {
     cb(ctx, nullptr);
     return;
   }
 
   auto req = std::make_shared<HttpRequest>();
-  req->method = (method[0] == 'P') ? HTTP_POST : HTTP_GET;
+  req->method = http_method_enum(method);
+  if (req->method == HTTP_CUSTOM_METHOD) {
+    req->method = HTTP_GET;
+  }
   req->url = url;
   req->timeout = 30;
 
@@ -88,15 +88,12 @@ static void HttpHvDoAsync(const char *method, const char *url,
   });
 }
 
-void HttpHvGetAsync(const char *url, LangModuleApi *api,
-                     HttpHvCallback cb, void *ctx) {
+void HttpHvGetAsync(const char *url, LangModuleApi *api, HttpHvCallback cb, void *ctx) {
   HttpHvDoAsync("GET", url, nullptr, 0, nullptr, 0, api, cb, ctx);
 }
 
-void HttpHvPostAsync(const char *url, const char *body, int bodyLen,
-                      HttpHvHeader *headers, int numHeaders,
-                      LangModuleApi *api,
-                      HttpHvCallback cb, void *ctx) {
+void HttpHvPostAsync(const char *url, const char *body, int bodyLen, HttpHvHeader *headers, int numHeaders,
+                     LangModuleApi *api, HttpHvCallback cb, void *ctx) {
   HttpHvDoAsync("POST", url, body, bodyLen, headers, numHeaders, api, cb, ctx);
 }
 
@@ -114,8 +111,7 @@ struct HttpServerWrapper : HttpServerBase {
   HttpService *service;
 };
 
-void *HttpHvServeDir(const char *host, int port,
-                      const char *dir) {
+void *HttpHvServeDir(const char *host, int port, const char *dir) {
   (void)dir;
 
   auto *service = new HttpService();
@@ -139,8 +135,7 @@ void *HttpHvServeDir(const char *host, int port,
   return (void *)wrapper;
 }
 
-void *HttpHvServe(const char *host, int port,
-                   HttpHvRoute *routes, int numRoutes) {
+void *HttpHvServe(const char *host, int port, HttpHvRoute *routes, int numRoutes) {
   auto *service = new HttpService();
 
   if (numRoutes > 0 && routes != nullptr) {
@@ -230,8 +225,7 @@ struct HttpQueueServer : HttpServerBase {
   void *wakeupCtx{nullptr};
 };
 
-void *HttpHvServeQueue(const char *host, int port,
-                        void (*wakeupCb)(void *ctx), void *wakeupCtx) {
+void *HttpHvServeQueue(const char *host, int port, void (*wakeupCb)(void *ctx), void *wakeupCtx) {
   auto *qs = new HttpQueueServer();
   qs->wakeupCb = wakeupCb;
   qs->wakeupCtx = wakeupCtx;
@@ -253,7 +247,7 @@ void *HttpHvServeQueue(const char *host, int port,
       std::lock_guard<std::mutex> lock(qs->mtx);
       req->id = qs->nextId++;
     }
-    req->method = hvReq->method == HTTP_POST ? "POST" : "GET";
+    req->method = http_method_str(hvReq->method);
     req->path = hvReq->path;
     req->body = hvReq->body;
     req->writer = writer;  // Store writer for SSE streaming access
@@ -317,6 +311,14 @@ void *HttpHvServeQueue(const char *host, int port,
   qs->service->POST("/*", ctxHandlerFactory);
   qs->service->PUT("/", ctxHandlerFactory);
   qs->service->PUT("/*", ctxHandlerFactory);
+  qs->service->Delete("/", ctxHandlerFactory);
+  qs->service->Delete("/*", ctxHandlerFactory);
+  qs->service->PATCH("/", ctxHandlerFactory);
+  qs->service->PATCH("/*", ctxHandlerFactory);
+  qs->service->HEAD("/", ctxHandlerFactory);
+  qs->service->HEAD("/*", ctxHandlerFactory);
+  qs->service->Handle("OPTIONS", "/", ctxHandlerFactory);
+  qs->service->Handle("OPTIONS", "/*", ctxHandlerFactory);
 
   qs->server = new hv::HttpServer(qs->service);
   qs->server->setHost(host);
@@ -345,21 +347,13 @@ HttpQueueRequest *HttpHvDequeueRequest(void *server) {
   return req;
 }
 
-const char *HttpHvRequestMethod(HttpQueueRequest *req) {
-  return req->method.c_str();
-}
+const char *HttpHvRequestMethod(HttpQueueRequest *req) { return req->method.c_str(); }
 
-const char *HttpHvRequestPath(HttpQueueRequest *req) {
-  return req->path.c_str();
-}
+const char *HttpHvRequestPath(HttpQueueRequest *req) { return req->path.c_str(); }
 
-const char *HttpHvRequestBody(HttpQueueRequest *req) {
-  return req->body.c_str();
-}
+const char *HttpHvRequestBody(HttpQueueRequest *req) { return req->body.c_str(); }
 
-int HttpHvRequestNumHeaders(HttpQueueRequest *req) {
-  return (int)req->headers.size();
-}
+int HttpHvRequestNumHeaders(HttpQueueRequest *req) { return (int)req->headers.size(); }
 
 const char *HttpHvRequestHeaderName(HttpQueueRequest *req, int i) {
   if (i < 0 || (size_t)i >= req->headers.size()) return nullptr;
@@ -371,9 +365,7 @@ const char *HttpHvRequestHeaderValue(HttpQueueRequest *req, int i) {
   return req->headers[(size_t)i].second.c_str();
 }
 
-void HttpHvRespondRequest(HttpQueueRequest *req,
-                           int statusCode, const char *body,
-                           const char *contentType) {
+void HttpHvRespondRequest(HttpQueueRequest *req, int statusCode, const char *body, const char *contentType) {
   std::lock_guard<std::mutex> lock(req->mtx);
   req->statusCode = statusCode;
   if (body != nullptr) {
@@ -386,8 +378,7 @@ void HttpHvRespondRequest(HttpQueueRequest *req,
   req->cv.notify_one();
 }
 
-void HttpHvStreamStart(HttpQueueRequest *req,
-                        int statusCode, const char *contentType) {
+void HttpHvStreamStart(HttpQueueRequest *req, int statusCode, const char *contentType) {
   std::lock_guard<std::mutex> lock(req->mtx);
   req->statusCode = statusCode;
   if (contentType != nullptr) {
