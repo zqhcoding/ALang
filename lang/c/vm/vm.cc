@@ -3198,12 +3198,19 @@ Slot *VM::FindLoadedName(const std::string &str) {
     }
     if (!frame.vars.empty() && frame.vars[0].Type() == SlotObject) {
       Object *obj = static_cast<Object *>(frame.vars[0].GetPtr());
-      if (obj != nullptr) {
-        if (internId != kUnknownNameId) {
-          auto *found = obj->attrs.Find(internId);
-          if (found != nullptr) {
-            return found;
+      if (obj != nullptr && internId != kUnknownNameId) {
+        // Search flatAttrs first (always current — IC stores write here directly)
+        if (obj->classCodeIndex > 0 && obj->classCodeIndex < codes_.size() && !obj->flatAttrs.empty()) {
+          auto &classCode = codes_[obj->classCodeIndex];
+          for (size_t fi = 0; fi < classCode.symInternIds.size() && fi < obj->flatAttrs.size(); ++fi) {
+            if (classCode.symInternIds[fi] == internId) {
+              return &obj->flatAttrs[fi];
+            }
           }
+        }
+        auto *found = obj->attrs.Find(internId);
+        if (found != nullptr) {
+          return found;
         }
       }
     }
@@ -7295,9 +7302,28 @@ void VM::InstLoadAttr(ssize_t offset) {
   }
 
   uint32_t attrId = SymInternId(offset);
+  // Search flatAttrs by scanning class symInternIds (always current, O(N) on IC miss).
+  // This is faster than LazyPopulateAttrs (N hash inserts) and avoids stale attrs
+  // when a prior StoreAttr IC wrote to flatAttrs without updating the attrs hash.
+  if (obj->classCodeIndex > 0 && obj->classCodeIndex < codes_.size() && !obj->flatAttrs.empty()) {
+    auto &classCode = codes_[obj->classCodeIndex];
+    for (size_t fi = 0; fi < classCode.symInternIds.size() && fi < obj->flatAttrs.size(); ++fi) {
+      if (classCode.symInternIds[fi] == attrId) {
+        Slot &flatVal = obj->flatAttrs[fi];
+        if (flatVal.Type() != SlotInvalid && flatVal.Type() != SlotVoid) {
+          uint64_t packed = (static_cast<uint64_t>(obj->classCodeIndex) << 32) | fi;
+          codes_[frame_->code].attrIcCache.Insert(static_cast<uint32_t>(offset), packed);
+          CurrentStack().pop_back();
+          CurrentStack().emplace_back(flatVal);
+          LOG_OUT << "Loaded attr (flat): " << attrName << " = " << ToString(flatVal);
+          return;
+        }
+        break;
+      }
+    }
+  }
+  // Fall back to attrs hash map (for void attrs and dynamic attrs not in flatAttrs)
   auto *attrSlot = obj->attrs.Find(attrId);
-  // Lazy-populate attrs from flatAttrs if not found — avoids O(N) hash table
-  // inserts per object when all attr access is via InstLoadAttrImm or inline cache.
   if (attrSlot == nullptr && !obj->flatAttrs.empty() && obj->classCodeIndex > 0 &&
       obj->classCodeIndex < codes_.size()) {
     LazyPopulateAttrs(obj, codes_[obj->classCodeIndex]);
@@ -7305,17 +7331,6 @@ void VM::InstLoadAttr(ssize_t offset) {
   }
   if (attrSlot != nullptr && attrSlot->Type() != SlotInvalid) {
     if (attrSlot->Type() != SlotVoid) {
-      // Populate runtime inline cache for future accesses
-      if (obj->classCodeIndex > 0 && obj->classCodeIndex < codes_.size()) {
-        auto &classCode = codes_[obj->classCodeIndex];
-        for (size_t fi = 0; fi < classCode.symInternIds.size(); ++fi) {
-          if (classCode.symInternIds[fi] == attrId) {
-            uint64_t packed = (static_cast<uint64_t>(obj->classCodeIndex) << 32) | fi;
-            codes_[frame_->code].attrIcCache.Insert(static_cast<uint32_t>(offset), packed);
-            break;
-          }
-        }
-      }
       CurrentStack().pop_back();
       CurrentStack().emplace_back(*attrSlot);
       LOG_OUT << "Loaded attr: " << attrName << " = " << ToString(*attrSlot);
