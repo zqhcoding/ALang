@@ -10,6 +10,8 @@
 #include <arpa/inet.h>
 #include <unistd.h>
 
+static const char kCtxKey[] = "__ctx__";
+
 // Forward declarations of static callbacks
 static void OnTcpConnectEvent(void *ctx, int fd, uint32_t events);
 static void OnTcpReadEvent(void *ctx, int fd, uint32_t events);
@@ -19,7 +21,7 @@ static void OnUdpReadEvent(void *ctx, int fd, uint32_t events);
 static void OnDnsResolved(void *ctx, const char *result);
 
 static LangSlot SocketTcpFinalize(LangModuleApi *api, LangSlot *args, int argc) {
-  LangSlot ctxSlot = api->GetAttr(api, api->namespaceObj, "__ctx__");
+  LangSlot ctxSlot = api->GetAttr(api, api->namespaceObj, kCtxKey);
   if (ctxSlot.type != LANG_SLOT_PTR) {
     return api->MakeVoid();
   }
@@ -32,7 +34,7 @@ static LangSlot SocketTcpFinalize(LangModuleApi *api, LangSlot *args, int argc) 
       ctx->handle = nullptr;
     }
     SocketContextFree(ctx);
-    api->SetAttr(api, api->namespaceObj, "__ctx__", api->MakeVoid());
+    api->SetAttr(api, api->namespaceObj, kCtxKey, api->MakeVoid());
   }
   return api->MakeVoid();
 }
@@ -48,7 +50,7 @@ LangSlot SocketTcpConnect(LangModuleApi *api, LangSlot *args, int argc) {
     }
     // Resume: connect completed, return connection dict
     LangSlot connObj = api->MakeDict(api);
-    api->SetAttr(api, connObj.value.objVal, "__ctx__", api->MakePtr(ctx));
+    api->SetAttr(api, connObj.value.objVal, kCtxKey, api->MakePtr(ctx));
     api->RegisterObjectMethod(api, connObj.value.objVal, "__finalize", SocketTcpFinalize, 0);
     return connObj;
   }
@@ -111,7 +113,16 @@ static void OnTcpReadEvent(void *ctxVoid, int fd, uint32_t events) {
   int n = (int)read(fd, buf, sizeof(buf));
   if (n > 0) {
     char *data = (char *)malloc((size_t)n + 1);
-    if (data == nullptr) return;
+    if (data == nullptr) {
+      if (ctx->resultStr != nullptr) {
+        free((void *)ctx->resultStr);
+        ctx->resultStr = nullptr;
+      }
+      ctx->handle = nullptr;
+      api->CoroUnblock(api, ctx->alangCoro, ctx);
+      api->StopEventLoop(api->GetEventLoop());
+      return;
+    }
     memcpy(data, buf, (size_t)n);
     data[n] = '\0';
 
@@ -124,7 +135,12 @@ static void OnTcpReadEvent(void *ctxVoid, int fd, uint32_t events) {
     api->CoroUnblock(api, ctx->alangCoro, ctx);
     api->StopEventLoop(api->GetEventLoop());
   } else if (n == 0) {
-    // Connection closed by peer
+    // Connection closed by peer — return empty string to signal EOF
+    if (ctx->resultStr != nullptr) {
+      free((void *)ctx->resultStr);
+    }
+    ctx->resultStr = strdup("");
+    ctx->resultInt = 0;
     api->UnwatchFd(api->GetEventLoop(), fd);
     close(fd);
     ctx->handle = nullptr;
@@ -176,7 +192,7 @@ LangSlot SocketTcpSend(LangModuleApi *api, LangSlot *args, int argc) {
     return api->MakeVoid();
   }
 
-  LangSlot ctxSlot = api->GetAttr(api, args[0].value.objVal, "__ctx__");
+  LangSlot ctxSlot = api->GetAttr(api, args[0].value.objVal, kCtxKey);
   if (ctxSlot.type != LANG_SLOT_PTR) {
     return api->MakeVoid();
   }
@@ -192,6 +208,7 @@ LangSlot SocketTcpSend(LangModuleApi *api, LangSlot *args, int argc) {
 
   int fd = static_cast<int>(reinterpret_cast<intptr_t>(ctx->handle));
   int sent = SocketTcpWrite(fd, args[1].value.strVal, len);
+  if (sent < 0) sent = 0;
   return api->MakeInt(sent);
 }
 
@@ -213,13 +230,13 @@ LangSlot SocketTcpRecv(LangModuleApi *api, LangSlot *args, int argc) {
     return api->MakeVoid();
   }
 
-  LangSlot ctxSlot = api->GetAttr(api, args[0].value.objVal, "__ctx__");
+  LangSlot ctxSlot = api->GetAttr(api, args[0].value.objVal, kCtxKey);
   if (ctxSlot.type != LANG_SLOT_PTR) {
     return api->MakeVoid();
   }
 
   ctx = static_cast<SocketContext *>(ctxSlot.value.ptrVal);
-  if (ctx == nullptr) {
+  if (ctx == nullptr || ctx->handle == nullptr) {
     return api->MakeVoid();
   }
 
@@ -239,7 +256,7 @@ LangSlot SocketTcpClose(LangModuleApi *api, LangSlot *args, int argc) {
     return api->MakeVoid();
   }
 
-  LangSlot ctxSlot = api->GetAttr(api, args[0].value.objVal, "__ctx__");
+  LangSlot ctxSlot = api->GetAttr(api, args[0].value.objVal, kCtxKey);
   if (ctxSlot.type != LANG_SLOT_PTR) {
     return api->MakeVoid();
   }
@@ -255,7 +272,7 @@ LangSlot SocketTcpClose(LangModuleApi *api, LangSlot *args, int argc) {
     ctx->handle = nullptr;
   }
   SocketContextFree(ctx);
-  api->SetAttr(api, args[0].value.objVal, "__ctx__", api->MakeVoid());
+  api->SetAttr(api, args[0].value.objVal, kCtxKey, api->MakeVoid());
 
   return api->MakeVoid();
 }
@@ -335,7 +352,21 @@ static void OnUdpReadEvent(void *ctxVoid, int fd, uint32_t events) {
   if (n < 0) return;
 
   char *dataCopy = (char *)malloc((size_t)n + 1);
-  if (dataCopy == nullptr) return;
+  if (dataCopy == nullptr) {
+    if (ctx->resultStr != nullptr) {
+      free((void *)ctx->resultStr);
+      ctx->resultStr = nullptr;
+    }
+    if (ctx->peerHost != nullptr) {
+      free((void *)ctx->peerHost);
+      ctx->peerHost = nullptr;
+    }
+    ctx->resultInt = 0;
+    ctx->resultPort = 0;
+    api->CoroUnblock(api, ctx->alangCoro, ctx);
+    api->StopEventLoop(api->GetEventLoop());
+    return;
+  }
   memcpy(dataCopy, buf, (size_t)n);
   dataCopy[n] = '\0';
 

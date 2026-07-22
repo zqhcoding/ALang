@@ -184,6 +184,11 @@ static void RunDnsResolve(DnsResolveCtx *dnsCtx, const char *hostnameCopy) {
   LangModuleApi *api = dnsCtx->api;
 
   auto *pd = (DnsPostData *)calloc(1, sizeof(DnsPostData));
+  if (pd == nullptr) {
+    free(ipStr);
+    free(dnsCtx);
+    return;
+  }
   pd->cb = dnsCtx->cb;
   pd->userCtx = dnsCtx->userCtx;
   pd->ipStr = ipStr;
@@ -229,6 +234,12 @@ static void RunTcpConnectTask(TcpConnectTask *task) {
   int fd = SocketTcpConnect(task->host, task->port);
 
   auto *pd = (TcpConnectPostData *)calloc(1, sizeof(TcpConnectPostData));
+  if (pd == nullptr) {
+    if (fd >= 0) close(fd);
+    free(task->host);
+    free(task);
+    return;
+  }
   pd->cb = task->cb;
   pd->userCtx = task->userCtx;
   pd->fd = fd;

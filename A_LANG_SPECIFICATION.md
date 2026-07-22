@@ -4637,9 +4637,11 @@ import socket
 |------|------|------|
 | `socket.tcpListen(host, port)` | `(str, int) -> ptr` | 启动 TCP 服务，返回文件描述符句柄 |
 | `socket.tcpConnect(host, port)` | `(str, int) -> obj` | 连接 TCP 服务，返回连接对象 |
-| `socket.tcpSend(conn, data)` | `(obj, str) -> int` | 发送数据，返回字节数 |
-| `socket.tcpRecv(conn)` | `(obj) -> str` | 接收数据（协程等待直到数据到达） |
+| `socket.tcpSend(conn, data)` | `(obj, str) -> int` | 发送数据，返回实际发送字节数（出错返回 0） |
+| `socket.tcpRecv(conn)` | `(obj) -> str\|void` | 接收数据（协程等待直到数据到达）；对端关闭返回空字符串 `""`，出错返回 `void` |
 | `socket.tcpClose(conn)` | `(obj) -> void` | 关闭连接 |
+
+> **注意：** 连接关闭后再次调用 `tcpRecv` 会立即返回 `void`（不会挂起协程）。
 
 **UDP API：**
 
