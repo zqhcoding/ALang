@@ -6,9 +6,24 @@
 #include <cstdio>
 #include <cstdint>
 #include <cerrno>
-#include <fcntl.h>
+#ifdef _WIN32
+#include <winsock2.h>
+#include <ws2tcpip.h>
+typedef int socklen_t;
+#define SOCK_READ(fd, buf, len) recv((SOCKET)(intptr_t)(fd), (char *)(buf), (int)(len), 0)
+#define SOCK_WRITE(fd, buf, len) send((SOCKET)(intptr_t)(fd), (const char *)(buf), (int)(len), 0)
+#define SOCK_CLOSE(fd) closesocket((SOCKET)(intptr_t)(fd))
+#define SOCK_RECVFROM(fd, buf, len, fl, addr, alen) recvfrom((SOCKET)(intptr_t)(fd), (char *)(buf), (int)(len), (fl), (addr), (alen))
+#define SOCK_GETSOCKOPT(fd, level, optname, optval, optlen) getsockopt((SOCKET)(intptr_t)(fd), (level), (optname), (char *)(optval), (optlen))
+#else
 #include <arpa/inet.h>
 #include <unistd.h>
+#define SOCK_READ(fd, buf, len) read(fd, buf, len)
+#define SOCK_WRITE(fd, buf, len) write(fd, buf, len)
+#define SOCK_CLOSE(fd) close(fd)
+#define SOCK_RECVFROM(fd, buf, len, fl, addr, alen) recvfrom(fd, buf, len, fl, addr, alen)
+#define SOCK_GETSOCKOPT(fd, level, optname, optval, optlen) getsockopt(fd, level, optname, optval, optlen)
+#endif
 
 static const char kCtxKey[] = "__ctx__";
 
@@ -30,7 +45,7 @@ static LangSlot SocketTcpFinalize(LangModuleApi *api, LangSlot *args, int argc) 
     if (ctx->handle != nullptr) {
       int fd = static_cast<int>(reinterpret_cast<intptr_t>(ctx->handle));
       api->UnwatchFd(api->GetEventLoop(), fd);
-      close(fd);
+      SOCK_CLOSE(fd);
       ctx->handle = nullptr;
     }
     SocketContextFree(ctx);
@@ -83,10 +98,10 @@ static void OnTcpConnectEvent(void *ctxVoid, int fd, uint32_t events) {
   // Check if connect succeeded
   int err = 0;
   socklen_t errlen = sizeof(err);
-  getsockopt(fd, SOL_SOCKET, SO_ERROR, &err, &errlen);
+  SOCK_GETSOCKOPT(fd, SOL_SOCKET, SO_ERROR, &err, &errlen);
   if (err != 0) {
     api->UnwatchFd(api->GetEventLoop(), fd);
-    close(fd);
+    SOCK_CLOSE(fd);
     ctx->handle = nullptr;
     api->CoroUnblock(api, ctx->alangCoro, ctx);
     api->StopEventLoop(api->GetEventLoop());
@@ -110,7 +125,7 @@ static void OnTcpReadEvent(void *ctxVoid, int fd, uint32_t events) {
   auto *api = static_cast<LangModuleApi *>(ctx->alangApi);
 
   char buf[4096];
-  int n = (int)read(fd, buf, sizeof(buf));
+  int n = (int)SOCK_READ(fd, buf, sizeof(buf));
   if (n > 0) {
     char *data = (char *)malloc((size_t)n + 1);
     if (data == nullptr) {
@@ -142,17 +157,21 @@ static void OnTcpReadEvent(void *ctxVoid, int fd, uint32_t events) {
     ctx->resultStr = strdup("");
     ctx->resultInt = 0;
     api->UnwatchFd(api->GetEventLoop(), fd);
-    close(fd);
+    SOCK_CLOSE(fd);
     ctx->handle = nullptr;
     api->CoroUnblock(api, ctx->alangCoro, ctx);
     api->StopEventLoop(api->GetEventLoop());
   } else {
     // read() error
+#ifdef _WIN32
+    if (WSAGetLastError() == WSAEWOULDBLOCK) {
+#else
     if (errno == EAGAIN || errno == EINTR) {
+#endif
       return;  // Keep watching
     }
     api->UnwatchFd(api->GetEventLoop(), fd);
-    close(fd);
+    SOCK_CLOSE(fd);
     ctx->handle = nullptr;
     api->CoroUnblock(api, ctx->alangCoro, ctx);
     api->StopEventLoop(api->GetEventLoop());
@@ -176,7 +195,7 @@ static void OnTcpConnectReady(void *ctxVoid, int fd) {
   int ret = api->WatchFd(api->GetEventLoop(), fd, LANG_EVENT_WRITE,
                           OnTcpConnectEvent, ctx);
   if (ret != 0) {
-    close(fd);
+    SOCK_CLOSE(fd);
     ctx->handle = nullptr;
     api->CoroUnblock(api, ctx->alangCoro, ctx);
     api->StopEventLoop(api->GetEventLoop());
@@ -283,32 +302,27 @@ static void OnClientReadEvent(void *ctxVoid, int fd, uint32_t events) {
   (void)ctxVoid;
   (void)events;
   char buf[4096];
-  int n = (int)read(fd, buf, sizeof(buf));
+  int n = (int)SOCK_READ(fd, buf, sizeof(buf));
   if (n > 0) {
-    ssize_t written = write(fd, buf, (size_t)n);
+    int written = (int)SOCK_WRITE(fd, buf, (size_t)n);
     if (written < 0) {
-      close(fd);
+      SOCK_CLOSE(fd);
     }
   } else {
-    close(fd);
+    SOCK_CLOSE(fd);
   }
 }
 
 static void OnTcpAcceptEvent(void *ctxVoid, int listenFd, uint32_t events) {
   (void)events;
-  struct sockaddr_in clientAddr;
-  socklen_t addrlen = sizeof(clientAddr);
-  int clientFd = accept(listenFd, (struct sockaddr *)&clientAddr, &addrlen);
+  int clientFd = SocketTcpAccept(listenFd);
   if (clientFd < 0) return;
-
-  int flags = fcntl(clientFd, F_GETFL, 0);
-  fcntl(clientFd, F_SETFL, flags | O_NONBLOCK);
 
   auto *api = static_cast<LangModuleApi *>(ctxVoid);
   int ret = api->WatchFd(api->GetEventLoop(), clientFd, LANG_EVENT_READ,
                           OnClientReadEvent, nullptr);
   if (ret != 0) {
-    close(clientFd);
+    SOCK_CLOSE(clientFd);
   }
 }
 
@@ -328,7 +342,7 @@ LangSlot SocketTcpListen(LangModuleApi *api, LangSlot *args, int argc) {
   int ret = api->WatchFd(api->GetEventLoop(), fd, LANG_EVENT_READ,
                           OnTcpAcceptEvent, api);
   if (ret != 0) {
-    close(fd);
+    SOCK_CLOSE(fd);
     return api->MakeVoid();
   }
 
@@ -347,8 +361,8 @@ static void OnUdpReadEvent(void *ctxVoid, int fd, uint32_t events) {
   struct sockaddr_in peerAddr;
   socklen_t addrlen = sizeof(peerAddr);
   char buf[65535];
-  int n = (int)recvfrom(fd, buf, sizeof(buf), 0,
-                         (struct sockaddr *)&peerAddr, &addrlen);
+  int n = (int)SOCK_RECVFROM(fd, buf, sizeof(buf), 0,
+                          (struct sockaddr *)&peerAddr, &addrlen);
   if (n < 0) return;
 
   char *dataCopy = (char *)malloc((size_t)n + 1);
@@ -414,7 +428,7 @@ LangSlot SocketUdpBind(LangModuleApi *api, LangSlot *args, int argc) {
   int ret = api->WatchFd(api->GetEventLoop(), fd, LANG_EVENT_READ,
                           OnUdpReadEvent, ctx);
   if (ret != 0) {
-    close(fd);
+    SOCK_CLOSE(fd);
     SocketContextFree(ctx);
     return api->MakeVoid();
   }

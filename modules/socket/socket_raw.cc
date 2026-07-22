@@ -5,21 +5,66 @@
 #include <cstdio>
 #include <cerrno>
 #include <thread>
+
+#ifdef _WIN32
+#define _WIN32_WINNT 0x0602
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#include <mswsock.h>
+#else
 #include <netdb.h>
 #include <arpa/inet.h>
 #include <sys/socket.h>
 #include <sys/types.h>
 #include <fcntl.h>
 #include <unistd.h>
+#endif
 
-static int SocketCreateNonBlocking(void) {
+#ifdef _WIN32
+#define SOCK_FD(fd)  ((int)(intptr_t)(fd))
+#define FROM_SOCK(s) ((int)(intptr_t)(s))
+#define TO_SOCK(fd)  ((SOCKET)(intptr_t)(fd))
+#define SOCK_CLOSE(fd)  closesocket(fd)
+#define SOCK_WRITE(fd, buf, len) send(fd, (const char *)(buf), (int)(len), 0)
+#define SOCK_READ(fd, buf, len)  recv(fd, (char *)(buf), (int)(len), 0)
+#define SOCK_ERRNO   WSAGetLastError()
+#define IS_EAGAIN(e)  ((e) == WSAEWOULDBLOCK)
+#define IS_EINPROGRESS(e) ((e) == WSAEWOULDBLOCK)
+typedef SOCKET sock_t;
+#define SOCK_INVALID INVALID_SOCKET
+#define SOCK_VALID(s) ((s) != INVALID_SOCKET)
+#else
+#define SOCK_FD(fd)  (fd)
+#define FROM_SOCK(s) (s)
+#define TO_SOCK(fd)  (fd)
+#define SOCK_CLOSE(fd)  close(fd)
+#define SOCK_WRITE(fd, buf, len) write(fd, (buf), (size_t)(len))
+#define SOCK_READ(fd, buf, len)  read(fd, (buf), (size_t)(len))
+#define SOCK_ERRNO   errno
+#define IS_EAGAIN(e)  ((e) == EAGAIN || (e) == EWOULDBLOCK)
+#define IS_EINPROGRESS(e) ((e) == EINPROGRESS)
+typedef int sock_t;
+#define SOCK_INVALID (-1)
+#define SOCK_VALID(s) ((s) >= 0)
+#endif
+
+static sock_t SocketCreateNonBlocking(void) {
 #ifdef __linux__
-  int fd = socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
-  if (fd < 0) return -1;
+  sock_t fd = socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+  if (!SOCK_VALID(fd)) return SOCK_INVALID;
+  return fd;
+#elif defined(_WIN32)
+  sock_t fd = socket(AF_INET, SOCK_STREAM, 0);
+  if (!SOCK_VALID(fd)) return SOCK_INVALID;
+  u_long mode = 1;
+  if (ioctlsocket(fd, FIONBIO, &mode) != 0) {
+    SOCK_CLOSE(fd);
+    return SOCK_INVALID;
+  }
   return fd;
 #else
-  auto SetNonblockCloexec = [](int fd) -> int {
-    if (fd < 0) return -1;
+  auto SetNonblockCloexec = [](sock_t fd) -> int {
+    if (!SOCK_VALID(fd)) return -1;
     int flags = fcntl(fd, F_GETFL);
     if (flags < 0) return -1;
     if (fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0) return -1;
@@ -33,21 +78,30 @@ static int SocketCreateNonBlocking(void) {
 #endif
     return 0;
   };
-  int fd = socket(AF_INET, SOCK_STREAM, 0);
-  if (fd < 0) return -1;
-  if (SetNonblockCloexec(fd) < 0) { close(fd); return -1; }
+  sock_t fd = socket(AF_INET, SOCK_STREAM, 0);
+  if (!SOCK_VALID(fd)) return SOCK_INVALID;
+  if (SetNonblockCloexec(fd) < 0) { SOCK_CLOSE(fd); return SOCK_INVALID; }
   return fd;
 #endif
 }
 
-static int UdpCreateNonBlocking(void) {
+static sock_t UdpCreateNonBlocking(void) {
 #ifdef __linux__
-  int fd = socket(AF_INET, SOCK_DGRAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
-  if (fd < 0) return -1;
+  sock_t fd = socket(AF_INET, SOCK_DGRAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+  if (!SOCK_VALID(fd)) return SOCK_INVALID;
+  return fd;
+#elif defined(_WIN32)
+  sock_t fd = socket(AF_INET, SOCK_DGRAM, 0);
+  if (!SOCK_VALID(fd)) return SOCK_INVALID;
+  u_long mode = 1;
+  if (ioctlsocket(fd, FIONBIO, &mode) != 0) {
+    SOCK_CLOSE(fd);
+    return SOCK_INVALID;
+  }
   return fd;
 #else
-  auto SetNonblockCloexec = [](int fd) -> int {
-    if (fd < 0) return -1;
+  auto SetNonblockCloexec = [](sock_t fd) -> int {
+    if (!SOCK_VALID(fd)) return -1;
     int flags = fcntl(fd, F_GETFL);
     if (flags < 0) return -1;
     if (fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0) return -1;
@@ -61,20 +115,26 @@ static int UdpCreateNonBlocking(void) {
 #endif
     return 0;
   };
-  int fd = socket(AF_INET, SOCK_DGRAM, 0);
-  if (fd < 0) return -1;
-  if (SetNonblockCloexec(fd) < 0) { close(fd); return -1; }
+  sock_t fd = socket(AF_INET, SOCK_DGRAM, 0);
+  if (!SOCK_VALID(fd)) return SOCK_INVALID;
+  if (SetNonblockCloexec(fd) < 0) { SOCK_CLOSE(fd); return SOCK_INVALID; }
   return fd;
 #endif
 }
 
 static bool ResolveHost(const char *host, int port, struct sockaddr_in *addr) {
   memset(addr, 0, sizeof(*addr));
+#ifdef _WIN32
+  addr->sin_family = AF_INET;
+  addr->sin_port = htons(port);
+  if (inet_pton(AF_INET, host, &addr->sin_addr) == 1) return true;
+#else
   if (inet_pton(AF_INET, host, &addr->sin_addr) == 1) {
     addr->sin_family = AF_INET;
     addr->sin_port = htons(port);
     return true;
   }
+#endif
 
   struct addrinfo hints = {};
   hints.ai_family = AF_INET;
@@ -98,82 +158,101 @@ int SocketTcpConnect(const char *host, int port) {
   struct sockaddr_in addr;
   if (!ResolveHost(host, port, &addr)) return -1;
 
-  int fd = SocketCreateNonBlocking();
-  if (fd < 0) return -1;
+  sock_t s = SocketCreateNonBlocking();
+  if (!SOCK_VALID(s)) return -1;
 
-  int rc = connect(fd, (struct sockaddr *)&addr, sizeof(addr));
-  if (rc < 0 && errno != EINPROGRESS) {
-    close(fd);
+  int rc = connect(s, (struct sockaddr *)&addr, sizeof(addr));
+  if (rc < 0 && !IS_EINPROGRESS(SOCK_ERRNO)) {
+    SOCK_CLOSE(s);
     return -1;
   }
 
-  return fd;
+  return FROM_SOCK(s);
 }
 
 int SocketTcpWrite(int fd, const char *data, int len) {
-  return (int)write(fd, data, (size_t)len);
+  return (int)SOCK_WRITE(TO_SOCK(fd), data, len);
 }
 
 void SocketTcpClose(int fd) {
-  if (fd >= 0) close(fd);
+  if (fd >= 0) SOCK_CLOSE(TO_SOCK(fd));
 }
 
 int SocketTcpListen(const char *host, int port) {
-  int fd = SocketCreateNonBlocking();
-  if (fd < 0) return -1;
+  sock_t s = SocketCreateNonBlocking();
+  if (!SOCK_VALID(s)) return -1;
 
   int optval = 1;
-  setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &optval, sizeof(optval));
+  setsockopt(s, SOL_SOCKET, SO_REUSEADDR,
+             (const char *)&optval, sizeof(optval));
 
   struct sockaddr_in addr;
   memset(&addr, 0, sizeof(addr));
   addr.sin_family = AF_INET;
   addr.sin_port = htons(port);
+#ifdef _WIN32
+  addr.sin_addr.s_addr = inet_addr(host);
+#else
   inet_pton(AF_INET, host, &addr.sin_addr);
+#endif
 
-  if (bind(fd, (struct sockaddr *)&addr, sizeof(addr)) < 0) {
-    close(fd);
+  if (bind(s, (struct sockaddr *)&addr, sizeof(addr)) < 0) {
+    SOCK_CLOSE(s);
     return -1;
   }
 
-  if (listen(fd, SOMAXCONN) < 0) {
-    close(fd);
+  if (listen(s, SOMAXCONN) < 0) {
+    SOCK_CLOSE(s);
     return -1;
   }
 
-  return fd;
+  return FROM_SOCK(s);
 }
 
 int SocketTcpAccept(int listenFd) {
   struct sockaddr_in clientAddr;
+#ifdef _WIN32
+  int addrlen = sizeof(clientAddr);
+  sock_t clientFd = accept(TO_SOCK(listenFd),
+                           (struct sockaddr *)&clientAddr, &addrlen);
+  if (!SOCK_VALID(clientFd)) return -1;
+  u_long mode = 1;
+  ioctlsocket(clientFd, FIONBIO, &mode);
+#else
   socklen_t addrlen = sizeof(clientAddr);
-  int clientFd = accept(listenFd, (struct sockaddr *)&clientAddr, &addrlen);
-  if (clientFd < 0) return -1;
-
+  sock_t clientFd = accept(listenFd,
+                           (struct sockaddr *)&clientAddr, &addrlen);
+  if (!SOCK_VALID(clientFd)) return -1;
   int flags = fcntl(clientFd, F_GETFL, 0);
   fcntl(clientFd, F_SETFL, flags | O_NONBLOCK);
-  return clientFd;
+#endif
+  return FROM_SOCK(clientFd);
 }
 
 int SocketUdpBind(const char *host, int port) {
-  int fd = UdpCreateNonBlocking();
-  if (fd < 0) return -1;
+  sock_t s = UdpCreateNonBlocking();
+  if (!SOCK_VALID(s)) return -1;
 
   int optval = 1;
-  setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &optval, sizeof(optval));
+  setsockopt(s, SOL_SOCKET, SO_REUSEADDR,
+             (const char *)&optval, sizeof(optval));
 
   struct sockaddr_in addr;
   memset(&addr, 0, sizeof(addr));
   addr.sin_family = AF_INET;
   addr.sin_port = htons(port);
+#ifdef _WIN32
+  addr.sin_addr.s_addr = inet_addr(host);
+#else
   inet_pton(AF_INET, host, &addr.sin_addr);
+#endif
 
-  if (bind(fd, (struct sockaddr *)&addr, sizeof(addr)) < 0) {
-    close(fd);
+  if (bind(s, (struct sockaddr *)&addr, sizeof(addr)) < 0) {
+    SOCK_CLOSE(s);
     return -1;
   }
 
-  return fd;
+  return FROM_SOCK(s);
 }
 
 int SocketUdpSendto(int fd, const char *data, int len,
@@ -182,14 +261,19 @@ int SocketUdpSendto(int fd, const char *data, int len,
   memset(&addr, 0, sizeof(addr));
   addr.sin_family = AF_INET;
   addr.sin_port = htons(port);
+#ifdef _WIN32
+  addr.sin_addr.s_addr = inet_addr(host);
+  if (addr.sin_addr.s_addr == INADDR_NONE) return -1;
+#else
   if (inet_pton(AF_INET, host, &addr.sin_addr) != 1) return -1;
+#endif
 
-  return (int)sendto(fd, data, (size_t)len, 0,
+  return (int)sendto(TO_SOCK(fd), data, (size_t)len, 0,
                       (struct sockaddr *)&addr, sizeof(addr));
 }
 
 void SocketUdpClose(int fd) {
-  if (fd >= 0) close(fd);
+  if (fd >= 0) SOCK_CLOSE(TO_SOCK(fd));
 }
 
 struct DnsResolveCtx {
@@ -283,7 +367,7 @@ static void RunTcpConnectTask(TcpConnectTask *task) {
 
   auto *pd = (TcpConnectPostData *)calloc(1, sizeof(TcpConnectPostData));
   if (pd == nullptr) {
-    if (fd >= 0) close(fd);
+    if (fd >= 0) SocketTcpClose(fd);
     free(task->host);
     free(task);
     return;

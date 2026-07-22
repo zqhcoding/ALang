@@ -1,7 +1,16 @@
 #include "socket_adapter.h"
 #include "lang_module.h"
 
+#ifdef _WIN32
+#include <winsock2.h>
+#endif
+
 AL_API int LangModuleInit(LangModuleApi *api) {
+#ifdef _WIN32
+  WSADATA wsaData;
+  WSAStartup(MAKEWORD(2, 2), &wsaData);
+#endif
+
   if (api->version != LANG_MODULE_API_VERSION) {
     return -1;
   }

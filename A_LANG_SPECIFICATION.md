@@ -4618,7 +4618,7 @@ parts = re.split("\\s+", "a b   c")
 
 #### 12.3.2 socket 模块（TCP/UDP/DNS）
 
-`socket` 模块提供基于原始 POSIX socket 的协程异步 I/O 功能，底层使用 `lang::EventLoop`（epoll + timerfd）。所有 I/O 操作通过 `WatchFd`/`CoroBlock` 机制实现非阻塞，需在 `co` 协程中使用。
+`socket` 模块提供跨平台的协程异步 I/O 功能（Linux/macOS/Windows），底层使用 `lang::EventLoop`（epoll/kqueue/WSAPoll）。所有 I/O 操作通过 `WatchFd`/`CoroBlock` 机制实现非阻塞，需在 `co` 协程中使用。
 
 **导入方式：**
 ```al
