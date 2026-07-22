@@ -27,6 +27,14 @@
 #define AL_API __attribute__((visibility("default")))
 #endif
 
+// POSIX name compat for MSVC (same-arity renames only)
+#ifdef _WIN32
+#define strdup _strdup
+#define getcwd _getcwd
+#define chdir _chdir
+#define rmdir _rmdir
+#endif
+
 // Event loop event flags (for WatchFd)
 #define LANG_EVENT_READ  0x001
 #define LANG_EVENT_WRITE 0x004

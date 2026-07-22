@@ -18,7 +18,11 @@ AL_API int LangModuleInit(LangModuleApi *api) {
 
   // Attributes: sys.version and sys.platform are read as attributes (not function calls)
   api->SetAttr(api, api->namespaceObj, "version", api->MakeString("v0.1"));
+#ifdef _WIN32
+  api->SetAttr(api, api->namespaceObj, "platform", api->MakeString("win32"));
+#else
   api->SetAttr(api, api->namespaceObj, "platform", api->MakeString("linux"));
+#endif
   api->SetAttr(api, api->namespaceObj, "argv", api->GetScriptArgv(api));
   api->SetAttr(api, api->namespaceObj, "opts", api->GetScriptOpts(api));
 

@@ -106,7 +106,11 @@ LangSlot TimeStrftime(LangModuleApi *api, LangSlot *args, int argc) {
   }
   time_t ts = static_cast<time_t>(args[1].value.floatVal);
   tm lt;
+#ifdef _WIN32
+  localtime_s(&lt, &ts);
+#else
   localtime_r(&ts, &lt);
+#endif
   char buf[256];
   strftime(buf, sizeof(buf), args[0].value.strVal, &lt);
   return api->MakeString(buf);
@@ -132,7 +136,11 @@ LangSlot TimeLocaltime(LangModuleApi *api, LangSlot *args, int argc) {
   }
   time_t ts = static_cast<time_t>(args[0].value.floatVal);
   tm lt;
+#ifdef _WIN32
+  localtime_s(&lt, &ts);
+#else
   localtime_r(&ts, &lt);
+#endif
   return MakeTimeDict(api, &lt);
 }
 
@@ -142,7 +150,11 @@ LangSlot TimeGmtime(LangModuleApi *api, LangSlot *args, int argc) {
   }
   time_t ts = static_cast<time_t>(args[0].value.floatVal);
   tm gt;
+#ifdef _WIN32
+  gmtime_s(&gt, &ts);
+#else
   gmtime_r(&ts, &gt);
+#endif
   return MakeTimeDict(api, &gt);
 }
 

@@ -1,8 +1,10 @@
 #include "math_adapter.h"
+#define _USE_MATH_DEFINES
 #include <cmath>
 #include <cstdlib>
 #include <ctime>
 #include <algorithm>
+#include <random>
 
 static double GetFloatArg(LangSlot *args, int argc, int idx) {
   if (idx >= argc) {
@@ -91,11 +93,13 @@ LangSlot MathFabs(LangModuleApi *api, LangSlot *args, int argc) {
 
 LangSlot MathRandom(LangModuleApi *api, LangSlot *args, int argc) {
   static bool seeded = false;
+  static std::mt19937 rng;
+  static std::uniform_real_distribution<double> dist(0.0, 1.0);
   if (!seeded) {
-    srand48(static_cast<long>(time(nullptr)));
+    rng.seed(static_cast<unsigned>(time(nullptr)));
     seeded = true;
   }
-  return api->MakeFloat(drand48());
+  return api->MakeFloat(dist(rng));
 }
 
 LangSlot MathMin(LangModuleApi *api, LangSlot *args, int argc) {
