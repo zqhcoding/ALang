@@ -27,6 +27,82 @@ namespace fs = std::filesystem;
 #include <pwd.h>
 #endif
 
+// Platform-specific helpers for wide char / large file support
+#ifdef _WIN32
+static std::wstring U8ToWide(const char *u8str) {
+  if (u8str == nullptr) return L"";
+  int len = MultiByteToWideChar(CP_UTF8, 0, u8str, -1, nullptr, 0);
+  if (len <= 0) return L"";
+  std::wstring wstr(static_cast<size_t>(len) - 1, L'\0');
+  MultiByteToWideChar(CP_UTF8, 0, u8str, -1, &wstr[0], len);
+  return wstr;
+}
+#endif
+
+static FILE *PlatformFopen(const char *path, const char *mode) {
+#ifdef _WIN32
+  std::wstring wpath = U8ToWide(path);
+  std::wstring wmode = U8ToWide(mode);
+  return _wfopen(wpath.c_str(), wmode.c_str());
+#else
+  return fopen(path, mode);
+#endif
+}
+
+static int PlatformStat(const char *path, struct stat *st) {
+#ifdef _WIN32
+  struct _stat wst;
+  std::wstring wpath = U8ToWide(path);
+  int ret = _wstat(wpath.c_str(), &wst);
+  if (ret == 0 && st != nullptr) {
+    *st = {};
+    st->st_mode = wst.st_mode;
+    st->st_size = static_cast<off_t>(wst.st_size);
+    st->st_mtime = wst.st_mtime;
+  }
+  return ret;
+#else
+  return stat(path, st);
+#endif
+}
+
+static int PlatformRemove(const char *path) {
+#ifdef _WIN32
+  std::wstring wpath = U8ToWide(path);
+  return _wremove(wpath.c_str());
+#else
+  return remove(path);
+#endif
+}
+
+static int PlatformRename(const char *oldpath, const char *newpath) {
+#ifdef _WIN32
+  std::wstring wold = U8ToWide(oldpath);
+  std::wstring wnew = U8ToWide(newpath);
+  return _wrename(wold.c_str(), wnew.c_str());
+#else
+  return rename(oldpath, newpath);
+#endif
+}
+
+static int PlatformMkdir(const char *path) {
+#ifdef _WIN32
+  std::wstring wpath = U8ToWide(path);
+  return _wmkdir(wpath.c_str());
+#else
+  return mkdir(path, 0755);
+#endif
+}
+
+// Returns file size or -1 on error. Uses 64-bit ftell on all platforms.
+static long long PlatformFileSize(FILE *fp) {
+#ifdef _WIN32
+  return _ftelli64(fp);
+#else
+  return ftello(fp);
+#endif
+}
+
 static FsContext *GetFileCtx(LangModuleApi *api) {
   LangSlot ctxSlot = api->GetAttr(api, api->namespaceObj, "__ctx");
   if (ctxSlot.type != LANG_SLOT_PTR) {
@@ -136,12 +212,16 @@ LangSlot FsOpen(LangModuleApi *api, LangSlot *args, int argc) {
   std::string resolvedPath = ResolvePath(args[0].value.strVal);
   const char *mode = args[1].value.strVal;
 
-  FILE *fp = fopen(resolvedPath.c_str(), mode);
+  FILE *fp = PlatformFopen(resolvedPath.c_str(), mode);
   if (fp == nullptr) {
     return api->MakeVoid();
   }
 
   FsContext *ctx = FsContextNew(resolvedPath.c_str(), mode);
+  if (ctx == nullptr) {
+    fclose(fp);
+    return api->MakeVoid();
+  }
   ctx->fileHandle = fp;
   ctx->isOpen = 1;
 
@@ -193,7 +273,7 @@ LangSlot FsFileRead(LangModuleApi *api, LangSlot *args, int argc) {
   if (fseek(ctx->fileHandle, 0, SEEK_END) != 0) {
     return api->MakeString("");
   }
-  long fileSize = ftell(ctx->fileHandle);
+  long long fileSize = PlatformFileSize(ctx->fileHandle);
   if (fileSize <= 0) {
     fseek(ctx->fileHandle, 0, SEEK_SET);
     return api->MakeString("");
@@ -219,9 +299,10 @@ LangSlot FsFileWrite(LangModuleApi *api, LangSlot *args, int argc) {
   if (args[0].type != LANG_SLOT_STRING) {
     return api->MakeInt(0);
   }
-  size_t written = fwrite(args[0].value.strVal, 1, strlen(args[0].value.strVal), ctx->fileHandle);
+  size_t dataLen = strlen(args[0].value.strVal);
+  size_t written = fwrite(args[0].value.strVal, 1, dataLen, ctx->fileHandle);
   fflush(ctx->fileHandle);
-  return api->MakeInt(static_cast<long>(written));
+  return api->MakeInt(static_cast<long>(written == dataLen ? written : 0));
 }
 
 LangSlot FsFileSeek(LangModuleApi *api, LangSlot *args, int argc) {
@@ -312,7 +393,7 @@ LangSlot FsReadFile(LangModuleApi *api, LangSlot *args, int argc) {
 
   // Not in coroutine context — synchronous fallback
   if (api->heapFrame == nullptr) {
-    FILE *fp = fopen(resolvedPath.c_str(), "rb");
+    FILE *fp = PlatformFopen(resolvedPath.c_str(), "rb");
     if (fp == nullptr) {
       return api->MakeString("");
     }
@@ -320,7 +401,7 @@ LangSlot FsReadFile(LangModuleApi *api, LangSlot *args, int argc) {
       fclose(fp);
       return api->MakeString("");
     }
-    long fileSize = ftell(fp);
+    long long fileSize = PlatformFileSize(fp);
     if (fileSize <= 0) {
       fclose(fp);
       return api->MakeString("");
@@ -350,7 +431,7 @@ LangSlot FsReadFile(LangModuleApi *api, LangSlot *args, int argc) {
   BlockingWorkQueue::Instance().Submit({
     .func = [](void *c) {
       auto *ac = (FsAsyncContext *)c;
-      FILE *fp = fopen(ac->path, "rb");
+      FILE *fp = PlatformFopen(ac->path, "rb");
       if (fp == nullptr) {
         ac->errorMsg = strdup("readFile: cannot open file");
         return;
@@ -360,7 +441,7 @@ LangSlot FsReadFile(LangModuleApi *api, LangSlot *args, int argc) {
         ac->errorMsg = strdup("readFile: seek failed");
         return;
       }
-      long fileSize = ftell(fp);
+      long long fileSize = PlatformFileSize(fp);
       if (fileSize <= 0) {
         fclose(fp);
         ac->content = nullptr;
@@ -415,13 +496,14 @@ LangSlot FsWriteFile(LangModuleApi *api, LangSlot *args, int argc) {
 
   // Not in coroutine context — synchronous fallback
   if (api->heapFrame == nullptr) {
-    FILE *fp = fopen(resolvedPath.c_str(), "w");
+    FILE *fp = PlatformFopen(resolvedPath.c_str(), "w");
     if (fp == nullptr) {
       return api->MakeBool(0);
     }
-    fwrite(args[1].value.strVal, 1, strlen(args[1].value.strVal), fp);
+    size_t dataLen = strlen(args[1].value.strVal);
+    size_t written = fwrite(args[1].value.strVal, 1, dataLen, fp);
     fclose(fp);
-    return api->MakeBool(1);
+    return api->MakeBool(written == dataLen ? 1 : 0);
   }
 
   // First call: dispatch writeFile to background thread, yield
@@ -438,14 +520,14 @@ LangSlot FsWriteFile(LangModuleApi *api, LangSlot *args, int argc) {
   BlockingWorkQueue::Instance().Submit({
     .func = [](void *c) {
       auto *ac = (FsAsyncContext *)c;
-      FILE *fp = fopen(ac->path, "w");
+      FILE *fp = PlatformFopen(ac->path, "w");
       if (fp == nullptr) {
         ac->errorMsg = strdup("writeFile: cannot open file");
         return;
       }
-      fwrite(ac->content, 1, static_cast<size_t>(ac->contentLen), fp);
+      size_t written = fwrite(ac->content, 1, static_cast<size_t>(ac->contentLen), fp);
       fclose(fp);
-      ac->resultBool = 1;
+      ac->resultBool = (written == static_cast<size_t>(ac->contentLen)) ? 1 : 0;
     },
     .ctx = actx,
     .onComplete = [](void *c) {
@@ -470,7 +552,7 @@ LangSlot FsExists(LangModuleApi *api, LangSlot *args, int argc) {
   }
   std::string resolvedPath = ResolvePath(args[0].value.strVal);
   struct stat st;
-  return api->MakeBool(stat(resolvedPath.c_str(), &st) == 0);
+  return api->MakeBool(PlatformStat(resolvedPath.c_str(), &st) == 0);
 }
 
 LangSlot FsRemove(LangModuleApi *api, LangSlot *args, int argc) {
@@ -478,7 +560,7 @@ LangSlot FsRemove(LangModuleApi *api, LangSlot *args, int argc) {
     return api->MakeBool(0);
   }
   std::string resolvedPath = ResolvePath(args[0].value.strVal);
-  return api->MakeBool(remove(resolvedPath.c_str()) == 0);
+  return api->MakeBool(PlatformRemove(resolvedPath.c_str()) == 0);
 }
 
 LangSlot FsRename(LangModuleApi *api, LangSlot *args, int argc) {
@@ -487,7 +569,7 @@ LangSlot FsRename(LangModuleApi *api, LangSlot *args, int argc) {
   }
   std::string resolvedOld = ResolvePath(args[0].value.strVal);
   std::string resolvedNew = ResolvePath(args[1].value.strVal);
-  return api->MakeBool(rename(resolvedOld.c_str(), resolvedNew.c_str()) == 0);
+  return api->MakeBool(PlatformRename(resolvedOld.c_str(), resolvedNew.c_str()) == 0);
 }
 
 LangSlot FsCopy(LangModuleApi *api, LangSlot *args, int argc) {
@@ -512,26 +594,31 @@ LangSlot FsCopy(LangModuleApi *api, LangSlot *args, int argc) {
 
   // Not in coroutine context — synchronous fallback
   if (api->heapFrame == nullptr) {
-    FILE *src = fopen(resolvedSrc.c_str(), "rb");
+    FILE *src = PlatformFopen(resolvedSrc.c_str(), "rb");
     if (src == nullptr) {
       return api->MakeBool(0);
     }
-    FILE *dst = fopen(resolvedDst.c_str(), "wb");
+    FILE *dst = PlatformFopen(resolvedDst.c_str(), "wb");
     if (dst == nullptr) {
       fclose(src);
       return api->MakeBool(0);
     }
+    bool ok = true;
     char buf[4096];
     while (true) {
       size_t n = fread(buf, 1, sizeof(buf), src);
       if (n == 0) {
+        if (ferror(src)) ok = false;
         break;
       }
-      fwrite(buf, 1, n, dst);
+      if (fwrite(buf, 1, n, dst) != n) {
+        ok = false;
+        break;
+      }
     }
     fclose(src);
     fclose(dst);
-    return api->MakeBool(1);
+    return api->MakeBool(ok ? 1 : 0);
   }
 
   // First call: dispatch copy to background thread, yield
@@ -547,28 +634,33 @@ LangSlot FsCopy(LangModuleApi *api, LangSlot *args, int argc) {
   BlockingWorkQueue::Instance().Submit({
     .func = [](void *c) {
       auto *ac = (FsAsyncContext *)c;
-      FILE *src = fopen(ac->path, "rb");
+      FILE *src = PlatformFopen(ac->path, "rb");
       if (src == nullptr) {
         ac->errorMsg = strdup("copy: cannot open source file");
         return;
       }
-      FILE *dst = fopen(ac->destPath, "wb");
+      FILE *dst = PlatformFopen(ac->destPath, "wb");
       if (dst == nullptr) {
         fclose(src);
         ac->errorMsg = strdup("copy: cannot open destination file");
         return;
       }
+      bool ok = true;
       char buf[4096];
       while (true) {
         size_t n = fread(buf, 1, sizeof(buf), src);
         if (n == 0) {
+          if (ferror(src)) ok = false;
           break;
         }
-        fwrite(buf, 1, n, dst);
+        if (fwrite(buf, 1, n, dst) != n) {
+          ok = false;
+          break;
+        }
       }
       fclose(src);
       fclose(dst);
-      ac->resultBool = 1;
+      ac->resultBool = ok ? 1 : 0;
     },
     .ctx = actx,
     .onComplete = [](void *c) {
@@ -592,11 +684,7 @@ LangSlot FsMkdir(LangModuleApi *api, LangSlot *args, int argc) {
     return api->MakeBool(0);
   }
   std::string resolvedPath = ResolvePath(args[0].value.strVal);
-#ifdef _WIN32
-  return api->MakeBool(_mkdir(resolvedPath.c_str()) == 0);
-#else
-  return api->MakeBool(mkdir(resolvedPath.c_str(), 0755) == 0);
-#endif
+  return api->MakeBool(PlatformMkdir(resolvedPath.c_str()) == 0);
 }
 
 LangSlot FsRmdir(LangModuleApi *api, LangSlot *args, int argc) {
@@ -660,7 +748,7 @@ LangSlot FsIsdir(LangModuleApi *api, LangSlot *args, int argc) {
   }
   std::string resolvedPath = ResolvePath(args[0].value.strVal);
   struct stat st;
-  if (stat(resolvedPath.c_str(), &st) != 0) {
+  if (PlatformStat(resolvedPath.c_str(), &st) != 0) {
     return api->MakeBool(0);
   }
   return api->MakeBool(S_ISDIR(st.st_mode));
@@ -672,7 +760,7 @@ LangSlot FsIsfile(LangModuleApi *api, LangSlot *args, int argc) {
   }
   std::string resolvedPath = ResolvePath(args[0].value.strVal);
   struct stat st;
-  if (stat(resolvedPath.c_str(), &st) != 0) {
+  if (PlatformStat(resolvedPath.c_str(), &st) != 0) {
     return api->MakeBool(0);
   }
   return api->MakeBool(S_ISREG(st.st_mode));
@@ -684,7 +772,7 @@ LangSlot FsSize(LangModuleApi *api, LangSlot *args, int argc) {
   }
   std::string resolvedPath = ResolvePath(args[0].value.strVal);
   struct stat st;
-  if (stat(resolvedPath.c_str(), &st) != 0) {
+  if (PlatformStat(resolvedPath.c_str(), &st) != 0) {
     return api->MakeInt(-1);
   }
   return api->MakeInt(static_cast<long>(st.st_size));
