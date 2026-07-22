@@ -614,10 +614,15 @@ LangSlot FsListdir(LangModuleApi *api, LangSlot *args, int argc) {
   std::string resolvedPath = ResolvePath(args[0].value.strVal);
   LangSlot list = api->MakeList(api);
 #ifdef _WIN32
-  std::string searchPath = resolvedPath + "\\*";
+  auto searchPath = std::filesystem::path(resolvedPath) / "*";
+  wchar_t widePath[MAX_PATH];
+  int wideLen = MultiByteToWideChar(CP_UTF8, 0, searchPath.string().c_str(), -1,
+                                     widePath, MAX_PATH);
+  if (wideLen <= 0) {
+    return list;
+  }
   WIN32_FIND_DATAW findData;
-  HANDLE hFind = FindFirstFileW(
-      std::wstring(searchPath.begin(), searchPath.end()).c_str(), &findData);
+  HANDLE hFind = FindFirstFileW(widePath, &findData);
   if (hFind == INVALID_HANDLE_VALUE) {
     return list;
   }
