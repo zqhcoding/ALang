@@ -13,11 +13,59 @@
 #include <unistd.h>
 
 static int SocketCreateNonBlocking(void) {
-  return socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+#ifdef __linux__
+  int fd = socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+  if (fd < 0) return -1;
+  return fd;
+#else
+  auto SetNonblockCloexec = [](int fd) -> int {
+    if (fd < 0) return -1;
+    int flags = fcntl(fd, F_GETFL);
+    if (flags < 0) return -1;
+    if (fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0) return -1;
+#ifdef __APPLE__
+    int nosig = 1;
+    setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &nosig, sizeof(nosig));
+#else
+    flags = fcntl(fd, F_GETFD);
+    if (flags < 0) return -1;
+    if (fcntl(fd, F_SETFD, flags | FD_CLOEXEC) < 0) return -1;
+#endif
+    return 0;
+  };
+  int fd = socket(AF_INET, SOCK_STREAM, 0);
+  if (fd < 0) return -1;
+  if (SetNonblockCloexec(fd) < 0) { close(fd); return -1; }
+  return fd;
+#endif
 }
 
 static int UdpCreateNonBlocking(void) {
-  return socket(AF_INET, SOCK_DGRAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+#ifdef __linux__
+  int fd = socket(AF_INET, SOCK_DGRAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+  if (fd < 0) return -1;
+  return fd;
+#else
+  auto SetNonblockCloexec = [](int fd) -> int {
+    if (fd < 0) return -1;
+    int flags = fcntl(fd, F_GETFL);
+    if (flags < 0) return -1;
+    if (fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0) return -1;
+#ifdef __APPLE__
+    int nosig = 1;
+    setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &nosig, sizeof(nosig));
+#else
+    flags = fcntl(fd, F_GETFD);
+    if (flags < 0) return -1;
+    if (fcntl(fd, F_SETFD, flags | FD_CLOEXEC) < 0) return -1;
+#endif
+    return 0;
+  };
+  int fd = socket(AF_INET, SOCK_DGRAM, 0);
+  if (fd < 0) return -1;
+  if (SetNonblockCloexec(fd) < 0) { close(fd); return -1; }
+  return fd;
+#endif
 }
 
 static bool ResolveHost(const char *host, int port, struct sockaddr_in *addr) {

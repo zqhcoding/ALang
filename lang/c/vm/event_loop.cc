@@ -1,34 +1,27 @@
-/**
- * Copyright 2024 ZQH
- *
- * lang::EventLoop implementation — Linux epoll + timerfd + eventfd.
- *
- * Design notes:
- * - Uses level-triggered epoll (not edge-triggered) for simplicity
- * - Timer fds and user fds are distinguished by checking the timers list first
- * - data.fd is used in epoll_event (not data.ptr) to avoid pointer invalidation
- *   when vectors resize
- * - Callbacks are looked up from the watchers/timers lists by fd number
- */
-
 #include "event_loop.h"
 
 #include <stdio.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <unistd.h>
+
+#ifdef __linux__
 #include <sys/epoll.h>
 #include <sys/eventfd.h>
 #include <sys/timerfd.h>
+#elif defined(__APPLE__)
+#include <sys/event.h>
+#include <sys/time.h>
+#endif
 
 #include <atomic>
 #include <vector>
+#include <list>
 #include <mutex>
 #include <algorithm>
 
 namespace lang {
 
-// --- Internal structures ---
 struct WatchEntry {
   int fd;
   uint32_t events;
@@ -42,15 +35,26 @@ struct PostedCallbackEntry {
 };
 
 struct TimerEntry {
+#ifdef __linux__
   int timerFd;
+#else
+  uintptr_t timerId;
+#endif
   EventCallback callback;
   void *ctx;
 };
 
 struct EventLoop {
+#ifdef __linux__
   int epollFd{-1};
-  int stopFd{-1};  // eventfd for stop notification
-  int postFd{-1};  // eventfd for posted callback notification
+  int stopFd{-1};
+  int postFd{-1};
+#elif defined(__APPLE__)
+  int kqFd{-1};
+  int stopPipe[2]{-1, -1};
+  int postPipe[2]{-1, -1};
+  uintptr_t nextTimerId{256};
+#endif
   std::atomic<bool> running{false};
   std::atomic<bool> stopped{false};
   std::atomic<bool> hasPendingPosts{false};
@@ -68,6 +72,7 @@ EventLoop *EventLoop::defaultInstance = nullptr;
 std::mutex EventLoop::defaultMutex;
 
 // --- Internal helpers ---
+
 static WatchEntry *FindWatcher(EventLoop *loop, int fd) {
   for (auto &w : loop->watchers) {
     if (w.fd == fd) {
@@ -77,6 +82,7 @@ static WatchEntry *FindWatcher(EventLoop *loop, int fd) {
   return nullptr;
 }
 
+#ifdef __linux__
 static TimerEntry *FindTimer(EventLoop *loop, int timerFd) {
   for (auto &t : loop->timers) {
     if (t.timerFd == timerFd) {
@@ -85,18 +91,34 @@ static TimerEntry *FindTimer(EventLoop *loop, int timerFd) {
   }
   return nullptr;
 }
+#elif defined(__APPLE__)
+static TimerEntry *FindTimerById(EventLoop *loop, uintptr_t timerId) {
+  for (auto &t : loop->timers) {
+    if (t.timerId == timerId) {
+      return &t;
+    }
+  }
+  return nullptr;
+}
+#endif
 
 static void ProcessPostedCallbacks(EventLoop *loop) {
+#ifdef __linux__
   uint64_t val;
   ssize_t n = read(loop->postFd, &val, sizeof(val));
   if (n != (ssize_t)sizeof(val)) {
-    // EAGAIN is expected when postFd is empty (no pending posts) — not an error.
-    // Only log genuine read failures (unexpected errno).
     if (errno != EAGAIN) {
       fprintf(stderr, "[EventLoop] ProcessPostedCallbacks: read(postFd=%d) expected %zu bytes, got %zd (errno=%d)\n",
               loop->postFd, sizeof(val), n, errno);
     }
   }
+#elif defined(__APPLE__)
+  char buf[64];
+  ssize_t n = read(loop->postPipe[0], buf, sizeof(buf));
+  if (n < 0 && errno != EAGAIN) {
+    fprintf(stderr, "[EventLoop] ProcessPostedCallbacks: read(postPipe) error (errno=%d)\n", errno);
+  }
+#endif
 
   std::vector<PostedCallbackEntry> localQueue;
   {
@@ -111,10 +133,24 @@ static void ProcessPostedCallbacks(EventLoop *loop) {
   }
 }
 
+#ifdef __APPLE__
+static int SetNonblockCloexec(int fd) {
+  int flags = fcntl(fd, F_GETFL);
+  if (flags < 0) return -1;
+  if (fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0) return -1;
+  flags = fcntl(fd, F_GETFD);
+  if (flags < 0) return -1;
+  if (fcntl(fd, F_SETFD, flags | FD_CLOEXEC) < 0) return -1;
+  return 0;
+}
+#endif
+
 // --- Lifecycle ---
+
 EventLoop *NewEventLoop(void) {
   EventLoop *loop = new EventLoop();
 
+#ifdef __linux__
   loop->epollFd = epoll_create1(EPOLL_CLOEXEC);
   if (loop->epollFd < 0) {
     delete loop;
@@ -136,16 +172,67 @@ EventLoop *NewEventLoop(void) {
     return nullptr;
   }
 
-  // Register stopFd in epoll — use data.fd for internal fds
   struct epoll_event ev;
   ev.events = EPOLLIN;
   ev.data.fd = loop->stopFd;
   epoll_ctl(loop->epollFd, EPOLL_CTL_ADD, loop->stopFd, &ev);
 
-  // Register postFd in epoll
   ev.events = EPOLLIN;
   ev.data.fd = loop->postFd;
   epoll_ctl(loop->epollFd, EPOLL_CTL_ADD, loop->postFd, &ev);
+
+#elif defined(__APPLE__)
+  loop->kqFd = kqueue();
+  if (loop->kqFd < 0) {
+    delete loop;
+    return nullptr;
+  }
+
+  if (pipe(loop->stopPipe) < 0) {
+    close(loop->kqFd);
+    delete loop;
+    return nullptr;
+  }
+  if (SetNonblockCloexec(loop->stopPipe[0]) < 0 ||
+      SetNonblockCloexec(loop->stopPipe[1]) < 0) {
+    close(loop->stopPipe[0]);
+    close(loop->stopPipe[1]);
+    close(loop->kqFd);
+    delete loop;
+    return nullptr;
+  }
+
+  if (pipe(loop->postPipe) < 0) {
+    close(loop->stopPipe[0]);
+    close(loop->stopPipe[1]);
+    close(loop->kqFd);
+    delete loop;
+    return nullptr;
+  }
+  if (SetNonblockCloexec(loop->postPipe[0]) < 0 ||
+      SetNonblockCloexec(loop->postPipe[1]) < 0) {
+    close(loop->postPipe[0]);
+    close(loop->postPipe[1]);
+    close(loop->stopPipe[0]);
+    close(loop->stopPipe[1]);
+    close(loop->kqFd);
+    delete loop;
+    return nullptr;
+  }
+
+  struct kevent changes[2];
+  EV_SET(&changes[0], loop->stopPipe[0], EVFILT_READ, EV_ADD, 0, 0, nullptr);
+  EV_SET(&changes[1], loop->postPipe[0], EVFILT_READ, EV_ADD, 0, 0, nullptr);
+  if (kevent(loop->kqFd, changes, 2, nullptr, 0, nullptr) < 0) {
+    close(loop->postPipe[0]);
+    close(loop->postPipe[1]);
+    close(loop->stopPipe[0]);
+    close(loop->stopPipe[1]);
+    close(loop->kqFd);
+    delete loop;
+    return nullptr;
+  }
+#endif
 
   return loop;
 }
@@ -155,6 +242,7 @@ void FreeEventLoop(EventLoop *loop) {
     return;
   }
 
+#ifdef __linux__
   for (auto &t : loop->timers) {
     epoll_ctl(loop->epollFd, EPOLL_CTL_DEL, t.timerFd, nullptr);
     close(t.timerFd);
@@ -162,14 +250,27 @@ void FreeEventLoop(EventLoop *loop) {
   for (auto &w : loop->watchers) {
     epoll_ctl(loop->epollFd, EPOLL_CTL_DEL, w.fd, nullptr);
   }
-
   close(loop->stopFd);
   close(loop->postFd);
   close(loop->epollFd);
+#elif defined(__APPLE__)
+  for (auto &t : loop->timers) {
+    struct kevent ev;
+    EV_SET(&ev, t.timerId, EVFILT_TIMER, EV_DELETE, 0, 0, nullptr);
+    kevent(loop->kqFd, &ev, 1, nullptr, 0, nullptr);
+  }
+  close(loop->kqFd);
+  close(loop->stopPipe[0]);
+  close(loop->stopPipe[1]);
+  close(loop->postPipe[0]);
+  close(loop->postPipe[1]);
+#endif
+
   delete loop;
 }
 
 // --- Run/Stop ---
+
 void RunEventLoop(EventLoop *loop) {
   if (loop == nullptr) {
     return;
@@ -177,8 +278,7 @@ void RunEventLoop(EventLoop *loop) {
   loop->running.store(true);
   loop->stopped.store(false);
 
-  // Drain stale stop signal from eventfd (left over from a previous
-  // StopEventLoop call when the event loop exited before reading it).
+#ifdef __linux__
   uint64_t stale;
   ssize_t sr = read(loop->stopFd, &stale, sizeof(stale));
   if (sr < 0 && errno != EAGAIN) {
@@ -198,7 +298,6 @@ void RunEventLoop(EventLoop *loop) {
     for (int i = 0; i < nfds; i++) {
       int eventFd = events[i].data.fd;
 
-      // Check for stop signal
       if (eventFd == loop->stopFd) {
         uint64_t val;
         ssize_t n = read(loop->stopFd, &val, sizeof(val));
@@ -211,13 +310,11 @@ void RunEventLoop(EventLoop *loop) {
         break;
       }
 
-      // Check for posted callback signal
       if (eventFd == loop->postFd) {
         ProcessPostedCallbacks(loop);
         continue;
       }
 
-      // Check if this fd is a timer
       TimerEntry *timer = FindTimer(loop, eventFd);
       if (timer != nullptr) {
         uint64_t expirations;
@@ -230,7 +327,6 @@ void RunEventLoop(EventLoop *loop) {
         if (timer->callback != nullptr) {
           timer->callback(timer->ctx, timer->timerFd, 0);
         }
-        // One-shot timer: auto-remove after firing
         epoll_ctl(loop->epollFd, EPOLL_CTL_DEL, timer->timerFd, nullptr);
         close(timer->timerFd);
         loop->timers.erase(std::remove_if(loop->timers.begin(), loop->timers.end(),
@@ -242,13 +338,73 @@ void RunEventLoop(EventLoop *loop) {
         continue;
       }
 
-      // Regular fd watcher callback
       WatchEntry *watcher = FindWatcher(loop, eventFd);
       if (watcher != nullptr && watcher->callback != nullptr) {
         watcher->callback(watcher->ctx, eventFd, events[i].events);
       }
     }
   }
+
+#elif defined(__APPLE__)
+  char drainBuf[64];
+  ssize_t sr = read(loop->stopPipe[0], drainBuf, sizeof(drainBuf));
+  if (sr < 0 && errno != EAGAIN) {
+    perror("[EventLoop] RunEventLoop: drain(stopPipe)");
+  }
+
+  while (!loop->stopped.load()) {
+    struct kevent events[64];
+    struct timespec ts = {0, 0};
+    int n = kevent(loop->kqFd, nullptr, 0, events, 64, nullptr);
+    if (n < 0) {
+      if (errno == EINTR) {
+        continue;
+      }
+      break;
+    }
+
+    for (int i = 0; i < n; i++) {
+      uintptr_t ident = events[i].ident;
+
+      if (ident == (uintptr_t)loop->stopPipe[0]) {
+        read(loop->stopPipe[0], drainBuf, sizeof(drainBuf));
+        loop->stopped.store(true);
+        break;
+      }
+
+      if (ident == (uintptr_t)loop->postPipe[0]) {
+        ProcessPostedCallbacks(loop);
+        continue;
+      }
+
+      if (events[i].filter == EVFILT_TIMER) {
+        TimerEntry *timer = FindTimerById(loop, ident);
+        if (timer != nullptr) {
+          if (timer->callback != nullptr) {
+            timer->callback(timer->ctx, (int)ident, 0);
+          }
+          loop->timers.erase(
+            std::remove_if(loop->timers.begin(), loop->timers.end(),
+              [ident](const TimerEntry &t) { return t.timerId == ident; }),
+            loop->timers.end());
+        }
+        continue;
+      }
+
+      int fd = (int)ident;
+      uint32_t evFlags = 0;
+      if (events[i].filter == EVFILT_READ) evFlags |= kEventRead;
+      if (events[i].filter == EVFILT_WRITE) evFlags |= kEventWrite;
+      if (events[i].flags & EV_EOF) evFlags |= kEventError;
+
+      WatchEntry *watcher = FindWatcher(loop, fd);
+      if (watcher != nullptr && watcher->callback != nullptr) {
+        watcher->callback(watcher->ctx, fd, evFlags);
+      }
+    }
+  }
+#endif
+
   loop->running.store(false);
 }
 
@@ -257,6 +413,7 @@ void StopEventLoop(EventLoop *loop) {
     return;
   }
   loop->stopped.store(true);
+#ifdef __linux__
   uint64_t val = 1;
   ssize_t n = write(loop->stopFd, &val, sizeof(val));
   if (n != (ssize_t)sizeof(val)) {
@@ -264,41 +421,59 @@ void StopEventLoop(EventLoop *loop) {
             sizeof(val), n);
     perror("[EventLoop] StopEventLoop: write");
   }
+#elif defined(__APPLE__)
+  char c = 0;
+  ssize_t n = write(loop->stopPipe[1], &c, 1);
+  if (n != 1) {
+    fprintf(stderr, "[EventLoop] StopEventLoop: write(stopPipe) error (errno=%d)\n", errno);
+  }
+#endif
 }
 
 // --- FD Watching ---
+
 int WatchFd(EventLoop *loop, int fd, uint32_t events, EventCallback cb, void *ctx) {
   if (loop == nullptr) {
     return -1;
   }
 
-  // If fd is already watched, update it
   WatchEntry *existing = FindWatcher(loop, fd);
   if (existing != nullptr) {
     existing->events = events;
     existing->callback = cb;
     existing->ctx = ctx;
-    struct epoll_event ev;
-    ev.events = events;
-    ev.data.fd = fd;
-    epoll_ctl(loop->epollFd, EPOLL_CTL_MOD, fd, &ev);
-    return 0;
+  } else {
+    loop->watchers.push_back({fd, events, cb, ctx});
   }
 
-  WatchEntry entry;
-  entry.fd = fd;
-  entry.events = events;
-  entry.callback = cb;
-  entry.ctx = ctx;
-  loop->watchers.push_back(entry);
-
+#ifdef __linux__
   struct epoll_event ev;
   ev.events = events;
   ev.data.fd = fd;
-  if (epoll_ctl(loop->epollFd, EPOLL_CTL_ADD, fd, &ev) < 0) {
-    loop->watchers.pop_back();
+  int op = (existing != nullptr) ? EPOLL_CTL_MOD : EPOLL_CTL_ADD;
+  if (epoll_ctl(loop->epollFd, op, fd, &ev) < 0) {
+    if (existing == nullptr) {
+      loop->watchers.pop_back();
+    }
     return -1;
   }
+#elif defined(__APPLE__)
+  struct kevent changes[2];
+  int n = 0;
+  if (events & kEventRead) {
+    EV_SET(&changes[n++], fd, EVFILT_READ, EV_ADD, 0, 0, nullptr);
+  }
+  if (events & kEventWrite) {
+    EV_SET(&changes[n++], fd, EVFILT_WRITE, EV_ADD, 0, 0, nullptr);
+  }
+  if (n > 0 && kevent(loop->kqFd, changes, n, nullptr, 0, nullptr) < 0) {
+    if (existing == nullptr) {
+      loop->watchers.pop_back();
+    }
+    return -1;
+  }
+#endif
+
   return 0;
 }
 
@@ -306,18 +481,30 @@ void UnwatchFd(EventLoop *loop, int fd) {
   if (loop == nullptr) {
     return;
   }
+
+#ifdef __linux__
   epoll_ctl(loop->epollFd, EPOLL_CTL_DEL, fd, nullptr);
+#elif defined(__APPLE__)
+  struct kevent changes[2];
+  int n;
+  EV_SET(&changes[0], fd, EVFILT_READ, EV_DELETE, 0, 0, nullptr);
+  EV_SET(&changes[1], fd, EVFILT_WRITE, EV_DELETE, 0, 0, nullptr);
+  kevent(loop->kqFd, changes, 2, nullptr, 0, nullptr);
+#endif
+
   loop->watchers.erase(
     std::remove_if(loop->watchers.begin(), loop->watchers.end(), [fd](const WatchEntry &w) { return w.fd == fd; }),
     loop->watchers.end());
 }
 
 // --- Timer ---
+
 void *AddTimer(EventLoop *loop, uint32_t delayMs, EventCallback cb, void *ctx) {
   if (loop == nullptr) {
     return nullptr;
   }
 
+#ifdef __linux__
   int tfd = timerfd_create(CLOCK_MONOTONIC, TFD_NONBLOCK | TFD_CLOEXEC);
   if (tfd < 0) {
     return nullptr;
@@ -327,20 +514,14 @@ void *AddTimer(EventLoop *loop, uint32_t delayMs, EventCallback cb, void *ctx) {
   spec.it_value.tv_sec = delayMs / 1000;
   spec.it_value.tv_nsec = (delayMs % 1000) * 1000000L;
   spec.it_interval.tv_sec = 0;
-  spec.it_interval.tv_nsec = 0;  // One-shot
+  spec.it_interval.tv_nsec = 0;
   if (timerfd_settime(tfd, 0, &spec, nullptr) < 0) {
     close(tfd);
     return nullptr;
   }
 
-  // Add timer entry
-  TimerEntry timer;
-  timer.timerFd = tfd;
-  timer.callback = cb;
-  timer.ctx = ctx;
-  loop->timers.push_back(timer);
+  loop->timers.push_back({tfd, cb, ctx});
 
-  // Register timer fd in epoll — use a WatchEntry so dispatch finds it
   WatchEntry watcher;
   watcher.fd = tfd;
   watcher.events = EPOLLIN;
@@ -359,12 +540,30 @@ void *AddTimer(EventLoop *loop, uint32_t delayMs, EventCallback cb, void *ctx) {
   }
 
   return reinterpret_cast<void *>(static_cast<intptr_t>(tfd));
+
+#elif defined(__APPLE__)
+  uintptr_t timerId = loop->nextTimerId++;
+
+  loop->timers.push_back({timerId, cb, ctx});
+
+  struct kevent ev;
+  uint64_t timeoutNs = (uint64_t)delayMs * 1000000ULL;
+  EV_SET(&ev, timerId, EVFILT_TIMER, EV_ADD | EV_ONESHOT, NOTE_NSECONDS, timeoutNs, nullptr);
+  if (kevent(loop->kqFd, &ev, 1, nullptr, 0, nullptr) < 0) {
+    loop->timers.pop_back();
+    return nullptr;
+  }
+
+  return reinterpret_cast<void *>(static_cast<uintptr_t>(timerId));
+#endif
 }
 
 void DelTimer(EventLoop *loop, void *timerHandle) {
   if (loop == nullptr || timerHandle == nullptr) {
     return;
   }
+
+#ifdef __linux__
   int tfd = static_cast<int>(reinterpret_cast<intptr_t>(timerHandle));
   epoll_ctl(loop->epollFd, EPOLL_CTL_DEL, tfd, nullptr);
   close(tfd);
@@ -374,9 +573,20 @@ void DelTimer(EventLoop *loop, void *timerHandle) {
   loop->watchers.erase(
     std::remove_if(loop->watchers.begin(), loop->watchers.end(), [tfd](const WatchEntry &w) { return w.fd == tfd; }),
     loop->watchers.end());
+#elif defined(__APPLE__)
+  uintptr_t timerId = reinterpret_cast<uintptr_t>(timerHandle);
+  struct kevent ev;
+  EV_SET(&ev, timerId, EVFILT_TIMER, EV_DELETE, 0, 0, nullptr);
+  kevent(loop->kqFd, &ev, 1, nullptr, 0, nullptr);
+  loop->timers.erase(
+    std::remove_if(loop->timers.begin(), loop->timers.end(),
+      [timerId](const TimerEntry &t) { return t.timerId == timerId; }),
+    loop->timers.end());
+#endif
 }
 
 // --- Query ---
+
 bool HasWatchers(EventLoop *loop) {
   if (loop == nullptr) {
     return false;
@@ -385,6 +595,7 @@ bool HasWatchers(EventLoop *loop) {
 }
 
 // --- Thread-safe Callback Posting ---
+
 void PostCallback(EventLoop *loop, PostedCallback callback, void *ctx) {
   if (loop == nullptr) {
     return;
@@ -394,6 +605,7 @@ void PostCallback(EventLoop *loop, PostedCallback callback, void *ctx) {
     loop->postedQueue.push_back({callback, ctx});
   }
   loop->hasPendingPosts = true;
+#ifdef __linux__
   uint64_t val = 1;
   ssize_t n = write(loop->postFd, &val, sizeof(val));
   if (n != (ssize_t)sizeof(val)) {
@@ -401,9 +613,17 @@ void PostCallback(EventLoop *loop, PostedCallback callback, void *ctx) {
             sizeof(val), n);
     perror("[EventLoop] PostCallback: write");
   }
+#elif defined(__APPLE__)
+  char c = 0;
+  ssize_t n = write(loop->postPipe[1], &c, 1);
+  if (n != 1) {
+    fprintf(stderr, "[EventLoop] PostCallback: write(postPipe) error (errno=%d)\n", errno);
+  }
+#endif
 }
 
 // --- Default singleton ---
+
 EventLoop *GetDefaultEventLoop(void) {
   std::lock_guard<std::mutex> lock(EventLoop::defaultMutex);
   if (EventLoop::defaultInstance == nullptr) {
@@ -419,9 +639,7 @@ void SetDefaultEventLoop(EventLoop *loop) {
 
 }  // namespace lang
 
-// --- C API wrappers (extern "C", Lang prefix) ---
-// These wrap the namespace-lang C++ API for dlsym compatibility and
-// C-language callers (module .so files that can't use C++ namespaces).
+// --- C API wrappers ---
 
 lang::EventLoop *LangEventLoopNew(void) { return lang::NewEventLoop(); }
 
