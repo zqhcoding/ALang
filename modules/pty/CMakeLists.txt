@@ -1,6 +1,8 @@
 # pty subdirectory -- builds libpty.so native module
 # Wraps forkpty() and PTY I/O operations, depends on -lutil
+# Not supported on Windows (no forkpty equivalent)
 
+if(NOT WIN32)
 message("-- CMAKE_CURRENT_SOURCE_DIR: ${CMAKE_CURRENT_SOURCE_DIR}")
 
 if("${DEBUG}" STREQUAL "on")
@@ -38,3 +40,4 @@ endif()
 set_target_properties(pty PROPERTIES
   INSTALL_RPATH "\$ORIGIN"
 )
+endif()
