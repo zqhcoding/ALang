@@ -2,8 +2,10 @@
 
 #include <stdio.h>
 #include <errno.h>
+#ifndef _WIN32
 #include <fcntl.h>
 #include <unistd.h>
+#endif
 
 #ifdef __linux__
 #include <sys/epoll.h>
@@ -24,6 +26,11 @@
 #include <list>
 #include <mutex>
 #include <algorithm>
+
+#ifdef _WIN32
+static int g_wsaRefCount = 0;
+static std::mutex g_wsaMutex;
+#endif
 
 namespace lang {
 
@@ -47,6 +54,7 @@ struct TimerEntry {
 #elif defined(_WIN32)
   uint64_t expireTimeMs{0};
   bool active{false};
+  uint64_t timerId{0};
 #endif
   EventCallback callback;
   void *ctx;
@@ -65,6 +73,7 @@ struct EventLoop {
 #elif defined(_WIN32)
   SOCKET wakeupFd{INVALID_SOCKET};
   struct sockaddr_in wakeupAddr;
+  uint64_t nextTimerId{256};
 #endif
   std::atomic<bool> running{false};
   std::atomic<bool> stopped{false};
@@ -151,9 +160,11 @@ static void ProcessPostedCallbacks(EventLoop *loop) {
 #ifndef __linux__
 static uint64_t GetNowMs(void) {
 #ifdef _WIN32
-  FILETIME ft;
-  GetSystemTimeAsFileTime(&ft);
-  return (((uint64_t)ft.dwHighDateTime << 32) | (uint64_t)ft.dwLowDateTime) / 10000ULL;
+  static LARGE_INTEGER freq = {0};
+  if (freq.QuadPart == 0) QueryPerformanceFrequency(&freq);
+  LARGE_INTEGER cnt;
+  QueryPerformanceCounter(&cnt);
+  return (uint64_t)(cnt.QuadPart * 1000ULL / freq.QuadPart);
 #else
   struct timespec ts;
   clock_gettime(CLOCK_MONOTONIC, &ts);
@@ -266,8 +277,14 @@ EventLoop *NewEventLoop(void) {
   }
 
 #elif defined(_WIN32)
-  WSADATA wsaData;
-  WSAStartup(MAKEWORD(2, 2), &wsaData);
+  {
+    std::lock_guard<std::mutex> lock(g_wsaMutex);
+    if (g_wsaRefCount == 0) {
+      WSADATA wsaData;
+      WSAStartup(MAKEWORD(2, 2), &wsaData);
+    }
+    g_wsaRefCount++;
+  }
 
   loop->wakeupFd = socket(AF_INET, SOCK_DGRAM, 0);
   if (loop->wakeupFd == INVALID_SOCKET) {
@@ -325,7 +342,13 @@ void FreeEventLoop(EventLoop *loop) {
   if (loop->wakeupFd != INVALID_SOCKET) {
     closesocket(loop->wakeupFd);
   }
-  WSACleanup();
+  {
+    std::lock_guard<std::mutex> lock(g_wsaMutex);
+    g_wsaRefCount--;
+    if (g_wsaRefCount == 0) {
+      WSACleanup();
+    }
+  }
 #endif
 
   delete loop;
@@ -473,7 +496,8 @@ void RunEventLoop(EventLoop *loop) {
       }
     }
 
-    WSAPOLLFD pollfds[64];
+    size_t pollCount = 1 + loop->watchers.size();
+    std::vector<WSAPOLLFD> pollfds(pollCount);
     int nfds = 0;
     if (loop->wakeupFd != INVALID_SOCKET) {
       pollfds[nfds].fd = loop->wakeupFd;
@@ -482,7 +506,6 @@ void RunEventLoop(EventLoop *loop) {
       nfds++;
     }
     for (auto &w : loop->watchers) {
-      if (nfds >= 64) break;
       pollfds[nfds].fd = (SOCKET)(intptr_t)w.fd;
       pollfds[nfds].events = 0;
       if (w.events & kEventRead) pollfds[nfds].events |= POLLIN;
@@ -691,9 +714,10 @@ void *AddTimer(EventLoop *loop, uint32_t delayMs, EventCallback cb, void *ctx) {
   return reinterpret_cast<void *>(static_cast<uintptr_t>(timerId));
 
 #elif defined(_WIN32)
+  uint64_t timerId = loop->nextTimerId++;
   uint64_t expireTime = GetNowMs() + delayMs;
-  loop->timers.push_back({expireTime, true, cb, ctx});
-  return &loop->timers.back();
+  loop->timers.push_back({expireTime, true, timerId, cb, ctx});
+  return reinterpret_cast<void *>(static_cast<uintptr_t>(timerId));
 #endif
 }
 
@@ -719,8 +743,13 @@ void DelTimer(EventLoop *loop, void *timerHandle) {
   loop->timers.remove_if(
     [timerId](const TimerEntry &t) { return t.timerId == timerId; });
 #elif defined(_WIN32)
-  auto *entry = static_cast<TimerEntry *>(timerHandle);
-  entry->active = false;
+  uint64_t timerId = reinterpret_cast<uintptr_t>(timerHandle);
+  for (auto &t : loop->timers) {
+    if (t.timerId == timerId) {
+      t.active = false;
+      break;
+    }
+  }
 #endif
 }
 

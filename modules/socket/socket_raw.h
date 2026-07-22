@@ -6,7 +6,7 @@
 
 int SocketTcpConnect(const char *host, int port);
 int SocketTcpWrite(int fd, const char *data, int len);
-void SocketTcpClose(int fd);
+void RawTcpClose(int fd);
 
 int SocketTcpListen(const char *host, int port);
 int SocketTcpAccept(int listenFd);
@@ -14,7 +14,7 @@ int SocketTcpAccept(int listenFd);
 int SocketUdpBind(const char *host, int port);
 int SocketUdpSendto(int fd, const char *data, int len,
                      const char *host, int port);
-void SocketUdpClose(int fd);
+void RawUdpClose(int fd);
 
 void SocketDnsResolve(const char *hostname, LangModuleApi *api,
                        void (*cb)(void *ctx, const char *result), void *ctx);

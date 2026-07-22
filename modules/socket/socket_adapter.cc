@@ -287,7 +287,7 @@ LangSlot SocketTcpClose(LangModuleApi *api, LangSlot *args, int argc) {
   if (ctx->handle != nullptr) {
     int fd = static_cast<int>(reinterpret_cast<intptr_t>(ctx->handle));
     api->UnwatchFd(api->GetEventLoop(), fd);
-    SocketTcpClose(fd);
+    RawTcpClose(fd);
     ctx->handle = nullptr;
   }
   SocketContextFree(ctx);
@@ -498,7 +498,7 @@ LangSlot SocketUdpClose(LangModuleApi *api, LangSlot *args, int argc) {
   if (ctx->handle != nullptr) {
     int fd = static_cast<int>(reinterpret_cast<intptr_t>(ctx->handle));
     api->UnwatchFd(api->GetEventLoop(), fd);
-    SocketUdpClose(fd);
+    RawUdpClose(fd);
     ctx->handle = nullptr;
   }
 

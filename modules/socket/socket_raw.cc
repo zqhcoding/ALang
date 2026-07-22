@@ -3,7 +3,6 @@
 #include <cstdlib>
 #include <cstring>
 #include <cstdio>
-#include <cerrno>
 #include <thread>
 
 #ifdef _WIN32
@@ -12,6 +11,7 @@
 #include <ws2tcpip.h>
 #include <mswsock.h>
 #else
+#include <cerrno>
 #include <netdb.h>
 #include <arpa/inet.h>
 #include <sys/socket.h>
@@ -21,7 +21,6 @@
 #endif
 
 #ifdef _WIN32
-#define SOCK_FD(fd)  ((int)(intptr_t)(fd))
 #define FROM_SOCK(s) ((int)(intptr_t)(s))
 #define TO_SOCK(fd)  ((SOCKET)(intptr_t)(fd))
 #define SOCK_CLOSE(fd)  closesocket(fd)
@@ -34,7 +33,6 @@ typedef SOCKET sock_t;
 #define SOCK_INVALID INVALID_SOCKET
 #define SOCK_VALID(s) ((s) != INVALID_SOCKET)
 #else
-#define SOCK_FD(fd)  (fd)
 #define FROM_SOCK(s) (s)
 #define TO_SOCK(fd)  (fd)
 #define SOCK_CLOSE(fd)  close(fd)
@@ -124,17 +122,10 @@ static sock_t UdpCreateNonBlocking(void) {
 
 static bool ResolveHost(const char *host, int port, struct sockaddr_in *addr) {
   memset(addr, 0, sizeof(*addr));
-#ifdef _WIN32
   addr->sin_family = AF_INET;
   addr->sin_port = htons(port);
+
   if (inet_pton(AF_INET, host, &addr->sin_addr) == 1) return true;
-#else
-  if (inet_pton(AF_INET, host, &addr->sin_addr) == 1) {
-    addr->sin_family = AF_INET;
-    addr->sin_port = htons(port);
-    return true;
-  }
-#endif
 
   struct addrinfo hints = {};
   hints.ai_family = AF_INET;
@@ -152,6 +143,21 @@ static bool ResolveHost(const char *host, int port, struct sockaddr_in *addr) {
   memcpy(addr, resultList->ai_addr, sizeof(struct sockaddr_in));
   freeaddrinfo(resultList);
   return true;
+}
+
+static bool ResolveAddr(struct in_addr *dst, const char *host) {
+  if (inet_pton(AF_INET, host, dst) == 1) return true;
+  struct addrinfo hints = {};
+  hints.ai_family = AF_INET;
+  hints.ai_socktype = SOCK_STREAM;
+  struct addrinfo *result = nullptr;
+  if (getaddrinfo(host, nullptr, &hints, &result) == 0 && result != nullptr) {
+    *dst = ((struct sockaddr_in *)result->ai_addr)->sin_addr;
+    freeaddrinfo(result);
+    return true;
+  }
+  dst->s_addr = INADDR_ANY;
+  return false;
 }
 
 int SocketTcpConnect(const char *host, int port) {
@@ -174,7 +180,7 @@ int SocketTcpWrite(int fd, const char *data, int len) {
   return (int)SOCK_WRITE(TO_SOCK(fd), data, len);
 }
 
-void SocketTcpClose(int fd) {
+void RawTcpClose(int fd) {
   if (fd >= 0) SOCK_CLOSE(TO_SOCK(fd));
 }
 
@@ -190,11 +196,7 @@ int SocketTcpListen(const char *host, int port) {
   memset(&addr, 0, sizeof(addr));
   addr.sin_family = AF_INET;
   addr.sin_port = htons(port);
-#ifdef _WIN32
-  addr.sin_addr.s_addr = inet_addr(host);
-#else
-  inet_pton(AF_INET, host, &addr.sin_addr);
-#endif
+  ResolveAddr(&addr.sin_addr, host);
 
   if (bind(s, (struct sockaddr *)&addr, sizeof(addr)) < 0) {
     SOCK_CLOSE(s);
@@ -241,11 +243,7 @@ int SocketUdpBind(const char *host, int port) {
   memset(&addr, 0, sizeof(addr));
   addr.sin_family = AF_INET;
   addr.sin_port = htons(port);
-#ifdef _WIN32
-  addr.sin_addr.s_addr = inet_addr(host);
-#else
-  inet_pton(AF_INET, host, &addr.sin_addr);
-#endif
+  ResolveAddr(&addr.sin_addr, host);
 
   if (bind(s, (struct sockaddr *)&addr, sizeof(addr)) < 0) {
     SOCK_CLOSE(s);
@@ -261,18 +259,13 @@ int SocketUdpSendto(int fd, const char *data, int len,
   memset(&addr, 0, sizeof(addr));
   addr.sin_family = AF_INET;
   addr.sin_port = htons(port);
-#ifdef _WIN32
-  addr.sin_addr.s_addr = inet_addr(host);
-  if (addr.sin_addr.s_addr == INADDR_NONE) return -1;
-#else
-  if (inet_pton(AF_INET, host, &addr.sin_addr) != 1) return -1;
-#endif
+  if (!ResolveAddr(&addr.sin_addr, host)) return -1;
 
   return (int)sendto(TO_SOCK(fd), data, (size_t)len, 0,
                       (struct sockaddr *)&addr, sizeof(addr));
 }
 
-void SocketUdpClose(int fd) {
+void RawUdpClose(int fd) {
   if (fd >= 0) SOCK_CLOSE(TO_SOCK(fd));
 }
 
@@ -367,7 +360,7 @@ static void RunTcpConnectTask(TcpConnectTask *task) {
 
   auto *pd = (TcpConnectPostData *)calloc(1, sizeof(TcpConnectPostData));
   if (pd == nullptr) {
-    if (fd >= 0) SocketTcpClose(fd);
+    if (fd >= 0) RawTcpClose(fd);
     free(task->host);
     free(task);
     return;

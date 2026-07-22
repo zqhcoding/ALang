@@ -22,6 +22,9 @@ file(GLOB_RECURSE SOCKET_SRC_FILES RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} "*.cc")
 
 add_library(socket SHARED ${SOCKET_SRC_FILES})
 target_link_libraries(socket PRIVATE Threads::Threads)
+if(WIN32)
+  target_link_libraries(socket PRIVATE ws2_32)
+endif()
 
 set_target_properties(socket PROPERTIES
   INSTALL_RPATH "\$ORIGIN"
