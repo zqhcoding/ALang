@@ -6,9 +6,13 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#ifdef _WIN32
+#include <windows.h>
+#else
 #include <unistd.h>
 #include <sys/utsname.h>
 #include <sys/ioctl.h>
+#endif
 
 LangSlot OsGetenv(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
@@ -25,14 +29,22 @@ LangSlot OsSetenv(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 2 || args[0].type != LANG_SLOT_STRING || args[1].type != LANG_SLOT_STRING) {
     return api->MakeBool(0);
   }
+#ifdef _WIN32
+  return api->MakeBool(_putenv_s(args[0].value.strVal, args[1].value.strVal) == 0);
+#else
   return api->MakeBool(setenv(args[0].value.strVal, args[1].value.strVal, 1) == 0);
+#endif
 }
 
 LangSlot OsUnsetenv(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
     return api->MakeBool(0);
   }
+#ifdef _WIN32
+  return api->MakeBool(_putenv_s(args[0].value.strVal, "") == 0);
+#else
   return api->MakeBool(unsetenv(args[0].value.strVal) == 0);
+#endif
 }
 
 LangSlot OsSystem(LangModuleApi *api, LangSlot *args, int argc) {
@@ -187,16 +199,56 @@ LangSlot OsChdir(LangModuleApi *api, LangSlot *args, int argc) {
 }
 
 LangSlot OsUname(LangModuleApi *api, LangSlot *args, int argc) {
+  LangSlot dict = api->MakeDict(api);
+#ifdef _WIN32
+  api->DictPut(api, &dict, api->MakeString("sysname"), api->MakeString("Windows"));
+  wchar_t computerName[MAX_COMPUTERNAME_LENGTH + 1];
+  DWORD size = MAX_COMPUTERNAME_LENGTH + 1;
+  if (GetComputerNameW(computerName, &size)) {
+    char buf[MAX_COMPUTERNAME_LENGTH + 1];
+    int len = WideCharToMultiByte(CP_UTF8, 0, computerName, -1, buf, sizeof(buf), nullptr, nullptr);
+    if (len > 0) buf[len] = '\0';
+    api->DictPut(api, &dict, api->MakeString("nodename"), api->MakeString(buf));
+  } else {
+    api->DictPut(api, &dict, api->MakeString("nodename"), api->MakeString(""));
+  }
+  OSVERSIONINFOW osvi;
+  ZeroMemory(&osvi, sizeof(osvi));
+  osvi.dwOSVersionInfoSize = sizeof(osvi);
+#pragma warning(push)
+#pragma warning(disable : 4996)
+  if (GetVersionExW(&osvi)) {
+#pragma warning(pop)
+    char buf[64];
+    snprintf(buf, sizeof(buf), "%lu.%lu", osvi.dwMajorVersion, osvi.dwMinorVersion);
+    api->DictPut(api, &dict, api->MakeString("release"), api->MakeString(buf));
+    snprintf(buf, sizeof(buf), "%lu", osvi.dwBuildNumber);
+    api->DictPut(api, &dict, api->MakeString("version"), api->MakeString(buf));
+  } else {
+    api->DictPut(api, &dict, api->MakeString("release"), api->MakeString(""));
+    api->DictPut(api, &dict, api->MakeString("version"), api->MakeString(""));
+  }
+  SYSTEM_INFO si;
+  GetSystemInfo(&si);
+  const char *arch = "unknown";
+  switch (si.wProcessorArchitecture) {
+    case PROCESSOR_ARCHITECTURE_AMD64: arch = "x86_64"; break;
+    case PROCESSOR_ARCHITECTURE_INTEL: arch = "x86"; break;
+    case PROCESSOR_ARCHITECTURE_ARM64: arch = "aarch64"; break;
+    case PROCESSOR_ARCHITECTURE_ARM: arch = "arm"; break;
+  }
+  api->DictPut(api, &dict, api->MakeString("machine"), api->MakeString(arch));
+#else
   struct utsname info;
   if (uname(&info) != 0) {
-    return api->MakeDict(api);
+    return dict;
   }
-  LangSlot dict = api->MakeDict(api);
   api->DictPut(api, &dict, api->MakeString("sysname"), api->MakeString(info.sysname));
   api->DictPut(api, &dict, api->MakeString("nodename"), api->MakeString(info.nodename));
   api->DictPut(api, &dict, api->MakeString("release"), api->MakeString(info.release));
   api->DictPut(api, &dict, api->MakeString("version"), api->MakeString(info.version));
   api->DictPut(api, &dict, api->MakeString("machine"), api->MakeString(info.machine));
+#endif
   return dict;
 }
 
@@ -205,19 +257,36 @@ LangSlot OsPid(LangModuleApi *api, LangSlot *args, int argc) {
 }
 
 LangSlot OsPpid(LangModuleApi *api, LangSlot *args, int argc) {
+#ifdef _WIN32
+  return api->MakeInt(-1);
+#else
   return api->MakeInt(static_cast<long>(getppid()));
+#endif
 }
 
 LangSlot OsGetTermSize(LangModuleApi *api, LangSlot *args, int argc) {
+  LangSlot dict = api->MakeDict(api);
+#ifdef _WIN32
+  CONSOLE_SCREEN_BUFFER_INFO csbi;
+  HANDLE hConsole = GetStdHandle(STD_OUTPUT_HANDLE);
+  if (hConsole != INVALID_HANDLE_VALUE && GetConsoleScreenBufferInfo(hConsole, &csbi)) {
+    api->DictPut(api, &dict, api->MakeString("cols"),
+                 api->MakeInt(static_cast<long>(csbi.srWindow.Right - csbi.srWindow.Left + 1)));
+    api->DictPut(api, &dict, api->MakeString("rows"),
+                 api->MakeInt(static_cast<long>(csbi.srWindow.Bottom - csbi.srWindow.Top + 1)));
+  } else {
+    api->DictPut(api, &dict, api->MakeString("cols"), api->MakeInt(80));
+    api->DictPut(api, &dict, api->MakeString("rows"), api->MakeInt(24));
+  }
+#else
   struct winsize ws;
   if (ioctl(STDOUT_FILENO, TIOCGWINSZ, &ws) == -1) {
-    LangSlot dict = api->MakeDict(api);
     api->DictPut(api, &dict, api->MakeString("cols"), api->MakeInt(80));
     api->DictPut(api, &dict, api->MakeString("rows"), api->MakeInt(24));
     return dict;
   }
-  LangSlot dict = api->MakeDict(api);
   api->DictPut(api, &dict, api->MakeString("cols"), api->MakeInt(static_cast<long>(ws.ws_col)));
   api->DictPut(api, &dict, api->MakeString("rows"), api->MakeInt(static_cast<long>(ws.ws_row)));
+#endif
   return dict;
 }

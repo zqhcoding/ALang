@@ -33,6 +33,9 @@
 #define getcwd _getcwd
 #define chdir _chdir
 #define rmdir _rmdir
+#define getpid _getpid
+#define popen _popen
+#define pclose _pclose
 #endif
 
 // Event loop event flags (for WatchFd)
