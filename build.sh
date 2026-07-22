@@ -3,6 +3,21 @@ set -e
 
 VERSION="v0.1"
 
+# Platform detection
+OS_TYPE="linux"
+case "$(uname -s)" in
+    Darwin) OS_TYPE="macos" ;;
+    Linux)  OS_TYPE="linux" ;;
+    *)      echo "Unsupported OS: $(uname -s)"; exit 1 ;;
+esac
+
+# Shared library extension
+if [ "$OS_TYPE" = "macos" ]; then
+    SHARED_LIB_EXT=".dylib"
+else
+    SHARED_LIB_EXT=".so"
+fi
+
 ##################################################
 # Process build options
 ##################################################
@@ -84,14 +99,22 @@ BUILD_DIR=$CURRENT_PATH/build
 OUTPUT_DIR="${CURRENT_PATH}/output"
 AGENT_DIR="${CURRENT_PATH}/agent/lama/.al"
 
-# When ASAN is enabled, wrap al/python invocations with LD_PRELOAD so the ASan
-# runtime is loaded before any dlopen'd shared libraries (avoids "ASan runtime
-# does not come first in initial library list" error).
+# When ASAN is enabled, wrap al/python invocations with LD_PRELOAD (Linux) or
+# DYLD_INSERT_LIBRARIES (macOS) so the ASan runtime is loaded before any
+# dlopen'd shared libraries (avoids "ASan runtime does not come first in
+# initial library list" error).
 ASAN_ENV=""
+ASAN_VAR=""
 if [ -n "$ASAN" ]; then
-    ASAN_LIB=$(gcc -print-file-name=libasan.so 2>/dev/null)
+    if [ "$OS_TYPE" = "macos" ]; then
+        ASAN_LIB=$(clang -print-file-name=libclang_rt.asan_osx_dynamic.dylib 2>/dev/null || true)
+        ASAN_VAR="DYLD_INSERT_LIBRARIES"
+    else
+        ASAN_LIB=$(gcc -print-file-name=libasan.so 2>/dev/null || true)
+        ASAN_VAR="LD_PRELOAD"
+    fi
     if [ -n "$ASAN_LIB" ] && [ "$ASAN_LIB" != "libasan.so" ]; then
-        ASAN_ENV="env LD_PRELOAD=$ASAN_LIB ASAN_OPTIONS=detect_odr_violation=0"
+        ASAN_ENV="env $ASAN_VAR=$ASAN_LIB ASAN_OPTIONS=detect_odr_violation=0"
     fi
 fi
 ALANG_RUN="$ASAN_ENV $OUTPUT_DIR/bin/al"
@@ -137,17 +160,17 @@ if [ -d "$STDLIB_DIR" ]; then
     [ -f "$al_file" ] || continue
     module_name=$(basename "$al_file" .al)
     echo "  Compiling stdlib module: $module_name"
-    # Create a temporary directory with all native .so modules for ALANG_PATH
+    # Create a temporary directory with all native modules for ALANG_PATH
     STDLIB_NATIVE_DIR="${BUILD_DIR}/stdlib_native"
     mkdir -p "$STDLIB_NATIVE_DIR"
-    for so_file in "${BUILD_DIR}/modules/"*/lib*.so; do
-      [ -f "$so_file" ] && cp "$so_file" "$STDLIB_NATIVE_DIR/"
+    for lib_file in "${BUILD_DIR}/modules/"*/lib*"${SHARED_LIB_EXT}"; do
+      [ -f "$lib_file" ] && cp "$lib_file" "$STDLIB_NATIVE_DIR/"
     done
-    # Also copy libhv.so if it exists (dependency of http module)
-    if [ -f "${BUILD_DIR}/lib/libhv.so" ]; then
-      cp "${BUILD_DIR}/lib/libhv.so" "$STDLIB_NATIVE_DIR/"
-    elif [ -f "${BUILD_DIR}/modules/http/libhv-src/lib/libhv.so" ]; then
-      cp "${BUILD_DIR}/modules/http/libhv-src/lib/libhv.so" "$STDLIB_NATIVE_DIR/"
+    # Also copy libhv if it exists (dependency of http module)
+    if [ -f "${BUILD_DIR}/lib/libhv${SHARED_LIB_EXT}" ]; then
+      cp "${BUILD_DIR}/lib/libhv${SHARED_LIB_EXT}" "$STDLIB_NATIVE_DIR/"
+    elif [ -f "${BUILD_DIR}/modules/http/libhv-src/lib/libhv${SHARED_LIB_EXT}" ]; then
+      cp "${BUILD_DIR}/modules/http/libhv-src/lib/libhv${SHARED_LIB_EXT}" "$STDLIB_NATIVE_DIR/"
     fi
     export ALANG_PATH="$STDLIB_NATIVE_DIR"
     $ASAN_ENV "${BUILD_DIR}/lang/al" "$al_file" 2>/dev/null || true
@@ -194,28 +217,32 @@ collect_to_dir() {
   ln -sf "al" "${target_dir}/bin/alang"
 
   # Copy native modules + libhv dependency
-  cp "${BUILD_DIR}/modules/socket/libsocket.so" "${target_dir}/lib/libsocket.so"
-  cp "${BUILD_DIR}/modules/http/libhttp.so" "${target_dir}/lib/libhttp.so"
-  cp "${BUILD_DIR}/modules/re/libre.so" "${target_dir}/lib/libre.so"
-  cp "${BUILD_DIR}/modules/math/libmath.so" "${target_dir}/lib/libmath.so"
-  cp "${BUILD_DIR}/modules/fs/libfs.so" "${target_dir}/lib/libfs.so"
-  cp "${BUILD_DIR}/modules/time/libtime.so" "${target_dir}/lib/libtime.so"
-  cp "${BUILD_DIR}/modules/os/libos.so" "${target_dir}/lib/libos.so"
-  cp "${BUILD_DIR}/modules/json/libjson.so" "${target_dir}/lib/libjson.so"
-  cp "${BUILD_DIR}/modules/pty/libpty.so" "${target_dir}/lib/libpty.so"
-  cp "${BUILD_DIR}/modules/sys/libsys.so" "${target_dir}/lib/libsys.so"
-  cp "${BUILD_DIR}/modules/debug/libdebug.so" "${target_dir}/lib/libdebug.so"
+  cp "${BUILD_DIR}/modules/socket/libsocket${SHARED_LIB_EXT}" "${target_dir}/lib/libsocket${SHARED_LIB_EXT}"
+  cp "${BUILD_DIR}/modules/http/libhttp${SHARED_LIB_EXT}" "${target_dir}/lib/libhttp${SHARED_LIB_EXT}"
+  cp "${BUILD_DIR}/modules/re/libre${SHARED_LIB_EXT}" "${target_dir}/lib/libre${SHARED_LIB_EXT}"
+  cp "${BUILD_DIR}/modules/math/libmath${SHARED_LIB_EXT}" "${target_dir}/lib/libmath${SHARED_LIB_EXT}"
+  cp "${BUILD_DIR}/modules/fs/libfs${SHARED_LIB_EXT}" "${target_dir}/lib/libfs${SHARED_LIB_EXT}"
+  cp "${BUILD_DIR}/modules/time/libtime${SHARED_LIB_EXT}" "${target_dir}/lib/libtime${SHARED_LIB_EXT}"
+  cp "${BUILD_DIR}/modules/os/libos${SHARED_LIB_EXT}" "${target_dir}/lib/libos${SHARED_LIB_EXT}"
+  cp "${BUILD_DIR}/modules/json/libjson${SHARED_LIB_EXT}" "${target_dir}/lib/libjson${SHARED_LIB_EXT}"
+  cp "${BUILD_DIR}/modules/pty/libpty${SHARED_LIB_EXT}" "${target_dir}/lib/libpty${SHARED_LIB_EXT}"
+  cp "${BUILD_DIR}/modules/sys/libsys${SHARED_LIB_EXT}" "${target_dir}/lib/libsys${SHARED_LIB_EXT}"
+  cp "${BUILD_DIR}/modules/debug/libdebug${SHARED_LIB_EXT}" "${target_dir}/lib/libdebug${SHARED_LIB_EXT}"
 
-  # libhv.so is built by FetchContent or from http module's libhv-src
-  if [ -f "${BUILD_DIR}/lib/libhv.so" ]; then
-    cp "${BUILD_DIR}/lib/libhv.so" "${target_dir}/lib/libhv.so"
-  elif [ -f "${BUILD_DIR}/modules/http/libhv-src/lib/libhv.so" ]; then
-    cp "${BUILD_DIR}/modules/http/libhv-src/lib/libhv.so" "${target_dir}/lib/libhv.so"
+  # libhv is built by FetchContent or from http module's libhv-src
+  if [ -f "${BUILD_DIR}/lib/libhv${SHARED_LIB_EXT}" ]; then
+    cp "${BUILD_DIR}/lib/libhv${SHARED_LIB_EXT}" "${target_dir}/lib/libhv${SHARED_LIB_EXT}"
+  elif [ -f "${BUILD_DIR}/modules/http/libhv-src/lib/libhv${SHARED_LIB_EXT}" ]; then
+    cp "${BUILD_DIR}/modules/http/libhv-src/lib/libhv${SHARED_LIB_EXT}" "${target_dir}/lib/libhv${SHARED_LIB_EXT}"
   fi
 
-  # Fix RPATH for libhttp.so so it finds libhv.so alongside at runtime
-  if [ "$need_patchelf" = "yes" ] && command -v patchelf &>/dev/null; then
-    patchelf --set-rpath '$ORIGIN' "${target_dir}/lib/libhttp.so"
+  # Fix RPATH so libhttp finds libhv alongside at runtime
+  if [ "$need_patchelf" = "yes" ]; then
+    if [ "$OS_TYPE" = "macos" ] && command -v install_name_tool &>/dev/null; then
+      install_name_tool -change "@rpath/libhv.dylib" "@loader_path/libhv.dylib" "${target_dir}/lib/libhttp${SHARED_LIB_EXT}" 2>/dev/null || true
+    elif command -v patchelf &>/dev/null; then
+      patchelf --set-rpath '$ORIGIN' "${target_dir}/lib/libhttp${SHARED_LIB_EXT}"
+    fi
   fi
 
   # Copy stdlib .alc modules (A-Lang source-based builtin modules)
@@ -243,10 +270,10 @@ collect_to_dir "${OUTPUT_DIR}" "yes"
 # Collect to agent/lama/.al/
 collect_to_dir "${AGENT_DIR}" "yes"
 
-if [ -f "${BUILD_DIR}/lib/libhv.so" ]; then
-  echo "  (libhv.so included)"
+if [ -f "${BUILD_DIR}/lib/libhv${SHARED_LIB_EXT}" ]; then
+  echo "  (libhv${SHARED_LIB_EXT} included)"
 else
-  echo "  Warning: libhv.so not found in build tree, skipping copy" >&2
+  echo "  Warning: libhv${SHARED_LIB_EXT} not found in build tree, skipping copy" >&2
 fi
 
 echo "=============================="

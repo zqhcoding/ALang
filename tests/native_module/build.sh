@@ -1,21 +1,34 @@
 #!/bin/bash
-# Build the test native module (.so) for A-Lang
+# Build the test native module for A-Lang
 # Usage: bash build.sh
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 ALANG_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 API_DIR="$ALANG_ROOT/lang/api"
 
-echo "Building test_native_mod.so..."
+# Platform detection
+OS_TYPE="linux"
+case "$(uname -s)" in
+    Darwin) OS_TYPE="macos" ;;
+    Linux)  OS_TYPE="linux" ;;
+    *)      echo "Unsupported OS: $(uname -s)"; exit 1 ;;
+esac
 
-g++ -shared -fPIC -o "$SCRIPT_DIR/test_native_mod.so" \
+SHARED_LIB_EXT=".so"
+if [ "$OS_TYPE" = "macos" ]; then
+    SHARED_LIB_EXT=".dylib"
+fi
+
+echo "Building test_native_mod${SHARED_LIB_EXT}..."
+
+c++ -shared -fPIC -o "$SCRIPT_DIR/test_native_mod${SHARED_LIB_EXT}" \
     "$SCRIPT_DIR/test_native_mod.cc" \
     -I"$API_DIR" \
     -Wall -Werror
 
 if [ $? -eq 0 ]; then
-  echo "Success: $SCRIPT_DIR/test_native_mod.so"
+  echo "Success: $SCRIPT_DIR/test_native_mod${SHARED_LIB_EXT}"
 else
-  echo "Failed to build test_native_mod.so"
+  echo "Failed to build test_native_mod${SHARED_LIB_EXT}"
   exit 1
 fi

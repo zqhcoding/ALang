@@ -19,7 +19,11 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#ifdef _WIN32
+#include <windows.h>
+#else
 #include <dlfcn.h>
+#endif
 #include <functional>
 #include <numeric>
 #include <string_view>
@@ -104,7 +108,11 @@ VM::~VM() {
   currentVmForJit_ = nullptr;
   for (auto &[name, entry] : nativeModuleCache_) {
     if (entry.dlopenHandle != nullptr) {
+#ifdef _WIN32
+      FreeLibrary(static_cast<HMODULE>(entry.dlopenHandle));
+#else
       dlclose(entry.dlopenHandle);
+#endif
     }
     delete entry.api;
   }
@@ -10424,15 +10432,36 @@ void VM::InstImportNativeModule(ssize_t offset) {
     }
   }
 
-  // Find .so file path via ModuleLoader
-  std::string soPath = nativeModuleLoader_.FindNativeModuleFile(moduleName, filename_);
-  if (soPath.empty()) {
+  // Find native module file via ModuleLoader
+  std::string libPath = nativeModuleLoader_.FindNativeModuleFile(moduleName, filename_);
+  if (libPath.empty()) {
     throw RuntimeError("error: cannot find native module '" + moduleName + "'", GetCurrentFileName(),
                        GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 
-  // dlopen the .so file
-  void *handle = dlopen(soPath.c_str(), RTLD_LAZY);
+  // Load the shared library
+#ifdef _WIN32
+  void *handle = static_cast<void *>(LoadLibraryA(libPath.c_str()));
+  if (handle == nullptr) {
+    DWORD err = GetLastError();
+    LPSTR msgBuf = nullptr;
+    FormatMessageA(FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM,
+                   nullptr, err, 0, reinterpret_cast<LPSTR>(&msgBuf), 0, nullptr);
+    std::string errMsg = msgBuf ? msgBuf : "unknown error";
+    LocalFree(msgBuf);
+    throw RuntimeError("error: failed to load native module '" + moduleName + "': " + errMsg,
+                       GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+
+  // Find LangModuleInit symbol
+  auto initFunc = reinterpret_cast<int (*)(LangModuleApi *)>(GetProcAddress(static_cast<HMODULE>(handle), "LangModuleInit"));
+  if (initFunc == nullptr) {
+    FreeLibrary(static_cast<HMODULE>(handle));
+    throw RuntimeError("error: native module '" + moduleName + "' missing LangModuleInit entry point",
+                       GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+#else
+  void *handle = dlopen(libPath.c_str(), RTLD_LAZY);
   if (handle == nullptr) {
     throw RuntimeError("error: failed to load native module '" + moduleName + "': " + std::string(dlerror()),
                        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
@@ -10445,6 +10474,7 @@ void VM::InstImportNativeModule(ssize_t offset) {
     throw RuntimeError("error: native module '" + moduleName + "' missing LangModuleInit entry point",
                        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
+#endif
 
   // Create namespace Object
   GcGuard _g;
@@ -10460,7 +10490,11 @@ void VM::InstImportNativeModule(ssize_t offset) {
   int initResult = initFunc(api);
   if (initResult != 0) {
     delete api;
+#ifdef _WIN32
+    FreeLibrary(static_cast<HMODULE>(handle));
+#else
     dlclose(handle);
+#endif
     throw RuntimeError("error: native module '" + moduleName + "' init failed with code: " + std::to_string(initResult),
                        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
@@ -10472,7 +10506,7 @@ void VM::InstImportNativeModule(ssize_t offset) {
   entry.api = api;
   nativeModuleCache_[moduleName] = entry;
 
-  LOG_OUT << "Loaded native module: " << moduleName << " from " << soPath;
+  LOG_OUT << "Loaded native module: " << moduleName << " from " << libPath;
 
   // Push namespace onto stack
   CurrentStack().emplace_back(Slot::MakeObject(namespaceObj));

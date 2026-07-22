@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Build Commands
 
-Build the project:
+### Linux & macOS
 ```bash
 bash build.sh                 # Full build (release mode)
 bash build.sh -D              # Debug build
@@ -13,15 +13,64 @@ bash build.sh -d lexer,parser # Enable debug logging for specific modules
 bash build.sh -r              # Enable RUN_TENSOR feature
 ```
 
-Run the compiled executable:
-```bash
-./build/lang/alang lang/sample/fibonacci_20.al
-./build/lang/alang lang/sample/llm_sample.al
+### Windows
+```powershell
+.\build.ps1                   # Full build (release mode)
+.\build.ps1 -D                # Debug build
+.\build.ps1 -i                # Incremental build
+.\build.ps1 -d lexer,parser   # Enable debug logging
+.\build.ps1 -r                # Enable RUN_TENSOR feature
 ```
 
-Run Python tests:
+### Run tests
+
+Linux & macOS:
 ```bash
-PYTHONPATH=build/py:py/python python py/python/check_api.py
+bash tests/run.sh             # Two rounds (cache create + cache load)
+bash tests/run.sh --single    # Single round
+bash tests/run.sh --spec      # Include SPEC validation tests
+```
+
+Windows:
+```powershell
+.\tests\run.ps1               # Two rounds
+.\tests\run.ps1 -single       # Single round
+.\tests\run.ps1 -spec         # Include SPEC validation tests (requires bash/WSL)
+```
+
+### Run benchmarks
+
+Linux & macOS:
+```bash
+bash benchmark/run.sh                     # All languages
+bash benchmark/run.sh --al-only --c-only  # A-Lang + C only
+bash benchmark/run.sh --al-only           # A-Lang only
+```
+
+Windows (A-Lang only, no C reference):
+```powershell
+.\benchmark\run.ps1
+```
+
+### Run the compiled executable
+```bash
+./output/bin/al lang/sample/fibonacci_20.al   # Linux/macOS
+./output/bin/alang lang/sample/llm_sample.al  # Linux (via symlink)
+```
+
+Windows:
+```powershell
+.\output\bin\al.exe lang/sample/fibonacci_20.al
+.\output\bin\alang.exe lang/sample/llm_sample.al
+```
+
+### Run Python tests
+```bash
+PYTHONPATH=build/py:py/python python py/python/check_api.py   # Linux/macOS
+```
+
+```powershell
+$env:PYTHONPATH="build\py;py\python"; python py/python/check_api.py  # Windows
 ```
 
 ## Code Style
@@ -468,13 +517,40 @@ The http module uses libhv with OpenSSL enabled (`WITH_OPENSSL=ON`). HTTPS reque
 
 ## Note: Use `output/bin/al` for Testing, Not `build/lang/al`
 
-The build script copies the final binary and native `.so` modules to `output/`:
-- `output/bin/al` — the runnable binary (searches `output/lib/` for native modules)
-- `output/lib/libre.so`, `output/lib/libsocket.so`, `output/lib/libhttp.so`, etc. — native modules
+The build script copies the final binary and native modules to `output/`:
+- `output/bin/al` (or `output/bin/al.exe` on Windows) — the runnable binary
+- `output/lib/libre.so` (Linux), `output/lib/libre.dylib` (macOS), `output/lib/libre.dll` (Windows)
 
-Always use `./output/bin/al` when running tests or scripts. The intermediate `build/lang/al` won't
-find native modules because `build/lib/` only contains `libhv.so` (the native modules are in
-`build/modules/<name>/lib<name>.so` which is not a search path).
+Always use `./output/bin/al` (or `.\output\bin\al.exe` on Windows) when running tests or scripts.
+
+## Cross-Platform Support
+
+### Shared Library Extension
+The native module loader (`module_loader.cc`) and build script (`build.sh`/`build.ps1`) handle
+platform-specific shared library extensions:
+- Linux: `.so`
+- macOS: `.dylib`
+- Windows: `.dll`
+
+### Native Module Loading
+`vm.cc` uses platform-specific dynamic loading:
+- Linux/macOS: `dlopen`/`dlsym`/`dlclose`
+- Windows: `LoadLibrary`/`GetProcAddress`/`FreeLibrary`
+
+### macOS Shell Scripts
+The `.sh` scripts auto-detect macOS and adapt:
+- Compiler: `gcc`/`g++` → `cc`/`c++`
+- ASan: `LD_PRELOAD` → `DYLD_INSERT_LIBRARIES`
+- RPATH: `patchelf` + `$ORIGIN` → `install_name_tool` + `@loader_path`
+- `nproc` → `sysctl -n hw.logicalcpu`
+- `timeout` → `gtimeout` (from `brew install coreutils`) or Perl fallback
+
+### Windows PowerShell Scripts
+Separate `.ps1` scripts are provided for native Windows builds using MSVC + cmake:
+- `build.ps1` — build with MSVC
+- `tests/run.ps1` — run test suite
+- `benchmark/run.ps1` — A-Lang only benchmarks
+- `tests/native_module/build.ps1` — build native test module with MSVC/MinGW
 
 ## Test Execution Rules
 

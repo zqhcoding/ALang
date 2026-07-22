@@ -8,6 +8,39 @@
 #   Other options are passed directly to alang.
 set -e
 
+# Platform detection
+OS_TYPE="linux"
+case "$(uname -s)" in
+    Darwin) OS_TYPE="macos" ;;
+    Linux)  OS_TYPE="linux" ;;
+    *)      echo "Unsupported OS: $(uname -s)"; exit 1 ;;
+esac
+
+# Portable nproc
+if [ "$OS_TYPE" = "macos" ]; then
+    NPROC=$(sysctl -n hw.logicalcpu 2>/dev/null || echo 1)
+else
+    NPROC=$(nproc 2>/dev/null || echo 1)
+fi
+
+# Portable timeout
+if command -v gtimeout &>/dev/null; then
+    TIMEOUT_CMD="gtimeout"
+elif command -v timeout &>/dev/null; then
+    TIMEOUT_CMD="timeout"
+else
+    TIMEOUT_CMD=""
+fi
+timeout_run() {
+    local sec="$1"
+    shift
+    if [ -n "$TIMEOUT_CMD" ]; then
+        $TIMEOUT_CMD "$sec" "$@"
+    else
+        "$@"
+    fi
+}
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 # Find project root (tests directory is at project root level)
@@ -65,7 +98,7 @@ run_test_round() {
             if [ "$category" = "native" ]; then
                 echo "  Building native class plugins ..."
                 mkdir -p "$SCRIPT_DIR/native/build"
-                (cd "$SCRIPT_DIR/native/build" && cmake "$SCRIPT_DIR/native" -DCMAKE_BUILD_TYPE=Release && make -j$(nproc)) 2>&1 | tail -3
+                (cd "$SCRIPT_DIR/native/build" && cmake "$SCRIPT_DIR/native" -DCMAKE_BUILD_TYPE=Release && make -j$NPROC) 2>&1 | tail -3
                 native_env="ALANG_NATIVE_CLASS_PATH=$SCRIPT_DIR/native"
             fi
 
@@ -89,7 +122,7 @@ run_test_round() {
                         # Use timeout to prevent hanging on I/O-blocked coroutines.
                         # Temporarily disable set -e to safely capture exit code.
                         set +e
-                        timeout 30 env $native_env $ALANG_BIN $all_opts "$test_file" > /tmp/al_test_out.$$ 2>&1
+                        timeout_run 30 env $native_env $ALANG_BIN $all_opts "$test_file" > /tmp/al_test_out.$$ 2>&1
                         exit_code=$?
                         set -e
                         if [ $exit_code -eq 124 ]; then
@@ -143,7 +176,7 @@ run_test_round() {
                         # Standard pass/fail test
                         # timeout prevents hanging on I/O-blocked coroutines
                         # No stdin redirect: test behavior matches standalone execution
-                        if timeout 30 env $native_env $ALANG_BIN $all_opts "$test_file" > /dev/null 2>&1; then
+                        if timeout_run 30 env $native_env $ALANG_BIN $all_opts "$test_file" > /dev/null 2>&1; then
                             echo "✓ PASS"
                             passed_tests=$((passed_tests + 1))
                         else
@@ -188,7 +221,7 @@ run_test_round() {
                 continue
             fi
             vm_dir="$PROJECT_ROOT/lang/c/vm"
-            g++ -std=c++17 -O2 -o "$ut_bin" $test_srcs "$vm_dir"/event_loop.cc -I "$vm_dir" -lpthread 2>&1
+            c++ -std=c++17 -O2 -o "$ut_bin" $test_srcs "$vm_dir"/event_loop.cc -I "$vm_dir" -lpthread 2>&1
             if [ $? -ne 0 ]; then
                 echo "    ✗ Build failed for $ut_name"
                 failed_tests+=("ut/$ut_name")
@@ -196,7 +229,7 @@ run_test_round() {
                 continue
             fi
             echo "  Running $ut_name ..."
-            if timeout 10 "$ut_bin" > /dev/null 2>&1; then
+            if timeout_run 10 "$ut_bin" > /dev/null 2>&1; then
                 echo "    ✓ PASS"
                 ut_passed=$((ut_passed + 1))
             else

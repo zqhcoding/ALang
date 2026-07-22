@@ -11,6 +11,32 @@
 #   bash benchmark/run.sh --c-only                # Run C only
 set -e
 
+# Platform detection
+OS_TYPE="linux"
+case "$(uname -s)" in
+    Darwin) OS_TYPE="macos" ;;
+    Linux)  OS_TYPE="linux" ;;
+    *)      echo "Unsupported OS: $(uname -s)"; exit 1 ;;
+esac
+
+# Portable timeout
+if command -v gtimeout &>/dev/null; then
+    TIMEOUT_CMD="gtimeout"
+elif command -v timeout &>/dev/null; then
+    TIMEOUT_CMD="timeout"
+else
+    TIMEOUT_CMD=""
+fi
+timeout_run() {
+    local sec="$1"
+    shift
+    if [ -n "$TIMEOUT_CMD" ]; then
+        $TIMEOUT_CMD "$sec" "$@"
+    else
+        "$@"
+    fi
+}
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(dirname "$SCRIPT_DIR")"
 ALANG_BIN="$PROJECT_ROOT/output/bin/al"
@@ -92,8 +118,8 @@ compile_native() {
     for bench in "${ALL_BENCHES[@]}"; do
         subdir="${bench%%/*}"
         name="${bench#*/}"
-        gcc -O3 -o "$BUILD_TMPDIR/${subdir}_${name}_c" "$SCRIPT_DIR/$subdir/${name}.c"
-        g++ -O3 -o "$BUILD_TMPDIR/${subdir}_${name}_cpp" "$SCRIPT_DIR/$subdir/${name}.cpp"
+        cc -O3 -o "$BUILD_TMPDIR/${subdir}_${name}_c" "$SCRIPT_DIR/$subdir/${name}.c"
+        c++ -O3 -o "$BUILD_TMPDIR/${subdir}_${name}_cpp" "$SCRIPT_DIR/$subdir/${name}.cpp"
     done
     echo "Done."
 }
@@ -150,12 +176,12 @@ run_bench() {
     local times=""
 
     for i in $(seq 1 $WARMUP); do
-        timeout $timeout_sec $PIN_CMD $cmd > /dev/null 2>&1 || true
+        timeout_run $timeout_sec $PIN_CMD $cmd > /dev/null 2>&1 || true
     done
 
     for i in $(seq 1 $RUNS); do
         TIMEFORMAT='%R'
-        local elapsed=$( { time timeout $timeout_sec $PIN_CMD $cmd > /dev/null 2>&1; } 2>&1 )
+        local elapsed=$( { time timeout_run $timeout_sec $PIN_CMD $cmd > /dev/null 2>&1; } 2>&1 )
         local ms_int=$( echo "$elapsed * 1000" | bc | cut -d. -f1 )
         times="$times $ms_int"
     done
@@ -264,14 +290,14 @@ if $RUN_ALL; then
   for bench in "${ALL_BENCHES[@]}"; do
       tout=$( get_timeout "$bench" )
       ref_cmd=$( get_cmd "$bench" "C" )
-      ref=$( timeout $tout $PIN_CMD $ref_cmd 2>/dev/null )
+      ref=$( timeout_run $tout $PIN_CMD $ref_cmd 2>/dev/null )
       echo "  $bench (C reference): $ref"
 
       for lang in "C++" "Java" "Go" "Python" "TS+Bun" "A-Lang"; do
           [ "$lang" = "Java" ] && [ "$JAVA_AVAILABLE" != "true" ] && continue
           [ "$lang" = "Go" ] && [ "$GO_AVAILABLE" != "true" ] && continue
           cmd=$( get_cmd "$bench" "$lang" )
-          output=$( timeout $tout $PIN_CMD $cmd 2>/dev/null )
+          output=$( timeout_run $tout $PIN_CMD $cmd 2>/dev/null )
 
           if [ -z "$output" ]; then
               echo "    ✗ $bench/$lang: no output (timeout or execution error)"
@@ -315,11 +341,11 @@ elif $AL_ONLY && $C_ONLY; then
   for bench in "${ALL_BENCHES[@]}"; do
       tout=$( get_timeout "$bench" )
       ref_cmd=$( get_cmd "$bench" "C" )
-      ref=$( timeout $tout $PIN_CMD $ref_cmd 2>/dev/null )
+      ref=$( timeout_run $tout $PIN_CMD $ref_cmd 2>/dev/null )
       echo "  $bench (C reference): $ref"
 
       cmd=$( get_cmd "$bench" "A-Lang" )
-      output=$( timeout $tout $PIN_CMD $cmd 2>/dev/null )
+      output=$( timeout_run $tout $PIN_CMD $cmd 2>/dev/null )
 
       if [ -z "$output" ]; then
           echo "    ✗ $bench/A-Lang: no output (timeout or execution error)"

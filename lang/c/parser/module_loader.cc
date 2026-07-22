@@ -234,8 +234,16 @@ std::string ModuleLoader::FindAlcModuleFile(const std::string &moduleName, const
 }
 
 std::string ModuleLoader::FindNativeModuleFile(const std::string &moduleName, const std::string &currentFile) {
-  // Try both <name>.so and lib<name>.so patterns
-  std::string patterns[] = {"lib" + moduleName + ".so", moduleName + ".so"};
+  // Platform-specific shared library extension
+#ifdef _WIN32
+  const char *kLibExt = ".dll";
+#elif defined(__APPLE__)
+  const char *kLibExt = ".dylib";
+#else
+  const char *kLibExt = ".so";
+#endif
+  // Try both lib<name>.<ext> and <name>.<ext> patterns
+  std::string patterns[] = {"lib" + moduleName + kLibExt, moduleName + kLibExt};
 
   for (const auto &moduleFile : patterns) {
     // Search relative to current file's directory
