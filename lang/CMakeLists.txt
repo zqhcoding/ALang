@@ -3,19 +3,25 @@
 message("-- CMAKE_CURRENT_SOURCE_DIR: ${CMAKE_CURRENT_SOURCE_DIR}")
 message("-- PROJECT_SOURCE_DIR: ${PROJECT_SOURCE_DIR}")
 
-# Build Debug
-if("${DEBUG}" STREQUAL "on")
-set(CMAKE_BUILD_TYPE "Debug")
-else()
-set(CMAKE_BUILD_TYPE "Release")
-endif()
-message("-- CMAKE_BUILD_TYPE: ${CMAKE_BUILD_TYPE}")
+if(NOT MSVC)
+  if("${DEBUG}" STREQUAL "on")
+  set(CMAKE_BUILD_TYPE "Debug")
+  else()
+  set(CMAKE_BUILD_TYPE "Release")
+  endif()
+  message("-- CMAKE_BUILD_TYPE: ${CMAKE_BUILD_TYPE}")
 
-set(CMAKE_CXX_FLAGS_DEBUG "$ENV{CXXFLAGS} -O0 -Wall -g2 -ggdb")
-set(CMAKE_CXX_FLAGS_RELEASE "$ENV{CXXFLAGS} -O3 -Wall -Werror")
-set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fvisibility=hidden")
-# Set PIC option
-set(CMAKE_POSITION_INDEPENDENT_CODE ON)  # add_compile_options(-fPIC)
+  set(CMAKE_CXX_FLAGS_DEBUG "$ENV{CXXFLAGS} -O0 -Wall -g2 -ggdb")
+  set(CMAKE_CXX_FLAGS_RELEASE "$ENV{CXXFLAGS} -O3 -Wall -Werror")
+  set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fvisibility=hidden")
+else()
+  set(CMAKE_CXX_FLAGS_DEBUG "$ENV{CXXFLAGS} /Od /W3 /Zi /Zc:preprocessor /DNOMINMAX")
+  set(CMAKE_CXX_FLAGS_RELEASE "$ENV{CXXFLAGS} /O2 /W3 /Zc:preprocessor /DNOMINMAX /wd4819 /wd4996 /wd4146 /wd4101 /wd4267 /wd4244 /wd4018 /wd4068")
+  set(CMAKE_CXX_STANDARD 20)
+endif()
+
+# Set PIC option (needed for shared libs, no-op on MSVC)
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
 # Include directories - use CMAKE_CURRENT_SOURCE_DIR for lang-specific paths
 include_directories(${PROJECT_SOURCE_DIR}/lang)
@@ -30,7 +36,10 @@ add_subdirectory(c)
 add_subdirectory(ir)
 add_subdirectory(rt)
 
-set(ALANG_OBJ lexer_obj parser_obj pass_obj compiler_obj vm_obj tensor_obj runtime_obj ops_obj ir_pass_obj native_obj dl jit_obj)
+set(ALANG_OBJ lexer_obj parser_obj pass_obj compiler_obj vm_obj tensor_obj runtime_obj ops_obj ir_pass_obj native_obj jit_obj)
+if(NOT WIN32)
+  list(APPEND ALANG_OBJ dl)
+endif()
 
 # Create alang execution file
 add_executable(al cli/main.cc cli/options.cc)
@@ -43,4 +52,4 @@ endif()
 
 # Create shared library. target_compile_options(lang PRIVATE -fPIC)
 add_library(lang SHARED api/c_api.cc)
-target_link_libraries(lang ${ALANG_OBJ})
+target_link_libraries(lang PRIVATE ${ALANG_OBJ})

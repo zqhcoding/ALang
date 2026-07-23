@@ -19,7 +19,12 @@
 #include <cstdlib>
 #include <filesystem>
 #include <sstream>
+#ifdef _WIN32
+#include <windows.h>
+#include <direct.h>
+#else
 #include <unistd.h>
+#endif
 #include <climits>
 
 #include "common/common.h"
@@ -47,6 +52,15 @@ ModuleLoader::ModuleLoader() {
   // Layout: bin/alang + lib/libsocket.so  → binary_dir/../lib/
   // Works for both system install (/usr/local/bin/alang → /usr/local/lib/)
   // and standalone (./output/bin/alang → ./output/lib/)
+#ifdef _WIN32
+  char selfPath[MAX_PATH];
+  DWORD len = GetModuleFileNameA(NULL, selfPath, sizeof(selfPath) - 1);
+  if (len > 0) {
+    selfPath[len] = '\0';
+    fs::path binDir = fs::path(selfPath).parent_path();
+    importPaths_.push_back((binDir / ".." / "lib").lexically_normal().string());
+  }
+#else
   char selfPath[PATH_MAX];
   ssize_t len = readlink("/proc/self/exe", selfPath, sizeof(selfPath) - 1);
   if (len > 0) {
@@ -54,6 +68,7 @@ ModuleLoader::ModuleLoader() {
     fs::path binDir = fs::path(selfPath).parent_path();
     importPaths_.push_back((binDir / ".." / "lib").lexically_normal().string());
   }
+#endif
 
   // Add system path for native modules
   importPaths_.push_back("/usr/lib/alang");
@@ -63,12 +78,21 @@ void ModuleLoader::SetEntryDirectory(const std::string &entryDir) {
   if (!entryDir.empty()) {
     std::string canonical = fs::weakly_canonical(entryDir).string();
     if (canonical.empty() || canonical == "." || !fs::is_directory(canonical)) {
+#ifdef _WIN32
+      char cwdBuf[MAX_PATH];
+      if (_getcwd(cwdBuf, sizeof(cwdBuf)) != nullptr) {
+        canonical = cwdBuf;
+      } else {
+        return;
+      }
+#else
       char cwdBuf[PATH_MAX];
       if (getcwd(cwdBuf, sizeof(cwdBuf)) != nullptr) {
         canonical = cwdBuf;
       } else {
         return;
       }
+#endif
     }
     entryDirectory_ = canonical;
     // Remove any previously set entry directory from importPaths_

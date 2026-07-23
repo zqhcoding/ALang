@@ -17,6 +17,7 @@
 #ifndef __PARSER_COMPILER_COMPILER_H__
 #define __PARSER_COMPILER_COMPILER_H__
 
+#include "common/platform.h"
 #include <algorithm>
 #include <list>
 #include <memory>

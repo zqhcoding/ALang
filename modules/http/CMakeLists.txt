@@ -1,11 +1,13 @@
 message("-- CMAKE_CURRENT_SOURCE_DIR: ${CMAKE_CURRENT_SOURCE_DIR}")
 
-if("${DEBUG}" STREQUAL "on")
-  set(CMAKE_BUILD_TYPE "Debug")
-else()
-  set(CMAKE_BUILD_TYPE "Release")
+if(NOT MSVC)
+  if("${DEBUG}" STREQUAL "on")
+    set(CMAKE_BUILD_TYPE "Debug")
+  else()
+    set(CMAKE_BUILD_TYPE "Release")
+  endif()
+  message("-- CMAKE_BUILD_TYPE: ${CMAKE_BUILD_TYPE}")
 endif()
-message("-- CMAKE_BUILD_TYPE: ${CMAKE_BUILD_TYPE}")
 
 if(MSVC)
   set(CMAKE_CXX_FLAGS_DEBUG "$ENV{CXXFLAGS} /Od /W3 /Zi")
@@ -59,7 +61,11 @@ endif()
 
 foreach(tgt hv hv_static)
   if(TARGET ${tgt})
-    target_compile_options(${tgt} PRIVATE -Wno-error)
+    if(MSVC)
+      target_compile_options(${tgt} PRIVATE /WX-)
+    else()
+      target_compile_options(${tgt} PRIVATE -Wno-error)
+    endif()
   endif()
 endforeach()
 
@@ -81,3 +87,10 @@ set_target_properties(http PROPERTIES
   BUILD_RPATH "${LIBHV_BINARY_DIR}/lib"
   INSTALL_RPATH "\$ORIGIN"
 )
+
+if(MSVC)
+  set_target_properties(http PROPERTIES
+    BUILD_RPATH ""
+    INSTALL_RPATH ""
+  )
+endif()

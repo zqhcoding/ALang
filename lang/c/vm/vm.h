@@ -17,6 +17,7 @@
 #ifndef __VM_VM_H__
 #define __VM_VM_H__
 
+#include "common/platform.h"
 #include <deque>
 #ifndef _WIN32
 #include <dlfcn.h>

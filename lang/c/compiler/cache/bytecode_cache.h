@@ -17,6 +17,7 @@
 #ifndef __CACHE_BYTECODE_CACHE_H__
 #define __CACHE_BYTECODE_CACHE_H__
 
+#include "common/platform.h"
 #include <array>
 #include <cstdint>
 #include <fstream>

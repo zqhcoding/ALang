@@ -21,6 +21,9 @@
 #include <cmath>
 #ifdef _WIN32
 #include <windows.h>
+#include <io.h>
+#define read _read
+#define STDIN_FILENO 0
 #else
 #include <dlfcn.h>
 #endif
@@ -46,6 +49,7 @@
 #include <termios.h>
 #include <unistd.h>
 #include <sys/select.h>
+#endif  // !_WIN32
 
 namespace lang {
 namespace native {
@@ -140,8 +144,6 @@ VM::~VM() {
 }  // namespace vm
 }  // namespace lang
 
-#endif
-
 namespace lang {
 namespace vm {
 
@@ -179,6 +181,12 @@ inline bool EnableDummyRun() {
 
 namespace {
 // Raw-mode UTF-8-aware line editor (POSIX only; Windows falls back).
+#ifdef _WIN32
+#define ALANG_LIKELY(x) (x)
+#else
+#define ALANG_LIKELY(x) __builtin_expect(!!(x), 0)
+#endif
+
 #if !defined(_WIN32)
 struct termios g_oldTio;
 bool g_rawMode = false;
@@ -208,6 +216,42 @@ int ReadByte() {
   unsigned char c;
   int n = read(STDIN_FILENO, &c, 1);
   return n <= 0 ? -1 : static_cast<int>(c);
+}
+
+#else  // _WIN32
+#include <io.h>
+#include <conio.h>
+
+static HANDLE g_hConsole = INVALID_HANDLE_VALUE;
+static DWORD g_oldConsoleMode = 0;
+bool g_rawMode = false;
+
+void EnableRaw() {
+  if (g_rawMode) {
+    return;
+  }
+  g_hConsole = GetStdHandle(STD_INPUT_HANDLE);
+  if (g_hConsole != INVALID_HANDLE_VALUE) {
+    GetConsoleMode(g_hConsole, &g_oldConsoleMode);
+    DWORD rawMode = g_oldConsoleMode & ~(ENABLE_LINE_INPUT | ENABLE_ECHO_INPUT);
+    SetConsoleMode(g_hConsole, rawMode);
+  }
+  g_rawMode = true;
+}
+
+void DisableRaw() {
+  if (!g_rawMode) {
+    return;
+  }
+  if (g_hConsole != INVALID_HANDLE_VALUE) {
+    SetConsoleMode(g_hConsole, g_oldConsoleMode);
+  }
+  g_rawMode = false;
+}
+
+int ReadByte() {
+  int c = _getch();
+  return c;
 }
 
 #endif  // !_WIN32
@@ -7095,7 +7139,7 @@ void VM::InstLoadAttr(ssize_t offset) {
   const auto &objSlot = CurrentStack().back();
 
   // Fast path: .len attribute — handle immediately for all supported types
-  if (__builtin_expect(attrName == "len", false)) {
+  if (ALANG_LIKELY(attrName == "len")) {
     if (objSlot.IsString()) {
       Slot lenSlot = Slot::Int(
         objSlot.GetString()->c_str() == nullptr ? 0 : static_cast<ssize_t>(strlen(objSlot.GetString()->c_str())));

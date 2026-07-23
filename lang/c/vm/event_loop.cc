@@ -514,7 +514,7 @@ void RunEventLoop(EventLoop *loop) {
       nfds++;
     }
 
-    int n = WSAPoll(pollfds, (ULONG)nfds, timeoutMs);
+    int n = WSAPoll(pollfds.data(), (ULONG)nfds, timeoutMs);
     if (n < 0) {
       int err = WSAGetLastError();
       if (err == WSAEINTR) continue;

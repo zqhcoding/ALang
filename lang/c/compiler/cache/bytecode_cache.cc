@@ -66,11 +66,23 @@ std::string BytecodeCache::GetCachePath(const std::string &moduleName, const std
   // (e.g., "tests/../agent/events.al" vs "agent/events.al") produce the same
   // cache path for the same physical file.
   std::string normSource = std::filesystem::weakly_canonical(sourceFile).string();
+#ifdef _WIN32
+  std::replace(normSource.begin(), normSource.end(), '\\', '/');
+#endif
+
+  // Also normalize moduleName for consistent path separators
+  std::string normModuleName = moduleName;
+#ifdef _WIN32
+  std::replace(normModuleName.begin(), normModuleName.end(), '\\', '/');
+#endif
 
   // Determine base directory for cache storage
   std::string cacheBase;
   if (!baseDir.empty()) {
     cacheBase = std::filesystem::weakly_canonical(baseDir).string();
+#ifdef _WIN32
+    std::replace(cacheBase.begin(), cacheBase.end(), '\\', '/');
+#endif
   } else {
     // Fallback: use sourceFile's parent directory as cache base
     cacheBase = normSource;
@@ -103,6 +115,9 @@ std::string BytecodeCache::GetCachePath(const std::string &moduleName, const std
     // This happens for stdlib modules that are in a different directory tree
     // Walk up from sourceDir to find a relative path
     std::string rel = std::filesystem::relative(sourceDir, cacheBase).string();
+#ifdef _WIN32
+    std::replace(rel.begin(), rel.end(), '\\', '/');
+#endif
     if (rel == ".." || rel.substr(0, 3) == "../" ||
         rel.find("/../") != std::string::npos ||
         (rel.size() > 3 && rel.substr(rel.size() - 3) == "/..")) {
@@ -122,8 +137,8 @@ std::string BytecodeCache::GetCachePath(const std::string &moduleName, const std
   }
 
   // Module basename (last segment after /)
-  std::string moduleBasename = moduleName;
-  size_t moduleSlash = moduleName.find_last_of('/');
+  std::string moduleBasename = normModuleName;
+  size_t moduleSlash = normModuleName.find_last_of('/');
   if (moduleSlash != std::string::npos) {
     moduleBasename = moduleName.substr(moduleSlash + 1);
   }

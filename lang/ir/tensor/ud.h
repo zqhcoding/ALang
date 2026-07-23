@@ -17,6 +17,7 @@
 #ifndef __TENSOR_UD_H__
 #define __TENSOR_UD_H__
 
+#include "common/platform.h"
 #include <utility>
 #include <list>
 #include <unordered_map>

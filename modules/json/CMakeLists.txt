@@ -4,12 +4,14 @@
 
 message("-- CMAKE_CURRENT_SOURCE_DIR: ${CMAKE_CURRENT_SOURCE_DIR}")
 
-if("${DEBUG}" STREQUAL "on")
-  set(CMAKE_BUILD_TYPE "Debug")
-else()
-  set(CMAKE_BUILD_TYPE "Release")
+if(NOT MSVC)
+  if("${DEBUG}" STREQUAL "on")
+    set(CMAKE_BUILD_TYPE "Debug")
+  else()
+    set(CMAKE_BUILD_TYPE "Release")
+  endif()
+  message("-- CMAKE_BUILD_TYPE: ${CMAKE_BUILD_TYPE}")
 endif()
-message("-- CMAKE_BUILD_TYPE: ${CMAKE_BUILD_TYPE}")
 
 if(MSVC)
   set(CMAKE_CXX_FLAGS_DEBUG "$ENV{CXXFLAGS} /Od /W3 /Zi")
@@ -25,7 +27,7 @@ check_debug_log_out()
 include_directories(${PROJECT_SOURCE_DIR}/lang/api)
 include_directories(${CMAKE_CURRENT_SOURCE_DIR})
 
-# Prepare cJSON module â€” persistent cache pattern (same as PCRE2/libhv)
+# Prepare cJSON module â€?persistent cache pattern (same as PCRE2/libhv)
 set(CJSON_SRC_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cjson-src")
 
 if(EXISTS ${CJSON_SRC_PATH})

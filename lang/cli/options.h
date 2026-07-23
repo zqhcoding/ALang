@@ -17,9 +17,14 @@
 #ifndef __CLI_OPTIONS_H__
 #define __CLI_OPTIONS_H__
 
-#include <argp.h>
 #include <string>
 #include <vector>
+#ifndef _WIN32
+#include <argp.h>
+#else
+#include <cstring>
+#include <iostream>
+#endif
 
 struct arguments {
   const char *scriptFile;

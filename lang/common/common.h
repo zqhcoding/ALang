@@ -17,6 +17,14 @@
 #ifndef __COMMON_COMMON_H__
 #define __COMMON_COMMON_H__
 
+#ifdef _WIN32
+#include <BaseTsd.h>
+typedef SSIZE_T ssize_t;
+#ifndef __attribute__
+#define __attribute__(x)
+#endif
+#endif
+
 #include <codecvt>
 #include <cstring>
 #include <fstream>

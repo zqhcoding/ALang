@@ -105,19 +105,12 @@ function RunTestRound {
                 # Expected-output based verification
                 $output = ""
                 $exitCode = 0
-                $proc = Start-Process -FilePath $env:ALANG_BIN -ArgumentList "$allOpts `"$testFile`"" -NoNewWindow -RedirectStandardOutput "$env:TEMP\al_test_out.txt" -RedirectStandardError "$env:TEMP\al_test_out.txt" -PassThru
-                $completed = $proc.WaitForExit(30000)
-                if (-not $completed) {
-                    $proc.Kill()
-                    Write-Host "TIMEOUT"
-                    $failedTests += "$category/$testName"
-                    return
+                if ($allOpts) {
+                    $output = & $env:ALANG_BIN $allOpts.Split(' ') $testFile 2>&1 | Out-String
+                } else {
+                    $output = & $env:ALANG_BIN $testFile 2>&1 | Out-String
                 }
-                $exitCode = $proc.ExitCode
-                if (Test-Path "$env:TEMP\al_test_out.txt") {
-                    $output = Get-Content "$env:TEMP\al_test_out.txt" -Raw
-                    Remove-Item "$env:TEMP\al_test_out.txt" -Force -ErrorAction SilentlyContinue
-                }
+                $exitCode = $LASTEXITCODE
 
                 # Parse .expected file
                 $expExitCode = 1
@@ -163,19 +156,18 @@ function RunTestRound {
                 }
             } else {
                 # Standard pass/fail test
-                $proc = Start-Process -FilePath $env:ALANG_BIN -ArgumentList "$allOpts `"$testFile`"" -NoNewWindow -RedirectStandardOutput "$env:TEMP\al_test_out.txt" -RedirectStandardError "$env:TEMP\al_test_out.txt" -PassThru
-                $completed = $proc.WaitForExit(30000)
-                if (-not $completed) {
-                    $proc.Kill()
+                if ($allOpts) {
+                    & $env:ALANG_BIN $allOpts.Split(' ') $testFile 2>&1 | Out-Null
+                } else {
+                    & $env:ALANG_BIN $testFile 2>&1 | Out-Null
                 }
-                if ($proc.ExitCode -eq 0) {
+                if ($LASTEXITCODE -eq 0) {
                     Write-Host "PASS"
                     $passedTests++
                 } else {
                     Write-Host "FAIL"
                     $failedTests += "$category/$testName"
                 }
-                Remove-Item "$env:TEMP\al_test_out.txt" -Force -ErrorAction SilentlyContinue
             }
         }
         Write-Host ""

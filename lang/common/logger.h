@@ -49,7 +49,11 @@ class Cerr {
 static inline std::string GetTime() {
   auto t = time(0);
   tm lt;
+#ifdef _WIN32
+  localtime_s(&lt, &t);
+#else
   localtime_r(&t, &lt);
+#endif
   std::stringstream ss;
   ss << (lt.tm_year + 1900) << '-' << (lt.tm_mon + 1) << '-' << std::setfill('0') << std::setw(2) << lt.tm_mday << ' '
      << std::setw(2) << lt.tm_hour << ':' << std::setw(2) << lt.tm_min << ':' << std::setw(2) << lt.tm_sec;

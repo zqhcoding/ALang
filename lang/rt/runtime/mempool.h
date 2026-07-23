@@ -19,6 +19,7 @@
 
 #include <cstdlib>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <unordered_map>
 #include <unordered_set>
@@ -31,13 +32,13 @@
 namespace lang {
 namespace runtime {
 using tensor::ALTensor;
-constexpr size_t MAX_MEM_SIZE = 1024 * 1024 * 1024 * 4UL;
+constexpr size_t MAX_MEM_SIZE = size_t(1024) * 1024 * 1024 * 4;
 using memoryFreeFunc = std::function<void(void *)>;
 
 class MemoryPool {
  public:
-  MemoryPool() : freeFunc_(std::free) {}
-  ~MemoryPool() = default;
+  MemoryPool() : freeFunc_(std::free), memPool_(static_cast<unsigned char *>(std::malloc(MAX_MEM_SIZE))) {}
+  ~MemoryPool() { std::free(memPool_); }
 
   void Reset() { memUsed = 0; }
 
@@ -49,7 +50,7 @@ class MemoryPool {
     auto newSize = memUsed + size;
     CHECK_IF_FAIL(newSize < MAX_MEM_SIZE);
 
-    void *ptr = memPool + memUsed;
+    void *ptr = memPool_ + memUsed;
     memUsed = newSize;
 
     return ptr;
@@ -59,7 +60,7 @@ class MemoryPool {
 
  private:
   size_t memUsed{0};
-  u_char memPool[MAX_MEM_SIZE];
+  unsigned char *memPool_{nullptr};
   std::mutex allocMutex_;
   memoryFreeFunc freeFunc_;
 };

@@ -114,7 +114,7 @@ ALTensor **NewALTensorList(DAContext *context, size_t len) {
   CHECK_IF_NULL(context->memPool);
   CHECK_IF_FAIL(len > 0);
 
-  size_t tensorListSize = sizeof(ALTensor *[len]);
+  size_t tensorListSize = len * sizeof(ALTensor *);
   auto newSize = context->memUsed + tensorListSize;
   CHECK_IF_FAIL(newSize < context->memSize);
 
@@ -123,7 +123,7 @@ ALTensor **NewALTensorList(DAContext *context, size_t len) {
   for (size_t i = 0; i < len; ++i) {
     tensorList[i] = NewALTensor(context);
   }
-  LOG_OUT << "Create ALTensorList " << tensorList << ", size: " << sizeof(ALTensor *[len]) << ", for DAContext "
+  LOG_OUT << "Create ALTensorList " << tensorList << ", size: " << (len * sizeof(ALTensor *)) << ", for DAContext "
           << context;
   return tensorList;
 }

@@ -1,7 +1,11 @@
 #include "jit/trace_compiler.h"
 #include "jit/jit_runtime.h"
 #include "vm/vm.h"
+#ifndef _WIN32
 #include <sys/mman.h>
+#else
+#include <windows.h>
+#endif
 #include <cstring>
 #include <cstdlib>
 #include <cstdio>
@@ -134,10 +138,17 @@ uint8_t *TraceCompiler::Compile() {
   }
 
   size_t nativeCodeSize = nativeCode_.size();
+#ifdef _WIN32
+  void *mem = VirtualAlloc(nullptr, nativeCodeSize, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+  if (mem == nullptr) {
+    return nullptr;
+  }
+#else
   void *mem = mmap(nullptr, nativeCodeSize, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
   if (mem == MAP_FAILED) {
     return nullptr;
   }
+#endif
   memcpy(mem, nativeCode_.data(), nativeCodeSize);
 
   trace_.nativeCode = static_cast<uint8_t *>(mem);

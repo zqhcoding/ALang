@@ -100,7 +100,11 @@ class GcAllocator {
     MaybeTrim();
   }
 
-  void Trim() { ::malloc_trim(0); }
+  void Trim() {
+#ifndef _WIN32
+    ::malloc_trim(0);
+#endif
+  }
 
  private:
   int opCount_{0};
@@ -108,7 +112,9 @@ class GcAllocator {
   void MaybeTrim() {
     if (++opCount_ >= kTrimInterval) {
       opCount_ = 0;
+#ifndef _WIN32
       ::malloc_trim(0);
+#endif
     }
   }
 };

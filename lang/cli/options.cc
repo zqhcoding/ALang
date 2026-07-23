@@ -23,10 +23,215 @@
 #ifndef LANG_VERSION
 #error "LANG_VERSION not defined. Set it via cmake -DLANG_VERSION=<version> in build.sh"
 #endif
-const char *argp_program_version = "Λ-Lang " LANG_VERSION;
-const char *argp_program_bug_address = "<zqhcoder@gmail.com>";
+static const char *program_version = "\xce\x9b-Lang " LANG_VERSION;
 
-static char doc[] = "Λ-Lang -- a program to compile and run Λ-Lang codes.";
+static bool ShortOptionTakesArg(char c) { return c == 'r' || c == 'o' || c == 'O' || c == 'b' || c == 'j'; }
+
+static bool LongOptionTakesArg(const char *name) {
+  return strcmp(name, "run") == 0 || strcmp(name, "interpret") == 0 || strcmp(name, "output") == 0 ||
+         strcmp(name, "code") == 0 || strcmp(name, "bytecode-cache") == 0 || strcmp(name, "jit") == 0 ||
+         strcmp(name, "bundle-output") == 0;
+}
+
+static int FindArgBoundary(int argc, char **argv) {
+  for (int i = 1; i < argc; ++i) {
+    if (strcmp(argv[i], "--") == 0) {
+      return i;
+    }
+
+    if (argv[i][0] == '-' && argv[i][1] == '-') {
+      if (argv[i][2] != '\0') {
+        const char *eqPos = strchr(argv[i], '=');
+        if (eqPos != nullptr) {
+          continue;
+        }
+        std::string nameOnly = std::string(argv[i] + 2);
+        if (LongOptionTakesArg(nameOnly.c_str()) && i + 1 < argc) {
+          ++i;
+        }
+      }
+      continue;
+    }
+
+    if (argv[i][0] == '-' && argv[i][1] != '-' && argv[i][1] != '\0') {
+      bool hasInlineArg = (argv[i][2] != '\0');
+      if (!hasInlineArg) {
+        bool anyTakesArg = false;
+        for (size_t j = 1; argv[i][j] != '\0'; ++j) {
+          if (ShortOptionTakesArg(argv[i][j])) {
+            anyTakesArg = true;
+            break;
+          }
+        }
+        if (anyTakesArg && i + 1 < argc) {
+          ++i;
+        }
+      }
+      continue;
+    }
+
+    return i + 1;
+  }
+
+  return argc;
+}
+
+#ifdef _WIN32
+
+static void PrintUsage() {
+  std::cerr << "Usage: alang [OPTIONS] [*.al or 'code string'] [-- script-options...]" << std::endl;
+  std::cerr << "  -v, --verbose     Print verbose output (tokens, AST, bytecode)" << std::endl;
+  std::cerr << "  -s, --silent      Don't print compile output" << std::endl;
+  std::cerr << "  -l, --lex         Print lexer tokens" << std::endl;
+  std::cerr << "  -p, --parse       Print parser AST" << std::endl;
+  std::cerr << "  -c, --compile     Print compiler bytecode" << std::endl;
+  std::cerr << "  -t, --timing      Print phase timing" << std::endl;
+  std::cerr << "  -r, --run[=disable]  Interpret code (default: enabled)" << std::endl;
+  std::cerr << "  -o, --output FILE Output bytecode to FILE" << std::endl;
+  std::cerr << "  --code CODE       Execute code string" << std::endl;
+  std::cerr << "  -b, --bytecode-cache[=disable]  Enable module bytecode cache" << std::endl;
+  std::cerr << "  -j, --jit[=disable]  Enable JIT compilation" << std::endl;
+  std::cerr << "  --jit-dump        Dump JIT compiled machine code to stderr" << std::endl;
+  std::cerr << "  -f, --from-cache  Run from .alc bytecode cache" << std::endl;
+  std::cerr << "  -B, --bundle      Create .alb bundle directory" << std::endl;
+  std::cerr << "  --bundle-output DIR  Output bundle directory path" << std::endl;
+  std::cerr << "  -V, --version     Show program version" << std::endl;
+}
+
+static bool ParseOptionWin(struct arguments *arguments, const char *key, const char *arg) {
+  if (strcmp(key, "verbose") == 0 || strcmp(key, "v") == 0) {
+    arguments->lex = true;
+    arguments->parse = true;
+    arguments->compile = true;
+  } else if (strcmp(key, "silent") == 0 || strcmp(key, "s") == 0) {
+    arguments->silent = true;
+  } else if (strcmp(key, "lex") == 0 || strcmp(key, "l") == 0) {
+    arguments->lex = true;
+  } else if (strcmp(key, "parse") == 0 || strcmp(key, "p") == 0) {
+    arguments->parse = true;
+  } else if (strcmp(key, "compile") == 0 || strcmp(key, "c") == 0) {
+    arguments->compile = true;
+  } else if (strcmp(key, "timing") == 0 || strcmp(key, "t") == 0) {
+    arguments->timing = true;
+  } else if (strcmp(key, "run") == 0 || strcmp(key, "r") == 0) {
+    arguments->interpret = (arg && (strcmp(arg, "disable") == 0 || strcmp(arg, "0") == 0)) ? false : true;
+  } else if (strcmp(key, "interpret") == 0) {
+    arguments->interpret = (arg && (strcmp(arg, "disable") == 0 || strcmp(arg, "0") == 0)) ? false : true;
+  } else if (strcmp(key, "output") == 0 || strcmp(key, "o") == 0) {
+    arguments->output = arg;
+  } else if (strcmp(key, "code") == 0) {
+    arguments->codeString = arg;
+  } else if (strcmp(key, "bytecode-cache") == 0 || strcmp(key, "b") == 0) {
+    arguments->bytecodeCache = (arg && (strcmp(arg, "disable") == 0 || strcmp(arg, "0") == 0)) ? false : true;
+  } else if (strcmp(key, "jit") == 0 || strcmp(key, "j") == 0) {
+    arguments->jitEnabled = (arg && (strcmp(arg, "disable") == 0 || strcmp(arg, "0") == 0)) ? false : true;
+  } else if (strcmp(key, "jit-dump") == 0) {
+    arguments->jitDump = true;
+  } else if (strcmp(key, "from-cache") == 0 || strcmp(key, "f") == 0) {
+    arguments->fromCache = true;
+  } else if (strcmp(key, "bundle") == 0 || strcmp(key, "B") == 0) {
+    arguments->createBundle = true;
+    arguments->interpret = false;
+  } else if (strcmp(key, "bundle-output") == 0) {
+    arguments->bundleOutput = arg;
+  } else if (strcmp(key, "version") == 0 || strcmp(key, "V") == 0) {
+    std::cout << program_version << std::endl;
+    exit(0);
+  } else {
+    return false;
+  }
+  return true;
+}
+
+static struct arguments GetOptionsWin(int argc, char **argv) {
+  struct arguments arguments = {};
+  arguments.scriptFile = "?";
+  arguments.lex = false;
+  arguments.parse = false;
+  arguments.compile = false;
+  arguments.silent = false;
+  arguments.interpret = true;
+  arguments.timing = false;
+  arguments.output = "?";
+  arguments.codeString = nullptr;
+  arguments.bytecodeCache = true;
+  arguments.fromCache = false;
+  arguments.createBundle = false;
+  arguments.bundleOutput = nullptr;
+  arguments.jitEnabled = true;
+  arguments.jitDump = false;
+
+  int boundary = FindArgBoundary(argc, argv);
+
+  int scriptArgStart = boundary;
+  if (boundary < argc && strcmp(argv[boundary], "--") == 0) {
+    scriptArgStart = boundary + 1;
+  }
+  for (int i = scriptArgStart; i < argc; ++i) {
+    arguments.scriptOpts.push_back(argv[i]);
+  }
+
+  int argCount = boundary;
+  for (int i = 1; i < argCount; ++i) {
+    const char *arg = argv[i];
+    if (arg[0] != '-') {
+      if (arguments.scriptFile[0] == '?' && arguments.codeString == nullptr) {
+        if (strstr(arg, ".al") != nullptr || strstr(arg, ".alb") != nullptr) {
+          arguments.scriptFile = arg;
+        } else {
+          arguments.codeString = arg;
+        }
+      }
+      continue;
+    }
+
+    if (arg[1] == '-') {
+      if (arg[2] == '\0') continue;
+      const char *eqPos = strchr(arg + 2, '=');
+      std::string longName;
+      const char *longArg = nullptr;
+      if (eqPos) {
+        longName = std::string(arg + 2, eqPos - (arg + 2));
+        longArg = eqPos + 1;
+      } else {
+        longName = std::string(arg + 2);
+        if (LongOptionTakesArg(longName.c_str()) && i + 1 < argCount) {
+          longArg = argv[++i];
+        }
+      }
+      if (!ParseOptionWin(&arguments, longName.c_str(), longArg)) {
+        PrintUsage();
+        exit(1);
+      }
+    } else {
+      for (size_t j = 1; arg[j] != '\0'; ++j) {
+        char key[2] = {arg[j], '\0'};
+        const char *shortArg = nullptr;
+        if (ShortOptionTakesArg(arg[j])) {
+          if (arg[j + 1] != '\0') {
+            shortArg = &arg[j + 1];
+          } else if (i + 1 < argCount) {
+            shortArg = argv[++i];
+          }
+        }
+        if (!ParseOptionWin(&arguments, key, shortArg)) {
+          PrintUsage();
+          exit(1);
+        }
+        if (ShortOptionTakesArg(arg[j]) && arg[j + 1] != '\0') break;
+      }
+    }
+  }
+
+  return arguments;
+}
+
+#else
+
+static const char *argp_program_version = program_version;
+static const char *argp_program_bug_address = "<zqhcoder@gmail.com>";
+
+static char doc[] = "\xce\x9b-Lang -- a program to compile and run \xce\x9b-Lang codes.";
 static char args_doc[] = "[*.al or 'code string'] [-- script-options...]";
 
 static struct argp_option options[] = {
@@ -148,58 +353,12 @@ static error_t ParseOption(int key, char *arg, struct argp_state *state) {
 
 static struct argp argp = {options, ParseOption, args_doc, doc};
 
-static bool ShortOptionTakesArg(char c) { return c == 'r' || c == 'o' || c == 'O' || c == 'b' || c == 'j'; }
-
-static bool LongOptionTakesArg(const char *name) {
-  return strcmp(name, "run") == 0 || strcmp(name, "interpret") == 0 || strcmp(name, "output") == 0 ||
-         strcmp(name, "code") == 0 || strcmp(name, "bytecode-cache") == 0 || strcmp(name, "jit") == 0 ||
-         strcmp(name, "bundle-output") == 0;
-}
-
-static int FindArgBoundary(int argc, char **argv) {
-  for (int i = 1; i < argc; ++i) {
-    if (strcmp(argv[i], "--") == 0) {
-      return i;
-    }
-
-    if (argv[i][0] == '-' && argv[i][1] == '-') {
-      if (argv[i][2] != '\0') {
-        const char *eqPos = strchr(argv[i], '=');
-        if (eqPos != nullptr) {
-          continue;
-        }
-        std::string nameOnly = std::string(argv[i] + 2);
-        if (LongOptionTakesArg(nameOnly.c_str()) && i + 1 < argc) {
-          ++i;
-        }
-      }
-      continue;
-    }
-
-    if (argv[i][0] == '-' && argv[i][1] != '-' && argv[i][1] != '\0') {
-      bool hasInlineArg = (argv[i][2] != '\0');
-      if (!hasInlineArg) {
-        bool anyTakesArg = false;
-        for (size_t j = 1; argv[i][j] != '\0'; ++j) {
-          if (ShortOptionTakesArg(argv[i][j])) {
-            anyTakesArg = true;
-            break;
-          }
-        }
-        if (anyTakesArg && i + 1 < argc) {
-          ++i;
-        }
-      }
-      continue;
-    }
-
-    return i + 1;
-  }
-
-  return argc;
-}
+#endif
 
 struct arguments GetOptions(int argc, char **argv) {
+#ifdef _WIN32
+  return GetOptionsWin(argc, argv);
+#else
   struct arguments arguments = {0};
 
   arguments.scriptFile = "?";
@@ -236,4 +395,5 @@ struct arguments GetOptions(int argc, char **argv) {
 
   argp_parse(&argp, static_cast<int>(interpArgv.size()) - 1, interpArgv.data(), 0, 0, &arguments);
   return arguments;
+#endif
 }

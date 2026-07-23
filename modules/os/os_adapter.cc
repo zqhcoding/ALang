@@ -8,6 +8,9 @@
 #include <string>
 #ifdef _WIN32
 #include <windows.h>
+#include <direct.h>
+#define getcwd _getcwd
+#define chdir _chdir
 #else
 #include <unistd.h>
 #include <sys/utsname.h>

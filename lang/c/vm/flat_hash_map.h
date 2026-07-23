@@ -224,7 +224,7 @@ class FlatHashMap {
       }
       idx = (idx + 1) & mask_;
     }
-    Rehash(std::max(buckets_.size() * 2, kInitialCapacity));
+    Rehash((std::max)(buckets_.size() * 2, kInitialCapacity));
     return DoInsert(key, value);
   }
 
@@ -248,7 +248,7 @@ class FlatHashMap {
       }
       idx = (idx + 1) & mask_;
     }
-    Rehash(std::max(buckets_.size() * 2, kInitialCapacity));
+    Rehash((std::max)(buckets_.size() * 2, kInitialCapacity));
     return DoInsert(key, std::move(value));
   }
 
@@ -460,7 +460,7 @@ class FlatHashSet {
       if (Equal()(b.key, key)) return false;
       idx = (idx + 1) & mask_;
     }
-    Rehash(std::max(buckets_.size() * 2, kInitialCapacity));
+    Rehash((std::max)(buckets_.size() * 2, kInitialCapacity));
     return DoInsert(key);
   }
 

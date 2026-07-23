@@ -3,12 +3,14 @@
 
 message("-- CMAKE_CURRENT_SOURCE_DIR: ${CMAKE_CURRENT_SOURCE_DIR}")
 
-if("${DEBUG}" STREQUAL "on")
-  set(CMAKE_BUILD_TYPE "Debug")
-else()
-  set(CMAKE_BUILD_TYPE "Release")
+if(NOT MSVC)
+  if("${DEBUG}" STREQUAL "on")
+    set(CMAKE_BUILD_TYPE "Debug")
+  else()
+    set(CMAKE_BUILD_TYPE "Release")
+  endif()
+  message("-- CMAKE_BUILD_TYPE: ${CMAKE_BUILD_TYPE}")
 endif()
-message("-- CMAKE_BUILD_TYPE: ${CMAKE_BUILD_TYPE}")
 
 if(MSVC)
   add_definitions(-D_CRT_SECURE_NO_WARNINGS)

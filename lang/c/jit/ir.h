@@ -1,10 +1,15 @@
 #ifndef __JIT_IR_H__
 #define __JIT_IR_H__
 
+#include "common/platform.h"
 #include <cstdint>
 #include <vector>
 #include <string>
+#ifndef _WIN32
 #include <sys/mman.h>
+#else
+#include <windows.h>
+#endif
 
 namespace lang {
 namespace jit {
@@ -173,7 +178,11 @@ struct Trace {
 
   ~Trace() {
     if (nativeCode != nullptr && nativeCodeSize > 0) {
+#ifdef _WIN32
+      VirtualFree(nativeCode, 0, MEM_RELEASE);
+#else
       munmap(nativeCode, nativeCodeSize);
+#endif
     }
     nativeCode = nullptr;
   }
