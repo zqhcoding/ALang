@@ -286,5 +286,8 @@ if ($runMode -eq "double") {
     }
 } else {
     $result = RunTestRound "A-Lang Test Suite" ""
+    if ($result.Failed.Count -gt 0) {
+        exit 1
+    }
     exit 0
 }

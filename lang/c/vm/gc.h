@@ -18,7 +18,9 @@
 #define __GC_GC_H__
 
 #include <cstdlib>
+#ifdef __linux__
 #include <malloc.h>
+#endif
 #include <cstring>
 #include <string>
 #include <unordered_map>
@@ -101,7 +103,7 @@ class GcAllocator {
   }
 
   void Trim() {
-#ifndef _WIN32
+#ifdef __linux__
     ::malloc_trim(0);
 #endif
   }
@@ -112,7 +114,7 @@ class GcAllocator {
   void MaybeTrim() {
     if (++opCount_ >= kTrimInterval) {
       opCount_ = 0;
-#ifndef _WIN32
+#ifdef __linux__
       ::malloc_trim(0);
 #endif
     }

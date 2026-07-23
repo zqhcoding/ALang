@@ -114,7 +114,12 @@ try {
         # (pcre2 third-party test targets may fail due to /WX)
         $targets = @("al", "lang", "_py", "socket", "http", "re", "math", "fs", "time", "os", "json", "sys", "debug")
         foreach ($t in $targets) {
-            cmake --build . --config $buildType --target $t 2>&1 | Out-Null
+            $buildOutput = cmake --build . --config $buildType --target $t 2>&1 | Out-String
+            if ($LASTEXITCODE -ne 0) {
+                Write-Host "  FAILED: $t"
+                Write-Host $buildOutput
+                throw "Build failed for target: $t"
+            }
         }
         # Verify critical targets
         $alPath = Join-Path $buildDir "lang\$buildType\al.exe"
@@ -159,9 +164,16 @@ if (Test-Path $stdlibDir) {
 
         $moduleDirs = Get-ChildItem "$buildDir\modules\*" -Directory
         foreach ($modDir in $moduleDirs) {
-            $dlls = Get-ChildItem "$modDir\*.dll" -ErrorAction SilentlyContinue
-            foreach ($dll in $dlls) {
-                Copy-Item $dll.FullName $stdlibNativeDir\
+            $dllPaths = @(
+                "$modDir\*.dll",
+                "$modDir\$buildType\*.dll",
+                "$modDir\Release\*.dll"
+            )
+            foreach ($dllPath in $dllPaths) {
+                $dlls = Get-ChildItem $dllPath -ErrorAction SilentlyContinue
+                foreach ($dll in $dlls) {
+                    Copy-Item $dll.FullName $stdlibNativeDir\
+                }
             }
         }
 
@@ -242,7 +254,7 @@ foreach ($targetDir in $targetDirs) {
     }
 
     # Copy native modules
-    $modules = @("socket", "http", "re", "math", "fs", "time", "os", "json", "pty", "sys", "debug")
+    $modules = @("socket", "http", "re", "math", "fs", "time", "os", "json", "sys", "debug")
     foreach ($mod in $modules) {
         # On MSVC: $mod.dll (no lib prefix); On Linux: lib$mod.so
         $candidates = @(
