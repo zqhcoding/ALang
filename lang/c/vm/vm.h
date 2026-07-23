@@ -636,6 +636,23 @@ struct SlotEqual {
 struct Array {
   GcHeader header;  // GC header (MUST be first field)
   std::vector<Slot> elements;
+  std::vector<int64_t> intElements;
+  bool intMode{true};
+
+  void FlushIntElements() {
+    if (!intMode) {
+      return;
+    }
+    elements.reserve(intElements.size());
+    for (int64_t v : intElements) {
+      elements.emplace_back(Slot::Int(v));
+    }
+    intElements.clear();
+    intElements.shrink_to_fit();
+    intMode = false;
+  }
+
+  size_t Len() const { return intMode ? intElements.size() : elements.size(); }
 };
 
 // Dict: hash table storage with heterogeneous Slot keys (preserves type)

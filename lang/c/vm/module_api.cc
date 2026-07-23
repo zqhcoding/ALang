@@ -341,7 +341,16 @@ static void ApiListAppend(LangModuleApi *api, LangSlot *list, LangSlot elem) {
     return;
   }
   Slot vmElem = ConvertAlangSlotToVmSlot(vm, elem);
-  obj->arrayData->elements.emplace_back(std::move(vmElem));
+  if (obj->arrayData->intMode) {
+    if (vmElem.IsInt()) {
+      obj->arrayData->intElements.push_back(vmElem.GetInt());
+    } else {
+      obj->arrayData->FlushIntElements();
+      obj->arrayData->elements.emplace_back(std::move(vmElem));
+    }
+  } else {
+    obj->arrayData->elements.emplace_back(std::move(vmElem));
+  }
 }
 
 static void ApiDictPut(LangModuleApi *api, LangSlot *dict, LangSlot key, LangSlot val) {
@@ -483,20 +492,43 @@ static void ApiListIter(LangModuleApi *api, LangSlot *list,
     return;
   }
   auto *vm = static_cast<VM *>(api->vm);
-  for (auto &elem : obj->arrayData->elements) {
-    LangSlot langElem = ConvertVmSlotToAlangSlot(vm, elem);
-    int cbRet = callback(api, &langElem, userCtx);
-    if (langElem.type == LANG_SLOT_STRING && langElem.value.strVal) {
-      s_langSlotOwnedStrings.erase(langElem.value.strVal);
-      if (s_freedLangResources.find(langElem.value.strVal) == s_freedLangResources.end()) {
-        free((void *)langElem.value.strVal);
+  if (obj->arrayData->intMode) {
+    for (auto &elemVal : obj->arrayData->intElements) {
+      Slot elem = Slot::Int(elemVal);
+      LangSlot langElem = ConvertVmSlotToAlangSlot(vm, elem);
+      int cbRet = callback(api, &langElem, userCtx);
+      if (langElem.type == LANG_SLOT_STRING && langElem.value.strVal) {
+        s_langSlotOwnedStrings.erase(langElem.value.strVal);
+        if (s_freedLangResources.find(langElem.value.strVal) == s_freedLangResources.end()) {
+          free((void *)langElem.value.strVal);
+        }
+      } else if (langElem.type == LANG_SLOT_OBJECT && langElem.value.objVal) {
+        if (s_freedLangResources.find(langElem.value.objVal) == s_freedLangResources.end()) {
+          GcUnref(reinterpret_cast<GcHeader *>(langElem.value.objVal));
+        }
       }
-    } else if (langElem.type == LANG_SLOT_OBJECT && langElem.value.objVal) {
-      if (s_freedLangResources.find(langElem.value.objVal) == s_freedLangResources.end()) {
-        GcUnref(reinterpret_cast<GcHeader *>(langElem.value.objVal));
+      if (cbRet != 0) {
+        break;
       }
     }
-    if (cbRet != 0) break;
+  } else {
+    for (auto &elem : obj->arrayData->elements) {
+      LangSlot langElem = ConvertVmSlotToAlangSlot(vm, elem);
+      int cbRet = callback(api, &langElem, userCtx);
+      if (langElem.type == LANG_SLOT_STRING && langElem.value.strVal) {
+        s_langSlotOwnedStrings.erase(langElem.value.strVal);
+        if (s_freedLangResources.find(langElem.value.strVal) == s_freedLangResources.end()) {
+          free((void *)langElem.value.strVal);
+        }
+      } else if (langElem.type == LANG_SLOT_OBJECT && langElem.value.objVal) {
+        if (s_freedLangResources.find(langElem.value.objVal) == s_freedLangResources.end()) {
+          GcUnref(reinterpret_cast<GcHeader *>(langElem.value.objVal));
+        }
+      }
+      if (cbRet != 0) {
+        break;
+      }
+    }
   }
 }
 
@@ -523,7 +555,9 @@ static void ApiSetIter(LangModuleApi *api, LangSlot *set,
         GcUnref(reinterpret_cast<GcHeader *>(langElem.value.objVal));
       }
     }
-    if (cbRet != 0) break;
+    if (cbRet != 0) {
+      break;
+    }
   }
 }
 
