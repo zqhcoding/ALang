@@ -285,10 +285,14 @@ struct Slot {
   }
 
  private:
-  void SlotDestroySlow();
-  void SlotCopySlow();
-  void SlotAssignSlow(uint64_t newData);
-  void SlotMoveAssignSlow(uint64_t newData);
+  // NOTE: SlotDestroySlow/SlotCopySlow/SlotAssignSlow/SlotMoveAssignSlow are
+  // defined inline below (after GcRef/GcUnref and CallableExt declarations are
+  // visible) so that the hot-path Slot copy/destroy inlined at every call site
+  // avoids the out-of-line call overhead measured by perf (~10% of cycles).
+  inline void SlotDestroySlow();
+  inline void SlotCopySlow();
+  inline void SlotAssignSlow(uint64_t newData);
+  inline void SlotMoveAssignSlow(uint64_t newData);
 
  public:
   // ──────────── type classification (hot-path helpers) ─────────────────
@@ -541,6 +545,107 @@ struct Slot {
     return s;
   }
 };
+
+// ─────────────────────────────────────────────────────────────────────
+// Inline definitions of Slot lifecycle slow paths.
+//
+// These are defined inline (rather than out-of-line in vm.cc) so that the
+// hot-path ~Slot() / Slot(const Slot&) / operator= inlined at every call
+// site can fully inline the GcRef/GcUnref calls without paying the
+// out-of-line call overhead measured by perf at ~10% of total cycles.
+// ─────────────────────────────────────────────────────────────────────
+
+inline void Slot::SlotDestroySlow() {
+  uint64_t data = data_;
+  uint64_t tag = data & kTopMask;
+  switch (tag) {
+    case kTagObject:
+    case kTagString:
+    case kTagTypeType:
+    case kTagCoro:
+    case kTagException: {
+      auto *h = reinterpret_cast<GcHeader *>(data & kPtrMask);
+      if (h) {
+        GcUnref(h);
+      }
+      break;
+    }
+    case kTagFunction:
+    case kTagGraph:
+    case kTagClass: {
+      auto *c = reinterpret_cast<CallableExt *>(data & kPtrMask);
+      if (c) {
+        c->release();
+      }
+      break;
+    }
+    case kTagNativeFunc: {
+      auto *f = reinterpret_cast<NativeFuncExt *>(data & kPtrMask);
+      if (f) {
+        f->release();
+      }
+      break;
+    }
+    default:
+      break;
+  }
+}
+
+inline void Slot::SlotCopySlow() {
+  uint64_t data = data_;
+  uint64_t tag = data & kTopMask;
+  switch (tag) {
+    case kTagObject:
+    case kTagString:
+    case kTagTypeType:
+    case kTagCoro:
+    case kTagException: {
+      auto *h = reinterpret_cast<GcHeader *>(data & kPtrMask);
+      if (h) {
+        GcRef(h);
+      }
+      break;
+    }
+    case kTagFunction:
+    case kTagGraph:
+    case kTagClass: {
+      auto *c = reinterpret_cast<CallableExt *>(data & kPtrMask);
+      if (c) {
+        c->retain();
+      }
+      break;
+    }
+    case kTagNativeFunc: {
+      auto *f = reinterpret_cast<NativeFuncExt *>(data & kPtrMask);
+      if (f) {
+        f->retain();
+      }
+      break;
+    }
+    default:
+      break;
+  }
+}
+
+inline void Slot::SlotAssignSlow(uint64_t newData) {
+  uint64_t oldTag = data_ & kTopMask;
+  if (!IsStorelessTag(oldTag)) {
+    SlotDestroySlow();
+  }
+  data_ = newData;
+  uint64_t newTag = newData & kTopMask;
+  if (!IsStorelessTag(newTag)) {
+    SlotCopySlow();
+  }
+}
+
+inline void Slot::SlotMoveAssignSlow(uint64_t newData) {
+  uint64_t oldTag = data_ & kTopMask;
+  if (!IsStorelessTag(oldTag)) {
+    SlotDestroySlow();
+  }
+  data_ = newData;
+}
 
 // ========== Coroutine types ==========
 
