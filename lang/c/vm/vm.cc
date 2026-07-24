@@ -692,9 +692,9 @@ COMPARE_OP(>)                            // NOLINT(whitespace/operators)
     ssize_t compareOp = offset >> 32;                                                                                 \
     ssize_t jumpTarget = offset & 0xFFFFFFFFLL;                                                                       \
     Slot rhs = std::move(CurrentStack().Back());                                                                      \
-    CurrentStack().PopBack();                                                                                        \
+    CurrentStack().PopBack();                                                                                         \
     Slot lhs = std::move(CurrentStack().Back());                                                                      \
-    CurrentStack().PopBack();                                                                                        \
+    CurrentStack().PopBack();                                                                                         \
     bool res;                                                                                                         \
     if (lhs.IsInt() && rhs.IsInt()) {                                                                                 \
       const auto lhsVal = lhs.GetInt();                                                                               \
@@ -8625,12 +8625,15 @@ callmethodimm_fallback:
         const auto &methodCode = codes_[methodCodeIndex];
         // Copy args from caller stack before PushFrame (which may resize frameStack_)
         Slot thisSlot = objSlot;
-        std::vector<Slot> argSlots;
-        argSlots.reserve(argsSize);
+        Slot argSlotsBuf[8];
+        Slot *argSlots = argSlotsBuf;
+        if (argsSize > 8) {
+          argSlots = new Slot[argsSize];
+        }
         {
           auto &cs = CurrentStack();
           for (size_t i = 0; i < argsSize; ++i) {
-            argSlots.push_back(*(cs.rbegin() + argsSize - 1 - i));
+            argSlots[i] = *(cs.rbegin() + argsSize - 1 - i);
           }
           for (size_t i = 0; i < argsSize + 1; ++i) cs.PopBack();
         }
@@ -8643,6 +8646,9 @@ callmethodimm_fallback:
         frame_->vars[0] = thisSlot;
         for (size_t i = 0; i < argsSize; ++i) {
           frame_->vars[i + 1] = std::move(argSlots[i]);
+        }
+        if (argsSize > 8) {
+          delete[] argSlots;
         }
         size_t paramsSize = methodCode.argNames.size();
         for (size_t i = argsSize + 1; i < paramsSize; ++i) {
@@ -10164,7 +10170,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
             if (index < 0 || index >= strLen) {
               goto do_LoadSubscript;
             }
-            CurrentStack().PopBack();      // pop index
+            CurrentStack().PopBack();       // pop index
             CurrentStack().Back().~Slot();  // destruct old string slot
             new (&CurrentStack().Back()) Slot(Slot::String(InternChar(strPtr[static_cast<size_t>(index)])));
           } else if (entitySlot.IsObject() && entitySlot.GetPtr() != nullptr) {
@@ -10179,7 +10185,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
               if (idx < 0 || idx >= listLen) {
                 goto do_LoadSubscript;
               }
-              CurrentStack().PopBack();      // pop index
+              CurrentStack().PopBack();       // pop index
               CurrentStack().Back().~Slot();  // destruct old entity slot
               new (&CurrentStack().Back()) Slot(Slot::Int(arr->intElements[static_cast<size_t>(idx)]));
             } else {
