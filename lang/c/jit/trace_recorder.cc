@@ -295,11 +295,11 @@ bool TraceRecorder::RecordArithLocal(ssize_t offset, IrOpcode intOp, IrOpcode fl
 
 bool TraceRecorder::RecordStoreAttrImm(ssize_t offset) {
   size_t flatIdx = static_cast<size_t>(offset);
-  if (vm_.CurrentStack().size() < 2) {
+  if (vm_.CurrentStack().Size() < 2) {
     Abort();
     return false;
   }
-  const auto &objSlot = vm_.CurrentStack().back();
+  const auto &objSlot = vm_.CurrentStack().Back();
   const auto &valueSlot = *(vm_.CurrentStack().rbegin() + 1);
   if (objSlot.Type() != lang::vm::SlotObject || objSlot.GetObject() == nullptr) {
     Abort();
@@ -1150,7 +1150,7 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
         Abort();
         return false;
       }
-      const auto &indexSlot = vm_.CurrentStack().back();
+      const auto &indexSlot = vm_.CurrentStack().Back();
       const auto &entitySlot = *(vm_.CurrentStack().rbegin() + 1);
       if (entitySlot.Type() != lang::vm::SlotObject || entitySlot.GetObject() == nullptr) {
         Abort();
@@ -1202,11 +1202,11 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
     }
 
     case Inst_LoadAttr: {
-      if (vm_.CurrentStack().empty()) {
+      if (vm_.CurrentStack().Empty()) {
         Abort();
         return false;
       }
-      const auto &objSlot = vm_.CurrentStack().back();
+      const auto &objSlot = vm_.CurrentStack().Back();
       if (objSlot.Type() != lang::vm::SlotObject || objSlot.GetObject() == nullptr) {
         Abort();
         return false;
@@ -1248,11 +1248,11 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
     }
 
     case Inst_LoadAttrImm: {
-      if (vm_.CurrentStack().empty()) {
+      if (vm_.CurrentStack().Empty()) {
         Abort();
         return false;
       }
-      const auto &objSlot = vm_.CurrentStack().back();
+      const auto &objSlot = vm_.CurrentStack().Back();
       if (objSlot.Type() != lang::vm::SlotObject || objSlot.GetObject() == nullptr) {
         Abort();
         return false;

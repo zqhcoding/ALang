@@ -122,7 +122,7 @@ VM::~VM() {
   }
   nativeModuleCache_.clear();
   for (auto &f : frameStack_) {
-    f.slots.clear();
+    f.slots.Clear();
     f.vars.clear();
     f.names.reset();
     f.savedVars.reset();
@@ -584,7 +584,7 @@ bool VM::CallCode(size_t codeIndex, size_t argsSize, Object *moduleObject, Upval
 
   if (argsSize > 0) {  // Has arguments.
     // Move all arguments from caller stack into callee names map.
-    auto argStartIndex = callerStack.size() - argsSize;
+    auto argStartIndex = callerStack.Size() - argsSize;
     for (size_t i = 0; i < argsSize; ++i) {
       const auto &arg = callerStack[argStartIndex + i];
 
@@ -595,7 +595,7 @@ bool VM::CallCode(size_t codeIndex, size_t argsSize, Object *moduleObject, Upval
               << ", the same as StoreLocal.";
       frame_->vars[i] = std::move(arg);  // The argument name must be at the front.
     }
-    callerStack.resize(argStartIndex);
+    callerStack.Resize(argStartIndex);
   }
 
   // Append default parameters for omitted arguments.
@@ -691,10 +691,10 @@ COMPARE_OP(>)                            // NOLINT(whitespace/operators)
   void VM::InstName(ssize_t offset) {                                                                                 \
     ssize_t compareOp = offset >> 32;                                                                                 \
     ssize_t jumpTarget = offset & 0xFFFFFFFFLL;                                                                       \
-    Slot rhs = std::move(CurrentStack().back());                                                                      \
-    CurrentStack().pop_back();                                                                                        \
-    Slot lhs = std::move(CurrentStack().back());                                                                      \
-    CurrentStack().pop_back();                                                                                        \
+    Slot rhs = std::move(CurrentStack().Back());                                                                      \
+    CurrentStack().PopBack();                                                                                        \
+    Slot lhs = std::move(CurrentStack().Back());                                                                      \
+    CurrentStack().PopBack();                                                                                        \
     bool res;                                                                                                         \
     if (lhs.IsInt() && rhs.IsInt()) {                                                                                 \
       const auto lhsVal = lhs.GetInt();                                                                               \
@@ -1855,7 +1855,7 @@ Slot VM::HandleArrayMethod(Object *arr, const std::string &method, const SlotArg
     newData->intMode = false;
     // Temporarily root the container on the VM stack so GC can see it
     // during CallFunctionAndReturn (user code may trigger GC).
-    CurrentStack().push_back(Slot::MakeObject(newObj));
+    CurrentStack().PushBack(Slot::MakeObject(newObj));
 
     for (auto &elem : elements) {
       std::vector<Slot> callArgs = {elem};
@@ -1863,7 +1863,7 @@ Slot VM::HandleArrayMethod(Object *arr, const std::string &method, const SlotArg
       newData->elements.emplace_back(std::move(mapped));
     }
 
-    CurrentStack().pop_back();
+    CurrentStack().PopBack();
     Slot lenSlot;
     lenSlot = Slot::Int(static_cast<ssize_t>(newData->elements.size()));
     lenSlot = Slot::Int(static_cast<ssize_t>(newData->elements.size()));
@@ -1887,7 +1887,7 @@ Slot VM::HandleArrayMethod(Object *arr, const std::string &method, const SlotArg
     Array *newData = GcNew<Array>();
     newObj->arrayData = newData;
     newData->intMode = false;
-    CurrentStack().push_back(Slot::MakeObject(newObj));
+    CurrentStack().PushBack(Slot::MakeObject(newObj));
 
     for (auto &elem : elements) {
       std::vector<Slot> callArgs = {elem};
@@ -1897,7 +1897,7 @@ Slot VM::HandleArrayMethod(Object *arr, const std::string &method, const SlotArg
       }
     }
 
-    CurrentStack().pop_back();
+    CurrentStack().PopBack();
     Slot lenSlot;
     lenSlot = Slot::Int(static_cast<ssize_t>(newData->elements.size()));
     lenSlot = Slot::Int(static_cast<ssize_t>(newData->elements.size()));
@@ -2106,7 +2106,7 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const Slot
     newObj->classCodeIndex = 0;
     Dict *newDict = GcNew<Dict>();
     newObj->dictData = newDict;
-    CurrentStack().push_back(Slot::MakeObject(newObj));
+    CurrentStack().PushBack(Slot::MakeObject(newObj));
 
     entries.ForEach([&](const Slot &key, Slot &val) {
       std::vector<Slot> callArgs = {key, val};
@@ -2114,7 +2114,7 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const Slot
       newDict->entries[key] = std::move(mapped);
     });
 
-    CurrentStack().pop_back();
+    CurrentStack().PopBack();
     result = Slot::MakeObject(newObj);
     GcUnref(reinterpret_cast<GcHeader *>(newObj));
   } else if (method == "filter") {
@@ -2132,7 +2132,7 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const Slot
     newObj->classCodeIndex = 0;
     Dict *newDict = GcNew<Dict>();
     newObj->dictData = newDict;
-    CurrentStack().push_back(Slot::MakeObject(newObj));
+    CurrentStack().PushBack(Slot::MakeObject(newObj));
 
     entries.ForEach([&](const Slot &key, Slot &val) {
       std::vector<Slot> callArgs = {key, val};
@@ -2142,7 +2142,7 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const Slot
       }
     });
 
-    CurrentStack().pop_back();
+    CurrentStack().PopBack();
     result = Slot::MakeObject(newObj);
     GcUnref(reinterpret_cast<GcHeader *>(newObj));
   } else if (method == "reduce") {
@@ -2408,7 +2408,7 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const SlotAr
     newObj->classCodeIndex = 0;
     Set *newSet = GcNew<Set>();
     newObj->setData = newSet;
-    CurrentStack().push_back(Slot::MakeObject(newObj));
+    CurrentStack().PushBack(Slot::MakeObject(newObj));
 
     for (const Slot &m : members) {
       std::vector<Slot> callArgs = {m};
@@ -2416,7 +2416,7 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const SlotAr
       newSet->members.Insert(mapped);
     }
 
-    CurrentStack().pop_back();
+    CurrentStack().PopBack();
     result = Slot::MakeObject(newObj);
     GcUnref(reinterpret_cast<GcHeader *>(newObj));
   } else if (method == "filter") {
@@ -2434,7 +2434,7 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const SlotAr
     newObj->classCodeIndex = 0;
     Set *newSet = GcNew<Set>();
     newObj->setData = newSet;
-    CurrentStack().push_back(Slot::MakeObject(newObj));
+    CurrentStack().PushBack(Slot::MakeObject(newObj));
 
     for (const Slot &m : members) {
       std::vector<Slot> callArgs = {m};
@@ -2444,7 +2444,7 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const SlotAr
       }
     }
 
-    CurrentStack().pop_back();
+    CurrentStack().PopBack();
     result = Slot::MakeObject(newObj);
     GcUnref(reinterpret_cast<GcHeader *>(newObj));
   } else if (method == "join") {
@@ -2601,12 +2601,12 @@ Slot VM::CallFunctionAndReturn(size_t codeIndex, Object *moduleObject, Upvalue *
 
   // The result was pushed onto the caller frame's stack by InstReturnVal
   frame_ = &frameStack_[frameDepth_ - 1];
-  if (CurrentStack().empty()) {
+  if (CurrentStack().Empty()) {
     throw RuntimeError("error: function returned no value", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
   }
-  Slot result = std::move(CurrentStack().back());
-  CurrentStack().pop_back();
+  Slot result = std::move(CurrentStack().Back());
+  CurrentStack().PopBack();
   AnchorIP();
 
   LOG_OUT << "CallFunctionAndReturn: result = " << ToString(result);
@@ -2859,8 +2859,8 @@ Slot VM::EvalOrExec(const char *codeStr, Object *globalDict, Object *localDict, 
         AnchorIP();
       }
       if (frameDepth_ > 0) {
-        while (CurrentStack().size() > handler.stackDepth) {
-          CurrentStack().pop_back();
+        while (CurrentStack().Size() > handler.stackDepth) {
+          CurrentStack().PopBack();
         }
       }
       thrownValue_ = ex.value();
@@ -2875,7 +2875,7 @@ Slot VM::EvalOrExec(const char *codeStr, Object *globalDict, Object *localDict, 
       }
       if (handler.catchPc != 0 && frameDepth_ > 0) {
         if (!handler.isFinally && handler.catchVarIndex != -1) {
-          CurrentStack().emplace_back(thrownValue_);
+          CurrentStack().EmplaceBack(thrownValue_);
         }
         frame_->pc = handler.catchPc;
         AnchorIP();
@@ -2941,9 +2941,9 @@ Slot VM::EvalOrExec(const char *codeStr, Object *globalDict, Object *localDict, 
     if (frameDepth_ > savedDepth) {
       Slot frameResult;
       frameResult = Slot::Void();
-      if (!frame_->slots.empty()) {
-        frameResult = std::move(frame_->slots.back());
-        frame_->slots.pop_back();
+      if (!frame_->slots.Empty()) {
+        frameResult = std::move(frame_->slots.Back());
+        frame_->slots.PopBack();
       }
       result = std::move(frameResult);
       if (globalDict != nullptr || localDict != nullptr) {
@@ -2983,9 +2983,9 @@ Slot VM::EvalOrExec(const char *codeStr, Object *globalDict, Object *localDict, 
     if (frameDepth_ > savedDepth) {
       Slot frameResult;
       frameResult = Slot::Void();
-      if (!frame_->slots.empty()) {
-        frameResult = std::move(frame_->slots.back());
-        frame_->slots.pop_back();
+      if (!frame_->slots.Empty()) {
+        frameResult = std::move(frame_->slots.Back());
+        frame_->slots.PopBack();
       }
       result = std::move(frameResult);
       if (globalDict != nullptr || localDict != nullptr) {
@@ -3193,7 +3193,7 @@ Slot *VM::FindLoadedName(const std::string &str) {
   return nullptr;
 }
 
-std::vector<Slot> &VM::CurrentStack() { return frame_->slots; }
+SlotStack &VM::CurrentStack() { return frame_->slots; }
 
 // Push a new frame onto the stack. Grows frameStack_ if capacity is exceeded.
 // Sets all frame fields from the Code at codeIndex. After warmup, grow is rare.
@@ -3207,7 +3207,7 @@ Frame *VM::PushFrame(size_t codeIndex) {
   frame.type = callCode.type;
   frame.code = codeIndex;
   frame.pc = 0;
-  frame.slots.clear();
+  frame.slots.Clear();
   size_t nVars = callCode.symbols.size();
   if (frame.vars.size() == nVars) {
     for (auto &v : frame.vars) {
@@ -3784,7 +3784,7 @@ void VM::DumpStack() {
     std::cout << "\t#" << i << ": " << codes()[frameStack_[i].code].name << std::endl;
   }
   std::cout << "stack:" << std::endl;
-  for (size_t i = 0; i < CurrentStack().size(); ++i) {
+  for (size_t i = 0; i < CurrentStack().Size(); ++i) {
     const auto &slot = CurrentStack()[i];
     std::cout << "\t#" << i << ": " << ToString(slot) << std::endl;
   }
@@ -3947,7 +3947,7 @@ void VM::InstLoadConst(ssize_t offset) {
     LOG_OUT << "offset: -1 (placeholder for class init)";
     Slot placeholder;
     placeholder = Slot::Void();
-    CurrentStack().emplace_back(std::move(placeholder));
+    CurrentStack().EmplaceBack(std::move(placeholder));
     return;
   }
   if (offset < 0 || static_cast<size_t>(offset) >= consts().size()) {
@@ -3984,7 +3984,7 @@ void VM::InstLoadConst(ssize_t offset) {
       throw RuntimeError("error: unexpected constant type " + std::to_string(cons.type), GetCurrentFileName(),
                          GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
-  CurrentStack().emplace_back(std::move(slot));
+  CurrentStack().EmplaceBack(std::move(slot));
 }
 
 // Load a value by name which stored before.
@@ -4009,7 +4009,7 @@ void VM::InstLoadName(ssize_t offset) {
         if (slot.Type() == SlotInt || slot.Type() == SlotFloat || slot.Type() == SlotBool ||
             slot.Type() == SlotString) {
           LOG_OUT << "inline cache hit: depth=" << frameDepth << ", index=" << varIndex;
-          CurrentStack().emplace_back(slot);
+          CurrentStack().EmplaceBack(slot);
           return;
         }
       }
@@ -4038,12 +4038,12 @@ void VM::InstLoadName(ssize_t offset) {
   }
 
   LOG_OUT << "load: " << ToString(*slot);
-  CurrentStack().emplace_back(*slot);
+  CurrentStack().EmplaceBack(*slot);
 }
 
 // Store a slot by name for latish load.
 void VM::InstStoreName(ssize_t offset) {
-  if (CurrentStack().empty()) {
+  if (CurrentStack().Empty()) {
     throw RuntimeError("error: stack is empty.\nfail to store name.", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
   }
@@ -4059,8 +4059,8 @@ void VM::InstStoreName(ssize_t offset) {
     if (frameDepth >= 0 && frameDepth < static_cast<ssize_t>(frameStack_.size())) {
       Frame &cachedFrame = frameStack_[frameStack_.size() - 1 - frameDepth];
       if (isVars && varIndex >= 0 && varIndex < static_cast<ssize_t>(cachedFrame.vars.size())) {
-        cachedFrame.vars[varIndex] = std::move(CurrentStack().back());
-        CurrentStack().pop_back();
+        cachedFrame.vars[varIndex] = std::move(CurrentStack().Back());
+        CurrentStack().PopBack();
         LOG_OUT << "store cache hit: depth=" << frameDepth << ", vars index=" << varIndex;
         return;
       }
@@ -4072,7 +4072,7 @@ void VM::InstStoreName(ssize_t offset) {
   if (slot == nullptr) {
     // Not found - create new variable in current frame's names
     LOG_OUT << "no defined symbol: '" + name + "' in current frame, creating new.";
-    names()[name] = std::move(CurrentStack().back());
+    names()[name] = std::move(CurrentStack().Back());
   } else {
     // Check if the found slot belongs to a parent frame (not the current eval frame).
     // StoreName is only used for module-level code and eval/exec — closures use
@@ -4083,10 +4083,10 @@ void VM::InstStoreName(ssize_t offset) {
       !frame_->vars.empty() && slot >= &frame_->vars[0] && slot < &frame_->vars[0] + frame_->vars.size();
     if (!isCurrentFrame) {
       LOG_OUT << "slot in parent frame, redirecting to names dict.";
-      names()[name] = std::move(CurrentStack().back());
+      names()[name] = std::move(CurrentStack().Back());
     } else {
       LOG_OUT << "found symbol: '" + name + "', storing value.";
-      *slot = std::move(CurrentStack().back());
+      *slot = std::move(CurrentStack().Back());
 
       // Cache the location for future stores (only for vars slots, not names hash map)
       for (ssize_t d = 0; d < static_cast<ssize_t>(frameStack_.size()); ++d) {
@@ -4100,7 +4100,7 @@ void VM::InstStoreName(ssize_t offset) {
       }
     }
   }
-  CurrentStack().pop_back();
+  CurrentStack().PopBack();
 }
 
 // Load a value by offset which stored before.
@@ -4118,7 +4118,7 @@ void __attribute__((always_inline)) VM::InstLoadLocal(ssize_t offset) {
     const auto &name = LocalSyms()[offset];
     Slot *found = FindLoadedName(name);
     if (found != nullptr) {
-      CurrentStack().emplace_back(*found);
+      CurrentStack().EmplaceBack(*found);
       return;
     }
     throw RuntimeError("error: variable '" + name + "' used before initialization.", GetCurrentFileName(),
@@ -4128,17 +4128,17 @@ void __attribute__((always_inline)) VM::InstLoadLocal(ssize_t offset) {
   const auto &dbgName = LocalSyms()[offset];
   LOG_OUT << "offset: " << offset << ", name: " << dbgName << ", load: " << ToString(slot);
 #endif
-  CurrentStack().emplace_back(slot);
+  CurrentStack().EmplaceBack(slot);
 }
 #pragma GCC diagnostic pop
 
 // Store a slot by offset for latish load.
 void VM::InstStoreLocal(ssize_t offset) {
-  if (CurrentStack().empty()) {
+  if (CurrentStack().Empty()) {
     throw RuntimeError("error: stack is empty.\nfail to store local.", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
   }
-  auto slot = CurrentStack().back();
+  auto slot = CurrentStack().Back();
   CHECK_IF_FAIL(offset >= 0 && static_cast<size_t>(offset) < LocalSyms().size());
   if (frame_->moduleObject != nullptr && frame_->type == CodeModule) {
     // Module frame: needs name lookup, initializer override, module attr sync
@@ -4174,7 +4174,7 @@ void VM::InstStoreLocal(ssize_t offset) {
     LOG_OUT << "offset: " << offset << ", store: " << ToString(slot);
 #endif
   }
-  CurrentStack().pop_back();
+  CurrentStack().PopBack();
 }
 
 // Declare a variable without initialization.
@@ -4202,7 +4202,7 @@ void VM::InstLoadGlobal(ssize_t offset) {
                            GetCurrentColStart(), GetCurrentColLen());
       }
       LOG_OUT << "module global load: " << name << " = " << ToString(*found);
-      CurrentStack().emplace_back(*found);
+      CurrentStack().EmplaceBack(*found);
       return;
     }
   }
@@ -4224,13 +4224,13 @@ void VM::InstLoadGlobal(ssize_t offset) {
       Slot ncSlot;
       ncSlot = Slot::NativeClass(static_cast<int64_t>(ncIt->second));
       *slot = ncSlot;
-      CurrentStack().emplace_back(ncSlot);
+      CurrentStack().EmplaceBack(ncSlot);
       return;
     }
     throw RuntimeError("error: undefined symbol '" + name + "'", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
   }
-  CurrentStack().emplace_back(*slot);
+  CurrentStack().EmplaceBack(*slot);
 }
 
 // Store a slot by offset for latish load.
@@ -4239,18 +4239,18 @@ void VM::InstStoreGlobal(ssize_t offset) {
     const auto &moduleCode = codes_[frame_->moduleObject->classCodeIndex];
     if (offset >= 0 && offset < static_cast<ssize_t>(moduleCode.symbols.size())) {
       const auto &name = moduleCode.symbols[offset];
-      if (CurrentStack().empty()) {
+      if (CurrentStack().Empty()) {
         throw RuntimeError("error: stack is empty.\nfail to store module global.", GetCurrentFileName(),
                            GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
       }
-      auto slot = CurrentStack().back();
+      auto slot = CurrentStack().Back();
       slot = ApplyModuleInitializerOverride(name, slot);
       uint32_t nameId = SymInternId(frame_->moduleObject->classCodeIndex, offset);
       frame_->moduleObject->attrs.Insert(nameId, slot);
       if (offset < static_cast<ssize_t>(LocalVars().size())) {
         LocalVars()[offset] = slot;
       }
-      CurrentStack().pop_back();
+      CurrentStack().PopBack();
       LOG_OUT << "module global store: " << name << " = " << ToString(slot);
       return;
     }
@@ -4262,15 +4262,15 @@ void VM::InstStoreGlobal(ssize_t offset) {
   }
   const auto &name = GlobalSyms()[offset];
   LOG_OUT << "offset: " << offset << ", name: " << name;
-  if (CurrentStack().empty()) {
+  if (CurrentStack().Empty()) {
     throw RuntimeError("error: stack is empty.\nfail to store global.", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
   }
   if (offset >= static_cast<ssize_t>(GlobalVars().size())) {
     GlobalVars().resize(offset + 1);
   }
-  GlobalVars()[offset] = std::move(CurrentStack().back());
-  CurrentStack().pop_back();
+  GlobalVars()[offset] = std::move(CurrentStack().Back());
+  CurrentStack().PopBack();
   // For module-level code in sub-frames (eval), sync to local vars too
   if (frameDepth_ > 1 && frame_->type == CodeModule && offset < static_cast<ssize_t>(LocalVars().size())) {
     LocalVars()[offset] = GlobalVars()[offset];
@@ -4403,7 +4403,7 @@ void VM::InstLoadIntrin(ssize_t offset) {
       break;
   }
 
-  CurrentStack().emplace_back(std::move(intrinSlot));
+  CurrentStack().EmplaceBack(std::move(intrinSlot));
 }
 
 // Load an ops by offset.
@@ -4412,55 +4412,55 @@ void VM::InstLoadOps(ssize_t offset) {
   LOG_OUT << "offset: " << offset << ", name: " << name;
   Slot opsSlot;
   opsSlot = Slot::Ops((ops::Op)offset);
-  CurrentStack().emplace_back(std::move(opsSlot));
+  CurrentStack().EmplaceBack(std::move(opsSlot));
 }
 
 // Just pop up the top slot.
 void VM::InstPopTop(ssize_t offset) {
   LOG_OUT << "offset: " << offset
-          << ", return value: " << (CurrentStack().empty() ? "<null>" : ToString(CurrentStack().back()))
-          << ", stack size: " << CurrentStack().size();
-  if (CurrentStack().empty()) {
+          << ", return value: " << (CurrentStack().Empty() ? "<null>" : ToString(CurrentStack().Back()))
+          << ", stack size: " << CurrentStack().Size();
+  if (CurrentStack().Empty()) {
     throw RuntimeError("error: stack is empty.\nfail to pop top.", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
   }
-  CurrentStack().pop_back();
+  CurrentStack().PopBack();
 }
 
 // Custom InstBinaryAdd: extends the BINARY_OP macro pattern with array support
 void VM::InstBinaryAdd(ssize_t offset) {
-  Slot rhs = std::move(CurrentStack().back());
-  CurrentStack().pop_back();
-  Slot lhs = std::move(CurrentStack().back());
-  CurrentStack().pop_back();
+  Slot rhs = std::move(CurrentStack().Back());
+  CurrentStack().PopBack();
+  Slot lhs = std::move(CurrentStack().Back());
+  CurrentStack().PopBack();
   if (lhs.IsInt() && rhs.IsInt()) {
     auto lhsVal = lhs.GetInt();
     auto rhsVal = rhs.GetInt();
     auto res = lhsVal + rhsVal;
     Slot slot = Slot::Int(res);
     LOG_OUT << "result: " << ToString(lhs) << " + " << ToString(rhs) << " = " << ToString(slot);
-    CurrentStack().emplace_back(std::move(slot));
+    CurrentStack().EmplaceBack(std::move(slot));
   } else if (lhs.IsDouble() && rhs.IsDouble()) {
     auto lhsVal = lhs.GetFloat();
     auto rhsVal = rhs.GetFloat();
     auto res = lhsVal + rhsVal;
     Slot slot = Slot::Float(res);
     LOG_OUT << "result: " << ToString(lhs) << " + " << ToString(rhs) << " = " << ToString(slot);
-    CurrentStack().emplace_back(std::move(slot));
+    CurrentStack().EmplaceBack(std::move(slot));
   } else if (lhs.IsInt() && rhs.IsDouble()) {
     auto lhsVal = lhs.GetInt();
     auto rhsVal = rhs.GetFloat();
     auto res = ((double)lhsVal) + rhsVal;
     Slot slot = Slot::Float(res);
     LOG_OUT << "result: " << ToString(lhs) << " + " << ToString(rhs) << " = " << ToString(slot);
-    CurrentStack().emplace_back(std::move(slot));
+    CurrentStack().EmplaceBack(std::move(slot));
   } else if (lhs.IsDouble() && rhs.IsInt()) {
     auto lhsVal = lhs.GetFloat();
     auto rhsVal = rhs.GetInt();
     auto res = lhsVal + ((double)rhsVal);
     Slot slot = Slot::Float(res);
     LOG_OUT << "result: " << ToString(lhs) << " + " << ToString(rhs) << " = " << ToString(slot);
-    CurrentStack().emplace_back(std::move(slot));
+    CurrentStack().EmplaceBack(std::move(slot));
   } else if (lhs.IsObject() && lhs.GetPtr() != nullptr && static_cast<Object *>(lhs.GetPtr())->arrayData != nullptr) {
     GcGuard _g;
     Object *srcObj = static_cast<Object *>(lhs.GetPtr());
@@ -4506,7 +4506,7 @@ void VM::InstBinaryAdd(ssize_t offset) {
     Slot slot = Slot::MakeObject(newObj);
     GcUnref(reinterpret_cast<GcHeader *>(newObj));
     LOG_OUT << "result: array + " << ToString(rhs) << " = array[" << newData->Len() << "]";
-    CurrentStack().emplace_back(std::move(slot));
+    CurrentStack().EmplaceBack(std::move(slot));
   } else if (lhs.IsString() || rhs.IsString()) {
     GcGuard _g;
     // Direct concatenation without stringstream or interning hash lookup
@@ -4517,7 +4517,7 @@ void VM::InstBinaryAdd(ssize_t offset) {
     GcString *gs = stringPool_.StoreUnique(std::move(result));
     Slot slot = Slot::String(gs);
     LOG_OUT << "result: " << ToString(lhs) << " + " << ToString(rhs) << " = " << ToString(slot);
-    CurrentStack().emplace_back(std::move(slot));
+    CurrentStack().EmplaceBack(std::move(slot));
   } else {
     throw RuntimeError(
       "error: only support int, float or string "
@@ -4533,14 +4533,14 @@ BINARY_OP(Div, /)  // VM::InstBinaryDiv
 
 // Modulo operation - special handling for float types (requires fmod)
 void VM::InstBinaryMod(ssize_t offset) {
-  if (CurrentStack().size() < 2) {
+  if (CurrentStack().Size() < 2) {
     throw RuntimeError("error: stack too small for binary mod", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
   }
-  Slot rhs = std::move(CurrentStack().back());
-  CurrentStack().pop_back();
-  Slot lhs = std::move(CurrentStack().back());
-  CurrentStack().pop_back();
+  Slot rhs = std::move(CurrentStack().Back());
+  CurrentStack().PopBack();
+  Slot lhs = std::move(CurrentStack().Back());
+  CurrentStack().PopBack();
 
   Slot slot;
   if (lhs.IsInt() && rhs.IsInt()) {
@@ -4581,25 +4581,25 @@ void VM::InstBinaryMod(ssize_t offset) {
       GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
   LOG_OUT << "result: " << ToString(lhs) << " % " << ToString(rhs) << " = " << ToString(slot);
-  CurrentStack().emplace_back(std::move(slot));
+  CurrentStack().EmplaceBack(std::move(slot));
 }
 
 // Bitwise AND: lhs & rhs (int only)
 void VM::InstBinaryBitwiseAnd(ssize_t offset) {
-  if (CurrentStack().size() < 2) {
+  if (CurrentStack().Size() < 2) {
     throw RuntimeError("error: stack too small for binary &", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
   }
-  Slot rhs = std::move(CurrentStack().back());
-  CurrentStack().pop_back();
-  Slot lhs = std::move(CurrentStack().back());
-  CurrentStack().pop_back();
+  Slot rhs = std::move(CurrentStack().Back());
+  CurrentStack().PopBack();
+  Slot lhs = std::move(CurrentStack().Back());
+  CurrentStack().PopBack();
   if (lhs.Type() == SlotInt && rhs.Type() == SlotInt) {
     Slot slot;
     slot = Slot::Int(lhs.GetInt() & rhs.GetInt());
     slot = Slot::Int(lhs.GetInt() & rhs.GetInt());
     LOG_OUT << "result: " << ToString(lhs) << " & " << ToString(rhs) << " = " << ToString(slot);
-    CurrentStack().emplace_back(std::move(slot));
+    CurrentStack().EmplaceBack(std::move(slot));
   } else {
     throw RuntimeError("error: bitwise AND only supports int, but got {" + ToString(lhs) + ", " + ToString(rhs) + "}.",
                        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
@@ -4608,20 +4608,20 @@ void VM::InstBinaryBitwiseAnd(ssize_t offset) {
 
 // Bitwise OR: lhs | rhs (int only)
 void VM::InstBinaryBitwiseOr(ssize_t offset) {
-  if (CurrentStack().size() < 2) {
+  if (CurrentStack().Size() < 2) {
     throw RuntimeError("error: stack too small for binary |", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
   }
-  Slot rhs = std::move(CurrentStack().back());
-  CurrentStack().pop_back();
-  Slot lhs = std::move(CurrentStack().back());
-  CurrentStack().pop_back();
+  Slot rhs = std::move(CurrentStack().Back());
+  CurrentStack().PopBack();
+  Slot lhs = std::move(CurrentStack().Back());
+  CurrentStack().PopBack();
   if (lhs.Type() == SlotInt && rhs.Type() == SlotInt) {
     Slot slot;
     slot = Slot::Int(lhs.GetInt() | rhs.GetInt());
     slot = Slot::Int(lhs.GetInt() | rhs.GetInt());
     LOG_OUT << "result: " << ToString(lhs) << " | " << ToString(rhs) << " = " << ToString(slot);
-    CurrentStack().emplace_back(std::move(slot));
+    CurrentStack().EmplaceBack(std::move(slot));
   } else {
     throw RuntimeError("error: bitwise OR only supports int, but got {" + ToString(lhs) + ", " + ToString(rhs) + "}.",
                        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
@@ -4630,20 +4630,20 @@ void VM::InstBinaryBitwiseOr(ssize_t offset) {
 
 // Bitwise XOR: lhs ^ rhs (int only)
 void VM::InstBinaryBitwiseXor(ssize_t offset) {
-  if (CurrentStack().size() < 2) {
+  if (CurrentStack().Size() < 2) {
     throw RuntimeError("error: stack too small for binary ^", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
   }
-  Slot rhs = std::move(CurrentStack().back());
-  CurrentStack().pop_back();
-  Slot lhs = std::move(CurrentStack().back());
-  CurrentStack().pop_back();
+  Slot rhs = std::move(CurrentStack().Back());
+  CurrentStack().PopBack();
+  Slot lhs = std::move(CurrentStack().Back());
+  CurrentStack().PopBack();
   if (lhs.Type() == SlotInt && rhs.Type() == SlotInt) {
     Slot slot;
     slot = Slot::Int(lhs.GetInt() ^ rhs.GetInt());
     slot = Slot::Int(lhs.GetInt() ^ rhs.GetInt());
     LOG_OUT << "result: " << ToString(lhs) << " ^ " << ToString(rhs) << " = " << ToString(slot);
-    CurrentStack().emplace_back(std::move(slot));
+    CurrentStack().EmplaceBack(std::move(slot));
   } else {
     throw RuntimeError("error: bitwise XOR only supports int, but got {" + ToString(lhs) + ", " + ToString(rhs) + "}.",
                        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
@@ -4652,20 +4652,20 @@ void VM::InstBinaryBitwiseXor(ssize_t offset) {
 
 // Left shift: lhs << rhs (int only)
 void VM::InstBinaryShiftLeft(ssize_t offset) {
-  if (CurrentStack().size() < 2) {
+  if (CurrentStack().Size() < 2) {
     throw RuntimeError("error: stack too small for binary <<", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
   }
-  Slot rhs = std::move(CurrentStack().back());
-  CurrentStack().pop_back();
-  Slot lhs = std::move(CurrentStack().back());
-  CurrentStack().pop_back();
+  Slot rhs = std::move(CurrentStack().Back());
+  CurrentStack().PopBack();
+  Slot lhs = std::move(CurrentStack().Back());
+  CurrentStack().PopBack();
   if (lhs.Type() == SlotInt && rhs.Type() == SlotInt) {
     Slot slot;
     slot = Slot::Int(lhs.GetInt() << rhs.GetInt());
     slot = Slot::Int(lhs.GetInt() << rhs.GetInt());
     LOG_OUT << "result: " << ToString(lhs) << " << " << ToString(rhs) << " = " << ToString(slot);
-    CurrentStack().emplace_back(std::move(slot));
+    CurrentStack().EmplaceBack(std::move(slot));
   } else {
     throw RuntimeError("error: left shift only supports int, but got {" + ToString(lhs) + ", " + ToString(rhs) + "}.",
                        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
@@ -4674,20 +4674,20 @@ void VM::InstBinaryShiftLeft(ssize_t offset) {
 
 // Right shift: lhs >> rhs (int only, arithmetic shift)
 void VM::InstBinaryShiftRight(ssize_t offset) {
-  if (CurrentStack().size() < 2) {
+  if (CurrentStack().Size() < 2) {
     throw RuntimeError("error: stack too small for binary >>", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
   }
-  Slot rhs = std::move(CurrentStack().back());
-  CurrentStack().pop_back();
-  Slot lhs = std::move(CurrentStack().back());
-  CurrentStack().pop_back();
+  Slot rhs = std::move(CurrentStack().Back());
+  CurrentStack().PopBack();
+  Slot lhs = std::move(CurrentStack().Back());
+  CurrentStack().PopBack();
   if (lhs.Type() == SlotInt && rhs.Type() == SlotInt) {
     Slot slot;
     slot = Slot::Int(lhs.GetInt() >> rhs.GetInt());
     slot = Slot::Int(lhs.GetInt() >> rhs.GetInt());
     LOG_OUT << "result: " << ToString(lhs) << " >> " << ToString(rhs) << " = " << ToString(slot);
-    CurrentStack().emplace_back(std::move(slot));
+    CurrentStack().EmplaceBack(std::move(slot));
   } else {
     throw RuntimeError("error: right shift only supports int, but got {" + ToString(lhs) + ", " + ToString(rhs) + "}.",
                        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
@@ -4703,8 +4703,8 @@ UNARY_NOT_OP()    // VM::InstUnaryNot
 // created by DefineFunc/DefineGraph instruction. The left slot is arguments.
 void VM::InstDoCall(ssize_t offset) {
   auto &stack = CurrentStack();
-  if (stack.size() < 1) {
-    throw RuntimeError("error: invalid function. stack size: " + std::to_string(stack.size()), GetCurrentFileName(),
+  if (stack.Size() < 1) {
+    throw RuntimeError("error: invalid function. stack size: " + std::to_string(stack.Size()), GetCurrentFileName(),
                        GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
   const auto argsSize = static_cast<size_t>(offset);
@@ -4730,7 +4730,7 @@ void VM::InstDoCall(ssize_t offset) {
     // Convert stack Slots to LangSlot array
     LangSlotScopeGuard lsg;
     std::vector<LangSlot> alangArgs(argsSize);
-    auto argStartIndex = stack.size() - argsSize;
+    auto argStartIndex = stack.Size() - argsSize;
     for (size_t i = 0; i < argsSize; ++i) {
       alangArgs[i] = ConvertVmSlotToAlangSlot(this, stack[argStartIndex + i]);
     }
@@ -4767,9 +4767,9 @@ void VM::InstDoCall(ssize_t offset) {
 
     // Pop func + args from stack, push result
     for (size_t i = 0; i < argsSize + 1; ++i) {
-      CurrentStack().pop_back();
+      CurrentStack().PopBack();
     }
-    CurrentStack().emplace_back(std::move(vmResult));
+    CurrentStack().EmplaceBack(std::move(vmResult));
     return;
   }
 
@@ -4779,13 +4779,13 @@ void VM::InstDoCall(ssize_t offset) {
     auto &s = CurrentStack();
     std::vector<Slot> args(argsSize);
     for (size_t i = 0; i < argsSize; ++i) {
-      args[argsSize - 1 - i] = s.back();
-      s.pop_back();
+      args[argsSize - 1 - i] = s.Back();
+      s.PopBack();
     }
-    s.pop_back();  // pop func slot (class)
-    s.emplace_back(std::move(classSlot));
+    s.PopBack();  // pop func slot (class)
+    s.EmplaceBack(std::move(classSlot));
     for (auto &arg : args) {
-      s.emplace_back(std::move(arg));
+      s.EmplaceBack(std::move(arg));
     }
     InstNewObject(static_cast<ssize_t>(argsSize));
     return;
@@ -4806,16 +4806,16 @@ void VM::InstDoCall(ssize_t offset) {
 
   if (argsSize == 1 && moduleObject == nullptr && upvalues == nullptr) {
     Slot result;
-    if (TryRunRecursiveAddSub(codeIndex, stack.back(), result)) {
-      stack.pop_back();
-      stack.pop_back();
-      stack.emplace_back(std::move(result));
+    if (TryRunRecursiveAddSub(codeIndex, stack.Back(), result)) {
+      stack.PopBack();
+      stack.PopBack();
+      stack.EmplaceBack(std::move(result));
       return;
     }
   }
 
   if (CallCode(codeIndex, argsSize, moduleObject, upvalues)) {
-    stack.pop_back();
+    stack.PopBack();
   }
 }
 
@@ -4826,31 +4826,31 @@ void VM::InstDoCallKw(ssize_t offset) {
   auto kwPairCount = static_cast<size_t>(offset & 0xFFFFF);
   auto &stack = CurrentStack();
   auto totalSlotsOnStack = posCount + kwPairCount * 2 + 1;  // func + pos args + kw pairs
-  if (stack.size() < totalSlotsOnStack) {
-    throw RuntimeError("error: invalid keyword call. stack size: " + std::to_string(stack.size()), GetCurrentFileName(),
+  if (stack.Size() < totalSlotsOnStack) {
+    throw RuntimeError("error: invalid keyword call. stack size: " + std::to_string(stack.Size()), GetCurrentFileName(),
                        GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 
   // Pop keyword pairs from stack (kwNameStr, kwValue)
   std::vector<std::pair<std::string, Slot>> kwPairs(kwPairCount);
   for (size_t i = kwPairCount; i > 0; --i) {
-    kwPairs[i - 1].second = stack.back();
-    stack.pop_back();  // kwValue
-    const Slot &kwNameSlot = stack.back();
+    kwPairs[i - 1].second = stack.Back();
+    stack.PopBack();  // kwValue
+    const Slot &kwNameSlot = stack.Back();
     kwPairs[i - 1].first = kwNameSlot.GetString()->c_str();
-    stack.pop_back();  // kwNameStr
+    stack.PopBack();  // kwNameStr
   }
 
   // Pop positional args from stack
   std::vector<Slot> posArgs(posCount);
   for (size_t i = posCount; i > 0; --i) {
-    posArgs[i - 1] = stack.back();
-    stack.pop_back();
+    posArgs[i - 1] = stack.Back();
+    stack.PopBack();
   }
 
   // Pop function slot
-  const Slot funcSlot = stack.back();
-  stack.pop_back();
+  const Slot funcSlot = stack.Back();
+  stack.PopBack();
 
   // Handle class instantiation via SlotClass
   if (funcSlot.Type() == SlotClass) {
@@ -4894,9 +4894,9 @@ void VM::InstDoCallKw(ssize_t offset) {
       filledNames[kw.first] = "keyword";
     }
     // Push class slot + reordered args, delegate to InstNewObject
-    stack.emplace_back(funcSlot);
+    stack.EmplaceBack(funcSlot);
     for (auto &arg : initArgs) {
-      stack.emplace_back(std::move(arg));
+      stack.EmplaceBack(std::move(arg));
     }
     InstNewObject(static_cast<ssize_t>(paramsSize));
     return;
@@ -4975,7 +4975,7 @@ void VM::InstDoCallKw(ssize_t offset) {
 
   // Push reordered args onto stack and call
   for (auto &arg : reorderedArgs) {
-    stack.emplace_back(std::move(arg));
+    stack.EmplaceBack(std::move(arg));
   }
   if (CallCode(codeIndex, paramsSize, moduleObject, upvalues)) {
     // CallCode consumed the args; no func slot to pop (we already popped it)
@@ -4987,8 +4987,8 @@ static void LazyPopulateAttrs(struct Object *obj, const struct Code &classCode);
 
 // Call an intrinsic.
 void VM::InstCallIntrin(ssize_t offset) {
-  if (CurrentStack().size() < 1) {
-    throw RuntimeError("error: invalid intrinsic call. stack size: " + std::to_string(CurrentStack().size()),
+  if (CurrentStack().Size() < 1) {
+    throw RuntimeError("error: invalid intrinsic call. stack size: " + std::to_string(CurrentStack().Size()),
                        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
   const auto argsSize = static_cast<size_t>(offset);
@@ -5002,7 +5002,7 @@ void VM::InstCallIntrin(ssize_t offset) {
         throw RuntimeError("error: bool() requires exactly 1 argument", GetCurrentFileName(), GetCurrentLineno(),
                            GetCurrentColStart(), GetCurrentColLen());
       }
-      const auto &arg = CurrentStack()[CurrentStack().size() - argsSize];
+      const auto &arg = CurrentStack()[CurrentStack().Size() - argsSize];
       switch (arg.Type()) {
         case SlotInt:
           resultSlot = Slot::Bool((arg.GetInt() != 0));
@@ -5033,7 +5033,7 @@ void VM::InstCallIntrin(ssize_t offset) {
         throw RuntimeError("error: int() requires exactly 1 argument", GetCurrentFileName(), GetCurrentLineno(),
                            GetCurrentColStart(), GetCurrentColLen());
       }
-      const auto &arg = CurrentStack()[CurrentStack().size() - argsSize];
+      const auto &arg = CurrentStack()[CurrentStack().Size() - argsSize];
       switch (arg.Type()) {
         case SlotInt:
           resultSlot = Slot::Int(arg.GetInt());
@@ -5063,7 +5063,7 @@ void VM::InstCallIntrin(ssize_t offset) {
         throw RuntimeError("error: float() requires exactly 1 argument", GetCurrentFileName(), GetCurrentLineno(),
                            GetCurrentColStart(), GetCurrentColLen());
       }
-      const auto &arg = CurrentStack()[CurrentStack().size() - argsSize];
+      const auto &arg = CurrentStack()[CurrentStack().Size() - argsSize];
       switch (arg.Type()) {
         case SlotInt:
           resultSlot = Slot::Float(static_cast<double>(arg.GetInt()));
@@ -5093,7 +5093,7 @@ void VM::InstCallIntrin(ssize_t offset) {
         throw RuntimeError("error: str() requires exactly 1 argument", GetCurrentFileName(), GetCurrentLineno(),
                            GetCurrentColStart(), GetCurrentColLen());
       }
-      const auto &arg = CurrentStack()[CurrentStack().size() - argsSize];
+      const auto &arg = CurrentStack()[CurrentStack().Size() - argsSize];
       if (arg.Type() == SlotInt) {
         resultSlot = Slot::String(stringPool_.StoreUnique(std::to_string(arg.GetInt())));
       } else if (arg.Type() == SlotFloat) {
@@ -5108,7 +5108,7 @@ void VM::InstCallIntrin(ssize_t offset) {
       // f-string intrinsic: concatenate all args into result string
       std::stringstream ss;
       if (argsSize > 0) {
-        auto argStartIndex = CurrentStack().size() - argsSize;
+        auto argStartIndex = CurrentStack().Size() - argsSize;
         for (size_t i = 0; i < argsSize; ++i) {
           ss << ToString(CurrentStack()[argStartIndex + i]);
         }
@@ -5124,9 +5124,9 @@ void VM::InstCallIntrin(ssize_t offset) {
       Array *arrayData = GcNew<Array>();
       listObj->arrayData = arrayData;
 
-      LOG_OUT << "Creating list, stack size: " << CurrentStack().size() << ", argsSize: " << argsSize;
+      LOG_OUT << "Creating list, stack size: " << CurrentStack().Size() << ", argsSize: " << argsSize;
       if (argsSize > 0) {
-        auto argStartIndex = CurrentStack().size() - argsSize;
+        auto argStartIndex = CurrentStack().Size() - argsSize;
         bool allInt = true;
         for (size_t i = 0; i < argsSize; ++i) {
           if (!CurrentStack()[argStartIndex + i].IsInt()) {
@@ -5163,7 +5163,7 @@ void VM::InstCallIntrin(ssize_t offset) {
       setObj->setData = setData;
 
       if (argsSize > 0) {
-        auto argStartIndex = CurrentStack().size() - argsSize;
+        auto argStartIndex = CurrentStack().Size() - argsSize;
         for (size_t i = 0; i < argsSize; ++i) {
           const auto &elemSlot = CurrentStack()[argStartIndex + i];
 
@@ -5198,7 +5198,7 @@ void VM::InstCallIntrin(ssize_t offset) {
 
       size_t numEntries = argsSize / 2;
       if (argsSize > 0) {
-        auto argStartIndex = CurrentStack().size() - argsSize;
+        auto argStartIndex = CurrentStack().Size() - argsSize;
         for (size_t i = 0; i < numEntries; ++i) {
           const auto &keySlot = CurrentStack()[argStartIndex + 2 * i];
           const auto &valSlot = CurrentStack()[argStartIndex + 2 * i + 1];
@@ -5229,14 +5229,14 @@ void VM::InstCallIntrin(ssize_t offset) {
     }
     case intrinsic::IntrinsicType_print: {
       // Print the value.
-      const auto &slot = CurrentStack().back();
+      const auto &slot = CurrentStack().Back();
       std::cout << ToString(slot) << std::flush;
       break;
     }
     case intrinsic::IntrinsicType_assert: {
       // assert(cond) or assert(cond, message)
       // First argument is the condition, second (optional) is the message string
-      const size_t stackSize = CurrentStack().size();
+      const size_t stackSize = CurrentStack().Size();
       const auto &condSlot = CurrentStack()[stackSize - argsSize];
       const bool isTrue = (condSlot.Type() == SlotBool && condSlot.GetBool());
       if (!isTrue) {
@@ -5260,7 +5260,7 @@ void VM::InstCallIntrin(ssize_t offset) {
             "() requires at least 1 argument",
           GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
       }
-      const size_t stackSize = CurrentStack().size();
+      const size_t stackSize = CurrentStack().Size();
       const auto &codeSlot = CurrentStack()[stackSize - argsSize];
       if (codeSlot.Type() != SlotString) {
         throw RuntimeError(
@@ -5315,7 +5315,7 @@ void VM::InstCallIntrin(ssize_t offset) {
 
       // Accept 0 or 1 int argument (maxDisplayWidth — kept for backward compat)
       if (argsSize >= 1) {
-        const auto &arg = CurrentStack()[CurrentStack().size() - argsSize];
+        const auto &arg = CurrentStack()[CurrentStack().Size() - argsSize];
         if (arg.Type() != SlotInt) {
           throw RuntimeError("error: readLine() argument must be int", GetCurrentFileName(), GetCurrentLineno(),
                              GetCurrentColStart(), GetCurrentColLen());
@@ -5407,7 +5407,7 @@ void VM::InstCallIntrin(ssize_t offset) {
         throw RuntimeError("error: type() requires exactly 1 argument", GetCurrentFileName(), GetCurrentLineno(),
                            GetCurrentColStart(), GetCurrentColLen());
       }
-      const auto &arg = CurrentStack()[CurrentStack().size() - argsSize];
+      const auto &arg = CurrentStack()[CurrentStack().Size() - argsSize];
       switch (arg.Type()) {
         case SlotBool:
           resultSlot = Slot::MakeTypeType(stringPool_.Intern("bool"));
@@ -5484,7 +5484,7 @@ void VM::InstCallIntrin(ssize_t offset) {
         throw RuntimeError("error: len() requires exactly 1 argument", GetCurrentFileName(), GetCurrentLineno(),
                            GetCurrentColStart(), GetCurrentColLen());
       }
-      const auto &arg = CurrentStack()[CurrentStack().size() - argsSize];
+      const auto &arg = CurrentStack()[CurrentStack().Size() - argsSize];
       switch (arg.Type()) {
         case SlotString:
           resultSlot = Slot::Int(static_cast<ssize_t>(strlen(arg.GetString()->c_str())));
@@ -5526,7 +5526,7 @@ void VM::InstCallIntrin(ssize_t offset) {
                            GetCurrentColStart(), GetCurrentColLen());
       }
       long start = 0, end = 0, step = 1;
-      auto argStart = CurrentStack().size() - argsSize;
+      auto argStart = CurrentStack().Size() - argsSize;
       if (argsSize == 1) {
         const auto &nSlot = CurrentStack()[argStart];
         if (nSlot.Type() != SlotInt) {
@@ -5585,7 +5585,7 @@ void VM::InstCallIntrin(ssize_t offset) {
         throw RuntimeError("error: chr() requires exactly 1 argument", GetCurrentFileName(), GetCurrentLineno(),
                            GetCurrentColStart(), GetCurrentColLen());
       }
-      const auto &arg = CurrentStack()[CurrentStack().size() - argsSize];
+      const auto &arg = CurrentStack()[CurrentStack().Size() - argsSize];
       if (arg.Type() != SlotInt) {
         throw RuntimeError("error: chr() requires int argument", GetCurrentFileName(), GetCurrentLineno(),
                            GetCurrentColStart(), GetCurrentColLen());
@@ -5615,7 +5615,7 @@ void VM::InstCallIntrin(ssize_t offset) {
         throw RuntimeError("error: ord() requires exactly 1 argument", GetCurrentFileName(), GetCurrentLineno(),
                            GetCurrentColStart(), GetCurrentColLen());
       }
-      const auto &arg = CurrentStack()[CurrentStack().size() - argsSize];
+      const auto &arg = CurrentStack()[CurrentStack().Size() - argsSize];
       if (arg.Type() != SlotString) {
         throw RuntimeError("error: ord() requires string argument", GetCurrentFileName(), GetCurrentLineno(),
                            GetCurrentColStart(), GetCurrentColLen());
@@ -5647,7 +5647,7 @@ void VM::InstCallIntrin(ssize_t offset) {
         throw RuntimeError("error: abs() requires exactly 1 argument", GetCurrentFileName(), GetCurrentLineno(),
                            GetCurrentColStart(), GetCurrentColLen());
       }
-      const auto &arg = CurrentStack()[CurrentStack().size() - argsSize];
+      const auto &arg = CurrentStack()[CurrentStack().Size() - argsSize];
       if (arg.Type() == SlotInt) {
         resultSlot = Slot::Int(std::abs(arg.GetInt()));
       } else if (arg.Type() == SlotFloat) {
@@ -5663,8 +5663,8 @@ void VM::InstCallIntrin(ssize_t offset) {
         throw RuntimeError("error: min() requires exactly 2 arguments", GetCurrentFileName(), GetCurrentLineno(),
                            GetCurrentColStart(), GetCurrentColLen());
       }
-      const auto &a = CurrentStack()[CurrentStack().size() - argsSize];
-      const auto &b = CurrentStack()[CurrentStack().size() - argsSize + 1];
+      const auto &a = CurrentStack()[CurrentStack().Size() - argsSize];
+      const auto &b = CurrentStack()[CurrentStack().Size() - argsSize + 1];
       if (a.Type() == SlotInt && b.Type() == SlotInt) {
         resultSlot = Slot::Int(std::min(a.GetInt(), b.GetInt()));
       } else if (a.Type() == SlotFloat && b.Type() == SlotFloat) {
@@ -5684,8 +5684,8 @@ void VM::InstCallIntrin(ssize_t offset) {
         throw RuntimeError("error: max() requires exactly 2 arguments", GetCurrentFileName(), GetCurrentLineno(),
                            GetCurrentColStart(), GetCurrentColLen());
       }
-      const auto &a = CurrentStack()[CurrentStack().size() - argsSize];
-      const auto &b = CurrentStack()[CurrentStack().size() - argsSize + 1];
+      const auto &a = CurrentStack()[CurrentStack().Size() - argsSize];
+      const auto &b = CurrentStack()[CurrentStack().Size() - argsSize + 1];
       if (a.Type() == SlotInt && b.Type() == SlotInt) {
         resultSlot = Slot::Int(std::max(a.GetInt(), b.GetInt()));
       } else if (a.Type() == SlotFloat && b.Type() == SlotFloat) {
@@ -5705,7 +5705,7 @@ void VM::InstCallIntrin(ssize_t offset) {
         throw RuntimeError("error: exit() requires exactly 1 argument", GetCurrentFileName(), GetCurrentLineno(),
                            GetCurrentColStart(), GetCurrentColLen());
       }
-      const auto &arg = CurrentStack()[CurrentStack().size() - argsSize];
+      const auto &arg = CurrentStack()[CurrentStack().Size() - argsSize];
       int code = 0;
       if (arg.Type() == SlotInt) {
         code = static_cast<int>(arg.GetInt());
@@ -5769,7 +5769,7 @@ void VM::InstCallIntrin(ssize_t offset) {
         throw RuntimeError("error: feedInput() requires exactly 1 argument", GetCurrentFileName(), GetCurrentLineno(),
                            GetCurrentColStart(), GetCurrentColLen());
       }
-      const auto &arg = CurrentStack()[CurrentStack().size() - argsSize];
+      const auto &arg = CurrentStack()[CurrentStack().Size() - argsSize];
       inputQueue_.push_back(ToString(arg));
       // Wake all coroutines blocked on stdin read
       for (auto *hf : stdinBlockedCoros_) {
@@ -5787,7 +5787,7 @@ void VM::InstCallIntrin(ssize_t offset) {
         throw RuntimeError("error: setRawMode() requires exactly 1 argument", GetCurrentFileName(), GetCurrentLineno(),
                            GetCurrentColStart(), GetCurrentColLen());
       }
-      const auto &arg = CurrentStack()[CurrentStack().size() - argsSize];
+      const auto &arg = CurrentStack()[CurrentStack().Size() - argsSize];
       if (arg.Type() != SlotBool) {
         throw RuntimeError("error: setRawMode() requires bool argument", GetCurrentFileName(), GetCurrentLineno(),
                            GetCurrentColStart(), GetCurrentColLen());
@@ -5805,7 +5805,7 @@ void VM::InstCallIntrin(ssize_t offset) {
         throw RuntimeError("error: readRaw() requires exactly 1 argument", GetCurrentFileName(), GetCurrentLineno(),
                            GetCurrentColStart(), GetCurrentColLen());
       }
-      const auto &arg = CurrentStack()[CurrentStack().size() - argsSize];
+      const auto &arg = CurrentStack()[CurrentStack().Size() - argsSize];
       if (arg.Type() != SlotInt) {
         throw RuntimeError("error: readRaw() requires int argument", GetCurrentFileName(), GetCurrentLineno(),
                            GetCurrentColStart(), GetCurrentColLen());
@@ -5885,20 +5885,20 @@ void VM::InstCallIntrin(ssize_t offset) {
 
   if (argsSize > 0) {  // Has arguments.
     // Erase all arguments.
-    auto argStartIndex = CurrentStack().size() - argsSize;
-    CurrentStack().erase(CurrentStack().begin() + argStartIndex, CurrentStack().end());
+    auto argStartIndex = CurrentStack().Size() - argsSize;
+    CurrentStack().Erase(CurrentStack().begin() + argStartIndex, CurrentStack().end());
   }
   // Erase the intrinsic self.
-  CurrentStack().pop_back();
+  CurrentStack().PopBack();
 
   // Push intrinsic result as new slot.
-  CurrentStack().emplace_back(std::move(resultSlot));
+  CurrentStack().EmplaceBack(std::move(resultSlot));
 }
 
 // Call an ops.xxx.
 void VM::InstCallOps(ssize_t offset) {
-  if (CurrentStack().size() < 1) {
-    throw RuntimeError("error: invalid ops call. stack size: " + std::to_string(CurrentStack().size()),
+  if (CurrentStack().Size() < 1) {
+    throw RuntimeError("error: invalid ops call. stack size: " + std::to_string(CurrentStack().Size()),
                        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 
@@ -5908,7 +5908,7 @@ void VM::InstCallOps(ssize_t offset) {
   std::vector<tensor::ALTensor *> inputs;
   if (argsSize > 0) {  // Has arguments.
     // Move all arguments from caller stack into tensor inputs.
-    auto argStartIndex = CurrentStack().size() - argsSize;
+    auto argStartIndex = CurrentStack().Size() - argsSize;
     for (size_t i = 0; i < argsSize; ++i) {
       const auto &arg = CurrentStack()[argStartIndex + i];
       LOG_OUT << "Add input " << ToString(arg);
@@ -5916,17 +5916,17 @@ void VM::InstCallOps(ssize_t offset) {
     }
 
     // Erase all arguments.
-    CurrentStack().erase(CurrentStack().begin() + argStartIndex, CurrentStack().end());
+    CurrentStack().Erase(CurrentStack().begin() + argStartIndex, CurrentStack().end());
   }
   // Erase the op self.
-  CurrentStack().pop_back();
+  CurrentStack().PopBack();
 
   // Call an op.
   LOG_OUT << "Call ops." << ops::ToStr(opsNameSlot.GetOp());
   auto tensor = graphExecutor().AddTensor(opsNameSlot.GetOp(), inputs);
   Slot tensorSlot;
   tensorSlot = Slot::Tensor(tensor);
-  CurrentStack().emplace_back(std::move(tensorSlot));
+  CurrentStack().EmplaceBack(std::move(tensorSlot));
 }
 
 // Return the top slot to previous frame.
@@ -5942,8 +5942,8 @@ void VM::InstReturnVal(ssize_t offset) {
   // Trace hook: "return" event — fires at every return point
   if (traceActive_) {
     Slot retVal;
-    if (offset == 0 && !CurrentStack().empty()) {
-      retVal = CurrentStack().back();
+    if (offset == 0 && !CurrentStack().Empty()) {
+      retVal = CurrentStack().Back();
     } else {
       retVal = Slot::Void();
     }
@@ -5966,7 +5966,7 @@ void VM::InstReturnVal(ssize_t offset) {
       // Implicit void return — push void slot for InstPopTop
       Slot voidSlot;
       voidSlot = Slot::Void();
-      CurrentStack().emplace_back(std::move(voidSlot));
+      CurrentStack().EmplaceBack(std::move(voidSlot));
     }
     // Decode returnStack entry: bit 63 = saved flag, lower bits = PC
     size_t retEntry = frame_->returnStack->back();
@@ -5983,11 +5983,11 @@ void VM::InstReturnVal(ssize_t offset) {
   }
 
   const auto &returnCode = codes_[frame_->code];
-  if (offset == 0 && returnCode.type == CodeFunction && returnCode.returnType.empty() && !CurrentStack().empty()) {
-    Slot slot = std::move(CurrentStack().back());
+  if (offset == 0 && returnCode.type == CodeFunction && returnCode.returnType.empty() && !CurrentStack().Empty()) {
+    Slot slot = std::move(CurrentStack().Back());
     // All function returns can take the fast path — no reference conversion needed with upvalues
     auto &prevFrame = frameStack_[frameDepth_ - 2];
-    prevFrame.slots.emplace_back(std::move(slot));
+    prevFrame.slots.EmplaceBack(std::move(slot));
     CloseUpvaluesForFrame(frame_);
     PopFrame();
     frame_ = &frameStack_[frameDepth_ - 1];
@@ -5995,12 +5995,12 @@ void VM::InstReturnVal(ssize_t offset) {
     return;
   }
   LOG_OUT << "offset: " << offset << ", return from function, name: " << code().name << ", id: " << (frameDepth_ - 1)
-          << ", value: " << (CurrentStack().empty() ? "<null>" : ToString(CurrentStack().back()))
-          << ", stack size: " << CurrentStack().size();
+          << ", value: " << (CurrentStack().Empty() ? "<null>" : ToString(CurrentStack().Back()))
+          << ", stack size: " << CurrentStack().Size();
 
   if (offset == 0) {
     // If explicit return value, move the value into previous frame stack.
-    Slot slot = std::move(CurrentStack().back());
+    Slot slot = std::move(CurrentStack().Back());
 
     // Check return type if function has type annotation
     if (!code().returnType.empty()) {
@@ -6013,7 +6013,7 @@ void VM::InstReturnVal(ssize_t offset) {
       }
     }
     auto &prevFrame = frameStack_[frameDepth_ - 2];
-    prevFrame.slots.emplace_back(std::move(slot));
+    prevFrame.slots.EmplaceBack(std::move(slot));
   } else {
     // Implicit return (compiler appended).
     // Check that void return is allowed if function has type annotation
@@ -6029,7 +6029,7 @@ void VM::InstReturnVal(ssize_t offset) {
     Slot voidSlot;
     voidSlot = Slot::Void();
     auto &prevFrame = frameStack_[frameDepth_ - 2];
-    prevFrame.slots.emplace_back(std::move(voidSlot));
+    prevFrame.slots.EmplaceBack(std::move(voidSlot));
   }
 
   // If call a graph.
@@ -6108,7 +6108,7 @@ void VM::InstDefineFunc(ssize_t offset) {
     }
     funcSlot.GetCallable()->upvalues = upvaluePtrs;
   }
-  CurrentStack().emplace_back(std::move(funcSlot));
+  CurrentStack().EmplaceBack(std::move(funcSlot));
 }
 
 // Make a graph object slot and push into the stack.
@@ -6120,7 +6120,7 @@ void VM::InstDefineGraph(ssize_t offset) {
   graphSlot = Slot::Graph(new CallableExt());
   graphSlot.GetCallable()->codeIndex = offset;
   graphSlot.GetCallable()->module = frame_->moduleObject;
-  CurrentStack().emplace_back(std::move(graphSlot));
+  CurrentStack().EmplaceBack(std::move(graphSlot));
 }
 
 // Import and initialize module: offset packs (constIdx << 20) | pairCount
@@ -6252,22 +6252,22 @@ void VM::InitImportedModule(size_t moduleCodeIndex, const std::string &moduleNam
   // Pop initializer pairs from stack
   std::vector<Slot> initArgs(argsSize);
   if (argsSize > 0) {
-    if (CurrentStack().size() < argsSize) {
+    if (CurrentStack().Size() < argsSize) {
       throw RuntimeError("error: not enough slots for ImportModule initializer args", GetCurrentFileName(),
                          GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
     }
-    auto argStartIndex = CurrentStack().size() - argsSize;
+    auto argStartIndex = CurrentStack().Size() - argsSize;
     for (size_t i = 0; i < argsSize; ++i) {
       initArgs[i] = CurrentStack()[argStartIndex + i];
     }
-    CurrentStack().erase(CurrentStack().begin() + argStartIndex, CurrentStack().end());
+    CurrentStack().Erase(CurrentStack().begin() + argStartIndex, CurrentStack().end());
   }
 
   // Initialize module and push namespace result
   if (pairCount == 0) {
     auto cachedIter = moduleCache_.find(moduleCodeIndex);
     if (cachedIter != moduleCache_.end()) {
-      CurrentStack().emplace_back(cachedIter->second);
+      CurrentStack().EmplaceBack(cachedIter->second);
       LOG_OUT << "Reused module namespace: " << moduleName;
       return;
     }
@@ -6451,14 +6451,14 @@ void VM::InstEnterBlock(ssize_t offset) {
 
 void VM::InstCompare(ssize_t offset) {
   LOG_OUT << "offset: " << offset;
-  if (CurrentStack().size() < 2) {
+  if (CurrentStack().Size() < 2) {
     throw RuntimeError("error: stack too small for compare", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
   }
-  Slot rhs = std::move(CurrentStack().back());
-  CurrentStack().pop_back();
-  Slot lhs = std::move(CurrentStack().back());
-  CurrentStack().pop_back();
+  Slot rhs = std::move(CurrentStack().Back());
+  CurrentStack().PopBack();
+  Slot lhs = std::move(CurrentStack().Back());
+  CurrentStack().PopBack();
 
   bool res;
   try {
@@ -6505,17 +6505,17 @@ void VM::InstCompare(ssize_t offset) {
   slot = Slot::Bool(res);
   slot = Slot::Bool(res);
   LOG_OUT << "condition: " << res;
-  CurrentStack().emplace_back(std::move(slot));
+  CurrentStack().EmplaceBack(std::move(slot));
 }
 
 // Change the pc to offset if the condition is true.
 void VM::InstJumpTrue(ssize_t offset) {
   LOG_OUT << "offset: " << offset;
-  if (CurrentStack().empty()) {
+  if (CurrentStack().Empty()) {
     throw RuntimeError("error: stack is empty for JumpTrue", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
   }
-  const auto &slot = CurrentStack().back();
+  const auto &slot = CurrentStack().Back();
   bool condition;
   switch (slot.Type()) {
     case SlotBool: {
@@ -6564,17 +6564,17 @@ void VM::InstJumpTrue(ssize_t offset) {
     frame_->pc = offset;
     AnchorIP();
   }
-  CurrentStack().pop_back();
+  CurrentStack().PopBack();
 }
 
 // Change the pc to offset if the condition is false.
 void VM::InstJumpFalse(ssize_t offset) {
   LOG_OUT << "offset: " << offset;
-  if (CurrentStack().empty()) {
+  if (CurrentStack().Empty()) {
     throw RuntimeError("error: stack is empty for JumpFalse", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
   }
-  const auto &slot = CurrentStack().back();
+  const auto &slot = CurrentStack().Back();
   bool condition;
   switch (slot.Type()) {
     case SlotBool: {
@@ -6624,7 +6624,7 @@ void VM::InstJumpFalse(ssize_t offset) {
     frame_->pc = offset;
     AnchorIP();
   }
-  CurrentStack().pop_back();
+  CurrentStack().PopBack();
 }
 
 // Change the pc unconditionally.
@@ -6752,7 +6752,7 @@ void VM::InstCallDirect(ssize_t offset) {
   const auto &callCode = codes_[codeIndex];
   if (callCode.type == CodeFunction && argsSize == callCode.argNames.size() && callCode.returnType.empty()) {
     auto &callerStack = CurrentStack();
-    const auto argStartIndex = callerStack.size() - argsSize;
+    const auto argStartIndex = callerStack.Size() - argsSize;
 
     // Self-recursive fast path: reuse current frame, save/restore vars
     if (codeIndex == frame_->code) {
@@ -6778,7 +6778,7 @@ void VM::InstCallDirect(ssize_t offset) {
       for (size_t i = 0; i < argsSize; ++i) {
         frame_->vars[i] = std::move(callerStack[argStartIndex + i]);
       }
-      callerStack.resize(argStartIndex);
+      callerStack.Resize(argStartIndex);
       frame_->pc = 0;
       AnchorIP();
       return;
@@ -6795,7 +6795,7 @@ void VM::InstCallDirect(ssize_t offset) {
     for (size_t i = 0; i < argsSize; ++i) {
       frame_->vars[i] = std::move(callerStack[argStartIndex + i]);
     }
-    callerStack.resize(argStartIndex);
+    callerStack.Resize(argStartIndex);
     AnchorIP();
     return;
   }
@@ -6929,16 +6929,16 @@ void VM::InstStdCin(ssize_t offset) {
 // Output to standard output stream.
 void VM::InstStdCout(ssize_t offset) {
   LOG_OUT << "offset: " << offset
-          << ", std out value: " << (CurrentStack().empty() ? "<null>" : ToString(CurrentStack().back()))
-          << ", stack size: " << CurrentStack().size();
-  if (CurrentStack().size() < 1) {
+          << ", std out value: " << (CurrentStack().Empty() ? "<null>" : ToString(CurrentStack().Back()))
+          << ", stack size: " << CurrentStack().Size();
+  if (CurrentStack().Size() < 1) {
     throw RuntimeError("error: no slot left, can not output by stdout.", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
   }
   // Print the value.
-  const auto &slot = CurrentStack().back();
+  const auto &slot = CurrentStack().Back();
   std::cout << ToString(slot) << std::flush;
-  CurrentStack().pop_back();
+  CurrentStack().PopBack();
 }
 
 // Define a class - similar to DefineFunc but for class definitions
@@ -6949,7 +6949,7 @@ void VM::InstDefineClass(ssize_t offset) {
   classSlot.GetCallable()->codeIndex = offset;
   classSlot.GetCallable()->module = frame_->moduleObject;
   classDefiningModule_[offset] = frame_->moduleObject;
-  CurrentStack().emplace_back(std::move(classSlot));
+  CurrentStack().EmplaceBack(std::move(classSlot));
 }
 
 // Create a new object instance from class (new design: directly bind attrs, no constructor frame needed)
@@ -6957,26 +6957,26 @@ void VM::InstNewObject(ssize_t offset) {
   LOG_OUT << "offset: " << offset;
   size_t argsSize = static_cast<size_t>(offset);
 
-  if (CurrentStack().size() < argsSize + 1) {
-    throw RuntimeError("error: not enough slots for NewObject. stack size: " + std::to_string(CurrentStack().size()),
+  if (CurrentStack().Size() < argsSize + 1) {
+    throw RuntimeError("error: not enough slots for NewObject. stack size: " + std::to_string(CurrentStack().Size()),
                        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 
   // 1. Read initialization parameters from stack (analogous to DoCall reading args)
   std::vector<Slot> initArgs(argsSize);
-  auto argStartIndex = CurrentStack().size() - argsSize;
+  auto argStartIndex = CurrentStack().Size() - argsSize;
   for (size_t i = 0; i < argsSize; ++i) {
     initArgs[i] = CurrentStack()[argStartIndex + i];
   }
   // Erase args
-  CurrentStack().erase(CurrentStack().begin() + argStartIndex, CurrentStack().end());
+  CurrentStack().Erase(CurrentStack().begin() + argStartIndex, CurrentStack().end());
 
   // 2. Pop class slot (analogous to DoCall pop function slot)
   // Must copy before pop_back — pop_back destroys the element and releases
   // its callable, which may free it if refcount drops to zero (e.g., class
   // slots created on-the-fly by the hierarchy search).
-  Slot classSlot = CurrentStack().back();
-  CurrentStack().pop_back();
+  Slot classSlot = CurrentStack().Back();
+  CurrentStack().PopBack();
 
   if (classSlot.Type() == SlotNativeClass) {
     // Native class instantiation — call registered factory directly.
@@ -6988,7 +6988,7 @@ void VM::InstNewObject(ssize_t offset) {
     auto &entry = nativeClasses_[ncIndex];
     Slot result =
       entry.factory(this, initArgs, filename_, GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
-    CurrentStack().emplace_back(std::move(result));
+    CurrentStack().EmplaceBack(std::move(result));
     return;
   }
 
@@ -7060,7 +7060,7 @@ void VM::InstNewObject(ssize_t offset) {
   GcUnref(reinterpret_cast<GcHeader *>(obj));
 
   // 7. Push object to caller stack
-  CurrentStack().emplace_back(std::move(objSlot));
+  CurrentStack().EmplaceBack(std::move(objSlot));
 }
 
 // Lazy-populate attrs hash map from flatAttrs when first accessed by name lookup.
@@ -7080,40 +7080,40 @@ void VM::InstLoadAttr(ssize_t offset) {
   const std::string &attrName = LocalSyms()[offset];
   LOG_OUT << "offset: " << offset << ", attrName: " << attrName;
 
-  if (CurrentStack().empty()) {
+  if (CurrentStack().Empty()) {
     throw RuntimeError("error: stack empty for LoadAttr", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
   }
 
-  const auto &objSlot = CurrentStack().back();
+  const auto &objSlot = CurrentStack().Back();
 
   // Fast path: .len attribute — handle immediately for all supported types
   if (ALANG_LIKELY(attrName == "len")) {
     if (objSlot.IsString()) {
       Slot lenSlot = Slot::Int(
         objSlot.GetString()->c_str() == nullptr ? 0 : static_cast<ssize_t>(strlen(objSlot.GetString()->c_str())));
-      CurrentStack().pop_back();
-      CurrentStack().emplace_back(lenSlot);
+      CurrentStack().PopBack();
+      CurrentStack().EmplaceBack(lenSlot);
       return;
     }
     if (objSlot.IsObject() && objSlot.GetPtr() != nullptr) {
       Object *obj = static_cast<Object *>(objSlot.GetPtr());
       if (obj->arrayData != nullptr) {
         Slot lenSlot = Slot::Int(static_cast<ssize_t>(obj->arrayData->Len()));
-        CurrentStack().pop_back();
-        CurrentStack().emplace_back(lenSlot);
+        CurrentStack().PopBack();
+        CurrentStack().EmplaceBack(lenSlot);
         return;
       }
       if (obj->dictData != nullptr) {
         Slot lenSlot = Slot::Int(static_cast<ssize_t>(obj->dictData->entries.Size()));
-        CurrentStack().pop_back();
-        CurrentStack().emplace_back(lenSlot);
+        CurrentStack().PopBack();
+        CurrentStack().EmplaceBack(lenSlot);
         return;
       }
       if (obj->setData != nullptr) {
         Slot lenSlot = Slot::Int(static_cast<ssize_t>(obj->setData->members.Size()));
-        CurrentStack().pop_back();
-        CurrentStack().emplace_back(lenSlot);
+        CurrentStack().PopBack();
+        CurrentStack().EmplaceBack(lenSlot);
         return;
       }
     }
@@ -7121,8 +7121,8 @@ void VM::InstLoadAttr(ssize_t offset) {
   if (objSlot.IsTypeType()) {
     if (attrName == "name") {
       Slot nameSlot = Slot::String(objSlot.GetString());
-      CurrentStack().pop_back();
-      CurrentStack().emplace_back(std::move(nameSlot));
+      CurrentStack().PopBack();
+      CurrentStack().EmplaceBack(std::move(nameSlot));
       return;
     }
     throw RuntimeError("error: type descriptor has no attribute '" + attrName + "'", GetCurrentFileName(),
@@ -7152,15 +7152,15 @@ void VM::InstLoadAttr(ssize_t offset) {
       throw RuntimeError("error: exception info has no attribute '" + attrName + "'", GetCurrentFileName(),
                          GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
     }
-    CurrentStack().pop_back();
-    CurrentStack().emplace_back(std::move(result));
+    CurrentStack().PopBack();
+    CurrentStack().EmplaceBack(std::move(result));
     return;
   }
   if (objSlot.IsString() && attrName == "len") {
     Slot lenSlot = Slot::Int(
       objSlot.GetString()->c_str() == nullptr ? 0 : static_cast<ssize_t>(strlen(objSlot.GetString()->c_str())));
-    CurrentStack().pop_back();
-    CurrentStack().emplace_back(lenSlot);
+    CurrentStack().PopBack();
+    CurrentStack().EmplaceBack(lenSlot);
     return;
   }
   if (objSlot.IsClass()) {
@@ -7171,8 +7171,8 @@ void VM::InstLoadAttr(ssize_t offset) {
       const auto &insts = classCode.insts;
       for (size_t i = 1; i < insts.size(); ++i) {
         if (insts[i].inst == Inst_StoreLocal && insts[i].offset == attrIndex && insts[i - 1].inst == Inst_LoadConst) {
-          CurrentStack().pop_back();
-          CurrentStack().emplace_back(ConvertConstType(classCode.constants[insts[i - 1].offset]));
+          CurrentStack().PopBack();
+          CurrentStack().EmplaceBack(ConvertConstType(classCode.constants[insts[i - 1].offset]));
           return;
         }
       }
@@ -7191,15 +7191,15 @@ void VM::InstLoadAttr(ssize_t offset) {
         RunCoroUntilDone(coroHf);
       }
       Slot result = coroHf->result;
-      CurrentStack().pop_back();
-      CurrentStack().emplace_back(std::move(result));
+      CurrentStack().PopBack();
+      CurrentStack().EmplaceBack(std::move(result));
       return;
     }
     if (attrName == "done") {
       Slot doneSlot;
       doneSlot = Slot::Bool((coroHf->state == CORO_DONE));
-      CurrentStack().pop_back();
-      CurrentStack().emplace_back(doneSlot);
+      CurrentStack().PopBack();
+      CurrentStack().EmplaceBack(doneSlot);
       return;
     }
     if (attrName == "state") {
@@ -7225,8 +7225,8 @@ void VM::InstLoadAttr(ssize_t offset) {
           break;
       }
       Slot stateSlot = Slot::InternedString(stringPool_.Intern(stateStr));
-      CurrentStack().pop_back();
-      CurrentStack().emplace_back(stateSlot);
+      CurrentStack().PopBack();
+      CurrentStack().EmplaceBack(stateSlot);
       return;
     }
     throw RuntimeError("error: coroutine has no attribute '" + attrName + "'", GetCurrentFileName(), GetCurrentLineno(),
@@ -7251,8 +7251,8 @@ void VM::InstLoadAttr(ssize_t offset) {
   // Handle array.len specially (array elements stored in arrayData)
   if (attrName == "len" && obj->arrayData != nullptr) {
     Slot lenSlot = Slot::Int(static_cast<ssize_t>(obj->arrayData->Len()));
-    CurrentStack().pop_back();
-    CurrentStack().emplace_back(lenSlot);
+    CurrentStack().PopBack();
+    CurrentStack().EmplaceBack(lenSlot);
     LOG_OUT << "Loaded array len: " << lenSlot.GetInt();
     return;
   }
@@ -7260,8 +7260,8 @@ void VM::InstLoadAttr(ssize_t offset) {
   // Handle dict.len specially (dict entries stored in dictData)
   if (attrName == "len" && obj->dictData != nullptr) {
     Slot lenSlot = Slot::Int(static_cast<ssize_t>(obj->dictData->entries.Size()));
-    CurrentStack().pop_back();
-    CurrentStack().emplace_back(lenSlot);
+    CurrentStack().PopBack();
+    CurrentStack().EmplaceBack(lenSlot);
     LOG_OUT << "Loaded dict len: " << lenSlot.GetInt();
     return;
   }
@@ -7269,8 +7269,8 @@ void VM::InstLoadAttr(ssize_t offset) {
   // Handle set.len specially (set members stored in setData)
   if (attrName == "len" && obj->setData != nullptr) {
     Slot lenSlot = Slot::Int(static_cast<ssize_t>(obj->setData->members.Size()));
-    CurrentStack().pop_back();
-    CurrentStack().emplace_back(lenSlot);
+    CurrentStack().PopBack();
+    CurrentStack().EmplaceBack(lenSlot);
     LOG_OUT << "Loaded set len: " << lenSlot.GetInt();
     return;
   }
@@ -7281,8 +7281,8 @@ void VM::InstLoadAttr(ssize_t offset) {
     if (flatVal != nullptr) {
       size_t flatIdx = *flatVal;
       if (flatIdx < obj->flatAttrs.size()) {
-        CurrentStack().pop_back();
-        CurrentStack().emplace_back(obj->flatAttrs[flatIdx]);
+        CurrentStack().PopBack();
+        CurrentStack().EmplaceBack(obj->flatAttrs[flatIdx]);
         return;
       }
     }
@@ -7295,8 +7295,8 @@ void VM::InstLoadAttr(ssize_t offset) {
       uint32_t classGuard = static_cast<uint32_t>(*cached >> 32);
       size_t flatIdx = static_cast<size_t>(*cached & 0xFFFFFFFF);
       if (obj->classCodeIndex == classGuard && flatIdx < obj->flatAttrs.size()) {
-        CurrentStack().pop_back();
-        CurrentStack().emplace_back(obj->flatAttrs[flatIdx]);
+        CurrentStack().PopBack();
+        CurrentStack().EmplaceBack(obj->flatAttrs[flatIdx]);
         return;
       }
     }
@@ -7314,8 +7314,8 @@ void VM::InstLoadAttr(ssize_t offset) {
         if (flatVal.Type() != SlotInvalid && flatVal.Type() != SlotVoid) {
           uint64_t packed = (static_cast<uint64_t>(obj->classCodeIndex) << 32) | fi;
           codes_[frame_->code].attrIcCache.Insert(static_cast<uint32_t>(offset), packed);
-          CurrentStack().pop_back();
-          CurrentStack().emplace_back(flatVal);
+          CurrentStack().PopBack();
+          CurrentStack().EmplaceBack(flatVal);
           LOG_OUT << "Loaded attr (flat): " << attrName << " = " << ToString(flatVal);
           return;
         }
@@ -7332,8 +7332,8 @@ void VM::InstLoadAttr(ssize_t offset) {
   }
   if (attrSlot != nullptr && attrSlot->Type() != SlotInvalid) {
     if (attrSlot->Type() != SlotVoid) {
-      CurrentStack().pop_back();
-      CurrentStack().emplace_back(*attrSlot);
+      CurrentStack().PopBack();
+      CurrentStack().EmplaceBack(*attrSlot);
       LOG_OUT << "Loaded attr: " << attrName << " = " << ToString(*attrSlot);
       return;
     }
@@ -7365,8 +7365,8 @@ void VM::InstLoadAttr(ssize_t offset) {
             classSlot = Slot::Class(new CallableExt());
             classSlot.GetCallable()->codeIndex = nestedCodeIdx;
             classSlot.GetCallable()->module = frame_->moduleObject;
-            CurrentStack().pop_back();
-            CurrentStack().emplace_back(classSlot);
+            CurrentStack().PopBack();
+            CurrentStack().EmplaceBack(classSlot);
             return;
           }
         }
@@ -7392,8 +7392,8 @@ void VM::InstLoadAttr(ssize_t offset) {
 
   // If attr was explicitly stored as void (e.g. `cache = void` default), return void
   if (attrSlot != nullptr && attrSlot->Type() == SlotVoid) {
-    CurrentStack().pop_back();
-    CurrentStack().emplace_back(*attrSlot);
+    CurrentStack().PopBack();
+    CurrentStack().EmplaceBack(*attrSlot);
     LOG_OUT << "Loaded void attr: " << attrName;
     return;
   }
@@ -7409,14 +7409,14 @@ void VM::InstStoreAttr(ssize_t offset) {
   const std::string &attrName = LocalSyms()[offset];
   LOG_OUT << "offset: " << offset << ", attrName: " << attrName;
 
-  if (CurrentStack().size() < 2) {
+  if (CurrentStack().Size() < 2) {
     throw RuntimeError(
-      "error: need value and object for StoreAttr. stack size: " + std::to_string(CurrentStack().size()),
+      "error: need value and object for StoreAttr. stack size: " + std::to_string(CurrentStack().Size()),
       GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 
   // Object is on top (loaded after value), value is below
-  const auto &objSlot = CurrentStack().back();
+  const auto &objSlot = CurrentStack().Back();
   const auto &valueSlot = *(CurrentStack().rbegin() + 1);
 
   if (!objSlot.IsObject()) {
@@ -7483,8 +7483,8 @@ void VM::InstStoreAttr(ssize_t offset) {
   }
 
   // Pop both value and object
-  CurrentStack().pop_back();  // pop object
-  CurrentStack().pop_back();  // pop value
+  CurrentStack().PopBack();  // pop object
+  CurrentStack().PopBack();  // pop value
   LOG_OUT << "Stored attr: " << attrName << " = " << ToString(valueSlot);
 }
 
@@ -7492,11 +7492,11 @@ void VM::InstStoreAttr(ssize_t offset) {
 // Stack: [object] → [value]
 void VM::InstLoadAttrImm(ssize_t offset) {
   size_t flatIdx = static_cast<size_t>(offset);
-  if (CurrentStack().empty()) {
+  if (CurrentStack().Empty()) {
     throw RuntimeError("error: stack empty for LoadAttrImm", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
   }
-  Slot &objSlot = CurrentStack().back();
+  Slot &objSlot = CurrentStack().Back();
   if (!objSlot.IsObject()) {
     throw RuntimeError("error: expected object slot for LoadAttrImm, got: " + std::string(GetSlotTypeStr(objSlot)),
                        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
@@ -7504,8 +7504,8 @@ void VM::InstLoadAttrImm(ssize_t offset) {
   Object *obj = static_cast<Object *>(objSlot.GetPtr());
   if (flatIdx < obj->flatAttrs.size()) {
     Slot loaded = obj->flatAttrs[flatIdx];
-    CurrentStack().pop_back();
-    CurrentStack().emplace_back(loaded);
+    CurrentStack().PopBack();
+    CurrentStack().EmplaceBack(loaded);
     return;
   }
   throw RuntimeError("error: flat attribute index out of range", GetCurrentFileName(), GetCurrentLineno(),
@@ -7516,12 +7516,12 @@ void VM::InstLoadAttrImm(ssize_t offset) {
 // Stack: [value, object] → []
 void VM::InstStoreAttrImm(ssize_t offset) {
   size_t flatIdx = static_cast<size_t>(offset);
-  if (CurrentStack().size() < 2) {
+  if (CurrentStack().Size() < 2) {
     throw RuntimeError(
-      "error: need value and object for StoreAttrImm. stack size: " + std::to_string(CurrentStack().size()),
+      "error: need value and object for StoreAttrImm. stack size: " + std::to_string(CurrentStack().Size()),
       GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
-  const auto &objSlot = CurrentStack().back();
+  const auto &objSlot = CurrentStack().Back();
   const auto &valueSlot = *(CurrentStack().rbegin() + 1);
   if (!objSlot.IsObject()) {
     throw RuntimeError("error: expected object slot for StoreAttrImm, got: " + std::string(GetSlotTypeStr(objSlot)),
@@ -7531,8 +7531,8 @@ void VM::InstStoreAttrImm(ssize_t offset) {
   if (flatIdx < obj->flatAttrs.size()) {
     obj->flatAttrs[flatIdx] = valueSlot;
   }
-  CurrentStack().pop_back();  // pop object
-  CurrentStack().pop_back();  // pop value
+  CurrentStack().PopBack();  // pop object
+  CurrentStack().PopBack();  // pop value
 }
 
 // Load element from array/list (arr[index])
@@ -7540,14 +7540,14 @@ void VM::InstStoreAttrImm(ssize_t offset) {
 void VM::InstLoadSubscript(ssize_t offset) {
   LOG_OUT << "offset: " << offset;
 
-  if (CurrentStack().size() < 2) {
+  if (CurrentStack().Size() < 2) {
     throw RuntimeError(
-      "error: need array and index for LoadSubscript. stack size: " + std::to_string(CurrentStack().size()),
+      "error: need array and index for LoadSubscript. stack size: " + std::to_string(CurrentStack().Size()),
       GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 
   // Index is on top, entity is below
-  const auto &indexSlot = CurrentStack().back();
+  const auto &indexSlot = CurrentStack().Back();
   const auto &entitySlot = *(CurrentStack().rbegin() + 1);
 
   if (entitySlot.IsString()) {
@@ -7569,10 +7569,10 @@ void VM::InstLoadSubscript(ssize_t offset) {
                          GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
     }
     Slot result = Slot::String(InternChar(strPtr[static_cast<size_t>(index)]));
-    CurrentStack().pop_back();  // pop index
-    CurrentStack().pop_back();  // pop string
+    CurrentStack().PopBack();  // pop index
+    CurrentStack().PopBack();  // pop string
     LOG_OUT << "Loaded string subscript: str[" << index << "] = " << result.GetString()->c_str();
-    CurrentStack().emplace_back(std::move(result));
+    CurrentStack().EmplaceBack(std::move(result));
     return;
   }
 
@@ -7586,9 +7586,9 @@ void VM::InstLoadSubscript(ssize_t offset) {
         throw RuntimeError("error: dict key not found: " + ToString(indexSlot), GetCurrentFileName(),
                            GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
       }
-      CurrentStack().pop_back();  // pop index
-      CurrentStack().pop_back();  // pop entity
-      CurrentStack().emplace_back(*found);
+      CurrentStack().PopBack();  // pop index
+      CurrentStack().PopBack();  // pop entity
+      CurrentStack().EmplaceBack(*found);
       LOG_OUT << "Loaded dict subscript: d[" << ToString(indexSlot) << "] = " << ToString(*found);
       return;
     }
@@ -7624,12 +7624,12 @@ void VM::InstLoadSubscript(ssize_t offset) {
       throw RuntimeError("error: array index out of bounds: " + std::to_string(index), GetCurrentFileName(),
                          GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
     }
-    CurrentStack().pop_back();  // pop index
-    CurrentStack().pop_back();  // pop entity
+    CurrentStack().PopBack();  // pop index
+    CurrentStack().PopBack();  // pop entity
     if (arr->intMode) {
-      CurrentStack().emplace_back(Slot::Int(arr->intElements[static_cast<size_t>(index)]));
+      CurrentStack().EmplaceBack(Slot::Int(arr->intElements[static_cast<size_t>(index)]));
     } else {
-      CurrentStack().emplace_back(arr->elements[static_cast<size_t>(index)]);
+      CurrentStack().EmplaceBack(arr->elements[static_cast<size_t>(index)]);
     }
     LOG_OUT << "Loaded subscript: arr[" << index << "]";
   } else {
@@ -7641,9 +7641,9 @@ void VM::InstLoadSubscript(ssize_t offset) {
       throw RuntimeError("error: array index out of bounds: " + indexStr, GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
     }
-    CurrentStack().pop_back();
-    CurrentStack().pop_back();
-    CurrentStack().emplace_back(*elemFound);
+    CurrentStack().PopBack();
+    CurrentStack().PopBack();
+    CurrentStack().EmplaceBack(*elemFound);
     LOG_OUT << "Loaded subscript: arr[" << index << "] = " << ToString(*elemFound);
   }
 }
@@ -7653,14 +7653,14 @@ void VM::InstLoadSubscript(ssize_t offset) {
 void VM::InstStoreSubscript(ssize_t offset) {
   LOG_OUT << "offset: " << offset;
 
-  if (CurrentStack().size() < 3) {
+  if (CurrentStack().Size() < 3) {
     throw RuntimeError(
-      "error: need value, array and index for StoreSubscript. stack size: " + std::to_string(CurrentStack().size()),
+      "error: need value, array and index for StoreSubscript. stack size: " + std::to_string(CurrentStack().Size()),
       GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 
   // Stack: [value, array, index] with index on top
-  const auto &indexSlot = CurrentStack().back();
+  const auto &indexSlot = CurrentStack().Back();
   const auto &arraySlot = *(CurrentStack().rbegin() + 1);
   const auto &valueSlot = *(CurrentStack().rbegin() + 2);
 
@@ -7681,9 +7681,9 @@ void VM::InstStoreSubscript(ssize_t offset) {
   if (obj->dictData != nullptr) {
     Dict *dict = obj->dictData;
     dict->entries[indexSlot] = valueSlot;
-    CurrentStack().pop_back();  // pop index/key
-    CurrentStack().pop_back();  // pop array/dict entity
-    CurrentStack().pop_back();  // pop value
+    CurrentStack().PopBack();  // pop index/key
+    CurrentStack().PopBack();  // pop array/dict entity
+    CurrentStack().PopBack();  // pop value
     LOG_OUT << "Stored dict subscript: d[" << ToString(indexSlot) << "] = " << ToString(valueSlot);
     return;
   }
@@ -7736,9 +7736,9 @@ void VM::InstStoreSubscript(ssize_t offset) {
   }
 
   // Pop index, array, and value from stack
-  CurrentStack().pop_back();  // pop index
-  CurrentStack().pop_back();  // pop array
-  CurrentStack().pop_back();  // pop value
+  CurrentStack().PopBack();  // pop index
+  CurrentStack().PopBack();  // pop array
+  CurrentStack().PopBack();  // pop value
 
   LOG_OUT << "Stored subscript: arr[" << index << "] = " << ToString(valueSlot);
 }
@@ -7748,13 +7748,13 @@ void VM::InstStoreSubscript(ssize_t offset) {
 void VM::InstLoadSlice(ssize_t offset) {
   LOG_OUT << "offset: " << offset;
 
-  if (CurrentStack().size() < 4) {
+  if (CurrentStack().Size() < 4) {
     throw RuntimeError(
-      "error: need entity, start, end and step for LoadSlice. stack size: " + std::to_string(CurrentStack().size()),
+      "error: need entity, start, end and step for LoadSlice. stack size: " + std::to_string(CurrentStack().Size()),
       GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 
-  const auto &stepSlot = CurrentStack().back();
+  const auto &stepSlot = CurrentStack().Back();
   const auto &endSlot = *(CurrentStack().rbegin() + 1);
   const auto &startSlot = *(CurrentStack().rbegin() + 2);
   const auto &entitySlot = *(CurrentStack().rbegin() + 3);
@@ -7851,11 +7851,11 @@ void VM::InstLoadSlice(ssize_t offset) {
     } else {
       result = Slot::String(stringPool_.StoreUnique(std::move(sliceStr)));
     }
-    CurrentStack().pop_back();  // pop step
-    CurrentStack().pop_back();  // pop end
-    CurrentStack().pop_back();  // pop start
-    CurrentStack().pop_back();  // pop entity
-    CurrentStack().emplace_back(std::move(result));
+    CurrentStack().PopBack();  // pop step
+    CurrentStack().PopBack();  // pop end
+    CurrentStack().PopBack();  // pop start
+    CurrentStack().PopBack();  // pop entity
+    CurrentStack().EmplaceBack(std::move(result));
     LOG_OUT << "String slice: [" << start << ":" << end << ":" << step << "]";
     return;
   }
@@ -7962,11 +7962,11 @@ void VM::InstLoadSlice(ssize_t offset) {
     lenSlot = Slot::Int(static_cast<ssize_t>(sliceData->Len()));
     sliceObj->attrs.Insert(LenNameId(), lenSlot);
 
-    CurrentStack().pop_back();  // pop step
-    CurrentStack().pop_back();  // pop end
-    CurrentStack().pop_back();  // pop start
-    CurrentStack().pop_back();  // pop entity
-    CurrentStack().emplace_back(std::move(result));
+    CurrentStack().PopBack();  // pop step
+    CurrentStack().PopBack();  // pop end
+    CurrentStack().PopBack();  // pop start
+    CurrentStack().PopBack();  // pop entity
+    CurrentStack().EmplaceBack(std::move(result));
     LOG_OUT << "List slice: [" << start << ":" << end << ":" << step << "] = " << sliceData->Len() << " elements";
     return;
   }
@@ -7990,8 +7990,8 @@ void VM::InstCallMethod(ssize_t offset) {
   LOG_OUT << "offset: " << offset;
   size_t argsSize = static_cast<size_t>(offset);
 
-  if (CurrentStack().size() < argsSize + 2) {
-    throw RuntimeError("error: not enough slots for CallMethod. stack size: " + std::to_string(CurrentStack().size()),
+  if (CurrentStack().Size() < argsSize + 2) {
+    throw RuntimeError("error: not enough slots for CallMethod. stack size: " + std::to_string(CurrentStack().Size()),
                        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 
@@ -8009,13 +8009,13 @@ void VM::InstCallMethod(ssize_t offset) {
   // String method dispatch
   if (objSlot.Type() == SlotString) {
     const std::string &methodName = methodNameSlot.GetString()->c_str() ? methodNameSlot.GetString()->c_str() : "";
-    const Slot *argsBase = argsSize > 0 ? (CurrentStack().data() + CurrentStack().size() - argsSize) : nullptr;
+    const Slot *argsBase = argsSize > 0 ? (CurrentStack().Data() + CurrentStack().Size() - argsSize) : nullptr;
     SlotArgsView argsView(argsBase, argsSize);
     Slot result = HandleStringMethod(objSlot.GetString(), methodName, argsView);
     for (size_t i = 0; i < argsSize + 2; ++i) {
-      CurrentStack().pop_back();
+      CurrentStack().PopBack();
     }
-    CurrentStack().emplace_back(std::move(result));
+    CurrentStack().EmplaceBack(std::move(result));
     return;
   }
 
@@ -8027,7 +8027,7 @@ void VM::InstCallMethod(ssize_t offset) {
       if (methodStr) {
         if (argsSize >= 1 && methodStr == CachedMethodName(0)) {
           if (obj->arrayData->intMode) {
-            Slot &arg = CurrentStack()[CurrentStack().size() - argsSize];
+            Slot &arg = CurrentStack()[CurrentStack().Size() - argsSize];
             if (arg.IsInt()) {
               obj->arrayData->intElements.push_back(arg.GetInt());
             } else {
@@ -8035,10 +8035,10 @@ void VM::InstCallMethod(ssize_t offset) {
               obj->arrayData->elements.push_back(arg);
             }
           } else {
-            obj->arrayData->elements.push_back(CurrentStack()[CurrentStack().size() - argsSize]);
+            obj->arrayData->elements.push_back(CurrentStack()[CurrentStack().Size() - argsSize]);
           }
-          for (size_t i = 0; i < argsSize + 2; ++i) CurrentStack().pop_back();
-          CurrentStack().emplace_back(Slot::MakeObject(obj));
+          for (size_t i = 0; i < argsSize + 2; ++i) CurrentStack().PopBack();
+          CurrentStack().EmplaceBack(Slot::MakeObject(obj));
           return;
         }
         if (argsSize == 0 && methodStr == CachedMethodName(1)) {
@@ -8050,8 +8050,8 @@ void VM::InstCallMethod(ssize_t offset) {
             }
             Slot result = Slot::Int(arr->intElements.back());
             arr->intElements.pop_back();
-            for (size_t i = 0; i < argsSize + 2; ++i) CurrentStack().pop_back();
-            CurrentStack().emplace_back(std::move(result));
+            for (size_t i = 0; i < argsSize + 2; ++i) CurrentStack().PopBack();
+            CurrentStack().EmplaceBack(std::move(result));
             return;
           }
           auto &elements = obj->arrayData->elements;
@@ -8061,19 +8061,19 @@ void VM::InstCallMethod(ssize_t offset) {
           }
           Slot result = std::move(elements.back());
           elements.pop_back();
-          for (size_t i = 0; i < argsSize + 2; ++i) CurrentStack().pop_back();
-          CurrentStack().emplace_back(std::move(result));
+          for (size_t i = 0; i < argsSize + 2; ++i) CurrentStack().PopBack();
+          CurrentStack().EmplaceBack(std::move(result));
           return;
         }
       }
       const std::string &methodName = methodStr ? methodStr : "";
-      const Slot *argsBase = argsSize > 0 ? (CurrentStack().data() + CurrentStack().size() - argsSize) : nullptr;
+      const Slot *argsBase = argsSize > 0 ? (CurrentStack().Data() + CurrentStack().Size() - argsSize) : nullptr;
       SlotArgsView argsView(argsBase, argsSize);
       Slot result = HandleArrayMethod(obj, methodName, argsView);
       for (size_t i = 0; i < argsSize + 2; ++i) {
-        CurrentStack().pop_back();
+        CurrentStack().PopBack();
       }
-      CurrentStack().emplace_back(std::move(result));
+      CurrentStack().EmplaceBack(std::move(result));
       return;
     }
     // Dict method dispatch
@@ -8081,39 +8081,39 @@ void VM::InstCallMethod(ssize_t offset) {
       const char *methodStr = methodNameSlot.GetString()->c_str();
       if (methodStr) {
         if (argsSize >= 1 && methodStr == CachedMethodName(3)) {
-          bool found = obj->dictData->entries.Contains(CurrentStack()[CurrentStack().size() - argsSize]);
-          for (size_t i = 0; i < argsSize + 2; ++i) CurrentStack().pop_back();
+          bool found = obj->dictData->entries.Contains(CurrentStack()[CurrentStack().Size() - argsSize]);
+          for (size_t i = 0; i < argsSize + 2; ++i) CurrentStack().PopBack();
           Slot result;
           result = Slot::Bool(found);
-          CurrentStack().emplace_back(std::move(result));
+          CurrentStack().EmplaceBack(std::move(result));
           return;
         }
         if (argsSize >= 1 && methodStr == CachedMethodName(4)) {
-          Slot *found = obj->dictData->entries.Find(CurrentStack()[CurrentStack().size() - argsSize]);
+          Slot *found = obj->dictData->entries.Find(CurrentStack()[CurrentStack().Size() - argsSize]);
           if (found == nullptr) {
             Slot result;
             if (argsSize >= 2) {
-              result = CurrentStack().back();
+              result = CurrentStack().Back();
             } else {
               result = Slot::Void();
             }
-            for (size_t i = 0; i < argsSize + 2; ++i) CurrentStack().pop_back();
-            CurrentStack().emplace_back(std::move(result));
+            for (size_t i = 0; i < argsSize + 2; ++i) CurrentStack().PopBack();
+            CurrentStack().EmplaceBack(std::move(result));
             return;
           }
-          for (size_t i = 0; i < argsSize + 2; ++i) CurrentStack().pop_back();
-          CurrentStack().emplace_back(*found);
+          for (size_t i = 0; i < argsSize + 2; ++i) CurrentStack().PopBack();
+          CurrentStack().EmplaceBack(*found);
           return;
         }
       }
       const std::string &methodName = methodStr ? methodStr : "";
-      const Slot *argsBase = argsSize > 0 ? (CurrentStack().data() + CurrentStack().size() - argsSize) : nullptr;
+      const Slot *argsBase = argsSize > 0 ? (CurrentStack().Data() + CurrentStack().Size() - argsSize) : nullptr;
       SlotArgsView argsView(argsBase, argsSize);
       Slot result = HandleDictMethod(obj, methodName, argsView);
       for (size_t i = 0; i < argsSize + 2; ++i) {
-        CurrentStack().pop_back();
+        CurrentStack().PopBack();
       }
-      CurrentStack().emplace_back(std::move(result));
+      CurrentStack().EmplaceBack(std::move(result));
       return;
     }
     // Set method dispatch (pointer-comparison fast paths)
@@ -8121,41 +8121,41 @@ void VM::InstCallMethod(ssize_t offset) {
       const char *methodStr = methodNameSlot.GetString()->c_str();
       if (methodStr) {
         if (argsSize >= 1 && methodStr == CachedMethodName(2)) {
-          obj->setData->members.Insert(CurrentStack()[CurrentStack().size() - argsSize]);
-          for (size_t i = 0; i < argsSize + 2; ++i) CurrentStack().pop_back();
-          CurrentStack().emplace_back(Slot::MakeObject(obj));
+          obj->setData->members.Insert(CurrentStack()[CurrentStack().Size() - argsSize]);
+          for (size_t i = 0; i < argsSize + 2; ++i) CurrentStack().PopBack();
+          CurrentStack().EmplaceBack(Slot::MakeObject(obj));
           return;
         }
         if (argsSize >= 1 && methodStr == CachedMethodName(3)) {
-          bool found = obj->setData->members.Contains(CurrentStack()[CurrentStack().size() - argsSize]);
-          for (size_t i = 0; i < argsSize + 2; ++i) CurrentStack().pop_back();
+          bool found = obj->setData->members.Contains(CurrentStack()[CurrentStack().Size() - argsSize]);
+          for (size_t i = 0; i < argsSize + 2; ++i) CurrentStack().PopBack();
           Slot result;
           result = Slot::Bool(found);
           result = Slot::Bool(found);
-          CurrentStack().emplace_back(std::move(result));
+          CurrentStack().EmplaceBack(std::move(result));
           return;
         }
       }
       const std::string &methodName = methodStr ? methodStr : "";
-      const Slot *argsBase = argsSize > 0 ? (CurrentStack().data() + CurrentStack().size() - argsSize) : nullptr;
+      const Slot *argsBase = argsSize > 0 ? (CurrentStack().Data() + CurrentStack().Size() - argsSize) : nullptr;
       SlotArgsView argsView(argsBase, argsSize);
       Slot result = HandleSetMethod(obj, methodName, argsView);
       for (size_t i = 0; i < argsSize + 2; ++i) {
-        CurrentStack().pop_back();
+        CurrentStack().PopBack();
       }
-      CurrentStack().emplace_back(std::move(result));
+      CurrentStack().EmplaceBack(std::move(result));
       return;
     }
     // WaitGroup method dispatch
     if (obj->waitData != nullptr) {
       const std::string &methodName = methodNameSlot.GetString()->c_str() ? methodNameSlot.GetString()->c_str() : "";
-      const Slot *argsBase = argsSize > 0 ? (CurrentStack().data() + CurrentStack().size() - argsSize) : nullptr;
+      const Slot *argsBase = argsSize > 0 ? (CurrentStack().Data() + CurrentStack().Size() - argsSize) : nullptr;
       SlotArgsView argsView(argsBase, argsSize);
       Slot result = HandleWaitGroupMethod(obj, methodName, argsView);
       for (size_t i = 0; i < argsSize + 2; ++i) {
-        CurrentStack().pop_back();
+        CurrentStack().PopBack();
       }
-      CurrentStack().emplace_back(std::move(result));
+      CurrentStack().EmplaceBack(std::move(result));
       return;
     }
   }
@@ -8183,10 +8183,10 @@ void VM::InstCallMethod(ssize_t offset) {
       for (size_t i = 0; i < argsSize; ++i) {
         savedArgs[i] = *(callerStack.rbegin() + argsSize - 1 - i);
       }
-      callerStack.resize(callerStack.size() - argsSize - 2);
-      callerStack.emplace_back(std::move(classSlot));
+      callerStack.Resize(callerStack.Size() - argsSize - 2);
+      callerStack.EmplaceBack(std::move(classSlot));
       for (auto &arg : savedArgs) {
-        callerStack.emplace_back(std::move(arg));
+        callerStack.EmplaceBack(std::move(arg));
       }
       InstNewObject(static_cast<ssize_t>(argsSize));
       return;
@@ -8243,7 +8243,7 @@ void VM::InstCallMethod(ssize_t offset) {
       }
 
       for (size_t i = 0; i < argsSize + 2; ++i) {
-        callerStack.pop_back();
+        callerStack.PopBack();
       }
 
       AnchorIP();
@@ -8301,9 +8301,9 @@ void VM::InstCallMethod(ssize_t offset) {
 
       // Pop obj + methodName + args from stack, push result
       for (size_t i = 0; i < argsSize + 2; ++i) {
-        callerStack.pop_back();
+        callerStack.PopBack();
       }
-      callerStack.emplace_back(std::move(vmResult));
+      callerStack.EmplaceBack(std::move(vmResult));
       LOG_OUT << "Call native method: " << obj->className << "." << methodName;
       return;
     }
@@ -8447,7 +8447,7 @@ void VM::InstCallMethod(ssize_t offset) {
 
   // Pop object, method name, and arguments
   for (size_t i = 0; i < argsSize + 2; ++i) {
-    callerStack.pop_back();
+    callerStack.PopBack();
   }
 
   AnchorIP();
@@ -8464,9 +8464,9 @@ void VM::InstCallMethodImm(ssize_t offset) {
   size_t argsSize = static_cast<size_t>(offset) >> 24;
   size_t methodNameIdx = static_cast<size_t>(offset) & 0xFFFFFF;
 
-  if (CurrentStack().size() < argsSize + 1) {
+  if (CurrentStack().Size() < argsSize + 1) {
     throw RuntimeError(
-      "error: not enough slots for CallMethodImm. stack size: " + std::to_string(CurrentStack().size()),
+      "error: not enough slots for CallMethodImm. stack size: " + std::to_string(CurrentStack().Size()),
       GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 
@@ -8484,7 +8484,7 @@ void VM::InstCallMethodImm(ssize_t offset) {
     if (obj->arrayData != nullptr) {
       if (methodStr) {
         if (argsSize >= 1 && methodStr == CachedMethodName(0)) {
-          Slot &arg = CurrentStack().back();
+          Slot &arg = CurrentStack().Back();
           if (obj->arrayData->intMode) {
             if (arg.IsInt()) {
               obj->arrayData->intElements.push_back(arg.GetInt());
@@ -8495,8 +8495,8 @@ void VM::InstCallMethodImm(ssize_t offset) {
           } else {
             obj->arrayData->elements.push_back(arg);
           }
-          for (size_t i = 0; i < argsSize + 1; ++i) CurrentStack().pop_back();
-          CurrentStack().emplace_back(Slot::MakeObject(obj));
+          for (size_t i = 0; i < argsSize + 1; ++i) CurrentStack().PopBack();
+          CurrentStack().EmplaceBack(Slot::MakeObject(obj));
           return;
         }
         if (argsSize == 0 && methodStr == CachedMethodName(1)) {
@@ -8508,8 +8508,8 @@ void VM::InstCallMethodImm(ssize_t offset) {
             }
             int64_t val = arr->intElements.back();
             arr->intElements.pop_back();
-            for (size_t i = 0; i < argsSize + 1; ++i) CurrentStack().pop_back();
-            CurrentStack().emplace_back(Slot::Int(val));
+            for (size_t i = 0; i < argsSize + 1; ++i) CurrentStack().PopBack();
+            CurrentStack().EmplaceBack(Slot::Int(val));
             return;
           }
           if (arr->elements.empty()) {
@@ -8518,91 +8518,91 @@ void VM::InstCallMethodImm(ssize_t offset) {
           }
           Slot result = std::move(arr->elements.back());
           arr->elements.pop_back();
-          for (size_t i = 0; i < argsSize + 1; ++i) CurrentStack().pop_back();
-          CurrentStack().emplace_back(std::move(result));
+          for (size_t i = 0; i < argsSize + 1; ++i) CurrentStack().PopBack();
+          CurrentStack().EmplaceBack(std::move(result));
           return;
         }
       }
       const std::string &methodName = methodStr ? methodStr : "";
-      const Slot *argsBase = argsSize > 0 ? (CurrentStack().data() + CurrentStack().size() - argsSize) : nullptr;
+      const Slot *argsBase = argsSize > 0 ? (CurrentStack().Data() + CurrentStack().Size() - argsSize) : nullptr;
       SlotArgsView argsView(argsBase, argsSize);
       Slot result = HandleArrayMethod(obj, methodName, argsView);
-      for (size_t i = 0; i < argsSize + 1; ++i) CurrentStack().pop_back();
-      CurrentStack().emplace_back(std::move(result));
+      for (size_t i = 0; i < argsSize + 1; ++i) CurrentStack().PopBack();
+      CurrentStack().EmplaceBack(std::move(result));
       return;
     }
     // Dict method dispatch (pointer-comparison fast paths)
     if (obj->dictData != nullptr) {
       if (methodStr) {
         if (argsSize >= 1 && methodStr == CachedMethodName(3)) {
-          bool found = obj->dictData->entries.Contains(CurrentStack().back());
-          for (size_t i = 0; i < argsSize + 1; ++i) CurrentStack().pop_back();
+          bool found = obj->dictData->entries.Contains(CurrentStack().Back());
+          for (size_t i = 0; i < argsSize + 1; ++i) CurrentStack().PopBack();
           Slot result;
           result = Slot::Bool(found);
-          CurrentStack().emplace_back(std::move(result));
+          CurrentStack().EmplaceBack(std::move(result));
           return;
         }
         if (argsSize >= 1 && methodStr == CachedMethodName(4)) {
-          Slot *found = obj->dictData->entries.Find(CurrentStack().back());
+          Slot *found = obj->dictData->entries.Find(CurrentStack().Back());
           if (found == nullptr) {
             Slot result;
             if (argsSize >= 2) {
-              result = CurrentStack().back();
+              result = CurrentStack().Back();
             } else {
               result = Slot::Void();
             }
-            for (size_t i = 0; i < argsSize + 1; ++i) CurrentStack().pop_back();
-            CurrentStack().emplace_back(std::move(result));
+            for (size_t i = 0; i < argsSize + 1; ++i) CurrentStack().PopBack();
+            CurrentStack().EmplaceBack(std::move(result));
             return;
           }
-          for (size_t i = 0; i < argsSize + 1; ++i) CurrentStack().pop_back();
-          CurrentStack().emplace_back(*found);
+          for (size_t i = 0; i < argsSize + 1; ++i) CurrentStack().PopBack();
+          CurrentStack().EmplaceBack(*found);
           return;
         }
       }
       const std::string &methodName = methodStr ? methodStr : "";
-      const Slot *argsBase = argsSize > 0 ? (CurrentStack().data() + CurrentStack().size() - argsSize) : nullptr;
+      const Slot *argsBase = argsSize > 0 ? (CurrentStack().Data() + CurrentStack().Size() - argsSize) : nullptr;
       SlotArgsView argsView(argsBase, argsSize);
       Slot result = HandleDictMethod(obj, methodName, argsView);
-      for (size_t i = 0; i < argsSize + 1; ++i) CurrentStack().pop_back();
-      CurrentStack().emplace_back(std::move(result));
+      for (size_t i = 0; i < argsSize + 1; ++i) CurrentStack().PopBack();
+      CurrentStack().EmplaceBack(std::move(result));
       return;
     }
     // Set method dispatch (pointer-comparison fast paths)
     if (obj->setData != nullptr) {
       if (methodStr) {
         if (argsSize >= 1 && methodStr == CachedMethodName(2)) {
-          obj->setData->members.Insert(CurrentStack().back());
-          for (size_t i = 0; i < argsSize + 1; ++i) CurrentStack().pop_back();
-          CurrentStack().emplace_back(Slot::MakeObject(obj));
+          obj->setData->members.Insert(CurrentStack().Back());
+          for (size_t i = 0; i < argsSize + 1; ++i) CurrentStack().PopBack();
+          CurrentStack().EmplaceBack(Slot::MakeObject(obj));
           return;
         }
         if (argsSize >= 1 && methodStr == CachedMethodName(3)) {
-          bool found = obj->setData->members.Contains(CurrentStack().back());
-          for (size_t i = 0; i < argsSize + 1; ++i) CurrentStack().pop_back();
+          bool found = obj->setData->members.Contains(CurrentStack().Back());
+          for (size_t i = 0; i < argsSize + 1; ++i) CurrentStack().PopBack();
           Slot result;
           result = Slot::Bool(found);
           result = Slot::Bool(found);
-          CurrentStack().emplace_back(std::move(result));
+          CurrentStack().EmplaceBack(std::move(result));
           return;
         }
       }
       const std::string &methodName = methodStr ? methodStr : "";
-      const Slot *argsBase = argsSize > 0 ? (CurrentStack().data() + CurrentStack().size() - argsSize) : nullptr;
+      const Slot *argsBase = argsSize > 0 ? (CurrentStack().Data() + CurrentStack().Size() - argsSize) : nullptr;
       SlotArgsView argsView(argsBase, argsSize);
       Slot result = HandleSetMethod(obj, methodName, argsView);
-      for (size_t i = 0; i < argsSize + 1; ++i) CurrentStack().pop_back();
-      CurrentStack().emplace_back(std::move(result));
+      for (size_t i = 0; i < argsSize + 1; ++i) CurrentStack().PopBack();
+      CurrentStack().EmplaceBack(std::move(result));
       return;
     }
     // WaitGroup method dispatch (no pointer-cmp fast paths currently)
     if (obj->waitData != nullptr) {
       const std::string &methodName = methodStr ? methodStr : "";
-      const Slot *argsBase = argsSize > 0 ? (CurrentStack().data() + CurrentStack().size() - argsSize) : nullptr;
+      const Slot *argsBase = argsSize > 0 ? (CurrentStack().Data() + CurrentStack().Size() - argsSize) : nullptr;
       SlotArgsView argsView(argsBase, argsSize);
       Slot result = HandleWaitGroupMethod(obj, methodName, argsView);
-      for (size_t i = 0; i < argsSize + 1; ++i) CurrentStack().pop_back();
-      CurrentStack().emplace_back(std::move(result));
+      for (size_t i = 0; i < argsSize + 1; ++i) CurrentStack().PopBack();
+      CurrentStack().EmplaceBack(std::move(result));
       return;
     }
   }
@@ -8632,7 +8632,7 @@ callmethodimm_fallback:
           for (size_t i = 0; i < argsSize; ++i) {
             argSlots.push_back(*(cs.rbegin() + argsSize - 1 - i));
           }
-          for (size_t i = 0; i < argsSize + 1; ++i) cs.pop_back();
+          for (size_t i = 0; i < argsSize + 1; ++i) cs.PopBack();
         }
         frame_ = PushFrame(methodCodeIndex);
         frame_->type = CodeFunction;
@@ -8662,7 +8662,7 @@ callmethodimm_fallback:
   // This handles class method dispatch, native calls, inheritance, etc.
   {
     Slot methodNameSlot = ConvertConstType(codes_[frame_->code].constants[methodNameIdx]);
-    CurrentStack().insert(CurrentStack().end() - static_cast<ssize_t>(argsSize), std::move(methodNameSlot));
+    CurrentStack().Insert(CurrentStack().end() - static_cast<ssize_t>(argsSize), std::move(methodNameSlot));
     size_t callerCodeIndex = frame_->code;
     InstCallMethod(static_cast<ssize_t>(argsSize));
     // After InstCallMethod returns, frame_ points to the called method.
@@ -8683,7 +8683,7 @@ callmethodimm_fallback:
     // to re-dispatch the same CallMethodImm on resume. The method name we inserted above is now
     // dangling on the stack — remove it so the resume dispatch sees the correct [obj, args...] layout.
     if (coroYieldRequested_) {
-      CurrentStack().erase(CurrentStack().begin() + (CurrentStack().size() - argsSize - 1));
+      CurrentStack().Erase(CurrentStack().begin() + (CurrentStack().Size() - argsSize - 1));
     }
   }
 }
@@ -8695,33 +8695,33 @@ void VM::InstCallMethodKw(ssize_t offset) {
   auto kwPairCount = static_cast<size_t>(offset & 0xFFFFF);
   auto &stack = CurrentStack();
   auto totalSlotsOnStack = posCount + kwPairCount * 2 + 2;  // obj + methodName + pos args + kw pairs
-  if (stack.size() < totalSlotsOnStack) {
-    throw RuntimeError("error: invalid keyword method call. stack size: " + std::to_string(stack.size()),
+  if (stack.Size() < totalSlotsOnStack) {
+    throw RuntimeError("error: invalid keyword method call. stack size: " + std::to_string(stack.Size()),
                        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 
   // Pop keyword pairs from stack
   std::vector<std::pair<std::string, Slot>> kwPairs(kwPairCount);
   for (size_t i = kwPairCount; i > 0; --i) {
-    kwPairs[i - 1].second = stack.back();
-    stack.pop_back();  // kwValue
-    const Slot &kwNameSlot = stack.back();
+    kwPairs[i - 1].second = stack.Back();
+    stack.PopBack();  // kwValue
+    const Slot &kwNameSlot = stack.Back();
     kwPairs[i - 1].first = kwNameSlot.GetString()->c_str();
-    stack.pop_back();  // kwNameStr
+    stack.PopBack();  // kwNameStr
   }
 
   // Pop positional args from stack
   std::vector<Slot> posArgs(posCount);
   for (size_t i = posCount; i > 0; --i) {
-    posArgs[i - 1] = stack.back();
-    stack.pop_back();
+    posArgs[i - 1] = stack.Back();
+    stack.PopBack();
   }
 
   // Pop method name and object
-  Slot methodNameSlot = stack.back();
-  stack.pop_back();
-  Slot objSlot = stack.back();
-  stack.pop_back();
+  Slot methodNameSlot = stack.Back();
+  stack.PopBack();
+  Slot objSlot = stack.Back();
+  stack.PopBack();
 
   // Resolve the method and reorder keyword args
   // This follows a similar pattern to InstCallMethod but with keyword arg resolution
@@ -8819,9 +8819,9 @@ void VM::InstCallMethodKw(ssize_t offset) {
 
     // Push 'this' (receiver) then reordered user args, so CallCode maps
     // vars[0]=this, vars[1..]=user params matching argNames order.
-    stack.emplace_back(objSlot);
+    stack.EmplaceBack(objSlot);
     for (auto &arg : reorderedArgs) {
-      stack.emplace_back(std::move(arg));
+      stack.EmplaceBack(std::move(arg));
     }
     auto *moduleObject = static_cast<Object *>(callable.GetCallable()->module);
     auto *upvalues = callable.GetCallable()->upvalues;
@@ -8906,10 +8906,10 @@ void VM::InstCallMethodKw(ssize_t offset) {
   }
 
   // Push obj, methodName, reordered args, then delegate to InstCallMethod
-  stack.emplace_back(objSlot);
-  stack.emplace_back(methodNameSlot);
+  stack.EmplaceBack(objSlot);
+  stack.EmplaceBack(methodNameSlot);
   for (auto &arg : reorderedArgs) {
-    stack.emplace_back(std::move(arg));
+    stack.EmplaceBack(std::move(arg));
   }
   InstCallMethod(static_cast<ssize_t>(userParamCount));
 }
@@ -8921,9 +8921,9 @@ void VM::InstCallBuiltinMethod(ssize_t offset) {
   int methodId = static_cast<int>((static_cast<size_t>(offset) >> 24) & 0xFF);
   size_t argsSize = static_cast<size_t>(offset & 0xFFFFFF);
 
-  if (CurrentStack().size() < argsSize + 1) {
+  if (CurrentStack().Size() < argsSize + 1) {
     throw RuntimeError(
-      "error: not enough slots for CallBuiltinMethod. stack size: " + std::to_string(CurrentStack().size()),
+      "error: not enough slots for CallBuiltinMethod. stack size: " + std::to_string(CurrentStack().Size()),
       GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 
@@ -8941,7 +8941,7 @@ void VM::InstCallBuiltinMethod(ssize_t offset) {
                            GetCurrentColStart(), GetCurrentColLen());
       }
       {
-        Slot &arg = CurrentStack().back();
+        Slot &arg = CurrentStack().Back();
         if (obj->arrayData->intMode) {
           if (arg.IsInt()) {
             obj->arrayData->intElements.push_back(arg.GetInt());
@@ -8953,8 +8953,8 @@ void VM::InstCallBuiltinMethod(ssize_t offset) {
           obj->arrayData->elements.push_back(arg);
         }
       }
-      for (size_t i = 0; i < argsSize + 1; ++i) CurrentStack().pop_back();
-      CurrentStack().emplace_back(Slot::MakeObject(obj));
+      for (size_t i = 0; i < argsSize + 1; ++i) CurrentStack().PopBack();
+      CurrentStack().EmplaceBack(Slot::MakeObject(obj));
       return;
     }
     case BUILTIN_POP: {
@@ -8977,8 +8977,8 @@ void VM::InstCallBuiltinMethod(ssize_t offset) {
         result = std::move(elements.back());
         elements.pop_back();
       }
-      for (size_t i = 0; i < argsSize + 1; ++i) CurrentStack().pop_back();
-      CurrentStack().emplace_back(std::move(result));
+      for (size_t i = 0; i < argsSize + 1; ++i) CurrentStack().PopBack();
+      CurrentStack().EmplaceBack(std::move(result));
       return;
     }
     case BUILTIN_CONTAINS: {
@@ -8989,18 +8989,18 @@ void VM::InstCallBuiltinMethod(ssize_t offset) {
       Object *obj = static_cast<Object *>(objSlot.GetPtr());
       bool found = false;
       if (obj->dictData) {
-        found = obj->dictData->entries.Contains(CurrentStack().back());
+        found = obj->dictData->entries.Contains(CurrentStack().Back());
       } else if (obj->setData) {
-        found = obj->setData->members.Contains(CurrentStack().back());
+        found = obj->setData->members.Contains(CurrentStack().Back());
       } else {
         throw RuntimeError("error: contains() called on non-dict/non-set object", GetCurrentFileName(),
                            GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
       }
-      for (size_t i = 0; i < argsSize + 1; ++i) CurrentStack().pop_back();
+      for (size_t i = 0; i < argsSize + 1; ++i) CurrentStack().PopBack();
       Slot result;
       result = Slot::Bool(found);
       result = Slot::Bool(found);
-      CurrentStack().emplace_back(std::move(result));
+      CurrentStack().EmplaceBack(std::move(result));
       return;
     }
     case BUILTIN_GET: {
@@ -9013,13 +9013,13 @@ void VM::InstCallBuiltinMethod(ssize_t offset) {
         throw RuntimeError("error: dict.get() called on non-dict object", GetCurrentFileName(), GetCurrentLineno(),
                            GetCurrentColStart(), GetCurrentColLen());
       }
-      Slot *found = obj->dictData->entries.Find(CurrentStack().back());
+      Slot *found = obj->dictData->entries.Find(CurrentStack().Back());
       if (found == nullptr) {
-        throw RuntimeError("error: dict.get() key not found: " + ToString(CurrentStack().back()), GetCurrentFileName(),
+        throw RuntimeError("error: dict.get() key not found: " + ToString(CurrentStack().Back()), GetCurrentFileName(),
                            GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
       }
-      for (size_t i = 0; i < argsSize + 1; ++i) CurrentStack().pop_back();
-      CurrentStack().emplace_back(*found);
+      for (size_t i = 0; i < argsSize + 1; ++i) CurrentStack().PopBack();
+      CurrentStack().EmplaceBack(*found);
       return;
     }
     case BUILTIN_PUT: {
@@ -9033,9 +9033,9 @@ void VM::InstCallBuiltinMethod(ssize_t offset) {
                            GetCurrentColStart(), GetCurrentColLen());
       }
       // Stack: [..., obj, key, val] with val on top
-      obj->dictData->entries.Insert(*(CurrentStack().rbegin() + 1), CurrentStack().back());
-      for (size_t i = 0; i < argsSize + 1; ++i) CurrentStack().pop_back();
-      CurrentStack().emplace_back(Slot::MakeObject(obj));
+      obj->dictData->entries.Insert(*(CurrentStack().rbegin() + 1), CurrentStack().Back());
+      for (size_t i = 0; i < argsSize + 1; ++i) CurrentStack().PopBack();
+      CurrentStack().EmplaceBack(Slot::MakeObject(obj));
       return;
     }
     case BUILTIN_ADD: {
@@ -9048,9 +9048,9 @@ void VM::InstCallBuiltinMethod(ssize_t offset) {
         throw RuntimeError("error: set.add() called on non-set object", GetCurrentFileName(), GetCurrentLineno(),
                            GetCurrentColStart(), GetCurrentColLen());
       }
-      obj->setData->members.Insert(CurrentStack().back());
-      for (size_t i = 0; i < argsSize + 1; ++i) CurrentStack().pop_back();
-      CurrentStack().emplace_back(Slot::MakeObject(obj));
+      obj->setData->members.Insert(CurrentStack().Back());
+      for (size_t i = 0; i < argsSize + 1; ++i) CurrentStack().PopBack();
+      CurrentStack().EmplaceBack(Slot::MakeObject(obj));
       return;
     }
     case BUILTIN_LEN: {
@@ -9070,11 +9070,11 @@ void VM::InstCallBuiltinMethod(ssize_t offset) {
         throw RuntimeError("error: .len() called on object without length", GetCurrentFileName(), GetCurrentLineno(),
                            GetCurrentColStart(), GetCurrentColLen());
       }
-      for (size_t i = 0; i < argsSize + 1; ++i) CurrentStack().pop_back();
+      for (size_t i = 0; i < argsSize + 1; ++i) CurrentStack().PopBack();
       Slot result;
       result = Slot::Int(static_cast<ssize_t>(len));
       result = Slot::Int(static_cast<ssize_t>(len));
-      CurrentStack().emplace_back(std::move(result));
+      CurrentStack().EmplaceBack(std::move(result));
       return;
     }
     case BUILTIN_REMOVE: {
@@ -9084,12 +9084,12 @@ void VM::InstCallBuiltinMethod(ssize_t offset) {
       }
       Object *obj = static_cast<Object *>(objSlot.GetPtr());
       if (obj->dictData) {
-        if (!obj->dictData->entries.Erase(CurrentStack().back())) {
+        if (!obj->dictData->entries.Erase(CurrentStack().Back())) {
           throw RuntimeError("error: .remove() key not found in dict", GetCurrentFileName(), GetCurrentLineno(),
                              GetCurrentColStart(), GetCurrentColLen());
         }
       } else if (obj->setData) {
-        if (!obj->setData->members.Erase(CurrentStack().back())) {
+        if (!obj->setData->members.Erase(CurrentStack().Back())) {
           throw RuntimeError("error: .remove() element not found in set", GetCurrentFileName(), GetCurrentLineno(),
                              GetCurrentColStart(), GetCurrentColLen());
         }
@@ -9097,8 +9097,8 @@ void VM::InstCallBuiltinMethod(ssize_t offset) {
         throw RuntimeError("error: .remove() called on object without remove support", GetCurrentFileName(),
                            GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
       }
-      for (size_t i = 0; i < argsSize + 1; ++i) CurrentStack().pop_back();
-      CurrentStack().emplace_back(Slot::MakeObject(obj));
+      for (size_t i = 0; i < argsSize + 1; ++i) CurrentStack().PopBack();
+      CurrentStack().EmplaceBack(Slot::MakeObject(obj));
       return;
     }
     default:
@@ -9117,9 +9117,9 @@ void VM::InstCallMethodExplicit(ssize_t offset) {
   // Stack layout (from compiler): [obj, targetClassName, methodName, args...]
   // Total items on stack: argsSize + 3
 
-  if (CurrentStack().size() < argsSize + 3) {
+  if (CurrentStack().Size() < argsSize + 3) {
     throw RuntimeError(
-      "error: not enough slots for CallMethodExplicit. stack size: " + std::to_string(CurrentStack().size()),
+      "error: not enough slots for CallMethodExplicit. stack size: " + std::to_string(CurrentStack().Size()),
       GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 
@@ -9262,7 +9262,7 @@ void VM::InstCallMethodExplicit(ssize_t offset) {
 
   // Pop all items from caller stack: args + methodName + targetClassName + obj = argsSize + 3
   for (size_t i = 0; i < argsSize + 3; ++i) {
-    callerStack.pop_back();
+    callerStack.PopBack();
   }
 
   AnchorIP();
@@ -9274,18 +9274,18 @@ void VM::InstCallMethodExplicit(ssize_t offset) {
 // Unary tilde: bitwise NOT on int, list reverse (~arr)
 void VM::InstUnaryTilde(ssize_t offset) {
   (void)offset;
-  if (CurrentStack().empty()) {
+  if (CurrentStack().Empty()) {
     throw RuntimeError("error: stack is empty for unary tilde.", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
   }
-  Slot val = std::move(CurrentStack().back());
-  CurrentStack().pop_back();
+  Slot val = std::move(CurrentStack().Back());
+  CurrentStack().PopBack();
   if (val.Type() == SlotInt) {
     Slot slot;
     slot = Slot::Int(~val.GetInt());
     slot = Slot::Int(~val.GetInt());
     LOG_OUT << "unary tilde: ~" << ToString(val) << " = " << ToString(slot);
-    CurrentStack().emplace_back(std::move(slot));
+    CurrentStack().EmplaceBack(std::move(slot));
     return;
   } else if (val.Type() == SlotObject && val.GetPtr() != nullptr) {
     Object *srcObj = static_cast<Object *>(val.GetPtr());
@@ -9312,7 +9312,7 @@ void VM::InstUnaryTilde(ssize_t offset) {
       Slot result = Slot::MakeObject(newObj);
       GcUnref(reinterpret_cast<GcHeader *>(newObj));
       LOG_OUT << "unary tilde: ~" << ToString(val) << " = reversed array[" << newData->Len() << "]";
-      CurrentStack().emplace_back(std::move(result));
+      CurrentStack().EmplaceBack(std::move(result));
       return;
     }
   }
@@ -9327,7 +9327,7 @@ void VM::InstTryEnter(ssize_t offset) {
   handler.catchPc = catchPc;
   handler.catchVarIndex = catchVarIndex;
   handler.isFinally = (catchVarIndex == -2);
-  handler.stackDepth = CurrentStack().size();
+  handler.stackDepth = CurrentStack().Size();
   handler.frameDepth = frameDepth_;
   exceptionHandlers_.push_back(handler);
   LOG_OUT << "TryEnter: catchPc=" << catchPc << ", catchVarIndex=" << catchVarIndex
@@ -9348,32 +9348,32 @@ void VM::InstThrow(ssize_t offset) {
     throw Exception("", GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen(), thrownValue_);
   }
   // Throw value from stack
-  if (CurrentStack().empty()) {
+  if (CurrentStack().Empty()) {
     throw RuntimeError("error: throw with no value on stack", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
   }
-  auto thrown = CurrentStack().back();
-  CurrentStack().pop_back();
+  auto thrown = CurrentStack().Back();
+  CurrentStack().PopBack();
   throw Exception(ToString(thrown), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen(), thrown);
 }
 
 void VM::InstDupTop(ssize_t offset) {
-  if (CurrentStack().empty()) {
+  if (CurrentStack().Empty()) {
     return;
   }
-  CurrentStack().emplace_back(CurrentStack().back());
+  CurrentStack().EmplaceBack(CurrentStack().Back());
 }
 
 void VM::InstTypeCheck(ssize_t offset) {
   // offset = constant pool index for expected type name string
-  if (CurrentStack().empty()) {
+  if (CurrentStack().Empty()) {
     Slot s;
     s = Slot::Bool(false);
-    CurrentStack().emplace_back(std::move(s));
+    CurrentStack().EmplaceBack(std::move(s));
     return;
   }
-  auto val = CurrentStack().back();
-  CurrentStack().pop_back();
+  auto val = CurrentStack().Back();
+  CurrentStack().PopBack();
 
   const std::string actualType = GetSlotTypeStr(val);
 
@@ -9386,7 +9386,7 @@ void VM::InstTypeCheck(ssize_t offset) {
   bool match = (actualType == expectedType);
   Slot s_bool;
   s_bool = Slot::Bool(match);
-  CurrentStack().emplace_back(std::move(s_bool));
+  CurrentStack().EmplaceBack(std::move(s_bool));
   LOG_OUT << "TypeCheck: actual=" << actualType << ", expected=" << expectedType << ", match=" << match;
 }
 
@@ -9394,12 +9394,12 @@ void VM::InstLoadUpvalue(ssize_t offset) {
   Upvalue *uv = frame_->upvalues[offset];
   Slot &slot = uv->isClosed ? uv->heapValue : *uv->stackPtr;
   LOG_OUT << "offset: " << offset << ", value: " << ToString(slot);
-  CurrentStack().emplace_back(slot);
+  CurrentStack().EmplaceBack(slot);
 }
 
 void VM::InstStoreUpvalue(ssize_t offset) {
-  auto slot = std::move(CurrentStack().back());
-  CurrentStack().pop_back();
+  auto slot = std::move(CurrentStack().Back());
+  CurrentStack().PopBack();
   Upvalue *uv = frame_->upvalues[offset];
   Slot &target = uv->isClosed ? uv->heapValue : *uv->stackPtr;
   target = slot;
@@ -9410,13 +9410,13 @@ void VM::InstStoreUpvalue(ssize_t offset) {
 
 void VM::InstCo(ssize_t offset) {
   auto &stack = CurrentStack();
-  if (stack.size() < 1) {
+  if (stack.Size() < 1) {
     throw RuntimeError("error: invalid coroutine call", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
                        GetCurrentColLen());
   }
   const auto argsSize = static_cast<size_t>(offset);
   const auto &funcNameSlot = *(stack.crbegin() + argsSize);
-  const size_t stackSize = stack.size();
+  const size_t stackSize = stack.Size();
 
   size_t codeIndex;
   const Code *callCode = nullptr;
@@ -9565,7 +9565,7 @@ void VM::InstCo(ssize_t offset) {
       funcFrame.vars[i + 1] = std::move(stack[stackSize - argsSize + i]);
     }
     // Pop obj + methodName + args
-    stack.resize(stackSize - argsSize - 2);
+    stack.Resize(stackSize - argsSize - 2);
   } else {
     // Function: vars[0..] = args (no 'this')
     if (argsSize > paramsSize) {
@@ -9579,11 +9579,11 @@ void VM::InstCo(ssize_t offset) {
       for (size_t i = 0; i < argsSize; ++i) {
         funcFrame.vars[i] = std::move(stack[argStartIndex + i]);
       }
-      stack.resize(argStartIndex);
+      stack.Resize(argStartIndex);
     }
     // Pop function slot
-    if (!stack.empty()) {
-      stack.pop_back();
+    if (!stack.Empty()) {
+      stack.PopBack();
     }
   }
 
@@ -9597,7 +9597,7 @@ void VM::InstCo(ssize_t offset) {
   readyQueue_.push_back(hf);
 
   Slot coroSlot = Slot::Coro(hf);
-  stack.emplace_back(std::move(coroSlot));
+  stack.EmplaceBack(std::move(coroSlot));
   // Refcount: 1 from GcRef at line 7452 (for readyQueue_) + 1 from WrapCoro (for slot) = 2.
   // readyQueue_ cleanup calls GcUnref; slot destruction also calls GcUnref to reach zero.
   LOG_OUT << "InstCo: spawned coroutine codeIndex=" << codeIndex << ", name=" << callCode->name;
@@ -9851,11 +9851,11 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
             lhs = Slot::String(stringPool_.StoreUnique(std::move(result)));
           } else if (lhs.IsObject() && lhs.GetPtr() != nullptr &&
                      static_cast<Object *>(lhs.GetPtr())->arrayData != nullptr) {
-            CurrentStack().emplace_back(std::move(lhs));
-            CurrentStack().emplace_back(std::move(rhs));
+            CurrentStack().EmplaceBack(std::move(lhs));
+            CurrentStack().EmplaceBack(std::move(rhs));
             InstBinaryAdd(0);
-            lhs = std::move(CurrentStack().back());
-            CurrentStack().pop_back();
+            lhs = std::move(CurrentStack().Back());
+            CurrentStack().PopBack();
           } else {
             throw RuntimeError(
               "error: unsupported types for binary operation[+]: {" + ToString(lhs) + ", " + ToString(rhs) + "}",
@@ -9914,7 +9914,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
             const auto &name = LocalSyms()[offset];
             Slot *found = FindLoadedName(name);
             if (found != nullptr) {
-              CurrentStack().emplace_back(*found);
+              CurrentStack().EmplaceBack(*found);
               if (coroYieldRequested_) {
                 break;
               }
@@ -9926,7 +9926,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
             throw RuntimeError("error: variable '" + name + "' used before initialization.", GetCurrentFileName(),
                                GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
           }
-          CurrentStack().emplace_back(slot);
+          CurrentStack().EmplaceBack(slot);
         }
           if (coroYieldRequested_) {
             break;
@@ -9941,20 +9941,20 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
             throw RuntimeError("error: internal VM error: StoreLocal index out of bounds", GetCurrentFileName(),
                                GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
           }
-          if (CurrentStack().empty()) {
+          if (CurrentStack().Empty()) {
             throw RuntimeError("error: stack is empty.\nfail to store local.", GetCurrentFileName(), GetCurrentLineno(),
                                GetCurrentColStart(), GetCurrentColLen());
           }
           if (frame_->moduleObject != nullptr && frame_->type == CodeModule) {
             const auto &name = LocalSyms()[offset];
-            auto slot = CurrentStack().back();
+            auto slot = CurrentStack().Back();
             slot = ApplyModuleInitializerOverride(name, slot);
             LocalVars()[offset] = slot;
             SyncModuleAttr(name, slot);
-            CurrentStack().pop_back();
+            CurrentStack().PopBack();
           } else {
-            LocalVars()[offset] = std::move(CurrentStack().back());
-            CurrentStack().pop_back();
+            LocalVars()[offset] = std::move(CurrentStack().Back());
+            CurrentStack().PopBack();
           }
         }
           if (coroYieldRequested_) {
@@ -9966,8 +9966,8 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
           continue;
 
         do_hot_StoreLocalFast: {
-          LocalVars()[offset] = std::move(CurrentStack().back());
-          CurrentStack().pop_back();
+          LocalVars()[offset] = std::move(CurrentStack().Back());
+          CurrentStack().PopBack();
         }
           if (coroYieldRequested_) {
             break;
@@ -10024,7 +10024,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
           }
           continue;
 
-        do_hot_PopTop: { CurrentStack().pop_back(); }
+        do_hot_PopTop: { CurrentStack().PopBack(); }
           if (coroYieldRequested_) {
             break;
           }
@@ -10145,10 +10145,10 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
           continue;
 
         do_hot_LoadSubscript: {
-          if (CurrentStack().size() < 2) {
+          if (CurrentStack().Size() < 2) {
             goto do_LoadSubscript;
           }
-          const auto &indexSlot = CurrentStack().back();
+          const auto &indexSlot = CurrentStack().Back();
           const auto &entitySlot = *(CurrentStack().rbegin() + 1);
           if (entitySlot.IsString()) {
             if (!indexSlot.IsInt()) {
@@ -10164,9 +10164,9 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
             if (index < 0 || index >= strLen) {
               goto do_LoadSubscript;
             }
-            CurrentStack().pop_back();      // pop index
-            CurrentStack().back().~Slot();  // destruct old string slot
-            new (&CurrentStack().back()) Slot(Slot::String(InternChar(strPtr[static_cast<size_t>(index)])));
+            CurrentStack().PopBack();      // pop index
+            CurrentStack().Back().~Slot();  // destruct old string slot
+            new (&CurrentStack().Back()) Slot(Slot::String(InternChar(strPtr[static_cast<size_t>(index)])));
           } else if (entitySlot.IsObject() && entitySlot.GetPtr() != nullptr) {
             Object *obj = static_cast<Object *>(entitySlot.GetPtr());
             if (obj->arrayData != nullptr && obj->arrayData->intMode && indexSlot.IsInt()) {
@@ -10179,9 +10179,9 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
               if (idx < 0 || idx >= listLen) {
                 goto do_LoadSubscript;
               }
-              CurrentStack().pop_back();      // pop index
-              CurrentStack().back().~Slot();  // destruct old entity slot
-              new (&CurrentStack().back()) Slot(Slot::Int(arr->intElements[static_cast<size_t>(idx)]));
+              CurrentStack().PopBack();      // pop index
+              CurrentStack().Back().~Slot();  // destruct old entity slot
+              new (&CurrentStack().Back()) Slot(Slot::Int(arr->intElements[static_cast<size_t>(idx)]));
             } else {
               goto do_LoadSubscript;
             }
@@ -10260,8 +10260,8 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
               AnchorIP();
             }
             if (frameDepth_ > 0) {
-              while (CurrentStack().size() > handler.stackDepth) {
-                CurrentStack().pop_back();
+              while (CurrentStack().Size() > handler.stackDepth) {
+                CurrentStack().PopBack();
               }
             }
             thrownValue_ = ex.value();
@@ -10276,7 +10276,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
             }
             if (handler.catchPc != 0 && frameDepth_ > 0) {
               if (!handler.isFinally && handler.catchVarIndex != -1) {
-                CurrentStack().emplace_back(thrownValue_);
+                CurrentStack().EmplaceBack(thrownValue_);
               }
               frame_->pc = handler.catchPc;
               AnchorIP();
@@ -10310,7 +10310,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
           moduleCache_[frame_->code] = namespaceSlot;
         }
         if (frameDepth_ >= 2) {
-          frameStack_[frameDepth_ - 2].slots.emplace_back(std::move(namespaceSlot));
+          frameStack_[frameDepth_ - 2].slots.EmplaceBack(std::move(namespaceSlot));
         }
       }
       CloseUpvaluesForFrame(frame_);
@@ -10351,8 +10351,8 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
     hf->state = CORO_DONE;
     frameStack_.clear();
   } else if (frameDepth_ == 0) {
-    if (!frameStack_.empty() && !frameStack_[0].slots.empty()) {
-      hf->result = std::move(frameStack_[0].slots.back());
+    if (!frameStack_.empty() && !frameStack_[0].slots.Empty()) {
+      hf->result = std::move(frameStack_[0].slots.Back());
     }
     hf->state = CORO_DONE;
     frameStack_.clear();
@@ -10508,15 +10508,15 @@ void VM::InstImportNativeModule(ssize_t offset) {
 
   // Pop initializer name/value pairs
   std::vector<Slot> initArgs(argsSize);
-  auto argStartIndex = CurrentStack().size() - argsSize;
+  auto argStartIndex = CurrentStack().Size() - argsSize;
   for (size_t i = 0; i < argsSize; ++i) {
     initArgs[i] = CurrentStack()[argStartIndex + i];
   }
-  CurrentStack().erase(CurrentStack().begin() + argStartIndex, CurrentStack().end());
+  CurrentStack().Erase(CurrentStack().begin() + argStartIndex, CurrentStack().end());
 
   // Pop module name string (from LoadConst)
-  Slot nameSlot = std::move(CurrentStack().back());
-  CurrentStack().pop_back();
+  Slot nameSlot = std::move(CurrentStack().Back());
+  CurrentStack().PopBack();
 
   if (nameSlot.Type() != SlotString) {
     throw RuntimeError(
@@ -10530,7 +10530,7 @@ void VM::InstImportNativeModule(ssize_t offset) {
   if (pairCount == 0) {
     auto cachedIter = nativeModuleCache_.find(moduleName);
     if (cachedIter != nativeModuleCache_.end()) {
-      CurrentStack().emplace_back(Slot::MakeObject(cachedIter->second.namespaceObj));
+      CurrentStack().EmplaceBack(Slot::MakeObject(cachedIter->second.namespaceObj));
       LOG_OUT << "Reused cached native module: " << moduleName;
       return;
     }
@@ -10614,7 +10614,7 @@ void VM::InstImportNativeModule(ssize_t offset) {
   LOG_OUT << "Loaded native module: " << moduleName << " from " << libPath;
 
   // Push namespace onto stack
-  CurrentStack().emplace_back(Slot::MakeObject(namespaceObj));
+  CurrentStack().EmplaceBack(Slot::MakeObject(namespaceObj));
   GcUnref(reinterpret_cast<GcHeader *>(namespaceObj));
 }
 
@@ -10624,17 +10624,17 @@ void __attribute__((always_inline)) VM::InstBinaryAddConst(ssize_t offset) {
   GcGuard _g;
   CHECK_IF_FAIL(offset >= 0 && static_cast<size_t>(offset) < consts().size());
   const auto &cons = consts()[offset];
-  if (CurrentStack().empty()) {
+  if (CurrentStack().Empty()) {
     throw RuntimeError("error: stack empty for binary add const", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
   }
-  auto lhs = std::move(CurrentStack().back());
-  CurrentStack().pop_back();
+  auto lhs = std::move(CurrentStack().Back());
+  CurrentStack().PopBack();
   if (lhs.Type() == SlotInt && cons.type == ConstType_int) {
     Slot slot;
     slot = Slot::Int(lhs.GetInt() + cons.value.int_);
     slot = Slot::Int(lhs.GetInt() + cons.value.int_);
-    CurrentStack().emplace_back(std::move(slot));
+    CurrentStack().EmplaceBack(std::move(slot));
   } else if (lhs.Type() == SlotObject && lhs.GetPtr() != nullptr &&
              static_cast<Object *>(lhs.GetPtr())->arrayData != nullptr) {
     // Array + const: create new array with appended element
@@ -10663,7 +10663,7 @@ void __attribute__((always_inline)) VM::InstBinaryAddConst(ssize_t offset) {
     }
     Slot slot = Slot::MakeObject(newObj);
     GcUnref(reinterpret_cast<GcHeader *>(newObj));
-    CurrentStack().emplace_back(std::move(slot));
+    CurrentStack().EmplaceBack(std::move(slot));
   } else if (lhs.Type() == SlotString || cons.type == ConstType_str || cons.type == ConstType_fstr) {
     Slot rhs = ConvertConstType(cons);
     std::string result;
@@ -10671,22 +10671,22 @@ void __attribute__((always_inline)) VM::InstBinaryAddConst(ssize_t offset) {
     AppendSlotStr(lhs, result);
     AppendSlotStr(rhs, result);
     Slot slot = Slot::String(stringPool_.StoreUnique(std::move(result)));
-    CurrentStack().emplace_back(std::move(slot));
+    CurrentStack().EmplaceBack(std::move(slot));
   } else if (lhs.Type() == SlotFloat && cons.type == ConstType_float) {
     Slot slot;
     slot = Slot::Float(lhs.GetFloat() + cons.value.float_);
     slot = Slot::Float(lhs.GetFloat() + cons.value.float_);
-    CurrentStack().emplace_back(std::move(slot));
+    CurrentStack().EmplaceBack(std::move(slot));
   } else if (lhs.Type() == SlotInt && cons.type == ConstType_float) {
     Slot slot;
     slot = Slot::Float(lhs.GetInt() + cons.value.float_);
     slot = Slot::Float(lhs.GetInt() + cons.value.float_);
-    CurrentStack().emplace_back(std::move(slot));
+    CurrentStack().EmplaceBack(std::move(slot));
   } else if (lhs.Type() == SlotFloat && cons.type == ConstType_int) {
     Slot slot;
     slot = Slot::Float(lhs.GetFloat() + cons.value.int_);
     slot = Slot::Float(lhs.GetFloat() + cons.value.int_);
-    CurrentStack().emplace_back(std::move(slot));
+    CurrentStack().EmplaceBack(std::move(slot));
   } else {
     throw RuntimeError("error: binary add const with unsupported type", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
@@ -10697,32 +10697,32 @@ void __attribute__((always_inline)) VM::InstBinaryAddConst(ssize_t offset) {
 void VM::InstBinarySubConst(ssize_t offset) {
   CHECK_IF_FAIL(offset >= 0 && static_cast<size_t>(offset) < consts().size());
   const auto &cons = consts()[offset];
-  if (CurrentStack().empty()) {
+  if (CurrentStack().Empty()) {
     throw RuntimeError("error: stack empty for binary sub const", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
   }
-  auto lhs = std::move(CurrentStack().back());
-  CurrentStack().pop_back();
+  auto lhs = std::move(CurrentStack().Back());
+  CurrentStack().PopBack();
   if (lhs.Type() == SlotInt && cons.type == ConstType_int) {
     Slot slot;
     slot = Slot::Int(lhs.GetInt() - cons.value.int_);
     slot = Slot::Int(lhs.GetInt() - cons.value.int_);
-    CurrentStack().emplace_back(std::move(slot));
+    CurrentStack().EmplaceBack(std::move(slot));
   } else if (lhs.Type() == SlotFloat && cons.type == ConstType_float) {
     Slot slot;
     slot = Slot::Float(lhs.GetFloat() - cons.value.float_);
     slot = Slot::Float(lhs.GetFloat() - cons.value.float_);
-    CurrentStack().emplace_back(std::move(slot));
+    CurrentStack().EmplaceBack(std::move(slot));
   } else if (lhs.Type() == SlotInt && cons.type == ConstType_float) {
     Slot slot;
     slot = Slot::Float(lhs.GetInt() - cons.value.float_);
     slot = Slot::Float(lhs.GetInt() - cons.value.float_);
-    CurrentStack().emplace_back(std::move(slot));
+    CurrentStack().EmplaceBack(std::move(slot));
   } else if (lhs.Type() == SlotFloat && cons.type == ConstType_int) {
     Slot slot;
     slot = Slot::Float(lhs.GetFloat() - cons.value.int_);
     slot = Slot::Float(lhs.GetFloat() - cons.value.int_);
-    CurrentStack().emplace_back(std::move(slot));
+    CurrentStack().EmplaceBack(std::move(slot));
   } else {
     throw RuntimeError("error: binary sub const with unsupported type", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
@@ -10732,32 +10732,32 @@ void VM::InstBinarySubConst(ssize_t offset) {
 void VM::InstBinaryMulConst(ssize_t offset) {
   CHECK_IF_FAIL(offset >= 0 && static_cast<size_t>(offset) < consts().size());
   const auto &cons = consts()[offset];
-  if (CurrentStack().empty()) {
+  if (CurrentStack().Empty()) {
     throw RuntimeError("error: stack empty for binary mul const", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
   }
-  auto lhs = std::move(CurrentStack().back());
-  CurrentStack().pop_back();
+  auto lhs = std::move(CurrentStack().Back());
+  CurrentStack().PopBack();
   if (lhs.Type() == SlotInt && cons.type == ConstType_int) {
     Slot slot;
     slot = Slot::Int(lhs.GetInt() * cons.value.int_);
     slot = Slot::Int(lhs.GetInt() * cons.value.int_);
-    CurrentStack().emplace_back(std::move(slot));
+    CurrentStack().EmplaceBack(std::move(slot));
   } else if (lhs.Type() == SlotFloat && cons.type == ConstType_float) {
     Slot slot;
     slot = Slot::Float(lhs.GetFloat() * cons.value.float_);
     slot = Slot::Float(lhs.GetFloat() * cons.value.float_);
-    CurrentStack().emplace_back(std::move(slot));
+    CurrentStack().EmplaceBack(std::move(slot));
   } else if (lhs.Type() == SlotInt && cons.type == ConstType_float) {
     Slot slot;
     slot = Slot::Float(lhs.GetInt() * cons.value.float_);
     slot = Slot::Float(lhs.GetInt() * cons.value.float_);
-    CurrentStack().emplace_back(std::move(slot));
+    CurrentStack().EmplaceBack(std::move(slot));
   } else if (lhs.Type() == SlotFloat && cons.type == ConstType_int) {
     Slot slot;
     slot = Slot::Float(lhs.GetFloat() * cons.value.int_);
     slot = Slot::Float(lhs.GetFloat() * cons.value.int_);
-    CurrentStack().emplace_back(std::move(slot));
+    CurrentStack().EmplaceBack(std::move(slot));
   } else {
     throw RuntimeError("error: binary mul const with unsupported type", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
@@ -10767,12 +10767,12 @@ void VM::InstBinaryMulConst(ssize_t offset) {
 void VM::InstBinaryDivConst(ssize_t offset) {
   CHECK_IF_FAIL(offset >= 0 && static_cast<size_t>(offset) < consts().size());
   const auto &cons = consts()[offset];
-  if (CurrentStack().empty()) {
+  if (CurrentStack().Empty()) {
     throw RuntimeError("error: stack empty for binary div const", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
   }
-  auto lhs = std::move(CurrentStack().back());
-  CurrentStack().pop_back();
+  auto lhs = std::move(CurrentStack().Back());
+  CurrentStack().PopBack();
   if (lhs.Type() == SlotInt && cons.type == ConstType_int) {
     if (cons.value.int_ == 0) {
       throw RuntimeError("error: should not div 0", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
@@ -10781,7 +10781,7 @@ void VM::InstBinaryDivConst(ssize_t offset) {
     Slot slot;
     slot = Slot::Float(static_cast<double>(lhs.GetInt()) / static_cast<double>(cons.value.int_));
     slot = Slot::Float(static_cast<double>(lhs.GetInt()) / static_cast<double>(cons.value.int_));
-    CurrentStack().emplace_back(std::move(slot));
+    CurrentStack().EmplaceBack(std::move(slot));
   } else if (lhs.Type() == SlotFloat && cons.type == ConstType_float) {
     if (cons.value.float_ == 0.0) {
       throw RuntimeError("error: should not div 0", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
@@ -10790,7 +10790,7 @@ void VM::InstBinaryDivConst(ssize_t offset) {
     Slot slot;
     slot = Slot::Float(lhs.GetFloat() / cons.value.float_);
     slot = Slot::Float(lhs.GetFloat() / cons.value.float_);
-    CurrentStack().emplace_back(std::move(slot));
+    CurrentStack().EmplaceBack(std::move(slot));
   } else if (lhs.Type() == SlotInt && cons.type == ConstType_float) {
     if (cons.value.float_ == 0.0) {
       throw RuntimeError("error: should not div 0", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
@@ -10799,7 +10799,7 @@ void VM::InstBinaryDivConst(ssize_t offset) {
     Slot slot;
     slot = Slot::Float(lhs.GetInt() / cons.value.float_);
     slot = Slot::Float(lhs.GetInt() / cons.value.float_);
-    CurrentStack().emplace_back(std::move(slot));
+    CurrentStack().EmplaceBack(std::move(slot));
   } else if (lhs.Type() == SlotFloat && cons.type == ConstType_int) {
     if (cons.value.int_ == 0) {
       throw RuntimeError("error: should not div 0", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
@@ -10808,7 +10808,7 @@ void VM::InstBinaryDivConst(ssize_t offset) {
     Slot slot;
     slot = Slot::Float(lhs.GetFloat() / cons.value.int_);
     slot = Slot::Float(lhs.GetFloat() / cons.value.int_);
-    CurrentStack().emplace_back(std::move(slot));
+    CurrentStack().EmplaceBack(std::move(slot));
   } else {
     throw RuntimeError("error: binary div const with unsupported type", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
@@ -10820,87 +10820,87 @@ void VM::InstBinaryDivConst(ssize_t offset) {
 
 void VM::InstBinaryAddInt(ssize_t offset) {
   (void)offset;
-  if (CurrentStack().size() < 2) {
+  if (CurrentStack().Size() < 2) {
     throw RuntimeError("error: stack too small for BinaryAddInt", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
   }
-  Slot rhs = std::move(CurrentStack().back());
-  CurrentStack().pop_back();
-  Slot &lhs = CurrentStack().back();
+  Slot rhs = std::move(CurrentStack().Back());
+  CurrentStack().PopBack();
+  Slot &lhs = CurrentStack().Back();
   if (lhs.IsInt() && rhs.IsInt()) {
     lhs.data_ = Slot::kTagInt | (static_cast<uint64_t>(lhs.GetInt() + rhs.GetInt()) & Slot::kPtrMask);
     return;
   }
-  CurrentStack().emplace_back(std::move(rhs));
+  CurrentStack().EmplaceBack(std::move(rhs));
   InstBinaryAdd(0);
 }
 
 void VM::InstBinarySubInt(ssize_t offset) {
   (void)offset;
-  if (CurrentStack().size() < 2) {
+  if (CurrentStack().Size() < 2) {
     throw RuntimeError("error: stack too small for BinarySubInt", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
   }
-  Slot rhs = std::move(CurrentStack().back());
-  CurrentStack().pop_back();
-  Slot &lhs = CurrentStack().back();
+  Slot rhs = std::move(CurrentStack().Back());
+  CurrentStack().PopBack();
+  Slot &lhs = CurrentStack().Back();
   if (lhs.IsInt() && rhs.IsInt()) {
     lhs.data_ = Slot::kTagInt | (static_cast<uint64_t>(lhs.GetInt() - rhs.GetInt()) & Slot::kPtrMask);
     return;
   }
-  CurrentStack().emplace_back(std::move(rhs));
+  CurrentStack().EmplaceBack(std::move(rhs));
   InstBinarySub(0);
 }
 
 void VM::InstBinaryMulInt(ssize_t offset) {
   (void)offset;
-  if (CurrentStack().size() < 2) {
+  if (CurrentStack().Size() < 2) {
     throw RuntimeError("error: stack too small for BinaryMulInt", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
   }
-  Slot rhs = std::move(CurrentStack().back());
-  CurrentStack().pop_back();
-  Slot &lhs = CurrentStack().back();
+  Slot rhs = std::move(CurrentStack().Back());
+  CurrentStack().PopBack();
+  Slot &lhs = CurrentStack().Back();
   if (lhs.IsInt() && rhs.IsInt()) {
     lhs.data_ = Slot::kTagInt | (static_cast<uint64_t>(lhs.GetInt() * rhs.GetInt()) & Slot::kPtrMask);
     return;
   }
-  CurrentStack().emplace_back(std::move(rhs));
+  CurrentStack().EmplaceBack(std::move(rhs));
   InstBinaryMul(0);
 }
 
 void VM::InstBinaryModInt(ssize_t offset) {
   (void)offset;
-  if (CurrentStack().size() < 2) {
+  if (CurrentStack().Size() < 2) {
     throw RuntimeError("error: stack too small for BinaryModInt", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
   }
-  Slot rhs = std::move(CurrentStack().back());
-  CurrentStack().pop_back();
-  Slot &lhs = CurrentStack().back();
+  Slot rhs = std::move(CurrentStack().Back());
+  CurrentStack().PopBack();
+  Slot &lhs = CurrentStack().Back();
   if (lhs.IsInt() && rhs.IsInt()) {
     if (rhs.GetInt() == 0) {
-      CurrentStack().emplace_back(std::move(rhs));
+      CurrentStack().EmplaceBack(std::move(rhs));
       throw RuntimeError("error: modulo by zero", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
                          GetCurrentColLen());
     }
     lhs.data_ = Slot::kTagInt | (static_cast<uint64_t>(lhs.GetInt() % rhs.GetInt()) & Slot::kPtrMask);
     return;
   }
-  CurrentStack().emplace_back(std::move(rhs));
+  CurrentStack().EmplaceBack(std::move(rhs));
   InstBinaryMod(0);
 }
 
 void VM::InstBinaryMulConstInt(ssize_t offset) {
   CHECK_IF_FAIL(offset >= 0 && static_cast<size_t>(offset) < consts().size());
   const auto &cons = consts()[offset];
-  if (CurrentStack().empty()) {
+  if (CurrentStack().Empty()) {
     throw RuntimeError("error: stack empty for BinaryMulConstInt", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
   }
-  if (CurrentStack().back().IsInt() && cons.type == ConstType_int) {
-    int64_t res = CurrentStack().back().GetInt() * cons.value.int_;
-    CurrentStack().back() = Slot::Int(res);
+  if (CurrentStack().Back().IsInt() && cons.type == ConstType_int) {
+    int64_t res = CurrentStack().Back().GetInt() * cons.value.int_;
+    CurrentStack().Back() = Slot::Int(res);
     return;
   }
   InstBinaryMulConst(offset);
@@ -10909,17 +10909,17 @@ void VM::InstBinaryMulConstInt(ssize_t offset) {
 void VM::InstBinaryDivConstInt(ssize_t offset) {
   CHECK_IF_FAIL(offset >= 0 && static_cast<size_t>(offset) < consts().size());
   const auto &cons = consts()[offset];
-  if (CurrentStack().empty()) {
+  if (CurrentStack().Empty()) {
     throw RuntimeError("error: stack empty for BinaryDivConstInt", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
   }
-  if (CurrentStack().back().IsInt() && cons.type == ConstType_int) {
+  if (CurrentStack().Back().IsInt() && cons.type == ConstType_int) {
     if (cons.value.int_ == 0) {
       throw RuntimeError("error: division by zero", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
                          GetCurrentColLen());
     }
-    double res = static_cast<double>(CurrentStack().back().GetInt()) / static_cast<double>(cons.value.int_);
-    CurrentStack().back() = Slot::Float(res);
+    double res = static_cast<double>(CurrentStack().Back().GetInt()) / static_cast<double>(cons.value.int_);
+    CurrentStack().Back() = Slot::Float(res);
     return;
   }
   InstBinaryDivConst(offset);
@@ -11078,7 +11078,7 @@ void VM::InstLoadLocalReturn(ssize_t offset) {
 
   // Self-recursive return: push to CurrentStack() instead of prevFrame
   if (frame_->returnStack && !frame_->returnStack->empty()) {
-    CurrentStack().emplace_back(std::move(ret));
+    CurrentStack().EmplaceBack(std::move(ret));
     size_t retEntry = frame_->returnStack->back();
     frame_->returnStack->pop_back();
     if (retEntry >> 63) {
@@ -11094,13 +11094,13 @@ void VM::InstLoadLocalReturn(ssize_t offset) {
 
   // Module-level return (frameDepth_ == 1): push to CurrentStack for dispatch loop.
   if (frameDepth_ == 1) {
-    CurrentStack().emplace_back(std::move(ret));
+    CurrentStack().EmplaceBack(std::move(ret));
     moduleReturnedFlag_ = true;
     return;
   }
 
   auto &prevFrame = frameStack_[frameDepth_ - 2];
-  prevFrame.slots.emplace_back(std::move(ret));
+  prevFrame.slots.EmplaceBack(std::move(ret));
   CloseUpvaluesForFrame(frame_);
   PopFrame();
   frame_ = &frameStack_[frameDepth_ - 1];
@@ -11111,8 +11111,8 @@ void VM::InstBinaryAddReturn(ssize_t offset) {
   InstBinaryAdd(offset);
 
   // Trace hook: "return" event — result is on stack after InstBinaryAdd
-  if (traceActive_ && !CurrentStack().empty()) {
-    CallTraceHook("return", CurrentStack().back());
+  if (traceActive_ && !CurrentStack().Empty()) {
+    CallTraceHook("return", CurrentStack().Back());
   }
 
   // Self-recursive return: result already on CurrentStack()
@@ -11140,7 +11140,7 @@ void VM::InstBinaryAddReturn(ssize_t offset) {
   }
 
   auto &prevFrame = frameStack_[frameDepth_ - 2];
-  prevFrame.slots.emplace_back(std::move(CurrentStack().back()));
+  prevFrame.slots.EmplaceBack(std::move(CurrentStack().Back()));
   PopFrame();
   frame_ = &frameStack_[frameDepth_ - 1];
   AnchorIP();
@@ -11162,7 +11162,7 @@ void VM::InstIncLocal(ssize_t offset) {
   const auto &cons = consts()[constIndex];
   // Array append: arr += element → push arr, push element, BinaryAdd, pop result, store
   if (lhs.Type() == SlotObject && static_cast<Object *>(lhs.GetPtr())->arrayData != nullptr) {
-    CurrentStack().push_back(lhs);
+    CurrentStack().PushBack(lhs);
     Slot rhs;
     rhs = Slot();
     if (cons.type == ConstType_int) {
@@ -11179,10 +11179,10 @@ void VM::InstIncLocal(ssize_t offset) {
       throw RuntimeError("error: unsupported constant type for array append.", GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
     }
-    CurrentStack().push_back(std::move(rhs));
+    CurrentStack().PushBack(std::move(rhs));
     InstBinaryAdd(0);
-    lhs = std::move(CurrentStack().back());
-    CurrentStack().pop_back();
+    lhs = std::move(CurrentStack().Back());
+    CurrentStack().PopBack();
     return;
   }
   if (lhs.Type() == SlotInt && cons.type == ConstType_int) {
@@ -11286,11 +11286,11 @@ void __attribute__((always_inline)) VM::InstArithAddLocal(ssize_t offset) {
   } else if (lhs.Type() == SlotObject && lhs.GetPtr() != nullptr &&
              static_cast<Object *>(lhs.GetPtr())->arrayData != nullptr) {
     // Array + element/array: fall back to stack-based approach
-    CurrentStack().emplace_back(std::move(lhs));
-    CurrentStack().emplace_back(std::move(rhs));
+    CurrentStack().EmplaceBack(std::move(lhs));
+    CurrentStack().EmplaceBack(std::move(rhs));
     InstBinaryAdd(0);
-    lhs = std::move(CurrentStack().back());
-    CurrentStack().pop_back();
+    lhs = std::move(CurrentStack().Back());
+    CurrentStack().PopBack();
   } else {
     throw RuntimeError(
       "error: unsupported types for binary operation[+]: {" + ToString(lhs) + ", " + ToString(rhs) + "}",
@@ -11578,15 +11578,15 @@ void VM::InstTailCallSelf(ssize_t offset) {
                        GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
   auto &callerStack = CurrentStack();
-  if (callerStack.size() < argc) {
+  if (callerStack.Size() < argc) {
     throw RuntimeError("error: tail call not enough arguments on stack.", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
   }
-  const auto argStartIndex = callerStack.size() - argc;
+  const auto argStartIndex = callerStack.Size() - argc;
   for (size_t i = 0; i < argc; ++i) {
     frame_->vars[i] = std::move(callerStack[argStartIndex + i]);
   }
-  callerStack.resize(argStartIndex);
+  callerStack.Resize(argStartIndex);
   // Reset remaining vars (past argc) to uninitialized
   for (size_t i = argc; i < frame_->numVars; ++i) {
     frame_->vars[i] = Slot();
@@ -11605,8 +11605,8 @@ void VM::InstTailCallSelf(ssize_t offset) {
 #pragma GCC diagnostic ignored "-Wattributes"
 void __attribute__((always_inline)) VM::InstStoreLocalFast(ssize_t offset) {
   CHECK_IF_FAIL(offset >= 0 && static_cast<size_t>(offset) < LocalVars().size());
-  LocalVars()[offset] = std::move(CurrentStack().back());
-  CurrentStack().pop_back();
+  LocalVars()[offset] = std::move(CurrentStack().Back());
+  CurrentStack().PopBack();
 }
 #pragma GCC diagnostic pop
 

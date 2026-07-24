@@ -819,16 +819,281 @@ class UpvaluePool {
     upvaluePtrArrays_.clear();
   }
 
- private:
-  std::vector<std::unique_ptr<Upvalue>> individualUpvalues_;
-  std::vector<std::unique_ptr<Upvalue *[]>> upvaluePtrArrays_;
+  private:
+   std::vector<std::unique_ptr<Upvalue>> individualUpvalues_;
+   std::vector<std::unique_ptr<Upvalue *[]>> upvaluePtrArrays_;
 };
+
+// ─────────────────────────────────────────────────────────────────────
+// SlotStack — high-performance replacement for std::vector<Slot>
+// as the VM operand stack.
+//
+// Design goals:
+//   * Drop-in replacement for std::vector<Slot> at all current call
+//     sites in vm.cc, but with PascalCase method names matching the
+//     project's naming convention (see FlatHashMap).
+//   * Eliminate the libstdc++ call overhead that perf showed at
+//     ~16% of cycles on list_append_pop (9.4% destroy + 7.2% emplace_back).
+//     All hot-path methods are `__attribute__((always_inline))` so the
+//     dispatcher can fold them into the dispatch loop.
+//   * Keep the GC contract: every Slot placed into the stack is owned
+//     (GcRef on push, GcUnref on pop / destroy). GC's `GcMarkRoots`
+//     walks the stack via begin()/end() and traces every Slot.
+//   * Frame reuse: `Clear()` keeps the buffer for the next frame use
+//     (matches the previous vector behaviour where `clear` did not
+//     shrink capacity).
+//
+// Hard requirements (verified by static audit of vm.cc):
+//   1. Contiguous storage — `Data()` is used as `Slot*` with pointer
+//      arithmetic for SlotArgsView argument passing.
+//   2. Random-access reverse iterator — `*(Rbegin()+N)` is used.
+//   3. Element-reference stability across `PopBack` (no invalidation
+//      of other elements).
+//   4. Default-constructible + move-constructible + move-assignable
+//      (Frame is stored inside std::vector<Frame>).
+// ─────────────────────────────────────────────────────────────────────
+class SlotStack {
+ public:
+  using value_type = Slot;
+  using size_type = size_t;
+  using difference_type = ptrdiff_t;
+  using reference = Slot &;
+  using const_reference = const Slot &;
+  using pointer = Slot *;
+  using const_pointer = const Slot *;
+  using iterator = Slot *;
+  using const_iterator = const Slot *;
+  using reverse_iterator = std::reverse_iterator<Slot *>;
+  using const_reverse_iterator = std::reverse_iterator<const Slot *>;
+
+ private:
+  Slot *buf_{nullptr};
+  size_t size_{0};
+  size_t cap_{0};
+
+  // Destroy [begin, end) in place. Called whenever we shrink the live
+  // range so owned Slots have their ref counts decremented.
+  inline void DestroyRange(size_t begin, size_t end) noexcept {
+    for (size_t i = begin; i < end; ++i) {
+      buf_[i].~Slot();
+      buf_[i].data_ = Slot::kTagMisc;
+    }
+  }
+
+  // Grow to newCap (>= size+1), preserving existing elements via move.
+  // Slot's move ctor is noexcept and does not touch ref counts.
+  void Grow(size_t newCap) {
+    if (newCap < 8) {
+      newCap = 8;
+    }
+    Slot *newBuf = static_cast<Slot *>(::operator new(newCap * sizeof(Slot)));
+    for (size_t i = 0; i < size_; ++i) {
+      new (&newBuf[i]) Slot(std::move(buf_[i]));
+    }
+    DestroyRange(0, size_);
+    if (buf_) {
+      ::operator delete(buf_);
+    }
+    buf_ = newBuf;
+    cap_ = newCap;
+  }
+
+  // Slow path for EmplaceBack when the buffer is full. Splitting it out
+  // keeps the fast path small enough to be inlined into the dispatch loop.
+  template <class... Args>
+  Slot &EmplaceBackSlow(Args &&...args) {
+    Grow(cap_ ? cap_ * 2 : 16);
+    new (&buf_[size_]) Slot(std::forward<Args>(args)...);
+    return buf_[size_++];
+  }
+
+ public:
+  SlotStack() = default;
+  ~SlotStack() {
+    DestroyRange(0, size_);
+    if (buf_) {
+      ::operator delete(buf_);
+    }
+  }
+
+  SlotStack(const SlotStack &) = delete;
+  SlotStack &operator=(const SlotStack &) = delete;
+
+  SlotStack(SlotStack &&o) noexcept : buf_(o.buf_), size_(o.size_), cap_(o.cap_) {
+    o.buf_ = nullptr;
+    o.size_ = 0;
+    o.cap_ = 0;
+  }
+
+  SlotStack &operator=(SlotStack &&o) noexcept {
+    if (this != &o) {
+      DestroyRange(0, size_);
+      if (buf_) {
+        ::operator delete(buf_);
+      }
+      buf_ = o.buf_;
+      size_ = o.size_;
+      cap_ = o.cap_;
+      o.buf_ = nullptr;
+      o.size_ = 0;
+      o.cap_ = 0;
+    }
+    return *this;
+  }
+
+  // ── Capacity ─────────────────────────────────────────────────────
+  size_t Size() const noexcept { return size_; }
+  bool Empty() const noexcept { return size_ == 0; }
+  size_t Capacity() const noexcept { return cap_; }
+
+  // ── Element access ───────────────────────────────────────────────
+  Slot &operator[](size_t i) { return buf_[i]; }
+  const Slot &operator[](size_t i) const { return buf_[i]; }
+  Slot &Back() { return buf_[size_ - 1]; }
+  const Slot &Back() const { return buf_[size_ - 1]; }
+  Slot *Data() noexcept { return buf_; }
+  const Slot *Data() const noexcept { return buf_; }
+
+  // ── Iterators ────────────────────────────────────────────────────
+  iterator begin() noexcept { return buf_; }
+  iterator end() noexcept { return buf_ + size_; }
+  const_iterator begin() const noexcept { return buf_; }
+  const_iterator end() const noexcept { return buf_ + size_; }
+  const_iterator cbegin() const noexcept { return buf_; }
+  const_iterator cend() const noexcept { return buf_ + size_; }
+  reverse_iterator rbegin() noexcept { return reverse_iterator(end()); }
+  const_reverse_iterator crbegin() const noexcept { return const_reverse_iterator(end()); }
+  const_reverse_iterator rbegin() const noexcept { return const_reverse_iterator(end()); }
+  reverse_iterator rend() noexcept { return reverse_iterator(begin()); }
+  const_reverse_iterator crend() const noexcept { return const_reverse_iterator(begin()); }
+  const_reverse_iterator rend() const noexcept { return const_reverse_iterator(begin()); }
+
+  // ── Modifiers ────────────────────────────────────────────────────
+  // PushBack: by-value (matches std::vector's two overloads in spirit;
+  // rvalue is moved into place, lvalue is copy-constructed then moved).
+  __attribute__((always_inline)) void PushBack(Slot s) {
+    if (__builtin_expect(size_ < cap_, 1)) {
+      new (&buf_[size_]) Slot(std::move(s));
+      ++size_;
+    } else {
+      Grow(cap_ ? cap_ * 2 : 16);
+      new (&buf_[size_]) Slot(std::move(s));
+      ++size_;
+    }
+  }
+
+  template <class... Args>
+  __attribute__((always_inline)) Slot &EmplaceBack(Args &&...args) {
+    if (__builtin_expect(size_ < cap_, 1)) {
+      new (&buf_[size_]) Slot(std::forward<Args>(args)...);
+      return buf_[size_++];
+    }
+    return EmplaceBackSlow(std::forward<Args>(args)...);
+  }
+
+  __attribute__((always_inline)) void PopBack() {
+    if (__builtin_expect(size_ > 0, 1)) {
+      --size_;
+      buf_[size_].~Slot();
+      buf_[size_].data_ = Slot::kTagMisc;
+    }
+  }
+
+  // Clear: destroy all live elements, keep the buffer for reuse.
+  void Clear() noexcept {
+    DestroyRange(0, size_);
+    size_ = 0;
+  }
+
+  // Resize: matches std::vector semantics. Used in the codebase only to
+  // truncate (drop top N args in bulk) — but the general form is kept
+  // for safety.
+  void Resize(size_t newSize) {
+    if (newSize < size_) {
+      DestroyRange(newSize, size_);
+      size_ = newSize;
+    } else if (newSize > size_) {
+      if (newSize > cap_) {
+        Grow(newSize);
+      }
+      for (size_t i = size_; i < newSize; ++i) {
+        new (&buf_[i]) Slot();
+      }
+      size_ = newSize;
+    }
+  }
+
+  // Erase [first, last): destroy removed range, shift [last, end) down.
+  iterator Erase(const_iterator first, const_iterator last) {
+    size_t startIdx = static_cast<size_t>(first - buf_);
+    size_t endIdx = static_cast<size_t>(last - buf_);
+    if (startIdx >= endIdx) {
+      return buf_ + startIdx;
+    }
+    if (endIdx > size_) {
+      endIdx = size_;
+    }
+    DestroyRange(startIdx, endIdx);
+    size_t moveCount = size_ - endIdx;
+    for (size_t i = 0; i < moveCount; ++i) {
+      new (&buf_[startIdx + i]) Slot(std::move(buf_[endIdx + i]));
+      buf_[endIdx + i].~Slot();
+    }
+    size_ -= (endIdx - startIdx);
+    return buf_ + startIdx;
+  }
+
+  iterator Erase(const_iterator pos) { return Erase(pos, pos + 1); }
+
+  // Insert at pos: shifts [pos, end) up by one, places val at pos.
+  iterator Insert(const_iterator pos, Slot &&val) {
+    size_t idx = static_cast<size_t>(pos - buf_);
+    if (idx > size_) {
+      idx = size_;
+    }
+    if (size_ >= cap_) {
+      // Reallocation path: build a new buffer with the hole at idx.
+      size_t newCap = cap_ ? cap_ * 2 : 16;
+      Slot *newBuf = static_cast<Slot *>(::operator new(newCap * sizeof(Slot)));
+      for (size_t i = 0; i < idx; ++i) {
+        new (&newBuf[i]) Slot(std::move(buf_[i]));
+      }
+      new (&newBuf[idx]) Slot(std::move(val));
+      for (size_t i = idx; i < size_; ++i) {
+        new (&newBuf[i + 1]) Slot(std::move(buf_[i]));
+      }
+      DestroyRange(0, size_);
+      if (buf_) {
+        ::operator delete(buf_);
+      }
+      buf_ = newBuf;
+      cap_ = newCap;
+      ++size_;
+      return buf_ + idx;
+    }
+    // In-place path: shift up.
+    if (size_ > idx) {
+      new (&buf_[size_]) Slot(std::move(buf_[size_ - 1]));
+      for (size_t i = size_ - 1; i > idx; --i) {
+        new (&buf_[i]) Slot(std::move(buf_[i - 1]));
+      }
+      buf_[idx].~Slot();
+      buf_[idx].data_ = Slot::kTagMisc;
+    }
+    new (&buf_[idx]) Slot(std::move(val));
+    ++size_;
+    return buf_ + idx;
+  }
+};
+
+static_assert(sizeof(SlotStack) == sizeof(Slot *) + 2 * sizeof(size_t),
+              "SlotStack should be three words");
 
 struct Frame {
   CodeType type;
   size_t code;
   size_t pc{0};
-  std::vector<Slot> slots;  // Slot stack.
+  SlotStack slots;  // Slot stack (operand stack).
   std::vector<Slot> vars;   // Variables by offset.
   std::unique_ptr<std::unordered_map<std::string, Slot>> names;
   std::unique_ptr<std::unordered_map<std::string, ssize_t>> symbolIndex;
@@ -1429,7 +1694,7 @@ class VM {
 
   void PrepareArguments(Frame &topFrame, const std::vector<Argument> &args);
 
-  std::vector<Slot> &CurrentStack();
+  SlotStack &CurrentStack();
   std::vector<Slot> &LocalVars();
   std::vector<Slot> &GlobalVars();
 
@@ -1756,14 +2021,14 @@ class VM {
 
 #define BINARY_OP(OpName, OpSymbol)                                                                                    \
   void VM::InstBinary##OpName(ssize_t offset) {                                                                        \
-    if (CurrentStack().size() < 2) {                                                                                   \
+    if (CurrentStack().Size() < 2) {                                                                                   \
       throw RuntimeError("error: stack too small for binary " #OpSymbol " (" #OpName ")", GetCurrentFileName(),        \
                          GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());                                \
     }                                                                                                                  \
-    Slot rhs = std::move(CurrentStack().back());                                                                       \
-    CurrentStack().pop_back();                                                                                         \
-    Slot lhs = std::move(CurrentStack().back());                                                                       \
-    CurrentStack().pop_back();                                                                                         \
+    Slot rhs = std::move(CurrentStack().Back());                                                                       \
+    CurrentStack().PopBack();                                                                                         \
+    Slot lhs = std::move(CurrentStack().Back());                                                                       \
+    CurrentStack().PopBack();                                                                                         \
     if (lhs.IsInt() && rhs.IsInt()) {                                                                                  \
       auto lhsVal = lhs.GetInt();                                                                                      \
       auto rhsVal = rhs.GetInt();                                                                                      \
@@ -1775,12 +2040,12 @@ class VM {
         auto res = (double)lhsVal / (double)rhsVal;                                                                    \
         Slot slot = Slot::Float(res);                                                                                  \
         LOG_OUT << "result: " << ToString(lhs) << ' ' << #OpSymbol << ' ' << ToString(rhs) << " = " << ToString(slot); \
-        CurrentStack().emplace_back(std::move(slot));                                                                  \
+        CurrentStack().EmplaceBack(std::move(slot));                                                                  \
       } else {                                                                                                         \
         auto res = lhsVal OpSymbol rhsVal;                                                                             \
         Slot slot = Slot::Int(res);                                                                                    \
         LOG_OUT << "result: " << ToString(lhs) << ' ' << #OpSymbol << ' ' << ToString(rhs) << " = " << ToString(slot); \
-        CurrentStack().emplace_back(std::move(slot));                                                                  \
+        CurrentStack().EmplaceBack(std::move(slot));                                                                  \
       }                                                                                                                \
     } else if (lhs.IsDouble() && rhs.IsDouble()) {                                                                     \
       auto lhsVal = lhs.GetFloat();                                                                                    \
@@ -1792,7 +2057,7 @@ class VM {
       auto res = lhsVal OpSymbol rhsVal;                                                                               \
       Slot slot = Slot::Float(res);                                                                                    \
       LOG_OUT << "result: " << ToString(lhs) << ' ' << #OpSymbol << ' ' << ToString(rhs) << " = " << ToString(slot);   \
-      CurrentStack().emplace_back(std::move(slot));                                                                    \
+      CurrentStack().EmplaceBack(std::move(slot));                                                                    \
     } else if (lhs.IsInt() && rhs.IsDouble()) {                                                                        \
       auto lhsVal = lhs.GetInt();                                                                                      \
       auto rhsVal = rhs.GetFloat();                                                                                    \
@@ -1803,7 +2068,7 @@ class VM {
       auto res = ((double)lhsVal)OpSymbol rhsVal;                                                                      \
       Slot slot = Slot::Float(res);                                                                                    \
       LOG_OUT << "result: " << ToString(lhs) << ' ' << #OpSymbol << ' ' << ToString(rhs) << " = " << ToString(slot);   \
-      CurrentStack().emplace_back(std::move(slot));                                                                    \
+      CurrentStack().EmplaceBack(std::move(slot));                                                                    \
     } else if (lhs.IsDouble() && rhs.IsInt()) {                                                                        \
       auto lhsVal = lhs.GetFloat();                                                                                    \
       auto rhsVal = rhs.GetInt();                                                                                      \
@@ -1814,7 +2079,7 @@ class VM {
       auto res = lhsVal OpSymbol((double)rhsVal);                                                                      \
       Slot slot = Slot::Float(res);                                                                                    \
       LOG_OUT << "result: " << ToString(lhs) << ' ' << #OpSymbol << ' ' << ToString(rhs) << " = " << ToString(slot);   \
-      CurrentStack().emplace_back(std::move(slot));                                                                    \
+      CurrentStack().EmplaceBack(std::move(slot));                                                                    \
     } else if (lhs.IsString() || rhs.IsString()) {                                                                     \
       if (strcmp(#OpSymbol, "+") != 0) {                                                                               \
         throw RuntimeError("error: only '+' is supported for string operation", GetCurrentFileName(),                  \
@@ -1828,7 +2093,7 @@ class VM {
       GcString *gs = stringPool_.StoreUnique(std::move(result));                                                       \
       Slot slot = Slot::String(gs);                                                                                    \
       LOG_OUT << "result: " << ToString(lhs) << ' ' << #OpSymbol << ' ' << ToString(rhs) << " = " << ToString(slot);   \
-      CurrentStack().emplace_back(std::move(slot));                                                                    \
+      CurrentStack().EmplaceBack(std::move(slot));                                                                    \
     } else {                                                                                                           \
       throw RuntimeError("error: unsupported types for binary operation[" #OpSymbol "]: {" + ToString(lhs) + ", " +    \
                            ToString(rhs) + "}",                                                                        \
@@ -1839,12 +2104,12 @@ class VM {
 // Unary minus operation (negate value)
 #define UNARY_MINUS_OP()                                                                                               \
   void VM::InstUnaryMinus(ssize_t offset) {                                                                            \
-    if (CurrentStack().empty()) {                                                                                      \
+    if (CurrentStack().Empty()) {                                                                                      \
       throw RuntimeError("error: stack is empty for unary minus", GetCurrentFileName(), GetCurrentLineno(),            \
                          GetCurrentColStart(), GetCurrentColLen());                                                    \
     }                                                                                                                  \
-    Slot val = std::move(CurrentStack().back());                                                                       \
-    CurrentStack().pop_back();                                                                                         \
+    Slot val = std::move(CurrentStack().Back());                                                                       \
+    CurrentStack().PopBack();                                                                                         \
     Slot result;                                                                                                       \
     if (val.IsInt()) {                                                                                                 \
       result = Slot::Int(-val.GetInt());                                                                               \
@@ -1855,18 +2120,18 @@ class VM {
                          GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());                                \
     }                                                                                                                  \
     LOG_OUT << "unary minus: -" << ToString(val) << " = " << ToString(result);                                         \
-    CurrentStack().emplace_back(std::move(result));                                                                    \
+    CurrentStack().EmplaceBack(std::move(result));                                                                    \
   }
 
 // Unary logical not operation (invert boolean)
 #define UNARY_NOT_OP()                                                                                        \
   void VM::InstUnaryNot(ssize_t offset) {                                                                     \
-    if (CurrentStack().empty()) {                                                                             \
+    if (CurrentStack().Empty()) {                                                                             \
       throw RuntimeError("error: stack is empty for unary not", GetCurrentFileName(), GetCurrentLineno(),     \
                          GetCurrentColStart(), GetCurrentColLen());                                           \
     }                                                                                                         \
-    Slot val = std::move(CurrentStack().back());                                                              \
-    CurrentStack().pop_back();                                                                                \
+    Slot val = std::move(CurrentStack().Back());                                                              \
+    CurrentStack().PopBack();                                                                                \
     Slot result;                                                                                              \
     if (val.Type() == SlotBool) {                                                                             \
       result = Slot::Bool(!val.GetBool());                                                                    \
@@ -1881,7 +2146,7 @@ class VM {
                          GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen()); \
     }                                                                                                         \
     LOG_OUT << "unary not: not " << ToString(val) << " = " << ToString(result);                               \
-    CurrentStack().emplace_back(std::move(result));                                                           \
+    CurrentStack().EmplaceBack(std::move(result));                                                           \
   }
 
 #define COMPARE_OP(CompareOpSymbol)                                                                                    \
