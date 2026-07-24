@@ -52,4 +52,11 @@ endif()
 
 # Create shared library. target_compile_options(lang PRIVATE -fPIC)
 add_library(lang SHARED api/c_api.cc)
-target_link_libraries(lang PRIVATE ${ALANG_OBJ})
+# PRIVATE on MSVC avoids LNK2005 (duplicate symbols in _py via lang.dll + obj libs);
+# default (PUBLIC) on Linux/macOS so _py transitively inherits ALANG_OBJ and resolves symbols
+# that lang.so doesn't export (hidden visibility).
+if(MSVC)
+  target_link_libraries(lang PRIVATE ${ALANG_OBJ})
+else()
+  target_link_libraries(lang ${ALANG_OBJ})
+endif()
