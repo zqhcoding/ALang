@@ -37,7 +37,7 @@ using memoryFreeFunc = std::function<void(void *)>;
 
 class MemoryPool {
  public:
-  MemoryPool() : freeFunc_(std::free), memPool_(static_cast<unsigned char *>(std::malloc(MAX_MEM_SIZE))) {}
+  MemoryPool() : memPool_(static_cast<unsigned char *>(std::malloc(MAX_MEM_SIZE))), freeFunc_(std::free) {}
   ~MemoryPool() { std::free(memPool_); }
 
   void Reset() { memUsed = 0; }

@@ -1,5 +1,14 @@
 cmake_minimum_required(VERSION 3.11)
 
+# Set compiler BEFORE project() to avoid cache rebuild loop
+# (MSVC doesn't need explicit compiler path — cmake detects it from environment)
+if(NOT MSVC)
+  set(CMAKE_C_COMPILER "/usr/bin/gcc")
+  set(CMAKE_CXX_COMPILER "/usr/bin/g++")
+  set(CC gcc)
+  set(CXX g++)
+endif()
+
 project(alang VERSION 1.0)
 
 set(CMAKE_CXX_STANDARD 17)
@@ -9,13 +18,6 @@ if(MSVC)
   add_compile_options(/wd4819 /wd4996 /utf-8 /Zc:preprocessor /DNOMINMAX /std:c++20)
   add_definitions(-D_CRT_SECURE_NO_WARNINGS -D_USE_MATH_DEFINES -D_CRT_NONSTDC_NO_DEPRECATE)
   set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreadedDLL")
-endif()
-
-if(NOT MSVC)
-  set(CMAKE_C_COMPILER "/usr/bin/gcc")
-  set(CMAKE_CXX_COMPILER "/usr/bin/g++")
-  set(CC gcc)
-  set(CXX g++)
 endif()
 
 option(ENABLE_ASAN "Enable AddressSanitizer" OFF)

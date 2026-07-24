@@ -228,8 +228,8 @@ static struct arguments GetOptionsWin(int argc, char **argv) {
 
 #else
 
-static const char *argp_program_version = program_version;
-static const char *argp_program_bug_address = "<zqhcoder@gmail.com>";
+const char *argp_program_version = program_version;
+const char *argp_program_bug_address = "<zqhcoder@gmail.com>";
 
 static char doc[] = "\xce\x9b-Lang -- a program to compile and run \xce\x9b-Lang codes.";
 static char args_doc[] = "[*.al or 'code string'] [-- script-options...]";
