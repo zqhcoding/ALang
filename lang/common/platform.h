@@ -10,6 +10,9 @@ typedef SSIZE_T ssize_t;
 #ifndef __attribute__
 #define __attribute__(x)
 #endif
+#ifndef __builtin_expect
+#define __builtin_expect(expr, value) (expr)
+#endif
 #endif
 
 #endif
