@@ -10157,9 +10157,8 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
             if (index < 0 || index >= strLen) {
               goto do_LoadSubscript;
             }
-            CurrentStack().PopBack();       // pop index
-            CurrentStack().Back().~Slot();  // destruct old string slot
-            new (&CurrentStack().Back()) Slot(Slot::String(InternChar(strPtr[static_cast<size_t>(index)])));
+            CurrentStack().PopBack();  // pop index
+            CurrentStack().Back() = Slot::String(InternChar(strPtr[static_cast<size_t>(index)]));
           } else if (entitySlot.IsObject() && entitySlot.GetPtr() != nullptr) {
             Object *obj = static_cast<Object *>(entitySlot.GetPtr());
             if (obj->arrayData != nullptr && obj->arrayData->intMode && indexSlot.IsInt()) {
@@ -10172,9 +10171,8 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
               if (idx < 0 || idx >= listLen) {
                 goto do_LoadSubscript;
               }
-              CurrentStack().PopBack();       // pop index
-              CurrentStack().Back().~Slot();  // destruct old entity slot
-              new (&CurrentStack().Back()) Slot(Slot::Int(arr->intElements[static_cast<size_t>(idx)]));
+              CurrentStack().PopBack();  // pop index
+              CurrentStack().Back() = Slot::Int(arr->intElements[static_cast<size_t>(idx)]);
             } else {
               goto do_LoadSubscript;
             }
