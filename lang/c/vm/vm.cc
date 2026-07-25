@@ -6395,7 +6395,19 @@ void VM::PreInternCodeStringConstants(Code &code) {
   }
 }
 
-void VM::InitNameInternIds() { InternCodeSymbols(0); }
+void VM::InitNameInternIds() {
+  lenNameId_ = nameIntern_.Intern("len");
+  nameAttrId_ = nameIntern_.Intern("name");
+  resultAttrId_ = nameIntern_.Intern("result");
+  doneAttrId_ = nameIntern_.Intern("done");
+  stateAttrId_ = nameIntern_.Intern("state");
+  messageAttrId_ = nameIntern_.Intern("message");
+  filenameAttrId_ = nameIntern_.Intern("filename");
+  linenoAttrId_ = nameIntern_.Intern("lineno");
+  colStartAttrId_ = nameIntern_.Intern("colStart");
+  colLenAttrId_ = nameIntern_.Intern("colLen");
+  InternCodeSymbols(0);
+}
 
 void VM::InternCodeSymbols(size_t fromIdx) {
   for (size_t ci = fromIdx; ci < codes_.size(); ci++) {
@@ -7067,6 +7079,7 @@ static void LazyPopulateAttrs(struct Object *obj, const struct Code &classCode) 
 // Load attribute from object (obj.attr)
 void VM::InstLoadAttr(ssize_t offset) {
   CHECK_IF_FAIL(offset >= 0 && static_cast<size_t>(offset) < LocalSyms().size());
+  uint32_t attrId = SymInternId(offset);
   const std::string &attrName = LocalSyms()[offset];
   LOG_OUT << "offset: " << offset << ", attrName: " << attrName;
 
@@ -7078,7 +7091,7 @@ void VM::InstLoadAttr(ssize_t offset) {
   const auto &objSlot = CurrentStack().Back();
 
   // Fast path: .len attribute — handle immediately for all supported types
-  if (ALANG_LIKELY(attrName == "len")) {
+  if (ALANG_LIKELY(attrId == lenNameId_)) {
     if (objSlot.IsString()) {
       Slot lenSlot = Slot::Int(
         objSlot.GetString()->c_str() == nullptr ? 0 : static_cast<ssize_t>(strlen(objSlot.GetString()->c_str())));
@@ -7109,7 +7122,7 @@ void VM::InstLoadAttr(ssize_t offset) {
     }
   }
   if (objSlot.IsTypeType()) {
-    if (attrName == "name") {
+    if (attrId == nameAttrId_) {
       Slot nameSlot = Slot::String(objSlot.GetString());
       CurrentStack().PopBack();
       CurrentStack().EmplaceBack(std::move(nameSlot));
@@ -7125,17 +7138,17 @@ void VM::InstLoadAttr(ssize_t offset) {
                          GetCurrentColStart(), GetCurrentColLen());
     }
     Slot result;
-    if (attrName == "message") {
+    if (attrId == messageAttrId_) {
       result = Slot::InternedString(stringPool_.Intern(ex->message));
-    } else if (attrName == "filename") {
+    } else if (attrId == filenameAttrId_) {
       result = Slot::InternedString(stringPool_.Intern(ex->filename));
-    } else if (attrName == "lineno") {
+    } else if (attrId == linenoAttrId_) {
       result = Slot::Int(ex->lineno);
       result = Slot::Int(ex->lineno);
-    } else if (attrName == "colStart") {
+    } else if (attrId == colStartAttrId_) {
       result = Slot::Int(ex->colStart);
       result = Slot::Int(ex->colStart);
-    } else if (attrName == "colLen") {
+    } else if (attrId == colLenAttrId_) {
       result = Slot::Int(ex->colLen);
       result = Slot::Int(ex->colLen);
     } else {
@@ -7146,7 +7159,7 @@ void VM::InstLoadAttr(ssize_t offset) {
     CurrentStack().EmplaceBack(std::move(result));
     return;
   }
-  if (objSlot.IsString() && attrName == "len") {
+  if (objSlot.IsString() && attrId == lenNameId_) {
     Slot lenSlot = Slot::Int(
       objSlot.GetString()->c_str() == nullptr ? 0 : static_cast<ssize_t>(strlen(objSlot.GetString()->c_str())));
     CurrentStack().PopBack();
@@ -7176,7 +7189,7 @@ void VM::InstLoadAttr(ssize_t offset) {
       throw RuntimeError("error: invalid coroutine handle", GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
     }
-    if (attrName == "result") {
+    if (attrId == resultAttrId_) {
       if (coroHf->state != CORO_DONE) {
         RunCoroUntilDone(coroHf);
       }
@@ -7185,14 +7198,14 @@ void VM::InstLoadAttr(ssize_t offset) {
       CurrentStack().EmplaceBack(std::move(result));
       return;
     }
-    if (attrName == "done") {
+    if (attrId == doneAttrId_) {
       Slot doneSlot;
       doneSlot = Slot::Bool((coroHf->state == CORO_DONE));
       CurrentStack().PopBack();
       CurrentStack().EmplaceBack(doneSlot);
       return;
     }
-    if (attrName == "state") {
+    if (attrId == stateAttrId_) {
       const char *stateStr = "";
       switch (coroHf->state) {
         case CORO_READY:
@@ -7239,7 +7252,7 @@ void VM::InstLoadAttr(ssize_t offset) {
   CheckPrivateAccess(obj, attrName);
 
   // Handle array.len specially (array elements stored in arrayData)
-  if (attrName == "len" && obj->arrayData != nullptr) {
+  if (attrId == lenNameId_ && obj->arrayData != nullptr) {
     Slot lenSlot = Slot::Int(static_cast<ssize_t>(obj->arrayData->Len()));
     CurrentStack().PopBack();
     CurrentStack().EmplaceBack(lenSlot);
@@ -7248,7 +7261,7 @@ void VM::InstLoadAttr(ssize_t offset) {
   }
 
   // Handle dict.len specially (dict entries stored in dictData)
-  if (attrName == "len" && obj->dictData != nullptr) {
+  if (attrId == lenNameId_ && obj->dictData != nullptr) {
     Slot lenSlot = Slot::Int(static_cast<ssize_t>(obj->dictData->entries.Size()));
     CurrentStack().PopBack();
     CurrentStack().EmplaceBack(lenSlot);
@@ -7257,7 +7270,7 @@ void VM::InstLoadAttr(ssize_t offset) {
   }
 
   // Handle set.len specially (set members stored in setData)
-  if (attrName == "len" && obj->setData != nullptr) {
+  if (attrId == lenNameId_ && obj->setData != nullptr) {
     Slot lenSlot = Slot::Int(static_cast<ssize_t>(obj->setData->members.Size()));
     CurrentStack().PopBack();
     CurrentStack().EmplaceBack(lenSlot);
@@ -7292,7 +7305,7 @@ void VM::InstLoadAttr(ssize_t offset) {
     }
   }
 
-  uint32_t attrId = SymInternId(offset);
+  // attrId already computed at function entry
   // Search flatAttrs by scanning class symInternIds (always current, O(N) on IC miss).
   // This is faster than LazyPopulateAttrs (N hash inserts) and avoids stale attrs
   // when a prior StoreAttr IC wrote to flatAttrs without updating the attrs hash.

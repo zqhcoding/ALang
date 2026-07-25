@@ -1536,6 +1536,60 @@ class VM {
     }
     return lenNameId_;
   }
+  uint32_t NameAttrId() {
+    if (nameAttrId_ == 0) {
+      nameAttrId_ = nameIntern_.Intern("name");
+    }
+    return nameAttrId_;
+  }
+  uint32_t ResultAttrId() {
+    if (resultAttrId_ == 0) {
+      resultAttrId_ = nameIntern_.Intern("result");
+    }
+    return resultAttrId_;
+  }
+  uint32_t DoneAttrId() {
+    if (doneAttrId_ == 0) {
+      doneAttrId_ = nameIntern_.Intern("done");
+    }
+    return doneAttrId_;
+  }
+  uint32_t StateAttrId() {
+    if (stateAttrId_ == 0) {
+      stateAttrId_ = nameIntern_.Intern("state");
+    }
+    return stateAttrId_;
+  }
+  uint32_t MessageAttrId() {
+    if (messageAttrId_ == 0) {
+      messageAttrId_ = nameIntern_.Intern("message");
+    }
+    return messageAttrId_;
+  }
+  uint32_t FilenameAttrId() {
+    if (filenameAttrId_ == 0) {
+      filenameAttrId_ = nameIntern_.Intern("filename");
+    }
+    return filenameAttrId_;
+  }
+  uint32_t LinenoAttrId() {
+    if (linenoAttrId_ == 0) {
+      linenoAttrId_ = nameIntern_.Intern("lineno");
+    }
+    return linenoAttrId_;
+  }
+  uint32_t ColStartAttrId() {
+    if (colStartAttrId_ == 0) {
+      colStartAttrId_ = nameIntern_.Intern("colStart");
+    }
+    return colStartAttrId_;
+  }
+  uint32_t ColLenAttrId() {
+    if (colLenAttrId_ == 0) {
+      colLenAttrId_ = nameIntern_.Intern("colLen");
+    }
+    return colLenAttrId_;
+  }
   uint32_t SymInternId(ssize_t offset) const { return SymInternId(frame_->code, offset); }
 
   // Fast path for single-char string — uses pre-interned ASCII cache
@@ -1967,6 +2021,15 @@ class VM {
   // a well-known built-in method name, enabling O(1) method dispatch.
   mutable const char *methodNameCache_[8]{nullptr};
   uint32_t lenNameId_{0};
+  uint32_t nameAttrId_{0};
+  uint32_t resultAttrId_{0};
+  uint32_t doneAttrId_{0};
+  uint32_t stateAttrId_{0};
+  uint32_t messageAttrId_{0};
+  uint32_t filenameAttrId_{0};
+  uint32_t linenoAttrId_{0};
+  uint32_t colStartAttrId_{0};
+  uint32_t colLenAttrId_{0};
   const char *CachedMethodName(int id) {
     if (methodNameCache_[id] == nullptr) {
       GcString *gs = stringPool_.Intern(kBuiltinMethodNames_[id]);
