@@ -2055,7 +2055,6 @@ class VM {
     Slot rhs = std::move(CurrentStack().Back());                                                                       \
     CurrentStack().PopBack();                                                                                          \
     Slot lhs = std::move(CurrentStack().Back());                                                                       \
-    CurrentStack().PopBack();                                                                                          \
     if (lhs.IsInt() && rhs.IsInt()) {                                                                                  \
       auto lhsVal = lhs.GetInt();                                                                                      \
       auto rhsVal = rhs.GetInt();                                                                                      \
@@ -2067,12 +2066,12 @@ class VM {
         auto res = (double)lhsVal / (double)rhsVal;                                                                    \
         Slot slot = Slot::Float(res);                                                                                  \
         LOG_OUT << "result: " << ToString(lhs) << ' ' << #OpSymbol << ' ' << ToString(rhs) << " = " << ToString(slot); \
-        CurrentStack().EmplaceBack(std::move(slot));                                                                   \
+        CurrentStack().Back() = std::move(slot);                                                                       \
       } else {                                                                                                         \
         auto res = lhsVal OpSymbol rhsVal;                                                                             \
         Slot slot = Slot::Int(res);                                                                                    \
         LOG_OUT << "result: " << ToString(lhs) << ' ' << #OpSymbol << ' ' << ToString(rhs) << " = " << ToString(slot); \
-        CurrentStack().EmplaceBack(std::move(slot));                                                                   \
+        CurrentStack().Back() = std::move(slot);                                                                       \
       }                                                                                                                \
     } else if (lhs.IsDouble() && rhs.IsDouble()) {                                                                     \
       auto lhsVal = lhs.GetFloat();                                                                                    \
@@ -2084,7 +2083,7 @@ class VM {
       auto res = lhsVal OpSymbol rhsVal;                                                                               \
       Slot slot = Slot::Float(res);                                                                                    \
       LOG_OUT << "result: " << ToString(lhs) << ' ' << #OpSymbol << ' ' << ToString(rhs) << " = " << ToString(slot);   \
-      CurrentStack().EmplaceBack(std::move(slot));                                                                     \
+      CurrentStack().Back() = std::move(slot);                                                                         \
     } else if (lhs.IsInt() && rhs.IsDouble()) {                                                                        \
       auto lhsVal = lhs.GetInt();                                                                                      \
       auto rhsVal = rhs.GetFloat();                                                                                    \
@@ -2095,7 +2094,7 @@ class VM {
       auto res = ((double)lhsVal)OpSymbol rhsVal;                                                                      \
       Slot slot = Slot::Float(res);                                                                                    \
       LOG_OUT << "result: " << ToString(lhs) << ' ' << #OpSymbol << ' ' << ToString(rhs) << " = " << ToString(slot);   \
-      CurrentStack().EmplaceBack(std::move(slot));                                                                     \
+      CurrentStack().Back() = std::move(slot);                                                                         \
     } else if (lhs.IsDouble() && rhs.IsInt()) {                                                                        \
       auto lhsVal = lhs.GetFloat();                                                                                    \
       auto rhsVal = rhs.GetInt();                                                                                      \
@@ -2106,7 +2105,7 @@ class VM {
       auto res = lhsVal OpSymbol((double)rhsVal);                                                                      \
       Slot slot = Slot::Float(res);                                                                                    \
       LOG_OUT << "result: " << ToString(lhs) << ' ' << #OpSymbol << ' ' << ToString(rhs) << " = " << ToString(slot);   \
-      CurrentStack().EmplaceBack(std::move(slot));                                                                     \
+      CurrentStack().Back() = std::move(slot);                                                                         \
     } else if (lhs.IsString() || rhs.IsString()) {                                                                     \
       if (strcmp(#OpSymbol, "+") != 0) {                                                                               \
         throw RuntimeError("error: only '+' is supported for string operation", GetCurrentFileName(),                  \
@@ -2120,7 +2119,7 @@ class VM {
       GcString *gs = stringPool_.StoreUnique(std::move(result));                                                       \
       Slot slot = Slot::String(gs);                                                                                    \
       LOG_OUT << "result: " << ToString(lhs) << ' ' << #OpSymbol << ' ' << ToString(rhs) << " = " << ToString(slot);   \
-      CurrentStack().EmplaceBack(std::move(slot));                                                                     \
+      CurrentStack().Back() = std::move(slot);                                                                         \
     } else {                                                                                                           \
       throw RuntimeError("error: unsupported types for binary operation[" #OpSymbol "]: {" + ToString(lhs) + ", " +    \
                            ToString(rhs) + "}",                                                                        \
@@ -2136,7 +2135,6 @@ class VM {
                          GetCurrentColStart(), GetCurrentColLen());                                                    \
     }                                                                                                                  \
     Slot val = std::move(CurrentStack().Back());                                                                       \
-    CurrentStack().PopBack();                                                                                          \
     Slot result;                                                                                                       \
     if (val.IsInt()) {                                                                                                 \
       result = Slot::Int(-val.GetInt());                                                                               \
@@ -2147,7 +2145,7 @@ class VM {
                          GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());                                \
     }                                                                                                                  \
     LOG_OUT << "unary minus: -" << ToString(val) << " = " << ToString(result);                                         \
-    CurrentStack().EmplaceBack(std::move(result));                                                                     \
+    CurrentStack().Back() = std::move(result);                                                                         \
   }
 
 // Unary logical not operation (invert boolean)
@@ -2158,7 +2156,6 @@ class VM {
                          GetCurrentColStart(), GetCurrentColLen());                                           \
     }                                                                                                         \
     Slot val = std::move(CurrentStack().Back());                                                              \
-    CurrentStack().PopBack();                                                                                 \
     Slot result;                                                                                              \
     if (val.Type() == SlotBool) {                                                                             \
       result = Slot::Bool(!val.GetBool());                                                                    \
@@ -2173,7 +2170,7 @@ class VM {
                          GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen()); \
     }                                                                                                         \
     LOG_OUT << "unary not: not " << ToString(val) << " = " << ToString(result);                               \
-    CurrentStack().EmplaceBack(std::move(result));                                                            \
+    CurrentStack().Back() = std::move(result);                                                                \
   }
 
 #define COMPARE_OP(CompareOpSymbol)                                                                                    \
