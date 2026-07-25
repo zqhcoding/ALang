@@ -4429,38 +4429,41 @@ void VM::InstPopTop(ssize_t offset) {
 
 // Custom InstBinaryAdd: extends the BINARY_OP macro pattern with array support
 void VM::InstBinaryAdd(ssize_t offset) {
+  if (CurrentStack().Size() < 2) {
+    throw RuntimeError("error: stack too small for binary + (Add)", GetCurrentFileName(), GetCurrentLineno(),
+                       GetCurrentColStart(), GetCurrentColLen());
+  }
   Slot rhs = std::move(CurrentStack().Back());
   CurrentStack().PopBack();
   Slot lhs = std::move(CurrentStack().Back());
-  CurrentStack().PopBack();
   if (lhs.IsInt() && rhs.IsInt()) {
     auto lhsVal = lhs.GetInt();
     auto rhsVal = rhs.GetInt();
     auto res = lhsVal + rhsVal;
     Slot slot = Slot::Int(res);
     LOG_OUT << "result: " << ToString(lhs) << " + " << ToString(rhs) << " = " << ToString(slot);
-    CurrentStack().EmplaceBack(std::move(slot));
+    CurrentStack().Back() = std::move(slot);
   } else if (lhs.IsDouble() && rhs.IsDouble()) {
     auto lhsVal = lhs.GetFloat();
     auto rhsVal = rhs.GetFloat();
     auto res = lhsVal + rhsVal;
     Slot slot = Slot::Float(res);
     LOG_OUT << "result: " << ToString(lhs) << " + " << ToString(rhs) << " = " << ToString(slot);
-    CurrentStack().EmplaceBack(std::move(slot));
+    CurrentStack().Back() = std::move(slot);
   } else if (lhs.IsInt() && rhs.IsDouble()) {
     auto lhsVal = lhs.GetInt();
     auto rhsVal = rhs.GetFloat();
     auto res = ((double)lhsVal) + rhsVal;
     Slot slot = Slot::Float(res);
     LOG_OUT << "result: " << ToString(lhs) << " + " << ToString(rhs) << " = " << ToString(slot);
-    CurrentStack().EmplaceBack(std::move(slot));
+    CurrentStack().Back() = std::move(slot);
   } else if (lhs.IsDouble() && rhs.IsInt()) {
     auto lhsVal = lhs.GetFloat();
     auto rhsVal = rhs.GetInt();
     auto res = lhsVal + ((double)rhsVal);
     Slot slot = Slot::Float(res);
     LOG_OUT << "result: " << ToString(lhs) << " + " << ToString(rhs) << " = " << ToString(slot);
-    CurrentStack().EmplaceBack(std::move(slot));
+    CurrentStack().Back() = std::move(slot);
   } else if (lhs.IsObject() && lhs.GetPtr() != nullptr && static_cast<Object *>(lhs.GetPtr())->arrayData != nullptr) {
     GcGuard _g;
     Object *srcObj = static_cast<Object *>(lhs.GetPtr());
@@ -4506,7 +4509,7 @@ void VM::InstBinaryAdd(ssize_t offset) {
     Slot slot = Slot::MakeObject(newObj);
     GcUnref(reinterpret_cast<GcHeader *>(newObj));
     LOG_OUT << "result: array + " << ToString(rhs) << " = array[" << newData->Len() << "]";
-    CurrentStack().EmplaceBack(std::move(slot));
+    CurrentStack().Back() = std::move(slot);
   } else if (lhs.IsString() || rhs.IsString()) {
     GcGuard _g;
     // Direct concatenation without stringstream or interning hash lookup
@@ -4517,7 +4520,7 @@ void VM::InstBinaryAdd(ssize_t offset) {
     GcString *gs = stringPool_.StoreUnique(std::move(result));
     Slot slot = Slot::String(gs);
     LOG_OUT << "result: " << ToString(lhs) << " + " << ToString(rhs) << " = " << ToString(slot);
-    CurrentStack().EmplaceBack(std::move(slot));
+    CurrentStack().Back() = std::move(slot);
   } else {
     throw RuntimeError(
       "error: only support int, float or string "
@@ -4540,7 +4543,6 @@ void VM::InstBinaryMod(ssize_t offset) {
   Slot rhs = std::move(CurrentStack().Back());
   CurrentStack().PopBack();
   Slot lhs = std::move(CurrentStack().Back());
-  CurrentStack().PopBack();
 
   Slot slot;
   if (lhs.IsInt() && rhs.IsInt()) {
@@ -4581,7 +4583,7 @@ void VM::InstBinaryMod(ssize_t offset) {
       GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
   LOG_OUT << "result: " << ToString(lhs) << " % " << ToString(rhs) << " = " << ToString(slot);
-  CurrentStack().EmplaceBack(std::move(slot));
+  CurrentStack().Back() = std::move(slot);
 }
 
 // Bitwise AND: lhs & rhs (int only)
@@ -4593,13 +4595,11 @@ void VM::InstBinaryBitwiseAnd(ssize_t offset) {
   Slot rhs = std::move(CurrentStack().Back());
   CurrentStack().PopBack();
   Slot lhs = std::move(CurrentStack().Back());
-  CurrentStack().PopBack();
   if (lhs.Type() == SlotInt && rhs.Type() == SlotInt) {
     Slot slot;
     slot = Slot::Int(lhs.GetInt() & rhs.GetInt());
-    slot = Slot::Int(lhs.GetInt() & rhs.GetInt());
     LOG_OUT << "result: " << ToString(lhs) << " & " << ToString(rhs) << " = " << ToString(slot);
-    CurrentStack().EmplaceBack(std::move(slot));
+    CurrentStack().Back() = std::move(slot);
   } else {
     throw RuntimeError("error: bitwise AND only supports int, but got {" + ToString(lhs) + ", " + ToString(rhs) + "}.",
                        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
@@ -4615,13 +4615,11 @@ void VM::InstBinaryBitwiseOr(ssize_t offset) {
   Slot rhs = std::move(CurrentStack().Back());
   CurrentStack().PopBack();
   Slot lhs = std::move(CurrentStack().Back());
-  CurrentStack().PopBack();
   if (lhs.Type() == SlotInt && rhs.Type() == SlotInt) {
     Slot slot;
     slot = Slot::Int(lhs.GetInt() | rhs.GetInt());
-    slot = Slot::Int(lhs.GetInt() | rhs.GetInt());
     LOG_OUT << "result: " << ToString(lhs) << " | " << ToString(rhs) << " = " << ToString(slot);
-    CurrentStack().EmplaceBack(std::move(slot));
+    CurrentStack().Back() = std::move(slot);
   } else {
     throw RuntimeError("error: bitwise OR only supports int, but got {" + ToString(lhs) + ", " + ToString(rhs) + "}.",
                        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
@@ -4637,13 +4635,11 @@ void VM::InstBinaryBitwiseXor(ssize_t offset) {
   Slot rhs = std::move(CurrentStack().Back());
   CurrentStack().PopBack();
   Slot lhs = std::move(CurrentStack().Back());
-  CurrentStack().PopBack();
   if (lhs.Type() == SlotInt && rhs.Type() == SlotInt) {
     Slot slot;
     slot = Slot::Int(lhs.GetInt() ^ rhs.GetInt());
-    slot = Slot::Int(lhs.GetInt() ^ rhs.GetInt());
     LOG_OUT << "result: " << ToString(lhs) << " ^ " << ToString(rhs) << " = " << ToString(slot);
-    CurrentStack().EmplaceBack(std::move(slot));
+    CurrentStack().Back() = std::move(slot);
   } else {
     throw RuntimeError("error: bitwise XOR only supports int, but got {" + ToString(lhs) + ", " + ToString(rhs) + "}.",
                        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
@@ -4659,13 +4655,11 @@ void VM::InstBinaryShiftLeft(ssize_t offset) {
   Slot rhs = std::move(CurrentStack().Back());
   CurrentStack().PopBack();
   Slot lhs = std::move(CurrentStack().Back());
-  CurrentStack().PopBack();
   if (lhs.Type() == SlotInt && rhs.Type() == SlotInt) {
     Slot slot;
     slot = Slot::Int(lhs.GetInt() << rhs.GetInt());
-    slot = Slot::Int(lhs.GetInt() << rhs.GetInt());
     LOG_OUT << "result: " << ToString(lhs) << " << " << ToString(rhs) << " = " << ToString(slot);
-    CurrentStack().EmplaceBack(std::move(slot));
+    CurrentStack().Back() = std::move(slot);
   } else {
     throw RuntimeError("error: left shift only supports int, but got {" + ToString(lhs) + ", " + ToString(rhs) + "}.",
                        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
@@ -4681,13 +4675,11 @@ void VM::InstBinaryShiftRight(ssize_t offset) {
   Slot rhs = std::move(CurrentStack().Back());
   CurrentStack().PopBack();
   Slot lhs = std::move(CurrentStack().Back());
-  CurrentStack().PopBack();
   if (lhs.Type() == SlotInt && rhs.Type() == SlotInt) {
     Slot slot;
     slot = Slot::Int(lhs.GetInt() >> rhs.GetInt());
-    slot = Slot::Int(lhs.GetInt() >> rhs.GetInt());
     LOG_OUT << "result: " << ToString(lhs) << " >> " << ToString(rhs) << " = " << ToString(slot);
-    CurrentStack().EmplaceBack(std::move(slot));
+    CurrentStack().Back() = std::move(slot);
   } else {
     throw RuntimeError("error: right shift only supports int, but got {" + ToString(lhs) + ", " + ToString(rhs) + "}.",
                        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
