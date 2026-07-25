@@ -6450,7 +6450,6 @@ void VM::InstCompare(ssize_t offset) {
   Slot rhs = std::move(CurrentStack().Back());
   CurrentStack().PopBack();
   Slot lhs = std::move(CurrentStack().Back());
-  CurrentStack().PopBack();
 
   bool res;
   try {
@@ -6495,9 +6494,8 @@ void VM::InstCompare(ssize_t offset) {
 
   Slot slot;
   slot = Slot::Bool(res);
-  slot = Slot::Bool(res);
   LOG_OUT << "condition: " << res;
-  CurrentStack().EmplaceBack(std::move(slot));
+  CurrentStack().Back() = std::move(slot);
 }
 
 // Change the pc to offset if the condition is true.
@@ -9277,13 +9275,11 @@ void VM::InstUnaryTilde(ssize_t offset) {
                        GetCurrentColStart(), GetCurrentColLen());
   }
   Slot val = std::move(CurrentStack().Back());
-  CurrentStack().PopBack();
   if (val.Type() == SlotInt) {
     Slot slot;
     slot = Slot::Int(~val.GetInt());
-    slot = Slot::Int(~val.GetInt());
     LOG_OUT << "unary tilde: ~" << ToString(val) << " = " << ToString(slot);
-    CurrentStack().EmplaceBack(std::move(slot));
+    CurrentStack().Back() = std::move(slot);
     return;
   } else if (val.Type() == SlotObject && val.GetPtr() != nullptr) {
     Object *srcObj = static_cast<Object *>(val.GetPtr());
@@ -9310,7 +9306,7 @@ void VM::InstUnaryTilde(ssize_t offset) {
       Slot result = Slot::MakeObject(newObj);
       GcUnref(reinterpret_cast<GcHeader *>(newObj));
       LOG_OUT << "unary tilde: ~" << ToString(val) << " = reversed array[" << newData->Len() << "]";
-      CurrentStack().EmplaceBack(std::move(result));
+      CurrentStack().Back() = std::move(result);
       return;
     }
   }
@@ -9370,8 +9366,7 @@ void VM::InstTypeCheck(ssize_t offset) {
     CurrentStack().EmplaceBack(std::move(s));
     return;
   }
-  auto val = CurrentStack().Back();
-  CurrentStack().PopBack();
+  auto val = std::move(CurrentStack().Back());
 
   const std::string actualType = GetSlotTypeStr(val);
 
@@ -9384,7 +9379,7 @@ void VM::InstTypeCheck(ssize_t offset) {
   bool match = (actualType == expectedType);
   Slot s_bool;
   s_bool = Slot::Bool(match);
-  CurrentStack().EmplaceBack(std::move(s_bool));
+  CurrentStack().Back() = std::move(s_bool);
   LOG_OUT << "TypeCheck: actual=" << actualType << ", expected=" << expectedType << ", match=" << match;
 }
 
@@ -10700,27 +10695,22 @@ void VM::InstBinarySubConst(ssize_t offset) {
                        GetCurrentColStart(), GetCurrentColLen());
   }
   auto lhs = std::move(CurrentStack().Back());
-  CurrentStack().PopBack();
   if (lhs.Type() == SlotInt && cons.type == ConstType_int) {
     Slot slot;
     slot = Slot::Int(lhs.GetInt() - cons.value.int_);
-    slot = Slot::Int(lhs.GetInt() - cons.value.int_);
-    CurrentStack().EmplaceBack(std::move(slot));
+    CurrentStack().Back() = std::move(slot);
   } else if (lhs.Type() == SlotFloat && cons.type == ConstType_float) {
     Slot slot;
     slot = Slot::Float(lhs.GetFloat() - cons.value.float_);
-    slot = Slot::Float(lhs.GetFloat() - cons.value.float_);
-    CurrentStack().EmplaceBack(std::move(slot));
+    CurrentStack().Back() = std::move(slot);
   } else if (lhs.Type() == SlotInt && cons.type == ConstType_float) {
     Slot slot;
     slot = Slot::Float(lhs.GetInt() - cons.value.float_);
-    slot = Slot::Float(lhs.GetInt() - cons.value.float_);
-    CurrentStack().EmplaceBack(std::move(slot));
+    CurrentStack().Back() = std::move(slot);
   } else if (lhs.Type() == SlotFloat && cons.type == ConstType_int) {
     Slot slot;
     slot = Slot::Float(lhs.GetFloat() - cons.value.int_);
-    slot = Slot::Float(lhs.GetFloat() - cons.value.int_);
-    CurrentStack().EmplaceBack(std::move(slot));
+    CurrentStack().Back() = std::move(slot);
   } else {
     throw RuntimeError("error: binary sub const with unsupported type", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
@@ -10735,27 +10725,22 @@ void VM::InstBinaryMulConst(ssize_t offset) {
                        GetCurrentColStart(), GetCurrentColLen());
   }
   auto lhs = std::move(CurrentStack().Back());
-  CurrentStack().PopBack();
   if (lhs.Type() == SlotInt && cons.type == ConstType_int) {
     Slot slot;
     slot = Slot::Int(lhs.GetInt() * cons.value.int_);
-    slot = Slot::Int(lhs.GetInt() * cons.value.int_);
-    CurrentStack().EmplaceBack(std::move(slot));
+    CurrentStack().Back() = std::move(slot);
   } else if (lhs.Type() == SlotFloat && cons.type == ConstType_float) {
     Slot slot;
     slot = Slot::Float(lhs.GetFloat() * cons.value.float_);
-    slot = Slot::Float(lhs.GetFloat() * cons.value.float_);
-    CurrentStack().EmplaceBack(std::move(slot));
+    CurrentStack().Back() = std::move(slot);
   } else if (lhs.Type() == SlotInt && cons.type == ConstType_float) {
     Slot slot;
     slot = Slot::Float(lhs.GetInt() * cons.value.float_);
-    slot = Slot::Float(lhs.GetInt() * cons.value.float_);
-    CurrentStack().EmplaceBack(std::move(slot));
+    CurrentStack().Back() = std::move(slot);
   } else if (lhs.Type() == SlotFloat && cons.type == ConstType_int) {
     Slot slot;
     slot = Slot::Float(lhs.GetFloat() * cons.value.int_);
-    slot = Slot::Float(lhs.GetFloat() * cons.value.int_);
-    CurrentStack().EmplaceBack(std::move(slot));
+    CurrentStack().Back() = std::move(slot);
   } else {
     throw RuntimeError("error: binary mul const with unsupported type", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
@@ -10770,7 +10755,6 @@ void VM::InstBinaryDivConst(ssize_t offset) {
                        GetCurrentColStart(), GetCurrentColLen());
   }
   auto lhs = std::move(CurrentStack().Back());
-  CurrentStack().PopBack();
   if (lhs.Type() == SlotInt && cons.type == ConstType_int) {
     if (cons.value.int_ == 0) {
       throw RuntimeError("error: should not div 0", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
@@ -10778,8 +10762,7 @@ void VM::InstBinaryDivConst(ssize_t offset) {
     }
     Slot slot;
     slot = Slot::Float(static_cast<double>(lhs.GetInt()) / static_cast<double>(cons.value.int_));
-    slot = Slot::Float(static_cast<double>(lhs.GetInt()) / static_cast<double>(cons.value.int_));
-    CurrentStack().EmplaceBack(std::move(slot));
+    CurrentStack().Back() = std::move(slot);
   } else if (lhs.Type() == SlotFloat && cons.type == ConstType_float) {
     if (cons.value.float_ == 0.0) {
       throw RuntimeError("error: should not div 0", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
@@ -10787,8 +10770,7 @@ void VM::InstBinaryDivConst(ssize_t offset) {
     }
     Slot slot;
     slot = Slot::Float(lhs.GetFloat() / cons.value.float_);
-    slot = Slot::Float(lhs.GetFloat() / cons.value.float_);
-    CurrentStack().EmplaceBack(std::move(slot));
+    CurrentStack().Back() = std::move(slot);
   } else if (lhs.Type() == SlotInt && cons.type == ConstType_float) {
     if (cons.value.float_ == 0.0) {
       throw RuntimeError("error: should not div 0", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
@@ -10796,8 +10778,7 @@ void VM::InstBinaryDivConst(ssize_t offset) {
     }
     Slot slot;
     slot = Slot::Float(lhs.GetInt() / cons.value.float_);
-    slot = Slot::Float(lhs.GetInt() / cons.value.float_);
-    CurrentStack().EmplaceBack(std::move(slot));
+    CurrentStack().Back() = std::move(slot);
   } else if (lhs.Type() == SlotFloat && cons.type == ConstType_int) {
     if (cons.value.int_ == 0) {
       throw RuntimeError("error: should not div 0", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
@@ -10805,8 +10786,7 @@ void VM::InstBinaryDivConst(ssize_t offset) {
     }
     Slot slot;
     slot = Slot::Float(lhs.GetFloat() / cons.value.int_);
-    slot = Slot::Float(lhs.GetFloat() / cons.value.int_);
-    CurrentStack().EmplaceBack(std::move(slot));
+    CurrentStack().Back() = std::move(slot);
   } else {
     throw RuntimeError("error: binary div const with unsupported type", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
