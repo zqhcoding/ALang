@@ -82,6 +82,4 @@ void HttpHvStreamEnd(HttpQueueRequest *req);
 
 void HttpHvClose(void *server);
 
-void HttpHvCleanupClient(void);
-
 #endif

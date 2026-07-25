@@ -16,6 +16,7 @@
 #include <vector>
 #include <map>
 #include <chrono>
+#include <thread>
 
 struct HttpMarshalCtx {
   LangModuleApi *api;
@@ -36,8 +37,55 @@ static void HttpMarshalCallback(void *ctx) {
   delete m;
 }
 
-static http_client_t *s_httpClient = nullptr;
-static std::mutex s_httpClientMtx;
+struct HttpRequestTask {
+  std::string method;
+  std::string url;
+  std::string body;
+  std::vector<std::pair<std::string, std::string>> headers;
+  LangModuleApi *api;
+  HttpHvCallback cb;
+  void *ctx;
+};
+
+static void HttpDoRequestSync(HttpRequestTask *task) {
+  auto *cli = http_client_new();
+  auto req = std::make_shared<HttpRequest>();
+  req->method = http_method_enum(task->method.c_str());
+  if (req->method == HTTP_CUSTOM_METHOD) {
+    req->method = HTTP_GET;
+  }
+  req->url = task->url;
+  req->timeout = 30;
+
+  if (!task->body.empty()) {
+    req->body = task->body;
+  }
+
+  for (auto &h : task->headers) {
+    req->headers[h.first] = h.second;
+  }
+
+  auto resp = std::make_shared<HttpResponse>();
+  http_client_send(cli, req.get(), resp.get());
+
+  auto *result = (HttpHvResult *)calloc(1, sizeof(HttpHvResult));
+  if (resp != nullptr) {
+    result->status = resp->status_code;
+    const std::string &bodyStr = resp->Body();
+    result->bodyLen = (int)bodyStr.size();
+    result->body = (char *)malloc(result->bodyLen + 1);
+    if (result->body != nullptr) {
+      memcpy(result->body, bodyStr.c_str(), result->bodyLen);
+      result->body[result->bodyLen] = '\0';
+    }
+  }
+
+  auto *marshal = new HttpMarshalCtx{task->api, task->cb, task->ctx, result};
+  task->api->PostEventLoopCallback(task->api->GetEventLoop(), HttpMarshalCallback, marshal);
+
+  http_client_del(cli);
+  delete task;
+}
 
 void HttpHvDoAsync(const char *method, const char *url, const char *body, int bodyLen, HttpHvHeader *headers,
                    int numHeaders, LangModuleApi *api, HttpHvCallback cb, void *ctx) {
@@ -46,50 +94,25 @@ void HttpHvDoAsync(const char *method, const char *url, const char *body, int bo
     return;
   }
 
-  auto req = std::make_shared<HttpRequest>();
-  req->method = http_method_enum(method);
-  if (req->method == HTTP_CUSTOM_METHOD) {
-    req->method = HTTP_GET;
-  }
-  req->url = url;
-  req->timeout = 30;
-
-  if (body != nullptr && bodyLen > 0) {
-    req->body = std::string(body, bodyLen);
-  }
-
-  for (int i = 0; i < numHeaders; ++i) {
-    if (headers[i].name != nullptr && headers[i].value != nullptr) {
-      req->headers[headers[i].name] = headers[i].value;
-    }
-  }
-
   hlogi("[HTTP] >>> %s %s bodySize=%d headers=%d", method, url, bodyLen, numHeaders);
 
-  auto *marshal = new HttpMarshalCtx{api, cb, ctx, nullptr};
-
-  {
-    std::lock_guard<std::mutex> lock(s_httpClientMtx);
-    if (s_httpClient == nullptr) {
-      s_httpClient = http_client_new();
+  auto *task = new HttpRequestTask();
+  task->method = method ? method : "GET";
+  task->url = url;
+  task->api = api;
+  task->cb = cb;
+  task->ctx = ctx;
+  if (body != nullptr && bodyLen > 0) {
+    task->body = std::string(body, bodyLen);
+  }
+  for (int i = 0; i < numHeaders; ++i) {
+    if (headers[i].name != nullptr && headers[i].value != nullptr) {
+      task->headers.emplace_back(headers[i].name, headers[i].value);
     }
   }
-  http_client_send_async(s_httpClient, req, [marshal](HttpResponsePtr resp) {
-    auto *result = (HttpHvResult *)calloc(1, sizeof(HttpHvResult));
-    if (resp != nullptr) {
-      result->status = resp->status_code;
-      const std::string &bodyStr = resp->Body();
-      result->bodyLen = (int)bodyStr.size();
-      result->body = (char *)malloc(result->bodyLen + 1);
-      if (result->body != nullptr) {
-        memcpy(result->body, bodyStr.c_str(), result->bodyLen);
-        result->body[result->bodyLen] = '\0';
-      }
-    }
-    marshal->result = result;
 
-    marshal->api->PostEventLoopCallback(marshal->api->GetEventLoop(), HttpMarshalCallback, marshal);
-  });
+  std::thread thr(HttpDoRequestSync, task);
+  thr.detach();
 }
 
 void HttpHvGetAsync(const char *url, LangModuleApi *api, HttpHvCallback cb, void *ctx) {
@@ -485,9 +508,4 @@ void HttpHvClose(void *server) {
   }
 }
 
-void HttpHvCleanupClient() {
-  if (s_httpClient) {
-    http_client_del(s_httpClient);
-    s_httpClient = nullptr;
-  }
-}
+

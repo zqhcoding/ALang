@@ -35,10 +35,5 @@ AL_API int LangModuleInit(LangModuleApi *api) {
   api->RegisterFunction(api, "streamWrite", (LangNativeFunc)HttpStreamWrite, 1);
   api->RegisterFunction(api, "streamEnd", (LangNativeFunc)HttpStreamEnd, 0);
 
-  // Register cleanup to run BEFORE hv_destroy_default_logger (atexit inverse order),
-  // so that any hlogi() calls during http cleanup see the logger with SILENT level
-  // and do NOT create libhv.YYYYMMDD.log unexpectedly.
-  atexit(HttpHvCleanupClient);
-
   return 0;
 }
