@@ -251,11 +251,11 @@ function RunTestRound {
     }
 }
 
-# Clean .alc cache
-$alcDir = Join-Path $projectRoot ".alc"
-if (Test-Path $alcDir) {
-    Remove-Item $alcDir -Recurse -Force -ErrorAction SilentlyContinue
-}
+# Clean .alc caches (root + per-directory caches in tests)
+$alcDirs = Get-ChildItem -Path $projectRoot -Directory -Filter ".alc" -Recurse -Force -ErrorAction SilentlyContinue
+$rootAlc = Join-Path $projectRoot ".alc"
+if (Test-Path $rootAlc) { Remove-Item $rootAlc -Recurse -Force -ErrorAction SilentlyContinue }
+$alcDirs | ForEach-Object { Remove-Item $_.FullName -Recurse -Force -ErrorAction SilentlyContinue }
 
 if ($runMode -eq "double") {
     # Round 1: Cache creation

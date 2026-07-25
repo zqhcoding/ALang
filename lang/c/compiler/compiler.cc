@@ -6972,6 +6972,7 @@ ssize_t Compiler::FindConstantIndex(const std::string &str, int kind) {
 
 void Compiler::Init() {
   InitCompileHandlers();
+  codes_.reserve(256);
   codeStack_.emplace(codes_.size());
   outerScopeSymbolVec_.emplace_back();
   outerScopeSymbolIndex_.emplace_back();
