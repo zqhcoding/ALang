@@ -3197,7 +3197,7 @@ SlotStack &VM::CurrentStack() { return frame_->slots; }
 
 // Push a new frame onto the stack. Grows frameStack_ if capacity is exceeded.
 // Sets all frame fields from the Code at codeIndex. After warmup, grow is rare.
-Frame *VM::PushFrame(size_t codeIndex) {
+inline __attribute__((always_inline)) Frame *VM::PushFrame(size_t codeIndex) {
   if (frameDepth_ >= frameStack_.size()) {
     frameStack_.resize(frameStack_.size() * 2 + 1);
   }
@@ -7249,7 +7249,10 @@ void VM::InstLoadAttr(ssize_t offset) {
   Object *obj = static_cast<Object *>(objSlot.GetPtr());
 
   // Private access check: _-prefix members blocked from outside
-  CheckPrivateAccess(obj, attrName);
+  // Inline private access check: skip function call for public members
+  if (!attrName.empty() && attrName[0] == '_') {
+    CheckPrivateAccess(obj, attrName);
+  }
 
   // Handle array.len specially (array elements stored in arrayData)
   if (attrId == lenNameId_ && obj->arrayData != nullptr) {
@@ -7434,8 +7437,10 @@ void VM::InstStoreAttr(ssize_t offset) {
 
   Object *obj = static_cast<Object *>(objSlot.GetPtr());
 
-  // Private access check: _-prefix members blocked from outside
-  CheckPrivateAccess(obj, attrName);
+  // Inline private access check: skip function call for public members
+  if (!attrName.empty() && attrName[0] == '_') {
+    CheckPrivateAccess(obj, attrName);
+  }
 
   // If the attribute has a compile-time-known flat index, store to flatAttrs only.
   // flatAttrs is the canonical store for class attributes (verified in InstLoadAttr).
@@ -8166,8 +8171,8 @@ void VM::InstCallMethod(ssize_t offset) {
   Object *obj = objSlot.Type() == SlotObject ? static_cast<Object *>(objSlot.GetPtr()) : nullptr;
   const std::string &methodName = methodNameSlot.GetString()->c_str() ? methodNameSlot.GetString()->c_str() : "";
 
-  // Private access check: _-prefix methods blocked from outside
-  if (obj != nullptr) {
+  // Inline private access check: skip function call for public methods
+  if (obj != nullptr && !methodName.empty() && methodName[0] == '_') {
     CheckPrivateAccess(obj, methodName);
   }
 
