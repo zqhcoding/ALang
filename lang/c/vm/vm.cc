@@ -6965,10 +6965,14 @@ void VM::InstNewObject(ssize_t offset) {
   }
 
   // 1. Read initialization parameters from stack (analogous to DoCall reading args)
-  std::vector<Slot> initArgs(argsSize);
+  Slot initArgsBuf[8];
+  Slot *initArgs = initArgsBuf;
+  if (argsSize > 8) {
+    initArgs = new Slot[argsSize];
+  }
   auto argStartIndex = CurrentStack().Size() - argsSize;
   for (size_t i = 0; i < argsSize; ++i) {
-    initArgs[i] = CurrentStack()[argStartIndex + i];
+    initArgs[i] = std::move(CurrentStack()[argStartIndex + i]);
   }
   // Erase args
   CurrentStack().Erase(CurrentStack().begin() + argStartIndex, CurrentStack().end());
@@ -6988,8 +6992,12 @@ void VM::InstNewObject(ssize_t offset) {
                          GetCurrentColStart(), GetCurrentColLen());
     }
     auto &entry = nativeClasses_[ncIndex];
+    std::vector<Slot> initArgsVec(initArgs, initArgs + argsSize);
     Slot result =
-      entry.factory(this, initArgs, filename_, GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+      entry.factory(this, initArgsVec, filename_, GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    if (argsSize > 8) {
+      delete[] initArgs;
+    }
     CurrentStack().EmplaceBack(std::move(result));
     return;
   }
@@ -7013,7 +7021,6 @@ void VM::InstNewObject(ssize_t offset) {
   for (size_t i = 0; i < classCode.symbols.size(); ++i) {
     Slot varSlot;
     if (i < argsSize) {
-      // User provided value
       varSlot = initArgs[i];
     } else if (i < classCode.constants.size() && classCode.constants[i].type != End) {
       // Use default value from constants (pre-converted)
@@ -7050,7 +7057,7 @@ void VM::InstNewObject(ssize_t offset) {
   // to avoid O(N) hash table inserts per object when flatAttrs + cache is sufficient.
   obj->flatAttrs.resize(classCode.symbols.size());
   for (size_t i = 0; i < frame_->vars.size() && i < classCode.symbols.size(); ++i) {
-    obj->flatAttrs[i] = frame_->vars[i];
+    obj->flatAttrs[i] = std::move(frame_->vars[i]);
   }
 
   // Pop init frame
@@ -7063,6 +7070,9 @@ void VM::InstNewObject(ssize_t offset) {
 
   // 7. Push object to caller stack
   CurrentStack().EmplaceBack(std::move(objSlot));
+  if (argsSize > 8) {
+    delete[] initArgs;
+  }
 }
 
 // Lazy-populate attrs hash map from flatAttrs when first accessed by name lookup.
