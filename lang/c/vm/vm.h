@@ -43,7 +43,7 @@
 
 #include "vm/gc.h"
 #include "vm/flat_hash_map.h"
-#include "vm/stable_vector.h"
+#include "common/stable_vector.h"
 
 namespace lang {
 namespace jit {

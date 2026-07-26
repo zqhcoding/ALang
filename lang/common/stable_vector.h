@@ -1,5 +1,5 @@
-#ifndef __VM_STABLE_VECTOR_H__
-#define __VM_STABLE_VECTOR_H__
+#ifndef __COMMON_STABLE_VECTOR_H__
+#define __COMMON_STABLE_VECTOR_H__
 
 #include <cstddef>
 #include <new>
@@ -64,8 +64,26 @@ class StableVector {
     }
   }
 
-  StableVector(const StableVector &) = delete;
-  StableVector &operator=(const StableVector &) = delete;
+  StableVector(const StableVector &o) : ptrs_(inlinePtrs_) {
+    for (size_t i = 0; i < o.size_; ++i) {
+      push_back(o[i]);
+    }
+  }
+
+  StableVector &operator=(const StableVector &o) {
+    if (this != &o) {
+      clear();
+      for (size_t i = 0; i < numChunks_; ++i) {
+        FreeChunk(ptrs_[i]);
+      }
+      numChunks_ = 0;
+      size_ = 0;
+      for (size_t i = 0; i < o.size_; ++i) {
+        push_back(o[i]);
+      }
+    }
+    return *this;
+  }
 
   StableVector(StableVector &&o) noexcept : ptrs_(inlinePtrs_) {
     if (o.ptrs_ == o.inlinePtrs_) {
