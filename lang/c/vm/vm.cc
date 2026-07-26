@@ -3209,12 +3209,12 @@ inline __attribute__((always_inline)) Frame *VM::PushFrame(size_t codeIndex) {
   frame.pc = 0;
   frame.slots.Clear();
   size_t nVars = callCode.symbols.size();
-  if (frame.vars.size() == nVars) {
-    for (auto &v : frame.vars) {
-      v = Slot();
-    }
-  } else {
-    frame.vars.assign(nVars, Slot());
+  size_t oldVars = frame.vars.size();
+  frame.vars.resize(nVars);
+  // Reset only overlapping old vars; new vars are already Slot() from resize.
+  size_t needReset = std::min(nVars, oldVars);
+  for (size_t i = 0; i < needReset; ++i) {
+    frame.vars[i] = Slot();
   }
   frame.names.reset();
   frame.moduleObject = nullptr;
@@ -5980,7 +5980,7 @@ void VM::InstReturnVal(ssize_t offset) {
     // All function returns can take the fast path — no reference conversion needed with upvalues
     auto &prevFrame = frameStack_[frameDepth_ - 2];
     prevFrame.slots.EmplaceBack(std::move(slot));
-    CloseUpvaluesForFrame(frame_);
+    if (openUpvalues_ != nullptr) CloseUpvaluesForFrame(frame_);
     PopFrame();
     frame_ = &frameStack_[frameDepth_ - 1];
     AnchorIP();
@@ -6030,7 +6030,7 @@ void VM::InstReturnVal(ssize_t offset) {
   const bool returningFromModule = frame_->type == CodeModule;
 
   // Pop the current frame.
-  CloseUpvaluesForFrame(frame_);
+  if (openUpvalues_ != nullptr) CloseUpvaluesForFrame(frame_);
   PopFrame();
 
   // Only module returns need the dispatch loop's module-exit path.
@@ -7061,7 +7061,7 @@ void VM::InstNewObject(ssize_t offset) {
   }
 
   // Pop init frame
-  CloseUpvaluesForFrame(frame_);
+  if (openUpvalues_ != nullptr) CloseUpvaluesForFrame(frame_);
   PopFrame();
   frame_ = &frameStack_[frameDepth_ - 1];
 
@@ -10332,7 +10332,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
           frameStack_[frameDepth_ - 2].slots.EmplaceBack(std::move(namespaceSlot));
         }
       }
-      CloseUpvaluesForFrame(frame_);
+      if (openUpvalues_ != nullptr) CloseUpvaluesForFrame(frame_);
       PopFrame();
     }
   } catch (Exception &e) {
@@ -11105,7 +11105,7 @@ void VM::InstLoadLocalReturn(ssize_t offset) {
 
   auto &prevFrame = frameStack_[frameDepth_ - 2];
   prevFrame.slots.EmplaceBack(std::move(ret));
-  CloseUpvaluesForFrame(frame_);
+  if (openUpvalues_ != nullptr) CloseUpvaluesForFrame(frame_);
   PopFrame();
   frame_ = &frameStack_[frameDepth_ - 1];
   AnchorIP();
