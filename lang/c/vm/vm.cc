@@ -76,10 +76,13 @@ void VM::RegisterNativeClass(const std::string &name, const std::vector<std::str
 }
 
 VM::VM(Compiler *compiler, bool singleFunctionMode)
-    : codes_{compiler->codes()}, filename_{compiler->filename()}, singleFunctionMode_{singleFunctionMode} {
+    : filename_{compiler->filename()}, singleFunctionMode_{singleFunctionMode} {
   thrownValue_ = Slot::Void();
   GcCollector::instance().SetVM(this);
   native::RegisterNativeClassHandlers(*this);
+  for (const auto &c : compiler->codes()) {
+    codes_.push_back(c);
+  }
   // Fix string pointers after copy: Compiler's Code.stringPool storage may be freed
   for (auto &code : codes_) {
     StabilizeConstants(code.constants);
@@ -91,10 +94,13 @@ VM::VM(Compiler *compiler, bool singleFunctionMode)
 }
 
 VM::VM(const std::vector<Code> &codes, const std::string &filename, bool singleFunctionMode)
-    : codes_{codes}, filename_{filename}, singleFunctionMode_{singleFunctionMode} {
+    : filename_{filename}, singleFunctionMode_{singleFunctionMode} {
   thrownValue_ = Slot::Void();
   GcCollector::instance().SetVM(this);
   native::RegisterNativeClassHandlers(*this);
+  for (const auto &c : codes) {
+    codes_.push_back(c);
+  }
   for (auto &code : codes_) {
     StabilizeConstants(code.constants);
     StabilizeConstants(code.argDefaults);
@@ -2776,9 +2782,10 @@ Slot VM::EvalOrExec(const char *codeStr, Object *globalDict, Object *localDict, 
 
   // Step 2: Append compiled codes to VM codes_
   size_t baseIdx = codes_.size();
-  codes_.insert(codes_.end(), evalCodes.begin(), evalCodes.end());
+  for (auto &c : evalCodes) {
+    codes_.push_back(std::move(c));
+  }
   InternCodeSymbols(baseIdx);
-  ReanchorFrameCaches();
 
   // Step 3: Merge all eval symbols into main module's symbol table.
   // Use name-based merging (not index-based) so cached codes work correctly
@@ -2802,7 +2809,8 @@ Slot VM::EvalOrExec(const char *codeStr, Object *globalDict, Object *localDict, 
   }
 
   // Step 4: Adjust code index offsets for DefineFunc/DefineGraph/DefineClass/CallDirect
-  for (size_t i = 0; i < evalCodes.size(); ++i) {
+  size_t numEval = codes_.size() - baseIdx;
+  for (size_t i = 0; i < numEval; ++i) {
     for (auto &inst : codes_[baseIdx + i].insts) {
       if (inst.inst == Inst_DefineFunc || inst.inst == Inst_DefineGraph || inst.inst == Inst_DefineClass ||
           inst.inst == Inst_EnterBlock) {
@@ -3240,7 +3248,7 @@ std::vector<Slot> &VM::GlobalVars() { return frameStack_.front().vars; }
 
 GcStringPool &VM::stringPool() { return stringPool_; }
 
-const std::vector<Code> &VM::codes() const { return codes_; }
+const StableVector<Code> &VM::codes() const { return codes_; }
 
 const Code &VM::code() const { return codes()[frame_->code]; }
 
@@ -3582,7 +3590,6 @@ size_t VM::LoadAlcBytecode(const std::string &alcPath, const std::string &module
   bool loaded = alcCache->Load(alcPath, alcModuleCodes, alcCachedHeader);
   if (!loaded) { return 0; }
   size_t codeIndex = LoadModuleCodes(alcModuleCodes, moduleName);
-  ReanchorFrameCaches();
   alcCachePool_.push_back(std::move(alcCache));
   return codeIndex;
 }
@@ -6230,7 +6237,6 @@ void VM::InstImportModule(ssize_t offset) {
       }
 
       moduleCodeIndex = LoadModuleCodes(moduleCompiler.codes(), moduleName);
-      ReanchorFrameCaches();
       LOG_OUT << "Module '" << moduleName << "' compiled from source at index " << moduleCodeIndex;
     }
 
@@ -6362,7 +6368,7 @@ size_t VM::LoadModuleCodes(const std::vector<Code> &moduleCodes, const std::stri
     dst.symbolPrivate = src.symbolPrivate;
     dst.privateMethods = src.privateMethods;
 
-    codes_.emplace_back(std::move(dst));
+    codes_.push_back(std::move(dst));
   }
 
   // Register module in registry
@@ -6440,7 +6446,6 @@ void VM::PreLoadModules(const std::unordered_map<std::string, std::vector<Code>>
       continue;  // Already loaded
     }
     size_t baseIdx = LoadModuleCodes(moduleCodes, moduleName);
-    ReanchorFrameCaches();
     // Try to resolve file path and register for dedup checks
     std::string modFilePath = nativeModuleLoader_.FindAlModuleFile(moduleName, filename_);
     if (!modFilePath.empty()) {
@@ -9667,7 +9672,6 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
   // Restore coroutine stack
   frameStack_.swap(hf->stack);
   frameDepth_ = hf->stackDepth;
-  ReanchorFrameCaches();  // codes_ may have grown while this coro was suspended
   openUpvalues_ = nullptr;
 
   // If resuming from I/O-waiting, coroNativeContext contains the saved context.
@@ -10380,7 +10384,6 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
   coroSavedStack_ = nullptr;  // Clear GC visibility pointer first
   frameStack_.swap(savedStack);
   frameDepth_ = savedDepth;
-  ReanchorFrameCaches();  // codes_ may have grown while running the coroutine
   frame_ = nullptr;
   moduleReturnedFlag_ = savedModuleReturned;
   openUpvalues_ = savedOpenUpvalues;

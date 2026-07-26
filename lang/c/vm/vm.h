@@ -43,6 +43,7 @@
 
 #include "vm/gc.h"
 #include "vm/flat_hash_map.h"
+#include "vm/stable_vector.h"
 
 namespace lang {
 namespace jit {
@@ -1783,7 +1784,7 @@ class VM {
 
   GcStringPool &stringPool();
 
-  const std::vector<Code> &codes() const;
+  const StableVector<Code> &codes() const;
   const Code &code() const;
 
   const std::vector<std::string> &LocalSyms() const;
@@ -1941,7 +1942,7 @@ class VM {
   // Deeply re-intern all strings inside an Object (dict keys/values, array elements, set members)
   void InternDeep(Object *obj);
 
-  std::vector<Code> codes_;
+  StableVector<Code> codes_;
 
   std::string filename_;
 
@@ -1990,21 +1991,6 @@ class VM {
   void AnchorIP() {
     ip_ = frame_->instsBase + frame_->pc;
     ipEnd_ = frame_->instsBase + frame_->instsCount;
-  }
-
-  // After codes_ reallocation (e.g., from EvalOrExec), re-anchor all cached
-  // frame instsBase pointers so they point into the new allocation.
-  // Only updates instsBase (the data pointer) — instsCount is a value that
-  // doesn't change on reallocation and may be intentionally different from
-  // codes_[f.code].insts.size() (e.g., coroutine root frames set instsCount=0
-  // to prevent execution of the module code after the function frame returns).
-  void ReanchorFrameCaches() {
-    for (size_t i = 0; i < frameDepth_; ++i) {
-      Frame &f = frameStack_[i];
-      if (f.code < codes_.size()) {
-        f.instsBase = codes_[f.code].insts.data();
-      }
-    }
   }
 
   std::unique_ptr<runtime::GraphExecutor> graphExecutor_;  // Lazily initialized
