@@ -62,9 +62,7 @@ struct GcHeader {
 
 static constexpr int kInternedFlag = 0x40000000;
 
-inline bool IsInterned(const GcHeader *h) {
-  return h != nullptr && (h->refcount & kInternedFlag);
-}
+inline bool IsInterned(const GcHeader *h) { return h != nullptr && (h->refcount & kInternedFlag); }
 
 inline void SetInterned(GcHeader *h) {
   if (h != nullptr) {
@@ -179,7 +177,28 @@ class GcCollector {
 
   GcAllocator &allocator() { return allocator_; }
 
+  // Object freelist: reuse freed Object memory to avoid malloc/free churn.
+  // Object is the most frequently allocated GC type in OOP-heavy workloads.
+  void *TryAllocObject() {
+    if (objectFreeList_.empty()) return nullptr;
+    void *mem = objectFreeList_.back();
+    objectFreeList_.pop_back();
+    return mem;
+  }
+  void FreeObjectToList(void *ptr) {
+    if (objectFreeList_.size() < kMaxObjectFreeList) {
+      objectFreeList_.push_back(ptr);
+    } else {
+      allocator_.Free(ptr, 0);
+    }
+  }
+
  private:
+  ~GcCollector() {
+    for (auto *ptr : objectFreeList_) {
+      std::free(ptr);
+    }
+  }
   GcCollector() {
     sentinel_.next = &sentinel_;
     sentinel_.prev = &sentinel_;
@@ -215,6 +234,9 @@ class GcCollector {
   bool fixedMode_;
   int gcDisableCount_{0};
   bool gcDeferred_{false};
+
+  static constexpr size_t kMaxObjectFreeList = 256;
+  std::vector<void *> objectFreeList_;
 };
 
 // ========== GcGuard: RAII re-entrancy guard ==========
@@ -259,7 +281,15 @@ struct GcTypeFor;
 template <typename T, typename... Args>
 T *GcNew(Args &&...args) {
   auto &gc = GcCollector::instance();
-  auto *mem = gc.allocator().Alloc(sizeof(T));
+  void *mem;
+  if constexpr (std::is_same_v<T, lang::vm::Object>) {
+    mem = gc.TryAllocObject();
+    if (mem == nullptr) {
+      mem = gc.allocator().Alloc(sizeof(T));
+    }
+  } else {
+    mem = gc.allocator().Alloc(sizeof(T));
+  }
   auto *obj = ::new (mem) T(std::forward<Args>(args)...);
   auto *header = reinterpret_cast<GcHeader *>(obj);
   header->refcount = 0;

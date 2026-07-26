@@ -31,9 +31,9 @@ void GcCollector::FreeObject(GcHeader *obj) {
   switch (obj->type) {
     case GcType_Object: {
       auto *o = reinterpret_cast<Object *>(obj);
-      size = sizeof(Object);
       o->~Object();
-      break;
+      FreeObjectToList(obj);
+      return;
     }
     case GcType_Array: {
       auto *a = reinterpret_cast<Array *>(obj);
