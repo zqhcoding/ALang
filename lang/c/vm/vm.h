@@ -2051,7 +2051,7 @@ class VM {
   // Used in InstCallMethod to set the correct moduleObject for instance method calls,
   // ensuring InstLoadGlobal resolves symbols against the defining module's symbol pool
   // rather than inheriting from the caller's module.
-  std::unordered_map<size_t, Object *> classDefiningModule_;
+  Uint64FlatMap<Object *> classDefiningModule_;
 
   // Module registry: maps module name to its loaded code entry index in codes_.
   // Modules are loaded dynamically at runtime (like eval/exec), appended to codes_
