@@ -664,7 +664,7 @@ The benchmark script supports **combinable flags** that independently control wh
 ### Machine 2: Intel Core i7-8565U (deepin)
 
 **Environment:** Intel Core i7-8565U (4C/8T, 1.80GHz, max 4.60GHz), 15Gi RAM, Linux, Kernel 6.6.84-amd64-desktop-hwe
-**Date:** 2026-07-27 | **Binary:** output/bin/al
+**Date:** 2026-07-26 | **Binary:** output/bin/al
 
 | Benchmark | C(ms) | AL(ms) | AL/C |
 |-----------|-------|--------|------|
@@ -674,7 +674,7 @@ The benchmark script supports **combinable flags** that independently control wh
 
 ## Test Baseline
 
-**Date:** 2026-07-24 | **Binary:** output/bin/al
+**Date:** 2026-07-26 | **Binary:** output/bin/al
 **Result:** 364/365 passed (1 known issue)
 
 **Known failures:**
@@ -682,56 +682,56 @@ The benchmark script supports **combinable flags** that independently control wh
 
 ## Temp Directory Policy
 
-- `/tmp/opencode` is pre-approved for external directory access. The agent may freely use `/tmp` (or `/tmp/opencode`) for temporary files, build artifacts, and intermediate data without requesting user permission.| arithmetic/heavy | 4 | 64 | 16.00x |
+- `/tmp/opencode` is pre-approved for external directory access. The agent may freely use `/tmp` (or `/tmp/opencode`) for temporary files, build artifacts, and intermediate data without requesting user permission.| arithmetic/heavy | 4 | 69 | 17.25x |
 | arithmetic/loop | 3 | 11 | 3.66x |
-| builtin/conv_int_str | 71 | 298 | 4.19x |
-| builtin/len_attr | 4 | 238 | 59.50x |
-| builtin/range_iter | 3 | 67 | 22.33x |
-| builtin/type_call | 3 | 606 | 202.00x |
-| datastruct/dict_get_set | 319 | 3802 | 11.91x |
-| datastruct/list_append_pop | 10 | 2955 | 295.50x |
-| datastruct/list_index | 5 | 125 | 25.00x |
-| datastruct/set_member | 24 | 1272 | 53.00x |
-| exception/throw_propagate | 3 | 580 | 193.33x |
-| exception/try_catch_hot | 4 | 368 | 92.00x |
-| format/fstr_interpolate | 18 | 412 | 22.88x |
-| func/closure_capture | 4 | 505 | 126.25x |
-| func/default_args | 3 | 236 | 78.66x |
-| func/kw_args | 3 | 284 | 94.66x |
-| func/recursive_local | 11 | 1493 | 135.72x |
-| gc/gc_pause | 3 | 218 | 72.66x |
-| gc/gc_throughput | 3 | 698 | 232.66x |
-| loop/for_array_sum | 4 | 311 | 77.75x |
-| loop/for_range_n | 3 | 5 | 1.66x |
-| loop/while_simple | 6 | 252 | 42.00x |
-| micro/binop_float | 5 | 254 | 50.80x |
-| micro/binop_int | 5 | 370 | 74.00x |
-| micro/cmp_jump | 4 | 208 | 52.00x |
-| micro/len_call | 3 | 195 | 65.00x |
-| micro/local_load_store | 4 | 18 | 4.50x |
-| micro/str_subscript | 6 | 202 | 33.66x |
-| micro/str_truth | 3 | 91 | 30.33x |
-| module/import_cache_hit | 3 | 879 | 293.00x |
-| oop/class_instantiate | 3 | 1959 | 653.00x |
-| oop/inherit_call | 3 | 581 | 193.66x |
-| oop/method_dispatch | 3 | 978 | 326.00x |
-| oop/mro_call | 3 | 736 | 245.33x |
-| recursion/deep | 5 | 207 | 41.40x |
-| recursion/fibonacci | 6 | 10 | 1.66x |
-| recursion/mutual | 3 | 66 | 22.00x |
-| slice/multi_assign | 4 | 1046 | 261.50x |
-| slice/slice_copy | 3 | 1152 | 384.00x |
-| slice/slice_step | 19 | 400 | 21.05x |
-| string/char_at | 27 | 3390 | 125.55x |
-| string/concat | 3 | 8 | 2.66x |
-| string/find | 4 | 15 | 3.75x |
-| string/repeat | 8 | 5 | .62x |
-| string/replace | 4 | 13 | 3.25x |
-| string/reverse | 6 | 10 | 1.66x |
-| string/slice | 7 | 6 | .85x |
-| string/split | 4 | 14 | 3.50x |
-| string/starts_ends | 6 | 755 | 125.83x |
-| string/trim_count | 42 | 915 | 21.78x |
+| builtin/conv_int_str | 76 | 320 | 4.21x |
+| builtin/len_attr | 3 | 233 | 77.66x |
+| builtin/range_iter | 3 | 66 | 22.00x |
+| builtin/type_call | 3 | 648 | 216.00x |
+| datastruct/dict_get_set | 328 | 3678 | 11.21x |
+| datastruct/list_append_pop | 12 | 3349 | 279.08x |
+| datastruct/list_index | 4 | 136 | 34.00x |
+| datastruct/set_member | 26 | 1393 | 53.57x |
+| exception/throw_propagate | 4 | 652 | 163.00x |
+| exception/try_catch_hot | 5 | 429 | 85.80x |
+| format/fstr_interpolate | 20 | 515 | 25.75x |
+| func/closure_capture | 4 | 592 | 148.00x |
+| func/default_args | 3 | 279 | 93.00x |
+| func/kw_args | 3 | 314 | 104.66x |
+| func/recursive_local | 12 | 1664 | 138.66x |
+| gc/gc_pause | 3 | 266 | 88.66x |
+| gc/gc_throughput | 3 | 795 | 265.00x |
+| loop/for_array_sum | 4 | 356 | 89.00x |
+| loop/for_range_n | 3 | 6 | 2.00x |
+| loop/while_simple | 3 | 299 | 99.66x |
+| micro/binop_float | 5 | 297 | 59.40x |
+| micro/binop_int | 5 | 379 | 75.80x |
+| micro/cmp_jump | 5 | 242 | 48.40x |
+| micro/len_call | 3 | 216 | 72.00x |
+| micro/local_load_store | 4 | 20 | 5.00x |
+| micro/str_subscript | 7 | 243 | 34.71x |
+| micro/str_truth | 4 | 130 | 32.50x |
+| module/import_cache_hit | 4 | 1043 | 260.75x |
+| oop/class_instantiate | 4 | 2520 | 630.00x |
+| oop/inherit_call | 4 | 842 | 210.50x |
+| oop/method_dispatch | 4 | 1103 | 275.75x |
+| oop/mro_call | 3 | 854 | 284.66x |
+| recursion/deep | 5 | 244 | 48.80x |
+| recursion/fibonacci | 7 | 11 | 1.57x |
+| recursion/mutual | 3 | 70 | 23.33x |
+| slice/multi_assign | 3 | 1200 | 400.00x |
+| slice/slice_copy | 3 | 1326 | 442.00x |
+| slice/slice_step | 24 | 527 | 21.95x |
+| string/char_at | 40 | 4020 | 100.50x |
+| string/concat | 3 | 9 | 3.00x |
+| string/find | 3 | 9 | 3.00x |
+| string/repeat | 4 | 5 | 1.25x |
+| string/replace | 4 | 7 | 1.75x |
+| string/reverse | 3 | 6 | 2.00x |
+| string/slice | 3 | 6 | 2.00x |
+| string/split | 4 | 8 | 2.00x |
+| string/starts_ends | 3 | 798 | 266.00x |
+| string/trim_count | 46 | 1011 | 21.97x |
 | string/upper | 3 | 8 | 2.66x |
-| type_annot/annot_check | 4 | 251 | 62.75x |
-| type_annot/parametric_type | 3 | 1824 | 608.00x |
+| type_annot/annot_check | 3 | 311 | 103.66x |
+| type_annot/parametric_type | 4 | 2095 | 523.75x |
