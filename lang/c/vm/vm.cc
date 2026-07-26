@@ -7105,28 +7105,24 @@ void VM::InstLoadAttr(ssize_t offset) {
     if (objSlot.IsString()) {
       Slot lenSlot = Slot::Int(
         objSlot.GetString()->c_str() == nullptr ? 0 : static_cast<ssize_t>(strlen(objSlot.GetString()->c_str())));
-      CurrentStack().PopBack();
-      CurrentStack().EmplaceBack(lenSlot);
+      CurrentStack().Back() = lenSlot;
       return;
     }
     if (objSlot.IsObject() && objSlot.GetPtr() != nullptr) {
       Object *obj = static_cast<Object *>(objSlot.GetPtr());
       if (obj->arrayData != nullptr) {
         Slot lenSlot = Slot::Int(static_cast<ssize_t>(obj->arrayData->Len()));
-        CurrentStack().PopBack();
-        CurrentStack().EmplaceBack(lenSlot);
+        CurrentStack().Back() = lenSlot;
         return;
       }
       if (obj->dictData != nullptr) {
         Slot lenSlot = Slot::Int(static_cast<ssize_t>(obj->dictData->entries.Size()));
-        CurrentStack().PopBack();
-        CurrentStack().EmplaceBack(lenSlot);
+        CurrentStack().Back() = lenSlot;
         return;
       }
       if (obj->setData != nullptr) {
         Slot lenSlot = Slot::Int(static_cast<ssize_t>(obj->setData->members.Size()));
-        CurrentStack().PopBack();
-        CurrentStack().EmplaceBack(lenSlot);
+        CurrentStack().Back() = lenSlot;
         return;
       }
     }
@@ -7134,8 +7130,7 @@ void VM::InstLoadAttr(ssize_t offset) {
   if (objSlot.IsTypeType()) {
     if (attrId == nameAttrId_) {
       Slot nameSlot = Slot::String(objSlot.GetString());
-      CurrentStack().PopBack();
-      CurrentStack().EmplaceBack(std::move(nameSlot));
+      CurrentStack().Back() = std::move(nameSlot);
       return;
     }
     throw RuntimeError("error: type descriptor has no attribute '" + attrName + "'", GetCurrentFileName(),
@@ -7165,15 +7160,13 @@ void VM::InstLoadAttr(ssize_t offset) {
       throw RuntimeError("error: exception info has no attribute '" + attrName + "'", GetCurrentFileName(),
                          GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
     }
-    CurrentStack().PopBack();
-    CurrentStack().EmplaceBack(std::move(result));
+    CurrentStack().Back() = std::move(result);
     return;
   }
   if (objSlot.IsString() && attrId == lenNameId_) {
     Slot lenSlot = Slot::Int(
       objSlot.GetString()->c_str() == nullptr ? 0 : static_cast<ssize_t>(strlen(objSlot.GetString()->c_str())));
-    CurrentStack().PopBack();
-    CurrentStack().EmplaceBack(lenSlot);
+    CurrentStack().Back() = lenSlot;
     return;
   }
   if (objSlot.IsClass()) {
@@ -7184,8 +7177,7 @@ void VM::InstLoadAttr(ssize_t offset) {
       const auto &insts = classCode.insts;
       for (size_t i = 1; i < insts.size(); ++i) {
         if (insts[i].inst == Inst_StoreLocal && insts[i].offset == attrIndex && insts[i - 1].inst == Inst_LoadConst) {
-          CurrentStack().PopBack();
-          CurrentStack().EmplaceBack(ConvertConstType(classCode.constants[insts[i - 1].offset]));
+          CurrentStack().Back() = ConvertConstType(classCode.constants[insts[i - 1].offset]);
           return;
         }
       }
@@ -7204,15 +7196,13 @@ void VM::InstLoadAttr(ssize_t offset) {
         RunCoroUntilDone(coroHf);
       }
       Slot result = coroHf->result;
-      CurrentStack().PopBack();
-      CurrentStack().EmplaceBack(std::move(result));
+      CurrentStack().Back() = std::move(result);
       return;
     }
     if (attrId == doneAttrId_) {
       Slot doneSlot;
       doneSlot = Slot::Bool((coroHf->state == CORO_DONE));
-      CurrentStack().PopBack();
-      CurrentStack().EmplaceBack(doneSlot);
+      CurrentStack().Back() = doneSlot;
       return;
     }
     if (attrId == stateAttrId_) {
@@ -7238,8 +7228,7 @@ void VM::InstLoadAttr(ssize_t offset) {
           break;
       }
       Slot stateSlot = Slot::InternedString(stringPool_.Intern(stateStr));
-      CurrentStack().PopBack();
-      CurrentStack().EmplaceBack(stateSlot);
+      CurrentStack().Back() = stateSlot;
       return;
     }
     throw RuntimeError("error: coroutine has no attribute '" + attrName + "'", GetCurrentFileName(), GetCurrentLineno(),
@@ -7267,8 +7256,7 @@ void VM::InstLoadAttr(ssize_t offset) {
   // Handle array.len specially (array elements stored in arrayData)
   if (attrId == lenNameId_ && obj->arrayData != nullptr) {
     Slot lenSlot = Slot::Int(static_cast<ssize_t>(obj->arrayData->Len()));
-    CurrentStack().PopBack();
-    CurrentStack().EmplaceBack(lenSlot);
+    CurrentStack().Back() = lenSlot;
     LOG_OUT << "Loaded array len: " << lenSlot.GetInt();
     return;
   }
@@ -7276,8 +7264,7 @@ void VM::InstLoadAttr(ssize_t offset) {
   // Handle dict.len specially (dict entries stored in dictData)
   if (attrId == lenNameId_ && obj->dictData != nullptr) {
     Slot lenSlot = Slot::Int(static_cast<ssize_t>(obj->dictData->entries.Size()));
-    CurrentStack().PopBack();
-    CurrentStack().EmplaceBack(lenSlot);
+    CurrentStack().Back() = lenSlot;
     LOG_OUT << "Loaded dict len: " << lenSlot.GetInt();
     return;
   }
@@ -7285,8 +7272,7 @@ void VM::InstLoadAttr(ssize_t offset) {
   // Handle set.len specially (set members stored in setData)
   if (attrId == lenNameId_ && obj->setData != nullptr) {
     Slot lenSlot = Slot::Int(static_cast<ssize_t>(obj->setData->members.Size()));
-    CurrentStack().PopBack();
-    CurrentStack().EmplaceBack(lenSlot);
+    CurrentStack().Back() = lenSlot;
     LOG_OUT << "Loaded set len: " << lenSlot.GetInt();
     return;
   }
@@ -7297,8 +7283,7 @@ void VM::InstLoadAttr(ssize_t offset) {
     if (flatVal != nullptr) {
       size_t flatIdx = *flatVal;
       if (flatIdx < obj->flatAttrs.size()) {
-        CurrentStack().PopBack();
-        CurrentStack().EmplaceBack(obj->flatAttrs[flatIdx]);
+        CurrentStack().Back() = obj->flatAttrs[flatIdx];
         return;
       }
     }
@@ -7311,8 +7296,7 @@ void VM::InstLoadAttr(ssize_t offset) {
       uint32_t classGuard = static_cast<uint32_t>(*cached >> 32);
       size_t flatIdx = static_cast<size_t>(*cached & 0xFFFFFFFF);
       if (obj->classCodeIndex == classGuard && flatIdx < obj->flatAttrs.size()) {
-        CurrentStack().PopBack();
-        CurrentStack().EmplaceBack(obj->flatAttrs[flatIdx]);
+        CurrentStack().Back() = obj->flatAttrs[flatIdx];
         return;
       }
     }
@@ -7330,8 +7314,7 @@ void VM::InstLoadAttr(ssize_t offset) {
         if (flatVal.Type() != SlotInvalid && flatVal.Type() != SlotVoid) {
           uint64_t packed = (static_cast<uint64_t>(obj->classCodeIndex) << 32) | fi;
           codes_[frame_->code].attrIcCache.Insert(static_cast<uint32_t>(offset), packed);
-          CurrentStack().PopBack();
-          CurrentStack().EmplaceBack(flatVal);
+          CurrentStack().Back() = flatVal;
           LOG_OUT << "Loaded attr (flat): " << attrName << " = " << ToString(flatVal);
           return;
         }
@@ -7348,8 +7331,7 @@ void VM::InstLoadAttr(ssize_t offset) {
   }
   if (attrSlot != nullptr && attrSlot->Type() != SlotInvalid) {
     if (attrSlot->Type() != SlotVoid) {
-      CurrentStack().PopBack();
-      CurrentStack().EmplaceBack(*attrSlot);
+      CurrentStack().Back() = *attrSlot;
       LOG_OUT << "Loaded attr: " << attrName << " = " << ToString(*attrSlot);
       return;
     }
@@ -7381,8 +7363,7 @@ void VM::InstLoadAttr(ssize_t offset) {
             classSlot = Slot::Class(new CallableExt());
             classSlot.GetCallable()->codeIndex = nestedCodeIdx;
             classSlot.GetCallable()->module = frame_->moduleObject;
-            CurrentStack().PopBack();
-            CurrentStack().EmplaceBack(classSlot);
+            CurrentStack().Back() = classSlot;
             return;
           }
         }
@@ -7408,8 +7389,7 @@ void VM::InstLoadAttr(ssize_t offset) {
 
   // If attr was explicitly stored as void (e.g. `cache = void` default), return void
   if (attrSlot != nullptr && attrSlot->Type() == SlotVoid) {
-    CurrentStack().PopBack();
-    CurrentStack().EmplaceBack(*attrSlot);
+    CurrentStack().Back() = *attrSlot;
     LOG_OUT << "Loaded void attr: " << attrName;
     return;
   }
