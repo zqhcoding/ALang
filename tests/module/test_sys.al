@@ -3,7 +3,7 @@ import sys
 
 # Test sys.version and sys.platform
 assert(sys.version == "v0.1")
-assert(sys.platform == "linux")
+assert(sys.platform == "linux" || sys.platform == "win32")
 
 # Test sys.setTrace + sys.clearTrace: call/return events
 callEvents = []

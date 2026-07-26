@@ -1992,6 +1992,18 @@ class VM {
     ipEnd_ = frame_->instsBase + frame_->instsCount;
   }
 
+  // After codes_ reallocation (e.g., from EvalOrExec), re-anchor all cached
+  // frame pointers so they point into the new allocation.
+  void ReanchorFrameCaches() {
+    for (size_t i = 0; i < frameDepth_; ++i) {
+      Frame &f = frameStack_[i];
+      if (f.code < codes_.size()) {
+        f.instsBase = codes_[f.code].insts.data();
+        f.instsCount = codes_[f.code].insts.size();
+      }
+    }
+  }
+
   std::unique_ptr<runtime::GraphExecutor> graphExecutor_;  // Lazily initialized
 
   bool singleFunctionMode_{false};

@@ -155,13 +155,15 @@ function RunTestRound {
                     Get-Content $expectedFile
                 }
             } else {
-                # Standard pass/fail test
+                # Standard pass/fail test (capture $LASTEXITCODE before pipe resets it)
+                $exitCode = 0
                 if ($allOpts) {
-                    & $env:ALANG_BIN $allOpts.Split(' ') $testFile 2>&1 | Out-Null
+                    $null = & $env:ALANG_BIN $allOpts.Split(' ') $testFile 2>&1
                 } else {
-                    & $env:ALANG_BIN $testFile 2>&1 | Out-Null
+                    $null = & $env:ALANG_BIN $testFile 2>&1
                 }
-                if ($LASTEXITCODE -eq 0) {
+                $exitCode = $LASTEXITCODE
+                if ($exitCode -eq 0) {
                     Write-Host "PASS"
                     $passedTests++
                 } else {
@@ -197,39 +199,40 @@ function RunTestRound {
         Write-Host ""
     }
 
-    # Skip C++ Unit Tests on Windows (requires MSVC toolchain setup)
-    # GC Memory Verification Suite
-    Write-Host "-----------------------------------------"
-    $gcScript = Join-Path $scriptDir "gc\mem_suite\run.sh"
-    if (Test-Path $gcScript) {
-        & bash $gcScript
-        if ($LASTEXITCODE -eq 0) {
-            Write-Host "GC Memory Suite: PASS"
-            $passedTests++
-        } else {
-            Write-Host "GC Memory Suite: FAIL"
-            $failedTests += "gc/mem_suite"
+    # Skip bash-based suites on Windows (no bash interpreter)
+    $haveBash = Get-Command "bash" -ErrorAction SilentlyContinue
+    if ($haveBash) {
+        Write-Host "-----------------------------------------"
+        $gcScript = Join-Path $scriptDir "gc\mem_suite\run.sh"
+        if (Test-Path $gcScript) {
+            & bash $gcScript
+            if ($LASTEXITCODE -eq 0) {
+                Write-Host "GC Memory Suite: PASS"
+                $passedTests++
+            } else {
+                Write-Host "GC Memory Suite: FAIL"
+                $failedTests += "gc/mem_suite"
+            }
+            $totalTests++
         }
-        $totalTests++
-    }
-    Write-Host ""
+        Write-Host ""
 
-    # Cache Consistency Suite
-    Write-Host "Running Cache Consistency Suite ..."
-    Write-Host "-----------------------------------------"
-    $cacheScript = Join-Path $scriptDir "cache\test_cache_consistency.sh"
-    if (Test-Path $cacheScript) {
-        & bash $cacheScript
-        if ($LASTEXITCODE -eq 0) {
-            Write-Host "Cache Consistency Suite: PASS"
-            $passedTests++
-        } else {
-            Write-Host "Cache Consistency Suite: FAIL"
-            $failedTests += "cache/consistency"
+        Write-Host "Running Cache Consistency Suite ..."
+        Write-Host "-----------------------------------------"
+        $cacheScript = Join-Path $scriptDir "cache\test_cache_consistency.sh"
+        if (Test-Path $cacheScript) {
+            & bash $cacheScript
+            if ($LASTEXITCODE -eq 0) {
+                Write-Host "Cache Consistency Suite: PASS"
+                $passedTests++
+            } else {
+                Write-Host "Cache Consistency Suite: FAIL"
+                $failedTests += "cache/consistency"
+            }
+            $totalTests++
         }
-        $totalTests++
+        Write-Host ""
     }
-    Write-Host ""
 
     Write-Host "========================================="
     Write-Host "  $roundLabel Summary"

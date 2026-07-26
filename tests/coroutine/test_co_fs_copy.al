@@ -2,12 +2,19 @@
 # Test: fs.copy coroutine yielding — other coroutine should progress during I/O
 
 import fs
+import sys
+import os
 
 # Write a source file first
-fs.writeFile("/tmp/co_test_copy_src.txt", "hello_copy_content")
+if sys.platform == "win32" {
+    FS_TMP = os.getEnv("TEMP") + "/"
+} else {
+    FS_TMP = "/tmp/"
+}
+fs.writeFile(FS_TMP + "co_test_copy_src.txt", "hello_copy_content")
 
 function CopyWorker() {
-    result = fs.copy("/tmp/co_test_copy_src.txt", "/tmp/co_test_copy_dst.txt")
+    result = fs.copy(FS_TMP + "co_test_copy_src.txt", FS_TMP + "co_test_copy_dst.txt")
     return result
 }
 
@@ -24,7 +31,7 @@ assert(c1.result == true)
 assert(c2.result == 5000)
 
 # Verify copy was successful
-content = fs.readFile("/tmp/co_test_copy_dst.txt")
+content = fs.readFile(FS_TMP + "co_test_copy_dst.txt")
 assert(content == "hello_copy_content")
 
 <: "fs copy coroutine tests passed\n"

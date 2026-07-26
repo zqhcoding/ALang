@@ -2778,6 +2778,7 @@ Slot VM::EvalOrExec(const char *codeStr, Object *globalDict, Object *localDict, 
   size_t baseIdx = codes_.size();
   codes_.insert(codes_.end(), evalCodes.begin(), evalCodes.end());
   InternCodeSymbols(baseIdx);
+  ReanchorFrameCaches();
 
   // Step 3: Merge all eval symbols into main module's symbol table.
   // Use name-based merging (not index-based) so cached codes work correctly
@@ -3576,13 +3577,14 @@ size_t VM::LoadAlcBytecode(const std::string &alcPath, const std::string &module
   auto alcCache = std::make_unique<compiler::BytecodeCache>();
   std::vector<compiler::Code> alcModuleCodes;
   compiler::CachedHeader alcCachedHeader;
-  if (alcCache->IsValid(alcPath, sourcePath, sourcePath.empty()) &&
-      alcCache->Load(alcPath, alcModuleCodes, alcCachedHeader)) {
-    size_t codeIndex = LoadModuleCodes(alcModuleCodes, moduleName);
-    alcCachePool_.push_back(std::move(alcCache));
-    return codeIndex;
-  }
-  return 0;
+  bool valid = alcCache->IsValid(alcPath, sourcePath, sourcePath.empty());
+  if (!valid) { return 0; }
+  bool loaded = alcCache->Load(alcPath, alcModuleCodes, alcCachedHeader);
+  if (!loaded) { return 0; }
+  size_t codeIndex = LoadModuleCodes(alcModuleCodes, moduleName);
+  ReanchorFrameCaches();
+  alcCachePool_.push_back(std::move(alcCache));
+  return codeIndex;
 }
 
 Slot VM::GetDebugCallback() const { return debugCallback_; }
@@ -6228,6 +6230,7 @@ void VM::InstImportModule(ssize_t offset) {
       }
 
       moduleCodeIndex = LoadModuleCodes(moduleCompiler.codes(), moduleName);
+      ReanchorFrameCaches();
       LOG_OUT << "Module '" << moduleName << "' compiled from source at index " << moduleCodeIndex;
     }
 
@@ -6437,6 +6440,7 @@ void VM::PreLoadModules(const std::unordered_map<std::string, std::vector<Code>>
       continue;  // Already loaded
     }
     size_t baseIdx = LoadModuleCodes(moduleCodes, moduleName);
+    ReanchorFrameCaches();
     // Try to resolve file path and register for dedup checks
     std::string modFilePath = nativeModuleLoader_.FindAlModuleFile(moduleName, filename_);
     if (!modFilePath.empty()) {
@@ -9617,7 +9621,6 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
   if (hf->state == CORO_WAITING) {
     return 0;
   }
-
   // Reset yield flag from previous slice (may have been set by CoroBlock)
   coroYieldRequested_ = false;
 
@@ -9664,6 +9667,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
   // Restore coroutine stack
   frameStack_.swap(hf->stack);
   frameDepth_ = hf->stackDepth;
+  ReanchorFrameCaches();  // codes_ may have grown while this coro was suspended
   openUpvalues_ = nullptr;
 
   // If resuming from I/O-waiting, coroNativeContext contains the saved context.
@@ -10376,6 +10380,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
   coroSavedStack_ = nullptr;  // Clear GC visibility pointer first
   frameStack_.swap(savedStack);
   frameDepth_ = savedDepth;
+  ReanchorFrameCaches();  // codes_ may have grown while running the coroutine
   frame_ = nullptr;
   moduleReturnedFlag_ = savedModuleReturned;
   openUpvalues_ = savedOpenUpvalues;
@@ -10544,7 +10549,14 @@ void VM::InstImportNativeModule(ssize_t offset) {
 
   // Load the shared library
 #ifdef _WIN32
+  // Add DLL's directory to search path so its dependencies (e.g. hv.dll, OpenSSL DLLs) can be found
+  std::string libDir = std::filesystem::path(libPath).parent_path().string();
+  SetDllDirectoryA(libDir.c_str());
+  // Do loading DLL
   void *handle = static_cast<void *>(LoadLibraryA(libPath.c_str()));
+  // Reset to default
+  SetDllDirectoryA(nullptr);
+
   if (handle == nullptr) {
     DWORD err = GetLastError();
     LPSTR msgBuf = nullptr;
@@ -10552,7 +10564,7 @@ void VM::InstImportNativeModule(ssize_t offset) {
                    reinterpret_cast<LPSTR>(&msgBuf), 0, nullptr);
     std::string errMsg = msgBuf ? msgBuf : "unknown error";
     LocalFree(msgBuf);
-    throw RuntimeError("error: failed to load native module '" + moduleName + "': " + errMsg, GetCurrentFileName(),
+    throw RuntimeError("error: failed to load native module '" + moduleName + "' <" + libPath + ">: " + errMsg, GetCurrentFileName(),
                        GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 
@@ -10561,13 +10573,13 @@ void VM::InstImportNativeModule(ssize_t offset) {
     reinterpret_cast<int (*)(LangModuleApi *)>(GetProcAddress(static_cast<HMODULE>(handle), "LangModuleInit"));
   if (initFunc == nullptr) {
     FreeLibrary(static_cast<HMODULE>(handle));
-    throw RuntimeError("error: native module '" + moduleName + "' missing LangModuleInit entry point",
+    throw RuntimeError("error: native module '" + moduleName + "' <" + libPath + "> missing LangModuleInit entry point",
                        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 #else
   void *handle = dlopen(libPath.c_str(), RTLD_LAZY);
   if (handle == nullptr) {
-    throw RuntimeError("error: failed to load native module '" + moduleName + "': " + std::string(dlerror()),
+    throw RuntimeError("error: failed to load native module '" + moduleName + "' <" + libPath + ">: " + std::string(dlerror()),
                        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 
@@ -10575,7 +10587,7 @@ void VM::InstImportNativeModule(ssize_t offset) {
   auto initFunc = reinterpret_cast<int (*)(LangModuleApi *)>(dlsym(handle, "LangModuleInit"));
   if (initFunc == nullptr) {
     dlclose(handle);
-    throw RuntimeError("error: native module '" + moduleName + "' missing LangModuleInit entry point",
+    throw RuntimeError("error: native module '" + moduleName + "' <" + libPath + "> missing LangModuleInit entry point",
                        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 #endif
