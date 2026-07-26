@@ -8478,7 +8478,7 @@ void VM::InstCallMethodImm(ssize_t offset) {
       GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 
-  const auto &objSlot = *(CurrentStack().rbegin() + argsSize);
+  auto &objSlot = *(CurrentStack().rbegin() + argsSize);
   const char *methodStr = codes_[frame_->code].constants[methodNameIdx].value.str;
 
   // String method dispatch
@@ -8631,8 +8631,8 @@ callmethodimm_fallback:
       if (cacheVal != nullptr) {
         size_t methodCodeIndex = *cacheVal;
         const auto &methodCode = codes_[methodCodeIndex];
-        // Copy args from caller stack before PushFrame (which may resize frameStack_)
-        Slot thisSlot = objSlot;
+        // Move args from caller stack before PushFrame (which may resize frameStack_)
+        Slot thisSlot = std::move(objSlot);
         Slot argSlotsBuf[8];
         Slot *argSlots = argSlotsBuf;
         if (argsSize > 8) {
@@ -8641,7 +8641,7 @@ callmethodimm_fallback:
         {
           auto &cs = CurrentStack();
           for (size_t i = 0; i < argsSize; ++i) {
-            argSlots[i] = *(cs.rbegin() + argsSize - 1 - i);
+            argSlots[i] = std::move(*(cs.rbegin() + argsSize - 1 - i));
           }
           for (size_t i = 0; i < argsSize + 1; ++i) cs.PopBack();
         }
@@ -8651,7 +8651,7 @@ callmethodimm_fallback:
         if (modPtr != nullptr && *modPtr != nullptr) {
           frame_->moduleObject = *modPtr;
         }
-        frame_->vars[0] = thisSlot;
+        frame_->vars[0] = std::move(thisSlot);
         for (size_t i = 0; i < argsSize; ++i) {
           frame_->vars[i + 1] = std::move(argSlots[i]);
         }
