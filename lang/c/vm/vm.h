@@ -1993,13 +1993,16 @@ class VM {
   }
 
   // After codes_ reallocation (e.g., from EvalOrExec), re-anchor all cached
-  // frame pointers so they point into the new allocation.
+  // frame instsBase pointers so they point into the new allocation.
+  // Only updates instsBase (the data pointer) — instsCount is a value that
+  // doesn't change on reallocation and may be intentionally different from
+  // codes_[f.code].insts.size() (e.g., coroutine root frames set instsCount=0
+  // to prevent execution of the module code after the function frame returns).
   void ReanchorFrameCaches() {
     for (size_t i = 0; i < frameDepth_; ++i) {
       Frame &f = frameStack_[i];
       if (f.code < codes_.size()) {
         f.instsBase = codes_[f.code].insts.data();
-        f.instsCount = codes_[f.code].insts.size();
       }
     }
   }
