@@ -578,7 +578,7 @@ All performance optimizations must follow these rules:
 1. **Perf-driven only**: Every optimization must be based on `perf record/report` data showing a specific hotspot. No guess-based or speculative changes. If perf data shows no measurable benefit, revert the change immediately.
 2. **No regression**: After each optimization, run `tests/run.sh` (pass rate must not decrease) and `benchmark/run.sh` (no benchmark may regress). If any regression is found, revert before proceeding.
 3. **Update AGENTS.md baseline**: After each verified optimization, refresh Machine 1 or Machine 2 benchmark data in AGENTS.md with the new `benchmark/run.sh` results (one run). Use `bash benchmark/run.sh --al-only --c-only` to run A-Lang and C only (fast, includes C reference time + AL/C ratio). The date must also be updated.
-4. **One optimization per commit**: Each subtask gets its own commit (Add code modifications with benchmark results in the same commit history). Verify, commit, then move to the next.
+4. **One optimization per commit — code AND benchmark data TOGETHER**: Each optimization gets exactly ONE commit. That single commit MUST contain both the code changes AND the updated benchmark data (from `benchmark/run.sh --al-only --c-only`). **NEVER commit benchmark data as a separate commit.** **NEVER commit code changes without also including the benchmark data update.** The commit message should include key before/after numbers. Verify (tests + benchmark pass), then commit, then move to the next optimization.
 
 ### Benchmark Script Options (`benchmark/run.sh`)
 
@@ -682,56 +682,56 @@ The benchmark script supports **combinable flags** that independently control wh
 
 ## Temp Directory Policy
 
-- `/tmp/opencode` is pre-approved for external directory access. The agent may freely use `/tmp` (or `/tmp/opencode`) for temporary files, build artifacts, and intermediate data without requesting user permission.| arithmetic/heavy | 4 | 69 | 17.25x |
-| arithmetic/loop | 3 | 11 | 3.66x |
-| builtin/conv_int_str | 76 | 320 | 4.21x |
-| builtin/len_attr | 3 | 233 | 77.66x |
-| builtin/range_iter | 3 | 66 | 22.00x |
-| builtin/type_call | 3 | 648 | 216.00x |
-| datastruct/dict_get_set | 328 | 3678 | 11.21x |
-| datastruct/list_append_pop | 12 | 3349 | 279.08x |
-| datastruct/list_index | 4 | 136 | 34.00x |
-| datastruct/set_member | 26 | 1393 | 53.57x |
-| exception/throw_propagate | 4 | 652 | 163.00x |
-| exception/try_catch_hot | 5 | 429 | 85.80x |
-| format/fstr_interpolate | 20 | 515 | 25.75x |
-| func/closure_capture | 4 | 592 | 148.00x |
-| func/default_args | 3 | 279 | 93.00x |
-| func/kw_args | 3 | 314 | 104.66x |
-| func/recursive_local | 12 | 1664 | 138.66x |
-| gc/gc_pause | 3 | 266 | 88.66x |
-| gc/gc_throughput | 3 | 795 | 265.00x |
-| loop/for_array_sum | 4 | 356 | 89.00x |
-| loop/for_range_n | 3 | 6 | 2.00x |
-| loop/while_simple | 3 | 299 | 99.66x |
-| micro/binop_float | 5 | 297 | 59.40x |
-| micro/binop_int | 5 | 379 | 75.80x |
-| micro/cmp_jump | 5 | 242 | 48.40x |
-| micro/len_call | 3 | 216 | 72.00x |
-| micro/local_load_store | 4 | 20 | 5.00x |
-| micro/str_subscript | 7 | 243 | 34.71x |
-| micro/str_truth | 4 | 130 | 32.50x |
-| module/import_cache_hit | 4 | 1043 | 260.75x |
-| oop/class_instantiate | 4 | 2520 | 630.00x |
-| oop/inherit_call | 4 | 842 | 210.50x |
-| oop/method_dispatch | 4 | 1103 | 275.75x |
-| oop/mro_call | 3 | 854 | 284.66x |
-| recursion/deep | 5 | 244 | 48.80x |
+- `/tmp/opencode` is pre-approved for external directory access. The agent may freely use `/tmp` (or `/tmp/opencode`) for temporary files, build artifacts, and intermediate data without requesting user permission.| arithmetic/heavy | 4 | 84 | 21.00x |
+| arithmetic/loop | 4 | 14 | 3.50x |
+| builtin/conv_int_str | 83 | 395 | 4.75x |
+| builtin/len_attr | 4 | 349 | 87.25x |
+| builtin/range_iter | 3 | 79 | 26.33x |
+| builtin/type_call | 3 | 794 | 264.66x |
+| datastruct/dict_get_set | 312 | 4161 | 13.33x |
+| datastruct/list_append_pop | 12 | 4319 | 359.91x |
+| datastruct/list_index | 5 | 168 | 33.60x |
+| datastruct/set_member | 30 | 1729 | 57.63x |
+| exception/throw_propagate | 4 | 698 | 174.50x |
+| exception/try_catch_hot | 5 | 491 | 98.20x |
+| format/fstr_interpolate | 22 | 565 | 25.68x |
+| func/closure_capture | 4 | 712 | 178.00x |
+| func/default_args | 4 | 344 | 86.00x |
+| func/kw_args | 4 | 426 | 106.50x |
+| func/recursive_local | 14 | 2092 | 149.42x |
+| gc/gc_pause | 4 | 290 | 72.50x |
+| gc/gc_throughput | 4 | 986 | 246.50x |
+| loop/for_array_sum | 5 | 540 | 108.00x |
+| loop/for_range_n | 4 | 7 | 1.75x |
+| loop/while_simple | 5 | 380 | 76.00x |
+| micro/binop_float | 6 | 323 | 53.83x |
+| micro/binop_int | 6 | 436 | 72.66x |
+| micro/cmp_jump | 5 | 260 | 52.00x |
+| micro/len_call | 4 | 237 | 59.25x |
+| micro/local_load_store | 5 | 22 | 4.40x |
+| micro/str_subscript | 7 | 248 | 35.42x |
+| micro/str_truth | 4 | 127 | 31.75x |
+| module/import_cache_hit | 4 | 1105 | 276.25x |
+| oop/class_instantiate | 4 | 2406 | 601.50x |
+| oop/inherit_call | 4 | 741 | 185.25x |
+| oop/method_dispatch | 4 | 1314 | 328.50x |
+| oop/mro_call | 6 | 843 | 140.50x |
+| recursion/deep | 5 | 229 | 45.80x |
 | recursion/fibonacci | 7 | 11 | 1.57x |
-| recursion/mutual | 3 | 70 | 23.33x |
-| slice/multi_assign | 3 | 1200 | 400.00x |
-| slice/slice_copy | 3 | 1326 | 442.00x |
-| slice/slice_step | 24 | 527 | 21.95x |
-| string/char_at | 40 | 4020 | 100.50x |
-| string/concat | 3 | 9 | 3.00x |
-| string/find | 3 | 9 | 3.00x |
+| recursion/mutual | 4 | 67 | 16.75x |
+| slice/multi_assign | 4 | 1295 | 323.75x |
+| slice/slice_copy | 4 | 1365 | 341.25x |
+| slice/slice_step | 22 | 502 | 22.81x |
+| string/char_at | 31 | 4718 | 152.19x |
+| string/concat | 4 | 9 | 2.25x |
+| string/find | 4 | 9 | 2.25x |
 | string/repeat | 4 | 5 | 1.25x |
-| string/replace | 4 | 7 | 1.75x |
-| string/reverse | 3 | 6 | 2.00x |
-| string/slice | 3 | 6 | 2.00x |
-| string/split | 4 | 8 | 2.00x |
-| string/starts_ends | 3 | 798 | 266.00x |
-| string/trim_count | 46 | 1011 | 21.97x |
-| string/upper | 3 | 8 | 2.66x |
-| type_annot/annot_check | 3 | 311 | 103.66x |
-| type_annot/parametric_type | 4 | 2095 | 523.75x |
+| string/replace | 4 | 8 | 2.00x |
+| string/reverse | 4 | 7 | 1.75x |
+| string/slice | 4 | 6 | 1.50x |
+| string/split | 4 | 9 | 2.25x |
+| string/starts_ends | 4 | 891 | 222.75x |
+| string/trim_count | 48 | 1114 | 23.20x |
+| string/upper | 4 | 9 | 2.25x |
+| type_annot/annot_check | 4 | 343 | 85.75x |
+| type_annot/parametric_type | 4 | 2769 | 692.25x |

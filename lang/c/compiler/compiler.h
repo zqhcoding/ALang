@@ -137,7 +137,7 @@ struct Code {
   std::string sourceFile;                                // Source file where this code was defined.
   std::vector<std::string> symbols;                      // Symbol pool in the namespace.
   std::unordered_map<std::string, ssize_t> symbolIndex;  // Symbol name -> index (compiler, string-keyed)
-  vm::Uint32FlatMap<ssize_t> symbolIndexFlat;             // Interned name ID -> index (runtime, uint32-keyed)
+  vm::Uint32FlatMap<ssize_t> symbolIndexFlat;            // Interned name ID -> index (runtime, uint32-keyed)
   std::vector<uint32_t> symInternIds;                    // Symbol intern IDs (filled by VM at runtime)
   std::vector<Constant> constants;                       // Constant pool in the namespace.
   std::vector<InstCall> insts;                           // Instructions in the namespace.
@@ -146,18 +146,19 @@ struct Code {
   std::vector<ConstType> argTypes;                       // Parameter types.
   std::vector<Constant> argDefaults;                     // Parameter default values.
   std::vector<std::string> baseClassNames;               // Base class names (for multiple inheritance)
-  std::vector<size_t> baseClassCodeIndexes;               // Lazy-cached base class code indexes (populated at runtime)
+  std::vector<size_t> baseClassCodeIndexes;              // Lazy-cached base class code indexes (populated at runtime)
   std::vector<ConstType> varTypes;                       // Per-variable type annotation (ConstType_End if unknown)
   std::vector<TypeAnnotation> varAnnotations;            // Per-variable full type annotation (for parameterized types)
   std::string returnType;                                // Return type annotation (e.g., "int", "float", "string")
   size_t parentClassCodeIndex = 0;                       // For class methods: the class code index they belong to
+  uintptr_t definingModulePtr_{0};  // Module where this class was defined (cast to Object* in vm.cc)
   // Pre-computed method table: methodName -> codeIndex (includes inherited methods via MRO)
-  std::unordered_map<std::string, size_t> methodTable;     // methodName -> codeIndex (compiler, string-keyed)
-  vm::Uint32FlatMap<size_t> methodTableFlat;               // interned name ID -> codeIndex (runtime, uint32-keyed)
-  vm::StableVector<std::string> stringPool;     // Stable string storage for Constant::value.str
-  std::vector<std::string> freeVarNames;  // Free variables captured from enclosing scopes
-  std::vector<bool> symbolPrivate;        // Parallel to symbols[], true if symbol is _-prefix (private)
-  std::set<std::string> privateMethods;   // Method names starting with _ (private access restricted)
+  std::unordered_map<std::string, size_t> methodTable;  // methodName -> codeIndex (compiler, string-keyed)
+  vm::Uint32FlatMap<size_t> methodTableFlat;            // interned name ID -> codeIndex (runtime, uint32-keyed)
+  vm::StableVector<std::string> stringPool;             // Stable string storage for Constant::value.str
+  std::vector<std::string> freeVarNames;                // Free variables captured from enclosing scopes
+  std::vector<bool> symbolPrivate;                      // Parallel to symbols[], true if symbol is _-prefix (private)
+  std::set<std::string> privateMethods;                 // Method names starting with _ (private access restricted)
   // Member name sets for O(1) implicit this detection (populated during CompileClass)
   std::unordered_set<std::string> classMethodNames;  // Method names of this class (including inherited)
   std::unordered_set<std::string> classAttrNames;    // Attribute names of this class (including inherited)
@@ -266,9 +267,8 @@ class Compiler {
   bool CompileFor(StmtConstPtr stmt);
   // T9: Specialized lowering for `for elem : range(N)` (single-arg range).
   // Skips list allocation; uses elem directly as the loop counter.
-  bool CompileForRangeSingle(StmtConstPtr stmt, ExprConstPtr rangeArg,
-                             const std::string &elemName, ssize_t elemIndex, int lineno,
-                             ExprConstPtr element, size_t len, const StmtConstPtr *body);
+  bool CompileForRangeSingle(StmtConstPtr stmt, ExprConstPtr rangeArg, const std::string &elemName, ssize_t elemIndex,
+                             int lineno, ExprConstPtr element, size_t len, const StmtConstPtr *body);
   // T8: Returns true if the loop body does not mutate the length of the
   // iterable named `iterName` (no append/pop/clear/insert/remove/extend/erase
   // calls on it). Conservative: returns false if unsure.
@@ -296,10 +296,9 @@ class Compiler {
   bool CompileCall(ExprConstPtr expr);
   bool CompileKwPair(ExprConstPtr expr);
   void EmitKeywordArgs(const std::vector<ExprConstPtr> &positionalArgs,
-                       const std::vector<std::pair<std::string, ExprConstPtr>> &keywordPairs,
-                       int lineno, int colStart, int colLen);
-  size_t DeKwargsAndEmitArgs(size_t codeIndex, size_t thisSlotOffset,
-                             const std::vector<ExprConstPtr> &positionalArgs,
+                       const std::vector<std::pair<std::string, ExprConstPtr>> &keywordPairs, int lineno, int colStart,
+                       int colLen);
+  size_t DeKwargsAndEmitArgs(size_t codeIndex, size_t thisSlotOffset, const std::vector<ExprConstPtr> &positionalArgs,
                              const std::vector<std::pair<std::string, ExprConstPtr>> &keywordPairs,
                              const std::string &funcName, int lineno, int colStart, int colLen);
   bool CompileName(ExprConstPtr expr);
@@ -387,7 +386,7 @@ class Compiler {
   std::stack<size_t> codeStack_;
   ssize_t intrinsicSize_{0};
   ModuleLoader *moduleLoader_{nullptr};    // Module loader for imports
-  friend class BytecodeCache;             // Allow cache to stabilize string pools
+  friend class BytecodeCache;              // Allow cache to stabilize string pools
   BytecodeCache *bytecodeCache_{nullptr};  // Bytecode cache for modules
 
   // Global bytecode cache control (shared across all Compiler instances)
@@ -417,12 +416,12 @@ class Compiler {
 
   // Track module variables for initializer compilation (analogous to function parameters)
   struct ModuleInfo {
-    std::vector<std::string> varNames;      // Variable names list (in definition order)
-    std::vector<ExprConstPtr> varDefaults;  // Default value expressions (null means no default)
-    std::vector<bool> varPrivate;           // Parallel to varNames[], true if _-prefix (private)
-    bool isNative{false};                   // true for .so native modules
-    bool isAlc{false};                      // true for .alc pre-compiled bytecode modules
-    std::string nativePath;                 // Path to .so/.alc file (if isNative or isAlc)
+    std::vector<std::string> varNames;           // Variable names list (in definition order)
+    std::vector<ExprConstPtr> varDefaults;       // Default value expressions (null means no default)
+    std::vector<bool> varPrivate;                // Parallel to varNames[], true if _-prefix (private)
+    bool isNative{false};                        // true for .so native modules
+    bool isAlc{false};                           // true for .alc pre-compiled bytecode modules
+    std::string nativePath;                      // Path to .so/.alc file (if isNative or isAlc)
     std::unordered_set<std::string> classNames;  // Class names defined in this module
   };
   // Map resolved file path to first-used module name for deduplication.

@@ -3586,9 +3586,13 @@ size_t VM::LoadAlcBytecode(const std::string &alcPath, const std::string &module
   std::vector<compiler::Code> alcModuleCodes;
   compiler::CachedHeader alcCachedHeader;
   bool valid = alcCache->IsValid(alcPath, sourcePath, sourcePath.empty());
-  if (!valid) { return 0; }
+  if (!valid) {
+    return 0;
+  }
   bool loaded = alcCache->Load(alcPath, alcModuleCodes, alcCachedHeader);
-  if (!loaded) { return 0; }
+  if (!loaded) {
+    return 0;
+  }
   size_t codeIndex = LoadModuleCodes(alcModuleCodes, moduleName);
   alcCachePool_.push_back(std::move(alcCache));
   return codeIndex;
@@ -6960,6 +6964,7 @@ void VM::InstDefineClass(ssize_t offset) {
   classSlot.GetCallable()->codeIndex = offset;
   classSlot.GetCallable()->module = frame_->moduleObject;
   classDefiningModule_.Insert(offset, frame_->moduleObject);
+  codes_[offset].definingModulePtr_ = reinterpret_cast<uintptr_t>(frame_->moduleObject);
   CurrentStack().EmplaceBack(std::move(classSlot));
 }
 
@@ -8350,22 +8355,19 @@ void VM::InstCallMethod(ssize_t offset) {
     // InstLoadGlobal offsets are compiled relative to the defining module's symbol pool,
     // so using the caller's moduleObject would resolve to wrong names (the bug).
     size_t ccIdx = obj->classCodeIndex;
-    auto *modPtr = classDefiningModule_.Find(ccIdx);
-    if (modPtr != nullptr && *modPtr != nullptr) {
-      frame_->moduleObject = *modPtr;
+    if (ccIdx < codes_.size() && codes_[ccIdx].definingModulePtr_ != 0) {
+      frame_->moduleObject = reinterpret_cast<Object *>(codes_[ccIdx].definingModulePtr_);
     } else {
-      for (int fi = static_cast<int>(frameDepth_) - 2; fi >= 0; --fi) {
-        if (frameStack_[fi].moduleObject != nullptr) {
-          frame_->moduleObject = frameStack_[fi].moduleObject;
-          break;
+      auto *modPtr = classDefiningModule_.Find(ccIdx);
+      if (modPtr != nullptr && *modPtr != nullptr) {
+        frame_->moduleObject = *modPtr;
+      } else {
+        for (int fi = static_cast<int>(frameDepth_) - 2; fi >= 0; --fi) {
+          if (frameStack_[fi].moduleObject != nullptr) {
+            frame_->moduleObject = frameStack_[fi].moduleObject;
+            break;
+          }
         }
-      }
-    }
-  } else {
-    for (int fi = static_cast<int>(frameDepth_) - 2; fi >= 0; --fi) {
-      if (frameStack_[fi].moduleObject != nullptr) {
-        frame_->moduleObject = frameStack_[fi].moduleObject;
-        break;
       }
     }
   }
@@ -8646,9 +8648,8 @@ callmethodimm_fallback:
         }
         frame_ = PushFrame(methodCodeIndex);
         frame_->type = CodeFunction;
-        auto *modPtr = classDefiningModule_.Find(objClassCodeIndex);
-        if (modPtr != nullptr && *modPtr != nullptr) {
-          frame_->moduleObject = *modPtr;
+        if (objClassCodeIndex < codes_.size() && codes_[objClassCodeIndex].definingModulePtr_ != 0) {
+          frame_->moduleObject = reinterpret_cast<Object *>(codes_[objClassCodeIndex].definingModulePtr_);
         }
         frame_->vars[0] = std::move(thisSlot);
         for (size_t i = 0; i < argsSize; ++i) {
@@ -9203,14 +9204,18 @@ void VM::InstCallMethodExplicit(ssize_t offset) {
 
   // Set moduleObject — use the target class's defining module
   {
-    auto *modPtr = classDefiningModule_.Find(targetClassIndex);
-    if (modPtr != nullptr && *modPtr != nullptr) {
-      frame_->moduleObject = *modPtr;
+    if (targetClassIndex < codes_.size() && codes_[targetClassIndex].definingModulePtr_ != 0) {
+      frame_->moduleObject = reinterpret_cast<Object *>(codes_[targetClassIndex].definingModulePtr_);
     } else {
-      for (int fi = static_cast<int>(frameDepth_) - 2; fi >= 0; --fi) {
-        if (frameStack_[fi].moduleObject != nullptr) {
-          frame_->moduleObject = frameStack_[fi].moduleObject;
-          break;
+      auto *modPtr = classDefiningModule_.Find(targetClassIndex);
+      if (modPtr != nullptr && *modPtr != nullptr) {
+        frame_->moduleObject = *modPtr;
+      } else {
+        for (int fi = static_cast<int>(frameDepth_) - 2; fi >= 0; --fi) {
+          if (frameStack_[fi].moduleObject != nullptr) {
+            frame_->moduleObject = frameStack_[fi].moduleObject;
+            break;
+          }
         }
       }
     }
@@ -10567,8 +10572,8 @@ void VM::InstImportNativeModule(ssize_t offset) {
                    reinterpret_cast<LPSTR>(&msgBuf), 0, nullptr);
     std::string errMsg = msgBuf ? msgBuf : "unknown error";
     LocalFree(msgBuf);
-    throw RuntimeError("error: failed to load native module '" + moduleName + "' <" + libPath + ">: " + errMsg, GetCurrentFileName(),
-                       GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    throw RuntimeError("error: failed to load native module '" + moduleName + "' <" + libPath + ">: " + errMsg,
+                       GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 
   // Find LangModuleInit symbol
@@ -10582,8 +10587,9 @@ void VM::InstImportNativeModule(ssize_t offset) {
 #else
   void *handle = dlopen(libPath.c_str(), RTLD_LAZY);
   if (handle == nullptr) {
-    throw RuntimeError("error: failed to load native module '" + moduleName + "' <" + libPath + ">: " + std::string(dlerror()),
-                       GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    throw RuntimeError(
+      "error: failed to load native module '" + moduleName + "' <" + libPath + ">: " + std::string(dlerror()),
+      GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 
   // Find LangModuleInit symbol
