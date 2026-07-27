@@ -8799,6 +8799,102 @@ void VM::InstLoadLocalCallMethodImm(ssize_t offset) {
   InstCallMethodImm(static_cast<ssize_t>((argsSize << 24) | methodNameIdx));
 }
 
+// LoadLocalAttrImm: fused LoadLocal + LoadAttrImm.
+// Reads object from LocalVars[localOffset], loads flat attr by flatIndex.
+// offset = (localOffset << 24) | flatAttrIndex
+void VM::InstLoadLocalAttrImm(ssize_t offset) {
+  size_t localOffset = static_cast<size_t>(offset) >> 24;
+  size_t flatIndex = static_cast<size_t>(offset) & 0xFFFFFF;
+
+  if (localOffset >= LocalVars().size()) {
+    throw RuntimeError("error: LoadLocalAttrImm local index out of bounds", GetCurrentFileName(), GetCurrentLineno(),
+                       GetCurrentColStart(), GetCurrentColLen());
+  }
+
+  Slot &objSlot = LocalVars()[localOffset];
+
+  if (objSlot.Type() == SlotInvalid) {
+    throw RuntimeError("error: variable '" + LocalSyms()[localOffset] + "' used before initialization.",
+                       GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+
+  if (objSlot.Type() == SlotObject) {
+    Object *obj = static_cast<Object *>(objSlot.GetPtr());
+    if (flatIndex < obj->flatAttrs.size()) {
+      CurrentStack().EmplaceBack(obj->flatAttrs[flatIndex]);
+      return;
+    }
+  }
+
+  // Fallback: push obj to stack and delegate to LoadAttrImm
+  CurrentStack().EmplaceBack(Slot(objSlot));
+  InstLoadAttrImm(static_cast<ssize_t>(flatIndex));
+}
+
+// LoadLocalStoreAttrImm: fused LoadLocal + [value loads] + StoreAttrImm.
+// Reads object from LocalVars[localOffset], reads value from stack top,
+// stores value[flatIndex] = value. Stores directly to LocalVars object.
+// offset = (localOffset << 24) | flatAttrIndex
+void VM::InstLoadLocalStoreAttrImm(ssize_t offset) {
+  size_t localOffset = static_cast<size_t>(offset) >> 24;
+  size_t flatIndex = static_cast<size_t>(offset) & 0xFFFFFF;
+
+  if (localOffset >= LocalVars().size()) {
+    throw RuntimeError("error: LoadLocalStoreAttrImm local index out of bounds", GetCurrentFileName(),
+                       GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+  if (CurrentStack().Empty()) {
+    throw RuntimeError("error: stack empty for LoadLocalStoreAttrImm", GetCurrentFileName(), GetCurrentLineno(),
+                       GetCurrentColStart(), GetCurrentColLen());
+  }
+
+  Slot &objSlot = LocalVars()[localOffset];
+  Slot valueSlot = std::move(CurrentStack().Back());
+  CurrentStack().PopBack();
+
+  if (objSlot.Type() == SlotInvalid) {
+    throw RuntimeError("error: variable '" + LocalSyms()[localOffset] + "' used before initialization.",
+                       GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+
+  if (objSlot.Type() == SlotObject) {
+    Object *obj = static_cast<Object *>(objSlot.GetPtr());
+    if (flatIndex < obj->flatAttrs.size()) {
+      obj->flatAttrs[flatIndex] = std::move(valueSlot);
+    }
+    return;
+  }
+
+  // Fallback: push obj and value to stack, delegate to StoreAttrImm
+  CurrentStack().EmplaceBack(Slot(objSlot));
+  CurrentStack().EmplaceBack(std::move(valueSlot));
+  InstStoreAttrImm(static_cast<ssize_t>(flatIndex));
+}
+
+// LoadAttrReturn: fused LoadAttrImm + ReturnVal.
+// Loads flat attr from top-of-stack object and returns it directly.
+// offset = flatAttrIndex.
+// Eliminates one dispatch cycle for getter methods.
+void VM::InstLoadAttrReturn(ssize_t offset) {
+  Slot objSlot = std::move(CurrentStack().Back());
+  CurrentStack().PopBack();
+
+  size_t flatIdx = static_cast<size_t>(offset);
+  if (objSlot.Type() == SlotObject) {
+    Object *obj = static_cast<Object *>(objSlot.GetPtr());
+    if (flatIdx < obj->flatAttrs.size()) {
+      CurrentStack().EmplaceBack(obj->flatAttrs[flatIdx]);
+      InstReturnVal(0);
+      return;
+    }
+  }
+
+  // Fallback: push obj and delegate to LoadAttrImm + ReturnVal
+  CurrentStack().EmplaceBack(std::move(objSlot));
+  InstLoadAttrImm(offset);
+  InstReturnVal(0);
+}
+
 // Call method with keyword args. offset = (posCount << 20) | kwPairCount
 // Stack layout: [obj, methodName, posArg0..posArgN-1, kwNameStr0, kwVal0, ...]
 void VM::InstCallMethodKw(ssize_t offset) {

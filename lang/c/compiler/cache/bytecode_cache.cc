@@ -118,8 +118,7 @@ std::string BytecodeCache::GetCachePath(const std::string &moduleName, const std
 #ifdef _WIN32
     std::replace(rel.begin(), rel.end(), '\\', '/');
 #endif
-    if (rel == ".." || rel.substr(0, 3) == "../" ||
-        rel.find("/../") != std::string::npos ||
+    if (rel == ".." || rel.substr(0, 3) == "../" || rel.find("/../") != std::string::npos ||
         (rel.size() > 3 && rel.substr(rel.size() - 3) == "/..")) {
       // Source is outside cacheBase — just use flat name under cacheBase/.alc/
       size_t srcSlash = sourceDir.find_last_of('/');
@@ -543,8 +542,8 @@ void BytecodeCache::Dump(const std::vector<Code> &codes, const std::string &modu
         case Inst_StoreAttr:                   // offset = symbol pool index
         case Inst_CallMethod:                  // offset packs (methodIdx << 20) | argc
         case Inst_CallMethodExplicit:          // offset packs (classIdx << 32) | (methodIdx << 16) | argc
-        case Inst_DoCallKw:                   // offset packs (posCount << 20) | kwPairCount
-        case Inst_CallMethodKw:               // offset packs (posCount << 20) | kwPairCount
+        case Inst_DoCallKw:                    // offset packs (posCount << 20) | kwPairCount
+        case Inst_CallMethodKw:                // offset packs (posCount << 20) | kwPairCount
         case Inst_ImportModule:                // offset packs (constIdx << 20) | pairCount
         case Inst_ImportNativeModule:          // offset = initializer pair count
         case Inst_TryEnter:                    // offset packs (catchPc << 20) | catchVarIndex
@@ -578,41 +577,44 @@ void BytecodeCache::Dump(const std::vector<Code> &codes, const std::string &modu
         case Inst_LoadLocalCallMethodImm:      // offset packs (argCount << 40) | (localOffset << 24) | constIdx
         case Inst_LoadAttrImm:                 // offset = flat attr index
         case Inst_StoreAttrImm:                // offset = flat attr index
+        case Inst_LoadLocalAttrImm:            // offset = (localOffset << 24) | flatAttrIndex
+        case Inst_LoadLocalStoreAttrImm:       // offset = (localOffset << 24) | flatAttrIndex
+        case Inst_LoadAttrReturn:              // offset = attrNameIdx / flat attr index
           hasParam = true;
           break;
         // --- Instructions without parameters (hasParam = false) ---
-        case Inst_PopTop:           // no offset
-        case Inst_BinaryAdd:        // no offset (pops 2, pushes result)
-        case Inst_BinarySub:        // no offset (pops 2, pushes result)
-        case Inst_BinaryMul:        // no offset (pops 2, pushes result)
-        case Inst_BinaryDiv:        // no offset (pops 2, pushes result)
-        case Inst_BinaryMod:        // no offset (pops 2, pushes result)
-        case Inst_BinaryAddInt:     // no offset (type-specialized int+int)
-        case Inst_BinarySubInt:     // no offset (type-specialized int-int)
-        case Inst_BinaryMulInt:     // no offset (type-specialized int*int)
-        case Inst_BinaryModInt:     // no offset (type-specialized int%int)
-        case Inst_BinaryBitwiseAnd: // no offset (pops 2, pushes result)
-        case Inst_BinaryBitwiseOr:  // no offset (pops 2, pushes result)
-        case Inst_BinaryBitwiseXor: // no offset (pops 2, pushes result)
-        case Inst_BinaryShiftLeft:  // no offset (pops 2, pushes result)
-        case Inst_BinaryShiftRight: // no offset (pops 2, pushes result)
-        case Inst_UnaryMinus:       // no offset (pops 1, pushes result)
-        case Inst_UnaryNot:         // no offset (pops 1, pushes result)
-        case Inst_UnaryTilde:       // no offset (pops 1, pushes result)
-        case Inst_BinaryAddReturn:  // no offset (pops 2, pushes result, returns)
-        case Inst_DoCall:           // no offset (argc on stack)
-        case Inst_CallIntrin:       // no offset (argc on stack)
-        case Inst_CallOps:          // no offset (argc on stack)
-        case Inst_ReturnVal:        // no offset (return value on stack)
-        case Inst_DefineFunc:       // offset handled by sub-code (name from codes[])
-        case Inst_DefineGraph:      // offset handled by sub-code
-        case Inst_StdCout:          // no offset (value on stack)
-        case Inst_TryExit:          // no offset (pop handler)
-        case Inst_DupTop:           // no offset (dup stack top)
-        case Inst_LoadSubscript:    // no offset (args on stack)
-        case Inst_StoreSubscript:   // no offset (args on stack)
-        case Inst_LoadSlice:        // no offset (args on stack)
-        case Inst_StoreSlice:       // no offset (args on stack)
+        case Inst_PopTop:            // no offset
+        case Inst_BinaryAdd:         // no offset (pops 2, pushes result)
+        case Inst_BinarySub:         // no offset (pops 2, pushes result)
+        case Inst_BinaryMul:         // no offset (pops 2, pushes result)
+        case Inst_BinaryDiv:         // no offset (pops 2, pushes result)
+        case Inst_BinaryMod:         // no offset (pops 2, pushes result)
+        case Inst_BinaryAddInt:      // no offset (type-specialized int+int)
+        case Inst_BinarySubInt:      // no offset (type-specialized int-int)
+        case Inst_BinaryMulInt:      // no offset (type-specialized int*int)
+        case Inst_BinaryModInt:      // no offset (type-specialized int%int)
+        case Inst_BinaryBitwiseAnd:  // no offset (pops 2, pushes result)
+        case Inst_BinaryBitwiseOr:   // no offset (pops 2, pushes result)
+        case Inst_BinaryBitwiseXor:  // no offset (pops 2, pushes result)
+        case Inst_BinaryShiftLeft:   // no offset (pops 2, pushes result)
+        case Inst_BinaryShiftRight:  // no offset (pops 2, pushes result)
+        case Inst_UnaryMinus:        // no offset (pops 1, pushes result)
+        case Inst_UnaryNot:          // no offset (pops 1, pushes result)
+        case Inst_UnaryTilde:        // no offset (pops 1, pushes result)
+        case Inst_BinaryAddReturn:   // no offset (pops 2, pushes result, returns)
+        case Inst_DoCall:            // no offset (argc on stack)
+        case Inst_CallIntrin:        // no offset (argc on stack)
+        case Inst_CallOps:           // no offset (argc on stack)
+        case Inst_ReturnVal:         // no offset (return value on stack)
+        case Inst_DefineFunc:        // offset handled by sub-code (name from codes[])
+        case Inst_DefineGraph:       // offset handled by sub-code
+        case Inst_StdCout:           // no offset (value on stack)
+        case Inst_TryExit:           // no offset (pop handler)
+        case Inst_DupTop:            // no offset (dup stack top)
+        case Inst_LoadSubscript:     // no offset (args on stack)
+        case Inst_StoreSubscript:    // no offset (args on stack)
+        case Inst_LoadSlice:         // no offset (args on stack)
+        case Inst_StoreSlice:        // no offset (args on stack)
           hasParam = false;
           break;
         default:
@@ -904,6 +906,17 @@ void BytecodeCache::Dump(const std::vector<Code> &codes, const std::string &modu
           if (constIdx < code.constants.size()) {
             std::cout << " (" << code.constants[constIdx].value.str << ')';
           }
+          break;
+        }
+        case Inst_LoadLocalAttrImm:
+        case Inst_LoadLocalStoreAttrImm: {
+          const auto localIdx = static_cast<size_t>(inst.offset) >> 24;
+          const auto flatIdx = static_cast<size_t>(inst.offset) & 0xFFFFFF;
+          std::cout << "local=" << localIdx << " flat=" << flatIdx;
+          break;
+        }
+        case Inst_LoadAttrReturn: {
+          std::cout << " attr=" << static_cast<size_t>(inst.offset);
           break;
         }
         case Inst_CallMethodExplicit: {

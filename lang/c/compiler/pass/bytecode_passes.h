@@ -119,6 +119,30 @@ class CallMethodImmFusionPass : public CodePass {
   PassResult RunOnCode(PassContext *context, size_t codeIndex, compiler::Code *code) override;
 };
 
+class LoadLocalAttrImmFusionPass : public CodePass {
+ public:
+  const char *Name() const override { return "LoadLocalAttrImmFusionPass"; }
+
+ protected:
+  PassResult RunOnCode(PassContext *context, size_t codeIndex, compiler::Code *code) override;
+};
+
+class LoadLocalStoreAttrImmFusionPass : public CodePass {
+ public:
+  const char *Name() const override { return "LoadLocalStoreAttrImmFusionPass"; }
+
+ protected:
+  PassResult RunOnCode(PassContext *context, size_t codeIndex, compiler::Code *code) override;
+};
+
+class LoadAttrReturnFusionPass : public CodePass {
+ public:
+  const char *Name() const override { return "LoadAttrReturnFusionPass"; }
+
+ protected:
+  PassResult RunOnCode(PassContext *context, size_t codeIndex, compiler::Code *code) override;
+};
+
 }  // namespace pass
 }  // namespace compiler
 }  // namespace lang

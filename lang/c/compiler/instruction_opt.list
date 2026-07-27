@@ -52,3 +52,6 @@ INSTRUCTION(BinaryModInt)      // Type-specialized int%int mod. Type guard, fall
 INSTRUCTION(BinaryMulConstInt) // Type-specialized int*const-int mul. Fallback to BinaryMulConst on mismatch.
 INSTRUCTION(BinaryDivConstInt) // Type-specialized int/const-int div. Fallback to BinaryDivConst on mismatch.
 INSTRUCTION(LoadLocalCallMethodImm) // LoadLocal + CallMethodImm fused. offset = (argCount << 40) | (localOffset << 24) | constIdx. Reads `this` from LocalVars directly, no stack push/pop.
+INSTRUCTION(LoadLocalAttrImm)       // LoadLocal + LoadAttrImm fused. offset = (localOffset << 24) | flatAttrIndex. Reads object from LocalVars directly, loads flat attr.
+INSTRUCTION(LoadLocalStoreAttrImm)  // LoadLocal + StoreAttrImm fused. offset = (localOffset << 24) | flatAttrIndex. Reads object from LocalVars directly, stores flat attr from stack top.
+INSTRUCTION(LoadAttrReturn)         // LoadAttrImm + ReturnVal fused. offset = flatAttrIndex. Loads flat attr from top-of-stack object and returns it directly.

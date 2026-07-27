@@ -866,6 +866,236 @@ PassResult CallMethodImmFusionPass::RunOnCode(PassContext *context, size_t codeI
   return {.changed = changed, .preservedAnalyses = PreservedAnalyses::All()};
 }
 
+// ——— LoadLocalAttrImmFusionPass ———
+// Fuses adjacent LoadLocal + LoadAttrImm into LoadLocalAttrImm.
+// Reads object from LocalVars directly, loads flat attr, eliminating one
+// stack push (with GcRef) + one dispatch cycle.
+
+PassResult LoadLocalAttrImmFusionPass::RunOnCode(PassContext *context, size_t codeIndex, Code *code) {
+  (void)context;
+  (void)codeIndex;
+  bool changed = false;
+  auto &insts = code->insts;
+  std::vector<size_t> boundaryMap(insts.size() + 1, 0);
+  std::vector<InstCall> rewritten;
+  rewritten.reserve(insts.size());
+
+  for (size_t i = 0; i < insts.size(); ++i) {
+    const auto newStart = rewritten.size();
+
+    if (i + 1 < insts.size() && insts[i].inst == Inst_LoadLocal && insts[i + 1].inst == Inst_LoadAttrImm) {
+      auto localOffset = static_cast<size_t>(insts[i].offset);
+      auto flatIndex = static_cast<size_t>(insts[i + 1].offset);
+      if (localOffset <= 0xFFFFFF && flatIndex <= 0xFFFFFF) {
+        InstCall fused = insts[i + 1];
+        fused.inst = Inst_LoadLocalAttrImm;
+        fused.offset = (static_cast<ssize_t>(localOffset) << 24) | static_cast<ssize_t>(flatIndex);
+        rewritten.emplace_back(fused);
+        MarkConsumedBoundaries(&boundaryMap, i, 2, newStart, rewritten.size());
+        ++i;  // Skip both instructions
+        changed = true;
+        continue;
+      }
+    }
+
+    rewritten.emplace_back(insts[i]);
+    MarkConsumedBoundaries(&boundaryMap, i, 1, newStart, rewritten.size());
+  }
+
+  boundaryMap[insts.size()] = rewritten.size();
+  if (changed) {
+    RemapInstructionTargets(&rewritten, boundaryMap);
+    insts.swap(rewritten);
+  }
+  return {.changed = changed, .preservedAnalyses = changed ? PreservedAnalyses::None() : PreservedAnalyses::All()};
+}
+
+// ——— LoadLocalStoreAttrImmFusionPass ———
+// Fuses pattern: LoadLocal(object) + [arg loads] + StoreAttrImm(flatIdx) into
+// LoadLocalStoreAttrImm. Uses stack-effect backtracking (similar to
+// CallMethodImmFusionPass) to find the object LoadLocal through arg loads.
+// offset = (localOffset << 24) | flatAttrIndex.
+// Stores top-of-stack value into object[flatAttrIndex].
+// Reads object from LocalVars, value from stack top.
+// Equivalent net stack effect: -1 (arg consumed).
+
+PassResult LoadLocalStoreAttrImmFusionPass::RunOnCode(PassContext *context, size_t codeIndex, Code *code) {
+  (void)context;
+  (void)codeIndex;
+  bool changed = false;
+  auto &insts = code->insts;
+  std::vector<size_t> boundaryMap(insts.size() + 1, 0);
+
+  struct Fusion {
+    size_t j;  // original index of LoadLocal(obj)
+    size_t i;  // original index of StoreAttrImm
+    size_t localOffset;
+    size_t flatIndex;
+  };
+  std::vector<Fusion> fusions;
+
+  for (size_t i = 0; i < insts.size(); ++i) {
+    if (insts[i].inst != Inst_StoreAttrImm) continue;
+
+    auto flatIndex = static_cast<size_t>(insts[i].offset);
+
+    // Backtrack to find LoadLocal(obj). Stack: [obj, value].
+    // StoreAttrImm pops value first, then obj. The value is right before the StoreAttrImm,
+    // and the obj is before the value (possibly with intervening arg-pushing loads).
+    int depth = 2;  // StoreAttrImm pops 2 (value, then obj)
+    size_t j = i;
+    while (j > 0 && depth > 0) {
+      --j;
+      int effect = StackEffectOf(insts[j].inst);
+      if (effect >= 999) {
+        depth = -1;
+        break;
+      }
+      if (depth == 2 && insts[j].inst != Inst_LoadLocal) {
+        // At depth==2, we're looking for the value load. Most things are OK (LoadLocal, LoadConst, etc.)
+        // But effect-0 modifying instructions at this depth are problematic if they modify `this`.
+        // Conservative: don't fuse if there's a LoadAttr/Imm between j and i
+        if (insts[j].inst == Inst_LoadAttr || insts[j].inst == Inst_LoadAttrImm) {
+          depth = -1;
+          break;
+        }
+      }
+      if (depth == 1) {
+        // At depth==1, this instruction operates on what will become the `this` for StoreAttr.
+        // Only LoadLocal is allowed here.
+        if (insts[j].inst != Inst_LoadLocal) {
+          depth = -1;
+          break;
+        }
+      }
+      depth -= effect;
+    }
+    if (depth == 0 && j < i && insts[j].inst == Inst_LoadLocal) {
+      auto localOffset = static_cast<size_t>(insts[j].offset);
+      if (localOffset <= 0xFFFF && flatIndex <= 0xFFFFFF) {
+        fusions.push_back({j, i, localOffset, flatIndex});
+      }
+    }
+  }
+
+  if (fusions.empty()) {
+    return {.changed = false, .preservedAnalyses = PreservedAnalyses::All()};
+  }
+
+  std::vector<InstCall> rewritten;
+  rewritten.reserve(insts.size());
+
+  size_t fusionIdx = 0;
+  for (size_t i = 0; i < insts.size();) {
+    const auto newStart = rewritten.size();
+
+    if (fusionIdx < fusions.size() && i == fusions[fusionIdx].j) {
+      const auto &f = fusions[fusionIdx];
+
+      // Copy value-pushing instructions (j+1 .. i-1)
+      for (size_t k = f.j + 1; k < f.i; ++k) {
+        rewritten.emplace_back(insts[k]);
+        MarkConsumedBoundaries(&boundaryMap, k, 1, rewritten.size() - 1, rewritten.size());
+      }
+
+      // Emit fused instruction
+      InstCall fused = insts[f.i];
+      fused.inst = Inst_LoadLocalStoreAttrImm;
+      fused.offset = (static_cast<ssize_t>(f.localOffset) << 24) | static_cast<ssize_t>(f.flatIndex);
+      rewritten.emplace_back(fused);
+      MarkConsumedBoundaries(&boundaryMap, f.j, f.i - f.j + 1, newStart, rewritten.size());
+
+      i = f.i + 1;
+      ++fusionIdx;
+      changed = true;
+      continue;
+    }
+
+    // Skip instructions inside fusion range (value loads already copied)
+    if (fusionIdx > 0 && i > fusions[fusionIdx - 1].j && i < fusions[fusionIdx - 1].i) {
+      MarkConsumedBoundaries(&boundaryMap, i, 1, rewritten.size(), rewritten.size());
+      ++i;
+      continue;
+    }
+
+    // Skip the fused StoreAttrImm
+    if (fusionIdx > 0 && i == fusions[fusionIdx - 1].i) {
+      MarkConsumedBoundaries(&boundaryMap, i, 1, rewritten.size(), rewritten.size());
+      ++i;
+      continue;
+    }
+
+    rewritten.emplace_back(insts[i]);
+    MarkConsumedBoundaries(&boundaryMap, i, 1, newStart, rewritten.size());
+    ++i;
+  }
+
+  boundaryMap[insts.size()] = rewritten.size();
+  RemapInstructionTargets(&rewritten, boundaryMap);
+  insts.swap(rewritten);
+  return {.changed = changed, .preservedAnalyses = PreservedAnalyses::All()};
+}
+
+// ——— LoadAttrReturnFusionPass ———
+// Fuses LoadAttrImm + ReturnVal into LoadAttrReturn.
+// Loads flat attr from top-of-stack object and returns it directly.
+// offset = flatAttrIndex.
+
+PassResult LoadAttrReturnFusionPass::RunOnCode(PassContext *context, size_t codeIndex, Code *code) {
+  (void)context;
+  (void)codeIndex;
+  bool changed = false;
+  auto &insts = code->insts;
+  std::vector<size_t> boundaryMap(insts.size() + 1, 0);
+  std::vector<InstCall> rewritten;
+  rewritten.reserve(insts.size());
+
+  // Mark instructions to remove (LoadAttr/Imm that are fused into Return)
+  std::vector<size_t> fusionPairs;  // indices of LoadAttr/Imm to fuse
+
+  for (size_t i = 0; i + 1 < insts.size(); ++i) {
+    if (insts[i].inst == Inst_LoadAttrImm && insts[i + 1].inst == Inst_ReturnVal) {
+      fusionPairs.push_back(i);
+    }
+  }
+
+  size_t pairIdx = 0;
+  for (size_t i = 0; i < insts.size();) {
+    const auto newStart = rewritten.size();
+
+    // Check if this position is the start of a fusion
+    if (pairIdx < fusionPairs.size() && i == fusionPairs[pairIdx]) {
+      InstCall fused = insts[i + 1];  // ReturnVal as base
+      fused.inst = Inst_LoadAttrReturn;
+      fused.offset = insts[i].offset;  // Same offset as LoadAttr/Imm
+      rewritten.emplace_back(fused);
+      MarkConsumedBoundaries(&boundaryMap, i, 2, newStart, rewritten.size());
+      i += 2;
+      ++pairIdx;
+      changed = true;
+      continue;
+    }
+
+    // Check if this position is the ReturnVal of a fusion (already handled above)
+    if (pairIdx > 0 && i == fusionPairs[pairIdx - 1] + 1) {
+      MarkConsumedBoundaries(&boundaryMap, i, 1, rewritten.size(), rewritten.size());
+      ++i;
+      continue;
+    }
+
+    rewritten.emplace_back(insts[i]);
+    MarkConsumedBoundaries(&boundaryMap, i, 1, newStart, rewritten.size());
+    ++i;
+  }
+
+  boundaryMap[insts.size()] = rewritten.size();
+  if (changed) {
+    RemapInstructionTargets(&rewritten, boundaryMap);
+    insts.swap(rewritten);
+  }
+  return {.changed = changed, .preservedAnalyses = PreservedAnalyses::All()};
+}
+
 }  // namespace pass
 }  // namespace compiler
 }  // namespace lang

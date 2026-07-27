@@ -1681,6 +1681,9 @@ class VM {
   void InstCallMethod(ssize_t offset);
   void InstCallMethodImm(ssize_t offset);
   void InstLoadLocalCallMethodImm(ssize_t offset);
+  void InstLoadLocalAttrImm(ssize_t offset);
+  void InstLoadLocalStoreAttrImm(ssize_t offset);
+  void InstLoadAttrReturn(ssize_t offset);
   void InstCallBuiltinMethod(ssize_t offset);
   void InstCallMethodExplicit(ssize_t offset);
   void InstDoCallKw(ssize_t offset);
