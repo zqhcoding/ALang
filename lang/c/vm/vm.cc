@@ -494,12 +494,10 @@ Slot VM::ConvertConstType(ConstType type, const std::string &value) {
       return slot;
     }
     case ConstType_int: {
-      slot = Slot::Int(std::stol(value, nullptr, 0));
-      slot = Slot::Int(std::stol(value, nullptr, 0));
+      slot = Slot::Int(std::stoll(value, nullptr, 0));
       return slot;
     }
     case ConstType_float: {
-      slot = Slot::Float(std::stof(value));
       slot = Slot::Float(std::stof(value));
       return slot;
     }
@@ -4779,7 +4777,7 @@ void VM::InstDoCall(ssize_t offset) {
   }
 
   // Handle class instantiation via SlotClass (e.g., local = mod.ClassName; local())
-  if (funcNameSlot.Type() == SlotClass) {
+  if (funcNameSlot.Type() == SlotClass || funcNameSlot.Type() == SlotNativeClass) {
     Slot classSlot = funcNameSlot;
     auto &s = CurrentStack();
     std::vector<Slot> args(argsSize);
@@ -5758,7 +5756,7 @@ void VM::InstCallIntrin(ssize_t offset) {
         }
       } else {
         try {
-          resultSlot = Slot::Int(std::stol(str, nullptr, 0));
+          resultSlot = Slot::Int(std::stoll(str, nullptr, 0));
         } catch (std::invalid_argument &ex) {
           throw RuntimeError("error: invalid input for int type: " + str, GetCurrentFileName(), GetCurrentLineno(),
                              GetCurrentColStart(), GetCurrentColLen());
@@ -6755,7 +6753,9 @@ void VM::HandleJitSideExit(size_t codeIndex, uint32_t pc, uint32_t exitId) {
   uint64_t key = JitHotKey(codeIndex, static_cast<size_t>(pc));
   auto *tracePtr = jitTraceCache_.Find(key);
   if (tracePtr != nullptr) {
-    delete *tracePtr;
+    if (*tracePtr != nullptr) {
+      (*tracePtr)->isCompiled = false;
+    }
     jitTraceCache_.Erase(key);
   }
   hotCounters_.erase(key);
@@ -6930,7 +6930,7 @@ void VM::InstStdCin(ssize_t offset) {
     }
   } else {
     try {
-      *slot = Slot::Int(std::stol(str, nullptr, 0));
+      *slot = Slot::Int(std::stoll(str, nullptr, 0));
     } catch (std::invalid_argument &ex) {
       throw RuntimeError("error: invalid input for int type: " + str, GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
@@ -10201,6 +10201,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
                   reinterpret_cast<void (*)(Slot *, Frame *)>(trace->nativeCode + trace->nativeEntryOffset);
                 traceEntry(varsBase, framePtr);
                 AnchorIP();
+                return instCount;
               }
             } else if (untraceable_.Contains(key) > 0) {
               // Already known untraceable, skip
@@ -10675,6 +10676,7 @@ void VM::RunCoroUntilDone(HeapFrame *hf) {
         stallCount = 0;
         if (stillWaiting && eventLoop_ != nullptr) {
           LangEventLoopProcessPosts(eventLoop_);
+          LangEventLoopFireExpiredTimers(eventLoop_);
         }
       } else if (stillWaiting && eventLoop_ != nullptr) {
         // Block on event loop: it handles posted completions from background

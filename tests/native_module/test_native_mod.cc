@@ -13,8 +13,8 @@ static LangSlot NativeAdd(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc != 2) {
     return api->MakeVoid();
   }
-  long a = (argc > 0 && args[0].type == LANG_SLOT_INT) ? args[0].value.intVal : 0;
-  long b = (argc > 1 && args[1].type == LANG_SLOT_INT) ? args[1].value.intVal : 0;
+  int64_t a = (argc > 0 && args[0].type == LANG_SLOT_INT) ? args[0].value.intVal : 0;
+  int64_t b = (argc > 1 && args[1].type == LANG_SLOT_INT) ? args[1].value.intVal : 0;
   return api->MakeInt(a + b);
 }
 
@@ -47,9 +47,9 @@ static LangSlot NativeMakeObject(LangModuleApi *api, LangSlot *args, int argc) {
 
 // make_big_list(n) — creates a list with n elements (GC/memory test)
 static LangSlot NativeMakeBigList(LangModuleApi *api, LangSlot *args, int argc) {
-  long n = (argc > 0 && args[0].type == LANG_SLOT_INT) ? args[0].value.intVal : 10;
+  int64_t n = (argc > 0 && args[0].type == LANG_SLOT_INT) ? args[0].value.intVal : 10;
   LangSlot list = api->MakeList(api);
-  for (long i = 0; i < n; ++i) {
+  for (int64_t i = 0; i < n; ++i) {
     api->ListAppend(api, &list, api->MakeInt(i));
   }
   return list;
@@ -57,7 +57,7 @@ static LangSlot NativeMakeBigList(LangModuleApi *api, LangSlot *args, int argc) 
 
 // make_big_string(n) — creates a string of length n (string RC test)
 static LangSlot NativeMakeBigString(LangModuleApi *api, LangSlot *args, int argc) {
-  long n = (argc > 0 && args[0].type == LANG_SLOT_INT) ? args[0].value.intVal : 10;
+  int64_t n = (argc > 0 && args[0].type == LANG_SLOT_INT) ? args[0].value.intVal : 10;
   char *buf = (char *)malloc((size_t)(n + 1));
   if (buf == nullptr) {
     return api->MakeString("");
@@ -71,11 +71,11 @@ static LangSlot NativeMakeBigString(LangModuleApi *api, LangSlot *args, int argc
 
 // make_dict_n(n) — creates a dict with n entries (dict RC test)
 static LangSlot NativeMakeDict(LangModuleApi *api, LangSlot *args, int argc) {
-  long n = (argc > 0 && args[0].type == LANG_SLOT_INT) ? args[0].value.intVal : 5;
+  int64_t n = (argc > 0 && args[0].type == LANG_SLOT_INT) ? args[0].value.intVal : 5;
   LangSlot dict = api->MakeDict(api);
-  for (long i = 0; i < n; ++i) {
+  for (int64_t i = 0; i < n; ++i) {
     char key[32];
-    snprintf(key, sizeof(key), "k%ld", i);
+    snprintf(key, sizeof(key), "k%lld", (long long)i);
     api->DictPut(api, &dict, api->MakeString(key), api->MakeInt(i * 10));
   }
   return dict;
@@ -83,9 +83,9 @@ static LangSlot NativeMakeDict(LangModuleApi *api, LangSlot *args, int argc) {
 
 // make_set_n(n) — creates a set with n members (set RC test)
 static LangSlot NativeMakeSet(LangModuleApi *api, LangSlot *args, int argc) {
-  long n = (argc > 0 && args[0].type == LANG_SLOT_INT) ? args[0].value.intVal : 5;
+  int64_t n = (argc > 0 && args[0].type == LANG_SLOT_INT) ? args[0].value.intVal : 5;
   LangSlot set = api->MakeSet(api);
-  for (long i = 0; i < n; ++i) {
+  for (int64_t i = 0; i < n; ++i) {
     api->SetAdd(api, &set, api->MakeInt(i));
   }
   return set;
@@ -93,8 +93,8 @@ static LangSlot NativeMakeSet(LangModuleApi *api, LangSlot *args, int argc) {
 
 // return_arg(idx) — returns a copy of the argument at position idx
 static LangSlot NativeReturnArg(LangModuleApi *api, LangSlot *args, int argc) {
-  long idx = (argc > 0 && args[0].type == LANG_SLOT_INT) ? args[0].value.intVal : 0;
-  if (idx >= 0 && idx < (long)argc) {
+  int64_t idx = (argc > 0 && args[0].type == LANG_SLOT_INT) ? args[0].value.intVal : 0;
+  if (idx >= 0 && idx < (int64_t)argc) {
     LangSlot src = args[(size_t)idx];
     if (src.type == LANG_SLOT_STRING) {
       return api->MakeString(src.value.strVal);
@@ -153,8 +153,8 @@ static LangSlot NativeMakeLinkedObject(LangModuleApi *api, LangSlot *args, int a
 // returns only a list of integers. Tests that temp objects' GcRef from
 // ApiMakeObject don't leak permanently (GC sweep recovers them).
 static LangSlot NativeMakeTempObjects(LangModuleApi *api, LangSlot *args, int argc) {
-  long count = (argc > 0 && args[0].type == LANG_SLOT_INT) ? args[0].value.intVal : 10;
-  for (long i = 0; i < count; ++i) {
+  int64_t count = (argc > 0 && args[0].type == LANG_SLOT_INT) ? args[0].value.intVal : 10;
+  for (int64_t i = 0; i < count; ++i) {
     LangSlot tmp = api->MakeObject(api);
     api->SetAttr(api, tmp.value.objVal, "n", api->MakeInt(i));
     // tmp goes out of scope — GcRef from ApiMakeObject leaks until next GC sweep

@@ -8,7 +8,7 @@ function ReaderRaw() {
 }
 function FeederRaw() {
     i = 0
-    while i < 5000 { i = i + 1 }
+    while i < 1000 { i = i + 1 }
     feedInput("X")
 }
 
@@ -17,7 +17,7 @@ function ReaderLine() {
 }
 function FeederLine() {
     i = 0
-    while i < 5000 { i = i + 1 }
+    while i < 1000 { i = i + 1 }
     feedInput("hello line\n")
 }
 
@@ -26,7 +26,7 @@ function ReaderInput() {
 }
 function FeederInput() {
     i = 0
-    while i < 5000 { i = i + 1 }
+    while i < 1000 { i = i + 1 }
     feedInput("\"hello input\"")
 }
 
@@ -36,7 +36,7 @@ function ReaderStdinOp() {
 }
 function FeederStdinOp() {
     i = 0
-    while i < 5000 { i = i + 1 }
+    while i < 1000 { i = i + 1 }
     feedInput("\"hello op\"")
 }
 

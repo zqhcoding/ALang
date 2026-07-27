@@ -18,8 +18,8 @@ namespace fs = std::filesystem;
 #include <direct.h>
 #include <io.h>
 #include <sys/stat.h>
-#define S_ISDIR(m)  ((m) & _S_IFDIR)
-#define S_ISREG(m)  ((m) & _S_IFREG)
+#define S_ISDIR(m) ((m) & _S_IFDIR)
+#define S_ISREG(m) ((m) & _S_IFREG)
 #else
 #include <dirent.h>
 #include <sys/stat.h>
@@ -123,9 +123,7 @@ static LangSlot FsFileFinalize(LangModuleApi *api, LangSlot *args, int argc) {
   return api->MakeVoid();
 }
 
-static void FsInitCoro(LangModuleApi *api) {
-  CoroCompletionHub::Instance().Initialize(api);
-}
+static void FsInitCoro(LangModuleApi *api) { CoroCompletionHub::Instance().Initialize(api); }
 
 static std::string ResolvePath(const char *path) {
   if (path == nullptr) return "";
@@ -137,13 +135,9 @@ static std::string ResolvePath(const char *path) {
     size_t slashPos = result.find('/');
 #ifdef _WIN32
     size_t altSlash = result.find('\\');
-    if (slashPos == std::string::npos || (altSlash != std::string::npos && altSlash < slashPos))
-      slashPos = altSlash;
+    if (slashPos == std::string::npos || (altSlash != std::string::npos && altSlash < slashPos)) slashPos = altSlash;
 #endif
-    std::string tildePart =
-        (slashPos == std::string::npos)
-            ? result.substr(1)
-            : result.substr(1, slashPos - 1);
+    std::string tildePart = (slashPos == std::string::npos) ? result.substr(1) : result.substr(1, slashPos - 1);
 
     std::string homeDir;
     if (tildePart.empty()) {
@@ -157,17 +151,14 @@ static std::string ResolvePath(const char *path) {
       struct passwd pw;
       struct passwd *pwResult = nullptr;
       char buf[16384];
-      if (getpwnam_r(tildePart.c_str(), &pw, buf, sizeof(buf), &pwResult) == 0 &&
-          pwResult != nullptr) {
+      if (getpwnam_r(tildePart.c_str(), &pw, buf, sizeof(buf), &pwResult) == 0 && pwResult != nullptr) {
         homeDir = pw.pw_dir;
       }
 #endif
     }
 
     if (!homeDir.empty()) {
-      result = (slashPos == std::string::npos)
-                   ? homeDir
-                   : homeDir + result.substr(slashPos);
+      result = (slashPos == std::string::npos) ? homeDir : homeDir + result.substr(slashPos);
     }
   }
 
@@ -254,7 +245,7 @@ LangSlot FsFileRead(LangModuleApi *api, LangSlot *args, int argc) {
   }
 
   if (argc >= 1 && args[0].type == LANG_SLOT_INT) {
-    long count = args[0].value.intVal;
+    int64_t count = args[0].value.intVal;
     if (count <= 0) {
       return api->MakeString("");
     }
@@ -311,7 +302,7 @@ LangSlot FsFileSeek(LangModuleApi *api, LangSlot *args, int argc) {
   if (ctx == nullptr || !ctx->isOpen || argc < 2) {
     return api->MakeInt(-1);
   }
-  long offset = 0;
+  int64_t offset = 0;
   int whence = SEEK_SET;
   if (args[0].type == LANG_SLOT_INT) {
     offset = args[0].value.intVal;
@@ -319,7 +310,7 @@ LangSlot FsFileSeek(LangModuleApi *api, LangSlot *args, int argc) {
   if (args[1].type == LANG_SLOT_INT) {
     whence = static_cast<int>(args[1].value.intVal);
   }
-  int result = fseek(ctx->fileHandle, offset, whence);
+  int result = fseek(ctx->fileHandle, static_cast<long>(offset), whence);
   return api->MakeInt(static_cast<long>(result));
 }
 
@@ -429,46 +420,48 @@ LangSlot FsReadFile(LangModuleApi *api, LangSlot *args, int argc) {
   FsInitCoro(api);
 
   BlockingWorkQueue::Instance().Submit({
-    .func = [](void *c) {
-      auto *ac = (FsAsyncContext *)c;
-      FILE *fp = PlatformFopen(ac->path, "rb");
-      if (fp == nullptr) {
-        ac->errorMsg = strdup("readFile: cannot open file");
-        return;
-      }
-      if (fseek(fp, 0, SEEK_END) != 0) {
+    .func =
+      [](void *c) {
+        auto *ac = (FsAsyncContext *)c;
+        FILE *fp = PlatformFopen(ac->path, "rb");
+        if (fp == nullptr) {
+          ac->errorMsg = strdup("readFile: cannot open file");
+          return;
+        }
+        if (fseek(fp, 0, SEEK_END) != 0) {
+          fclose(fp);
+          ac->errorMsg = strdup("readFile: seek failed");
+          return;
+        }
+        long long fileSize = PlatformFileSize(fp);
+        if (fileSize <= 0) {
+          fclose(fp);
+          ac->content = nullptr;
+          return;
+        }
+        fseek(fp, 0, SEEK_SET);
+        char *buf = (char *)malloc(static_cast<size_t>(fileSize) + 1);
+        if (buf == nullptr) {
+          fclose(fp);
+          ac->errorMsg = strdup("readFile: malloc failed");
+          return;
+        }
+        size_t nRead = fread(buf, 1, static_cast<size_t>(fileSize), fp);
+        buf[nRead] = '\0';
         fclose(fp);
-        ac->errorMsg = strdup("readFile: seek failed");
-        return;
-      }
-      long long fileSize = PlatformFileSize(fp);
-      if (fileSize <= 0) {
-        fclose(fp);
-        ac->content = nullptr;
-        return;
-      }
-      fseek(fp, 0, SEEK_SET);
-      char *buf = (char *)malloc(static_cast<size_t>(fileSize) + 1);
-      if (buf == nullptr) {
-        fclose(fp);
-        ac->errorMsg = strdup("readFile: malloc failed");
-        return;
-      }
-      size_t nRead = fread(buf, 1, static_cast<size_t>(fileSize), fp);
-      buf[nRead] = '\0';
-      fclose(fp);
-      ac->content = buf;
-    },
+        ac->content = buf;
+      },
     .ctx = actx,
-    .onComplete = [](void *c) {
-      CoroCompletionHub::Instance().PostCompletion(
-        [](void *c2) {
-          auto *ac = (FsAsyncContext *)c2;
-          auto *api = (LangModuleApi *)ac->alangApi;
-          api->CoroUnblock(api, ac->alangCoro, ac);
-        },
-        c);
-    },
+    .onComplete =
+      [](void *c) {
+        CoroCompletionHub::Instance().PostCompletion(
+          [](void *c2) {
+            auto *ac = (FsAsyncContext *)c2;
+            auto *api = (LangModuleApi *)ac->alangApi;
+            api->CoroUnblock(api, ac->alangCoro, ac);
+          },
+          c);
+      },
   });
 
   api->CoroBlock(api, actx);
@@ -518,27 +511,29 @@ LangSlot FsWriteFile(LangModuleApi *api, LangSlot *args, int argc) {
   FsInitCoro(api);
 
   BlockingWorkQueue::Instance().Submit({
-    .func = [](void *c) {
-      auto *ac = (FsAsyncContext *)c;
-      FILE *fp = PlatformFopen(ac->path, "w");
-      if (fp == nullptr) {
-        ac->errorMsg = strdup("writeFile: cannot open file");
-        return;
-      }
-      size_t written = fwrite(ac->content, 1, static_cast<size_t>(ac->contentLen), fp);
-      fclose(fp);
-      ac->resultBool = (written == static_cast<size_t>(ac->contentLen)) ? 1 : 0;
-    },
+    .func =
+      [](void *c) {
+        auto *ac = (FsAsyncContext *)c;
+        FILE *fp = PlatformFopen(ac->path, "w");
+        if (fp == nullptr) {
+          ac->errorMsg = strdup("writeFile: cannot open file");
+          return;
+        }
+        size_t written = fwrite(ac->content, 1, static_cast<size_t>(ac->contentLen), fp);
+        fclose(fp);
+        ac->resultBool = (written == static_cast<size_t>(ac->contentLen)) ? 1 : 0;
+      },
     .ctx = actx,
-    .onComplete = [](void *c) {
-      CoroCompletionHub::Instance().PostCompletion(
-        [](void *c2) {
-          auto *ac = (FsAsyncContext *)c2;
-          auto *api = (LangModuleApi *)ac->alangApi;
-          api->CoroUnblock(api, ac->alangCoro, ac);
-        },
-        c);
-    },
+    .onComplete =
+      [](void *c) {
+        CoroCompletionHub::Instance().PostCompletion(
+          [](void *c2) {
+            auto *ac = (FsAsyncContext *)c2;
+            auto *api = (LangModuleApi *)ac->alangApi;
+            api->CoroUnblock(api, ac->alangCoro, ac);
+          },
+          c);
+      },
   });
 
   api->CoroBlock(api, actx);
@@ -632,46 +627,48 @@ LangSlot FsCopy(LangModuleApi *api, LangSlot *args, int argc) {
   FsInitCoro(api);
 
   BlockingWorkQueue::Instance().Submit({
-    .func = [](void *c) {
-      auto *ac = (FsAsyncContext *)c;
-      FILE *src = PlatformFopen(ac->path, "rb");
-      if (src == nullptr) {
-        ac->errorMsg = strdup("copy: cannot open source file");
-        return;
-      }
-      FILE *dst = PlatformFopen(ac->destPath, "wb");
-      if (dst == nullptr) {
+    .func =
+      [](void *c) {
+        auto *ac = (FsAsyncContext *)c;
+        FILE *src = PlatformFopen(ac->path, "rb");
+        if (src == nullptr) {
+          ac->errorMsg = strdup("copy: cannot open source file");
+          return;
+        }
+        FILE *dst = PlatformFopen(ac->destPath, "wb");
+        if (dst == nullptr) {
+          fclose(src);
+          ac->errorMsg = strdup("copy: cannot open destination file");
+          return;
+        }
+        bool ok = true;
+        char buf[4096];
+        while (true) {
+          size_t n = fread(buf, 1, sizeof(buf), src);
+          if (n == 0) {
+            if (ferror(src)) ok = false;
+            break;
+          }
+          if (fwrite(buf, 1, n, dst) != n) {
+            ok = false;
+            break;
+          }
+        }
         fclose(src);
-        ac->errorMsg = strdup("copy: cannot open destination file");
-        return;
-      }
-      bool ok = true;
-      char buf[4096];
-      while (true) {
-        size_t n = fread(buf, 1, sizeof(buf), src);
-        if (n == 0) {
-          if (ferror(src)) ok = false;
-          break;
-        }
-        if (fwrite(buf, 1, n, dst) != n) {
-          ok = false;
-          break;
-        }
-      }
-      fclose(src);
-      fclose(dst);
-      ac->resultBool = ok ? 1 : 0;
-    },
+        fclose(dst);
+        ac->resultBool = ok ? 1 : 0;
+      },
     .ctx = actx,
-    .onComplete = [](void *c) {
-      CoroCompletionHub::Instance().PostCompletion(
-        [](void *c2) {
-          auto *ac = (FsAsyncContext *)c2;
-          auto *api = (LangModuleApi *)ac->alangApi;
-          api->CoroUnblock(api, ac->alangCoro, ac);
-        },
-        c);
-    },
+    .onComplete =
+      [](void *c) {
+        CoroCompletionHub::Instance().PostCompletion(
+          [](void *c2) {
+            auto *ac = (FsAsyncContext *)c2;
+            auto *api = (LangModuleApi *)ac->alangApi;
+            api->CoroUnblock(api, ac->alangCoro, ac);
+          },
+          c);
+      },
   });
 
   api->CoroBlock(api, actx);
@@ -704,8 +701,7 @@ LangSlot FsListdir(LangModuleApi *api, LangSlot *args, int argc) {
 #ifdef _WIN32
   auto searchPath = std::filesystem::path(resolvedPath) / "*";
   wchar_t widePath[MAX_PATH];
-  int wideLen = MultiByteToWideChar(CP_UTF8, 0, searchPath.string().c_str(), -1,
-                                     widePath, MAX_PATH);
+  int wideLen = MultiByteToWideChar(CP_UTF8, 0, searchPath.string().c_str(), -1, widePath, MAX_PATH);
   if (wideLen <= 0) {
     return list;
   }

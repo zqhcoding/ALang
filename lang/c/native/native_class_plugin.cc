@@ -189,91 +189,96 @@ void InitNativeClassPlugins(const std::string &dir) {
 #else
   static constexpr const char kPluginExt[] = ".so";
 #endif
-  for (const auto &entry : fs::directory_iterator(dir)) {
-    auto path = entry.path();
-    if (path.extension() != kPluginExt) continue;
+  try {
+    for (const auto &entry : fs::directory_iterator(dir)) {
+      auto path = entry.path();
+      if (path.extension() != kPluginExt) continue;
 
-    std::string stem = path.stem().string();
-    if (stem.empty()) continue;
+      std::string stem = path.stem().string();
+      if (stem.empty()) continue;
 
-    // Format: <ClassName>_<AttrCount>
-    // e.g., Counter_1.so, Point_2.so, mynet_http_Post_3.so
-    auto usPos = stem.rfind('_');
-    if (usPos == std::string::npos || usPos == 0) continue;
+      // Format: <ClassName>_<AttrCount>
+      // e.g., Counter_1.so, Point_2.so, mynet_http_Post_3.so
+      auto usPos = stem.rfind('_');
+      if (usPos == std::string::npos || usPos == 0) continue;
 
-    std::string countStr = stem.substr(usPos + 1);
-    char *end = nullptr;
-    long attrCount = std::strtol(countStr.c_str(), &end, 10);
-    if (*end != '\0' || attrCount < 0) {
-      std::cerr << "warning: invalid native class filename (expected <Name>_<N>.so): " << path.filename().string()
-                << std::endl;
-      continue;
-    }
+      std::string countStr = stem.substr(usPos + 1);
+      char *end = nullptr;
+      long attrCount = std::strtol(countStr.c_str(), &end, 10);
+      if (*end != '\0' || attrCount < 0) {
+        std::cerr << "warning: invalid native class filename (expected <Name>_<N>.so): " << path.filename().string()
+                  << std::endl;
+        continue;
+      }
 
-    std::string className = stem.substr(0, usPos);
+      std::string className = stem.substr(0, usPos);
 
-    // Check for duplicate class names.
-    if (NativeClassRegistry::Instance().IsNative(className)) {
-      continue;
-    }
+      // Check for duplicate class names.
+      if (NativeClassRegistry::Instance().IsNative(className)) {
+        continue;
+      }
 
-    // Create placeholder attr names (correct count for compiler).
-    std::vector<std::string> placeholderAttrs(static_cast<size_t>(attrCount));
-    for (int i = 0; i < attrCount; i++) {
-      placeholderAttrs[static_cast<size_t>(i)] = "param" + std::to_string(i);
-    }
+      // Create placeholder attr names (correct count for compiler).
+      std::vector<std::string> placeholderAttrs(static_cast<size_t>(attrCount));
+      for (int i = 0; i < attrCount; i++) {
+        placeholderAttrs[static_cast<size_t>(i)] = "param" + std::to_string(i);
+      }
 
-    // Create shared_ptr for lazy factory update.
-    auto realFactory = std::make_shared<NativeClassFactory>();
-    gLazyFactories[className] = realFactory;
+      // Create shared_ptr for lazy factory update.
+      auto realFactory = std::make_shared<NativeClassFactory>();
+      gLazyFactories[className] = realFactory;
 
-    std::string soPath = entry.path().string();
+      std::string soPath = entry.path().string();
 
-    // Register skeleton with lazy-loading lambda.
-    NativeClassRegistry::Instance().Register({
-      className,
-      placeholderAttrs,
-      [realFactory, soPath](const std::vector<vm::Slot> &args, const std::string &filename, int lineno, int colStart,
-                            int colLen) -> vm::Slot {
-        if (!*realFactory) {
-#ifdef _WIN32
-          void *handle = static_cast<void *>(LoadLibraryA(soPath.c_str()));
-          if (!handle) {
-            DWORD err = GetLastError();
-            LPSTR msgBuf = nullptr;
-            FormatMessageA(FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM,
-                           nullptr, err, 0, reinterpret_cast<LPSTR>(&msgBuf), 0, nullptr);
-            std::string errMsg = msgBuf ? msgBuf : "unknown error";
-            LocalFree(msgBuf);
-            throw std::runtime_error("Failed to load native class plugin: " + errMsg);
-          }
-          auto initFn = reinterpret_cast<int (*)(const LangNcApi *)>(GetProcAddress(static_cast<HMODULE>(handle), "LangNativeClassInit"));
-          if (!initFn) {
-            FreeLibrary(static_cast<HMODULE>(handle));
-            throw std::runtime_error("Missing LangNativeClassInit in " + soPath);
-          }
-#else
-          void *handle = dlopen(soPath.c_str(), RTLD_NOW | RTLD_GLOBAL);
-          if (!handle) {
-            throw std::runtime_error(std::string("Failed to load native class plugin: ") + dlerror());
-          }
-          auto initFn = reinterpret_cast<int (*)(const LangNcApi *)>(dlsym(handle, "LangNativeClassInit"));
-          if (!initFn) {
-            dlclose(handle);
-            throw std::runtime_error("Missing LangNativeClassInit in " + soPath);
-          }
-#endif
-          int result = initFn(&kLangNcApi);
-          if (result != 0) {
-            throw std::runtime_error("LangNativeClassInit failed for " + soPath);
-          }
+      // Register skeleton with lazy-loading lambda.
+      NativeClassRegistry::Instance().Register({
+        className,
+        placeholderAttrs,
+        [realFactory, soPath](const std::vector<vm::Slot> &args, const std::string &filename, int lineno, int colStart,
+                              int colLen) -> vm::Slot {
           if (!*realFactory) {
-            throw std::runtime_error("LangNativeClassInit did not register factory for " + soPath);
+#ifdef _WIN32
+            void *handle = static_cast<void *>(LoadLibraryA(soPath.c_str()));
+            if (!handle) {
+              DWORD err = GetLastError();
+              LPSTR msgBuf = nullptr;
+              FormatMessageA(FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM, nullptr, err, 0,
+                             reinterpret_cast<LPSTR>(&msgBuf), 0, nullptr);
+              std::string errMsg = msgBuf ? msgBuf : "unknown error";
+              LocalFree(msgBuf);
+              throw std::runtime_error("Failed to load native class plugin: " + errMsg);
+            }
+            auto initFn = reinterpret_cast<int (*)(const LangNcApi *)>(
+              GetProcAddress(static_cast<HMODULE>(handle), "LangNativeClassInit"));
+            if (!initFn) {
+              FreeLibrary(static_cast<HMODULE>(handle));
+              throw std::runtime_error("Missing LangNativeClassInit in " + soPath);
+            }
+#else
+            void *handle = dlopen(soPath.c_str(), RTLD_NOW | RTLD_GLOBAL);
+            if (!handle) {
+              throw std::runtime_error(std::string("Failed to load native class plugin: ") + dlerror());
+            }
+            auto initFn = reinterpret_cast<int (*)(const LangNcApi *)>(dlsym(handle, "LangNativeClassInit"));
+            if (!initFn) {
+              dlclose(handle);
+              throw std::runtime_error("Missing LangNativeClassInit in " + soPath);
+            }
+#endif
+            int result = initFn(&kLangNcApi);
+            if (result != 0) {
+              throw std::runtime_error("LangNativeClassInit failed for " + soPath);
+            }
+            if (!*realFactory) {
+              throw std::runtime_error("LangNativeClassInit did not register factory for " + soPath);
+            }
           }
-        }
-        return (*realFactory)(args, filename, lineno, colStart, colLen);
-      },
-    });
+          return (*realFactory)(args, filename, lineno, colStart, colLen);
+        },
+      });
+    }
+  } catch (const std::exception &e) {
+    std::cerr << "warning: failed to scan native class plugins: " << e.what() << std::endl;
   }
 }
 

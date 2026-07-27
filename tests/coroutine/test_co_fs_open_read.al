@@ -4,12 +4,20 @@
 # because FILE* handles are thread-local in glibc.
 
 import fs
+import sys
+import os
+
+if sys.platform == "win32" {
+    FS_TMP = os.getEnv("TEMP") + "/"
+} else {
+    FS_TMP = "/tmp/"
+}
 
 # Write a test file first
-fs.writeFile("/tmp/co_test_open.txt", "hello_file_sync")
+fs.writeFile(FS_TMP + "co_test_open.txt", "hello_file_sync")
 
 function OpenReadWorker() {
-    f = fs.open("/tmp/co_test_open.txt", "r")
+    f = fs.open(FS_TMP + "co_test_open.txt", "r")
     content = f.read()
     f.close()
     return content
@@ -21,7 +29,7 @@ c1 = co OpenReadWorker()
 assert(c1.result == "hello_file_sync")
 
 # Non-coroutine backward compat
-f = fs.open("/tmp/co_test_open.txt", "r")
+f = fs.open(FS_TMP + "co_test_open.txt", "r")
 content = f.read()
 f.close()
 assert(content == "hello_file_sync")

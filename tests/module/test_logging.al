@@ -2,6 +2,14 @@
 import logging
 import fs
 import time
+import sys
+import os
+
+if sys.platform == "win32" {
+    TMP = os.getEnv("TEMP") + "/"
+} else {
+    TMP = "/tmp/"
+}
 
 # Test level constants
 assert(logging.NOTSET == 0)
@@ -144,32 +152,32 @@ assert(true)
 
 # Test FileHandler
 fh = logging.FileHandler()
-fh.config("/tmp/test_log_result.log", "w")
+fh.config(TMP + "test_log_result.log", "w")
 fh.setLevel(logging.DEBUG)
 fh.setFormatter(fmt)
 rec = {"name": "x", "level": 20, "levelname": "INFO", "message": "file test", "created": 0.0, "asctime": "", "funcName": "", "lineno": 0, "pathname": "", "filename": ""}
 fh.handle(rec)
 fh.close()
-content = fs.readFile("/tmp/test_log_result.log")
+content = fs.readFile(TMP + "test_log_result.log")
 assert(content.contains("file test"))
 
 # Test RotatingFileHandler
 rfh = logging.RotatingFileHandler()
-rfh.config("/tmp/test_rotate_result.log", "w", 200, 3)
+rfh.config(TMP + "test_rotate_result.log", "w", 200, 3)
 rfh.setLevel(logging.DEBUG)
 rfh.handle(rec)
 rfh.close()
-assert(fs.exists("/tmp/test_rotate_result.log"))
+assert(fs.exists(TMP + "test_rotate_result.log"))
 
 # Test TimedRotatingFileHandler
 tfh = logging.TimedRotatingFileHandler()
-tfh.config("/tmp/test_timed_result.log", "s", 1, 3, false)
+tfh.config(TMP + "test_timed_result.log", "s", 1, 3, false)
 tfh.setLevel(logging.DEBUG)
 tfh.handle(rec)
 time.sleep(1.5)
 tfh.handle(rec)
 tfh.close()
-assert(fs.exists("/tmp/test_timed_result.log"))
+assert(fs.exists(TMP + "test_timed_result.log"))
 
 # Test Logger hierarchy
 parent = logging.getLogger("a")

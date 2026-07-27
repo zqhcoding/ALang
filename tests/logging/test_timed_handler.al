@@ -2,6 +2,14 @@
 import logging
 import fs
 import time
+import sys
+import os
+
+if sys.platform == "win32" {
+    TMP = os.getEnv("TEMP") + "/"
+} else {
+    TMP = "/tmp/"
+}
 
 record = {
     "name": "t", "level": 20, "levelname": "INFO",
@@ -13,7 +21,7 @@ fmt = logging.Formatter()
 fmt.set("%(message)s", void, "%")
 
 tfh = logging.TimedRotatingFileHandler()
-tfh.config("/tmp/test_timed_sec.log", "s", 1, 3, false)
+tfh.config(TMP + "test_timed_sec.log", "s", 1, 3, false)
 tfh.setLevel(logging.DEBUG)
 tfh.setFormatter(fmt)
 
@@ -21,6 +29,6 @@ tfh.handle(record)
 time.sleep(1.5)
 tfh.handle(record)
 tfh.close()
-assert(fs.exists("/tmp/test_timed_sec.log"))
+assert(fs.exists(TMP + "test_timed_sec.log"))
 
 <: "PASS: timed rotating handler tests\n"

@@ -3,11 +3,16 @@
 # When called via cross-module import, os resolves as class instance (bug).
 
 import os
+import sys
 
 class MyClass {
     val = 0
     method Run() {
-        home = os.getEnv("HOME")
+        if sys.platform == "win32" {
+            home = os.getEnv("USERPROFILE")
+        } else {
+            home = os.getEnv("HOME")
+        }
         return home
     }
 }

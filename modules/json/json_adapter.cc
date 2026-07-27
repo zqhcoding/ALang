@@ -26,7 +26,7 @@ static LangSlot CjsonItemToSlot(LangModuleApi *api, cJSON *item) {
     double d = item->valuedouble;
     if (d == (double)(long)d && d >= -9223372036854775808.0 && d <= 9223372036854775807.0 &&
         fabs(floor(d) - d) < 1e-10 && fabs(d) < 1e15) {
-      return api->MakeInt(static_cast<long>(d));
+      return api->MakeInt(static_cast<int64_t>(d));
     }
     return api->MakeFloat(d);
   }
@@ -66,61 +66,73 @@ static cJSON *SlotToCjsonItem(LangModuleApi *api, LangSlot *slot) {
       return cJSON_CreateNull();
     case LANG_SLOT_OBJECT: {
       // Try dict iteration first
-      struct DictIterCtx { cJSON *result; int count; };
+      struct DictIterCtx {
+        cJSON *result;
+        int count;
+      };
       DictIterCtx dictCtx = {cJSON_CreateObject(), 0};
-      api->DictIter(api, slot,
-                    [](LangModuleApi *a, LangSlot *key, LangSlot *val, void *userCtx) -> int {
-                      auto *c = static_cast<DictIterCtx *>(userCtx);
-                      char *keyStr = nullptr;
-                      if (key->type == LANG_SLOT_STRING) {
-                        keyStr = strdup(key->value.strVal);
-                      } else if (key->type == LANG_SLOT_INT) {
-                        keyStr = (char *)malloc(32);
-                        snprintf(keyStr, 32, "%ld", key->value.intVal);
-                      } else if (key->type == LANG_SLOT_FLOAT) {
-                        keyStr = (char *)malloc(64);
-                        snprintf(keyStr, 64, "%.17g", key->value.floatVal);
-                      } else {
-                        return 0;
-                      }
-                      cJSON_AddItemToObject(c->result, keyStr, SlotToCjsonItem(a, val));
-                      free(keyStr);
-                      c->count++;
-                      return 0;
-                    },
-                    &dictCtx);
+      api->DictIter(
+        api, slot,
+        [](LangModuleApi *a, LangSlot *key, LangSlot *val, void *userCtx) -> int {
+          auto *c = static_cast<DictIterCtx *>(userCtx);
+          char *keyStr = nullptr;
+          if (key->type == LANG_SLOT_STRING) {
+            keyStr = strdup(key->value.strVal);
+          } else if (key->type == LANG_SLOT_INT) {
+            keyStr = (char *)malloc(32);
+            snprintf(keyStr, 32, "%lld", (long long)key->value.intVal);
+          } else if (key->type == LANG_SLOT_FLOAT) {
+            keyStr = (char *)malloc(64);
+            snprintf(keyStr, 64, "%.17g", key->value.floatVal);
+          } else {
+            return 0;
+          }
+          cJSON_AddItemToObject(c->result, keyStr, SlotToCjsonItem(a, val));
+          free(keyStr);
+          c->count++;
+          return 0;
+        },
+        &dictCtx);
       if (dictCtx.count > 0) {
         return dictCtx.result;
       }
       cJSON_Delete(dictCtx.result);
 
       // No dict entries — try list/array iteration
-      struct ListIterCtx { cJSON *result; int count; };
+      struct ListIterCtx {
+        cJSON *result;
+        int count;
+      };
       ListIterCtx listCtx = {cJSON_CreateArray(), 0};
-      api->ListIter(api, slot,
-                    [](LangModuleApi *a, LangSlot *elem, void *userCtx) -> int {
-                      auto *c = static_cast<ListIterCtx *>(userCtx);
-                      cJSON_AddItemToArray(c->result, SlotToCjsonItem(a, elem));
-                      c->count++;
-                      return 0;
-                    },
-                    &listCtx);
+      api->ListIter(
+        api, slot,
+        [](LangModuleApi *a, LangSlot *elem, void *userCtx) -> int {
+          auto *c = static_cast<ListIterCtx *>(userCtx);
+          cJSON_AddItemToArray(c->result, SlotToCjsonItem(a, elem));
+          c->count++;
+          return 0;
+        },
+        &listCtx);
       if (listCtx.count > 0) {
         return listCtx.result;
       }
       cJSON_Delete(listCtx.result);
 
       // No dict/list entries — try set iteration
-      struct SetIterCtx { cJSON *result; int count; };
+      struct SetIterCtx {
+        cJSON *result;
+        int count;
+      };
       SetIterCtx setCtx = {cJSON_CreateArray(), 0};
-      api->SetIter(api, slot,
-                   [](LangModuleApi *a, LangSlot *elem, void *userCtx) -> int {
-                     auto *c = static_cast<SetIterCtx *>(userCtx);
-                     cJSON_AddItemToArray(c->result, SlotToCjsonItem(a, elem));
-                     c->count++;
-                     return 0;
-                   },
-                   &setCtx);
+      api->SetIter(
+        api, slot,
+        [](LangModuleApi *a, LangSlot *elem, void *userCtx) -> int {
+          auto *c = static_cast<SetIterCtx *>(userCtx);
+          cJSON_AddItemToArray(c->result, SlotToCjsonItem(a, elem));
+          c->count++;
+          return 0;
+        },
+        &setCtx);
       if (setCtx.count > 0) {
         return setCtx.result;
       }
@@ -176,10 +188,6 @@ LangSlot JsonStringify(LangModuleApi *api, LangSlot *args, int argc) {
   return result;
 }
 
-LangSlot JsonDumps(LangModuleApi *api, LangSlot *args, int argc) {
-  return JsonStringify(api, args, argc);
-}
+LangSlot JsonDumps(LangModuleApi *api, LangSlot *args, int argc) { return JsonStringify(api, args, argc); }
 
-LangSlot JsonLoads(LangModuleApi *api, LangSlot *args, int argc) {
-  return JsonParse(api, args, argc);
-}
+LangSlot JsonLoads(LangModuleApi *api, LangSlot *args, int argc) { return JsonParse(api, args, argc); }

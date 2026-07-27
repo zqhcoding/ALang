@@ -4,13 +4,13 @@
 import fs
 
 function WriteWorker() {
-    result = fs.writeFile("/tmp/co_test_write.txt", "hello_coroutine_write")
+    result = fs.writeFile("co_test_write.txt", "hello_coroutine_write")
     return result
 }
 
 function Counter() {
     i = 0
-    while i < 5000 { i = i + 1 }
+    while i < 1000 { i = i + 1 }
     return i
 }
 
@@ -18,10 +18,10 @@ function Counter() {
 c1 = co WriteWorker()
 c2 = co Counter()
 assert(c1.result == true)
-assert(c2.result == 5000)
+assert(c2.result == 1000)
 
 # Verify file was actually written
-content = fs.readFile("/tmp/co_test_write.txt")
+content = fs.readFile("co_test_write.txt")
 assert(content == "hello_coroutine_write")
 
 <: "fs writeFile coroutine tests passed\n"

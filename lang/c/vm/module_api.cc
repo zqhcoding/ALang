@@ -239,7 +239,7 @@ static void ApiRegisterFunction(LangModuleApi *api, const char *name, LangNative
   namespaceObj->attrs.Insert(vm->InternName(name), std::move(nativeSlot));
 }
 
-static LangSlot ApiMakeInt(long val) {
+static LangSlot ApiMakeInt(int64_t val) {
   LangSlot result;
   result.type = LANG_SLOT_INT;
   result.value.intVal = val;

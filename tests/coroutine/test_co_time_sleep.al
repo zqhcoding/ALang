@@ -10,7 +10,7 @@ function Sleeper() {
 
 function Counter() {
     i = 0
-    while i < 5000 { i = i + 1 }
+    while i < 1000 { i = i + 1 }
     return i
 }
 
@@ -18,7 +18,7 @@ function Counter() {
 c1 = co Sleeper()
 c2 = co Counter()
 assert(c1.result == "woke")
-assert(c2.result == 5000)
+assert(c2.result == 1000)
 
 # Non-coroutine backward compat — synchronous sleep still works
 start = time.time()

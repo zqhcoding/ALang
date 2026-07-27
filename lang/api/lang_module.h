@@ -39,7 +39,7 @@
 #endif
 
 // Event loop event flags (for WatchFd)
-#define LANG_EVENT_READ  0x001
+#define LANG_EVENT_READ 0x001
 #define LANG_EVENT_WRITE 0x004
 #define LANG_EVENT_ERROR 0x008
 
@@ -65,7 +65,7 @@ typedef struct {
   LangSlotType type;
   union {
     int boolVal;
-    long intVal;
+    int64_t intVal;
     double floatVal;
     const char *strVal;
     void *ptrVal;
@@ -100,7 +100,7 @@ struct LangModuleApi {
   void (*RegisterFunction)(LangModuleApi *api, const char *name, LangNativeFunc func, int argCount);
 
   // Create LangSlot values from primitive types
-  LangSlot (*MakeInt)(long val);
+  LangSlot (*MakeInt)(int64_t val);
   LangSlot (*MakeFloat)(double val);
   LangSlot (*MakeBool)(int val);
   LangSlot (*MakeString)(const char *str);
@@ -222,8 +222,7 @@ struct LangModuleApi {
 
   // Watch a file descriptor on the event loop (must be non-blocking)
   // events: bitmask of kEventRead/kEventWrite/kEventError
-  int (*WatchFd)(void *loop, int fd, uint32_t events,
-                 void (*cb)(void *ctx, int fd, uint32_t events), void *ctx);
+  int (*WatchFd)(void *loop, int fd, uint32_t events, void (*cb)(void *ctx, int fd, uint32_t events), void *ctx);
 
   // Unwatch a previously watched file descriptor
   void (*UnwatchFd)(void *loop, int fd);

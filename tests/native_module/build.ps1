@@ -2,41 +2,55 @@
 # Usage: .\build.ps1
 
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
-$alangRoot = Split-Path -Parent (Split-Path -Parent $scriptDir)
-$apiDir = Join-Path $alangRoot "lang\api"
-
+$buildDir = Join-Path $scriptDir "build"
 $outFile = Join-Path $scriptDir "test_native_mod.dll"
-$srcFile = Join-Path $scriptDir "test_native_mod.cc"
 
 Write-Host "Building test_native_mod.dll..."
 
-if (-not (Test-Path $srcFile)) {
-    Write-Host "ERROR: Source file not found: $srcFile"
+if (-not (Test-Path (Join-Path $scriptDir "test_native_mod.cc"))) {
+    Write-Host "ERROR: Source file not found"
     exit 1
 }
 
-# Use MSVC compiler (cl.exe) via environment, or fallback to g++ if available
-$compiler = ""
-if (Get-Command "cl.exe" -ErrorAction SilentlyContinue) {
-    $compiler = "cl.exe"
-} elseif (Get-Command "g++" -ErrorAction SilentlyContinue) {
-    $compiler = "g++"
-} else {
-    Write-Host "ERROR: Neither MSVC (cl.exe) nor g++ found. Install Visual Studio Build Tools or MinGW."
-    exit 1
+$cmakeGen = @()
+$vswhere = "C:\Program Files (x86)\Microsoft Visual Studio\Installer\vswhere.exe"
+if (Test-Path $vswhere) {
+    $vsPath = & $vswhere -latest -property installationPath 2>$null
+    if ($vsPath) {
+        $cmakeGen = @("-G", "Visual Studio 17 2022", "-A", "x64")
+    }
 }
 
-if ($compiler -eq "cl.exe") {
-    # MSVC
-    & $compiler "/LD" "/I`"$apiDir`"" "/Fe`"$outFile`"" "`"$srcFile`"" "/WX" "/EHsc"
-} else {
-    # MinGW / cross-compiler
-    & $compiler "-shared" "-fPIC" "-o" "`"$outFile`"" "-I`"$apiDir`"" "`"$srcFile`"" "-Wall" "-Werror"
-}
-
-if ($LASTEXITCODE -eq 0) {
-    Write-Host "Success: $outFile"
-} else {
-    Write-Host "Failed to build test_native_mod.dll"
-    exit 1
+New-Item -ItemType Directory -Path $buildDir -Force | Out-Null
+Push-Location $buildDir
+try {
+    cmake "$scriptDir" @cmakeGen -DCMAKE_BUILD_TYPE=Release 2>&1 | Select-Object -Last 5
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host "Failed to configure CMake"
+        exit 1
+    }
+    cmake --build . --config Release 2>&1 | Select-Object -Last 5
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host "Failed to build"
+        exit 1
+    }
+    $dllPath = Join-Path $scriptDir "Release\test_native_mod.dll"
+    if (-not (Test-Path $dllPath)) {
+        $dllPath = Join-Path $buildDir "Release\test_native_mod.dll"
+    }
+    if (-not (Test-Path $dllPath)) {
+        $dllPath = Join-Path $buildDir "test_native_mod.dll"
+    }
+    if (-not (Test-Path $dllPath)) {
+        $dllPath = Join-Path $buildDir "x64\Release\test_native_mod.dll"
+    }
+    if (Test-Path $dllPath) {
+        Copy-Item $dllPath $outFile -Force
+        Write-Host "Success: $outFile"
+    } else {
+        Write-Host "ERROR: DLL not found after build"
+        exit 1
+    }
+} finally {
+    Pop-Location
 }

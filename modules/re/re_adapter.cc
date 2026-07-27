@@ -45,7 +45,7 @@ static LangSlot MakeVoidResult() {
   return result;
 }
 
-static LangSlot MakeIntResult(long val) {
+static LangSlot MakeIntResult(int64_t val) {
   LangSlot result;
   result.type = LANG_SLOT_INT;
   result.value.intVal = val;
@@ -55,8 +55,7 @@ static LangSlot MakeIntResult(long val) {
 static void CompileError(const char *pattern, int errcode, PCRE2_SIZE erroffset) {
   PCRE2_UCHAR buffer[256];
   pcre2_get_error_message(errcode, buffer, sizeof(buffer));
-  fprintf(stderr, "re: pattern error at position %zu: %s\n",
-          (size_t)erroffset, (const char *)buffer);
+  fprintf(stderr, "re: pattern error at position %zu: %s\n", (size_t)erroffset, (const char *)buffer);
   fprintf(stderr, "  pattern: %s\n", pattern);
 }
 
@@ -64,9 +63,7 @@ static pcre2_code *CompilePattern(const char *pattern, uint32_t userFlags) {
   int errcode;
   PCRE2_SIZE erroffset;
   uint32_t pcre2Flags = MapToPcre2Flags(userFlags);
-  pcre2_code *re = pcre2_compile(
-      (PCRE2_SPTR)pattern, PCRE2_ZERO_TERMINATED,
-      pcre2Flags, &errcode, &erroffset, NULL);
+  pcre2_code *re = pcre2_compile((PCRE2_SPTR)pattern, PCRE2_ZERO_TERMINATED, pcre2Flags, &errcode, &erroffset, NULL);
   if (re == nullptr) {
     CompileError(pattern, errcode, erroffset);
     return nullptr;
@@ -76,8 +73,7 @@ static pcre2_code *CompilePattern(const char *pattern, uint32_t userFlags) {
 
 // Build a match object from pcre2 match data.
 // Stores text, group count, and start/end offsets for all groups.
-static LangSlot BuildMatchObject(LangModuleApi *api, const char *text,
-                                  pcre2_match_data *md) {
+static LangSlot BuildMatchObject(LangModuleApi *api, const char *text, pcre2_match_data *md) {
   PCRE2_SIZE *ovector = pcre2_get_ovector_pointer(md);
   uint32_t ovectorCount = pcre2_get_ovector_count(md);
 
@@ -94,12 +90,10 @@ static LangSlot BuildMatchObject(LangModuleApi *api, const char *text,
   for (uint32_t i = 0; i < ovectorCount; i++) {
     char keyBuf[32];
     snprintf(keyBuf, sizeof(keyBuf), "__g%u_start", i);
-    api->SetAttr(api, obj.value.objVal, keyBuf,
-                 MakeIntResult((long)ovector[2 * i]));
+    api->SetAttr(api, obj.value.objVal, keyBuf, MakeIntResult((long)ovector[2 * i]));
 
     snprintf(keyBuf, sizeof(keyBuf), "__g%u_end", i);
-    api->SetAttr(api, obj.value.objVal, keyBuf,
-                 MakeIntResult((long)ovector[2 * i + 1]));
+    api->SetAttr(api, obj.value.objVal, keyBuf, MakeIntResult((long)ovector[2 * i + 1]));
   }
 
   // Register match object methods
@@ -128,22 +122,20 @@ static std::string GetGroupString(LangModuleApi *api, void *matchObj, int groupI
     return "";
   }
 
-  long start = startSlot.value.intVal;
-  long end = endSlot.value.intVal;
+  int64_t start = startSlot.value.intVal;
+  int64_t end = endSlot.value.intVal;
   if (start < 0 || end < 0 || start >= end) return "";
 
   return std::string(text + start, (size_t)(end - start));
 }
 
 // Execute a single match (for match/search/finditer)
-static LangSlot ExecMatch(LangModuleApi *api, pcre2_code *re,
-                           const char *text, uint32_t options,
-                           PCRE2_SIZE startOffset) {
+static LangSlot ExecMatch(LangModuleApi *api, pcre2_code *re, const char *text, uint32_t options,
+                          PCRE2_SIZE startOffset) {
   pcre2_match_data *md = pcre2_match_data_create_from_pattern(re, NULL);
   if (md == nullptr) return MakeVoidResult();
 
-  int rc = pcre2_match(re, (PCRE2_SPTR)text, PCRE2_ZERO_TERMINATED,
-                        startOffset, options, md, NULL);
+  int rc = pcre2_match(re, (PCRE2_SPTR)text, PCRE2_ZERO_TERMINATED, startOffset, options, md, NULL);
 
   if (rc < 0) {
     pcre2_match_data_free(md);
@@ -156,8 +148,7 @@ static LangSlot ExecMatch(LangModuleApi *api, pcre2_code *re,
 }
 
 // Shared core for module-level and compiled-regex search/match
-static LangSlot DoMatch(LangModuleApi *api, const char *pattern,
-                         const char *text, uint32_t flags) {
+static LangSlot DoMatch(LangModuleApi *api, const char *pattern, const char *text, uint32_t flags) {
   pcre2_code *re = CompilePattern(pattern, flags);
   if (re == nullptr) return MakeVoidResult();
   LangSlot result = ExecMatch(api, re, text, PCRE2_ANCHORED, 0);
@@ -165,8 +156,7 @@ static LangSlot DoMatch(LangModuleApi *api, const char *pattern,
   return result;
 }
 
-static LangSlot DoSearch(LangModuleApi *api, const char *pattern,
-                          const char *text, uint32_t flags) {
+static LangSlot DoSearch(LangModuleApi *api, const char *pattern, const char *text, uint32_t flags) {
   pcre2_code *re = CompilePattern(pattern, flags);
   if (re == nullptr) return MakeVoidResult();
   LangSlot result = ExecMatch(api, re, text, 0, 0);
@@ -174,8 +164,7 @@ static LangSlot DoSearch(LangModuleApi *api, const char *pattern,
   return result;
 }
 
-static LangSlot DoFullMatch(LangModuleApi *api, const char *pattern,
-                             const char *text, uint32_t flags) {
+static LangSlot DoFullMatch(LangModuleApi *api, const char *pattern, const char *text, uint32_t flags) {
   pcre2_code *re = CompilePattern(pattern, flags);
   if (re == nullptr) return MakeVoidResult();
 
@@ -185,8 +174,7 @@ static LangSlot DoFullMatch(LangModuleApi *api, const char *pattern,
     return MakeVoidResult();
   }
 
-  int rc = pcre2_match(re, (PCRE2_SPTR)text, PCRE2_ZERO_TERMINATED,
-                        0, 0, md, NULL);
+  int rc = pcre2_match(re, (PCRE2_SPTR)text, PCRE2_ZERO_TERMINATED, 0, 0, md, NULL);
 
   if (rc < 0) {
     pcre2_match_data_free(md);
@@ -252,8 +240,7 @@ LangSlot ReFindAll(LangModuleApi *api, LangSlot *args, int argc) {
     pcre2_match_data *md = pcre2_match_data_create_from_pattern(re, NULL);
     if (md == nullptr) break;
 
-    int rc = pcre2_match(re, (PCRE2_SPTR)text, PCRE2_ZERO_TERMINATED,
-                          startOffset, 0, md, NULL);
+    int rc = pcre2_match(re, (PCRE2_SPTR)text, PCRE2_ZERO_TERMINATED, startOffset, 0, md, NULL);
 
     if (rc < 0) {
       pcre2_match_data_free(md);
@@ -311,8 +298,7 @@ LangSlot ReFindIter(LangModuleApi *api, LangSlot *args, int argc) {
     pcre2_match_data *md = pcre2_match_data_create_from_pattern(re, NULL);
     if (md == nullptr) break;
 
-    int rc = pcre2_match(re, (PCRE2_SPTR)text, PCRE2_ZERO_TERMINATED,
-                          startOffset, 0, md, NULL);
+    int rc = pcre2_match(re, (PCRE2_SPTR)text, PCRE2_ZERO_TERMINATED, startOffset, 0, md, NULL);
 
     if (rc < 0) {
       pcre2_match_data_free(md);
@@ -359,12 +345,9 @@ LangSlot ReSub(LangModuleApi *api, LangSlot *args, int argc) {
   // Allocate generous buffer (10x input) for substitution
   PCRE2_SIZE outLen = (strlen(text) * 10) + 32;
   std::vector<char> output(outLen + 1, '\0');
-  int rc = pcre2_substitute(
-      re, (PCRE2_SPTR)text, PCRE2_ZERO_TERMINATED, 0,
-      PCRE2_SUBSTITUTE_GLOBAL | PCRE2_SUBSTITUTE_EXTENDED,
-      md, NULL,
-      (PCRE2_SPTR)replacement, PCRE2_ZERO_TERMINATED,
-      reinterpret_cast<PCRE2_UCHAR *>(output.data()), &outLen);
+  int rc = pcre2_substitute(re, (PCRE2_SPTR)text, PCRE2_ZERO_TERMINATED, 0,
+                            PCRE2_SUBSTITUTE_GLOBAL | PCRE2_SUBSTITUTE_EXTENDED, md, NULL, (PCRE2_SPTR)replacement,
+                            PCRE2_ZERO_TERMINATED, reinterpret_cast<PCRE2_UCHAR *>(output.data()), &outLen);
 
   pcre2_match_data_free(md);
   pcre2_code_free(re);
@@ -398,12 +381,9 @@ LangSlot ReSubN(LangModuleApi *api, LangSlot *args, int argc) {
   // Allocate generous buffer for substitution
   PCRE2_SIZE outLen = (strlen(text) * 10) + 32;
   std::vector<char> output(outLen + 1, '\0');
-  int rc = pcre2_substitute(
-      re, (PCRE2_SPTR)text, PCRE2_ZERO_TERMINATED, 0,
-      PCRE2_SUBSTITUTE_GLOBAL | PCRE2_SUBSTITUTE_EXTENDED,
-      md, NULL,
-      (PCRE2_SPTR)replacement, PCRE2_ZERO_TERMINATED,
-      reinterpret_cast<PCRE2_UCHAR *>(output.data()), &outLen);
+  int rc = pcre2_substitute(re, (PCRE2_SPTR)text, PCRE2_ZERO_TERMINATED, 0,
+                            PCRE2_SUBSTITUTE_GLOBAL | PCRE2_SUBSTITUTE_EXTENDED, md, NULL, (PCRE2_SPTR)replacement,
+                            PCRE2_ZERO_TERMINATED, reinterpret_cast<PCRE2_UCHAR *>(output.data()), &outLen);
 
   int subCount = rc;
 
@@ -439,8 +419,7 @@ LangSlot ReSplit(LangModuleApi *api, LangSlot *args, int argc) {
     pcre2_match_data *md = pcre2_match_data_create_from_pattern(re, NULL);
     if (md == nullptr) break;
 
-    int rc = pcre2_match(re, (PCRE2_SPTR)text, PCRE2_ZERO_TERMINATED,
-                          startOffset, 0, md, NULL);
+    int rc = pcre2_match(re, (PCRE2_SPTR)text, PCRE2_ZERO_TERMINATED, startOffset, 0, md, NULL);
 
     if (rc < 0) {
       pcre2_match_data_free(md);
@@ -545,7 +524,7 @@ LangSlot ReMatchGroups(LangModuleApi *api, LangSlot *args, int argc) {
   if (matchObj == nullptr) return MakeVoidResult();
 
   LangSlot countSlot = api->GetAttr(api, matchObj, "__gcount");
-  long gcount = (countSlot.type == LANG_SLOT_INT) ? countSlot.value.intVal : 0;
+  int64_t gcount = (countSlot.type == LANG_SLOT_INT) ? countSlot.value.intVal : 0;
 
   LangSlot resultList = api->MakeList(api);
 
@@ -618,15 +597,13 @@ LangSlot ReMatchSpan(LangModuleApi *api, LangSlot *args, int argc) {
 
 // ========== Compiled regex helper: extract pattern/flags from regex object ==========
 
-static bool GetRegexPatternAndFlags(LangModuleApi *api, void *regexObj,
-                                     const char **pattern, uint32_t *flags) {
+static bool GetRegexPatternAndFlags(LangModuleApi *api, void *regexObj, const char **pattern, uint32_t *flags) {
   LangSlot patternSlot = api->GetAttr(api, regexObj, "__pattern");
   if (patternSlot.type != LANG_SLOT_STRING) return false;
   *pattern = patternSlot.value.strVal;
 
   LangSlot flagsSlot = api->GetAttr(api, regexObj, "__flags");
-  *flags = (flagsSlot.type == LANG_SLOT_INT) ?
-           (uint32_t)flagsSlot.value.intVal : 0;
+  *flags = (flagsSlot.type == LANG_SLOT_INT) ? (uint32_t)flagsSlot.value.intVal : 0;
 
   return true;
 }
@@ -700,8 +677,7 @@ LangSlot ReRegexFindAll(LangModuleApi *api, LangSlot *args, int argc) {
     pcre2_match_data *md = pcre2_match_data_create_from_pattern(re, NULL);
     if (md == nullptr) break;
 
-    int rc = pcre2_match(re, (PCRE2_SPTR)text, PCRE2_ZERO_TERMINATED,
-                          startOffset, 0, md, NULL);
+    int rc = pcre2_match(re, (PCRE2_SPTR)text, PCRE2_ZERO_TERMINATED, startOffset, 0, md, NULL);
 
     if (rc < 0) {
       pcre2_match_data_free(md);
@@ -757,8 +733,7 @@ LangSlot ReRegexFindIter(LangModuleApi *api, LangSlot *args, int argc) {
     pcre2_match_data *md = pcre2_match_data_create_from_pattern(re, NULL);
     if (md == nullptr) break;
 
-    int rc = pcre2_match(re, (PCRE2_SPTR)text, PCRE2_ZERO_TERMINATED,
-                          startOffset, 0, md, NULL);
+    int rc = pcre2_match(re, (PCRE2_SPTR)text, PCRE2_ZERO_TERMINATED, startOffset, 0, md, NULL);
 
     if (rc < 0) {
       pcre2_match_data_free(md);
@@ -804,12 +779,9 @@ LangSlot ReRegexSub(LangModuleApi *api, LangSlot *args, int argc) {
   // Allocate generous buffer for substitution
   PCRE2_SIZE outLen = (strlen(text) * 10) + 32;
   std::vector<char> output(outLen + 1, '\0');
-  int rc = pcre2_substitute(
-      re, (PCRE2_SPTR)text, PCRE2_ZERO_TERMINATED, 0,
-      PCRE2_SUBSTITUTE_GLOBAL | PCRE2_SUBSTITUTE_EXTENDED,
-      md, NULL,
-      (PCRE2_SPTR)replacement, PCRE2_ZERO_TERMINATED,
-      reinterpret_cast<PCRE2_UCHAR *>(output.data()), &outLen);
+  int rc = pcre2_substitute(re, (PCRE2_SPTR)text, PCRE2_ZERO_TERMINATED, 0,
+                            PCRE2_SUBSTITUTE_GLOBAL | PCRE2_SUBSTITUTE_EXTENDED, md, NULL, (PCRE2_SPTR)replacement,
+                            PCRE2_ZERO_TERMINATED, reinterpret_cast<PCRE2_UCHAR *>(output.data()), &outLen);
 
   pcre2_match_data_free(md);
   pcre2_code_free(re);
@@ -840,8 +812,7 @@ LangSlot ReRegexSplit(LangModuleApi *api, LangSlot *args, int argc) {
     pcre2_match_data *md = pcre2_match_data_create_from_pattern(re, NULL);
     if (md == nullptr) break;
 
-    int rc = pcre2_match(re, (PCRE2_SPTR)text, PCRE2_ZERO_TERMINATED,
-                          startOffset, 0, md, NULL);
+    int rc = pcre2_match(re, (PCRE2_SPTR)text, PCRE2_ZERO_TERMINATED, startOffset, 0, md, NULL);
 
     if (rc < 0) {
       pcre2_match_data_free(md);

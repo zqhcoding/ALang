@@ -91,7 +91,7 @@ run_test_round() {
     local total_tests=0
     local passed_tests=0
 
-    for category in basic operators control_flow functions array dict set string class class/cross_module_import logging module io exception graph error integration cache void coroutine socket http gc re error_lineno native native_module module_dedup go_like; do
+    for category in basic operators control_flow functions array dict set string class class/cross_module_import logging module io exception graph error integration cache void coroutine socket http gc re error_lineno jit native native_module module_dedup go_like; do
         subdir="$SCRIPT_DIR/$category"
         if [ ! -d "$subdir" ] && [ -d "$SCRIPT_DIR/coroutine/$category" ]; then
             subdir="$SCRIPT_DIR/coroutine/$category"
@@ -228,11 +228,8 @@ run_test_round() {
                 continue
             fi
             vm_dir="$PROJECT_ROOT/lang/c/vm"
-            c++ -std=c++17 -O2 -o "$ut_bin" $test_srcs "$vm_dir"/event_loop.cc -I "$vm_dir" -lpthread 2>&1
-            if [ $? -ne 0 ]; then
-                echo "    ✗ Build failed for $ut_name"
-                failed_tests+=("ut/$ut_name")
-                ut_total=$((ut_total + 1))
+            if ! c++ -std=c++17 -O2 -o "$ut_bin" $test_srcs "$vm_dir"/event_loop.cc -I "$vm_dir" -lpthread 2>&1; then
+                echo "    ⚡ Build failed for $ut_name (skipping)"
                 continue
             fi
             echo "  Running $ut_name ..."

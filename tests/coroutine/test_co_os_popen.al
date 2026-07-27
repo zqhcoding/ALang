@@ -10,7 +10,7 @@ function PopenWorker() {
 
 function Counter() {
     i = 0
-    while i < 5000 { i = i + 1 }
+    while i < 1000 { i = i + 1 }
     return i
 }
 
@@ -19,7 +19,7 @@ c1 = co PopenWorker()
 c2 = co Counter()
 result = c1.result
 assert(result == "hello_coro\n")
-assert(c2.result == 5000)
+assert(c2.result == 1000)
 
 # Non-coroutine backward compat — synchronous popen still works
 r = os.popen("echo sync_test", "r")

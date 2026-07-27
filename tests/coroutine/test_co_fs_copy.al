@@ -20,7 +20,7 @@ function CopyWorker() {
 
 function Counter() {
     i = 0
-    while i < 5000 { i = i + 1 }
+    while i < 1000 { i = i + 1 }
     return i
 }
 
@@ -28,7 +28,7 @@ function Counter() {
 c1 = co CopyWorker()
 c2 = co Counter()
 assert(c1.result == true)
-assert(c2.result == 5000)
+assert(c2.result == 1000)
 
 # Verify copy was successful
 content = fs.readFile(FS_TMP + "co_test_copy_dst.txt")

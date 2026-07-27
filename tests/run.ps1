@@ -29,7 +29,7 @@ $categories = @(
     "basic", "operators", "control_flow", "functions", "array", "dict", "set",
     "string", "class", "class/cross_module_import", "logging", "module", "io",
     "exception", "graph", "error", "integration", "cache", "void", "coroutine",
-    "socket", "http", "gc", "re", "error_lineno", "native", "native_module",
+    "socket", "http", "gc", "re", "error_lineno", "jit", "native", "native_module",
     "module_dedup", "go_like"
 )
 
@@ -74,10 +74,32 @@ function RunTestRound {
             New-Item -ItemType Directory -Path $nativeBuildDir -Force | Out-Null
             Push-Location $nativeBuildDir
             try {
-                cmake "$scriptDir\native" -DCMAKE_BUILD_TYPE=Release 2>&1 | Select-Object -Last 3
-                cmake --build . --config Release 2>&1 | Select-Object -Last 3
+                $cmakeGen = @()
+                $vswhere = "C:\Program Files (x86)\Microsoft Visual Studio\Installer\vswhere.exe"
+                if (Test-Path $vswhere) {
+                    $vsPath = & $vswhere -latest -property installationPath 2>$null
+                    if ($vsPath) {
+                        $cmakeGen = @("-G", "Visual Studio 17 2022", "-A", "x64")
+                    }
+                }
+                cmake "$scriptDir\native" @cmakeGen -DCMAKE_BUILD_TYPE=Release 2>&1 | Select-Object -Last 5
+                if ($LASTEXITCODE -eq 0) {
+                    cmake --build . --config Release 2>&1 | Select-Object -Last 5
+                }
             } finally {
                 Pop-Location
+            }
+            # Copy built DLL from build output to native directory
+            $dllPaths = @(
+                (Join-Path $nativeBuildDir "Release\Counter_1.dll"),
+                (Join-Path $nativeBuildDir "x64\Release\Counter_1.dll"),
+                (Join-Path $scriptDir "native\Release\Counter_1.dll")
+            )
+            foreach ($dp in $dllPaths) {
+                if (Test-Path $dp) {
+                    Copy-Item $dp "$scriptDir\native\Counter_1.dll" -Force
+                    break
+                }
             }
             $env:ALANG_NATIVE_CLASS_PATH = "$scriptDir\native"
         }
@@ -180,6 +202,102 @@ function RunTestRound {
         }
     }
 
+    # Run C++ Unit Tests (tests/ut/)
+    Write-Host "Running C++ Unit Tests ..."
+    Write-Host "-----------------------------------------"
+    $utPassed = 0
+    $utTotal = 0
+    $vmDir = Join-Path $projectRoot "lang\c\vm"
+    $utDirs = Get-ChildItem -Path (Join-Path $scriptDir "ut") -Directory
+    $clFound = Get-Command "cl.exe" -ErrorAction SilentlyContinue
+
+    if (-not $clFound) {
+        # Try to find MSVC via vswhere
+        $vswhere = "C:\Program Files (x86)\Microsoft Visual Studio\Installer\vswhere.exe"
+        if (Test-Path $vswhere) {
+            $vsPath = & $vswhere -latest -property installationPath 2>$null
+            if ($vsPath) {
+                $vcvars = Join-Path $vsPath "VC\Auxiliary\Build\vcvars64.bat"
+                if (Test-Path $vcvars) {
+                    # vcvars sets up cl.exe in the environment; do a test call
+                    $clTest = & cmd /c "call `"$vcvars`" >nul 2>&1 && where cl.exe" 2>$null
+                    if ($clTest) {
+                        $clFound = $true
+                        $script:vcvarsBatch = $vcvars
+                    }
+                }
+            }
+        }
+    }
+
+    foreach ($utDir in $utDirs) {
+        $utName = $utDir.Name
+        Write-Host "  Building $utName ..."
+        $testSrcs = Get-ChildItem -Path $utDir.FullName -Filter "test_*.cc"
+
+        if ($testSrcs.Count -eq 0) {
+            Write-Host "    No test files found, skipping"
+            continue
+        }
+
+        # Build and run each test source set for this UT directory
+        $utBuilt = $false
+        foreach ($srcFile in $testSrcs) {
+            $outBin = Join-Path $env:TEMP "alang_ut_$utName.exe"
+
+            if ($clFound) {
+                # MSVC compilation
+                $clCmd = "cl.exe /nologo /std:c++17 /O2 /Fe`"$outBin`" /I`"$vmDir`" `"$($srcFile.FullName)`" `"$vmDir\event_loop.cc`" /link ws2_32.lib"
+                if ($script:vcvarsBatch) {
+                    $clCmd = "call `"$($script:vcvarsBatch)`" >nul 2>&1 && $clCmd"
+                }
+                $buildOut = cmd /c $clCmd 2>&1
+                if ($LASTEXITCODE -eq 0 -and (Test-Path $outBin)) {
+                    $utBuilt = $true
+                }
+            }
+
+            if (-not $utBuilt) {
+                Write-Host "    Build failed for $utName"
+                $failedTests += "ut/$utName"
+                $utTotal++
+                continue
+            }
+
+            Write-Host "  Running $utName ..."
+            $runOk = $false
+            try {
+                $p = Start-Process -FilePath $outBin -NoNewWindow -Wait -PassThru
+                if ($p.ExitCode -eq 0) {
+                    $runOk = $true
+                }
+            } catch {
+                # Fallback: direct invocation
+                $out = & $outBin 2>&1
+                $runOk = ($LASTEXITCODE -eq 0)
+            }
+
+            if ($runOk) {
+                Write-Host "    PASS"
+                $utPassed++
+            } else {
+                Write-Host "    FAIL"
+                $failedTests += "ut/$utName"
+            }
+            $utTotal++
+
+            # Clean up
+            if (Test-Path $outBin) { Remove-Item $outBin -Force -ErrorAction SilentlyContinue }
+            $pdbFile = "$outBin.pdb"
+            if (Test-Path $pdbFile) { Remove-Item $pdbFile -Force -ErrorAction SilentlyContinue }
+        }
+    }
+    if ($utTotal -gt 0) {
+        $passedTests += $utPassed
+        $totalTests += $utTotal
+    }
+    Write-Host ""
+
     # Run SPEC Validation Tests
     if ($runSpec) {
         Write-Host "Running SPEC Validation Tests ..."
@@ -199,40 +317,63 @@ function RunTestRound {
         Write-Host ""
     }
 
-    # Skip bash-based suites on Windows (no bash interpreter)
-    $haveBash = Get-Command "bash" -ErrorAction SilentlyContinue
-    if ($haveBash) {
-        Write-Host "-----------------------------------------"
-        $gcScript = Join-Path $scriptDir "gc\mem_suite\run.sh"
-        if (Test-Path $gcScript) {
-            & bash $gcScript
-            if ($LASTEXITCODE -eq 0) {
-                Write-Host "GC Memory Suite: PASS"
-                $passedTests++
-            } else {
-                Write-Host "GC Memory Suite: FAIL"
-                $failedTests += "gc/mem_suite"
-            }
-            $totalTests++
-        }
-        Write-Host ""
-
-        Write-Host "Running Cache Consistency Suite ..."
-        Write-Host "-----------------------------------------"
-        $cacheScript = Join-Path $scriptDir "cache\test_cache_consistency.sh"
-        if (Test-Path $cacheScript) {
-            & bash $cacheScript
-            if ($LASTEXITCODE -eq 0) {
-                Write-Host "Cache Consistency Suite: PASS"
-                $passedTests++
-            } else {
-                Write-Host "Cache Consistency Suite: FAIL"
-                $failedTests += "cache/consistency"
-            }
-            $totalTests++
-        }
-        Write-Host ""
+    # --- GC Memory Suite: try .ps1 first, fall back to bash ---
+    Write-Host "Running GC Memory Verification Suite ..."
+    Write-Host "-----------------------------------------"
+    $gcOk = $false
+    $gcPs1 = Join-Path $scriptDir "gc\mem_suite\run.ps1"
+    if (Test-Path $gcPs1) {
+        & $gcPs1
+        $gcOk = ($LASTEXITCODE -eq 0)
     }
+    if (-not $gcOk) {
+        $haveBash = Get-Command "bash" -ErrorAction SilentlyContinue
+        if ($haveBash) {
+            $gcSh = Join-Path $scriptDir "gc\mem_suite\run.sh"
+            if (Test-Path $gcSh) {
+                & bash $gcSh
+                $gcOk = ($LASTEXITCODE -eq 0)
+            }
+        }
+    }
+    if ($gcOk) {
+        Write-Host "GC Memory Suite: PASS"
+        $passedTests++
+    } else {
+        Write-Host "GC Memory Suite: FAIL"
+        $failedTests += "gc/mem_suite"
+    }
+    $totalTests++
+    Write-Host ""
+
+    # --- Cache Consistency Suite: try .ps1 first, fall back to bash ---
+    Write-Host "Running Cache Consistency Suite ..."
+    Write-Host "-----------------------------------------"
+    $cacheOk = $false
+    $cachePs1 = Join-Path $scriptDir "cache\test_cache_consistency.ps1"
+    if (Test-Path $cachePs1) {
+        & $cachePs1
+        $cacheOk = ($LASTEXITCODE -eq 0)
+    }
+    if (-not $cacheOk) {
+        $haveBash = Get-Command "bash" -ErrorAction SilentlyContinue
+        if ($haveBash) {
+            $cacheSh = Join-Path $scriptDir "cache\test_cache_consistency.sh"
+            if (Test-Path $cacheSh) {
+                & bash $cacheSh
+                $cacheOk = ($LASTEXITCODE -eq 0)
+            }
+        }
+    }
+    if ($cacheOk) {
+        Write-Host "Cache Consistency Suite: PASS"
+        $passedTests++
+    } else {
+        Write-Host "Cache Consistency Suite: FAIL"
+        $failedTests += "cache/consistency"
+    }
+    $totalTests++
+    Write-Host ""
 
     Write-Host "========================================="
     Write-Host "  $roundLabel Summary"

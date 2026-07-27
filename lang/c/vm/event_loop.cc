@@ -189,8 +189,7 @@ static int SetNonblockCloexec(int fd) {
 
 #if defined(_WIN32)
 static void WakeupEventLoop(EventLoop *loop) {
-  sendto(loop->wakeupFd, "", 1, 0,
-         (struct sockaddr *)&loop->wakeupAddr, sizeof(loop->wakeupAddr));
+  sendto(loop->wakeupFd, "", 1, 0, (struct sockaddr *)&loop->wakeupAddr, sizeof(loop->wakeupAddr));
 }
 #endif
 
@@ -242,24 +241,26 @@ EventLoop *NewEventLoop(void) {
     delete loop;
     return nullptr;
   }
-  if (SetNonblockCloexec(loop->stopPipe[0]) < 0 ||
-      SetNonblockCloexec(loop->stopPipe[1]) < 0) {
-    close(loop->stopPipe[0]); close(loop->stopPipe[1]);
+  if (SetNonblockCloexec(loop->stopPipe[0]) < 0 || SetNonblockCloexec(loop->stopPipe[1]) < 0) {
+    close(loop->stopPipe[0]);
+    close(loop->stopPipe[1]);
     close(loop->kqFd);
     delete loop;
     return nullptr;
   }
 
   if (pipe(loop->postPipe) < 0) {
-    close(loop->stopPipe[0]); close(loop->stopPipe[1]);
+    close(loop->stopPipe[0]);
+    close(loop->stopPipe[1]);
     close(loop->kqFd);
     delete loop;
     return nullptr;
   }
-  if (SetNonblockCloexec(loop->postPipe[0]) < 0 ||
-      SetNonblockCloexec(loop->postPipe[1]) < 0) {
-    close(loop->postPipe[0]); close(loop->postPipe[1]);
-    close(loop->stopPipe[0]); close(loop->stopPipe[1]);
+  if (SetNonblockCloexec(loop->postPipe[0]) < 0 || SetNonblockCloexec(loop->postPipe[1]) < 0) {
+    close(loop->postPipe[0]);
+    close(loop->postPipe[1]);
+    close(loop->stopPipe[0]);
+    close(loop->stopPipe[1]);
     close(loop->kqFd);
     delete loop;
     return nullptr;
@@ -269,8 +270,10 @@ EventLoop *NewEventLoop(void) {
   EV_SET(&changes[0], loop->stopPipe[0], EVFILT_READ, EV_ADD, 0, 0, nullptr);
   EV_SET(&changes[1], loop->postPipe[0], EVFILT_READ, EV_ADD, 0, 0, nullptr);
   if (kevent(loop->kqFd, changes, 2, nullptr, 0, nullptr) < 0) {
-    close(loop->postPipe[0]); close(loop->postPipe[1]);
-    close(loop->stopPipe[0]); close(loop->stopPipe[1]);
+    close(loop->postPipe[0]);
+    close(loop->postPipe[1]);
+    close(loop->stopPipe[0]);
+    close(loop->stopPipe[1]);
     close(loop->kqFd);
     delete loop;
     return nullptr;
@@ -336,8 +339,10 @@ void FreeEventLoop(EventLoop *loop) {
     kevent(loop->kqFd, &ev, 1, nullptr, 0, nullptr);
   }
   close(loop->kqFd);
-  close(loop->stopPipe[0]); close(loop->stopPipe[1]);
-  close(loop->postPipe[0]); close(loop->postPipe[1]);
+  close(loop->stopPipe[0]);
+  close(loop->stopPipe[1]);
+  close(loop->postPipe[0]);
+  close(loop->postPipe[1]);
 #elif defined(_WIN32)
   if (loop->wakeupFd != INVALID_SOCKET) {
     closesocket(loop->wakeupFd);
@@ -399,8 +404,8 @@ void RunEventLoop(EventLoop *loop) {
         uint64_t expirations;
         ssize_t n = read(timer->timerFd, &expirations, sizeof(expirations));
         if (n != (ssize_t)sizeof(expirations) && errno != EAGAIN) {
-          fprintf(stderr, "[EventLoop] RunEventLoop: read(timerFd=%d) expected %d bytes, got %d\n",
-                  timer->timerFd, (int)sizeof(expirations), (int)n);
+          fprintf(stderr, "[EventLoop] RunEventLoop: read(timerFd=%d) expected %d bytes, got %d\n", timer->timerFd,
+                  (int)sizeof(expirations), (int)n);
         }
         if (timer->callback != nullptr) {
           timer->callback(timer->ctx, timer->timerFd, 0);
@@ -408,10 +413,9 @@ void RunEventLoop(EventLoop *loop) {
         epoll_ctl(loop->epollFd, EPOLL_CTL_DEL, timer->timerFd, nullptr);
         close(timer->timerFd);
         loop->timers.remove_if([eventFd](const TimerEntry &t) { return t.timerFd == eventFd; });
-        loop->watchers.erase(
-          std::remove_if(loop->watchers.begin(), loop->watchers.end(),
-                         [eventFd](const WatchEntry &w) { return w.fd == eventFd; }),
-          loop->watchers.end());
+        loop->watchers.erase(std::remove_if(loop->watchers.begin(), loop->watchers.end(),
+                                            [eventFd](const WatchEntry &w) { return w.fd == eventFd; }),
+                             loop->watchers.end());
         continue;
       }
       WatchEntry *watcher = FindWatcher(loop, eventFd);
@@ -456,8 +460,7 @@ void RunEventLoop(EventLoop *loop) {
           if (timer->callback != nullptr) {
             timer->callback(timer->ctx, (int)ident, 0);
           }
-          loop->timers.remove_if(
-            [ident](const TimerEntry &t) { return t.timerId == ident; });
+          loop->timers.remove_if([ident](const TimerEntry &t) { return t.timerId == ident; });
         }
         continue;
       }
@@ -522,7 +525,7 @@ void RunEventLoop(EventLoop *loop) {
     }
 
     now = GetNowMs();
-    for (auto it = loop->timers.begin(); it != loop->timers.end(); ) {
+    for (auto it = loop->timers.begin(); it != loop->timers.end();) {
       if (!it->active) {
         it = loop->timers.erase(it);
         continue;
@@ -574,8 +577,8 @@ void StopEventLoop(EventLoop *loop) {
   uint64_t val = 1;
   ssize_t n = write(loop->stopFd, &val, sizeof(val));
   if (n != (ssize_t)sizeof(val)) {
-    fprintf(stderr, "[EventLoop] StopEventLoop: write(stopFd=%d) expected %d bytes, got %d\n",
-            loop->stopFd, (int)sizeof(val), (int)n);
+    fprintf(stderr, "[EventLoop] StopEventLoop: write(stopFd=%d) expected %d bytes, got %d\n", loop->stopFd,
+            (int)sizeof(val), (int)n);
   }
 #elif defined(__APPLE__)
   char c = 0;
@@ -651,8 +654,7 @@ void UnwatchFd(EventLoop *loop, int fd) {
 #endif
 
   loop->watchers.erase(
-    std::remove_if(loop->watchers.begin(), loop->watchers.end(),
-                   [fd](const WatchEntry &w) { return w.fd == fd; }),
+    std::remove_if(loop->watchers.begin(), loop->watchers.end(), [fd](const WatchEntry &w) { return w.fd == fd; }),
     loop->watchers.end());
 }
 
@@ -704,8 +706,7 @@ void *AddTimer(EventLoop *loop, uint32_t delayMs, EventCallback cb, void *ctx) {
 
   struct kevent ev;
   uint64_t timeoutNs = (uint64_t)delayMs * 1000000ULL;
-  EV_SET(&ev, timerId, EVFILT_TIMER, EV_ADD | EV_ONESHOT,
-         NOTE_NSECONDS, timeoutNs, nullptr);
+  EV_SET(&ev, timerId, EVFILT_TIMER, EV_ADD | EV_ONESHOT, NOTE_NSECONDS, timeoutNs, nullptr);
   if (kevent(loop->kqFd, &ev, 1, nullptr, 0, nullptr) < 0) {
     loop->timers.pop_back();
     return nullptr;
@@ -732,16 +733,14 @@ void DelTimer(EventLoop *loop, void *timerHandle) {
   close(tfd);
   loop->timers.remove_if([tfd](const TimerEntry &t) { return t.timerFd == tfd; });
   loop->watchers.erase(
-    std::remove_if(loop->watchers.begin(), loop->watchers.end(),
-                   [tfd](const WatchEntry &w) { return w.fd == tfd; }),
+    std::remove_if(loop->watchers.begin(), loop->watchers.end(), [tfd](const WatchEntry &w) { return w.fd == tfd; }),
     loop->watchers.end());
 #elif defined(__APPLE__)
   uintptr_t timerId = reinterpret_cast<uintptr_t>(timerHandle);
   struct kevent ev;
   EV_SET(&ev, timerId, EVFILT_TIMER, EV_DELETE, 0, 0, nullptr);
   kevent(loop->kqFd, &ev, 1, nullptr, 0, nullptr);
-  loop->timers.remove_if(
-    [timerId](const TimerEntry &t) { return t.timerId == timerId; });
+  loop->timers.remove_if([timerId](const TimerEntry &t) { return t.timerId == timerId; });
 #elif defined(_WIN32)
   uint64_t timerId = reinterpret_cast<uintptr_t>(timerHandle);
   for (auto &t : loop->timers) {
@@ -777,8 +776,8 @@ void PostCallback(EventLoop *loop, PostedCallback callback, void *ctx) {
   uint64_t val = 1;
   ssize_t n = write(loop->postFd, &val, sizeof(val));
   if (n != (ssize_t)sizeof(val)) {
-    fprintf(stderr, "[EventLoop] PostCallback: write(postFd=%d) expected %d bytes, got %d\n",
-            loop->postFd, (int)sizeof(val), (int)n);
+    fprintf(stderr, "[EventLoop] PostCallback: write(postFd=%d) expected %d bytes, got %d\n", loop->postFd,
+            (int)sizeof(val), (int)n);
   }
 #elif defined(__APPLE__)
   char c = 0;
@@ -845,4 +844,65 @@ void LangEventLoopProcessPosts(lang::EventLoop *loop) {
     return;
   }
   ProcessPostedCallbacks(loop);
+}
+
+void LangEventLoopFireExpiredTimers(lang::EventLoop *loop) {
+  if (loop == nullptr) {
+    return;
+  }
+#ifdef __linux__
+  for (auto it = loop->timers.begin(); it != loop->timers.end();) {
+    uint64_t expirations = 0;
+    ssize_t n = read(it->timerFd, &expirations, sizeof(expirations));
+    if (n == sizeof(expirations) && expirations > 0) {
+      if (it->callback != nullptr) {
+        it->callback(it->ctx, it->timerFd, 0);
+      }
+      epoll_ctl(loop->epollFd, EPOLL_CTL_DEL, it->timerFd, nullptr);
+      close(it->timerFd);
+      int fd = it->timerFd;
+      loop->watchers.erase(
+        std::remove_if(loop->watchers.begin(), loop->watchers.end(), [fd](const lang::WatchEntry &w) { return w.fd == fd; }),
+        loop->watchers.end());
+      it = loop->timers.erase(it);
+    } else {
+      ++it;
+    }
+  }
+#elif defined(__APPLE__)
+  struct kevent events[64];
+  struct timespec zero = {0, 0};
+  int n = kevent(loop->kqFd, nullptr, 0, events, 64, &zero);
+  for (int i = 0; i < n; i++) {
+    if (events[i].filter == EVFILT_TIMER) {
+      uintptr_t ident = events[i].ident;
+      TimerEntry *timer = FindTimerById(loop, ident);
+      if (timer != nullptr) {
+        if (timer->callback != nullptr) {
+          timer->callback(timer->ctx, (int)ident, 0);
+        }
+        loop->timers.remove_if([ident](const TimerEntry &t) { return t.timerId == ident; });
+      }
+    }
+  }
+#elif defined(_WIN32)
+  LARGE_INTEGER freq, cnt;
+  QueryPerformanceFrequency(&freq);
+  QueryPerformanceCounter(&cnt);
+  uint64_t now = (uint64_t)(cnt.QuadPart * 1000ULL / freq.QuadPart);
+  for (auto it = loop->timers.begin(); it != loop->timers.end();) {
+    if (!it->active) {
+      it = loop->timers.erase(it);
+      continue;
+    }
+    if (it->expireTimeMs <= now) {
+      if (it->callback != nullptr) {
+        it->callback(it->ctx, 0, 0);
+      }
+      it = loop->timers.erase(it);
+      continue;
+    }
+    ++it;
+  }
+#endif
 }

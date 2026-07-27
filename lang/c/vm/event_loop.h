@@ -93,6 +93,10 @@ LANG_EV_API void LangEventLoopSetDefault(lang::EventLoop *loop);
 // Safe to call at any time — reads postFd eventfd and executes the posted queue.
 LANG_EV_API void LangEventLoopProcessPosts(lang::EventLoop *loop);
 
+// Non-blocking: fire any expired software timers.
+// Safe to call at any time — does not block or poll for I/O.
+LANG_EV_API void LangEventLoopFireExpiredTimers(lang::EventLoop *loop);
+
 #ifdef __cplusplus
 }
 #endif

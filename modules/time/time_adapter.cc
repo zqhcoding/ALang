@@ -17,7 +17,7 @@ LangSlot TimeTime(LangModuleApi *api, LangSlot *args, int argc) {
 LangSlot TimeTimeMs(LangModuleApi *api, LangSlot *args, int argc) {
   auto now = std::chrono::system_clock::now();
   auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count();
-  return api->MakeInt(static_cast<long>(ms));
+  return api->MakeInt(static_cast<long long>(ms));
 }
 
 LangSlot TimeTimeNs(LangModuleApi *api, LangSlot *args, int argc) {
@@ -80,20 +80,22 @@ LangSlot TimeSleep(LangModuleApi *api, LangSlot *args, int argc) {
 
   // Standalone mode: submit sleep_for to thread pool
   BlockingWorkQueue::Instance().Submit({
-    .func = [](void *c) {
-      auto *tc = (TimeAsyncContext *)c;
-      std::this_thread::sleep_for(std::chrono::milliseconds(tc->delayMs));
-    },
+    .func =
+      [](void *c) {
+        auto *tc = (TimeAsyncContext *)c;
+        std::this_thread::sleep_for(std::chrono::milliseconds(tc->delayMs));
+      },
     .ctx = ctx,
-    .onComplete = [](void *c) {
-      CoroCompletionHub::Instance().PostCompletion(
-        [](void *c2) {
-          auto *tc = (TimeAsyncContext *)c2;
-          auto *api = (LangModuleApi *)tc->alangApi;
-          api->CoroUnblock(api, tc->alangCoro, tc);
-        },
-        c);
-    },
+    .onComplete =
+      [](void *c) {
+        CoroCompletionHub::Instance().PostCompletion(
+          [](void *c2) {
+            auto *tc = (TimeAsyncContext *)c2;
+            auto *api = (LangModuleApi *)tc->alangApi;
+            api->CoroUnblock(api, tc->alangCoro, tc);
+          },
+          c);
+      },
   });
 
   api->CoroBlock(api, ctx);
