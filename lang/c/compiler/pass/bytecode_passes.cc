@@ -292,26 +292,32 @@ PassResult ArithLocalFusionPass::RunOnCode(PassContext *context, size_t codeInde
   for (size_t i = 0; i < insts.size();) {
     const auto newStart = rewritten.size();
     // Pattern: LoadLocal a + LoadLocal b + Binary{Add,Sub,Mul,Div} + StoreLocal a
-    if (i + 3 < insts.size() && insts[i].inst == Inst_LoadLocal &&
-        insts[i + 1].inst == Inst_LoadLocal &&
-        IsBinaryArithmeticInst(insts[i + 2].inst) &&
-        insts[i + 3].inst == Inst_StoreLocal &&
-        insts[i].offset == insts[i + 3].offset &&
-        insts[i].offset <= 0xFFFF && insts[i + 1].offset <= 0xFFFF) {
+    if (i + 3 < insts.size() && insts[i].inst == Inst_LoadLocal && insts[i + 1].inst == Inst_LoadLocal &&
+        IsBinaryArithmeticInst(insts[i + 2].inst) && insts[i + 3].inst == Inst_StoreLocal &&
+        insts[i].offset == insts[i + 3].offset && insts[i].offset <= 0xFFFF && insts[i + 1].offset <= 0xFFFF) {
       Inst fusedInst;
       switch (insts[i + 2].inst) {
-        case Inst_BinaryAdd: fusedInst = Inst_ArithAddLocal; break;
-        case Inst_BinarySub: fusedInst = Inst_ArithSubLocal; break;
-        case Inst_BinaryMul: fusedInst = Inst_ArithMulLocal; break;
-        case Inst_BinaryDiv: fusedInst = Inst_ArithDivLocal; break;
-        default: fusedInst = Inst_End; break;
+        case Inst_BinaryAdd:
+          fusedInst = Inst_ArithAddLocal;
+          break;
+        case Inst_BinarySub:
+          fusedInst = Inst_ArithSubLocal;
+          break;
+        case Inst_BinaryMul:
+          fusedInst = Inst_ArithMulLocal;
+          break;
+        case Inst_BinaryDiv:
+          fusedInst = Inst_ArithDivLocal;
+          break;
+        default:
+          fusedInst = Inst_End;
+          break;
       }
-      rewritten.emplace_back(InstCall{
-        .inst = fusedInst,
-        .offset = (insts[i].offset << 16) | insts[i + 1].offset,
-        .lineno = insts[i + 3].lineno,
-        .colStart = insts[i + 3].colStart,
-        .colLen = insts[i + 3].colLen});
+      rewritten.emplace_back(InstCall{.inst = fusedInst,
+                                      .offset = (insts[i].offset << 16) | insts[i + 1].offset,
+                                      .lineno = insts[i + 3].lineno,
+                                      .colStart = insts[i + 3].colStart,
+                                      .colLen = insts[i + 3].colLen});
       MarkConsumedBoundaries(&boundaryMap, i, 4, newStart, rewritten.size());
       i += 4;
       changed = true;
@@ -340,13 +346,10 @@ PassResult ArithAugLocalFusionPass::RunOnCode(PassContext *context, size_t codeI
   for (size_t i = 0; i < insts.size();) {
     const auto newStart = rewritten.size();
     // Pattern: LoadLocal a + LoadConst c + Binary{Sub,Mul,Div} + StoreLocal a
-    if (i + 3 < insts.size() && insts[i].inst == Inst_LoadLocal &&
-        insts[i + 1].inst == Inst_LoadConst &&
-        IsBinaryArithmeticInst(insts[i + 2].inst) &&
-        insts[i + 2].inst != Inst_BinaryAdd &&
-        insts[i + 3].inst == Inst_StoreLocal &&
-        insts[i].offset == insts[i + 3].offset &&
-        insts[i].offset <= 0xFFFF && insts[i + 1].offset <= 0xFFFF) {
+    if (i + 3 < insts.size() && insts[i].inst == Inst_LoadLocal && insts[i + 1].inst == Inst_LoadConst &&
+        IsBinaryArithmeticInst(insts[i + 2].inst) && insts[i + 2].inst != Inst_BinaryAdd &&
+        insts[i + 3].inst == Inst_StoreLocal && insts[i].offset == insts[i + 3].offset && insts[i].offset <= 0xFFFF &&
+        insts[i + 1].offset <= 0xFFFF) {
       const auto localIndex = insts[i].offset;
       const auto constIndex = insts[i + 1].offset;
       Inst fusedInst;
@@ -376,12 +379,11 @@ PassResult ArithAugLocalFusionPass::RunOnCode(PassContext *context, size_t codeI
           fusedInst = Inst_End;
           break;
       }
-      rewritten.emplace_back(InstCall{
-        .inst = fusedInst,
-        .offset = (localIndex << 16) | constIndex,
-        .lineno = insts[i + 3].lineno,
-        .colStart = insts[i + 3].colStart,
-        .colLen = insts[i + 3].colLen});
+      rewritten.emplace_back(InstCall{.inst = fusedInst,
+                                      .offset = (localIndex << 16) | constIndex,
+                                      .lineno = insts[i + 3].lineno,
+                                      .colStart = insts[i + 3].colStart,
+                                      .colLen = insts[i + 3].colLen});
       MarkConsumedBoundaries(&boundaryMap, i, 4, newStart, rewritten.size());
       i += 4;
       changed = true;
@@ -409,16 +411,13 @@ PassResult CompareLocalLocalFusionPass::RunOnCode(PassContext *context, size_t c
   rewritten.reserve(insts.size());
   for (size_t i = 0; i < insts.size();) {
     const auto newStart = rewritten.size();
-    if (i + 3 < insts.size() && insts[i].inst == Inst_LoadLocal &&
-        insts[i + 1].inst == Inst_LoadLocal &&
-        insts[i + 2].inst == Inst_Compare &&
-        insts[i + 3].inst == Inst_JumpFalse &&
-        insts[i].offset <= 0xFFFF && insts[i + 1].offset <= 0xFFFF &&
-        insts[i + 3].offset <= 0xFFFFFF) {
+    if (i + 3 < insts.size() && insts[i].inst == Inst_LoadLocal && insts[i + 1].inst == Inst_LoadLocal &&
+        insts[i + 2].inst == Inst_Compare && insts[i + 3].inst == Inst_JumpFalse && insts[i].offset <= 0xFFFF &&
+        insts[i + 1].offset <= 0xFFFF && insts[i + 3].offset <= 0xFFFFFF) {
       auto fused = insts[i + 3];
       fused.inst = Inst_CompareLocalLocalJumpFalse;
-      fused.offset = (insts[i + 2].offset << 56) | (insts[i].offset << 40) |
-                     (insts[i + 1].offset << 24) | insts[i + 3].offset;
+      fused.offset =
+        (insts[i + 2].offset << 56) | (insts[i].offset << 40) | (insts[i + 1].offset << 24) | insts[i + 3].offset;
       rewritten.emplace_back(fused);
       MarkConsumedBoundaries(&boundaryMap, i, 4, newStart, rewritten.size());
       i += 4;
@@ -446,8 +445,7 @@ PassResult TailCallOptimizationPass::RunOnCode(PassContext *context, size_t code
   rewritten.reserve(insts.size());
   for (size_t i = 0; i < insts.size();) {
     const auto newStart = rewritten.size();
-    if (i + 1 < insts.size() && insts[i].inst == Inst_CallDirect &&
-        insts[i + 1].inst == Inst_ReturnVal) {
+    if (i + 1 < insts.size() && insts[i].inst == Inst_CallDirect && insts[i + 1].inst == Inst_ReturnVal) {
       const auto packed = static_cast<uint64_t>(insts[i].offset);
       const auto targetCodeIndex = static_cast<size_t>(packed >> 32);
       if (targetCodeIndex == codeIndex) {
@@ -565,11 +563,20 @@ PassResult TypeSpecializeBinaryPass::RunOnCode(PassContext *context, size_t code
         popOne();
         if (lhsInt && rhsInt) {
           switch (inst.inst) {
-            case Inst_BinaryAdd: inst.inst = Inst_BinaryAddInt; break;
-            case Inst_BinarySub: inst.inst = Inst_BinarySubInt; break;
-            case Inst_BinaryMul: inst.inst = Inst_BinaryMulInt; break;
-            case Inst_BinaryMod: inst.inst = Inst_BinaryModInt; break;
-            default: break;
+            case Inst_BinaryAdd:
+              inst.inst = Inst_BinaryAddInt;
+              break;
+            case Inst_BinarySub:
+              inst.inst = Inst_BinarySubInt;
+              break;
+            case Inst_BinaryMul:
+              inst.inst = Inst_BinaryMulInt;
+              break;
+            case Inst_BinaryMod:
+              inst.inst = Inst_BinaryModInt;
+              break;
+            default:
+              break;
           }
           changed = true;
         }
@@ -670,6 +677,193 @@ PassResult TypeSpecializeBinaryPass::RunOnCode(PassContext *context, size_t code
   }
 
   return {.changed = changed, .preservedAnalyses = changed ? PreservedAnalyses::None() : PreservedAnalyses::All()};
+}
+
+// ——— CallMethodImmFusionPass ———
+// Fuses LoadLocal + CallMethodImm into LoadLocalCallMethodImm.
+// The LoadLocal pushes the `this` object; CallMethodImm pops it.
+// Fusing reads `this` directly from LocalVars, eliminating 1 EmplaceBack
+// (with GcRef for refcounted types) + 1 PopBack + 1 dispatch cycle.
+//
+// Two patterns:
+// 1. Simple (argsSize==0): LoadLocal(X) immediately before CallMethodImm(Y, 0)
+// 2. Complex (argsSize>0): LoadLocal(X) followed by arg-pushing instructions,
+//    then CallMethodImm(Y, N). Uses stack-effect backtracking to find LoadLocal.
+static int StackEffectOf(Inst inst) {
+  switch (inst) {
+    case Inst_LoadLocal:
+    case Inst_LoadConst:
+    case Inst_LoadName:
+    case Inst_LoadGlobal:
+    case Inst_LoadUpvalue:
+    case Inst_LoadIntrin:
+    case Inst_LoadOps:
+    case Inst_DupTop: {
+      return +1;
+    }
+    case Inst_StoreLocal:
+    case Inst_StoreLocalFast:
+    case Inst_StoreGlobal:
+    case Inst_StoreUpvalue:
+    case Inst_PopTop: {
+      return -1;
+    }
+    case Inst_BinaryAdd:
+    case Inst_BinarySub:
+    case Inst_BinaryMul:
+    case Inst_BinaryDiv:
+    case Inst_BinaryMod:
+    case Inst_BinaryBitwiseAnd:
+    case Inst_BinaryBitwiseOr:
+    case Inst_BinaryBitwiseXor:
+    case Inst_BinaryShiftLeft:
+    case Inst_BinaryShiftRight:
+    case Inst_BinaryAddInt:
+    case Inst_BinarySubInt:
+    case Inst_BinaryMulInt:
+    case Inst_BinaryModInt:
+    case Inst_Compare:
+    case Inst_LoadSubscript: {
+      return -1;
+    }
+    case Inst_BinaryAddConst:
+    case Inst_BinarySubConst:
+    case Inst_BinaryMulConst:
+    case Inst_BinaryDivConst:
+    case Inst_BinaryMulConstInt:
+    case Inst_BinaryDivConstInt:
+    case Inst_UnaryMinus:
+    case Inst_UnaryNot:
+    case Inst_UnaryTilde:
+    case Inst_LoadAttr:
+    case Inst_LoadAttrImm:
+    case Inst_TypeCheck: {
+      return 0;
+    }
+    case Inst_StoreAttr:
+    case Inst_StoreAttrImm:
+    case Inst_StoreSubscript: {
+      return -2;
+    }
+    default: {
+      return 999;  // Unknown — abort backtracking
+    }
+  }
+}
+
+PassResult CallMethodImmFusionPass::RunOnCode(PassContext *context, size_t codeIndex, Code *code) {
+  (void)context;
+  (void)codeIndex;
+  bool changed = false;
+  auto &insts = code->insts;
+  std::vector<size_t> boundaryMap(insts.size() + 1, 0);
+  std::vector<InstCall> rewritten;
+  rewritten.reserve(insts.size());
+
+  // Two-pass approach:
+  // Pass 1: identify fusion candidates (pre-scan, no rewriting).
+  //   {j, i}: LoadLocal at j, CallMethodImm at i; j through i are consumed.
+  // Pass 2: build rewritten, skipping LoadLocal(j) and CallMethodImm(i)
+  //   for each fusion, and inserting LoadLocalCallMethodImm in place of CallMethodImm.
+
+  struct Fusion {
+    size_t j;  // original index of LoadLocal(obj)
+    size_t i;  // original index of CallMethodImm(Y, N)
+    size_t argsSize;
+    size_t localOffset;
+    size_t methodNameIdx;
+  };
+  std::vector<Fusion> fusions;
+
+  for (size_t i = 0; i < insts.size(); ++i) {
+    if (insts[i].inst != Inst_CallMethodImm) continue;
+
+    auto argsSize = static_cast<size_t>(insts[i].offset) >> 24;
+    auto methodNameIdx = static_cast<size_t>(insts[i].offset) & 0xFFFFFF;
+
+    int depth = static_cast<int>(argsSize) + 1;
+    size_t j = i;
+    while (j > 0 && depth > 0) {
+      --j;
+      int effect = StackEffectOf(insts[j].inst);
+      if (effect >= 999) {
+        depth = -1;  // Unknown instruction — abort
+        break;
+      }
+      // If depth is 1 before this instruction, it operates on the `this` value.
+      // Only LoadLocal is allowed (it pushes the original `this`).
+      // Any other instruction modifies/consumes `this`, making fusion invalid.
+      if (depth == 1 && insts[j].inst != Inst_LoadLocal) {
+        depth = -1;
+        break;
+      }
+      depth -= effect;
+    }
+    if (depth == 0 && j < i && insts[j].inst == Inst_LoadLocal) {
+      auto localOffset = static_cast<size_t>(insts[j].offset);
+      if (localOffset <= 0xFFFF) {
+        fusions.push_back({j, i, argsSize, localOffset, methodNameIdx});
+      }
+    }
+  }
+
+  if (fusions.empty()) {
+    return {.changed = false, .preservedAnalyses = PreservedAnalyses::All()};
+  }
+
+  // Pass 2: build rewritten.
+  size_t fusionIdx = 0;
+  for (size_t i = 0; i < insts.size();) {
+    const auto newStart = rewritten.size();
+
+    // Check if this position is the LoadLocal of a fusion
+    if (fusionIdx < fusions.size() && i == fusions[fusionIdx].j) {
+      const auto &f = fusions[fusionIdx];
+
+      // Copy arg-pushing instructions (j+1 .. i-1)
+      for (size_t k = f.j + 1; k < f.i; ++k) {
+        rewritten.emplace_back(insts[k]);
+        MarkConsumedBoundaries(&boundaryMap, k, 1, rewritten.size() - 1, rewritten.size());
+      }
+
+      // Emit fused instruction
+      InstCall fused = insts[f.i];
+      fused.inst = Inst_LoadLocalCallMethodImm;
+      fused.offset = (static_cast<ssize_t>(f.argsSize) << 40) | (static_cast<ssize_t>(f.localOffset) << 24) |
+                     static_cast<ssize_t>(f.methodNameIdx);
+      rewritten.emplace_back(fused);
+      MarkConsumedBoundaries(&boundaryMap, f.j, f.i - f.j + 1, newStart, rewritten.size());
+
+      i = f.i + 1;
+      ++fusionIdx;
+      changed = true;
+      continue;
+    }
+
+    // Check if this position is inside a fusion range (skip args already copied)
+    if (fusionIdx > 0 && i > fusions[fusionIdx - 1].j && i < fusions[fusionIdx - 1].i) {
+      // Already copied in the fusion loop above — skip
+      MarkConsumedBoundaries(&boundaryMap, i, 1, rewritten.size(), rewritten.size());
+      ++i;
+      continue;
+    }
+
+    // Check if this position is the CallMethodImm of a fusion (already fused)
+    if (fusionIdx > 0 && i == fusions[fusionIdx - 1].i) {
+      MarkConsumedBoundaries(&boundaryMap, i, 1, rewritten.size(), rewritten.size());
+      ++i;
+      continue;
+    }
+
+    rewritten.emplace_back(insts[i]);
+    MarkConsumedBoundaries(&boundaryMap, i, 1, newStart, rewritten.size());
+    ++i;
+  }
+
+  boundaryMap[insts.size()] = rewritten.size();
+  RemapInstructionTargets(&rewritten, boundaryMap);
+  insts.swap(rewritten);
+  return {.changed = changed, .preservedAnalyses = PreservedAnalyses::All()};
 }
 
 }  // namespace pass

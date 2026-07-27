@@ -575,6 +575,7 @@ void BytecodeCache::Dump(const std::vector<Code> &codes, const std::string &modu
         case Inst_TailCallSelf:                // offset = argc
         case Inst_StoreLocalFast:              // offset = local index
         case Inst_CallMethodImm:               // offset packs (argCount << 24) | constIdx
+        case Inst_LoadLocalCallMethodImm:      // offset packs (argCount << 40) | (localOffset << 24) | constIdx
         case Inst_LoadAttrImm:                 // offset = flat attr index
         case Inst_StoreAttrImm:                // offset = flat attr index
           hasParam = true;
@@ -890,6 +891,16 @@ void BytecodeCache::Dump(const std::vector<Code> &codes, const std::string &modu
           const auto argCount = static_cast<size_t>(inst.offset) >> 24;
           const auto constIdx = static_cast<size_t>(inst.offset) & 0xFFFFFF;
           std::cout << "argc=" << argCount << " const=" << constIdx;
+          if (constIdx < code.constants.size()) {
+            std::cout << " (" << code.constants[constIdx].value.str << ')';
+          }
+          break;
+        }
+        case Inst_LoadLocalCallMethodImm: {
+          const auto argCount = static_cast<size_t>(inst.offset) >> 40;
+          const auto localIdx = static_cast<size_t>(inst.offset >> 24) & 0xFFFF;
+          const auto constIdx = static_cast<size_t>(inst.offset) & 0xFFFFFF;
+          std::cout << "local=" << localIdx << " argc=" << argCount << " const=" << constIdx;
           if (constIdx < code.constants.size()) {
             std::cout << " (" << code.constants[constIdx].value.str << ')';
           }

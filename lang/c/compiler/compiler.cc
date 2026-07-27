@@ -162,6 +162,7 @@ void Compiler::BuildDefaultPassPipeline(pass::PassManager *pm) {
   pm->AddCodePass(std::make_unique<pass::StoreLocalFastPass>());
   pm->AddCodePass(std::make_unique<pass::AttrImmFusionPass>());
   pm->AddCodePass(std::make_unique<pass::TypeSpecializeBinaryPass>());
+  pm->AddCodePass(std::make_unique<pass::CallMethodImmFusionPass>());
 }
 
 bool Compiler::CompileModule(StmtConstPtr stmt) {

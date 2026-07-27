@@ -51,3 +51,4 @@ INSTRUCTION(BinaryMulInt)      // Type-specialized int*int mul. Type guard, fall
 INSTRUCTION(BinaryModInt)      // Type-specialized int%int mod. Type guard, fallback to BinaryMod on mismatch.
 INSTRUCTION(BinaryMulConstInt) // Type-specialized int*const-int mul. Fallback to BinaryMulConst on mismatch.
 INSTRUCTION(BinaryDivConstInt) // Type-specialized int/const-int div. Fallback to BinaryDivConst on mismatch.
+INSTRUCTION(LoadLocalCallMethodImm) // LoadLocal + CallMethodImm fused. offset = (argCount << 40) | (localOffset << 24) | constIdx. Reads `this` from LocalVars directly, no stack push/pop.

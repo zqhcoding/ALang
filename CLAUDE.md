@@ -664,11 +664,63 @@ The benchmark script supports **combinable flags** that independently control wh
 ### Machine 2: Intel Core i7-8565U (deepin)
 
 **Environment:** Intel Core i7-8565U (4C/8T, 1.80GHz, max 4.60GHz), 15Gi RAM, Linux, Kernel 6.6.84-amd64-desktop-hwe
-**Date:** 2026-07-26 | **Binary:** output/bin/al
+**Date:** 2026-07-27 | **Binary:** output/bin/al
 
 | Benchmark | C(ms) | AL(ms) | AL/C |
 |-----------|-------|--------|------|
-
+| arithmetic/heavy | 4 | 79 | 19.75x |
+| arithmetic/loop | 4 | 12 | 3.00x |
+| builtin/conv_int_str | 88 | 368 | 4.18x |
+| builtin/len_attr | 4 | 337 | 84.25x |
+| builtin/range_iter | 4 | 72 | 18.00x |
+| builtin/type_call | 5 | 746 | 149.20x |
+| datastruct/dict_get_set | 371 | 4105 | 11.06x |
+| datastruct/list_append_pop | 12 | 3902 | 325.16x |
+| datastruct/list_index | 4 | 177 | 44.25x |
+| datastruct/set_member | 28 | 1822 | 65.07x |
+| exception/throw_propagate | 4 | 672 | 168.00x |
+| exception/try_catch_hot | 5 | 458 | 91.60x |
+| format/fstr_interpolate | 19 | 520 | 27.36x |
+| func/closure_capture | 4 | 664 | 166.00x |
+| func/default_args | 4 | 311 | 77.75x |
+| func/kw_args | 4 | 400 | 100.00x |
+| func/recursive_local | 14 | 1933 | 138.07x |
+| gc/gc_pause | 4 | 262 | 65.50x |
+| gc/gc_throughput | 4 | 869 | 217.25x |
+| loop/for_array_sum | 5 | 488 | 97.60x |
+| loop/for_range_n | 4 | 6 | 1.50x |
+| loop/while_simple | 5 | 352 | 70.40x |
+| micro/binop_float | 6 | 333 | 55.50x |
+| micro/binop_int | 6 | 477 | 79.50x |
+| micro/cmp_jump | 6 | 280 | 46.66x |
+| micro/len_call | 4 | 271 | 67.75x |
+| micro/local_load_store | 5 | 22 | 4.40x |
+| micro/str_subscript | 6 | 227 | 37.83x |
+| micro/str_truth | 4 | 112 | 28.00x |
+| module/import_cache_hit | 3 | 1028 | 342.66x |
+| oop/class_instantiate | 4 | 2208 | 552.00x |
+| oop/inherit_call | 3 | 672 | 224.00x |
+| oop/method_dispatch | 4 | 1182 | 295.50x |
+| oop/mro_call | 4 | 864 | 216.00x |
+| recursion/deep | 6 | 247 | 41.16x |
+| recursion/fibonacci | 7 | 12 | 1.71x |
+| recursion/mutual | 4 | 74 | 18.50x |
+| slice/multi_assign | 4 | 1200 | 300.00x |
+| slice/slice_copy | 4 | 1277 | 319.25x |
+| slice/slice_step | 21 | 488 | 23.23x |
+| string/char_at | 31 | 4553 | 146.87x |
+| string/concat | 4 | 9 | 2.25x |
+| string/find | 4 | 10 | 2.50x |
+| string/repeat | 4 | 15 | 3.75x |
+| string/replace | 9 | 15 | 1.66x |
+| string/reverse | 6 | 11 | 1.83x |
+| string/slice | 8 | 18 | 2.25x |
+| string/split | 8 | 18 | 2.25x |
+| string/starts_ends | 9 | 1012 | 112.44x |
+| string/trim_count | 54 | 1306 | 24.18x |
+| string/upper | 4 | 10 | 2.50x |
+| type_annot/annot_check | 4 | 313 | 78.25x |
+| type_annot/parametric_type | 4 | 2308 | 577.00x |
 
 ---
 
@@ -680,9 +732,6 @@ The benchmark script supports **combinable flags** that independently control wh
 **Known failures:**
 - `gc/mem_suite` → `stress_heavy`: FAIL_LEAK (Memory growing steadily, sometimes passes) — fluctuates
 
-## Temp Directory Policy
-
-- `/tmp/opencode` is pre-approved for external directory access. The agent may freely use `/tmp` (or `/tmp/opencode`) for temporary files, build artifacts, and intermediate data without requesting user permission.| arithmetic/heavy | 4 | 84 | 21.00x |
 | arithmetic/loop | 4 | 14 | 3.50x |
 | builtin/conv_int_str | 83 | 395 | 4.75x |
 | builtin/len_attr | 4 | 349 | 87.25x |

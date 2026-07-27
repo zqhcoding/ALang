@@ -111,6 +111,14 @@ class TypeSpecializeBinaryPass : public CodePass {
   PassResult RunOnCode(PassContext *context, size_t codeIndex, compiler::Code *code) override;
 };
 
+class CallMethodImmFusionPass : public CodePass {
+ public:
+  const char *Name() const override { return "CallMethodImmFusionPass"; }
+
+ protected:
+  PassResult RunOnCode(PassContext *context, size_t codeIndex, compiler::Code *code) override;
+};
+
 }  // namespace pass
 }  // namespace compiler
 }  // namespace lang

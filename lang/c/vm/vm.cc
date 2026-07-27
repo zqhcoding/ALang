@@ -8702,6 +8702,103 @@ callmethodimm_fallback:
   }
 }
 
+// LoadLocalCallMethodImm: fused LoadLocal + CallMethodImm.
+// Reads `this` directly from LocalVars, no stack push/pop for the object.
+// offset = (argCount << 40) | (localOffset << 24) | constIdx
+// Stack: [args...] (object is read from LocalVars[localOffset])
+void VM::InstLoadLocalCallMethodImm(ssize_t offset) {
+  size_t argsSize = static_cast<size_t>(offset) >> 40;
+  size_t localOffset = static_cast<size_t>(offset >> 24) & 0xFFFF;
+  size_t methodNameIdx = static_cast<size_t>(offset) & 0xFFFFFF;
+
+  if (localOffset >= LocalVars().size()) {
+    throw RuntimeError("error: LoadLocalCallMethodImm local index out of bounds", GetCurrentFileName(),
+                       GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+  if (CurrentStack().Size() < argsSize) {
+    throw RuntimeError("error: not enough slots for LoadLocalCallMethodImm", GetCurrentFileName(), GetCurrentLineno(),
+                       GetCurrentColStart(), GetCurrentColLen());
+  }
+
+  Slot &objSlot = LocalVars()[localOffset];
+
+  // String method dispatch
+  if (objSlot.Type() == SlotString) {
+    // Insert obj before args on stack (CallMethodImm expects [obj, args...])
+    // Copy objSlot to stack (don't move — objSlot is a reference to LocalVars)
+    CurrentStack().Insert(CurrentStack().end() - static_cast<ssize_t>(argsSize), Slot(objSlot));
+    InstCallMethodImm(static_cast<ssize_t>((argsSize << 24) | methodNameIdx));
+    return;
+  }
+
+  if (objSlot.Type() == SlotObject) {
+    Object *obj = static_cast<Object *>(objSlot.GetPtr());
+
+    // Built-in container method dispatch (same fast paths as InstCallMethodImm)
+    if (obj->arrayData != nullptr || obj->dictData != nullptr || obj->setData != nullptr || obj->waitData != nullptr) {
+      CurrentStack().Insert(CurrentStack().end() - static_cast<ssize_t>(argsSize), Slot(objSlot));
+      InstCallMethodImm(static_cast<ssize_t>((argsSize << 24) | methodNameIdx));
+      return;
+    }
+
+    // Inline cache for class method dispatch
+    if (obj->classCodeIndex != 0) {
+      size_t objClassCodeIndex = obj->classCodeIndex;
+      uint64_t cacheKey = (static_cast<uint64_t>(objClassCodeIndex) << 32) | static_cast<uint64_t>(methodNameIdx);
+      auto &cache = codes_[frame_->code].methodCallCache;
+      auto *cacheVal = cache.Find(cacheKey);
+      if (cacheVal != nullptr) {
+        // Cache hit: set up frame directly from LocalVars, no stack push/pop
+        size_t methodCodeIndex = *cacheVal;
+        const auto &methodCode = codes_[methodCodeIndex];
+
+        // Move args from caller stack to buffer before PushFrame
+        Slot argSlotsBuf[8];
+        Slot *argSlots = argSlotsBuf;
+        if (argsSize > 8) {
+          argSlots = new Slot[argsSize];
+        }
+        {
+          auto &cs = CurrentStack();
+          for (size_t i = 0; i < argsSize; ++i) {
+            argSlots[i] = std::move(*(cs.rbegin() + argsSize - 1 - i));
+          }
+          cs.Resize(cs.Size() - argsSize);  // Truncate args (already moved)
+        }
+
+        frame_ = PushFrame(methodCodeIndex);
+        frame_->type = CodeFunction;
+        if (objClassCodeIndex < codes_.size() && codes_[objClassCodeIndex].definingModulePtr_ != 0) {
+          frame_->moduleObject = reinterpret_cast<Object *>(codes_[objClassCodeIndex].definingModulePtr_);
+        }
+        frame_->vars[0] = objSlot;  // Copy from LocalVars (holds a reference)
+        for (size_t i = 0; i < argsSize; ++i) {
+          frame_->vars[i + 1] = std::move(argSlots[i]);
+        }
+        if (argsSize > 8) {
+          delete[] argSlots;
+        }
+        size_t paramsSize = methodCode.argNames.size();
+        for (size_t i = argsSize + 1; i < paramsSize; ++i) {
+          const auto &defaultVal = methodCode.argDefaults[i];
+          if (!HasArgDefault(defaultVal)) {
+            throw RuntimeError("error: missing required argument for method", GetCurrentFileName(), GetCurrentLineno(),
+                               GetCurrentColStart(), GetCurrentColLen());
+          }
+          frame_->vars[i] = ConvertConstType(defaultVal);
+        }
+        AnchorIP();
+        return;
+      }
+    }
+  }
+
+  // Fallback: insert obj before args on stack and delegate to InstCallMethodImm
+  // Must copy (not move) — objSlot is a reference to LocalVars; moving would leave it invalid
+  CurrentStack().Insert(CurrentStack().end() - static_cast<ssize_t>(argsSize), Slot(objSlot));
+  InstCallMethodImm(static_cast<ssize_t>((argsSize << 24) | methodNameIdx));
+}
+
 // Call method with keyword args. offset = (posCount << 20) | kwPairCount
 // Stack layout: [obj, methodName, posArg0..posArgN-1, kwNameStr0, kwVal0, ...]
 void VM::InstCallMethodKw(ssize_t offset) {
