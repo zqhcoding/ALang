@@ -78,6 +78,8 @@ enum IrOpcode {
   IR_LOAD_ATTR,
   IR_STORE_ATTR,
 
+  IR_CALL_METHOD_RUNTIME,
+
   IR_OPCODE_END,
 };
 

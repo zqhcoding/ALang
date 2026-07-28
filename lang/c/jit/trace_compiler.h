@@ -77,6 +77,7 @@ struct TraceCompiler {
   void CompileJump(const IrNode &node);
   void CompileSideExit(const IrNode &node);
   void CompileCallRuntime(const IrNode &node);
+  void CompileCallMethodRuntime(const IrNode &node, IrRef result);
   void CompileLoadSubscriptInt(const IrNode &node, IrRef result);
   void CompileLoadSubscriptFloat(const IrNode &node, IrRef result);
   void CompileLoadAttr(const IrNode &node, IrRef result);

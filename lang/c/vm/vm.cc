@@ -6677,7 +6677,12 @@ bool VM::IsJitTraceableLoop(size_t codeIndex, size_t loopPc) {
                                                           Inst_ArithDivLocal,
                                                           Inst_LoadSubscript,
                                                           Inst_LoadAttr,
-                                                          Inst_PopTop};
+                                                          Inst_LoadAttrImm,
+                                                          Inst_StoreAttr,
+                                                          Inst_StoreAttrImm,
+                                                          Inst_PopTop,
+                                                          Inst_CallMethodImm,
+                                                          Inst_LoadLocalCallMethodImm};
   for (size_t pc = loopPc; pc < code.insts.size(); pc++) {
     auto instType = code.insts[pc].inst;
     if (instType == Inst_Jump) {
@@ -6713,6 +6718,11 @@ void VM::InstJump(ssize_t offset) {
     if (tracePtr != nullptr) {
       auto *trace = *tracePtr;
       if (trace != nullptr && trace->isCompiled && trace->nativeCode != nullptr) {
+        // Ensure frameStack_ has capacity for nested method calls during JIT execution
+        if (frameStack_.size() <= frameDepth_ + 16) {
+          frameStack_.reserve(frameDepth_ + 64);
+          frame_ = &frameStack_[frameDepth_ - 1];
+        }
         currentVmForJit_ = this;
         Slot *varsBase = frame_->vars.data();
         Frame *framePtr = frame_;
@@ -10194,6 +10204,11 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
             if (tracePtr2 != nullptr) {
               auto *trace = *tracePtr2;
               if (trace != nullptr && trace->isCompiled && trace->nativeCode != nullptr) {
+                // Ensure frameStack_ has capacity for nested method calls during JIT execution
+                if (frameStack_.size() <= frameDepth_ + 16) {
+                  frameStack_.reserve(frameDepth_ + 64);
+                  frame_ = &frameStack_[frameDepth_ - 1];
+                }
                 currentVmForJit_ = this;
                 Slot *varsBase = frame_->vars.data();
                 Frame *framePtr = frame_;

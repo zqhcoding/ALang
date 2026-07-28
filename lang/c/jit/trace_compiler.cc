@@ -434,6 +434,9 @@ void TraceCompiler::CompileNode(const IrNode &node, size_t nodeIndex) {
     case IR_CALL_RUNTIME:
       CompileCallRuntime(node);
       break;
+    case IR_CALL_METHOD_RUNTIME:
+      CompileCallMethodRuntime(node, result);
+      break;
     case IR_LOAD_SUBSCRIPT_INT:
       CompileLoadSubscriptInt(node, result);
       break;
@@ -920,6 +923,52 @@ void TraceCompiler::CompileCallRuntime(const IrNode &node) {
   emitter_.EmitMovRegImm32(X86Emitter::RDX, node.srcPc);
   emitter_.EmitCallReg(X86Emitter::RAX);
 #endif
+}
+
+void TraceCompiler::CompileCallMethodRuntime(const IrNode &node, IrRef result) {
+  // Save caller-saved registers
+  emitter_.EmitPushReg(X86Emitter::RAX);
+  emitter_.EmitPushReg(X86Emitter::RCX);
+  emitter_.EmitPushReg(X86Emitter::RDX);
+  emitter_.EmitPushReg(X86Emitter::RSI);
+  emitter_.EmitPushReg(X86Emitter::RDI);
+  emitter_.EmitPushReg(X86Emitter::R8);
+  emitter_.EmitPushReg(X86Emitter::R9);
+  emitter_.EmitPushReg(X86Emitter::R10);
+  emitter_.EmitPushReg(X86Emitter::R11);
+
+  // Allocate stack space for status int32_t
+  emitter_.EmitSubRegImm32(X86Emitter::RSP, 8);
+
+  // JitCallMethodRuntime(objPtr, methodNameId, argCount, argValuesPtr, status)
+  // Linux: RDI=objPtr, RSI=methodNameId, RDX=argCount, RCX=argValuesPtr, R8=status
+  X86Emitter::Reg objReg = GetGpReg(node.operandA);
+  emitter_.EmitMovRegReg(X86Emitter::RDI, objReg);
+  emitter_.EmitMovRegImm64(X86Emitter::RSI, static_cast<uint64_t>(node.constIntVal));
+  emitter_.EmitMovRegImm32(X86Emitter::RDX, node.localIndex);
+  emitter_.EmitMovRegImm64(X86Emitter::RCX, 0);                    // argValuesPtr = null (no args for now)
+  emitter_.EmitLeaRegRegImm8(X86Emitter::R8, X86Emitter::RSP, 0);  // status = &stack_slot
+  emitter_.EmitMovRegImm64(X86Emitter::RAX, reinterpret_cast<uint64_t>(JitCallMethodRuntime));
+  emitter_.EmitCallReg(X86Emitter::RAX);
+
+  // Save return value (raw Slot data_ in RAX) to stack slot
+  emitter_.EmitMovMemReg(X86Emitter::RSP, 0, X86Emitter::RAX);
+
+  // Restore stack
+  emitter_.EmitAddRegImm32(X86Emitter::RSP, 8);
+  emitter_.EmitPopReg(X86Emitter::R11);
+  emitter_.EmitPopReg(X86Emitter::R10);
+  emitter_.EmitPopReg(X86Emitter::R9);
+  emitter_.EmitPopReg(X86Emitter::R8);
+  emitter_.EmitPopReg(X86Emitter::RDI);
+  emitter_.EmitPopReg(X86Emitter::RSI);
+  emitter_.EmitPopReg(X86Emitter::RDX);
+  emitter_.EmitPopReg(X86Emitter::RCX);
+  emitter_.EmitPopReg(X86Emitter::RAX);
+
+  // Load result from saved stack position
+  X86Emitter::Reg resultReg = AllocGpReg(result);
+  emitter_.EmitMovRegMem(resultReg, X86Emitter::RSP, -80);
 }
 
 void TraceCompiler::CompileLoadSubscriptInt(const IrNode &node, IrRef result) {

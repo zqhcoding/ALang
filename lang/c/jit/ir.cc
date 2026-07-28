@@ -83,6 +83,8 @@ const char *IrNode::OpcodeName() const {
       return "LOAD_SUBSCRIPT_INT";
     case IR_LOAD_SUBSCRIPT_FLOAT:
       return "LOAD_SUBSCRIPT_FLOAT";
+    case IR_CALL_METHOD_RUNTIME:
+      return "CALL_METHOD_RUNTIME";
     case IR_OPCODE_END:
       return "OPCODE_END";
     default:

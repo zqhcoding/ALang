@@ -49,6 +49,7 @@ namespace lang {
 namespace jit {
 struct Trace;
 class TraceRecorder;
+int64_t JitCallMethodRuntime(int64_t, int64_t, int64_t, int64_t, int64_t, int32_t *);
 }  // namespace jit
 
 namespace vm {
@@ -1804,6 +1805,7 @@ class VM {
   const std::string &filename() const;
 
  public:
+  friend int64_t lang::jit::JitCallMethodRuntime(int64_t, int64_t, int64_t, int64_t, int64_t, int32_t *);
   const std::vector<std::string> &GetScriptOpts() const { return scriptOpts_; }
   const std::string &GetScriptFilename() const { return scriptFilename_; }
   void SetScriptOpts(const std::vector<std::string> &opts) { scriptOpts_ = opts; }

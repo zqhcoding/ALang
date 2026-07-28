@@ -321,8 +321,8 @@ bool TraceRecorder::RecordStoreAttrImm(ssize_t offset) {
   }
   IrRef valRef = PopStack();
   IrRef objRef = PopStack();
-  AddNode(IR_STORE_ATTR, IR_VOID, objRef, valRef, static_cast<ssize_t>(flatIdx), 0.0, 0, 0, 0, 0, 0,
-          JitSlotInvalid, currentPc_, startCodeIndex_);
+  AddNode(IR_STORE_ATTR, IR_VOID, objRef, valRef, static_cast<ssize_t>(flatIdx), 0.0, 0, 0, 0, 0, 0, JitSlotInvalid,
+          currentPc_, startCodeIndex_);
   traceLength_++;
   return true;
 }
@@ -1350,6 +1350,83 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
 
     case Inst_PopTop: {
       PopStack();
+      traceLength_++;
+      return true;
+    }
+
+    case Inst_CallMethodImm: {
+      size_t argsSize = static_cast<size_t>(offset) >> 24;
+      size_t methodNameIdx = static_cast<size_t>(offset) & 0xFFFFFF;
+
+      // Pop arg slots from virtual stack (if any)
+      for (size_t i = 0; i < argsSize; i++) {
+        if (stackRefMap_.empty()) {
+          Abort();
+          return false;
+        }
+        PopStack();
+      }
+
+      // Pop obj ref
+      if (stackRefMap_.empty()) {
+        Abort();
+        return false;
+      }
+      IrRef objRef = PopStack();
+
+      // Get method name InternId from constant pool
+      auto &code = vm_.codes()[startCodeIndex_];
+      const char *methodNameStr = code.constants[methodNameIdx].value.str;
+      if (methodNameStr == nullptr) {
+        Abort();
+        return false;
+      }
+      uint32_t internId = vm_.InternName(methodNameStr);
+
+      // Record the method call runtime node
+      IrRef resultRef = NewRef(IR_INT);
+      AddNode(IR_CALL_METHOD_RUNTIME, IR_INT, objRef, IrRef(), static_cast<ssize_t>(internId), 0.0,
+              static_cast<uint32_t>(argsSize), 0, 0, 0, 0, JitSlotInvalid, currentPc_, startCodeIndex_);
+      PushStack(resultRef);
+      traceLength_++;
+      return true;
+    }
+
+    case Inst_LoadLocalCallMethodImm: {
+      size_t argsSize = static_cast<size_t>(offset) >> 40;
+      size_t localOffset = static_cast<size_t>(offset >> 24) & 0xFFFF;
+      size_t methodNameIdx = static_cast<size_t>(offset) & 0xFFFFFF;
+
+      // Pop arg slots from virtual stack (if any)
+      for (size_t i = 0; i < argsSize; i++) {
+        if (stackRefMap_.empty()) {
+          Abort();
+          return false;
+        }
+        PopStack();
+      }
+
+      // Get obj ref from local variable
+      IrRef objRef = GetOrCreateLocalRef(static_cast<uint32_t>(localOffset), JitSlotObject);
+      if (objRef.id == 0) {
+        Abort();
+        return false;
+      }
+
+      // Get method name InternId from constant pool
+      auto &code = vm_.codes()[startCodeIndex_];
+      const char *methodNameStr = code.constants[methodNameIdx].value.str;
+      if (methodNameStr == nullptr) {
+        Abort();
+        return false;
+      }
+      uint32_t internId = vm_.InternName(methodNameStr);
+
+      // Record the method call runtime node
+      IrRef resultRef = NewRef(IR_INT);
+      AddNode(IR_CALL_METHOD_RUNTIME, IR_INT, objRef, IrRef(), static_cast<ssize_t>(internId), 0.0,
+              static_cast<uint32_t>(argsSize), 0, 0, 0, 0, JitSlotInvalid, currentPc_, startCodeIndex_);
+      PushStack(resultRef);
       traceLength_++;
       return true;
     }

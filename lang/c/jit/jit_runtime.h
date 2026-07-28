@@ -29,6 +29,13 @@ struct JitObjectOffsets {
 
 const JitObjectOffsets &GetJitObjectOffsets();
 
+struct JitMethodResult {
+  int64_t slotData;
+};
+
+int64_t JitCallMethodRuntime(int64_t vmPtr, int64_t objPtr, int64_t methodNameId, int64_t argCount,
+                             int64_t argValuesPtr, int32_t *status);
+
 }  // namespace jit
 }  // namespace lang
 

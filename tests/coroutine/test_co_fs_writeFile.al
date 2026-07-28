@@ -1,10 +1,18 @@
 #!al
-# Test: fs.writeFile coroutine yielding — other coroutine should progress during I/O
+# Test: fs.writeFile coroutine yielding -- other coroutine should progress during I/O
 
 import fs
+import sys
+import os
+
+if sys.platform == "win32" {
+    FS_TMP = os.getEnv("TEMP") + "/"
+} else {
+    FS_TMP = "/tmp/"
+}
 
 function WriteWorker() {
-    result = fs.writeFile("co_test_write.txt", "hello_coroutine_write")
+    result = fs.writeFile(FS_TMP + "co_test_write.txt", "hello_coroutine_write")
     return result
 }
 
@@ -21,7 +29,7 @@ assert(c1.result == true)
 assert(c2.result == 1000)
 
 # Verify file was actually written
-content = fs.readFile("co_test_write.txt")
+content = fs.readFile(FS_TMP + "co_test_write.txt")
 assert(content == "hello_coroutine_write")
 
 <: "fs writeFile coroutine tests passed\n"
