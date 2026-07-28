@@ -5361,6 +5361,27 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
 
       // General object method call: obj.method(args)
       ssize_t objIndex = FindSymbolIndex(entityName);
+      // If the name was added to the symbol pool by AddSymbol() during
+      // this.attr compilation (for LoadAttr offset), it's not a real local
+      // variable — it's a class attribute. Force fallthrough to the scope
+      // chain search, which correctly handles class attributes via this.attr.
+      if (objIndex != -1 && CurrentCode().type == CodeFunction) {
+        size_t classIdx = CurrentCode().parentClassCodeIndex;
+        if (classIdx > 0 && classIdx < codes_.size() && codes_[classIdx].type == CodeClass &&
+            codes_[classIdx].classAttrNames.count(entityName) > 0) {
+          // Check if it's a method parameter (parameters take precedence)
+          bool isParam = false;
+          for (const auto &argName : CurrentCode().argNames) {
+            if (argName == entityName) {
+              isParam = true;
+              break;
+            }
+          }
+          if (!isParam) {
+            objIndex = -1;  // Force fallthrough to scope chain search
+          }
+        }
+      }
       if (objIndex == -1) {
         objIndex = FindGlobalSymbolIndex(entityName);
         if (objIndex == -1) {
@@ -6556,18 +6577,42 @@ bool Compiler::CompileName(ExprConstPtr expr) {
   // But exclude symbols from outer scopes that were added for closure access
   auto localIndex = FindSymbolIndex(name);
   if (localIndex != -1 && !IsOuterScopeSymbol(name)) {
-    // Use Inst_LoadLocal for normal local variables (fast direct vars access).
-    // Forward-referenced variables added by CompileName's fallback also hit
-    // this path on subsequent uses — Inst_LoadLocal falls through to
-    // FindLoadedName when vars[offset] == SlotInvalid.
-    InstCall load = {.inst = UseDictAccess() ? Inst_LoadName : Inst_LoadLocal,
-                     .offset = localIndex,
-                     .lineno = lineno,
-                     .colStart = expr->columnStart,
-                     .colLen = nameColLen};
-    LOG_OUT << "name: " << name << ", local index: " << load.offset << (UseDictAccess() ? " (dict)" : "");
-    AddInstruction(load);
-    return true;
+    // Check if this name is actually a class attribute, not a local variable.
+    // AddSymbol() may have added the name to the symbol pool for LoadAttr offset
+    // during this.attr compilation. In that case, the name is a class attribute
+    // and should be accessed via this.attr, not LoadLocal.
+    // However, method parameters with the same name as a class attribute
+    // should still be treated as local variables (parameters take precedence).
+    bool isClassAttr = false;
+    if (CurrentCode().type == CodeFunction) {
+      size_t classIdx = CurrentCode().parentClassCodeIndex;
+      if (classIdx > 0 && classIdx < codes_.size() && codes_[classIdx].type == CodeClass) {
+        isClassAttr = codes_[classIdx].classAttrNames.count(name) > 0;
+        if (isClassAttr) {
+          for (const auto &argName : CurrentCode().argNames) {
+            if (argName == name) {
+              isClassAttr = false;
+              break;
+            }
+          }
+        }
+      }
+    }
+    if (!isClassAttr) {
+      // Use Inst_LoadLocal for normal local variables (fast direct vars access).
+      // Forward-referenced variables added by CompileName's fallback also hit
+      // this path on subsequent uses — Inst_LoadLocal falls through to
+      // FindLoadedName when vars[offset] == SlotInvalid.
+      InstCall load = {.inst = UseDictAccess() ? Inst_LoadName : Inst_LoadLocal,
+                       .offset = localIndex,
+                       .lineno = lineno,
+                       .colStart = expr->columnStart,
+                       .colLen = nameColLen};
+      LOG_OUT << "name: " << name << ", local index: " << load.offset << (UseDictAccess() ? " (dict)" : "");
+      AddInstruction(load);
+      return true;
+    }
+    // Fall through to class member check below for class attributes
   }
 
   // Check if name is a class member (implicit this.xxx) via O(1) set lookup.

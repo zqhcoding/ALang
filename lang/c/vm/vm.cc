@@ -10201,7 +10201,11 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
                   reinterpret_cast<void (*)(Slot *, Frame *)>(trace->nativeCode + trace->nativeEntryOffset);
                 traceEntry(varsBase, framePtr);
                 AnchorIP();
-                return instCount;
+                // Do NOT return early — RunCoroSlice must continue dispatching
+                // from the current pc (set by side exit or trace completion).
+                // Early return would skip the cleanup code that saves the
+                // coroutine frame and restores the main VM state, causing
+                // state corruption and crashes.
               }
             } else if (untraceable_.Contains(key) > 0) {
               // Already known untraceable, skip
