@@ -8,13 +8,13 @@ typedef struct Point {
 
 int main() {
     int n = 1000000;
-    long sum = 0;
+    long long sum = 0;
     for (int i = 0; i < n; i++) {
         Point p;
         p.x = i;
         p.y = i + 1;
         sum += p.x + p.y;
     }
-    printf("%ld\n", sum);
+    printf("%lld\n", sum);
     return 0;
 }

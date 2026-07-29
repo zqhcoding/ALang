@@ -6,11 +6,11 @@ static inline int multiply(int a, int b) { return a * b; }
 
 int main() {
     int n = 1000000;
-    long sum = 0;
+    long long sum = 0;
     for (int i = 0; i < n; i++) {
         sum += add(i, i + 1);
         sum += multiply(i, 2);
     }
-    printf("%ld\n", sum);
+    printf("%lld\n", sum);
     return 0;
 }

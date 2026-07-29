@@ -12,7 +12,7 @@ int riskyCompute(int n, int *out) {
 
 int main() {
     int n = 1000000;
-    long sum = 0;
+    long long sum = 0;
     for (int i = 1; i < n; i++) {
         int out;
         if (riskyCompute(i, &out) == 0) {
@@ -21,6 +21,6 @@ int main() {
             sum += 1;
         }
     }
-    printf("%ld\n", sum);
+    printf("%lld\n", sum);
     return 0;
 }

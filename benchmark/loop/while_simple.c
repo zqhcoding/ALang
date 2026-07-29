@@ -3,10 +3,10 @@
 
 int main() {
     int n = 2000000;
-    long sum = 0;
+    long long sum = 0;
     for (int i = 0; i < n; i++) {
         sum += i * 2 - 1;
     }
-    printf("%ld\n", sum);
+    printf("%lld\n", sum);
     return 0;
 }

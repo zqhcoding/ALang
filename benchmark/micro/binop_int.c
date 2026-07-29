@@ -3,7 +3,7 @@
 
 int main() {
     int n = 1000000;
-    long a = 0, b = 0, c = 0, d = 0, e = 0;
+    long long a = 0, b = 0, c = 0, d = 0, e = 0;
     for (int i = 0; i < n; i++) {
         a += i;
         b -= i;
@@ -11,6 +11,6 @@ int main() {
         d += i % 7;
         e += i / 3;
     }
-    printf("%ld\n", a + b + c + d + e);
+    printf("%lld\n", a + b + c + d + e);
     return 0;
 }

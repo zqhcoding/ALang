@@ -31,7 +31,7 @@ function assert_output($label, $expected, $actual) {
 
 function run_alang($file) {
     $output = & $alangBin $file 2>&1 | Out-String
-    $output = $output -replace "`r`n", "`n" -replace "`r", "`n" -replace "`n$", ""
+    $output = $output -replace "`r`n", "`n" -replace "`r", "`n"
     return $output
 }
 

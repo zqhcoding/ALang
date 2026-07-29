@@ -23,10 +23,10 @@ int main() {
     Adder add10 = makeAdder(10);
     Adder add20 = makeAdder(20);
     int n = 1000000;
-    long sum = 0;
+    long long sum = 0;
     for (int i = 0; i < n; i++) {
         sum += adderFn(i, &add5) + adderFn(i, &add10) + adderFn(i, &add20);
     }
-    printf("%ld\n", sum);
+    printf("%lld\n", sum);
     return 0;
 }

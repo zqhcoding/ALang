@@ -24,7 +24,7 @@ int level1(int n, int *threw) {
 
 int main() {
     int n = 100000;
-    long sum = 0;
+    long long sum = 0;
     for (int i = 0; i < n; i++) {
         int threw = 0;
         int r1 = level1(i, &threw);
@@ -37,6 +37,6 @@ int main() {
             sum += 1;
         }
     }
-    printf("%ld\n", sum);
+    printf("%lld\n", sum);
     return 0;
 }

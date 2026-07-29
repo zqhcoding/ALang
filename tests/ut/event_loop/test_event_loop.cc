@@ -1,57 +1,92 @@
-/**
- * Copyright 2024 ZQH
- *
- * Unit tests for lang::EventLoop — epoll + timerfd + eventfd event loop.
- */
-
 #include "event_loop.h"
 
 #include <cassert>
 #include <chrono>
 #include <cstdio>
+#include <thread>
+
+#ifdef _WIN32
+#include <winsock2.h>
+#include <windows.h>
+#pragma comment(lib, "ws2_32.lib")
+
+static long long TimeMs() {
+  LARGE_INTEGER freq, cnt;
+  QueryPerformanceFrequency(&freq);
+  QueryPerformanceCounter(&cnt);
+  return cnt.QuadPart * 1000LL / freq.QuadPart;
+}
+
+struct SocketPair {
+  SOCKET server;
+  SOCKET client;
+};
+
+static SocketPair CreateTcpPair() {
+  SOCKET listenSock = socket(AF_INET, SOCK_STREAM, 0);
+  assert(listenSock != INVALID_SOCKET);
+
+  struct sockaddr_in addr;
+  memset(&addr, 0, sizeof(addr));
+  addr.sin_family = AF_INET;
+  addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  addr.sin_port = 0;
+  int r = bind(listenSock, (struct sockaddr *)&addr, sizeof(addr));
+  assert(r == 0);
+  r = listen(listenSock, 1);
+  assert(r == 0);
+
+  int addrLen = sizeof(addr);
+  r = getsockname(listenSock, (struct sockaddr *)&addr, &addrLen);
+  assert(r == 0);
+
+  SOCKET clientSock = socket(AF_INET, SOCK_STREAM, 0);
+  assert(clientSock != INVALID_SOCKET);
+  connect(clientSock, (struct sockaddr *)&addr, sizeof(addr));
+
+  SOCKET serverSock = accept(listenSock, nullptr, nullptr);
+  assert(serverSock != INVALID_SOCKET);
+
+  closesocket(listenSock);
+  return {serverSock, clientSock};
+}
+#else
 #include <fcntl.h>
 #include <pthread.h>
-#include <unistd.h>
 #include <sys/eventfd.h>
 #include <sys/time.h>
+#include <unistd.h>
 
-using namespace lang;
-
-// --- Helpers ---
 static long TimeMs() {
   struct timeval tv;
   gettimeofday(&tv, nullptr);
   return tv.tv_sec * 1000 + tv.tv_usec / 1000;
 }
+#endif
+
+using namespace lang;
 
 // --- Test 1: Run + Stop ---
-// Start Run in a background thread, call Stop from main thread.
-// Verify Run returns within 1 second.
-static void *RunThread(void *arg) {
+static void DoRun(void *arg) {
   EventLoop *loop = static_cast<EventLoop *>(arg);
   RunEventLoop(loop);
-  return nullptr;
 }
 
 static bool TestRunStop() {
   EventLoop *loop = NewEventLoop();
   assert(loop != nullptr);
 
-  pthread_t thread;
-  pthread_create(&thread, nullptr, RunThread, loop);
-
-  // Give Run a moment to enter epoll_wait
-  usleep(50000);
+  std::thread t(DoRun, loop);
+  std::this_thread::sleep_for(std::chrono::milliseconds(50));
   StopEventLoop(loop);
 
-  pthread_join(thread, nullptr);
+  t.join();
   FreeEventLoop(loop);
   printf("  [PASS] Run + Stop\n");
   return true;
 }
 
 // --- Test 2: Timer ---
-// Add a 100ms timer, verify callback fires in ~100-200ms range.
 static bool g_timerFired = false;
 static void OnTimer(void *ctx, int fd, uint32_t events) {
   (void)fd;
@@ -65,25 +100,61 @@ static bool TestTimer() {
   EventLoop *loop = NewEventLoop();
   g_timerFired = false;
 
-  long start = TimeMs();
+  long long start = TimeMs();
   void *timer = AddTimer(loop, 100, OnTimer, loop);
   assert(timer != nullptr);
 
   RunEventLoop(loop);
 
-  long elapsed = TimeMs() - start;
+  long long elapsed = TimeMs() - start;
   assert(g_timerFired);
   assert(elapsed >= 80 && elapsed <= 500);
 
-  // Timer auto-removed after firing (one-shot), no need to DelTimer
   FreeEventLoop(loop);
-  printf("  [PASS] Timer (elapsed=%ldms)\n", elapsed);
+  printf("  [PASS] Timer (elapsed=%lldms)\n", (long long)elapsed);
   return true;
 }
 
 // --- Test 3: Fd watch ---
-// Create pipe, write data, watch read end, verify callback fires.
 static bool g_fdFired = false;
+
+#ifdef _WIN32
+static SocketPair g_pair3;
+static void OnFdRead(void *ctx, int fd, uint32_t events) {
+  (void)events;
+  g_fdFired = true;
+  char buf[64];
+  int n = recv(fd, buf, sizeof(buf), 0);
+  assert(n >= 0);
+  EventLoop *loop = static_cast<EventLoop *>(ctx);
+  StopEventLoop(loop);
+}
+
+static bool TestFdWatch() {
+  EventLoop *loop = NewEventLoop();
+  g_fdFired = false;
+  g_pair3 = CreateTcpPair();
+
+  WatchFd(loop, (int)g_pair3.server, kEventRead, OnFdRead, loop);
+
+  std::thread t([loop]() {
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    send(g_pair3.client, "hello", 5, 0);
+  });
+
+  RunEventLoop(loop);
+
+  t.join();
+  assert(g_fdFired);
+
+  UnwatchFd(loop, (int)g_pair3.server);
+  closesocket(g_pair3.server);
+  closesocket(g_pair3.client);
+  FreeEventLoop(loop);
+  printf("  [PASS] Fd watch\n");
+  return true;
+}
+#else
 static int g_pipeReadFd = -1;
 static void OnFdRead(void *ctx, int fd, uint32_t events) {
   (void)events;
@@ -104,24 +175,14 @@ static bool TestFdWatch() {
 
   WatchFd(loop, pipeFd[0], kEventRead, OnFdRead, loop);
 
-  // Write data in a background thread after a short delay
-  pthread_t thread;
-  struct WriteArg {
-    int fd;
-    EventLoop *loop;
-  };
-  WriteArg arg = {pipeFd[1], loop};
-  auto writeFunc = [](void *a) -> void * {
-    WriteArg *wa = static_cast<WriteArg *>(a);
-    usleep(50000);
-    assert(write(wa->fd, "hello", 5) == 5);
-    return nullptr;
-  };
-  pthread_create(&thread, nullptr, writeFunc, &arg);
+  std::thread t([loop, pipeFd]() {
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    assert(write(pipeFd[1], "hello", 5) == 5);
+  });
 
   RunEventLoop(loop);
 
-  pthread_join(thread, nullptr);
+  t.join();
   assert(g_fdFired);
 
   UnwatchFd(loop, pipeFd[0]);
@@ -131,46 +192,28 @@ static bool TestFdWatch() {
   printf("  [PASS] Fd watch\n");
   return true;
 }
+#endif
 
 // --- Test 4: PostCallback ---
-// Post a callback from another thread, verify it executes in Run.
 static bool g_postExecuted = false;
 static void OnPosted(void *ctx) {
   (void)ctx;
   g_postExecuted = true;
 }
 
-static void StopAfterPosted(void *ctx, int fd, uint32_t events) {
-  (void)fd;
-  (void)events;
-  // This callback runs inside the event loop after posted callback executes
-  EventLoop *loop = static_cast<EventLoop *>(ctx);
-  StopEventLoop(loop);
-}
-
 static bool TestPostCallback() {
   EventLoop *loop = NewEventLoop();
   g_postExecuted = false;
 
-  // Run loop in background thread
-  pthread_t thread;
-  auto runFunc = [](void *a) -> void * {
-    EventLoop *loop = static_cast<EventLoop *>(a);
-    RunEventLoop(loop);
-    return nullptr;
-  };
-  pthread_create(&thread, nullptr, runFunc, loop);
+  std::thread t([loop]() { RunEventLoop(loop); });
 
-  // Post callback from main thread
-  usleep(50000);
+  std::this_thread::sleep_for(std::chrono::milliseconds(50));
   PostCallback(loop, OnPosted, nullptr);
 
-  // Post a stop via another posted callback that will trigger Stop
-  // Actually, just call Stop after a delay
-  usleep(50000);
+  std::this_thread::sleep_for(std::chrono::milliseconds(50));
   StopEventLoop(loop);
 
-  pthread_join(thread, nullptr);
+  t.join();
   assert(g_postExecuted);
 
   FreeEventLoop(loop);
@@ -183,6 +226,61 @@ static bool g_multiTimerFired = false;
 static bool g_multiFdFired = false;
 static int g_multiCount = 0;
 
+#ifdef _WIN32
+static SocketPair g_pair5;
+static void OnMultiTimer(void *ctx, int fd, uint32_t events) {
+  (void)fd;
+  (void)events;
+  g_multiTimerFired = true;
+  g_multiCount++;
+  if (g_multiCount >= 2) {
+    EventLoop *loop = static_cast<EventLoop *>(ctx);
+    StopEventLoop(loop);
+  }
+}
+
+static void OnMultiFdRead(void *ctx, int fd, uint32_t events) {
+  (void)events;
+  g_multiFdFired = true;
+  char buf[64];
+  int n = recv(fd, buf, sizeof(buf), 0);
+  assert(n >= 0);
+  g_multiCount++;
+  if (g_multiCount >= 2) {
+    EventLoop *loop = static_cast<EventLoop *>(ctx);
+    StopEventLoop(loop);
+  }
+}
+
+static bool TestMultiEvent() {
+  EventLoop *loop = NewEventLoop();
+  g_multiTimerFired = false;
+  g_multiFdFired = false;
+  g_multiCount = 0;
+  g_pair5 = CreateTcpPair();
+
+  WatchFd(loop, (int)g_pair5.server, kEventRead, OnMultiFdRead, loop);
+  AddTimer(loop, 50, OnMultiTimer, loop);
+
+  std::thread t([loop]() {
+    std::this_thread::sleep_for(std::chrono::milliseconds(30));
+    send(g_pair5.client, "data", 4, 0);
+  });
+
+  RunEventLoop(loop);
+
+  t.join();
+  assert(g_multiTimerFired);
+  assert(g_multiFdFired);
+
+  UnwatchFd(loop, (int)g_pair5.server);
+  closesocket(g_pair5.server);
+  closesocket(g_pair5.client);
+  FreeEventLoop(loop);
+  printf("  [PASS] Multi-event (timer + fd)\n");
+  return true;
+}
+#else
 static void OnMultiTimer(void *ctx, int fd, uint32_t events) {
   (void)fd;
   (void)events;
@@ -218,24 +316,14 @@ static bool TestMultiEvent() {
   WatchFd(loop, pipeFd[0], kEventRead, OnMultiFdRead, loop);
   AddTimer(loop, 50, OnMultiTimer, loop);
 
-  // Write data to pipe after a short delay
-  pthread_t thread;
-  struct WriteArg {
-    int fd;
-    EventLoop *loop;
-  };
-  WriteArg arg = {pipeFd[1], loop};
-  auto writeFunc = [](void *a) -> void * {
-    WriteArg *wa = static_cast<WriteArg *>(a);
-    usleep(30000);
-    assert(write(wa->fd, "data", 4) == 4);
-    return nullptr;
-  };
-  pthread_create(&thread, nullptr, writeFunc, &arg);
+  std::thread t([loop, pipeFd]() {
+    std::this_thread::sleep_for(std::chrono::milliseconds(30));
+    assert(write(pipeFd[1], "data", 4) == 4);
+  });
 
   RunEventLoop(loop);
 
-  pthread_join(thread, nullptr);
+  t.join();
   assert(g_multiTimerFired);
   assert(g_multiFdFired);
 
@@ -246,6 +334,7 @@ static bool TestMultiEvent() {
   printf("  [PASS] Multi-event (timer + fd)\n");
   return true;
 }
+#endif
 
 // --- Test 6: Default singleton ---
 static bool TestDefaultSingleton() {
@@ -258,24 +347,29 @@ static bool TestDefaultSingleton() {
 }
 
 // --- Test 7: DelTimer before firing ---
+static bool g_delTimerFired = false;
+static void OnDelTimer(void *ctx, int fd, uint32_t events) {
+  (void)fd;
+  (void)events;
+  g_delTimerFired = true;
+  EventLoop *loop = static_cast<EventLoop *>(ctx);
+  StopEventLoop(loop);
+}
+
 static bool TestDelTimer() {
   EventLoop *loop = NewEventLoop();
 
-  void *timer = AddTimer(loop, 500, OnTimer, loop);
+  void *timer = AddTimer(loop, 500, OnDelTimer, loop);
   assert(timer != nullptr);
 
-  // Delete timer before it fires
   DelTimer(loop, timer);
 
-  // Add a short timer to stop the loop
-  g_timerFired = false;
-  void *shortTimer = AddTimer(loop, 50, OnTimer, loop);
+  g_delTimerFired = false;
+  void *shortTimer = AddTimer(loop, 50, OnDelTimer, loop);
   assert(shortTimer != nullptr);
 
   RunEventLoop(loop);
-
-  // Only the short timer should have fired (the 500ms one was deleted)
-  assert(g_timerFired);
+  assert(g_delTimerFired);
 
   FreeEventLoop(loop);
   printf("  [PASS] DelTimer\n");
@@ -284,6 +378,12 @@ static bool TestDelTimer() {
 
 // --- Main ---
 int main() {
+#ifdef _WIN32
+  WSADATA wsa;
+  int r = WSAStartup(MAKEWORD(2, 2), &wsa);
+  assert(r == 0);
+#endif
+
   printf("lang::EventLoop unit tests:\n");
   int passed = 0;
   int total = 7;
@@ -297,6 +397,11 @@ int main() {
   if (TestDelTimer()) passed++;
 
   printf("\n%d/%d tests passed\n", passed, total);
+
+#ifdef _WIN32
+  WSACleanup();
+#endif
+
   if (passed < total) {
     fprintf(stderr, "FAIL: %d tests failed\n", total - passed);
     return 1;

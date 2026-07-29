@@ -55,6 +55,10 @@ struct X86Emitter {
     XMM9 = 9,
     XMM10 = 10,
     XMM11 = 11,
+    XMM12 = 12,
+    XMM13 = 13,
+    XMM14 = 14,
+    XMM15 = 15,
   };
 
   void EmitMovRegImm64(Reg dst, uint64_t imm);

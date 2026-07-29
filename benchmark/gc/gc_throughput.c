@@ -9,7 +9,7 @@ struct Node {
 
 int main() {
     int n = 1000000;
-    long sum = 0;
+    long long sum = 0;
     for (int i = 0; i < n; i++) {
         struct Node *node = (struct Node *)malloc(sizeof(struct Node));
         node->val = i;
@@ -17,6 +17,6 @@ int main() {
         sum += node->val;
         free(node);
     }
-    printf("%ld\n", sum);
+    printf("%lld\n", sum);
     return 0;
 }

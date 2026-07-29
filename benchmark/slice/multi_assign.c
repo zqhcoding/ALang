@@ -15,11 +15,11 @@ Pair pairReturn(int a, int b) {
 
 int main() {
     int n = 1000000;
-    long sum = 0;
+    long long sum = 0;
     for (int i = 0; i < n; i++) {
         Pair p = pairReturn(i, i + 1);
         sum += p.first + p.second;
     }
-    printf("%ld\n", sum);
+    printf("%lld\n", sum);
     return 0;
 }

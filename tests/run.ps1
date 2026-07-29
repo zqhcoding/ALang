@@ -8,6 +8,10 @@ param(
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $projectRoot = Split-Path -Parent $scriptDir
 
+# Clean stale temp files from previous runs
+Get-ChildItem $env:TEMP -Filter "alang_*" -ErrorAction SilentlyContinue |
+    Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+
 # Default binary path
 if (-not $env:ALANG_BIN) {
     $env:ALANG_BIN = Join-Path $projectRoot "output\bin\alang.exe"
@@ -196,9 +200,22 @@ function RunTestRound {
         }
         Write-Host ""
 
-        # Clean up native env
+        # Clean up native artifacts
         if ($category -eq "native") {
             Remove-Item Env:\ALANG_NATIVE_CLASS_PATH -ErrorAction SilentlyContinue
+            Remove-Item "$scriptDir\native\Counter_1.dll" -Force -ErrorAction SilentlyContinue
+            Remove-Item "$scriptDir\native\Release" -Recurse -Force -ErrorAction SilentlyContinue
+            $nativeBuildDir = Join-Path $scriptDir "native\build"
+            if (Test-Path $nativeBuildDir) { Remove-Item $nativeBuildDir -Recurse -Force -ErrorAction SilentlyContinue }
+        }
+        if ($category -eq "native_module") {
+            Remove-Item "$scriptDir\native_module\*.dll" -Force -ErrorAction SilentlyContinue
+            Remove-Item "$scriptDir\native_module\*.exp" -Force -ErrorAction SilentlyContinue
+            Remove-Item "$scriptDir\native_module\*.lib" -Force -ErrorAction SilentlyContinue
+            Remove-Item "$scriptDir\native_module\*.obj" -Force -ErrorAction SilentlyContinue
+            Remove-Item "$projectRoot\test_native_mod.obj" -Force -ErrorAction SilentlyContinue
+            $nmBuildDir = Join-Path $scriptDir "native_module\build"
+            if (Test-Path $nmBuildDir) { Remove-Item $nmBuildDir -Recurse -Force -ErrorAction SilentlyContinue }
         }
     }
 
@@ -232,6 +249,7 @@ function RunTestRound {
 
     foreach ($utDir in $utDirs) {
         $utName = $utDir.Name
+
         Write-Host "  Building $utName ..."
         $testSrcs = Get-ChildItem -Path $utDir.FullName -Filter "test_*.cc"
 
@@ -290,6 +308,12 @@ function RunTestRound {
             if (Test-Path $outBin) { Remove-Item $outBin -Force -ErrorAction SilentlyContinue }
             $pdbFile = "$outBin.pdb"
             if (Test-Path $pdbFile) { Remove-Item $pdbFile -Force -ErrorAction SilentlyContinue }
+            $libFile = "$($outBin -replace '\.exe$','.lib')"
+            if (Test-Path $libFile) { Remove-Item $libFile -Force -ErrorAction SilentlyContinue }
+            $expFile = "$($outBin -replace '\.exe$','.exp')"
+            if (Test-Path $expFile) { Remove-Item $expFile -Force -ErrorAction SilentlyContinue }
+            Remove-Item "$(Get-Location)\event_loop.obj" -Force -ErrorAction SilentlyContinue
+            Remove-Item "$(Get-Location)\test_event_loop.obj" -Force -ErrorAction SilentlyContinue
         }
     }
     if ($utTotal -gt 0) {
@@ -373,6 +397,7 @@ function RunTestRound {
         $failedTests += "cache/consistency"
     }
     $totalTests++
+    Remove-Item "$projectRoot\co_test_write.txt" -Force -ErrorAction SilentlyContinue
     Write-Host ""
 
     Write-Host "========================================="
@@ -401,37 +426,42 @@ $rootAlc = Join-Path $projectRoot ".alc"
 if (Test-Path $rootAlc) { Remove-Item $rootAlc -Recurse -Force -ErrorAction SilentlyContinue }
 $alcDirs | ForEach-Object { Remove-Item $_.FullName -Recurse -Force -ErrorAction SilentlyContinue }
 
-if ($runMode -eq "double") {
-    # Round 1: Cache creation
-    $r1 = RunTestRound "Round 1: Cache Creation (compile from source, creates .alc)" ""
+try {
+    if ($runMode -eq "double") {
+        # Round 1: Cache creation
+        $r1 = RunTestRound "Round 1: Cache Creation (compile from source, creates .alc)" ""
 
-    # Round 2: Cache loading
-    $r2 = RunTestRound "Round 2: Cache Loading (load from .alc)" ""
+        # Round 2: Cache loading
+        $r2 = RunTestRound "Round 2: Cache Loading (load from .alc)" ""
 
-    # Compare
-    Write-Host "========================================="
-    Write-Host "  Comparison"
-    Write-Host "========================================="
-    Write-Host "Round 1 (cache create): $($r1.Passed)/$($r1.Total) passed"
-    Write-Host "Round 2 (cache load):   $($r2.Passed)/$($r2.Total) passed"
+        # Compare
+        Write-Host "========================================="
+        Write-Host "  Comparison"
+        Write-Host "========================================="
+        Write-Host "Round 1 (cache create): $($r1.Passed)/$($r1.Total) passed"
+        Write-Host "Round 2 (cache load):   $($r2.Passed)/$($r2.Total) passed"
 
-    if ($r1.Passed -ne $r2.Passed) {
-        Write-Host "PASS COUNT DIFFERS across rounds!"
-        Write-Host "  This may indicate a cache-related bug."
-        exit 1
-    }
+        if ($r1.Passed -ne $r2.Passed) {
+            Write-Host "PASS COUNT DIFFERS across rounds!"
+            Write-Host "  This may indicate a cache-related bug."
+            exit 1
+        }
 
-    if ($r1.Passed -eq $r1.Total) {
-        Write-Host "All tests passed in both rounds!"
-        exit 0
+        if ($r1.Passed -eq $r1.Total) {
+            Write-Host "All tests passed in both rounds!"
+            exit 0
+        } else {
+            Write-Host "Some tests failed (same in both rounds, likely unimplemented features)"
+            exit 0
+        }
     } else {
-        Write-Host "Some tests failed (same in both rounds, likely unimplemented features)"
+        $result = RunTestRound "A-Lang Test Suite" ""
+        if ($result.Failed.Count -gt 0) {
+            exit 1
+        }
         exit 0
     }
-} else {
-    $result = RunTestRound "A-Lang Test Suite" ""
-    if ($result.Failed.Count -gt 0) {
-        exit 1
-    }
-    exit 0
+} finally {
+    Get-ChildItem $projectRoot -Directory -Filter ".alc" -Recurse -Force -ErrorAction SilentlyContinue |
+        Remove-Item -Recurse -Force
 }
