@@ -1,0 +1,4 @@
+//EXIT_CODE=0
+=== Stdin EventLoop Test ===
+stdin: hello event loop
+=== PASS ===

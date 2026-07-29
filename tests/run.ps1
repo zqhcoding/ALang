@@ -127,14 +127,24 @@ function RunTestRound {
             Write-Host "  Running: $testName ... " -NoNewline
 
             $expectedFile = "$($_.DirectoryName)\$($_.BaseName).expected"
+            $inputFile = "$($_.DirectoryName)\$($_.BaseName).al.input"
             if (Test-Path $expectedFile) {
                 # Expected-output based verification
                 $output = ""
                 $exitCode = 0
-                if ($allOpts) {
-                    $output = & $env:ALANG_BIN $allOpts.Split(' ') $testFile 2>&1 | Out-String
+                if (Test-Path $inputFile) {
+                    $inputContent = Get-Content $inputFile -Raw
+                    if ($allOpts) {
+                        $output = $inputContent | & $env:ALANG_BIN $allOpts.Split(' ') $testFile 2>&1 | Out-String
+                    } else {
+                        $output = $inputContent | & $env:ALANG_BIN $testFile 2>&1 | Out-String
+                    }
                 } else {
-                    $output = & $env:ALANG_BIN $testFile 2>&1 | Out-String
+                    if ($allOpts) {
+                        $output = & $env:ALANG_BIN $allOpts.Split(' ') $testFile 2>&1 | Out-String
+                    } else {
+                        $output = & $env:ALANG_BIN $testFile 2>&1 | Out-String
+                    }
                 }
                 $exitCode = $LASTEXITCODE
 
@@ -183,10 +193,19 @@ function RunTestRound {
             } else {
                 # Standard pass/fail test (capture $LASTEXITCODE before pipe resets it)
                 $exitCode = 0
-                if ($allOpts) {
-                    $null = & $env:ALANG_BIN $allOpts.Split(' ') $testFile 2>&1
+                if (Test-Path $inputFile) {
+                    $inputContent = Get-Content $inputFile -Raw
+                    if ($allOpts) {
+                        $null = $inputContent | & $env:ALANG_BIN $allOpts.Split(' ') $testFile 2>&1
+                    } else {
+                        $null = $inputContent | & $env:ALANG_BIN $testFile 2>&1
+                    }
                 } else {
-                    $null = & $env:ALANG_BIN $testFile 2>&1
+                    if ($allOpts) {
+                        $null = & $env:ALANG_BIN $allOpts.Split(' ') $testFile 2>&1
+                    } else {
+                        $null = & $env:ALANG_BIN $testFile 2>&1
+                    }
                 }
                 $exitCode = $LASTEXITCODE
                 if ($exitCode -eq 0) {

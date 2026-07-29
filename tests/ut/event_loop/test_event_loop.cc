@@ -8,7 +8,13 @@
 #ifdef _WIN32
 #include <winsock2.h>
 #include <windows.h>
+#include <io.h>
+#include <fcntl.h>
 #pragma comment(lib, "ws2_32.lib")
+
+#ifndef STDIN_FILENO
+#define STDIN_FILENO 0
+#endif
 
 static long long TimeMs() {
   LARGE_INTEGER freq, cnt;
@@ -376,6 +382,130 @@ static bool TestDelTimer() {
   return true;
 }
 
+// --- Test 8: Stdin watch with redirected pipe ---
+static bool g_stdinFired = false;
+static bool g_timeoutFired = false;
+
+static void OnStdinTimeout(void *ctx, int fd, uint32_t events) {
+  (void)fd;(void)events;
+  g_timeoutFired = true;
+  EventLoop *loop = static_cast<EventLoop *>(ctx);
+  StopEventLoop(loop);
+}
+
+#ifdef _WIN32
+static void OnStdinRead(void *ctx, int fd, uint32_t events) {
+  (void)events;
+  g_stdinFired = true;
+  char buf[64];
+  int n = _read(fd, buf, sizeof(buf));
+  assert(n >= 0);
+  EventLoop *loop = static_cast<EventLoop *>(ctx);
+  StopEventLoop(loop);
+}
+
+static bool TestStdinWatch() {
+  EventLoop *loop = NewEventLoop();
+  g_stdinFired = false;
+  g_timeoutFired = false;
+
+  HANDLE hRead, hWrite;
+  BOOL ok = CreatePipe(&hRead, &hWrite, NULL, 0);
+  assert(ok);
+
+  int readFd = _open_osfhandle((intptr_t)hRead, _O_RDONLY | _O_BINARY);
+  assert(readFd >= 0);
+
+  int oldStdin = _dup(STDIN_FILENO);
+  assert(oldStdin >= 0);
+  assert(_dup2(readFd, STDIN_FILENO) == 0);
+  _close(readFd);
+
+  int r = WatchFd(loop, STDIN_FILENO, kEventRead, OnStdinRead, loop);
+  assert(r == 0);
+
+  void *timer = AddTimer(loop, 1000, OnStdinTimeout, loop);
+  assert(timer != nullptr);
+
+  std::thread t([hWrite]() {
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    DWORD written;
+    WriteFile(hWrite, "hello", 5, &written, NULL);
+    CloseHandle(hWrite);
+  });
+
+  RunEventLoop(loop);
+
+  t.join();
+
+  _dup2(oldStdin, STDIN_FILENO);
+  _close(oldStdin);
+  CloseHandle(hRead);
+
+  UnwatchFd(loop, STDIN_FILENO);
+  FreeEventLoop(loop);
+
+  if (g_stdinFired) {
+    printf("  [PASS] Stdin watch (stdin callback fired)\n");
+    return true;
+  }
+  printf("  [FAIL] Stdin watch: timer expired, stdin never fired (WSAPoll cannot poll stdin fd 0)\n");
+  return false;
+}
+#else
+static void OnStdinRead(void *ctx, int fd, uint32_t events) {
+  (void)events;
+  g_stdinFired = true;
+  char buf[64];
+  assert(read(fd, buf, sizeof(buf)) >= 0);
+  EventLoop *loop = static_cast<EventLoop *>(ctx);
+  StopEventLoop(loop);
+}
+
+static bool TestStdinWatch() {
+  EventLoop *loop = NewEventLoop();
+  g_stdinFired = false;
+  g_timeoutFired = false;
+
+  int pipeFd[2];
+  assert(pipe(pipeFd) == 0);
+
+  int oldStdin = dup(STDIN_FILENO);
+  assert(oldStdin >= 0);
+  assert(dup2(pipeFd[0], STDIN_FILENO) >= 0);
+  close(pipeFd[0]);
+
+  int r = WatchFd(loop, STDIN_FILENO, kEventRead, OnStdinRead, loop);
+  assert(r == 0);
+
+  void *timer = AddTimer(loop, 1000, OnStdinTimeout, loop);
+  assert(timer != nullptr);
+
+  std::thread t([pipeFd]() {
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    assert(write(pipeFd[1], "hello", 5) == 5);
+    close(pipeFd[1]);
+  });
+
+  RunEventLoop(loop);
+
+  t.join();
+
+  dup2(oldStdin, STDIN_FILENO);
+  close(oldStdin);
+
+  UnwatchFd(loop, STDIN_FILENO);
+  FreeEventLoop(loop);
+
+  if (g_stdinFired) {
+    printf("  [PASS] Stdin watch\n");
+    return true;
+  }
+  printf("  [FAIL] Stdin watch: timer expired, stdin callback never fired\n");
+  return false;
+}
+#endif
+
 // --- Main ---
 int main() {
 #ifdef _WIN32
@@ -384,9 +514,10 @@ int main() {
   assert(r == 0);
 #endif
 
+  setvbuf(stdout, NULL, _IONBF, 0);
   printf("lang::EventLoop unit tests:\n");
   int passed = 0;
-  int total = 7;
+  int total = 8;
 
   if (TestRunStop()) passed++;
   if (TestTimer()) passed++;
@@ -395,6 +526,7 @@ int main() {
   if (TestMultiEvent()) passed++;
   if (TestDefaultSingleton()) passed++;
   if (TestDelTimer()) passed++;
+  if (TestStdinWatch()) passed++;
 
   printf("\n%d/%d tests passed\n", passed, total);
 
