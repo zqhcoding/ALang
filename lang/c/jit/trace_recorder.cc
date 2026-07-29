@@ -1,6 +1,7 @@
 #include "jit/trace_recorder.h"
 #include "vm/vm.h"
 #include "lexer/operator.h"
+#include <algorithm>
 
 namespace lang {
 namespace jit {
@@ -299,6 +300,7 @@ bool TraceRecorder::RecordStoreAttrImm(ssize_t offset) {
     Abort();
     return false;
   }
+  // Stack: [value, obj] with obj on top (compiler pushes value first, then obj)
   const auto &objSlot = vm_.CurrentStack().Back();
   const auto &valueSlot = *(vm_.CurrentStack().rbegin() + 1);
   if (objSlot.Type() != lang::vm::SlotObject || objSlot.GetObject() == nullptr) {
@@ -319,12 +321,281 @@ bool TraceRecorder::RecordStoreAttrImm(ssize_t offset) {
     Abort();
     return false;
   }
-  IrRef valRef = PopStack();
+  // Pop obj (top) first, then value (second)
   IrRef objRef = PopStack();
+  IrRef valRef = PopStack();
   AddNode(IR_STORE_ATTR, IR_VOID, objRef, valRef, static_cast<ssize_t>(flatIdx), 0.0, 0, 0, 0, 0, 0, JitSlotInvalid,
           currentPc_, startCodeIndex_);
   traceLength_++;
   return true;
+}
+
+bool TraceRecorder::TryInlineMethod(const compiler::Code &calleeCode, IrRef objRef,
+                                    const std::vector<IrRef> &argRefs,
+                                    const lang::vm::Slot &objSlot) {
+  if (calleeCode.insts.empty() || calleeCode.insts.size() > 15) return false;
+  for (const auto &inst : calleeCode.insts) {
+    switch (inst.inst) {
+      case Inst_LoadLocal:
+      case Inst_LoadConst:
+      case Inst_LoadAttr:
+      case Inst_LoadAttrImm:
+      case Inst_StoreAttr:
+      case Inst_StoreAttrImm:
+      case Inst_ReturnVal:
+      case Inst_LoadAttrReturn:
+      case Inst_BinaryAdd:
+      case Inst_BinarySub:
+      case Inst_BinaryMul:
+      case Inst_BinaryDiv:
+      case Inst_BinaryAddConst:
+      case Inst_BinarySubConst:
+      case Inst_BinaryMulConst:
+      case Inst_BinaryDivConst:
+        break;
+      default:
+        return false;
+    }
+  }
+  std::unordered_map<uint32_t, IrRef> calleeLocals;
+  calleeLocals[0] = objRef;
+  for (size_t i = 0; i < argRefs.size(); i++) {
+    calleeLocals[static_cast<uint32_t>(i + 1)] = argRefs[i];
+  }
+  std::vector<IrRef> calleeStack;
+  auto *objPtr = objSlot.GetObject();
+  for (size_t pc = 0; pc < calleeCode.insts.size(); pc++) {
+    if (traceLength_ >= maxTraceLength_) return false;
+    const auto &inst = calleeCode.insts[pc];
+    ssize_t offset = inst.offset;
+    switch (inst.inst) {
+      case Inst_LoadLocal: {
+        uint32_t varIdx = static_cast<uint32_t>(offset);
+        auto it = calleeLocals.find(varIdx);
+        if (it == calleeLocals.end()) return false;
+        calleeStack.push_back(it->second);
+        traceLength_++;
+        break;
+      }
+      case Inst_LoadConst: {
+        if (offset < 0 || static_cast<size_t>(offset) >= calleeCode.constants.size()) return false;
+        const auto &cons = calleeCode.constants[offset];
+        if (cons.type == ConstType_int) {
+          IrRef r = NewRef(IR_INT);
+          AddNode(IR_LOAD_CONST_INT, IR_INT, IrRef(), IrRef(), cons.value.int_, 0.0, 0, 0, 0, 0, 0, JitSlotInvalid,
+                  currentPc_, startCodeIndex_);
+          calleeStack.push_back(r);
+        } else if (cons.type == ConstType_float) {
+          IrRef r = NewRef(IR_FLOAT);
+          AddNode(IR_LOAD_CONST_FLOAT, IR_FLOAT, IrRef(), IrRef(), 0, cons.value.float_, 0, 0, 0, 0, 0, JitSlotInvalid,
+                  currentPc_, startCodeIndex_);
+          calleeStack.push_back(r);
+        } else {
+          return false;
+        }
+        traceLength_++;
+        break;
+      }
+      case Inst_LoadAttr:
+      case Inst_LoadAttrImm:
+      case Inst_LoadAttrReturn: {
+        size_t flatIdx;
+        if (inst.inst == Inst_LoadAttr) {
+          auto *flatVal = calleeCode.symIdxToFlatAttrIndex.Find(static_cast<uint32_t>(offset));
+          if (flatVal == nullptr) return false;
+          flatIdx = *flatVal;
+        } else {
+          flatIdx = static_cast<size_t>(offset);
+        }
+        if (calleeStack.empty()) return false;
+        IrRef obj = calleeStack.back();
+        calleeStack.pop_back();
+        // Only allow attribute access on self (objRef) — nested attr chains
+        // (self.foo.bar) would check the wrong object's flatAttrs for type.
+        if (obj.id != objRef.id) return false;
+        if (objPtr == nullptr || flatIdx >= objPtr->flatAttrs.size()) return false;
+        const auto &attrSlot = objPtr->flatAttrs[flatIdx];
+        JitSlotType attrJitType = SlotTypeToJitSlotType(attrSlot.Type());
+        if (attrJitType != JitSlotInt && attrJitType != JitSlotFloat) return false;
+        IrType resultType = (attrJitType == JitSlotInt) ? IR_INT : IR_FLOAT;
+        IrRef resultRef = NewRef(resultType);
+        AddNode(IR_LOAD_ATTR, resultType, obj, IrRef(), static_cast<ssize_t>(flatIdx), 0.0, 0, 0, 0, 0, 0,
+                JitSlotInvalid, currentPc_, startCodeIndex_);
+        if (inst.inst == Inst_LoadAttrReturn) {
+          PushStack(resultRef);
+          traceLength_++;
+          return true;
+        }
+        calleeStack.push_back(resultRef);
+        traceLength_++;
+        break;
+      }
+      case Inst_StoreAttr:
+      case Inst_StoreAttrImm: {
+        size_t flatIdx;
+        if (inst.inst == Inst_StoreAttr) {
+          auto *flatVal = calleeCode.symIdxToFlatAttrIndex.Find(static_cast<uint32_t>(offset));
+          if (flatVal == nullptr) return false;
+          flatIdx = *flatVal;
+        } else {
+          flatIdx = static_cast<size_t>(offset);
+        }
+        if (calleeStack.size() < 2) return false;
+        // Stack: [value, obj] with obj on top (compiler pushes value first, then obj)
+        IrRef obj = calleeStack.back();
+        calleeStack.pop_back();
+        IrRef val = calleeStack.back();
+        calleeStack.pop_back();
+        // Only allow attribute store on self (same reasoning as LoadAttr)
+        if (obj.id != objRef.id) return false;
+        // Value must be int or float (mirrors RecordStoreAttrImm check)
+        if (val.type != IR_INT && val.type != IR_FLOAT) return false;
+        AddNode(IR_STORE_ATTR, IR_VOID, obj, val, static_cast<ssize_t>(flatIdx), 0.0, 0, 0, 0, 0, 0, JitSlotInvalid,
+                currentPc_, startCodeIndex_);
+        traceLength_++;
+        break;
+      }
+      case Inst_BinaryAdd:
+      case Inst_BinarySub:
+      case Inst_BinaryMul:
+      case Inst_BinaryDiv: {
+        if (calleeStack.size() < 2) return false;
+        IrRef rhs = calleeStack.back();
+        calleeStack.pop_back();
+        IrRef lhs = calleeStack.back();
+        calleeStack.pop_back();
+        IrOpcode intOp, floatOp;
+        if (inst.inst == Inst_BinaryAdd) {
+          intOp = IR_ADD_INT;
+          floatOp = IR_ADD_FLOAT;
+        } else if (inst.inst == Inst_BinarySub) {
+          intOp = IR_SUB_INT;
+          floatOp = IR_SUB_FLOAT;
+        } else if (inst.inst == Inst_BinaryMul) {
+          intOp = IR_MUL_INT;
+          floatOp = IR_MUL_FLOAT;
+        } else {
+          intOp = IR_DIV_INT;
+          floatOp = IR_DIV_FLOAT;
+        }
+        IrRef effectiveLhs = lhs;
+        IrRef effectiveRhs = rhs;
+        IrType resultType;
+        IrOpcode op;
+        if (lhs.type == IR_INT && rhs.type == IR_INT) {
+          // int/int: use int opcode; div yields float result but still IR_DIV_INT
+          op = intOp;
+          resultType = (inst.inst == Inst_BinaryDiv) ? IR_FLOAT : IR_INT;
+        } else if (lhs.type == IR_FLOAT && rhs.type == IR_FLOAT) {
+          op = floatOp;
+          resultType = IR_FLOAT;
+        } else if (lhs.type == IR_FLOAT && rhs.type == IR_INT) {
+          IrRef conv = NewRef(IR_FLOAT);
+          AddNode(IR_INT_TO_FLOAT, IR_FLOAT, rhs, IrRef(), 0, 0.0, 0, 0, 0, 0, 0, JitSlotInvalid, currentPc_,
+                  startCodeIndex_);
+          effectiveRhs = conv;
+          op = floatOp;
+          resultType = IR_FLOAT;
+        } else if (lhs.type == IR_INT && rhs.type == IR_FLOAT) {
+          IrRef conv = NewRef(IR_FLOAT);
+          AddNode(IR_INT_TO_FLOAT, IR_FLOAT, lhs, IrRef(), 0, 0.0, 0, 0, 0, 0, 0, JitSlotInvalid, currentPc_,
+                  startCodeIndex_);
+          effectiveLhs = conv;
+          op = floatOp;
+          resultType = IR_FLOAT;
+        } else {
+          return false;
+        }
+        IrRef resultRef = NewRef(resultType);
+        AddNode(op, resultType, effectiveLhs, effectiveRhs, 0, 0.0, 0, 0, 0, 0, 0, JitSlotInvalid, currentPc_,
+                startCodeIndex_);
+        calleeStack.push_back(resultRef);
+        traceLength_++;
+        break;
+      }
+      case Inst_ReturnVal: {
+        if (calleeStack.empty()) return false;
+        IrRef resultRef = calleeStack.back();
+        PushStack(resultRef);
+        traceLength_++;
+        return true;
+      }
+      case Inst_BinaryAddConst:
+      case Inst_BinarySubConst:
+      case Inst_BinaryMulConst:
+      case Inst_BinaryDivConst: {
+        uint32_t constIndex = static_cast<uint32_t>(offset);
+        if (constIndex >= calleeCode.constants.size()) return false;
+        if (calleeStack.empty()) return false;
+        IrRef lhs = calleeStack.back();
+        calleeStack.pop_back();
+        const auto &cons = calleeCode.constants[constIndex];
+        // Resolve the constant to an SSA ref
+        IrRef rhs;
+        if (cons.type == ConstType_int) {
+          rhs = NewRef(IR_INT);
+          AddNode(IR_LOAD_CONST_INT, IR_INT, IrRef(), IrRef(), cons.value.int_, 0.0, 0, 0, 0, 0, 0, JitSlotInvalid,
+                  currentPc_, startCodeIndex_);
+        } else if (cons.type == ConstType_float) {
+          rhs = NewRef(IR_FLOAT);
+          AddNode(IR_LOAD_CONST_FLOAT, IR_FLOAT, IrRef(), IrRef(), 0, cons.value.float_, 0, 0, 0, 0, 0, JitSlotInvalid,
+                  currentPc_, startCodeIndex_);
+        } else {
+          return false;
+        }
+        IrOpcode intOp, floatOp;
+        if (inst.inst == Inst_BinaryAddConst) {
+          intOp = IR_ADD_INT;
+          floatOp = IR_ADD_FLOAT;
+        } else if (inst.inst == Inst_BinarySubConst) {
+          intOp = IR_SUB_INT;
+          floatOp = IR_SUB_FLOAT;
+        } else if (inst.inst == Inst_BinaryMulConst) {
+          intOp = IR_MUL_INT;
+          floatOp = IR_MUL_FLOAT;
+        } else {
+          intOp = IR_DIV_INT;
+          floatOp = IR_DIV_FLOAT;
+        }
+        IrRef effectiveLhs = lhs;
+        IrRef effectiveRhs = rhs;
+        IrType resultType;
+        IrOpcode op;
+        if (lhs.type == IR_INT && rhs.type == IR_INT) {
+          op = intOp;
+          resultType = (inst.inst == Inst_BinaryDivConst) ? IR_FLOAT : IR_INT;
+        } else if (lhs.type == IR_FLOAT && rhs.type == IR_FLOAT) {
+          op = floatOp;
+          resultType = IR_FLOAT;
+        } else if (lhs.type == IR_FLOAT && rhs.type == IR_INT) {
+          IrRef conv = NewRef(IR_FLOAT);
+          AddNode(IR_INT_TO_FLOAT, IR_FLOAT, rhs, IrRef(), 0, 0.0, 0, 0, 0, 0, 0, JitSlotInvalid, currentPc_,
+                  startCodeIndex_);
+          effectiveRhs = conv;
+          op = floatOp;
+          resultType = IR_FLOAT;
+        } else if (lhs.type == IR_INT && rhs.type == IR_FLOAT) {
+          IrRef conv = NewRef(IR_FLOAT);
+          AddNode(IR_INT_TO_FLOAT, IR_FLOAT, lhs, IrRef(), 0, 0.0, 0, 0, 0, 0, 0, JitSlotInvalid, currentPc_,
+                  startCodeIndex_);
+          effectiveLhs = conv;
+          op = floatOp;
+          resultType = IR_FLOAT;
+        } else {
+          return false;
+        }
+        IrRef resultRef = NewRef(resultType);
+        AddNode(op, resultType, effectiveLhs, effectiveRhs, 0, 0.0, 0, 0, 0, 0, 0, JitSlotInvalid, currentPc_,
+                startCodeIndex_);
+        calleeStack.push_back(resultRef);
+        traceLength_++;
+        break;
+      }
+      default:
+        return false;
+    }
+  }
+  return false;
 }
 
 bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
@@ -1358,14 +1629,19 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
       size_t argsSize = static_cast<size_t>(offset) >> 24;
       size_t methodNameIdx = static_cast<size_t>(offset) & 0xFFFFFF;
 
-      // Pop arg slots from virtual stack (if any)
+      // Pop arg slots from virtual stack (collect refs before popping obj)
+      // Args are pushed in order arg0, arg1, ... argN-1, so PopStack gives argN-1 first
+      std::vector<IrRef> argRefs;
+      argRefs.reserve(argsSize);
       for (size_t i = 0; i < argsSize; i++) {
         if (stackRefMap_.empty()) {
           Abort();
           return false;
         }
-        PopStack();
+        argRefs.push_back(PopStack());
       }
+      // Reverse so argRefs[0] = arg0, argRefs[1] = arg1, ...
+      std::reverse(argRefs.begin(), argRefs.end());
 
       // Pop obj ref
       if (stackRefMap_.empty()) {
@@ -1374,7 +1650,7 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
       }
       IrRef objRef = PopStack();
 
-      // Get method name InternId from constant pool
+      // Get method name from constant pool
       auto &code = vm_.codes()[startCodeIndex_];
       const char *methodNameStr = code.constants[methodNameIdx].value.str;
       if (methodNameStr == nullptr) {
@@ -1383,7 +1659,34 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
       }
       uint32_t internId = vm_.InternName(methodNameStr);
 
-      // Record the method call runtime node
+      // Try inlining: check if obj is a class instance with a known method
+      auto &objSlot = *(vm_.CurrentStack().rbegin() + static_cast<ssize_t>(argsSize));
+      if (objSlot.Type() == lang::vm::SlotObject) {
+        auto *obj = objSlot.GetObject();
+        if (obj != nullptr && obj->classCodeIndex != 0 && obj->classCodeIndex < vm_.codes().size()) {
+          auto *methodCodeIdx = vm_.codes()[obj->classCodeIndex].methodTableFlat.Find(internId);
+          if (methodCodeIdx != nullptr && *methodCodeIdx < vm_.codes().size()) {
+            // Save state so we can roll back if inlining emits partial IR then fails
+            size_t savedNodeCount = nodes_.size();
+            size_t savedStackSz = stackRefMap_.size();
+            size_t savedTraceLen = traceLength_;
+            uint32_t savedExitId = nextSideExitId_;
+            size_t savedExitCount = sideExits_.size();
+            if (TryInlineMethod(vm_.codes()[*methodCodeIdx], objRef, argRefs, objSlot)) {
+              return true;
+            }
+            // Rollback partial inlining state
+            nodes_.resize(savedNodeCount);
+            stackRefMap_.resize(savedStackSz);
+            traceLength_ = savedTraceLen;
+            nextSideExitId_ = savedExitId;
+            sideExits_.resize(savedExitCount);
+            // Fall through to runtime call fallback
+          }
+        }
+      }
+
+      // Fallback: record runtime call
       IrRef resultRef = NewRef(IR_INT);
       AddNode(IR_CALL_METHOD_RUNTIME, IR_INT, objRef, IrRef(), static_cast<ssize_t>(internId), 0.0,
               static_cast<uint32_t>(argsSize), 0, 0, 0, 0, JitSlotInvalid, currentPc_, startCodeIndex_);
@@ -1397,14 +1700,17 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
       size_t localOffset = static_cast<size_t>(offset >> 24) & 0xFFFF;
       size_t methodNameIdx = static_cast<size_t>(offset) & 0xFFFFFF;
 
-      // Pop arg slots from virtual stack (if any)
+      // Pop arg slots from virtual stack (collect refs before getting obj)
+      std::vector<IrRef> argRefs;
+      argRefs.reserve(argsSize);
       for (size_t i = 0; i < argsSize; i++) {
         if (stackRefMap_.empty()) {
           Abort();
           return false;
         }
-        PopStack();
+        argRefs.push_back(PopStack());
       }
+      std::reverse(argRefs.begin(), argRefs.end());
 
       // Get obj ref from local variable
       IrRef objRef = GetOrCreateLocalRef(static_cast<uint32_t>(localOffset), JitSlotObject);
@@ -1413,7 +1719,7 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
         return false;
       }
 
-      // Get method name InternId from constant pool
+      // Get method name from constant pool
       auto &code = vm_.codes()[startCodeIndex_];
       const char *methodNameStr = code.constants[methodNameIdx].value.str;
       if (methodNameStr == nullptr) {
@@ -1422,7 +1728,33 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
       }
       uint32_t internId = vm_.InternName(methodNameStr);
 
-      // Record the method call runtime node
+      // Try inlining: check if obj is a class instance with a known method
+      auto &objSlot = vm_.frame_->vars[localOffset];
+      if (objSlot.Type() == lang::vm::SlotObject) {
+        auto *obj = objSlot.GetObject();
+        if (obj != nullptr && obj->classCodeIndex != 0 && obj->classCodeIndex < vm_.codes().size()) {
+          auto *methodCodeIdx = vm_.codes()[obj->classCodeIndex].methodTableFlat.Find(internId);
+          if (methodCodeIdx != nullptr && *methodCodeIdx < vm_.codes().size()) {
+            // Save state so we can roll back if inlining emits partial IR then fails
+            size_t savedNodeCount = nodes_.size();
+            size_t savedStackSz = stackRefMap_.size();
+            size_t savedTraceLen = traceLength_;
+            uint32_t savedExitId = nextSideExitId_;
+            size_t savedExitCount = sideExits_.size();
+            if (TryInlineMethod(vm_.codes()[*methodCodeIdx], objRef, argRefs, objSlot)) {
+              return true;
+            }
+            nodes_.resize(savedNodeCount);
+            stackRefMap_.resize(savedStackSz);
+            traceLength_ = savedTraceLen;
+            nextSideExitId_ = savedExitId;
+            sideExits_.resize(savedExitCount);
+            // Fall through to runtime call fallback
+          }
+        }
+      }
+
+      // Fallback: record runtime call
       IrRef resultRef = NewRef(IR_INT);
       AddNode(IR_CALL_METHOD_RUNTIME, IR_INT, objRef, IrRef(), static_cast<ssize_t>(internId), 0.0,
               static_cast<uint32_t>(argsSize), 0, 0, 0, 0, JitSlotInvalid, currentPc_, startCodeIndex_);

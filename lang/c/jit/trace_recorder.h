@@ -9,6 +9,7 @@
 namespace lang {
 namespace vm {
 class VM;
+class Slot;
 }  // namespace vm
 
 namespace jit {
@@ -62,6 +63,14 @@ struct TraceRecorder {
 
   bool RecordArithLocal(ssize_t offset, IrOpcode intOp, IrOpcode floatOp);
   bool RecordStoreAttrImm(ssize_t offset);
+
+  // Inline simple method bodies (≤15 insts) into the current trace.
+  // Maps callee's LocalVars (var 0=self, var 1..n=args) to caller's SSA refs.
+  // On success, pushes the return value ref onto stackRefMap_.
+  // On failure, leaves nodes_/stackRefMap_ untouched (caller may fall back).
+  bool TryInlineMethod(const compiler::Code &calleeCode, IrRef objRef,
+                       const std::vector<IrRef> &argRefs,
+                       const lang::vm::Slot &objSlot);
 
   IrNode &AddNode(IrOpcode opcode, IrType resultType, IrRef a = IrRef(), IrRef b = IrRef(), ssize_t constIntVal = 0,
                   double constFloatVal = 0.0, uint32_t localIndex = 0, ssize_t runtimeFuncId = 0, uint32_t guardId = 0,
