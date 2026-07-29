@@ -15,6 +15,10 @@
  */
 
 #include "common/common.h"
+
+#ifdef _WIN32
+#include <windows.h>
+#endif
 #include "compiler/compiler.h"
 #include "compiler/cache/bytecode_cache.h"
 #include "compiler/cache/bundle_cache.h"
@@ -201,6 +205,26 @@ double ToMs(const Duration &d) {
 
 /* Command-Line Interface */
 int main(int argc, char **argv) {
+#ifdef _WIN32
+  SetConsoleOutputCP(CP_UTF8);
+  SetConsoleCP(CP_UTF8);
+  HANDLE hOut = GetStdHandle(STD_OUTPUT_HANDLE);
+  if (hOut != INVALID_HANDLE_VALUE) {
+    DWORD mode = 0;
+    if (GetConsoleMode(hOut, &mode)) {
+      mode |= ENABLE_VIRTUAL_TERMINAL_PROCESSING;
+      SetConsoleMode(hOut, mode);
+    }
+  }
+  HANDLE hErr = GetStdHandle(STD_ERROR_HANDLE);
+  if (hErr != INVALID_HANDLE_VALUE) {
+    DWORD mode = 0;
+    if (GetConsoleMode(hErr, &mode)) {
+      mode |= ENABLE_VIRTUAL_TERMINAL_PROCESSING;
+      SetConsoleMode(hErr, mode);
+    }
+  }
+#endif
   struct arguments args = GetOptions(argc, argv);
 
   LOG_OUT << "scriptFile: " << args.scriptFile << ", " << args.lex << ", " << args.parse << ", " << args.compile

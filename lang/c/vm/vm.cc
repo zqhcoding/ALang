@@ -242,6 +242,14 @@ void EnableRaw() {
     DWORD rawMode = g_oldConsoleMode & ~(ENABLE_LINE_INPUT | ENABLE_ECHO_INPUT);
     SetConsoleMode(g_hConsole, rawMode);
   }
+  HANDLE hOut = GetStdHandle(STD_OUTPUT_HANDLE);
+  if (hOut != INVALID_HANDLE_VALUE) {
+    DWORD outMode = 0;
+    if (GetConsoleMode(hOut, &outMode)) {
+      outMode |= ENABLE_VIRTUAL_TERMINAL_PROCESSING;
+      SetConsoleMode(hOut, outMode);
+    }
+  }
   g_rawMode = true;
 }
 
