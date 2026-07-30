@@ -26,6 +26,7 @@
 #define STDIN_FILENO 0
 #else
 #include <dlfcn.h>
+#include <sys/stat.h>
 #endif
 #include <functional>
 #include <numeric>
@@ -5380,8 +5381,19 @@ void VM::InstCallIntrin(ssize_t offset) {
           if (ret == 0) {
             stdinWatching_ = true;
           }
-          // If WatchFd fails (stdin not epollable), CoroBlock still works —
-          // feedInput() explicitly wakes stdinBlockedCoros_ on data arrival
+          // If WatchFd fails because stdin is a regular file (not epollable on
+          // Linux), fall back to synchronous read instead of blocking forever.
+#ifndef _WIN32
+          if (ret != 0) {
+            struct stat st;
+            if (::fstat(STDIN_FILENO, &st) == 0 && S_ISREG(st.st_mode)) {
+              std::string line;
+              getline(std::cin, line);
+              resultSlot = Slot::InternedString(stringPool_.Intern(line));
+              break;
+            }
+          }
+#endif
         }
         stdinBlockedCoros_.push_back(currentCoro_);
         currentCoro_->retryPc = frame_->pc - 1;
@@ -5767,8 +5779,40 @@ void VM::InstCallIntrin(ssize_t offset) {
           if (ret == 0) {
             stdinWatching_ = true;
           }
-          // If WatchFd fails (stdin not epollable), CoroBlock still works —
-          // feedInput() explicitly wakes stdinBlockedCoros_ on data arrival
+          // If WatchFd fails because stdin is a regular file (not epollable on
+          // Linux), fall back to synchronous read instead of blocking forever.
+#ifndef _WIN32
+          if (ret != 0) {
+            struct stat st;
+            if (::fstat(STDIN_FILENO, &st) == 0 && S_ISREG(st.st_mode)) {
+              std::string str = ReadInputLine();
+              if ((str.front() == '\'' && str.back() == '\'') || (str.front() == '\"' && str.back() == '\"')) {
+                resultSlot = Slot::InternedString(stringPool_.Intern(str.substr(1, str.size() - 2)));
+              } else if (str.find('.') != std::string::npos) {
+                try {
+                  resultSlot = Slot::Float(std::stod(str));
+                } catch (std::invalid_argument &ex) {
+                  throw RuntimeError("error: invalid input for float type: " + str, GetCurrentFileName(), GetCurrentLineno(),
+                                     GetCurrentColStart(), GetCurrentColLen());
+                } catch (std::out_of_range &ex) {
+                  throw RuntimeError("error: out of range as float type: " + str, GetCurrentFileName(), GetCurrentLineno(),
+                                     GetCurrentColStart(), GetCurrentColLen());
+                }
+              } else {
+                try {
+                  resultSlot = Slot::Int(std::stoll(str, nullptr, 0));
+                } catch (std::invalid_argument &ex) {
+                  throw RuntimeError("error: invalid input for int type: " + str, GetCurrentFileName(), GetCurrentLineno(),
+                                     GetCurrentColStart(), GetCurrentColLen());
+                } catch (std::out_of_range &ex) {
+                  throw RuntimeError("error: out of range as int type: " + str, GetCurrentFileName(), GetCurrentLineno(),
+                                     GetCurrentColStart(), GetCurrentColLen());
+                }
+              }
+              break;
+            }
+          }
+#endif
         }
         stdinBlockedCoros_.push_back(currentCoro_);
         currentCoro_->retryPc = frame_->pc - 1;
@@ -5871,8 +5915,28 @@ void VM::InstCallIntrin(ssize_t offset) {
             if (ret == 0) {
               stdinWatching_ = true;
             }
-            // If WatchFd fails (stdin not epollable), CoroBlock still works —
-            // feedInput() explicitly wakes stdinBlockedCoros_ on data arrival
+            // If WatchFd fails because stdin is a regular file (not epollable on
+            // Linux), fall back to synchronous read instead of blocking forever.
+#ifndef _WIN32
+            if (ret != 0) {
+              struct stat st;
+              if (::fstat(STDIN_FILENO, &st) == 0 && S_ISREG(st.st_mode)) {
+                while (static_cast<int>(buf.size()) < n) {
+                  int c = ReadByte();
+                  if (c == -1) {
+                    break;
+                  }
+                  buf += static_cast<char>(c);
+                }
+                if (buf.empty()) {
+                  resultSlot = Slot::Void();
+                } else {
+                  resultSlot = Slot::InternedString(stringPool_.Intern(buf));
+                }
+                break;
+              }
+            }
+#endif
           }
           stdinBlockedCoros_.push_back(currentCoro_);
           currentCoro_->retryPc = frame_->pc - 1;
@@ -6951,8 +7015,40 @@ void VM::InstStdCin(ssize_t offset) {
       if (ret == 0) {
         stdinWatching_ = true;
       }
-      // If WatchFd fails (stdin not epollable), CoroBlock still works —
-      // feedInput() explicitly wakes stdinBlockedCoros_ on data arrival
+      // If WatchFd fails because stdin is a regular file (not epollable on
+      // Linux), fall back to synchronous read instead of blocking forever.
+#ifndef _WIN32
+      if (ret != 0) {
+        struct stat st;
+        if (::fstat(STDIN_FILENO, &st) == 0 && S_ISREG(st.st_mode)) {
+          std::string str = ReadInputLine();
+          if ((str.front() == '\'' && str.back() == '\'') || (str.front() == '\"' && str.back() == '\"')) {
+            *slot = Slot::InternedString(stringPool_.Intern(str.substr(1, str.size() - 2)));
+          } else if (str.find('.') != std::string::npos) {
+            try {
+              *slot = Slot::Float(std::stod(str));
+            } catch (std::invalid_argument &ex) {
+              throw RuntimeError("error: invalid input for float type: " + str, GetCurrentFileName(), GetCurrentLineno(),
+                                 GetCurrentColStart(), GetCurrentColLen());
+            } catch (std::out_of_range &ex) {
+              throw RuntimeError("error: out of range as float type: " + str, GetCurrentFileName(), GetCurrentLineno(),
+                                 GetCurrentColStart(), GetCurrentColLen());
+            }
+          } else {
+            try {
+              *slot = Slot::Int(std::stoll(str, nullptr, 0));
+            } catch (std::invalid_argument &ex) {
+              throw RuntimeError("error: invalid input for int type: " + str, GetCurrentFileName(), GetCurrentLineno(),
+                                 GetCurrentColStart(), GetCurrentColLen());
+            } catch (std::out_of_range &ex) {
+              throw RuntimeError("error: out of range as int type: " + str, GetCurrentFileName(), GetCurrentLineno(),
+                                 GetCurrentColStart(), GetCurrentColLen());
+            }
+          }
+          return;
+        }
+      }
+#endif
     }
     stdinBlockedCoros_.push_back(currentCoro_);
     currentCoro_->retryPc = frame_->pc - 1;
