@@ -34,6 +34,7 @@ struct TraceRecorder {
 
   size_t maxTraceLength_;
   size_t traceLength_;
+  size_t inlineSkipDepth_;
 
   static constexpr size_t kMaxTraceLength = 1024;
 
@@ -45,7 +46,8 @@ struct TraceRecorder {
         currentPc_(0),
         nextSideExitId_(0),
         maxTraceLength_(kMaxTraceLength),
-        traceLength_(0) {}
+        traceLength_(0),
+        inlineSkipDepth_(0) {}
 
   void Start(size_t codeIndex, size_t pc);
   void Abort();

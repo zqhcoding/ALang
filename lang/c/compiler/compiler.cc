@@ -1112,6 +1112,14 @@ bool Compiler::CompileMultiAssign(StmtConstPtr stmt) {
               if (_flatIter != codes_[_classIdx].attrNameToFlatIndex.end()) {
                 codes_[CurrentCodeIndex()].symIdxToFlatAttrIndex.Insert(static_cast<uint32_t>(attrIndex),
                                                                         _flatIter->second);
+              } else {
+                // attrNameToFlatIndex not yet populated (filled after all
+                // methods at line 2591-2592). Use symbol pool index instead.
+                ssize_t _flatPoolIdx = FindStringPoolIndex(symbolPool(_classIdx), attrName);
+                if (_flatPoolIdx != -1) {
+                  codes_[CurrentCodeIndex()].symIdxToFlatAttrIndex.Insert(
+                      static_cast<uint32_t>(attrIndex), static_cast<size_t>(_flatPoolIdx));
+                }
               }
             }
           }
@@ -4595,6 +4603,19 @@ bool Compiler::CompileAttribute(ExprConstPtr expr) {
         }
         if (!emittedImm) {
           MarkClassAttrRef(attrName);
+          // Even though attrNameToFlatIndex may not be populated yet (it's
+          // filled after all methods are compiled at line 2591-2592), the
+          // symbol is already in the class code's symbol pool at this point
+          // (added at line 2026). Use its pool index as the flat index so
+          // AttrImmFusionPass and JIT trace recorder can find the mapping.
+          {
+            size_t _flatClassIdx = CurrentCode().parentClassCodeIndex;
+            ssize_t _flatPoolIdx = FindStringPoolIndex(symbolPool(_flatClassIdx), attrName);
+            if (_flatPoolIdx != -1) {
+              codes_[CurrentCodeIndex()].symIdxToFlatAttrIndex.Insert(
+                  static_cast<uint32_t>(attrIndex), static_cast<size_t>(_flatPoolIdx));
+            }
+          }
           InstCall loadAttr = {.inst = Inst_LoadAttr,
                                .offset = attrIndex,
                                .lineno = lineno,

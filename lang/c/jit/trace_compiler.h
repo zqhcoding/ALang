@@ -21,8 +21,16 @@ struct TraceCompiler {
 
   uint32_t nextGpReg_;
   uint32_t nextXmmReg_;
+  std::vector<X86Emitter::Reg> freeGpRegs_;
+  std::vector<X86Emitter::XmmReg> freeXmmRegs_;
+  std::unordered_map<uint32_t, size_t> lastUseGp_;
+  std::unordered_map<uint32_t, size_t> lastUseXmm_;
 
+#ifdef _WIN32
+  static constexpr uint32_t kMaxGpRegs = 11;
+#else
   static constexpr uint32_t kMaxGpRegs = 13;
+#endif
   static constexpr uint32_t kMaxXmmRegs = 16;
 
   std::vector<size_t> sideExitOffsets_;

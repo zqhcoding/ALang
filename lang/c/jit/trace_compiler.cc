@@ -69,13 +69,19 @@ X86Emitter::Reg TraceCompiler::AllocGpReg(IrRef ref) {
   if (it != irRefToGpReg_.end()) {
     return it->second;
   }
-  if (nextGpReg_ >= kMaxGpRegs) {
-    fprintf(stderr, "JIT: GP register pool exhausted (%u refs, %u regs). Aborting trace.\n",
-            static_cast<uint32_t>(irRefToGpReg_.size()), kMaxGpRegs);
-    compileFailed_ = true;
-    return X86Emitter::RAX;
+  X86Emitter::Reg reg;
+  if (!freeGpRegs_.empty()) {
+    reg = freeGpRegs_.back();
+    freeGpRegs_.pop_back();
+  } else {
+    if (nextGpReg_ >= kMaxGpRegs) {
+      fprintf(stderr, "JIT: GP register pool exhausted (%u refs, %u regs). Aborting trace.\n",
+              static_cast<uint32_t>(irRefToGpReg_.size()), kMaxGpRegs);
+      compileFailed_ = true;
+      return X86Emitter::RAX;
+    }
+    reg = kGpRegPool[nextGpReg_++];
   }
-  X86Emitter::Reg reg = kGpRegPool[nextGpReg_++];
   irRefToGpReg_[ref.id] = reg;
   return reg;
 }
@@ -85,12 +91,18 @@ X86Emitter::XmmReg TraceCompiler::AllocXmmReg(IrRef ref) {
   if (it != irRefToXmmReg_.end()) {
     return it->second;
   }
-  if (nextXmmReg_ >= kMaxXmmRegs) {
-    fprintf(stderr, "JIT: XMM register pool exhausted (%u/%u). Aborting trace.\n", nextXmmReg_, kMaxXmmRegs);
-    compileFailed_ = true;
-    return X86Emitter::XMM0;
+  X86Emitter::XmmReg reg;
+  if (!freeXmmRegs_.empty()) {
+    reg = freeXmmRegs_.back();
+    freeXmmRegs_.pop_back();
+  } else {
+    if (nextXmmReg_ >= kMaxXmmRegs) {
+      fprintf(stderr, "JIT: XMM register pool exhausted (%u/%u). Aborting trace.\n", nextXmmReg_, kMaxXmmRegs);
+      compileFailed_ = true;
+      return X86Emitter::XMM0;
+    }
+    reg = kXmmRegPool[nextXmmReg_++];
   }
-  X86Emitter::XmmReg reg = kXmmRegPool[nextXmmReg_++];
   irRefToXmmReg_[ref.id] = reg;
   return reg;
 }
@@ -119,8 +131,30 @@ uint8_t *TraceCompiler::Compile() {
   guardPatches_.clear();
   nextGpReg_ = 0;
   nextXmmReg_ = 0;
+  freeGpRegs_.clear();
+  freeXmmRegs_.clear();
+  lastUseGp_.clear();
+  lastUseXmm_.clear();
   loopBackPatchOffset_ = 0;
   compileFailed_ = false;
+
+  for (size_t i = 0; i < trace_.nodes.size(); i++) {
+    const IrNode &node = trace_.nodes[i];
+    if (node.operandA.id != 0) {
+      if (node.operandA.type == IR_FLOAT) {
+        lastUseXmm_[node.operandA.id] = i;
+      } else {
+        lastUseGp_[node.operandA.id] = i;
+      }
+    }
+    if (node.operandB.id != 0) {
+      if (node.operandB.type == IR_FLOAT) {
+        lastUseXmm_[node.operandB.id] = i;
+      } else {
+        lastUseGp_[node.operandB.id] = i;
+      }
+    }
+  }
 
   EmitPrologue();
 
@@ -132,9 +166,45 @@ uint8_t *TraceCompiler::Compile() {
     }
     const IrNode &node = trace_.nodes[i];
     CompileNode(node, i);
-  }
-  if (compileFailed_) {
-    return nullptr;
+    if (compileFailed_) {
+      return nullptr;
+    }
+    if (node.operandA.id != 0) {
+      auto gpIt = lastUseGp_.find(node.operandA.id);
+      if (gpIt != lastUseGp_.end() && gpIt->second == i) {
+        auto regIt = irRefToGpReg_.find(node.operandA.id);
+        if (regIt != irRefToGpReg_.end()) {
+          freeGpRegs_.push_back(regIt->second);
+          irRefToGpReg_.erase(regIt);
+        }
+      }
+      auto xmmIt = lastUseXmm_.find(node.operandA.id);
+      if (xmmIt != lastUseXmm_.end() && xmmIt->second == i) {
+        auto regIt = irRefToXmmReg_.find(node.operandA.id);
+        if (regIt != irRefToXmmReg_.end()) {
+          freeXmmRegs_.push_back(regIt->second);
+          irRefToXmmReg_.erase(regIt);
+        }
+      }
+    }
+    if (node.operandB.id != 0) {
+      auto gpIt = lastUseGp_.find(node.operandB.id);
+      if (gpIt != lastUseGp_.end() && gpIt->second == i) {
+        auto regIt = irRefToGpReg_.find(node.operandB.id);
+        if (regIt != irRefToGpReg_.end()) {
+          freeGpRegs_.push_back(regIt->second);
+          irRefToGpReg_.erase(regIt);
+        }
+      }
+      auto xmmIt = lastUseXmm_.find(node.operandB.id);
+      if (xmmIt != lastUseXmm_.end() && xmmIt->second == i) {
+        auto regIt = irRefToXmmReg_.find(node.operandB.id);
+        if (regIt != irRefToXmmReg_.end()) {
+          freeXmmRegs_.push_back(regIt->second);
+          irRefToXmmReg_.erase(regIt);
+        }
+      }
+    }
   }
 
   EmitSideExitStubs();
