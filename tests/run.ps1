@@ -55,10 +55,12 @@ function Invoke-Alang {
     $psi.RedirectStandardInput = ($InputText -ne $null)
     $psi.RedirectStandardOutput = $true
     $psi.RedirectStandardError = $true
+    $psi.StandardOutputEncoding = [System.Text.Encoding]::UTF8
 
     $p = [System.Diagnostics.Process]::Start($psi)
     if ($InputText -ne $null) {
-        $p.StandardInput.Write($InputText)
+        $bytes = [System.Text.Encoding]::UTF8.GetBytes($InputText)
+        $p.StandardInput.BaseStream.Write($bytes, 0, $bytes.Length)
         $p.StandardInput.Close()
     }
     $stdout = $p.StandardOutput.ReadToEnd()

@@ -124,12 +124,17 @@ run_test_round() {
                     echo -n "  Running: $test_name ... "
 
                     expected_file="${test_file%.al}.expected"
+                    input_file="${test_file%.al}.al.input"
                     if [ -f "$expected_file" ]; then
                         # Expected-output based verification
                         # Use timeout to prevent hanging on I/O-blocked coroutines.
                         # Temporarily disable set -e to safely capture exit code.
                         set +e
-                        timeout_run 30 env $native_env $ALANG_BIN $all_opts "$test_file" > /tmp/al_test_out.$$ 2>&1
+                        if [ -f "$input_file" ]; then
+                            timeout_run 30 env $native_env $ALANG_BIN $all_opts "$test_file" < "$input_file" > /tmp/al_test_out.$$ 2>&1
+                        else
+                            timeout_run 30 env $native_env $ALANG_BIN $all_opts "$test_file" > /tmp/al_test_out.$$ 2>&1
+                        fi
                         exit_code=$?
                         set -e
                         if [ $exit_code -eq 124 ]; then
