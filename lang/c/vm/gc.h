@@ -180,7 +180,9 @@ class GcCollector {
   // Object freelist: reuse freed Object memory to avoid malloc/free churn.
   // Object is the most frequently allocated GC type in OOP-heavy workloads.
   void *TryAllocObject() {
-    if (objectFreeList_.empty()) return nullptr;
+    if (objectFreeList_.empty()) {
+      return nullptr;
+    }
     void *mem = objectFreeList_.back();
     objectFreeList_.pop_back();
     return mem;

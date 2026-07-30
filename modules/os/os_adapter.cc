@@ -82,20 +82,22 @@ LangSlot OsSystem(LangModuleApi *api, LangSlot *args, int argc) {
   CoroCompletionHub::Instance().Initialize(api);
 
   BlockingWorkQueue::Instance().Submit({
-    .func = [](void *c) {
-      auto *oc = (OsAsyncContext *)c;
-      oc->resultInt = static_cast<long>(system(oc->cmd));
-    },
+    .func =
+      [](void *c) {
+        auto *oc = (OsAsyncContext *)c;
+        oc->resultInt = static_cast<long>(system(oc->cmd));
+      },
     .ctx = ctx,
-    .onComplete = [](void *c) {
-      CoroCompletionHub::Instance().PostCompletion(
-        [](void *c2) {
-          auto *oc = (OsAsyncContext *)c2;
-          auto *api = (LangModuleApi *)oc->alangApi;
-          api->CoroUnblock(api, oc->alangCoro, oc);
-        },
-        c);
-    },
+    .onComplete =
+      [](void *c) {
+        CoroCompletionHub::Instance().PostCompletion(
+          [](void *c2) {
+            auto *oc = (OsAsyncContext *)c2;
+            auto *api = (LangModuleApi *)oc->alangApi;
+            api->CoroUnblock(api, oc->alangCoro, oc);
+          },
+          c);
+      },
   });
 
   api->CoroBlock(api, ctx);
@@ -152,34 +154,36 @@ LangSlot OsPopen(LangModuleApi *api, LangSlot *args, int argc) {
   CoroCompletionHub::Instance().Initialize(api);
 
   BlockingWorkQueue::Instance().Submit({
-    .func = [](void *c) {
-      auto *oc = (OsAsyncContext *)c;
-      FILE *fp = popen(oc->cmd, oc->mode);
-      if (fp == nullptr) {
-        oc->errorMsg = strdup("popen failed");
-        return;
-      }
-      std::string output;
-      char buf[4096];
-      while (fgets(buf, sizeof(buf), fp) != nullptr) {
-        output += buf;
-      }
-      oc->resultInt = static_cast<long>(pclose(fp));
-      oc->resultStrLen = static_cast<int>(output.size());
-      oc->resultStr = (char *)malloc(output.size() + 1);
-      memcpy(oc->resultStr, output.c_str(), output.size());
-      oc->resultStr[output.size()] = '\0';
-    },
+    .func =
+      [](void *c) {
+        auto *oc = (OsAsyncContext *)c;
+        FILE *fp = popen(oc->cmd, oc->mode);
+        if (fp == nullptr) {
+          oc->errorMsg = strdup("popen failed");
+          return;
+        }
+        std::string output;
+        char buf[4096];
+        while (fgets(buf, sizeof(buf), fp) != nullptr) {
+          output += buf;
+        }
+        oc->resultInt = static_cast<long>(pclose(fp));
+        oc->resultStrLen = static_cast<int>(output.size());
+        oc->resultStr = (char *)malloc(output.size() + 1);
+        memcpy(oc->resultStr, output.c_str(), output.size());
+        oc->resultStr[output.size()] = '\0';
+      },
     .ctx = ctx,
-    .onComplete = [](void *c) {
-      CoroCompletionHub::Instance().PostCompletion(
-        [](void *c2) {
-          auto *oc = (OsAsyncContext *)c2;
-          auto *api = (LangModuleApi *)oc->alangApi;
-          api->CoroUnblock(api, oc->alangCoro, oc);
-        },
-        c);
-    },
+    .onComplete =
+      [](void *c) {
+        CoroCompletionHub::Instance().PostCompletion(
+          [](void *c2) {
+            auto *oc = (OsAsyncContext *)c2;
+            auto *api = (LangModuleApi *)oc->alangApi;
+            api->CoroUnblock(api, oc->alangCoro, oc);
+          },
+          c);
+      },
   });
 
   api->CoroBlock(api, ctx);
@@ -210,7 +214,9 @@ LangSlot OsUname(LangModuleApi *api, LangSlot *args, int argc) {
   if (GetComputerNameW(computerName, &size)) {
     char buf[MAX_COMPUTERNAME_LENGTH + 1];
     int len = WideCharToMultiByte(CP_UTF8, 0, computerName, -1, buf, sizeof(buf), nullptr, nullptr);
-    if (len > 0) buf[len] = '\0';
+    if (len > 0) {
+      buf[len] = '\0';
+    }
     api->DictPut(api, &dict, api->MakeString("nodename"), api->MakeString(buf));
   } else {
     api->DictPut(api, &dict, api->MakeString("nodename"), api->MakeString(""));
@@ -235,10 +241,18 @@ LangSlot OsUname(LangModuleApi *api, LangSlot *args, int argc) {
   GetSystemInfo(&si);
   const char *arch = "unknown";
   switch (si.wProcessorArchitecture) {
-    case PROCESSOR_ARCHITECTURE_AMD64: arch = "x86_64"; break;
-    case PROCESSOR_ARCHITECTURE_INTEL: arch = "x86"; break;
-    case PROCESSOR_ARCHITECTURE_ARM64: arch = "aarch64"; break;
-    case PROCESSOR_ARCHITECTURE_ARM: arch = "arm"; break;
+    case PROCESSOR_ARCHITECTURE_AMD64:
+      arch = "x86_64";
+      break;
+    case PROCESSOR_ARCHITECTURE_INTEL:
+      arch = "x86";
+      break;
+    case PROCESSOR_ARCHITECTURE_ARM64:
+      arch = "aarch64";
+      break;
+    case PROCESSOR_ARCHITECTURE_ARM:
+      arch = "arm";
+      break;
   }
   api->DictPut(api, &dict, api->MakeString("machine"), api->MakeString(arch));
 #else
@@ -255,9 +269,7 @@ LangSlot OsUname(LangModuleApi *api, LangSlot *args, int argc) {
   return dict;
 }
 
-LangSlot OsPid(LangModuleApi *api, LangSlot *args, int argc) {
-  return api->MakeInt(static_cast<long>(getpid()));
-}
+LangSlot OsPid(LangModuleApi *api, LangSlot *args, int argc) { return api->MakeInt(static_cast<long>(getpid())); }
 
 LangSlot OsPpid(LangModuleApi *api, LangSlot *args, int argc) {
 #ifdef _WIN32

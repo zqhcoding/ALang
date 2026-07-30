@@ -1008,7 +1008,9 @@ StmtPtr Parser::ParseReturn() {
              CurrentToken()->data.sp == SpId_Comma) {
         RemoveToken();  // ,
         ExprPtr nextExpr = ParseExpr();
-        if (nextExpr == nullptr) break;
+        if (nextExpr == nullptr) {
+          break;
+        }
         elements.push_back(nextExpr);
       }
       // Build list expression [a, b, ...] and return it

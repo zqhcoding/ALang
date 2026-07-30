@@ -22,24 +22,24 @@
 
 #ifdef _WIN32
 #define FROM_SOCK(s) ((int)(intptr_t)(s))
-#define TO_SOCK(fd)  ((SOCKET)(intptr_t)(fd))
-#define SOCK_CLOSE(fd)  closesocket(fd)
+#define TO_SOCK(fd) ((SOCKET)(intptr_t)(fd))
+#define SOCK_CLOSE(fd) closesocket(fd)
 #define SOCK_WRITE(fd, buf, len) send(fd, (const char *)(buf), (int)(len), 0)
-#define SOCK_READ(fd, buf, len)  recv(fd, (char *)(buf), (int)(len), 0)
-#define SOCK_ERRNO   WSAGetLastError()
-#define IS_EAGAIN(e)  ((e) == WSAEWOULDBLOCK)
+#define SOCK_READ(fd, buf, len) recv(fd, (char *)(buf), (int)(len), 0)
+#define SOCK_ERRNO WSAGetLastError()
+#define IS_EAGAIN(e) ((e) == WSAEWOULDBLOCK)
 #define IS_EINPROGRESS(e) ((e) == WSAEWOULDBLOCK)
 typedef SOCKET sock_t;
 #define SOCK_INVALID INVALID_SOCKET
 #define SOCK_VALID(s) ((s) != INVALID_SOCKET)
 #else
 #define FROM_SOCK(s) (s)
-#define TO_SOCK(fd)  (fd)
-#define SOCK_CLOSE(fd)  close(fd)
+#define TO_SOCK(fd) (fd)
+#define SOCK_CLOSE(fd) close(fd)
 #define SOCK_WRITE(fd, buf, len) write(fd, (buf), (size_t)(len))
-#define SOCK_READ(fd, buf, len)  read(fd, (buf), (size_t)(len))
-#define SOCK_ERRNO   errno
-#define IS_EAGAIN(e)  ((e) == EAGAIN || (e) == EWOULDBLOCK)
+#define SOCK_READ(fd, buf, len) read(fd, (buf), (size_t)(len))
+#define SOCK_ERRNO errno
+#define IS_EAGAIN(e) ((e) == EAGAIN || (e) == EWOULDBLOCK)
 #define IS_EINPROGRESS(e) ((e) == EINPROGRESS)
 typedef int sock_t;
 #define SOCK_INVALID (-1)
@@ -49,11 +49,15 @@ typedef int sock_t;
 static sock_t SocketCreateNonBlocking(void) {
 #ifdef __linux__
   sock_t fd = socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
-  if (!SOCK_VALID(fd)) return SOCK_INVALID;
+  if (!SOCK_VALID(fd)) {
+    return SOCK_INVALID;
+  }
   return fd;
 #elif defined(_WIN32)
   sock_t fd = socket(AF_INET, SOCK_STREAM, 0);
-  if (!SOCK_VALID(fd)) return SOCK_INVALID;
+  if (!SOCK_VALID(fd)) {
+    return SOCK_INVALID;
+  }
   u_long mode = 1;
   if (ioctlsocket(fd, FIONBIO, &mode) != 0) {
     SOCK_CLOSE(fd);
@@ -62,23 +66,38 @@ static sock_t SocketCreateNonBlocking(void) {
   return fd;
 #else
   auto SetNonblockCloexec = [](sock_t fd) -> int {
-    if (!SOCK_VALID(fd)) return -1;
+    if (!SOCK_VALID(fd)) {
+      return -1;
+    }
     int flags = fcntl(fd, F_GETFL);
-    if (flags < 0) return -1;
-    if (fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0) return -1;
+    if (flags < 0) {
+      return -1;
+    }
+    if (fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0) {
+      return -1;
+    }
 #ifdef __APPLE__
     int nosig = 1;
     setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &nosig, sizeof(nosig));
 #else
     flags = fcntl(fd, F_GETFD);
-    if (flags < 0) return -1;
-    if (fcntl(fd, F_SETFD, flags | FD_CLOEXEC) < 0) return -1;
+    if (flags < 0) {
+      return -1;
+    }
+    if (fcntl(fd, F_SETFD, flags | FD_CLOEXEC) < 0) {
+      return -1;
+    }
 #endif
     return 0;
   };
   sock_t fd = socket(AF_INET, SOCK_STREAM, 0);
-  if (!SOCK_VALID(fd)) return SOCK_INVALID;
-  if (SetNonblockCloexec(fd) < 0) { SOCK_CLOSE(fd); return SOCK_INVALID; }
+  if (!SOCK_VALID(fd)) {
+    return SOCK_INVALID;
+  }
+  if (SetNonblockCloexec(fd) < 0) {
+    SOCK_CLOSE(fd);
+    return SOCK_INVALID;
+  }
   return fd;
 #endif
 }
@@ -99,23 +118,38 @@ static sock_t UdpCreateNonBlocking(void) {
   return fd;
 #else
   auto SetNonblockCloexec = [](sock_t fd) -> int {
-    if (!SOCK_VALID(fd)) return -1;
+    if (!SOCK_VALID(fd)) {
+      return -1;
+    }
     int flags = fcntl(fd, F_GETFL);
-    if (flags < 0) return -1;
-    if (fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0) return -1;
+    if (flags < 0) {
+      return -1;
+    }
+    if (fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0) {
+      return -1;
+    }
 #ifdef __APPLE__
     int nosig = 1;
     setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &nosig, sizeof(nosig));
 #else
     flags = fcntl(fd, F_GETFD);
-    if (flags < 0) return -1;
-    if (fcntl(fd, F_SETFD, flags | FD_CLOEXEC) < 0) return -1;
+    if (flags < 0) {
+      return -1;
+    }
+    if (fcntl(fd, F_SETFD, flags | FD_CLOEXEC) < 0) {
+      return -1;
+    }
 #endif
     return 0;
   };
   sock_t fd = socket(AF_INET, SOCK_DGRAM, 0);
-  if (!SOCK_VALID(fd)) return SOCK_INVALID;
-  if (SetNonblockCloexec(fd) < 0) { SOCK_CLOSE(fd); return SOCK_INVALID; }
+  if (!SOCK_VALID(fd)) {
+    return SOCK_INVALID;
+  }
+  if (SetNonblockCloexec(fd) < 0) {
+    SOCK_CLOSE(fd);
+    return SOCK_INVALID;
+  }
   return fd;
 #endif
 }
@@ -125,7 +159,9 @@ static bool ResolveHost(const char *host, int port, struct sockaddr_in *addr) {
   addr->sin_family = AF_INET;
   addr->sin_port = htons(port);
 
-  if (inet_pton(AF_INET, host, &addr->sin_addr) == 1) return true;
+  if (inet_pton(AF_INET, host, &addr->sin_addr) == 1) {
+    return true;
+  }
 
   struct addrinfo hints = {};
   hints.ai_family = AF_INET;
@@ -136,7 +172,9 @@ static bool ResolveHost(const char *host, int port, struct sockaddr_in *addr) {
 
   int rc = getaddrinfo(host, portStr, &hints, &resultList);
   if (rc != 0 || resultList == nullptr) {
-    if (resultList) freeaddrinfo(resultList);
+    if (resultList) {
+      freeaddrinfo(resultList);
+    }
     return false;
   }
 
@@ -146,7 +184,9 @@ static bool ResolveHost(const char *host, int port, struct sockaddr_in *addr) {
 }
 
 static bool ResolveAddr(struct in_addr *dst, const char *host) {
-  if (inet_pton(AF_INET, host, dst) == 1) return true;
+  if (inet_pton(AF_INET, host, dst) == 1) {
+    return true;
+  }
   struct addrinfo hints = {};
   hints.ai_family = AF_INET;
   hints.ai_socktype = SOCK_STREAM;
@@ -162,10 +202,14 @@ static bool ResolveAddr(struct in_addr *dst, const char *host) {
 
 int SocketTcpConnect(const char *host, int port) {
   struct sockaddr_in addr;
-  if (!ResolveHost(host, port, &addr)) return -1;
+  if (!ResolveHost(host, port, &addr)) {
+    return -1;
+  }
 
   sock_t s = SocketCreateNonBlocking();
-  if (!SOCK_VALID(s)) return -1;
+  if (!SOCK_VALID(s)) {
+    return -1;
+  }
 
   int rc = connect(s, (struct sockaddr *)&addr, sizeof(addr));
   if (rc < 0 && !IS_EINPROGRESS(SOCK_ERRNO)) {
@@ -176,21 +220,22 @@ int SocketTcpConnect(const char *host, int port) {
   return FROM_SOCK(s);
 }
 
-int SocketTcpWrite(int fd, const char *data, int len) {
-  return (int)SOCK_WRITE(TO_SOCK(fd), data, len);
-}
+int SocketTcpWrite(int fd, const char *data, int len) { return (int)SOCK_WRITE(TO_SOCK(fd), data, len); }
 
 void RawTcpClose(int fd) {
-  if (fd >= 0) SOCK_CLOSE(TO_SOCK(fd));
+  if (fd >= 0) {
+    SOCK_CLOSE(TO_SOCK(fd));
+  }
 }
 
 int SocketTcpListen(const char *host, int port) {
   sock_t s = SocketCreateNonBlocking();
-  if (!SOCK_VALID(s)) return -1;
+  if (!SOCK_VALID(s)) {
+    return -1;
+  }
 
   int optval = 1;
-  setsockopt(s, SOL_SOCKET, SO_REUSEADDR,
-             (const char *)&optval, sizeof(optval));
+  setsockopt(s, SOL_SOCKET, SO_REUSEADDR, (const char *)&optval, sizeof(optval));
 
   struct sockaddr_in addr;
   memset(&addr, 0, sizeof(addr));
@@ -215,16 +260,18 @@ int SocketTcpAccept(int listenFd) {
   struct sockaddr_in clientAddr;
 #ifdef _WIN32
   int addrlen = sizeof(clientAddr);
-  sock_t clientFd = accept(TO_SOCK(listenFd),
-                           (struct sockaddr *)&clientAddr, &addrlen);
-  if (!SOCK_VALID(clientFd)) return -1;
+  sock_t clientFd = accept(TO_SOCK(listenFd), (struct sockaddr *)&clientAddr, &addrlen);
+  if (!SOCK_VALID(clientFd)) {
+    return -1;
+  }
   u_long mode = 1;
   ioctlsocket(clientFd, FIONBIO, &mode);
 #else
   socklen_t addrlen = sizeof(clientAddr);
-  sock_t clientFd = accept(listenFd,
-                           (struct sockaddr *)&clientAddr, &addrlen);
-  if (!SOCK_VALID(clientFd)) return -1;
+  sock_t clientFd = accept(listenFd, (struct sockaddr *)&clientAddr, &addrlen);
+  if (!SOCK_VALID(clientFd)) {
+    return -1;
+  }
   int flags = fcntl(clientFd, F_GETFL, 0);
   fcntl(clientFd, F_SETFL, flags | O_NONBLOCK);
 #endif
@@ -233,11 +280,12 @@ int SocketTcpAccept(int listenFd) {
 
 int SocketUdpBind(const char *host, int port) {
   sock_t s = UdpCreateNonBlocking();
-  if (!SOCK_VALID(s)) return -1;
+  if (!SOCK_VALID(s)) {
+    return -1;
+  }
 
   int optval = 1;
-  setsockopt(s, SOL_SOCKET, SO_REUSEADDR,
-             (const char *)&optval, sizeof(optval));
+  setsockopt(s, SOL_SOCKET, SO_REUSEADDR, (const char *)&optval, sizeof(optval));
 
   struct sockaddr_in addr;
   memset(&addr, 0, sizeof(addr));
@@ -253,20 +301,22 @@ int SocketUdpBind(const char *host, int port) {
   return FROM_SOCK(s);
 }
 
-int SocketUdpSendto(int fd, const char *data, int len,
-                     const char *host, int port) {
+int SocketUdpSendto(int fd, const char *data, int len, const char *host, int port) {
   struct sockaddr_in addr;
   memset(&addr, 0, sizeof(addr));
   addr.sin_family = AF_INET;
   addr.sin_port = htons(port);
-  if (!ResolveAddr(&addr.sin_addr, host)) return -1;
+  if (!ResolveAddr(&addr.sin_addr, host)) {
+    return -1;
+  }
 
-  return (int)sendto(TO_SOCK(fd), data, (size_t)len, 0,
-                      (struct sockaddr *)&addr, sizeof(addr));
+  return (int)sendto(TO_SOCK(fd), data, (size_t)len, 0, (struct sockaddr *)&addr, sizeof(addr));
 }
 
 void RawUdpClose(int fd) {
-  if (fd >= 0) SOCK_CLOSE(TO_SOCK(fd));
+  if (fd >= 0) {
+    SOCK_CLOSE(TO_SOCK(fd));
+  }
 }
 
 struct DnsResolveCtx {
@@ -283,7 +333,9 @@ struct DnsPostData {
 
 static void DnsResolveCallback(void *ptr) {
   auto *pd = (DnsPostData *)ptr;
-  if (pd->cb) pd->cb(pd->userCtx, pd->ipStr);
+  if (pd->cb) {
+    pd->cb(pd->userCtx, pd->ipStr);
+  }
   free(pd->ipStr);
   free(pd);
 }
@@ -322,8 +374,7 @@ static void RunDnsResolve(DnsResolveCtx *dnsCtx, const char *hostnameCopy) {
   api->PostEventLoopCallback(api->GetEventLoop(), DnsResolveCallback, pd);
 }
 
-void SocketDnsResolve(const char *hostname, LangModuleApi *api,
-                       void (*cb)(void *ctx, const char *result), void *ctx) {
+void SocketDnsResolve(const char *hostname, LangModuleApi *api, void (*cb)(void *ctx, const char *result), void *ctx) {
   auto *dnsCtx = (DnsResolveCtx *)calloc(1, sizeof(DnsResolveCtx));
   dnsCtx->cb = cb;
   dnsCtx->userCtx = ctx;
@@ -351,7 +402,9 @@ struct TcpConnectPostData {
 
 static void TcpConnectPostedCallback(void *ptr) {
   auto *pd = (TcpConnectPostData *)ptr;
-  if (pd->cb) pd->cb(pd->userCtx, pd->fd);
+  if (pd->cb) {
+    pd->cb(pd->userCtx, pd->fd);
+  }
   free(pd);
 }
 
@@ -360,7 +413,9 @@ static void RunTcpConnectTask(TcpConnectTask *task) {
 
   auto *pd = (TcpConnectPostData *)calloc(1, sizeof(TcpConnectPostData));
   if (pd == nullptr) {
-    if (fd >= 0) RawTcpClose(fd);
+    if (fd >= 0) {
+      RawTcpClose(fd);
+    }
     free(task->host);
     free(task);
     return;
@@ -373,12 +428,11 @@ static void RunTcpConnectTask(TcpConnectTask *task) {
   LangModuleApi *api = task->api;
   free(task);
 
-  api->PostEventLoopCallback(api->GetEventLoop(),
-                              TcpConnectPostedCallback, pd);
+  api->PostEventLoopCallback(api->GetEventLoop(), TcpConnectPostedCallback, pd);
 }
 
-void SocketTcpConnectAsync(const char *host, int port, LangModuleApi *api,
-                            void (*cb)(void *ctx, int fd), void *userCtx) {
+void SocketTcpConnectAsync(const char *host, int port, LangModuleApi *api, void (*cb)(void *ctx, int fd),
+                           void *userCtx) {
   auto *task = (TcpConnectTask *)calloc(1, sizeof(TcpConnectTask));
   task->api = api;
   task->cb = cb;

@@ -7,7 +7,9 @@ SocketContext *SocketContextNew(void) {
 }
 
 void SocketContextFree(SocketContext *ctx) {
-  if (ctx == nullptr) return;
+  if (ctx == nullptr) {
+    return;
+  }
   if (ctx->resultStr != nullptr) {
     free((void *)ctx->resultStr);
   }

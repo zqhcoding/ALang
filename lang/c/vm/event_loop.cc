@@ -165,7 +165,9 @@ static void ProcessPostedCallbacks(EventLoop *loop) {
 static uint64_t GetNowMs(void) {
 #ifdef _WIN32
   static LARGE_INTEGER freq = {0};
-  if (freq.QuadPart == 0) QueryPerformanceFrequency(&freq);
+  if (freq.QuadPart == 0) {
+    QueryPerformanceFrequency(&freq);
+  }
   LARGE_INTEGER cnt;
   QueryPerformanceCounter(&cnt);
   return (uint64_t)(cnt.QuadPart * 1000ULL / freq.QuadPart);
@@ -180,11 +182,19 @@ static uint64_t GetNowMs(void) {
 #ifdef __APPLE__
 static int SetNonblockCloexec(int fd) {
   int flags = fcntl(fd, F_GETFL);
-  if (flags < 0) return -1;
-  if (fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0) return -1;
+  if (flags < 0) {
+    return -1;
+  }
+  if (fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0) {
+    return -1;
+  }
   flags = fcntl(fd, F_GETFD);
-  if (flags < 0) return -1;
-  if (fcntl(fd, F_SETFD, flags | FD_CLOEXEC) < 0) return -1;
+  if (flags < 0) {
+    return -1;
+  }
+  if (fcntl(fd, F_SETFD, flags | FD_CLOEXEC) < 0) {
+    return -1;
+  }
   return 0;
 }
 #endif
@@ -290,7 +300,7 @@ EventLoop *NewEventLoop(void) {
       WSADATA wsaData;
       WSAStartup(MAKEWORD(2, 2), &wsaData);
     }
-    g_wsaRefCount++;
+    ++g_wsaRefCount;
   }
 
   loop->wakeupFd = socket(AF_INET, SOCK_DGRAM, 0);
@@ -383,11 +393,13 @@ void RunEventLoop(EventLoop *loop) {
     struct epoll_event events[64];
     int nfds = epoll_wait(loop->epollFd, events, 64, -1);
     if (nfds < 0) {
-      if (errno == EINTR) continue;
+      if (errno == EINTR) {
+        continue;
+      }
       break;
     }
 
-    for (int i = 0; i < nfds; i++) {
+    for (int i = 0; i < nfds; ++i) {
       int eventFd = events[i].data.fd;
       if (eventFd == loop->stopFd) {
         uint64_t val;
@@ -440,11 +452,13 @@ void RunEventLoop(EventLoop *loop) {
     struct kevent events[64];
     int n = kevent(loop->kqFd, nullptr, 0, events, 64, nullptr);
     if (n < 0) {
-      if (errno == EINTR) continue;
+      if (errno == EINTR) {
+        continue;
+      }
       break;
     }
 
-    for (int i = 0; i < n; i++) {
+    for (int i = 0; i < n; ++i) {
       uintptr_t ident = events[i].ident;
 
       if (ident == (uintptr_t)loop->stopPipe[0]) {
@@ -471,9 +485,15 @@ void RunEventLoop(EventLoop *loop) {
 
       int fd = (int)ident;
       uint32_t evFlags = 0;
-      if (events[i].filter == EVFILT_READ) evFlags |= kEventRead;
-      if (events[i].filter == EVFILT_WRITE) evFlags |= kEventWrite;
-      if (events[i].flags & EV_EOF) evFlags |= kEventError;
+      if (events[i].filter == EVFILT_READ) {
+        evFlags |= kEventRead;
+      }
+      if (events[i].filter == EVFILT_WRITE) {
+        evFlags |= kEventWrite;
+      }
+      if (events[i].flags & EV_EOF) {
+        evFlags |= kEventError;
+      }
 
       WatchEntry *watcher = FindWatcher(loop, fd);
       if (watcher != nullptr && watcher->callback != nullptr) {
@@ -494,9 +514,13 @@ void RunEventLoop(EventLoop *loop) {
     }
     if (timeoutMs != 0) {
       for (auto &t : loop->timers) {
-        if (!t.active) continue;
+        if (!t.active) {
+          continue;
+        }
         int64_t remaining = (int64_t)(t.expireTimeMs - now);
-        if (remaining < 0) remaining = 0;
+        if (remaining < 0) {
+          remaining = 0;
+        }
         if (timeoutMs < 0 || (int)remaining < timeoutMs) {
           timeoutMs = (int)remaining;
         }
@@ -512,7 +536,7 @@ void RunEventLoop(EventLoop *loop) {
       pollfds[nfds].fd = loop->wakeupFd;
       pollfds[nfds].events = POLLIN;
       pollfds[nfds].revents = 0;
-      nfds++;
+      ++nfds;
     }
     for (auto &w : loop->watchers) {
       if (w.fd == STDIN_FILENO) {
@@ -521,10 +545,14 @@ void RunEventLoop(EventLoop *loop) {
       }
       pollfds[nfds].fd = (SOCKET)(intptr_t)w.fd;
       pollfds[nfds].events = 0;
-      if (w.events & kEventRead) pollfds[nfds].events |= POLLIN;
-      if (w.events & kEventWrite) pollfds[nfds].events |= POLLOUT;
+      if (w.events & kEventRead) {
+        pollfds[nfds].events |= POLLIN;
+      }
+      if (w.events & kEventWrite) {
+        pollfds[nfds].events |= POLLOUT;
+      }
       pollfds[nfds].revents = 0;
-      nfds++;
+      ++nfds;
     }
 
     // Cap timeout so we periodically check stdin when watching it
@@ -535,7 +563,9 @@ void RunEventLoop(EventLoop *loop) {
     int n = WSAPoll(pollfds.data(), (ULONG)nfds, timeoutMs);
     if (n < 0) {
       int err = WSAGetLastError();
-      if (err == WSAEINTR) continue;
+      if (err == WSAEINTR) {
+        continue;
+      }
       break;
     }
 
@@ -556,26 +586,38 @@ void RunEventLoop(EventLoop *loop) {
     }
 
     if (n > 0) {
-      for (int i = 0; i < nfds; i++) {
-        if (pollfds[i].revents == 0) continue;
+      for (int i = 0; i < nfds; ++i) {
+        if (pollfds[i].revents == 0) {
+          continue;
+        }
 
         if (pollfds[i].fd == loop->wakeupFd) {
           ProcessPostedCallbacks(loop);
-          if (loop->stopped.load()) break;
+          if (loop->stopped.load()) {
+            break;
+          }
           continue;
         }
 
         int fd = (int)(intptr_t)pollfds[i].fd;
         uint32_t evFlags = 0;
-        if (pollfds[i].revents & POLLIN) evFlags |= kEventRead;
-        if (pollfds[i].revents & POLLOUT) evFlags |= kEventWrite;
-        if (pollfds[i].revents & (POLLERR | POLLHUP)) evFlags |= kEventError;
+        if (pollfds[i].revents & POLLIN) {
+          evFlags |= kEventRead;
+        }
+        if (pollfds[i].revents & POLLOUT) {
+          evFlags |= kEventWrite;
+        }
+        if (pollfds[i].revents & (POLLERR | POLLHUP)) {
+          evFlags |= kEventError;
+        }
 
         WatchEntry *watcher = FindWatcher(loop, fd);
         if (watcher != nullptr && watcher->callback != nullptr) {
           watcher->callback(watcher->ctx, fd, evFlags);
         }
-        if (loop->stopped.load()) break;
+        if (loop->stopped.load()) {
+          break;
+        }
       }
     }
 
@@ -645,7 +687,9 @@ int WatchFd(EventLoop *loop, int fd, uint32_t events, EventCallback cb, void *ct
   ev.data.fd = fd;
   int op = (existing != nullptr) ? EPOLL_CTL_MOD : EPOLL_CTL_ADD;
   if (epoll_ctl(loop->epollFd, op, fd, &ev) < 0) {
-    if (existing == nullptr) loop->watchers.pop_back();
+    if (existing == nullptr) {
+      loop->watchers.pop_back();
+    }
     return -1;
   }
 #elif defined(__APPLE__)
@@ -658,7 +702,9 @@ int WatchFd(EventLoop *loop, int fd, uint32_t events, EventCallback cb, void *ct
     EV_SET(&changes[nch++], fd, EVFILT_WRITE, EV_ADD, 0, 0, nullptr);
   }
   if (nch > 0 && kevent(loop->kqFd, changes, nch, nullptr, 0, nullptr) < 0) {
-    if (existing == nullptr) loop->watchers.pop_back();
+    if (existing == nullptr) {
+      loop->watchers.pop_back();
+    }
     return -1;
   }
 #elif defined(_WIN32)
@@ -699,7 +745,9 @@ void *AddTimer(EventLoop *loop, uint32_t delayMs, EventCallback cb, void *ctx) {
 
 #ifdef __linux__
   int tfd = timerfd_create(CLOCK_MONOTONIC, TFD_NONBLOCK | TFD_CLOEXEC);
-  if (tfd < 0) return nullptr;
+  if (tfd < 0) {
+    return nullptr;
+  }
 
   struct itimerspec spec;
   spec.it_value.tv_sec = delayMs / 1000;
@@ -893,9 +941,9 @@ void LangEventLoopFireExpiredTimers(lang::EventLoop *loop) {
       epoll_ctl(loop->epollFd, EPOLL_CTL_DEL, it->timerFd, nullptr);
       close(it->timerFd);
       int fd = it->timerFd;
-      loop->watchers.erase(
-        std::remove_if(loop->watchers.begin(), loop->watchers.end(), [fd](const lang::WatchEntry &w) { return w.fd == fd; }),
-        loop->watchers.end());
+      loop->watchers.erase(std::remove_if(loop->watchers.begin(), loop->watchers.end(),
+                                          [fd](const lang::WatchEntry &w) { return w.fd == fd; }),
+                           loop->watchers.end());
       it = loop->timers.erase(it);
     } else {
       ++it;
@@ -905,7 +953,7 @@ void LangEventLoopFireExpiredTimers(lang::EventLoop *loop) {
   struct kevent events[64];
   struct timespec zero = {0, 0};
   int n = kevent(loop->kqFd, nullptr, 0, events, 64, &zero);
-  for (int i = 0; i < n; i++) {
+  for (int i = 0; i < n; ++i) {
     if (events[i].filter == EVFILT_TIMER) {
       uintptr_t ident = events[i].ident;
       TimerEntry *timer = FindTimerById(loop, ident);

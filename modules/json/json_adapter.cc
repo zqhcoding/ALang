@@ -52,7 +52,9 @@ static LangSlot CjsonItemToSlot(LangModuleApi *api, cJSON *item) {
 }
 
 static cJSON *SlotToCjsonItem(LangModuleApi *api, LangSlot *slot) {
-  if (!slot) return cJSON_CreateNull();
+  if (!slot) {
+    return cJSON_CreateNull();
+  }
   switch (slot->type) {
     case LANG_SLOT_BOOL:
       return slot->value.boolVal ? cJSON_CreateTrue() : cJSON_CreateFalse();
@@ -89,7 +91,7 @@ static cJSON *SlotToCjsonItem(LangModuleApi *api, LangSlot *slot) {
           }
           cJSON_AddItemToObject(c->result, keyStr, SlotToCjsonItem(a, val));
           free(keyStr);
-          c->count++;
+          ++c->count;
           return 0;
         },
         &dictCtx);
@@ -109,7 +111,7 @@ static cJSON *SlotToCjsonItem(LangModuleApi *api, LangSlot *slot) {
         [](LangModuleApi *a, LangSlot *elem, void *userCtx) -> int {
           auto *c = static_cast<ListIterCtx *>(userCtx);
           cJSON_AddItemToArray(c->result, SlotToCjsonItem(a, elem));
-          c->count++;
+          ++c->count;
           return 0;
         },
         &listCtx);
@@ -129,7 +131,7 @@ static cJSON *SlotToCjsonItem(LangModuleApi *api, LangSlot *slot) {
         [](LangModuleApi *a, LangSlot *elem, void *userCtx) -> int {
           auto *c = static_cast<SetIterCtx *>(userCtx);
           cJSON_AddItemToArray(c->result, SlotToCjsonItem(a, elem));
-          c->count++;
+          ++c->count;
           return 0;
         },
         &setCtx);

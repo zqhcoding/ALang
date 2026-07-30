@@ -253,9 +253,13 @@ bool TraceRecorder::RecordArithLocal(ssize_t offset, IrOpcode intOp, IrOpcode fl
     return false;
   }
   IrRef aRef = GetOrCreateLocalRef(aIdx, aJitType);
-  if (!recording_) return false;
+  if (!recording_) {
+    return false;
+  }
   IrRef bRef = GetOrCreateLocalRef(bIdx, bJitType);
-  if (!recording_) return false;
+  if (!recording_) {
+    return false;
+  }
 
   IrOpcode arithOp;
   IrType resultType;
@@ -328,14 +332,15 @@ bool TraceRecorder::RecordStoreAttrImm(ssize_t offset) {
   IrRef valRef = PopStack();
   AddNode(IR_STORE_ATTR, IR_VOID, objRef, valRef, static_cast<ssize_t>(flatIdx), 0.0, 0, 0, 0, 0, 0, JitSlotInvalid,
           currentPc_, startCodeIndex_);
-  traceLength_++;
+  ++traceLength_;
   return true;
 }
 
-bool TraceRecorder::TryInlineMethod(const compiler::Code &calleeCode, IrRef objRef,
-                                    const std::vector<IrRef> &argRefs,
+bool TraceRecorder::TryInlineMethod(const compiler::Code &calleeCode, IrRef objRef, const std::vector<IrRef> &argRefs,
                                     const lang::vm::Slot &objSlot) {
-  if (calleeCode.insts.empty() || calleeCode.insts.size() > 15) return false;
+  if (calleeCode.insts.empty() || calleeCode.insts.size() > 15) {
+    return false;
+  }
   for (const auto &inst : calleeCode.insts) {
     switch (inst.inst) {
       case Inst_LoadLocal:
@@ -363,26 +368,32 @@ bool TraceRecorder::TryInlineMethod(const compiler::Code &calleeCode, IrRef objR
   }
   std::unordered_map<uint32_t, IrRef> calleeLocals;
   calleeLocals[0] = objRef;
-  for (size_t i = 0; i < argRefs.size(); i++) {
+  for (size_t i = 0; i < argRefs.size(); ++i) {
     calleeLocals[static_cast<uint32_t>(i + 1)] = argRefs[i];
   }
   std::vector<IrRef> calleeStack;
   auto *objPtr = objSlot.GetObject();
-  for (size_t pc = 0; pc < calleeCode.insts.size(); pc++) {
-    if (traceLength_ >= maxTraceLength_) return false;
+  for (size_t pc = 0; pc < calleeCode.insts.size(); ++pc) {
+    if (traceLength_ >= maxTraceLength_) {
+      return false;
+    }
     const auto &inst = calleeCode.insts[pc];
     ssize_t offset = inst.offset;
     switch (inst.inst) {
       case Inst_LoadLocal: {
         uint32_t varIdx = static_cast<uint32_t>(offset);
         auto it = calleeLocals.find(varIdx);
-        if (it == calleeLocals.end()) return false;
+        if (it == calleeLocals.end()) {
+          return false;
+        }
         calleeStack.push_back(it->second);
-        traceLength_++;
+        ++traceLength_;
         break;
       }
       case Inst_LoadConst: {
-        if (offset < 0 || static_cast<size_t>(offset) >= calleeCode.constants.size()) return false;
+        if (offset < 0 || static_cast<size_t>(offset) >= calleeCode.constants.size()) {
+          return false;
+        }
         const auto &cons = calleeCode.constants[offset];
         if (cons.type == ConstType_int) {
           IrRef r = NewRef(IR_INT);
@@ -397,7 +408,7 @@ bool TraceRecorder::TryInlineMethod(const compiler::Code &calleeCode, IrRef objR
         } else {
           return false;
         }
-        traceLength_++;
+        ++traceLength_;
         break;
       }
       case Inst_LoadAttr:
@@ -406,68 +417,96 @@ bool TraceRecorder::TryInlineMethod(const compiler::Code &calleeCode, IrRef objR
         size_t flatIdx;
         if (inst.inst == Inst_LoadAttr) {
           auto *flatVal = calleeCode.symIdxToFlatAttrIndex.Find(static_cast<uint32_t>(offset));
-          if (flatVal == nullptr) return false;
+          if (flatVal == nullptr) {
+            return false;
+          }
           flatIdx = *flatVal;
         } else {
           flatIdx = static_cast<size_t>(offset);
         }
-        if (calleeStack.empty()) return false;
+        if (calleeStack.empty()) {
+          return false;
+        }
         IrRef obj = calleeStack.back();
         calleeStack.pop_back();
         // Only allow attribute access on self (objRef) — nested attr chains
         // (self.foo.bar) would check the wrong object's flatAttrs for type.
-        if (obj.id != objRef.id) return false;
-        if (objPtr == nullptr || flatIdx >= objPtr->flatAttrs.size()) return false;
+        if (obj.id != objRef.id) {
+          return false;
+        }
+        if (objPtr == nullptr || flatIdx >= objPtr->flatAttrs.size()) {
+          return false;
+        }
         const auto &attrSlot = objPtr->flatAttrs[flatIdx];
         JitSlotType attrJitType = SlotTypeToJitSlotType(attrSlot.Type());
-        if (attrJitType != JitSlotInt && attrJitType != JitSlotFloat) return false;
+        if (attrJitType != JitSlotInt && attrJitType != JitSlotFloat) {
+          return false;
+        }
         IrType resultType = (attrJitType == JitSlotInt) ? IR_INT : IR_FLOAT;
         IrRef resultRef = NewRef(resultType);
         AddNode(IR_LOAD_ATTR, resultType, obj, IrRef(), static_cast<ssize_t>(flatIdx), 0.0, 0, 0, 0, 0, 0,
                 JitSlotInvalid, currentPc_, startCodeIndex_);
         if (inst.inst == Inst_LoadAttrReturn) {
           PushStack(resultRef);
-          traceLength_++;
+          ++traceLength_;
           return true;
         }
         calleeStack.push_back(resultRef);
-        traceLength_++;
+        ++traceLength_;
         break;
       }
       case Inst_LoadLocalAttrImm: {
         uint32_t localOffset = static_cast<uint32_t>(static_cast<uint64_t>(offset) >> 24);
         uint32_t flatIdx = static_cast<uint32_t>(static_cast<uint64_t>(offset) & 0xFFFFFFULL);
         auto it = calleeLocals.find(localOffset);
-        if (it == calleeLocals.end()) return false;
+        if (it == calleeLocals.end()) {
+          return false;
+        }
         IrRef obj = it->second;
-        if (obj.id != objRef.id) return false;
-        if (objPtr == nullptr || flatIdx >= objPtr->flatAttrs.size()) return false;
+        if (obj.id != objRef.id) {
+          return false;
+        }
+        if (objPtr == nullptr || flatIdx >= objPtr->flatAttrs.size()) {
+          return false;
+        }
         const auto &attrSlot = objPtr->flatAttrs[flatIdx];
         JitSlotType attrJitType = SlotTypeToJitSlotType(attrSlot.Type());
-        if (attrJitType != JitSlotInt && attrJitType != JitSlotFloat) return false;
+        if (attrJitType != JitSlotInt && attrJitType != JitSlotFloat) {
+          return false;
+        }
         IrType resultType = (attrJitType == JitSlotInt) ? IR_INT : IR_FLOAT;
         IrRef resultRef = NewRef(resultType);
         AddNode(IR_LOAD_ATTR, resultType, obj, IrRef(), static_cast<ssize_t>(flatIdx), 0.0, 0, 0, 0, 0, 0,
                 JitSlotInvalid, currentPc_, startCodeIndex_);
         calleeStack.push_back(resultRef);
-        traceLength_++;
+        ++traceLength_;
         break;
       }
       case Inst_LoadLocalStoreAttrImm: {
         uint32_t localOffset = static_cast<uint32_t>(static_cast<uint64_t>(offset) >> 24);
         uint32_t flatIdx = static_cast<uint32_t>(static_cast<uint64_t>(offset) & 0xFFFFFFULL);
         auto it = calleeLocals.find(localOffset);
-        if (it == calleeLocals.end()) return false;
+        if (it == calleeLocals.end()) {
+          return false;
+        }
         IrRef obj = it->second;
-        if (obj.id != objRef.id) return false;
-        if (objPtr == nullptr || flatIdx >= objPtr->flatAttrs.size()) return false;
-        if (calleeStack.empty()) return false;
+        if (obj.id != objRef.id) {
+          return false;
+        }
+        if (objPtr == nullptr || flatIdx >= objPtr->flatAttrs.size()) {
+          return false;
+        }
+        if (calleeStack.empty()) {
+          return false;
+        }
         IrRef val = calleeStack.back();
         calleeStack.pop_back();
-        if (val.type != IR_INT && val.type != IR_FLOAT) return false;
+        if (val.type != IR_INT && val.type != IR_FLOAT) {
+          return false;
+        }
         AddNode(IR_STORE_ATTR, IR_VOID, obj, val, static_cast<ssize_t>(flatIdx), 0.0, 0, 0, 0, 0, 0, JitSlotInvalid,
                 currentPc_, startCodeIndex_);
-        traceLength_++;
+        ++traceLength_;
         break;
       }
       case Inst_StoreAttr:
@@ -475,31 +514,41 @@ bool TraceRecorder::TryInlineMethod(const compiler::Code &calleeCode, IrRef objR
         size_t flatIdx;
         if (inst.inst == Inst_StoreAttr) {
           auto *flatVal = calleeCode.symIdxToFlatAttrIndex.Find(static_cast<uint32_t>(offset));
-          if (flatVal == nullptr) return false;
+          if (flatVal == nullptr) {
+            return false;
+          }
           flatIdx = *flatVal;
         } else {
           flatIdx = static_cast<size_t>(offset);
         }
-        if (calleeStack.size() < 2) return false;
+        if (calleeStack.size() < 2) {
+          return false;
+        }
         // Stack: [value, obj] with obj on top (compiler pushes value first, then obj)
         IrRef obj = calleeStack.back();
         calleeStack.pop_back();
         IrRef val = calleeStack.back();
         calleeStack.pop_back();
         // Only allow attribute store on self (same reasoning as LoadAttr)
-        if (obj.id != objRef.id) return false;
+        if (obj.id != objRef.id) {
+          return false;
+        }
         // Value must be int or float (mirrors RecordStoreAttrImm check)
-        if (val.type != IR_INT && val.type != IR_FLOAT) return false;
+        if (val.type != IR_INT && val.type != IR_FLOAT) {
+          return false;
+        }
         AddNode(IR_STORE_ATTR, IR_VOID, obj, val, static_cast<ssize_t>(flatIdx), 0.0, 0, 0, 0, 0, 0, JitSlotInvalid,
                 currentPc_, startCodeIndex_);
-        traceLength_++;
+        ++traceLength_;
         break;
       }
       case Inst_BinaryAdd:
       case Inst_BinarySub:
       case Inst_BinaryMul:
       case Inst_BinaryDiv: {
-        if (calleeStack.size() < 2) return false;
+        if (calleeStack.size() < 2) {
+          return false;
+        }
         IrRef rhs = calleeStack.back();
         calleeStack.pop_back();
         IrRef lhs = calleeStack.back();
@@ -550,14 +599,16 @@ bool TraceRecorder::TryInlineMethod(const compiler::Code &calleeCode, IrRef objR
         AddNode(op, resultType, effectiveLhs, effectiveRhs, 0, 0.0, 0, 0, 0, 0, 0, JitSlotInvalid, currentPc_,
                 startCodeIndex_);
         calleeStack.push_back(resultRef);
-        traceLength_++;
+        ++traceLength_;
         break;
       }
       case Inst_ReturnVal: {
-        if (calleeStack.empty()) return false;
+        if (calleeStack.empty()) {
+          return false;
+        }
         IrRef resultRef = calleeStack.back();
         PushStack(resultRef);
-        traceLength_++;
+        ++traceLength_;
         return true;
       }
       case Inst_BinaryAddConst:
@@ -565,8 +616,12 @@ bool TraceRecorder::TryInlineMethod(const compiler::Code &calleeCode, IrRef objR
       case Inst_BinaryMulConst:
       case Inst_BinaryDivConst: {
         uint32_t constIndex = static_cast<uint32_t>(offset);
-        if (constIndex >= calleeCode.constants.size()) return false;
-        if (calleeStack.empty()) return false;
+        if (constIndex >= calleeCode.constants.size()) {
+          return false;
+        }
+        if (calleeStack.empty()) {
+          return false;
+        }
         IrRef lhs = calleeStack.back();
         calleeStack.pop_back();
         const auto &cons = calleeCode.constants[constIndex];
@@ -628,7 +683,7 @@ bool TraceRecorder::TryInlineMethod(const compiler::Code &calleeCode, IrRef objR
         AddNode(op, resultType, effectiveLhs, effectiveRhs, 0, 0.0, 0, 0, 0, 0, 0, JitSlotInvalid, currentPc_,
                 startCodeIndex_);
         calleeStack.push_back(resultRef);
-        traceLength_++;
+        ++traceLength_;
         break;
       }
       default:
@@ -653,7 +708,7 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
       inlineSkipDepth_--;
     } else if (inst.inst == Inst_DoCall || inst.inst == Inst_CallMethodImm ||
                inst.inst == Inst_LoadLocalCallMethodImm || inst.inst == Inst_CallIntrin) {
-      inlineSkipDepth_++;
+      ++inlineSkipDepth_;
     }
     return true;
   }
@@ -684,7 +739,7 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
         return false;
       }
       PushStack(resultRef);
-      traceLength_++;
+      ++traceLength_;
       return true;
     }
 
@@ -709,7 +764,7 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
         return false;
       }
       PushStack(resultRef);
-      traceLength_++;
+      ++traceLength_;
       return true;
     }
 
@@ -728,7 +783,7 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
       AddNode(IR_STORE_LOCAL, IR_VOID, valueRef, IrRef(), 0, 0.0, varIndex, 0, 0, 0, 0, JitSlotInvalid, currentPc_,
               startCodeIndex_);
       localRefMap_.erase(varIndex);
-      traceLength_++;
+      ++traceLength_;
       return true;
     }
 
@@ -767,7 +822,7 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
         return false;
       }
       PushStack(resultRef);
-      traceLength_++;
+      ++traceLength_;
       return true;
     }
 
@@ -806,7 +861,7 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
         return false;
       }
       PushStack(resultRef);
-      traceLength_++;
+      ++traceLength_;
       return true;
     }
 
@@ -845,7 +900,7 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
         return false;
       }
       PushStack(resultRef);
-      traceLength_++;
+      ++traceLength_;
       return true;
     }
 
@@ -884,7 +939,7 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
         return false;
       }
       PushStack(resultRef);
-      traceLength_++;
+      ++traceLength_;
       return true;
     }
 
@@ -923,7 +978,7 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
         return false;
       }
       PushStack(resultRef);
-      traceLength_++;
+      ++traceLength_;
       return true;
     }
 
@@ -971,7 +1026,7 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
         return false;
       }
       PushStack(resultRef);
-      traceLength_++;
+      ++traceLength_;
       return true;
     }
 
@@ -1019,7 +1074,7 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
         return false;
       }
       PushStack(resultRef);
-      traceLength_++;
+      ++traceLength_;
       return true;
     }
 
@@ -1067,7 +1122,7 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
         return false;
       }
       PushStack(resultRef);
-      traceLength_++;
+      ++traceLength_;
       return true;
     }
 
@@ -1115,7 +1170,7 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
         return false;
       }
       PushStack(resultRef);
-      traceLength_++;
+      ++traceLength_;
       return true;
     }
 
@@ -1151,7 +1206,7 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
       if (!recording_) {
         return false;
       }
-      traceLength_++;
+      ++traceLength_;
       return true;
     }
 
@@ -1208,7 +1263,7 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
       if (!recording_) {
         return false;
       }
-      traceLength_++;
+      ++traceLength_;
       return true;
     }
 
@@ -1268,7 +1323,7 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
       if (!recording_) {
         return false;
       }
-      traceLength_++;
+      ++traceLength_;
       return true;
     }
 
@@ -1276,7 +1331,7 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
       if (IsBackJump(offset) && static_cast<size_t>(offset) == startPc_) {
         AddNode(IR_JUMP, IR_VOID, IrRef(), IrRef(), 0, 0.0, 0, 0, 0, 0, startPc_, JitSlotInvalid, currentPc_,
                 startCodeIndex_);
-        traceLength_++;
+        ++traceLength_;
         return true;
       } else {
         Abort();
@@ -1351,7 +1406,7 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
       AddNode(IR_STORE_LOCAL, IR_VOID, addResult, IrRef(), 0, 0.0, localIndex, 0, 0, 0, 0, JitSlotInvalid, currentPc_,
               startCodeIndex_);
       localRefMap_.erase(localIndex);
-      traceLength_++;
+      ++traceLength_;
       return true;
     }
 
@@ -1372,7 +1427,7 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
       AddNode(IR_STORE_LOCAL, IR_VOID, addResult, IrRef(), 0, 0.0, localIndex, 0, 0, 0, 0, JitSlotInvalid, currentPc_,
               startCodeIndex_);
       localRefMap_.erase(localIndex);
-      traceLength_++;
+      ++traceLength_;
       return true;
     }
 
@@ -1399,7 +1454,7 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
       AddNode(IR_STORE_LOCAL, IR_VOID, addResult, IrRef(), 0, 0.0, localIndex, 0, 0, 0, 0, JitSlotInvalid, currentPc_,
               startCodeIndex_);
       localRefMap_.erase(localIndex);
-      traceLength_++;
+      ++traceLength_;
       return true;
     }
 
@@ -1420,7 +1475,7 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
       AddNode(IR_STORE_LOCAL, IR_VOID, subResult, IrRef(), 0, 0.0, localIndex, 0, 0, 0, 0, JitSlotInvalid, currentPc_,
               startCodeIndex_);
       localRefMap_.erase(localIndex);
-      traceLength_++;
+      ++traceLength_;
       return true;
     }
 
@@ -1441,7 +1496,7 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
       AddNode(IR_STORE_LOCAL, IR_VOID, mulResult, IrRef(), 0, 0.0, localIndex, 0, 0, 0, 0, JitSlotInvalid, currentPc_,
               startCodeIndex_);
       localRefMap_.erase(localIndex);
-      traceLength_++;
+      ++traceLength_;
       return true;
     }
 
@@ -1462,7 +1517,7 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
       AddNode(IR_STORE_LOCAL, IR_VOID, divResult, IrRef(), 0, 0.0, localIndex, 0, 0, 0, 0, JitSlotInvalid, currentPc_,
               startCodeIndex_);
       localRefMap_.erase(localIndex);
-      traceLength_++;
+      ++traceLength_;
       return true;
     }
 
@@ -1518,7 +1573,7 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
                 currentPc_, startCodeIndex_);
       }
       PushStack(resultRef);
-      traceLength_++;
+      ++traceLength_;
       return true;
     }
 
@@ -1564,7 +1619,7 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
       AddNode(IR_LOAD_ATTR, resultType, objRef, IrRef(), static_cast<ssize_t>(flatIdx), 0.0, 0, 0, 0, 0, 0,
               JitSlotInvalid, currentPc_, startCodeIndex_);
       PushStack(resultRef);
-      traceLength_++;
+      ++traceLength_;
       return true;
     }
 
@@ -1605,7 +1660,7 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
       AddNode(IR_LOAD_ATTR, resultType, objRef, IrRef(), static_cast<ssize_t>(flatIdx), 0.0, 0, 0, 0, 0, 0,
               JitSlotInvalid, currentPc_, startCodeIndex_);
       PushStack(resultRef);
-      traceLength_++;
+      ++traceLength_;
       return true;
     }
 
@@ -1655,7 +1710,7 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
       AddNode(IR_LOAD_ATTR, resultType, objRef, IrRef(), static_cast<ssize_t>(flatIdx), 0.0, 0, 0, 0, 0, 0,
               JitSlotInvalid, currentPc_, startCodeIndex_);
       PushStack(resultRef);
-      traceLength_++;
+      ++traceLength_;
       return true;
     }
 
@@ -1695,9 +1750,9 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
       if (!recording_) {
         return false;
       }
-      AddNode(IR_STORE_ATTR, IR_VOID, objRef, valRef, static_cast<ssize_t>(flatIdx), 0.0, 0, 0, 0, 0, 0,
-              JitSlotInvalid, currentPc_, startCodeIndex_);
-      traceLength_++;
+      AddNode(IR_STORE_ATTR, IR_VOID, objRef, valRef, static_cast<ssize_t>(flatIdx), 0.0, 0, 0, 0, 0, 0, JitSlotInvalid,
+              currentPc_, startCodeIndex_);
+      ++traceLength_;
       return true;
     }
 
@@ -1718,38 +1773,46 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
       AddNode(IR_LOAD_LOCAL, localType, IrRef(), IrRef(), 0, 0.0, static_cast<uint32_t>(varIndex), 0, 0, 0, 0,
               JitSlotInvalid, currentPc_, startCodeIndex_);
       PushStack(localRef);
-      traceLength_++;
+      ++traceLength_;
       Abort();
       return false;
     }
 
     case Inst_ArithAddLocal: {
-      if (!RecordArithLocal(offset, IR_ADD_INT, IR_ADD_FLOAT)) return false;
-      traceLength_++;
+      if (!RecordArithLocal(offset, IR_ADD_INT, IR_ADD_FLOAT)) {
+        return false;
+      }
+      ++traceLength_;
       return true;
     }
 
     case Inst_ArithSubLocal: {
-      if (!RecordArithLocal(offset, IR_SUB_INT, IR_SUB_FLOAT)) return false;
-      traceLength_++;
+      if (!RecordArithLocal(offset, IR_SUB_INT, IR_SUB_FLOAT)) {
+        return false;
+      }
+      ++traceLength_;
       return true;
     }
 
     case Inst_ArithMulLocal: {
-      if (!RecordArithLocal(offset, IR_MUL_INT, IR_MUL_FLOAT)) return false;
-      traceLength_++;
+      if (!RecordArithLocal(offset, IR_MUL_INT, IR_MUL_FLOAT)) {
+        return false;
+      }
+      ++traceLength_;
       return true;
     }
 
     case Inst_ArithDivLocal: {
-      if (!RecordArithLocal(offset, IR_DIV_INT, IR_DIV_FLOAT)) return false;
-      traceLength_++;
+      if (!RecordArithLocal(offset, IR_DIV_INT, IR_DIV_FLOAT)) {
+        return false;
+      }
+      ++traceLength_;
       return true;
     }
 
     case Inst_PopTop: {
       PopStack();
-      traceLength_++;
+      ++traceLength_;
       return true;
     }
 
@@ -1761,7 +1824,7 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
       // Args are pushed in order arg0, arg1, ... argN-1, so PopStack gives argN-1 first
       std::vector<IrRef> argRefs;
       argRefs.reserve(argsSize);
-      for (size_t i = 0; i < argsSize; i++) {
+      for (size_t i = 0; i < argsSize; ++i) {
         if (stackRefMap_.empty()) {
           Abort();
           return false;
@@ -1801,7 +1864,7 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
             uint32_t savedExitId = nextSideExitId_;
             size_t savedExitCount = sideExits_.size();
             if (TryInlineMethod(vm_.codes()[*methodCodeIdx], objRef, argRefs, objSlot)) {
-              inlineSkipDepth_++;
+              ++inlineSkipDepth_;
               return true;
             }
             // Rollback partial inlining state
@@ -1820,7 +1883,7 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
       AddNode(IR_CALL_METHOD_RUNTIME, IR_INT, objRef, IrRef(), static_cast<ssize_t>(internId), 0.0,
               static_cast<uint32_t>(argsSize), 0, 0, 0, 0, JitSlotInvalid, currentPc_, startCodeIndex_);
       PushStack(resultRef);
-      traceLength_++;
+      ++traceLength_;
       return true;
     }
 
@@ -1832,7 +1895,7 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
       // Pop arg slots from virtual stack (collect refs before getting obj)
       std::vector<IrRef> argRefs;
       argRefs.reserve(argsSize);
-      for (size_t i = 0; i < argsSize; i++) {
+      for (size_t i = 0; i < argsSize; ++i) {
         if (stackRefMap_.empty()) {
           Abort();
           return false;
@@ -1871,7 +1934,7 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
             uint32_t savedExitId = nextSideExitId_;
             size_t savedExitCount = sideExits_.size();
             if (TryInlineMethod(vm_.codes()[*methodCodeIdx], objRef, argRefs, objSlot)) {
-              inlineSkipDepth_++;
+              ++inlineSkipDepth_;
               return true;
             }
             nodes_.resize(savedNodeCount);
@@ -1889,7 +1952,7 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
       AddNode(IR_CALL_METHOD_RUNTIME, IR_INT, objRef, IrRef(), static_cast<ssize_t>(internId), 0.0,
               static_cast<uint32_t>(argsSize), 0, 0, 0, 0, JitSlotInvalid, currentPc_, startCodeIndex_);
       PushStack(resultRef);
-      traceLength_++;
+      ++traceLength_;
       return true;
     }
 

@@ -30,9 +30,13 @@ namespace fs = std::filesystem;
 // Platform-specific helpers for wide char / large file support
 #ifdef _WIN32
 static std::wstring U8ToWide(const char *u8str) {
-  if (u8str == nullptr) return L"";
+  if (u8str == nullptr) {
+    return L"";
+  }
   int len = MultiByteToWideChar(CP_UTF8, 0, u8str, -1, nullptr, 0);
-  if (len <= 0) return L"";
+  if (len <= 0) {
+    return L"";
+  }
   std::wstring wstr(static_cast<size_t>(len) - 1, L'\0');
   MultiByteToWideChar(CP_UTF8, 0, u8str, -1, &wstr[0], len);
   return wstr;
@@ -126,7 +130,9 @@ static LangSlot FsFileFinalize(LangModuleApi *api, LangSlot *args, int argc) {
 static void FsInitCoro(LangModuleApi *api) { CoroCompletionHub::Instance().Initialize(api); }
 
 static std::string ResolvePath(const char *path) {
-  if (path == nullptr) return "";
+  if (path == nullptr) {
+    return "";
+  }
 
   std::string result(path);
 
@@ -135,7 +141,9 @@ static std::string ResolvePath(const char *path) {
     size_t slashPos = result.find('/');
 #ifdef _WIN32
     size_t altSlash = result.find('\\');
-    if (slashPos == std::string::npos || (altSlash != std::string::npos && altSlash < slashPos)) slashPos = altSlash;
+    if (slashPos == std::string::npos || (altSlash != std::string::npos && altSlash < slashPos)) {
+      slashPos = altSlash;
+    }
 #endif
     std::string tildePart = (slashPos == std::string::npos) ? result.substr(1) : result.substr(1, slashPos - 1);
 
@@ -143,9 +151,13 @@ static std::string ResolvePath(const char *path) {
     if (tildePart.empty()) {
       const char *home = getenv("HOME");
 #ifdef _WIN32
-      if (home == nullptr) home = getenv("USERPROFILE");
+      if (home == nullptr) {
+        home = getenv("USERPROFILE");
+      }
 #endif
-      if (home != nullptr) homeDir = home;
+      if (home != nullptr) {
+        homeDir = home;
+      }
     } else {
 #ifndef _WIN32
       struct passwd pw;
@@ -165,7 +177,9 @@ static std::string ResolvePath(const char *path) {
   // Step 2: Normalize ., .., symlinks, and relative paths
   std::error_code ec;
   auto normalized = fs::weakly_canonical(result, ec);
-  if (!ec) result = normalized.string();
+  if (!ec) {
+    result = normalized.string();
+  }
 
   return result;
 }
@@ -603,7 +617,9 @@ LangSlot FsCopy(LangModuleApi *api, LangSlot *args, int argc) {
     while (true) {
       size_t n = fread(buf, 1, sizeof(buf), src);
       if (n == 0) {
-        if (ferror(src)) ok = false;
+        if (ferror(src)) {
+          ok = false;
+        }
         break;
       }
       if (fwrite(buf, 1, n, dst) != n) {
@@ -646,7 +662,9 @@ LangSlot FsCopy(LangModuleApi *api, LangSlot *args, int argc) {
         while (true) {
           size_t n = fread(buf, 1, sizeof(buf), src);
           if (n == 0) {
-            if (ferror(src)) ok = false;
+            if (ferror(src)) {
+              ok = false;
+            }
             break;
           }
           if (fwrite(buf, 1, n, dst) != n) {

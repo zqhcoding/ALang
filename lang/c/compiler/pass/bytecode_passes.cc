@@ -527,7 +527,9 @@ PassResult TypeSpecializeBinaryPass::RunOnCode(PassContext *context, size_t code
   auto clearStack = [&]() { typeStack.clear(); };
   auto pushInt = [&](bool isInt) { typeStack.push_back(isInt); };
   auto popOne = [&]() {
-    if (!typeStack.empty()) typeStack.pop_back();
+    if (!typeStack.empty()) {
+      typeStack.pop_back();
+    }
   };
 
   for (size_t i = 0; i < insts.size(); ++i) {
@@ -776,7 +778,9 @@ PassResult CallMethodImmFusionPass::RunOnCode(PassContext *context, size_t codeI
   std::vector<Fusion> fusions;
 
   for (size_t i = 0; i < insts.size(); ++i) {
-    if (insts[i].inst != Inst_CallMethodImm) continue;
+    if (insts[i].inst != Inst_CallMethodImm) {
+      continue;
+    }
 
     auto argsSize = static_cast<size_t>(insts[i].offset) >> 24;
     auto methodNameIdx = static_cast<size_t>(insts[i].offset) & 0xFFFFFF;
@@ -935,7 +939,9 @@ PassResult LoadLocalStoreAttrImmFusionPass::RunOnCode(PassContext *context, size
   std::vector<Fusion> fusions;
 
   for (size_t i = 0; i < insts.size(); ++i) {
-    if (insts[i].inst != Inst_StoreAttrImm) continue;
+    if (insts[i].inst != Inst_StoreAttrImm) {
+      continue;
+    }
 
     auto flatIndex = static_cast<size_t>(insts[i].offset);
 

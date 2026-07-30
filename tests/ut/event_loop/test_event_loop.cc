@@ -238,7 +238,7 @@ static void OnMultiTimer(void *ctx, int fd, uint32_t events) {
   (void)fd;
   (void)events;
   g_multiTimerFired = true;
-  g_multiCount++;
+  ++g_multiCount;
   if (g_multiCount >= 2) {
     EventLoop *loop = static_cast<EventLoop *>(ctx);
     StopEventLoop(loop);
@@ -251,7 +251,7 @@ static void OnMultiFdRead(void *ctx, int fd, uint32_t events) {
   char buf[64];
   int n = recv(fd, buf, sizeof(buf), 0);
   assert(n >= 0);
-  g_multiCount++;
+  ++g_multiCount;
   if (g_multiCount >= 2) {
     EventLoop *loop = static_cast<EventLoop *>(ctx);
     StopEventLoop(loop);
@@ -291,7 +291,7 @@ static void OnMultiTimer(void *ctx, int fd, uint32_t events) {
   (void)fd;
   (void)events;
   g_multiTimerFired = true;
-  g_multiCount++;
+  ++g_multiCount;
   if (g_multiCount >= 2) {
     EventLoop *loop = static_cast<EventLoop *>(ctx);
     StopEventLoop(loop);
@@ -303,7 +303,7 @@ static void OnMultiFdRead(void *ctx, int fd, uint32_t events) {
   g_multiFdFired = true;
   char buf[64];
   assert(read(fd, buf, sizeof(buf)) >= 0);
-  g_multiCount++;
+  ++g_multiCount;
   if (g_multiCount >= 2) {
     EventLoop *loop = static_cast<EventLoop *>(ctx);
     StopEventLoop(loop);
@@ -387,7 +387,8 @@ static bool g_stdinFired = false;
 static bool g_timeoutFired = false;
 
 static void OnStdinTimeout(void *ctx, int fd, uint32_t events) {
-  (void)fd;(void)events;
+  (void)fd;
+  (void)events;
   g_timeoutFired = true;
   EventLoop *loop = static_cast<EventLoop *>(ctx);
   StopEventLoop(loop);
@@ -519,14 +520,30 @@ int main() {
   int passed = 0;
   int total = 8;
 
-  if (TestRunStop()) passed++;
-  if (TestTimer()) passed++;
-  if (TestFdWatch()) passed++;
-  if (TestPostCallback()) passed++;
-  if (TestMultiEvent()) passed++;
-  if (TestDefaultSingleton()) passed++;
-  if (TestDelTimer()) passed++;
-  if (TestStdinWatch()) passed++;
+  if (TestRunStop()) {
+    ++passed;
+  }
+  if (TestTimer()) {
+    ++passed;
+  }
+  if (TestFdWatch()) {
+    ++passed;
+  }
+  if (TestPostCallback()) {
+    ++passed;
+  }
+  if (TestMultiEvent()) {
+    ++passed;
+  }
+  if (TestDefaultSingleton()) {
+    ++passed;
+  }
+  if (TestDelTimer()) {
+    ++passed;
+  }
+  if (TestStdinWatch()) {
+    ++passed;
+  }
 
   printf("\n%d/%d tests passed\n", passed, total);
 

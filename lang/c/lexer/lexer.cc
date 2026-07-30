@@ -444,7 +444,9 @@ Token Lexer::GetBlockComment() {
   const char *start = line_.c_str() + column_;
   size_t remaining = line_.length() - column_;
 
-  if (remaining < 2 || start[0] != '/' || start[1] != '*') return Token{.type = TokenType_End};
+  if (remaining < 2 || start[0] != '/' || start[1] != '*') {
+    return Token{.type = TokenType_End};
+  }
 
   Token tok{.type = TokenType_Comment};
   tok.start = start;
@@ -488,11 +490,17 @@ Token Lexer::GetTripleQuoteComment() {
   const char *start = line_.c_str() + column_;
   size_t remaining = line_.length() - column_;
 
-  if (remaining < 3) return Token{.type = TokenType_End};
+  if (remaining < 3) {
+    return Token{.type = TokenType_End};
+  }
 
   char quote = start[0];
-  if (quote != '\'' && quote != '"') return Token{.type = TokenType_End};
-  if (start[1] != quote || start[2] != quote) return Token{.type = TokenType_End};
+  if (quote != '\'' && quote != '"') {
+    return Token{.type = TokenType_End};
+  }
+  if (start[1] != quote || start[2] != quote) {
+    return Token{.type = TokenType_End};
+  }
 
   Token tok{.type = TokenType_Comment};
   tok.start = start;

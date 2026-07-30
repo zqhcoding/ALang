@@ -13,8 +13,10 @@ typedef int socklen_t;
 #define SOCK_READ(fd, buf, len) recv((SOCKET)(intptr_t)(fd), (char *)(buf), (int)(len), 0)
 #define SOCK_WRITE(fd, buf, len) send((SOCKET)(intptr_t)(fd), (const char *)(buf), (int)(len), 0)
 #define SOCK_CLOSE(fd) closesocket((SOCKET)(intptr_t)(fd))
-#define SOCK_RECVFROM(fd, buf, len, fl, addr, alen) recvfrom((SOCKET)(intptr_t)(fd), (char *)(buf), (int)(len), (fl), (addr), (alen))
-#define SOCK_GETSOCKOPT(fd, level, optname, optval, optlen) getsockopt((SOCKET)(intptr_t)(fd), (level), (optname), (char *)(optval), (optlen))
+#define SOCK_RECVFROM(fd, buf, len, fl, addr, alen) \
+  recvfrom((SOCKET)(intptr_t)(fd), (char *)(buf), (int)(len), (fl), (addr), (alen))
+#define SOCK_GETSOCKOPT(fd, level, optname, optval, optlen) \
+  getsockopt((SOCKET)(intptr_t)(fd), (level), (optname), (char *)(optval), (optlen))
 #else
 #include <arpa/inet.h>
 #include <unistd.h>
@@ -91,7 +93,9 @@ LangSlot SocketTcpConnect(LangModuleApi *api, LangSlot *args, int argc) {
 static void OnTcpConnectEvent(void *ctxVoid, int fd, uint32_t events) {
   (void)events;
   SocketContext *ctx = static_cast<SocketContext *>(ctxVoid);
-  if (ctx == nullptr) return;
+  if (ctx == nullptr) {
+    return;
+  }
 
   auto *api = static_cast<LangModuleApi *>(ctx->alangApi);
 
@@ -109,8 +113,7 @@ static void OnTcpConnectEvent(void *ctxVoid, int fd, uint32_t events) {
   }
 
   // Connected successfully — register for read events
-  api->WatchFd(api->GetEventLoop(), fd, LANG_EVENT_READ,
-               OnTcpReadEvent, ctx);
+  api->WatchFd(api->GetEventLoop(), fd, LANG_EVENT_READ, OnTcpReadEvent, ctx);
 
   // Unblock the coroutine and stop event loop so scheduler can resume it
   api->CoroUnblock(api, ctx->alangCoro, ctx);
@@ -120,7 +123,9 @@ static void OnTcpConnectEvent(void *ctxVoid, int fd, uint32_t events) {
 static void OnTcpReadEvent(void *ctxVoid, int fd, uint32_t events) {
   (void)events;
   SocketContext *ctx = static_cast<SocketContext *>(ctxVoid);
-  if (ctx == nullptr) return;
+  if (ctx == nullptr) {
+    return;
+  }
 
   auto *api = static_cast<LangModuleApi *>(ctx->alangApi);
 
@@ -192,8 +197,7 @@ static void OnTcpConnectReady(void *ctxVoid, int fd) {
 
   ctx->handle = reinterpret_cast<void *>(static_cast<intptr_t>(fd));
 
-  int ret = api->WatchFd(api->GetEventLoop(), fd, LANG_EVENT_WRITE,
-                          OnTcpConnectEvent, ctx);
+  int ret = api->WatchFd(api->GetEventLoop(), fd, LANG_EVENT_WRITE, OnTcpConnectEvent, ctx);
   if (ret != 0) {
     SOCK_CLOSE(fd);
     ctx->handle = nullptr;
@@ -227,7 +231,9 @@ LangSlot SocketTcpSend(LangModuleApi *api, LangSlot *args, int argc) {
 
   int fd = static_cast<int>(reinterpret_cast<intptr_t>(ctx->handle));
   int sent = SocketTcpWrite(fd, args[1].value.strVal, len);
-  if (sent < 0) sent = 0;
+  if (sent < 0) {
+    sent = 0;
+  }
   return api->MakeInt(sent);
 }
 
@@ -316,11 +322,12 @@ static void OnClientReadEvent(void *ctxVoid, int fd, uint32_t events) {
 static void OnTcpAcceptEvent(void *ctxVoid, int listenFd, uint32_t events) {
   (void)events;
   int clientFd = SocketTcpAccept(listenFd);
-  if (clientFd < 0) return;
+  if (clientFd < 0) {
+    return;
+  }
 
   auto *api = static_cast<LangModuleApi *>(ctxVoid);
-  int ret = api->WatchFd(api->GetEventLoop(), clientFd, LANG_EVENT_READ,
-                          OnClientReadEvent, nullptr);
+  int ret = api->WatchFd(api->GetEventLoop(), clientFd, LANG_EVENT_READ, OnClientReadEvent, nullptr);
   if (ret != 0) {
     SOCK_CLOSE(clientFd);
   }
@@ -339,8 +346,7 @@ LangSlot SocketTcpListen(LangModuleApi *api, LangSlot *args, int argc) {
     return api->MakeVoid();
   }
 
-  int ret = api->WatchFd(api->GetEventLoop(), fd, LANG_EVENT_READ,
-                          OnTcpAcceptEvent, api);
+  int ret = api->WatchFd(api->GetEventLoop(), fd, LANG_EVENT_READ, OnTcpAcceptEvent, api);
   if (ret != 0) {
     SOCK_CLOSE(fd);
     return api->MakeVoid();
@@ -354,16 +360,19 @@ LangSlot SocketTcpListen(LangModuleApi *api, LangSlot *args, int argc) {
 static void OnUdpReadEvent(void *ctxVoid, int fd, uint32_t events) {
   (void)events;
   SocketContext *ctx = static_cast<SocketContext *>(ctxVoid);
-  if (ctx == nullptr) return;
+  if (ctx == nullptr) {
+    return;
+  }
 
   auto *api = static_cast<LangModuleApi *>(ctx->alangApi);
 
   struct sockaddr_in peerAddr;
   socklen_t addrlen = sizeof(peerAddr);
   char buf[65535];
-  int n = (int)SOCK_RECVFROM(fd, buf, sizeof(buf), 0,
-                          (struct sockaddr *)&peerAddr, &addrlen);
-  if (n < 0) return;
+  int n = (int)SOCK_RECVFROM(fd, buf, sizeof(buf), 0, (struct sockaddr *)&peerAddr, &addrlen);
+  if (n < 0) {
+    return;
+  }
 
   char *dataCopy = (char *)malloc((size_t)n + 1);
   if (dataCopy == nullptr) {
@@ -425,8 +434,7 @@ LangSlot SocketUdpBind(LangModuleApi *api, LangSlot *args, int argc) {
 
   ctx->handle = reinterpret_cast<void *>(static_cast<intptr_t>(fd));
 
-  int ret = api->WatchFd(api->GetEventLoop(), fd, LANG_EVENT_READ,
-                          OnUdpReadEvent, ctx);
+  int ret = api->WatchFd(api->GetEventLoop(), fd, LANG_EVENT_READ, OnUdpReadEvent, ctx);
   if (ret != 0) {
     SOCK_CLOSE(fd);
     SocketContextFree(ctx);
@@ -510,7 +518,9 @@ LangSlot SocketUdpClose(LangModuleApi *api, LangSlot *args, int argc) {
 
 static void OnDnsResolved(void *ctxPtr, const char *result) {
   SocketContext *ctx = static_cast<SocketContext *>(ctxPtr);
-  if (ctx == nullptr) return;
+  if (ctx == nullptr) {
+    return;
+  }
 
   auto *api = static_cast<LangModuleApi *>(ctx->alangApi);
 

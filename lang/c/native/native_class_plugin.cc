@@ -104,11 +104,15 @@ static LangNcValue MakeObjectResultImpl(void *obj) {
 // RegisterFactoryImpl: called by .so's LangNativeClassInit to register the real factory.
 static int RegisterFactoryImpl(const char *name, LangNcFactory cFactory, const char **attrNames, int attrCount) {
   auto it = gLazyFactories.find(name);
-  if (it == gLazyFactories.end()) return -1;
+  if (it == gLazyFactories.end()) {
+    return -1;
+  }
 
   // Update registry with real attr names.
   std::vector<std::string> names;
-  for (int i = 0; i < attrCount; i++) names.emplace_back(attrNames[i]);
+  for (int i = 0; i < attrCount; i++) {
+    names.emplace_back(attrNames[i]);
+  }
   NativeClassRegistry::Instance().SetAttrNames(name, names);
 
   // Wrap C factory in NativeClassFactory.
@@ -192,15 +196,21 @@ void InitNativeClassPlugins(const std::string &dir) {
   try {
     for (const auto &entry : fs::directory_iterator(dir)) {
       auto path = entry.path();
-      if (path.extension() != kPluginExt) continue;
+      if (path.extension() != kPluginExt) {
+        continue;
+      }
 
       std::string stem = path.stem().string();
-      if (stem.empty()) continue;
+      if (stem.empty()) {
+        continue;
+      }
 
       // Format: <ClassName>_<AttrCount>
       // e.g., Counter_1.so, Point_2.so, mynet_http_Post_3.so
       auto usPos = stem.rfind('_');
-      if (usPos == std::string::npos || usPos == 0) continue;
+      if (usPos == std::string::npos || usPos == 0) {
+        continue;
+      }
 
       std::string countStr = stem.substr(usPos + 1);
       char *end = nullptr;

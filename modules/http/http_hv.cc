@@ -294,7 +294,9 @@ void *HttpHvServeQueue(const char *host, int port, void (*wakeupCb)(void *ctx), 
   // For streaming requests: store writer in req, return HTTP_STATUS_NEXT (0) so
   // the handler is NOT finalized — subsequent SSEvent() calls write directly to socket.
   auto ctxHandlerFactory = [qs](const HttpContextPtr &ctx) -> int {
-    if (!qs->running) return 503;
+    if (!qs->running) {
+      return 503;
+    }
 
     HttpRequest *hvReq = ctx->request.get();
     HttpResponseWriterPtr writer = ctx->writer;
@@ -394,7 +396,9 @@ void *HttpHvServeQueue(const char *host, int port, void (*wakeupCb)(void *ctx), 
 }
 
 HttpQueueRequest *HttpHvDequeueRequest(void *server) {
-  if (server == nullptr) return nullptr;
+  if (server == nullptr) {
+    return nullptr;
+  }
   auto *qs = static_cast<HttpQueueServer *>(server);
   std::lock_guard<std::mutex> lock(qs->mtx);
   if (qs->pendingRequests.empty()) {
@@ -406,34 +410,50 @@ HttpQueueRequest *HttpHvDequeueRequest(void *server) {
 }
 
 const char *HttpHvRequestMethod(HttpQueueRequest *req) {
-  if (req == nullptr) return "";
+  if (req == nullptr) {
+    return "";
+  }
   return req->method.c_str();
 }
 
 const char *HttpHvRequestPath(HttpQueueRequest *req) {
-  if (req == nullptr) return "";
+  if (req == nullptr) {
+    return "";
+  }
   return req->path.c_str();
 }
 
 const char *HttpHvRequestBody(HttpQueueRequest *req) {
-  if (req == nullptr) return "";
+  if (req == nullptr) {
+    return "";
+  }
   return req->body.c_str();
 }
 
 int HttpHvRequestNumHeaders(HttpQueueRequest *req) {
-  if (req == nullptr) return 0;
+  if (req == nullptr) {
+    return 0;
+  }
   return (int)req->headers.size();
 }
 
 const char *HttpHvRequestHeaderName(HttpQueueRequest *req, int i) {
-  if (req == nullptr) return nullptr;
-  if (i < 0 || (size_t)i >= req->headers.size()) return nullptr;
+  if (req == nullptr) {
+    return nullptr;
+  }
+  if (i < 0 || (size_t)i >= req->headers.size()) {
+    return nullptr;
+  }
   return req->headers[(size_t)i].first.c_str();
 }
 
 const char *HttpHvRequestHeaderValue(HttpQueueRequest *req, int i) {
-  if (req == nullptr) return nullptr;
-  if (i < 0 || (size_t)i >= req->headers.size()) return nullptr;
+  if (req == nullptr) {
+    return nullptr;
+  }
+  if (i < 0 || (size_t)i >= req->headers.size()) {
+    return nullptr;
+  }
   return req->headers[(size_t)i].second.c_str();
 }
 
@@ -482,7 +502,9 @@ void HttpHvStreamEnd(HttpQueueRequest *req) {
 }
 
 void HttpHvClose(void *server) {
-  if (server == nullptr) return;
+  if (server == nullptr) {
+    return;
+  }
   int type = *static_cast<int *>(server);
 
   if (type == kServerTypeWrapper) {
@@ -507,5 +529,3 @@ void HttpHvClose(void *server) {
     delete q;
   }
 }
-
-

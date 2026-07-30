@@ -23,18 +23,21 @@ static const int kDefaultCols = 80;
 
 static int GetMasterFd(LangModuleApi *api, void *obj) {
   LangSlot fdSlot = api->GetAttr(api, obj, "__masterFd");
-  if (fdSlot.type != LANG_SLOT_INT) return -1;
+  if (fdSlot.type != LANG_SLOT_INT) {
+    return -1;
+  }
   return static_cast<int>(fdSlot.value.intVal);
 }
 
 static pid_t GetChildPid(LangModuleApi *api, void *obj) {
   LangSlot pidSlot = api->GetAttr(api, obj, "__childPid");
-  if (pidSlot.type != LANG_SLOT_INT) return -1;
+  if (pidSlot.type != LANG_SLOT_INT) {
+    return -1;
+  }
   return static_cast<pid_t>(pidSlot.value.intVal);
 }
 
-static int BuildArgvFromList(LangModuleApi *api, LangSlot *listSlot,
-                              std::vector<const char *> &argv) {
+static int BuildArgvFromList(LangModuleApi *api, LangSlot *listSlot, std::vector<const char *> &argv) {
   struct Ctx {
     std::vector<const char *> *argv;
     bool hasError;
@@ -43,17 +46,18 @@ static int BuildArgvFromList(LangModuleApi *api, LangSlot *listSlot,
   ctx.argv = &argv;
   ctx.hasError = false;
 
-  api->ListIter(api, listSlot,
-                [](LangModuleApi *api, LangSlot *elem, void *userCtx) -> int {
-                  auto *ctx = static_cast<Ctx *>(userCtx);
-                  if (elem->type != LANG_SLOT_STRING) {
-                    ctx->hasError = true;
-                    return 1;
-                  }
-                  ctx->argv->push_back(elem->value.strVal);
-                  return 0;
-                },
-                &ctx);
+  api->ListIter(
+    api, listSlot,
+    [](LangModuleApi *api, LangSlot *elem, void *userCtx) -> int {
+      auto *ctx = static_cast<Ctx *>(userCtx);
+      if (elem->type != LANG_SLOT_STRING) {
+        ctx->hasError = true;
+        return 1;
+      }
+      ctx->argv->push_back(elem->value.strVal);
+      return 0;
+    },
+    &ctx);
 
   if (ctx.hasError) {
     return -1;
@@ -78,11 +82,11 @@ LangSlot PtyOpen(LangModuleApi *api, LangSlot *args, int argc) {
   int nextArg = 1;
   if (argc > nextArg && args[nextArg].type == LANG_SLOT_INT) {
     rows = static_cast<int>(args[nextArg].value.intVal);
-    nextArg++;
+    ++nextArg;
   }
   if (argc > nextArg && args[nextArg].type == LANG_SLOT_INT) {
     cols = static_cast<int>(args[nextArg].value.intVal);
-    nextArg++;
+    ++nextArg;
   }
 
   std::vector<const char *> argv;
@@ -126,10 +130,8 @@ LangSlot PtyOpen(LangModuleApi *api, LangSlot *args, int argc) {
     return api->MakeVoid();
   }
 
-  api->SetAttr(api, obj.value.objVal, "__masterFd",
-               api->MakeInt(static_cast<long>(masterFd)));
-  api->SetAttr(api, obj.value.objVal, "__childPid",
-               api->MakeInt(static_cast<long>(childPid)));
+  api->SetAttr(api, obj.value.objVal, "__masterFd", api->MakeInt(static_cast<long>(masterFd)));
+  api->SetAttr(api, obj.value.objVal, "__childPid", api->MakeInt(static_cast<long>(childPid)));
 
   api->RegisterObjectMethod(api, obj.value.objVal, "write", PtyWrite, 1);
   api->RegisterObjectMethod(api, obj.value.objVal, "read", PtyRead, 0);
@@ -204,7 +206,9 @@ LangSlot PtyRead(LangModuleApi *api, LangSlot *args, int argc) {
   int timeoutMs = 1000;
   if (argc >= 1 && args[0].type == LANG_SLOT_INT) {
     timeoutMs = static_cast<int>(args[0].value.intVal);
-    if (timeoutMs < 0) timeoutMs = 0;
+    if (timeoutMs < 0) {
+      timeoutMs = 0;
+    }
   }
 
   if (api->heapFrame == nullptr) {
@@ -236,33 +240,35 @@ LangSlot PtyRead(LangModuleApi *api, LangSlot *args, int argc) {
   ctx->timeoutMs = timeoutMs;
 
   BlockingWorkQueue::Instance().Submit({
-    .func = [](void *c) {
-      auto *pc = static_cast<PtyAsyncContext *>(c);
-      char buf[kPtyBufSize];
-      struct pollfd pfd;
-      pfd.fd = pc->masterFd;
-      pfd.events = POLLIN;
-      int ret = poll(&pfd, 1, pc->timeoutMs);
-      if (ret > 0) {
-        ssize_t n = read(pc->masterFd, buf, sizeof(buf) - 1);
-        if (n > 0) {
-          buf[n] = '\0';
-          pc->resultStr = strdup(buf);
+    .func =
+      [](void *c) {
+        auto *pc = static_cast<PtyAsyncContext *>(c);
+        char buf[kPtyBufSize];
+        struct pollfd pfd;
+        pfd.fd = pc->masterFd;
+        pfd.events = POLLIN;
+        int ret = poll(&pfd, 1, pc->timeoutMs);
+        if (ret > 0) {
+          ssize_t n = read(pc->masterFd, buf, sizeof(buf) - 1);
+          if (n > 0) {
+            buf[n] = '\0';
+            pc->resultStr = strdup(buf);
+          }
+        } else if (ret < 0) {
+          pc->errorMsg = strdup("pty.read: poll failed");
         }
-      } else if (ret < 0) {
-        pc->errorMsg = strdup("pty.read: poll failed");
-      }
-    },
+      },
     .ctx = ctx,
-    .onComplete = [](void *c) {
-      CoroCompletionHub::Instance().PostCompletion(
-        [](void *c2) {
-          auto *pc = static_cast<PtyAsyncContext *>(c2);
-          auto *api = static_cast<LangModuleApi *>(pc->alangApi);
-          api->CoroUnblock(api, pc->alangCoro, pc);
-        },
-        c);
-    },
+    .onComplete =
+      [](void *c) {
+        CoroCompletionHub::Instance().PostCompletion(
+          [](void *c2) {
+            auto *pc = static_cast<PtyAsyncContext *>(c2);
+            auto *api = static_cast<LangModuleApi *>(pc->alangApi);
+            api->CoroUnblock(api, pc->alangCoro, pc);
+          },
+          c);
+      },
   });
 
   api->CoroBlock(api, ctx);

@@ -982,7 +982,7 @@ bool Compiler::CompileMultiAssign(StmtConstPtr stmt) {
   }
 
   // 3. For each target, load temp[i] and store to target
-  for (size_t i = 0; i < multi.targetsLen; i++) {
+  for (size_t i = 0; i < multi.targetsLen; ++i) {
     // Load temp list
     InstCall load = {
       .inst = loadInstType, .offset = tempIndex, .lineno = lineno, .colStart = stmt->columnStart, .colLen = stmtColLen};
@@ -1117,8 +1117,8 @@ bool Compiler::CompileMultiAssign(StmtConstPtr stmt) {
                 // methods at line 2591-2592). Use symbol pool index instead.
                 ssize_t _flatPoolIdx = FindStringPoolIndex(symbolPool(_classIdx), attrName);
                 if (_flatPoolIdx != -1) {
-                  codes_[CurrentCodeIndex()].symIdxToFlatAttrIndex.Insert(
-                      static_cast<uint32_t>(attrIndex), static_cast<size_t>(_flatPoolIdx));
+                  codes_[CurrentCodeIndex()].symIdxToFlatAttrIndex.Insert(static_cast<uint32_t>(attrIndex),
+                                                                          static_cast<size_t>(_flatPoolIdx));
                 }
               }
             }
@@ -1942,11 +1942,17 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
   std::vector<std::pair<std::string, size_t>> crossModuleBases;  // (moduleName, classCodeIndex)
   if (!codes_[classCodeIndex].baseClassNames.empty()) {
     for (const auto &baseName : codes_[classCodeIndex].baseClassNames) {
-      if (classInfos_.count(baseName) > 0) continue;  // Already handled in same-module block above
+      if (classInfos_.count(baseName) > 0) {
+        continue;
+      }  // Already handled in same-module block above
       for (auto &[modName, modCodes] : sharedModuleData_->codes) {
         auto modInfoIter = sharedModuleData_->infos.find(modName);
-        if (modInfoIter == sharedModuleData_->infos.end()) continue;
-        if (modInfoIter->second.classNames.count(baseName) == 0) continue;
+        if (modInfoIter == sharedModuleData_->infos.end()) {
+          continue;
+        }
+        if (modInfoIter->second.classNames.count(baseName) == 0) {
+          continue;
+        }
         for (size_t ci = 0; ci < modCodes.size(); ++ci) {
           if (modCodes[ci].type == CodeClass && modCodes[ci].name == baseName) {
             crossModuleBases.emplace_back(modName, ci);
@@ -1967,9 +1973,13 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
     const auto &parentClassName = parentCode.name;
     for (size_t si = 0; si < parentCode.symbols.size(); ++si) {
       const auto &sym = parentCode.symbols[si];
-      if (parentCode.classMethodNames.count(sym) > 0) continue;  // Skip methods
+      if (parentCode.classMethodNames.count(sym) > 0) {
+        continue;
+      }  // Skip methods
       // Skip if already in child's symbol pool
-      if (FindStringPoolIndex(symbolPool(classCodeIndex), sym) != -1) continue;
+      if (FindStringPoolIndex(symbolPool(classCodeIndex), sym) != -1) {
+        continue;
+      }
       AddSymbolTo(classCodeIndex, sym);
       classAttrs.emplace_back(sym, nullptr);
       codes_[classCodeIndex].classAttrNames.insert(sym);
@@ -2122,17 +2132,27 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
     const auto &parentCode = modCodes[cmb.second];
     for (const auto &methodName : parentCode.classMethodNames) {
       // Skip if child already has this method (override) or if already imported
-      if (methodCodeMap.count(methodName) > 0) continue;
-      if (codes_[classCodeIndex].classMethodNames.count(methodName) > 0) continue;
+      if (methodCodeMap.count(methodName) > 0) {
+        continue;
+      }
+      if (codes_[classCodeIndex].classMethodNames.count(methodName) > 0) {
+        continue;
+      }
       auto mit = parentCode.methodTable.find(methodName);
-      if (mit == parentCode.methodTable.end()) continue;
+      if (mit == parentCode.methodTable.end()) {
+        continue;
+      }
       size_t srcMethodIdx = mit->second;
 
       // Add method name to child's symbol pool
       bool isAttrName = codes_[classCodeIndex].classAttrNames.count(methodName) > 0;
-      if (isAttrName) continue;  // Name collides with attribute — skip
+      if (isAttrName) {
+        continue;
+      }  // Name collides with attribute — skip
       ssize_t methodSymIndex = AddSymbolTo(classCodeIndex, methodName);
-      if (methodSymIndex < 0) continue;
+      if (methodSymIndex < 0) {
+        continue;
+      }
 
       // Copy the method code entry from the module
       const auto &srcCode = modCodes[srcMethodIdx];
@@ -2149,7 +2169,9 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
       methodCode.argDefaults = srcCode.argDefaults;
       for (auto &ad : methodCode.argDefaults) {
         if (ad.type == ConstType_str || ad.type == ConstType_fstr) {
-          if (ad.value.str != nullptr) ad.value.str = InternString(ad.value.str);
+          if (ad.value.str != nullptr) {
+            ad.value.str = InternString(ad.value.str);
+          }
         }
       }
       methodCode.varTypes = srcCode.varTypes;
@@ -2162,7 +2184,9 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
       methodCode.constants = srcCode.constants;
       for (auto &cons : methodCode.constants) {
         if (cons.type == ConstType_str || cons.type == ConstType_fstr) {
-          if (cons.value.str != nullptr) cons.value.str = InternString(cons.value.str);
+          if (cons.value.str != nullptr) {
+            cons.value.str = InternString(cons.value.str);
+          }
         }
       }
 
@@ -2424,10 +2448,14 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
     const auto &parentCode = modCodes[cmb.second];
     for (size_t si = 0; si < parentCode.symbols.size(); ++si) {
       const auto &sym = parentCode.symbols[si];
-      if (parentCode.classMethodNames.count(sym) > 0) continue;
+      if (parentCode.classMethodNames.count(sym) > 0) {
+        continue;
+      }
       // Find this symbol in child's symbol pool
       auto symIdxIt = codes_[classCodeIndex].symbolIndex.find(sym);
-      if (symIdxIt == codes_[classCodeIndex].symbolIndex.end()) continue;
+      if (symIdxIt == codes_[classCodeIndex].symbolIndex.end()) {
+        continue;
+      }
       size_t childSymIdx = static_cast<size_t>(symIdxIt->second);
       // Update constant if parent has one (not End type)
       if (si < parentCode.constants.size() && parentCode.constants[si].type != End &&
@@ -2436,7 +2464,9 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
         codes_[classCodeIndex].constants[childSymIdx] = parentCode.constants[si];
         auto &cons = codes_[classCodeIndex].constants[childSymIdx];
         if (cons.type == ConstType_str || cons.type == ConstType_fstr) {
-          if (cons.value.str != nullptr) cons.value.str = InternString(cons.value.str);
+          if (cons.value.str != nullptr) {
+            cons.value.str = InternString(cons.value.str);
+          }
         }
       }
     }
@@ -2446,25 +2476,41 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
   // so our cross-module patching above wouldn't reach them).
   for (const auto &baseName : codes_[classCodeIndex].baseClassNames) {
     auto baseInfoIt = classInfos_.find(baseName);
-    if (baseInfoIt == classInfos_.end()) continue;
+    if (baseInfoIt == classInfos_.end()) {
+      continue;
+    }
     size_t baseCodeIdx = baseInfoIt->second.classCodeIndex;
-    if (baseCodeIdx >= codes_.size() || codes_[baseCodeIdx].type != CodeClass) continue;
+    if (baseCodeIdx >= codes_.size() || codes_[baseCodeIdx].type != CodeClass) {
+      continue;
+    }
     auto &baseCode = codes_[baseCodeIdx];
     for (size_t j = 0; j < baseInfoIt->second.attrNames.size(); ++j) {
       const auto &attrName = baseInfoIt->second.attrNames[j];
       auto baseSymIt = baseCode.symbolIndex.find(attrName);
-      if (baseSymIt == baseCode.symbolIndex.end()) continue;
+      if (baseSymIt == baseCode.symbolIndex.end()) {
+        continue;
+      }
       size_t baseSymIdx = static_cast<size_t>(baseSymIt->second);
-      if (baseSymIdx >= baseCode.constants.size() || baseCode.constants[baseSymIdx].type == End) continue;
+      if (baseSymIdx >= baseCode.constants.size() || baseCode.constants[baseSymIdx].type == End) {
+        continue;
+      }
       auto childSymIt = codes_[classCodeIndex].symbolIndex.find(attrName);
-      if (childSymIt == codes_[classCodeIndex].symbolIndex.end()) continue;
+      if (childSymIt == codes_[classCodeIndex].symbolIndex.end()) {
+        continue;
+      }
       size_t childSymIdx = static_cast<size_t>(childSymIt->second);
-      if (childSymIdx >= codes_[classCodeIndex].constants.size()) continue;
-      if (codes_[classCodeIndex].constants[childSymIdx].type != End) continue;
+      if (childSymIdx >= codes_[classCodeIndex].constants.size()) {
+        continue;
+      }
+      if (codes_[classCodeIndex].constants[childSymIdx].type != End) {
+        continue;
+      }
       codes_[classCodeIndex].constants[childSymIdx] = baseCode.constants[baseSymIdx];
       auto &cons = codes_[classCodeIndex].constants[childSymIdx];
       if (cons.type == ConstType_str || cons.type == ConstType_fstr) {
-        if (cons.value.str != nullptr) cons.value.str = InternString(cons.value.str);
+        if (cons.value.str != nullptr) {
+          cons.value.str = InternString(cons.value.str);
+        }
       }
     }
   }
@@ -4612,8 +4658,8 @@ bool Compiler::CompileAttribute(ExprConstPtr expr) {
             size_t _flatClassIdx = CurrentCode().parentClassCodeIndex;
             ssize_t _flatPoolIdx = FindStringPoolIndex(symbolPool(_flatClassIdx), attrName);
             if (_flatPoolIdx != -1) {
-              codes_[CurrentCodeIndex()].symIdxToFlatAttrIndex.Insert(
-                  static_cast<uint32_t>(attrIndex), static_cast<size_t>(_flatPoolIdx));
+              codes_[CurrentCodeIndex()].symIdxToFlatAttrIndex.Insert(static_cast<uint32_t>(attrIndex),
+                                                                      static_cast<size_t>(_flatPoolIdx));
             }
           }
           InstCall loadAttr = {.inst = Inst_LoadAttr,
@@ -7211,7 +7257,9 @@ bool Compiler::CompileCo(ExprConstPtr expr) {
       }
 
       int colLen = callExpr->columnEnd - callExpr->columnStart;
-      if (colLen < 1) colLen = 1;
+      if (colLen < 1) {
+        colLen = 1;
+      }
 
       // Bytecode: LoadIntrin <symIndex>, then for each arg: LoadLocal <i>,
       // then CallIntrin <argc>, then ReturnVal
@@ -7303,10 +7351,14 @@ bool Compiler::CompileCo(ExprConstPtr expr) {
                     }
                   }
                 }
-                if (isBareMethodCoro) break;
+                if (isBareMethodCoro) {
+                  break;
+                }
               }
             }
-            if (isBareMethodCoro) break;
+            if (isBareMethodCoro) {
+              break;
+            }
           }
         }
       }

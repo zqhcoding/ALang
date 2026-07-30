@@ -9,7 +9,9 @@ NativeClassRegistry &NativeClassRegistry::Instance() {
 }
 
 void NativeClassRegistry::Register(const NativeClassDef &def) {
-  if (names_.count(def.name)) return;
+  if (names_.count(def.name)) {
+    return;
+  }
   defs_.push_back(def);
   names_.insert(def.name);
 }
@@ -36,7 +38,9 @@ bool NativeClassRegistry::IsNative(const std::string &name) const { return names
 
 const NativeClassDef *NativeClassRegistry::Find(const std::string &name) const {
   for (const auto &d : defs_) {
-    if (d.name == name) return &d;
+    if (d.name == name) {
+      return &d;
+    }
   }
   return nullptr;
 }

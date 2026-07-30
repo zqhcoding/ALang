@@ -4,7 +4,9 @@
 HttpContext *HttpContextNew(void) { return (HttpContext *)calloc(1, sizeof(HttpContext)); }
 
 void HttpContextFree(HttpContext *ctx) {
-  if (ctx == nullptr) return;
+  if (ctx == nullptr) {
+    return;
+  }
   if (ctx->resultStr != nullptr) {
     free((void *)ctx->resultStr);
   }

@@ -933,12 +933,22 @@ __attribute__((unused)) static bool CompareSlots(const Slot &lhs, const Slot &rh
 
 // UTF-8 character length from start byte
 static size_t CharLen(const std::string &str, size_t pos) {
-  if (pos >= str.size()) return 0;
+  if (pos >= str.size()) {
+    return 0;
+  }
   unsigned char c = static_cast<unsigned char>(str[pos]);
-  if (c < 0x80) return 1;
-  if (c >= 0xC0 && c <= 0xDF) return 2;
-  if (c >= 0xE0 && c <= 0xEF) return 3;
-  if (c >= 0xF0 && c <= 0xF7) return 4;
+  if (c < 0x80) {
+    return 1;
+  }
+  if (c >= 0xC0 && c <= 0xDF) {
+    return 2;
+  }
+  if (c >= 0xE0 && c <= 0xEF) {
+    return 3;
+  }
+  if (c >= 0xF0 && c <= 0xF7) {
+    return 4;
+  }
   return 1;
 }
 
@@ -956,7 +966,9 @@ static ssize_t AdjustToCharBoundary(const std::string &str, ssize_t end) {
   while (end > 0) {
     --end;
     c = static_cast<unsigned char>(str[end]);
-    if (!(c >= 0x80 && c <= 0xBF)) break;
+    if (!(c >= 0x80 && c <= 0xBF)) {
+      break;
+    }
   }
   return end;
 }
@@ -1145,7 +1157,9 @@ Slot VM::HandleStringMethod(GcString *gs, const std::string &method, const SlotA
       // Backtrack to start byte of current character
       while (pos > 0) {
         unsigned char c = static_cast<unsigned char>(strVal[pos]);
-        if (!(c >= 0x80 && c <= 0xBF)) break;
+        if (!(c >= 0x80 && c <= 0xBF)) {
+          break;
+        }
         --pos;
       }
       reversed += strVal.substr(pos, charEnd - pos);
@@ -2627,7 +2641,9 @@ Slot VM::CallFunctionAndReturn(size_t codeIndex, Object *moduleObject, Upvalue *
 
 // Dynamically compile and execute a code string at runtime.
 void VM::InternDeep(Object *obj) {
-  if (obj == nullptr) return;
+  if (obj == nullptr) {
+    return;
+  }
   // Dict entries: both keys and values may contain strings
   if (obj->dictData != nullptr) {
     // Re-build dict with interned keys and values
@@ -2848,15 +2864,21 @@ Slot VM::EvalOrExec(const char *codeStr, Object *globalDict, Object *localDict, 
   if (globalDict != nullptr || localDict != nullptr) {
     Frame *evalFrame = frame_;
     auto addDictEntries = [](Frame *f, Object *dict) {
-      if (dict == nullptr || dict->dictData == nullptr) return;
+      if (dict == nullptr || dict->dictData == nullptr) {
+        return;
+      }
       dict->dictData->entries.ForEach([&](const Slot &key, Slot &val) {
         if (key.Type() == SlotString && key.GetString()->c_str() != nullptr) {
           f->Names()[key.GetString()->c_str()] = val;
         }
       });
     };
-    if (localDict != nullptr) addDictEntries(evalFrame, localDict);
-    if (globalDict != nullptr && localDict != globalDict) addDictEntries(evalFrame, globalDict);
+    if (localDict != nullptr) {
+      addDictEntries(evalFrame, localDict);
+    }
+    if (globalDict != nullptr && localDict != globalDict) {
+      addDictEntries(evalFrame, globalDict);
+    }
   }
 
   // Lambda to route exceptions through the eval code's try/catch handlers.
@@ -2947,7 +2969,9 @@ Slot VM::EvalOrExec(const char *codeStr, Object *globalDict, Object *localDict, 
       eval_done:
         break;
       } catch (Exception &ex) {
-        if (routeEvalException(ex)) continue;
+        if (routeEvalException(ex)) {
+          continue;
+        }
         throw;
       }
     }  // end while(ip_) GCC
@@ -2989,7 +3013,9 @@ Slot VM::EvalOrExec(const char *codeStr, Object *globalDict, Object *localDict, 
         frame_ = &frameStack_[frameDepth_ - 1];
         AnchorIP();
       } catch (Exception &ex) {
-        if (routeEvalException(ex)) continue;
+        if (routeEvalException(ex)) {
+          continue;
+        }
         throw;
       }
     }  // end while(ip_) generic
@@ -3103,7 +3129,9 @@ void VM::CheckPrivateAccess(Object *obj, const std::string &memberName) {
 // Return nullptr if not found.
 Upvalue *VM::FindOrCreateOpenUpvalue(Slot *stackPtr) {
   for (Upvalue *uv = openUpvalues_; uv != nullptr; uv = uv->next) {
-    if (uv->stackPtr == stackPtr && !uv->isClosed) return uv;
+    if (uv->stackPtr == stackPtr && !uv->isClosed) {
+      return uv;
+    }
   }
   Upvalue *uv = upvaluePool_.NewUpvalue();
   uv->stackPtr = stackPtr;
@@ -5999,7 +6027,9 @@ void VM::InstReturnVal(ssize_t offset) {
     // All function returns can take the fast path — no reference conversion needed with upvalues
     auto &prevFrame = frameStack_[frameDepth_ - 2];
     prevFrame.slots.EmplaceBack(std::move(slot));
-    if (openUpvalues_ != nullptr) CloseUpvaluesForFrame(frame_);
+    if (openUpvalues_ != nullptr) {
+      CloseUpvaluesForFrame(frame_);
+    }
     PopFrame();
     frame_ = &frameStack_[frameDepth_ - 1];
     AnchorIP();
@@ -6049,7 +6079,9 @@ void VM::InstReturnVal(ssize_t offset) {
   const bool returningFromModule = frame_->type == CodeModule;
 
   // Pop the current frame.
-  if (openUpvalues_ != nullptr) CloseUpvaluesForFrame(frame_);
+  if (openUpvalues_ != nullptr) {
+    CloseUpvaluesForFrame(frame_);
+  }
   PopFrame();
 
   // Only module returns need the dispatch loop's module-exit path.
@@ -7093,7 +7125,9 @@ void VM::InstNewObject(ssize_t offset) {
   }
 
   // Pop init frame
-  if (openUpvalues_ != nullptr) CloseUpvaluesForFrame(frame_);
+  if (openUpvalues_ != nullptr) {
+    CloseUpvaluesForFrame(frame_);
+  }
   PopFrame();
   frame_ = &frameStack_[frameDepth_ - 1];
 
@@ -7376,7 +7410,9 @@ void VM::InstLoadAttr(ssize_t offset) {
   while (!toSearch.empty()) {
     size_t searchCodeIdx = toSearch.back();
     toSearch.pop_back();
-    if (visited.count(searchCodeIdx) > 0) continue;
+    if (visited.count(searchCodeIdx) > 0) {
+      continue;
+    }
     visited.insert(searchCodeIdx);
     const Code &searchCode = codes_[searchCodeIdx];
     // Search this class's symbols for the attribute
@@ -8067,7 +8103,9 @@ void VM::InstCallMethod(ssize_t offset) {
           } else {
             obj->arrayData->elements.push_back(CurrentStack()[CurrentStack().Size() - argsSize]);
           }
-          for (size_t i = 0; i < argsSize + 2; ++i) CurrentStack().PopBack();
+          for (size_t i = 0; i < argsSize + 2; ++i) {
+            CurrentStack().PopBack();
+          }
           CurrentStack().EmplaceBack(Slot::MakeObject(obj));
           return;
         }
@@ -8080,7 +8118,9 @@ void VM::InstCallMethod(ssize_t offset) {
             }
             Slot result = Slot::Int(arr->intElements.back());
             arr->intElements.pop_back();
-            for (size_t i = 0; i < argsSize + 2; ++i) CurrentStack().PopBack();
+            for (size_t i = 0; i < argsSize + 2; ++i) {
+              CurrentStack().PopBack();
+            }
             CurrentStack().EmplaceBack(std::move(result));
             return;
           }
@@ -8091,7 +8131,9 @@ void VM::InstCallMethod(ssize_t offset) {
           }
           Slot result = std::move(elements.back());
           elements.pop_back();
-          for (size_t i = 0; i < argsSize + 2; ++i) CurrentStack().PopBack();
+          for (size_t i = 0; i < argsSize + 2; ++i) {
+            CurrentStack().PopBack();
+          }
           CurrentStack().EmplaceBack(std::move(result));
           return;
         }
@@ -8112,7 +8154,9 @@ void VM::InstCallMethod(ssize_t offset) {
       if (methodStr) {
         if (argsSize >= 1 && methodStr == CachedMethodName(3)) {
           bool found = obj->dictData->entries.Contains(CurrentStack()[CurrentStack().Size() - argsSize]);
-          for (size_t i = 0; i < argsSize + 2; ++i) CurrentStack().PopBack();
+          for (size_t i = 0; i < argsSize + 2; ++i) {
+            CurrentStack().PopBack();
+          }
           Slot result;
           result = Slot::Bool(found);
           CurrentStack().EmplaceBack(std::move(result));
@@ -8127,11 +8171,15 @@ void VM::InstCallMethod(ssize_t offset) {
             } else {
               result = Slot::Void();
             }
-            for (size_t i = 0; i < argsSize + 2; ++i) CurrentStack().PopBack();
+            for (size_t i = 0; i < argsSize + 2; ++i) {
+              CurrentStack().PopBack();
+            }
             CurrentStack().EmplaceBack(std::move(result));
             return;
           }
-          for (size_t i = 0; i < argsSize + 2; ++i) CurrentStack().PopBack();
+          for (size_t i = 0; i < argsSize + 2; ++i) {
+            CurrentStack().PopBack();
+          }
           CurrentStack().EmplaceBack(*found);
           return;
         }
@@ -8152,13 +8200,17 @@ void VM::InstCallMethod(ssize_t offset) {
       if (methodStr) {
         if (argsSize >= 1 && methodStr == CachedMethodName(2)) {
           obj->setData->members.Insert(CurrentStack()[CurrentStack().Size() - argsSize]);
-          for (size_t i = 0; i < argsSize + 2; ++i) CurrentStack().PopBack();
+          for (size_t i = 0; i < argsSize + 2; ++i) {
+            CurrentStack().PopBack();
+          }
           CurrentStack().EmplaceBack(Slot::MakeObject(obj));
           return;
         }
         if (argsSize >= 1 && methodStr == CachedMethodName(3)) {
           bool found = obj->setData->members.Contains(CurrentStack()[CurrentStack().Size() - argsSize]);
-          for (size_t i = 0; i < argsSize + 2; ++i) CurrentStack().PopBack();
+          for (size_t i = 0; i < argsSize + 2; ++i) {
+            CurrentStack().PopBack();
+          }
           Slot result;
           result = Slot::Bool(found);
           result = Slot::Bool(found);
@@ -8522,7 +8574,9 @@ void VM::InstCallMethodImm(ssize_t offset) {
           } else {
             obj->arrayData->elements.push_back(arg);
           }
-          for (size_t i = 0; i < argsSize + 1; ++i) CurrentStack().PopBack();
+          for (size_t i = 0; i < argsSize + 1; ++i) {
+            CurrentStack().PopBack();
+          }
           CurrentStack().EmplaceBack(Slot::MakeObject(obj));
           return;
         }
@@ -8535,7 +8589,9 @@ void VM::InstCallMethodImm(ssize_t offset) {
             }
             int64_t val = arr->intElements.back();
             arr->intElements.pop_back();
-            for (size_t i = 0; i < argsSize + 1; ++i) CurrentStack().PopBack();
+            for (size_t i = 0; i < argsSize + 1; ++i) {
+              CurrentStack().PopBack();
+            }
             CurrentStack().EmplaceBack(Slot::Int(val));
             return;
           }
@@ -8545,7 +8601,9 @@ void VM::InstCallMethodImm(ssize_t offset) {
           }
           Slot result = std::move(arr->elements.back());
           arr->elements.pop_back();
-          for (size_t i = 0; i < argsSize + 1; ++i) CurrentStack().PopBack();
+          for (size_t i = 0; i < argsSize + 1; ++i) {
+            CurrentStack().PopBack();
+          }
           CurrentStack().EmplaceBack(std::move(result));
           return;
         }
@@ -8554,7 +8612,9 @@ void VM::InstCallMethodImm(ssize_t offset) {
       const Slot *argsBase = argsSize > 0 ? (CurrentStack().Data() + CurrentStack().Size() - argsSize) : nullptr;
       SlotArgsView argsView(argsBase, argsSize);
       Slot result = HandleArrayMethod(obj, methodName, argsView);
-      for (size_t i = 0; i < argsSize + 1; ++i) CurrentStack().PopBack();
+      for (size_t i = 0; i < argsSize + 1; ++i) {
+        CurrentStack().PopBack();
+      }
       CurrentStack().EmplaceBack(std::move(result));
       return;
     }
@@ -8563,7 +8623,9 @@ void VM::InstCallMethodImm(ssize_t offset) {
       if (methodStr) {
         if (argsSize >= 1 && methodStr == CachedMethodName(3)) {
           bool found = obj->dictData->entries.Contains(CurrentStack().Back());
-          for (size_t i = 0; i < argsSize + 1; ++i) CurrentStack().PopBack();
+          for (size_t i = 0; i < argsSize + 1; ++i) {
+            CurrentStack().PopBack();
+          }
           Slot result;
           result = Slot::Bool(found);
           CurrentStack().EmplaceBack(std::move(result));
@@ -8578,11 +8640,15 @@ void VM::InstCallMethodImm(ssize_t offset) {
             } else {
               result = Slot::Void();
             }
-            for (size_t i = 0; i < argsSize + 1; ++i) CurrentStack().PopBack();
+            for (size_t i = 0; i < argsSize + 1; ++i) {
+              CurrentStack().PopBack();
+            }
             CurrentStack().EmplaceBack(std::move(result));
             return;
           }
-          for (size_t i = 0; i < argsSize + 1; ++i) CurrentStack().PopBack();
+          for (size_t i = 0; i < argsSize + 1; ++i) {
+            CurrentStack().PopBack();
+          }
           CurrentStack().EmplaceBack(*found);
           return;
         }
@@ -8591,7 +8657,9 @@ void VM::InstCallMethodImm(ssize_t offset) {
       const Slot *argsBase = argsSize > 0 ? (CurrentStack().Data() + CurrentStack().Size() - argsSize) : nullptr;
       SlotArgsView argsView(argsBase, argsSize);
       Slot result = HandleDictMethod(obj, methodName, argsView);
-      for (size_t i = 0; i < argsSize + 1; ++i) CurrentStack().PopBack();
+      for (size_t i = 0; i < argsSize + 1; ++i) {
+        CurrentStack().PopBack();
+      }
       CurrentStack().EmplaceBack(std::move(result));
       return;
     }
@@ -8600,13 +8668,17 @@ void VM::InstCallMethodImm(ssize_t offset) {
       if (methodStr) {
         if (argsSize >= 1 && methodStr == CachedMethodName(2)) {
           obj->setData->members.Insert(CurrentStack().Back());
-          for (size_t i = 0; i < argsSize + 1; ++i) CurrentStack().PopBack();
+          for (size_t i = 0; i < argsSize + 1; ++i) {
+            CurrentStack().PopBack();
+          }
           CurrentStack().EmplaceBack(Slot::MakeObject(obj));
           return;
         }
         if (argsSize >= 1 && methodStr == CachedMethodName(3)) {
           bool found = obj->setData->members.Contains(CurrentStack().Back());
-          for (size_t i = 0; i < argsSize + 1; ++i) CurrentStack().PopBack();
+          for (size_t i = 0; i < argsSize + 1; ++i) {
+            CurrentStack().PopBack();
+          }
           Slot result;
           result = Slot::Bool(found);
           result = Slot::Bool(found);
@@ -8618,7 +8690,9 @@ void VM::InstCallMethodImm(ssize_t offset) {
       const Slot *argsBase = argsSize > 0 ? (CurrentStack().Data() + CurrentStack().Size() - argsSize) : nullptr;
       SlotArgsView argsView(argsBase, argsSize);
       Slot result = HandleSetMethod(obj, methodName, argsView);
-      for (size_t i = 0; i < argsSize + 1; ++i) CurrentStack().PopBack();
+      for (size_t i = 0; i < argsSize + 1; ++i) {
+        CurrentStack().PopBack();
+      }
       CurrentStack().EmplaceBack(std::move(result));
       return;
     }
@@ -8628,7 +8702,9 @@ void VM::InstCallMethodImm(ssize_t offset) {
       const Slot *argsBase = argsSize > 0 ? (CurrentStack().Data() + CurrentStack().Size() - argsSize) : nullptr;
       SlotArgsView argsView(argsBase, argsSize);
       Slot result = HandleWaitGroupMethod(obj, methodName, argsView);
-      for (size_t i = 0; i < argsSize + 1; ++i) CurrentStack().PopBack();
+      for (size_t i = 0; i < argsSize + 1; ++i) {
+        CurrentStack().PopBack();
+      }
       CurrentStack().EmplaceBack(std::move(result));
       return;
     }
@@ -8662,7 +8738,9 @@ callmethodimm_fallback:
           for (size_t i = 0; i < argsSize; ++i) {
             argSlots[i] = std::move(*(cs.rbegin() + argsSize - 1 - i));
           }
-          for (size_t i = 0; i < argsSize + 1; ++i) cs.PopBack();
+          for (size_t i = 0; i < argsSize + 1; ++i) {
+            cs.PopBack();
+          }
         }
         frame_ = PushFrame(methodCodeIndex);
         frame_->type = CodeFunction;
@@ -9178,7 +9256,9 @@ void VM::InstCallBuiltinMethod(ssize_t offset) {
           obj->arrayData->elements.push_back(arg);
         }
       }
-      for (size_t i = 0; i < argsSize + 1; ++i) CurrentStack().PopBack();
+      for (size_t i = 0; i < argsSize + 1; ++i) {
+        CurrentStack().PopBack();
+      }
       CurrentStack().EmplaceBack(Slot::MakeObject(obj));
       return;
     }
@@ -9202,7 +9282,9 @@ void VM::InstCallBuiltinMethod(ssize_t offset) {
         result = std::move(elements.back());
         elements.pop_back();
       }
-      for (size_t i = 0; i < argsSize + 1; ++i) CurrentStack().PopBack();
+      for (size_t i = 0; i < argsSize + 1; ++i) {
+        CurrentStack().PopBack();
+      }
       CurrentStack().EmplaceBack(std::move(result));
       return;
     }
@@ -9221,7 +9303,9 @@ void VM::InstCallBuiltinMethod(ssize_t offset) {
         throw RuntimeError("error: contains() called on non-dict/non-set object", GetCurrentFileName(),
                            GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
       }
-      for (size_t i = 0; i < argsSize + 1; ++i) CurrentStack().PopBack();
+      for (size_t i = 0; i < argsSize + 1; ++i) {
+        CurrentStack().PopBack();
+      }
       Slot result;
       result = Slot::Bool(found);
       result = Slot::Bool(found);
@@ -9243,7 +9327,9 @@ void VM::InstCallBuiltinMethod(ssize_t offset) {
         throw RuntimeError("error: dict.get() key not found: " + ToString(CurrentStack().Back()), GetCurrentFileName(),
                            GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
       }
-      for (size_t i = 0; i < argsSize + 1; ++i) CurrentStack().PopBack();
+      for (size_t i = 0; i < argsSize + 1; ++i) {
+        CurrentStack().PopBack();
+      }
       CurrentStack().EmplaceBack(*found);
       return;
     }
@@ -9259,7 +9345,9 @@ void VM::InstCallBuiltinMethod(ssize_t offset) {
       }
       // Stack: [..., obj, key, val] with val on top
       obj->dictData->entries.Insert(*(CurrentStack().rbegin() + 1), CurrentStack().Back());
-      for (size_t i = 0; i < argsSize + 1; ++i) CurrentStack().PopBack();
+      for (size_t i = 0; i < argsSize + 1; ++i) {
+        CurrentStack().PopBack();
+      }
       CurrentStack().EmplaceBack(Slot::MakeObject(obj));
       return;
     }
@@ -9274,7 +9362,9 @@ void VM::InstCallBuiltinMethod(ssize_t offset) {
                            GetCurrentColStart(), GetCurrentColLen());
       }
       obj->setData->members.Insert(CurrentStack().Back());
-      for (size_t i = 0; i < argsSize + 1; ++i) CurrentStack().PopBack();
+      for (size_t i = 0; i < argsSize + 1; ++i) {
+        CurrentStack().PopBack();
+      }
       CurrentStack().EmplaceBack(Slot::MakeObject(obj));
       return;
     }
@@ -9295,7 +9385,9 @@ void VM::InstCallBuiltinMethod(ssize_t offset) {
         throw RuntimeError("error: .len() called on object without length", GetCurrentFileName(), GetCurrentLineno(),
                            GetCurrentColStart(), GetCurrentColLen());
       }
-      for (size_t i = 0; i < argsSize + 1; ++i) CurrentStack().PopBack();
+      for (size_t i = 0; i < argsSize + 1; ++i) {
+        CurrentStack().PopBack();
+      }
       Slot result;
       result = Slot::Int(static_cast<ssize_t>(len));
       result = Slot::Int(static_cast<ssize_t>(len));
@@ -9322,7 +9414,9 @@ void VM::InstCallBuiltinMethod(ssize_t offset) {
         throw RuntimeError("error: .remove() called on object without remove support", GetCurrentFileName(),
                            GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
       }
-      for (size_t i = 0; i < argsSize + 1; ++i) CurrentStack().PopBack();
+      for (size_t i = 0; i < argsSize + 1; ++i) {
+        CurrentStack().PopBack();
+      }
       CurrentStack().EmplaceBack(Slot::MakeObject(obj));
       return;
     }
@@ -10517,21 +10611,33 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
               break;
             }
           }
-          if (handled) continue;  // continue inner while loop with handler's pc
-          throw;                  // no handler found — re-throw to outer catch
+          if (handled) {
+            continue;  // continue inner while loop with handler's pc
+          }
+          throw;  // no handler found — re-throw to outer catch
         }
 
 #ifndef __GNUC__
-        if (coroYieldRequested_) break;
+        if (coroYieldRequested_) {
+          break;
+        }
         moduleReturnedFlag_ = false;
-        if (frameDepth_ == 0) break;
+        if (frameDepth_ == 0) {
+          break;
+        }
         frame_ = &frameStack_[frameDepth_ - 1];
         AnchorIP();
 #endif
       }
-      if (coroYieldRequested_) break;
-      if (instCount >= maxInsts) break;
-      if (frameDepth_ == 0) break;
+      if (coroYieldRequested_) {
+        break;
+      }
+      if (instCount >= maxInsts) {
+        break;
+      }
+      if (frameDepth_ == 0) {
+        break;
+      }
 
       // Frame exhausted (root frame with instsCount=0) — recycle it
       if (frame_->returnModuleToCaller && frame_->moduleObject != nullptr) {
@@ -10546,7 +10652,9 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
           frameStack_[frameDepth_ - 2].slots.EmplaceBack(std::move(namespaceSlot));
         }
       }
-      if (openUpvalues_ != nullptr) CloseUpvaluesForFrame(frame_);
+      if (openUpvalues_ != nullptr) {
+        CloseUpvaluesForFrame(frame_);
+      }
       PopFrame();
     }
   } catch (Exception &e) {
@@ -11328,7 +11436,9 @@ void VM::InstLoadLocalReturn(ssize_t offset) {
 
   auto &prevFrame = frameStack_[frameDepth_ - 2];
   prevFrame.slots.EmplaceBack(std::move(ret));
-  if (openUpvalues_ != nullptr) CloseUpvaluesForFrame(frame_);
+  if (openUpvalues_ != nullptr) {
+    CloseUpvaluesForFrame(frame_);
+  }
   PopFrame();
   frame_ = &frameStack_[frameDepth_ - 1];
   AnchorIP();

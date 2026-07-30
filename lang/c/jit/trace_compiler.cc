@@ -37,21 +37,28 @@ static uint64_t JitSlotTypeToNanTag(JitSlotType jt) {
 }
 
 static const X86Emitter::Reg kGpRegPool[] = {
-  X86Emitter::RAX, X86Emitter::RCX, X86Emitter::RDX,
+  X86Emitter::RAX,
+  X86Emitter::RCX,
+  X86Emitter::RDX,
 #ifdef _WIN32
   // On Windows x64, RSI and RDI are callee-saved (non-volatile).
   // The prologue does not save them, so exclude them from the pool.
-  X86Emitter::R8,  X86Emitter::R9,
+  X86Emitter::R8,
+  X86Emitter::R9,
 #else
   X86Emitter::RSI, X86Emitter::RDI, X86Emitter::R8,  X86Emitter::R9,
 #endif
-  X86Emitter::R10, X86Emitter::R11, X86Emitter::RBP, X86Emitter::R12, X86Emitter::R14, X86Emitter::R15,
+  X86Emitter::R10,
+  X86Emitter::R11,
+  X86Emitter::RBP,
+  X86Emitter::R12,
+  X86Emitter::R14,
+  X86Emitter::R15,
 };
 
 static const X86Emitter::XmmReg kXmmRegPool[] = {
-  X86Emitter::XMM0, X86Emitter::XMM1, X86Emitter::XMM2, X86Emitter::XMM3, X86Emitter::XMM4,
-  X86Emitter::XMM5, X86Emitter::XMM6, X86Emitter::XMM7,
-  X86Emitter::XMM8, X86Emitter::XMM9, X86Emitter::XMM10, X86Emitter::XMM11,
+  X86Emitter::XMM0,  X86Emitter::XMM1,  X86Emitter::XMM2,  X86Emitter::XMM3,  X86Emitter::XMM4,  X86Emitter::XMM5,
+  X86Emitter::XMM6,  X86Emitter::XMM7,  X86Emitter::XMM8,  X86Emitter::XMM9,  X86Emitter::XMM10, X86Emitter::XMM11,
   X86Emitter::XMM12, X86Emitter::XMM13, X86Emitter::XMM14, X86Emitter::XMM15,
 };
 
@@ -138,7 +145,7 @@ uint8_t *TraceCompiler::Compile() {
   loopBackPatchOffset_ = 0;
   compileFailed_ = false;
 
-  for (size_t i = 0; i < trace_.nodes.size(); i++) {
+  for (size_t i = 0; i < trace_.nodes.size(); ++i) {
     const IrNode &node = trace_.nodes[i];
     if (node.operandA.id != 0) {
       if (node.operandA.type == IR_FLOAT) {
@@ -160,7 +167,7 @@ uint8_t *TraceCompiler::Compile() {
 
   size_t loopBodyStart = emitter_.CurrentOffset();
 
-  for (size_t i = 0; i < trace_.nodes.size(); i++) {
+  for (size_t i = 0; i < trace_.nodes.size(); ++i) {
     if (compileFailed_) {
       return nullptr;
     }
@@ -239,8 +246,10 @@ uint8_t *TraceCompiler::Compile() {
   trace_.isCompiled = true;
   if (jitDump_) {
     fprintf(stderr, "JIT code at %p, size=%zu:\n", mem, nativeCodeSize);
-    for (size_t i = 0; i < nativeCodeSize; i++) {
-      if (i > 0 && i % 16 == 0) fprintf(stderr, "\n");
+    for (size_t i = 0; i < nativeCodeSize; ++i) {
+      if (i > 0 && i % 16 == 0) {
+        fprintf(stderr, "\n");
+      }
       fprintf(stderr, "%02x ", static_cast<uint8_t>(nativeCode_[i]));
     }
     fprintf(stderr, "\n");
@@ -276,7 +285,7 @@ void TraceCompiler::EmitPrologue() {
   emitter_.EmitMovRegReg(X86Emitter::R13, X86Emitter::RSI);
 #endif
 
-  for (size_t i = 0; i < trace_.nodes.size(); i++) {
+  for (size_t i = 0; i < trace_.nodes.size(); ++i) {
     const IrNode &node = trace_.nodes[i];
     if (node.opcode == IR_GUARD_TYPE) {
       EmitTypeGuard(node);
@@ -1290,7 +1299,7 @@ void TraceCompiler::CompileStoreAttr(const IrNode &node) {
 }
 
 void TraceCompiler::EmitSideExitStubs() {
-  for (size_t i = 0; i < trace_.exits.size(); i++) {
+  for (size_t i = 0; i < trace_.exits.size(); ++i) {
     const SideExit &exit = trace_.exits[i];
     uint32_t exitId = exit.exitId;
     if (exitId >= sideExitOffsets_.size()) {
@@ -1344,7 +1353,7 @@ void TraceCompiler::EmitSideExitStubs() {
 }
 
 void TraceCompiler::PatchGuardJumps() {
-  for (size_t guardIdx = 0; guardIdx < guardPatches_.size(); guardIdx++) {
+  for (size_t guardIdx = 0; guardIdx < guardPatches_.size(); ++guardIdx) {
     const GuardPatchInfo &info = guardPatches_[guardIdx];
     size_t patchOff = info.patchOffset;
     uint32_t exitId = info.exitId;

@@ -3,11 +3,11 @@
 #include <algorithm>
 
 int main() {
-    std::string s;
-    for (int i = 0; i < 1000; i++) {
-        s += "abcdefghij";
-    }
-    std::reverse(s.begin(), s.end());
-    std::cout << s.length() << std::endl;
-    return 0;
+  std::string s;
+  for (int i = 0; i < 1000; ++i) {
+    s += "abcdefghij";
+  }
+  std::reverse(s.begin(), s.end());
+  std::cout << s.length() << std::endl;
+  return 0;
 }

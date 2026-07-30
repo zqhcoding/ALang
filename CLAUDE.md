@@ -81,6 +81,21 @@ $env:PYTHONPATH="build\py;py\python"; python py/python/check_api.py  # Windows
 - **ALL comments must be in English only** - Never use Chinese or other non-English text in code comments
 - Before committing, verify no non-ASCII characters in comments: `git diff --cached | grep "^+" | grep -P '[^\x00-\x7F]'`
 - **All control flow statements (`if`/`else`/`while`/`for`/`elif`) must use braces `{}` even for single-line bodies. Never write `if (cond) stmt;` or `if (cond)\n    stmt;` without braces.**
+  // INCORRECT:
+  if (condition) statement;
+
+  // CORRECT:
+  if (condition) {
+    statement;
+  }
+- **Prefer prefix increment `++i` over postfix `i++`** unless the post-increment behavior is semantically required (e.g., `*it++`, `array[i++]`).
+  // INCORRECT:
+  for (int i = 0; i < n; i++) { ... }
+  count++;
+
+  // CORRECT:
+  for (int i = 0; i < n; ++i) { ... }
+  ++count;
 - **Never suppress unused-result warnings with `(void)` cast** — always properly handle the return value (check for errors, close resources, report appropriately).
 ## Naming Conventions
 

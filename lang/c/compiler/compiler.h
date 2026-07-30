@@ -478,7 +478,9 @@ class Compiler {
   ssize_t UpvalueIndexForName(const std::string &name) {
     auto &indexMap = outerScopeSymbolIndex_.back();
     auto iter = indexMap.find(name);
-    if (iter != indexMap.end()) return iter->second;
+    if (iter != indexMap.end()) {
+      return iter->second;
+    }
     auto &scope = outerScopeSymbolVec_.back();
     ssize_t index = static_cast<ssize_t>(scope.size());
     scope.emplace_back(name);
@@ -487,7 +489,9 @@ class Compiler {
   }
   bool IsOuterScopeSymbol(const std::string &name) {
     auto &indexMap = outerScopeSymbolIndex_.back();
-    if (indexMap.count(name) > 0) return true;
+    if (indexMap.count(name) > 0) {
+      return true;
+    }
     // Also check classAttrRefs_ (symbols accessed via this.attr in methods)
     if (!classAttrRefs_.empty() && classAttrRefs_.back().count(name) > 0) {
       return true;
@@ -510,7 +514,9 @@ class Compiler {
   // Pushed/popped in sync with outerScopeSymbolVec_.
   std::vector<std::unordered_set<std::string>> globalRefNames_;
   bool IsGlobalRefName(const std::string &name) {
-    if (globalRefNames_.empty()) return false;
+    if (globalRefNames_.empty()) {
+      return false;
+    }
     return globalRefNames_.back().count(name) > 0;
   }
 

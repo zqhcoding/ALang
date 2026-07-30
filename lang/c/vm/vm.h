@@ -118,7 +118,9 @@ struct CallableExt {
 
   void retain() { ++refcount; }
   void release() {
-    if (--refcount == 0) delete this;
+    if (--refcount == 0) {
+      delete this;
+    }
   }
 };
 
@@ -132,7 +134,9 @@ struct NativeFuncExt {
 
   void retain() { ++refcount; }
   void release() {
-    if (--refcount == 0) delete this;
+    if (--refcount == 0) {
+      delete this;
+    }
   }
 };
 
@@ -228,7 +232,9 @@ struct Slot {
       case kTagGraph:
       case kTagClass: {
         auto *c = reinterpret_cast<CallableExt *>(raw & kPtrMask);
-        if (c && c->module) return reinterpret_cast<GcHeader *>(c->module);
+        if (c && c->module) {
+          return reinterpret_cast<GcHeader *>(c->module);
+        }
         return nullptr;
       }
       default:
@@ -724,16 +730,24 @@ struct SlotHash {
 
 struct SlotEqual {
   bool operator()(const Slot &lhs, const Slot &rhs) const noexcept {
-    if (lhs.data_ == rhs.data_) return true;
+    if (lhs.data_ == rhs.data_) {
+      return true;
+    }
     if (lhs.IsDouble() && rhs.IsDouble()) {
       return lhs.GetFloat() == rhs.GetFloat();
     }
-    if (lhs.Type() != rhs.Type()) return false;
+    if (lhs.Type() != rhs.Type()) {
+      return false;
+    }
     if (lhs.Type() == SlotString || lhs.Type() == SlotTypeType) {
       GcString *a = lhs.GetString();
       GcString *b = rhs.GetString();
-      if (a == nullptr && b == nullptr) return true;
-      if (a == nullptr || b == nullptr) return false;
+      if (a == nullptr && b == nullptr) {
+        return true;
+      }
+      if (a == nullptr || b == nullptr) {
+        return false;
+      }
       return a->data == b->data;
     }
     return false;
@@ -1320,7 +1334,9 @@ inline void GetSlotStr(const Slot &slot, std::stringstream &ss) {
     }
     case SlotString: {
       GcString *gs = slot.GetString();
-      if (gs) ss << gs->data;
+      if (gs) {
+        ss << gs->data;
+      }
       break;
     }
     case SlotObject: {
@@ -1367,7 +1383,9 @@ inline void GetSlotStr(const Slot &slot, std::stringstream &ss) {
     }
     case SlotTypeType: {
       GcString *gs = slot.GetString();
-      if (gs) ss << gs->data;
+      if (gs) {
+        ss << gs->data;
+      }
       break;
     }
     case SlotPtr: {
@@ -1442,7 +1460,9 @@ inline void AppendSlotStr(const Slot &slot, std::string &result) {
     case SlotString:
     case SlotTypeType: {
       GcString *gs = slot.GetString();
-      if (gs != nullptr) result += gs->data;
+      if (gs != nullptr) {
+        result += gs->data;
+      }
       break;
     }
     case SlotObject: {

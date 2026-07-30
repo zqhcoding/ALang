@@ -3,18 +3,18 @@
 #include <stdlib.h>
 
 int main() {
-    int *arr = (int *)malloc(1000 * sizeof(int));
-    for (int i = 0; i < 1000; i++) {
-        arr[i] = i;
+  int *arr = (int *)malloc(1000 * sizeof(int));
+  for (int i = 0; i < 1000; ++i) {
+    arr[i] = i;
+  }
+  int n = 1000;
+  long sum = 0;
+  for (int i = 0; i < n; ++i) {
+    for (int j = 0; j < 1000; ++j) {
+      sum += arr[j];
     }
-    int n = 1000;
-    long sum = 0;
-    for (int i = 0; i < n; i++) {
-        for (int j = 0; j < 1000; j++) {
-            sum += arr[j];
-        }
-    }
-    printf("%ld\n", sum);
-    free(arr);
-    return 0;
+  }
+  printf("%ld\n", sum);
+  free(arr);
+  return 0;
 }

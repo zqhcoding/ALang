@@ -478,7 +478,9 @@ static void ApiDictIter(LangModuleApi *api, LangSlot *dict,
         GcUnref(reinterpret_cast<GcHeader *>(langVal.value.objVal));
       }
     }
-    if (cbRet != 0) return;
+    if (cbRet != 0) {
+      return;
+    }
   });
 }
 
@@ -641,7 +643,9 @@ static void ApiFreeFunction(LangModuleApi *api, LangSlot func) {
 }
 
 static void ApiRetainObject(LangModuleApi *api, void *objPtr) {
-  if (objPtr == nullptr) return;
+  if (objPtr == nullptr) {
+    return;
+  }
   (void)api;
   auto *obj = static_cast<Object *>(objPtr);
   if (s_callResultRetainer.insert(obj).second) {
@@ -650,7 +654,9 @@ static void ApiRetainObject(LangModuleApi *api, void *objPtr) {
 }
 
 static void ApiReleaseObject(LangModuleApi *api, void *objPtr) {
-  if (objPtr == nullptr) return;
+  if (objPtr == nullptr) {
+    return;
+  }
   (void)api;
   auto *obj = static_cast<Object *>(objPtr);
   if (s_callResultRetainer.erase(obj)) {

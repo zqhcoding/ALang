@@ -22,7 +22,9 @@ static void HttpResumeCoro(void *api, void *hf, void *ioContext) {
 
 static void HttpOnResponse(void *ctxPtr, HttpHvResult *result) {
   HttpContext *ctx = (HttpContext *)ctxPtr;
-  if (ctx == nullptr) return;
+  if (ctx == nullptr) {
+    return;
+  }
 
   if (result != nullptr && result->body != nullptr) {
     ctx->resultStr = result->body;
