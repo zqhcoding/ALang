@@ -25,6 +25,14 @@ if (-not (Test-Path $env:ALANG_BIN)) {
     }
 }
 
+# Fix console output encoding to match al.exe's UTF-8 output (SetConsoleOutputCP(CP_UTF8)).
+# Without this, PowerShell pipes garbles al.exe's output after the first invocation.
+# NOTE: We now use System.Diagnostics.Process (Invoke-Alang) instead of pipe operator,
+# which bypasses [Console]::OutputEncoding entirely. This fix is kept for any remaining
+# direct pipe usage elsewhere in the script.
+$prevEnc = [Console]::OutputEncoding
+[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+
 $runMode = if ($single) { "single" } else { "double" }
 $runSpec = $spec
 
@@ -36,6 +44,34 @@ $categories = @(
     "socket", "http", "gc", "re", "error_lineno", "jit", "native", "native_module",
     "module_dedup", "go_like"
 )
+
+function Invoke-Alang {
+    param([string]$Exe, [string[]]$Arguments, [string]$InputText)
+
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = $Exe
+    $psi.Arguments = [string]::Join(" ", ($Arguments | ForEach-Object { "`"$_`"" }))
+    $psi.UseShellExecute = $false
+    $psi.RedirectStandardInput = ($InputText -ne $null)
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+
+    $p = [System.Diagnostics.Process]::Start($psi)
+    if ($InputText -ne $null) {
+        $p.StandardInput.Write($InputText)
+        $p.StandardInput.Close()
+    }
+    $stdout = $p.StandardOutput.ReadToEnd()
+    if (-not $p.WaitForExit(10000)) {
+        $p.Kill()
+        $p.WaitForExit()
+        $stdout = "[TIMEOUT] " + $stdout
+    }
+    $exitCode = $p.ExitCode
+    $p.Dispose()
+
+    return @{ Output = $stdout; ExitCode = $exitCode }
+}
 
 function RunTestRound {
     param(
@@ -71,7 +107,6 @@ function RunTestRound {
         Write-Host "-----------------------------------------"
 
         # Build native class plugins before native tests
-        $nativeEnv = @{}
         if ($category -eq "native") {
             Write-Host "  Building native class plugins ..."
             $nativeBuildDir = Join-Path $scriptDir "native\build"
@@ -93,7 +128,6 @@ function RunTestRound {
             } finally {
                 Pop-Location
             }
-            # Copy built DLL from build output to native directory
             $dllPaths = @(
                 (Join-Path $nativeBuildDir "Release\Counter_1.dll"),
                 (Join-Path $nativeBuildDir "x64\Release\Counter_1.dll"),
@@ -112,7 +146,6 @@ function RunTestRound {
         if ($category -eq "native_module") {
             Write-Host "  Building native module plugins ..."
             & "$scriptDir\native_module\build.ps1" 2>&1 | Select-Object -Last 1
-            # Create symlink or copy for alternate name
             $modDll = Join-Path $scriptDir "native_module\test_native_mod.dll"
             if (Test-Path $modDll) {
                 Copy-Item $modDll "$scriptDir\native_module\testNativeMod.dll" -ErrorAction SilentlyContinue
@@ -129,24 +162,19 @@ function RunTestRound {
             $expectedFile = "$($_.DirectoryName)\$($_.BaseName).expected"
             $inputFile = "$($_.DirectoryName)\$($_.BaseName).al.input"
             if (Test-Path $expectedFile) {
-                # Expected-output based verification
-                $output = ""
-                $exitCode = 0
+                # Expected-output based verification using .NET Process
+                $inputText = $null
                 if (Test-Path $inputFile) {
-                    $inputContent = Get-Content $inputFile -Raw
-                    if ($allOpts) {
-                        $output = $inputContent | & $env:ALANG_BIN $allOpts.Split(' ') $testFile 2>&1 | Out-String
-                    } else {
-                        $output = $inputContent | & $env:ALANG_BIN $testFile 2>&1 | Out-String
-                    }
-                } else {
-                    if ($allOpts) {
-                        $output = & $env:ALANG_BIN $allOpts.Split(' ') $testFile 2>&1 | Out-String
-                    } else {
-                        $output = & $env:ALANG_BIN $testFile 2>&1 | Out-String
-                    }
+                    $inputText = Get-Content $inputFile -Raw
                 }
-                $exitCode = $LASTEXITCODE
+
+                $alArgs = @()
+                if ($allOpts) { $alArgs += $allOpts.Split(' ') }
+                $alArgs += ,$testFile
+
+                $result = Invoke-Alang -Exe $env:ALANG_BIN -Arguments $alArgs -InputText $inputText
+                $output = $result.Output
+                $exitCode = $result.ExitCode
 
                 # Parse .expected file
                 $expExitCode = 1
@@ -168,11 +196,9 @@ function RunTestRound {
                 }
 
                 $ok = $true
-                # Check exit code
                 if ($expExitCode -ne "any" -and $exitCode -ne $expExitCode) {
                     $ok = $false
                 }
-                # Check patterns
                 foreach ($p in $patterns) {
                     if ($output -notmatch [Regex]::Escape($p)) {
                         $ok = $false
@@ -193,21 +219,18 @@ function RunTestRound {
             } else {
                 # Standard pass/fail test (capture $LASTEXITCODE before pipe resets it)
                 $exitCode = 0
+                $inputText = $null
                 if (Test-Path $inputFile) {
-                    $inputContent = Get-Content $inputFile -Raw
-                    if ($allOpts) {
-                        $null = $inputContent | & $env:ALANG_BIN $allOpts.Split(' ') $testFile 2>&1
-                    } else {
-                        $null = $inputContent | & $env:ALANG_BIN $testFile 2>&1
-                    }
-                } else {
-                    if ($allOpts) {
-                        $null = & $env:ALANG_BIN $allOpts.Split(' ') $testFile 2>&1
-                    } else {
-                        $null = & $env:ALANG_BIN $testFile 2>&1
-                    }
+                    $inputText = Get-Content $inputFile -Raw
                 }
-                $exitCode = $LASTEXITCODE
+
+                $alArgs = @()
+                if ($allOpts) { $alArgs += $allOpts.Split(' ') }
+                $alArgs += $testFile
+
+                $result = Invoke-Alang -Exe $env:ALANG_BIN -Arguments $alArgs -InputText $inputText
+                $exitCode = $result.ExitCode
+
                 if ($exitCode -eq 0) {
                     Write-Host "PASS"
                     $passedTests++
@@ -248,14 +271,12 @@ function RunTestRound {
     $clFound = Get-Command "cl.exe" -ErrorAction SilentlyContinue
 
     if (-not $clFound) {
-        # Try to find MSVC via vswhere
         $vswhere = "C:\Program Files (x86)\Microsoft Visual Studio\Installer\vswhere.exe"
         if (Test-Path $vswhere) {
             $vsPath = & $vswhere -latest -property installationPath 2>$null
             if ($vsPath) {
                 $vcvars = Join-Path $vsPath "VC\Auxiliary\Build\vcvars64.bat"
                 if (Test-Path $vcvars) {
-                    # vcvars sets up cl.exe in the environment; do a test call
                     $clTest = & cmd /c "call `"$vcvars`" >nul 2>&1 && where cl.exe" 2>$null
                     if ($clTest) {
                         $clFound = $true
@@ -277,13 +298,11 @@ function RunTestRound {
             continue
         }
 
-        # Build and run each test source set for this UT directory
         $utBuilt = $false
         foreach ($srcFile in $testSrcs) {
             $outBin = Join-Path $env:TEMP "alang_ut_$utName.exe"
 
             if ($clFound) {
-                # MSVC compilation
                 $clCmd = "cl.exe /nologo /std:c++17 /O2 /Fe`"$outBin`" /I`"$vmDir`" `"$($srcFile.FullName)`" `"$vmDir\event_loop.cc`" /link ws2_32.lib"
                 if ($script:vcvarsBatch) {
                     $clCmd = "call `"$($script:vcvarsBatch)`" >nul 2>&1 && $clCmd"
@@ -309,7 +328,6 @@ function RunTestRound {
                     $runOk = $true
                 }
             } catch {
-                # Fallback: direct invocation
                 $out = & $outBin 2>&1
                 $runOk = ($LASTEXITCODE -eq 0)
             }
@@ -323,7 +341,6 @@ function RunTestRound {
             }
             $utTotal++
 
-            # Clean up
             if (Test-Path $outBin) { Remove-Item $outBin -Force -ErrorAction SilentlyContinue }
             $pdbFile = "$outBin.pdb"
             if (Test-Path $pdbFile) { Remove-Item $pdbFile -Force -ErrorAction SilentlyContinue }
@@ -360,7 +377,7 @@ function RunTestRound {
         Write-Host ""
     }
 
-    # --- GC Memory Suite: try .ps1 first, fall back to bash ---
+    # --- GC Memory Suite ---
     Write-Host "Running GC Memory Verification Suite ..."
     Write-Host "-----------------------------------------"
     $gcOk = $false
@@ -389,7 +406,7 @@ function RunTestRound {
     $totalTests++
     Write-Host ""
 
-    # --- Cache Consistency Suite: try .ps1 first, fall back to bash ---
+    # --- Cache Consistency Suite ---
     Write-Host "Running Cache Consistency Suite ..."
     Write-Host "-----------------------------------------"
     $cacheOk = $false
@@ -439,7 +456,7 @@ function RunTestRound {
     }
 }
 
-# Clean .alc caches (root + per-directory caches in tests)
+# Clean .alc caches
 $alcDirs = Get-ChildItem -Path $projectRoot -Directory -Filter ".alc" -Recurse -Force -ErrorAction SilentlyContinue
 $rootAlc = Join-Path $projectRoot ".alc"
 if (Test-Path $rootAlc) { Remove-Item $rootAlc -Recurse -Force -ErrorAction SilentlyContinue }
@@ -447,13 +464,16 @@ $alcDirs | ForEach-Object { Remove-Item $_.FullName -Recurse -Force -ErrorAction
 
 try {
     if ($runMode -eq "double") {
-        # Round 1: Cache creation
         $r1 = RunTestRound "Round 1: Cache Creation (compile from source, creates .alc)" ""
 
-        # Round 2: Cache loading
+        # Clean .alc to force fresh cache create in Round 2
+        $alcDirs = Get-ChildItem -Path $projectRoot -Directory -Filter ".alc" -Recurse -Force -ErrorAction SilentlyContinue
+        $rootAlc = Join-Path $projectRoot ".alc"
+        if (Test-Path $rootAlc) { Remove-Item $rootAlc -Recurse -Force -ErrorAction SilentlyContinue }
+        $alcDirs | ForEach-Object { Remove-Item $_.FullName -Recurse -Force -ErrorAction SilentlyContinue }
+
         $r2 = RunTestRound "Round 2: Cache Loading (load from .alc)" ""
 
-        # Compare
         Write-Host "========================================="
         Write-Host "  Comparison"
         Write-Host "========================================="

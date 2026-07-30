@@ -18,7 +18,11 @@
 #include <winsock2.h>
 #include <windows.h>
 #include <ws2tcpip.h>
+#include <io.h>
 #pragma comment(lib, "ws2_32.lib")
+#ifndef STDIN_FILENO
+#define STDIN_FILENO 0
+#endif
 #endif
 
 #include <atomic>
@@ -499,9 +503,11 @@ void RunEventLoop(EventLoop *loop) {
       }
     }
 
+    // Build WSAPoll array — skip STDIN_FILENO (WSAPoll can't poll console/pipe)
     size_t pollCount = 1 + loop->watchers.size();
     std::vector<WSAPOLLFD> pollfds(pollCount);
     int nfds = 0;
+    bool watchingStdin = false;
     if (loop->wakeupFd != INVALID_SOCKET) {
       pollfds[nfds].fd = loop->wakeupFd;
       pollfds[nfds].events = POLLIN;
@@ -509,12 +515,21 @@ void RunEventLoop(EventLoop *loop) {
       nfds++;
     }
     for (auto &w : loop->watchers) {
+      if (w.fd == STDIN_FILENO) {
+        watchingStdin = true;
+        continue;
+      }
       pollfds[nfds].fd = (SOCKET)(intptr_t)w.fd;
       pollfds[nfds].events = 0;
       if (w.events & kEventRead) pollfds[nfds].events |= POLLIN;
       if (w.events & kEventWrite) pollfds[nfds].events |= POLLOUT;
       pollfds[nfds].revents = 0;
       nfds++;
+    }
+
+    // Cap timeout so we periodically check stdin when watching it
+    if (watchingStdin && (timeoutMs < 0 || timeoutMs > 50)) {
+      timeoutMs = 50;
     }
 
     int n = WSAPoll(pollfds.data(), (ULONG)nfds, timeoutMs);
@@ -540,26 +555,43 @@ void RunEventLoop(EventLoop *loop) {
       ++it;
     }
 
-    if (n <= 0) continue;
+    if (n > 0) {
+      for (int i = 0; i < nfds; i++) {
+        if (pollfds[i].revents == 0) continue;
 
-    for (int i = 0; i < nfds; i++) {
-      if (pollfds[i].revents == 0) continue;
+        if (pollfds[i].fd == loop->wakeupFd) {
+          ProcessPostedCallbacks(loop);
+          if (loop->stopped.load()) break;
+          continue;
+        }
 
-      if (pollfds[i].fd == loop->wakeupFd) {
-        ProcessPostedCallbacks(loop);
+        int fd = (int)(intptr_t)pollfds[i].fd;
+        uint32_t evFlags = 0;
+        if (pollfds[i].revents & POLLIN) evFlags |= kEventRead;
+        if (pollfds[i].revents & POLLOUT) evFlags |= kEventWrite;
+        if (pollfds[i].revents & (POLLERR | POLLHUP)) evFlags |= kEventError;
+
+        WatchEntry *watcher = FindWatcher(loop, fd);
+        if (watcher != nullptr && watcher->callback != nullptr) {
+          watcher->callback(watcher->ctx, fd, evFlags);
+        }
         if (loop->stopped.load()) break;
-        continue;
       }
+    }
 
-      int fd = (int)(intptr_t)pollfds[i].fd;
-      uint32_t evFlags = 0;
-      if (pollfds[i].revents & POLLIN) evFlags |= kEventRead;
-      if (pollfds[i].revents & POLLOUT) evFlags |= kEventWrite;
-      if (pollfds[i].revents & (POLLERR | POLLHUP)) evFlags |= kEventError;
-
-      WatchEntry *watcher = FindWatcher(loop, fd);
-      if (watcher != nullptr && watcher->callback != nullptr) {
-        watcher->callback(watcher->ctx, fd, evFlags);
+    // Check stdin watcher separately — WSAPoll cannot poll non-socket handles
+    if (watchingStdin && !loop->stopped.load()) {
+      HANDLE hStdin = (HANDLE)_get_osfhandle(STDIN_FILENO);
+      if (hStdin != INVALID_HANDLE_VALUE) {
+        DWORD waitResult = WaitForSingleObject(hStdin, 0);
+        if (waitResult == WAIT_OBJECT_0) {
+          for (auto &w : loop->watchers) {
+            if (w.fd == STDIN_FILENO && w.callback != nullptr) {
+              w.callback(w.ctx, w.fd, kEventRead);
+              break;
+            }
+          }
+        }
       }
     }
   }
