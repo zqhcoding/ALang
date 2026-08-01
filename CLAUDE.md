@@ -689,63 +689,63 @@ The benchmark script supports **combinable flags** that independently control wh
 ### Machine 2: Intel Core i7-8565U (deepin)
 
 **Environment:** Intel Core i7-8565U (4C/8T, 1.80GHz, max 4.60GHz), 15Gi RAM, Linux, Kernel 6.6.84-amd64-desktop-hwe
-**Date:** 2026-07-27 | **Binary:** output/bin/al
+**Date:** 2026-08-01 | **Binary:** output/bin/al
 
 | Benchmark | C(ms) | AL(ms) | AL/C |
 |-----------|-------|--------|------|
-| arithmetic/heavy | 5 | 78 | 15.60x |
-| arithmetic/loop | 4 | 13 | 3.25x |
-| builtin/conv_int_str | 82 | 362 | 4.41x |
-| builtin/len_attr | 4 | 305 | 76.25x |
-| builtin/range_iter | 5 | 75 | 15.00x |
-| builtin/type_call | 4 | 750 | 187.50x |
-| datastruct/dict_get_set | 374 | 4026 | 10.76x |
-| datastruct/list_append_pop | 11 | 4054 | 368.54x |
-| datastruct/list_index | 4 | 161 | 40.25x |
-| datastruct/set_member | 27 | 1640 | 60.74x |
-| exception/throw_propagate | 4 | 722 | 180.50x |
-| exception/try_catch_hot | 6 | 495 | 82.50x |
-| format/fstr_interpolate | 23 | 561 | 24.39x |
-| func/closure_capture | 4 | 690 | 172.50x |
-| func/default_args | 5 | 314 | 62.80x |
-| func/kw_args | 4 | 382 | 95.50x |
-| func/recursive_local | 14 | 2017 | 144.07x |
-| gc/gc_pause | 4 | 260 | 65.00x |
-| gc/gc_throughput | 4 | 785 | 196.25x |
-| loop/for_array_sum | 5 | 383 | 76.60x |
-| loop/for_range_n | 5 | 7 | 1.40x |
-| loop/while_simple | 4 | 328 | 82.00x |
-| micro/binop_float | 6 | 326 | 54.33x |
-| micro/binop_int | 8 | 471 | 58.87x |
-| micro/cmp_jump | 5 | 275 | 55.00x |
-| micro/len_call | 4 | 268 | 67.00x |
-| micro/local_load_store | 6 | 25 | 4.16x |
-| micro/str_subscript | 9 | 274 | 30.44x |
-| micro/str_truth | 4 | 124 | 31.00x |
-| module/import_cache_hit | 4 | 1189 | 297.25x |
-| oop/class_instantiate | 4 | 2176 | 544.00x |
-| oop/inherit_call | 4 | 673 | 168.25x |
-| oop/method_dispatch | 4 | 1189 | 297.25x |
-| oop/mro_call | 4 | 875 | 218.75x |
-| recursion/deep | 6 | 261 | 43.50x |
-| recursion/fibonacci | 8 | 11 | 1.37x |
-| recursion/mutual | 4 | 75 | 18.75x |
-| slice/multi_assign | 4 | 1299 | 324.75x |
-| slice/slice_copy | 4 | 1633 | 408.25x |
-| slice/slice_step | 21 | 471 | 22.42x |
-| string/char_at | 30 | 4959 | 165.30x |
-| string/concat | 5 | 13 | 2.60x |
-| string/find | 6 | 11 | 1.83x |
-| string/repeat | 4 | 6 | 1.50x |
-| string/replace | 4 | 11 | 2.75x |
-| string/reverse | 6 | 8 | 1.33x |
-| string/slice | 5 | 7 | 1.40x |
-| string/split | 5 | 10 | 2.00x |
-| string/starts_ends | 5 | 1150 | 230.00x |
-| string/trim_count | 61 | 1155 | 18.93x |
-| string/upper | 4 | 10 | 2.50x |
-| type_annot/annot_check | 4 | 326 | 81.50x |
-| type_annot/parametric_type | 4 | 2477 | 619.25x |
+| arithmetic/heavy | 4 | 71 | 17.75x |
+| arithmetic/loop | 3 | 12 | 4.00x |
+| builtin/conv_int_str | 84 | 318 | 3.78x |
+| builtin/len_attr | 3 | 285 | 95.00x |
+| builtin/range_iter | 3 | 73 | 24.33x |
+| builtin/type_call | 3 | 738 | 246.00x |
+| datastruct/dict_get_set | 370 | 3625 | 9.79x |
+| datastruct/list_append_pop | 11 | 3419 | 310.81x |
+| datastruct/list_index | 4 | 144 | 36.00x |
+| datastruct/set_member | 27 | 1554 | 57.55x |
+| exception/throw_propagate | 3 | 641 | 213.66x |
+| exception/try_catch_hot | 5 | 433 | 86.60x |
+| format/fstr_interpolate | 20 | 427 | 21.35x |
+| func/closure_capture | 4 | 628 | 157.00x |
+| func/default_args | 3 | 266 | 88.66x |
+| func/kw_args | 3 | 322 | 107.33x |
+| func/recursive_local | 13 | 1742 | 134.00x |
+| gc/gc_pause | 3 | 238 | 79.33x |
+| gc/gc_throughput | 4 | 587 | 146.75x |
+| loop/for_array_sum | 4 | 345 | 86.25x |
+| loop/for_range_n | 3 | 5 | 1.66x |
+| loop/while_simple | 3 | 302 | 100.66x |
+| micro/binop_float | 5 | 15 | 3.00x |
+| micro/binop_int | 6 | 400 | 66.66x |
+| micro/cmp_jump | 4 | 227 | 56.75x |
+| micro/len_call | 3 | 209 | 69.66x |
+| micro/local_load_store | 4 | 23 | 5.75x |
+| micro/str_subscript | 8 | 228 | 28.50x |
+| micro/str_truth | 3 | 110 | 36.66x |
+| module/import_cache_hit | 3 | 972 | 324.00x |
+| oop/class_instantiate | 3 | 440 | 146.66x |
+| oop/inherit_call | 3 | 12 | 4.00x |
+| oop/method_dispatch | 3 | 52 | 17.33x |
+| oop/mro_call | 3 | 13 | 4.33x |
+| recursion/deep | 5 | 235 | 47.00x |
+| recursion/fibonacci | 7 | 11 | 1.57x |
+| recursion/mutual | 3 | 68 | 22.66x |
+| slice/multi_assign | 3 | 877 | 292.33x |
+| slice/slice_copy | 3 | 1010 | 336.66x |
+| slice/slice_step | 21 | 438 | 20.85x |
+| string/char_at | 30 | 3863 | 128.76x |
+| string/concat | 3 | 8 | 2.66x |
+| string/find | 3 | 8 | 2.66x |
+| string/repeat | 3 | 5 | 1.66x |
+| string/replace | 4 | 8 | 2.00x |
+| string/reverse | 4 | 7 | 1.75x |
+| string/slice | 4 | 6 | 1.50x |
+| string/split | 4 | 9 | 2.25x |
+| string/starts_ends | 4 | 879 | 219.75x |
+| string/trim_count | 50 | 1130 | 22.60x |
+| string/upper | 3 | 8 | 2.66x |
+| type_annot/annot_check | 3 | 329 | 109.66x |
+| type_annot/parametric_type | 3 | 2036 | 678.66x |
 
 ---
 
