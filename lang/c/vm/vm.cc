@@ -156,6 +156,19 @@ namespace vm {
 
 VM *VM::currentVmForJit_ = nullptr;
 
+namespace {
+// Strip a leading UTF-8 BOM (EF BB BF) from a string read from stdin. Parent
+// processes that pipe input through a UTF-8-encoded StreamWriter (e.g. .NET's
+// StandardInput, which emits a preamble) prepend the BOM; the language should
+// treat input identically regardless of whether it carries one.
+inline void StripStdinBom(std::string &s) {
+  if (s.size() >= 3 && static_cast<unsigned char>(s[0]) == 0xEF &&
+      static_cast<unsigned char>(s[1]) == 0xBB && static_cast<unsigned char>(s[2]) == 0xBF) {
+    s.erase(0, 3);
+  }
+}
+}  // namespace
+
 // Stdin ready callback for lang::EventLoop — reads available data and wakes all blocked coroutines
 // On EOF (n==0), pushes empty string to signal EOF so coroutines can detect it
 static void StdinReadyCallback(void *vmCtx, int fd, uint32_t events) {
@@ -164,7 +177,9 @@ static void StdinReadyCallback(void *vmCtx, int fd, uint32_t events) {
   char buf[256];
   int n = ::read(fd, buf, sizeof(buf));
   if (n > 0) {
-    vm->PushInputQueue(std::string(buf, static_cast<size_t>(n)));
+    std::string chunk(buf, static_cast<size_t>(n));
+    StripStdinBom(chunk);
+    vm->PushInputQueue(std::move(chunk));
   } else if (n == 0) {
     // EOF — push empty string as sentinel so coroutines know stdin is closed
     vm->PushInputQueue("");
@@ -5389,6 +5404,7 @@ void VM::InstCallIntrin(ssize_t offset) {
             if (::fstat(STDIN_FILENO, &st) == 0 && S_ISREG(st.st_mode)) {
               std::string line;
               getline(std::cin, line);
+              StripStdinBom(line);
               resultSlot = Slot::InternedString(stringPool_.Intern(line));
               break;
             }
@@ -5405,6 +5421,7 @@ void VM::InstCallIntrin(ssize_t offset) {
       std::string line;
 #if defined(_WIN32)
       getline(std::cin, line);
+      StripStdinBom(line);
       if (line.empty() && std::cin.eof()) {
         std::cin.clear();
         resultSlot = Slot::Void();
@@ -5448,6 +5465,7 @@ void VM::InstCallIntrin(ssize_t offset) {
         }
       } else {
         getline(std::cin, line);
+        StripStdinBom(line);
         resultSlot = Slot::InternedString(stringPool_.Intern(line));
       }
 #endif
@@ -7013,6 +7031,7 @@ std::string VM::ReadInputLine() {
   }
   std::string line;
   getline(std::cin, line);
+  StripStdinBom(line);
   return line;
 }
 
