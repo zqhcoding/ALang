@@ -5405,7 +5405,7 @@ void VM::InstCallIntrin(ssize_t offset) {
       std::string line;
 #if defined(_WIN32)
       getline(std::cin, line);
-      if (std::cin.eof()) {
+      if (line.empty() && std::cin.eof()) {
         std::cin.clear();
         resultSlot = Slot::Void();
       } else {
@@ -6543,6 +6543,17 @@ void VM::InternCodeSymbols(size_t fromIdx) {
       uint32_t id = nameIntern_.Intern(kv.first);
       code.methodTableFlat.Insert(id, kv.second);
     }
+    // Rebuild attrNameToFlatIndex for class codes: not serialized in .alc cache,
+    // so cache-loaded / bundle codes would otherwise miss the flat-index remap
+    // used by inherited methods (multiple inheritance). Runtime remap caches are
+    // also cleared here so they can never go stale if symbol pools are rebuilt.
+    if (code.type == CodeClass) {
+      code.attrNameToFlatIndex.clear();
+      for (size_t si = 0; si < code.symbols.size(); ++si) {
+        code.attrNameToFlatIndex[code.symbols[si]] = si;
+      }
+    }
+    code.attrRemapCache.Clear();
   }
 }
 
@@ -7654,6 +7665,47 @@ void VM::InstStoreAttr(ssize_t offset) {
 
 // Load attribute from object using flat index directly (compile-time-known)
 // Stack: [object] → [value]
+size_t VM::RemapAttrFlatIdx(size_t flatIdx, const Object *obj, size_t methodCodeIndex) {
+  if (methodCodeIndex >= codes_.size()) {
+    return flatIdx;
+  }
+  const size_t parentCCI = codes_[methodCodeIndex].parentClassCodeIndex;
+  const size_t objCCI = obj->classCodeIndex;
+  // Common cases: free function (no parent class) or method on its own class.
+  if (parentCCI == 0 || parentCCI == objCCI) {
+    return flatIdx;
+  }
+  if (parentCCI >= codes_.size() || objCCI >= codes_.size()) {
+    return flatIdx;
+  }
+  const auto &parentCode = codes_[parentCCI];
+  const auto &childCode = codes_[objCCI];
+  // Fast path: the attribute name matches at the same flat index (single
+  // inheritance appends attrs, so parent and child layouts agree here).
+  if (flatIdx < parentCode.symInternIds.size() && flatIdx < childCode.symInternIds.size() &&
+      parentCode.symInternIds[flatIdx] == childCode.symInternIds[flatIdx]) {
+    return flatIdx;
+  }
+  // Layout differs (e.g. multiple inheritance): remap by name, cached per
+  // (method, object class, flatIdx) so repeated accesses avoid the string hash.
+  const uint64_t key = (static_cast<uint64_t>(objCCI) << 32) | static_cast<uint64_t>(flatIdx);
+  size_t *cached = codes_[methodCodeIndex].attrRemapCache.Find(key);
+  if (cached != nullptr) {
+    return *cached;
+  }
+  size_t remapped = flatIdx;
+  if (flatIdx < parentCode.symbols.size()) {
+    const auto it = childCode.attrNameToFlatIndex.find(parentCode.symbols[flatIdx]);
+    if (it != childCode.attrNameToFlatIndex.end()) {
+      remapped = it->second;
+      codes_[methodCodeIndex].attrRemapCache.Insert(key, remapped);
+    }
+  }
+  return remapped;
+}
+
+// Load attribute from object using flat index directly (compile-time-known)
+// Stack: [object] → [value]
 void VM::InstLoadAttrImm(ssize_t offset) {
   size_t flatIdx = static_cast<size_t>(offset);
   if (CurrentStack().Empty()) {
@@ -7666,6 +7718,9 @@ void VM::InstLoadAttrImm(ssize_t offset) {
                        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
   Object *obj = static_cast<Object *>(objSlot.GetPtr());
+  // When method is inherited, flatIdx refers to parent's symbol pool;
+  // remap to child's flat index if layouts differ (e.g. multiple inheritance).
+  flatIdx = RemapAttrFlatIdx(flatIdx, obj, frame_->code);
   if (flatIdx < obj->flatAttrs.size()) {
     Slot loaded = obj->flatAttrs[flatIdx];
     CurrentStack().PopBack();
@@ -7692,6 +7747,8 @@ void VM::InstStoreAttrImm(ssize_t offset) {
                        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
   Object *obj = static_cast<Object *>(objSlot.GetPtr());
+  // Remap flat index for inherited methods (see RemapAttrFlatIdx)
+  flatIdx = RemapAttrFlatIdx(flatIdx, obj, frame_->code);
   if (flatIdx < obj->flatAttrs.size()) {
     obj->flatAttrs[flatIdx] = valueSlot;
   }
@@ -9013,9 +9070,11 @@ void VM::InstLoadLocalAttrImm(ssize_t offset) {
   }
 
   if (objSlot.Type() == SlotObject) {
+    size_t baseIdx = flatIndex;
     Object *obj = static_cast<Object *>(objSlot.GetPtr());
-    if (flatIndex < obj->flatAttrs.size()) {
-      CurrentStack().EmplaceBack(obj->flatAttrs[flatIndex]);
+    baseIdx = RemapAttrFlatIdx(baseIdx, obj, frame_->code);
+    if (baseIdx < obj->flatAttrs.size()) {
+      CurrentStack().EmplaceBack(obj->flatAttrs[baseIdx]);
       return;
     }
   }
@@ -9052,9 +9111,11 @@ void VM::InstLoadLocalStoreAttrImm(ssize_t offset) {
   }
 
   if (objSlot.Type() == SlotObject) {
+    size_t baseIdx = flatIndex;
     Object *obj = static_cast<Object *>(objSlot.GetPtr());
-    if (flatIndex < obj->flatAttrs.size()) {
-      obj->flatAttrs[flatIndex] = std::move(valueSlot);
+    baseIdx = RemapAttrFlatIdx(baseIdx, obj, frame_->code);
+    if (baseIdx < obj->flatAttrs.size()) {
+      obj->flatAttrs[baseIdx] = std::move(valueSlot);
     }
     return;
   }
@@ -9075,9 +9136,11 @@ void VM::InstLoadAttrReturn(ssize_t offset) {
 
   size_t flatIdx = static_cast<size_t>(offset);
   if (objSlot.Type() == SlotObject) {
+    size_t baseIdx = flatIdx;
     Object *obj = static_cast<Object *>(objSlot.GetPtr());
-    if (flatIdx < obj->flatAttrs.size()) {
-      CurrentStack().EmplaceBack(obj->flatAttrs[flatIdx]);
+    baseIdx = RemapAttrFlatIdx(baseIdx, obj, frame_->code);
+    if (baseIdx < obj->flatAttrs.size()) {
+      CurrentStack().EmplaceBack(obj->flatAttrs[baseIdx]);
       InstReturnVal(0);
       return;
     }

@@ -179,6 +179,11 @@ struct Code {
   // Populated at runtime by InstLoadAttr/InstStoreAttr on first hash lookup;
   // subsequent accesses for the same class skip the hash table and go directly to flatAttrs.
   vm::Uint32FlatMap<uint64_t> attrIcCache;
+  // Runtime flat-index remap cache for inherited methods on classes with a
+  // different flat layout (multiple inheritance): key (classCodeIndex << 32) | parentFlatIdx
+  // -> child flat index. Populated by VM::RemapAttrFlatIdx on layout mismatch.
+  // Not serialized — rebuilt per session.
+  vm::Uint64FlatMap<size_t> attrRemapCache;
   // Cached closure for inherited method calls (lazily built on first call, shared across calls).
   // Type-erased to avoid including vm.h in compiler.h; cast to std::unordered_map<std::string, vm::Slot>* in vm.cc.
   void *cachedClosure = nullptr;

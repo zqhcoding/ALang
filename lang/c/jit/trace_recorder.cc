@@ -316,6 +316,12 @@ bool TraceRecorder::RecordStoreAttrImm(ssize_t offset) {
     return false;
   }
   auto *obj = objSlot.GetObject();
+  // Inherited method with a different flat layout (multiple inheritance):
+  // the interpreter remaps the index; a traced constant index would be wrong.
+  if (vm_.RemapAttrFlatIdx(flatIdx, obj, vm_.frame_->code) != flatIdx) {
+    Abort();
+    return false;
+  }
   if (obj->flatAttrs.empty() || flatIdx >= obj->flatAttrs.size()) {
     Abort();
     return false;
@@ -338,8 +344,8 @@ bool TraceRecorder::RecordStoreAttrImm(ssize_t offset) {
   return true;
 }
 
-bool TraceRecorder::TryInlineMethod(const compiler::Code &calleeCode, IrRef objRef, const std::vector<IrRef> &argRefs,
-                                    const lang::vm::Slot &objSlot) {
+bool TraceRecorder::TryInlineMethod(const compiler::Code &calleeCode, size_t calleeCodeIndex, IrRef objRef,
+                                    const std::vector<IrRef> &argRefs, const lang::vm::Slot &objSlot) {
   if (calleeCode.insts.empty() || calleeCode.insts.size() > 15) {
     return false;
   }
@@ -439,6 +445,11 @@ bool TraceRecorder::TryInlineMethod(const compiler::Code &calleeCode, IrRef objR
         if (objPtr == nullptr || flatIdx >= objPtr->flatAttrs.size()) {
           return false;
         }
+        // Layout differs from the callee's own class (multiple inheritance):
+        // fall back to a runtime call, the interpreter applies the remap.
+        if (vm_.RemapAttrFlatIdx(flatIdx, objPtr, calleeCodeIndex) != flatIdx) {
+          return false;
+        }
         const auto &attrSlot = objPtr->flatAttrs[flatIdx];
         JitSlotType attrJitType = SlotTypeToJitSlotType(attrSlot.Type());
         if (attrJitType != JitSlotInt && attrJitType != JitSlotFloat) {
@@ -471,6 +482,11 @@ bool TraceRecorder::TryInlineMethod(const compiler::Code &calleeCode, IrRef objR
         if (objPtr == nullptr || flatIdx >= objPtr->flatAttrs.size()) {
           return false;
         }
+        // Layout differs from the callee's own class (multiple inheritance):
+        // fall back to a runtime call, the interpreter applies the remap.
+        if (vm_.RemapAttrFlatIdx(flatIdx, objPtr, calleeCodeIndex) != flatIdx) {
+          return false;
+        }
         const auto &attrSlot = objPtr->flatAttrs[flatIdx];
         JitSlotType attrJitType = SlotTypeToJitSlotType(attrSlot.Type());
         if (attrJitType != JitSlotInt && attrJitType != JitSlotFloat) {
@@ -496,6 +512,11 @@ bool TraceRecorder::TryInlineMethod(const compiler::Code &calleeCode, IrRef objR
           return false;
         }
         if (objPtr == nullptr || flatIdx >= objPtr->flatAttrs.size()) {
+          return false;
+        }
+        // Layout differs from the callee's own class (multiple inheritance):
+        // fall back to a runtime call, the interpreter applies the remap.
+        if (vm_.RemapAttrFlatIdx(flatIdx, objPtr, calleeCodeIndex) != flatIdx) {
           return false;
         }
         if (calleeStack.empty()) {
@@ -533,6 +554,11 @@ bool TraceRecorder::TryInlineMethod(const compiler::Code &calleeCode, IrRef objR
         calleeStack.pop_back();
         // Only allow attribute store on self (same reasoning as LoadAttr)
         if (obj.id != objRef.id) {
+          return false;
+        }
+        // Layout differs from the callee's own class (multiple inheritance):
+        // fall back to a runtime call, the interpreter applies the remap.
+        if (vm_.RemapAttrFlatIdx(flatIdx, objPtr, calleeCodeIndex) != flatIdx) {
           return false;
         }
         // Value must be int or float (mirrors RecordStoreAttrImm check)
@@ -1609,6 +1635,15 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
         Abort();
         return false;
       }
+      // Inherited method with a different flat layout (multiple inheritance):
+      // the interpreter remaps the index; a traced constant index would be wrong.
+      // Note: the trace is only guaranteed correct for the class observed at
+      // record time (no class guard on IR_LOAD_ATTR) — mixed-class replay is a
+      // pre-existing JIT monomorphic-trace limitation, same as for all attr loads.
+      if (vm_.RemapAttrFlatIdx(flatIdx, obj, vm_.frame_->code) != flatIdx) {
+        Abort();
+        return false;
+      }
       const auto &attrSlot = obj->flatAttrs[flatIdx];
       JitSlotType attrJitType = SlotTypeToJitSlotType(attrSlot.Type());
       if (attrJitType != JitSlotInt && attrJitType != JitSlotFloat) {
@@ -1647,6 +1682,12 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
       // Flat index is the instruction offset directly (no hash lookup needed)
       size_t flatIdx = static_cast<size_t>(offset);
       if (flatIdx >= obj->flatAttrs.size()) {
+        Abort();
+        return false;
+      }
+      // Inherited method with a different flat layout (multiple inheritance):
+      // the interpreter remaps the index; a traced constant index would be wrong.
+      if (vm_.RemapAttrFlatIdx(flatIdx, obj, vm_.frame_->code) != flatIdx) {
         Abort();
         return false;
       }
@@ -1697,6 +1738,12 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
         return false;
       }
       auto *obj = localSlot.GetObject();
+      // Inherited method with a different flat layout (multiple inheritance):
+      // the interpreter remaps the index; a traced constant index would be wrong.
+      if (vm_.RemapAttrFlatIdx(flatIdx, obj, vm_.frame_->code) != flatIdx) {
+        Abort();
+        return false;
+      }
       if (obj->flatAttrs.empty() || flatIdx >= obj->flatAttrs.size()) {
         Abort();
         return false;
@@ -1733,6 +1780,12 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
         return false;
       }
       auto *obj = localSlot.GetObject();
+      // Inherited method with a different flat layout (multiple inheritance):
+      // the interpreter remaps the index; a traced constant index would be wrong.
+      if (vm_.RemapAttrFlatIdx(flatIdx, obj, vm_.frame_->code) != flatIdx) {
+        Abort();
+        return false;
+      }
       if (obj->flatAttrs.empty() || flatIdx >= obj->flatAttrs.size()) {
         Abort();
         return false;
@@ -1925,7 +1978,7 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
             size_t savedTraceLen = traceLength_;
             uint32_t savedExitId = nextSideExitId_;
             size_t savedExitCount = sideExits_.size();
-            if (TryInlineMethod(vm_.codes()[*methodCodeIdx], objRef, argRefs, objSlot)) {
+            if (TryInlineMethod(vm_.codes()[*methodCodeIdx], *methodCodeIdx, objRef, argRefs, objSlot)) {
               ++inlineSkipDepth_;
               return true;
             }
@@ -1995,7 +2048,7 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
             size_t savedTraceLen = traceLength_;
             uint32_t savedExitId = nextSideExitId_;
             size_t savedExitCount = sideExits_.size();
-            if (TryInlineMethod(vm_.codes()[*methodCodeIdx], objRef, argRefs, objSlot)) {
+            if (TryInlineMethod(vm_.codes()[*methodCodeIdx], *methodCodeIdx, objRef, argRefs, objSlot)) {
               ++inlineSkipDepth_;
               return true;
             }

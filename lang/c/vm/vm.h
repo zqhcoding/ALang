@@ -1684,6 +1684,10 @@ class VM {
   void InstStoreAttr(ssize_t offset);
   void InstLoadAttrImm(ssize_t offset);
   void InstStoreAttrImm(ssize_t offset);
+  // Remap a flat attribute index of an inherited method (methodCodeIndex layout)
+  // to the object's class layout. Returns the input index unchanged when the
+  // method is not inherited or the layouts match at that index.
+  size_t RemapAttrFlatIdx(size_t flatIdx, const Object *obj, size_t methodCodeIndex);
   void InstLoadSubscript(ssize_t offset);
   void InstStoreSubscript(ssize_t offset);
   void InstLoadSlice(ssize_t offset);

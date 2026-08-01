@@ -70,7 +70,7 @@ struct TraceRecorder {
   // Maps callee's LocalVars (var 0=self, var 1..n=args) to caller's SSA refs.
   // On success, pushes the return value ref onto stackRefMap_.
   // On failure, leaves nodes_/stackRefMap_ untouched (caller may fall back).
-  bool TryInlineMethod(const compiler::Code &calleeCode, IrRef objRef,
+  bool TryInlineMethod(const compiler::Code &calleeCode, size_t calleeCodeIndex, IrRef objRef,
                        const std::vector<IrRef> &argRefs,
                        const lang::vm::Slot &objSlot);
 
