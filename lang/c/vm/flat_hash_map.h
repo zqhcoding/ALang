@@ -14,7 +14,7 @@ namespace vm {
 template <typename K, typename V, typename Hash, typename Equal>
 class FlatHashMap {
  public:
-  FlatHashMap() { buckets_.resize(kInitialCapacity); }
+  FlatHashMap() = default;  // Lazy: buckets allocated on first Insert.
 
   V *Find(const K &key) {
     if (buckets_.empty()) {
@@ -187,6 +187,10 @@ class FlatHashMap {
   size_t HashToIdx(size_t hash) const { return hash & mask_; }
 
   void MaybeGrow() {
+    if (buckets_.empty()) {
+      Rehash(kInitialCapacity);
+      return;
+    }
     if (load_ * 2 >= buckets_.size()) {
       Rehash(buckets_.size() * 2);
     }
@@ -341,7 +345,7 @@ class StringInternTable {
 template <typename K, typename Hash, typename Equal>
 class FlatHashSet {
  public:
-  FlatHashSet() { buckets_.resize(kInitialCapacity); }
+  FlatHashSet() = default;  // Lazy: buckets allocated on first insert.
 
   bool Contains(const K &key) const {
     if (buckets_.empty()) {
@@ -445,6 +449,10 @@ class FlatHashSet {
   size_t HashToIdx(size_t hash) const { return hash & mask_; }
 
   void MaybeGrow() {
+    if (buckets_.empty()) {
+      Rehash(kInitialCapacity);
+      return;
+    }
     if (load_ * 2 >= buckets_.size()) {
       Rehash(buckets_.size() * 2);
     }
