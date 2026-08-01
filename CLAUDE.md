@@ -174,6 +174,16 @@ When encountering crashes, segfaults, heap corruptions, or other serious runtime
   - **NEVER** run `find . -name "*.alc" -type f -delete` — this destroys pre-compiled standard library modules (e.g., `stdlib/.alc/logging.alc`, `.al/lib/logging.alc`) that have no `.al` source equivalent.
   - Pre-compiled stdlib `.alc` files (under `stdlib/.alc/`, `.al/lib/`) must never be deleted.
 
+  **How stdlib `.alc` files are produced (verified 2026-08-01):**
+  - Source of truth is the `.al` source in `stdlib/*.al` (e.g., `stdlib/logging.al`).
+  - `bash build.sh` (build.sh:151-199) runs the compiler on each `stdlib/*.al`, which writes the cache to `stdlib/.alc/<module>.alc`, then copies it to `build/stdlib/<module>.alc`.
+  - The collect step (build.sh:248-253) copies `build/stdlib/*.alc` into `output/lib/`.
+  - The runtime loads stdlib modules from `output/lib/*.alc` (via import path `output/lib`). If `output/lib/logging.alc` is deleted, `import logging` fails with "module 'logging' not found" — the compiler does NOT auto-regenerate it during normal runs.
+  - So all three locations are meaningful and must not be hand-deleted without a full `bash build.sh` to regenerate them:
+    1. `stdlib/.alc/*.alc` — compiler cache produced from `stdlib/*.al` (build input)
+    2. `build/stdlib/*.alc` — build output, copied from `stdlib/.alc/`
+    3. `output/lib/*.alc` — runtime-loaded precompiled stdlib modules
+
 **Code modification rules (IMPORTANT):**
 - For speculative/guess-based code changes: if verification shows no effect, REVERT the change immediately
 - Do NOT leave unverified guess-based changes in the codebase
