@@ -17,11 +17,16 @@
 #ifndef __GC_GC_H__
 #define __GC_GC_H__
 
+#include <array>
 #include <cstdlib>
 #include <cstring>
 #include <string>
 #include <unordered_map>
 #include <vector>
+#ifdef __linux__
+#include <sys/mman.h>
+#include <unistd.h>
+#endif
 
 namespace lang {
 namespace vm {
@@ -77,24 +82,141 @@ inline void GcRef(GcHeader *h) {
 
 inline void GcUnref(GcHeader *h);
 
-// ========== GcAllocator ==========
+// ========== SlabAllocator ==========
 //
-// Thin wrapper around malloc/free. malloc_trim is intentionally NOT called:
-// returning freed memory to the OS (munmap) and re-extending the heap on the
-// next allocation is far more expensive than keeping freed chunks in glibc's
-// free list for immediate reuse. The GC adaptive threshold bounds peak RSS.
+// Size-classed slab allocator for GC objects. Each size class has a bucket
+// with an intrusive freelist and a linked list of slab pages (64 KB chunks
+// carved into same-sized slots). Alloc pops from the freelist (or carves a
+// new page); Free pushes back to the freelist. No malloc/free/trim on the
+// hot path - memory is reused indefinitely within the slab. Slab pages are
+// reclaimed by the OS at process exit (see ~GcCollector).
+//
+// Size classes (determined at compile time from sizeof(T)):
+//   0:  64 B  - GcString (64)
+//   1:  96 B  - Array (88), Dict (72), Set (72)
+//   2: 128 B  - HeapFrame (128), ExceptionInfo (112)
+//   3: 176 B  - Object (168)
+// Larger sizes fall back to malloc/free.
 
-class GcAllocator {
+class SlabAllocator {
  public:
   void *Alloc(size_t size) {
-    auto *p = std::malloc(size);
+    int idx = BucketIndex(size);
+    if (idx < 0) {
+      auto *p = std::malloc(size);
+      if (p == nullptr) {
+        throw std::bad_alloc();
+      }
+      return p;
+    }
+    Bucket &b = buckets_[idx];
+    if (b.freelist != nullptr) {
+      void *mem = b.freelist;
+      b.freelist = b.freelist->next;
+      return mem;
+    }
+    return CarveNewSlot(b);
+  }
+
+  void Free(void *ptr, size_t size) {
+    int idx = BucketIndex(size);
+    if (idx < 0) {
+      std::free(ptr);
+      return;
+    }
+    Bucket &b = buckets_[idx];
+    auto *node = reinterpret_cast<FreeNode *>(ptr);
+    node->next = b.freelist;
+    b.freelist = node;
+  }
+
+ private:
+  struct FreeNode {
+    FreeNode *next;
+  };
+
+  struct SlabPage {
+    SlabPage *next;
+    // slots carved immediately after this header
+    char *Slots() { return reinterpret_cast<char *>(this) + sizeof(SlabPage); }
+  };
+
+  struct Bucket {
+    FreeNode *freelist{nullptr};
+    SlabPage *pages{nullptr};
+    size_t slotSize{0};
+    size_t slotsPerPage{0};
+    size_t pageCount{0};
+  };
+
+  static constexpr size_t kSlabPageSize = 64 * 1024;  // 64 KB
+
+  std::array<Bucket, 4> buckets_;
+
+  static int BucketIndex(size_t size) {
+    if (size <= 64) {
+      return 0;
+    }
+    if (size <= 96) {
+      return 1;
+    }
+    if (size <= 128) {
+      return 2;
+    }
+    if (size <= 176) {
+      return 3;
+    }
+    return -1;  // fallback to malloc
+  }
+
+  static void *AllocPage() {
+#ifdef __linux__
+    void *p = ::mmap(nullptr, kSlabPageSize, PROT_READ | PROT_WRITE,
+                     MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (p == MAP_FAILED) {
+      throw std::bad_alloc();
+    }
+    return p;
+#else
+    auto *p = std::malloc(kSlabPageSize);
     if (p == nullptr) {
       throw std::bad_alloc();
     }
     return p;
+#endif
   }
 
-  void Free(void *ptr, size_t /*size*/) { std::free(ptr); }
+  void InitBucket(Bucket &b, size_t slotSize) {
+    b.slotSize = slotSize;
+    b.slotsPerPage = (kSlabPageSize - sizeof(SlabPage)) / slotSize;
+    if (b.slotsPerPage == 0) {
+      b.slotsPerPage = 1;
+    }
+  }
+
+  void *CarveNewSlot(Bucket &b) {
+    if (b.slotSize == 0) {
+      size_t sizes[] = {64, 96, 128, 176};
+      for (size_t i = 0; i < buckets_.size(); ++i) {
+        if (&b == &buckets_[i]) {
+          InitBucket(b, sizes[i]);
+          break;
+        }
+      }
+    }
+    auto *raw = AllocPage();
+    auto *page = reinterpret_cast<SlabPage *>(raw);
+    page->next = b.pages;
+    b.pages = page;
+    ++b.pageCount;
+    char *base = page->Slots();
+    for (size_t i = 1; i < b.slotsPerPage; ++i) {
+      auto *node = reinterpret_cast<FreeNode *>(base + i * b.slotSize);
+      node->next = b.freelist;
+      b.freelist = node;
+    }
+    return base;
+  }
 };
 
 // ========== GcString ==========
@@ -153,69 +275,16 @@ class GcCollector {
   int threshold() const { return gcThreshold_; }
   int allocCount() const { return allocCount_; }
 
-  GcAllocator &allocator() { return allocator_; }
-
-  static constexpr size_t kMaxFreeList = 4096;
-
-  void *TryAllocObject() {
-    if (objectFreeList_.empty()) {
-      return nullptr;
-    }
-    void *mem = objectFreeList_.back();
-    objectFreeList_.pop_back();
-    return mem;
-  }
-  void FreeObjectToList(void *ptr) {
-    if (objectFreeList_.size() < kMaxFreeList) {
-      objectFreeList_.push_back(ptr);
-    } else {
-      allocator_.Free(ptr, 0);
-    }
-  }
-
-  void *TryAllocString() {
-    if (stringFreeList_.empty()) {
-      return nullptr;
-    }
-    void *mem = stringFreeList_.back();
-    stringFreeList_.pop_back();
-    return mem;
-  }
-  void FreeStringToList(void *ptr) {
-    if (stringFreeList_.size() < kMaxFreeList) {
-      stringFreeList_.push_back(ptr);
-    } else {
-      allocator_.Free(ptr, 0);
-    }
-  }
-
-  void *TryAllocArray() {
-    if (arrayFreeList_.empty()) {
-      return nullptr;
-    }
-    void *mem = arrayFreeList_.back();
-    arrayFreeList_.pop_back();
-    return mem;
-  }
-  void FreeArrayToList(void *ptr) {
-    if (arrayFreeList_.size() < kMaxFreeList) {
-      arrayFreeList_.push_back(ptr);
-    } else {
-      allocator_.Free(ptr, 0);
-    }
-  }
+  SlabAllocator &slab() { return slab_; }
 
  private:
   ~GcCollector() {
-    for (auto *ptr : objectFreeList_) {
-      std::free(ptr);
-    }
-    for (auto *ptr : stringFreeList_) {
-      std::free(ptr);
-    }
-    for (auto *ptr : arrayFreeList_) {
-      std::free(ptr);
-    }
+    // Deliberately do NOT free slab pages here. The GcCollector is a
+    // function-local static whose destructor runs during __cxa_atexit /
+    // library teardown, which may precede destruction of still-alive VMs
+    // (e.g., Python bindings destroy VMs in __run_exit_handlers). Freeing
+    // pages here would leave VM destructors writing into released memory.
+    // Pages are reclaimed by the OS at process exit.
   }
   GcCollector() {
     sentinel_.next = &sentinel_;
@@ -244,7 +313,7 @@ class GcCollector {
   void AdjustThreshold();
 
   GcHeader sentinel_;
-  GcAllocator allocator_;
+  SlabAllocator slab_;
   VM *vm_{nullptr};
   int allocCount_{0};
   int gcThreshold_;
@@ -252,10 +321,6 @@ class GcCollector {
   bool fixedMode_;
   int gcDisableCount_{0};
   bool gcDeferred_{false};
-
-  std::vector<void *> objectFreeList_;
-  std::vector<void *> stringFreeList_;
-  std::vector<void *> arrayFreeList_;
 };
 
 // ========== GcGuard: RAII re-entrancy guard ==========
@@ -300,25 +365,7 @@ struct GcTypeFor;
 template <typename T, typename... Args>
 T *GcNew(Args &&...args) {
   auto &gc = GcCollector::instance();
-  void *mem;
-  if constexpr (std::is_same_v<T, lang::vm::Object>) {
-    mem = gc.TryAllocObject();
-    if (mem == nullptr) {
-      mem = gc.allocator().Alloc(sizeof(T));
-    }
-  } else if constexpr (std::is_same_v<T, lang::vm::GcString>) {
-    mem = gc.TryAllocString();
-    if (mem == nullptr) {
-      mem = gc.allocator().Alloc(sizeof(T));
-    }
-  } else if constexpr (std::is_same_v<T, lang::vm::Array>) {
-    mem = gc.TryAllocArray();
-    if (mem == nullptr) {
-      mem = gc.allocator().Alloc(sizeof(T));
-    }
-  } else {
-    mem = gc.allocator().Alloc(sizeof(T));
-  }
+  void *mem = gc.slab().Alloc(sizeof(T));
   auto *obj = ::new (mem) T(std::forward<Args>(args)...);
   auto *header = reinterpret_cast<GcHeader *>(obj);
   header->refcount = 0;

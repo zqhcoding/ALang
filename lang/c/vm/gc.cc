@@ -31,15 +31,15 @@ void GcCollector::FreeObject(GcHeader *obj) {
   switch (obj->type) {
     case GcType_Object: {
       auto *o = reinterpret_cast<Object *>(obj);
+      size = sizeof(Object);
       o->~Object();
-      FreeObjectToList(obj);
-      return;
+      break;
     }
     case GcType_Array: {
       auto *a = reinterpret_cast<Array *>(obj);
+      size = sizeof(Array);
       a->~Array();
-      FreeArrayToList(obj);
-      return;
+      break;
     }
     case GcType_Dict: {
       auto *d = reinterpret_cast<Dict *>(obj);
@@ -55,9 +55,9 @@ void GcCollector::FreeObject(GcHeader *obj) {
     }
     case GcType_String: {
       auto *gs = reinterpret_cast<GcString *>(obj);
+      size = sizeof(GcString);
       gs->~GcString();
-      FreeStringToList(obj);
-      return;
+      break;
     }
     case GcType_HeapFrame: {
       auto *hf = reinterpret_cast<HeapFrame *>(obj);
@@ -75,7 +75,7 @@ void GcCollector::FreeObject(GcHeader *obj) {
       return;
     }
   }
-  allocator_.Free(obj, size);
+  slab_.Free(obj, size);
 }
 
 void GcCollector::Collect() {
