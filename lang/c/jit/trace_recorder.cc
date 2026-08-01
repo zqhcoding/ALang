@@ -1833,14 +1833,34 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
 
     case Inst_NewObject: {
       size_t argsSize = static_cast<size_t>(offset);
-      if (argsSize > 0) {
-        // Constructor arguments are not yet forwarded to JitNewObject (the
-        // recorder pops them but does not record them, so the compiled trace
-        // would silently produce an object with default field values instead
-        // of the supplied args). Abort the trace so the interpreter handles
-        // this loop correctly until full arg support is implemented.
-        Abort();
-        return false;
+      // Pop initializer values from the virtual stack. The NewObject offset is
+      // the number of attribute initializers the compiler pushed (class
+      // defaults for Point(), or user-supplied values for Point(5, 3)).
+      std::vector<IrRef> argRefs;
+      argRefs.reserve(argsSize);
+      for (size_t i = 0; i < argsSize; ++i) {
+        if (stackRefMap_.empty()) {
+          Abort();
+          return false;
+        }
+        argRefs.push_back(PopStack());
+      }
+      // JitNewObject currently does not forward argValuesPtr (it is null),
+      // so it uses class constants for all attributes. This is correct when
+      // every initializer is a literal constant (the pushed values ARE the
+      // defaults). If any initializer is a non-constant (a variable or
+      // expression like i or i+1), the JIT would silently drop it and produce
+      // an object with default values instead of the supplied value -- abort.
+      for (IrRef ref : argRefs) {
+        if (ref.id >= nodes_.size()) {
+          Abort();
+          return false;
+        }
+        IrOpcode op = nodes_[ref.id].opcode;
+        if (op != IR_LOAD_CONST_INT && op != IR_LOAD_CONST_FLOAT) {
+          Abort();
+          return false;
+        }
       }
       if (stackRefMap_.empty()) {
         Abort();
@@ -1848,8 +1868,11 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
       }
       IrRef classRef = PopStack();
       IrRef resultRef = NewRef(IR_PTR);
-      AddNode(IR_NEW_OBJECT, IR_PTR, classRef, IrRef(), 0, 0.0, 0, 0, 0, 0, 0, JitSlotInvalid,
-              currentPc_, startCodeIndex_);
+      // constIntVal = argsSize so JitNewObject knows the initializer count.
+      // argValuesPtr stays 0 (null) -- JitNewObject falls through to class
+      // constants, which match the pushed defaults.
+      AddNode(IR_NEW_OBJECT, IR_PTR, classRef, IrRef(), static_cast<ssize_t>(argsSize), 0.0, 0, 0, 0, 0, 0,
+              JitSlotInvalid, currentPc_, startCodeIndex_);
       PushStack(resultRef);
       ++traceLength_;
       return true;

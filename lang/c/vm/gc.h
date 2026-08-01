@@ -18,9 +18,6 @@
 #define __GC_GC_H__
 
 #include <cstdlib>
-#ifdef __linux__
-#include <malloc.h>
-#endif
 #include <cstring>
 #include <string>
 #include <unordered_map>
@@ -81,42 +78,23 @@ inline void GcRef(GcHeader *h) {
 inline void GcUnref(GcHeader *h);
 
 // ========== GcAllocator ==========
+//
+// Thin wrapper around malloc/free. malloc_trim is intentionally NOT called:
+// returning freed memory to the OS (munmap) and re-extending the heap on the
+// next allocation is far more expensive than keeping freed chunks in glibc's
+// free list for immediate reuse. The GC adaptive threshold bounds peak RSS.
 
 class GcAllocator {
  public:
-  static constexpr int kTrimInterval = 1000;
-
   void *Alloc(size_t size) {
     auto *p = std::malloc(size);
     if (p == nullptr) {
       throw std::bad_alloc();
     }
-    MaybeTrim();
     return p;
   }
 
-  void Free(void *ptr, size_t /*size*/) {
-    std::free(ptr);
-    MaybeTrim();
-  }
-
-  void Trim() {
-#ifdef __linux__
-    ::malloc_trim(0);
-#endif
-  }
-
- private:
-  int opCount_{0};
-
-  void MaybeTrim() {
-    if (++opCount_ >= kTrimInterval) {
-      opCount_ = 0;
-#ifdef __linux__
-      ::malloc_trim(0);
-#endif
-    }
-  }
+  void Free(void *ptr, size_t /*size*/) { std::free(ptr); }
 };
 
 // ========== GcString ==========
@@ -177,8 +155,8 @@ class GcCollector {
 
   GcAllocator &allocator() { return allocator_; }
 
-  // Object freelist: reuse freed Object memory to avoid malloc/free churn.
-  // Object is the most frequently allocated GC type in OOP-heavy workloads.
+  static constexpr size_t kMaxFreeList = 4096;
+
   void *TryAllocObject() {
     if (objectFreeList_.empty()) {
       return nullptr;
@@ -188,8 +166,40 @@ class GcCollector {
     return mem;
   }
   void FreeObjectToList(void *ptr) {
-    if (objectFreeList_.size() < kMaxObjectFreeList) {
+    if (objectFreeList_.size() < kMaxFreeList) {
       objectFreeList_.push_back(ptr);
+    } else {
+      allocator_.Free(ptr, 0);
+    }
+  }
+
+  void *TryAllocString() {
+    if (stringFreeList_.empty()) {
+      return nullptr;
+    }
+    void *mem = stringFreeList_.back();
+    stringFreeList_.pop_back();
+    return mem;
+  }
+  void FreeStringToList(void *ptr) {
+    if (stringFreeList_.size() < kMaxFreeList) {
+      stringFreeList_.push_back(ptr);
+    } else {
+      allocator_.Free(ptr, 0);
+    }
+  }
+
+  void *TryAllocArray() {
+    if (arrayFreeList_.empty()) {
+      return nullptr;
+    }
+    void *mem = arrayFreeList_.back();
+    arrayFreeList_.pop_back();
+    return mem;
+  }
+  void FreeArrayToList(void *ptr) {
+    if (arrayFreeList_.size() < kMaxFreeList) {
+      arrayFreeList_.push_back(ptr);
     } else {
       allocator_.Free(ptr, 0);
     }
@@ -198,6 +208,12 @@ class GcCollector {
  private:
   ~GcCollector() {
     for (auto *ptr : objectFreeList_) {
+      std::free(ptr);
+    }
+    for (auto *ptr : stringFreeList_) {
+      std::free(ptr);
+    }
+    for (auto *ptr : arrayFreeList_) {
       std::free(ptr);
     }
   }
@@ -237,8 +253,9 @@ class GcCollector {
   int gcDisableCount_{0};
   bool gcDeferred_{false};
 
-  static constexpr size_t kMaxObjectFreeList = 256;
   std::vector<void *> objectFreeList_;
+  std::vector<void *> stringFreeList_;
+  std::vector<void *> arrayFreeList_;
 };
 
 // ========== GcGuard: RAII re-entrancy guard ==========
@@ -286,6 +303,16 @@ T *GcNew(Args &&...args) {
   void *mem;
   if constexpr (std::is_same_v<T, lang::vm::Object>) {
     mem = gc.TryAllocObject();
+    if (mem == nullptr) {
+      mem = gc.allocator().Alloc(sizeof(T));
+    }
+  } else if constexpr (std::is_same_v<T, lang::vm::GcString>) {
+    mem = gc.TryAllocString();
+    if (mem == nullptr) {
+      mem = gc.allocator().Alloc(sizeof(T));
+    }
+  } else if constexpr (std::is_same_v<T, lang::vm::Array>) {
+    mem = gc.TryAllocArray();
     if (mem == nullptr) {
       mem = gc.allocator().Alloc(sizeof(T));
     }

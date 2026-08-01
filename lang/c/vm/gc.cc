@@ -37,9 +37,9 @@ void GcCollector::FreeObject(GcHeader *obj) {
     }
     case GcType_Array: {
       auto *a = reinterpret_cast<Array *>(obj);
-      size = sizeof(Array);
       a->~Array();
-      break;
+      FreeArrayToList(obj);
+      return;
     }
     case GcType_Dict: {
       auto *d = reinterpret_cast<Dict *>(obj);
@@ -55,9 +55,9 @@ void GcCollector::FreeObject(GcHeader *obj) {
     }
     case GcType_String: {
       auto *gs = reinterpret_cast<GcString *>(obj);
-      size = sizeof(GcString);
       gs->~GcString();
-      break;
+      FreeStringToList(obj);
+      return;
     }
     case GcType_HeapFrame: {
       auto *hf = reinterpret_cast<HeapFrame *>(obj);
@@ -81,7 +81,6 @@ void GcCollector::FreeObject(GcHeader *obj) {
 void GcCollector::Collect() {
   SweepPhase();
   AdjustThreshold();
-  allocator_.Trim();
 }
 
 void GcCollector::SweepPhase() {
