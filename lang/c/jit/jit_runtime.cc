@@ -301,7 +301,10 @@ int64_t JitNewObject(int64_t classSlotData, int64_t argCount,
       vm->frame_->vars[i] = varSlot;
     }
 
-    vm->RunClassInit();
+    if (!vm->TryUseCachedClassInitVars(classCode)) {
+      vm->RunClassInit();
+      vm->BuildClassInitVarsCache(classCode);
+    }
 
     for (size_t i = 0; i < static_cast<size_t>(argCount) && i < vm->frame_->vars.size(); ++i) {
       if (argValuesPtr != 0) {

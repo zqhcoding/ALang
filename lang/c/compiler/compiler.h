@@ -196,6 +196,15 @@ struct Code {
   // Shared across all instances of the defining class, so the refcount stays >= 1 for
   // the VM's lifetime. Released once in VM::~VM. Lazy-populated on first InstDefineFunc.
   void *cachedPlainMethodClosure = nullptr;
+  // Cached final values of a class's init vars (methods + constant fields), so
+  // subsequent instantiations skip re-running the class init bytecode.
+  // Type-erased std::vector<vm::Slot>* (borrowed refs, refcounted on copy).
+  // Lazy-populated on first instantiation; freed once in VM::~VM.
+  void *cachedClassInitVars = nullptr;
+  // True when every method of this class has no free variables (cacheable), so
+  // cachedClassInitVars reuse is semantically safe (all closures identical per
+  // instance, matching the cachedPlainMethodClosure fast path). Compile-time set.
+  bool classInitCacheable = true;
 };
 typedef Code *CodePtr;
 

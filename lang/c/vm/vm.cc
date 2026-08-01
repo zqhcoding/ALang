@@ -117,6 +117,10 @@ VM::~VM() {
       static_cast<CallableExt *>(code.cachedPlainMethodClosure)->release();
       code.cachedPlainMethodClosure = nullptr;
     }
+    if (code.cachedClassInitVars != nullptr) {
+      delete static_cast<std::vector<Slot> *>(code.cachedClassInitVars);
+      code.cachedClassInitVars = nullptr;
+    }
   }
   jitTraceCache_.ForEach([](const uint64_t &key, jit::Trace *&trace) { delete trace; });
   jitTraceCache_.Clear();
@@ -485,8 +489,7 @@ void VM::RunClassInit() {
 
   LOG_OUT << "RunClassInit: " << classCode.name << " has " << insts.size() << " instructions";
 
-  while (frame_->pc < insts.size()) {
-    const InstCall &inst = insts[frame_->pc];
+  while (frame_->pc < insts.size()) {    const InstCall &inst = insts[frame_->pc];
     LOG_OUT << "pc: " << frame_->pc << ", inst: " << GetInstStr(inst.inst) << ", offset: " << inst.offset;
 
     frame_->pc++;
@@ -509,6 +512,60 @@ void VM::RunClassInit() {
   }
 
   LOG_OUT << "RunClassInit completed for " << classCode.name;
+}
+
+// Build a snapshot of a class's init vars after the init bytecode has run once.
+// Subsequent instantiations skip re-running the bytecode and copy this snapshot
+// instead. The snapshot holds borrowed refs: closures are kept alive by their
+// cachedPlainMethodClosure refcount (>=1 for the VM's lifetime), and value slots
+// (ints/bools/floats) are value types. Copies are plain value copies matching
+// StoreLocal semantics (no retain -- flatAttrs slots are RawClear'd, never
+// GcUnref'd, so extra retains would leak).
+bool VM::TryUseCachedClassInitVars(const Code &classCode) {
+  Code &classCodeMut = const_cast<Code &>(classCode);
+  auto *cached = static_cast<std::vector<Slot> *>(classCodeMut.cachedClassInitVars);
+  if (cached == nullptr) {
+    return false;
+  }
+  if (cached->size() > frame_->vars.size()) {
+    return false;
+  }
+  for (size_t i = 0; i < cached->size(); ++i) {
+    frame_->vars[i] = (*cached)[i];
+  }
+  return true;
+}
+
+// Validate and store the class init vars snapshot. Returns true if the snapshot
+// was built (subsequent instantiations can use the fast path). Only snapshots
+// when every method slot references its cachedPlainMethodClosure (free-var-free);
+// otherwise the class init stays on the slow path forever.
+bool VM::BuildClassInitVarsCache(const Code &classCode) {
+  Code &classCodeMut = const_cast<Code &>(classCode);
+  if (classCodeMut.cachedClassInitVars != nullptr) {
+    return true;
+  }
+  const auto &vars = frame_->vars;
+  for (const Slot &s : vars) {
+    if (s.Type() != SlotFunction && s.Type() != SlotClass && s.Type() != SlotGraph) {
+      continue;
+    }
+    CallableExt *callable = s.GetCallable();
+    if (callable == nullptr) {
+      continue;
+    }
+    if (callable->codeIndex < 0 || static_cast<size_t>(callable->codeIndex) >= codes_.size()) {
+      return false;
+    }
+    Code &methodCode = codes_[static_cast<size_t>(callable->codeIndex)];
+    if (static_cast<CallableExt *>(methodCode.cachedPlainMethodClosure) != callable) {
+      // Method has free variables (fresh closure per instance) -- unsafe to cache.
+      return false;
+    }
+  }
+  auto *snapshot = new std::vector<Slot>(vars);
+  classCodeMut.cachedClassInitVars = snapshot;
+  return true;
 }
 
 Slot VM::ConvertConstType(ConstType type, const std::string &value) {

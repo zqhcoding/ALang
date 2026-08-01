@@ -1915,6 +1915,14 @@ class VM {
 
   void RunClassInit();  // Execute class initialization instructions
 
+  // Class init vars fast path: if the class init bytecode was already run once
+  // (cachedClassInitVars built), copy the cached vars (retaining closures) into
+  // the current frame's vars and return true. Otherwise returns false.
+  bool TryUseCachedClassInitVars(const Code &classCode);
+  // After a class init bytecode run, snapshot the vars if all methods are
+  // free-var-free (safe to reuse across instances). Returns whether snapshot was built.
+  bool BuildClassInitVarsCache(const Code &classCode);
+
   bool SkipFuncDefine(const InstCall &inst, size_t &funcDefDepth);
   Slot ApplyModuleInitializerOverride(const std::string &name, Slot slot);
   void SyncModuleAttr(const std::string &name, const Slot &slot);
