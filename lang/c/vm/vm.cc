@@ -518,9 +518,13 @@ void VM::RunClassInit() {
 // Subsequent instantiations skip re-running the bytecode and copy this snapshot
 // instead. The snapshot holds borrowed refs: closures are kept alive by their
 // cachedPlainMethodClosure refcount (>=1 for the VM's lifetime), and value slots
-// (ints/bools/floats) are value types. Copies are plain value copies matching
-// StoreLocal semantics (no retain -- flatAttrs slots are RawClear'd, never
-// GcUnref'd, so extra retains would leak).
+// (ints/bools/floats) are value types.
+//
+// Copies into vars use direct data_ assignment (NOT Slot::operator=): the slow
+// path leaves vars slots as borrowed refs to cache-owned closures (refcount is
+// owned by cachedPlainMethodClosure, not the vars slot), so re-retaining on
+// copy would leak +1 per instance. The vars slot is subsequently move-assigned
+// into flatAttrs and RawClear'd on GC, so no refcount churn is wanted.
 bool VM::TryUseCachedClassInitVars(const Code &classCode) {
   Code &classCodeMut = const_cast<Code &>(classCode);
   auto *cached = static_cast<std::vector<Slot> *>(classCodeMut.cachedClassInitVars);
@@ -531,7 +535,7 @@ bool VM::TryUseCachedClassInitVars(const Code &classCode) {
     return false;
   }
   for (size_t i = 0; i < cached->size(); ++i) {
-    frame_->vars[i] = (*cached)[i];
+    frame_->vars[i].data_ = (*cached)[i].data_;
   }
   return true;
 }
