@@ -1,5 +1,6 @@
 #include "jit/jit_runtime.h"
 #include "vm/vm.h"
+#include "vm/gc.h"
 #include <cstdio>
 #include <cstdlib>
 #include <vector>
@@ -28,10 +29,8 @@ const JitObjectOffsets &GetJitObjectOffsets() {
 void JitSideExitHandler(size_t codeIndex, uint32_t pc, uint32_t exitId) {
   lang::vm::VM *vm = lang::vm::VM::GetCurrentVmForJit();
   if (vm == nullptr) {
-    fprintf(stderr, "JIT side exit: VM pointer is null\n");
     abort();
   }
-
   vm->HandleJitSideExit(codeIndex, pc, exitId);
 }
 
@@ -77,7 +76,8 @@ int64_t JitLoadAttrInt(int64_t objPtr, int64_t flatIdx, int32_t *status) {
     return 0;
   }
   *status = 0;
-  return obj->flatAttrs[static_cast<size_t>(flatIdx)].GetInt();
+  int64_t rv = obj->flatAttrs[static_cast<size_t>(flatIdx)].GetInt();
+  return rv;
 }
 
 double JitLoadAttrFloat(int64_t objPtr, int64_t flatIdx, int32_t *status) {
@@ -154,7 +154,7 @@ int64_t JitCallMethodRuntime(int64_t vmPtr, int64_t objPtr, int64_t methodNameId
   // argValuesPtr points to an array of raw Slot data_ values on the native stack
   if (argCount > 0 && argValuesPtr != 0) {
     uint64_t *rawArgs = reinterpret_cast<uint64_t *>(argValuesPtr);
-    for (int64_t i = 0; i < argCount; i++) {
+    for (int64_t i = 0; i < argCount; ++i) {
       Slot arg;
       arg.data_ = rawArgs[i];
       callArgs.emplace_back(std::move(arg));
@@ -172,6 +172,181 @@ int64_t JitCallMethodRuntime(int64_t vmPtr, int64_t objPtr, int64_t methodNameId
 
   *status = 0;
   return static_cast<int64_t>(result.data_);
+}
+
+int64_t JitLoadGlobal(int64_t symIdx, int32_t *status) {
+  VM *vm = VM::GetCurrentVmForJit();
+  if (vm == nullptr) {
+    *status = 1;
+    return 0;
+  }
+  try {
+    ssize_t offset = static_cast<ssize_t>(symIdx);
+    // Directly look up from module object attributes (avoids VM stack manipulation)
+    if (vm->frame_->moduleObject != nullptr) {
+      const auto &moduleCode = vm->codes_[vm->frame_->moduleObject->classCodeIndex];
+      if (offset >= 0 && offset < static_cast<ssize_t>(moduleCode.symbols.size())) {
+        uint32_t nameId = vm->SymInternId(vm->frame_->moduleObject->classCodeIndex, offset);
+        auto *found = vm->frame_->moduleObject->attrs.Find(nameId);
+        if (found != nullptr) {
+          *status = 0;
+          return static_cast<int64_t>(found->data_);
+        }
+      }
+    }
+    // Fall back to global vars
+    if (offset < 0 || offset >= static_cast<ssize_t>(vm->GlobalSyms().size())) {
+      *status = 1;
+      return 0;
+    }
+    if (offset >= static_cast<ssize_t>(vm->GlobalVars().size())) {
+      vm->GlobalVars().resize(offset + 1);
+    }
+    Slot *slot = &vm->GlobalVars()[offset];
+    if (slot->Type() == SlotInvalid || slot->Type() == SlotEnd) {
+      const auto &name = vm->GlobalSyms()[offset];
+      auto ncIt = vm->nativeClassIndex_.find(name);
+      if (ncIt != vm->nativeClassIndex_.end()) {
+        Slot ncSlot = Slot::NativeClass(static_cast<int64_t>(ncIt->second));
+        *slot = ncSlot;
+        *status = 0;
+        return static_cast<int64_t>(ncSlot.data_);
+      }
+      *status = 1;
+      return 0;
+    }
+    *status = 0;
+    return static_cast<int64_t>(slot->data_);
+  } catch (...) {
+    *status = 1;
+    return 0;
+  }
+}
+
+int64_t JitNewObject(int64_t classSlotData, int64_t argCount,
+                     int64_t argValuesPtr, int32_t *status) {
+  VM *vm = VM::GetCurrentVmForJit();
+  if (vm == nullptr) {
+    *status = 1;
+    return 0;
+  }
+  try {
+    GcGuard gcGuard;  // Prevent GC during object construction -- the Object
+                      // is not yet in any GC root, so sweep could free it.
+    // Extract the class callable directly from the raw slot data. We must NOT
+    // store the value into a local Slot: the Slot destructor would release()
+    // the CallableExt, dropping the global refcount to zero and freeing the
+    // class while GlobalVars still references it (use-after-free on the next
+    // JIT iteration).
+    const uint64_t classData = static_cast<uint64_t>(classSlotData);
+    if ((classData & Slot::kTopMask) != Slot::kTagClass) {
+      *status = 1;
+      return 0;
+    }
+    CallableExt *callable = reinterpret_cast<CallableExt *>(classData & Slot::kPtrMask);
+    if (callable == nullptr) {
+      *status = 1;
+      return 0;
+    }
+    size_t classCodeIndex = callable->codeIndex;
+    if (classCodeIndex >= vm->codes().size()) {
+      *status = 1;
+      return 0;
+    }
+    const auto &classCode = vm->codes()[classCodeIndex];
+
+    // Inline PushFrame logic (PushFrame is always_inline, not linkable from jit_obj)
+    if (vm->frameDepth_ >= vm->frameStack_.size()) {
+      vm->frameStack_.resize(vm->frameStack_.size() * 2 + 1);
+    }
+    Frame &newFrame = vm->frameStack_[vm->frameDepth_];
+    ++vm->frameDepth_;
+    const auto &callCode = vm->codes_[classCodeIndex];
+    newFrame.type = CodeClass;
+    newFrame.code = classCodeIndex;
+    newFrame.pc = 0;
+    newFrame.slots.Clear();
+    size_t nVars = callCode.symbols.size();
+    size_t oldVars = newFrame.vars.size();
+    newFrame.vars.resize(nVars);
+    size_t needReset = std::min(nVars, oldVars);
+    for (size_t i = 0; i < needReset; ++i) {
+      newFrame.vars[i] = Slot();
+    }
+    newFrame.names.reset();
+    newFrame.moduleObject = reinterpret_cast<Object *>(callable->module);
+    newFrame.returnModuleToCaller = false;
+    newFrame.cacheModule = false;
+    newFrame.initializerOverrides.reset();
+    newFrame.usedInitializerOverrides.reset();
+    newFrame.instsBase = callCode.insts.data();
+    newFrame.instsCount = callCode.insts.size();
+    newFrame.numVars = nVars;
+    newFrame.numArgs = callCode.argNames.size();
+    newFrame.symbolIndex.reset();
+    newFrame.returnStack.reset();
+    newFrame.savedVars.reset();
+    vm->frame_ = &newFrame;
+
+    for (size_t i = 0; i < classCode.symbols.size(); ++i) {
+      Slot varSlot;
+      if (i < static_cast<size_t>(argCount) && argValuesPtr != 0) {
+        uint64_t *rawArgs = reinterpret_cast<uint64_t *>(argValuesPtr);
+        varSlot.data_ = rawArgs[i];
+      } else if (i < classCode.constants.size() && classCode.constants[i].type != End) {
+        varSlot = vm->ConvertConstType(classCode.constants[i]);
+      } else {
+        varSlot = Slot::Void();
+      }
+      vm->frame_->vars[i] = varSlot;
+    }
+
+    vm->RunClassInit();
+
+    for (size_t i = 0; i < static_cast<size_t>(argCount) && i < vm->frame_->vars.size(); ++i) {
+      if (argValuesPtr != 0) {
+        uint64_t *rawArgs = reinterpret_cast<uint64_t *>(argValuesPtr);
+        Slot argSlot;
+        argSlot.data_ = rawArgs[i];
+        if (argSlot.Type() != SlotVoid) {
+          vm->frame_->vars[i] = argSlot;
+        }
+      }
+    }
+
+    Object *obj = GcNew<Object>();
+    GcRef(reinterpret_cast<GcHeader *>(obj));
+    obj->className = classCode.name;
+    obj->classCodeIndex = classCodeIndex;
+
+    obj->flatAttrs.resize(classCode.symbols.size());
+    for (size_t i = 0; i < vm->frame_->vars.size() && i < classCode.symbols.size(); ++i) {
+      obj->flatAttrs[i] = std::move(vm->frame_->vars[i]);
+    }
+
+    // Pop init frame -- close any open upvalues before popping, matching
+    // InstNewObject (vm.cc:7225-7229). Class init bytecode may open upvalues
+    // (e.g., closures capturing enclosing scope); skipping the close would
+    // leave dangling upvalue pointers into the recycled frame.
+    if (vm->openUpvalues_ != nullptr) {
+        vm->CloseUpvaluesForFrame(vm->frame_);
+    }
+    --vm->frameDepth_;
+    vm->frame_ = &vm->frameStack_[vm->frameDepth_ - 1];
+    Slot result = Slot::MakeObject(obj);
+    // Don't call GcUnref here -- the JIT code still accesses obj's flatAttrs
+    // via JitStoreAttrInt/JitLoadAttrInt after this function returns.
+    // GcUnref would destruct the Object (freeing flatAttrs data),
+    // causing use-after-free when JIT code writes to flatAttrs.
+    // The object is kept alive (refcount=1 from GcRef); it will be
+    // collected by the GC sweep when no longer reachable.
+
+    *status = 0;
+    return static_cast<int64_t>(result.data_);
+  } catch (...) {
+    *status = 1;
+    return 0;
+  }
 }
 
 }  // namespace jit

@@ -6784,9 +6784,11 @@ bool VM::IsJitTraceableLoop(size_t codeIndex, size_t loopPc) {
                                                           Inst_LoadAttrImm,
                                                           Inst_StoreAttr,
                                                           Inst_StoreAttrImm,
-                                                          Inst_PopTop,
-                                                          Inst_CallMethodImm,
-                                                          Inst_LoadLocalCallMethodImm};
+                                                           Inst_PopTop,
+                                                           Inst_CallMethodImm,
+                                                           Inst_LoadLocalCallMethodImm,
+                                                            Inst_LoadGlobal,
+                                                            Inst_NewObject};
   for (size_t pc = loopPc; pc < code.insts.size(); pc++) {
     auto instType = code.insts[pc].inst;
     if (instType == Inst_Jump) {

@@ -615,6 +615,12 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
             if (_flatIter != codes_[foundCodeIndex].attrNameToFlatIndex.end()) {
               codes_[CurrentCodeIndex()].symIdxToFlatAttrIndex.Insert(static_cast<uint32_t>(attrIndex),
                                                                       _flatIter->second);
+            } else {
+              ssize_t _flatPoolIdx = FindStringPoolIndex(symbolPool(foundCodeIndex), targetName);
+              if (_flatPoolIdx != -1) {
+                codes_[CurrentCodeIndex()].symIdxToFlatAttrIndex.Insert(
+                    static_cast<uint32_t>(attrIndex), static_cast<size_t>(_flatPoolIdx));
+              }
             }
           }
           MarkClassAttrRef(targetName);
@@ -900,6 +906,22 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
       if (attr->type == ExprType_Name) {
         const auto &attrName = *attr->expr.Name.identifier;
         ssize_t attrIndex = AddSymbol(attrName);
+        if (entity->type == ExprType_Name && *entity->expr.Name.identifier == "this") {
+          size_t _classIdx = CurrentCode().parentClassCodeIndex;
+          if (_classIdx > 0 && _classIdx < codes_.size() && codes_[_classIdx].type == CodeClass) {
+            auto _flatIter = codes_[_classIdx].attrNameToFlatIndex.find(attrName);
+            if (_flatIter != codes_[_classIdx].attrNameToFlatIndex.end()) {
+              codes_[CurrentCodeIndex()].symIdxToFlatAttrIndex.Insert(static_cast<uint32_t>(attrIndex),
+                                                                      _flatIter->second);
+            } else {
+              ssize_t _flatPoolIdx = FindStringPoolIndex(symbolPool(_classIdx), attrName);
+              if (_flatPoolIdx != -1) {
+                codes_[CurrentCodeIndex()].symIdxToFlatAttrIndex.Insert(
+                    static_cast<uint32_t>(attrIndex), static_cast<size_t>(_flatPoolIdx));
+              }
+            }
+          }
+        }
         MarkClassAttrRef(attrName);
         InstCall storeAttr = {.inst = Inst_StoreAttr,
                               .offset = attrIndex,
@@ -927,6 +949,12 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
               if (_flatIter != codes_[_classIdx].attrNameToFlatIndex.end()) {
                 codes_[CurrentCodeIndex()].symIdxToFlatAttrIndex.Insert(static_cast<uint32_t>(attrIndex),
                                                                         _flatIter->second);
+              } else {
+                ssize_t _flatPoolIdx = FindStringPoolIndex(symbolPool(_classIdx), attrName);
+                if (_flatPoolIdx != -1) {
+                  codes_[CurrentCodeIndex()].symIdxToFlatAttrIndex.Insert(
+                      static_cast<uint32_t>(attrIndex), static_cast<size_t>(_flatPoolIdx));
+                }
               }
             }
           }

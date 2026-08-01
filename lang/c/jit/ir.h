@@ -80,6 +80,9 @@ enum IrOpcode {
 
   IR_CALL_METHOD_RUNTIME,
 
+  IR_LOAD_GLOBAL,
+  IR_NEW_OBJECT,
+
   IR_OPCODE_END,
 };
 

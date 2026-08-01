@@ -945,10 +945,12 @@ PassResult LoadLocalStoreAttrImmFusionPass::RunOnCode(PassContext *context, size
 
     auto flatIndex = static_cast<size_t>(insts[i].offset);
 
-    // Backtrack to find LoadLocal(obj). Stack: [obj, value].
-    // StoreAttrImm pops value first, then obj. The value is right before the StoreAttrImm,
-    // and the obj is before the value (possibly with intervening arg-pushing loads).
-    int depth = 2;  // StoreAttrImm pops 2 (value, then obj)
+    // Backtrack to find LoadLocal(obj). Stack: [value, obj] with obj on top.
+    // StoreAttrImm pops obj first (top), then value (second).
+    // depth=2: looking for obj pusher (LoadLocal for `this`)
+    // depth=1: looking for value pusher
+    int depth = 2;  // StoreAttrImm pops 2 (obj, then value)
+    size_t objLoadIdx = static_cast<size_t>(-1);
     size_t j = i;
     while (j > 0 && depth > 0) {
       --j;
@@ -958,17 +960,18 @@ PassResult LoadLocalStoreAttrImmFusionPass::RunOnCode(PassContext *context, size
         break;
       }
       if (depth == 2 && insts[j].inst != Inst_LoadLocal) {
-        // At depth==2, we're looking for the value load. Most things are OK (LoadLocal, LoadConst, etc.)
-        // But effect-0 modifying instructions at this depth are problematic if they modify `this`.
+        // At depth==2, we're looking for the obj load. Most things are OK (LoadLocal, LoadConst, etc.)
         // Conservative: don't fuse if there's a LoadAttr/Imm between j and i
         if (insts[j].inst == Inst_LoadAttr || insts[j].inst == Inst_LoadAttrImm) {
           depth = -1;
           break;
         }
       }
+      if (depth == 2 && insts[j].inst == Inst_LoadLocal) {
+        objLoadIdx = j;
+      }
       if (depth == 1) {
-        // At depth==1, this instruction operates on what will become the `this` for StoreAttr.
-        // Only LoadLocal is allowed here.
+        // At depth==1, this is the value pusher. Only LoadLocal is allowed here.
         if (insts[j].inst != Inst_LoadLocal) {
           depth = -1;
           break;
@@ -976,10 +979,10 @@ PassResult LoadLocalStoreAttrImmFusionPass::RunOnCode(PassContext *context, size
       }
       depth -= effect;
     }
-    if (depth == 0 && j < i && insts[j].inst == Inst_LoadLocal) {
-      auto localOffset = static_cast<size_t>(insts[j].offset);
+    if (depth == 0 && objLoadIdx != static_cast<size_t>(-1) && objLoadIdx < i) {
+      auto localOffset = static_cast<size_t>(insts[objLoadIdx].offset);
       if (localOffset <= 0xFFFF && flatIndex <= 0xFFFFFF) {
-        fusions.push_back({j, i, localOffset, flatIndex});
+        fusions.push_back({objLoadIdx, i, localOffset, flatIndex});
       }
     }
   }

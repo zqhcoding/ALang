@@ -160,8 +160,10 @@ IrRef TraceRecorder::GetOrCreateLocalRef(uint32_t varIndex, JitSlotType expected
   }
   EmitGuardType(varIndex, expectedType);
   IrType irType;
-  if (expectedType == JitSlotInt || expectedType == JitSlotObject) {
+  if (expectedType == JitSlotInt) {
     irType = IR_INT;
+  } else if (expectedType == JitSlotObject) {
+    irType = IR_PTR;
   } else if (expectedType == JitSlotFloat) {
     irType = IR_FLOAT;
   } else if (expectedType == JitSlotBool) {
@@ -604,7 +606,11 @@ bool TraceRecorder::TryInlineMethod(const compiler::Code &calleeCode, IrRef objR
       }
       case Inst_ReturnVal: {
         if (calleeStack.empty()) {
-          return false;
+          // Void method (no return value): push a dummy int ref for the caller's PopTop
+          IrRef voidRef = NewRef(IR_INT);
+          PushStack(voidRef);
+          ++traceLength_;
+          return true;
         }
         IrRef resultRef = calleeStack.back();
         PushStack(resultRef);
@@ -1812,6 +1818,39 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
 
     case Inst_PopTop: {
       PopStack();
+      ++traceLength_;
+      return true;
+    }
+
+    case Inst_LoadGlobal: {
+      IrRef resultRef = NewRef(IR_INT);
+      AddNode(IR_LOAD_GLOBAL, IR_INT, IrRef(), IrRef(), offset, 0.0, 0, 0, 0, 0, 0, JitSlotInvalid,
+              currentPc_, startCodeIndex_);
+      PushStack(resultRef);
+      ++traceLength_;
+      return true;
+    }
+
+    case Inst_NewObject: {
+      size_t argsSize = static_cast<size_t>(offset);
+      if (argsSize > 0) {
+        // Constructor arguments are not yet forwarded to JitNewObject (the
+        // recorder pops them but does not record them, so the compiled trace
+        // would silently produce an object with default field values instead
+        // of the supplied args). Abort the trace so the interpreter handles
+        // this loop correctly until full arg support is implemented.
+        Abort();
+        return false;
+      }
+      if (stackRefMap_.empty()) {
+        Abort();
+        return false;
+      }
+      IrRef classRef = PopStack();
+      IrRef resultRef = NewRef(IR_PTR);
+      AddNode(IR_NEW_OBJECT, IR_PTR, classRef, IrRef(), 0, 0.0, 0, 0, 0, 0, 0, JitSlotInvalid,
+              currentPc_, startCodeIndex_);
+      PushStack(resultRef);
       ++traceLength_;
       return true;
     }
