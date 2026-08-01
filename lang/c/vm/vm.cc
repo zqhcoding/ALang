@@ -112,6 +112,12 @@ VM::VM(const std::vector<Code> &codes, const std::string &filename, bool singleF
 }
 
 VM::~VM() {
+  for (auto &code : codes_) {
+    if (code.cachedPlainMethodClosure != nullptr) {
+      static_cast<CallableExt *>(code.cachedPlainMethodClosure)->release();
+      code.cachedPlainMethodClosure = nullptr;
+    }
+  }
   jitTraceCache_.ForEach([](const uint64_t &key, jit::Trace *&trace) { delete trace; });
   jitTraceCache_.Clear();
   delete jitRecorder_;
@@ -6180,6 +6186,32 @@ void VM::InstDefineFunc(ssize_t offset) {
   const auto &func = codes()[offset];
   LOG_OUT << "offset: " << offset << ", function: " << func.name;
   Slot funcSlot;
+
+  // Fast path: methods/functions with no free variables and no upvalues can be
+  // shared across all calls. Cache the CallableExt on the method Code so class
+  // instantiation does not re-allocate one per instance (hot path: class_instantiate
+  // creates Init/GetX/GetY closures for every object otherwise).
+  const bool cacheable = func.freeVarNames.empty();
+  if (cacheable) {
+    Code &funcCodeMut = const_cast<Code &>(func);
+    auto *cached = static_cast<CallableExt *>(funcCodeMut.cachedPlainMethodClosure);
+    if (cached != nullptr && cached->module == frame_->moduleObject) {
+      cached->retain();
+      funcSlot = Slot::Function(cached);
+      CurrentStack().EmplaceBack(std::move(funcSlot));
+      return;
+    }
+    auto *callable = new CallableExt();
+    callable->codeIndex = offset;
+    callable->module = frame_->moduleObject;
+    callable->upvalues = nullptr;
+    funcCodeMut.cachedPlainMethodClosure = callable;
+    callable->retain();  // one ref for the cache, one for the pushed slot
+    funcSlot = Slot::Function(callable);
+    CurrentStack().EmplaceBack(std::move(funcSlot));
+    return;
+  }
+
   funcSlot = Slot::Function(new CallableExt());
   funcSlot.GetCallable()->codeIndex = offset;
   funcSlot.GetCallable()->module = frame_->moduleObject;

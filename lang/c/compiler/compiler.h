@@ -191,6 +191,11 @@ struct Code {
   // Parallel to constants[]; null for non-string constants. Enables GcString pointer
   // comparison in CompareLocalConstJumpFalse hot path, avoiding strcmp entirely.
   std::vector<const void *> constInternedGcStrings;
+  // Cached closure for methods with NO free variables (created in InstDefineFunc).
+  // Type-erased to avoid including vm.h in compiler.h; cast to vm::CallableExt* in vm.cc.
+  // Shared across all instances of the defining class, so the refcount stays >= 1 for
+  // the VM's lifetime. Released once in VM::~VM. Lazy-populated on first InstDefineFunc.
+  void *cachedPlainMethodClosure = nullptr;
 };
 typedef Code *CodePtr;
 
