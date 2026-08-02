@@ -5240,14 +5240,14 @@ void VM::InstCallIntrin(ssize_t offset) {
     }
     case intrinsic::IntrinsicType_fstr: {
       // f-string intrinsic: concatenate all args into result string
-      std::stringstream ss;
+      std::string result;
       if (argsSize > 0) {
         auto argStartIndex = CurrentStack().Size() - argsSize;
         for (size_t i = 0; i < argsSize; ++i) {
-          ss << ToString(CurrentStack()[argStartIndex + i]);
+          result += ToString(CurrentStack()[argStartIndex + i]);
         }
       }
-      resultSlot = Slot::InternedString(stringPool_.Intern(ss.str()));
+      resultSlot = Slot::InternedString(stringPool_.Intern(result));
       break;
     }
     case intrinsic::IntrinsicType_list: {

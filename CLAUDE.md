@@ -705,7 +705,7 @@ The benchmark script supports **combinable flags** that independently control wh
 | datastruct/set_member | 29 | 1636 | 56.41x |
 | exception/throw_propagate | 3 | 665 | 221.66x |
 | exception/try_catch_hot | 5 | 448 | 89.60x |
-| format/fstr_interpolate | 21 | 481 | 22.90x |
+| format/fstr_interpolate | 20 | 374 | 18.70x |
 | func/closure_capture | 4 | 637 | 159.25x |
 | func/default_args | 3 | 321 | 107.00x |
 | func/kw_args | 4 | 317 | 79.25x |
