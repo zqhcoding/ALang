@@ -698,7 +698,7 @@ The benchmark script supports **combinable flags** that independently control wh
 | builtin/conv_int_str | 70 | 276 | 3.94x |
 | builtin/len_attr | 3 | 262 | 87.33x |
 | builtin/range_iter | 3 | 63 | 21.00x |
-| builtin/type_call | 3 | 646 | 215.33x |
+| builtin/type_call | 3 | 455 | 151.66x |
 | datastruct/dict_get_set | 311 | 3974 | 12.77x |
 | datastruct/list_append_pop | 12 | 3426 | 285.50x |
 | datastruct/list_index | 4 | 144 | 36.00x |

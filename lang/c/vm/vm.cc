@@ -4108,9 +4108,20 @@ void VM::InstLoadConst(ssize_t offset) {
       slot = Slot::Float(cons.value.float_);
       break;
     case ConstType_str:
-    case ConstType_fstr:
-      slot = Slot::InternedString(stringPool_.Intern(cons.value.str));
+    case ConstType_fstr: {
+      // Reuse the pre-interned GcString for this constant (filled by
+      // PreInternCodeStringConstants) to avoid a hash lookup per LoadConst.
+      const auto &code = codes_[frame_->code];
+      GcString *gs = (static_cast<size_t>(offset) < code.constInternedGcStrings.size())
+                       ? const_cast<GcString *>(static_cast<const GcString *>(
+                           code.constInternedGcStrings[static_cast<size_t>(offset)]))
+                       : nullptr;
+      if (gs == nullptr) {
+        gs = stringPool_.Intern(cons.value.str);
+      }
+      slot = Slot::InternedString(gs);
       break;
+    }
     default:
       throw RuntimeError("error: unexpected constant type " + std::to_string(cons.type), GetCurrentFileName(),
                          GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
@@ -5547,71 +5558,71 @@ void VM::InstCallIntrin(ssize_t offset) {
       const auto &arg = CurrentStack()[CurrentStack().Size() - argsSize];
       switch (arg.Type()) {
         case SlotBool:
-          resultSlot = Slot::MakeTypeType(stringPool_.Intern("bool"));
+          resultSlot = Slot::MakeTypeType(SlotTypeName(SlotBool));
           break;
         case SlotInt:
-          resultSlot = Slot::MakeTypeType(stringPool_.Intern("int"));
+          resultSlot = Slot::MakeTypeType(SlotTypeName(SlotInt));
           break;
         case SlotFloat:
-          resultSlot = Slot::MakeTypeType(stringPool_.Intern("float"));
+          resultSlot = Slot::MakeTypeType(SlotTypeName(SlotFloat));
           break;
         case SlotString:
-          resultSlot = Slot::MakeTypeType(stringPool_.Intern("str"));
+          resultSlot = Slot::MakeTypeType(SlotTypeName(SlotString));
           break;
         case SlotFunction:
-          resultSlot = Slot::MakeTypeType(stringPool_.Intern("function"));
+          resultSlot = Slot::MakeTypeType(SlotTypeName(SlotFunction));
           break;
         case SlotGraph:
-          resultSlot = Slot::MakeTypeType(stringPool_.Intern("graph"));
+          resultSlot = Slot::MakeTypeType(SlotTypeName(SlotGraph));
           break;
         case SlotClass:
-          resultSlot = Slot::MakeTypeType(stringPool_.Intern("class"));
+          resultSlot = Slot::MakeTypeType(SlotTypeName(SlotClass));
           break;
         case SlotModule:
-          resultSlot = Slot::MakeTypeType(stringPool_.Intern("module"));
+          resultSlot = Slot::MakeTypeType(SlotTypeName(SlotModule));
           break;
         case SlotObject: {
           Object *obj = static_cast<Object *>(arg.GetPtr());
           if (obj->arrayData) {
-            resultSlot = Slot::MakeTypeType(stringPool_.Intern("list"));
+            resultSlot = Slot::MakeTypeType(CachedTypeName("list"));
           } else if (obj->setData) {
-            resultSlot = Slot::MakeTypeType(stringPool_.Intern("set"));
+            resultSlot = Slot::MakeTypeType(CachedTypeName("set"));
           } else if (obj->dictData) {
-            resultSlot = Slot::MakeTypeType(stringPool_.Intern("dict"));
+            resultSlot = Slot::MakeTypeType(CachedTypeName("dict"));
           } else if (obj->classCodeIndex > 0 && obj->classCodeIndex < codes_.size() &&
                      codes_[obj->classCodeIndex].type == CodeClass) {
-            resultSlot = Slot::MakeTypeType(stringPool_.Intern("class"));
+            resultSlot = Slot::MakeTypeType(SlotTypeName(SlotClass));
           } else if (obj->classCodeIndex > 0 && obj->classCodeIndex < codes_.size() &&
                      codes_[obj->classCodeIndex].type == CodeModule) {
-            resultSlot = Slot::MakeTypeType(stringPool_.Intern("module"));
+            resultSlot = Slot::MakeTypeType(SlotTypeName(SlotModule));
           } else {
-            resultSlot = Slot::MakeTypeType(stringPool_.Intern("object"));
+            resultSlot = Slot::MakeTypeType(CachedTypeName("object"));
           }
           break;
         }
         case SlotVoid:
-          resultSlot = Slot::MakeTypeType(stringPool_.Intern("void"));
+          resultSlot = Slot::MakeTypeType(SlotTypeName(SlotVoid));
           break;
         case SlotTensor:
-          resultSlot = Slot::MakeTypeType(stringPool_.Intern("tensor"));
+          resultSlot = Slot::MakeTypeType(SlotTypeName(SlotTensor));
           break;
         case SlotOps:
-          resultSlot = Slot::MakeTypeType(stringPool_.Intern("ops"));
+          resultSlot = Slot::MakeTypeType(SlotTypeName(SlotOps));
           break;
         case SlotIntrinsic:
-          resultSlot = Slot::MakeTypeType(stringPool_.Intern("intrinsic"));
+          resultSlot = Slot::MakeTypeType(SlotTypeName(SlotIntrinsic));
           break;
         case SlotTypeType:
-          resultSlot = Slot::MakeTypeType(stringPool_.Intern("type"));
+          resultSlot = Slot::MakeTypeType(SlotTypeName(SlotTypeType));
           break;
         case SlotException:
-          resultSlot = Slot::MakeTypeType(stringPool_.Intern("exception"));
+          resultSlot = Slot::MakeTypeType(SlotTypeName(SlotException));
           break;
         case SlotCoro:
-          resultSlot = Slot::MakeTypeType(stringPool_.Intern("coro"));
+          resultSlot = Slot::MakeTypeType(SlotTypeName(SlotCoro));
           break;
         default:
-          resultSlot = Slot::MakeTypeType(stringPool_.Intern("unknown"));
+          resultSlot = Slot::MakeTypeType(CachedTypeName("unknown"));
           break;
       }
       break;
@@ -6620,6 +6631,28 @@ void VM::PreInternCodeStringConstants(Code &code) {
       code.constInternedGcStrings.push_back(nullptr);
     }
   }
+}
+
+GcString *VM::CachedTypeName(const char *name) {
+  auto it = typeNameCache_.find(name);
+  if (it != typeNameCache_.end()) {
+    return it->second;
+  }
+  GcString *gs = stringPool_.Intern(name);
+  typeNameCache_[name] = gs;
+  return gs;
+}
+
+GcString *VM::SlotTypeName(SlotType t) {
+  if (slotTypeNameCache_[t] == nullptr) {
+    static const char *const names[] = {
+      "invalid",   "function", "graph", "class", "module", "object", "bool",   "int",    "float",
+      "str",       "ptr",      "tensor", "void", "ops",    "intrinsic", "type", "coro",  "native_func",
+      "exception", "native_class",
+    };
+    slotTypeNameCache_[t] = stringPool_.Intern(names[t]);
+  }
+  return slotTypeNameCache_[t];
 }
 
 void VM::InitNameInternIds() {

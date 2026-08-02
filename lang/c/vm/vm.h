@@ -2065,6 +2065,15 @@ class VM {
   // Lazy-initialized via CachedMethodName(). Each entry is the interned char* for
   // a well-known built-in method name, enabling O(1) method dispatch.
   mutable const char *methodNameCache_[8]{nullptr};
+  // Interned type-name strings for the type() intrinsic, keyed by literal pointer
+  // (binary address, stable). Avoids rebuilding a temporary std::string + hash +
+  // memcmp on every type() call. Non-literal pointers must not be passed.
+  std::unordered_map<const char *, GcString *> typeNameCache_;
+  GcString *CachedTypeName(const char *name);
+  // O(1) interned type-name lookup indexed by SlotType (excluding SlotObject
+  // subtypes list/set/dict which are resolved via CachedTypeName). Filled lazily.
+  GcString *slotTypeNameCache_[SlotEnd]{nullptr};
+  GcString *SlotTypeName(SlotType t);
   uint32_t lenNameId_{0};
   uint32_t nameAttrId_{0};
   uint32_t resultAttrId_{0};
