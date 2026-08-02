@@ -689,63 +689,63 @@ The benchmark script supports **combinable flags** that independently control wh
 ### Machine 2: Intel Core i7-8565U (deepin)
 
 **Environment:** Intel Core i7-8565U (4C/8T, 1.80GHz, max 4.60GHz), 15Gi RAM, Linux, Kernel 6.6.84-amd64-desktop-hwe
-**Date:** 2026-08-01 | **Binary:** output/bin/al
+**Date:** 2026-08-02 | **Binary:** output/bin/al
 
 | Benchmark | C(ms) | AL(ms) | AL/C |
 |-----------|-------|--------|------|
-| arithmetic/heavy | 4 | 71 | 17.75x |
-| arithmetic/loop | 3 | 12 | 4.00x |
-| builtin/conv_int_str | 84 | 318 | 3.78x |
-| builtin/len_attr | 3 | 285 | 95.00x |
-| builtin/range_iter | 3 | 73 | 24.33x |
-| builtin/type_call | 3 | 738 | 246.00x |
-| datastruct/dict_get_set | 370 | 3625 | 9.79x |
-| datastruct/list_append_pop | 11 | 3419 | 310.81x |
+| arithmetic/heavy | 5 | 89 | 17.80x |
+| arithmetic/loop | 3 | 11 | 3.66x |
+| builtin/conv_int_str | 70 | 276 | 3.94x |
+| builtin/len_attr | 3 | 262 | 87.33x |
+| builtin/range_iter | 3 | 63 | 21.00x |
+| builtin/type_call | 3 | 646 | 215.33x |
+| datastruct/dict_get_set | 311 | 3974 | 12.77x |
+| datastruct/list_append_pop | 12 | 3426 | 285.50x |
 | datastruct/list_index | 4 | 144 | 36.00x |
-| datastruct/set_member | 27 | 1554 | 57.55x |
-| exception/throw_propagate | 3 | 641 | 213.66x |
-| exception/try_catch_hot | 5 | 433 | 86.60x |
-| format/fstr_interpolate | 20 | 427 | 21.35x |
-| func/closure_capture | 4 | 628 | 157.00x |
-| func/default_args | 3 | 266 | 88.66x |
-| func/kw_args | 3 | 322 | 107.33x |
-| func/recursive_local | 13 | 1742 | 134.00x |
-| gc/gc_pause | 3 | 238 | 79.33x |
-| gc/gc_throughput | 4 | 587 | 146.75x |
-| loop/for_array_sum | 4 | 345 | 86.25x |
+| datastruct/set_member | 29 | 1636 | 56.41x |
+| exception/throw_propagate | 3 | 665 | 221.66x |
+| exception/try_catch_hot | 5 | 448 | 89.60x |
+| format/fstr_interpolate | 21 | 481 | 22.90x |
+| func/closure_capture | 4 | 637 | 159.25x |
+| func/default_args | 3 | 321 | 107.00x |
+| func/kw_args | 4 | 317 | 79.25x |
+| func/recursive_local | 12 | 1707 | 142.25x |
+| gc/gc_pause | 3 | 239 | 79.66x |
+| gc/gc_throughput | 3 | 608 | 202.66x |
+| loop/for_array_sum | 4 | 357 | 89.25x |
 | loop/for_range_n | 3 | 5 | 1.66x |
-| loop/while_simple | 3 | 302 | 100.66x |
+| loop/while_simple | 3 | 18 | 6.00x |
 | micro/binop_float | 5 | 15 | 3.00x |
-| micro/binop_int | 6 | 400 | 66.66x |
-| micro/cmp_jump | 4 | 227 | 56.75x |
-| micro/len_call | 3 | 209 | 69.66x |
-| micro/local_load_store | 4 | 23 | 5.75x |
-| micro/str_subscript | 8 | 228 | 28.50x |
-| micro/str_truth | 3 | 110 | 36.66x |
-| module/import_cache_hit | 3 | 972 | 324.00x |
-| oop/class_instantiate | 3 | 440 | 146.66x |
+| micro/binop_int | 5 | 415 | 83.00x |
+| micro/cmp_jump | 5 | 251 | 50.20x |
+| micro/len_call | 3 | 231 | 77.00x |
+| micro/local_load_store | 4 | 21 | 5.25x |
+| micro/str_subscript | 6 | 258 | 43.00x |
+| micro/str_truth | 3 | 116 | 38.66x |
+| module/import_cache_hit | 3 | 993 | 331.00x |
+| oop/class_instantiate | 3 | 436 | 145.33x |
 | oop/inherit_call | 3 | 12 | 4.00x |
 | oop/method_dispatch | 3 | 52 | 17.33x |
 | oop/mro_call | 3 | 13 | 4.33x |
-| recursion/deep | 5 | 235 | 47.00x |
+| recursion/deep | 5 | 227 | 45.40x |
 | recursion/fibonacci | 7 | 11 | 1.57x |
-| recursion/mutual | 3 | 68 | 22.66x |
-| slice/multi_assign | 3 | 877 | 292.33x |
-| slice/slice_copy | 3 | 1010 | 336.66x |
-| slice/slice_step | 21 | 438 | 20.85x |
-| string/char_at | 30 | 3863 | 128.76x |
+| recursion/mutual | 3 | 66 | 22.00x |
+| slice/multi_assign | 3 | 880 | 293.33x |
+| slice/slice_copy | 4 | 1045 | 261.25x |
+| slice/slice_step | 21 | 450 | 21.42x |
+| string/char_at | 34 | 4066 | 119.58x |
 | string/concat | 3 | 8 | 2.66x |
 | string/find | 3 | 8 | 2.66x |
 | string/repeat | 3 | 5 | 1.66x |
-| string/replace | 4 | 8 | 2.00x |
-| string/reverse | 4 | 7 | 1.75x |
-| string/slice | 4 | 6 | 1.50x |
-| string/split | 4 | 9 | 2.25x |
-| string/starts_ends | 4 | 879 | 219.75x |
-| string/trim_count | 50 | 1130 | 22.60x |
+| string/replace | 4 | 7 | 1.75x |
+| string/reverse | 3 | 6 | 2.00x |
+| string/slice | 3 | 5 | 1.66x |
+| string/split | 3 | 7 | 2.33x |
+| string/starts_ends | 3 | 722 | 240.66x |
+| string/trim_count | 45 | 956 | 21.24x |
 | string/upper | 3 | 8 | 2.66x |
-| type_annot/annot_check | 3 | 329 | 109.66x |
-| type_annot/parametric_type | 3 | 2036 | 678.66x |
+| type_annot/annot_check | 3 | 290 | 96.66x |
+| type_annot/parametric_type | 3 | 2051 | 683.66x |
 
 ---
 
