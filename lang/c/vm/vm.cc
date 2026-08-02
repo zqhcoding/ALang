@@ -5239,12 +5239,19 @@ void VM::InstCallIntrin(ssize_t offset) {
       break;
     }
     case intrinsic::IntrinsicType_fstr: {
-      // f-string intrinsic: concatenate all args into result string
+      // f-string intrinsic: concatenate all args into result string.
+      // Use direct AppendSlotStr to avoid the stringstream that ToString()
+      // constructs internally on every arg.
       std::string result;
       if (argsSize > 0) {
         auto argStartIndex = CurrentStack().Size() - argsSize;
+        size_t reserveLen = 0;
         for (size_t i = 0; i < argsSize; ++i) {
-          result += ToString(CurrentStack()[argStartIndex + i]);
+          reserveLen += GetSlotStrLen(CurrentStack()[argStartIndex + i]);
+        }
+        result.reserve(reserveLen);
+        for (size_t i = 0; i < argsSize; ++i) {
+          AppendSlotStr(CurrentStack()[argStartIndex + i], result);
         }
       }
       resultSlot = Slot::InternedString(stringPool_.Intern(result));
