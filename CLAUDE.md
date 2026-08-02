@@ -700,7 +700,7 @@ The benchmark script supports **combinable flags** that independently control wh
 | builtin/range_iter | 3 | 63 | 21.00x |
 | builtin/type_call | 3 | 455 | 151.66x |
 | datastruct/dict_get_set | 311 | 3974 | 12.77x |
-| datastruct/list_append_pop | 12 | 3426 | 285.50x |
+| datastruct/list_append_pop | 12 | 2982 | 248.50x |
 | datastruct/list_index | 4 | 144 | 36.00x |
 | datastruct/set_member | 29 | 1636 | 56.41x |
 | exception/throw_propagate | 3 | 665 | 221.66x |

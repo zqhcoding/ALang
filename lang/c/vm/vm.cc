@@ -9138,7 +9138,59 @@ void VM::InstLoadLocalCallMethodImm(ssize_t offset) {
     Object *obj = static_cast<Object *>(objSlot.GetPtr());
 
     // Built-in container method dispatch (same fast paths as InstCallMethodImm)
-    if (obj->arrayData != nullptr || obj->dictData != nullptr || obj->setData != nullptr || obj->waitData != nullptr) {
+    if (obj->arrayData != nullptr) {
+      const char *methodStr = codes_[frame_->code].constants[methodNameIdx].value.str;
+      // Fused append: args already on stack; objSlot stays in LocalVars.
+      // Push the arr result back onto the stack (caller consumes it).
+      if (methodStr != nullptr && argsSize >= 1 && methodStr == CachedMethodName(0)) {
+        Slot &arg = CurrentStack().Back();
+        if (obj->arrayData->intMode) {
+          if (arg.IsInt()) {
+            obj->arrayData->intElements.push_back(arg.GetInt());
+          } else {
+            obj->arrayData->FlushIntElements();
+            obj->arrayData->elements.push_back(arg);
+          }
+        } else {
+          obj->arrayData->elements.push_back(arg);
+        }
+        CurrentStack().PopBack();  // pop arg
+        CurrentStack().EmplaceBack(Slot(objSlot));
+        return;
+      }
+      // Fused pop: result replaces obj on the stack, no obj copy needed.
+      if (methodStr != nullptr && argsSize == 0 && methodStr == CachedMethodName(1)) {
+        auto *arr = obj->arrayData;
+        if (arr->intMode) {
+          if (arr->intElements.empty()) {
+            throw RuntimeError("error: arr.pop() on empty array", GetCurrentFileName(), GetCurrentLineno(),
+                               GetCurrentColStart(), GetCurrentColLen());
+          }
+          int64_t val = arr->intElements.back();
+          arr->intElements.pop_back();
+          CurrentStack().EmplaceBack(Slot::Int(val));
+          return;
+        }
+        if (arr->elements.empty()) {
+          throw RuntimeError("error: arr.pop() on empty array", GetCurrentFileName(), GetCurrentLineno(),
+                             GetCurrentColStart(), GetCurrentColLen());
+        }
+        Slot result = std::move(arr->elements.back());
+        arr->elements.pop_back();
+        CurrentStack().EmplaceBack(std::move(result));
+        return;
+      }
+      if (obj->dictData != nullptr || obj->setData != nullptr || obj->waitData != nullptr) {
+        CurrentStack().Insert(CurrentStack().end() - static_cast<ssize_t>(argsSize), Slot(objSlot));
+        InstCallMethodImm(static_cast<ssize_t>((argsSize << 24) | methodNameIdx));
+        return;
+      }
+      // Fall through to class-method dispatch below for non-append/pop array methods.
+      CurrentStack().Insert(CurrentStack().end() - static_cast<ssize_t>(argsSize), Slot(objSlot));
+      InstCallMethodImm(static_cast<ssize_t>((argsSize << 24) | methodNameIdx));
+      return;
+    }
+    if (obj->dictData != nullptr || obj->setData != nullptr || obj->waitData != nullptr) {
       CurrentStack().Insert(CurrentStack().end() - static_cast<ssize_t>(argsSize), Slot(objSlot));
       InstCallMethodImm(static_cast<ssize_t>((argsSize << 24) | methodNameIdx));
       return;
