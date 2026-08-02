@@ -1058,8 +1058,10 @@ static ssize_t AdjustToCharBoundary(const std::string &str, ssize_t end) {
 
 // Handle string method dispatch
 Slot VM::HandleStringMethod(GcString *gs, const std::string &method, const SlotArgsView &args) {
-  const char *str = gs ? gs->data.c_str() : nullptr;
-  const std::string strVal(str ? str : "");
+  // Avoid per-call std::string copy (hot in starts_ends/trim_count benchmarks):
+  // operate directly on the GcString's storage via a const reference.
+  static const std::string kEmpty;
+  const std::string &strVal = gs ? gs->data : kEmpty;
   Slot result;
 
   if (method == "upper") {
@@ -1131,7 +1133,6 @@ Slot VM::HandleStringMethod(GcString *gs, const std::string &method, const SlotA
                          GetCurrentColStart(), GetCurrentColLen());
     }
     const std::string &prefix = args[0].GetString()->c_str();
-    result = Slot::Bool((strVal.size() >= prefix.size()) && (strVal.compare(0, prefix.size(), prefix) == 0));
     result = Slot::Bool((strVal.size() >= prefix.size()) && (strVal.compare(0, prefix.size(), prefix) == 0));
   } else if (method == "startswith") {
     throw RuntimeError("error: 'startswith' is incorrect, use 'startsWith'", GetCurrentFileName(), GetCurrentLineno(),
