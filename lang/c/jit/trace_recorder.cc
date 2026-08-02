@@ -573,7 +573,10 @@ bool TraceRecorder::TryInlineMethod(const compiler::Code &calleeCode, size_t cal
       case Inst_BinaryAdd:
       case Inst_BinarySub:
       case Inst_BinaryMul:
-      case Inst_BinaryDiv: {
+      case Inst_BinaryDiv:
+      case Inst_BinaryAddInt:
+      case Inst_BinarySubInt:
+      case Inst_BinaryMulInt: {
         if (calleeStack.size() < 2) {
           return false;
         }
@@ -646,7 +649,9 @@ bool TraceRecorder::TryInlineMethod(const compiler::Code &calleeCode, size_t cal
       case Inst_BinaryAddConst:
       case Inst_BinarySubConst:
       case Inst_BinaryMulConst:
-      case Inst_BinaryDivConst: {
+      case Inst_BinaryDivConst:
+      case Inst_BinaryMulConstInt:
+      case Inst_BinaryDivConstInt: {
         uint32_t constIndex = static_cast<uint32_t>(offset);
         if (constIndex >= calleeCode.constants.size()) {
           return false;
@@ -819,7 +824,8 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
       return true;
     }
 
-    case Inst_BinaryAdd: {
+    case Inst_BinaryAdd:
+    case Inst_BinaryAddInt: {
       if (stackRefMap_.size() < 2) {
         Abort();
         return false;
@@ -858,7 +864,8 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
       return true;
     }
 
-    case Inst_BinarySub: {
+    case Inst_BinarySub:
+    case Inst_BinarySubInt: {
       if (stackRefMap_.size() < 2) {
         Abort();
         return false;
@@ -897,7 +904,8 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
       return true;
     }
 
-    case Inst_BinaryMul: {
+    case Inst_BinaryMul:
+    case Inst_BinaryMulInt: {
       if (stackRefMap_.size() < 2) {
         Abort();
         return false;
@@ -975,7 +983,8 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
       return true;
     }
 
-    case Inst_BinaryMod: {
+    case Inst_BinaryMod:
+    case Inst_BinaryModInt: {
       if (stackRefMap_.size() < 2) {
         Abort();
         return false;
@@ -1110,7 +1119,8 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
       return true;
     }
 
-    case Inst_BinaryMulConst: {
+    case Inst_BinaryMulConst:
+    case Inst_BinaryMulConstInt: {
       uint32_t constIndex = static_cast<uint32_t>(offset);
       if (constIndex >= code.constants.size()) {
         Abort();
@@ -1158,7 +1168,8 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
       return true;
     }
 
-    case Inst_BinaryDivConst: {
+    case Inst_BinaryDivConst:
+    case Inst_BinaryDivConstInt: {
       uint32_t constIndex = static_cast<uint32_t>(offset);
       if (constIndex >= code.constants.size()) {
         Abort();
