@@ -1054,8 +1054,12 @@ void TraceCompiler::CompileCallMethodRuntime(const IrNode &node, IrRef result) {
   emitter_.EmitPushReg(X86Emitter::R10);
   emitter_.EmitPushReg(X86Emitter::R11);
 
-  // Allocate stack space for status int32_t
-  emitter_.EmitSubRegImm32(X86Emitter::RSP, 8);
+  // Reserve 32-byte Win64 shadow space plus an 8-byte status/result slot above
+  // it at [rsp+0x20]. The status slot must NOT live inside the shadow space:
+  // MSVC helpers save callee-saved regs into their home cells ([rsp+8..]),
+  // which would alias a slot at [rsp] and corrupt it (see rbx corruption in
+  // JitLoadGlobal/JitNewObject).
+  emitter_.EmitSubRegImm32(X86Emitter::RSP, 0x28);
 
   // JitCallMethodRuntime(objPtr, methodNameId, argCount, argValuesPtr, status)
   // Linux: RDI=objPtr, RSI=methodNameId, RDX=argCount, RCX=argValuesPtr, R8=status
@@ -1064,15 +1068,15 @@ void TraceCompiler::CompileCallMethodRuntime(const IrNode &node, IrRef result) {
   emitter_.EmitMovRegImm64(X86Emitter::RSI, static_cast<uint64_t>(node.constIntVal));
   emitter_.EmitMovRegImm32(X86Emitter::RDX, node.localIndex);
   emitter_.EmitMovRegImm64(X86Emitter::RCX, 0);                    // argValuesPtr = null (no args for now)
-  emitter_.EmitLeaRegRegImm8(X86Emitter::R8, X86Emitter::RSP, 0);  // status = &stack_slot
+  emitter_.EmitLeaRegRegImm8(X86Emitter::R8, X86Emitter::RSP, 0x20);  // status = &stack_slot (above shadow)
   emitter_.EmitMovRegImm64(X86Emitter::RAX, reinterpret_cast<uint64_t>(JitCallMethodRuntime));
   emitter_.EmitCallReg(X86Emitter::RAX);
 
   // Save return value (raw Slot data_ in RAX) to stack slot
-  emitter_.EmitMovMemReg(X86Emitter::RSP, 0, X86Emitter::RAX);
+  emitter_.EmitMovMemReg(X86Emitter::RSP, 0x20, X86Emitter::RAX);
 
   // Restore stack
-  emitter_.EmitAddRegImm32(X86Emitter::RSP, 8);
+  emitter_.EmitAddRegImm32(X86Emitter::RSP, 0x28);
   emitter_.EmitPopReg(X86Emitter::R11);
   emitter_.EmitPopReg(X86Emitter::R10);
   emitter_.EmitPopReg(X86Emitter::R9);
@@ -1099,18 +1103,18 @@ void TraceCompiler::CompileLoadGlobal(const IrNode &node, IrRef result) {
   emitter_.EmitPushReg(X86Emitter::R10);
   emitter_.EmitPushReg(X86Emitter::R11);
 
-  emitter_.EmitSubRegImm32(X86Emitter::RSP, 8);
+  emitter_.EmitSubRegImm32(X86Emitter::RSP, 0x28);
 #ifdef _WIN32
   emitter_.EmitMovRegImm64(X86Emitter::RCX, node.constIntVal);
-  emitter_.EmitLeaRegRegImm8(X86Emitter::RDX, X86Emitter::RSP, 0);
+  emitter_.EmitLeaRegRegImm8(X86Emitter::RDX, X86Emitter::RSP, 0x20);
 #else
   emitter_.EmitMovRegImm64(X86Emitter::RDI, node.constIntVal);
-  emitter_.EmitLeaRegRegImm8(X86Emitter::RSI, X86Emitter::RSP, 0);
+  emitter_.EmitLeaRegRegImm8(X86Emitter::RSI, X86Emitter::RSP, 0x20);
 #endif
   emitter_.EmitMovRegImm64(X86Emitter::RAX, reinterpret_cast<uint64_t>(JitLoadGlobal));
   emitter_.EmitCallReg(X86Emitter::RAX);
-  emitter_.EmitMovMemReg(X86Emitter::RSP, 0, X86Emitter::RAX);
-  emitter_.EmitAddRegImm32(X86Emitter::RSP, 8);
+  emitter_.EmitMovMemReg(X86Emitter::RSP, 0x20, X86Emitter::RAX);
+  emitter_.EmitAddRegImm32(X86Emitter::RSP, 0x28);
 
   emitter_.EmitPopReg(X86Emitter::R11);
   emitter_.EmitPopReg(X86Emitter::R10);
@@ -1137,24 +1141,24 @@ void TraceCompiler::CompileNewObject(const IrNode &node, IrRef result) {
   emitter_.EmitPushReg(X86Emitter::R10);
   emitter_.EmitPushReg(X86Emitter::R11);
 
-  emitter_.EmitSubRegImm32(X86Emitter::RSP, 8);
+  emitter_.EmitSubRegImm32(X86Emitter::RSP, 0x28);
 #ifdef _WIN32
   X86Emitter::Reg classReg = GetGpReg(node.operandA);
   emitter_.EmitMovRegReg(X86Emitter::RCX, classReg);
   emitter_.EmitMovRegImm32(X86Emitter::RDX, node.constIntVal);
   emitter_.EmitMovRegImm64(X86Emitter::R8, 0);
-  emitter_.EmitLeaRegRegImm8(X86Emitter::R9, X86Emitter::RSP, 0);
+  emitter_.EmitLeaRegRegImm8(X86Emitter::R9, X86Emitter::RSP, 0x20);
 #else
   X86Emitter::Reg classReg = GetGpReg(node.operandA);
   emitter_.EmitMovRegReg(X86Emitter::RDI, classReg);
   emitter_.EmitMovRegImm32(X86Emitter::RSI, node.constIntVal);
   emitter_.EmitMovRegImm64(X86Emitter::RDX, 0);
-  emitter_.EmitLeaRegRegImm8(X86Emitter::RCX, X86Emitter::RSP, 0);
+  emitter_.EmitLeaRegRegImm8(X86Emitter::RCX, X86Emitter::RSP, 0x20);
 #endif
   emitter_.EmitMovRegImm64(X86Emitter::RAX, reinterpret_cast<uint64_t>(JitNewObject));
   emitter_.EmitCallReg(X86Emitter::RAX);
-  emitter_.EmitMovMemReg(X86Emitter::RSP, 0, X86Emitter::RAX);
-  emitter_.EmitAddRegImm32(X86Emitter::RSP, 8);
+  emitter_.EmitMovMemReg(X86Emitter::RSP, 0x20, X86Emitter::RAX);
+  emitter_.EmitAddRegImm32(X86Emitter::RSP, 0x28);
 
   emitter_.EmitPopReg(X86Emitter::R11);
   emitter_.EmitPopReg(X86Emitter::R10);
@@ -1307,18 +1311,17 @@ void TraceCompiler::CompileLoadAttr(const IrNode &node, IrRef result) {
     emitter_.EmitPushReg(X86Emitter::R9);
     emitter_.EmitPushReg(X86Emitter::R10);
     emitter_.EmitPushReg(X86Emitter::R11);
-    emitter_.EmitSubRegImm32(X86Emitter::RSP, 8);
 #ifdef _WIN32
-    emitter_.EmitSubRegImm32(X86Emitter::RSP, 32);
+    emitter_.EmitSubRegImm32(X86Emitter::RSP, 0x28);
     emitter_.EmitMovRegReg(X86Emitter::RCX, objReg);
     emitter_.EmitMovRegImm64(X86Emitter::RDX, static_cast<uint64_t>(flatIdx));
-    emitter_.EmitLeaRegRegImm8(X86Emitter::R8, X86Emitter::RSP, 0);
+    emitter_.EmitLeaRegRegImm8(X86Emitter::R8, X86Emitter::RSP, 0x20);
     emitter_.EmitMovRegImm64(X86Emitter::RAX, reinterpret_cast<uint64_t>(JitLoadAttrInt));
     emitter_.EmitCallReg(X86Emitter::RAX);
-    emitter_.EmitAddRegImm32(X86Emitter::RSP, 32);
-    emitter_.EmitMovMemReg(X86Emitter::RSP, 0, X86Emitter::RAX);
-    emitter_.EmitAddRegImm32(X86Emitter::RSP, 8);
+    emitter_.EmitMovMemReg(X86Emitter::RSP, 0x20, X86Emitter::RAX);
+    emitter_.EmitAddRegImm32(X86Emitter::RSP, 0x28);
 #else
+    emitter_.EmitSubRegImm32(X86Emitter::RSP, 8);
     emitter_.EmitMovRegReg(X86Emitter::RDI, objReg);
     emitter_.EmitMovRegImm64(X86Emitter::RSI, static_cast<uint64_t>(flatIdx));
     emitter_.EmitLeaRegRegImm8(X86Emitter::RDX, X86Emitter::RSP, 0);
@@ -1356,25 +1359,54 @@ void TraceCompiler::CompileStoreAttr(const IrNode &node) {
   emitter_.EmitPushReg(X86Emitter::R10);
   emitter_.EmitPushReg(X86Emitter::R11);
 
+  // Offset (relative to RSP after `sub rsp, subBytes`) of the stack slot holding
+  // the register's value pushed above. The 9-register push sequence spills every
+  // caller-saved register; reading the value operand from its slot makes the stub
+  // immune to register/argument-register aliasing (e.g. valReg == RCX being
+  // clobbered by `mov rcx, objReg` before the value is read).
+  auto pushedGpSlotOffset = [](X86Emitter::Reg reg, int32_t subBytes) -> int32_t {
+    switch (reg) {
+      case X86Emitter::R11: return subBytes + 0x00;
+      case X86Emitter::R10: return subBytes + 0x08;
+      case X86Emitter::R9: return subBytes + 0x10;
+      case X86Emitter::R8: return subBytes + 0x18;
+      case X86Emitter::RDI: return subBytes + 0x20;
+      case X86Emitter::RSI: return subBytes + 0x28;
+      case X86Emitter::RDX: return subBytes + 0x30;
+      case X86Emitter::RCX: return subBytes + 0x38;
+      case X86Emitter::RAX: return subBytes + 0x40;
+      default: abort();
+    }
+  };
+
   if (node.operandB.type == IR_INT) {
     // Int store: value in GP register
     X86Emitter::Reg valReg = GetGpReg(node.operandB);
+    bool valSpilled = valReg == X86Emitter::RAX || valReg == X86Emitter::RCX || valReg == X86Emitter::RDX ||
+                      valReg == X86Emitter::RSI || valReg == X86Emitter::RDI || valReg == X86Emitter::R8 ||
+                      valReg == X86Emitter::R9 || valReg == X86Emitter::R10 || valReg == X86Emitter::R11;
 #ifdef _WIN32
-    emitter_.EmitSubRegImm32(X86Emitter::RSP, 24);
-    emitter_.EmitSubRegImm32(X86Emitter::RSP, 32);
+    emitter_.EmitSubRegImm32(X86Emitter::RSP, 0x38);
     emitter_.EmitMovRegReg(X86Emitter::RCX, objReg);
     emitter_.EmitMovRegImm64(X86Emitter::RDX, static_cast<uint64_t>(flatIdx));
-    emitter_.EmitMovRegReg(X86Emitter::R8, valReg);
-    emitter_.EmitLeaRegRegImm8(X86Emitter::R9, X86Emitter::RSP, 0);
+    if (valSpilled) {
+      emitter_.EmitMovRegMem(X86Emitter::R8, X86Emitter::RSP, pushedGpSlotOffset(valReg, 0x38));
+    } else {
+      emitter_.EmitMovRegReg(X86Emitter::R8, valReg);
+    }
+    emitter_.EmitLeaRegRegImm8(X86Emitter::R9, X86Emitter::RSP, 0x20);
     emitter_.EmitMovRegImm64(X86Emitter::RAX, reinterpret_cast<uint64_t>(JitStoreAttrInt));
     emitter_.EmitCallReg(X86Emitter::RAX);
-    emitter_.EmitAddRegImm32(X86Emitter::RSP, 32);
-    emitter_.EmitAddRegImm32(X86Emitter::RSP, 24);
+    emitter_.EmitAddRegImm32(X86Emitter::RSP, 0x38);
 #else
     emitter_.EmitSubRegImm32(X86Emitter::RSP, 8);
     emitter_.EmitMovRegReg(X86Emitter::RDI, objReg);
     emitter_.EmitMovRegImm64(X86Emitter::RSI, static_cast<uint64_t>(flatIdx));
-    emitter_.EmitMovRegReg(X86Emitter::RDX, valReg);
+    if (valSpilled) {
+      emitter_.EmitMovRegMem(X86Emitter::RDX, X86Emitter::RSP, pushedGpSlotOffset(valReg, 8));
+    } else {
+      emitter_.EmitMovRegReg(X86Emitter::RDX, valReg);
+    }
     emitter_.EmitLeaRegRegImm8(X86Emitter::RCX, X86Emitter::RSP, 0);
     emitter_.EmitMovRegImm64(X86Emitter::RAX, reinterpret_cast<uint64_t>(JitStoreAttrInt));
     emitter_.EmitCallReg(X86Emitter::RAX);
@@ -1384,15 +1416,15 @@ void TraceCompiler::CompileStoreAttr(const IrNode &node) {
     // Float store: value in XMM register, pass via stack
     X86Emitter::XmmReg valXmm = GetXmmReg(node.operandB);
 #ifdef _WIN32
-    emitter_.EmitSubRegImm32(X86Emitter::RSP, 40);
+    emitter_.EmitSubRegImm32(X86Emitter::RSP, 0x38);
     EmitMovsdMemXmm(X86Emitter::RSP, 0, valXmm);
     emitter_.EmitMovRegReg(X86Emitter::RCX, objReg);
     emitter_.EmitMovRegImm64(X86Emitter::RDX, static_cast<uint64_t>(flatIdx));
     EmitMovsdXmmMem(X86Emitter::XMM2, X86Emitter::RSP, 0);
-    emitter_.EmitLeaRegRegImm8(X86Emitter::R9, X86Emitter::RSP, 8);
+    emitter_.EmitLeaRegRegImm8(X86Emitter::R9, X86Emitter::RSP, 0x20);
     emitter_.EmitMovRegImm64(X86Emitter::RAX, reinterpret_cast<uint64_t>(JitStoreAttrFloat));
     emitter_.EmitCallReg(X86Emitter::RAX);
-    emitter_.EmitAddRegImm32(X86Emitter::RSP, 40);
+    emitter_.EmitAddRegImm32(X86Emitter::RSP, 0x38);
 #else
     emitter_.EmitSubRegImm32(X86Emitter::RSP, 24);
     EmitMovsdMemXmm(X86Emitter::RSP, 0, valXmm);
