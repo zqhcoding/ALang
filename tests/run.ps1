@@ -12,6 +12,12 @@ $projectRoot = Split-Path -Parent $scriptDir
 Get-ChildItem $env:TEMP -Filter "alang_*" -ErrorAction SilentlyContinue |
     Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
 
+# Clear all test .alc caches to force recompilation with current bytecode passes.
+# Stale caches from a previous build can mask compiler changes, causing tests
+# to pass on old bytecode instead of the current one.
+Get-ChildItem -Path $scriptDir -Recurse -Directory -Filter ".alc" |
+    Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+
 # Default binary path
 if (-not $env:ALANG_BIN) {
     $env:ALANG_BIN = Join-Path $projectRoot "output\bin\alang.exe"

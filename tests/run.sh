@@ -301,6 +301,13 @@ run_test_round() {
     ROUND_PASSED=$passed_tests
 }
 
+# Clear all test .alc caches to force recompilation with current bytecode passes.
+# Stale caches from a previous build can mask compiler changes, causing tests
+# to pass on old bytecode instead of the current one. Runs once before the
+# rounds (not inside the per-test loop) so Round 2 can still load the caches
+# created by Round 1.
+find "$SCRIPT_DIR" -name ".alc" -type d -exec rm -rf {} + 2>/dev/null || true
+
 if [ "$RUN_MODE" = "double" ]; then
     # Round 1: Cache creation - compile from source and save cache files
     rm -rf "$PROJECT_ROOT/.alc"

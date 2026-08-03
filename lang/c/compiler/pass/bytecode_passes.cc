@@ -428,6 +428,20 @@ PassResult ArithAugLocalFusionPass::RunOnCode(PassContext *context, size_t codeI
         (static_cast<size_t>(localIndex) < code->varTypes.size() && code->varTypes[localIndex] == ConstType_int);
       bool constIsInt =
         (static_cast<size_t>(constIndex) < code->constants.size() && code->constants[constIndex].type == ConstType_int);
+      // If the variable's type is unknown (no type annotation), do NOT fuse.
+      // The Float variant (DecLocalFloat etc.) calls GetFloat() on an int Slot,
+      // which reads the NaN-boxed raw bits as a double -> NaN. Then NaN - x = NaN,
+      // Slot::Float(NaN) stores the same bit pattern -> kTagInt tag is preserved
+      // -> the operation is a silent no-op. Skip and let BinaryConstFusionPass
+      // handle it with runtime type dispatch.
+      bool varIsFloat =
+        (static_cast<size_t>(localIndex) < code->varTypes.size() && code->varTypes[localIndex] == ConstType_float);
+      if (!varIsInt && !varIsFloat) {
+        rewritten.emplace_back(insts[i]);
+        MarkConsumedBoundaries(&boundaryMap, i, 1, newStart, rewritten.size());
+        ++i;
+        continue;
+      }
       bool bothInt = varIsInt && constIsInt;
       Inst fusedInst;
       switch (insts[i + 2].inst) {
