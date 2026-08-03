@@ -636,8 +636,8 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
             } else {
               ssize_t _flatPoolIdx = FindStringPoolIndex(symbolPool(foundCodeIndex), targetName);
               if (_flatPoolIdx != -1) {
-                codes_[CurrentCodeIndex()].symIdxToFlatAttrIndex.Insert(
-                    static_cast<uint32_t>(attrIndex), static_cast<size_t>(_flatPoolIdx));
+                codes_[CurrentCodeIndex()].symIdxToFlatAttrIndex.Insert(static_cast<uint32_t>(attrIndex),
+                                                                        static_cast<size_t>(_flatPoolIdx));
               }
             }
           }
@@ -934,8 +934,8 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
             } else {
               ssize_t _flatPoolIdx = FindStringPoolIndex(symbolPool(_classIdx), attrName);
               if (_flatPoolIdx != -1) {
-                codes_[CurrentCodeIndex()].symIdxToFlatAttrIndex.Insert(
-                    static_cast<uint32_t>(attrIndex), static_cast<size_t>(_flatPoolIdx));
+                codes_[CurrentCodeIndex()].symIdxToFlatAttrIndex.Insert(static_cast<uint32_t>(attrIndex),
+                                                                        static_cast<size_t>(_flatPoolIdx));
               }
             }
           }
@@ -970,8 +970,8 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
               } else {
                 ssize_t _flatPoolIdx = FindStringPoolIndex(symbolPool(_classIdx), attrName);
                 if (_flatPoolIdx != -1) {
-                  codes_[CurrentCodeIndex()].symIdxToFlatAttrIndex.Insert(
-                      static_cast<uint32_t>(attrIndex), static_cast<size_t>(_flatPoolIdx));
+                  codes_[CurrentCodeIndex()].symIdxToFlatAttrIndex.Insert(static_cast<uint32_t>(attrIndex),
+                                                                          static_cast<size_t>(_flatPoolIdx));
                 }
               }
             }

@@ -171,8 +171,7 @@ class SlabAllocator {
 
   static void *AllocPage() {
 #ifdef __linux__
-    void *p = ::mmap(nullptr, kSlabPageSize, PROT_READ | PROT_WRITE,
-                     MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    void *p = ::mmap(nullptr, kSlabPageSize, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (p == MAP_FAILED) {
       throw std::bad_alloc();
     }

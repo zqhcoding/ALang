@@ -1888,8 +1888,8 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
 
     case Inst_LoadGlobal: {
       IrRef resultRef = NewRef(IR_INT);
-      AddNode(IR_LOAD_GLOBAL, IR_INT, IrRef(), IrRef(), offset, 0.0, 0, 0, 0, 0, 0, JitSlotInvalid,
-              currentPc_, startCodeIndex_);
+      AddNode(IR_LOAD_GLOBAL, IR_INT, IrRef(), IrRef(), offset, 0.0, 0, 0, 0, 0, 0, JitSlotInvalid, currentPc_,
+              startCodeIndex_);
       PushStack(resultRef);
       ++traceLength_;
       return true;

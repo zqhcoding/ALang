@@ -104,7 +104,8 @@ class GraphPassManager {
 
   bool Replace(OrderedNodes &orderedNodes, const ALTensor *oldNode, const ALTensor *newNode);
   void RemoveOrderedNodes(OrderedNodes &orderedNodes, const ALTensor *owner, size_t index, const ALTensor *node);
-  void InsertOrderedNodes(OrderedNodes &orderedNodes, const ALTensor *owner, size_t index, const ALTensor *anchor, const ALTensor *node);
+  void InsertOrderedNodes(OrderedNodes &orderedNodes, const ALTensor *owner, size_t index, const ALTensor *anchor,
+                          const ALTensor *node);
 
   std::vector<std::pair<std::string, NodePass *>> passes_;
   UserDef ud_;

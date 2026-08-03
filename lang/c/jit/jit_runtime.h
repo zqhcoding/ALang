@@ -38,8 +38,7 @@ int64_t JitCallMethodRuntime(int64_t vmPtr, int64_t objPtr, int64_t methodNameId
 
 int64_t JitLoadGlobal(int64_t symIdx, int32_t *status);
 
-int64_t JitNewObject(int64_t classSlotData, int64_t argCount,
-                     int64_t argValuesPtr, int32_t *status);
+int64_t JitNewObject(int64_t classSlotData, int64_t argCount, int64_t argValuesPtr, int32_t *status);
 
 }  // namespace jit
 }  // namespace lang

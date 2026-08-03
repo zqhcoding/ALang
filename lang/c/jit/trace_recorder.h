@@ -71,8 +71,7 @@ struct TraceRecorder {
   // On success, pushes the return value ref onto stackRefMap_.
   // On failure, leaves nodes_/stackRefMap_ untouched (caller may fall back).
   bool TryInlineMethod(const compiler::Code &calleeCode, size_t calleeCodeIndex, IrRef objRef,
-                       const std::vector<IrRef> &argRefs,
-                       const lang::vm::Slot &objSlot);
+                       const std::vector<IrRef> &argRefs, const lang::vm::Slot &objSlot);
 
   IrNode &AddNode(IrOpcode opcode, IrType resultType, IrRef a = IrRef(), IrRef b = IrRef(), ssize_t constIntVal = 0,
                   double constFloatVal = 0.0, uint32_t localIndex = 0, ssize_t runtimeFuncId = 0, uint32_t guardId = 0,

@@ -17,59 +17,57 @@ extern "C" {
 #endif
 
 // Value types (matching internal SlotType enum values for direct cast)
-#define LANG_NC_INT    2
-#define LANG_NC_FLOAT  3
-#define LANG_NC_BOOL   1
+#define LANG_NC_INT 2
+#define LANG_NC_FLOAT 3
+#define LANG_NC_BOOL 1
 #define LANG_NC_STRING 4
 #define LANG_NC_OBJECT 5
-#define LANG_NC_VOID   6
+#define LANG_NC_VOID 6
 
 typedef struct {
-    int type;
-    union {
-        int64_t intVal;
-        double floatVal;
-        int boolVal;
-        const char* strVal;
-        void* objVal;
-    } value;
+  int type;
+  union {
+    int64_t intVal;
+    double floatVal;
+    int boolVal;
+    const char *strVal;
+    void *objVal;
+  } value;
 } LangNcValue;
 
 // C factory: processes args and fills outAttrs array (one entry per declared attr).
-typedef void (*LangNcFactory)(LangNcValue* args, int argCount,
-                               LangNcValue* outAttrs, int attrCount);
+typedef void (*LangNcFactory)(LangNcValue *args, int argCount, LangNcValue *outAttrs, int attrCount);
 
 // Opaque API struct passed to LangNativeClassInit.
 typedef struct LangNcApi LangNcApi;
 struct LangNcApi {
-    int version;
+  int version;
 
-    // Register the factory for this class.
-    // Should be called exactly once from LangNativeClassInit.
-    // attrNames/attrCount describe the constructor parameter names.
-    int (*RegisterFactory)(const char* name, LangNcFactory factory,
-                           const char** attrNames, int attrCount);
+  // Register the factory for this class.
+  // Should be called exactly once from LangNativeClassInit.
+  // attrNames/attrCount describe the constructor parameter names.
+  int (*RegisterFactory)(const char *name, LangNcFactory factory, const char **attrNames, int attrCount);
 
-    // Create a new GC-managed Object. Returns opaque handle for SetAttr.
-    void* (*NewObject)();
+  // Create a new GC-managed Object. Returns opaque handle for SetAttr.
+  void *(*NewObject)();
 
-    // Set an attribute on an object.
-    void (*SetAttr)(void* obj, const char* name, LangNcValue value);
+  // Set an attribute on an object.
+  void (*SetAttr)(void *obj, const char *name, LangNcValue value);
 
-    // Wrap an Object handle as LangNcValue (type = LANG_NC_OBJECT).
-    LangNcValue (*MakeObjectResult)(void* obj);
+  // Wrap an Object handle as LangNcValue (type = LANG_NC_OBJECT).
+  LangNcValue (*MakeObjectResult)(void *obj);
 
-    // Create primitive LangNcValue values.
-    LangNcValue (*MakeInt)(int64_t val);
-    LangNcValue (*MakeFloat)(double val);
-    LangNcValue (*MakeBool)(int val);
-    LangNcValue (*MakeString)(const char* str);
-    LangNcValue (*MakeVoid)();
+  // Create primitive LangNcValue values.
+  LangNcValue (*MakeInt)(int64_t val);
+  LangNcValue (*MakeFloat)(double val);
+  LangNcValue (*MakeBool)(int val);
+  LangNcValue (*MakeString)(const char *str);
+  LangNcValue (*MakeVoid)();
 };
 
 // Every native class .so must export this symbol.
 // Called once when the class is first instantiated (lazy load).
-AL_API int LangNativeClassInit(LangNcApi* api);
+AL_API int LangNativeClassInit(LangNcApi *api);
 
 #ifdef __cplusplus
 }

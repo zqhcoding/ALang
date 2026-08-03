@@ -86,7 +86,8 @@ bool GraphPassManager::Replace(OrderedNodes &orderedNodes, const ALTensor *oldNo
   return true;
 }
 
-void GraphPassManager::RemoveOrderedNodes(OrderedNodes &orderedNodes, const ALTensor *owner, size_t index, const ALTensor *node) {
+void GraphPassManager::RemoveOrderedNodes(OrderedNodes &orderedNodes, const ALTensor *owner, size_t index,
+                                          const ALTensor *node) {
   if (!ud_.DropNode(owner, index, node)) {  // 'node' has other users.
     LOG_OUT << "Has other users, " << ToString(node);
     return;
@@ -103,7 +104,7 @@ void GraphPassManager::RemoveOrderedNodes(OrderedNodes &orderedNodes, const ALTe
 }
 
 void GraphPassManager::InsertOrderedNodes(OrderedNodes &orderedNodes, const ALTensor *owner, size_t index,
-                                     const ALTensor *anchor, const ALTensor *node) {
+                                          const ALTensor *anchor, const ALTensor *node) {
   if (!ud_.AddNode(owner, index, node)) {  // 'node' is not first insertion.
     LOG_OUT << "Has other users, " << ToString(node);
     return;

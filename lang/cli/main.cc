@@ -231,22 +231,20 @@ int main(int argc, char **argv) {
     fprintf(stderr,
             "[CRASH] code=0x%08lx addr=0x%p rip=0x%llx rsp=0x%llx rbx=0x%llx r13=0x%llx "
             "rcx=0x%llx rdx=0x%llx r8=0x%llx r9=0x%llx rax=0x%llx\n",
-            (unsigned long)ep->ExceptionRecord->ExceptionCode,
-            ep->ExceptionRecord->ExceptionAddress, (unsigned long long)ctx->Rip,
-            (unsigned long long)ctx->Rsp, (unsigned long long)ctx->Rbx,
-            (unsigned long long)ctx->R13, (unsigned long long)ctx->Rcx,
-            (unsigned long long)ctx->Rdx, (unsigned long long)ctx->R8,
-            (unsigned long long)ctx->R9, (unsigned long long)ctx->Rax);
+            (unsigned long)ep->ExceptionRecord->ExceptionCode, ep->ExceptionRecord->ExceptionAddress,
+            (unsigned long long)ctx->Rip, (unsigned long long)ctx->Rsp, (unsigned long long)ctx->Rbx,
+            (unsigned long long)ctx->R13, (unsigned long long)ctx->Rcx, (unsigned long long)ctx->Rdx,
+            (unsigned long long)ctx->R8, (unsigned long long)ctx->R9, (unsigned long long)ctx->Rax);
     return EXCEPTION_CONTINUE_SEARCH;
   });
 #endif
   struct arguments args = GetOptions(argc, argv);
 
-  LOG_OUT << "scriptFile: " << args.scriptFile << ", " << args.lex << ", " << args.parse << ", " << args.compile
-          << ", " << args.silent << ", " << args.interpret << ", " << args.output;
+  LOG_OUT << "scriptFile: " << args.scriptFile << ", " << args.lex << ", " << args.parse << ", " << args.compile << ", "
+          << args.silent << ", " << args.interpret << ", " << args.output;
 
   // Phase 1: Scan native class plugins (compiler-agnostic metadata).
-  if (const char* nativeClassDir = std::getenv("ALANG_NATIVE_CLASS_PATH")) {
+  if (const char *nativeClassDir = std::getenv("ALANG_NATIVE_CLASS_PATH")) {
     native::InitNativeClassPlugins(nativeClassDir);
   }
   // Register built-in native classes (must happen before cache check and VM construction).
@@ -444,7 +442,8 @@ int main(int argc, char **argv) {
         if (modAlPath.empty()) {
           continue;
         }
-        std::string modCachePath = modCache.GetCachePath(modName, modAlPath, fs::path(cachedHeader.sourcePath).parent_path().string());
+        std::string modCachePath =
+          modCache.GetCachePath(modName, modAlPath, fs::path(cachedHeader.sourcePath).parent_path().string());
         if (modCache.IsValid(modCachePath, modAlPath) && modCache.Load(modCachePath, modCodes, modHeader)) {
           compiler::BytecodeCache::Dump(modCodes, modName);
           // Add this module's dependencies to the queue

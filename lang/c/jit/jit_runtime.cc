@@ -223,8 +223,7 @@ int64_t JitLoadGlobal(int64_t symIdx, int32_t *status) {
   }
 }
 
-int64_t JitNewObject(int64_t classSlotData, int64_t argCount,
-                     int64_t argValuesPtr, int32_t *status) {
+int64_t JitNewObject(int64_t classSlotData, int64_t argCount, int64_t argValuesPtr, int32_t *status) {
   VM *vm = VM::GetCurrentVmForJit();
   if (vm == nullptr) {
     *status = 1;
@@ -332,7 +331,7 @@ int64_t JitNewObject(int64_t classSlotData, int64_t argCount,
     // (e.g., closures capturing enclosing scope); skipping the close would
     // leave dangling upvalue pointers into the recycled frame.
     if (vm->openUpvalues_ != nullptr) {
-        vm->CloseUpvaluesForFrame(vm->frame_);
+      vm->CloseUpvaluesForFrame(vm->frame_);
     }
     --vm->frameDepth_;
     vm->frame_ = &vm->frameStack_[vm->frameDepth_ - 1];

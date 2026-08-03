@@ -6,7 +6,8 @@
 #include <iterator>
 #include <utility>
 
-namespace lang { namespace vm {
+namespace lang {
+namespace vm {
 
 template <typename T, size_t ChunkShift = 5>
 class StableVector {
@@ -30,13 +31,9 @@ class StableVector {
   size_t ptrsCap_{kInlineChunkPtrs};
   T *inlinePtrs_[kInlineChunkPtrs] = {};
 
-  static T *AllocChunk() {
-    return static_cast<T *>(::operator new(sizeof(T) * kChunkSize));
-  }
+  static T *AllocChunk() { return static_cast<T *>(::operator new(sizeof(T) * kChunkSize)); }
 
-  static void FreeChunk(T *chunk) {
-    ::operator delete(chunk);
-  }
+  static void FreeChunk(T *chunk) { ::operator delete(chunk); }
 
   void GrowPtrs() {
     size_t newCap = ptrsCap_ * 2;
@@ -143,13 +140,9 @@ class StableVector {
     return *this;
   }
 
-  __attribute__((always_inline)) T &operator[](size_t i) {
-    return ptrs_[i >> ChunkShift][i & kMask];
-  }
+  __attribute__((always_inline)) T &operator[](size_t i) { return ptrs_[i >> ChunkShift][i & kMask]; }
 
-  __attribute__((always_inline)) const T &operator[](size_t i) const {
-    return ptrs_[i >> ChunkShift][i & kMask];
-  }
+  __attribute__((always_inline)) const T &operator[](size_t i) const { return ptrs_[i >> ChunkShift][i & kMask]; }
 
   __attribute__((always_inline)) size_t size() const { return size_; }
 
@@ -231,13 +224,33 @@ class StableVector {
     reference operator*() const { return (*vec_)[idx_]; }
     pointer operator->() const { return &(*vec_)[idx_]; }
 
-    StableVectorIterator &operator++() { ++idx_; return *this; }
-    StableVectorIterator operator++(int) { auto tmp = *this; ++idx_; return tmp; }
-    StableVectorIterator &operator--() { --idx_; return *this; }
-    StableVectorIterator operator--(int) { auto tmp = *this; --idx_; return tmp; }
+    StableVectorIterator &operator++() {
+      ++idx_;
+      return *this;
+    }
+    StableVectorIterator operator++(int) {
+      auto tmp = *this;
+      ++idx_;
+      return tmp;
+    }
+    StableVectorIterator &operator--() {
+      --idx_;
+      return *this;
+    }
+    StableVectorIterator operator--(int) {
+      auto tmp = *this;
+      --idx_;
+      return tmp;
+    }
 
-    StableVectorIterator &operator+=(difference_type n) { idx_ += n; return *this; }
-    StableVectorIterator &operator-=(difference_type n) { idx_ -= n; return *this; }
+    StableVectorIterator &operator+=(difference_type n) {
+      idx_ += n;
+      return *this;
+    }
+    StableVectorIterator &operator-=(difference_type n) {
+      idx_ -= n;
+      return *this;
+    }
 
     reference operator[](difference_type n) const { return (*vec_)[idx_ + n]; }
 

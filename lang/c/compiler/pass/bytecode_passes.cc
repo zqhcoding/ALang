@@ -424,10 +424,10 @@ PassResult ArithAugLocalFusionPass::RunOnCode(PassContext *context, size_t codeI
         insts[i + 1].offset <= 0xFFFF) {
       const auto localIndex = insts[i].offset;
       const auto constIndex = insts[i + 1].offset;
-      bool varIsInt = (static_cast<size_t>(localIndex) < code->varTypes.size() &&
-                       code->varTypes[localIndex] == ConstType_int);
-      bool constIsInt = (static_cast<size_t>(constIndex) < code->constants.size() &&
-                        code->constants[constIndex].type == ConstType_int);
+      bool varIsInt =
+        (static_cast<size_t>(localIndex) < code->varTypes.size() && code->varTypes[localIndex] == ConstType_int);
+      bool constIsInt =
+        (static_cast<size_t>(constIndex) < code->constants.size() && code->constants[constIndex].type == ConstType_int);
       bool bothInt = varIsInt && constIsInt;
       Inst fusedInst;
       switch (insts[i + 2].inst) {

@@ -168,10 +168,18 @@ uint8_t *TraceCompiler::Compile() {
     for (size_t i = 0; i < trace_.nodes.size(); ++i) {
       const IrNode &n = trace_.nodes[i];
       fprintf(stderr, "  [%zu] op=%d %-20s res=%s a=%s(%u) b=%s(%u) local=%u const=%ld guardId=%u exitId=%u pc=%u\n", i,
-              static_cast<int>(n.opcode), n.OpcodeName(), n.TypeName(), n.operandA.type == IR_FLOAT ? "f" :
-              n.operandA.type == IR_PTR ? "p" : n.operandA.type == IR_BOOL ? "b" : n.operandA.type == IR_INT ? "i" : "v",
-              n.operandA.id, n.operandB.type == IR_FLOAT ? "f" : n.operandB.type == IR_PTR ? "p" :
-              n.operandB.type == IR_BOOL ? "b" : n.operandB.type == IR_INT ? "i" : "v",
+              static_cast<int>(n.opcode), n.OpcodeName(), n.TypeName(),
+              n.operandA.type == IR_FLOAT  ? "f"
+              : n.operandA.type == IR_PTR  ? "p"
+              : n.operandA.type == IR_BOOL ? "b"
+              : n.operandA.type == IR_INT  ? "i"
+                                           : "v",
+              n.operandA.id,
+              n.operandB.type == IR_FLOAT  ? "f"
+              : n.operandB.type == IR_PTR  ? "p"
+              : n.operandB.type == IR_BOOL ? "b"
+              : n.operandB.type == IR_INT  ? "i"
+                                           : "v",
               n.operandB.id, n.localIndex, n.constIntVal, n.guardId, n.exitId, n.srcPc);
     }
   }
@@ -1067,7 +1075,7 @@ void TraceCompiler::CompileCallMethodRuntime(const IrNode &node, IrRef result) {
   emitter_.EmitMovRegReg(X86Emitter::RDI, objReg);
   emitter_.EmitMovRegImm64(X86Emitter::RSI, static_cast<uint64_t>(node.constIntVal));
   emitter_.EmitMovRegImm32(X86Emitter::RDX, node.localIndex);
-  emitter_.EmitMovRegImm64(X86Emitter::RCX, 0);                    // argValuesPtr = null (no args for now)
+  emitter_.EmitMovRegImm64(X86Emitter::RCX, 0);                       // argValuesPtr = null (no args for now)
   emitter_.EmitLeaRegRegImm8(X86Emitter::R8, X86Emitter::RSP, 0x20);  // status = &stack_slot (above shadow)
   emitter_.EmitMovRegImm64(X86Emitter::RAX, reinterpret_cast<uint64_t>(JitCallMethodRuntime));
   emitter_.EmitCallReg(X86Emitter::RAX);
@@ -1366,16 +1374,26 @@ void TraceCompiler::CompileStoreAttr(const IrNode &node) {
   // clobbered by `mov rcx, objReg` before the value is read).
   auto pushedGpSlotOffset = [](X86Emitter::Reg reg, int32_t subBytes) -> int32_t {
     switch (reg) {
-      case X86Emitter::R11: return subBytes + 0x00;
-      case X86Emitter::R10: return subBytes + 0x08;
-      case X86Emitter::R9: return subBytes + 0x10;
-      case X86Emitter::R8: return subBytes + 0x18;
-      case X86Emitter::RDI: return subBytes + 0x20;
-      case X86Emitter::RSI: return subBytes + 0x28;
-      case X86Emitter::RDX: return subBytes + 0x30;
-      case X86Emitter::RCX: return subBytes + 0x38;
-      case X86Emitter::RAX: return subBytes + 0x40;
-      default: abort();
+      case X86Emitter::R11:
+        return subBytes + 0x00;
+      case X86Emitter::R10:
+        return subBytes + 0x08;
+      case X86Emitter::R9:
+        return subBytes + 0x10;
+      case X86Emitter::R8:
+        return subBytes + 0x18;
+      case X86Emitter::RDI:
+        return subBytes + 0x20;
+      case X86Emitter::RSI:
+        return subBytes + 0x28;
+      case X86Emitter::RDX:
+        return subBytes + 0x30;
+      case X86Emitter::RCX:
+        return subBytes + 0x38;
+      case X86Emitter::RAX:
+        return subBytes + 0x40;
+      default:
+        abort();
     }
   };
 

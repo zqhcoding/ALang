@@ -18,6 +18,8 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdlib>
+#include <mutex>
 #include <cmath>
 #ifdef _WIN32
 #include <windows.h>
@@ -172,8 +174,8 @@ namespace {
 // StandardInput, which emits a preamble) prepend the BOM; the language should
 // treat input identically regardless of whether it carries one.
 inline void StripStdinBom(std::string &s) {
-  if (s.size() >= 3 && static_cast<unsigned char>(s[0]) == 0xEF &&
-      static_cast<unsigned char>(s[1]) == 0xBB && static_cast<unsigned char>(s[2]) == 0xBF) {
+  if (s.size() >= 3 && static_cast<unsigned char>(s[0]) == 0xEF && static_cast<unsigned char>(s[1]) == 0xBB &&
+      static_cast<unsigned char>(s[2]) == 0xBF) {
     s.erase(0, 3);
   }
 }
@@ -489,7 +491,8 @@ void VM::RunClassInit() {
 
   LOG_OUT << "RunClassInit: " << classCode.name << " has " << insts.size() << " instructions";
 
-  while (frame_->pc < insts.size()) {    const InstCall &inst = insts[frame_->pc];
+  while (frame_->pc < insts.size()) {
+    const InstCall &inst = insts[frame_->pc];
     LOG_OUT << "pc: " << frame_->pc << ", inst: " << GetInstStr(inst.inst) << ", offset: " << inst.offset;
 
     frame_->pc++;
@@ -4113,8 +4116,8 @@ void VM::InstLoadConst(ssize_t offset) {
       // PreInternCodeStringConstants) to avoid a hash lookup per LoadConst.
       const auto &code = codes_[frame_->code];
       GcString *gs = (static_cast<size_t>(offset) < code.constInternedGcStrings.size())
-                       ? const_cast<GcString *>(static_cast<const GcString *>(
-                           code.constInternedGcStrings[static_cast<size_t>(offset)]))
+                       ? const_cast<GcString *>(
+                           static_cast<const GcString *>(code.constInternedGcStrings[static_cast<size_t>(offset)]))
                        : nullptr;
       if (gs == nullptr) {
         gs = stringPool_.Intern(cons.value.str);
@@ -5896,21 +5899,21 @@ void VM::InstCallIntrin(ssize_t offset) {
                 try {
                   resultSlot = Slot::Float(std::stod(str));
                 } catch (std::invalid_argument &ex) {
-                  throw RuntimeError("error: invalid input for float type: " + str, GetCurrentFileName(), GetCurrentLineno(),
-                                     GetCurrentColStart(), GetCurrentColLen());
+                  throw RuntimeError("error: invalid input for float type: " + str, GetCurrentFileName(),
+                                     GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
                 } catch (std::out_of_range &ex) {
-                  throw RuntimeError("error: out of range as float type: " + str, GetCurrentFileName(), GetCurrentLineno(),
-                                     GetCurrentColStart(), GetCurrentColLen());
+                  throw RuntimeError("error: out of range as float type: " + str, GetCurrentFileName(),
+                                     GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
                 }
               } else {
                 try {
                   resultSlot = Slot::Int(std::stoll(str, nullptr, 0));
                 } catch (std::invalid_argument &ex) {
-                  throw RuntimeError("error: invalid input for int type: " + str, GetCurrentFileName(), GetCurrentLineno(),
-                                     GetCurrentColStart(), GetCurrentColLen());
+                  throw RuntimeError("error: invalid input for int type: " + str, GetCurrentFileName(),
+                                     GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
                 } catch (std::out_of_range &ex) {
-                  throw RuntimeError("error: out of range as int type: " + str, GetCurrentFileName(), GetCurrentLineno(),
-                                     GetCurrentColStart(), GetCurrentColLen());
+                  throw RuntimeError("error: out of range as int type: " + str, GetCurrentFileName(),
+                                     GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
                 }
               }
               break;
@@ -6653,9 +6656,9 @@ GcString *VM::CachedTypeName(const char *name) {
 GcString *VM::SlotTypeName(SlotType t) {
   if (slotTypeNameCache_[t] == nullptr) {
     static const char *const names[] = {
-      "invalid",   "function", "graph", "class", "module", "object", "bool",   "int",    "float",
-      "str",       "ptr",      "tensor", "void", "ops",    "intrinsic", "type", "coro",  "native_func",
-      "exception", "native_class",
+      "invalid",   "function", "graph", "class",       "module",    "object",       "bool",
+      "int",       "float",    "str",   "ptr",         "tensor",    "void",         "ops",
+      "intrinsic", "type",     "coro",  "native_func", "exception", "native_class",
     };
     slotTypeNameCache_[t] = stringPool_.Intern(names[t]);
   }
@@ -6953,11 +6956,11 @@ bool VM::IsJitTraceableLoop(size_t codeIndex, size_t loopPc) {
                                                           Inst_LoadAttrImm,
                                                           Inst_StoreAttr,
                                                           Inst_StoreAttrImm,
-                                                           Inst_PopTop,
-                                                           Inst_CallMethodImm,
-                                                           Inst_LoadLocalCallMethodImm,
-                                                            Inst_LoadGlobal,
-                                                            Inst_NewObject};
+                                                          Inst_PopTop,
+                                                          Inst_CallMethodImm,
+                                                          Inst_LoadLocalCallMethodImm,
+                                                          Inst_LoadGlobal,
+                                                          Inst_NewObject};
   for (size_t pc = loopPc; pc < code.insts.size(); pc++) {
     auto instType = code.insts[pc].inst;
     if (instType == Inst_Jump) {
@@ -7200,8 +7203,8 @@ void VM::InstStdCin(ssize_t offset) {
             try {
               *slot = Slot::Float(std::stod(str));
             } catch (std::invalid_argument &ex) {
-              throw RuntimeError("error: invalid input for float type: " + str, GetCurrentFileName(), GetCurrentLineno(),
-                                 GetCurrentColStart(), GetCurrentColLen());
+              throw RuntimeError("error: invalid input for float type: " + str, GetCurrentFileName(),
+                                 GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
             } catch (std::out_of_range &ex) {
               throw RuntimeError("error: out of range as float type: " + str, GetCurrentFileName(), GetCurrentLineno(),
                                  GetCurrentColStart(), GetCurrentColLen());
@@ -10389,6 +10392,22 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
         ++ip_;
         frame_->pc = ip_ - frame_->instsBase;
         ++instCount;
+#if DEBUG_VM_TRACE
+        if (getenv("AL_INST_COUNT")) {
+          static uint64_t dcc[256] = {0};
+          static std::once_flag dccOnce;
+          std::call_once(dccOnce, []() {
+            std::atexit([]() {
+              for (int i = 0; i < 256; ++i) {
+                if (dcc[i] != 0) {
+                  fprintf(stderr, "AL_INSTS %d %llu\n", i, (unsigned long long)dcc[i]);
+                }
+              }
+            });
+          });
+          ++dcc[instType & 0xFF];
+        }
+#endif  // DEBUG_VM_TRACE
 
         // Trace hook: "line" event fires when lineno changes
         if (traceActive_) {
