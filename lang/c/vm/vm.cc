@@ -8575,7 +8575,15 @@ void VM::InstCallMethod(ssize_t offset) {
   auto &callerStack = CurrentStack();
 
   if (obj != nullptr) {
-    uint32_t methodId = InternName(methodName);
+    GcString *methodGs = methodNameSlot.GetString();
+    uint32_t methodId = 0;
+    auto *cachedId = methodNameGsCache_.Find(reinterpret_cast<uint64_t>(methodGs));
+    if (cachedId != nullptr) {
+      methodId = *cachedId;
+    } else {
+      methodId = InternName(methodName);
+      methodNameGsCache_.Insert(reinterpret_cast<uint64_t>(methodGs), methodId);
+    }
     auto *foundAttr = obj->attrs.Find(methodId);
     if (foundAttr != nullptr && (foundAttr->Type() == SlotClass || foundAttr->Type() == SlotNativeClass)) {
       Slot classSlot = *foundAttr;
@@ -9038,6 +9046,62 @@ callmethodimm_fallback:
   bool objIsClassInstance = false;
   if (objSlot.Type() == SlotObject) {
     Object *obj = static_cast<Object *>(objSlot.GetPtr());
+    // Module function fast path: object is a module (CodeModule type), no GC data.
+    // Cache interned method name ID to avoid repeated InternName calls.
+    if (obj->classCodeIndex != 0 && obj->classCodeIndex < codes_.size() &&
+        codes_[obj->classCodeIndex].type == CodeModule && obj->arrayData == nullptr &&
+        obj->dictData == nullptr && obj->setData == nullptr) {
+      auto &callerCode = codes_[frame_->code];
+      if (callerCode.constNameInternIds.size() < callerCode.constants.size()) {
+        callerCode.constNameInternIds.resize(callerCode.constants.size(), UINT32_MAX);
+      }
+      uint32_t methodId = callerCode.constNameInternIds[methodNameIdx];
+      if (methodId == UINT32_MAX) {
+        methodId = InternName(methodStr ? methodStr : "");
+        callerCode.constNameInternIds[methodNameIdx] = methodId;
+      }
+      auto *foundAttr = obj->attrs.Find(methodId);
+      if (foundAttr != nullptr && foundAttr->Type() == SlotFunction) {
+        const Slot callable = *foundAttr;
+        Slot argSlotsBuf[8];
+        Slot *argSlots = argSlotsBuf;
+        if (argsSize > 8) {
+          argSlots = new Slot[argsSize];
+        }
+        {
+          auto &cs = CurrentStack();
+          for (size_t i = 0; i < argsSize; ++i) {
+            argSlots[i] = std::move(*(cs.rbegin() + argsSize - 1 - i));
+          }
+          for (size_t i = 0; i < argsSize + 1; ++i) {
+            cs.PopBack();
+          }
+        }
+        frame_ = PushFrame(callable.GetCallable()->codeIndex);
+        frame_->moduleObject = static_cast<Object *>(callable.GetCallable()->module);
+        frame_->upvalues = callable.GetCallable()->upvalues;
+        for (size_t i = 0; i < argsSize; ++i) {
+          frame_->vars[i] = std::move(argSlots[i]);
+        }
+        size_t callableCodeIdx = callable.GetCallable()->codeIndex;
+        const auto &callableCode = codes_[callableCodeIdx];
+        size_t callableParamsSize = callableCode.argNames.size();
+        for (size_t i = argsSize; i < callableParamsSize; ++i) {
+          const auto &defaultVal = callableCode.argDefaults[i];
+          if (!HasArgDefault(defaultVal)) {
+            throw RuntimeError("error: missing required argument '" + callableCode.argNames[i] + "' for " +
+                               callableCode.name + "'.",
+                               GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+          }
+          frame_->vars[i] = ConvertConstType(defaultVal);
+        }
+        if (argsSize > 8) {
+          delete[] argSlots;
+        }
+        AnchorIP();
+        return;
+      }
+    }
     if (obj->classCodeIndex != 0 && obj->arrayData == nullptr && obj->dictData == nullptr && obj->setData == nullptr) {
       objClassCodeIndex = obj->classCodeIndex;
       objIsClassInstance = true;

@@ -191,6 +191,10 @@ struct Code {
   // Parallel to constants[]; null for non-string constants. Enables GcString pointer
   // comparison in CompareLocalConstJumpFalse hot path, avoiding strcmp entirely.
   std::vector<const void *> constInternedGcStrings;
+  // Cached interned name IDs for string constants used as method names.
+  // Parallel to constants[]; UINT32_MAX = not yet cached. Populated lazily by
+  // InstCallMethodImm on first module-function call. Not serialized.
+  mutable std::vector<uint32_t> constNameInternIds;
   // Cached closure for methods with NO free variables (created in InstDefineFunc).
   // Type-erased to avoid including vm.h in compiler.h; cast to vm::CallableExt* in vm.cc.
   // Shared across all instances of the defining class, so the refcount stays >= 1 for

@@ -630,59 +630,59 @@ The benchmark script supports **combinable flags** that independently control wh
 
 | Benchmark | C(ms) | AL(ms) | AL/C |
 |-----------|-------|--------|------|
-| arithmetic/heavy | 1 | 23 | 23.00x |
-| arithmetic/loop | 1 | 3 | 3.00x |
-| builtin/conv_int_str | 19 | 84 | 4.42x |
-| builtin/len_attr | 1 | 77 | 77.00x |
-| builtin/range_iter | 1 | 18 | 18.00x |
-| builtin/type_call | 1 | 153 | 149.00x |
-| datastruct/dict_get_set | 62 | 984 | 15.87x |
-| datastruct/list_append_pop | 5 | 1005 | 201.00x |
-| datastruct/list_index | 1 | 37 | 37.00x |
-| datastruct/set_member | 5 | 346 | 69.20x |
-| exception/throw_propagate | 1 | 177 | 176.00x |
-| exception/try_catch_hot | 1 | 133 | 133.00x |
-| format/fstr_interpolate | 5 | 248 | 49.60x |
-| func/closure_capture | 1 | 177 | 177.00x |
-| func/default_args | 1 | 82 | 82.00x |
-| func/kw_args | 1 | 107 | 107.00x |
-| func/recursive_local | 5 | 566 | 113.20x |
-| gc/gc_pause | 1 | 67 | 67.00x |
-| gc/gc_throughput | 1 | 224 | 224.00x |
-| loop/for_array_sum | 1 | 95 | 95.00x |
-| loop/for_range_n | 1 | 1 | 1.00x |
-| loop/while_simple | 1 | 4 | 4.00x |
-| micro/binop_float | 2 | 114 | 57.00x |
-| micro/binop_int | 2 | 140 | 70.00x |
-| micro/cmp_jump | 1 | 85 | 85.00x |
-| micro/len_call | 1 | 72 | 72.00x |
-| micro/local_load_store | 1 | 5 | 5.00x |
-| micro/str_subscript | 1 | 59 | 59.00x |
-| micro/str_truth | 1 | 31 | 31.00x |
-| module/import_cache_hit | 1 | 280 | 280.00x |
-| oop/class_instantiate | 1 | 643 | 643.00x |
-| oop/inherit_call | 1 | 178 | 178.00x |
-| oop/method_dispatch | 1 | 313 | 313.00x |
-| oop/mro_call | 1 | 222 | 217.00x |
-| recursion/deep | 1 | 75 | 74.00x |
-| recursion/fibonacci | 2 | 3 | 1.50x |
-| recursion/mutual | 1 | 19 | 19.00x |
-| slice/multi_assign | 1 | 341 | 341.00x |
-| slice/slice_copy | 1 | 301 | 301.00x |
-| slice/slice_step | 6 | 135 | 22.50x |
-| string/char_at | 6 | 900 | 150.00x |
-| string/concat | 1 | 2 | 2.00x |
-| string/find | 1 | 2 | 2.00x |
-| string/repeat | 1 | 1 | 1.00x |
-| string/replace | 1 | 2 | 2.00x |
-| string/reverse | 1 | 2 | 2.00x |
-| string/slice | 1 | 1 | 1.00x |
-| string/split | 1 | 2 | 2.00x |
-| string/starts_ends | 1 | 196 | 195.00x |
-| string/trim_count | 13 | 266 | 20.46x |
-| string/upper | 1 | 2 | 2.00x |
-| type_annot/annot_check | 1 | 83 | 83.00x |
-| type_annot/parametric_type | 1 | 567 | 567.00x |
+| arithmetic/heavy | 5 | 79 | 15.80x |
+| arithmetic/loop | 4 | 18 | 4.50x |
+| builtin/conv_int_str | 95 | 343 | 3.61x |
+| builtin/len_attr | 4 | 319 | 79.75x |
+| builtin/range_iter | 4 | 70 | 17.50x |
+| builtin/type_call | 4 | 400 | 100.00x |
+| datastruct/dict_get_set | 326 | 4487 | 13.76x |
+| datastruct/list_append_pop | 12 | 3328 | 277.33x |
+| datastruct/list_index | 4 | 169 | 42.25x |
+| datastruct/set_member | 31 | 2355 | 75.96x |
+| exception/throw_propagate | 4 | 721 | 180.25x |
+| exception/try_catch_hot | 5 | 439 | 87.80x |
+| format/fstr_interpolate | 21 | 304 | 14.47x |
+| func/closure_capture | 4 | 616 | 154.00x |
+| func/default_args | 4 | 280 | 70.00x |
+| func/kw_args | 4 | 336 | 84.00x |
+| func/recursive_local | 13 | 1979 | 152.23x |
+| gc/gc_pause | 4 | 278 | 69.50x |
+| gc/gc_throughput | 4 | 628 | 157.00x |
+| loop/for_array_sum | 7 | 387 | 55.28x |
+| loop/for_range_n | 4 | 7 | 1.75x |
+| loop/while_simple | 5 | 25 | 5.00x |
+| micro/binop_float | 7 | 315 | 45.00x |
+| micro/binop_int | 8 | 496 | 62.00x |
+| micro/cmp_jump | 7 | 255 | 36.42x |
+| micro/len_call | 4 | 203 | 50.75x |
+| micro/local_load_store | 5 | 23 | 4.60x |
+| micro/str_subscript | 9 | 246 | 27.33x |
+| micro/str_truth | 4 | 86 | 21.50x |
+| module/import_cache_hit | 4 | 782 | 195.50x |
+| oop/class_instantiate | 4 | 488 | 122.00x |
+| oop/inherit_call | 4 | 13 | 3.25x |
+| oop/method_dispatch | 4 | 59 | 14.75x |
+| oop/mro_call | 4 | 13 | 3.25x |
+| recursion/deep | 6 | 272 | 45.33x |
+| recursion/fibonacci | 8 | 15 | 1.87x |
+| recursion/mutual | 5 | 95 | 19.00x |
+| slice/multi_assign | 5 | 923 | 184.60x |
+| slice/slice_copy | 4 | 641 | 160.25x |
+| slice/slice_step | 22 | 462 | 21.00x |
+| string/char_at | 33 | 4260 | 129.09x |
+| string/concat | 4 | 9 | 2.25x |
+| string/find | 5 | 11 | 2.20x |
+| string/repeat | 5 | 7 | 1.40x |
+| string/replace | 5 | 9 | 1.80x |
+| string/reverse | 5 | 7 | 1.40x |
+| string/slice | 4 | 7 | 1.75x |
+| string/split | 5 | 9 | 1.80x |
+| string/starts_ends | 4 | 748 | 187.00x |
+| string/trim_count | 51 | 1034 | 20.27x |
+| string/upper | 4 | 10 | 2.50x |
+| type_annot/annot_check | 4 | 300 | 75.00x |
+| type_annot/parametric_type | 4 | 1724 | 431.00x |
 
 ---
 
@@ -693,59 +693,59 @@ The benchmark script supports **combinable flags** that independently control wh
 
 | Benchmark | C(ms) | AL(ms) | AL/C |
 |-----------|-------|--------|------|
-| arithmetic/heavy | 5 | 78 | 15.60x |
-| arithmetic/loop | 5 | 13 | 2.60x |
-| builtin/conv_int_str | 94 | 332 | 3.53x |
-| builtin/len_attr | 4 | 288 | 72.00x |
-| builtin/range_iter | 5 | 83 | 16.60x |
-| builtin/type_call | 4 | 498 | 124.50x |
-| datastruct/dict_get_set | 388 | 4375 | 11.27x |
-| datastruct/list_append_pop | 13 | 2951 | 227.00x |
-| datastruct/list_index | 4 | 176 | 44.00x |
-| datastruct/set_member | 28 | 2102 | 75.07x |
-| exception/throw_propagate | 6 | 761 | 126.83x |
-| exception/try_catch_hot | 6 | 528 | 88.00x |
-| format/fstr_interpolate | 28 | 406 | 14.50x |
-| func/closure_capture | 5 | 674 | 134.80x |
-| func/default_args | 4 | 332 | 83.00x |
-| func/kw_args | 5 | 388 | 77.60x |
-| func/recursive_local | 17 | 2027 | 119.23x |
-| gc/gc_pause | 5 | 296 | 59.20x |
-| gc/gc_throughput | 5 | 695 | 139.00x |
-| loop/for_array_sum | 5 | 315 | 63.00x |
-| loop/for_range_n | 4 | 6 | 1.50x |
-| loop/while_simple | 4 | 21 | 5.25x |
-| micro/binop_float | 5 | 280 | 56.00x |
-| micro/binop_int | 7 | 430 | 61.42x |
-| micro/cmp_jump | 5 | 277 | 55.40x |
-| micro/len_call | 6 | 243 | 40.50x |
-| micro/local_load_store | 6 | 28 | 4.66x |
-| micro/str_subscript | 10 | 252 | 25.20x |
-| micro/str_truth | 5 | 100 | 20.00x |
-| module/import_cache_hit | 4 | 1093 | 273.25x |
-| oop/class_instantiate | 4 | 533 | 133.25x |
-| oop/inherit_call | 4 | 19 | 4.75x |
-| oop/method_dispatch | 7 | 63 | 9.00x |
-| oop/mro_call | 4 | 27 | 6.75x |
-| recursion/deep | 7 | 256 | 36.57x |
-| recursion/fibonacci | 7 | 12 | 1.71x |
-| recursion/mutual | 4 | 71 | 17.75x |
-| slice/multi_assign | 4 | 932 | 233.00x |
-| slice/slice_copy | 4 | 555 | 138.75x |
-| slice/slice_step | 22 | 435 | 19.77x |
-| string/char_at | 33 | 4730 | 143.33x |
-| string/concat | 4 | 26 | 6.50x |
-| string/find | 11 | 27 | 2.45x |
-| string/repeat | 10 | 16 | 1.60x |
-| string/replace | 15 | 26 | 1.73x |
-| string/reverse | 12 | 21 | 1.75x |
-| string/slice | 13 | 17 | 1.30x |
-| string/split | 13 | 25 | 1.92x |
-| string/starts_ends | 11 | 849 | 77.18x |
-| string/trim_count | 60 | 1130 | 18.83x |
+| arithmetic/heavy | 5 | 79 | 15.80x |
+| arithmetic/loop | 4 | 18 | 4.50x |
+| builtin/conv_int_str | 95 | 343 | 3.61x |
+| builtin/len_attr | 4 | 319 | 79.75x |
+| builtin/range_iter | 4 | 70 | 17.50x |
+| builtin/type_call | 4 | 400 | 100.00x |
+| datastruct/dict_get_set | 326 | 4487 | 13.76x |
+| datastruct/list_append_pop | 12 | 3328 | 277.33x |
+| datastruct/list_index | 4 | 169 | 42.25x |
+| datastruct/set_member | 31 | 2355 | 75.96x |
+| exception/throw_propagate | 4 | 721 | 180.25x |
+| exception/try_catch_hot | 5 | 439 | 87.80x |
+| format/fstr_interpolate | 21 | 304 | 14.47x |
+| func/closure_capture | 4 | 616 | 154.00x |
+| func/default_args | 4 | 280 | 70.00x |
+| func/kw_args | 4 | 336 | 84.00x |
+| func/recursive_local | 13 | 1979 | 152.23x |
+| gc/gc_pause | 4 | 278 | 69.50x |
+| gc/gc_throughput | 4 | 628 | 157.00x |
+| loop/for_array_sum | 7 | 387 | 55.28x |
+| loop/for_range_n | 4 | 7 | 1.75x |
+| loop/while_simple | 5 | 25 | 5.00x |
+| micro/binop_float | 7 | 315 | 45.00x |
+| micro/binop_int | 8 | 496 | 62.00x |
+| micro/cmp_jump | 7 | 255 | 36.42x |
+| micro/len_call | 4 | 203 | 50.75x |
+| micro/local_load_store | 5 | 23 | 4.60x |
+| micro/str_subscript | 9 | 246 | 27.33x |
+| micro/str_truth | 4 | 86 | 21.50x |
+| module/import_cache_hit | 4 | 782 | 195.50x |
+| oop/class_instantiate | 4 | 488 | 122.00x |
+| oop/inherit_call | 4 | 13 | 3.25x |
+| oop/method_dispatch | 4 | 59 | 14.75x |
+| oop/mro_call | 4 | 13 | 3.25x |
+| recursion/deep | 6 | 272 | 45.33x |
+| recursion/fibonacci | 8 | 15 | 1.87x |
+| recursion/mutual | 5 | 95 | 19.00x |
+| slice/multi_assign | 5 | 923 | 184.60x |
+| slice/slice_copy | 4 | 641 | 160.25x |
+| slice/slice_step | 22 | 462 | 21.00x |
+| string/char_at | 33 | 4260 | 129.09x |
+| string/concat | 4 | 9 | 2.25x |
+| string/find | 5 | 11 | 2.20x |
+| string/repeat | 5 | 7 | 1.40x |
+| string/replace | 5 | 9 | 1.80x |
+| string/reverse | 5 | 7 | 1.40x |
+| string/slice | 4 | 7 | 1.75x |
+| string/split | 5 | 9 | 1.80x |
+| string/starts_ends | 4 | 748 | 187.00x |
+| string/trim_count | 51 | 1034 | 20.27x |
 | string/upper | 4 | 10 | 2.50x |
-| type_annot/annot_check | 8 | 334 | 41.75x |
-| type_annot/parametric_type | 4 | 1803 | 450.75x |
+| type_annot/annot_check | 4 | 300 | 75.00x |
+| type_annot/parametric_type | 4 | 1724 | 431.00x |
 
 ---
 
@@ -809,3 +809,16 @@ The benchmark script supports **combinable flags** that independently control wh
 | string/upper | 4 | 10 | 2.50x |
 | type_annot/annot_check | 4 | 326 | 81.50x |
 | type_annot/parametric_type | 4 | 2477 | 619.25x |
+
+## graphify
+
+This project has a knowledge graph at graphify-out/ with god nodes, community structure, and cross-file relationships.
+
+When the user types `/graphify`, use the installed graphify skill or instructions before doing anything else.
+
+Rules:
+- For codebase questions, first run `graphify query "<question>"` when graphify-out/graph.json exists. Use `graphify path "<A>" "<B>"` for relationships and `graphify explain "<concept>"` for focused concepts. These return a scoped subgraph, usually much smaller than GRAPH_REPORT.md or raw grep output.
+- Dirty graphify-out/ files are expected after hooks or incremental updates; dirty graph files are not a reason to skip graphify. Only skip graphify if the task is about stale or incorrect graph output, or the user explicitly says not to use it.
+- If graphify-out/wiki/index.md exists, use it for broad navigation instead of raw source browsing.
+- Read graphify-out/GRAPH_REPORT.md only for broad architecture review or when query/path/explain do not surface enough context.
+- After modifying code, run `graphify update .` to keep the graph current (AST-only, no API cost).

@@ -2065,6 +2065,12 @@ class VM {
   // Lazy-initialized via CachedMethodName(). Each entry is the interned char* for
   // a well-known built-in method name, enabling O(1) method dispatch.
   mutable const char *methodNameCache_[8]{nullptr};
+  // GcString pointer -> interned name ID cache for InstCallMethod.
+  // GcStrings are stable (interned in string pool), so the same method name
+  // const always produces the same pointer. This avoids re-hashing the method
+  // name string on every call. Pointer 0 (null) is never a valid GcString,
+  // so "not found" from Find() correctly means "not cached".
+  Uint64FlatMap<uint32_t> methodNameGsCache_;
   // Interned type-name strings for the type() intrinsic, keyed by literal pointer
   // (binary address, stable). Avoids rebuilding a temporary std::string + hash +
   // memcmp on every type() call. Non-literal pointers must not be passed.
