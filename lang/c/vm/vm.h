@@ -1509,6 +1509,13 @@ inline void AppendSlotStr(const Slot &slot, std::string &result) {
 // StringPool and ObjectPool are replaced by GcStringPool and GcNew/GcCollector
 // from gc.h
 
+// Result of consuming a line from the VM's input queue. kLine: `out` holds a
+// complete line (possibly the "" EOF sentinel) ready for the caller. kBlock:
+// no complete line is available — any partially-consumed single-character
+// keystroke fragments were restored to the queue, and the caller should block
+// (or, in non-coroutine context, read stdin directly).
+enum class QueueLineResult { kLine, kBlock };
+
 class VM {
   friend class jit::TraceRecorder;
 
@@ -1771,6 +1778,7 @@ class VM {
   // Input queue for testing — fed by feedInput(), consumed by input() / readLine() / >:
   std::deque<std::string> inputQueue_;
   std::string ReadInputLine();
+  QueueLineResult ConsumeInputQueueLine(std::string &out);
 
   // === Optimized instructions (instruction_opt.list order) ===
   void InstBinaryAddConst(ssize_t offset) __attribute__((always_inline));

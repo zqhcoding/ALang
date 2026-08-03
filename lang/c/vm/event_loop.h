@@ -48,6 +48,14 @@ bool HasWatchers(EventLoop *loop);
 void RunEventLoop(EventLoop *loop);
 void StopEventLoop(EventLoop *loop);
 
+// Non-blocking single-shot stdin check (Windows): fires the stdin watcher
+// callback when the pipe has readable bytes or CONIN$ has pending records.
+// Safe to call from the VM's coroutine pump when RunEventLoop would block.
+// When allowEof is false, closed pipes / non-pipe handles do not fire — EOF
+// delivery stays with RunEventLoop (the fully-stalled case), matching the
+// pre-poll behavior where a feedInput-driven script was never woken by EOF.
+void PollStdinOnce(EventLoop *loop, bool allowEof = true);
+
 // --- FD Watching ---
 int WatchFd(EventLoop *loop, int fd, uint32_t events, EventCallback cb, void *ctx);
 void UnwatchFd(EventLoop *loop, int fd);
@@ -77,6 +85,15 @@ LANG_EV_API bool LangEventLoopHasWatchers(lang::EventLoop *loop);
 
 LANG_EV_API void LangEventLoopRun(lang::EventLoop *loop);
 LANG_EV_API void LangEventLoopStop(lang::EventLoop *loop);
+
+// Non-blocking: single-shot stdin readiness check (Windows). Fires the stdin
+// watcher callback if pipe bytes or console records are pending.
+LANG_EV_API void LangEventLoopPollStdin(lang::EventLoop *loop, bool allowEof);
+
+// Returns the shared CONIN$ handle (Windows), creating it on first use. All
+// console-input paths use the same handle so the pseudo-console (ConPTY) is
+// opened exactly once. Returns nullptr on non-Windows.
+LANG_EV_API void *LangEventLoopGetConIn(void);
 
 LANG_EV_API int LangEventLoopWatchFd(lang::EventLoop *loop, int fd, uint32_t events, lang::EventCallback cb, void *ctx);
 LANG_EV_API void LangEventLoopUnwatchFd(lang::EventLoop *loop, int fd);

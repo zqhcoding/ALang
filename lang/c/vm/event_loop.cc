@@ -375,6 +375,8 @@ void FreeEventLoop(EventLoop *loop) {
 
 // --- Run/Stop ---
 
+void PollStdinOnce(EventLoop *loop, bool allowEof);
+
 void RunEventLoop(EventLoop *loop) {
   if (loop == nullptr) {
     return;
@@ -621,25 +623,110 @@ void RunEventLoop(EventLoop *loop) {
       }
     }
 
-    // Check stdin watcher separately — WSAPoll cannot poll non-socket handles
-    if (watchingStdin && !loop->stopped.load()) {
-      HANDLE hStdin = (HANDLE)_get_osfhandle(STDIN_FILENO);
-      if (hStdin != INVALID_HANDLE_VALUE) {
-        DWORD waitResult = WaitForSingleObject(hStdin, 0);
-        if (waitResult == WAIT_OBJECT_0) {
-          for (auto &w : loop->watchers) {
-            if (w.fd == STDIN_FILENO && w.callback != nullptr) {
-              w.callback(w.ctx, w.fd, kEventRead);
-              break;
-            }
+    // Check stdin watcher separately — WSAPoll cannot poll non-socket handles.
+    // Console handles are signaled by ANY pending record (key-up, focus, mouse
+    // events); the callback drains records via ReadConsoleInput and never calls
+    // read() on consoles, so spurious signals are harmless there. Pipes are
+    // checked for actual readable bytes to avoid waking on zero-length data.
+    PollStdinOnce(loop);
+  }
+#endif
+
+  loop->running.store(false);
+}
+
+// Non-blocking single-shot stdin check (Windows): fires the stdin watcher
+// callback when readable bytes are in the pipe or console records are pending.
+// Called both from the event loop's own cycle and from the VM's coroutine
+// pump when other coroutines keep executing (RunEventLoop would block there).
+// allowEof=false (pump context): closed pipes and non-pipe handles do NOT
+// fire — an eager EOF sentinel would wake feedInput-driven coroutines with
+// void before the feeder runs. EOF is delivered only when the VM fully stalls
+// (RunEventLoop context, allowEof=true).
+void PollStdinOnce(EventLoop *loop, bool allowEof) {
+#ifdef _WIN32
+  if (loop == nullptr) {
+    return;
+  }
+  bool watchingStdin = false;
+  for (auto &w : loop->watchers) {
+    if (w.fd == STDIN_FILENO) {
+      watchingStdin = true;
+      break;
+    }
+  }
+  if (!watchingStdin || loop->stopped.load()) {
+    return;
+  }
+  HANDLE hStdin = (HANDLE)_get_osfhandle(STDIN_FILENO);
+  if (hStdin != INVALID_HANDLE_VALUE) {
+    bool inputAvailable = false;
+    bool recordsOnly = false;
+    DWORD consoleMode = 0;
+    if (GetConsoleMode(hStdin, &consoleMode)) {
+      inputAvailable = (WaitForSingleObject(hStdin, 0) == WAIT_OBJECT_0);
+    } else {
+      // Piped stdin (redirect or ConPTY): fire only on actual data.
+      //
+      // IMPORTANT under a pseudo-console: PeekNamedPipe/ReadFile on the input
+      // pipe BLOCK while the parser is mid-conversion (an Enter/CR batch in
+      // particular leaves it waiting for the next input byte), and the parser
+      // converts unread pipe bytes into console records with a delay. So:
+      //  * the pipe is PEEKED first — a peek-only call never blocks, and any
+      //    pipe bytes (handed through immediately) are seen here;
+      //  * console records (only reachable via CONIN$) are queried second;
+      //  * when records are pending, the callback is told (via kEventWrite)
+      //    to skip its own pipe peek — a peek right after a console API ran
+      //    blocks — and drain the records instead.
+      // The callback pushes drained records before piped bytes, preserving
+      // input order (pipe bytes seen by a poll always precede the records
+      // generated from later-written characters).
+      DWORD avail = 0;
+      if (PeekNamedPipe(hStdin, nullptr, 0, nullptr, &avail, nullptr)) {
+        if (avail > 0) {
+          inputAvailable = true;
+        } else {
+          HANDLE conin = static_cast<HANDLE>(LangEventLoopGetConIn());
+          DWORD pending = 0;
+          if (conin != INVALID_HANDLE_VALUE &&
+              GetNumberOfConsoleInputEvents(conin, &pending) && pending > 0) {
+            inputAvailable = true;
+            recordsOnly = true;
           }
+        }
+      } else {
+        // Not a pipe, not a console: a regular file or similar handle.
+        // WaitForSingleObject is unreliable here (a prior failed I/O such as
+        // PeekNamedPipe above can leave the file object non-signalled). Reads
+        // on regular files never block, so in the pump context (allowEof=false)
+        // fire only for FILE_TYPE_DISK so stdin data flows while other
+        // coroutines run. NUL / invalid / unknown handles (the bash tool's
+        // closed stdin is one of these) are EOF-like and must not fire — an
+        // eager "" sentinel would wake feedInput-driven coroutines with void
+        // before the feeder runs. EOF delivery stays with the fully-stalled
+        // RunEventLoop path (allowEof=true), which fires unconditionally so a
+        // closed pipe / exhausted file can deliver its EOF sentinel.
+        if (allowEof) {
+          inputAvailable = true;
+        } else if (GetFileType(hStdin) == FILE_TYPE_DISK) {
+          inputAvailable = true;
+        }
+      }
+    }
+    if (inputAvailable) {
+      uint32_t evFlags = kEventRead;
+      if (recordsOnly) {
+        evFlags |= kEventWrite;
+      }
+      for (auto &w : loop->watchers) {
+        if (w.fd == STDIN_FILENO && w.callback != nullptr) {
+          w.callback(w.ctx, w.fd, evFlags);
+          break;
         }
       }
     }
   }
 #endif
-
-  loop->running.store(false);
 }
 
 void StopEventLoop(EventLoop *loop) {
@@ -898,6 +985,22 @@ bool LangEventLoopHasWatchers(lang::EventLoop *loop) { return lang::HasWatchers(
 void LangEventLoopRun(lang::EventLoop *loop) { lang::RunEventLoop(loop); }
 
 void LangEventLoopStop(lang::EventLoop *loop) { lang::StopEventLoop(loop); }
+void LangEventLoopPollStdin(lang::EventLoop *loop, bool allowEof) { lang::PollStdinOnce(loop, allowEof); }
+
+// Shared CONIN$ handle so every console-input path opens the pseudo-console
+// exactly once.
+void *LangEventLoopGetConIn() {
+#ifdef _WIN32
+  static HANDLE conin = INVALID_HANDLE_VALUE;
+  if (conin == INVALID_HANDLE_VALUE) {
+    conin = CreateFileW(L"CONIN$", GENERIC_READ | GENERIC_WRITE,
+                        FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
+  }
+  return conin;
+#else
+  return nullptr;
+#endif
+}
 
 int LangEventLoopWatchFd(lang::EventLoop *loop, int fd, uint32_t events, lang::EventCallback cb, void *ctx) {
   return lang::WatchFd(loop, fd, events, cb, ctx);

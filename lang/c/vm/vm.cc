@@ -179,13 +179,202 @@ inline void StripStdinBom(std::string &s) {
     s.erase(0, 3);
   }
 }
+
+#ifdef _WIN32
+// The console input source: the standard input handle when it is a real
+// console, otherwise CONIN$ when running under a pseudo-console (ConPTY,
+// e.g. Windows Terminal). Under ConPTY the standard input handle is a pipe
+// that the pseudo-console's parser consumes, and console APIs fail on it;
+// CONIN$ opens the same console with working console APIs. The CONIN$ handle
+// is shared with the event loop so the console is opened exactly once.
+static HANDLE GetConsoleInputSource() {
+  HANDLE h = GetStdHandle(STD_INPUT_HANDLE);
+  DWORD mode = 0;
+  if (h != INVALID_HANDLE_VALUE && GetConsoleMode(h, &mode)) {
+    return h;
+  }
+  return static_cast<HANDLE>(LangEventLoopGetConIn());
+}
+
+// Consume pending console input records and push character-bearing key-downs.
+// Non-character records (key-up, focus, mouse) are drained so the queue cannot
+// stall behind them. read() is never used here: on a console it blocks whenever
+// only non-character records are pending.
+static void DrainConsoleRecords(VM *vm, HANDLE hConsole) {
+  while (true) {
+    DWORD numEvents = 0;
+    if (!GetNumberOfConsoleInputEvents(hConsole, &numEvents) || numEvents == 0) {
+      break;
+    }
+    INPUT_RECORD rec;
+    DWORD numRead = 0;
+    if (!ReadConsoleInput(hConsole, &rec, 1, &numRead) || numRead != 1) {
+      break;
+    }
+    if (rec.EventType != KEY_EVENT || !rec.Event.KeyEvent.bKeyDown) {
+      continue;
+    }
+    // In VT input mode, special keys (arrows, Home/End...) arrive as key
+    // events with no character; translate them to the same escape sequences a
+    // real terminal emits so the language's _ReadKey handles them uniformly.
+    if (rec.Event.KeyEvent.uChar.UnicodeChar == 0) {
+      const char *seq = nullptr;
+      switch (rec.Event.KeyEvent.wVirtualKeyCode) {
+        case VK_UP: seq = "\x1b[A"; break;
+        case VK_DOWN: seq = "\x1b[B"; break;
+        case VK_RIGHT: seq = "\x1b[C"; break;
+        case VK_LEFT: seq = "\x1b[D"; break;
+        case VK_HOME: seq = "\x1b[H"; break;
+        case VK_END: seq = "\x1b[F"; break;
+        case VK_PRIOR: seq = "\x1b[5~"; break;
+        case VK_NEXT: seq = "\x1b[6~"; break;
+        case VK_DELETE: seq = "\x1b[3~"; break;
+        case VK_INSERT: seq = "\x1b[2~"; break;
+        default: break;
+      }
+      if (seq != nullptr) {
+        vm->PushInputQueue(std::string(seq));
+      }
+      continue;
+    }
+    wchar_t wbuf[2] = {rec.Event.KeyEvent.uChar.UnicodeChar, 0};
+    int nw = 1;
+    // Combine a surrogate pair (e.g. emoji) spanning two key records
+    if (wbuf[0] >= 0xD800 && wbuf[0] <= 0xDBFF) {
+      INPUT_RECORD nextRec;
+      DWORD nextNum = 0;
+      if (PeekConsoleInput(hConsole, &nextRec, 1, &nextNum) && nextNum >= 1 &&
+          nextRec.EventType == KEY_EVENT && nextRec.Event.KeyEvent.bKeyDown &&
+          nextRec.Event.KeyEvent.uChar.UnicodeChar >= 0xDC00 &&
+          nextRec.Event.KeyEvent.uChar.UnicodeChar <= 0xDFFF) {
+        DWORD nextRead = 0;
+        if (ReadConsoleInput(hConsole, &nextRec, 1, &nextRead) && nextRead == 1) {
+          wbuf[1] = nextRec.Event.KeyEvent.uChar.UnicodeChar;
+          nw = 2;
+        }
+      }
+    }
+    char mb[8];
+    int len = WideCharToMultiByte(CP_UTF8, 0, wbuf, nw, mb, sizeof(mb), nullptr, nullptr);
+    if (len > 0) {
+      vm->PushInputQueue(std::string(mb, static_cast<size_t>(len)));
+    }
+  }
+}
+#endif  // _WIN32
 }  // namespace
 
 // Stdin ready callback for lang::EventLoop — reads available data and wakes all blocked coroutines
-// On EOF (n==0), pushes empty string to signal EOF so coroutines can detect it
+// On EOF, pushes empty string to signal EOF so coroutines can detect it. The
+// sentinel is re-pushed on every firing (a closed pipe / exhausted file keeps
+// firing), so coroutines that read again after EOF keep getting "" instead of
+// hanging — matching the POSIX path.
 static void StdinReadyCallback(void *vmCtx, int fd, uint32_t events) {
-  (void)events;
   auto *vm = static_cast<VM *>(vmCtx);
+#ifdef _WIN32
+  (void)fd;
+  // When the poll reports only pending console records (kEventWrite), skip
+  // the pipe peek entirely: a pipe query right after a console API ran blocks
+  // while the pseudo-console parser is mid-conversion. The records are drained
+  // below; pipe bytes (if any arrive meanwhile) are picked up by the next poll
+  // — whose own peek runs first and stays safe.
+  const bool recordsOnly = (events & lang::kEventWrite) != 0;
+  // Use the actual fd-0 handle: with stdin redirected (`< file`), GetStdHandle
+  // still returns the console while the fd is the file/pipe.
+  HANDLE hStdin = (HANDLE)_get_osfhandle(STDIN_FILENO);
+  DWORD consoleMode = 0;
+  if (hStdin != INVALID_HANDLE_VALUE && GetConsoleMode(hStdin, &consoleMode)) {
+    // Real console: drain input records (never read(); read() blocks whenever
+    // only non-character records are pending)
+    DrainConsoleRecords(vm, hStdin);
+  } else {
+    // Piped stdin — either an ordinary redirect or a pseudo-console (ConPTY)
+    // input pipe.
+    //
+    // IMPORTANT ordering under a pseudo-console: PeekNamedPipe/ReadFile on the
+    // input pipe BLOCK while the parser is mid-conversion (an Enter/CR batch
+    // in particular leaves it waiting for the next input byte), so the pipe is
+    // read FIRST (into a temporary) and NEVER touched again after the console
+    // records are drained. The parser hands unrecognized VT sequences (\e[B
+    // etc.) through the pipe immediately, while characters are converted into
+    // console records with a delay; pushing the drained records before the
+    // piped bytes preserves input order (pipe bytes read here always follow
+    // the records drained here, or were consumed by an earlier callback).
+    bool stdinIsPipe = false;
+    std::string pipeChunk;
+    if (hStdin != INVALID_HANDLE_VALUE && !recordsOnly) {
+      DWORD avail = 0;
+      if (PeekNamedPipe(hStdin, nullptr, 0, nullptr, &avail, nullptr)) {
+        stdinIsPipe = true;
+        if (avail > 0) {
+          char buf[256];
+          DWORD n = 0;
+          if (ReadFile(hStdin, buf, sizeof(buf), &n, nullptr) && n > 0) {
+            pipeChunk.assign(buf, static_cast<size_t>(n));
+          }
+        }
+        // Never infer EOF from WaitForSingleObject: on a pseudo-console input
+        // pipe the wait is signalled spuriously whenever the conpty's internal
+        // queue is drained, which would end the REPL prematurely. Only a failed
+        // PeekNamedPipe (ERROR_BROKEN_PIPE) means the pipe is really closed.
+      } else if (GetLastError() == ERROR_BROKEN_PIPE) {
+        // Pipe closed — EOF sentinel. Re-pushed on every firing so coroutines
+        // that read again after EOF still see it (matching the POSIX path).
+        stdinIsPipe = true;
+        vm->PushInputQueue("");
+      } else {
+        // Non-pipe handle (regular file redirection, etc.): read directly —
+        // such handles never block and report EOF via ok&&n==0
+        char buf[256];
+        DWORD n = 0;
+        BOOL ok = ReadFile(hStdin, buf, sizeof(buf), &n, nullptr);
+        if (ok && n > 0) {
+          std::string chunk(buf, static_cast<size_t>(n));
+          StripStdinBom(chunk);
+          vm->PushInputQueue(std::move(chunk));
+        } else {
+          vm->PushInputQueue("");
+        }
+      }
+    } else if (hStdin != INVALID_HANDLE_VALUE && recordsOnly) {
+      // Records-only firing: do NOT touch the pipe (a pipe query right after a
+      // console API ran blocks while the parser is mid-conversion). Establish
+      // the pipe test via GetConsoleMode — which never blocks.
+      DWORD cm = 0;
+      if (!GetConsoleMode(hStdin, &cm)) {
+        stdinIsPipe = true;
+      }
+    }
+    // Under a pseudo-console the character keys written to the pipe are parsed
+    // into console records while unrecognized bytes (VT sequences, a lone CR)
+    // are handed through the pipe itself. Draining the records BEFORE pushing
+    // the piped bytes preserves input order ("hi" records before the Enter
+    // byte that submits them). Drain only when stdin is a pipe (ConPTY): with
+    // a plain redirect (`prog < file`) CONIN$ is the real console and draining
+    // it would leak the user's keystrokes into the program's input.
+    if (stdinIsPipe && hStdin != INVALID_HANDLE_VALUE) {
+      HANDLE hConIn = GetConsoleInputSource();
+      DWORD conMode = 0;
+      if (hConIn != INVALID_HANDLE_VALUE && GetConsoleMode(hConIn, &conMode) && hConIn != hStdin) {
+        DWORD pending = 0;
+        if (GetNumberOfConsoleInputEvents(hConIn, &pending) && pending > 0) {
+          DrainConsoleRecords(vm, hConIn);
+        }
+      }
+    }
+    if (!pipeChunk.empty()) {
+      StripStdinBom(pipeChunk);
+      vm->PushInputQueue(std::move(pipeChunk));
+    }
+  }
+  // Wake all coroutines blocked on stdin — they'll re-check inputQueue_ on resume
+  for (auto *hf : vm->GetStdinBlockedCoros()) {
+    vm->CoroUnblock(hf, nullptr);
+  }
+  vm->ClearStdinBlockedCoros();
+  lang::StopEventLoop(vm->GetEventLoop());
+  return;
+#endif
   char buf[256];
   int n = ::read(fd, buf, sizeof(buf));
   if (n > 0) {
@@ -193,7 +382,7 @@ static void StdinReadyCallback(void *vmCtx, int fd, uint32_t events) {
     StripStdinBom(chunk);
     vm->PushInputQueue(std::move(chunk));
   } else if (n == 0) {
-    // EOF — push empty string as sentinel so coroutines know stdin is closed
+    // EOF — push empty string as sentinel so coroutines know stdin is closed.
     vm->PushInputQueue("");
   }
   // Wake all coroutines blocked on stdin — they'll re-check inputQueue_ on resume
@@ -264,11 +453,19 @@ void EnableRaw() {
   if (g_rawMode) {
     return;
   }
-  g_hConsole = GetStdHandle(STD_INPUT_HANDLE);
+  g_hConsole = GetConsoleInputSource();
   if (g_hConsole != INVALID_HANDLE_VALUE) {
-    GetConsoleMode(g_hConsole, &g_oldConsoleMode);
-    DWORD rawMode = g_oldConsoleMode & ~(ENABLE_LINE_INPUT | ENABLE_ECHO_INPUT);
-    SetConsoleMode(g_hConsole, rawMode);
+    if (GetConsoleMode(g_hConsole, &g_oldConsoleMode)) {
+      DWORD rawMode = g_oldConsoleMode & ~(ENABLE_LINE_INPUT | ENABLE_ECHO_INPUT | ENABLE_QUICK_EDIT_MODE);
+      // Deliver special keys (arrows, Home/End, Delete...) as VT escape sequences
+      // instead of 0xE0/0x00-prefixed scan-code pairs
+      rawMode |= ENABLE_VIRTUAL_TERMINAL_INPUT;
+      if (!SetConsoleMode(g_hConsole, rawMode)) {
+        // Legacy consoles may not support ENABLE_VIRTUAL_TERMINAL_INPUT — retry
+        // without it so raw mode still applies
+        SetConsoleMode(g_hConsole, rawMode & ~ENABLE_VIRTUAL_TERMINAL_INPUT);
+      }
+    }
   }
   HANDLE hOut = GetStdHandle(STD_OUTPUT_HANDLE);
   if (hOut != INVALID_HANDLE_VALUE) {
@@ -5470,10 +5667,14 @@ void VM::InstCallIntrin(ssize_t offset) {
                            GetCurrentColStart(), GetCurrentColLen());
       }
 
-      // Check input queue first (for testing via feedInput)
-      if (!inputQueue_.empty()) {
-        std::string line = std::move(inputQueue_.front());
-        inputQueue_.pop_front();
+      // Check input queue first (for testing via feedInput). ConsumeInputQueueLine
+      // accumulates single-character console keystrokes into one line until a
+      // CR/LF appears; multi-character entries (feedInput, pipe chunks) are
+      // complete lines. It returns kBlock when no complete line is available —
+      // then the coroutine blocks below (a terminator-less keystroke fragment
+      // is restored to the queue and resumed after more input).
+      std::string line;
+      if (ConsumeInputQueueLine(line) == QueueLineResult::kLine) {
         resultSlot = Slot::InternedString(stringPool_.Intern(line));
         break;
       }
@@ -5491,10 +5692,10 @@ void VM::InstCallIntrin(ssize_t offset) {
           if (ret != 0) {
             struct stat st;
             if (::fstat(STDIN_FILENO, &st) == 0 && S_ISREG(st.st_mode)) {
-              std::string line;
-              getline(std::cin, line);
-              StripStdinBom(line);
-              resultSlot = Slot::InternedString(stringPool_.Intern(line));
+              std::string fline;
+              getline(std::cin, fline);
+              StripStdinBom(fline);
+              resultSlot = Slot::InternedString(stringPool_.Intern(fline));
               break;
             }
           }
@@ -5507,7 +5708,6 @@ void VM::InstCallIntrin(ssize_t offset) {
         resultSlot = Slot::Void();
         break;
       }
-      std::string line;
 #if defined(_WIN32)
       getline(std::cin, line);
       StripStdinBom(line);
@@ -6003,19 +6203,46 @@ void VM::InstCallIntrin(ssize_t offset) {
       int n = std::max(1, static_cast<int>(arg.GetInt()));
       std::string buf;
       buf.reserve(n);
-      // Check input queue first (for testing via feedInput)
-      if (!inputQueue_.empty()) {
+      // Check input queue first (for testing via feedInput). readRaw(n>1) may
+      // span multiple queue entries (per-keystroke console records), so keep
+      // consuming entries until n bytes are collected; an empty entry (EOF
+      // sentinel) stops the read and stays queued for the next read.
+      while (!inputQueue_.empty() && static_cast<size_t>(buf.size()) < static_cast<size_t>(n)) {
+        if (inputQueue_.front().empty()) {
+          break;
+        }
         std::string &line = inputQueue_.front();
-        size_t toCopy = std::min(static_cast<size_t>(n), line.size());
-        buf = line.substr(0, toCopy);
+        size_t need = static_cast<size_t>(n) - buf.size();
+        size_t toCopy = std::min(need, line.size());
+        buf.append(line, 0, toCopy);
         if (toCopy < line.size()) {
-          line = line.substr(toCopy);
+          line.erase(0, toCopy);
         } else {
           inputQueue_.pop_front();
         }
-      } else {
+      }
+      bool eofReached = !inputQueue_.empty() && inputQueue_.front().empty();
+      if (static_cast<size_t>(buf.size()) < static_cast<size_t>(n)) {
+        if (eofReached) {
+          // EOF sentinel reached with a partial buffer: the buffer is final.
+          // Leave the sentinel queued so a subsequent read still sees EOF.
+          if (buf.empty()) {
+            resultSlot = Slot::Void();
+          } else {
+            resultSlot = Slot::InternedString(stringPool_.Intern(buf));
+          }
+          break;
+        }
         // Coroutine context: no data available — CoroBlock regardless of epoll support
         if (currentCoro_ != nullptr) {
+          // Preserve partial progress across the block: the re-dispatched
+          // readRaw starts with a fresh buffer, so restore what was already
+          // consumed (plus any new entries) so the next pass consumes
+          // everything up to n in one go.
+          if (!buf.empty()) {
+            inputQueue_.push_front(std::move(buf));
+            buf.clear();
+          }
           // Try to register stdin watcher on event loop for real stdin events
           if (!stdinWatching_ && eventLoop_ != nullptr) {
             int ret = lang::WatchFd(eventLoop_, STDIN_FILENO, lang::kEventRead, StdinReadyCallback, this);
@@ -7165,14 +7392,95 @@ void VM::InstCallDirectLocalConstSub(ssize_t offset) {
   AnchorIP();
 }
 
+// Consume a line from the input queue. Console input arrives as one queue
+// entry per key record (single character, no terminator), so single-character
+// entries are accumulated until a CR/LF appears; multi-character entries are
+// complete lines (feedInput(), pipe chunks) and stop the accumulation so
+// separate feedInput() calls stay separate lines. An empty entry is the EOF
+// sentinel: report the partial line so far but leave the sentinel in the queue
+// so a subsequent read still sees EOF.
+//
+// Returns kBlock when no complete line is available: either nothing is queued
+// (caller reads stdin directly / blocks), or only terminator-less single-
+// character keystroke fragments were accumulated and the queue ran dry — those
+// fragments are restored (in order) so the next readLine() after more input
+// resumes the same line instead of returning an unterminated fragment.
+QueueLineResult VM::ConsumeInputQueueLine(std::string &out) {
+  out.clear();
+  std::string line;
+  std::vector<std::string> consumed;
+  bool hasTerminator = false;
+  bool onlySingleChar = true;
+  while (!inputQueue_.empty()) {
+    if (inputQueue_.front().empty()) {
+      // An empty entry is either the EOF sentinel (last entry, keep it for
+      // the next read) or a feedInput("") marker (followed by more data —
+      // consume it and continue to the next entry).
+      bool onlyEmpty = true;
+      for (auto it = inputQueue_.begin(); it != inputQueue_.end(); ++it) {
+        if (!it->empty()) {
+          onlyEmpty = false;
+          break;
+        }
+      }
+      if (onlyEmpty) {
+        break;
+      }
+      inputQueue_.pop_front();
+      continue;
+    }
+    std::string entry = std::move(inputQueue_.front());
+    inputQueue_.pop_front();
+    if (entry.size() > 1) {
+      onlySingleChar = false;
+    }
+    if (entry.find('\n') != std::string::npos || entry.find('\r') != std::string::npos) {
+      hasTerminator = true;
+    }
+    consumed.push_back(entry);
+    line += entry;
+    if (entry.size() > 1 || hasTerminator) {
+      break;
+    }
+  }
+  if (!line.empty() && !hasTerminator && onlySingleChar && inputQueue_.empty()) {
+    // Only single-character key fragments without a terminator were consumed
+    // and nothing else is pending: the line is not complete yet. Restore the
+    // fragments (in order) and let the caller block until more input or the
+    // EOF sentinel arrives.
+    for (auto it = consumed.rbegin(); it != consumed.rend(); ++it) {
+      inputQueue_.push_front(std::move(*it));
+    }
+    return QueueLineResult::kBlock;
+  }
+  bool eofPending = !inputQueue_.empty() && inputQueue_.front().empty();
+  if (!hasTerminator && line.empty() && !eofPending) {
+    // Nothing queued at all: the caller should block (coroutine) or read
+    // stdin directly (non-coroutine context).
+    return QueueLineResult::kBlock;
+  }
+  size_t term = line.find_first_of("\r\n");
+  if (term != std::string::npos) {
+    size_t after = term + 1;
+    if (after < line.size() && line[after] != line[term] &&
+        (line[after] == '\r' || line[after] == '\n')) {
+      after++;  // CRLF or LFCR pair stays together
+    }
+    if (after < line.size()) {
+      inputQueue_.push_front(line.substr(after));
+      line.erase(after);
+    }
+  }
+  out = std::move(line);
+  return QueueLineResult::kLine;
+}
+
 // Read a line from input queue or stdin.
 std::string VM::ReadInputLine() {
-  if (!inputQueue_.empty()) {
-    std::string line = std::move(inputQueue_.front());
-    inputQueue_.pop_front();
+  std::string line;
+  if (ConsumeInputQueueLine(line) == QueueLineResult::kLine) {
     return line;
   }
-  std::string line;
   getline(std::cin, line);
   StripStdinBom(line);
   return line;
@@ -7182,61 +7490,73 @@ std::string VM::ReadInputLine() {
 void VM::InstStdCin(ssize_t offset) {
   auto *slot = &LocalVars()[offset];
 
-  // Coroutine context: no data available — CoroBlock regardless of epoll support
-  if (inputQueue_.empty() && currentCoro_ != nullptr) {
-    // Try to register stdin watcher on event loop for real stdin events
-    if (!stdinWatching_ && eventLoop_ != nullptr) {
-      int ret = lang::WatchFd(eventLoop_, STDIN_FILENO, lang::kEventRead, StdinReadyCallback, this);
-      if (ret == 0) {
-        stdinWatching_ = true;
-      }
-      // If WatchFd fails because stdin is a regular file (not epollable on
-      // Linux), fall back to synchronous read instead of blocking forever.
-#ifndef _WIN32
-      if (ret != 0) {
-        struct stat st;
-        if (::fstat(STDIN_FILENO, &st) == 0 && S_ISREG(st.st_mode)) {
-          std::string str = ReadInputLine();
-          if ((str.front() == '\'' && str.back() == '\'') || (str.front() == '\"' && str.back() == '\"')) {
-            *slot = Slot::InternedString(stringPool_.Intern(str.substr(1, str.size() - 2)));
-          } else if (str.find('.') != std::string::npos) {
-            try {
-              *slot = Slot::Float(std::stod(str));
-            } catch (std::invalid_argument &ex) {
-              throw RuntimeError("error: invalid input for float type: " + str, GetCurrentFileName(),
-                                 GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
-            } catch (std::out_of_range &ex) {
-              throw RuntimeError("error: out of range as float type: " + str, GetCurrentFileName(), GetCurrentLineno(),
-                                 GetCurrentColStart(), GetCurrentColLen());
-            }
-          } else {
-            try {
-              *slot = Slot::Int(std::stoll(str, nullptr, 0));
-            } catch (std::invalid_argument &ex) {
-              throw RuntimeError("error: invalid input for int type: " + str, GetCurrentFileName(), GetCurrentLineno(),
-                                 GetCurrentColStart(), GetCurrentColLen());
-            } catch (std::out_of_range &ex) {
-              throw RuntimeError("error: out of range as int type: " + str, GetCurrentFileName(), GetCurrentLineno(),
-                                 GetCurrentColStart(), GetCurrentColLen());
-            }
-          }
-          return;
+  // Get input. In coroutine context a complete line must be queued — consume
+  // one via the shared helper, which restores terminator-less keystroke
+  // fragments and reports kBlock so this coroutine blocks until more input
+  // (or EOF) arrives instead of parsing an unterminated fragment.
+  std::string str;
+  if (currentCoro_ != nullptr) {
+    if (ConsumeInputQueueLine(str) == QueueLineResult::kBlock) {
+      // Coroutine context: no data available — CoroBlock regardless of epoll support
+      if (!stdinWatching_ && eventLoop_ != nullptr) {
+        int ret = lang::WatchFd(eventLoop_, STDIN_FILENO, lang::kEventRead, StdinReadyCallback, this);
+        if (ret == 0) {
+          stdinWatching_ = true;
         }
-      }
+        // If WatchFd fails because stdin is a regular file (not epollable on
+        // Linux), fall back to synchronous read instead of blocking forever.
+#ifndef _WIN32
+        if (ret != 0) {
+          struct stat st;
+          if (::fstat(STDIN_FILENO, &st) == 0 && S_ISREG(st.st_mode)) {
+            std::string line = ReadInputLine();
+            if ((line.front() == '\'' && line.back() == '\'') || (line.front() == '\"' && line.back() == '\"')) {
+              *slot = Slot::InternedString(stringPool_.Intern(line.substr(1, line.size() - 2)));
+            } else if (line.find('.') != std::string::npos) {
+              try {
+                *slot = Slot::Float(std::stod(line));
+              } catch (std::invalid_argument &ex) {
+                throw RuntimeError("error: invalid input for float type: " + line, GetCurrentFileName(),
+                                   GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+              } catch (std::out_of_range &ex) {
+                throw RuntimeError("error: out of range as float type: " + line, GetCurrentFileName(),
+                                   GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+              }
+            } else {
+              try {
+                *slot = Slot::Int(std::stoll(line, nullptr, 0));
+              } catch (std::invalid_argument &ex) {
+                throw RuntimeError("error: invalid input for int type: " + line, GetCurrentFileName(),
+                                   GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+              } catch (std::out_of_range &ex) {
+                throw RuntimeError("error: out of range as int type: " + line, GetCurrentFileName(),
+                                   GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+              }
+            }
+            return;
+          }
+        }
 #endif
+      }
+      stdinBlockedCoros_.push_back(currentCoro_);
+      currentCoro_->retryPc = frame_->pc - 1;
+      currentCoro_->state = CORO_WAITING;
+      coroYieldRequested_ = true;
+      frame_->pc--;  // Rewind PC so this instruction re-dispatches on resume
+      ip_ = frame_->instsBase + frame_->pc;
+      return;
     }
-    stdinBlockedCoros_.push_back(currentCoro_);
-    currentCoro_->retryPc = frame_->pc - 1;
-    currentCoro_->state = CORO_WAITING;
-    coroYieldRequested_ = true;
-    frame_->pc--;  // Rewind PC so this instruction re-dispatches on resume
-    ip_ = frame_->instsBase + frame_->pc;
-    return;
+  } else {
+    str = ReadInputLine();
   }
-
-  // Get input.
-  std::string str = ReadInputLine();
   CHECK_IF_NULL(slot);
+  if (str.empty()) {
+    // Empty input (EOF sentinel or feedInput("")) is invalid for a typed
+    // value: report the same error as a failed parse instead of touching
+    // str.front() on an empty string (UB).
+    throw RuntimeError("error: invalid input for int type: " + str, GetCurrentFileName(), GetCurrentLineno(),
+                       GetCurrentColStart(), GetCurrentColLen());
+  }
   if ((str.front() == '\'' && str.back() == '\'') || (str.front() == '\"' && str.back() == '\"')) {
     *slot = Slot::InternedString(stringPool_.Intern(str.substr(1, str.size() - 2)));
   } else if (str.find('.') != std::string::npos) {
@@ -11271,6 +11591,12 @@ void VM::RunCoroUntilDone(HeapFrame *hf) {
         if (stillWaiting && eventLoop_ != nullptr) {
           LangEventLoopProcessPosts(eventLoop_);
           LangEventLoopFireExpiredTimers(eventLoop_);
+          // Do NOT poll stdin here. feedInput() wakes blocked coroutines
+          // directly, and a poll during another coroutine's execution can fire
+          // StdinReadyCallback spuriously under a pseudo-console (CONIN$
+          // records reported pending with no real keystroke), clearing
+          // stdinBlockedCoros_ and starving feedInput-driven pairs. Stdin
+          // delivery belongs to the fully-stalled RunEventLoop path below.
         }
       } else if (stillWaiting && eventLoop_ != nullptr) {
         // Block on event loop: it handles posted completions from background
