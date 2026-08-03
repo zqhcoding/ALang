@@ -8314,11 +8314,15 @@ void VM::InstLoadSlice(ssize_t offset) {
     if (arrayObj->arrayData != nullptr) {
       if (arrayObj->arrayData->intMode) {
         auto &src = arrayObj->arrayData->intElements;
-        if (step > 0 && start < end) {
+        if (step == 1 && start < end) {
+          sliceData->intElements.assign(src.begin() + start, src.begin() + end);
+        } else if (step > 0 && start < end) {
+          sliceData->intElements.reserve(static_cast<size_t>((end - start + step - 1) / step));
           for (ssize_t i = start; i < end; i += step) {
             sliceData->intElements.push_back(src[static_cast<size_t>(i)]);
           }
         } else if (step < 0 && start > end) {
+          sliceData->intElements.reserve(static_cast<size_t>((start - end + (-step) - 1) / (-step)));
           for (ssize_t i = start; i > end; i += step) {
             sliceData->intElements.push_back(src[static_cast<size_t>(i)]);
           }
@@ -8326,11 +8330,15 @@ void VM::InstLoadSlice(ssize_t offset) {
       } else {
         auto &src = arrayObj->arrayData->elements;
         sliceData->intMode = false;
-        if (step > 0 && start < end) {
+        if (step == 1 && start < end) {
+          sliceData->elements.assign(src.begin() + start, src.begin() + end);
+        } else if (step > 0 && start < end) {
+          sliceData->elements.reserve(static_cast<size_t>((end - start + step - 1) / step));
           for (ssize_t i = start; i < end; i += step) {
             sliceData->elements.emplace_back(src[static_cast<size_t>(i)]);
           }
         } else if (step < 0 && start > end) {
+          sliceData->elements.reserve(static_cast<size_t>((start - end + (-step) - 1) / (-step)));
           for (ssize_t i = start; i > end; i += step) {
             sliceData->elements.emplace_back(src[static_cast<size_t>(i)]);
           }
@@ -8340,10 +8348,6 @@ void VM::InstLoadSlice(ssize_t offset) {
 
     Slot result = Slot::MakeObject(sliceObj);
     GcUnref(reinterpret_cast<GcHeader *>(sliceObj));
-    Slot lenSlot;
-    lenSlot = Slot::Int(static_cast<ssize_t>(sliceData->Len()));
-    lenSlot = Slot::Int(static_cast<ssize_t>(sliceData->Len()));
-    sliceObj->attrs.Insert(LenNameId(), lenSlot);
 
     CurrentStack().PopBack();  // pop step
     CurrentStack().PopBack();  // pop end
