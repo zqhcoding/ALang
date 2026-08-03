@@ -151,13 +151,31 @@ void Compiler::BuildDefaultPassPipeline(pass::PassManager *pm) {
   if (pm == nullptr) {
     return;
   }
+  // Pass ordering rationale (longest-match-first principle):
+  // 1. IncLocalFusionPass     -- 4-inst: LoadLocal+LoadConst+BinaryAdd+StoreLocal
+  // 2. ArithAugLocalFusion   -- 4-inst: LoadLocal+LoadConst+Binary{Sub,Mul,Div}+StoreLocal
+  //    (must run before BinaryConstFusion which would consume LoadConst+Binary{Sub,Mul,Div})
+  // 3. CompareLocalLocalFusion -- 4-inst: LoadLocal+LoadLocal+Compare+JumpFalse
+  //    (must run before CompareJumpFusion which would consume Compare+JumpFalse)
+  // 4. CompareJumpFusion     -- 4-inst LoadLocal+LoadConst pattern, then 2-inst fallback
+  // 5. BinaryConstFusion     -- 2-inst: LoadConst+Binary (fallback for non-local-assignment)
+  // 6. ReturnFusion          -- 2-inst: LoadLocal|BinaryAdd + ReturnVal
+  // 7. ArithLocalFusion      -- 4-inst: LoadLocal+LoadLocal+Binary+StoreLocal
+  // 8. TailCallOptimization  -- 2-inst: CallDirect(self)+ReturnVal
+  // 9. StoreLocalFast        -- peephole: StoreLocal -> StoreLocalFast (function bodies)
+  // 10. AttrImmFusion        -- peephole: LoadAttr/StoreAttr -> *Imm (flat index)
+  // 11. TypeSpecializeBinary -- peephole: Binary{Add,Sub,Mul,Mod} -> *Int (type stack)
+  // 12. CallMethodImmFusion  -- backtrack: LoadLocal+[args]+CallMethodImm
+  // 13. LoadLocalAttrImmFusion -- 2-inst: LoadLocal+LoadAttrImm
+  // 14. LoadLocalStoreAttrImmFusion -- backtrack: LoadLocal+[value]+StoreAttrImm
+  // 15. LoadAttrReturnFusion -- 2-inst: LoadAttrImm+ReturnVal
   pm->AddCodePass(std::make_unique<pass::IncLocalFusionPass>());
-  pm->AddCodePass(std::make_unique<pass::BinaryConstFusionPass>());
-  pm->AddCodePass(std::make_unique<pass::CompareJumpFusionPass>());
-  pm->AddCodePass(std::make_unique<pass::ReturnFusionPass>());
-  pm->AddCodePass(std::make_unique<pass::ArithLocalFusionPass>());
   pm->AddCodePass(std::make_unique<pass::ArithAugLocalFusionPass>());
   pm->AddCodePass(std::make_unique<pass::CompareLocalLocalFusionPass>());
+  pm->AddCodePass(std::make_unique<pass::CompareJumpFusionPass>());
+  pm->AddCodePass(std::make_unique<pass::BinaryConstFusionPass>());
+  pm->AddCodePass(std::make_unique<pass::ReturnFusionPass>());
+  pm->AddCodePass(std::make_unique<pass::ArithLocalFusionPass>());
   pm->AddCodePass(std::make_unique<pass::TailCallOptimizationPass>());
   pm->AddCodePass(std::make_unique<pass::StoreLocalFastPass>());
   pm->AddCodePass(std::make_unique<pass::AttrImmFusionPass>());
@@ -593,7 +611,7 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
     auto scopeIndex = FindSymbolInScopeChain(targetName, foundCodeIndex, depth);
 
     if (scopeIndex != -1 && depth > 0) {
-      // Check if the found scope is a class — class attributes are on the object instance,
+      // Check if the found scope is a class -- class attributes are on the object instance,
       // accessible via this.attr, not as upvalues (init frame is temporary and destroyed).
       if (codes_[foundCodeIndex].type == CodeClass) {
         ssize_t thisIndex = FindSymbolIndex("this");
@@ -636,14 +654,14 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
       }
     }
 
-    // Check if name was declared with 'extern' — store to nearest enclosing scope
+    // Check if name was declared with 'extern' -- store to nearest enclosing scope
     if (externDeclaredNames_.count(targetName)) {
       size_t foundCodeIndex;
       int depth;
       auto symIndex = FindNearestEnclosingSymbol(targetName, foundCodeIndex, depth);
 
       if (symIndex != -1 && depth > 0) {
-        // Found in a parent function scope → use upvalue (closure)
+        // Found in a parent function scope -> use upvalue (closure)
         ssize_t upvalIndex = UpvalueIndexForName(targetName);
         PropagateFreeVar(targetName, depth);
 
@@ -656,7 +674,7 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
                 << ", upval index: " << store.offset;
         AddInstruction(store);
       } else {
-        // Found in module scope or not found — use global (create if needed)
+        // Found in module scope or not found -- use global (create if needed)
         if (symIndex == -1) {
           AddGlobalSymbol(targetName);
         }
@@ -673,7 +691,7 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
     }
 
     // If the name was already read as a global in this scope, assignment should
-    // also use StoreGlobal — prevents inconsistent "read global, write local".
+    // also use StoreGlobal -- prevents inconsistent "read global, write local".
     if (IsGlobalRefName(targetName)) {
       auto globalIndex = FindGlobalSymbolIndex(targetName);
       if (globalIndex == -1) {
@@ -859,7 +877,7 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
         int depth;
         auto scopeChainIndex = FindSymbolInScopeChain(entityName, foundCodeIndex, depth);
         if (scopeChainIndex != -1 && depth > 0) {
-          // Check if the found scope is a class — class attributes are on the object instance,
+          // Check if the found scope is a class -- class attributes are on the object instance,
           // accessible via this.attr, not as upvalues (init frame is temporary and destroyed).
           if (codes_[foundCodeIndex].type == CodeClass) {
             ssize_t thisIndex = FindSymbolIndex("this");
@@ -1282,7 +1300,7 @@ bool Compiler::CompileAugAssign(StmtConstPtr stmt) {
   if (target->type == ExprType_Name) {
     const auto &name = *target->expr.Name.identifier;
 
-    // Handle 'extern'-declared names — store to nearest enclosing scope
+    // Handle 'extern'-declared names -- store to nearest enclosing scope
     if (externDeclaredNames_.count(name)) {
       size_t foundCodeIndex;
       int depth;
@@ -1314,7 +1332,7 @@ bool Compiler::CompileAugAssign(StmtConstPtr stmt) {
       }
     } else {
       // If the name was already read as a global in this scope, aug assignment should
-      // also use StoreGlobal — prevents inconsistent "read global, write local".
+      // also use StoreGlobal -- prevents inconsistent "read global, write local".
       if (IsGlobalRefName(name)) {
         auto globalIndex = FindGlobalSymbolIndex(name);
         if (globalIndex == -1) {
@@ -1330,7 +1348,7 @@ bool Compiler::CompileAugAssign(StmtConstPtr stmt) {
       } else if (!classAttrRefs_.empty() && classAttrRefs_.back().count(name) > 0) {
         // Class attribute augmented assignment: this.attr op= val
         // The read path (CallExprHandler) already resolved via CompileName
-        // scope chain → LoadLocal(this) + LoadAttr(name). Write back via StoreAttr.
+        // scope chain -> LoadLocal(this) + LoadAttr(name). Write back via StoreAttr.
         ssize_t thisIndex = FindSymbolIndex("this");
         if (thisIndex != -1) {
           InstCall loadThis = {.inst = Inst_LoadLocal,
@@ -1358,7 +1376,7 @@ bool Compiler::CompileAugAssign(StmtConstPtr stmt) {
           AddInstruction(storeAttr);
           LOG_OUT << "class attr augassign via this." << name;
         } else {
-          // Fallback: no 'this' available — treat as local
+          // Fallback: no 'this' available -- treat as local
           auto index = FindSymbolIndex(name);
           if (index == -1) {
             index = AddSymbol(name);
@@ -1742,7 +1760,7 @@ bool Compiler::CompileFunction(StmtConstPtr stmt) {
     }
   }
 
-  // Function body — save and reset extern-declared names for this function scope
+  // Function body -- save and reset extern-declared names for this function scope
   std::unordered_set<std::string> savedExternDeclared = std::move(externDeclaredNames_);
   externDeclaredNames_.clear();
   LOG_OUT << "func body len: " << funcStmt.len;
@@ -1777,7 +1795,7 @@ bool Compiler::CompileFunction(StmtConstPtr stmt) {
     globalRefNames_.pop_back();
     codeStack_.pop();
 
-    // Pattern: "return function _()" — parser splits into Return(null) + Function(_).
+    // Pattern: "return function _()" -- parser splits into Return(null) + Function(_).
     // When the instruction before DefineFunc is ReturnVal -1 (void return), this
     // function is actually the return value. Reorder: DefineFunc before ReturnVal,
     // patch ReturnVal to offset=0, and skip Store.
@@ -1788,10 +1806,10 @@ bool Compiler::CompileFunction(StmtConstPtr stmt) {
       // Swap: DefineFunc (inst[-1]) must come BEFORE ReturnVal (inst[-2])
       auto defineInst = insts.back();             // DefineFunc
       auto returnInst = insts[insts.size() - 2];  // ReturnVal -1
-      returnInst.offset = 0;                      // Patch: void return → value return
+      returnInst.offset = 0;                      // Patch: void return -> value return
       insts[insts.size() - 2] = defineInst;       // DefineFunc moves to inst[-2]
       insts.back() = returnInst;                  // ReturnVal(0) moves to inst[-1]
-      // No Store needed — the function value stays on stack for ReturnVal.
+      // No Store needed -- the function value stays on stack for ReturnVal.
     } else {
       // Store the function with name.
       // For nested functions: StoreLocal (to parent scope)
@@ -2127,7 +2145,7 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
 
         bool isAttrName = codes_[classCodeIndex].classAttrNames.count(mName) > 0;
         if (isAttrName) {
-          // Name collides with an attribute — skip symbol pool addition
+          // Name collides with an attribute -- skip symbol pool addition
           // Method stays accessible through methodTable only, attr keeps its value
         } else {
           ssize_t methodSymIndex = AddSymbolTo(classCodeIndex, mName);
@@ -2176,7 +2194,7 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
       bool isAttrName = codes_[classCodeIndex].classAttrNames.count(methodName) > 0;
       if (isAttrName) {
         continue;
-      }  // Name collides with attribute — skip
+      }  // Name collides with attribute -- skip
       ssize_t methodSymIndex = AddSymbolTo(classCodeIndex, methodName);
       if (methodSymIndex < 0) {
         continue;
@@ -2903,6 +2921,14 @@ bool Compiler::CompileFor(StmtConstPtr stmt) {
   if (idxIndex == -1) {
     idxIndex = AddSymbol(idxVarName);
   }
+  // Hidden counter is always int (initialized with 0 or array.len-1)
+  {
+    auto &cd = codes_[CurrentCodeIndex()];
+    if (static_cast<size_t>(idxIndex) >= cd.varTypes.size()) {
+      cd.varTypes.resize(static_cast<size_t>(idxIndex) + 1, End);
+    }
+    cd.varTypes[static_cast<size_t>(idxIndex)] = ConstType_int;
+  }
 
   int forColLen = element->columnEnd - element->columnStart;
   if (forColLen < 1) {
@@ -3527,7 +3553,7 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
   std::string bindName =
     isSingleSymbolImport ? ((alias != nullptr) ? *alias : *symbolName) : ((alias != nullptr) ? *alias : namespaceName);
 
-  // Track namespace name → module name for private access checks
+  // Track namespace name -> module name for private access checks
   importedNamespaceToModule_[bindName] = moduleName;
   // Track module namespace aliases (not symbol imports) for cross-module class instantiation
   if (!isSingleSymbolImport) {
@@ -3806,7 +3832,7 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
   // The VM will dynamically load the .alc at runtime
   if (isAlcModule) {
     LOG_OUT << "Detected .alc module: " << moduleFile;
-    // Store module info (minimal — no exported symbols known at compile time)
+    // Store module info (minimal -- no exported symbols known at compile time)
     {
       ModuleInfo info;
       info.isAlc = true;
@@ -3863,7 +3889,7 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
     compilingModulePath_.push_back(moduleName);
 
     // Compile the imported module independently.
-    // Module codes stay independent — not merged into main program codes_.
+    // Module codes stay independent -- not merged into main program codes_.
     // VM will load module codes dynamically at runtime via ImportModule.
     // Use canonicalFile (already normalized) so code.name and code.sourceFile
     // are canonical paths, avoiding "module not found" errors from unresolved
@@ -3901,7 +3927,7 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
 
     // Store module codes for PreLoadModules (avoids runtime re-compilation)
     // Stabilize string pointers into each Code's stringPool before storing
-    // (moduleCompiler is a local — its pool dies after this scope)
+    // (moduleCompiler is a local -- its pool dies after this scope)
     auto &codes = sharedModuleData_->codes[moduleName];
     codes = moduleCompiler.codes();
     StabilizeModuleCodes(codes);
@@ -3913,7 +3939,7 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
       LOG_OUT << "Saved module '" << moduleName << "' to bytecode cache: " << cachePath;
     }
 
-    // Emit ImportModule — VM will dynamically load this module at runtime
+    // Emit ImportModule -- VM will dynamically load this module at runtime
     emitImport();
     // Register class alias for imported class symbol
     if (symbolName != nullptr) {
@@ -3947,7 +3973,7 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
   sharedModuleData_->codes[moduleName] = cachedCodes;
   // Stabilize string pointers (BytecodeCache's stablePool_ is local to cache-load scope)
   StabilizeModuleCodes(sharedModuleData_->codes[moduleName]);
-  // Emit ImportModule — VM will dynamically load this module at runtime
+  // Emit ImportModule -- VM will dynamically load this module at runtime
   emitImport();
   // Register class alias for imported class symbol
   if (symbolName != nullptr) {
@@ -4569,7 +4595,7 @@ bool Compiler::CompileAttribute(ExprConstPtr expr) {
         int depth;
         auto scopeChainIndex = FindSymbolInScopeChain(entityName, foundCodeIndex, depth);
         if (scopeChainIndex != -1 && depth > 0) {
-          // Check if the found scope is a class — class attributes are on the object instance,
+          // Check if the found scope is a class -- class attributes are on the object instance,
           // accessible via this.attr, not as upvalues (init frame is temporary and destroyed).
           if (codes_[foundCodeIndex].type == CodeClass) {
             ssize_t thisIndex = FindSymbolIndex("this");
@@ -4664,7 +4690,7 @@ bool Compiler::CompileAttribute(ExprConstPtr expr) {
           if (_classIdx > 0 && _classIdx < codes_.size() && codes_[_classIdx].type == CodeClass) {
             auto _flatIter = codes_[_classIdx].attrNameToFlatIndex.find(attrName);
             if (_flatIter != codes_[_classIdx].attrNameToFlatIndex.end()) {
-              // Flat index known — emit LoadAttrImm (direct access, no hash lookup)
+              // Flat index known -- emit LoadAttrImm (direct access, no hash lookup)
               InstCall loadAttrImm = {.inst = Inst_LoadAttrImm,
                                       .offset = static_cast<ssize_t>(_flatIter->second),
                                       .lineno = lineno,
@@ -5458,7 +5484,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
       ssize_t objIndex = FindSymbolIndex(entityName);
       // If the name was added to the symbol pool by AddSymbol() during
       // this.attr compilation (for LoadAttr offset), it's not a real local
-      // variable — it's a class attribute. Force fallthrough to the scope
+      // variable -- it's a class attribute. Force fallthrough to the scope
       // chain search, which correctly handles class attributes via this.attr.
       if (objIndex != -1 && CurrentCode().type == CodeFunction) {
         size_t classIdx = CurrentCode().parentClassCodeIndex;
@@ -5485,7 +5511,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
           int depth;
           auto scopeChainIndex = FindSymbolInScopeChain(entityName, foundCodeIndex, depth);
           if (scopeChainIndex != -1 && depth > 0) {
-            // Check if the found scope is a class — class attributes are on the object instance,
+            // Check if the found scope is a class -- class attributes are on the object instance,
             // accessible via this.attr, not as upvalues (init frame is temporary and destroyed).
             if (codes_[foundCodeIndex].type == CodeClass) {
               ssize_t thisIndex = FindSymbolIndex("this");
@@ -5816,7 +5842,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
           callColLen = 1;
         }
         if (classSymbolIndex == -2) {
-          // Load nested class via this.attr — mark as outer scope symbol
+          // Load nested class via this.attr -- mark as outer scope symbol
           // so subsequent references also use this.attr (not LoadLocal)
           MarkClassAttrRef(funcName);
           ssize_t thisIndex = FindSymbolIndex("this");
@@ -5856,7 +5882,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
         callColLen = 1;
       }
       if (classSymbolIndex == -2) {
-        // Load nested class via this.attr — mark as outer scope symbol
+        // Load nested class via this.attr -- mark as outer scope symbol
         UpvalueIndexForName(funcName);  // Add to outerScopeSymbolVec_ for IsOuterScopeSymbol check
         ssize_t thisIndex = FindSymbolIndex("this");
         InstCall loadThis = {.inst = Inst_LoadLocal,
@@ -5960,7 +5986,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
         return true;
       } else {
         // Case 2 or 4: Sequential initializer - Class() or Class(val1, val2)
-        // Imported class alias — no local class info, push args as-is
+        // Imported class alias -- no local class info, push args as-is
         if (aliasToClass_.count(funcName) > 0) {
           for (size_t i = 0; i < argsList.len; ++i) {
             CallExprHandler(argsList.values[i]);
@@ -5993,7 +6019,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
             if (i < argsList.len) {
               CallExprHandler(argsList.values[i]);
             } else {
-              // No user value — push void (factory receives SlotVoid for unspecified attrs).
+              // No user value -- push void (factory receives SlotVoid for unspecified attrs).
               InstCall loadVoid = {.inst = Inst_LoadConst,
                                    .offset = -1,
                                    .lineno = lineno,
@@ -6032,7 +6058,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
         }
         if (classCodeIdx == -1) {
           // Top-level class (or nested class whose symbol was shadowed by a
-          // method name) — search backwards for most recently compiled class.
+          // method name) -- search backwards for most recently compiled class.
           for (size_t c = codes().size(); c > 0; --c) {
             if (codes()[c - 1].name == actualClassName && codes()[c - 1].type == CodeClass) {
               classCodeIdx = static_cast<ssize_t>(c - 1);
@@ -6075,7 +6101,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
           } else if (info.attrDefaults[i] != nullptr) {
             attrValueMap[info.attrNames[i]] = {false, info.attrDefaults[i]};
           } else {
-            // No default expression — skip map entry; will fall through to constants check below
+            // No default expression -- skip map entry; will fall through to constants check below
           }
         }
 
@@ -6084,7 +6110,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
         for (size_t symIdx = 0; symIdx < classSymbols.size(); ++symIdx) {
           const auto &sym = classSymbols[symIdx];
 
-          // Skip method names — methods are not initializer args
+          // Skip method names -- methods are not initializer args
           if (codes_[classCodeIdx].classMethodNames.count(sym) > 0) {
             continue;
           }
@@ -6631,14 +6657,14 @@ bool Compiler::CompileName(ExprConstPtr expr) {
     return true;
   }
 
-  // Check if name was declared with 'extern' — resolve to nearest enclosing scope
+  // Check if name was declared with 'extern' -- resolve to nearest enclosing scope
   if (externDeclaredNames_.count(name)) {
     size_t foundCodeIndex;
     int depth;
     auto symIndex = FindNearestEnclosingSymbol(name, foundCodeIndex, depth);
 
     if (symIndex != -1 && depth > 0) {
-      // Found in a parent function scope → use upvalue
+      // Found in a parent function scope -> use upvalue
       ssize_t upvalIndex = UpvalueIndexForName(name);
       PropagateFreeVar(name, depth);
 
@@ -6650,7 +6676,7 @@ bool Compiler::CompileName(ExprConstPtr expr) {
       LOG_OUT << "extern load (parent scope): " << name << ", depth: " << depth << ", upval index: " << load.offset;
       AddInstruction(load);
     } else {
-      // Found in module scope or not found — use global
+      // Found in module scope or not found -- use global
       if (symIndex == -1) {
         AddGlobalSymbol(name);
         symIndex = FindGlobalSymbolIndex(name);
@@ -6696,7 +6722,7 @@ bool Compiler::CompileName(ExprConstPtr expr) {
     if (!isClassAttr) {
       // Use Inst_LoadLocal for normal local variables (fast direct vars access).
       // Forward-referenced variables added by CompileName's fallback also hit
-      // this path on subsequent uses — Inst_LoadLocal falls through to
+      // this path on subsequent uses -- Inst_LoadLocal falls through to
       // FindLoadedName when vars[offset] == SlotInvalid.
       InstCall load = {.inst = UseDictAccess() ? Inst_LoadName : Inst_LoadLocal,
                        .offset = localIndex,
@@ -6775,7 +6801,7 @@ bool Compiler::CompileName(ExprConstPtr expr) {
       globalRefNames_.back().insert(name);
     }
     // When UseDictAccess is true (eval/exec), use Inst_LoadName so that
-    // the runtime lookup goes through FindLoadedName — necessary for
+    // the runtime lookup goes through FindLoadedName -- necessary for
     // custom namespace dict support.  The name is present in the eval
     // frame's symbol pool (via ImportSymbols) at the same index, so
     // Inst_LoadName resolves the name string correctly.
@@ -6930,13 +6956,13 @@ ssize_t Compiler::FindSymbolInScopeChain(const std::string &name, size_t &foundC
   LOG_OUT << "FindSymbolInScopeChain: searching '" << name << "' in " << scopeChain.size() << " scopes";
 
   // Search from innermost parent outward (parent functions first, module last).
-  // Skip scopeChain[0] (current scope) — the caller already checked it via
+  // Skip scopeChain[0] (current scope) -- the caller already checked it via
   // FindSymbolIndex.  depth=1 for first parent, 2 for grandparent, etc.
   // Module scope is checked last: depth=0 (callers skip upvalue for depth==0 and
   // fall through to LoadGlobal instead).  This ensures parent-function variables
   // shadow module-level globals (Python LEGB rule).
   depth = 0;
-  // scopeChain.back() = outermost = module — exclude from parent-function loop
+  // scopeChain.back() = outermost = module -- exclude from parent-function loop
   for (size_t i = 1; i + 1 < scopeChain.size(); ++i) {
     size_t codeIndex = scopeChain[i];
     auto &indexMap = symbolIndexMap(codeIndex);
@@ -6955,7 +6981,7 @@ ssize_t Compiler::FindSymbolInScopeChain(const std::string &name, size_t &foundC
     }
   }
 
-  // Not found in any parent function — check module scope as last resort
+  // Not found in any parent function -- check module scope as last resort
   if (!scopeChain.empty()) {
     size_t codeIndex = scopeChain.back();  // outermost = module
     auto &indexMap = symbolIndexMap(codeIndex);
@@ -7027,12 +7053,12 @@ ssize_t Compiler::FindNearestEnclosingSymbol(const std::string &name, size_t &fo
 // outerScopeSymbolVec_ is indexed like scope depth: [0]=module, [1]=first function, etc.
 void Compiler::PropagateFreeVar(const std::string &name, int foundDepth) {
   // foundDepth: the scope depth where the variable was actually defined
-  //   depth 0 = module scope (outermost) — no propagation needed for module vars (LoadGlobal)
+  //   depth 0 = module scope (outermost) -- no propagation needed for module vars (LoadGlobal)
   //   depth 1 = first enclosing function/class scope
   // We add this name only to scopes DEEPER than foundDepth (foundDepth+1 to current),
   // NOT to the scope where the variable is defined (it's a local there, not a free var).
   if (foundDepth <= 0) {
-    return;  // Module-level variable, accessed via LoadGlobal — no closure propagation needed
+    return;  // Module-level variable, accessed via LoadGlobal -- no closure propagation needed
   }
   for (size_t d = static_cast<size_t>(foundDepth) + 1; d < outerScopeSymbolVec_.size(); ++d) {
     auto &scope = outerScopeSymbolVec_[d];
@@ -7439,7 +7465,7 @@ bool Compiler::CompileCo(ExprConstPtr expr) {
       }
     }
 
-    // Emit Inst_Co (method path — InstCo sees SlotString and binds this)
+    // Emit Inst_Co (method path -- InstCo sees SlotString and binds this)
     InstCall inst = {.inst = Inst_Co,
                      .offset = static_cast<ssize_t>(argc),
                      .lineno = callExpr->lineStart,

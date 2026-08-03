@@ -101,6 +101,17 @@ static void RemapInstructionTargets(std::vector<InstCall> *insts, const std::vec
   }
 }
 
+// IncLocalFusionPass
+//
+// Matches:  LoadLocal(a) + LoadConst(c) + BinaryAdd + StoreLocal(a)
+// Generates: IncLocal | IncLocalInt | IncLocalFloat
+//   - IncLocalInt     if varType[a]==int  && const[c]==int
+//   - IncLocalFloat   if varType[a]==float && const[c]==(float|int)
+//   - IncLocal        otherwise (fallback, type-generic)
+// Offset: (a << 16) | c
+// Effect: Eliminates 2 stack ops (push local, push const) + 1 BinaryAdd + 1
+// StoreLocal -> single in-place increment. IncLocalInt/Float are inlined via
+// do_hot fast path in RunCoroSlice (no function-call dispatch).
 PassResult IncLocalFusionPass::RunOnCode(PassContext *context, size_t codeIndex, Code *code) {
   (void)context;
   (void)codeIndex;
@@ -149,6 +160,15 @@ PassResult IncLocalFusionPass::RunOnCode(PassContext *context, size_t codeIndex,
   return {.changed = changed, .preservedAnalyses = changed ? PreservedAnalyses::None() : PreservedAnalyses::All()};
 }
 
+// BinaryConstFusionPass
+//
+// Matches:  LoadConst(c) + Binary{Add,Sub,Mul,Div}
+// Generates: BinaryAddConst | BinarySubConst | BinaryMulConst | BinaryDivConst
+// Offset: c (const pool index)
+// Effect: Fuses const-load + binary-op into single instruction that reads
+// const from pool and operates on stack-top. Must run AFTER IncLocalFusion
+// and ArithAugLocalFusion so those 4-inst patterns (which include LoadConst)
+// get priority.
 PassResult BinaryConstFusionPass::RunOnCode(PassContext *context, size_t codeIndex, Code *code) {
   (void)context;
   (void)codeIndex;
@@ -181,6 +201,21 @@ PassResult BinaryConstFusionPass::RunOnCode(PassContext *context, size_t codeInd
   return {.changed = changed, .preservedAnalyses = changed ? PreservedAnalyses::None() : PreservedAnalyses::All()};
 }
 
+// CompareJumpFusionPass
+//
+// Pattern 1 (priority): LoadLocal(a) + LoadConst(c) + Compare(op) + JumpFalse(target)
+//   Generates: CompareLocalConstJumpFalse
+//   Offset: (op<<56)|(a<<40)|(c<<24)|target
+//
+// Pattern 2 (fallback): Compare(op) + JumpFalse|JumpTrue(target)
+//   Generates: CompareJumpFalse | CompareJumpTrue
+//   Offset: (op<<32)|target
+//
+// Effect: Eliminates the intermediate bool Slot push/pop between Compare and
+// Jump. Pattern 1 must be checked before Pattern 2 so the 4-inst local-const
+// form gets priority. Must run AFTER CompareLocalLocalFusionPass so that
+// LoadLocal+LoadLocal+Compare+JumpFalse is fused to the more specific
+// CompareLocalLocalJumpFalse first.
 PassResult CompareJumpFusionPass::RunOnCode(PassContext *context, size_t codeIndex, Code *code) {
   (void)context;
   (void)codeIndex;
@@ -227,6 +262,18 @@ PassResult CompareJumpFusionPass::RunOnCode(PassContext *context, size_t codeInd
   return {.changed = changed, .preservedAnalyses = changed ? PreservedAnalyses::None() : PreservedAnalyses::All()};
 }
 
+// ReturnFusionPass
+//
+// Pattern 1: LoadLocal(a) + ReturnVal
+//   Generates: LoadLocalReturn
+//   Offset: a (local var index)
+//
+// Pattern 2: BinaryAdd + ReturnVal
+//   Generates: BinaryAddReturn
+//   Offset: 0
+//
+// Effect: Fuses the value-producing instruction with return, eliminating one
+// dispatch cycle. LoadLocalReturn is inlined via do_hot fast path.
 PassResult ReturnFusionPass::RunOnCode(PassContext *context, size_t codeIndex, Code *code) {
   (void)context;
   (void)codeIndex;
@@ -281,6 +328,17 @@ namespace lang {
 namespace compiler {
 namespace pass {
 
+// ArithLocalFusionPass
+//
+// Matches:  LoadLocal(a) + LoadLocal(b) + Binary{Add,Sub,Mul,Div} + StoreLocal(a)
+//   Constraint: a == StoreLocal target (self-update: a = a OP b)
+// Generates: ArithAddLocal | ArithSubLocal | ArithMulLocal | ArithDivLocal
+// Offset: (a << 16) | b
+// Effect: Eliminates 2 LoadLocal pushes + 1 Binary + 1 StoreLocal -> single
+// in-place arithmetic. ArithAddLocal is inlined via do_hot fast path.
+// Note: Type-generic (works for int and float). Type-specialized variants
+// (IncLocalInt, DecLocalInt, etc.) are handled by IncLocalFusionPass and
+// ArithAugLocalFusionPass for the const-operand case.
 PassResult ArithLocalFusionPass::RunOnCode(PassContext *context, size_t codeIndex, Code *code) {
   (void)context;
   (void)codeIndex;
@@ -335,6 +393,20 @@ PassResult ArithLocalFusionPass::RunOnCode(PassContext *context, size_t codeInde
   return {.changed = changed, .preservedAnalyses = changed ? PreservedAnalyses::None() : PreservedAnalyses::All()};
 }
 
+// ArithAugLocalFusionPass
+//
+// Matches:  LoadLocal(a) + LoadConst(c) + Binary{Sub,Mul,Div} + StoreLocal(a)
+//   Constraint: a == StoreLocal target; BinaryAdd excluded (handled by
+//   IncLocalFusionPass).
+// Generates:
+//   - DecLocalInt / DecLocalFloat   for BinarySub  (a = a - c)
+//   - MulLocalInt / MulLocalFloat   for BinaryMul  (a = a * c)
+//   - DivLocalInt / DivLocalFloat   for BinaryDiv  (a = a / c)
+//   Int variant chosen when varType[a]==int && const[c]==int.
+// Offset: (a << 16) | c
+// Effect: Type-specialized self-update with const operand. Must run BEFORE
+// BinaryConstFusionPass, which would otherwise consume LoadConst+Binary{Sub,
+// Mul,Div} and destroy the 4-inst pattern.
 PassResult ArithAugLocalFusionPass::RunOnCode(PassContext *context, size_t codeIndex, Code *code) {
   (void)context;
   (void)codeIndex;
@@ -352,28 +424,21 @@ PassResult ArithAugLocalFusionPass::RunOnCode(PassContext *context, size_t codeI
         insts[i + 1].offset <= 0xFFFF) {
       const auto localIndex = insts[i].offset;
       const auto constIndex = insts[i + 1].offset;
+      bool varIsInt = (static_cast<size_t>(localIndex) < code->varTypes.size() &&
+                       code->varTypes[localIndex] == ConstType_int);
+      bool constIsInt = (static_cast<size_t>(constIndex) < code->constants.size() &&
+                        code->constants[constIndex].type == ConstType_int);
+      bool bothInt = varIsInt && constIsInt;
       Inst fusedInst;
       switch (insts[i + 2].inst) {
         case Inst_BinarySub:
-          if (code->varTypes[localIndex] == ConstType_int && code->constants[constIndex].type == ConstType_int) {
-            fusedInst = Inst_DecLocalInt;
-          } else {
-            fusedInst = Inst_DecLocalFloat;
-          }
+          fusedInst = bothInt ? Inst_DecLocalInt : Inst_DecLocalFloat;
           break;
         case Inst_BinaryMul:
-          if (code->varTypes[localIndex] == ConstType_int && code->constants[constIndex].type == ConstType_int) {
-            fusedInst = Inst_MulLocalInt;
-          } else {
-            fusedInst = Inst_MulLocalFloat;
-          }
+          fusedInst = bothInt ? Inst_MulLocalInt : Inst_MulLocalFloat;
           break;
         case Inst_BinaryDiv:
-          if (code->varTypes[localIndex] == ConstType_int && code->constants[constIndex].type == ConstType_int) {
-            fusedInst = Inst_DivLocalInt;
-          } else {
-            fusedInst = Inst_DivLocalFloat;
-          }
+          fusedInst = bothInt ? Inst_DivLocalInt : Inst_DivLocalFloat;
           break;
         default:
           fusedInst = Inst_End;
@@ -401,6 +466,17 @@ PassResult ArithAugLocalFusionPass::RunOnCode(PassContext *context, size_t codeI
   return {.changed = changed, .preservedAnalyses = changed ? PreservedAnalyses::None() : PreservedAnalyses::All()};
 }
 
+// CompareLocalLocalFusionPass
+//
+// Matches:  LoadLocal(a) + LoadLocal(b) + Compare(op) + JumpFalse(target)
+// Generates: CompareLocalLocalJumpFalse
+// Offset: (op<<56)|(a<<40)|(b<<24)|target
+// Effect: Fuses 4 instructions into 1; reads both operands directly from
+// LocalVars, eliminating 2 stack pushes + bool Slot creation + Compare dispatch
+// + JumpFalse dispatch. Inlined via do_hot fast path in RunCoroSlice.
+// Must run BEFORE CompareJumpFusionPass, whose fallback pattern
+// (Compare + JumpFalse) would otherwise consume the Compare+JumpFalse suffix
+// and destroy this 4-inst pattern.
 PassResult CompareLocalLocalFusionPass::RunOnCode(PassContext *context, size_t codeIndex, Code *code) {
   (void)context;
   (void)codeIndex;
@@ -436,6 +512,14 @@ PassResult CompareLocalLocalFusionPass::RunOnCode(PassContext *context, size_t c
   return {.changed = changed, .preservedAnalyses = changed ? PreservedAnalyses::None() : PreservedAnalyses::All()};
 }
 
+// TailCallOptimizationPass
+//
+// Matches:  CallDirect(self) + ReturnVal
+//   Constraint: CallDirect target codeIndex == current codeIndex (self-call)
+// Generates: TailCallSelf
+// Offset: argc
+// Effect: Reuses current call frame instead of pushing a new one, turning
+// recursion into iteration. Eliminates frame allocation + ReturnVal dispatch.
 PassResult TailCallOptimizationPass::RunOnCode(PassContext *context, size_t codeIndex, Code *code) {
   (void)context;
   bool changed = false;
@@ -475,6 +559,15 @@ PassResult TailCallOptimizationPass::RunOnCode(PassContext *context, size_t code
   return {.changed = changed, .preservedAnalyses = changed ? PreservedAnalyses::None() : PreservedAnalyses::All()};
 }
 
+// StoreLocalFastPass
+//
+// Matches:  StoreLocal (in CodeFunction bodies only)
+// Generates: StoreLocalFast
+// Offset: unchanged (local var index)
+// Effect: StoreLocalFast skips the moduleObject global-fallback check that
+// StoreLocal performs (is the local actually a global?). Safe for function
+// bodies where all locals are genuine locals, not globals. Inlined via
+// do_hot fast path.
 PassResult StoreLocalFastPass::RunOnCode(PassContext *context, size_t codeIndex, Code *code) {
   (void)context;
   (void)codeIndex;
@@ -492,6 +585,15 @@ PassResult StoreLocalFastPass::RunOnCode(PassContext *context, size_t codeIndex,
   return {.changed = changed, .preservedAnalyses = changed ? PreservedAnalyses::None() : PreservedAnalyses::All()};
 }
 
+// AttrImmFusionPass
+//
+// Matches:  LoadAttr(symIdx) | StoreAttr(symIdx)
+//   Constraint: code->symIdxToFlatAttrIndex must have a flat index for symIdx
+// Generates: LoadAttrImm | StoreAttrImm
+// Offset: flatAttrIndex (direct array index, no hash lookup at runtime)
+// Effect: Replaces hash-table attribute lookup with direct indexed access.
+// Must run BEFORE LoadLocalAttrImmFusionPass and LoadAttrReturnFusionPass,
+// which depend on LoadAttrImm being present to match their patterns.
 PassResult AttrImmFusionPass::RunOnCode(PassContext *context, size_t codeIndex, Code *code) {
   (void)context;
   (void)codeIndex;
@@ -511,6 +613,19 @@ PassResult AttrImmFusionPass::RunOnCode(PassContext *context, size_t codeIndex, 
   return {.changed = changed, .preservedAnalyses = changed ? PreservedAnalyses::None() : PreservedAnalyses::All()};
 }
 
+// TypeSpecializeBinaryPass
+//
+// Matches:  Binary{Add,Sub,Mul,Mod} | Binary{Add,Sub,Mul,Div}Const
+//   Condition: both operands known to be int (via virtual type stack tracking)
+// Generates: BinaryAddInt | BinarySubInt | BinaryMulInt | BinaryModInt
+//   | BinaryMulConstInt | BinaryDivConstInt
+// Effect: Type-specialized variants skip runtime type dispatch (type guard +
+// fallback to generic BinaryAdd). Uses a conservative virtual type stack:
+//   - LoadLocal(L) -> push int if varTypes[L]==int
+//   - LoadConst(C) -> push int if constants[C]==int
+//   - Binary{Add,Sub,Mul,Mod} -> if both int, specialize, push int result
+//   - Any branch/call/unknown -> clear stack (lose all type info)
+// Note: This is a peephole pass (in-place rewrite, no boundary remap needed).
 PassResult TypeSpecializeBinaryPass::RunOnCode(PassContext *context, size_t codeIndex, Code *code) {
   (void)context;
   (void)codeIndex;
@@ -681,7 +796,7 @@ PassResult TypeSpecializeBinaryPass::RunOnCode(PassContext *context, size_t code
   return {.changed = changed, .preservedAnalyses = changed ? PreservedAnalyses::None() : PreservedAnalyses::All()};
 }
 
-// ——— CallMethodImmFusionPass ———
+// ------ CallMethodImmFusionPass ------
 // Fuses LoadLocal + CallMethodImm into LoadLocalCallMethodImm.
 // The LoadLocal pushes the `this` object; CallMethodImm pops it.
 // Fusing reads `this` directly from LocalVars, eliminating 1 EmplaceBack
@@ -748,11 +863,21 @@ static int StackEffectOf(Inst inst) {
       return -2;
     }
     default: {
-      return 999;  // Unknown — abort backtracking
+      return 999;  // Unknown -- abort backtracking
     }
   }
 }
 
+// CallMethodImmFusionPass
+//
+// Matches:  LoadLocal(obj) + [arg-push...] + CallMethodImm(method, argc)
+//   Uses stack-effect backtracking from CallMethodImm to find the LoadLocal
+//   that pushed `this`. Only fuses if `this` comes directly from LoadLocal
+//   (not modified by any intermediate instruction).
+// Generates: LoadLocalCallMethodImm
+// Offset: (argc<<40)|(localOffset<<24)|methodConstIdx
+// Effect: Reads `this` directly from LocalVars, eliminating 1 stack push
+// (with GcRef for refcounted types) + 1 PopBack + 1 dispatch cycle.
 PassResult CallMethodImmFusionPass::RunOnCode(PassContext *context, size_t codeIndex, Code *code) {
   (void)context;
   (void)codeIndex;
@@ -791,7 +916,7 @@ PassResult CallMethodImmFusionPass::RunOnCode(PassContext *context, size_t codeI
       --j;
       int effect = StackEffectOf(insts[j].inst);
       if (effect >= 999) {
-        depth = -1;  // Unknown instruction — abort
+        depth = -1;  // Unknown instruction -- abort
         break;
       }
       // If depth is 1 before this instruction, it operates on the `this` value.
@@ -846,7 +971,7 @@ PassResult CallMethodImmFusionPass::RunOnCode(PassContext *context, size_t codeI
 
     // Check if this position is inside a fusion range (skip args already copied)
     if (fusionIdx > 0 && i > fusions[fusionIdx - 1].j && i < fusions[fusionIdx - 1].i) {
-      // Already copied in the fusion loop above — skip
+      // Already copied in the fusion loop above -- skip
       MarkConsumedBoundaries(&boundaryMap, i, 1, rewritten.size(), rewritten.size());
       ++i;
       continue;
@@ -870,11 +995,19 @@ PassResult CallMethodImmFusionPass::RunOnCode(PassContext *context, size_t codeI
   return {.changed = changed, .preservedAnalyses = PreservedAnalyses::All()};
 }
 
-// ——— LoadLocalAttrImmFusionPass ———
+// ------ LoadLocalAttrImmFusionPass ------
 // Fuses adjacent LoadLocal + LoadAttrImm into LoadLocalAttrImm.
 // Reads object from LocalVars directly, loads flat attr, eliminating one
 // stack push (with GcRef) + one dispatch cycle.
 
+// LoadLocalAttrImmFusionPass
+//
+// Matches:  LoadLocal(obj) + LoadAttrImm(flatIdx)   (adjacent, no gap)
+// Generates: LoadLocalAttrImm
+// Offset: (localOffset<<24)|flatIdx
+// Effect: Reads object from LocalVars directly and loads flat attr, eliminating
+// 1 stack push (with GcRef) + 1 dispatch cycle. Requires AttrImmFusionPass to
+// have already converted LoadAttr -> LoadAttrImm.
 PassResult LoadLocalAttrImmFusionPass::RunOnCode(PassContext *context, size_t codeIndex, Code *code) {
   (void)context;
   (void)codeIndex;
@@ -914,7 +1047,7 @@ PassResult LoadLocalAttrImmFusionPass::RunOnCode(PassContext *context, size_t co
   return {.changed = changed, .preservedAnalyses = changed ? PreservedAnalyses::None() : PreservedAnalyses::All()};
 }
 
-// ——— LoadLocalStoreAttrImmFusionPass ———
+// ------ LoadLocalStoreAttrImmFusionPass ------
 // Fuses pattern: LoadLocal(object) + [arg loads] + StoreAttrImm(flatIdx) into
 // LoadLocalStoreAttrImm. Uses stack-effect backtracking (similar to
 // CallMethodImmFusionPass) to find the object LoadLocal through arg loads.
@@ -923,6 +1056,17 @@ PassResult LoadLocalAttrImmFusionPass::RunOnCode(PassContext *context, size_t co
 // Reads object from LocalVars, value from stack top.
 // Equivalent net stack effect: -1 (arg consumed).
 
+// LoadLocalStoreAttrImmFusionPass
+//
+// Matches:  LoadLocal(obj) + [value-push...] + StoreAttrImm(flatIdx)
+//   Uses stack-effect backtracking from StoreAttrImm to find the LoadLocal
+//   that pushed `obj`. Stack layout at StoreAttrImm: [value, obj] (obj on top).
+//   Only fuses if obj comes directly from LoadLocal and no LoadAttr/Imm
+//   appears between (conservative: avoids aliasing concerns).
+// Generates: LoadLocalStoreAttrImm
+// Offset: (localOffset<<24)|flatIdx
+// Effect: Reads object from LocalVars directly, stores stack-top value into
+// obj[flatIdx], eliminating 1 stack push + 1 pop + 1 dispatch cycle.
 PassResult LoadLocalStoreAttrImmFusionPass::RunOnCode(PassContext *context, size_t codeIndex, Code *code) {
   (void)context;
   (void)codeIndex;
@@ -1045,11 +1189,21 @@ PassResult LoadLocalStoreAttrImmFusionPass::RunOnCode(PassContext *context, size
   return {.changed = changed, .preservedAnalyses = PreservedAnalyses::All()};
 }
 
-// ——— LoadAttrReturnFusionPass ———
+// ------ LoadAttrReturnFusionPass ------
 // Fuses LoadAttrImm + ReturnVal into LoadAttrReturn.
 // Loads flat attr from top-of-stack object and returns it directly.
 // offset = flatAttrIndex.
 
+// LoadAttrReturnFusionPass
+//
+// Matches:  LoadAttrImm(flatIdx) + ReturnVal   (adjacent)
+// Generates: LoadAttrReturn
+// Offset: flatIdx
+// Effect: Loads flat attr from top-of-stack object and returns it directly,
+// eliminating 1 dispatch cycle. Requires AttrImmFusionPass to have already
+// converted LoadAttr -> LoadAttrImm. Must run AFTER ReturnFusionPass (which
+// only matches LoadLocal+ReturnVal and BinaryAdd+ReturnVal, so it won't
+// consume LoadAttrImm+ReturnVal).
 PassResult LoadAttrReturnFusionPass::RunOnCode(PassContext *context, size_t codeIndex, Code *code) {
   (void)context;
   (void)codeIndex;
