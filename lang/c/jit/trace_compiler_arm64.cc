@@ -1,10 +1,13 @@
 #include "jit/trace_compiler_arm64.h"
 #include "jit/jit_runtime.h"
 #include "vm/vm.h"
-#ifndef _WIN32
-#include <sys/mman.h>
-#else
+#if defined(_WIN32)
 #include <windows.h>
+#elif defined(__APPLE__)
+#include <sys/mman.h>
+#include <pthread.h>
+#else
+#include <sys/mman.h>
 #endif
 #include <cstring>
 #include <cstdlib>
@@ -316,15 +319,25 @@ uint8_t *TraceCompilerArm64::Compile() {
   if (mem == nullptr) {
     return nullptr;
   }
+  memcpy(mem, codeBuf_.data(), nativeCodeSize);
+  FlushInstructionCache(GetCurrentProcess(), mem, nativeCodeSize);
+#elif defined(__APPLE__)
+  // Apple Silicon W^X: PROT_WRITE|PROT_EXEC without MAP_JIT returns EACCES.
+  // Use MAP_JIT + pthread_jit_write_protect_np() to toggle W/X states.
+  void *mem = mmap(nullptr, nativeCodeSize, PROT_READ | PROT_WRITE | PROT_EXEC,
+                   MAP_PRIVATE | MAP_ANON | MAP_JIT, -1, 0);
+  if (mem == MAP_FAILED) {
+    return nullptr;
+  }
+  pthread_jit_write_protect_np(0);  // write mode
+  memcpy(mem, codeBuf_.data(), nativeCodeSize);
+  pthread_jit_write_protect_np(1);  // execute mode
 #else
   void *mem = mmap(nullptr, nativeCodeSize, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
   if (mem == MAP_FAILED) {
     return nullptr;
   }
-#endif
   memcpy(mem, codeBuf_.data(), nativeCodeSize);
-#ifdef _WIN32
-  FlushInstructionCache(GetCurrentProcess(), mem, nativeCodeSize);
 #endif
 
   trace_.nativeCode = static_cast<uint8_t *>(mem);
