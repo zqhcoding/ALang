@@ -232,9 +232,19 @@ run_test_round() {
                 echo "    No test files found, skipping"
                 continue
             fi
+            # ConPTY tests use Windows-only APIs (windows.h, CreatePseudoConsole)
+            # and only run on Windows (via tests/run.ps1 + cl.exe). On Linux/macOS
+            # they are not applicable, so skip them instead of attempting a build
+            # that cannot succeed (which would otherwise be reported as a failure).
+            if [ "$OS_TYPE" != "windows" ] && [ "$ut_name" = "conpty" ]; then
+                echo "    SKIP (Windows-only): $ut_name"
+                continue
+            fi
             vm_dir="$PROJECT_ROOT/lang/c/vm"
             if ! c++ -std=c++17 -O2 -o "$ut_bin" $test_srcs "$vm_dir"/event_loop.cc -I "$vm_dir" -lpthread 2>&1; then
-                echo "    ⚡ Build failed for $ut_name (skipping)"
+                echo "    ⚡ Build failed for $ut_name"
+                failed_tests+=("ut/$ut_name")
+                ut_total=$((ut_total + 1))
                 continue
             fi
             echo "  Running $ut_name ..."

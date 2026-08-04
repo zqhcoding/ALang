@@ -321,6 +321,11 @@ function RunTestRound {
                 }
             }
 
+            # cl.exe emits .obj files into the current working directory; clean
+            # them up regardless of build success/failure.
+            Remove-Item "$(Get-Location)\$($srcFile.BaseName).obj" -Force -ErrorAction SilentlyContinue
+            Remove-Item "$(Get-Location)\event_loop.obj" -Force -ErrorAction SilentlyContinue
+
             if (-not $utBuilt) {
                 Write-Host "    Build failed for $utName"
                 $failedTests += "ut/$utName"
@@ -356,8 +361,6 @@ function RunTestRound {
             if (Test-Path $libFile) { Remove-Item $libFile -Force -ErrorAction SilentlyContinue }
             $expFile = "$($outBin -replace '\.exe$','.exp')"
             if (Test-Path $expFile) { Remove-Item $expFile -Force -ErrorAction SilentlyContinue }
-            Remove-Item "$(Get-Location)\event_loop.obj" -Force -ErrorAction SilentlyContinue
-            Remove-Item "$(Get-Location)\test_event_loop.obj" -Force -ErrorAction SilentlyContinue
         }
     }
     if ($utTotal -gt 0) {
