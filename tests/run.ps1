@@ -50,7 +50,7 @@ $categories = @(
     "basic", "operators", "control_flow", "functions", "array", "dict", "set",
     "string", "class", "class/cross_module_import", "logging", "module", "io",
     "exception", "graph", "error", "integration", "cache", "void", "coroutine",
-    "socket", "http", "gc", "re", "error_lineno", "jit", "native", "native_module",
+    "socket", "http", "pty", "gc", "re", "error_lineno", "jit", "native", "native_module",
     "module_dedup", "go_like"
 )
 

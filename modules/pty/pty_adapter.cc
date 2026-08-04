@@ -1,5 +1,8 @@
+#ifndef _WIN32
+
 #include "pty_adapter.h"
 #include "pty_context.h"
+#include "pty_util.h"
 #include "blocking_queue.h"
 #include "coro_completion.h"
 
@@ -11,15 +14,16 @@
 #include <sys/ioctl.h>
 #include <sys/poll.h>
 #include <sys/wait.h>
+#include <cerrno>
 #include <signal.h>
-
-static LangSlot PtyFinalize(LangModuleApi *api, LangSlot *args, int argc);
 #include <unistd.h>
 
 #include <cstdlib>
 #include <cstring>
 #include <string>
 #include <vector>
+
+static LangSlot PtyFinalize(LangModuleApi *api, LangSlot *args, int argc);
 
 static const int kPtyBufSize = 65536;
 static const int kDefaultRows = 24;
@@ -41,45 +45,41 @@ static pid_t GetChildPid(LangModuleApi *api, void *obj) {
   return static_cast<pid_t>(pidSlot.value.intVal);
 }
 
-static int BuildArgvFromList(LangModuleApi *api, LangSlot *listSlot, std::vector<const char *> &argv) {
-  struct Ctx {
-    std::vector<const char *> *argv;
-    bool hasError;
-  };
-  Ctx ctx;
-  ctx.argv = &argv;
-  ctx.hasError = false;
-
-  api->ListIter(
-    api, listSlot,
-    [](LangModuleApi *api, LangSlot *elem, void *userCtx) -> int {
-      auto *ctx = static_cast<Ctx *>(userCtx);
-      if (elem->type != LANG_SLOT_STRING) {
-        ctx->hasError = true;
-        return 1;
-      }
-      // ApiListIter frees the strVal after the callback returns, so we must
-      // strdup to keep the pointer valid for execvp in the forked child.
-      ctx->argv->push_back(strdup(elem->value.strVal));
-      return 0;
-    },
-    &ctx);
-
-  if (ctx.hasError) {
-    return -1;
+// Terminate the child: SIGTERM, ~2s grace, then SIGKILL; reap the zombie.
+static void TerminateChild(LangModuleApi *api, void *obj) {
+  pid_t childPid = GetChildPid(api, obj);
+  if (childPid <= 0) {
+    return;
   }
-  if (argv.empty()) {
-    return -1;
+
+  kill(childPid, SIGTERM);
+  int status = 0;
+  bool reaped = false;
+  for (int i = 0; i < 40; ++i) {
+    pid_t r = waitpid(childPid, &status, WNOHANG);
+    if (r == childPid) {
+      reaped = true;
+      break;
+    }
+    if (r == -1) {
+      break;
+    }
+    usleep(50 * 1000);
   }
-  argv.push_back(nullptr);
-  return 0;
+  if (!reaped) {
+    kill(childPid, SIGKILL);
+    if (waitpid(childPid, &status, 0) == childPid) {
+      reaped = true;
+    }
+  }
+  api->SetAttr(api, obj, "__childPid", api->MakeInt(-1));
 }
 
-// ========== PtyOpen ==========
+// ========== PtySpawn ==========
 
-LangSlot PtyOpen(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot PtySpawn(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 1 || args[0].type != LANG_SLOT_OBJECT) {
-    api->ThrowError(api, "pty.open: first argument must be an array of strings");
+    api->ThrowError(api, "pty.spawn: first argument must be an array of strings");
     return api->MakeVoid();
   }
 
@@ -95,10 +95,9 @@ LangSlot PtyOpen(LangModuleApi *api, LangSlot *args, int argc) {
     ++nextArg;
   }
 
-  std::vector<const char *> argv;
+  std::vector<std::string> argv;
   if (BuildArgvFromList(api, &args[0], argv) != 0) {
-    for (auto *s : argv) { free((void *)s); }
-    api->ThrowError(api, "pty.open: argv must be a non-empty array of strings");
+    api->ThrowError(api, "pty.spawn: argv must be a non-empty array of strings");
     return api->MakeVoid();
   }
 
@@ -111,29 +110,23 @@ LangSlot PtyOpen(LangModuleApi *api, LangSlot *args, int argc) {
   int masterFd;
   pid_t childPid = forkpty(&masterFd, nullptr, nullptr, &ws);
   if (childPid == -1) {
-    for (auto *s : argv) { free((void *)s); }
-    api->ThrowError(api, "pty.open: forkpty failed");
+    api->ThrowError(api, "pty.spawn: forkpty failed");
     return api->MakeVoid();
   }
 
   if (childPid == 0) {
-    // Child process — execvp replaces the process image, so strdup'd strings
-    // are consumed by the new program. No need to free in child.
+    // Child process - argv holds std::string copies, so the c_str() pointers
+    // remain valid in the forked child until execvp replaces the process image.
     std::vector<char *> childArgv;
-    childArgv.reserve(argv.size());
-    for (auto *s : argv) {
-      if (s != nullptr) {
-        childArgv.push_back(const_cast<char *>(s));
-      }
+    childArgv.reserve(argv.size() + 1);
+    for (auto &s : argv) {
+      childArgv.push_back(const_cast<char *>(s.c_str()));
     }
     childArgv.push_back(nullptr);
 
     execvp(childArgv[0], childArgv.data());
     _exit(127);
   }
-
-  // Parent — free the strdup'd argv strings (child has its own copy via fork)
-  for (auto *s : argv) { free((void *)s); }
 
   LangSlot obj = api->MakeObject(api);
   if (obj.type != LANG_SLOT_OBJECT) {
@@ -150,9 +143,10 @@ LangSlot PtyOpen(LangModuleApi *api, LangSlot *args, int argc) {
   api->RegisterObjectMethod(api, obj.value.objVal, "poll", PtyPoll, 0);
   api->RegisterObjectMethod(api, obj.value.objVal, "pid", PtyPid, 0);
   api->RegisterObjectMethod(api, obj.value.objVal, "wait", PtyWait, 0);
+  api->RegisterObjectMethod(api, obj.value.objVal, "kill", PtyKill, 0);
   api->RegisterObjectMethod(api, obj.value.objVal, "close", PtyClose, 0);
   api->RegisterObjectMethod(api, obj.value.objVal, "setSize", PtySetSize, 2);
-  api->RegisterObjectMethod(api, obj.value.objVal, "fd", PtyFd, 0);
+  api->RegisterObjectMethod(api, obj.value.objVal, "getSize", PtyGetSize, 0);
   api->RegisterObjectMethod(api, obj.value.objVal, "__finalize", PtyFinalize, 0);
 
   return obj;
@@ -179,10 +173,18 @@ LangSlot PtyWrite(LangModuleApi *api, LangSlot *args, int argc) {
     return api->MakeVoid();
   }
 
-  ssize_t written = write(masterFd, data, len);
-  if (written < 0) {
-    api->ThrowError(api, "pty.write: write failed");
-    return api->MakeVoid();
+  size_t total = 0;
+  while (total < len) {
+    ssize_t written = write(masterFd, data + total, len - total);
+    if (written < 0) {
+      api->ThrowError(api, "pty.write: write failed");
+      return api->MakeVoid();
+    }
+    if (written == 0) {
+      api->ThrowError(api, "pty.write: write returned 0");
+      return api->MakeVoid();
+    }
+    total += static_cast<size_t>(written);
   }
 
   return api->MakeVoid();
@@ -219,7 +221,8 @@ LangSlot PtyRead(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc >= 1 && args[0].type == LANG_SLOT_INT) {
     timeoutMs = static_cast<int>(args[0].value.intVal);
     if (timeoutMs < 0) {
-      timeoutMs = 0;
+      // Negative timeout: wait indefinitely for data.
+      timeoutMs = -1;
     }
   }
 
@@ -296,9 +299,16 @@ LangSlot PtyPoll(LangModuleApi *api, LangSlot *args, int argc) {
     return api->MakeBool(0);
   }
 
-  int status;
-  pid_t result = waitpid(childPid, &status, WNOHANG);
-  if (result == 0) {
+  // waitid with WNOWAIT checks exit status without reaping, so a subsequent
+  // wait() can still return the exit code (matches Windows WaitForSingleObject).
+  siginfo_t si;
+  memset(&si, 0, sizeof(si));
+  if (waitid(P_PID, childPid, &si, WEXITED | WNOHANG | WNOWAIT) == 0) {
+    return api->MakeBool(si.si_pid != 0);
+  }
+  // Platform without WNOWAIT: fall back to kill(pid, 0). EPERM means the
+  // process exists but belongs to another user; 0 means it is alive.
+  if (kill(childPid, 0) == 0 || errno == EPERM) {
     return api->MakeBool(1);
   }
   return api->MakeBool(0);
@@ -325,42 +335,49 @@ LangSlot PtyWait(LangModuleApi *api, LangSlot *args, int argc) {
   if (waitpid(childPid, &status, 0) < 0) {
     return api->MakeInt(-1);
   }
-  return api->MakeInt(static_cast<long>(status));
+  // Reap is one-shot: subsequent wait() returns -1, poll() returns false.
+  api->SetAttr(api, obj, "__childPid", api->MakeInt(-1));
+
+  if (WIFEXITED(status)) {
+    return api->MakeInt(WEXITSTATUS(status));
+  }
+  if (WIFSIGNALED(status)) {
+    return api->MakeInt(128 + WTERMSIG(status));
+  }
+  return api->MakeInt(-1);
 }
 
-// ========== PtyClose ==========
+// ========== PtyKill ==========
+
+LangSlot PtyKill(LangModuleApi *api, LangSlot *args, int argc) {
+  void *obj = api->namespaceObj;
+  TerminateChild(api, obj);
+  return api->MakeVoid();
+}
+
+// ========== PtyClose / PtyFinalize ==========
 
 static LangSlot PtyFinalize(LangModuleApi *api, LangSlot *args, int argc) {
   void *obj = api->namespaceObj;
+  TerminateChild(api, obj);
+
   LangSlot fdSlot = api->GetAttr(api, obj, "__masterFd");
   if (fdSlot.type == LANG_SLOT_INT && fdSlot.value.intVal >= 0) {
     close(static_cast<int>(fdSlot.value.intVal));
-  }
-  pid_t childPid = GetChildPid(api, obj);
-  if (childPid > 0) {
-    kill(childPid, SIGTERM);
-    int status;
-    waitpid(childPid, &status, 0);
+    api->SetAttr(api, obj, "__masterFd", api->MakeInt(-1));
   }
   return api->MakeVoid();
 }
 
 LangSlot PtyClose(LangModuleApi *api, LangSlot *args, int argc) {
   void *obj = api->namespaceObj;
+  TerminateChild(api, obj);
 
   LangSlot fdSlot = api->GetAttr(api, obj, "__masterFd");
   if (fdSlot.type == LANG_SLOT_INT && fdSlot.value.intVal >= 0) {
     int masterFd = static_cast<int>(fdSlot.value.intVal);
     close(masterFd);
     api->SetAttr(api, obj, "__masterFd", api->MakeInt(-1));
-  }
-
-  pid_t childPid = GetChildPid(api, obj);
-  if (childPid > 0) {
-    kill(childPid, SIGTERM);
-    int status;
-    waitpid(childPid, &status, 0);
-    api->SetAttr(api, obj, "__childPid", api->MakeInt(-1));
   }
 
   return api->MakeVoid();
@@ -391,10 +408,26 @@ LangSlot PtySetSize(LangModuleApi *api, LangSlot *args, int argc) {
   return api->MakeVoid();
 }
 
-// ========== PtyFd ==========
+// ========== PtyGetSize ==========
 
-LangSlot PtyFd(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot PtyGetSize(LangModuleApi *api, LangSlot *args, int argc) {
   void *obj = api->namespaceObj;
   int masterFd = GetMasterFd(api, obj);
-  return api->MakeInt(static_cast<long>(masterFd));
+  if (masterFd < 0) {
+    api->ThrowError(api, "pty.getSize: PTY is not open");
+    return api->MakeVoid();
+  }
+
+  struct winsize ws;
+  LangSlot dict = api->MakeDict(api);
+  if (ioctl(masterFd, TIOCGWINSZ, &ws) == 0) {
+    api->DictPut(api, &dict, api->MakeString("cols"), api->MakeInt(static_cast<long>(ws.ws_col)));
+    api->DictPut(api, &dict, api->MakeString("rows"), api->MakeInt(static_cast<long>(ws.ws_row)));
+  } else {
+    api->DictPut(api, &dict, api->MakeString("cols"), api->MakeInt(kDefaultCols));
+    api->DictPut(api, &dict, api->MakeString("rows"), api->MakeInt(kDefaultRows));
+  }
+  return dict;
 }
+
+#endif  // _WIN32

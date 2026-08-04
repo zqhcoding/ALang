@@ -6,7 +6,7 @@ AL_API int LangModuleInit(LangModuleApi *api) {
     return -1;
   }
 
-  api->RegisterFunction(api, "open", PtyOpen, -1);
+  api->RegisterFunction(api, "spawn", PtySpawn, -1);
 
   return 0;
 }

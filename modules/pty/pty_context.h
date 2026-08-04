@@ -6,6 +6,7 @@ struct PtyAsyncContext {
   void *alangApi;
   int masterFd;
   int timeoutMs;
+  void *readHandle;  // Windows ConPTY: output read handle (unused on POSIX)
   char *resultStr;
   char *errorMsg;
 };

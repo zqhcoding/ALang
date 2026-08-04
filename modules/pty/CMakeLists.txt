@@ -1,8 +1,7 @@
-# pty subdirectory -- builds libpty.so native module
-# Wraps forkpty() and PTY I/O operations, depends on -lutil
-# Not supported on Windows (no forkpty equivalent)
+# pty subdirectory -- builds the native pty module (libpty)
+# POSIX: wraps forkpty() and PTY I/O, depends on -lutil
+# Windows: wraps ConPTY (CreatePseudoConsole), requires Windows 10 1809+
 
-if(NOT WIN32)
 message("-- CMAKE_CURRENT_SOURCE_DIR: ${CMAKE_CURRENT_SOURCE_DIR}")
 
 if("${DEBUG}" STREQUAL "on")
@@ -27,17 +26,18 @@ include_directories(${PROJECT_SOURCE_DIR}/lang/api)
 include_directories(${CMAKE_CURRENT_SOURCE_DIR})
 include_directories(${PROJECT_SOURCE_DIR}/modules/common)
 
-file(GLOB_RECURSE PTY_SRC_FILES RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} "*.cc")
-
 find_package(Threads REQUIRED)
 
-add_library(pty SHARED ${PTY_SRC_FILES})
+add_library(pty SHARED)
 target_link_libraries(pty PRIVATE blocking_common Threads::Threads)
-if(NOT MSVC)
+if(WIN32)
+  target_sources(pty PRIVATE pty_module.cc pty_adapter_win.cc)
+  target_compile_definitions(pty PRIVATE _WIN32_WINNT=0x0A00)
+else()
+  target_sources(pty PRIVATE pty_module.cc pty_adapter.cc)
   target_link_libraries(pty PRIVATE util)
 endif()
 
 set_target_properties(pty PROPERTIES
   INSTALL_RPATH "\$ORIGIN"
 )
-endif()

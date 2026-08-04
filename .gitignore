@@ -46,6 +46,10 @@ Makefile
 # Temporary test generated files
 tests/gc/mem_suite/results
 
+# Compiled bytecode cache (.alc)
+.alc/
+*.alc
+
 # Ignore agent/lama which is separate repo now
 agent/lama
 graphify*

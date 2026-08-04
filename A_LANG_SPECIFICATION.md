@@ -5198,8 +5198,12 @@ data2 = json.loads("[1, 2, 3]")
 
 #### 12.3.9 pty 模块（伪终端）
 
-`pty` 模块提供伪终端（pseudo-terminal）功能，通过 Linux `forkpty()` 系统调用创建 PTY 对（master/slave），
-用于驱动基于 TTY 的交互式程序。支持字符级输入模拟和超时读取。
+`pty` 模块提供跨平台伪终端（pseudo-terminal）功能，用于驱动交互式终端程序，支持字符级输入模拟、超时读取和终端尺寸调整。
+
+- Linux / macOS：基于 POSIX `forkpty()`，创建 master/slave PTY 对。
+- Windows：基于 ConPTY（`CreatePseudoConsole`，要求 Windows 10 1809+）。
+
+两个平台的行为保持一致：`wait()` 在子进程正常退出时返回退出码（成功为 0）；被外部信号终止时 POSIX 返回 `128 + 信号编号`（Windows 无信号概念，返回进程退出码）；子进程已被 `kill()`/`close()`/之前的 `wait()` 回收后返回 `-1`。`read()` 超时语义相同，`poll()`/`kill()`/`close()` 语义相同。
 
 **导入方式：**
 ```al
@@ -5210,9 +5214,9 @@ import pty
 
 | 函数 | 签名 | 说明 |
 |------|------|------|
-| `pty.open(argv, rows?, cols?)` | `(list, int?, int?) -> object` | 创建 PTY 并执行命令，返回 PTY 对象 |
+| `pty.spawn(argv, rows?, cols?)` | `(list, int?, int?) -> object` | 在伪终端中启动命令，返回 PTY 对象 |
 
-`pty.open()` 参数：
+`pty.spawn()` 参数：
 
 | 参数 | 类型 | 说明 |
 |------|------|------|
@@ -5220,18 +5224,21 @@ import pty
 | `rows` | `int`（可选） | 终端行数（默认 24） |
 | `cols` | `int`（可选） | 终端列数（默认 80） |
 
+> Windows 注意：`argv` 必须是真实可执行程序（如 `cmd.exe`、`powershell.exe`、`python.exe`）。shell 内建命令（如 `echo`）不能直接 spawn，需要借助 `cmd.exe /c echo ...` 等方式。
+
 **PTY 对象方法：**
 
 | 方法 | 签名 | 说明 |
 |------|------|------|
-| `pty:write(data)` | `(str) -> void` | 向 PTY master 写入数据（同步） |
-| `pty:read(timeoutMs)` | `(int) -> str` | 从 PTY master 读取数据，超时返回空字符串 |
-| `pty:poll()` | `() -> bool` | 检查子进程是否存活（`true`=存活） |
-| `pty:pid()` | `() -> int` | 返回子进程 PID |
-| `pty:wait()` | `() -> int` | 等待子进程退出，返回退出状态码 |
-| `pty:close()` | `() -> void` | 发送 SIGTERM 终止子进程，关闭 PTY |
+| `pty:write(data)` | `(str) -> void` | 向 PTY 输入写入数据（同步） |
+| `pty:read(timeoutMs?)` | `(int) -> str` | 读取输出（返回当前可用的数据，可能只包含部分内容，外部应循环读取直到满足条件）；默认超时 1000ms，超时返回空字符串；`timeoutMs < 0` 表示无限等待 |
+| `pty:poll()` | `() -> bool` | 子进程是否存活（`true`=存活）；进程退出/被 wait 或 close 后为 `false` |
+| `pty:pid()` | `() -> int` | 返回子进程 PID（已回收或关闭后为 `-1`） |
+| `pty:wait()` | `() -> int` | 等待子进程退出，返回统一退出码（成功为 0）；已回收后返回 `-1` |
+| `pty:kill()` | `() -> void` | 终止子进程（先优雅终止，超时后强制终止；POSIX: SIGTERM→SIGKILL，Windows: Ctrl+C→TerminateProcess） |
+| `pty:close()` | `() -> void` | 终止子进程并释放全部资源（可重复调用） |
 | `pty:setSize(rows, cols)` | `(int, int) -> void` | 调整终端尺寸 |
-| `pty:fd()` | `() -> int` | 返回 PTY master 文件描述符编号 |
+| `pty:getSize()` | `() -> dict` | 返回 `{"rows": int, "cols": int}`（Windows 下为最近一次设置的尺寸） |
 
 **示例：**
 ```al
@@ -5239,20 +5246,29 @@ import pty
 import time
 
 # 创建 PTY 运行 echo 命令
-p = pty.open(["echo", "hello world"], 24, 80)
+p = pty.spawn(["echo", "hello world"], 24, 80)
 
 # 读取输出
 output = p.read(2000)
 <: output          # "hello world\r\n"
 
+# 等待退出并获取退出码
+code = p.wait()    # 0
+p.close()
+
 # 创建交互式 PTY
-p2 = pty.open(["bash"], 40, 120)
+p2 = pty.spawn(["bash"], 40, 120)
 p2.write("echo hello\n")
 time.sleep(100)
 result = p2.read(1000)
 <: result
 
-# 关闭
+# 调整并查询终端尺寸
+p2.setSize(50, 100)
+size = p2.getSize()   # {"rows": 50, "cols": 100}
+
+# 终止子进程
+p2.kill()
 p2.close()
 ```
 

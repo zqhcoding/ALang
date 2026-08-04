@@ -112,7 +112,7 @@ try {
     if ($vsPath) {
         # On MSVC, build each target individually to isolate failures
         # (pcre2 third-party test targets may fail due to /WX)
-        $targets = @("al", "lang", "_py", "socket", "http", "re", "math", "fs", "time", "os", "json", "sys", "debug")
+        $targets = @("al", "lang", "_py", "socket", "http", "re", "math", "fs", "time", "os", "json", "pty", "sys", "debug")
         foreach ($t in $targets) {
             $buildOutput = cmake --build . --config $buildType --target $t 2>&1 | Out-String
             if ($LASTEXITCODE -ne 0) {
@@ -254,7 +254,7 @@ foreach ($targetDir in $targetDirs) {
     }
 
     # Copy native modules
-    $modules = @("socket", "http", "re", "math", "fs", "time", "os", "json", "sys", "debug")
+    $modules = @("socket", "http", "re", "math", "fs", "time", "os", "json", "pty", "sys", "debug")
     foreach ($mod in $modules) {
         # On MSVC: $mod.dll (no lib prefix); On Linux: lib$mod.so
         $candidates = @(
