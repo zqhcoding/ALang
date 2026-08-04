@@ -1,0 +1,131 @@
+#ifndef __JIT_TRACE_COMPILER_ARM64_H__
+#define __JIT_TRACE_COMPILER_ARM64_H__
+
+#include "jit/ir.h"
+#include "jit/arm64_emitter.h"
+#include <vector>
+#include <cstdint>
+#include <unordered_map>
+
+namespace lang {
+namespace jit {
+
+struct TraceCompilerArm64 {
+  Trace &trace_;
+
+  std::vector<uint32_t> codeBuf_;
+  Arm64Emitter emitter_;
+
+  std::unordered_map<uint32_t, Arm64Emitter::Reg> irRefToGpReg_;
+  std::unordered_map<uint32_t, Arm64Emitter::DReg> irRefToDReg_;
+
+  uint32_t nextGpReg_;
+  uint32_t nextDReg_;
+  std::vector<Arm64Emitter::Reg> freeGpRegs_;
+  std::vector<Arm64Emitter::DReg> freeDRegs_;
+  std::unordered_map<uint32_t, size_t> lastUseGp_;
+  std::unordered_map<uint32_t, size_t> lastUseDReg_;
+
+  static constexpr uint32_t kMaxGpRegs = 25;
+  static constexpr uint32_t kMaxDRegs = 16;
+
+  // Frame layout (offsets from SP, set up in EmitPrologue).
+  // [sp+0 .. +135]: caller-saved GP spill slots (X0-X15 at reg*8, X18 at 128)
+  // [sp+136 .. +199]: caller-saved D spill slots (D0-D7 at 136+reg*8)
+  // [sp+200]: result staging slot (int64 or double bits)
+  // [sp+208]: status int32 slot
+  // [sp+224 .. +383]: saved callee-saved regs (X19-X28, D8-D15, LR)
+  static constexpr int32_t kGpSpillBase = 0;
+  static constexpr int32_t kDSpillBase = 136;
+  static constexpr int32_t kResultOff = 200;
+  static constexpr int32_t kStatusOff = 208;
+  static constexpr int32_t kCalleeSaveBase = 224;
+  static constexpr int32_t kFrameSize = 384;
+
+  std::vector<size_t> sideExitOffsets_;
+  struct GuardPatchInfo {
+    size_t patchInsnIndex;
+    uint32_t exitId;
+  };
+  std::vector<GuardPatchInfo> guardPatches_;
+  size_t loopBackPatchOffset_;
+  bool compileFailed_;
+  bool jitDump_;
+
+  explicit TraceCompilerArm64(Trace &trace, bool jitDump = false);
+
+  uint8_t *Compile();
+
+  void EmitPrologue();
+  void EmitTypeGuard(const IrNode &node);
+  void EmitSideExitStubs();
+  void PatchGuardJumps();
+
+  void CompileNode(const IrNode &node, size_t nodeIndex);
+
+  void CompileLoadConstInt(const IrNode &node, IrRef result);
+  void CompileLoadConstFloat(const IrNode &node, IrRef result);
+  void CompileLoadLocal(const IrNode &node, IrRef result);
+  void CompileStoreLocal(const IrNode &node);
+
+  void CompileAddInt(const IrNode &node, IrRef result);
+  void CompileSubInt(const IrNode &node, IrRef result);
+  void CompileMulInt(const IrNode &node, IrRef result);
+  void CompileDivInt(const IrNode &node, IrRef result);
+  void CompileModInt(const IrNode &node, IrRef result);
+  void CompileNegInt(const IrNode &node, IrRef result);
+
+  void CompileAddFloat(const IrNode &node, IrRef result);
+  void CompileSubFloat(const IrNode &node, IrRef result);
+  void CompileMulFloat(const IrNode &node, IrRef result);
+  void CompileDivFloat(const IrNode &node, IrRef result);
+  void CompileModFloat(const IrNode &node, IrRef result);
+  void CompileNegFloat(const IrNode &node, IrRef result);
+
+  void CompileIntToFloat(const IrNode &node, IrRef result);
+  void CompileFloatToInt(const IrNode &node, IrRef result);
+
+  void CompileCmpInt(IrOpcode cmpOp, const IrNode &node, IrRef result);
+  void CompileCmpFloat(IrOpcode cmpOp, const IrNode &node, IrRef result);
+
+  void CompileGuardCmp(const IrNode &node);
+  void CompileGuardNoOverflow(const IrNode &node);
+
+  void CompileJump(const IrNode &node);
+  void CompileSideExit(const IrNode &node);
+  void CompileCallRuntime(const IrNode &node);
+  void CompileCallMethodRuntime(const IrNode &node, IrRef result);
+  void CompileLoadGlobal(const IrNode &node, IrRef result);
+  void CompileNewObject(const IrNode &node, IrRef result);
+  void CompileLoadSubscriptInt(const IrNode &node, IrRef result);
+  void CompileLoadSubscriptFloat(const IrNode &node, IrRef result);
+  void CompileLoadAttr(const IrNode &node, IrRef result);
+  void CompileStoreAttr(const IrNode &node);
+
+  Arm64Emitter::Reg AllocGpReg(IrRef ref);
+  Arm64Emitter::DReg AllocDReg(IrRef ref);
+  Arm64Emitter::Reg GetGpReg(IrRef ref);
+  Arm64Emitter::DReg GetDReg(IrRef ref);
+
+  static bool IsCallerSavedGp(Arm64Emitter::Reg reg);
+  static bool IsCallerSavedD(Arm64Emitter::DReg reg);
+  static int32_t GpSpillOff(Arm64Emitter::Reg reg);
+  static int32_t DSpillOff(Arm64Emitter::DReg reg);
+
+  void EmitSaveCallerSavedRegs();
+  void EmitRestoreCallerSavedRegs();
+  void EmitLoadArgFromRegOrSpill(Arm64Emitter::Reg dst, Arm64Emitter::Reg src);
+
+  void LoadSlotData(Arm64Emitter::Reg dst, uint32_t varIndex);
+  void StoreSlotData(Arm64Emitter::Reg src, uint32_t varIndex);
+
+  struct FrameLayout {
+    static constexpr int32_t kSlotSize = 8;
+    static constexpr int32_t kSlotDataOffset = 0;
+  };
+};
+
+}  // namespace jit
+}  // namespace lang
+
+#endif  // __JIT_TRACE_COMPILER_ARM64_H__

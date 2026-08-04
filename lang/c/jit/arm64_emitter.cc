@@ -14,10 +14,18 @@ enum : uint32_t {
   kSubX = 0xCB000000,
   kAddXImm = 0x91000000,
   kSubXImm = 0xD1000000,
+  kAddsX = 0xAB000000,
+  kSubsX = 0xEB000000,
+  kAndX = 0x8A000000,
+  kLslX = 0xD3400000,
+  kLsrX = 0xD3400000,
+  kAsrX = 0x93400000,
+  kCsincX = 0x9A800400,
+  kFnegD = 0x1E614000,
   kCmpXReg = 0xEB000000,
   kCmpXImm = 0xF100001F,
   kMulX = 0x9B007C00,
-  kMsubX = 0x9B800000,
+  kMsubX = 0x9B008000,
   kSdivX = 0x9AC00C00,
   kUdivX = 0x9AC00800,
   kNegX = 0xCB0003E0,
@@ -39,17 +47,17 @@ enum : uint32_t {
   kLdpD = 0x6D400000,
   kNop = 0xD503201F,
 
-  kFmovDReg = 0x9E604000,
-  kFmovDFromX = 0x9E620400,
+  kFmovDReg = 0x1E604000,
+  kFmovDFromX = 0x9E670000,
   kFmovXFromD = 0x9E670400,
-  kFaddD = 0x9E600800,
-  kFsubD = 0x9E601800,
-  kFmulD = 0x9E602800,
-  kFdivD = 0x9E603800,
-  kFcmpDReg = 0x9E602000,
-  kFcmpDZero = 0x9E600400,
+  kFaddD = 0x1E602800,
+  kFsubD = 0x1E603800,
+  kFmulD = 0x1E600800,
+  kFdivD = 0x1E601800,
+  kFcmpDReg = 0x1E602000,
+  kFcmpDZero = 0x1E602008,
   kScvtfDX = 0x9E620000,
-  kFcvtzsXD = 0x9E630000,
+  kFcvtzsXD = 0x9E780000,
   kFcvtds = 0x1E60C400,
   kFcvtdsXdDn = 0x9E630400,
 };
@@ -118,6 +126,40 @@ void Arm64Emitter::EmitAddRegReg(Reg dst, Reg src1, Reg src2) { EmitInsn(kAddX |
 
 void Arm64Emitter::EmitSubRegReg(Reg dst, Reg src1, Reg src2) { EmitInsn(kSubX | (src2 << 16) | (src1 << 5) | dst); }
 
+void Arm64Emitter::EmitAddsRegReg(Reg dst, Reg src1, Reg src2) { EmitInsn(kAddsX | (src2 << 16) | (src1 << 5) | dst); }
+
+void Arm64Emitter::EmitSubsRegReg(Reg dst, Reg src1, Reg src2) { EmitInsn(kSubsX | (src2 << 16) | (src1 << 5) | dst); }
+
+void Arm64Emitter::EmitLslRegRegImm(Reg dst, Reg src, int shift) {
+  EmitInsn(kLslX | (((64 - shift) & 0x3F) << 16) | ((63 - shift) & 0x3F) << 10 | (src << 5) | dst);
+}
+
+void Arm64Emitter::EmitLsrRegRegImm(Reg dst, Reg src, int shift) {
+  EmitInsn(kLsrX | (shift << 16) | (63 << 10) | (src << 5) | dst);
+}
+
+void Arm64Emitter::EmitAsrRegRegImm(Reg dst, Reg src, int shift) {
+  EmitInsn(kAsrX | (shift << 16) | (63 << 10) | (src << 5) | dst);
+}
+
+void Arm64Emitter::EmitAndRegReg(Reg dst, Reg src1, Reg src2) {
+  EmitInsn(kAndX | (src2 << 16) | (src1 << 5) | dst);
+}
+
+void Arm64Emitter::EmitCsetReg(Reg dst, Condition cond) {
+  Condition invCond;
+  switch (cond) {
+    case COND_EQ: invCond = COND_NE; break;
+    case COND_NE: invCond = COND_EQ; break;
+    case COND_GE: invCond = COND_LT; break;
+    case COND_LT: invCond = COND_GE; break;
+    case COND_GT: invCond = COND_LE; break;
+    case COND_LE: invCond = COND_GT; break;
+    default: invCond = cond; break;
+  }
+  EmitInsn(kCsincX | (SP << 16) | (invCond << 12) | (SP << 5) | dst);
+}
+
 void Arm64Emitter::EmitMulRegReg(Reg dst, Reg src1, Reg src2) { EmitInsn(kMulX | (src2 << 16) | (src1 << 5) | dst); }
 
 void Arm64Emitter::EmitSdivRegReg(Reg dst, Reg src1, Reg src2) { EmitInsn(kSdivX | (src2 << 16) | (src1 << 5) | dst); }
@@ -139,7 +181,7 @@ void Arm64Emitter::EmitCmpRegImm(Reg reg, int64_t imm) {
     EmitInsn(kCmpXImm | (1 << 22) | ((imm >> 12) << 10) | (reg << 5));
   } else if (imm < 0 && imm >= -4095) {
     uint32_t negImm = static_cast<uint32_t>(-imm);
-    EmitInsn(0xF100001F | (negImm << 10) | (reg << 5));
+    EmitInsn(0xB100001F | (negImm << 10) | (reg << 5));
   } else {
     EmitMovRegImm64(X16, static_cast<uint64_t>(imm));
     EmitInsn(kCmpXReg | (X16 << 16) | (reg << 5) | 0x1F);
@@ -180,17 +222,25 @@ static bool EncodeLogicalImmediate(uint64_t value, uint32_t *N, uint32_t *immr, 
     ones++;
     tmp >>= 1;
   }
-  if (tmp != 0) {
+  if (tmp != 0 || ones == 0) {
     return false;
   }
 
+  *immr = rotation;
   if (elementSize == 64) {
     *N = 1;
+    *imms = ones - 1;
   } else {
     *N = 0;
+    int log2 = 0;
+    int t = elementSize;
+    while (t >>= 1) {
+      log2++;
+    }
+    // imms top bits above log2 are 1s, bit[log2] is 0, low bits encode ones-1.
+    uint32_t topMask = ((1U << (5 - log2)) - 1U) << (log2 + 1);
+    *imms = (ones - 1) | topMask;
   }
-  *immr = rotation;
-  *imms = (elementSize >> 1) - 1 + ones;
 
   return true;
 }
@@ -262,6 +312,8 @@ void Arm64Emitter::EmitScvtfDRegReg(DReg dst, Reg src) { EmitInsn(kScvtfDX | (sr
 
 void Arm64Emitter::EmitFcvtzsRegDReg(Reg dst, DReg src) { EmitInsn(kFcvtzsXD | (src << 5) | dst); }
 
+void Arm64Emitter::EmitFnegDRegDReg(DReg dst, DReg src) { EmitInsn(kFnegD | (src << 5) | dst); }
+
 void Arm64Emitter::EmitFcmpDRegDReg(DReg a, DReg b) { EmitInsn(kFcmpDReg | (b << 16) | (a << 5)); }
 
 void Arm64Emitter::EmitFcmpDRegImmZero(DReg a) { EmitInsn(kFcmpDZero | (a << 5)); }
@@ -292,7 +344,7 @@ void Arm64Emitter::EmitStpRegRegRegImm(Reg a, Reg b, Reg base, int32_t offset) {
   if (scaled < 0) {
     imm7 = static_cast<uint32_t>((scaled & 0x7F));
   }
-  EmitInsn(kStpX | (imm7 << 15) | (base << 10) | (a << 5) | b);
+  EmitInsn(kStpX | (imm7 << 15) | (b << 10) | (base << 5) | a);
 }
 
 void Arm64Emitter::EmitLdpRegRegRegImm(Reg a, Reg b, Reg base, int32_t offset) {
@@ -301,7 +353,7 @@ void Arm64Emitter::EmitLdpRegRegRegImm(Reg a, Reg b, Reg base, int32_t offset) {
   if (scaled < 0) {
     imm7 = static_cast<uint32_t>((scaled & 0x7F));
   }
-  EmitInsn(kLdpX | (imm7 << 15) | (base << 10) | (a << 5) | b);
+  EmitInsn(kLdpX | (imm7 << 15) | (b << 10) | (base << 5) | a);
 }
 
 void Arm64Emitter::EmitStpDRegDRegRegImm(DReg a, DReg b, Reg base, int32_t offset) {
@@ -310,7 +362,7 @@ void Arm64Emitter::EmitStpDRegDRegRegImm(DReg a, DReg b, Reg base, int32_t offse
   if (scaled < 0) {
     imm7 = static_cast<uint32_t>((scaled & 0x7F));
   }
-  EmitInsn(kStpD | (imm7 << 15) | (base << 10) | (a << 5) | b);
+  EmitInsn(kStpD | (imm7 << 15) | (b << 10) | (base << 5) | a);
 }
 
 void Arm64Emitter::EmitLdpDRegDRegRegImm(DReg a, DReg b, Reg base, int32_t offset) {
@@ -319,7 +371,7 @@ void Arm64Emitter::EmitLdpDRegDRegRegImm(DReg a, DReg b, Reg base, int32_t offse
   if (scaled < 0) {
     imm7 = static_cast<uint32_t>((scaled & 0x7F));
   }
-  EmitInsn(kLdpD | (imm7 << 15) | (base << 10) | (a << 5) | b);
+  EmitInsn(kLdpD | (imm7 << 15) | (b << 10) | (base << 5) | a);
 }
 
 void Arm64Emitter::EmitNop() { EmitInsn(kNop); }

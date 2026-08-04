@@ -1,0 +1,1137 @@
+#include "jit/trace_compiler_arm64.h"
+#include "jit/jit_runtime.h"
+#include "vm/vm.h"
+#ifndef _WIN32
+#include <sys/mman.h>
+#else
+#include <windows.h>
+#endif
+#include <cstring>
+#include <cstdlib>
+#include <cstdio>
+
+namespace lang {
+namespace jit {
+
+static constexpr int32_t kSlotSize = sizeof(lang::vm::Slot);
+static constexpr int32_t kSlotDataOff = 0;
+
+static int32_t VarDataOffset(uint32_t varIndex) {
+  return static_cast<int32_t>(varIndex) * kSlotSize + kSlotDataOff;
+}
+
+static uint64_t JitSlotTypeToNanTag(JitSlotType jt) {
+  using namespace lang::vm;
+  switch (jt) {
+    case JitSlotBool:
+      return Slot::kTagMisc;
+    case JitSlotInt:
+      return Slot::kTagInt;
+    case JitSlotFloat:
+      return Slot::kTagHigh;
+    case JitSlotString:
+      return Slot::kTagString;
+    case JitSlotObject:
+      return Slot::kTagObject;
+    default:
+      return 0;
+  }
+}
+
+// GP register pool (25 registers).
+// Caller-saved (clobbered by helper calls): X0-X15, X18.
+// Callee-saved (preserved across calls): X21-X28.
+// X19 = varsBase (dedicated), X20 = framePtr (dedicated).
+// X16/X17 reserved as emitter scratch (materializing large immediates).
+static const Arm64Emitter::Reg kGpRegPool[] = {
+    Arm64Emitter::X0,  Arm64Emitter::X1,  Arm64Emitter::X2,  Arm64Emitter::X3,
+    Arm64Emitter::X4,  Arm64Emitter::X5,  Arm64Emitter::X6,  Arm64Emitter::X7,
+    Arm64Emitter::X8,  Arm64Emitter::X9,  Arm64Emitter::X10, Arm64Emitter::X11,
+    Arm64Emitter::X12, Arm64Emitter::X13, Arm64Emitter::X14, Arm64Emitter::X15,
+    Arm64Emitter::X18,
+    Arm64Emitter::X21, Arm64Emitter::X22, Arm64Emitter::X23, Arm64Emitter::X24,
+    Arm64Emitter::X25, Arm64Emitter::X26, Arm64Emitter::X27, Arm64Emitter::X28,
+};
+
+static const Arm64Emitter::DReg kDRegPool[] = {
+    Arm64Emitter::D0,  Arm64Emitter::D1,  Arm64Emitter::D2,  Arm64Emitter::D3,
+    Arm64Emitter::D4,  Arm64Emitter::D5,  Arm64Emitter::D6,  Arm64Emitter::D7,
+    Arm64Emitter::D8,  Arm64Emitter::D9,  Arm64Emitter::D10, Arm64Emitter::D11,
+    Arm64Emitter::D12, Arm64Emitter::D13, Arm64Emitter::D14, Arm64Emitter::D15,
+};
+
+TraceCompilerArm64::TraceCompilerArm64(Trace &trace, bool jitDump)
+    : trace_(trace),
+      codeBuf_(),
+      emitter_(codeBuf_),
+      nextGpReg_(0),
+      nextDReg_(0),
+      compileFailed_(false),
+      jitDump_(jitDump) {}
+
+Arm64Emitter::Reg TraceCompilerArm64::AllocGpReg(IrRef ref) {
+  auto it = irRefToGpReg_.find(ref.id);
+  if (it != irRefToGpReg_.end()) {
+    return it->second;
+  }
+  Arm64Emitter::Reg reg;
+  if (!freeGpRegs_.empty()) {
+    reg = freeGpRegs_.back();
+    freeGpRegs_.pop_back();
+  } else {
+    if (nextGpReg_ >= kMaxGpRegs) {
+      fprintf(stderr, "JIT(arm64): GP register pool exhausted (%u refs, %u regs). Aborting trace.\n",
+              static_cast<uint32_t>(irRefToGpReg_.size()), kMaxGpRegs);
+      compileFailed_ = true;
+      return Arm64Emitter::X0;
+    }
+    reg = kGpRegPool[nextGpReg_++];
+  }
+  irRefToGpReg_[ref.id] = reg;
+  return reg;
+}
+
+Arm64Emitter::DReg TraceCompilerArm64::AllocDReg(IrRef ref) {
+  auto it = irRefToDReg_.find(ref.id);
+  if (it != irRefToDReg_.end()) {
+    return it->second;
+  }
+  Arm64Emitter::DReg reg;
+  if (!freeDRegs_.empty()) {
+    reg = freeDRegs_.back();
+    freeDRegs_.pop_back();
+  } else {
+    if (nextDReg_ >= kMaxDRegs) {
+      fprintf(stderr, "JIT(arm64): D register pool exhausted (%u/%u). Aborting trace.\n", nextDReg_, kMaxDRegs);
+      compileFailed_ = true;
+      return Arm64Emitter::D0;
+    }
+    reg = kDRegPool[nextDReg_++];
+  }
+  irRefToDReg_[ref.id] = reg;
+  return reg;
+}
+
+Arm64Emitter::Reg TraceCompilerArm64::GetGpReg(IrRef ref) {
+  auto it = irRefToGpReg_.find(ref.id);
+  if (it == irRefToGpReg_.end()) {
+    abort();
+  }
+  return it->second;
+}
+
+Arm64Emitter::DReg TraceCompilerArm64::GetDReg(IrRef ref) {
+  auto it = irRefToDReg_.find(ref.id);
+  if (it == irRefToDReg_.end()) {
+    abort();
+  }
+  return it->second;
+}
+
+bool TraceCompilerArm64::IsCallerSavedGp(Arm64Emitter::Reg reg) {
+  return reg <= Arm64Emitter::X15 || reg == Arm64Emitter::X18;
+}
+
+bool TraceCompilerArm64::IsCallerSavedD(Arm64Emitter::DReg reg) {
+  return reg <= Arm64Emitter::D7;
+}
+
+int32_t TraceCompilerArm64::GpSpillOff(Arm64Emitter::Reg reg) {
+  if (reg == Arm64Emitter::X18) {
+    return 128;
+  }
+  return static_cast<int32_t>(reg) * 8;
+}
+
+int32_t TraceCompilerArm64::DSpillOff(Arm64Emitter::DReg reg) {
+  return kDSpillBase + static_cast<int32_t>(reg) * 8;
+}
+
+void TraceCompilerArm64::EmitSaveCallerSavedRegs() {
+  for (uint32_t i = 0; i < nextGpReg_; ++i) {
+    Arm64Emitter::Reg r = kGpRegPool[i];
+    if (IsCallerSavedGp(r)) {
+      emitter_.EmitStrRegRegImm(r, Arm64Emitter::SP, GpSpillOff(r));
+    }
+  }
+  for (uint32_t i = 0; i < nextDReg_; ++i) {
+    Arm64Emitter::DReg r = kDRegPool[i];
+    if (IsCallerSavedD(r)) {
+      emitter_.EmitStrDRegRegImm(r, Arm64Emitter::SP, DSpillOff(r));
+    }
+  }
+}
+
+void TraceCompilerArm64::EmitRestoreCallerSavedRegs() {
+  for (uint32_t i = 0; i < nextGpReg_; ++i) {
+    Arm64Emitter::Reg r = kGpRegPool[i];
+    if (IsCallerSavedGp(r)) {
+      emitter_.EmitLdrRegRegImm(r, Arm64Emitter::SP, GpSpillOff(r));
+    }
+  }
+  for (uint32_t i = 0; i < nextDReg_; ++i) {
+    Arm64Emitter::DReg r = kDRegPool[i];
+    if (IsCallerSavedD(r)) {
+      emitter_.EmitLdrDRegRegImm(r, Arm64Emitter::SP, DSpillOff(r));
+    }
+  }
+}
+
+void TraceCompilerArm64::EmitLoadArgFromRegOrSpill(Arm64Emitter::Reg dst, Arm64Emitter::Reg src) {
+  if (IsCallerSavedGp(src)) {
+    emitter_.EmitLdrRegRegImm(dst, Arm64Emitter::SP, GpSpillOff(src));
+  } else {
+    emitter_.EmitMovRegReg(dst, src);
+  }
+}
+
+void TraceCompilerArm64::LoadSlotData(Arm64Emitter::Reg dst, uint32_t varIndex) {
+  emitter_.EmitLdrRegRegImm(dst, Arm64Emitter::X19, VarDataOffset(varIndex));
+}
+
+void TraceCompilerArm64::StoreSlotData(Arm64Emitter::Reg src, uint32_t varIndex) {
+  emitter_.EmitStrRegRegImm(src, Arm64Emitter::X19, VarDataOffset(varIndex));
+}
+
+uint8_t *TraceCompilerArm64::Compile() {
+  codeBuf_.clear();
+  irRefToGpReg_.clear();
+  irRefToDReg_.clear();
+  sideExitOffsets_.clear();
+  guardPatches_.clear();
+  nextGpReg_ = 0;
+  nextDReg_ = 0;
+  freeGpRegs_.clear();
+  freeDRegs_.clear();
+  lastUseGp_.clear();
+  lastUseDReg_.clear();
+  loopBackPatchOffset_ = 0;
+  compileFailed_ = false;
+
+  for (size_t i = 0; i < trace_.nodes.size(); ++i) {
+    const IrNode &node = trace_.nodes[i];
+    if (node.operandA.id != 0) {
+      if (node.operandA.type == IR_FLOAT) {
+        lastUseDReg_[node.operandA.id] = i;
+      } else {
+        lastUseGp_[node.operandA.id] = i;
+      }
+    }
+    if (node.operandB.id != 0) {
+      if (node.operandB.type == IR_FLOAT) {
+        lastUseDReg_[node.operandB.id] = i;
+      } else {
+        lastUseGp_[node.operandB.id] = i;
+      }
+    }
+  }
+
+  if (jitDump_) {
+    fprintf(stderr, "Trace IR (arm64, codeIndex=%zu loopStartPc=%u):\n", trace_.codeIndex, trace_.loopStartPc);
+    for (size_t i = 0; i < trace_.nodes.size(); ++i) {
+      const IrNode &n = trace_.nodes[i];
+      fprintf(stderr, "  [%zu] op=%d %-20s res=%s a=%s(%u) b=%s(%u) local=%u const=%ld guardId=%u exitId=%u pc=%u\n", i,
+              static_cast<int>(n.opcode), n.OpcodeName(), n.TypeName(),
+              n.operandA.type == IR_FLOAT  ? "f"
+              : n.operandA.type == IR_PTR  ? "p"
+              : n.operandA.type == IR_BOOL ? "b"
+              : n.operandA.type == IR_INT  ? "i"
+                                           : "v",
+              n.operandA.id,
+              n.operandB.type == IR_FLOAT  ? "f"
+              : n.operandB.type == IR_PTR  ? "p"
+              : n.operandB.type == IR_BOOL ? "b"
+              : n.operandB.type == IR_INT  ? "i"
+                                           : "v",
+              n.operandB.id, n.localIndex, n.constIntVal, n.guardId, n.exitId, n.srcPc);
+    }
+  }
+
+  EmitPrologue();
+
+  size_t loopBodyStart = emitter_.CurrentOffset();
+
+  for (size_t i = 0; i < trace_.nodes.size(); ++i) {
+    if (compileFailed_) {
+      return nullptr;
+    }
+    const IrNode &node = trace_.nodes[i];
+    IrRef result(static_cast<uint32_t>(i), node.resultType);
+    CompileNode(node, i);
+    if (compileFailed_) {
+      return nullptr;
+    }
+    if (node.operandA.id != 0) {
+      auto gpIt = lastUseGp_.find(node.operandA.id);
+      if (gpIt != lastUseGp_.end() && gpIt->second == i) {
+        auto regIt = irRefToGpReg_.find(node.operandA.id);
+        if (regIt != irRefToGpReg_.end()) {
+          freeGpRegs_.push_back(regIt->second);
+          irRefToGpReg_.erase(regIt);
+        }
+      }
+      auto dIt = lastUseDReg_.find(node.operandA.id);
+      if (dIt != lastUseDReg_.end() && dIt->second == i) {
+        auto regIt = irRefToDReg_.find(node.operandA.id);
+        if (regIt != irRefToDReg_.end()) {
+          freeDRegs_.push_back(regIt->second);
+          irRefToDReg_.erase(regIt);
+        }
+      }
+    }
+    if (node.operandB.id != 0) {
+      auto gpIt = lastUseGp_.find(node.operandB.id);
+      if (gpIt != lastUseGp_.end() && gpIt->second == i) {
+        auto regIt = irRefToGpReg_.find(node.operandB.id);
+        if (regIt != irRefToGpReg_.end()) {
+          freeGpRegs_.push_back(regIt->second);
+          irRefToGpReg_.erase(regIt);
+        }
+      }
+      auto dIt = lastUseDReg_.find(node.operandB.id);
+      if (dIt != lastUseDReg_.end() && dIt->second == i) {
+        auto regIt = irRefToDReg_.find(node.operandB.id);
+        if (regIt != irRefToDReg_.end()) {
+          freeDRegs_.push_back(regIt->second);
+          irRefToDReg_.erase(regIt);
+        }
+      }
+    }
+  }
+
+  EmitSideExitStubs();
+
+  PatchGuardJumps();
+
+  if (loopBackPatchOffset_ != 0) {
+    emitter_.PatchBOffset(loopBackPatchOffset_, static_cast<int32_t>(loopBodyStart));
+  }
+
+  size_t nativeCodeSize = codeBuf_.size() * sizeof(uint32_t);
+  if (nativeCodeSize == 0) {
+    return nullptr;
+  }
+#ifdef _WIN32
+  void *mem = VirtualAlloc(nullptr, nativeCodeSize, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+  if (mem == nullptr) {
+    return nullptr;
+  }
+#else
+  void *mem = mmap(nullptr, nativeCodeSize, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+  if (mem == MAP_FAILED) {
+    return nullptr;
+  }
+#endif
+  memcpy(mem, codeBuf_.data(), nativeCodeSize);
+#ifdef _WIN32
+  FlushInstructionCache(GetCurrentProcess(), mem, nativeCodeSize);
+#endif
+
+  trace_.nativeCode = static_cast<uint8_t *>(mem);
+  trace_.nativeCodeSize = nativeCodeSize;
+  trace_.nativeEntryOffset = 0;
+  trace_.isCompiled = true;
+  if (jitDump_) {
+    fprintf(stderr, "JIT(arm64) code at %p, size=%zu:\n", mem, nativeCodeSize);
+    for (size_t i = 0; i < nativeCodeSize; ++i) {
+      if (i > 0 && i % 16 == 0) {
+        fprintf(stderr, "\n");
+      }
+      fprintf(stderr, "%02x ", static_cast<uint8_t *>(mem)[i]);
+    }
+    fprintf(stderr, "\n");
+  }
+
+  return trace_.nativeCode + trace_.nativeEntryOffset;
+}
+
+void TraceCompilerArm64::EmitPrologue() {
+  // Set up frame: SP -= 384
+  emitter_.EmitSubRegRegImm(Arm64Emitter::SP, Arm64Emitter::SP, kFrameSize);
+
+  // Save callee-saved GP: X19-X28 + LR
+  emitter_.EmitStpRegRegRegImm(Arm64Emitter::X19, Arm64Emitter::X20, Arm64Emitter::SP, 224);
+  emitter_.EmitStpRegRegRegImm(Arm64Emitter::X21, Arm64Emitter::X22, Arm64Emitter::SP, 240);
+  emitter_.EmitStpRegRegRegImm(Arm64Emitter::X23, Arm64Emitter::X24, Arm64Emitter::SP, 256);
+  emitter_.EmitStpRegRegRegImm(Arm64Emitter::X25, Arm64Emitter::X26, Arm64Emitter::SP, 272);
+  emitter_.EmitStpRegRegRegImm(Arm64Emitter::X27, Arm64Emitter::X28, Arm64Emitter::SP, 288);
+  // Save LR at [SP, #304]
+  emitter_.EmitStrRegRegImm(Arm64Emitter::X30, Arm64Emitter::SP, 304);
+
+  // Save callee-saved D: D8-D15
+  emitter_.EmitStpDRegDRegRegImm(Arm64Emitter::D8, Arm64Emitter::D9, Arm64Emitter::SP, 320);
+  emitter_.EmitStpDRegDRegRegImm(Arm64Emitter::D10, Arm64Emitter::D11, Arm64Emitter::SP, 336);
+  emitter_.EmitStpDRegDRegRegImm(Arm64Emitter::D12, Arm64Emitter::D13, Arm64Emitter::SP, 352);
+  emitter_.EmitStpDRegDRegRegImm(Arm64Emitter::D14, Arm64Emitter::D15, Arm64Emitter::SP, 368);
+
+  // Move entry args into dedicated registers:
+  //   X0 = varsBase (Slot* frame_->vars.data())
+  //   X1 = framePtr (Frame* frame_)
+  emitter_.EmitMovRegReg(Arm64Emitter::X19, Arm64Emitter::X0);
+  emitter_.EmitMovRegReg(Arm64Emitter::X20, Arm64Emitter::X1);
+
+  // Emit type guards recorded for this trace (mirror x86 prologue behavior)
+  for (size_t i = 0; i < trace_.nodes.size(); ++i) {
+    const IrNode &node = trace_.nodes[i];
+    if (node.opcode == IR_GUARD_TYPE) {
+      EmitTypeGuard(node);
+    }
+  }
+}
+
+void TraceCompilerArm64::EmitTypeGuard(const IrNode &node) {
+  int32_t dataOff = VarDataOffset(node.localIndex);
+
+  // Load raw slot data, extract top 16 bits
+  emitter_.EmitLdrRegRegImm(Arm64Emitter::X16, Arm64Emitter::X19, dataOff);
+  emitter_.EmitLsrRegRegImm(Arm64Emitter::X16, Arm64Emitter::X16, 48);
+
+  if (node.expectedSlotType == JitSlotFloat) {
+    // Float: valid double has top16 < 0xFFF0 (kTagHigh >> 48).
+    // Side-exit if top16 >= 0xFFF0 (i.e. value is NaN-boxed non-float).
+    emitter_.EmitMovRegImm64(Arm64Emitter::X17, 0xFFF0);
+    emitter_.EmitCmpRegReg(Arm64Emitter::X16, Arm64Emitter::X17);
+    size_t patchInsn = codeBuf_.size();
+    emitter_.EmitBcond(Arm64Emitter::COND_CS, 0);
+    guardPatches_.push_back({patchInsn, node.exitId});
+  } else {
+    // Exact tag match: side-exit if top16 != expected tag
+    uint64_t expectedTag = JitSlotTypeToNanTag(node.expectedSlotType);
+    uint32_t tag16 = static_cast<uint32_t>(expectedTag >> 48);
+    emitter_.EmitMovRegImm64(Arm64Emitter::X17, static_cast<uint64_t>(tag16));
+    emitter_.EmitCmpRegReg(Arm64Emitter::X16, Arm64Emitter::X17);
+    size_t patchInsn = codeBuf_.size();
+    emitter_.EmitBcond(Arm64Emitter::COND_NE, 0);
+    guardPatches_.push_back({patchInsn, node.exitId});
+  }
+
+  if (node.exitId >= sideExitOffsets_.size()) {
+    sideExitOffsets_.resize(node.exitId + 1, 0);
+  }
+}
+
+void TraceCompilerArm64::CompileNode(const IrNode &node, size_t nodeIndex) {
+  IrRef result(static_cast<uint32_t>(nodeIndex), node.resultType);
+
+  switch (node.opcode) {
+    case IR_NOP:
+      break;
+    case IR_LOAD_CONST_INT:
+      CompileLoadConstInt(node, result);
+      break;
+    case IR_LOAD_CONST_FLOAT:
+      CompileLoadConstFloat(node, result);
+      break;
+    case IR_LOAD_LOCAL:
+      CompileLoadLocal(node, result);
+      break;
+    case IR_STORE_LOCAL:
+      CompileStoreLocal(node);
+      break;
+    case IR_ADD_INT:
+      CompileAddInt(node, result);
+      break;
+    case IR_SUB_INT:
+      CompileSubInt(node, result);
+      break;
+    case IR_MUL_INT:
+      CompileMulInt(node, result);
+      break;
+    case IR_DIV_INT:
+      CompileDivInt(node, result);
+      break;
+    case IR_MOD_INT:
+      CompileModInt(node, result);
+      break;
+    case IR_NEG_INT:
+      CompileNegInt(node, result);
+      break;
+    case IR_ADD_FLOAT:
+      CompileAddFloat(node, result);
+      break;
+    case IR_SUB_FLOAT:
+      CompileSubFloat(node, result);
+      break;
+    case IR_MUL_FLOAT:
+      CompileMulFloat(node, result);
+      break;
+    case IR_DIV_FLOAT:
+      CompileDivFloat(node, result);
+      break;
+    case IR_MOD_FLOAT:
+      CompileModFloat(node, result);
+      break;
+    case IR_NEG_FLOAT:
+      CompileNegFloat(node, result);
+      break;
+    case IR_INT_TO_FLOAT:
+      CompileIntToFloat(node, result);
+      break;
+    case IR_FLOAT_TO_INT:
+      CompileFloatToInt(node, result);
+      break;
+    case IR_CMP_LT_INT:
+      CompileCmpInt(IR_CMP_LT_INT, node, result);
+      break;
+    case IR_CMP_LE_INT:
+      CompileCmpInt(IR_CMP_LE_INT, node, result);
+      break;
+    case IR_CMP_EQ_INT:
+      CompileCmpInt(IR_CMP_EQ_INT, node, result);
+      break;
+    case IR_CMP_NE_INT:
+      CompileCmpInt(IR_CMP_NE_INT, node, result);
+      break;
+    case IR_CMP_GT_INT:
+      CompileCmpInt(IR_CMP_GT_INT, node, result);
+      break;
+    case IR_CMP_GE_INT:
+      CompileCmpInt(IR_CMP_GE_INT, node, result);
+      break;
+    case IR_CMP_LT_FLOAT:
+      CompileCmpFloat(IR_CMP_LT_FLOAT, node, result);
+      break;
+    case IR_CMP_LE_FLOAT:
+      CompileCmpFloat(IR_CMP_LE_FLOAT, node, result);
+      break;
+    case IR_CMP_EQ_FLOAT:
+      CompileCmpFloat(IR_CMP_EQ_FLOAT, node, result);
+      break;
+    case IR_CMP_NE_FLOAT:
+      CompileCmpFloat(IR_CMP_NE_FLOAT, node, result);
+      break;
+    case IR_CMP_GT_FLOAT:
+      CompileCmpFloat(IR_CMP_GT_FLOAT, node, result);
+      break;
+    case IR_CMP_GE_FLOAT:
+      CompileCmpFloat(IR_CMP_GE_FLOAT, node, result);
+      break;
+    case IR_GUARD_TYPE:
+      // Type guards are emitted in the prologue; no-op here.
+      break;
+    case IR_GUARD_CMP:
+      CompileGuardCmp(node);
+      break;
+    case IR_GUARD_NO_OVERFLOW:
+      CompileGuardNoOverflow(node);
+      break;
+    case IR_JUMP:
+      CompileJump(node);
+      break;
+    case IR_SIDE_EXIT:
+      CompileSideExit(node);
+      break;
+    case IR_CALL_RUNTIME:
+      CompileCallRuntime(node);
+      break;
+    case IR_CALL_METHOD_RUNTIME:
+      CompileCallMethodRuntime(node, result);
+      break;
+    case IR_LOAD_GLOBAL:
+      CompileLoadGlobal(node, result);
+      break;
+    case IR_NEW_OBJECT:
+      CompileNewObject(node, result);
+      break;
+    case IR_LOAD_SUBSCRIPT_INT:
+      CompileLoadSubscriptInt(node, result);
+      break;
+    case IR_LOAD_SUBSCRIPT_FLOAT:
+      CompileLoadSubscriptFloat(node, result);
+      break;
+    case IR_LOAD_ATTR:
+      CompileLoadAttr(node, result);
+      break;
+    case IR_STORE_ATTR:
+      CompileStoreAttr(node);
+      break;
+    default:
+      break;
+  }
+}
+
+void TraceCompilerArm64::CompileLoadConstInt(const IrNode &node, IrRef result) {
+  Arm64Emitter::Reg dst = AllocGpReg(result);
+  emitter_.EmitMovRegImm64(dst, static_cast<uint64_t>(node.constIntVal));
+}
+
+void TraceCompilerArm64::CompileLoadConstFloat(const IrNode &node, IrRef result) {
+  Arm64Emitter::DReg dst = AllocDReg(result);
+  emitter_.EmitFmovDRegImm(dst, node.constFloatVal);
+}
+
+void TraceCompilerArm64::CompileLoadLocal(const IrNode &node, IrRef result) {
+  int32_t dataOff = VarDataOffset(node.localIndex);
+
+  if (node.resultType == IR_INT) {
+    Arm64Emitter::Reg dst = AllocGpReg(result);
+    emitter_.EmitLdrRegRegImm(dst, Arm64Emitter::X19, dataOff);
+    // Sign-extend 47-bit payload: shift left 16 (discard tag), arithmetic right 16
+    emitter_.EmitLslRegRegImm(dst, dst, 16);
+    emitter_.EmitAsrRegRegImm(dst, dst, 16);
+  } else if (node.resultType == IR_PTR) {
+    Arm64Emitter::Reg dst = AllocGpReg(result);
+    emitter_.EmitLdrRegRegImm(dst, Arm64Emitter::X19, dataOff);
+    emitter_.EmitMovRegImm64(Arm64Emitter::X17, lang::vm::Slot::kPtrMask);
+    emitter_.EmitAndRegReg(dst, dst, Arm64Emitter::X17);
+  } else if (node.resultType == IR_BOOL) {
+    Arm64Emitter::Reg dst = AllocGpReg(result);
+    // Load raw slot into X16, compare to Bool(true) tag, cset dst
+    emitter_.EmitLdrRegRegImm(Arm64Emitter::X16, Arm64Emitter::X19, dataOff);
+    // Bool(true).data_ = kTagMisc | (kSubBoolTrue << kSubTagShift) = 0xFFF4000000000000
+    // = movz x17, #0xFFF4, lsl #48
+    emitter_.EmitMovzRegImm16(Arm64Emitter::X17, 0xFFF4, 48);
+    emitter_.EmitCmpRegReg(Arm64Emitter::X16, Arm64Emitter::X17);
+    emitter_.EmitCsetReg(dst, Arm64Emitter::COND_EQ);
+  } else if (node.resultType == IR_FLOAT) {
+    Arm64Emitter::DReg dst = AllocDReg(result);
+    emitter_.EmitLdrDRegRegImm(dst, Arm64Emitter::X19, dataOff);
+  }
+}
+
+void TraceCompilerArm64::CompileStoreLocal(const IrNode &node) {
+  int32_t dataOff = VarDataOffset(node.localIndex);
+
+  if (node.operandA.type == IR_INT) {
+    Arm64Emitter::Reg src = GetGpReg(node.operandA);
+    // Zero-extend low 48 bits, then OR with kTagInt
+    emitter_.EmitMovRegReg(Arm64Emitter::X16, src);
+    emitter_.EmitLslRegRegImm(Arm64Emitter::X16, Arm64Emitter::X16, 16);
+    emitter_.EmitLsrRegRegImm(Arm64Emitter::X16, Arm64Emitter::X16, 16);
+    // kTagInt = 0xFFFC000000000000 = movz x17, #0xFFFC, lsl #48
+    emitter_.EmitMovzRegImm16(Arm64Emitter::X17, 0xFFFC, 48);
+    emitter_.EmitOrrRegReg(Arm64Emitter::X16, Arm64Emitter::X16, Arm64Emitter::X17);
+    emitter_.EmitStrRegRegImm(Arm64Emitter::X16, Arm64Emitter::X19, dataOff);
+  } else if (node.operandA.type == IR_PTR) {
+    Arm64Emitter::Reg src = GetGpReg(node.operandA);
+    emitter_.EmitMovRegReg(Arm64Emitter::X16, src);
+    // kTagObject = 0xFFF1000000000000 = movz x17, #0xFFF1, lsl #48
+    emitter_.EmitMovzRegImm16(Arm64Emitter::X17, 0xFFF1, 48);
+    emitter_.EmitOrrRegReg(Arm64Emitter::X16, Arm64Emitter::X16, Arm64Emitter::X17);
+    emitter_.EmitStrRegRegImm(Arm64Emitter::X16, Arm64Emitter::X19, dataOff);
+  } else if (node.operandA.type == IR_BOOL) {
+    Arm64Emitter::Reg src = GetGpReg(node.operandA);
+    // Compute Bool slot: base = 0xFFF0000000000000 (kTagMisc, false)
+    //   if src != 0, set bit 46 (kSubBoolTrue = 4 << 44 = bit 46)
+    emitter_.EmitCmpRegImm(src, 0);
+    emitter_.EmitCsetReg(Arm64Emitter::X16, Arm64Emitter::COND_NE);
+    emitter_.EmitLslRegRegImm(Arm64Emitter::X16, Arm64Emitter::X16, 46);
+    emitter_.EmitMovzRegImm16(Arm64Emitter::X17, 0xFFF0, 48);
+    emitter_.EmitOrrRegReg(Arm64Emitter::X16, Arm64Emitter::X17, Arm64Emitter::X16);
+    emitter_.EmitStrRegRegImm(Arm64Emitter::X16, Arm64Emitter::X19, dataOff);
+  } else if (node.operandA.type == IR_FLOAT) {
+    Arm64Emitter::DReg src = GetDReg(node.operandA);
+    emitter_.EmitStrDRegRegImm(src, Arm64Emitter::X19, dataOff);
+  }
+}
+
+void TraceCompilerArm64::CompileAddInt(const IrNode &node, IrRef result) {
+  Arm64Emitter::Reg dst = AllocGpReg(result);
+  Arm64Emitter::Reg a = GetGpReg(node.operandA);
+  Arm64Emitter::Reg b = GetGpReg(node.operandB);
+  emitter_.EmitAddRegReg(dst, a, b);
+}
+
+void TraceCompilerArm64::CompileSubInt(const IrNode &node, IrRef result) {
+  Arm64Emitter::Reg dst = AllocGpReg(result);
+  Arm64Emitter::Reg a = GetGpReg(node.operandA);
+  Arm64Emitter::Reg b = GetGpReg(node.operandB);
+  emitter_.EmitSubRegReg(dst, a, b);
+}
+
+void TraceCompilerArm64::CompileMulInt(const IrNode &node, IrRef result) {
+  Arm64Emitter::Reg dst = AllocGpReg(result);
+  Arm64Emitter::Reg a = GetGpReg(node.operandA);
+  Arm64Emitter::Reg b = GetGpReg(node.operandB);
+  emitter_.EmitMulRegReg(dst, a, b);
+}
+
+void TraceCompilerArm64::CompileDivInt(const IrNode &node, IrRef result) {
+  Arm64Emitter::Reg dst = AllocGpReg(result);
+  Arm64Emitter::Reg a = GetGpReg(node.operandA);
+  Arm64Emitter::Reg b = GetGpReg(node.operandB);
+  emitter_.EmitSdivRegReg(dst, a, b);
+}
+
+void TraceCompilerArm64::CompileModInt(const IrNode &node, IrRef result) {
+  Arm64Emitter::Reg dst = AllocGpReg(result);
+  Arm64Emitter::Reg a = GetGpReg(node.operandA);
+  Arm64Emitter::Reg b = GetGpReg(node.operandB);
+  // quot = a / b; result = a - quot * b
+  emitter_.EmitSdivRegReg(Arm64Emitter::X16, a, b);
+  emitter_.EmitMsubRegReg(dst, Arm64Emitter::X16, b, a);
+}
+
+void TraceCompilerArm64::CompileNegInt(const IrNode &node, IrRef result) {
+  Arm64Emitter::Reg dst = AllocGpReg(result);
+  Arm64Emitter::Reg src = GetGpReg(node.operandA);
+  emitter_.EmitNegReg(dst, src);
+}
+
+void TraceCompilerArm64::CompileAddFloat(const IrNode &node, IrRef result) {
+  Arm64Emitter::DReg dst = AllocDReg(result);
+  Arm64Emitter::DReg a = GetDReg(node.operandA);
+  Arm64Emitter::DReg b = GetDReg(node.operandB);
+  emitter_.EmitFaddDRegDReg(dst, a, b);
+}
+
+void TraceCompilerArm64::CompileSubFloat(const IrNode &node, IrRef result) {
+  Arm64Emitter::DReg dst = AllocDReg(result);
+  Arm64Emitter::DReg a = GetDReg(node.operandA);
+  Arm64Emitter::DReg b = GetDReg(node.operandB);
+  emitter_.EmitFsubDRegDReg(dst, a, b);
+}
+
+void TraceCompilerArm64::CompileMulFloat(const IrNode &node, IrRef result) {
+  Arm64Emitter::DReg dst = AllocDReg(result);
+  Arm64Emitter::DReg a = GetDReg(node.operandA);
+  Arm64Emitter::DReg b = GetDReg(node.operandB);
+  emitter_.EmitFmulDRegDReg(dst, a, b);
+}
+
+void TraceCompilerArm64::CompileDivFloat(const IrNode &node, IrRef result) {
+  Arm64Emitter::DReg dst = AllocDReg(result);
+  Arm64Emitter::DReg a = GetDReg(node.operandA);
+  Arm64Emitter::DReg b = GetDReg(node.operandB);
+  emitter_.EmitFdivDRegDReg(dst, a, b);
+}
+
+void TraceCompilerArm64::CompileModFloat(const IrNode &node, IrRef result) {
+  Arm64Emitter::DReg dst = AllocDReg(result);
+  Arm64Emitter::DReg a = GetDReg(node.operandA);
+  Arm64Emitter::DReg b = GetDReg(node.operandB);
+  // quot = a / b; trunc = (double)(int64)quot; result = a - trunc * b
+  emitter_.EmitFdivDRegDReg(Arm64Emitter::D16, a, b);
+  emitter_.EmitFcvtzsRegDReg(Arm64Emitter::X16, Arm64Emitter::D16);
+  emitter_.EmitScvtfDRegReg(Arm64Emitter::D17, Arm64Emitter::X16);
+  emitter_.EmitFmulDRegDReg(Arm64Emitter::D17, Arm64Emitter::D17, b);
+  emitter_.EmitFsubDRegDReg(dst, a, Arm64Emitter::D17);
+}
+
+void TraceCompilerArm64::CompileNegFloat(const IrNode &node, IrRef result) {
+  Arm64Emitter::DReg dst = AllocDReg(result);
+  Arm64Emitter::DReg src = GetDReg(node.operandA);
+  emitter_.EmitFnegDRegDReg(dst, src);
+}
+
+void TraceCompilerArm64::CompileIntToFloat(const IrNode &node, IrRef result) {
+  Arm64Emitter::DReg dst = AllocDReg(result);
+  Arm64Emitter::Reg src = GetGpReg(node.operandA);
+  emitter_.EmitScvtfDRegReg(dst, src);
+}
+
+void TraceCompilerArm64::CompileFloatToInt(const IrNode &node, IrRef result) {
+  Arm64Emitter::Reg dst = AllocGpReg(result);
+  Arm64Emitter::DReg src = GetDReg(node.operandA);
+  emitter_.EmitFcvtzsRegDReg(dst, src);
+}
+
+static Arm64Emitter::Condition IntCmpToCond(IrOpcode cmpOp) {
+  switch (cmpOp) {
+    case IR_CMP_LT_INT:
+      return Arm64Emitter::COND_LT;
+    case IR_CMP_LE_INT:
+      return Arm64Emitter::COND_LE;
+    case IR_CMP_EQ_INT:
+      return Arm64Emitter::COND_EQ;
+    case IR_CMP_NE_INT:
+      return Arm64Emitter::COND_NE;
+    case IR_CMP_GT_INT:
+      return Arm64Emitter::COND_GT;
+    case IR_CMP_GE_INT:
+      return Arm64Emitter::COND_GE;
+    default:
+      return Arm64Emitter::COND_EQ;
+  }
+}
+
+static Arm64Emitter::Condition FloatCmpToCond(IrOpcode cmpOp) {
+  switch (cmpOp) {
+    case IR_CMP_LT_FLOAT:
+      return Arm64Emitter::COND_LT;
+    case IR_CMP_LE_FLOAT:
+      return Arm64Emitter::COND_LE;
+    case IR_CMP_EQ_FLOAT:
+      return Arm64Emitter::COND_EQ;
+    case IR_CMP_NE_FLOAT:
+      return Arm64Emitter::COND_NE;
+    case IR_CMP_GT_FLOAT:
+      return Arm64Emitter::COND_GT;
+    case IR_CMP_GE_FLOAT:
+      return Arm64Emitter::COND_GE;
+    default:
+      return Arm64Emitter::COND_EQ;
+  }
+}
+
+void TraceCompilerArm64::CompileCmpInt(IrOpcode cmpOp, const IrNode &node, IrRef result) {
+  Arm64Emitter::Reg dst = AllocGpReg(result);
+  Arm64Emitter::Reg a = GetGpReg(node.operandA);
+  Arm64Emitter::Reg b = GetGpReg(node.operandB);
+  emitter_.EmitCmpRegReg(a, b);
+  emitter_.EmitCsetReg(dst, IntCmpToCond(cmpOp));
+}
+
+void TraceCompilerArm64::CompileCmpFloat(IrOpcode cmpOp, const IrNode &node, IrRef result) {
+  Arm64Emitter::Reg dst = AllocGpReg(result);
+  Arm64Emitter::DReg a = GetDReg(node.operandA);
+  Arm64Emitter::DReg b = GetDReg(node.operandB);
+  emitter_.EmitFcmpDRegDReg(a, b);
+  emitter_.EmitCsetReg(dst, FloatCmpToCond(cmpOp));
+}
+
+// Inverted conditions for guard branches: guard fails when condition is NOT met.
+// LT->GE, LE->GT, EQ->NE, NE->EQ, GT->LE, GE->LT
+static Arm64Emitter::Condition InvertCond(Arm64Emitter::Condition c) {
+  switch (c) {
+    case Arm64Emitter::COND_EQ:
+      return Arm64Emitter::COND_NE;
+    case Arm64Emitter::COND_NE:
+      return Arm64Emitter::COND_EQ;
+    case Arm64Emitter::COND_LT:
+      return Arm64Emitter::COND_GE;
+    case Arm64Emitter::COND_LE:
+      return Arm64Emitter::COND_GT;
+    case Arm64Emitter::COND_GT:
+      return Arm64Emitter::COND_LE;
+    case Arm64Emitter::COND_GE:
+      return Arm64Emitter::COND_LT;
+    default:
+      return c;
+  }
+}
+
+void TraceCompilerArm64::CompileGuardCmp(const IrNode &node) {
+  IrOpcode cmpOp = static_cast<IrOpcode>(node.guardId);
+
+  if (node.operandA.type == IR_INT || node.operandA.type == IR_BOOL || node.operandA.type == IR_PTR) {
+    Arm64Emitter::Reg a = GetGpReg(node.operandA);
+    Arm64Emitter::Reg b = GetGpReg(node.operandB);
+    emitter_.EmitCmpRegReg(a, b);
+  } else if (node.operandA.type == IR_FLOAT) {
+    Arm64Emitter::DReg a = GetDReg(node.operandA);
+    Arm64Emitter::DReg b = GetDReg(node.operandB);
+    emitter_.EmitFcmpDRegDReg(a, b);
+  }
+
+  Arm64Emitter::Condition invCond = InvertCond(IntCmpToCond(cmpOp));
+  size_t patchInsn = codeBuf_.size();
+  emitter_.EmitBcond(invCond, 0);
+  guardPatches_.push_back({patchInsn, node.exitId});
+
+  if (node.exitId >= sideExitOffsets_.size()) {
+    sideExitOffsets_.resize(node.exitId + 1, 0);
+  }
+}
+
+void TraceCompilerArm64::CompileGuardNoOverflow(const IrNode &node) {
+  // Overflow flag (V) set if the last flag-setting op overflowed.
+  // ARM64 add/sub do NOT set flags; only adds/subs do. Since CompileAddInt
+  // uses `add` (not `adds`), V may be stale. IR_GUARD_NO_OVERFLOW is not
+  // currently emitted by the recorder, so this is conservative.
+  size_t patchInsn = codeBuf_.size();
+  emitter_.EmitBcond(Arm64Emitter::COND_VS, 0);
+  guardPatches_.push_back({patchInsn, node.exitId});
+
+  if (node.exitId >= sideExitOffsets_.size()) {
+    sideExitOffsets_.resize(node.exitId + 1, 0);
+  }
+}
+
+void TraceCompilerArm64::CompileJump(const IrNode &node) {
+  (void)node;
+  // Unconditional branch back to loop head; patched later.
+  loopBackPatchOffset_ = codeBuf_.size();
+  emitter_.EmitB(0);
+}
+
+void TraceCompilerArm64::CompileSideExit(const IrNode &node) {
+  size_t exitId = node.exitId;
+  if (exitId >= sideExitOffsets_.size()) {
+    sideExitOffsets_.resize(exitId + 1, 0);
+  }
+  sideExitOffsets_[exitId] = emitter_.CurrentOffset();
+}
+
+void TraceCompilerArm64::CompileCallRuntime(const IrNode &node) {
+  // IR_CALL_RUNTIME is not currently emitted by the recorder.
+  // Implemented for completeness: call function at node.runtimeFuncId with
+  // args (constIntVal, srcCodeIndex, srcPc). The function pointer is not
+  // available in the IR; this is a no-op fallback.
+  (void)node;
+}
+
+void TraceCompilerArm64::CompileCallMethodRuntime(const IrNode &node, IrRef result) {
+  EmitSaveCallerSavedRegs();
+
+  // JitCallMethodRuntime(vmPtr, objPtr, methodNameId, argCount, argValuesPtr, status)
+  // AAPCS64: X0=vmPtr, X1=objPtr, X2=methodNameId, X3=argCount, X4=argValuesPtr, X5=status
+  //
+  // vmPtr: not available in IR; the runtime uses GetCurrentVmForJit() for
+  // other helpers. We pass 0 here as a placeholder (matching x86 behavior
+  // which also does not supply vmPtr). The objPtr comes from operandA.
+  // methodNameId = node.constIntVal (intern id)
+  // argCount = node.localIndex
+  // argValuesPtr = 0 (no args currently)
+  // status = &stack_slot at [SP, #kStatusOff]
+  Arm64Emitter::Reg objReg = GetGpReg(node.operandA);
+  EmitLoadArgFromRegOrSpill(Arm64Emitter::X1, objReg);
+  emitter_.EmitMovRegImm64(Arm64Emitter::X0, 0);
+  emitter_.EmitMovRegImm64(Arm64Emitter::X2, static_cast<uint64_t>(node.constIntVal));
+  emitter_.EmitMovRegImm32(Arm64Emitter::X3, node.localIndex);
+  emitter_.EmitMovRegImm64(Arm64Emitter::X4, 0);
+  emitter_.EmitAddRegRegImm(Arm64Emitter::X5, Arm64Emitter::SP, kStatusOff);
+
+  emitter_.EmitMovRegImm64(Arm64Emitter::X9, reinterpret_cast<uint64_t>(JitCallMethodRuntime));
+  emitter_.EmitBlrReg(Arm64Emitter::X9);
+
+  // Stage result (raw slot data in X0) to stack slot
+  emitter_.EmitStrRegRegImm(Arm64Emitter::X0, Arm64Emitter::SP, kResultOff);
+
+  EmitRestoreCallerSavedRegs();
+
+  // Load result from stack slot
+  Arm64Emitter::Reg resultReg = AllocGpReg(result);
+  emitter_.EmitLdrRegRegImm(resultReg, Arm64Emitter::SP, kResultOff);
+}
+
+void TraceCompilerArm64::CompileLoadGlobal(const IrNode &node, IrRef result) {
+  EmitSaveCallerSavedRegs();
+
+  // JitLoadGlobal(symIdx, status)
+  // X0 = symIdx (node.constIntVal), X1 = status ptr
+  emitter_.EmitMovRegImm64(Arm64Emitter::X0, static_cast<uint64_t>(node.constIntVal));
+  emitter_.EmitAddRegRegImm(Arm64Emitter::X1, Arm64Emitter::SP, kStatusOff);
+  emitter_.EmitMovRegImm64(Arm64Emitter::X9, reinterpret_cast<uint64_t>(JitLoadGlobal));
+  emitter_.EmitBlrReg(Arm64Emitter::X9);
+
+  // Stage result (raw slot data in X0) to stack slot
+  emitter_.EmitStrRegRegImm(Arm64Emitter::X0, Arm64Emitter::SP, kResultOff);
+
+  EmitRestoreCallerSavedRegs();
+
+  Arm64Emitter::Reg resultReg = AllocGpReg(result);
+  emitter_.EmitLdrRegRegImm(resultReg, Arm64Emitter::SP, kResultOff);
+}
+
+void TraceCompilerArm64::CompileNewObject(const IrNode &node, IrRef result) {
+  EmitSaveCallerSavedRegs();
+
+  // JitNewObject(classSlotData, argCount, argValuesPtr, status)
+  // X0 = classSlotData (from operandA reg), X1 = argCount (node.constIntVal),
+  // X2 = argValuesPtr (0), X3 = status ptr
+  Arm64Emitter::Reg classReg = GetGpReg(node.operandA);
+  EmitLoadArgFromRegOrSpill(Arm64Emitter::X0, classReg);
+  emitter_.EmitMovRegImm32(Arm64Emitter::X1, static_cast<uint32_t>(node.constIntVal));
+  emitter_.EmitMovRegImm64(Arm64Emitter::X2, 0);
+  emitter_.EmitAddRegRegImm(Arm64Emitter::X3, Arm64Emitter::SP, kStatusOff);
+  emitter_.EmitMovRegImm64(Arm64Emitter::X9, reinterpret_cast<uint64_t>(JitNewObject));
+  emitter_.EmitBlrReg(Arm64Emitter::X9);
+
+  emitter_.EmitStrRegRegImm(Arm64Emitter::X0, Arm64Emitter::SP, kResultOff);
+
+  EmitRestoreCallerSavedRegs();
+
+  Arm64Emitter::Reg resultReg = AllocGpReg(result);
+  emitter_.EmitLdrRegRegImm(resultReg, Arm64Emitter::SP, kResultOff);
+}
+
+void TraceCompilerArm64::CompileLoadSubscriptInt(const IrNode &node, IrRef result) {
+  Arm64Emitter::Reg entityReg = GetGpReg(node.operandA);
+  Arm64Emitter::Reg indexReg = GetGpReg(node.operandB);
+  Arm64Emitter::Reg resultReg = AllocGpReg(result);
+
+  const auto &offs = GetJitObjectOffsets();
+
+  // Load obj->arrayData
+  emitter_.EmitLdrRegRegImm(entityReg, entityReg, static_cast<int32_t>(offs.arrayDataOff));
+  // Guard: arrayData != null -> side exit if null (cbz)
+  emitter_.EmitCmpRegImm(entityReg, 0);
+  size_t patchInsn = codeBuf_.size();
+  emitter_.EmitBcond(Arm64Emitter::COND_EQ, 0);
+  guardPatches_.push_back({patchInsn, node.exitId});
+  if (node.exitId >= sideExitOffsets_.size()) {
+    sideExitOffsets_.resize(node.exitId + 1, 0);
+  }
+
+  // Load arrayData->elements.data() (vector data pointer)
+  emitter_.EmitLdrRegRegImm(entityReg, entityReg, static_cast<int32_t>(offs.elementsDataOff));
+
+  // Compute address: elements + index * sizeof(Slot) + slotDataOff
+  // X16 = index * 8 (Slot size)
+  emitter_.EmitMovRegImm32(Arm64Emitter::X16, kSlotSize);
+  emitter_.EmitMulRegReg(Arm64Emitter::X16, Arm64Emitter::X16, indexReg);
+  emitter_.EmitAddRegReg(resultReg, Arm64Emitter::X16, entityReg);
+  emitter_.EmitAddRegRegImm(resultReg, resultReg, static_cast<int32_t>(offs.slotDataOff));
+
+  // Load the NaN-boxed slot data and decode int (sign-extend 47-bit)
+  emitter_.EmitLdrRegRegImm(resultReg, resultReg, 0);
+  emitter_.EmitLslRegRegImm(resultReg, resultReg, 16);
+  emitter_.EmitAsrRegRegImm(resultReg, resultReg, 16);
+}
+
+void TraceCompilerArm64::CompileLoadSubscriptFloat(const IrNode &node, IrRef result) {
+  Arm64Emitter::Reg entityReg = GetGpReg(node.operandA);
+  Arm64Emitter::Reg indexReg = GetGpReg(node.operandB);
+  Arm64Emitter::DReg resultDReg = AllocDReg(result);
+
+  const auto &offs = GetJitObjectOffsets();
+
+  emitter_.EmitLdrRegRegImm(entityReg, entityReg, static_cast<int32_t>(offs.arrayDataOff));
+  emitter_.EmitCmpRegImm(entityReg, 0);
+  size_t patchInsn = codeBuf_.size();
+  emitter_.EmitBcond(Arm64Emitter::COND_EQ, 0);
+  guardPatches_.push_back({patchInsn, node.exitId});
+  if (node.exitId >= sideExitOffsets_.size()) {
+    sideExitOffsets_.resize(node.exitId + 1, 0);
+  }
+
+  emitter_.EmitLdrRegRegImm(entityReg, entityReg, static_cast<int32_t>(offs.elementsDataOff));
+
+  // Compute address in X16
+  emitter_.EmitMovRegImm32(Arm64Emitter::X16, kSlotSize);
+  emitter_.EmitMulRegReg(Arm64Emitter::X16, Arm64Emitter::X16, indexReg);
+  emitter_.EmitAddRegReg(Arm64Emitter::X16, Arm64Emitter::X16, entityReg);
+  emitter_.EmitAddRegRegImm(Arm64Emitter::X16, Arm64Emitter::X16, static_cast<int32_t>(offs.slotDataOff));
+
+  // Load float (raw double bits) from slot
+  emitter_.EmitLdrDRegRegImm(resultDReg, Arm64Emitter::X16, 0);
+}
+
+void TraceCompilerArm64::CompileLoadAttr(const IrNode &node, IrRef result) {
+  Arm64Emitter::Reg objReg = GetGpReg(node.operandA);
+  ssize_t flatIdx = node.constIntVal;
+
+  if (node.resultType == IR_FLOAT) {
+    EmitSaveCallerSavedRegs();
+
+    // JitLoadAttrFloat(objPtr, flatIdx, status) -> double in D0
+    // X0 = objPtr, X1 = flatIdx, X2 = status ptr
+    EmitLoadArgFromRegOrSpill(Arm64Emitter::X0, objReg);
+    emitter_.EmitMovRegImm64(Arm64Emitter::X1, static_cast<uint64_t>(flatIdx));
+    emitter_.EmitAddRegRegImm(Arm64Emitter::X2, Arm64Emitter::SP, kStatusOff);
+    emitter_.EmitMovRegImm64(Arm64Emitter::X9, reinterpret_cast<uint64_t>(JitLoadAttrFloat));
+    emitter_.EmitBlrReg(Arm64Emitter::X9);
+
+    // Stage result (D0) to stack
+    emitter_.EmitStrDRegRegImm(Arm64Emitter::D0, Arm64Emitter::SP, kResultOff);
+
+    EmitRestoreCallerSavedRegs();
+
+    Arm64Emitter::DReg resultDReg = AllocDReg(result);
+    emitter_.EmitLdrDRegRegImm(resultDReg, Arm64Emitter::SP, kResultOff);
+  } else {
+    EmitSaveCallerSavedRegs();
+
+    // JitLoadAttrInt(objPtr, flatIdx, status) -> int64 in X0
+    EmitLoadArgFromRegOrSpill(Arm64Emitter::X0, objReg);
+    emitter_.EmitMovRegImm64(Arm64Emitter::X1, static_cast<uint64_t>(flatIdx));
+    emitter_.EmitAddRegRegImm(Arm64Emitter::X2, Arm64Emitter::SP, kStatusOff);
+    emitter_.EmitMovRegImm64(Arm64Emitter::X9, reinterpret_cast<uint64_t>(JitLoadAttrInt));
+    emitter_.EmitBlrReg(Arm64Emitter::X9);
+
+    emitter_.EmitStrRegRegImm(Arm64Emitter::X0, Arm64Emitter::SP, kResultOff);
+
+    EmitRestoreCallerSavedRegs();
+
+    Arm64Emitter::Reg resultReg = AllocGpReg(result);
+    emitter_.EmitLdrRegRegImm(resultReg, Arm64Emitter::SP, kResultOff);
+  }
+}
+
+void TraceCompilerArm64::CompileStoreAttr(const IrNode &node) {
+  Arm64Emitter::Reg objReg = GetGpReg(node.operandA);
+  ssize_t flatIdx = node.constIntVal;
+
+  EmitSaveCallerSavedRegs();
+
+  if (node.operandB.type == IR_INT || node.operandB.type == IR_BOOL || node.operandB.type == IR_PTR) {
+    // JitStoreAttrInt(objPtr, flatIdx, value, status)
+    // X0 = objPtr, X1 = flatIdx, X2 = value, X3 = status ptr
+    EmitLoadArgFromRegOrSpill(Arm64Emitter::X0, objReg);
+    emitter_.EmitMovRegImm64(Arm64Emitter::X1, static_cast<uint64_t>(flatIdx));
+    // Value: operandB is in a reg that may be caller-saved (spilled).
+    // Read from spill slot or reg directly into X2.
+    Arm64Emitter::Reg valReg = GetGpReg(node.operandB);
+    EmitLoadArgFromRegOrSpill(Arm64Emitter::X2, valReg);
+    emitter_.EmitAddRegRegImm(Arm64Emitter::X3, Arm64Emitter::SP, kStatusOff);
+    emitter_.EmitMovRegImm64(Arm64Emitter::X9, reinterpret_cast<uint64_t>(JitStoreAttrInt));
+    emitter_.EmitBlrReg(Arm64Emitter::X9);
+  } else {
+    // JitStoreAttrFloat(objPtr, flatIdx, value, status)
+    // X0 = objPtr, X1 = flatIdx, D0 = value (double), X2 = status ptr
+    EmitLoadArgFromRegOrSpill(Arm64Emitter::X0, objReg);
+    emitter_.EmitMovRegImm64(Arm64Emitter::X1, static_cast<uint64_t>(flatIdx));
+    // Value: operandB is in a D reg that may be caller-saved (spilled).
+    Arm64Emitter::DReg valDReg = GetDReg(node.operandB);
+    if (IsCallerSavedD(valDReg)) {
+      // Restore from spill into D0
+      emitter_.EmitLdrDRegRegImm(Arm64Emitter::D0, Arm64Emitter::SP, DSpillOff(valDReg));
+    } else {
+      emitter_.EmitFmovDRegDReg(Arm64Emitter::D0, valDReg);
+    }
+    emitter_.EmitAddRegRegImm(Arm64Emitter::X2, Arm64Emitter::SP, kStatusOff);
+    emitter_.EmitMovRegImm64(Arm64Emitter::X9, reinterpret_cast<uint64_t>(JitStoreAttrFloat));
+    emitter_.EmitBlrReg(Arm64Emitter::X9);
+  }
+
+  EmitRestoreCallerSavedRegs();
+}
+
+void TraceCompilerArm64::EmitSideExitStubs() {
+  for (size_t i = 0; i < trace_.exits.size(); ++i) {
+    const SideExit &exit = trace_.exits[i];
+    uint32_t exitId = exit.exitId;
+    if (exitId >= sideExitOffsets_.size()) {
+      sideExitOffsets_.resize(exitId + 1, 0);
+    }
+    if (sideExitOffsets_[exitId] != 0) {
+      continue;
+    }
+    sideExitOffsets_[exitId] = emitter_.CurrentOffset();
+
+    // Restore callee-saved D registers
+    emitter_.EmitLdpDRegDRegRegImm(Arm64Emitter::D14, Arm64Emitter::D15, Arm64Emitter::SP, 368);
+    emitter_.EmitLdpDRegDRegRegImm(Arm64Emitter::D12, Arm64Emitter::D13, Arm64Emitter::SP, 352);
+    emitter_.EmitLdpDRegDRegRegImm(Arm64Emitter::D10, Arm64Emitter::D11, Arm64Emitter::SP, 336);
+    emitter_.EmitLdpDRegDRegRegImm(Arm64Emitter::D8, Arm64Emitter::D9, Arm64Emitter::SP, 320);
+
+    // Restore callee-saved GP registers and LR
+    emitter_.EmitLdrRegRegImm(Arm64Emitter::X30, Arm64Emitter::SP, 304);
+    emitter_.EmitLdpRegRegRegImm(Arm64Emitter::X27, Arm64Emitter::X28, Arm64Emitter::SP, 288);
+    emitter_.EmitLdpRegRegRegImm(Arm64Emitter::X25, Arm64Emitter::X26, Arm64Emitter::SP, 272);
+    emitter_.EmitLdpRegRegRegImm(Arm64Emitter::X23, Arm64Emitter::X24, Arm64Emitter::SP, 256);
+    emitter_.EmitLdpRegRegRegImm(Arm64Emitter::X21, Arm64Emitter::X22, Arm64Emitter::SP, 240);
+    emitter_.EmitLdpRegRegRegImm(Arm64Emitter::X19, Arm64Emitter::X20, Arm64Emitter::SP, 224);
+
+    // Tear down frame
+    emitter_.EmitAddRegRegImm(Arm64Emitter::SP, Arm64Emitter::SP, kFrameSize);
+
+    // Set up args for JitSideExitHandler(codeIndex, pc, exitId)
+    // X0 = codeIndex, X1 = pc, X2 = exitId
+    emitter_.EmitMovRegImm64(Arm64Emitter::X0, static_cast<uint64_t>(exit.codeIndex));
+    emitter_.EmitMovRegImm32(Arm64Emitter::X1, exit.pc);
+    emitter_.EmitMovRegImm32(Arm64Emitter::X2, static_cast<uint32_t>(exit.exitId));
+    emitter_.EmitMovRegImm64(Arm64Emitter::X9, reinterpret_cast<uint64_t>(JitSideExitHandler));
+    // Tail call via BR: JitSideExitHandler does not return (it restores VM
+    // state via HandleJitSideExit). If it somehow returns, LR still holds
+    // the original VM return address (restored above), so execution returns
+    // to the VM caller cleanly. Using BR (not BLR) avoids clobbering LR.
+    emitter_.EmitBrReg(Arm64Emitter::X9);
+  }
+}
+
+void TraceCompilerArm64::PatchGuardJumps() {
+  for (size_t i = 0; i < guardPatches_.size(); ++i) {
+    const GuardPatchInfo &info = guardPatches_[i];
+    size_t patchInsn = info.patchInsnIndex;
+    uint32_t exitId = info.exitId;
+    if (exitId < sideExitOffsets_.size() && sideExitOffsets_[exitId] != 0) {
+      int32_t targetOffset = static_cast<int32_t>(sideExitOffsets_[exitId]);
+      emitter_.PatchBcondOffset(patchInsn, targetOffset);
+    }
+  }
+}
+
+}  // namespace jit
+}  // namespace lang

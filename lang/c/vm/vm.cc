@@ -45,7 +45,7 @@
 #include "vm/intrinsic.h"
 #include "jit/ir.h"
 #include "jit/trace_recorder.h"
-#include "jit/trace_compiler.h"
+#include "jit/trace_compiler_arch.h"
 #include "jit/jit_runtime.h"
 
 #if !defined(_WIN32)
@@ -10820,8 +10820,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
             // Only finalize trace when Jump goes back to the loop header that started recording
             jitRecording_ = false;
             jit::Trace *trace = new jit::Trace(jitRecorder_->Finish());
-            jit::TraceCompiler compiler(*trace, jitDump_);
-            uint8_t *nativeCode = compiler.Compile();
+            uint8_t *nativeCode = jit::CompileTrace(*trace, jitDump_);
             if (nativeCode != nullptr) {
               uint64_t key = JitHotKey(trace->codeIndex, trace->loopStartPc);
               jitTraceCache_.Insert(key, trace);

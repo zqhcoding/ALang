@@ -68,6 +68,22 @@ struct Arm64Emitter {
     D13 = 13,
     D14 = 14,
     D15 = 15,
+    D16 = 16,
+    D17 = 17,
+    D18 = 18,
+    D19 = 19,
+    D20 = 20,
+    D21 = 21,
+    D22 = 22,
+    D23 = 23,
+    D24 = 24,
+    D25 = 25,
+    D26 = 26,
+    D27 = 27,
+    D28 = 28,
+    D29 = 29,
+    D30 = 30,
+    D31 = 31,
   };
 
   enum Condition {
@@ -98,11 +114,19 @@ struct Arm64Emitter {
   void EmitSubRegRegImm(Reg dst, Reg src, int64_t imm);
   void EmitAddRegReg(Reg dst, Reg src1, Reg src2);
   void EmitSubRegReg(Reg dst, Reg src1, Reg src2);
+  void EmitAddsRegReg(Reg dst, Reg src1, Reg src2);
+  void EmitSubsRegReg(Reg dst, Reg src1, Reg src2);
 
   void EmitMulRegReg(Reg dst, Reg src1, Reg src2);
   void EmitSdivRegReg(Reg dst, Reg src1, Reg src2);
   void EmitUdivRegReg(Reg dst, Reg src1, Reg src2);
   void EmitMsubRegReg(Reg dst, Reg src1, Reg src2, Reg src3);
+
+  void EmitLslRegRegImm(Reg dst, Reg src, int shift);
+  void EmitLsrRegRegImm(Reg dst, Reg src, int shift);
+  void EmitAsrRegRegImm(Reg dst, Reg src, int shift);
+  void EmitAndRegReg(Reg dst, Reg src1, Reg src2);
+  void EmitCsetReg(Reg dst, Condition cond);
 
   void EmitNegReg(Reg dst, Reg src);
   void EmitOrrRegReg(Reg dst, Reg src1, Reg src2);
@@ -128,6 +152,7 @@ struct Arm64Emitter {
   void EmitFcvtdsRegDReg(Reg dst, DReg src);
   void EmitScvtfDRegReg(DReg dst, Reg src);
   void EmitFcvtzsRegDReg(Reg dst, DReg src);
+  void EmitFnegDRegDReg(DReg dst, DReg src);
 
   void EmitFcmpDRegDReg(DReg a, DReg b);
   void EmitFcmpDRegImmZero(DReg a);
