@@ -54,7 +54,9 @@ static int BuildArgvFromList(LangModuleApi *api, LangSlot *listSlot, std::vector
         ctx->hasError = true;
         return 1;
       }
-      ctx->argv->push_back(elem->value.strVal);
+      // ApiListIter frees the strVal after the callback returns, so we must
+      // strdup to keep the pointer valid for execvp in the forked child.
+      ctx->argv->push_back(strdup(elem->value.strVal));
       return 0;
     },
     &ctx);
@@ -91,6 +93,7 @@ LangSlot PtyOpen(LangModuleApi *api, LangSlot *args, int argc) {
 
   std::vector<const char *> argv;
   if (BuildArgvFromList(api, &args[0], argv) != 0) {
+    for (auto *s : argv) { free((void *)s); }
     api->ThrowError(api, "pty.open: argv must be a non-empty array of strings");
     return api->MakeVoid();
   }
@@ -104,12 +107,14 @@ LangSlot PtyOpen(LangModuleApi *api, LangSlot *args, int argc) {
   int masterFd;
   pid_t childPid = forkpty(&masterFd, nullptr, nullptr, &ws);
   if (childPid == -1) {
+    for (auto *s : argv) { free((void *)s); }
     api->ThrowError(api, "pty.open: forkpty failed");
     return api->MakeVoid();
   }
 
   if (childPid == 0) {
-    // Child process
+    // Child process — execvp replaces the process image, so strdup'd strings
+    // are consumed by the new program. No need to free in child.
     std::vector<char *> childArgv;
     childArgv.reserve(argv.size());
     for (auto *s : argv) {
@@ -122,6 +127,9 @@ LangSlot PtyOpen(LangModuleApi *api, LangSlot *args, int argc) {
     execvp(childArgv[0], childArgv.data());
     _exit(127);
   }
+
+  // Parent — free the strdup'd argv strings (child has its own copy via fork)
+  for (auto *s : argv) { free((void *)s); }
 
   LangSlot obj = api->MakeObject(api);
   if (obj.type != LANG_SLOT_OBJECT) {
