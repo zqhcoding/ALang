@@ -3,7 +3,11 @@
 #include "blocking_queue.h"
 #include "coro_completion.h"
 
+#ifdef __APPLE__
+#include <util.h>
+#else
 #include <pty.h>
+#endif
 #include <sys/ioctl.h>
 #include <sys/poll.h>
 #include <sys/wait.h>

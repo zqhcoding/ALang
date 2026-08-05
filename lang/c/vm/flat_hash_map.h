@@ -262,12 +262,11 @@ class FlatHashMap {
     size_t idx = (holeIdx + 1) & mask_;
     while (buckets_[idx].state == kStateOccupied) {
       size_t idealIdx = HashToIdx(Hash()(buckets_[idx].key));
-      if (idealIdx == idx) {
-        break;
-      }
-      size_t curDist = (idx >= idealIdx) ? (idx - idealIdx) : (buckets_.size() - idealIdx + idx);
-      if (curDist == 1) {
-        break;
+      bool canMove = (idx > holeIdx) ? (idealIdx <= holeIdx || idealIdx > idx)
+                                     : (idealIdx <= holeIdx && idealIdx > idx);
+      if (!canMove) {
+        idx = (idx + 1) & mask_;
+        continue;
       }
       buckets_[holeIdx].state = kStateOccupied;
       buckets_[holeIdx].key = std::move(buckets_[idx].key);

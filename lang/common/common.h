@@ -183,16 +183,6 @@ int FindNameIndex(const char *str, T *table, size_t tableSize) {
   return -1;
 }
 
-inline std::wstring StringToWString(const std::string &str) {
-  std::wstring_convert<std::codecvt_utf8<wchar_t>> converter;
-  return converter.from_bytes(str);
-}
-
-inline std::string WStringToString(const std::wstring &wstr) {
-  std::wstring_convert<std::codecvt_utf8<wchar_t>> converter;
-  return converter.to_bytes(wstr);
-}
-
 inline std::string ConvertEscapeString(const std::string &str) {
   std::stringstream ss;
   std::string::const_iterator it = str.cbegin();

@@ -11149,7 +11149,8 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
           const auto &cons = consts()[constIndex];
           bool res = false;
           if (lhs.IsInt() && cons.type == ConstType_int) {
-            auto l = lhs.GetInt(), r = cons.value.int_;
+            const int64_t l = lhs.GetInt();
+            const int64_t r = static_cast<int64_t>(cons.value.int_);
             switch (compareOp) {
               case OpId_Equal:
                 res = l == r;

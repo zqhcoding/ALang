@@ -188,8 +188,6 @@ void InitNativeClassPlugins(const std::string &dir) {
   // Find plugin .so/.dylib/.dll files in the directory (only top-level, no recursion).
 #ifdef _WIN32
   static constexpr const char kPluginExt[] = ".dll";
-#elif defined(__APPLE__)
-  static constexpr const char kPluginExt[] = ".dylib";
 #else
   static constexpr const char kPluginExt[] = ".so";
 #endif

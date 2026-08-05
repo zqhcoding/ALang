@@ -18,6 +18,17 @@ else
     SHARED_LIB_EXT=".so"
 fi
 
+# Homebrew installs OpenSSL keg-only (not in standard paths), so CMake's
+# FindOpenSSL cannot locate it. Point OPENSSL_ROOT_DIR at it on macOS.
+if [ "$OS_TYPE" = "macos" ] && [ -z "$OPENSSL_ROOT_DIR" ]; then
+    for brew_ssl in /opt/homebrew/opt/openssl@3 /opt/homebrew/opt/openssl /usr/local/opt/openssl@3 /usr/local/opt/openssl; do
+        if [ -d "$brew_ssl" ]; then
+            export OPENSSL_ROOT_DIR="$brew_ssl"
+            break
+        fi
+    done
+fi
+
 ##################################################
 # Process build options
 ##################################################
@@ -85,6 +96,10 @@ process_options()
 default_options
 process_options $@
 LANG_CMAKE_ARGS="${LANG_CMAKE_ARGS} -DLANG_VERSION=${VERSION} $BUILD_TYPE $DEBUG $DEBUG_LOG_OUT $RUN_TENSOR $ASAN"
+# CMake 4.x removed compatibility with projects requiring CMake < 3.5.
+# Allow fetched subprojects (pcre2, cJSON, libhv) that declare old
+# minimum versions to still configure.
+LANG_CMAKE_ARGS="${LANG_CMAKE_ARGS} -DCMAKE_POLICY_VERSION_MINIMUM=3.5"
 PY_CMAKE_ARGS="${PY_CMAKE_ARGS} $BUILD_TYPE $DEBUG $DEBUG_LOG_OUT $RUN_TENSOR $ASAN"
 # ENABLE_LIBHV_LOG env var is exported by -L flag; cmake reads it directly.
 
@@ -141,7 +156,9 @@ make_sure_build_dir $BUILD_DIR
 ##################################################
 cd $BUILD_DIR
 if [[ $INC_BUILD != 1 ]]; then
-    rm $BUILD_DIR/* -rf
+    shopt -s nullglob
+    rm -rf $BUILD_DIR/*
+    shopt -u nullglob
     cmake $LANG_PATH $LANG_CMAKE_ARGS $PY_CMAKE_ARGS
 fi
 make
@@ -298,6 +315,19 @@ echo "python check_api.py"
 echo "=============================="
 export PYTHONPATH=$BUILD_DIR/py:$LANG_PATH/py/python
 echo "PYTHONPATH=$PYTHONPATH"
-$ASAN_ENV python $LANG_PATH/py/python/check_api.py
+# Prefer 'python'; fall back to 'python3' where only python3 exists (e.g., macOS).
+PYTHON_BIN="${PYTHON_BIN:-}"
+if [ -z "$PYTHON_BIN" ]; then
+    if command -v python &>/dev/null; then
+        PYTHON_BIN="python"
+    elif command -v python3 &>/dev/null; then
+        PYTHON_BIN="python3"
+    fi
+fi
+if [ -z "$PYTHON_BIN" ]; then
+    echo "error: python not found (needed for check_api.py)" >&2
+    exit 1
+fi
+$ASAN_ENV $PYTHON_BIN $LANG_PATH/py/python/check_api.py
 
 echo "=============================="

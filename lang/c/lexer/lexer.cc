@@ -46,7 +46,7 @@ Lexer::Lexer(const std::string &filename) : filename_{filename}, sourceFileStrea
 }
 
 Lexer::Lexer(const char *sourceLines, const std::string &name)
-    : filename_{name}, sources_{sourceLines}, sourceStringStream_{sourceLines} {
+    : filename_{name}, sourceStringStream_{sourceLines} {
   LOG_OUT << "sourceLines: " << sourceLines;
 }
 
@@ -309,7 +309,7 @@ const Token Lexer::TokenInLine() {
       }
     }
     if (token.data.lt == LiteralId_str) {
-      token.name = std::move(UnescapeString(token.name));
+      token.name = UnescapeString(token.name);
     }
     return token;
   }

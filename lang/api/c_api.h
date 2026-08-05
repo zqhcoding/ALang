@@ -38,13 +38,13 @@ extern "C" {
 /// \param[in] dump If dump the compiler information.
 /// \return A callable object, which should be freed by user outside.
 AL_API Callable *LANG_API_Compile(const char *source, bool graph, bool dump);
+#ifdef __cplusplus
+}
+#endif
 
 /// \brief Run the callable object returned from 'LANG_API_Compile()'.
 /// \param[in] callable The callable object.
 /// \param[in] args The arguments.
 /// \return The result of running callable.
 AL_API Result LANG_API_Run(Callable *callable, const std::vector<Argument> &args);
-#ifdef __cplusplus
-}
-#endif
 #endif  // __API_C_API_H__

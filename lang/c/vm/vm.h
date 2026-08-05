@@ -48,7 +48,7 @@
 namespace lang {
 namespace jit {
 struct Trace;
-class TraceRecorder;
+struct TraceRecorder;
 int64_t JitCallMethodRuntime(int64_t, int64_t, int64_t, int64_t, int64_t, int32_t *);
 int64_t JitLoadGlobal(int64_t, int32_t *);
 int64_t JitNewObject(int64_t, int64_t, int64_t, int32_t *);
@@ -1517,7 +1517,7 @@ inline void AppendSlotStr(const Slot &slot, std::string &result) {
 enum class QueueLineResult { kLine, kBlock };
 
 class VM {
-  friend class jit::TraceRecorder;
+  friend struct jit::TraceRecorder;
 
  public:
   // Accessors for StdinReadyCallback (static function needs public access)

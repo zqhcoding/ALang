@@ -59,7 +59,6 @@ static SocketPair CreateTcpPair() {
 #else
 #include <fcntl.h>
 #include <pthread.h>
-#include <sys/eventfd.h>
 #include <sys/time.h>
 #include <unistd.h>
 

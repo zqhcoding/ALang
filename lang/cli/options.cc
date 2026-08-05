@@ -76,7 +76,7 @@ static int FindArgBoundary(int argc, char **argv) {
   return argc;
 }
 
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__)
 
 static void PrintUsage() {
   std::cerr << "Usage: alang [OPTIONS] [*.al or 'code string'] [-- script-options...]" << std::endl;
@@ -354,7 +354,7 @@ static struct argp argp = {options, ParseOption, args_doc, doc};
 #endif
 
 struct arguments GetOptions(int argc, char **argv) {
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__)
   return GetOptionsWin(argc, argv);
 #else
   struct arguments arguments = {0};

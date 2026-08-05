@@ -19,6 +19,18 @@ case "$(uname -s)" in
     *)      echo "Unsupported OS: $(uname -s)"; exit 1 ;;
 esac
 
+# macOS ships Bash 3.2 which lacks associative arrays (declare -A) needed below.
+# Re-exec with a newer bash (e.g., Homebrew's) when available. No-op elsewhere.
+if [ "${BASH_VERSINFO[0]:-3}" -lt 4 ]; then
+    for newer_bash in /opt/homebrew/bin/bash /usr/local/bin/bash /bin/bash; do
+        if [ -x "$newer_bash" ] && "$newer_bash" -c 'exit $((BASH_VERSINFO[0] < 4))'; then
+            exec "$newer_bash" "$0" "$@"
+        fi
+    done
+    echo "error: bash 4+ required (associative arrays). Install via 'brew install bash'." >&2
+    exit 1
+fi
+
 # Portable timeout
 if command -v gtimeout &>/dev/null; then
     TIMEOUT_CMD="gtimeout"

@@ -25,6 +25,9 @@
 #else
 #include <unistd.h>
 #endif
+#ifdef __APPLE__
+#include <mach-o/dyld.h>
+#endif
 #include <climits>
 
 #include "common/common.h"
@@ -57,6 +60,14 @@ ModuleLoader::ModuleLoader() {
   DWORD len = GetModuleFileNameA(NULL, selfPath, sizeof(selfPath) - 1);
   if (len > 0) {
     selfPath[len] = '\0';
+    fs::path binDir = fs::path(selfPath).parent_path();
+    importPaths_.push_back((binDir / ".." / "lib").lexically_normal().string());
+  }
+#elif defined(__APPLE__)
+  char selfPath[PATH_MAX];
+  uint32_t size = sizeof(selfPath) - 1;
+  if (_NSGetExecutablePath(selfPath, &size) == 0) {
+    selfPath[sizeof(selfPath) - 1] = '\0';
     fs::path binDir = fs::path(selfPath).parent_path();
     importPaths_.push_back((binDir / ".." / "lib").lexically_normal().string());
   }

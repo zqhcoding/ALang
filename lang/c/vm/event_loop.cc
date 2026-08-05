@@ -161,7 +161,7 @@ static void ProcessPostedCallbacks(EventLoop *loop) {
   }
 }
 
-#ifndef __linux__
+#ifdef _WIN32
 static uint64_t GetNowMs(void) {
 #ifdef _WIN32
   static LARGE_INTEGER freq = {0};
@@ -1026,7 +1026,7 @@ void LangEventLoopProcessPosts(lang::EventLoop *loop) {
   if (loop == nullptr) {
     return;
   }
-  ProcessPostedCallbacks(loop);
+  lang::ProcessPostedCallbacks(loop);
 }
 
 void LangEventLoopFireExpiredTimers(lang::EventLoop *loop) {
@@ -1059,12 +1059,12 @@ void LangEventLoopFireExpiredTimers(lang::EventLoop *loop) {
   for (int i = 0; i < n; ++i) {
     if (events[i].filter == EVFILT_TIMER) {
       uintptr_t ident = events[i].ident;
-      TimerEntry *timer = FindTimerById(loop, ident);
+      lang::TimerEntry *timer = lang::FindTimerById(loop, ident);
       if (timer != nullptr) {
         if (timer->callback != nullptr) {
           timer->callback(timer->ctx, (int)ident, 0);
         }
-        loop->timers.remove_if([ident](const TimerEntry &t) { return t.timerId == ident; });
+        loop->timers.remove_if([ident](const lang::TimerEntry &t) { return t.timerId == ident; });
       }
     }
   }

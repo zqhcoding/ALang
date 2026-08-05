@@ -37,7 +37,7 @@ class VM;  // Forward declaration (defined in vm.h)
 // ========== Forward declarations of types that embed GcHeader ==========
 
 struct Slot;  // Forward declaration (defined in vm.h)
-class Object;
+struct Object;
 struct Array;
 struct Dict;
 struct Set;
@@ -378,7 +378,7 @@ T *GcNew(Args &&...args) {
 // ========== GcTypeFor specializations ==========
 
 template <>
-struct GcTypeFor<class lang::vm::Object> {
+struct GcTypeFor<struct lang::vm::Object> {
   static constexpr GcType value = GcType_Object;
 };
 template <>

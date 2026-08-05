@@ -61,6 +61,49 @@ def _get_memory_kb(pid: int):
             raise OSError("GetProcessMemoryInfo failed")
         finally:
             kernel32.CloseHandle(handle)
+    elif sys.platform == 'darwin':
+        # macOS has no /proc; query RSS via libproc proc_pidinfo (fast,
+        # avoids spawning a subprocess per sample).
+        try:
+            import ctypes
+
+            class proc_taskinfo(ctypes.Structure):
+                _fields_ = [
+                    ("pti_virtual_size", ctypes.c_uint64),
+                    ("pti_resident_size", ctypes.c_uint64),
+                    ("pti_total_user", ctypes.c_uint64),
+                    ("pti_total_system", ctypes.c_uint64),
+                    ("pti_threads_user", ctypes.c_uint64),
+                    ("pti_threads_system", ctypes.c_uint64),
+                    ("pti_policy", ctypes.c_int32),
+                    ("pti_faults", ctypes.c_int32),
+                    ("pti_pageins", ctypes.c_int32),
+                    ("pti_cow_faults", ctypes.c_int32),
+                    ("pti_messages_sent", ctypes.c_int32),
+                    ("pti_messages_received", ctypes.c_int32),
+                    ("pti_syscalls_made", ctypes.c_int32),
+                    ("pti_syscalls_made_mach", ctypes.c_int32),
+                    ("pti_csyscalls_made", ctypes.c_int32),
+                    ("pti_csyscalls_made_mach", ctypes.c_int32),
+                    ("pti_cpu_time", ctypes.c_uint64),
+                    ("pti_cpu_usage", ctypes.c_uint32),
+                    ("pti_cpu_usage_main", ctypes.c_uint32),
+                    ("pti_phys_footprint", ctypes.c_uint64),
+                ]
+
+            libc = ctypes.CDLL("/usr/lib/libproc.dylib")
+            proc_pidinfo = libc.proc_pidinfo
+            proc_pidinfo.restype = ctypes.c_int
+            proc_pidinfo.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_uint64, ctypes.c_void_p, ctypes.c_int]
+            ti = proc_taskinfo()
+            ret = proc_pidinfo(pid, 4, 0, ctypes.byref(ti), ctypes.sizeof(ti))
+            if ret <= 0:
+                raise ProcessLookupError(f"Cannot query memory for pid {pid}")
+            return ti.pti_resident_size // 1024, 0, 0
+        except ProcessLookupError:
+            raise
+        except OSError:
+            raise ProcessLookupError(f"Cannot query memory for pid {pid}")
     return 0, 0, 0
 
 

@@ -385,17 +385,17 @@ InferredType Compiler::InferTypeFromExpr(ExprConstPtr expr) {
   switch (expr->type) {
     case ExprType_Literal: {
       switch (expr->expr.Literal.kind) {
-        case ConstType_int:
+        case LiteralId_int:
           result.kind = InferredType::Int;
           break;
-        case ConstType_float:
+        case LiteralId_float:
           result.kind = InferredType::Float;
           break;
-        case ConstType_bool:
+        case LiteralId_bool:
           result.kind = InferredType::Bool;
           break;
-        case ConstType_str:
-        case ConstType_fstr:
+        case LiteralId_str:
+        case LiteralId_fstr:
           result.kind = InferredType::String;
           break;
         default:
@@ -1691,17 +1691,17 @@ bool Compiler::CompileFunction(StmtConstPtr stmt) {
       Constant defaultValue = {.type = static_cast<ConstType>(literal.kind)};
       // Pre-convert default value at compile time
       switch (literal.kind) {
-        case ConstType_int:
+        case LiteralId_int:
           defaultValue.value.int_ = std::stoll(defaultParam, nullptr, 0);
           break;
-        case ConstType_float:
+        case LiteralId_float:
           defaultValue.value.float_ = std::stod(defaultParam);
           break;
-        case ConstType_bool:
+        case LiteralId_bool:
           defaultValue.value.bool_ = (defaultParam == "true");
           break;
-        case ConstType_str:
-        case ConstType_fstr:
+        case LiteralId_str:
+        case LiteralId_fstr:
           defaultValue.value.str = InternString(defaultParam);
           break;
         default:
@@ -2313,17 +2313,17 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
               const auto &defaultParam = *literal.value;
               defaultVal.type = static_cast<ConstType>(literal.kind);
               switch (literal.kind) {
-                case ConstType_int:
+                case LiteralId_int:
                   defaultVal.value.int_ = std::stoll(defaultParam, nullptr, 0);
                   break;
-                case ConstType_float:
+                case LiteralId_float:
                   defaultVal.value.float_ = std::stod(defaultParam);
                   break;
-                case ConstType_bool:
+                case LiteralId_bool:
                   defaultVal.value.bool_ = (defaultParam == "true");
                   break;
-                case ConstType_str:
-                case ConstType_fstr:
+                case LiteralId_str:
+                case LiteralId_fstr:
                   defaultVal.value.str = InternString(defaultParam);
                   break;
                 default:
@@ -2454,17 +2454,17 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
         cons.type = static_cast<ConstType>(iter->second->expr.Literal.kind);
         const auto &value = *iter->second->expr.Literal.value;
         switch (iter->second->expr.Literal.kind) {
-          case ConstType_int:
+          case LiteralId_int:
             cons.value.int_ = std::stoll(value, nullptr, 0);
             break;
-          case ConstType_float:
+          case LiteralId_float:
             cons.value.float_ = std::stod(value);
             break;
-          case ConstType_bool:
+          case LiteralId_bool:
             cons.value.bool_ = (value == "true");
             break;
-          case ConstType_str:
-          case ConstType_fstr:
+          case LiteralId_str:
+          case LiteralId_fstr:
             cons.value.str = InternString(value);
             break;
           default:
@@ -6860,17 +6860,17 @@ bool Compiler::CompileLiteral(ExprConstPtr expr) {
 
     // Pre-convert at compile time - store native values directly
     switch (kind) {
-      case ConstType_int:
+      case LiteralId_int:
         cons.value.int_ = std::stoll(value, nullptr, 0);
         break;
-      case ConstType_float:
+      case LiteralId_float:
         cons.value.float_ = std::stod(value);
         break;
-      case ConstType_bool:
+      case LiteralId_bool:
         cons.value.bool_ = (value == "true");
         break;
-      case ConstType_str:
-      case ConstType_fstr:
+      case LiteralId_str:
+      case LiteralId_fstr:
         // Strings interned for stable storage
         cons.value.str = InternString(value);
         break;

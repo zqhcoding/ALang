@@ -19,11 +19,11 @@
 
 #include <string>
 #include <vector>
-#ifndef _WIN32
-#include <argp.h>
-#else
+#if defined(_WIN32) || defined(__APPLE__)
 #include <cstring>
 #include <iostream>
+#else
+#include <argp.h>
 #endif
 
 struct arguments {

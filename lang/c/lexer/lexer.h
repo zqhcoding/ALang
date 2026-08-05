@@ -71,7 +71,6 @@ class Lexer {
   std::string filename_;
   std::ifstream sourceFileStream_;
   // Read source directly.
-  const char *sources_;
   std::istringstream sourceStringStream_;
 
   std::string line_;

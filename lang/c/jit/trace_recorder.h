@@ -9,7 +9,7 @@
 namespace lang {
 namespace vm {
 class VM;
-class Slot;
+struct Slot;
 }  // namespace vm
 
 namespace jit {

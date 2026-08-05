@@ -55,12 +55,12 @@ Callable *LANG_API_Compile(const char *source, bool graph, bool dump) {
   LOG_OUT << "Return callable: " << vm;
   return vm;
 }
+#ifdef __cplusplus
+}
+#endif
 
 Result LANG_API_Run(Callable *callable, const std::vector<Argument> &args) {
   CHECK_IF_NULL(callable);
   LOG_OUT << "Run callable: " << callable;
   return callable->Run(args);
 }
-#ifdef __cplusplus
-}
-#endif
