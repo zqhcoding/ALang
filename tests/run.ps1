@@ -1,6 +1,7 @@
 param(
     [switch]$single,
     [switch]$spec,
+    [switch]$noSpec,
     [Parameter(ValueFromRemainingArguments=$true)]
     [string[]]$alangOpts
 )
@@ -40,7 +41,9 @@ $prevEnc = [Console]::OutputEncoding
 [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 
 $runMode = if ($single) { "single" } else { "double" }
-$runSpec = $spec
+# SPEC validation tests run by default; use -noSpec to skip.
+# -spec is kept for explicitness (a no-op since default is already on).
+$runSpec = -not $noSpec
 
 # Categories to test
 $categories = @(
@@ -373,18 +376,24 @@ function RunTestRound {
     if ($runSpec) {
         Write-Host "Running SPEC Validation Tests ..."
         Write-Host "-----------------------------------------"
-        $specScript = Join-Path $scriptDir "SPEC\run.sh"
-        if (Test-Path $specScript) {
-            & bash $specScript $allOpts
-            if ($LASTEXITCODE -eq 0) {
-                Write-Host "SPEC Tests: PASS"
-                $passedTests++
-            } else {
-                Write-Host "SPEC Tests: FAIL"
-                $failedTests += "SPEC"
-            }
-            $totalTests++
+        # Prefer the native PowerShell runner; fall back to bash version via WSL
+        $specPs1 = Join-Path $scriptDir "SPEC\run.ps1"
+        $specSh  = Join-Path $scriptDir "SPEC\run.sh"
+        if (Test-Path $specPs1) {
+            & $specPs1 @alangOpts
+        } elseif (Test-Path $specSh) {
+            & bash $specSh $allOpts
+        } else {
+            Write-Host "  (no SPEC runner found)"
         }
+        if ($LASTEXITCODE -eq 0) {
+            Write-Host "SPEC Tests: PASS"
+            $passedTests++
+        } else {
+            Write-Host "SPEC Tests: FAIL"
+            $failedTests += "SPEC"
+        }
+        $totalTests++
         Write-Host ""
     }
 

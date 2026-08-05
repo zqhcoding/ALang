@@ -9,7 +9,7 @@ This directory corresponds to **§22 ALang 语言底层设计与运行时架构*
 - Value representation (Slot tagged union)
 - Stack frame (Frame) structure
 - Garbage collection (hybrid ref-counting + mark-sweep)
-- JIT compilation (trace-based, phases 1-3)
+- JIT compilation (trace-based, x86-64 + ARM64 backends)
 - Module and bytecode cache system
 - Coroutine and event loop
 
@@ -17,8 +17,9 @@ These are **under-the-hood implementation details** that are not directly testab
 
 The JIT functionality can be indirectly verified through:
 
-- **Performance benchmarks**: `benchmark/run.sh` with `--jit=enable` vs `--jit=disable`
+- **Performance benchmarks**: `benchmark/run.sh` with `-j` (default on) vs `-j=disable`
 - **Functional correctness**: `tests/run.sh` must pass identically with JIT enabled and disabled
-- **CLI option**: `--jit=disable` must produce exactly the same output as the baseline interpreter
+- **CLI option**: `-j=disable` must produce exactly the same output as the baseline interpreter
+- **Machine code dump**: `--jit-dump` outputs compiled trace IR + hex bytes to stderr for inspection
 
 No SPEC test cases are provided for this chapter.

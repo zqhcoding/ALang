@@ -1,5 +1,10 @@
 #!al
 # §13.5: Coroutines sharing a module-level variable with extern
+# Note: concurrent read-modify-write is non-atomic (see spec §13.5 caveat).
+# This test uses sequential coroutines (c1 completes before c2 starts) to
+# demonstrate that coroutines CAN access shared module-level variables.
+# TODO: when atomic/critical-section primitives are added, add a concurrent
+# variant that asserts counter == 300 under true parallelism.
 counter = 0
 function Inc(n) {
   extern counter
@@ -10,9 +15,8 @@ function Inc(n) {
   }
 }
 c1 = co Inc(100)
+c1.result           # wait for c1 to finish before starting c2 (sequential)
 c2 = co Inc(200)
-c1.result
 c2.result
-<: counter
 assert(counter == 300)
 <: "PASS: §13.5 coroutine shared state\n"

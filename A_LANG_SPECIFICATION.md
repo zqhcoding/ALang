@@ -1540,10 +1540,12 @@ GreetName()         # Hello, World!
 
 | 类型 | 示例 |
 |------|------|
-| int | `count = 0`, `step = -1`, `size = 0xFF` |
-| float | `rate = 1.5`, `eps = 1e-6` |
+| int | `count = 0`, `step = 1`, `size = 0xFF` |
+| float | `rate = 1.5`, `eps = 0.000001` |
 | bool | `verbose = true`, `enabled = false` |
 | str | `name = "World"`, `prefix = ""` |
+
+**限制：** 默认值必须是字面量（int/float/bool/str）。**不支持** 负数字面量（如 `step = -1`，`-` 在此位置被解析为运算符）、科学计数法（如 `eps = 1e-6`）或任何表达式。需要负数或科学计数法默认值时，应在函数体内通过 `if param == void` 检查后赋值。
 
 **多默认参数：**
 ```al
@@ -1711,7 +1713,7 @@ function Double(x) {
 }
 
 result1 = Double(5) + 10         # 20
-result2 = Double(5) * Double(3)  # 30
+result2 = Double(5) * Double(3)  # 60  (10 * 6)
 result3 = 100 - Double(20)       # 60
 ```
 
@@ -1849,13 +1851,17 @@ function Outer(x) {
 r = Outer(5)  # 20
 ```
 
-**访问外层变量：**
+**访问并修改外层变量（需 `extern`）：**
+
+按 Python 风格的作用域规则（见 §3.4、§6.7），嵌套函数中对一个名字的赋值默认创建**局部变量**；如需修改外层变量，必须先用 `extern` 声明：
+
 ```al
 function MakeCounter() {
   count = 0
 
   function Increment() {
-    count = count + 1  # 访问外层的 count
+    extern count           # 声明修改外层 count（否则会创建局部 count）
+    count = count + 1
     return count
   }
 
@@ -1866,16 +1872,29 @@ function MakeCounter() {
 }
 ```
 
+**只读取外层变量（无需 `extern`）：**
+
+读取外层作用域的变量不需要 `extern`，编译器会沿作用域链向外查找：
+
+```al
+function MakeAdder(delta) {
+  function Add(x) {
+    return x + delta       # 只读取外层 delta
+  }
+  return Add(10)           # 20
+}
+```
+
 **嵌套函数访问外层模块导入：**
 ```al
-function UseModule() {
-  import math_utils as math
+import math                # 在函数外导入
 
+function UseModule() {
   function Compute(x) {
-    return math.multiply(x, 2)  # 访问外层导入的 math
+    return math.pow(x, 2)  # 访问外层导入的 math 模块
   }
 
-  return Compute(5)  # 10
+  return Compute(5)        # 25.0
 }
 ```
 
@@ -1912,15 +1931,15 @@ function Standard() {
   return 1
 }
 
-func shorthand() {
+func Shorthand() {
   return 2
 }
 
-def python_style() {
+def PythonStyle() {
   return 3
 }
 
-method method_style() {
+method MethodStyle() {
   return 4
 }
 ```
@@ -2019,15 +2038,30 @@ function Outer() {
   x = 10
 
   function Inner() {
-    x = 99            # ⚠️ 创建局部 x=99
-    <: x              # 99（局部）
-
-    extern x
-    x = 88            # ✅ 修改 Outer.x=88
+    extern x           # 声明修改外层 x
+    x = 88             # ✅ 修改 Outer.x=88
+    <: x               # 88
   }
 
   Inner()
-  <: x                # 88（已被 extern 写入修改）
+  <: x                 # 88（已被 extern 写入修改）
+}
+```
+
+**⚠️ `extern` 必须在写入前声明，且不能与同名的局部变量混用。** 如果在 `extern` 之前已经对该名字赋值（创建局部变量），`extern` 不会"重新绑定"到外层变量，随后的写入仍作用于局部变量，外层变量不会被修改：
+
+```al
+function Buggy() {
+  x = 10
+
+  function Inner() {
+    x = 99             # 创建局部 x=99
+    extern x           # ⚠️ 此时局部 x 已存在，extern 不会重新绑定
+    x = 88             # 写入局部 x，外层 x 不变
+  }
+
+  Inner()
+  <: x                 # 10（不是 88）
 }
 ```
 
@@ -2357,16 +2391,19 @@ c.Increment()
 ```
 
 **self 关键字别名：**
+
+`self` 是 `this` 的词法别名，两者在方法内部完全等价。下面的示例改用 `self` 引用当前对象：
+
 ```al
 class Value {
   val = 100
 
   function Double() {
-    this.val = this.val * 2
+    self.val = self.val * 2     # 使用 self 而非 this
   }
 
   function Show() {
-    return this.val
+    return self.val             # 使用 self
   }
 }
 
@@ -2477,11 +2514,13 @@ l1 = Level1()
 |--------|------|------|------|
 | 1 | **内置函数** | 语言内置的全局函数，`type()`、`assert()`、`range()` 等 | `type(42).name` 返回 `"int"` |
 | 2 | **类实例化** | 当前作用域已知的类名，直接创建对象 | `User()` 创建 `User` 实例 |
-| 3 | **局部函数/闭包** | 方法内部定义的嵌套函数或 lambda | `function helper() {}` |
+| 3 | **局部函数/闭包** | 方法内部定义的嵌套函数或 lambda | `function Helper() {}` |
 | 4 | **方法表（隐式 this）** | 当前类或父类的方法（含递归调自身） | `Add(x)` 等价于 `this.Add(x)` |
 | 5 | **全局函数** | 模块级别定义的函数 | `topLevelFunc()` |
 | 6 | **上值/作用域链函数** | 外部函数作用域捕获的函数 | 外层函数中定义的函数 |
 | 7 | **未定义** | 以上均不匹配时引发运行时错误 | `nonexistent()` → error |
+
+> **注意：** 优先级 #2 意味着编译器在遇到 `Name()` 形式的调用时，会先检查 `Name` 是否为已知类名并生成 `Inst_NewObject`。如果同名存在函数/方法，编译器仍尝试 NewObject 路径并报错 `expected class slot for NewObject, got: function`——即类名优先级严格高于函数/方法，不会回退到函数调用。
 
 > **注意：** 非类函数的递归自调用（如 `fibonacci(n-1)`）在优先级上属于"全局函数"，编译器会为这类调用自动生成 `CallDirect` 快速路径优化，避免 `LoadGlobal` + `DoCall` 的 slot 间接开销。
 
@@ -2508,8 +2547,9 @@ function Wrapper() {
             # 优先级 1：内置函数 > 方法
             <: type(42)          # "int"（非 "method"）
 
-            # 优先级 2：类实例化 > 方法
-            # 假设有同名的 Nested 类，Nested() 创建对象而非调方法
+            # 优先级 2：类实例化 > 方法 > 局部函数
+            # 若有同名 Nested 类，Nested() 创建对象（编译器生成 NewObject），
+            # 即使存在同名方法/局部函数也走类实例化路径
 
             # 优先级 3：局部函数 > 方法
             function Helper() { return "local" }
@@ -3679,6 +3719,17 @@ arr = [0, 1, 2, 3, 4, 5]
 - 超出范围的索引会被自动截断（不报错）
 - `step` 为负数时反向遍历
 - `step` 不能为 0
+
+**`.slice()` 方法（函数式等价）：** 字符串、数组、字典还提供 `.slice(start[, end[, step]])` 方法，与下标语法功能等价但可链式调用：
+
+```al
+s = "hello world"
+<: s.slice(1, 4)      # "ell"（等价于 s[1:4]）
+<: s.slice(0, 0, -1)  # 错误：step 不能为 0
+arr = [0, 1, 2, 3, 4]
+<: arr.slice(1, 4)    # [1, 2, 3]
+<: arr.slice(0, 5, 2) # [0, 2, 4]
+```
 - 切片也支持表达式作为 `start`、`end`、`step`
 - 方法语法：`arr.slice(start, end, step)` / `str.slice(start, end, step)`
 
@@ -4290,7 +4341,7 @@ import module_b
 import module_test_a as mta
 
 <: mta.PI
-<: mta.add(2, 3)
+<: mta.Add(2, 3)
 ```
 
 **多导入别名：**
@@ -4328,7 +4379,7 @@ import module_name.symbol_name as alias
 ```al
 function UseImport() {
   import module_test_a
-  return module_test_a.add(1, 2)
+  return module_test_a.Add(1, 2)
 }
 
 result = UseImport()  # 3
@@ -4363,7 +4414,7 @@ function PublicApi() { return _helper() }  # 模块内部访问，允许
 
 # main.al
 import private_module
-<: private_module.publicApi()    # 允许：访问公共成员
+<: private_module.PublicApi()    # 允许：访问公共成员（注意 PascalCase）
 # private_module._secret         # 错误：不能访问私有成员 '_secret' of module 'private_module'
 # private_module._helper()       # 错误：不能访问私有成员 '_helper' of module 'private_module'
 # private_module.__internalId    # 错误：不能访问私有成员 '__internalId' of module 'private_module'
@@ -4402,17 +4453,21 @@ assert(shared.GetCounter() == 2)  # 通过
 ```al
 # defmod.al
 class Box {
-  function Init(value) {
-    this.value = value
-  }
+  value = 0           # 声明字段（默认值 0）
 }
 
 # main.al
 import defmod
 
-b = defmod.Box(42)
-<: b.value  # 42
+b = defmod.Box(42)    # 位置参数初始化 value=42
+<: b.value            # 42
+
+# 也支持命名参数初始化
+b2 = defmod.Box(value=99)
+<: b2.value           # 99
 ```
+
+**类初始化器规则：** 类的可初始化字段来自类体中声明的字段（带默认值的属性）。`Box(42)` 按位置将 42 赋给第一个声明的字段；`Box(value=99)` 按名字赋值。在类内部用 `function Init(...)` 定义的方法只是普通方法，不会作为构造器被自动调用。
 
 也支持导入类符号后直接使用：
 
@@ -4595,13 +4650,13 @@ import re
 
 # 基本匹配
 m = re.match("hello", "hello world")
-if m {
+if m != void {           # Match 对象不能直接作布尔判断，需与 void 比较
   <: m.group()      # "hello"
 }
 
 # 捕获组
 m2 = re.search("(\\w+)@(\\w+)", "user@example")
-if m2 {
+if m2 != void {
   <: m2.group(1)    # "user"
   <: m2.group(2)    # "example"
   <: m2.groups()    # ["user", "example"]
@@ -4986,7 +5041,7 @@ d = time.localTime(ts)
 str = time.strftime("%Y-%m-%d %H:%M:%S", ts)
 <: str                          # "2023-11-14 22:13:20"
 
-time.sleep(1)                   # 休眠 1 秒
+time.sleep(1000)                # 休眠 1000 毫秒 = 1 秒（int 参数单位为毫秒）
 ```
 
 #### 12.3.7 os 模块（操作系统）
@@ -5214,7 +5269,7 @@ function Outer() {
 }
 
 name = Outer()
-assert(name == "outer")
+assert(name == "Outer")          # codeName 为函数定义名 "Outer"（PascalCase）
 ```
 
 **setTrace 回调参数：**
@@ -5259,7 +5314,7 @@ function MyTrace(frame, event, arg) {
   return void
 }
 
-sys.setTrace(myTrace)
+sys.setTrace(MyTrace)           # 注意：函数名也是 PascalCase，与定义一致
 
 function Add(a, b) {
   return a + b
@@ -5839,6 +5894,8 @@ c1 = co Add(3, 4)
 result = c1.result     # 阻塞等待，result = 7
 
 # 多协程并发
+function Task1() { return 1 }
+function Task2() { return 2 }
 c1 = co Task1()
 c2 = co Task2()
 r1 = c1.result         # 等待 c1 完成（期间也会执行 c2）
@@ -5850,6 +5907,11 @@ r2 = c2.result         # c2 通常已完成，立即返回
 `.done` 返回布尔值，检查协程是否已执行完成。
 
 ```al
+function LongTask() {
+  i = 0
+  while i < 1000 { i = i + 1 }   # 占位长任务
+  return i
+}
 c = co LongTask()
 <: c.done     # false（大概率尚未完成）
 result = c.result
@@ -5906,7 +5968,7 @@ r2 = c2.result
 
 ### 13.4 嵌套协程
 
-协程内部可以创建新的协程：
+协程内部可以创建新的协程（嵌套 `co`）：`Outer` 本身作为协程启动，在其执行过程中再创建 `Inner` 协程。访问外层协程的 `.result` 时，调度器会先运行内层协程至完成。
 
 ```al
 function Inner(n) {
@@ -5914,11 +5976,12 @@ function Inner(n) {
 }
 
 function Outer(n) {
-  c = co Inner(n + 1)
-  return c.result + Inner(n)
+  c = co Inner(n + 1)        # 在协程内部创建新的协程
+  return c.result + Inner(n)  # 阻塞等待内层协程，再调用普通函数 Inner
 }
 
-result = Outer(10)  # 先执行 Inner(11)，再执行 Inner(10)，结果为 42
+c = co Outer(10)             # 外层 Outer 也作为协程启动（嵌套的关键）
+result = c.result            # 42（Inner(11)=22 + Inner(10)=20）
 ```
 
 ### 13.5 闭包与共享状态
@@ -5931,20 +5994,34 @@ function MakeTask(factor) {
   function Multiply(x) {
     return x * factor
   }
-  return multiply
+  return Multiply
 }
 
 f = MakeTask(10)
 c = co f(5)
 <: c.result  # 50
+```
 
-# 共享模块级变量
+**注意：** 返回函数引用时必须与定义名一致（PascalCase），写成 `return multiply`（小写）会触发 "not defined symbol" 编译错误。
+
+```al
+# 共享模块级变量（仅读取安全）
 counter = 0
+
+function ReadCounter(n) {
+  i = 0
+  total = 0
+  while i < n {
+    total = total + counter   # 读取模块级变量
+    i = i + 1
+  }
+  return total
+}
 
 function Increment(n) {
   i = 0
   while i < n {
-    counter = counter + 1
+    counter = counter + 1     # 写共享变量
     i = i + 1
   }
 }
@@ -5953,8 +6030,16 @@ c1 = co Increment(100)
 c2 = co Increment(200)
 c1.result
 c2.result
-<: counter  # 300
+<: counter  # 300（顺序执行时）；并发时可能小于 300，见下方说明
 ```
+
+**⚠️ 共享变量并发写入的注意点：**
+
+`counter = counter + 1` 是"读-改-写"复合操作，并非原子。协程调度以 100 条指令为时间片，时间片可能在 `load counter` 与 `store counter` 之间切换，导致增量丢失。因此多个协程并发执行上述 `Increment` 时，最终 `counter` 可能 **小于** 300（实测约 266，非确定值）。如需精确累加，应：
+
+- 在单协程中顺序累加；或
+- 用一个协程作为聚合器，其他协程通过 channel/共享队列发送增量；或
+- 在循环内 `yield` 让出，使两个协程严格交替执行（仍非原子，但便于推理）
 
 ### 13.6 异常传播
 
@@ -6720,6 +6805,9 @@ x : void = 5         # OK（void 注解无约束）
 | `int(x)` | `(any) -> int` | 转换为整数（float→截断，字符串→解析，bool→0/1） |
 | `float(x)` | `(any) -> float` | 转换为浮点数（int→转换，字符串→解析，bool→0.0/1.0） |
 | `str(x)` | `(any) -> str` | 转换为字符串（使用内置 ToString()） |
+| `void()` | `() -> void` | 返回 void 值（无值标记，可用于显式赋空） |
+| `fstr(...)` | `(any...) -> str` | 字符串构造函数，将所有参数的字符串表示拼接为单一字符串（参数级拼接，不做 `{...}` 插值；插值请用 `%"..."` 字面量，见 §2.4） |
+| `tensor(arr)` | `(list) -> tensor` | 从数组创建张量（用于 graph 计算图，见 §18.8） |
 
 **其他内置函数：**
 
@@ -6747,6 +6835,8 @@ x : void = 5         # OK（void 注解无约束）
 | `type(x)` | `(any) -> TypeDesc` | 获取类型描述符，`.name` 返回类型名字符串 |
 
 **注意：** `len(x)` 函数与 `.len` 属性功能相同。字符串、数组、字典、集合同时支持 `len(x)` 函数形式和 `x.len` 属性形式（`arr.len`、`str.len`、`d.len`、`s.len`）。
+
+**snake_case 拒绝：** 所有内置方法名为 camelCase（如 `.toString()`、`.startsWith()`、`.rFind()`）。VM 在分发方法时**显式拒绝** snake_case 写法，并给出指引错误。例如 `arr.to_string()` 报错 `'to_string' is incorrect, use 'toString'`；`str.startswith("x")` 报错 `'startswith' is incorrect, use 'startsWith'`；`s.to_list()` 报错 `'to_list' is incorrect, use 'toList'`。新增内置方法时必须同时加入对应的 snake_case 拒绝检查。
 
 **集合构造函数：**
 
@@ -7461,22 +7551,30 @@ ALang 程序的执行流程为经典的 **词法分析 → 语法分析 → 字�
 | Lexer | `.al` 源文件或代码字符串 | Token 流（含缩进级别跟踪，自动插入 `}` 闭合块） | 词法分析、关键字/运算符/字面量识别、缩进块闭合 |
 | Parser | Token 流 | AST（抽象语法树） | 递归下降解析、表达式/语句/函数/类/图节点构建 |
 | Compiler | AST | `Code` 对象数组 + `InstCall` 指令序列 | Visitor 模式遍历 AST、符号池/常量池构建、字节码生成 |
-| Pass Manager | `Code` 对象 | 优化后的 `Code` 对象 | 9 个编译后优化 Pass（指令融合、常量折叠等） |
+| Pass Manager | `Code` 对象 | 优化后的 `Code` 对象 | 15 个编译后优化 Pass（指令融合、类型特化等，见下表） |
 | VM | `Code` 对象数组 | 程序执行结果 | 堆栈式字节码解释执行、GC、异常处理、协程调度 |
 
-**编译后优化 Pass（9 个）：**
+**编译后优化 Pass（15 个，按执行顺序）：**
 
-| Pass | 优化模式 | 融合指令 | 效果 |
-|------|----------|----------|------|
-| IncLocalFusion | 4 → 1 | `IncLocalInt`/`IncLocalFloat`/`IncLocal` | `LoadLocal+LoadConst+BinaryAdd+StoreLocal` → 单条增量指令 |
-| BinaryConstFusion | 2 → 1 | `BinaryAddConst`/`BinarySubConst`/等 | `LoadConst+BinaryOp` → 常量二元运算 |
-| CompareJumpFusion | 4 → 1 或 2 → 1 | `CompareLocalConstJumpFalse`/等 | 比较与跳转融合，跳过中间 bool Slot |
-| ReturnFusion | 2 → 1 | `LoadLocalReturn`/`BinaryAddReturn` | 返回值加载与返回指令融合 |
-| ArithLocalFusion | 4 → 1 | `ArithAddLocal`/等 | 两个局部变量算术运算 + 存回局部变量 |
-| ArithAugLocalFusion | 4 → 1 | `DecLocalInt`/`MulLocalInt`/等 | 局部变量与常量增强赋值 |
-| CompareLocalLocalFusion | 4 → 1 | `CompareLocalLocalJumpFalse` | 两个局部变量比较 + 条件跳转 |
-| TailCallOptimization | 2 → 1 | `TailCallSelf` | 自递归尾调用 → 复用当前帧 |
-| StoreLocalFast | 1 → 1 | `StoreLocalFast` | 函数内 StoreLocal → 跳过模块对象检查 |
+| # | Pass | 优化模式 | 融合/特化指令 | 效果 |
+|---|------|----------|----------|------|
+| 1 | IncLocalFusion | 4 → 1 | `IncLocalInt`/`IncLocalFloat`/`IncLocal` | `LoadLocal+LoadConst+BinaryAdd+StoreLocal` → 单条增量指令 |
+| 2 | ArithAugLocalFusion | 4 → 1 | `DecLocalInt`/`MulLocalInt`/`DivLocalInt` | 局部变量与常量增强赋值（`-=`/`*=`/`/=`） |
+| 3 | CompareLocalLocalFusion | 4 → 1 | `CompareLocalLocalJumpFalse` | 两个局部变量比较 + 条件跳转 |
+| 4 | CompareJumpFusion | 4 → 1 或 2 → 1 | `CompareJumpTrue`/`False`/`CompareLocalConstJumpFalse` | 比较与跳转融合，跳过中间 bool Slot |
+| 5 | BinaryConstFusion | 2 → 1 | `BinaryAddConst`/`BinarySubConst`/等 | `LoadConst+BinaryOp` → 常量二元运算 |
+| 6 | ReturnFusion | 2 → 1 | `LoadLocalReturn`/`BinaryAddReturn` | 返回值加载与返回指令融合 |
+| 7 | ArithLocalFusion | 4 → 1 | `ArithAddLocal`/`ArithSubLocal`/等 | 两个局部变量算术运算 + 存回局部变量 |
+| 8 | TailCallOptimization | 2 → 1 | `TailCallSelf` | 自递归尾调用 → 复用当前帧 |
+| 9 | StoreLocalFast | 1 → 1 | `StoreLocalFast` | 函数内 StoreLocal → 跳过模块对象检查 |
+| 10 | AttrImmFusion | 1 → 1 | `LoadAttrImm`/`StoreAttrImm` | `LoadAttr`/`StoreAttr` → 内联 flat attr index |
+| 11 | TypeSpecializeBinary | 1 → 1 | `BinaryAddInt`/`BinarySubInt`/`BinaryMulInt`/`BinaryModInt` | 类型栈跟踪，将通用二元运算特化为 int 版本 |
+| 12 | CallMethodImmFusion | 回溯融合 | `LoadLocalCallMethodImm` | `LoadLocal+[args]+CallMethodImm` → 单条融合指令 |
+| 13 | LoadLocalAttrImmFusion | 2 → 1 | `LoadLocalAttrImm` | `LoadLocal+LoadAttrImm` → 单条融合指令 |
+| 14 | LoadLocalStoreAttrImmFusion | 回溯融合 | `LoadLocalStoreAttrImm` | `LoadLocal+[value]+StoreAttrImm` → 单条融合指令 |
+| 15 | LoadAttrReturnFusion | 2 → 1 | `LoadAttrReturn` | `LoadAttrImm+ReturnVal` → 单条融合指令 |
+
+Pass 顺序由 `Compiler::BuildDefaultPassPipeline`（`compiler.cc:150-187`）固定，长匹配 Pass 必须先于可能消耗相同指令的短匹配 Pass（如 `ArithAugLocalFusion` 必须在 `BinaryConstFusion` 之前）。若任一 Pass 报告 `changed=true`，所有分析结果失效并重跑。
 
 ### 22.2 执行模型
 
@@ -7496,7 +7594,7 @@ ALang 使用 **堆栈式字节码解释器**（Stack-based Bytecode Interpreter�
 
 ```c
 struct InstCall {
-  Inst inst;         // 指令类型枚举（79 基础 + 24 优化 = 103 种）
+  Inst inst;         // 指令类型枚举（63 基础 + 38 优化 = 101 种）
   ssize_t offset;    // 操作数：常量池索引、跳转目标、位打包多字段等
   ssize_t lineno;    // 源代码行号
   int colStart;      // 列起始（-1 = 未知）
@@ -7577,6 +7675,33 @@ $$-2^{47} \leq n \leq 2^{47}-1 \quad (\approx -1.4 \times 10^{14} \text{ ~ } 1.4
 - **GC 引用计数**：Slot 的拷贝构造/析构函数自动调用 `GcRef`/`GcUnref` 管理 GC 对象的引用计数
 - **公共 API**：外部 C API 使用 16 字节的 `LangSlot`（显式标签+联合体），与内部 8 字节 `Slot` 通过 `ConvertVmSlotToAlangSlot`/`ConvertAlangSlotToVmSlot` 双向转换
 
+**SlotType 枚举**（`vm.h:69-110`）：
+
+| SlotType | `.name` 字符串 | 用途 |
+|---------|----------------|------|
+| `SlotInvalid` | `"invalid"` | 哨兵：未初始化或无效值 |
+| `SlotFunction` | `"function"` | 用户定义函数（Code 引用） |
+| `SlotGraph` | `"graph"` | 图定义（tensor 计算图） |
+| `SlotClass` | `"class"` | 类对象（可实例化的 Code） |
+| `SlotModule` | `"module"` | 已导入模块的命名空间对象 |
+| `SlotObject` | `"object"` | 对象实例（含可选 arrayData/dictData/setData） |
+| `SlotBool` | `"bool"` | 布尔值 |
+| `SlotInt` | `"int"` | 48 位有符号整数 |
+| `SlotFloat` | `"float"` | IEEE 754 双精度浮点 |
+| `SlotString` | `"str"` | GC 管理字符串（GcString 指针） |
+| `SlotPtr` | `"ptr"` | 原始 `void*` 指针（无 GC） |
+| `SlotTensor` | `"tensor"` | 张量（计算图运行时） |
+| `SlotVoid` | `"void"` | 无值标记 |
+| `SlotOps` | `"ops"` | tensor 运算符模块（`ops.matmul` 等） |
+| `SlotIntrinsic` | `"intrinsic"` | 内置函数引用 |
+| `SlotTypeType` | `"type"` | `type()` 返回的类型描述符 |
+| `SlotCoro` | `"coro"` | 协程句柄（`co Func()` 的返回值） |
+| `SlotNativeFunc` | `"native_func"` | 原生模块中的 C 函数 |
+| `SlotException` | `"exception"` | 异常信息（捕获时的元数据） |
+| `SlotNativeClass` | `"native_class"` | 原生类（如 `Exception`） |
+
+`type(x)` 内置函数返回 `SlotTypeType` 类型值，其 `.name` 属性即为上表第三列字符串。`SlotObject` 在 `type()` 中会按 `arrayData`/`dictData`/`setData`/`classCodeIndex` 字段进一步区分返回 `"list"`/`"set"`/`"dict"`/`"class"`/`"module"`。
+
 ### 22.4 堆栈帧（Frame）
 
 每个函数调用对应一个 Frame，存储操作数栈、局部变量和执行状态：
@@ -7629,227 +7754,320 @@ ALang 使用 **混合引用计数 + 标记-清除** GC 策略：
 
 ### 22.6 即时编译（JIT）
 
-ALang 在字节码解释器之上增加了 **Trace-based JIT（基于执行路径的即时编译）**，以提升计算密集型代码的运行性能。
+ALang 在字节码解释器之上实现了 **Trace-based JIT（基于执行路径的即时编译）**，采用类似 LuaJIT/PyPy 的 **trace 录制 + 类型特化 + guard 守卫** 模型，运行时将热点循环编译为原生机器码。JIT 代码位于 `lang/c/jit/`，支持 x86-64 与 ARM64 两种 CPU 架构。
 
-#### 22.6.1 JIT 架构概述
+#### 22.6.1 架构概述
 
-JIT 的核心思路：**运行时收集类型信息，将热点循环编译为原生机器码**。
-
-与解释执行相比，JIT 编译的代码消除了以下开销：
+JIT 的核心思路：**运行时收集类型信息，将热点循环编译为原生机器码**。与解释执行相比，JIT 编译的代码消除了以下开销：
 - 每条指令的类型标签检查和类型分发
-- 32 字节 Slot 的 push/pop 操作（JIT 中值直接映射到 CPU 寄存器）
+- Slot 的 push/pop 操作（JIT 中值直接保存在 CPU 寄存器）
 - `GcRef`/`GcUnref` 引用计数操作（JIT 作用域内的局部变量无需 refcount）
 - 指令分派循环本身（computed goto / switch/case）
 
-JIT 采用类似 LuaJIT 的 **trace 录制 + 类型特化 + guard 守卫** 模型：
+**JIT 源码组成**（位于 `lang/c/jit/`）：
+
+| 文件 | 角色 |
+|------|------|
+| `arch.h` | 编译期 CPU 架构检测，定义 `JIT_ARCH_X86_64` / `JIT_ARCH_ARM64` / `JIT_ARCH_NONE` |
+| `ir.h` / `ir.cc` | JIT IR 定义：`IrOpcode` 枚举、`IrNode`/`IrRef`/`SideExit`/`Trace` 结构 |
+| `trace_recorder.h` / `.cc` | `TraceRecorder` 类，将 VM 指令录制为 SSA-form IR（约 2100 行） |
+| `trace_compiler_arch.h` / `.cc` | 架构分发：根据 `JIT_ARCH_*` 选择 x86 或 ARM64 后端 |
+| `trace_compiler.h` / `.cc` | x86-64 后端代码生成器（约 1500 行） |
+| `trace_compiler_arm64.h` / `.cc` | ARM64 后端代码生成器（约 1150 行） |
+| `x86_emitter.h` / `.cc` | x86-64 原始字节 emitter（无外部汇编器依赖） |
+| `arm64_emitter.h` / `.cc` | ARM64 32-bit 指令 word emitter |
+| `jit_runtime.h` / `.cc` | 运行时辅助函数：side exit handler、attr/subscript/method/new-object helpers |
+
+**录制 → 编译 → 执行流水线：**
 
 ```
 VM 正常解释执行字节码
-  → Jump 回跳计数超过阈值（热点检测）
+  → Jump 回跳计数超过阈值 kHotThreshold = 1000（热点检测）
+  → IsJitTraceableLoop() 预扫描循环体（不支持的指令直接标记 untraceable）
   → 开启 trace 录制模式
   → 执行每条字节码指令时，同步翻译为 SSA IR 节点
   → IR 中嵌入 guard（运行时类型守卫条件）
-  → trace 结束（回到循环头）
-  → SSA IR → x86-64 机器码编译
-  → 安装到 Jump 指令入口
-  → 下次执行该循环时直接跳入 JIT 代码
-  → guard 失败时退出 trace，回到 VM 解释器
+  → trace 结束（回到循环头）→ Finish()
+  → CompileTrace() 架构分发：x86_64 用 TraceCompiler，ARM64 用 TraceCompilerArm64
+  → 后端：last-use 分析 → EmitPrologue（保存被调用者保存寄存器 + 类型守卫）→ 逐 IR 节点 emit → EmitSideExitStubs → PatchGuardJumps → PatchLoopBackJump → mmap RWX 内存页 + 拷贝机器码
+  → 安装到 jitTraceCache_，键为 (codeIndex << 32) | loopPc
+  → 下次执行该循环时 InstJump 直接跳入 JIT native 入口
+  → guard 失败时 JitSideExitHandler → 回到 VM 解释器
 ```
 
-**SSA IR 设计：**
+**JIT 入口位置**：VM 在两处触发 JIT：`InstJump` 处理（非内联路径）和 `do_hot_Jump:` 标签（热指令快速路径），两者均检测回跳、查询 trace cache 并直接调用 `trace->nativeCode + nativeEntryOffset`。
 
-JIT 使用 **静态单赋值（SSA）** 中间表示，每个操作产生一个 SSA 值，guard 是副作用节点：
+#### 22.6.2 平台与架构支持
+
+JIT 支持两种 CPU 架构（其他架构自动回退为纯解释执行）：
+
+| 架构 | 宏定义 | 后端文件 | 寄存器池 | 状态 |
+|------|--------|----------|----------|------|
+| x86-64 | `JIT_ARCH_X86_64`（`__x86_64__` 或 `_M_X64`） | `trace_compiler.cc` | 11 GP (Win) / 13 GP (Linux) + 16 XMM | 完整支持 |
+| ARM64 | `JIT_ARCH_ARM64`（`__aarch64__` 或 `_M_ARM64`） | `trace_compiler_arm64.cc` | 25 GP + 16 D | 完整支持 |
+| 其他 | `JIT_ARCH_NONE` | — | — | `CompileTrace` 返回 nullptr，回退解释器 |
+
+**OS 专属的内存可执行页处理**：
+
+| OS | 机制 | 代码位置 |
+|----|------|----------|
+| Windows | `VirtualAlloc(... PAGE_EXECUTE_READWRITE)` + `FlushInstructionCache` | `trace_compiler.cc:252-257` |
+| macOS（Apple Silicon） | `mmap(MAP_PRIVATE|MAP_ANON|MAP_JIT)` + `pthread_jit_write_protect_np(0/1)` 切换 W/X | `trace_compiler.cc:258-268`、`trace_compiler_arm64.cc:324-334` |
+| Linux 及其他 Unix | `mmap(PROT_READ|PROT_WRITE|PROT_EXEC, MAP_PRIVATE|MAP_ANONYMOUS)` | `trace_compiler.cc:270-274` |
+
+**ABI 差异处理**：
+- **Windows x64 ABI**：预留 32 字节 shadow space（`sub rsp, 0x28` / `0x38`），从 GP 池排除 RSI/RDI（被调用者保存），在 prologue 保存 XMM8-XMM15
+- **SysV ABI（Linux/macOS x86-64）**：使用 RDI/RSI/RDX/RCX/R8/R9 传参，栈对齐到 16 字节
+- **ARM64 AAPCS64**：使用 X0-X7 传参，X19-X28 + LR + D8-D15 为被调用者保存（`EmitPrologue` 保存）
+
+#### 22.6.3 可追踪的指令
+
+Trace recorder 在 `RecordInstruction` 中识别以下 VM 指令并翻译为 IR。其他指令（包括 `try`/`catch`/`throw`/`finally`）会触发 `Abort()`，循环被加入 `untraceable_` 集合不再重试。
+
+**常量与局部变量：**
+- `Inst_LoadConst`（仅 int/float；string 等会 abort）
+- `Inst_LoadLocal`（仅 int/float/object）
+- `Inst_StoreLocal`、`Inst_StoreLocalFast`、`Inst_PopTop`
+
+**二元算术（int/float 类型特化）：**
+- `Inst_BinaryAdd` / `Inst_BinaryAddInt`
+- `Inst_BinarySub` / `Inst_BinarySubInt`
+- `Inst_BinaryMul` / `Inst_BinaryMulInt`
+- `Inst_BinaryDiv`、`Inst_BinaryMod` / `Inst_BinaryModInt`
+- 与常量组合的版本：`Inst_BinaryAddConst`、`Inst_BinarySubConst`、`Inst_BinaryMulConst` / `*Int`、`Inst_BinaryDivConst` / `*Int`
+
+**融合算术（单条 VM 指令 = local+local+op+store）：**
+- `Inst_ArithAddLocal` / `ArithSubLocal` / `ArithMulLocal` / `ArithDivLocal`
+- `Inst_IncLocal` / `IncLocalInt` / `IncLocalFloat` / `DecLocalInt` / `MulLocalInt` / `DivLocalInt`
+
+**比较与控制流：**
+- `Inst_CompareJumpFalse`、`Inst_CompareLocalConstJumpFalse`、`Inst_CompareLocalLocalJumpFalse`（编译为 guard）
+- `Inst_Jump`（仅当目标为循环头时finalize trace；其他跳转 abort）
+
+**下标与属性访问：**
+- `Inst_LoadSubscript`（仅 int/float 元素）
+- `Inst_LoadAttr` / `Inst_LoadAttrImm`（仅 int/float 属性）
+- `Inst_StoreAttr` / `Inst_StoreAttrImm`
+- `Inst_LoadLocalAttrImm`（融合 local-load + attr-load）
+- `Inst_LoadLocalStoreAttrImm`（融合 local-load + attr-store）
+- `Inst_LoadAttrReturn`（融合 attr-load + return）
+
+**OOP / 全局 / 分配：**
+- `Inst_LoadGlobal`
+- `Inst_NewObject`（仅常量初始化参数；变量参数会 abort）
+- `Inst_CallMethodImm`、`Inst_LoadLocalCallMethodImm`（先尝试方法内联，失败回退 `IR_CALL_METHOD_RUNTIME`）
+
+**会 abort 的指令**：`Inst_ReturnVal`（在非内联方法外）、`Inst_LoadLocalReturn`（录制 load 后 abort）、所有 `try`/`catch`/`throw`/`finally` 指令、字符串值操作、函数直接调用 `Inst_DoCall` / `Inst_CallIntrin` 等。
+
+#### 22.6.4 IR 设计与类型特化
+
+JIT 使用 **静态单赋值（SSA）** 中间表示，每个操作产生一个 SSA 值，guard 是副作用节点。**类型特化**意味着 int 和 float 运算使用不同的 IR opcode（`IR_ADD_INT` vs `IR_ADD_FLOAT`），录制时在 `IR_GUARD_TYPE` 中嵌入期望类型，运行时若类型不符则 side exit。
+
+**完整的 IrOpcode 枚举**（`ir.h:17-87`）：
 
 ```c
-enum IrType { IR_INT, IR_FLOAT, IR_PTR, IR_VOID };
-enum IrOp {
-  IR_LOAD_CONST,    // 加载常量值
-  IR_LOAD_LOCAL,    // 加载局部变量（带类型 guard）
-  IR_STORE_LOCAL,   // 存储局部变量
-  IR_ADD,           // 加法（类型特化：int+int, float+float）
-  IR_SUB, IR_MUL, IR_DIV, IR_MOD,
-  IR_NEG,           // 取负
-  IR_CMP_LT, IR_CMP_LE, IR_CMP_EQ, IR_CMP_NE, IR_CMP_GT, IR_CMP_GE,
-  IR_GUARD_TYPE,    // 类型守卫：值必须为指定类型
-  IR_GUARD_CMP,     // 比较守卫：条件必须成立
-  IR_GUARD_NO_OVERFLOW,  // 整数溢出守卫
-  IR_JUMP,          // 无条件跳转
-  IR_CALL_RUNTIME,  // 调用运行时辅助函数
-  IR_SIDE_EXIT,     // guard 失败退出点
-};
+IR_NOP
+// 常量加载（类型特化）
+IR_LOAD_CONST_INT, IR_LOAD_CONST_FLOAT
+// 局部变量
+IR_LOAD_LOCAL, IR_STORE_LOCAL
+// 整数算术
+IR_ADD_INT, IR_SUB_INT, IR_MUL_INT, IR_DIV_INT, IR_MOD_INT
+// 浮点算术
+IR_ADD_FLOAT, IR_SUB_FLOAT, IR_MUL_FLOAT, IR_DIV_FLOAT, IR_MOD_FLOAT
+// 类型转换
+IR_INT_TO_FLOAT, IR_FLOAT_TO_INT
+// 一元负号
+IR_NEG_INT, IR_NEG_FLOAT
+// 比较守卫（int 与 float 分离）
+IR_CMP_LT_INT, IR_CMP_LE_INT, IR_CMP_EQ_INT, IR_CMP_NE_INT, IR_CMP_GT_INT, IR_CMP_GE_INT
+IR_CMP_LT_FLOAT, IR_CMP_LE_FLOAT, IR_CMP_EQ_FLOAT, IR_CMP_NE_FLOAT, IR_CMP_GT_FLOAT, IR_CMP_GE_FLOAT
+// 守卫
+IR_GUARD_TYPE,            // 类型守卫
+IR_GUARD_CMP,             // 比较守卫
+IR_GUARD_NO_OVERFLOW,     // 整数溢出守卫
+// 控制流
+IR_JUMP,                  // 回跳到循环头
+IR_SIDE_EXIT,             // guard 失败退出点
+// 运行时辅助调用
+IR_CALL_RUNTIME,          // 调用 jit_runtime.cc 中的辅助函数
+IR_LOAD_SUBSCRIPT_INT, IR_LOAD_SUBSCRIPT_FLOAT,  // 数组下标读（运行时 helper）
+IR_LOAD_ATTR, IR_STORE_ATTR,                       // 对象属性读写（直接偏移）
+IR_CALL_METHOD_RUNTIME,   // 方法调用运行时回退
+IR_LOAD_GLOBAL,           // 全局变量加载（运行时 helper）
+IR_NEW_OBJECT,            // 对象实例化（运行时 helper，复用类初始化缓存）
+IR_OPCODE_END
 ```
+
+**JitSlotType**（`ir.h:89-96`）：`JitSlotInvalid`、`JitSlotBool`、`JitSlotInt`、`JitSlotFloat`、`JitSlotString`、`JitSlotObject`。实际录制只接受 `JitSlotInt`、`JitSlotFloat`、`JitSlotObject` 三种值类型操作；string/bool 录制时会 abort。
 
 **Trace 录制与类型特化示例：**
 
 对以下 ALang 循环：
-```
+```al
 while i < n {
     sum = sum + i * 2 - 1
     i = i + 1
 }
 ```
 
-当 VM 执行到循环体且观察到 `i`、`n`、`sum` 均为 `SlotInt` 时，trace recorder 生成如下 IR：
+当 VM 观察到 `i`、`n`、`sum` 均为 `SlotInt` 时，trace recorder 生成如下 IR（已类型特化为 int）：
 
 ```
 ; guard: i is int, n is int, sum is int
-v0 = IR_LOAD_LOCAL(2, IR_INT)     ; i (guard: type == SlotInt)
-v1 = IR_LOAD_LOCAL(0, IR_INT)     ; n (guard: type == SlotInt)
-v2 = IR_GUARD_CMP(v0, v1, LT)     ; guard: i < n, 否则 side exit
-v3 = IR_LOAD_LOCAL(1, IR_INT)     ; sum (guard: type == SlotInt)
-v4 = IR_MUL(v0, const_2)          ; i * 2
-v5 = IR_ADD(v3, v4)               ; sum + i*2
-v6 = IR_SUB(v5, const_1)          ; sum + i*2 - 1
-v7 = IR_STORE_LOCAL(1, v6)        ; sum = result
-v8 = IR_ADD(v0, const_1)          ; i + 1
-v9 = IR_STORE_LOCAL(2, v8)        ; i = i + 1
-IR_JUMP(loop_start)               ; 回到循环头
+v0 = IR_LOAD_LOCAL(2)              ; i (含 IR_GUARD_TYPE: type == SlotInt)
+v1 = IR_LOAD_LOCAL(0)              ; n (含 IR_GUARD_TYPE)
+v2 = IR_GUARD_CMP(v0, v1, LT)      ; guard: i < n, 否则 side exit
+v3 = IR_LOAD_LOCAL(1)              ; sum (含 IR_GUARD_TYPE)
+v4 = IR_LOAD_CONST_INT(2)
+v5 = IR_MUL_INT(v0, v4)            ; i * 2
+v6 = IR_ADD_INT(v3, v5)            ; sum + i*2
+v7 = IR_LOAD_CONST_INT(1)
+v8 = IR_SUB_INT(v6, v7)           ; sum + i*2 - 1
+v9 = IR_STORE_LOCAL(1, v8)         ; sum = result
+v10 = IR_LOAD_CONST_INT(1)
+v11 = IR_ADD_INT(v0, v10)          ; i + 1
+v12 = IR_STORE_LOCAL(2, v11)       ; i = i + 1
+IR_JUMP(loop_start)                ; 回到循环头
 ```
 
-编译为 x86-64 机器码后，`v0`~`v9` 直接映射到 CPU 寄存器（如 RAX、RBX 等），guard 生成紧凑的比较+跳转指令，side exit 跳回 VM 解释器恢复执行。
+编译为机器码后，`v0`~`v12` 直接映射到 CPU 寄存器，guard 生成紧凑的比较+条件跳转指令，side exit 跳到末尾的 exit stub 调用 `JitSideExitHandler`。
 
-#### 22.6.2 阶段1：整数/浮点算术循环 JIT
+#### 22.6.5 已实现的优化
 
-**目标：** 将 `while`/`for` 循环中的纯整数和浮点算术运算 JIT 编译为原生机器码，使基准性能达到 C `-O0` 级别的 80%。
+**方法内联（commit 7c4ec0b3, f2e338d1）：**
 
-**覆盖范围：**
+`TryInlineMethod()`（`trace_recorder.cc:347-731`）将方法体 ≤ 15 条指令的方法内联展开到 trace 中，避免方法分发开销。被内联的方法只能包含以下指令：`LoadLocal`、`LoadConst`、`LoadAttr`/`*Imm`、`LoadLocalAttrImm`、`StoreAttr`/`*Imm`、`LoadLocalStoreAttrImm`、`ReturnVal`、`LoadAttrReturn`、`BinaryAdd/Sub/Mul/Div` 及其 Const/Int 变体。
 
-| 特性 | 阶段1 支持 |
-|------|-----------|
-| 整数算术（`+`, `-`, `*`, `/`, `%`） | ✅ 特化为 64-bit `add`/`sub`/`imul`/`idiv` 指令 |
-| 浮点算术 | ✅ 特化为 XMM 寄存器 `addsd`/`subsd`/`mulsd`/`divsd` 指令 |
-| 比较 + 条件跳转 | ✅ 融合为 `cmp` + `jl`/`jle`/`je` 等 + guard |
-| 局部变量 Load/Store | ✅ 直接映射到寄存器或栈槽，跳过 Slot 32 字节开销 |
-| 常量加载 | ✅ 立即数或 XMM 常量 |
-| 整数溢出处理 | ✅ overflow guard → 退出 trace 回到 VM |
-| 字符串操作 | ❌ 回退 VM |
-| 对象/类操作 | ❌ 回退 VM |
-| 函数调用 | ❌ 回退 VM（循环内的 CallDirect 仍走解释器） |
-| 闭包/upvalue | ❌ 回退 VM |
-| 异常 try/catch | ❌ 回退 VM |
+内联时将 callee 的 local 0 映射到 `self`，local 1..n 映射到参数；状态在尝试前保存，失败时回滚。内联成功后通过 `inlineSkipDepth_` 跳过实际的 `CallMethodImm` 指令。
 
-**热点检测机制：**
+**类初始化变量缓存（commit e50e19e1, 7bbb9dbb）：**
 
-- VM 在每条 `Jump` 指令（向后跳转，即循环回跳）处递增对应 `(codeIndex, pc)` 的计数器
-- 计数器超过阈值 `kHotThreshold = 1000` 时触发 trace 录制
-- 热点计数器使用扁平数组 `std::unordered_map<uint64_t, uint32_t>`，键为 `(codeIndex << 32) | pc`
+`JitNewObject`（`jit_runtime.cc`）调用 `vm->TryUseCachedClassInitVars(classCode)` 复用上一次类初始化后的变量快照，跳过重新执行类 init 字节码。`BuildClassInitVarsCache()`（`vm.cc:747-773`）：
+- 快照通过原始 `data_` 拷贝（避开 refcount churn）
+- 仅当所有方法槽位都引用 `cachedPlainMethodClosure`（无自由变量）时才缓存——有自由变量的方法每次实例化都要创建新闭包，不缓存，走慢路径
 
-**Side Exit（守卫退出）机制：**
+**自由变量无关方法闭包缓存（commit 4fb8cb50）：**
 
-- 每个 guard 编译为一段紧凑的 x86-64 比较指令
-- Guard 失败时跳转到 side exit 代码段
-- Side exit 代码段负责：恢复 VM Frame 状态（pc、ip_）、将 JIT 寄存器值写回 Frame.vars、跳回 VM dispatch 循环继续解释执行
-- Side exit 不影响程序正确性——仅影响性能（guard 失败意味着 JIT 特化假设不成立，需要回退）
+`InstDefineFunc` 检测无自由变量的方法，缓存其闭包对象。同一类多次实例化时复用同一闭包，避免反复分配。
 
-**JIT 代码存储：**
+**trace 录制中的指令融合：**
 
-- JIT 编译的机器码存储在 `mmap` 分配的可执行内存页中
-- 每个 trace 占用一块连续内存，末尾预留 side exit 代码空间
-- VM 维护 `JitTraceCache`：`(codeIndex, loopPc) → trace 入口地址` 的映射
+VM 编译器产生的融合指令在 trace 录制时进一步融合为单个 IR 节点：
+- `Inst_LoadAttrImm` / `Inst_LoadLocalAttrImm` → `IR_LOAD_ATTR`（带 flat attr index 常量）
+- `Inst_StoreAttrImm` / `Inst_LoadLocalStoreAttrImm` → `IR_STORE_ATTR`
+- `Inst_LoadAttrReturn` → 在 `TryInlineMethod` 中作为融合 attr-load + return 处理
+- `Inst_LoadLocalCallMethodImm` → 先尝试方法内联，失败回退 `IR_CALL_METHOD_RUNTIME`
+- `Inst_ArithAddLocal/Sub/Mul/Div` → local-load + arith + local-store 单节点（`RecordArithLocal()`）
 
-#### 22.6.3 阶段2：对象属性与方法分发内联
+**寄存器重用与 last-use 分析：**
 
-**目标：** 将类实例的属性读写和方法调用 JIT 内联展开，消除方法分发开销。
+- `lastUseGp_` / `lastUseXmm_` map 跟踪每个 ref 的最后使用节点
+- 节点编译完成后，若其操作数的 last use 为本节点，对应寄存器立即归还 `freeGpRegs_` / `freeXmmRegs_`
+- `AllocGpReg` / `AllocXmmReg` 优先从 free 池分配
 
-**覆盖范围扩展：**
+**微优化：**
 
-| 特性 | 阶段2 支持 |
-|------|-----------|
-| 对象属性读 `obj.attr` | ✅ 内联展开为直接内存偏移访问 + guard（classCodeIndex == expected） |
-| 对象属性写 `obj.attr = val` | ✅ 内联展开为直接内存写入 |
-| 方法分发 `obj.method()` | ✅ 内联展开为直接函数调用 + guard（method 版本号 == expected） |
-| 字符串拼接 `str + x` | ✅ 调用运行时 helper，但跳过类型检查 |
-| 字符串方法 `.len()`, `.find()` 等 | ✅ 调用运行时 helper |
-| 数组方法 `.append()`, `.pop()` 等 | ✅ 调用运行时 helper |
-| 函数调用（小函数内联） | ✅ CallDirect 内联展开（函数体 < N 条指令） |
-| 函数调用（大函数） | ❌ 回退 VM |
-| dict/set 操作 | ❌ 回退 VM |
-| 闭包/upvalue | ❌ 回退 VM |
+- **SHR 48 type-tag trick**：NaN-boxed Slot 的高 16 位为类型 tag，单条 `shr reg, 48` + `cmp` 替代 AND/TEST/Jcc/OR 序列
+- **LoadConstInt mov imm32**：32-bit 常量用 5-byte `mov r32, imm32` 替代 10-byte `mov r64, imm64`
+- **LoadLocal/LoadSubscriptInt shift decode**：NaN-boxed int 通过 `shl reg, 16` + `sar reg, 16` 符号扩展解码
+- **StoreLocal INT shift trick**：`shl rax, 16` + `shr rax, 16` 规范化后 OR tag
+- **Trace cache 数据结构**：`Uint64FlatMap<jit::Trace*>` 与 `Uint64FlatSet`（替换 `unordered_map`/`unordered_set`）减少哈希查找开销
 
-**属性访问内联示例：**
+#### 22.6.6 Side Exit 与回退
+
+**guard 失败处理流程：**
 
 ```
-; ALang: this.count = this.count + 1
-; JIT IR:
-v0 = IR_LOAD_ATTR(this, "count", expected_offset=16, guard: classCodeIndex == 1)
-v1 = IR_ADD(v0, const_1)
-IR_STORE_ATTR(this, "count", v1, expected_offset=16, guard: classCodeIndex == 1)
+JIT native 代码执行
+  → guard (IR_GUARD_TYPE / IR_GUARD_CMP / IR_GUARD_NO_OVERFLOW) 失败
+  → 跳转到该 guard 对应的 side-exit stub
+  → stub 恢复被调用者保存寄存器，加载 (codeIndex, pc, exitId) 到参数寄存器
+  → 调用 JitSideExitHandler（C 函数，位于 jit_runtime.cc:29-35）
+  → JitSideExitHandler 调用 VM::HandleJitSideExit（vm.cc:7264-7277）
+  → HandleJitSideExit：
+      - frame_->pc = exit.pc        // 恢复解释器 PC 到 side exit 位置
+      - trace->isCompiled = false   // 失效该 trace
+      - jitTraceCache_.Erase(key)   // 从缓存移除
+      - hotCounters_.Erase(key)     // 清空热点计数（下次重新计数）
+  → 返回 VM dispatch 循环继续解释执行
 ```
 
-**方法分发内联示例：**
+**Trace 失效与重新录制：** guard 失败后 trace 被移除，循环会重新计数。再次达到 1000 次热点阈值时会重新触发 `IsJitTraceableLoop` 预扫描，若仍可追踪则重新录制——这次可能基于新的类型观察产生不同的特化代码。
 
-```
-; ALang: c.Inc()
-; JIT IR:
-v0 = IR_GUARD_CLASS(c, expected=Counter_classCodeIndex)  ; guard: c 是 Counter
-v1 = IR_LOAD_METHOD(c, "Inc", expected_methodCodeIndex=3)  ; guard: Inc 方法版本不变
-v2 = IR_INLINE_CALL(v1, args=[c])  ; 内联展开 Inc 函数体
-```
+**永久回退（untraceable 集合）：** 若录制过程中 `Abort()`（遇到不支持的指令、类型不匹配、`compare-jump` 走了 jump 分支等），循环键被加入 `untraceable_`（`Uint64FlatSet`），`IsJitTraceableLoop` 后续直接返回 false，**不再重试**。该循环永久留在解释器中执行。
 
-#### 22.6.4 阶段3：高级优化
+**FrameStack 容量保证：** 进入 JIT native 代码前，VM 确保 `frameStack_` 至少还有 16 个嵌套帧的容量——因为 JIT trace 可以通过 `IR_CALL_METHOD_RUNTIME` 回调解释器执行方法（`vm.cc:7226-7230`、`11088-11090`）。
 
-**目标：** 在阶段2基础上增加高级编译优化，逼近 C `-O2` 级别性能。
+#### 22.6.7 控制选项
 
-**覆盖范围扩展：**
+JIT 功能通过 CLI 选项控制（**无环境变量**），默认启用：
 
-| 特性 | 阶段3 支持 |
-|------|-----------|
-| Trace Stitching（路径拼接） | ✅ 多条 trace 拼接成更长的优化路径 |
-| 循环不变量外提 | ✅ 循环内不变表达式移到循环前 |
-| 强度削减 | ✅ `i*2` → `i<<1`，`i*constant` → 乘法分解为移位+加法 |
-| 逃逸分析 | ✅ 方法内创建的短生命周期对象栈上分配 |
-| 类型注解驱动优化 | ✅ `i : int` 注解消除 type guard |
-| 闭包/upvalue 优化 | ✅ 开放 upvalue 直接访问栈槽 |
-| dict/set 快速路径 | ✅ hash 查找内联 + guard |
-| 死代码消除 | ✅ 移除不可达 IR 节点 |
-| 常量折叠 | ✅ `2 + 3` → `5` |
+| 标志 | 作用 | 默认 |
+|------|------|------|
+| `-j` / `--jit` | 启用 JIT | 启用 |
+| `-j=disable` / `--jit=disable` / `-j=0` | 关闭 JIT，纯解释执行 | — |
+| `--jit-dump` | 将 JIT 编译的机器码（hex 字节）+ IR 输出到 stderr | 关闭 |
 
-**类型注解优化：**
+`lang/cli/options.cc:127-129, 300, 304` 解析这些标志到 `args.jitEnabled` / `args.jitDump`，`main.cc:534-535` 通过 `vm.SetJitEnabled()` / `vm.SetJitDump()` 应用到 VM。
 
-当变量有 `: int` 类型注解时，JIT 可以利用此信息消除 type guard：
-
-```
-; 无注解: i = i + 1
-v0 = IR_LOAD_LOCAL(2, IR_INT, guard: type == SlotInt)  ; 需要 guard
-v1 = IR_ADD(v0, const_1)
-
-; 有注解: i : int = ...; i = i + 1
-v0 = IR_LOAD_LOCAL_TYPED(2, IR_INT)  ; 无 guard（类型注解保证）
-v1 = IR_ADD(v0, const_1)
-```
-
-#### 22.6.5 JIT 控制选项
-
-JIT 功能通过 CLI 选项控制，默认启用：
-
-```
---jit=enable      # 启用 JIT（默认）
---jit=disable     # 关闭 JIT，纯解释执行
-```
+**VM 端状态**（`vm.h:2160-2177`）：
+- `jitEnabled_`（bool，默认 true）
+- `jitDump_`（bool，默认 false）
+- `hotCounters_`（`unordered_map<uint64_t, uint32_t>`，键为 `(codeIndex << 32) | pc`）
+- `kHotThreshold = 1000`（热点阈值，编译期常量）
+- `jitTraceCache_`（`Uint64FlatMap<jit::Trace*>`）
+- `untraceable_`（`Uint64FlatSet`，永不重试的循环集合）
+- `jitRecorder_`（`TraceRecorder*`，录制期非空）
+- `jitRecording_`（bool，录制期 true）
 
 **设计保证：**
 
-- **关闭 JIT 时行为与当前解释器完全一致**：VM 跳过所有热点计数、trace 录制和 JIT 代码缓存，执行路径与无 JIT 时相同
-- **关闭 JIT 时零额外开销**：VM dispatch 循环中 JIT 检查为单个 bool 分支（`if (jitEnabled_) {...}`），该分支始终为 true/false，CPU 分支预测器 100% 周期命中，无 pipeline stall
-- **JIT 代码失败不影响正确性**：guard 失败时自动回退到解释器继续执行，保证程序结果与纯解释执行一致
-- **可直接对比性能**：使用 `--jit=disable` 运行同一程序，比较 JIT 开启与关闭的性能差异
+- **关闭 JIT 时行为与纯解释器完全一致**：VM 跳过所有热点计数、trace 录制和 JIT 代码缓存
+- **关闭 JIT 时零额外开销**：dispatch 循环中 JIT 检查为单个 bool 分支，CPU 分支预测器稳定命中
+- **JIT 失败不影响正确性**：guard 失败时自动回退到解释器，程序结果与纯解释执行一致
+- **可直接对比性能**：使用 `-j=disable` 运行同一程序，对比 JIT 开启/关闭的性能差异
 
-**规划中的辅助选项（阶段2+）：**
+#### 22.6.8 限制
 
-```
---jit-threshold=N       # 热点触发阈值（默认 1000）
---jit-verbose           # 打印 JIT trace 录制/编译日志
---jit-max-traces=N      # 最大 trace 数量限制
-```
+JIT 当前不支持以下场景（循环中包含这些特性的会被加入 `untraceable_`，永久留在解释器）：
 
-#### 22.6.6 JIT 与解释器的协作模型
+**不支持的数据类型：**
+- **字符串**：录制时遇到 string-typed local/attr 直接 abort（`trace_recorder.cc:795-798` 等处）——无字符串拼接、切片、方法调用的 JIT
+- **布尔值作为操作数**：`JitSlotBool` 出现在类型映射中但 recorder 在 `LoadLocal` 中拒绝
+- **list/dict/set 容器操作**：仅支持 `Inst_LoadSubscript` 的 int/float 元素读取；不支持 `append`/`pop`/`insert`/`keys`/`values` 等
+- **tensor**：不支持
 
-JIT 编译的 trace 和解释器共享同一套 Frame/vars 数据结构。当 JIT 代码执行时：
+**不支持的控制流：**
+- **异常处理**：`try`/`catch`/`throw`/`finally` 指令不在 `traceableInsts` 集合中
+- **函数直接调用**：`Inst_DoCall`、`Inst_CallIntrin` 不可追踪（仅在 `inlineSkipDepth_` 控制下跳过内联方法中的此类指令）
+- **`Inst_ReturnVal`**：在非内联方法外 abort
+- **前向跳转**：只有回跳到循环头才 finalize trace，其他跳转 abort
 
-- **局部变量**：JIT 从 `Frame.vars[index]` 读取值（跳过 Slot type tag，直接访问 `value.int_`/`value.float_`），写回时同步更新 Slot type tag
-- **guard 失败恢复**：side exit 代码将 JIT 寄存器中所有活跃值写回 `Frame.vars`，恢复 `Frame.pc` 为正确的解释器位置，然后跳回 VM dispatch 循环
-- **GC 安全**：JIT 代码中创建的 GC 对象（字符串拼接结果等）通过 `IR_CALL_RUNTIME` 调用 VM 运行时函数分配，确保 GC 可追踪
-- **协程交互**：JIT trace 在检测到 `coroYieldRequested_` 标志时立即退出回到 VM（通过 side exit），确保协程调度不受影响
+**不支持的 OOP 场景：**
+- **多重继承属性重映射**：`RemapAttrFlatIdx` 返回值与原 flat index 不等时 abort（只支持类自身布局，不处理继承带来的属性重新映射）
+- **内联方法中的嵌套属性链**：`self.foo.bar` abort（attr check 针对错误对象）
+- **内联方法中非 self 对象的属性访问**：`obj.id != objRef.id` abort
+- **带自由变量的方法**：`BuildClassInitVarsCache` 拒绝非 `cachedPlainMethodClosure` 方法，走慢路径
+- **NewObject 的非常量参数**：`JitNewObject` 仅支持常量初始化参数；变量/表达式参数 abort
+
+**结构性限制：**
+- **最大 trace 长度**：1024 个 IR 节点（`kMaxTraceLength`）
+- **寄存器池容量**：x86_64 11 GP (Windows) / 13 GP (Linux) + 16 XMM；ARM64 25 GP + 16 D。耗尽时 `compileFailed_ = true`，返回 nullptr，回退解释器
+- **仅热点循环可追踪**：无直线代码/函数级 trace
+- **单态假设**：`IR_LOAD_ATTR` 不带 class guard，trace 仅对录制时观察到的类布局有效；混合类调用会产生错误结果（当前实现已知限制）
+- **协程**：JIT 不处理 `coroYieldRequested_`（hot path 中通过 side exit 退出）
+- **调试钩子**：trace 执行期间断点不会触发，直到 trace 退出
+
+#### 22.6.9 与解释器的协作模型
+
+JIT 编译的 trace 与解释器共享同一套 Frame/vars 数据结构。当 JIT 代码执行时：
+
+- **局部变量读写**：JIT 直接读写 `Frame.vars[index]`，跳过 Slot 的 32 字节开销——读时通过 `shr reg, 48` 解码 NaN-boxed tag 校验类型，写时通过 `shl/shr` 规范化后 OR tag
+- **guard 失败恢复**：side exit stub 不需要写回所有寄存器——`HandleJitSideExit` 直接以 `frame_->pc` 为出口 PC 恢复执行，vars 中保留最近一次写回的值即可
+- **GC 安全**：JIT 代码中创建 GC 对象（如 `IR_NEW_OBJECT`）通过 `IR_CALL_RUNTIME` 调用 VM 运行时函数（`JitNewObject` 等），确保 GC 可追踪
+- **协程交互**：JIT trace 在检测到 `coroYieldRequested_` 标志时通过 side exit 退出回到 VM，确保协程调度不受影响
+- **方法调用回退**：未内联的方法通过 `IR_CALL_METHOD_RUNTIME` 调用 `JitCallMethodRuntime`，该函数回调 VM 的方法分发逻辑，可在 JIT 代码中安全调用任意方法
 
 ### 22.7 模块与字节码缓存
 
@@ -7869,25 +8087,58 @@ ALang 支持三种模块加载方式：
 
 **原生模块 API（LangModuleApi）：**
 
-原生模块通过 C API 与 VM 交互，提供约 50 个函数指针：值创建（`MakeInt`/`MakeFloat`/`MakeString`/等）、容器操作（`ListAppend`/`DictPut`/`SetAdd`）、对象属性（`GetAttr`/`SetAttr`）、函数注册（`RegisterFunction`/`RegisterObjectMethod`）、协程集成（`CoroBlock`/`CoroUnblock`）、函数调用（`CallFunction`）、事件循环（`WatchFd`/`AddEventLoopTimer`）、GC 安全（`RetainObject`/`ReleaseObject`）、调试（`SetTraceHook`/`SetBreakPoint`）等。
+原生模块通过 C API 与 VM 交互，API 版本 `LANG_MODULE_API_VERSION = 1`（`lang/api/lang_module.h:287`）。模块入口为 `AL_API int LangModuleInit(LangModuleApi *api)`，在 `dlopen` 后由 VM 调用。完整 API 函数指针（约 50 个）按功能分组如下：
+
+| 分组 | 函数 | 用途 |
+|------|------|------|
+| **值创建** | `MakeInt` / `MakeFloat` / `MakeBool` / `MakeString` / `MakeVoid` / `MakePtr` | 创建基本类型 Slot（必须使用这些函数返回值，不能直接构造 args[i] 的别名，见 §21.4） |
+| **容器创建** | `MakeList` / `MakeDict` / `MakeSet` / `MakeObject` | 创建空容器，返回 Slot |
+| **容器操作** | `ListAppend` / `DictPut` / `SetAdd` | 向容器追加元素 |
+| **容器迭代** | `ListIter` / `DictIter` / `SetIter` | 通过 callback 遍历容器元素（callback 返回非零停止） |
+| **对象属性** | `GetAttr` / `SetAttr` | 读写对象属性 |
+| **函数注册** | `RegisterFunction` | 在模块命名空间注册函数（含参数个数） |
+| **对象方法注册** | `RegisterObjectMethod` | 在对象上注册方法 |
+| **函数调用** | `CallFunction` | 调用 A-Lang 函数（同步，阻塞当前协程） |
+| **函数释放** | `FreeFunction` | 释放函数引用 |
+| **GC 引用计数** | `RetainObject` / `ReleaseObject` | 防止 GC 回收 / 释放保留对象 |
+| **协程** | `CoroBlock(api, ctx)` / `CoroUnblock(api, hf, ctx)` | 让出协程等 I/O / I/O 完成后恢复协程 |
+| **阻塞 pump** | `RegisterBlockingPump(api, pump, ctx)` | 注册全局阻塞 pump（所有协程 waiting 时调用） |
+| **事件循环** | `GetEventLoop` / `PostEventLoopCallback` / `AddEventLoopTimer` / `DelEventLoopTimer` / `StopEventLoop` / `WatchFd` / `UnwatchFd` | 自托管事件循环（epoll/kqueue/WSAPoll）集成 |
+| **Trace 钩子** | `SetTraceHook` / `GetTraceHook` | 安装/获取 `sys.setTrace` 回调（`frame`/`event`/`arg` 三参数） |
+| **调试 API** | `SetBreakPoint` / `ClearBreakPoint` / `ClearAllBreakPoints` / `GetBreakPointCount` / `GetBreakPointAt` / `GetFrameDepth` / `GetPausedFrameDepth` / `GetFrameInfo` / `EvalInFrame` / `SetDebugStepMode` / `SetDebugCallback` / `GetDebugCallback` | 断点、单步、帧信息、表达式求值（详见 §12.3.11 debug 模块） |
+| **脚本参数** | `GetScriptArgv` / `GetScriptOpts` | 返回 `sys.argv` 列表 / `sys.opts` 字典（详见 §12.4） |
+| **错误** | `ThrowError(api, msg)` | 抛出可被 `try/catch` 捕获的 RuntimeError |
+| **函数引用** | `MakeFunction` | 用现有 Slot 创建可调用函数引用 |
+
+**上下文字段**（`LangModuleApi` 结构体内的状态）：
+- `vm` — 不透明 VM 指针
+- `namespaceObj` — 当前模块命名空间 Object（被 `RegisterFunction` 等使用）
+- `heapFrame` — 当前协程 HeapFrame（非协程上下文中为 nullptr）
+- `resumeContext` — VM 在协程恢复时设置的上下文指针（native 函数第二次调用时检查）
+
+**事件循环集成**：原生模块通过 `GetEventLoop()` 获取 VM 的事件循环句柄，使用 `WatchFd(loop, fd, events, cb, ctx)` 监听文件描述符（`LANG_EVENT_READ` / `LANG_EVENT_WRITE` / `LANG_EVENT_ERROR`），或用 `AddEventLoopTimer(loop, delayMs, cb, ctx)` 注册定时器。`PostEventLoopCallback` 是线程安全的，可从后台线程提交回调到事件循环线程。
 
 ### 22.8 协程与事件循环
 
 ALang 支持 **协作式并发（Cooperative Concurrency）**，通过 `co`/`yield` 关键字和事件循环实现：
 
-- **协程创建**：`co` 表达式创建一个 HeapFrame（GC 管理的独立调用栈）
-- **调度策略**：VM 以 100 条指令为粒度（`kCoroYieldInterval`）分片执行各协程
-- **I/O 阻塞**：原生模块通过 `CoroBlock` 注册阻塞 pump，当 I/O 就绪时通过 `CoroUnblock` 恢复协程
-- **事件循环**：VM 维护 `lang::EventLoop`（基于 libhv），管理定时器和 I/O watcher
-- **协程间通信**：共享模块级全局变量（每次协程分片前同步主模块 vars 到协程根帧）
+- **协程创建**：`co` 表达式创建一个 HeapFrame（GC 管理的独立调用栈，预分配 32 帧容量）
+- **调度策略**：VM 以 100 条指令为粒度（`kCoroYieldInterval`）分片执行各协程，`RunCoroUntilDone` 以 round-robin 轮转 `readyQueue_`
+- **5 种协程状态**（`.state` 查询）：`ready` / `running` / `suspended`（时间片耗尽或 `yield`）/ `waiting`（I/O 或 `waitGroup.wait()`）/ `done`
+- **I/O 阻塞**：原生模块通过 `CoroBlock(api, ctx)` 让出协程（设置 `CORO_WAITING` + 回退 PC），I/O 就绪时通过 `CoroUnblock(api, hf, ctx)` 恢复为 `CORO_READY` 入队
+- **事件循环**：VM 维护 `lang::EventLoop`（自托管 epoll/kqueue/WSAPoll），管理 stdin、定时器、文件描述符 watcher 和 posted 完成事件。当所有协程都 `waiting` 时调度器调用 `RunEventLoop` pump
+- **阻塞 pump 集成**：`RegisterBlockingPump` 允许原生模块（如 libhv 的 HTTP server）注册全局 pump，在所有协程 waiting 时被调用
+- **异常传播**：协程内未捕获异常被存入 `coroExceptionValue_`，访问 `.result` 时以 `RuntimeError("error: unhandled exception in coroutine: " + msg)` 重新抛出，可被外层 `try/catch` 捕获
+- **协程间通信**：共享模块级全局变量（每次协程分片前同步主模块 vars 到协程根帧）。注意"读-改-写"复合操作非原子，并发写入可能丢失增量（见 §13.5）
+- **调度器 stall 检测**：当所有协程 waiting 且无事件循环可推进时，stall 计数器递增；≥100 次抛出 `error: coroutine stalled on I/O — no event loop available`
 
 ---
 
 ## 23. 版本信息
 
 - **语言版本**: 1.0
-- **文档最后更新**: 2026-07-14
-- **实现状态**: 核心特性已实现。JIT 阶段1（整数/浮点算术循环）实现中。
+- **文档最后更新**: 2026-08-05
+- **实现状态**: 核心特性已实现。Trace-based JIT 已落地，支持 x86-64 与 ARM64 双后端（含 Apple Silicon W^X、Windows Win64 ABI），覆盖整数/浮点算术、对象属性、方法内联、类初始化缓存等优化。协程支持 `co`/`yield`/`waitGroup` 与 socket/http/fs/os/time 等 I/O 集成。标准库提供 re/socket/http/math/fs/time/os/json/pty/sys/debug 模块（原生）与 logging 模块（A-Lang 源码）。已知限制：模块循环导入未实现；JIT 不支持字符串操作、异常处理、dict/set 操作、多重继承属性重映射等（详见 §22.6.8）。
 
 ---
 
