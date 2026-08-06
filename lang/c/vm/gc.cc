@@ -219,14 +219,11 @@ void GcCollector::TraceObject(GcHeader *obj) {
 }
 
 void GcCollector::EnableGC() {
-  if (--gcDisableCount_ == 0 && gcDeferred_) {
-    gcDeferred_ = false;
-    if (vm_ != nullptr) {
-      vm_->GcMarkRoots();
-    }
-    Collect();
-    allocCount_ = 0;
-  }
+  --gcDisableCount_;
+  // Do NOT run deferred Collect here. The caller may still hold GC objects
+  // in C++ locals (e.g. a return value not yet stored on the VM stack).
+  // The deferred state (gcDeferred_) persists; the next OnAlloc() outside
+  // the guard will fire Collect when the result is safely rooted.
 }
 
 void GcCollector::OnAlloc() {

@@ -1258,6 +1258,7 @@ static ssize_t AdjustToCharBoundary(const std::string &str, ssize_t end) {
 
 // Handle string method dispatch
 Slot VM::HandleStringMethod(GcString *gs, const std::string &method, const SlotArgsView &args) {
+  GcGuard _g;
   // Avoid per-call std::string copy (hot in starts_ends/trim_count benchmarks):
   // operate directly on the GcString's storage via a const reference.
   static const std::string kEmpty;
@@ -1614,6 +1615,7 @@ Slot VM::HandleStringMethod(GcString *gs, const std::string &method, const SlotA
 
 // Handle array/list method dispatch
 Slot VM::HandleArrayMethod(Object *arr, const std::string &method, const SlotArgsView &args) {
+  GcGuard _g;
   auto &data = *arr->arrayData;
   ssize_t listLen = static_cast<ssize_t>(data.Len());
   Slot result;
@@ -2264,6 +2266,7 @@ Slot VM::HandleArrayMethod(Object *arr, const std::string &method, const SlotArg
 }
 
 Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const SlotArgsView &args) {
+  GcGuard _g;
   auto &entries = dictObj->dictData->entries;
   Slot result;
 
@@ -2558,6 +2561,7 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const Slot
 }
 
 Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const SlotArgsView &args) {
+  GcGuard _g;
   auto &members = setObj->setData->members;
   Slot result;
 
@@ -3615,6 +3619,7 @@ void VM::CallTraceHook(const char *event, const Slot &arg) {
   traceActive_ = false;
 
   // Build frame info dict
+  GcGuard _g;
   auto *frameDict = GcNew<Dict>();
   auto *frameObj = GcNew<Object>();
   frameObj->className = "dict";
@@ -3730,6 +3735,7 @@ Slot VM::GetBreakPointAt(int index) {
     return s;
   }
   const auto &bp = breakPoints_[index];
+  GcGuard _g;
   auto *dict = GcNew<Dict>();
   auto *obj = GcNew<Object>();
   obj->className = "dict";
@@ -3754,6 +3760,7 @@ Slot VM::GetBreakPointAt(int index) {
 int VM::GetFrameDepth() { return static_cast<int>(frameDepth_); }
 
 Slot VM::GetFrameInfo(int depth) {
+  GcGuard _g;
   if (depth < 0 || static_cast<size_t>(depth) >= frameDepth_) {
     Slot s;
     s = Slot::Void();
@@ -3857,6 +3864,7 @@ Slot VM::EvalInFrame(int depth, const std::string &expr) {
   }
 
   // Complex expression: evaluate using EvalOrExec with local variable dict
+  GcGuard _g;
   auto *localsDict = GcNew<Dict>();
   auto *localsObj = GcNew<Object>();
   localsObj->className = "dict";
