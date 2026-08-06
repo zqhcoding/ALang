@@ -514,13 +514,49 @@ mod3 = 20 % 5               # 结果: 0
 mod4 = 100 % 7              # 结果: 2
 ```
 
-### 4.2 混合算术运算
+### 4.2 混合算术运算与类型强制规则
 
 ```al
 mix1 = 10 + 5 - 3           # 结果: 12
 mix2 = 100 / 5 * 2          # 结果: 40.0
 complex = 10 + 5 * 2 - 8 / 4  # 运算符优先级: 10 + 10 - 2 = 18
 ```
+
+**类型强制规则**：
+
+二元算术运算（`+`、`-`、`*`、`/`、`%`）的操作数类型决定结果类型：
+
+| 左操作数 | 右操作数 | 结果类型 | 说明 |
+|----------|----------|----------|------|
+| int | int | int（`/` 例外→float） | int/int 用 `/` 返回 **float**，不截断 |
+| int | float | float | int 提升为 float |
+| float | int | float | int 提升为 float |
+| float | float | float | — |
+| str | str | str（仅 `+`） | 字符串拼接 |
+| str | int/float/bool | error | 不自动拼接，需用 `str(x)` 或 `fstr()` 显式转换 |
+| int/float | str | error | 同上 |
+| bool | bool | int | bool 参与算术时视为 0/1 |
+| 其他类型 | 任意 | error | 对象、列表等不可参与算术 |
+
+**特殊行为**：
+- `int + int` → int（除 `/` 外所有算术运算）
+- `int / int` → **float**（如 `10 / 2` = `5.0`，不是 `5`）— 与 C/C++ 不同
+- 除零 → RuntimeError（`error: division by zero`），int 和 float 均触发
+- 字符串拼接仅支持 `+` 运算符，不支持 `-`/`*`/`/`
+- 数组拼接：`[1,2] + [3,4]` → `[1,2,3,4]`（仅 `+`，返回新数组）
+
+**比较运算类型规则**：
+
+| 左 | 右 | 行为 |
+|----|----|------|
+| int | int | 数值比较 |
+| int | float / float | int | 提升为 float 比较 |
+| float | float | 数值比较 |
+| str | str | `strcmp` 字典序比较 |
+| bool | bool | 布尔比较（false < true） |
+| 同类型（对象等） | 同类型 | 指针相等性比较（`==`/`!=`），排序比较返回 false |
+| 不同类型 | 不同类型 | `==` → false，`!=` → true，排序比较 → false |
+| void | 任意 | `void == void` → true，`void != X` → true，`void == X` → false，排序 → false |
 
 **运算符优先级：**
 - 最高：一元运算符 (`-`, `not`, `!`, `~`)
@@ -3718,14 +3754,16 @@ arr = [0, 1, 2, 3, 4, 5]
 - 支持负数索引：`-1` 表示最后一个元素
 - 超出范围的索引会被自动截断（不报错）
 - `step` 为负数时反向遍历
-- `step` 不能为 0
+- `step` 为 0 时抛出 RuntimeError：`error: slice step cannot be zero`
+- 字符串切片按 **UTF-8 字符边界**处理，负 step 反转时可能产生无效 UTF-8 字节序列
 
 **`.slice()` 方法（函数式等价）：** 字符串、数组、字典还提供 `.slice(start[, end[, step]])` 方法，与下标语法功能等价但可链式调用：
 
 ```al
 s = "hello world"
 <: s.slice(1, 4)      # "ell"（等价于 s[1:4]）
-<: s.slice(0, 0, -1)  # 错误：step 不能为 0
+<: s.slice(0, 5, 2)   # "hlo"（每隔一个字符取）
+# s.slice(0, 5, 0)    # 错误：step 不能为 0
 arr = [0, 1, 2, 3, 4]
 <: arr.slice(1, 4)    # [1, 2, 3]
 <: arr.slice(0, 5, 2) # [0, 2, 4]
@@ -4507,24 +4545,32 @@ b = local(5)
 
 #### 12.1.13 模块搜索路径
 
-模块导入时的搜索顺序如下：
+模块导入时的搜索路径按以下顺序构建（`module_loader.cc:43-86`）：
 
-1. **导入文件同目录**：首先在包含 `import` 语句的文件所在目录中搜索对应的 `.al` 文件
-2. **入口脚本目录**：如果未找到，则在入口脚本（即命令行传入的主 `.al` 文件）所在目录中搜索
-3. **标准库路径**：如果仍未找到，则在内置的标准库路径（如 `output/lib/`）中搜索
+1. **入口脚本目录**：入口脚本（命令行传入的主 `.al` 文件）的父目录（最高优先级，`SetEntryDirectory` 在 `vm.cc:4055` 设置）
+2. **`ALANG_PATH` 环境变量**：若设置，作为额外搜索目录插入（见 §24.1）
+3. **二进制相对路径 `<binDir>/../lib/`**：解释器二进制所在目录的上一级 `lib/` 子目录（跨平台：Linux 用 `/proc/self/exe`、macOS 用 `_NSGetExecutablePath`、Windows 用 `GetModuleFileNameA`）
+4. **系统路径 `/usr/lib/alang`**：系统级安装路径
+
+**搜索过程**（`FindModuleFile`，`module_loader.cc:199-220`）：
+- **Step 1 — `.al` 源文件**：在当前文件同目录 + 上述 4 个路径中搜索 `<name>.al`
+- **Step 2 — `.alc` 字节码缓存**：同样路径中搜索 `<name>.alc` 和 `<dir>/.alc/<name>.alc`
+- **Step 3 — 原生模块**（`.so`/`.dylib`/`.dll`）：尝试 `lib<name>.<ext>` 和 `<name>.<ext>` 两种命名
 
 **搜索说明：**
 - 路径导入（如 `import utils/math`）只在与导入文件相对的路径中搜索，不会回退到入口目录或标准库路径
 - 简单名称导入（`import foo`）按上述顺序依次搜索
 - 搜索路径与执行程序的当前工作目录（`cwd`）无关
 - 字节码缓存文件（`.alc`）的存储目录也遵循入口脚本目录规则，存储在入口脚本所在目录的 `.alc/` 子目录中
+- 原生模块通过 `dlopen`（Linux/macOS）或 `LoadLibraryA`（Windows）加载，入口符号为 `LangModuleInit`（见 §22.7）
 
 ```al
 # 示例：入口脚本 /home/user/project/main.al 中 import helper
 # 搜索顺序：
-#   1. /home/user/project/helper.al（同目录）
-#   2. /home/user/project/helper.al（入口目录，与 1 相同）
-#   3. output/lib/helper.al（标准库路径）
+#   1. /home/user/project/helper.al（入口目录）
+#   2. $ALANG_PATH/helper.al（若 ALANG_PATH 设置）
+#   3. <binary_dir>/../lib/helper.al（标准库路径，通常是 output/lib/）
+#   4. /usr/lib/alang/helper.al（系统路径）
 ```
 
 ### 12.2 模块初始化器
@@ -6149,11 +6195,28 @@ wg.wait()          # 阻塞直到 counter=0
 - 支持多协程同时等待同一个 `waitGroup`
 - 可在部分协程启动后继续 `add()`，实现动态工作添加
 
+### 13.11 协程限制
+
+当前协程实现的已知限制：
+
+| 限制 | 说明 |
+|------|------|
+| 共享变量写入非原子 | `counter = counter + 1` 是"读-改-写"复合操作，并发协程可能丢失增量（见 §13.5） |
+| 无 channel | 不支持 `chan` 类型；协程间通信仅靠共享模块级全局变量 |
+| 协作式调度 | 无抢占——协程必须主动 `yield` 或在 100 指令时间片后切换 |
+| 无取消机制 | 无法从外部 kill/cancel 一个正在运行的协程 |
+| 无 `send`/`recv` | 协程句柄仅支持 `.result`/`.done`/`.state`，不支持消息传递 |
+| finally-with-return | `try/finally` 块中 `return` 且有异常活跃时的边缘情况未实现 |
+| JIT 不感知 yield | JIT trace 不检查 `coroYieldRequested_`（通过 side exit 退出，见 §22.6.8） |
+| `FILE*` 操作同步 | `fs.open()` 返回的文件对象方法（`.read()`/`.write()` 等）是同步的，不 yield（glibc `FILE*` 线程局部性限制） |
+
 ---
 
 ## 14. 关键字列表
 
 ### 14.1 关键字
+
+以下关键字在 `keyword.list` 中定义，不能用作标识符：
 
 | 关键字 | 别名 | 说明 |
 |--------|------|------|
@@ -6171,9 +6234,6 @@ wg.wait()          # 阻塞直到 counter=0
 | `import` | - | 导入模块 |
 | `as` | - | 导入别名 |
 | `this` | `self` | 实例引用 |
-| `true` | - | 布尔真值 |
-| `false` | - | 布尔假值 |
-| `not` | `!`（符号等价） | 逻辑非 |
 | `try` | - | 异常处理 |
 | `catch` | - | 异常捕获 |
 | `throw` | - | 抛出异常 |
@@ -6185,6 +6245,8 @@ wg.wait()          # 阻塞直到 counter=0
 | `ops` | - | 张量运算命名空间 |
 | `extern` | - | 外部变量声明（嵌套函数引用外层作用域） |
 
+> **注意**：`true`、`false` 不是关键字而是**布尔字面量**（在词法分析中通过 `TYPE(bool)` 匹配，优先于标识符）。`not` 不是关键字而是**逻辑运算符**（等价于 `!`，在词法分析中作为运算符匹配）。三者均不可用作标识符。
+
 ### 14.2 保留关键字
 
 | 关键字 | 说明 | 解析行为 |
@@ -6194,7 +6256,6 @@ wg.wait()          # 阻塞直到 counter=0
 | `const` | 常量修饰符 | 静默忽略（无语义效果） |
 | `do` | do-while 循环 | 保留；使用会导致解析错误 |
 | `goto` | 无条件跳转 | 保留；使用会导致解析错误 |
-| `super` | 父类引用 | 保留；未实现 |
 
 ---
 
@@ -6537,12 +6598,19 @@ function Foo() {
 
 ### 17.3 Shebang
 
-文件可使用 `#!al` 作为脚本标识：
+`.al` 文件可在第一行使用 `#!al` 作为 shebang 标识。词法分析器会跳过以 `#!` 开头的首行：
 
 ```al
 #!al
 # Λ-Lang (ALang) script
+<: "hello world\n"
 ```
+
+**规则：**
+- `#!al` 仅在文件**第一行**被识别为 shebang 并跳过
+- `#!al` 不是必须的——省略不影响执行
+- 不支持 `#!/usr/bin/env al` 等 Unix 风格 shebang（词法分析器仅匹配 `#!` 前缀，但 `al` 之后的路径部分会被当作注释内容跳过）
+- 在 Unix 系统上可配合 `chmod +x script.al` 实现直接执行 `./script.al`（需系统配置 `al` 为关联解释器）
 
 ### 17.4 `:` 冒号的多重用途
 
@@ -6822,10 +6890,10 @@ x : void = 5         # OK（void 注解无约束）
 | `max(a, b)` | `(int|float, int|float) -> int|float` | 两数最大值（混合类型→float） |
 | `exit(code)` | `(int|float) -> void` | 终止进程 |
 | `print(x)` | `(any) -> void` | 输出到标准输出（等同于 `<:`） |
-| `assert(x)` | `(bool) -> void` | 运行时断言，false 时抛出 RuntimeError |
-| `assert(x, msg)` | `(bool, str) -> void` | 运行时断言，false 时抛出 RuntimeError 并显示 msg |
-| `eval(code[, globals, locals])` | `(str[, dict, dict]) -> any` | 动态编译并执行代码字符串（可选全局/局部字典） |
-| `exec(code[, globals, locals])` | `(str[, dict, dict]) -> void` | 动态编译并执行语句（可选全局/局部字典） |
+| `assert(x)` | `(bool) -> void` | 运行时断言；`x` 必须为**真布尔值**（`SlotBool`），非 truthy 值（如 `1`、`"x"`）会失败。`false` 时抛出 RuntimeError，消息为 `"error: assertion failed, got <value>"`（含源位置 `^~~~` 跨度标记），可被 `try/catch` 捕获 |
+| `assert(x, msg)` | `(bool, str) -> void` | 同上，失败时使用 `msg` 作为错误消息（而非默认的 `"assertion failed, got <value>"`） |
+| `eval(code[, globals, locals])` | `(str[, dict, dict]) -> any` | 动态编译并执行代码字符串，返回最后一个表达式的值。可选 `globals`/`locals` 为字典（`void` 允许，表示使用默认作用域）。规则：`locals` 不可单独提供（必须同时提供 `globals`）；`globals`/`locals` 必须为 dict 或 void。编译错误会抛出 RuntimeError |
+| `exec(code[, globals, locals])` | `(str[, dict, dict]) -> void` | 同 `eval` 但不返回值（仅执行副作用） |
 | `readLine()` | `() -> str` | 从标准输入读取一行（始终返回字符串，仅支持回车/退格/echo）。协程感知：在协程上下文中当输入队列为空时自动让出协程 |
 | `setRawMode(bool)` | `(bool) -> void` | 启用/禁用终端原始模式 |
 | `readRaw(n)` | `(int) -> str\|void` | 读取 stdin 的 n 个原始字节（EOF 返回 void）。协程感知：在协程上下文中当输入队列为空时自动让出协程；在主协程中阻塞 |
@@ -7702,6 +7770,22 @@ $$-2^{47} \leq n \leq 2^{47}-1 \quad (\approx -1.4 \times 10^{14} \text{ ~ } 1.4
 
 `type(x)` 内置函数返回 `SlotTypeType` 类型值，其 `.name` 属性即为上表第三列字符串。`SlotObject` 在 `type()` 中会按 `arrayData`/`dictData`/`setData`/`classCodeIndex` 字段进一步区分返回 `"list"`/`"set"`/`"dict"`/`"class"`/`"module"`。
 
+**数值与资源限制**：
+
+| 项目 | 限制 | 说明 |
+|------|------|------|
+| int 范围 | -2^47 ~ 2^47-1 (≈ ±1.4×10^14) | NaN-boxing 48 位有符号整数；超出自动转 float |
+| float 精度 | IEEE 754 double (53 位有效数字) | 范围 ±1.8×10^308；含 NaN/Inf |
+| 单行最大长度 | 4096 字符 | 词法分析器限制 |
+| 调用栈初始容量 | 64 帧 | `frameStack_` 初始 64，溢出翻倍扩容 |
+| 字符串长度 | 无显式限制 | 受 GC 内存约束 |
+| 数组大小 | 无显式限制 | 受 GC 内存约束 |
+| 每函数最大局部变量 | 无显式限制 | 受符号池索引范围约束 |
+| 每函数最大常量 | 无显式限制 | 受常量池索引范围约束 |
+| JIT 最大 trace 长度 | 1024 IR 节点 | `kMaxTraceLength`（见 §22.6.8） |
+| 协程时间片 | 100 条指令 | `kCoroYieldInterval`（见 §22.8） |
+| GC 默认阈值 | 100000 次分配 | `gc.h:297`，可调（见 §24.2） |
+
 ### 22.4 堆栈帧（Frame）
 
 每个函数调用对应一个 Frame，存储操作数栈、局部变量和执行状态：
@@ -7733,6 +7817,22 @@ ALang 使用 **混合引用计数 + 标记-清除** GC 策略：
 - **引用计数（Ref-Counting）**：`GcRef`/`GcUnref` 即时释放 refcount=0 的对象（仅处理非循环垃圾）
 - **标记-清除（Mark-Sweep）**：`Collect` → `SweepPhase` 作为补充，回收所有不可达对象（包括循环引用）
 - **清除阶段不依赖 refcount**：sweep 释放非字符串对象时**无视 refcount 值**，refcount 仅用于防止 RC 释放路径的过早回收
+
+**GC 触发条件**：
+- 每次堆分配（`GcNew<T>`）递增 `allocCount_`
+- 当 `allocCount_ >= gcThreshold_` 时触发 `Collect()`（标记-清除）
+- 默认阈值 `100000`（`gc.h:297`），默认增长因子 `2.0`（`gc.h:296`）
+
+**自适应阈值算法**（`AdjustThreshold`，`gc.cc:246-268`）：
+- 每次 `Collect()` 后，`gcThreshold_ = liveCount * growthFactor_`（最小 100）
+- `liveCount` = sweep 后存活的对象数
+- 增长因子可通过 `ALANG_GC_GROWTH` 环境变量覆盖（见 §24.2）
+
+**固定阈值模式**：设置 `ALANG_GC_THRESHOLD` 环境变量后，禁用自适应增长，使用固定阈值。适合需要可预测 GC 行为的场景（见 §24.2）。
+
+**延迟 GC**：`gcDisableCount_ > 0` 时 GC 被延迟（`gc.cc:221-230`）。仅在原生模块 API 中通过 `EnableGC`/`DisableGC` 控制，A-Lang 代码无法直接控制。延迟期间分配仍计 `allocCount_`，但 `Collect()` 不触发，直到 `gcDisableCount_` 归零后按需触发。
+
+**无法从 A-Lang 强制 GC**：当前无 `gc.collect()` 内置函数或模块。GC 仅在分配达到阈值时自动触发。
 
 **GC 管理的对象类型：**
 
@@ -8132,13 +8232,343 @@ ALang 支持 **协作式并发（Cooperative Concurrency）**，通过 `co`/`yie
 - **协程间通信**：共享模块级全局变量（每次协程分片前同步主模块 vars 到协程根帧）。注意"读-改-写"复合操作非原子，并发写入可能丢失增量（见 §13.5）
 - **调度器 stall 检测**：当所有协程 waiting 且无事件循环可推进时，stall 计数器递增；≥100 次抛出 `error: coroutine stalled on I/O — no event loop available`
 
+### 22.9 线程安全
+
+ALang VM **主线程是单线程的**——字节码解释执行、JIT 编译、GC 收集、协程调度均在同一线程（VM 线程）上进行。
+
+**原生模块与线程**：
+- 原生模块可通过 `BlockingWorkQueue`（4 个后台工作线程）在后台执行阻塞 I/O（如 `socket.tcpRecv`、`fs.readFile`、`pty.read`）
+- `CoroCompletionHub::PostCompletion` 通过 `PostEventLoopCallback` 将完成回调投递回 VM 线程执行——该函数是**线程安全的**，可从任意线程调用
+- `CoroUnblock` 本身不是线程安全的——必须通过 `PostEventLoopCallback` 投递到 VM 线程执行
+- 原生模块的其他 API（`MakeInt`/`MakeString`/`SetAttr` 等）**不可**从非 VM 线程调用
+
+**数据竞争**：
+- 协程间共享模块级变量时，"读-改-写"操作（如 `counter = counter + 1`）非原子，并发写入可能丢失增量（见 §13.5）
+- ALang 无互斥锁/原子操作内置函数——并发安全需通过 `waitGroup` 同步或单协程串行化实现
+
 ---
 
 ## 23. 版本信息
 
 - **语言版本**: 1.0
-- **文档最后更新**: 2026-08-05
+- **文档最后更新**: 2026-08-06
 - **实现状态**: 核心特性已实现。Trace-based JIT 已落地，支持 x86-64 与 ARM64 双后端（含 Apple Silicon W^X、Windows Win64 ABI），覆盖整数/浮点算术、对象属性、方法内联、类初始化缓存等优化。协程支持 `co`/`yield`/`waitGroup` 与 socket/http/fs/os/time 等 I/O 集成。标准库提供 re/socket/http/math/fs/time/os/json/pty/sys/debug 模块（原生）与 logging 模块（A-Lang 源码）。已知限制：模块循环导入未实现；JIT 不支持字符串操作、异常处理、dict/set 操作、多重继承属性重映射等（详见 §22.6.8）。
+
+---
+
+## 24. 环境变量
+
+ALang 运行时通过环境变量控制多种行为。所有环境变量均为**可选**——未设置时使用默认值。
+
+### 24.1 模块与库路径
+
+| 环境变量 | 默认值 | 说明 |
+|----------|--------|------|
+| `ALANG_PATH` | 未设置 | 额外的模块搜索目录，插入到搜索路径中（入口目录之后、二进制相对 `../lib/` 之前）。单个路径，非列表。见 §12.1.13。 |
+| `ALANG_NATIVE_CLASS_PATH` | 未设置 | 原生类插件 `.so`/`.dll` 文件目录。设置后在启动阶段加载该目录下所有原生类插件（`main.cc:247`）。若值不是目录则打印警告。 |
+| `DART_KERNEL_LIB_PATH` | 未设置 | tensor 图执行所需的 kernel 库搜索路径（逗号分隔）。仅在 `RUN_TENSOR` 编译时启用。 |
+| `DART_KERNEL_LIB_NAME` | `"Mindspore"` | tensor 图执行的 kernel 库名称（在 `KernelLibRegistry` 中查找）。仅在 `RUN_TENSOR` 编译时启用。 |
+| `DART_THREAD_POOL_SIZE` | `1` | tensor 图执行的线程池大小。仅在 `RUN_TENSOR` 编译时启用。 |
+
+### 24.2 GC 调优
+
+| 环境变量 | 默认值 | 说明 |
+|----------|--------|------|
+| `ALANG_GC_THRESHOLD` | 未设置 | 设置后切换 GC 为**固定阈值模式**（禁用自适应增长）。固定阈值默认为 100000。 |
+| `ALANG_GC_GROWTH` | 未设置 | 自适应模式的 GC 增长因子（double 值，默认 2.0）。覆盖增长因子但不禁用自适应模式。 |
+
+### 24.3 调试与诊断
+
+| 环境变量 | 默认值 | 说明 |
+|----------|--------|------|
+| `DUMMY_RUN` | 未设置 | 设为 `"on"` 时启用 dummy-run 模式（graph 模式跳过实际执行，仅记录结构）。隐藏/调试用途。 |
+| `AL_INST_COUNT` | 未设置 | 设置后（任意非空值）并启用 `DEBUG_VM_TRACE` 编译时标志时，统计每条指令的分派次数，进程退出时输出 `AL_INSTS <opcode> <count>` 到 stderr。仅 debug 构建有效。 |
+| `AL_NET_LOG` | 未设置 | libhv 日志级别（整数，通过 `atoi` 解析）。设置后启用 http 模块的 libhv 日志；否则禁用。仅在 `ENABLE_LIBHV_LOG` 编译时启用。 |
+
+### 24.4 系统环境变量
+
+| 环境变量 | 说明 |
+|----------|------|
+| `HOME` | 用于 `fs` 模块中 `~` 路径展开 |
+| `USERPROFILE` | Windows 上 `HOME` 未设置时 `~` 路径展开的回退 |
+
+### 24.5 运行时访问
+
+在 A-Lang 代码中通过 `os` 模块读写环境变量：
+
+```al
+import os
+path = os.getEnv("ALANG_PATH")    # 返回字符串，未设置返回 ""
+os.setEnv("MY_VAR", "value")      # 设置环境变量
+os.unsetEnv("MY_VAR")             # 删除环境变量
+```
+
+---
+
+## 25. CLI 选项参考
+
+ALang 解释器 `al`（`output/bin/al` / `alang`）支持以下命令行选项：
+
+### 25.1 调用语法
+
+```bash
+al [解释器选项] script.al [脚本选项...]
+al [解释器选项] --code "代码字符串" [脚本选项...]
+al --version
+```
+
+`--` 分隔符将解释器选项与脚本选项分开。分隔符后的所有参数通过 `sys.argv` 和 `sys.opts` 暴露给 A-Lang 程序（见 §12.4）。
+
+### 25.2 完整选项表
+
+| 短选项 | 长选项 | 取值 | 默认 | 说明 |
+|--------|--------|------|------|------|
+| `-v` | `--verbose` | — | 关 | 等同 `-l -p -c`（打印 token + AST + 字节码） |
+| `-s` | `--silent` | — | 关 | 不打印编译输出（`-v` 的反义） |
+| `-l` | `--lex` | — | 关 | 打印词法分析 token |
+| `-p` | `--parse` | — | 关 | 打印语法分析 AST |
+| `-c` | `--compile` | — | 关 | 打印编译器字节码 |
+| `-t` | `--timing` | — | 关 | 打印各阶段耗时（lexer/parser/compiler/VM） |
+| `-r` | `--run[=disable]` | `=disable`/`=0` | 启用 | 解释执行代码。`--run=disable` 跳过执行 |
+| — | `--interpret` | — | — | `--run` 的别名 |
+| `-o` | `--output <FILE>` | 文件路径 | — | 输出字节码到文件 **[待实现]** |
+| — | `--code <CODE>` | 代码字符串 | — | 执行代码字符串（若位置参数不以 `.al`/`.alc`/`.alb` 结尾且非文件，自动按 `--code` 处理） |
+| `-b` | `--bytecode-cache[=disable]` | `=disable`/`=0` | 启用 | 模块字节码缓存 |
+| `-f` | `--from-cache` | — | 关 | 从 `.alc` 缓存运行（无需源文件） |
+| `-j` | `--jit[=disable]` | `=disable`/`=0` | 启用 | JIT 编译（见 §22.6） |
+| — | `--jit-dump` | — | 关 | 将 JIT 编译的机器码（hex 字节）+ IR 输出到 stderr |
+| `-B` | `--bundle` | — | 关 | 创建 `.alb` bundle 目录（自动禁用解释执行） |
+| — | `--bundle-output <DIR>` | 目录路径 | — | bundle 输出目录（与 `--bundle` 配合） |
+| `-V` | `--version` | — | — | 显示版本信息并退出 |
+
+### 25.3 代码执行模式
+
+**文件模式**（默认）：`al script.al` — 从 `.al` 源文件执行。
+
+**代码字符串模式**：`al --code "1+2"` 或 `al "1+2"`（自动检测：若位置参数不以 `.al`/`.alc`/`.alb` 结尾且不是已存在的文件/目录，则视为代码字符串）。
+
+**缓存模式**：`al -f module.alc` — 从预编译的 `.alc` 字节码缓存运行，无需源文件。
+
+**Bundle 模式**：`al -B -o bundle script.al` — 创建 `.alb` bundle 目录，包含编译后的字节码和依赖。`al bundle/` — 从 bundle 目录运行。
+
+### 25.4 脚本参数传递
+
+`--` 分隔符后的参数传递给脚本，通过 `sys.argv`（原始列表）和 `sys.opts`（命名选项字典）访问：
+
+```bash
+al script.al --name Alice --count 3 pos_arg
+# sys.argv = ["script.al", "--name", "Alice", "--count", "3", "pos_arg"]
+# sys.opts  = {"name": "Alice", "count": "3"}  # pos_arg 不在 opts 中
+```
+
+解析规则（见 §12.4）：`--key value` → 字符串值；`--key=value` → 字符串值；`--flag` → `true`（布尔）；`--` → 被消费；单短横线 `-x` 不被解析为 opts。
+
+---
+
+## 26. 错误消息格式
+
+### 26.1 错误输出格式
+
+ALang 的编译时错误（词法/语法/编译）和运行时错误使用统一格式：
+
+```
+<filename>:<line>:<col+1>: <message>
+    <源代码行>
+    ^~~~   (caret + (colLen-1) 个 ~，标记出错位置和跨度)
+```
+
+**示例**：
+```
+test.al:3:5: error: assertion failed, got false
+    assert(x > 10)
+    ^~~~~~~~~~~~~~~~~
+```
+
+- **输出流**：错误消息输出到 **stdout**（非 stderr），与程序正常输出共用同一流
+- **源位置**：`filename:line:col` 三元组，col 从 1 开始（内部 0-based + 1 显示）
+- **跨度标记**：`^` 指向起始列，`~~~` 覆盖 `colLen - 1` 个字符（单字符错误时只有 `^`）
+- **缓存模块**：从 `.alc` 加载的模块，filename 显示为 `<cached>`，不包含源行和跨度
+
+### 26.2 错误类别
+
+| 类别 | 前缀 | 触发阶段 | 可捕获 |
+|------|------|----------|--------|
+| 词法错误 | `error:` | Lexer | 否（编译阶段退出） |
+| 语法错误 | `error:` | Parser | 否 |
+| 编译错误 | `error:` | Compiler | 否 |
+| 运行时错误 | `error:` | VM 执行 | ✅ `try/catch` 捕获 |
+| 警告 | `warning:` | Lexer 等 | —（不退出） |
+
+### 26.3 退出码
+
+- **成功**：exit code 0
+- **未捕获的运行时错误**：exit code `EXIT_FAILURE` (1)
+- `exit(code)` 内置函数：以指定 code 退出
+- `assert` 失败：`EXIT_FAILURE`
+
+### 26.4 运行时错误捕获
+
+运行时错误（除零、类型不匹配、未定义变量等）可通过 `try/catch` 捕获：
+
+```al
+try {
+    x = 10 / 0
+} catch e {
+    <: e.message     # "error: division by zero"
+    <: e.filename    # 源文件路径
+    <: e.lineno      # 行号
+    <: e.colStart    # 列起始
+    <: e.colLen      # 列长度
+}
+```
+
+`Exception` 原生类实例具有 `.message`、`.filename`、`.lineno`、`.colStart`、`.colLen` 属性（见 §28）。
+
+---
+
+## 27. 内置异常目录
+
+### 27.1 异常类型
+
+ALang 当前提供以下异常类型：
+
+| 类型 | 说明 | 如何触发 |
+|------|------|----------|
+| `Exception`（原生类） | 用户抛出的异常 | `throw Exception("message")` |
+| `RuntimeError` | VM 内部运行时错误 | 除零、类型不匹配等，自动抛出 |
+
+**注意**：ALang 当前**不支持**用户自定义异常类（无法继承 `Exception`），也**没有**异常层次结构。所有 VM 运行时错误都是 `RuntimeError` 类型，仅通过消息字符串区分。
+
+### 27.2 throw 语法
+
+`throw` 可抛出任意值：
+
+```al
+throw "error message"           # 抛出字符串
+throw 42                        # 抛出整数
+throw Exception("file error")  # 抛出 Exception 原生类实例
+throw                           # 裸 throw：在 catch 块内重新抛出当前异常
+```
+
+用户抛出的值保持原类型不变，被 `catch` 变量接收。`Exception` 实例具有 `.message` 等属性；其他类型的值无这些属性。
+
+### 27.3 常见 RuntimeError 消息
+
+以下列出 VM 中常见的运行时错误消息（非穷举）：
+
+**算术错误**：
+- `error: division by zero` — 整数或浮点除零
+- `error: modulo by zero` — 整数取模零
+- `error: shift amount is negative` — 移位量为负
+
+**类型错误**：
+- `error: type mismatch in binary operation` — 二元运算类型不兼容
+- `error: unsupported operand type` — 一元运算类型不支持
+- `error: cannot compare` — 比较运算类型不兼容
+- `error: the condition type is not usable as boolean` — 条件非布尔且不可转换
+
+**变量与作用域**：
+- `error: not defined symbol: '<name>'` — 未定义的标识符
+- `error: variable '<name>' used before assignment` — 声明但未赋值的变量
+- `error: cannot access private member '<name>'` — 访问私有成员
+
+**容器操作**：
+- `error: index out of range` — 数组下标越界
+- `error: array is empty` — 对空数组调用 `.first()`/`.last()`/`.pop()`
+- `error: key not found` — 字典键不存在且无默认值
+- `error: element not found` — `.remove()` 未找到元素
+
+**属性与方法**：
+- `error: object has no attribute '<name>'` — 对象无此属性
+- `error: unknown string method '<name>'` — 字符串方法不存在
+- `error: unknown array method '<name>'` — 数组方法不存在
+- `error: '<snake_case>' is incorrect, use '<camelCase>'` — snake_case 方法名被拒绝
+
+**协程**：
+- `error: unhandled exception in coroutine: <msg>` — 协程内未捕获异常
+- `error: coroutine stalled on I/O — no event loop available` — 所有协程阻塞且无事件循环
+- `error: wg.done() called more times than wg.add()` — WaitGroup 计数器下溢
+
+### 27.4 Exception 原生类
+
+`Exception` 是唯一内置的原生异常类，通过 `throw Exception("msg")` 抛出：
+
+```al
+try {
+    throw Exception("custom error")
+} catch e {
+    assert(type(e).name == "exception")
+    assert(e.message == "custom error")
+    assert(e.filename != "")     # 源文件路径
+    assert(e.lineno > 0)         # 行号
+}
+```
+
+`Exception("msg")` 构造函数接受一个字符串参数作为消息。实例属性：
+
+| 属性 | 类型 | 说明 |
+|------|------|------|
+| `.message` | str | 错误消息 |
+| `.filename` | str | 源文件路径 |
+| `.lineno` | int | 行号 |
+| `.colStart` | int | 列起始 |
+| `.colLen` | int | 列长度 |
+
+---
+
+## 28. 命名约定
+
+### 28.1 标识符命名规则
+
+标识符（变量名、函数名、类名、模块名等）必须以字母（`a-z`/`A-Z`）或下划线 `_` 开头，后续可含字母、数字、下划线。正则：`[a-zA-Z_][a-zA-Z0-9_]*`。大小写敏感。**不支持 Unicode**（仅 ASCII）。最大长度受单行最大长度（4096 字符）间接约束。
+
+### 28.2 大小写约定
+
+| 分类 | 约定 | 示例 |
+|------|------|------|
+| 用户函数 | **PascalCase** | `function Fibonacci(n)`、`function ParseAction()` |
+| 类名 | **PascalCase** | `class Point`、`class StreamReader` |
+| 类方法 | **PascalCase** | `function SetValue()`、`function IsAlive()` |
+| 局部变量 | **camelCase** | `actionPos`、`emptyCount`、`baseVal` |
+| 类属性 | **camelCase** | `this.count`、`this.filePath` |
+| 模块名/目录名 | snake_case 允许 | `math_utils`、`string_utils` |
+| 文件名 | snake_case 允许 | `test_array_methods.al`、`repl_utils/` |
+
+### 28.3 snake_case 拒绝
+
+**内置类型方法名**必须使用 **camelCase**。VM 在方法分发时显式拒绝 snake_case 写法，并给出指引错误：
+
+| snake_case（错误） | camelCase（正确） | 错误消息 |
+|--------------------|--------------------|----------|
+| `.to_string()` | `.toString()` | `'to_string' is incorrect, use 'toString'` |
+| `.startswith()` | `.startsWith()` | `'startswith' is incorrect, use 'startsWith'` |
+| `.endswith()` | `.endsWith()` | `'endswith' is incorrect, use 'endsWith'` |
+| `.rfind()` | `.rFind()` | `'rfind' is incorrect, use 'rFind'` |
+| `.rstrip()` | `.rStrip()` | `'rstrip' is incorrect, use 'rStrip'` |
+| `.to_list()` | `.toList()` | `'to_list' is incorrect, use 'toList'` |
+
+字符串方法拒绝 4 个 snake_case 别名（`rfind`/`startswith`/`endswith`/`rstrip`）；数组方法拒绝 `to_string`；字典方法拒绝 `to_string`；集合方法拒绝 `to_list` 和 `to_string`。
+
+### 28.4 私有成员约定
+
+以 `_` 开头的标识符（含 `__` 双下划线开头）为**私有成员**：
+
+- **模块级私有**：`_var`、`_func()` 只能在定义它的模块内部访问
+- **类级私有**：`_attr`、`_method()` 只能在类方法内部访问（直接 `_attr` 或 `this._attr`）
+- 从外部访问 `_` 开头的成员（如 `module._var`、`obj._attr`）会导致编译错误和运行时错误
+
+### 28.5 内置函数命名
+
+| 分类 | 约定 | 示例 |
+|------|------|------|
+| 内置类型构造函数 | 小写 | `int()`、`float()`、`str()`、`bool()`、`list()`、`set()`、`dict()`、`tensor()`、`void()`、`fstr()` |
+| 内置全局函数 | 小写 | `len()`、`range()`、`type()`、`print()`、`assert()`、`eval()`、`exec()`、`chr()`、`ord()`、`abs()`、`min()`、`max()`、`exit()`、`input()`、`readLine()`、`readRaw()`、`setRawMode()`、`feedInput()`、`waitGroup()` |
+| 模块函数 | camelCase | `socket.tcpConnect`、`http.get`、`fs.readFile`、`time.timeNs`、`os.getEnv` |
+| 模块常量 | UPPER_SNAKE_CASE | `math.PI`、`math.E`、`logging.DEBUG`、`logging.INFO` |
+
+### 28.6 保留字
+
+关键字列表中定义的所有关键字（见 §14.1）均不能用作标识符。`true`、`false`（布尔字面量）和 `not`（逻辑运算符）在词法分析中优先于标识符匹配，不可用作标识符。
 
 ---
 

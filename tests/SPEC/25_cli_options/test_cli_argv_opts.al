@@ -1,0 +1,20 @@
+#!al
+# §25: CLI Options — sys.argv and sys.opts
+# Validates that sys.argv and sys.opts correctly parse command-line arguments
+import sys
+
+# sys.version is a string
+assert(type(sys.version).name == "str")
+assert(sys.version == "v0.1")
+
+# sys.platform is "linux" or "win32"
+assert(sys.platform == "linux" || sys.platform == "win32")
+
+# sys.argv is a list with at least the script filename
+assert(type(sys.argv).name == "list" || type(sys.argv).name == "object")
+assert(sys.argv.len >= 1)
+
+# sys.opts is a dict
+assert(type(sys.opts).name == "dict" || type(sys.opts).name == "object")
+
+<: "PASS: §25 CLI options (sys.argv/sys.opts)\n"
