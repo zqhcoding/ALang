@@ -9271,7 +9271,7 @@ void VM::InstCallMethodImm(ssize_t offset) {
     if (obj->dictData != nullptr) {
       if (methodStr) {
         if (argsSize >= 1 && methodStr == CachedMethodName(3)) {
-          bool found = obj->dictData->entries.Contains(CurrentStack().Back());
+          bool found = obj->dictData->entries.Contains(CurrentStack()[CurrentStack().Size() - argsSize]);
           for (size_t i = 0; i < argsSize + 1; ++i) {
             CurrentStack().PopBack();
           }
@@ -9281,7 +9281,7 @@ void VM::InstCallMethodImm(ssize_t offset) {
           return;
         }
         if (argsSize >= 1 && methodStr == CachedMethodName(4)) {
-          Slot *found = obj->dictData->entries.Find(CurrentStack().Back());
+          Slot *found = obj->dictData->entries.Find(CurrentStack()[CurrentStack().Size() - argsSize]);
           if (found == nullptr) {
             Slot result;
             if (argsSize >= 2) {
@@ -9324,7 +9324,7 @@ void VM::InstCallMethodImm(ssize_t offset) {
           return;
         }
         if (argsSize >= 1 && methodStr == CachedMethodName(3)) {
-          bool found = obj->setData->members.Contains(CurrentStack().Back());
+          bool found = obj->setData->members.Contains(CurrentStack()[CurrentStack().Size() - argsSize]);
           for (size_t i = 0; i < argsSize + 1; ++i) {
             CurrentStack().PopBack();
           }
@@ -10059,9 +10059,9 @@ void VM::InstCallBuiltinMethod(ssize_t offset) {
       Object *obj = static_cast<Object *>(objSlot.GetPtr());
       bool found = false;
       if (obj->dictData) {
-        found = obj->dictData->entries.Contains(CurrentStack().Back());
+        found = obj->dictData->entries.Contains(CurrentStack()[CurrentStack().Size() - argsSize]);
       } else if (obj->setData) {
-        found = obj->setData->members.Contains(CurrentStack().Back());
+        found = obj->setData->members.Contains(CurrentStack()[CurrentStack().Size() - argsSize]);
       } else {
         throw RuntimeError("error: contains() called on non-dict/non-set object", GetCurrentFileName(),
                            GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
@@ -10085,9 +10085,9 @@ void VM::InstCallBuiltinMethod(ssize_t offset) {
         throw RuntimeError("error: dict.get() called on non-dict object", GetCurrentFileName(), GetCurrentLineno(),
                            GetCurrentColStart(), GetCurrentColLen());
       }
-      Slot *found = obj->dictData->entries.Find(CurrentStack().Back());
+      Slot *found = obj->dictData->entries.Find(CurrentStack()[CurrentStack().Size() - argsSize]);
       if (found == nullptr) {
-        throw RuntimeError("error: dict.get() key not found: " + ToString(CurrentStack().Back()), GetCurrentFileName(),
+        throw RuntimeError("error: dict.get() key not found: " + ToString(CurrentStack()[CurrentStack().Size() - argsSize]), GetCurrentFileName(),
                            GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
       }
       for (size_t i = 0; i < argsSize + 1; ++i) {

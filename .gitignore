@@ -48,3 +48,4 @@ tests/gc/mem_suite/results
 
 # Ignore agent/lama which is separate repo now
 agent/lama
+graphify*
