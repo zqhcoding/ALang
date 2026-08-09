@@ -4533,6 +4533,7 @@ b = local(5)
 ```
 
 **去重规则：**
+- 每个 `.al` 模块的**规范标识**（canonical module id）由物理文件相对入口目录的路径决定（`..` 段编码为 `__alc_parent_dir__`，见 §20.2），与导入时书写的名字无关
 - 编译器和运行时都使用规范化后的文件路径（`weakly_canonical`）进行去重
 - 同一个物理文件的所有导入共享同一份字节码和同一个命名空间
 - 通过任何一个命名空间的写入都对所有其他命名空间可见
@@ -7194,17 +7195,42 @@ import config(environment="production")
 - **内容哈希**：基于 XOR 的哈希用于快速验证（非加密哈希）
 - **时间戳**：源文件修改时间用于缓存失效判断
 
-### 20.2 缓存位置
+### 20.2 缓存位置与模块标识
 
-缓存文件存储在源模块旁边，保持目录层次结构：
+缓存文件存储在**入口脚本所在目录**的 `.alc/` 子目录中（`GetCachePath` / `ModuleCacheFilePath`，`bytecode_cache.cc`、`module_path.cc`）。缓存路径完全由模块的**规范标识**（canonical module id）和入口目录决定：
 
 ```
-# Example directory structure:
-lang/
-  sample/
-    utils.al         → utils.alc (cache)
-    math/
-      calc.al        → math/calc.alc (cache)
+<入口目录>/.alc/<规范标识>.alc
+```
+
+**规范标识的构造规则：**
+
+- 对每个 `.al` 源模块，规范标识 = 该文件相对于入口目录的路径（去掉 `.al` 后缀）
+- 路径中的 `..` 段（模块位于入口目录之外的祖先目录）编码为保留段 `__alc_parent_dir__`，使标识始终是安全的相对路径
+- 例如：入口脚本 `tests/unit/main.al` 导入 `../../agent/core`（物理文件 `<proj>/agent/core.al`），规范标识为：
+  ```
+  __alc_parent_dir__/__alc_parent_dir__/agent/core
+  ```
+  其缓存文件位于：
+  ```
+  tests/unit/.alc/__alc_parent_dir__/__alc_parent_dir__/agent/core.alc
+  ```
+
+**标识一致性：**
+
+- 同一个物理文件无论如何被导入（不同入口、不同拼写），规范标识始终相同 → 缓存键相同，字节码只编译/保存一份
+- 不同目录中同名模块（如 `x/helper` 与 `y/helper`）的规范标识不同 → 不会互相覆盖（消除旧的「扁平化 basename」碰撞）
+- 规范标识写入 `.alc` 缓存头（`moduleName` 字段）并作为 `Inst_ImportModule` 的模块名，保证「编译期 → 缓存 → 运行期重解析」三处一致
+
+示例（在入口目录 `.alc/` 下的完整结构）：
+
+```
+<entry>/
+  main.al
+  utils.al         → .alc/utils.alc (cache)
+  math/
+    calc.al        → .alc/math/calc.alc (cache)
+  tests/unit/main.al  → .alc/__alc_parent_dir__/__alc_parent_dir__/<entry>/agent/core.alc
 ```
 
 ### 20.3 缓存验证
@@ -7231,7 +7257,7 @@ lang/
 
 **手动清除缓存**：
 ```bash
-rm -f lang/**/*.alc
+rm -f <入口目录>/.alc/**/*.alc
 ```
 
 ### 20.5 性能影响
@@ -7239,6 +7265,15 @@ rm -f lang/**/*.alc
 - **首次导入**：编译模块，保存缓存（大型模块约 100ms）
 - **缓存导入**：直接加载字节码（约 1-2ms，加速 50-100 倍）
 - **缓存命中率**：取决于模块稳定性
+
+### 20.6 运行时模块解析
+
+`Inst_ImportModule` 运行时按以下顺序解析模块（`vm.cc`、`module_loader.cc`）：
+
+1. **已加载注册表**：模块规范名已在本进程加载过 → 直接复用（去重）
+2. **入口逃逸模块**（规范名含 `__alc_parent_dir__` 段）：通过规范名解码为入口相对路径，在入口目录下解析物理 `.al` 文件（`module_path.cc ResolveEntryModuleFile`）。该分支只拦截含保留标记的模块名，**不影响**对标准库、原生模块及入口目录内模块的既有查找逻辑
+3. **常规查找**（`FindModuleFile`）：当前文件同目录 → 入口目录 → `ALANG_PATH` → `<binDir>/../lib` → `/usr/lib/alang`（与 §12.1.13 一致，标准库预编译 `.alc` 与原生 `.so` 走此路径，不受影响）
+4. **缓存加载**：缓存命中直接从 `<entryDir>/.alc/<规范标识>.alc` 加载字节码；未命中则该 Entry 锚定方式编译模块（`SetEntryDirectory` 统一入口锚定），再保存缓存
 
 ---
 

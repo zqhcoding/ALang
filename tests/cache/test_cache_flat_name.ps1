@@ -4,13 +4,18 @@
 # when a module is imported from outside the entry script's directory tree,
 # the compiler-derived canonical name is flattened to the basename (losing
 # path segments), which breaks re-resolution once the .alc main cache is hit
-# on a later run ("module '...' not found").
+# on a later run ("module '...' not found"). The flattening also collapses two
+# modules that share a basename in different directories onto one identity.
 #
 # Expected (correct) behaviour asserted here:
 #   - A nested entry importing a module from outside its directory tree
 #     produces the same output on a cache-hit re-run as on the first run.
 #   - A second entry in the same directory reusing a cached shared module
 #     still resolves that module's transitive dependencies.
+#   - Two modules with the same basename in different directories keep distinct
+#     identities and cache entries.
+#   - One physical module imported through different spellings is a single
+#     shared module instance with a single cache entry.
 
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $projectRoot = Split-Path -Parent (Split-Path -Parent $scriptDir)
@@ -54,8 +59,9 @@ function run_entry([string]$dir, [string]$file) {
 }
 
 try {
-    # Copy fixture module tree into the temp dir.
+    # Copy fixture module trees into the temp dir.
     Copy-Item -Recurse "$scriptDir\flat_name\*" $tmpDir
+    Copy-Item -Recurse "$scriptDir\unique_name\*" $tmpDir
 
     # =====================================================================
     # Scenario 1: root-level entry (identity keeps the "agent/core" prefix)
@@ -91,6 +97,28 @@ import ../../agent/core
     Set-Content -LiteralPath (Join-Path $tmpDir "tests\unit\other.al") -NoNewline -Value $other
     $otherOut = run_entry (Join-Path $tmpDir "tests\unit") "other.al"
     check "second entry output" "other:8" $otherOut
+
+    # =====================================================================
+    # Scenario 4: same-basename modules in different directories stay unique
+    # =====================================================================
+    Write-Host ""
+    Write-Host "Scenario 4: 'x/helper' vs 'y/helper' (same basename, different dirs)"
+    $u4_1 = run_entry $tmpDir "main.al"
+    $u4_2 = run_entry $tmpDir "main.al"
+    check "unique run output" "x=X-moduley=Y-module" $u4_1
+    check "unique cache-hit re-run" $u4_1 $u4_2
+
+    # =====================================================================
+    # Scenario 5: one module imported via two spellings -> one instance
+    # =====================================================================
+    Write-Host ""
+    Write-Host "Scenario 5: one module via 'shared/helper' and 'x/../shared/helper'"
+    $u5_1 = run_entry $tmpDir "spell.al"
+    $u5_2 = run_entry $tmpDir "spell.al"
+    check "multi-spelling output" "SHAREDSHAREDsame=true" $u5_1
+    check "multi-spelling cache-hit re-run" $u5_1 $u5_2
+    $uniqueCaches = @(Get-ChildItem -Recurse "$tmpDir\.alc\shared" -Filter "helper.alc" -ErrorAction SilentlyContinue).Count
+    check "single cache entry for shared module" "1" "$uniqueCaches"
 } finally {
     Remove-Item $tmpDir -Recurse -Force -ErrorAction SilentlyContinue
 }

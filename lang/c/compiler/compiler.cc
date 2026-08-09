@@ -16,6 +16,7 @@
 
 #include "compiler/compiler.h"
 #include "cache/bytecode_cache.h"  // BytecodeCache implementation
+#include "compiler/cache/module_path.h"
 #include "compiler/pass/bytecode_passes.h"
 
 #include "common/common.h"
@@ -3720,6 +3721,10 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
   // Compute canonical module name for .al source modules only.
   // For native .so and pre-compiled .alc modules, keep the original moduleName
   // (they are resolved by name at runtime, not by file path).
+  // The canonical name is the entry-anchored, entry-relative path (with ".."
+  // segments encoded via "__alc_parent_dir__"), see CanonicalModuleId. This
+  // gives every physical module a unique id regardless of the import spelling,
+  // and matches the cache path (ModuleCacheFilePath) used at runtime.
 #ifdef _WIN32
   static constexpr const char kNativeExt[] = ".dll";
 #elif defined(__APPLE__)
@@ -3733,25 +3738,9 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
   bool isAlcModule = moduleFile.size() >= 4 && moduleFile.substr(moduleFile.size() - 4) == ".alc";
 
   if (!isNativeModule && !isAlcModule) {
-    std::string canonicalModName = moduleName;
-    std::string canonNoExt = canonicalFile;
-    if (canonNoExt.size() >= 3 && canonNoExt.substr(canonNoExt.size() - 3) == ".al") {
-      canonNoExt = canonNoExt.substr(0, canonNoExt.size() - 3);
-    }
-    if (!rootEntryDirectory_.empty() && canonNoExt.size() > rootEntryDirectory_.size() + 1 &&
-        canonNoExt.find(rootEntryDirectory_) == 0) {
-      canonicalModName = canonNoExt.substr(rootEntryDirectory_.size() + 1);
-    } else if (!rootEntryDirectory_.empty() && canonNoExt.size() == rootEntryDirectory_.size() &&
-               canonNoExt == rootEntryDirectory_) {
-      size_t lastSlash = canonNoExt.find_last_of('/');
-      if (lastSlash != std::string::npos) {
-        canonicalModName = canonNoExt.substr(lastSlash + 1);
-      }
-    } else {
-      size_t lastSlash = canonNoExt.find_last_of('/');
-      if (lastSlash != std::string::npos) {
-        canonicalModName = canonNoExt.substr(lastSlash + 1);
-      }
+    std::string canonicalModName = CanonicalModuleId(canonicalFile, rootEntryDirectory_);
+    if (canonicalModName.empty()) {
+      canonicalModName = moduleName;
     }
     (*moduleFilePathToName_)[canonicalFile] = canonicalModName;
     moduleName = canonicalModName;
@@ -7544,8 +7533,13 @@ std::unordered_map<std::string, std::vector<Code>> Compiler::CollectTransitiveMo
     // Get this module's dependencies from its .alc cache header
     BytecodeCache modCache;
     std::string modSourcePath;
-    // Find the .al source file to derive the .alc path
+    // Find the .al source file to derive the .alc path.
+    // Entry-escaped modules (__alc_parent_dir__ ids) resolve via the entry
+    // anchor since the legacy name-based search cannot find them.
     auto modAlPath = moduleLoader_->FindAlModuleFile(modName, filename_);
+    if (modAlPath.empty()) {
+      modAlPath = ResolveEntryModuleFile(modName, rootEntryDirectory_);
+    }
     if (modAlPath.empty()) {
       continue;
     }
@@ -7563,6 +7557,9 @@ std::unordered_map<std::string, std::vector<Code>> Compiler::CollectTransitiveMo
         if (!result.count(dep)) {
           BytecodeCache depCache;
           auto depAlPath = moduleLoader_->FindAlModuleFile(dep, filename_);
+          if (depAlPath.empty()) {
+            depAlPath = ResolveEntryModuleFile(dep, rootEntryDirectory_);
+          }
           if (!depAlPath.empty()) {
             std::string depCachePath = depCache.GetCachePath(dep, depAlPath, rootEntryDirectory_);
             std::vector<Code> depCodes;

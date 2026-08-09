@@ -22,6 +22,7 @@
 #include "compiler/compiler.h"
 #include "compiler/cache/bytecode_cache.h"
 #include "compiler/cache/bundle_cache.h"
+#include "compiler/cache/module_path.h"
 #include "lexer/lexer.h"
 #include "options.h"
 #include "parser/parser.h"
@@ -77,9 +78,14 @@ LoadedModules LoadAlcWithDependencies(const std::string &alcPath, const struct a
     }
     loadedModules.insert(modName);
 
-    // Find module .alc file: search relative to main .alc, then import paths
+    // Get this module's dependencies from its .alc cache header
     std::string modAlcPath;
     auto modAlPath = alcModuleLoader.FindAlModuleFile(modName, alcHeader.sourcePath);
+    if (modAlPath.empty()) {
+      // Entry-escaped module: anchor under the main .alc's entry dir.
+      modAlPath = compiler::ResolveEntryModuleFile(
+        modName, fs::path(alcHeader.sourcePath).parent_path().string());
+    }
     if (!modAlPath.empty()) {
       // Derive .alc path from .al source path (standard cache structure)
       std::string alcEntryDir = fs::path(alcHeader.sourcePath).parent_path().string();
@@ -437,12 +443,18 @@ int main(int argc, char **argv) {
         compiler::BytecodeCache modCache;
         std::vector<compiler::Code> modCodes;
         compiler::CachedHeader modHeader;
+        std::string modCachePath;
         // Find the .al source file to derive the .alc cache path
-        auto modAlPath = moduleLoader.FindAlModuleFile(modName, cachedHeader.sourcePath);
+        std::string modAlPath = moduleLoader.FindAlModuleFile(modName, cachedHeader.sourcePath);
+        if (modAlPath.empty()) {
+          // Entry-escaped module: anchor under the cached main's entry dir.
+          modAlPath = compiler::ResolveEntryModuleFile(
+            modName, fs::path(cachedHeader.sourcePath).parent_path().string());
+        }
         if (modAlPath.empty()) {
           continue;
         }
-        std::string modCachePath =
+        modCachePath =
           modCache.GetCachePath(modName, modAlPath, fs::path(cachedHeader.sourcePath).parent_path().string());
         if (modCache.IsValid(modCachePath, modAlPath) && modCache.Load(modCachePath, modCodes, modHeader)) {
           compiler::BytecodeCache::Dump(modCodes, modName);

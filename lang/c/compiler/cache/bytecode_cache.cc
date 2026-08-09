@@ -15,6 +15,7 @@
  */
 
 #include "cache/bytecode_cache.h"
+#include "compiler/cache/module_path.h"
 #include "compiler/compiler.h"
 
 #include <algorithm>
@@ -57,109 +58,16 @@ BytecodeCache::~BytecodeCache() {}
 
 std::string BytecodeCache::GetCachePath(const std::string &moduleName, const std::string &sourceFile,
                                         const std::string &baseDir) {
-  // Cache directory: .alc/ under baseDir (entry script directory or sourceFile parent)
-  // Structure: .alc/<relative_path>/<module_basename>.alc
-  // This replaces cwd-based cache paths, making cache location independent of
-  // where the user runs the program.
-
-  // Normalize sourceFile to canonical path so that different relative paths
-  // (e.g., "tests/../agent/events.al" vs "agent/events.al") produce the same
-  // cache path for the same physical file.
-  std::string normSource = std::filesystem::weakly_canonical(sourceFile).string();
-#ifdef _WIN32
-  std::replace(normSource.begin(), normSource.end(), '\\', '/');
-#endif
-
-  // Also normalize moduleName for consistent path separators
-  std::string normModuleName = moduleName;
-#ifdef _WIN32
-  std::replace(normModuleName.begin(), normModuleName.end(), '\\', '/');
-#endif
-
-  // Determine base directory for cache storage
-  std::string cacheBase;
-  if (!baseDir.empty()) {
-    cacheBase = std::filesystem::weakly_canonical(baseDir).string();
-#ifdef _WIN32
-    std::replace(cacheBase.begin(), cacheBase.end(), '\\', '/');
-#endif
-  } else {
-    // Fallback: use sourceFile's parent directory as cache base
-    cacheBase = normSource;
-    size_t lastSlash = cacheBase.find_last_of('/');
-    if (lastSlash != std::string::npos) {
-      cacheBase = cacheBase.substr(0, lastSlash);
-    } else {
-      cacheBase = ".";
-    }
-  }
-
-  // Compute relative path from cacheBase to sourceFile's directory
-  std::string sourceDir = normSource;
-  size_t lastSlash = sourceDir.find_last_of('/');
-  if (lastSlash != std::string::npos) {
-    sourceDir = sourceDir.substr(0, lastSlash);
-  } else {
-    sourceDir = ".";
-  }
-
-  // Get relative path from cacheBase to sourceDir
-  std::string relativeDir;
-  if (sourceDir.find(cacheBase) == 0 && sourceDir.length() > cacheBase.length() &&
-      sourceDir[cacheBase.length()] == '/') {
-    relativeDir = sourceDir.substr(cacheBase.length() + 1);
-  } else if (sourceDir == cacheBase) {
-    relativeDir = "";
-  } else {
-    // sourceDir is not under cacheBase — use sourceDir directly as relative path
-    // This happens for stdlib modules that are in a different directory tree
-    // Walk up from sourceDir to find a relative path
-    std::string rel = std::filesystem::relative(sourceDir, cacheBase).string();
-#ifdef _WIN32
-    std::replace(rel.begin(), rel.end(), '\\', '/');
-#endif
-    if (rel == ".." || rel.substr(0, 3) == "../" || rel.find("/../") != std::string::npos ||
-        (rel.size() > 3 && rel.substr(rel.size() - 3) == "/..")) {
-      // Source is outside cacheBase — just use flat name under cacheBase/.alc/
-      size_t srcSlash = sourceDir.find_last_of('/');
-      if (srcSlash != std::string::npos) {
-        relativeDir = sourceDir.substr(srcSlash + 1);
-      } else {
-        relativeDir = sourceDir;
-      }
-    } else {
-      relativeDir = rel;
-      if (relativeDir == ".") {
-        relativeDir = "";
-      }
-    }
-  }
-
-  // Module basename (last segment after /)
-  std::string moduleBasename = normModuleName;
-  size_t moduleSlash = normModuleName.find_last_of('/');
-  if (moduleSlash != std::string::npos) {
-    moduleBasename = moduleName.substr(moduleSlash + 1);
-  }
-
-  // Build cache path: cacheBase/.alc/<relativeDir>/<moduleBasename>.alc
-  std::string cacheDir = cacheBase + "/.alc";
-  std::string cachePath;
-  if (relativeDir.empty()) {
-    cachePath = cacheDir + "/" + moduleBasename + ".alc";
-  } else {
-    cachePath = cacheDir + "/" + relativeDir + "/" + moduleBasename + ".alc";
-  }
-
-  // Create cache directory structure (cross-platform)
-  if (!relativeDir.empty()) {
-    fs::path fullPath = fs::path(cacheDir) / relativeDir;
-    fs::create_directories(fullPath);
-  } else {
-    fs::create_directories(cacheDir);
-  }
-
-  return cachePath;
+  // Cache path derives purely from the (canonical) module id and the entry
+  // directory, so every caller -- CLI load, CLI dump walk, compiler save, VM
+  // runtime -- computes the same path for the same module:
+  //   <entryDir>/.alc/<id>.alc
+  // Entry-escaped ids keep their "__alc_parent_dir__" marker segments as
+  // subdirectories (still under the entry's .alc/), which is stable and
+  // unique. sourceFile is no longer used: the id already encodes the full
+  // entry-relative path, so two modules sharing a basename can never collide.
+  (void)sourceFile;
+  return lang::compiler::ModuleCacheFilePath(moduleName, baseDir);
 }
 
 bool BytecodeCache::IsValid(const std::string &cachePath, const std::string &sourceFile, bool skipSourceValidation) {

@@ -42,6 +42,7 @@
 #include "parser/parser.h"
 #include "compiler/compiler.h"
 #include "compiler/cache/bytecode_cache.h"
+#include "compiler/cache/module_path.h"
 #include "vm/intrinsic.h"
 #include "jit/ir.h"
 #include "jit/trace_recorder.h"
@@ -6629,7 +6630,16 @@ void VM::InstImportModule(ssize_t offset) {
     if (currentSourcePath.empty() || codes_[frame_->code].type != CodeModule) {
       currentSourcePath = filename_;
     }
-    std::string moduleFile = nativeModuleLoader_.FindModuleFile(moduleName, currentSourcePath);
+    std::string entryDir = nativeModuleLoader_.GetEntryDirectory();
+    std::string moduleFile;
+    // Entry-escaped modules carry a "__alc_parent_dir__" canonical id that the
+    // name-based search cannot resolve; anchor them at the run's entry dir.
+    if (compiler::IsEntryEscapedModule(moduleName)) {
+      moduleFile = compiler::ResolveEntryModuleFile(moduleName, entryDir);
+    }
+    if (moduleFile.empty()) {
+      moduleFile = nativeModuleLoader_.FindModuleFile(moduleName, currentSourcePath);
+    }
     // Check if FindModuleFile returned a .alc file — load bytecode directly
     if (!moduleFile.empty() && moduleFile.size() >= 4 && moduleFile.substr(moduleFile.size() - 4) == ".alc") {
       moduleCodeIndex = LoadAlcBytecode(moduleFile, moduleName);
@@ -6698,6 +6708,9 @@ void VM::InstImportModule(ssize_t offset) {
       compiler::Compiler moduleCompiler(&moduleParser, false, false, true, true);
       std::string vmEntryDir = nativeModuleLoader_.GetEntryDirectory();
       if (!vmEntryDir.empty()) {
+        // Anchor canonical module ids at the run's entry dir so the ids emitted
+        // here match those produced by the top-level compile of the program.
+        moduleCompiler.SetEntryDirectory(vmEntryDir);
         moduleCompiler.AddModuleImportPath(vmEntryDir);
       }
       moduleCompiler.Compile();

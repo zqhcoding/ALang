@@ -233,6 +233,20 @@ class Compiler {
   // Add an import path to the module loader (for VM to add root entry dir to child compilers)
   void AddModuleImportPath(const std::string &path) { moduleLoader_->AddImportPath(path); }
 
+  // Re-anchor this compiler (and its module loader) to a shared entry directory.
+  // Used by the VM when lazily compiling an imported module at runtime: the
+  // module's own directory is not the canonical anchor -- all modules of a run
+  // must anchor their canonical ids at the same root entry dir, otherwise the
+  // emitted ids (and the cache keys) would not match those produced by the
+  // top-level compile of the same program.
+  void SetEntryDirectory(const std::string &entryDir) {
+    if (entryDir.empty() || moduleLoader_ == nullptr) {
+      return;
+    }
+    moduleLoader_->SetEntryDirectory(entryDir);
+    rootEntryDirectory_ = moduleLoader_->GetEntryDirectory();
+  }
+
   // Return true if stmt was handled, otherwise return false.
   bool CallStmtHandler(StmtConstPtr stmt) { return (this->*stmtHandlers_[stmt->type])(stmt); }
 
