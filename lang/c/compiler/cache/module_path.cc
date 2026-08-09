@@ -16,6 +16,8 @@
 
 #include "compiler/cache/module_path.h"
 
+#include "common/logger.h"
+
 #include <cstdint>
 #include <cstdio>
 #include <filesystem>
@@ -38,15 +40,25 @@ static std::string NormalizeSlashes(std::string s) {
 }
 
 static std::vector<std::string> SplitSegments(const std::string &s) {
+#ifdef _WIN32
+  // Callers pass module ids from many sources; on Windows those can be
+  // backslash paths (e.g. a still-unstripped canonical filename), so split on
+  // both separators. POSIX leaves backslashes untouched (valid filename char).
+  std::string norm = s;
+  std::replace(norm.begin(), norm.end(), '\\', '/');
+  const std::string &src = norm;
+#else
+  const std::string &src = s;
+#endif
   std::vector<std::string> out;
   size_t start = 0;
-  while (start <= s.size()) {
-    size_t slash = s.find('/', start);
+  while (start <= src.size()) {
+    size_t slash = src.find('/', start);
     if (slash == std::string::npos) {
-      out.push_back(s.substr(start));
+      out.push_back(src.substr(start));
       break;
     }
-    out.push_back(s.substr(start, slash - start));
+    out.push_back(src.substr(start, slash - start));
     start = slash + 1;
   }
   return out;
@@ -185,9 +197,17 @@ std::string ModuleCacheFilePath(const std::string &moduleId, const std::string &
   }
 
   // Sanitize id segments so the cache path never escapes the entry's .alc/ dir.
+  // Absolute / volume-root fragments (e.g. a stray "C:" or leading empty segment
+  // from a full Windows path) are dropped -- a drive letter embedded mid-path is
+  // illegal on Windows and made create_directories throw (uncaught -> crash).
+  // The colon check is Windows-only: ':' is a legal filename char on POSIX.
   std::string rel;
   for (const auto &seg : SplitSegments(moduleId)) {
-    if (seg.empty() || seg == ".") {
+    bool isVolume = false;
+#ifdef _WIN32
+    isVolume = seg.find(':') != std::string::npos;
+#endif
+    if (seg.empty() || seg == "." || isVolume) {
       continue;
     }
     std::string part = seg == ".." ? kAlcParentMarker : seg;
@@ -198,7 +218,18 @@ std::string ModuleCacheFilePath(const std::string &moduleId, const std::string &
   }
 
   std::string cachePath = cacheBase + "/.alc/" + rel + ".alc";
-  fs::create_directories(fs::path(cachePath).parent_path());
+  try {
+    fs::create_directories(fs::path(cachePath).parent_path());
+  } catch (const std::exception &ex) {
+    // A malformed module id must never take down the process: log it and report
+    // no cache path so callers fall back to a fresh compile without caching.
+    LOG_WARNING << "failed to create cache dir for module '" << moduleId << "' (cache path '" << cachePath
+                << "'): " << ex.what();
+    return "";
+  } catch (...) {
+    LOG_WARNING << "failed to create cache dir for module '" << moduleId << "' (cache path " << cachePath << ")";
+    return "";
+  }
   return cachePath;
 }
 

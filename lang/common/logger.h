@@ -64,6 +64,8 @@ static inline std::string GetTime() {
 
 #define LOG_ERROR Cerr() << GetTime() << " [" << __FILE__ << ':' << __LINE__ << ' ' << __FUNCTION__ << "] error: "
 
+#define LOG_WARNING Cerr() << GetTime() << " [" << __FILE__ << ':' << __LINE__ << ' ' << __FUNCTION__ << "] warning: "
+
 #define NO_LOG_OUT \
   while (false) Cout()
 

@@ -325,18 +325,12 @@ int main(int argc, char **argv) {
     }
   }
 
-  // Extract module name from filename (for cache)
+  // Extract module name from filename (for cache).
+  // fs::path().stem() handles both '/' and '\' separators, so the basename is
+  // the same on every platform even when filename is a Windows backslash path.
   std::string mainModuleName;
   if (!usingCodeString) {
-    mainModuleName = filename;
-    size_t lastSlash = mainModuleName.find_last_of('/');
-    if (lastSlash != std::string::npos) {
-      mainModuleName = mainModuleName.substr(lastSlash + 1);
-    }
-    size_t lastDot = mainModuleName.find_last_of('.');
-    if (lastDot != std::string::npos) {
-      mainModuleName = mainModuleName.substr(0, lastDot);
-    }
+    mainModuleName = fs::path(filename).stem().string();
   }
 
   // --- Standalone .alc execution ---
