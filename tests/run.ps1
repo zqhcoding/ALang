@@ -456,6 +456,35 @@ function RunTestRound {
     Remove-Item "$projectRoot\co_test_write.txt" -Force -ErrorAction SilentlyContinue
     Write-Host ""
 
+    # --- Cache Flat-Name Suite ---
+    Write-Host "Running Cache Flat-Name Suite ..."
+    Write-Host "-----------------------------------------"
+    $flatOk = $false
+    $flatPs1 = Join-Path $scriptDir "cache\test_cache_flat_name.ps1"
+    if (Test-Path $flatPs1) {
+        & $flatPs1
+        $flatOk = ($LASTEXITCODE -eq 0)
+    }
+    if (-not $flatOk) {
+        $haveBash2 = Get-Command "bash" -ErrorAction SilentlyContinue
+        if ($haveBash2) {
+            $flatSh = Join-Path $scriptDir "cache\test_cache_flat_name.sh"
+            if (Test-Path $flatSh) {
+                & bash $flatSh
+                $flatOk = ($LASTEXITCODE -eq 0)
+            }
+        }
+    }
+    if ($flatOk) {
+        Write-Host "Cache Flat-Name Suite: PASS"
+        $passedTests++
+    } else {
+        Write-Host "Cache Flat-Name Suite: FAIL"
+        $failedTests += "cache/flat_name"
+    }
+    $totalTests++
+    Write-Host ""
+
     Write-Host "========================================="
     Write-Host "  $roundLabel Summary"
     Write-Host "========================================="

@@ -293,6 +293,19 @@ run_test_round() {
     total_tests=$((total_tests + 1))
     echo
 
+    # Run Cache Flat-Name Suite
+    echo "Running Cache Flat-Name Suite ..."
+    echo "-----------------------------------------"
+    if bash "$SCRIPT_DIR/cache/test_cache_flat_name.sh"; then
+        echo "✓ Cache Flat-Name Suite: PASS"
+        passed_tests=$((passed_tests + 1))
+    else
+        echo "✗ Cache Flat-Name Suite: FAIL"
+        failed_tests+=("cache/flat_name")
+    fi
+    total_tests=$((total_tests + 1))
+    echo
+
     echo "========================================="
     echo "  $round_label Summary"
     echo "========================================="
