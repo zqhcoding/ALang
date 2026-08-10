@@ -4598,7 +4598,13 @@ void VM::InstStoreGlobal(ssize_t offset) {
       slot = ApplyModuleInitializerOverride(name, slot);
       uint32_t nameId = SymInternId(frame_->moduleObject->classCodeIndex, offset);
       frame_->moduleObject->attrs.Insert(nameId, slot);
-      if (offset < static_cast<ssize_t>(LocalVars().size())) {
+      // Only module-level frames keep their module variables in LocalVars().
+      // For method/function frames (e.g. a class method writing a module
+      // global via extern), LocalVars() is the method's own local array and
+      // must NOT be written here — the offset is a module-symbol index, not
+      // a local slot, and writing would silently clobber a method local
+      // (lama input.al: textResult slot 48 overwritten by _draftInput=="").
+      if (frame_->type == CodeModule && offset < static_cast<ssize_t>(LocalVars().size())) {
         LocalVars()[offset] = slot;
       }
       CurrentStack().PopBack();
