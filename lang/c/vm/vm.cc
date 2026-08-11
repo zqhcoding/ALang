@@ -191,6 +191,21 @@ void VM::EmergencyReleaseAll() {
   stringPool_.Clear();
   CleanupCoroNativeContexts();
   GcCollector::instance().ReleaseAll();
+  // Release native module handles after ReleaseAll (CallFinalizer in
+  // ReleaseAll may still touch module namespaces during __finalize).
+  // ~VM() does the same cleanup, but it does not run after exit(); without
+  // this, ASAN would report api/dlopenHandle as leaks on error-exit paths.
+  for (auto &[name, entry] : nativeModuleCache_) {
+    if (entry.dlopenHandle != nullptr) {
+#ifdef _WIN32
+      FreeLibrary(static_cast<HMODULE>(entry.dlopenHandle));
+#else
+      dlclose(entry.dlopenHandle);
+#endif
+    }
+    delete entry.api;
+  }
+  nativeModuleCache_.clear();
 }
 
 VM::~VM() {
