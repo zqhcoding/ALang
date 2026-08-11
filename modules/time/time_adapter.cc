@@ -8,6 +8,13 @@
 #include <cstring>
 #include <thread>
 
+// Free a TimeAsyncContext held in a HeapFrame's coroNativeContext. Passed to
+// CoroBlockWithCleanup so VM shutdown can free timer contexts from coroutines
+// abandoned in CORO_WAITING state (otherwise leaked at process exit).
+static void TimeCoroContextCleanup(void *ctx) {
+  TimeAsyncContextFree(static_cast<TimeAsyncContext *>(ctx));
+}
+
 LangSlot TimeTime(LangModuleApi *api, LangSlot *args, int argc) {
   auto now = std::chrono::system_clock::now();
   double secs = std::chrono::duration<double>(now.time_since_epoch()).count();
@@ -74,7 +81,7 @@ LangSlot TimeSleep(LangModuleApi *api, LangSlot *args, int argc) {
   if (CoroCompletionHub::Instance().IsEventLoopMode()) {
     // lang::EventLoop mode: use AddTimer for zero-thread overhead
     ctx->handle = CoroCompletionHub::Instance().AddTimer(delayMs, OnTimeSleepExpired, ctx);
-    api->CoroBlock(api, ctx);
+    api->CoroBlockWithCleanup(api, ctx, TimeCoroContextCleanup);
     return api->MakeVoid();
   }
 
@@ -98,7 +105,7 @@ LangSlot TimeSleep(LangModuleApi *api, LangSlot *args, int argc) {
       },
   });
 
-  api->CoroBlock(api, ctx);
+  api->CoroBlockWithCleanup(api, ctx, TimeCoroContextCleanup);
   return api->MakeVoid();
 }
 

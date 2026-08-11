@@ -114,6 +114,85 @@ VM::VM(const std::vector<Code> &codes, const std::string &filename, bool singleF
   InitEventLoop();
 }
 
+void VM::CleanupCoroNativeContexts() {
+  // Walk the GC heap and free native-module context held in any HeapFrame's
+  // coroNativeContext. Called from ~VM/EmergencyReleaseAll before ReleaseAll so
+  // native modules can free their timer/IO state (e.g., TimeAsyncContext).
+  // Without this, coroutines abandoned in CORO_WAITING at process exit leak
+  // their native context (ASAN reports).
+  //
+  // coroNativeContext may be either a raw void* (no cleanup registered) or a
+  // heap-allocated CoroNativeContextEntry wrapping (ctx, cleanup). The entry
+  // is only present when CoroBlock ran with a registered cleanup; otherwise
+  // the raw pointer belongs to the native module and is not freed here.
+  auto &gc = GcCollector::instance();
+  gc.ForEachObject([this](GcHeader *obj) {
+    if (obj->type != GcType_HeapFrame) {
+      return;
+    }
+    auto *hf = reinterpret_cast<HeapFrame *>(obj);
+    if (hf->coroNativeContext == nullptr) {
+      return;
+    }
+    // Only free if CoroBlock wrapped it in an entry (coroNativeContextWrapped
+    // flag set). Raw contexts (no cleanup registered, or already unwrapped by
+    // CoroUnblock) are left alone — their native module owns them.
+    if (hf->coroNativeContextWrapped) {
+      auto *entry = static_cast<CoroNativeContextEntry *>(hf->coroNativeContext);
+      if (entry->cleanup != nullptr) {
+        entry->cleanup(entry->ctx);
+      }
+      delete entry;
+      hf->coroNativeContext = nullptr;
+      hf->coroNativeContextWrapped = false;
+    }
+  });
+}
+
+void VM::EmergencyReleaseAll() {
+  // Release cached native module namespace objects and coroutine queues, then
+  // run ReleaseAll to free every GC heap object. Mirrors ~VM() cleanup but is
+  // safe to call before exit() (no double-cleanup: ~VM() won't run after exit).
+  for (auto &code : codes_) {
+    if (code.cachedPlainMethodClosure != nullptr) {
+      static_cast<CallableExt *>(code.cachedPlainMethodClosure)->release();
+      code.cachedPlainMethodClosure = nullptr;
+    }
+    if (code.cachedClassInitVars != nullptr) {
+      delete static_cast<std::vector<Slot> *>(code.cachedClassInitVars);
+      code.cachedClassInitVars = nullptr;
+    }
+    if (code.cachedClosure != nullptr) {
+      auto *closureMap = static_cast<std::unordered_map<std::string, Slot> *>(code.cachedClosure);
+      delete closureMap;
+      code.cachedClosure = nullptr;
+    }
+  }
+  for (auto &[name, entry] : nativeModuleCache_) {
+    entry.namespaceObj = nullptr;
+  }
+  readyQueue_.clear();
+  stdinBlockedCoros_.clear();
+  for (auto &f : frameStack_) {
+    f.slots.Clear();
+    f.vars.clear();
+    f.names.reset();
+    f.savedVars.reset();
+    f.initializerOverrides.reset();
+    f.usedInitializerOverrides.reset();
+  }
+  moduleCache_.clear();
+  openUpvalues_ = nullptr;
+  upvaluePool_.Clear();
+  exceptionHandlers_.clear();
+  thrownValue_ = Slot();
+  coroExceptionValue_ = Slot();
+  traceHook_ = Slot();
+  stringPool_.Clear();
+  CleanupCoroNativeContexts();
+  GcCollector::instance().ReleaseAll();
+}
+
 VM::~VM() {
   for (auto &code : codes_) {
     if (code.cachedPlainMethodClosure != nullptr) {
@@ -124,12 +203,54 @@ VM::~VM() {
       delete static_cast<std::vector<Slot> *>(code.cachedClassInitVars);
       code.cachedClassInitVars = nullptr;
     }
+    if (code.cachedClosure != nullptr) {
+      auto *closureMap = static_cast<std::unordered_map<std::string, Slot> *>(code.cachedClosure);
+      delete closureMap;
+      code.cachedClosure = nullptr;
+    }
   }
-  jitTraceCache_.ForEach([](const uint64_t &key, jit::Trace *&trace) { delete trace; });
-  jitTraceCache_.Clear();
-  delete jitRecorder_;
-  jitRecorder_ = nullptr;
-  currentVmForJit_ = nullptr;
+  // Detach cached native module namespace objects from the cache. They were
+  // GcRef'd in InstImportNativeModule; ReleaseAll below frees them (and their
+  // attrs' NativeFuncExt slots) unconditionally. Do NOT GcUnref here — if Run()
+  // completed, mainCoro's stack Slot already GcUnref'd them to 0 and freed
+  // them, making this pointer dangling.
+  for (auto &[name, entry] : nativeModuleCache_) {
+    entry.namespaceObj = nullptr;
+  }
+  // Detach coroutines still in the scheduler queues. mainCoro is normally
+  // freed by RunCoroUntilDone's cleanup (balanced by the GcRef in Run), but
+  // if Run() was never called or threw before completion, it remains in the
+  // heap and ReleaseAll will free it. Do NOT GcUnref — let ReleaseAll handle
+  // all objects uniformly.
+  readyQueue_.clear();
+  stdinBlockedCoros_.clear();
+  // Clear frameStack_ slots (frames may hold GC refs). Note: Run() clears
+  // frameStack_ itself, so this is mainly for the never-run case.
+  for (auto &f : frameStack_) {
+    f.slots.Clear();
+    f.vars.clear();
+    f.names.reset();
+    f.savedVars.reset();
+    f.initializerOverrides.reset();
+    f.usedInitializerOverrides.reset();
+  }
+  moduleCache_.clear();
+  openUpvalues_ = nullptr;  // Upvalue objects are owned by upvaluePool_
+  upvaluePool_.Clear();
+  exceptionHandlers_.clear();
+  thrownValue_ = Slot();
+  coroExceptionValue_ = Slot();
+  traceHook_ = Slot();  // May hold a CallableExt; clear before final sweep
+  stringPool_.Clear();
+  CleanupCoroNativeContexts();
+  // Release all remaining GC heap objects unconditionally. All roots above
+  // have been cleared, so this frees every Object/Array/Dict/GcString/HeapFrame
+  // and their malloc-backed internal buffers (FlatHashMap buckets, std::vector
+  // elements, std::string data) which ASAN tracks. __finalize is run on objects
+  // with native resources. Must run before SetVM(nullptr) — CallFinalizer
+  // needs vm_ to look up __finalize.
+  GcCollector::instance().ReleaseAll();
+  GcCollector::instance().SetVM(nullptr);
   for (auto &[name, entry] : nativeModuleCache_) {
     if (entry.dlopenHandle != nullptr) {
 #ifdef _WIN32
@@ -141,20 +262,11 @@ VM::~VM() {
     delete entry.api;
   }
   nativeModuleCache_.clear();
-  for (auto &f : frameStack_) {
-    f.slots.Clear();
-    f.vars.clear();
-    f.names.reset();
-    f.savedVars.reset();
-    f.initializerOverrides.reset();
-    f.usedInitializerOverrides.reset();
-  }
-  moduleCache_.clear();
-  upvaluePool_.Clear();
-  exceptionHandlers_.clear();
-  thrownValue_ = Slot();
-  stringPool_.Clear();
-  GcCollector::instance().SetVM(nullptr);
+  jitTraceCache_.ForEach([](const uint64_t &key, jit::Trace *&trace) { delete trace; });
+  jitTraceCache_.Clear();
+  delete jitRecorder_;
+  jitRecorder_ = nullptr;
+  currentVmForJit_ = nullptr;
   if (eventLoop_ != nullptr) {
     lang::FreeEventLoop(eventLoop_);
     eventLoop_ = nullptr;
@@ -4089,6 +4201,11 @@ Result VM::Run(const std::vector<Argument> &args) {
   mainCoro->stack.push_back(std::move(frameStack_[0]));
   mainCoro->stack.resize(32);
   mainCoro->stackDepth = 1;
+  // GcRef for the readyQueue_ ownership. RunCoroUntilDone's cleanup GcUnref's
+  // DONE coroutines, balancing this ref so mainCoro is freed when it finishes.
+  // Without this, mainCoro's refcount stays 0 and GcUnref is a no-op, leaking
+  // the entire main execution stack (frames, vars, module objects).
+  GcRef(reinterpret_cast<GcHeader *>(mainCoro));
   readyQueue_.push_back(mainCoro);
   frameStack_.clear();
   frameDepth_ = 0;
@@ -4106,6 +4223,9 @@ Result VM::Run(const std::vector<Argument> &args) {
     int line = ex.lineno() != -1 ? ex.lineno() : GetCurrentLineno();
     const std::string &fn = !ex.filename().empty() ? ex.filename() : filename();
     ::ReportError(fn, line, ex.colStart(), ex.colLen(), msg);
+    // Release GC heap before exit — exit() skips ~VM(), so without this all
+    // GC objects and manually-refcounted extensions would leak (ASAN reports).
+    EmergencyReleaseAll();
     exit(EXIT_FAILURE);
   }
 
@@ -4132,6 +4252,14 @@ void VM::DumpStack() {
 
 void VM::CoroUnblock(HeapFrame *hf, void *io_context) {
   hf->state = CORO_READY;
+  // If CoroBlock wrapped the original context in a CoroNativeContextEntry,
+  // delete the wrapper (the raw io_context is now passed back to the native
+  // module via resumeContext, which takes ownership of freeing it on resume).
+  if (hf->coroNativeContextWrapped && hf->coroNativeContext != nullptr) {
+    auto *entry = static_cast<CoroNativeContextEntry *>(hf->coroNativeContext);
+    delete entry;
+    hf->coroNativeContextWrapped = false;
+  }
   hf->coroNativeContext = io_context;
   auto it = std::find(readyQueue_.begin(), readyQueue_.end(), hf);
   if (it == readyQueue_.end()) {
@@ -6085,6 +6213,11 @@ void VM::InstCallIntrin(ssize_t offset) {
       } else if (arg.Type() == SlotFloat) {
         code = static_cast<int>(arg.GetFloat());
       }
+      // std::exit skips stack unwinding, so ~VM() never runs. Call
+      // EmergencyReleaseAll() to free GC heap objects and manually-refcounted
+      // extensions, mirroring ~VM() cleanup. Without this, ASAN reports leaks
+      // for every program that calls exit() (common in test scripts).
+      EmergencyReleaseAll();
       std::exit(code);
       break;
     }
@@ -6530,6 +6663,13 @@ void VM::InstDefineFunc(ssize_t offset) {
     callable->codeIndex = offset;
     callable->module = frame_->moduleObject;
     callable->upvalues = nullptr;
+    // Release the previous cache entry if it was set for a different module
+    // (cachedPlainMethodClosure holds one retain). Single-module reuse never
+    // reaches this branch; multi-module instantiation (e.g., a module imported
+    // with different initializers) does, and overwriting without release leaks.
+    if (cached != nullptr) {
+      cached->release();
+    }
     funcCodeMut.cachedPlainMethodClosure = callable;
     callable->retain();  // one ref for the cache, one for the pushed slot
     funcSlot = Slot::Function(callable);

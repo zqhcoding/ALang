@@ -14,6 +14,16 @@
 #include <string>
 static HttpQueueRequest *g_currentStreamReq{nullptr};
 
+// Per-call cleanup functions passed to CoroBlockWithCleanup. VM shutdown
+// invokes these for HeapFrames abandoned in CORO_WAITING state, freeing the
+// native contexts that would otherwise leak at process exit.
+static void HttpContextCleanup(void *ctx) {
+  HttpContextFree(static_cast<HttpContext *>(ctx));
+}
+
+// Forward declared — definition below where HttpHandlerCtx is in scope.
+static void HttpHandlerCtxCleanup(void *ctx);
+
 static void HttpResumeCoro(void *api, void *hf, void *ioContext) {
   auto *alangApi = static_cast<LangModuleApi *>(api);
   alangApi->CoroUnblock(alangApi, hf, ioContext);
@@ -75,7 +85,7 @@ LangSlot HttpGet(LangModuleApi *api, LangSlot *args, int argc) {
 
   HttpHvGetAsync(url, api, HttpOnResponse, ctx);
 
-  api->CoroBlock(api, ctx);
+  api->CoroBlockWithCleanup(api, ctx, HttpContextCleanup);
   return api->MakeVoid();
 }
 
@@ -125,7 +135,7 @@ LangSlot HttpPost(LangModuleApi *api, LangSlot *args, int argc) {
     free((void *)h.value);
   }
 
-  api->CoroBlock(api, ctx);
+  api->CoroBlockWithCleanup(api, ctx, HttpContextCleanup);
   return api->MakeVoid();
 }
 
@@ -224,6 +234,32 @@ struct HttpHandlerCtx {
   LangSlot handlerFunc;
   HttpHandlerWakeupCtx *wakeupCtx;
 };
+
+// Free a HttpHandlerCtx held in a HeapFrame's coroNativeContext. Passed to
+// CoroBlockWithCleanup so VM shutdown can free the server, handler function
+// reference, and wakeup context when a coroutine is abandoned in
+// CORO_WAITING state (otherwise leaked at process exit). Note: this runs
+// only if the coroutine never resumes; on normal resume the native function
+// takes ownership of handlerCtx and frees it via its resume path.
+static void HttpHandlerCtxCleanup(void *ctx) {
+  auto *handlerCtx = static_cast<HttpHandlerCtx *>(ctx);
+  if (handlerCtx == nullptr) {
+    return;
+  }
+  if (handlerCtx->queueServer != nullptr) {
+    HttpHvClose(handlerCtx->queueServer);
+    handlerCtx->queueServer = nullptr;
+  }
+  if (handlerCtx->handlerFunc.type == LANG_SLOT_FUNCTION) {
+    // ApiFreeFunction is not directly accessible here; the LangFuncRef was
+    // allocated with `new` in ApiMakeFunction, so delete directly.
+    delete static_cast<LangFuncRef *>(handlerCtx->handlerFunc.value.ptrVal);
+    handlerCtx->handlerFunc.value.ptrVal = nullptr;
+  }
+  delete handlerCtx->wakeupCtx;
+  handlerCtx->wakeupCtx = nullptr;
+  delete handlerCtx;
+}
 
 // Build a request dict from an HttpQueueRequest
 static LangSlot BuildRequestDict(LangModuleApi *api, HttpQueueRequest *req) {
@@ -391,7 +427,7 @@ static LangSlot HttpServeHandlerImpl(LangModuleApi *api, LangSlot *args, int arg
   while (true) {
     HttpQueueRequest *req = HttpHvDequeueRequest(handlerCtx->queueServer);
     if (req == nullptr) {
-      api->CoroBlock(api, handlerCtx);
+      api->CoroBlockWithCleanup(api, handlerCtx, HttpHandlerCtxCleanup);
       return api->MakeVoid();
     }
 
@@ -434,7 +470,7 @@ LangSlot HttpListenAndServe(LangModuleApi *api, LangSlot *args, int argc) {
   ctx->alangApi = api;
   ctx->handle = server;
 
-  api->CoroBlock(api, ctx);
+  api->CoroBlockWithCleanup(api, ctx, HttpContextCleanup);
   return api->MakeVoid();
 }
 
@@ -536,7 +572,7 @@ static LangSlot HttpDoMethod(LangModuleApi *api, LangSlot *args, int argc, const
     free((void *)h.value);
   }
 
-  api->CoroBlock(api, ctx);
+  api->CoroBlockWithCleanup(api, ctx, HttpContextCleanup);
   return api->MakeVoid();
 }
 

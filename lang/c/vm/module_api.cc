@@ -387,8 +387,42 @@ static int ApiCoroBlock(LangModuleApi *api, void *ioContext) {
     return 1;
   }
 
-  // First call: save ioContext and yield the coroutine
+  // First call: save raw ioContext without wrapping. Modules that allocate
+  // ioContext and need cleanup at VM shutdown must use CoroBlockWithCleanup
+  // instead; otherwise the raw pointer is owned by the module.
   hf->coroNativeContext = ioContext;
+  hf->coroNativeContextWrapped = false;
+  hf->state = CORO_WAITING;
+  return 0;
+}
+
+static int ApiCoroBlockWithCleanup(LangModuleApi *api, void *ioContext, void (*cleanup)(void *ctx)) {
+  auto *hf = static_cast<HeapFrame *>(api->heapFrame);
+  if (hf == nullptr) {
+    // Not in coroutine context — synchronous fallback. Caller retains
+    // ownership of ioContext, so do NOT call cleanup here (caller will free
+    // it via its normal synchronous error path).
+    return 1;
+  }
+
+  // Resume path: VM has re-entered the native function with api->resumeContext
+  // set to the raw ioContext (CoroUnblock unwraps the entry before resuming).
+  // The native function takes ownership and frees it via its normal resume path.
+  if (api->resumeContext != nullptr) {
+    return 1;
+  }
+
+  // First call: wrap (ioContext, cleanup) in a CoroNativeContextEntry so VM
+  // shutdown can dispatch the correct cleanup if this coroutine is abandoned
+  // in CORO_WAITING state. CoroUnblock unwraps the entry on resume, passing
+  // the raw ioContext back through api->resumeContext — the native function
+  // then frees it via its normal resume path (calling cleanup would
+  // double-free).
+  auto *entry = new CoroNativeContextEntry();
+  entry->ctx = ioContext;
+  entry->cleanup = cleanup;
+  hf->coroNativeContext = entry;
+  hf->coroNativeContextWrapped = true;
   hf->state = CORO_WAITING;
   return 0;
 }
@@ -664,6 +698,13 @@ static void ApiReleaseObject(LangModuleApi *api, void *objPtr) {
   }
 }
 
+static void ApiRegisterCoroContextCleanup(LangModuleApi *api, void (*cleanup)(void *ctx)) {
+  // Deprecated: per-VM global cleanup is replaced by CoroBlockWithCleanup's
+  // per-call cleanup. Kept as a no-op for ABI compatibility with older modules.
+  (void)api;
+  (void)cleanup;
+}
+
 void FreeLangSlotFunction(LangSlot &slot) {
   if (slot.type == LANG_SLOT_FUNCTION && slot.value.ptrVal != nullptr) {
     auto *ref = static_cast<LangFuncRef *>(slot.value.ptrVal);
@@ -863,6 +904,7 @@ void PopulateModuleApi(LangModuleApi *api, VM *vm, Object *namespaceObj) {
   api->DictPut = ApiDictPut;
   api->SetAdd = ApiSetAdd;
   api->CoroBlock = ApiCoroBlock;
+  api->CoroBlockWithCleanup = ApiCoroBlockWithCleanup;
   api->RegisterBlockingPump = ApiRegisterBlockingPump;
   api->CoroUnblock = ApiCoroUnblock;
   api->GetAttr = ApiGetAttr;
@@ -877,6 +919,7 @@ void PopulateModuleApi(LangModuleApi *api, VM *vm, Object *namespaceObj) {
   api->ReleaseObject = ApiReleaseObject;
   api->FreeFunction = ApiFreeFunction;
   api->ThrowError = ApiThrowError;
+  api->RegisterCoroContextCleanup = ApiRegisterCoroContextCleanup;
   api->GetEventLoop = ApiGetEventLoop;
   api->PostEventLoopCallback = ApiPostEventLoopCallback;
   api->AddEventLoopTimer = ApiAddEventLoopTimer;

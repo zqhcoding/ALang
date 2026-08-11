@@ -247,6 +247,18 @@ class GcCollector {
     sentinel_.next = obj;
   }
 
+  // Visit every live GC heap object. Used by VM cleanup (e.g., to free native
+  // coroutine contexts held in HeapFrames before ReleaseAll frees the heap).
+  template <typename Fn>
+  void ForEachObject(Fn &&fn) {
+    GcHeader *cur = sentinel_.next;
+    while (cur != &sentinel_) {
+      GcHeader *next = cur->next;
+      fn(cur);
+      cur = next;
+    }
+  }
+
   // Declared here, defined in gc.cc (needs full type definitions)
   void FreeObject(GcHeader *obj);
   void Collect();
@@ -256,6 +268,13 @@ class GcCollector {
   void UnrefChildSlots(GcHeader *obj);
   void ClearChildSlots(GcHeader *obj);
   void CallFinalizer(GcHeader *obj);
+
+  // Release every GC object on the heap. Called by ~VM() after all roots
+  // are cleared so that objects' malloc-backed internal buffers (FlatHashMap
+  // buckets, std::vector elements, std::string data) are freed, which ASAN
+  // tracks. Slab pages themselves are reclaimed by the OS at process exit.
+  // Must be called before SetVM(nullptr) — CallFinalizer needs vm_.
+  void ReleaseAll();
 
   void OnAlloc();  // Defined in gc.cc (needs full VM type)
 

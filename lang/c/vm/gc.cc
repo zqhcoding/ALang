@@ -83,6 +83,46 @@ void GcCollector::Collect() {
   AdjustThreshold();
 }
 
+void GcCollector::ReleaseAll() {
+  // Free every object on the heap unconditionally. Called by ~VM() after all
+  // roots are cleared. Mirrors SweepPhase's multi-phase approach but releases
+  // ALL objects (not just unmarked ones). Slab pages are left for OS
+  // reclamation at process exit.
+  std::vector<GcHeader *> toFree;
+  GcHeader *cur = sentinel_.next;
+  while (cur != &sentinel_) {
+    GcHeader *next = cur->next;
+    cur->prev->next = cur->next;
+    cur->next->prev = cur->prev;
+    cur->prev = cur;
+    cur->next = cur;
+    toFree.push_back(cur);
+    cur = next;
+  }
+  if (vm_ != nullptr) {
+    for (auto *obj : toFree) {
+      CallFinalizer(obj);
+    }
+  }
+  // Pin all objects' refcounts so that Slot destructors running during
+  // FreeObject (which call GcUnref on GC-managed children) do not trigger
+  // recursive FreeObject on objects still pending in toFree. This replaces
+  // the need for ClearChildSlots: Slot destructors can now safely release
+  // manually-refcounted extensions (CallableExt/NativeFuncExt) AND GcUnref
+  // GC children without risk of double-free. ReleaseAll itself owns the
+  // final FreeObject pass.
+  for (auto *obj : toFree) {
+    obj->refcount = 0x7FFFFFFF;
+  }
+  // Free all objects. Destructors run with pinned refcounts, so:
+  //  - NativeFuncExt/CallableExt are released via Slot::~Slot
+  //  - GC children's GcUnref is a no-op (refcount stays > 0)
+  //  - FlatHashMap/vector/string internal buffers are freed by their dtors
+  for (auto *obj : toFree) {
+    FreeObject(obj);
+  }
+}
+
 void GcCollector::SweepPhase() {
   // Collect unmarked objects, unlink them, then clear+free.
   // Must unlink before free because malloc releases memory immediately,
@@ -273,14 +313,14 @@ void GcCollector::UnrefChildSlots(GcHeader *obj) {
         if (h != nullptr && !IsInterned(h) && h->type == GcType_String && h->refcount > 0) {
           --h->refcount;
         }
-        Slot::RawClear(val);
+        Slot::ReleaseAndClear(val);
       });
       for (auto &v : o->flatAttrs) {
         GcHeader *h = v.GcPtr();
         if (h != nullptr && !IsInterned(h) && h->type == GcType_String && h->refcount > 0) {
           --h->refcount;
         }
-        Slot::RawClear(v);
+        Slot::ReleaseAndClear(v);
       }
       o->arrayData = nullptr;
       o->dictData = nullptr;
@@ -297,7 +337,7 @@ void GcCollector::UnrefChildSlots(GcHeader *obj) {
         if (h != nullptr && !IsInterned(h) && h->type == GcType_String && h->refcount > 0) {
           --h->refcount;
         }
-        Slot::RawClear(e);
+        Slot::ReleaseAndClear(e);
       }
       break;
     }
@@ -312,8 +352,8 @@ void GcCollector::UnrefChildSlots(GcHeader *obj) {
         if (vh != nullptr && !IsInterned(vh) && vh->type == GcType_String && vh->refcount > 0) {
           --vh->refcount;
         }
-        Slot::RawClear(const_cast<Slot &>(key));
-        Slot::RawClear(value);
+        Slot::ReleaseAndClear(const_cast<Slot &>(key));
+        Slot::ReleaseAndClear(value);
       });
       break;
     }
@@ -324,7 +364,7 @@ void GcCollector::UnrefChildSlots(GcHeader *obj) {
         if (h != nullptr && !IsInterned(h) && h->type == GcType_String && h->refcount > 0) {
           --h->refcount;
         }
-        Slot::RawClear(const_cast<Slot &>(m));
+        Slot::ReleaseAndClear(const_cast<Slot &>(m));
       }
       break;
     }
@@ -339,14 +379,14 @@ void GcCollector::UnrefChildSlots(GcHeader *obj) {
           if (h != nullptr && !IsInterned(h) && h->type == GcType_String && h->refcount > 0) {
             --h->refcount;
           }
-          Slot::RawClear(s);
+          Slot::ReleaseAndClear(s);
         }
         for (auto &s : f.vars) {
           GcHeader *h = s.GcPtr();
           if (h != nullptr && !IsInterned(h) && h->type == GcType_String && h->refcount > 0) {
             --h->refcount;
           }
-          Slot::RawClear(s);
+          Slot::ReleaseAndClear(s);
         }
         if (f.names) {
           for (auto &[_, s] : *f.names) {
@@ -354,7 +394,7 @@ void GcCollector::UnrefChildSlots(GcHeader *obj) {
             if (h != nullptr && !IsInterned(h) && h->type == GcType_String && h->refcount > 0) {
               --h->refcount;
             }
-            Slot::RawClear(const_cast<Slot &>(s));
+            Slot::ReleaseAndClear(const_cast<Slot &>(s));
           }
         }
         if (f.savedVars != nullptr) {
@@ -363,7 +403,7 @@ void GcCollector::UnrefChildSlots(GcHeader *obj) {
             if (h != nullptr && !IsInterned(h) && h->type == GcType_String && h->refcount > 0) {
               --h->refcount;
             }
-            Slot::RawClear(sv);
+            Slot::ReleaseAndClear(sv);
           }
         }
       }
@@ -372,7 +412,7 @@ void GcCollector::UnrefChildSlots(GcHeader *obj) {
         if (h != nullptr && !IsInterned(h) && h->type == GcType_String && h->refcount > 0) {
           --h->refcount;
         }
-        Slot::RawClear(hf->result);
+        Slot::ReleaseAndClear(hf->result);
       }
       break;
     }
@@ -389,9 +429,9 @@ void GcCollector::ClearChildSlots(GcHeader *obj) {
   switch (obj->type) {
     case GcType_Object: {
       auto *o = reinterpret_cast<Object *>(obj);
-      o->attrs.ForEach([](uint32_t key, Slot &val) { Slot::RawClear(val); });
+      o->attrs.ForEach([](uint32_t key, Slot &val) { Slot::ReleaseAndClear(val); });
       for (auto &v : o->flatAttrs) {
-        Slot::RawClear(v);
+        Slot::ReleaseAndClear(v);
       }
       o->arrayData = nullptr;
       o->dictData = nullptr;
@@ -404,22 +444,22 @@ void GcCollector::ClearChildSlots(GcHeader *obj) {
     }
     case GcType_Array: {
       for (auto &e : reinterpret_cast<Array *>(obj)->elements) {
-        Slot::RawClear(e);
+        Slot::ReleaseAndClear(e);
       }
       break;
     }
     case GcType_Dict: {
       auto *d = reinterpret_cast<Dict *>(obj);
       d->entries.ForEach([](const Slot &key, Slot &value) {
-        Slot::RawClear(const_cast<Slot &>(key));
-        Slot::RawClear(value);
+        Slot::ReleaseAndClear(const_cast<Slot &>(key));
+        Slot::ReleaseAndClear(value);
       });
       break;
     }
     case GcType_Set: {
       auto *s = reinterpret_cast<Set *>(obj);
       for (const Slot &m : s->members) {
-        Slot::RawClear(const_cast<Slot &>(m));
+        Slot::ReleaseAndClear(const_cast<Slot &>(m));
       }
       break;
     }
@@ -430,23 +470,23 @@ void GcCollector::ClearChildSlots(GcHeader *obj) {
       auto *hf = reinterpret_cast<HeapFrame *>(obj);
       for (auto &f : hf->stack) {
         for (auto &s : f.slots) {
-          Slot::RawClear(s);
+          Slot::ReleaseAndClear(s);
         }
         for (auto &s : f.vars) {
-          Slot::RawClear(s);
+          Slot::ReleaseAndClear(s);
         }
         if (f.names) {
           for (auto &[_, s] : *f.names) {
-            Slot::RawClear(const_cast<Slot &>(s));
+            Slot::ReleaseAndClear(const_cast<Slot &>(s));
           }
         }
         if (f.savedVars != nullptr) {
           for (auto &sv : *f.savedVars) {
-            Slot::RawClear(sv);
+            Slot::ReleaseAndClear(sv);
           }
         }
       }
-      Slot::RawClear(hf->result);
+      Slot::ReleaseAndClear(hf->result);
       break;
     }
     case GcType_ExceptionInfo: {

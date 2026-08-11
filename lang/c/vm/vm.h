@@ -221,6 +221,26 @@ struct Slot {
 
   static void RawClear(Slot &s) { s.data_ = kTagMisc; }
 
+  // Release manually-refcounted extensions (CallableExt/NativeFuncExt) held in
+  // the slot, then RawClear. Used by GC sweep paths (UnrefChildSlots/
+  // ClearChildSlots) which must not run Slot destructors (to avoid GcUnref
+  // chains), but still need to release non-GC extensions to prevent leaks.
+  static void ReleaseAndClear(Slot &s) {
+    uint64_t tag = s.data_ & kTopMask;
+    if (tag == kTagFunction || tag == kTagGraph || tag == kTagClass) {
+      auto *c = reinterpret_cast<CallableExt *>(s.data_ & kPtrMask);
+      if (c != nullptr) {
+        c->release();
+      }
+    } else if (tag == kTagNativeFunc) {
+      auto *f = reinterpret_cast<NativeFuncExt *>(s.data_ & kPtrMask);
+      if (f != nullptr) {
+        f->release();
+      }
+    }
+    s.data_ = kTagMisc;
+  }
+
   static GcHeader *GcHeaderFromData(uint64_t raw) {
     uint64_t tag = raw & kTopMask;
     switch (tag) {
@@ -1194,13 +1214,30 @@ struct Frame {
   }
 };
 
+// Coroutine native-context wrapper: pairs a native module's opaque context
+// pointer with the module's cleanup function. Stored in HeapFrame's
+// coroNativeContext via the CoroBlockWithCleanup API. On VM shutdown,
+// CleanupCoroNativeContexts walks the heap and invokes cleanup on each,
+// freeing native state (e.g., timer/IO contexts) that would otherwise leak
+// when a coroutine is abandoned in CORO_WAITING at process exit.
+struct CoroNativeContextEntry {
+  void *ctx{nullptr};
+  void (*cleanup)(void *ctx){nullptr};
+};
+
 struct HeapFrame : public GcHeader {
   CoroState state{CORO_READY};
   std::vector<Frame> stack;  // Complete call stack for this coroutine
   size_t stackDepth{0};      // Current frame depth into stack
   size_t retryPc{0};         // For I/O retry (Phase 2)
   Slot result;
-  void *coroNativeContext{nullptr};                 // Saved native function context for I/O resume
+  // Saved native function context for I/O resume. When the native function
+  // used CoroBlockWithCleanup, the raw void* is wrapped in a heap-allocated
+  // CoroNativeContextEntry (ctx + cleanup) so VM shutdown can dispatch the
+  // correct per-call cleanup. When the native function used plain CoroBlock,
+  // the raw void* is stored directly and is owned by the native module.
+  void *coroNativeContext{nullptr};
+  bool coroNativeContextWrapped{false};  // True when coroNativeContext points to a CoroNativeContextEntry
   bool coroResumingNative{false};                   // True when re-dispatching yielded native instruction
   std::vector<ExceptionHandler> exceptionHandlers;  // Persisted across coroutine slices
   HeapFrame() { refcount = 0; }
@@ -1902,6 +1939,14 @@ class VM {
   void ReportError(const std::string &msg);
 
   void GcMarkRoots();
+
+  // Emergency cleanup for exit() paths that skip ~VM(). Releases GC heap and
+  // manually-refcounted extensions so ASAN does not report leaks on error exit.
+  void EmergencyReleaseAll();
+
+  // Free native-module context held in HeapFrames' coroNativeContext via the
+  // per-call cleanup registered with CoroBlockWithCleanup. Called before ReleaseAll.
+  void CleanupCoroNativeContexts();
 
   // Resume a coroutine from I/O-waiting state (called by native module API)
   void CoroUnblock(HeapFrame *hf, void *io_context);

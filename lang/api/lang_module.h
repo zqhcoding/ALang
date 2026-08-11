@@ -123,7 +123,17 @@ struct LangModuleApi {
   // On first call: native func should save state in ioContext and return MakeVoid().
   // On resume: the native func is re-called, and api->resumeContext contains
   //   the previously saved ioContext. The func should check this to continue.
+  // Note: ioContext is stored as a raw pointer. If it is heap-allocated and
+  //   would leak when the coroutine is abandoned in CORO_WAITING at process
+  //   exit, use CoroBlockWithCleanup instead.
   int (*CoroBlock)(LangModuleApi *api, void *ioContext);
+
+  // Like CoroBlock, but pairs ioContext with a per-call cleanup function. The
+  // VM stores (ctx, cleanup) and invokes cleanup(ctx) on shutdown if the
+  // coroutine is abandoned in CORO_WAITING state. Use this when ioContext is
+  // heap-allocated and owned by the module (otherwise it leaks at process
+  // exit). Modules that only borrow ioContext (no alloc) can use CoroBlock.
+  int (*CoroBlockWithCleanup)(LangModuleApi *api, void *ioContext, void (*cleanup)(void *ctx));
 
   // === Event loop integration (OPTIONAL — only registered by native modules like net.so) ===
   // All default to nullptr in PopulateModuleApi. Only set during LangModuleInit.
@@ -275,6 +285,13 @@ struct LangModuleApi {
   void (*RetainObject)(LangModuleApi *api, void *objPtr);
   // Release a previously retained object.
   void (*ReleaseObject)(LangModuleApi *api, void *objPtr);
+
+  // === Coroutine native-context cleanup (deprecated — use CoroBlockWithCleanup) ===
+  // Historical: registered a single per-VM cleanup for all abandoned
+  // coroNativeContext pointers. Now a no-op retained only for ABI
+  // compatibility with older .so modules. New modules should pass their
+  // per-call cleanup to CoroBlockWithCleanup instead.
+  void (*RegisterCoroContextCleanup)(LangModuleApi *api, void (*cleanup)(void *ctx));
 };
 
 // ---------- Module entry point ----------
