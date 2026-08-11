@@ -1,5 +1,4 @@
 #include "time_adapter.h"
-#include "time_context.h"
 #include "lang_module.h"
 
 AL_API int LangModuleInit(LangModuleApi *api) {
