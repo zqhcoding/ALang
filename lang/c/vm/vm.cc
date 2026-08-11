@@ -126,7 +126,7 @@ void VM::CleanupCoroNativeContexts() {
   // is only present when CoroBlock ran with a registered cleanup; otherwise
   // the raw pointer belongs to the native module and is not freed here.
   auto &gc = GcCollector::instance();
-  gc.ForEachObject([this](GcHeader *obj) {
+  gc.ForEachObject([](GcHeader *obj) {
     if (obj->type != GcType_HeapFrame) {
       return;
     }
