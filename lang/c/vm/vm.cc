@@ -4225,8 +4225,9 @@ Result VM::Run(const std::vector<Argument> &args) {
   frameStack_.clear();
   frameDepth_ = 0;
 
+  Slot runResult = Slot::Void();
   try {
-    RunCoroUntilDone(mainCoro);
+    runResult = RunCoroUntilDone(mainCoro);
   } catch (Exception &ex) {
     // Strip "unhandled exception in coroutine: " prefix added by RunCoroSlice
     // for the main coroutine — main errors should use the original format.
@@ -4244,8 +4245,11 @@ Result VM::Run(const std::vector<Argument> &args) {
     exit(EXIT_FAILURE);
   }
 
-  if (mainCoro->result.Type() != SlotVoid) {
-    return mainCoro->result;
+  // NOTE: RunCoroUntilDone's cleanup GcUnref's (and frees) mainCoro when it
+  // finishes, so its result must come from the return value, never from
+  // reading mainCoro->result after the call (use-after-free).
+  if (runResult.Type() != SlotVoid) {
+    return runResult;
   }
   Slot resultVoid;
   resultVoid = Slot::Void();
@@ -8031,10 +8035,12 @@ void VM::InstLoadAttr(ssize_t offset) {
                          GetCurrentColStart(), GetCurrentColLen());
     }
     if (attrId == resultAttrId_) {
+      Slot result;
       if (coroHf->state != CORO_DONE) {
-        RunCoroUntilDone(coroHf);
+        result = RunCoroUntilDone(coroHf);
+      } else {
+        result = coroHf->result;
       }
-      Slot result = coroHf->result;
       CurrentStack().Back() = std::move(result);
       return;
     }
@@ -11710,9 +11716,9 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
   return instCount;
 }
 
-void VM::RunCoroUntilDone(HeapFrame *hf) {
+Slot VM::RunCoroUntilDone(HeapFrame *hf) {
   if (hf->state == CORO_DONE) {
-    return;
+    return hf->result;
   }
   int stallCount = 0;
   while (hf->state != CORO_DONE) {
@@ -11797,6 +11803,10 @@ void VM::RunCoroUntilDone(HeapFrame *hf) {
       stallCount = 0;
     }
   }
+  // Capture the result BEFORE cleanup — the cleanup below GcUnref's (and may
+  // free) every DONE coroutine, including hf, so reading hf->result afterwards
+  // would be use-after-free.
+  Slot mainResult = hf->result;
   // Clean up only DONE coroutines from readyQueue_ (preserve READY/SUSPENDED ones such
   // as mainCoro which may still be running in an outer RunCoroUntilDone context).
   for (size_t ri = 0; ri < readyQueue_.size();) {
@@ -11809,6 +11819,7 @@ void VM::RunCoroUntilDone(HeapFrame *hf) {
       ++ri;
     }
   }
+  return mainResult;
 }
 
 void VM::InstImportNativeModule(ssize_t offset) {

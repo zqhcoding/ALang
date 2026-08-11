@@ -1777,7 +1777,7 @@ class VM {
   // === Coroutine scheduler ===
   static constexpr int kCoroYieldInterval = 100;
   int RunCoroSlice(HeapFrame *hf, int maxInsts);
-  void RunCoroUntilDone(HeapFrame *hf);
+  Slot RunCoroUntilDone(HeapFrame *hf);
   void CoroBlock(HeapFrame *hf);
   bool coroYieldRequested_{false};
   std::vector<HeapFrame *> readyQueue_;
