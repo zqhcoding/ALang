@@ -29,6 +29,18 @@ typedef int socklen_t;
 
 static const char kCtxKey[] = "__ctx__";
 
+// Per-call cleanup passed to CoroBlockWithCleanup. VM shutdown invokes this
+// for HeapFrames abandoned in CORO_WAITING state, freeing the SocketContext
+// that would otherwise leak at process exit. Used at call sites where the
+// ctx is freshly allocated for this call (TcpConnect, DnsResolve) or where
+// the ctx is a bare user-held PTR with no GC finalizer (UdpRecvfrom).
+// NOT used by TcpRead — there the ctx is borrowed from a conn object whose
+// __finalize (SocketTcpFinalize) already frees it, so registering cleanup
+// here would double-free via the finalizer path during ReleaseAll.
+static void SocketCoroContextCleanup(void *ctx) {
+  SocketContextFree(static_cast<SocketContext *>(ctx));
+}
+
 // Forward declarations of static callbacks
 static void OnTcpConnectEvent(void *ctx, int fd, uint32_t events);
 static void OnTcpReadEvent(void *ctx, int fd, uint32_t events);
@@ -86,7 +98,7 @@ LangSlot SocketTcpConnect(LangModuleApi *api, LangSlot *args, int argc) {
   // Launch async DNS + connect in background thread
   SocketTcpConnectAsync(host, port, api, OnTcpConnectReady, ctx);
 
-  api->CoroBlock(api, ctx);
+  api->CoroBlockWithCleanup(api, ctx, SocketCoroContextCleanup);
   return api->MakeVoid();
 }
 
@@ -270,6 +282,9 @@ LangSlot SocketTcpRecv(LangModuleApi *api, LangSlot *args, int argc) {
   ctx->resultStr = nullptr;
   ctx->resultInt = 0;
 
+  // NOTE: CoroBlock (no cleanup) is intentional here. ctx is borrowed from
+  // the conn object whose __finalize (SocketTcpFinalize) already frees it;
+  // registering cleanup would double-free during ReleaseAll's finalizer pass.
   api->CoroBlock(api, ctx);
   return api->MakeVoid();
 }
@@ -489,7 +504,7 @@ LangSlot SocketUdpRecvfrom(LangModuleApi *api, LangSlot *args, int argc) {
   ctx->alangCoro = api->heapFrame;
   ctx->alangApi = api;
 
-  api->CoroBlock(api, ctx);
+  api->CoroBlockWithCleanup(api, ctx, SocketCoroContextCleanup);
   return api->MakeVoid();
 }
 
@@ -561,6 +576,6 @@ LangSlot SocketDnsResolve(LangModuleApi *api, LangSlot *args, int argc) {
 
   SocketDnsResolve(hostname, api, OnDnsResolved, ctx);
 
-  api->CoroBlock(api, ctx);
+  api->CoroBlockWithCleanup(api, ctx, SocketCoroContextCleanup);
   return api->MakeVoid();
 }

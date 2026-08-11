@@ -17,6 +17,13 @@
 #include <sys/ioctl.h>
 #endif
 
+// Per-call cleanup passed to CoroBlockWithCleanup. VM shutdown invokes this
+// for HeapFrames abandoned in CORO_WAITING state, freeing the OsAsyncContext
+// that would otherwise leak at process exit.
+static void OsCoroContextCleanup(void *ctx) {
+  OsAsyncContextFree(static_cast<OsAsyncContext *>(ctx));
+}
+
 LangSlot OsGetenv(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
     return api->MakeString("");
@@ -100,7 +107,7 @@ LangSlot OsSystem(LangModuleApi *api, LangSlot *args, int argc) {
       },
   });
 
-  api->CoroBlock(api, ctx);
+  api->CoroBlockWithCleanup(api, ctx, OsCoroContextCleanup);
   return api->MakeInt(-1);
 }
 
@@ -186,7 +193,7 @@ LangSlot OsPopen(LangModuleApi *api, LangSlot *args, int argc) {
       },
   });
 
-  api->CoroBlock(api, ctx);
+  api->CoroBlockWithCleanup(api, ctx, OsCoroContextCleanup);
   return api->MakeString("");
 }
 

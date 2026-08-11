@@ -27,6 +27,13 @@ namespace fs = std::filesystem;
 #include <pwd.h>
 #endif
 
+// Per-call cleanup passed to CoroBlockWithCleanup. VM shutdown invokes this
+// for HeapFrames abandoned in CORO_WAITING state, freeing the FsAsyncContext
+// that would otherwise leak at process exit.
+static void FsCoroContextCleanup(void *ctx) {
+  FsAsyncContextFree(static_cast<FsAsyncContext *>(ctx));
+}
+
 // Platform-specific helpers for wide char / large file support
 #ifdef _WIN32
 static std::wstring U8ToWide(const char *u8str) {
@@ -478,7 +485,7 @@ LangSlot FsReadFile(LangModuleApi *api, LangSlot *args, int argc) {
       },
   });
 
-  api->CoroBlock(api, actx);
+  api->CoroBlockWithCleanup(api, actx, FsCoroContextCleanup);
   return api->MakeString("");
 }
 
@@ -550,7 +557,7 @@ LangSlot FsWriteFile(LangModuleApi *api, LangSlot *args, int argc) {
       },
   });
 
-  api->CoroBlock(api, actx);
+  api->CoroBlockWithCleanup(api, actx, FsCoroContextCleanup);
   return api->MakeBool(0);
 }
 
@@ -689,7 +696,7 @@ LangSlot FsCopy(LangModuleApi *api, LangSlot *args, int argc) {
       },
   });
 
-  api->CoroBlock(api, actx);
+  api->CoroBlockWithCleanup(api, actx, FsCoroContextCleanup);
   return api->MakeBool(0);
 }
 

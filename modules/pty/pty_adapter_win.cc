@@ -23,6 +23,25 @@ static const int kPtyBufSize = 65536;
 static const int kDefaultRows = 24;
 static const int kDefaultCols = 80;
 
+// Free a PtyAsyncContext (resultStr + errorMsg + struct). Shared by the
+// resume path and the per-call cleanup passed to CoroBlockWithCleanup so
+// VM shutdown can free contexts from coroutines abandoned in CORO_WAITING.
+static void PtyAsyncContextFree(PtyAsyncContext *ctx) {
+  if (ctx == nullptr) {
+    return;
+  }
+  free(ctx->resultStr);
+  free(ctx->errorMsg);
+  free(ctx);
+}
+
+// Per-call cleanup passed to CoroBlockWithCleanup. VM shutdown invokes this
+// for HeapFrames abandoned in CORO_WAITING state, freeing the
+// PtyAsyncContext that would otherwise leak at process exit.
+static void PtyCoroContextCleanup(void *ctx) {
+  PtyAsyncContextFree(static_cast<PtyAsyncContext *>(ctx));
+}
+
 static HANDLE GetHandleAttr(LangModuleApi *api, void *obj, const char *name) {
   LangSlot s = api->GetAttr(api, obj, name);
   if (s.type != LANG_SLOT_PTR) {
@@ -383,9 +402,7 @@ LangSlot PtyRead(LangModuleApi *api, LangSlot *args, int argc) {
     } else {
       result = api->MakeString("");
     }
-    free(ctx->resultStr);
-    free(ctx->errorMsg);
-    free(ctx);
+    PtyAsyncContextFree(ctx);
     return result;
   }
 
@@ -453,7 +470,7 @@ LangSlot PtyRead(LangModuleApi *api, LangSlot *args, int argc) {
       },
   });
 
-  api->CoroBlock(api, ctx);
+  api->CoroBlockWithCleanup(api, ctx, PtyCoroContextCleanup);
   return api->MakeString("");
 }
 
