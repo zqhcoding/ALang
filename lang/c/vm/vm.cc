@@ -5231,7 +5231,13 @@ void VM::InstDoCall(ssize_t offset) {
       alangArgs[i] = ConvertVmSlotToAlangSlot(this, stack[argStartIndex + i]);
     }
 
-    // Call native function
+    // Call native function. GcGuard protects GC objects referenced only by
+    // C++ locals inside the native function (and the returned resultSlot
+    // while it is still in a local) from being swept by SweepPhase, which
+    // only sees VM roots. Without it, a sweep triggered by an allocation
+    // inside the native call frees such objects, then the native code
+    // writes into freed slab slots and corrupts the freelist.
+    GcGuard _g;
     LangSlot resultSlot = nativeFunc(apiStruct, alangArgs.data(), static_cast<int>(argsSize));
 
     // If CoroBlock was called (yield), rewind PC so instruction is re-dispatched on resume
@@ -9194,6 +9200,10 @@ void VM::InstCallMethod(ssize_t offset) {
         alangArgs[i] = ConvertVmSlotToAlangSlot(this, *(callerStack.rbegin() + argsSize - 1 - i));
       }
 
+      // Call native method. GcGuard protects GC objects referenced only by
+      // C++ locals inside the native function (and resultSlot while it is
+      // still in a local) from being swept — SweepPhase only sees VM roots.
+      GcGuard _g;
       LangSlot resultSlot = nativeFunc(apiStruct, alangArgs.data(), static_cast<int>(argsSize));
 
       // If CoroBlock was called (yield), rewind PC so instruction is re-dispatched on resume

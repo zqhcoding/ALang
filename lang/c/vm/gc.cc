@@ -512,6 +512,10 @@ void GcCollector::CallFinalizer(GcHeader *obj) {
     apiStruct->resumeContext = nullptr;
     apiStruct->namespaceObj = o;
     LangSlot args[1];
+    // GcGuard prevents a re-entrant sweep if the finalizer allocates GC
+    // objects (OnAlloc fires Collect when gcDisableCount_ == 0), which
+    // would corrupt the sweep iteration we are currently inside.
+    GcGuard _g;
     nativeFunc(apiStruct, args, 0);
   }
 }
