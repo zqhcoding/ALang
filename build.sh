@@ -46,6 +46,11 @@ usage()
   echo "    -r Enable run tensor, default off"
   echo "    -L ON|OFF Enable/disable libhv file logging (libhv.YYYYMMDD.log), default ON"
   echo "    -A Enable AddressSanitizer (ASAN), default off"
+  if [ "$OS_TYPE" = "macos" ]; then
+    echo "       On macOS the Python bindings smoke test needs a non-Apple-signed"
+    echo "       interpreter (set PYTHON_BIN, e.g. a Homebrew python) because"
+    echo "       Apple-signed python blocks the ASan runtime preload."
+  fi
 }
 
 default_options()
@@ -102,6 +107,14 @@ LANG_CMAKE_ARGS="${LANG_CMAKE_ARGS} -DLANG_VERSION=${VERSION} $BUILD_TYPE $DEBUG
 LANG_CMAKE_ARGS="${LANG_CMAKE_ARGS} -DCMAKE_POLICY_VERSION_MINIMUM=3.5"
 PY_CMAKE_ARGS="${PY_CMAKE_ARGS} $BUILD_TYPE $DEBUG $DEBUG_LOG_OUT $RUN_TENSOR $ASAN"
 # ENABLE_LIBHV_LOG env var is exported by -L flag; cmake reads it directly.
+
+# When PYTHON_BIN is set, build the _py extension for that exact interpreter
+# (general override; on macOS it is required for ASan builds because Apple-signed
+# interpreters strip DYLD_INSERT_LIBRARIES and cannot preload the ASan runtime).
+if [ -n "$PYTHON_BIN" ]; then
+    LANG_CMAKE_ARGS="${LANG_CMAKE_ARGS} -DPYTHON_EXECUTABLE=${PYTHON_BIN}"
+    PY_CMAKE_ARGS="${PY_CMAKE_ARGS} -DPYTHON_EXECUTABLE=${PYTHON_BIN}"
+fi
 
 ##################################################
 # Prepare source and build directories
@@ -160,7 +173,16 @@ if [ -n "$ASAN" ]; then
         echo "  If your toolchain reports a different ASan runtime, set ASAN_LIB_PATH to its location." >&2
         exit 1
     fi
-    ASAN_ENV="env $ASAN_VAR=$ASAN_LIB ASAN_OPTIONS=detect_odr_violation=0 LSAN_OPTIONS=exitcode=0"
+    # On macOS the interceptor self-check false-positives when ASan-instrumented
+    # dylibs (_py.so, liblang.dylib) are loaded lazily into a non-ASan host
+    # process (e.g. python import), aborting with "Interceptors are not working".
+    # verify_interceptors=0 disables only that startup verification; interception
+    # and actual detection are unaffected.
+    ASAN_OPTIONS="detect_odr_violation=0"
+    if [ "$OS_TYPE" = "macos" ]; then
+        ASAN_OPTIONS="verify_interceptors=0:${ASAN_OPTIONS}"
+    fi
+    ASAN_ENV="env $ASAN_VAR=$ASAN_LIB ASAN_OPTIONS=$ASAN_OPTIONS LSAN_OPTIONS=exitcode=0"
 fi
 ALANG_RUN="$ASAN_ENV $OUTPUT_DIR/bin/al"
 
@@ -348,7 +370,13 @@ echo "PYTHONPATH=$PYTHONPATH"
 # Prefer 'python'; fall back to 'python3' where only python3 exists (e.g., macOS).
 PYTHON_BIN="${PYTHON_BIN:-}"
 if [ -z "$PYTHON_BIN" ]; then
-    if command -v python &>/dev/null; then
+    # Prefer the interpreter that _py was actually built against (persisted in
+    # the CMake cache), so the smoke test stays consistent across incremental
+    # rebuilds instead of silently drifting to a differently-versioned python.
+    cached_py=$(grep -m1 "^PYTHON_EXECUTABLE:FILEPATH=" "${BUILD_DIR}/CMakeCache.txt" 2>/dev/null | cut -d= -f2-)
+    if [ -n "$cached_py" ] && [ -x "$cached_py" ]; then
+        PYTHON_BIN="$cached_py"
+    elif command -v python &>/dev/null; then
         PYTHON_BIN="python"
     elif command -v python3 &>/dev/null; then
         PYTHON_BIN="python3"
@@ -357,6 +385,20 @@ fi
 if [ -z "$PYTHON_BIN" ]; then
     echo "error: python not found (needed for check_api.py)" >&2
     exit 1
+fi
+# On macOS, ASan-instrumented extension modules can only load into
+# interpreters that honor DYLD_INSERT_LIBRARIES, i.e. not Apple-signed ones.
+# Detect that up front and give an actionable error instead of the cryptic
+# dyld "Sanitizer load violates platform policy" crash.
+if [ -n "$ASAN" ] && [ "$OS_TYPE" = "macos" ]; then
+    if codesign -dv "$PYTHON_BIN" 2>&1 | grep -q "Platform identifier"; then
+        echo "error: ASan build cannot run check_api.py with Apple-signed Python: $PYTHON_BIN" >&2
+        echo "  macOS strips DYLD_INSERT_LIBRARIES for Apple-signed interpreters, so the" >&2
+        echo "  ASan runtime cannot be preloaded into python." >&2
+        echo "  Use a non-Apple-signed interpreter (Homebrew, python.org, or pyenv), e.g.:" >&2
+        echo "    PYTHON_BIN=/opt/homebrew/bin/python3 bash build.sh -A" >&2
+        exit 1
+    fi
 fi
 $ASAN_ENV $PYTHON_BIN $LANG_PATH/py/python/check_api.py
 
