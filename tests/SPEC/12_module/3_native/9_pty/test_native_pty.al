@@ -22,13 +22,17 @@ while n < 30 && !output.contains("hello") {
 }
 assert(output.contains("hello"))
 
-alive = p.poll()
-assert(alive == true || alive == false)
+# poll() reports whether the child has exited. The one-shot `-c` child may
+# exit before or after this check lands, so accept either value here; the
+# deterministic `false` after wait()/close() is asserted below.
+exited = p.poll()
+assert(exited == true || exited == false)
 
 code = p.wait()
 assert(code == 0)
 
 assert(p.wait() == -1)
+assert(p.poll() == false)
 
 p.close()
 assert(p.poll() == false)

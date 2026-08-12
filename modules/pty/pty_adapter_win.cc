@@ -486,7 +486,9 @@ LangSlot PtyPoll(LangModuleApi *api, LangSlot *args, int argc) {
     return api->MakeBool(0);
   }
   DWORD r = WaitForSingleObject(hProcess, 0);
-  return api->MakeBool(r == WAIT_TIMEOUT);
+  // True when the process has exited (matches the Unix backend, where
+  // waitid(WNOWAIT) reports a reaped-but-not-waited child as exited).
+  return api->MakeBool(r == WAIT_OBJECT_0);
 }
 
 // ========== PtyPid ==========

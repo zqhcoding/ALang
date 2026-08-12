@@ -5274,7 +5274,7 @@ import pty
 |------|------|------|
 | `pty:write(data)` | `(str) -> void` | 向 PTY 输入写入数据（同步） |
 | `pty:read(timeoutMs?)` | `(int) -> str` | 读取输出（返回当前可用的数据，可能只包含部分内容，外部应循环读取直到满足条件）；默认超时 1000ms，超时返回空字符串；`timeoutMs < 0` 表示无限等待 |
-| `pty:poll()` | `() -> bool` | 子进程是否存活（`true`=存活）；进程退出/被 wait 或 close 后为 `false` |
+| `pty:poll()` | `() -> bool` | 子进程是否已退出（`true`=已退出，可调用 `wait()` 回收退出码）；仍在运行或已被 `wait()`/`kill()`/`close()` 回收后为 `false` |
 | `pty:pid()` | `() -> int` | 返回子进程 PID（已回收或关闭后为 `-1`） |
 | `pty:wait()` | `() -> int` | 等待子进程退出，返回统一退出码（成功为 0）；已回收后返回 `-1` |
 | `pty:kill()` | `() -> void` | 终止子进程（先优雅终止，超时后强制终止；POSIX: SIGTERM→SIGKILL，Windows: Ctrl+C→TerminateProcess） |

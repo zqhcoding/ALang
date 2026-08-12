@@ -87,6 +87,15 @@ static void TerminateChild(LangModuleApi *api, void *obj) {
   }
   if (!reaped) {
     kill(childPid, SIGKILL);
+    // A child stuck writing to a full pty slave cannot finish exiting (the
+    // kernel holds it in the exit path until the write completes), so waitpid
+    // below would block forever. Closing the master fd makes the slave see a
+    // hangup, the stuck write fails with EIO, and the child can be reaped.
+    int masterFd = GetMasterFd(api, obj);
+    if (masterFd >= 0) {
+      close(masterFd);
+      api->SetAttr(api, obj, "__masterFd", api->MakeInt(-1));
+    }
     if (waitpid(childPid, &status, 0) == childPid) {
       reaped = true;
     }

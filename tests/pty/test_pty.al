@@ -17,8 +17,8 @@ function spawnShell() {
 
 function readUntil(p, timeoutMs, expected) {
     output = ""
-    deadline = time.timeNs() + timeoutMs * 1000000
-    while time.timeNs() < deadline {
+    deadline = time.timeMs() + timeoutMs
+    while time.timeMs() < deadline {
         chunk = p.read(100)
         output += chunk
         if expected != "" && output.contains(expected) {
@@ -26,6 +26,20 @@ function readUntil(p, timeoutMs, expected) {
         }
     }
     return output
+}
+
+# Drain the PTY until the child exits. A child shell blocked on write (its
+# output queue backed up because the master wasn't being read) cannot finish
+# exiting, so wait() alone would hang. Read chunks until poll() reports the
+# child has exited, then wait() can reap it immediately.
+function drainUntilExit(p, timeoutMs) {
+    deadline = time.timeMs() + timeoutMs
+    while time.timeMs() < deadline {
+        p.read(50)
+        if p.poll() {
+            return
+        }
+    }
 }
 
 function fail(msg) {
@@ -66,6 +80,7 @@ sh.write("echo hello_pty\r\n")
 out2 = readUntil(sh, 5000, "hello_pty")
 expect(out2.contains("hello_pty"), "interactive write->read failed")
 sh.write("exit\r\n")
+drainUntilExit(sh, 5000)
 expect(sh.wait() == 0, "interactive wait() != 0")
 sh.close()
 <: "  PASS: interactive write/read + setSize/getSize + wait"
@@ -75,6 +90,7 @@ sh2 = spawnShell()
 result = sh2.read(-1)
 expect(result != "", "read(-1) did not return data")
 sh2.write("exit\r\n")
+drainUntilExit(sh2, 5000)
 sh2.wait()
 sh2.close()
 <: "  PASS: read(-1) infinite wait"
