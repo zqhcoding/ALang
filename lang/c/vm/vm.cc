@@ -863,7 +863,7 @@ bool VM::TryUseCachedClassInitVars(const Code &classCode) {
     return false;
   }
   for (size_t i = 0; i < cached->size(); ++i) {
-    frame_->vars[i].data_ = (*cached)[i].data_;
+    frame_->vars[i] = (*cached)[i];
   }
   return true;
 }
