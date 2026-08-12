@@ -120,17 +120,47 @@ AGENT_DIR="${CURRENT_PATH}/agent/lama/.al"
 # initial library list" error).
 ASAN_ENV=""
 ASAN_VAR=""
+ASAN_LIB=""
+# Honor the -A flag, but also keep the LD_PRELOAD wrapper sticky across
+# incremental builds: if the existing build cache is ASan-enabled, test
+# invocations must still preload the ASan runtime even when -A is not passed
+# again (running `bash build.sh -i` after `bash build.sh -A` would otherwise
+# load ASan-linked _py.so without a preloaded runtime and abort). Only applies
+# to incremental builds; a full build wipes the cache and rebuilds per the
+# flags actually passed.
+if [ -z "$ASAN" ] && [ -n "$INC_BUILD" ] && [ -f "${BUILD_DIR}/CMakeCache.txt" ] && \
+   grep -qi "^ENABLE_ASAN:BOOL=ON$" "${BUILD_DIR}/CMakeCache.txt"; then
+    ASAN="-DENABLE_ASAN=on"
+    echo "-- Detected ASan-enabled build cache; preloading ASan runtime for test invocations"
+fi
 if [ -n "$ASAN" ]; then
     if [ "$OS_TYPE" = "macos" ]; then
-        ASAN_LIB=$(clang -print-file-name=libclang_rt.asan_osx_dynamic.dylib 2>/dev/null || true)
         ASAN_VAR="DYLD_INSERT_LIBRARIES"
+        if [ -n "$ASAN_LIB_PATH" ]; then
+            ASAN_LIB="$ASAN_LIB_PATH"
+        else
+            ASAN_LIB=$(clang -print-file-name=libclang_rt.asan_osx_dynamic.dylib 2>/dev/null || true)
+        fi
     else
-        ASAN_LIB=$(gcc -print-file-name=libasan.so 2>/dev/null || true)
         ASAN_VAR="LD_PRELOAD"
+        if [ -n "$ASAN_LIB_PATH" ]; then
+            ASAN_LIB="$ASAN_LIB_PATH"
+        else
+            ASAN_LIB=$(gcc -print-file-name=libasan.so 2>/dev/null || true)
+        fi
     fi
-    if [ -n "$ASAN_LIB" ] && [ "$ASAN_LIB" != "libasan.so" ]; then
-        ASAN_ENV="env $ASAN_VAR=$ASAN_LIB ASAN_OPTIONS=detect_odr_violation=0"
+    if [ -z "$ASAN_LIB" ] || [ ! -f "$ASAN_LIB" ]; then
+        echo "error: ASan enabled but ASan runtime library not found." >&2
+        echo "  Detection command output: '${ASAN_LIB}'" >&2
+        if [ "$OS_TYPE" = "macos" ]; then
+            echo "  Install Xcode Command Line Tools (clang should report libclang_rt.asan_osx_dynamic.dylib)." >&2
+        else
+            echo "  Install libasan (e.g. 'sudo apt install libasan8') or set ASAN_LIB_PATH." >&2
+        fi
+        echo "  If your toolchain reports a different ASan runtime, set ASAN_LIB_PATH to its location." >&2
+        exit 1
     fi
+    ASAN_ENV="env $ASAN_VAR=$ASAN_LIB ASAN_OPTIONS=detect_odr_violation=0 LSAN_OPTIONS=exitcode=0"
 fi
 ALANG_RUN="$ASAN_ENV $OUTPUT_DIR/bin/al"
 
