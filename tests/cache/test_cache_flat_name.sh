@@ -125,7 +125,7 @@ OUT_U5_1=$(run_entry "$TEST_DIR" "spell.al")
 OUT_U5_2=$(run_entry "$TEST_DIR" "spell.al")
 check "multi-spelling output" "SHAREDSHAREDsame=true" "$OUT_U5_1"
 check "multi-spelling cache-hit re-run" "$OUT_U5_1" "$OUT_U5_2"
-UNIQUE_CACHES=$(find "$TEST_DIR/.alc/shared" -name 'helper.alc' 2>/dev/null | wc -l)
+UNIQUE_CACHES=$(find "$TEST_DIR/.alc/shared" -name 'helper.alc' 2>/dev/null | wc -l | tr -d '[:space:]')
 check "single cache entry for shared module" "1" "$UNIQUE_CACHES"
 
 # =====================================================================
