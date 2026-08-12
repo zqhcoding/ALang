@@ -44,6 +44,19 @@ timeout_run() {
     shift
     if [ -n "$TIMEOUT_CMD" ]; then
         $TIMEOUT_CMD "$sec" "$@"
+    elif command -v perl &>/dev/null; then
+        # Perl fallback (e.g. macOS without coreutils' gtimeout): fork a child,
+        # kill it and exit 124 if it exceeds the limit, otherwise propagate the
+        # child's exit code (same semantics as GNU timeout).
+        perl -e '
+            my ($sec, @cmd) = @ARGV;
+            my $pid = fork();
+            if ($pid == 0) { exec @cmd; exit 127; }
+            $SIG{ALRM} = sub { kill "TERM", $pid; exit 124; };
+            alarm $sec;
+            waitpid $pid, 0;
+            exit(($? >> 8) & 0xff);
+        ' "$sec" "$@"
     else
         "$@"
     fi
