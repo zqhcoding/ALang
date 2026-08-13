@@ -1,18 +1,18 @@
 #!al
-# Test arrays with mixed types: (int, float, string)
+# Test lists with mixed types: (int, float, string)
 
 function TestIntFloatMixed() {
   <: "Test int and float mixed:\n"
 
-  arr = [1, 2.5, 3, 4.75]
-  <: %"  mixed int/float = {arr}\n"
+  lst = [1, 2.5, 3, 4.75]
+  <: %"  mixed int/float = {lst}\n"
 
-  <: %"  arr[0] = {arr[0]} (int)\n"
-  <: %"  arr[1] = {arr[1]} (float)\n"
+  <: %"  lst[0] = {lst[0]} (int)\n"
+  <: %"  lst[1] = {lst[1]} (float)\n"
 
   # Operations on mixed
   sum = 0
-  for x : arr {
+  for x : lst {
     sum = sum + x
   }
   <: %"  sum = {sum}\n"
@@ -23,11 +23,11 @@ function TestIntFloatMixed() {
 function TestNumberStringMixed() {
   <: "\nTest number and string mixed:\n"
 
-  arr = [10, "hello", 20, "world"]
-  <: %"  mixed number/str = {arr}\n"
+  lst = [10, "hello", 20, "world"]
+  <: %"  mixed number/str = {lst}\n"
 
-  <: %"  arr[0] = {arr[0]}\n"
-  <: %"  arr[1] = {arr[1]}\n"
+  <: %"  lst[0] = {lst[0]}\n"
+  <: %"  lst[1] = {lst[1]}\n"
 
   <: "  PASS: number/str mixed\n"
 }
@@ -35,14 +35,14 @@ function TestNumberStringMixed() {
 function TestAllTypesMixed() {
   <: "\nTest all types mixed:\n"
 
-  arr = [1, 2.5, "text", true, false]
-  <: %"  all types = {arr}\n"
+  lst = [1, 2.5, "text", true, false]
+  <: %"  all types = {lst}\n"
 
-  <: %"  arr[0] = {arr[0]}\n"
-  <: %"  arr[1] = {arr[1]}\n"
-  <: %"  arr[2] = {arr[2]}\n"
-  <: %"  arr[3] = {arr[3]}\n"
-  <: %"  arr[4] = {arr[4]}\n"
+  <: %"  lst[0] = {lst[0]}\n"
+  <: %"  lst[1] = {lst[1]}\n"
+  <: %"  lst[2] = {lst[2]}\n"
+  <: %"  lst[3] = {lst[3]}\n"
+  <: %"  lst[4] = {lst[4]}\n"
 
   <: "  PASS: all types mixed\n"
 }
@@ -50,9 +50,9 @@ function TestAllTypesMixed() {
 function TestMixedIteration() {
   <: "\nTest mixed iteration:\n"
 
-  arr = [100, 3.14, "test"]
+  lst = [100, 3.14, "test"]
 
-  for x : arr {
+  for x : lst {
     <: %"  element: {x}\n"
   }
 
@@ -80,11 +80,11 @@ function TestMixedAsParam() {
 function TestMixedWithBool() {
   <: "\nTest mixed with booleans:\n"
 
-  arr = [true, false, 1, 0]
-  <: %"  bool mixed = {arr}\n"
+  lst = [true, false, 1, 0]
+  <: %"  bool mixed = {lst}\n"
 
-  <: %"  arr[0] = {arr[0]}\n"
-  <: %"  arr[1] = {arr[1]}\n"
+  <: %"  lst[0] = {lst[0]}\n"
+  <: %"  lst[1] = {lst[1]}\n"
 
   <: "  PASS: mixed with bool\n"
 }
@@ -107,19 +107,19 @@ function TestMixedOperations() {
   }
 }
 
-function TestMixedArrayLen() {
-  <: "\nTest mixed array .len:\n"
+function TestMixedListLen() {
+  <: "\nTest mixed list .len:\n"
 
-  arr = [1, 2.5, "x", true, [1, 2]]
-  <: %"  len = {arr.len}\n"
+  lst = [1, 2.5, "x", true, [1, 2]]
+  <: %"  len = {lst.len}\n"
 
-  assert(arr.len == 5)
-  if arr.len == 5 {
-    <: "  PASS: mixed array len\n"
+  assert(lst.len == 5)
+  if lst.len == 5 {
+    <: "  PASS: mixed list len\n"
   }
 }
 
-<: "=== Mixed Type Array Tests ===\n"
+<: "=== Mixed Type List Tests ===\n"
 TestIntFloatMixed()
 TestNumberStringMixed()
 TestAllTypesMixed()
@@ -127,5 +127,5 @@ TestMixedIteration()
 TestMixedAsParam()
 TestMixedWithBool()
 TestMixedOperations()
-TestMixedArrayLen()
+TestMixedListLen()
 <: "\n=== All Tests Completed ===\n"

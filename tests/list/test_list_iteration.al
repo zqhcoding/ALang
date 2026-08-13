@@ -1,12 +1,12 @@
 #!al
-# Test array iteration with while and for loops
+# Test list iteration with while and for loops
 
 function TestForBasic() {
   <: "Test basic for iteration:\n"
 
-  arr = [10, 20, 30, 40, 50]
+  lst = [10, 20, 30, 40, 50]
 
-  for x : arr {
+  for x : lst {
     <: %"  x = {x}\n"
   }
 
@@ -34,11 +34,11 @@ function TestForSum() {
 function TestForFind() {
   <: "\nTest for find element:\n"
 
-  arr = [5, 10, 15, 20, 25]
+  lst = [5, 10, 15, 20, 25]
   target = 15
   found = false
 
-  for x : arr {
+  for x : lst {
     if x == target {
       found = true
       <: %"  found {target}\n"
@@ -54,11 +54,11 @@ function TestForFind() {
 function TestWhileIndexIteration() {
   <: "\nTest while with index:\n"
 
-  arr = [100, 200, 300]
+  lst = [100, 200, 300]
   i = 0
 
-  while i < arr.len {
-    <: %"  arr[{i}] = {arr[i]}\n"
+  while i < lst.len {
+    <: %"  lst[{i}] = {lst[i]}\n"
     i = i + 1
   }
 
@@ -68,11 +68,11 @@ function TestWhileIndexIteration() {
 function TestWhileReverseIteration() {
   <: "\nTest while reverse iteration:\n"
 
-  arr = [1, 2, 3, 4, 5]
-  i = arr.len - 1
+  lst = [1, 2, 3, 4, 5]
+  i = lst.len - 1
 
   while i >= 0 {
-    <: %"  arr[{i}] = {arr[i]}\n"
+    <: %"  lst[{i}] = {lst[i]}\n"
     i = i - 1
   }
 
@@ -102,10 +102,10 @@ function TestNestedForIteration() {
 function TestForWithBreak() {
   <: "\nTest for with break:\n"
 
-  arr = [1, 2, 3, 4, 5]
+  lst = [1, 2, 3, 4, 5]
   sum = 0
 
-  for x : arr {
+  for x : lst {
     if x == 3 {
       <: "  breaking at 3\n"
       break
@@ -123,10 +123,10 @@ function TestForWithBreak() {
 function TestForWithContinue() {
   <: "\nTest for with continue:\n"
 
-  arr = [1, 2, 3, 4, 5]
+  lst = [1, 2, 3, 4, 5]
   count = 0
 
-  for x : arr {
+  for x : lst {
     if x == 3 {
       <: "  skipping 3\n"
       continue
@@ -163,18 +163,18 @@ function TestIterationEmpty() {
 function TestIterationTransform() {
   <: "\nTest iteration transform:\n"
 
-  arr = [1, 2, 3]
+  lst = [1, 2, 3]
   doubled = []
 
-  # Build new array (simulated)
-  for x : arr {
+  # Build new list (simulated)
+  for x : lst {
     <: %"  original {x}, doubled {x*2}\n"
   }
 
   <: "  PASS: iteration transform\n"
 }
 
-<: "=== Array Iteration Tests ===\n"
+<: "=== List Iteration Tests ===\n"
 TestForBasic()
 TestForSum()
 TestForFind()

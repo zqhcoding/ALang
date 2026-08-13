@@ -1,27 +1,27 @@
 #!al
-# Test empty array syntax ()
+# Test empty list syntax ()
 
-function TestEmptyArray() {
-  <: "Test empty array:\n"
+function TestEmptyList() {
+  <: "Test empty list:\n"
 
-  # Empty array literal
+  # Empty list literal
   empty = []
   <: %"  empty = {empty}\n"
   <: %"  empty.len = {empty.len}\n"
 
   assert(empty.len == 0)
   if empty.len == 0 {
-    <: "  PASS: empty array\n"
+    <: "  PASS: empty list\n"
   }
 }
 
-function TestEmptyArrayIteration() {
-  <: "\nTest iteration over empty array:\n"
+function TestEmptyListIteration() {
+  <: "\nTest iteration over empty list:\n"
 
-  emptyArr = []
+  emptyList = []
   count = 0
 
-  for x : emptyArr {
+  for x : emptyList {
     count = count + 1
   }
 
@@ -29,27 +29,27 @@ function TestEmptyArrayIteration() {
 
   assert(count == 0)
   if count == 0 {
-    <: "  PASS: empty array iteration\n"
+    <: "  PASS: empty list iteration\n"
   }
 }
 
-function TestEmptyArrayMethods() {
-  <: "\nTest properties on empty array:\n"
+function TestEmptyListMethods() {
+  <: "\nTest properties on empty list:\n"
 
   empty = []
   <: %"  len = {empty.len}\n"
 
   # These methods should work or return empty/false
-  <: %"  empty array is empty\n"
+  <: %"  empty list is empty\n"
 
   assert(empty.len == 0)
   if empty.len == 0 {
-    <: "  PASS: empty array properties\n"
+    <: "  PASS: empty list properties\n"
   }
 }
 
 function TestEmptyVsNone() {
-  <: "\nTest empty array vs undefined:\n"
+  <: "\nTest empty list vs undefined:\n"
 
   empty = []
   <: %"  empty.len = {empty.len}\n"
@@ -61,11 +61,11 @@ function TestEmptyVsNone() {
   }
 }
 
-function TestEmptyArrayAsParam() {
-  <: "\nTest empty array as parameter:\n"
+function TestEmptyListAsParam() {
+  <: "\nTest empty list as parameter:\n"
 
-  function process(arr) {
-    if arr.len == 0 {
+  function process(lst) {
+    if lst.len == 0 {
       return "empty"
     }
     return "not empty"
@@ -76,28 +76,28 @@ function TestEmptyArrayAsParam() {
 
   assert(result == "empty")
   if result == "empty" {
-    <: "  PASS: empty array as param\n"
+    <: "  PASS: empty list as param\n"
   }
 }
 
-function TestEmptyArrayCondition() {
-  <: "\nTest empty array in condition:\n"
+function TestEmptyListCondition() {
+  <: "\nTest empty list in condition:\n"
 
   empty = []
 
   assert(empty.len == 0)
   if empty.len == 0 {
-    <: "  PASS: empty array condition\n"
+    <: "  PASS: empty list condition\n"
   } else {
     <: "  FAIL: empty should have len 0\n"
   }
 }
 
-<: "=== Empty Array Tests ===\n"
-TestEmptyArray()
-TestEmptyArrayIteration()
-TestEmptyArrayMethods()
+<: "=== Empty List Tests ===\n"
+TestEmptyList()
+TestEmptyListIteration()
+TestEmptyListMethods()
 TestEmptyVsNone()
-TestEmptyArrayAsParam()
-TestEmptyArrayCondition()
+TestEmptyListAsParam()
+TestEmptyListCondition()
 <: "\n=== All Tests Completed ===\n"

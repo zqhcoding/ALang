@@ -1,10 +1,10 @@
 #!al
-# Test array reverse via ~ operator and reversed for loop
+# Test list reverse via ~ operator and reversed for loop
 
 function TestReverseBasic() {
-  <: "Test ~arr basic reverse:\n"
-  arr = [1, 2, 3, 4, 5]
-  rev = ~arr
+  <: "Test ~lst basic reverse:\n"
+  lst = [1, 2, 3, 4, 5]
+  rev = ~lst
   <: %"  rev[0] = {rev[0]}\n"
   <: %"  rev[1] = {rev[1]}\n"
   <: %"  rev[2] = {rev[2]}\n"
@@ -17,22 +17,22 @@ function TestReverseBasic() {
 }
 
 function TestReverseOriginalUnchanged() {
-  <: "\nTest original array unchanged after ~:\n"
-  arr = [10, 20, 30]
-  rev = ~arr
-  <: %"  arr[0] = {arr[0]}\n"
-  <: %"  arr[1] = {arr[1]}\n"
-  <: %"  arr[2] = {arr[2]}\n"
-  assert(arr[0] == 10 && arr[1] == 20 && arr[2] == 30 && arr.len == 3)
-  if arr[0] == 10 && arr[1] == 20 && arr[2] == 30 && arr.len == 3 {
+  <: "\nTest original list unchanged after ~:\n"
+  lst = [10, 20, 30]
+  rev = ~lst
+  <: %"  lst[0] = {lst[0]}\n"
+  <: %"  lst[1] = {lst[1]}\n"
+  <: %"  lst[2] = {lst[2]}\n"
+  assert(lst[0] == 10 && lst[1] == 20 && lst[2] == 30 && lst.len == 3)
+  if lst[0] == 10 && lst[1] == 20 && lst[2] == 30 && lst.len == 3 {
     <: "  PASS: original unchanged\n"
   }
 }
 
 function TestReverseEmpty() {
-  <: "\nTest reverse empty array:\n"
-  arr = []
-  rev = ~arr
+  <: "\nTest reverse empty list:\n"
+  lst = []
+  rev = ~lst
   <: %"  rev.len = {rev.len}\n"
   assert(rev.len == 0)
   if rev.len == 0 {
@@ -42,8 +42,8 @@ function TestReverseEmpty() {
 
 function TestReverseSingle() {
   <: "\nTest reverse single element:\n"
-  arr = [42]
-  rev = ~arr
+  lst = [42]
+  rev = ~lst
   <: %"  rev[0] = {rev[0]}\n"
   assert(rev[0] == 42 && rev.len == 1)
   if rev[0] == 42 && rev.len == 1 {
@@ -53,9 +53,9 @@ function TestReverseSingle() {
 
 function TestReverseInExpression() {
   <: "\nTest reverse in expression:\n"
-  arr = [1, 2]
-  val = (~arr)[0]
-  <: %"  (~arr)[0] = {val}\n"
+  lst = [1, 2]
+  val = (~lst)[0]
+  <: %"  (~lst)[0] = {val}\n"
   assert(val == 2)
   if val == 2 {
     <: "  PASS: reverse in expression\n"
@@ -63,15 +63,15 @@ function TestReverseInExpression() {
 }
 
 function TestForReverse() {
-  <: "\nTest for v : ~arr reversed iteration:\n"
-  arr = [1, 2, 3, 4, 5]
+  <: "\nTest for v : ~lst reversed iteration:\n"
+  lst = [1, 2, 3, 4, 5]
   <: "  reversed:"
-  for v : ~arr {
+  for v : ~lst {
     <: %" {v}"
   }
   <: "\n"
   first = true
-  for v : ~arr {
+  for v : ~lst {
     if first {
       assert(v == 5)
       if v == 5 {
@@ -84,10 +84,10 @@ function TestForReverse() {
 
 function TestForReverseCount() {
   <: "\nTest reversed for count elements:\n"
-  arr = [10, 20, 30, 40]
+  lst = [10, 20, 30, 40]
   count = 0
   sum = 0
-  for v : ~arr {
+  for v : ~lst {
     count = count + 1
     sum = sum + v
   }
@@ -100,10 +100,10 @@ function TestForReverseCount() {
 }
 
 function TestForReverseEmpty() {
-  <: "\nTest reversed for over empty array:\n"
-  arr = []
+  <: "\nTest reversed for over empty list:\n"
+  lst = []
   count = 0
-  for v : ~arr {
+  for v : ~lst {
     count = count + 1
   }
   <: %"  count = {count}\n"
@@ -115,9 +115,9 @@ function TestForReverseEmpty() {
 
 function TestForReverseWithBreak() {
   <: "\nTest reversed for with break:\n"
-  arr = [1, 2, 3, 4, 5]
+  lst = [1, 2, 3, 4, 5]
   result = []
-  for v : ~arr {
+  for v : ~lst {
     if v == 3 {
       break
     }
@@ -136,9 +136,9 @@ function TestForReverseWithBreak() {
 
 function TestForReverseWithContinue() {
   <: "\nTest reversed for with continue:\n"
-  arr = [1, 2, 3, 4, 5]
+  lst = [1, 2, 3, 4, 5]
   result = []
-  for v : ~arr {
+  for v : ~lst {
     if v == 3 {
       continue
     }
@@ -157,8 +157,8 @@ function TestForReverseWithContinue() {
 
 function TestReverseTwice() {
   <: "\nTest reverse twice returns original:\n"
-  arr = [1, 2, 3]
-  rev = ~arr
+  lst = [1, 2, 3]
+  rev = ~lst
   revrev = ~rev
   <: %"  revrev[0] = {revrev[0]}\n"
   <: %"  revrev[1] = {revrev[1]}\n"
@@ -169,7 +169,7 @@ function TestReverseTwice() {
   }
 }
 
-<: "=== Array Reverse Tests ===\n"
+<: "=== List Reverse Tests ===\n"
 TestReverseBasic()
 TestReverseOriginalUnchanged()
 TestReverseEmpty()

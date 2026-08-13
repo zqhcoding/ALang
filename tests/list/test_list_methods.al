@@ -1,4 +1,4 @@
-# Test: List/Array methods
+# Test: List methods
 # Covers: append, push, pop, pop(i), insert, remove, contains, index, count,
 #         sort, reverse, clear, first, last, empty, min, max, sum, join,
 #         slice, flatten, unique, map, filter, reduce, negative subscript
@@ -146,7 +146,7 @@ r4 = a24.slice(5, 0, -1)
 <: r4[1]     # 4
 <: r4.len    # 5
 
-# Full reverse via bracket syntax: arr[::-1]
+# Full reverse via bracket syntax: lst[::-1]
 r4b = a24[::-1]
 <: r4b[0]    # 5
 <: r4b.len   # 6

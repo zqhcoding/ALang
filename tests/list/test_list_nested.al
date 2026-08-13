@@ -1,10 +1,10 @@
 #!al
-# Test nested arrays: [[1,2], [3,4]]
+# Test nested lists: [[1,2], [3,4]]
 
-function TestBasicNestedArray() {
-  <: "Test basic nested array:\n"
+function TestBasicNestedList() {
+  <: "Test basic nested list:\n"
 
-  # 2D array
+  # 2D list
   matrix = [[1, 2], [3, 4]]
   <: %"  matrix = {matrix}\n"
   <: %"  matrix.len = {matrix.len}\n"
@@ -16,7 +16,7 @@ function TestBasicNestedArray() {
 
   assert(matrix[0][1] == 2)
   if matrix[0][1] == 2 {
-    <: "  PASS: basic nested array\n"
+    <: "  PASS: basic nested list\n"
   }
 }
 
@@ -130,7 +130,7 @@ function TestTripleNesting() {
 }
 
 function TestNestedAsFunctionParam() {
-  <: "\nTest nested array as param:\n"
+  <: "\nTest nested list as param:\n"
 
   function SumMatrix(mat) {
     total = 0
@@ -152,8 +152,8 @@ function TestNestedAsFunctionParam() {
   }
 }
 
-<: "=== Nested Array Tests ===\n"
-TestBasicNestedArray()
+<: "=== Nested List Tests ===\n"
+TestBasicNestedList()
 Test3x3Matrix()
 TestNestedIteration()
 TestNestedRowAccess()
