@@ -1,0 +1,896 @@
+#include "array_adapter.h"
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <cstdlib>
+#include <cstring>
+#include <string>
+#include <utility>
+#include <vector>
+
+// ============================================================
+// Internal ndarray data.
+//
+// A row-major float64 matrix/vector kept in C++ memory behind a
+// LANG_SLOT_PTR attr ("__ctx") on a native object. All numeric work
+// happens in C++; ALang lists are only touched at the boundary
+// (ndarray(list) construction and .toList() conversion).
+// ============================================================
+struct NdArray {
+  int ndim;                  // 1 or 2
+  size_t rows;               // 2D: row count; 1D: vector length
+  size_t cols;               // 2D: col count; 1D: 1
+  std::vector<double> data;  // row-major
+};
+
+static double GetNum(LangSlot *args, int argc, int idx, double def) {
+  if (idx >= argc) {
+    return def;
+  }
+  if (args[idx].type == LANG_SLOT_FLOAT) {
+    return args[idx].value.floatVal;
+  }
+  if (args[idx].type == LANG_SLOT_INT) {
+    return static_cast<double>(args[idx].value.intVal);
+  }
+  return def;
+}
+
+static int64_t GetInt(LangSlot *args, int argc, int idx, int64_t def) {
+  if (idx >= argc) {
+    return def;
+  }
+  if (args[idx].type == LANG_SLOT_INT) {
+    return args[idx].value.intVal;
+  }
+  if (args[idx].type == LANG_SLOT_FLOAT) {
+    return static_cast<int64_t>(args[idx].value.floatVal);
+  }
+  return def;
+}
+
+static NdArray *GetSelf(LangModuleApi *api) {
+  LangSlot ctxSlot = api->GetAttr(api, api->namespaceObj, "__ctx");
+  if (ctxSlot.type != LANG_SLOT_PTR) {
+    return nullptr;
+  }
+  return static_cast<NdArray *>(ctxSlot.value.ptrVal);
+}
+
+static NdArray *GetArrayArg(LangModuleApi *api, LangSlot slot) {
+  if (slot.type != LANG_SLOT_OBJECT) {
+    return nullptr;
+  }
+  LangSlot ctxSlot = api->GetAttr(api, slot.value.objVal, "__ctx");
+  if (ctxSlot.type != LANG_SLOT_PTR) {
+    return nullptr;
+  }
+  return static_cast<NdArray *>(ctxSlot.value.ptrVal);
+}
+
+// ============================================================
+// Object construction
+// ============================================================
+static int CountListElem(LangModuleApi *api, LangSlot *elem, void *userCtx) {
+  (void)api;
+  (void)elem;
+  (*(size_t *)userCtx)++;
+  return 0;
+}
+
+static LangSlot MakeNdArrayObject(LangModuleApi *api, NdArray *arr) {
+  LangSlot obj = api->MakeObject(api);
+  if (obj.type != LANG_SLOT_OBJECT) {
+    delete arr;
+    return api->MakeVoid();
+  }
+
+  LangSlot ctxSlot;
+  ctxSlot.type = LANG_SLOT_PTR;
+  ctxSlot.value.ptrVal = arr;
+  api->SetAttr(api, obj.value.objVal, "__ctx", ctxSlot);
+
+  LangSlot shapeSlot = api->MakeList(api);
+  api->ListAppend(api, &shapeSlot, api->MakeInt(static_cast<int64_t>(arr->rows)));
+  if (arr->ndim == 2) {
+    api->ListAppend(api, &shapeSlot, api->MakeInt(static_cast<int64_t>(arr->cols)));
+  }
+  api->SetAttr(api, obj.value.objVal, "shape", shapeSlot);
+  api->SetAttr(api, obj.value.objVal, "ndim", api->MakeInt(arr->ndim));
+  api->SetAttr(api, obj.value.objVal, "size", api->MakeInt(static_cast<int64_t>(arr->data.size())));
+  api->SetAttr(api, obj.value.objVal, "dtype", api->MakeString("float64"));
+
+  api->RegisterObjectMethod(api, obj.value.objVal, "toList", NdArrayToList, 0);
+  api->RegisterObjectMethod(api, obj.value.objVal, "matmul", NdArrayMatmul, 1);
+  api->RegisterObjectMethod(api, obj.value.objVal, "dot", NdArrayDot, 1);
+  api->RegisterObjectMethod(api, obj.value.objVal, "transpose", NdArrayTranspose, 0);
+  api->RegisterObjectMethod(api, obj.value.objVal, "inverse", NdArrayInverse, 0);
+  api->RegisterObjectMethod(api, obj.value.objVal, "det", NdArrayDet, 0);
+  api->RegisterObjectMethod(api, obj.value.objVal, "add", NdArrayAdd, 1);
+  api->RegisterObjectMethod(api, obj.value.objVal, "sub", NdArraySub, 1);
+  api->RegisterObjectMethod(api, obj.value.objVal, "mul", NdArrayMul, 1);
+  api->RegisterObjectMethod(api, obj.value.objVal, "div", NdArrayDiv, 1);
+  api->RegisterObjectMethod(api, obj.value.objVal, "sum", NdArraySum, 0);
+  api->RegisterObjectMethod(api, obj.value.objVal, "mean", NdArrayMean, 0);
+  api->RegisterObjectMethod(api, obj.value.objVal, "max", NdArrayMax, 0);
+  api->RegisterObjectMethod(api, obj.value.objVal, "min", NdArrayMin, 0);
+  api->RegisterObjectMethod(api, obj.value.objVal, "abs", NdArrayAbs, 0);
+  api->RegisterObjectMethod(api, obj.value.objVal, "sqrt", NdArraySqrt, 0);
+  api->RegisterObjectMethod(api, obj.value.objVal, "reshape", NdArrayReshape, -1);
+  api->RegisterObjectMethod(api, obj.value.objVal, "__finalize", NdArrayFinalize, 0);
+
+  return obj;
+}
+
+// ============================================================
+// ndarray(list) — construct from a (possibly nested) ALang list
+// ============================================================
+struct ScanOuterCtx {
+  int mode = 0;  // 0 empty, 1 1d, 2 2d, -1 mixed/error
+  size_t rows = 0;
+  size_t cols = 0;
+  bool first = true;
+  bool rectError = false;
+  bool elemError = false;
+};
+
+struct ScanInnerCtx {
+  bool bad = false;
+};
+
+static int ScanInnerElem(LangModuleApi *api, LangSlot *elem, void *userCtx) {
+  (void)api;
+  auto *ctx = static_cast<ScanInnerCtx *>(userCtx);
+  if (elem->type != LANG_SLOT_INT && elem->type != LANG_SLOT_FLOAT) {
+    ctx->bad = true;
+    return 1;
+  }
+  return 0;
+}
+
+static int ScanOuterElem(LangModuleApi *api, LangSlot *elem, void *userCtx) {
+  auto *ctx = static_cast<ScanOuterCtx *>(userCtx);
+  if (elem->type == LANG_SLOT_OBJECT) {
+    if (ctx->mode == 1) {
+      ctx->mode = -1;  // mixed 1d/2d
+      return 1;
+    }
+    ctx->mode = 2;
+    size_t len = 0;
+    api->ListIter(api, elem, CountListElem, &len);
+    if (ctx->first) {
+      ctx->first = false;
+      ctx->cols = len;
+    } else if (len != ctx->cols) {
+      ctx->rectError = true;
+      return 1;
+    }
+    ScanInnerCtx inner;
+    api->ListIter(api, elem, ScanInnerElem, &inner);
+    if (inner.bad) {
+      ctx->elemError = true;
+      return 1;
+    }
+    ctx->rows++;
+  } else if (elem->type == LANG_SLOT_INT || elem->type == LANG_SLOT_FLOAT) {
+    if (ctx->mode == 2) {
+      ctx->mode = -1;
+      return 1;
+    }
+    ctx->mode = 1;
+    ctx->rows++;
+  } else {
+    ctx->mode = -1;
+    return 1;
+  }
+  return 0;
+}
+
+struct FillRowCtx {
+  NdArray *out;
+  size_t base;
+  size_t pos;
+};
+
+static int FillNumber(LangModuleApi *api, LangSlot *elem, void *userCtx) {
+  (void)api;
+  auto *ctx = static_cast<FillRowCtx *>(userCtx);
+  if (elem->type == LANG_SLOT_INT) {
+    ctx->out->data[ctx->base + ctx->pos] = static_cast<double>(elem->value.intVal);
+  } else if (elem->type == LANG_SLOT_FLOAT) {
+    ctx->out->data[ctx->base + ctx->pos] = elem->value.floatVal;
+  } else {
+    return 1;
+  }
+  ctx->pos++;
+  return 0;
+}
+
+struct Fill2DCtx {
+  NdArray *out;
+  size_t cols;
+  size_t row;
+};
+
+static int Fill2DOuter(LangModuleApi *api, LangSlot *elem, void *userCtx) {
+  auto *ctx = static_cast<Fill2DCtx *>(userCtx);
+  FillRowCtx rc;
+  rc.out = ctx->out;
+  rc.base = ctx->row * ctx->cols;
+  rc.pos = 0;
+  api->ListIter(api, elem, FillNumber, &rc);
+  ctx->row++;
+  return 0;
+}
+
+// Returns a heap NdArray (caller owns) or nullptr (err set).
+static NdArray *FromList(LangModuleApi *api, LangSlot *listSlot, std::string &err) {
+  if (listSlot == nullptr || listSlot->type != LANG_SLOT_OBJECT) {
+    err = "array.ndarray expects a list";
+    return nullptr;
+  }
+  ScanOuterCtx scan;
+  api->ListIter(api, listSlot, ScanOuterElem, &scan);
+  if (scan.mode == -1) {
+    err = "array.ndarray: mixed 1D/2D input";
+    return nullptr;
+  }
+  if (scan.rectError) {
+    err = "array.ndarray: non-rectangular matrix";
+    return nullptr;
+  }
+  if (scan.elemError) {
+    err = "array.ndarray: elements must be numbers";
+    return nullptr;
+  }
+
+  NdArray *out = new NdArray();
+  if (scan.mode == 2) {
+    out->ndim = 2;
+    out->rows = scan.rows;
+    out->cols = scan.cols;
+    out->data.assign(scan.rows * scan.cols, 0.0);
+    Fill2DCtx fc;
+    fc.out = out;
+    fc.cols = scan.cols;
+    fc.row = 0;
+    api->ListIter(api, listSlot, Fill2DOuter, &fc);
+  } else {
+    out->ndim = 1;
+    out->rows = scan.rows;
+    out->cols = 1;
+    out->data.resize(scan.rows);
+    FillRowCtx rc;
+    rc.out = out;
+    rc.base = 0;
+    rc.pos = 0;
+    api->ListIter(api, listSlot, FillNumber, &rc);
+  }
+  return out;
+}
+
+static LangSlot Fail(LangModuleApi *api, const std::string &msg) {
+  api->ThrowError(api, msg.c_str());
+  return api->MakeVoid();  // unreachable
+}
+
+// ============================================================
+// Module-level constructors
+// ============================================================
+LangSlot ArrayNdarray(LangModuleApi *api, LangSlot *args, int argc) {
+  if (argc < 1) {
+    return Fail(api, "array.ndarray expects a list argument");
+  }
+  std::string err;
+  NdArray *arr = FromList(api, &args[0], err);
+  if (arr == nullptr) {
+    return Fail(api, err);
+  }
+  return MakeNdArrayObject(api, arr);
+}
+
+static LangSlot MakeFilled(LangModuleApi *api, int ndim, int64_t r, int64_t c, double value,
+                           int one) {
+  if (r <= 0 || (ndim == 2 && (c <= 0))) {
+    return Fail(api, "array: invalid dimensions");
+  }
+  NdArray *out = new NdArray();
+  out->ndim = ndim;
+  if (ndim == 2) {
+    out->rows = (size_t)r;
+    out->cols = (size_t)c;
+    out->data.assign((size_t)r * (size_t)c, one ? 1.0 : value);
+  } else {
+    out->rows = (size_t)r;
+    out->cols = 1;
+    out->data.assign((size_t)r, one ? 1.0 : value);
+  }
+  return MakeNdArrayObject(api, out);
+}
+
+LangSlot ArrayZeros(LangModuleApi *api, LangSlot *args, int argc) {
+  if (argc < 1) {
+    return Fail(api, "array.zeros expects r [, c]");
+  }
+  int64_t r = GetInt(args, argc, 0, 1);
+  int64_t c = argc >= 2 ? GetInt(args, argc, 1, 1) : -1;
+  return MakeFilled(api, (c < 0) ? 1 : 2, r, c, 0.0, 0);
+}
+
+LangSlot ArrayOnes(LangModuleApi *api, LangSlot *args, int argc) {
+  if (argc < 1) {
+    return Fail(api, "array.ones expects r [, c]");
+  }
+  int64_t r = GetInt(args, argc, 0, 1);
+  int64_t c = argc >= 2 ? GetInt(args, argc, 1, 1) : -1;
+  return MakeFilled(api, (c < 0) ? 1 : 2, r, c, 1.0, 1);
+}
+
+LangSlot ArrayEye(LangModuleApi *api, LangSlot *args, int argc) {
+  if (argc < 1) {
+    return Fail(api, "array.eye expects n");
+  }
+  int64_t n = GetInt(args, argc, 0, 0);
+  if (n <= 0) {
+    return Fail(api, "array.eye expects n > 0");
+  }
+  NdArray *out = new NdArray();
+  out->ndim = 2;
+  out->rows = (size_t)n;
+  out->cols = (size_t)n;
+  out->data.assign((size_t)n * (size_t)n, 0.0);
+  for (size_t i = 0; i < (size_t)n; i++) {
+    out->data[i * (size_t)n + i] = 1.0;
+  }
+  return MakeNdArrayObject(api, out);
+}
+
+LangSlot ArrayArange(LangModuleApi *api, LangSlot *args, int argc) {
+  double start = 0.0, step = 1.0;
+  double stop = 0.0;
+  if (argc == 0) {
+    return Fail(api, "array.arange expects stop | start, stop [, step]");
+  }
+  if (argc >= 1) {
+    stop = GetNum(args, argc, 0, 0.0);
+  }
+  if (argc >= 2) {
+    start = GetNum(args, argc, 0, 0.0);
+    stop = GetNum(args, argc, 1, 0.0);
+  }
+  if (argc >= 3) {
+    step = GetNum(args, argc, 2, 1.0);
+  }
+  if (step == 0.0) {
+    return Fail(api, "array.arange step cannot be 0");
+  }
+  size_t count = 0;
+  if (step > 0) {
+    count = (stop > start) ? (size_t)((stop - start) / step + 1e-9) : 0;
+  } else {
+    count = (stop < start) ? (size_t)((start - stop) / (-step) + 1e-9) : 0;
+  }
+  NdArray *out = new NdArray();
+  out->ndim = 1;
+  out->rows = count;
+  out->cols = 1;
+  out->data.reserve(count);
+  for (size_t i = 0; i < count; i++) {
+    out->data.push_back(start + i * step);
+  }
+  return MakeNdArrayObject(api, out);
+}
+
+static NdArray *Clone(const NdArray *src) {
+  NdArray *out = new NdArray();
+  out->ndim = src->ndim;
+  out->rows = src->rows;
+  out->cols = src->cols;
+  out->data = src->data;
+  return out;
+}
+
+LangSlot ArrayZerosLike(LangModuleApi *api, LangSlot *args, int argc) {
+  NdArray *a = argc >= 1 ? GetArrayArg(api, args[0]) : nullptr;
+  if (a == nullptr) {
+    return Fail(api, "array.zeros_like expects an ndarray");
+  }
+  NdArray *out = Clone(a);
+  for (auto &v : out->data) {
+    v = 0.0;
+  }
+  return MakeNdArrayObject(api, out);
+}
+
+LangSlot ArrayOnesLike(LangModuleApi *api, LangSlot *args, int argc) {
+  NdArray *a = argc >= 1 ? GetArrayArg(api, args[0]) : nullptr;
+  if (a == nullptr) {
+    return Fail(api, "array.ones_like expects an ndarray");
+  }
+  NdArray *out = Clone(a);
+  for (auto &v : out->data) {
+    v = 1.0;
+  }
+  return MakeNdArrayObject(api, out);
+}
+
+// ============================================================
+// Object methods
+// ============================================================
+static LangSlot MakeRowList(LangModuleApi *api, const NdArray *arr, size_t row) {
+  LangSlot list = api->MakeList(api);
+  size_t base = row * arr->cols;
+  for (size_t j = 0; j < arr->cols; j++) {
+    api->ListAppend(api, &list, api->MakeFloat(arr->data[base + j]));
+  }
+  return list;
+}
+
+LangSlot NdArrayToList(LangModuleApi *api, LangSlot *args, int argc) {
+  NdArray *self = GetSelf(api);
+  if (self == nullptr) {
+    return Fail(api, "toList called on invalid ndarray");
+  }
+  LangSlot list = api->MakeList(api);
+  if (self->ndim == 2) {
+    for (size_t i = 0; i < self->rows; i++) {
+      LangSlot row = MakeRowList(api, self, i);
+      api->ListAppend(api, &list, row);
+    }
+  } else {
+    for (size_t i = 0; i < self->rows; i++) {
+      api->ListAppend(api, &list, api->MakeFloat(self->data[i]));
+    }
+  }
+  return list;
+}
+
+// 1D(1,)@1D(n,) -> scalar
+// 2D(m,n)@2D(n,p) -> (m,p)
+// 2D(m,n)@1D(n,) -> (m,)
+// 1D(n,)@2D(n,p) -> (p,)
+static LangSlot DoMatmul(LangModuleApi *api, const NdArray *a, const NdArray *b, bool isDot) {
+  if (a->ndim == 1 && b->ndim == 1) {
+    if (a->rows != b->rows) {
+      return Fail(api, "matmul: 1D shapes mismatch");
+    }
+    double acc = 0.0;
+    for (size_t i = 0; i < a->rows; i++) {
+      acc += a->data[i] * b->data[i];
+    }
+    return api->MakeFloat(acc);
+  }
+  if (a->ndim == 2 && b->ndim == 2) {
+    if (a->cols != b->rows) {
+      return Fail(api, "matmul: inner dimensions mismatch");
+    }
+    size_t m = a->rows, n = a->cols, p = b->cols;
+    NdArray *out = new NdArray();
+    out->ndim = 2;
+    out->rows = m;
+    out->cols = p;
+    out->data.assign(m * p, 0.0);
+    for (size_t i = 0; i < m; i++) {
+      for (size_t k = 0; k < n; k++) {
+        double av = a->data[i * n + k];
+        if (av == 0.0) {
+          continue;
+        }
+        for (size_t j = 0; j < p; j++) {
+          out->data[i * p + j] += av * b->data[k * p + j];
+        }
+      }
+    }
+    return MakeNdArrayObject(api, out);
+  }
+  if (a->ndim == 2 && b->ndim == 1) {
+    if (a->cols != b->rows) {
+      return Fail(api, "matmul: inner dimensions mismatch");
+    }
+    size_t m = a->rows, n = a->cols;
+    NdArray *out = new NdArray();
+    out->ndim = 1;
+    out->rows = m;
+    out->cols = 1;
+    out->data.assign(m, 0.0);
+    for (size_t i = 0; i < m; i++) {
+      double acc = 0.0;
+      for (size_t k = 0; k < n; k++) {
+        acc += a->data[i * n + k] * b->data[k];
+      }
+      out->data[i] = acc;
+    }
+    return MakeNdArrayObject(api, out);
+  }
+  if (a->ndim == 1 && b->ndim == 2) {
+    if (a->rows != b->rows) {
+      return Fail(api, "matmul: inner dimensions mismatch");
+    }
+    size_t n = a->rows, p = b->cols;
+    NdArray *out = new NdArray();
+    out->ndim = 1;
+    out->rows = p;
+    out->cols = 1;
+    out->data.assign(p, 0.0);
+    for (size_t j = 0; j < p; j++) {
+      double acc = 0.0;
+      for (size_t k = 0; k < n; k++) {
+        acc += a->data[k] * b->data[k * p + j];
+      }
+      out->data[j] = acc;
+    }
+    return MakeNdArrayObject(api, out);
+  }
+  (void)isDot;
+  return Fail(api, "matmul: unsupported shapes");
+}
+
+LangSlot NdArrayMatmul(LangModuleApi *api, LangSlot *args, int argc) {
+  NdArray *self = GetSelf(api);
+  NdArray *other = argc >= 1 ? GetArrayArg(api, args[0]) : nullptr;
+  if (self == nullptr || other == nullptr) {
+    return Fail(api, "matmul expects an ndarray argument");
+  }
+  return DoMatmul(api, self, other, false);
+}
+
+LangSlot NdArrayDot(LangModuleApi *api, LangSlot *args, int argc) {
+  NdArray *self = GetSelf(api);
+  NdArray *other = argc >= 1 ? GetArrayArg(api, args[0]) : nullptr;
+  if (self == nullptr || other == nullptr) {
+    return Fail(api, "dot expects an ndarray argument");
+  }
+  return DoMatmul(api, self, other, true);
+}
+
+LangSlot NdArrayTranspose(LangModuleApi *api, LangSlot *args, int argc) {
+  NdArray *self = GetSelf(api);
+  if (self == nullptr) {
+    return Fail(api, "transpose called on invalid ndarray");
+  }
+  if (self->ndim == 1) {
+    return MakeNdArrayObject(api, Clone(self));
+  }
+  NdArray *out = new NdArray();
+  out->ndim = 2;
+  out->rows = self->cols;
+  out->cols = self->rows;
+  out->data.assign(self->cols * self->rows, 0.0);
+  for (size_t i = 0; i < self->rows; i++) {
+    for (size_t j = 0; j < self->cols; j++) {
+      out->data[j * self->rows + i] = self->data[i * self->cols + j];
+    }
+  }
+  return MakeNdArrayObject(api, out);
+}
+
+LangSlot NdArrayReshape(LangModuleApi *api, LangSlot *args, int argc) {
+  NdArray *self = GetSelf(api);
+  if (self == nullptr) {
+    return Fail(api, "reshape called on invalid ndarray");
+  }
+  int64_t r = GetInt(args, argc, 0, -1);
+  int64_t c = GetInt(args, argc, 1, -1);
+  size_t total = self->data.size();
+  if (r == -1 && c == -1) {
+    return Fail(api, "reshape needs at most one of r/c to be -1");
+  }
+  if (r == -1) {
+    if (c <= 0 || total % (size_t)c != 0) {
+      return Fail(api, "reshape: invalid dimensions");
+    }
+    r = (int64_t)(total / (size_t)c);
+  } else if (c == -1) {
+    if (r <= 0 || total % (size_t)r != 0) {
+      return Fail(api, "reshape: invalid dimensions");
+    }
+    c = (int64_t)(total / (size_t)r);
+  }
+  if (r <= 0 || c <= 0 || (size_t)(r * c) != total) {
+    return Fail(api, "reshape: size mismatch");
+  }
+  NdArray *out = Clone(self);
+  out->ndim = 2;
+  out->rows = (size_t)r;
+  out->cols = (size_t)c;
+  return MakeNdArrayObject(api, out);
+}
+
+LangSlot NdArrayInverse(LangModuleApi *api, LangSlot *args, int argc) {
+  NdArray *self = GetSelf(api);
+  if (self == nullptr) {
+    return Fail(api, "inverse called on invalid ndarray");
+  }
+  if (self->ndim != 2 || self->rows != self->cols || self->rows == 0) {
+    return Fail(api, "inverse requires a non-empty square matrix");
+  }
+  size_t n = self->rows;
+  std::vector<double> a = self->data;
+  std::vector<double> inv(n * n, 0.0);
+  for (size_t i = 0; i < n; i++) {
+    inv[i * n + i] = 1.0;
+  }
+  for (size_t col = 0; col < n; col++) {
+    size_t pivot = col;
+    double best = std::fabs(a[col * n + col]);
+    for (size_t row = col + 1; row < n; row++) {
+      double v = std::fabs(a[row * n + col]);
+      if (v > best) {
+        best = v;
+        pivot = row;
+      }
+    }
+    if (best < 1e-12) {
+      return Fail(api, "inverse: matrix is singular");
+    }
+    if (pivot != col) {
+      for (size_t j = 0; j < n; j++) {
+        std::swap(a[col * n + j], a[pivot * n + j]);
+        std::swap(inv[col * n + j], inv[pivot * n + j]);
+      }
+    }
+    double d = a[col * n + col];
+    for (size_t j = 0; j < n; j++) {
+      a[col * n + j] /= d;
+      inv[col * n + j] /= d;
+    }
+    for (size_t row = 0; row < n; row++) {
+      if (row == col) {
+        continue;
+      }
+      double f = a[row * n + col];
+      if (f == 0.0) {
+        continue;
+      }
+      for (size_t j = 0; j < n; j++) {
+        a[row * n + j] -= f * a[col * n + j];
+        inv[row * n + j] -= f * inv[col * n + j];
+      }
+    }
+  }
+  NdArray *out = new NdArray();
+  out->ndim = 2;
+  out->rows = n;
+  out->cols = n;
+  out->data = std::move(inv);
+  return MakeNdArrayObject(api, out);
+}
+
+LangSlot NdArrayDet(LangModuleApi *api, LangSlot *args, int argc) {
+  NdArray *self = GetSelf(api);
+  if (self == nullptr) {
+    return Fail(api, "det called on invalid ndarray");
+  }
+  if (self->ndim != 2 || self->rows != self->cols || self->rows == 0) {
+    return Fail(api, "det requires a non-empty square matrix");
+  }
+  size_t n = self->rows;
+  std::vector<double> a = self->data;
+  double det = 1.0;
+  for (size_t col = 0; col < n; col++) {
+    size_t pivot = col;
+    double best = std::fabs(a[col * n + col]);
+    for (size_t row = col + 1; row < n; row++) {
+      double v = std::fabs(a[row * n + col]);
+      if (v > best) {
+        best = v;
+        pivot = row;
+      }
+    }
+    if (best < 1e-12) {
+      return api->MakeFloat(0.0);
+    }
+    if (pivot != col) {
+      for (size_t j = 0; j < n; j++) {
+        std::swap(a[col * n + j], a[pivot * n + j]);
+      }
+      det = -det;
+    }
+    double d = a[col * n + col];
+    det *= d;
+    for (size_t row = col + 1; row < n; row++) {
+      double f = a[row * n + col] / d;
+      if (f == 0.0) {
+        continue;
+      }
+      for (size_t j = col; j < n; j++) {
+        a[row * n + j] -= f * a[col * n + j];
+      }
+    }
+  }
+  return api->MakeFloat(det);
+}
+
+// Binary elementwise ops with broadcasting:
+//   arr op scalar | arr op same-shape arr | 2D op 1D row (len == cols)
+typedef enum {
+  OP_ADD,
+  OP_SUB,
+  OP_MUL,
+  OP_DIV,
+} BinOp;
+
+static LangSlot DoBinary(LangModuleApi *api, const NdArray *self, BinOp op, LangSlot *other) {
+  // Validate first, then clone (avoid leaking the clone on error paths).
+  const NdArray *b = nullptr;
+  double scalar = 0.0;
+  bool isScalar = (other->type == LANG_SLOT_INT || other->type == LANG_SLOT_FLOAT);
+  if (isScalar) {
+    scalar = GetNum(other, 1, 0, 0.0);
+  } else {
+    b = GetArrayArg(api, *other);
+    if (b == nullptr) {
+      return Fail(api, "binary op expects a number or ndarray");
+    }
+    bool rowBroadcast = (self->ndim == 2 && b->ndim == 1 && b->rows == self->cols);
+    bool sameShape = (self->ndim == b->ndim && self->rows == b->rows && self->cols == b->cols);
+    if (!rowBroadcast && !sameShape) {
+      return Fail(api, "binary op: shape mismatch");
+    }
+  }
+
+  NdArray *out = Clone(self);
+  if (isScalar) {
+    double s = scalar;
+    for (size_t i = 0; i < out->data.size(); i++) {
+      double v = out->data[i];
+      switch (op) {
+        case OP_ADD: out->data[i] = v + s; break;
+        case OP_SUB: out->data[i] = v - s; break;
+        case OP_MUL: out->data[i] = v * s; break;
+        case OP_DIV: out->data[i] = v / s; break;
+      }
+    }
+    return MakeNdArrayObject(api, out);
+  }
+  // Row broadcast: 2D (m,n) op 1D (n,)
+  if (self->ndim == 2 && b->ndim == 1 && b->rows == self->cols) {
+    for (size_t i = 0; i < self->rows; i++) {
+      for (size_t j = 0; j < self->cols; j++) {
+        double a = out->data[i * self->cols + j];
+        double s = b->data[j];
+        switch (op) {
+          case OP_ADD: out->data[i * self->cols + j] = a + s; break;
+          case OP_SUB: out->data[i * self->cols + j] = a - s; break;
+          case OP_MUL: out->data[i * self->cols + j] = a * s; break;
+          case OP_DIV: out->data[i * self->cols + j] = a / s; break;
+        }
+      }
+    }
+    return MakeNdArrayObject(api, out);
+  }
+  // Elementwise same-shape
+  for (size_t i = 0; i < out->data.size(); i++) {
+    double a = out->data[i];
+    double s = b->data[i];
+    switch (op) {
+      case OP_ADD: out->data[i] = a + s; break;
+      case OP_SUB: out->data[i] = a - s; break;
+      case OP_MUL: out->data[i] = a * s; break;
+      case OP_DIV: out->data[i] = a / s; break;
+    }
+  }
+  return MakeNdArrayObject(api, out);
+}
+
+LangSlot NdArrayAdd(LangModuleApi *api, LangSlot *args, int argc) {
+  NdArray *self = GetSelf(api);
+  if (self == nullptr || argc < 1) {
+    return Fail(api, "add expects an argument");
+  }
+  return DoBinary(api, self, OP_ADD, &args[0]);
+}
+
+LangSlot NdArraySub(LangModuleApi *api, LangSlot *args, int argc) {
+  NdArray *self = GetSelf(api);
+  if (self == nullptr || argc < 1) {
+    return Fail(api, "sub expects an argument");
+  }
+  return DoBinary(api, self, OP_SUB, &args[0]);
+}
+
+LangSlot NdArrayMul(LangModuleApi *api, LangSlot *args, int argc) {
+  NdArray *self = GetSelf(api);
+  if (self == nullptr || argc < 1) {
+    return Fail(api, "mul expects an argument");
+  }
+  return DoBinary(api, self, OP_MUL, &args[0]);
+}
+
+LangSlot NdArrayDiv(LangModuleApi *api, LangSlot *args, int argc) {
+  NdArray *self = GetSelf(api);
+  if (self == nullptr || argc < 1) {
+    return Fail(api, "div expects an argument");
+  }
+  return DoBinary(api, self, OP_DIV, &args[0]);
+}
+
+LangSlot NdArraySum(LangModuleApi *api, LangSlot *args, int argc) {
+  NdArray *self = GetSelf(api);
+  if (self == nullptr) {
+    return Fail(api, "sum called on invalid ndarray");
+  }
+  double acc = 0.0;
+  for (double v : self->data) {
+    acc += v;
+  }
+  return api->MakeFloat(acc);
+}
+
+LangSlot NdArrayMean(LangModuleApi *api, LangSlot *args, int argc) {
+  NdArray *self = GetSelf(api);
+  if (self == nullptr || self->data.empty()) {
+    return Fail(api, "mean called on invalid or empty ndarray");
+  }
+  double acc = 0.0;
+  for (double v : self->data) {
+    acc += v;
+  }
+  return api->MakeFloat(acc / (double)self->data.size());
+}
+
+LangSlot NdArrayMax(LangModuleApi *api, LangSlot *args, int argc) {
+  NdArray *self = GetSelf(api);
+  if (self == nullptr || self->data.empty()) {
+    return Fail(api, "max called on invalid or empty ndarray");
+  }
+  double best = self->data[0];
+  for (double v : self->data) {
+    if (v > best) {
+      best = v;
+    }
+  }
+  return api->MakeFloat(best);
+}
+
+LangSlot NdArrayMin(LangModuleApi *api, LangSlot *args, int argc) {
+  NdArray *self = GetSelf(api);
+  if (self == nullptr || self->data.empty()) {
+    return Fail(api, "min called on invalid or empty ndarray");
+  }
+  double best = self->data[0];
+  for (double v : self->data) {
+    if (v < best) {
+      best = v;
+    }
+  }
+  return api->MakeFloat(best);
+}
+
+LangSlot NdArrayAbs(LangModuleApi *api, LangSlot *args, int argc) {
+  NdArray *self = GetSelf(api);
+  if (self == nullptr) {
+    return Fail(api, "abs called on invalid ndarray");
+  }
+  NdArray *out = Clone(self);
+  for (auto &v : out->data) {
+    v = std::fabs(v);
+  }
+  return MakeNdArrayObject(api, out);
+}
+
+LangSlot NdArraySqrt(LangModuleApi *api, LangSlot *args, int argc) {
+  NdArray *self = GetSelf(api);
+  if (self == nullptr) {
+    return Fail(api, "sqrt called on invalid ndarray");
+  }
+  NdArray *out = Clone(self);
+  for (auto &v : out->data) {
+    v = std::sqrt(v);
+  }
+  return MakeNdArrayObject(api, out);
+}
+
+LangSlot NdArrayFinalize(LangModuleApi *api, LangSlot *args, int argc) {
+  LangSlot ctxSlot = api->GetAttr(api, api->namespaceObj, "__ctx");
+  if (ctxSlot.type == LANG_SLOT_PTR) {
+    NdArray *ctx = (NdArray *)ctxSlot.value.ptrVal;
+    if (ctx != nullptr) {
+      delete ctx;
+    }
+    LangSlot nullSlot;
+    nullSlot.type = LANG_SLOT_VOID;
+    api->SetAttr(api, api->namespaceObj, "__ctx", nullSlot);
+  }
+  return api->MakeVoid();
+}

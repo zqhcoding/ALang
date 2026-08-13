@@ -290,6 +290,7 @@ collect_to_dir() {
   cp "${BUILD_DIR}/modules/http/libhttp${SHARED_LIB_EXT}" "${target_dir}/lib/libhttp${SHARED_LIB_EXT}"
   cp "${BUILD_DIR}/modules/re/libre${SHARED_LIB_EXT}" "${target_dir}/lib/libre${SHARED_LIB_EXT}"
   cp "${BUILD_DIR}/modules/math/libmath${SHARED_LIB_EXT}" "${target_dir}/lib/libmath${SHARED_LIB_EXT}"
+  cp "${BUILD_DIR}/modules/array/libarray${SHARED_LIB_EXT}" "${target_dir}/lib/libarray${SHARED_LIB_EXT}"
   cp "${BUILD_DIR}/modules/fs/libfs${SHARED_LIB_EXT}" "${target_dir}/lib/libfs${SHARED_LIB_EXT}"
   cp "${BUILD_DIR}/modules/time/libtime${SHARED_LIB_EXT}" "${target_dir}/lib/libtime${SHARED_LIB_EXT}"
   cp "${BUILD_DIR}/modules/os/libos${SHARED_LIB_EXT}" "${target_dir}/lib/libos${SHARED_LIB_EXT}"

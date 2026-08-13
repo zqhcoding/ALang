@@ -12,7 +12,7 @@
 ### 主要特性
 - **内置数据结构**：数组 `[1, 2, 3]`、字典 `{"a": 1}`、集合 `{1, 2, 3}`、字符串（含切片 `s[1:5:2]` 和方法链）
 - **异常处理**：`try`/`catch e`/`finally`/`throw`，支持类型匹配和多 catch 块
-- **标准库**：re（正则）、socket（TCP/UDP/DNS）、http（HTTP）、math（数学）、fs（文件系统）、time（时间）、os（操作系统）、json（JSON）
+- **标准库**：re（正则）、socket（TCP/UDP/DNS）、http（HTTP）、math（数学）、array（数组/矩阵）、fs（文件系统）、time（时间）、os（操作系统）、json（JSON）
 - **控制流**：`if`/`else`、`while`、`for x : arr`、`for x : ~arr` 迭代，支持 `break`/`continue`，条件块不使用括号
 
 ### 语法速览
@@ -4740,7 +4740,7 @@ function Multiply(a, b) {
 
 原生模块是以 `.so` 动态库形式提供的模块，使用 `import module_name` 导入，通过 `module_name.function()` 方式调用。原生模块与内置函数（builtin）不同，它们在运行时动态加载，并有独立的命名空间。
 
-目前提供以下原生模块：re、socket、http、math、fs、time、os、json、pty、sys、debug。
+目前提供以下原生模块：re、socket、http、math、array、fs、time、os、json、pty、sys、debug。
 
 #### 12.3.1 re 模块（正则表达式）
 
@@ -5110,7 +5110,85 @@ import math
 r = math.random()       # 0.0 ~ 1.0 随机值
 ```
 
-#### 12.3.5 fs 模块（文件系统）
+#### 12.3.5 array 模块（数组 / 矩阵）
+
+`array` 模块提供 ndarray（N 维数组）对象，支持 1D 向量与 2D 矩阵的构造、逐元素运算、广播、归约与线性代数操作，底层使用 C++ 存储 float64 数据（row-major）。因 ALang 不支持运算符重载，所有运算通过方法调用完成（如 `a.matmul(b)`）。
+
+**导入方式：**
+```al
+import array
+```
+
+**模块级函数：**
+
+| 函数 | 签名 | 说明 |
+|------|------|------|
+| `array.ndarray(list)` | `(list) -> ndarray` | 从（嵌套）列表构造数组；1D 列表→向量，2D 列表→矩阵；要求矩形且元素为数字 |
+| `array.zeros(r[, c])` | `(int[, int]) -> ndarray` | 全零数组；1 个参数→长度 r 的向量，2 个参数→r×c 矩阵 |
+| `array.ones(r[, c])` | `(int[, int]) -> ndarray` | 全一数组；参数同 `zeros` |
+| `array.eye(n)` | `(int) -> ndarray` | n×n 单位矩阵 |
+| `array.arange(stop)` | `(num) -> ndarray` | 生成 `[0, stop)` 向量 |
+| `array.arange(start, stop)` | `(num, num) -> ndarray` | 生成 `[start, stop)` 向量 |
+| `array.arange(start, stop, step)` | `(num, num, num) -> ndarray` | 按步长生成向量（step 可为负） |
+| `array.zeros_like(a)` | `(ndarray) -> ndarray` | 与 a 同形状的全零数组 |
+| `array.ones_like(a)` | `(ndarray) -> ndarray` | 与 a 同形状的全一数组 |
+
+**ndarray 属性：**
+
+| 属性 | 类型 | 说明 |
+|------|------|------|
+| `a.shape` | `list[int]` | 形状；向量 `[n]`，矩阵 `[r, c]` |
+| `a.ndim` | `int` | 维度（1 或 2） |
+| `a.size` | `int` | 元素总数 |
+| `a.dtype` | `str` | 数据类型（恒为 `"float64"`） |
+
+**ndarray 方法：**
+
+| 方法 | 签名 | 说明 |
+|------|------|------|
+| `a.toList()` | `() -> list` | 转为（嵌套）列表，元素为 float |
+| `a.matmul(b)` | `(ndarray) -> ndarray \| float` | 矩阵乘法；`1D@1D`→标量，`2D@2D`→矩阵，`2D@1D`/`1D@2D`→向量 |
+| `a.dot(b)` | `(ndarray) -> ndarray \| float` | 点积/矩阵乘法（同 matmul） |
+| `a.transpose()` | `() -> ndarray` | 转置；2D 交换行列，1D 返回副本 |
+| `a.inverse()` | `() -> ndarray` | 方阵求逆（Gauss-Jordan，带部分主元）；奇异矩阵报错 |
+| `a.det()` | `() -> float` | 方阵行列式（高斯消元，带部分主元）；奇异→0 |
+| `a.add(x)` | `(num \| ndarray) -> ndarray` | 逐元素加；支持标量、同形状数组、1D 行广播（`(r,c) op (c,)`） |
+| `a.sub(x)` | `(num \| ndarray) -> ndarray` | 逐元素减（广播规则同 add） |
+| `a.mul(x)` | `(num \| ndarray) -> ndarray` | 逐元素乘（广播规则同 add） |
+| `a.div(x)` | `(num \| ndarray) -> ndarray` | 逐元素除（广播规则同 add） |
+| `a.sum()` | `() -> float` | 所有元素求和 |
+| `a.mean()` | `() -> float` | 所有元素平均值 |
+| `a.max()` | `() -> float` | 最大值 |
+| `a.min()` | `() -> float` | 最小值 |
+| `a.abs()` | `() -> ndarray` | 逐元素绝对值 |
+| `a.sqrt()` | `() -> ndarray` | 逐元素平方根 |
+| `a.reshape(r, c)` | `(int, int) -> ndarray` | 重塑形状；`r` 或 `c` 可传 `-1` 自动推断（元素总数不变） |
+
+**错误处理：** 维度不匹配（matmul 内维不等、逐元素形状不匹配）、非矩形输入、非法尺寸、奇异矩阵求逆、reshape 尺寸不符、step 为 0 时抛出可捕获的 RuntimeError（`try/catch`）。
+
+**示例（GEMM）：**
+```al
+import array
+
+a = array.ndarray([
+  [1, 2, 3, 4, 5],
+  [6, 7, 8, 9, 10],
+  [11, 12, 13, 14, 15],
+  [16, 17, 18, 19, 20]
+])
+b = array.ndarray([
+  [1, 2, 3, 4],
+  [2, 3, 4, 5],
+  [3, 4, 5, 6],
+  [4, 5, 6, 7],
+  [5, 6, 7, 8]
+])
+c = a.matmul(b)            # 4x4 矩阵
+assert(c.shape[0] == 4 && c.shape[1] == 4)
+assert(c.toList()[0][0] == 55)
+```
+
+#### 12.3.6 fs 模块（文件系统）
 
 `fs` 模块提供文件 I/O 和路径操作功能。
 
@@ -5171,7 +5249,7 @@ f.close()
 <: fs.cwd()                    # 当前工作目录
 ```
 
-#### 12.3.6 time 模块（时间）
+#### 12.3.7 time 模块（时间）
 
 `time` 模块提供时间戳、日期格式化和休眠功能。
 
@@ -5225,7 +5303,7 @@ str = time.strftime("%Y-%m-%d %H:%M:%S", ts)
 time.sleep(1000)                # 休眠 1000 毫秒 = 1 秒（int 参数单位为毫秒）
 ```
 
-#### 12.3.7 os 模块（操作系统）
+#### 12.3.8 os 模块（操作系统）
 
 `os` 模块提供操作系统交互功能（环境变量、进程、命令执行等）。
 
@@ -5278,7 +5356,7 @@ term = os.getTermSize()
 <: "cols: " + term.cols + ", rows: " + term.rows
 ```
 
-#### 12.3.8 json 模块（JSON）
+#### 12.3.9 json 模块（JSON）
 
 `json` 模块提供 JSON 解析和序列化功能，底层使用 cJSON v1.7.18。
 
@@ -5331,7 +5409,7 @@ data2 = json.loads("[1, 2, 3]")
 <: data2.len                    # 3
 ```
 
-#### 12.3.9 pty 模块（伪终端）
+#### 12.3.10 pty 模块（伪终端）
 
 `pty` 模块提供跨平台伪终端（pseudo-terminal）功能，用于驱动交互式终端程序，支持字符级输入模拟、超时读取和终端尺寸调整。
 
@@ -5407,7 +5485,7 @@ p2.kill()
 p2.close()
 ```
 
-#### 12.3.10 sys 模块（系统与调试钩子）
+#### 12.3.11 sys 模块（系统与调试钩子）
 
 `sys` 模块提供系统级信息访问和执行追踪钩子（trace hook）功能。`sys.setTrace()` 可安装回调函数，在函数调用、行执行、函数返回和异常抛出时触发，用于调试、性能分析和代码覆盖率等场景。
 
@@ -5661,7 +5739,7 @@ al script.al --offset=-5
 
 ---
 
-#### 12.3.11 debug 模块（交互式调试器）
+#### 12.3.12 debug 模块（交互式调试器）
 
 `debug` 模块提供交互式调试功能，参照 Python 的 pdb 模块设计。支持断点设置、逐步执行、帧栈检查和表达式求值等调试操作。
 
@@ -8390,7 +8468,7 @@ ALang 支持三种模块加载方式：
 | **阻塞 pump** | `RegisterBlockingPump(api, pump, ctx)` | 注册全局阻塞 pump（所有协程 waiting 时调用） |
 | **事件循环** | `GetEventLoop` / `PostEventLoopCallback` / `AddEventLoopTimer` / `DelEventLoopTimer` / `StopEventLoop` / `WatchFd` / `UnwatchFd` | 自托管事件循环（epoll/kqueue/WSAPoll）集成 |
 | **Trace 钩子** | `SetTraceHook` / `GetTraceHook` | 安装/获取 `sys.setTrace` 回调（`frame`/`event`/`arg` 三参数） |
-| **调试 API** | `SetBreakPoint` / `ClearBreakPoint` / `ClearAllBreakPoints` / `GetBreakPointCount` / `GetBreakPointAt` / `GetFrameDepth` / `GetPausedFrameDepth` / `GetFrameInfo` / `EvalInFrame` / `SetDebugStepMode` / `SetDebugCallback` / `GetDebugCallback` | 断点、单步、帧信息、表达式求值（详见 §12.3.11 debug 模块） |
+| **调试 API** | `SetBreakPoint` / `ClearBreakPoint` / `ClearAllBreakPoints` / `GetBreakPointCount` / `GetBreakPointAt` / `GetFrameDepth` / `GetPausedFrameDepth` / `GetFrameInfo` / `EvalInFrame` / `SetDebugStepMode` / `SetDebugCallback` / `GetDebugCallback` | 断点、单步、帧信息、表达式求值（详见 §12.3.12 debug 模块） |
 | **脚本参数** | `GetScriptArgv` / `GetScriptOpts` | 返回 `sys.argv` 列表 / `sys.opts` 字典（详见 §12.4） |
 | **错误** | `ThrowError(api, msg)` | 抛出可被 `try/catch` 捕获的 RuntimeError |
 | **函数引用** | `MakeFunction` | 用现有 Slot 创建可调用函数引用 |
@@ -8437,7 +8515,7 @@ ALang VM **主线程是单线程的**——字节码解释执行、JIT 编译、
 
 - **语言版本**: 1.0
 - **文档最后更新**: 2026-08-06
-- **实现状态**: 核心特性已实现。Trace-based JIT 已落地，支持 x86-64 与 ARM64 双后端（含 Apple Silicon W^X、Windows Win64 ABI），覆盖整数/浮点算术、对象属性、方法内联、类初始化缓存等优化。协程支持 `co`/`yield`/`waitGroup` 与 socket/http/fs/os/time 等 I/O 集成。标准库提供 re/socket/http/math/fs/time/os/json/pty/sys/debug 模块（原生）与 logging 模块（A-Lang 源码）。已知限制：模块循环导入未实现；JIT 不支持字符串操作、异常处理、dict/set 操作、多重继承属性重映射等（详见 §22.6.8）。
+- **实现状态**: 核心特性已实现。Trace-based JIT 已落地，支持 x86-64 与 ARM64 双后端（含 Apple Silicon W^X、Windows Win64 ABI），覆盖整数/浮点算术、对象属性、方法内联、类初始化缓存等优化。协程支持   `co`/`yield`/`waitGroup` 与 socket/http/fs/os/time 等 I/O 集成。标准库提供 re/socket/http/math/array/fs/time/os/json/pty/sys/debug 模块（原生）与 logging 模块（A-Lang 源码）。已知限制：模块循环导入未实现；JIT 不支持字符串操作、异常处理、dict/set 操作、多重继承属性重映射等（详见 §22.6.8）。
 
 ---
 
