@@ -18,6 +18,9 @@
 
 #ifdef _WIN32
 #include <windows.h>
+#include <tlhelp32.h>
+#include <dbghelp.h>
+#pragma comment(lib, "dbghelp.lib")
 #endif
 #include "compiler/compiler.h"
 #include "compiler/cache/bytecode_cache.h"
@@ -32,6 +35,7 @@
 #include "native/exception.h"
 
 #include <chrono>
+#include <ctime>
 #include <filesystem>
 namespace fs = std::filesystem;
 
@@ -209,6 +213,257 @@ double ToMs(const Duration &d) {
 
 // ========== End of native class plugin support ==========
 
+#ifdef _WIN32
+// ========== Crash diagnostics ==========
+// On an unhandled exception we print as much as possible to stderr (registers,
+// exception details, module list, and a best-effort symbolized stack trace via
+// the PDB next to al.exe) and write a minidump so the crash can be analyzed
+// offline. This is a permanent diagnostic feature: the more that lands on
+// stderr / the dump file, the easier a later triage is.
+
+// Write a minidump next to the working directory (or ALANG_DUMP_DIR if set) so
+// the crash site can be analyzed offline. Naming includes pid + timestamp to
+// survive repeated crashes.
+static void WriteMinidump(EXCEPTION_POINTERS *ep) {
+  static bool written = false;
+  if (written) {
+    return;
+  }
+  written = true;
+
+  auto now = std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
+  std::tm tmBuf{};
+#if defined(_MSC_VER)
+  localtime_s(&tmBuf, &now);
+#else
+  localtime_r(&now, &tmBuf);
+#endif
+  char ts[32];
+  std::strftime(ts, sizeof(ts), "%Y%m%d_%H%M%S", &tmBuf);
+
+  std::string dir = ".";
+  if (const char *envDir = std::getenv("ALANG_DUMP_DIR")) {
+    dir = envDir;
+  }
+  std::string path = dir + "/al_crash_" + ts + "_" + std::to_string(GetCurrentProcessId()) + ".dmp";
+  try {
+    fs::create_directories(dir);
+  } catch (...) {
+  }
+
+  HANDLE hFile = CreateFileA(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+  if (hFile == INVALID_HANDLE_VALUE) {
+    fprintf(stderr, "[CRASH] failed to create minidump at %s (err=%lu)\n", path.c_str(), GetLastError());
+    return;
+  }
+
+  MINIDUMP_EXCEPTION_INFORMATION mei{};
+  mei.ThreadId = GetCurrentThreadId();
+  mei.ExceptionPointers = ep;
+  mei.ClientPointers = FALSE;
+
+  // Include thread stack memory so the crashing thread's call stack can be
+  // walked offline. MiniDumpWithIndirectlyReferencedMemory captures memory
+  // referenced by the stack/registers (i.e. the call stacks); combined with
+  // ThreadInfo/FullMemoryInfo this is enough for offline stack walking.
+  DWORD dumpType = MiniDumpWithDataSegs | MiniDumpWithHandleData | MiniDumpWithThreadInfo |
+                   MiniDumpWithUnloadedModules | MiniDumpWithFullMemoryInfo | MiniDumpWithIndirectlyReferencedMemory;
+  BOOL ok = MiniDumpWriteDump(GetCurrentProcess(), GetCurrentProcessId(), hFile,
+                              static_cast<MINIDUMP_TYPE>(dumpType), &mei, nullptr, nullptr);
+  CloseHandle(hFile);
+  fprintf(stderr, "[CRASH] minidump %s (%s)\n", path.c_str(), ok ? "written" : "FAILED");
+}
+#endif
+
+#ifdef _WIN32
+// Print all general-purpose registers of the crashing thread, grouped for
+// readability (arguments / callee-saved / scratch / misc).
+static void PrintRegisters(CONTEXT *ctx) {
+  if (ctx == nullptr) {
+    fprintf(stderr, "[CRASH]   registers: (no context)\n");
+    return;
+  }
+  fprintf(stderr, "[CRASH]   registers:\n");
+  fprintf(stderr, "[CRASH]     RIP=0x%016llx  RSP=0x%016llx  RBP=0x%016llx\n",
+          (unsigned long long)ctx->Rip, (unsigned long long)ctx->Rsp, (unsigned long long)ctx->Rbp);
+  fprintf(stderr, "[CRASH]     RAX=0x%016llx  RBX=0x%016llx  RCX=0x%016llx  RDX=0x%016llx\n",
+          (unsigned long long)ctx->Rax, (unsigned long long)ctx->Rbx,
+          (unsigned long long)ctx->Rcx, (unsigned long long)ctx->Rdx);
+  fprintf(stderr, "[CRASH]     RSI=0x%016llx  RDI=0x%016llx  R8 =0x%016llx  R9 =0x%016llx\n",
+          (unsigned long long)ctx->Rsi, (unsigned long long)ctx->Rdi,
+          (unsigned long long)ctx->R8, (unsigned long long)ctx->R9);
+  fprintf(stderr, "[CRASH]     R10=0x%016llx  R11=0x%016llx  R12=0x%016llx  R13=0x%016llx\n",
+          (unsigned long long)ctx->R10, (unsigned long long)ctx->R11,
+          (unsigned long long)ctx->R12, (unsigned long long)ctx->R13);
+  fprintf(stderr, "[CRASH]     R14=0x%016llx  R15=0x%016llx  RFLAGS=0x%08llx\n",
+          (unsigned long long)ctx->R14, (unsigned long long)ctx->R15, (unsigned long long)ctx->EFlags);
+}
+
+// Print the exception record details with a human-readable code name.
+static const char *ExceptionName(DWORD code) {
+  switch (code) {
+    case 0xC0000005: return "ACCESS_VIOLATION (read/write to invalid address)";
+    case 0xC000001D: return "ILLEGAL_INSTRUCTION";
+    case 0xC00000FD: return "STACK_OVERFLOW";
+    case 0xC0000008: return "INVALID_HANDLE";
+    case 0xC0000094: return "INTEGER_DIVIDE_BY_ZERO";
+    case 0xC0000095: return "INTEGER_OVERFLOW";
+    case 0xC0000096: return "PRIVILEGED_INSTRUCTION";
+    case 0xC000001E: return "ARRAY_BOUNDS_EXCEEDED";
+    case 0xC0000409: return "STACK_BUFFER_OVERRUN";
+    case 0x80000003: return "BREAKPOINT";
+    case 0xE06D7363: return "C++ EXCEPTION (MSVC)";
+    default: return "UNKNOWN";
+  }
+}
+
+static void PrintExceptionRecord(EXCEPTION_RECORD *er) {
+  if (er == nullptr) {
+    fprintf(stderr, "[CRASH]   exception record: null\n");
+    return;
+  }
+  fprintf(stderr, "[CRASH]   code : 0x%08X  %s\n", (unsigned)er->ExceptionCode,
+          ExceptionName(er->ExceptionCode));
+  fprintf(stderr, "[CRASH]   flags: 0x%08X\n", (unsigned)er->ExceptionFlags);
+  fprintf(stderr, "[CRASH]   addr : 0x%p\n", er->ExceptionAddress);
+  fprintf(stderr, "[CRASH]   params: %lu\n", (unsigned long)er->NumberParameters);
+  for (ULONG i = 0; i < er->NumberParameters && i < EXCEPTION_MAXIMUM_PARAMETERS; ++i) {
+    const char *tag = "";
+    if (er->ExceptionCode == 0xC0000005) {
+      tag = (i == 0) ? " (access type)" : (i == 1) ? " (faulting address)" : "";
+    }
+    fprintf(stderr, "[CRASH]     param[%lu]=0x%llx%s\n", (unsigned long)i,
+            (unsigned long long)er->ExceptionInformation[i], tag);
+  }
+}
+
+// List loaded modules with base addresses, so an address in the dump can be
+// mapped to a module/offset even when symbolization below fails. The module
+// containing the faulting address is highlighted with a marker.
+static void PrintLoadedModules(CONTEXT *ctx) {
+  HANDLE hSnap = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, GetCurrentProcessId());
+  if (hSnap == INVALID_HANDLE_VALUE) {
+    return;
+  }
+  DWORD64 faultAddr = (ctx != nullptr) ? ctx->Rip : 0;
+  MODULEENTRY32 me{};
+  me.dwSize = sizeof(me);
+  int count = 0;
+  if (Module32First(hSnap, &me)) {
+    fprintf(stderr, "[CRASH]   loaded modules (%lu-bit process):\n",
+            (unsigned long)(sizeof(void *) * 8));
+    do {
+      DWORD64 base = (DWORD64)me.modBaseAddr;
+      bool isFault = faultAddr >= base && faultAddr < base + me.modBaseSize;
+      fprintf(stderr, "[CRASH]     %s 0x%016llx  size=0x%06lx  %s\n",
+              isFault ? ">>>" : "   ",
+              (unsigned long long)me.modBaseAddr, (unsigned long)me.modBaseSize, me.szModule);
+      count++;
+    } while (Module32Next(hSnap, &me));
+  }
+  if (count == 0) {
+    fprintf(stderr, "[CRASH]     (no modules enumerated)\n");
+  }
+  CloseHandle(hSnap);
+}
+
+// Best-effort symbolization + stack walk using the PDB next to the executable.
+// All symbolizer failures are swallowed: the minidump remains the authoritative
+// artifact for offline analysis. Each frame is printed with index, symbol, and
+// (when PDB line info is present) source file:line.
+static void PrintCrashStack(CONTEXT *ctx) {
+  if (ctx == nullptr) {
+    fprintf(stderr, "[CRASH]   stack trace: (no context)\n");
+    return;
+  }
+  HANDLE proc = GetCurrentProcess();
+  SymSetOptions(SYMOPT_UNDNAME | SYMOPT_DEFERRED_LOADS | SYMOPT_LOAD_LINES | SYMOPT_FAIL_CRITICAL_ERRORS);
+  char modPath[MAX_PATH] = {0};
+  GetModuleFileNameA(nullptr, modPath, MAX_PATH);
+  std::string symPath = fs::path(modPath).parent_path().string();  // PDBs sit next to al.exe
+  if (!SymInitialize(proc, symPath.c_str(), TRUE)) {
+    fprintf(stderr, "[CRASH]   stack trace: SymInitialize failed (%lu)\n", GetLastError());
+    return;
+  }
+
+  auto printAddr = [&](DWORD64 addr, int idx) {
+    char modName[MAX_PATH] = {0};
+    IMAGEHLP_MODULE64 mi{};
+    mi.SizeOfStruct = sizeof(mi);
+    if (SymGetModuleInfo64(proc, addr, &mi)) {
+      strncpy_s(modName, mi.ModuleName, _TRUNCATE);
+    }
+    char buf[sizeof(SYMBOL_INFO) + 256] = {0};
+    PSYMBOL_INFO si = (PSYMBOL_INFO)buf;
+    si->SizeOfStruct = sizeof(SYMBOL_INFO);
+    si->MaxNameLen = 256;
+    DWORD64 disp = 0;
+    if (SymFromAddr(proc, addr, &disp, si)) {
+      fprintf(stderr, "[CRASH]     #%d  %s!%s+0x%llx\n", idx, modName, si->Name, disp);
+    } else {
+      fprintf(stderr, "[CRASH]     #%d  %s+0x%llx\n", idx, modName, addr);
+    }
+    IMAGEHLP_LINE64 line{};
+    line.SizeOfStruct = sizeof(line);
+    DWORD lineDisp = 0;
+    if (SymGetLineFromAddr64(proc, addr, &lineDisp, &line)) {
+      fprintf(stderr, "[CRASH]          at %s:%lu\n", line.FileName, line.LineNumber);
+    }
+  };
+
+  fprintf(stderr, "[CRASH]   stack trace (crashing thread):\n");
+  printAddr(ctx->Rip, 0);
+
+  STACKFRAME64 frame{};
+  frame.AddrPC.Mode = AddrModeFlat;
+  frame.AddrPC.Offset = ctx->Rip;
+  frame.AddrFrame.Mode = AddrModeFlat;
+  frame.AddrFrame.Offset = ctx->Rbp;
+  frame.AddrStack.Mode = AddrModeFlat;
+  frame.AddrStack.Offset = ctx->Rsp;
+
+  DWORD machineType = IMAGE_FILE_MACHINE_AMD64;
+  for (int i = 0; i < 32; ++i) {
+    BOOL ok = StackWalk64(machineType, proc, GetCurrentThread(), &frame, ctx, nullptr,
+                          SymFunctionTableAccess64, SymGetModuleBase64, nullptr);
+    if (!ok || frame.AddrPC.Offset == 0) {
+      break;
+    }
+    // Avoid re-printing the same address as frame 0.
+    if (i == 0 && frame.AddrPC.Offset == ctx->Rip) {
+      continue;
+    }
+    printAddr(frame.AddrPC.Offset, i + 1);
+  }
+  SymCleanup(proc);
+}
+
+static LONG WINAPI HandleCrash(EXCEPTION_POINTERS *ep) {
+  fprintf(stderr, "[CRASH] ========== UNHANDLED EXCEPTION ==========\n");
+  fprintf(stderr, "[CRASH]\n");
+  fprintf(stderr, "[CRASH] process: %ws (pid=%lu)\n", GetCommandLineW(),
+          (unsigned long)GetCurrentProcessId());
+  fprintf(stderr, "[CRASH] thread : %lu\n", (unsigned long)GetCurrentThreadId());
+  fprintf(stderr, "[CRASH]\n");
+  fprintf(stderr, "[CRASH] --- exception ---\n");
+  PrintExceptionRecord(ep->ExceptionRecord);
+  fprintf(stderr, "[CRASH]\n");
+  fprintf(stderr, "[CRASH] --- registers ---\n");
+  PrintRegisters(ep->ContextRecord);
+  fprintf(stderr, "[CRASH]\n");
+  fprintf(stderr, "[CRASH] --- loaded modules ---\n");
+  PrintLoadedModules(ep->ContextRecord);
+  fprintf(stderr, "[CRASH]\n");
+  WriteMinidump(ep);
+  fprintf(stderr, "[CRASH]\n");
+  fprintf(stderr, "[CRASH] --- stack trace ---\n");
+  PrintCrashStack(ep->ContextRecord);
+  fprintf(stderr, "[CRASH]\n");
+  fprintf(stderr, "[CRASH] ========== END CRASH REPORT ==========\n");
+  return EXCEPTION_CONTINUE_SEARCH;  // let the OS / WER handle it normally
+}
+#endif
+
 /* Command-Line Interface */
 int main(int argc, char **argv) {
 #ifdef _WIN32
@@ -232,17 +487,7 @@ int main(int argc, char **argv) {
   }
 #endif
 #ifdef _WIN32
-  SetUnhandledExceptionFilter([](EXCEPTION_POINTERS *ep) -> LONG {
-    CONTEXT *ctx = ep->ContextRecord;
-    fprintf(stderr,
-            "[CRASH] code=0x%08lx addr=0x%p rip=0x%llx rsp=0x%llx rbx=0x%llx r13=0x%llx "
-            "rcx=0x%llx rdx=0x%llx r8=0x%llx r9=0x%llx rax=0x%llx\n",
-            (unsigned long)ep->ExceptionRecord->ExceptionCode, ep->ExceptionRecord->ExceptionAddress,
-            (unsigned long long)ctx->Rip, (unsigned long long)ctx->Rsp, (unsigned long long)ctx->Rbx,
-            (unsigned long long)ctx->R13, (unsigned long long)ctx->Rcx, (unsigned long long)ctx->Rdx,
-            (unsigned long long)ctx->R8, (unsigned long long)ctx->R9, (unsigned long long)ctx->Rax);
-    return EXCEPTION_CONTINUE_SEARCH;
-  });
+  SetUnhandledExceptionFilter(HandleCrash);
 #endif
   struct arguments args = GetOptions(argc, argv);
 
