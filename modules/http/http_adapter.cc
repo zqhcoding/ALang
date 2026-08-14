@@ -10,6 +10,23 @@
 #include <vector>
 #include <memory>
 
+// Default overall/read timeout in seconds for HTTP client calls, aligned with
+// the httpx/requests convention. Callers override per-request via the
+// `timeout` / `connectTimeout` keyword arguments.
+static const double kHttpDefaultTimeoutSec = 5.0;
+
+// Returns the numeric second value of a timeout slot (int/float), or the
+// module default for any other type (absent -> Void).
+static double HttpTimeoutSeconds(const LangSlot &slot) {
+  if (slot.type == LANG_SLOT_INT) {
+    return static_cast<double>(slot.value.intVal);
+  }
+  if (slot.type == LANG_SLOT_FLOAT) {
+    return slot.value.floatVal;
+  }
+  return kHttpDefaultTimeoutSec;
+}
+
 // Module-level pointer to the active streaming request (SSE).
 // Set when handler returns {stream:true}, used by streamWrite/streamEnd.
 #include <string>
@@ -74,17 +91,27 @@ LangSlot HttpGet(LangModuleApi *api, LangSlot *args, int argc) {
     return api->MakeVoid();
   }
 
-  if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
+  const char *url = nullptr;
+  if (argc >= 1 && args[0].type == LANG_SLOT_STRING) {
+    url = args[0].value.strVal;
+  }
+  double timeoutSec = kHttpDefaultTimeoutSec;
+  double connectTimeoutSec = kHttpDefaultTimeoutSec;
+  if (argc >= 2) {
+    timeoutSec = HttpTimeoutSeconds(args[1]);
+  }
+  if (argc >= 3) {
+    connectTimeoutSec = HttpTimeoutSeconds(args[2]);
+  }
+  if (url == nullptr) {
     return api->MakeVoid();
   }
-
-  const char *url = args[0].value.strVal;
 
   ctx = HttpContextNew();
   ctx->alangCoro = api->heapFrame;
   ctx->alangApi = api;
 
-  HttpHvGetAsync(url, api, HttpOnResponse, ctx);
+  HttpHvGetAsync(url, timeoutSec, connectTimeoutSec, api, HttpOnResponse, ctx);
 
   api->CoroBlockWithCleanup(api, ctx, HttpContextCleanup);
   return api->MakeVoid();
@@ -199,13 +226,27 @@ LangSlot HttpPost(LangModuleApi *api, LangSlot *args, int argc) {
     return api->MakeVoid();
   }
 
-  if (argc < 2 || args[0].type != LANG_SLOT_STRING || args[1].type != LANG_SLOT_STRING) {
+  const char *url = nullptr;
+  const char *postBody = nullptr;
+  int postLen = 0;
+  double timeoutSec = kHttpDefaultTimeoutSec;
+  double connectTimeoutSec = kHttpDefaultTimeoutSec;
+  if (argc >= 1 && args[0].type == LANG_SLOT_STRING) {
+    url = args[0].value.strVal;
+  }
+  if (argc >= 2 && args[1].type == LANG_SLOT_STRING) {
+    postBody = args[1].value.strVal;
+    postLen = (int)strlen(postBody);
+  }
+  if (argc >= 5) {
+    timeoutSec = HttpTimeoutSeconds(args[4]);
+  }
+  if (argc >= 6) {
+    connectTimeoutSec = HttpTimeoutSeconds(args[5]);
+  }
+  if (url == nullptr || postBody == nullptr) {
     return api->MakeVoid();
   }
-
-  const char *url = args[0].value.strVal;
-  const char *postBody = args[1].value.strVal;
-  int postLen = (int)strlen(postBody);
 
   std::vector<HttpHvHeader> headers;
   if (argc >= 3 && args[2].type == LANG_SLOT_OBJECT) {
@@ -246,7 +287,8 @@ LangSlot HttpPost(LangModuleApi *api, LangSlot *args, int argc) {
     }
     ctx->streamShared = ssp;
 
-    HttpHvPostStreamAsync(url, postBody, postLen, headers.data(), (int)headers.size(), *ssp);
+    HttpHvPostStreamAsync(url, postBody, postLen, headers.data(), (int)headers.size(), timeoutSec, connectTimeoutSec,
+                          *ssp);
 
     for (const auto &h : headers) {
       free((void *)h.name);
@@ -258,7 +300,8 @@ LangSlot HttpPost(LangModuleApi *api, LangSlot *args, int argc) {
   }
 
   // ===== Normal (non-streaming) mode =====
-  HttpHvPostAsync(url, postBody, postLen, headers.data(), (int)headers.size(), api, HttpOnResponse, ctx);
+  HttpHvPostAsync(url, postBody, postLen, headers.data(), (int)headers.size(), timeoutSec, connectTimeoutSec, api,
+                  HttpOnResponse, ctx);
 
   for (const auto &h : headers) {
     free((void *)h.name);
@@ -630,6 +673,8 @@ struct HttpMethodCall {
   const char *body;
   int bodyLen;
   std::vector<HttpHvHeader> headers;
+  double timeoutSec{kHttpDefaultTimeoutSec};
+  double connectTimeoutSec{kHttpDefaultTimeoutSec};
 };
 
 static bool ParseMethodArgs(LangModuleApi *api, LangSlot *args, int argc, HttpMethodCall &call, bool hasBody) {
@@ -670,6 +715,14 @@ static bool ParseMethodArgs(LangModuleApi *api, LangSlot *args, int argc, HttpMe
       &call.headers);
   }
 
+  // Optional timeouts follow the headers slot (timeout, connectTimeout).
+  if (argc > hdrIdx + 1) {
+    call.timeoutSec = HttpTimeoutSeconds(args[hdrIdx + 1]);
+  }
+  if (argc > hdrIdx + 2) {
+    call.connectTimeoutSec = HttpTimeoutSeconds(args[hdrIdx + 2]);
+  }
+
   return true;
 }
 
@@ -694,8 +747,8 @@ static LangSlot HttpDoMethod(LangModuleApi *api, LangSlot *args, int argc, const
   ctx->alangCoro = api->heapFrame;
   ctx->alangApi = api;
 
-  HttpHvDoAsync(method, call.url, call.body, call.bodyLen, call.headers.data(), (int)call.headers.size(), api,
-                HttpOnResponse, ctx);
+  HttpHvDoAsync(method, call.url, call.body, call.bodyLen, call.headers.data(), (int)call.headers.size(),
+                call.timeoutSec, call.connectTimeoutSec, api, HttpOnResponse, ctx);
 
   for (const auto &h : call.headers) {
     free((void *)h.name);

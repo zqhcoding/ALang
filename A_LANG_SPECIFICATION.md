@@ -4925,13 +4925,26 @@ import http
 
 | 函数 | 签名 | 说明 |
 |------|------|------|
-| `http.get(url)` | `(str) -> str` | HTTP GET 请求，返回响应体字符串 |
-| `http.post(url, body[, headers[, chunkCb]])` | `(str, str[, dict[, fn]) -> str` | HTTP POST 请求；`headers` 为可选字典（字符串到字符串）；可选 `chunkCb(string)->bool` 回调启用流式响应（见下）；返回响应体字符串 |
-| `http.put(url, body[, headers])` | `(str, str[, dict]) -> str` | HTTP PUT 请求；`headers` 为可选字典 |
-| `http.delete(url[, headers])` | `(str[, dict]) -> str` | HTTP DELETE 请求；`headers` 为可选字典 |
-| `http.patch(url, body[, headers])` | `(str, str[, dict]) -> str` | HTTP PATCH 请求；`headers` 为可选字典 |
-| `http.head(url[, headers])` | `(str[, dict]) -> str` | HTTP HEAD 请求（HTTP 规范中 HEAD 响应不含 body，返回值可能为空） |
-| `http.options(url[, headers])` | `(str[, dict]) -> str` | HTTP OPTIONS 请求；`headers` 为可选字典 |
+| `http.get(url[, timeout][, connectTimeout])` | `(str, num, num) -> str` | HTTP GET 请求，返回响应体字符串 |
+| `http.post(url, body[, headers[, chunkCb[, timeout[, connectTimeout]]]])` | `(str, str, dict, fn, num, num) -> str` | HTTP POST 请求；`headers` 为可选字典（字符串到字符串）；可选 `chunkCb(string)->bool` 回调启用流式响应（见下）；返回响应体字符串 |
+| `http.put(url, body[, headers[, timeout[, connectTimeout]]])` | `(str, str, dict, num, num) -> str` | HTTP PUT 请求；`headers` 为可选字典 |
+| `http.delete(url[, headers[, timeout[, connectTimeout]]])` | `(str, dict, num, num) -> str` | HTTP DELETE 请求；`headers` 为可选字典 |
+| `http.patch(url, body[, headers[, timeout[, connectTimeout]]])` | `(str, str, dict, num, num) -> str` | HTTP PATCH 请求；`headers` 为可选字典 |
+| `http.head(url[, headers[, timeout[, connectTimeout]]])` | `(str, dict, num, num) -> str` | HTTP HEAD 请求（HTTP 规范中 HEAD 响应不含 body，返回值可能为空） |
+| `http.options(url[, headers[, timeout[, connectTimeout]]])` | `(str, dict, num, num) -> str` | HTTP OPTIONS 请求；`headers` 为可选字典 |
+
+**客户端参数（均为关键字参数，与位置参数等价）：**
+
+| 参数 | 类型 | 默认值 | 说明 |
+|------|------|--------|------|
+| `url` | str | 必填 | 目标 URL |
+| `body` | str | 必填（POST/PUT/PATCH） | 请求体 |
+| `headers` | dict | 无 | 请求头（字符串到字符串），省略时以 `void` 传入 |
+| `chunkCb` | fn | 无 | 流式回调 `chunkCb(string)->bool`；返回 `false` 提前终止流（仅 `http.post`） |
+| `timeout` | num（秒） | `5` | 总/读超时。非流式请求为整体超时；流式请求为两次收块之间的空闲超时。缺省值对齐 Python httpx 约定（5s），长时间请求（如 LLM 流式输出）应显式传入更大的值 |
+| `connectTimeout` | num（秒） | `5` | 建立 TCP 连接阶段的超时，超过 `timeout` 时以 `timeout` 为准 |
+
+客户端函数在请求失败或超时时返回 `void`（而非空字符串），调用方可用 `type(r).name == "void"` 判断失败。
 
 **HTTP 服务器：**
 
@@ -5051,7 +5064,7 @@ function OnChunk(chunk) {
 }
 
 result = (co function() {
-  return http.post("http://example.com/stream", "", {}, OnChunk)
+  return http.post("http://example.com/stream", "", {}, chunkCb=OnChunk, timeout=60)
 }).result
 ```
 
@@ -5059,9 +5072,10 @@ result = (co function() {
 
 - `chunkCb` 签名：`chunkCb(chunk: str) -> bool`。每次调用可返回 `true`（继续）或 `false`（立即中止流）。
 - 返回 `false` 中止后，`http.post` 返回 `void`。
-- 请求失败（连接错误等）时返回 `void`；成功时返回完整响应体字符串（与无回调时一致）。
+- 请求失败（连接错误、超时等）时返回 `void`；成功时返回完整响应体字符串（与无回调时一致）。
+- `chunkCb` 亦可作为第 4 个位置参数传入：`http.post(url, "", {}, OnChunk)`。
+- 流式请求的 `timeout` 为两次收块之间的空闲超时，长时间间隔的流（如 LLM 逐 token 生成）应显式传入较大的 `timeout`（如 `600`）。
 - 底层使用真流式传输：支持分块传输编码与 `Content-Length` 响应，并支持 HTTPS（TLS）。
-- 省略 `chunkCb`（3 参数调用）时行为与旧版完全一致，仍返回完整响应体。
 - 支持并发调用（多个流式请求可同时进行），不受服务端 `streamWrite`/`streamEnd` 单流限制的影响。
 
 #### 12.3.4 math 模块（数学）

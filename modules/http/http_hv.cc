@@ -42,6 +42,8 @@ struct HttpRequestTask {
   std::string url;
   std::string body;
   std::vector<std::pair<std::string, std::string>> headers;
+  double timeoutSec{0.0};
+  double connectTimeoutSec{0.0};
   LangModuleApi *api;
   HttpHvCallback cb;
   void *ctx;
@@ -55,7 +57,8 @@ static void HttpDoRequestSync(HttpRequestTask *task) {
     req->method = HTTP_GET;
   }
   req->url = task->url;
-  req->timeout = 30;
+  req->timeout = static_cast<uint16_t>(task->timeoutSec);
+  req->connect_timeout = static_cast<uint16_t>(task->connectTimeoutSec);
 
   if (!task->body.empty()) {
     req->body = task->body;
@@ -66,10 +69,12 @@ static void HttpDoRequestSync(HttpRequestTask *task) {
   }
 
   auto resp = std::make_shared<HttpResponse>();
-  http_client_send(cli, req.get(), resp.get());
+  int ret = http_client_send(cli, req.get(), resp.get());
 
   auto *result = (HttpHvResult *)calloc(1, sizeof(HttpHvResult));
-  if (resp != nullptr) {
+  // On send failure (connection error, timeout) leave the body null so the
+  // adapter surfaces void to the caller instead of an indistinguishable "".
+  if (ret == 0 && resp != nullptr) {
     result->status = resp->status_code;
     const std::string &bodyStr = resp->Body();
     result->bodyLen = (int)bodyStr.size();
@@ -88,7 +93,8 @@ static void HttpDoRequestSync(HttpRequestTask *task) {
 }
 
 void HttpHvDoAsync(const char *method, const char *url, const char *body, int bodyLen, HttpHvHeader *headers,
-                   int numHeaders, LangModuleApi *api, HttpHvCallback cb, void *ctx) {
+                   int numHeaders, double timeoutSec, double connectTimeoutSec, LangModuleApi *api,
+                   HttpHvCallback cb, void *ctx) {
   if (url == nullptr) {
     cb(ctx, nullptr);
     return;
@@ -99,6 +105,8 @@ void HttpHvDoAsync(const char *method, const char *url, const char *body, int bo
   auto *task = new HttpRequestTask();
   task->method = method ? method : "GET";
   task->url = url;
+  task->timeoutSec = timeoutSec;
+  task->connectTimeoutSec = connectTimeoutSec;
   task->api = api;
   task->cb = cb;
   task->ctx = ctx;
@@ -115,13 +123,14 @@ void HttpHvDoAsync(const char *method, const char *url, const char *body, int bo
   thr.detach();
 }
 
-void HttpHvGetAsync(const char *url, LangModuleApi *api, HttpHvCallback cb, void *ctx) {
-  HttpHvDoAsync("GET", url, nullptr, 0, nullptr, 0, api, cb, ctx);
+void HttpHvGetAsync(const char *url, double timeoutSec, double connectTimeoutSec, LangModuleApi *api, HttpHvCallback cb,
+                    void *ctx) {
+  HttpHvDoAsync("GET", url, nullptr, 0, nullptr, 0, timeoutSec, connectTimeoutSec, api, cb, ctx);
 }
 
 void HttpHvPostAsync(const char *url, const char *body, int bodyLen, HttpHvHeader *headers, int numHeaders,
-                     LangModuleApi *api, HttpHvCallback cb, void *ctx) {
-  HttpHvDoAsync("POST", url, body, bodyLen, headers, numHeaders, api, cb, ctx);
+                     double timeoutSec, double connectTimeoutSec, LangModuleApi *api, HttpHvCallback cb, void *ctx) {
+  HttpHvDoAsync("POST", url, body, bodyLen, headers, numHeaders, timeoutSec, connectTimeoutSec, api, cb, ctx);
 }
 
 // ========== Streaming POST ==========
@@ -140,6 +149,8 @@ struct HttpStreamTask {
   std::string url;
   std::string body;
   std::vector<std::pair<std::string, std::string>> headers;
+  double timeoutSec{0.0};
+  double connectTimeoutSec{0.0};
   std::shared_ptr<HttpStreamState> state;
 };
 
@@ -177,10 +188,12 @@ static void HttpDoPostStreamSync(HttpStreamTask *task) {
   req->method = http_method_enum("POST");
   req->url = task->url;
   // http_client_exec derives so_rcvtimeo from req->timeout on each recv call,
-  // so a generous timeout keeps long-spaced streaming chunks (e.g. LLM token
-  // generation) from hitting the ~5s connect-timeout that lingers on the
-  // socket. Stock libhv API only — no custom recv-timeout export needed.
-  req->timeout = 600;
+  // so this is a per-recv idle timeout — callers pass a generous value for
+  // long-spaced streaming chunks (e.g. LLM token generation). req->connect_timeout
+  // bounds the connect phase. Stock libhv API only — no custom recv-timeout
+  // export needed.
+  req->timeout = static_cast<uint16_t>(task->timeoutSec);
+  req->connect_timeout = static_cast<uint16_t>(task->connectTimeoutSec);
 
   if (!task->body.empty()) {
     req->body = task->body;
@@ -229,11 +242,13 @@ static void HttpDoPostStreamSync(HttpStreamTask *task) {
 }
 
 void HttpHvPostStreamAsync(const char *url, const char *body, int bodyLen, HttpHvHeader *headers, int numHeaders,
-                           const std::shared_ptr<HttpStreamState> &state) {
+                           double timeoutSec, double connectTimeoutSec, const std::shared_ptr<HttpStreamState> &state) {
   hlogi("[HTTP] >>> streaming POST %s bodySize=%d headers=%d", url, bodyLen, numHeaders);
 
   auto *task = new HttpStreamTask();
   task->url = url ? url : "";
+  task->timeoutSec = timeoutSec;
+  task->connectTimeoutSec = connectTimeoutSec;
   task->state = state;
   if (body != nullptr && bodyLen > 0) {
     task->body = std::string(body, bodyLen);

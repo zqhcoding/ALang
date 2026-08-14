@@ -5,6 +5,13 @@
 #include <hv/hlog.h>
 #include <cstdlib>
 
+// Named parameters for HTTP client functions. Registered via RegisterFunctionN
+// so callers can use keyword arguments (e.g. http.get(url, timeout=20)).
+static const char *const kHttpGetArgNames[] = {"url", "timeout", "connectTimeout"};
+static const char *const kHttpPostArgNames[] = {"url", "body", "headers", "chunkCb", "timeout", "connectTimeout"};
+static const char *const kHttpBodyArgNames[] = {"url", "body", "headers", "timeout", "connectTimeout"};
+static const char *const kHttpNoBodyArgNames[] = {"url", "headers", "timeout", "connectTimeout"};
+
 AL_API int LangModuleInit(LangModuleApi *api) {
 #ifdef ENABLE_LIBHV_LOG
   hlog_set_file("libhv");
@@ -22,13 +29,13 @@ AL_API int LangModuleInit(LangModuleApi *api) {
     return -1;
   }
 
-  api->RegisterFunction(api, "get", (LangNativeFunc)HttpGet, 1);
-  api->RegisterFunction(api, "post", (LangNativeFunc)HttpPost, 4);
-  api->RegisterFunction(api, "put", (LangNativeFunc)HttpPut, 3);
-  api->RegisterFunction(api, "delete", (LangNativeFunc)HttpDelete, 2);
-  api->RegisterFunction(api, "patch", (LangNativeFunc)HttpPatch, 3);
-  api->RegisterFunction(api, "head", (LangNativeFunc)HttpHead, 2);
-  api->RegisterFunction(api, "options", (LangNativeFunc)HttpOptions, 2);
+  api->RegisterFunctionN(api, "get", (LangNativeFunc)HttpGet, 3, kHttpGetArgNames);
+  api->RegisterFunctionN(api, "post", (LangNativeFunc)HttpPost, 6, kHttpPostArgNames);
+  api->RegisterFunctionN(api, "put", (LangNativeFunc)HttpPut, 5, kHttpBodyArgNames);
+  api->RegisterFunctionN(api, "delete", (LangNativeFunc)HttpDelete, 4, kHttpNoBodyArgNames);
+  api->RegisterFunctionN(api, "patch", (LangNativeFunc)HttpPatch, 5, kHttpBodyArgNames);
+  api->RegisterFunctionN(api, "head", (LangNativeFunc)HttpHead, 4, kHttpNoBodyArgNames);
+  api->RegisterFunctionN(api, "options", (LangNativeFunc)HttpOptions, 4, kHttpNoBodyArgNames);
   api->RegisterFunction(api, "serve", (LangNativeFunc)HttpServe, 3);
   api->RegisterFunction(api, "listenAndServe", (LangNativeFunc)HttpListenAndServe, 3);
   api->RegisterFunction(api, "close", (LangNativeFunc)HttpClose, 1);

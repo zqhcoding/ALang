@@ -24,6 +24,21 @@ if [ -f "$NATIVE_MOD_DIR/build.sh" ]; then
     export ALANG_PATH="$NATIVE_MOD_DIR${ALANG_PATH:+:$ALANG_PATH}"
 fi
 
+# Start a delayed-response HTTP fixture so http-client SPEC tests (§12.3.3)
+# can verify per-request timeout semantics deterministically. Killed on exit.
+DELAY_PORT=19199
+DELAY_SERVER_PID=""
+if [ -f "$SCRIPT_DIR/support/delay_server.py" ] && command -v python3 >/dev/null 2>&1; then
+    python3 "$SCRIPT_DIR/support/delay_server.py" "$DELAY_PORT" > /dev/null 2>&1 &
+    DELAY_SERVER_PID=$!
+fi
+cleanup() {
+    if [ -n "$DELAY_SERVER_PID" ]; then
+        kill "$DELAY_SERVER_PID" 2>/dev/null || true
+    fi
+}
+trap cleanup EXIT
+
 failed_tests=()
 total_tests=0
 passed_tests=0

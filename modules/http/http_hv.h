@@ -33,13 +33,17 @@ struct HttpHvHeader {
 
 // Generic async HTTP request for any method.
 // Callers must ensure method is a valid HTTP method string.
+// timeoutSec is the overall/read timeout; connectTimeoutSec the connect phase
+// timeout. Zero means the libhv default applies.
 void HttpHvDoAsync(const char *method, const char *url, const char *body, int bodyLen, HttpHvHeader *headers,
-                   int numHeaders, LangModuleApi *api, HttpHvCallback cb, void *ctx);
+                   int numHeaders, double timeoutSec, double connectTimeoutSec, LangModuleApi *api,
+                   HttpHvCallback cb, void *ctx);
 
-void HttpHvGetAsync(const char *url, LangModuleApi *api, HttpHvCallback cb, void *ctx);
+void HttpHvGetAsync(const char *url, double timeoutSec, double connectTimeoutSec, LangModuleApi *api,
+                    HttpHvCallback cb, void *ctx);
 
 void HttpHvPostAsync(const char *url, const char *body, int bodyLen, HttpHvHeader *headers, int numHeaders,
-                     LangModuleApi *api, HttpHvCallback cb, void *ctx);
+                     double timeoutSec, double connectTimeoutSec, LangModuleApi *api, HttpHvCallback cb, void *ctx);
 
 // ========== Streaming POST ==========
 
@@ -69,7 +73,7 @@ struct HttpStreamState {
 // per chunk). The caller blocks on CoroBlockWithCleanup until the stream is
 // done or aborted. state must have api/alangCoro/httpCtx/active/chunkCb set.
 void HttpHvPostStreamAsync(const char *url, const char *body, int bodyLen, HttpHvHeader *headers, int numHeaders,
-                           const std::shared_ptr<HttpStreamState> &state);
+                           double timeoutSec, double connectTimeoutSec, const std::shared_ptr<HttpStreamState> &state);
 
 struct HttpHvRoute {
   const char *path;
