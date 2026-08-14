@@ -1,0 +1,87 @@
+import http
+import time
+
+received = []
+
+function HandleRequest(req) {
+    path = req["path"]
+    if path == "/stream" {
+        return {"stream": true, "contentType": "text/plain"}
+    }
+    return "Echo: " + req["body"]
+}
+
+function ServeTask() {
+    http.serve("127.0.0.1", 19005, HandleRequest)
+}
+co ServeTask()
+time.sleep(300)
+
+# --- Test 1: abort contract ---
+# chunkCb returns false on the 2nd chunk -> stream aborted early
+aborted = false
+function AbortCb(chunk) {
+    received.push(chunk)
+    if received.len == 2 {
+        return false
+    }
+    return true
+}
+
+function FetchAbort() {
+    result = http.post("http://127.0.0.1:19005/stream", "x", {}, AbortCb)
+    return result
+}
+coAbort = co FetchAbort()
+time.sleep(300)
+
+http.streamWrite("aaa")
+time.sleep(50)
+http.streamWrite("bbb")
+time.sleep(50)
+http.streamWrite("ccc")
+time.sleep(50)
+http.streamEnd()
+
+r1 = coAbort.result
+<: "abort test: received=" + str(received.len) + " result=[" + str(r1) + "]"
+assert(received.len >= 2, "abort: received at least 2 chunks")
+assert(received.len < 4, "abort: did not receive all chunks (stopped early)")
+
+# --- Test 2: non-streaming backward compat ---
+received2 = []
+function OkCb(chunk) {
+    received2.push(chunk)
+    return true
+}
+function FetchOk() {
+    result = http.post("http://127.0.0.1:19005/stream", "x", {}, OkCb)
+    return result
+}
+coOk = co FetchOk()
+time.sleep(300)
+http.streamWrite("hello")
+time.sleep(50)
+http.streamWrite("world")
+time.sleep(50)
+http.streamEnd()
+r2 = coOk.result
+<: "ok test: chunks=" + str(received2.len) + " result=[" + str(r2) + "]"
+assert(received2.len >= 2, "ok: received chunks")
+assert(r2.contains("hello"), "ok: body contains hello")
+assert(r2.contains("world"), "ok: body contains world")
+isStr = (type(r2).name == "str") || (type(r2).name == "string")
+assert(isStr, "ok: returned a string, got " + type(r2).name)
+
+# --- Test 3: error case (connection refused) returns void ---
+function FetchErr() {
+    result = http.post("http://127.0.0.1:19999/nope", "x", {}, OkCb)
+    return result
+}
+coErr = co FetchErr()
+r3 = coErr.result
+<: "err test: result=[" + str(r3) + "]"
+isVoid = (type(r3).name == "void")
+assert(isVoid, "err: returned void, got " + type(r3).name)
+
+<: "PASS"

@@ -756,6 +756,10 @@ static void ApiDelEventLoopTimer(void *loop, void *handle) {
 
 static void ApiStopEventLoop(void *loop) { lang::StopEventLoop(static_cast<lang::EventLoop *>(loop)); }
 
+static void ApiProcessPosts(void *loop) {
+  ::LangEventLoopProcessPosts(static_cast<lang::EventLoop *>(loop));
+}
+
 static int ApiWatchFd(void *loop, int fd, uint32_t events, void (*cb)(void *ctx, int fd, uint32_t events), void *ctx) {
   return lang::WatchFd(static_cast<lang::EventLoop *>(loop), fd, events, reinterpret_cast<lang::EventCallback>(cb),
                        ctx);
@@ -925,6 +929,7 @@ void PopulateModuleApi(LangModuleApi *api, VM *vm, Object *namespaceObj) {
   api->AddEventLoopTimer = ApiAddEventLoopTimer;
   api->DelEventLoopTimer = ApiDelEventLoopTimer;
   api->StopEventLoop = ApiStopEventLoop;
+  api->ProcessPosts = ApiProcessPosts;
   api->WatchFd = ApiWatchFd;
   api->UnwatchFd = ApiUnwatchFd;
   api->SetTraceHook = ApiSetTraceHook;

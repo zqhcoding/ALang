@@ -3885,7 +3885,9 @@ Slot VM::GetBreakPointAt(int index) {
   return Slot::MakeObject(obj);
 }
 
-int VM::GetFrameDepth() { return static_cast<int>(frameDepth_); }
+int VM::GetFrameDepth() {
+  return static_cast<int>(frameDepth_);
+}
 
 Slot VM::GetFrameInfo(int depth) {
   GcGuard _g;
@@ -11730,7 +11732,14 @@ Slot VM::RunCoroUntilDone(HeapFrame *hf) {
   if (hf->state == CORO_DONE) {
     return hf->result;
   }
+  // Nested RunCoroUntilDone (e.g. coroutine .result accessed inside a native
+  // call) runs other coroutines via RunCoroSlice, which leaves currentCoro_
+  // pointing at the last-run coroutine (or null). Restore the caller's
+  // coroutine context on every exit path so subsequent native calls observe
+  // the correct heapFrame and CoroBlock can yield properly.
+  HeapFrame *savedCoro = currentCoro_;
   int stallCount = 0;
+  try {
   while (hf->state != CORO_DONE) {
     int totalInsts = 0;
     totalInsts += RunCoroSlice(hf, kCoroYieldInterval);
@@ -11813,6 +11822,11 @@ Slot VM::RunCoroUntilDone(HeapFrame *hf) {
       stallCount = 0;
     }
   }
+  } catch (...) {
+    currentCoro_ = savedCoro;
+    throw;
+  }
+  currentCoro_ = savedCoro;
   // Capture the result BEFORE cleanup — the cleanup below GcUnref's (and may
   // free) every DONE coroutine, including hf, so reading hf->result afterwards
   // would be use-after-free.

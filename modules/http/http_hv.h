@@ -5,6 +5,10 @@
 #include "lang_module.h"
 #include <stdint.h>
 #include <stddef.h>
+#include <memory>
+#include <string>
+#include <deque>
+#include <mutex>
 
 #ifndef AL_API
 #ifdef _WIN32
@@ -36,6 +40,36 @@ void HttpHvGetAsync(const char *url, LangModuleApi *api, HttpHvCallback cb, void
 
 void HttpHvPostAsync(const char *url, const char *body, int bodyLen, HttpHvHeader *headers, int numHeaders,
                      LangModuleApi *api, HttpHvCallback cb, void *ctx);
+
+// ========== Streaming POST ==========
+
+// Mutable state shared between the streaming worker thread, the coroutine
+// resume path, and the event-loop wakeups. Lifecycle is managed via shared_ptr:
+//  - the caller (HttpContext.streamShared) holds one copy,
+//  - the detached worker thread holds one copy until it exits,
+//  - each posted wakeup holds one copy until it fires.
+// The state outlives the HttpContext if the coroutine is abandoned, so the
+// worker never touches freed memory.
+struct HttpStreamState {
+  std::mutex mtx;
+  std::deque<std::string> chunks;  // pending body chunks for the coroutine to drain
+  std::string fullBody;            // assembled response body (decoded)
+  std::string errorMsg;            // non-empty if the request failed
+  bool streamDone{false};          // worker finished receiving
+  bool abort{false};               // coroutine requested early stop
+  bool active{false};              // coroutine is still interested in wakeups
+  LangModuleApi *api{nullptr};
+  void *alangCoro{nullptr};
+  void *httpCtx{nullptr};          // the HttpContext to pass as resumeContext
+  LangSlot chunkCb;                // A-Lang chunk callback (MakeFunction ref)
+};
+
+// Streaming POST: sends the request in a detached worker thread and delivers
+// each decoded body chunk to the coroutine via event-loop wakeups (one wakeup
+// per chunk). The caller blocks on CoroBlockWithCleanup until the stream is
+// done or aborted. state must have api/alangCoro/httpCtx/active/chunkCb set.
+void HttpHvPostStreamAsync(const char *url, const char *body, int bodyLen, HttpHvHeader *headers, int numHeaders,
+                           const std::shared_ptr<HttpStreamState> &state);
 
 struct HttpHvRoute {
   const char *path;

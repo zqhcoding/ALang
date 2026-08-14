@@ -4916,7 +4916,7 @@ import http
 | 函数 | 签名 | 说明 |
 |------|------|------|
 | `http.get(url)` | `(str) -> str` | HTTP GET 请求，返回响应体字符串 |
-| `http.post(url, body[, headers])` | `(str, str[, dict]) -> str` | HTTP POST 请求；`headers` 为可选字典（字符串到字符串），返回响应体字符串 |
+| `http.post(url, body[, headers[, chunkCb]])` | `(str, str[, dict[, fn]) -> str` | HTTP POST 请求；`headers` 为可选字典（字符串到字符串）；可选 `chunkCb(string)->bool` 回调启用流式响应（见下）；返回响应体字符串 |
 | `http.put(url, body[, headers])` | `(str, str[, dict]) -> str` | HTTP PUT 请求；`headers` 为可选字典 |
 | `http.delete(url[, headers])` | `(str[, dict]) -> str` | HTTP DELETE 请求；`headers` 为可选字典 |
 | `http.patch(url, body[, headers])` | `(str, str[, dict]) -> str` | HTTP PATCH 请求；`headers` 为可选字典 |
@@ -5029,6 +5029,30 @@ c = co FetchData("http://example.com")
 result = c.result  # 等待协程完成
 <: result
 ```
+
+**`http.post` 流式响应（客户端）：**
+
+当 `http.post` 传入第 4 个可选参数 `chunkCb`（函数类型）时，响应体以分块形式实时交付，适用于流式端点（如 LLM 的 SSE/增量输出）：
+
+```al
+function OnChunk(chunk) {
+  <: chunk        # 每个数据块实时到达
+  return true     # 返回 bool false 可提前中止流
+}
+
+result = (co function() {
+  return http.post("http://example.com/stream", "", {}, OnChunk)
+}).result
+```
+
+约定：
+
+- `chunkCb` 签名：`chunkCb(chunk: str) -> bool`。每次调用可返回 `true`（继续）或 `false`（立即中止流）。
+- 返回 `false` 中止后，`http.post` 返回 `void`。
+- 请求失败（连接错误等）时返回 `void`；成功时返回完整响应体字符串（与无回调时一致）。
+- 底层使用真流式传输：支持分块传输编码与 `Content-Length` 响应，并支持 HTTPS（TLS）。
+- 省略 `chunkCb`（3 参数调用）时行为与旧版完全一致，仍返回完整响应体。
+- 支持并发调用（多个流式请求可同时进行），不受服务端 `streamWrite`/`streamEnd` 单流限制的影响。
 
 #### 12.3.4 math 模块（数学）
 

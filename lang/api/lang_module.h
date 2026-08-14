@@ -292,6 +292,14 @@ struct LangModuleApi {
   // compatibility with older .so modules. New modules should pass their
   // per-call cleanup to CoroBlockWithCleanup instead.
   void (*RegisterCoroContextCleanup)(LangModuleApi *api, void (*cleanup)(void *ctx));
+
+  // Process currently-posted event loop callbacks without blocking. Appended
+  // at the struct tail so adding it does NOT shift the offset of any existing
+  // member (keeps ABI compatibility with already-built .so modules).
+  // Modules use this to collect orphaned wakeups after completing an async
+  // operation (e.g. a stream whose final wakeup was posted around the same
+  // time the completion resumed and stopped the loop).
+  void (*ProcessPosts)(void *loop);
 };
 
 // ---------- Module entry point ----------

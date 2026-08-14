@@ -124,6 +124,130 @@ void HttpHvPostAsync(const char *url, const char *body, int bodyLen, HttpHvHeade
   HttpHvDoAsync("POST", url, body, bodyLen, headers, numHeaders, api, cb, ctx);
 }
 
+// ========== Streaming POST ==========
+//
+// The worker thread connects, sends the request, and receives the response
+// incrementally via libhv's low-level API:
+//   http_client_send_header(cli, req)   -> connect + submit request + send all bytes
+//   http_client_recv_response(cli, &resp) -> loop { recv -> FeedRecvData } until complete
+// The response's http_cb fires per decoded body chunk (chunked/content-length
+// framing already stripped by the parser). Each chunk is pushed to a
+// mutex-protected queue and the blocked coroutine is woken via a posted
+// event-loop callback, so the A-Lang chunk callback runs on the VM thread
+// between CoroBlock yields — giving true incremental delivery.
+
+struct HttpStreamTask {
+  std::string url;
+  std::string body;
+  std::vector<std::pair<std::string, std::string>> headers;
+  std::shared_ptr<HttpStreamState> state;
+};
+
+// Wakeup object holds its own shared_ptr copy so the stream state survives
+// until the callback fires, even if the worker thread and the caller have
+// already released theirs.
+struct HttpStreamWakeup {
+  std::shared_ptr<HttpStreamState> state;
+};
+
+static void HttpStreamResumeCallback(void *ctx) {
+  auto *w = static_cast<HttpStreamWakeup *>(ctx);
+  auto *state = w->state.get();
+  bool active = false;
+  {
+    std::lock_guard<std::mutex> lock(state->mtx);
+    active = state->active;
+  }
+  if (active) {
+    state->api->CoroUnblock(state->api, state->alangCoro, state->httpCtx);
+    state->api->StopEventLoop(state->api->GetEventLoop());
+  }
+  delete w;
+}
+
+static void NotifyStreamWakeup(const std::shared_ptr<HttpStreamState> &state) {
+  auto *w = new HttpStreamWakeup{state};
+  state->api->PostEventLoopCallback(state->api->GetEventLoop(), HttpStreamResumeCallback, w);
+}
+
+static void HttpDoPostStreamSync(HttpStreamTask *task) {
+  auto &state = task->state;
+  auto *cli = http_client_new();
+  auto req = std::make_shared<HttpRequest>();
+  req->method = http_method_enum("POST");
+  req->url = task->url;
+  // http_client_exec derives so_rcvtimeo from req->timeout on each recv call,
+  // so a generous timeout keeps long-spaced streaming chunks (e.g. LLM token
+  // generation) from hitting the ~5s connect-timeout that lingers on the
+  // socket. Stock libhv API only — no custom recv-timeout export needed.
+  req->timeout = 600;
+
+  if (!task->body.empty()) {
+    req->body = task->body;
+  }
+  for (auto &h : task->headers) {
+    req->headers[h.first] = h.second;
+  }
+
+  // Set the chunk callback BEFORE http_client_send: send + recv happen in one
+  // call (http_client_exec), and body chunks are delivered to resp.http_cb
+  // synchronously inside FeedRecvData on this worker thread.
+  HttpResponse resp;
+  resp.http_cb = [state](HttpMessage *msg, http_parser_state st, const char *data, size_t size) {
+    (void)msg;
+    if (st == HP_BODY && data != nullptr && size > 0) {
+      {
+        std::lock_guard<std::mutex> lock(state->mtx);
+        state->chunks.push_back(std::string(data, size));
+        state->fullBody.append(data, size);
+      }
+      NotifyStreamWakeup(state);
+    }
+  };
+
+  // Send request + receive response in one call. http_client_exec's recv loop
+  // manages so_rcvtimeo (from req->timeout) and clean-EOF (IsEof) via the
+  // stock libhv code path — no need for the low-level split API
+  // (send_header + recv_response) or a custom recv-timeout setter.
+  int ret = http_client_send(cli, req.get(), &resp);
+  if (ret != 0) {
+    hloge("[HTTP] streaming send/recv failed: %d %s", ret, http_client_strerror(ret));
+    {
+      std::lock_guard<std::mutex> lock(state->mtx);
+      state->errorMsg = std::string("send/recv failed: ") + http_client_strerror(ret);
+    }
+  }
+
+  {
+    std::lock_guard<std::mutex> lock(state->mtx);
+    state->streamDone = true;
+  }
+  NotifyStreamWakeup(state);
+
+  http_client_del(cli);
+  delete task;
+}
+
+void HttpHvPostStreamAsync(const char *url, const char *body, int bodyLen, HttpHvHeader *headers, int numHeaders,
+                           const std::shared_ptr<HttpStreamState> &state) {
+  hlogi("[HTTP] >>> streaming POST %s bodySize=%d headers=%d", url, bodyLen, numHeaders);
+
+  auto *task = new HttpStreamTask();
+  task->url = url ? url : "";
+  task->state = state;
+  if (body != nullptr && bodyLen > 0) {
+    task->body = std::string(body, bodyLen);
+  }
+  for (int i = 0; i < numHeaders; ++i) {
+    if (headers[i].name != nullptr && headers[i].value != nullptr) {
+      task->headers.emplace_back(headers[i].name, headers[i].value);
+    }
+  }
+
+  std::thread thr(HttpDoPostStreamSync, task);
+  thr.detach();
+}
+
 // ========== Common server base (type tag for HttpHvClose dispatch) ==========
 
 enum { kServerTypeWrapper = 0, kServerTypeQueue = 1 };

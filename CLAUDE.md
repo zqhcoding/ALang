@@ -155,6 +155,10 @@ When encountering crashes, segfaults, heap corruptions, or other serious runtime
    - If the crash path is path-dependent, the bug is likely a use-after-free or buffer overflow exposed by heap layout — test with different file paths and input sizes.
    - Always verify a fix by running both the crashing command and the full test suite.
 
+## Third-Party Library Rules
+
+**NEVER modify third-party vendored library source.** Directories like `modules/http/libhv-src/`, `modules/*/lib*-src/`, and any other vendored third-party code (libhv, PCRE2, OpenSSL, etc.) are strictly read-only. Do NOT edit their `.h`/`.cpp`/`.c` files to add exports, fix bugs, or change behavior — these are upstream sources that must stay stock so the project builds identically across platforms (Linux, macOS, Windows). If a feature needs behavior that the stock third-party API does not expose, solve it in the project's own code (`modules/*/*.cc`, `lang/c/*`) using only the public API the library already provides.
+
 ## Development Workflow Rules
 
 **Pre-work (before first subtask each session):**

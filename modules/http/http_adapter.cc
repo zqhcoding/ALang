@@ -8,6 +8,7 @@
 #include <cstring>
 #include <cstdio>
 #include <vector>
+#include <memory>
 
 // Module-level pointer to the active streaming request (SSE).
 // Set when handler returns {stream:true}, used by streamWrite/streamEnd.
@@ -64,7 +65,7 @@ static void HttpOnResponse(void *ctxPtr, HttpHvResult *result) {
 LangSlot HttpGet(LangModuleApi *api, LangSlot *args, int argc) {
   HttpContext *ctx = (HttpContext *)api->resumeContext;
   if (ctx != nullptr) {
-    if (ctx->resultStr != nullptr) {
+      if (ctx->resultStr != nullptr) {
       LangSlot result = api->MakeString(ctx->resultStr);
       HttpContextFree(ctx);
       return result;
@@ -91,7 +92,104 @@ LangSlot HttpGet(LangModuleApi *api, LangSlot *args, int argc) {
 
 LangSlot HttpPost(LangModuleApi *api, LangSlot *args, int argc) {
   HttpContext *ctx = (HttpContext *)api->resumeContext;
+  // Clear resumeContext so CoroBlockWithCleanup calls made later in this
+  // native invocation (e.g. the streaming resume path re-blocking between
+  // chunks) actually yield instead of returning 1 (resume-no-op).
+  api->resumeContext = nullptr;
   if (ctx != nullptr) {
+    // ===== Streaming resume: drain queued chunks, call chunkCb, maybe finish =====
+    if (ctx->streamShared != nullptr) {
+      auto *ssp = static_cast<std::shared_ptr<HttpStreamState> *>(ctx->streamShared);
+      HttpStreamState *s = ssp->get();
+
+      try {
+        while (true) {
+          std::string chunk;
+          {
+            std::lock_guard<std::mutex> lock(s->mtx);
+            if (s->chunks.empty()) {
+              break;
+            }
+            chunk = s->chunks.front();
+            s->chunks.pop_front();
+          }
+          LangSlot chunkSlot = api->MakeString(chunk.c_str());
+          LangSlot cbRes = api->CallFunction(api, s->chunkCb, &chunkSlot, 1);
+          // Contract: chunkCb returning bool false aborts the stream early.
+          // Stop draining immediately so trailing already-queued chunks are not
+          // delivered to the callback; mark inactive so any in-flight wakeup
+          // posted by the worker no-ops instead of re-scheduling us.
+          if (cbRes.type == LANG_SLOT_BOOL && !cbRes.value.boolVal) {
+            std::lock_guard<std::mutex> lock(s->mtx);
+            s->abort = true;
+            s->active = false;
+            break;
+          }
+        }
+      } catch (...) {
+        // chunkCb threw: abandon the stream and re-raise to the VM. Mark the
+        // stream inactive so pending wakeups no-op; the worker thread keeps the
+        // state alive via its own shared_ptr copy.
+        {
+          std::lock_guard<std::mutex> lock(s->mtx);
+          s->active = false;
+        }
+        if (s->chunkCb.type == LANG_SLOT_FUNCTION && s->chunkCb.value.ptrVal != nullptr) {
+          api->FreeFunction(api, s->chunkCb);
+          s->chunkCb.value.ptrVal = nullptr;
+        }
+        delete ssp;
+        ctx->streamShared = nullptr;
+        HttpContextFree(ctx);
+        throw;
+      }
+
+      bool done, abort;
+      std::string errorMsg;
+      {
+        std::lock_guard<std::mutex> lock(s->mtx);
+        done = s->streamDone;
+        abort = s->abort;
+        errorMsg = s->errorMsg;
+      }
+
+      if (done || abort) {
+        std::string body;
+        {
+          std::lock_guard<std::mutex> lock(s->mtx);
+          body = s->fullBody;
+          s->active = false;
+        }
+        if (s->chunkCb.type == LANG_SLOT_FUNCTION && s->chunkCb.value.ptrVal != nullptr) {
+          api->FreeFunction(api, s->chunkCb);
+          s->chunkCb.value.ptrVal = nullptr;
+        }
+        delete ssp;
+        ctx->streamShared = nullptr;
+        HttpContextFree(ctx);
+        // The worker posts a final wakeup right after setting streamDone. If
+        // that wakeup was posted around the same time this resume (driven by a
+        // chunk wakeup) completed the stream and stopped the loop, it would be
+        // orphaned in the posted queue, keeping the stream state alive via its
+        // shared_ptr. Drain pending callbacks so it is collected immediately.
+        api->ProcessPosts(api->GetEventLoop());
+        if (abort || !errorMsg.empty()) {
+          if (abort) {
+            hlogw("[HTTP] streaming aborted");
+          } else {
+            hloge("[HTTP] streaming failed: %s", errorMsg.c_str());
+          }
+          return api->MakeVoid();
+        }
+        hlogi("[HTTP] <<< streaming done bodyLen=%d", (int)body.size());
+        return api->MakeString(body.c_str());
+      }
+
+      // Not finished yet — block again until the next chunk or completion.
+      api->CoroBlockWithCleanup(api, ctx, HttpContextCleanup);
+      return api->MakeVoid();
+    }
+
     if (ctx->resultStr != nullptr) {
       LangSlot result = api->MakeString(ctx->resultStr);
       HttpContextFree(ctx);
@@ -128,6 +226,38 @@ LangSlot HttpPost(LangModuleApi *api, LangSlot *args, int argc) {
   ctx->alangCoro = api->heapFrame;
   ctx->alangApi = api;
 
+  // ===== Streaming mode: http.post(url, body, headers, chunkCb) =====
+  if (argc >= 4 && args[3].type == LANG_SLOT_FUNCTION) {
+    auto *ssp = new std::shared_ptr<HttpStreamState>(std::make_shared<HttpStreamState>());
+    HttpStreamState *s = ssp->get();
+    s->api = api;
+    s->alangCoro = api->heapFrame;
+    s->httpCtx = ctx;
+    s->active = true;
+    s->chunkCb = api->MakeFunction(api, args[3]);
+    if (s->chunkCb.type != LANG_SLOT_FUNCTION) {
+      delete ssp;
+      HttpContextFree(ctx);
+      for (const auto &h : headers) {
+        free((void *)h.name);
+        free((void *)h.value);
+      }
+      return api->MakeVoid();
+    }
+    ctx->streamShared = ssp;
+
+    HttpHvPostStreamAsync(url, postBody, postLen, headers.data(), (int)headers.size(), *ssp);
+
+    for (const auto &h : headers) {
+      free((void *)h.name);
+      free((void *)h.value);
+    }
+
+    api->CoroBlockWithCleanup(api, ctx, HttpContextCleanup);
+    return api->MakeVoid();
+  }
+
+  // ===== Normal (non-streaming) mode =====
   HttpHvPostAsync(url, postBody, postLen, headers.data(), (int)headers.size(), api, HttpOnResponse, ctx);
 
   for (const auto &h : headers) {

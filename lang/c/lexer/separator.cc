@@ -41,6 +41,11 @@ Token TraverseSpTable(const char *start) {
   auto pos = FindNameIndex<NameToSpId>(start, _separators, sizeof(_separators) / sizeof(NameToSpId));
   if (pos != -1) {
     const auto &sp = _separators[pos];
+    // Skip the "End" sentinel entry so identifiers that happen to start with
+    // "End" (e.g. EndStream) are not mis-tokenized as a separator prefix.
+    if (sp.id == SpId_End) {
+      return Token{.type = TokenType_End};
+    }
     auto t = Token{.type = TokenType_Separator};
     t.data.sp = sp.id;
     t.start = start;
