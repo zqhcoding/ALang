@@ -5213,18 +5213,6 @@ void VM::InstDoCall(ssize_t offset) {
     auto nativeFunc = reinterpret_cast<LangNativeFunc>(funcNameSlot.GetNativeFunc()->func);
     auto *apiStruct = static_cast<LangModuleApi *>(funcNameSlot.GetNativeFunc()->api);
 
-    // Set heap_frame to current coroutine (nullptr if not in coroutine context)
-    apiStruct->heapFrame = currentCoro_;
-    // Set resume_context only when re-dispatching a yielded native instruction
-    // coroResumingNative is set by RunCoroSlice when resuming from CORO_WAITING
-    if (currentCoro_ != nullptr && currentCoro_->coroResumingNative) {
-      apiStruct->resumeContext = currentCoro_->coroNativeContext;
-      currentCoro_->coroResumingNative = false;
-      currentCoro_->coroNativeContext = nullptr;
-    } else {
-      apiStruct->resumeContext = nullptr;
-    }
-
     // Convert stack Slots to LangSlot array
     LangSlotScopeGuard lsg;
     std::vector<LangSlot> alangArgs(argsSize);
@@ -5233,41 +5221,12 @@ void VM::InstDoCall(ssize_t offset) {
       alangArgs[i] = ConvertVmSlotToAlangSlot(this, stack[argStartIndex + i]);
     }
 
-    // Call native function. GcGuard protects GC objects referenced only by
-    // C++ locals inside the native function (and the returned resultSlot
-    // while it is still in a local) from being swept by SweepPhase, which
-    // only sees VM roots. Without it, a sweep triggered by an allocation
-    // inside the native call frees such objects, then the native code
-    // writes into freed slab slots and corrupts the freelist.
-    GcGuard _g;
-    LangSlot resultSlot = nativeFunc(apiStruct, alangArgs.data(), static_cast<int>(argsSize));
-
-    // If CoroBlock was called (yield), rewind PC so instruction is re-dispatched on resume
-    if (currentCoro_ != nullptr && currentCoro_->state == CORO_WAITING) {
-      // The native function returned a result before yielding (typically
-      // MakeString("") / MakeVoid()). ConvertAlangSlotToVmSlot would free
-      // the strdup'd string — but since we skip conversion, free it here.
-      if (resultSlot.type == LANG_SLOT_STRING) {
-        FreeLangSlotString(resultSlot.value.strVal);
-      }
-      FreeLangSlotFunction(resultSlot);
-      ConsumeLangSlotGCRef(resultSlot, alangArgs.data(), argsSize);
-      CleanupUnconsumedArgs(alangArgs.data(), argsSize);
-      // ~LangSlotScopeGuard calls PopLangSlotScope()
-      // Don't pop func+args — they'll be needed when instruction re-dispatches on resume
-      ip_ = frame_->instsBase + frame_->pc - 1;
-      frame_->pc = ip_ - frame_->instsBase;  // Must update pc too — AnchorIP() uses it on resume
-      coroYieldRequested_ = true;            // Exit dispatch loop so pump can be called
+    bool yielded = false;
+    Slot vmResult = CallNative(nativeFunc, apiStruct, alangArgs.data(), static_cast<int>(argsSize), &yielded);
+    if (yielded) {
+      // CallNative rewound PC; func + args stay on the stack for re-dispatch.
       return;
     }
-
-    // Convert result back to VM Slot
-    Slot vmResult = ConvertAlangSlotToVmSlot(this, resultSlot);
-
-    ConsumeLangSlotGCRef(resultSlot, alangArgs.data(), argsSize);
-
-    CleanupUnconsumedArgs(alangArgs.data(), argsSize);
-    // ~LangSlotScopeGuard calls PopLangSlotScope()
 
     // Pop func + args from stack, push result
     for (size_t i = 0; i < argsSize + 1; ++i) {
@@ -5321,6 +5280,126 @@ void VM::InstDoCall(ssize_t offset) {
   if (CallCode(codeIndex, argsSize, moduleObject, upvalues)) {
     stack.PopBack();
   }
+}
+
+Slot VM::CallNative(LangNativeFunc nativeFunc, LangModuleApi *apiStruct, LangSlot *alangArgs, int argc,
+                    bool *yielded) {
+  *yielded = false;
+
+  // Set heap_frame to current coroutine (nullptr if not in coroutine context)
+  apiStruct->heapFrame = currentCoro_;
+  // Set resume_context only when re-dispatching a yielded native instruction
+  // coroResumingNative is set by RunCoroSlice when resuming from CORO_WAITING
+  if (currentCoro_ != nullptr && currentCoro_->coroResumingNative) {
+    apiStruct->resumeContext = currentCoro_->coroNativeContext;
+    currentCoro_->coroResumingNative = false;
+    currentCoro_->coroNativeContext = nullptr;
+  } else {
+    apiStruct->resumeContext = nullptr;
+  }
+
+  // Call native function. GcGuard protects GC objects referenced only by C++
+  // locals inside the native function (and the returned resultSlot while it is
+  // still in a local) from being swept by SweepPhase, which only sees VM roots.
+  // Without it, a sweep triggered by an allocation inside the native call frees
+  // such objects, then the native code writes into freed slab slots and
+  // corrupts the freelist.
+  GcGuard _g;
+  LangSlot resultSlot = nativeFunc(apiStruct, alangArgs, argc);
+
+  // If CoroBlock was called (yield), rewind PC so instruction is re-dispatched
+  // on resume. The caller must leave the operand stack intact (func + args).
+  if (currentCoro_ != nullptr && currentCoro_->state == CORO_WAITING) {
+    // The native function returned a result before yielding (typically
+    // MakeString("") / MakeVoid()). ConvertAlangSlotToVmSlot would free the
+    // strdup'd string — but since we skip conversion, free it here.
+    if (resultSlot.type == LANG_SLOT_STRING) {
+      FreeLangSlotString(resultSlot.value.strVal);
+    }
+    FreeLangSlotFunction(resultSlot);
+    ConsumeLangSlotGCRef(resultSlot, alangArgs, static_cast<size_t>(argc));
+    CleanupUnconsumedArgs(alangArgs, static_cast<size_t>(argc));
+    // ~LangSlotScopeGuard (in the caller) calls PopLangSlotScope()
+    ip_ = frame_->instsBase + frame_->pc - 1;
+    frame_->pc = ip_ - frame_->instsBase;  // Must update pc too — AnchorIP() uses it on resume
+    coroYieldRequested_ = true;            // Exit dispatch loop so pump can be called
+    *yielded = true;
+    return Slot::Void();
+  }
+
+  // Convert result back to VM Slot
+  Slot vmResult = ConvertAlangSlotToVmSlot(this, resultSlot);
+
+  ConsumeLangSlotGCRef(resultSlot, alangArgs, static_cast<size_t>(argc));
+
+  CleanupUnconsumedArgs(alangArgs, static_cast<size_t>(argc));
+  return vmResult;
+}
+
+Slot VM::CallNativeKw(NativeFuncExt *nativeFuncExt, const std::vector<Slot> &posArgs,
+                      const std::vector<std::pair<std::string, Slot>> &kwPairs, size_t posCount, bool *yielded) {
+  *yielded = false;
+  const std::vector<std::string> &argNames = nativeFuncExt->argNames;
+  if (argNames.empty()) {
+    throw RuntimeError("error: native functions do not support keyword arguments", GetCurrentFileName(),
+                       GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+  auto paramsSize = argNames.size();
+  if (posCount > paramsSize) {
+    throw RuntimeError("error: too many positional arguments (" + std::to_string(posCount) +
+                         ") for native function (max: " + std::to_string(paramsSize) + ")",
+                       GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+
+  // Build reordered args in parameter order (copies — posArgs/kwPairs stay
+  // intact so the caller can restore the operand stack if the native yields).
+  std::vector<Slot> initArgs(paramsSize);
+  for (auto &s : initArgs) {
+    s = Slot::Void();
+  }
+  std::unordered_map<std::string, std::string> filledNames;
+  for (size_t i = 0; i < posCount; ++i) {
+    initArgs[i] = posArgs[i];
+    filledNames[argNames[i]] = "positional";
+  }
+  for (auto &kw : kwPairs) {
+    if (kw.first.empty()) {
+      throw RuntimeError("error: invalid keyword argument name (empty string)", GetCurrentFileName(),
+                         GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    }
+    ssize_t paramIdx = -1;
+    for (size_t pi = 0; pi < paramsSize; ++pi) {
+      if (argNames[pi] == kw.first) {
+        paramIdx = static_cast<ssize_t>(pi);
+        break;
+      }
+    }
+    if (paramIdx == -1) {
+      throw RuntimeError("error: native function has no parameter named '" + kw.first + "'",
+                         GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    }
+    if (filledNames.count(kw.first)) {
+      throw RuntimeError("error: parameter '" + kw.first + "' already provided as " + filledNames[kw.first] +
+                           " argument",
+                         GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    }
+    initArgs[paramIdx] = kw.second;
+    filledNames[kw.first] = "keyword";
+  }
+
+  auto nativeFunc = reinterpret_cast<LangNativeFunc>(nativeFuncExt->func);
+  auto *apiStruct = static_cast<LangModuleApi *>(nativeFuncExt->api);
+
+  // GcGuard protects initArgs (GC-referenced C++ locals, not VM roots) during
+  // conversion and the native call.
+  GcGuard _g;
+  LangSlotScopeGuard lsg;
+  std::vector<LangSlot> alangArgs(paramsSize);
+  for (size_t i = 0; i < paramsSize; ++i) {
+    alangArgs[i] = ConvertVmSlotToAlangSlot(this, initArgs[i]);
+  }
+
+  return CallNative(nativeFunc, apiStruct, alangArgs.data(), static_cast<int>(paramsSize), yielded);
 }
 
 // Call function with keyword args. offset = (posCount << 20) | kwPairCount
@@ -5406,10 +5485,31 @@ void VM::InstDoCallKw(ssize_t offset) {
     return;
   }
 
-  // Handle native function - keyword args not supported
+  // Handle native function call with keyword args (parameter names must have
+  // been registered via RegisterFunctionN). Absent optional params are filled
+  // with Void slots so the native can detect them by type/argc.
   if (funcSlot.Type() == SlotNativeFunc) {
-    throw RuntimeError("error: native functions do not support keyword arguments", GetCurrentFileName(),
-                       GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    auto *nativeFuncExt = funcSlot.GetNativeFunc();
+    bool yielded = false;
+    Slot vmResult = CallNativeKw(nativeFuncExt, posArgs, kwPairs, posCount, &yielded);
+    if (yielded) {
+      // CallNative rewound PC; restore the original stack layout so the
+      // instruction re-dispatches identically on resume. Name slots were
+      // popped already — recreate them from the copied strings.
+      stack.EmplaceBack(funcSlot);
+      for (auto &arg : posArgs) {
+        stack.EmplaceBack(std::move(arg));
+      }
+      for (auto &kw : kwPairs) {
+        stack.EmplaceBack(Slot::InternedString(InternString(kw.first.c_str())));
+        stack.EmplaceBack(std::move(kw.second));
+      }
+      return;
+    }
+
+    // Push result (func + args were already popped above).
+    CurrentStack().EmplaceBack(std::move(vmResult));
+    return;
   }
 
   if (funcSlot.Type() != SlotFunction && funcSlot.Type() != SlotGraph) {
@@ -10017,6 +10117,29 @@ void VM::InstCallMethodKw(ssize_t offset) {
   // look up method in object's attrs, de-kwargs against the function's parameter names.
   uint32_t methodId = InternName(methodName);
   auto *foundAttr = obj->attrs.Find(methodId);
+  if (foundAttr != nullptr && foundAttr->Type() == SlotNativeFunc) {
+    // Native function attribute (e.g. module.func(...)). Reorders kw args
+    // against the registered parameter names and invokes the native.
+    auto *nativeFuncExt = foundAttr->GetNativeFunc();
+    bool yielded = false;
+    Slot vmResult = CallNativeKw(nativeFuncExt, posArgs, kwPairs, posCount, &yielded);
+    if (yielded) {
+      // CallNative rewound PC; restore the original stack layout for
+      // re-dispatch: [obj, methodName, posArgs..., kwName0, kwVal0, ...].
+      stack.EmplaceBack(objSlot);
+      stack.EmplaceBack(Slot::InternedString(InternString(methodName.c_str())));
+      for (auto &arg : posArgs) {
+        stack.EmplaceBack(std::move(arg));
+      }
+      for (auto &kw : kwPairs) {
+        stack.EmplaceBack(Slot::InternedString(InternString(kw.first.c_str())));
+        stack.EmplaceBack(std::move(kw.second));
+      }
+      return;
+    }
+    CurrentStack().EmplaceBack(std::move(vmResult));
+    return;
+  }
   if (foundAttr != nullptr && (foundAttr->Type() == SlotFunction || foundAttr->Type() == SlotGraph)) {
     const Slot &callable = *foundAttr;
     size_t funcCodeIndex = callable.GetCallable()->codeIndex;

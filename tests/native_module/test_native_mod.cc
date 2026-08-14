@@ -197,6 +197,55 @@ static LangSlot NativeYieldMakeObject(LangModuleApi *api, LangSlot *args, int ar
   return api->MakeVoid();
 }
 
+// kw(a, b, c) — registered via RegisterFunctionN to enable keyword args.
+// Returns a string describing which parameters were provided (Void marks
+// absent optional params delivered by the VM).
+static LangSlot NativeKw(LangModuleApi *api, LangSlot *args, int argc) {
+  (void)argc;
+  const char *a = (argc > 0 && args[0].type == LANG_SLOT_INT) ? "int" : "void";
+  const char *b = (argc > 1 && args[1].type == LANG_SLOT_STRING) ? "str" : "void";
+  const char *c = (argc > 2 && args[2].type == LANG_SLOT_BOOL) ? "bool" : "void";
+  char buf[64];
+  snprintf(buf, sizeof(buf), "a=%s,b=%s,c=%s", a, b, c);
+  return api->MakeString(buf);
+}
+
+// kw_yield(x) — yields (CoroBlock), then returns "yield:<x>" on resume.
+// Tests the keyword-arg coroutine yield path (InstDoCallKw + CoroBlock), which
+// must restore the operand stack for re-dispatch after yielding.
+struct KwYieldCtx {
+  LangModuleApi *api;
+  void *coro;
+  char x[64];
+};
+
+static void OnKwYieldUnblock(void *ctx) {
+  auto *data = static_cast<KwYieldCtx *>(ctx);
+  data->api->CoroUnblock(data->api, data->coro, data);
+  if (data->api->StopEventLoop != nullptr) {
+    data->api->StopEventLoop(data->api->GetEventLoop());
+  }
+}
+
+static LangSlot NativeKwYield(LangModuleApi *api, LangSlot *args, int argc) {
+  (void)argc;
+  if (api->resumeContext != nullptr) {
+    auto *ctx = static_cast<KwYieldCtx *>(api->resumeContext);
+    char buf[96];
+    snprintf(buf, sizeof(buf), "yield:%s", ctx->x);
+    LangSlot result = api->MakeString(buf);
+    delete ctx;
+    return result;
+  }
+  auto *ctx = new KwYieldCtx{api, api->heapFrame, ""};
+  if (argc > 0 && args[0].type == LANG_SLOT_STRING) {
+    snprintf(ctx->x, sizeof(ctx->x), "%s", args[0].value.strVal);
+  }
+  api->PostEventLoopCallback(api->GetEventLoop(), OnKwYieldUnblock, ctx);
+  api->CoroBlock(api, ctx);
+  return api->MakeVoid();
+}
+
 // call_func(func, ...) — calls an A-Lang function (args[0]) with remaining
 // args. Tests the CallFunction API.
 static LangSlot NativeCallFunc(LangModuleApi *api, LangSlot *args, int argc) {
@@ -237,5 +286,9 @@ AL_API int LangModuleInit(LangModuleApi *api) {
   api->RegisterFunction(api, "yield_make_object", (LangNativeFunc)NativeYieldMakeObject, 0);
   api->RegisterFunction(api, "call_func", (LangNativeFunc)NativeCallFunc, -1);
   api->RegisterFunction(api, "make_obj_42", (LangNativeFunc)NativeMakeObj42, 0);
+  static const char *kwArgNames[] = {"a", "b", "c"};
+  api->RegisterFunctionN(api, "kw", (LangNativeFunc)NativeKw, 3, kwArgNames);
+  static const char *kwYieldArgNames[] = {"x"};
+  api->RegisterFunctionN(api, "kw_yield", (LangNativeFunc)NativeKwYield, 1, kwYieldArgNames);
   return 0;
 }

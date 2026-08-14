@@ -99,6 +99,13 @@ struct LangModuleApi {
   // Register a native function into the current module namespace.
   void (*RegisterFunction)(LangModuleApi *api, const char *name, LangNativeFunc func, int argCount);
 
+  // Register a native function with parameter names (enables keyword arguments
+  // at call sites, e.g. foo(x=1)). argNames is an array of argCount C-strings in
+  // declaration order. On keyword calls, absent optional parameters are delivered
+  // as MakeVoid() slots so the native can detect them by type/argc.
+  void (*RegisterFunctionN)(LangModuleApi *api, const char *name, LangNativeFunc func, int argCount,
+                            const char *const *argNames);
+
   // Create LangSlot values from primitive types
   LangSlot (*MakeInt)(int64_t val);
   LangSlot (*MakeFloat)(double val);

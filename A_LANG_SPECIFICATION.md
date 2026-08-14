@@ -1913,6 +1913,16 @@ g4 = Greet("Bob", greeting="Hey")  # "Hey, Bob!"
 - 动态函数（通过变量、闭包上值、方法调度等间接调用）：编译器生成 `DoCallKw` 或 `CallMethodKw` 指令，运行期按参数名匹配
 - 编译器会为缺失参数填充默认值，无默认值时报 missing required argument 错误
 
+**原生模块函数：**
+
+原生模块函数（`module.func(...)`）默认不支持关键字参数。若模块注册时通过 `RegisterFunctionN` 提供了参数名，则支持关键字参数调用，规则与 A-Lang 函数一致：
+
+- 参数按名称重排，与声明顺序无关；可与位置参数混合（位置参数在前）
+- 未提供的参数对应参数槽以 `void` 传入，原生函数通过 `LANG_SLOT_VOID` 检测缺失
+- 未知参数名、重复参数（位置 + 关键字指向同一参数）、位置参数过多均运行时报错
+- 未注册参数名的原生函数使用关键字参数报错：`native functions do not support keyword arguments`
+- 关键字参数原生函数可通过 `CoroBlock` 让出协程（如网络 I/O），恢复后指令重新分派，行为与位置调用一致
+
 ### 6.4 递归函数
 
 ```al

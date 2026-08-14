@@ -134,6 +134,9 @@ struct NativeFuncExt {
   void *func;    // Native C function pointer (was value.addr)
   void *api;     // LangModuleApi* (was ext.nativeExt_.api_)
   int argCount;  // (was ext.nativeExt_.argCount_)
+  // Parameter names in declaration order, set via RegisterFunctionN. Empty when
+  // the native was registered without names — keyword-arg calls then fail.
+  std::vector<std::string> argNames;
 
   void retain() { ++refcount; }
   void release() {
@@ -547,6 +550,13 @@ struct Slot {
   static Slot NativeFunc(void *func, void *api, int argCount) {
     Slot s;
     auto *nf = new NativeFuncExt{1, func, api, argCount};
+    s.data_ = kTagNativeFunc | (reinterpret_cast<uint64_t>(nf) & kPtrMask);
+    return s;
+  }
+  static Slot NativeFunc(void *func, void *api, int argCount, std::vector<std::string> argNames) {
+    Slot s;
+    auto *nf = new NativeFuncExt{1, func, api, argCount};
+    nf->argNames = std::move(argNames);
     s.data_ = kTagNativeFunc | (reinterpret_cast<uint64_t>(nf) & kPtrMask);
     return s;
   }
@@ -1761,6 +1771,20 @@ class VM {
   void InstDoCallKw(ssize_t offset);
   void InstCallMethodKw(ssize_t offset);
   void InstImportModule(ssize_t offset);
+  // Invoke a native function with a converted LangSlot argument array. Handles
+  // CoroBlock yield (sets coroYieldRequested_ + rewinds PC; caller must keep the
+  // operand stack intact for re-dispatch). On yield *yielded is set true and the
+  // returned Slot is invalid; otherwise the result Slot is returned.
+  Slot CallNative(LangNativeFunc nativeFunc, LangModuleApi *apiStruct, LangSlot *alangArgs, int argc,
+                  bool *yielded);
+  // Handle a native function call with keyword args: reorders posArgs/kwPairs
+  // against the native's registered parameter names, invokes it and returns the
+  // result. On CoroBlock yield, *yielded is set and the caller must restore the
+  // operand stack (func/obj + args) for re-dispatch. posArgs/kwPairs are left
+  // intact so callers can restore the stack verbatim. Throws RuntimeError for
+  // unknown/duplicate names or too many positional args.
+  Slot CallNativeKw(NativeFuncExt *nativeFuncExt, const std::vector<Slot> &posArgs,
+                    const std::vector<std::pair<std::string, Slot>> &kwPairs, size_t posCount, bool *yielded);
   void InitImportedModule(size_t moduleCodeIndex, const std::string &moduleName, size_t pairCount, size_t argsSize);
   void InstUnaryTilde(ssize_t offset);
   void InstTryEnter(ssize_t offset);

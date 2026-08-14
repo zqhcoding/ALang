@@ -11,6 +11,19 @@ if [ -z "$ALANG_BIN" ]; then
     ALANG_BIN="$PROJECT_ROOT/output/bin/alang"
 fi
 
+# Build the native test module so native-module SPEC tests (e.g. keyword-arg
+# support in §6.3.5) can import testNativeMod, and expose its dir via ALANG_PATH.
+NATIVE_MOD_DIR="$PROJECT_ROOT/tests/native_module"
+if [ -f "$NATIVE_MOD_DIR/build.sh" ]; then
+    (cd "$NATIVE_MOD_DIR" && bash build.sh) > /dev/null 2>&1 || true
+    NATIVE_MOD_EXT=".so"
+    case "$(uname -s)" in
+        Darwin) NATIVE_MOD_EXT=".dylib" ;;
+    esac
+    ln -sf "test_native_mod${NATIVE_MOD_EXT}" "$NATIVE_MOD_DIR/testNativeMod${NATIVE_MOD_EXT}" 2>/dev/null || true
+    export ALANG_PATH="$NATIVE_MOD_DIR${ALANG_PATH:+:$ALANG_PATH}"
+fi
+
 failed_tests=()
 total_tests=0
 passed_tests=0

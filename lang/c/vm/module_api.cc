@@ -239,6 +239,22 @@ static void ApiRegisterFunction(LangModuleApi *api, const char *name, LangNative
   namespaceObj->attrs.Insert(vm->InternName(name), std::move(nativeSlot));
 }
 
+static void ApiRegisterFunctionN(LangModuleApi *api, const char *name, LangNativeFunc func, int argCount,
+                                 const char *const *argNames) {
+  auto *namespaceObj = static_cast<Object *>(api->namespaceObj);
+  auto *vm = static_cast<VM *>(api->vm);
+
+  std::vector<std::string> names;
+  if (argNames != nullptr && argCount > 0) {
+    names.reserve(static_cast<size_t>(argCount));
+    for (int i = 0; i < argCount; ++i) {
+      names.emplace_back(argNames[i] != nullptr ? argNames[i] : "");
+    }
+  }
+  Slot nativeSlot = Slot::NativeFunc(reinterpret_cast<void *>(func), api, argCount, std::move(names));
+  namespaceObj->attrs.Insert(vm->InternName(name), std::move(nativeSlot));
+}
+
 static LangSlot ApiMakeInt(int64_t val) {
   LangSlot result;
   result.type = LANG_SLOT_INT;
@@ -894,6 +910,7 @@ static LangSlot ApiGetScriptOpts(LangModuleApi *api) {
 void PopulateModuleApi(LangModuleApi *api, VM *vm, Object *namespaceObj) {
   api->version = LANG_MODULE_API_VERSION;
   api->RegisterFunction = ApiRegisterFunction;
+  api->RegisterFunctionN = ApiRegisterFunctionN;
   api->MakeInt = ApiMakeInt;
   api->MakeFloat = ApiMakeFloat;
   api->MakeBool = ApiMakeBool;
