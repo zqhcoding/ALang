@@ -35,12 +35,17 @@ struct TraceCompilerArm64 {
   // [sp+200]: result staging slot (int64 or double bits)
   // [sp+208]: status int32 slot
   // [sp+224 .. +383]: saved callee-saved regs (X19-X28, D8-D15, LR)
+  // [sp+384 ..]: argv buffer for JitCallMethodRuntime (argCount * 8 bytes),
+  //              grown dynamically via frameSize_ when a trace records a
+  //              method call with arguments.
   static constexpr int32_t kGpSpillBase = 0;
   static constexpr int32_t kDSpillBase = 136;
   static constexpr int32_t kResultOff = 200;
   static constexpr int32_t kStatusOff = 208;
   static constexpr int32_t kCalleeSaveBase = 224;
+  static constexpr int32_t kArgsBufBase = 384;
   static constexpr int32_t kFrameSize = 384;
+  int32_t frameSize_;
 
   std::vector<size_t> sideExitOffsets_;
   struct GuardPatchInfo {

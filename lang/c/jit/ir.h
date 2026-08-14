@@ -124,6 +124,11 @@ struct IrNode {
 
   JitSlotType expectedSlotType;
 
+  // Argument value refs for IR_CALL_METHOD_RUNTIME. The recorder collects the
+  // popped argument refs (argRefs[0] = arg0, ...) and the compilers spill them
+  // to a native stack array passed to JitCallMethodRuntime as argValuesPtr.
+  std::vector<IrRef> argRefs;
+
   uint32_t srcPc;
   size_t srcCodeIndex;
 
@@ -140,6 +145,7 @@ struct IrNode {
         exitId(0),
         jumpTarget(0),
         expectedSlotType(JitSlotInvalid),
+        argRefs(),
         srcPc(0),
         srcCodeIndex(0) {}
 

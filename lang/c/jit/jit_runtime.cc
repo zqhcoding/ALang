@@ -119,9 +119,9 @@ void JitStoreAttrFloat(int64_t objPtr, int64_t flatIdx, double value, int32_t *s
 // Performs the method lookup and full dispatch via CallFunctionAndReturn.
 // Returns the raw Slot data_ (NaN-boxed value).
 // status: 0 = success, non-zero = failure (triggers side exit).
-int64_t JitCallMethodRuntime(int64_t vmPtr, int64_t objPtr, int64_t methodNameId, int64_t argCount,
-                             int64_t argValuesPtr, int32_t *status) {
-  VM *vm = reinterpret_cast<VM *>(vmPtr);
+int64_t JitCallMethodRuntime(int64_t objPtr, int64_t methodNameId, int64_t argCount, int64_t argValuesPtr,
+                             int32_t *status) {
+  VM *vm = VM::GetCurrentVmForJit();
   Object *obj = reinterpret_cast<Object *>(objPtr);
 
   if (obj == nullptr || obj->classCodeIndex == 0) {

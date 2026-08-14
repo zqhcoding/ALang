@@ -49,7 +49,7 @@ namespace lang {
 namespace jit {
 struct Trace;
 struct TraceRecorder;
-int64_t JitCallMethodRuntime(int64_t, int64_t, int64_t, int64_t, int64_t, int32_t *);
+int64_t JitCallMethodRuntime(int64_t, int64_t, int64_t, int64_t, int32_t *);
 int64_t JitLoadGlobal(int64_t, int32_t *);
 int64_t JitNewObject(int64_t, int64_t, int64_t, int32_t *);
 void JitSideExitHandler(size_t, uint32_t, uint32_t);
@@ -1877,7 +1877,7 @@ class VM {
   const std::string &filename() const;
 
  public:
-  friend int64_t lang::jit::JitCallMethodRuntime(int64_t, int64_t, int64_t, int64_t, int64_t, int32_t *);
+  friend int64_t lang::jit::JitCallMethodRuntime(int64_t, int64_t, int64_t, int64_t, int32_t *);
   friend int64_t lang::jit::JitLoadGlobal(int64_t, int32_t *);
   friend int64_t lang::jit::JitNewObject(int64_t, int64_t, int64_t, int32_t *);
   friend void lang::jit::JitSideExitHandler(size_t, uint32_t, uint32_t);

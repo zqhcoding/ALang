@@ -2004,10 +2004,23 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
         }
       }
 
-      // Fallback: record runtime call
+      // Fallback: record runtime call. JitCallMethodRuntime reads the arg
+      // values from a native stack array (argValuesPtr), so the arg refs are
+      // carried through the IR and spilled by the compiler. On status != 0 the
+      // compiled trace side-exits to the loop head (startPc_), where the
+      // interpreter's operand stack sits at its loop-head depth; resuming
+      // mid-body would mismatch the operand stack.
+      for (const IrRef &arg : argRefs) {
+        if (arg.type == IR_VOID) {
+          Abort();
+          return false;
+        }
+      }
+      SideExit &exit = NewSideExit(startCodeIndex_, startPc_);
       IrRef resultRef = NewRef(IR_INT);
       AddNode(IR_CALL_METHOD_RUNTIME, IR_INT, objRef, IrRef(), static_cast<ssize_t>(internId), 0.0,
-              static_cast<uint32_t>(argsSize), 0, 0, 0, 0, JitSlotInvalid, currentPc_, startCodeIndex_);
+              static_cast<uint32_t>(argsSize), 0, 0, exit.exitId, 0, JitSlotInvalid, currentPc_, startCodeIndex_)
+        .argRefs = argRefs;
       PushStack(resultRef);
       ++traceLength_;
       return true;
@@ -2073,10 +2086,23 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
         }
       }
 
-      // Fallback: record runtime call
+      // Fallback: record runtime call. JitCallMethodRuntime reads the arg
+      // values from a native stack array (argValuesPtr), so the arg refs are
+      // carried through the IR and spilled by the compiler. On status != 0 the
+      // compiled trace side-exits to the loop head (startPc_), where the
+      // interpreter's operand stack sits at its loop-head depth; resuming
+      // mid-body would mismatch the operand stack.
+      for (const IrRef &arg : argRefs) {
+        if (arg.type == IR_VOID) {
+          Abort();
+          return false;
+        }
+      }
+      SideExit &exit = NewSideExit(startCodeIndex_, startPc_);
       IrRef resultRef = NewRef(IR_INT);
       AddNode(IR_CALL_METHOD_RUNTIME, IR_INT, objRef, IrRef(), static_cast<ssize_t>(internId), 0.0,
-              static_cast<uint32_t>(argsSize), 0, 0, 0, 0, JitSlotInvalid, currentPc_, startCodeIndex_);
+              static_cast<uint32_t>(argsSize), 0, 0, exit.exitId, 0, JitSlotInvalid, currentPc_, startCodeIndex_)
+        .argRefs = argRefs;
       PushStack(resultRef);
       ++traceLength_;
       return true;

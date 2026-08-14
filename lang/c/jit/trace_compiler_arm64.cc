@@ -69,6 +69,7 @@ TraceCompilerArm64::TraceCompilerArm64(Trace &trace, bool jitDump)
       emitter_(codeBuf_),
       nextGpReg_(0),
       nextDReg_(0),
+      frameSize_(kFrameSize),
       compileFailed_(false),
       jitDump_(jitDump) {}
 
@@ -211,6 +212,20 @@ uint8_t *TraceCompilerArm64::Compile() {
   loopBackPatchOffset_ = 0;
   compileFailed_ = false;
 
+  // Grow the frame so it can hold the argv buffer of the largest recorded
+  // method call; the buffer itself always starts at kArgsBufBase (384), which
+  // keeps every other fixed offset in the frame untouched.
+  size_t maxArgBytes = 0;
+  for (const IrNode &n : trace_.nodes) {
+    if (n.opcode == IR_CALL_METHOD_RUNTIME) {
+      size_t bytes = n.argRefs.size() * 8;
+      if (bytes > maxArgBytes) {
+        maxArgBytes = bytes;
+      }
+    }
+  }
+  frameSize_ = kFrameSize + static_cast<int32_t>((maxArgBytes + 15) & ~static_cast<size_t>(15));
+
   for (size_t i = 0; i < trace_.nodes.size(); ++i) {
     const IrNode &node = trace_.nodes[i];
     if (node.operandA.id != 0) {
@@ -225,6 +240,13 @@ uint8_t *TraceCompilerArm64::Compile() {
         lastUseDReg_[node.operandB.id] = i;
       } else {
         lastUseGp_[node.operandB.id] = i;
+      }
+    }
+    for (const IrRef &ar : node.argRefs) {
+      if (ar.type == IR_FLOAT) {
+        lastUseDReg_[ar.id] = i;
+      } else {
+        lastUseGp_[ar.id] = i;
       }
     }
   }
@@ -300,6 +322,24 @@ uint8_t *TraceCompilerArm64::Compile() {
         }
       }
     }
+    for (const IrRef &ar : node.argRefs) {
+      auto gpIt = lastUseGp_.find(ar.id);
+      if (gpIt != lastUseGp_.end() && gpIt->second == i) {
+        auto regIt = irRefToGpReg_.find(ar.id);
+        if (regIt != irRefToGpReg_.end()) {
+          freeGpRegs_.push_back(regIt->second);
+          irRefToGpReg_.erase(regIt);
+        }
+      }
+      auto dIt = lastUseDReg_.find(ar.id);
+      if (dIt != lastUseDReg_.end() && dIt->second == i) {
+        auto regIt = irRefToDReg_.find(ar.id);
+        if (regIt != irRefToDReg_.end()) {
+          freeDRegs_.push_back(regIt->second);
+          irRefToDReg_.erase(regIt);
+        }
+      }
+    }
   }
 
   EmitSideExitStubs();
@@ -359,8 +399,8 @@ uint8_t *TraceCompilerArm64::Compile() {
 }
 
 void TraceCompilerArm64::EmitPrologue() {
-  // Set up frame: SP -= 384
-  emitter_.EmitSubRegRegImm(Arm64Emitter::SP, Arm64Emitter::SP, kFrameSize);
+  // Set up frame: SP -= frameSize_
+  emitter_.EmitSubRegRegImm(Arm64Emitter::SP, Arm64Emitter::SP, frameSize_);
 
   // Save callee-saved GP: X19-X28 + LR
   emitter_.EmitStpRegRegRegImm(Arm64Emitter::X19, Arm64Emitter::X20, Arm64Emitter::SP, 224);
@@ -877,29 +917,75 @@ void TraceCompilerArm64::CompileCallRuntime(const IrNode &node) {
 void TraceCompilerArm64::CompileCallMethodRuntime(const IrNode &node, IrRef result) {
   EmitSaveCallerSavedRegs();
 
-  // JitCallMethodRuntime(vmPtr, objPtr, methodNameId, argCount, argValuesPtr, status)
-  // AAPCS64: X0=vmPtr, X1=objPtr, X2=methodNameId, X3=argCount, X4=argValuesPtr, X5=status
+  // JitCallMethodRuntime(objPtr, methodNameId, argCount, argValuesPtr, status)
+  // AAPCS64: X0=objPtr, X1=methodNameId, X2=argCount, X3=argValuesPtr, X4=status
   //
-  // vmPtr: not available in IR; the runtime uses GetCurrentVmForJit() for
-  // other helpers. We pass 0 here as a placeholder (matching x86 behavior
-  // which also does not supply vmPtr). The objPtr comes from operandA.
-  // methodNameId = node.constIntVal (intern id)
-  // argCount = node.localIndex
-  // argValuesPtr = 0 (no args currently)
-  // status = &stack_slot at [SP, #kStatusOff]
+  // methodNameId = node.constIntVal (intern id), argCount = node.localIndex.
+  // After EmitSaveCallerSavedRegs the live caller-saved values (X0-X15, X18,
+  // D0-D7) are spilled into the frame, so X5-X7 / X16-X17 are free scratch.
   Arm64Emitter::Reg objReg = GetGpReg(node.operandA);
-  EmitLoadArgFromRegOrSpill(Arm64Emitter::X1, objReg);
-  emitter_.EmitMovRegImm64(Arm64Emitter::X0, 0);
-  emitter_.EmitMovRegImm64(Arm64Emitter::X2, static_cast<uint64_t>(node.constIntVal));
-  emitter_.EmitMovRegImm32(Arm64Emitter::X3, node.localIndex);
-  emitter_.EmitMovRegImm64(Arm64Emitter::X4, 0);
-  emitter_.EmitAddRegRegImm(Arm64Emitter::X5, Arm64Emitter::SP, kStatusOff);
+  EmitLoadArgFromRegOrSpill(Arm64Emitter::X0, objReg);
+  emitter_.EmitMovRegImm64(Arm64Emitter::X1, static_cast<uint64_t>(node.constIntVal));
+  emitter_.EmitMovRegImm32(Arm64Emitter::X2, node.localIndex);
 
+  // Spill each argument into the argv buffer at [SP, #kArgsBufBase + i*8] as a
+  // raw NaN-boxed Slot data_ value.
+  for (size_t i = 0; i < node.argRefs.size(); ++i) {
+    const IrRef &arg = node.argRefs[i];
+    int64_t off = kArgsBufBase + static_cast<int64_t>(i) * 8;
+    if (arg.type == IR_FLOAT) {
+      Arm64Emitter::DReg srcD = GetDReg(arg);
+      if (IsCallerSavedD(srcD)) {
+        emitter_.EmitLdrDRegRegImm(Arm64Emitter::D0, Arm64Emitter::SP, DSpillOff(srcD));
+      } else {
+        emitter_.EmitFmovDRegDReg(Arm64Emitter::D0, srcD);
+      }
+      emitter_.EmitStrDRegRegImm(Arm64Emitter::D0, Arm64Emitter::SP, off);
+    } else {
+      Arm64Emitter::Reg src = GetGpReg(arg);
+      EmitLoadArgFromRegOrSpill(Arm64Emitter::X6, src);
+      if (arg.type == IR_INT) {
+        // data_ = (int & kPtrMask) | kTagInt
+        emitter_.EmitLslRegRegImm(Arm64Emitter::X6, Arm64Emitter::X6, 16);
+        emitter_.EmitLsrRegRegImm(Arm64Emitter::X6, Arm64Emitter::X6, 16);
+        emitter_.EmitMovzRegImm16(Arm64Emitter::X17, 0xFFFC, 48);
+        emitter_.EmitOrrRegReg(Arm64Emitter::X6, Arm64Emitter::X6, Arm64Emitter::X17);
+        emitter_.EmitStrRegRegImm(Arm64Emitter::X6, Arm64Emitter::SP, off);
+      } else if (arg.type == IR_PTR) {
+        emitter_.EmitMovzRegImm16(Arm64Emitter::X17, 0xFFF1, 48);
+        emitter_.EmitOrrRegReg(Arm64Emitter::X6, Arm64Emitter::X6, Arm64Emitter::X17);
+        emitter_.EmitStrRegRegImm(Arm64Emitter::X6, Arm64Emitter::SP, off);
+      } else {  // IR_BOOL: kTagMisc | (3 + (val != 0)) << 44. The (3<<44) base
+                // must be ADDED, not ORed (bit 44 is already set in 3<<44).
+        emitter_.EmitCmpRegImm(Arm64Emitter::X6, 0);
+        emitter_.EmitCsetReg(Arm64Emitter::X7, Arm64Emitter::COND_NE);
+        emitter_.EmitLslRegRegImm(Arm64Emitter::X7, Arm64Emitter::X7, 44);
+        emitter_.EmitMovzRegImm16(Arm64Emitter::X16, 0xFFF3, 48);
+        emitter_.EmitAddRegReg(Arm64Emitter::X16, Arm64Emitter::X16, Arm64Emitter::X7);
+        emitter_.EmitStrRegRegImm(Arm64Emitter::X16, Arm64Emitter::SP, off);
+      }
+    }
+  }
+
+  emitter_.EmitAddRegRegImm(Arm64Emitter::X3, Arm64Emitter::SP, kArgsBufBase);  // argValuesPtr
+  emitter_.EmitAddRegRegImm(Arm64Emitter::X4, Arm64Emitter::SP, kStatusOff);    // status
   emitter_.EmitMovRegImm64(Arm64Emitter::X9, reinterpret_cast<uint64_t>(JitCallMethodRuntime));
   emitter_.EmitBlrReg(Arm64Emitter::X9);
 
   // Stage result (raw slot data in X0) to stack slot
   emitter_.EmitStrRegRegImm(Arm64Emitter::X0, Arm64Emitter::SP, kResultOff);
+
+  // Check runtime status; side-exit to the interpreter (loop head) on failure.
+  // Live caller-saved regs are still spilled in the frame (EmitRestoreCallerSavedRegs
+  // has not run yet), so the side-exit stub can tear the frame down directly.
+  emitter_.EmitLdrRegRegImm(Arm64Emitter::X16, Arm64Emitter::SP, kStatusOff);
+  emitter_.EmitCmpRegImm(Arm64Emitter::X16, 0);
+  size_t patchInsn = codeBuf_.size();
+  emitter_.EmitBcond(Arm64Emitter::COND_NE, 0);
+  guardPatches_.push_back({patchInsn, node.exitId});
+  if (node.exitId >= sideExitOffsets_.size()) {
+    sideExitOffsets_.resize(node.exitId + 1, 0);
+  }
 
   EmitRestoreCallerSavedRegs();
 
@@ -1118,7 +1204,7 @@ void TraceCompilerArm64::EmitSideExitStubs() {
     emitter_.EmitLdpRegRegRegImm(Arm64Emitter::X19, Arm64Emitter::X20, Arm64Emitter::SP, 224);
 
     // Tear down frame
-    emitter_.EmitAddRegRegImm(Arm64Emitter::SP, Arm64Emitter::SP, kFrameSize);
+    emitter_.EmitAddRegRegImm(Arm64Emitter::SP, Arm64Emitter::SP, frameSize_);
 
     // Set up args for JitSideExitHandler(codeIndex, pc, exitId)
     // X0 = codeIndex, X1 = pc, X2 = exitId

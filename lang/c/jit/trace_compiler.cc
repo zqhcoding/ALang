@@ -164,6 +164,13 @@ uint8_t *TraceCompiler::Compile() {
         lastUseGp_[node.operandB.id] = i;
       }
     }
+    for (const IrRef &ar : node.argRefs) {
+      if (ar.type == IR_FLOAT) {
+        lastUseXmm_[ar.id] = i;
+      } else {
+        lastUseGp_[ar.id] = i;
+      }
+    }
   }
 
   if (jitDump_) {
@@ -230,6 +237,24 @@ uint8_t *TraceCompiler::Compile() {
       auto xmmIt = lastUseXmm_.find(node.operandB.id);
       if (xmmIt != lastUseXmm_.end() && xmmIt->second == i) {
         auto regIt = irRefToXmmReg_.find(node.operandB.id);
+        if (regIt != irRefToXmmReg_.end()) {
+          freeXmmRegs_.push_back(regIt->second);
+          irRefToXmmReg_.erase(regIt);
+        }
+      }
+    }
+    for (const IrRef &ar : node.argRefs) {
+      auto gpIt = lastUseGp_.find(ar.id);
+      if (gpIt != lastUseGp_.end() && gpIt->second == i) {
+        auto regIt = irRefToGpReg_.find(ar.id);
+        if (regIt != irRefToGpReg_.end()) {
+          freeGpRegs_.push_back(regIt->second);
+          irRefToGpReg_.erase(regIt);
+        }
+      }
+      auto xmmIt = lastUseXmm_.find(ar.id);
+      if (xmmIt != lastUseXmm_.end() && xmmIt->second == i) {
+        auto regIt = irRefToXmmReg_.find(ar.id);
         if (regIt != irRefToXmmReg_.end()) {
           freeXmmRegs_.push_back(regIt->second);
           irRefToXmmReg_.erase(regIt);
@@ -1075,29 +1100,121 @@ void TraceCompiler::CompileCallMethodRuntime(const IrNode &node, IrRef result) {
   emitter_.EmitPushReg(X86Emitter::R10);
   emitter_.EmitPushReg(X86Emitter::R11);
 
-  // Reserve 32-byte Win64 shadow space plus an 8-byte status/result slot above
-  // it at [rsp+0x20]. The status slot must NOT live inside the shadow space:
-  // MSVC helpers save callee-saved regs into their home cells ([rsp+8..]),
-  // which would alias a slot at [rsp] and corrupt it (see rbx corruption in
-  // JitLoadGlobal/JitNewObject).
-  emitter_.EmitSubRegImm32(X86Emitter::RSP, 0x28);
+  // Reserve Win64 shadow space (32 B), a status slot (8 B), the argv buffer
+  // (argCount * 8 B) and a result slot (8 B). The reserved amount is kept
+  // ≡ 8 (mod 16) so the call target's rsp stays 16-byte aligned (the 9 pushes
+  // above already reduced rsp by 72 ≡ 8 mod 16).
+  uint32_t argCount = node.localIndex;
+  uint32_t reserved = 0x30 + argCount * 8;
+  if (reserved % 16 == 0) {
+    reserved += 8;
+  }
+  emitter_.EmitSubRegImm32(X86Emitter::RSP, reserved);
 
   // JitCallMethodRuntime(objPtr, methodNameId, argCount, argValuesPtr, status)
-  // Linux: RDI=objPtr, RSI=methodNameId, RDX=argCount, RCX=argValuesPtr, R8=status
+  // Linux SysV:  RDI=objPtr, RSI=methodNameId, RDX=argCount, RCX=argValuesPtr, R8=status
+  // Win64:       RCX=objPtr, RDX=methodNameId, R8=argCount,  R9=argValuesPtr,  [rsp+0x20]=status
+  //
+  // The boxing below clobbers RAX/R11 (box scratch). Any live arg/obj value
+  // living in a caller-saved register was already pushed at stub entry, so it
+  // is re-read from its stable push slot ([rsp + reserved + idx*8]) rather than
+  // from the possibly-clobbered register. Callee-saved values (RBP/R12/R14/R15)
+  // are untouched by boxing, so they are read straight from their register.
+  auto PushSlotOff = [reserved](X86Emitter::Reg reg) -> int32_t {
+    int32_t idx;
+    switch (reg) {
+      case X86Emitter::RAX: idx = 8; break;
+      case X86Emitter::RCX: idx = 7; break;
+      case X86Emitter::RDX: idx = 6; break;
+      case X86Emitter::RSI: idx = 5; break;
+      case X86Emitter::RDI: idx = 4; break;
+      case X86Emitter::R8:  idx = 3; break;
+      case X86Emitter::R9:  idx = 2; break;
+      case X86Emitter::R10: idx = 1; break;
+      case X86Emitter::R11: idx = 0; break;
+      default: return -1;  // not caller-saved; live value stays in the register
+    }
+    return static_cast<int32_t>(reserved) + idx * 8;
+  };
+
+  // Load objPtr into the arg register. The box loop below only clobbers
+  // RAX/R11, so RCX/RDI stays valid.
   X86Emitter::Reg objReg = GetGpReg(node.operandA);
-  emitter_.EmitMovRegReg(X86Emitter::RDI, objReg);
+  int32_t objSlotOff = PushSlotOff(objReg);
+#ifdef _WIN32
+  if (objSlotOff >= 0) {
+    emitter_.EmitMovRegMem(X86Emitter::RCX, X86Emitter::RSP, objSlotOff);
+  } else {
+    emitter_.EmitMovRegReg(X86Emitter::RCX, objReg);
+  }
+#else
+  if (objSlotOff >= 0) {
+    emitter_.EmitMovRegMem(X86Emitter::RDI, X86Emitter::RSP, objSlotOff);
+  } else {
+    emitter_.EmitMovRegReg(X86Emitter::RDI, objReg);
+  }
+#endif
+
+  // Spill each argument value to the argv buffer as a raw NaN-boxed Slot
+  // data_ value at [rsp + 0x28 + i*8].
+  for (size_t i = 0; i < node.argRefs.size(); ++i) {
+    const IrRef &arg = node.argRefs[i];
+    int32_t argOff = 0x28 + static_cast<int32_t>(i) * 8;
+    if (arg.type == IR_FLOAT) {
+      X86Emitter::XmmReg xmm = GetXmmReg(arg);
+      EmitMovsdMemXmm(X86Emitter::RSP, argOff, xmm);
+    } else {
+      X86Emitter::Reg src = GetGpReg(arg);
+      int32_t slotOff = PushSlotOff(src);
+      if (slotOff >= 0) {
+        emitter_.EmitMovRegMem(X86Emitter::R11, X86Emitter::RSP, slotOff);
+      } else {
+        emitter_.EmitMovRegReg(X86Emitter::R11, src);
+      }
+      if (arg.type == IR_INT) {
+        emitter_.EmitShlRegImm8(X86Emitter::R11, 16);
+        emitter_.EmitShrRegImm8(X86Emitter::R11, 16);
+        emitter_.EmitMovRegImm64(X86Emitter::RAX, lang::vm::Slot::kTagInt);
+        emitter_.EmitOrRegReg(X86Emitter::R11, X86Emitter::RAX);
+      } else if (arg.type == IR_PTR) {
+        emitter_.EmitMovRegImm64(X86Emitter::RAX, lang::vm::Slot::kTagObject);
+        emitter_.EmitOrRegReg(X86Emitter::R11, X86Emitter::RAX);
+      } else {  // IR_BOOL: kTagMisc | (3 + (val != 0)) << 44. The (3<<44) base
+                // must be ADDED, not ORed: bit 44 is already set in 3<<44, so
+                // `orr` would keep it at 3<<44 (false) for a true value.
+        emitter_.EmitShlRegImm8(X86Emitter::R11, 44);
+        emitter_.EmitMovRegImm64(X86Emitter::RAX, 3ULL << 44);
+        emitter_.EmitAddRegReg(X86Emitter::R11, X86Emitter::RAX);
+        emitter_.EmitMovRegImm64(X86Emitter::RAX, lang::vm::Slot::kTagMisc);
+        emitter_.EmitOrRegReg(X86Emitter::R11, X86Emitter::RAX);
+      }
+      emitter_.EmitMovMemReg(X86Emitter::RSP, argOff, X86Emitter::R11);
+    }
+  }
+
+  // Set up remaining call arguments. The status slot at [rsp+0x20] is separate
+  // from the result slot, so the status stays readable after the call.
+#ifdef _WIN32
+  emitter_.EmitMovRegImm64(X86Emitter::RDX, static_cast<uint64_t>(node.constIntVal));
+  emitter_.EmitMovRegImm32(X86Emitter::R8, argCount);
+  emitter_.EmitLeaRegRegImm8(X86Emitter::R9, X86Emitter::RSP, 0x28);  // argValuesPtr
+  emitter_.EmitLeaRegRegImm8(X86Emitter::R10, X86Emitter::RSP, 0x20);
+  emitter_.EmitMovMemReg(X86Emitter::RSP, 0x20, X86Emitter::R10);
+#else
   emitter_.EmitMovRegImm64(X86Emitter::RSI, static_cast<uint64_t>(node.constIntVal));
-  emitter_.EmitMovRegImm32(X86Emitter::RDX, node.localIndex);
-  emitter_.EmitMovRegImm64(X86Emitter::RCX, 0);                       // argValuesPtr = null (no args for now)
-  emitter_.EmitLeaRegRegImm8(X86Emitter::R8, X86Emitter::RSP, 0x20);  // status = &stack_slot (above shadow)
+  emitter_.EmitMovRegImm32(X86Emitter::RDX, argCount);
+  emitter_.EmitLeaRegRegImm8(X86Emitter::RCX, X86Emitter::RSP, 0x28);  // argValuesPtr
+  emitter_.EmitLeaRegRegImm8(X86Emitter::R8, X86Emitter::RSP, 0x20);   // status
+#endif
   emitter_.EmitMovRegImm64(X86Emitter::RAX, reinterpret_cast<uint64_t>(JitCallMethodRuntime));
   emitter_.EmitCallReg(X86Emitter::RAX);
 
-  // Save return value (raw Slot data_ in RAX) to stack slot
-  emitter_.EmitMovMemReg(X86Emitter::RSP, 0x20, X86Emitter::RAX);
+  // Stage result (raw Slot data_ in RAX) into the result slot above the argv
+  // buffer; the status dword remains live at [rsp+0x20] until then.
+  emitter_.EmitMovMemReg(X86Emitter::RSP, static_cast<int32_t>(reserved) - 8, X86Emitter::RAX);
 
   // Restore stack
-  emitter_.EmitAddRegImm32(X86Emitter::RSP, 0x28);
+  emitter_.EmitAddRegImm32(X86Emitter::RSP, reserved);
   emitter_.EmitPopReg(X86Emitter::R11);
   emitter_.EmitPopReg(X86Emitter::R10);
   emitter_.EmitPopReg(X86Emitter::R9);
@@ -1107,6 +1224,17 @@ void TraceCompiler::CompileCallMethodRuntime(const IrNode &node, IrRef result) {
   emitter_.EmitPopReg(X86Emitter::RDX);
   emitter_.EmitPopReg(X86Emitter::RCX);
   emitter_.EmitPopReg(X86Emitter::RAX);
+
+  // Check runtime status; side-exit to the interpreter (loop head) on failure.
+  // The 9 pops raised rsp by 72, so the old status slot now sits at
+  // rsp - (reserved + 40). Nothing between the pops and this cmp changes FLAGS.
+  EmitCmpDwordMemImm(X86Emitter::RSP, -(static_cast<int32_t>(reserved) + 40), 0);
+  size_t patchOffset = emitter_.CurrentOffset() + 2;
+  emitter_.EmitJcc(0x05, 0);  // JNZ -> side exit
+  guardPatches_.push_back({patchOffset, node.exitId});
+  if (node.exitId >= sideExitOffsets_.size()) {
+    sideExitOffsets_.resize(node.exitId + 1, 0);
+  }
 
   // Load result from saved stack position
   X86Emitter::Reg resultReg = AllocGpReg(result);
