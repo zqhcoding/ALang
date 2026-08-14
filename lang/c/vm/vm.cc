@@ -190,6 +190,19 @@ void VM::EmergencyReleaseAll() {
   traceHook_ = Slot();
   stringPool_.Clear();
   CleanupCoroNativeContexts();
+  // Free JIT state. ~VM() does this at vm.cc:280-284, but exit()/std::exit()
+  // (and the unhandled-exception path) skip stack unwinding, so ~VM() never
+  // runs; without this, ASAN reports jitTraceCache_ traces and jitRecorder_
+  // as leaks on every program that exits via exit() (common in test scripts).
+  jitTraceCache_.ForEach([](const uint64_t &key, jit::Trace *&trace) { delete trace; });
+  jitTraceCache_.Clear();
+  for (auto *t : orphanedTraces_) {
+    delete t;
+  }
+  orphanedTraces_.clear();
+  delete jitRecorder_;
+  jitRecorder_ = nullptr;
+  currentVmForJit_ = nullptr;
   GcCollector::instance().ReleaseAll();
   // Release native module handles after ReleaseAll (CallFinalizer in
   // ReleaseAll may still touch module namespaces during __finalize).
@@ -279,6 +292,10 @@ VM::~VM() {
   nativeModuleCache_.clear();
   jitTraceCache_.ForEach([](const uint64_t &key, jit::Trace *&trace) { delete trace; });
   jitTraceCache_.Clear();
+  for (auto *t : orphanedTraces_) {
+    delete t;
+  }
+  orphanedTraces_.clear();
   delete jitRecorder_;
   jitRecorder_ = nullptr;
   currentVmForJit_ = nullptr;
@@ -5305,7 +5322,17 @@ Slot VM::CallNative(LangNativeFunc nativeFunc, LangModuleApi *apiStruct, LangSlo
   // such objects, then the native code writes into freed slab slots and
   // corrupts the freelist.
   GcGuard _g;
-  LangSlot resultSlot = nativeFunc(apiStruct, alangArgs, argc);
+  LangSlot resultSlot;
+  try {
+    resultSlot = nativeFunc(apiStruct, alangArgs, argc);
+  } catch (...) {
+    // nativeFunc threw: alangArgs' LangFuncRef / strdup'd strings and leftover
+    // s_langSlotOwnedStrings were never consumed (cleanup below is bypassed).
+    // Free them now, before ~LangSlotScopeGuard (in the caller) discards the
+    // tracking sets via PopLangSlotScope — otherwise they leak.
+    CleanupUnconsumedArgs(alangArgs, static_cast<size_t>(argc));
+    throw;
+  }
 
   // If CoroBlock was called (yield), rewind PC so instruction is re-dispatched
   // on resume. The caller must leave the operand stack intact (func + args).
@@ -7562,8 +7589,18 @@ void VM::HandleJitSideExit(size_t codeIndex, uint32_t pc, uint32_t exitId) {
   uint64_t key = JitHotKey(codeIndex, static_cast<size_t>(pc));
   auto *tracePtr = jitTraceCache_.Find(key);
   if (tracePtr != nullptr) {
+    // The trace is being evicted from the cache (a guard failed / side exit).
+    // We cannot `delete` it here: HandleJitSideExit is called from inside the
+    // trace's own nativeCode (the side-exit stub), and deleting would munmap
+    // the code we are returning into (use-after-free / SEGV). Park it in
+    // orphanedTraces_ instead; it is freed at VM shutdown (~VM /
+    // EmergencyReleaseAll) when no JIT code is executing. Without parking,
+    // ~VM()'s ForEach(delete) — which only visits entries still in the cache —
+    // would never free it, and ASan would report it as a leak at exit.
     if (*tracePtr != nullptr) {
       (*tracePtr)->isCompiled = false;
+      orphanedTraces_.push_back(*tracePtr);
+      *tracePtr = nullptr;
     }
     jitTraceCache_.Erase(key);
   }
@@ -9306,7 +9343,18 @@ void VM::InstCallMethod(ssize_t offset) {
       // C++ locals inside the native function (and resultSlot while it is
       // still in a local) from being swept — SweepPhase only sees VM roots.
       GcGuard _g;
-      LangSlot resultSlot = nativeFunc(apiStruct, alangArgs.data(), static_cast<int>(argsSize));
+      LangSlot resultSlot;
+      try {
+        resultSlot = nativeFunc(apiStruct, alangArgs.data(), static_cast<int>(argsSize));
+      } catch (...) {
+        // nativeFunc threw: alangArgs' LangFuncRef / strdup'd strings and the
+        // leftover s_langSlotOwnedStrings were never consumed (the cleanup
+        // below is bypassed by unwinding). Free them now, while the tracking
+        // sets are still intact and before ~LangSlotScopeGuard discards them —
+        // otherwise they leak (e.g. streaming http.post whose chunkCb throws).
+        CleanupUnconsumedArgs(alangArgs.data(), argsSize);
+        throw;
+      }
 
       // If CoroBlock was called (yield), rewind PC so instruction is re-dispatched on resume
       if (currentCoro_ != nullptr && currentCoro_->state == CORO_WAITING) {
@@ -11146,6 +11194,16 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
             uint8_t *nativeCode = jit::CompileTrace(*trace, jitDump_);
             if (nativeCode != nullptr) {
               uint64_t key = JitHotKey(trace->codeIndex, trace->loopStartPc);
+              // FlatHashMap::Insert overwrites an existing key's value without
+              // freeing the old one; a duplicate Insert would orphan the prior
+              // Trace*. Defensively delete any stale entry first (the normal
+              // side-exit path Erases the key, so this only fires on re-Insert
+              // without a prior side exit, but closes the ownership gap).
+              auto *existing = jitTraceCache_.Find(key);
+              if (existing != nullptr && *existing != nullptr) {
+                delete *existing;
+                *existing = nullptr;
+              }
               jitTraceCache_.Insert(key, trace);
             } else {
               uint64_t failKey = JitHotKey(trace->codeIndex, trace->loopStartPc);

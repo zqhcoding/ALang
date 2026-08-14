@@ -2233,6 +2233,12 @@ class VM {
   static constexpr uint32_t kHotThreshold = 1000;
   Uint64FlatMap<jit::Trace *> jitTraceCache_;
   Uint64FlatSet untraceable_;
+  // Traces evicted from jitTraceCache_ via a side exit. They cannot be freed
+  // immediately: HandleJitSideExit runs from inside the trace's own native
+  // code (the side-exit stub), so `delete` would munmap the code we are
+  // returning into. They are freed at VM shutdown (~VM / EmergencyReleaseAll)
+  // when no JIT code is executing.
+  std::vector<jit::Trace *> orphanedTraces_;
   jit::TraceRecorder *jitRecorder_{nullptr};
   bool jitRecording_{false};
   static VM *currentVmForJit_;
