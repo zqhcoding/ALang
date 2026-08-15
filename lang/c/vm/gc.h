@@ -429,6 +429,10 @@ class GcCollector {
   int gcDisableCount_{0};
   bool gcDeferred_{false};
   std::vector<GcHeader *> tempRoots_;
+  // Reusable buffer for SweepPhase to avoid malloc/free churn on every sweep
+  // (under ASan, freed buffers go to quarantine, inflating RSS). Cleared
+  // (not freed) at the start of each sweep; capacity is reused.
+  std::vector<GcHeader *> sweepBuffer_;
 };
 
 // ========== GcGuard: RAII re-entrancy guard ==========

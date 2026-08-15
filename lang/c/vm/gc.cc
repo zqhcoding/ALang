@@ -161,7 +161,12 @@ void GcCollector::SweepPhase() {
   // GcStrings cannot form reference cycles, so refcount > 0 means alive
   // even when unmarked (e.g., held by C++ local variables invisible to
   // GcMarkRoots). Safely skip them.
-  std::vector<GcHeader *> toFree;
+  //
+  // Use the reusable sweepBuffer_ member instead of a local std::vector
+  // to avoid malloc/free churn on every sweep. Under ASan, freed buffers
+  // go to the quarantine, inflating RSS linearly with sweep count.
+  auto &toFree = sweepBuffer_;
+  toFree.clear();
   GcHeader *cur = sentinel_.next;
   while (cur != &sentinel_) {
     GcHeader *next = cur->next;
