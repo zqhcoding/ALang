@@ -216,6 +216,10 @@ Slot ConvertAlangSlotToVmSlot(VM *vm, const LangSlot &aslot) {
       c->codeIndex = ref->codeIndex;
       c->module = static_cast<Object *>(ref->moduleObj);
       c->upvalues = static_cast<Upvalue **>(ref->upvalues);
+      // Derive upvalueCount from the authoritative Code (freeVarNames size)
+      // rather than trusting a count carried through the opaque LangFuncRef,
+      // so a malformed/externally-constructed ref cannot desync the GC walk.
+      c->upvalueCount = static_cast<int>(vm->GetFreeVarCount(ref->codeIndex));
       s_freedLangResources.insert(ref);
       delete ref;
       return Slot::MakeCallable(c, Slot::kTagFunction);

@@ -118,6 +118,8 @@ struct CallableExt {
   ssize_t codeIndex;   // Index into codes_ (was value.offset)
   Object *module;      // Defining module (was ext.funcExt_.module_)
   Upvalue **upvalues;  // Closure upvalues (was ext.funcExt_.upvalues_)
+  int upvalueCount{0};  // Number of live entries in upvalues
+  bool traceInProgress{false};  // Guards GC marking against closure upvalue cycles
 
   void retain() { ++refcount; }
   void release() {
@@ -1963,6 +1965,12 @@ class VM {
   void ReportError(const std::string &msg);
 
   void GcMarkRoots();
+
+  // Number of closure upvalues declared by the Code at codeIndex (freeVarNames
+  // size). Used to size the upvalue array of a closure when reconstructing a
+  // CallableExt from a native-held LangFuncRef, so the GC can walk upvalues
+  // without trusting a count field carried through the opaque struct.
+  size_t GetFreeVarCount(ssize_t codeIndex) const;
 
   // Emergency cleanup for exit() paths that skip ~VM(). Releases GC heap and
   // manually-refcounted extensions so ASAN does not report leaks on error exit.

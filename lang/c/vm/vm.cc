@@ -4434,37 +4434,19 @@ void VM::GcMarkRoots() {
 
   // 7. Trace hook function (sys.setTrace)
   gc.TraceSlot(traceHook_);
-  // Trace trace hook upvalues (SlotFunction captures upvalues not in openUpvalues_ chain)
-  if (traceHook_.Type() == SlotFunction && traceHook_.GetCallable()->upvalues != nullptr) {
-    const Code &tc = codes_[traceHook_.GetCallable()->codeIndex];
-    size_t uvCount = tc.freeVarNames.size();
-    for (size_t i = 0; i < uvCount && traceHook_.GetCallable()->upvalues[i] != nullptr; ++i) {
-      Upvalue *uv = traceHook_.GetCallable()->upvalues[i];
-      if (uv->isClosed) {
-        gc.TraceSlot(uv->heapValue);
-      } else if (uv->stackPtr != nullptr) {
-        gc.TraceSlot(*uv->stackPtr);
-      }
-    }
-  }
 
   // 8. Debug callback function (debug module)
   gc.TraceSlot(debugCallback_);
-  if (debugCallback_.Type() == SlotFunction && debugCallback_.GetCallable()->upvalues != nullptr) {
-    const Code &dc = codes_[debugCallback_.GetCallable()->codeIndex];
-    size_t uvCount = dc.freeVarNames.size();
-    for (size_t i = 0; i < uvCount && debugCallback_.GetCallable()->upvalues[i] != nullptr; ++i) {
-      Upvalue *uv = debugCallback_.GetCallable()->upvalues[i];
-      if (uv->isClosed) {
-        gc.TraceSlot(uv->heapValue);
-      } else if (uv->stackPtr != nullptr) {
-        gc.TraceSlot(*uv->stackPtr);
-      }
-    }
-  }
 
   // 9. CallFunction auto-retainer objects (thread_local in module_api.cc)
   GcTraceCallResultRetainers(gc);
+}
+
+size_t VM::GetFreeVarCount(ssize_t codeIndex) const {
+  if (codeIndex < 0 || static_cast<size_t>(codeIndex) >= codes_.size()) {
+    return 0;
+  }
+  return codes_[static_cast<size_t>(codeIndex)].freeVarNames.size();
 }
 
 // Load the constants by index from const pool.
@@ -6933,6 +6915,7 @@ void VM::InstDefineFunc(ssize_t offset) {
       }
     }
     funcSlot.GetCallable()->upvalues = upvaluePtrs;
+    funcSlot.GetCallable()->upvalueCount = static_cast<int>(numUpvalues);
   }
   CurrentStack().EmplaceBack(std::move(funcSlot));
 }

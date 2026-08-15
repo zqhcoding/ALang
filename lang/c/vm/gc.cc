@@ -225,6 +225,34 @@ void GcCollector::SweepPhase() {
 void GcCollector::TraceSlot(const Slot &slot) {
   if (auto *h = slot.GcPtr()) {
     TraceObject(h);
+    return;
+  }
+  // Closures are NOT GC-managed (refcounted), but their upvalues can reference
+  // GC objects. GcMarkRoots only traces open upvalues on the VM's openUpvalues_
+  // chain; once a capturing frame returns its upvalues close and leave that
+  // chain, so captured non-string objects (Dict/Array/Object) become invisible
+  // to marking and get swept while the closure still references them. That
+  // dangling reference leads to a double-free and slab freelist corruption
+  // (segfault in SlabAllocator::Alloc). Trace upvalue values here so the sweep
+  // keeps them alive. traceInProgress breaks potential closure upvalue cycles.
+  SlotType st = slot.Type();
+  if (st == SlotFunction || st == SlotGraph || st == SlotClass) {
+    CallableExt *ext = slot.GetCallable();
+    if (ext != nullptr && ext->upvalues != nullptr && !ext->traceInProgress) {
+      ext->traceInProgress = true;
+      for (int i = 0; i < ext->upvalueCount; ++i) {
+        Upvalue *uv = ext->upvalues[i];
+        if (uv == nullptr) {
+          continue;
+        }
+        if (uv->isClosed) {
+          TraceSlot(uv->heapValue);
+        } else if (uv->stackPtr != nullptr) {
+          TraceSlot(*uv->stackPtr);
+        }
+      }
+      ext->traceInProgress = false;
+    }
   }
 }
 
