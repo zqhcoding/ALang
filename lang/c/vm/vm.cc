@@ -1359,8 +1359,9 @@ __attribute__((unused)) static bool CompareSlots(const Slot &lhs, const Slot &rh
   }
 }
 
-// UTF-8 character length from start byte
-static size_t CharLen(const std::string &str, size_t pos) {
+// UTF-8 character length from start byte. Accepts any char-based string
+// (std::string or GcStrData) via std::string_view.
+static size_t CharLen(std::string_view str, size_t pos) {
   if (pos >= str.size()) {
     return 0;
   }
@@ -1382,7 +1383,7 @@ static size_t CharLen(const std::string &str, size_t pos) {
 
 // Adjust exclusive slice end backward to nearest UTF-8 character boundary.
 // The byte at str[end] is the first byte NOT included in the slice.
-static ssize_t AdjustToCharBoundary(const std::string &str, ssize_t end) {
+static ssize_t AdjustToCharBoundary(std::string_view str, ssize_t end) {
   if (end <= 0 || end >= static_cast<ssize_t>(str.size())) {
     return end;
   }
@@ -1404,14 +1405,16 @@ static ssize_t AdjustToCharBoundary(const std::string &str, ssize_t end) {
 // Handle string method dispatch
 Slot VM::HandleStringMethod(GcString *gs, const std::string &method, const SlotArgsView &args) {
   GcGuard _g;
-  // Avoid per-call std::string copy (hot in starts_ends/trim_count benchmarks):
+  // Avoid per-call string copy (hot in starts_ends/trim_count benchmarks):
   // operate directly on the GcString's storage via a const reference.
-  static const std::string kEmpty;
-  const std::string &strVal = gs ? gs->data : kEmpty;
+  static const GcStrData kEmpty;
+  const GcStrData &strVal = gs ? gs->data : kEmpty;
   Slot result;
 
   if (method == "upper") {
-    std::string upperStr;
+    // GcStrData locals keep result buffers slab-backed (reused on free) instead
+    // of churning the global allocator (ASan quarantine growth).
+    GcStrData upperStr;
     upperStr.reserve(strVal.size());
     for (char c : strVal) {
       unsigned char uc = static_cast<unsigned char>(c);
@@ -1423,7 +1426,7 @@ Slot VM::HandleStringMethod(GcString *gs, const std::string &method, const SlotA
     }
     result = Slot::String(stringPool_.StoreUnique(std::move(upperStr)));
   } else if (method == "lower") {
-    std::string lowerStr;
+    GcStrData lowerStr;
     lowerStr.reserve(strVal.size());
     for (char c : strVal) {
       unsigned char uc = static_cast<unsigned char>(c);
@@ -1440,7 +1443,7 @@ Slot VM::HandleStringMethod(GcString *gs, const std::string &method, const SlotA
     if (startPos == std::string::npos) {
       result = Slot::InternedString(stringPool_.Intern(""));
     } else {
-      std::string trimmed = strVal.substr(startPos, endPos - startPos + 1);
+      GcStrData trimmed = strVal.substr(startPos, endPos - startPos + 1);
       result = Slot::String(stringPool_.StoreUnique(std::move(trimmed)));
     }
   } else if (method == "find") {
@@ -1505,7 +1508,7 @@ Slot VM::HandleStringMethod(GcString *gs, const std::string &method, const SlotA
       // Empty search string: return original unchanged
       return Slot::String(gs);
     }
-    std::string replaced;
+    GcStrData replaced;
     size_t pos = 0;
     size_t lastPos = 0;
     while ((pos = strVal.find(oldStr, lastPos)) != std::string::npos) {
@@ -1544,13 +1547,13 @@ Slot VM::HandleStringMethod(GcString *gs, const std::string &method, const SlotA
       size_t pos = 0;
       size_t lastPos = 0;
       while ((pos = strVal.find(delim, lastPos)) != std::string::npos) {
-        std::string part = strVal.substr(lastPos, pos - lastPos);
+        GcStrData part = strVal.substr(lastPos, pos - lastPos);
         Slot elem = Slot::String(stringPool_.StoreUnique(std::move(part)));
         splitData->elements.emplace_back(std::move(elem));
         lastPos = pos + delim.size();
       }
       // Last part
-      std::string part = strVal.substr(lastPos);
+      GcStrData part = strVal.substr(lastPos);
       Slot elem = Slot::String(stringPool_.StoreUnique(std::move(part)));
       splitData->elements.emplace_back(std::move(elem));
     }
@@ -1571,7 +1574,7 @@ Slot VM::HandleStringMethod(GcString *gs, const std::string &method, const SlotA
     if (n <= 0) {
       result = Slot::InternedString(stringPool_.Intern(""));
     } else {
-      std::string repeated;
+      GcStrData repeated;
       repeated.reserve(strVal.size() * static_cast<size_t>(n));
       for (ssize_t i = 0; i < n; ++i) {
         repeated += strVal;
@@ -1579,7 +1582,7 @@ Slot VM::HandleStringMethod(GcString *gs, const std::string &method, const SlotA
       result = Slot::String(stringPool_.StoreUnique(std::move(repeated)));
     }
   } else if (method == "reverse") {
-    std::string reversed;
+    GcStrData reversed;
     size_t pos = strVal.size();
     while (pos > 0) {
       size_t charEnd = pos;
@@ -1621,7 +1624,7 @@ Slot VM::HandleStringMethod(GcString *gs, const std::string &method, const SlotA
     }
     const std::string &prefix = args[0].GetString()->c_str();
     if (strVal.size() >= prefix.size() && strVal.compare(0, prefix.size(), prefix) == 0) {
-      std::string stripped = strVal.substr(prefix.size());
+      GcStrData stripped = strVal.substr(prefix.size());
       result = Slot::String(stringPool_.StoreUnique(std::move(stripped)));
     } else {
       return Slot::String(gs);
@@ -1633,7 +1636,7 @@ Slot VM::HandleStringMethod(GcString *gs, const std::string &method, const SlotA
     }
     const std::string &suffix = args[0].GetString()->c_str();
     if (strVal.size() >= suffix.size() && strVal.compare(strVal.size() - suffix.size(), suffix.size(), suffix) == 0) {
-      std::string stripped = strVal.substr(0, strVal.size() - suffix.size());
+      GcStrData stripped = strVal.substr(0, strVal.size() - suffix.size());
       result = Slot::String(stringPool_.StoreUnique(std::move(stripped)));
     } else {
       return Slot::String(gs);
@@ -1729,7 +1732,7 @@ Slot VM::HandleStringMethod(GcString *gs, const std::string &method, const SlotA
       }
     }
 
-    std::string sliceStr;
+    GcStrData sliceStr;
     if (step > 0 && start < end) {
       end = AdjustToCharBoundary(strVal, end);
       if (start < end) {
@@ -5178,8 +5181,11 @@ void VM::InstBinaryAdd(ssize_t offset) {
     CurrentStack().Back() = std::move(slot);
   } else if (lhs.IsString() || rhs.IsString()) {
     GcGuard _g;
-    // Direct concatenation without stringstream or interning hash lookup
-    std::string result;
+    // Direct concatenation without stringstream or interning hash lookup.
+    // GcStrData routes the buffer through the slab so repeated concat in a
+    // loop reuses buffers instead of churning the global allocator (which,
+    // under ASan, keeps every freed buffer in its quarantine).
+    GcStrData result;
     result.reserve(GetSlotStrLen(lhs) + GetSlotStrLen(rhs));
     AppendSlotStr(lhs, result);
     AppendSlotStr(rhs, result);
@@ -9028,7 +9034,7 @@ void VM::InstLoadSlice(ssize_t offset) {
     }
 
     // Build result string by stepping
-    std::string sliceStr;
+    GcStrData sliceStr;
     if (step > 0 && start < end) {
       end = AdjustToCharBoundary(strVal, end);
       if (start < end) {
@@ -11490,7 +11496,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
           } else if (lhs.IsDouble() && rhs.IsInt()) {
             lhs = Slot::Float(lhs.GetFloat() + static_cast<double>(rhs.GetInt()));
           } else if (lhs.IsString() || rhs.IsString()) {
-            std::string result;
+            GcStrData result;
             result.reserve(GetSlotStrLen(lhs) + GetSlotStrLen(rhs));
             AppendSlotStr(lhs, result);
             AppendSlotStr(rhs, result);
@@ -12367,7 +12373,7 @@ void __attribute__((always_inline)) VM::InstBinaryAddConst(ssize_t offset) {
     CurrentStack().EmplaceBack(std::move(slot));
   } else if (lhs.Type() == SlotString || cons.type == ConstType_str || cons.type == ConstType_fstr) {
     Slot rhs = ConvertConstType(cons);
-    std::string result;
+    GcStrData result;
     result.reserve(GetSlotStrLen(lhs) + GetSlotStrLen(rhs));
     AppendSlotStr(lhs, result);
     AppendSlotStr(rhs, result);
@@ -12884,7 +12890,7 @@ void VM::InstIncLocal(ssize_t offset) {
   } else if ((lhs.Type() == SlotString || cons.type == ConstType_str || cons.type == ConstType_fstr) &&
              cons.type != End) {
     // String concatenation: s = s + "str"
-    std::string result;
+    GcStrData result;
     result.reserve(GetSlotStrLen(lhs) + (cons.value.str ? strlen(cons.value.str) : 0));
     AppendSlotStr(lhs, result);
     if (cons.value.str) {
@@ -12966,7 +12972,7 @@ void __attribute__((always_inline)) VM::InstArithAddLocal(ssize_t offset) {
   } else if (lhs.Type() == SlotFloat && rhs.Type() == SlotInt) {
     lhs = Slot::Float(lhs.GetFloat() + static_cast<double>(rhs.GetInt()));
   } else if (lhs.Type() == SlotString || rhs.Type() == SlotString) {
-    std::string result;
+    GcStrData result;
     result.reserve(GetSlotStrLen(lhs) + GetSlotStrLen(rhs));
     AppendSlotStr(lhs, result);
     AppendSlotStr(rhs, result);

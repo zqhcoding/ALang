@@ -755,7 +755,7 @@ struct SlotHash {
     if (s.Type() == SlotString || s.Type() == SlotTypeType) {
       GcString *gs = s.GetString();
       if (gs != nullptr) {
-        return std::hash<std::string>{}(gs->data);
+        return std::hash<std::string_view>{}(std::string_view(gs->data.data(), gs->data.size()));
       }
       return std::hash<const void *>{}(gs);
     }
@@ -1495,7 +1495,8 @@ inline size_t GetSlotStrLen(const Slot &slot) {
   }
 }
 
-inline void AppendSlotStr(const Slot &slot, std::string &result) {
+template <typename CharAlloc>
+inline void AppendSlotStr(const Slot &slot, std::basic_string<char, std::char_traits<char>, CharAlloc> &result) {
   switch (slot.Type()) {
     case SlotBool:
       result += (slot.GetBool() ? "true" : "false");
@@ -1513,12 +1514,14 @@ inline void AppendSlotStr(const Slot &slot, std::string &result) {
     case SlotTypeType: {
       GcString *gs = slot.GetString();
       if (gs != nullptr) {
-        result += gs->data;
+        result.append(gs->data.data(), gs->data.size());
       }
       break;
     }
     case SlotObject: {
-      AppendSlotStrRecursive(slot, result, 0);
+      std::string tmp;
+      AppendSlotStrRecursive(slot, tmp, 0);
+      result.append(tmp);
       break;
     }
     case SlotPtr: {

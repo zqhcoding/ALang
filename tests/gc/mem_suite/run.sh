@@ -266,12 +266,16 @@ if [ $failed -gt 0 ]; then
   exit 1
 fi
 
-# Generate memory curves plot
+# Generate memory curves plot (optional: needs matplotlib; skipped if absent)
 echo ""
 PLOT_SCRIPT="$SCRIPT_DIR/plot_mem.py"
 if [ -f "$PLOT_SCRIPT" ]; then
-  echo "Generating memory curves plot ..."
-  python3 "$PLOT_SCRIPT" "$RESULTS_DIR" "$RESULTS_DIR/mem_curves.png"
+  if python3 -c "import matplotlib" 2>/dev/null; then
+    echo "Generating memory curves plot ..."
+    python3 "$PLOT_SCRIPT" "$RESULTS_DIR" "$RESULTS_DIR/mem_curves.png"
+  else
+    echo "Skipping memory curves plot (matplotlib not installed)"
+  fi
 fi
 
 exit 0

@@ -276,19 +276,6 @@ class SlabAllocator {
   }
 };
 
-// ========== GcString ==========
-
-struct GcString {
-  GcHeader header;
-  std::string data;
-
-  explicit GcString(const std::string &str) : data(str) {}
-  explicit GcString(std::string &&str) : data(std::move(str)) {}
-  GcString() : data() {}
-
-  const char *c_str() const { return data.c_str(); }
-};
-
 // ========== GcCollector ==========
 
 class GcCollector {
@@ -491,6 +478,35 @@ struct SlabAlloc {
   }
 };
 
+// ========== GcStrData: slab-routed string buffer ==========
+//
+// GcString's char buffer uses SlabAlloc<char> instead of std::allocator<char>,
+// so large (non-SSO) strings are pooled through the slab and reused when freed
+// instead of being returned to the global allocator. Under ASan the global
+// allocator keeps every freed buffer in its quarantine, inflating RSS linearly
+// (the mem_suite rc_string FAIL_LEAK). Sizes beyond the slab's largest bucket
+// fall back to malloc/free via SlabAlloc. SlabAlloc is stateless, so libc++'s
+// EBO keeps sizeof(GcStrData) == sizeof(std::string) == 24.
+using SlabCharAlloc = SlabAlloc<char>;
+using GcStrData = std::basic_string<char, std::char_traits<char>, SlabCharAlloc>;
+
+// ========== GcString ==========
+
+struct GcString {
+  GcHeader header;
+  GcStrData data;
+
+  explicit GcString(const std::string &str) : data(str.data(), str.size(), SlabCharAlloc()) {}
+  explicit GcString(std::string &&str) : data(str.data(), str.size(), SlabCharAlloc()) {}
+  explicit GcString(const char *str)
+      : data(str != nullptr ? str : "", str != nullptr ? std::char_traits<char>::length(str) : 0, SlabCharAlloc()) {}
+  explicit GcString(const GcStrData &str) : data(str) {}
+  explicit GcString(GcStrData &&str) : data(std::move(str)) {}
+  GcString() : data() {}
+
+  const char *c_str() const { return data.c_str(); }
+};
+
 // ========== GcUnref (after GcCollector is fully defined) ==========
 
 inline void GcUnref(GcHeader *h) {
@@ -563,7 +579,9 @@ class GcStringPool {
     auto *gs = GcNew<GcString>(str);
     GcRef(&gs->header);
     SetInterned(&gs->header);
-    interned_[gs->data] = gs;
+    // interned_ keys stay std::string (hash/equality unaffected by allocator);
+    // the conversion allocates one temporary per unique interned string.
+    interned_[std::string(gs->data.data(), gs->data.size())] = gs;
     return gs;
   }
 
@@ -579,7 +597,13 @@ class GcStringPool {
     return gs;
   }
 
-  GcString *StoreUnique(std::string &&str) { return GcNew<GcString>(std::move(str)); }
+  // Template so callers can hand off either std::string (callers' temporaries)
+  // or GcStrData (slab-backed buffers from the string-building hot paths)
+  // without an intermediate copy. GcString's constructors dispatch on type.
+  template <typename Str>
+  GcString *StoreUnique(Str &&str) {
+    return GcNew<GcString>(std::forward<Str>(str));
+  }
 
   void GcTraceAll() {
     for (auto &[_, gs] : interned_) {
