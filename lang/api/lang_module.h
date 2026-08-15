@@ -307,6 +307,19 @@ struct LangModuleApi {
   // operation (e.g. a stream whose final wakeup was posted around the same
   // time the completion resumed and stopped the loop).
   void (*ProcessPosts)(void *loop);
+
+  // Run an A-Lang function to completion as a fresh child coroutine and return
+  // its result. Unlike CallFunction (which executes on the caller's stack with
+  // a local dispatch loop and cannot handle coroutine yields), this spawns a
+  // dedicated HeapFrame coroutine and drives it with RunCoroUntilDone, so the
+  // function may use async I/O (blocking natives like fs.readFile) that yields
+  // and resumes through the event loop.
+  // 'func' must be a LANG_SLOT_FUNCTION obtained from MakeFunction.
+  // 'args' is an array of LangSlot arguments.
+  // Must be called on the main VM thread (not from libhv worker threads).
+  // Appended at the struct tail so adding it does NOT shift the offset of any
+  // existing member (keeps ABI compatibility with already-built modules).
+  LangSlot (*RunFunctionToCompletion)(LangModuleApi *api, LangSlot func, LangSlot *args, int argc);
 };
 
 // ---------- Module entry point ----------

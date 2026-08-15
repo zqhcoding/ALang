@@ -485,11 +485,18 @@ static void HandleOneRequest(LangModuleApi *api, HttpHandlerCtx *handlerCtx, Htt
   // Build request dict
   LangSlot reqDict = BuildRequestDict(api, req);
 
-  // Call handler function
-  // IMPORTANT: ApiCallFunction returns a LangSlot whose underlying GC object
-  // may have ref=0 (the VM's internal Slot destructor can free it). Retain
-  // the object to prevent GC collection while we extract attributes.
-  LangSlot result = api->CallFunction(api, handlerCtx->handlerFunc, &reqDict, 1);
+  // Call handler function. Use RunFunctionToCompletion so the handler may use
+  // async I/O (e.g. fs.readFile) that yields/resumes through the event loop —
+  // CallFunction runs on the caller's stack and cannot handle yields.
+  // IMPORTANT: the result is a LangSlot whose underlying GC object may have
+  // ref=0 (the VM's internal Slot destructor can free it). Retain the object
+  // to prevent GC collection while we extract attributes.
+  LangSlot result;
+  if (api->RunFunctionToCompletion != nullptr) {
+    result = api->RunFunctionToCompletion(api, handlerCtx->handlerFunc, &reqDict, 1);
+  } else {
+    result = api->CallFunction(api, handlerCtx->handlerFunc, &reqDict, 1);
+  }
   if (result.type == LANG_SLOT_OBJECT) {
     api->RetainObject(api, result.value.objVal);
   }

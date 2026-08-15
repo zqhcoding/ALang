@@ -1991,6 +1991,16 @@ class VM {
   Slot CallFunctionAndReturn(size_t codeIndex, Object *moduleObject, Upvalue **upvalues,
                              const std::vector<Slot> &callArgs);
 
+  // Run a function to completion as a fresh child coroutine and return its
+  // result. Unlike CallFunctionAndReturn (which executes on the caller's
+  // frameStack_ and cannot handle coroutine yields), this spawns a dedicated
+  // HeapFrame coroutine and runs it via RunCoroUntilDone, so the function may
+  // use async I/O (blocking natives like fs.readFile) that yields and resumes
+  // through the event loop. Made public for native module API
+  // (RunFunctionToCompletion).
+  Slot RunFunctionToCompletion(size_t codeIndex, Object *moduleObject, Upvalue **upvalues,
+                               const std::vector<Slot> &callArgs);
+
  private:
   Slot ConvertConstType(ConstType type, const std::string &value);
   Slot ConvertConstType(const Constant &cons);

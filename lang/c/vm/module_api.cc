@@ -688,6 +688,49 @@ static LangSlot ApiCallFunction(LangModuleApi *api, LangSlot func, LangSlot *arg
   return langResult;
 }
 
+static LangSlot ApiRunFunctionToCompletion(LangModuleApi *api, LangSlot func, LangSlot *args, int argc) {
+  if (func.type != LANG_SLOT_FUNCTION) {
+    auto *vm = static_cast<VM *>(api->vm);
+    throw RuntimeError("error: RunFunctionToCompletion requires a LANG_SLOT_FUNCTION", vm->GetCurrentFileName(),
+                       vm->GetCurrentLineno(), vm->GetCurrentColStart(), vm->GetCurrentColLen());
+  }
+
+  auto *ref = static_cast<LangFuncRef *>(func.value.ptrVal);
+  if (ref == nullptr) {
+    auto *vm = static_cast<VM *>(api->vm);
+    throw RuntimeError("error: RunFunctionToCompletion: null function reference", vm->GetCurrentFileName(),
+                       vm->GetCurrentLineno(), vm->GetCurrentColStart(), vm->GetCurrentColLen());
+  }
+
+  auto *vm = static_cast<VM *>(ref->vm);
+
+  // Convert LangSlot arguments to internal Slot arguments
+  std::vector<Slot> vmArgs(static_cast<size_t>(argc));
+  for (int i = 0; i < argc; ++i) {
+    vmArgs[static_cast<size_t>(i)] = ConvertAlangSlotToVmSlot(vm, args[i]);
+  }
+
+  // Run the function as a fresh child coroutine so async I/O inside it can
+  // yield and resume through the event loop (unlike CallFunction, which runs
+  // on the caller's stack and cannot handle yields).
+  auto *moduleObj = static_cast<Object *>(ref->moduleObj);
+  auto *upvalues = static_cast<Upvalue **>(ref->upvalues);
+  Slot result = vm->RunFunctionToCompletion(ref->codeIndex, moduleObj, upvalues, vmArgs);
+
+  // Convert result back to LangSlot
+  LangSlot langResult = ConvertVmSlotToAlangSlot(vm, result);
+
+  // Auto-retain object results the same way ApiCallFunction does, so the
+  // returned LangSlot's objVal stays alive for the caller.
+  if (result.Type() == SlotObject) {
+    Object *obj = result.GetObject();
+    s_callResultRetainer.insert(obj);
+    GcRef(reinterpret_cast<GcHeader *>(obj));
+  }
+
+  return langResult;
+}
+
 static void ApiFreeFunction(LangModuleApi *api, LangSlot func) {
   (void)api;
   if (func.type == LANG_SLOT_FUNCTION) {
@@ -940,6 +983,7 @@ void PopulateModuleApi(LangModuleApi *api, VM *vm, Object *namespaceObj) {
   api->SetIter = ApiSetIter;
   api->MakeFunction = ApiMakeFunction;
   api->CallFunction = ApiCallFunction;
+  api->RunFunctionToCompletion = ApiRunFunctionToCompletion;
   api->RetainObject = ApiRetainObject;
   api->ReleaseObject = ApiReleaseObject;
   api->FreeFunction = ApiFreeFunction;

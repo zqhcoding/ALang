@@ -3000,12 +3000,16 @@ Slot VM::CallFunctionAndReturn(size_t codeIndex, Object *moduleObject, Upvalue *
   AnchorIP();
 
   // Local execution loop: run instructions until frameDepth_ drops back
-  // to savedFrameDepth, which means the function has returned.
+  // to savedFrameDepth, which means the function has returned. Exit on
+  // coroYieldRequested_ too: a nested native blocking call (async I/O) sets it
+  // and rewinds the current frame's pc to re-dispatch on resume. These callers
+  // must not consume a real result below — returning early prevents an
+  // infinite re-execution loop of the yielding native call.
   try {
-    while (frameDepth_ > savedFrameDepth) {
+    while (frameDepth_ > savedFrameDepth && !coroYieldRequested_) {
       frame_ = &frameStack_[frameDepth_ - 1];
       AnchorIP();
-      while (ip_ < ipEnd_) {
+      while (ip_ < ipEnd_ && !coroYieldRequested_) {
         ssize_t offset = ip_->offset;
         int instType = ip_->inst;
         ++ip_;
@@ -3058,6 +3062,18 @@ Slot VM::CallFunctionAndReturn(size_t codeIndex, Object *moduleObject, Upvalue *
     throw;  // Re-throw so caller can handle it
   }
 
+  // A nested native blocking call yielded (async I/O) inside the function.
+  // The current frame's pc was already rewound to the yielding native call so
+  // the coroutine can re-dispatch it on resume. CallFunction callers must not
+  // pass functions that perform async I/O (use RunFunctionToCompletion for
+  // those); return Void so control unwinds without consuming a bogus result
+  // or spinning the dispatch loop.
+  if (coroYieldRequested_) {
+    frame_ = &frameStack_[frameDepth_ - 1];
+    AnchorIP();
+    return Slot::Void();
+  }
+
   // The result was pushed onto the caller frame's stack by InstReturnVal
   frame_ = &frameStack_[frameDepth_ - 1];
   if (CurrentStack().Empty()) {
@@ -3070,6 +3086,109 @@ Slot VM::CallFunctionAndReturn(size_t codeIndex, Object *moduleObject, Upvalue *
 
   LOG_OUT << "CallFunctionAndReturn: result = " << ToString(result);
   return result;
+}
+
+// Run a function to completion as a fresh child coroutine. Mirrors the
+// coroutine construction in InstCo (root module frame + function frame) but
+// synchronously drives the child to completion via RunCoroUntilDone, which
+// pumps the event loop whenever the function blocks on async I/O. This makes
+// A-Lang functions that use blocking natives (e.g. fs.readFile) callable from
+// native code without the re-entrant native frame problem caused by yielding
+// on the caller's own stack.
+Slot VM::RunFunctionToCompletion(size_t codeIndex, Object *moduleObject, Upvalue **upvalues,
+                                 const std::vector<Slot> &callArgs) {
+  auto &codesRef = codes();
+  if (codeIndex >= codesRef.size()) {
+    throw RuntimeError("error: RunFunctionToCompletion: invalid code index", GetCurrentFileName(), GetCurrentLineno(),
+                       GetCurrentColStart(), GetCurrentColLen());
+  }
+  const auto &callCode = codesRef[codeIndex];
+  if (callCode.type != CodeFunction) {
+    throw RuntimeError("error: RunFunctionToCompletion requires a function, not a graph", GetCurrentFileName(),
+                       GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+
+  HeapFrame *hf = GcNew<HeapFrame>();
+  GcRef(reinterpret_cast<GcHeader *>(hf));
+
+  // Find the module-level code for global variable access within the child
+  // coroutine. The root frame must point to module code so GlobalVars()/
+  // GlobalSyms() (which use frameStack_.front().code) resolve correctly.
+  size_t moduleCodeIndex = 0;  // Default: top-level module code
+  if (moduleObject != nullptr) {
+    moduleCodeIndex = moduleObject->classCodeIndex;
+  }
+  const auto &moduleCode = codesRef[moduleCodeIndex];
+
+  // Root frame: acts as caller to receive the return value and provides
+  // module-level global variable access for the coroutine's frames.
+  Frame root;
+  root.type = CodeModule;
+  root.code = moduleCodeIndex;
+  root.instsBase = moduleCode.insts.data();
+  root.instsCount = 0;  // Never executed — only provides global context
+  root.numVars = moduleCode.symbols.size();
+  root.numArgs = 0;
+  root.upvalues = nullptr;
+  root.moduleObject = moduleObject;
+  root.returnModuleToCaller = false;
+  root.cacheModule = false;
+  root.vars.assign(moduleCode.symbols.size(), Slot());
+  for (size_t i = 0; i < moduleCode.symbols.size(); ++i) {
+    root.SymbolIndex()[moduleCode.symbols[i]] = static_cast<ssize_t>(i);
+  }
+  // Copy global variable values from the main VM's module frame so the child
+  // coroutine can access already-defined module-level variables.
+  if (!frameStack_.empty()) {
+    const auto &mainModuleVars = frameStack_.front().vars;
+    size_t copySize = std::min(root.vars.size(), mainModuleVars.size());
+    for (size_t i = 0; i < copySize; ++i) {
+      if (mainModuleVars[i].Type() != SlotInvalid && mainModuleVars[i].Type() != SlotEnd) {
+        root.vars[i] = mainModuleVars[i];
+      }
+    }
+  }
+
+  // Function frame with args
+  Frame funcFrame;
+  funcFrame.type = CodeFunction;
+  funcFrame.code = codeIndex;
+  funcFrame.pc = 0;
+  funcFrame.instsBase = callCode.insts.data();
+  funcFrame.instsCount = callCode.insts.size();
+  funcFrame.numVars = callCode.symbols.size();
+  funcFrame.numArgs = callCode.argNames.size();
+  funcFrame.moduleObject = moduleObject;
+  funcFrame.upvalues = upvalues;
+  funcFrame.vars.assign(callCode.symbols.size(), Slot());
+  for (auto &v : funcFrame.vars) {
+    v = Slot();
+  }
+
+  size_t paramsSize = callCode.argNames.size();
+  if (callArgs.size() > paramsSize) {
+    GcUnref(reinterpret_cast<GcHeader *>(hf));
+    throw RuntimeError("error: RunFunctionToCompletion arguments size(" + std::to_string(callArgs.size()) +
+                         ") should not exceed parameters size(" + std::to_string(paramsSize) + ").",
+                       GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+  for (size_t i = 0; i < callArgs.size() && i < paramsSize; ++i) {
+    funcFrame.vars[i] = callArgs[i];
+  }
+
+  hf->state = CORO_READY;
+  hf->stack.push_back(std::move(root));
+  hf->stack.push_back(std::move(funcFrame));
+  hf->stack.resize(32);  // Pre-allocate to avoid reallocation during nested calls
+  hf->stackDepth = 2;
+
+  // Refcount: one for the readyQueue_ slot. RunCoroUntilDone's cleanup
+  // GcUnref's (and frees) hf once it reaches CORO_DONE.
+  GcRef(reinterpret_cast<GcHeader *>(hf));
+  readyQueue_.push_back(hf);
+
+  LOG_OUT << "RunFunctionToCompletion: codeIndex=" << codeIndex << ", name=" << callCode.name;
+  return RunCoroUntilDone(hf);
 }
 
 // Dynamically compile and execute a code string at runtime.
