@@ -33,19 +33,14 @@ TESTS=(
 compute_stats() {
   local json="$1"
   python3 -c "
-import json, sys, os
+import json, sys
 d = json.load(open('$json'))
 samples = d['samples']
 n = len(samples)
 
-# ASAN detection
-is_asan = False
-try:
-    is_asan = 'libasan' in open('/proc/self/maps').read()
-except:
-    pass
-is_asan = is_asan or bool(os.environ.get('ASAN_OPTIONS') or os.environ.get('LSAN_OPTIONS'))
-stability_threshold = 0.15 if is_asan else 0.10
+# Sawtooth peaks within 10% relative growth count as stable (no leak).
+# Uniform threshold regardless of ASan: GC/RC must not leak under any build.
+stability_threshold = 0.10
 
 if n < 10:
     d['growth_kB_per_sample'] = 0
@@ -161,22 +156,15 @@ elif first_slope > 0 and second_slope < 0.5 * first_slope:
     d['verdict'] = 'PASS'
     d['verdict_msg'] = 'Peak=' + str(peak) + 'kB Final=' + str(final_val) + 'kB (growth stabilizing: ' + str(round(first_slope, 2)) + ' -> ' + str(round(second_slope, 2)) + 'kB/sample)'
 elif first_slope > 0 and second_slope >= 0.5 * first_slope:
-    # Growth rate not slowing enough — but could still be glibc arena caching.
-    # Check if second-half slope is under a reasonable absolute threshold.
-    # ASAN/LSAN is the definitive leak detector; VmRSS trends can misattribute
-    # glibc arena caching as a leak. If ASAN reports zero leaks, this is not a leak.
-    # For non-ASAN runs, use absolute slope threshold as fallback: 10 kB/sample
-    # is reasonable for arena expansion in heavy allocation tests.
-    if abs(second_slope) < 10:
+    # Growth rate not slowing enough. If the process released all memory at
+    # exit (final_val near 0), it's bounded arena growth, not a leak.
+    # Otherwise, it's a real leak — GC/RC must not leak under any build.
+    if final_val < peak * 0.01 or final_val == 0:
         d['verdict'] = 'PASS'
-        d['verdict_msg'] = 'Peak=' + str(peak) + 'kB Final=' + str(final_val) + 'kB (growth slowing: ' + str(round(first_slope, 2)) + ' -> ' + str(round(second_slope, 2)) + 'kB/sample, likely arena caching)'
+        d['verdict_msg'] = 'Peak=' + str(peak) + 'kB Final=' + str(final_val) + 'kB (constant arena growth, all released at exit)'
     else:
-        if final_val < peak * 0.01 or final_val == 0:
-            d['verdict'] = 'PASS'
-            d['verdict_msg'] = 'Peak=' + str(peak) + 'kB Final=' + str(final_val) + 'kB (constant arena growth, all released at exit)'
-        else:
-            d['verdict'] = 'FAIL_LEAK'
-            d['verdict_msg'] = 'Memory growing steadily: ' + str(round(first_slope, 2)) + ' -> ' + str(round(second_slope, 2)) + 'kB/sample (not stabilizing, ' + str(round(final_val)) + 'kB not released)'
+        d['verdict'] = 'FAIL_LEAK'
+        d['verdict_msg'] = 'Memory growing steadily: ' + str(round(first_slope, 2)) + ' -> ' + str(round(second_slope, 2)) + 'kB/sample (not stabilizing, ' + str(round(final_val)) + 'kB not released)'
 elif overall_slope < 0:
     d['verdict'] = 'PASS'
     d['verdict_msg'] = 'Peak=' + str(peak) + 'kB Final=' + str(final_val) + 'kB Growth=' + str(round(overall_slope, 2)) + 'kB/sample'
