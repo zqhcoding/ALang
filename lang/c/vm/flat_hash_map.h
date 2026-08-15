@@ -11,7 +11,8 @@
 namespace lang {
 namespace vm {
 
-template <typename K, typename V, typename Hash, typename Equal>
+template <typename K, typename V, typename Hash, typename Equal,
+          template <typename> class Alloc = std::allocator>
 class FlatHashMap {
  public:
   FlatHashMap() = default;  // Lazy: buckets allocated on first Insert.
@@ -180,7 +181,7 @@ class FlatHashMap {
     V value{};
   };
 
-  std::vector<Bucket> buckets_;
+  std::vector<Bucket, Alloc<Bucket>> buckets_;
   size_t mask_{kInitialCapacity - 1};
   size_t load_{0};
 
@@ -197,7 +198,7 @@ class FlatHashMap {
   }
 
   void Rehash(size_t newCap) {
-    std::vector<Bucket> old = std::move(buckets_);
+    std::vector<Bucket, Alloc<Bucket>> old = std::move(buckets_);
     buckets_.resize(newCap);
     mask_ = newCap - 1;
     load_ = 0;
@@ -341,7 +342,8 @@ class StringInternTable {
   uint32_t nextId_{0};
 };
 
-template <typename K, typename Hash, typename Equal>
+template <typename K, typename Hash, typename Equal,
+          template <typename> class Alloc = std::allocator>
 class FlatHashSet {
  public:
   FlatHashSet() = default;  // Lazy: buckets allocated on first insert.
@@ -441,7 +443,7 @@ class FlatHashSet {
     K key{};
   };
 
-  std::vector<Bucket> buckets_;
+  std::vector<Bucket, Alloc<Bucket>> buckets_;
   size_t mask_{kInitialCapacity - 1};
   size_t load_{0};
 
@@ -458,7 +460,7 @@ class FlatHashSet {
   }
 
   void Rehash(size_t newCap) {
-    std::vector<Bucket> old = std::move(buckets_);
+    std::vector<Bucket, Alloc<Bucket>> old = std::move(buckets_);
     buckets_.resize(newCap);
     mask_ = newCap - 1;
     load_ = 0;

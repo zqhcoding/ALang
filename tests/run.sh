@@ -141,15 +141,28 @@ run_test_round() {
 
                     expected_file="${test_file%.al}.expected"
                     input_file="${test_file%.al}.al.input"
+                    env_file="${test_file%.al}.env"
+                    extra_env=""
+                    if [ -f "$env_file" ]; then
+                        # Each non-empty, non-comment line is a KEY=VAL pair passed
+                        # to `env` before the binary. Lets a test pin runtime
+                        # knobs (e.g. ALANG_GC_THRESHOLD=1 for GC-stress cases).
+                        while IFS= read -r line; do
+                            case "$line" in
+                                ''|\#*) continue ;;
+                                *) extra_env="$extra_env $line" ;;
+                            esac
+                        done < "$env_file"
+                    fi
                     if [ -f "$expected_file" ]; then
                         # Expected-output based verification
                         # Use timeout to prevent hanging on I/O-blocked coroutines.
                         # Temporarily disable set -e to safely capture exit code.
                         set +e
                         if [ -f "$input_file" ]; then
-                            timeout_run 30 env $native_env $ALANG_BIN $all_opts "$test_file" < "$input_file" > /tmp/al_test_out.$$ 2>&1
+                            timeout_run 30 env $native_env$extra_env $ALANG_BIN $all_opts "$test_file" < "$input_file" > /tmp/al_test_out.$$ 2>&1
                         else
-                            timeout_run 30 env $native_env $ALANG_BIN $all_opts "$test_file" > /tmp/al_test_out.$$ 2>&1
+                            timeout_run 30 env $native_env$extra_env $ALANG_BIN $all_opts "$test_file" > /tmp/al_test_out.$$ 2>&1
                         fi
                         exit_code=$?
                         set -e
@@ -204,7 +217,7 @@ run_test_round() {
                         # Standard pass/fail test
                         # timeout prevents hanging on I/O-blocked coroutines
                         # No stdin redirect: test behavior matches standalone execution
-                        if timeout_run 30 env $native_env $ALANG_BIN $all_opts "$test_file" > /dev/null 2>&1; then
+                        if timeout_run 30 env $native_env$extra_env $ALANG_BIN $all_opts "$test_file" > /dev/null 2>&1; then
                             echo "✓ PASS"
                             passed_tests=$((passed_tests + 1))
                         else

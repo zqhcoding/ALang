@@ -21,6 +21,7 @@ TESTS=(
   "rc_release:mem_rc_release.al:"
   "rc_loop:mem_rc_loop.al:"
   "rc_string:mem_rc_string.al:"
+  "dict_str_leak:mem_dict_str_leak.al:"
   "rc_nested:mem_rc_nested.al:"
   "gc_cycle_basic:mem_gc_cycle_basic.al:ALANG_GC_THRESHOLD=5000"
   "gc_cycle_self:mem_gc_cycle_self.al:ALANG_GC_THRESHOLD=5000"

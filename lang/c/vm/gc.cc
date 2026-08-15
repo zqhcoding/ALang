@@ -17,6 +17,8 @@
 #include "vm/vm.h"
 #include "vm/gc.h"
 
+#include <cstdio>
+
 namespace lang {
 namespace vm {
 
@@ -81,7 +83,33 @@ void GcCollector::FreeObject(GcHeader *obj) {
 void GcCollector::Collect() {
   SweepPhase();
   AdjustThreshold();
+#ifdef ALANG_GC_DEBUG
+  DumpDiagnostics();
+#endif
 }
+
+#ifdef ALANG_GC_DEBUG
+void GcCollector::DumpDiagnostics() const {
+  size_t live = 0;
+  size_t tObj = 0, tArr = 0, tDict = 0, tSet = 0, tStr = 0, tFrame = 0, tEx = 0, tOther = 0;
+  for (GcHeader *c = sentinel_.next; c != &sentinel_; c = c->next) {
+    ++live;
+    switch (c->type) {
+      case GcType_Object: ++tObj; break;
+      case GcType_Array: ++tArr; break;
+      case GcType_Dict: ++tDict; break;
+      case GcType_Set: ++tSet; break;
+      case GcType_String: ++tStr; break;
+      case GcType_HeapFrame: ++tFrame; break;
+      case GcType_ExceptionInfo: ++tEx; break;
+      default: ++tOther; break;
+    }
+  }
+  fprintf(stderr, "[GC-Diag] live=%zu (obj=%zu arr=%zu dict=%zu set=%zu str=%zu frame=%zu ex=%zu other=%zu) slabPages=%zu mallocAllocBytes=%zu mallocFreeBytes=%zu (allocs=%zu frees=%zu)\n",
+          live, tObj, tArr, tDict, tSet, tStr, tFrame, tEx, tOther, slab_.PageCount(), slab_.MallocAllocBytes(),
+          slab_.MallocFreeBytes(), slab_.MallocAllocs(), slab_.MallocFrees());
+}
+#endif  // ALANG_GC_DEBUG
 
 void GcCollector::ReleaseAll() {
   // Free every object on the heap unconditionally. Called by ~VM() after all
@@ -149,6 +177,31 @@ void GcCollector::SweepPhase() {
       }
     } else {
       cur->marked = false;
+    }
+    cur = next;
+  }
+  // Second pass: decrement the refcount of every GcString child held by a
+  // swept container. RC-free (GcUnref -> UnrefChildSlots) already decrements
+  // string children; the sweep path must mirror that so a string referenced
+  // only by a swept container (e.g. a dict literal whose Object wrapper was
+  // RC-freed but whose internal Dict container was swept) reaches refcount 0
+  // and becomes collectable instead of leaking forever behind the
+  // "GcType_String && refcount > 0" keep-alive rule above.
+  for (auto *obj : toFree) {
+    DecRefChildStrings(obj);
+  }
+  // Third pass: collect strings whose refcount dropped to 0 above.
+  // GcStrings hold no GC-managed children, so a single extra pass suffices
+  // (no cascading re-collection is required).
+  cur = sentinel_.next;
+  while (cur != &sentinel_) {
+    GcHeader *next = cur->next;
+    if (cur->type == GcType_String && !IsInterned(cur) && cur->refcount == 0) {
+      cur->prev->next = cur->next;
+      cur->next->prev = cur->prev;
+      cur->prev = cur;
+      cur->next = cur;
+      toFree.push_back(cur);
     }
     cur = next;
   }
@@ -417,6 +470,71 @@ void GcCollector::UnrefChildSlots(GcHeader *obj) {
       break;
     }
     case GcType_ExceptionInfo: {
+      break;
+    }
+    default: {
+      break;
+    }
+  }
+}
+
+void GcCollector::DecRefChildStrings(GcHeader *obj) {
+  auto decRef = [](const Slot &s) {
+    GcHeader *h = const_cast<Slot &>(s).GcPtr();
+    if (h != nullptr && !IsInterned(h) && h->type == GcType_String && h->refcount > 0) {
+      --h->refcount;
+    }
+  };
+  switch (obj->type) {
+    case GcType_Object: {
+      auto *o = reinterpret_cast<Object *>(obj);
+      o->attrs.ForEach([&](uint32_t, Slot &val) { decRef(val); });
+      for (auto &v : o->flatAttrs) {
+        decRef(v);
+      }
+      // Do NOT recurse into arrayData/dictData/setData: those containers are
+      // tracked as their own GC objects and are swept (and string-decremented)
+      // independently in the same cycle when unreachable.
+      break;
+    }
+    case GcType_Array: {
+      for (auto &e : reinterpret_cast<Array *>(obj)->elements) {
+        decRef(e);
+      }
+      break;
+    }
+    case GcType_Dict: {
+      reinterpret_cast<Dict *>(obj)->entries.ForEach(
+        [&](const Slot &key, Slot &value) { decRef(key); decRef(value); });
+      break;
+    }
+    case GcType_Set: {
+      for (const Slot &m : reinterpret_cast<Set *>(obj)->members) {
+        decRef(m);
+      }
+      break;
+    }
+    case GcType_HeapFrame: {
+      auto *hf = reinterpret_cast<HeapFrame *>(obj);
+      for (auto &f : hf->stack) {
+        for (auto &s : f.slots) {
+          decRef(s);
+        }
+        for (auto &s : f.vars) {
+          decRef(s);
+        }
+        if (f.names) {
+          for (auto &[_, s] : *f.names) {
+            decRef(s);
+          }
+        }
+        if (f.savedVars != nullptr) {
+          for (auto &sv : *f.savedVars) {
+            decRef(sv);
+          }
+        }
+      }
+      decRef(hf->result);
       break;
     }
     default: {

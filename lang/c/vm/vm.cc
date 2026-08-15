@@ -2632,7 +2632,7 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const Slot
                          GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
     }
 
-    FlatHashMap<Slot, Slot, SlotHash, SlotEqual>::Iterator iter = entries.begin();
+    FlatHashMap<Slot, Slot, SlotHash, SlotEqual, SlabAlloc>::Iterator iter = entries.begin();
     if (skipFirst) {
       ++iter;
     }
@@ -3113,7 +3113,7 @@ void VM::InternDeep(Object *obj) {
   }
   // Set members
   if (obj->setData != nullptr) {
-    FlatHashSet<Slot, SlotHash, SlotEqual> oldSet;
+    FlatHashSet<Slot, SlotHash, SlotEqual, SlabAlloc> oldSet;
     oldSet = obj->setData->members;
     obj->setData->members.Clear();
     for (const Slot &member : oldSet) {
@@ -4325,6 +4325,27 @@ void VM::VMBlockingPump(void *ctx) {
 void VM::GcMarkRoots() {
   auto &gc = GcCollector::instance();
 
+  // Clear all marks before tracing. GcNew sets marked=true on every freshly
+  // allocated object (a stale guard); without this clear, those objects appear
+  // "already marked" to TraceObject (which early-returns on marked objects),
+  // so SweepPhase treats them as alive even when unreachable. The net effect
+  // was that nothing allocated since the last sweep was freed on the *next*
+  // sweep — cycles accumulated across the whole program when only one GC fired
+  // (e.g. gc_cycle_basic). With this clear, mark-sweep behaves correctly:
+  // only roots reachable from the stack/frames/modules end up marked, and
+  // unreachable new objects are freed. C++-local GC temporaries are protected
+  // by GcGuard (GC is deferred while a guard is active) or, for the
+  // list/set/dict intrinsics, by temporary root registration (traced below);
+  // any temporary not covered by either is a latent UAF bug that marked=true
+  // was masking.
+  gc.ClearAllMarks();
+
+  // 2. Temporary C++-local roots (objects created by the list/set/dict
+  //    intrinsics before they are pushed onto the operand stack).
+  for (GcHeader *t : gc.TempRoots()) {
+    gc.TraceObject(t);
+  }
+
   // 1. All active frames — trace their vars, slots, names
   for (size_t i = 0; i < frameDepth_; ++i) {
     auto &f = frameStack_[i];
@@ -4997,33 +5018,43 @@ void VM::InstBinaryAdd(ssize_t offset) {
     newObj->classCodeIndex = 0;
     Array *newData = GcNew<Array>();
     newObj->arrayData = newData;
-    if (srcData->intMode) {
-      newData->intElements = srcData->intElements;
-    } else {
-      newData->intMode = false;
-      newData->elements = srcData->elements;
-    }
-    if (rhs.IsObject() && rhs.GetPtr() != nullptr && static_cast<Object *>(rhs.GetPtr())->arrayData != nullptr) {
-      Array *rhsData = static_cast<Object *>(rhs.GetPtr())->arrayData;
-      if (newData->intMode && rhsData->intMode) {
-        newData->intElements.insert(newData->intElements.end(), rhsData->intElements.begin(),
-                                    rhsData->intElements.end());
+
+    // Concatenate into a freshly reserved buffer sized to the exact result so
+    // the growing buffer never reallocates (avoids copy-then-grow churn that
+    // otherwise doubles capacity and throws every freed buffer at the global
+    // allocator, which ASan quarantines).
+    bool rhsIsArray =
+      rhs.IsObject() && rhs.GetPtr() != nullptr && static_cast<Object *>(rhs.GetPtr())->arrayData != nullptr;
+    Array *rhsData = rhsIsArray ? static_cast<Object *>(rhs.GetPtr())->arrayData : nullptr;
+    bool intModeResult =
+      srcData->intMode && (!rhsIsArray ? rhs.IsInt() : rhsData->intMode);
+    if (intModeResult) {
+      size_t total = srcData->intElements.size() + (rhsIsArray ? rhsData->intElements.size() : 1);
+      newData->intElements.reserve(total);
+      newData->intElements.insert(newData->intElements.end(), srcData->intElements.begin(), srcData->intElements.end());
+      if (rhsIsArray) {
+        newData->intElements.insert(newData->intElements.end(), rhsData->intElements.begin(), rhsData->intElements.end());
       } else {
-        if (newData->intMode) {
-          newData->FlushIntElements();
-        }
-        if (rhsData->intMode) {
-          rhsData->FlushIntElements();
-        }
-        newData->elements.insert(newData->elements.end(), rhsData->elements.begin(), rhsData->elements.end());
+        newData->intElements.push_back(rhs.GetInt());
       }
     } else {
-      if (newData->intMode) {
-        if (rhs.IsInt()) {
-          newData->intElements.push_back(rhs.GetInt());
+      newData->intMode = false;
+      size_t total = srcData->Len() + (rhsIsArray ? rhsData->Len() : 1);
+      newData->elements.reserve(total);
+      if (srcData->intMode) {
+        for (int64_t v : srcData->intElements) {
+          newData->elements.emplace_back(Slot::Int(v));
+        }
+      } else {
+        newData->elements.insert(newData->elements.end(), srcData->elements.begin(), srcData->elements.end());
+      }
+      if (rhsIsArray) {
+        if (rhsData->intMode) {
+          for (int64_t v : rhsData->intElements) {
+            newData->elements.emplace_back(Slot::Int(v));
+          }
         } else {
-          newData->FlushIntElements();
-          newData->elements.push_back(rhs);
+          newData->elements.insert(newData->elements.end(), rhsData->elements.begin(), rhsData->elements.end());
         }
       } else {
         newData->elements.push_back(rhs);
@@ -5755,8 +5786,17 @@ void VM::InstCallIntrin(ssize_t offset) {
       break;
     }
     case intrinsic::IntrinsicType_list: {
+      // The listObj below is a C++ local (not yet on the operand stack)
+      // between GcNew<Object> and GcNew<Array>; a mark-clear-then-sweep cycle
+      // (GcMarkRoots clears marks) would free the unrooted listObj during the
+      // Array allocation and reuse its slot — a silent UAF. Instead of a
+      // GcGuard (which defers GC for the whole intrinsic, starving the sweep
+      // of chances to reclaim orphaned containers in list-heavy loops), root
+      // listObj as a temporary root the moment it exists so GC may run freely.
       Object *listObj = GcNew<Object>();
       GcRef(reinterpret_cast<GcHeader *>(listObj));
+      auto &gc = GcCollector::instance();
+      gc.AddTempRoot(reinterpret_cast<GcHeader *>(listObj));
       listObj->className = "list";
       listObj->classCodeIndex = 0;
       Array *arrayData = GcNew<Array>();
@@ -5787,14 +5827,17 @@ void VM::InstCallIntrin(ssize_t offset) {
       }
 
       resultSlot = Slot::MakeObject(listObj);
+      gc.RemoveTempRoot(reinterpret_cast<GcHeader *>(listObj));
       GcUnref(reinterpret_cast<GcHeader *>(listObj));
       LOG_OUT << "Created list object with " << argsSize << " elements";
       break;
     }
     case intrinsic::IntrinsicType_set: {
-      // Create a set object with elements from args
+      // See IntrinsicType_list: root setObj immediately instead of deferring GC.
       Object *setObj = GcNew<Object>();
       GcRef(reinterpret_cast<GcHeader *>(setObj));
+      auto &gc = GcCollector::instance();
+      gc.AddTempRoot(reinterpret_cast<GcHeader *>(setObj));
       setObj->className = "set";
       setObj->classCodeIndex = 0;
       Set *setData = GcNew<Set>();
@@ -5816,14 +5859,17 @@ void VM::InstCallIntrin(ssize_t offset) {
       }
 
       resultSlot = Slot::MakeObject(setObj);
+      gc.RemoveTempRoot(reinterpret_cast<GcHeader *>(setObj));
       GcUnref(reinterpret_cast<GcHeader *>(setObj));
       LOG_OUT << "Created set object with " << setData->members.Size() << " unique elements";
       break;
     }
     case intrinsic::IntrinsicType_dict: {
-      // Create a dict object with key-value pairs from args
+      // See IntrinsicType_list: root dictObj immediately instead of deferring GC.
       Object *dictObj = GcNew<Object>();
       GcRef(reinterpret_cast<GcHeader *>(dictObj));
+      auto &gc = GcCollector::instance();
+      gc.AddTempRoot(reinterpret_cast<GcHeader *>(dictObj));
       dictObj->className = "dict";
       dictObj->classCodeIndex = 0;
       Dict *dictData = GcNew<Dict>();
@@ -5852,6 +5898,7 @@ void VM::InstCallIntrin(ssize_t offset) {
       }
 
       resultSlot = Slot::MakeObject(dictObj);
+      gc.RemoveTempRoot(reinterpret_cast<GcHeader *>(dictObj));
       GcUnref(reinterpret_cast<GcHeader *>(dictObj));
       LOG_OUT << "Created dict object with " << numEntries << " entries";
       break;
@@ -6216,6 +6263,8 @@ void VM::InstCallIntrin(ssize_t offset) {
       }
       Object *listObj = GcNew<Object>();
       GcRef(reinterpret_cast<GcHeader *>(listObj));
+      auto &gc = GcCollector::instance();
+      gc.AddTempRoot(reinterpret_cast<GcHeader *>(listObj));
       listObj->className = "list";
       listObj->classCodeIndex = 0;
       Array *arrayData = GcNew<Array>();
@@ -6232,6 +6281,7 @@ void VM::InstCallIntrin(ssize_t offset) {
         }
       }
       resultSlot = Slot::MakeObject(listObj);
+      gc.RemoveTempRoot(reinterpret_cast<GcHeader *>(listObj));
       GcUnref(reinterpret_cast<GcHeader *>(listObj));
       break;
     }
@@ -8959,6 +9009,8 @@ void VM::InstLoadSlice(ssize_t offset) {
     // Create new list object for slice result
     Object *sliceObj = GcNew<Object>();
     GcRef(reinterpret_cast<GcHeader *>(sliceObj));
+    auto &gc = GcCollector::instance();
+    gc.AddTempRoot(reinterpret_cast<GcHeader *>(sliceObj));
     sliceObj->className = "list";
     sliceObj->classCodeIndex = 0;
     Array *sliceData = GcNew<Array>();
@@ -9000,6 +9052,7 @@ void VM::InstLoadSlice(ssize_t offset) {
     }
 
     Slot result = Slot::MakeObject(sliceObj);
+    gc.RemoveTempRoot(reinterpret_cast<GcHeader *>(sliceObj));
     GcUnref(reinterpret_cast<GcHeader *>(sliceObj));
 
     CurrentStack().PopBack();  // pop step
@@ -10748,6 +10801,8 @@ void VM::InstUnaryTilde(ssize_t offset) {
       Array *srcData = srcObj->arrayData;
       Object *newObj = GcNew<Object>();
       GcRef(reinterpret_cast<GcHeader *>(newObj));
+      auto &gc = GcCollector::instance();
+      gc.AddTempRoot(reinterpret_cast<GcHeader *>(newObj));
       newObj->className = "list";
       newObj->classCodeIndex = 0;
       Array *newData = GcNew<Array>();
@@ -10765,6 +10820,7 @@ void VM::InstUnaryTilde(ssize_t offset) {
         }
       }
       Slot result = Slot::MakeObject(newObj);
+      gc.RemoveTempRoot(reinterpret_cast<GcHeader *>(newObj));
       GcUnref(reinterpret_cast<GcHeader *>(newObj));
       LOG_OUT << "unary tilde: ~" << ToString(val) << " = reversed array[" << newData->Len() << "]";
       CurrentStack().Back() = std::move(result);

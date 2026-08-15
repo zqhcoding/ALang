@@ -103,6 +103,10 @@ class SlabAllocator {
   void *Alloc(size_t size) {
     int idx = BucketIndex(size);
     if (idx < 0) {
+#ifdef ALANG_GC_DEBUG
+      mallocAllocBytes_ += size;
+      ++mallocAllocs_;
+#endif
       auto *p = std::malloc(size);
       if (p == nullptr) {
         throw std::bad_alloc();
@@ -121,6 +125,10 @@ class SlabAllocator {
   void Free(void *ptr, size_t size) {
     int idx = BucketIndex(size);
     if (idx < 0) {
+#ifdef ALANG_GC_DEBUG
+      mallocFreeBytes_ += size;
+      ++mallocFrees_;
+#endif
       std::free(ptr);
       return;
     }
@@ -130,7 +138,28 @@ class SlabAllocator {
     b.freelist = node;
   }
 
+  size_t PageCount() const {
+    size_t total = 0;
+    for (const auto &b : buckets_) {
+      total += b.pageCount;
+    }
+    return total;
+  }
+
+#ifdef ALANG_GC_DEBUG
+  size_t MallocAllocBytes() const { return mallocAllocBytes_; }
+  size_t MallocFreeBytes() const { return mallocFreeBytes_; }
+  size_t MallocAllocs() const { return mallocAllocs_; }
+  size_t MallocFrees() const { return mallocFrees_; }
+#endif
+
  private:
+#ifdef ALANG_GC_DEBUG
+  size_t mallocAllocBytes_{0};
+  size_t mallocFreeBytes_{0};
+  size_t mallocAllocs_{0};
+  size_t mallocFrees_{0};
+#endif
   struct FreeNode {
     FreeNode *next;
   };
@@ -151,7 +180,12 @@ class SlabAllocator {
 
   static constexpr size_t kSlabPageSize = 64 * 1024;  // 64 KB
 
-  std::array<Bucket, 4> buckets_;
+  // Bucket 3 covers the largest GC header (Object); buckets 4+ cover the
+  // small/medium internal buffers of GC objects (flat hash map bucket arrays,
+  // flatAttrs/elements vectors, including list-concat capacity doubling) so
+  // they are pooled and reused instead of churning the global allocator.
+  // Larger sizes fall back to malloc/free.
+  std::array<Bucket, 12> buckets_;
 
   static int BucketIndex(size_t size) {
     if (size <= 64) {
@@ -165,6 +199,30 @@ class SlabAllocator {
     }
     if (size <= 176) {
       return 3;
+    }
+    if (size <= 256) {
+      return 4;
+    }
+    if (size <= 384) {
+      return 5;
+    }
+    if (size <= 512) {
+      return 6;
+    }
+    if (size <= 768) {
+      return 7;
+    }
+    if (size <= 1024) {
+      return 8;
+    }
+    if (size <= 2048) {
+      return 9;
+    }
+    if (size <= 4096) {
+      return 10;
+    }
+    if (size <= 8192) {
+      return 11;
     }
     return -1;  // fallback to malloc
   }
@@ -195,7 +253,7 @@ class SlabAllocator {
 
   void *CarveNewSlot(Bucket &b) {
     if (b.slotSize == 0) {
-      size_t sizes[] = {64, 96, 128, 176};
+      size_t sizes[] = {64, 96, 128, 176, 256, 384, 512, 768, 1024, 2048, 4096, 8192};
       for (size_t i = 0; i < buckets_.size(); ++i) {
         if (&b == &buckets_[i]) {
           InitBucket(b, sizes[i]);
@@ -259,6 +317,14 @@ class GcCollector {
     }
   }
 
+  // Reset every object's mark bit to false at the start of the mark phase so
+  // objects marked=true by GcNew don't bypass tracing.
+  void ClearAllMarks() {
+    for (GcHeader *c = sentinel_.next; c != &sentinel_; c = c->next) {
+      c->marked = false;
+    }
+  }
+
   // Declared here, defined in gc.cc (needs full type definitions)
   void FreeObject(GcHeader *obj);
   void Collect();
@@ -267,6 +333,7 @@ class GcCollector {
   void TraceObject(GcHeader *obj);
   void UnrefChildSlots(GcHeader *obj);
   void ClearChildSlots(GcHeader *obj);
+  void DecRefChildStrings(GcHeader *obj);
   void CallFinalizer(GcHeader *obj);
 
   // Release every GC object on the heap. Called by ~VM() after all roots
@@ -284,6 +351,23 @@ class GcCollector {
   void EnableGC();  // Defined in gc.cc (needs full VM type)
   int gcDisableCount() const { return gcDisableCount_; }
 
+  // Temporary GC roots: an object created in C++ but not yet reachable from
+  // VM roots (stack/frames/modules) can be registered here so GcMarkRoots
+  // traces it during a sweep that fires while the C++ code is mid-operation.
+  // This replaces a full GcGuard for the list/set/dict intrinsics: the object
+  // is rooted the moment it exists, so GC may run freely (and collect orphaned
+  // containers) instead of being deferred for the whole intrinsic body.
+  void AddTempRoot(GcHeader *h) { tempRoots_.push_back(h); }
+  const std::vector<GcHeader *> &TempRoots() const { return tempRoots_; }
+  void RemoveTempRoot(GcHeader *h) {
+    for (size_t i = tempRoots_.size(); i > 0; --i) {
+      if (tempRoots_[i - 1] == h) {
+        tempRoots_.erase(tempRoots_.begin() + (i - 1));
+        return;
+      }
+    }
+  }
+
   void SetVM(VM *vm) { vm_ = vm; }
   VM *vm() { return vm_; }
   void SetThreshold(int threshold) {
@@ -294,6 +378,11 @@ class GcCollector {
   int allocCount() const { return allocCount_; }
 
   SlabAllocator &slab() { return slab_; }
+  size_t PageCount() const { return slab_.PageCount(); }
+
+#ifdef ALANG_GC_DEBUG
+  void DumpDiagnostics() const;  // defined in gc.cc
+#endif
 
  private:
   ~GcCollector() {
@@ -339,6 +428,7 @@ class GcCollector {
   bool fixedMode_;
   int gcDisableCount_{0};
   bool gcDeferred_{false};
+  std::vector<GcHeader *> tempRoots_;
 };
 
 // ========== GcGuard: RAII re-entrancy guard ==========
@@ -348,13 +438,53 @@ class GcCollector {
 // when the guard goes out of scope.
 class GcGuard {
  public:
-  GcGuard() { gc_.DisableGC(); }
-  ~GcGuard() { gc_.EnableGC(); }
+  GcGuard() {
+    gc_.DisableGC();
+  }
+  ~GcGuard() {
+    gc_.EnableGC();
+  }
   GcGuard(const GcGuard &) = delete;
   GcGuard &operator=(const GcGuard &) = delete;
 
  private:
   GcCollector &gc_ = GcCollector::instance();
+};
+
+// ========== SlabAlloc: allocator routed through the GC slab ==========
+//
+// GC-managed objects (Object/Dict/Set) own internal heap buffers (flat hash
+// map bucket arrays, flatAttrs vectors). Using this allocator for those
+// buffers pools them through the slab so a freed object's buffers are reused
+// by the next object instead of being returned to the global allocator. This
+// bounds memory to the peak live set and avoids churning the global allocator
+// (which, under ASan, keeps every freed buffer in its quarantine, inflating
+// RSS). Sizes beyond the slab's largest bucket fall back to malloc/free.
+template <typename T>
+struct SlabAlloc {
+  using value_type = T;
+
+  SlabAlloc() = default;
+  template <typename U>
+  SlabAlloc(const SlabAlloc<U> &) noexcept {}
+
+  T *allocate(std::size_t n) {
+    void *p = GcCollector::instance().slab().Alloc(n * sizeof(T));
+    return static_cast<T *>(p);
+  }
+
+  void deallocate(T *p, std::size_t n) noexcept {
+    GcCollector::instance().slab().Free(p, n * sizeof(T));
+  }
+
+  template <typename U>
+  bool operator==(const SlabAlloc<U> &) const noexcept {
+    return true;
+  }
+  template <typename U>
+  bool operator!=(const SlabAlloc<U> &) const noexcept {
+    return false;
+  }
 };
 
 // ========== GcUnref (after GcCollector is fully defined) ==========

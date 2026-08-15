@@ -789,8 +789,8 @@ struct SlotEqual {
 
 struct Array {
   GcHeader header;  // GC header (MUST be first field)
-  std::vector<Slot> elements;
-  std::vector<int64_t> intElements;
+  std::vector<Slot, SlabAlloc<Slot>> elements;
+  std::vector<int64_t, SlabAlloc<int64_t>> intElements;
   bool intMode{true};
 
   void FlushIntElements() {
@@ -812,13 +812,13 @@ struct Array {
 // Dict: hash table storage with heterogeneous Slot keys (preserves type)
 struct Dict {
   GcHeader header;  // GC header (MUST be first field)
-  FlatHashMap<Slot, Slot, SlotHash, SlotEqual> entries;
+  FlatHashMap<Slot, Slot, SlotHash, SlotEqual, SlabAlloc> entries;
 };
 
 // Set: hash set with heterogeneous Slot members (preserves type)
 struct Set {
   GcHeader header;  // GC header (MUST be first field)
-  FlatHashSet<Slot, SlotHash, SlotEqual> members;
+  FlatHashSet<Slot, SlotHash, SlotEqual, SlabAlloc> members;
 };
 
 // Object instance: stores attributes and reference to class definition
@@ -830,13 +830,13 @@ struct WaitGroupData {
 struct Object {
   GcHeader header;                   // GC header (MUST be first field)
   std::string className;             // Class name
-  Uint32FlatMap<Slot> attrs;         // Object attributes (interned name IDs, fast flat hash map)
+  FlatHashMap<uint32_t, Slot, Uint32Hash, Uint32Equal, SlabAlloc> attrs;  // Object attributes (interned name IDs, fast flat hash map)
   size_t classCodeIndex;             // Index to class definition in codes_
   Array *arrayData{nullptr};         // Optional array data for list objects
   Dict *dictData{nullptr};           // Optional dict data for dict objects
   Set *setData{nullptr};             // Optional set data for set objects
   WaitGroupData *waitData{nullptr};  // Optional waitGroup data
-  std::vector<Slot> flatAttrs;
+  std::vector<Slot, SlabAlloc<Slot>> flatAttrs;
 };
 
 using Argument = Slot;  // Argument is also a Slot.

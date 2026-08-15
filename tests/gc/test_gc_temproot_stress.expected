@@ -1,0 +1,20 @@
+//EXIT_CODE=0
+# Expected output: every subtest prints OK, then "done".
+# The .expected matcher checks each pattern appears in stdout (grep -F).
+OK: list_lit_int_0
+OK: list_lit_mix_0
+OK: set_lit_0
+OK: dict_lit_str_0
+OK: dict_lit_nest_0
+OK: range_0
+OK: range_step_0
+OK: range_neg_0
+OK: range_empty_0
+OK: slice_pos_0
+OK: slice_neg_0
+OK: slice_full_0
+OK: slice_empty_0
+OK: tilde_int_0
+OK: tilde_mix_0
+OK: tilde_one_0
+done
