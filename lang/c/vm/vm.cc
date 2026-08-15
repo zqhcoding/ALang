@@ -4465,8 +4465,17 @@ void VM::GcMarkRoots() {
     gc.TraceObject(t);
   }
 
-  // 1. All active frames — trace their vars, slots, names
-  for (size_t i = 0; i < frameDepth_; ++i) {
+  // 1. All frames in frameStack_, not just [0, frameDepth_). Frames at
+  //    [frameDepth_, size()) are stale: PopFrame and exception unwind leave
+  //    them in place without clearing their vars/slots. SweepPhase frees
+  //    unmarked non-string objects regardless of refcount, so a stale frame
+  //    holding the only reference to an object would let the sweep free it
+  //    before PushFrame's reset GcUnrefs the slot — a use-after-free. Tracing
+  //    all frames (like the HeapFrame trace in gc.cc already does for hf->stack)
+  //    keeps stale-frame references marked and safe. Stale slots are released
+  //    when the frame is reused (PushFrame clears vars/slots). Never-used
+  //    default-constructed frames (empty vars/slots, null pointers) are safe.
+  for (size_t i = 0; i < frameStack_.size(); ++i) {
     auto &f = frameStack_[i];
     for (auto &v : f.vars) {
       gc.TraceSlot(v);
@@ -4490,8 +4499,10 @@ void VM::GcMarkRoots() {
   }
 
   // 1b. Saved main stack during coroutine execution (GC safety)
+  //     Same stale-frame rationale as section 1: trace all frames, not just
+  //     [0, coroSavedDepth_).
   if (coroSavedStack_ != nullptr) {
-    for (size_t i = 0; i < coroSavedDepth_; ++i) {
+    for (size_t i = 0; i < coroSavedStack_->size(); ++i) {
       auto &f = (*coroSavedStack_)[i];
       for (auto &v : f.vars) {
         gc.TraceSlot(v);
@@ -11248,7 +11259,6 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
 
   // Store saved stack in VM member so GC can trace it during coroutine execution
   coroSavedStack_ = &savedStack;
-  coroSavedDepth_ = savedDepth;
 
   // Clear inline caches — they use absolute frameStack_ indices that are invalid after swap
   inlineCache_.Clear();

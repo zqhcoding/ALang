@@ -1828,7 +1828,6 @@ class VM {
   // Coroutine GC safety — points to saved main stack during RunCoroSlice execution
   // so GcMarkRoots can trace it. nullptr when no coroutine is running.
   std::vector<Frame> *coroSavedStack_{nullptr};
-  size_t coroSavedDepth_{0};
 
   // Native module cache — maps module name to dlopen handle + namespace Object
   struct NativeModuleEntry {
