@@ -6,7 +6,7 @@ set -e
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/../../.." && pwd)"
-ALANG_BIN="${ALANG_BIN:-$PROJECT_ROOT/build/lang/al}"
+ALANG_BIN="${ALANG_BIN:-$PROJECT_ROOT/output/bin/al}"
 MONITOR="$SCRIPT_DIR/mem_monitor.py"
 SRC_DIR="$SCRIPT_DIR/src"
 RESULTS_DIR="$SCRIPT_DIR/results"
@@ -28,6 +28,15 @@ TESTS=(
   "gc_cycle_mixed:mem_gc_cycle_mixed.al:ALANG_GC_THRESHOLD=5000"
   "stress_heavy:mem_stress_heavy.al:ALANG_GC_THRESHOLD=5000"
   "edge:mem_edge.al:"
+  "coro_lifecycle:mem_coro_lifecycle.al:ALANG_GC_THRESHOLD=5000"
+  "coro_abandon:mem_coro_abandon.al:ALANG_GC_THRESHOLD=5000"
+  "exception_churn:mem_exception_churn.al:ALANG_GC_THRESHOLD=5000"
+  "closure_capture:mem_closure_capture.al:ALANG_GC_THRESHOLD=5000"
+  "gc_cycle_container:mem_gc_cycle_container.al:ALANG_GC_THRESHOLD=5000"
+  "gc_cycle_key_member:mem_gc_cycle_key_member.al:ALANG_GC_THRESHOLD=5000"
+  "rc_large_string:mem_rc_large_string.al:ALANG_GC_THRESHOLD=5000"
+  "rc_grow_drop:mem_rc_grow_drop.al:ALANG_GC_THRESHOLD=5000"
+  "fs_finalize:mem_fs_finalize.al:ALANG_GC_THRESHOLD=5000"
 )
 
 compute_stats() {
