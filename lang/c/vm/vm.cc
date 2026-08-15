@@ -3112,6 +3112,10 @@ Slot VM::RunFunctionToCompletion(size_t codeIndex, Object *moduleObject, Upvalue
   }
 
   HeapFrame *hf = GcNew<HeapFrame>();
+  // Held-during-run reference: RunCoroUntilDone's nested loop GcUnref's DONE
+  // coroutines it finds in readyQueue_, which may include hf (removing it from
+  // the queue) while this RunCoroUntilDone call still needs it. GcUnref below
+  // balances this reference after the result has been captured.
   GcRef(reinterpret_cast<GcHeader *>(hf));
 
   // Find the module-level code for global variable access within the child
@@ -3191,7 +3195,13 @@ Slot VM::RunFunctionToCompletion(size_t codeIndex, Object *moduleObject, Upvalue
   readyQueue_.push_back(hf);
 
   LOG_OUT << "RunFunctionToCompletion: codeIndex=" << codeIndex << ", name=" << callCode.name;
-  return RunCoroUntilDone(hf);
+  Slot rfcResult = RunCoroUntilDone(hf);
+  // Balance the held-during-run GcRef above. RunCoroUntilDone's cleanup (or a
+  // nested loop) has already released the readyQueue_ reference, so this is the
+  // last reference and frees hf. The result Slot was copied out of hf->result,
+  // so it remains valid after the free.
+  GcUnref(reinterpret_cast<GcHeader *>(hf));
+  return rfcResult;
 }
 
 // Dynamically compile and execute a code string at runtime.
@@ -11245,7 +11255,10 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
   if (hf->state == CORO_WAITING) {
     return 0;
   }
-  // Reset yield flag from previous slice (may have been set by CoroBlock)
+  // Reset yield flag from previous slice (may have been set by CoroBlock).
+  // Save the caller's value: this slice may nest further coroutine runs that
+  // set the flag for THEIR slices, and those must not leak into our caller.
+  const bool savedYieldRequested = coroYieldRequested_;
   coroYieldRequested_ = false;
 
   // Track current coroutine for native module CoroBlock support
@@ -12079,6 +12092,10 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
                          coroExceptionColLen_);
     }
   }
+
+  // Restore the caller's yield flag so sibling coroutine slices cannot leak
+  // their yield requests into the enclosing slice's dispatch loop.
+  coroYieldRequested_ = savedYieldRequested;
 
   return instCount;
 }

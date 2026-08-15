@@ -715,7 +715,13 @@ static LangSlot ApiRunFunctionToCompletion(LangModuleApi *api, LangSlot func, La
   // on the caller's stack and cannot handle yields).
   auto *moduleObj = static_cast<Object *>(ref->moduleObj);
   auto *upvalues = static_cast<Upvalue **>(ref->upvalues);
+  // RunFunctionToCompletion runs the function as a fresh child coroutine and
+  // pumps the event loop, which may run OTHER coroutines. Those sibling
+  // coroutines set api->heapFrame when they enter native calls, so it must be
+  // restored for the caller's own native frame before we return.
+  void *savedHeapFrame = api->heapFrame;
   Slot result = vm->RunFunctionToCompletion(ref->codeIndex, moduleObj, upvalues, vmArgs);
+  api->heapFrame = savedHeapFrame;
 
   // Convert result back to LangSlot
   LangSlot langResult = ConvertVmSlotToAlangSlot(vm, result);
