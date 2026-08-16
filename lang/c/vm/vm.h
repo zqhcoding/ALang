@@ -963,6 +963,13 @@ class SlotStack {
  public:
   SlotStack() : buf_(inline_), cap_(kInlineCap) {}
   ~SlotStack() {
+    // Slots beyond size_ may contain stale data left by buffer memory reuse.
+    // The inlined/O3-optimized destructor clears the whole inline array based
+    // on the slot tag without honoring size_, so force them to kTagMisc first
+    // to ensure a stale managed reference is never released a second time.
+    for (size_t i = size_; i < kInlineCap; ++i) {
+      inline_[i].data_ = Slot::kTagMisc;
+    }
     DestroyRange(0, size_);
     if (buf_ != inline_) {
       ::operator delete(buf_);
