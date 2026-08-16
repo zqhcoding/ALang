@@ -127,6 +127,7 @@ struct CallableExt {
       delete this;
     }
   }
+  ~CallableExt();
 };
 
 // Heap-allocated extension for SlotNativeFunc.
@@ -849,30 +850,108 @@ struct Upvalue {
   Slot heapValue;  // Value copy after frame is destroyed (closed)
   bool isClosed;   // true after frame owning the variable is destroyed
   Upvalue *next;   // Linked list for openUpvalues_ management
+  int refcount{0};  // Number of references (openUpvalues_ chain + closures)
+  Upvalue *prevAll{nullptr};  // Intrusive list of all live upvalues (for GC tracing)
+  Upvalue *nextAll{nullptr};  // Intrusive list of all live upvalues (for GC tracing)
+
+  void retain() { ++refcount; }
+  void release() {
+    if (--refcount == 0) {
+      // Mark for removal by the next GC sweep's upvalue-reaping pass. We do
+      // not delete here because release() can be called from inside the GC
+      // sweep itself (ClearChildSlots -> Slot::~Slot -> CallableExt::~ -> release),
+      // and deleting now would invalidate the allUpvalues_ list mid-iteration.
+      // The reaper in GcCollector::Collect removes and frees it.
+      isClosed = true;  // ensure no longer traced via openUpvalues_ chain
+      stackPtr = nullptr;
+    }
+  }
 };
 
 class UpvaluePool {
  public:
   Upvalue *NewUpvalue() {
-    auto uv = std::make_unique<Upvalue>();
-    Upvalue *ptr = uv.get();
-    individualUpvalues_.emplace_back(std::move(uv));
-    return ptr;
+    auto *uv = new Upvalue();
+    // Link into allUpvalues_ head
+    uv->nextAll = allUpvalues_;
+    if (allUpvalues_ != nullptr) {
+      allUpvalues_->prevAll = uv;
+    }
+    allUpvalues_ = uv;
+    return uv;
   }
+
   Upvalue **NewUpvaluePtrArray(size_t count) {
-    auto arr = std::make_unique<Upvalue *[]>(count);
-    Upvalue **ptr = arr.get();
-    upvaluePtrArrays_.emplace_back(std::move(arr));
-    return ptr;
+    // Owned by the caller (CallableExt); deleted in ~CallableExt. Safe because
+    // the call mechanism retains the closure in the callee frame's
+    // retainedCallable field (see InstDoCall), so ~CallableExt cannot run while
+    // frame_->upvalues references the array.
+    return new Upvalue *[count]();
   }
+
+  // Walk the all-upvalues list. Used by GcMarkRoots to trace captured values
+  // held in closed upvalues, and by the reaper to free dead upvalues.
+  template <typename F>
+  void ForEachUpvalue(F fn) const {
+    for (Upvalue *uv = allUpvalues_; uv != nullptr; uv = uv->nextAll) {
+      fn(uv);
+    }
+  }
+
+  // Reap upvalues with refcount == 0. Called from GcCollector::Collect after
+  // SweepPhase so the heapValue Slot's GcUnref happens on a captured object
+  // that was marked alive (traced via this list in GcMarkRoots), not on
+  // already-swept memory.
+  void ReapDeadUpvalues() {
+    Upvalue *uv = allUpvalues_;
+    while (uv != nullptr) {
+      Upvalue *next = uv->nextAll;
+      if (uv->refcount == 0) {
+        // Unlink from allUpvalues_
+        if (uv->prevAll != nullptr) {
+          uv->prevAll->nextAll = uv->nextAll;
+        } else {
+          allUpvalues_ = uv->nextAll;
+        }
+        if (uv->nextAll != nullptr) {
+          uv->nextAll->prevAll = uv->prevAll;
+        }
+        // Delete (heapValue Slot destructor GcUnref's captured GC object)
+        delete uv;
+      }
+      uv = next;
+    }
+  }
+
+  // Release the openUpvalues_ chain's reference on each open upvalue.
+  // Called from EmergencyReleaseAll / ~VM before the pool is destroyed.
+  void ReleaseAllOpen() {
+    // Two passes to avoid use-after-free on closure<->upvalue cycles
+    // (self-recursion, mutual recursion): releasing a heapValue can cascade
+    // (Slot release -> CallableExt::~ -> release on other upvalues), so first
+    // release every heapValue while every upvalue is still alive, then delete
+    // all upvalues in a second pass with empty heapValues. Called from ~VM
+    // after GcCollector::ReleaseAll, so heapValues holding GC objects already
+    // reference freed memory — use ReleaseAndClear (CallableExt/NativeFunc
+    // only) rather than ~Slot to avoid GcUnref on freed objects.
+    for (Upvalue *uv = allUpvalues_; uv != nullptr; uv = uv->nextAll) {
+      Slot::ReleaseAndClear(uv->heapValue);
+    }
+    Upvalue *uv = allUpvalues_;
+    while (uv != nullptr) {
+      Upvalue *next = uv->nextAll;
+      delete uv;
+      uv = next;
+    }
+    allUpvalues_ = nullptr;
+  }
+
   void Clear() {
-    individualUpvalues_.clear();
-    upvaluePtrArrays_.clear();
+    ReleaseAllOpen();
   }
 
  private:
-  std::vector<std::unique_ptr<Upvalue>> individualUpvalues_;
-  std::vector<std::unique_ptr<Upvalue *[]>> upvaluePtrArrays_;
+  Upvalue *allUpvalues_{nullptr};
 };
 
 // ─────────────────────────────────────────────────────────────────────
@@ -1183,6 +1262,12 @@ struct Frame {
   std::unique_ptr<std::unordered_map<std::string, Slot>> names;
   std::unique_ptr<std::unordered_map<std::string, ssize_t>> symbolIndex;
   Upvalue **upvalues{nullptr};  // Upvalue pointer array for closure variables
+  Slot retainedCallable;  // Holds the callable slot alive for the callee frame's
+                           // lifetime — InstDoCall pops the function slot from the
+                           // caller's stack right after CallCode pushes the callee
+                           // frame but before the callee runs; without this anchor,
+                           // a temporary closure (e.g. step1(5)(10)) would be freed
+                           // at that pop, leaving frame_->upvalues dangling.
   Object *moduleObject{nullptr};
   bool returnModuleToCaller{false};
   bool cacheModule{false};
@@ -1975,6 +2060,11 @@ class VM {
   void ReportError(const std::string &msg);
 
   void GcMarkRoots();
+
+  // Reap upvalues with refcount == 0. Called from GcCollector::Collect after
+  // SweepPhase so the heapValue Slot's GcUnref runs on a still-marked (live)
+  // captured object, not on already-swept memory.
+  void ReapDeadUpvalues() { upvaluePool_.ReapDeadUpvalues(); }
 
   // Number of closure upvalues declared by the Code at codeIndex (freeVarNames
   // size). Used to size the upvalue array of a closure when reconstructing a

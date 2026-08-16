@@ -83,6 +83,15 @@ void GcCollector::FreeObject(GcHeader *obj) {
 void GcCollector::Collect() {
   SweepPhase();
   AdjustThreshold();
+  // Reap upvalues whose refcount reached 0 (no closures and no openUpvalues_
+  // chain reference them). This must run AFTER SweepPhase so that captured
+  // GC objects held in the upvalue's heapValue Slot — which were marked
+  // alive via the all-upvalues trace in GcMarkRoots — are not already freed.
+  // The upvalue's heapValue Slot destructor GcUnref's the captured object;
+  // if that reaches 0, FreeObject runs on a still-marked object (safe).
+  if (vm_ != nullptr) {
+    vm_->ReapDeadUpvalues();
+  }
 #ifdef ALANG_GC_DEBUG
   DumpDiagnostics();
 #endif

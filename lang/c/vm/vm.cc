@@ -180,6 +180,7 @@ void VM::EmergencyReleaseAll() {
     f.savedVars.reset();
     f.initializerOverrides.reset();
     f.usedInitializerOverrides.reset();
+    f.retainedCallable = Slot();
   }
   moduleCache_.clear();
   openUpvalues_ = nullptr;
@@ -261,10 +262,10 @@ VM::~VM() {
     f.savedVars.reset();
     f.initializerOverrides.reset();
     f.usedInitializerOverrides.reset();
+    f.retainedCallable = Slot();
   }
   moduleCache_.clear();
   openUpvalues_ = nullptr;  // Upvalue objects are owned by upvaluePool_
-  upvaluePool_.Clear();
   exceptionHandlers_.clear();
   thrownValue_ = Slot();
   coroExceptionValue_ = Slot();
@@ -279,6 +280,11 @@ VM::~VM() {
   // needs vm_ to look up __finalize.
   GcCollector::instance().ReleaseAll();
   GcCollector::instance().SetVM(nullptr);
+  // Release upvalues after all GC objects are freed: closure upvalues are
+  // referenced from both GC-object slots (released above) and upvalue
+  // heapValues. Freeing upvalues first would leave GC-object slots referencing
+  // already-deleted upvalues (use-after-free in ~CallableExt).
+  upvaluePool_.Clear();
   for (auto &[name, entry] : nativeModuleCache_) {
     if (entry.dlopenHandle != nullptr) {
 #ifdef _WIN32
@@ -302,6 +308,24 @@ VM::~VM() {
   if (eventLoop_ != nullptr) {
     lang::FreeEventLoop(eventLoop_);
     eventLoop_ = nullptr;
+  }
+}
+
+// Release the closure's reference on each upvalue and free the upvalue array.
+// The upvalue's release() decrements its refcount; the GC's upvalue-reaping
+// pass (GcCollector::Collect, after SweepPhase) frees upvalues whose refcount
+// reaches 0. The array deletion is safe because the call mechanism retains
+// the closure in the callee frame's `retainedCallable` field (see InstDoCall),
+// preventing ~CallableExt from running while frame_->upvalues is in use.
+CallableExt::~CallableExt() {
+  if (upvalues != nullptr) {
+    for (int i = 0; i < upvalueCount; ++i) {
+      if (upvalues[i] != nullptr) {
+        upvalues[i]->release();
+      }
+    }
+    delete[] upvalues;
+    upvalues = nullptr;
   }
 }
 
@@ -3189,21 +3213,30 @@ Slot VM::RunFunctionToCompletion(size_t codeIndex, Object *moduleObject, Upvalue
   hf->stack.resize(32);  // Pre-allocate to avoid reallocation during nested calls
   hf->stackDepth = 2;
 
-  // Refcount: one construction anchor (first GcRef above) + one for the
-  // readyQueue_ slot. RunCoroUntilDone's cleanup GcUnref's (and frees) hf once
-  // it reaches CORO_DONE. Release the construction anchor right after pushing
-  // to readyQueue_ so the HeapFrame is freed after RunCoroUntilDone returns —
-  // otherwise the anchor leaves a permanent refcount-1 leak.
+  // Refcount balance:
+  //   - GcRef at line 3119  : held-during-run anchor (covers hf across the
+  //                          nested RunCoroUntilDone loop, which GcUnref's DONE
+  //                          coroutines it pops from readyQueue_ — including
+  //                          potentially hf itself if a sibling frees it).
+  //   - GcRef below         : readyQueue_ ownership slot.
+  //   - RunCoroUntilDone cleanup : GcUnref's hf once it reaches CORO_DONE
+  //                          (releases the readyQueue_ ref → refcount 1).
+  //   - GcUnref after the call : releases the held-during-run anchor
+  //                          (→ refcount 0, frees hf). The result Slot was
+  //                          copied out of hf->result before the free.
+  // Unlike InstCo, there is no Slot::Coro user handle to keep hf alive
+  // after this function returns, so the held-during-run anchor MUST stay
+  // pinned until RunCoroUntilDone returns — releasing it early (as a prior
+  // commit did) makes the cleanup GcUnref free hf, then the trailing
+  // GcUnref writes through freed slab memory and corrupts the freelist.
   GcRef(reinterpret_cast<GcHeader *>(hf));
   readyQueue_.push_back(hf);
-  GcUnref(reinterpret_cast<GcHeader *>(hf));
 
   LOG_OUT << "RunFunctionToCompletion: codeIndex=" << codeIndex << ", name=" << callCode.name;
   Slot rfcResult = RunCoroUntilDone(hf);
-  // Balance the held-during-run GcRef above. RunCoroUntilDone's cleanup (or a
-  // nested loop) has already released the readyQueue_ reference, so this is the
-  // last reference and frees hf. The result Slot was copied out of hf->result,
-  // so it remains valid after the free.
+  // Release the held-during-run anchor. RunCoroUntilDone's cleanup has already
+  // released the readyQueue_ reference (hf is no longer in readyQueue_), so
+  // this is the last reference and frees hf.
   GcUnref(reinterpret_cast<GcHeader *>(hf));
   return rfcResult;
 }
@@ -3707,6 +3740,9 @@ Upvalue *VM::FindOrCreateOpenUpvalue(Slot *stackPtr) {
   uv->isClosed = false;
   uv->next = nullptr;
   InsertOpenUpvalue(uv);
+  // Chain retains one reference; the caller (InstDefineFunction) retains
+  // another when storing the upvalue into a closure's upvalues array.
+  uv->retain();
   return uv;
 }
 
@@ -3741,6 +3777,10 @@ void VM::CloseUpvaluesForFrame(Frame *frame) {
       } else {
         prev->next = next;
       }
+      // Release the openUpvalues_ chain's reference. If no closures reference
+      // this upvalue, refcount reaches 0 and the reaper frees it on the next
+      // Collect. (Do not delete here — the GC sweep may be iterating.)
+      uv->release();
     } else {
       prev = uv;
     }
@@ -3841,6 +3881,7 @@ inline __attribute__((always_inline)) Frame *VM::PushFrame(size_t codeIndex) {
   frame.symbolIndex.reset();
   frame.returnStack.reset();
   frame.savedVars.reset();
+  frame.retainedCallable = Slot();  // Release any closure held from a previous call
   return &frame;
 }
 
@@ -4556,13 +4597,19 @@ void VM::GcMarkRoots() {
   }
 
   // 3. Upvalue heap values
-  Upvalue *uv = openUpvalues_;
-  while (uv != nullptr) {
+  // Open upvalues (in the openUpvalues_ chain) point to live frame vars which
+  // are already traced via the frame walk above. Closed upvalues are NOT in
+  // the chain (CloseUpvaluesForFrame unlinks them) but still hold a captured
+  // GC reference in heapValue. Walk the all-upvalues list to trace captured
+  // values held by closed upvalues; without this, a closed upvalue whose
+  // closure was freed would let the GC sweep free its captured object while
+  // the upvalue's heapValue Slot still references it, leaving a dangling
+  // pointer that corrupts the slab freelist when the upvalue is later reaped.
+  upvaluePool_.ForEachUpvalue([&gc](Upvalue *uv) {
     if (uv->isClosed) {
       gc.TraceSlot(uv->heapValue);
     }
-    uv = uv->next;
-  }
+  });
 
   // 4. Thrown/coroutine exception values
   gc.TraceSlot(thrownValue_);
@@ -5458,6 +5505,11 @@ void VM::InstDoCall(ssize_t offset) {
   }
 
   if (CallCode(codeIndex, argsSize, moduleObject, upvalues)) {
+    // Move the function slot into the callee's frame to keep the closure (and
+    // its upvalues array) alive for the duration of the call. Without this,
+    // popping the function slot here could free a temporary closure (e.g.
+    // step1(5)(10)) before the callee runs, leaving frame_->upvalues dangling.
+    frame_->retainedCallable = std::move(stack.Back());
     stack.PopBack();
   }
 }
@@ -7033,6 +7085,9 @@ void VM::InstDefineFunc(ssize_t offset) {
         if (idx < LocalVars().size()) {
           Upvalue *uv = FindOrCreateOpenUpvalue(&LocalVars()[idx]);
           upvaluePtrs[i] = uv;
+          // Closure retains its own reference on the (possibly shared) upvalue.
+          // Balanced by ~CallableExt's release() when the closure is freed.
+          uv->retain();
           resolved = true;
         }
       }
@@ -7043,6 +7098,8 @@ void VM::InstDefineFunc(ssize_t offset) {
         for (size_t j = 0; j < frameFreeVars.size(); ++j) {
           if (frameFreeVars[j] == freeVarName) {
             upvaluePtrs[i] = frame_->upvalues[j];
+            // Shared with parent closure — retain for this closure too.
+            frame_->upvalues[j]->retain();
             resolved = true;
             break;
           }
@@ -7055,11 +7112,20 @@ void VM::InstDefineFunc(ssize_t offset) {
         if (foundSlot != nullptr) {
           Upvalue *uv = FindOrCreateOpenUpvalue(foundSlot);
           upvaluePtrs[i] = uv;
+          uv->retain();
           resolved = true;
         }
       }
 
       if (!resolved) {
+        // Free the partially-filled array and release upvalues already
+        // retained to avoid a leak on the error path.
+        for (size_t k = 0; k < i; ++k) {
+          if (upvaluePtrs[k] != nullptr) {
+            upvaluePtrs[k]->release();
+          }
+        }
+        delete[] upvaluePtrs;
         throw RuntimeError("error: free variable '" + freeVarName + "' not found", GetCurrentFileName(),
                            GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
       }

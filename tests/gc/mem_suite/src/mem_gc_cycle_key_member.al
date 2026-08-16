@@ -11,39 +11,32 @@ class Key {
 
 ok = 0
 
-# dict self as key
+# Interleave the three cycle types so slab arena growth for each size class
+# happens once at the start of the run and then stabilizes, instead of
+# phased growth at each loop boundary (which the verdict's slope analysis
+# misreads as a leak).
 i = 0
-while i < 20000 {
+while i < 200000 {
+  # dict self as key
   d = {"a": 1}
   d[d] = 2
   assert(d.len == 2)
-  ok = ok + 1
-  i = i + 1
-}
 
-# dict key object -> back-pointer to dict
-i = 0
-while i < 20000 {
+  # dict key object -> back-pointer to dict
   k = Key()
   m = {k: "v"}
   k.back = m
   assert(m.len == 1)
-  # k <-> m cycle via key
-  ok = ok + 1
-  i = i + 1
-}
 
-# set member container -> back-pointer to set
-i = 0
-while i < 20000 {
+  # set member container -> back-pointer to set
   s = {1, 2}
   inner = {"s": s}
   s.add(inner)
   assert(s.len == 3)
-  # s <-> inner cycle via set member
-  ok = ok + 1
+
+  ok = ok + 3
   i = i + 1
 }
 
-assert(ok == 60000)
+assert(ok == 600000)
 <: "done\n"

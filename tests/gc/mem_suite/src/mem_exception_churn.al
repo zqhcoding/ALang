@@ -28,7 +28,7 @@ function ThrowingFn(n) {
 
 caught = 0
 i = 0
-while i < 3000 {
+while i < 30000 {
   try {
     ThrowingFn(i)
     assert(false)
@@ -44,7 +44,7 @@ while i < 3000 {
   }
   i = i + 1
 }
-assert(caught == 3000)
+assert(caught == 30000)
 
 # Exceptions propagating through nested calls
 function Deep1(n) {
@@ -57,7 +57,7 @@ function Deep1(n) {
 
 nested = 0
 i = 0
-while i < 1000 {
+while i < 10000 {
   try {
     Deep1(i)
     assert(false)
@@ -67,6 +67,6 @@ while i < 1000 {
   }
   i = i + 1
 }
-assert(nested == 1000)
+assert(nested == 10000)
 
 <: "done\n"
