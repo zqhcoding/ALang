@@ -54,6 +54,44 @@ $categories = @(
     "module_dedup", "go_like"
 )
 
+function Get-VsGeneratorArgs {
+    param([string]$vsPath)
+    $vsInstance = $vsPath
+    $devenv = Join-Path $vsPath "Common7\IDE\devenv.exe"
+    if (Test-Path $devenv) {
+        $vsVersion = (Get-Item $devenv).VersionInfo.ProductVersion
+        $vsInstance = "$vsPath,version=$vsVersion"
+    }
+    return @("-G", "Visual Studio 17 2022", "-A", "x64", "-DCMAKE_GENERATOR_INSTANCE=$vsInstance")
+}
+
+function Find-VisualStudio {
+    $vsPath = $null
+    $vswhere = "C:\Program Files (x86)\Microsoft Visual Studio\Installer\vswhere.exe"
+    if (Test-Path $vswhere) {
+        $vsPath = & $vswhere -latest -property installationPath 2>$null
+    }
+    if (-not $vsPath) {
+        $candidates = @(
+            "C:\Program Files\Microsoft Visual Studio\2022\Community",
+            "C:\Program Files\Microsoft Visual Studio\2022\Professional",
+            "C:\Program Files\Microsoft Visual Studio\2022\Enterprise",
+            "C:\Program Files\Microsoft Visual Studio\2022\BuildTools",
+            "C:\Program Files (x86)\Microsoft Visual Studio\2022\Community",
+            "C:\Program Files (x86)\Microsoft Visual Studio\2022\Professional",
+            "C:\Program Files (x86)\Microsoft Visual Studio\2022\Enterprise",
+            "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools"
+        )
+        foreach ($c in $candidates) {
+            if (Test-Path (Join-Path $c "VC\Auxiliary\Build\vcvars64.bat")) {
+                $vsPath = $c
+                break
+            }
+        }
+    }
+    return $vsPath
+}
+
 function Invoke-Alang {
     param([string]$Exe, [string[]]$Arguments, [string]$InputText)
 
@@ -125,12 +163,9 @@ function RunTestRound {
             Push-Location $nativeBuildDir
             try {
                 $cmakeGen = @()
-                $vswhere = "C:\Program Files (x86)\Microsoft Visual Studio\Installer\vswhere.exe"
-                if (Test-Path $vswhere) {
-                    $vsPath = & $vswhere -latest -property installationPath 2>$null
-                    if ($vsPath) {
-                        $cmakeGen = @("-G", "Visual Studio 17 2022", "-A", "x64")
-                    }
+                $vsPath = Find-VisualStudio
+                if ($vsPath) {
+                    $cmakeGen = Get-VsGeneratorArgs $vsPath
                 }
                 cmake "$scriptDir\native" @cmakeGen -DCMAKE_BUILD_TYPE=Release 2>&1 | Select-Object -Last 5
                 if ($LASTEXITCODE -eq 0) {
@@ -282,17 +317,14 @@ function RunTestRound {
     $clFound = Get-Command "cl.exe" -ErrorAction SilentlyContinue
 
     if (-not $clFound) {
-        $vswhere = "C:\Program Files (x86)\Microsoft Visual Studio\Installer\vswhere.exe"
-        if (Test-Path $vswhere) {
-            $vsPath = & $vswhere -latest -property installationPath 2>$null
-            if ($vsPath) {
-                $vcvars = Join-Path $vsPath "VC\Auxiliary\Build\vcvars64.bat"
-                if (Test-Path $vcvars) {
-                    $clTest = & cmd /c "call `"$vcvars`" >nul 2>&1 && where cl.exe" 2>$null
-                    if ($clTest) {
-                        $clFound = $true
-                        $script:vcvarsBatch = $vcvars
-                    }
+        $vsPath = Find-VisualStudio
+        if ($vsPath) {
+            $vcvars = Join-Path $vsPath "VC\Auxiliary\Build\vcvars64.bat"
+            if (Test-Path $vcvars) {
+                $clTest = & cmd /c "call `"$vcvars`" >nul 2>&1 && where cl.exe" 2>$null
+                if ($clTest) {
+                    $clFound = $true
+                    $script:vcvarsBatch = $vcvars
                 }
             }
         }

@@ -22,6 +22,16 @@ Makefile
 *.so
 *.so.*
 *.dylib
+*.dll
+
+# MSVC build artifacts
+*.obj
+*.exp
+*.pdb
+*.ilk
+
+# Crash dumps
+*.dmp
 
 # Static libraries
 *.la

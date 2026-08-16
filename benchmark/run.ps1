@@ -43,16 +43,40 @@ if (-not $AL_ONLY -and -not $C_ONLY) {
     $RUN_ALL = $false
 }
 
+function Find-VisualStudio {
+    $vsPath = $null
+    $vswhere = "C:\Program Files (x86)\Microsoft Visual Studio\Installer\vswhere.exe"
+    if (Test-Path $vswhere) {
+        $vsPath = & $vswhere -latest -property installationPath 2>$null
+    }
+    if (-not $vsPath) {
+        $candidates = @(
+            "C:\Program Files\Microsoft Visual Studio\2022\Community",
+            "C:\Program Files\Microsoft Visual Studio\2022\Professional",
+            "C:\Program Files\Microsoft Visual Studio\2022\Enterprise",
+            "C:\Program Files\Microsoft Visual Studio\2022\BuildTools",
+            "C:\Program Files (x86)\Microsoft Visual Studio\2022\Community",
+            "C:\Program Files (x86)\Microsoft Visual Studio\2022\Professional",
+            "C:\Program Files (x86)\Microsoft Visual Studio\2022\Enterprise",
+            "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools"
+        )
+        foreach ($c in $candidates) {
+            if (Test-Path (Join-Path $c "VC\Auxiliary\Build\vcvars64.bat")) {
+                $vsPath = $c
+                break
+            }
+        }
+    }
+    return $vsPath
+}
+
 # Find MSVC compiler
 $clCmd = $null
-$vswhere = "C:\Program Files (x86)\Microsoft Visual Studio\Installer\vswhere.exe"
-if (Test-Path $vswhere) {
-    $vsPath = & $vswhere -latest -property installationPath 2>$null
-    if ($vsPath) {
-        $vcvars = Join-Path $vsPath "VC\Auxiliary\Build\vcvars64.bat"
-        if (Test-Path $vcvars) {
-            $clCmd = "call `"$vcvars`" >nul 2>&1 && cl.exe /nologo /std:c++17 /O2"
-        }
+$vsPath = Find-VisualStudio
+if ($vsPath) {
+    $vcvars = Join-Path $vsPath "VC\Auxiliary\Build\vcvars64.bat"
+    if (Test-Path $vcvars) {
+        $clCmd = "call `"$vcvars`" >nul 2>&1 && cl.exe /nologo /std:c++17 /O2"
     }
 }
 $C_AVAILABLE = ($clCmd -ne $null)

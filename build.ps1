@@ -24,6 +24,44 @@ function usage {
     Write-Host "    -h Print usage"
 }
 
+function Get-VsGeneratorArgs {
+    param([string]$vsPath)
+    $vsInstance = $vsPath
+    $devenv = Join-Path $vsPath "Common7\IDE\devenv.exe"
+    if (Test-Path $devenv) {
+        $vsVersion = (Get-Item $devenv).VersionInfo.ProductVersion
+        $vsInstance = "$vsPath,version=$vsVersion"
+    }
+    return @("-G", "Visual Studio 17 2022", "-A", "x64", "-DCMAKE_GENERATOR_INSTANCE=$vsInstance")
+}
+
+function Find-VisualStudio {
+    $vsPath = $null
+    $vswhere = "C:\Program Files (x86)\Microsoft Visual Studio\Installer\vswhere.exe"
+    if (Test-Path $vswhere) {
+        $vsPath = & $vswhere -latest -property installationPath 2>$null
+    }
+    if (-not $vsPath) {
+        $candidates = @(
+            "C:\Program Files\Microsoft Visual Studio\2022\Community",
+            "C:\Program Files\Microsoft Visual Studio\2022\Professional",
+            "C:\Program Files\Microsoft Visual Studio\2022\Enterprise",
+            "C:\Program Files\Microsoft Visual Studio\2022\BuildTools",
+            "C:\Program Files (x86)\Microsoft Visual Studio\2022\Community",
+            "C:\Program Files (x86)\Microsoft Visual Studio\2022\Professional",
+            "C:\Program Files (x86)\Microsoft Visual Studio\2022\Enterprise",
+            "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools"
+        )
+        foreach ($c in $candidates) {
+            if (Test-Path (Join-Path $c "VC\Auxiliary\Build\vcvars64.bat")) {
+                $vsPath = $c
+                break
+            }
+        }
+    }
+    return $vsPath
+}
+
 if ($h) {
     usage
     exit 0
@@ -92,13 +130,9 @@ try {
         Write-Host "Configuring CMake..."
 
         $cmakeGen = @()
-        $vsPath = $null
-        $vswhere = "C:\Program Files (x86)\Microsoft Visual Studio\Installer\vswhere.exe"
-        if (Test-Path $vswhere) {
-            $vsPath = & $vswhere -latest -property installationPath 2>$null
-        }
+        $vsPath = Find-VisualStudio
         if ($vsPath) {
-            $cmakeGen = @("-G", "Visual Studio 17 2022", "-A", "x64")
+            $cmakeGen = Get-VsGeneratorArgs $vsPath
             Write-Host "Using Visual Studio generator at: $vsPath"
         }
 

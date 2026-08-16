@@ -12,12 +12,35 @@ if (-not (Test-Path (Join-Path $scriptDir "test_native_mod.cc"))) {
     exit 1
 }
 
-# Find Visual Studio installation via vswhere
-$vswhere = "C:\Program Files (x86)\Microsoft Visual Studio\Installer\vswhere.exe"
-$vsPath = $null
-if (Test-Path $vswhere) {
-    $vsPath = & $vswhere -latest -property installationPath 2>$null
+function Find-VisualStudio {
+    $vsPath = $null
+    $vswhere = "C:\Program Files (x86)\Microsoft Visual Studio\Installer\vswhere.exe"
+    if (Test-Path $vswhere) {
+        $vsPath = & $vswhere -latest -property installationPath 2>$null
+    }
+    if (-not $vsPath) {
+        $candidates = @(
+            "C:\Program Files\Microsoft Visual Studio\2022\Community",
+            "C:\Program Files\Microsoft Visual Studio\2022\Professional",
+            "C:\Program Files\Microsoft Visual Studio\2022\Enterprise",
+            "C:\Program Files\Microsoft Visual Studio\2022\BuildTools",
+            "C:\Program Files (x86)\Microsoft Visual Studio\2022\Community",
+            "C:\Program Files (x86)\Microsoft Visual Studio\2022\Professional",
+            "C:\Program Files (x86)\Microsoft Visual Studio\2022\Enterprise",
+            "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools"
+        )
+        foreach ($c in $candidates) {
+            if (Test-Path (Join-Path $c "VC\Auxiliary\Build\vcvars64.bat")) {
+                $vsPath = $c
+                break
+            }
+        }
+    }
+    return $vsPath
 }
+
+# Find Visual Studio installation (vswhere first, fallback to well-known paths)
+$vsPath = Find-VisualStudio
 
 if (-not $vsPath) {
     Write-Host "ERROR: Visual Studio not found"
