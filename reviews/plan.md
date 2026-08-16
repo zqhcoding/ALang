@@ -1,0 +1,128 @@
+# ALang 蓝军安全与兼容性测试 · 分阶段计划书
+
+> 维护说明：本计划书为总纲。每阶段完成后刷新「进度跟踪」表并追加该阶段报告链接。子任务 issue 单见 `./issues/`，汇总见 `./issues/summary.md`。
+
+## 1. 整体目标与范围
+
+**目标**：系统性挖掘 ALang 实现缺陷，重点验证「SPEC 预期行为 ↔ 实际代码实现」一致性，覆盖内存安全、JIT 正确性、GC/RC、前端语义、类型系统、控制流、错误处理、边界 fuzz 全维度。
+
+**真值标准**：以 `A_LANG_SPECIFICATION.md` 为真值。任何与 SPEC 描述不一致即缺陷（即使不崩溃）。SPEC 模糊/未定义处标记 `spec-ambiguous`。
+
+**工作模式**：构造最小可运行 `.al` 测试用例暴露问题 → 输出 issue 单到 `./reviews/issues/issue_N_<状态>_<分类>_<日期>.md`，汇总到 `summary.md`，用例落盘 `./tests/<模块>/test_*.al`。开发者修复后更新 `tofix_issue_N.md`，执行回归并刷新状态。
+
+**覆盖源码范围**：`lang/c/lexer/`、`lang/c/parser/`、`lang/c/compiler/`（含 cache、pass）、`lang/c/vm/`（vm.cc 13334 行、gc.cc/gc.h、event_loop、intrinsic、module_api）、`lang/c/jit/`、`lang/c/native/`、`lang/ir/`、`lang/rt/runtime/`、`lang/api/`、`py/`。
+
+## 2. 阶段划分与执行顺序
+
+优先级：内存 > JIT > GC/RC > 前端 > 类型/语义 > 控制流 > 容器/内置 > 错误处理 > 边界 fuzz。每阶段完成后输出该阶段完整成果，再进入下一阶段。
+
+### 阶段 1：GC/RC 内存安全专项【高优先级】
+- 测试模块：`lang/c/vm/gc.cc`、`gc.h`、`vm.cc`（GcRef/GcUnref 调用点、GcMarkRoots、HandleJitSideExit）
+- SPEC 依据：§22.3 Slot/GC 引用计数、§22.5 GC、§21.7 GC 引用计数规则
+- 测试目标：
+  1. RC 增减正确性：临时对象计数、移动语义、双重释放、漏释放
+  2. mark-sweep：根扫描完整性（栈/帧/模块/闭包 upvalue）、对象存活判定、字符串 keep-alive 规则（`refcount>0` 跳过）、DecRefChildStrings 二/三遍 pass
+  3. ClearChildSlots 跳过子 GcUnref 的已知 trade-off 是否真无双重释放
+  4. 闭包 upvalue 追踪（TraceSlot 中注释的 dangling ref → slab freelist corruption 修复点）
+  5. TempRoots（AddTempRoot/RemoveTempRoot 在 list/set/dict intrinsic 中的覆盖）
+  6. SlabAllocator size class 边界（64/96/128/176/256…8192/超限 malloc）、freelist 重用
+  7. CallFinalizer 时机（FsContext 等 native 资源）
+  8. GC 在异常路径/原生模块 DisableGC 期间触发的延迟
+  9. 循环引用（自引用/二环/三环/容器混合环）
+  10. 自适应阈值 vs ALANG_GC_THRESHOLD 固定模式 vs ALANG_GC_GROWTH
+- 产出物：`tests/gc/test_rc_*.al`、`test_sweep_*.al`、`test_temproot_*.al`、`test_slab_*.al`、`test_finalizer_*.al`、`test_cycle_*.al`；issue 单
+- 完成判定：ASan 下无 leak/double-free/use-after-free；`gc/mem_suite` 已知 FAIL_LEAK 重新评估；≥12 个 RC/GC 边界场景
+
+### 阶段 2：JIT 编译正确性专项【高优先级】
+- 测试模块：`lang/c/jit/trace_recorder.cc`、`trace_compiler.cc`、`trace_compiler_arm64.cc`、`x86_emitter`、`arm64_emitter`、`jit_runtime.cc`、`vm.cc`（InstJump 热点、do_hot_Jump、HandleJitSideExit）
+- SPEC 依据：§22.6 全节
+- 测试目标：热点阈值/回边/untraceable 永久回退、可追踪/abort 指令集、类型特化 guard 失败→side exit→trace 失效→重录、方法内联（≤15 指令白名单、local0=self、回滚）、类初始化缓存、**JIT vs 解释器语义一致性**（`-j` vs `-j=disable`）、寄存器池耗尽回退、JIT+GC（IR_NEW_OBJECT runtime helper）、JIT+协程、平台 mmap/写保护、`--jit-dump`
+- 产出物：`tests/jit/test_equiv_*.al`、`test_guard_*.al`、`test_abort_*.al`、`test_inline_*.al`、`test_sideexit_*.al`、`test_untraceable_*.al`
+- 完成判定：JIT 与解释器输出完全一致；guard 失败后正确继续；≥10 个 side exit/abort 场景
+
+### 阶段 3：词法与语法解析专项
+- 测试模块：`lang/c/lexer/`、`lang/c/parser/`
+- SPEC 依据：§1 注释、§2 字面量、§3 变量、§15 运算符优先级、§16 特殊符号、§17 特殊语法
+- 测试目标：标识符/关键字冲突、转义字符、数字字面量边界（0/负/±2^47/Inf/NaN/进制）、字符串边界（4096 行上限）、注释边界（嵌套块/未闭合）、非法字符（Unicode TODO）、缩进块闭合（phony `}`）、优先级/结合性表全验、嵌套块边界、空块、语法糖、畸形合法语法、深度嵌套 AST（栈溢出）
+- 产出物：`tests/lexer/`、`tests/operators/`、`tests/basic/`
+- 完成判定：优先级表 100% 覆盖；非法输入明确报错不崩溃；≥15 场景
+
+### 阶段 4：类型系统与语义专项
+- 测试模块：`lang/c/compiler/compiler.cc`（InferTypeFromExpr/ValidateTypeAnnotation/CompileTypeDecl）、`vm.cc`（InstDeclareVar/InstReturnVal/type()/.name）
+- SPEC 依据：§3.3、§4.2、§18.2 void、§18.3 type()、§18.4 参数化类型、§18.5 编译时类型推断
+- 测试目标：推断规则、验证错误信息精确、`list[*]`/void 宽容、函数返回类型 runtime 检查、`a:int` 未赋值使用报错、void 全语义、type()/容器区分、参数化多参数/嵌套、snake_case 拒绝
+- 产出物：`tests/type_annot/`、`tests/void/`、扩展 `tests/SPEC/18_other/`
+- 完成判定：类型表 100% 覆盖；≥12 场景
+
+### 阶段 5：作用域、函数、控制流专项
+- 测试模块：`lang/c/parser/parser.cc`、`lang/c/compiler/compiler.cc`、`vm.cc`（Frame/upvalue/InstCall*/Jump）
+- SPEC 依据：§3.4、§5 全节、§6 全节、§13 协程
+- 测试目标：变量遮蔽/块级/全局局部/提前引用/重复定义、闭包捕获（open/closed upvalue）、参数数量/默认参数/递归/高阶/提前 return/多返回值/返回不同类型、break/continue 嵌套多层 patching、分支穿透、空循环、循环边界、短路求值、for-in 隐藏索引/迭代中修改、range 三形式/负步长、extern 作用域、协程（创建/句柄/调度/嵌套/yield/waitGroup/异常传播）
+- 产出物：`tests/control_flow/`、`tests/functions/`、`tests/coroutine/`
+- 完成判定：闭包无泄漏；break/continue 正确；≥15 场景
+
+### 阶段 6：运算符、内置函数、容器专项
+- 测试模块：`vm.cc`（BINARY_OP/UNARY_*、InstLoadSubscript、intrinsic.cc）、`compiler.cc`（CompileBinary/AugAssign）
+- SPEC 依据：§4 全节、§8 数组、§9 字符串、§10 字典、§11 集合、§18.6 内置函数
+- 测试目标：算术混合强制（int/int→float、str+int→error、bool+bool→int、数组拼接新数组）、除零、位运算（`~` 双义 int 取反 vs `~arr` 反转）、比较类型规则、增强赋值、切片（step=0 错误/负索引/越界/未支持验证）、容器方法全集、内置函数、`.len` vs `len()`、0 基下标
+- 产出物：`tests/operators/`、`tests/array/`、`tests/string/`、`tests/dict/`、`tests/set/`
+- 完成判定：类型强制表 100%；`~` 双义验证；≥15 场景
+
+### 阶段 7：错误处理、异常、原生模块、字节码缓存专项
+- 测试模块：`lang/c/native/exception.cc`、`vm.cc`（InstTryEnter/Exit/Throw）、`bytecode_cache.cc`、`module_loader.cc`、`lang/api/lang_module.h`、`module_api.cc`
+- SPEC 依据：§18.1、§20、§21、§26、§27、§12
+- 测试目标：try/catch 全形态、throw 任意值、RuntimeError 可捕获、跨函数传播、finally-with-return（已知未支持）、错误格式/行号/退出码、.alc 缓存（哈希/版本/时间戳/stale）、模块循环导入（已知失败，归类）、原生模块 API（Make*/String 所有权/GcRef/ReleaseObject/CallFunction/yield）、模块私有成员拒绝、路径搜索顺序
+- 产出物：`tests/exception/`、`tests/error/`、`tests/cache/`、`tests/module/`、`tests/native_module/`
+- 完成判定：异常全路径；≥12 场景
+
+### 阶段 8：边界变异与语法导向 Fuzz 专项
+- 测试模块：全栈
+- SPEC 依据：§22 数值限制
+- 测试目标：深度嵌套 AST、超大字面量（2^47 边界截断符号翻转、超大数组、>4096 字符串）、空程序/最小合法、畸形合法语法、变异 fuzz（增删符号/替换字面量类型/嵌套重组）、极端创建销毁 100 万次/跨函数逃逸/异常路径 GC、NaN-boxing 边界、帧栈扩容、trace 1024 上限
+- 产出物：`tests/fuzz/`、`tests/ut/`、变异脚本
+- 完成判定：无崩溃；优雅报错；≥10 变异场景
+
+## 3. 每阶段完成判定标准（统一）
+
+1. 该阶段测试用例已落盘且每条用 `assert()` 验证（FAIL 路径必 `assert(false)`）；
+2. 在 `output/bin/al` 批量运行通过（或记录为 expected failure 并归类）；
+3. 缺陷全部输出 issue 单并汇总 `summary.md`；
+4. 刷新 `plan.md` 进度表；
+5. 遗留疑问与 SPEC 歧义点单独列出。
+
+## 4. 阶段产出格式（每阶段结束按此输出）
+
+1. 阶段总结：覆盖模块、高/中/低缺陷数、SPEC 歧义点数
+2. 缺陷清单（按风险降序，含编号/分类/SPEC 引用/源码证据/复现用例/风险等级/危害）
+3. 全套测试用例集合（落盘路径）
+4. 遗留疑问 & SPEC 歧义点
+5. 提示：是否进入阶段 X+1
+
+## 5. 进度跟踪
+
+| 阶段 | 状态 | 缺陷数 | 备注 |
+|---|---|---|---|
+| 1 GC/RC | **已完成** | 高1 / 中1（parser 附带发现） | 详见报告 §阶段1；见 issues #0 #1 |
+| 2 JIT | 未开始 | — | — |
+| 3 Lexer/Parser | 未开始 | — | Issue 0/1 根因在阶段 3 系统审计 |
+| 4 类型系统 | 未开始 | — | — |
+| 5 作用域/函数/控制流 | 未开始 | — | — |
+| 6 运算符/内置/容器 | 未开始 | — | — |
+| 7 错误处理/异常/原生/缓存 | 未开始 | — | — |
+| 8 边界/Fuzz | 未开始 | — | — |
+
+## 阶段报告索引
+
+- **阶段 1（GC/RC）**：完成 2026-08-16。新增 10 个 GC 测试全过（release + ASan 0 错误）；附带发现 2 个 parser 缺陷（Issue 0/1），复现用例落盘 `tests/operators/test_literal_receiver_method.al`、`test_literal_subscript.al`（当前预期失败，作为修复守卫）。mem_suite 的 VmRSS 监控为 Linux 专属，macOS 无法运行。
+
+## 6. 关键高风险验证点（跨阶段关注）
+
+- `~` 运算符双义（int 按位非 vs 数组反转）
+- `int/int → float`（非 C 截断）
+- ClearChildSlots 跳过子 GcUnref 是否真无双重释放
+- 闭包 upvalue 追踪（TraceSlot 注释的 dangling ref 修复）
+- JIT/解释器语义一致性（`-j` vs `-j=disable`）
+- `untraceable_` 永久回退
+- NaN-boxing int 48-bit 截断符号翻转
+- 循环模块导入（已知失败，归类）
+- finally-with-return（已知未支持）
