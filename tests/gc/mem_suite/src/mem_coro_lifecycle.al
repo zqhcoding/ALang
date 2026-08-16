@@ -32,9 +32,12 @@ function CoroWorker(id) {
 
 # 40 (data) + 20 (d) + 201 (big: "x" + 20 x 10 chars) = 261
 
+# Iteration counts are high enough that RSS reaches its slab-arena steady state
+# within the sampled window; a real HeapFrame leak would keep growing forever.
+
 ok = 0
 i = 0
-while i < 2000 {
+while i < 30000 {
   c = co CoroWorker(i % 50)
   r = c.result
   # 40 + 20 + 201 = 261
@@ -46,7 +49,7 @@ while i < 2000 {
 
 # Coexisting handles: several coroutines alive at once, all traced
 i = 0
-while i < 200 {
+while i < 300 {
   h = []
   j = 0
   while j < 5 {
@@ -62,5 +65,5 @@ while i < 200 {
   i = i + 1
 }
 
-assert(ok == 2200)
+assert(ok == 30300)
 <: "done\n"

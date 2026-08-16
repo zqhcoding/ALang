@@ -19,9 +19,12 @@ function AbandonedWorker(id) {
   return data.len
 }
 
+# Iteration counts are high enough that RSS reaches its slab-arena steady state
+# within the sampled window; a real HeapFrame leak would keep growing forever.
+
 ok = 0
 i = 0
-while i < 1500 {
+while i < 30000 {
   c = co AbandonedWorker(i % 40)
   # never resume — drop handle immediately; HeapFrame should become collectable
   ok = ok + 1
@@ -30,7 +33,7 @@ while i < 1500 {
 
 # Start, run one slice (yield), then abandon mid-way
 i = 0
-while i < 1000 {
+while i < 20000 {
   c = co AbandonedWorker(500 + (i % 30))
   # force at least one yield so the coroutine has a saved stack with objects
   n = 0
@@ -42,5 +45,5 @@ while i < 1000 {
   i = i + 1
 }
 
-assert(ok == 2500)
+assert(ok == 50000)
 <: "done\n"
