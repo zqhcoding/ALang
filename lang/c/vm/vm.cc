@@ -3189,10 +3189,14 @@ Slot VM::RunFunctionToCompletion(size_t codeIndex, Object *moduleObject, Upvalue
   hf->stack.resize(32);  // Pre-allocate to avoid reallocation during nested calls
   hf->stackDepth = 2;
 
-  // Refcount: one for the readyQueue_ slot. RunCoroUntilDone's cleanup
-  // GcUnref's (and frees) hf once it reaches CORO_DONE.
+  // Refcount: one construction anchor (first GcRef above) + one for the
+  // readyQueue_ slot. RunCoroUntilDone's cleanup GcUnref's (and frees) hf once
+  // it reaches CORO_DONE. Release the construction anchor right after pushing
+  // to readyQueue_ so the HeapFrame is freed after RunCoroUntilDone returns —
+  // otherwise the anchor leaves a permanent refcount-1 leak.
   GcRef(reinterpret_cast<GcHeader *>(hf));
   readyQueue_.push_back(hf);
+  GcUnref(reinterpret_cast<GcHeader *>(hf));
 
   LOG_OUT << "RunFunctionToCompletion: codeIndex=" << codeIndex << ", name=" << callCode.name;
   Slot rfcResult = RunCoroUntilDone(hf);
@@ -11237,8 +11241,12 @@ void VM::InstCo(ssize_t offset) {
 
   Slot coroSlot = Slot::Coro(hf);
   stack.EmplaceBack(std::move(coroSlot));
-  // Refcount: 1 from GcRef at line 7452 (for readyQueue_) + 1 from WrapCoro (for slot) = 2.
+  // Refcount: 1 from the readyQueue_ slot + 1 from Slot::Coro (user handle) = 2.
   // readyQueue_ cleanup calls GcUnref; slot destruction also calls GcUnref to reach zero.
+  // Release the construction anchor (the first GcRef above) now that the coroutine is
+  // rooted both by readyQueue_ and by the returned slot — otherwise the HeapFrame
+  // permanently leaks with a leftover refcount.
+  GcUnref(reinterpret_cast<GcHeader *>(hf));
   LOG_OUT << "InstCo: spawned coroutine codeIndex=" << codeIndex << ", name=" << callCode->name;
 }
 
