@@ -11303,7 +11303,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
   // Restore coroutine stack
   frameStack_.swap(hf->stack);
   frameDepth_ = hf->stackDepth;
-  openUpvalues_ = nullptr;
+  openUpvalues_ = hf->openUpvalues;
 
   // If resuming from I/O-waiting, coroNativeContext contains the saved context.
   // Native function dispatch (InstDoCall/InstCallMethod) will set resume_context
@@ -12049,6 +12049,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
     // and redundant clear()+resize(32) that destroys+recreates 30 empty frames.
     frameStack_.swap(hf->stack);
     hf->stackDepth = frameDepth_;
+    hf->openUpvalues = openUpvalues_;
     // Ensure hf->stack has pre-allocated capacity for next slice
     if (hf->stack.size() < 32) {
       hf->stack.resize(32);

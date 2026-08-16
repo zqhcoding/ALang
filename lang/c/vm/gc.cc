@@ -333,6 +333,13 @@ void GcCollector::TraceObject(GcHeader *obj) {
         }
       }
       TraceSlot(hf->result);
+      Upvalue *uv = hf->openUpvalues;
+      while (uv != nullptr) {
+        if (uv->isClosed) {
+          TraceSlot(uv->heapValue);
+        }
+        uv = uv->next;
+      }
       break;
     }
     case GcType_ExceptionInfo: {
