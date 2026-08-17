@@ -10,6 +10,8 @@
 
 **工作模式**：构造最小可运行 `.al` 测试用例暴露问题 → 输出 issue 单到 `./reviews/issues/issue_N_<状态>_<分类>_<日期>.md`，汇总到 `summary.md`，用例落盘 `./tests/<模块>/test_*.al`。开发者修复后更新 `tofix_issue_N.md`，执行回归并刷新状态。
 
+**铁律（蓝军纪律）**：蓝军不放过任何一个问题。凡是在测试中遇到的问题——无论是否崩溃、是否已定位根因、是否已修复、是否属于并行开发的未提交改动——都必须记录到 `reviews/issues/` 并汇总到 `summary.md`。**蓝军不改 ALang 实现代码**（避免与开发者并行特性冲突）；仅定位根因、附修复补丁建议，实现变更由开发者合入。已定位根因且验证过修复方案的记为 `open（修复方案已附）`。
+
 **覆盖源码范围**：`lang/c/lexer/`、`lang/c/parser/`、`lang/c/compiler/`（含 cache、pass）、`lang/c/vm/`（vm.cc 13334 行、gc.cc/gc.h、event_loop、intrinsic、module_api）、`lang/c/jit/`、`lang/c/native/`、`lang/ir/`、`lang/rt/runtime/`、`lang/api/`、`py/`。
 
 ## 2. 阶段划分与执行顺序
@@ -90,10 +92,22 @@
 4. 刷新 `plan.md` 进度表；
 5. 遗留疑问与 SPEC 歧义点单独列出。
 
+## 3.1 Issue 单内容要求（强制）
+
+每张 issue 单（`reviews/issues/issue_N_*.md`）必须包含：
+
+1. **复现测试用例路径（必填）**：`## 复现测试用例` 章节必须写明已落盘的回归守卫用例文件路径（`tests/<模块>/test_*.al`），并说明其当前状态（预期失败/已通过）。最小复现代码可作为补充，但不得替代落盘用例路径。
+2. **SPEC 引用**：引用 `A_LANG_SPECIFICATION.md` 的章节号/行号。
+3. **源码证据**：`lang/c/` 下根因文件与行号。
+4. **风险等级与危害**：高/中/低 + 现象描述。
+5. **日期与状态**。
+
+`summary.md` 的「测试用例路径」列必须与 issue 单中的落盘路径一致。
+
 ## 4. 阶段产出格式（每阶段结束按此输出）
 
 1. 阶段总结：覆盖模块、高/中/低缺陷数、SPEC 歧义点数
-2. 缺陷清单（按风险降序，含编号/分类/SPEC 引用/源码证据/复现用例/风险等级/危害）
+2. 缺陷清单（按风险降序，含编号/分类/SPEC 引用/源码证据/复现用例路径/风险等级/危害）
 3. 全套测试用例集合（落盘路径）
 4. 遗留疑问 & SPEC 歧义点
 5. 提示：是否进入阶段 X+1
@@ -102,7 +116,7 @@
 
 | 阶段 | 状态 | 缺陷数 | 备注 |
 |---|---|---|---|
-| 1 GC/RC | **已完成** | 高1 / 中1（parser 附带发现） | 详见报告 §阶段1；见 issues #0 #1 |
+| 1 GC/RC | **已完成（+2026-08-17 收尾强化）** | 高3(方案已附)/低1（+parser 附带 高1/中1） | 见 issues #0 #1 #2 #3 #4 #5 |
 | 2 JIT | 未开始 | — | — |
 | 3 Lexer/Parser | 未开始 | — | Issue 0/1 根因在阶段 3 系统审计 |
 | 4 类型系统 | 未开始 | — | — |
@@ -114,6 +128,12 @@
 ## 阶段报告索引
 
 - **阶段 1（GC/RC）**：完成 2026-08-16。新增 10 个 GC 测试全过（release + ASan 0 错误）；附带发现 2 个 parser 缺陷（Issue 0/1），复现用例落盘 `tests/operators/test_literal_receiver_method.al`、`test_literal_subscript.al`（当前预期失败，作为修复守卫）。mem_suite 的 VmRSS 监控为 Linux 专属，macOS 无法运行。
+- **阶段 1 收尾强化（2026-08-17）**：mem_suite 8 个新增用例（cycle_string_leaves / deep_return_forest / upvalue_cycle / intern_key_escape / exception_rethrow / rc_intrinsic_churn / string_join / flatattrs_growth）全部通过（28/28），exception_churn 扩到 30 万次迭代。对应阶段 1 测试目标「GC 在异常路径触发」「循环引用」「闭包 upvalue」「TempRoots 覆盖」等的强化验证。
+  - **Issue #2**（高，异常×协程 slice 边界）：裸 rethrow 循环崩溃定位为 `RunCoroSlice` 在 100 指令 slice 边界 `thrownValue_` 状态丢失 → catch 变量变 Invalid。根因+修复补丁（持久化到 HeapFrame）已附 issue，回归 `tests/exception/test_rethrow_loop.al`。
+  - **Issue #3**（高，parser 附带发现）：后缀 `<:`（`expr <:`）触发编译器 SEGV（null value 未防御）。根因+修复补丁已附 issue，回归 `tests/error/test_postfix_cout_reject.al`。
+  - **Issue #4**（低，附带发现）：`.len()` 方法调用报误导错误。回归 `tests/error/test_array_method_len_call.al`。
+  - **Issue #5**（高，v0.2 并行改动回归）：`str.rFind` 传参错误导致永远返回 -1，连锁破坏 logging 层级 + SPEC find/naming/builtin 共 5 个测试。根因+修复补丁已附 issue。
+  - 蓝军按指示未改动 ALang 实现（避免与开发者并行 v0.2 Unicode 特性冲突），修复补丁附 issue 单供开发者合入。验证（含临时修复）：完整测试 405/407（仅 Issue 0/1 预期失败），mem_suite 28/28，benchmark 无回归，ASan 0 内存错误。当前（实现已回退）完整测试 399/407：额外失败为守卫测试（Issue 2/3）与 Issue #5 的 5 个症状，均为预期，待开发者合入修复后转正。
 
 ## 6. 关键高风险验证点（跨阶段关注）
 

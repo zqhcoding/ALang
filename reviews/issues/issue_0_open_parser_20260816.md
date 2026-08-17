@@ -51,7 +51,11 @@ for (EVER) {
 
 ## 复现测试用例
 
-文件：`tests/gc/test_rc_intrinsic_balance.al`（已改用变量接收者规避）；最小复现：
+**回归守卫测试**：`tests/operators/test_literal_receiver_method.al`（加入 tests/run.sh 套件，当前预期失败，修复后转正）。
+
+相关规避用例（已改用变量接收者）：`tests/gc/test_rc_intrinsic_balance.al`。
+
+最小复现（临时文件）：
 
 ```al
 # t_min.al

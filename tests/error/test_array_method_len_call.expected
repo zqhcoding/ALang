@@ -1,0 +1,2 @@
+// EXIT_CODE=1
+error: unknown array method 'len'

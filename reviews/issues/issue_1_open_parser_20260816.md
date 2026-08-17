@@ -25,6 +25,10 @@ SPEC 示例均以变量为接收者，未显式给出 `[10,20,30][1]` 形式 →
 
 ## 复现测试用例
 
+**回归守卫测试**：`tests/operators/test_literal_subscript.al`（加入 tests/run.sh 套件，当前预期失败，修复后转正）。
+
+最小复现（临时文件）：
+
 ```al
 # literal_subscript.al
 a = [10, 20, 30][1]

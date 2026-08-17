@@ -37,6 +37,14 @@ TESTS=(
   "rc_large_string:mem_rc_large_string.al:ALANG_GC_THRESHOLD=5000"
   "rc_grow_drop:mem_rc_grow_drop.al:ALANG_GC_THRESHOLD=5000"
   "fs_finalize:mem_fs_finalize.al:ALANG_GC_THRESHOLD=5000"
+  "rc_intrinsic_churn:mem_rc_intrinsic_churn.al:"
+  "gc_upvalue_cycle:mem_gc_upvalue_cycle.al:ALANG_GC_THRESHOLD=5000"
+  "exception_rethrow:mem_gc_exception_rethrow.al:ALANG_GC_THRESHOLD=5000"
+  "intern_key_escape:mem_gc_intern_key_escape.al:ALANG_GC_THRESHOLD=5000"
+  "deep_return_forest:mem_gc_deep_return_forest.al:ALANG_GC_THRESHOLD=5000"
+  "string_join:mem_gc_string_join.al:ALANG_GC_THRESHOLD=5000"
+  "cycle_string_leaves:mem_gc_cycle_string_leaves.al:ALANG_GC_THRESHOLD=5000"
+  "flatattrs_growth:mem_gc_flatattrs_growth.al:ALANG_GC_THRESHOLD=5000"
 )
 
 compute_stats() {
