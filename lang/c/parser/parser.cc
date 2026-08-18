@@ -1962,6 +1962,12 @@ StmtPtr Parser::ParseStdCinCout() {
     const bool isStdCin = StmtPattern::StdCinCoutPattern::MatchStdCin(CurrentToken());
     RemoveToken();  // >: or <:
     ExprConstPtr value = ParseExpr();
+    if (value == nullptr) {
+      std::stringstream ss;
+      ss << "error: expected expression after '" << (isStdCin ? ">:" : "<:") << "'";
+      ReportError(ss.str());
+      exit(EXIT_FAILURE);
+    }
     if (isStdCin) {
       return MakeStdCinStmt(value);
     } else {
