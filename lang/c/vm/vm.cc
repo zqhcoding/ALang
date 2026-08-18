@@ -184,7 +184,6 @@ void VM::EmergencyReleaseAll() {
   }
   moduleCache_.clear();
   openUpvalues_ = nullptr;
-  upvaluePool_.Clear();
   exceptionHandlers_.clear();
   thrownValue_ = Slot();
   coroExceptionValue_ = Slot();
@@ -205,6 +204,11 @@ void VM::EmergencyReleaseAll() {
   jitRecorder_ = nullptr;
   currentVmForJit_ = nullptr;
   GcCollector::instance().ReleaseAll();
+  // Release upvalues after all GC objects are freed (mirrors ~VM at
+  // vm.cc:281-287). GC-object slots hold closures whose ~CallableExt calls
+  // release() on their upvalues; freeing upvalues first would leave those
+  // slots referencing already-deleted upvalues (use-after-free).
+  upvaluePool_.Clear();
   // Release native module handles after ReleaseAll (CallFinalizer in
   // ReleaseAll may still touch module namespaces during __finalize).
   // ~VM() does the same cleanup, but it does not run after exit(); without
