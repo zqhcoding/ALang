@@ -1379,6 +1379,7 @@ struct HeapFrame : public GcHeader {
   bool coroNativeContextWrapped{false};  // True when coroNativeContext points to a CoroNativeContextEntry
   bool coroResumingNative{false};                   // True when re-dispatching yielded native instruction
   std::vector<ExceptionHandler> exceptionHandlers;  // Persisted across coroutine slices
+  Slot thrownValue;  // Exception value persisted across coroutine slices (for bare rethrow)
   Upvalue *openUpvalues{nullptr};  // Open upvalue chain persisted across coroutine slices
   HeapFrame() { refcount = 0; }
   ~HeapFrame() = default;

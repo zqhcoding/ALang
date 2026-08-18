@@ -11893,7 +11893,8 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
   storeCache_.Clear();
   // Restore exception handlers from previous slice (persisted in HeapFrame)
   exceptionHandlers_ = std::move(hf->exceptionHandlers);
-  thrownValue_ = Slot();
+  thrownValue_ = std::move(hf->thrownValue);
+  hf->thrownValue = Slot();
 
   // Sync global vars from main module to coroutine root frame so
   // the coroutine sees interleaved modifications from other coroutines.
@@ -12675,6 +12676,8 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
     }
     // Persist exception handlers for continuation in next slice
     hf->exceptionHandlers = std::move(exceptionHandlers_);
+    // Persist thrown value (bare rethrow) for continuation in next slice
+    hf->thrownValue = std::move(thrownValue_);
     if (hf->state != CORO_WAITING) {
       hf->state = CORO_SUSPENDED;
     }

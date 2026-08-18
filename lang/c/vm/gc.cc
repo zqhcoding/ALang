@@ -354,6 +354,7 @@ void GcCollector::TraceObject(GcHeader *obj) {
         }
       }
       TraceSlot(hf->result);
+      TraceSlot(hf->thrownValue);
       Upvalue *uv = hf->openUpvalues;
       while (uv != nullptr) {
         if (uv->isClosed) {
@@ -531,6 +532,13 @@ void GcCollector::UnrefChildSlots(GcHeader *obj) {
         }
         Slot::ReleaseAndClear(hf->result);
       }
+      {
+        GcHeader *h = hf->thrownValue.GcPtr();
+        if (h != nullptr && !IsInterned(h) && (h->type == GcType_String || h->type == GcType_Bytes) && h->refcount > 0) {
+          --h->refcount;
+        }
+        Slot::ReleaseAndClear(hf->thrownValue);
+      }
       break;
     }
     case GcType_ExceptionInfo: {
@@ -600,6 +608,7 @@ void GcCollector::DecRefChildStrings(GcHeader *obj) {
         }
       }
       decRef(hf->result);
+      decRef(hf->thrownValue);
       break;
     }
     default: {
@@ -673,6 +682,7 @@ void GcCollector::ClearChildSlots(GcHeader *obj) {
         }
       }
       Slot::ReleaseAndClear(hf->result);
+      Slot::ReleaseAndClear(hf->thrownValue);
       break;
     }
     case GcType_ExceptionInfo: {
