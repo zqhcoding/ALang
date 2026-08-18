@@ -92,6 +92,27 @@ function Find-VisualStudio {
     return $vsPath
 }
 
+# MSVC ASan binaries link clang_rt.asan_dynamic-x86_64.dll at runtime. The DLL
+# ships in the MSVC toolchain bin dir (the same one vcvars64.bat puts on PATH),
+# so prepend that dir to PATH so the test binaries resolve it — mirroring a VS
+# Developer PowerShell without copying any DLL.
+function Add-AsanRuntimeToPath {
+    $vsPath = Find-VisualStudio
+    if (-not $vsPath) { return }
+    $msvcRoot = Join-Path $vsPath "VC\Tools\MSVC"
+    if (-not (Test-Path $msvcRoot)) { return }
+    $dll = Get-ChildItem -Path $msvcRoot -Recurse -Filter "clang_rt.asan_dynamic-x86_64.dll" -ErrorAction SilentlyContinue |
+        Sort-Object LastWriteTime -Descending | Select-Object -First 1 -ExpandProperty FullName
+    if (-not $dll) { return }
+    $binDir = Split-Path $dll -Parent
+    if ($env:PATH -notlike "*$binDir*") {
+        $env:PATH = "$binDir;$env:PATH"
+        Write-Host "ASan runtime on PATH: $binDir"
+    }
+}
+
+Add-AsanRuntimeToPath
+
 function Invoke-Alang {
     param([string]$Exe, [string[]]$Arguments, [string]$InputText)
 
@@ -110,11 +131,18 @@ function Invoke-Alang {
         $p.StandardInput.BaseStream.Write($bytes, 0, $bytes.Length)
         $p.StandardInput.Close()
     }
-    $stdout = $p.StandardOutput.ReadToEnd()
+    # Drain stdout AND stderr asynchronously: a crashing child that writes a
+    # large stderr report (e.g. ASan) would otherwise fill the pipe buffer and
+    # deadlock the synchronous ReadToEnd() below.
+    $outTask = $p.StandardOutput.ReadToEndAsync()
+    $errTask = $p.StandardError.ReadToEndAsync()
     if (-not $p.WaitForExit(10000)) {
         $p.Kill()
         $p.WaitForExit()
-        $stdout = "[TIMEOUT] " + $stdout
+    }
+    $stdout = $outTask.Result
+    if ($p.ExitCode -eq -1073741819 -or $p.ExitCode -eq 139) {
+        $stdout = "[CRASH] " + $stdout
     }
     $exitCode = $p.ExitCode
     $p.Dispose()
@@ -316,16 +344,17 @@ function RunTestRound {
     $utDirs = Get-ChildItem -Path (Join-Path $scriptDir "ut") -Directory
     $clFound = Get-Command "cl.exe" -ErrorAction SilentlyContinue
 
-    if (-not $clFound) {
-        $vsPath = Find-VisualStudio
-        if ($vsPath) {
-            $vcvars = Join-Path $vsPath "VC\Auxiliary\Build\vcvars64.bat"
-            if (Test-Path $vcvars) {
-                $clTest = & cmd /c "call `"$vcvars`" >nul 2>&1 && where cl.exe" 2>$null
-                if ($clTest) {
-                    $clFound = $true
-                    $script:vcvarsBatch = $vcvars
-                }
+    # Prefer vcvars64 when available: it sets INCLUDE/LIB which a bare
+    # cl.exe found via PATH (e.g. from Add-AsanRuntimeToPath) does not, so
+    # compiling without vcvars fails on <windows.h>/<stdint.h>.
+    $vsPath = Find-VisualStudio
+    if ($vsPath) {
+        $vcvars = Join-Path $vsPath "VC\Auxiliary\Build\vcvars64.bat"
+        if (Test-Path $vcvars) {
+            $clTest = & cmd /c "call `"$vcvars`" >nul 2>&1 && where cl.exe" 2>$null
+            if ($clTest) {
+                $clFound = $true
+                $script:vcvarsBatch = $vcvars
             }
         }
     }

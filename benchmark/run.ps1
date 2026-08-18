@@ -70,6 +70,27 @@ function Find-VisualStudio {
     return $vsPath
 }
 
+# MSVC ASan binaries link clang_rt.asan_dynamic-x86_64.dll at runtime. The DLL
+# ships in the MSVC toolchain bin dir (the same one vcvars64.bat puts on PATH),
+# so prepend that dir to PATH so the benchmark binaries resolve it — mirroring
+# a VS Developer PowerShell without copying any DLL.
+function Add-AsanRuntimeToPath {
+    $vs = Find-VisualStudio
+    if (-not $vs) { return }
+    $msvcRoot = Join-Path $vs "VC\Tools\MSVC"
+    if (-not (Test-Path $msvcRoot)) { return }
+    $dll = Get-ChildItem -Path $msvcRoot -Recurse -Filter "clang_rt.asan_dynamic-x86_64.dll" -ErrorAction SilentlyContinue |
+        Sort-Object LastWriteTime -Descending | Select-Object -First 1 -ExpandProperty FullName
+    if (-not $dll) { return }
+    $binDir = Split-Path $dll -Parent
+    if ($env:PATH -notlike "*$binDir*") {
+        $env:PATH = "$binDir;$env:PATH"
+        Write-Host "ASan runtime on PATH: $binDir"
+    }
+}
+
+Add-AsanRuntimeToPath
+
 # Find MSVC compiler
 $clCmd = $null
 $vsPath = Find-VisualStudio

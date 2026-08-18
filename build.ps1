@@ -62,6 +62,20 @@ function Find-VisualStudio {
     return $vsPath
 }
 
+# ASan / MSVC builds link against clang_rt.asan_dynamic-x86_64.dll. The DLL is
+# produced by the MSVC toolchain and shipped in <MSVC>\bin\Hostx64\x64, which is
+# exactly the directory vcvars64.bat prepends to PATH. So instead of copying the
+# runtime next to every binary, we prepend that toolchain dir to PATH (like a
+# VS Developer PowerShell), letting every child process resolve the DLL at load.
+function Find-AsanRuntimeDll {
+    $vsPath = Find-VisualStudio
+    if (-not $vsPath) { return $null }
+    $msvcRoot = Join-Path $vsPath "VC\Tools\MSVC"
+    if (-not (Test-Path $msvcRoot)) { return $null }
+    Get-ChildItem -Path $msvcRoot -Recurse -Filter "clang_rt.asan_dynamic-x86_64.dll" -ErrorAction SilentlyContinue |
+        Sort-Object LastWriteTime -Descending | Select-Object -First 1 -ExpandProperty FullName
+}
+
 if ($h) {
     usage
     exit 0
@@ -172,6 +186,22 @@ finally {
     Pop-Location
 }
 
+# For ASan builds, prepend the MSVC toolchain bin dir to PATH so child
+# processes (al.exe stdlib compile, smoke tests, module DLL loading) resolve
+# clang_rt.asan_dynamic-x86_64.dll the same way vcvars64.bat does. No DLL is
+# copied next to the binary. Runs for both fresh and incremental builds.
+if ($asan -ne "") {
+    $asanRuntimeDll = Find-AsanRuntimeDll
+    if (-not $asanRuntimeDll) {
+        throw "ASan build enabled but clang_rt.asan_dynamic-x86_64.dll not found. Install the MSVC 'C++ AddressSanitizer' component or build without -A."
+    }
+    $asanBinDir = Split-Path $asanRuntimeDll -Parent
+    if ($env:PATH -notlike "*$asanBinDir*") {
+        $env:PATH = "$asanBinDir;$env:PATH"
+    }
+    Write-Host "  ASan runtime on PATH: $asanBinDir"
+}
+
 # Compile stdlib .al modules to .alc
 Write-Host "=============================="
 Write-Host "Compiling stdlib modules..."
@@ -190,7 +220,7 @@ if (Test-Path $stdlibDir) {
         $alBin = Join-Path $buildDir "lang\Release\al.exe"
     }
     if (-not (Test-Path $alBin)) {
-        Write-Host "Warning: al.exe not found at expected paths, stdlib compilation skipped"
+        throw "al.exe not found after build (expected at $alBin); stdlib .alc compilation aborted"
     } else {
         # Gather native .dll modules
         $stdlibNativeDir = Join-Path $buildDir "stdlib_native"
@@ -211,18 +241,28 @@ if (Test-Path $stdlibDir) {
             }
         }
 
-        # Also copy libhv.dll (dependency of http module)
+        # Also copy hv.dll (dependency of http module). libhv is built by CMake
+        # with RUNTIME_OUTPUT_DIRECTORY=<build>/bin, so the DLL lives at
+        # build/bin/<buildType>/hv.dll (Debug/Release), not build/lib.
         $libhvPaths = @(
+            "$buildDir\bin\$buildType\hv.dll",
+            "$buildDir\bin\Release\hv.dll",
             "$buildDir\lib\$buildType\libhv.dll",
             "$buildDir\lib\libhv.dll",
             "$buildDir\modules\http\libhv-src\lib\libhv.dll"
         )
+        $hvDll = $null
         foreach ($path in $libhvPaths) {
-            if (Test-Path $path) {
-                Copy-Item $path $stdlibNativeDir\
-                break
-            }
+            if (Test-Path $path) { $hvDll = $path; break }
         }
+        if ($hvDll) {
+            Copy-Item $hvDll "$stdlibNativeDir\hv.dll"
+        } else {
+            throw "hv.dll not found in build tree; http module cannot load"
+        }
+
+        # ASan runtime DLL resolves via the MSVC toolchain bin dir on PATH (set
+        # above), same as vcvars64.bat; nothing to copy here.
 
         # Compile each stdlib module
         $alFiles = Get-ChildItem "$stdlibDir\*.al"
@@ -230,9 +270,17 @@ if (Test-Path $stdlibDir) {
             $moduleName = [System.IO.Path]::GetFileNameWithoutExtension($alFile.Name)
             Write-Host "  Compiling stdlib module: $moduleName"
 
+            # Remove any stale .alc so the module is recompiled from source
+            Get-ChildItem "$stdlibDir" -Recurse -Filter "${moduleName}.alc" -ErrorAction SilentlyContinue | Remove-Item -Force
+
             $env:ALANG_PATH = $stdlibNativeDir
-            & $alBin $alFile.FullName 2>$null | Out-Null
+            $compileOutput = & $alBin $alFile.FullName 2>&1 | Out-String
+            $compileExit = $LASTEXITCODE
             Remove-Item Env:\ALANG_PATH -ErrorAction SilentlyContinue
+
+            if ($compileExit -ne 0) {
+                throw "al.exe failed (exit $compileExit) compiling stdlib module '$moduleName':`n$compileOutput"
+            }
 
             # Find generated .alc
             $alcFound = $null
@@ -251,7 +299,7 @@ if (Test-Path $stdlibDir) {
                 Copy-Item $alcFound "$stdlibBuildDir\${moduleName}.alc"
                 Write-Host "  Found .alc: $alcFound"
             } else {
-                Write-Host "  Warning: .alc not found for $moduleName, skipping"
+                throw "stdlib module '$moduleName' produced no .alc (compiler ran but emitted no cache):`n$compileOutput"
             }
         }
     }
@@ -281,11 +329,12 @@ foreach ($targetDir in $targetDirs) {
     if (-not (Test-Path $alExe)) {
         $alExe = Join-Path $buildDir "lang\Release\al.exe"
     }
-    if (Test-Path $alExe) {
-        Copy-Item $alExe "$targetDir\bin\al.exe"
-        # Create alang alias (copy or rename)
-        Copy-Item "$targetDir\bin\al.exe" "$targetDir\bin\alang.exe"
+    if (-not (Test-Path $alExe)) {
+        throw "al.exe not found after build; artifact collection aborted"
     }
+    Copy-Item $alExe "$targetDir\bin\al.exe"
+    # Create alang alias (copy or rename)
+    Copy-Item "$targetDir\bin\al.exe" "$targetDir\bin\alang.exe"
 
     # Copy native modules
     $modules = @("socket", "http", "re", "math", "array", "fs", "time", "os", "json", "pty", "sys", "debug")
@@ -302,15 +351,15 @@ foreach ($targetDir in $targetDirs) {
         foreach ($c in $candidates) {
             if (Test-Path $c) { $modDll = $c; break }
         }
-        if ($modDll) {
-            Copy-Item $modDll "$targetDir\lib\$([System.IO.Path]::GetFileName($modDll))"
-        } else {
-            Write-Host "  Warning: $mod.dll not found"
+        if (-not $modDll) {
+            throw "Required module DLL not found after build: $mod.dll (looked in $buildDir\modules\$mod)"
         }
+        Copy-Item $modDll "$targetDir\lib\$([System.IO.Path]::GetFileName($modDll))"
     }
 
-    # Copy libhv.dll
+    # Copy libhv.dll (dependency of http module; built at build/bin/<cfg>/hv.dll)
     $libhvCandidates = @(
+        "$buildDir\bin\$buildType\hv.dll",
         "$buildDir\bin\Release\hv.dll",
         "$buildDir\lib\Release\libhv.dll",
         "$buildDir\lib\$buildType\libhv.dll",
@@ -325,6 +374,9 @@ foreach ($targetDir in $targetDirs) {
             break
         }
     }
+    if (-not $libhvCopied) {
+        throw "hv.dll not found in build tree; http module will fail to load at runtime"
+    }
 
     # Copy stdlib .alc
     $stdlibBuildDir = Join-Path $buildDir "stdlib"
@@ -333,6 +385,16 @@ foreach ($targetDir in $targetDirs) {
         foreach ($alc in $alcFiles) {
             Copy-Item $alc.FullName "$targetDir\lib\"
         }
+    }
+
+    # Verify all required artifacts made it into the target dir
+    foreach ($mod in $modules) {
+        if (-not (Test-Path "$targetDir\lib\$mod.dll")) {
+            throw "Artifact missing after collection: $targetDir\lib\$mod.dll"
+        }
+    }
+    if (-not (Test-Path "$targetDir\lib\hv.dll")) {
+        throw "Artifact missing after collection: $targetDir\lib\hv.dll"
     }
 
     # Copy spec
@@ -348,7 +410,7 @@ foreach ($targetDir in $targetDirs) {
 if ($libhvCopied) {
     Write-Host "  (libhv.dll included)"
 } else {
-    Write-Host "  Warning: libhv.dll not found in build tree, skipping copy"
+    throw "hv.dll not found in build tree; http module will fail to load at runtime"
 }
 
 Write-Host "=============================="
@@ -358,17 +420,24 @@ Write-Host "=============================="
 Write-Host "Run al execution test cases:"
 
 $testAlBin = Join-Path $outputDir "bin\al.exe"
-if (Test-Path $testAlBin) {
-    $sampleDir = Join-Path $currentPath "lang\sample"
-    $fib = Join-Path $sampleDir "fibonacci_20.al"
-    if (Test-Path $fib) {
-        Write-Host "# 1/2: $fib"
-        & $testAlBin $fib
+if (-not (Test-Path $testAlBin)) {
+    throw "Test binary not found: $testAlBin"
+}
+$sampleDir = Join-Path $currentPath "lang\sample"
+$fib = Join-Path $sampleDir "fibonacci_20.al"
+if (Test-Path $fib) {
+    Write-Host "# 1/2: $fib"
+    & $testAlBin $fib
+    if ($LASTEXITCODE -ne 0) {
+        throw "Smoke test failed (exit $LASTEXITCODE): $fib"
     }
-    $llm = Join-Path $sampleDir "llm_sample.al"
-    if (Test-Path $llm) {
-        Write-Host "# 2/2: $llm"
-        & $testAlBin $llm
+}
+$llm = Join-Path $sampleDir "llm_sample.al"
+if (Test-Path $llm) {
+    Write-Host "# 2/2: $llm"
+    & $testAlBin $llm
+    if ($LASTEXITCODE -ne 0) {
+        throw "Smoke test failed (exit $LASTEXITCODE): $llm"
     }
 }
 
@@ -384,7 +453,18 @@ $env:PYTHONPATH = $pyPath
 Write-Host "PYTHONPATH=$pyPath"
 $checkApi = Join-Path $currentPath "py\python\check_api.py"
 if (Test-Path $checkApi) {
+    # _py.pyd is ASan-instrumented and links clang_rt.asan_dynamic-x86_64.dll.
+    # Python's DLL loader ignores PATH for extension-module dependencies, so we
+    # expose the MSVC toolchain bin dir through the sanctioned
+    # os.add_dll_directory() API (check_api.py reads this env var) instead of
+    # copying the runtime next to the .pyd.
+    if ($asan -ne "" -and $asanRuntimeDll) {
+        $env:ALANG_ASAN_DLL_DIR = Split-Path $asanRuntimeDll -Parent
+    }
     python $checkApi
+    if ($LASTEXITCODE -ne 0) {
+        throw "Python API smoke test failed (exit $LASTEXITCODE)"
+    }
 }
 
 Write-Host "=============================="
