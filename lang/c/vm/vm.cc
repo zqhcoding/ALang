@@ -457,9 +457,31 @@ static void StdinReadyCallback(void *vmCtx, int fd, uint32_t events) {
   HANDLE hStdin = (HANDLE)_get_osfhandle(STDIN_FILENO);
   DWORD consoleMode = 0;
   if (hStdin != INVALID_HANDLE_VALUE && GetConsoleMode(hStdin, &consoleMode)) {
-    // Real console: drain input records (never read(); read() blocks whenever
-    // only non-character records are pending)
-    DrainConsoleRecords(vm, hStdin);
+    // Real console. Two kinds:
+    if ((consoleMode & ENABLE_VIRTUAL_TERMINAL_INPUT) != 0) {
+      // VT input mode: raw UTF-8 bytes and VT sequences arrive on the input
+      // pipe unparsed, so ReadFile gives clean bytes - draining console
+      // records instead re-decodes each byte through the legacy console
+      // codepage (e.g. cp1252) via ReadConsoleInputW, producing mojibake for
+      // CJK input. Read single-shot: a second ReadFile would block waiting for
+      // more data (the poll's WaitForSingleObject token was already consumed),
+      // so never loop here. When not signalled (a spurious firing) read
+      // nothing - never fall back to the record drain, which would mix the two
+      // paths.
+      if (WaitForSingleObject(hStdin, 0) == WAIT_OBJECT_0) {
+        char buf[256];
+        DWORD n = 0;
+        if (ReadFile(hStdin, buf, sizeof(buf), &n, nullptr) && n > 0) {
+          std::string chunk(buf, static_cast<size_t>(n));
+          StripStdinBom(chunk);
+          vm->PushInputQueue(std::move(chunk));
+        }
+      }
+    } else {
+      // Drain input records (never read(); read() blocks whenever only
+      // non-character records are pending)
+      DrainConsoleRecords(vm, hStdin);
+    }
   } else {
     // Piped stdin - either an ordinary redirect or a pseudo-console (ConPTY)
     // input pipe.
