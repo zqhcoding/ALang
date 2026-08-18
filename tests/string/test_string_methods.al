@@ -1,5 +1,5 @@
 # Test: String methods
-# Covers: upper, lower, trim, find, rFind, contains, startsWith, endsWith,
+# Covers: upper, lower, trim, find, rfind, contains, startsWith, endsWith,
 #         replace, split, repeat, reverse, count, strip, rStrip, slice, len
 
 # ===== upper / lower =====
@@ -24,18 +24,18 @@ t3 = "  "
 t4 = "hello"
 <: t4.trim()      # "hello"
 
-# ===== find / rFind =====
+# ===== find / rfind =====
 f1 = "hello world"
 <: f1.find("world")  # 6
 <: f1.find("hello")  # 0
 <: f1.find("xyz")    # -1
 f2 = "hello hello"
-<: f2.rFind("hello") # 6
+<: f2.rfind("hello") # 6
 f3 = "hello"
-<: f3.rFind("xyz")   # -1
+<: f3.rfind("xyz")   # -1
 f4 = "abcabc"
 <: f4.find("abc")    # 0
-<: f4.rFind("abc")   # 3
+<: f4.rfind("abc")   # 3
 
 # ===== contains =====
 c1 = "hello world"

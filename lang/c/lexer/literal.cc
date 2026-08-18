@@ -158,7 +158,7 @@ const char *MatchFString(const char *start, char *startChar) {
   if (c == '\0') {
     return nullptr;
   }
-  // Check for % prefix (primary) or f prefix (deprecated, for compatibility)
+  // Check for % prefix (primary) or f prefix
   if ((c == '%' || c == 'f') && (start[pos + 1] == '\'' || start[pos + 1] == '\"')) {
     *startChar = start[pos + 1];
     pos += 2;  // Skip f and opening quote
@@ -171,6 +171,31 @@ const char *MatchFString(const char *start, char *startChar) {
       ++pos;
     }
     if (start[pos] == *startChar) {  // Found a f-string.
+      return start + pos;
+    }
+  }
+  return nullptr;
+}
+
+const char *MatchBytes(const char *start, char *startChar) {
+  int pos = 0;
+  char c = start[pos];
+  if (c == '\0') {
+    return nullptr;
+  }
+  // b'...' or b"..." - byte string literal.
+  if (c == 'b' && (start[pos + 1] == '\'' || start[pos + 1] == '\"')) {
+    *startChar = start[pos + 1];
+    pos += 2;  // Skip b and opening quote
+    while (start[pos] != '\0' && start[pos] != *startChar) {
+      // Handle escaped quotes - skip escaped character
+      if (start[pos] == '\\' && start[pos + 1] != '\0') {
+        pos += 2;  // Skip \ and escaped character
+        continue;
+      }
+      ++pos;
+    }
+    if (start[pos] == *startChar) {  // Found a byte string.
       return start + pos;
     }
   }
@@ -212,7 +237,7 @@ Token FindLiteral(const char *start) {
     size_t count = 0;
     LtId li = MatchLiteralType(start + pos, &count);
     if (li == LiteralId_End) {
-      // ':' present but no valid type annotation after it — treat as plain number
+      // ':' present but no valid type annotation after it - treat as plain number
       // (e.g., slice syntax like arr[0:end] where ':' is a slice separator, not type annotation)
       count = 0;
       li = LiteralId_int;
@@ -232,6 +257,30 @@ Token FindLiteral(const char *start) {
     token.start = start;
     token.len = pos + count;
     token.name.assign(start, pos);
+    return token;
+  }
+  // Byte string wrapped by b'...' or b"..."
+  static char startByteStr;
+  startByteStr = '\0';
+  const char *matchByteEnd = MatchBytes(start, &startByteStr);
+  if (matchByteEnd != nullptr) {
+    Token token{.type = TokenType_Literal};
+    token.data.lt = LiteralId_bytes;
+    const auto strStart = start + 2;          // Skip b prefix and opening quote
+    const auto strLen = matchByteEnd - strStart;  // No closing quote
+    token.start = strStart;
+    token.len = strLen;
+    token.name.assign(strStart, strLen);
+    return token;
+  }
+  // Byte string across multiple lines
+  if (startByteStr != '\0') {
+    Token token{.type = TokenType_ContinuousString};
+    token.data.str = &startByteStr;
+    const auto strStart = start + 2;  // Skip prefix and opening quote
+    token.start = strStart;
+    token.len = strlen(strStart);
+    token.name.assign(strStart);
     return token;
   }
   // F-String wrapped by %'...', %"...", f'...' or f"..."

@@ -11,6 +11,7 @@ AL_API int LangModuleInit(LangModuleApi *api) {
   api->RegisterFunction(api, "unsetEnv", OsUnsetenv, 1);
   api->RegisterFunction(api, "system", OsSystem, 1);
   api->RegisterFunction(api, "popen", OsPopen, 2);
+  api->RegisterFunction(api, "popenBytes", OsPopenBytes, 2);
   api->RegisterFunction(api, "getCwd", OsGetcwd, 0);
   api->RegisterFunction(api, "chdir", OsChdir, 1);
   api->RegisterFunction(api, "uname", OsUname, 0);

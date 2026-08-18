@@ -2,6 +2,7 @@
 #include "os_context.h"
 #include "blocking_queue.h"
 #include "coro_completion.h"
+#include "utf8_util.h"
 
 #include <cstdlib>
 #include <cstring>
@@ -73,7 +74,7 @@ LangSlot OsSystem(LangModuleApi *api, LangSlot *args, int argc) {
     return api->MakeInt(-1);
   }
 
-  // Not in coroutine context — synchronous fallback
+  // Not in coroutine context - synchronous fallback
   if (api->heapFrame == nullptr) {
     int result = system(args[0].value.strVal);
     return api->MakeInt(static_cast<long>(result));
@@ -112,7 +113,7 @@ LangSlot OsSystem(LangModuleApi *api, LangSlot *args, int argc) {
 }
 
 LangSlot OsPopen(LangModuleApi *api, LangSlot *args, int argc) {
-  // Resume: extract result string and return
+  // Resume: extract result string and return (strict UTF-8 validated)
   if (api->resumeContext != nullptr) {
     OsAsyncContext *ctx = (OsAsyncContext *)api->resumeContext;
     if (ctx->errorMsg != nullptr) {
@@ -122,6 +123,11 @@ LangSlot OsPopen(LangModuleApi *api, LangSlot *args, int argc) {
     }
     LangSlot result;
     if (ctx->resultStr != nullptr) {
+      if (!lang::common::IsValidUtf8(ctx->resultStr, static_cast<size_t>(ctx->resultStrLen))) {
+        OsAsyncContextFree(ctx);
+        api->ThrowError(api, "popen: command output contains invalid UTF-8 bytes");
+        return api->MakeString("");
+      }
       result = api->MakeString(ctx->resultStr);
     } else {
       result = api->MakeString("");
@@ -134,7 +140,7 @@ LangSlot OsPopen(LangModuleApi *api, LangSlot *args, int argc) {
     return api->MakeString("");
   }
 
-  // Not in coroutine context — synchronous fallback
+  // Not in coroutine context - synchronous fallback
   if (api->heapFrame == nullptr) {
     FILE *fp = popen(args[0].value.strVal, args[1].value.strVal);
     if (fp == nullptr) {
@@ -146,7 +152,97 @@ LangSlot OsPopen(LangModuleApi *api, LangSlot *args, int argc) {
       output += buf;
     }
     pclose(fp);
+    if (!lang::common::IsValidUtf8(output.data(), output.size())) {
+      api->ThrowError(api, "popen: command output contains invalid UTF-8 bytes");
+      return api->MakeString("");
+    }
     return api->MakeString(output.c_str());
+  }
+
+  // First call: create context, dispatch to background thread, yield
+  OsAsyncContext *ctx = OsAsyncContextNew();
+  ctx->alangCoro = api->heapFrame;
+  ctx->alangApi = api;
+  ctx->cmd = strdup(args[0].value.strVal);
+  ctx->mode = strdup(args[1].value.strVal);
+  ctx->resultStr = nullptr;
+  ctx->resultStrLen = 0;
+
+  CoroCompletionHub::Instance().Initialize(api);
+
+  BlockingWorkQueue::Instance().Submit({
+    .func =
+      [](void *c) {
+        auto *oc = (OsAsyncContext *)c;
+        FILE *fp = popen(oc->cmd, oc->mode);
+        if (fp == nullptr) {
+          oc->errorMsg = strdup("popen failed");
+          return;
+        }
+        std::string output;
+        char buf[4096];
+        while (fgets(buf, sizeof(buf), fp) != nullptr) {
+          output += buf;
+        }
+        oc->resultInt = static_cast<long>(pclose(fp));
+        oc->resultStrLen = static_cast<int>(output.size());
+        oc->resultStr = (char *)malloc(output.size() + 1);
+        memcpy(oc->resultStr, output.c_str(), output.size());
+        oc->resultStr[output.size()] = '\0';
+      },
+    .ctx = ctx,
+    .onComplete =
+      [](void *c) {
+        CoroCompletionHub::Instance().PostCompletion(
+          [](void *c2) {
+            auto *oc = (OsAsyncContext *)c2;
+            auto *api = (LangModuleApi *)oc->alangApi;
+            api->CoroUnblock(api, oc->alangCoro, oc);
+          },
+          c);
+      },
+  });
+
+  api->CoroBlockWithCleanup(api, ctx, OsCoroContextCleanup);
+  return api->MakeString("");
+}
+
+LangSlot OsPopenBytes(LangModuleApi *api, LangSlot *args, int argc) {
+  // Resume: extract raw bytes and return (no decode)
+  if (api->resumeContext != nullptr) {
+    OsAsyncContext *ctx = (OsAsyncContext *)api->resumeContext;
+    if (ctx->errorMsg != nullptr) {
+      api->ThrowError(api, ctx->errorMsg);
+      OsAsyncContextFree(ctx);
+      return api->MakeBytes(api, "", 0);
+    }
+    LangSlot result;
+    if (ctx->resultStr != nullptr) {
+      result = api->MakeBytes(api, ctx->resultStr, static_cast<size_t>(ctx->resultStrLen));
+    } else {
+      result = api->MakeBytes(api, "", 0);
+    }
+    OsAsyncContextFree(ctx);
+    return result;
+  }
+
+  if (argc < 2 || args[0].type != LANG_SLOT_STRING || args[1].type != LANG_SLOT_STRING) {
+    return api->MakeBytes(api, "", 0);
+  }
+
+  // Not in coroutine context - synchronous fallback
+  if (api->heapFrame == nullptr) {
+    FILE *fp = popen(args[0].value.strVal, args[1].value.strVal);
+    if (fp == nullptr) {
+      return api->MakeBytes(api, "", 0);
+    }
+    std::string output;
+    char buf[4096];
+    while (fgets(buf, sizeof(buf), fp) != nullptr) {
+      output += buf;
+    }
+    pclose(fp);
+    return api->MakeBytes(api, output.data(), output.size());
   }
 
   // First call: create context, dispatch to background thread, yield

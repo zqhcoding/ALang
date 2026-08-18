@@ -58,6 +58,7 @@ typedef enum {
   LANG_SLOT_OBJECT = 6,
   LANG_SLOT_VOID = 7,
   LANG_SLOT_FUNCTION = 8,
+  LANG_SLOT_BYTES = 9,
 } LangSlotType;
 
 // ---------- Slot value struct ----------
@@ -72,6 +73,13 @@ typedef struct {
     void *objVal;
   } value;
 } LangSlot;
+
+// Heap-allocated bytes payload for LANG_SLOT_BYTES slots.
+// Created by MakeBytes and freed by the VM's ConvertAlangSlotToVmSlot.
+typedef struct LangBytesBuffer {
+  size_t len;
+  char data[];
+} LangBytesBuffer;
 
 // ---------- A-Lang function reference (opaque to native modules) ----------
 // Stores the info needed to call an A-Lang function from native code.
@@ -320,6 +328,12 @@ struct LangModuleApi {
   // Appended at the struct tail so adding it does NOT shift the offset of any
   // existing member (keeps ABI compatibility with already-built modules).
   LangSlot (*RunFunctionToCompletion)(LangModuleApi *api, LangSlot func, LangSlot *args, int argc);
+
+  // Create a bytes slot from raw data (may contain embedded NULs).
+  // data is copied into a LangBytesBuffer; the VM frees it when converting.
+  // Appended at the struct tail so adding it does NOT shift the offset of any
+  // existing member (keeps ABI compatibility with already-built modules).
+  LangSlot (*MakeBytes)(LangModuleApi *api, const char *data, size_t len);
 };
 
 // ---------- Module entry point ----------

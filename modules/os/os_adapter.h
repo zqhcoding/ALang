@@ -8,6 +8,7 @@ LangSlot OsSetenv(LangModuleApi *api, LangSlot *args, int argc);
 LangSlot OsUnsetenv(LangModuleApi *api, LangSlot *args, int argc);
 LangSlot OsSystem(LangModuleApi *api, LangSlot *args, int argc);
 LangSlot OsPopen(LangModuleApi *api, LangSlot *args, int argc);
+LangSlot OsPopenBytes(LangModuleApi *api, LangSlot *args, int argc);
 LangSlot OsGetcwd(LangModuleApi *api, LangSlot *args, int argc);
 LangSlot OsChdir(LangModuleApi *api, LangSlot *args, int argc);
 LangSlot OsUname(LangModuleApi *api, LangSlot *args, int argc);

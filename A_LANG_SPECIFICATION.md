@@ -206,7 +206,7 @@ multi_word = "the quick brown fox"
 
 ### 2.4 格式化字符串
 
-格式化字符串支持变量和表达式插值，使用 `%"..."` 语法（也支持 `f"..."` 兼容代码），插值表达式使用 `{}` 包围。
+格式化字符串支持变量和表达式插值，使用 `%"..."` 语法（也可使用 `f"..."` 前缀），插值表达式使用 `{}` 包围。
 
 **基本变量插值：**
 ```al
@@ -274,7 +274,7 @@ world"  # 结果包含换行符
 
 **注意：** 三元表达式 `? :` 在 `{}` 内暂不支持（由于 `?` 是分隔符，会打断表达式解析）。
 
-`f"..."` 前缀保留用于向后兼容，新代码推荐使用 `%"..."`。
+`f"..."` 前缀与 `%"..."` 等价，均可使用。
 
 ### 2.5 布尔字面量
 
@@ -3484,18 +3484,25 @@ spaced = "  hello world  "
 multi_word = "the quick brown fox"
 ```
 
-**UTF-8 编码：** 字符串内部以 UTF-8 编码存储。所有字符串操作（`len`、下标、切片、方法）均在字节层面操作，同时自动识别 UTF-8 字符边界，确保不会产生残缺的多字节字符：
+**UTF-8 编码与码点语义：** 字符串内部以 UTF-8 编码存储。所有字符串操作（`len`、下标、切片、`find`、方法）均在**码点（Unicode 字符）层面**操作，与 Python 3 字符串模型一致。每个多字节 UTF-8 字符被视为**一个**字符；`s[i]` 返回完整字符而非单字节。
 
-| 操作 | UTF-8 安全行为 |
-|------|---------------|
-| `s.len` | 返回字节长度（非字符数） |
-| `s[i]` | 返回单字节（与字节级索引一致） |
-| `s.char(i)` | 返回完整 UTF-8 字符；若 `i` 在续延字节上则抛错 |
-| `s[start:end:step]` | step>0 时 `end` 自动调整到字符边界 |
-| `s.slice()` | 同上 |
+| 操作 | 行为 |
+|------|------|
+| `s.len` | 返回**码点数**（字符数），非字节数 |
+| `s.byteLen` | 返回字节数（UTF-8 编码总长度） |
+| `s[i]` | 返回**完整字符**（码点索引），等价于 Python 的 `s[i]`；越界抛错 |
+| `s.char(i)` | 返回完整字符（与 `s[i]` 等价的方法形式）；越界抛错 |
+| `s.byte(i)` | 返回第 `i` 个**字节**（`int`，0~255）；越界抛错 |
+| `s.bytes()` | 返回 `bytes` 对象（原始字节序列） |
+| `s[start:end:step]` | 切片索引按码点计；step<0 反向按字符遍历；越界自动截断 |
+| `s.slice(start, end, step)` | 同上，码点索引 |
+| `s.find(sub)` | 返回匹配位置（**码点索引**） |
+| `s.rfind(sub)` | 返回最后匹配位置（**码点索引**） |
 | `s.reverse()` | 按字符反转 |
-| `s.split("")` | 按字符拆分（非字节） |
-| `s.upper()` / `s.lower()` | 仅转换 ASCII 字母，非 ASCII 字节原样保留 |
+| `s.split("")` | 按字符拆分 |
+| `s.upper()` / `s.lower()` | 仅转换 ASCII 字母，非 ASCII 字符原样保留 |
+
+> **字符级语义：** `s.len` 返回字符数、`s[i]` 返回完整字符、切片按码点索引且永不产生半字符。如需字节级访问，使用 `s.byteLen` / `s.byte(i)` / `s.bytes()`；如需处理二进制数据，使用 `bytes` 类型与 `b"..."` 字面量。设计文档见 `design/SpecChange_String_processing_from_byte_based_to_character_based_Unicode_mode.md`。
 
 ### 9.2 字符串拼接
 
@@ -3679,15 +3686,18 @@ line3"
 
 ```al
 s = "hello"
-<: s.len  # 5（字节长度）
+<: s.len  # 5（5 个码点）
 ```
 
-`s.len` 返回字符串的**字节长度**（byte length）。对于纯 ASCII 字符串，字节长度等于字符数。对于包含中文等多字节 UTF-8 字符的字符串，字节长度大于字符数：
+`s.len` 返回字符串的**码点数**（字符数），与 Python 3 的 `len(s)` 语义一致。对于包含中文等多字节 UTF-8 字符的字符串，码点数小于字节数：
 
 ```al
 s = "你好"
-<: s.len  # 6（"你"占3字节，"好"占3字节）
+<: s.len      # 2（2 个码点，"你"、"好"各一个）
+<: s.byteLen  # 6（UTF-8 编码共 6 字节，"你"占3字节，"好"占3字节）
 ```
+
+`s.byteLen` 返回 UTF-8 编码的**字节数**。对于纯 ASCII 字符串，`s.len == s.byteLen`。
 
 #### 9.6.2 大小写转换
 
@@ -3697,7 +3707,7 @@ s = "Hello World"
 <: s.lower()  # "hello world"
 ```
 
-**注意：** `upper()` 和 `lower()` 仅对 ASCII 字母（A-Z、a-z）进行大小写转换。非 ASCII 字节（如中文、重音字符的 UTF-8 编码字节）原样保留，不做转换也不会被破坏：
+**注意：** `upper()` 和 `lower()` 仅对 ASCII 字母（A-Z、a-z）进行大小写转换。非 ASCII 字符（如中文、重音字符）原样保留，不做转换也不会被破坏：
 
 #### 9.6.3 去除空白
 
@@ -3714,13 +3724,21 @@ s = "  hello  "
 s = "hello world"
 <: s.find("world")   # 6
 <: s.find("xyz")     # -1
-<: s.rFind("hello")  # 0
+<: s.rfind("hello")  # 0
 <: s.contains("world")  # true
 ```
 
-- `find(sub)` — 从左查找子串位置，未找到返回 -1
-- `rFind(sub)` — 从右查找子串位置，未找到返回 -1
+- `find(sub[, startPos])` — 从左查找子串位置，返回**码点索引**，未找到返回 -1；`startPos` 为起始查找的码点索引（可选）
+- `rfind(sub)` — 从右查找子串位置，返回**码点索引**，未找到返回 -1
 - `contains(sub)` — 是否包含子串，返回 bool
+
+查找返回码点索引。对含多字节字符的字符串，返回值可直接用作 `s[i]` / 切片索引：
+
+```al
+s = "你好world"
+<: s.find("world")  # 2（码点索引，"你""好"各占1个码点）
+<: s[2]             # "w"
+```
 
 #### 9.6.5 前缀/后缀判断
 
@@ -3768,10 +3786,10 @@ chars = "你好".split("")
 
 ```al
 <: "hello".reverse()  # "olleh"
-<: "你好".reverse()   # "好你"（按字符反转，不会打乱UTF-8编码）
+<: "你好".reverse()   # "好你"（按字符反转，UTF-8 编码保持完整）
 ```
 
-`reverse()` 按 **UTF-8 字符** 反转（而非按字节）。多字节字符保持完整：
+`reverse()` 按**字符（码点）**反转（而非按字节）。多字节字符保持完整：
 
 #### 9.6.10 计数
 
@@ -3802,38 +3820,58 @@ s = "hello"
 <: s[-2]   # "l"
 ```
 
-支持负数下标：`-1` 表示最后一个字节位置，`-2` 表示倒数第二个。
+支持负数下标：`-1` 表示最后一个字符（码点），`-2` 表示倒数第二个。
 
-`s[i]` 返回**单字节**（与字节级索引一致）。对于多字节 UTF-8 字符，需使用 `s.char(i)` 获取完整字符：
-
-```al
-s = "你好"
-<: s[0]       # （单字节，UTF-8 起始字节 0xE4）
-<: s.char(0)  # "你"（完整字符，3字节）
-<: s.char(3)  # "好"（完整字符）
-```
-
-如果 `i` 落在多字节字符的中间字节（续延字节）上，`s.char(i)` 会抛出运行时错误：
-
-#### 9.6.13 char（UTF-8 字符访问）
-
-`s.char(i)` 返回**完整的 UTF-8 字符**（而非单字节）。支持负数索引：
+`s[i]` 返回**完整的 UTF-8 字符**（码点索引），不再返回单字节。多字节字符索引与字节数无关：
 
 ```al
 s = "你好"
-<: s.char(0)   # "你"（3字节，完整字符）
-<: s.char(3)   # "好"（完整字符）
-<: s.char(-1)  # "好"（反向索引）
+<: s.len     # 2
+<: s[0]      # "你"（完整字符）
+<: s[1]      # "好"（完整字符）
+<: s[-1]     # "好"
 ```
 
-`s.char(i)` 与 `s[i]` 的区别：
+对于纯 ASCII 字符串，每个码点恰好 1 字节，`s[i]` 与字节索引一致。
+
+#### 9.6.13 char / byte / bytes（字符与字节访问）
+
+`s.char(i)` 返回完整的 UTF-8 字符（码点索引），与 `s[i]` 等价：
+
+```al
+s = "你好"
+<: s.char(0)   # "你"
+<: s.char(1)   # "好"
+<: s.char(-1)  # "好"
+```
+
+`s.byte(i)` 提供字节级访问，返回第 `i` 个**字节**（`int`，范围 0~255）：
+
+```al
+s = "你好"
+<: s.byteLen     # 6
+<: s.byte(0)     # 228（"你"的 UTF-8 起始字节 0xE4）
+<: s.bytes()     # bytes 对象，共 6 字节
+```
+
+`s.bytes()` 返回 `bytes` 对象，`s.bytes().decode("utf-8") == s`（UTF-8 往返一致）：
+
+```al
+s = "你好"
+<: s.bytes().decode("utf-8")   # "你好"
+```
+
+`s[i]` 与 `s.char(i)` 的关系：
 
 | 操作 | `s[i]` | `s.char(i)` |
 |------|--------|-------------|
-| 返回 | 单字节 | 完整 UTF-8 字符 |
-| 对 ASCII | 相同 | 相同 |
-| 对多字节 | 返回字节片段 | 返回完整字符 |
-| 续延字节 | 无错误 | 抛出 RuntimeError |
+| 索引基准 | 码点 | 码点 |
+| 返回 | 完整 UTF-8 字符 | 完整 UTF-8 字符 |
+| 对 ASCII | 单字符 | 单字符 |
+| 对多字节 | 完整字符 | 完整字符 |
+| 越界 | 抛出运行时错误 | 抛出运行时错误 |
+
+字节级操作（`byteLen`/`byte(i)`/`bytes()`）用于需要底层编码访问的场景；`bytes` 类型与 `b"..."` 字面量见 §9.8。
 
 ### 9.7 字符串/列表切片
 
@@ -3875,7 +3913,7 @@ arr = [0, 1, 2, 3, 4, 5]
 - 超出范围的索引会被自动截断（不报错）
 - `step` 为负数时反向遍历
 - `step` 为 0 时抛出 RuntimeError：`error: slice step cannot be zero`
-- 字符串切片按 **UTF-8 字符边界**处理，负 step 反转时可能产生无效 UTF-8 字节序列
+- **字符串切片的索引按码点计**：`start`/`end`/`step` 均为码点索引，多字节字符不会被切裂，反向切片按字符（非字节）遍历
 
 **`.slice()` 方法（函数式等价）：** 字符串、数组、字典还提供 `.slice(start[, end[, step]])` 方法，与下标语法功能等价但可链式调用：
 
@@ -3891,21 +3929,92 @@ arr = [0, 1, 2, 3, 4]
 - 切片也支持表达式作为 `start`、`end`、`step`
 - 方法语法：`arr.slice(start, end, step)` / `str.slice(start, end, step)`
 
-**字符串切片的 UTF-8 安全：** 对于字符串切片（step > 0），`end` 会自动调整到最近的 UTF-8 字符边界，避免切裂多字节字符：
+**字符串切片的码点语义：** 字符串切片的索引按码点计，多字节 UTF-8 字符始终作为一个整体参与切片，不会产生残缺字节：
 
 ```al
 s = "你好世界"
-<: s[0:5]     # "你"（end=5自动调整为3，停在字符边界）
-<: s.slice(0, 5)  # "你"（同上）
+<: s[0:2]     # "你好"（前 2 个码点）
+<: s[1:]      # "好世界"（第 2 个码点到末尾）
+<: s.slice(0, 2)  # "你好"（等价）
+<: s[::-1]    # "界世好你"（按字符反向，UTF-8 字节序列完整）
 ```
 
-step < 0 时不会自动调整（反向字节遍历与字符边界冲突）。
+step < 0 时按字符反向遍历，每个多字节字符保持完整。
 
 切片赋值（待支持）：
 
 ```al
 # arr[1:3] = [99, 100]  # 未支持
 ```
+
+### 9.8 `bytes` 类型
+
+`bytes` 是不可变的字节序列类型，用于处理二进制数据（文件、网络、子进程输出）。与 Python 3 的 `bytes` 语义一致。
+
+#### 9.8.1 创建
+
+```al
+b1 = bytes("你好")        # 字符串 → bytes（UTF-8 编码），6 字节
+b2 = b"\xE8\xA6\x81"     # bytes 字面量（\xNN 十六进制转义）
+b3 = b"hello"            # ASCII bytes 字面量
+b4 = "你好".bytes()       # 字符串方法 → bytes
+```
+
+#### 9.8.2 操作
+
+```al
+b = bytes("你好")
+<: b.len          # 6（字节数）
+<: b[0]           # 228（int，第 0 字节 0xE4）
+<: b[0:3]         # bytes 对象（前 3 字节）
+<: b.hex()        # "e4bda0"（小写十六进制）
+<: b.decode()     # "你好"（UTF-8 解码，默认 replace 模式）
+<: str(b)         # "你好"（等价于 b.decode()）
+```
+
+| 操作 | 说明 |
+|------|------|
+| `b.len` | 字节数 |
+| `b[i]` | 第 i 字节（`int`，0~255）；越界抛错 |
+| `b[a:b:step]` | 字节切片，返回 `bytes`；越界自动截断 |
+| `b.decode()` / `b.decode("utf-8")` | UTF-8 解码为字符串，无效字节替换为 U+FFFD |
+| `b.decode("utf-8", "strict")` | 严格模式，无效字节抛 `RuntimeError` |
+| `b.hex()` | 十六进制字符串（小写） |
+| `bytes(x)` | string → bytes（UTF-8 编码）；bytes → bytes（原样） |
+| `str(b)` | 等同 `b.decode()` |
+
+> 字节索引返回 `int`（而非字符串），与 Python 一致。字符串的下标 `s[i]` 返回字符，字节访问需用 `s.byte(i)` 或 `s.bytes()`。
+
+### 9.9 字符迭代
+
+字符串默认按**字符（码点）**迭代，与 Python 3 一致：
+
+```al
+s = "你好"
+for ch : s {
+    <: ch          # "你"、"好"
+}
+```
+
+等价写法：
+
+```al
+for i : range(s.len) {
+    <: s[i]        # 完整字符
+}
+chars = s.split("")   # 字符列表
+```
+
+### 9.10 字节级 API
+
+| API | 说明 |
+|-----|------|
+| `s.byteLen` | 字节数（UTF-8 编码总长度） |
+| `s.byte(i)` | 第 i 字节（`int`，0~255）；越界抛错 |
+| `s.bytes()` | 返回 `bytes` 对象（等价 `bytes(s)`） |
+| `bytes(s)` | 字符串 → bytes（UTF-8 编码） |
+
+对于纯 ASCII 字符串，`s.len == s.byteLen`，`s.byte(i)` 与 `ord(s[i])` 相等。
 
 ---
 
@@ -4754,7 +4863,7 @@ function Multiply(a, b) {
 
 #### 12.3.1 re 模块（正则表达式）
 
-`re` 模块提供 PCRE2 驱动的正则表达式支持。
+`re` 模块提供 PCRE2 驱动的正则表达式支持。正则编译时启用 UTF 模式（`PCRE2_UTF`），模式与文本均按 **Unicode 码点**处理，`.`、`\w`、`\d` 等元字符作用于字符（码点）而非字节。
 
 **导入方式：**
 ```al
@@ -5226,7 +5335,8 @@ import fs
 | 函数 | 签名 | 说明 |
 |------|------|------|
 | `fs.open(path, mode)` | `(str, str) -> FileObj` | 打开文件，返回文件对象（mode: "r"/"w"/"a" 等） |
-| `fs.readFile(path)` | `(str) -> str` | 读取整个文件内容 |
+| `fs.readFile(path)` | `(str) -> str` | 读取整个文件内容（字符级字符串；UTF-8 严格解码，非法字节抛 RuntimeError） |
+| `fs.readBytes(path)` | `(str) -> bytes` | 读取整个文件原始字节（返回 `bytes` 对象，不做解码） |
 | `fs.writeFile(path, content)` | `(str, str) -> bool` | 写入文件，返回是否成功 |
 | `fs.exists(path)` | `(str) -> bool` | 判断路径是否存在 |
 | `fs.remove(path)` | `(str) -> bool` | 删除文件 |
@@ -5246,7 +5356,7 @@ import fs
 
 | 方法 | 签名 | 说明 |
 |------|------|------|
-| `f.read([size])` | `([int]) -> str` | 读取指定字节数（默认全部） |
+| `f.read([size])` | `([int]) -> str` | 读取指定字节数并 UTF-8 解码（默认全部；无效字节抛 RuntimeError） |
 | `f.write(data)` | `(str) -> int` | 写入数据，返回字节数 |
 | `f.close()` | `() -> void` | 关闭文件 |
 | `f.seek(offset, whence)` | `(int, int) -> void` | 设置文件位置（whence: 0=开头, 1=当前, 2=末尾） |
@@ -5262,6 +5372,11 @@ import fs
 fs.writeFile("/tmp/test.txt", "hello world")
 content = fs.readFile("/tmp/test.txt")
 <: content                 # "hello world"
+
+# 读取原始字节
+raw = fs.readBytes("/tmp/test.txt")
+<: raw.len                 # 11（字节数）
+<: raw.decode()            # "hello world"
 
 # 文件对象操作
 f = fs.open("/tmp/test.txt", "r")
@@ -5344,7 +5459,8 @@ import os
 | `os.setEnv(name, value)` | `(str, str) -> bool` | 设置环境变量 |
 | `os.unsetEnv(name)` | `(str) -> bool` | 删除环境变量 |
 | `os.system(cmd)` | `(str) -> int` | 执行系统命令，返回退出码 |
-| `os.popen(cmd, mode)` | `(str, str) -> str` | 执行命令并返回输出字符串 |
+| `os.popen(cmd, mode)` | `(str, str) -> str` | 执行命令并返回输出（UTF-8 严格解码，字符级字符串） |
+| `os.popenBytes(cmd, mode)` | `(str, str) -> bytes` | 执行命令并返回输出原始字节（`bytes` 对象，不做解码） |
 | `os.getCwd()` | `() -> str` | 获取当前工作目录 |
 | `os.chdir(path)` | `(str) -> bool` | 切换工作目录 |
 | `os.uname()` | `() -> dict` | 返回系统信息字典 |
@@ -5372,6 +5488,9 @@ os.setEnv("MY_VAR", "hello")
 
 output = os.popen("echo hi", "r")
 <: output                      # "hi\n"
+
+raw = os.popenBytes("echo hi", "r")
+<: raw.hex()                   # "68690a"（"hi\n" 的字节）
 
 info = os.uname()
 <: info.sysname                 # "Linux"
@@ -6104,9 +6223,9 @@ logging.basicConfig(logging.ERROR, void, void, void, void)
 
 如果根日志器已有处理器（如通过 `getLogger("")` 自动创建），后续调用 `basicConfig()` 只会修改日志级别，不会添加新处理器。
 
-**向后兼容接口：**
+**别名接口：**
 
-以下函数为旧版接口，保持可用：
+以下函数为常用别名，与对应函数等价：
 
 ```al
 assert(logging.levelName(10) == "DEBUG")      # 同 getLevelName
@@ -6801,8 +6920,8 @@ function Skipped() {
 
 | 符号 | 用途 | 示例 |
 |------|------|------|
-| `%"` | 格式化字符串前缀（推荐） | `%"value = {x}"` |
-| `f"` | 格式化字符串前缀（向后兼容） | `f"value = {x}"` |
+| `%"` | 格式化字符串前缀 | `%"value = {x}"` |
+| `f"` | 格式化字符串前缀 | `f"value = {x}"` |
 
 ### 16.11 其他符号
 
@@ -7070,6 +7189,7 @@ t = type(42)
 <: t.name          # "int"
 
 <: type("hello").name  # "str"
+<: type(b"hi").name    # "bytes"
 <: type([1,2,3]).name  # "list"
 <: type({1,2,3}).name  # "set"
 <: type({"a":1}).name  # "dict"
@@ -7125,7 +7245,8 @@ x : void = 5         # OK（void 注解无约束）
 | `bool(x)` | `(any) -> bool` | 转换为布尔值（0/空字符串/void→false，其余→true） |
 | `int(x)` | `(any) -> int` | 转换为整数（float→截断，字符串→解析，bool→0/1） |
 | `float(x)` | `(any) -> float` | 转换为浮点数（int→转换，字符串→解析，bool→0.0/1.0） |
-| `str(x)` | `(any) -> str` | 转换为字符串（使用内置 ToString()） |
+| `str(x)` | `(any) -> str` | 转换为字符串（使用内置 ToString()）；若 `x` 为 `bytes`，则为 UTF-8 解码（等同 `b.decode()`，无效字节替换为 U+FFFD） |
+| `bytes(x)` | `(str|bytes) -> bytes` | 字符串 → bytes（UTF-8 编码）；bytes → bytes（原样） |
 | `void()` | `() -> void` | 返回 void 值（无值标记，可用于显式赋空） |
 | `fstr(...)` | `(any...) -> str` | 字符串构造函数，将所有参数的字符串表示拼接为单一字符串（参数级拼接，不做 `{...}` 插值；插值请用 `%"..."` 字面量，见 §2.4） |
 | `tensor(arr)` | `(list) -> tensor` | 从数组创建张量（用于 graph 计算图，见 §18.8） |
@@ -7157,7 +7278,7 @@ x : void = 5         # OK（void 注解无约束）
 
 **注意：** `len(x)` 函数与 `.len` 属性功能相同。字符串、数组、字典、集合同时支持 `len(x)` 函数形式和 `x.len` 属性形式（`arr.len`、`str.len`、`d.len`、`s.len`）。
 
-**snake_case 拒绝：** 所有内置方法名为 camelCase（如 `.toString()`、`.startsWith()`、`.rFind()`）。VM 在分发方法时**显式拒绝** snake_case 写法，并给出指引错误。例如 `arr.to_string()` 报错 `'to_string' is incorrect, use 'toString'`；`str.startswith("x")` 报错 `'startswith' is incorrect, use 'startsWith'`；`s.to_list()` 报错 `'to_list' is incorrect, use 'toList'`。新增内置方法时必须同时加入对应的 snake_case 拒绝检查。
+**snake_case 拒绝：** 所有内置方法名为 camelCase（如 `.toString()`、`.startsWith()`、`.rfind()`）。VM 在分发方法时**显式拒绝** snake_case 写法，并给出指引错误。例如 `arr.to_string()` 报错 `'to_string' is incorrect, use 'toString'`；`str.startswith("x")` 报错 `'startswith' is incorrect, use 'startsWith'`；`s.to_list()` 报错 `'to_list' is incorrect, use 'toList'`。新增内置方法时必须同时加入对应的 snake_case 拒绝检查。
 
 **集合构造函数：**
 
@@ -8830,7 +8951,7 @@ try {
 | `.to_string()` | `.toString()` | `'to_string' is incorrect, use 'toString'` |
 | `.startswith()` | `.startsWith()` | `'startswith' is incorrect, use 'startsWith'` |
 | `.endswith()` | `.endsWith()` | `'endswith' is incorrect, use 'endsWith'` |
-| `.rfind()` | `.rFind()` | `'rfind' is incorrect, use 'rFind'` |
+| `.rFind()` | `.rfind()` | `'rFind' is incorrect, use 'rfind'` |
 | `.rstrip()` | `.rStrip()` | `'rstrip' is incorrect, use 'rStrip'` |
 | `.to_list()` | `.toList()` | `'to_list' is incorrect, use 'toList'` |
 
@@ -8848,7 +8969,7 @@ try {
 
 | 分类 | 约定 | 示例 |
 |------|------|------|
-| 内置类型构造函数 | 小写 | `int()`、`float()`、`str()`、`bool()`、`list()`、`set()`、`dict()`、`tensor()`、`void()`、`fstr()` |
+| 内置类型构造函数 | 小写 | `int()`、`float()`、`str()`、`bool()`、`list()`、`set()`、`dict()`、`tensor()`、`bytes()`、`void()`、`fstr()` |
 | 内置全局函数 | 小写 | `len()`、`range()`、`type()`、`print()`、`assert()`、`eval()`、`exec()`、`chr()`、`ord()`、`abs()`、`min()`、`max()`、`exit()`、`input()`、`readLine()`、`readRaw()`、`setRawMode()`、`feedInput()`、`waitGroup()` |
 | 模块函数 | camelCase | `socket.tcpConnect`、`http.get`、`fs.readFile`、`time.timeNs`、`os.getEnv` |
 | 模块常量 | UPPER_SNAKE_CASE | `math.PI`、`math.E`、`logging.DEBUG`、`logging.INFO` |

@@ -9,7 +9,7 @@ sl = {1, 2, 3}
 # 1. camelCase methods work
 assert(s.startsWith("hello") == true)
 assert(s.endsWith("world") == true)
-assert(s.rFind("world") == 6)
+assert(s.rfind("world") == 6)
 assert(s.contains("lo") == true)
 assert(arr.toString().len > 0)
 assert(sl.toList().len == 3)
@@ -34,7 +34,7 @@ try {
 }
 
 try {
-    x = s.rfind("world")
+    x = s.rFind("world")
 } catch e {
     assert(e.message.contains("rfind") || e.message.contains("rFind"))
 }

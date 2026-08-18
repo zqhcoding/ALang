@@ -37,10 +37,10 @@ assert(1 == 1, "should not fire")
 wg = waitGroup()
 assert(type(wg).name == "object")
 
-# snake_case rejection: VM rejects .to_string/.startswith/.rfind/.to_list with error directing to camelCase
+# built-in methods follow camelCase (str.rfind is the all-lowercase exception)
 s = "hello"
 assert(s.startsWith("he") == true)
-assert(s.rFind("l") == 3)
+assert(s.rfind("l") == 3)
 # .toString() works on containers (not on strings themselves)
 arr = [1, 2, 3]
 assert(arr.toString() == "[1, 2, 3]")

@@ -444,7 +444,7 @@ class _Logger {
         if cn == void { cn = "" }
         fn = ""
         if pn.len > 0 {
-            dot = pn.rFind("/")
+            dot = pn.rfind("/")
             if dot >= 0 {
                 fn = pn.slice(dot + 1, pn.len)
             } else {
@@ -546,7 +546,7 @@ function getLogger(name) {
         _loggers.put("", root)
         return root
     }
-    dotPos = name.rFind(".")
+    dotPos = name.rfind(".")
     if dotPos >= 0 {
         parentName = name.slice(0, dotPos)
         parent = getLogger(parentName)

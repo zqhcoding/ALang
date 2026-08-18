@@ -136,7 +136,7 @@ void VM::CleanupCoroNativeContexts() {
     }
     // Only free if CoroBlock wrapped it in an entry (coroNativeContextWrapped
     // flag set). Raw contexts (no cleanup registered, or already unwrapped by
-    // CoroUnblock) are left alone — their native module owns them.
+    // CoroUnblock) are left alone - their native module owns them.
     if (hf->coroNativeContextWrapped) {
       auto *entry = static_cast<CoroNativeContextEntry *>(hf->coroNativeContext);
       if (entry->cleanup != nullptr) {
@@ -240,7 +240,7 @@ VM::~VM() {
   }
   // Detach cached native module namespace objects from the cache. They were
   // GcRef'd in InstImportNativeModule; ReleaseAll below frees them (and their
-  // attrs' NativeFuncExt slots) unconditionally. Do NOT GcUnref here — if Run()
+  // attrs' NativeFuncExt slots) unconditionally. Do NOT GcUnref here - if Run()
   // completed, mainCoro's stack Slot already GcUnref'd them to 0 and freed
   // them, making this pointer dangling.
   for (auto &[name, entry] : nativeModuleCache_) {
@@ -249,7 +249,7 @@ VM::~VM() {
   // Detach coroutines still in the scheduler queues. mainCoro is normally
   // freed by RunCoroUntilDone's cleanup (balanced by the GcRef in Run), but
   // if Run() was never called or threw before completion, it remains in the
-  // heap and ReleaseAll will free it. Do NOT GcUnref — let ReleaseAll handle
+  // heap and ReleaseAll will free it. Do NOT GcUnref - let ReleaseAll handle
   // all objects uniformly.
   readyQueue_.clear();
   stdinBlockedCoros_.clear();
@@ -276,7 +276,7 @@ VM::~VM() {
   // have been cleared, so this frees every Object/Array/Dict/GcString/HeapFrame
   // and their malloc-backed internal buffers (FlatHashMap buckets, std::vector
   // elements, std::string data) which ASAN tracks. __finalize is run on objects
-  // with native resources. Must run before SetVM(nullptr) — CallFinalizer
+  // with native resources. Must run before SetVM(nullptr) - CallFinalizer
   // needs vm_ to look up __finalize.
   GcCollector::instance().ReleaseAll();
   GcCollector::instance().SetVM(nullptr);
@@ -433,11 +433,11 @@ static void DrainConsoleRecords(VM *vm, HANDLE hConsole) {
 #endif  // _WIN32
 }  // namespace
 
-// Stdin ready callback for lang::EventLoop — reads available data and wakes all blocked coroutines
+// Stdin ready callback for lang::EventLoop - reads available data and wakes all blocked coroutines
 // On EOF, pushes empty string to signal EOF so coroutines can detect it. The
 // sentinel is re-pushed on every firing (a closed pipe / exhausted file keeps
 // firing), so coroutines that read again after EOF keep getting "" instead of
-// hanging — matching the POSIX path.
+// hanging - matching the POSIX path.
 static void StdinReadyCallback(void *vmCtx, int fd, uint32_t events) {
   auto *vm = static_cast<VM *>(vmCtx);
 #ifdef _WIN32
@@ -446,7 +446,7 @@ static void StdinReadyCallback(void *vmCtx, int fd, uint32_t events) {
   // the pipe peek entirely: a pipe query right after a console API ran blocks
   // while the pseudo-console parser is mid-conversion. The records are drained
   // below; pipe bytes (if any arrive meanwhile) are picked up by the next poll
-  // — whose own peek runs first and stays safe.
+  // - whose own peek runs first and stays safe.
   const bool recordsOnly = (events & lang::kEventWrite) != 0;
   // Use the actual fd-0 handle: with stdin redirected (`< file`), GetStdHandle
   // still returns the console while the fd is the file/pipe.
@@ -457,7 +457,7 @@ static void StdinReadyCallback(void *vmCtx, int fd, uint32_t events) {
     // only non-character records are pending)
     DrainConsoleRecords(vm, hStdin);
   } else {
-    // Piped stdin — either an ordinary redirect or a pseudo-console (ConPTY)
+    // Piped stdin - either an ordinary redirect or a pseudo-console (ConPTY)
     // input pipe.
     //
     // IMPORTANT ordering under a pseudo-console: PeekNamedPipe/ReadFile on the
@@ -487,12 +487,12 @@ static void StdinReadyCallback(void *vmCtx, int fd, uint32_t events) {
         // queue is drained, which would end the REPL prematurely. Only a failed
         // PeekNamedPipe (ERROR_BROKEN_PIPE) means the pipe is really closed.
       } else if (GetLastError() == ERROR_BROKEN_PIPE) {
-        // Pipe closed — EOF sentinel. Re-pushed on every firing so coroutines
+        // Pipe closed - EOF sentinel. Re-pushed on every firing so coroutines
         // that read again after EOF still see it (matching the POSIX path).
         stdinIsPipe = true;
         vm->PushInputQueue("");
       } else {
-        // Non-pipe handle (regular file redirection, etc.): read directly —
+        // Non-pipe handle (regular file redirection, etc.): read directly -
         // such handles never block and report EOF via ok&&n==0
         char buf[256];
         DWORD n = 0;
@@ -508,7 +508,7 @@ static void StdinReadyCallback(void *vmCtx, int fd, uint32_t events) {
     } else if (hStdin != INVALID_HANDLE_VALUE && recordsOnly) {
       // Records-only firing: do NOT touch the pipe (a pipe query right after a
       // console API ran blocks while the parser is mid-conversion). Establish
-      // the pipe test via GetConsoleMode — which never blocks.
+      // the pipe test via GetConsoleMode - which never blocks.
       DWORD cm = 0;
       if (!GetConsoleMode(hStdin, &cm)) {
         stdinIsPipe = true;
@@ -536,7 +536,7 @@ static void StdinReadyCallback(void *vmCtx, int fd, uint32_t events) {
       vm->PushInputQueue(std::move(pipeChunk));
     }
   }
-  // Wake all coroutines blocked on stdin — they'll re-check inputQueue_ on resume
+  // Wake all coroutines blocked on stdin - they'll re-check inputQueue_ on resume
   for (auto *hf : vm->GetStdinBlockedCoros()) {
     vm->CoroUnblock(hf, nullptr);
   }
@@ -551,10 +551,10 @@ static void StdinReadyCallback(void *vmCtx, int fd, uint32_t events) {
     StripStdinBom(chunk);
     vm->PushInputQueue(std::move(chunk));
   } else if (n == 0) {
-    // EOF — push empty string as sentinel so coroutines know stdin is closed.
+    // EOF - push empty string as sentinel so coroutines know stdin is closed.
     vm->PushInputQueue("");
   }
-  // Wake all coroutines blocked on stdin — they'll re-check inputQueue_ on resume
+  // Wake all coroutines blocked on stdin - they'll re-check inputQueue_ on resume
   for (auto *hf : vm->GetStdinBlockedCoros()) {
     vm->CoroUnblock(hf, nullptr);
   }
@@ -630,7 +630,7 @@ void EnableRaw() {
       // instead of 0xE0/0x00-prefixed scan-code pairs
       rawMode |= ENABLE_VIRTUAL_TERMINAL_INPUT;
       if (!SetConsoleMode(g_hConsole, rawMode)) {
-        // Legacy consoles may not support ENABLE_VIRTUAL_TERMINAL_INPUT — retry
+        // Legacy consoles may not support ENABLE_VIRTUAL_TERMINAL_INPUT - retry
         // without it so raw mode still applies
         SetConsoleMode(g_hConsole, rawMode & ~ENABLE_VIRTUAL_TERMINAL_INPUT);
       }
@@ -694,6 +694,13 @@ void AppendSlotStrRecursive(const Slot &slot, std::string &result, int depth) {
     }
     case SlotString: {
       result += slot.GetString()->c_str();
+      break;
+    }
+    case SlotBytes: {
+      GcBytes *gb = slot.GetBytes();
+      if (gb != nullptr) {
+        result.append(gb->data.data(), gb->data.size());
+      }
       break;
     }
     case SlotTypeType: {
@@ -950,7 +957,6 @@ Slot VM::ConvertConstType(ConstType type, const std::string &value) {
     }
     case ConstType_bool: {
       slot = Slot::Bool(value == "true" ? true : false);
-      slot = Slot::Bool(value == "true" ? true : false);
       return slot;
     }
     case ConstType_int: {
@@ -970,6 +976,11 @@ Slot VM::ConvertConstType(ConstType type, const std::string &value) {
       // F-string constants are handled by fstr intrinsic, not as regular constants
       GcString *gs = stringPool_.Intern(value);
       slot = Slot::String(gs);
+      return slot;
+    }
+    case ConstType_bytes: {
+      auto *gb = GcNew<GcBytes>(value);
+      slot = Slot::Bytes(gb);
       return slot;
     }
     case ConstType_list:
@@ -1010,6 +1021,12 @@ Slot VM::ConvertConstType(const Constant &cons) {
     case ConstType_fstr:
       slot = Slot::InternedString(stringPool_.Intern(cons.value.str ? cons.value.str : ""));
       return slot;
+    case ConstType_bytes: {
+      const char *raw = cons.value.str != nullptr ? cons.value.str : "";
+      auto *gb = GcNew<GcBytes>(raw, cons.strLen > 0 ? cons.strLen : std::strlen(raw));
+      slot = Slot::Bytes(gb);
+      return slot;
+    }
     default:
       throw RuntimeError("error: unexpected constant type " + std::to_string(cons.type), GetCurrentFileName(),
                          GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
@@ -1405,26 +1422,9 @@ static size_t CharLen(std::string_view str, size_t pos) {
   return 1;
 }
 
-// Adjust exclusive slice end backward to nearest UTF-8 character boundary.
-// The byte at str[end] is the first byte NOT included in the slice.
-static ssize_t AdjustToCharBoundary(std::string_view str, ssize_t end) {
-  if (end <= 0 || end >= static_cast<ssize_t>(str.size())) {
-    return end;
-  }
-  unsigned char c = static_cast<unsigned char>(str[end]);
-  if (!(c >= 0x80 && c <= 0xBF)) {
-    return end;
-  }
-  // Backtrack past continuation bytes to the start byte
-  while (end > 0) {
-    --end;
-    c = static_cast<unsigned char>(str[end]);
-    if (!(c >= 0x80 && c <= 0xBF)) {
-      break;
-    }
-  }
-  return end;
-}
+// AdjustToCharBoundary removed. Slicing now uses codepoint indices
+// directly, so there's no need to backtrack byte positions to char
+// boundaries. CodepointToByteIndex/Utf8CharByteLen (in gc.h) replace it.
 
 // Handle string method dispatch
 Slot VM::HandleStringMethod(GcString *gs, const std::string &method, const SlotArgsView &args) {
@@ -1471,34 +1471,49 @@ Slot VM::HandleStringMethod(GcString *gs, const std::string &method, const SlotA
       result = Slot::String(stringPool_.StoreUnique(std::move(trimmed)));
     }
   } else if (method == "find") {
+    // str.find(sub[, startPos]) - returns CODEPOINT index of the
+    // first occurrence. startPos is also a
+    // codepoint index. Returns -1 if not found.
     if (args.empty() || args[0].Type() != SlotString) {
       throw RuntimeError("error: str.find() requires a string argument", GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
     }
-    size_t startPos = 0;
+    size_t startCp = 0;
     if (args.size() >= 2 && args[1].Type() == SlotInt) {
-      startPos = static_cast<size_t>(args[1].GetInt());
+      startCp = static_cast<size_t>(args[1].GetInt());
+      if (startCp > gs->CodepointCount()) {
+        startCp = gs->CodepointCount();
+      }
     }
-    size_t pos = strVal.find(args[0].GetString()->c_str(), startPos);
-    result = Slot::Int((pos == std::string::npos) ? -1 : static_cast<ssize_t>(pos));
-    result = Slot::Int((pos == std::string::npos) ? -1 : static_cast<ssize_t>(pos));
-  } else if (method == "rFind") {
+    size_t startByte = CodepointToByteIndex(strVal, startCp);
+    const GcString *needleGs = args[0].GetString();
+    size_t pos = strVal.find(needleGs->data.data(), startByte, needleGs->data.size());
+    if (pos == std::string::npos) {
+      result = Slot::Int(-1);
+    } else {
+      result = Slot::Int(static_cast<ssize_t>(ByteToCodepointIndex(strVal, pos)));
+    }
+  } else if (method == "rfind") {
+    // str.rfind(sub) - returns CODEPOINT index of last occurrence.
     if (args.empty() || args[0].Type() != SlotString) {
-      throw RuntimeError("error: str.rFind() requires a string argument", GetCurrentFileName(), GetCurrentLineno(),
+      throw RuntimeError("error: str.rfind() requires a string argument", GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
     }
-    size_t pos = strVal.rfind(args[0].GetString()->c_str());
-    result = Slot::Int((pos == std::string::npos) ? -1 : static_cast<ssize_t>(pos));
-    result = Slot::Int((pos == std::string::npos) ? -1 : static_cast<ssize_t>(pos));
-  } else if (method == "rfind") {
-    throw RuntimeError("error: 'rfind' is incorrect, use 'rFind'", GetCurrentFileName(), GetCurrentLineno(),
+    const GcString *needleGs = args[0].GetString();
+    size_t pos = strVal.rfind(needleGs->data.data(), strVal.size(), needleGs->data.size());
+    if (pos == std::string::npos) {
+      result = Slot::Int(-1);
+    } else {
+      result = Slot::Int(static_cast<ssize_t>(ByteToCodepointIndex(strVal, pos)));
+    }
+  } else if (method == "rFind") {
+    throw RuntimeError("error: 'rFind' is incorrect, use 'rfind'", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
   } else if (method == "contains") {
     if (args.empty() || args[0].Type() != SlotString) {
       throw RuntimeError("error: str.contains() requires a string argument", GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
     }
-    result = Slot::Bool(strVal.find(args[0].GetString()->c_str()) != std::string::npos);
     result = Slot::Bool(strVal.find(args[0].GetString()->c_str()) != std::string::npos);
   } else if (method == "startsWith") {
     if (args.empty() || args[0].Type() != SlotString) {
@@ -1629,8 +1644,9 @@ Slot VM::HandleStringMethod(GcString *gs, const std::string &method, const SlotA
     }
     const std::string &sub = args[0].GetString()->c_str();
     if (sub.empty()) {
-      result = Slot::Int(static_cast<ssize_t>(strVal.size() + 1));
-      result = Slot::Int(static_cast<ssize_t>(strVal.size() + 1));
+      // Empty substring: return codepoint count + 1 (empty match before,
+      // between, and after every codepoint).
+      result = Slot::Int(static_cast<ssize_t>((gs ? gs->CodepointCount() : 0) + 1));
     } else {
       ssize_t cnt = 0;
       size_t pos = 0;
@@ -1638,7 +1654,6 @@ Slot VM::HandleStringMethod(GcString *gs, const std::string &method, const SlotA
         ++cnt;
         pos += sub.size();
       }
-      result = Slot::Int(cnt);
       result = Slot::Int(cnt);
     }
   } else if (method == "strip") {
@@ -1669,13 +1684,15 @@ Slot VM::HandleStringMethod(GcString *gs, const std::string &method, const SlotA
     throw RuntimeError("error: 'rstrip' is incorrect, use 'rStrip'", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
   } else if (method == "char") {
-    // str.char(i) — return complete UTF-8 character at byte position i
+    // str.char(i) - return complete UTF-8 character at codepoint index i.
+    // Identical to s[i] (kept as a method-form alias for callers that
+    // prefer method syntax).
     if (args.size() < 1 || args[0].Type() != SlotInt) {
       throw RuntimeError("error: str.char() requires an integer argument", GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
     }
+    ssize_t strLen = static_cast<ssize_t>(gs ? gs->CodepointCount() : 0);
     ssize_t index = args[0].GetInt();
-    ssize_t strLen = static_cast<ssize_t>(strVal.size());
     if (index < 0) {
       index += strLen;
     }
@@ -1684,19 +1701,42 @@ Slot VM::HandleStringMethod(GcString *gs, const std::string &method, const SlotA
                          GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
     }
     size_t uindex = static_cast<size_t>(index);
-    unsigned char c = static_cast<unsigned char>(strVal[uindex]);
-    if (c >= 0x80 && c <= 0xBF) {
-      throw RuntimeError("error: byte index " + std::to_string(index) + " is not a character boundary",
-                         GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    size_t bytePos = CodepointToByteIndex(strVal, uindex);
+    size_t clen = Utf8CharByteLen(strVal, bytePos);
+    if (clen == 0) {
+      clen = 1;
     }
-    size_t clen = CharLen(strVal, uindex);
-    if (uindex + clen > strVal.size()) {
-      clen = strVal.size() - uindex;
+    if (bytePos + clen > strVal.size()) {
+      clen = strVal.size() - bytePos;
     }
-    result = Slot::String(stringPool_.StoreUnique(strVal.substr(uindex, clen)));
+    result = Slot::String(stringPool_.StoreUnique(strVal.substr(bytePos, clen)));
+  } else if (method == "byte") {
+    // str.byte(i) - return the byte value (0-255) of the UTF-8 byte at byte
+    // position i. byte positions run over the raw UTF-8 encoding, not
+    // codepoints (use s[i] for codepoint access).
+    if (args.size() < 1 || args[0].Type() != SlotInt) {
+      throw RuntimeError("error: str.byte() requires an integer argument", GetCurrentFileName(), GetCurrentLineno(),
+                         GetCurrentColStart(), GetCurrentColLen());
+    }
+    ssize_t byteLen = static_cast<ssize_t>(strVal.size());
+    ssize_t index = args[0].GetInt();
+    if (index < 0) {
+      index += byteLen;
+    }
+    if (index < 0 || index >= byteLen) {
+      throw RuntimeError("error: str.byte() index out of bounds: " + std::to_string(index), GetCurrentFileName(),
+                         GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    }
+    result = Slot::Int(static_cast<unsigned char>(strVal[static_cast<size_t>(index)]));
+  } else if (method == "bytes") {
+    // str.bytes() - return a bytes object containing the raw UTF-8 encoding.
+    auto *gb = GcNew<GcBytes>(strVal);
+    result = Slot::Bytes(gb);
   } else if (method == "slice") {
-    // str.slice(start[, end[, step]) — functional alternative to str[start:end:step] syntax
-    ssize_t strLen = static_cast<ssize_t>(strVal.size());
+    // str.slice(start[, end[, step]) - functional alternative to str[start:end:step] syntax.
+    // start/end are CODEPOINT indices.
+    // Mirrors InstLoadSlice semantics. Step iterates codepoints, not bytes.
+    ssize_t strLen = static_cast<ssize_t>(gs ? gs->CodepointCount() : 0);
     ssize_t step = 1;
     if (args.size() >= 3 && args[2].Type() == SlotInt) {
       step = args[2].GetInt();
@@ -1758,17 +1798,74 @@ Slot VM::HandleStringMethod(GcString *gs, const std::string &method, const SlotA
 
     GcStrData sliceStr;
     if (step > 0 && start < end) {
-      end = AdjustToCharBoundary(strVal, end);
-      if (start < end) {
-        sliceStr.reserve(static_cast<size_t>((end - start) / step + 1));
-        for (ssize_t i = start; i < end; i += step) {
-          sliceStr += strVal[static_cast<size_t>(i)];
+      // Forward iteration by codepoint.
+      size_t bytePos = CodepointToByteIndex(strVal, static_cast<size_t>(start));
+      size_t cp = static_cast<size_t>(start);
+      while (cp < static_cast<size_t>(end) && bytePos < strVal.size()) {
+        size_t clen = Utf8CharByteLen(strVal, bytePos);
+        if (clen == 0) {
+          clen = 1;
+        }
+        if (bytePos + clen > strVal.size()) {
+          clen = strVal.size() - bytePos;
+        }
+        sliceStr.append(strVal.data() + bytePos, clen);
+        bytePos += clen;
+        ++cp;
+        for (ssize_t skip = step - 1; skip > 0 && cp < static_cast<size_t>(end) && bytePos < strVal.size(); --skip) {
+          size_t skipLen = Utf8CharByteLen(strVal, bytePos);
+          if (skipLen == 0) {
+            skipLen = 1;
+          }
+          bytePos += skipLen;
+          ++cp;
         }
       }
     } else if (step < 0 && start > end) {
-      sliceStr.reserve(static_cast<size_t>((start - end) / (-step) + 1));
-      for (ssize_t i = start; i > end; i += step) {
-        sliceStr += strVal[static_cast<size_t>(i)];
+      // Reverse iteration: collect (pos, len) spans for codepoints in
+      // (end, start], then iterate that list in reverse stepping by |step|.
+      size_t startCp = static_cast<size_t>(start);
+      size_t endCp = static_cast<size_t>(end);
+      size_t lowerCp = endCp + 1;
+      size_t upperCp = startCp;
+      size_t totalChars = (upperCp >= lowerCp && upperCp < static_cast<size_t>(strLen))
+                              ? (upperCp - lowerCp + 1)
+                              : 0;
+      if (totalChars > 0) {
+        struct CharSpan { size_t pos; size_t len; };
+        CharSpan *spans = nullptr;
+        try {
+          spans = new CharSpan[totalChars];
+        } catch (...) {
+          spans = nullptr;
+        }
+        if (spans != nullptr) {
+          size_t bytePos = 0;
+          size_t cp = 0;
+          size_t spanIdx = 0;
+          while (cp <= upperCp && bytePos < strVal.size() && spanIdx < totalChars) {
+            size_t clen = Utf8CharByteLen(strVal, bytePos);
+            if (clen == 0) {
+              clen = 1;
+            }
+            if (bytePos + clen > strVal.size()) {
+              clen = strVal.size() - bytePos;
+            }
+            if (cp >= lowerCp) {
+              spans[spanIdx].pos = bytePos;
+              spans[spanIdx].len = clen;
+              ++spanIdx;
+            }
+            bytePos += clen;
+            ++cp;
+          }
+          ssize_t stepMag = -step;
+          for (ssize_t i = static_cast<ssize_t>(totalChars) - 1; i >= 0; i -= stepMag) {
+            const CharSpan &span = spans[static_cast<size_t>(i)];
+            sliceStr.append(strVal.data() + span.pos, span.len);
+          }
+          delete[] spans;
+        }
       }
     }
 
@@ -1779,6 +1876,117 @@ Slot VM::HandleStringMethod(GcString *gs, const std::string &method, const SlotA
     }
   } else {
     throw RuntimeError("error: unknown string method '" + method + "'", GetCurrentFileName(), GetCurrentLineno(),
+                       GetCurrentColStart(), GetCurrentColLen());
+  }
+
+  return result;
+}
+
+// Decode a UTF-8 byte sequence into a string. In "replace" mode invalid
+// bytes become U+FFFD; in "strict" mode the first invalid sequence throws.
+// Returns false if strict mode hit an invalid byte (caller throws).
+static bool DecodeUtf8Bytes(const std::string_view &raw, GcStrData &out, bool strict) {
+  size_t i = 0;
+  const size_t len = raw.size();
+  while (i < len) {
+    unsigned char c = static_cast<unsigned char>(raw[i]);
+    if (c < 0x80) {
+      out += static_cast<char>(c);
+      ++i;
+      continue;
+    }
+    size_t seqLen = Utf8CharByteLen(raw, i);
+    bool valid = seqLen >= 2 && i + seqLen <= len;
+    if (valid) {
+      // Validate continuation bytes and overlong/surrogate encoding.
+      for (size_t k = 1; k < seqLen; ++k) {
+        unsigned char cc = static_cast<unsigned char>(raw[i + k]);
+        if (cc < 0x80 || cc > 0xBF) {
+          valid = false;
+          break;
+        }
+      }
+      if (valid) {
+        unsigned char c0 = c;
+        if (seqLen == 2) {
+          valid = c0 >= 0xC2;  // reject overlong 0xC0/0xC1
+        } else if (seqLen == 3) {
+          unsigned char c1 = static_cast<unsigned char>(raw[i + 1]);
+          valid = !(c0 == 0xE0 && c1 < 0xA0) &&  // reject overlong
+                  !(c0 == 0xED && c1 > 0x9F);    // reject surrogate D800-DFFF
+        } else if (seqLen == 4) {
+          unsigned char c1 = static_cast<unsigned char>(raw[i + 1]);
+          valid = !(c0 == 0xF0 && c1 < 0x90) &&  // reject overlong
+                  !(c0 == 0xF4 && c1 > 0x8F);    // reject > U+10FFFF
+        }
+      }
+    }
+    if (valid) {
+      out.append(raw.data() + i, seqLen);
+      i += seqLen;
+    } else if (strict) {
+      return false;
+    } else {
+      out += "\xEF\xBF\xBD";  // U+FFFD
+      ++i;
+    }
+  }
+  return true;
+}
+
+// Handle bytes method dispatch (decode, hex).
+Slot VM::HandleBytesMethod(GcBytes *gb, const std::string &method, const SlotArgsView &args) {
+  GcGuard _g;
+  static const GcStrData kEmpty;
+  const GcStrData &data = gb != nullptr ? gb->data : kEmpty;
+  Slot result;
+
+  if (method == "decode") {
+    std::string_view raw(data.data(), data.size());
+    bool strict = false;
+    if (!args.empty()) {
+      const Slot &encoding = args[0];
+      if (encoding.IsString()) {
+        std::string_view enc(encoding.GetString()->data.data(), encoding.GetString()->data.size());
+        if (enc == "strict") {
+          strict = true;
+        } else if (enc != "utf-8" && enc != "utf8" && enc != "replace") {
+          throw RuntimeError("error: unknown encoding '" + std::string(enc) + "' for bytes.decode, only utf-8 is supported",
+                             GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+        }
+      }
+      if (args.size() > 1) {
+        const Slot &mode = args[1];
+        if (mode.IsString()) {
+          std::string_view m(mode.GetString()->data.data(), mode.GetString()->data.size());
+          if (m == "strict") {
+            strict = true;
+          } else if (m != "replace" && m != "ignore") {
+            throw RuntimeError("error: unknown decode error mode '" + std::string(m) +
+                                 "' for bytes.decode, expected replace/strict/ignore",
+                               GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+          }
+        }
+      }
+    }
+    GcStrData decoded;
+    if (!DecodeUtf8Bytes(raw, decoded, strict)) {
+      throw RuntimeError("error: invalid UTF-8 sequence in bytes.decode with strict mode", GetCurrentFileName(),
+                         GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    }
+    result = Slot::String(stringPool_.StoreUnique(std::move(decoded)));
+  } else if (method == "hex") {
+    static const char kHex[] = "0123456789abcdef";
+    GcStrData hexStr;
+    hexStr.reserve(data.size() * 2);
+    for (size_t i = 0; i < data.size(); ++i) {
+      unsigned char c = static_cast<unsigned char>(data[i]);
+      hexStr += kHex[c >> 4];
+      hexStr += kHex[c & 0xF];
+    }
+    result = Slot::String(stringPool_.StoreUnique(std::move(hexStr)));
+  } else {
+    throw RuntimeError("error: unknown bytes method '" + method + "'", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
   }
 
@@ -2166,7 +2374,7 @@ Slot VM::HandleArrayMethod(Object *arr, const std::string &method, const SlotArg
     }
     result = Slot::String(stringPool_.StoreUnique(std::move(joined)));
   } else if (method == "slice") {
-    // arr.slice(start[, end[, step]]) — functional alternative to arr[start:end:step]
+    // arr.slice(start[, end[, step]]) - functional alternative to arr[start:end:step]
     ssize_t step = 1;
     if (args.size() >= 3 && args[2].Type() == SlotInt) {
       step = args[2].GetInt();
@@ -2980,7 +3188,7 @@ Slot VM::HandleWaitGroupMethod(Object *wgObj, const std::string &method, const S
     result = Slot::MakeObject(wgObj);
   } else if (method == "done") {
     if (data->counter <= 0) {
-      // Negative done — similar to Go's panic
+      // Negative done - similar to Go's panic
       throw RuntimeError("error: wg.done() called more times than wg.add()", GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
     }
@@ -3030,7 +3238,7 @@ Slot VM::CallFunctionAndReturn(size_t codeIndex, Object *moduleObject, Upvalue *
   // to savedFrameDepth, which means the function has returned. Exit on
   // coroYieldRequested_ too: a nested native blocking call (async I/O) sets it
   // and rewinds the current frame's pc to re-dispatch on resume. These callers
-  // must not consume a real result below — returning early prevents an
+  // must not consume a real result below - returning early prevents an
   // infinite re-execution loop of the yielding native call.
   try {
     while (frameDepth_ > savedFrameDepth && !coroYieldRequested_) {
@@ -3157,7 +3365,7 @@ Slot VM::RunFunctionToCompletion(size_t codeIndex, Object *moduleObject, Upvalue
   root.type = CodeModule;
   root.code = moduleCodeIndex;
   root.instsBase = moduleCode.insts.data();
-  root.instsCount = 0;  // Never executed — only provides global context
+  root.instsCount = 0;  // Never executed - only provides global context
   root.numVars = moduleCode.symbols.size();
   root.numArgs = 0;
   root.upvalues = nullptr;
@@ -3216,7 +3424,7 @@ Slot VM::RunFunctionToCompletion(size_t codeIndex, Object *moduleObject, Upvalue
   // Refcount balance:
   //   - GcRef at line 3119  : held-during-run anchor (covers hf across the
   //                          nested RunCoroUntilDone loop, which GcUnref's DONE
-  //                          coroutines it pops from readyQueue_ — including
+  //                          coroutines it pops from readyQueue_ - including
   //                          potentially hf itself if a sibling frees it).
   //   - GcRef below         : readyQueue_ ownership slot.
   //   - RunCoroUntilDone cleanup : GcUnref's hf once it reaches CORO_DONE
@@ -3226,7 +3434,7 @@ Slot VM::RunFunctionToCompletion(size_t codeIndex, Object *moduleObject, Upvalue
   //                          copied out of hf->result before the free.
   // Unlike InstCo, there is no Slot::Coro user handle to keep hf alive
   // after this function returns, so the held-during-run anchor MUST stay
-  // pinned until RunCoroUntilDone returns — releasing it early (as a prior
+  // pinned until RunCoroUntilDone returns - releasing it early (as a prior
   // commit did) makes the cleanup GcUnref free hf, then the trailing
   // GcUnref writes through freed slab memory and corrupts the freelist.
   GcRef(reinterpret_cast<GcHeader *>(hf));
@@ -3530,7 +3738,7 @@ Slot VM::EvalOrExec(const char *codeStr, Object *globalDict, Object *localDict, 
     return false;
   };
 
-  // Step 6: Dispatch loop — run instructions until the eval frame returns
+  // Step 6: Dispatch loop - run instructions until the eval frame returns
   // (frameDepth_ drops to savedDepth).  Exception routing stays within this
   // loop; if no handler is found, names are synced and the exception re-throws
   // to Run()'s handler for standard error output.
@@ -3779,7 +3987,7 @@ void VM::CloseUpvaluesForFrame(Frame *frame) {
       }
       // Release the openUpvalues_ chain's reference. If no closures reference
       // this upvalue, refcount reaches 0 and the reaper frees it on the next
-      // Collect. (Do not delete here — the GC sweep may be iterating.)
+      // Collect. (Do not delete here - the GC sweep may be iterating.)
       uv->release();
     } else {
       prev = uv;
@@ -3818,7 +4026,7 @@ Slot *VM::FindLoadedName(const std::string &str) {
     if (!frame.vars.empty() && frame.vars[0].Type() == SlotObject) {
       Object *obj = static_cast<Object *>(frame.vars[0].GetPtr());
       if (obj != nullptr && internId != kUnknownNameId) {
-        // Search flatAttrs first (always current — IC stores write here directly)
+        // Search flatAttrs first (always current - IC stores write here directly)
         if (obj->classCodeIndex > 0 && obj->classCodeIndex < codes_.size() && !obj->flatAttrs.empty()) {
           auto &classCode = codes_[obj->classCodeIndex];
           for (size_t fi = 0; fi < classCode.symInternIds.size() && fi < obj->flatAttrs.size(); ++fi) {
@@ -4404,7 +4612,7 @@ Result VM::Run(const std::vector<Argument> &args) {
   }
 
   // Go-like scheduler: main code runs as a HeapFrame (coroutine) via RunCoroUntilDone.
-  // This replaces the old inline dispatch loop — the scheduler handles instruction dispatch,
+  // This replaces the old inline dispatch loop - the scheduler handles instruction dispatch,
   // I/O pumping, and cooperative multitasking among all ready coroutines.
   HeapFrame *mainCoro = GcNew<HeapFrame>();
   mainCoro->state = CORO_READY;
@@ -4426,7 +4634,7 @@ Result VM::Run(const std::vector<Argument> &args) {
     runResult = RunCoroUntilDone(mainCoro);
   } catch (Exception &ex) {
     // Strip "unhandled exception in coroutine: " prefix added by RunCoroSlice
-    // for the main coroutine — main errors should use the original format.
+    // for the main coroutine - main errors should use the original format.
     std::string msg = ex.what();
     const std::string kCoroPrefix = "error: unhandled exception in coroutine: ";
     if (msg.size() >= kCoroPrefix.size() && msg.compare(0, kCoroPrefix.size(), kCoroPrefix) == 0) {
@@ -4435,7 +4643,7 @@ Result VM::Run(const std::vector<Argument> &args) {
     int line = ex.lineno() != -1 ? ex.lineno() : GetCurrentLineno();
     const std::string &fn = !ex.filename().empty() ? ex.filename() : filename();
     ::ReportError(fn, line, ex.colStart(), ex.colLen(), msg);
-    // Release GC heap before exit — exit() skips ~VM(), so without this all
+    // Release GC heap before exit - exit() skips ~VM(), so without this all
     // GC objects and manually-refcounted extensions would leak (ASAN reports).
     EmergencyReleaseAll();
     exit(EXIT_FAILURE);
@@ -4507,7 +4715,7 @@ void VM::GcMarkRoots() {
   // "already marked" to TraceObject (which early-returns on marked objects),
   // so SweepPhase treats them as alive even when unreachable. The net effect
   // was that nothing allocated since the last sweep was freed on the *next*
-  // sweep — cycles accumulated across the whole program when only one GC fired
+  // sweep - cycles accumulated across the whole program when only one GC fired
   // (e.g. gc_cycle_basic). With this clear, mark-sweep behaves correctly:
   // only roots reachable from the stack/frames/modules end up marked, and
   // unreachable new objects are freed. C++-local GC temporaries are protected
@@ -4528,7 +4736,7 @@ void VM::GcMarkRoots() {
   //    them in place without clearing their vars/slots. SweepPhase frees
   //    unmarked non-string objects regardless of refcount, so a stale frame
   //    holding the only reference to an object would let the sweep free it
-  //    before PushFrame's reset GcUnrefs the slot — a use-after-free. Tracing
+  //    before PushFrame's reset GcUnrefs the slot - a use-after-free. Tracing
   //    all frames (like the HeapFrame trace in gc.cc already does for hf->stack)
   //    keeps stale-frame references marked and safe. Stale slots are released
   //    when the frame is reused (PushFrame clears vars/slots). Never-used
@@ -4589,7 +4797,7 @@ void VM::GcMarkRoots() {
     gc.TraceSlot(s);
   }
 
-  // 2b. Native module cache — trace namespace objects
+  // 2b. Native module cache - trace namespace objects
   for (auto &[_, entry] : nativeModuleCache_) {
     if (entry.namespaceObj != nullptr) {
       gc.TraceObject(reinterpret_cast<GcHeader *>(entry.namespaceObj));
@@ -4615,7 +4823,7 @@ void VM::GcMarkRoots() {
   gc.TraceSlot(thrownValue_);
   gc.TraceSlot(coroExceptionValue_);
 
-  // 5. Coroutine queues — trace all HeapFrame entries
+  // 5. Coroutine queues - trace all HeapFrame entries
   for (auto *hf : readyQueue_) {
     gc.TraceObject(reinterpret_cast<GcHeader *>(hf));
   }
@@ -4692,6 +4900,12 @@ void VM::InstLoadConst(ssize_t offset) {
         gs = stringPool_.Intern(cons.value.str);
       }
       slot = Slot::InternedString(gs);
+      break;
+    }
+    case ConstType_bytes: {
+      const char *raw = cons.value.str != nullptr ? cons.value.str : "";
+      auto *gb = GcNew<GcBytes>(raw, cons.strLen > 0 ? cons.strLen : std::strlen(raw));
+      slot = Slot::Bytes(gb);
       break;
     }
     default:
@@ -4789,7 +5003,7 @@ void VM::InstStoreName(ssize_t offset) {
     names()[name] = std::move(CurrentStack().Back());
   } else {
     // Check if the found slot belongs to a parent frame (not the current eval frame).
-    // StoreName is only used for module-level code and eval/exec — closures use
+    // StoreName is only used for module-level code and eval/exec - closures use
     // StoreUpvalue for outer scope variables. If the slot is in a parent frame,
     // redirect the store to the current frame's names dict so eval/exec with
     // custom namespace dicts properly capture the variable.
@@ -4882,7 +5096,7 @@ void VM::InstStoreLocal(ssize_t offset) {
     LOG_OUT << "offset: " << offset << ", name: " << name << ", store: " << ToString(slot);
 #endif
   } else {
-    // Regular function: fast path — just store directly, no function calls or lookups
+    // Regular function: fast path - just store directly, no function calls or lookups
     LocalVars()[offset] = slot;
 #ifdef DEBUG_LOG_OUT
     LOG_OUT << "offset: " << offset << ", store: " << ToString(slot);
@@ -4964,7 +5178,7 @@ void VM::InstStoreGlobal(ssize_t offset) {
       // Only module-level frames keep their module variables in LocalVars().
       // For method/function frames (e.g. a class method writing a module
       // global via extern), LocalVars() is the method's own local array and
-      // must NOT be written here — the offset is a module-symbol index, not
+      // must NOT be written here - the offset is a module-symbol index, not
       // a local slot, and writing would silently clobber a method local
       // (lama input.al: textResult slot 48 overwritten by _draftInput=="").
       if (frame_->type == CodeModule && offset < static_cast<ssize_t>(LocalVars().size())) {
@@ -5021,6 +5235,10 @@ void VM::InstLoadIntrin(ssize_t offset) {
     }
     case intrinsic::IntrinsicType_fstr: {
       intrinSlot = Slot::Intrinsic(intrinsic::IntrinsicType_fstr);
+      break;
+    }
+    case intrinsic::IntrinsicType_bytes: {
+      intrinSlot = Slot::Intrinsic(intrinsic::IntrinsicType_bytes);
       break;
     }
     case intrinsic::IntrinsicType_list: {
@@ -5544,7 +5762,7 @@ Slot VM::CallNative(LangNativeFunc nativeFunc, LangModuleApi *apiStruct, LangSlo
     // nativeFunc threw: alangArgs' LangFuncRef / strdup'd strings and leftover
     // s_langSlotOwnedStrings were never consumed (cleanup below is bypassed).
     // Free them now, before ~LangSlotScopeGuard (in the caller) discards the
-    // tracking sets via PopLangSlotScope — otherwise they leak.
+    // tracking sets via PopLangSlotScope - otherwise they leak.
     CleanupUnconsumedArgs(alangArgs, static_cast<size_t>(argc));
     throw;
   }
@@ -5554,7 +5772,7 @@ Slot VM::CallNative(LangNativeFunc nativeFunc, LangModuleApi *apiStruct, LangSlo
   if (currentCoro_ != nullptr && currentCoro_->state == CORO_WAITING) {
     // The native function returned a result before yielding (typically
     // MakeString("") / MakeVoid()). ConvertAlangSlotToVmSlot would free the
-    // strdup'd string — but since we skip conversion, free it here.
+    // strdup'd string - but since we skip conversion, free it here.
     if (resultSlot.type == LANG_SLOT_STRING) {
       FreeLangSlotString(resultSlot.value.strVal);
     }
@@ -5563,7 +5781,7 @@ Slot VM::CallNative(LangNativeFunc nativeFunc, LangModuleApi *apiStruct, LangSlo
     CleanupUnconsumedArgs(alangArgs, static_cast<size_t>(argc));
     // ~LangSlotScopeGuard (in the caller) calls PopLangSlotScope()
     ip_ = frame_->instsBase + frame_->pc - 1;
-    frame_->pc = ip_ - frame_->instsBase;  // Must update pc too — AnchorIP() uses it on resume
+    frame_->pc = ip_ - frame_->instsBase;  // Must update pc too - AnchorIP() uses it on resume
     coroYieldRequested_ = true;            // Exit dispatch loop so pump can be called
     *yielded = true;
     return Slot::Void();
@@ -5593,7 +5811,7 @@ Slot VM::CallNativeKw(NativeFuncExt *nativeFuncExt, const std::vector<Slot> &pos
                        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 
-  // Build reordered args in parameter order (copies — posArgs/kwPairs stay
+  // Build reordered args in parameter order (copies - posArgs/kwPairs stay
   // intact so the caller can restore the operand stack if the native yields).
   std::vector<Slot> initArgs(paramsSize);
   for (auto &s : initArgs) {
@@ -5737,7 +5955,7 @@ void VM::InstDoCallKw(ssize_t offset) {
     if (yielded) {
       // CallNative rewound PC; restore the original stack layout so the
       // instruction re-dispatches identically on resume. Name slots were
-      // popped already — recreate them from the copied strings.
+      // popped already - recreate them from the copied strings.
       stack.EmplaceBack(funcSlot);
       for (auto &arg : posArgs) {
         stack.EmplaceBack(std::move(arg));
@@ -5859,6 +6077,9 @@ void VM::InstCallIntrin(ssize_t offset) {
         case SlotString:
           resultSlot = Slot::Bool((strlen(arg.GetString()->c_str()) > 0));
           break;
+        case SlotBytes:
+          resultSlot = Slot::Bool((arg.GetBytes() && arg.GetBytes()->ByteLen() > 0));
+          break;
         case SlotBool:
           resultSlot = Slot::Bool(arg.GetBool());
           break;
@@ -5944,9 +6165,36 @@ void VM::InstCallIntrin(ssize_t offset) {
         resultSlot = Slot::String(stringPool_.StoreUnique(std::to_string(arg.GetInt())));
       } else if (arg.Type() == SlotFloat) {
         resultSlot = Slot::String(stringPool_.StoreUnique(std::to_string(arg.GetFloat())));
+      } else if (arg.Type() == SlotBytes) {
+        // str(b) == b.decode(): UTF-8 decode with replace for invalid bytes.
+        GcBytes *gb = arg.GetBytes();
+        std::string_view raw(gb != nullptr ? gb->data.data() : "", gb != nullptr ? gb->data.size() : 0);
+        GcStrData decoded;
+        DecodeUtf8Bytes(raw, decoded, /*strict=*/false);
+        resultSlot = Slot::String(stringPool_.StoreUnique(std::move(decoded)));
       } else {
         std::string strVal = ToString(arg);
         resultSlot = Slot::InternedString(stringPool_.Intern(strVal));
+      }
+      break;
+    }
+    case intrinsic::IntrinsicType_bytes: {
+      if (argsSize != 1) {
+        throw RuntimeError("error: bytes() requires exactly 1 argument", GetCurrentFileName(), GetCurrentLineno(),
+                           GetCurrentColStart(), GetCurrentColLen());
+      }
+      const auto &arg = CurrentStack()[CurrentStack().Size() - argsSize];
+      if (arg.Type() == SlotBytes) {
+        // bytes(b) returns the same object.
+        resultSlot = arg;
+      } else if (arg.Type() == SlotString) {
+        // bytes(s): UTF-8 encode the string into raw bytes.
+        GcString *gs = arg.GetString();
+        auto *gb = GcNew<GcBytes>(gs != nullptr ? gs->data : GcStrData());
+        resultSlot = Slot::Bytes(gb);
+      } else {
+        throw RuntimeError("error: bytes() cannot convert type " + std::string(GetSlotTypeStr(arg)),
+                           GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
       }
       break;
     }
@@ -5973,7 +6221,7 @@ void VM::InstCallIntrin(ssize_t offset) {
       // The listObj below is a C++ local (not yet on the operand stack)
       // between GcNew<Object> and GcNew<Array>; a mark-clear-then-sweep cycle
       // (GcMarkRoots clears marks) would free the unrooted listObj during the
-      // Array allocation and reuse its slot — a silent UAF. Instead of a
+      // Array allocation and reuse its slot - a silent UAF. Instead of a
       // GcGuard (which defers GC for the whole intrinsic, starving the sweep
       // of chances to reclaim orphaned containers in list-heavy loops), root
       // listObj as a temporary root the moment it exists so GC may run freely.
@@ -6182,7 +6430,7 @@ void VM::InstCallIntrin(ssize_t offset) {
       // Flush stdout before reading input to ensure prompt is visible
       std::cout << std::flush;
 
-      // Accept 0 or 1 int argument (maxDisplayWidth — kept for backward compat)
+      // Accept 0 or 1 int argument (maxDisplayWidth - kept for backward compat)
       if (argsSize >= 1) {
         const auto &arg = CurrentStack()[CurrentStack().Size() - argsSize];
         if (arg.Type() != SlotInt) {
@@ -6198,7 +6446,7 @@ void VM::InstCallIntrin(ssize_t offset) {
       // Check input queue first (for testing via feedInput). ConsumeInputQueueLine
       // accumulates single-character console keystrokes into one line until a
       // CR/LF appears; multi-character entries (feedInput, pipe chunks) are
-      // complete lines. It returns kBlock when no complete line is available —
+      // complete lines. It returns kBlock when no complete line is available -
       // then the coroutine blocks below (a terminator-less keystroke fragment
       // is restored to the queue and resumed after more input).
       std::string line;
@@ -6206,7 +6454,7 @@ void VM::InstCallIntrin(ssize_t offset) {
         resultSlot = Slot::InternedString(stringPool_.Intern(line));
         break;
       }
-      // Coroutine context: no data available — CoroBlock regardless of epoll support
+      // Coroutine context: no data available - CoroBlock regardless of epoll support
       if (currentCoro_ != nullptr) {
         // Try to register stdin watcher on event loop for real stdin events
         if (!stdinWatching_ && eventLoop_ != nullptr) {
@@ -6307,6 +6555,9 @@ void VM::InstCallIntrin(ssize_t offset) {
         case SlotString:
           resultSlot = Slot::MakeTypeType(SlotTypeName(SlotString));
           break;
+        case SlotBytes:
+          resultSlot = Slot::MakeTypeType(SlotTypeName(SlotBytes));
+          break;
         case SlotFunction:
           resultSlot = Slot::MakeTypeType(SlotTypeName(SlotFunction));
           break;
@@ -6373,7 +6624,14 @@ void VM::InstCallIntrin(ssize_t offset) {
       const auto &arg = CurrentStack()[CurrentStack().Size() - argsSize];
       switch (arg.Type()) {
         case SlotString:
-          resultSlot = Slot::Int(static_cast<ssize_t>(strlen(arg.GetString()->c_str())));
+          // strings are codepoint sequences; len(s) returns the codepoint
+          // count. For byte length use
+          // s.byteLen.
+          resultSlot = Slot::Int(
+            arg.GetString() ? static_cast<ssize_t>(arg.GetString()->CodepointCount()) : 0);
+          break;
+        case SlotBytes:
+          resultSlot = Slot::Int(arg.GetBytes() ? static_cast<ssize_t>(arg.GetBytes()->ByteLen()) : 0);
           break;
         case SlotObject: {
           Object *obj = static_cast<Object *>(arg.GetPtr());
@@ -6614,7 +6872,7 @@ void VM::InstCallIntrin(ssize_t offset) {
         throw RuntimeError("error: input() requires 0 arguments", GetCurrentFileName(), GetCurrentLineno(),
                            GetCurrentColStart(), GetCurrentColLen());
       }
-      // Coroutine context: no data available — CoroBlock regardless of epoll support
+      // Coroutine context: no data available - CoroBlock regardless of epoll support
       if (inputQueue_.empty() && currentCoro_ != nullptr) {
         // Try to register stdin watcher on event loop for real stdin events
         if (!stdinWatching_ && eventLoop_ != nullptr) {
@@ -6769,7 +7027,7 @@ void VM::InstCallIntrin(ssize_t offset) {
           }
           break;
         }
-        // Coroutine context: no data available — CoroBlock regardless of epoll support
+        // Coroutine context: no data available - CoroBlock regardless of epoll support
         if (currentCoro_ != nullptr) {
           // Preserve partial progress across the block: the re-dispatched
           // readRaw starts with a fresh buffer, so restore what was already
@@ -6912,7 +7170,7 @@ void VM::InstReturnVal(ssize_t offset) {
                        GetCurrentColStart(), GetCurrentColLen());
   }
 
-  // Trace hook: "return" event — fires at every return point
+  // Trace hook: "return" event - fires at every return point
   if (traceActive_) {
     Slot retVal;
     if (offset == 0 && !CurrentStack().Empty()) {
@@ -6936,7 +7194,7 @@ void VM::InstReturnVal(ssize_t offset) {
   // Self-recursive return: unwind return stack instead of frame teardown
   if (frame_->returnStack && !frame_->returnStack->empty()) {
     if (offset != 0) {
-      // Implicit void return — push void slot for InstPopTop
+      // Implicit void return - push void slot for InstPopTop
       Slot voidSlot;
       voidSlot = Slot::Void();
       CurrentStack().EmplaceBack(std::move(voidSlot));
@@ -6958,7 +7216,7 @@ void VM::InstReturnVal(ssize_t offset) {
   const auto &returnCode = codes_[frame_->code];
   if (offset == 0 && returnCode.type == CodeFunction && returnCode.returnType.empty() && !CurrentStack().Empty()) {
     Slot slot = std::move(CurrentStack().Back());
-    // All function returns can take the fast path — no reference conversion needed with upvalues
+    // All function returns can take the fast path - no reference conversion needed with upvalues
     auto &prevFrame = frameStack_[frameDepth_ - 2];
     prevFrame.slots.EmplaceBack(std::move(slot));
     if (openUpvalues_ != nullptr) {
@@ -7092,13 +7350,13 @@ void VM::InstDefineFunc(ssize_t offset) {
         }
       }
 
-      // 2. Check current frame's own upvalues (transitive free var — share parent's Upvalue)
+      // 2. Check current frame's own upvalues (transitive free var - share parent's Upvalue)
       if (!resolved && frame_->upvalues != nullptr) {
         const auto &frameFreeVars = codes_[frame_->code].freeVarNames;
         for (size_t j = 0; j < frameFreeVars.size(); ++j) {
           if (frameFreeVars[j] == freeVarName) {
             upvaluePtrs[i] = frame_->upvalues[j];
-            // Shared with parent closure — retain for this closure too.
+            // Shared with parent closure - retain for this closure too.
             frame_->upvalues[j]->retain();
             resolved = true;
             break;
@@ -7174,7 +7432,7 @@ void VM::InstImportModule(ssize_t offset) {
     moduleCodeIndex = it->second;
     LOG_OUT << "Module '" << moduleName << "' already loaded at index " << moduleCodeIndex;
   } else {
-    // Module not yet loaded — compile/load dynamically
+    // Module not yet loaded - compile/load dynamically
     std::string currentSourcePath = codes_[frame_->code].name;
     if (currentSourcePath.empty() || codes_[frame_->code].type != CodeModule) {
       currentSourcePath = filename_;
@@ -7189,7 +7447,7 @@ void VM::InstImportModule(ssize_t offset) {
     if (moduleFile.empty()) {
       moduleFile = nativeModuleLoader_.FindModuleFile(moduleName, currentSourcePath);
     }
-    // Check if FindModuleFile returned a .alc file — load bytecode directly
+    // Check if FindModuleFile returned a .alc file - load bytecode directly
     if (!moduleFile.empty() && moduleFile.size() >= 4 && moduleFile.substr(moduleFile.size() - 4) == ".alc") {
       moduleCodeIndex = LoadAlcBytecode(moduleFile, moduleName);
       if (moduleCodeIndex != 0) {
@@ -7201,7 +7459,7 @@ void VM::InstImportModule(ssize_t offset) {
                          GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
     }
     if (moduleFile.empty()) {
-      // No .al source found — try standalone .alc search (for bundle/cache-only execution)
+      // No .al source found - try standalone .alc search (for bundle/cache-only execution)
       std::string alcFile = nativeModuleLoader_.FindAlcModuleFile(moduleName, currentSourcePath);
       if (alcFile.empty()) {
         // Also try standard .alc/ cache structure (GetCachePath-style, basename)
@@ -7248,7 +7506,7 @@ void VM::InstImportModule(ssize_t offset) {
     }
 
     if (moduleCodeIndex == 0) {
-      // Cache miss — compile from source
+      // Cache miss - compile from source
       // The Compiler must stay alive until LoadModuleCodes completes, because
       // StabilizeConstants reads const char* pointers from the Compiler's importedStringPool_.
       lexer::Lexer moduleLexer(moduleFile);
@@ -7350,7 +7608,7 @@ size_t VM::LoadModuleCodes(const std::vector<Code> &moduleCodes, const std::stri
     const auto &src = moduleCodes[i];
     Code dst;
     dst.type = src.type;
-    // Normalize path fields to resolve ../ segments — ensures consistent
+    // Normalize path fields to resolve ../ segments - ensures consistent
     // filename() across all VM consumers (error messages, breakpoint matching,
     // module resolution) regardless of how the path entered the system.
     dst.name = std::filesystem::weakly_canonical(src.name).string();
@@ -7454,8 +7712,8 @@ GcString *VM::SlotTypeName(SlotType t) {
   if (slotTypeNameCache_[t] == nullptr) {
     static const char *const names[] = {
       "invalid",   "function", "graph", "class",       "module",    "object",       "bool",
-      "int",       "float",    "str",   "ptr",         "tensor",    "void",         "ops",
-      "intrinsic", "type",     "coro",  "native_func", "exception", "native_class",
+      "int",       "float",    "str",   "bytes",       "ptr",       "tensor",       "void",
+      "ops",       "intrinsic", "type", "coro",        "native_func", "exception",  "native_class",
     };
     slotTypeNameCache_[t] = stringPool_.Intern(names[t]);
   }
@@ -7464,6 +7722,7 @@ GcString *VM::SlotTypeName(SlotType t) {
 
 void VM::InitNameInternIds() {
   lenNameId_ = nameIntern_.Intern("len");
+  byteLenNameId_ = nameIntern_.Intern("byteLen");
   nameAttrId_ = nameIntern_.Intern("name");
   resultAttrId_ = nameIntern_.Intern("result");
   doneAttrId_ = nameIntern_.Intern("done");
@@ -7618,6 +7877,10 @@ void VM::InstJumpTrue(ssize_t offset) {
       condition = (slot.GetString()->c_str() && strlen(slot.GetString()->c_str()) > 0);
       break;
     }
+    case SlotBytes: {
+      condition = (slot.GetBytes() && slot.GetBytes()->ByteLen() > 0);
+      break;
+    }
     case SlotTypeType: {
       condition = true;
       break;
@@ -7675,6 +7938,10 @@ void VM::InstJumpFalse(ssize_t offset) {
     }
     case SlotString: {
       condition = (slot.GetString()->c_str() && strlen(slot.GetString()->c_str()) > 0);
+      break;
+    }
+    case SlotBytes: {
+      condition = (slot.GetBytes() && slot.GetBytes()->ByteLen() > 0);
       break;
     }
     case SlotTypeType: {
@@ -7844,7 +8111,7 @@ void VM::HandleJitSideExit(size_t codeIndex, uint32_t pc, uint32_t exitId) {
     // the code we are returning into (use-after-free / SEGV). Park it in
     // orphanedTraces_ instead; it is freed at VM shutdown (~VM /
     // EmergencyReleaseAll) when no JIT code is executing. Without parking,
-    // ~VM()'s ForEach(delete) — which only visits entries still in the cache —
+    // ~VM()'s ForEach(delete) - which only visits entries still in the cache -
     // would never free it, and ASan would report it as a leak at exit.
     if (*tracePtr != nullptr) {
       (*tracePtr)->isCompiled = false;
@@ -7866,7 +8133,7 @@ void VM::InstCallDirect(ssize_t offset) {
 
     // Self-recursive fast path: reuse current frame, save/restore vars
     if (codeIndex == frame_->code) {
-      // Self-recursive call — fire "call" trace event before resetting frame
+      // Self-recursive call - fire "call" trace event before resetting frame
       if (traceActive_) {
         lastTraceLineno_ = 0;
         CallTraceHook("call", Slot::String(InternString(callCode.name.c_str())));
@@ -7982,7 +8249,7 @@ void VM::InstCallDirectLocalConstSub(ssize_t offset) {
 //
 // Returns kBlock when no complete line is available: either nothing is queued
 // (caller reads stdin directly / blocks), or only terminator-less single-
-// character keystroke fragments were accumulated and the queue ran dry — those
+// character keystroke fragments were accumulated and the queue ran dry - those
 // fragments are restored (in order) so the next readLine() after more input
 // resumes the same line instead of returning an unterminated fragment.
 QueueLineResult VM::ConsumeInputQueueLine(std::string &out) {
@@ -7994,7 +8261,7 @@ QueueLineResult VM::ConsumeInputQueueLine(std::string &out) {
   while (!inputQueue_.empty()) {
     if (inputQueue_.front().empty()) {
       // An empty entry is either the EOF sentinel (last entry, keep it for
-      // the next read) or a feedInput("") marker (followed by more data —
+      // the next read) or a feedInput("") marker (followed by more data -
       // consume it and continue to the next entry).
       bool onlyEmpty = true;
       for (auto it = inputQueue_.begin(); it != inputQueue_.end(); ++it) {
@@ -8070,14 +8337,14 @@ std::string VM::ReadInputLine() {
 void VM::InstStdCin(ssize_t offset) {
   auto *slot = &LocalVars()[offset];
 
-  // Get input. In coroutine context a complete line must be queued — consume
+  // Get input. In coroutine context a complete line must be queued - consume
   // one via the shared helper, which restores terminator-less keystroke
   // fragments and reports kBlock so this coroutine blocks until more input
   // (or EOF) arrives instead of parsing an unterminated fragment.
   std::string str;
   if (currentCoro_ != nullptr) {
     if (ConsumeInputQueueLine(str) == QueueLineResult::kBlock) {
-      // Coroutine context: no data available — CoroBlock regardless of epoll support
+      // Coroutine context: no data available - CoroBlock regardless of epoll support
       if (!stdinWatching_ && eventLoop_ != nullptr) {
         int ret = lang::WatchFd(eventLoop_, STDIN_FILENO, lang::kEventRead, StdinReadyCallback, this);
         if (ret == 0) {
@@ -8213,14 +8480,14 @@ void VM::InstNewObject(ssize_t offset) {
   CurrentStack().Erase(CurrentStack().begin() + argStartIndex, CurrentStack().end());
 
   // 2. Pop class slot (analogous to DoCall pop function slot)
-  // Must copy before pop_back — pop_back destroys the element and releases
+  // Must copy before pop_back - pop_back destroys the element and releases
   // its callable, which may free it if refcount drops to zero (e.g., class
   // slots created on-the-fly by the hierarchy search).
   Slot classSlot = CurrentStack().Back();
   CurrentStack().PopBack();
 
   if (classSlot.Type() == SlotNativeClass) {
-    // Native class instantiation — call registered factory directly.
+    // Native class instantiation - call registered factory directly.
     size_t ncIndex = static_cast<size_t>(classSlot.GetNativeClassIndex());
     if (ncIndex >= nativeClasses_.size()) {
       throw RuntimeError("error: invalid native class index", GetCurrentFileName(), GetCurrentLineno(),
@@ -8337,11 +8604,18 @@ void VM::InstLoadAttr(ssize_t offset) {
 
   const auto &objSlot = CurrentStack().Back();
 
-  // Fast path: .len attribute — handle immediately for all supported types
+  // Fast path: .len attribute - handle immediately for all supported types
   if (ALANG_LIKELY(attrId == lenNameId_)) {
     if (objSlot.IsString()) {
+      // s.len returns codepoint count.
+      // For byte length use s.byteLen.
       Slot lenSlot = Slot::Int(
-        objSlot.GetString()->c_str() == nullptr ? 0 : static_cast<ssize_t>(strlen(objSlot.GetString()->c_str())));
+        objSlot.GetString() ? static_cast<ssize_t>(objSlot.GetString()->CodepointCount()) : 0);
+      CurrentStack().Back() = lenSlot;
+      return;
+    }
+    if (objSlot.IsBytes()) {
+      Slot lenSlot = Slot::Int(objSlot.GetBytes() ? static_cast<ssize_t>(objSlot.GetBytes()->ByteLen()) : 0);
       CurrentStack().Back() = lenSlot;
       return;
     }
@@ -8362,6 +8636,19 @@ void VM::InstLoadAttr(ssize_t offset) {
         CurrentStack().Back() = lenSlot;
         return;
       }
+    }
+  }
+  if (ALANG_LIKELY(attrId == byteLenNameId_)) {
+    if (objSlot.IsBytes()) {
+      Slot lenSlot = Slot::Int(objSlot.GetBytes() ? static_cast<ssize_t>(objSlot.GetBytes()->ByteLen()) : 0);
+      CurrentStack().Back() = lenSlot;
+      return;
+    }
+    if (objSlot.IsString()) {
+      // s.byteLen returns the raw byte length of the UTF-8 encoding.
+      Slot lenSlot = Slot::Int(objSlot.GetString() ? static_cast<ssize_t>(objSlot.GetString()->ByteLen()) : 0);
+      CurrentStack().Back() = lenSlot;
+      return;
     }
   }
   if (objSlot.IsTypeType()) {
@@ -8401,8 +8688,9 @@ void VM::InstLoadAttr(ssize_t offset) {
     return;
   }
   if (objSlot.IsString() && attrId == lenNameId_) {
+    // s.len returns codepoint count.
     Slot lenSlot = Slot::Int(
-      objSlot.GetString()->c_str() == nullptr ? 0 : static_cast<ssize_t>(strlen(objSlot.GetString()->c_str())));
+      objSlot.GetString() ? static_cast<ssize_t>(objSlot.GetString()->CodepointCount()) : 0);
     CurrentStack().Back() = lenSlot;
     return;
   }
@@ -8576,7 +8864,7 @@ void VM::InstLoadAttr(ssize_t offset) {
     }
   }
 
-  // Attribute not found or void — search class hierarchy (inherited nested classes)
+  // Attribute not found or void - search class hierarchy (inherited nested classes)
   std::set<size_t> visited;
   std::vector<size_t> toSearch;
   toSearch.push_back(obj->classCodeIndex);
@@ -8591,14 +8879,14 @@ void VM::InstLoadAttr(ssize_t offset) {
     // Search this class's symbols for the attribute
     auto symIter = std::find(searchCode.symbols.cbegin(), searchCode.symbols.cend(), attrName);
     if (symIter != searchCode.symbols.cend()) {
-      // Found in a base class's symbols — look for it as a class slot (nested class)
+      // Found in a base class's symbols - look for it as a class slot (nested class)
       // or as a constant default value
       auto symIndex = static_cast<ssize_t>(std::distance(searchCode.symbols.cbegin(), symIter));
       // Check the init instructions: if DefineClass + StoreLocal for this symbol, it's a nested class
       for (size_t i = 1; i < searchCode.insts.size(); ++i) {
         if (searchCode.insts[i].inst == Inst_StoreLocal && searchCode.insts[i].offset == symIndex) {
           if (searchCode.insts[i - 1].inst == Inst_DefineClass) {
-            // Nested class — create a class slot from the DefineClass offset
+            // Nested class - create a class slot from the DefineClass offset
             size_t nestedCodeIdx = static_cast<size_t>(searchCode.insts[i - 1].offset);
             Slot classSlot;
             classSlot = Slot::Class(new CallableExt());
@@ -8612,7 +8900,7 @@ void VM::InstLoadAttr(ssize_t offset) {
     }
     // Add base classes to search (using cached code indexes if available)
     if (searchCode.baseClassCodeIndexes.empty()) {
-      // First access — lazily populate from baseClassNames
+      // First access - lazily populate from baseClassNames
       for (const auto &baseName : searchCode.baseClassNames) {
         auto globalVarIter = GlobalVars().begin();
         for (size_t gi = 0; gi < GlobalSyms().size() && globalVarIter != GlobalVars().end(); ++gi, ++globalVarIter) {
@@ -8836,15 +9124,23 @@ void VM::InstLoadSubscript(ssize_t offset) {
   const auto &entitySlot = *(CurrentStack().rbegin() + 1);
 
   if (entitySlot.IsString()) {
-    // String character access
+    // String character access: s[i] returns the COMPLETE
+    // UTF-8 character at codepoint index i. For byte-level access use
+    // s.byte(i).
     if (!indexSlot.IsInt()) {
       throw RuntimeError(
         "error: expected integer index for string subscript, got: " + std::string(GetSlotTypeStr(indexSlot)),
         GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
     }
     GcString *gs = entitySlot.GetString();
-    const char *strPtr = gs ? gs->data.c_str() : "";
-    ssize_t strLen = gs ? static_cast<ssize_t>(gs->data.size()) : 0;
+    if (gs == nullptr || gs->data.empty()) {
+      throw RuntimeError("error: string index out of bounds: " + std::to_string(indexSlot.GetInt()),
+                         GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    }
+    // Operate on the GcStrData directly so substr returns GcStrData
+    // (StoreUnique accepts GcStrData via its constructor overload).
+    std::string_view strView(gs->data.data(), gs->data.size());
+    ssize_t strLen = static_cast<ssize_t>(gs->CodepointCount());
     ssize_t index = indexSlot.GetInt();
     if (index < 0) {
       index += strLen;
@@ -8853,10 +9149,49 @@ void VM::InstLoadSubscript(ssize_t offset) {
       throw RuntimeError("error: string index out of bounds: " + std::to_string(index), GetCurrentFileName(),
                          GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
     }
-    Slot result = Slot::String(InternChar(strPtr[static_cast<size_t>(index)]));
+    size_t uindex = static_cast<size_t>(index);
+    size_t bytePos = CodepointToByteIndex(strView, uindex);
+    size_t charByteLen = Utf8CharByteLen(strView, bytePos);
+    if (charByteLen == 0) {
+      charByteLen = 1;
+    }
+    if (bytePos + charByteLen > gs->data.size()) {
+      charByteLen = gs->data.size() - bytePos;
+    }
+    Slot result = Slot::String(
+      stringPool_.StoreUnique(gs->data.substr(bytePos, charByteLen)));
     CurrentStack().PopBack();  // pop index
     CurrentStack().PopBack();  // pop string
     LOG_OUT << "Loaded string subscript: str[" << index << "] = " << result.GetString()->c_str();
+    CurrentStack().EmplaceBack(std::move(result));
+    return;
+  }
+
+  if (entitySlot.IsBytes()) {
+    // Bytes subscript access: b[i] returns the i-th byte as an int (0-255).
+    if (!indexSlot.IsInt()) {
+      throw RuntimeError(
+        "error: expected integer index for bytes subscript, got: " + std::string(GetSlotTypeStr(indexSlot)),
+        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    }
+    GcBytes *gb = entitySlot.GetBytes();
+    if (gb == nullptr || gb->data.empty()) {
+      throw RuntimeError("error: bytes index out of bounds: " + std::to_string(indexSlot.GetInt()),
+                         GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    }
+    ssize_t byteLen = static_cast<ssize_t>(gb->ByteLen());
+    ssize_t index = indexSlot.GetInt();
+    if (index < 0) {
+      index += byteLen;
+    }
+    if (index < 0 || index >= byteLen) {
+      throw RuntimeError("error: bytes index out of bounds: " + std::to_string(index), GetCurrentFileName(),
+                         GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    }
+    uint8_t byteVal = static_cast<uint8_t>(static_cast<unsigned char>(gb->data[static_cast<size_t>(index)]));
+    Slot result = Slot::Int(static_cast<int64_t>(byteVal));
+    CurrentStack().PopBack();  // pop index
+    CurrentStack().PopBack();  // pop bytes
     CurrentStack().EmplaceBack(std::move(result));
     return;
   }
@@ -9055,11 +9390,15 @@ void VM::InstLoadSlice(ssize_t offset) {
   }
 
   if (entitySlot.Type() == SlotString) {
-    // String slicing with step
-    const std::string strVal(entitySlot.GetString()->c_str() ? entitySlot.GetString()->c_str() : "");
-    ssize_t strLen = static_cast<ssize_t>(strVal.size());
+    // String slicing with step: start/end are CODEPOINT
+    // indices. The result is built from
+    // complete UTF-8 characters; no auto-adjustment of `end` is needed
+    // because codepoint boundaries always align with character boundaries.
+    GcString *gs = entitySlot.GetString();
+    std::string_view strVal(gs ? gs->data.data() : "", gs ? gs->data.size() : 0);
+    ssize_t strLen = gs ? static_cast<ssize_t>(gs->CodepointCount()) : 0;
 
-    // Compute start with Python semantics
+    // Compute start with Python semantics (codepoint index)
     ssize_t start;
     if (startSlot.Type() == SlotInt) {
       start = startSlot.GetInt();
@@ -9086,7 +9425,7 @@ void VM::InstLoadSlice(ssize_t offset) {
       }
     }
 
-    // Compute end with Python semantics
+    // Compute end with Python semantics (codepoint index)
     ssize_t end;
     if (endSlot.Type() == SlotInt) {
       end = endSlot.GetInt();
@@ -9113,20 +9452,93 @@ void VM::InstLoadSlice(ssize_t offset) {
       }
     }
 
-    // Build result string by stepping
+    // Build result string by stepping through CODEPOINTS (not bytes).
     GcStrData sliceStr;
     if (step > 0 && start < end) {
-      end = AdjustToCharBoundary(strVal, end);
-      if (start < end) {
-        sliceStr.reserve(static_cast<size_t>((end - start) / step + 1));
-        for (ssize_t i = start; i < end; i += step) {
-          sliceStr += strVal[static_cast<size_t>(i)];
+      // Forward iteration: walk codepoints [start, end).
+      size_t bytePos = CodepointToByteIndex(strVal, static_cast<size_t>(start));
+      size_t endByte = CodepointToByteIndex(strVal, static_cast<size_t>(end));
+      sliceStr.reserve(endByte - bytePos);
+      size_t cp = static_cast<size_t>(start);
+      while (cp < static_cast<size_t>(end) && bytePos < strVal.size()) {
+        size_t clen = Utf8CharByteLen(strVal, bytePos);
+        if (clen == 0) {
+          clen = 1;
+        }
+        if (bytePos + clen > strVal.size()) {
+          clen = strVal.size() - bytePos;
+        }
+        sliceStr.append(strVal.data() + bytePos, clen);
+        bytePos += clen;
+        ++cp;
+        // For step > 1, advance (step-1) more codepoints.
+        for (ssize_t skip = step - 1; skip > 0 && cp < static_cast<size_t>(end) && bytePos < strVal.size(); --skip) {
+          size_t skipLen = Utf8CharByteLen(strVal, bytePos);
+          if (skipLen == 0) {
+            skipLen = 1;
+          }
+          bytePos += skipLen;
+          ++cp;
         }
       }
     } else if (step < 0 && start > end) {
-      sliceStr.reserve(static_cast<size_t>((start - end) / (-step) + 1));
-      for (ssize_t i = start; i > end; i += step) {
-        sliceStr += strVal[static_cast<size_t>(i)];
+      // Reverse iteration: walk codepoints from `start` down to `end+1`,
+      // stepping by |step|. To avoid repeated O(n) CodepointToByteIndex
+      // calls, we precompute byte positions for codepoints in [end+1, start]
+      // by walking forward once, then iterate that list in reverse.
+      size_t startCp = static_cast<size_t>(start);
+      size_t endCp = static_cast<size_t>(end);
+      // Collect (bytePos, charLen) for codepoints [endCp+1, startCp].
+      // Walk forward from codepoint 0, but only record entries in range.
+      struct CharSpan { size_t pos; size_t len; };
+      // Lower bound of codepoints we care about (inclusive); the chars we
+      // may include in the output are codepoint indices in (endCp, startCp].
+      size_t lowerCp = endCp + 1;
+      // Upper bound (inclusive).
+      size_t upperCp = startCp;
+      // Total chars to potentially include.
+      size_t totalChars = (upperCp >= lowerCp && upperCp < static_cast<size_t>(strLen))
+                              ? (upperCp - lowerCp + 1)
+                              : 0;
+      if (totalChars > 0) {
+        // Walk forward to find byte positions, collect CharSpan entries.
+        CharSpan *spans = nullptr;
+        try {
+          spans = new CharSpan[totalChars];
+        } catch (...) {
+          spans = nullptr;
+        }
+        if (spans != nullptr) {
+          size_t bytePos = 0;
+          size_t cp = 0;
+          size_t spanIdx = 0;
+          while (cp <= upperCp && bytePos < strVal.size() && spanIdx < totalChars) {
+            size_t clen = Utf8CharByteLen(strVal, bytePos);
+            if (clen == 0) {
+              clen = 1;
+            }
+            if (bytePos + clen > strVal.size()) {
+              clen = strVal.size() - bytePos;
+            }
+            if (cp >= lowerCp) {
+              spans[spanIdx].pos = bytePos;
+              spans[spanIdx].len = clen;
+              ++spanIdx;
+            }
+            bytePos += clen;
+            ++cp;
+          }
+          // Iterate spans in reverse, stepping by |step|.
+          // First index in spans: starts at (totalChars - 1) (which
+          // corresponds to codepoint `upperCp` = `start`).
+          // Each step decrements by |step|.
+          ssize_t stepMag = -step;
+          for (ssize_t i = static_cast<ssize_t>(totalChars) - 1; i >= 0; i -= stepMag) {
+            const CharSpan &span = spans[static_cast<size_t>(i)];
+            sliceStr.append(strVal.data() + span.pos, span.len);
+          }
+          delete[] spans;
+        }
       }
     }
 
@@ -9142,6 +9554,89 @@ void VM::InstLoadSlice(ssize_t offset) {
     CurrentStack().PopBack();  // pop entity
     CurrentStack().EmplaceBack(std::move(result));
     LOG_OUT << "String slice: [" << start << ":" << end << ":" << step << "]";
+    return;
+  }
+
+  if (entitySlot.Type() == SlotBytes) {
+    // Bytes slicing: indices are byte positions (same semantics as Python
+    // bytes slicing). Result is a new bytes object.
+    GcBytes *gb = entitySlot.GetBytes();
+    ssize_t byteLen = gb ? static_cast<ssize_t>(gb->ByteLen()) : 0;
+
+    ssize_t start;
+    if (startSlot.Type() == SlotInt) {
+      start = startSlot.GetInt();
+      if (start < 0) {
+        start += byteLen;
+      }
+    } else {
+      start = step > 0 ? 0 : byteLen - 1;
+    }
+    if (step > 0) {
+      if (start < 0) {
+        start = 0;
+      }
+      if (start > byteLen) {
+        start = byteLen;
+      }
+    } else {
+      if (start < -1) {
+        start = -1;
+      }
+      if (start >= byteLen) {
+        start = byteLen - 1;
+      }
+    }
+
+    ssize_t end;
+    if (endSlot.Type() == SlotInt) {
+      end = endSlot.GetInt();
+      if (end < 0) {
+        end += byteLen;
+      }
+    } else {
+      end = step > 0 ? byteLen : -1;
+    }
+    if (step > 0) {
+      if (end < 0) {
+        end = 0;
+      }
+      if (end > byteLen) {
+        end = byteLen;
+      }
+    } else {
+      if (end < -1) {
+        end = -1;
+      }
+      if (end > byteLen) {
+        end = byteLen;
+      }
+    }
+
+    GcStrData sliceData;
+    if (step > 0 && start < end) {
+      size_t bytePos = static_cast<size_t>(start);
+      size_t endByte = static_cast<size_t>(end);
+      sliceData.reserve(endByte - bytePos);
+      while (bytePos < endByte && bytePos < static_cast<size_t>(byteLen)) {
+        sliceData.append(gb->data.data() + bytePos, 1);
+        bytePos += static_cast<size_t>(step);
+      }
+    } else if (step < 0 && start > end) {
+      ssize_t pos = start;
+      while (pos > end && pos >= 0) {
+        sliceData.append(gb->data.data() + pos, 1);
+        pos += step;
+      }
+    }
+    auto *sliceGb = GcNew<GcBytes>(std::move(sliceData));
+    Slot result = Slot::Bytes(sliceGb);
+    CurrentStack().PopBack();  // pop step
+    CurrentStack().PopBack();  // pop end
+    CurrentStack().PopBack();  // pop start
+    CurrentStack().PopBack();  // pop entity
+    CurrentStack().EmplaceBack(std::move(result));
+    LOG_OUT << "Bytes slice: [" << start << ":" << end << ":" << step << "]";
     return;
   }
 
@@ -9292,7 +9787,8 @@ void VM::InstCallMethod(ssize_t offset) {
   const auto &objSlot = *(CurrentStack().rbegin() + argsSize + 1);
   const auto &methodNameSlot = *(CurrentStack().rbegin() + argsSize);
 
-  if (objSlot.Type() != SlotObject && objSlot.Type() != SlotClass && objSlot.Type() != SlotString) {
+  if (objSlot.Type() != SlotObject && objSlot.Type() != SlotClass && objSlot.Type() != SlotString &&
+      objSlot.Type() != SlotBytes) {
     throw RuntimeError(
       "error: expected object or string slot for CallMethod, got: " + std::string(GetSlotTypeStr(objSlot)),
       GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
@@ -9304,6 +9800,19 @@ void VM::InstCallMethod(ssize_t offset) {
     const Slot *argsBase = argsSize > 0 ? (CurrentStack().Data() + CurrentStack().Size() - argsSize) : nullptr;
     SlotArgsView argsView(argsBase, argsSize);
     Slot result = HandleStringMethod(objSlot.GetString(), methodName, argsView);
+    for (size_t i = 0; i < argsSize + 2; ++i) {
+      CurrentStack().PopBack();
+    }
+    CurrentStack().EmplaceBack(std::move(result));
+    return;
+  }
+
+  // Bytes method dispatch
+  if (objSlot.Type() == SlotBytes) {
+    const std::string &methodName = methodNameSlot.GetString()->c_str() ? methodNameSlot.GetString()->c_str() : "";
+    const Slot *argsBase = argsSize > 0 ? (CurrentStack().Data() + CurrentStack().Size() - argsSize) : nullptr;
+    SlotArgsView argsView(argsBase, argsSize);
+    Slot result = HandleBytesMethod(objSlot.GetBytes(), methodName, argsView);
     for (size_t i = 0; i < argsSize + 2; ++i) {
       CurrentStack().PopBack();
     }
@@ -9520,7 +10029,7 @@ void VM::InstCallMethod(ssize_t offset) {
 
       // For class instance methods, push 'this' (receiver) as vars[0];
       // user args follow at vars[1..]. For module function calls
-      // (module.func()), don't push 'this' — the function expects
+      // (module.func()), don't push 'this' - the function expects
       // only the user arguments.
       if (obj->classCodeIndex < codes_.size() && codes_[obj->classCodeIndex].type == CodeClass) {
         frame_->vars[0] = objSlot;
@@ -9593,7 +10102,7 @@ void VM::InstCallMethod(ssize_t offset) {
 
       // Call native method. GcGuard protects GC objects referenced only by
       // C++ locals inside the native function (and resultSlot while it is
-      // still in a local) from being swept — SweepPhase only sees VM roots.
+      // still in a local) from being swept - SweepPhase only sees VM roots.
       GcGuard _g;
       LangSlot resultSlot;
       try {
@@ -9602,7 +10111,7 @@ void VM::InstCallMethod(ssize_t offset) {
         // nativeFunc threw: alangArgs' LangFuncRef / strdup'd strings and the
         // leftover s_langSlotOwnedStrings were never consumed (the cleanup
         // below is bypassed by unwinding). Free them now, while the tracking
-        // sets are still intact and before ~LangSlotScopeGuard discards them —
+        // sets are still intact and before ~LangSlotScopeGuard discards them -
         // otherwise they leak (e.g. streaming http.post whose chunkCb throws).
         CleanupUnconsumedArgs(alangArgs.data(), argsSize);
         throw;
@@ -9618,7 +10127,7 @@ void VM::InstCallMethod(ssize_t offset) {
         CleanupUnconsumedArgs(alangArgs.data(), argsSize);
         // ~LangSlotScopeGuard calls PopLangSlotScope()
         ip_ = frame_->instsBase + frame_->pc - 1;
-        frame_->pc = ip_ - frame_->instsBase;  // Must update pc too — AnchorIP() uses it on resume
+        frame_->pc = ip_ - frame_->instsBase;  // Must update pc too - AnchorIP() uses it on resume
         coroYieldRequested_ = true;            // Exit dispatch loop so pump can be called
         return;
       }
@@ -9666,7 +10175,7 @@ void VM::InstCallMethod(ssize_t offset) {
   frame_ = PushFrame(methodCodeIndex);
   frame_->type = CodeFunction;
 
-  // Set moduleObject — prefer the class's defining module (set at definition time)
+  // Set moduleObject - prefer the class's defining module (set at definition time)
   if (objSlot.Type() == SlotClass && objSlot.GetCallable()->module != nullptr) {
     frame_->moduleObject = static_cast<Object *>(objSlot.GetCallable()->module);
   } else if (objSlot.Type() == SlotObject) {
@@ -9784,7 +10293,7 @@ void VM::InstCallMethod(ssize_t offset) {
 }
 
 // Call method with method name from constant pool (fused: removes LoadConst dispatch + stack slot).
-// Stack: [object, arg1, ..., argN] — no method name on stack. offset = (argCount << 24) | constIdx.
+// Stack: [object, arg1, ..., argN] - no method name on stack. offset = (argCount << 24) | constIdx.
 // Handles pointer-comparison fast paths inline to avoid vector insert overhead for hot methods.
 // Falls through to InstCallMethod (with insert) for dynamic dispatch (class methods, native calls).
 void VM::InstCallMethodImm(ssize_t offset) {
@@ -10096,7 +10605,7 @@ callmethodimm_fallback:
     }
     // If the native function yielded (coroutine block via CoroBlock), InstCallMethod rewound ip_
     // to re-dispatch the same CallMethodImm on resume. The method name we inserted above is now
-    // dangling on the stack — remove it so the resume dispatch sees the correct [obj, args...] layout.
+    // dangling on the stack - remove it so the resume dispatch sees the correct [obj, args...] layout.
     if (coroYieldRequested_) {
       CurrentStack().Erase(CurrentStack().begin() + (CurrentStack().Size() - argsSize - 1));
     }
@@ -10126,7 +10635,7 @@ void VM::InstLoadLocalCallMethodImm(ssize_t offset) {
   // String method dispatch
   if (objSlot.Type() == SlotString) {
     // Insert obj before args on stack (CallMethodImm expects [obj, args...])
-    // Copy objSlot to stack (don't move — objSlot is a reference to LocalVars)
+    // Copy objSlot to stack (don't move - objSlot is a reference to LocalVars)
     CurrentStack().Insert(CurrentStack().end() - static_cast<ssize_t>(argsSize), Slot(objSlot));
     InstCallMethodImm(static_cast<ssize_t>((argsSize << 24) | methodNameIdx));
     return;
@@ -10247,7 +10756,7 @@ void VM::InstLoadLocalCallMethodImm(ssize_t offset) {
   }
 
   // Fallback: insert obj before args on stack and delegate to InstCallMethodImm
-  // Must copy (not move) — objSlot is a reference to LocalVars; moving would leave it invalid
+  // Must copy (not move) - objSlot is a reference to LocalVars; moving would leave it invalid
   CurrentStack().Insert(CurrentStack().end() - static_cast<ssize_t>(argsSize), Slot(objSlot));
   InstCallMethodImm(static_cast<ssize_t>((argsSize << 24) | methodNameIdx));
 }
@@ -10893,7 +11402,7 @@ void VM::InstCallMethodExplicit(ssize_t offset) {
   frame_ = PushFrame(methodCodeIndex);
   frame_->type = CodeFunction;
 
-  // Set moduleObject — use the target class's defining module
+  // Set moduleObject - use the target class's defining module
   {
     if (targetClassIndex < codes_.size() && codes_[targetClassIndex].definingModulePtr_ != 0) {
       frame_->moduleObject = reinterpret_cast<Object *>(codes_[targetClassIndex].definingModulePtr_);
@@ -11196,7 +11705,7 @@ void VM::InstCo(ssize_t offset) {
   // (which use frameStack_.front().code) work correctly inside coroutine.
   size_t moduleCodeIndex = 0;  // Default: top-level module code
   if (moduleObject != nullptr) {
-    // Imported module function — use that module's code
+    // Imported module function - use that module's code
     moduleCodeIndex = moduleObject->classCodeIndex;
   }
   const auto &moduleCode = codes()[moduleCodeIndex];
@@ -11207,7 +11716,7 @@ void VM::InstCo(ssize_t offset) {
   root.type = CodeModule;
   root.code = moduleCodeIndex;
   root.instsBase = moduleCode.insts.data();
-  root.instsCount = 0;  // Never executed — only provides global context
+  root.instsCount = 0;  // Never executed - only provides global context
   root.numVars = moduleCode.symbols.size();
   root.numArgs = 0;
   root.upvalues = nullptr;
@@ -11253,7 +11762,7 @@ void VM::InstCo(ssize_t offset) {
 
   if (isMethod) {
     // Module functions called via module.func() go through the same SlotString path
-    // but don't have 'this' in their argNames — treat them as regular functions.
+    // but don't have 'this' in their argNames - treat them as regular functions.
     bool hasThis = !callCode->argNames.empty() && callCode->argNames[0] == "this";
     if (!hasThis) {
       isMethod = false;
@@ -11310,7 +11819,7 @@ void VM::InstCo(ssize_t offset) {
   // Refcount: 1 from the readyQueue_ slot + 1 from Slot::Coro (user handle) = 2.
   // readyQueue_ cleanup calls GcUnref; slot destruction also calls GcUnref to reach zero.
   // Release the construction anchor (the first GcRef above) now that the coroutine is
-  // rooted both by readyQueue_ and by the returned slot — otherwise the HeapFrame
+  // rooted both by readyQueue_ and by the returned slot - otherwise the HeapFrame
   // permanently leaks with a leftover refcount.
   GcUnref(reinterpret_cast<GcHeader *>(hf));
   LOG_OUT << "InstCo: spawned coroutine codeIndex=" << codeIndex << ", name=" << callCode->name;
@@ -11325,7 +11834,7 @@ void VM::CoroBlock(HeapFrame *hf) {
 }
 
 int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
-  // Skip I/O-blocked coroutines — they must wait for event loop resume
+  // Skip I/O-blocked coroutines - they must wait for event loop resume
   if (hf->state == CORO_WAITING) {
     return 0;
   }
@@ -11353,7 +11862,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
   // Store saved stack in VM member so GC can trace it during coroutine execution
   coroSavedStack_ = &savedStack;
 
-  // Clear inline caches — they use absolute frameStack_ indices that are invalid after swap
+  // Clear inline caches - they use absolute frameStack_ indices that are invalid after swap
   inlineCache_.Clear();
   storeCache_.Clear();
   // Restore exception handlers from previous slice (persisted in HeapFrame)
@@ -11738,7 +12247,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
                   reinterpret_cast<void (*)(Slot *, Frame *)>(trace->nativeCode + trace->nativeEntryOffset);
                 traceEntry(varsBase, framePtr);
                 AnchorIP();
-                // Do NOT return early — RunCoroSlice must continue dispatching
+                // Do NOT return early - RunCoroSlice must continue dispatching
                 // from the current pc (set by side exit or trace completion).
                 // Early return would skip the cleanup code that saves the
                 // coroutine frame and restores the main VM state, causing
@@ -11901,12 +12410,22 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
           const auto &indexSlot = CurrentStack().Back();
           const auto &entitySlot = *(CurrentStack().rbegin() + 1);
           if (entitySlot.IsString()) {
+            // s[i] returns the complete UTF-8 character at codepoint
+            // index i. The fast ASCII path (codepointCount == byteLen, all
+            // chars 1 byte) still uses direct byte access; multi-byte strings
+            // fall through to the full InstLoadSubscript codepoint lookup.
             if (!indexSlot.IsInt()) {
               goto do_LoadSubscript;
             }
             GcString *gs = entitySlot.GetString();
-            const char *strPtr = gs ? gs->data.c_str() : "";
-            ssize_t strLen = gs ? static_cast<ssize_t>(gs->data.size()) : 0;
+            if (gs == nullptr || gs->data.empty()) {
+              goto do_LoadSubscript;
+            }
+            // ASCII fast path: codepoint count equals byte length.
+            if (gs->CodepointCount() != gs->ByteLen()) {
+              goto do_LoadSubscript;
+            }
+            ssize_t strLen = static_cast<ssize_t>(gs->ByteLen());
             ssize_t index = indexSlot.GetInt();
             if (index < 0) {
               index += strLen;
@@ -11915,7 +12434,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
               goto do_LoadSubscript;
             }
             CurrentStack().PopBack();  // pop index
-            CurrentStack().Back() = Slot::String(InternChar(strPtr[static_cast<size_t>(index)]));
+            CurrentStack().Back() = Slot::String(InternChar(gs->data.c_str()[static_cast<size_t>(index)]));
           } else if (entitySlot.IsObject() && entitySlot.GetPtr() != nullptr) {
             Object *obj = static_cast<Object *>(entitySlot.GetPtr());
             if (obj->arrayData != nullptr && obj->arrayData->intMode && indexSlot.IsInt()) {
@@ -12035,7 +12554,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
           if (handled) {
             continue;  // continue inner while loop with handler's pc
           }
-          throw;  // no handler found — re-throw to outer catch
+          throw;  // no handler found - re-throw to outer catch
         }
 
 #ifndef __GNUC__
@@ -12060,7 +12579,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
         break;
       }
 
-      // Frame exhausted (root frame with instsCount=0) — recycle it
+      // Frame exhausted (root frame with instsCount=0) - recycle it
       if (frame_->returnModuleToCaller && frame_->moduleObject != nullptr) {
         Slot namespaceSlot = Slot::MakeObject(frame_->moduleObject);
         GcUnref(reinterpret_cast<GcHeader *>(frame_->moduleObject));
@@ -12090,7 +12609,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
     if (e.isRuntimeError()) {
       coroExceptionValue_ = e.value();
     } else {
-      // User-thrown value — the thrown Slot is the exception's value
+      // User-thrown value - the thrown Slot is the exception's value
       coroExceptionValue_ = e.value();
     }
   }
@@ -12119,7 +12638,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
     hf->state = CORO_DONE;
     frameStack_.clear();
   } else {
-    // Swap frameStack_ directly into hf->stack — avoids frame-by-frame copy
+    // Swap frameStack_ directly into hf->stack - avoids frame-by-frame copy
     // and redundant clear()+resize(32) that destroys+recreates 30 empty frames.
     frameStack_.swap(hf->stack);
     hf->stackDepth = frameDepth_;
@@ -12156,7 +12675,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
     coroYieldRequested_ = false;
     // Avoid duplicating the "error: unhandled exception in coroutine: " prefix
     // when re-throwing from a nested coroutine error.
-    // Use saved coroutine exception info (filename/lineno/col) — by this point
+    // Use saved coroutine exception info (filename/lineno/col) - by this point
     // the main VM frame has been restored and GetCurrentXxx() would return main state.
     const std::string kCoroErrPrefix = "error: unhandled exception in coroutine: ";
     const std::string &msg = coroExceptionMsg_;
@@ -12207,8 +12726,8 @@ Slot VM::RunCoroUntilDone(HeapFrame *hf) {
         ++ri;
       }
     }
-    // Detect I/O-wait: any coroutine yielded via CoroBlock — call blocking pump
-    // Must check ALL coroutines, not just hf — child coroutines doing I/O may be
+    // Detect I/O-wait: any coroutine yielded via CoroBlock - call blocking pump
+    // Must check ALL coroutines, not just hf - child coroutines doing I/O may be
     // CORO_WAITING while hf itself is running/suspended waiting for child's .result
     bool anyWaiting = (hf->state == CORO_WAITING);
     for (size_t ri = 0; ri < readyQueue_.size(); ++ri) {
@@ -12218,11 +12737,11 @@ Slot VM::RunCoroUntilDone(HeapFrame *hf) {
       }
     }
     if (anyWaiting) {
-      // Net module's pump (if registered) — runs hloop_run for network I/O
+      // Net module's pump (if registered) - runs hloop_run for network I/O
       if (blockingPumpFunc_) {
         blockingPumpFunc_(blockingPumpCtx_);
       }
-      // lang::EventLoop pump — only if still needed after net pump
+      // lang::EventLoop pump - only if still needed after net pump
       // Net pump may have already unblocked all coroutines, so re-check
       bool stillWaiting = (hf->state == CORO_WAITING);
       if (!stillWaiting) {
@@ -12237,7 +12756,7 @@ Slot VM::RunCoroUntilDone(HeapFrame *hf) {
       // is potential for progress from SUSPENDED coroutines (e.g. a spin loop before
       // calling feedInput). However, posted I/O completion callbacks from background
       // threads must also be processed promptly. Call ProcessPosts (non-blocking)
-      // instead of skipping the event loop entirely — otherwise RunEventLoop may
+      // instead of skipping the event loop entirely - otherwise RunEventLoop may
       // block on epoll_wait waiting for stdin while the only data source (feedInput)
       // lives in a SUSPENDED coroutine that cannot run.
       if (totalInsts > 0) {
@@ -12261,7 +12780,7 @@ Slot VM::RunCoroUntilDone(HeapFrame *hf) {
       } else if (stillWaiting && !blockingPumpFunc_ && eventLoop_ == nullptr) {
         ++stallCount;
         if (stallCount >= 100) {
-          throw RuntimeError("error: coroutine stalled on I/O — no event loop available", GetCurrentFileName(),
+          throw RuntimeError("error: coroutine stalled on I/O - no event loop available", GetCurrentFileName(),
                              GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
         }
       }
@@ -12274,7 +12793,7 @@ Slot VM::RunCoroUntilDone(HeapFrame *hf) {
     throw;
   }
   currentCoro_ = savedCoro;
-  // Capture the result BEFORE cleanup — the cleanup below GcUnref's (and may
+  // Capture the result BEFORE cleanup - the cleanup below GcUnref's (and may
   // free) every DONE coroutine, including hf, so reading hf->result afterwards
   // would be use-after-free.
   Slot mainResult = hf->result;
@@ -12896,7 +13415,7 @@ void VM::InstLoadLocalReturn(ssize_t offset) {
 void VM::InstBinaryAddReturn(ssize_t offset) {
   InstBinaryAdd(offset);
 
-  // Trace hook: "return" event — result is on stack after InstBinaryAdd
+  // Trace hook: "return" event - result is on stack after InstBinaryAdd
   if (traceActive_ && !CurrentStack().Empty()) {
     CallTraceHook("return", CurrentStack().Back());
   }
@@ -13377,7 +13896,7 @@ void VM::InstTailCallSelf(ssize_t offset) {
   for (size_t i = argc; i < frame_->numVars; ++i) {
     frame_->vars[i] = Slot();
   }
-  // Jump to start of function — no returnStack push means this is a true tail call.
+  // Jump to start of function - no returnStack push means this is a true tail call.
   // Non-tail self-recursive calls in the same chain keep their returnStack entries.
   if (traceActive_) {
     lastTraceLineno_ = 0;

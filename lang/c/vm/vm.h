@@ -81,6 +81,7 @@ enum SlotType {
   SlotInt,
   SlotFloat,
   SlotString,
+  SlotBytes,
   SlotPtr,
 
   // Extension type.
@@ -205,7 +206,7 @@ struct Slot {
     kTagTensor = 0xFFFBULL << 48,          // + void* or Object* (tensor data)
     kTagInt = 0xFFFCULL << 48,             // + Int47 (signed 47-bit)
     kTagInternedString = 0xFFFDULL << 48,  // + GcString* (borrowed ref, no GcRef/GcUnref)
-    kTagSpare2 = 0xFFFEULL << 48,
+    kTagBytes = 0xFFFEULL << 48,           // + GcBytes*
     kTagSpare3 = 0xFFFFULL << 48,
   };
 
@@ -256,6 +257,7 @@ struct Slot {
         return reinterpret_cast<GcHeader *>(raw & kPtrMask);
       case kTagString:
       case kTagTypeType:
+      case kTagBytes:
         return reinterpret_cast<GcHeader *>(raw & kPtrMask);
       case kTagFunction:
       case kTagGraph:
@@ -339,6 +341,7 @@ struct Slot {
   bool IsFloat() const { return IsDouble() || IsInt(); }
   bool IsNanTagged() const { return (data_ & kTopMask) >= kTagHigh; }
   bool IsString() const { return Tag() == kTagString || Tag() == kTagInternedString; }
+  bool IsBytes() const { return Tag() == kTagBytes; }
   bool IsObject() const { return Tag() == kTagObject; }
   bool IsBool() const { return Tag() == kTagMisc && SubTag() >= kSubBoolFalse && SubTag() <= kSubBoolTrue; }
   bool IsVoid() const { return Tag() == kTagMisc && SubTag() == kSubVoid; }
@@ -389,6 +392,8 @@ struct Slot {
         case kTagString:
         case kTagInternedString:
           return SlotString;
+        case kTagBytes:
+          return SlotBytes;
         case kTagFunction:
           return SlotFunction;
         case kTagGraph:
@@ -426,6 +431,7 @@ struct Slot {
 
   Object *GetObject() const { return reinterpret_cast<Object *>(data_ & kPtrMask); }
   GcString *GetString() const { return reinterpret_cast<GcString *>(data_ & kPtrMask); }
+  GcBytes *GetBytes() const { return reinterpret_cast<GcBytes *>(data_ & kPtrMask); }
   CallableExt *GetCallable() const { return reinterpret_cast<CallableExt *>(data_ & kPtrMask); }
   NativeFuncExt *GetNativeFunc() const { return reinterpret_cast<NativeFuncExt *>(data_ & kPtrMask); }
   HeapFrame *GetCoro() const { return reinterpret_cast<HeapFrame *>(data_ & kPtrMask); }
@@ -448,6 +454,7 @@ struct Slot {
       case kTagString:
       case kTagInternedString:
       case kTagTypeType:
+      case kTagBytes:
         return reinterpret_cast<GcHeader *>(data_ & kPtrMask);
       case kTagFunction:
       case kTagGraph:
@@ -505,6 +512,14 @@ struct Slot {
     if (gs) {
       s.data_ = kTagString | (reinterpret_cast<uint64_t>(gs) & kPtrMask);
       GcRef(reinterpret_cast<GcHeader *>(gs));
+    }
+    return s;
+  }
+  static Slot Bytes(GcBytes *gb) {
+    Slot s;
+    if (gb) {
+      s.data_ = kTagBytes | (reinterpret_cast<uint64_t>(gb) & kPtrMask);
+      GcRef(reinterpret_cast<GcHeader *>(gb));
     }
     return s;
   }
@@ -607,7 +622,8 @@ inline void Slot::SlotDestroySlow() {
     case kTagString:
     case kTagTypeType:
     case kTagCoro:
-    case kTagException: {
+    case kTagException:
+    case kTagBytes: {
       auto *h = reinterpret_cast<GcHeader *>(data & kPtrMask);
       if (h) {
         GcUnref(h);
@@ -643,7 +659,8 @@ inline void Slot::SlotCopySlow() {
     case kTagString:
     case kTagTypeType:
     case kTagCoro:
-    case kTagException: {
+    case kTagException:
+    case kTagBytes: {
       auto *h = reinterpret_cast<GcHeader *>(data & kPtrMask);
       if (h) {
         GcRef(h);
@@ -760,6 +777,13 @@ struct SlotHash {
       }
       return std::hash<const void *>{}(gs);
     }
+    if (s.Type() == SlotBytes) {
+      GcBytes *gb = s.GetBytes();
+      if (gb != nullptr) {
+        return std::hash<std::string_view>{}(std::string_view(gb->data.data(), gb->data.size()));
+      }
+      return std::hash<const void *>{}(gb);
+    }
     return std::hash<uint64_t>{}(s.data_);
   }
 };
@@ -778,6 +802,17 @@ struct SlotEqual {
     if (lhs.Type() == SlotString || lhs.Type() == SlotTypeType) {
       GcString *a = lhs.GetString();
       GcString *b = rhs.GetString();
+      if (a == nullptr && b == nullptr) {
+        return true;
+      }
+      if (a == nullptr || b == nullptr) {
+        return false;
+      }
+      return a->data == b->data;
+    }
+    if (lhs.Type() == SlotBytes) {
+      GcBytes *a = lhs.GetBytes();
+      GcBytes *b = rhs.GetBytes();
       if (a == nullptr && b == nullptr) {
         return true;
       }
@@ -1383,6 +1418,9 @@ inline const char *GetSlotTypeStr(const Slot &slot) {
     case SlotString: {
       return "str";
     }
+    case SlotBytes: {
+      return "bytes";
+    }
     case SlotFunction: {
       return "function";
     }
@@ -1447,6 +1485,8 @@ inline SlotType GetSlotTypeFromName(const std::string &typeName) {
     return SlotBool;
   } else if (typeName == "string" || typeName == "String" || typeName == "str") {
     return SlotString;
+  } else if (typeName == "bytes") {
+    return SlotBytes;
   } else if (typeName == "list") {
     return SlotObject;  // list is stored as Object with arrayData
   } else if (typeName == "set") {
@@ -1481,6 +1521,13 @@ inline void GetSlotStr(const Slot &slot, std::stringstream &ss) {
       GcString *gs = slot.GetString();
       if (gs) {
         ss << gs->data;
+      }
+      break;
+    }
+    case SlotBytes: {
+      GcBytes *gb = slot.GetBytes();
+      if (gb) {
+        ss.write(gb->data.data(), gb->data.size());
       }
       break;
     }
@@ -1575,6 +1622,10 @@ inline size_t GetSlotStrLen(const Slot &slot) {
       GcString *gs = slot.GetString();
       return gs != nullptr ? gs->data.size() : 0;
     }
+    case SlotBytes: {
+      GcBytes *gb = slot.GetBytes();
+      return gb != nullptr ? gb->data.size() : 0;
+    }
     case SlotPtr:
       return 24;
     case SlotCoro:
@@ -1608,6 +1659,13 @@ inline void AppendSlotStr(const Slot &slot, std::basic_string<char, std::char_tr
       GcString *gs = slot.GetString();
       if (gs != nullptr) {
         result.append(gs->data.data(), gs->data.size());
+      }
+      break;
+    }
+    case SlotBytes: {
+      GcBytes *gb = slot.GetBytes();
+      if (gb != nullptr) {
+        result.append(gb->data.data(), gb->data.size());
       }
       break;
     }
@@ -2145,6 +2203,9 @@ class VM {
   // Handle string method dispatch
   Slot HandleStringMethod(GcString *gs, const std::string &method, const SlotArgsView &args);
 
+  // Handle bytes method dispatch
+  Slot HandleBytesMethod(GcBytes *gb, const std::string &method, const SlotArgsView &args);
+
   // Handle array/list method dispatch
   Slot HandleArrayMethod(Object *arr, const std::string &method, const SlotArgsView &args);
 
@@ -2276,6 +2337,7 @@ class VM {
   GcString *slotTypeNameCache_[SlotEnd]{nullptr};
   GcString *SlotTypeName(SlotType t);
   uint32_t lenNameId_{0};
+  uint32_t byteLenNameId_{0};
   uint32_t nameAttrId_{0};
   uint32_t resultAttrId_{0};
   uint32_t doneAttrId_{0};
@@ -2553,6 +2615,25 @@ class VM {
     } else if (lhs.IsVoid() && rhs.IsVoid()) {                                                                         \
       bool res = (strcmp(#CompareOpSymbol, "==") == 0);                                                                \
       LOG_OUT << "compare VV result: " << (res ? "true" : "false") << ", " << ToString(lhs) << ' ' << #CompareOpSymbol \
+              << ' ' << ToString(rhs);                                                                                 \
+      return res;                                                                                                      \
+    } else if (lhs.IsBytes() && rhs.IsBytes()) {                                                                       \
+      const auto *lgb = lhs.GetBytes();                                                                                \
+      const auto *rgb = rhs.GetBytes();                                                                                \
+      size_t lLen = (lgb != nullptr) ? lgb->ByteLen() : 0;                                                             \
+      size_t rLen = (rgb != nullptr) ? rgb->ByteLen() : 0;                                                             \
+      int cmpRes = 0;                                                                                                  \
+      if (lgb == rgb) {                                                                                                \
+        cmpRes = 0;                                                                                                    \
+      } else {                                                                                                         \
+        size_t minLen = (lLen < rLen) ? lLen : rLen;                                                                   \
+        cmpRes = (minLen > 0) ? memcmp(lgb->data.data(), rgb->data.data(), minLen) : 0;                                \
+        if (cmpRes == 0) {                                                                                             \
+          cmpRes = (lLen < rLen) ? -1 : (lLen > rLen) ? 1 : 0;                                                         \
+        }                                                                                                              \
+      }                                                                                                                \
+      bool res = (cmpRes CompareOpSymbol 0);                                                                           \
+      LOG_OUT << "compare BTS result: " << (res ? "true" : "false") << ", " << ToString(lhs) << ' ' << #CompareOpSymbol \
               << ' ' << ToString(rhs);                                                                                 \
       return res;                                                                                                      \
     } else if (lhs.IsVoid() || rhs.IsVoid()) {                                                                         \

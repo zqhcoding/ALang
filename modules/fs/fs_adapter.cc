@@ -2,6 +2,7 @@
 #include "fs_context.h"
 #include "blocking_queue.h"
 #include "coro_completion.h"
+#include "utf8_util.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -215,7 +216,7 @@ static LangSlot MakeFileObject(LangModuleApi *api, FsContext *ctx) {
 }
 
 LangSlot FsOpen(LangModuleApi *api, LangSlot *args, int argc) {
-  // NOTE: fopen is kept synchronous — it's fast (kernel metadata op) and
+  // NOTE: fopen is kept synchronous - it's fast (kernel metadata op) and
   // glibc FILE* handles are tied to the thread that created them.
   // Only read/write operations that may block are async.
   if (argc < 2 || args[0].type != LANG_SLOT_STRING || args[1].type != LANG_SLOT_STRING) {
@@ -257,7 +258,7 @@ LangSlot FsFileClose(LangModuleApi *api, LangSlot *args, int argc) {
 }
 
 LangSlot FsFileRead(LangModuleApi *api, LangSlot *args, int argc) {
-  // NOTE: Synchronous — FILE* is thread-local (glibc validates internal state).
+  // NOTE: Synchronous - FILE* is thread-local (glibc validates internal state).
   // fread on small reads is fast; only large reads may block briefly.
   // Convert to pread/fd-based async if profiling shows stalls.
   FsContext *ctx = GetFileCtx(api);
@@ -276,6 +277,11 @@ LangSlot FsFileRead(LangModuleApi *api, LangSlot *args, int argc) {
     }
     size_t nRead = fread(buf, 1, static_cast<size_t>(count), ctx->fileHandle);
     buf[nRead] = '\0';
+    if (!lang::common::IsValidUtf8(buf, nRead)) {
+      free(buf);
+      api->ThrowError(api, "file.read: content contains invalid UTF-8 bytes");
+      return api->MakeString("");
+    }
     LangSlot result = api->MakeString(buf);
     free(buf);
     return result;
@@ -297,13 +303,18 @@ LangSlot FsFileRead(LangModuleApi *api, LangSlot *args, int argc) {
   }
   size_t nRead = fread(buf, 1, static_cast<size_t>(fileSize), ctx->fileHandle);
   buf[nRead] = '\0';
+  if (!lang::common::IsValidUtf8(buf, nRead)) {
+    free(buf);
+    api->ThrowError(api, "file.read: content contains invalid UTF-8 bytes");
+    return api->MakeString("");
+  }
   LangSlot result = api->MakeString(buf);
   free(buf);
   return result;
 }
 
 LangSlot FsFileWrite(LangModuleApi *api, LangSlot *args, int argc) {
-  // NOTE: Synchronous — FILE* is thread-local, fwrite is buffered and fast.
+  // NOTE: Synchronous - FILE* is thread-local, fwrite is buffered and fast.
   FsContext *ctx = GetFileCtx(api);
   if (ctx == nullptr || !ctx->isOpen || argc < 1) {
     return api->MakeInt(0);
@@ -318,7 +329,7 @@ LangSlot FsFileWrite(LangModuleApi *api, LangSlot *args, int argc) {
 }
 
 LangSlot FsFileSeek(LangModuleApi *api, LangSlot *args, int argc) {
-  // NOTE: Synchronous — seek is fast (kernel metadata op). No async needed.
+  // NOTE: Synchronous - seek is fast (kernel metadata op). No async needed.
   FsContext *ctx = GetFileCtx(api);
   if (ctx == nullptr || !ctx->isOpen || argc < 2) {
     return api->MakeInt(-1);
@@ -336,7 +347,7 @@ LangSlot FsFileSeek(LangModuleApi *api, LangSlot *args, int argc) {
 }
 
 LangSlot FsFileTell(LangModuleApi *api, LangSlot *args, int argc) {
-  // NOTE: Synchronous — tell is fast. No async needed.
+  // NOTE: Synchronous - tell is fast. No async needed.
   FsContext *ctx = GetFileCtx(api);
   if (ctx == nullptr || !ctx->isOpen) {
     return api->MakeInt(-1);
@@ -345,7 +356,7 @@ LangSlot FsFileTell(LangModuleApi *api, LangSlot *args, int argc) {
 }
 
 LangSlot FsFileReadline(LangModuleApi *api, LangSlot *args, int argc) {
-  // NOTE: Synchronous — FILE* is thread-local, fgets is buffered.
+  // NOTE: Synchronous - FILE* is thread-local, fgets is buffered.
   FsContext *ctx = GetFileCtx(api);
   if (ctx == nullptr || !ctx->isOpen) {
     return api->MakeString("");
@@ -362,7 +373,7 @@ LangSlot FsFileReadline(LangModuleApi *api, LangSlot *args, int argc) {
 }
 
 LangSlot FsFileReadlines(LangModuleApi *api, LangSlot *args, int argc) {
-  // NOTE: Synchronous — FILE* is thread-local, fgets is buffered.
+  // NOTE: Synchronous - FILE* is thread-local, fgets is buffered.
   FsContext *ctx = GetFileCtx(api);
   if (ctx == nullptr || !ctx->isOpen) {
     return api->MakeList(api);
@@ -380,7 +391,7 @@ LangSlot FsFileReadlines(LangModuleApi *api, LangSlot *args, int argc) {
 }
 
 LangSlot FsReadFile(LangModuleApi *api, LangSlot *args, int argc) {
-  // Resume: fread completed, return string
+  // Resume: fread completed, return string (strict UTF-8 validated)
   if (api->resumeContext != nullptr) {
     FsAsyncContext *ctx = (FsAsyncContext *)api->resumeContext;
     if (ctx->errorMsg != nullptr) {
@@ -389,6 +400,11 @@ LangSlot FsReadFile(LangModuleApi *api, LangSlot *args, int argc) {
     }
     LangSlot result;
     if (ctx->content != nullptr) {
+      if (!lang::common::IsValidUtf8(ctx->content, strlen(ctx->content))) {
+        FsAsyncContextFree(ctx);
+        api->ThrowError(api, "readFile: file contains invalid UTF-8 bytes");
+        return api->MakeString("");
+      }
       result = api->MakeString(ctx->content);
     } else {
       result = api->MakeString("");
@@ -403,7 +419,7 @@ LangSlot FsReadFile(LangModuleApi *api, LangSlot *args, int argc) {
 
   std::string resolvedPath = ResolvePath(args[0].value.strVal);
 
-  // Not in coroutine context — synchronous fallback
+  // Not in coroutine context - synchronous fallback
   if (api->heapFrame == nullptr) {
     FILE *fp = PlatformFopen(resolvedPath.c_str(), "rb");
     if (fp == nullptr) {
@@ -427,6 +443,11 @@ LangSlot FsReadFile(LangModuleApi *api, LangSlot *args, int argc) {
     size_t nRead = fread(buf, 1, static_cast<size_t>(fileSize), fp);
     buf[nRead] = '\0';
     fclose(fp);
+    if (!lang::common::IsValidUtf8(buf, nRead)) {
+      free(buf);
+      api->ThrowError(api, "readFile: file contains invalid UTF-8 bytes");
+      return api->MakeString("");
+    }
     LangSlot result = api->MakeString(buf);
     free(buf);
     return result;
@@ -489,6 +510,115 @@ LangSlot FsReadFile(LangModuleApi *api, LangSlot *args, int argc) {
   return api->MakeString("");
 }
 
+LangSlot FsReadBytes(LangModuleApi *api, LangSlot *args, int argc) {
+  // Resume: fread completed, return raw bytes (no decode)
+  if (api->resumeContext != nullptr) {
+    FsAsyncContext *ctx = (FsAsyncContext *)api->resumeContext;
+    if (ctx->errorMsg != nullptr) {
+      FsAsyncContextFree(ctx);
+      return api->MakeString("");
+    }
+    LangSlot result;
+    if (ctx->content != nullptr) {
+      result = api->MakeBytes(api, ctx->content, static_cast<size_t>(ctx->contentLen));
+    } else {
+      result = api->MakeBytes(api, "", 0);
+    }
+    FsAsyncContextFree(ctx);
+    return result;
+  }
+
+  if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
+    return api->MakeBytes(api, "", 0);
+  }
+
+  std::string resolvedPath = ResolvePath(args[0].value.strVal);
+
+  // Not in coroutine context - synchronous fallback
+  if (api->heapFrame == nullptr) {
+    FILE *fp = PlatformFopen(resolvedPath.c_str(), "rb");
+    if (fp == nullptr) {
+      return api->MakeBytes(api, "", 0);
+    }
+    if (fseek(fp, 0, SEEK_END) != 0) {
+      fclose(fp);
+      return api->MakeBytes(api, "", 0);
+    }
+    long long fileSize = PlatformFileSize(fp);
+    if (fileSize <= 0) {
+      fclose(fp);
+      return api->MakeBytes(api, "", 0);
+    }
+    fseek(fp, 0, SEEK_SET);
+    char *buf = (char *)malloc(static_cast<size_t>(fileSize));
+    if (buf == nullptr) {
+      fclose(fp);
+      return api->MakeBytes(api, "", 0);
+    }
+    size_t nRead = fread(buf, 1, static_cast<size_t>(fileSize), fp);
+    fclose(fp);
+    LangSlot result = api->MakeBytes(api, buf, nRead);
+    free(buf);
+    return result;
+  }
+
+  // First call: dispatch readBytes to background thread, yield
+  FsAsyncContext *actx = FsAsyncContextNew();
+  actx->alangCoro = api->heapFrame;
+  actx->alangApi = api;
+  actx->path = strdup(resolvedPath.c_str());
+
+  FsInitCoro(api);
+
+  BlockingWorkQueue::Instance().Submit({
+    .func =
+      [](void *c) {
+        auto *ac = (FsAsyncContext *)c;
+        FILE *fp = PlatformFopen(ac->path, "rb");
+        if (fp == nullptr) {
+          ac->errorMsg = strdup("readBytes: cannot open file");
+          return;
+        }
+        if (fseek(fp, 0, SEEK_END) != 0) {
+          fclose(fp);
+          ac->errorMsg = strdup("readBytes: seek failed");
+          return;
+        }
+        long long fileSize = PlatformFileSize(fp);
+        if (fileSize <= 0) {
+          fclose(fp);
+          ac->content = nullptr;
+          return;
+        }
+        fseek(fp, 0, SEEK_SET);
+        char *buf = (char *)malloc(static_cast<size_t>(fileSize));
+        if (buf == nullptr) {
+          fclose(fp);
+          ac->errorMsg = strdup("readBytes: malloc failed");
+          return;
+        }
+        size_t nRead = fread(buf, 1, static_cast<size_t>(fileSize), fp);
+        fclose(fp);
+        ac->content = buf;
+        ac->contentLen = static_cast<long>(nRead);
+      },
+    .ctx = actx,
+    .onComplete =
+      [](void *c) {
+        CoroCompletionHub::Instance().PostCompletion(
+          [](void *c2) {
+            auto *ac = (FsAsyncContext *)c2;
+            auto *api = (LangModuleApi *)ac->alangApi;
+            api->CoroUnblock(api, ac->alangCoro, ac);
+          },
+          c);
+      },
+  });
+
+  api->CoroBlockWithCleanup(api, actx, FsCoroContextCleanup);
+  return api->MakeString("");
+}
+
 LangSlot FsWriteFile(LangModuleApi *api, LangSlot *args, int argc) {
   // Resume: fwrite completed, return bool
   if (api->resumeContext != nullptr) {
@@ -508,7 +638,7 @@ LangSlot FsWriteFile(LangModuleApi *api, LangSlot *args, int argc) {
 
   std::string resolvedPath = ResolvePath(args[0].value.strVal);
 
-  // Not in coroutine context — synchronous fallback
+  // Not in coroutine context - synchronous fallback
   if (api->heapFrame == nullptr) {
     FILE *fp = PlatformFopen(resolvedPath.c_str(), "w");
     if (fp == nullptr) {
@@ -561,7 +691,7 @@ LangSlot FsWriteFile(LangModuleApi *api, LangSlot *args, int argc) {
   return api->MakeBool(0);
 }
 
-// NOTE: Synchronous — metadata ops are fast (< 1ms). Convert to async if profiling shows stalls.
+// NOTE: Synchronous - metadata ops are fast (< 1ms). Convert to async if profiling shows stalls.
 LangSlot FsExists(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
     return api->MakeBool(0);
@@ -608,7 +738,7 @@ LangSlot FsCopy(LangModuleApi *api, LangSlot *args, int argc) {
   std::string resolvedSrc = ResolvePath(args[0].value.strVal);
   std::string resolvedDst = ResolvePath(args[1].value.strVal);
 
-  // Not in coroutine context — synchronous fallback
+  // Not in coroutine context - synchronous fallback
   if (api->heapFrame == nullptr) {
     FILE *src = PlatformFopen(resolvedSrc.c_str(), "rb");
     if (src == nullptr) {
@@ -700,7 +830,7 @@ LangSlot FsCopy(LangModuleApi *api, LangSlot *args, int argc) {
   return api->MakeBool(0);
 }
 
-// NOTE: Synchronous — metadata ops are fast (< 1ms).
+// NOTE: Synchronous - metadata ops are fast (< 1ms).
 LangSlot FsMkdir(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
     return api->MakeBool(0);

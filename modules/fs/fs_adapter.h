@@ -5,6 +5,7 @@
 
 LangSlot FsOpen(LangModuleApi *api, LangSlot *args, int argc);
 LangSlot FsReadFile(LangModuleApi *api, LangSlot *args, int argc);
+LangSlot FsReadBytes(LangModuleApi *api, LangSlot *args, int argc);
 LangSlot FsWriteFile(LangModuleApi *api, LangSlot *args, int argc);
 LangSlot FsExists(LangModuleApi *api, LangSlot *args, int argc);
 LangSlot FsRemove(LangModuleApi *api, LangSlot *args, int argc);

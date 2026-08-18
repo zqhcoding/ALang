@@ -118,6 +118,9 @@ struct Constant {
     bool bool_;
     const char *str;
   } value;  // Constant value.
+  // Byte length for ConstType_bytes (may contain embedded NULs; C-string
+  // pointers alone cannot carry the length). Ignored for other types.
+  size_t strLen{0};
 };
 typedef Constant *ConstantPtr;
 

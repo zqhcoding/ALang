@@ -21,6 +21,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 #ifdef __linux__
@@ -42,6 +43,7 @@ struct Array;
 struct Dict;
 struct Set;
 struct GcString;
+struct GcBytes;
 
 // ========== GcType enum (generated from gc_type.list) ==========
 
@@ -492,17 +494,145 @@ using GcStrData = std::basic_string<char, std::char_traits<char>, SlabCharAlloc>
 
 // ========== GcString ==========
 
+// UTF-8 codepoint utilities (free functions, operate on any byte string).
+// A "codepoint" here means one Unicode scalar value, encoded as 1-4 UTF-8
+// bytes. Continuation bytes (0x80-0xBF) do NOT start a new codepoint.
+//
+// A-Lang strings are sequences of
+// codepoints, not bytes. s.len returns the codepoint count; s[i] returns
+// the i-th codepoint as a complete character. Byte-level access is via
+// s.byteLen / s.byte(i) / s.bytes(). These helpers convert between
+// codepoint indices and byte positions.
+
+// Byte length of the UTF-8 character whose start byte is str[pos].
+// Returns 0 if pos >= str.size(). For invalid bytes 0x80-0xBF (continuation
+// without a preceding start) or 0xF8-0xFF (never valid), returns 1 so the
+// caller advances and the bad byte is treated as one "codepoint".
+inline size_t Utf8CharByteLen(std::string_view str, size_t pos) {
+  if (pos >= str.size()) {
+    return 0;
+  }
+  unsigned char c = static_cast<unsigned char>(str[pos]);
+  if (c < 0x80) {
+    return 1;
+  }
+  if (c >= 0xC0 && c <= 0xDF) {
+    return 2;
+  }
+  if (c >= 0xE0 && c <= 0xEF) {
+    return 3;
+  }
+  if (c >= 0xF0 && c <= 0xF7) {
+    return 4;
+  }
+  return 1;
+}
+
+// Count codepoints in a UTF-8 byte string. Bytes 0x80-0xBF are continuation
+// bytes (do not start a new codepoint); all other bytes start a codepoint.
+// For invalid UTF-8 (lone continuation or 0xF8-0xFF), each bad byte counts
+// as one codepoint, matching Python 3's "one codepoint per invalid byte"
+// replacement semantics.
+inline size_t CountCodepoints(std::string_view str) {
+  size_t count = 0;
+  for (size_t i = 0; i < str.size(); ++i) {
+    unsigned char c = static_cast<unsigned char>(str[i]);
+    if (!(c >= 0x80 && c <= 0xBF)) {
+      ++count;
+    }
+  }
+  return count;
+}
+
+// Convert codepoint index -> byte position. Returns str.size() if cpIndex is
+// out of range (past the last codepoint). Used to implement s[i]: find the
+// byte position of the i-th codepoint, then slice Utf8CharByteLen bytes.
+inline size_t CodepointToByteIndex(std::string_view str, size_t cpIndex) {
+  size_t cp = 0;
+  size_t i = 0;
+  while (i < str.size() && cp < cpIndex) {
+    size_t clen = Utf8CharByteLen(str, i);
+    if (clen == 0) {
+      clen = 1;
+    }
+    i += clen;
+    ++cp;
+  }
+  return i;
+}
+
+// Convert byte position -> codepoint index. Counts codepoint starts in
+// str[0..bytePos). If bytePos falls mid-character, returns the codepoint
+// index of the previous char start (i.e., the index of the char that
+// contains bytePos). Returns codepoint_count for bytePos >= size.
+inline size_t ByteToCodepointIndex(std::string_view str, size_t bytePos) {
+  if (bytePos > str.size()) {
+    bytePos = str.size();
+  }
+  size_t cp = 0;
+  size_t i = 0;
+  while (i < bytePos) {
+    size_t clen = Utf8CharByteLen(str, i);
+    if (clen == 0) {
+      clen = 1;
+    }
+    if (i + clen > bytePos) {
+      // bytePos is mid-character; the codepoint starting at i contains it.
+      break;
+    }
+    i += clen;
+    ++cp;
+  }
+  return cp;
+}
+
 struct GcString {
   GcHeader header;
   GcStrData data;
+  // Cached count of UTF-8 codepoints in `data`. Computed once at
+  // construction; A-Lang strings are immutable, so this never needs
+  // recomputation. Enables O(1) s.len (was O(n) byte count + O(n) char
+  // count via repeated Utf8CharByteLen calls).
+  size_t codepointCount;
 
-  explicit GcString(const std::string &str) : data(str.data(), str.size(), SlabCharAlloc()) {}
-  explicit GcString(std::string &&str) : data(str.data(), str.size(), SlabCharAlloc()) {}
+  // Accessors.
+  size_t CodepointCount() const { return codepointCount; }
+  size_t ByteLen() const { return data.size(); }
+
+  explicit GcString(const std::string &str)
+      : data(str.data(), str.size(), SlabCharAlloc()), codepointCount(CountCodepoints(data)) {}
+  explicit GcString(std::string &&str)
+      : data(str.data(), str.size(), SlabCharAlloc()), codepointCount(CountCodepoints(data)) {}
   explicit GcString(const char *str)
-      : data(str != nullptr ? str : "", str != nullptr ? std::char_traits<char>::length(str) : 0, SlabCharAlloc()) {}
-  explicit GcString(const GcStrData &str) : data(str) {}
-  explicit GcString(GcStrData &&str) : data(std::move(str)) {}
-  GcString() : data() {}
+      : data(str != nullptr ? str : "",
+             str != nullptr ? std::char_traits<char>::length(str) : 0,
+             SlabCharAlloc()),
+        codepointCount(CountCodepoints(data)) {}
+  explicit GcString(const GcStrData &str) : data(str), codepointCount(CountCodepoints(data)) {}
+  explicit GcString(GcStrData &&str) : data(std::move(str)), codepointCount(CountCodepoints(data)) {}
+  GcString() : data(), codepointCount(0) {}
+
+  const char *c_str() const { return data.c_str(); }
+};
+
+// Immutable byte sequence (the `bytes` type). Holds raw bytes without any
+// UTF-8 interpretation. All byte values 0-255 are valid; GcStrData is reused
+// as the storage buffer.
+struct GcBytes {
+  GcHeader header;
+  GcStrData data;
+
+  size_t ByteLen() const { return data.size(); }
+
+  explicit GcBytes(const std::string &raw)
+      : data(raw.data(), raw.size(), SlabCharAlloc()) {}
+  explicit GcBytes(std::string &&raw)
+      : data(raw.data(), raw.size(), SlabCharAlloc()) {}
+  explicit GcBytes(const char *raw, size_t len)
+      : data(raw != nullptr ? raw : "", raw != nullptr ? len : 0, SlabCharAlloc()) {}
+  explicit GcBytes(const GcStrData &d) : data(d) {}
+  explicit GcBytes(GcStrData &&d) : data(std::move(d)) {}
+  GcBytes() : data() {}
 
   const char *c_str() const { return data.c_str(); }
 };
@@ -565,6 +695,10 @@ struct GcTypeFor<struct lang::vm::Set> {
 template <>
 struct GcTypeFor<struct lang::vm::GcString> {
   static constexpr GcType value = GcType_String;
+};
+template <>
+struct GcTypeFor<struct lang::vm::GcBytes> {
+  static constexpr GcType value = GcType_Bytes;
 };
 
 // ========== GcStringPool ==========

@@ -8,6 +8,7 @@ AL_API int LangModuleInit(LangModuleApi *api) {
 
   api->RegisterFunction(api, "open", FsOpen, 2);
   api->RegisterFunction(api, "readFile", FsReadFile, 1);
+  api->RegisterFunction(api, "readBytes", FsReadBytes, 1);
   api->RegisterFunction(api, "writeFile", FsWriteFile, 2);
   api->RegisterFunction(api, "exists", FsExists, 1);
   api->RegisterFunction(api, "remove", FsRemove, 1);

@@ -307,9 +307,16 @@ const Token Lexer::TokenInLine() {
         column_ += 3;          // Swallow prefix (% or f) and two ' or " for f-string literal.
         token.columnEnd += 3;  // Include prefix and closing quote in span
       }
+      if (token.data.lt == LiteralId_bytes) {
+        column_ += 3;          // Swallow b prefix and two ' or " for byte string literal.
+        token.columnEnd += 3;  // Include prefix and closing quote in span
+      }
     }
     if (token.data.lt == LiteralId_str) {
       token.name = UnescapeString(token.name);
+    }
+    if (token.data.lt == LiteralId_bytes) {
+      token.name = UnescapeBytes(token.name);
     }
     return token;
   }
@@ -405,10 +412,13 @@ Token Lexer::GetLiteral() {
   }
   // String across multiple lines.
   // Detect f-string by checking if the source started with %" / %' / f" / f'
+  // and byte string by b" / b'
   bool isFString = false;
+  bool isByteString = false;
   if (!line_.empty() && column_ < line_.length()) {
     const char *src = line_.c_str() + column_;
     isFString = ((src[0] == '%' || src[0] == 'f') && (src[1] == '"' || src[1] == '\''));
+    isByteString = ((src[0] == 'b') && (src[1] == '"' || src[1] == '\''));
   }
   int lineno = lineno_;
   int column = column_;
@@ -427,7 +437,7 @@ Token Lexer::GetLiteral() {
       auto len = column - line_.c_str();  // No ' or ".
       tok.name.append(line_.c_str(), len);
       tok.type = TokenType_Literal;
-      tok.data.lt = isFString ? LiteralId_fstr : LiteralId_str;
+      tok.data.lt = isFString ? LiteralId_fstr : (isByteString ? LiteralId_bytes : LiteralId_str);
       tok.lineEnd = lineno_;
       tok.columnEnd = column - line_.c_str();
       column_ += len + 1;  // With closing ' or ".
@@ -625,6 +635,53 @@ std::string Lexer::UnescapeString(const std::string &str) {
         case 'v':
           c = '\v';
           break;
+        case 'x': {
+          // \xNN hex escape - exactly two hex digits. Produces codepoint
+          // U+00NN for strings (encoded as UTF-8 by the caller) and the raw
+          // byte 0xNN for byte strings.
+          if (it == str.cend() || it + 1 >= str.cend()) {
+            auto invalidPos = std::distance(str.cbegin(), it - 2);  // The position of /
+            auto colPos = column_ - (str.size() - invalidPos) - 1;
+            std::stringstream ss;
+            ss << "error: incomplete \\x escape in string literal: '" << str << "', position: " << invalidPos
+               << ", col: " << colPos;
+            ReportError(filename_, lineno_, colPos, ss.str());
+            exit(EXIT_FAILURE);
+          }
+          auto hexToVal = [](char h) -> int {
+            if (h >= '0' && h <= '9') {
+              return h - '0';
+            }
+            if (h >= 'a' && h <= 'f') {
+              return h - 'a' + 10;
+            }
+            if (h >= 'A' && h <= 'F') {
+              return h - 'A' + 10;
+            }
+            return -1;
+          };
+          int hi = hexToVal(*it);
+          int lo = hexToVal(*(it + 1));
+          if (hi < 0 || lo < 0) {
+            auto invalidPos = std::distance(str.cbegin(), it - 2);  // The position of /
+            auto colPos = column_ - (str.size() - invalidPos) - 1;
+            std::stringstream ss;
+            ss << "error: invalid \\x escape in string literal: '" << str << "', position: " << invalidPos
+               << ", col: " << colPos;
+            ReportError(filename_, lineno_, colPos, ss.str());
+            exit(EXIT_FAILURE);
+          }
+          c = static_cast<char>((hi << 4) | lo);
+          it += 2;
+          // For strings, \xNN is a codepoint U+00NN. Values >= 0x80 need
+          // UTF-8 encoding (2 bytes). Values < 0x80 are ASCII.
+          if ((static_cast<unsigned char>(c) & 0x80) != 0) {
+            unsigned char uv = static_cast<unsigned char>(c);
+            ss << static_cast<char>(0xC0 | (uv >> 6));
+            c = static_cast<char>(0x80 | (uv & 0x3F));
+          }
+          break;
+        }
         default:
           // Invalid or unsupported escape sequence.
           auto invalidPos = std::distance(str.cbegin(), it - 2);  // The position of /
@@ -632,6 +689,110 @@ std::string Lexer::UnescapeString(const std::string &str) {
           auto colPos = column_ - (str.size() - invalidPos) - quotSize;
           std::stringstream ss;
           ss << "error: unexpected string literal: '" << str << "', position: " << invalidPos << ", col: " << colPos;
+          ReportError(filename_, lineno_, colPos, ss.str());
+          exit(EXIT_FAILURE);
+      }
+    }
+    ss << c;
+  }
+  return ss.str();
+}
+
+std::string Lexer::UnescapeBytes(const std::string &str) {
+  if (str.find('\\') == std::string::npos) {
+    return str;
+  }
+  std::stringstream ss;
+  std::string::const_iterator it = str.cbegin();
+  while (it != str.cend()) {
+    char c = *it++;
+    if (c == '\\') {
+      if (it == str.cend()) {
+        auto invalidPos = std::distance(str.cbegin(), it - 1);  // The position of /
+        auto colPos = column_ - (str.size() - invalidPos) - 1;
+        std::stringstream ss;
+        ss << "error: unexpected bytes literal: '" << str << "', position: " << invalidPos << ", col: " << colPos;
+        ReportError(filename_, lineno_, colPos, ss.str());
+        exit(EXIT_FAILURE);
+      }
+      switch (*it++) {
+        case '\'':
+          c = '\'';
+          break;
+        case '"':
+          c = '\"';
+          break;
+        case '?':
+          c = '\?';
+          break;
+        case '\\':
+          c = '\\';
+          break;
+        case 'a':
+          c = '\a';
+          break;
+        case 'b':
+          c = '\b';
+          break;
+        case 'f':
+          c = '\f';
+          break;
+        case 'n':
+          c = '\n';
+          break;
+        case 'r':
+          c = '\r';
+          break;
+        case 't':
+          c = '\t';
+          break;
+        case 'v':
+          c = '\v';
+          break;
+        case 'x': {
+          // \xNN hex escape - exactly two hex digits. Produces the raw byte.
+          if (it == str.cend() || it + 1 >= str.cend()) {
+            auto invalidPos = std::distance(str.cbegin(), it - 2);  // The position of /
+            auto colPos = column_ - (str.size() - invalidPos) - 1;
+            std::stringstream ss;
+            ss << "error: incomplete \\x escape in bytes literal: '" << str << "', position: " << invalidPos
+               << ", col: " << colPos;
+            ReportError(filename_, lineno_, colPos, ss.str());
+            exit(EXIT_FAILURE);
+          }
+          auto hexToVal = [](char h) -> int {
+            if (h >= '0' && h <= '9') {
+              return h - '0';
+            }
+            if (h >= 'a' && h <= 'f') {
+              return h - 'a' + 10;
+            }
+            if (h >= 'A' && h <= 'F') {
+              return h - 'A' + 10;
+            }
+            return -1;
+          };
+          int hi = hexToVal(*it);
+          int lo = hexToVal(*(it + 1));
+          if (hi < 0 || lo < 0) {
+            auto invalidPos = std::distance(str.cbegin(), it - 2);  // The position of /
+            auto colPos = column_ - (str.size() - invalidPos) - 1;
+            std::stringstream ss;
+            ss << "error: invalid \\x escape in bytes literal: '" << str << "', position: " << invalidPos
+               << ", col: " << colPos;
+            ReportError(filename_, lineno_, colPos, ss.str());
+            exit(EXIT_FAILURE);
+          }
+          c = static_cast<char>((hi << 4) | lo);
+          it += 2;
+          break;
+        }
+        default:
+          // Invalid or unsupported escape sequence.
+          auto invalidPos = std::distance(str.cbegin(), it - 2);  // The position of /
+          auto colPos = column_ - (str.size() - invalidPos) - 1;
+          std::stringstream ss;
+          ss << "error: unexpected bytes literal: '" << str << "', position: " << invalidPos << ", col: " << colPos;
           ReportError(filename_, lineno_, colPos, ss.str());
           exit(EXIT_FAILURE);
       }

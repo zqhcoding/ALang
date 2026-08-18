@@ -20,6 +20,7 @@
 #include "common/platform.h"
 #include <array>
 #include <cstdint>
+#include <deque>
 #include <fstream>
 #include <set>
 #include <string>
@@ -190,13 +191,13 @@ class BytecodeCache {
                             const std::vector<std::string> &stringPool,
                             const std::unordered_map<std::string, uint32_t> &stringIndex);
 
-  Code DeserializeCode(std::istream &in, const std::vector<std::string> &stringPool);
-  Constant DeserializeConstant(std::istream &in, const std::vector<std::string> &stringPool);
+  Code DeserializeCode(std::istream &in, std::deque<std::string> &stringPool);
+  Constant DeserializeConstant(std::istream &in, std::deque<std::string> &stringPool);
   InstCall DeserializeInstCall(std::istream &in, bool hasColumnInfo = false);
   std::unordered_map<std::string, ssize_t> DeserializeHashMapSSize(std::istream &in,
-                                                                   const std::vector<std::string> &stringPool);
+                                                                   const std::deque<std::string> &stringPool);
   std::unordered_map<std::string, size_t> DeserializeHashMapSize(std::istream &in,
-                                                                 const std::vector<std::string> &stringPool);
+                                                                 const std::deque<std::string> &stringPool);
 
   // String pool index lookup (optimized with hash map O(1) instead of linear search O(n))
   uint32_t GetStringIndex(const std::unordered_map<std::string, uint32_t> &index, const std::string &s);

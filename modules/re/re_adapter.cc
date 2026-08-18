@@ -3,6 +3,7 @@
 #define PCRE2_CODE_UNIT_WIDTH 8
 #include "pcre2.h"
 
+#include "utf8_util.h"
 #include <string>
 #include <vector>
 #include <cstring>
@@ -42,6 +43,43 @@ static const char *GetStringArg(LangSlot *args, int argc, int idx) {
   return args[idx].value.strVal;
 }
 
+// Convert a PCRE2 byte offset into a codepoint (character) index by counting
+// UTF-8 codepoints from the start of text up to byteOffset. Returns -1 if
+// byteOffset is PCRE2_UNSET or beyond the text length.
+static int64_t ByteOffsetToCodepoint(const char *text, size_t textLen, PCRE2_SIZE byteOffset) {
+  if (byteOffset == PCRE2_UNSET || text == nullptr) {
+    return -1;
+  }
+  if (byteOffset > textLen) {
+    byteOffset = textLen;
+  }
+  size_t i = 0;
+  int64_t cp = 0;
+  while (i < byteOffset) {
+    unsigned char c = static_cast<unsigned char>(text[i]);
+    size_t seqLen = 1;
+    if (c < 0x80) {
+      seqLen = 1;
+    } else if (c >= 0xC2 && c <= 0xDF) {
+      seqLen = 2;
+    } else if (c >= 0xE0 && c <= 0xEF) {
+      seqLen = 3;
+    } else if (c >= 0xF0 && c <= 0xF4) {
+      seqLen = 4;
+    } else {
+      // invalid byte - count as one and advance
+      seqLen = 1;
+    }
+    if (i + seqLen > byteOffset) {
+      // sequence straddles the boundary - count this codepoint and stop
+      break;
+    }
+    i += seqLen;
+    ++cp;
+  }
+  return cp;
+}
+
 static uint32_t GetFlags(LangSlot *args, int argc) {
   if (argc >= 3 && args[2].type == LANG_SLOT_INT) {
     return (uint32_t)args[2].value.intVal;
@@ -72,7 +110,7 @@ static void CompileError(const char *pattern, int errcode, PCRE2_SIZE erroffset)
 static pcre2_code *CompilePattern(const char *pattern, uint32_t userFlags) {
   int errcode;
   PCRE2_SIZE erroffset;
-  uint32_t pcre2Flags = MapToPcre2Flags(userFlags);
+  uint32_t pcre2Flags = MapToPcre2Flags(userFlags) | PCRE2_UTF;
   pcre2_code *re = pcre2_compile((PCRE2_SPTR)pattern, PCRE2_ZERO_TERMINATED, pcre2Flags, &errcode, &erroffset, NULL);
   if (re == nullptr) {
     CompileError(pattern, errcode, erroffset);
@@ -618,6 +656,15 @@ LangSlot ReMatchStart(LangModuleApi *api, LangSlot *args, int argc) {
   LangSlot startSlot = api->GetAttr(api, matchObj, keyBuf);
 
   if (startSlot.type == LANG_SLOT_INT) {
+    if (startSlot.value.intVal < 0) {
+      return startSlot;  // PCRE2_UNSET - return as-is
+    }
+    LangSlot textSlot = api->GetAttr(api, matchObj, "__text");
+    if (textSlot.type == LANG_SLOT_STRING && textSlot.value.strVal != nullptr) {
+      int64_t cp = ByteOffsetToCodepoint(textSlot.value.strVal, strlen(textSlot.value.strVal),
+                                         (PCRE2_SIZE)startSlot.value.intVal);
+      return MakeIntResult(cp);
+    }
     return startSlot;
   }
   return MakeVoidResult();
@@ -639,6 +686,15 @@ LangSlot ReMatchEnd(LangModuleApi *api, LangSlot *args, int argc) {
   LangSlot endSlot = api->GetAttr(api, matchObj, keyBuf);
 
   if (endSlot.type == LANG_SLOT_INT) {
+    if (endSlot.value.intVal < 0) {
+      return endSlot;  // PCRE2_UNSET - return as-is
+    }
+    LangSlot textSlot = api->GetAttr(api, matchObj, "__text");
+    if (textSlot.type == LANG_SLOT_STRING && textSlot.value.strVal != nullptr) {
+      int64_t cp = ByteOffsetToCodepoint(textSlot.value.strVal, strlen(textSlot.value.strVal),
+                                         (PCRE2_SIZE)endSlot.value.intVal);
+      return MakeIntResult(cp);
+    }
     return endSlot;
   }
   return MakeVoidResult();
@@ -661,9 +717,23 @@ LangSlot ReMatchSpan(LangModuleApi *api, LangSlot *args, int argc) {
   snprintf(keyBuf, sizeof(keyBuf), "__g%d_end", groupIdx);
   LangSlot endSlot = api->GetAttr(api, matchObj, keyBuf);
 
+  LangSlot textSlot = api->GetAttr(api, matchObj, "__text");
+  size_t textLen = (textSlot.type == LANG_SLOT_STRING && textSlot.value.strVal != nullptr)
+                    ? strlen(textSlot.value.strVal)
+                    : 0;
+
+  int64_t startCp = startSlot.value.intVal;
+  int64_t endCp = endSlot.value.intVal;
+  if (startSlot.type == LANG_SLOT_INT && startCp >= 0) {
+    startCp = ByteOffsetToCodepoint(textSlot.value.strVal, textLen, (PCRE2_SIZE)startCp);
+  }
+  if (endSlot.type == LANG_SLOT_INT && endCp >= 0) {
+    endCp = ByteOffsetToCodepoint(textSlot.value.strVal, textLen, (PCRE2_SIZE)endCp);
+  }
+
   LangSlot resultList = api->MakeList(api);
-  api->ListAppend(api, &resultList, startSlot);
-  api->ListAppend(api, &resultList, endSlot);
+  api->ListAppend(api, &resultList, MakeIntResult(startCp));
+  api->ListAppend(api, &resultList, MakeIntResult(endCp));
   return resultList;
 }
 

@@ -27,6 +27,7 @@ check_debug_log_out()
 # Include paths: lang API headers, re/ local headers
 include_directories(${PROJECT_SOURCE_DIR}/lang/api)
 include_directories(${CMAKE_CURRENT_SOURCE_DIR})
+include_directories(${PROJECT_SOURCE_DIR}/modules/common)
 
 # Prepare PCRE2 module
 set(PCRE2_SRC_PATH "${CMAKE_CURRENT_SOURCE_DIR}/pcre2-src")

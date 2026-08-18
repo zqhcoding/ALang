@@ -3504,12 +3504,22 @@ void Compiler::StabilizeModuleCodes(std::vector<Code> &moduleCodes) {
           code.stringPool.emplace_back(cons.value.str);
           cons.value.str = code.stringPool.back().c_str();
         }
+      } else if (cons.type == ConstType_bytes) {
+        if (cons.value.str != nullptr) {
+          code.stringPool.emplace_back(cons.value.str, cons.strLen);
+          cons.value.str = code.stringPool.back().c_str();
+        }
       }
     }
     for (auto &cons : code.argDefaults) {
       if (cons.type == ConstType_str || cons.type == ConstType_fstr) {
         if (cons.value.str != nullptr) {
           code.stringPool.emplace_back(cons.value.str);
+          cons.value.str = code.stringPool.back().c_str();
+        }
+      } else if (cons.type == ConstType_bytes) {
+        if (cons.value.str != nullptr) {
+          code.stringPool.emplace_back(cons.value.str, cons.strLen);
           cons.value.str = code.stringPool.back().c_str();
         }
       }
@@ -6863,6 +6873,10 @@ bool Compiler::CompileLiteral(ExprConstPtr expr) {
         // Strings interned for stable storage
         cons.value.str = InternString(value);
         break;
+      case LiteralId_bytes:
+        cons.value.str = InternString(value);
+        cons.strLen = value.size();
+        break;
       default:
         // list, set, dict, tensor - not literal constants, handled by intrinsics
         cons.value.str = InternString(value);
@@ -7094,6 +7108,9 @@ ssize_t Compiler::FindConstantIndex(const std::string &str, int kind) {
         case ConstType_str:
         case ConstType_fstr:
           return cons.value.str != nullptr && strcmp(cons.value.str, str.c_str()) == 0;
+        case ConstType_bytes:
+          return cons.value.str != nullptr && cons.strLen == str.size() &&
+                 memcmp(cons.value.str, str.data(), str.size()) == 0;
         default:
           return cons.value.str != nullptr && strcmp(cons.value.str, str.c_str()) == 0;
       }
@@ -7160,6 +7177,7 @@ void Compiler::InitIntrinsicSymbols() {
   AddGlobalSymbol(lexer::ToStr(LiteralId_float));
   AddGlobalSymbol(lexer::ToStr(LiteralId_str));
   AddGlobalSymbol(lexer::ToStr(LiteralId_fstr));
+  AddGlobalSymbol(lexer::ToStr(LiteralId_bytes));
   AddGlobalSymbol(lexer::ToStr(LiteralId_list));
   AddGlobalSymbol(lexer::ToStr(LiteralId_set));
   AddGlobalSymbol(lexer::ToStr(LiteralId_dict));

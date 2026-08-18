@@ -235,7 +235,7 @@ bool BytecodeCache::Load(const std::string &cachePath, std::vector<Code> &codes,
 
   // Read string pool - use varint for size
   uint32_t poolSize = ReadVarintU32(in);
-  std::vector<std::string> stringPool(poolSize);
+  std::deque<std::string> stringPool(poolSize);
   for (uint32_t i = 0; i < poolSize; ++i) {
     stringPool[i] = ReadString(in);  // Keep ReadString for actual string content
   }
@@ -1336,6 +1336,17 @@ void BytecodeCache::SerializeConstant(std::ostream &out, const Constant &cons,
         WriteVarintU32(out, 0);  // Null string
       }
       break;
+    case ConstType_bytes: {
+      // Bytes constants may contain embedded NULs; serialize the raw bytes
+      // directly (length-prefixed) instead of via the shared string pool.
+      if (cons.value.str != nullptr) {
+        WriteVarintU32(out, static_cast<uint32_t>(cons.strLen));
+        out.write(cons.value.str, static_cast<std::streamsize>(cons.strLen));
+      } else {
+        WriteVarintU32(out, 0);
+      }
+      break;
+    }
     default:
       // End/sentinel or other types - write placeholder
       WriteVarintS64(out, 0);  // Placeholder
@@ -1371,7 +1382,7 @@ void BytecodeCache::SerializeHashMapSize(std::ostream &out, const std::unordered
   }
 }
 
-Code BytecodeCache::DeserializeCode(std::istream &in, const std::vector<std::string> &stringPool) {
+Code BytecodeCache::DeserializeCode(std::istream &in, std::deque<std::string> &stringPool) {
   Code code;
 
   // Type - use varint
@@ -1491,7 +1502,7 @@ Code BytecodeCache::DeserializeCode(std::istream &in, const std::vector<std::str
   return code;
 }
 
-Constant BytecodeCache::DeserializeConstant(std::istream &in, const std::vector<std::string> &stringPool) {
+Constant BytecodeCache::DeserializeConstant(std::istream &in, std::deque<std::string> &stringPool) {
   Constant cons;
   cons.type = static_cast<ConstType>(ReadVarintU32(in));
 
@@ -1521,6 +1532,21 @@ Constant BytecodeCache::DeserializeConstant(std::istream &in, const std::vector<
       }
       break;
     }
+    case ConstType_bytes: {
+      uint32_t len = ReadVarintU32(in);
+      std::string raw;
+      raw.resize(len);
+      if (len > 0) {
+        in.read(raw.data(), static_cast<std::streamsize>(len));
+      }
+      // Append to the temp string pool so the pointer stays valid until
+      // StabilizeModuleCodes copies it into the Code's own pool (which
+      // preserves embedded NULs via strLen).
+      stringPool.push_back(std::move(raw));
+      cons.value.str = stringPool.back().c_str();
+      cons.strLen = len;
+      break;
+    }
     default:
       // End/sentinel or other types - read placeholder
       cons.value.addr = nullptr;
@@ -1544,7 +1570,7 @@ InstCall BytecodeCache::DeserializeInstCall(std::istream &in, bool hasColumnInfo
 }
 
 std::unordered_map<std::string, ssize_t> BytecodeCache::DeserializeHashMapSSize(
-  std::istream &in, const std::vector<std::string> &stringPool) {
+  std::istream &in, const std::deque<std::string> &stringPool) {
   std::unordered_map<std::string, ssize_t> map;
   uint32_t size = ReadVarintU32(in);
   for (uint32_t i = 0; i < size; ++i) {
@@ -1556,7 +1582,7 @@ std::unordered_map<std::string, ssize_t> BytecodeCache::DeserializeHashMapSSize(
 }
 
 std::unordered_map<std::string, size_t> BytecodeCache::DeserializeHashMapSize(
-  std::istream &in, const std::vector<std::string> &stringPool) {
+  std::istream &in, const std::deque<std::string> &stringPool) {
   std::unordered_map<std::string, size_t> map;
   uint32_t size = ReadVarintU32(in);
   for (uint32_t i = 0; i < size; ++i) {

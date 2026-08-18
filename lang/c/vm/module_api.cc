@@ -76,6 +76,9 @@ void CleanupLangSlotArgs(LangSlot *args, size_t count) {
         delete static_cast<LangFuncRef *>(args[i].value.ptrVal);
       }
       args[i].value.ptrVal = nullptr;
+    } else if (args[i].type == LANG_SLOT_BYTES && args[i].value.ptrVal != nullptr) {
+      free(args[i].value.ptrVal);
+      args[i].value.ptrVal = nullptr;
     } else if (args[i].type == LANG_SLOT_OBJECT && args[i].value.objVal != nullptr) {
       if (s_freedLangResources.find(args[i].value.objVal) == s_freedLangResources.end()) {
         GcUnref(reinterpret_cast<GcHeader *>(args[i].value.objVal));
@@ -148,6 +151,18 @@ LangSlot ConvertVmSlotToAlangSlot(VM *vm, const Slot &slot) {
       s_langSlotOwnedStrings.insert(result.value.strVal);
       break;
     }
+    case SlotBytes: {
+      auto *bytes = slot.GetBytes();
+      result.type = LANG_SLOT_BYTES;
+      size_t byteLen = bytes != nullptr ? bytes->data.size() : 0;
+      auto *buf = static_cast<LangBytesBuffer *>(malloc(sizeof(LangBytesBuffer) + byteLen));
+      buf->len = byteLen;
+      if (byteLen > 0) {
+        memcpy(buf->data, bytes->data.data(), byteLen);
+      }
+      result.value.ptrVal = buf;
+      break;
+    }
     case SlotPtr: {
       result.type = LANG_SLOT_PTR;
       result.value.ptrVal = slot.GetPtr();
@@ -198,6 +213,14 @@ Slot ConvertAlangSlotToVmSlot(VM *vm, const LangSlot &aslot) {
       s_freedLangResources.insert(aslot.value.strVal);
       s_langSlotOwnedStrings.erase(aslot.value.strVal);
       free((void *)aslot.value.strVal);
+      return result;
+    }
+    case LANG_SLOT_BYTES: {
+      auto *buf = static_cast<LangBytesBuffer *>(aslot.value.ptrVal);
+      Slot result = Slot::Bytes(GcNew<GcBytes>(buf != nullptr ? buf->data : "", buf != nullptr ? buf->len : 0));
+      if (buf != nullptr) {
+        free(buf);
+      }
       return result;
     }
     case LANG_SLOT_PTR: {
@@ -287,6 +310,18 @@ static LangSlot ApiMakeString(const char *str) {
   // copies the string (so the strdup'd copy leaks harmlessly), but intermediate stack
   // reuse could corrupt the original pointer before InternString reads it.
   result.value.strVal = strdup(str ? str : "");
+  return result;
+}
+
+static LangSlot ApiMakeBytes(LangModuleApi *api, const char *data, size_t len) {
+  LangSlot result;
+  result.type = LANG_SLOT_BYTES;
+  auto *buf = static_cast<LangBytesBuffer *>(malloc(sizeof(LangBytesBuffer) + (len > 0 ? len : 0)));
+  buf->len = len;
+  if (len > 0) {
+    memcpy(buf->data, data != nullptr ? data : "", len);
+  }
+  result.value.ptrVal = buf;
   return result;
 }
 
@@ -969,6 +1004,7 @@ void PopulateModuleApi(LangModuleApi *api, VM *vm, Object *namespaceObj) {
   api->MakeBool = ApiMakeBool;
   api->MakeString = ApiMakeString;
   api->MakeVoid = ApiMakeVoid;
+  api->MakeBytes = ApiMakeBytes;
   api->MakeObject = ApiMakeObject;
   api->MakePtr = ApiMakePtr;
   api->MakeList = ApiMakeList;

@@ -62,6 +62,7 @@ class Lexer {
   bool HandleNewLineIndent();
 
   std::string UnescapeString(const std::string &str);
+  std::string UnescapeBytes(const std::string &str);
   std::string EscapeString(const std::string &str);
 
   // F-string expansion: parse f-string content into multiple tokens

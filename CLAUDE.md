@@ -122,8 +122,9 @@ $env:PYTHONPATH="build\py;py\python"; python py/python/check_api.py  # Windows
 
 ### Built-in Method / Intrinsic Names (user-facing API)
 
-- **camelCase** for built-in type methods (e.g., `.toString()`, `.startsWith()`, `.rFind()`, `.toList()`)
+- **camelCase** for built-in type methods (e.g., `.toString()`, `.startsWith()`, `.rfind()`, `.toList()`)
 - **camelCase** for module function names (e.g., `socket.tcpConnect`, `http.get`, `fs.readFile`, `time.timeNs`, `os.getEnv`)
+- **Exception:** `str.rfind()` is all-lowercase (unlike other built-in methods) — this is the only method that deviates from camelCase; `str.rFind()` is rejected with a guiding error pointing to `rfind`
 - **PascalCase** for intrinsic/global functions (e.g., `readLine`, `type`, `range`)
 - snake_case names must be **rejected with explicit errors** directing users to the correct form (e.g., `'to_string' is incorrect, use 'toString'`). When adding new built-in methods or intrinsics, also add error checks for common snake_case misspellings.
 
@@ -693,126 +694,131 @@ The benchmark script supports **combinable flags** that independently control wh
 ### Machine 2: Intel Core i7-8565U (deepin)
 
 **Environment:** Intel Core i7-8565U (4C/8T, 1.80GHz, max 4.60GHz), 15Gi RAM, Linux, Kernel 6.6.84-amd64-desktop-hwe
-**Date:** 2026-08-03 | **Binary:** output/bin/al
+**Date:** 2026-08-18 | **Binary:** output/bin/al
 
 | Benchmark | C(ms) | AL(ms) | AL/C |
 |-----------|-------|--------|------|
-| arithmetic/heavy | 5 | 79 | 15.80x |
-| arithmetic/loop | 4 | 18 | 4.50x |
-| builtin/conv_int_str | 95 | 343 | 3.61x |
-| builtin/len_attr | 4 | 319 | 79.75x |
-| builtin/range_iter | 4 | 70 | 17.50x |
-| builtin/type_call | 4 | 400 | 100.00x |
-| datastruct/dict_get_set | 326 | 4487 | 13.76x |
-| datastruct/list_append_pop | 12 | 3328 | 277.33x |
-| datastruct/list_index | 4 | 169 | 42.25x |
-| datastruct/set_member | 31 | 2355 | 75.96x |
-| exception/throw_propagate | 4 | 721 | 180.25x |
-| exception/try_catch_hot | 5 | 439 | 87.80x |
-| format/fstr_interpolate | 21 | 304 | 14.47x |
-| func/closure_capture | 4 | 616 | 154.00x |
-| func/default_args | 4 | 280 | 70.00x |
-| func/kw_args | 4 | 336 | 84.00x |
-| func/recursive_local | 13 | 1979 | 152.23x |
-| gc/gc_pause | 4 | 278 | 69.50x |
-| gc/gc_throughput | 4 | 628 | 157.00x |
-| loop/for_array_sum | 7 | 387 | 55.28x |
+| arithmetic/heavy | 4 | 69 | 17.25x |
+| arithmetic/loop | 4 | 13 | 3.25x |
+| builtin/conv_int_str | 89 | 316 | 3.55x |
+| builtin/len_attr | 4 | 281 | 70.25x |
+| builtin/range_iter | 4 | 73 | 18.25x |
+| builtin/type_call | 4 | 425 | 106.25x |
+| datastruct/dict_get_set | 370 | 5008 | 13.53x |
+| datastruct/list_append_pop | 11 | 3301 | 300.09x |
+| datastruct/list_index | 4 | 185 | 46.25x |
+| datastruct/set_member | 28 | 2005 | 71.60x |
+| exception/throw_propagate | 4 | 763 | 190.75x |
+| exception/try_catch_hot | 5 | 520 | 104.00x |
+| format/fstr_interpolate | 23 | 429 | 18.65x |
+| func/closure_capture | 4 | 673 | 168.25x |
+| func/default_args | 4 | 295 | 73.75x |
+| func/kw_args | 4 | 344 | 86.00x |
+| func/recursive_local | 12 | 1800 | 150.00x |
+| gc/gc_pause | 4 | 264 | 66.00x |
+| gc/gc_throughput | 4 | 672 | 168.00x |
+| loop/for_array_sum | 5 | 358 | 71.60x |
 | loop/for_range_n | 4 | 7 | 1.75x |
-| loop/while_simple | 5 | 25 | 5.00x |
-| micro/binop_float | 7 | 315 | 45.00x |
-| micro/binop_int | 8 | 496 | 62.00x |
-| micro/cmp_jump | 7 | 255 | 36.42x |
-| micro/len_call | 4 | 203 | 50.75x |
-| micro/local_load_store | 5 | 23 | 4.60x |
-| micro/str_subscript | 9 | 246 | 27.33x |
-| micro/str_truth | 4 | 86 | 21.50x |
-| module/import_cache_hit | 4 | 782 | 195.50x |
-| oop/class_instantiate | 4 | 488 | 122.00x |
-| oop/inherit_call | 4 | 13 | 3.25x |
-| oop/method_dispatch | 4 | 59 | 14.75x |
-| oop/mro_call | 4 | 13 | 3.25x |
-| recursion/deep | 6 | 272 | 45.33x |
-| recursion/fibonacci | 8 | 15 | 1.87x |
-| recursion/mutual | 5 | 95 | 19.00x |
-| slice/multi_assign | 5 | 923 | 184.60x |
-| slice/slice_copy | 4 | 641 | 160.25x |
-| slice/slice_step | 22 | 462 | 21.00x |
-| string/char_at | 33 | 4260 | 129.09x |
-| string/concat | 4 | 9 | 2.25x |
-| string/find | 5 | 11 | 2.20x |
-| string/repeat | 5 | 7 | 1.40x |
-| string/replace | 5 | 9 | 1.80x |
-| string/reverse | 5 | 7 | 1.40x |
-| string/slice | 4 | 7 | 1.75x |
-| string/split | 5 | 9 | 1.80x |
-| string/starts_ends | 4 | 748 | 187.00x |
-| string/trim_count | 51 | 1034 | 20.27x |
-| string/upper | 4 | 10 | 2.50x |
-| type_annot/annot_check | 4 | 300 | 75.00x |
-| type_annot/parametric_type | 4 | 1724 | 431.00x |
+| loop/while_simple | 10 | 44 | 4.40x |
+| micro/binop_float | 15 | 19 | 1.26x |
+| micro/binop_int | 6 | 439 | 73.16x |
+| micro/cmp_jump | 6 | 271 | 45.16x |
+| micro/len_call | 4 | 276 | 69.00x |
+| micro/local_load_store | 6 | 25 | 4.16x |
+| micro/str_subscript | 8 | 264 | 33.00x |
+| micro/str_truth | 4 | 88 | 22.00x |
+| module/import_cache_hit | 4 | 928 | 232.00x |
+| oop/class_instantiate | 4 | 615 | 153.75x |
+| oop/inherit_call | 4 | 14 | 3.50x |
+| oop/method_dispatch | 4 | 68 | 17.00x |
+| oop/mro_call | 4 | 15 | 3.75x |
+| recursion/deep | 6 | 246 | 41.00x |
+| recursion/fibonacci | 7 | 15 | 2.14x |
+| recursion/mutual | 4 | 77 | 19.25x |
+| slice/multi_assign | 4 | 874 | 218.50x |
+| slice/slice_copy | 4 | 557 | 139.25x |
+| slice/slice_step | 22 | 612 | 27.81x |
+| string/char_at | 32 | 4553 | 142.28x |
+| string/concat | 4 | 29 | 7.25x |
+| string/find | 4 | 29 | 7.25x |
+| string/repeat | 4 | 6 | 1.50x |
+| string/replace | 4 | 19 | 4.75x |
+| string/reverse | 4 | 9 | 2.25x |
+| string/slice | 5 | 23 | 4.60x |
+| string/split | 10 | 54 | 5.40x |
+| string/starts_ends | 10 | 807 | 80.70x |
+| string/trim_count | 62 | 1088 | 17.54x |
+| string/upper | 4 | 30 | 7.50x |
+| type_annot/annot_check | 4 | 333 | 83.25x |
+| type_annot/parametric_type | 4 | 2169 | 542.25x |
 
 ---
 
 ## Test Baseline
 
-**Date:** 2026-07-26 | **Binary:** output/bin/al
-**Result:** 364/365 passed (1 known issue)
+**Date:** 2026-08-18 | **Binary:** output/bin/al
+**Result:** 738/745 passed (7 known issues — all documented open issues, no regressions from bytes refactor)
 
 **Known failures:**
 - `gc/mem_suite` → `stress_heavy`: FAIL_LEAK (Memory growing steadily, sometimes passes) — fluctuates
+- `gc/mem_suite` → `exception_rethrow`: FAIL_CRASH (Issue #2 — bare rethrow loses exception value across coroutine slice)
+- `operators/test_literal_receiver_method.al`: Issue #0 — parser can't handle string-literal as method receiver
+- `operators/test_literal_subscript.al`: Issue #0 — parser can't handle string-literal subscript
+- `exception/test_rethrow_loop.al`: Issue #2 — bare rethrow across coroutine slice boundary
+- `error/test_postfix_cout_reject.al`: Issue #3 — postfix cout segv guard test
 
 | arithmetic/loop | 4 | 13 | 3.25x |
-| builtin/conv_int_str | 82 | 362 | 4.41x |
-| builtin/len_attr | 4 | 305 | 76.25x |
-| builtin/range_iter | 5 | 75 | 15.00x |
-| builtin/type_call | 4 | 750 | 187.50x |
-| datastruct/dict_get_set | 374 | 4026 | 10.76x |
-| datastruct/list_append_pop | 11 | 4054 | 368.54x |
-| datastruct/list_index | 4 | 161 | 40.25x |
-| datastruct/set_member | 27 | 1640 | 60.74x |
-| exception/throw_propagate | 4 | 722 | 180.50x |
-| exception/try_catch_hot | 6 | 495 | 82.50x |
-| format/fstr_interpolate | 23 | 561 | 24.39x |
-| func/closure_capture | 4 | 690 | 172.50x |
-| func/default_args | 5 | 314 | 62.80x |
-| func/kw_args | 4 | 382 | 95.50x |
-| func/recursive_local | 14 | 2017 | 144.07x |
-| gc/gc_pause | 4 | 260 | 65.00x |
-| gc/gc_throughput | 4 | 785 | 196.25x |
-| loop/for_array_sum | 5 | 383 | 76.60x |
-| loop/for_range_n | 5 | 7 | 1.40x |
-| loop/while_simple | 4 | 328 | 82.00x |
-| micro/binop_float | 6 | 326 | 54.33x |
-| micro/binop_int | 8 | 471 | 58.87x |
-| micro/cmp_jump | 5 | 275 | 55.00x |
-| micro/len_call | 4 | 268 | 67.00x |
+| builtin/conv_int_str | 89 | 316 | 3.55x |
+| builtin/len_attr | 4 | 281 | 70.25x |
+| builtin/range_iter | 4 | 73 | 18.25x |
+| builtin/type_call | 4 | 425 | 106.25x |
+| datastruct/dict_get_set | 370 | 5008 | 13.53x |
+| datastruct/list_append_pop | 11 | 3301 | 300.09x |
+| datastruct/list_index | 4 | 185 | 46.25x |
+| datastruct/set_member | 28 | 2005 | 71.60x |
+| exception/throw_propagate | 4 | 763 | 190.75x |
+| exception/try_catch_hot | 5 | 520 | 104.00x |
+| format/fstr_interpolate | 23 | 429 | 18.65x |
+| func/closure_capture | 4 | 673 | 168.25x |
+| func/default_args | 4 | 295 | 73.75x |
+| func/kw_args | 4 | 344 | 86.00x |
+| func/recursive_local | 12 | 1800 | 150.00x |
+| gc/gc_pause | 4 | 264 | 66.00x |
+| gc/gc_throughput | 4 | 672 | 168.00x |
+| loop/for_array_sum | 5 | 358 | 71.60x |
+| loop/for_range_n | 4 | 7 | 1.75x |
+| loop/while_simple | 10 | 44 | 4.40x |
+| micro/binop_float | 15 | 19 | 1.26x |
+| micro/binop_int | 6 | 439 | 73.16x |
+| micro/cmp_jump | 6 | 271 | 45.16x |
+| micro/len_call | 4 | 276 | 69.00x |
 | micro/local_load_store | 6 | 25 | 4.16x |
-| micro/str_subscript | 9 | 274 | 30.44x |
-| micro/str_truth | 4 | 124 | 31.00x |
-| module/import_cache_hit | 4 | 1189 | 297.25x |
-| oop/class_instantiate | 4 | 2176 | 544.00x |
-| oop/inherit_call | 4 | 673 | 168.25x |
-| oop/method_dispatch | 4 | 1189 | 297.25x |
-| oop/mro_call | 4 | 875 | 218.75x |
-| recursion/deep | 6 | 261 | 43.50x |
-| recursion/fibonacci | 8 | 11 | 1.37x |
-| recursion/mutual | 4 | 75 | 18.75x |
-| slice/multi_assign | 4 | 1299 | 324.75x |
-| slice/slice_copy | 4 | 1633 | 408.25x |
-| slice/slice_step | 21 | 471 | 22.42x |
-| string/char_at | 30 | 4959 | 165.30x |
-| string/concat | 5 | 13 | 2.60x |
-| string/find | 6 | 11 | 1.83x |
+| micro/str_subscript | 8 | 264 | 33.00x |
+| micro/str_truth | 4 | 88 | 22.00x |
+| module/import_cache_hit | 4 | 928 | 232.00x |
+| oop/class_instantiate | 4 | 615 | 153.75x |
+| oop/inherit_call | 4 | 14 | 3.50x |
+| oop/method_dispatch | 4 | 68 | 17.00x |
+| oop/mro_call | 4 | 15 | 3.75x |
+| recursion/deep | 6 | 246 | 41.00x |
+| recursion/fibonacci | 7 | 15 | 2.14x |
+| recursion/mutual | 4 | 77 | 19.25x |
+| slice/multi_assign | 4 | 874 | 218.50x |
+| slice/slice_copy | 4 | 557 | 139.25x |
+| slice/slice_step | 22 | 612 | 27.81x |
+| string/char_at | 32 | 4553 | 142.28x |
+| string/concat | 4 | 29 | 7.25x |
+| string/find | 4 | 29 | 7.25x |
 | string/repeat | 4 | 6 | 1.50x |
-| string/replace | 4 | 11 | 2.75x |
-| string/reverse | 6 | 8 | 1.33x |
-| string/slice | 5 | 7 | 1.40x |
-| string/split | 5 | 10 | 2.00x |
-| string/starts_ends | 5 | 1150 | 230.00x |
-| string/trim_count | 61 | 1155 | 18.93x |
-| string/upper | 4 | 10 | 2.50x |
-| type_annot/annot_check | 4 | 326 | 81.50x |
-| type_annot/parametric_type | 4 | 2477 | 619.25x |
+| string/replace | 4 | 19 | 4.75x |
+| string/reverse | 4 | 9 | 2.25x |
+| string/slice | 5 | 23 | 4.60x |
+| string/split | 10 | 54 | 5.40x |
+| string/starts_ends | 10 | 807 | 80.70x |
+| string/trim_count | 62 | 1088 | 17.54x |
+| string/upper | 4 | 30 | 7.50x |
+| type_annot/annot_check | 4 | 333 | 83.25x |
+| type_annot/parametric_type | 4 | 2169 | 542.25x |
 
 ## graphify
 

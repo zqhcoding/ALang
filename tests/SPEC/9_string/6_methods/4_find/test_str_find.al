@@ -11,10 +11,10 @@ assert(s.find("o") == 4)
 assert(s.find("xyz") == -1)
 
 # Reverse find
-assert(s.rFind("o") == 7)
-assert(s.rFind("hello") == 0)
-assert(s.rFind("l") == 9)
-assert(s.rFind("xyz") == -1)
+assert(s.rfind("o") == 7)
+assert(s.rfind("hello") == 0)
+assert(s.rfind("l") == 9)
+assert(s.rfind("xyz") == -1)
 
 # Contains
 assert(s.contains("world"))
