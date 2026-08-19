@@ -71,6 +71,8 @@ PROJECT_ROOT="$(dirname "$SCRIPT_DIR")"
 if [ -z "$ALANG_BIN" ]; then
     ALANG_BIN="$PROJECT_ROOT/output/bin/alang"
 fi
+export ALANG_BIN
+# Exported so pty-based tests can spawn the same binary as a child process.
 
 # Parse our own flags, pass the rest to alang
 RUN_MODE="double"  # double: 2 rounds; single: 1 round

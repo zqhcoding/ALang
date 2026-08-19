@@ -615,7 +615,13 @@ void EnableRaw() {
   }
   tcgetattr(STDIN_FILENO, &g_oldTio);
   termios raw = g_oldTio;
-  raw.c_lflag &= ~(ICANON | ECHO);
+  // Clear ISIG along with ICANON|ECHO so Ctrl-C/Ctrl-Z/Ctrl-\ are delivered as
+  // raw bytes (0x03/0x1a/0x1c) to readRaw instead of raising SIGINT/SIGTSTP/
+  // SIGQUIT. Without this, Ctrl-C during an agent turn (when raw mode is on
+  // but no SIGINT handler is installed) terminated the process, defeating the
+  // interrupt.Request() flag mechanism that lets the REPL cancel a turn and
+  // return to the prompt. The A-Lang layer interprets 0x03 as a turn interrupt.
+  raw.c_lflag &= ~(ICANON | ECHO | ISIG);
   raw.c_cc[VMIN] = 1;
   raw.c_cc[VTIME] = 0;
   tcsetattr(STDIN_FILENO, TCSAFLUSH, &raw);
