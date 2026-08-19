@@ -152,7 +152,7 @@ open（蓝军发现）→ tofix（红方修复完成，等待验收）→ resolv
 | 阶段 | 状态 | 缺陷数 | 备注 |
 |---|---|---|---|
 | 1 GC/RC | **已完成（+2026-08-17 收尾强化，2026-08-19 全部验收）** | 高3(已验收)/低1（+parser 附带 高1/中1 已验收） | 见 issues #0 #1 #2 #3 #4 #5 |
-| 2 JIT | 未开始 | — | — |
+| 2 JIT | **进行中（2026-08-19）** | 致命1(#7)/高1(#6) | 已发现 Issue #6（CLI `-j=disable` 失效）+ Issue #7（`GUARD_CMP` side-exit 失效，循环内 if body 永久跳过）；P0 测试编写中 |
 | 3 Lexer/Parser | 未开始 | — | Issue 0/1 根因在阶段 3 系统审计 |
 | 4 类型系统 | 未开始 | — | — |
 | 5 作用域/函数/控制流 | 未开始 | — | — |
@@ -170,6 +170,9 @@ open（蓝军发现）→ tofix（红方修复完成，等待验收）→ resolv
   - **Issue #5**（高，v0.2 并行改动回归）：`str.rFind` 传参错误导致永远返回 -1，连锁破坏 logging 层级 + SPEC find/naming/builtin 共 5 个测试。根因+修复补丁已附 issue。
   - 蓝军按指示未改动 ALang 实现（避免与开发者并行 v0.2 Unicode 特性冲突），修复补丁附 issue 单供开发者合入。验证（含临时修复）：完整测试 405/407（仅 Issue 0/1 预期失败），mem_suite 28/28，benchmark 无回归，ASan 0 内存错误。当前（实现已回退）完整测试 399/407：额外失败为守卫测试（Issue 2/3）与 Issue #5 的 5 个症状，均为预期，待开发者合入修复后转正。
 - **验收（2026-08-19）**：开发者合入全部修复（`61548318` 字面量后缀统一 / `bc94f6aa` 后缀 `<:` 防御 / `4fbc0b21` thrownValue 跨 slice 持久化 / `e3c6c49b`+`9638e4fd` len 属性提示 / `376c0e9` 协程 yield 边界）。报告者回归验收全部转正：主套件 408/409、SPEC 298/298、单元测试 46/46、Cache 全 PASS。mem_suite 24/28 + 4 个 FAIL_LEAK 经 **ASan 验证 0 泄漏错误**，判定为 macOS VmRSS 监控误判（与 CLAUDE.md「VmRSS 监控为 Linux 专属」一致），非真实回归。6 个 issue 全部 **resolved**（见 `summary.md` 验收表）。
+- **阶段 2（JIT）进行中（2026-08-19）**：基线 tests/run.sh 408/409 + benchmark 记录。新增 16 个 JIT 测试（P0×10 + P1×6）落盘 `tests/jit/test_*.al`，本机 macOS arm64（Apple M4）验证：15 个 JIT/解释器一致 PASS，`test_guard_type_fail.al` 暴露 Issue #7（`.expected` 标记 `// EXIT_CODE=1` 为预期失败守卫）。完整回归 424/425（仅 gc/mem_suite 已知 macOS VmRSS 误判）。跨平台 TODO 文档落盘 `reviews/stage2_jit/cross_platform_todo_linux.md` + `cross_platform_todo_windows.md`（含寄存器池差异 RWX mmap/SELinux/VirtualAlloc+FlushInstructionCache 等风险点，待用户在 Linux/Windows 执行）。
+  - **Issue #6**（高，CLI 选项解析）：短选项 `-j=disable` 未剥离前导 `=` → argp 传入 `=disable` → `strcmp` 不匹配 → JIT 实际未禁用。`-r=disable`/`-b=disable` 同模式受影响。根因+修复补丁（剥离前导 `=`）已附 issue。此 bug 曾导致蓝军误判 Issue #7 为「解释器 bug」。
+  - **Issue #7**（**致命**，JIT 正确性）：`GUARD_CMP` IR 节点未在分支条件翻转时 side-exit → 循环内 `if` body 被永久跳过（`--jit-dump` 定位到 `[5] GUARD_CMP i==M exitId` 节点失效）；翻转点恰为录制迭代（M=1000=kHotThreshold）时无限循环。`test_guard_type_fail.al` / `test_guard_cmp_evict.al` 为守卫。根因定位到 IR 节点级，具体修复行待开发者。
 
 ## 6. 关键高风险验证点（跨阶段关注）
 

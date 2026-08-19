@@ -1,0 +1,10 @@
+# Issue #7 guard: JIT GUARD_CMP fails to side-exit when the `if` branch
+# condition flips, so `v = 0.5` is permanently skipped under default JIT
+# and the assert fails (exit=1). With `--jit=disable` the interpreter
+# runs correctly (exit=0).
+#
+# When Issue #7 is fixed, this test must pass under default JIT (exit=0);
+# at that point DELETE this .expected file (or change to // EXIT_CODE=0).
+# Tracked: reviews/issues/issue_7_jit_guard_cmp_no_sideexit_20260819.md
+// EXIT_CODE=1
+assertion failed
