@@ -177,6 +177,19 @@ static void HttpStreamResumeCallback(void *ctx) {
 }
 
 static void NotifyStreamWakeup(const std::shared_ptr<HttpStreamState> &state) {
+  // Skip posting once the coroutine has aborted/abandoned the stream: after
+  // abort the event loop may be torn down (process exit / coroutine teardown)
+  // and PostEventLoopCallback would dereference freed memory. The worker
+  // keeps draining the socket into state->chunks (safe - state is kept alive
+  // by the worker's shared_ptr) but no longer touches the VM/event loop.
+  bool active = false;
+  {
+    std::lock_guard<std::mutex> lock(state->mtx);
+    active = state->active;
+  }
+  if (!active) {
+    return;
+  }
   auto *w = new HttpStreamWakeup{state};
   state->api->PostEventLoopCallback(state->api->GetEventLoop(), HttpStreamResumeCallback, w);
 }
