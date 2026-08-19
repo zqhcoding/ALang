@@ -4,7 +4,7 @@
 - **问题分类**: 虚拟机运行时bug（异常处理 × 协程调度交互）
 - **风险等级**: 高（裸 rethrow 在循环内多次触发即产生错误的 `SlotInvalid` catch 值，且错误信息「used before initialization」误导用户以为是变量未初始化问题；仅当迭代数超过某指令数边界才复现，属隐蔽状态损坏）
 - **日期**: 2026-08-17
-- **状态**: **tofix**（已修复，见 tofix_issue_2.md；待问题单报告者验收与回归测试）
+- **状态**: **resolved**（2026-08-19 蓝军验收通过；见 tofix_issue_2_resolved.md）
 
 ## SPEC 中预期行为引用
 

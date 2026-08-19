@@ -4,7 +4,7 @@
 - **问题分类**: 字符串方法实现 bug（v0.2 Unicode 改动引入的回归）
 - **风险等级**: 高（`rFind` 对几乎所有非空前缀/子串返回 -1，连锁破坏依赖它的 logging 模块层级、SPEC find/naming/builtin 等 5 个测试）
 - **日期**: 2026-08-17
-- **状态**: **tofix**（HEAD 已含正确实现，验证通过；见 tofix_issue_5.md，待问题单报告者验收与回归测试）
+- **状态**: **resolved**（2026-08-19 蓝军验收通过；HEAD 已含正确实现，见 tofix_issue_5_resolved.md）
 - **来源**: 完整测试套件回归观察（用户工作区改动后新增 6 个失败：`logging/test_hierarchy`、`module/test_logging`、SPEC `str_find`/`naming_conventions`/`builtin_functions`、mem_suite `exception_rethrow`——后者为 Issue #2 守卫）
 
 ## SPEC 中预期行为引用

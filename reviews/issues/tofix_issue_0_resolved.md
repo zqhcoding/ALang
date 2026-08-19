@@ -63,3 +63,9 @@ ExprPtr Parser::ParseCallAndAttribute() {
 - 请运行 `tests/operators/test_literal_receiver_method.al` 确认转正；
 - 请按 SPEC §9.6 抽查字面量接收者各方法（replace/split/trim/upper/find/contains/startsWith/endsWith/slice/len）；
 - 请运行完整测试套件回归，确认无新增失败。
+
+## 报告者验收（2026-08-19）
+
+- ✅ `tests/operators/test_literal_receiver_method.al` PASS（exit=0，`PASS: literal-receiver string methods`）
+- ✅ 完整测试套件回归：主套件 408/409、SPEC 298/298、单元测试 46/46（唯一失败为 macOS VmRSS 误判的 mem_suite FAIL_LEAK，ASan 验证 0 泄漏）
+- ✅ 状态更新：open → resolved

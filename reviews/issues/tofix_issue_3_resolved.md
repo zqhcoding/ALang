@@ -60,3 +60,10 @@ StmtPtr Parser::ParseStdCinCout() {
 - 请运行 `tests/error/test_postfix_cout_reject.al` 确认不再 SEGV（exit=1 + 清晰错误）；
 - 请确认问题单中所有受影响形态（`x <:`、`<:`、`type(x).name <:`、`x <: "expr"`）不再崩溃；
 - 请运行完整测试套件回归，确认无新增失败。
+
+## 报告者验收（2026-08-19）
+
+- ✅ `tests/error/test_postfix_cout_reject.al` exit=1，输出 `error: expected expression after '<:'` 匹配 `.expected`，不再 SEGV（修复前 exit=139）
+- ✅ 受影响形态 `x <:`、`<:`、`type(x).name <:` 均 exit=1 清晰错误；前缀 `<: 42` 正常
+- ✅ 完整测试套件回归：主套件 408/409、SPEC 298/298、单元测试 46/46
+- ✅ 状态更新：open → resolved

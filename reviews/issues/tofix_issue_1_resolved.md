@@ -26,7 +26,7 @@
 
 重构 `ParseCallAndAttribute()`，统一后缀处理：主表达式来自 identifier、字典、列表、
 字面量均进入同一个 `ParseCall → ParseSubscript → ParseAttribute` 循环
-（详见 `tofix_issue_0.md` 的修复描述）。
+（详见 `tofix_issue_0_resolved.md` 的修复描述）。
 
 ## 验证记录（修复后）
 
@@ -54,3 +54,9 @@
 - 请按问题单 5 个用例逐一复测（`[10,20,30][1]`、`[10,20,30][0]+5`、`{"k":1}["k"]`、
   `[1,2,3][0:2]`、`"abcdef"[0]`）；
 - 请运行完整测试套件回归，确认无新增失败。
+
+## 报告者验收（2026-08-19）
+
+- ✅ `tests/operators/test_literal_subscript.al` PASS（exit=0，`PASS: literal postfix subscript/slice`）
+- ✅ 完整测试套件回归：主套件 408/409、SPEC 298/298、单元测试 46/46（唯一失败为 macOS VmRSS 误判的 mem_suite FAIL_LEAK，ASan 验证 0 泄漏）
+- ✅ 状态更新：open → resolved

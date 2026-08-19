@@ -45,3 +45,10 @@
 - 请运行 `tests/error/test_array_method_len_call.al` 确认转正（exit=1 + 提示属性写法）；
 - 请确认 `.len` 属性形式（SPEC §8.1/§10.3/§9.6）不受影响；
 - 请运行完整测试套件回归，确认无新增失败。
+
+## 报告者验收（2026-08-19）
+
+- ✅ `tests/error/test_array_method_len_call.al` exit=1，输出 `error: 'len' is a property, not a method -- use '.len' without parentheses`，与 `.expected`（ASCII `--` 版本）匹配
+- ✅ `.len` 属性形式不受影响（SPEC §8.1/§10.3/§9.6）
+- ✅ 完整测试套件回归：主套件 408/409、SPEC 298/298、单元测试 46/46
+- ✅ 状态更新：open → resolved

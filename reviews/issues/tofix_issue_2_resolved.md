@@ -56,3 +56,10 @@
 - 请运行 `tests/exception/test_rethrow_loop.al` 确认两处函数均通过；
 - 请运行完整测试套件（`tests/run.ps1` / `tests/run.sh`）回归，确认无新增失败；
 - 如环境为 ASan 构建，可运行 `tests/gc/mem_suite` 确认 0 内存错误。
+
+## 报告者验收（2026-08-19）
+
+- ✅ `tests/exception/test_rethrow_loop.al` PASS：`RethrowInLoop passed` + `RethrowEveryIteration passed` + `all rethrow loop tests passed`（exit=0，`-j=disable` 与 JIT 均验证）
+- ✅ `tests/gc/mem_suite/src/mem_gc_exception_rethrow.al`（300000 次裸 rethrow）：ASan 下 0 泄漏错误（exit=0）；VmRSS FAIL_LEAK 判定为 macOS 监控误判，非真实回归
+- ✅ 完整测试套件回归：主套件 408/409、SPEC 298/298、单元测试 46/46
+- ✅ 状态更新：open → resolved

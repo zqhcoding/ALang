@@ -50,3 +50,12 @@ if (pos == std::string::npos) {
 - 请自行按问题单最小复现验证 `assert(s2.rFind(".") == 1)`（注意方法名现为全小写 `rfind`，
   大写 `rFind` 会得到明确指引报错 `'rFind' is incorrect, use 'rfind'`）；
 - 请运行完整测试套件回归，确认无新增失败。
+
+## 报告者验收（2026-08-19）
+
+- ✅ `tests/SPEC/9_string/6_methods/4_find/test_str_find.al` PASS（exit=0，`PASS: §9.6.4 find`）
+- ✅ `tests/SPEC/28_naming/test_naming_conventions.al`、`tests/SPEC/18_other/6_builtin_functions/test_builtin_functions.al` PASS
+- ✅ `tests/logging/test_hierarchy.al`、`tests/module/test_logging.al`、SPEC `12_module/4_stdlib/1_logging/test_logging.al` PASS
+- ✅ 最小复现 `"hello world".rfind("o")==7`、`"a.b".rfind(".")==1` 验证通过
+- ✅ 完整测试套件回归：主套件 408/409、SPEC 298/298、单元测试 46/46
+- ✅ 状态更新：open → resolved（备注：v0.2 已统一方法名为小写 `rfind`，大写 `rFind` 得到指引报错）
