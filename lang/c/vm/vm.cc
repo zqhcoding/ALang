@@ -2664,7 +2664,7 @@ Slot VM::HandleArrayMethod(Object *arr, const std::string &method, const SlotArg
     throw RuntimeError("error: 'to_string' is incorrect, use 'toString'", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
   } else if (method == "len" || method == "length") {
-    throw RuntimeError("error: '" + method + "' is a property, not a method — use '." + method + "' without parentheses",
+    throw RuntimeError("error: '" + method + "' is a property, not a method -- use '." + method + "' without parentheses",
                        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   } else {
     throw RuntimeError("error: unknown array method '" + method + "'", GetCurrentFileName(), GetCurrentLineno(),

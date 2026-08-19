@@ -1,2 +1,2 @@
 // EXIT_CODE=1
-error: 'len' is a property, not a method — use '.len' without parentheses
+error: 'len' is a property, not a method -- use '.len' without parentheses
