@@ -12741,6 +12741,18 @@ Slot VM::RunCoroUntilDone(HeapFrame *hf) {
   while (hf->state != CORO_DONE) {
     int totalInsts = 0;
     totalInsts += RunCoroSlice(hf, kCoroYieldInterval);
+    if (hf->state == CORO_DONE) {
+      // The result is already available - return it immediately instead of
+      // falling through to the I/O-wait branch below. When a function returns
+      // exactly at the slice yield budget boundary, RunCoroSlice leaves only
+      // the root frame and saves the coroutine as SUSPENDED; the next slice
+      // pops the root frame (0 instructions) and completes it. Without this
+      // early exit the loop kept going, and with totalInsts==0 plus another
+      // coroutine WAITING (e.g. a client http.get whose response this handler
+      // is about to produce) it blocked in lang::RunEventLoop until an
+      // unrelated timeout event fired, stalling the whole request.
+      break;
+    }
     for (size_t ri = 0; ri < readyQueue_.size();) {
       auto *other = readyQueue_[ri];
       if (other == hf) {
