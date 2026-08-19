@@ -302,37 +302,25 @@ ExprPtr Parser::ParseCallAndAttribute() {
   }
   // Try grouped expression first: (expr)
   ExprPtr expr = ParseGroupedExpr();
-  if (expr != nullptr) {
-    // Grouped expression can be followed by attribute/call/subscript
-    // e.g., (obj).attr, (func)(args), (arr)[index]
-    for (EVER) {
-      SkipCommentTokens();
-      expr = ParseCall(expr);
-      expr = ParseSubscript(expr);
-      ExprPtr attr = ParseAttribute(expr);
-      if (attr == expr) {
-        return expr;
-      }
-      expr = attr;
-    }
-    return expr;
-  }
-
-  // Try identifier (for names, calls, attributes)
-  expr = ParseIdentifier();
   if (expr == nullptr) {
-    expr = ParseDict();
-    if (expr != nullptr) {
-      return expr;
+    // Try identifier (for names, calls, attributes)
+    expr = ParseIdentifier();
+    if (expr == nullptr) {
+      expr = ParseDict();
+      if (expr == nullptr) {
+        expr = ParseList(true);
+        if (expr == nullptr) {
+          expr = ParsePrimary();
+        }
+      }
     }
-    expr = ParseList(true);
-    if (expr != nullptr) {
-      return expr;
-    }
-    expr = ParsePrimary();
-    return expr;
   }
-  // Start parse call and attribute combination.
+  if (expr == nullptr) {
+    return nullptr;
+  }
+  // Start parse call and attribute combination. This suffix loop also applies
+  // to literals (e.g. "abc".upper(), [10,20,30][1], {"k":1}["k"]) so they can
+  // be method/attribute/index/slice receivers just like identifiers.
   ExprPtr call = expr;
   for (EVER) {
     SkipCommentTokens();
