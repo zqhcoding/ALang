@@ -17,7 +17,7 @@
 
 ```cpp
 } else if (method == "len" || method == "length") {
-  throw RuntimeError("error: '" + method + "' is a property, not a method — use '." + method +
+  throw RuntimeError("error: '" + method + "' is a property, not a method -- use '." + method +
                      "' without parentheses", ...);
 } else {
   throw RuntimeError("error: unknown array method '" + method + "'", ...);
@@ -25,13 +25,17 @@
 ```
 
 并同步更新守卫测试 `tests/error/test_array_method_len_call.expected` 期望消息为
-`error: 'len' is a property, not a method — use '.len' without parentheses`。
+`error: 'len' is a property, not a method -- use '.len' without parentheses`。
+
+> 2026-08-19 修正（提交 `9638e4fd`）：错误消息中的 em-dash（`—`）改为 ASCII `--`。
+> 原因：Windows 控制台（OEM 代码页）会乱码 UTF-8 的 em-dash，导致 alang 输出与
+> `.expected` 不匹配而误报失败。改用 `--` 后守卫测试转正。
 
 ## 验证记录（修复后）
 
 | 用例 | 结果 |
 |------|------|
-| `tests/error/test_array_method_len_call.al`（守卫测试） | exit=1，输出 `error: 'len' is a property, not a method — use '.len' without parentheses`，与 `.expected` 匹配 |
+| `tests/error/test_array_method_len_call.al`（守卫测试） | exit=1，输出 `error: 'len' is a property, not a method -- use '.len' without parentheses`，与 `.expected` 匹配 |
 | `r.doesNotExist()`（真正未知方法） | 仍为 `error: unknown array method 'doesNotExist'`（兜底逻辑不受影响） |
 | `.len` 属性访问（`r.len`、`[1,2,3].len`、`{"k":1}.len`） | 正常 |
 | 回归：array / list / dict / string категорий | 无新增失败 |
