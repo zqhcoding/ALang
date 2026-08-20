@@ -13527,6 +13527,16 @@ void VM::InstBinaryAddReturn(ssize_t offset) {
 // Increment local by constant (fused: LoadLocal + LoadConst + BinaryAdd + StoreLocal)
 // Offset packed: (localIndex << 16) | constIndex
 // Effect: vars[localIndex] += consts[constIndex]
+static bool TryAppendUniqueString(GcString *target, std::string_view suffix) {
+  if (target == nullptr || IsInterned(&target->header) || target->header.refcount != 1) {
+    return false;
+  }
+
+  target->data.append(suffix.data(), suffix.size());
+  target->codepointCount += CountCodepoints(suffix);
+  return true;
+}
+
 void VM::InstIncLocal(ssize_t offset) {
   GcGuard _g;
   const auto localIndex = static_cast<size_t>(static_cast<uint64_t>(offset) >> 16);
@@ -13574,6 +13584,13 @@ void VM::InstIncLocal(ssize_t offset) {
   } else if ((lhs.Type() == SlotString || cons.type == ConstType_str || cons.type == ConstType_fstr) &&
              cons.type != End) {
     // String concatenation: s = s + "str"
+    if (lhs.Type() == SlotString && (cons.type == ConstType_str || cons.type == ConstType_fstr)) {
+      const char *suffix = cons.value.str != nullptr ? cons.value.str : "";
+      if (TryAppendUniqueString(lhs.GetString(), suffix)) {
+        LOG_OUT << "IncLocal: local[" << localIndex << "] += const[" << constIndex << "] = " << ToString(lhs);
+        return;
+      }
+    }
     GcStrData result;
     result.reserve(GetSlotStrLen(lhs) + (cons.value.str ? strlen(cons.value.str) : 0));
     AppendSlotStr(lhs, result);
