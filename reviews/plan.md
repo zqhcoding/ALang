@@ -152,7 +152,7 @@ open（蓝军发现）→ tofix（红方修复完成，等待验收）→ resolv
 | 阶段 | 状态 | 缺陷数 | 备注 |
 |---|---|---|---|
 | 1 GC/RC | **已完成（+2026-08-17 收尾强化，2026-08-19 全部验收）** | 高3(已验收)/低1（+parser 附带 高1/中1 已验收） | 见 issues #0 #1 #2 #3 #4 #5 |
-| 2 JIT | **进行中（2026-08-19）** | 致命1(#7)/高1(#6) | 已发现 Issue #6（CLI `-j=disable` 失效）+ Issue #7（`GUARD_CMP` side-exit 失效，循环内 if body 永久跳过）；P0 测试编写中 |
+| 2 JIT | **进行中（2026-08-20 跨平台审计完成）** | 致命1(#7)/高2(#6,#8) | 已发现 Issue #6（CLI `-j=disable` 失效，三平台复现）+ Issue #7（`GUARD_CMP` side-exit 失效，macOS/Linux 复现，Windows 因 trace 未触发未复现）+ Issue #8（`IR_CALL_METHOD_RUNTIME` x86-64 无限循环，Linux/Windows 复现，macOS 正常）；测试 30 个落盘，三平台审计数据归档 |
 | 3 Lexer/Parser | 未开始 | — | Issue 0/1 根因在阶段 3 系统审计 |
 | 4 类型系统 | 未开始 | — | — |
 | 5 作用域/函数/控制流 | 未开始 | — | — |
@@ -173,6 +173,13 @@ open（蓝军发现）→ tofix（红方修复完成，等待验收）→ resolv
 - **阶段 2（JIT）进行中（2026-08-19）**：基线 tests/run.sh 408/409 + benchmark 记录。新增 16 个 JIT 测试（P0×10 + P1×6）落盘 `tests/jit/test_*.al`，本机 macOS arm64（Apple M4）验证：15 个 JIT/解释器一致 PASS，`test_guard_type_fail.al` 暴露 Issue #7（`.expected` 标记 `// EXIT_CODE=1` 为预期失败守卫）。完整回归 424/425（仅 gc/mem_suite 已知 macOS VmRSS 误判）。跨平台 TODO 文档落盘 `reviews/stage2_jit/cross_platform_todo_linux.md` + `cross_platform_todo_windows.md`（含寄存器池差异 RWX mmap/SELinux/VirtualAlloc+FlushInstructionCache 等风险点，待用户在 Linux/Windows 执行）。
   - **Issue #6**（高，CLI 选项解析）：短选项 `-j=disable` 未剥离前导 `=` → argp 传入 `=disable` → `strcmp` 不匹配 → JIT 实际未禁用。`-r=disable`/`-b=disable` 同模式受影响。根因+修复补丁（剥离前导 `=`）已附 issue。此 bug 曾导致蓝军误判 Issue #7 为「解释器 bug」。
   - **Issue #7**（**致命**，JIT 正确性）：`GUARD_CMP` IR 节点未在分支条件翻转时 side-exit → 循环内 `if` body 被永久跳过（`--jit-dump` 定位到 `[5] GUARD_CMP i==M exitId` 节点失效）；翻转点恰为录制迭代（M=1000=kHotThreshold）时无限循环。`test_guard_type_fail.al` / `test_guard_cmp_evict.al` 为守卫。根因定位到 IR 节点级，具体修复行待开发者。
+- **阶段 2 跨平台审计（2026-08-20）**：在三平台（macOS arm64 本机 / Linux x86-64 Deepin / Windows x64 Win11）运行 30 个 JIT 测试的 disable-vs-default 对照 + 完整回归 + `--jit-dump`。
+  - **Issue #6**：三平台全部复现（macOS 本机已验、Linux argp 路径、Windows GetOptionsWin 路径：`-j=disable` 均未禁用 JIT）。
+  - **Issue #7**：macOS arm64 与 Linux x86-64 复现（4 个守卫 `jit=1`）；**Windows x64 未复现**——同测试在 Windows 上 JIT trace 未生成（`--jit-dump` 0 行，走解释器），守卫 assert 全部通过（`test_guard_cmp_flip_int`=7500、`test_guard_int_to_str`=str7501、`test_guard_type_fail`=500、`test_jit_nested_guard`=1501，均 exit=0）。Windows 上 guard 循环不触发 trace 的根因待查（推测与 MSVC Debug 构建下字节码缓存/记录条件有关），但 `test_equiv_int_loop`/`test_jit_while_2000` 等纯算术循环可正常 trace，证明 Windows JIT 本身工作。
+  - **Issue #8**（新，高）：`test_inline_threshold_exceed.al`（循环内调用 >15 指令方法，IR_CALL_METHOD_RUNTIME 回退路径）在 **Linux x86-64（ASan 与非 ASan release 均复现）与 Windows x64 上无限循环**（timeout 124）；macOS arm64 正常通过。x86-64 平台特有 JIT 缺陷。
+  - **mem_suite FAIL_LEAK 判定**：Linux ASan Debug 下 `gc_upvalue_cycle` / `deep_return_forest` FAIL_LEAK；**非 ASan release 下 28/28 全过** → 判定为 ASan 构建内存特征，非真实泄漏（与 macOS 结论一致）。
+  - **回归**：Linux ASan output/bin/al 主套件 431/434（3 失败 = http 瞬态 + inline 挂起 + mem FAIL_LEAK）；Windows 主套件 427/435（8 失败 = 4 守卫 .expected 不符 + inline 挂起 + http 瞬态 + pty 无 tty + mem FAIL_LEAK）。
+  - 数据归档：本机 `reviews/stage2_report.md`（核心结论已收录，原始数据未保留）。
 
 ## 6. 关键高风险验证点（跨阶段关注）
 
