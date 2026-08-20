@@ -650,6 +650,20 @@ static HANDLE g_hConsole = INVALID_HANDLE_VALUE;
 static DWORD g_oldConsoleMode = 0;
 bool g_rawMode = false;
 
+// While raw mode is on, swallow console control events (a physical Ctrl+C /
+// Ctrl+Break keypress, an external GenerateConsoleCtrlEvent, or a ^C byte the
+// pseudo-console translates into a CTRL_C_EVENT) so the process can never be
+// terminated mid-raw-mode with the console left in a broken state. The
+// keystroke itself is delivered as a byte (0x03) through the console input
+// buffer / pty once EnableRaw clears ENABLE_PROCESSED_INPUT below - this
+// mirrors the POSIX build, which clears ISIG so the same byte reaches
+// readRaw instead of raising a signal. Returning FALSE for events while NOT
+// in raw mode lets the default handling (terminate) apply as usual.
+BOOL WINAPI RawConsoleCtrlHandler(DWORD ctrlType) {
+  (void)ctrlType;
+  return g_rawMode ? TRUE : FALSE;
+}
+
 void EnableRaw() {
   if (g_rawMode) {
     return;
@@ -657,7 +671,15 @@ void EnableRaw() {
   g_hConsole = GetConsoleInputSource();
   if (g_hConsole != INVALID_HANDLE_VALUE) {
     if (GetConsoleMode(g_hConsole, &g_oldConsoleMode)) {
-      DWORD rawMode = g_oldConsoleMode & ~(ENABLE_LINE_INPUT | ENABLE_ECHO_INPUT | ENABLE_QUICK_EDIT_MODE);
+      SetConsoleCtrlHandler(RawConsoleCtrlHandler, TRUE);
+      // Clear ENABLE_PROCESSED_INPUT along with line/echo/quick-edit so Ctrl+C
+      // is delivered as byte 0x03 in the console input buffer instead of
+      // raising a CTRL_C_EVENT (which, with the default handler, terminates
+      // the process before the A-Lang layer can interrupt the turn and
+      // restore the console). Mirrors the POSIX ISIG-clear above. RawConsole
+      // CtrlHandler swallows any control event that still arrives (Ctrl+Break
+      // or an external GenerateConsoleCtrlEvent) while raw mode is on.
+      DWORD rawMode = g_oldConsoleMode & ~(ENABLE_LINE_INPUT | ENABLE_ECHO_INPUT | ENABLE_QUICK_EDIT_MODE | ENABLE_PROCESSED_INPUT);
       // Deliver special keys (arrows, Home/End, Delete...) as VT escape sequences
       // instead of 0xE0/0x00-prefixed scan-code pairs
       rawMode |= ENABLE_VIRTUAL_TERMINAL_INPUT;
@@ -687,6 +709,7 @@ void DisableRaw() {
     SetConsoleMode(g_hConsole, g_oldConsoleMode);
   }
   g_rawMode = false;
+  SetConsoleCtrlHandler(RawConsoleCtrlHandler, FALSE);
 }
 
 int ReadByte() {
