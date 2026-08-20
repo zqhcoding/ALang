@@ -47,19 +47,16 @@ static uint64_t JitSlotTypeToNanTag(JitSlotType jt) {
 // X19 = varsBase (dedicated), X20 = framePtr (dedicated).
 // X16/X17 reserved as emitter scratch (materializing large immediates).
 static const Arm64Emitter::Reg kGpRegPool[] = {
-    Arm64Emitter::X0,  Arm64Emitter::X1,  Arm64Emitter::X2,  Arm64Emitter::X3,
-    Arm64Emitter::X4,  Arm64Emitter::X5,  Arm64Emitter::X6,  Arm64Emitter::X7,
-    Arm64Emitter::X8,  Arm64Emitter::X9,  Arm64Emitter::X10, Arm64Emitter::X11,
-    Arm64Emitter::X12, Arm64Emitter::X13, Arm64Emitter::X14, Arm64Emitter::X15,
-    Arm64Emitter::X18,
-    Arm64Emitter::X21, Arm64Emitter::X22, Arm64Emitter::X23, Arm64Emitter::X24,
-    Arm64Emitter::X25, Arm64Emitter::X26, Arm64Emitter::X27, Arm64Emitter::X28,
+    Arm64Emitter::X0,  Arm64Emitter::X1,  Arm64Emitter::X2,  Arm64Emitter::X3,  Arm64Emitter::X4,
+    Arm64Emitter::X5,  Arm64Emitter::X6,  Arm64Emitter::X7,  Arm64Emitter::X8,  Arm64Emitter::X9,
+    Arm64Emitter::X10, Arm64Emitter::X11, Arm64Emitter::X12, Arm64Emitter::X13, Arm64Emitter::X14,
+    Arm64Emitter::X15, Arm64Emitter::X18, Arm64Emitter::X21, Arm64Emitter::X22, Arm64Emitter::X23,
+    Arm64Emitter::X24, Arm64Emitter::X25, Arm64Emitter::X26, Arm64Emitter::X27, Arm64Emitter::X28,
 };
 
 static const Arm64Emitter::DReg kDRegPool[] = {
-    Arm64Emitter::D0,  Arm64Emitter::D1,  Arm64Emitter::D2,  Arm64Emitter::D3,
-    Arm64Emitter::D4,  Arm64Emitter::D5,  Arm64Emitter::D6,  Arm64Emitter::D7,
-    Arm64Emitter::D8,  Arm64Emitter::D9,  Arm64Emitter::D10, Arm64Emitter::D11,
+    Arm64Emitter::D0,  Arm64Emitter::D1,  Arm64Emitter::D2,  Arm64Emitter::D3,  Arm64Emitter::D4,  Arm64Emitter::D5,
+    Arm64Emitter::D6,  Arm64Emitter::D7,  Arm64Emitter::D8,  Arm64Emitter::D9,  Arm64Emitter::D10, Arm64Emitter::D11,
     Arm64Emitter::D12, Arm64Emitter::D13, Arm64Emitter::D14, Arm64Emitter::D15,
 };
 
@@ -992,6 +989,8 @@ void TraceCompilerArm64::CompileCallMethodRuntime(const IrNode &node, IrRef resu
   // Load result from stack slot
   Arm64Emitter::Reg resultReg = AllocGpReg(result);
   emitter_.EmitLdrRegRegImm(resultReg, Arm64Emitter::SP, kResultOff);
+  emitter_.EmitLslRegRegImm(resultReg, resultReg, 16);
+  emitter_.EmitAsrRegRegImm(resultReg, resultReg, 16);
 }
 
 void TraceCompilerArm64::CompileLoadGlobal(const IrNode &node, IrRef result) {
@@ -1009,8 +1008,27 @@ void TraceCompilerArm64::CompileLoadGlobal(const IrNode &node, IrRef result) {
 
   EmitRestoreCallerSavedRegs();
 
+  if (result.type == IR_FLOAT) {
+    Arm64Emitter::DReg resultReg = AllocDReg(result);
+    emitter_.EmitLdrDRegRegImm(resultReg, Arm64Emitter::SP, kResultOff);
+    return;
+  }
+
   Arm64Emitter::Reg resultReg = AllocGpReg(result);
   emitter_.EmitLdrRegRegImm(resultReg, Arm64Emitter::SP, kResultOff);
+  if (result.type == IR_INT) {
+    emitter_.EmitLslRegRegImm(resultReg, resultReg, 16);
+    emitter_.EmitAsrRegRegImm(resultReg, resultReg, 16);
+  } else if (result.type == IR_PTR) {
+    emitter_.EmitMovRegImm64(Arm64Emitter::X17, lang::vm::Slot::kPtrMask);
+    emitter_.EmitAndRegReg(resultReg, resultReg, Arm64Emitter::X17);
+  } else if (result.type == IR_BOOL) {
+    emitter_.EmitMovRegImm64(
+      Arm64Emitter::X17,
+      (static_cast<uint64_t>(lang::vm::Slot::kSubBoolTrue) << lang::vm::Slot::kSubTagShift) | lang::vm::Slot::kTagMisc);
+    emitter_.EmitCmpRegReg(resultReg, Arm64Emitter::X17);
+    emitter_.EmitCsetReg(resultReg, Arm64Emitter::COND_EQ);
+  }
 }
 
 void TraceCompilerArm64::CompileNewObject(const IrNode &node, IrRef result) {

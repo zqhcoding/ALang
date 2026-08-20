@@ -817,7 +817,8 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
   }
 
   if (inlineSkipDepth_ > 0) {
-    if (inst.inst == Inst_ReturnVal) {
+    if (inst.inst == Inst_ReturnVal || inst.inst == Inst_LoadLocalReturn || inst.inst == Inst_BinaryAddReturn ||
+        inst.inst == Inst_LoadAttrReturn) {
       inlineSkipDepth_--;
     } else if (inst.inst == Inst_DoCall || inst.inst == Inst_CallMethodImm ||
                inst.inst == Inst_LoadLocalCallMethodImm || inst.inst == Inst_CallIntrin) {
@@ -2011,8 +2012,46 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
     }
 
     case Inst_LoadGlobal: {
-      IrRef resultRef = NewRef(IR_INT);
-      AddNode(IR_LOAD_GLOBAL, IR_INT, IrRef(), IrRef(), offset, 0.0, 0, 0, 0, 0, 0, JitSlotInvalid, currentPc_,
+      const lang::vm::Slot *globalSlot = nullptr;
+      if (offset < 0) {
+        Abort();
+        return false;
+      }
+      if (vm_.frame_->moduleObject != nullptr) {
+        const auto &moduleCode = vm_.codes_[vm_.frame_->moduleObject->classCodeIndex];
+        if (static_cast<size_t>(offset) < moduleCode.symbols.size()) {
+          uint32_t nameId = vm_.SymInternId(vm_.frame_->moduleObject->classCodeIndex, offset);
+          globalSlot = vm_.frame_->moduleObject->attrs.Find(nameId);
+        }
+      }
+      if (globalSlot == nullptr && static_cast<size_t>(offset) < vm_.GlobalVars().size()) {
+        globalSlot = &vm_.GlobalVars()[offset];
+      }
+      if (globalSlot == nullptr) {
+        Abort();
+        return false;
+      }
+      JitSlotType globalJitType = SlotTypeToJitSlotType(globalSlot->Type());
+      IrType resultType;
+      switch (globalJitType) {
+        case JitSlotInt:
+          resultType = IR_INT;
+          break;
+        case JitSlotFloat:
+          resultType = IR_FLOAT;
+          break;
+        case JitSlotBool:
+          resultType = IR_BOOL;
+          break;
+        case JitSlotObject:
+          resultType = IR_PTR;
+          break;
+        default:
+          Abort();
+          return false;
+      }
+      IrRef resultRef = NewRef(resultType);
+      AddNode(IR_LOAD_GLOBAL, resultType, IrRef(), IrRef(), offset, 0.0, 0, 0, 0, 0, 0, globalJitType, currentPc_,
               startCodeIndex_);
       PushStack(resultRef);
       ++traceLength_;
@@ -2102,11 +2141,13 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
 
       // Try inlining: check if obj is a class instance with a known method
       auto &objSlot = *(vm_.CurrentStack().rbegin() + static_cast<ssize_t>(argsSize));
+      bool canCallRuntime = false;
       if (objSlot.Type() == lang::vm::SlotObject) {
         auto *obj = objSlot.GetObject();
         if (obj != nullptr && obj->classCodeIndex != 0 && obj->classCodeIndex < vm_.codes().size()) {
           auto *methodCodeIdx = vm_.codes()[obj->classCodeIndex].methodTableFlat.Find(internId);
           if (methodCodeIdx != nullptr && *methodCodeIdx < vm_.codes().size()) {
+            canCallRuntime = true;
             // Save state so we can roll back if inlining emits partial IR then fails
             size_t savedNodeCount = nodes_.size();
             size_t savedStackSz = stackRefMap_.size();
@@ -2127,6 +2168,10 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
           }
         }
       }
+      if (!canCallRuntime) {
+        Abort();
+        return false;
+      }
 
       // Fallback: record runtime call. JitCallMethodRuntime reads the arg
       // values from a native stack array (argValuesPtr), so the arg refs are
@@ -2146,6 +2191,7 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
               static_cast<uint32_t>(argsSize), 0, 0, exit.exitId, 0, JitSlotInvalid, currentPc_, startCodeIndex_)
         .argRefs = argRefs;
       PushStack(resultRef);
+      ++inlineSkipDepth_;
       ++traceLength_;
       return true;
     }
@@ -2154,6 +2200,16 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
       size_t argsSize = static_cast<size_t>(offset) >> 40;
       size_t localOffset = static_cast<size_t>(offset >> 24) & 0xFFFF;
       size_t methodNameIdx = static_cast<size_t>(offset) & 0xFFFFFF;
+
+      if (localOffset >= vm_.frame_->vars.size()) {
+        Abort();
+        return false;
+      }
+      auto &objSlot = vm_.frame_->vars[localOffset];
+      if (objSlot.Type() != lang::vm::SlotObject || objSlot.GetObject() == nullptr) {
+        Abort();
+        return false;
+      }
 
       // Pop arg slots from virtual stack (collect refs before getting obj)
       std::vector<IrRef> argRefs;
@@ -2184,12 +2240,13 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
       uint32_t internId = vm_.InternName(methodNameStr);
 
       // Try inlining: check if obj is a class instance with a known method
-      auto &objSlot = vm_.frame_->vars[localOffset];
+      bool canCallRuntime = false;
       if (objSlot.Type() == lang::vm::SlotObject) {
         auto *obj = objSlot.GetObject();
         if (obj != nullptr && obj->classCodeIndex != 0 && obj->classCodeIndex < vm_.codes().size()) {
           auto *methodCodeIdx = vm_.codes()[obj->classCodeIndex].methodTableFlat.Find(internId);
           if (methodCodeIdx != nullptr && *methodCodeIdx < vm_.codes().size()) {
+            canCallRuntime = true;
             // Save state so we can roll back if inlining emits partial IR then fails
             size_t savedNodeCount = nodes_.size();
             size_t savedStackSz = stackRefMap_.size();
@@ -2208,6 +2265,10 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
             // Fall through to runtime call fallback
           }
         }
+      }
+      if (!canCallRuntime) {
+        Abort();
+        return false;
       }
 
       // Fallback: record runtime call. JitCallMethodRuntime reads the arg
@@ -2228,6 +2289,7 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
               static_cast<uint32_t>(argsSize), 0, 0, exit.exitId, 0, JitSlotInvalid, currentPc_, startCodeIndex_)
         .argRefs = argRefs;
       PushStack(resultRef);
+      ++inlineSkipDepth_;
       ++traceLength_;
       return true;
     }

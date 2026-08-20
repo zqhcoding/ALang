@@ -152,7 +152,7 @@ open（蓝军发现）→ tofix（红方修复完成，等待验收）→ resolv
 | 阶段 | 状态 | 缺陷数 | 备注 |
 |---|---|---|---|
 | 1 GC/RC | **已完成（+2026-08-17 收尾强化，2026-08-19 全部验收）** | 高3(已验收)/低1（+parser 附带 高1/中1 已验收） | 见 issues #0 #1 #2 #3 #4 #5 |
-| 2 JIT | **进行中（#6/#7 已修复，#8 待修复）** | 致命1(#7)/高2(#6,#8) | Issue #6/#7 已完成 Linux/Windows 验证并等待蓝军验收；Issue #8 仍 open |
+| 2 JIT | **开发者已修复，待蓝军验收（2026-08-20）** | 致命1(#7)/高2(#6,#8) | #6/#7/#8 已完成 Linux release + Windows ASan 验证；JIT 32/32，benchmark 全输出匹配 C |
 | 3 Lexer/Parser | 未开始 | — | Issue 0/1 根因在阶段 3 系统审计 |
 | 4 类型系统 | 未开始 | — | — |
 | 5 作用域/函数/控制流 | 未开始 | — | — |
@@ -182,6 +182,7 @@ open（蓝军发现）→ tofix（红方修复完成，等待验收）→ resolv
   - 数据归档：本机 `reviews/stage2_report.md`（核心结论已收录，原始数据未保留）。
 - **Issue #6 开发者修复（2026-08-20）**：POSIX/Windows 短选项等号参数已统一，Linux release 与 Windows ASan 验证通过；状态为 fixed、待蓝军验收。
 - **Issue #7 开发者修复（2026-08-20）**：trace recorder 按录制期实际分支方向生成比较 guard；4 个守卫转为正常成功测试，Linux release 与 Windows ASan 验证通过；状态为 fixed、待蓝军验收。
+- **Issue #8 开发者修复（2026-08-20）**：修复 x86 div/mod 隐式寄存器破坏、runtime fallback 优化返回识别、raw Slot/global 类型解码及不支持 built-in fallback；新增副作用与跨模块 global object 守卫。Linux release JIT 32/32、主套件 436/436、benchmark 全部输出匹配 C；Windows ASan JIT 32/32、主套件 434/437（仅既有非 JIT 项）。状态为 fixed、待蓝军验收。
 
 ## 6. 关键高风险验证点（跨阶段关注）
 

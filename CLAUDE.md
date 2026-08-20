@@ -64,6 +64,9 @@ Windows:
 .\output\bin\alang.exe lang/sample/llm_sample.al
 ```
 
+Always run A-Lang from `output/bin`, never from `build/`. Module loading depends on the executable-relative
+layout `bin/al` -> `../lib/<module>`, which the build directory does not provide reliably.
+
 ### Run Python tests
 ```bash
 PYTHONPATH=build/py:py/python python py/python/check_api.py   # Linux/macOS

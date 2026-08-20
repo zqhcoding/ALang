@@ -720,88 +720,97 @@ void TraceCompiler::CompileMulInt(const IrNode &node, IrRef result) {
   emitter_.EmitImulRegReg(dst, srcB);
 }
 
-static X86Emitter::Reg PickDivisorTemp(X86Emitter::Reg srcA, X86Emitter::Reg srcB) {
-  if (srcB == X86Emitter::RAX || srcB == X86Emitter::RDX) {
-    if (srcA != X86Emitter::RCX) {
-      return X86Emitter::RCX;
-    }
-    if (srcA != X86Emitter::RSI) {
-      return X86Emitter::RSI;
-    }
-    return X86Emitter::RDI;
+static int32_t SavedDivRegOffset(X86Emitter::Reg reg) {
+  switch (reg) {
+    case X86Emitter::R11:
+      return 0;
+    case X86Emitter::RDX:
+      return 8;
+    case X86Emitter::RAX:
+      return 16;
+    default:
+      return -1;
   }
-  return srcB;
 }
 
 void TraceCompiler::CompileDivInt(const IrNode &node, IrRef result) {
   X86Emitter::Reg dst = AllocGpReg(result);
   X86Emitter::Reg srcA = GetGpReg(node.operandA);
   X86Emitter::Reg srcB = GetGpReg(node.operandB);
-  X86Emitter::Reg divisorReg = PickDivisorTemp(srcA, srcB);
 
-  if (divisorReg != srcB) {
-    emitter_.EmitMovRegReg(divisorReg, srcB);
+  // idiv always clobbers RAX/RDX. R11 is used as the divisor scratch so no
+  // arbitrary live register is overwritten when the divisor is in RAX/RDX.
+  emitter_.EmitPushReg(X86Emitter::RAX);
+  emitter_.EmitPushReg(X86Emitter::RDX);
+  emitter_.EmitPushReg(X86Emitter::R11);
+  int32_t dividendOffset = SavedDivRegOffset(srcA);
+  if (dividendOffset >= 0) {
+    emitter_.EmitMovRegMem(X86Emitter::RAX, X86Emitter::RSP, dividendOffset);
+  } else {
+    emitter_.EmitMovRegReg(X86Emitter::RAX, srcA);
   }
-
-  if (dst == X86Emitter::RDX) {
-    emitter_.EmitPushReg(X86Emitter::RDX);
+  int32_t divisorOffset = SavedDivRegOffset(srcB);
+  if (divisorOffset >= 0) {
+    emitter_.EmitMovRegMem(X86Emitter::R11, X86Emitter::RSP, divisorOffset);
+  } else {
+    emitter_.EmitMovRegReg(X86Emitter::R11, srcB);
   }
-  if (dst == X86Emitter::RAX) {
-    emitter_.EmitPushReg(X86Emitter::RDX);
-  }
-
-  emitter_.EmitMovRegReg(X86Emitter::RAX, srcA);
 
   emitter_.EmitByte(0x48);
   emitter_.EmitByte(0x99);
-  emitter_.EmitIdivReg(divisorReg);
+  emitter_.EmitIdivReg(X86Emitter::R11);
 
-  if (dst == X86Emitter::RDX) {
-    emitter_.EmitMovRegReg(X86Emitter::RCX, X86Emitter::RAX);
-    emitter_.EmitPopReg(X86Emitter::RDX);
-    emitter_.EmitMovRegReg(dst, X86Emitter::RCX);
-  } else if (dst == X86Emitter::RAX) {
-    emitter_.EmitPopReg(X86Emitter::RDX);
+  if (dst == X86Emitter::RAX) {
+    emitter_.EmitMovMemReg(X86Emitter::RSP, 16, X86Emitter::RAX);
+  } else if (dst == X86Emitter::RDX) {
+    emitter_.EmitMovMemReg(X86Emitter::RSP, 8, X86Emitter::RAX);
+  } else if (dst == X86Emitter::R11) {
+    emitter_.EmitMovMemReg(X86Emitter::RSP, 0, X86Emitter::RAX);
   } else {
     emitter_.EmitMovRegReg(dst, X86Emitter::RAX);
   }
+  emitter_.EmitPopReg(X86Emitter::R11);
+  emitter_.EmitPopReg(X86Emitter::RDX);
+  emitter_.EmitPopReg(X86Emitter::RAX);
 }
 
 void TraceCompiler::CompileModInt(const IrNode &node, IrRef result) {
   X86Emitter::Reg dst = AllocGpReg(result);
   X86Emitter::Reg srcA = GetGpReg(node.operandA);
   X86Emitter::Reg srcB = GetGpReg(node.operandB);
-  X86Emitter::Reg divisorReg = PickDivisorTemp(srcA, srcB);
 
-  if (divisorReg != srcB) {
-    emitter_.EmitMovRegReg(divisorReg, srcB);
+  emitter_.EmitPushReg(X86Emitter::RAX);
+  emitter_.EmitPushReg(X86Emitter::RDX);
+  emitter_.EmitPushReg(X86Emitter::R11);
+  int32_t dividendOffset = SavedDivRegOffset(srcA);
+  if (dividendOffset >= 0) {
+    emitter_.EmitMovRegMem(X86Emitter::RAX, X86Emitter::RSP, dividendOffset);
+  } else {
+    emitter_.EmitMovRegReg(X86Emitter::RAX, srcA);
   }
-
-  if (dst == X86Emitter::RAX) {
-    emitter_.EmitPushReg(X86Emitter::RDX);
+  int32_t divisorOffset = SavedDivRegOffset(srcB);
+  if (divisorOffset >= 0) {
+    emitter_.EmitMovRegMem(X86Emitter::R11, X86Emitter::RSP, divisorOffset);
+  } else {
+    emitter_.EmitMovRegReg(X86Emitter::R11, srcB);
   }
-  if (dst == X86Emitter::RDX) {
-    emitter_.EmitPushReg(X86Emitter::RAX);
-    emitter_.EmitPushReg(X86Emitter::RDX);
-  }
-
-  emitter_.EmitMovRegReg(X86Emitter::RAX, srcA);
 
   emitter_.EmitByte(0x48);
   emitter_.EmitByte(0x99);
-  emitter_.EmitIdivReg(divisorReg);
+  emitter_.EmitIdivReg(X86Emitter::R11);
 
   if (dst == X86Emitter::RAX) {
-    emitter_.EmitMovRegReg(dst, X86Emitter::RDX);
-    emitter_.EmitPopReg(X86Emitter::RDX);
+    emitter_.EmitMovMemReg(X86Emitter::RSP, 16, X86Emitter::RDX);
   } else if (dst == X86Emitter::RDX) {
-    emitter_.EmitMovRegReg(X86Emitter::RCX, X86Emitter::RDX);
-    emitter_.EmitPopReg(X86Emitter::RDX);
-    emitter_.EmitPopReg(X86Emitter::RAX);
-    emitter_.EmitMovRegReg(dst, X86Emitter::RCX);
+    emitter_.EmitMovMemReg(X86Emitter::RSP, 8, X86Emitter::RDX);
+  } else if (dst == X86Emitter::R11) {
+    emitter_.EmitMovMemReg(X86Emitter::RSP, 0, X86Emitter::RDX);
   } else {
     emitter_.EmitMovRegReg(dst, X86Emitter::RDX);
   }
+  emitter_.EmitPopReg(X86Emitter::R11);
+  emitter_.EmitPopReg(X86Emitter::RDX);
+  emitter_.EmitPopReg(X86Emitter::RAX);
 }
 
 void TraceCompiler::CompileNegInt(const IrNode &node, IrRef result) {
@@ -1123,16 +1132,35 @@ void TraceCompiler::CompileCallMethodRuntime(const IrNode &node, IrRef result) {
   auto PushSlotOff = [reserved](X86Emitter::Reg reg) -> int32_t {
     int32_t idx;
     switch (reg) {
-      case X86Emitter::RAX: idx = 8; break;
-      case X86Emitter::RCX: idx = 7; break;
-      case X86Emitter::RDX: idx = 6; break;
-      case X86Emitter::RSI: idx = 5; break;
-      case X86Emitter::RDI: idx = 4; break;
-      case X86Emitter::R8:  idx = 3; break;
-      case X86Emitter::R9:  idx = 2; break;
-      case X86Emitter::R10: idx = 1; break;
-      case X86Emitter::R11: idx = 0; break;
-      default: return -1;  // not caller-saved; live value stays in the register
+      case X86Emitter::RAX:
+        idx = 8;
+        break;
+      case X86Emitter::RCX:
+        idx = 7;
+        break;
+      case X86Emitter::RDX:
+        idx = 6;
+        break;
+      case X86Emitter::RSI:
+        idx = 5;
+        break;
+      case X86Emitter::RDI:
+        idx = 4;
+        break;
+      case X86Emitter::R8:
+        idx = 3;
+        break;
+      case X86Emitter::R9:
+        idx = 2;
+        break;
+      case X86Emitter::R10:
+        idx = 1;
+        break;
+      case X86Emitter::R11:
+        idx = 0;
+        break;
+      default:
+        return -1;  // not caller-saved; live value stays in the register
     }
     return static_cast<int32_t>(reserved) + idx * 8;
   };
@@ -1239,6 +1267,8 @@ void TraceCompiler::CompileCallMethodRuntime(const IrNode &node, IrRef result) {
   // Load result from saved stack position
   X86Emitter::Reg resultReg = AllocGpReg(result);
   emitter_.EmitMovRegMem(resultReg, X86Emitter::RSP, -80);
+  emitter_.EmitShlRegImm8(resultReg, 16);
+  emitter_.EmitSarRegImm8(resultReg, 16);
 }
 
 void TraceCompiler::CompileLoadGlobal(const IrNode &node, IrRef result) {
@@ -1275,8 +1305,35 @@ void TraceCompiler::CompileLoadGlobal(const IrNode &node, IrRef result) {
   emitter_.EmitPopReg(X86Emitter::RCX);
   emitter_.EmitPopReg(X86Emitter::RAX);
 
+  if (result.type == IR_FLOAT) {
+    X86Emitter::XmmReg resultReg = AllocXmmReg(result);
+    EmitMovsdXmmMem(resultReg, X86Emitter::RSP, -80);
+    return;
+  }
+
   X86Emitter::Reg resultReg = AllocGpReg(result);
   emitter_.EmitMovRegMem(resultReg, X86Emitter::RSP, -80);
+  if (result.type == IR_INT) {
+    emitter_.EmitShlRegImm8(resultReg, 16);
+    emitter_.EmitSarRegImm8(resultReg, 16);
+  } else if (result.type == IR_PTR) {
+    X86Emitter::Reg scratchReg = resultReg == X86Emitter::R11 ? X86Emitter::R10 : X86Emitter::R11;
+    emitter_.EmitPushReg(scratchReg);
+    emitter_.EmitMovRegImm64(scratchReg, lang::vm::Slot::kPtrMask);
+    emitter_.EmitAndRegReg(resultReg, scratchReg);
+    emitter_.EmitPopReg(scratchReg);
+  } else if (result.type == IR_BOOL) {
+    X86Emitter::Reg scratchReg = resultReg == X86Emitter::R11 ? X86Emitter::R10 : X86Emitter::R11;
+    emitter_.EmitPushReg(scratchReg);
+    emitter_.EmitMovRegImm64(
+      scratchReg,
+      (static_cast<uint64_t>(lang::vm::Slot::kSubBoolTrue) << lang::vm::Slot::kSubTagShift) | lang::vm::Slot::kTagMisc);
+    emitter_.EmitCmpRegReg(resultReg, scratchReg);
+    emitter_.EmitMovRegImm32(resultReg, 1);
+    emitter_.EmitJcc(0x04, 7);
+    emitter_.EmitMovRegImm32(resultReg, 0);
+    emitter_.EmitPopReg(scratchReg);
+  }
 }
 
 void TraceCompiler::CompileNewObject(const IrNode &node, IrRef result) {

@@ -1,7 +1,7 @@
 # ALang 蓝军测试 · 阶段 2 报告（JIT 编译正确性专项 + 跨平台审计）
 
 - **日期**: 2026-08-20
-- **状态**: 进行中（Issue #6/#7 已修复待验收，Issue #8 仍 open）
+- **状态**: 开发者已提交全部修复，待蓝军独立验收（2026-08-20）
 - **本机**: macOS arm64（Apple M4）release binary `output/bin/al`
 - **远端**: Linux x86-64（Deepin, i7-8565U, gcc 12.3.0）+ Windows x64（Win11, MSVC 2022 Debug）—— 仅编译/执行/复现，数据经 scp 回传本机归档
 - **基线**: tests/run.sh --single 434/434（本机）；Linux ASan 431/434；Windows 427/435（详见 §5）
@@ -124,13 +124,27 @@ JIT 专项审计在三平台完成。**3 个缺陷（Issue #6/#7/#8）均真实�
   `-j=disable`、`-r=disable`、`-b=disable` 与长选项行为一致。
 - **Issue #7**：trace recorder 根据录制时实际比较结果确定 guard 方向；录制 false 路径时反转 int/float
   比较 opcode，使条件翻转后正确 side-exit。4 个预期失败 `.expected` 文件已删除，守卫转为正常测试。
+- **Issue #8**：保护 x86 `idiv` 隐式使用的 `RAX/RDX`；识别优化返回指令以结束 runtime fallback skip；
+  解码 raw NaN-boxed 返回值；按实际 Slot 类型记录/解码 global；不支持的 built-in method loop 直接回退解释器。
+- 新增 `test_runtime_method_once.al`，验证有副作用的 fallback 方法每轮只执行一次。
+- 新增 `test_runtime_global_method.al` 与 `runtime_global_helper.al`，覆盖
+  `LOAD_GLOBAL res=ptr -> CALL_METHOD_RUNTIME a=p(...)`。
 
 ### 开发者验证
 
 - Linux release 与 Windows ASan 均验证 `-j=disable` 与 `--jit=disable` 行为一致。
 - `test_guard_cmp_flip_int`、`test_guard_int_to_str`、`test_guard_type_fail`、`test_jit_nested_guard` 在
   Linux release 与 Windows ASan 下均 exit 0。
+- Linux x86-64 release：JIT 32/32；`tests/run.sh --single` 为 436/436；SPEC 298/298；
+  Cache 36/36 + flat-name 10/10。
+- Linux benchmark：`benchmark/run.sh --al-only --c-only` exit 0，所有 A-Lang 输出与 C reference 一致；
+  `module/import_cache_hit=1999999000000`，`string/trim_count=32000000`。
+- Windows 11 x64 ASan（`D:\repo\alang-tmp`）：`powershell -File build.ps1 -A` 成功，只使用
+  `output\bin\al.exe` / `output\bin\alang.exe`；JIT 32/32。
+- Windows full suite：434/437。3 个失败均为既有非 JIT 项：HTTP 大包瞬态、PTY 无真实 POSIX raw TTY、
+  GC RSS `exception_churn` 判定；SPEC 298/298、Cache 全通过，JIT 守卫无 ASan 错误。
 
 ### 验收状态
 
-Issue #6/#7 当前标记 **fixed，待蓝军验收**，尚未标记 resolved；Issue #8 仍 open。
+Issue #6/#7/#8 当前均标记 **fixed，待蓝军验收**，尚未标记 resolved。蓝军独立完成三平台回归后，方可将
+对应 `tofix_issue_N.md` 重命名为 `tofix_issue_N_resolved.md` 并更新汇总状态。
