@@ -43,6 +43,15 @@ childScript = childScript + "main()\n"
 
 tmpDir = os.getEnv("TMPDIR")
 if tmpDir == void || tmpDir.len == 0 {
+    tmpDir = os.getEnv("TEMP")
+}
+if tmpDir == void || tmpDir.len == 0 {
+    tmpDir = os.getEnv("TMP")
+}
+if tmpDir == void || tmpDir.len == 0 {
+    if os.uname()["sysname"] == "Windows" {
+        fail("no temporary directory configured: TMPDIR, TEMP, and TMP are unset")
+    }
     tmpDir = "/tmp"
 }
 childPath = tmpDir + "/_al_rawmode_ctrlc_child.al"
