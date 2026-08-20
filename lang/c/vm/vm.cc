@@ -3771,12 +3771,13 @@ Slot VM::EvalOrExec(const char *codeStr, Object *globalDict, Object *localDict, 
       thrownValue_ = ex.value();
       if (thrownValue_.Type() == SlotVoid && ex.isRuntimeError()) {
         auto *info = GcNew<ExceptionInfo>();
+        Slot infoRoot = Slot::Exception(info);
         info->filename = stringPool_.Intern(filename())->data.c_str();
         info->message = stringPool_.Intern(ex.what())->data.c_str();
         info->lineno = ex.lineno();
         info->colStart = ex.colStart();
         info->colLen = ex.colLen();
-        thrownValue_ = Slot::Exception(info);
+        thrownValue_ = std::move(infoRoot);
       }
       if (handler.catchPc != 0 && frameDepth_ > 0) {
         if (!handler.isFinally && handler.catchVarIndex != -1) {
@@ -12593,12 +12594,13 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
             thrownValue_ = ex.value();
             if (thrownValue_.Type() == SlotVoid && ex.isRuntimeError()) {
               auto *info = GcNew<ExceptionInfo>();
+              Slot infoRoot = Slot::Exception(info);
               info->filename = stringPool_.Intern(filename())->data.c_str();
               info->message = stringPool_.Intern(ex.what())->data.c_str();
               info->lineno = ex.lineno();
               info->colStart = ex.colStart();
               info->colLen = ex.colLen();
-              thrownValue_ = Slot::Exception(info);
+              thrownValue_ = std::move(infoRoot);
             }
             if (handler.catchPc != 0 && frameDepth_ > 0) {
               if (!handler.isFinally && handler.catchVarIndex != -1) {

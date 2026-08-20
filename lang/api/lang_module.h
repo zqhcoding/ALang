@@ -88,7 +88,16 @@ typedef struct LangFuncRef {
   void *moduleObj;
   void *upvalues;
   void *vm;
+  void *callable;
 } LangFuncRef;
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+AL_API void LangFreeFunctionRef(LangFuncRef *ref);
+#ifdef __cplusplus
+}
+#endif
 
 // ---------- Native function signature ----------
 // Receives: api pointer, argument array, argument count.

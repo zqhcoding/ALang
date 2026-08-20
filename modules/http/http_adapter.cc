@@ -424,9 +424,8 @@ static void HttpHandlerCtxCleanup(void *ctx) {
     handlerCtx->queueServer = nullptr;
   }
   if (handlerCtx->handlerFunc.type == LANG_SLOT_FUNCTION) {
-    // ApiFreeFunction is not directly accessible here; the LangFuncRef was
-    // allocated with `new` in ApiMakeFunction, so delete directly.
-    delete static_cast<LangFuncRef *>(handlerCtx->handlerFunc.value.ptrVal);
+    // Release the VM-owned closure retain together with the opaque reference.
+    LangFreeFunctionRef(static_cast<LangFuncRef *>(handlerCtx->handlerFunc.value.ptrVal));
     handlerCtx->handlerFunc.value.ptrVal = nullptr;
   }
   delete handlerCtx->wakeupCtx;

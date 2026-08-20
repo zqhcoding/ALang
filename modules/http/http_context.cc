@@ -22,7 +22,7 @@ void HttpContextFree(HttpContext *ctx) {
     // Free the chunk callback reference if the coroutine was abandoned before
     // the streaming resume path could free it (mirrors HttpHandlerCtxCleanup).
     if (s->chunkCb.type == LANG_SLOT_FUNCTION && s->chunkCb.value.ptrVal != nullptr) {
-      delete static_cast<LangFuncRef *>(s->chunkCb.value.ptrVal);
+      LangFreeFunctionRef(static_cast<LangFuncRef *>(s->chunkCb.value.ptrVal));
       s->chunkCb.value.ptrVal = nullptr;
     }
     // Drop the caller's shared_ptr copy. The worker thread (and any pending

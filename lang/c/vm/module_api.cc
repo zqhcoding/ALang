@@ -25,6 +25,14 @@
 namespace lang {
 namespace vm {
 
+extern "C" AL_API void LangFreeFunctionRef(LangFuncRef *ref) {
+  if (ref == nullptr) return;
+  if (ref->callable != nullptr) {
+    static_cast<CallableExt *>(ref->callable)->release();
+  }
+  delete ref;
+}
+
 // Thread-local set tracking which LangSlot resources have been freed by
 // ConvertAlangSlotToVmSlot. After a native function call, CleanupUnconsumedArgs
 // checks this set to free any leftover (unconsumed) resources without double-free.
@@ -73,11 +81,14 @@ void CleanupLangSlotArgs(LangSlot *args, size_t count) {
       args[i].value.strVal = nullptr;
     } else if (args[i].type == LANG_SLOT_FUNCTION && args[i].value.ptrVal != nullptr) {
       if (s_freedLangResources.find(args[i].value.ptrVal) == s_freedLangResources.end()) {
-        delete static_cast<LangFuncRef *>(args[i].value.ptrVal);
+        LangFreeFunctionRef(static_cast<LangFuncRef *>(args[i].value.ptrVal));
       }
       args[i].value.ptrVal = nullptr;
     } else if (args[i].type == LANG_SLOT_BYTES && args[i].value.ptrVal != nullptr) {
-      free(args[i].value.ptrVal);
+      if (s_freedLangResources.find(args[i].value.ptrVal) == s_freedLangResources.end()) {
+        free(args[i].value.ptrVal);
+      }
+      s_freedLangResources.insert(args[i].value.ptrVal);
       args[i].value.ptrVal = nullptr;
     } else if (args[i].type == LANG_SLOT_OBJECT && args[i].value.objVal != nullptr) {
       if (s_freedLangResources.find(args[i].value.objVal) == s_freedLangResources.end()) {
@@ -181,6 +192,8 @@ LangSlot ConvertVmSlotToAlangSlot(VM *vm, const Slot &slot) {
       ref->moduleObj = c->module;
       ref->upvalues = c->upvalues;
       ref->vm = vm;
+      ref->callable = c;
+      c->retain();
       result.type = LANG_SLOT_FUNCTION;
       result.value.ptrVal = ref;
       break;
@@ -219,6 +232,7 @@ Slot ConvertAlangSlotToVmSlot(VM *vm, const LangSlot &aslot) {
       auto *buf = static_cast<LangBytesBuffer *>(aslot.value.ptrVal);
       Slot result = Slot::Bytes(GcNew<GcBytes>(buf != nullptr ? buf->data : "", buf != nullptr ? buf->len : 0));
       if (buf != nullptr) {
+        s_freedLangResources.insert(buf);
         free(buf);
       }
       return result;
@@ -236,6 +250,14 @@ Slot ConvertAlangSlotToVmSlot(VM *vm, const LangSlot &aslot) {
         return Slot::Void();
       }
       auto *c = new CallableExt();
+      if (ref->callable != nullptr) {
+        delete c;
+        c = static_cast<CallableExt *>(ref->callable);
+        c->retain();
+        s_freedLangResources.insert(ref);
+        LangFreeFunctionRef(ref);
+        return Slot::MakeCallable(c, Slot::kTagFunction);
+      }
       c->codeIndex = ref->codeIndex;
       c->module = static_cast<Object *>(ref->moduleObj);
       c->upvalues = static_cast<Upvalue **>(ref->upvalues);
@@ -244,7 +266,7 @@ Slot ConvertAlangSlotToVmSlot(VM *vm, const LangSlot &aslot) {
       // so a malformed/externally-constructed ref cannot desync the GC walk.
       c->upvalueCount = static_cast<int>(vm->GetFreeVarCount(ref->codeIndex));
       s_freedLangResources.insert(ref);
-      delete ref;
+      LangFreeFunctionRef(ref);
       return Slot::MakeCallable(c, Slot::kTagFunction);
     }
     case LANG_SLOT_VOID: {
@@ -668,6 +690,10 @@ static LangSlot ApiMakeFunction(LangModuleApi *api, LangSlot funcSlot) {
   newRef->moduleObj = srcRef->moduleObj;
   newRef->upvalues = srcRef->upvalues;
   newRef->vm = srcRef->vm;
+  newRef->callable = srcRef->callable;
+  if (newRef->callable != nullptr) {
+    static_cast<CallableExt *>(newRef->callable)->retain();
+  }
 
   LangSlot result;
   result.type = LANG_SLOT_FUNCTION;
@@ -710,14 +736,11 @@ static LangSlot ApiCallFunction(LangModuleApi *api, LangSlot func, LangSlot *arg
   // Convert result back to LangSlot
   LangSlot langResult = ConvertVmSlotToAlangSlot(vm, result);
 
-  // Auto-retain object results: the internal Slot 'result' will be destroyed
-  // when this function returns, which would GC-free the object. The returned
-  // LangSlot's objVal would then be dangling. We keep an extra GC reference
-  // via s_callResultRetainer until the caller explicitly releases it.
+  // ConvertVmSlotToAlangSlot transfers one GC reference to the returned
+  // LangSlot. Keep that reference rooted until the native caller releases it.
   if (result.Type() == SlotObject) {
     Object *obj = result.GetObject();
     s_callResultRetainer.insert(obj);
-    GcRef(reinterpret_cast<GcHeader *>(obj));
   }
 
   return langResult;
@@ -761,12 +784,10 @@ static LangSlot ApiRunFunctionToCompletion(LangModuleApi *api, LangSlot func, La
   // Convert result back to LangSlot
   LangSlot langResult = ConvertVmSlotToAlangSlot(vm, result);
 
-  // Auto-retain object results the same way ApiCallFunction does, so the
-  // returned LangSlot's objVal stays alive for the caller.
+  // ConvertVmSlotToAlangSlot already supplies the caller-owned GC reference.
   if (result.Type() == SlotObject) {
     Object *obj = result.GetObject();
     s_callResultRetainer.insert(obj);
-    GcRef(reinterpret_cast<GcHeader *>(obj));
   }
 
   return langResult;
@@ -776,7 +797,7 @@ static void ApiFreeFunction(LangModuleApi *api, LangSlot func) {
   (void)api;
   if (func.type == LANG_SLOT_FUNCTION) {
     auto *ref = static_cast<LangFuncRef *>(func.value.ptrVal);
-    delete ref;
+    LangFreeFunctionRef(ref);
   }
 }
 
@@ -813,7 +834,7 @@ void FreeLangSlotFunction(LangSlot &slot) {
   if (slot.type == LANG_SLOT_FUNCTION && slot.value.ptrVal != nullptr) {
     auto *ref = static_cast<LangFuncRef *>(slot.value.ptrVal);
     if (s_freedLangResources.find(ref) == s_freedLangResources.end()) {
-      delete ref;
+      LangFreeFunctionRef(ref);
     }
     slot.value.ptrVal = nullptr;
   }
