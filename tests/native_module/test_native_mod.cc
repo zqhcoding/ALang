@@ -139,6 +139,18 @@ static LangSlot NativeReturnArgAsObject(LangModuleApi *api, LangSlot *args, int 
   return result;
 }
 
+// return_bytes(bytes) — returns the exact LangSlot payload supplied by the VM.
+// This exercises the native argument cleanup path for byte buffers.
+static LangSlot NativeReturnBytes(LangModuleApi *api, LangSlot *args, int argc) {
+  (void)api;
+  if (argc < 1 || args[0].type != LANG_SLOT_BYTES) {
+    LangSlot result;
+    result.type = LANG_SLOT_VOID;
+    return result;
+  }
+  return args[0];
+}
+
 // make_linked_obj(obj) — creates a new object, links args[0] as .ref, returns new object.
 static LangSlot NativeMakeLinkedObject(LangModuleApi *api, LangSlot *args, int argc) {
   LangSlot obj = api->MakeObject(api);
@@ -260,6 +272,29 @@ static LangSlot NativeCallFunc(LangModuleApi *api, LangSlot *args, int argc) {
   return result;
 }
 
+static LangSlot s_savedFunction = {};
+
+// save_func(func) — retain a function reference beyond the native call.
+static LangSlot NativeSaveFunc(LangModuleApi *api, LangSlot *args, int argc) {
+  if (s_savedFunction.type == LANG_SLOT_FUNCTION) {
+    api->FreeFunction(api, s_savedFunction);
+  }
+  if (argc < 1 || args[0].type != LANG_SLOT_FUNCTION) {
+    s_savedFunction.type = LANG_SLOT_VOID;
+    return api->MakeVoid();
+  }
+  s_savedFunction = api->MakeFunction(api, args[0]);
+  return api->MakeVoid();
+}
+
+// call_saved(x) — call the function retained by save_func.
+static LangSlot NativeCallSaved(LangModuleApi *api, LangSlot *args, int argc) {
+  if (s_savedFunction.type != LANG_SLOT_FUNCTION) {
+    return api->MakeVoid();
+  }
+  return api->CallFunction(api, s_savedFunction, args, argc);
+}
+
 // make_obj_42() — creates a simple object with value=42. Used with call_func.
 static LangSlot NativeMakeObj42(LangModuleApi *api, LangSlot *args, int argc) {
   (void)args;
@@ -281,10 +316,13 @@ AL_API int LangModuleInit(LangModuleApi *api) {
   api->RegisterFunction(api, "make_set", (LangNativeFunc)NativeMakeSet, 1);
   api->RegisterFunction(api, "return_arg", (LangNativeFunc)NativeReturnArg, -1);
   api->RegisterFunction(api, "return_arg_as_object", (LangNativeFunc)NativeReturnArgAsObject, 1);
+  api->RegisterFunction(api, "return_bytes", (LangNativeFunc)NativeReturnBytes, 1);
   api->RegisterFunction(api, "make_linked_obj", (LangNativeFunc)NativeMakeLinkedObject, 1);
   api->RegisterFunction(api, "make_temp_objs", (LangNativeFunc)NativeMakeTempObjects, 1);
   api->RegisterFunction(api, "yield_make_object", (LangNativeFunc)NativeYieldMakeObject, 0);
   api->RegisterFunction(api, "call_func", (LangNativeFunc)NativeCallFunc, -1);
+  api->RegisterFunction(api, "save_func", (LangNativeFunc)NativeSaveFunc, 1);
+  api->RegisterFunction(api, "call_saved", (LangNativeFunc)NativeCallSaved, -1);
   api->RegisterFunction(api, "make_obj_42", (LangNativeFunc)NativeMakeObj42, 0);
   static const char *kwArgNames[] = {"a", "b", "c"};
   api->RegisterFunctionN(api, "kw", (LangNativeFunc)NativeKw, 3, kwArgNames);
