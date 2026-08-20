@@ -99,6 +99,13 @@ static void PrintUsage() {
 }
 
 static bool ParseOptionWin(struct arguments *arguments, const char *key, const char *arg) {
+  // Short options like -j=disable pass "=disable" (with leading '=') through
+  // GetOptionsWin's shortArg = &arg[j+1]. Long options --jit=disable have the
+  // '=' stripped by the eqPos split. Strip a leading '=' so both forms behave
+  // identically.
+  if (arg != nullptr && arg[0] == '=') {
+    ++arg;
+  }
   if (strcmp(key, "verbose") == 0 || strcmp(key, "v") == 0) {
     arguments->lex = true;
     arguments->parse = true;
@@ -256,6 +263,12 @@ static struct argp_option options[] = {
   {0}};
 
 static error_t ParseOption(int key, char *arg, struct argp_state *state) {
+  // GNU argp passes "=disable" (with leading '=') for short options like
+  // -j=disable. Long options --jit=disable have the '=' stripped by argp.
+  // Strip a leading '=' so both forms behave identically.
+  if (arg != nullptr && arg[0] == '=') {
+    ++arg;
+  }
   struct arguments *arguments = (struct arguments *)state->input;
   LOG_OUT << "key: " << std::hex << key;
   switch (key) {

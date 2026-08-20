@@ -152,7 +152,7 @@ open（蓝军发现）→ tofix（红方修复完成，等待验收）→ resolv
 | 阶段 | 状态 | 缺陷数 | 备注 |
 |---|---|---|---|
 | 1 GC/RC | **已完成（+2026-08-17 收尾强化，2026-08-19 全部验收）** | 高3(已验收)/低1（+parser 附带 高1/中1 已验收） | 见 issues #0 #1 #2 #3 #4 #5 |
-| 2 JIT | **进行中（2026-08-20 跨平台审计完成）** | 致命1(#7)/高2(#6,#8) | 已发现 Issue #6（CLI `-j=disable` 失效，三平台复现）+ Issue #7（`GUARD_CMP` side-exit 失效，macOS/Linux 复现，Windows 因 trace 未触发未复现）+ Issue #8（`IR_CALL_METHOD_RUNTIME` x86-64 无限循环，Linux/Windows 复现，macOS 正常）；测试 30 个落盘，三平台审计数据归档 |
+| 2 JIT | **进行中（#6 已修复，#7/#8 待修复）** | 致命1(#7)/高2(#6,#8) | Issue #6 已完成 Linux/Windows 验证并等待蓝军验收；Issue #7/#8 仍 open |
 | 3 Lexer/Parser | 未开始 | — | Issue 0/1 根因在阶段 3 系统审计 |
 | 4 类型系统 | 未开始 | — | — |
 | 5 作用域/函数/控制流 | 未开始 | — | — |
@@ -180,6 +180,7 @@ open（蓝军发现）→ tofix（红方修复完成，等待验收）→ resolv
   - **mem_suite FAIL_LEAK 判定**：Linux ASan Debug 下 `gc_upvalue_cycle` / `deep_return_forest` FAIL_LEAK；**非 ASan release 下 28/28 全过** → 判定为 ASan 构建内存特征，非真实泄漏（与 macOS 结论一致）。
   - **回归**：Linux ASan output/bin/al 主套件 431/434（3 失败 = http 瞬态 + inline 挂起 + mem FAIL_LEAK）；Windows 主套件 427/435（8 失败 = 4 守卫 .expected 不符 + inline 挂起 + http 瞬态 + pty 无 tty + mem FAIL_LEAK）。
   - 数据归档：本机 `reviews/stage2_report.md`（核心结论已收录，原始数据未保留）。
+- **Issue #6 开发者修复（2026-08-20）**：POSIX/Windows 短选项等号参数已统一，Linux release 与 Windows ASan 验证通过；状态为 fixed、待蓝军验收。
 
 ## 6. 关键高风险验证点（跨阶段关注）
 

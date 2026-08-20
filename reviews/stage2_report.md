@@ -1,7 +1,7 @@
 # ALang 蓝军测试 · 阶段 2 报告（JIT 编译正确性专项 + 跨平台审计）
 
 - **日期**: 2026-08-20
-- **状态**: 进行中（跨平台审计已完成，3 个 issue 待开发者修复）
+- **状态**: 进行中（Issue #6 已修复待验收，Issue #7/#8 仍 open）
 - **本机**: macOS arm64（Apple M4）release binary `output/bin/al`
 - **远端**: Linux x86-64（Deepin, i7-8565U, gcc 12.3.0）+ Windows x64（Win11, MSVC 2022 Debug）—— 仅编译/执行/复现，数据经 scp 回传本机归档
 - **基线**: tests/run.sh --single 434/434（本机）；Linux ASan 431/434；Windows 427/435（详见 §5）
@@ -116,4 +116,17 @@ JIT 专项审计在三平台完成。**3 个缺陷（Issue #6/#7/#8）均真实�
 
 核心对照数据见上文 §4/§6；原始审计数据（三平台完整回归日志）未在仓库保留。
 
-**阶段 2 请开发者修复 Issue #6/#7/#8 后进入蓝军验收。**
+## 10. 开发者修复提交（2026-08-20）
+
+### 修复内容
+
+- **Issue #6**：POSIX `ParseOption` 与 Windows `ParseOptionWin` 统一剥离短选项参数前导 `=`，使
+  `-j=disable`、`-r=disable`、`-b=disable` 与长选项行为一致。
+
+### 开发者验证
+
+- Linux release 与 Windows ASan 均验证 `-j=disable` 与 `--jit=disable` 行为一致。
+
+### 验收状态
+
+Issue #6 当前标记 **fixed，待蓝军验收**，尚未标记 resolved；Issue #7/#8 仍 open。

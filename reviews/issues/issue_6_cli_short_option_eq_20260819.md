@@ -4,7 +4,7 @@
 - **问题分类**: CLI 选项解析 bug（argp 短选项等号形式）
 - **风险等级**: 高（蓝军用 `-j=disable` 做"解释器对照"时 JIT 仍开着，导致对照基线失效、误判 bug 归属；用户禁用 JIT 的预期被静默忽略）
 - **日期**: 2026-08-19
-- **状态**: **open**（修复方案已附）
+- **状态**: **fixed，待蓝军验收**（2026-08-20 开发者完成 Linux/Windows 验证）
 - **来源**: Stage 2 JIT 专项测试预工作中发现——`-j=disable` 与 `--jit=disable` 行为不一致
 
 ## SPEC 中预期行为引用
@@ -95,3 +95,10 @@ while i < 3000 { if i == 1001 { v = 0.5 }; acc = acc + v; i = i + 1 }
 
 - 蓝军已按纪律不改 ALang 实现；附补丁供开发者合入。
 - 此 bug 直接导致 Issue #7 的调查路径复杂化（误判为解释器 bug）。修复后应回归验证两种禁用形式等价。
+
+## 开发者修复记录（2026-08-20）
+
+- `lang/cli/options.cc` 的 POSIX `ParseOption` 与 Windows `ParseOptionWin` 均统一剥离参数前导 `=`。
+- `-j=disable`、`-r=disable`、`-b=disable` 因而与对应长选项等价。
+- Linux release 与 Windows ASan 均验证 `-j=disable tests/jit/test_guard_cmp_flip_int.al` exit 0。
+- 状态仅更新为 fixed；待蓝军独立回归后再改为 resolved。
