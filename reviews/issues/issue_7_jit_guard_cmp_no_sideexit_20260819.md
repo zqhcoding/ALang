@@ -4,7 +4,7 @@
 - **问题分类**: JIT 正确性 bug（trace guard / side-exit 失效）
 - **风险等级**: **致命**——任何「循环内含 `if` 分支且条件在 trace 录制后翻转」的程序，body 会被静默永久跳过，结果错误且无报错。这覆盖了相当大一类真实程序（带状态翻转/相位切换的热循环）。
 - **日期**: 2026-08-19
-- **状态**: **open**（修复方案待定；蓝军已定位到 GUARD_CMP IR 节点）
+- **状态**: **fixed，待蓝军验收**（2026-08-20 开发者完成跨平台验证）
 - **来源**: Stage 2 JIT 专项测试 P0 测试 `test_guard_type_fail` 编写时发现——循环内 `if i == M { v = <new> }` 在 M >= kHotThreshold(1000) 后赋值丢失
 
 ## SPEC 中预期行为引用
@@ -111,3 +111,20 @@ M=1000 的无限循环是同一 bug 在「录制期翻转」路径下的另一�
 - 蓝军已按纪律不改 ALang 实现；定位到 IR 节点级别，具体修复行待开发者。
 - 此 bug 严重程度高于 Issue #6；建议优先修复。
 - 修复 Issue #6（`-j=disable`）是验证/回归本 bug 的前提——否则禁用 JIT 的对照基线本身失效。
+
+## 开发者修复记录（2026-08-20）
+
+根因在 trace recorder：`Compare*JumpFalse` 只记录比较 opcode 与 jump target，没有记录录制时实际走的是
+fall-through 还是 jump 路径。条件在后续迭代翻转时，guard 因此无法选择正确的反向条件与 side-exit 语义。
+
+修复内容：
+
+- 录制比较前读取 VM 中的实际 lhs/rhs，计算录制期比较结果；
+- 录制期为 true 时保留原比较，翻转时退出到 jump target；
+- 录制期为 false 时反转 int/float 比较 opcode，翻转时退出并由解释器重新进入未录制路径；
+- 覆盖普通栈比较、local/const 融合比较及 local/local 融合比较；
+- 删除 4 个 Issue #7 守卫的预期失败 `.expected` 文件，使其转为正常成功测试。
+
+验证结果：Linux release 与 Windows ASan 下 JIT 测试全部通过；
+`test_guard_cmp_flip_int`、`test_guard_int_to_str`、`test_guard_type_fail`、`test_jit_nested_guard` 均 exit 0。
+状态仅更新为 fixed；待蓝军独立回归后再改为 resolved。

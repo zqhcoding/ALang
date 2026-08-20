@@ -1,4 +1,0 @@
-# Expected-fail guard for Issue #7 (JIT GUARD_CMP no side-exit).
-# Passes under --jit=disable; fails under default JIT while the bug is open.
-// EXIT_CODE=1
-assertion failed

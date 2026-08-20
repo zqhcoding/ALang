@@ -1,7 +1,7 @@
 # ALang 蓝军测试 · 阶段 2 报告（JIT 编译正确性专项 + 跨平台审计）
 
 - **日期**: 2026-08-20
-- **状态**: 进行中（Issue #6 已修复待验收，Issue #7/#8 仍 open）
+- **状态**: 进行中（Issue #6/#7 已修复待验收，Issue #8 仍 open）
 - **本机**: macOS arm64（Apple M4）release binary `output/bin/al`
 - **远端**: Linux x86-64（Deepin, i7-8565U, gcc 12.3.0）+ Windows x64（Win11, MSVC 2022 Debug）—— 仅编译/执行/复现，数据经 scp 回传本机归档
 - **基线**: tests/run.sh --single 434/434（本机）；Linux ASan 431/434；Windows 427/435（详见 §5）
@@ -122,11 +122,15 @@ JIT 专项审计在三平台完成。**3 个缺陷（Issue #6/#7/#8）均真实�
 
 - **Issue #6**：POSIX `ParseOption` 与 Windows `ParseOptionWin` 统一剥离短选项参数前导 `=`，使
   `-j=disable`、`-r=disable`、`-b=disable` 与长选项行为一致。
+- **Issue #7**：trace recorder 根据录制时实际比较结果确定 guard 方向；录制 false 路径时反转 int/float
+  比较 opcode，使条件翻转后正确 side-exit。4 个预期失败 `.expected` 文件已删除，守卫转为正常测试。
 
 ### 开发者验证
 
 - Linux release 与 Windows ASan 均验证 `-j=disable` 与 `--jit=disable` 行为一致。
+- `test_guard_cmp_flip_int`、`test_guard_int_to_str`、`test_guard_type_fail`、`test_jit_nested_guard` 在
+  Linux release 与 Windows ASan 下均 exit 0。
 
 ### 验收状态
 
-Issue #6 当前标记 **fixed，待蓝军验收**，尚未标记 resolved；Issue #7/#8 仍 open。
+Issue #6/#7 当前标记 **fixed，待蓝军验收**，尚未标记 resolved；Issue #8 仍 open。

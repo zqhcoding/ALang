@@ -11,7 +11,7 @@
 | 4 | 错误信息质量 | 低 | **resolved**（2026-08-19 验收通过） | `.len()` 方法调用报误导性 "unknown array method 'len'" | 2026-08-17 | tests/error/test_array_method_len_call.al |
 | 5 | 字符串方法bug（v0.2回归） | 高 | **resolved**（2026-08-19 验收通过） | `str.rFind` 传参错误导致永远返回 -1，连锁破坏 logging 层级 + SPEC find/naming/builtin 5 个测试 | 2026-08-17 | tests/SPEC/9_string/6_methods/4_find/test_str_find.al 等 |
 | 6 | CLI 选项解析bug | 高 | **fixed，待蓝军验收** | 短选项 `-j=disable` 未剥离前导 `=` → JIT 实际未禁用，`-r=disable`/`-b=disable` 同模式受影响 | 2026-08-19 | 见 issue_6_cli_short_option_eq_20260819.md（复现脚本内嵌） |
-| 7 | JIT 正确性bug（guard side-exit） | **致命** | **open** | `GUARD_CMP` 未在分支条件翻转时 side-exit → 循环内 `if` body 被永久跳过；翻转点=录制迭代时无限循环 | 2026-08-19 | tests/jit/test_guard_type_fail.al、tests/jit/test_guard_cmp_evict.al（预期失败，守卫） |
+| 7 | JIT 正确性bug（guard side-exit） | **致命** | **fixed，待蓝军验收** | `GUARD_CMP` 未在分支条件翻转时 side-exit → 循环内 `if` body 被永久跳过；翻转点=录制迭代时无限循环 | 2026-08-19 | tests/jit/test_guard_type_fail.al、tests/jit/test_guard_cmp_evict.al |
 | 8 | JIT 正确性bug（方法调用回退路径） | 高 | **open** | `IR_CALL_METHOD_RUNTIME` 回退路径在 x86-64（Linux/Windows）无限循环，macOS arm64 正常 | 2026-08-20 | tests/jit/test_inline_threshold_exceed.al（x86-64 挂起 timeout 124，守卫） |
 
 ## 已验收（resolved）

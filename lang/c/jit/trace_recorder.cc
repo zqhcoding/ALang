@@ -63,6 +63,82 @@ static JitSlotType SlotTypeToJitSlotType(lang::vm::SlotType slotType) {
   }
 }
 
+static IrOpcode InvertIrCmpInt(IrOpcode cmpOp) {
+  switch (cmpOp) {
+    case IR_CMP_LT_INT:
+      return IR_CMP_GE_INT;
+    case IR_CMP_LE_INT:
+      return IR_CMP_GT_INT;
+    case IR_CMP_EQ_INT:
+      return IR_CMP_NE_INT;
+    case IR_CMP_NE_INT:
+      return IR_CMP_EQ_INT;
+    case IR_CMP_GT_INT:
+      return IR_CMP_LE_INT;
+    case IR_CMP_GE_INT:
+      return IR_CMP_LT_INT;
+    default:
+      return cmpOp;
+  }
+}
+
+static IrOpcode InvertIrCmpFloat(IrOpcode cmpOp) {
+  switch (cmpOp) {
+    case IR_CMP_LT_FLOAT:
+      return IR_CMP_GE_FLOAT;
+    case IR_CMP_LE_FLOAT:
+      return IR_CMP_GT_FLOAT;
+    case IR_CMP_EQ_FLOAT:
+      return IR_CMP_NE_FLOAT;
+    case IR_CMP_NE_FLOAT:
+      return IR_CMP_EQ_FLOAT;
+    case IR_CMP_GT_FLOAT:
+      return IR_CMP_LE_FLOAT;
+    case IR_CMP_GE_FLOAT:
+      return IR_CMP_LT_FLOAT;
+    default:
+      return cmpOp;
+  }
+}
+
+static bool EvalIntCompare(int64_t lhs, int64_t rhs, ssize_t compareOp) {
+  switch (compareOp) {
+    case OpId_Equal:
+      return lhs == rhs;
+    case OpId_NotEqual:
+      return lhs != rhs;
+    case OpId_GreaterThan:
+      return lhs > rhs;
+    case OpId_LessThan:
+      return lhs < rhs;
+    case OpId_GreaterEqual:
+      return lhs >= rhs;
+    case OpId_LessEqual:
+      return lhs <= rhs;
+    default:
+      return false;
+  }
+}
+
+static bool EvalFloatCompare(double lhs, double rhs, ssize_t compareOp) {
+  switch (compareOp) {
+    case OpId_Equal:
+      return lhs == rhs;
+    case OpId_NotEqual:
+      return lhs != rhs;
+    case OpId_GreaterThan:
+      return lhs > rhs;
+    case OpId_LessThan:
+      return lhs < rhs;
+    case OpId_GreaterEqual:
+      return lhs >= rhs;
+    case OpId_LessEqual:
+      return lhs <= rhs;
+    default:
+      return false;
+  }
+}
+
 void TraceRecorder::Start(size_t codeIndex, size_t pc) {
   recording_ = true;
   startCodeIndex_ = codeIndex;
@@ -1223,6 +1299,11 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
         Abort();
         return false;
       }
+      // Peek at the VM stack to evaluate the comparison at recording time.
+      // The VM has not yet executed this instruction, so both operands are
+      // still on the stack: rhs on top, lhs second from top.
+      const auto &rhsSlot = vm_.CurrentStack().Back();
+      const auto &lhsSlot = *(vm_.CurrentStack().rbegin() + 1);
       IrRef rhsRef = PopStack();
       IrRef lhsRef = PopStack();
 
@@ -1233,7 +1314,20 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
           return false;
         }
         size_t jumpTarget = static_cast<size_t>(offset & 0xFFFFFFFFLL);
-        EmitGuardCmpInt(lhsRef, rhsRef, cmpOp, jumpTarget);
+        bool recordedTrue =
+          lhsSlot.IsInt() && rhsSlot.IsInt() && EvalIntCompare(lhsSlot.GetInt(), rhsSlot.GetInt(), compareOp);
+        // CompareJumpFalse jumps when the comparison is FALSE. If the
+        // recording took the jump (recordedTrue == false), the trace
+        // follows the jump path (body skipped). The guard must fire when
+        // the condition flips to TRUE (body should execute): emit the
+        // inverted cmpOp with exitPc = currentPc_ (fall-through = body
+        // start). If the recording fell through (recordedTrue == true),
+        // emit the original cmpOp with exitPc = jumpTarget.
+        if (recordedTrue) {
+          EmitGuardCmpInt(lhsRef, rhsRef, cmpOp, jumpTarget);
+        } else {
+          EmitGuardCmpInt(lhsRef, rhsRef, InvertIrCmpInt(cmpOp), startPc_);
+        }
       } else if (lhsRef.type == IR_FLOAT && rhsRef.type == IR_FLOAT) {
         IrOpcode cmpOp = CompareOpToIrCmpFloat(compareOp);
         if (cmpOp == IR_NOP) {
@@ -1241,7 +1335,13 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
           return false;
         }
         size_t jumpTarget = static_cast<size_t>(offset & 0xFFFFFFFFLL);
-        EmitGuardCmpFloat(lhsRef, rhsRef, cmpOp, jumpTarget);
+        bool recordedTrue = lhsSlot.IsDouble() && rhsSlot.IsDouble() &&
+                            EvalFloatCompare(lhsSlot.GetFloat(), rhsSlot.GetFloat(), compareOp);
+        if (recordedTrue) {
+          EmitGuardCmpFloat(lhsRef, rhsRef, cmpOp, jumpTarget);
+        } else {
+          EmitGuardCmpFloat(lhsRef, rhsRef, InvertIrCmpFloat(cmpOp), startPc_);
+        }
       } else {
         Abort();
         return false;
@@ -1290,7 +1390,13 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
           return false;
         }
         size_t jumpTarget = static_cast<size_t>(packed & 0xFFFFFFULL);
-        EmitGuardCmpInt(localRef, constRef, cmpOp, jumpTarget);
+        const auto &consVal = code.constants[constIndex];
+        bool recordedTrue = localSlot.IsInt() && EvalIntCompare(localSlot.GetInt(), consVal.value.int_, compareOp);
+        if (recordedTrue) {
+          EmitGuardCmpInt(localRef, constRef, cmpOp, jumpTarget);
+        } else {
+          EmitGuardCmpInt(localRef, constRef, InvertIrCmpInt(cmpOp), startPc_);
+        }
       } else if (localRef.type == IR_FLOAT && constRef.type == IR_FLOAT) {
         IrOpcode cmpOp = CompareOpToIrCmpFloat(compareOp);
         if (cmpOp == IR_NOP) {
@@ -1298,7 +1404,14 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
           return false;
         }
         size_t jumpTarget = static_cast<size_t>(packed & 0xFFFFFFULL);
-        EmitGuardCmpFloat(localRef, constRef, cmpOp, jumpTarget);
+        const auto &consVal = code.constants[constIndex];
+        bool recordedTrue =
+          localSlot.IsDouble() && EvalFloatCompare(localSlot.GetFloat(), consVal.value.float_, compareOp);
+        if (recordedTrue) {
+          EmitGuardCmpFloat(localRef, constRef, cmpOp, jumpTarget);
+        } else {
+          EmitGuardCmpFloat(localRef, constRef, InvertIrCmpFloat(cmpOp), startPc_);
+        }
       } else {
         Abort();
         return false;
@@ -1350,7 +1463,12 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
           return false;
         }
         size_t jumpTarget = static_cast<size_t>(packed & 0xFFFFFFULL);
-        EmitGuardCmpInt(aRef, bRef, cmpOp, jumpTarget);
+        bool recordedTrue = aSlot.IsInt() && bSlot.IsInt() && EvalIntCompare(aSlot.GetInt(), bSlot.GetInt(), compareOp);
+        if (recordedTrue) {
+          EmitGuardCmpInt(aRef, bRef, cmpOp, jumpTarget);
+        } else {
+          EmitGuardCmpInt(aRef, bRef, InvertIrCmpInt(cmpOp), startPc_);
+        }
       } else if (aRef.type == IR_FLOAT && bRef.type == IR_FLOAT) {
         IrOpcode cmpOp = CompareOpToIrCmpFloat(compareOp);
         if (cmpOp == IR_NOP) {
@@ -1358,7 +1476,13 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
           return false;
         }
         size_t jumpTarget = static_cast<size_t>(packed & 0xFFFFFFULL);
-        EmitGuardCmpFloat(aRef, bRef, cmpOp, jumpTarget);
+        bool recordedTrue =
+          aSlot.IsDouble() && bSlot.IsDouble() && EvalFloatCompare(aSlot.GetFloat(), bSlot.GetFloat(), compareOp);
+        if (recordedTrue) {
+          EmitGuardCmpFloat(aRef, bRef, cmpOp, jumpTarget);
+        } else {
+          EmitGuardCmpFloat(aRef, bRef, InvertIrCmpFloat(cmpOp), startPc_);
+        }
       } else {
         Abort();
         return false;
