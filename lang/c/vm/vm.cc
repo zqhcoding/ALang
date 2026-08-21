@@ -3800,13 +3800,18 @@ Slot VM::EvalOrExec(const char *codeStr, Object *globalDict, Object *localDict, 
       thrownValue_ = ex.value();
       if (thrownValue_.Type() == SlotVoid && ex.isRuntimeError()) {
         auto *info = GcNew<ExceptionInfo>();
-        Slot infoRoot = Slot::Exception(info);
+        // Root info before any allocation that may trigger Collect: SweepPhase
+        // frees non-string/bytes objects regardless of refcount, so the GcRef
+        // performed by Slot::Exception alone cannot protect info. The Intern()
+        // calls below may allocate GcStrings and fire Collect while info is
+        // still unreferenced from thrownValue_ (which holds the prior SlotVoid).
+        GcCollector::TempRootGuard infoGuard(reinterpret_cast<GcHeader *>(info));
         info->filename = stringPool_.Intern(filename())->data.c_str();
         info->message = stringPool_.Intern(ex.what())->data.c_str();
         info->lineno = ex.lineno();
         info->colStart = ex.colStart();
         info->colLen = ex.colLen();
-        thrownValue_ = std::move(infoRoot);
+        thrownValue_ = Slot::Exception(info);
       }
       if (handler.catchPc != 0 && frameDepth_ > 0) {
         if (!handler.isFinally && handler.catchVarIndex != -1) {
@@ -12611,13 +12616,19 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
             thrownValue_ = ex.value();
             if (thrownValue_.Type() == SlotVoid && ex.isRuntimeError()) {
               auto *info = GcNew<ExceptionInfo>();
-              Slot infoRoot = Slot::Exception(info);
+              // Root info before any allocation that may trigger Collect:
+              // SweepPhase frees non-string/bytes objects regardless of
+              // refcount, so the GcRef performed by Slot::Exception alone
+              // cannot protect info. The Intern() calls below may allocate
+              // GcStrings and fire Collect while info is still unreferenced
+              // from thrownValue_ (which holds the prior SlotVoid).
+              GcCollector::TempRootGuard infoGuard(reinterpret_cast<GcHeader *>(info));
               info->filename = stringPool_.Intern(filename())->data.c_str();
               info->message = stringPool_.Intern(ex.what())->data.c_str();
               info->lineno = ex.lineno();
               info->colStart = ex.colStart();
               info->colLen = ex.colLen();
-              thrownValue_ = std::move(infoRoot);
+              thrownValue_ = Slot::Exception(info);
             }
             if (handler.catchPc != 0 && frameDepth_ > 0) {
               if (!handler.isFinally && handler.catchVarIndex != -1) {

@@ -95,5 +95,74 @@ while i < 100 {
 }
 <: "OK: nested container + exception survived 100 iterations\n"
 
+# ---- Test 6: RuntimeError -> ExceptionInfo survives GC ----
+# When the VM raises a RuntimeError (div by zero, type mismatch, etc.),
+# the catch handler in vm.cc builds an ExceptionInfo object, then calls
+# stringPool_.Intern(ex.what()) which may allocate a GcString and trigger
+# Collect. The ExceptionInfo must be rooted (via TempRootGuard) BEFORE the
+# Intern call, otherwise SweepPhase frees it (refcount does not protect
+# non-string/bytes objects) and the subsequent info->message assignment is
+# a use-after-free.
+#
+# Under ALANG_GC_THRESHOLD=1, the very first "error: division by zero"
+# intern allocation fires Collect. If the bug were present, accessing
+# e.message below would crash or return garbage from freed memory.
+i = 0
+ok = true
+while i < 100 {
+  try {
+    a = 1 / 0
+    ok = false  # unreachable on success
+  } catch e {
+    # e is the VM-built ExceptionInfo. Verify it survived by inspecting
+    # its attributes (which read directly from the GC object's memory).
+    if type(e).name != "exception" {
+      ok = false
+    }
+    if ok {
+      if !(e.message.contains("division by zero")) {
+        ok = false
+      }
+    }
+    Churn(3)  # extra GC churn after catch to expose any UAF
+  }
+  i = i + 1
+}
+if !ok {
+  <: "FAIL: RuntimeError ExceptionInfo corrupted by GC\n"
+  exit(1)
+}
+<: "OK: RuntimeError ExceptionInfo survived GC x100\n"
+
+# ---- Test 7: RuntimeError inside eval() exercises EvalOrExec catch path ----
+# The script runs via RunCoroSlice (Test 6 covers that path). The eval()
+# intrinsic enters EvalOrExec, whose catch handler (vm.cc routeEvalException)
+# has the same ExceptionInfo build pattern. Trigger a div-by-zero inside
+# eval() to exercise that path under ALANG_GC_THRESHOLD=1.
+i = 0
+ok = true
+while i < 50 {
+  try {
+    eval("1 / 0")
+    ok = false
+  } catch e {
+    if type(e).name != "exception" {
+      ok = false
+    }
+    if ok {
+      if !(e.message.contains("division by zero")) {
+        ok = false
+      }
+    }
+    Churn(3)
+  }
+  i = i + 1
+}
+if !ok {
+  <: "FAIL: eval() RuntimeError ExceptionInfo corrupted by GC\n"
+  exit(1)
+}
+<: "OK: eval() RuntimeError ExceptionInfo survived GC x50\n"
+
 <: "PASS: tempRoot exception safety tests\n"
 exit(0)
