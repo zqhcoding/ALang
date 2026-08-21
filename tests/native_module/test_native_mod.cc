@@ -304,6 +304,61 @@ static LangSlot NativeMakeObj42(LangModuleApi *api, LangSlot *args, int argc) {
   return obj;
 }
 
+// ---------- GC/RC ownership regression helpers ----------
+
+// make_finalizing_pair() — creates two objects A, B with A.ref = B.
+// Registers __finalize on A (native func) that clears A's "ref" slot.
+// This tests that GC sweep pins refcounts before calling finalizers:
+// without pinning, clearing A.ref would GcUnref(B) while B is still
+// in toFree, triggering recursive FreeObject (use-after-free).
+static LangSlot NativeMakeFinalizingPair(LangModuleApi *api, LangSlot *args, int argc) {
+  (void)args;
+  (void)argc;
+  LangSlot aSlot = api->MakeObject(api);
+  LangSlot bSlot = api->MakeObject(api);
+  api->SetAttr(api, aSlot.value.objVal, "value", api->MakeInt(1));
+  api->SetAttr(api, bSlot.value.objVal, "value", api->MakeInt(2));
+  api->SetAttr(api, aSlot.value.objVal, "ref", bSlot);
+  // __finalize is a native function that clears A's "ref" slot.
+  // When called during GC sweep, this drops B's refcount; with the pin
+  // fix, B stays alive (refcount pinned). Without it, B is freed
+  // recursively and the subsequent ClearChildSlots/FreeObject crashes.
+  static LangNativeFunc finalizeFunc = [](LangModuleApi *api, LangSlot *args, int argc) -> LangSlot {
+    (void)args;
+    (void)argc;
+    void *obj = api->namespaceObj;
+    if (obj != nullptr) {
+      LangSlot v;
+      v.type = LANG_SLOT_VOID;
+      api->SetAttr(api, obj, "ref", v);
+    }
+    return api->MakeVoid();
+  };
+  api->RegisterObjectMethod(api, aSlot.value.objVal, "__finalize",
+                            (LangNativeFunc)finalizeFunc, 0);
+  LangSlot result = api->MakeList(api);
+  api->ListAppend(api, &result, aSlot);
+  api->ListAppend(api, &result, bSlot);
+  return result;
+}
+
+// set_debug_cb(func) — sets func as the VM debug callback.
+// The debug callback holds a CallableExt with upvalues; on VM destroy,
+// debugCallback_ must be cleared before upvaluePool_.Clear() to avoid UAF.
+static LangSlot NativeSetDebugCb(LangModuleApi *api, LangSlot *args, int argc) {
+  if (argc >= 1) {
+    api->SetDebugCallback(api, args[0]);
+  }
+  return api->MakeVoid();
+}
+
+// get_debug_cb() — returns current debug callback.
+static LangSlot NativeGetDebugCb(LangModuleApi *api, LangSlot *args, int argc) {
+  (void)args;
+  (void)argc;
+  return api->GetDebugCallback(api);
+}
+
 AL_API int LangModuleInit(LangModuleApi *api) {
   api->RegisterFunction(api, "add", (LangNativeFunc)NativeAdd, 2);
   api->RegisterFunction(api, "greet", (LangNativeFunc)NativeGreet, 1);
@@ -328,5 +383,9 @@ AL_API int LangModuleInit(LangModuleApi *api) {
   api->RegisterFunctionN(api, "kw", (LangNativeFunc)NativeKw, 3, kwArgNames);
   static const char *kwYieldArgNames[] = {"x"};
   api->RegisterFunctionN(api, "kw_yield", (LangNativeFunc)NativeKwYield, 1, kwYieldArgNames);
+  // GC/RC ownership regression helpers
+  api->RegisterFunction(api, "make_finalizing_pair", (LangNativeFunc)NativeMakeFinalizingPair, 0);
+  api->RegisterFunction(api, "set_debug_cb", (LangNativeFunc)NativeSetDebugCb, 1);
+  api->RegisterFunction(api, "get_debug_cb", (LangNativeFunc)NativeGetDebugCb, 0);
   return 0;
 }
