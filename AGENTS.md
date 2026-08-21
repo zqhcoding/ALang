@@ -1,4 +1,842 @@
-CLAUDE.md
+# AGENTS.md
+
+This file provides guidance to AI Coding Agent (opencode/codex/claude code/...) when working with code in this repository.
+
+## Build Commands
+
+### Linux & macOS
+```bash
+bash build.sh                 # Full build (release mode)
+bash build.sh -D              # Debug build
+bash build.sh -i              # Incremental build (reuse existing build dir)
+bash build.sh -A              # Debug build with AddressSanitizer
+bash build.sh -d lexer,parser # Enable debug logging for specific modules
+bash build.sh -r              # Enable RUN_TENSOR feature
+```
+
+### Windows
+```powershell
+.\build.ps1                   # Full build (release mode)
+.\build.ps1 -D                # Debug build
+.\build.ps1 -i                # Incremental build (reuses cached CMake config)
+.\build.ps1 -A                # Debug build with AddressSanitizer
+.\build.ps1 -log lexer,parser # Enable debug logging for specific modules
+.\build.ps1 -r                # Enable RUN_TENSOR feature
+```
+
+### Run tests
+
+Linux & macOS:
+```bash
+bash tests/run.sh             # Two rounds (cache create + cache load)
+bash tests/run.sh --single    # Single round
+bash tests/run.sh --spec      # Include SPEC validation tests
+```
+
+Windows:
+```powershell
+.\tests\run.ps1               # Two rounds
+.\tests\run.ps1 -single       # Single round
+.\tests\run.ps1 -spec         # Include SPEC validation tests (requires bash/WSL)
+```
+
+### Run benchmarks
+
+Linux & macOS:
+```bash
+bash benchmark/run.sh                     # All languages
+bash benchmark/run.sh --al-only --c-only  # A-Lang + C only
+bash benchmark/run.sh --al-only           # A-Lang only
+```
+
+Windows (A-Lang only, no C reference):
+```powershell
+.\benchmark\run.ps1
+```
+
+### Run the compiled executable
+```bash
+./output/bin/al lang/sample/fibonacci_20.al   # Linux/macOS
+./output/bin/alang lang/sample/llm_sample.al  # Linux (via symlink)
+```
+
+Windows:
+```powershell
+.\output\bin\al.exe lang/sample/fibonacci_20.al
+.\output\bin\alang.exe lang/sample/llm_sample.al
+```
+
+Always run A-Lang from `output/bin`, never from `build/`. Module loading depends on the executable-relative
+layout `bin/al` -> `../lib/<module>`, which the build directory does not provide reliably.
+
+### Run Python tests
+```bash
+PYTHONPATH=build/py:py/python python py/python/check_api.py   # Linux/macOS
+```
+
+```powershell
+$env:PYTHONPATH="build\py;py\python"; python py/python/check_api.py  # Windows
+```
+
+## Code Style
+
+- Use clang-format with the project's `.clang-format` configuration (Google-based, 2-space indent, 120 column limit)
+- Format C++ code before committing: `~/.vscode/extensions/ms-vscode.cpptools-*/LLVM/bin/clang-format -i <file>`
+- Do not sort includes (`SortIncludes: false` in .clang-format)
+- **ALL comments must be in English only** - Never use Chinese or other non-English text in code comments
+- Before committing, verify no non-ASCII characters in comments: `git diff --cached | grep "^+" | grep -P '[^\x00-\x7F]'`
+- **All control flow statements (`if`/`else`/`while`/`for`/`elif`) must use braces `{}` even for single-line bodies. Never write `if (cond) stmt;` or `if (cond)\n    stmt;` without braces.**
+  // INCORRECT:
+  if (condition) statement;
+
+  // CORRECT:
+  if (condition) {
+    statement;
+  }
+- **Prefer prefix increment `++i` over postfix `i++`** unless the post-increment behavior is semantically required (e.g., `*it++`, `array[i++]`).
+  // INCORRECT:
+  for (int i = 0; i < n; i++) { ... }
+  count++;
+
+  // CORRECT:
+  for (int i = 0; i < n; ++i) { ... }
+  ++count;
+- **Never suppress unused-result warnings with `(void)` cast** — always properly handle the return value (check for errors, close resources, report appropriately).
+## Naming Conventions
+
+### C++ Code (lang/c/, modules/, lang/ir/, lang/rt/, py/)
+
+- **PascalCase** for: type names, struct names, function definitions, enum values (e.g., `LangSlot`, `LangModuleApi`, `NetHvAddTimer`, `SlotBool`)
+- **camelCase** for: local variables, function parameters, struct member variables (e.g., `delayMs`, `peerHost`, `ctxPtr`, `argCount`)
+- **camelCase_** (trailing underscore) for: class member variables (e.g., `readyQueue_`, `blockingPumpFunc_`)
+- **camelCase** for: getter/setter methods (no trailing underscore on methods)
+- **Macro constants**: UPPER_SNAKE_CASE (e.g., `LANG_SLOT_BOOL`, `LANG_MODULE_API_VERSION`)
+- **C standard library types/functions**: preserve original naming (e.g., `sockaddr_in`, `getaddrinfo`, `hevent_userdata`)
+- Avoid `alang_` prefix; use `Lang` prefix for public API types (e.g., `LangSlot`, not `alang_slot_t`)
+- NO snake_case for identifiers (except macros and C stdlib names)
+
+### A-Lang Source Code (*.al files — the language itself)
+
+- **PascalCase** for: function definitions and calls (e.g., `ParseAction`, `AgentTurn`, `WebSearch`, `TestLenProperty`)
+- **camelCase** for: local variables, parameters, class attributes (e.g., `actionPos`, `emptyCount`, `baseVal`)
+- **PascalCase** for: class method definitions (e.g., `SetName`, `IsAlive`, `TakeDamage`)
+- **camelCase** for: built-in type methods (e.g., `.append()`, `.toString()`, `.startsWith()` — these are lowercase-starting because they're methods on built-in types, not user-defined functions)
+- **snake_case NOT allowed** for user-defined identifiers — use PascalCase/camelCase instead
+- **File and directory names**: snake_case is allowed (e.g., `test_array_methods.al`, `repl_utils/`, `lama)
+- String literals are NOT affected by naming conventions — preserve their original content
+
+### Built-in Method / Intrinsic Names (user-facing API)
+
+- **camelCase** for built-in type methods (e.g., `.toString()`, `.startsWith()`, `.rfind()`, `.toList()`)
+- **camelCase** for module function names (e.g., `socket.tcpConnect`, `http.get`, `fs.readFile`, `time.timeNs`, `os.getEnv`)
+- **Exception:** `str.rfind()` is all-lowercase (unlike other built-in methods) — this is the only method that deviates from camelCase; `str.rFind()` is rejected with a guiding error pointing to `rfind`
+- **PascalCase** for intrinsic/global functions (e.g., `readLine`, `type`, `range`)
+- snake_case names must be **rejected with explicit errors** directing users to the correct form (e.g., `'to_string' is incorrect, use 'toString'`). When adding new built-in methods or intrinsics, also add error checks for common snake_case misspellings.
+
+## Git Commit Rules
+
+**CRITICAL: Only commit files that you actually modified.**
+
+- Never commit unrelated files unless specifically asked
+- Always check `git status` before committing to verify ONLY your modified files are staged — never blindly stage all changes from other developers or untracked files
+- Use `git add <specific-files>` instead of `git add -A` / `git add .` for precise control
+- Review staged changes with `git diff --cached` before committing
+- **Each subtask completion requires its own git commit** — do NOT batch multiple subtasks into one commit. Finish one, commit it, then move to the next.
+- Commit after verifying the fix works, before moving to the next subtask
+- **NEVER use git push** — Do not push to remote repository unless explicitly asked by the user
+
+## Crash Handling Rules
+
+When encountering crashes, segfaults, heap corruptions, or other serious runtime bugs:
+
+1. **Record as a TODO subtask immediately** — before proceeding with the primary task, create a todo item describing the crash.
+
+2. **Complete the current primary task first** — continue working on whatever feature/fix was originally requested.
+
+3. **After the primary task is complete, investigate and fix each recorded crash** — do not leave crashes unaddressed.
+
+4. **Investigation workflow for memory bugs:**
+   - If the crash reproduces with AddressSanitizer (`-fsanitize=address -g -O1`), use the ASAN stack trace to find the exact write that overflows.
+   - If the crash is optimizer-dependent (only at `-O3`), try `-O2` with ASAN, then `valgrind`.
+   - If the crash path is path-dependent, the bug is likely a use-after-free or buffer overflow exposed by heap layout — test with different file paths and input sizes.
+   - Always verify a fix by running both the crashing command and the full test suite.
+
+## Third-Party Library Rules
+
+**NEVER modify third-party vendored library source.** Directories like `modules/http/libhv-src/`, `modules/*/lib*-src/`, and any other vendored third-party code (libhv, PCRE2, OpenSSL, etc.) are strictly read-only. Do NOT edit their `.h`/`.cpp`/`.c` files to add exports, fix bugs, or change behavior — these are upstream sources that must stay stock so the project builds identically across platforms (Linux, macOS, Windows). If a feature needs behavior that the stock third-party API does not expose, solve it in the project's own code (`modules/*/*.cc`, `lang/c/*`) using only the public API the library already provides.
+
+## Development Workflow Rules
+
+**Pre-work (before first subtask each session):**
+1. Run `bash tests/run.sh` to record baseline test pass rate — ensures new changes don't break existing functionality
+2. Run `bash benchmark/run.sh` (twice, take best A-Lang(ms) value) to record baseline performance — ensures no performance regression from new features
+
+**Subtask completion workflow:**
+1. Complete subtask implementation/analysis (add corresponding test cases for new features)
+2. Verify all works AND run full tests to confirm pass rate and benchmark is consistent (no regressions against baseline)
+3. Review your changes: is the code reasonable? any redundant or dead code to clean up?
+4. Commit code changes AND benchmark data update together in the same commit — never commit benchmark data as a separate commit
+5. Move to next subtask
+
+**.alc cache rule:** When modifying compiler or VM code paths (compiler.cc, vm.cc, instruction.list, etc.), stale `.alc` cache files may mask changes. To clear caches:
+  - Safe: delete only entry-directory caches — `rm -rf <entry_dir>/.alc` (e.g., `rm -rf agent/lama/.alc`)
+  - Safe: delete per-test caches — `rm -rf tests/<category>/.alc`
+  - **NEVER** run `find . -name "*.alc" -type f -delete` — this destroys pre-compiled standard library modules (e.g., `stdlib/.alc/logging.alc`, `.al/lib/logging.alc`) that have no `.al` source equivalent.
+  - Pre-compiled stdlib `.alc` files (under `stdlib/.alc/`, `.al/lib/`) must never be deleted.
+
+  **How stdlib `.alc` files are produced (verified 2026-08-01):**
+  - Source of truth is the `.al` source in `stdlib/*.al` (e.g., `stdlib/logging.al`).
+  - `bash build.sh` (build.sh:151-199) runs the compiler on each `stdlib/*.al`, which writes the cache to `stdlib/.alc/<module>.alc`, then copies it to `build/stdlib/<module>.alc`.
+  - The collect step (build.sh:248-253) copies `build/stdlib/*.alc` into `output/lib/`.
+  - The runtime loads stdlib modules from `output/lib/*.alc` (via import path `output/lib`). If `output/lib/logging.alc` is deleted, `import logging` fails with "module 'logging' not found" — the compiler does NOT auto-regenerate it during normal runs.
+  - So all three locations are meaningful and must not be hand-deleted without a full `bash build.sh` to regenerate them:
+    1. `stdlib/.alc/*.alc` — compiler cache produced from `stdlib/*.al` (build input)
+    2. `build/stdlib/*.alc` — build output, copied from `stdlib/.alc/`
+    3. `output/lib/*.alc` — runtime-loaded precompiled stdlib modules
+
+**Code modification rules (IMPORTANT):**
+- For speculative/guess-based code changes: if verification shows no effect, REVERT the change immediately
+- Do NOT leave unverified guess-based changes in the codebase
+- All changes must have clear rationale and evidence — never modify code without a justified reason
+- After verification passes, always re-review the diff: eliminate redundant code, dead code, or unnecessary changes
+
+**Build optimization:**
+- For routine code changes (non-structural, e.g., fixing bugs, adding features, refactoring), use `bash build.sh -i` (incremental build) to reuse the existing build directory and save time. Only use full `bash build.sh` when the build system itself changes (e.g., CMakeLists.txt, new source files requiring cmake re-configuration, dependency changes).
+
+**Test failure handling:**
+- Fix the implementation (lexer/parser/compiler/VM), NOT the test case
+- Never modify test cases to avoid failures — tests serve as guardians; keep them intact
+- If a feature is unsupported, add it to the TODO list instead of deleting the test
+- Tests for unimplemented features remain as "syntax parsing tests" to validate parser behavior
+
+## Test Development Guidelines
+
+**Tests verify language features - fix the implementation, not the tests.**
+
+- If a test fails, fix the language implementation (lexer/parser/compiler/VM), not simplify the test
+- Only delete tests for features that are explicitly NOT supported (e.g., do_while was confirmed unsupported)
+- Tests for unimplemented features should remain as "syntax parsing tests" to validate the parser
+- Run tests with timeout to prevent infinite loops: `timeout 120 bash tests/run.sh`
+- Run benchmarks: `bash benchmark/run.sh`
+- **All test cases must use `assert()` to validate results** — NEVER rely on printing `FAIL`/`PASS` messages alone. Every `FAIL` print path must be accompanied by `assert(false)` (or equivalent) to terminate with non-zero exit code. Any new test that only prints `FAIL` without asserting will be rejected.
+
+## SPEC Test Maintenance
+
+The `tests/SPEC/` directory mirrors `A_LANG_SPECIFICATION.md` with validation tests for every testable section.
+
+**Rules:**
+1. When `A_LANG_SPECIFICATION.md` is updated (any section modified/added/removed), the corresponding SPEC tests MUST be updated in sync
+2. SPEC tests use `assert()` to validate spec claims; error cases match what the spec describes
+3. If implementation disagrees with spec: write test as the spec describes, add `# TODO: mismatch — spec says X but impl does Y` in the test file
+4. Non-testable sections (pure reference tables, version info, etc.) can be skipped
+5. Each `####` spec heading gets its own subdirectory under `tests/SPEC/<chapter>_<name>/<section>_<name>/<subsection>_<name>/` with a thin validation test
+
+## Language Feature Requirements
+
+**Type annotations:**
+- `a = 5 : int` (value annotation after)
+- `a : int = 5` (type annotation before value)
+- `a : int` (type declaration without initialization; must assign before use, otherwise runtime error)
+- `function foo() : int` (return type annotation; runtime type checking)
+
+**Nested function scope:**
+- Nested functions can access and modify outer scope variables
+- Inner functions can access module imports from outer function scope
+
+## Architecture
+
+A-Lang is a programming language implementation, supporting both interpreted bytecode execution and tensor graph computation.
+
+### Core Components (lang/c/)
+
+**Lexer** (`lang/c/lexer/`): Tokenizes source code. Tracks indentation levels and inserts phony `}` tokens when indent decreases to close blocks. Reads from files or strings.
+
+**Parser** (`lang/c/parser/`): Builds AST from tokens using recursive descent. Handles expressions, statements, functions, graphs, classes.
+
+**Compiler** (`lang/c/compiler/`): Generates bytecode instructions with symbol pools and constant pools. Uses visitor pattern to traverse AST.
+
+**VM** (`lang/c/vm/`): Stack-based bytecode interpreter. Executes instructions with call frames for function/graph execution. Includes GraphExecutor for tensor operations.
+
+### IR/Runtime (lang/ir/, lang/rt/)
+
+**Ops** (`lang/ir/ops/`): Tensor operation definitions (matmul, norm, gelu, softmax, add, etc.) defined via `ops.list` macro pattern.
+
+**Tensor** (`lang/ir/tensor/`): Tensor representation and data structures for graph mode execution.
+
+**Runtime** (`lang/rt/runtime/`): GraphExecutor builds and executes tensor computation graphs. Includes kernel library and memory pool management.
+
+### Python Bindings (py/)
+
+**apy module**: Python bindings via pybind11. Provides two decorators:
+- `@jit` - JIT compile Python functions as bytecode (function mode)
+- `@alg` - Compile as tensor computation graph (graph mode)
+
+Entry point: `py/lang_py/pybind11_api.cc` provides `DALangPy_` class used by decorators in `py/python/apy/api.py`.
+
+### Key Patterns
+
+- Macro-based enums: `ops.list`, `instruction.list`, `token_type.list` define enum values via `#define`/`#undef` pattern
+- Visitor pattern: `NodeVisitor` base class for AST traversal (used by Compiler)
+- Handler tables: VM uses function pointer arrays for instruction dispatch
+- String pooling: `StringPool` class interns strings for memory efficiency
+
+### Output Artifacts
+
+- `build/lang/alang` - CLI executable for running `.al` source files
+- `build/lang/liblang.so` - Shared library with C API
+- `build/py/_py.so` - Python bindings module
+
+## Language Syntax
+
+**Language specification:** See `A_LANG_SPECIFICATION.md` for complete syntax documentation.
+
+A-Lang uses `{ }` for code blocks (C-style, not Python-style indent) and `[ ]` for arrays:
+
+```
+function fibonacci(n) {
+    if n <= 1 { return n }
+    return fibonacci(n - 1) + fibonacci(n - 2)
+}
+
+graph net(x, y) {
+    z = ops.matmul(x, y)
+    return ops.add(x, z)
+}
+```
+
+Key syntax features:
+- `{ }` defines code blocks - whitespace/indentation has no semantic meaning for blocks
+- `<:` operator prints values (output operator)
+- `>:input` reads input (input operator)
+- `graph` keyword defines tensor computation graphs
+- `[ ]` creates arrays - `[42]` is a single-element array, `[]` is empty array
+- `()` is used for expression grouping and function calls
+- `[ ]` is used for subscript access: `arr[index]`
+- Type annotations: `n = 20 : int`, `n : int = 20`, `n : int` (all syntaxes supported)
+- Class initializer: `Point(x=5, y=3)` or `Point(5, 3)` - parentheses contain named or positional arguments
+- Tensor creation: `tensor([1, 2, 3])` - use `tensor()` function with array argument
+
+## Recent Implementation Updates
+
+### Uninitialized Variable Type Declaration
+
+**Files modified:**
+- `lang/c/parser/stmt.list` - Added `StmtType_TypeDecl`
+- `lang/c/parser/ast_node.h` - Added `TypeDecl` struct
+- `lang/c/parser/parser.cc` - Added `ParseTypeDecl()` for `a : int` syntax
+- `lang/c/compiler/instruction.list` - Added `Inst_DeclareVar`
+- `lang/c/compiler/compiler.cc` - Implemented `CompileTypeDecl`
+- `lang/c/vm/vm.cc` - Added `InstDeclareVar` and runtime check for uninitialized variables
+
+**Supported:**
+- `a : int` - type declaration without initialization
+- Runtime error if variable used before assignment
+- Error messages now include correct line numbers
+
+### Function Return Type Annotation
+
+**Files modified:**
+- `lang/c/parser/ast_node.h` - Added `returnType` field to Function struct
+- `lang/c/parser/stmt.h` - Updated `MakeFunctionStmt` with returnType parameter
+- `lang/c/parser/parser.cc` - Parse return type annotation in `ParseFunctionDef`
+- `lang/c/compiler/compiler.h` - Added `returnType` field to Code struct
+- `lang/c/compiler/compiler.cc` - Compile return type from AST to Code
+- `lang/c/vm/vm.h` - Added `GetSlotTypeFromName` helper function
+- `lang/c/vm/vm.cc` - Return type checking in `InstReturnVal`
+
+**Supported:**
+- `function foo() : int { return 42 }` - Return type annotation
+- Runtime type mismatch error if return value doesn't match declared type
+- Non-void function must return value (error if missing return statement)
+- Supported types: int, float, bool, string, void
+
+### CompileMessage Line Number Fix
+
+**Files modified:**
+- `lang/c/vm/vm.h` - Added `GetCurrentLineno()` helper
+- `lang/c/vm/vm.cc` - All error messages now include proper line numbers
+
+### Modulo Operator (%)
+
+**Files modified:**
+- `lang/c/compiler/instruction.list` - Added `BinaryMod` instruction
+- `lang/c/compiler/compiler.cc` - Added modulo handling in `CompileBinary` and `CompileAugAssign`
+- `lang/c/vm/vm.h` - Added `InstBinaryMod` declaration
+- `lang/c/vm/vm.cc` - Implemented `InstBinaryMod` with support for:
+  - Integer modulo: `10 % 3 = 1`
+  - Float modulo using `std::fmod`
+  - Mixed int/float modulo
+
+**Removed unsupported test:**
+- `tests/control_flow/test_do_while.al` (do_while not planned)
+
+### Break/Continue Implementation
+
+**Files modified:**
+- `lang/c/compiler/compiler.cc` - Implemented break/continue jump tracking and patching
+- Added `pendingBreakJumps_` and `pendingContinueJumps_` vectors for loop control
+
+**Supported:**
+- `break` in while and for loops
+- `continue` in while and for loops
+- Nested loop break/continue handling
+
+### For Loop Bytecode Compilation
+
+**Files modified:**
+- `lang/c/compiler/compiler.cc` - Implemented `CompileFor` with:
+  - Hidden index variable `__for_idx_<elemName>`
+  - Element loading via `LoadSubscript`
+  - Increment and loop back jump
+
+**Supported:**
+- `for element : array { body }` iteration
+- Array element access in loop body
+
+### Array Subscript (0-based indexing)
+
+**Files modified:**
+- `lang/c/vm/vm.cc` - Fixed `InstLoadSubscript` to use 0-based indexing
+
+### Test Organization
+
+- Organized tests/ by syntax feature (basic, operators, control_flow, functions, array, string, class, module, io, exception, graph, error, integration)
+- 91 test files created covering all syntax features
+- Tests for unimplemented features kept as "syntax parsing tests"
+
+### Void Type
+
+**Files modified:**
+- `lang/c/vm/vm.h` - SlotVoid cases in COMPARE_OP (void==void→true, void!=X→true, ordering→false), SlotEqual (void==void→true), InstJumpTrue/False (void is falsy)
+- `lang/c/lexer/keyword.list` - Added `KEYWORD(void)` generating `KwId_void`
+- `lang/c/lexer/literal_type.list` - Added `TYPE(void)` generating `ConstType_void`
+- `lang/c/parser/expr.h` - Added `MatchKeywordVoid()` for void keyword parsing
+- `lang/c/parser/parser.cc` - Handle `void` keyword in `ParseIdentifier()`
+- `lang/c/compiler/compiler.cc` - `CompileName()` emits `LoadConst` with `ConstType_void` for "void"
+- `lang/c/compiler/compiler.cc` - Added `ConstType_void` to `FindConstantIndex`
+- `lang/c/compiler/compiler.cc` - Added void symbol to `InitIntrinsicSymbols`
+- `lang/c/vm/vm.cc` - Added `ConstType_void` cases in `ConvertConstType`, `InstLoadConst`
+- `lang/c/vm/vm.cc` - `InstLoadIntrin`/`InstCallIntrin` void intrinsic
+- `lang/c/vm/vm.cc` - Void is falsy in conditionals, void annotation means "no type constraint"
+
+**Supported:**
+- `void == void` → true, `void != void` → false
+- `void != X` → true (any non-void), `void == X` → false
+- Ordering (`void > X`, `void < X`) → false
+- `not void` → true (void is falsy)
+- `x = void` — void literal assignment
+- `<: void` prints "void"
+- `: void` annotation means no type constraint (like `any`)
+- `assert(void)` gives specific error message
+
+### Exception Handling
+
+**Files modified:**
+- `lang/c/vm/vm.h` - Exception base class, RuntimeError subclass, ExceptionHandler struct
+- `lang/c/vm/vm.h` - Replaced exit(EXIT_FAILURE) with throw RuntimeError in BINARY_OP, UNARY_MINUS_OP, UNARY_NOT_OP macros
+- `lang/c/compiler/instruction.list` - Added Inst_TryEnter, Inst_TryExit, Inst_Throw
+- `lang/c/lexer/keyword.list` - Added KEYWORD(void) and KEYWORD(finally)
+- `lang/c/parser/stmt.list` - Added STMT(Try), STMT(Throw)
+- `lang/c/parser/ast_node.h` - Added Try and Throw union fields
+- `lang/c/parser/ast_node.cc` - Added ToString and memory cleanup for Try/Throw
+- `lang/c/parser/stmt.h` - Added TryPattern, ThrowPattern, factory functions
+- `lang/c/parser/expr.h` - Added MatchKeywordVoid()
+- `lang/c/parser/parser.cc` - Added ParseTry(), ParseThrow()
+- `lang/c/compiler/compiler.cc` - Implemented CompileTry(), CompileThrow()
+- `lang/c/vm/vm.cc` - InstTryEnter, InstTryExit, InstThrow handlers
+- `lang/c/vm/vm.cc` - Run() wrapped in for(;;) { try { dispatch } catch(Exception) { handler search } }
+- `lang/c/vm/vm.cc` - Replaced all exit(EXIT_FAILURE) with throw RuntimeError
+
+**Supported:**
+- `try { risky() } catch e { handle(e) }` — basic try/catch (no parentheses around variable)
+- `try { risky() } catch { cleanup() }` — bare catch (no variable)
+- `throw "message"` — throw string value
+- `throw 42` — throw any value (int, float, bool, string, object)
+- Runtime errors (div by zero, type mismatch, undefined variable, etc.) are now catchable
+- Nested try/catch works correctly
+- Exception propagates through function calls
+- No handler found: prints error with ^~~~ span and exits (preserves previous behavior)
+
+**Additionally supported:**
+- `try { } catch e : type { }` — type-specific catch (e.g., `catch e : str { }`)
+- Multiple catch blocks with type matching and fallback
+- `finally { }` — finally block (with or without catch)
+- `throw` — bare re-throw (within catch block, re-throws current exception)
+- `try { } catch e : type { } finally { }` — full combination
+
+**Not yet supported:**
+- finally-with-return edge case (return in try/finally while exception is active)
+
+### Known Test Failures (26 expected failures)
+
+**Unimplemented features:**
+1. **Module circular imports** - `test_circular_chain.al`, `test_import_circular.al`
+
+**Expected failures (tests error handling):**
+- Error tests verify that runtime errors produce correct output with ^~~~ spans
+- All error/ category tests are negative tests that intentionally trigger runtime errors
+
+### type() Built-in Function
+
+**Files modified:**
+- `lang/c/vm/vm.h` - Added `SlotTypeType` to SlotType enum, handled in `GetSlotTypeStr`, `GetSlotStr`, `GetSlotStrLen`, `AppendSlotStr`, `SlotHash`, `SlotEqual`, `COMPARE_OP`, `InstJumpTrue`/`InstJumpFalse`
+- `lang/c/vm/vm.cc` - Implemented `type()` in `InstCallIntrin` (returns SlotTypeType with interned type-name string), `.name` attribute in `InstLoadAttr`
+- `lang/c/vm/intrinsic.h` - Added `IntrinsicType_type` enum value
+- `lang/c/compiler/compiler.cc` - Added `"type"` to `InitIntrinsicSymbols`
+
+**Supported:**
+- `type(x)` returns a type descriptor (`SlotTypeType`) — not a string
+- `type(x) == type(y)` — type equality comparison
+- `t.name` — returns type name string (e.g., "int", "float", "str", "bool", "list", "dict", "set", "void", "tensor", "class")
+- Container type discrimination: list, set, dict are distinguished by checking `arrayData`/`setData`/`dictData` pointers on Object
+
+### Parameterized Type Annotations (`list[T]`, `list[*]`, `dict[K,V]`)
+
+**Files modified:**
+- `lang/c/parser/expr.list` - Added `EXPR(TypeAnnotated)`, `EXPR(Wildcard)`
+- `lang/c/parser/ast_node.h` - Added `TypeAnnotated` (baseType, params[], paramsLen) and `Wildcard` structs
+- `lang/c/parser/ast_node.cc` - Cleanup and ToString for new expression types
+- `lang/c/parser/expr.h` - Added `MakeTypeAnnotatedExpr()`, `MakeWildcardExpr()` factory functions
+- `lang/c/parser/ast_visitor.h` - Visitor cases for new types
+- `lang/c/parser/parser.h` - Added `ParseTypeExpr()` declaration
+- `lang/c/parser/parser.cc` - Implemented `ParseTypeExpr()` for type expressions; updated `ParseTypeAnnotation()`, `ParseTypeDecl()`, `ParseFunctionDef()` to use it
+
+**Supported syntax:**
+- `a : list[str]` — simple parameterized type
+- `a : list[*]` — wildcard element type (accepts any)
+- `a : list[bool, str, int]` — multiple type params
+- `a : list[dict]` — nested types (dict as list element type; nested `list[list[str]]` also works)
+- `a : list = [1,2,3]` — bare `list` annotation (no param checking)
+- `function foo() : list[str]` — function return type (stores base type only)
+- `a : dict = {"k": 1}` — dict annotation
+
+### Compile-Time Type Inference and Validation
+
+**Files modified:**
+- `lang/c/compiler/compiler.h` - Added `TypeAnnotation` struct (baseType, paramTypes[], wildcard), `InferredType::matches()`, `Compiler::InferTypeFromExpr()`, `Compiler::ValidateTypeAnnotation()`, `varAnnotations` vector on Code struct
+- `lang/c/compiler/compiler.cc` - Implementation of type inference and validation
+
+**Inferred types from expressions:**
+- Literals: `5` → int, `3.14` → float, `true` → bool, `"hi"` → str
+- Lists: `[1, 2, 3]` → `list[int]`, `[1, "a"]` → `list[*]` (mixed types → wildcard)
+- Dicts: `{"k": 1}` → `dict`
+- Sets: `{1, 2, 3}` → `set`
+- Variable references: look up declared type from annotation
+
+**Validation rules:**
+- `x : int = 5` → OK
+- `x : int = "hello"` → COMPILE ERROR: `expected 'int' but inferred 'str'`
+- `x : list[str] = [1, 2, 3]` → COMPILE ERROR: `expected 'list[str]' but inferred 'list[int, int, int]'`
+- `x : list[*] = [1, "hello"]` → OK (wildcard accepts any)
+- `x : void = 5` → OK (void annotation accepts any type — no constraint)
+- Unannotated assignments (`x = 5`) → no validation
+- `a = 5 : int` (post-value annotation) → validated same as prefix
+- Unknown/inferrable expressions (function calls, binary ops, etc.) → skip validation
+
+## Memory Safety Notes
+
+### GC Design Philosophy
+
+The GC uses a hybrid ref-counting + mark-sweep approach:
+- **Ref-counting** (`GcRef`/`GcUnref`) eagerly frees objects with refcount=0 (acyclic garbage only)
+- **Mark-sweep** (`Collect` → `SweepPhase`) catches all unreachable objects as backup
+- The sweep frees non-string objects **regardless of refcount** — refcount only prevents premature RC-free
+
+### Known Trade-offs (Intentional)
+
+- **ClearChildSlots skips child GcUnref**: When `GcUnref` frees an object (refcount=0), `ClearChildSlots` sets child Slot types to `SlotInvalid` without calling `GcUnref` on children. This prevents cascading frees during destructors. Children are freed by the next GC sweep. Intentional to avoid double-free when both RC and sweep paths collide.
+
+### SSL Support
+
+The http module uses libhv with OpenSSL enabled (`WITH_OPENSSL=ON`). HTTPS requests via `http.get`/`http.post` work out of the box (libhv is built with `find_package(OpenSSL REQUIRED)`).
+
+## Note: Use `output/bin/al` for Testing, Not `build/lang/al`
+
+The build script copies the final binary and native modules to `output/`:
+- `output/bin/al` (or `output/bin/al.exe` on Windows) — the runnable binary
+- `output/lib/libre.so` (Linux), `output/lib/libre.dylib` (macOS), `output/lib/libre.dll` (Windows)
+
+Always use `./output/bin/al` (or `.\output\bin\al.exe` on Windows) when running tests or scripts.
+
+## Cross-Platform Support
+
+### Shared Library Extension
+The native module loader (`module_loader.cc`) and build script (`build.sh`/`build.ps1`) handle
+platform-specific shared library extensions:
+- Linux: `.so`
+- macOS: `.dylib`
+- Windows: `.dll`
+
+### Native Module Loading
+`vm.cc` uses platform-specific dynamic loading:
+- Linux/macOS: `dlopen`/`dlsym`/`dlclose`
+- Windows: `LoadLibrary`/`GetProcAddress`/`FreeLibrary`
+
+### macOS Shell Scripts
+The `.sh` scripts auto-detect macOS and adapt:
+- Compiler: `gcc`/`g++` → `cc`/`c++`
+- ASan: `LD_PRELOAD` → `DYLD_INSERT_LIBRARIES`
+- RPATH: `patchelf` + `$ORIGIN` → `install_name_tool` + `@loader_path`
+- `nproc` → `sysctl -n hw.logicalcpu`
+- `timeout` → `gtimeout` (from `brew install coreutils`) or Perl fallback
+
+### Windows PowerShell Scripts
+Separate `.ps1` scripts are provided for native Windows builds using MSVC + cmake:
+- `build.ps1` — build with MSVC
+- `tests/run.ps1` — run test suite
+- `benchmark/run.ps1` — A-Lang only benchmarks
+- `tests/native_module/build.ps1` — build native test module with MSVC/MinGW
+
+## Test Execution Rules
+
+When analyzing results from long-running test scripts (`benchmark/run.sh`, `tests/run.sh`, etc.):
+- **Never pipe output and re-run** to match different patterns. Always save the full output to a file first, then search the saved file.
+- Run once: `bash tests/run.sh > /tmp/testout.txt 2>&1`
+- Then search: `grep "pattern" /tmp/testout.txt`
+- Delete the temp file when done.
+
+This avoids the severe performance cost and interference of re-running expensive test suites.
+
+**NEVER use `pkill`, `kill`, `killall`, or any process-termination commands.** These can kill unrelated processes (e.g., other user sessions, daemon services, build processes) and cause collateral damage. If a command is hanging or taking too long, let it time out naturally or use the tool's `timeout` parameter.
+
+### TODO: Support Unicode in Lexer/Parser
+
+- The lexer/parser currently rejects non-ASCII characters in source code (identifiers, operators produce "unrecognized character" errors)
+- `chr()` now encodes full Unicode (0–0x10FFFF) as UTF-8 (fixed — no longer modulo 256)
+- Banner chars use `chr(codepoint)` directly (e.g., `chr(9617)` for `░`)
+- To fix: update lexer to accept UTF-8 multi-byte sequences in identifiers/string literals
+
+## Performance Optimization Rules
+
+All performance optimizations must follow these rules:
+
+1. **Perf-driven only**: Every optimization must be based on `perf record/report` data showing a specific hotspot. No guess-based or speculative changes. If perf data shows no measurable benefit, revert the change immediately.
+2. **No regression**: After each optimization, run `tests/run.sh` (pass rate must not decrease) and `benchmark/run.sh` (no benchmark may regress). If any regression is found, revert before proceeding.
+3. **Update AGENTS.md baseline**: After each verified optimization, refresh Machine 1 or Machine 2 benchmark data in AGENTS.md with the new `benchmark/run.sh` results (one run). Use `bash benchmark/run.sh --al-only --c-only` to run A-Lang and C only (fast, includes C reference time + AL/C ratio). The date must also be updated.
+4. **One optimization per commit — code AND benchmark data TOGETHER**: Each optimization gets exactly ONE commit. That single commit MUST contain both the code changes AND the updated benchmark data (from `benchmark/run.sh --al-only --c-only`). **NEVER commit benchmark data as a separate commit.** **NEVER commit code changes without also including the benchmark data update.** The commit message should include key before/after numbers. Verify (tests + benchmark pass), then commit, then move to the next optimization.
+
+### Benchmark Script Options (`benchmark/run.sh`)
+
+The benchmark script supports **combinable flags** that independently control which languages to run:
+
+| Command | Languages Run | C Reference | Verification | Report Format |
+|---|---|---|---|---|
+| `bash benchmark/run.sh` | All (C, C++, Java, Go, Python, TS+Bun, A-Lang) | ✓ | All-vs-C | Full comparison table |
+| `bash benchmark/run.sh --al-only --c-only` | A-Lang + C | ✓ | A-Lang-vs-C | C(ms), AL(ms), AL/C ratio |
+| `bash benchmark/run.sh --al-only` | A-Lang only | ✗ | Skipped | AL(ms) only |
+| `bash benchmark/run.sh --c-only` | C only | — | Skipped | C(ms) only |
+
+- **`--al-only`**: Run only A-Lang benchmarks. Does NOT control C. No C reference, no verification, no ratio.
+- **`--c-only`**: Run only C benchmarks. Does NOT control A-Lang.
+- **Combination (`--al-only --c-only`)**: Run both A-Lang and C. Includes C reference time, correctness verification (A-Lang output vs C output), and AL/C ratio in the report. **This is the recommended mode for perf-driven optimization work** — fast (no Java/Go/Python/Bun), but provides C time and ratio for comparison.
+- **No flags**: Full run with all languages. Slowest but most comprehensive.
+
+## Performance Baseline
+
+### Machine 1: AMD Ryzen 7 9800X3D (ubuntu)
+
+**Environment:** AMD Ryzen 7 9800X3D (8C/16T, 5.27GHz), 46Gi RAM, Ubuntu 24.04, Kernel 7.0.0-28-generic
+**Date:** 2026-07-21 | **Binary:** output/bin/al
+
+| Benchmark | C(ms) | AL(ms) | AL/C |
+|-----------|-------|--------|------|
+| arithmetic/heavy | 5 | 79 | 15.80x |
+| arithmetic/loop | 4 | 18 | 4.50x |
+| builtin/conv_int_str | 95 | 343 | 3.61x |
+| builtin/len_attr | 4 | 319 | 79.75x |
+| builtin/range_iter | 4 | 70 | 17.50x |
+| builtin/type_call | 4 | 400 | 100.00x |
+| datastruct/dict_get_set | 326 | 4487 | 13.76x |
+| datastruct/list_append_pop | 12 | 3328 | 277.33x |
+| datastruct/list_index | 4 | 169 | 42.25x |
+| datastruct/set_member | 31 | 2355 | 75.96x |
+| exception/throw_propagate | 4 | 721 | 180.25x |
+| exception/try_catch_hot | 5 | 439 | 87.80x |
+| format/fstr_interpolate | 21 | 304 | 14.47x |
+| func/closure_capture | 4 | 616 | 154.00x |
+| func/default_args | 4 | 280 | 70.00x |
+| func/kw_args | 4 | 336 | 84.00x |
+| func/recursive_local | 13 | 1979 | 152.23x |
+| gc/gc_pause | 4 | 278 | 69.50x |
+| gc/gc_throughput | 4 | 628 | 157.00x |
+| loop/for_array_sum | 7 | 387 | 55.28x |
+| loop/for_range_n | 4 | 7 | 1.75x |
+| loop/while_simple | 5 | 25 | 5.00x |
+| micro/binop_float | 7 | 315 | 45.00x |
+| micro/binop_int | 8 | 496 | 62.00x |
+| micro/cmp_jump | 7 | 255 | 36.42x |
+| micro/len_call | 4 | 203 | 50.75x |
+| micro/local_load_store | 5 | 23 | 4.60x |
+| micro/str_subscript | 9 | 246 | 27.33x |
+| micro/str_truth | 4 | 86 | 21.50x |
+| module/import_cache_hit | 4 | 782 | 195.50x |
+| oop/class_instantiate | 4 | 488 | 122.00x |
+| oop/inherit_call | 4 | 13 | 3.25x |
+| oop/method_dispatch | 4 | 59 | 14.75x |
+| oop/mro_call | 4 | 13 | 3.25x |
+| recursion/deep | 6 | 272 | 45.33x |
+| recursion/fibonacci | 8 | 15 | 1.87x |
+| recursion/mutual | 5 | 95 | 19.00x |
+| slice/multi_assign | 5 | 923 | 184.60x |
+| slice/slice_copy | 4 | 641 | 160.25x |
+| slice/slice_step | 22 | 462 | 21.00x |
+| string/char_at | 33 | 4260 | 129.09x |
+| string/concat | 4 | 9 | 2.25x |
+| string/find | 5 | 11 | 2.20x |
+| string/repeat | 5 | 7 | 1.40x |
+| string/replace | 5 | 9 | 1.80x |
+| string/reverse | 5 | 7 | 1.40x |
+| string/slice | 4 | 7 | 1.75x |
+| string/split | 5 | 9 | 1.80x |
+| string/starts_ends | 4 | 748 | 187.00x |
+| string/trim_count | 51 | 1034 | 20.27x |
+| string/upper | 4 | 10 | 2.50x |
+| type_annot/annot_check | 4 | 300 | 75.00x |
+| type_annot/parametric_type | 4 | 1724 | 431.00x |
+
+---
+
+### Machine 2: Intel Core i7-8565U (deepin)
+
+**Environment:** Intel Core i7-8565U (4C/8T, 1.80GHz, max 4.60GHz), 15Gi RAM, Linux, Kernel 6.6.84-amd64-desktop-hwe
+**Date:** 2026-08-18 | **Binary:** output/bin/al
+
+| Benchmark | C(ms) | AL(ms) | AL/C |
+|-----------|-------|--------|------|
+| arithmetic/heavy | 4 | 69 | 17.25x |
+| arithmetic/loop | 4 | 13 | 3.25x |
+| builtin/conv_int_str | 89 | 316 | 3.55x |
+| builtin/len_attr | 4 | 281 | 70.25x |
+| builtin/range_iter | 4 | 73 | 18.25x |
+| builtin/type_call | 4 | 425 | 106.25x |
+| datastruct/dict_get_set | 370 | 5008 | 13.53x |
+| datastruct/list_append_pop | 11 | 3301 | 300.09x |
+| datastruct/list_index | 4 | 185 | 46.25x |
+| datastruct/set_member | 28 | 2005 | 71.60x |
+| exception/throw_propagate | 4 | 763 | 190.75x |
+| exception/try_catch_hot | 5 | 520 | 104.00x |
+| format/fstr_interpolate | 23 | 429 | 18.65x |
+| func/closure_capture | 4 | 673 | 168.25x |
+| func/default_args | 4 | 295 | 73.75x |
+| func/kw_args | 4 | 344 | 86.00x |
+| func/recursive_local | 12 | 1800 | 150.00x |
+| gc/gc_pause | 4 | 264 | 66.00x |
+| gc/gc_throughput | 4 | 672 | 168.00x |
+| loop/for_array_sum | 5 | 358 | 71.60x |
+| loop/for_range_n | 4 | 7 | 1.75x |
+| loop/while_simple | 10 | 44 | 4.40x |
+| micro/binop_float | 15 | 19 | 1.26x |
+| micro/binop_int | 6 | 439 | 73.16x |
+| micro/cmp_jump | 6 | 271 | 45.16x |
+| micro/len_call | 4 | 276 | 69.00x |
+| micro/local_load_store | 6 | 25 | 4.16x |
+| micro/str_subscript | 8 | 264 | 33.00x |
+| micro/str_truth | 4 | 88 | 22.00x |
+| module/import_cache_hit | 4 | 928 | 232.00x |
+| oop/class_instantiate | 4 | 615 | 153.75x |
+| oop/inherit_call | 4 | 14 | 3.50x |
+| oop/method_dispatch | 4 | 68 | 17.00x |
+| oop/mro_call | 4 | 15 | 3.75x |
+| recursion/deep | 6 | 246 | 41.00x |
+| recursion/fibonacci | 7 | 15 | 2.14x |
+| recursion/mutual | 4 | 77 | 19.25x |
+| slice/multi_assign | 4 | 874 | 218.50x |
+| slice/slice_copy | 4 | 557 | 139.25x |
+| slice/slice_step | 22 | 612 | 27.81x |
+| string/char_at | 32 | 4553 | 142.28x |
+| string/concat | 4 | 29 | 7.25x |
+| string/find | 4 | 29 | 7.25x |
+| string/repeat | 4 | 6 | 1.50x |
+| string/replace | 4 | 19 | 4.75x |
+| string/reverse | 4 | 9 | 2.25x |
+| string/slice | 5 | 23 | 4.60x |
+| string/split | 10 | 54 | 5.40x |
+| string/starts_ends | 10 | 807 | 80.70x |
+| string/trim_count | 62 | 1088 | 17.54x |
+| string/upper | 4 | 30 | 7.50x |
+| type_annot/annot_check | 4 | 333 | 83.25x |
+| type_annot/parametric_type | 4 | 2169 | 542.25x |
+
+---
+
+## Test Baseline
+
+**Date:** 2026-08-18 | **Binary:** output/bin/al
+**Result:** 738/745 passed (7 known issues — all documented open issues, no regressions from bytes refactor)
+
+**Known failures:**
+- `gc/mem_suite` → `stress_heavy`: FAIL_LEAK (Memory growing steadily, sometimes passes) — fluctuates
+- `gc/mem_suite` → `exception_rethrow`: FAIL_CRASH (Issue #2 — bare rethrow loses exception value across coroutine slice)
+- `operators/test_literal_receiver_method.al`: Issue #0 — parser can't handle string-literal as method receiver
+- `operators/test_literal_subscript.al`: Issue #0 — parser can't handle string-literal subscript
+- `exception/test_rethrow_loop.al`: Issue #2 — bare rethrow across coroutine slice boundary
+- `error/test_postfix_cout_reject.al`: Issue #3 — postfix cout segv guard test
+
+| arithmetic/loop | 4 | 13 | 3.25x |
+| builtin/conv_int_str | 89 | 316 | 3.55x |
+| builtin/len_attr | 4 | 281 | 70.25x |
+| builtin/range_iter | 4 | 73 | 18.25x |
+| builtin/type_call | 4 | 425 | 106.25x |
+| datastruct/dict_get_set | 370 | 5008 | 13.53x |
+| datastruct/list_append_pop | 11 | 3301 | 300.09x |
+| datastruct/list_index | 4 | 185 | 46.25x |
+| datastruct/set_member | 28 | 2005 | 71.60x |
+| exception/throw_propagate | 4 | 763 | 190.75x |
+| exception/try_catch_hot | 5 | 520 | 104.00x |
+| format/fstr_interpolate | 23 | 429 | 18.65x |
+| func/closure_capture | 4 | 673 | 168.25x |
+| func/default_args | 4 | 295 | 73.75x |
+| func/kw_args | 4 | 344 | 86.00x |
+| func/recursive_local | 12 | 1800 | 150.00x |
+| gc/gc_pause | 4 | 264 | 66.00x |
+| gc/gc_throughput | 4 | 672 | 168.00x |
+| loop/for_array_sum | 5 | 358 | 71.60x |
+| loop/for_range_n | 4 | 7 | 1.75x |
+| loop/while_simple | 10 | 44 | 4.40x |
+| micro/binop_float | 15 | 19 | 1.26x |
+| micro/binop_int | 6 | 439 | 73.16x |
+| micro/cmp_jump | 6 | 271 | 45.16x |
+| micro/len_call | 4 | 276 | 69.00x |
+| micro/local_load_store | 6 | 25 | 4.16x |
+| micro/str_subscript | 8 | 264 | 33.00x |
+| micro/str_truth | 4 | 88 | 22.00x |
+| module/import_cache_hit | 4 | 928 | 232.00x |
+| oop/class_instantiate | 4 | 615 | 153.75x |
+| oop/inherit_call | 4 | 14 | 3.50x |
+| oop/method_dispatch | 4 | 68 | 17.00x |
+| oop/mro_call | 4 | 15 | 3.75x |
+| recursion/deep | 6 | 246 | 41.00x |
+| recursion/fibonacci | 7 | 15 | 2.14x |
+| recursion/mutual | 4 | 77 | 19.25x |
+| slice/multi_assign | 4 | 874 | 218.50x |
+| slice/slice_copy | 4 | 557 | 139.25x |
+| slice/slice_step | 22 | 612 | 27.81x |
+| string/char_at | 32 | 4553 | 142.28x |
+| string/concat | 4 | 29 | 7.25x |
+| string/find | 4 | 29 | 7.25x |
+| string/repeat | 4 | 6 | 1.50x |
+| string/replace | 4 | 19 | 4.75x |
+| string/reverse | 4 | 9 | 2.25x |
+| string/slice | 5 | 23 | 4.60x |
+| string/split | 10 | 54 | 5.40x |
+| string/starts_ends | 10 | 807 | 80.70x |
+| string/trim_count | 62 | 1088 | 17.54x |
+| string/upper | 4 | 30 | 7.50x |
+| type_annot/annot_check | 4 | 333 | 83.25x |
+| type_annot/parametric_type | 4 | 2169 | 542.25x |
+
+## graphify
+
+This project has a knowledge graph at graphify-out/ with god nodes, community structure, and cross-file relationships.
+
+When the user types `/graphify`, use the installed graphify skill or instructions before doing anything else.
+
+Rules:
+- For codebase questions, first run `graphify query "<question>"` when graphify-out/graph.json exists. Use `graphify path "<A>" "<B>"` for relationships and `graphify explain "<concept>"` for focused concepts. These return a scoped subgraph, usually much smaller than GRAPH_REPORT.md or raw grep output.
+- Dirty graphify-out/ files are expected after hooks or incremental updates; dirty graph files are not a reason to skip graphify. Only skip graphify if the task is about stale or incorrect graph output, or the user explicitly says not to use it.
+- If graphify-out/wiki/index.md exists, use it for broad navigation instead of raw source browsing.
+- Read graphify-out/GRAPH_REPORT.md only for broad architecture review or when query/path/explain do not surface enough context.
+- After modifying code, run `graphify update .` to keep the graph current (AST-only, no API cost).
 
 ## Troubleshooting: stale binary / .alc cache
 
