@@ -35,17 +35,15 @@ static HttpQueueRequest *g_currentStreamReq{nullptr};
 // Per-call cleanup functions passed to CoroBlockWithCleanup. VM shutdown
 // invokes these for HeapFrames abandoned in CORO_WAITING state, freeing the
 // native contexts that would otherwise leak at process exit.
-static void HttpContextCleanup(void *ctx) {
-  HttpContextFree(static_cast<HttpContext *>(ctx));
-}
+static void HttpContextCleanup(void *ctx) { HttpContextFree(static_cast<HttpContext *>(ctx)); }
 
 // Forward declared — definition below where HttpHandlerCtx is in scope.
 static void HttpHandlerCtxCleanup(void *ctx);
 
 static void HttpResumeCoro(void *api, void *hf, void *ioContext) {
-  auto *alangApi = static_cast<LangModuleApi *>(api);
-  alangApi->CoroUnblock(alangApi, hf, ioContext);
-  alangApi->StopEventLoop(alangApi->GetEventLoop());
+  auto *langApi = static_cast<LangModuleApi *>(api);
+  langApi->CoroUnblock(langApi, hf, ioContext);
+  langApi->StopEventLoop(langApi->GetEventLoop());
 }
 
 static void HttpOnResponse(void *ctxPtr, HttpHvResult *result) {
@@ -75,14 +73,14 @@ static void HttpOnResponse(void *ctxPtr, HttpHvResult *result) {
     }
   }
 
-  auto *api = (LangModuleApi *)ctx->alangApi;
-  HttpResumeCoro(api, ctx->alangCoro, ctx);
+  auto *api = (LangModuleApi *)ctx->langApi;
+  HttpResumeCoro(api, ctx->langCoro, ctx);
 }
 
 LangSlot HttpGet(LangModuleApi *api, LangSlot *args, int argc) {
   HttpContext *ctx = (HttpContext *)api->resumeContext;
   if (ctx != nullptr) {
-      if (ctx->resultStr != nullptr) {
+    if (ctx->resultStr != nullptr) {
       LangSlot result = api->MakeString(ctx->resultStr);
       HttpContextFree(ctx);
       return result;
@@ -108,8 +106,8 @@ LangSlot HttpGet(LangModuleApi *api, LangSlot *args, int argc) {
   }
 
   ctx = HttpContextNew();
-  ctx->alangCoro = api->heapFrame;
-  ctx->alangApi = api;
+  ctx->langCoro = api->heapFrame;
+  ctx->langApi = api;
 
   HttpHvGetAsync(url, timeoutSec, connectTimeoutSec, api, HttpOnResponse, ctx);
 
@@ -264,15 +262,15 @@ LangSlot HttpPost(LangModuleApi *api, LangSlot *args, int argc) {
   }
 
   ctx = HttpContextNew();
-  ctx->alangCoro = api->heapFrame;
-  ctx->alangApi = api;
+  ctx->langCoro = api->heapFrame;
+  ctx->langApi = api;
 
   // ===== Streaming mode: http.post(url, body, headers, chunkCb) =====
   if (argc >= 4 && args[3].type == LANG_SLOT_FUNCTION) {
     auto *ssp = new std::shared_ptr<HttpStreamState>(std::make_shared<HttpStreamState>());
     HttpStreamState *s = ssp->get();
     s->api = api;
-    s->alangCoro = api->heapFrame;
+    s->langCoro = api->heapFrame;
     s->httpCtx = ctx;
     s->active = true;
     s->chunkCb = api->MakeFunction(api, args[3]);
@@ -315,8 +313,8 @@ LangSlot HttpPost(LangModuleApi *api, LangSlot *args, int argc) {
 // ========== Wakeup from libhv thread ==========
 
 struct HttpHandlerWakeupCtx {
-  void *alangCoro;
-  void *alangApi;
+  void *langCoro;
+  void *langApi;
   void *handlerCtx;  // The context to pass as ioContext on resume
 };
 
@@ -324,25 +322,25 @@ struct HttpHandlerWakeupCtx {
 // thread-safety issues with CoroUnblock modifying readyQueue_
 // from a libhv worker thread while the scheduler iterates it.
 struct HttpCoroResumeCtx {
-  void *alangApi;
-  void *alangCoro;
+  void *langApi;
+  void *langCoro;
   void *ioContext;
 };
 
 static void HttpCoroResumeCallback(void *ctx) {
   auto *rc = static_cast<HttpCoroResumeCtx *>(ctx);
-  auto *api = static_cast<LangModuleApi *>(rc->alangApi);
-  api->CoroUnblock(api, rc->alangCoro, rc->ioContext);
+  auto *api = static_cast<LangModuleApi *>(rc->langApi);
+  api->CoroUnblock(api, rc->langCoro, rc->ioContext);
   api->StopEventLoop(api->GetEventLoop());
   delete rc;
 }
 
 static void HttpHandlerDoWakeup(void *ctx) {
   auto *w = static_cast<HttpHandlerWakeupCtx *>(ctx);
-  auto *api = static_cast<LangModuleApi *>(w->alangApi);
+  auto *api = static_cast<LangModuleApi *>(w->langApi);
   auto *rc = new HttpCoroResumeCtx();
-  rc->alangApi = w->alangApi;
-  rc->alangCoro = w->alangCoro;
+  rc->langApi = w->langApi;
+  rc->langCoro = w->langCoro;
   rc->ioContext = w->handlerCtx;
   api->PostEventLoopCallback(api->GetEventLoop(), HttpCoroResumeCallback, rc);
 }
@@ -404,6 +402,7 @@ LangSlot HttpServe(LangModuleApi *api, LangSlot *args, int argc) {
 // Handler context for callback mode (persists across CoroBlock yields)
 struct HttpHandlerCtx {
   void *queueServer;
+  LangModuleApi *langApi;
   LangSlot handlerFunc;
   HttpHandlerWakeupCtx *wakeupCtx;
 };
@@ -425,7 +424,7 @@ static void HttpHandlerCtxCleanup(void *ctx) {
   }
   if (handlerCtx->handlerFunc.type == LANG_SLOT_FUNCTION) {
     // Release the VM-owned closure retain together with the opaque reference.
-    LangFreeFunctionRef(static_cast<LangFuncRef *>(handlerCtx->handlerFunc.value.ptrVal));
+    handlerCtx->langApi->FreeFunction(handlerCtx->langApi, handlerCtx->handlerFunc);
     handlerCtx->handlerFunc.value.ptrVal = nullptr;
   }
   delete handlerCtx->wakeupCtx;
@@ -577,6 +576,7 @@ static LangSlot HttpServeHandlerImpl(LangModuleApi *api, LangSlot *args, int arg
 
     handlerCtx = new HttpHandlerCtx();
     handlerCtx->queueServer = nullptr;
+    handlerCtx->langApi = api;
     handlerCtx->wakeupCtx = nullptr;
 
     // Store handler function reference
@@ -588,8 +588,8 @@ static LangSlot HttpServeHandlerImpl(LangModuleApi *api, LangSlot *args, int arg
 
     // Create wakeup context (for CoroUnblock from libhv thread)
     handlerCtx->wakeupCtx = new HttpHandlerWakeupCtx();
-    handlerCtx->wakeupCtx->alangCoro = api->heapFrame;
-    handlerCtx->wakeupCtx->alangApi = api;
+    handlerCtx->wakeupCtx->langCoro = api->heapFrame;
+    handlerCtx->wakeupCtx->langApi = api;
     handlerCtx->wakeupCtx->handlerCtx = handlerCtx;
 
     // Start queue server
@@ -645,8 +645,8 @@ LangSlot HttpListenAndServe(LangModuleApi *api, LangSlot *args, int argc) {
   }
 
   ctx = HttpContextNew();
-  ctx->alangCoro = api->heapFrame;
-  ctx->alangApi = api;
+  ctx->langCoro = api->heapFrame;
+  ctx->langApi = api;
   ctx->handle = server;
 
   api->CoroBlockWithCleanup(api, ctx, HttpContextCleanup);
@@ -750,8 +750,8 @@ static LangSlot HttpDoMethod(LangModuleApi *api, LangSlot *args, int argc, const
   }
 
   ctx = HttpContextNew();
-  ctx->alangCoro = api->heapFrame;
-  ctx->alangApi = api;
+  ctx->langCoro = api->heapFrame;
+  ctx->langApi = api;
 
   HttpHvDoAsync(method, call.url, call.body, call.bodyLen, call.headers.data(), (int)call.headers.size(),
                 call.timeoutSec, call.connectTimeoutSec, api, HttpOnResponse, ctx);
