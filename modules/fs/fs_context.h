@@ -16,22 +16,22 @@ void FsContextFree(FsContext *ctx);
 
 // Async operation context for CoroBlock pattern
 typedef struct FsAsyncContext {
-  void *alangCoro;     // HeapFrame* — coroutine to resume
-  void *alangApi;      // LangModuleApi* — for CoroUnblock call
+  void *langCoro;  // HeapFrame* — coroutine to resume
+  void *langApi;   // LangModuleApi* — for CoroUnblock call
   // Operation parameters and results
-  char *path;           // strdup'd path (for readFile/writeFile/copy/open)
-  char *mode;           // strdup'd mode (for open)
-  char *destPath;       // strdup'd destination path (for copy)
-  char *content;        // content to write or read result (malloc'd)
-  long contentLen;      // content length
-  long resultInt;       // integer result (bytes written, exit code)
-  int resultBool;       // boolean result (writeFile/copy success)
-  char *errorMsg;       // error message (nullptr if no error)
+  char *path;       // strdup'd path (for readFile/writeFile/copy/open)
+  char *mode;       // strdup'd mode (for open)
+  char *destPath;   // strdup'd destination path (for copy)
+  char *content;    // content to write or read result (malloc'd)
+  long contentLen;  // content length
+  long resultInt;   // integer result (bytes written, exit code)
+  int resultBool;   // boolean result (writeFile/copy success)
+  char *errorMsg;   // error message (nullptr if no error)
   // File object operation fields
-  FsContext *fsCtx;     // existing FsContext (for file object methods)
-  long readCount;       // bytes to read (-1 = read all)
+  FsContext *fsCtx;  // existing FsContext (for file object methods)
+  long readCount;    // bytes to read (-1 = read all)
   // File object created on resume (for open)
-  void *resultObj;      // created Object* on resume (for open)
+  void *resultObj;  // created Object* on resume (for open)
 } FsAsyncContext;
 
 FsAsyncContext *FsAsyncContextNew(void);

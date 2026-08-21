@@ -2,8 +2,8 @@
 #define __PTY_CONTEXT_H__
 
 struct PtyAsyncContext {
-  void *alangCoro;
-  void *alangApi;
+  void *langCoro;
+  void *langApi;
   int masterFd;
   int timeoutMs;
   void *readHandle;  // Windows ConPTY: output read handle (unused on POSIX)

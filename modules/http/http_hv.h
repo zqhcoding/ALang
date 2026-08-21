@@ -36,11 +36,11 @@ struct HttpHvHeader {
 // timeoutSec is the overall/read timeout; connectTimeoutSec the connect phase
 // timeout. Zero means the libhv default applies.
 void HttpHvDoAsync(const char *method, const char *url, const char *body, int bodyLen, HttpHvHeader *headers,
-                   int numHeaders, double timeoutSec, double connectTimeoutSec, LangModuleApi *api,
-                   HttpHvCallback cb, void *ctx);
+                   int numHeaders, double timeoutSec, double connectTimeoutSec, LangModuleApi *api, HttpHvCallback cb,
+                   void *ctx);
 
-void HttpHvGetAsync(const char *url, double timeoutSec, double connectTimeoutSec, LangModuleApi *api,
-                    HttpHvCallback cb, void *ctx);
+void HttpHvGetAsync(const char *url, double timeoutSec, double connectTimeoutSec, LangModuleApi *api, HttpHvCallback cb,
+                    void *ctx);
 
 void HttpHvPostAsync(const char *url, const char *body, int bodyLen, HttpHvHeader *headers, int numHeaders,
                      double timeoutSec, double connectTimeoutSec, LangModuleApi *api, HttpHvCallback cb, void *ctx);
@@ -63,15 +63,15 @@ struct HttpStreamState {
   bool abort{false};               // coroutine requested early stop
   bool active{false};              // coroutine is still interested in wakeups
   LangModuleApi *api{nullptr};
-  void *alangCoro{nullptr};
-  void *httpCtx{nullptr};          // the HttpContext to pass as resumeContext
-  LangSlot chunkCb;                // A-Lang chunk callback (MakeFunction ref)
+  void *langCoro{nullptr};
+  void *httpCtx{nullptr};  // the HttpContext to pass as resumeContext
+  LangSlot chunkCb;        // A-Lang chunk callback (MakeFunction ref)
 };
 
 // Streaming POST: sends the request in a detached worker thread and delivers
 // each decoded body chunk to the coroutine via event-loop wakeups (one wakeup
 // per chunk). The caller blocks on CoroBlockWithCleanup until the stream is
-// done or aborted. state must have api/alangCoro/httpCtx/active/chunkCb set.
+// done or aborted. state must have api/langCoro/httpCtx/active/chunkCb set.
 void HttpHvPostStreamAsync(const char *url, const char *body, int bodyLen, HttpHvHeader *headers, int numHeaders,
                            double timeoutSec, double connectTimeoutSec, const std::shared_ptr<HttpStreamState> &state);
 

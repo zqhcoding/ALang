@@ -21,9 +21,7 @@
 // Per-call cleanup passed to CoroBlockWithCleanup. VM shutdown invokes this
 // for HeapFrames abandoned in CORO_WAITING state, freeing the OsAsyncContext
 // that would otherwise leak at process exit.
-static void OsCoroContextCleanup(void *ctx) {
-  OsAsyncContextFree(static_cast<OsAsyncContext *>(ctx));
-}
+static void OsCoroContextCleanup(void *ctx) { OsAsyncContextFree(static_cast<OsAsyncContext *>(ctx)); }
 
 LangSlot OsGetenv(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
@@ -82,8 +80,8 @@ LangSlot OsSystem(LangModuleApi *api, LangSlot *args, int argc) {
 
   // First call: create context, dispatch to background thread, yield
   OsAsyncContext *ctx = OsAsyncContextNew();
-  ctx->alangCoro = api->heapFrame;
-  ctx->alangApi = api;
+  ctx->langCoro = api->heapFrame;
+  ctx->langApi = api;
   ctx->cmd = strdup(args[0].value.strVal);
   ctx->resultInt = -1;
 
@@ -101,8 +99,8 @@ LangSlot OsSystem(LangModuleApi *api, LangSlot *args, int argc) {
         CoroCompletionHub::Instance().PostCompletion(
           [](void *c2) {
             auto *oc = (OsAsyncContext *)c2;
-            auto *api = (LangModuleApi *)oc->alangApi;
-            api->CoroUnblock(api, oc->alangCoro, oc);
+            auto *api = (LangModuleApi *)oc->langApi;
+            api->CoroUnblock(api, oc->langCoro, oc);
           },
           c);
       },
@@ -161,8 +159,8 @@ LangSlot OsPopen(LangModuleApi *api, LangSlot *args, int argc) {
 
   // First call: create context, dispatch to background thread, yield
   OsAsyncContext *ctx = OsAsyncContextNew();
-  ctx->alangCoro = api->heapFrame;
-  ctx->alangApi = api;
+  ctx->langCoro = api->heapFrame;
+  ctx->langApi = api;
   ctx->cmd = strdup(args[0].value.strVal);
   ctx->mode = strdup(args[1].value.strVal);
   ctx->resultStr = nullptr;
@@ -196,8 +194,8 @@ LangSlot OsPopen(LangModuleApi *api, LangSlot *args, int argc) {
         CoroCompletionHub::Instance().PostCompletion(
           [](void *c2) {
             auto *oc = (OsAsyncContext *)c2;
-            auto *api = (LangModuleApi *)oc->alangApi;
-            api->CoroUnblock(api, oc->alangCoro, oc);
+            auto *api = (LangModuleApi *)oc->langApi;
+            api->CoroUnblock(api, oc->langCoro, oc);
           },
           c);
       },
@@ -247,8 +245,8 @@ LangSlot OsPopenBytes(LangModuleApi *api, LangSlot *args, int argc) {
 
   // First call: create context, dispatch to background thread, yield
   OsAsyncContext *ctx = OsAsyncContextNew();
-  ctx->alangCoro = api->heapFrame;
-  ctx->alangApi = api;
+  ctx->langCoro = api->heapFrame;
+  ctx->langApi = api;
   ctx->cmd = strdup(args[0].value.strVal);
   ctx->mode = strdup(args[1].value.strVal);
   ctx->resultStr = nullptr;
@@ -282,8 +280,8 @@ LangSlot OsPopenBytes(LangModuleApi *api, LangSlot *args, int argc) {
         CoroCompletionHub::Instance().PostCompletion(
           [](void *c2) {
             auto *oc = (OsAsyncContext *)c2;
-            auto *api = (LangModuleApi *)oc->alangApi;
-            api->CoroUnblock(api, oc->alangCoro, oc);
+            auto *api = (LangModuleApi *)oc->langApi;
+            api->CoroUnblock(api, oc->langCoro, oc);
           },
           c);
       },

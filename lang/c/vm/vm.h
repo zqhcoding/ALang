@@ -1931,7 +1931,7 @@ class VM {
   // CoroBlock yield (sets coroYieldRequested_ + rewinds PC; caller must keep the
   // operand stack intact for re-dispatch). On yield *yielded is set true and the
   // returned Slot is invalid; otherwise the result Slot is returned.
-  Slot CallNative(LangNativeFunc nativeFunc, LangModuleApi *apiStruct, LangSlot *alangArgs, int argc, bool *yielded);
+  Slot CallNative(LangNativeFunc nativeFunc, LangModuleApi *apiStruct, LangSlot *langArgs, int argc, bool *yielded);
   // Handle a native function call with keyword args: reorders posArgs/kwPairs
   // against the native's registered parameter names, invokes it and returns the
   // result. On CoroBlock yield, *yielded is set and the caller must restore the
@@ -2668,11 +2668,11 @@ class VM {
     }                                                                                                                  \
   }
 // Slot conversion helpers (defined in module_api.cc)
-LangSlot ConvertVmSlotToAlangSlot(VM *vm, const Slot &slot);
-Slot ConvertAlangSlotToVmSlot(VM *vm, const LangSlot &aslot);
+LangSlot ConvertVmSlotToLangSlot(VM *vm, const Slot &slot);
+Slot ConvertLangSlotToVmSlot(VM *vm, const LangSlot &aslot);
 void CleanupUnconsumedArgs(LangSlot *args, size_t count);
 void FreeLangSlotString(const char *str);
-void ConsumeLangSlotGCRef(const LangSlot &resultSlot, const LangSlot *alangArgs, size_t argsSize);
+void ConsumeLangSlotGCRef(const LangSlot &resultSlot, const LangSlot *langArgs, size_t argsSize);
 void FreeLangSlotFunction(LangSlot &slot);
 void GcTraceCallResultRetainers(GcCollector &gc);
 void ClearCallResultRetainers();

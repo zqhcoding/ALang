@@ -38,9 +38,7 @@ static void PtyAsyncContextFree(PtyAsyncContext *ctx) {
 // Per-call cleanup passed to CoroBlockWithCleanup. VM shutdown invokes this
 // for HeapFrames abandoned in CORO_WAITING state, freeing the
 // PtyAsyncContext that would otherwise leak at process exit.
-static void PtyCoroContextCleanup(void *ctx) {
-  PtyAsyncContextFree(static_cast<PtyAsyncContext *>(ctx));
-}
+static void PtyCoroContextCleanup(void *ctx) { PtyAsyncContextFree(static_cast<PtyAsyncContext *>(ctx)); }
 
 static HANDLE GetHandleAttr(LangModuleApi *api, void *obj, const char *name) {
   LangSlot s = api->GetAttr(api, obj, name);
@@ -212,8 +210,7 @@ LangSlot PtySpawn(LangModuleApi *api, LangSlot *args, int argc) {
   SIZE_T sz = 0;
   InitializeProcThreadAttributeList(nullptr, 1, 0, &sz);
   si.lpAttributeList = static_cast<PPROC_THREAD_ATTRIBUTE_LIST>(malloc(sz));
-  if (si.lpAttributeList == nullptr ||
-      !InitializeProcThreadAttributeList(si.lpAttributeList, 1, 0, &sz)) {
+  if (si.lpAttributeList == nullptr || !InitializeProcThreadAttributeList(si.lpAttributeList, 1, 0, &sz)) {
     CloseHandle(inRead);
     CloseHandle(inWrite);
     CloseHandle(outRead);
@@ -222,7 +219,8 @@ LangSlot PtySpawn(LangModuleApi *api, LangSlot *args, int argc) {
     api->ThrowError(api, "pty.spawn: InitializeProcThreadAttributeList failed");
     return api->MakeVoid();
   }
-  if (!UpdateProcThreadAttribute(si.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, hpc, sizeof(hpc), nullptr, nullptr)) {
+  if (!UpdateProcThreadAttribute(si.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, hpc, sizeof(hpc), nullptr,
+                                 nullptr)) {
     CloseHandle(inRead);
     CloseHandle(inWrite);
     CloseHandle(outRead);
@@ -440,8 +438,8 @@ LangSlot PtyRead(LangModuleApi *api, LangSlot *args, int argc) {
     api->ThrowError(api, "pty.read: allocation failed");
     return api->MakeString("");
   }
-  ctx->alangCoro = api->heapFrame;
-  ctx->alangApi = api;
+  ctx->langCoro = api->heapFrame;
+  ctx->langApi = api;
   ctx->timeoutMs = timeoutMs;
   ctx->readHandle = outRead;
 
@@ -463,8 +461,8 @@ LangSlot PtyRead(LangModuleApi *api, LangSlot *args, int argc) {
         CoroCompletionHub::Instance().PostCompletion(
           [](void *c2) {
             auto *pc = static_cast<PtyAsyncContext *>(c2);
-            auto *api = static_cast<LangModuleApi *>(pc->alangApi);
-            api->CoroUnblock(api, pc->alangCoro, pc);
+            auto *api = static_cast<LangModuleApi *>(pc->langApi);
+            api->CoroUnblock(api, pc->langCoro, pc);
           },
           c);
       },

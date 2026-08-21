@@ -4,10 +4,10 @@
 #include <stdint.h>
 
 typedef struct TimeAsyncContext {
-  void *alangCoro;    // HeapFrame* — coroutine to resume
-  void *alangApi;     // LangModuleApi* — for CoroUnblock call
-  uint32_t delayMs;   // sleep duration in ms
-  void *handle;       // CoroCompletionHub timer handle
+  void *langCoro;    // HeapFrame* — coroutine to resume
+  void *langApi;     // LangModuleApi* — for CoroUnblock call
+  uint32_t delayMs;  // sleep duration in ms
+  void *handle;      // CoroCompletionHub timer handle
 } TimeAsyncContext;
 
 TimeAsyncContext *TimeAsyncContextNew(void);

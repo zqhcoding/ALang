@@ -2,13 +2,13 @@
 # strdup'd strings or over-GcUnref objects.
 #
 # Bug 1 (strdup double-free): thread-local s_langSlotOwnedStrings tracks
-# strdup'd strings from ConvertVmSlotToAlangSlot. When a native module
+# strdup'd strings from ConvertVmSlotToLangSlot. When a native module
 # method with string args runs inside another native call (e.g., http.serve
 # handler calls json.parse), the inner CleanupUnconsumedArgs frees ALL
 # entries in s_langSlotOwnedStrings — including strings from the outer call.
 # On outer CleanupUnconsumedArgs, CleanupLangSlotArgs double-frees.
 #
-# Bug 2 (LANG_SLOT_OBJECT over-GcUnref): ConvertAlangSlotToVmSlot for
+# Bug 2 (LANG_SLOT_OBJECT over-GcUnref): ConvertLangSlotToVmSlot for
 # LANG_SLOT_OBJECT called GcRef then GcUnref (net zero refcount change),
 # but the Slot destructor also GcUnref'd. This over-decremented the
 # object's refcount when the result was the same object as an arg.

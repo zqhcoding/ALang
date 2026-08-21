@@ -44,9 +44,7 @@ static void PtyAsyncContextFree(PtyAsyncContext *ctx) {
 // Per-call cleanup passed to CoroBlockWithCleanup. VM shutdown invokes this
 // for HeapFrames abandoned in CORO_WAITING state, freeing the
 // PtyAsyncContext that would otherwise leak at process exit.
-static void PtyCoroContextCleanup(void *ctx) {
-  PtyAsyncContextFree(static_cast<PtyAsyncContext *>(ctx));
-}
+static void PtyCoroContextCleanup(void *ctx) { PtyAsyncContextFree(static_cast<PtyAsyncContext *>(ctx)); }
 
 static int GetMasterFd(LangModuleApi *api, void *obj) {
   LangSlot fdSlot = api->GetAttr(api, obj, "__masterFd");
@@ -275,8 +273,8 @@ LangSlot PtyRead(LangModuleApi *api, LangSlot *args, int argc) {
     api->ThrowError(api, "pty.read: allocation failed");
     return api->MakeString("");
   }
-  ctx->alangCoro = api->heapFrame;
-  ctx->alangApi = api;
+  ctx->langCoro = api->heapFrame;
+  ctx->langApi = api;
   ctx->masterFd = masterFd;
   ctx->timeoutMs = timeoutMs;
 
@@ -305,8 +303,8 @@ LangSlot PtyRead(LangModuleApi *api, LangSlot *args, int argc) {
         CoroCompletionHub::Instance().PostCompletion(
           [](void *c2) {
             auto *pc = static_cast<PtyAsyncContext *>(c2);
-            auto *api = static_cast<LangModuleApi *>(pc->alangApi);
-            api->CoroUnblock(api, pc->alangCoro, pc);
+            auto *api = static_cast<LangModuleApi *>(pc->langApi);
+            api->CoroUnblock(api, pc->langCoro, pc);
           },
           c);
       },

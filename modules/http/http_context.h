@@ -5,8 +5,8 @@
 
 typedef struct HttpContext {
   void *handle;
-  void *alangCoro;
-  void *alangApi;
+  void *langCoro;
+  void *langApi;
   int resultType;
   long resultInt;
   const char *resultStr;

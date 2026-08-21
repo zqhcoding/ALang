@@ -7737,7 +7737,7 @@ static LangSlot BadReturn(LangModuleApi *api, LangSlot *args, int argc) {
 
 **直接返回 `args[i]`（不经过 `Make*`）的风险：**
 
-1. **对象过早释放**：返回的 LangSlot 不拥有独立的 GC 引用。VM 的 `ConvertAlangSlotToVmSlot` 在转换结果时会添加 `GcRef`（通过 `WrapObject`），但 VM 会假设此 `GcRef` 是**唯一**的引用。如果该对象原本只被 `args[i]` 的 LangSlot 引用（引用计数为 1），转换后的 VM Slot 会将其增加到 2。然而当 `CleanupLangSlotArgs` 释放 `args[i]` 的引用时，引用计数降为 1，导致对象泄漏（直到 GC 扫描回收）。更严重的是，defensive `GcUnref` 逻辑会将此引用过度递减，导致**引用计数归零 → RC 立即释放 → 后续 VM Slot 成为悬空指针 → use-after-free 崩溃**。
+1. **对象过早释放**：返回的 LangSlot 不拥有独立的 GC 引用。VM 的 `ConvertLangSlotToVmSlot` 在转换结果时会添加 `GcRef`（通过 `WrapObject`），但 VM 会假设此 `GcRef` 是**唯一**的引用。如果该对象原本只被 `args[i]` 的 LangSlot 引用（引用计数为 1），转换后的 VM Slot 会将其增加到 2。然而当 `CleanupLangSlotArgs` 释放 `args[i]` 的引用时，引用计数降为 1，导致对象泄漏（直到 GC 扫描回收）。更严重的是，defensive `GcUnref` 逻辑会将此引用过度递减，导致**引用计数归零 → RC 立即释放 → 后续 VM Slot 成为悬空指针 → use-after-free 崩溃**。
 
 2. **字符串双重释放**：直接返回 `args[i]`（类型 `LANG_SLOT_STRING`）会使字符串的 `strdup` 指针被两个 LangSlot 共享。当两个 LangSlot 都被清理时，会调用 `free()` 两次 → **double-free**。
 
@@ -7747,10 +7747,10 @@ static LangSlot BadReturn(LangModuleApi *api, LangSlot *args, int argc) {
 
 #### 安全使用 `args[i]` 的例外：容器操作函数
 
-以下 `LangModuleApi` 函数**可以安全地接受 `args[i]`**，因为它们在内部通过 `ConvertAlangSlotToVmSlot` 正确处理了引用计数和字符串所有权：
+以下 `LangModuleApi` 函数**可以安全地接受 `args[i]`**，因为它们在内部通过 `ConvertLangSlotToVmSlot` 正确处理了引用计数和字符串所有权：
 
 ```cpp
-// ✓ 安全：SetAttr 内部调用 ConvertAlangSlotToVmSlot（为对象 +1 GcRef，为字符串 strdup）
+// ✓ 安全：SetAttr 内部调用 ConvertLangSlotToVmSlot（为对象 +1 GcRef，为字符串 strdup）
 api->SetAttr(api, obj.value.objVal, "ref", args[0]);
 
 // ✓ 安全：ListAppend 内部同样处理
@@ -7854,7 +7854,7 @@ static LangSlot MakeIdSet(LangModuleApi *api, LangSlot *args, int argc) {
 `LANG_SLOT_OBJECT` 类型的对象由 GC 管理。引用计数规则：
 
 1. **`api->MakeObject(api)`**：创建新对象并增加一次 GC 引用（`GcRef`）。返回的 LangSlot 拥有此引用
-2. **参数中的对象**：`args[i].value.objVal` 已由 VM 的 `ConvertVmSlotToAlangSlot` 增加了 `GcRef`，模块可以安全使用
+2. **参数中的对象**：`args[i].value.objVal` 已由 VM 的 `ConvertVmSlotToLangSlot` 增加了 `GcRef`，模块可以安全使用
 3. **模块内部临时对象**：通过 `MakeObject` 创建的临时对象如果不返回给调用方，其 GC 引用不会被显式释放。这些对象会在下次 GC 扫描时被回收
 4. **GC 安全性**：`MakeObject` 创建的对象在返回调用方之前保持活跃。如果在 `MakeObject` 和 `return` 之间触发了 GC（例如通过大量 ListAppend 分配），新对象可能被回收。但 `MakeObject` 在创建时设置 `marked = true`，GC 扫描不会回收标记为 true 的对象。**重要**：如果模块在 `MakeObject` 之后长时间持有对象引用而不返回，且期间触发了 GC 扫描，对象可能被取消标记 → 在下次扫描时被回收。对于这种情况，应使用 `api->RetainObject`/`api->ReleaseObject`（见 21.8 节）
 5. **不要直接使用 `GcRef`/`GcUnref`**：这些是内部 API，模块不应直接调用。所有引用管理通过 `Make*` 和 `CleanupLangSlotArgs` 自动完成
@@ -8149,7 +8149,7 @@ $$-2^{47} \leq n \leq 2^{47}-1 \quad (\approx -1.4 \times 10^{14} \text{ ~ } 1.4
 - **NaN-boxing**：Slot 仅 8 字节，利用 IEEE 754 NaN 的尾数区编码非浮点类型。缓存效率高、值传递开销小
 - **整数范围 48-bit**：大部分场景（数组索引、计数器、常规数学运算）足够，极大值用 float 代替
 - **GC 引用计数**：Slot 的拷贝构造/析构函数自动调用 `GcRef`/`GcUnref` 管理 GC 对象的引用计数
-- **公共 API**：外部 C API 使用 16 字节的 `LangSlot`（显式标签+联合体），与内部 8 字节 `Slot` 通过 `ConvertVmSlotToAlangSlot`/`ConvertAlangSlotToVmSlot` 双向转换
+- **公共 API**：外部 C API 使用 16 字节的 `LangSlot`（显式标签+联合体），与内部 8 字节 `Slot` 通过 `ConvertVmSlotToLangSlot`/`ConvertLangSlotToVmSlot` 双向转换
 
 **SlotType 枚举**（`vm.h:69-110`）：
 

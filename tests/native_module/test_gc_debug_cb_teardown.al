@@ -37,7 +37,7 @@ Check("churn_done", true)
 
 # ---- Test 3: set callback, churn, then clear ----
 # Set a simple callback (no upvalues to avoid the unrelated
-# ConvertAlangSlotToVmSlot arg-rooting issue).
+# ConvertLangSlotToVmSlot arg-rooting issue).
 testNativeMod.set_debug_cb(void)
 i = 0
 while i < 50 {

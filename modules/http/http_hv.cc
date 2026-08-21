@@ -93,8 +93,8 @@ static void HttpDoRequestSync(HttpRequestTask *task) {
 }
 
 void HttpHvDoAsync(const char *method, const char *url, const char *body, int bodyLen, HttpHvHeader *headers,
-                   int numHeaders, double timeoutSec, double connectTimeoutSec, LangModuleApi *api,
-                   HttpHvCallback cb, void *ctx) {
+                   int numHeaders, double timeoutSec, double connectTimeoutSec, LangModuleApi *api, HttpHvCallback cb,
+                   void *ctx) {
   if (url == nullptr) {
     cb(ctx, nullptr);
     return;
@@ -170,7 +170,7 @@ static void HttpStreamResumeCallback(void *ctx) {
     active = state->active;
   }
   if (active) {
-    state->api->CoroUnblock(state->api, state->alangCoro, state->httpCtx);
+    state->api->CoroUnblock(state->api, state->langCoro, state->httpCtx);
     state->api->StopEventLoop(state->api->GetEventLoop());
   }
   delete w;

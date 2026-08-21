@@ -5,8 +5,8 @@
 
 typedef struct SocketContext {
   void *handle;
-  void *alangCoro;
-  void *alangApi;
+  void *langCoro;
+  void *langApi;
   void *userData;
   int resultType;
   long resultInt;

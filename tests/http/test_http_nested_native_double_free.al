@@ -1,7 +1,7 @@
 # Test: nested native module calls must not double-free strdup'd strings.
 #
 # Bug: thread-local s_langSlotOwnedStrings tracked strdup'd strings from
-# ConvertVmSlotToAlangSlot. When http.serve() dispatches a request, the
+# ConvertVmSlotToLangSlot. When http.serve() dispatches a request, the
 # handler runs inside the native call. If the handler itself calls another
 # native module method (json.parse, os.getEnv, etc.), that inner call's
 # CleanupUnconsumedArgs iterates s_langSlotOwnedStrings and frees ALL
@@ -26,7 +26,7 @@ function HandleNestedNative(req) {
     p = req.get("path")
     if p == "/json" {
         # json.parse is a native module call with a string argument.
-        # This triggers ConvertVmSlotToAlangSlot → strdup → s_langSlotOwnedStrings.
+        # This triggers ConvertVmSlotToLangSlot → strdup → s_langSlotOwnedStrings.
         result = json.parse("{\"status\": \"ok\"}")
         return json.stringify(result)
     }

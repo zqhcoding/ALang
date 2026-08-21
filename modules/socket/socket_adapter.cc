@@ -37,9 +37,7 @@ static const char kCtxKey[] = "__ctx__";
 // NOT used by TcpRead — there the ctx is borrowed from a conn object whose
 // __finalize (SocketTcpFinalize) already frees it, so registering cleanup
 // here would double-free via the finalizer path during ReleaseAll.
-static void SocketCoroContextCleanup(void *ctx) {
-  SocketContextFree(static_cast<SocketContext *>(ctx));
-}
+static void SocketCoroContextCleanup(void *ctx) { SocketContextFree(static_cast<SocketContext *>(ctx)); }
 
 // Forward declarations of static callbacks
 static void OnTcpConnectEvent(void *ctx, int fd, uint32_t events);
@@ -92,8 +90,8 @@ LangSlot SocketTcpConnect(LangModuleApi *api, LangSlot *args, int argc) {
   int port = (int)args[1].value.intVal;
 
   ctx = SocketContextNew();
-  ctx->alangCoro = api->heapFrame;
-  ctx->alangApi = api;
+  ctx->langCoro = api->heapFrame;
+  ctx->langApi = api;
 
   // Launch async DNS + connect in background thread
   SocketTcpConnectAsync(host, port, api, OnTcpConnectReady, ctx);
@@ -109,7 +107,7 @@ static void OnTcpConnectEvent(void *ctxVoid, int fd, uint32_t events) {
     return;
   }
 
-  auto *api = static_cast<LangModuleApi *>(ctx->alangApi);
+  auto *api = static_cast<LangModuleApi *>(ctx->langApi);
 
   // Check if connect succeeded
   int err = 0;
@@ -119,7 +117,7 @@ static void OnTcpConnectEvent(void *ctxVoid, int fd, uint32_t events) {
     api->UnwatchFd(api->GetEventLoop(), fd);
     SOCK_CLOSE(fd);
     ctx->handle = nullptr;
-    api->CoroUnblock(api, ctx->alangCoro, ctx);
+    api->CoroUnblock(api, ctx->langCoro, ctx);
     api->StopEventLoop(api->GetEventLoop());
     return;
   }
@@ -128,7 +126,7 @@ static void OnTcpConnectEvent(void *ctxVoid, int fd, uint32_t events) {
   api->WatchFd(api->GetEventLoop(), fd, LANG_EVENT_READ, OnTcpReadEvent, ctx);
 
   // Unblock the coroutine and stop event loop so scheduler can resume it
-  api->CoroUnblock(api, ctx->alangCoro, ctx);
+  api->CoroUnblock(api, ctx->langCoro, ctx);
   api->StopEventLoop(api->GetEventLoop());
 }
 
@@ -139,7 +137,7 @@ static void OnTcpReadEvent(void *ctxVoid, int fd, uint32_t events) {
     return;
   }
 
-  auto *api = static_cast<LangModuleApi *>(ctx->alangApi);
+  auto *api = static_cast<LangModuleApi *>(ctx->langApi);
 
   char buf[4096];
   int n = (int)SOCK_READ(fd, buf, sizeof(buf));
@@ -151,7 +149,7 @@ static void OnTcpReadEvent(void *ctxVoid, int fd, uint32_t events) {
         ctx->resultStr = nullptr;
       }
       ctx->handle = nullptr;
-      api->CoroUnblock(api, ctx->alangCoro, ctx);
+      api->CoroUnblock(api, ctx->langCoro, ctx);
       api->StopEventLoop(api->GetEventLoop());
       return;
     }
@@ -164,7 +162,7 @@ static void OnTcpReadEvent(void *ctxVoid, int fd, uint32_t events) {
     ctx->resultStr = data;
     ctx->resultInt = n;
     ctx->resultType = 3;
-    api->CoroUnblock(api, ctx->alangCoro, ctx);
+    api->CoroUnblock(api, ctx->langCoro, ctx);
     api->StopEventLoop(api->GetEventLoop());
   } else if (n == 0) {
     // Connection closed by peer — return empty string to signal EOF
@@ -176,7 +174,7 @@ static void OnTcpReadEvent(void *ctxVoid, int fd, uint32_t events) {
     api->UnwatchFd(api->GetEventLoop(), fd);
     SOCK_CLOSE(fd);
     ctx->handle = nullptr;
-    api->CoroUnblock(api, ctx->alangCoro, ctx);
+    api->CoroUnblock(api, ctx->langCoro, ctx);
     api->StopEventLoop(api->GetEventLoop());
   } else {
     // read() error
@@ -190,7 +188,7 @@ static void OnTcpReadEvent(void *ctxVoid, int fd, uint32_t events) {
     api->UnwatchFd(api->GetEventLoop(), fd);
     SOCK_CLOSE(fd);
     ctx->handle = nullptr;
-    api->CoroUnblock(api, ctx->alangCoro, ctx);
+    api->CoroUnblock(api, ctx->langCoro, ctx);
     api->StopEventLoop(api->GetEventLoop());
   }
 }
@@ -198,11 +196,11 @@ static void OnTcpReadEvent(void *ctxVoid, int fd, uint32_t events) {
 // Called on event loop thread after async DNS + connect completes
 static void OnTcpConnectReady(void *ctxVoid, int fd) {
   SocketContext *ctx = static_cast<SocketContext *>(ctxVoid);
-  auto *api = static_cast<LangModuleApi *>(ctx->alangApi);
+  auto *api = static_cast<LangModuleApi *>(ctx->langApi);
 
   if (fd < 0) {
     ctx->handle = nullptr;
-    api->CoroUnblock(api, ctx->alangCoro, ctx);
+    api->CoroUnblock(api, ctx->langCoro, ctx);
     api->StopEventLoop(api->GetEventLoop());
     return;
   }
@@ -213,7 +211,7 @@ static void OnTcpConnectReady(void *ctxVoid, int fd) {
   if (ret != 0) {
     SOCK_CLOSE(fd);
     ctx->handle = nullptr;
-    api->CoroUnblock(api, ctx->alangCoro, ctx);
+    api->CoroUnblock(api, ctx->langCoro, ctx);
     api->StopEventLoop(api->GetEventLoop());
     return;
   }
@@ -277,8 +275,8 @@ LangSlot SocketTcpRecv(LangModuleApi *api, LangSlot *args, int argc) {
     return api->MakeVoid();
   }
 
-  ctx->alangCoro = api->heapFrame;
-  ctx->alangApi = api;
+  ctx->langCoro = api->heapFrame;
+  ctx->langApi = api;
   ctx->resultStr = nullptr;
   ctx->resultInt = 0;
 
@@ -379,7 +377,7 @@ static void OnUdpReadEvent(void *ctxVoid, int fd, uint32_t events) {
     return;
   }
 
-  auto *api = static_cast<LangModuleApi *>(ctx->alangApi);
+  auto *api = static_cast<LangModuleApi *>(ctx->langApi);
 
   struct sockaddr_in peerAddr;
   socklen_t addrlen = sizeof(peerAddr);
@@ -401,7 +399,7 @@ static void OnUdpReadEvent(void *ctxVoid, int fd, uint32_t events) {
     }
     ctx->resultInt = 0;
     ctx->resultPort = 0;
-    api->CoroUnblock(api, ctx->alangCoro, ctx);
+    api->CoroUnblock(api, ctx->langCoro, ctx);
     api->StopEventLoop(api->GetEventLoop());
     return;
   }
@@ -423,7 +421,7 @@ static void OnUdpReadEvent(void *ctxVoid, int fd, uint32_t events) {
   inet_ntop(AF_INET, &peerAddr.sin_addr, peerHost, sizeof(peerHost));
   ctx->peerHost = strdup(peerHost);
 
-  api->CoroUnblock(api, ctx->alangCoro, ctx);
+  api->CoroUnblock(api, ctx->langCoro, ctx);
   api->StopEventLoop(api->GetEventLoop());
 }
 
@@ -436,8 +434,8 @@ LangSlot SocketUdpBind(LangModuleApi *api, LangSlot *args, int argc) {
   int port = (int)args[1].value.intVal;
 
   SocketContext *ctx = SocketContextNew();
-  ctx->alangCoro = nullptr;
-  ctx->alangApi = api;
+  ctx->langCoro = nullptr;
+  ctx->langApi = api;
   ctx->resultStr = nullptr;
   ctx->peerHost = nullptr;
 
@@ -501,8 +499,8 @@ LangSlot SocketUdpRecvfrom(LangModuleApi *api, LangSlot *args, int argc) {
     return api->MakeVoid();
   }
 
-  ctx->alangCoro = api->heapFrame;
-  ctx->alangApi = api;
+  ctx->langCoro = api->heapFrame;
+  ctx->langApi = api;
 
   api->CoroBlockWithCleanup(api, ctx, SocketCoroContextCleanup);
   return api->MakeVoid();
@@ -537,7 +535,7 @@ static void OnDnsResolved(void *ctxPtr, const char *result) {
     return;
   }
 
-  auto *api = static_cast<LangModuleApi *>(ctx->alangApi);
+  auto *api = static_cast<LangModuleApi *>(ctx->langApi);
 
   if (result != nullptr) {
     ctx->resultStr = strdup(result);
@@ -545,7 +543,7 @@ static void OnDnsResolved(void *ctxPtr, const char *result) {
     ctx->resultStr = nullptr;
   }
 
-  api->CoroUnblock(api, ctx->alangCoro, ctx);
+  api->CoroUnblock(api, ctx->langCoro, ctx);
   api->StopEventLoop(api->GetEventLoop());
 }
 
@@ -570,8 +568,8 @@ LangSlot SocketDnsResolve(LangModuleApi *api, LangSlot *args, int argc) {
   const char *hostname = args[0].value.strVal;
 
   ctx = SocketContextNew();
-  ctx->alangCoro = api->heapFrame;
-  ctx->alangApi = api;
+  ctx->langCoro = api->heapFrame;
+  ctx->langApi = api;
   ctx->resultStr = nullptr;
 
   SocketDnsResolve(hostname, api, OnDnsResolved, ctx);

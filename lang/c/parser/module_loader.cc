@@ -46,9 +46,9 @@ ModuleLoader::ModuleLoader() {
   // independent of where the user runs the program.
 
   // Add path from environment variable if set
-  const char *alangPath = std::getenv("ALANG_PATH");
-  if (alangPath != nullptr) {
-    importPaths_.push_back(alangPath);
+  const char *langPath = std::getenv("ALANG_PATH");
+  if (langPath != nullptr) {
+    importPaths_.push_back(langPath);
   }
 
   // Add path relative to the alang binary's directory

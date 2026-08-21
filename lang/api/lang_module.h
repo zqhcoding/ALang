@@ -75,7 +75,7 @@ typedef struct {
 } LangSlot;
 
 // Heap-allocated bytes payload for LANG_SLOT_BYTES slots.
-// Created by MakeBytes and freed by the VM's ConvertAlangSlotToVmSlot.
+// Created by MakeBytes and freed by the VM's ConvertLangSlotToVmSlot.
 #ifdef _MSC_VER
 #pragma warning(push)
 #pragma warning(disable : 4200)  // nonstandard extension: zero-sized array

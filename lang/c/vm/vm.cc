@@ -5746,14 +5746,14 @@ void VM::InstDoCall(ssize_t offset) {
 
     // Convert stack Slots to LangSlot array
     LangSlotScopeGuard lsg;
-    std::vector<LangSlot> alangArgs(argsSize);
+    std::vector<LangSlot> langArgs(argsSize);
     auto argStartIndex = stack.Size() - argsSize;
     for (size_t i = 0; i < argsSize; ++i) {
-      alangArgs[i] = ConvertVmSlotToAlangSlot(this, stack[argStartIndex + i]);
+      langArgs[i] = ConvertVmSlotToLangSlot(this, stack[argStartIndex + i]);
     }
 
     bool yielded = false;
-    Slot vmResult = CallNative(nativeFunc, apiStruct, alangArgs.data(), static_cast<int>(argsSize), &yielded);
+    Slot vmResult = CallNative(nativeFunc, apiStruct, langArgs.data(), static_cast<int>(argsSize), &yielded);
     if (yielded) {
       // CallNative rewound PC; func + args stay on the stack for re-dispatch.
       return;
@@ -5818,7 +5818,7 @@ void VM::InstDoCall(ssize_t offset) {
   }
 }
 
-Slot VM::CallNative(LangNativeFunc nativeFunc, LangModuleApi *apiStruct, LangSlot *alangArgs, int argc, bool *yielded) {
+Slot VM::CallNative(LangNativeFunc nativeFunc, LangModuleApi *apiStruct, LangSlot *langArgs, int argc, bool *yielded) {
   *yielded = false;
 
   // Set heap_frame to current coroutine (nullptr if not in coroutine context)
@@ -5842,13 +5842,13 @@ Slot VM::CallNative(LangNativeFunc nativeFunc, LangModuleApi *apiStruct, LangSlo
   GcGuard _g;
   LangSlot resultSlot;
   try {
-    resultSlot = nativeFunc(apiStruct, alangArgs, argc);
+    resultSlot = nativeFunc(apiStruct, langArgs, argc);
   } catch (...) {
-    // nativeFunc threw: alangArgs' LangFuncRef / strdup'd strings and leftover
+    // nativeFunc threw: langArgs' LangFuncRef / strdup'd strings and leftover
     // s_langSlotOwnedStrings were never consumed (cleanup below is bypassed).
     // Free them now, before ~LangSlotScopeGuard (in the caller) discards the
     // tracking sets via PopLangSlotScope - otherwise they leak.
-    CleanupUnconsumedArgs(alangArgs, static_cast<size_t>(argc));
+    CleanupUnconsumedArgs(langArgs, static_cast<size_t>(argc));
     throw;
   }
 
@@ -5856,14 +5856,14 @@ Slot VM::CallNative(LangNativeFunc nativeFunc, LangModuleApi *apiStruct, LangSlo
   // on resume. The caller must leave the operand stack intact (func + args).
   if (currentCoro_ != nullptr && currentCoro_->state == CORO_WAITING) {
     // The native function returned a result before yielding (typically
-    // MakeString("") / MakeVoid()). ConvertAlangSlotToVmSlot would free the
+    // MakeString("") / MakeVoid()). ConvertLangSlotToVmSlot would free the
     // strdup'd string - but since we skip conversion, free it here.
     if (resultSlot.type == LANG_SLOT_STRING) {
       FreeLangSlotString(resultSlot.value.strVal);
     }
     FreeLangSlotFunction(resultSlot);
-    ConsumeLangSlotGCRef(resultSlot, alangArgs, static_cast<size_t>(argc));
-    CleanupUnconsumedArgs(alangArgs, static_cast<size_t>(argc));
+    ConsumeLangSlotGCRef(resultSlot, langArgs, static_cast<size_t>(argc));
+    CleanupUnconsumedArgs(langArgs, static_cast<size_t>(argc));
     // ~LangSlotScopeGuard (in the caller) calls PopLangSlotScope()
     ip_ = frame_->instsBase + frame_->pc - 1;
     frame_->pc = ip_ - frame_->instsBase;  // Must update pc too - AnchorIP() uses it on resume
@@ -5873,11 +5873,11 @@ Slot VM::CallNative(LangNativeFunc nativeFunc, LangModuleApi *apiStruct, LangSlo
   }
 
   // Convert result back to VM Slot
-  Slot vmResult = ConvertAlangSlotToVmSlot(this, resultSlot);
+  Slot vmResult = ConvertLangSlotToVmSlot(this, resultSlot);
 
-  ConsumeLangSlotGCRef(resultSlot, alangArgs, static_cast<size_t>(argc));
+  ConsumeLangSlotGCRef(resultSlot, langArgs, static_cast<size_t>(argc));
 
-  CleanupUnconsumedArgs(alangArgs, static_cast<size_t>(argc));
+  CleanupUnconsumedArgs(langArgs, static_cast<size_t>(argc));
   return vmResult;
 }
 
@@ -5939,12 +5939,12 @@ Slot VM::CallNativeKw(NativeFuncExt *nativeFuncExt, const std::vector<Slot> &pos
   // conversion and the native call.
   GcGuard _g;
   LangSlotScopeGuard lsg;
-  std::vector<LangSlot> alangArgs(paramsSize);
+  std::vector<LangSlot> langArgs(paramsSize);
   for (size_t i = 0; i < paramsSize; ++i) {
-    alangArgs[i] = ConvertVmSlotToAlangSlot(this, initArgs[i]);
+    langArgs[i] = ConvertVmSlotToLangSlot(this, initArgs[i]);
   }
 
-  return CallNative(nativeFunc, apiStruct, alangArgs.data(), static_cast<int>(paramsSize), yielded);
+  return CallNative(nativeFunc, apiStruct, langArgs.data(), static_cast<int>(paramsSize), yielded);
 }
 
 // Call function with keyword args. offset = (posCount << 20) | kwPairCount
@@ -10170,9 +10170,9 @@ void VM::InstCallMethod(ssize_t offset) {
 
       // Convert args to LangSlot array
       LangSlotScopeGuard lsg;
-      std::vector<LangSlot> alangArgs(argsSize);
+      std::vector<LangSlot> langArgs(argsSize);
       for (size_t i = 0; i < argsSize; ++i) {
-        alangArgs[i] = ConvertVmSlotToAlangSlot(this, *(callerStack.rbegin() + argsSize - 1 - i));
+        langArgs[i] = ConvertVmSlotToLangSlot(this, *(callerStack.rbegin() + argsSize - 1 - i));
       }
 
       // Call native method. GcGuard protects GC objects referenced only by
@@ -10181,14 +10181,14 @@ void VM::InstCallMethod(ssize_t offset) {
       GcGuard _g;
       LangSlot resultSlot;
       try {
-        resultSlot = nativeFunc(apiStruct, alangArgs.data(), static_cast<int>(argsSize));
+        resultSlot = nativeFunc(apiStruct, langArgs.data(), static_cast<int>(argsSize));
       } catch (...) {
-        // nativeFunc threw: alangArgs' LangFuncRef / strdup'd strings and the
+        // nativeFunc threw: langArgs' LangFuncRef / strdup'd strings and the
         // leftover s_langSlotOwnedStrings were never consumed (the cleanup
         // below is bypassed by unwinding). Free them now, while the tracking
         // sets are still intact and before ~LangSlotScopeGuard discards them -
         // otherwise they leak (e.g. streaming http.post whose chunkCb throws).
-        CleanupUnconsumedArgs(alangArgs.data(), argsSize);
+        CleanupUnconsumedArgs(langArgs.data(), argsSize);
         throw;
       }
 
@@ -10198,8 +10198,8 @@ void VM::InstCallMethod(ssize_t offset) {
           FreeLangSlotString(resultSlot.value.strVal);
         }
         FreeLangSlotFunction(resultSlot);
-        ConsumeLangSlotGCRef(resultSlot, alangArgs.data(), argsSize);
-        CleanupUnconsumedArgs(alangArgs.data(), argsSize);
+        ConsumeLangSlotGCRef(resultSlot, langArgs.data(), argsSize);
+        CleanupUnconsumedArgs(langArgs.data(), argsSize);
         // ~LangSlotScopeGuard calls PopLangSlotScope()
         ip_ = frame_->instsBase + frame_->pc - 1;
         frame_->pc = ip_ - frame_->instsBase;  // Must update pc too - AnchorIP() uses it on resume
@@ -10207,11 +10207,11 @@ void VM::InstCallMethod(ssize_t offset) {
         return;
       }
 
-      Slot vmResult = ConvertAlangSlotToVmSlot(this, resultSlot);
+      Slot vmResult = ConvertLangSlotToVmSlot(this, resultSlot);
 
-      ConsumeLangSlotGCRef(resultSlot, alangArgs.data(), argsSize);
+      ConsumeLangSlotGCRef(resultSlot, langArgs.data(), argsSize);
 
-      CleanupUnconsumedArgs(alangArgs.data(), argsSize);
+      CleanupUnconsumedArgs(langArgs.data(), argsSize);
       // ~LangSlotScopeGuard calls PopLangSlotScope()
 
       // Pop obj + methodName + args from stack, push result

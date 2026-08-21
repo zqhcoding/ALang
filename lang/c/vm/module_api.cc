@@ -34,17 +34,17 @@ extern "C" AL_API void LangFreeFunctionRef(LangFuncRef *ref) {
 }
 
 // Thread-local set tracking which LangSlot resources have been freed by
-// ConvertAlangSlotToVmSlot. After a native function call, CleanupUnconsumedArgs
+// ConvertLangSlotToVmSlot. After a native function call, CleanupUnconsumedArgs
 // checks this set to free any leftover (unconsumed) resources without double-free.
 static thread_local std::unordered_set<const void *> s_freedLangResources;
 
-// Thread-local set tracking all strdup'd strings created by ConvertVmSlotToAlangSlot.
-// Strings are removed when consumed by ConvertAlangSlotToVmSlot, and any remaining
+// Thread-local set tracking all strdup'd strings created by ConvertVmSlotToLangSlot.
+// Strings are removed when consumed by ConvertLangSlotToVmSlot, and any remaining
 // strings are freed after each native function call to prevent leaks.
 static thread_local std::unordered_set<const void *> s_langSlotOwnedStrings;
 
 // Thread-local stack to scope tracking sets across nested native calls.
-// Inner calls must not free strings owned by outer calls' ConvertVmSlotToAlangSlot.
+// Inner calls must not free strings owned by outer calls' ConvertVmSlotToLangSlot.
 // PushLangSlotScope saves current state; PopLangSlotScope restores it after inner cleanup.
 struct LangSlotScope {
   std::unordered_set<const void *> savedStrings;
@@ -118,11 +118,11 @@ void CleanupUnconsumedArgs(LangSlot *args, size_t count) {
   s_freedLangResources.clear();
 }
 
-void ConsumeLangSlotGCRef(const LangSlot &resultSlot, const LangSlot *alangArgs, size_t argsSize) {
+void ConsumeLangSlotGCRef(const LangSlot &resultSlot, const LangSlot *langArgs, size_t argsSize) {
   if (resultSlot.type == LANG_SLOT_OBJECT && resultSlot.value.objVal != nullptr) {
     bool isNewObject = true;
     for (size_t ai = 0; ai < argsSize; ++ai) {
-      if (alangArgs[ai].type == LANG_SLOT_OBJECT && alangArgs[ai].value.objVal == resultSlot.value.objVal) {
+      if (langArgs[ai].type == LANG_SLOT_OBJECT && langArgs[ai].value.objVal == resultSlot.value.objVal) {
         isNewObject = false;
         break;
       }
@@ -135,7 +135,7 @@ void ConsumeLangSlotGCRef(const LangSlot &resultSlot, const LangSlot *alangArgs,
 
 // ========== Slot conversion ==========
 
-LangSlot ConvertVmSlotToAlangSlot(VM *vm, const Slot &slot) {
+LangSlot ConvertVmSlotToLangSlot(VM *vm, const Slot &slot) {
   LangSlot result;
   result.type = LANG_SLOT_INVALID;
   memset(&result.value, 0, sizeof(result.value));
@@ -210,7 +210,7 @@ LangSlot ConvertVmSlotToAlangSlot(VM *vm, const Slot &slot) {
   return result;
 }
 
-Slot ConvertAlangSlotToVmSlot(VM *vm, const LangSlot &aslot) {
+Slot ConvertLangSlotToVmSlot(VM *vm, const LangSlot &aslot) {
   switch (aslot.type) {
     case LANG_SLOT_BOOL: {
       return Slot::Bool(aslot.value.boolVal != 0);
@@ -328,7 +328,7 @@ static LangSlot ApiMakeBool(int val) {
 static LangSlot ApiMakeString(const char *str) {
   LangSlot result;
   result.type = LANG_SLOT_STRING;
-  // strdup to avoid stack-use-after-return: InternString in ConvertAlangSlotToVmSlot
+  // strdup to avoid stack-use-after-return: InternString in ConvertLangSlotToVmSlot
   // copies the string (so the strdup'd copy leaks harmlessly), but intermediate stack
   // reuse could corrupt the original pointer before InternString reads it.
   result.value.strVal = strdup(str ? str : "");
@@ -417,7 +417,7 @@ static void ApiListAppend(LangModuleApi *api, LangSlot *list, LangSlot elem) {
   if (obj == nullptr || obj->arrayData == nullptr) {
     return;
   }
-  Slot vmElem = ConvertAlangSlotToVmSlot(vm, elem);
+  Slot vmElem = ConvertLangSlotToVmSlot(vm, elem);
   if (obj->arrayData->intMode) {
     if (vmElem.IsInt()) {
       obj->arrayData->intElements.push_back(vmElem.GetInt());
@@ -436,8 +436,8 @@ static void ApiDictPut(LangModuleApi *api, LangSlot *dict, LangSlot key, LangSlo
   if (obj == nullptr || obj->dictData == nullptr) {
     return;
   }
-  Slot vmKey = ConvertAlangSlotToVmSlot(vm, key);
-  Slot vmVal = ConvertAlangSlotToVmSlot(vm, val);
+  Slot vmKey = ConvertLangSlotToVmSlot(vm, key);
+  Slot vmVal = ConvertLangSlotToVmSlot(vm, val);
   obj->dictData->entries.Insert(vmKey, std::move(vmVal));
 }
 
@@ -447,7 +447,7 @@ static void ApiSetAdd(LangModuleApi *api, LangSlot *set, LangSlot elem) {
   if (obj == nullptr || obj->setData == nullptr) {
     return;
   }
-  Slot vmElem = ConvertAlangSlotToVmSlot(vm, elem);
+  Slot vmElem = ConvertLangSlotToVmSlot(vm, elem);
   obj->setData->members.Insert(std::move(vmElem));
 }
 
@@ -522,7 +522,7 @@ static LangSlot ApiGetAttr(LangModuleApi *api, void *objPtr, const char *attrNam
   // First check object attrs (class instance attributes)
   auto *found = obj->attrs.Find(vm->InternName(attrName));
   if (found != nullptr) {
-    return ConvertVmSlotToAlangSlot(vm, *found);
+    return ConvertVmSlotToLangSlot(vm, *found);
   }
 
   // Then check dictData entries (dict key access)
@@ -531,7 +531,7 @@ static LangSlot ApiGetAttr(LangModuleApi *api, void *objPtr, const char *attrNam
     Slot keySlot = Slot::String(gs);
     Slot *found = obj->dictData->entries.Find(keySlot);
     if (found != nullptr) {
-      return ConvertVmSlotToAlangSlot(vm, *found);
+      return ConvertVmSlotToLangSlot(vm, *found);
     }
   }
 
@@ -551,7 +551,7 @@ static void ApiRegisterObjectMethod(LangModuleApi *api, void *objPtr, const char
 static void ApiSetAttr(LangModuleApi *api, void *objPtr, const char *attrName, LangSlot val) {
   auto *vm = static_cast<VM *>(api->vm);
   auto *obj = static_cast<Object *>(objPtr);
-  obj->attrs.Insert(vm->InternName(attrName), ConvertAlangSlotToVmSlot(vm, val));
+  obj->attrs.Insert(vm->InternName(attrName), ConvertLangSlotToVmSlot(vm, val));
 }
 
 static void ApiDictIter(LangModuleApi *api, LangSlot *dict,
@@ -566,8 +566,8 @@ static void ApiDictIter(LangModuleApi *api, LangSlot *dict,
   }
   auto *vm = static_cast<VM *>(api->vm);
   obj->dictData->entries.ForEach([&](const Slot &key, Slot &val) {
-    LangSlot langKey = ConvertVmSlotToAlangSlot(vm, key);
-    LangSlot langVal = ConvertVmSlotToAlangSlot(vm, val);
+    LangSlot langKey = ConvertVmSlotToLangSlot(vm, key);
+    LangSlot langVal = ConvertVmSlotToLangSlot(vm, val);
     int cbRet = callback(api, &langKey, &langVal, userCtx);
     if (langKey.type == LANG_SLOT_STRING && langKey.value.strVal) {
       s_langSlotOwnedStrings.erase(langKey.value.strVal);
@@ -608,7 +608,7 @@ static void ApiListIter(LangModuleApi *api, LangSlot *list,
   if (obj->arrayData->intMode) {
     for (auto &elemVal : obj->arrayData->intElements) {
       Slot elem = Slot::Int(elemVal);
-      LangSlot langElem = ConvertVmSlotToAlangSlot(vm, elem);
+      LangSlot langElem = ConvertVmSlotToLangSlot(vm, elem);
       int cbRet = callback(api, &langElem, userCtx);
       if (langElem.type == LANG_SLOT_STRING && langElem.value.strVal) {
         s_langSlotOwnedStrings.erase(langElem.value.strVal);
@@ -626,7 +626,7 @@ static void ApiListIter(LangModuleApi *api, LangSlot *list,
     }
   } else {
     for (auto &elem : obj->arrayData->elements) {
-      LangSlot langElem = ConvertVmSlotToAlangSlot(vm, elem);
+      LangSlot langElem = ConvertVmSlotToLangSlot(vm, elem);
       int cbRet = callback(api, &langElem, userCtx);
       if (langElem.type == LANG_SLOT_STRING && langElem.value.strVal) {
         s_langSlotOwnedStrings.erase(langElem.value.strVal);
@@ -656,7 +656,7 @@ static void ApiSetIter(LangModuleApi *api, LangSlot *set,
   }
   auto *vm = static_cast<VM *>(api->vm);
   for (auto &elem : obj->setData->members) {
-    LangSlot langElem = ConvertVmSlotToAlangSlot(vm, elem);
+    LangSlot langElem = ConvertVmSlotToLangSlot(vm, elem);
     int cbRet = callback(api, &langElem, userCtx);
     if (langElem.type == LANG_SLOT_STRING && langElem.value.strVal) {
       s_langSlotOwnedStrings.erase(langElem.value.strVal);
@@ -725,7 +725,7 @@ static LangSlot ApiCallFunction(LangModuleApi *api, LangSlot func, LangSlot *arg
   // Convert LangSlot arguments to internal Slot arguments
   std::vector<Slot> vmArgs(static_cast<size_t>(argc));
   for (int i = 0; i < argc; ++i) {
-    vmArgs[static_cast<size_t>(i)] = ConvertAlangSlotToVmSlot(vm, args[i]);
+    vmArgs[static_cast<size_t>(i)] = ConvertLangSlotToVmSlot(vm, args[i]);
   }
 
   // Call the function through the VM
@@ -734,9 +734,9 @@ static LangSlot ApiCallFunction(LangModuleApi *api, LangSlot func, LangSlot *arg
   Slot result = vm->CallFunctionAndReturn(ref->codeIndex, moduleObj, upvalues, vmArgs);
 
   // Convert result back to LangSlot
-  LangSlot langResult = ConvertVmSlotToAlangSlot(vm, result);
+  LangSlot langResult = ConvertVmSlotToLangSlot(vm, result);
 
-  // ConvertVmSlotToAlangSlot transfers one GC reference to the returned
+  // ConvertVmSlotToLangSlot transfers one GC reference to the returned
   // LangSlot. Keep that reference rooted until the native caller releases it.
   if (result.Type() == SlotObject) {
     Object *obj = result.GetObject();
@@ -765,7 +765,7 @@ static LangSlot ApiRunFunctionToCompletion(LangModuleApi *api, LangSlot func, La
   // Convert LangSlot arguments to internal Slot arguments
   std::vector<Slot> vmArgs(static_cast<size_t>(argc));
   for (int i = 0; i < argc; ++i) {
-    vmArgs[static_cast<size_t>(i)] = ConvertAlangSlotToVmSlot(vm, args[i]);
+    vmArgs[static_cast<size_t>(i)] = ConvertLangSlotToVmSlot(vm, args[i]);
   }
 
   // Run the function as a fresh child coroutine so async I/O inside it can
@@ -782,9 +782,9 @@ static LangSlot ApiRunFunctionToCompletion(LangModuleApi *api, LangSlot func, La
   api->heapFrame = savedHeapFrame;
 
   // Convert result back to LangSlot
-  LangSlot langResult = ConvertVmSlotToAlangSlot(vm, result);
+  LangSlot langResult = ConvertVmSlotToLangSlot(vm, result);
 
-  // ConvertVmSlotToAlangSlot already supplies the caller-owned GC reference.
+  // ConvertVmSlotToLangSlot already supplies the caller-owned GC reference.
   if (result.Type() == SlotObject) {
     Object *obj = result.GetObject();
     s_callResultRetainer.insert(obj);
@@ -846,9 +846,7 @@ void GcTraceCallResultRetainers(GcCollector &gc) {
   }
 }
 
-void ClearCallResultRetainers() {
-  s_callResultRetainer.clear();
-}
+void ClearCallResultRetainers() { s_callResultRetainer.clear(); }
 
 // ========== ApiThrowError ==========
 
@@ -885,9 +883,7 @@ static void ApiDelEventLoopTimer(void *loop, void *handle) {
 
 static void ApiStopEventLoop(void *loop) { lang::StopEventLoop(static_cast<lang::EventLoop *>(loop)); }
 
-static void ApiProcessPosts(void *loop) {
-  ::LangEventLoopProcessPosts(static_cast<lang::EventLoop *>(loop));
-}
+static void ApiProcessPosts(void *loop) { ::LangEventLoopProcessPosts(static_cast<lang::EventLoop *>(loop)); }
 
 static int ApiWatchFd(void *loop, int fd, uint32_t events, void (*cb)(void *ctx, int fd, uint32_t events), void *ctx) {
   return lang::WatchFd(static_cast<lang::EventLoop *>(loop), fd, events, reinterpret_cast<lang::EventCallback>(cb),
@@ -900,14 +896,14 @@ static void ApiUnwatchFd(void *loop, int fd) { lang::UnwatchFd(static_cast<lang:
 
 static void ApiSetTraceHook(LangModuleApi *api, LangSlot func) {
   auto *vm = static_cast<VM *>(api->vm);
-  Slot vmSlot = ConvertAlangSlotToVmSlot(vm, func);
+  Slot vmSlot = ConvertLangSlotToVmSlot(vm, func);
   vm->SetTraceHook(vmSlot);
 }
 
 static LangSlot ApiGetTraceHook(LangModuleApi *api) {
   auto *vm = static_cast<VM *>(api->vm);
   Slot hook = vm->GetTraceHook();
-  return ConvertVmSlotToAlangSlot(vm, hook);
+  return ConvertVmSlotToLangSlot(vm, hook);
 }
 
 // ========== Debug Module API ==========
@@ -935,7 +931,7 @@ static int ApiGetBreakPointCount(LangModuleApi *api) {
 static LangSlot ApiGetBreakPointAt(LangModuleApi *api, int index) {
   auto *vm = static_cast<VM *>(api->vm);
   Slot bpSlot = vm->GetBreakPointAt(index);
-  return ConvertVmSlotToAlangSlot(vm, bpSlot);
+  return ConvertVmSlotToLangSlot(vm, bpSlot);
 }
 
 static int ApiGetFrameDepth(LangModuleApi *api) {
@@ -951,13 +947,13 @@ static int ApiGetPausedFrameDepth(LangModuleApi *api) {
 static LangSlot ApiGetFrameInfo(LangModuleApi *api, int depth) {
   auto *vm = static_cast<VM *>(api->vm);
   Slot info = vm->GetFrameInfo(depth);
-  return ConvertVmSlotToAlangSlot(vm, info);
+  return ConvertVmSlotToLangSlot(vm, info);
 }
 
 static LangSlot ApiEvalInFrame(LangModuleApi *api, int depth, const char *expr) {
   auto *vm = static_cast<VM *>(api->vm);
   Slot result = vm->EvalInFrame(depth, expr);
-  return ConvertVmSlotToAlangSlot(vm, result);
+  return ConvertVmSlotToLangSlot(vm, result);
 }
 
 static void ApiSetDebugStepMode(LangModuleApi *api, int mode) {
@@ -967,14 +963,14 @@ static void ApiSetDebugStepMode(LangModuleApi *api, int mode) {
 
 static void ApiSetDebugCallback(LangModuleApi *api, LangSlot func) {
   auto *vm = static_cast<VM *>(api->vm);
-  Slot vmSlot = ConvertAlangSlotToVmSlot(vm, func);
+  Slot vmSlot = ConvertLangSlotToVmSlot(vm, func);
   vm->SetDebugCallback(vmSlot);
 }
 
 static LangSlot ApiGetDebugCallback(LangModuleApi *api) {
   auto *vm = static_cast<VM *>(api->vm);
   Slot result = vm->GetDebugCallback();
-  return ConvertVmSlotToAlangSlot(vm, result);
+  return ConvertVmSlotToLangSlot(vm, result);
 }
 
 static LangSlot ApiGetScriptArgv(LangModuleApi *api) {

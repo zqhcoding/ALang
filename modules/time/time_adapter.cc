@@ -11,9 +11,7 @@
 // Free a TimeAsyncContext held in a HeapFrame's coroNativeContext. Passed to
 // CoroBlockWithCleanup so VM shutdown can free timer contexts from coroutines
 // abandoned in CORO_WAITING state (otherwise leaked at process exit).
-static void TimeCoroContextCleanup(void *ctx) {
-  TimeAsyncContextFree(static_cast<TimeAsyncContext *>(ctx));
-}
+static void TimeCoroContextCleanup(void *ctx) { TimeAsyncContextFree(static_cast<TimeAsyncContext *>(ctx)); }
 
 LangSlot TimeTime(LangModuleApi *api, LangSlot *args, int argc) {
   auto now = std::chrono::system_clock::now();
@@ -36,8 +34,8 @@ LangSlot TimeTimeNs(LangModuleApi *api, LangSlot *args, int argc) {
 // Timer callback for lang::EventLoop mode — called when timer expires, resumes coroutine
 static void OnTimeSleepExpired(void *ctx) {
   auto *tc = (TimeAsyncContext *)ctx;
-  auto *api = (LangModuleApi *)tc->alangApi;
-  api->CoroUnblock(api, tc->alangCoro, tc);
+  auto *api = (LangModuleApi *)tc->langApi;
+  api->CoroUnblock(api, tc->langCoro, tc);
   // Stop lang::EventLoop so blocking pump returns to RunCoroUntilDone
   if (api->StopEventLoop != nullptr) {
     api->StopEventLoop(api->GetEventLoop());
@@ -72,8 +70,8 @@ LangSlot TimeSleep(LangModuleApi *api, LangSlot *args, int argc) {
   uint32_t delayMs = (uint32_t)(secs * 1000.0);
 
   TimeAsyncContext *ctx = TimeAsyncContextNew();
-  ctx->alangCoro = api->heapFrame;
-  ctx->alangApi = api;
+  ctx->langCoro = api->heapFrame;
+  ctx->langApi = api;
   ctx->delayMs = delayMs;
 
   CoroCompletionHub::Instance().Initialize(api);
@@ -98,8 +96,8 @@ LangSlot TimeSleep(LangModuleApi *api, LangSlot *args, int argc) {
         CoroCompletionHub::Instance().PostCompletion(
           [](void *c2) {
             auto *tc = (TimeAsyncContext *)c2;
-            auto *api = (LangModuleApi *)tc->alangApi;
-            api->CoroUnblock(api, tc->alangCoro, tc);
+            auto *api = (LangModuleApi *)tc->langApi;
+            api->CoroUnblock(api, tc->langCoro, tc);
           },
           c);
       },

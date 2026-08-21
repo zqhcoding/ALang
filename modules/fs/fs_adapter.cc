@@ -31,9 +31,7 @@ namespace fs = std::filesystem;
 // Per-call cleanup passed to CoroBlockWithCleanup. VM shutdown invokes this
 // for HeapFrames abandoned in CORO_WAITING state, freeing the FsAsyncContext
 // that would otherwise leak at process exit.
-static void FsCoroContextCleanup(void *ctx) {
-  FsAsyncContextFree(static_cast<FsAsyncContext *>(ctx));
-}
+static void FsCoroContextCleanup(void *ctx) { FsAsyncContextFree(static_cast<FsAsyncContext *>(ctx)); }
 
 // Platform-specific helpers for wide char / large file support
 #ifdef _WIN32
@@ -455,8 +453,8 @@ LangSlot FsReadFile(LangModuleApi *api, LangSlot *args, int argc) {
 
   // First call: dispatch readFile to background thread, yield
   FsAsyncContext *actx = FsAsyncContextNew();
-  actx->alangCoro = api->heapFrame;
-  actx->alangApi = api;
+  actx->langCoro = api->heapFrame;
+  actx->langApi = api;
   actx->path = strdup(resolvedPath.c_str());
 
   FsInitCoro(api);
@@ -499,8 +497,8 @@ LangSlot FsReadFile(LangModuleApi *api, LangSlot *args, int argc) {
         CoroCompletionHub::Instance().PostCompletion(
           [](void *c2) {
             auto *ac = (FsAsyncContext *)c2;
-            auto *api = (LangModuleApi *)ac->alangApi;
-            api->CoroUnblock(api, ac->alangCoro, ac);
+            auto *api = (LangModuleApi *)ac->langApi;
+            api->CoroUnblock(api, ac->langCoro, ac);
           },
           c);
       },
@@ -564,8 +562,8 @@ LangSlot FsReadBytes(LangModuleApi *api, LangSlot *args, int argc) {
 
   // First call: dispatch readBytes to background thread, yield
   FsAsyncContext *actx = FsAsyncContextNew();
-  actx->alangCoro = api->heapFrame;
-  actx->alangApi = api;
+  actx->langCoro = api->heapFrame;
+  actx->langApi = api;
   actx->path = strdup(resolvedPath.c_str());
 
   FsInitCoro(api);
@@ -608,8 +606,8 @@ LangSlot FsReadBytes(LangModuleApi *api, LangSlot *args, int argc) {
         CoroCompletionHub::Instance().PostCompletion(
           [](void *c2) {
             auto *ac = (FsAsyncContext *)c2;
-            auto *api = (LangModuleApi *)ac->alangApi;
-            api->CoroUnblock(api, ac->alangCoro, ac);
+            auto *api = (LangModuleApi *)ac->langApi;
+            api->CoroUnblock(api, ac->langCoro, ac);
           },
           c);
       },
@@ -652,8 +650,8 @@ LangSlot FsWriteFile(LangModuleApi *api, LangSlot *args, int argc) {
 
   // First call: dispatch writeFile to background thread, yield
   FsAsyncContext *actx = FsAsyncContextNew();
-  actx->alangCoro = api->heapFrame;
-  actx->alangApi = api;
+  actx->langCoro = api->heapFrame;
+  actx->langApi = api;
   actx->path = strdup(resolvedPath.c_str());
   actx->content = strdup(args[1].value.strVal);
   actx->contentLen = static_cast<long>(strlen(args[1].value.strVal));
@@ -680,8 +678,8 @@ LangSlot FsWriteFile(LangModuleApi *api, LangSlot *args, int argc) {
         CoroCompletionHub::Instance().PostCompletion(
           [](void *c2) {
             auto *ac = (FsAsyncContext *)c2;
-            auto *api = (LangModuleApi *)ac->alangApi;
-            api->CoroUnblock(api, ac->alangCoro, ac);
+            auto *api = (LangModuleApi *)ac->langApi;
+            api->CoroUnblock(api, ac->langCoro, ac);
           },
           c);
       },
@@ -771,8 +769,8 @@ LangSlot FsCopy(LangModuleApi *api, LangSlot *args, int argc) {
 
   // First call: dispatch copy to background thread, yield
   FsAsyncContext *actx = FsAsyncContextNew();
-  actx->alangCoro = api->heapFrame;
-  actx->alangApi = api;
+  actx->langCoro = api->heapFrame;
+  actx->langApi = api;
   actx->path = strdup(resolvedSrc.c_str());
   actx->destPath = strdup(resolvedDst.c_str());
   actx->resultBool = 0;
@@ -819,8 +817,8 @@ LangSlot FsCopy(LangModuleApi *api, LangSlot *args, int argc) {
         CoroCompletionHub::Instance().PostCompletion(
           [](void *c2) {
             auto *ac = (FsAsyncContext *)c2;
-            auto *api = (LangModuleApi *)ac->alangApi;
-            api->CoroUnblock(api, ac->alangCoro, ac);
+            auto *api = (LangModuleApi *)ac->langApi;
+            api->CoroUnblock(api, ac->langCoro, ac);
           },
           c);
       },
