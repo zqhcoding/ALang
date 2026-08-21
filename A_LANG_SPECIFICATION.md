@@ -3804,11 +3804,11 @@ chars = "你好".split("")
 
 ```al
 <: "hello.py".strip("hello.")  # "py"
-<: "hello.py".rStrip(".py")    # "hello"
+<: "hello.py".rstrip(".py")    # "hello"
 ```
 
 - `strip(prefix)` — 若匹配前缀则删除，否则不变
-- `rStrip(suffix)` — 若匹配后缀则删除，否则不变
+- `rstrip(suffix)` — 若匹配后缀则删除，否则不变
 
 #### 9.6.12 字符串下标访问
 
@@ -4522,7 +4522,7 @@ import module_name
 **基本路径导入：**
 ```al
 import utils/math        # 导入 utils/math.al
-<: math.PI
+<: math.pi
 <: math.add(1, 2)
 ```
 
@@ -4561,8 +4561,8 @@ import ../../utils       # 从上两级目录导入 utils.al
 import utils/math as umath
 import lib/math as lmath
 
-<: umath.PI  # 使用 utils/math 的 PI
-<: lmath.PI  # 使用 lib/math 的 PI
+<: umath.pi  # 使用 utils/math 的 pi
+<: lmath.pi  # 使用 lib/math 的 pi
 ```
 
 **相对导入：**
@@ -4875,10 +4875,10 @@ import re
 | 函数 | 签名 | 说明 |
 |------|------|------|
 | `re.match(pattern, text[, flags])` | `(str, str[, int]) -> Match \| void` | 从字符串开头匹配 |
-| `re.fullmatch(pattern, text[, flags])` | `(str, str[, int]) -> Match \| void` | 匹配整个字符串 |
+| `re.fullMatch(pattern, text[, flags])` | `(str, str[, int]) -> Match \| void` | 匹配整个字符串 |
 | `re.search(pattern, text[, flags])` | `(str, str[, int]) -> Match \| void` | 在字符串中搜索匹配 |
-| `re.findall(pattern, text[, flags])` | `(str, str[, int]) -> list` | 返回所有匹配的字符串列表（有捕获组时返回组列表的列表） |
-| `re.finditer(pattern, text[, flags])` | `(str, str[, int]) -> list[Match]` | 返回所有匹配对象列表 |
+| `re.findAll(pattern, text[, flags])` | `(str, str[, int]) -> list` | 返回所有匹配的字符串列表（有捕获组时返回组列表的列表） |
+| `re.findIter(pattern, text[, flags])` | `(str, str[, int]) -> list[Match]` | 返回所有匹配对象列表 |
 | `re.sub(pattern, replacement, text[, flags])` | `(str, str, str[, int]) -> str` | 全局替换（支持 `[$N]` 反向引用） |
 | `re.subn(pattern, replacement, text[, flags])` | `(str, str, str[, int]) -> [str, int]` | 返回 `[结果字符串, 替换次数]` |
 | `re.split(pattern, text[, flags])` | `(str, str[, int]) -> list` | 按模式分割（包含捕获组） |
@@ -4897,7 +4897,7 @@ import re
 
 **匹配对象方法：**
 
-`re.match()`、`re.fullmatch()`、`re.search()` 返回匹配对象，支持以下方法：
+`re.match()`、`re.fullMatch()`、`re.search()` 返回匹配对象，支持以下方法：
 
 | 方法 | 说明 |
 |------|------|
@@ -4915,7 +4915,7 @@ import re
 r = re.compile("world")
 r.search("hello world")   # 同 re.search(r, "hello world")
 r.match("hello")          # 同 re.match(r, "hello")
-r.findall("hello world")  # 同 re.findall(r, "hello world")
+r.findAll("hello world")  # 同 re.findAll(r, "hello world")
 r.sub("earth", "hello world")  # 同 re.sub(r, "earth", "hello world")
 r.split(" ")              # 同 re.split(r, " ")
 ```
@@ -4979,8 +4979,8 @@ import socket
 | 函数 | 签名 | 说明 |
 |------|------|------|
 | `socket.udpBind(host, port)` | `(str, int) -> ptr` | 绑定 UDP 端口，返回句柄 |
-| `socket.udpSendto(handle, data, host, port)` | `(ptr, str, str, int) -> int` | 发送数据报 |
-| `socket.udpRecvfrom(handle)` | `(ptr) -> str` | 接收数据报（协程等待） |
+| `socket.udpSendTo(handle, data, host, port)` | `(ptr, str, str, int) -> int` | 发送数据报 |
+| `socket.udpRecvFrom(handle)` | `(ptr) -> str` | 接收数据报（协程等待） |
 | `socket.udpClose(handle)` | `(ptr) -> void` | 关闭 UDP 套接字 |
 
 **示例：**
@@ -5011,9 +5011,9 @@ function UdpEcho() {
   # 服务器端
   srv = socket.udpBind("127.0.0.1", 9999)
   # 客户端发送
-  sent = socket.udpSendto(srv, "hello", "127.0.0.1", 9999)
+  sent = socket.udpSendTo(srv, "hello", "127.0.0.1", 9999)
   # 接收回显
-  data = socket.udpRecvfrom(srv)
+  data = socket.udpRecvFrom(srv)
   socket.udpClose(srv)
   return data
 }
@@ -5200,8 +5200,8 @@ import math
 
 | 名称 | 说明 |
 |------|------|
-| `math.PI` | π ≈ 3.141592653589793 |
-| `math.E` | e ≈ 2.718281828459045 |
+| `math.pi` | π ≈ 3.141592653589793 |
+| `math.e` | e ≈ 2.718281828459045 |
 | `math.inf` | 正无穷 |
 | `math.nan` | NaN（非数值） |
 
@@ -5236,7 +5236,7 @@ import math
 import math
 
 <: math.sqrt(16)        # 4.0
-<: math.PI              # 3.141592653589793
+<: math.pi              # 3.141592653589793
 <: math.ceil(3.2)       # 4.0
 <: math.floor(3.8)      # 3.0
 <: math.pow(2, 10)      # 1024.0
@@ -5263,8 +5263,8 @@ import array
 | `array.arange(stop)` | `(num) -> ndarray` | 生成 `[0, stop)` 向量 |
 | `array.arange(start, stop)` | `(num, num) -> ndarray` | 生成 `[start, stop)` 向量 |
 | `array.arange(start, stop, step)` | `(num, num, num) -> ndarray` | 按步长生成向量（step 可为负） |
-| `array.zeros_like(a)` | `(ndarray) -> ndarray` | 与 a 同形状的全零数组 |
-| `array.ones_like(a)` | `(ndarray) -> ndarray` | 与 a 同形状的全一数组 |
+| `array.zerosLike(a)` | `(ndarray) -> ndarray` | 与 a 同形状的全零数组 |
+| `array.onesLike(a)` | `(ndarray) -> ndarray` | 与 a 同形状的全一数组 |
 
 **ndarray 属性：**
 
@@ -5342,13 +5342,13 @@ import fs
 | `fs.remove(path)` | `(str) -> bool` | 删除文件 |
 | `fs.rename(old, new)` | `(str, str) -> bool` | 重命名文件 |
 | `fs.copy(src, dst)` | `(str, str) -> bool` | 复制文件 |
-| `fs.mkdir(path)` | `(str) -> bool` | 创建目录 |
+| `fs.mkDir(path)` | `(str) -> bool` | 创建目录 |
 | `fs.rmDir(path)` | `(str) -> bool` | 删除空目录 |
 | `fs.listDir(path)` | `(str) -> list` | 列出目录内容 |
 | `fs.isDir(path)` | `(str) -> bool` | 判断是否为目录 |
 | `fs.isFile(path)` | `(str) -> bool` | 判断是否为文件 |
 | `fs.size(path)` | `(str) -> int` | 返回文件大小（字节） |
-| `fs.cwd()` | `() -> str` | 返回当前工作目录 |
+| `fs.realpath(path)` | `(str) -> str` | 展开 `~`、解析符号链接，返回绝对路径 |
 
 **文件对象方法：**
 
@@ -5385,10 +5385,93 @@ f.close()
 
 # 路径操作
 <: fs.exists("/tmp/test.txt")  # true
-<: fs.cwd()                    # 当前工作目录
+<: fs.realpath("~/test.txt")   # 展开 ~ 并返回绝对路径
 ```
 
-#### 12.3.7 time 模块（时间）
+#### 12.3.7 path 模块（路径操作）
+
+`path` 模块提供纯词法路径操作（拼接、归一化、解析），不访问文件系统。跨平台兼容，自动处理 Windows `\` 与 POSIX `/` 分隔符。
+
+**导入方式：**
+```al
+import path
+```
+
+**常量：**
+
+| 名称 | 说明 |
+|------|------|
+| `path.sep` | OS 原生路径分隔符（POSIX `"/"`，Windows `"\\"`） |
+| `path.delimiter` | PATH 环境变量分隔符（POSIX `":"`，Windows `";"`） |
+
+**函数：**
+
+| 函数 | 签名 | 说明 |
+|------|------|------|
+| `path.join(a, b, ...)` | `variadic(str) -> str` | 拼接路径组件 |
+| `path.normalize(p)` | `(str) -> str` | 归一化路径（折叠 `.` 和 `..`，替换分隔符） |
+| `path.resolve(...)` | `variadic(str) -> str` | 解析为绝对路径（最后一个绝对路径为基准；词法运算，不访问 fs） |
+| `path.relative(from, to)` | `(str, str) -> str` | 计算 from→to 的相对路径 |
+| `path.dirName(p)` | `(str) -> str` | 返回目录部分（最后一个分隔符之前） |
+| `path.baseName(p[, ext])` | `(str[, str]) -> str` | 返回文件名部分；可选去除 ext 后缀 |
+| `path.extName(p)` | `(str) -> str` | 返回扩展名（含前导 `.`） |
+| `path.parse(p)` | `(str) -> dict` | 解析为对象 `{root, dir, base, name, ext}` |
+| `path.format(parts)` | `(dict) -> str` | 从 parse 对象重建路径（`format` 是 `parse` 的逆操作） |
+| `path.isAbsolute(p)` | `(str) -> bool` | 判断是否为绝对路径 |
+| `path.toSlash(p)` | `(str) -> str` | OS 原生分隔符 → POSIX `/` |
+| `path.fromSlash(p)` | `(str) -> str` | POSIX `/` → OS 原生分隔符 |
+| `path.expandUser(p)` | `(str) -> str` | 展开 `~` 为 `$HOME`（纯 `getenv`，不访问 fs） |
+
+**与 fs.resolve 的区别：**
+
+| 操作 | `path.resolve` | `fs.realpath` |
+|------|---------------|---------------|
+| 展开 `~` | 不展开 | 展开（通过 `getenv("HOME")`） |
+| 解析符号链接 | 不解析 | 解析（调用 OS `realpath`） |
+| 解析相对路径 | 需要 cwd | 通过 `getcwd()` |
+| 性能 | 快（纯词法） | 慢（系统调用） |
+
+**示例：**
+```al
+import path
+import os
+
+# 拼接和归一化
+<: path.join("usr", "local", "bin")  # "usr/local/bin"
+<: path.normalize("usr//lib/../bin") # "usr/bin"
+
+# 解析绝对路径
+<: path.resolve("/usr/local", "../bin")  # "/usr/bin"
+<: path.resolve("relative", "path")     # "$CWD/relative/path"（通过 os.getCwd()）
+
+# 分离目录和文件名
+<: path.dirName("/usr/local/bin/al")  # "/usr/local/bin"
+<: path.baseName("/usr/local/bin/al") # "al"
+<: path.baseName("/usr/local/bin/al", ".al") # "al"
+<: path.extName("/usr/local/bin/al")  # ".al"
+
+# 解析为对象
+parts = path.parse("/usr/local/bin/al")
+<: parts["dir"]   # "/usr/local/bin"
+<: parts["name"]  # "al"
+<: parts["ext"]   # ""
+
+# 逆操作：从对象重建路径
+path.format({"dir": "/usr/local/bin", "name": "al", "ext": ".al"})
+# "/usr/local/bin/al"
+
+# 相对路径计算
+<: path.relative("/usr/local/bin", "/usr/local/lib")  # "../lib"
+
+# 跨平台分隔符转换
+winPath = path.toSlash("C:\\Users\\test\\file.txt")
+<: winPath  # "C:/Users/test/file.txt"
+
+# 展开用户目录
+<: path.expandUser("~/documents/file.txt")  # "$HOME/documents/file.txt"
+```
+
+#### 12.3.8 time 模块（时间）
 
 `time` 模块提供时间戳、日期格式化和休眠功能。
 
@@ -5462,7 +5545,7 @@ import os
 | `os.popen(cmd, mode)` | `(str, str) -> str` | 执行命令并返回输出（UTF-8 严格解码，字符级字符串） |
 | `os.popenBytes(cmd, mode)` | `(str, str) -> bytes` | 执行命令并返回输出原始字节（`bytes` 对象，不做解码） |
 | `os.getCwd()` | `() -> str` | 获取当前工作目录 |
-| `os.chdir(path)` | `(str) -> bool` | 切换工作目录 |
+| `os.chDir(path)` | `(str) -> bool` | 切换工作目录 |
 | `os.uname()` | `() -> dict` | 返回系统信息字典 |
 | `os.pid()` | `() -> int` | 返回当前进程 ID |
 | `os.ppid()` | `() -> int` | 返回父进程 ID |
@@ -6478,7 +6561,7 @@ try {
 
 ### 13.7 与 socket/http 模块集成
 
-`socket` 和 `http` 模块的 I/O 操作（`socket.tcpRecv`、`socket.udpRecvfrom`、`http.get` 等）会自动让出协程，实现异步非阻塞 I/O：
+`socket` 和 `http` 模块的 I/O 操作（`socket.tcpRecv`、`socket.udpRecvFrom`、`http.get` 等）会自动让出协程，实现异步非阻塞 I/O：
 
 ```al
 import time
@@ -8959,18 +9042,18 @@ try {
 
 ### 28.3 snake_case 拒绝
 
-**内置类型方法名**必须使用 **camelCase**。VM 在方法分发时显式拒绝 snake_case 写法，并给出指引错误：
+**内置类型方法名**必须使用 **camelCase**。VM 在方法分发时显式拒绝 snake_case 及其它错误命名写法，并给出指引错误：
 
-| snake_case（错误） | camelCase（正确） | 错误消息 |
+| 错误写法 | 正确写法 | 错误消息 |
 |--------------------|--------------------|----------|
 | `.to_string()` | `.toString()` | `'to_string' is incorrect, use 'toString'` |
 | `.startswith()` | `.startsWith()` | `'startswith' is incorrect, use 'startsWith'` |
 | `.endswith()` | `.endsWith()` | `'endswith' is incorrect, use 'endsWith'` |
 | `.rFind()` | `.rfind()` | `'rFind' is incorrect, use 'rfind'` |
-| `.rstrip()` | `.rStrip()` | `'rstrip' is incorrect, use 'rStrip'` |
+| `.rStrip()` | `.rstrip()` | `'rStrip' is incorrect, use 'rstrip'` |
 | `.to_list()` | `.toList()` | `'to_list' is incorrect, use 'toList'` |
 
-字符串方法拒绝 4 个 snake_case 别名（`rfind`/`startswith`/`endswith`/`rstrip`）；数组方法拒绝 `to_string`；字典方法拒绝 `to_string`；集合方法拒绝 `to_list` 和 `to_string`。
+字符串方法拒绝 4 个错误别名（`rFind`/`startswith`/`endswith`/`rStrip`），其中 `rfind` 与 `rstrip` 为全小写例外；数组方法拒绝 `to_string`；字典方法拒绝 `to_string`；集合方法拒绝 `to_list` 和 `to_string`。
 
 ### 28.4 私有成员约定
 
@@ -8987,7 +9070,7 @@ try {
 | 内置类型构造函数 | 小写 | `int()`、`float()`、`str()`、`bool()`、`list()`、`set()`、`dict()`、`tensor()`、`bytes()`、`void()`、`fstr()` |
 | 内置全局函数 | 小写 | `len()`、`range()`、`type()`、`print()`、`assert()`、`eval()`、`exec()`、`chr()`、`ord()`、`abs()`、`min()`、`max()`、`exit()`、`input()`、`readLine()`、`readRaw()`、`setRawMode()`、`feedInput()`、`waitGroup()` |
 | 模块函数 | camelCase | `socket.tcpConnect`、`http.get`、`fs.readFile`、`time.timeNs`、`os.getEnv` |
-| 模块常量 | UPPER_SNAKE_CASE | `math.PI`、`math.E`、`logging.DEBUG`、`logging.INFO` |
+| 模块常量 | 小写 camelCase | `math.pi`、`math.e`、`logging.DEBUG`、`logging.INFO` |
 
 ### 28.6 保留字
 

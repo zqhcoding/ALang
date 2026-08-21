@@ -129,7 +129,7 @@ $env:PYTHONPATH="build\py;py\python"; python py/python/check_api.py  # Windows
 
 - **camelCase** for built-in type methods (e.g., `.toString()`, `.startsWith()`, `.rfind()`, `.toList()`)
 - **camelCase** for module function names (e.g., `socket.tcpConnect`, `http.get`, `fs.readFile`, `time.timeNs`, `os.getEnv`)
-- **Exception:** `str.rfind()` is all-lowercase (unlike other built-in methods) — this is the only method that deviates from camelCase; `str.rFind()` is rejected with a guiding error pointing to `rfind`
+- **Exception:** `str.rfind()` and `str.rstrip()` are all-lowercase (unlike other built-in methods) — these are the only methods that deviate from camelCase; `str.rFind()`/`str.rStrip()` are rejected with guiding errors pointing to `rfind`/`rstrip`
 - **PascalCase** for intrinsic/global functions (e.g., `readLine`, `type`, `range`)
 - snake_case names must be **rejected with explicit errors** directing users to the correct form (e.g., `'to_string' is incorrect, use 'toString'`). When adding new built-in methods or intrinsics, also add error checks for common snake_case misspellings.
 
