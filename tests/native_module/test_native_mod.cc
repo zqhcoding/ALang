@@ -334,8 +334,7 @@ static LangSlot NativeMakeFinalizingPair(LangModuleApi *api, LangSlot *args, int
     }
     return api->MakeVoid();
   };
-  api->RegisterObjectMethod(api, aSlot.value.objVal, "__finalize",
-                            (LangNativeFunc)finalizeFunc, 0);
+  api->RegisterObjectMethod(api, aSlot.value.objVal, "__finalize", (LangNativeFunc)finalizeFunc, 0);
   LangSlot result = api->MakeList(api);
   api->ListAppend(api, &result, aSlot);
   api->ListAppend(api, &result, bSlot);
@@ -357,6 +356,106 @@ static LangSlot NativeGetDebugCb(LangModuleApi *api, LangSlot *args, int argc) {
   (void)args;
   (void)argc;
   return api->GetDebugCallback(api);
+}
+
+// ---------- CallFunction retainer-set semantics regression helpers ----------
+//
+// These exercise the new (post-GC-ownership-fix) behavior where
+// ApiCallFunction registers the result in a thread-local retainer set
+// used as a GC trace root, WITHOUT adding a GcRef (the caller-owned ref
+// comes from ConvertVmSlotToLangSlot). This makes RetainObject a no-op
+// on CallFunction results and ReleaseObject release the caller-owned ref.
+
+// call_and_churn(func) — calls an A-Lang function returning an object,
+// then churns GC by creating many temporary objects WITHOUT calling
+// RetainObject, then reads the result's "value" attribute. Verifies that
+// the retainer set's GC trace protection keeps the CallFunction result
+// alive across GC sweeps. Returns the int attribute on success, -1 on
+// failure (wrong arg type, no object returned, or attr missing).
+static LangSlot NativeCallAndChurn(LangModuleApi *api, LangSlot *args, int argc) {
+  if (argc < 1 || args[0].type != LANG_SLOT_FUNCTION) {
+    return api->MakeInt(-1);
+  }
+  // Pass args[0] directly: ApiCallFunction only reads ref->{vm,moduleObj,
+  // upvalues} during the call, and CleanupLangSlotArgs releases args[0]
+  // after we return. Safe without MakeFunction/FreeFunction.
+  LangSlot result = api->CallFunction(api, args[0], nullptr, 0);
+  if (result.type != LANG_SLOT_OBJECT) {
+    return api->MakeInt(-1);
+  }
+  // Churn: create many temporary objects, triggering GC sweeps. If the
+  // retainer set's trace protection is broken, result.value.objVal would
+  // be freed by SweepPhase (refcount=1 doesn't protect non-string/bytes).
+  for (int i = 0; i < 100; ++i) {
+    LangSlot tmp = api->MakeObject(api);
+    api->SetAttr(api, tmp.value.objVal, "n", api->MakeInt(i));
+    // tmp goes out of scope; its GcRef is reclaimed by next GC sweep.
+  }
+  // Read the result's attribute — UAF if retainer protection is broken.
+  LangSlot val = api->GetAttr(api, result.value.objVal, "value");
+  api->ReleaseObject(api, result.value.objVal);
+  if (val.type == LANG_SLOT_INT) {
+    return val;
+  }
+  return api->MakeInt(-1);
+}
+
+// call_retain_release(func) — calls an A-Lang function returning an object,
+// then exercises RetainObject (must be no-op for CallFunction results) and
+// ReleaseObject (must release the caller-owned ref from ConvertVmSlotToLangSlot).
+// Verifies the no-op + release pattern works without crash or leak.
+// Returns 1 on success, 0 on wrong arg type.
+static LangSlot NativeCallRetainRelease(LangModuleApi *api, LangSlot *args, int argc) {
+  if (argc < 1 || args[0].type != LANG_SLOT_FUNCTION) {
+    return api->MakeInt(0);
+  }
+  LangSlot result = api->CallFunction(api, args[0], nullptr, 0);
+  if (result.type != LANG_SLOT_OBJECT) {
+    return api->MakeInt(0);
+  }
+  api->RetainObject(api, result.value.objVal);   // no-op for CallFunction results
+  api->ReleaseObject(api, result.value.objVal);  // releases caller-owned ref
+  // After ReleaseObject, result.value.objVal is dangling — we MUST NOT
+  // dereference it. Return success.
+  return api->MakeInt(1);
+}
+
+// call_make_churn_release(func, churn_n) — calls an A-Lang function returning
+// an object, churns GC churn_n times (triggering sweeps), then calls
+// RetainObject+ReleaseObject on the (now possibly-stale) result. Combines
+// both regression scenarios: retainer protection during churn (must survive)
+// and balanced Retain/Release (must not double-free or leak).
+// Returns 1 on success, 0 on wrong arg type.
+static LangSlot NativeCallMakeChurnRelease(LangModuleApi *api, LangSlot *args, int argc) {
+  if (argc < 1 || args[0].type != LANG_SLOT_FUNCTION) {
+    return api->MakeInt(0);
+  }
+  int64_t churnN = (argc > 1 && args[1].type == LANG_SLOT_INT) ? args[1].value.intVal : 50;
+  LangSlot result = api->CallFunction(api, args[0], nullptr, 0);
+  if (result.type != LANG_SLOT_OBJECT) {
+    return api->MakeInt(0);
+  }
+  // RetainObject is a no-op for CallFunction results — the object is
+  // already in the retainer set, so insert returns false and no GcRef
+  // is called. The caller-owned ref (from ConvertVmSlotToLangSlot) is
+  // still 1.
+  api->RetainObject(api, result.value.objVal);
+  // Churn: trigger GC sweeps. Object must survive via retainer trace.
+  for (int64_t i = 0; i < churnN; ++i) {
+    LangSlot tmp = api->MakeObject(api);
+    api->SetAttr(api, tmp.value.objVal, "n", api->MakeInt((int)i));
+  }
+  // Verify the object's attribute is intact (would be UAF or garbage if
+  // the retainer didn't protect it).
+  LangSlot val = api->GetAttr(api, result.value.objVal, "value");
+  if (val.type != LANG_SLOT_INT || val.value.intVal != 42) {
+    api->ReleaseObject(api, result.value.objVal);
+    return api->MakeInt(0);
+  }
+  // ReleaseObject removes from retainer set and GcUnref's the caller-owned
+  // ref. After this, result.value.objVal MUST NOT be touched.
+  api->ReleaseObject(api, result.value.objVal);
+  return api->MakeInt(1);
 }
 
 AL_API int LangModuleInit(LangModuleApi *api) {
@@ -387,5 +486,9 @@ AL_API int LangModuleInit(LangModuleApi *api) {
   api->RegisterFunction(api, "make_finalizing_pair", (LangNativeFunc)NativeMakeFinalizingPair, 0);
   api->RegisterFunction(api, "set_debug_cb", (LangNativeFunc)NativeSetDebugCb, 1);
   api->RegisterFunction(api, "get_debug_cb", (LangNativeFunc)NativeGetDebugCb, 0);
+  // CallFunction retainer-set semantics regressions
+  api->RegisterFunction(api, "call_and_churn", (LangNativeFunc)NativeCallAndChurn, 1);
+  api->RegisterFunction(api, "call_retain_release", (LangNativeFunc)NativeCallRetainRelease, 1);
+  api->RegisterFunction(api, "call_make_churn_release", (LangNativeFunc)NativeCallMakeChurnRelease, -1);
   return 0;
 }

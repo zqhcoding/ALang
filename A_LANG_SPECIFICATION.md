@@ -7864,7 +7864,7 @@ static LangSlot MakeIdSet(LangModuleApi *api, LangSlot *args, int argc) {
 模块可以通过 `api->CallFunction` 调用 A-Lang 函数：
 
 ```cpp
-static LangSlot CallALangFunc(LangModuleApi *api, LangSlot *args, int argc) {
+static LangSlot CallLangFunc(LangModuleApi *api, LangSlot *args, int argc) {
   // args[0] 是一个 A-Lang 函数
   LangSlot func = api->MakeFunction(api, args[0]);
   LangSlot callArgs[2] = { api->MakeInt(1), api->MakeInt(2) };
@@ -7874,16 +7874,31 @@ static LangSlot CallALangFunc(LangModuleApi *api, LangSlot *args, int argc) {
 }
 ```
 
-**重要**：`CallFunction` 返回的 `LangSlot` 中的对象引用计数可能为 0（当 VM 内部 Slot 在函数返回后销毁时）。如果需要在 `CallFunction` 返回的结果上提取属性，必须先 `RetainObject`，用完后 `ReleaseObject`：
+**重要**：`CallFunction` 返回的 `LangSlot` 自带 1 个 caller-owned GC 引用（由 `ConvertVmSlotToLangSlot` 添加），且对象被注册到 thread-local retainer 集中作为 GC trace 根。因此 `CallFunction` 返回的对象无需立即调用 `RetainObject` 即可在原生代码中安全使用。但若要在跨多次 GC 周期或异步路径中长期持有，仍建议使用 `RetainObject`/`ReleaseObject` 显式管理引用。
+
+**`RetainObject`/`ReleaseObject` 的两种语义**：
+
+1. **对非 `CallFunction` 来源的对象**（如 `MakeObject` 长期持有）：
+   - `RetainObject` 通过 `GcRef` 加 1 引用
+   - `ReleaseObject` 通过 `GcUnref` 减 1 引用
+   - 标准的加/减配对模式
+
+2. **对 `CallFunction` 的结果对象**：
+   - `RetainObject` 是 no-op（对象已在 retainer 集中，`insert` 返回 false，不调用 `GcRef`）
+   - `ReleaseObject` 从 retainer 集移除对象并调用 `GcUnref` 一次，释放 `ConvertVmSlotToLangSlot` 添加的 caller-owned 引用
+   - 调用 `ReleaseObject` 后，`result.value.objVal` **不可再被解引用**——对象可能立即被释放（refcount=0）或被下一次 GC sweep 回收
+
+如果需要在 `CallFunction` 返回的结果上提取属性，可用如下模式（仍正确，意图不变——用完后释放）：
 
 ```cpp
 LangSlot result = api->CallFunction(api, func, callArgs, 2);
 if (result.type == LANG_SLOT_OBJECT) {
-  api->RetainObject(api, result.value.objVal);     // 防止 GC 回收
+  // result 已自带 1 ref + GC trace 保护，立即可用，无需 RetainObject
   // ... 访问 result.value.objVal 的属性 ...
   LangSlot name = api->GetAttr(api, result.value.objVal, "name");
   // ... 使用 name ...
-  api->ReleaseObject(api, result.value.objVal);    // 释放临时保留
+  api->ReleaseObject(api, result.value.objVal);    // 释放 caller-owned ref
+  // 此后 result.value.objVal 不可再用
 }
 return result;  // 正常返回 result，VM 会处理引用
 ```

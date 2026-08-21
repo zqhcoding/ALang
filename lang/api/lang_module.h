@@ -309,12 +309,27 @@ struct LangModuleApi {
   LangSlot (*GetScriptOpts)(LangModuleApi *api);
 
   // Retain an object returned by CallFunction to prevent GC from collecting it.
-  // CallFunction returns a LangSlot whose underlying GC object may have ref=0
-  // (collected when the VM's internal Slot goes out of scope). Call RetainObject
-  // on the result to keep it alive, then ReleaseObject when done.
+  // CallFunction returns a LangSlot whose underlying GC object has refcount=1
+  // (a caller-owned ref added by ConvertVmSlotToLangSlot) AND is registered
+  // in a thread-local retainer set used as a GC trace root, so the object is
+  // safe to use immediately without calling RetainObject.
+  //
+  // RetainObject/ReleaseObject provide balanced reference management:
+  //   - For an object that is NOT from CallFunction (e.g., MakeObject held
+  //     across GC sweeps): RetainObject adds a ref via GcRef, ReleaseObject
+  //     removes it via GcUnref. Standard add/remove pattern.
+  //   - For a CallFunction result: the object is already in the retainer
+  //     set (registered by CallFunction), so RetainObject is a no-op
+  //     (insert returns false, no GcRef). ReleaseObject removes the object
+  //     from the retainer set AND calls GcUnref once, releasing the
+  //     caller-owned ref that ConvertVmSlotToLangSlot added. After
+  //     ReleaseObject, result.value.objVal MUST NOT be dereferenced again
+  //     — the underlying object may be freed immediately (refcount=0) or
+  //     collected by the next GC sweep.
   // Pass LANG_SLOT_OBJECT to retain, other types are no-ops.
   void (*RetainObject)(LangModuleApi *api, void *objPtr);
-  // Release a previously retained object.
+  // Release a previously retained object. Safe to call on objects that were
+  // not retained (no-op if the object is not in the retainer set).
   void (*ReleaseObject)(LangModuleApi *api, void *objPtr);
 
   // === Coroutine native-context cleanup (deprecated — use CoroBlockWithCleanup) ===
