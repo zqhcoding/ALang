@@ -76,10 +76,17 @@ typedef struct {
 
 // Heap-allocated bytes payload for LANG_SLOT_BYTES slots.
 // Created by MakeBytes and freed by the VM's ConvertAlangSlotToVmSlot.
+#ifdef _MSC_VER
+#pragma warning(push)
+#pragma warning(disable : 4200)  // nonstandard extension: zero-sized array
+#endif
 typedef struct LangBytesBuffer {
   size_t len;
   char data[];
 } LangBytesBuffer;
+#ifdef _MSC_VER
+#pragma warning(pop)
+#endif
 
 // ---------- A-Lang function reference (opaque to native modules) ----------
 // Stores the info needed to call an A-Lang function from native code.

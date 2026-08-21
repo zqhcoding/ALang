@@ -144,19 +144,21 @@ void GcCollector::ReleaseAll() {
     cur = next;
   }
   if (vm_ != nullptr) {
+    // Pin all objects' refcounts BEFORE calling finalizers. A finalizer may
+    // modify attributes, dropping the last RC reference to another object
+    // already in toFree, causing recursive FreeObject during the finalizer
+    // pass. Pinning prevents GcUnref from triggering recursive FreeObject.
+    for (auto *obj : toFree) {
+      obj->refcount = 0x7FFFFFFF;
+    }
     for (auto *obj : toFree) {
       CallFinalizer(obj);
     }
-  }
-  // Pin all objects' refcounts so that Slot destructors running during
-  // FreeObject (which call GcUnref on GC-managed children) do not trigger
-  // recursive FreeObject on objects still pending in toFree. This replaces
-  // the need for ClearChildSlots: Slot destructors can now safely release
-  // manually-refcounted extensions (CallableExt/NativeFuncExt) AND GcUnref
-  // GC children without risk of double-free. ReleaseAll itself owns the
-  // final FreeObject pass.
-  for (auto *obj : toFree) {
-    obj->refcount = 0x7FFFFFFF;
+  } else {
+    // No vm_: pin anyway so FreeObject destructors are safe.
+    for (auto *obj : toFree) {
+      obj->refcount = 0x7FFFFFFF;
+    }
   }
   // Free all objects. Destructors run with pinned refcounts, so:
   //  - NativeFuncExt/CallableExt are released via Slot::~Slot
@@ -227,6 +229,13 @@ void GcCollector::SweepPhase() {
       toFree.push_back(cur);
     }
     cur = next;
+  }
+  // Pin all objects' refcounts before calling finalizers. A finalizer may modify
+  // attributes, dropping the last RC reference to another object already in toFree.
+  // Without pinning, GcUnref would recursively FreeObject that object, and the
+  // subsequent ClearChildSlots/FreeObject passes would operate on freed memory.
+  for (auto *obj : toFree) {
+    obj->refcount = 0x7FFFFFFF;
   }
   // Call __finalize on objects with native C heap resources before clearing slots.
   // This frees native resources (e.g., FsContext for file objects) while the Object's

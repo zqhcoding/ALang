@@ -846,6 +846,10 @@ void GcTraceCallResultRetainers(GcCollector &gc) {
   }
 }
 
+void ClearCallResultRetainers() {
+  s_callResultRetainer.clear();
+}
+
 // ========== ApiThrowError ==========
 
 static void ApiThrowError(LangModuleApi *api, const char *msg) {

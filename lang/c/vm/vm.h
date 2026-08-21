@@ -116,10 +116,10 @@ struct ExceptionInfo;  // Forward declaration (defined below)
 // NOT GC-managed — uses manual refcounting.
 struct CallableExt {
   int refcount{1};
-  ssize_t codeIndex;   // Index into codes_ (was value.offset)
-  Object *module;      // Defining module (was ext.funcExt_.module_)
-  Upvalue **upvalues;  // Closure upvalues (was ext.funcExt_.upvalues_)
-  int upvalueCount{0};  // Number of live entries in upvalues
+  ssize_t codeIndex;            // Index into codes_ (was value.offset)
+  Object *module;               // Defining module (was ext.funcExt_.module_)
+  Upvalue **upvalues;           // Closure upvalues (was ext.funcExt_.upvalues_)
+  int upvalueCount{0};          // Number of live entries in upvalues
   bool traceInProgress{false};  // Guards GC marking against closure upvalue cycles
 
   void retain() { ++refcount; }
@@ -866,9 +866,10 @@ struct WaitGroupData {
 };
 
 struct Object {
-  GcHeader header;                   // GC header (MUST be first field)
-  std::string className;             // Class name
-  FlatHashMap<uint32_t, Slot, Uint32Hash, Uint32Equal, SlabAlloc> attrs;  // Object attributes (interned name IDs, fast flat hash map)
+  GcHeader header;        // GC header (MUST be first field)
+  std::string className;  // Class name
+  FlatHashMap<uint32_t, Slot, Uint32Hash, Uint32Equal, SlabAlloc>
+    attrs;                           // Object attributes (interned name IDs, fast flat hash map)
   size_t classCodeIndex;             // Index to class definition in codes_
   Array *arrayData{nullptr};         // Optional array data for list objects
   Dict *dictData{nullptr};           // Optional dict data for dict objects
@@ -881,11 +882,11 @@ using Argument = Slot;  // Argument is also a Slot.
 using Result = Slot;    // Result is also a Slot.
 
 struct Upvalue {
-  Slot *stackPtr;  // Points to frame slot while frame is alive (open)
-  Slot heapValue;  // Value copy after frame is destroyed (closed)
-  bool isClosed;   // true after frame owning the variable is destroyed
-  Upvalue *next;   // Linked list for openUpvalues_ management
-  int refcount{0};  // Number of references (openUpvalues_ chain + closures)
+  Slot *stackPtr;             // Points to frame slot while frame is alive (open)
+  Slot heapValue;             // Value copy after frame is destroyed (closed)
+  bool isClosed;              // true after frame owning the variable is destroyed
+  Upvalue *next;              // Linked list for openUpvalues_ management
+  int refcount{0};            // Number of references (openUpvalues_ chain + closures)
   Upvalue *prevAll{nullptr};  // Intrusive list of all live upvalues (for GC tracing)
   Upvalue *nextAll{nullptr};  // Intrusive list of all live upvalues (for GC tracing)
 
@@ -981,9 +982,7 @@ class UpvaluePool {
     allUpvalues_ = nullptr;
   }
 
-  void Clear() {
-    ReleaseAllOpen();
-  }
+  void Clear() { ReleaseAllOpen(); }
 
  private:
   Upvalue *allUpvalues_{nullptr};
@@ -1297,12 +1296,12 @@ struct Frame {
   std::unique_ptr<std::unordered_map<std::string, Slot>> names;
   std::unique_ptr<std::unordered_map<std::string, ssize_t>> symbolIndex;
   Upvalue **upvalues{nullptr};  // Upvalue pointer array for closure variables
-  Slot retainedCallable;  // Holds the callable slot alive for the callee frame's
-                           // lifetime — InstDoCall pops the function slot from the
-                           // caller's stack right after CallCode pushes the callee
-                           // frame but before the callee runs; without this anchor,
-                           // a temporary closure (e.g. step1(5)(10)) would be freed
-                           // at that pop, leaving frame_->upvalues dangling.
+  Slot retainedCallable;        // Holds the callable slot alive for the callee frame's
+                                // lifetime — InstDoCall pops the function slot from the
+                                // caller's stack right after CallCode pushes the callee
+                                // frame but before the callee runs; without this anchor,
+                                // a temporary closure (e.g. step1(5)(10)) would be freed
+                                // at that pop, leaving frame_->upvalues dangling.
   Object *moduleObject{nullptr};
   bool returnModuleToCaller{false};
   bool cacheModule{false};
@@ -1376,10 +1375,10 @@ struct HeapFrame : public GcHeader {
   // correct per-call cleanup. When the native function used plain CoroBlock,
   // the raw void* is stored directly and is owned by the native module.
   void *coroNativeContext{nullptr};
-  bool coroNativeContextWrapped{false};  // True when coroNativeContext points to a CoroNativeContextEntry
+  bool coroNativeContextWrapped{false};             // True when coroNativeContext points to a CoroNativeContextEntry
   bool coroResumingNative{false};                   // True when re-dispatching yielded native instruction
   std::vector<ExceptionHandler> exceptionHandlers;  // Persisted across coroutine slices
-  Slot thrownValue;  // Exception value persisted across coroutine slices (for bare rethrow)
+  Slot thrownValue;                // Exception value persisted across coroutine slices (for bare rethrow)
   Upvalue *openUpvalues{nullptr};  // Open upvalue chain persisted across coroutine slices
   HeapFrame() { refcount = 0; }
   ~HeapFrame() = default;
@@ -1932,8 +1931,7 @@ class VM {
   // CoroBlock yield (sets coroYieldRequested_ + rewinds PC; caller must keep the
   // operand stack intact for re-dispatch). On yield *yielded is set true and the
   // returned Slot is invalid; otherwise the result Slot is returned.
-  Slot CallNative(LangNativeFunc nativeFunc, LangModuleApi *apiStruct, LangSlot *alangArgs, int argc,
-                  bool *yielded);
+  Slot CallNative(LangNativeFunc nativeFunc, LangModuleApi *apiStruct, LangSlot *alangArgs, int argc, bool *yielded);
   // Handle a native function call with keyword args: reorders posArgs/kwPairs
   // against the native's registered parameter names, invokes it and returns the
   // result. On CoroBlock yield, *yielded is set and the caller must restore the
@@ -2634,8 +2632,8 @@ class VM {
         }                                                                                                              \
       }                                                                                                                \
       bool res = (cmpRes CompareOpSymbol 0);                                                                           \
-      LOG_OUT << "compare BTS result: " << (res ? "true" : "false") << ", " << ToString(lhs) << ' ' << #CompareOpSymbol \
-              << ' ' << ToString(rhs);                                                                                 \
+      LOG_OUT << "compare BTS result: " << (res ? "true" : "false") << ", " << ToString(lhs) << ' '                    \
+              << #CompareOpSymbol << ' ' << ToString(rhs);                                                             \
       return res;                                                                                                      \
     } else if (lhs.IsVoid() || rhs.IsVoid()) {                                                                         \
       bool res = (strcmp(#CompareOpSymbol, "!=") == 0);                                                                \
@@ -2677,6 +2675,7 @@ void FreeLangSlotString(const char *str);
 void ConsumeLangSlotGCRef(const LangSlot &resultSlot, const LangSlot *alangArgs, size_t argsSize);
 void FreeLangSlotFunction(LangSlot &slot);
 void GcTraceCallResultRetainers(GcCollector &gc);
+void ClearCallResultRetainers();
 void PushLangSlotScope();
 void PopLangSlotScope();
 

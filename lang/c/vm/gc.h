@@ -357,6 +357,19 @@ class GcCollector {
     }
   }
 
+  // RAII guard for AddTempRoot/RemoveTempRoot. Ensures the temp root is always
+  // removed, even if an exception is thrown between Add and Remove.
+  class TempRootGuard {
+   public:
+    explicit TempRootGuard(GcHeader *h) : h_(h) { GcCollector::instance().AddTempRoot(h_); }
+    ~TempRootGuard() { GcCollector::instance().RemoveTempRoot(h_); }
+    TempRootGuard(const TempRootGuard &) = delete;
+    TempRootGuard &operator=(const TempRootGuard &) = delete;
+
+   private:
+    GcHeader *h_;
+  };
+
   void SetVM(VM *vm) { vm_ = vm; }
   VM *vm() { return vm_; }
   void SetThreshold(int threshold) {
@@ -431,12 +444,8 @@ class GcCollector {
 // when the guard goes out of scope.
 class GcGuard {
  public:
-  GcGuard() {
-    gc_.DisableGC();
-  }
-  ~GcGuard() {
-    gc_.EnableGC();
-  }
+  GcGuard() { gc_.DisableGC(); }
+  ~GcGuard() { gc_.EnableGC(); }
   GcGuard(const GcGuard &) = delete;
   GcGuard &operator=(const GcGuard &) = delete;
 
@@ -466,9 +475,7 @@ struct SlabAlloc {
     return static_cast<T *>(p);
   }
 
-  void deallocate(T *p, std::size_t n) noexcept {
-    GcCollector::instance().slab().Free(p, n * sizeof(T));
-  }
+  void deallocate(T *p, std::size_t n) noexcept { GcCollector::instance().slab().Free(p, n * sizeof(T)); }
 
   template <typename U>
   bool operator==(const SlabAlloc<U> &) const noexcept {
@@ -604,9 +611,7 @@ struct GcString {
   explicit GcString(std::string &&str)
       : data(str.data(), str.size(), SlabCharAlloc()), codepointCount(CountCodepoints(data)) {}
   explicit GcString(const char *str)
-      : data(str != nullptr ? str : "",
-             str != nullptr ? std::char_traits<char>::length(str) : 0,
-             SlabCharAlloc()),
+      : data(str != nullptr ? str : "", str != nullptr ? std::char_traits<char>::length(str) : 0, SlabCharAlloc()),
         codepointCount(CountCodepoints(data)) {}
   explicit GcString(const GcStrData &str) : data(str), codepointCount(CountCodepoints(data)) {}
   explicit GcString(GcStrData &&str) : data(std::move(str)), codepointCount(CountCodepoints(data)) {}
@@ -624,10 +629,8 @@ struct GcBytes {
 
   size_t ByteLen() const { return data.size(); }
 
-  explicit GcBytes(const std::string &raw)
-      : data(raw.data(), raw.size(), SlabCharAlloc()) {}
-  explicit GcBytes(std::string &&raw)
-      : data(raw.data(), raw.size(), SlabCharAlloc()) {}
+  explicit GcBytes(const std::string &raw) : data(raw.data(), raw.size(), SlabCharAlloc()) {}
+  explicit GcBytes(std::string &&raw) : data(raw.data(), raw.size(), SlabCharAlloc()) {}
   explicit GcBytes(const char *raw, size_t len)
       : data(raw != nullptr ? raw : "", raw != nullptr ? len : 0, SlabCharAlloc()) {}
   explicit GcBytes(const GcStrData &d) : data(d) {}

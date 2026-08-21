@@ -118,6 +118,11 @@ static int RegisterFactoryImpl(const char *name, LangNcFactory cFactory, const c
   // Wrap C factory in NativeClassFactory.
   *it->second = [cFactory, nameStr = std::string(name)](const std::vector<vm::Slot> &args, const std::string &filename,
                                                         int lineno, int colStart, int colLen) -> vm::Slot {
+    // GcGuard prevents GC during factory execution: GcNew<Object> creates an
+    // unrooted C++ local, and subsequent SetAttrImpl calls allocate GcStrings
+    // that could trigger a sweep, freeing the unrooted object.
+    vm::GcGuard gcGuard;
+
     // Convert args to LangNcValue.
     std::vector<LangNcValue> cArgs(args.size());
     for (size_t i = 0; i < args.size(); i++) {

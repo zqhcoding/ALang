@@ -276,6 +276,7 @@ VM::~VM() {
   traceHook_ = Slot();  // May hold a CallableExt; clear before final sweep
   stringPool_.Clear();
   CleanupCoroNativeContexts();
+  ClearCallResultRetainers();  // Clear thread-local retainer set before ReleaseAll
   // Release all remaining GC heap objects unconditionally. All roots above
   // have been cleared, so this frees every Object/Array/Dict/GcString/HeapFrame
   // and their malloc-backed internal buffers (FlatHashMap buckets, std::vector
@@ -284,6 +285,10 @@ VM::~VM() {
   // needs vm_ to look up __finalize.
   GcCollector::instance().ReleaseAll();
   GcCollector::instance().SetVM(nullptr);
+  // Clear debugCallback_ after ReleaseAll (which freed all GC objects) but
+  // before upvaluePool_.Clear(). The Slot destructor calls GcUnref on the
+  // CallableExt's upvalues; those upvalues must still be valid (in the pool).
+  debugCallback_ = Slot();
   // Release upvalues after all GC objects are freed: closure upvalues are
   // referenced from both GC-object slots (released above) and upvalue
   // heapValues. Freeing upvalues first would leave GC-object slots referencing
@@ -393,17 +398,38 @@ static void DrainConsoleRecords(VM *vm, HANDLE hConsole) {
     if (rec.Event.KeyEvent.uChar.UnicodeChar == 0) {
       const char *seq = nullptr;
       switch (rec.Event.KeyEvent.wVirtualKeyCode) {
-        case VK_UP: seq = "\x1b[A"; break;
-        case VK_DOWN: seq = "\x1b[B"; break;
-        case VK_RIGHT: seq = "\x1b[C"; break;
-        case VK_LEFT: seq = "\x1b[D"; break;
-        case VK_HOME: seq = "\x1b[H"; break;
-        case VK_END: seq = "\x1b[F"; break;
-        case VK_PRIOR: seq = "\x1b[5~"; break;
-        case VK_NEXT: seq = "\x1b[6~"; break;
-        case VK_DELETE: seq = "\x1b[3~"; break;
-        case VK_INSERT: seq = "\x1b[2~"; break;
-        default: break;
+        case VK_UP:
+          seq = "\x1b[A";
+          break;
+        case VK_DOWN:
+          seq = "\x1b[B";
+          break;
+        case VK_RIGHT:
+          seq = "\x1b[C";
+          break;
+        case VK_LEFT:
+          seq = "\x1b[D";
+          break;
+        case VK_HOME:
+          seq = "\x1b[H";
+          break;
+        case VK_END:
+          seq = "\x1b[F";
+          break;
+        case VK_PRIOR:
+          seq = "\x1b[5~";
+          break;
+        case VK_NEXT:
+          seq = "\x1b[6~";
+          break;
+        case VK_DELETE:
+          seq = "\x1b[3~";
+          break;
+        case VK_INSERT:
+          seq = "\x1b[2~";
+          break;
+        default:
+          break;
       }
       if (seq != nullptr) {
         vm->PushInputQueue(std::string(seq));
@@ -416,9 +442,8 @@ static void DrainConsoleRecords(VM *vm, HANDLE hConsole) {
     if (wbuf[0] >= 0xD800 && wbuf[0] <= 0xDBFF) {
       INPUT_RECORD nextRec;
       DWORD nextNum = 0;
-      if (PeekConsoleInput(hConsole, &nextRec, 1, &nextNum) && nextNum >= 1 &&
-          nextRec.EventType == KEY_EVENT && nextRec.Event.KeyEvent.bKeyDown &&
-          nextRec.Event.KeyEvent.uChar.UnicodeChar >= 0xDC00 &&
+      if (PeekConsoleInput(hConsole, &nextRec, 1, &nextNum) && nextNum >= 1 && nextRec.EventType == KEY_EVENT &&
+          nextRec.Event.KeyEvent.bKeyDown && nextRec.Event.KeyEvent.uChar.UnicodeChar >= 0xDC00 &&
           nextRec.Event.KeyEvent.uChar.UnicodeChar <= 0xDFFF) {
         DWORD nextRead = 0;
         if (ReadConsoleInput(hConsole, &nextRec, 1, &nextRead) && nextRead == 1) {
@@ -679,7 +704,8 @@ void EnableRaw() {
       // restore the console). Mirrors the POSIX ISIG-clear above. RawConsole
       // CtrlHandler swallows any control event that still arrives (Ctrl+Break
       // or an external GenerateConsoleCtrlEvent) while raw mode is on.
-      DWORD rawMode = g_oldConsoleMode & ~(ENABLE_LINE_INPUT | ENABLE_ECHO_INPUT | ENABLE_QUICK_EDIT_MODE | ENABLE_PROCESSED_INPUT);
+      DWORD rawMode =
+        g_oldConsoleMode & ~(ENABLE_LINE_INPUT | ENABLE_ECHO_INPUT | ENABLE_QUICK_EDIT_MODE | ENABLE_PROCESSED_INPUT);
       // Deliver special keys (arrows, Home/End, Delete...) as VT escape sequences
       // instead of 0xE0/0x00-prefixed scan-code pairs
       rawMode |= ENABLE_VIRTUAL_TERMINAL_INPUT;
@@ -1883,11 +1909,12 @@ Slot VM::HandleStringMethod(GcString *gs, const std::string &method, const SlotA
       size_t endCp = static_cast<size_t>(end);
       size_t lowerCp = endCp + 1;
       size_t upperCp = startCp;
-      size_t totalChars = (upperCp >= lowerCp && upperCp < static_cast<size_t>(strLen))
-                              ? (upperCp - lowerCp + 1)
-                              : 0;
+      size_t totalChars = (upperCp >= lowerCp && upperCp < static_cast<size_t>(strLen)) ? (upperCp - lowerCp + 1) : 0;
       if (totalChars > 0) {
-        struct CharSpan { size_t pos; size_t len; };
+        struct CharSpan {
+          size_t pos;
+          size_t len;
+        };
         CharSpan *spans = nullptr;
         try {
           spans = new CharSpan[totalChars];
@@ -2006,8 +2033,9 @@ Slot VM::HandleBytesMethod(GcBytes *gb, const std::string &method, const SlotArg
         if (enc == "strict") {
           strict = true;
         } else if (enc != "utf-8" && enc != "utf8" && enc != "replace") {
-          throw RuntimeError("error: unknown encoding '" + std::string(enc) + "' for bytes.decode, only utf-8 is supported",
-                             GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+          throw RuntimeError(
+            "error: unknown encoding '" + std::string(enc) + "' for bytes.decode, only utf-8 is supported",
+            GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
         }
       }
       if (args.size() > 1) {
@@ -2693,8 +2721,9 @@ Slot VM::HandleArrayMethod(Object *arr, const std::string &method, const SlotArg
     throw RuntimeError("error: 'to_string' is incorrect, use 'toString'", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
   } else if (method == "len" || method == "length") {
-    throw RuntimeError("error: '" + method + "' is a property, not a method -- use '." + method + "' without parentheses",
-                       GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    throw RuntimeError(
+      "error: '" + method + "' is a property, not a method -- use '." + method + "' without parentheses",
+      GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   } else {
     throw RuntimeError("error: unknown array method '" + method + "'", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
@@ -4346,9 +4375,7 @@ Slot VM::GetBreakPointAt(int index) {
   return Slot::MakeObject(obj);
 }
 
-int VM::GetFrameDepth() {
-  return static_cast<int>(frameDepth_);
-}
+int VM::GetFrameDepth() { return static_cast<int>(frameDepth_); }
 
 Slot VM::GetFrameInfo(int depth) {
   GcGuard _g;
@@ -5479,14 +5506,14 @@ void VM::InstBinaryAdd(ssize_t offset) {
     bool rhsIsArray =
       rhs.IsObject() && rhs.GetPtr() != nullptr && static_cast<Object *>(rhs.GetPtr())->arrayData != nullptr;
     Array *rhsData = rhsIsArray ? static_cast<Object *>(rhs.GetPtr())->arrayData : nullptr;
-    bool intModeResult =
-      srcData->intMode && (!rhsIsArray ? rhs.IsInt() : rhsData->intMode);
+    bool intModeResult = srcData->intMode && (!rhsIsArray ? rhs.IsInt() : rhsData->intMode);
     if (intModeResult) {
       size_t total = srcData->intElements.size() + (rhsIsArray ? rhsData->intElements.size() : 1);
       newData->intElements.reserve(total);
       newData->intElements.insert(newData->intElements.end(), srcData->intElements.begin(), srcData->intElements.end());
       if (rhsIsArray) {
-        newData->intElements.insert(newData->intElements.end(), rhsData->intElements.begin(), rhsData->intElements.end());
+        newData->intElements.insert(newData->intElements.end(), rhsData->intElements.begin(),
+                                    rhsData->intElements.end());
       } else {
         newData->intElements.push_back(rhs.GetInt());
       }
@@ -5791,8 +5818,7 @@ void VM::InstDoCall(ssize_t offset) {
   }
 }
 
-Slot VM::CallNative(LangNativeFunc nativeFunc, LangModuleApi *apiStruct, LangSlot *alangArgs, int argc,
-                    bool *yielded) {
+Slot VM::CallNative(LangNativeFunc nativeFunc, LangModuleApi *apiStruct, LangSlot *alangArgs, int argc, bool *yielded) {
   *yielded = false;
 
   // Set heap_frame to current coroutine (nullptr if not in coroutine context)
@@ -5894,13 +5920,13 @@ Slot VM::CallNativeKw(NativeFuncExt *nativeFuncExt, const std::vector<Slot> &pos
       }
     }
     if (paramIdx == -1) {
-      throw RuntimeError("error: native function has no parameter named '" + kw.first + "'",
-                         GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+      throw RuntimeError("error: native function has no parameter named '" + kw.first + "'", GetCurrentFileName(),
+                         GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
     }
     if (filledNames.count(kw.first)) {
-      throw RuntimeError("error: parameter '" + kw.first + "' already provided as " + filledNames[kw.first] +
-                           " argument",
-                         GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+      throw RuntimeError(
+        "error: parameter '" + kw.first + "' already provided as " + filledNames[kw.first] + " argument",
+        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
     }
     initArgs[paramIdx] = kw.second;
     filledNames[kw.first] = "keyword";
@@ -6286,8 +6312,7 @@ void VM::InstCallIntrin(ssize_t offset) {
       // listObj as a temporary root the moment it exists so GC may run freely.
       Object *listObj = GcNew<Object>();
       GcRef(reinterpret_cast<GcHeader *>(listObj));
-      auto &gc = GcCollector::instance();
-      gc.AddTempRoot(reinterpret_cast<GcHeader *>(listObj));
+      GcCollector::TempRootGuard listGuard(reinterpret_cast<GcHeader *>(listObj));
       listObj->className = "list";
       listObj->classCodeIndex = 0;
       Array *arrayData = GcNew<Array>();
@@ -6318,7 +6343,6 @@ void VM::InstCallIntrin(ssize_t offset) {
       }
 
       resultSlot = Slot::MakeObject(listObj);
-      gc.RemoveTempRoot(reinterpret_cast<GcHeader *>(listObj));
       GcUnref(reinterpret_cast<GcHeader *>(listObj));
       LOG_OUT << "Created list object with " << argsSize << " elements";
       break;
@@ -6327,8 +6351,7 @@ void VM::InstCallIntrin(ssize_t offset) {
       // See IntrinsicType_list: root setObj immediately instead of deferring GC.
       Object *setObj = GcNew<Object>();
       GcRef(reinterpret_cast<GcHeader *>(setObj));
-      auto &gc = GcCollector::instance();
-      gc.AddTempRoot(reinterpret_cast<GcHeader *>(setObj));
+      GcCollector::TempRootGuard setGuard(reinterpret_cast<GcHeader *>(setObj));
       setObj->className = "set";
       setObj->classCodeIndex = 0;
       Set *setData = GcNew<Set>();
@@ -6350,7 +6373,6 @@ void VM::InstCallIntrin(ssize_t offset) {
       }
 
       resultSlot = Slot::MakeObject(setObj);
-      gc.RemoveTempRoot(reinterpret_cast<GcHeader *>(setObj));
       GcUnref(reinterpret_cast<GcHeader *>(setObj));
       LOG_OUT << "Created set object with " << setData->members.Size() << " unique elements";
       break;
@@ -6359,8 +6381,7 @@ void VM::InstCallIntrin(ssize_t offset) {
       // See IntrinsicType_list: root dictObj immediately instead of deferring GC.
       Object *dictObj = GcNew<Object>();
       GcRef(reinterpret_cast<GcHeader *>(dictObj));
-      auto &gc = GcCollector::instance();
-      gc.AddTempRoot(reinterpret_cast<GcHeader *>(dictObj));
+      GcCollector::TempRootGuard dictGuard(reinterpret_cast<GcHeader *>(dictObj));
       dictObj->className = "dict";
       dictObj->classCodeIndex = 0;
       Dict *dictData = GcNew<Dict>();
@@ -6389,7 +6410,6 @@ void VM::InstCallIntrin(ssize_t offset) {
       }
 
       resultSlot = Slot::MakeObject(dictObj);
-      gc.RemoveTempRoot(reinterpret_cast<GcHeader *>(dictObj));
       GcUnref(reinterpret_cast<GcHeader *>(dictObj));
       LOG_OUT << "Created dict object with " << numEntries << " entries";
       break;
@@ -6686,8 +6706,7 @@ void VM::InstCallIntrin(ssize_t offset) {
           // strings are codepoint sequences; len(s) returns the codepoint
           // count. For byte length use
           // s.byteLen.
-          resultSlot = Slot::Int(
-            arg.GetString() ? static_cast<ssize_t>(arg.GetString()->CodepointCount()) : 0);
+          resultSlot = Slot::Int(arg.GetString() ? static_cast<ssize_t>(arg.GetString()->CodepointCount()) : 0);
           break;
         case SlotBytes:
           resultSlot = Slot::Int(arg.GetBytes() ? static_cast<ssize_t>(arg.GetBytes()->ByteLen()) : 0);
@@ -7770,9 +7789,9 @@ GcString *VM::CachedTypeName(const char *name) {
 GcString *VM::SlotTypeName(SlotType t) {
   if (slotTypeNameCache_[t] == nullptr) {
     static const char *const names[] = {
-      "invalid",   "function", "graph", "class",       "module",    "object",       "bool",
-      "int",       "float",    "str",   "bytes",       "ptr",       "tensor",       "void",
-      "ops",       "intrinsic", "type", "coro",        "native_func", "exception",  "native_class",
+      "invalid", "function",  "graph", "class", "module",      "object",    "bool",
+      "int",     "float",     "str",   "bytes", "ptr",         "tensor",    "void",
+      "ops",     "intrinsic", "type",  "coro",  "native_func", "exception", "native_class",
     };
     slotTypeNameCache_[t] = stringPool_.Intern(names[t]);
   }
@@ -8368,8 +8387,7 @@ QueueLineResult VM::ConsumeInputQueueLine(std::string &out) {
   size_t term = line.find_first_of("\r\n");
   if (term != std::string::npos) {
     size_t after = term + 1;
-    if (after < line.size() && line[after] != line[term] &&
-        (line[after] == '\r' || line[after] == '\n')) {
+    if (after < line.size() && line[after] != line[term] && (line[after] == '\r' || line[after] == '\n')) {
       after++;  // CRLF or LFCR pair stays together
     }
     if (after < line.size()) {
@@ -8435,8 +8453,8 @@ void VM::InstStdCin(ssize_t offset) {
                 throw RuntimeError("error: invalid input for int type: " + line, GetCurrentFileName(),
                                    GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
               } catch (std::out_of_range &ex) {
-                throw RuntimeError("error: out of range as int type: " + line, GetCurrentFileName(),
-                                   GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+                throw RuntimeError("error: out of range as int type: " + line, GetCurrentFileName(), GetCurrentLineno(),
+                                   GetCurrentColStart(), GetCurrentColLen());
               }
             }
             return;
@@ -8668,8 +8686,7 @@ void VM::InstLoadAttr(ssize_t offset) {
     if (objSlot.IsString()) {
       // s.len returns codepoint count.
       // For byte length use s.byteLen.
-      Slot lenSlot = Slot::Int(
-        objSlot.GetString() ? static_cast<ssize_t>(objSlot.GetString()->CodepointCount()) : 0);
+      Slot lenSlot = Slot::Int(objSlot.GetString() ? static_cast<ssize_t>(objSlot.GetString()->CodepointCount()) : 0);
       CurrentStack().Back() = lenSlot;
       return;
     }
@@ -8748,8 +8765,7 @@ void VM::InstLoadAttr(ssize_t offset) {
   }
   if (objSlot.IsString() && attrId == lenNameId_) {
     // s.len returns codepoint count.
-    Slot lenSlot = Slot::Int(
-      objSlot.GetString() ? static_cast<ssize_t>(objSlot.GetString()->CodepointCount()) : 0);
+    Slot lenSlot = Slot::Int(objSlot.GetString() ? static_cast<ssize_t>(objSlot.GetString()->CodepointCount()) : 0);
     CurrentStack().Back() = lenSlot;
     return;
   }
@@ -9217,8 +9233,7 @@ void VM::InstLoadSubscript(ssize_t offset) {
     if (bytePos + charByteLen > gs->data.size()) {
       charByteLen = gs->data.size() - bytePos;
     }
-    Slot result = Slot::String(
-      stringPool_.StoreUnique(gs->data.substr(bytePos, charByteLen)));
+    Slot result = Slot::String(stringPool_.StoreUnique(gs->data.substr(bytePos, charByteLen)));
     CurrentStack().PopBack();  // pop index
     CurrentStack().PopBack();  // pop string
     LOG_OUT << "Loaded string subscript: str[" << index << "] = " << result.GetString()->c_str();
@@ -9549,16 +9564,17 @@ void VM::InstLoadSlice(ssize_t offset) {
       size_t endCp = static_cast<size_t>(end);
       // Collect (bytePos, charLen) for codepoints [endCp+1, startCp].
       // Walk forward from codepoint 0, but only record entries in range.
-      struct CharSpan { size_t pos; size_t len; };
+      struct CharSpan {
+        size_t pos;
+        size_t len;
+      };
       // Lower bound of codepoints we care about (inclusive); the chars we
       // may include in the output are codepoint indices in (endCp, startCp].
       size_t lowerCp = endCp + 1;
       // Upper bound (inclusive).
       size_t upperCp = startCp;
       // Total chars to potentially include.
-      size_t totalChars = (upperCp >= lowerCp && upperCp < static_cast<size_t>(strLen))
-                              ? (upperCp - lowerCp + 1)
-                              : 0;
+      size_t totalChars = (upperCp >= lowerCp && upperCp < static_cast<size_t>(strLen)) ? (upperCp - lowerCp + 1) : 0;
       if (totalChars > 0) {
         // Walk forward to find byte positions, collect CharSpan entries.
         CharSpan *spans = nullptr;
@@ -10537,8 +10553,8 @@ callmethodimm_fallback:
     // Module function fast path: object is a module (CodeModule type), no GC data.
     // Cache interned method name ID to avoid repeated InternName calls.
     if (obj->classCodeIndex != 0 && obj->classCodeIndex < codes_.size() &&
-        codes_[obj->classCodeIndex].type == CodeModule && obj->arrayData == nullptr &&
-        obj->dictData == nullptr && obj->setData == nullptr) {
+        codes_[obj->classCodeIndex].type == CodeModule && obj->arrayData == nullptr && obj->dictData == nullptr &&
+        obj->setData == nullptr) {
       auto &callerCode = codes_[frame_->code];
       if (callerCode.constNameInternIds.size() < callerCode.constants.size()) {
         callerCode.constNameInternIds.resize(callerCode.constants.size(), UINT32_MAX);
@@ -10577,9 +10593,9 @@ callmethodimm_fallback:
         for (size_t i = argsSize; i < callableParamsSize; ++i) {
           const auto &defaultVal = callableCode.argDefaults[i];
           if (!HasArgDefault(defaultVal)) {
-            throw RuntimeError("error: missing required argument '" + callableCode.argNames[i] + "' for " +
-                               callableCode.name + "'.",
-                               GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+            throw RuntimeError(
+              "error: missing required argument '" + callableCode.argNames[i] + "' for " + callableCode.name + "'.",
+              GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
           }
           frame_->vars[i] = ConvertConstType(defaultVal);
         }
@@ -11278,8 +11294,9 @@ void VM::InstCallBuiltinMethod(ssize_t offset) {
       }
       Slot *found = obj->dictData->entries.Find(CurrentStack()[CurrentStack().Size() - argsSize]);
       if (found == nullptr) {
-        throw RuntimeError("error: dict.get() key not found: " + ToString(CurrentStack()[CurrentStack().Size() - argsSize]), GetCurrentFileName(),
-                           GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+        throw RuntimeError(
+          "error: dict.get() key not found: " + ToString(CurrentStack()[CurrentStack().Size() - argsSize]),
+          GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
       }
       for (size_t i = 0; i < argsSize + 1; ++i) {
         CurrentStack().PopBack();
@@ -12769,100 +12786,100 @@ Slot VM::RunCoroUntilDone(HeapFrame *hf) {
   HeapFrame *savedCoro = currentCoro_;
   int stallCount = 0;
   try {
-  while (hf->state != CORO_DONE) {
-    int totalInsts = 0;
-    totalInsts += RunCoroSlice(hf, kCoroYieldInterval);
-    if (hf->state == CORO_DONE) {
-      // The result is already available - return it immediately instead of
-      // falling through to the I/O-wait branch below. When a function returns
-      // exactly at the slice yield budget boundary, RunCoroSlice leaves only
-      // the root frame and saves the coroutine as SUSPENDED; the next slice
-      // pops the root frame (0 instructions) and completes it. Without this
-      // early exit the loop kept going, and with totalInsts==0 plus another
-      // coroutine WAITING (e.g. a client http.get whose response this handler
-      // is about to produce) it blocked in lang::RunEventLoop until an
-      // unrelated timeout event fired, stalling the whole request.
-      break;
-    }
-    for (size_t ri = 0; ri < readyQueue_.size();) {
-      auto *other = readyQueue_[ri];
-      if (other == hf) {
-        ++ri;
-        continue;
-      }
-      if (other->state == CORO_READY || other->state == CORO_SUSPENDED) {
-        totalInsts += RunCoroSlice(other, kCoroYieldInterval);
-        ++ri;
-      } else if (other->state == CORO_DONE) {
-        GcUnref(reinterpret_cast<GcHeader *>(other));
-        readyQueue_[ri] = readyQueue_.back();
-        readyQueue_.pop_back();
-      } else {
-        ++ri;
-      }
-    }
-    // Detect I/O-wait: any coroutine yielded via CoroBlock - call blocking pump
-    // Must check ALL coroutines, not just hf - child coroutines doing I/O may be
-    // CORO_WAITING while hf itself is running/suspended waiting for child's .result
-    bool anyWaiting = (hf->state == CORO_WAITING);
-    for (size_t ri = 0; ri < readyQueue_.size(); ++ri) {
-      if (readyQueue_[ri]->state == CORO_WAITING) {
-        anyWaiting = true;
+    while (hf->state != CORO_DONE) {
+      int totalInsts = 0;
+      totalInsts += RunCoroSlice(hf, kCoroYieldInterval);
+      if (hf->state == CORO_DONE) {
+        // The result is already available - return it immediately instead of
+        // falling through to the I/O-wait branch below. When a function returns
+        // exactly at the slice yield budget boundary, RunCoroSlice leaves only
+        // the root frame and saves the coroutine as SUSPENDED; the next slice
+        // pops the root frame (0 instructions) and completes it. Without this
+        // early exit the loop kept going, and with totalInsts==0 plus another
+        // coroutine WAITING (e.g. a client http.get whose response this handler
+        // is about to produce) it blocked in lang::RunEventLoop until an
+        // unrelated timeout event fired, stalling the whole request.
         break;
       }
-    }
-    if (anyWaiting) {
-      // Net module's pump (if registered) - runs hloop_run for network I/O
-      if (blockingPumpFunc_) {
-        blockingPumpFunc_(blockingPumpCtx_);
+      for (size_t ri = 0; ri < readyQueue_.size();) {
+        auto *other = readyQueue_[ri];
+        if (other == hf) {
+          ++ri;
+          continue;
+        }
+        if (other->state == CORO_READY || other->state == CORO_SUSPENDED) {
+          totalInsts += RunCoroSlice(other, kCoroYieldInterval);
+          ++ri;
+        } else if (other->state == CORO_DONE) {
+          GcUnref(reinterpret_cast<GcHeader *>(other));
+          readyQueue_[ri] = readyQueue_.back();
+          readyQueue_.pop_back();
+        } else {
+          ++ri;
+        }
       }
-      // lang::EventLoop pump - only if still needed after net pump
-      // Net pump may have already unblocked all coroutines, so re-check
-      bool stillWaiting = (hf->state == CORO_WAITING);
-      if (!stillWaiting) {
-        for (size_t ri = 0; ri < readyQueue_.size(); ++ri) {
-          if (readyQueue_[ri]->state == CORO_WAITING) {
-            stillWaiting = true;
-            break;
+      // Detect I/O-wait: any coroutine yielded via CoroBlock - call blocking pump
+      // Must check ALL coroutines, not just hf - child coroutines doing I/O may be
+      // CORO_WAITING while hf itself is running/suspended waiting for child's .result
+      bool anyWaiting = (hf->state == CORO_WAITING);
+      for (size_t ri = 0; ri < readyQueue_.size(); ++ri) {
+        if (readyQueue_[ri]->state == CORO_WAITING) {
+          anyWaiting = true;
+          break;
+        }
+      }
+      if (anyWaiting) {
+        // Net module's pump (if registered) - runs hloop_run for network I/O
+        if (blockingPumpFunc_) {
+          blockingPumpFunc_(blockingPumpCtx_);
+        }
+        // lang::EventLoop pump - only if still needed after net pump
+        // Net pump may have already unblocked all coroutines, so re-check
+        bool stillWaiting = (hf->state == CORO_WAITING);
+        if (!stillWaiting) {
+          for (size_t ri = 0; ri < readyQueue_.size(); ++ri) {
+            if (readyQueue_[ri]->state == CORO_WAITING) {
+              stillWaiting = true;
+              break;
+            }
           }
         }
-      }
-      // If any coroutine executed instructions this round (totalInsts > 0), there
-      // is potential for progress from SUSPENDED coroutines (e.g. a spin loop before
-      // calling feedInput). However, posted I/O completion callbacks from background
-      // threads must also be processed promptly. Call ProcessPosts (non-blocking)
-      // instead of skipping the event loop entirely - otherwise RunEventLoop may
-      // block on epoll_wait waiting for stdin while the only data source (feedInput)
-      // lives in a SUSPENDED coroutine that cannot run.
-      if (totalInsts > 0) {
+        // If any coroutine executed instructions this round (totalInsts > 0), there
+        // is potential for progress from SUSPENDED coroutines (e.g. a spin loop before
+        // calling feedInput). However, posted I/O completion callbacks from background
+        // threads must also be processed promptly. Call ProcessPosts (non-blocking)
+        // instead of skipping the event loop entirely - otherwise RunEventLoop may
+        // block on epoll_wait waiting for stdin while the only data source (feedInput)
+        // lives in a SUSPENDED coroutine that cannot run.
+        if (totalInsts > 0) {
+          stallCount = 0;
+          if (stillWaiting && eventLoop_ != nullptr) {
+            LangEventLoopProcessPosts(eventLoop_);
+            LangEventLoopFireExpiredTimers(eventLoop_);
+            // Do NOT poll stdin here. feedInput() wakes blocked coroutines
+            // directly, and a poll during another coroutine's execution can fire
+            // StdinReadyCallback spuriously under a pseudo-console (CONIN$
+            // records reported pending with no real keystroke), clearing
+            // stdinBlockedCoros_ and starving feedInput-driven pairs. Stdin
+            // delivery belongs to the fully-stalled RunEventLoop path below.
+          }
+        } else if (stillWaiting && eventLoop_ != nullptr) {
+          // Block on event loop: it handles posted completions from background
+          // I/O threads (BlockingWorkQueue + CoroCompletionHub), stdin watchers,
+          // and timers. The internal postFd is always in the epoll set so
+          // completions are always deliverable even without external watchers.
+          lang::RunEventLoop(eventLoop_);
+        } else if (stillWaiting && !blockingPumpFunc_ && eventLoop_ == nullptr) {
+          ++stallCount;
+          if (stallCount >= 100) {
+            throw RuntimeError("error: coroutine stalled on I/O - no event loop available", GetCurrentFileName(),
+                               GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+          }
+        }
+      } else {
         stallCount = 0;
-        if (stillWaiting && eventLoop_ != nullptr) {
-          LangEventLoopProcessPosts(eventLoop_);
-          LangEventLoopFireExpiredTimers(eventLoop_);
-          // Do NOT poll stdin here. feedInput() wakes blocked coroutines
-          // directly, and a poll during another coroutine's execution can fire
-          // StdinReadyCallback spuriously under a pseudo-console (CONIN$
-          // records reported pending with no real keystroke), clearing
-          // stdinBlockedCoros_ and starving feedInput-driven pairs. Stdin
-          // delivery belongs to the fully-stalled RunEventLoop path below.
-        }
-      } else if (stillWaiting && eventLoop_ != nullptr) {
-        // Block on event loop: it handles posted completions from background
-        // I/O threads (BlockingWorkQueue + CoroCompletionHub), stdin watchers,
-        // and timers. The internal postFd is always in the epoll set so
-        // completions are always deliverable even without external watchers.
-        lang::RunEventLoop(eventLoop_);
-      } else if (stillWaiting && !blockingPumpFunc_ && eventLoop_ == nullptr) {
-        ++stallCount;
-        if (stallCount >= 100) {
-          throw RuntimeError("error: coroutine stalled on I/O - no event loop available", GetCurrentFileName(),
-                             GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
-        }
       }
-    } else {
-      stallCount = 0;
     }
-  }
   } catch (...) {
     currentCoro_ = savedCoro;
     throw;
