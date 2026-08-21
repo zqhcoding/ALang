@@ -39,6 +39,7 @@ enum : uint32_t {
   kRet = 0xD65F03C0,
   kLdrX = 0xF9400000,
   kStrX = 0xF9000000,
+  kLdrW = 0xB9400000,
   kLdrD = 0xFD400000,
   kStrD = 0xFD000000,
   kStpX = 0xA9000000,
@@ -321,6 +322,11 @@ void Arm64Emitter::EmitFcmpDRegImmZero(DReg a) { EmitInsn(kFcmpDZero | (a << 5))
 void Arm64Emitter::EmitLdrRegRegImm(Reg dst, Reg base, int32_t offset) {
   int32_t scaled = offset / 8;
   EmitInsn(kLdrX | (scaled << 10) | (base << 5) | dst);
+}
+
+void Arm64Emitter::EmitLdrWRegRegImm(Reg dst, Reg base, int32_t offset) {
+  int32_t scaled = offset / 4;
+  EmitInsn(kLdrW | (scaled << 10) | (base << 5) | dst);
 }
 
 void Arm64Emitter::EmitStrRegRegImm(Reg src, Reg base, int32_t offset) {

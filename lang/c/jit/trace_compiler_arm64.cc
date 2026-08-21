@@ -972,11 +972,13 @@ void TraceCompilerArm64::CompileCallMethodRuntime(const IrNode &node, IrRef resu
   // Stage result (raw slot data in X0) to stack slot
   emitter_.EmitStrRegRegImm(Arm64Emitter::X0, Arm64Emitter::SP, kResultOff);
 
-  // Check runtime status; side-exit to the interpreter (loop head) on failure.
-  // Live caller-saved regs are still spilled in the frame (EmitRestoreCallerSavedRegs
-  // has not run yet), so the side-exit stub can tear the frame down directly.
-  emitter_.EmitLdrRegRegImm(Arm64Emitter::X16, Arm64Emitter::SP, kStatusOff);
-  emitter_.EmitCmpRegImm(Arm64Emitter::X16, 0);
+   // Check runtime status; side-exit to the interpreter (loop head) on failure.
+   // Live caller-saved regs are still spilled in the frame (EmitRestoreCallerSavedRegs
+   // has not run yet), so the side-exit stub can tear the frame down directly.
+   // LDR W16 (32-bit) zero-extends to X16, avoiding stale high 32 bits from
+   // uninitialized stack garbage that would make CMP X16,#0 spuriously NE.
+   emitter_.EmitLdrWRegRegImm(Arm64Emitter::X16, Arm64Emitter::SP, kStatusOff);
+   emitter_.EmitCmpRegImm(Arm64Emitter::X16, 0);
   size_t patchInsn = codeBuf_.size();
   emitter_.EmitBcond(Arm64Emitter::COND_NE, 0);
   guardPatches_.push_back({patchInsn, node.exitId});

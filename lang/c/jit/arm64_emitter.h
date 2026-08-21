@@ -158,6 +158,7 @@ struct Arm64Emitter {
   void EmitFcmpDRegImmZero(DReg a);
 
   void EmitLdrRegRegImm(Reg dst, Reg base, int32_t offset);
+  void EmitLdrWRegRegImm(Reg dst, Reg base, int32_t offset);
   void EmitStrRegRegImm(Reg src, Reg base, int32_t offset);
   void EmitLdrDRegRegImm(DReg dst, Reg base, int32_t offset);
   void EmitStrDRegRegImm(DReg src, Reg base, int32_t offset);
