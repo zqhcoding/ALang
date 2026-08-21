@@ -4,7 +4,7 @@
 - **问题分类**: JIT 正确性 bug（trace 回退路径 / 方法调用）
 - **风险等级**: **高**——循环内调用超过内联白名单（>15 指令）的方法时，JIT 回退到 `IR_CALL_METHOD_RUNTIME`，在 x86-64（Linux / Windows）上死循环（CPU 100%，无输出），进程永不退出。程序不会报错，仅表现为挂起。
 - **日期**: 2026-08-20
-- **状态**: **fixed，待蓝军验收**（2026-08-20 开发者完成 Linux x86-64 / Windows x64 验证）
+- **状态**: **verification_failed（2026-08-21 蓝军验收：x86-64 修复确认，ARM64 引入 64 位 status 读取回退）**
 - **来源**: Stage 2 跨平台审计（Linux x86-64 运行 30 个 JIT 测试的 disable-vs-default 对照时发现）——`tests/jit/test_inline_threshold_exceed.al` 在 Linux/Windows 上 JIT 模式无限循环，macOS arm64 正常通过。
 
 ## SPEC 中预期行为引用
@@ -97,3 +97,36 @@
 - `benchmark/run.sh --al-only --c-only` 完整通过，所有 A-Lang 输出与 C reference 一致；
   `module/import_cache_hit` 输出 `1999999000000`，`string/trim_count` 输出 `32000000`。
 - 状态仅更新为 fixed；待蓝军独立回归后再改为 resolved。
+
+## 蓝军验收（2026-08-21，macOS arm64 Apple M4）
+
+**结论：verification_failed — x86-64 修复确认，ARM64 引入新回退。**
+
+### 通过项
+
+- `test_inline_threshold_exceed.al`：exit=0, sum=201750（原始 x86 挂起在 ARM64 本就不复现，通过）
+- `test_runtime_global_method.al`：exit=0, result=1305750（跨模块 global object 守卫通过）
+- Issue #6（`-j=disable` 等价性）macOS 验收通过
+- Issue #7（6 个 guard 测试 + M=1000 录制期翻转新测试）macOS 验收通过
+
+### 失败项：`test_runtime_method_once.al` ARM64 回退
+
+- JIT 模式 `counter.value == 1501`（预期 1500），解释器模式正确（1500）
+- `sum == 186750` 两模式均正确（副作用被重复但返回值只加一次）
+- 方法在 i=1001（JIT 首次迭代）被调用两次：一次 JIT `CALL_METHOD_RUNTIME`，一次解释器 side-exit 重跑
+
+### 根因：ARM64 64 位 status 读取 bug
+
+`JitCallMethodRuntime` 写 `int32_t *status = 0`（4 字节），但
+`TraceCompilerArm64::CompileCallMethodRuntime`（trace_compiler_arm64.cc:978）用
+`EmitLdrRegRegImm`（`kLdrX = 0xF9400000`，64 位 `LDR X16`）读取 8 字节。高 4 字节是
+未初始化栈垃圾，64 位 `CMP X16, 0` 永远 != 0，`Bcond COND_NE` 总是跳转 side-exit。
+
+x86-64 用 `EmitCmpDwordMemImm`（32 位 DWORD 比较）所以不受影响。
+
+### 影响范围
+
+- 仅 ARM64：任何 JIT 循环中 `CALL_METHOD_RUNTIME` 调用的方法有副作用时，副作用在首次
+  JIT 迭代被重复执行；trace 被立即驱逐，性能退化为解释器
+- x86-64（Linux、Windows）不受影响
+- 详细分析见 `tofix_issue_8_verification_failed.md`

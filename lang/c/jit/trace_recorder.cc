@@ -1321,9 +1321,12 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
         // recording took the jump (recordedTrue == false), the trace
         // follows the jump path (body skipped). The guard must fire when
         // the condition flips to TRUE (body should execute): emit the
-        // inverted cmpOp with exitPc = currentPc_ (fall-through = body
-        // start). If the recording fell through (recordedTrue == true),
-        // emit the original cmpOp with exitPc = jumpTarget.
+        // inverted cmpOp with exitPc = startPc_ (the loop head). The loop
+        // head is the safe side-exit target because the interpreter's
+        // operand stack sits at its loop-head depth there; resuming
+        // mid-body would mismatch the operand stack. If the recording fell
+        // through (recordedTrue == true), emit the original cmpOp with
+        // exitPc = jumpTarget (the post-body target).
         if (recordedTrue) {
           EmitGuardCmpInt(lhsRef, rhsRef, cmpOp, jumpTarget);
         } else {

@@ -10,9 +10,9 @@
 | 3 | 语法解析健壮性（SEGV） | 高 | **resolved**（2026-08-19 验收通过） | 后缀 `<:`（`expr <:`）触发编译器 SEGV（null value 未防御） | 2026-08-17 | tests/error/test_postfix_cout_reject.al |
 | 4 | 错误信息质量 | 低 | **resolved**（2026-08-19 验收通过） | `.len()` 方法调用报误导性 "unknown array method 'len'" | 2026-08-17 | tests/error/test_array_method_len_call.al |
 | 5 | 字符串方法bug（v0.2回归） | 高 | **resolved**（2026-08-19 验收通过） | `str.rFind` 传参错误导致永远返回 -1，连锁破坏 logging 层级 + SPEC find/naming/builtin 5 个测试 | 2026-08-17 | tests/SPEC/9_string/6_methods/4_find/test_str_find.al 等 |
-| 6 | CLI 选项解析bug | 高 | **fixed，待蓝军验收** | 短选项 `-j=disable` 未剥离前导 `=` → JIT 实际未禁用，`-r=disable`/`-b=disable` 同模式受影响 | 2026-08-19 | 见 issue_6_cli_short_option_eq_20260819.md（复现脚本内嵌） |
-| 7 | JIT 正确性bug（guard side-exit） | **致命** | **fixed，待蓝军验收** | `GUARD_CMP` 未在分支条件翻转时 side-exit → 循环内 `if` body 被永久跳过；翻转点=录制迭代时无限循环 | 2026-08-19 | tests/jit/test_guard_type_fail.al、tests/jit/test_guard_cmp_evict.al |
-| 8 | JIT 正确性bug（x86 div/mod、runtime fallback、global typing） | 高 | **fixed，待蓝军验收** | x86 隐式寄存器破坏、优化返回 skip 未结束、raw Slot 未解码及 global 类型错误共同导致挂起/崩溃 | 2026-08-20 | tests/jit/test_inline_threshold_exceed.al、test_runtime_method_once.al、test_runtime_global_method.al |
+| 6 | CLI 选项解析bug | 高 | **resolved**（2026-08-21 验收通过） | 短选项 `-j=disable` 未剥离前导 `=` → JIT 实际未禁用，`-r=disable`/`-b=disable` 同模式受影响 | 2026-08-19 | 见 issue_6_cli_short_option_eq_20260819.md（复现脚本内嵌） |
+| 7 | JIT 正确性bug（guard side-exit） | **致命** | **resolved**（2026-08-21 验收通过） | `GUARD_CMP` 未在分支条件翻转时 side-exit → 循环内 `if` body 被永久跳过；翻转点=录制迭代时无限循环 | 2026-08-19 | tests/jit/test_guard_type_fail.al、tests/jit/test_guard_cmp_evict.al、test_guard_cmp_flip_at_record.al |
+| 8 | JIT 正确性bug（x86 div/mod、runtime fallback、global typing） | 高 | **verification_failed（ARM64 回退）** | x86-64 挂起已修复；但 ARM64 `CALL_METHOD_RUNTIME` 用 64 位 LDR 读取 `int32_t*` status，高 32 位垃圾导致永远 side-exit，方法副作用被重复执行 | 2026-08-20 | tests/jit/test_inline_threshold_exceed.al、test_runtime_method_once.al、test_runtime_global_method.al |
 
 ## 已验收（resolved）
 
@@ -24,8 +24,10 @@
 | 1 | 同上（字面量下标/切片后缀转正） | 61548318 | `test_literal_subscript.al` PASS（exit=0） |
 | 2 | HeapFrame 持久化 thrownValue 跨协程 slice + GC 四路径清理 | 4fbc0b21 | `test_rethrow_loop.al` PASS（exit=0，-j 与 -j=disable）；ASan 0 泄漏 |
 | 3 | ParseStdCinCout 空表达式防御（消除 SEGV） | bc94f6aa | `test_postfix_cout_reject.al` exit=1 + 明确错误，匹配 .expected |
-| 4 | HandleArrayMethod 增加 len/length 属性提示分支 | e3c6c49b、9638e4fd | `test_array_method_len_call.al` exit=1 + `'len' is a property` 提示，匹配 .expected |
+| 4 | HandleArrayMethod 增加 len/length 属性提示分支 | e3c6c49b、9638e4fd | `test_array_method_len_call.al` exit=1 + `'len' is a property'` 提示，匹配 .expected |
 | 5 | 核验 HEAD 已含正确 rfind 实现（5 个受影响测试全部 PASS） | a3d159e7（文档核验） | `test_str_find.al` PASS；naming/builtin/logging 全 PASS |
+| 6 | POSIX/Windows 短选项等号参数统一剥离前导 `=` | ef34caf4 | 三平台（macOS/Linux/Windows）`-j=disable`/`-r=disable`/`-b=disable` 与长选项等价；jit-dump 确认禁用时无 trace |
+| 7 | trace recorder 按录制期分支方向生成比较 guard（含 false-path 反转） | 29d4f5b1 | 三平台 7 个 guard 测试全 PASS（含蓝军新增 M=1000 录制期翻转守卫）；注释 `startPc_` 已修正 |
 
 ## 验收说明
 
