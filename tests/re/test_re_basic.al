@@ -24,17 +24,17 @@ if s != void {
     <: "search: no match"
 }
 
-// Test fullmatch
-f = re.fullmatch("hello", "hello")
+// Test fullMatch
+f = re.fullMatch("hello", "hello")
 if f != void {
-    <: "fullmatch: " + f.group()
+    <: "fullMatch: " + f.group()
 } else {
-    <: "fullmatch: no match"
+    <: "fullMatch: no match"
 }
 
-f2 = re.fullmatch("hello", "hello world")
+f2 = re.fullMatch("hello", "hello world")
 if f2 == void {
-    <: "fullmatch no: correctly void"
+    <: "fullMatch no: correctly void"
 } else {
-    <: "fullmatch no: " + f2.group()
+    <: "fullMatch no: " + f2.group()
 }

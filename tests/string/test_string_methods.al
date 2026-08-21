@@ -119,17 +119,17 @@ cnt4 = "hello"
 cnt5 = "aabbaabb"
 <: cnt5.count("aa")   # 2
 
-# ===== strip / rStrip (prefix/suffix removal) =====
+# ===== strip / rstrip (prefix/suffix removal) =====
 st1 = "hello.py"
 <: st1.strip("hello.")  # "py"
-<: st1.rStrip(".py")    # "hello"
+<: st1.rstrip(".py")    # "hello"
 st2 = "prefix_name"
 <: st2.strip("prefix_") # "name"
 st3 = "name_suffix"
-<: st3.rStrip("_suffix") # "name"
+<: st3.rstrip("_suffix") # "name"
 st4 = "hello"
 <: st4.strip("xyz")  # "hello"
-<: st4.rStrip("xyz") # "hello"
+<: st4.rstrip("xyz") # "hello"
 
 # ===== slice (method syntax) =====
 sl1 = "hello world"

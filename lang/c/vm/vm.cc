@@ -1749,9 +1749,9 @@ Slot VM::HandleStringMethod(GcString *gs, const std::string &method, const SlotA
     } else {
       return Slot::String(gs);
     }
-  } else if (method == "rStrip") {
+  } else if (method == "rstrip") {
     if (args.empty() || args[0].Type() != SlotString) {
-      throw RuntimeError("error: str.rStrip() requires a string argument", GetCurrentFileName(), GetCurrentLineno(),
+      throw RuntimeError("error: str.rstrip() requires a string argument", GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
     }
     const std::string &suffix = args[0].GetString()->c_str();
@@ -1761,8 +1761,8 @@ Slot VM::HandleStringMethod(GcString *gs, const std::string &method, const SlotA
     } else {
       return Slot::String(gs);
     }
-  } else if (method == "rstrip") {
-    throw RuntimeError("error: 'rstrip' is incorrect, use 'rStrip'", GetCurrentFileName(), GetCurrentLineno(),
+  } else if (method == "rStrip") {
+    throw RuntimeError("error: 'rStrip' is incorrect, use 'rstrip'", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
   } else if (method == "char") {
     // str.char(i) - return complete UTF-8 character at codepoint index i.
@@ -5217,6 +5217,44 @@ void VM::InstLoadGlobal(ssize_t offset) {
       uint32_t nameId = SymInternId(frame_->moduleObject->classCodeIndex, offset);
       auto *found = frame_->moduleObject->attrs.Find(nameId);
       if (found == nullptr) {
+        // Check for incorrect capitalization of known renamed symbols
+        if (name == "mkdir") {
+          throw RuntimeError("error: 'mkdir' is incorrect, use 'mkDir'", GetCurrentFileName(), GetCurrentLineno(),
+                             GetCurrentColStart(), GetCurrentColLen());
+        } else if (name == "chdir") {
+          throw RuntimeError("error: 'chdir' is incorrect, use 'chDir'", GetCurrentFileName(), GetCurrentLineno(),
+                             GetCurrentColStart(), GetCurrentColLen());
+        } else if (name == "findall") {
+          throw RuntimeError("error: 'findall' is incorrect, use 'findAll'", GetCurrentFileName(), GetCurrentLineno(),
+                             GetCurrentColStart(), GetCurrentColLen());
+        } else if (name == "fullmatch") {
+          throw RuntimeError("error: 'fullmatch' is incorrect, use 'fullMatch'", GetCurrentFileName(), GetCurrentLineno(),
+                             GetCurrentColStart(), GetCurrentColLen());
+        } else if (name == "finditer") {
+          throw RuntimeError("error: 'finditer' is incorrect, use 'findIter'", GetCurrentFileName(), GetCurrentLineno(),
+                             GetCurrentColStart(), GetCurrentColLen());
+        } else if (name == "zeros_like") {
+          throw RuntimeError("error: 'zeros_like' is incorrect, use 'zerosLike'", GetCurrentFileName(), GetCurrentLineno(),
+                             GetCurrentColStart(), GetCurrentColLen());
+        } else if (name == "ones_like") {
+          throw RuntimeError("error: 'ones_like' is incorrect, use 'onesLike'", GetCurrentFileName(), GetCurrentLineno(),
+                             GetCurrentColStart(), GetCurrentColLen());
+        } else if (name == "PI") {
+          throw RuntimeError("error: 'PI' is incorrect, use 'pi'", GetCurrentFileName(), GetCurrentLineno(),
+                             GetCurrentColStart(), GetCurrentColLen());
+        } else if (name == "E") {
+          throw RuntimeError("error: 'E' is incorrect, use 'e'", GetCurrentFileName(), GetCurrentLineno(),
+                             GetCurrentColStart(), GetCurrentColLen());
+        } else if (name == "udpSendto") {
+          throw RuntimeError("error: 'udpSendto' is incorrect, use 'udpSendTo'", GetCurrentFileName(), GetCurrentLineno(),
+                             GetCurrentColStart(), GetCurrentColLen());
+        } else if (name == "udpRecvfrom") {
+          throw RuntimeError("error: 'udpRecvfrom' is incorrect, use 'udpRecvFrom'", GetCurrentFileName(), GetCurrentLineno(),
+                             GetCurrentColStart(), GetCurrentColLen());
+        } else if (name == "cwd") {
+          throw RuntimeError("error: 'cwd' is incorrect, use 'os.getCwd()'", GetCurrentFileName(), GetCurrentLineno(),
+                             GetCurrentColStart(), GetCurrentColLen());
+        }
         throw RuntimeError("error: undefined module symbol '" + name + "'", GetCurrentFileName(), GetCurrentLineno(),
                            GetCurrentColStart(), GetCurrentColLen());
       }

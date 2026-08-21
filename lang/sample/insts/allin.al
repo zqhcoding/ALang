@@ -27,9 +27,9 @@ import re
 import socket
 
 # === EXERCISE NATIVE MODULES (CallIntrin / CallOps patterns) ===
-<: math.PI
+<: math.pi
 <: "\n"
-<: math.E
+<: math.e
 <: "\n"
 <: math.sin(1.0)
 <: "\n"

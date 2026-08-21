@@ -11,11 +11,11 @@ assert(s2.strip("x") == "hello")
 e = ""
 assert(e.strip("x") == "")
 
-# rStrip(suffix) removes matching suffix
+# rstrip(suffix) removes matching suffix
 s3 = "hello.py"
-assert(s3.rStrip(".py") == "hello")
+assert(s3.rstrip(".py") == "hello")
 s4 = "hello"
-assert(s4.rStrip("lo") == "hel")
-assert(s4.rStrip("x") == "hello")
+assert(s4.rstrip("lo") == "hel")
+assert(s4.rstrip("x") == "hello")
 
 <: "PASS: §9.6.11 strip\n"

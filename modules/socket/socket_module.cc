@@ -22,8 +22,8 @@ AL_API int LangModuleInit(LangModuleApi *api) {
   api->RegisterFunction(api, "tcpRecv", (LangNativeFunc)SocketTcpRecv, 1);
   api->RegisterFunction(api, "tcpClose", (LangNativeFunc)SocketTcpClose, 1);
   api->RegisterFunction(api, "udpBind", (LangNativeFunc)SocketUdpBind, 2);
-  api->RegisterFunction(api, "udpSendto", (LangNativeFunc)SocketUdpSendto, 4);
-  api->RegisterFunction(api, "udpRecvfrom", (LangNativeFunc)SocketUdpRecvfrom, 1);
+  api->RegisterFunction(api, "udpSendTo", (LangNativeFunc)SocketUdpSendto, 4);
+  api->RegisterFunction(api, "udpRecvFrom", (LangNativeFunc)SocketUdpRecvfrom, 1);
   api->RegisterFunction(api, "udpClose", (LangNativeFunc)SocketUdpClose, 1);
 
   return 0;

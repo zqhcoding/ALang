@@ -17,8 +17,8 @@ assert(m.group() == "456")
 m2 = r.match("abc456")
 assert(m2 == void)
 
-// Test compiled findall
-fa = r.findall("a1b2c3")
+// Test compiled findAll
+fa = r.findAll("a1b2c3")
 assert(fa.len == 3)
 assert(fa[0] == "1")
 assert(fa[1] == "2")

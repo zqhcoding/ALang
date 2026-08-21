@@ -53,7 +53,7 @@ f = Outer()
 # Closure with module import access
 import math
 function Compute() {
-    pi = math.PI
+    pi = math.pi
     function Area(r) {
         return pi * r * r    # LoadUpvalue for pi
     }

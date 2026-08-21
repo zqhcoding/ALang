@@ -37,8 +37,8 @@ AL_API int LangModuleInit(LangModuleApi *api) {
   api->RegisterFunction(api, "min", MathMin, 2);
   api->RegisterFunction(api, "max", MathMax, 2);
 
-  RegisterConst(api, "PI", M_PI);
-  RegisterConst(api, "E", M_E);
+  RegisterConst(api, "pi", M_PI);
+  RegisterConst(api, "e", M_E);
   RegisterConst(api, "inf", std::numeric_limits<double>::infinity());
   {
     LangSlot nanSlot;

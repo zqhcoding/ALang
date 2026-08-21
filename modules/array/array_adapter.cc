@@ -393,7 +393,7 @@ static NdArray *Clone(const NdArray *src) {
 LangSlot ArrayZerosLike(LangModuleApi *api, LangSlot *args, int argc) {
   NdArray *a = argc >= 1 ? GetArrayArg(api, args[0]) : nullptr;
   if (a == nullptr) {
-    return Fail(api, "array.zeros_like expects an ndarray");
+    return Fail(api, "array.zerosLike expects an ndarray");
   }
   NdArray *out = Clone(a);
   for (auto &v : out->data) {
@@ -405,7 +405,7 @@ LangSlot ArrayZerosLike(LangModuleApi *api, LangSlot *args, int argc) {
 LangSlot ArrayOnesLike(LangModuleApi *api, LangSlot *args, int argc) {
   NdArray *a = argc >= 1 ? GetArrayArg(api, args[0]) : nullptr;
   if (a == nullptr) {
-    return Fail(api, "array.ones_like expects an ndarray");
+    return Fail(api, "array.onesLike expects an ndarray");
   }
   NdArray *out = Clone(a);
   for (auto &v : out->data) {

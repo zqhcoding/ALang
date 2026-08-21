@@ -582,9 +582,9 @@ LangSlot ReCompile(LangModuleApi *api, LangSlot *args, int argc) {
   // Register methods on the compiled regex object
   api->RegisterObjectMethod(api, obj.value.objVal, "search", ReRegexSearch, 1);
   api->RegisterObjectMethod(api, obj.value.objVal, "match", ReRegexMatch, 1);
-  api->RegisterObjectMethod(api, obj.value.objVal, "fullmatch", ReRegexFullMatch, 1);
-  api->RegisterObjectMethod(api, obj.value.objVal, "findall", ReRegexFindAll, 1);
-  api->RegisterObjectMethod(api, obj.value.objVal, "finditer", ReRegexFindIter, 1);
+  api->RegisterObjectMethod(api, obj.value.objVal, "fullMatch", ReRegexFullMatch, 1);
+  api->RegisterObjectMethod(api, obj.value.objVal, "findAll", ReRegexFindAll, 1);
+  api->RegisterObjectMethod(api, obj.value.objVal, "findIter", ReRegexFindIter, 1);
   api->RegisterObjectMethod(api, obj.value.objVal, "sub", ReRegexSub, 2);
   api->RegisterObjectMethod(api, obj.value.objVal, "split", ReRegexSplit, 1);
 

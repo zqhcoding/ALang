@@ -26,7 +26,7 @@ import math
 <: "\n"
 
 # Logarithmic
-<: math.log(math.E)
+<: math.log(math.e)
 <: "\n"
 <: math.log2(8)
 <: "\n"
@@ -36,9 +36,9 @@ import math
 <: "\n"
 
 # Constants
-<: math.PI
+<: math.pi
 <: "\n"
-<: math.E
+<: math.e
 <: "\n"
 
 # min/max

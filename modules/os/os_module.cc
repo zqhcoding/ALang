@@ -13,7 +13,7 @@ AL_API int LangModuleInit(LangModuleApi *api) {
   api->RegisterFunction(api, "popen", OsPopen, 2);
   api->RegisterFunction(api, "popenBytes", OsPopenBytes, 2);
   api->RegisterFunction(api, "getCwd", OsGetcwd, 0);
-  api->RegisterFunction(api, "chdir", OsChdir, 1);
+  api->RegisterFunction(api, "chDir", OsChdir, 1);
   api->RegisterFunction(api, "uname", OsUname, 0);
   api->RegisterFunction(api, "pid", OsPid, 0);
   api->RegisterFunction(api, "ppid", OsPpid, 0);

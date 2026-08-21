@@ -22,10 +22,10 @@ AL_API int LangModuleInit(LangModuleApi *api) {
 
   // Register module-level functions
   api->RegisterFunction(api, "match", ReMatch, 2);
-  api->RegisterFunction(api, "fullmatch", ReFullMatch, 2);
+  api->RegisterFunction(api, "fullMatch", ReFullMatch, 2);
   api->RegisterFunction(api, "search", ReSearch, 2);
-  api->RegisterFunction(api, "findall", ReFindAll, 2);
-  api->RegisterFunction(api, "finditer", ReFindIter, 2);
+  api->RegisterFunction(api, "findAll", ReFindAll, 2);
+  api->RegisterFunction(api, "findIter", ReFindIter, 2);
   api->RegisterFunction(api, "sub", ReSub, 3);
   api->RegisterFunction(api, "subn", ReSubN, 3);
   api->RegisterFunction(api, "split", ReSplit, 2);

@@ -82,11 +82,11 @@ r4 = array.arange(5, 1, -2)
 assert(r4.size == 2 && r4.toList()[0] == 5.0 && r4.toList()[1] == 3.0)
 Pass("arange(5,1,-2)")
 
-zl = array.zeros_like(m2)
+zl = array.zerosLike(m2)
 assert(zl.shape[0] == 2 && zl.shape[1] == 2 && zl.sum() == 0.0)
-ol = array.ones_like(m23)
+ol = array.onesLike(m23)
 assert(ol.shape[0] == 2 && ol.shape[1] == 3 && ol.sum() == 6.0)
-Pass("zeros_like / ones_like")
+Pass("zerosLike / onesLike")
 
 <: "=== matmul ===\n"
 a = array.ndarray([[1, 2, 3], [4, 5, 6]])
