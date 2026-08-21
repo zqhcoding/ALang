@@ -114,6 +114,9 @@ def compute_verdict(result: dict) -> dict:
         peak = result['peak_vmrss_kb']
         final_val = result['final_vmrss_kb']
         release_ratio = final_val / peak if peak > 0 else 1
+        # Keep stat fields complete even for short processes — downstream
+        # consumers (plot_mem.py) read them unconditionally.
+        result['growth_kB_per_sample'] = 0
         result['release_ratio'] = round(release_ratio, 2)
         if result['returncode'] != 0:
             result['verdict'] = 'FAIL_CRASH'
@@ -192,9 +195,16 @@ def compute_verdict(result: dict) -> dict:
         result['verdict'] = 'PASS'
         result['verdict_msg'] = f"Peak={peak}kB Final={final_val}kB (growth stabilizing: {round(first_slope, 2)} -> {round(second_slope, 2)}kB/sample)"
     elif first_slope > 0 and second_slope >= 0.5 * first_slope:
-        if abs(second_slope) < 10:
+        # Absolute-growth noise floor: tiny positive slopes on an otherwise
+        # flat plateau (page jitter, one-off allocator arena steps) are not
+        # leaks. A real leak in these churn workloads grows by megabytes over
+        # the run, far above the floor; measured false positives stay <150kB.
+        early_steady = sum(ys[steady_start:steady_start + 10]) / max(len(ys[steady_start:steady_start + 10]), 1)
+        late_steady = sum(ys[-10:]) / 10
+        noise_floor_kb = max(512.0, peak * 0.02)
+        if late_steady - early_steady < noise_floor_kb:
             result['verdict'] = 'PASS'
-            result['verdict_msg'] = f"Peak={peak}kB Final={final_val}kB (growth slowing: {round(first_slope, 2)} -> {round(second_slope, 2)}kB/sample, likely arena caching)"
+            result['verdict_msg'] = f"Peak={peak}kB Final={final_val}kB (flat plateau: total growth {round(late_steady - early_steady)}kB below noise floor {round(noise_floor_kb)}kB)"
         elif final_val < peak * 0.01 or final_val == 0:
             result['verdict'] = 'PASS'
             result['verdict_msg'] = f"Peak={peak}kB Final={final_val}kB (constant arena growth, all released at exit)"

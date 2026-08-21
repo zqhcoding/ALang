@@ -4,6 +4,9 @@
 # Distinct from mem_rc_string/mem_rc_large_string (which use +=): join paths
 # create the joined GcString and may hold temporary child-string refs that
 # must be released. A leaked temp string per iteration grows RSS unbounded.
+# Workload is sized (~1s) so the run outlives the startup ramp: the RSS
+# plateau dominates the sampling window and allocator arena steps during
+# startup cannot be misread as a steady leak by the slope-based verdict.
 
 function BuildJoined(n) {
   i = 0
@@ -46,6 +49,6 @@ function BuildConcat(n) {
   }
 }
 
-BuildJoined(10000)
-BuildConcat(8000)
+BuildJoined(100000)
+BuildConcat(80000)
 <: "done\n"
