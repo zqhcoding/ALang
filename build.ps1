@@ -16,12 +16,16 @@ function usage {
     Write-Host ""
     Write-Host "Options:"
     Write-Host "    -D Debug version (O0 + debug symbols), default Release version (O3)"
-    Write-Host "    -log Enable log print of modules, separated by comma (e.g. -log parser,compiler)"
-    Write-Host "    -i Enable increment building, default off"
+    Write-Host "    -log Enable log print for specific modules, separated by comma (e.g. -log parser,compiler)"
+    Write-Host "    -i Enable increment building, default off. Reuses the cached CMake"
+    Write-Host "       configuration (build type / ASan / generator) from the last full build;"
+    Write-Host "       -D/-A/-G options are ignored except for consistency warnings."
     Write-Host "    -r Enable run tensor, default off"
     Write-Host "    -L ON|OFF Enable/disable libhv file logging (libhv.YYYYMMDD.log), default ON"
     Write-Host "    -A Enable AddressSanitizer (ASAN), default off"
     Write-Host "    -h Print usage"
+    Write-Host ""
+    Write-Host "Note: PowerShell does not expand '-Ai' into '-A -i'; pass switches separately."
 }
 
 function Get-VsGeneratorArgs {
@@ -76,6 +80,17 @@ function Find-AsanRuntimeDll {
         Sort-Object LastWriteTime -Descending | Select-Object -First 1 -ExpandProperty FullName
 }
 
+# Read a cache variable from a CMakeCache.txt file. Returns $null when the
+# file or the variable does not exist.
+function Get-CMakeCacheValue {
+    param([string]$cachePath, [string]$name)
+    if (-not (Test-Path $cachePath)) { return $null }
+    $pattern = "^" + [regex]::Escape($name) + ":[^=]*=(.*)$"
+    $match = Select-String -Path $cachePath -Pattern $pattern | Select-Object -First 1
+    if ($match) { return $match.Matches[0].Groups[1].Value }
+    return $null
+}
+
 if ($h) {
     usage
     exit 0
@@ -121,6 +136,45 @@ $buildDir = Join-Path $currentPath "build"
 $outputDir = Join-Path $currentPath "output"
 $stdlibDir = Join-Path $currentPath "stdlib"
 $agentDir = Join-Path $currentPath "agent\lama\.al"
+
+# Incremental builds must reuse the CMakeCache.txt left by the last full
+# configure. Without this, -i silently falls back to Release defaults and
+# desynchronizes the build tree (wrong --config, missing ASan runtime setup,
+# wrong generator branch). Mirrors build.sh semantics; on Windows we
+# additionally recover the generator because VS is multi-config.
+$vsPath = $null
+if ($incBuild) {
+    $cacheFile = Join-Path $buildDir "CMakeCache.txt"
+    if (-not (Test-Path $cacheFile)) {
+        throw "Incremental build (-i) requested but no cached configuration exists at:`n  $cacheFile`nRun a full build (without -i) first."
+    }
+    $cachedBuildType = Get-CMakeCacheValue $cacheFile "CMAKE_BUILD_TYPE"
+    $cachedAsan = Get-CMakeCacheValue $cacheFile "ENABLE_ASAN"
+    $cachedGenerator = Get-CMakeCacheValue $cacheFile "CMAKE_GENERATOR"
+
+    if ($cachedBuildType) {
+        if (($D -or $A) -and ($cachedBuildType -ne $buildType)) {
+            Write-Host "WARNING: -D/-A given but incremental build keeps cached build type '$cachedBuildType' (run a full build to switch)."
+        }
+        $buildType = $cachedBuildType
+    }
+    if ($cachedAsan -eq "ON") {
+        if (-not $A) {
+            Write-Host "NOTE: cached configuration has ASan enabled; keeping ASan for this incremental build (full build without -A to disable)."
+        }
+        $buildType = "Debug"
+        $debugFlag = "-DDEBUG=on"
+        $asan = "-DENABLE_ASAN=on"
+    } elseif ($A) {
+        Write-Host "WARNING: -A given but cached configuration was built without ASan; run a full build to enable it."
+    }
+    if ($cachedGenerator -like "Visual Studio*") {
+        $vsPath = Find-VisualStudio
+        if ($vsPath) {
+            Write-Host "Using Visual Studio generator at: $vsPath (from cache)"
+        }
+    }
+}
 
 $langCmakeArgs = @("-DLANG_VERSION=$VERSION", "-DCMAKE_BUILD_TYPE=$buildType", $debugFlag, $debugLogOut, $runTensor, $asan) | Where-Object { $_ -ne "" }
 $pyCmakeArgs = @("-DCMAKE_BUILD_TYPE=$buildType", $debugFlag, $debugLogOut, $runTensor, $asan) | Where-Object { $_ -ne "" }
@@ -270,8 +324,10 @@ if (Test-Path $stdlibDir) {
             $moduleName = [System.IO.Path]::GetFileNameWithoutExtension($alFile.Name)
             Write-Host "  Compiling stdlib module: $moduleName"
 
-            # Remove any stale .alc so the module is recompiled from source
-            Get-ChildItem "$stdlibDir" -Recurse -Filter "${moduleName}.alc" -ErrorAction SilentlyContinue | Remove-Item -Force
+            # NOTE: no stale-.alc pre-deletion here. al.exe validates the
+            # bytecode cache by source content hash + size + mtime
+            # (bytecode_cache.cc) and recompiles automatically on mismatch,
+            # so deleting first would only defeat incremental caching.
 
             $env:ALANG_PATH = $stdlibNativeDir
             $compileOutput = & $alBin $alFile.FullName 2>&1 | Out-String

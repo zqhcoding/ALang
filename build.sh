@@ -38,7 +38,7 @@ usage()
   echo "bash build.sh [-D] [-d [lexer,parser,compiler,vm,tensor,ops,runtime,py]] [-i] [-h] [-L ON|OFF]"
   echo ""
   echo "Options:"
-  echo "    -d Enable log print of modules, separated by comma(eg. -d parser,compiler),"
+  echo "    -d Enable log print for specific modules, separated by comma(eg. -d parser,compiler),"
   echo "       default off"
   echo "    -h Print usage"
   echo "    -i Enable increment building, default off"
