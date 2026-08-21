@@ -298,6 +298,7 @@ collect_to_dir() {
   cp "${BUILD_DIR}/modules/pty/libpty${SHARED_LIB_EXT}" "${target_dir}/lib/libpty${SHARED_LIB_EXT}"
   cp "${BUILD_DIR}/modules/sys/libsys${SHARED_LIB_EXT}" "${target_dir}/lib/libsys${SHARED_LIB_EXT}"
   cp "${BUILD_DIR}/modules/debug/libdebug${SHARED_LIB_EXT}" "${target_dir}/lib/libdebug${SHARED_LIB_EXT}"
+  cp "${BUILD_DIR}/modules/path/libpath${SHARED_LIB_EXT}" "${target_dir}/lib/libpath${SHARED_LIB_EXT}"
 
   # libhv is built by FetchContent or from http module's libhv-src
   if [ -f "${BUILD_DIR}/lib/libhv${SHARED_LIB_EXT}" ]; then
