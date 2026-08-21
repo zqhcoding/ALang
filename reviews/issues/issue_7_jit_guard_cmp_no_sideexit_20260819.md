@@ -127,4 +127,4 @@ fall-through 还是 jump 路径。条件在后续迭代翻转时，guard 因此�
 
 验证结果：Linux release 与 Windows ASan 下 JIT 测试全部通过；
 `test_guard_cmp_flip_int`、`test_guard_int_to_str`、`test_guard_type_fail`、`test_jit_nested_guard` 均 exit 0。
-状态仅更新为 fixed；待蓝军独立回归后再改为 resolved。
+状态更新为 resolved；蓝军三平台验收通过（2026-08-21）。

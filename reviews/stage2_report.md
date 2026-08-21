@@ -148,3 +148,41 @@ JIT 专项审计在三平台完成。**3 个缺陷（Issue #6/#7/#8）均真实�
 
 Issue #6/#7/#8 当前均标记 **fixed，待蓝军验收**，尚未标记 resolved。蓝军独立完成三平台回归后，方可将
 对应 `tofix_issue_N.md` 重命名为 `tofix_issue_N_resolved.md` 并更新汇总状态。
+
+## 11. 蓝军验收结果（2026-08-21）
+
+### 验收状态
+
+| Issue | 修复提交 | 状态 | macOS arm64 | Linux x86-64 | Windows x64 |
+|-------|---------|------|-------------|--------------|-------------|
+| #6 (CLI -j=disable) | ef34caf4 | **resolved** | PASS | PASS | PASS |
+| #7 (GUARD_CMP side-exit) | 29d4f5b1 | **resolved** | PASS (7/7) | PASS (7/7) | PASS (7/7) |
+| #8 (runtime fallback) | e3433a21, 6344e9e | **resolved** | PASS (33/33) | PASS (33/33) | PASS (33/33) |
+
+### 验收后基线
+
+| 平台 | 主套件 | JIT | SPEC | Cache | 备注 |
+|------|--------|-----|------|-------|------|
+| macOS arm64 (release) | 436/437 | 33/33 | 298/298 | 10/10 | 仅 mem_suite 波动（已知） |
+| Linux x86-64 (ASan Debug) | — | 33/33 | — | — | |
+| Windows x64 (MSVC Debug) | — | 33/33 | — | — | |
+
+### Issue #8 ARM64 回退修复（6344e9e）
+
+开发者提交 `6344e9e` 修复 ARM64 `CompileCallMethodRuntime` 中 `EmitLdrRegRegImm`（64 位 `LDR X16`）
+改为 `EmitLdrWRegRegImm`（32 位 `LDR W16`，零扩展到 `X16`）。3 个之前失败测试全部恢复：
+
+| 测试 | 修复前（ARM64） | 修复后 |
+|------|----------------|--------|
+| test_runtime_method_once | FAIL (1501) | PASS (1500) |
+| test_jit_oop_basic | FAIL (crash) | PASS (1125750) |
+| test_jit_oop_multi_call | FAIL (crash) | PASS (4500) |
+
+审计确认：其余 2 处 `EmitLdrRegRegImm(X16,...)`（lines 436, 630）读取完整 64 位 `Slot` union
+做 NaN-tag 类型守卫，非 `int32_t status`，无需修改。
+
+### §4 补充对照（修复后）
+
+所有之前 `jit=1`/`jit=124` 的测试在修复后均变为 `jit=0`（三平台通过）。
+新增 `test_guard_cmp_flip_at_record.al`（M=1000 录制期翻转）三平台通过。
+JIT 测试总数 30→33（含蓝军新增 `test_guard_cmp_flip_at_record.al` 及开发者新增 `test_runtime_method_once.al`、`test_runtime_global_method.al`）。

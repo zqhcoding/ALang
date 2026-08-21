@@ -152,7 +152,7 @@ open（蓝军发现）→ tofix（红方修复完成，等待验收）→ resolv
 | 阶段 | 状态 | 缺陷数 | 备注 |
 |---|---|---|---|
 | 1 GC/RC | **已完成（+2026-08-17 收尾强化，2026-08-19 全部验收）** | 高3(已验收)/低1（+parser 附带 高1/中1 已验收） | 见 issues #0 #1 #2 #3 #4 #5 |
-| 2 JIT | **#6/#7 验收通过，#8 ARM64 回退待修复** | 致命1(#7)/高2(#6,#8) | #6/#7 三平台验收 resolved；#8 x86-64 修复确认但 ARM64 `CALL_METHOD_RUNTIME` status 64 位读取 bug 导致 3 测试失败（含 2 个既有测试回退） |
+| 2 JIT | **#6/#7/#8 全部验收通过** | 致命1(#7)/高2(#6,#8) | 三平台验收 resolved：#6 CLI 短选项等价性通过；#7 guard 测试 7/7 通过（含 M=1000 录制期翻转守卫）；#8 ARM64 status 读取 bug 已修复（6344e9e，LDR X16→LDR W16），33/33 JIT 全过，benchmark 正确性全过 |
 | 3 Lexer/Parser | 未开始 | — | Issue 0/1 根因在阶段 3 系统审计 |
 | 4 类型系统 | 未开始 | — | — |
 | 5 作用域/函数/控制流 | 未开始 | — | — |
@@ -180,10 +180,10 @@ open（蓝军发现）→ tofix（红方修复完成，等待验收）→ resolv
   - **mem_suite FAIL_LEAK 判定**：Linux ASan Debug 下 `gc_upvalue_cycle` / `deep_return_forest` FAIL_LEAK；**非 ASan release 下 28/28 全过** → 判定为 ASan 构建内存特征，非真实泄漏（与 macOS 结论一致）。
   - **回归**：Linux ASan output/bin/al 主套件 431/434（3 失败 = http 瞬态 + inline 挂起 + mem FAIL_LEAK）；Windows 主套件 427/435（8 失败 = 4 守卫 .expected 不符 + inline 挂起 + http 瞬态 + pty 无 tty + mem FAIL_LEAK）。
   - 数据归档：本机 `reviews/stage2_report.md`（核心结论已收录，原始数据未保留）。
-- **Issue #6 开发者修复（2026-08-20）**：POSIX/Windows 短选项等号参数已统一，Linux release 与 Windows ASan 验证通过；状态为 fixed、待蓝军验收。
-- **Issue #7 开发者修复（2026-08-20）**：trace recorder 按录制期实际分支方向生成比较 guard；4 个守卫转为正常成功测试，Linux release 与 Windows ASan 验证通过；状态为 fixed、待蓝军验收。
-- **Issue #8 开发者修复（2026-08-20）**：修复 x86 div/mod 隐式寄存器破坏、runtime fallback 优化返回识别、raw Slot/global 类型解码及不支持 built-in fallback；新增副作用与跨模块 global object 守卫。Linux release JIT 32/32、主套件 436/436、benchmark 全部输出匹配 C；Windows ASan JIT 32/32、主套件 434/437（仅既有非 JIT 项）。状态为 fixed、待蓝军验收。
-- **Issue #8 蓝军验收（2026-08-21）**：**verification_failed（ARM64 回退）**。macOS arm64 上 `test_runtime_method_once.al` 失败——`counter.value==1501`（预期 1500）。根因：ARM64 `CompileCallMethodRuntime` 用 64 位 `LDR X16` 读取 `int32_t* status`，高 32 位栈垃圾导致 `CMP X16,0` 永远 != 0，`Bcond COND_NE` 总是 side-exit。x86-64 用 32 位 DWORD 比较不受影响。Issue #6/#7 macOS 验收通过。详见 `tofix_issue_8_verification_failed.md`。
+- **Issue #6 开发者修复（2026-08-20）**：POSIX/Windows 短选项等号参数已统一，Linux release 与 Windows ASan 验证通过；状态为 resolved（2026-08-21 三平台验收通过）。
+- **Issue #7 开发者修复（2026-08-20）**：trace recorder 按录制期实际分支方向生成比较 guard；4 个守卫转为正常成功测试，Linux release 与 Windows ASan 验证通过；状态为 resolved（2026-08-21 三平台验收通过）。
+- **Issue #8 开发者修复（2026-08-20）**：修复 x86 div/mod 隐式寄存器破坏、runtime fallback 优化返回识别、raw Slot/global 类型解码及不支持 built-in fallback；新增副作用与跨模块 global object 守卫。Linux release JIT 32/32、主套件 436/436、benchmark 全部输出匹配 C；Windows ASan JIT 32/32、主套件 434/437（仅既有非 JIT 项）。状态为 resolved（2026-08-21 三平台验收通过，含 ARM64 status 修复 6344e9e）。
+- **Issue #8 蓝军验收（2026-08-21）**：**resolved（三平台验收通过）**。开发者提交 `6344e9e` 修复 ARM64 `EmitLdrRegRegImm`（64 位 `LDR X16`）改为 `EmitLdrWRegRegImm`（32 位 `LDR W16`，零扩展到 `X16`）。macOS arm64：3 个之前失败测试全部恢复（`test_runtime_method_once`=1500, `test_jit_oop_basic`=1125750, `test_jit_oop_multi_call`=4500），JIT 全套 33/33，主套件 436/437（仅 mem_suite 波动），benchmark 正确性全过。Linux x86-64 33/33，Windows x64 33/33。审计确认：其余 2 处 `EmitLdrRegRegImm(X16,...)` 读取完整 64 位 `Slot` union 做 NaN-tag 比较，非 `int32_t` status，无需修改。详见 `tofix_issue_8_resolved.md`。
 - **Issue #6/#7 蓝军验收通过（2026-08-21）**：三平台（macOS arm64 / Linux x86-64 / Windows x64）全部通过。Issue #6：`-j=disable`/`-r=disable`/`-b=disable` 与长选项等价。Issue #7：7 个 guard 测试全过（含蓝军新增 M=1000 录制期翻转守卫 `test_guard_cmp_flip_at_record.al`）；注释 `currentPc_` → `startPc_` 已修正。状态均更新为 resolved。
 
 ## 6. 关键高风险验证点（跨阶段关注）

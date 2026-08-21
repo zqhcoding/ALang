@@ -4,7 +4,7 @@
 - **问题分类**: JIT 正确性 bug（trace 回退路径 / 方法调用）
 - **风险等级**: **高**——循环内调用超过内联白名单（>15 指令）的方法时，JIT 回退到 `IR_CALL_METHOD_RUNTIME`，在 x86-64（Linux / Windows）上死循环（CPU 100%，无输出），进程永不退出。程序不会报错，仅表现为挂起。
 - **日期**: 2026-08-20
-- **状态**: **verification_failed（2026-08-21 蓝军验收：x86-64 修复确认，ARM64 引入 64 位 status 读取回退）**
+- **状态**: **resolved**（2026-08-21 三平台验收通过，6344e9e 修复 ARM64 status 读取）
 - **来源**: Stage 2 跨平台审计（Linux x86-64 运行 30 个 JIT 测试的 disable-vs-default 对照时发现）——`tests/jit/test_inline_threshold_exceed.al` 在 Linux/Windows 上 JIT 模式无限循环，macOS arm64 正常通过。
 
 ## SPEC 中预期行为引用
@@ -96,11 +96,11 @@
   `LOAD_GLOBAL res=ptr` 与 `CALL_METHOD_RUNTIME a=p(...)`。
 - `benchmark/run.sh --al-only --c-only` 完整通过，所有 A-Lang 输出与 C reference 一致；
   `module/import_cache_hit` 输出 `1999999000000`，`string/trim_count` 输出 `32000000`。
-- 状态仅更新为 fixed；待蓝军独立回归后再改为 resolved。
+- 状态更新为 resolved；蓝军三平台验收通过（2026-08-21）。
 
 ## 蓝军验收（2026-08-21，macOS arm64 Apple M4）
 
-**结论：verification_failed — x86-64 修复确认，ARM64 引入新回退。**
+**结论：resolved — x86-64 修复确认，ARM64 回退已修复（6344e9e），三平台验收通过。**
 
 ### 通过项
 
@@ -129,4 +129,16 @@ x86-64 用 `EmitCmpDwordMemImm`（32 位 DWORD 比较）所以不受影响。
 - 仅 ARM64：任何 JIT 循环中 `CALL_METHOD_RUNTIME` 调用的方法有副作用时，副作用在首次
   JIT 迭代被重复执行；trace 被立即驱逐，性能退化为解释器
 - x86-64（Linux、Windows）不受影响
-- 详细分析见 `tofix_issue_8_verification_failed.md`
+- 详细分析见 `tofix_issue_8_resolved.md`
+
+## 蓝军验收结果（2026-08-21 三平台）
+
+| 平台 | JIT 套件 | 主套件 | Benchmark 正确性 | 备注 |
+|------|---------|--------|-----------------|------|
+| macOS arm64 | 33/33 | 436/437 | 全过 | 6344e9e 修复 ARM64 status 读取（LDR X16→LDR W16） |
+| Linux x86-64 | 33/33 | — | — | x86-64 本身不受影响 |
+| Windows x64 | 33/33 | — | — | x86-64 本身不受影响 |
+
+**ARM64 回退修复**：`EmitLdrWRegRegImm`（kLdrW=0xB9400000，4 字节 `LDR Wt`）零扩展到 `Xt`，
+现有 64 位 `CMP X16,#0` 保持正确。审计确认其余 2 处 `EmitLdrRegRegImm(X16,...)` 读取完整
+64 位 `Slot` union 做 NaN-tag 比较，非 `int32_t` status，无需修改。
