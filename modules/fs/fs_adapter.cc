@@ -927,10 +927,11 @@ LangSlot FsSize(LangModuleApi *api, LangSlot *args, int argc) {
   return api->MakeInt(static_cast<long>(st.st_size));
 }
 
-LangSlot FsCwd(LangModuleApi *api, LangSlot *args, int argc) {
-  char buf[4096];
-  if (getcwd(buf, sizeof(buf)) == nullptr) {
-    return api->MakeString("");
+LangSlot FsRealpath(LangModuleApi *api, LangSlot *args, int argc) {
+  if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
+    api->ThrowError(api, "realpath requires a string argument");
+    return api->MakeVoid();
   }
-  return api->MakeString(buf);
+  std::string resolved = ResolvePath(args[0].value.strVal);
+  return api->MakeString(resolved.c_str());
 }

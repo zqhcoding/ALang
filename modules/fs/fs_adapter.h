@@ -17,7 +17,7 @@ LangSlot FsListdir(LangModuleApi *api, LangSlot *args, int argc);
 LangSlot FsIsdir(LangModuleApi *api, LangSlot *args, int argc);
 LangSlot FsIsfile(LangModuleApi *api, LangSlot *args, int argc);
 LangSlot FsSize(LangModuleApi *api, LangSlot *args, int argc);
-LangSlot FsCwd(LangModuleApi *api, LangSlot *args, int argc);
+LangSlot FsRealpath(LangModuleApi *api, LangSlot *args, int argc);
 
 // File object methods
 LangSlot FsFileRead(LangModuleApi *api, LangSlot *args, int argc);

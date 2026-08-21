@@ -1,5 +1,6 @@
 # Test fs module
 import fs
+import os
 
 # writeFile then readFile
 content = "Hello from A-Lang fs module!"
@@ -17,17 +18,21 @@ fs.writeFile("/tmp/alang_test_fs.txt", content)
 <: fs.size("/tmp/alang_test_fs.txt")
 <: "\n"
 
-# current working directory
-<: fs.cwd()
+# current working directory (use os.getCwd)
+<: os.getCwd()
 <: "\n"
 
 # listDir
 <: len(fs.listDir("/tmp"))
 <: "\n"
 
-# mkdir and isDir
-fs.mkdir("/tmp/alang_test_dir")
+# mkDir and isDir
+fs.mkDir("/tmp/alang_test_dir")
 <: fs.isDir("/tmp/alang_test_dir")
+<: "\n"
+
+# realpath
+<: fs.realpath("/tmp/alang_test_fs.txt")
 <: "\n"
 
 # cleanup

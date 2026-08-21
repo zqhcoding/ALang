@@ -1,7 +1,9 @@
 #!al
 import fs
+import os
 assert(type(fs).name == "object")
-assert(fs.cwd() != void)
+assert(os.getCwd() != void)
+assert(fs.realpath("/tmp") != void)
 path = "/tmp/alang_spec_fs_test.txt"
 content = "hello spec"
 ok = fs.writeFile(path, content)

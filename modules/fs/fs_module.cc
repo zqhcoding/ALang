@@ -14,13 +14,13 @@ AL_API int LangModuleInit(LangModuleApi *api) {
   api->RegisterFunction(api, "remove", FsRemove, 1);
   api->RegisterFunction(api, "rename", FsRename, 2);
   api->RegisterFunction(api, "copy", FsCopy, 2);
-  api->RegisterFunction(api, "mkdir", FsMkdir, 1);
+  api->RegisterFunction(api, "mkDir", FsMkdir, 1);
   api->RegisterFunction(api, "rmDir", FsRmdir, 1);
   api->RegisterFunction(api, "listDir", FsListdir, 1);
   api->RegisterFunction(api, "isDir", FsIsdir, 1);
   api->RegisterFunction(api, "isFile", FsIsfile, 1);
   api->RegisterFunction(api, "size", FsSize, 1);
-  api->RegisterFunction(api, "cwd", FsCwd, 0);
+  api->RegisterFunction(api, "realpath", FsRealpath, 1);
 
   return 0;
 }
