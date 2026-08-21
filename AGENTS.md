@@ -318,6 +318,21 @@ Key syntax features:
 
 ## Recent Implementation Updates
 
+### For-Loop Iterator Evaluate-Once Semantics (fix)
+
+**Files modified:**
+- `lang/c/compiler/compiler.h` - Added `forHiddenSeq_` counter member
+- `lang/c/compiler/compiler.cc` - `CompileFor` now evaluates a non-Name iterator expression exactly once into hidden local `__for_iter_<seq>_<elem>`; condition (`idx < iter.len`) and element load (`iter[idx]`) use it. Hidden vars renamed to `__for_idx_<seq>_<elem>` / `__for_len_<seq>_<elem>` so nested loops reusing the same element name no longer clobber each other's state
+- `tests/control_flow/test_for_over_native_call_mutation.al` (moved from `tests/gc/test_gc_for_over_native_temp.al` — the bug was compiler semantics, not GC; `.env` keeps ALANG_GC_THRESHOLD=1 as GC-churn stress) - Root-cause comment corrected (compiler double-eval, not GC ownership gap); temp dir now platform-aware (TEMP on win32, /tmp elsewhere)
+- `tests/control_flow/test_for_iter_eval_once.al` - 11 guards: call/method/subscript/reversed iterators evaluated once, alias-mutation visibility preserved, nested same-name loops, break/continue, throwing iterator, top-level scope
+
+**Root cause:** CompileFor inlined the iterator expression twice per iteration (condition + element load), so side-effecting iterators ran 2N+1 times; `for n : fs.listDir(dir) { fs.remove(...) }` re-listed a shrinking directory each iteration and visited only ~half the entries. The VM operand stack is GC-rooted, so this was never a GC/lifetime issue.
+
+**Supported:**
+- `for x : expr` evaluates `expr` exactly once (snapshot semantics like Python/C++/JS)
+- Simple Name iterators keep direct name loads (T8 len-hoist path unchanged); T9 range(N) specialization unchanged
+- Body mutation of the iterated object through aliases remains visible (.len re-read per iteration)
+
 ### Uninitialized Variable Type Declaration
 
 **Files modified:**

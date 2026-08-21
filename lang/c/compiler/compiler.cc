@@ -2916,8 +2916,58 @@ bool Compiler::CompileFor(StmtConstPtr stmt) {
                                  element, len, body);
   }
 
-  // Create hidden counter variable "__for_idx_<elemName>"
-  std::string idxVarName = "__for_idx_" + elemName;
+  // Unique sequence number per for-loop instance: hidden variables are plain
+  // function-scoped symbols, so nested loops reusing the same element name
+  // must not share counter/iterator state.
+  const int hiddenSeq = ++forHiddenSeq_;
+
+  int forColLen = element->columnEnd - element->columnStart;
+  if (forColLen < 1) {
+    forColLen = 1;
+  }
+
+  // Evaluate the iterator expression exactly once and keep it in a hidden
+  // local for the whole loop (`for x : expr` is a one-time snapshot, like
+  // Python/C++/JS range-for). Re-evaluating it per iteration broke
+  // side-effecting iterators: `for n : fs.listDir(dir)` re-listed the
+  // shrinking directory on every iteration and silently skipped entries.
+  // Simple Name iterators keep direct name loads (no extra temp), preserving
+  // the existing mutation-visibility semantics and the T8 len-hoist path.
+  ssize_t iterIndex = -1;
+  if (actualIterator->type != ExprType_Name) {
+    std::string iterVarName = "__for_iter_" + std::to_string(hiddenSeq) + "_" + elemName;
+    iterIndex = FindSymbolIndex(iterVarName);
+    if (iterIndex == -1) {
+      iterIndex = AddSymbol(iterVarName);
+    }
+    CallExprHandler(actualIterator);
+    InstCall storeIter = {.inst = Inst_StoreLocal,
+                          .offset = iterIndex,
+                          .lineno = lineno,
+                          .colStart = element->columnStart,
+                          .colLen = forColLen};
+    AddInstruction(storeIter);
+  }
+
+  // Emit the iterator value for condition/element-load: hidden local when the
+  // iterator was materialized into a temp, otherwise the original expression.
+  auto EmitIteratorLoad = [&]() {
+    if (iterIndex >= 0) {
+      InstCall loadIter = {.inst = Inst_LoadLocal,
+                           .offset = iterIndex,
+                           .lineno = lineno,
+                           .colStart = element->columnStart,
+                           .colLen = forColLen};
+      AddInstruction(loadIter);
+    } else if (isReversed) {
+      CallExprHandler(actualIterator);
+    } else {
+      CallExprHandler(iterator);
+    }
+  };
+
+  // Create hidden counter variable "__for_idx_<seq>_<elemName>"
+  std::string idxVarName = "__for_idx_" + std::to_string(hiddenSeq) + "_" + elemName;
   ssize_t idxIndex = FindSymbolIndex(idxVarName);
   if (idxIndex == -1) {
     idxIndex = AddSymbol(idxVarName);
@@ -2931,15 +2981,10 @@ bool Compiler::CompileFor(StmtConstPtr stmt) {
     cd.varTypes[static_cast<size_t>(idxIndex)] = ConstType_int;
   }
 
-  int forColLen = element->columnEnd - element->columnStart;
-  if (forColLen < 1) {
-    forColLen = 1;
-  }
-
   // Initialize counter
   if (isReversed) {
     // idx = array.len - 1
-    CallExprHandler(actualIterator);
+    EmitIteratorLoad();
     ssize_t lenSymIndex = FindSymbolIndex("len");
     if (lenSymIndex == -1) {
       lenSymIndex = AddSymbol("len");
@@ -2997,7 +3042,7 @@ bool Compiler::CompileFor(StmtConstPtr stmt) {
   if (!isReversed && actualIterator->type == ExprType_Name &&
       IsReadOnlyLoopBody(body, len, *actualIterator->expr.Name.identifier)) {
     // __for_len_<elem> = arr.len  (evaluated once before the loop)
-    std::string lenVarName = "__for_len_" + elemName;
+    std::string lenVarName = "__for_len_" + std::to_string(hiddenSeq) + "_" + elemName;
     lenIdx = FindSymbolIndex(lenVarName);
     if (lenIdx == -1) {
       lenIdx = AddSymbol(lenVarName);
@@ -3066,7 +3111,7 @@ bool Compiler::CompileFor(StmtConstPtr stmt) {
     AddInstruction(compare);
   } else {
     // idx < array.len
-    CallExprHandler(iterator);
+    EmitIteratorLoad();
     ssize_t lenSymIndex = FindSymbolIndex("len");
     if (lenSymIndex == -1) {
       lenSymIndex = AddSymbol("len");
@@ -3091,11 +3136,7 @@ bool Compiler::CompileFor(StmtConstPtr stmt) {
   const auto pendingJumpFalseIndex = CurrentCode().insts.size() - 1;
 
   // Load array element: array[index]
-  if (isReversed) {
-    CallExprHandler(actualIterator);
-  } else {
-    CallExprHandler(iterator);
-  }
+  EmitIteratorLoad();
   InstCall loadIdx2 = {.inst = Inst_LoadLocal,
                        .offset = idxIndex,
                        .lineno = lineno,

@@ -576,6 +576,12 @@ class Compiler {
   std::vector<std::vector<size_t>> pendingBreakJumps_;
   std::vector<std::vector<size_t>> pendingContinueJumps_;
 
+  // Monotonic sequence number for for-loop hidden variables. Hidden vars are
+  // plain function-scoped symbols; without the unique suffix, nested loops
+  // reusing the same element name would share (and clobber) each other's
+  // counter/iterator state.
+  int forHiddenSeq_ = 0;
+
   // Type inference state
   InferredType lastInferredType_;
 
