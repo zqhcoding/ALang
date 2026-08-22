@@ -756,7 +756,11 @@ void DisableRaw() {
     return;
   }
   if (g_hConsole != INVALID_HANDLE_VALUE) {
-    SetConsoleMode(g_hConsole, g_oldConsoleMode);
+    // Hand back a deterministic legacy cooked mode: ENABLE_VIRTUAL_TERMINAL_INPUT
+    // is a raw-mode artifact (EnableRaw adds it), so strip it even if the
+    // captured baseline somehow contained it - cooked line editing with the
+    // VT-input bit set has undefined-ish interactions in legacy paths.
+    SetConsoleMode(g_hConsole, g_oldConsoleMode & ~ENABLE_VIRTUAL_TERMINAL_INPUT);
   }
   g_rawMode = false;
   SetConsoleCtrlHandler(RawConsoleCtrlHandler, FALSE);
