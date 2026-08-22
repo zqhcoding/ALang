@@ -47,6 +47,11 @@ bool HasWatchers(EventLoop *loop);
 // --- Run/Stop ---
 void RunEventLoop(EventLoop *loop);
 void StopEventLoop(EventLoop *loop);
+// Clear the stopped flag so direct non-blocking helpers (PollStdinOnce) can
+// service watchers again between RunEventLoop invocations. StdinReadyCallback
+// stops the loop after every firing; a caller that polls outside of
+// RunEventLoop must reset this first or every poll early-returns.
+void ResetEventLoopStop(EventLoop *loop);
 
 // Non-blocking single-shot stdin check (Windows): fires the stdin watcher
 // callback when the pipe has readable bytes or CONIN$ has pending records.
@@ -85,6 +90,9 @@ LANG_EV_API bool LangEventLoopHasWatchers(lang::EventLoop *loop);
 
 LANG_EV_API void LangEventLoopRun(lang::EventLoop *loop);
 LANG_EV_API void LangEventLoopStop(lang::EventLoop *loop);
+// Clear the stopped flag (StdinReadyCallback stops the loop after every
+// firing); required before PollStdinOnce when polling outside RunEventLoop.
+LANG_EV_API void LangEventLoopResetStop(lang::EventLoop *loop);
 
 // Non-blocking: single-shot stdin readiness check (Windows). Fires the stdin
 // watcher callback if pipe bytes or console records are pending.

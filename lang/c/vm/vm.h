@@ -1969,6 +1969,10 @@ class VM {
   lang::EventLoop *eventLoop_{nullptr};
   bool stdinWatching_{false};                   // STDIN_FILENO registered on lang::EventLoop
   std::vector<HeapFrame *> stdinBlockedCoros_;  // Coroutines blocked on stdin read
+  // Starvation guard (RunAndBlock): steady-clock deadline (ms) for the next
+  // time-gated PollStdinOnce while coroutine activity is continuous;
+  // 0 = disarmed.
+  uint64_t starvedStdinPollAtMs_{0};
   HeapFrame *currentCoro_ = nullptr;            // Tracks executing coroutine during RunCoroSlice
 
   // Coroutine exception info — preserved across stack swap for diagnostic propagation

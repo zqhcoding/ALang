@@ -752,6 +752,12 @@ void StopEventLoop(EventLoop *loop) {
 #endif
 }
 
+void ResetEventLoopStop(EventLoop *loop) {
+  if (loop != nullptr) {
+    loop->stopped.store(false);
+  }
+}
+
 // --- FD Watching ---
 
 int WatchFd(EventLoop *loop, int fd, uint32_t events, EventCallback cb, void *ctx) {
@@ -985,6 +991,7 @@ bool LangEventLoopHasWatchers(lang::EventLoop *loop) { return lang::HasWatchers(
 void LangEventLoopRun(lang::EventLoop *loop) { lang::RunEventLoop(loop); }
 
 void LangEventLoopStop(lang::EventLoop *loop) { lang::StopEventLoop(loop); }
+void LangEventLoopResetStop(lang::EventLoop *loop) { lang::ResetEventLoopStop(loop); }
 void LangEventLoopPollStdin(lang::EventLoop *loop, bool allowEof) { lang::PollStdinOnce(loop, allowEof); }
 
 // Shared CONIN$ handle so every console-input path opens the pseudo-console

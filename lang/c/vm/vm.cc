@@ -18,6 +18,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <cstdlib>
 #include <mutex>
 #include <cmath>
@@ -38,6 +39,7 @@
 #include <filesystem>
 
 #include "common/common.h"
+
 #include "lexer/lexer.h"
 #include "parser/parser.h"
 #include "compiler/compiler.h"
@@ -54,6 +56,13 @@
 #include <unistd.h>
 #include <sys/select.h>
 #endif  // !_WIN32
+
+// Starvation guard (RunAndBlock): minimum spacing between non-blocking stdin
+// polls while coroutine activity is continuous and a reader waits. Generous
+// enough that normal workloads never hit it more than a few times per second.
+namespace {
+constexpr uint64_t kStarvedStdinPollIntervalMs = 50;
+}
 
 namespace lang {
 namespace native {
@@ -12933,12 +12942,37 @@ Slot VM::RunCoroUntilDone(HeapFrame *hf) {
           if (stillWaiting && eventLoop_ != nullptr) {
             LangEventLoopProcessPosts(eventLoop_);
             LangEventLoopFireExpiredTimers(eventLoop_);
-            // Do NOT poll stdin here. feedInput() wakes blocked coroutines
-            // directly, and a poll during another coroutine's execution can fire
-            // StdinReadyCallback spuriously under a pseudo-console (CONIN$
-            // records reported pending with no real keystroke), clearing
-            // stdinBlockedCoros_ and starving feedInput-driven pairs. Stdin
-            // delivery belongs to the fully-stalled RunEventLoop path below.
+            // Do NOT poll stdin unconditionally here. feedInput() wakes blocked
+            // coroutines directly, and a poll during another coroutine's
+            // execution can fire StdinReadyCallback spuriously under a
+            // pseudo-console (CONIN$ records reported pending with no real
+            // keystroke), clearing stdinBlockedCoros_ and starving
+            // feedInput-driven pairs. Stdin delivery belongs to the
+            // fully-stalled RunEventLoop path below.
+            //
+            // Starvation guard: when coroutine activity is continuous (some
+            // coroutine executes instructions every round), that fully-stalled
+            // path never runs and a coroutine blocked on stdin starves
+            // indefinitely - no watcher callback ever fires. Time-gate a
+            // single NON-blocking poll so delivery resumes: the generous
+            // interval keeps normal workloads on the cheap path above, and it
+            // arms only while a stdin reader is actually waiting. allowEof
+            // stays false so EOF semantics remain with the fully-stalled path.
+            if (!stdinBlockedCoros_.empty()) {
+              const auto nowMs = static_cast<uint64_t>(
+                std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
+                  .count());
+              if (nowMs >= starvedStdinPollAtMs_) {
+                // StdinReadyCallback stops the loop after every firing and only
+                // RunEventLoop's entry clears the flag; this direct poll must
+                // reset it or every poll early-returns.
+                LangEventLoopResetStop(eventLoop_);
+                LangEventLoopPollStdin(eventLoop_, false);
+                starvedStdinPollAtMs_ = nowMs + kStarvedStdinPollIntervalMs;
+              }
+            } else {
+              starvedStdinPollAtMs_ = 0;
+            }
           }
         } else if (stillWaiting && eventLoop_ != nullptr) {
           // Block on event loop: it handles posted completions from background
