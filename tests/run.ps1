@@ -48,10 +48,11 @@ $runSpec = -not $noSpec
 # Categories to test
 $categories = @(
     "basic", "operators", "control_flow", "functions", "list", "array", "dict", "set",
-    "string", "class", "class/cross_module_import", "logging", "module", "io",
-    "exception", "graph", "error", "integration", "cache", "void", "coroutine",
-    "socket", "http", "pty", "gc", "re", "error_lineno", "jit", "native", "native_module",
-    "module_dedup", "go_like"
+    "string", "class", "class/cross_module_import", "logging", "module",
+    "fs", "time", "os", "json", "math", "sys", "debug", "path",
+    "io", "exception", "graph", "error", "integration", "cache", "void", "builtin",
+    "coroutine", "socket", "http", "pty", "gc", "re", "error_lineno", "jit", "native",
+    "native_module", "module_dedup", "go_like"
 )
 
 function Get-VsGeneratorArgs {
