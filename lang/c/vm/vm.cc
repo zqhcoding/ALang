@@ -428,6 +428,12 @@ static void DrainConsoleRecords(VM *vm, HANDLE hConsole) {
         case VK_INSERT:
           seq = "\x1b[2~";
           break;
+        case VK_TAB:
+          // Shift+Tab carries no character and would otherwise be dropped,
+          // losing BackTab entirely on the records path (plain Tab normally
+          // arrives as a '\t' character event and never reaches this table).
+          seq = (rec.Event.KeyEvent.dwControlKeyState & SHIFT_PRESSED) ? "\x1b[Z" : "\t";
+          break;
         default:
           break;
       }
