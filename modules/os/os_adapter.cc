@@ -7,6 +7,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <mutex>
 #ifdef _WIN32
 #include <windows.h>
 #include <direct.h>
@@ -22,6 +23,55 @@
 // for HeapFrames abandoned in CORO_WAITING state, freeing the OsAsyncContext
 // that would otherwise leak at process exit.
 static void OsCoroContextCleanup(void *ctx) { OsAsyncContextFree(static_cast<OsAsyncContext *>(ctx)); }
+
+#ifdef _WIN32
+// Console input mode is shared kernel state across every process attached to
+// the console: any child we spawn (_popen / system -> cmd.exe, powershell.exe,
+// ...) rewrites it during its own startup, which silently breaks the parent's
+// raw-mode input for the rest of the session - the parent's "raw mode on"
+// bookkeeping cannot see external writers. Save the mode before spawning and
+// restore it once the child exits so every spawn self-heals. The mutex is held
+// for the guard's whole lifetime: two overlapping children would otherwise
+// each save an already-clobbered mode and resurrect it on exit.
+static std::mutex g_spawnConsoleMutex;
+
+class ConsoleModeGuard {
+ public:
+  ConsoleModeGuard() : lock_(g_spawnConsoleMutex) {
+    HANDLE h = GetStdHandle(STD_INPUT_HANDLE);
+    DWORD mode = 0;
+    if (h == INVALID_HANDLE_VALUE || !GetConsoleMode(h, &mode)) {
+      // Piped/redirected stdin: the real console (if any) is reachable via
+      // CONIN$. Detached processes / services have no console - skip.
+      h = CreateFileW(L"CONIN$", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
+                      OPEN_EXISTING, 0, nullptr);
+      opened_ = h != INVALID_HANDLE_VALUE;
+    }
+    if (h != INVALID_HANDLE_VALUE && GetConsoleMode(h, &mode)) {
+      handle_ = h;
+      saved_ = mode;
+      armed_ = true;
+    }
+  }
+  ~ConsoleModeGuard() {
+    if (armed_) {
+      SetConsoleMode(handle_, saved_);
+    }
+    if (opened_) {
+      CloseHandle(handle_);
+    }
+  }
+  ConsoleModeGuard(const ConsoleModeGuard &) = delete;
+  ConsoleModeGuard &operator=(const ConsoleModeGuard &) = delete;
+
+ private:
+  std::lock_guard<std::mutex> lock_;  // declared first => destroyed last (unlock after restore)
+  HANDLE handle_ = INVALID_HANDLE_VALUE;
+  DWORD saved_ = 0;
+  bool armed_ = false;
+  bool opened_ = false;
+};
+#endif
 
 LangSlot OsGetenv(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
@@ -74,7 +124,11 @@ LangSlot OsSystem(LangModuleApi *api, LangSlot *args, int argc) {
 
   // Not in coroutine context - synchronous fallback
   if (api->heapFrame == nullptr) {
-    int result = system(args[0].value.strVal);
+    int result;
+#ifdef _WIN32
+    ConsoleModeGuard consoleModeGuard;
+#endif
+    result = system(args[0].value.strVal);
     return api->MakeInt(static_cast<long>(result));
   }
 
@@ -91,6 +145,9 @@ LangSlot OsSystem(LangModuleApi *api, LangSlot *args, int argc) {
     .func =
       [](void *c) {
         auto *oc = (OsAsyncContext *)c;
+#ifdef _WIN32
+        ConsoleModeGuard consoleModeGuard;
+#endif
         oc->resultInt = static_cast<long>(system(oc->cmd));
       },
     .ctx = ctx,
@@ -140,6 +197,9 @@ LangSlot OsPopen(LangModuleApi *api, LangSlot *args, int argc) {
 
   // Not in coroutine context - synchronous fallback
   if (api->heapFrame == nullptr) {
+#ifdef _WIN32
+    ConsoleModeGuard consoleModeGuard;
+#endif
     FILE *fp = popen(args[0].value.strVal, args[1].value.strVal);
     if (fp == nullptr) {
       return api->MakeString("");
@@ -172,6 +232,9 @@ LangSlot OsPopen(LangModuleApi *api, LangSlot *args, int argc) {
     .func =
       [](void *c) {
         auto *oc = (OsAsyncContext *)c;
+#ifdef _WIN32
+        ConsoleModeGuard consoleModeGuard;
+#endif
         FILE *fp = popen(oc->cmd, oc->mode);
         if (fp == nullptr) {
           oc->errorMsg = strdup("popen failed");
@@ -230,6 +293,9 @@ LangSlot OsPopenBytes(LangModuleApi *api, LangSlot *args, int argc) {
 
   // Not in coroutine context - synchronous fallback
   if (api->heapFrame == nullptr) {
+#ifdef _WIN32
+    ConsoleModeGuard consoleModeGuard;
+#endif
     FILE *fp = popen(args[0].value.strVal, args[1].value.strVal);
     if (fp == nullptr) {
       return api->MakeBytes(api, "", 0);
@@ -258,6 +324,9 @@ LangSlot OsPopenBytes(LangModuleApi *api, LangSlot *args, int argc) {
     .func =
       [](void *c) {
         auto *oc = (OsAsyncContext *)c;
+#ifdef _WIN32
+        ConsoleModeGuard consoleModeGuard;
+#endif
         FILE *fp = popen(oc->cmd, oc->mode);
         if (fp == nullptr) {
           oc->errorMsg = strdup("popen failed");
