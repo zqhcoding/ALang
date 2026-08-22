@@ -641,21 +641,29 @@ struct termios g_oldTio;
 bool g_rawMode = false;
 
 void EnableRaw() {
-  if (g_rawMode) {
-    return;
+  if (!g_rawMode) {
+    // Cooked -> raw transition: capture the baseline exactly once so
+    // DisableRaw can always hand back the true pre-raw state.
+    tcgetattr(STDIN_FILENO, &g_oldTio);
   }
-  tcgetattr(STDIN_FILENO, &g_oldTio);
-  termios raw = g_oldTio;
-  // Clear ISIG along with ICANON|ECHO so Ctrl-C/Ctrl-Z/Ctrl-\ are delivered as
-  // raw bytes (0x03/0x1a/0x1c) to readRaw instead of raising SIGINT/SIGTSTP/
-  // SIGQUIT. Without this, Ctrl-C during an agent turn (when raw mode is on
-  // but no SIGINT handler is installed) terminated the process, defeating the
-  // interrupt.Request() flag mechanism that lets the REPL cancel a turn and
-  // return to the prompt. The A-Lang layer interprets 0x03 as a turn interrupt.
-  raw.c_lflag &= ~(ICANON | ECHO | ISIG);
-  raw.c_cc[VMIN] = 1;
-  raw.c_cc[VTIME] = 0;
-  tcsetattr(STDIN_FILENO, TCSAFLUSH, &raw);
+  // Re-apply the raw attributes on EVERY call. Termios is shared state other
+  // processes may rewrite (shells / job control), so an "already raw" early
+  // return would let external clobbers stick permanently. setRawMode(true)
+  // means "make/keep input raw" - an enforced invariant, not a one-shot move.
+  termios cur;
+  if (tcgetattr(STDIN_FILENO, &cur) == 0) {
+    // Clear ISIG along with ICANON|ECHO so Ctrl-C/Ctrl-Z/Ctrl-\ are delivered
+    // as raw bytes (0x03/0x1a/0x1c) to readRaw instead of raising
+    // SIGINT/SIGTSTP/SIGQUIT. Without this, Ctrl-C during an agent turn (raw
+    // mode on, no SIGINT handler installed) terminates the process instead of
+    // letting interrupt.Request() cancel the turn; the A-Lang layer
+    // interprets 0x03 as a turn interrupt. Mirrors the Windows build below.
+    termios raw = cur;
+    raw.c_lflag &= ~(ICANON | ECHO | ISIG);
+    raw.c_cc[VMIN] = 1;
+    raw.c_cc[VTIME] = 0;
+    tcsetattr(STDIN_FILENO, TCSAFLUSH, &raw);
+  }
   g_rawMode = true;
 }
 
@@ -696,30 +704,40 @@ BOOL WINAPI RawConsoleCtrlHandler(DWORD ctrlType) {
 }
 
 void EnableRaw() {
-  if (g_rawMode) {
-    return;
-  }
-  g_hConsole = GetConsoleInputSource();
-  if (g_hConsole != INVALID_HANDLE_VALUE) {
-    if (GetConsoleMode(g_hConsole, &g_oldConsoleMode)) {
+  if (!g_rawMode) {
+    // Cooked -> raw transition: capture the baseline exactly once so
+    // DisableRaw can always hand back the true pre-raw state.
+    g_hConsole = GetConsoleInputSource();
+    if (g_hConsole != INVALID_HANDLE_VALUE && !GetConsoleMode(g_hConsole, &g_oldConsoleMode)) {
+      g_hConsole = INVALID_HANDLE_VALUE;
+    }
+    if (g_hConsole != INVALID_HANDLE_VALUE) {
       SetConsoleCtrlHandler(RawConsoleCtrlHandler, TRUE);
-      // Clear ENABLE_PROCESSED_INPUT along with line/echo/quick-edit so Ctrl+C
-      // is delivered as byte 0x03 in the console input buffer instead of
-      // raising a CTRL_C_EVENT (which, with the default handler, terminates
-      // the process before the A-Lang layer can interrupt the turn and
-      // restore the console). Mirrors the POSIX ISIG-clear above. RawConsole
-      // CtrlHandler swallows any control event that still arrives (Ctrl+Break
-      // or an external GenerateConsoleCtrlEvent) while raw mode is on.
-      DWORD rawMode =
-        g_oldConsoleMode & ~(ENABLE_LINE_INPUT | ENABLE_ECHO_INPUT | ENABLE_QUICK_EDIT_MODE | ENABLE_PROCESSED_INPUT);
-      // Deliver special keys (arrows, Home/End, Delete...) as VT escape sequences
-      // instead of 0xE0/0x00-prefixed scan-code pairs
-      rawMode |= ENABLE_VIRTUAL_TERMINAL_INPUT;
-      if (!SetConsoleMode(g_hConsole, rawMode)) {
-        // Legacy consoles may not support ENABLE_VIRTUAL_TERMINAL_INPUT - retry
-        // without it so raw mode still applies
-        SetConsoleMode(g_hConsole, rawMode & ~ENABLE_VIRTUAL_TERMINAL_INPUT);
-      }
+    }
+  }
+  // Re-apply the raw bits on EVERY call. The console input mode is shared
+  // kernel state that any attached process may rewrite at any time (children
+  // we spawn via popen reset it during their startup), so an "already raw"
+  // early-return would let external clobbers stick permanently. With this,
+  // setRawMode(true) means "make/keep input raw" - an enforced invariant,
+  // not a one-shot transition. Mirrors the POSIX build above.
+  if (g_hConsole != INVALID_HANDLE_VALUE) {
+    // Clear ENABLE_PROCESSED_INPUT along with line/echo/quick-edit so Ctrl+C
+    // is delivered as byte 0x03 in the console input buffer instead of
+    // raising a CTRL_C_EVENT (which, with the default handler, terminates
+    // the process before the A-Lang layer can interrupt the turn and
+    // restore the console). Mirrors the POSIX ISIG-clear above. RawConsole
+    // CtrlHandler swallows any control event that still arrives (Ctrl+Break
+    // or an external GenerateConsoleCtrlEvent) while raw mode is on.
+    DWORD rawMode =
+      g_oldConsoleMode & ~(ENABLE_LINE_INPUT | ENABLE_ECHO_INPUT | ENABLE_QUICK_EDIT_MODE | ENABLE_PROCESSED_INPUT);
+    // Deliver special keys (arrows, Home/End, Delete...) as VT escape sequences
+    // instead of 0xE0/0x00-prefixed scan-code pairs
+    rawMode |= ENABLE_VIRTUAL_TERMINAL_INPUT;
+    if (!SetConsoleMode(g_hConsole, rawMode)) {
+      // Legacy consoles may not support ENABLE_VIRTUAL_TERMINAL_INPUT - retry
+      // without it so raw mode still applies
+      SetConsoleMode(g_hConsole, rawMode & ~ENABLE_VIRTUAL_TERMINAL_INPUT);
     }
   }
   HANDLE hOut = GetStdHandle(STD_OUTPUT_HANDLE);
