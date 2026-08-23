@@ -7186,59 +7186,277 @@ realPath = fs.realpath(path.expandUser("~/file.txt"))
 
 #### 12.3.8 time 模块（时间）
 
-`time` 模块提供时间戳、日期格式化和休眠功能。
+`time` 模块提供时间戳、日期格式化和休眠功能。墙钟时间（`time`/`timeMs`/`timeNs`/`now`）基于 `std::chrono::system_clock`，单调时钟（`clock`/`monotonic*`）基于 `std::chrono::steady_clock`，适合测量时间间隔（不受系统时钟调整影响）。`sleep` 在 `co` 协程上下文中自动让出，主上下文同步阻塞。
 
 **导入方式：**
 ```al
 import time
 ```
 
-**函数：**
+##### 函数总览
 
-| 函数 | 签名 | 说明 |
-|------|------|------|
-| `time.time()` | `() -> float` | 返回当前时间戳（秒，Unix epoch） |
-| `time.timeMs()` | `() -> int` | 返回当前时间戳（毫秒，Unix epoch） |
-| `time.timeNs()` | `() -> float` | 返回当前时间戳（纳秒，float 表示，支持大范围） |
-| `time.sleep(delay)` | `(int|float) -> void` | 休眠；int=毫秒，float=秒 |
-| `time.strftime(format, timestamp)` | `(str, float) -> str` | 格式化时间戳为字符串 |
-| `time.localTime(timestamp)` | `(float) -> dict` | 转换为本地时间字典 |
-| `time.gmTime(timestamp)` | `(float) -> dict` | 转换为 UTC 时间字典 |
-| `time.clock()` | `() -> float` | 返回单调时钟时间（秒，steady_clock，适合测量间隔） |
+| 函数 | 签名 | 状态 |
+|---|---|---|
+| `time.time()` | `() -> float` | 已有 |
+| `time.timeMs()` | `() -> int` | 已有 |
+| `time.timeNs()` | `() -> int` | 已有，行为变更（int 替代 float） |
+| `time.sleep(delay)` | `(int\|float) -> void` | 已有，行为变更 |
+| `time.strftime(format, timestamp)` | `(str, int\|float) -> str` | 已有，行为变更（接受 int） |
+| `time.localTime(timestamp)` | `(int\|float) -> dict` | 已有，行为变更（接受 int） |
+| `time.gmTime(timestamp)` | `(int\|float) -> dict` | 已有，行为变更（接受 int） |
+| `time.clock()` | `() -> float` | 已有 |
+| `time.monotonic()` | `() -> float` | 新增（`clock` 别名） |
+| `time.monotonicMs()` | `() -> int` | 新增 |
+| `time.monotonicNs()` | `() -> int` | 新增 |
+| `time.now()` | `() -> dict` | 新增 |
 
-`localTime`/`gmTime` 返回的字典包含以下字段：
+---
 
-| 字段 | 类型 | 说明 |
-|------|------|------|
-| `year` | int | 年 |
-| `month` | int | 月（1-12） |
-| `day` | int | 日 |
-| `hour` | int | 时 |
-| `min` | int | 分 |
-| `sec` | int | 秒 |
-| `wday` | int | 星期（0=周日） |
-| `yday` | int | 年内天数（0-365） |
-| `isdst` | int | 是否夏令时 |
+##### `time.time()` / `time.timeMs()` / `time.timeNs()` / `time.now()`
 
-**示例：**
+**签名**：
+- `time.time() -> float` — Unix epoch 起的秒数（`system_clock`，浮点）
+- `time.timeMs() -> int` — Unix epoch 起的毫秒数（int64）
+- `time.timeNs() -> int` — Unix epoch 起的纳秒数（int64，**修复 bug**：原返 `float` 会损失精度）
+- `time.now() -> dict` — 返 `{"sec": int, "nsec": int}` 高精度墙钟
+
+**返回值**：
+- `time`：`float`（精度通常为纳秒，受 `system_clock` 分辨率限制）
+- `timeMs`：`int`（int64，约支持到 year 292 million）
+- `timeNs`：`int`（int64，约支持到 year 2262）
+- `now`：`dict`，`sec` 为 Unix 秒（int），`nsec` 为纳秒部分（int，0-999999999）
+
+**异常**：无（始终成功）
+
+**边界情形**：
+- 墙钟非单调：NTP 调整可能使 `time` 倒退；测量时间间隔请用 `clock`/`monotonic*`
+- `timeNs` 返 int（不再返 float），避免 >2^52 精度损失
+- 三者一致：`timeMs ≈ time * 1000`，`timeNs ≈ timeMs * 1_000_000`
+
+**用例**：
 ```al
 import time
 
 ts = time.time()
-<: ts                          # 1700000000.0（示例）
-<: time.timeMs()               # 1700000000123（毫秒）
+<: ts                       # 1700000000.0（示例）
+<: time.timeMs()            # 1700000000123
+<: time.timeNs()            # 1700000000123456789
 
-d = time.localTime(ts)
-<: d.year                      # 2023
-<: d.month                     # 11
-
-str = time.strftime("%Y-%m-%d %H:%M:%S", ts)
-<: str                          # "2023-11-14 22:13:20"
-
-time.sleep(1000)                # 休眠 1000 毫秒 = 1 秒（int 参数单位为毫秒）
+n = time.now()
+<: n.sec                    # 1700000000
+<: n.nsec                   # 123456789
 ```
 
-#### 12.3.8 os 模块（操作系统）
+##### `time.sleep(delay)`
+
+**签名**：`(delay: int|float) -> void`
+
+**参数**：
+
+| 参数 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `delay` | int \| float | 是 | 休眠时长；`int` 单位为**毫秒**，`float` 单位为**秒**（支持小数） |
+
+**返回值**：`void`
+
+**行为**：
+- 主上下文：调用 `std::this_thread::sleep_for` 同步阻塞
+- `co` 协程上下文：注册事件循环定时器（如果可用）或 dispatch 到线程池，自动让出
+- `int` 参数：转换为 `delay / 1000.0` 秒
+- `float` 参数：直接作为秒数
+
+**异常**：
+
+| 异常 | 触发条件 |
+|---|---|
+| `TypeError` | 参数类型不匹配（非 int/float）或参数数量不匹配 |
+| `ValueError` | `delay < 0`（修复 bug：原实现负数在协程模式下 uint32 溢出导致永久阻塞） |
+
+**边界情形**：
+- `time.sleep(0)` 与 `time.sleep(0.0)`：立即返回（不让出协程）
+- `time.sleep(0.5)`：休眠 0.5 秒（float 秒）
+- `time.sleep(1000)`：休眠 1000 毫秒 = 1 秒（int 毫秒）
+- 极大值（> 49.7 天）在协程模式下 uint32 溢出已修复（自动用线程池 fallback）
+
+**用例**：
+```al
+import time
+
+time.sleep(1000)      # 1 秒（int 毫秒）
+time.sleep(0.5)      # 0.5 秒（float 秒）
+time.sleep(0)        # 立即返回
+
+# 负数抛 ValueError
+try {
+  time.sleep(-1)
+} catch e : ValueError {
+  <: "delay 不能为负"
+}
+
+# 非数值抛 TypeError
+try {
+  time.sleep("hello")
+} catch e : TypeError {
+  <: "delay 必须是 int 或 float"
+}
+```
+
+##### `time.strftime(format, timestamp)`
+
+**签名**：`(format: str, timestamp: int|float) -> str`
+
+**参数**：
+
+| 参数 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `format` | str | 是 | C99/POSIX `strftime` 格式字符串 |
+| `timestamp` | int \| float | 是 | Unix 时间戳（**修复 bug**：原仅接受 float，现也接受 int） |
+
+**返回值**：`str` — 格式化后的时间字符串（本地时区，缓冲区上限 256 字节）
+
+**支持的常用 directives**：
+
+| Directive | 说明 |
+|---|---|
+| `%Y` | 4 位年份 |
+| `%m` | 2 位月份（01-12） |
+| `%d` | 2 位日期（01-31） |
+| `%H` | 2 位小时（00-23，24 小时制） |
+| `%M` | 2 位分钟（00-59） |
+| `%S` | 2 位秒（00-60，60 为闰秒） |
+| `%A` | 完整星期名（如 `"Monday"`） |
+| `%a` | 缩写星期名（如 `"Mon"`） |
+| `%B` | 完整月份名（如 `"January"`） |
+| `%b` | 缩写月份名（如 `"Jan"`） |
+| `%j` | 年内天数（001-366） |
+| `%w` | 星期（0-6，0=周日） |
+| `%y` | 2 位年份（00-99） |
+| `%p` | AM/PM |
+| `%I` | 12 小时制小时（01-12） |
+| `%Z` | 时区名 |
+| `%z` | 时区偏移 |
+| `%%` | 字面 `%` |
+
+其他 directives 由平台 C 库支持。字面文本（非 `%` 段）原样保留。
+
+**异常**：
+
+| 异常 | 触发条件 |
+|---|---|
+| `TypeError` | 参数类型不匹配（如 `format` 非 str）或参数数量不匹配 |
+| `ValueError` | `format` 为空字符串（行为未定义，建议避免） |
+
+**边界情形**：
+- 输出超过 256 字节：静默截断（缓冲区上限）
+- 负时间戳（pre-1970）：依赖平台 libc，多数现代 libc 支持
+- `timestamp` 为 int：内部转换为 `time_t`
+
+**用例**：
+```al
+import time
+
+ts = time.time()
+<: time.strftime("%Y-%m-%d %H:%M:%S", ts)  # "2024-01-15 10:30:45"
+<: time.strftime("%A, %B %d", ts)            # "Monday, January 15"
+<: time.strftime("%Y%m%dT%H%M%S", 0)         # epoch 对应本地时间
+
+# int 时间戳（修复 bug）
+<: time.strftime("%Y", 1700000000)           # "2023"
+```
+
+##### `time.localTime(timestamp)` / `time.gmTime(timestamp)`
+
+**签名**：
+- `time.localTime(timestamp: int|float) -> dict` — 转换为本地时区时间字典
+- `time.gmTime(timestamp: int|float) -> dict` — 转换为 UTC 时间字典
+
+**参数**：
+
+| 参数 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `timestamp` | int \| float | 是 | Unix 时间戳（**修复 bug**：原仅接受 float，现也接受 int） |
+
+**返回值**：`dict` 含以下字段：
+
+| 字段 | 类型 | 范围 | 说明 |
+|---|---|---|---|
+| `year` | int | 1900+ | 年（`tm_year + 1900`） |
+| `month` | int | 1-12 | 月（`tm_mon + 1`，1=Jan） |
+| `day` | int | 1-31 | 日 |
+| `hour` | int | 0-23 | 时 |
+| `min` | int | 0-59 | 分 |
+| `sec` | int | 0-60 | 秒（60 为闰秒） |
+| `wday` | int | 0-6 | 星期（0=周日） |
+| `yday` | int | 0-365 | 年内天数（0=Jan 1） |
+| `isdst` | int | -1/0/1 | 夏令时标志（-1=未知，0=否，1=是） |
+
+**异常**：
+
+| 异常 | 触发条件 |
+|---|---|
+| `TypeError` | 参数类型不匹配或参数数量不匹配 |
+
+**边界情形**：
+- `time.gmTime(0.0)` 对应 `1970-01-01 00:00:00 UTC`（`wday=4` Thursday，`yday=0`）
+- `time.localTime(0.0)` 时区相关：UTC+8 对应 `1970-01-01 08:00:00`
+- 负时间戳：依赖平台 libc
+- 极大时间戳：32 位 `time_t` 在 2038 年溢出（64 位无问题）
+
+**用例**：
+```al
+import time
+
+ts = time.time()
+d = time.localTime(ts)
+<: d.year                    # 2024
+<: d.month                   # 1
+<: d.hour                    # 10
+
+utc = time.gmTime(ts)
+<: utc.hour                  # UTC 小时
+
+# int 时间戳（修复 bug）
+<: time.gmTime(0).year       # 1970
+```
+
+##### `time.clock()` / `time.monotonic()` / `time.monotonicMs()` / `time.monotonicNs()`
+
+**签名**：
+- `time.clock() -> float` — 单调时钟秒数（`steady_clock`，浮点）
+- `time.monotonic() -> float` — `clock` 别名
+- `time.monotonicMs() -> int` — 单调时钟毫秒（int64）
+- `time.monotonicNs() -> int` — 单调时钟纳秒（int64）
+
+**返回值**：
+- `clock`/`monotonic`：`float`（秒，从系统启动或某个未指定起点；始终 ≥ 0，单调递增）
+- `monotonicMs`：`int`（毫秒）
+- `monotonicNs`：`int`（纳秒）
+
+**异常**：无（始终成功）
+
+**边界情形**：
+- 单调时钟不受 NTP/系统时钟调整影响，适合测量时间间隔
+- 起点未定义（通常为系统启动时间），**不可跨进程比较**
+- 三者一致：`monotonicNs ≈ monotonicMs * 1_000_000 ≈ monotonic * 1e9`
+
+**用例**：
+```al
+import time
+
+# 测量代码执行时间
+start = time.clock()
+# ... 执行一些操作 ...
+elapsed = time.clock() - start
+<: "耗时: " + elapsed + " 秒"
+
+# 高精度计时
+startNs = time.monotonicNs()
+# ... 操作 ...
+endNs = time.monotonicNs()
+<: "耗时: " + (endNs - startNs) + " 纳秒"
+```
+
+#### 12.3.9 os 模块（操作系统）
 
 `os` 模块提供操作系统交互功能（环境变量、进程、命令执行等）。所有阻塞型函数（`system`/`popen`/`popenBytes`）在 `co` 协程上下文中自动让出；同步元数据函数（`getCwd`/`uname`/`pid`/`ppid`/`getTermSize`/`uid`/`gid`/`hostname`）不让出。模块函数失败时抛 `OSError` 子类或 `TypeError`/`ValueError`/`ProcessError`。
 
@@ -7781,7 +7999,7 @@ import os
 <: os.hostname()  # "myserver" 或 "MacBook-Pro"
 ```
 
-#### 12.3.9 json 模块（JSON）
+#### 12.3.10 json 模块（JSON）
 
 `json` 模块提供 JSON 解析和序列化功能，底层使用 cJSON v1.7.18。
 
@@ -7834,7 +8052,7 @@ data2 = json.loads("[1, 2, 3]")
 <: data2.len                    # 3
 ```
 
-#### 12.3.10 pty 模块（伪终端）
+#### 12.3.11 pty 模块（伪终端）
 
 `pty` 模块提供跨平台伪终端（pseudo-terminal）功能，用于驱动交互式终端程序，支持字符级输入模拟、超时读取和终端尺寸调整。
 
@@ -7910,7 +8128,7 @@ p2.kill()
 p2.close()
 ```
 
-#### 12.3.11 sys 模块（系统与调试钩子）
+#### 12.3.12 sys 模块（系统与调试钩子）
 
 `sys` 模块提供系统级信息访问和执行追踪钩子（trace hook）功能。`sys.setTrace()` 可安装回调函数，在函数调用、行执行、函数返回和异常抛出时触发，用于调试、性能分析和代码覆盖率等场景。
 
@@ -8164,7 +8382,7 @@ al script.al --offset=-5
 
 ---
 
-#### 12.3.12 debug 模块（交互式调试器）
+#### 12.3.13 debug 模块（交互式调试器）
 
 `debug` 模块提供交互式调试功能，参照 Python 的 pdb 模块设计。支持断点设置、逐步执行、帧栈检查和表达式求值等调试操作。
 
@@ -10996,7 +11214,7 @@ ALang 支持三种模块加载方式：
 | **阻塞 pump** | `RegisterBlockingPump(api, pump, ctx)` | 注册全局阻塞 pump（所有协程 waiting 时调用） |
 | **事件循环** | `GetEventLoop` / `PostEventLoopCallback` / `AddEventLoopTimer` / `DelEventLoopTimer` / `StopEventLoop` / `WatchFd` / `UnwatchFd` | 自托管事件循环（epoll/kqueue/WSAPoll）集成 |
 | **Trace 钩子** | `SetTraceHook` / `GetTraceHook` | 安装/获取 `sys.setTrace` 回调（`frame`/`event`/`arg` 三参数） |
-| **调试 API** | `SetBreakPoint` / `ClearBreakPoint` / `ClearAllBreakPoints` / `GetBreakPointCount` / `GetBreakPointAt` / `GetFrameDepth` / `GetPausedFrameDepth` / `GetFrameInfo` / `EvalInFrame` / `SetDebugStepMode` / `SetDebugCallback` / `GetDebugCallback` | 断点、单步、帧信息、表达式求值（详见 §12.3.12 debug 模块） |
+| **调试 API** | `SetBreakPoint` / `ClearBreakPoint` / `ClearAllBreakPoints` / `GetBreakPointCount` / `GetBreakPointAt` / `GetFrameDepth` / `GetPausedFrameDepth` / `GetFrameInfo` / `EvalInFrame` / `SetDebugStepMode` / `SetDebugCallback` / `GetDebugCallback` | 断点、单步、帧信息、表达式求值（详见 §12.3.13 debug 模块） |
 | **脚本参数** | `GetScriptArgv` / `GetScriptOpts` | 返回 `sys.argv` 列表 / `sys.opts` 字典（详见 §12.4） |
 | **错误** | `ThrowError(api, msg)` | 抛出可被 `try/catch` 捕获的 RuntimeError |
 | **函数引用** | `MakeFunction` | 用现有 Slot 创建可调用函数引用 |
