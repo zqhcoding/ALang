@@ -8008,48 +8008,190 @@ import os
 import json
 ```
 
-**函数：**
+##### 函数总览
 
-| 函数 | 签名 | 说明 |
-|------|------|------|
-| `json.parse(text)` | `(str) -> dict|list` | 解析 JSON 字符串为 对象 |
-| `json.stringify(value[, compact])` | `(dict|list[, bool]) -> str` | 将对象序列化为 JSON 字符串；`compact=true` 输出无格式紧凑文本 |
-| `json.loads(text)` | `(str) -> dict|list` | `parse` 的别名 |
-| `json.dumps(value[, compact])` | `(dict|list[, bool]) -> str` | `stringify` 的别名 |
+| 函数 | 签名 | 状态 |
+|---|---|---|
+| `json.parse(text, strict)` | `(str[, bool=true]) -> any` | 已有，扩展参数 |
+| `json.stringify(value, indent, sortKeys)` | `(any[, int\|void[, bool]]) -> str` | 已有，行为变更 |
+| `json.loads` | `(str[, bool=true]) -> any` | 已有（`parse` 别名） |
+| `json.dumps` | `(any[, int\|void[, bool]]) -> str` | 已有（`stringify` 别名） |
 
-**类型映射：**
+---
 
-| JSON 类型 | 语言类型 |
-|-----------|-------------|
-| number（整数） | int |
-| number（非整数） | float |
-| string | str |
-| boolean | bool |
-| null | void |
-| array | list |
-| object | dict |
+##### `json.parse(text, strict=true)`
 
-**示例：**
+**签名**：`(text: str, strict: bool = true) -> any`
+
+**参数**：
+
+| 参数 | 类型 | 必填 | 默认值 | 说明 |
+|---|---|---|---|---|
+| `text` | str | 是 | — | JSON 文本 |
+| `strict` | bool | 否 | `true` | `true`：严格模式（标准 JSON）；`false`：宽松模式（容忍尾逗号、`//`/`/* */` 注释） |
+
+**返回值**：`any` — 解析后的值，类型映射见下表：
+
+| JSON 类型 | ALang 类型 | 说明 |
+|---|---|---|
+| object `{...}` | dict | 空 `{}` → 空 dict |
+| array `[...]` | list | 空 `[]` → 空 list |
+| 整数 number | int | `fabs(d) < 1e15` 时为 int |
+| 非整数 number | float | 包括 `1e15`、`1e999`(→`+inf`) 等 |
+| string | str | 含转义解码 |
+| `true`/`false` | bool | |
+| `null` | void | |
+
+> 顶层标量也支持：`json.parse("5")` → `int 5`；`json.parse("true")` → `bool true`；`json.parse("\"hi\"")` → `str "hi"`。
+
+**异常**：
+
+| 异常 | 触发条件 | 附加字段 |
+|---|---|---|
+| `TypeError` | 参数类型不匹配 | — |
+| `JSONDecodeError` | `strict=true` 且文本非法 | `.position` `.line` `.col` `.doc` |
+| `JSONDecodeError` | `NaN`/`Infinity` 字面量（标准 JSON 禁止） | 同上 |
+| `JSONDecodeError` | `strict=false` 仍无法解析 | 同上 |
+
+**边界情形**：
+- 严格模式拒绝：尾逗号（`{"a":1,}`）、注释、`NaN`、`Infinity`、单引号字符串
+- 宽松模式：容忍尾逗号、`//` 行注释、`/* */` 块注释；仍拒绝 `NaN`/`Infinity`
+- 顶层标量（`5`、`true`、`"hi"`、`null`）返对应标量类型
+- 空字符串抛 `JSONDecodeError`
+- 非字符串参数（`json.parse(42)`）抛 `TypeError`
+- 文本后跟尾随空白合法；尾随非空白抛 `JSONDecodeError`
+
+**用例**：
 ```al
 import json
 
-# 解析
+# 用例 1：基础解析
 data = json.parse("{\"name\": \"Alice\", \"age\": 30}")
-<: data.name                   # "Alice"
-<: data.age                    # 30
+<: data.name         # "Alice"
+<: data.age          # 30 (int)
 
-# 序列化
+# 用例 2：类型映射
+<: type(json.parse("42")).name       # "int"
+<: type(json.parse("3.14")).name     # "float"
+<: type(json.parse("true")).name     # "bool"
+<: type(json.parse("null")).name     # "void"
+<: type(json.parse("[1,2]")).name    # "list"
+<: type(json.parse("{}")).name       # "dict"
+
+# 用例 3：严格模式拒绝尾逗号
+try {
+  json.parse("{\"a\": 1,}")  # 严格模式抛 JSONDecodeError
+} catch e : JSONDecodeError {
+  <: "位置 " + e.position + ": " + e.message
+}
+
+# 用例 4：宽松模式容忍尾逗号与注释
+text = "{\n  // comment\n  \"a\": 1, /* inline */\n  \"b\": 2,\n}"
+data = json.parse(text, strict=false)
+assert(data.a == 1 && data.b == 2)
+
+# 用例 5：NaN/Infinity 始终拒绝
+try {
+  json.parse("NaN")
+} catch e : JSONDecodeError {
+  <: "NaN 不被支持"
+}
+```
+
+##### `json.stringify(value, indent=void, sortKeys=false)`
+
+**签名**：`(value: any, indent: int|void = void, sortKeys: bool = false) -> str`
+
+**参数**：
+
+| 参数 | 类型 | 必填 | 默认值 | 说明 |
+|---|---|---|---|---|
+| `value` | any | 是 | — | 待序列化的值 |
+| `indent` | int \| void | 否 | `void` | 缩进空格数；`void` 或 `0` = 紧凑无空白；`N>0` = N 空格缩进 |
+| `sortKeys` | bool | 否 | `false` | `true` 时按键名字典序排序 |
+
+**返回值**：`str` — JSON 字符串
+
+**ALang → JSON 类型映射**：
+
+| ALang 类型 | JSON 输出 | 说明 |
+|---|---|---|
+| bool | `true` / `false` | |
+| int | number | 整数无 `.0` |
+| float | number | **整数浮点无 `.0`**（cJSON 行为：`1.0` → `"1"`） |
+| str | string | 转义处理 |
+| void | `null` | |
+| list | array | 嵌套递归 |
+| dict | object | 空 `{}` → `"{}"`（**修复 bug**：原输出 `"[]"`） |
+| set | array | 元素顺序未定义 |
+| bytes | `null` | 不支持序列化 |
+| tensor | `null` | 不支持 |
+| function | `null` | 不支持 |
+
+dict 键强制转 str：str 键原样，int 键按 `%lld` 格式化，float 按 `%.17g`，其他类型（bool/void/object）该条目**被跳过**。
+
+**异常**：
+
+| 异常 | 触发条件 |
+|---|---|
+| `TypeError` | 参数类型不匹配 |
+
+**边界情形**：
+- 空字典 `json.stringify({})` → `"{}"`（**修复 bug**：原输出 `"[]"`）
+- 空列表 `json.stringify([])` → `"[]"`
+- 整数浮点 `json.stringify(1.0)` → `"1"`（cJSON 行为，不带 `.0`）
+- 嵌套结构递归处理
+- `indent=2` 输出多行带缩进；`indent=0` 或 `void` 输出紧凑
+- `sortKeys=true` 对 dict 键字典序排序（不影响 list 元素顺序）
+
+**用例**：
+```al
+import json
+
+# 用例 1：紧凑输出
 obj = {"x": 1, "y": [2, 3]}
-str = json.stringify(obj)
-<: str                          # {"x":1,"y":[2,3]}
+<: json.stringify(obj)                  # {"x":1,"y":[2,3]}
 
-# 紧凑格式（无换行缩进）
-str2 = json.stringify(obj, true)
-<: str2                         # {"x":1,"y":[2,3]}
+# 用例 2：缩进输出
+<: json.stringify(obj, indent=2)
+# {
+#   "x": 1,
+#   "y": [
+#     2,
+#     3
+#   ]
+# }
 
-# 别名用法
-data2 = json.loads("[1, 2, 3]")
-<: data2.len                    # 3
+# 用例 3：键排序
+data = {"b": 1, "a": 2, "c": 3}
+<: json.stringify(data, void, true)     # {"a":2,"b":1,"c":3}
+
+# 用例 4：空 dict（修复 bug）
+<: json.stringify({})                   # "{}"（不再输出 "[]"）
+
+# 用例 5：round-trip
+data = {"name": "Alice", "tags": ["a", "b"]}
+restored = json.parse(json.stringify(data))
+assert(restored.name == "Alice")
+assert(restored.tags[0] == "a")
+```
+
+##### `json.loads` / `json.dumps`
+
+- `json.loads(text, strict=true)` — `parse` 的别名
+- `json.dumps(value, indent=void, sortKeys=false)` — `stringify` 的别名
+
+行为完全等同主函数，仅为兼容 Python 风格命名。
+
+**用例**：
+```al
+import json
+
+data = json.loads("[1, 2, 3]")
+assert(data[0] == 1)
+
+text = json.dumps({"a": 1})
+<: text  # {"a":1}
 ```
 
 #### 12.3.11 pty 模块（伪终端）
