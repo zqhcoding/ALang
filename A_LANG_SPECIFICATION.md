@@ -5436,69 +5436,1186 @@ assert(c.toList()[0][0] == 55)
 
 #### 12.3.6 fs 模块（文件系统）
 
-`fs` 模块提供文件 I/O 和路径操作功能。
+`fs` 模块提供文件 I/O 和路径操作功能。所有路径参数自动应用 §12.3.0 路径解析约定；所有阻塞型 I/O 函数（`readFile`/`readBytes`/`writeFile`/`writeBytes`/`appendFile`/`copy`/`copyTree`/`removeTree`/`walk`）在 `co` 协程上下文中自动让出，主上下文同步阻塞。模块函数失败时一律抛 `OSError` 子类或 `TypeError`/`ValueError`，不再静默返回 `void`/`false`/`""`。
 
 **导入方式：**
 ```al
 import fs
 ```
 
-**模块级函数：**
+**模块级函数总览：**
 
-| 函数 | 签名 | 说明 |
-|------|------|------|
-| `fs.open(path, mode)` | `(str, str) -> FileObj` | 打开文件，返回文件对象（mode: "r"/"w"/"a" 等） |
-| `fs.readFile(path)` | `(str) -> str` | 读取整个文件内容（字符级字符串；UTF-8 严格解码，非法字节抛 RuntimeError） |
-| `fs.readBytes(path)` | `(str) -> bytes` | 读取整个文件原始字节（返回 `bytes` 对象，不做解码） |
-| `fs.writeFile(path, content)` | `(str, str) -> bool` | 写入文件，返回是否成功 |
-| `fs.exists(path)` | `(str) -> bool` | 判断路径是否存在 |
-| `fs.remove(path)` | `(str) -> bool` | 删除文件 |
-| `fs.rename(old, new)` | `(str, str) -> bool` | 重命名文件 |
-| `fs.copy(src, dst)` | `(str, str) -> bool` | 复制文件 |
-| `fs.mkDir(path)` | `(str) -> bool` | 创建目录 |
-| `fs.rmDir(path)` | `(str) -> bool` | 删除空目录 |
-| `fs.listDir(path)` | `(str) -> list` | 列出目录内容 |
-| `fs.isDir(path)` | `(str) -> bool` | 判断是否为目录 |
-| `fs.isFile(path)` | `(str) -> bool` | 判断是否为文件 |
-| `fs.size(path)` | `(str) -> int` | 返回文件大小（字节） |
-| `fs.realpath(path)` | `(str) -> str` | 展开 `~`、解析符号链接，返回绝对路径 |
+| 函数 | 签名 | 状态 |
+|---|---|---|
+| `fs.open(path, mode)` | `(str, str) -> FileObj` | 已有，行为变更 |
+| `fs.readFile(path)` | `(str) -> str` | 已有，行为变更 |
+| `fs.readBytes(path)` | `(str) -> bytes` | 已有，行为变更 |
+| `fs.writeFile(path, content)` | `(str, str\|bytes) -> void` | 已有，行为变更 |
+| `fs.writeBytes(path, data)` | `(str, bytes) -> void` | 新增 |
+| `fs.appendFile(path, content)` | `(str, str\|bytes) -> void` | 新增 |
+| `fs.exists(path)` | `(str) -> bool` | 已有 |
+| `fs.isDir(path)` | `(str) -> bool` | 已有 |
+| `fs.isFile(path)` | `(str) -> bool` | 已有 |
+| `fs.isLink(path)` | `(str) -> bool` | 新增 |
+| `fs.remove(path)` | `(str) -> void` | 已有，行为变更 |
+| `fs.removeTree(path)` | `(str) -> void` | 新增 |
+| `fs.rename(old, new)` | `(str, str) -> void` | 已有，行为变更 |
+| `fs.copy(src, dst)` | `(str, str) -> void` | 已有，行为变更 |
+| `fs.copyTree(src, dst)` | `(str, str) -> void` | 新增 |
+| `fs.mkDir(path, recursive, existOk)` | `(str[, bool[, bool]]) -> void` | 已有，扩展参数 |
+| `fs.rmDir(path)` | `(str) -> void` | 已有，行为变更 |
+| `fs.listDir(path)` | `(str) -> list[str]` | 已有，行为变更 |
+| `fs.walk(path)` | `(str) -> iterator` | 新增 |
+| `fs.size(path)` | `(str) -> int` | 已有，行为变更 |
+| `fs.stat(path)` | `(str) -> dict` | 新增 |
+| `fs.realpath(path)` | `(str) -> str` | 已有，行为变更 |
+| `fs.chmod(path, mode)` | `(str, int) -> void` | 新增 |
+| `fs.touch(path)` | `(str) -> void` | 新增 |
 
-**文件对象方法：**
+---
 
-`fs.open()` 返回文件对象，支持以下方法：
+##### `fs.open(path, mode)`
 
-| 方法 | 签名 | 说明 |
-|------|------|------|
-| `f.read([size])` | `([int]) -> str` | 读取指定字节数并 UTF-8 解码（默认全部；无效字节抛 RuntimeError） |
-| `f.write(data)` | `(str) -> int` | 写入数据，返回字节数 |
-| `f.close()` | `() -> void` | 关闭文件 |
-| `f.seek(offset, whence)` | `(int, int) -> void` | 设置文件位置（whence: 0=开头, 1=当前, 2=末尾） |
-| `f.tell()` | `() -> int` | 返回当前文件位置 |
-| `f.readLine()` | `() -> str` | 读取一行 |
-| `f.readLines()` | `() -> list` | 读取所有行到列表 |
+**签名**：`(path: str, mode: str) -> FileObj`
 
-**示例：**
+**参数**：
+
+| 参数 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `path` | str | 是 | 文件路径，自动展开 `~` 与解析符号链接 |
+| `mode` | str | 是 | fopen 风格模式字符串，见下表 |
+
+**mode 取值**：
+
+| mode | 行为 | 已存在文件 | 不存在文件 |
+|---|---|---|---|
+| `"r"` / `"rb"` | 只读（文本/二进制） | 打开 | 抛 `FileNotFoundError` |
+| `"w"` / `"wb"` | 只写，截断 | 截断为空 | 创建 |
+| `"a"` / `"ab"` | 追加写 | 保留内容，写入定位到末尾 | 创建 |
+| `"r+"` / `"r+b"` | 读写 | 打开 | 抛 `FileNotFoundError` |
+| `"w+"` / `"w+b"` | 读写，截断 | 截断 | 创建 |
+| `"a+"` / `"a+b"` | 读追加写 | 保留 | 创建 |
+| `"x"` / `"xb"` | 独占创建写 | 抛 `FileExistsError` | 创建 |
+| `"x+"` / `"x+b"` | 独占创建读写 | 抛 `FileExistsError` | 创建 |
+
+`"b"` 后缀决定 `read`/`write` 的返回/接受类型：
+- 文本模式（无 `"b"`）：`read` 返 `str`（UTF-8 严格校验），`write` 接受 `str`
+- 二进制模式（含 `"b"`）：`read` 返 `bytes`，`write` 接受 `bytes` 或 `str`（`str` 自动 UTF-8 编码）
+
+POSIX 上 `"b"` 字符被系统忽略，但 ALang 层根据 `"b"` 决定返回类型语义。
+
+**返回值**：`FileObj` 对象，支持 §12.3.6.16 起的 FileObj 方法。
+
+**异常**：
+
+| 异常 | 触发条件 | errno |
+|---|---|---|
+| `TypeError` | 参数类型或数量不匹配 | — |
+| `ValueError` | `mode` 字符串非法（如 `"q"`、`"xy"`） | — |
+| `FileNotFoundError` | 路径不存在（mode 为 `"r"`/`"r+"`） | ENOENT |
+| `PermissionError` | 权限不足 | EACCES |
+| `FileExistsError` | 文件已存在（mode 为 `"x"`/`"x+"`） | EEXIST |
+| `IsADirectoryError` | 路径是目录 | EISDIR |
+
+**边界情形**：
+- 打开目录用 `"r"` 抛 `IsADirectoryError`（ALang 主动校验，不依赖 fopen 错误）
+- 同一路径可被多次打开，各自维护独立 FILE* 与位置
+- 路径中间组件不存在（如 `/no-such-dir/file`）抛 `FileNotFoundError`
+
+**用例**：
 ```al
 import fs
 
-# 读写文件
-fs.writeFile("/tmp/test.txt", "hello world")
-content = fs.readFile("/tmp/test.txt")
-<: content                 # "hello world"
-
-# 读取原始字节
-raw = fs.readBytes("/tmp/test.txt")
-<: raw.len                 # 11（字节数）
-<: raw.decode()            # "hello world"
-
-# 文件对象操作
-f = fs.open("/tmp/test.txt", "r")
-line = f.readLine()
+# 用例 1：基本文本读写
+f = fs.open("/tmp/hello.txt", "w")
+f.write("hello, world")
 f.close()
 
-# 路径操作
-<: fs.exists("/tmp/test.txt")  # true
-<: fs.realpath("~/test.txt")   # 展开 ~ 并返回绝对路径
+f = fs.open("/tmp/hello.txt", "r")
+<: f.read()              # "hello, world"
+f.close()
+
+# 用例 2：二进制模式
+b = fs.open("/tmp/data.bin", "wb")
+b.writeBytes(b"\x00\xFF\x42")
+b.close()
+b = fs.open("/tmp/data.bin", "rb")
+raw = b.readBytes()
+assert(raw.len == 3 && raw[1] == 255)
+b.close()
+
+# 用例 3：独占创建
+try {
+  fs.open("/tmp/exists.txt", "x")
+} catch e : FileExistsError {
+  <: "文件已存在: " + e.path
+}
+
+# 用例 4：异常分类捕获
+try {
+  fs.open("/etc/shadow", "r")
+} catch e : PermissionError {
+  <: "权限不足"
+} catch e : FileNotFoundError {
+  <: "文件不存在"
+}
+```
+
+##### `fs.readFile(path)`
+
+**签名**：`(path: str) -> str`
+
+**参数**：
+
+| 参数 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `path` | str | 是 | 文件路径 |
+
+**返回值**：`str` — 文件全部内容（UTF-8 字符级字符串，`len` 为码点数）
+
+**异常**：
+
+| 异常 | 触发条件 | errno |
+|---|---|---|
+| `TypeError` | 参数类型或数量不匹配 | — |
+| `FileNotFoundError` | 文件不存在 | ENOENT |
+| `PermissionError` | 权限不足 | EACCES |
+| `IsADirectoryError` | 路径是目录 | EISDIR |
+| `ValueError` | 文件含非法 UTF-8 字节（`.position` 标明出错偏移） | — |
+
+**边界情形**：
+- 空文件返回 `""`
+- 多字节 UTF-8 内容正确解码，`len` 为码点数（非字节数）
+- 文件含 BOM 头自动剥离
+
+**用例**：
+```al
+import fs
+
+# 用例 1：基础读取
+fs.writeFile("/tmp/greet.txt", "你好，世界")
+content = fs.readFile("/tmp/greet.txt")
+<: content              # "你好，世界"
+<: content.len           # 6（码点数）
+
+# 用例 2：非法 UTF-8 抛 ValueError
+fs.writeBytes("/tmp/bad.bin", b"\xFF\xFE")
+try {
+  fs.readFile("/tmp/bad.bin")
+} catch e : ValueError {
+  <: "非法 UTF-8 字节位置: " + e.position  # 0
+}
+
+# 用例 3：文件不存在分类捕获
+try {
+  fs.readFile("/no/such/file")
+} catch e : FileNotFoundError {
+  <: "文件不存在: " + e.path
+}
+```
+
+##### `fs.readBytes(path)`
+
+**签名**：`(path: str) -> bytes`
+
+**参数**：
+
+| 参数 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `path` | str | 是 | 文件路径 |
+
+**返回值**：`bytes` — 文件全部原始字节（不做 UTF-8 解码）
+
+**异常**：
+
+| 异常 | 触发条件 | errno |
+|---|---|---|
+| `TypeError` | 参数类型或数量不匹配 | — |
+| `FileNotFoundError` | 文件不存在 | ENOENT |
+| `PermissionError` | 权限不足 | EACCES |
+| `IsADirectoryError` | 路径是目录 | EISDIR |
+
+**边界情形**：
+- 空文件返回 `bytes`（`len == 0`）
+- 二进制内容（如 `b"\xFF\xFE"`）原样返回
+- 用 `.decode()` 转 `str`，非法 UTF-8 时抛 `ValueError`
+
+**用例**：
+```al
+import fs
+
+fs.writeBytes("/tmp/data.bin", b"\x00\xFF\x42")
+raw = fs.readBytes("/tmp/data.bin")
+assert(raw.len == 3)
+assert(raw[0] == 0 && raw[1] == 255 && raw[2] == 66)
+
+# bytes 转 str（合法 UTF-8 时）
+text = raw.decode()
+```
+
+##### `fs.writeFile(path, content)` / `fs.writeBytes(path, data)` / `fs.appendFile(path, content)`
+
+**签名**：
+- `fs.writeFile(path: str, content: str|bytes) -> void` — 覆盖写入（mode `"w"`）
+- `fs.writeBytes(path: str, data: bytes) -> void` — 强制 bytes 写入（mode `"wb"`，与 `writeFile` 接受 bytes 时等价）
+- `fs.appendFile(path: str, content: str|bytes) -> void` — 追加写入（mode `"a"`）
+
+**参数**：
+
+| 参数 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `path` | str | 是 | 目标路径，自动解析 |
+| `content` / `data` | str \| bytes | 是 | 写入内容；`str` 自动 UTF-8 编码，`bytes` 原样写入 |
+
+**返回值**：`void`（不再返回 `bool`，失败时抛异常）
+
+**异常**：
+
+| 异常 | 触发条件 | errno |
+|---|---|---|
+| `TypeError` | 参数类型或数量不匹配 | — |
+| `FileNotFoundError` | 父目录不存在 | ENOENT |
+| `PermissionError` | 权限不足 | EACCES |
+| `IsADirectoryError` | 目标路径是目录 | EISDIR |
+| `OSError` | 其他系统错误（如磁盘满） | — |
+
+**边界情形**：
+- `writeFile` 已存在文件被覆盖；`appendFile` 保留原内容追加
+- 空字符串 `""` → 创建/覆盖为空文件
+- 嵌入 NUL 字节的 `str`（如 `"a\0b"`）正确写入 3 字节
+- `writeFile` 与 `appendFile` 内部以指定模式打开、写入、关闭，自动刷新
+
+**用例**：
+```al
+import fs
+
+# 用例 1：覆盖与追加
+fs.writeFile("/tmp/log.txt", "line1\n")
+fs.appendFile("/tmp/log.txt", "line2\n")
+<: fs.readFile("/tmp/log.txt")  # "line1\nline2\n"
+
+fs.writeFile("/tmp/log.txt", "reset")  # 覆盖
+<: fs.readFile("/tmp/log.txt")  # "reset"
+
+# 用例 2：写入 bytes
+fs.writeBytes("/tmp/data.bin", b"\x00\xFF")
+
+# 用例 3：父目录不存在抛 FileNotFoundError
+try {
+  fs.writeFile("/no/such/dir/file.txt", "x")
+} catch e : FileNotFoundError {
+  <: "父目录不存在"
+}
+```
+
+##### `fs.exists(path)` / `fs.isDir(path)` / `fs.isFile(path)` / `fs.isLink(path)`
+
+**签名**：
+- `fs.exists(path: str) -> bool` — 路径是否存在（跟随符号链接）
+- `fs.isDir(path: str) -> bool` — 是否为目录（跟随符号链接）
+- `fs.isFile(path: str) -> bool` — 是否为普通文件（跟随符号链接）
+- `fs.isLink(path: str) -> bool` — 是否为符号链接本身（不跟随，用 `lstat`）
+
+**返回值**：`bool` — 不抛异常（即使路径不存在也返回 `false`）；仅参数类型错误抛 `TypeError`
+
+**异常**：
+
+| 异常 | 触发条件 |
+|---|---|
+| `TypeError` | 参数类型或数量不匹配 |
+
+**边界情形**：
+- `fs.exists`/`fs.isDir`/`fs.isFile` 跟随符号链接：链接指向的目标决定结果
+- `fs.isLink` 不跟随：仅判断路径本身是否为符号链接
+- 破损的符号链接：`exists` 返 `false`，`isLink` 返 `true`
+- `fs.exists("")` 返 `false`
+
+**用例**：
+```al
+import fs
+
+fs.writeFile("/tmp/x.txt", "hi")
+assert(fs.exists("/tmp/x.txt") == true)
+assert(fs.isFile("/tmp/x.txt") == true)
+assert(fs.isDir("/tmp/x.txt") == false)
+assert(fs.isLink("/tmp/x.txt") == false)
+
+# 创建符号链接（POSIX，借 os.system）
+os.system("ln -s /tmp/x.txt /tmp/link.txt")
+assert(fs.isLink("/tmp/link.txt") == true)
+assert(fs.isFile("/tmp/link.txt") == true)  # 跟随链接
+
+# 不存在路径
+assert(fs.exists("/no/such/path") == false)
+```
+
+##### `fs.remove(path)` / `fs.removeTree(path)`
+
+**签名**：
+- `fs.remove(path: str) -> void` — 删除**文件**（不删目录，目录抛 `IsADirectoryError`）
+- `fs.removeTree(path: str) -> void` — 递归删除文件或目录树
+
+**参数**：
+
+| 参数 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `path` | str | 是 | 目标路径 |
+
+**返回值**：`void`
+
+**异常**：
+
+| 异常 | 触发条件 | errno |
+|---|---|---|
+| `TypeError` | 参数类型或数量不匹配 | — |
+| `FileNotFoundError` | 路径不存在 | ENOENT |
+| `PermissionError` | 权限不足 | EACCES |
+| `IsADirectoryError` | `fs.remove` 收到目录路径 | EISDIR |
+| `OSError` | 其他系统错误 | — |
+
+**边界情形**：
+- `fs.remove` 仅删文件与符号链接本身；目录路径抛 `IsADirectoryError`（修复当前实现 bug，原实现误用 POSIX `remove()` 删空目录）
+- `fs.removeTree` 递归删除任意目录树，包括非空目录
+- 删除符号链接：`fs.remove` 删除链接本身（不删目标）
+
+**用例**：
+```al
+import fs
+
+# 用例 1：删除文件
+fs.writeFile("/tmp/trash.txt", "x")
+fs.remove("/tmp/trash.txt")
+assert(fs.exists("/tmp/trash.txt") == false)
+
+# 用例 2：fs.remove 拒绝删目录
+fs.mkDir("/tmp/trashdir")
+try {
+  fs.remove("/tmp/trashdir")  # 抛 IsADirectoryError
+} catch e : IsADirectoryError {
+  <: "请用 fs.removeTree 删目录"
+}
+
+# 用例 3：递归删除目录树
+fs.mkDir("/tmp/tree/a/b/c", recursive=true)
+fs.writeFile("/tmp/tree/a/b/c/file.txt", "deep")
+fs.removeTree("/tmp/tree")
+assert(fs.exists("/tmp/tree") == false)
+```
+
+##### `fs.rename(old, new)`
+
+**签名**：`(old: str, new: str) -> void`
+
+**参数**：
+
+| 参数 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `old` | str | 是 | 源路径 |
+| `new` | str | 是 | 目标路径 |
+
+**返回值**：`void`
+
+**行为**：调用 POSIX `rename(2)` / Windows `_wrename`，原子操作。
+
+**异常**：
+
+| 异常 | 触发条件 | errno |
+|---|---|---|
+| `TypeError` | 参数类型或数量不匹配 | — |
+| `FileNotFoundError` | 源路径不存在 | ENOENT |
+| `PermissionError` | 权限不足 | EACCES |
+| `FileExistsError` | 目标已存在且不允许覆盖（Windows 平台目录场景） | EEXIST |
+| `OSError` | 跨设备重命名（`EXDEV`）等 | EXDEV |
+
+**边界情形**：
+- 文件重命名：目标已存在则原子覆盖（POSIX 语义）
+- 目录重命名：目标须为空目录或不存在的目录（POSIX 限制）
+- 跨文件系统：抛 `OSError`(`EXDEV`)；用户须改用 `fs.copy` + `fs.remove`
+- `old == new`：no-op，返回 `void`
+
+**用例**：
+```al
+import fs
+
+fs.writeFile("/tmp/a.txt", "content")
+fs.rename("/tmp/a.txt", "/tmp/b.txt")
+assert(fs.exists("/tmp/a.txt") == false)
+assert(fs.exists("/tmp/b.txt") == true)
+
+# 跨设备重命名抛 OSError
+try {
+  fs.rename("/tmp/file", "/other-fs/file")
+} catch e : OSError {
+  if e.errno == 18 {  # EXDEV
+    <: "跨设备，改用 copy + remove"
+  }
+}
+```
+
+##### `fs.copy(src, dst)` / `fs.copyTree(src, dst)`
+
+**签名**：
+- `fs.copy(src: str, dst: str) -> void` — 复制单个文件（覆盖目标）
+- `fs.copyTree(src: str, dst: str) -> void` — 递归复制目录树
+
+**参数**：
+
+| 参数 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `src` | str | 是 | 源路径 |
+| `dst` | str | 是 | 目标路径（`copy` 文件会被覆盖；`copyTree` 须不存在或为空目录） |
+
+**返回值**：`void`
+
+**异常**：
+
+| 异常 | 触发条件 | errno |
+|---|---|---|
+| `TypeError` | 参数类型或数量不匹配 | — |
+| `FileNotFoundError` | 源路径不存在 | ENOENT |
+| `PermissionError` | 权限不足 | EACCES |
+| `IsADirectoryError` | `fs.copy` 源是目录（应改用 `copyTree`） | EISDIR |
+| `FileExistsError` | `fs.copyTree` 目标已存在且非空 | EEXIST |
+| `OSError` | 其他系统错误 | — |
+
+**边界情形**：
+- `fs.copy` 仅复制文件，不复制目录元数据（mode、mtime 不保留）
+- `fs.copy` 目标已存在则覆盖
+- `fs.copyTree` 递归复制目录与文件，保留目录结构；目标已存在非空目录抛 `FileExistsError`
+- 大文件按 4KB 块流式复制
+
+**用例**：
+```al
+import fs
+
+# 用例 1：复制文件
+fs.writeFile("/tmp/src.txt", "data")
+fs.copy("/tmp/src.txt", "/tmp/dst.txt")
+assert(fs.readFile("/tmp/dst.txt") == "data")
+
+# 用例 2：源是目录抛 IsADirectoryError
+fs.mkDir("/tmp/srcdir")
+try {
+  fs.copy("/tmp/srcdir", "/tmp/dstdir")
+} catch e : IsADirectoryError {
+  fs.copyTree("/tmp/srcdir", "/tmp/dstdir")
+}
+
+# 用例 3：递归复制目录树
+fs.mkDir("/tmp/tree/sub", recursive=true)
+fs.writeFile("/tmp/tree/sub/file.txt", "deep")
+fs.copyTree("/tmp/tree", "/tmp/tree-copy")
+assert(fs.readFile("/tmp/tree-copy/sub/file.txt") == "deep")
+```
+
+##### `fs.mkDir(path, recursive=false, existOk=false)`
+
+**签名**：`(path: str, recursive: bool = false, existOk: bool = false) -> void`
+
+**参数**：
+
+| 参数 | 类型 | 必填 | 默认值 | 说明 |
+|---|---|---|---|---|
+| `path` | str | 是 | — | 目录路径 |
+| `recursive` | bool | 否 | `false` | `true` 等同 `mkdir -p`，递归创建中间目录 |
+| `existOk` | bool | 否 | `false` | `true` 时已存在不抛异常；`false` 时已存在抛 `FileExistsError` |
+
+**返回值**：`void`
+
+**异常**：
+
+| 异常 | 触发条件 | errno |
+|---|---|---|
+| `TypeError` | 参数类型或数量不匹配 | — |
+| `FileNotFoundError` | 父目录不存在且 `recursive=false` | ENOENT |
+| `FileExistsError` | 目录已存在且 `existOk=false` | EEXIST |
+| `PermissionError` | 权限不足 | EACCES |
+| `NotADirectoryError` | 路径中间组件是文件 | ENOTDIR |
+
+**边界情形**：
+- 创建权限默认 `0755`（POSIX）
+- `recursive=true` 自动创建所有缺失的中间目录
+- `recursive=true, existOk=true` 是最常用的安全创建模式
+
+**用例**：
+```al
+import fs
+
+# 用例 1：递归创建
+fs.mkDir("/tmp/a/b/c", recursive=true, existOk=true)
+
+# 用例 2：默认参数
+fs.mkDir("/tmp/single")  # 父目录 /tmp 必须存在；已存在抛 FileExistsError
+fs.mkDir("/tmp/single", existOk=true)  # 已存在不抛
+
+# 用例 3：父目录不存在
+try {
+  fs.mkDir("/tmp/no/x/y")  # /tmp/no 不存在
+} catch e : FileNotFoundError {
+  <: "父目录不存在，请用 recursive=true"
+}
+```
+
+##### `fs.rmDir(path)`
+
+**签名**：`(path: str) -> void`
+
+**参数**：
+
+| 参数 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `path` | str | 是 | 目录路径 |
+
+**返回值**：`void`
+
+**行为**：仅删除**空**目录；非空目录抛 `OSError`(`ENOTEMPTY`)。
+
+**异常**：
+
+| 异常 | 触发条件 | errno |
+|---|---|---|
+| `TypeError` | 参数类型或数量不匹配 | — |
+| `FileNotFoundError` | 目录不存在 | ENOENT |
+| `PermissionError` | 权限不足 | EACCES |
+| `NotADirectoryError` | 路径是文件（不是目录） | ENOTDIR |
+| `OSError` | 目录非空 | ENOTEMPTY |
+
+**边界情形**：
+- 目录含隐藏文件也算非空（抛 `OSError`）
+- 删除符号链接：`fs.rmDir` 失败（POSIX `rmdir` 不接受符号链接）；改用 `fs.remove`
+
+**用例**：
+```al
+import fs
+
+fs.mkDir("/tmp/emptydir")
+fs.rmDir("/tmp/emptydir")
+
+# 非空目录抛 OSError
+fs.mkDir("/tmp/nonempty")
+fs.writeFile("/tmp/nonempty/file.txt", "x")
+try {
+  fs.rmDir("/tmp/nonempty")
+} catch e : OSError {
+  if e.errno == 39 {  # ENOTEMPTY
+    fs.removeTree("/tmp/nonempty")
+  }
+}
+```
+
+##### `fs.listDir(path)`
+
+**签名**：`(path: str) -> list[str]`
+
+**参数**：
+
+| 参数 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `path` | str | 是 | 目录路径 |
+
+**返回值**：`list[str]` — 条目名列表（仅 basename，非完整路径）；排除 `"."` 与 `".."`；顺序未定义（如需排序请用 `arr.sort()`）
+
+**异常**：
+
+| 异常 | 触发条件 | errno |
+|---|---|---|
+| `TypeError` | 参数类型或数量不匹配 | — |
+| `FileNotFoundError` | 目录不存在 | ENOENT |
+| `NotADirectoryError` | 路径是文件 | ENOTDIR |
+| `PermissionError` | 权限不足 | EACCES |
+
+**边界情形**：
+- 隐藏文件（以 `.` 开头）正常返回
+- 空目录返回 `[]`
+- 符号链接作为条目返回（链接本身的名字）
+- Windows 用 `FindFirstFileW`/`FindNextFileW`，UTF-16 转 UTF-8
+
+**用例**：
+```al
+import fs
+
+fs.mkDir("/tmp/listdir")
+fs.writeFile("/tmp/listdir/a.txt", "1")
+fs.writeFile("/tmp/listdir/b.txt", "2")
+
+entries = fs.listDir("/tmp/listdir")
+# entries 可能是 ["a.txt", "b.txt"]（顺序未定义）
+assert(entries.len == 2)
+assert(entries.contains("a.txt"))
+
+# 排序使用
+sorted = entries
+sorted.sort()
+assert(sorted[0] == "a.txt")
+
+# 文件路径而非目录抛 NotADirectoryError
+try {
+  fs.listDir("/tmp/listdir/a.txt")
+} catch e : NotADirectoryError {
+  <: "不是目录"
+}
+```
+
+##### `fs.walk(path)`
+
+**签名**：`(path: str) -> iterator`
+
+**参数**：
+
+| 参数 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `path` | str | 是 | 根目录路径 |
+
+**返回值**：迭代器，每次 yield 一个 `list`：`[dirPath: str, dirs: list[str], files: list[str]]`（类似 Python `os.walk`）
+
+**异常**：
+
+| 异常 | 触发条件 | errno |
+|---|---|---|
+| `TypeError` | 参数类型或数量不匹配 | — |
+| `FileNotFoundError` | 根目录不存在 | ENOENT |
+| `NotADirectoryError` | 路径是文件 | ENOTDIR |
+| `PermissionError` | 权限不足 | EACCES |
+
+**边界情形**：
+- 默认**自顶向下**遍历（top-down）：先 yield 父目录，再 yield 子目录
+- 迭代器协程感知：在 `co` 中自动让出
+- 子目录的 `dirs` 列表可被修改以控制遍历（修改方式待定，目前只读）
+
+**用例**：
+```al
+import fs
+
+fs.mkDir("/tmp/walk/a/b", recursive=true)
+fs.writeFile("/tmp/walk/root.txt", "1")
+fs.writeFile("/tmp/walk/a/file.txt", "2")
+fs.writeFile("/tmp/walk/a/b/deep.txt", "3")
+
+for entry : fs.walk("/tmp/walk") {
+  dirPath = entry[0]
+  dirs = entry[1]
+  files = entry[2]
+  <: dirPath + " dirs=" + dirs.len + " files=" + files.len
+}
+# 输出：
+# /tmp/walk dirs=1 files=1
+# /tmp/walk/a dirs=1 files=1
+# /tmp/walk/a/b dirs=0 files=1
+```
+
+##### `fs.size(path)`
+
+**签名**：`(path: str) -> int`
+
+**参数**：
+
+| 参数 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `path` | str | 是 | 文件路径（跟随符号链接） |
+
+**返回值**：`int` — 文件大小（字节数）；目录返回 `-1`（impl-defined，反映 inode 大小意义不大）
+
+**异常**：
+
+| 异常 | 触发条件 | errno |
+|---|---|---|
+| `TypeError` | 参数类型或数量不匹配 | — |
+| `FileNotFoundError` | 路径不存在 | ENOENT |
+| `PermissionError` | 权限不足 | EACCES |
+
+**边界情形**：
+- 跟随符号链接：返回目标文件的大小
+- 目录返回 `-1`（不再返回 inode 大小以免误导）
+- 空文件返回 `0`
+- 大文件（>2GB）正确返回（int64）
+
+**用例**：
+```al
+import fs
+
+fs.writeFile("/tmp/size.txt", "hello")
+assert(fs.size("/tmp/size.txt") == 5)
+
+fs.mkDir("/tmp/sizedir")
+assert(fs.size("/tmp/sizedir") == -1)
+
+try {
+  fs.size("/no/such")
+} catch e : FileNotFoundError {
+  <: "不存在"
+}
+```
+
+##### `fs.stat(path)`
+
+**签名**：`(path: str) -> dict`
+
+**参数**：
+
+| 参数 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `path` | str | 是 | 文件路径（跟随符号链接） |
+
+**返回值**：`dict` — 包含以下字段：
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `size` | int | 文件大小（字节）；目录返回 `-1` |
+| `isDir` | bool | 是否为目录 |
+| `isFile` | bool | 是否为普通文件 |
+| `isLink` | bool | 是否为符号链接（`stat` 跟随，所以通常 `false`；用 `lstat` 才能判链接） |
+| `mode` | int | POSIX 权限位（如 `0o755`）；Windows 简化 |
+| `mtime` | float | 最后修改时间（Unix 秒，含小数） |
+| `ctime` | float | 创建/状态变更时间（Unix 秒） |
+| `atime` | float | 最后访问时间（Unix 秒） |
+
+**异常**：
+
+| 异常 | 触发条件 | errno |
+|---|---|---|
+| `TypeError` | 参数类型或数量不匹配 | — |
+| `FileNotFoundError` | 路径不存在 | ENOENT |
+| `PermissionError` | 权限不足 | EACCES |
+
+**用例**：
+```al
+import fs
+
+fs.writeFile("/tmp/stat.txt", "hello")
+info = fs.stat("/tmp/stat.txt")
+assert(info.size == 5)
+assert(info.isFile == true)
+assert(info.isDir == false)
+assert(info.mtime > 0)
+assert(info.mode > 0)
+```
+
+##### `fs.realpath(path)`
+
+**签名**：`(path: str) -> str`
+
+**参数**：
+
+| 参数 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `path` | str | 是 | 路径（**不再**自动展开 `~`，由 `path.expandUser` 负责） |
+
+**返回值**：`str` — 解析后的绝对路径；调用 `std::filesystem::weakly_canonical`
+
+**行为**：
+- 词法归一化 `.` 与 `..`
+- 解析存在的路径组件的符号链接
+- 相对路径基于 `os.getCwd()` 解析
+- 不存在的路径返回词法归一化后的绝对路径
+
+**异常**：
+
+| 异常 | 触发条件 |
+|---|---|
+| `TypeError` | 参数类型或数量不匹配 |
+
+**边界情形**：
+- macOS 上 `fs.realpath("/tmp")` 返 `"/private/tmp"`（解析符号链接）
+- `fs.realpath("nonexistent")` 返绝对路径 `"$cwd/nonexistent"`（不抛异常）
+- 不展开 `~`：`fs.realpath("~/x")` 返 `"$cwd/~/x"`（用户须先调 `path.expandUser`）
+
+**用例**：
+```al
+import fs
+import path
+
+# 用例 1：解析符号链接
+<: fs.realpath("/tmp")  # macOS: "/private/tmp"
+
+# 用例 2：展开 ~ 需配合 path.expandUser
+expanded = path.expandUser("~/notes.txt")
+<: fs.realpath(expanded)  # "/Users/you/notes.txt"
+
+# 用例 3：相对路径解析为绝对
+<: fs.realpath("a/b/../c")  # "$cwd/a/c"
+
+# 用例 4：路径不存在不抛异常
+<: fs.realpath("/no/such/path/x")  # "/no/such/path/x"
+```
+
+##### `fs.chmod(path, mode)`
+
+**签名**：`(path: str, mode: int) -> void`
+
+**参数**：
+
+| 参数 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `path` | str | 是 | 文件路径 |
+| `mode` | int | 是 | 权限位（POSIX 八进制，如 `0o755`） |
+
+**返回值**：`void`
+
+**异常**：
+
+| 异常 | 触发条件 | errno |
+|---|---|---|
+| `TypeError` | 参数类型或数量不匹配 | — |
+| `FileNotFoundError` | 路径不存在 | ENOENT |
+| `PermissionError` | 权限不足（非 root 改属主等） | EACCES |
+| `OSError` | Windows 不支持或路径不当 | — |
+
+**边界情形**：
+- POSIX：`mode` 直接传给 `chmod(2)`
+- Windows：仅支持设置只读位（其他位被忽略）
+
+**用例**：
+```al
+import fs
+
+fs.writeFile("/tmp/perm.txt", "x")
+fs.chmod("/tmp/perm.txt", 0o600)  # 仅属主读写
+fs.chmod("/tmp/perm.txt", 0o755)  # 属主全权限，其他读写执行
+```
+
+##### `fs.touch(path)`
+
+**签名**：`(path: str) -> void`
+
+**参数**：
+
+| 参数 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `path` | str | 是 | 文件路径 |
+
+**返回值**：`void`
+
+**行为**：路径不存在则创建空文件；路径存在则更新 mtime/atime 为当前时间。
+
+**异常**：
+
+| 异常 | 触发条件 | errno |
+|---|---|---|
+| `TypeError` | 参数类型或数量不匹配 | — |
+| `PermissionError` | 父目录无写权限 | EACCES |
+| `OSError` | 其他系统错误 | — |
+
+**用例**：
+```al
+import fs
+
+fs.touch("/tmp/touched.txt")
+assert(fs.exists("/tmp/touched.txt") == true)
+assert(fs.size("/tmp/touched.txt") == 0)
+```
+
+---
+
+##### FileObj 方法
+
+`fs.open(path, mode)` 返回的 `FileObj` 对象支持以下方法：
+
+| 方法 | 签名 | 状态 |
+|---|---|---|
+| `f.read([size])` | `([int]) -> str\|bytes` | 已有，行为变更 |
+| `f.readBytes([size])` | `([int]) -> bytes` | 新增 |
+| `f.write(data)` | `(str\|bytes) -> int` | 已有，行为变更 |
+| `f.writeBytes(data)` | `(bytes) -> int` | 新增 |
+| `f.close()` | `() -> void` | 已有 |
+| `f.seek(offset, whence)` | `(int, int=0) -> int` | 已有，行为变更 |
+| `f.tell()` | `() -> int` | 已有 |
+| `f.readLine([keepNewline])` | `([bool=true]) -> str\|void` | 已有，扩展参数 |
+| `f.readLines([keepNewline])` | `([bool=true]) -> list[str]` | 已有，扩展参数 |
+| `f.flush()` | `() -> void` | 新增 |
+| `f.truncate([size])` | `([int]) -> void` | 新增 |
+| `f.iter()` | `() -> iterator` | 新增 |
+| `f.fileno()` | `() -> int` | 新增 |
+
+##### `f.read([size])` / `f.readBytes([size])`
+
+**签名**：
+- `f.read(size: int = void) -> str | bytes` — 文本模式返 `str`，二进制模式返 `bytes`
+- `f.readBytes(size: int = void) -> bytes` — 总是返 `bytes`（不论模式）
+
+**参数**：
+
+| 参数 | 类型 | 必填 | 默认值 | 说明 |
+|---|---|---|---|---|
+| `size` | int | 否 | `void` | 读取字节数；省略或 `void` 表示从当前位置读到 EOF |
+
+**返回值**：
+- 文本模式 `f.read()`：`str`（UTF-8 严格校验，非法字节抛 `ValueError`）
+- 二进制模式 `f.read()` / `f.readBytes()`：`bytes`
+- 文件已关闭：抛 `OSError`(`EBADF`)
+- `size > 剩余字节`：返回剩余内容（不补齐、不抛错）
+- `size == 0`：返回 `""` / 空 `bytes`
+- `size < 0`：抛 `ValueError`
+
+**修复要点**（相对当前实现）：
+- 无参 `f.read()` 从**当前位置**读到 EOF（修复当前 bug：原实现每次重置到位置 0 读取整个文件）
+- `size <= 0` 抛 `ValueError`（原实现静默返回 `""`）
+- `f.read()` 在 EOF 时返回 `""`（不再读取整个文件）
+
+**异常**：
+
+| 异常 | 触发条件 |
+|---|---|
+| `TypeError` | 参数类型或数量不匹配 |
+| `ValueError` | `size < 0`；文本模式含非法 UTF-8 字节 |
+| `OSError` | 文件已关闭（`EBADF`） |
+
+**用例**：
+```al
+import fs
+
+# 用例 1：文本模式
+fs.writeFile("/tmp/r.txt", "hello world")
+f = fs.open("/tmp/r.txt", "r")
+<: f.read(5)    # "hello"（位置=5）
+<: f.tell()     # 5
+<: f.read()     # " world"（从位置5读到EOF，修复bug）
+<: f.read()     # "" （EOF）
+f.close()
+
+# 用例 2：二进制模式
+fs.writeBytes("/tmp/r.bin", b"\x00\xFF\x42")
+b = fs.open("/tmp/r.bin", "rb")
+raw = b.readBytes(2)
+assert(raw.len == 2 && raw[1] == 255)
+b.close()
+
+# 用例 3：size<0 抛 ValueError
+f = fs.open("/tmp/r.txt", "r")
+try {
+  f.read(-1)
+} catch e : ValueError {
+  <: "size 不能为负"
+}
+f.close()
+```
+
+##### `f.write(data)` / `f.writeBytes(data)`
+
+**签名**：
+- `f.write(data: str|bytes) -> int` — 文本模式接受 `str`，二进制模式接受 `bytes`/`str`
+- `f.writeBytes(data: bytes) -> int` — 强制接受 `bytes`
+
+**参数**：
+
+| 参数 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `data` | str \| bytes | 是 | 写入数据；`str` 自动 UTF-8 编码 |
+
+**返回值**：`int` — 实际写入字节数（部分写返回实际数，不返 0）
+
+**异常**：
+
+| 异常 | 触发条件 |
+|---|---|
+| `TypeError` | 参数类型或数量不匹配（如文本模式传 `bytes`） |
+| `OSError` | 文件已关闭、写入失败（如磁盘满） |
+
+**修复要点**：
+- 接受 `bytes` 与 `str`（依 mode）
+- 部分写返回实际字节数（不再返 0）
+- 嵌入 NUL 字节的 `str` 正确写入完整长度（不再被 `strlen` 截断）
+
+**用例**：
+```al
+import fs
+
+# 用例 1：文本模式只接受 str
+f = fs.open("/tmp/w.txt", "w")
+assert(f.write("hello") == 5)
+try {
+  f.write(b"\x00")  # TypeError
+} catch e : TypeError {
+  <: "文本模式不接受 bytes"
+}
+f.close()
+
+# 用例 2：二进制模式接受 bytes/str
+b = fs.open("/tmp/w.bin", "wb")
+assert(b.writeBytes(b"\x00\xFF") == 2)
+assert(b.write("AB") == 2)  # str 自动 UTF-8 编码
+b.close()
+
+# 用例 3：追加模式
+a = fs.open("/tmp/a.txt", "a")
+a.write("line1\n")
+a.write("line2\n")
+a.close()
+```
+
+##### `f.close()` / `f.flush()` / `f.truncate([size])`
+
+**签名**：
+- `f.close() -> void` — 关闭文件并释放资源；幂等
+- `f.flush() -> void` — 刷新缓冲区（确保数据写入 OS）
+- `f.truncate(size: int = void) -> void` — 截断文件；`size` 省略时截到当前位置
+
+**返回值**：`void`
+
+**异常**：
+
+| 异常 | 触发条件 |
+|---|---|
+| `OSError` | `flush`/`truncate` 失败（如已关闭） |
+| `TypeError` | `truncate` 的 `size` 非 `int` |
+| `ValueError` | `truncate` 的 `size < 0` |
+
+**用例**：
+```al
+import fs
+
+f = fs.open("/tmp/x.txt", "w")
+f.write("hello")
+f.flush()           # 立即刷入磁盘
+f.truncate(3)       # 截断为 3 字节
+f.close()
+
+# 幂等 close
+f.close()
+f.close()  # 不抛异常
+
+# truncate 到当前位置
+f = fs.open("/tmp/y.txt", "r+")
+f.write("abcdef")
+f.truncate()        # 截到位置6（已写6字节）
+f.close()
+```
+
+##### `f.seek(offset, whence=0)` / `f.tell()`
+
+**签名**：
+- `f.seek(offset: int, whence: int = 0) -> int` — 设置位置，返回新位置
+- `f.tell() -> int` — 返回当前位置
+
+**whence 取值**：
+
+| whence | 含义 |
+|---|---|
+| `0`（默认） | `SEEK_SET` — 从文件开头 |
+| `1` | `SEEK_CUR` — 从当前位置 |
+| `2` | `SEEK_END` — 从文件末尾 |
+
+**返回值**：
+- `seek`：返回新位置（int，从文件开头的字节偏移）
+- `tell`：返回当前位置（int）
+
+**异常**：
+
+| 异常 | 触发条件 |
+|---|---|
+| `TypeError` | 参数类型或数量不匹配 |
+| `ValueError` | `whence` 不在 0/1/2；`whence=0` 时 `offset < 0` |
+| `OSError` | 文件已关闭 |
+
+**边界情形**：
+- `f.seek(0, 0)` 重置到开头
+- `f.seek(0, 2)` 定位到末尾（用于获取文件大小：先 `seek(0,2)` 再 `tell()`）
+- `f.seek(-3, 1)` 向后移 3 字节（`whence=1`/`2` 允许负 offset）
+- `f.seek(1000000, 0)` 超过 EOF：定位成功（POSIX 允许 sparse 文件）
+
+**用例**：
+```al
+import fs
+
+f = fs.open("/tmp/x.txt", "r")
+f.seek(5)             # whence 默认 0
+assert(f.tell() == 5)
+f.seek(2, 1)          # 从当前位置前进 2
+assert(f.tell() == 7)
+f.seek(0, 2)          # 定位到末尾
+endPos = f.tell()
+f.seek(-3, 2)          # 从末尾后退 3
+assert(f.tell() == endPos - 3)
+f.close()
+
+# whence 非法抛 ValueError
+f = fs.open("/tmp/x.txt", "r")
+try {
+  f.seek(0, 99)
+} catch e : ValueError {
+  <: "whence 必须是 0/1/2"
+}
+f.close()
+```
+
+##### `f.readLine([keepNewline=true])` / `f.readLines([keepNewline=true])`
+
+**签名**：
+- `f.readLine(keepNewline: bool = true) -> str | void` — 读取一行
+- `f.readLines(keepNewline: bool = true) -> list[str]` — 读取所有行
+
+**参数**：
+
+| 参数 | 类型 | 必填 | 默认值 | 说明 |
+|---|---|---|---|---|
+| `keepNewline` | bool | 否 | `true` | `true` 保留末尾 `\n`（`\r\n` 也保留完整）；`false` 剥离末尾换行 |
+
+**返回值**：
+- `readLine`：返 `str`；EOF 返 `void`（与原行为一致）
+- `readLines`：返 `list[str]`；空文件返 `[]`
+
+**行为**：
+- UTF-8 严格校验（修复当前 `readLine` 不校验 bug）
+- 默认保留末尾 `\n`/`\r\n`（修复当前实现剥离 bug）
+- 单行最长 4KB（超过则分多次返回）
+- `readLine` 多次调用直到返 `void` 表示读完
+
+**异常**：
+
+| 异常 | 触发条件 |
+|---|---|
+| `TypeError` | 参数类型或数量不匹配 |
+| `ValueError` | 行内容含非法 UTF-8 字节 |
+| `OSError` | 文件已关闭 |
+
+**用例**：
+```al
+import fs
+
+fs.writeFile("/tmp/lines.txt", "line1\nline2\nline3")
+f = fs.open("/tmp/lines.txt", "r")
+
+# 默认保留 \n
+<: f.readLine()       # "line1\n"
+<: f.readLine()       # "line2\n"
+<: f.readLine()       # "line3"（无末尾 \n）
+<: f.readLine()       # void（EOF）
+f.close()
+
+# 剥离末尾换行
+f = fs.open("/tmp/lines.txt", "r")
+<: f.readLine(keepNewline=false)  # "line1"
+lines = f.readLines(keepNewline=false)
+# ["line2", "line3"]
+f.close()
+```
+
+##### `f.iter()` / `f.fileno()`
+
+**签名**：
+- `f.iter() -> iterator` — 返回行迭代器，支持 `for line in f { ... }`
+- `f.fileno() -> int` — 返回底层文件描述符（POSIX fd 或 Windows HANDLE 转换的 int）
+
+**返回值**：
+- `iter`：每次 yield 一行（`str`，含 `\n`）
+- `fileno`：`int` 文件描述符
+
+**用例**：
+```al
+import fs
+
+# 用例 1：行迭代
+fs.writeFile("/tmp/iter.txt", "a\nb\nc\n")
+f = fs.open("/tmp/iter.txt", "r")
+for line : f {
+  <: line.chomp()  # chomp 移除末尾 \n（如有）
+}
+f.close()
+
+# 用例 2：获取 fd
+f = fs.open("/tmp/x.txt", "r")
+fd = f.fileno()
+<: fd  # 整数，可用于 os.kill 等
+f.close()
 ```
 
 #### 12.3.7 path 模块（路径操作）
