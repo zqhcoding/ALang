@@ -415,7 +415,12 @@ void RunEventLoop(EventLoop *loop) {
       }
       if (eventFd == loop->postFd) {
         ProcessPostedCallbacks(loop);
-        continue;
+        // Delivered wakeups may have made coroutines READY (possibly on an
+        // outer scheduler queue during nested RunCoroUntilDone). Return to
+        // the scheduler instead of waiting for the next hardware event,
+        // which may never come during silent I/O waits.
+        loop->stopped.store(true);
+        break;
       }
       TimerEntry *timer = FindTimer(loop, eventFd);
       if (timer != nullptr) {
@@ -434,7 +439,11 @@ void RunEventLoop(EventLoop *loop) {
         loop->watchers.erase(std::remove_if(loop->watchers.begin(), loop->watchers.end(),
                                             [eventFd](const WatchEntry &w) { return w.fd == eventFd; }),
                              loop->watchers.end());
-        continue;
+        // Timer fired -> its callback typically CoroUnblock'ed a sleeper.
+        // Exit so the scheduler can run the newly READY coroutine and re-arm
+        // follow-up timers; lingering here starves it (no further events).
+        loop->stopped.store(true);
+        break;
       }
       WatchEntry *watcher = FindWatcher(loop, eventFd);
       if (watcher != nullptr && watcher->callback != nullptr) {
@@ -471,10 +480,13 @@ void RunEventLoop(EventLoop *loop) {
 
       if (ident == (uintptr_t)loop->postPipe[0]) {
         ProcessPostedCallbacks(loop);
-        continue;
+        // See epoll branch: deliver wakeups back to the scheduler promptly.
+        loop->stopped.store(true);
+        break;
       }
 
       if (events[i].filter == EVFILT_TIMER) {
+        if (std::getenv("ALANG_SCHED_DEBUG")) fprintf(stderr, "[LOOP] kqueue timer fired ident=%llu\n", (unsigned long long)ident);
         TimerEntry *timer = FindTimerById(loop, ident);
         if (timer != nullptr) {
           if (timer->callback != nullptr) {
@@ -482,7 +494,9 @@ void RunEventLoop(EventLoop *loop) {
           }
           loop->timers.remove_if([ident](const TimerEntry &t) { return t.timerId == ident; });
         }
-        continue;
+        // Timer fired -> hand control back to the scheduler (see epoll branch).
+        loop->stopped.store(true);
+        break;
       }
 
       int fd = (int)ident;
@@ -572,6 +586,7 @@ void RunEventLoop(EventLoop *loop) {
     }
 
     now = GetNowMs();
+    bool timerFired = false;
     for (auto it = loop->timers.begin(); it != loop->timers.end();) {
       if (!it->active) {
         it = loop->timers.erase(it);
@@ -582,9 +597,16 @@ void RunEventLoop(EventLoop *loop) {
           it->callback(it->ctx, 0, 0);
         }
         it = loop->timers.erase(it);
+        timerFired = true;
         continue;
       }
       ++it;
+    }
+    if (timerFired) {
+      // Timer fired -> return to the scheduler so newly READY coroutines run
+      // (parity with the epoll/kqueue branches; prevents starvation when no
+      // further socket/console events arrive during silent I/O waits).
+      loop->stopped.store(true);
     }
 
     if (n > 0) {
@@ -595,10 +617,10 @@ void RunEventLoop(EventLoop *loop) {
 
         if (pollfds[i].fd == loop->wakeupFd) {
           ProcessPostedCallbacks(loop);
-          if (loop->stopped.load()) {
-            break;
-          }
-          continue;
+          // Delivered wakeups may have made coroutines READY elsewhere;
+          // hand control back to the scheduler (parity with epoll/kqueue).
+          loop->stopped.store(true);
+          break;
         }
 
         int fd = (int)(intptr_t)pollfds[i].fd;
