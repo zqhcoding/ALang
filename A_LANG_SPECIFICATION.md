@@ -7240,59 +7240,545 @@ time.sleep(1000)                # 休眠 1000 毫秒 = 1 秒（int 参数单位�
 
 #### 12.3.8 os 模块（操作系统）
 
-`os` 模块提供操作系统交互功能（环境变量、进程、命令执行等）。
+`os` 模块提供操作系统交互功能（环境变量、进程、命令执行等）。所有阻塞型函数（`system`/`popen`/`popenBytes`）在 `co` 协程上下文中自动让出；同步元数据函数（`getCwd`/`uname`/`pid`/`ppid`/`getTermSize`/`uid`/`gid`/`hostname`）不让出。模块函数失败时抛 `OSError` 子类或 `TypeError`/`ValueError`/`ProcessError`。
 
 **导入方式：**
 ```al
 import os
 ```
 
-**函数：**
+##### 函数总览
 
-| 函数 | 签名 | 说明 |
-|------|------|------|
-| `os.getEnv(name)` | `(str) -> str` | 获取环境变量 |
-| `os.setEnv(name, value)` | `(str, str) -> bool` | 设置环境变量 |
-| `os.unsetEnv(name)` | `(str) -> bool` | 删除环境变量 |
-| `os.system(cmd)` | `(str) -> int` | 执行系统命令，返回退出码 |
-| `os.popen(cmd, mode)` | `(str, str) -> str` | 执行命令并返回输出（UTF-8 严格解码，字符级字符串） |
-| `os.popenBytes(cmd, mode)` | `(str, str) -> bytes` | 执行命令并返回输出原始字节（`bytes` 对象，不做解码） |
-| `os.getCwd()` | `() -> str` | 获取当前工作目录 |
-| `os.chDir(path)` | `(str) -> bool` | 切换工作目录 |
-| `os.uname()` | `() -> dict` | 返回系统信息字典 |
-| `os.pid()` | `() -> int` | 返回当前进程 ID |
-| `os.ppid()` | `() -> int` | 返回父进程 ID |
-| `os.getTermSize()` | `() -> dict` | 返回终端尺寸字典 `{cols: int, rows: int}`（非 TTY 默认 80×24） |
+| 函数 | 签名 | 状态 |
+|---|---|---|
+| `os.getEnv(name, default)` | `(str[, any]) -> str\|any` | 已有，扩展参数 |
+| `os.setEnv(name, value)` | `(str, str) -> void` | 已有，行为变更 |
+| `os.unsetEnv(name)` | `(str) -> void` | 已有，行为变更 |
+| `os.system(cmd)` | `(str) -> int` | 已有，行为变更 |
+| `os.popen(cmd, mode)` | `(str, str="r") -> str` | 已有，行为变更 |
+| `os.popenBytes(cmd, mode)` | `(str, str="r") -> bytes` | 已有，行为变更 |
+| `os.getCwd()` | `() -> str` | 已有 |
+| `os.chDir(path)` | `(str) -> void` | 已有，行为变更 |
+| `os.uname()` | `() -> dict` | 已有 |
+| `os.pid()` | `() -> int` | 已有 |
+| `os.ppid()` | `() -> int` | 已有，行为变更（Windows 修复） |
+| `os.getTermSize()` | `() -> dict` | 已有 |
+| `os.uid()` | `() -> int` | 新增 |
+| `os.gid()` | `() -> int` | 新增 |
+| `os.chmod(path, mode)` | `(str, int) -> void` | 新增 |
+| `os.kill(pid, signal)` | `(int, int=15) -> void` | 新增 |
+| `os.sleep(seconds)` | `(num) -> void` | 新增 |
+| `os.hostname()` | `() -> str` | 新增 |
 
-`os.uname()` 返回的字典包含以下字段：
+---
 
-| 字段 | 类型 | 说明 |
-|------|------|------|
-| `sysname` | `str` | 操作系统名称 |
-| `nodename` | `str` | 主机名 |
-| `release` | `str` | 内核版本 |
-| `version` | `str` | 内核版本字符串 |
-| `machine` | `str` | 硬件架构 |
+##### `os.getEnv(name, default=void)`
 
-**示例：**
+**签名**：`(name: str, default: any = void) -> str | any`
+
+**参数**：
+
+| 参数 | 类型 | 必填 | 默认值 | 说明 |
+|---|---|---|---|---|
+| `name` | str | 是 | — | 环境变量名 |
+| `default` | any | 否 | `void` | 变量不存在时返回的值；可为任意类型 |
+
+**返回值**：
+- 变量存在：返回 `str` 值
+- 变量不存在：返回 `default`（默认 `void`）
+
+**异常**：
+
+| 异常 | 触发条件 |
+|---|---|
+| `TypeError` | `name` 非 str 或参数数量不匹配 |
+
+**边界情形**：
+- 不再返回 `""` 表示"未设置"（修复当前实现 bug），改用 `default` 参数
+- 空字符串变量值与未设置可区分：前者返回 `""`，后者返回 `default`
+- `name` 为空字符串：POSIX `getenv("")` 返 `void`（视为未设置）
+
+**用例**：
 ```al
 import os
 
-<: os.pid()                    # 当前进程 ID
+# 用例 1：基础读取
 os.setEnv("MY_VAR", "hello")
-<: os.getEnv("MY_VAR")         # "hello"
+<: os.getEnv("MY_VAR")           # "hello"
 
-output = os.popen("echo hi", "r")
-<: output                      # "hi\n"
+# 用例 2：变量不存在时返回 default
+<: os.getEnv("NONEXISTENT", "fallback")  # "fallback"
+<: os.getEnv("NONEXISTENT")              # void
 
-raw = os.popenBytes("echo hi", "r")
-<: raw.hex()                   # "68690a"（"hi\n" 的字节）
+# 用例 3：区分空字符串与未设置
+os.setEnv("EMPTY_VAR", "")
+if os.getEnv("EMPTY_VAR", "_sentinel_") == "" {
+  <: "变量存在但为空"
+}
+```
+
+##### `os.setEnv(name, value)` / `os.unsetEnv(name)`
+
+**签名**：
+- `os.setEnv(name: str, value: str) -> void` — 设置（覆盖已存在值）
+- `os.unsetEnv(name: str) -> void` — 删除环境变量
+
+**参数**：
+
+| 参数 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `name` | str | 是 | 变量名（不能为空字符串） |
+| `value` | str | 是 | 变量值（`setEnv`） |
+
+**返回值**：`void`（不再返回 `bool`，失败时抛异常）
+
+**异常**：
+
+| 异常 | 触发条件 | errno |
+|---|---|---|
+| `TypeError` | 参数类型或数量不匹配 | — |
+| `ValueError` | `name` 为空字符串 | — |
+| `OSError` | 系统调用失败 | EINVAL 等 |
+
+**边界情形**：
+- `setEnv` 覆盖已存在值（POSIX `overwrite=1`）
+- `setEnv(name, "")` POSIX 上设置为空字符串值；Windows 上等同于 `unsetEnv`（平台差异）
+- `unsetEnv` 对不存在的变量：POSIX 返成功（POSIX 语义），Windows 也返成功
+
+**用例**：
+```al
+import os
+
+os.setEnv("DEBUG", "true")
+os.setEnv("DEBUG", "false")  # 覆盖
+<: os.getEnv("DEBUG")        # "false"
+
+os.unsetEnv("DEBUG")
+<: os.getEnv("DEBUG", "unset")  # "unset"
+```
+
+##### `os.system(cmd)`
+
+**签名**：`(cmd: str) -> int`
+
+**参数**：
+
+| 参数 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `cmd` | str | 是 | shell 命令字符串（POSIX 经 `/bin/sh -c`，Windows 经 `cmd.exe /c`） |
+
+**返回值**：`int` — 退出码（0-255）；信号终止返 `128 + signal`（POSIX）；空命令返 `0`
+
+**行为变更**：
+- POSIX 上用 `WEXITSTATUS` 解码 `system()` 返回的状态字（修复当前实现 bug：原实现返原始 `wait` 状态字，如退出码 1 返 256）
+- 信号终止：返回 `128 + signal`（如 SIGTERM=15 → 143，SIGKILL=9 → 137）
+- 在 `co` 中自动让出（dispatch 到后台线程，避免阻塞事件循环）
+
+**异常**：
+
+| 异常 | 触发条件 |
+|---|---|
+| `TypeError` | `cmd` 非 str 或参数数量不匹配 |
+| `OSError` | `system()` 调用本身失败（如 fork 失败） |
+
+**边界情形**：
+- 空字符串命令：`os.system("")` → `0`（shell 执行空命令成功）
+- 不存在的命令：shell 返 127
+- 子进程被信号终止：`128 + signal`
+
+**用例**：
+```al
+import os
+
+# 用例 1：成功执行
+code = os.system("true")
+assert(code == 0)
+
+# 用例 2：失败执行
+code = os.system("false")
+assert(code == 1)  # 修复后正确返回 1（原实现返 256）
+
+# 用例 3：不存在命令
+code = os.system("nonexistent_cmd_xyz")
+assert(code == 127)  # shell 约定
+
+# 用例 4：信号终止（POSIX）
+code = os.system("kill -9 $$")  # 自杀
+# 返回 137（128 + 9）
+```
+
+##### `os.popen(cmd, mode="r")` / `os.popenBytes(cmd, mode="r")`
+
+**签名**：
+- `os.popen(cmd: str, mode: str = "r") -> str` — 返回 stdout 内容（UTF-8 严格解码）
+- `os.popenBytes(cmd: str, mode: str = "r") -> bytes` — 返回 stdout 原始字节
+
+**参数**：
+
+| 参数 | 类型 | 必填 | 默认值 | 说明 |
+|---|---|---|---|---|
+| `cmd` | str | 是 | — | shell 命令 |
+| `mode` | str | 否 | `"r"` | popen 模式，仅接受 `"r"`/`"w"`/`"rb"`/`"wb"` |
+
+**返回值**：
+- `popen`：`str`（命令的 stdout，UTF-8 字符级）
+- `popenBytes`：`bytes`（命令的 stdout 原始字节，不做 UTF-8 校验）
+
+**异常**：
+
+| 异常 | 触发条件 |
+|---|---|
+| `TypeError` | 参数类型或数量不匹配 |
+| `ValueError` | `mode` 不在 `["r", "w", "rb", "wb"]` 中 |
+| `ProcessError` | `popen()` 失败或子进程异常退出（`.exitCode`/`.cmd` 字段） |
+| `ValueError` | `popen` 输出含非法 UTF-8 字节（含 `.position`） |
+
+**边界情形**：
+- 命令不存在：shell 返非零退出码，stderr 输出"command not found"；stdout 为空 → `popen` 返 `""`
+- 二进制输出（如 `printf '\377'`）：`popen` 抛 `ValueError`，用 `popenBytes` 获取原始字节
+- 多行输出：保留换行符
+- 在 `co` 中自动让出
+
+**用例**：
+```al
+import os
+
+# 用例 1：基础读取
+output = os.popen("echo hello", "r")
+<: output  # "hello\n"
+
+# 用例 2：多行
+output = os.popen("printf 'a\\nb\\nc'", "r")
+<: output  # "a\nb\nc"
+
+# 用例 3：UTF-8 输出
+output = os.popen("echo 你好", "r")
+<: output  # "你好\n"
+
+# 用例 4：二进制输出用 popenBytes
+raw = os.popenBytes("printf '\\377'", "r")
+assert(raw.len == 1 && raw[0] == 255)
+
+# 用例 5：非法 mode 抛 ValueError
+try {
+  os.popen("echo hi", "q")
+} catch e : ValueError {
+  <: "mode 非法"
+}
+```
+
+##### `os.getCwd()` / `os.chDir(path)`
+
+**签名**：
+- `os.getCwd() -> str` — 获取当前工作目录（绝对路径）
+- `os.chDir(path: str) -> void` — 切换工作目录
+
+**参数**（`chDir`）：
+
+| 参数 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `path` | str | 是 | 目标目录路径（绝对或相对） |
+
+**返回值**：
+- `getCwd`：`str`（绝对路径，POSIX `/abs/path`，Windows `C:\abs\path`）
+- `chDir`：`void`
+
+**异常**：
+
+| 异常 | 触发条件 | errno |
+|---|---|---|
+| `TypeError` | 参数类型或数量不匹配 | — |
+| `FileNotFoundError` | `chDir` 路径不存在（`chDir`） | ENOENT |
+| `NotADirectoryError` | `chDir` 路径是文件 | ENOTDIR |
+| `PermissionError` | 权限不足 | EACCES |
+| `OSError` | `getCwd` 失败（路径超长或被删除） | — |
+
+**边界情形**：
+- `getCwd` 始终返回绝对路径（解析符号链接）
+- `chDir` 后立即影响 `getCwd`、相对路径解析（含 `fs.realpath` 与 `path.resolve`）
+- 路径超长（> 4095 字符）：`getCwd` 抛 `OSError`
+- CWD 被外部删除：`getCwd` 抛 `OSError`
+
+**用例**：
+```al
+import os
+
+<: os.getCwd()  # 当前目录
+os.chDir("/tmp")
+<: os.getCwd()  # "/tmp"
+
+# 错误处理
+try {
+  os.chDir("/no/such/dir")
+} catch e : FileNotFoundError {
+  <: "目录不存在"
+} catch e : NotADirectoryError {
+  <: "路径是文件"
+}
+```
+
+##### `os.uname()`
+
+**签名**：`() -> dict`
+
+**返回值**：`dict` 含以下字段：
+
+| 字段 | 类型 | POSIX | Windows |
+|---|---|---|---|
+| `sysname` | str | `utsname.sysname`（如 `"Linux"`/`"Darwin"`） | 硬编码 `"Windows"` |
+| `nodename` | str | `utsname.nodename`（主机名） | `GetComputerNameW` 转 UTF-8 |
+| `release` | str | `utsname.release`（内核版本） | `"N.N"`（如 `"10.0"`） |
+| `version` | str | `utsname.version`（内核构建字符串） | `dwBuildNumber` 字符串 |
+| `machine` | str | `utsname.machine`（如 `"x86_64"`/`"arm64"`） | 处理器架构（`x86_64`/`x86`/`aarch64`/`arm`/`"unknown"`） |
+
+**异常**：
+- POSIX 上 `uname()` 失败：返回空 dict `{}`（无字段）
+- 无参数
+
+**边界情形**：
+- Windows 上 `GetVersionExW` 失败：`release` 与 `version` 为 `""`（其他字段仍填充）
+- Windows 版本谎言：Windows 8+ 上可能因版本谎言报告不准确
+
+**用例**：
+```al
+import os
 
 info = os.uname()
-<: info.sysname                 # "Linux"
+<: info.sysname   # "Linux" / "Darwin" / "Windows"
+<: info.machine   # "x86_64" / "arm64"
+<: info.nodename  # 主机名
+```
+
+##### `os.pid()` / `os.ppid()`
+
+**签名**：
+- `os.pid() -> int` — 当前进程 ID
+- `os.ppid() -> int` — 父进程 ID
+
+**返回值**：`int`（始终 > 0）
+
+**异常**：
+
+| 异常 | 触发条件 |
+|---|---|
+| 无 | 始终成功 |
+
+**行为变更**：
+- `os.ppid()` 在 Windows 上修复返真实父 PID（原实现返 `-1`，现通过 `NtQueryInformationProcess` 或快照 API 获取）
+
+**边界情形**：
+- POSIX：`getpid()`/`getppid()` 始终 > 0
+- 父进程死亡：POSIX 上进程被 reparent 到 init（PID 1），`ppid` 变为 1
+- Windows：修复后返真实值；如果父进程已退出，可能返 PID 1 或孤儿进程 PID
+
+**用例**：
+```al
+import os
+
+<: os.pid()    # 当前进程 PID（如 12345）
+<: os.ppid()   # 父进程 PID（如 1）
+```
+
+##### `os.getTermSize()`
+
+**签名**：`() -> dict`
+
+**返回值**：`dict` 含 `cols` (int) 与 `rows` (int)
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `cols` | int | 终端列数 |
+| `rows` | int | 终端行数 |
+
+**行为**：
+- POSIX：`ioctl(STDOUT_FILENO, TIOCGWINSZ)`；失败默认 `cols=80, rows=24`
+- Windows：`GetConsoleScreenBufferInfo`；失败默认 `cols=80, rows=24`
+
+**异常**：无（始终返 dict，非 TTY 返默认 80×24）
+
+**边界情形**：
+- 非 TTY（stdout 重定向到文件/管道）：返 80×24
+- 分离进程/服务：返 80×24
+- 窗口尺寸变化后下次调用反映新值（POSIX 实时查询；Windows 返最近一次设置的尺寸）
+
+**用例**：
+```al
+import os
 
 term = os.getTermSize()
-<: "cols: " + term.cols + ", rows: " + term.rows
+<: "cols=" + term.cols + " rows=" + term.rows
+# 通常 80x24（非 TTY）或 120x40（终端窗口）
+```
+
+##### `os.uid()` / `os.gid()`
+
+**签名**：
+- `os.uid() -> int` — 当前用户 ID（POSIX）
+- `os.gid() -> int` — 当前组 ID（POSIX）
+
+**返回值**：`int`（POSIX 始终 ≥ 0；root 用户 uid=0）
+
+**异常**：
+
+| 异常 | 触发条件 |
+|---|---|
+| `OSError` | Windows 不支持（抛 `OSError`，`.errno` 设为 `ENOSYS` 或类似） |
+
+**边界情形**：
+- POSIX：直接调用 `getuid()`/`getgid()`
+- Windows：抛 `OSError`（无 uid/gid 概念）；用户可用 `os.uname().machine` 或 `os.getEnv("USERNAME")` 替代
+
+**用例**：
+```al
+import os
+
+# POSIX
+<: os.uid()  # 1000（普通用户）或 0（root）
+
+# Windows 抛异常
+try {
+  os.uid()
+} catch e : OSError {
+  <: "Windows 不支持 uid"
+}
+```
+
+##### `os.chmod(path, mode)`
+
+**签名**：`(path: str, mode: int) -> void`
+
+**参数**：
+
+| 参数 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `path` | str | 是 | 文件路径 |
+| `mode` | int | 是 | 权限位（POSIX 八进制，如 `0o755`） |
+
+**返回值**：`void`
+
+**异常**：
+
+| 异常 | 触发条件 | errno |
+|---|---|---|
+| `TypeError` | 参数类型或数量不匹配 | — |
+| `FileNotFoundError` | 路径不存在 | ENOENT |
+| `PermissionError` | 非 root 改属主等 | EACCES |
+| `OSError` | Windows 不支持或路径不当 | — |
+
+**边界情形**：
+- POSIX：`mode` 直接传给 `chmod(2)`
+- Windows：仅支持设置只读位（其他位被忽略）
+- 与 `fs.chmod` 等价（同底层实现）
+
+**用例**：
+```al
+import os
+
+os.chmod("/tmp/script.sh", 0o755)  # 属主全权限，其他读写执行
+os.chmod("/tmp/secret.txt", 0o600)  # 仅属主读写
+```
+
+##### `os.kill(pid, signal=15)`
+
+**签名**：`(pid: int, signal: int = 15) -> void`
+
+**参数**：
+
+| 参数 | 类型 | 必填 | 默认值 | 说明 |
+|---|---|---|---|---|
+| `pid` | int | 是 | — | 目标进程 ID |
+| `signal` | int | 否 | `15`（SIGTERM） | 信号编号（POSIX 标准信号） |
+
+**返回值**：`void`
+
+**异常**：
+
+| 异常 | 触发条件 | errno |
+|---|---|---|
+| `TypeError` | 参数类型或数量不匹配 | — |
+| `ValueError` | `pid` 为负数（除 `-1` 广播外） | — |
+| `PermissionError` | 权限不足（非属主且非 root） | EPERM |
+| `FileNotFoundError` | 进程不存在 | ESRCH |
+| `OSError` | 其他系统错误；Windows 不支持用户信号 | — |
+
+**边界情形**：
+- POSIX：调用 `kill(2)`；信号 0 用于检测进程存在（不实际发信号）
+- Windows：抛 `OSError`（Windows 无 POSIX 信号概念；用 `pty.kill` 或 `os.system("taskkill /PID " + pid)` 替代）
+- 常用信号：`1` SIGHUP、`9` SIGKILL、`15` SIGTERM、`2` SIGINT
+
+**用例**：
+```al
+import os
+
+# 用例 1：发送 SIGTERM
+os.kill(12345, 15)  # 默认 SIGTERM
+
+# 用例 2：检测进程存在
+try {
+  os.kill(12345, 0)  # 信号 0 检测存在
+  <: "进程存在"
+} catch e : FileNotFoundError {
+  <: "进程不存在"
+}
+
+# 用例 3：Windows 不支持
+try {
+  os.kill(12345, 9)
+} catch e : OSError {
+  <: "Windows 不支持 kill"
+}
+```
+
+##### `os.sleep(seconds)`
+
+**签名**：`(seconds: num) -> void`
+
+**参数**：
+
+| 参数 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `seconds` | int \| float | 是 | 休眠秒数（支持小数） |
+
+**返回值**：`void`
+
+**行为**：等同于 `time.sleep(seconds * 1000)`（参数单位为秒，转换为毫秒调用 `time.sleep`）。在 `co` 协程中自动让出。
+
+**异常**：
+
+| 异常 | 触发条件 |
+|---|---|
+| `TypeError` | 参数类型不匹配 |
+| `ValueError` | `seconds < 0` |
+
+**用例**：
+```al
+import os
+
+os.sleep(0.5)   # 休眠 0.5 秒
+os.sleep(2)     # 休眠 2 秒
+```
+
+##### `os.hostname()`
+
+**签名**：`() -> str`
+
+**返回值**：`str` — 主机名（网络名，非 FQDN）
+
+**行为**：
+- POSIX：调用 `gethostname()`
+- Windows：`GetComputerNameW` 转 UTF-8
+
+**异常**：
+
+| 异常 | 触发条件 |
+|---|---|
+| `OSError` | 系统调用失败 |
+
+**用例**：
+```al
+import os
+
+<: os.hostname()  # "myserver" 或 "MacBook-Pro"
 ```
 
 #### 12.3.9 json 模块（JSON）
