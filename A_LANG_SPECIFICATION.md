@@ -6620,85 +6620,568 @@ f.close()
 
 #### 12.3.7 path 模块（路径操作）
 
-`path` 模块提供纯词法路径操作（拼接、归一化、解析），不访问文件系统。跨平台兼容，自动处理 Windows `\` 与 POSIX `/` 分隔符。
+`path` 模块提供**纯词法**路径操作（拼接、归一化、解析），**不访问文件系统**（不做 `lstat`/`stat`/`realpath` 等系统调用）。跨平台兼容，自动处理 Windows `\` 与 POSIX `/` 分隔符。底层基于 C++17 `std::filesystem::path`。
 
 **导入方式：**
 ```al
 import path
 ```
 
-**常量：**
+##### 常量
 
-| 名称 | 说明 |
-|------|------|
-| `path.sep` | OS 原生路径分隔符（POSIX `"/"`，Windows `"\\"`） |
-| `path.delimiter` | PATH 环境变量分隔符（POSIX `":"`，Windows `";"`） |
+| 常量 | 类型 | 值 | 说明 |
+|---|---|---|---|
+| `path.sep` | str | POSIX `"/"`，Windows `"\\"` | OS 原生路径分隔符 |
+| `path.delimiter` | str | POSIX `":"`，Windows `";"` | PATH 环境变量分隔符 |
 
-**函数：**
+##### 函数总览
 
-| 函数 | 签名 | 说明 |
-|------|------|------|
-| `path.join(a, b, ...)` | `variadic(str) -> str` | 拼接路径组件 |
-| `path.normalize(p)` | `(str) -> str` | 归一化路径（折叠 `.` 和 `..`，替换分隔符） |
-| `path.resolve(...)` | `variadic(str) -> str` | 解析为绝对路径（最后一个绝对路径为基准；词法运算，不访问 fs） |
-| `path.relative(from, to)` | `(str, str) -> str` | 计算 from→to 的相对路径 |
-| `path.dirName(p)` | `(str) -> str` | 返回目录部分（最后一个分隔符之前） |
-| `path.baseName(p[, ext])` | `(str[, str]) -> str` | 返回文件名部分；可选去除 ext 后缀 |
-| `path.extName(p)` | `(str) -> str` | 返回扩展名（含前导 `.`） |
-| `path.parse(p)` | `(str) -> dict` | 解析为对象 `{root, dir, base, name, ext}` |
-| `path.format(parts)` | `(dict) -> str` | 从 parse 对象重建路径（`format` 是 `parse` 的逆操作） |
-| `path.isAbsolute(p)` | `(str) -> bool` | 判断是否为绝对路径 |
-| `path.toSlash(p)` | `(str) -> str` | OS 原生分隔符 → POSIX `/` |
-| `path.fromSlash(p)` | `(str) -> str` | POSIX `/` → OS 原生分隔符 |
-| `path.expandUser(p)` | `(str) -> str` | 展开 `~` 为 `$HOME`（纯 `getenv`，不访问 fs） |
+| 函数 | 签名 | 状态 |
+|---|---|---|
+| `path.join(...)` | `(...str) -> str` | 已有 |
+| `path.normalize(p)` | `(str) -> str` | 已有 |
+| `path.resolve(...)` | `(...str) -> str` | 已有 |
+| `path.relative(from, to)` | `(str, str) -> str` | 已有 |
+| `path.dirName(p)` | `(str) -> str` | 已有 |
+| `path.baseName(p[, ext])` | `(str[, str]) -> str` | 已有 |
+| `path.extName(p)` | `(str) -> str` | 已有 |
+| `path.parse(p)` | `(str) -> dict` | 已有 |
+| `path.format(parts)` | `(dict) -> str` | 已有 |
+| `path.isAbsolute(p)` | `(str) -> bool` | 已有 |
+| `path.toSlash(p)` | `(str) -> str` | 已有 |
+| `path.fromSlash(p)` | `(str) -> str` | 已有 |
+| `path.expandUser(p)` | `(str) -> str` | 已有 |
+| `path.commonPath(...)` | `(...str) -> str` | 新增 |
+| `path.sameFile(a, b)` | `(str, str) -> bool` | 新增 |
+| `path.isLink(p)` | `(str) -> bool` | 新增（词法判断） |
 
-**与 fs.resolve 的区别：**
+---
 
-| 操作 | `path.resolve` | `fs.realpath` |
-|------|---------------|---------------|
-| 展开 `~` | 不展开 | 展开（通过 `getenv("HOME")`） |
-| 解析符号链接 | 不解析 | 解析（调用 OS `realpath`） |
-| 解析相对路径 | 需要 cwd | 通过 `getcwd()` |
-| 性能 | 快（纯词法） | 慢（系统调用） |
+##### `path.join(...args)`
 
-**示例：**
+**签名**：`(...args: str) -> str`
+
+**参数**：变参，1 个或多个字符串组件。
+
+**返回值**：`str` — 拼接后的路径（OS 原生分隔符）
+
+**行为**：用 `std::filesystem::path::operator/=` 依次拼接。中段若出现绝对路径，则**重置**累计并从该绝对路径开始拼接（POSIX 语义）。
+
+**异常**：
+
+| 异常 | 触发条件 |
+|---|---|
+| `TypeError` | 参数类型不匹配（非 str）或参数数量为 0 |
+| `ValueError` | 空字符串参数（行为未定义，建议避免） |
+
+**边界情形**：
+- 单参数：原样返回（OS 分隔符转换后）
+- 绝对路径在中段：`path.join("a", "/b", "c")` → `"/b/c"`
+- `..` 与 `.` 段不归一化（用 `path.normalize`）
+
+**用例**：
+```al
+import path
+
+# 用例 1：基本拼接
+<: path.join("usr", "local", "bin")  # "usr/local/bin"
+
+# 用例 2：绝对路径重置
+<: path.join("a", "/b", "c")         # "/b/c"
+
+# 用例 3：单参数原样返回
+<: path.join("/usr/local/bin")       # "/usr/local/bin"
+
+# 用例 4：Windows 分隔符自动转换
+<: path.join("C:", "Users", "test")  # Windows: "C:\Users\test"
+```
+
+##### `path.normalize(p)`
+
+**签名**：`(p: str) -> str`
+
+**参数**：
+
+| 参数 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `p` | str | 是 | 路径字符串 |
+
+**返回值**：`str` — 归一化后的路径（OS 原生分隔符）
+
+**行为**：调用 `std::filesystem::path::lexically_normal()`，折叠 `.` 与 `..` 段，合并多个连续分隔符，去除末尾分隔符（除根路径外）。
+
+**异常**：
+
+| 异常 | 触发条件 |
+|---|---|
+| `TypeError` | 参数类型或数量不匹配 |
+
+**边界情形**：
+- `path.normalize("a/./b/../c")` → `"a/c"`
+- `path.normalize("a//b///c")` → `"a/b/c"`
+- `path.normalize("../a/b")` → `"../a/b"`（保留前导 `..`）
+- `path.normalize("/a/../../b")` → `"/b"`（`..` 超过根目录被丢弃）
+- `path.normalize("")` → `"."`
+
+**用例**：
+```al
+import path
+
+<: path.normalize("usr//lib/../bin")   # "usr/bin"
+<: path.normalize("/a/./b/../c/")       # "/a/c"
+<: path.normalize("../a/b")             # "../a/b"
+```
+
+##### `path.resolve(...args)`
+
+**签名**：`(...args: str) -> str`
+
+**参数**：变参，0 个或多个字符串。0 参数时返回当前工作目录。
+
+**返回值**：`str` — 绝对路径（OS 原生分隔符）
+
+**行为**：
+1. 从右向左扫描参数，遇到第一个绝对路径作为基准；之前的参数丢弃
+2. 若无绝对路径参数，前缀 `os.getCwd()` 作为基准
+3. 词法归一化（`lexically_normal()`），剥离末尾分隔符（除根路径）
+4. **不**展开 `~`（用 `path.expandUser`）、**不**解析符号链接（用 `fs.realpath`）
+
+**异常**：
+
+| 异常 | 触发条件 |
+|---|---|
+| `TypeError` | 参数类型不匹配 |
+
+**边界情形**：
+- `path.resolve()` 返回当前工作目录
+- `path.resolve("/usr/local", "../bin")` → `"/usr/bin"`
+- `path.resolve("/a/b", "/c/d")` → `"/c/d"`（最后一个绝对路径胜出）
+- `path.resolve("relative", "path")` → `"$CWD/relative/path"`
+
+**用例**：
 ```al
 import path
 import os
 
-# 拼接和归一化
-<: path.join("usr", "local", "bin")  # "usr/local/bin"
-<: path.normalize("usr//lib/../bin") # "usr/bin"
-
-# 解析绝对路径
+# 用例 1：基于绝对路径
 <: path.resolve("/usr/local", "../bin")  # "/usr/bin"
-<: path.resolve("relative", "path")     # "$CWD/relative/path"（通过 os.getCwd()）
 
-# 分离目录和文件名
+# 用例 2：基于 cwd
+<: path.resolve("relative", "path")  # "$CWD/relative/path"
+
+# 用例 3：无参数返回 cwd
+<: path.resolve()  # 等同 os.getCwd()
+
+# 用例 4：多绝对路径，最后一个胜出
+<: path.resolve("/a/b", "/c/d", "e")  # "/c/d/e"
+```
+
+##### `path.relative(from, to)`
+
+**签名**：`(from: str, to: str) -> str`
+
+**参数**：
+
+| 参数 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `from` | str | 是 | 基准路径 |
+| `to` | str | 是 | 目标路径 |
+
+**返回值**：`str` — 从 `from` 到 `to` 的相对路径；若在不同根（如 Windows 不同盘符）返回 `to` 本身。
+
+**行为**：调用 `std::filesystem::path::lexically_relative()`。
+
+**异常**：
+
+| 异常 | 触发条件 |
+|---|---|
+| `TypeError` | 参数类型或数量不匹配 |
+
+**边界情形**：
+- 同路径：`path.relative("/a/b", "/a/b")` → `"."`
+- 子目录：`path.relative("/usr/local", "/usr/local/bin")` → `"bin"`
+- 父目录：`path.relative("/usr/local/bin", "/usr/local")` → `".."`
+- 不同根（POSIX 总是同根 `/`）：`path.relative("/a/b", "/c/d")` → `"../../c/d"`
+
+**用例**：
+```al
+import path
+
+<: path.relative("/usr/local/bin", "/usr/local/lib")  # "../lib"
+<: path.relative("/a/b", "/a/b")                       # "."
+<: path.relative("/a/b", "/a/b/c")                     # "c"
+```
+
+##### `path.dirName(p)`
+
+**签名**：`(p: str) -> str`
+
+**参数**：
+
+| 参数 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `p` | str | 是 | 路径 |
+
+**返回值**：`str` — 目录部分（最后一个分隔符之前）
+
+**行为**：调用 `std::filesystem::path::parent_path()`。
+
+**异常**：`TypeError`（参数错误）
+
+**边界情形**：
+- `path.dirName("/usr/local/bin/al")` → `"/usr/local/bin"`
+- `path.dirName("filename.txt")` → `""`（无目录部分）
+- `path.dirName("/")` → `"/"`（根路径的父是自身）
+- 末尾分隔符：`path.dirName("/usr/local/")` → `"/usr/local"` 或 `"/usr/local"`（依 stdlib 实现）
+
+**用例**：
+```al
+import path
 <: path.dirName("/usr/local/bin/al")  # "/usr/local/bin"
-<: path.baseName("/usr/local/bin/al") # "al"
-<: path.baseName("/usr/local/bin/al", ".al") # "al"
-<: path.extName("/usr/local/bin/al")  # ".al"
+<: path.dirName("file.txt")          # ""
+<: path.dirName("/")                 # "/"
+```
 
-# 解析为对象
+##### `path.baseName(p[, ext])`
+
+**签名**：`(p: str, ext: str = void) -> str`
+
+**参数**：
+
+| 参数 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `p` | str | 是 | 路径 |
+| `ext` | str | 否 | 要剥离的扩展名（**大小写敏感**的精确后缀匹配） |
+
+**返回值**：`str` — 文件名部分（最后一个分隔符之后）
+
+**行为**：调用 `std::filesystem::path::filename()`；若 `ext` 提供且文件名以 `ext` 结尾，则剥离该后缀。
+
+**异常**：`TypeError`（参数错误）
+
+**边界情形**：
+- `path.baseName("/usr/local/bin/al")` → `"al"`
+- `path.baseName("/usr/local/file.txt", ".txt")` → `"file"`
+- 不匹配 ext：`path.baseName("/x/file.txt", ".md")` → `"file.txt"`
+- 隐藏文件：`path.baseName("/home/.bashrc")` → `".bashrc"`
+- 根路径：`path.baseName("/")` → `""`
+- 空字符串 ext：返回完整 basename（视为不剥离）
+
+**用例**：
+```al
+import path
+<: path.baseName("/usr/local/bin/al")          # "al"
+<: path.baseName("/usr/local/file.txt", ".txt")  # "file"
+<: path.baseName("/home/.bashrc")                # ".bashrc"
+<: path.baseName("archive.tar.gz", ".gz")        # "archive.tar"
+```
+
+##### `path.extName(p)`
+
+**签名**：`(p: str) -> str`
+
+**参数**：
+
+| 参数 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `p` | str | 是 | 路径 |
+
+**返回值**：`str` — 扩展名（含前导 `.`，无扩展时返回 `""`）
+
+**行为**：调用 `std::filesystem::path::extension()`，返回最后一个 `.` 之后的字符串（含 `.`）。
+
+**异常**：`TypeError`（参数错误）
+
+**边界情形**：
+- `path.extName("file.txt")` → `".txt"`
+- `path.extName("archive.tar.gz")` → `".gz"`（仅最后一段）
+- `path.extName("Makefile")` → `""`（无扩展）
+- `path.extName(".bashrc")` → `""`（隐藏文件无扩展）
+- `path.extName("file.")` → `"."`（末尾点视为空扩展）
+- `path.extName("a.b.c")` → `".c"`
+
+**用例**：
+```al
+import path
+<: path.extName("file.txt")          # ".txt"
+<: path.extName("archive.tar.gz")    # ".gz"
+<: path.extName("Makefile")          # ""
+<: path.extName(".bashrc")           # ""
+```
+
+##### `path.parse(p)`
+
+**签名**：`(p: str) -> dict`
+
+**参数**：
+
+| 参数 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `p` | str | 是 | 路径 |
+
+**返回值**：`dict` — 含以下键：
+
+| 键 | 类型 | 说明 |
+|---|---|---|
+| `root` | str | 根部分（POSIX `"/"`，Windows `"C:\\"`，相对路径为 `""`） |
+| `dir` | str | 目录部分（不含 root；末尾分隔符去除） |
+| `base` | str | 文件名（含扩展名） |
+| `name` | str | 文件名（不含扩展名） |
+| `ext` | str | 扩展名（含前导 `.`） |
+
+**行为**：组合 `root_path`/`parent_path`/`filename`/`stem`/`extension`。
+
+**异常**：`TypeError`（参数错误）
+
+**用例**：
+```al
+import path
+
 parts = path.parse("/usr/local/bin/al")
-<: parts["dir"]   # "/usr/local/bin"
-<: parts["name"]  # "al"
-<: parts["ext"]   # ""
+# parts == {"root": "/", "dir": "/usr/local/bin", "base": "al", "name": "al", "ext": ""}
 
-# 逆操作：从对象重建路径
-path.format({"dir": "/usr/local/bin", "name": "al", "ext": ".al"})
+parts = path.parse("dir/file.txt")
+# parts == {"root": "", "dir": "dir", "base": "file.txt", "name": "file", "ext": ".txt"}
+
+parts = path.parse("archive.tar.gz")
+# parts.base == "archive.tar.gz", parts.name == "archive.tar", parts.ext == ".gz"
+```
+
+##### `path.format(parts)`
+
+**签名**：`(parts: dict) -> str`
+
+**参数**：
+
+| 参数 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `parts` | dict | 是 | `path.parse` 返回的 dict 或部分字段 |
+
+**返回值**：`str` — 重建后的路径
+
+**行为**（字段优先级）：
+1. 若 `base` 字段非空：使用 `dir + sep + base`（`dir` 空则只用 `base`）
+2. 否则：用 `name + ext` 拼成 `base`，再前缀 `dir`
+3. `root` 字段**被忽略**（`dir` 已包含 root 部分）
+
+**异常**：
+
+| 异常 | 触发条件 |
+|---|---|
+| `TypeError` | 参数不是 dict 或数量不匹配 |
+| `ValueError` | dict 字段类型不正确 |
+
+**边界情形**：
+- 空字段被合理跳过
+- `base` 优先于 `name + ext`（与 Python `os.Path.parts` 一致）
+
+**用例**：
+```al
+import path
+
+# 用例 1：用 name + ext 重建
+<: path.format({"dir": "/usr/local/bin", "name": "al", "ext": ".al"})
+# "/usr/local/bin/al.al"
+
+# 用例 2：用 base 优先重建
+<: path.format({"dir": "/usr/local/bin", "base": "al"})
 # "/usr/local/bin/al"
 
-# 相对路径计算
-<: path.relative("/usr/local/bin", "/usr/local/lib")  # "../lib"
+# 用例 3：仅文件名
+<: path.format({"base": "file.txt"})
+# "file.txt"
+```
 
-# 跨平台分隔符转换
-winPath = path.toSlash("C:\\Users\\test\\file.txt")
-<: winPath  # "C:/Users/test/file.txt"
+##### `path.isAbsolute(p)`
 
-# 展开用户目录
-<: path.expandUser("~/documents/file.txt")  # "$HOME/documents/file.txt"
+**签名**：`(p: str) -> bool`
+
+**返回值**：`bool` — 是否为绝对路径
+
+**行为**：调用 `std::filesystem::path::is_absolute()`。
+
+**异常**：`TypeError`（参数错误）
+
+**边界情形**：
+- POSIX：`path.isAbsolute("/usr/local")` → `true`
+- POSIX：`path.isAbsolute("relative/path")` → `false`
+- Windows：`path.isAbsolute("C:\\Users")` → `true`
+- Windows：`path.isAbsolute("/usr/local")` 在 Windows 上为 `false`（需带盘符）
+- `path.isAbsolute("")` → `false`
+
+**用例**：
+```al
+import path
+<: path.isAbsolute("/usr/local")  # true (POSIX)
+<: path.isAbsolute("relative")   # false
+<: path.isAbsolute("")            # false
+```
+
+##### `path.toSlash(p)` / `path.fromSlash(p)`
+
+**签名**：
+- `path.toSlash(p: str) -> str` — OS 原生分隔符 → POSIX `/`
+- `path.fromSlash(p: str) -> str` — POSIX `/` → OS 原生分隔符
+
+**行为**：
+- `toSlash`：在 Windows 上把 `\` 替换为 `/`；POSIX 上无操作（POSIX 路径已用 `/`）
+- `fromSlash`：在 Windows 上把 `/` 替换为 `\`；POSIX 上无操作
+
+**异常**：`TypeError`（参数错误）
+
+**用例**：
+```al
+import path
+
+# POSIX 上无操作
+<: path.toSlash("/usr/local/bin")     # "/usr/local/bin"
+<: path.fromSlash("/usr/local/bin")  # "/usr/local/bin"
+
+# Windows 上转换
+# path.toSlash("C:\\Users\\test")    # "C:/Users/test"
+# path.fromSlash("C:/Users/test")    # "C:\\Users\\test"
+```
+
+##### `path.expandUser(p)`
+
+**签名**：`(p: str) -> str`
+
+**参数**：
+
+| 参数 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `p` | str | 是 | 路径，可能以 `~` 或 `~user` 开头 |
+
+**返回值**：`str` — 展开后的路径
+
+**行为**（纯词法，仅用 `getenv`，不访问文件系统）：
+1. 若 `p` 不以 `~` 开头：原样返回
+2. 若 `p` 是 `~` 或 `~/...`：`getenv("HOME")`（POSIX）或 `getenv("USERPROFILE")`（Windows 兜底）
+3. 若 `p` 是 `~user/...`：POSIX 用 `getpwnam(user)` 查询；Windows 不支持
+4. `~` 在路径中段**不**展开（如 `/usr/~user/x`）
+
+**异常**：`TypeError`（参数错误）
+
+**边界情形**：
+- `HOME` 与 `USERPROFILE` 都未设置：`~/file.txt` 原样返回
+- `~user` 仅 POSIX 支持；Windows 抛 `OSError`
+
+**用例**：
+```al
+import path
+
+# POSIX
+<: path.expandUser("~/documents/file.txt")  # "/home/user/documents/file.txt"
+<: path.expandUser("~")                     # "/home/user"
+<: path.expandUser("/usr/local/bin")        # "/usr/local/bin" (无 ~)
+
+# 不展开路径中段的 ~
+<: path.expandUser("/usr/~user/file")       # "/usr/~user/file"
+```
+
+##### `path.commonPath(...args)`
+
+**签名**：`(...args: str) -> str`
+
+**参数**：变参，2 个或多个路径字符串。
+
+**返回值**：`str` — 所有参数共享的最长公共路径前缀
+
+**异常**：
+
+| 异常 | 触发条件 |
+|---|---|
+| `TypeError` | 参数类型不匹配或数量 < 2 |
+
+**边界情形**：
+- 无公共前缀返回 `""`
+- 一个路径是另一个的前缀：返回前者
+
+**用例**：
+```al
+import path
+
+<: path.commonPath("/usr/local/bin", "/usr/local/lib", "/usr/local/share")
+# "/usr/local"
+
+<: path.commonPath("/a/b", "/c/d")
+# "" (无公共前缀)
+
+<: path.commonPath("/usr/local", "/usr/local/bin")
+# "/usr/local"
+```
+
+##### `path.sameFile(a, b)`
+
+**签名**：`(a: str, b: str) -> bool`
+
+**参数**：
+
+| 参数 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `a` | str | 是 | 路径 1 |
+| `b` | str | 是 | 路径 2 |
+
+**返回值**：`bool` — 词法归一化后两路径是否相同（不访问 fs，不解析符号链接）
+
+**行为**：分别对两路径调用 `lexically_normal()` 后比较字符串相等。
+
+**异常**：`TypeError`（参数错误）
+
+**用例**：
+```al
+import path
+
+assert(path.sameFile("/usr/local/bin", "/usr/local/bin/../bin") == true)
+assert(path.sameFile("/usr/local/bin", "/usr/local/lib") == false)
+```
+
+##### `path.isLink(p)`
+
+**签名**：`(p: str) -> bool`
+
+**返回值**：`bool` — 词法判断路径是否**像**符号链接（即 `baseName(p)` 是否以特定模式开头；不做 `lstat`，准确判断请用 `fs.isLink`）
+
+**行为**：检查路径词法特征（如 Windows `.lnk` 后缀、POSIX 无词法标识）。
+
+> **注意**：`path.isLink` 是**词法**判断，准确判断需用 `fs.isLink`（基于 `lstat`）。
+
+**异常**：`TypeError`（参数错误）
+
+**用例**：
+```al
+import path
+import fs
+
+# Windows .lnk 后缀
+<: path.isLink("shortcut.lnk")  # true (Windows), false (POSIX)
+
+# POSIX 准确判断用 fs.isLink
+<: fs.isLink("/usr/local/symlink")
+```
+
+---
+
+##### `path.resolve` 与 `fs.realpath` 对比
+
+| 操作 | `path.resolve` | `fs.realpath` |
+|---|---|---|
+| 展开 `~` | **不**展开 | **不**展开（行为变更：原展开，现由 `path.expandUser` 负责） |
+| 解析符号链接 | **不**解析 | **解析**（调用 OS `realpath`） |
+| 解析相对路径 | 通过 `os.getCwd()` | 通过 `os.getCwd()` |
+| 性能 | 快（纯词法） | 慢（系统调用） |
+
+推荐组合用法：
+
+```al
+import path
+import fs
+
+# 1) 词法解析（高性能，无 I/O）
+absPath = path.resolve(path.expandUser("~/file.txt"))
+
+# 2) 物理解析（低性能，含符号链接与 cwd 解析）
+realPath = fs.realpath(path.expandUser("~/file.txt"))
 ```
 
 #### 12.3.8 time 模块（时间）
