@@ -4883,7 +4883,96 @@ function Multiply(a, b) {
 
 原生模块是以 `.so` 动态库形式提供的模块，使用 `import module_name` 导入，通过 `module_name.function()` 方式调用。原生模块与内置函数（builtin）不同，它们在运行时动态加载，并有独立的命名空间。
 
-目前提供以下原生模块：re、socket、http、math、array、fs、time、os、json、pty、sys、debug。
+目前提供以下原生模块：re、socket、http、math、array、fs、time、os、json、pty、sys、debug、path。
+
+#### 12.3.0 模块通用约定
+
+以下约定适用于本节所有原生模块，除非在具体接口规格中另行说明。
+
+**异常分类体系**
+
+所有原生模块函数在错误时**抛出**对应异常子类，不再静默返回 `void`/`false`/`""`/空 list/`-1`。完整异常层次见 §27。各模块接口规格中明确给出每个函数可能抛出的异常类型与触发条件。
+
+**类型过滤 catch 语法**
+
+用户可使用 `catch e : ExceptionType` 做类型过滤捕获（语义见 §18.1.5）。常见模式：
+
+```al
+import fs
+
+try {
+  content = fs.readFile("/etc/shadow")
+} catch e : FileNotFoundError {
+  # 仅捕获 FileNotFoundError（OSError 子类）
+  <: "文件不存在: " + e.path
+} catch e : PermissionError {
+  # 仅捕获 PermissionError（OSError 子类）
+  <: "权限不足: " + e.message
+} catch e : OSError {
+  # 兜底所有 OSError（FileNotFoundError/PermissionError 已被上面捕获）
+  <: "其他 IO 错误: " + e.message
+}
+```
+
+**返回值约定例外**
+
+以下函数不遵循"错误必抛"规则：
+- 布尔检查类（`fs.exists`、`fs.isDir`、`fs.isFile`、`fs.isLink`、`path.isAbsolute`、`pty.poll`）：返回 `bool`，不抛异常
+- 显式查询类（`os.getEnv(name, default)`）：变量不存在时返回 `default`（默认 `void`），不抛异常
+- 协程状态查询类（`socket.tcpRecv` 对端关闭返回空字符串 `""`）
+
+**路径解析约定**
+
+所有接收路径参数的 fs/path 模块函数自动应用以下解析（由内部 `ResolvePath` 完成）：
+
+1. 展开 `~` 与 `~user` 为 `$HOME`（POSIX）或 `$USERPROFILE`（Windows）
+2. 词法归一化 `.` 与 `..` 段
+3. 对存在的路径组件解析符号链接（`weakly_canonical`）；对不存在的路径组件仅词法归一化
+4. 相对路径基于 `os.getCwd()` 解析为绝对路径
+
+> **注意**：`path` 模块的函数均为**纯词法**操作，不访问文件系统，因此不做符号链接解析（仅做 `.`/`..` 词法归一化）。`fs.realpath` 是唯一同时展开 `~`、解析符号链接、解析相对路径的函数。
+
+**协程感知约定**
+
+阻塞型 I/O 函数的行为取决于调用上下文：
+
+- 在 `co` 协程上下文中：自动让出协程，I/O 完成后恢复执行（不阻塞事件循环）
+- 在主上下文（非 `co`）调用：同步阻塞，I/O 完成后直接返回
+
+阻塞型函数清单：
+- `fs.readFile`、`fs.readBytes`、`fs.writeFile`、`fs.writeBytes`、`fs.copy`、`fs.copyTree`、`fs.removeTree`、`fs.walk`
+- `os.system`、`os.popen`、`os.popenBytes`
+- `socket.dnsResolve`、`socket.tcpConnect`、`socket.tcpRecv`、`socket.udpRecvFrom`
+- `http.get`/`post`/`put`/`delete`/`patch`/`head`/`options`、`http.listenAndServe`、`http.serve`（handler 函数模式）
+- `pty.read`、`pty.readBytes`
+- `time.sleep`
+
+同步元数据操作（不让出协程）：`fs.exists`/`isDir`/`isFile`/`isLink`/`size`/`stat`/`listDir`/`mkDir`/`rmDir`/`remove`/`rename`、`socket.tcpListen`/`tcpSend`/`tcpClose`/`udpBind`/`udpSendTo`/`udpClose`、`http.serve`（静态/路由/默认模式）/`close`/`streamWrite`/`streamEnd`、`pty.spawn`/`write`/`poll`/`pid`/`wait`/`kill`/`close`/`setSize`/`getSize`。
+
+**类型转换约定**
+
+所有模块函数**严格**类型检查：
+
+- 参数类型不符一律抛 `TypeError`
+- 参数数量不符一律抛 `TypeError`
+- 数值参数允许 `int` 自动转 `float`，但 `bool` **不**视作 `int`（`bool` 参数不能传给期望 `int` 的参数）
+- 路径参数必须是 `str`，不接受 `bytes`
+- 数值溢出（如 `int` 转 `int32` 溢出）抛 `OverflowError`
+
+**跨平台一致性**
+
+所有原生模块在 Linux/macOS/Windows 三平台行为一致；平台差异在接口规格中显式标注（如 `os.uid()` 仅 POSIX 支持，Windows 调用抛 `OSError`）。
+
+**接口规格格式说明**
+
+每个接口的详细规格按以下结构给出：
+
+- **签名**：`(param1: type, param2: type = default) -> ReturnType`
+- **参数**表：参数名、类型、是否必填、默认值、用途说明
+- **返回值**：类型与含义
+- **异常**表：触发的异常类型、触发条件、附加属性
+- **边界情形**：特殊输入的处理
+- **用例**：带注释的 `.al` 代码示例
 
 #### 12.3.1 re 模块（正则表达式）
 
@@ -7264,6 +7353,92 @@ try {
 - exception 类型可作为 dict key 使用，按对象指针比较
 - 异常对象使用 GC 自动管理生命周期
 
+#### 18.1.5 类型过滤 catch 语义
+
+`catch e : Type` 语法支持**类型过滤捕获**，可声明多个 catch 块按顺序匹配，第一个类型匹配者胜出。`Type` 可为：
+
+- **值类型名**：`str`、`int`、`float`、`bool`、`list`、`dict`、`set`、`bytes`、`void`、`function`、`class`、`module`、`tensor`、`type`、`exception`、`coro`、`graph` 等（详见 §18.3 `type()` 返回值表）
+- **异常类名**：`Exception`、`Error`、`TypeError`、`ValueError`、`OSError`、`FileNotFoundError`、`PermissionError`、`TimeoutError`、`ConnectionError`、`DnsError`、`ProcessError`、`JSONDecodeError`、`RegexError`、`ArithmeticError`、`ZeroDivisionError`、`OverflowError`、`DomainError`、`ParseError`、`SystemExit`、`StopIteration`、`AssertionError`、`RuntimeError`（完整层次见 §27）
+
+**匹配规则**：
+
+1. 多个 `catch` 块按声明顺序匹配，第一个类型匹配者胜出
+2. 类型匹配 = `type(e)` 是声明类或其子类（沿 MRO 链向上查找）
+3. 未匹配的异常向上一级 `try` 传播
+4. `catch e`（无类型过滤）= 捕获一切（含用户 `throw "string"` 等非 Exception 类型值）
+5. 裸 `throw` = 重抛当前异常，保留类型
+6. `finally` 块无论是否异常都执行；**限制**：`finally` 内 `return` 吞掉未处理异常的语义**未实现**（SPEC 标记为 TODO）
+
+**示例：**
+
+```al
+import fs
+
+# 用例 1：异常子类分层捕获
+try {
+  content = fs.readFile("/nonexistent")
+} catch e : FileNotFoundError {
+  <: "文件不存在: " + e.path     # e.path 是 OSError 子类的扩展属性
+} catch e : PermissionError {
+  <: "权限不足"
+} catch e : OSError {
+  # 兜底所有其他 OSError（IsADirectoryError/NotADirectoryError 等）
+  <: "IO 错误: " + e.message + " (errno=" + e.errno + ")"
+}
+
+# 用例 2：值类型过滤
+try {
+  throw "string error"
+} catch e : str {
+  <: "捕获字符串: " + e           # "捕获字符串: string error"
+} catch e : int {
+  <: "捕获整数"
+}
+
+# 用例 3：多个 catch 块顺序敏感
+try {
+  riskyOperation()
+} catch e : FileNotFoundError {
+  handleMissing(e)
+} catch e : OSError {
+  # 必须在 FileNotFoundError 之后，因为 FileNotFoundError 是 OSError 子类
+  handleOtherIO(e)
+} catch e : Error {
+  # 兜底所有模块错误（非 VM 错误）
+  handleModuleError(e)
+} catch e {
+  # 兜底一切（含用户 throw 字符串/整数等）
+  handleAny(e)
+}
+
+# 用例 4：重抛保留类型
+try {
+  try {
+    throw FileNotFoundError.internalThrow("/tmp/x")  # 假设的内部抛出
+  } catch e : OSError {
+    <: "外层先记录: " + e.message
+    throw  # 重抛，类型仍是 FileNotFoundError
+  }
+} catch e : FileNotFoundError {
+  <: "外层捕获 FileNotFoundError"
+}
+```
+
+**注意**：异常子类（`FileNotFoundError` 等）由 VM/模块 C++ 代码内部抛出，**用户不可直接构造**。用户抛出异常仍用 `throw Exception("msg")` 或 `throw "string"` 或 `throw 42`。捕获时可用任意异常类名做类型过滤。
+
+#### 18.1.6 异常对象的字符串表示
+
+`<: e` 输出格式取决于异常类型：
+
+| 异常类型 | 输出格式 |
+|---|---|
+| `Exception` 实例 | `<filename:lineno:colno>: <message>` |
+| `Error` 子类实例 | `<filename:lineno:colno>: <类名>: <message>` |
+| `RuntimeError`（VM 抛出） | `<filename:lineno:colno>: <message>` |
+| 用户 `throw` 的字符串/整数等 | 原值字符串表示 |
+
+未捕获的异常向顶层传播时，VM 打印错误信息（带 `^~~~` 跨度标记）并退出，退出码见 §26.3。
+
 ### 18.2 void 类型
 
 void 是特殊类型，表示"无值"或"未找到"。
@@ -8958,33 +9133,110 @@ try {
 
 ## 27. 内置异常目录
 
-### 27.1 异常类型
+### 27.1 异常分类体系
 
-ALang 当前提供以下异常类型：
+ALang 异常体系以 `Exception` 为顶层基类，包含 VM 内部错误、用户抛出值、模块错误三大分支。完整层次如下：
 
-| 类型 | 说明 | 如何触发 |
-|------|------|----------|
-| `Exception`（原生类） | 用户抛出的异常 | `throw Exception("message")` |
-| `RuntimeError` | VM 内部运行时错误 | 除零、类型不匹配等，自动抛出 |
+```
+Exception                       # 顶层基类
+├── RuntimeError               # VM 内部运行时错误（如除零、类型不匹配、未定义变量）
+├── SystemExit                 # sys.exit() / exit() 抛出（替代 std::exit）
+├── StopIteration              # 迭代器耗尽（next() 越界）
+└── Error                      # 模块错误的根（所有原生模块函数错误）
+    ├── AssertionError         # assert 失败
+    ├── TypeError              # 参数类型或数量不匹配
+    ├── ValueError             # 参数值非法（如 mode="q"、负数 size）
+    ├── ArithmeticError         # 算术错误（math 模块）
+    │   ├── ZeroDivisionError  # 除零、模零
+    │   ├── OverflowError       # 数值溢出
+    │   └── DomainError         # 数学域错误（sqrt(-1)、log(-1)）
+    ├── OSError                # 操作系统/IO 错误（统一覆盖 fs/socket/http/pty/os 模块）
+    │   ├── FileNotFoundError  # 路径不存在 (ENOENT)
+    │   ├── PermissionError      # 权限不足 (EACCES)
+    │   ├── FileExistsError      # 文件已存在 (EEXIST)
+    │   ├── IsADirectoryError     # 期望文件但路径是目录 (EISDIR)
+    │   ├── NotADirectoryError    # 期望目录但路径是文件 (ENOTDIR)
+    │   ├── TimeoutError          # 操作超时
+    │   ├── ConnectionError       # 网络连接错误
+    │   │   ├── ConnectionRefusedError  # 连接被拒绝 (ECONNREFUSED)
+    │   │   ├── ConnectionResetError    # 连接被重置 (ECONNRESET)
+    │   │   └── BrokenPipeError           # 管道断裂 (EPIPE)
+    │   ├── DnsError              # DNS 解析失败
+    │   └── ProcessError         # 子进程执行错误
+    └── ParseError
+        ├── JSONDecodeError      # JSON 解析错误
+        └── RegexError           # 正则编译/匹配错误
+```
 
-**注意**：ALang 当前**不支持**用户自定义异常类（无法继承 `Exception`），也**没有**异常层次结构。所有 VM 运行时错误都是 `RuntimeError` 类型，仅通过消息字符串区分。
+### 27.2 异常构造规则
 
-### 27.2 throw 语法
+**用户可构造**：
+
+- `Exception("msg")` — 内置原生类，可被用户直接 `throw Exception(...)` 构造
+- 任意值 — `throw "string"`、`throw 42`、`throw %"..."` 等保持原类型
+
+**仅 VM/模块 C++ 代码可抛出**（用户**不可**直接构造）：
+
+- `RuntimeError` — VM 内部错误
+- `SystemExit` — 由 `sys.exit()`/`exit()` 触发
+- `StopIteration` — 由 `next()` 触发
+- `Error` 及其所有子类 — 由各原生模块函数触发
+
+用户捕获时可使用任意异常类名做类型过滤（`catch e : FileNotFoundError`）。详见 §18.1.5 类型过滤 catch 语义。
+
+### 27.3 异常属性
+
+所有异常继承 `Exception`，含基础属性：
+
+| 属性 | 类型 | 说明 |
+|------|------|------|
+| `.message` | `str` | 错误消息（必有） |
+| `.filename` | `str` | 抛出异常的源文件路径 |
+| `.lineno` | `int` | 行号 |
+| `.colStart` | `int` | 列起始偏移 |
+| `.colLen` | `int` | 列长度 |
+
+各子类扩展属性：
+
+| 类 | 扩展属性 | 类型 | 说明 |
+|---|---|---|---|
+| `OSError` | `.errno` | `int` | POSIX errno 整数（如 ENOENT=2、EACCES=13） |
+| `OSError` | `.strerror` | `str` | 系统错误消息（如 "No such file or directory"） |
+| `OSError` | `.path` | `str` | 关联的路径（文件系统类错误） |
+| `TimeoutError` | `.timeoutSec` | `float` | 配置的超时秒数 |
+| `ConnectionError` | `.peerHost` | `str` | 远端主机名或 IP |
+| `ConnectionError` | `.peerPort` | `int` | 远端端口 |
+| `ProcessError` | `.exitCode` | `int` | 子进程退出码（成功为 0） |
+| `ProcessError` | `.cmd` | `str` | 触发错误的命令字符串 |
+| `ProcessError` | `.signal` | `int` | 仅信号终止时设置（POSIX：信号编号；非信号终止为 0） |
+| `JSONDecodeError` | `.position` | `int` | 解析失败的字节偏移 |
+| `JSONDecodeError` | `.line` | `int` | 行号（从 1 开始） |
+| `JSONDecodeError` | `.col` | `int` | 列号（从 1 开始） |
+| `JSONDecodeError` | `.doc` | `str` | 原始 JSON 文本 |
+| `RegexError` | `.position` | `int` | 模式中错误偏移 |
+| `RegexError` | `.pattern` | `str` | 出错的正则模式 |
+| `RegexError` | `.errorCode` | `int` | PCRE2 错误码 |
+| `SystemExit` | `.code` | `int` | 退出码 |
+
+### 27.4 throw 语法
 
 `throw` 可抛出任意值：
 
 ```al
 throw "error message"           # 抛出字符串
 throw 42                        # 抛出整数
-throw Exception("file error")  # 抛出 Exception 原生类实例
-throw                           # 裸 throw：在 catch 块内重新抛出当前异常
+throw %"invalid value: {x}"     # 抛出格式化字符串
+throw Exception("file error")   # 抛出 Exception 原生类实例
+throw                           # 裸 throw：在 catch 块内重新抛出当前异常，保留类型
 ```
 
 用户抛出的值保持原类型不变，被 `catch` 变量接收。`Exception` 实例具有 `.message` 等属性；其他类型的值无这些属性。
 
-### 27.3 常见 RuntimeError 消息
+### 27.5 各异常类的触发场景
 
-以下列出 VM 中常见的运行时错误消息（非穷举）：
+#### 27.5.1 RuntimeError（VM 内部错误）
+
+VM 运行时错误均抛出 `RuntimeError`，可被 `try/catch` 捕获。常见消息（非穷举）：
 
 **算术错误**：
 - `error: division by zero` — 整数或浮点除零
@@ -9019,9 +9271,101 @@ throw                           # 裸 throw：在 catch 块内重新抛出当前
 - `error: coroutine stalled on I/O — no event loop available` — 所有协程阻塞且无事件循环
 - `error: wg.done() called more times than wg.add()` — WaitGroup 计数器下溢
 
-### 27.4 Exception 原生类
+#### 27.5.2 SystemExit
 
-`Exception` 是唯一内置的原生异常类，通过 `throw Exception("msg")` 抛出：
+由 `sys.exit(code)` 或 `exit(code)` 抛出。未捕获时终止进程并返回退出码 `code`。可被捕获以便清理资源：
+
+```al
+import sys
+
+function Cleanup() {
+  # 释放资源
+  closeHandles()
+}
+
+try {
+  doWork()
+  sys.exit(0)
+} catch e : SystemExit {
+  Cleanup()
+  throw  # 重抛以传播退出码
+}
+```
+
+#### 27.5.3 StopIteration
+
+由 `next(it)` 在迭代器耗尽时抛出。`for x in iterable` 循环内部捕获此异常以终止循环。
+
+#### 27.5.4 AssertionError
+
+由 `assert(cond, msg=void)` 在 `cond` 为 falsy 时抛出。`msg` 为空时使用默认消息 `"assertion failed, got <value>"`。
+
+#### 27.5.5 TypeError
+
+参数类型或数量不匹配。所有原生模块函数与内置函数在类型错误时抛出。例：
+
+```al
+fs.readFile(42)            # 抛 TypeError（path 必须是 str）
+fs.open("/tmp/x", "q")     # 抛 ValueError（mode 非法，不是 TypeError）
+math.sqrt("hello")        # 抛 TypeError（参数必须是 num）
+```
+
+#### 27.5.6 ValueError
+
+参数值非法但类型正确。例：
+
+```al
+fs.open("/tmp/x", "q")       # 抛 ValueError（mode 非法）
+math.sqrt(-1)                # 抛 DomainError（ValueError 子类）
+array.arange(0, 10, 0)       # 抛 ValueError（step 不能为 0）
+range(0, 10, 0)              # 抛 ValueError（step 不能为 0）
+```
+
+#### 27.5.7 ArithmeticError 层次
+
+| 子类 | 触发场景 |
+|---|---|
+| `ZeroDivisionError` | 整数/浮点除零、模零 |
+| `OverflowError` | `math.pow` 溢出、数值转换溢出 |
+| `DomainError` | `math.sqrt(-1)`、`math.log(-1)`、`math.asin(2)`（域外） |
+
+#### 27.5.8 OSError 层次
+
+`OSError` 统一覆盖文件系统、网络、操作系统、子进程类错误。所有子类的 `.errno` 字段对应 POSIX errno 整数。
+
+| 子类 | errno | 触发场景 |
+|---|---|---|
+| `FileNotFoundError` | ENOENT | 路径不存在 |
+| `PermissionError` | EACCES | 权限不足 |
+| `FileExistsError` | EEXIST | `fs.open(path, "x")` 时文件已存在 |
+| `IsADirectoryError` | EISDIR | 期望文件但路径是目录（如 `fs.remove(dir)`） |
+| `NotADirectoryError` | ENOTDIR | 期望目录但路径是文件（如 `fs.listDir(file)`） |
+| `TimeoutError` | ETIMEDOUT | 操作超时（fs/socket/http/pty 的 timeout 参数触发） |
+| `ConnectionRefusedError` | ECONNREFUSED | 远端拒绝连接 |
+| `ConnectionResetError` | ECONNRESET | 连接被对端重置 |
+| `BrokenPipeError` | EPIPE | 写入已关闭的管道/连接 |
+| `DnsError` | — | DNS 解析失败（无 errno） |
+| `ProcessError` | — | 子进程非零退出（`.exitCode` 字段携带退出码） |
+
+#### 27.5.9 ParseError 层次
+
+| 子类 | 触发场景 |
+|---|---|
+| `JSONDecodeError` | `json.parse(text)` 解析失败 |
+| `RegexError` | `re.compile(pattern)` 编译失败 |
+
+### 27.6 catch 类型过滤语法
+
+详见 §18.1.5 类型过滤 catch 语义。要点：
+
+- `catch e : Type` 仅捕获 `type(e)` 是 `Type` 或其子类的异常
+- 多个 catch 块按声明顺序匹配
+- `catch e`（无类型）捕获一切
+- 裸 `throw` 重抛当前异常
+
+### 27.7 Exception 原生类
+
+`Exception` 是唯一**用户可构造**的内置原生异常类，通过 `throw Exception("msg")` 抛出：
 
 ```al
 try {
@@ -9043,6 +9387,12 @@ try {
 | `.lineno` | int | 行号 |
 | `.colStart` | int | 列起始 |
 | `.colLen` | int | 列长度 |
+
+### 27.8 无匹配 catch 处理器
+
+异常未被任何 `try/catch` 捕获时，VM 打印错误信息（带 `^~~~` 跨度标记）并退出。详见 §26 错误消息格式。
+
+`SystemExit` 未捕获时**不打印跨度标记**，仅以退出码终止进程。
 
 ---
 
