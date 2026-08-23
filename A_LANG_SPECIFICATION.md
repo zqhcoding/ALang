@@ -5185,10 +5185,10 @@ Handler 函数模式的 `req` 字典包含 `method` 字段，可根据方法执�
 
 | 模式 | arg 类型 | 行为 |
 |------|----------|------|
-| **Handler 函数** | `function` | 定义请求处理函数，接收请求字典，返回响应字符串/字典 |
-| **静态目录** | `str` | 将 `arg` 作为根目录提供静态文件服务 |
-| **路由字典** | `dict` | 将路径映射到响应文本：`{"/hello": "Hello!", "/api": "{...}"}` |
-| **默认** | 无 | 所有路径返回默认 "Hello" 响应 |
+| **Handler 函数** | `function` | 阻塞调用：定义请求处理函数，接收请求字典，返回响应字符串/字典。**必须在 `co` 协程中使用**（见下方说明） |
+| **静态目录** | `str` | 非阻塞：将 `arg` 作为根目录提供静态文件服务，返回服务器指针 |
+| **路由字典** | `dict` | 非阻塞：将路径映射到响应文本：`{"/hello": "Hello!", "/api": "{...}"}`，返回服务器指针 |
+| **默认** | 无 | 非阻塞：所有路径返回默认 "Hello" 响应，返回服务器指针 |
 
 **请求字典结构（Handler 函数接收的 `req` 参数）：**
 
@@ -5222,7 +5222,7 @@ Handler 函数模式的 `req` 字典包含 `method` 字段，可根据方法执�
 import http
 import time
 
-# Handler 模式
+# Handler 模式（阻塞调用，必须在 co 协程中使用）
 function HandleRequest(req) {
   if req["method"] == "GET" {
     return "Hello from ALang!"
@@ -5230,9 +5230,12 @@ function HandleRequest(req) {
   return "Not Found"
 }
 
-server = http.serve("127.0.0.1", 8080, HandleRequest)
+function ServeTask() {
+  http.serve("127.0.0.1", 8080, HandleRequest)
+}
+
+co ServeTask()
 time.sleep(2000)
-http.close(server)
 ```
 
 ```al
@@ -5249,18 +5252,38 @@ function Producer() {
   http.streamEnd()
 }
 
-server = http.serve("127.0.0.1", 8081, HandleSSE)
+function ServeSSETask() {
+  http.serve("127.0.0.1", 8081, HandleSSE)
+}
+
+co ServeSSETask()
 c = co Producer()
 ```
 
 ```al
-# 静态文件服务
+# 非阻塞模式（静态目录、路由字典、默认）— 返回服务器指针，可直接使用
+srv = http.serve("127.0.0.1", 8082, {"/hello": "Hello!"})
+time.sleep(100)
+result = http.get("http://127.0.0.1:8082/hello")
+http.close(srv)
+```
+
+```al
+# 静态文件服务（阻塞）
 http.listenAndServe("0.0.0.0", 3000, "/var/www")
 ```
 
 **与协程集成：**
 
-所有网络 I/O 操作（`http.get`、`http.post` 等）会自动让出当前协程，在 I/O 完成后恢复执行。必须在 `co` 协程中使用：
+所有网络 I/O 操作（`http.get`、`http.post` 等）会自动让出当前协程，在 I/O 完成后恢复执行。必须在 `co` 协程中使用。
+
+**Handler 模式注意事项：**
+
+`http.serve(host, port, handler)` 的 handler 函数模式是阻塞调用——它在内部维护一个请求处理循环，持续运行直到进程退出。因此：
+- **必须**在 `co` 协程中调用，否则会阻塞主线程
+- 该模式**不返回**服务器指针（函数永不返回），因此**不能**使用 `http.close()` 关闭
+- 如需停止 handler 模式服务器，终止进程即可
+- 静态目录、路由字典、默认模式为非阻塞调用，返回服务器指针，可使用 `http.close()` 关闭
 
 ```al
 import http
