@@ -4930,7 +4930,7 @@ try {
 3. 对存在的路径组件解析符号链接（`weakly_canonical`）；对不存在的路径组件仅词法归一化
 4. 相对路径基于 `os.getCwd()` 解析为绝对路径
 
-> **注意**：`path` 模块的函数均为**纯词法**操作，不访问文件系统，因此不做符号链接解析（仅做 `.`/`..` 词法归一化）。`fs.realpath` 是唯一同时展开 `~`、解析符号链接、解析相对路径的函数。
+> **注意**：`path` 模块除 `path.resolve` 外均为**纯词法**操作，不访问文件系统。`path.resolve` 需要获取当前工作目录（`os.getCwd()`），因此**不是纯词法**。`fs.realpath` 是唯一同时展开 `~`、解析符号链接、解析相对路径的函数。
 
 **协程感知约定**
 
@@ -4940,7 +4940,7 @@ try {
 - 在主上下文（非 `co`）调用：同步阻塞，I/O 完成后直接返回
 
 阻塞型函数清单：
-- `fs.readFile`、`fs.readBytes`、`fs.writeFile`、`fs.writeBytes`、`fs.copy`、`fs.copyTree`、`fs.removeTree`、`fs.walk`
+- `fs.readFile`、`fs.readBytes`、`fs.writeFile`、`fs.writeBytes`、`fs.copyFile`、`fs.copyTree`、`fs.removeTree`、`fs.walk`
 - `os.system`、`os.popen`、`os.popenBytes`
 - `socket.dnsResolve`、`socket.tcpConnect`、`socket.tcpRecv`、`socket.udpRecvFrom`
 - `http.get`/`post`/`put`/`delete`/`patch`/`head`/`options`、`http.listenAndServe`、`http.serve`（handler 函数模式）
@@ -4973,6 +4973,20 @@ try {
 - **异常**表：触发的异常类型、触发条件、附加属性
 - **边界情形**：特殊输入的处理
 - **用例**：带注释的 `.al` 代码示例
+
+**已知设计限制**（需后续实现任务修复）：
+
+| 限制 | 影响 | 修复方向 |
+|---|---|---|
+| `socket.tcpListen` 硬编码回显服务 | 无法实现自定义 TCP 服务器协议 | 添加 `handler` 参数或返回 fd 让用户自行 `accept` |
+| `socket.setSockOpt`/`getSockOpt` 未导出常量 | 用户须硬编码平台相关 int 值 | 导出 `socket.SOL_SOCKET`/`socket.SO_REUSEADDR` 等 |
+| `http.serve` handler 模式永不返回 | 无法优雅停止 handler 服务器 | handler 模式返 `ptr`，支持 `http.close()` |
+| `http.streamWrite`/`streamEnd` 全局单流 | 同一时刻仅一个 SSE 流活跃 | 改为 per-request 上下文 |
+| `json.stringify(1.0)` → `"1"` | 整数浮点丢失类型信息（round-trip 后变 int） | 后处理或改用其他序列化 |
+| `pty.wait()` 不感知协程 | 在 `co` 中调用会阻塞事件循环 | 改为 `CoroBlock` + 后台线程 |
+| `time.strftime` 256 字节缓冲 | 长格式串静默截断 | 动态扩容缓冲 |
+| `fs.mkDir` 无 mode 参数 | 无法自定义目录权限 | 添加 `mode: int = 0o755` 参数 |
+| `fs.copyFile` 不保留元数据 | mode/mtime/xattr 丢失 | 添加 `preserveMeta: bool = false` 参数 |
 
 #### 12.3.1 re 模块（正则表达式）
 
@@ -5159,7 +5173,7 @@ result = re.subn("\\d", "X", "a1b2c3")
 
 **返回值**：`list[str]` — 分割后的片段列表
 
-**行为**：按模式分割文本；捕获组**包含**在结果中（Python 风格）；未匹配组跳过。
+**行为**：按模式分割文本；捕获组**包含**在结果中（Python 风格）；未匹配组跳过。**末尾分隔符产生空字符串元素**（如 `re.split(",", ",a,b,")` 返 `["", "a", "b", ""]`）；空模式按字符分割（如 `re.split("", "abc")` 返 `["", "a", "b", "c", ""]`）。
 
 **异常**：同 `re.match`
 
@@ -5660,7 +5674,9 @@ function RecvAll(conn) {
 - `socket.setSockOpt(fd: int, level: int, opt: int, val: int) -> void`
 - `socket.getSockOpt(fd: int, level: int, opt: int) -> int`
 
-**参数**：标准 POSIX `setsockopt`/`getsockopt` 参数（`SOL_SOCKET`/`SO_REUSEADDR` 等常量值需用户自行传入）
+**参数**：标准 POSIX `setsockopt`/`getsockopt` 参数
+
+> **已知设计限制**：A-Lang 未导出 `SOL_SOCKET`/`SO_REUSEADDR`/`SO_RCVBUF` 等套接字常量。用户须硬编码平台相关的 int 值（POSIX 与 Windows 值不同）。未来版本将导出 `socket.SOL_SOCKET`/`socket.SO_REUSEADDR` 等常量。当前此函数为 POSIX-oriented，Windows 上部分选项不可用。
 
 **异常**：
 
@@ -5696,12 +5712,12 @@ import http
 
 | 属性/方法 | 类型 | 说明 |
 |---|---|---|
-| `.body` | str | 响应体字符串 |
+| `.body` | str | 响应体字符串（UTF-8 解码；非 UTF-8 响应可能含 U+FFFD 替换字符） |
 | `.status` | int | HTTP 状态码（如 `200`、`404`、`500`） |
 | `.headers` | dict[str,str] | 响应头字典 |
 | `.contentType` | str | Content-Type 响应头 |
 | `.ok` | bool | 状态码在 200-299 范围 |
-| `.bytes()` | bytes | 二进制响应体（如需原始字节） |
+| `.bytes()` | bytes | 二进制响应体原始字节（独立于 `.body` 的 UTF-8 解码；保留原始字节序列，适用于图片/音视频等非文本响应） |
 | `.json()` | any | 解析 `body` 为 JSON，失败抛 `JSONDecodeError` |
 
 ---
@@ -6260,7 +6276,7 @@ nums = [1, 2, 3, 4, 5]
 
 | 函数 | 签名 | 说明 |
 |---|---|---|
-| `math.ldexp(x, i)` | `(num, int) -> float` | `x * 2^i` |
+| `math.ldexp(x, i)` | `(num, int) -> float` | `x * 2^i`；溢出抛 `OverflowError` |
 | `math.frexp(x)` | `(num) -> [float, int]` | 分解为 `[mantissa, exponent]`，`x = mantissa * 2^exponent`，`mantissa ∈ [0.5, 1)` |
 | `math.modf(x)` | `(num) -> [float, float]` | 分解为 `[小数部分, 整数部分]`（均带符号） |
 | `math.erf(x)` | `(num) -> float` | 误差函数 |
@@ -6794,7 +6810,7 @@ b = array.ndarray([10, 20])
 **返回值**：新 ndarray（不修改原数组），shape `[r, c]`
 
 **修复要点**（相对当前实现）：
-- 允许 reshape 回 1D：`reshape(1, n)` 或 `reshape(n, 1)` 视为 2D shape `[1, n]` 或 `[n, 1]`；用户可通过 `.flatten()` 摊平回 1D
+- `reshape` **总是产生 2D** 输出（即使是 `reshape(1, n)` 也返 shape `[1, n]` 而非 1D）；如需 1D 请用 `.flatten()`
 - `r` 与 `c` 不可同时为 `-1`
 
 **异常**：
@@ -6848,7 +6864,7 @@ m = array.ndarray([[1, 2], [3, 4]])
 - `a.set(i: int[, j: int], val: num) -> void` — 元素赋值
 - `a.row(i: int) -> ndarray` — 取第 `i` 行（1D）
 - `a.col(j: int) -> ndarray` — 取第 `j` 列（1D）
-- `a.apply(fn: function) -> ndarray` — 逐元素应用函数 `fn(x) -> num`
+- `a.apply(fn: function) -> ndarray` — 逐元素应用函数 `fn(x) -> num`；`fn` 必须返 `num` 类型，非 num 返值抛 `TypeError`
 
 **异常**：
 
@@ -6896,16 +6912,17 @@ import fs
 | `fs.isDir(path)` | `(str) -> bool` | 已有 |
 | `fs.isFile(path)` | `(str) -> bool` | 已有 |
 | `fs.isLink(path)` | `(str) -> bool` | 新增 |
-| `fs.remove(path)` | `(str) -> void` | 已有，行为变更 |
+| `fs.removeFile(path)` | `(str) -> void` | 已有，行为变更 |
 | `fs.removeTree(path)` | `(str) -> void` | 新增 |
 | `fs.rename(old, new)` | `(str, str) -> void` | 已有，行为变更 |
-| `fs.copy(src, dst)` | `(str, str) -> void` | 已有，行为变更 |
+| `fs.copyFile(src, dst)` | `(str, str) -> void` | 已有，行为变更 |
 | `fs.copyTree(src, dst)` | `(str, str) -> void` | 新增 |
 | `fs.mkDir(path, recursive, existOk)` | `(str[, bool[, bool]]) -> void` | 已有，扩展参数 |
-| `fs.rmDir(path)` | `(str) -> void` | 已有，行为变更 |
+| `fs.removeDir(path)` | `(str) -> void` | 已有，行为变更 |
 | `fs.listDir(path)` | `(str) -> list[str]` | 已有，行为变更 |
 | `fs.walk(path)` | `(str) -> iterator` | 新增 |
 | `fs.size(path)` | `(str) -> int` | 已有，行为变更 |
+| `fs.scandir(path)` | `(str) -> list[dict]` | 新增 |
 | `fs.stat(path)` | `(str) -> dict` | 新增 |
 | `fs.realpath(path)` | `(str) -> str` | 已有，行为变更 |
 | `fs.chmod(path, mode)` | `(str, int) -> void` | 新增 |
@@ -7188,10 +7205,10 @@ assert(fs.isFile("/tmp/link.txt") == true)  # 跟随链接
 assert(fs.exists("/no/such/path") == false)
 ```
 
-##### `fs.remove(path)` / `fs.removeTree(path)`
+##### `fs.removeFile(path)` / `fs.removeTree(path)`
 
 **签名**：
-- `fs.remove(path: str) -> void` — 删除**文件**（不删目录，目录抛 `IsADirectoryError`）
+- `fs.removeFile(path: str) -> void` — 删除**文件**（不删目录，目录抛 `IsADirectoryError`）
 - `fs.removeTree(path: str) -> void` — 递归删除文件或目录树
 
 **参数**：
@@ -7209,13 +7226,13 @@ assert(fs.exists("/no/such/path") == false)
 | `TypeError` | 参数类型或数量不匹配 | — |
 | `FileNotFoundError` | 路径不存在 | ENOENT |
 | `PermissionError` | 权限不足 | EACCES |
-| `IsADirectoryError` | `fs.remove` 收到目录路径 | EISDIR |
+| `IsADirectoryError` | `fs.removeFile` 收到目录路径 | EISDIR |
 | `OSError` | 其他系统错误 | — |
 
 **边界情形**：
-- `fs.remove` 仅删文件与符号链接本身；目录路径抛 `IsADirectoryError`（修复当前实现 bug，原实现误用 POSIX `remove()` 删空目录）
+- `fs.removeFile` 仅删文件与符号链接本身；目录路径抛 `IsADirectoryError`（修复当前实现 bug，原实现误用 POSIX `remove()` 删空目录）
 - `fs.removeTree` 递归删除任意目录树，包括非空目录
-- 删除符号链接：`fs.remove` 删除链接本身（不删目标）
+- 删除符号链接：`fs.removeFile` 删除链接本身（不删目标）
 
 **用例**：
 ```al
@@ -7223,13 +7240,13 @@ import fs
 
 # 用例 1：删除文件
 fs.writeFile("/tmp/trash.txt", "x")
-fs.remove("/tmp/trash.txt")
+fs.removeFile("/tmp/trash.txt")
 assert(fs.exists("/tmp/trash.txt") == false)
 
-# 用例 2：fs.remove 拒绝删目录
+# 用例 2：fs.removeFile 拒绝删目录
 fs.mkDir("/tmp/trashdir")
 try {
-  fs.remove("/tmp/trashdir")  # 抛 IsADirectoryError
+  fs.removeFile("/tmp/trashdir")  # 抛 IsADirectoryError
 } catch e : IsADirectoryError {
   <: "请用 fs.removeTree 删目录"
 }
@@ -7269,7 +7286,7 @@ assert(fs.exists("/tmp/tree") == false)
 **边界情形**：
 - 文件重命名：目标已存在则原子覆盖（POSIX 语义）
 - 目录重命名：目标须为空目录或不存在的目录（POSIX 限制）
-- 跨文件系统：抛 `OSError`(`EXDEV`)；用户须改用 `fs.copy` + `fs.remove`
+- 跨文件系统：抛 `OSError`(`EXDEV`)；用户须改用 `fs.copyFile` + `fs.removeFile`
 - `old == new`：no-op，返回 `void`
 
 **用例**：
@@ -7291,10 +7308,10 @@ try {
 }
 ```
 
-##### `fs.copy(src, dst)` / `fs.copyTree(src, dst)`
+##### `fs.copyFile(src, dst)` / `fs.copyTree(src, dst)`
 
 **签名**：
-- `fs.copy(src: str, dst: str) -> void` — 复制单个文件（覆盖目标）
+- `fs.copyFile(src: str, dst: str) -> void` — 复制单个文件（覆盖目标）
 - `fs.copyTree(src: str, dst: str) -> void` — 递归复制目录树
 
 **参数**：
@@ -7313,13 +7330,13 @@ try {
 | `TypeError` | 参数类型或数量不匹配 | — |
 | `FileNotFoundError` | 源路径不存在 | ENOENT |
 | `PermissionError` | 权限不足 | EACCES |
-| `IsADirectoryError` | `fs.copy` 源是目录（应改用 `copyTree`） | EISDIR |
+| `IsADirectoryError` | `fs.copyFile` 源是目录（应改用 `copyTree`） | EISDIR |
 | `FileExistsError` | `fs.copyTree` 目标已存在且非空 | EEXIST |
 | `OSError` | 其他系统错误 | — |
 
 **边界情形**：
-- `fs.copy` 仅复制文件，不复制目录元数据（mode、mtime 不保留）
-- `fs.copy` 目标已存在则覆盖
+- `fs.copyFile` 仅复制文件，不复制目录元数据（mode、mtime 不保留）
+- `fs.copyFile` 目标已存在则覆盖
 - `fs.copyTree` 递归复制目录与文件，保留目录结构；目标已存在非空目录抛 `FileExistsError`
 - 大文件按 4KB 块流式复制
 
@@ -7329,13 +7346,13 @@ import fs
 
 # 用例 1：复制文件
 fs.writeFile("/tmp/src.txt", "data")
-fs.copy("/tmp/src.txt", "/tmp/dst.txt")
+fs.copyFile("/tmp/src.txt", "/tmp/dst.txt")
 assert(fs.readFile("/tmp/dst.txt") == "data")
 
 # 用例 2：源是目录抛 IsADirectoryError
 fs.mkDir("/tmp/srcdir")
 try {
-  fs.copy("/tmp/srcdir", "/tmp/dstdir")
+  fs.copyFile("/tmp/srcdir", "/tmp/dstdir")
 } catch e : IsADirectoryError {
   fs.copyTree("/tmp/srcdir", "/tmp/dstdir")
 }
@@ -7395,7 +7412,7 @@ try {
 }
 ```
 
-##### `fs.rmDir(path)`
+##### `fs.removeDir(path)`
 
 **签名**：`(path: str) -> void`
 
@@ -7421,20 +7438,20 @@ try {
 
 **边界情形**：
 - 目录含隐藏文件也算非空（抛 `OSError`）
-- 删除符号链接：`fs.rmDir` 失败（POSIX `rmdir` 不接受符号链接）；改用 `fs.remove`
+- 删除符号链接：`fs.removeDir` 失败（POSIX `rmdir` 不接受符号链接）；改用 `fs.removeFile`
 
 **用例**：
 ```al
 import fs
 
 fs.mkDir("/tmp/emptydir")
-fs.rmDir("/tmp/emptydir")
+fs.removeDir("/tmp/emptydir")
 
 # 非空目录抛 OSError
 fs.mkDir("/tmp/nonempty")
 fs.writeFile("/tmp/nonempty/file.txt", "x")
 try {
-  fs.rmDir("/tmp/nonempty")
+  fs.removeDir("/tmp/nonempty")
 } catch e : OSError {
   if e.errno == 39 {  # ENOTEMPTY
     fs.removeTree("/tmp/nonempty")
@@ -7495,6 +7512,65 @@ try {
 }
 ```
 
+##### `fs.scandir(path)`
+
+**签名**：`(path: str) -> list[dict]`
+
+**参数**：
+
+| 参数 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `path` | str | 是 | 目录路径 |
+
+**返回值**：`list[dict]` — 每项含以下字段（单次系统调用获取，避免用户循环 `stat`）：
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `name` | str | 条目名（basename，不含路径） |
+| `isDir` | bool | 是否为目录 |
+| `isFile` | bool | 是否为普通文件 |
+| `isLink` | bool | 是否为符号链接（不跟随） |
+| `size` | int | 文件大小（字节）；目录返 `-1` |
+
+**与 `fs.listDir` 的区别**：
+- `fs.listDir` 返 `list[str]`（仅名字，无类型信息）
+- `fs.scandir` 返 `list[dict]`（含类型与大小，单次遍历高效）
+- 两者都不排序（如需排序请 `.sort()`）
+
+**异常**：
+
+| 异常 | 触发条件 | errno |
+|---|---|---|
+| `TypeError` | 参数类型或数量不匹配 | — |
+| `FileNotFoundError` | 目录不存在 | ENOENT |
+| `NotADirectoryError` | 路径是文件 | ENOTDIR |
+| `PermissionError` | 权限不足 | EACCES |
+
+**用例**：
+```al
+import fs
+
+# 用例 1：区分文件与目录
+entries = fs.scandir("/tmp")
+for entry : entries {
+  if entry["isDir"] {
+    <: "[DIR]  " + entry["name"]
+  } else {
+    <: "[FILE] " + entry["name"] + " (" + entry["size"] + " bytes)"
+  }
+}
+
+# 用例 2：仅列出文件
+files = []
+for entry : fs.scandir("/tmp") {
+  if entry["isFile"] {
+    files.append(entry["name"])
+  }
+}
+files.sort()
+<: files
+```
+
 ##### `fs.walk(path)`
 
 **签名**：`(path: str) -> iterator`
@@ -7519,7 +7595,7 @@ try {
 **边界情形**：
 - 默认**自顶向下**遍历（top-down）：先 yield 父目录，再 yield 子目录
 - 迭代器协程感知：在 `co` 中自动让出
-- 子目录的 `dirs` 列表可被修改以控制遍历（修改方式待定，目前只读）
+- 子目录的 `dirs` 列表为只读快照，**不可**通过修改该列表来控制遍历（如需过滤子目录，请在循环体内跳过）
 
 **用例**：
 ```al
@@ -7552,7 +7628,7 @@ for entry : fs.walk("/tmp/walk") {
 |---|---|---|---|
 | `path` | str | 是 | 文件路径（跟随符号链接） |
 
-**返回值**：`int` — 文件大小（字节数）；目录返回 `-1`（impl-defined，反映 inode 大小意义不大）
+**返回值**：`int` — 文件大小（字节数）；目录返回 `-1`（目录 inode 大小无意义，故显式返 -1 而非 inode 大小，避免误导）
 
 **异常**：
 
@@ -8059,7 +8135,7 @@ f.close()
 
 #### 12.3.7 path 模块（路径操作）
 
-`path` 模块提供**纯词法**路径操作（拼接、归一化、解析），**不访问文件系统**（不做 `lstat`/`stat`/`realpath` 等系统调用）。跨平台兼容，自动处理 Windows `\` 与 POSIX `/` 分隔符。底层基于 C++17 `std::filesystem::path`。
+`path` 模块提供路径操作（拼接、归一化、解析）。除 `path.resolve`（需 `getcwd`）与 `path.expandUser`（需 `getenv`）外，其余函数均为**纯词法**操作，不访问文件系统（不做 `lstat`/`stat`/`realpath` 等系统调用）。跨平台兼容，自动处理 Windows `\` 与 POSIX `/` 分隔符。底层基于 C++17 `std::filesystem::path`。
 
 **导入方式：**
 ```al
@@ -8111,7 +8187,7 @@ import path
 | 异常 | 触发条件 |
 |---|---|
 | `TypeError` | 参数类型不匹配（非 str）或参数数量为 0 |
-| `ValueError` | 空字符串参数（行为未定义，建议避免） |
+| `ValueError` | 任意参数为空字符串 | — |
 
 **边界情形**：
 - 单参数：原样返回（OS 分隔符转换后）
@@ -8271,7 +8347,7 @@ import path
 - `path.dirName("/usr/local/bin/al")` → `"/usr/local/bin"`
 - `path.dirName("filename.txt")` → `""`（无目录部分）
 - `path.dirName("/")` → `"/"`（根路径的父是自身）
-- 末尾分隔符：`path.dirName("/usr/local/")` → `"/usr/local"` 或 `"/usr/local"`（依 stdlib 实现）
+- 末尾分隔符：`path.dirName("/usr/local/")` → `"/usr/local"`（剥离末尾分隔符后取 parent）
 
 **用例**：
 ```al
@@ -8581,7 +8657,7 @@ assert(path.sameFile("/usr/local/bin", "/usr/local/lib") == false)
 
 **返回值**：`bool` — 词法判断路径是否**像**符号链接（即 `baseName(p)` 是否以特定模式开头；不做 `lstat`，准确判断请用 `fs.isLink`）
 
-**行为**：检查路径词法特征（如 Windows `.lnk` 后缀、POSIX 无词法标识）。
+**行为**：检查路径词法特征（如 Windows `.lnk` 后缀）。**POSIX 上无词法标识，恒返 `false`**；准确判断符号链接请用 `fs.isLink`（基于 `lstat`）。
 
 > **注意**：`path.isLink` 是**词法**判断，准确判断需用 `fs.isLink`（基于 `lstat`）。
 
@@ -8694,15 +8770,14 @@ n = time.now()
 
 | 参数 | 类型 | 必填 | 说明 |
 |---|---|---|---|
-| `delay` | int \| float | 是 | 休眠时长；`int` 单位为**毫秒**，`float` 单位为**秒**（支持小数） |
+| `delay` | int \| float | 是 | 休眠时长，**单位统一为秒**（支持小数，如 `0.5` 表示 500 毫秒） |
 
 **返回值**：`void`
 
 **行为**：
 - 主上下文：调用 `std::this_thread::sleep_for` 同步阻塞
 - `co` 协程上下文：注册事件循环定时器（如果可用）或 dispatch 到线程池，自动让出
-- `int` 参数：转换为 `delay / 1000.0` 秒
-- `float` 参数：直接作为秒数
+- `int` 与 `float` 均表示秒（**修复设计缺陷**：原实现 `int=毫秒`/`float=秒` 混合单位是脚枪，`time.sleep(1)` 实际仅休眠 1ms 而非 1 秒；统一为秒后 `time.sleep(1)` 正确休眠 1 秒）
 
 **异常**：
 
@@ -8713,17 +8788,18 @@ n = time.now()
 
 **边界情形**：
 - `time.sleep(0)` 与 `time.sleep(0.0)`：立即返回（不让出协程）
-- `time.sleep(0.5)`：休眠 0.5 秒（float 秒）
-- `time.sleep(1000)`：休眠 1000 毫秒 = 1 秒（int 毫秒）
-- 极大值（> 49.7 天）在协程模式下 uint32 溢出已修复（自动用线程池 fallback）
+- `time.sleep(1)`：休眠 1 秒（**变更**：原实现休眠 1 毫秒）
+- `time.sleep(0.5)`：休眠 0.5 秒（500 毫秒）
+- `time.sleep(100)`：休眠 100 秒（**注意**：原实现休眠 100 毫秒；迁移时需将 `time.sleep(100)` 改为 `time.sleep(0.1)`）
+- 极大值在协程模式下 uint32 溢出已修复（自动用线程池 fallback）
 
 **用例**：
 ```al
 import time
 
-time.sleep(1000)      # 1 秒（int 毫秒）
-time.sleep(0.5)      # 0.5 秒（float 秒）
-time.sleep(0)        # 立即返回
+time.sleep(1)      # 1 秒（int，统一秒单位）
+time.sleep(0.5)    # 0.5 秒（500 毫秒）
+time.sleep(0)      # 立即返回
 
 # 负数抛 ValueError
 try {
@@ -8783,7 +8859,7 @@ try {
 | 异常 | 触发条件 |
 |---|---|
 | `TypeError` | 参数类型不匹配（如 `format` 非 str）或参数数量不匹配 |
-| `ValueError` | `format` 为空字符串（行为未定义，建议避免） |
+| `ValueError` | `format` 为空字符串（返 `""`，不抛异常） | — |
 
 **边界情形**：
 - 输出超过 256 字节：静默截断（缓冲区上限）
@@ -8875,7 +8951,7 @@ utc = time.gmTime(ts)
 
 **边界情形**：
 - 单调时钟不受 NTP/系统时钟调整影响，适合测量时间间隔
-- 起点未定义（通常为系统启动时间），**不可跨进程比较**
+- 起点为系统启动时间（impl-defined by `steady_clock`），**不可跨进程比较**
 - 三者一致：`monotonicNs ≈ monotonicMs * 1_000_000 ≈ monotonic * 1e9`
 
 **用例**：
@@ -9094,6 +9170,7 @@ code = os.system("kill -9 $$")  # 自杀
 - 命令不存在：shell 返非零退出码，stderr 输出"command not found"；stdout 为空 → `popen` 返 `""`
 - 二进制输出（如 `printf '\377'`）：`popen` 抛 `ValueError`，用 `popenBytes` 获取原始字节
 - 多行输出：保留换行符
+- 子进程 stdout 全量读取到内存后返回（**无大小上限**，极大输出可能耗尽内存；如需流式处理请用 `pty.spawn`）
 - 在 `co` 中自动让出
 
 **用例**：
@@ -9398,7 +9475,7 @@ try {
 
 **返回值**：`void`
 
-**行为**：等同于 `time.sleep(seconds * 1000)`（参数单位为秒，转换为毫秒调用 `time.sleep`）。在 `co` 协程中自动让出。
+**行为**：等同于 `time.sleep(seconds)`（参数单位为秒，直接调用 `time.sleep`）。在 `co` 协程中自动让出。
 
 **异常**：
 
@@ -9493,12 +9570,12 @@ import json
 | `JSONDecodeError` | `strict=false` 仍无法解析 | 同上 |
 
 **边界情形**：
-- 严格模式拒绝：尾逗号（`{"a":1,}`）、注释、`NaN`、`Infinity`、单引号字符串
-- 宽松模式：容忍尾逗号、`//` 行注释、`/* */` 块注释；仍拒绝 `NaN`/`Infinity`
+- 严格模式拒绝：尾逗号（`{"a":1,}`）、注释、`NaN`、`Infinity`、单引号字符串、**尾随非空白数据**（`{"x":1} extra` 抛 `JSONDecodeError`）
+- 宽松模式：容忍尾逗号、`//` 行注释、`/* */` 块注释、尾随非空白数据；仍拒绝 `NaN`/`Infinity`
 - 顶层标量（`5`、`true`、`"hi"`、`null`）返对应标量类型
 - 空字符串抛 `JSONDecodeError`
 - 非字符串参数（`json.parse(42)`）抛 `TypeError`
-- 文本后跟尾随空白合法；尾随非空白抛 `JSONDecodeError`
+- 文本后跟尾随空白（空格/制表符/换行）合法
 
 **用例**：
 ```al
@@ -9987,7 +10064,7 @@ try {
 |---|---|---|---|---|
 | `depth` | int | 否 | `0` | 向上回溯层数；`0`=调用者自身；`1`=调用者的调用者 |
 
-**返回值**：`dict` 或 `void`（深度超过栈底返 `void`）
+**返回值**：`dict`（depth ≥ 栈深时返栈底帧；depth < 0 时返 `void`）
 
 **frame dict 字段**：
 
@@ -10322,7 +10399,7 @@ Outer()
 
 **行为**：
 - 简单标识符：直接查 frame 局部变量
-- 复杂表达式：编译并执行（编译错误抛 `ValueError`）
+- 复杂表达式：编译并执行（编译错误抛 `ValueError`）；表达式**运行时**错误（如 `1/0`、`arr[99]`）原样传播（不吞异常）
 
 **异常**：
 
@@ -11875,7 +11952,7 @@ x : void = 5         # OK（void 注解无约束）
 | 函数 | 签名 | 行为 |
 |---|---|---|
 | `bool(x)` | `(any) -> bool` | 0/0.0/空字符串/空 bytes/void/空容器 → `false`；其余 `true` |
-| `int(x)` | `(any) -> int` | float 截断；bool→0/1；str 解析（base-autodetect：`0x` 前缀 hex、`0` 前缀 octal、否则 decimal） |
+| `int(x)` | `(any) -> int` | float 截断；bool→0/1；str 解析（base-autodetect：`0x` 前缀 hex、`0` 前缀 octal、否则 decimal）；`0` 前缀但含非法八进制数字（如 `"08"`/`"09"`）抛 `ValueError` |
 | `float(x)` | `(any) -> float` | int→float；bool→0.0/1.0；str 解析为 double |
 | `str(x)` | `(any) -> str` | 内置 `ToString()`；bytes → UTF-8 解码（无效字节替换 U+FFFD） |
 | `bytes(x)` | `(str\|bytes) -> bytes` | str→UTF-8 编码；bytes 原样返回 |
@@ -12006,8 +12083,8 @@ evens = list(filter(function(x) { return x % 2 == 0 }, [1,2,3,4]))
 
 | 函数 | 签名 | 状态 | 说明 |
 |---|---|---|---|
-| `print(...)` | `(...any) -> void` | 已有，扩展 | 变参，空格分隔输出到 stdout |
-| `println(...)` | `(...any) -> void` | 新增 | print + 换行 |
+| `print(...)` | `(...any[, sep=str[, end=str]]) -> void` | 已有，扩展 | 变参输出到 stdout；`sep` 分隔符（默认 `" "`），`end` 结尾（默认 `""`） |
+| `println(...)` | `(...any[, sep=str]) -> void` | 新增 | print + 换行（`end="\n"` 固定）；`sep` 默认 `" "` |
 | `eprint(...)` | `(...any) -> void` | 新增 | 输出到 stderr |
 | `readLine(prompt)` | `([str]) -> str\|void` | 已有，扩展 | 新增 prompt 参数；EOF 返 void |
 | `input(prompt)` | `([str]) -> str` | 已有，行为变更 | **不再自动推断类型**，返 str（Python 风格）；新增 prompt |
@@ -12042,9 +12119,9 @@ f.close()
 | 函数 | 签名 | 状态 | 说明 |
 |---|---|---|---|
 | `exit(code)` | `(int=0) -> void` | 已有，行为变更 | **抛 `SystemExit`**（不再 `std::exit`）；未捕获则终止进程 |
-| `assert(cond, msg)` | `(any[, str]) -> void` | 已有，行为变更 | 接受任意 truthy 值（不再强求 bool）；失败抛 `AssertionError` |
-| `eval(code, globals, locals)` | `(str[, dict[, dict]]) -> any` | 已有 | 动态求值 |
-| `exec(code, globals, locals)` | `(str[, dict[, dict]]) -> void` | 已有 | 动态执行 |
+| `assert(cond, msg)` | `(bool[, str]) -> void` | 已有，行为变更 | **强求 `SlotBool`**（真布尔值）；非 bool 的 truthy 值（如 `1`/`"x"`）会失败；失败抛 `AssertionError`（含源位置 `^~~~` 跨度，可被 `try/catch` 捕获） |
+| `eval(code, globals, locals)` | `(str[, dict[, dict]]) -> any` | 已有 | 动态求值；`globals`/`locals` 是独立沙箱，修改不影响调用作用域 |
+| `exec(code, globals, locals)` | `(str[, dict[, dict]]) -> void` | 已有 | 动态执行；同 `eval` 沙箱语义 |
 | `waitGroup()` | `() -> waitGroup` | 已有 | WaitGroup 同步原语（见 §13.10） |
 
 **异常**：
@@ -13755,7 +13832,7 @@ VM 运行时错误均抛出 `RuntimeError`，可被 `try/catch` 捕获。常见�
 - `error: type mismatch in binary operation` — 二元运算类型不兼容
 - `error: unsupported operand type` — 一元运算类型不支持
 - `error: cannot compare` — 比较运算类型不兼容
-- `error: the condition type is not usable as boolean` — 条件非布尔且不可转换
+- `error: the condition type is not usable as boolean` — 条件非布尔且不可转换（适用于 `tensor`/`function`/`module` 对象在 `if`/`while`/`assert` 条件中；用 `bool(x)` 显式转换）
 
 **变量与作用域**：
 - `error: not defined symbol: '<name>'` — 未定义的标识符
@@ -13846,7 +13923,7 @@ range(0, 10, 0)              # 抛 ValueError（step 不能为 0）
 | `FileNotFoundError` | ENOENT | 路径不存在 |
 | `PermissionError` | EACCES | 权限不足 |
 | `FileExistsError` | EEXIST | `fs.open(path, "x")` 时文件已存在 |
-| `IsADirectoryError` | EISDIR | 期望文件但路径是目录（如 `fs.remove(dir)`） |
+| `IsADirectoryError` | EISDIR | 期望文件但路径是目录（如 `fs.removeFile(dir)`） |
 | `NotADirectoryError` | ENOTDIR | 期望目录但路径是文件（如 `fs.listDir(file)`） |
 | `TimeoutError` | ETIMEDOUT | 操作超时（fs/socket/http/pty 的 timeout 参数触发） |
 | `ConnectionRefusedError` | ECONNREFUSED | 远端拒绝连接 |
