@@ -10189,74 +10189,229 @@ al script.al --offset=-5
 
 #### 12.3.13 debug 模块（交互式调试器）
 
-`debug` 模块提供交互式调试功能，参照 Python 的 pdb 模块设计。支持断点设置、逐步执行、帧栈检查和表达式求值等调试操作。
+`debug` 模块提供交互式调试功能，参照 Python 的 pdb 模块设计。支持断点设置、逐步执行、帧栈检查和表达式求值等调试操作。断点路径自动 canonicalize（`std::filesystem::weakly_canonical`）。
 
 **导入方式：**
 ```al
 import debug
 ```
 
-**模块级函数：**
+##### 函数总览
 
-| 函数 | 签名 | 说明 |
-|------|------|------|
-| `debug.breakPoint(filename, lineno)` | `(str, int) -> void` | 在指定文件行号设置断点 |
-| `debug.clearBreakPoint(filename, lineno)` | `(str, int) -> void` | 清除指定文件行号的断点 |
-| `debug.clearAllBreakPoints()` | `() -> void` | 清除所有断点 |
-| `debug.breakPoints()` | `() -> list` | 返回所有断点列表（每项为包含 `file` 和 `lineno` 的 dict） |
-| `debug.where()` | `() -> list` | 返回当前帧栈信息列表（每项为 frame dict） |
-| `debug.step()` | `() -> void` | 进入逐步模式（stop at every line） |
-| `debug.next()` | `() -> void` | 步过模式（stop at next line in same frame depth） |
-| `debug.continueExec()` | `() -> void` | 继续执行（run until next breakpoint） |
-| `debug.printExpr(expr)` | `(str) -> Slot` | 在当前帧上下文中求值表达式字符串 |
-| `debug.setHook(func)` | `(function) -> void` | 设置调试回调函数 |
-| `debug.getHook()` | `() -> function\|void` | 获取当前调试回调函数 |
+| 函数 | 签名 | 状态 |
+|---|---|---|
+| `debug.breakPoint(filename, lineno)` | `(str, int) -> void` | 已有 |
+| `debug.clearBreakPoint(filename, lineno)` | `(str, int) -> void` | 已有 |
+| `debug.clearAllBreakPoints()` | `() -> void` | 已有 |
+| `debug.breakPoints()` | `() -> list[dict]` | 已有，行为变更（修 GC bug） |
+| `debug.where()` | `() -> list[dict]` | 已有，行为变更（修 GC bug） |
+| `debug.step()` | `() -> void` | 已有 |
+| `debug.next()` | `() -> void` | 已有 |
+| `debug.continueExec()` | `() -> void` | 已有 |
+| `debug.printExpr(expr)` | `(str) -> any` | 已有，行为变更 |
+| `debug.setHook(func)` | `(function) -> void` | 已有 |
+| `debug.getHook()` | `() -> function\|void` | 已有 |
+| `debug.locals(frameDepth)` | `(int=0) -> dict` | 新增 |
+| `debug.runUntilBreak()` | `() -> void` | 新增 |
 
-**断点与步进机制：**
+---
 
-断点和步进通过 VM 内部的 `CheckDebugBreak()` 实现。在每条指令的行号变化时（同 trace hook 的 "line" 事件检测），VM 检查：
+##### `debug.breakPoint(filename, lineno)` / `debug.clearBreakPoint` / `debug.clearAllBreakPoints` / `debug.breakPoints`
 
-1. **断点匹配**：当前文件的行号是否命中 `breakPoints_` 表中的某个断点
-2. **步进模式**：
-   - `step`（step into）：每行都暂停
-   - `next`（step over）：仅在帧深度 ≤ 原始帧深度时暂停
-   - `continueExec`：仅在断点命中时暂停
+**签名**：
+- `debug.breakPoint(filename: str, lineno: int) -> void` — 设置断点
+- `debug.clearBreakPoint(filename: str, lineno: int) -> void` — 清除断点（不存在则 no-op）
+- `debug.clearAllBreakPoints() -> void` — 清除所有断点
+- `debug.breakPoints() -> list[dict]` — 列出所有断点
 
-命中断点或步进触发时，VM 调用已注册的 `debugCallback_` 函数，传递三个参数：
-- `eventType`：`"breakPoint"` 或 `"step"`
-- `filename`：当前源文件路径
-- `lineno`：当前行号
+**参数**：
 
-回调函数可在暂停期间使用 `debug.where()`、`debug.printExpr()` 等检查程序状态，然后通过 `debug.step()`/`debug.next()`/`debug.continueExec()` 控制后续执行。
+| 参数 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `filename` | str | 是 | 源文件路径（自动 canonicalize：相对路径基于 cwd 解析、解析符号链接） |
+| `lineno` | int | 是 | 行号 |
 
-**where() 返回的帧 dict 结构：**
+**返回值**：
+- `breakPoints`：`list[dict]`，每项含 `{"file": str, "lineno": int}`（**注意键名是 `file` 非 `filename`**）
 
-| 键 | 类型 | 说明 |
-|------|------|------|
-| `filename` | `str` | 源文件路径 |
-| `lineno` | `int` | 当前行号 |
-| `codeName` | `str` | 函数/模块/类名称 |
-| `codeType` | `str` | 代码类型：`"function"`、`"module"`、`"class"`、`"block"` |
-| `locals` | `dict` | 当前帧的局部变量（变量名 → 值） |
+**异常**：
 
-**示例：**
+| 异常 | 触发条件 |
+|---|---|
+| `TypeError` | 参数类型不匹配 |
+
+**修复要点**：
+- `breakPoints()` 返回的 list 可安全 for-in 遍历（修复 bug：原 GC 在遍历中回收 dict 元素导致 segfault）
+- 同一 `(file, lineno)` 重复设置：no-op（去重）
+
+**用例**：
 ```al
 import debug
 
-# Set breakpoint at line 5 of target script
+debug.breakPoint("target.al", 5)
+debug.breakPoint("/abs/path/target.al", 10)  # 自动 canonicalize
+
+# 遍历断点（修复后可安全 for-in）
+for bp : debug.breakPoints() {
+  <: bp["file"] + ":" + bp["lineno"]
+}
+
+debug.clearBreakPoint("target.al", 5)
+debug.clearAllBreakPoints()
+```
+
+##### `debug.where()` / `debug.locals(frameDepth=0)` — 新增
+
+**签名**：
+- `debug.where() -> list[dict]` — 当前帧栈列表（栈顶在内层，索引 0 = innermost）
+- `debug.locals(frameDepth: int = 0) -> dict` — 指定帧的 locals
+
+**返回值**：
+- `where`：`list[dict]`，每项 frame dict 含 `filename`/`lineno`/`codeName`/`codeType`/`locals`
+- `locals`：`dict`（变量名→值）
+
+**修复要点**：
+- `where()` 返回的 list 可安全 for-in（修复 GC bug）
+
+**异常**：`TypeError`（`locals` 参数非 int）
+
+**用例**：
+```al
+import debug
+
+function Inner() {
+  x = 42
+  frames = debug.where()
+  for f : frames {  # 修复后可安全遍历
+    <: f["codeName"] + " @ " + f["lineno"]
+  }
+  locals0 = debug.locals(0)  # Inner 自身
+  assert(locals0["x"] == 42)
+}
+
+function Outer() {
+  return Inner()
+}
+
+Outer()
+```
+
+##### `debug.step()` / `debug.next()` / `debug.continueExec()` / `debug.runUntilBreak()` — 新增
+
+**签名**：
+- `debug.step() -> void` — step into（每行暂停）
+- `debug.next() -> void` — step over（仅同帧深度或更浅暂停）
+- `debug.continueExec() -> void` — 继续直到下一断点
+- `debug.runUntilBreak() -> void` — 继续直到下一断点或步进触发（同 `continueExec`）
+
+**行为**：均为一次性触发（触发一次后 `debugStepMode_` 重置为 0）。
+
+**异常**：无
+
+##### `debug.printExpr(expr)`
+
+**签名**：`(expr: str) -> any`
+
+**参数**：
+
+| 参数 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `expr` | str | 是 | 表达式字符串 |
+
+**返回值**：在暂停帧上下文中求值的结果
+
+**行为**：
+- 简单标识符：直接查 frame 局部变量
+- 复杂表达式：编译并执行（编译错误抛 `ValueError`）
+
+**异常**：
+
+| 异常 | 触发条件 |
+|---|---|
+| `TypeError` | 参数非 str |
+| `ValueError` | 表达式语法错误 |
+
+**修复要点**：
+- 未定义变量返 `void`（修复 bug：原实现抛 RuntimeError 或直接终止进程）
+- 语法错误抛 `ValueError`（修复 bug：原实现打印警告并 exit(1)）
+
+**用例**：
+```al
+import debug
+
+# 假设 OnDebug 是已注册的调试 hook
+function OnDebug(eventType, filename, lineno) {
+  x = debug.printExpr("x")         # 简单标识符
+  sum = debug.printExpr("x + 8")   # 复杂表达式
+  <: "x=" + x + " sum=" + sum
+  debug.continueExec()
+}
+```
+
+##### `debug.setHook(func)` / `debug.getHook()`
+
+**签名**：
+- `debug.setHook(func: function) -> void` — 设置调试回调
+- `debug.getHook() -> function | void` — 获取当前回调
+
+**Hook 回调签名**：`function hook(eventType: str, filename: str, lineno: int) -> void`
+
+**eventType 取值**：
+
+| 值 | 触发条件 |
+|---|---|
+| `"breakPoint"` | 命中断点 |
+| `"step"` | 步进触发 |
+
+**异常**：
+
+| 异常 | 触发条件 |
+|---|---|
+| `TypeError` | `setHook` 参数非 function |
+
+**注意**：debug hook 与 `sys.setTrace` 的 trace hook **不同**：
+- trace hook 签名：`(frame, event, arg)`，触发事件为 `"call"`/`"line"`/`"return"`/`"exception"`
+- debug hook 签名：`(eventType, filename, lineno)`，触发事件为 `"breakPoint"`/`"step"`
+
+**用例**：
+```al
+import debug
+
+# 设置断点
 debug.breakPoint("target.al", 5)
 
-# Define debug callback — called when breakpoint/step triggers
+# 定义调试回调
 function OnDebug(eventType, filename, lineno) {
   <: "[" + eventType + "] " + filename + ":" + lineno
   frames = debug.where()
   <: "Frame depth: " + frames.len
-  # Continue execution after inspection
+  # 检查变量
+  val = debug.printExpr("importantVar")
+  <: "importantVar = " + val
   debug.continueExec()
 }
 
-debug.setHook(onDebug)
+debug.setHook(OnDebug)
+
+# 验证 hook
+hook = debug.getHook()
+assert(hook != void)
 ```
+
+---
+
+##### 调试机制说明
+
+**激活条件**（`UpdateDebugActive`）：调试检查仅在以下条件全部满足时激活：
+1. NOT 当前已暂停（`debugPaused_ == false`）
+2. 已安装 `debugCallback_`
+3. 至少一个断点 OR `debugStepMode_ != 0`
+
+未安装 hook 时，`breakPoint()` 调用仅填充断点表，不触发检查。
+
+**检查时机**：VM 在每条指令的行号变化时（同 trace hook 的 `"line"` 事件）调 `CheckDebugBreak()`。
+
+**回调期间可重入安全**：`debugPaused_ = true` 在回调期间设置，防止重入触发。
 
 ---
 
