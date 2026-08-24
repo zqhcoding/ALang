@@ -307,6 +307,68 @@ collect_to_dir() {
     cp "${BUILD_DIR}/modules/http/libhv-src/lib/libhv${SHARED_LIB_EXT}" "${target_dir}/lib/libhv${SHARED_LIB_EXT}"
   fi
 
+  # Copy OpenSSL shared libraries (dependencies of libhv/libhttp)
+  # Derive OpenSSL root from CMake cache OPENSSL_INCLUDE_DIR
+  openssl_root=""
+  if [ -f "${BUILD_DIR}/CMakeCache.txt" ]; then
+    inc_dir=$(grep "^OPENSSL_INCLUDE_DIR:PATH=" "${BUILD_DIR}/CMakeCache.txt" 2>/dev/null | head -1 | cut -d= -f2-)
+    if [ -n "$inc_dir" ]; then
+      openssl_root=$(dirname "$(dirname "$inc_dir")")
+    fi
+  fi
+
+  # Platform-specific OpenSSL library search paths
+  openssl_search_paths=()
+  if [ -n "$openssl_root" ]; then
+    openssl_search_paths+=("$openssl_root/lib" "$openssl_root")
+  fi
+
+  if [ "$OS_TYPE" = "macos" ]; then
+    # Homebrew OpenSSL (keg-only, not in standard paths)
+    if command -v brew &>/dev/null; then
+      brew_prefix=$(brew --prefix openssl 2>/dev/null || true)
+      if [ -n "$brew_prefix" ] && [ -d "$brew_prefix/lib" ]; then
+        openssl_search_paths+=("$brew_prefix/lib")
+      fi
+    fi
+    openssl_search_paths+=("/opt/homebrew/opt/openssl/lib" "/usr/local/opt/openssl/lib")
+    # macOS dylib naming: libcrypto.3.dylib, libssl.3.dylib
+    openssl_lib_patterns=("libcrypto.*.dylib" "libssl.*.dylib")
+  else
+    # Linux: check common multiarch paths
+    openssl_search_paths+=(
+      "/usr/lib/x86_64-linux-gnu"
+      "/usr/lib64"
+      "/usr/lib"
+      "/usr/local/lib"
+    )
+    # Linux .so naming: libcrypto.so.3, libssl.so.3
+    openssl_lib_patterns=("libcrypto.so.*" "libssl.so.*")
+  fi
+
+  openssl_copied=""
+  for dir in "${openssl_search_paths[@]}"; do
+    [ -d "$dir" ] || continue
+    for pattern in "${openssl_lib_patterns[@]}"; do
+      for src in "${dir}"/${pattern}; do
+        [ -f "$src" ] || continue
+        lib_name=$(basename "$src")
+        # Skip versioned symlinks (only copy the real file)
+        dest="${target_dir}/lib/${lib_name}"
+        if [ ! -f "$dest" ]; then
+          cp -H "$src" "$dest"
+          openssl_copied="${openssl_copied} ${lib_name}"
+        fi
+      done
+    done
+  done
+
+  if [ -n "$openssl_copied" ]; then
+    echo "  (OpenSSL libraries included:${openssl_copied})"
+  else
+    echo "  WARNING: OpenSSL libraries not found; http module may fail if OpenSSL is not installed on target" >&2
+  fi
+
   # Fix RPATH so libhttp finds libhv alongside at runtime
   if [ "$need_patchelf" = "yes" ]; then
     if [ "$OS_TYPE" = "macos" ] && command -v install_name_tool &>/dev/null; then

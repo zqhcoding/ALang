@@ -434,6 +434,54 @@ foreach ($targetDir in $targetDirs) {
         throw "hv.dll not found in build tree; http module will fail to load at runtime"
     }
 
+    # Copy OpenSSL DLLs (dependencies of hv.dll and http.dll)
+    $opensslDllNames = @("libcrypto-4-x64.dll", "libssl-4-x64.dll", "libcrypto-3-x64.dll", "libssl-3-x64.dll")
+    $opensslSearched = @()
+    # Derive OpenSSL root from CMake cache OPENSSL_INCLUDE_DIR
+    $cacheFile = Join-Path $buildDir "CMakeCache.txt"
+    $opensslRoot = $null
+    if (Test-Path $cacheFile) {
+        $match = Select-String -Path $cacheFile -Pattern "^OPENSSL_INCLUDE_DIR:PATH=(.*)$" | Select-Object -First 1
+        if ($match) {
+            $incDir = $match.Matches[0].Groups[1].Value
+            # C:/Program Files/OpenSSL-Win64/include -> C:/Program Files/OpenSSL-Win64
+            $opensslRoot = Split-Path (Split-Path $incDir -Parent) -Parent
+            if (-not $opensslRoot) { $opensslRoot = Split-Path $incDir -Parent }
+        }
+    }
+    # Also try known install paths
+    $opensslSearchPaths = @()
+    if ($opensslRoot) { $opensslSearchPaths += $opensslRoot }
+    $opensslSearchPaths += @(
+        "C:\Program Files\OpenSSL-Win64",
+        "C:\Program Files (x86)\OpenSSL-Win64",
+        "C:\OpenSSL-Win64"
+    )
+    foreach ($sslDir in ($opensslSearchPaths | Select-Object -Unique)) {
+        $binDir = Join-Path $sslDir "bin"
+        if (Test-Path $binDir) { $opensslSearched += $binDir }
+        $libDir = Join-Path $sslDir "lib"
+        if (Test-Path $libDir) { $opensslSearched += $libDir }
+    }
+    # Also search system32 as fallback
+    $opensslSearched += "$env:SystemRoot\System32"
+
+    $opensslCopied = @()
+    foreach ($dir in $opensslSearched) {
+        foreach ($dllName in $opensslDllNames) {
+            $src = Join-Path $dir $dllName
+            if ((Test-Path $src) -and -not (Test-Path "$targetDir\lib\$dllName")) {
+                Copy-Item $src "$targetDir\lib\$dllName"
+                $opensslCopied += $dllName
+            }
+        }
+    }
+    if ($opensslCopied.Count -gt 0) {
+        Write-Host "  (OpenSSL DLLs included: $($opensslCopied -join ', '))"
+    } else {
+        Write-Host "  WARNING: OpenSSL DLLs not found; http module may fail if OpenSSL is not installed on target" -ForegroundColor Yellow
+    }
+
     # Copy stdlib .alc
     $stdlibBuildDir = Join-Path $buildDir "stdlib"
     if (Test-Path $stdlibBuildDir) {
