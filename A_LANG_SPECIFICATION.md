@@ -11782,88 +11782,262 @@ x : void = 5         # OK（void 注解无约束）
 
 ### 18.6 内置函数
 
-当前提供以下内置函数，无需导入即可直接使用：
+内置函数（intrinsics）无需 `import` 即可全局使用。所有内置函数在类型/参数错误时抛 `TypeError`；特定错误（如 `assert` 失败）抛对应异常子类。
 
-**类型转换函数：**
+##### 函数总览
 
-| 函数 | 签名 | 说明 |
-|------|------|------|
-| `bool(x)` | `(any) -> bool` | 转换为布尔值（0/空字符串/void→false，其余→true） |
-| `int(x)` | `(any) -> int` | 转换为整数（float→截断，字符串→解析，bool→0/1） |
-| `float(x)` | `(any) -> float` | 转换为浮点数（int→转换，字符串→解析，bool→0.0/1.0） |
-| `str(x)` | `(any) -> str` | 转换为字符串（使用内置 ToString()）；若 `x` 为 `bytes`，则为 UTF-8 解码（等同 `b.decode()`，无效字节替换为 U+FFFD） |
-| `bytes(x)` | `(str|bytes) -> bytes` | 字符串 → bytes（UTF-8 编码）；bytes → bytes（原样） |
-| `void()` | `() -> void` | 返回 void 值（无值标记，可用于显式赋空） |
-| `fstr(...)` | `(any...) -> str` | 字符串构造函数，将所有参数的字符串表示拼接为单一字符串（参数级拼接，不做 `{...}` 插值；插值请用 `%"..."` 字面量，见 §2.4） |
-| `tensor(arr)` | `(list) -> tensor` | 从数组创建张量（用于 graph 计算图，见 §18.8） |
+| 分类 | 函数 | 状态 |
+|---|---|---|
+| 类型转换 | `bool`/`int`/`float`/`str`/`bytes`/`void`/`fstr`/`tensor` | 已有 |
+| 集合构造 | `list`/`dict`/`set` | 已有 |
+| 类型与属性 | `type`/`isinstance`/`hasattr`/`getattr`/`setattr`/`delattr`/`callable`/`dir`/`vars` | 已有 + 新增 |
+| 数值 | `abs`/`min`/`max`/`sum`/`hash`/`id`/`hex`/`oct`/`bin` | 已有 + 新增 |
+| 迭代 | `len`/`range`/`iter`/`next`/`enumerate`/`zip`/`map`/`filter`/`sorted`/`reversed` | 已有 + 新增 |
+| I/O | `print`/`println`/`eprint`/`readLine`/`input`/`readRaw`/`setRawMode`/`feedInput`/`open`/`format` | 已有 + 新增 |
+| 控制流 | `exit`/`assert`/`eval`/`exec`/`waitGroup` | 已有 |
+| 字符 | `chr`/`ord` | 已有 |
+| 字符串表示 | `repr` | 新增 |
 
-**其他内置函数：**
+---
 
-| 函数 | 签名 | 说明 |
-|------|------|------|
-| `len(x)` | `(any) -> int` | 返回长度（字符串/数组/字典/集合） |
-| `range(n)` / `range(s, e)` / `range(s, e, step)` | `(int[, int[, int]]) -> list` | 生成整数列表 |
-| `chr(n)` | `(int) -> str` | 将整数（Unicode 码点 0–0x10FFFF）编码为 UTF-8 字符串 |
-| `ord(s)` | `(str) -> int` | 从第一个字符解码 UTF-8 → Unicode 码点 |
-| `abs(x)` | `(int|float) -> int|float` | 绝对值 |
-| `min(a, b)` | `(int|float, int|float) -> int|float` | 两数最小值（混合类型→float） |
-| `max(a, b)` | `(int|float, int|float) -> int|float` | 两数最大值（混合类型→float） |
-| `exit(code)` | `(int|float) -> void` | 终止进程 |
-| `print(x)` | `(any) -> void` | 输出到标准输出（等同于 `<:`） |
-| `assert(x)` | `(bool) -> void` | 运行时断言；`x` 必须为**真布尔值**（`SlotBool`），非 truthy 值（如 `1`、`"x"`）会失败。`false` 时抛出 RuntimeError，消息为 `"error: assertion failed, got <value>"`（含源位置 `^~~~` 跨度标记），可被 `try/catch` 捕获 |
-| `assert(x, msg)` | `(bool, str) -> void` | 同上，失败时使用 `msg` 作为错误消息（而非默认的 `"assertion failed, got <value>"`） |
-| `eval(code[, globals, locals])` | `(str[, dict, dict]) -> any` | 动态编译并执行代码字符串，返回最后一个表达式的值。可选 `globals`/`locals` 为字典（`void` 允许，表示使用默认作用域）。规则：`locals` 不可单独提供（必须同时提供 `globals`）；`globals`/`locals` 必须为 dict 或 void。编译错误会抛出 RuntimeError |
-| `exec(code[, globals, locals])` | `(str[, dict, dict]) -> void` | 同 `eval` 但不返回值（仅执行副作用） |
-| `readLine()` | `() -> str` | 从标准输入读取一行（始终返回字符串，仅支持回车/退格/echo）。协程感知：在协程上下文中当输入队列为空时自动让出协程 |
-| `setRawMode(bool)` | `(bool) -> void` | 启用/禁用终端原始模式 |
-| `readRaw(n)` | `(int) -> str\|void` | 读取 stdin 的 n 个原始字节（EOF 返回 void）。协程感知：在协程上下文中当输入队列为空时自动让出协程；在主协程中阻塞 |
-| `input()` | `() -> int|float|str` | 从标准输入读取值，自动类型推断（等同于 `>:input`）。协程感知：在协程上下文中当输入队列为空时自动让出协程 |
-| `feedInput(str)` | `(str) -> void` | 预置输入到内部队列，供 `input()`/`readLine()`/`readRaw()`/`>:input` 消费 |
-| `waitGroup()` | `() -> waitGroup` | 创建 WaitGroup 同步原语（counter=0），支持 `.add(n)`/`.done()`/`.wait()`（见 13.10） |
-| `type(x)` | `(any) -> TypeDesc` | 获取类型描述符，`.name` 返回类型名字符串 |
+##### 类型转换函数
 
-**注意：** `len(x)` 函数与 `.len` 属性功能相同。字符串、数组、字典、集合同时支持 `len(x)` 函数形式和 `x.len` 属性形式（`arr.len`、`str.len`、`d.len`、`s.len`）。
+| 函数 | 签名 | 行为 |
+|---|---|---|
+| `bool(x)` | `(any) -> bool` | 0/0.0/空字符串/空 bytes/void/空容器 → `false`；其余 `true` |
+| `int(x)` | `(any) -> int` | float 截断；bool→0/1；str 解析（base-autodetect：`0x` 前缀 hex、`0` 前缀 octal、否则 decimal） |
+| `float(x)` | `(any) -> float` | int→float；bool→0.0/1.0；str 解析为 double |
+| `str(x)` | `(any) -> str` | 内置 `ToString()`；bytes → UTF-8 解码（无效字节替换 U+FFFD） |
+| `bytes(x)` | `(str\|bytes) -> bytes` | str→UTF-8 编码；bytes 原样返回 |
+| `void()` | `() -> void` | 返回 void（用于显式赋空、无约束类型注解） |
+| `fstr(...)` | `(...any) -> str` | 拼接所有参数的 `ToString()`（不做 `{...}` 插值；插值用 `%"..."` 字面量见 §2.4） |
+| `tensor(list)` | `(list) -> tensor` | 从 list 构造张量（修复 bug：原实现忽略参数） |
 
-**snake_case 拒绝：** 所有内置方法名为 camelCase（如 `.toString()`、`.startsWith()`、`.rfind()`）。VM 在分发方法时**显式拒绝** snake_case 写法，并给出指引错误。例如 `arr.to_string()` 报错 `'to_string' is incorrect, use 'toString'`；`str.startswith("x")` 报错 `'startswith' is incorrect, use 'startsWith'`；`s.to_list()` 报错 `'to_list' is incorrect, use 'toList'`。新增内置方法时必须同时加入对应的 snake_case 拒绝检查。
+**异常**：`TypeError`（参数类型/数量不匹配）；`ValueError`（`int`/`float` 字符串解析失败）
 
-**集合构造函数：**
-
-| 函数 | 签名 | 说明 |
-|------|------|------|
-| `list(...)` | `(any...) -> list` | 从参数创建数组 |
-| `dict(k, v, ...)` | `(any, any...) -> dict` | 从键值对创建字典 |
-| `set(...)` | `(any...) -> set` | 从参数创建集合 |
-
-**示例：**
+**用例**：
 ```al
-# 类型转换
-<: bool(0)          # false
-<: int(3.7)         # 3
-<: float("2.5")     # 2.5
-<: str(42)          # "42"
-
-# 内置函数
-<: len("hello")     # 5
-<: len([1,2,3])     # 3
-nums = range(5)     # [0, 1, 2, 3, 4]
-nums = range(2, 8)  # [2, 3, 4, 5, 6, 7]
-nums = range(0, 10, 2)  # [0, 2, 4, 6, 8]
-<: chr(65)          # "A"
-<: ord("A")         # 65
-<: chr(0x4E2D)      # "中"（UTF-8: 3 bytes）
-<: ord("🀄")        # 126980（从 UTF-8 解码为码点）
-setRawMode(true)
-key = readRaw(1)    # 读 1 个原始字节
-setRawMode(false)
-feedInput("hello")  # 预置输入供 readRaw/readLine 消费
-<: abs(-5)          # 5
-<: min(3, 7)        # 3
-<: max(3, 7)        # 7
-
-# type()
-<: type(42).name    # "int"
-<: type("hi").name  # "str"
+<: bool(0)           # false
+<: bool([])          # false (空容器)
+<: bool("x")         # true
+<: int(3.7)          # 3 (截断)
+<: int("0x1F")       # 31 (hex)
+<: int("017")        # 15 (octal)
+<: float("2.5")      # 2.5
+<: str(42)           # "42"
+<: bytes("hi")       # b"hi"
+<: bytes(b"x")       # b"x" (原样)
 ```
+
+##### 集合构造函数
+
+| 函数 | 签名 | 说明 |
+|---|---|---|
+| `list(...)` | `(...any) -> list` | 从参数构造 list |
+| `dict(k, v, ...)` | `(any, any...) -> dict` | 键值对构造 dict（参数数量必须为偶数） |
+| `set(...)` | `(...any) -> set` | 从参数构造 set（自动去重） |
+
+**异常**：
+- `dict` 奇数参数：`ValueError`
+- `dict`/`set` 不支持的键/元素类型（如嵌套 list）：`TypeError`
+
+##### 类型与属性函数
+
+| 函数 | 签名 | 状态 | 说明 |
+|---|---|---|---|
+| `type(x)` | `(any) -> TypeDesc` | 已有 | 类型描述符；`.name` 返类型名 |
+| `isinstance(x, t)` | `(any, TypeDesc) -> bool` | 新增 | `type(x)` 是否 `t` 或其子类 |
+| `hasattr(obj, name)` | `(any, str) -> bool` | 新增 | 对象是否有属性 |
+| `getattr(obj, name, default)` | `(any, str[, any]) -> any` | 新增 | 取属性；不存在返 `default`（默认 void） |
+| `setattr(obj, name, val)` | `(any, str, any) -> void` | 新增 | 设置属性 |
+| `delattr(obj, name)` | `(any, str) -> void` | 新增 | 删除属性 |
+| `callable(x)` | `(any) -> bool` | 新增 | 是否可调用（function/class） |
+| `dir(obj)` | `(any) -> list[str]` | 新增 | 列出对象属性名 |
+| `vars(obj)` | `(any) -> dict` | 新增 | 返回对象属性 dict |
+
+**用例**：
+```al
+<: type(42).name             # "int"
+<: isinstance(42, int)       # true (假设 int 是类型)
+<: isinstance("x", str)     # true
+<: hasattr(obj, "name")     # true if obj.name exists
+v = getattr(obj, "name", "default")
+setattr(obj, "age", 30)
+<: callable(SomeFunc)       # true
+```
+
+##### 数值函数
+
+| 函数 | 签名 | 状态 | 说明 |
+|---|---|---|---|
+| `abs(x)` | `(int\|float) -> int\|float` | 已有 | 绝对值；类型保持 |
+| `min(*args)` / `min(arr)` | `(...num) -> num` 或 `(list) -> num` | 已有，扩展 | 变参或单 list；int+int→int，混合→float |
+| `max(*args)` / `max(arr)` | `(...num) -> num` 或 `(list) -> num` | 已有，扩展 | 同 `min` |
+| `sum(arr, start)` | `(list[, num=0]) -> num` | 新增 | 求和 |
+| `hash(x)` | `(any) -> int` | 新增 | 哈希值（用于 dict/set 内部） |
+| `id(x)` | `(any) -> int` | 新增 | 对象唯一标识（地址或指针） |
+| `hex(n)` | `(int) -> str` | 新增 | 十六进制（`"0xff"`） |
+| `oct(n)` | `(int) -> str` | 新增 | 八进制（`"0o17"`） |
+| `bin(n)` | `(int) -> str` | 新增 | 二进制（`"0b1010"`） |
+
+**修复要点**：
+- `min`/`max` 扩展为变参（原仅 2 参）；同时支持 `min(arr)` 形式
+- `abs` 保持原行为
+
+##### 迭代函数
+
+| 函数 | 签名 | 状态 | 说明 |
+|---|---|---|---|
+| `len(x)` | `(any) -> int` | 已有 | 长度（str 码点数、bytes 字节数、容器元素数） |
+| `range(n)` / `range(s, e[, step])` | `(int[, int[, int]]) -> list` | 已有 | 整数列表 |
+| `iter(x)` | `(any) -> iterator` | 新增 | 取迭代器 |
+| `next(it)` | `(iterator) -> any` | 新增 | 取下一元素；耗尽抛 `StopIteration` |
+| `enumerate(arr, start)` | `(list[, int=0]) -> iterator` | 新增 | yield `[i, v]` |
+| `zip(*arrs)` | `(...list) -> iterator` | 新增 | yield 多 list 元组（list） |
+| `map(fn, *arrs)` | `(function, ...list) -> iterator` | 新增 | 全局 map（与 `arr.map` 方法并存） |
+| `filter(fn, arr)` | `(function, list) -> iterator` | 新增 | 全局 filter |
+| `sorted(arr, key, reverse)` | `(list[, function[, bool=false]]) -> list` | 新增 | 返回新排序列表（不改原） |
+| `reversed(arr)` | `(list) -> iterator` | 新增 | 反向迭代器（与 `arr.reverse()` in-place 不同） |
+
+**异常**：
+
+| 异常 | 触发条件 |
+|---|---|
+| `TypeError` | 参数类型不匹配 |
+| `StopIteration` | `next` 迭代器耗尽 |
+| `ValueError` | `range` step=0 |
+
+**用例**：
+```al
+<: len("hello")              # 5 (codepoints)
+<: len([1,2,3])              # 3
+<: range(5)                  # [0, 1, 2, 3, 4]
+<: range(0, 10, 2)           # [0, 2, 4, 6, 8]
+
+for pair : enumerate(["a", "b", "c"]) {
+  <: pair[0] + ": " + pair[1]  # "0: a", "1: b", "2: c"
+}
+
+for items : zip([1, 2], ["a", "b"]) {
+  <: items  # [1, "a"], [2, "b"]
+}
+
+squared = list(map(function(x) { return x*x }, [1,2,3]))
+<: squared  # [1, 4, 9]
+
+evens = list(filter(function(x) { return x % 2 == 0 }, [1,2,3,4]))
+<: evens  # [2, 4]
+
+<: sorted([3, 1, 2])         # [1, 2, 3] (新 list)
+<: sorted([3, 1, 2], reverse=true)  # [3, 2, 1]
+```
+
+##### I/O 函数
+
+| 函数 | 签名 | 状态 | 说明 |
+|---|---|---|---|
+| `print(...)` | `(...any) -> void` | 已有，扩展 | 变参，空格分隔输出到 stdout |
+| `println(...)` | `(...any) -> void` | 新增 | print + 换行 |
+| `eprint(...)` | `(...any) -> void` | 新增 | 输出到 stderr |
+| `readLine(prompt)` | `([str]) -> str\|void` | 已有，扩展 | 新增 prompt 参数；EOF 返 void |
+| `input(prompt)` | `([str]) -> str` | 已有，行为变更 | **不再自动推断类型**，返 str（Python 风格）；新增 prompt |
+| `readRaw(n)` | `(int) -> str\|void` | 已有 | 读 n 字节；EOF 返 void |
+| `setRawMode(b)` | `(bool) -> void` | 已有 | 启用/禁用终端 raw 模式 |
+| `feedInput(s)` | `(any) -> void` | 已有 | 预置输入到队列 |
+| `open(path, mode)` | `(str, str="r") -> FileObj` | 新增 | `fs.open` 别名 |
+| `format(x, spec)` | `(any, str) -> str` | 新增 | 格式化（如 `format(3.14, ".2f")` → `"3.14"`） |
+
+**修复要点**：
+- `print` 接受变参（原仅 1 参）
+- `input` 不再自动推断类型（原返 int/float/str；现总返 str）；用户自行用 `int()`/`float()` 转换
+- `readLine` 新增 prompt 参数（打印提示符再读取）
+
+**用例**：
+```al
+print("hello", "world")       # "hello world"
+println("line")                # "line\n"
+eprint("error msg")           # to stderr
+
+name = input("Enter name: ")  # 返 str（不再自动推断）
+age = int(input("Enter age: "))  # 用户手动转 int
+
+f = open("/tmp/x.txt", "r")   # 等同 fs.open
+f.close()
+
+<: format(3.14159, ".2f")    # "3.14"
+```
+
+##### 控制流函数
+
+| 函数 | 签名 | 状态 | 说明 |
+|---|---|---|---|
+| `exit(code)` | `(int=0) -> void` | 已有，行为变更 | **抛 `SystemExit`**（不再 `std::exit`）；未捕获则终止进程 |
+| `assert(cond, msg)` | `(any[, str]) -> void` | 已有，行为变更 | 接受任意 truthy 值（不再强求 bool）；失败抛 `AssertionError` |
+| `eval(code, globals, locals)` | `(str[, dict[, dict]]) -> any` | 已有 | 动态求值 |
+| `exec(code, globals, locals)` | `(str[, dict[, dict]]) -> void` | 已有 | 动态执行 |
+| `waitGroup()` | `() -> waitGroup` | 已有 | WaitGroup 同步原语（见 §13.10） |
+
+**异常**：
+
+| 异常 | 触发条件 |
+|---|---|
+| `SystemExit` | `exit` 调用 |
+| `AssertionError` | `assert` 失败（`cond` falsy） |
+| `TypeError` | 参数类型不匹配 |
+| `RuntimeError` | `eval`/`exec` 编译错误 |
+
+**修复要点**：
+- `exit` 抛 `SystemExit`（不再 `std::exit`），允许 try/finally 清理
+- `assert` 接受任意值（不再强求 `SlotBool`，原 `assert(1)` 会失败）
+- `assert` 失败抛 `AssertionError`（不再用 RuntimeError）
+
+**用例**：
+```al
+assert(x > 0)                  # truthy 检查
+assert(x > 0, "x must be positive")
+
+try {
+  doWork()
+  exit(0)
+} catch e : SystemExit {
+  cleanup()
+  throw  # 传播退出码
+}
+```
+
+##### 字符函数
+
+| 函数 | 签名 | 说明 |
+|---|---|---|
+| `chr(n)` | `(int) -> str` | Unicode 码点 → UTF-8 字符串（0–0x10FFFF；超出返 `""`） |
+| `ord(s)` | `(str) -> int` | 首字符 → Unicode 码点 |
+
+**用例**：
+```al
+<: chr(65)          # "A"
+<: chr(0x4E2D)      # "中"
+<: ord("A")         # 65
+<: ord("中")         # 20013
+```
+
+##### 字符串表示函数（新增）
+
+| 函数 | 签名 | 说明 |
+|---|---|---|
+| `repr(x)` | `(any) -> str` | 明确表示（字符串加引号等） |
+
+**用例**：
+```al
+<: repr("hello")    # "\"hello\"" (含引号)
+<: repr(42)          # "42"
+<: repr([1, 2, 3])   # "[1, 2, 3]"
+```
+
+---
+
+**注意**：`len(x)` 函数与 `.len` 属性功能相同。字符串、数组、字典、集合同时支持 `len(x)` 函数形式和 `x.len` 属性形式（`arr.len`、`str.len`、`d.len`、`s.len`）。
+
+**snake_case 拒绝**：所有内置方法名为 camelCase（如 `.toString()`、`.startsWith()`、`.rfind()`）。VM 在分发方法时**显式拒绝** snake_case 写法，并给出指引错误。例如 `arr.to_string()` 报错 `'to_string' is incorrect, use 'toString'`；`str.startswith("x")` 报错 `'startswith' is incorrect, use 'startsWith'`；`s.to_list()` 报错 `'to_list' is incorrect, use 'toList'`。新增内置方法时必须同时加入对应的 snake_case 拒绝检查。
 
 ### 18.7 其他内置特性
 
