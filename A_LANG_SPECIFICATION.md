@@ -9637,77 +9637,214 @@ text = json.dumps({"a": 1})
 
 `pty` 模块提供跨平台伪终端（pseudo-terminal）功能，用于驱动交互式终端程序，支持字符级输入模拟、超时读取和终端尺寸调整。
 
-- Linux / macOS：基于 POSIX `forkpty()`，创建 master/slave PTY 对。
-- Windows：基于 ConPTY（`CreatePseudoConsole`，要求 Windows 10 1809+）。
+- Linux / macOS：基于 POSIX `forkpty()`，创建 master/slave PTY 对
+- Windows：基于 ConPTY（`CreatePseudoConsole`，要求 Windows 10 1809+ build 17763）
 
-两个平台的行为保持一致：`wait()` 在子进程正常退出时返回退出码（成功为 0）；被外部信号终止时 POSIX 返回 `128 + 信号编号`（Windows 无信号概念，返回进程退出码）；子进程已被 `kill()`/`close()`/之前的 `wait()` 回收后返回 `-1`。`read()` 超时语义相同，`poll()`/`kill()`/`close()` 语义相同。
+两个平台行为一致：
+- `wait()` 返子进程退出码（成功为 0）
+- POSIX 上信号终止返 `128 + 信号编号`（如 SIGKILL=9 → 137）
+- Windows 上信号概念不存在，返进程退出码
+- 子进程已被 `kill()`/`close()`/之前的 `wait()` 回收后返 `-1`
+- `read()`/`poll()`/`kill()`/`close()` 语义跨平台一致
 
 **导入方式：**
 ```al
 import pty
 ```
 
-**函数：**
+##### 模块级函数
 
-| 函数 | 签名 | 说明 |
-|------|------|------|
-| `pty.spawn(argv, rows?, cols?)` | `(list, int?, int?) -> object` | 在伪终端中启动命令，返回 PTY 对象 |
+| 函数 | 签名 | 状态 |
+|---|---|---|
+| `pty.spawn(argv, rows, cols)` | `(list[str], int=24, int=80) -> object` | 已有，行为变更 |
 
-`pty.spawn()` 参数：
+##### `pty.spawn(argv, rows=24, cols=80)`
 
-| 参数 | 类型 | 说明 |
-|------|------|------|
-| `argv` | `list[str]` | 命令及参数数组（至少需要命令名） |
-| `rows` | `int`（可选） | 终端行数（默认 24） |
-| `cols` | `int`（可选） | 终端列数（默认 80） |
+**签名**：`(argv: list[str], rows: int = 24, cols: int = 80) -> object`
 
-> Windows 注意：`argv` 必须是真实可执行程序（如 `cmd.exe`、`powershell.exe`、`python.exe`）。shell 内建命令（如 `echo`）不能直接 spawn，需要借助 `cmd.exe /c echo ...` 等方式。
+**参数**：
 
-**PTY 对象方法：**
+| 参数 | 类型 | 必填 | 默认值 | 说明 |
+|---|---|---|---|---|
+| `argv` | list[str] | 是 | — | 命令及参数数组（**非空**，全为 str） |
+| `rows` | int | 否 | `24` | 终端行数 |
+| `cols` | int | 否 | `80` | 终端列数 |
 
-| 方法 | 签名 | 说明 |
-|------|------|------|
-| `pty:write(data)` | `(str) -> void` | 向 PTY 输入写入数据（同步） |
-| `pty:read(timeoutMs?)` | `(int) -> str` | 读取输出（返回当前可用的数据，可能只包含部分内容，外部应循环读取直到满足条件）；默认超时 1000ms，超时返回空字符串；`timeoutMs < 0` 表示无限等待 |
-| `pty:poll()` | `() -> bool` | 子进程是否已退出（`true`=已退出，可调用 `wait()` 回收退出码）；仍在运行或已被 `wait()`/`kill()`/`close()` 回收后为 `false` |
-| `pty:pid()` | `() -> int` | 返回子进程 PID（已回收或关闭后为 `-1`） |
-| `pty:wait()` | `() -> int` | 等待子进程退出，返回统一退出码（成功为 0）；已回收后返回 `-1` |
-| `pty:kill()` | `() -> void` | 终止子进程（先优雅终止，超时后强制终止；POSIX: SIGTERM→SIGKILL，Windows: Ctrl+C→TerminateProcess） |
-| `pty:close()` | `() -> void` | 终止子进程并释放全部资源（可重复调用） |
-| `pty:setSize(rows, cols)` | `(int, int) -> void` | 调整终端尺寸 |
-| `pty:getSize()` | `() -> dict` | 返回 `{"rows": int, "cols": int}`（Windows 下为最近一次设置的尺寸） |
+**返回值**：PTY 对象，支持 §12.3.11.x 方法
 
-**示例：**
+**协程要求**：同步函数（可在主上下文调用）
+
+**异常**：
+
+| 异常 | 触发条件 | 附加字段 |
+|---|---|---|
+| `TypeError` | 参数类型不匹配（`argv` 非 list、含非 str 元素、为空） | — |
+| `OSError` | `forkpty` 失败（POSIX） | — |
+| `OSError` | `CreatePseudoConsole` 失败（Windows，ConPTY 不可用） | — |
+| `OSError` | `CreatePipe`/`CreateProcess` 失败（Windows） | — |
+
+**Windows 限制**：
+- `argv` 必须是真实可执行程序（`cmd.exe`/`powershell.exe`/`python.exe` 等）
+- shell 内建命令（如 `echo`）不能直接 spawn，需用 `["cmd.exe", "/c", "echo", "hello"]`
+- 启动后约 1 秒延迟（ConPTY DA1 查询响应 worker 线程）
+
+**用例**：
 ```al
 import pty
 import time
 
-# 创建 PTY 运行 echo 命令
+# 用例 1：运行 echo 命令（POSIX）
 p = pty.spawn(["echo", "hello world"], 24, 80)
-
-# 读取输出
 output = p.read(2000)
-<: output          # "hello world\r\n"
-
-# 等待退出并获取退出码
-code = p.wait()    # 0
+<: output  # "hello world\r\n"
+code = p.wait()  # 0
 p.close()
 
-# 创建交互式 PTY
+# 用例 2：交互式 PTY
 p2 = pty.spawn(["bash"], 40, 120)
 p2.write("echo hello\n")
 time.sleep(100)
 result = p2.read(1000)
 <: result
 
-# 调整并查询终端尺寸
-p2.setSize(50, 100)
-size = p2.getSize()   # {"rows": 50, "cols": 100}
+# 用例 3：Windows 内建命令（需 cmd.exe 包装）
+# p3 = pty.spawn(["cmd.exe", "/c", "echo", "hello"], 24, 80)
 
-# 终止子进程
-p2.kill()
-p2.close()
+# 用例 4：参数错误抛 TypeError
+try {
+  pty.spawn([])
+} catch e : TypeError {
+  <: "argv 不能为空"
+}
 ```
+
+---
+
+##### PTY 对象方法
+
+| 方法 | 签名 | 状态 |
+|---|---|---|
+| `pty:write(data)` | `(str\|bytes) -> int` | 已有，行为变更 |
+| `pty:read(timeoutMs)` | `(int=1000) -> str` | 已有 |
+| `pty:readBytes(timeoutMs)` | `(int=1000) -> bytes` | 新增 |
+| `pty:poll()` | `() -> bool` | 已有 |
+| `pty:pid()` | `() -> int` | 已有 |
+| `pty:wait()` | `() -> int` | 已有 |
+| `pty:kill()` | `() -> void` | 已有 |
+| `pty:close()` | `() -> void` | 已有 |
+| `pty:setSize(rows, cols)` | `(int, int) -> void` | 已有 |
+| `pty:getSize()` | `() -> dict` | 已有 |
+| `pty:fileno()` | `() -> int` | 新增 |
+
+##### `pty:write(data)`
+
+**签名**：`(data: str|bytes) -> int`
+
+**参数**：
+
+| 参数 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `data` | str \| bytes | 是 | 写入数据；`str` 自动 UTF-8 编码 |
+
+**返回值**：`int` — 实际写入字节数
+
+**协程要求**：同步函数
+
+**异常**：
+
+| 异常 | 触发条件 |
+|---|---|
+| `TypeError` | 参数类型不匹配（非 str/bytes）或数量不匹配 |
+| `OSError` | PTY 已关闭或写入失败 |
+
+**修复要点**：
+- 返回写入字节数（不再返 `void`）
+- 接受 `str` 与 `bytes`（不再仅 str）
+- 类型错误抛 `TypeError`（不再静默返 `void`）
+- 写入失败抛 `OSError`（不再抛字符串 RuntimeError）
+
+##### `pty:read(timeoutMs=1000)` / `pty:readBytes(timeoutMs=1000)`
+
+**签名**：
+- `pty:read(timeoutMs: int = 1000) -> str`
+- `pty:readBytes(timeoutMs: int = 1000) -> bytes`
+
+**参数**：
+
+| 参数 | 类型 | 必填 | 默认值 | 说明 |
+|---|---|---|---|---|
+| `timeoutMs` | int | 否 | `1000` | 超时毫秒；`< 0` 无限等待；`0` 仅 poll |
+
+**返回值**：
+- `read`：`str` — 当前可读数据（最多 64KB，**部分读**）；超时返 `""`
+- `readBytes`：`bytes` — 原始字节
+
+**协程要求**：
+- 主上下文：同步阻塞
+- `co` 中：dispatch 到线程池并让出
+
+**异常**：
+
+| 异常 | 触发条件 |
+|---|---|
+| `TypeError` | 参数非 int |
+| `OSError` | PTY 已关闭、`poll` 失败、内存分配失败 |
+
+**边界情形**：
+- 子进程退出后 read：POSIX 上 `read` 返 EOF（`""`）；Windows 上管道断裂也返 `""`（不抛）
+- 单次最多 65536 字节；超量需循环读取
+- 超时无数据返 `""`
+
+##### `pty:poll()` / `pty:pid()` / `pty:wait()`
+
+**签名**：
+- `pty:poll() -> bool` — 子进程是否已退出
+- `pty:pid() -> int` — 子进程 PID（已回收为 `-1`）
+- `pty:wait() -> int` — 等待子进程退出并回收，返退出码
+
+**返回值**：
+- `poll`：`true` 已退出；`false` 仍在运行或已回收
+- `pid`：始终返 `int`（PID 或 `-1`）
+- `wait`：POSIX 正常退出返 `WEXITSTATUS`（0-255）；信号终止返 `128 + signal`；Windows 返进程退出码；已回收返 `-1`
+
+**协程要求**：同步函数（POSIX `waitpid` 阻塞调用；Windows `WaitForSingleObject` 阻塞）
+
+**异常**：无（不抛异常）
+
+**注意**：`wait()` 是阻塞调用，不感知协程；调用方应先 `poll()` 确认子进程退出后再 `wait()`，或在主上下文调用。
+
+##### `pty:kill()` / `pty:close()`
+
+**签名**：
+- `pty:kill() -> void` — 终止子进程
+- `pty:close() -> void` — 终止子进程并释放资源
+
+**行为**：
+- POSIX `kill`：先 SIGTERM，2s 后 SIGKILL；如仍卡住关闭 master fd 强制 hangup
+- Windows `kill`：先 Ctrl+C（`0x03`），2s 后 `TerminateProcess`
+- `close`：调用 `kill` 后关闭所有 handle
+
+**协程要求**：同步函数
+
+**异常**：无（幂等，已回收后调用是 no-op）
+
+##### `pty:setSize(rows, cols)` / `pty:getSize()` / `pty:fileno()`
+
+**签名**：
+- `pty:setSize(rows: int, cols: int) -> void`
+- `pty:getSize() -> dict` — 返 `{"rows": int, "cols": int}`
+- `pty:fileno() -> int` — 返回 master fd（POSIX）或 INVALID_HANDLE（Windows）
+
+**异常**：
+
+| 异常 | 触发条件 |
+|---|---|
+| `TypeError` | `setSize` 参数类型不匹配 |
+| `OSError` | PTY 已关闭；`setSize` 的 `ioctl`/`ResizePseudoConsole` 失败 |
+
+**边界情形**：
+- POSIX `getSize`：实时查询内核 `ioctl(TIOCGWINSZ)`
+- Windows `getSize`：返最近一次 `setSize` 设置的值（不查询实时尺寸）
 
 #### 12.3.12 sys 模块（系统与调试钩子）
 
