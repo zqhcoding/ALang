@@ -5657,80 +5657,551 @@ assert(math.random() == r2)
 
 #### 12.3.5 array 模块（数组 / 矩阵）
 
-`array` 模块提供 ndarray（N 维数组）对象，支持 1D 向量与 2D 矩阵的构造、逐元素运算、广播、归约与线性代数操作，底层使用 C++ 存储 float64 数据（row-major）。因 ALang 不支持运算符重载，所有运算通过方法调用完成（如 `a.matmul(b)`）。
+`array` 模块提供 ndarray（N 维数组）对象，支持 1D 向量与 2D 矩阵的构造、逐元素运算、广播、归约与线性代数操作。底层使用 C++ 存储 float64 数据（row-major），所有数值在构造时转换为 `float64`，`.dtype` 恒为 `"float64"`。
+
+**仅支持 1D 与 2D**：3D+ 输入会被拒绝（抛 `ValueError`）。如需 3D+ 张量请用 `tensor` 类型（见 §18.8）。
+
+因 ALang 不支持运算符重载，所有运算通过方法调用完成（如 `a.matmul(b)`）。
 
 **导入方式：**
 ```al
 import array
 ```
 
-**模块级函数：**
+##### 模块级函数总览
 
-| 函数 | 签名 | 说明 |
-|------|------|------|
-| `array.ndarray(list)` | `(list) -> ndarray` | 从（嵌套）列表构造数组；1D 列表→向量，2D 列表→矩阵；要求矩形且元素为数字 |
-| `array.zeros(r[, c])` | `(int[, int]) -> ndarray` | 全零数组；1 个参数→长度 r 的向量，2 个参数→r×c 矩阵 |
-| `array.ones(r[, c])` | `(int[, int]) -> ndarray` | 全一数组；参数同 `zeros` |
-| `array.eye(n)` | `(int) -> ndarray` | n×n 单位矩阵 |
-| `array.arange(stop)` | `(num) -> ndarray` | 生成 `[0, stop)` 向量 |
-| `array.arange(start, stop)` | `(num, num) -> ndarray` | 生成 `[start, stop)` 向量 |
-| `array.arange(start, stop, step)` | `(num, num, num) -> ndarray` | 按步长生成向量（step 可为负） |
-| `array.zerosLike(a)` | `(ndarray) -> ndarray` | 与 a 同形状的全零数组 |
-| `array.onesLike(a)` | `(ndarray) -> ndarray` | 与 a 同形状的全一数组 |
+| 函数 | 签名 | 状态 |
+|---|---|---|
+| `array.ndarray(list)` | `(list) -> ndarray` | 已有，行为变更 |
+| `array.zeros(r[, c])` | `(int[, int]) -> ndarray` | 已有 |
+| `array.ones(r[, c])` | `(int[, int]) -> ndarray` | 已有 |
+| `array.eye(n)` | `(int) -> ndarray` | 已有 |
+| `array.arange(stop)` / `(start, stop[, step])` | `(num[, num[, num]]) -> ndarray` | 已有，行为变更（修复半开区间 bug） |
+| `array.zerosLike(a)` | `(ndarray) -> ndarray` | 已有 |
+| `array.onesLike(a)` | `(ndarray) -> ndarray` | 已有 |
+| `array.linspace(start, stop, num)` | `(num, num[, int=50]) -> ndarray` | 新增 |
+| `array.diag(list|ndarray)` | `(list\|ndarray) -> ndarray` | 新增 |
+| `array.full(shape, val)` | `(int\|list, num) -> ndarray` | 新增 |
+| `array.identity(n)` | `(int) -> ndarray` | 新增（`eye(n)` 别名） |
+| `array.fromBytes(bytes, dtype)` | `(bytes[, str="float64"]) -> ndarray` | 新增 |
 
-**ndarray 属性：**
+---
 
-| 属性 | 类型 | 说明 |
-|------|------|------|
-| `a.shape` | `list[int]` | 形状；向量 `[n]`，矩阵 `[r, c]` |
-| `a.ndim` | `int` | 维度（1 或 2） |
-| `a.size` | `int` | 元素总数 |
-| `a.dtype` | `str` | 数据类型（恒为 `"float64"`） |
+##### `array.ndarray(list)`
 
-**ndarray 方法：**
+**签名**：`(list: list) -> ndarray`
 
-| 方法 | 签名 | 说明 |
-|------|------|------|
-| `a.toList()` | `() -> list` | 转为（嵌套）列表，元素为 float |
-| `a.matmul(b)` | `(ndarray) -> ndarray \| float` | 矩阵乘法；`1D@1D`→标量，`2D@2D`→矩阵，`2D@1D`/`1D@2D`→向量 |
-| `a.dot(b)` | `(ndarray) -> ndarray \| float` | 点积/矩阵乘法（同 matmul） |
-| `a.transpose()` | `() -> ndarray` | 转置；2D 交换行列，1D 返回副本 |
-| `a.inverse()` | `() -> ndarray` | 方阵求逆（Gauss-Jordan，带部分主元）；奇异矩阵报错 |
-| `a.det()` | `() -> float` | 方阵行列式（高斯消元，带部分主元）；奇异→0 |
-| `a.add(x)` | `(num \| ndarray) -> ndarray` | 逐元素加；支持标量、同形状数组、1D 行广播（`(r,c) op (c,)`） |
-| `a.sub(x)` | `(num \| ndarray) -> ndarray` | 逐元素减（广播规则同 add） |
-| `a.mul(x)` | `(num \| ndarray) -> ndarray` | 逐元素乘（广播规则同 add） |
-| `a.div(x)` | `(num \| ndarray) -> ndarray` | 逐元素除（广播规则同 add） |
-| `a.sum()` | `() -> float` | 所有元素求和 |
-| `a.mean()` | `() -> float` | 所有元素平均值 |
-| `a.max()` | `() -> float` | 最大值 |
-| `a.min()` | `() -> float` | 最小值 |
-| `a.abs()` | `() -> ndarray` | 逐元素绝对值 |
-| `a.sqrt()` | `() -> ndarray` | 逐元素平方根 |
-| `a.reshape(r, c)` | `(int, int) -> ndarray` | 重塑形状；`r` 或 `c` 可传 `-1` 自动推断（元素总数不变） |
+**参数**：
 
-**错误处理：** 维度不匹配（matmul 内维不等、逐元素形状不匹配）、非矩形输入、非法尺寸、奇异矩阵求逆、reshape 尺寸不符、step 为 0 时抛出可捕获的 RuntimeError（`try/catch`）。
+| 参数 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `list` | list | 是 | （嵌套）列表；1D 列表 → 向量，2D 列表 → 矩阵 |
 
-**示例（GEMM）：**
+**返回值**：`ndarray` — 1D 或 2D 数组，元素转换为 `float64`
+
+**异常**：
+
+| 异常 | 触发条件 |
+|---|---|
+| `TypeError` | 参数非 list 或数量不匹配 |
+| `ValueError` | 非 rectangular 2D 输入；混合 1D/2D；非数值元素；3D+ 输入；空 list |
+
+**边界情形**：
+- 1D：`[1, 2, 3]` → shape `[3]`
+- 2D：`[[1, 2], [3, 4]]` → shape `[2, 2]`
+- 混合 int/float：自动转 `float64`
+- 单元素 1D：`[42]` → shape `[1]`
+- 1×1 2D：`[[42]]` → shape `[1, 1]`
+- 3D+ 输入：`[[[1,2]]]` 抛 `ValueError`（内部 list 被视为非数值元素）
+
+**用例**：
 ```al
 import array
 
-a = array.ndarray([
-  [1, 2, 3, 4, 5],
-  [6, 7, 8, 9, 10],
-  [11, 12, 13, 14, 15],
-  [16, 17, 18, 19, 20]
-])
-b = array.ndarray([
-  [1, 2, 3, 4],
-  [2, 3, 4, 5],
-  [3, 4, 5, 6],
-  [4, 5, 6, 7],
-  [5, 6, 7, 8]
-])
-c = a.matmul(b)            # 4x4 矩阵
+# 1D 向量
+v = array.ndarray([1, 2, 3, 4])
+assert(v.shape[0] == 4 && v.ndim == 1)
+
+# 2D 矩阵
+m = array.ndarray([[1, 2, 3], [4, 5, 6]])
+assert(m.shape[0] == 2 && m.shape[1] == 3 && m.ndim == 2)
+
+# 混合 int/float
+mix = array.ndarray([1, 2.5, 3])
+assert(mix.toList()[1] == 2.5)
+
+# 非矩形抛 ValueError
+try {
+  array.ndarray([[1, 2], [3]])
+} catch e : ValueError {
+  <: "非矩形"
+}
+```
+
+##### `array.zeros(r[, c])` / `array.ones(r[, c])` / `array.full(shape, val)`
+
+**签名**：
+- `array.zeros(r: int, c: int = void) -> ndarray` — 全零数组
+- `array.ones(r: int, c: int = void) -> ndarray` — 全一数组
+- `array.full(shape: int|list, val: num) -> ndarray` — 用 `val` 填充
+
+**参数**：
+
+| 函数 | 参数 | 说明 |
+|---|---|---|
+| `zeros` / `ones` | `r` (int, 必填) | 行数（2D）或长度（1D） |
+| `zeros` / `ones` | `c` (int, 可选) | 列数；省略 → 1D 向量 |
+| `full` | `shape` (int 或 `[r, c]`) | 形状 |
+| `full` | `val` (num, 必填) | 填充值 |
+
+**返回值**：`ndarray`
+
+**异常**：
+
+| 异常 | 触发条件 |
+|---|---|
+| `TypeError` | 参数类型不匹配 |
+| `ValueError` | `r <= 0` 或 `c <= 0` |
+
+**用例**：
+```al
+import array
+
+a = array.zeros(5)              # 1D, shape [5], all 0.0
+b = array.zeros(2, 3)           # 2D, shape [2, 3]
+c = array.ones(4)               # 1D, shape [4], all 1.0
+d = array.full(3, 7.5)          # 1D, shape [3], all 7.5
+e = array.full([2, 2], -1)      # 2D, shape [2, 2], all -1.0
+```
+
+##### `array.eye(n)` / `array.identity(n)`
+
+**签名**：
+- `array.eye(n: int) -> ndarray` — n×n 单位矩阵
+- `array.identity(n: int) -> ndarray` — `eye(n)` 别名
+
+**返回值**：2D ndarray，对角线为 1.0，其余为 0.0
+
+**异常**：
+
+| 异常 | 触发条件 |
+|---|---|
+| `TypeError` | 参数非 int |
+| `ValueError` | `n <= 0` |
+
+**用例**：
+```al
+import array
+I = array.eye(3)
+# [[1, 0, 0],
+#  [0, 1, 0],
+#  [0, 0, 1]]
+```
+
+##### `array.arange(stop)` / `(start, stop[, step])`
+
+**签名**：
+- `array.arange(stop: num) -> ndarray` — `[0, stop)`
+- `array.arange(start: num, stop: num) -> ndarray` — `[start, stop)`
+- `array.arange(start: num, stop: num, step: num) -> ndarray` — 按步长
+
+**参数**：
+
+| 参数 | 类型 | 必填 | 默认值 | 说明 |
+|---|---|---|---|---|
+| `start` | num | 否 | `0` | 起始值 |
+| `stop` | num | 是 | — | 结束值（**不包含**） |
+| `step` | num | 否 | `1` | 步长；可为负 |
+
+**返回值**：1D ndarray，元素 `start + i*step`，`i ∈ [0, count)`
+
+**异常**：
+
+| 异常 | 触发条件 |
+|---|---|
+| `TypeError` | 参数类型不匹配 |
+| `ValueError` | `step == 0` |
+
+**修复要点**：
+- **半开区间 bug 修复**：`array.arange(10, 0, -3)` 现正确返回 `[10, 7, 4, 1]`（4 元素）；原实现错误返回 3 元素（公式 `(start-stop)/(-step)` 向下取整导致边界值 `1` 被遗漏）
+- `step > 0` 与 `stop <= start`：返空数组
+- `step < 0` 与 `stop >= start`：返空数组
+
+**用例**：
+```al
+import array
+
+<: array.arange(5).toList()              # [0, 1, 2, 3, 4]
+<: array.arange(1, 7).toList()          # [1, 2, 3, 4, 5, 6]
+<: array.arange(0, 10, 2).toList()       # [0, 2, 4, 6, 8]
+<: array.arange(5, 1, -2).toList()       # [5, 3]
+<: array.arange(10, 0, -3).toList()      # [10, 7, 4, 1] (fix bug)
+<: array.arange(0.0, 1.0, 0.25).toList()  # [0.0, 0.25, 0.5, 0.75]
+```
+
+##### `array.linspace(start, stop, num=50)`
+
+**签名**：`(start: num, stop: num, num: int = 50) -> ndarray`
+
+**返回值**：1D ndarray，`num` 个等距样本，包含 `start` 与 `stop` 两端
+
+**异常**：
+
+| 异常 | 触发条件 |
+|---|---|
+| `TypeError` | 参数类型不匹配 |
+| `ValueError` | `num < 1` |
+
+**用例**：
+```al
+import array
+<: array.linspace(0, 1, 5).toList()   # [0.0, 0.25, 0.5, 0.75, 1.0]
+<: array.linspace(-1, 1, 3).toList()  # [-1.0, 0.0, 1.0]
+```
+
+##### `array.diag(list|ndarray)`
+
+**签名**：`(input: list|ndarray) -> ndarray`
+
+**返回值**：2D 方阵，对角线为输入元素，其余为 0
+
+**用例**：
+```al
+import array
+d = array.diag([1, 2, 3])
+# [[1, 0, 0],
+#  [0, 2, 0],
+#  [0, 0, 3]]
+```
+
+##### `array.zerosLike(a)` / `array.onesLike(a)`
+
+**签名**：
+- `array.zerosLike(a: ndarray) -> ndarray` — 同形状全零
+- `array.onesLike(a: ndarray) -> ndarray` — 同形状全一
+
+**异常**：`TypeError`（参数非 ndarray）
+
+##### `array.fromBytes(bytes, dtype="float64")`
+
+**签名**：`(data: bytes, dtype: str = "float64") -> ndarray`
+
+**参数**：
+
+| 参数 | 类型 | 必填 | 默认值 | 说明 |
+|---|---|---|---|---|
+| `data` | bytes | 是 | — | 原始字节 |
+| `dtype` | str | 否 | `"float64"` | 仅支持 `"float64"`（其他值抛 `ValueError`） |
+
+**返回值**：1D ndarray，字节按 little-endian float64 解释
+
+**异常**：
+
+| 异常 | 触发条件 |
+|---|---|
+| `TypeError` | 参数类型不匹配 |
+| `ValueError` | `dtype` 非 `"float64"`；字节数非 8 的倍数 |
+
+---
+
+##### ndarray 属性
+
+| 属性 | 类型 | 说明 |
+|---|---|---|
+| `.shape` | `list[int]` | 形状；向量 `[n]`，矩阵 `[r, c]` |
+| `.ndim` | `int` | 维度数（1 或 2，无 3D+） |
+| `.size` | `int` | 元素总数（`r*c` 或 `n`） |
+| `.dtype` | `str` | 恒为 `"float64"` |
+| `.T` | `ndarray` | `transpose()` 属性别名（新增） |
+
+##### ndarray 方法总览
+
+| 方法 | 签名 | 状态 |
+|---|---|---|
+| `a.toList()` | `() -> list` | 已有 |
+| `a.matmul(b)` | `(ndarray) -> ndarray\|float` | 已有 |
+| `a.dot(b)` | `(ndarray) -> ndarray\|float` | 已有 |
+| `a.transpose()` | `() -> ndarray` | 已有 |
+| `a.inverse()` | `() -> ndarray` | 已有，行为变更 |
+| `a.det()` | `() -> float` | 已有 |
+| `a.add/sub/mul/div(x)` | `(num\|ndarray) -> ndarray` | 已有 |
+| `a.sum/mean/max/min()` | `() -> float` | 已有 |
+| `a.abs/sqrt()` | `() -> ndarray` | 已有 |
+| `a.reshape(r, c)` | `(int, int) -> ndarray` | 已有，行为变更 |
+| `a.norm(p)` | `([num=2]) -> float` | 新增 |
+| `a.trace()` | `() -> float` | 新增 |
+| `a.fill(val)` | `(num) -> void` | 新增 |
+| `a.flatten()` | `() -> ndarray` | 新增 |
+| `a.copy()` | `() -> ndarray` | 新增 |
+| `a.at(i[, j])` | `(int[, int]) -> float` | 新增 |
+| `a.set(i[, j], val)` | `(int[, int], num) -> void` | 新增 |
+| `a.row(i)` | `(int) -> ndarray` | 新增 |
+| `a.col(j)` | `(int) -> ndarray` | 新增 |
+| `a.apply(fn)` | `(function) -> ndarray` | 新增 |
+
+---
+
+##### `a.toList()` / `a.copy()` / `a.flatten()` / `a.fill(val)`
+
+**签名**：
+- `a.toList() -> list` — 转（嵌套）list，元素为 float
+- `a.copy() -> ndarray` — 深拷贝
+- `a.flatten() -> ndarray` — 摊平为 1D（行优先）
+- `a.fill(val: num) -> void` — 原地填充
+
+**用例**：
+```al
+import array
+m = array.ndarray([[1, 2], [3, 4]])
+<: m.toList()             # [[1.0, 2.0], [3.0, 4.0]]
+c = m.copy()
+m.fill(0)
+<: m.toList()             # [[0.0, 0.0], [0.0, 0.0]]
+<: c.toList()             # [[1.0, 2.0], [3.0, 4.0]] (不受影响)
+<: m.flatten().toList()   # [0.0, 0.0, 0.0, 0.0]
+```
+
+##### `a.matmul(b)` / `a.dot(b)`
+
+**签名**：`(b: ndarray) -> ndarray | float`
+
+**返回值**（依形状组合）：
+
+| `a` 形状 | `b` 形状 | 返回类型 | 说明 |
+|---|---|---|---|
+| `(n,)` | `(n,)` | `float` | 标量点积 |
+| `(m, n)` | `(n, p)` | `ndarray [m, p]` | 矩阵乘 |
+| `(m, n)` | `(n,)` | `ndarray [m]` | 矩阵-向量 |
+| `(n,)` | `(n, p)` | `ndarray [p]` | 向量-矩阵 |
+
+`dot` 与 `matmul` 行为完全一致。
+
+**异常**：
+
+| 异常 | 触发条件 |
+|---|---|
+| `TypeError` | 参数非 ndarray |
+| `ValueError` | 内维不匹配；1D 长度不匹配；不支持的形状组合 |
+
+**用例**：
+```al
+import array
+
+# 矩阵乘
+a = array.ndarray([[1, 2, 3, 4, 5],
+                   [6, 7, 8, 9, 10],
+                   [11, 12, 13, 14, 15],
+                   [16, 17, 18, 19, 20]])
+b = array.ndarray([[1, 2, 3, 4],
+                   [2, 3, 4, 5],
+                   [3, 4, 5, 6],
+                   [4, 5, 6, 7],
+                   [5, 6, 7, 8]])
+c = a.matmul(b)  # shape [4, 4]
 assert(c.shape[0] == 4 && c.shape[1] == 4)
 assert(c.toList()[0][0] == 55)
+
+# 向量点积
+v1 = array.ndarray([1, 2, 3])
+v2 = array.ndarray([4, 5, 6])
+<: v1.dot(v2)  # 32.0 (1*4 + 2*5 + 3*6)
+```
+
+##### `a.transpose()` / `a.T`
+
+**签名**：`a.transpose() -> ndarray`
+
+**返回值**：
+- 1D：返副本（同形状）
+- 2D：返转置矩阵 shape `[c, r]`
+
+`.T` 是 `transpose()` 的属性别名。
+
+##### `a.inverse()` / `a.det()`
+
+**签名**：
+- `a.inverse() -> ndarray` — 方阵求逆（Gauss-Jordan，带部分主元）
+- `a.det() -> float` — 行列式（高斯消元，带部分主元）
+
+**异常**：
+
+| 异常 | 触发条件 |
+|---|---|
+| `ValueError` | 非方阵；空矩阵 |
+| `ArithmeticError` | 奇异矩阵求逆（`inverse`）；`det` 奇异返 `0.0`（不抛） |
+
+**用例**：
+```al
+import array
+
+m = array.ndarray([[4, 7], [2, 6]])
+inv = m.inverse()
+det = m.det()
+<: det                       # 10.0 (4*6 - 7*2)
+
+# 奇异矩阵
+singular = array.ndarray([[1, 2], [2, 4]])
+try {
+  singular.inverse()
+} catch e : ArithmeticError {
+  <: "奇异矩阵不可逆"
+}
+<: singular.det()           # 0.0 (不抛)
+```
+
+##### `a.add/sub/mul/div(x)` — 逐元素运算与广播
+
+**签名**：`a.add(x: num | ndarray) -> ndarray` （sub/mul/div 同）
+
+**参数**：`x` 可为标量（num）或 ndarray
+
+**广播规则**（有限）：
+- 标量与任意形状：✓
+- 2D `(m, n)` 与 1D `(n,)`：行广播 ✓（每行加向量）
+- 1D `(n,)` 与 1D `(n,)`：✓
+- 2D `(m, n)` 与 2D `(m, n)`：✓
+- 1D `(m,)` 与 2D `(m, n)`：✗（无列广播）
+- 不支持 NumPy 完整广播规则
+
+**返回值**：新 ndarray（不修改原数组）
+
+**异常**：
+
+| 异常 | 触发条件 |
+|---|---|
+| `TypeError` | 参数类型不匹配 |
+| `ValueError` | 形状不匹配（且不满足广播规则） |
+| `ArithmeticError` | `div` 除以零（修复：不再返 inf） |
+
+**用例**：
+```al
+import array
+
+a = array.ndarray([[1, 2], [3, 4]])
+b = array.ndarray([10, 20])
+
+<: a.add(1).toList()         # [[2, 3], [4, 5]] (标量)
+<: a.add(b).toList()         # [[11, 22], [13, 24]] (行广播)
+<: a.mul(2).toList()         # [[2, 4], [6, 8]]
+<: a.sub(b).toList()         # [[-9, -18], [-7, -16]]
+```
+
+##### `a.sum/mean/max/min()` — 归约
+
+**签名**：`() -> float`
+
+**返回值**：所有元素的归约值（float）
+
+**异常**：
+
+| 异常 | 触发条件 |
+|---|---|
+| `TypeError` | ndarray 无效 |
+| `ValueError` | `mean`/`max`/`min` 的 ndarray 为空 |
+
+**边界情形**：
+- `sum` 空 ndarray 返 `0.0`
+- `max`/`min`/`mean` 空 ndarray 抛 `ValueError`
+
+##### `a.abs()` / `a.sqrt()` — 逐元素一元运算
+
+**签名**：`() -> ndarray`
+
+**行为**：
+- `abs`：逐元素 `fabs`
+- `sqrt`：逐元素 `sqrt`；负数返 nan（不抛）
+
+##### `a.reshape(r, c)`
+
+**签名**：`(r: int, c: int) -> ndarray`
+
+**参数**：
+
+| 参数 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `r` | int | 是 | 行数；`-1` 自动推断 |
+| `c` | int | 是 | 列数；`-1` 自动推断 |
+
+**返回值**：新 ndarray（不修改原数组），shape `[r, c]`
+
+**修复要点**（相对当前实现）：
+- 允许 reshape 回 1D：`reshape(1, n)` 或 `reshape(n, 1)` 视为 2D shape `[1, n]` 或 `[n, 1]`；用户可通过 `.flatten()` 摊平回 1D
+- `r` 与 `c` 不可同时为 `-1`
+
+**异常**：
+
+| 异常 | 触发条件 |
+|---|---|
+| `TypeError` | 参数类型不匹配 |
+| `ValueError` | `r` 与 `c` 同时为 `-1`；`r*c != size`；推断失败 |
+
+**用例**：
+```al
+import array
+
+a = array.arange(6)
+m = a.reshape(2, 3)
+<: m.shape                  # [2, 3]
+m2 = a.reshape(-1, 2)        # 自动推断 r=3
+<: m2.shape                  # [3, 2]
+m3 = a.reshape(3, -1)        # 自动推断 c=2
+<: m3.shape                  # [3, 2]
+```
+
+##### `a.norm(p=2)` / `a.trace()` — 新增
+
+**签名**：
+- `a.norm(p: num = 2) -> float` — Lp 范数（`sqrt(sum(x_i^p))` for p≥1）
+- `a.trace() -> float` — 矩阵迹（对角线元素和）
+
+**异常**：
+
+| 异常 | 触发条件 |
+|---|---|
+| `ValueError` | `trace` 的矩阵非方阵；`norm` 的 `p < 1` |
+
+**用例**：
+```al
+import array
+
+v = array.ndarray([3, 4])
+<: v.norm(2)                 # 5.0 (欧几里得范数)
+<: v.norm(1)                 # 7.0 (L1 范数)
+
+m = array.ndarray([[1, 2], [3, 4]])
+<: m.trace()                 # 5.0 (1 + 4)
+```
+
+##### `a.at(i[, j])` / `a.set(i[, j], val)` / `a.row(i)` / `a.col(j)` / `a.apply(fn)` — 新增
+
+**签名**：
+- `a.at(i: int[, j: int]) -> float` — 元素访问（1D 单参，2D 双参）
+- `a.set(i: int[, j: int], val: num) -> void` — 元素赋值
+- `a.row(i: int) -> ndarray` — 取第 `i` 行（1D）
+- `a.col(j: int) -> ndarray` — 取第 `j` 列（1D）
+- `a.apply(fn: function) -> ndarray` — 逐元素应用函数 `fn(x) -> num`
+
+**异常**：
+
+| 异常 | 触发条件 |
+|---|---|
+| `TypeError` | 参数类型不匹配；`apply` 的 `fn` 非 function |
+| `ValueError` | 索引越界 |
+
+**用例**：
+```al
+import array
+
+m = array.ndarray([[1, 2, 3], [4, 5, 6]])
+<: m.at(0, 1)                # 2.0
+m.set(1, 2, 99)
+<: m.at(1, 2)                # 99.0
+
+row = m.row(0)               # [1.0, 2.0, 3.0]
+col = m.col(1)               # [2.0, 5.0]
+
+squared = m.apply(function(x) { return x * x })
+<: squared.toList()          # [[1.0, 4.0, 9.0], [16.0, 25.0, 36.0]]
 ```
 
 #### 12.3.6 fs 模块（文件系统）
