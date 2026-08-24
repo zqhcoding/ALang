@@ -434,52 +434,164 @@ foreach ($targetDir in $targetDirs) {
         throw "hv.dll not found in build tree; http module will fail to load at runtime"
     }
 
-    # Copy OpenSSL DLLs (dependencies of hv.dll and http.dll)
-    $opensslDllNames = @("libcrypto-4-x64.dll", "libssl-4-x64.dll", "libcrypto-3-x64.dll", "libssl-3-x64.dll")
-    $opensslSearched = @()
-    # Derive OpenSSL root from CMake cache OPENSSL_INCLUDE_DIR
+    # ==========================================================================
+    # Dependency-aware OpenSSL bundling (replaces hardcoded DLL name lists)
+    #
+    # Strategy:
+    #   1. Byte-scan the freshly-built http.dll and hv.dll to extract the actual
+    #      DLL names they import (e.g. libcrypto-4-x64.dll, WS2_32.dll, etc.).
+    #   2. For each non-self dependency, simulate the Windows DLL search order:
+    #        <target>\lib  →  <opensslRoot>\bin  →  <opensslRoot>\lib  →  System32
+    #   3. If found only in System32, use Authenticode signature to distinguish
+    #      genuine Windows components (Microsoft-signed) from third-party DLLs
+    #      that happen to be installed there (unsigned or non-Microsoft cert).
+    #   4. If a third-party DLL is found in System32 but NOT in the OpenSSL root,
+    #      copy from System32 as a last resort with a warning about provenance.
+    #   5. If a dependency is not found anywhere, fail the build immediately.
+    # ==========================================================================
+
+    # -- Step 1: Extract import names from the freshly-built DLLs via byte scan --
+    # We scan the raw binary for patterns matching DLL names (ASCII, no nulls,
+    # typical Windows DLL naming).  This is deliberately imprecise: a name like
+    # "KERNEL32.dll" may appear as a string literal too, but filtering by the
+    # resolution check below makes false positives harmless (they just won't
+    # resolve to a non-system DLL and get skipped).
+    $dllNamePattern = '[a-zA-Z0-9_\-.]+\.dll'
+    $importNames = @{}
+    foreach ($dll in @("$targetDir\lib\http.dll", "$targetDir\lib\hv.dll")) {
+        if (-not (Test-Path $dll)) { continue }
+        $bytes = [IO.File]::ReadAllBytes($dll)
+        $text  = [Text.Encoding]::ASCII.GetString($bytes)
+        [regex]::Matches($text, $dllNamePattern) | ForEach-Object {
+            $name = $_.Value
+            if ($name -ne [IO.Path]::GetFileName($dll)) {
+                $importNames[$name] = $true
+            }
+        }
+    }
+
+    # -- Step 2: Determine OpenSSL root from CMakeCache (single source of truth) --
+    # OPENSSL_INCLUDE_DIR is the only reliable path find_package(OpenSSL) writes
+    # on all Windows installs (Shining Light, vcpkg, MSYS2, etc.).  Root is two
+    # directory levels above include/ (e.g. C:/…/OpenSSL-Win64/include → root).
     $cacheFile = Join-Path $buildDir "CMakeCache.txt"
     $opensslRoot = $null
     if (Test-Path $cacheFile) {
         $match = Select-String -Path $cacheFile -Pattern "^OPENSSL_INCLUDE_DIR:PATH=(.*)$" | Select-Object -First 1
         if ($match) {
-            $incDir = $match.Matches[0].Groups[1].Value
-            # C:/Program Files/OpenSSL-Win64/include -> C:/Program Files/OpenSSL-Win64
-            $opensslRoot = Split-Path (Split-Path $incDir -Parent) -Parent
-            if (-not $opensslRoot) { $opensslRoot = Split-Path $incDir -Parent }
+            $incDir   = $match.Matches[0].Groups[1].Value
+            # OPENSSL_INCLUDE_DIR is <root>/include — one level up is root
+            $rootGuess = Split-Path $incDir -Parent
+            if ($rootGuess) { $opensslRoot = $rootGuess }
         }
     }
-    # Also try known install paths
-    $opensslSearchPaths = @()
-    if ($opensslRoot) { $opensslSearchPaths += $opensslRoot }
-    $opensslSearchPaths += @(
-        "C:\Program Files\OpenSSL-Win64",
-        "C:\Program Files (x86)\OpenSSL-Win64",
-        "C:\OpenSSL-Win64"
-    )
-    foreach ($sslDir in ($opensslSearchPaths | Select-Object -Unique)) {
-        $binDir = Join-Path $sslDir "bin"
-        if (Test-Path $binDir) { $opensslSearched += $binDir }
-        $libDir = Join-Path $sslDir "lib"
-        if (Test-Path $libDir) { $opensslSearched += $libDir }
-    }
-    # Also search system32 as fallback
-    $opensslSearched += "$env:SystemRoot\System32"
 
-    $opensslCopied = @()
-    foreach ($dir in $opensslSearched) {
-        foreach ($dllName in $opensslDllNames) {
-            $src = Join-Path $dir $dllName
-            if ((Test-Path $src) -and -not (Test-Path "$targetDir\lib\$dllName")) {
-                Copy-Item $src "$targetDir\lib\$dllName"
-                $opensslCopied += $dllName
+    # -- Step 3: Resolve each dependency and bundle non-OS third-party DLLs --
+    $depsCopied = @()
+    foreach ($depName in $importNames.Keys) {
+        # Skip if already present in the target (e.g. hv.dll copied earlier)
+        if (Test-Path "$targetDir\lib\$depName") { continue }
+
+        $resolved = $null
+        $source   = ""
+
+        # Search order: target → OpenSSL root → System32
+        $searchOrder = @()
+        $searchOrder += "$targetDir\lib"
+        if ($opensslRoot) {
+            $searchOrder += (Join-Path $opensslRoot "bin")
+            $searchOrder += (Join-Path $opensslRoot "lib")
+        }
+        $searchOrder += "$env:SystemRoot\System32"
+
+        foreach ($dir in $searchOrder) {
+            $candidate = Join-Path $dir $depName
+            if (Test-Path $candidate) {
+                $resolved = $candidate
+                $source   = $dir
+                break
             }
         }
+
+        if (-not $resolved) {
+            # Not found anywhere — hard failure: unresolvable dependency
+            throw "Dependency '$depName' (imported by http.dll/hv.dll) not found in target, OpenSSL root, or System32"
+        }
+
+        # If the only source is System32, check whether it is a genuine
+        # Windows component via Authenticode signature.  Third-party DLLs
+        # that happen to sit in System32 (e.g. OpenSSL installed by the
+        # Shining Light project) are NOT signed by Microsoft and should
+        # still be bundled to ensure portability.
+        if ($source -eq "$env:SystemRoot\System32") {
+            $sig = Get-AuthenticodeSignature $resolved -ErrorAction SilentlyContinue
+            $isMicrosoft = ($sig.Status -eq "Valid") -and
+                           ($sig.SignerCertificate.Subject -like "*Microsoft*")
+            if ($isMicrosoft) {
+                # Genuine Windows component — do NOT bundle; it is available
+                # on every Windows machine and bundling it risks version skew.
+                continue
+            }
+            # Third-party DLL in System32 — prefer OpenSSL root copy for
+            # provenance traceability; fall back to System32 with a warning.
+            $rootCopy = $null
+            if ($opensslRoot) {
+                foreach ($sub in @("bin", "lib")) {
+                    $c = Join-Path (Join-Path $opensslRoot $sub) $depName
+                    if (Test-Path $c) { $rootCopy = $c; break }
+                }
+            }
+            if ($rootCopy) {
+                $resolved = $rootCopy
+                $source   = $opensslRoot
+            } else {
+                Write-Host "  WARNING: Bundling '$depName' from System32 (no copy found in OpenSSL root $opensslRoot)" -ForegroundColor Yellow
+            }
+        }
+
+        Copy-Item $resolved "$targetDir\lib\$depName"
+        $depsCopied += "$depName (from $source)"
     }
-    if ($opensslCopied.Count -gt 0) {
-        Write-Host "  (OpenSSL DLLs included: $($opensslCopied -join ', '))"
-    } else {
-        Write-Host "  WARNING: OpenSSL DLLs not found; http module may fail if OpenSSL is not installed on target" -ForegroundColor Yellow
+
+    if ($depsCopied.Count -gt 0) {
+        Write-Host "  (Bundled non-OS dependencies: $($depsCopied -join ', '))"
+    }
+
+    # ==========================================================================
+    # Post-collection dependency audit
+    #
+    # Re-scan every .dll in target/lib to ensure ALL import dependencies are
+    # resolvable: either present in target/lib (bundled) or a genuine Windows
+    # component (Authenticode-signed by Microsoft).  Any unresolvable or
+    # non-Microsoft third-party dependency that is NOT bundled means the build
+    # output is not self-contained — fail the build to surface this early.
+    # ==========================================================================
+    $auditDlls = Get-ChildItem "$targetDir\lib\*.dll" -ErrorAction SilentlyContinue
+    foreach ($dllFile in $auditDlls) {
+        $dllName = $dllFile.Name
+        $bytes = [IO.File]::ReadAllBytes($dllFile.FullName)
+        $text  = [Text.Encoding]::ASCII.GetString($bytes)
+        $deps  = [regex]::Matches($text, $dllNamePattern) | ForEach-Object { $_.Value } | Sort-Object -Unique
+        foreach ($dep in $deps) {
+            if ($dep -eq $dllName) { continue }
+            # Check target/lib first (bundled)
+            if (Test-Path "$targetDir\lib\$dep") { continue }
+            # api-ms-win-* are Windows API Set forwarders (UCRT), always available
+            # on Windows 10+ but not present as regular files in System32.
+            if ($dep -like "api-ms-win-*") { continue }
+            # Check System32 — must be a signed Windows component
+            $sysDll = Join-Path "$env:SystemRoot\System32" $dep
+            if (Test-Path $sysDll) {
+                $sig = Get-AuthenticodeSignature $sysDll -ErrorAction SilentlyContinue
+                $isMicrosoft = ($sig.Status -eq "Valid") -and
+                               ($sig.SignerCertificate.Subject -like "*Microsoft*")
+                if ($isMicrosoft) { continue }
+                # Non-Microsoft DLL in System32 that was NOT bundled → audit fail
+                throw "Audit failed: '$dllName' depends on '$dep' which exists in System32 but is not a Windows component (unsigned / non-Microsoft). Bundle it or install it in target/lib."
+            }
+            # Not found anywhere → audit fail
+            throw "Audit failed: '$dllName' depends on '$dep' which could not be resolved in target/lib or System32"
+        }
     }
 
     # Copy stdlib .alc

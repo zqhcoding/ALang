@@ -44,8 +44,13 @@ usage()
   echo "    -i Enable increment building, default off"
   echo "    -D Debug version (O0 + debug symbols), default Release version (O3)"
   echo "    -r Enable run tensor, default off"
-  echo "    -L ON|OFF Enable/disable libhv file logging (libhv.YYYYMMDD.log), default ON"
-  echo "    -A Enable AddressSanitizer (ASAN), default off"
+    echo "    -L ON|OFF Enable/disable libhv file logging (libhv.YYYYMMDD.log), default ON"
+    echo "    -A Enable AddressSanitizer (ASAN), default off"
+    echo ""
+    echo "Environment variables:"
+    echo "    BUNDLE_OPENSSL=1   Linux only: copy OpenSSL libs into target/lib (default:"
+    echo "                       verify-only — fail if deps are unresolvable).  Has no"
+    echo "                       effect on macOS (always bundles) or Windows (see build.ps1)."
   if [ "$OS_TYPE" = "macos" ]; then
     echo "       On macOS the Python bindings smoke test needs a non-Apple-signed"
     echo "       interpreter (set PYTHON_BIN, e.g. a Homebrew python) because"
@@ -307,8 +312,27 @@ collect_to_dir() {
     cp "${BUILD_DIR}/modules/http/libhv-src/lib/libhv${SHARED_LIB_EXT}" "${target_dir}/lib/libhv${SHARED_LIB_EXT}"
   fi
 
-  # Copy OpenSSL shared libraries (dependencies of libhv/libhttp)
-  # Derive OpenSSL root from CMake cache OPENSSL_INCLUDE_DIR
+  # =========================================================================
+  # Dependency-aware OpenSSL handling (platform-specific)
+  #
+  # Linux:  Default is verify-only — confirm all shared-lib dependencies of
+  #         http.so / hv.so are resolvable at build time.  Set BUNDLE_OPENSSL=1
+  #         before building to actually copy the OpenSSL libraries into target/lib
+  #         (for deployments on machines where OpenSSL is not guaranteed).
+  #
+  # macOS:  Always bundle — Homebrew's keg-only OpenSSL is not guaranteed on
+  #         target machines.  Use otool to discover the exact dependency names
+  #         from the built .dylib files, then copy precisely those files from
+  #         the OpenSSL root (derived from CMakeCache) or brew --prefix.
+  #
+  # Windows: Always bundle — no system-wide package manager guarantee.
+  #         (Handled in build.ps1 with Authenticode-based OS-vs-third-party
+  #         discrimination; see there for the equivalent logic.)
+  # =========================================================================
+
+  # -- Derive OpenSSL root from CMakeCache OPENSSL_INCLUDE_DIR --
+  # This is the single source of truth for where CMake found OpenSSL.
+  # On all platforms OPENSSL_INCLUDE_DIR is reliably set by find_package.
   openssl_root=""
   if [ -f "${BUILD_DIR}/CMakeCache.txt" ]; then
     inc_dir=$(grep "^OPENSSL_INCLUDE_DIR:PATH=" "${BUILD_DIR}/CMakeCache.txt" 2>/dev/null | head -1 | cut -d= -f2-)
@@ -317,59 +341,141 @@ collect_to_dir() {
     fi
   fi
 
-  # Platform-specific OpenSSL library search paths
-  openssl_search_paths=()
-  if [ -n "$openssl_root" ]; then
-    openssl_search_paths+=("$openssl_root/lib" "$openssl_root")
-  fi
-
+  # -----------------------------------------------------------------
+  # macOS — always bundle; otool-based precise copy
+  # -----------------------------------------------------------------
   if [ "$OS_TYPE" = "macos" ]; then
-    # Homebrew OpenSSL (keg-only, not in standard paths)
-    if command -v brew &>/dev/null; then
-      brew_prefix=$(brew --prefix openssl 2>/dev/null || true)
-      if [ -n "$brew_prefix" ] && [ -d "$brew_prefix/lib" ]; then
-        openssl_search_paths+=("$brew_prefix/lib")
-      fi
-    fi
-    openssl_search_paths+=("/opt/homebrew/opt/openssl/lib" "/usr/local/opt/openssl/lib")
-    # macOS dylib naming: libcrypto.3.dylib, libssl.3.dylib
-    openssl_lib_patterns=("libcrypto.*.dylib" "libssl.*.dylib")
-  else
-    # Linux: check common multiarch paths
-    openssl_search_paths+=(
-      "/usr/lib/x86_64-linux-gnu"
-      "/usr/lib64"
-      "/usr/lib"
-      "/usr/local/lib"
-    )
-    # Linux .so naming: libcrypto.so.3, libssl.so.3
-    openssl_lib_patterns=("libcrypto.so.*" "libssl.so.*")
-  fi
+    openssl_copied=""
+    # Collect all non-self imports from http.dylib and hv.dylib via otool
+    dylib_deps=$(for dylib in "${target_dir}/lib/libhttp.dylib" "${target_dir}/lib/libhv.dylib"; do
+      [ -f "$dylib" ] || continue
+      otool -L "$dylib" 2>/dev/null | awk 'NR>1{print $1}'
+    done | sort -u)
 
-  openssl_copied=""
-  for dir in "${openssl_search_paths[@]}"; do
-    [ -d "$dir" ] || continue
-    for pattern in "${openssl_lib_patterns[@]}"; do
-      for src in "${dir}"/${pattern}; do
-        [ -f "$src" ] || continue
-        lib_name=$(basename "$src")
-        # Skip versioned symlinks (only copy the real file)
-        dest="${target_dir}/lib/${lib_name}"
-        if [ ! -f "$dest" ]; then
-          cp -H "$src" "$dest"
-          openssl_copied="${openssl_copied} ${lib_name}"
+    for dep_path in $dylib_deps; do
+      dep_name=$(basename "$dep_path")
+      [ "$dep_name" = "libhttp.dylib" ] || [ "$dep_name" = "libhv.dylib" ] && continue
+      # Skip if already present in target
+      [ -f "${target_dir}/lib/${dep_name}" ] && continue
+
+      # Locate the real library file (resolve symlinks)
+      resolved=""
+      # Strategy 1: search under the CMakeCache-derived OpenSSL root
+      if [ -n "$openssl_root" ] && [ -d "${openssl_root}/lib" ]; then
+        resolved=$(find "${openssl_root}/lib" -maxdepth 1 -name "${dep_name}" -type f 2>/dev/null | head -1)
+      fi
+      # Strategy 2: ask Homebrew for the OpenSSL prefix
+      if [ -z "$resolved" ] && command -v brew &>/dev/null; then
+        brew_ssl_prefix=$(brew --prefix openssl 2>/dev/null || true)
+        if [ -n "$brew_ssl_prefix" ] && [ -f "${brew_ssl_prefix}/lib/${dep_name}" ]; then
+          resolved="${brew_ssl_prefix}/lib/${dep_name}"
+        fi
+      fi
+      if [ -z "$resolved" ]; then
+        echo "  WARNING: macOS dependency '${dep_name}' (imported by libhttp/hv) not found — cannot bundle" >&2
+        continue
+      fi
+
+      cp -H "$resolved" "${target_dir}/lib/${dep_name}"
+      openssl_copied="${openssl_copied} ${dep_name}"
+
+      # Rewrite the load command in BOTH libhv and libhttp so they use
+      # @loader_path (the directory of the loading binary) instead of
+      # the original absolute/Homebrew install name.
+      if command -v install_name_tool &>/dev/null; then
+        for target_dylib in "${target_dir}/lib/libhv.dylib" "${target_dir}/lib/libhttp.dylib"; do
+          [ -f "$target_dylib" ] || continue
+          # Only rewrite if the original load command still references the
+          # absolute path (no-op if already rewritten in a prior pass).
+          if otool -L "$target_dylib" 2>/dev/null | grep -q "$dep_path"; then
+            install_name_tool -change "$dep_path" "@loader_path/${dep_name}" "$target_dylib" 2>/dev/null || true
+          fi
+        done
+      fi
+    done
+
+    if [ -n "$openssl_copied" ]; then
+      echo "  (Bundled macOS dependencies:${openssl_copied})"
+    fi
+
+  # -----------------------------------------------------------------
+  # Linux — verify-only by default; BUNDLE_OPENSSL=1 enables copy
+  # -----------------------------------------------------------------
+  else
+    # Collect transitive .so dependencies of http and hv (excluding self)
+    ld_conflict=""
+    non_self_deps=$(for so in "${target_dir}/lib/libhttp.so" "${target_dir}/lib/libhv.so"; do
+      [ -f "$so" ] || continue
+      ldd "$so" 2>/dev/null | awk '/=>/ && !/ld-linux/ && !/libc\.so/ && !/libm\.so/ && !/libdl\.so/ && !/libpthread\.so/ && !/librt\.so/ && !/libgcc_s/ && !/libstdc\+\+/ && !/linux-vdso/ && !/libresolv/ && !/libnss_/ && !/libcrypt/ {print $1}'
+    done | sort -u)
+
+    if [ -z "$non_self_deps" ]; then
+      # No non-trivial dependencies — nothing to verify or bundle
+      :
+    elif [ "${BUNDLE_OPENSSL:-0}" = "1" ]; then
+      # -- BUNDLE mode: copy OpenSSL libs using ldconfig (portable, no arch hardcodes) --
+      openssl_copied=""
+      for dep_name in $non_self_deps; do
+        [ -f "${target_dir}/lib/${dep_name}" ] && continue
+
+        # Locate via ldconfig — works on any Linux distro regardless of arch
+        resolved=$(ldconfig -p 2>/dev/null | awk -v lib="$dep_name" '$0 ~ "^[[:space:]]+"lib[[:space:]]" {print $NF; exit}')
+
+        # Fallback: CMakeCache root (for locally-built OpenSSL)
+        if [ -z "$resolved" ] && [ -n "$openssl_root" ]; then
+          for sub in lib lib64; do
+            if [ -f "${openssl_root}/${sub}/${dep_name}" ]; then
+              resolved="${openssl_root}/${sub}/${dep_name}"
+              break
+            fi
+          done
+        fi
+
+        if [ -z "$resolved" ]; then
+          ld_conflict="${ld_conflict} ${dep_name}(NOT FOUND)"
+          continue
+        fi
+
+        # Copy the real file (not symlinks) with the SONAME the loader expects
+        cp -L "$resolved" "${target_dir}/lib/${dep_name}"
+        openssl_copied="${openssl_copied} ${dep_name}"
+
+        # CRITICAL: patch RPATH on libhv so it can find the bundled .so
+        # at $ORIGIN.  RUNPATH is non-transitive on Linux, so libhttp's
+        # RPATH does NOT apply to libhv's dependencies — each library needs
+        # its own RPATH to resolve its direct imports.
+        if [ "$need_patchelf" = "yes" ] && command -v patchelf &>/dev/null; then
+          patchelf --set-rpath '$ORIGIN' "${target_dir}/lib/libhv.so" 2>/dev/null || true
         fi
       done
-    done
-  done
 
-  if [ -n "$openssl_copied" ]; then
-    echo "  (OpenSSL libraries included:${openssl_copied})"
-  else
-    echo "  WARNING: OpenSSL libraries not found; http module may fail if OpenSSL is not installed on target" >&2
+      if [ -n "$openssl_copied" ]; then
+        echo "  (Bundled Linux dependencies:${openssl_copied})"
+      fi
+
+    else
+      # -- Verify-only mode (default): confirm all deps are resolvable --
+      for dep_name in $non_self_deps; do
+        if [ -f "${target_dir}/lib/${dep_name}" ]; then
+          continue
+        fi
+        # Check system search path via ldconfig
+        if ldconfig -p 2>/dev/null | awk -v lib="$dep_name" '$0 ~ "^[[:space:]]+"lib[[:space:]]" {found=1} END{exit !found}'; then
+          continue
+        fi
+        ld_conflict="${ld_conflict} ${dep_name}"
+      done
+
+      if [ -n "$ld_conflict" ]; then
+        echo "ERROR: Unresolvable Linux shared-library dependencies:${ld_conflict}" >&2
+        echo "       Either install them on the build machine, or re-run with BUNDLE_OPENSSL=1" >&2
+        exit 1
+      fi
+    fi
   fi
 
-  # Fix RPATH so libhttp finds libhv alongside at runtime
+  # Fix RPATH / install_name so libhttp finds libhv alongside at runtime
+  # (macOS: only the direct libhv reference; macOS OpenSSL rewrites handled above)
   if [ "$need_patchelf" = "yes" ]; then
     if [ "$OS_TYPE" = "macos" ] && command -v install_name_tool &>/dev/null; then
       install_name_tool -change "@rpath/libhv.dylib" "@loader_path/libhv.dylib" "${target_dir}/lib/libhttp${SHARED_LIB_EXT}" 2>/dev/null || true
