@@ -3,6 +3,7 @@
 #include "api/lang_native_class.h"
 #include "vm/vm.h"
 #include "vm/gc.h"
+#include "win_module_loader.h"
 
 #include <cstring>
 #ifdef _WIN32
@@ -247,20 +248,15 @@ void InitNativeClassPlugins(const std::string &dir) {
       NativeClassRegistry::Instance().Register({
         className,
         placeholderAttrs,
-        [realFactory, soPath](const std::vector<vm::Slot> &args, const std::string &filename, int lineno, int colStart,
-                              int colLen) -> vm::Slot {
+        [realFactory, soPath, className](const std::vector<vm::Slot> &args, const std::string &filename, int lineno,
+                                         int colStart, int colLen) -> vm::Slot {
           if (!*realFactory) {
 #ifdef _WIN32
-            void *handle = static_cast<void *>(LoadLibraryA(soPath.c_str()));
-            if (!handle) {
-              DWORD err = GetLastError();
-              LPSTR msgBuf = nullptr;
-              FormatMessageA(FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM, nullptr, err, 0,
-                             reinterpret_cast<LPSTR>(&msgBuf), 0, nullptr);
-              std::string errMsg = msgBuf ? msgBuf : "unknown error";
-              LocalFree(msgBuf);
-              throw std::runtime_error("Failed to load native class plugin: " + errMsg);
+            ModuleLoadResult loadResult = LoadModuleWithDeps(soPath);
+            if (!loadResult.handle) {
+              throw std::runtime_error(FormatModuleLoadError(className, soPath, loadResult));
             }
+            void *handle = loadResult.handle;
             auto initFn = reinterpret_cast<int (*)(const LangNcApi *)>(
               GetProcAddress(static_cast<HMODULE>(handle), "LangNativeClassInit"));
             if (!initFn) {

@@ -25,6 +25,7 @@
 #ifdef _WIN32
 #include <windows.h>
 #include <io.h>
+#include "native/win_module_loader.h"
 #define read _read
 #define STDIN_FILENO 0
 #else
@@ -5265,17 +5266,17 @@ void VM::InstLoadGlobal(ssize_t offset) {
           throw RuntimeError("error: 'findall' is incorrect, use 'findAll'", GetCurrentFileName(), GetCurrentLineno(),
                              GetCurrentColStart(), GetCurrentColLen());
         } else if (name == "fullmatch") {
-          throw RuntimeError("error: 'fullmatch' is incorrect, use 'fullMatch'", GetCurrentFileName(), GetCurrentLineno(),
-                             GetCurrentColStart(), GetCurrentColLen());
+          throw RuntimeError("error: 'fullmatch' is incorrect, use 'fullMatch'", GetCurrentFileName(),
+                             GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
         } else if (name == "finditer") {
           throw RuntimeError("error: 'finditer' is incorrect, use 'findIter'", GetCurrentFileName(), GetCurrentLineno(),
                              GetCurrentColStart(), GetCurrentColLen());
         } else if (name == "zeros_like") {
-          throw RuntimeError("error: 'zeros_like' is incorrect, use 'zerosLike'", GetCurrentFileName(), GetCurrentLineno(),
-                             GetCurrentColStart(), GetCurrentColLen());
+          throw RuntimeError("error: 'zeros_like' is incorrect, use 'zerosLike'", GetCurrentFileName(),
+                             GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
         } else if (name == "ones_like") {
-          throw RuntimeError("error: 'ones_like' is incorrect, use 'onesLike'", GetCurrentFileName(), GetCurrentLineno(),
-                             GetCurrentColStart(), GetCurrentColLen());
+          throw RuntimeError("error: 'ones_like' is incorrect, use 'onesLike'", GetCurrentFileName(),
+                             GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
         } else if (name == "PI") {
           throw RuntimeError("error: 'PI' is incorrect, use 'pi'", GetCurrentFileName(), GetCurrentLineno(),
                              GetCurrentColStart(), GetCurrentColLen());
@@ -5283,11 +5284,11 @@ void VM::InstLoadGlobal(ssize_t offset) {
           throw RuntimeError("error: 'E' is incorrect, use 'e'", GetCurrentFileName(), GetCurrentLineno(),
                              GetCurrentColStart(), GetCurrentColLen());
         } else if (name == "udpSendto") {
-          throw RuntimeError("error: 'udpSendto' is incorrect, use 'udpSendTo'", GetCurrentFileName(), GetCurrentLineno(),
-                             GetCurrentColStart(), GetCurrentColLen());
+          throw RuntimeError("error: 'udpSendto' is incorrect, use 'udpSendTo'", GetCurrentFileName(),
+                             GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
         } else if (name == "udpRecvfrom") {
-          throw RuntimeError("error: 'udpRecvfrom' is incorrect, use 'udpRecvFrom'", GetCurrentFileName(), GetCurrentLineno(),
-                             GetCurrentColStart(), GetCurrentColLen());
+          throw RuntimeError("error: 'udpRecvfrom' is incorrect, use 'udpRecvFrom'", GetCurrentFileName(),
+                             GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
         } else if (name == "cwd") {
           throw RuntimeError("error: 'cwd' is incorrect, use 'os.getCwd()'", GetCurrentFileName(), GetCurrentLineno(),
                              GetCurrentColStart(), GetCurrentColLen());
@@ -12959,9 +12960,9 @@ Slot VM::RunCoroUntilDone(HeapFrame *hf) {
             // arms only while a stdin reader is actually waiting. allowEof
             // stays false so EOF semantics remain with the fully-stalled path.
             if (!stdinBlockedCoros_.empty()) {
-              const auto nowMs = static_cast<uint64_t>(
-                std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
-                  .count());
+              const auto nowMs = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
+                                                         std::chrono::steady_clock::now().time_since_epoch())
+                                                         .count());
               if (nowMs >= starvedStdinPollAtMs_) {
                 // StdinReadyCallback stops the loop after every firing and only
                 // RunEventLoop's entry clears the flag; this direct poll must
@@ -13058,24 +13059,12 @@ void VM::InstImportNativeModule(ssize_t offset) {
 
   // Load the shared library
 #ifdef _WIN32
-  // Add DLL's directory to search path so its dependencies (e.g. hv.dll, OpenSSL DLLs) can be found
-  std::string libDir = std::filesystem::path(libPath).parent_path().string();
-  SetDllDirectoryA(libDir.c_str());
-  // Do loading DLL
-  void *handle = static_cast<void *>(LoadLibraryA(libPath.c_str()));
-  // Reset to default
-  SetDllDirectoryA(nullptr);
-
-  if (handle == nullptr) {
-    DWORD err = GetLastError();
-    LPSTR msgBuf = nullptr;
-    FormatMessageA(FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM, nullptr, err, 0,
-                   reinterpret_cast<LPSTR>(&msgBuf), 0, nullptr);
-    std::string errMsg = msgBuf ? msgBuf : "unknown error";
-    LocalFree(msgBuf);
-    throw RuntimeError("error: failed to load native module '" + moduleName + "' <" + libPath + ">: " + errMsg,
-                       GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  ModuleLoadResult loadResult = LoadModuleWithDeps(libPath);
+  if (loadResult.handle == nullptr) {
+    throw RuntimeError(FormatModuleLoadError(moduleName, libPath, loadResult), GetCurrentFileName(), GetCurrentLineno(),
+                       GetCurrentColStart(), GetCurrentColLen());
   }
+  void *handle = loadResult.handle;
 
   // Find LangModuleInit symbol
   auto initFunc =
