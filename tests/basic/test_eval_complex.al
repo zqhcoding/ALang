@@ -8,7 +8,7 @@ function TestEvalReturn() {
   result = eval("3.14")
   assert(result == 3.14)
   result = eval("true")
-  assert(result == true)
+  assert(result)
 }
 
 # 2. eval expression result
@@ -16,7 +16,7 @@ function TestEvalExpr() {
   result = eval("2 + 3 * 4")
   assert(result == 14)
   result = eval("10 / 3 > 2")
-  assert(result == true)
+  assert(result)
 }
 
 # 3. exec basic

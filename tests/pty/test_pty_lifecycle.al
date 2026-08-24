@@ -14,11 +14,11 @@ function spawnShell() {
     return pty.spawn(["/bin/sh"], 30, 100)
 }
 
-# --- poll() returns false on running process ---
+# --- poll() returns true on running process ---
 
 sh = spawnShell()
 time.sleep(100)
-assert(sh.poll() == false)  # process is running
+assert(sh.poll())  # process is alive
 
 # --- pid() returns positive int while running ---
 
@@ -31,14 +31,11 @@ assert(pid > 0)
 sh.kill()
 # After kill, poll() should report process has exited
 deadline = time.timeMs() + 2000
-while time.timeMs() < deadline && !sh.poll() {
+while time.timeMs() < deadline && sh.poll() {
     time.sleep(50)
 }
-# poll() should be true after kill (process has exited)
-# Per SPEC: poll() returns true after process exits
-# But also: "已被 wait()/kill()/close() 回收后为 false"
-# So if we don't call wait(), poll() should still return true (exited but not reaped)
-assert(sh.poll() == true || sh.poll() == false)  # impl-defined timing
+# poll() returns false after kill (process has exited)
+assert(!sh.poll())
 
 # --- wait() returns exit code (after kill, may be signal-terminated) ---
 
@@ -60,7 +57,7 @@ pid_after = sh.pid()
 assert(pid_after == -1)
 
 # After close, poll() returns false (already reaped)
-assert(sh.poll() == false)
+assert(!sh.poll())
 
 # --- close() is idempotent (can be called multiple times) ---
 

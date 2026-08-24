@@ -18,7 +18,7 @@ function TestStrAnnotation() {
 
 function TestBoolAnnotation() {
   x : bool = true
-  assert(x == true)
+  assert(x)
 }
 
 function TestListIntAnnotation() {

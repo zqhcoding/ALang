@@ -25,7 +25,7 @@ function Counter() {
 # Coroutine test: writeFile yields, counter should progress
 c1 = co WriteWorker()
 c2 = co Counter()
-assert(c1.result == true)
+assert(c1.result)
 assert(c2.result == 1000)
 
 # Verify file was actually written

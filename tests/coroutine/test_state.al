@@ -18,7 +18,7 @@ function Slow() {
 c = co Quick()
 assert(c.done == false || c.state == "ready" || c.state == "running")
 r = c.result
-assert(c.done == true)
+assert(c.done)
 assert(c.state == "done")
 
 # Coroutine that we can observe in intermediate states

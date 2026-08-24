@@ -10,7 +10,7 @@ r = c.result
 assert(c.state == "done")
 
 # CORO_DONE → "done": after result collected
-assert(c.done == true)
+assert(c.done)
 assert(c.state == "done")
 
 # CORO_SUSPENDED → "suspended": after yield

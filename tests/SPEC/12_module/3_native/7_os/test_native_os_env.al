@@ -4,7 +4,7 @@ import os
 
 # setEnv + getEnv round-trip
 ok = os.setEnv("ALANG_SPEC_TEST_VAR", "hello")
-assert(ok == true)
+assert(ok)
 v = os.getEnv("ALANG_SPEC_TEST_VAR")
 assert(v == "hello")
 
@@ -18,7 +18,7 @@ assert(os.getEnv("ALANG_SPEC_TEST_VAR") == "world")
 
 # unsetEnv removes
 ok3 = os.unsetEnv("ALANG_SPEC_TEST_VAR")
-assert(ok3 == true)
+assert(ok3)
 assert(os.getEnv("ALANG_SPEC_TEST_VAR") == "")
 
 # unsetEnv on missing returns true (POSIX semantics)
@@ -38,8 +38,8 @@ assert(os.getEnv() == "")
 assert(os.setEnv(42, "x") == false)
 assert(os.setEnv("x", 42) == false)
 assert(os.setEnv("x") == false)
-assert(os.setEnv() == false)
+assert(!os.setEnv())
 
 # unsetEnv type mismatch returns false
-assert(os.unsetEnv(42) == false)
-assert(os.unsetEnv() == false)
+assert(!os.unsetEnv(42))
+assert(!os.unsetEnv())

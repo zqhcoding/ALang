@@ -55,7 +55,7 @@ assert(p3 > 1.0)  # float comparison works on popped value
 s8 = {true, false}
 p4 = s8.pop()
 assert(s8.len == 1)
-assert(p4 == true || p4 == false)
+assert(!p4 == true || p4)
 
 # ===== toList() preserves original types =====
 s9 = {1, 2, 3}

@@ -28,13 +28,13 @@ assert(fs.mkDir(DIR) == false)
 # mkDir cannot create nested dir if parent missing (mkdir semantics, not mkdir -p)
 NESTED = "/tmp/alang_fs_mkdir_no_parent_xyz/child"
 ok = fs.mkDir(NESTED)
-assert(ok == false)
+assert(!ok)
 assert(fs.exists(NESTED) == false)
 
 # But mkDir on sub-path of existing dir succeeds (parent exists, child does not)
 SUBDIR = "/tmp/alang_fs_mkdir_test/sub"
 ok2 = fs.mkDir(SUBDIR)
-assert(ok2 == true)
+assert(ok2)
 assert(fs.isDir(SUBDIR) == true)
 fs.rmDir(SUBDIR)
 

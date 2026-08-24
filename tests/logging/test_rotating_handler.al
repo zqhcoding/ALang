@@ -35,7 +35,7 @@ rfh.close()
 assert(fs.exists(TMP + "test_rotate_bytes.log"))
 rot1 = fs.exists(TMP + "test_rotate_bytes.log.1")
 rot2 = fs.exists(TMP + "test_rotate_bytes.log.2")
-assert(rot1 == true)
+assert(rot1)
 
 rfh2 = logging.RotatingFileHandler()
 rfh2.config(TMP + "test_rotate_noroll.log", "w", 0, 3)

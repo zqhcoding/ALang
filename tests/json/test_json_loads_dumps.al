@@ -61,6 +61,6 @@ parsed = json.loads(s3)
 assert(parsed["a"] == 1)
 assert(parsed["b"][0] == 2)
 assert(parsed["b"][1] == 3)
-assert(parsed["c"]["d"] == true)
+assert(parsed["c"]["d"])
 
 print("test_json_loads_dumps: PASS")

@@ -23,7 +23,7 @@ l4 = list(1, "hello", true, void, 3.14)
 assert(l4.len == 5)
 assert(l4[0] == 1)
 assert(l4[1] == "hello")
-assert(l4[2] == true)
+assert(l4[2])
 assert(l4[3] == void)
 assert(l4[4] == 3.14)
 

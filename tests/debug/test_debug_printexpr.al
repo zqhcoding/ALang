@@ -20,7 +20,7 @@ assert(resultExpr == 50)
 # Boolean expression
 b = true
 resultB = debug.printExpr("b")
-assert(resultB == true)
+assert(resultB)
 
 # Float variable
 f = 3.14
@@ -35,7 +35,7 @@ assert(resultArr.len == 3)
 
 # Expression with comparison
 resultCmp = debug.printExpr("x > 10")
-assert(resultCmp == true)
+assert(resultCmp)
 
 # Expression with function call (built-in)
 resultLen = debug.printExpr("arr.len")

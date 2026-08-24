@@ -56,7 +56,7 @@ try {
 } finally {
     finallyRan = true
 }
-assert(finallyRan == true)
+assert(finallyRan)
 
 # 7. type-specific catch (catch e : str)
 try {

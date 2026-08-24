@@ -9875,16 +9875,16 @@ try {
 ##### `pty:poll()` / `pty:pid()` / `pty:wait()`
 
 **签名**：
-- `pty:poll() -> bool` — 子进程是否已退出
+- `pty:poll() -> bool` — 子进程是否仍在运行
 - `pty:pid() -> int` — 子进程 PID（已回收为 `-1`）
 - `pty:wait() -> int` — 等待子进程退出并回收，返退出码
 
 **返回值**：
-- `poll`：`true` 已退出；`false` 仍在运行或已回收
+- `poll`：`true` 仍在运行；`false` 已退出或已回收
 - `pid`：始终返 `int`（PID 或 `-1`）
 - `wait`：POSIX 正常退出返 `WEXITSTATUS`（0-255）；信号终止返 `128 + signal`；Windows 返进程退出码；已回收返 `-1`
 
-**协程要求**：同步函数（POSIX `waitpid` 阻塞调用；Windows `WaitForSingleObject` 阻塞）
+**协程要求**：同步函数（POSIX `kill`/`waitpid` 阻塞调用；Windows `WaitForSingleObject` 阻塞）
 
 **异常**：无（不抛异常）
 

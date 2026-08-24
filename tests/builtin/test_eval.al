@@ -15,7 +15,7 @@ assert(r3 == "hello")
 
 # Expression returning bool
 r4 = eval("1 == 1")
-assert(r4 == true)
+assert(r4)
 
 # Multi-statement code (returns last expression)
 r5 = eval("x = 10\ny = 20\nx + y")

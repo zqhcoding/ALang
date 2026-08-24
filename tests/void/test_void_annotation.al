@@ -18,7 +18,7 @@ assert(x == 5)
 x : void = "hello"
 assert(x == "hello")
 x : void = false
-assert(x == false)
+assert(!x)
 
 # :void annotation with dict.get missing key
 d = dict("key", 42)

@@ -66,7 +66,7 @@ expect(out.contains("pty_ok"), "read() did not return expected output")
 expect(p.wait() == 0, "wait() != 0 for echo")
 expect(p.wait() == -1, "second wait() != -1")
 p.close()
-expect(p.poll() == false, "poll() not false after close")
+expect(!p.poll(), "poll() should be false after close")
 <: "  PASS: spawn/pid/read/wait/close"
 
 # --- 2. interactive shell: write/read roundtrip, setSize/getSize, wait ---
@@ -99,7 +99,7 @@ sh2.close()
 sh3 = spawnShell()
 time.sleep(100)
 sh3.kill()
-expect(sh3.poll() == false, "poll() not false after kill")
+expect(!sh3.poll(), "poll() should be false after kill")
 expect(sh3.wait() == -1, "wait() != -1 after kill")
 sh3.close()
 <: "  PASS: kill"

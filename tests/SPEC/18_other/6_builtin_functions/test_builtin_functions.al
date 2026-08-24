@@ -1,7 +1,7 @@
 #!al
 # §18.6: built-in functions
-assert(bool(0) == false)
-assert(bool(1) == true)
+assert(!bool(0))
+assert(bool(1))
 assert(int(3.7) == 3)
 assert(float(2) == 2.0)
 assert(str(42) == "42")

@@ -5,5 +5,5 @@ function F() {
 }
 c = co F()
 r = c.result
-assert(c.done == true)
+assert(c.done)
 <: "PASS: §13.2.2 coroutine .done\n"

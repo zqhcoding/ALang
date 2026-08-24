@@ -3,13 +3,13 @@ import os
 
 # setEnv + getEnv round-trip
 ok = os.setEnv("ALANG_TEST_ENV_VAR", "hello")
-assert(ok == true)
+assert(ok)
 v = os.getEnv("ALANG_TEST_ENV_VAR")
 assert(v == "hello")
 
 # Empty value
 ok2 = os.setEnv("ALANG_TEST_ENV_EMPTY", "")
-assert(ok2 == true)
+assert(ok2)
 v2 = os.getEnv("ALANG_TEST_ENV_EMPTY")
 assert(v2 == "")
 
@@ -20,13 +20,13 @@ assert(v3 == "world")
 
 # unsetEnv removes value
 ok3 = os.unsetEnv("ALANG_TEST_ENV_VAR")
-assert(ok3 == true)
+assert(ok3)
 v4 = os.getEnv("ALANG_TEST_ENV_VAR")
 assert(v4 == "")
 
 # unsetEnv on missing var returns true (POSIX semantics)
 ok4 = os.unsetEnv("ALANG_NONEXISTENT_VAR_XYZ_12345")
-assert(ok4 == true)
+assert(ok4)
 
 # PATH env var should exist
 path = os.getEnv("PATH")
@@ -46,20 +46,20 @@ assert(r4 == "")
 
 # setEnv type mismatch returns false
 r5 = os.setEnv(42, "x")
-assert(r5 == false)
+assert(!r5)
 r6 = os.setEnv("x", 42)
-assert(r6 == false)
+assert(!r6)
 r7 = os.setEnv("x")
-assert(r7 == false)
+assert(!r7)
 r8 = os.setEnv()
-assert(r8 == false)
+assert(!r8)
 
 # unsetEnv type mismatch returns false
 r9 = os.unsetEnv(42)
-assert(r9 == false)
+assert(!r9)
 r10 = os.unsetEnv(void)
-assert(r10 == false)
+assert(!r10)
 r11 = os.unsetEnv()
-assert(r11 == false)
+assert(!r11)
 
 print("test_os_env: PASS")

@@ -55,14 +55,14 @@ foundFile = false
 foundDir = false
 for entry : entries {
   if entry["name"] == "file.txt" {
-    assert(entry["isFile"] == true)
-    assert(entry["isDir"] == false)
+    assert(entry["isFile"])
+    assert(!entry["isDir"])
     assert(entry["size"] == 5)  # "hello" = 5 bytes
     foundFile = true
   }
   if entry["name"] == "subdir" {
-    assert(entry["isDir"] == true)
-    assert(entry["isFile"] == false)
+    assert(entry["isDir"])
+    assert(!entry["isFile"])
     foundDir = true
   }
 }

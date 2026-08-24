@@ -7,7 +7,7 @@ DST = "/tmp/alang_fs_copy_dst.txt"
 # Happy path: copy file
 fs.writeFile(SRC, "hello")
 ok = fs.copy(SRC, DST)
-assert(ok == true)
+assert(ok)
 assert(fs.exists(DST) == true)
 content = fs.readFile(DST)
 assert(content == "hello")
@@ -22,7 +22,7 @@ fs.remove(DST)
 fs.writeFile(SRC, "first")
 fs.writeFile(DST, "second")
 ok = fs.copy(SRC, DST)
-assert(ok == true)
+assert(ok)
 content = fs.readFile(DST)
 assert(content == "first")
 fs.remove(SRC)
@@ -30,12 +30,12 @@ fs.remove(DST)
 
 # Copy missing source returns false
 ok = fs.copy("/tmp/alang_fs_nonexistent_copy_src.txt", DST)
-assert(ok == false)
+assert(!ok)
 
 # Copy UTF-8 content
 fs.writeFile(SRC, "你好世界")
 ok = fs.copy(SRC, DST)
-assert(ok == true)
+assert(ok)
 content = fs.readFile(DST)
 assert(content == "你好世界")
 fs.remove(SRC)
@@ -46,7 +46,7 @@ fs.writeFile(SRC, "AB")
 b = fs.readBytes(SRC)
 assert(b.len == 2)
 ok = fs.copy(SRC, DST)
-assert(ok == true)
+assert(ok)
 b2 = fs.readBytes(DST)
 assert(b2.len == 2)
 assert(b2[0] == 65)  # 'A'
@@ -56,14 +56,14 @@ fs.remove(DST)
 
 # Type mismatch returns false
 r1 = fs.copy(42, DST)
-assert(r1 == false)
+assert(!r1)
 r2 = fs.copy(SRC, 42)
-assert(r2 == false)
+assert(!r2)
 
 # Wrong arg count returns false
 r3 = fs.copy(SRC)
-assert(r3 == false)
+assert(!r3)
 r4 = fs.copy()
-assert(r4 == false)
+assert(!r4)
 
 print("test_fs_copy: PASS")

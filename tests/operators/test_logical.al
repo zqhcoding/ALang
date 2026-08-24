@@ -88,8 +88,8 @@ function TestLogicalNot() {
   not6 = not not false
   <: %"  not not false = {not6}\n"
 
-  assert(not1 == false && not2 == true)
-  if not1 == false && not2 == true {
+  assert(!not1 && not2)
+  if !not1 && not2 {
     <: "  PASS: logical not works\n"
   }
 }
@@ -123,10 +123,10 @@ function TestBangOperator() {
   b7 = !true == not true
   <: %"  !true == not true = {b7}\n"
 
-  assert(b1 == false && b2 == true)
-  assert(b5 == true && b6 == false)
+  assert(!b1 && b2)
+  assert(b5 && b6)
   assert(b7)
-  if b1 == false && b2 == true {
+  if !b1 && b2 {
     <: "  PASS: ! operator works\n"
   }
 }
@@ -146,8 +146,8 @@ function TestShortCircuitAnd() {
   result3 = true && true  # Should be true
   <: %"  true && true = {result3}\n"
 
-  assert(result1 == false && result2 == false && result3 == true)
-  if result1 == false && result2 == false && result3 == true {
+  assert(!result1 && !result2 && result3)
+  if !result1 && !result2 && result3 {
     <: "  PASS: && short-circuit works\n"
   }
 }

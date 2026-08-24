@@ -473,20 +473,22 @@ LangSlot PtyRead(LangModuleApi *api, LangSlot *args, int argc) {
 }
 
 // ========== PtyPoll ==========
+// Returns true when the child process is still alive, false when it has
+// exited or has already been reaped by wait().
 
 LangSlot PtyPoll(LangModuleApi *api, LangSlot *args, int argc) {
   void *obj = api->namespaceObj;
   if (GetChildPid(api, obj) < 0) {
-    return api->MakeBool(0);
+    return api->MakeBool(0);  // already reaped
   }
   HANDLE hProcess = GetHandleAttr(api, obj, "__hProcess");
   if (hProcess == nullptr) {
     return api->MakeBool(0);
   }
   DWORD r = WaitForSingleObject(hProcess, 0);
-  // True when the process has exited (matches the Unix backend, where
-  // waitid(WNOWAIT) reports a reaped-but-not-waited child as exited).
-  return api->MakeBool(r == WAIT_OBJECT_0);
+  // WAIT_OBJECT_0 means the process has exited; anything else (WAIT_TIMEOUT)
+  // means it is still running.
+  return api->MakeBool(r != WAIT_OBJECT_0);
 }
 
 // ========== PtyPid ==========

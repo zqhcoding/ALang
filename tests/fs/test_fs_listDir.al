@@ -37,9 +37,9 @@ names = {}
 for e : entries {
     names[e] = true
 }
-assert(names["file_a.txt"] == true)
-assert(names["file_b.txt"] == true)
-assert(names["subdir"] == true)
+assert(names["file_a.txt"])
+assert(names["file_b.txt"])
+assert(names["subdir"])
 
 # listDir on missing path returns empty list
 missing = fs.listDir("/tmp/alang_fs_does_not_exist_xyz_12345")

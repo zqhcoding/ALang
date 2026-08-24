@@ -16,7 +16,7 @@ assert(r3 == 30)
 # Comparison before logical: 0 < x && x < 10
 x = 5
 r4 = 0 < x && x < 10
-assert(r4 == true)
+assert(r4)
 
 # Unary has highest precedence
 r5 = -3 * 4

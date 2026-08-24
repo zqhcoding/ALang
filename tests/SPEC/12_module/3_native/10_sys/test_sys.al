@@ -58,6 +58,6 @@ sys.setTrace(FrameCheck)
 dummy = TestFunc(1)
 sys.clearTrace()
 
-assert(frameKeysValid == true)
+assert(frameKeysValid)
 
 <: "PASS: sys module SPEC tests"

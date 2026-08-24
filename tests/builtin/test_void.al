@@ -20,7 +20,7 @@ assert(void != false)  # void is distinct from false
 assert(void != 0.0)
 assert(void != [])
 assert(void != {})
-assert(void != void == false)  # void == void is true, so != is false
+assert(!void != void)  # void == void is true, so != is false
 
 # void != int 0 (even though 0 is falsy)
 assert(void != 0)
@@ -30,7 +30,7 @@ assert(void > 0 == false || (void > 0) == false)
 assert(void < 0 == false || (void < 0) == false)
 
 # not void is true
-assert(not void == true)
+assert(not void)
 
 # void in conditions (falsy)
 if void {

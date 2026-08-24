@@ -37,7 +37,7 @@ assert(output.contains("pty_spec_test"))
 # wait() returns exit code (0 for successful echo)
 # Drain until process exits
 deadline2 = time.timeMs() + 5000
-while time.timeMs() < deadline2 && !p.poll() {
+while time.timeMs() < deadline2 && p.poll() {
     p.read(50)
 }
 code = p.wait()
@@ -52,8 +52,8 @@ p.close()
 # After close, pid() returns -1
 assert(p.pid() == -1)
 
-# After close, poll() returns false
-assert(p.poll() == false)
+# After close, poll() returns false (already reaped)
+assert(!p.poll())
 
 # --- Interactive shell lifecycle ---
 
@@ -67,8 +67,8 @@ function spawnShell() {
 sh = spawnShell()
 time.sleep(200)
 
-# poll() returns false on running process
-assert(sh.poll() == false)
+# poll() returns true on running process
+assert(sh.poll())
 
 # setSize/getSize round-trip
 sh.setSize(40, 120)
@@ -100,7 +100,7 @@ if isWindows() {
     sh.write("exit\n")
 }
 deadline4 = time.timeMs() + 5000
-while time.timeMs() < deadline4 && !sh.poll() {
+while time.timeMs() < deadline4 && sh.poll() {
     sh.read(50)
 }
 assert(sh.wait() == 0)
@@ -113,7 +113,7 @@ time.sleep(100)
 sh2.kill()
 # After kill, poll() should report exited (within timeout)
 deadline5 = time.timeMs() + 2000
-while time.timeMs() < deadline5 && !sh2.poll() {
+while time.timeMs() < deadline5 && sh2.poll() {
     time.sleep(50)
 }
 # wait() returns exit code (may be signal-terminated)

@@ -5,12 +5,12 @@
 t = true
 f = false
 
-assert(t == true)
+assert(t)
 <: "PASS: true literal\n"
 
-assert(f == false)
+assert(!f)
 <: "PASS: false literal\n"
 
 # not operator on booleans
-assert(not true == false)
+assert(!not true)
 <: "PASS: not true == false\n"

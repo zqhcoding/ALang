@@ -65,17 +65,17 @@ assert(logger.level == logging.ERROR)
 assert(logger.getEffectiveLevel() == logging.ERROR)
 
 logger.setLevel(logging.WARNING)
-assert(logger.isEnabledFor(logging.DEBUG) == false)
-assert(logger.isEnabledFor(logging.INFO) == false)
-assert(logger.isEnabledFor(logging.WARNING) == true)
-assert(logger.isEnabledFor(logging.ERROR) == true)
-assert(logger.isEnabledFor(logging.CRITICAL) == true)
+assert(!logger.isEnabledFor(logging.DEBUG))
+assert(!logger.isEnabledFor(logging.INFO))
+assert(logger.isEnabledFor(logging.WARNING))
+assert(logger.isEnabledFor(logging.ERROR))
+assert(logger.isEnabledFor(logging.CRITICAL))
 
 # disabled property
 logger.disabled = true
-assert(logger.isEnabledFor(logging.WARNING) == false)
+assert(!logger.isEnabledFor(logging.WARNING))
 logger.disabled = false
-assert(logger.isEnabledFor(logging.WARNING) == true)
+assert(logger.isEnabledFor(logging.WARNING))
 
 # ============================================================
 # Logger: addHandler / removeHandler / clearHandlers / handlers
@@ -204,25 +204,25 @@ fmt5.set("${levelname}: ${message}", void, "$")
 assert(fmt5.format(frec) == "WARNING: fmt")
 
 # usesTime
-assert(fmt1.usesTime() == false)
+assert(!fmt1.usesTime())
 fmt6 = logging.Formatter()
 fmt6.set("%(asctime)s %(message)s", void, "%")
-assert(fmt6.usesTime() == true)
+assert(fmt6.usesTime())
 
 fmt7 = logging.Formatter()
 fmt7.set("{asctime} {message}", void, "{")
-assert(fmt7.usesTime() == true)
+assert(fmt7.usesTime())
 
 fmt8 = logging.Formatter()
 fmt8.set("$asctime $message", void, "$")
-assert(fmt8.usesTime() == true)
+assert(fmt8.usesTime())
 fmt9 = logging.Formatter()
 fmt9.set("${asctime} ${message}", void, "$")
-assert(fmt9.usesTime() == true)
+assert(fmt9.usesTime())
 
 fmt10 = logging.Formatter()
 fmt10.set("$message", void, "$")
-assert(fmt10.usesTime() == false)
+assert(!fmt10.usesTime())
 
 # asctime populated on format
 fmt6.format(frec)

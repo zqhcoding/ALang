@@ -14,7 +14,7 @@ origCwd = os.getCwd()
 
 # chDir to /tmp
 ok = os.chDir("/tmp")
-assert(ok == true)
+assert(ok)
 newCwd = os.getCwd()
 # /tmp may be a symlink (e.g., /private/tmp on macOS); check realpath equivalence
 rp1 = fs.realpath("/tmp")
@@ -23,7 +23,7 @@ assert(rp1 == rp2)
 
 # chDir back to original
 ok2 = os.chDir(origCwd)
-assert(ok2 == true)
+assert(ok2)
 restoredCwd = os.getCwd()
 rp3 = fs.realpath(origCwd)
 rp4 = fs.realpath(restoredCwd)
@@ -31,24 +31,24 @@ assert(rp3 == rp4)
 
 # chDir to non-existent path returns false
 r1 = os.chDir("/tmp/alang_os_nonexistent_dir_xyz_12345")
-assert(r1 == false)
+assert(!r1)
 
 # chDir to a file (not directory) returns false
 fs.writeFile("/tmp/alang_os_chdir_file.txt", "x")
 r2 = os.chDir("/tmp/alang_os_chdir_file.txt")
-assert(r2 == false)
+assert(!r2)
 fs.remove("/tmp/alang_os_chdir_file.txt")
 
 # Type mismatch
 r3 = os.chDir(42)
-assert(r3 == false)
+assert(!r3)
 r4 = os.chDir(void)
-assert(r4 == false)
+assert(!r4)
 r5 = os.chDir(true)
-assert(r5 == false)
+assert(!r5)
 
 # Wrong arg count returns false
 r6 = os.chDir()
-assert(r6 == false)
+assert(!r6)
 
 print("test_os_cwd: PASS")

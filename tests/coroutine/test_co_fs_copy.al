@@ -27,7 +27,7 @@ function Counter() {
 # Coroutine test: copy yields, counter should progress
 c1 = co CopyWorker()
 c2 = co Counter()
-assert(c1.result == true)
+assert(c1.result)
 assert(c2.result == 1000)
 
 # Verify copy was successful

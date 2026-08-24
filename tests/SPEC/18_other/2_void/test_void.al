@@ -2,7 +2,7 @@
 # §18.2: void type
 assert(void == void)
 assert(void != 0)
-assert(not void == true)
+assert(not void)
 
 ok = false
 if void { } else { ok = true }

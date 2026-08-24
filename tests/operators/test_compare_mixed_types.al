@@ -6,19 +6,19 @@ function TestIntString() {
   <: "Test int vs string:\n"
 
   r1 = 5 != "auto"
-  assert(r1 == true)
+  assert(r1)
   if r1 { <: "  PASS: 5 != \"auto\" is true\n" }
 
   r2 = 5 == "auto"
-  assert(r2 == false)
+  assert(!r2)
   if r2 == false { <: "  PASS: 5 == \"auto\" is false\n" }
 
   r3 = "auto" != 5
-  assert(r3 == true)
+  assert(r3)
   if r3 { <: "  PASS: \"auto\" != 5 is true\n" }
 
   r4 = "auto" == 5
-  assert(r4 == false)
+  assert(!r4)
   if r4 == false { <: "  PASS: \"auto\" == 5 is false\n" }
 }
 
@@ -50,19 +50,19 @@ function TestMixedOrdering() {
   <: "\nTest ordering ops between different types:\n"
 
   r1 = 5 > "auto"
-  assert(r1 == false)
+  assert(!r1)
   <: %"  PASS: 5 > \"auto\" = {r1}\n"
 
   r2 = 5 < "auto"
-  assert(r2 == false)
+  assert(!r2)
   <: %"  PASS: 5 < \"auto\" = {r2}\n"
 
   r3 = 5 >= "auto"
-  assert(r3 == false)
+  assert(!r3)
   <: %"  PASS: 5 >= \"auto\" = {r3}\n"
 
   r4 = 5 <= "auto"
-  assert(r4 == false)
+  assert(!r4)
   <: %"  PASS: 5 <= \"auto\" = {r4}\n"
 }
 
@@ -70,11 +70,11 @@ function TestFloatMixed() {
   <: "\nTest float vs string:\n"
 
   r1 = 3.14 != "hello"
-  assert(r1 == true)
+  assert(r1)
   if r1 { <: "  PASS: 3.14 != \"hello\" is true\n" }
 
   r2 = 3.14 == "hello"
-  assert(r2 == false)
+  assert(!r2)
   if r2 == false { <: "  PASS: 3.14 == \"hello\" is false\n" }
 }
 
@@ -82,15 +82,15 @@ function TestBoolMixed() {
   <: "\nTest bool vs int:\n"
 
   r1 = true != 1
-  assert(r1 == true)
+  assert(r1)
   if r1 { <: "  PASS: true != 1 is true\n" }
 
   r2 = true == 1
-  assert(r2 == false)
+  assert(!r2)
   if r2 == false { <: "  PASS: true == 1 is false\n" }
 
   r3 = false != 0
-  assert(r3 == true)
+  assert(r3)
   if r3 { <: "  PASS: false != 0 is true\n" }
 }
 
@@ -98,11 +98,11 @@ function TestVoidMixed() {
   <: "\nTest void vs int:\n"
 
   r1 = void != 0
-  assert(r1 == true)
+  assert(r1)
   if r1 { <: "  PASS: void != 0 is true\n" }
 
   r2 = void == 0
-  assert(r2 == false)
+  assert(!r2)
   if r2 == false { <: "  PASS: void == 0 is false\n" }
 }
 

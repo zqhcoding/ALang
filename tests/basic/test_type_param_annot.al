@@ -17,12 +17,12 @@ function TestListWildcard() {
   a : list[*] = [1, "hello", true]
   assert(a[0] == 1)
   assert(a[1] == "hello")
-  assert(a[2] == true)
+  assert(a[2])
 }
 
 function TestListMultiParam() {
   a : list[bool, str, int] = [true, "hi", 42]
-  assert(a[0] == true)
+  assert(a[0])
   assert(a[1] == "hi")
   assert(a[2] == 42)
 }

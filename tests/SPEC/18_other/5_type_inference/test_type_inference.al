@@ -13,6 +13,6 @@ x4 : float = 3.14
 assert(x4 == 3.14)
 
 x5 : bool = true
-assert(x5 == true)
+assert(x5)
 
 <: "PASS: §18.5 type inference\n"

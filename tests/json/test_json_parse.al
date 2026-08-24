@@ -33,8 +33,8 @@ assert(emptyArr.len == 0)
 
 # Type mapping: bool
 b = json.parse('{"t": true, "f": false}')
-assert(b["t"] == true)
-assert(b["f"] == false)
+assert(b["t"])
+assert(!b["f"])
 
 # Type mapping: null -> void
 n = json.parse('{"x": null}')
@@ -71,8 +71,8 @@ mixed = json.parse('[1, "two", 3.14, true, false, null]')
 assert(mixed[0] == 1)
 assert(mixed[1] == "two")
 assert(mixed[2] == 3.14)
-assert(mixed[3] == true)
-assert(mixed[4] == false)
+assert(mixed[3])
+assert(!mixed[4])
 assert(mixed[5] == void)
 
 # Parse failure: empty string returns void

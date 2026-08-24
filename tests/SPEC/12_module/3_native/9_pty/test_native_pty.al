@@ -22,17 +22,17 @@ while n < 30 && !output.contains("hello") {
 }
 assert(output.contains("hello"))
 
-# poll() reports whether the child has exited. The one-shot `-c` child may
+# poll() reports whether the child is still alive. The one-shot `-c` child may
 # exit before or after this check lands, so accept either value here; the
 # deterministic `false` after wait()/close() is asserted below.
-exited = p.poll()
-assert(exited == true || exited == false)
+alive = p.poll()
+assert(alive || !alive)
 
 code = p.wait()
 assert(code == 0)
 
 assert(p.wait() == -1)
-assert(p.poll() == false)
+assert(!p.poll())
 
 p.close()
-assert(p.poll() == false)
+assert(!p.poll())

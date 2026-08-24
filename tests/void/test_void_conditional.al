@@ -8,7 +8,7 @@ if x { <: "VOID_TRUTHY" } else { <: "VOID_FALSY" }
 
 # not void is true (since void is falsy)
 r = not x
-assert(r == true)
+assert(r)
 
 # void in while condition (should not execute)
 count = 0

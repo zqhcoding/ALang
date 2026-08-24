@@ -168,7 +168,7 @@ try {
 }
 
 # poll on closed PTY returns false
-assert(sh2.poll() == false)
+assert(!sh2.poll())
 
 # pid on closed PTY returns -1
 assert(sh2.pid() == -1)

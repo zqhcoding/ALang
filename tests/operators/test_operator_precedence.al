@@ -99,8 +99,8 @@ function TestParenthesesOverride() {
   paren6 = ((10 + 5) * 2) - 5
   <: %"  ((10 + 5) * 2) - 5 = {paren6} (expected 25)\n"
 
-  assert(paren1 == 30 && paren2 == 10 && paren4 == false)
-  if paren1 == 30 && paren2 == 10 && paren4 == false {
+  assert(!paren1 == 30 && paren2 == 10 && paren4)
+  if paren1 == 30 && paren2 == 10 && !paren4 {
     <: "  PASS: parentheses override works\n"
   }
 }

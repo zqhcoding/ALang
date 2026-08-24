@@ -315,27 +315,31 @@ LangSlot PtyRead(LangModuleApi *api, LangSlot *args, int argc) {
 }
 
 // ========== PtyPoll ==========
+// Returns true when the child process is still alive, false when it has
+// exited or has already been reaped by wait().
 
 LangSlot PtyPoll(LangModuleApi *api, LangSlot *args, int argc) {
   void *obj = api->namespaceObj;
   pid_t childPid = GetChildPid(api, obj);
   if (childPid < 0) {
-    return api->MakeBool(0);
+    return api->MakeBool(0);  // already reaped
   }
 
-  // waitid with WNOWAIT checks exit status without reaping, so a subsequent
-  // wait() can still return the exit code (matches Windows WaitForSingleObject).
+  // kill(pid, 0) is the canonical way to check if a process exists.
+  // EPERM means the process exists but belongs to another user.
+  if (kill(childPid, 0) == 0 || errno == EPERM) {
+    return api->MakeBool(1);  // alive
+  }
+
+  // Process not found by kill — it has exited.  Use waitid(WNOWAIT) to
+  // confirm without reaping, so a subsequent wait() can still collect the
+  // exit code.  si.si_pid != 0 means an exit status is pending (zombie).
   siginfo_t si;
   memset(&si, 0, sizeof(si));
   if (waitid(P_PID, childPid, &si, WEXITED | WNOHANG | WNOWAIT) == 0) {
-    return api->MakeBool(si.si_pid != 0);
+    return api->MakeBool(si.si_pid == 0);  // si_pid == 0: no status pending
   }
-  // Platform without WNOWAIT: fall back to kill(pid, 0). EPERM means the
-  // process exists but belongs to another user; 0 means it is alive.
-  if (kill(childPid, 0) == 0 || errno == EPERM) {
-    return api->MakeBool(1);
-  }
-  return api->MakeBool(0);
+  return api->MakeBool(0);  // dead
 }
 
 // ========== PtyPid ==========

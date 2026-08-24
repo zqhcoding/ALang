@@ -14,7 +14,7 @@ try {
     # Per SPEC interpretation, empty bytes might be false (like empty string)
     # OR might be true (since bytes is a distinct type from string)
     # Impl-defined; both are acceptable
-    assert(r == false || r == true)
+    assert(r == false || r)
 } catch e {
     assert(true)
 }
