@@ -9848,100 +9848,77 @@ try {
 
 #### 12.3.12 sys 模块（系统与调试钩子）
 
-`sys` 模块提供系统级信息访问和执行追踪钩子（trace hook）功能。`sys.setTrace()` 可安装回调函数，在函数调用、行执行、函数返回和异常抛出时触发，用于调试、性能分析和代码覆盖率等场景。
+`sys` 模块提供系统级信息访问和执行追踪钩子（trace hook）功能。`sys.setTrace()` 可安装回调函数，在函数调用、行执行、函数返回和异常抛出时触发，用于调试、性能分析和代码覆盖率等场景。未安装时零开销（VM 检查 `traceActive_` 布尔，CPU 预测器始终走"不执行"分支）。
 
 **导入方式：**
 ```al
 import sys
 ```
 
-**模块属性：**
+##### 模块属性
 
-| 属性 | 类型 | 说明 |
-|------|------|------|
-| `sys.version` | `str` | 语言版本号（如 `"v0.1"`） |
-| `sys.platform` | `str` | 平台标识（如 `"linux"`） |
-| `sys.argv` | `list` | 命令行参数原始列表；argv[0] 为脚本文件名，argv[1..] 为脚本启动参数 |
-| `sys.opts` | `dict` | 命令行命名选项字典；从 argv 中解析的 `--key` 键值对（详见 12.4 节） |
+| 属性 | 类型 | 状态 | 说明 |
+|---|---|---|---|
+| `sys.version` | str | 已有 | 语言版本号（如 `"v0.1"`） |
+| `sys.platform` | str | 已有，行为变更 | 平台标识：POSIX Linux 返 `"linux"`；macOS 返 `"darwin"`（修复 bug：原返 `"linux"`）；Windows 返 `"win32"` |
+| `sys.argv` | list | 已有 | 命令行参数原始列表（详见 §12.4） |
+| `sys.opts` | dict | 已有 | 命令行命名选项字典（详见 §12.4） |
+| `sys.executable` | str | 新增 | 解释器可执行文件绝对路径 |
+| `sys.path` | list | 新增 | 模块搜索路径列表（含 stdlib 路径） |
 
-**模块级函数：**
+##### 模块级函数
 
-| 函数 | 签名 | 说明 |
-|------|------|------|
-| `sys.setTrace(func)` | `(function) -> void` | 安装追踪钩子；func 接收 (frameDict, event, arg) |
-| `sys.clearTrace()` | `() -> void` | 清除已安装的追踪钩子 |
-| `sys.exit(code)` | `(int) -> void` | 退出程序，返回指定退出码 |
-| `sys.frame(depth)` | `(int) -> dict` | 获取调用栈中指定深度的帧信息；depth=0 返回调用者帧，depth=1 返回调用者的调用者，依此类推 |
+| 函数 | 签名 | 状态 |
+|---|---|---|
+| `sys.setTrace(func)` | `(function) -> void` | 已有 |
+| `sys.clearTrace()` | `() -> void` | 已有 |
+| `sys.exit(code)` | `(int=0) -> void` | 已有，行为变更 |
+| `sys.frame(depth)` | `(int=0) -> dict\|void` | 已有 |
+| `sys.modules()` | `() -> list[str]` | 新增 |
 
-**sys.frame 帧信息：**
+---
 
-返回的 dict 包含以下键：
+##### `sys.setTrace(func)` / `sys.clearTrace()`
 
-| 键 | 类型 | 说明 |
-|------|------|------|
-| `filename` | `str` | 源文件完整路径 |
-| `lineno` | `int` | 当前行号 |
-| `codeName` | `str` | 函数/模块/类名称 |
-| `codeType` | `str` | 代码类型：`"function"`、`"module"`、`"class"`、`"block"` |
+**签名**：
+- `sys.setTrace(func: function) -> void` — 安装追踪钩子
+- `sys.clearTrace() -> void` — 清除追踪钩子
 
-`sys.frame(depth)` 的 depth 参数表示向上回溯的层数：
-- **depth=0**：返回调用 `sys.frame()` 的函数的信息
-- **depth=1**：返回调用者的调用者的信息
-- **depth≥栈深度**：返回栈底（最顶层帧）的信息
+**追踪钩子签名**：`function traceFunc(frame: dict, event: str, arg: any) -> void | function`
 
-**示例：**
-```al
-import sys
-
-function Inner() {
-    f0 = sys.frame(0)  # Inner 自身的帧
-    f1 = sys.frame(1)  # Outer 的帧
-    f2 = sys.frame(2)  # 模块层帧
-    return f1["codeName"]
-}
-
-function Outer() {
-    return Inner()
-}
-
-name = Outer()
-assert(name == "Outer")          # codeName 为函数定义名 "Outer"（PascalCase）
-```
-
-**setTrace 回调参数：**
-
-追踪钩子函数签名为 `function traceFunc(frame, event, arg)`：
-
-- `frame`：dict，包含当前执行帧信息：
+**frame dict 字段**：
 
 | 键 | 类型 | 说明 |
-|------|------|------|
-| `filename` | `str` | 当前源文件路径 |
-| `lineno` | `int` | 当前行号 |
-| `colStart` | `int` | 当前列起始偏移 |
-| `codeName` | `str` | 函数/模块/类名称 |
-| `codeType` | `str` | 代码类型：`"function"`、`"module"`、`"class"`、`"block"` |
+|---|---|---|
+| `filename` | str | 当前源文件路径 |
+| `lineno` | int | 当前行号 |
+| `colStart` | int | 当前列起始偏移 |
+| `codeName` | str | 函数/模块/类名称 |
+| `codeType` | str | `"function"` / `"module"` / `"class"` / `"block"` / `"graph"` |
 
-- `event`：str，事件类型：
+**event 类型**：
 
-| 事件 | 说明 | arg 含义 |
-|------|------|------|
+| event | 触发时机 | arg 含义 |
+|---|---|---|
 | `"call"` | 函数即将被调用 | 函数名字符串 |
 | `"line"` | 即将执行新行 | void |
 | `"return"` | 函数即将返回 | 返回值 |
 | `"exception"` | 异常被抛出 | 异常值 |
 
-**回调返回值规则：**
+**回调返回值规则**：
+- 返 `void`：保持当前钩子
+- 返 function：替换为新的局部钩子（仅对该帧生效，Python 风格局部追踪器）
+- 抛异常：自动清除钩子
 
-- 回调返回 `void`：保持当前钩子不变
-- 回调返回函数：替换为新的局部钩子（仅对该帧生效，类似 Python 的局部追踪器）
-- 回调抛出异常：自动清除钩子
+**异常**：
 
-**性能说明：**
+| 异常 | 触发条件 |
+|---|---|
+| `TypeError` | `setTrace` 参数非 function |
 
-`sys.setTrace` 未安装时（默认状态）为零开销：VM 在每条指令处检查 `traceActive_` 布尔标志，该分支在 CPU 预测器中始终为"不执行"，不产生实际性能损失。
+**性能**：未安装时零开销。
 
-**示例：**
+**用例**：
 ```al
 import sys
 
@@ -9950,7 +9927,7 @@ function MyTrace(frame, event, arg) {
   return void
 }
 
-sys.setTrace(MyTrace)           # 注意：函数名也是 PascalCase，与定义一致
+sys.setTrace(MyTrace)
 
 function Add(a, b) {
   return a + b
@@ -9960,6 +9937,116 @@ r = Add(3, 4)
 <: "Result: " + r
 
 sys.clearTrace()
+```
+
+##### `sys.exit(code=0)`
+
+**签名**：`(code: int = 0) -> void`
+
+**参数**：
+
+| 参数 | 类型 | 必填 | 默认值 | 说明 |
+|---|---|---|---|---|
+| `code` | int | 否 | `0` | 退出码；非 int 默认 `0` |
+
+**行为变更**：
+- **抛 `SystemExit` 异常**（不再调用 `std::exit`），允许 `try/finally` 清理资源
+- 未捕获时终止进程并返退出码 `code`
+- 可被 `catch e : SystemExit` 捕获
+
+**异常**：
+
+| 异常 | 触发条件 | 附加字段 |
+|---|---|---|
+| `SystemExit` | 总是抛出 | `.code` |
+
+**用例**：
+```al
+import sys
+
+function Cleanup() {
+  <: "释放资源"
+}
+
+try {
+  doWork()
+  sys.exit(0)
+} catch e : SystemExit {
+  Cleanup()
+  throw  # 重抛以传播退出码
+}
+```
+
+##### `sys.frame(depth=0)`
+
+**签名**：`(depth: int = 0) -> dict | void`
+
+**参数**：
+
+| 参数 | 类型 | 必填 | 默认值 | 说明 |
+|---|---|---|---|---|
+| `depth` | int | 否 | `0` | 向上回溯层数；`0`=调用者自身；`1`=调用者的调用者 |
+
+**返回值**：`dict` 或 `void`（深度超过栈底返 `void`）
+
+**frame dict 字段**：
+
+| 键 | 类型 | 说明 |
+|---|---|---|
+| `filename` | str | 源文件完整路径 |
+| `lineno` | int | 当前行号 |
+| `codeName` | str | 函数/模块/类名称（模块层为脚本文件名） |
+| `codeType` | str | `"function"` / `"module"` / `"class"` / `"block"` / `"graph"` |
+| `locals` | dict | 当前帧局部变量（变量名→值） |
+
+**depth 语义**：
+- `depth=0`：返回调用 `sys.frame()` 的函数的帧
+- `depth=1`：返回调用者的调用者
+- `depth >= 栈深度`：返栈底（最顶层模块帧）
+- `depth < 0`：返 `void`
+
+**异常**：`TypeError`（参数非 int）
+
+**用例**：
+```al
+import sys
+
+function Inner() {
+  f0 = sys.frame(0)  # Inner 自身的帧
+  f1 = sys.frame(1)  # Outer 的帧
+  f2 = sys.frame(2)  # 模块层帧
+  return f1["codeName"]
+}
+
+function Outer() {
+  return Inner()
+}
+
+name = Outer()
+assert(name == "Outer")
+
+# 访问 locals
+function ShowLocals() {
+  x = 42
+  y = "hello"
+  f = sys.frame(0)
+  assert(f["locals"]["x"] == 42)
+  assert(f["locals"]["y"] == "hello")
+}
+ShowLocals()
+```
+
+##### `sys.modules()` — 新增
+
+**签名**：`() -> list[str]`
+
+**返回值**：`list[str]` — 已加载模块名列表
+
+**用例**：
+```al
+import sys
+mods = sys.modules()
+assert(mods.contains("sys"))
 ```
 
 ---
