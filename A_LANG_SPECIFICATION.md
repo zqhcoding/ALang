@@ -4976,88 +4976,365 @@ try {
 
 #### 12.3.1 re 模块（正则表达式）
 
-`re` 模块提供 PCRE2 驱动的正则表达式支持。正则编译时启用 UTF 模式（`PCRE2_UTF`），模式与文本均按 **Unicode 码点**处理，`.`、`\w`、`\d` 等元字符作用于字符（码点）而非字节。
+`re` 模块提供 PCRE2 驱动的正则表达式支持。正则编译时启用 UTF 模式（`PCRE2_UTF`），模式与文本均按 **Unicode 码点**处理，`.`、`\w`、`\d` 等元字符作用于字符（码点）而非字节。所有偏移量（`m.start`/`m.end`/`m.span`）均为**码点索引**（非字节偏移）。
 
 **导入方式：**
 ```al
 import re
 ```
 
-**模块级函数：**
+##### 标志常量
 
-| 函数 | 签名 | 说明 |
-|------|------|------|
-| `re.match(pattern, text[, flags])` | `(str, str[, int]) -> Match \| void` | 从字符串开头匹配 |
-| `re.fullMatch(pattern, text[, flags])` | `(str, str[, int]) -> Match \| void` | 匹配整个字符串 |
-| `re.search(pattern, text[, flags])` | `(str, str[, int]) -> Match \| void` | 在字符串中搜索匹配 |
-| `re.findAll(pattern, text[, flags])` | `(str, str[, int]) -> list` | 返回所有匹配的字符串列表（有捕获组时返回组列表的列表） |
-| `re.findIter(pattern, text[, flags])` | `(str, str[, int]) -> list[Match]` | 返回所有匹配对象列表 |
-| `re.sub(pattern, replacement, text[, flags])` | `(str, str, str[, int]) -> str` | 全局替换（支持 `[$N]` 反向引用） |
-| `re.subn(pattern, replacement, text[, flags])` | `(str, str, str[, int]) -> [str, int]` | 返回 `[结果字符串, 替换次数]` |
-| `re.split(pattern, text[, flags])` | `(str, str[, int]) -> list` | 按模式分割（包含捕获组） |
-| `re.compile(pattern[, flags])` | `(str[, int]) -> RegexObject` | 编译正则表达式 |
+| 常量 | 别名 | 值 | PCRE2 映射 | 说明 |
+|---|---|---|---|---|
+| `re.I` | `re.IGNORECASE` | 1 | `PCRE2_CASELESS` | 忽略大小写 |
+| `re.M` | `re.MULTILINE` | 2 | `PCRE2_MULTILINE` | `^`/`$` 匹配行首尾 |
+| `re.S` | `re.DOTALL` | 4 | `PCRE2_DOTALL` | `.` 匹配换行 |
+| `re.A` | `re.ASCII` | 8 | （no-op，ASCII 是默认） | ASCII 模式 |
+| `re.X` | `re.VERBOSE` | 16 | `PCRE2_EXTENDED` | 新增：允许模式中空白与 `#` 注释 |
 
-**标志常量：**
+标志通过加法组合：`re.I + re.M + re.S`（或按位或 `re.I | re.M | re.S`）。
 
-| 名称 | 别名 | 值 | 说明 |
-|------|------|-----|------|
-| `re.I` | `re.IGNORECASE` | `1` | 忽略大小写 |
-| `re.M` | `re.MULTILINE` | `2` | 多行模式（`^`/`$` 匹配行首尾） |
-| `re.S` | `re.DOTALL` | `4` | 点号匹配换行 |
-| `re.A` | `re.ASCII` | `8` | ASCII 模式 |
+##### 模块级函数总览
 
-标志通过加法组合：`re.I + re.M + re.S`（或按位或 `re.I | re.M | re.S`）
+| 函数 | 签名 | 状态 |
+|---|---|---|
+| `re.match(pattern, text[, flags])` | `(str, str[, int]) -> Match\|void` | 已有，行为变更 |
+| `re.fullMatch(pattern, text[, flags])` | `(str, str[, int]) -> Match\|void` | 已有，行为变更 |
+| `re.search(pattern, text[, flags])` | `(str, str[, int]) -> Match\|void` | 已有，行为变更 |
+| `re.findAll(pattern, text[, flags])` | `(str, str[, int]) -> list` | 已有，行为变更 |
+| `re.findIter(pattern, text[, flags])` | `(str, str[, int]) -> iterator` | 已有，行为变更 |
+| `re.sub(pattern, repl, text[, flags])` | `(str, str, str[, int]) -> str` | 已有，行为变更 |
+| `re.subn(pattern, repl, text[, flags])` | `(str, str, str[, int]) -> [str, int]` | 已有，行为变更 |
+| `re.split(pattern, text[, flags])` | `(str, str[, int]) -> list` | 已有，行为变更 |
+| `re.compile(pattern[, flags])` | `(str[, int]) -> RegexObject\|void` | 已有，行为变更 |
+| `re.escape(string)` | `(str) -> str` | 新增 |
+| `re.purge()` | `() -> void` | 新增 |
 
-**匹配对象方法：**
+---
 
-`re.match()`、`re.fullMatch()`、`re.search()` 返回匹配对象，支持以下方法：
+##### `re.match(pattern, text[, flags])` / `re.fullMatch` / `re.search`
 
-| 方法 | 说明 |
-|------|------|
-| `m.group([idx])` | 返回分组 `idx` 的子串（默认 0=全匹配），未匹配返回 void |
-| `m.groups()` | 返回所有捕获组字符串列表（不含 group 0） |
-| `m.start([idx])` | 返回分组 `idx` 的起始偏移 |
-| `m.end([idx])` | 返回分组 `idx` 的结束偏移 |
-| `m.span([idx])` | 返回 `[start, end]` 列表 |
+**签名**：
+- `re.match(pattern: str, text: str, flags: int = 0) -> Match | void` — 锚定在字符串开头
+- `re.fullMatch(pattern: str, text: str, flags: int = 0) -> Match | void` — 匹配整个字符串
+- `re.search(pattern: str, text: str, flags: int = 0) -> Match | void` — 搜索任意位置
 
-**编译后对象方法：**
+**参数**：
 
-`re.compile()` 返回编译后的正则对象，支持与模块级函数对应的方法：
+| 参数 | 类型 | 必填 | 默认值 | 说明 |
+|---|---|---|---|---|
+| `pattern` | str | 是 | — | PCRE2 正则模式 |
+| `text` | str | 是 | — | 待匹配文本 |
+| `flags` | int | 否 | `0` | 标志组合（见标志常量表） |
 
-```al
-r = re.compile("world")
-r.search("hello world")   # 同 re.search(r, "hello world")
-r.match("hello")          # 同 re.match(r, "hello")
-r.findAll("hello world")  # 同 re.findAll(r, "hello world")
-r.sub("earth", "hello world")  # 同 re.sub(r, "earth", "hello world")
-r.split(" ")              # 同 re.split(r, " ")
-```
+**返回值**：
+- 匹配成功：`Match` 对象（见 §12.3.1.x Match 方法）
+- 无匹配：`void`
 
-**示例：**
+**异常**：
+
+| 异常 | 触发条件 | 附加字段 |
+|---|---|---|
+| `TypeError` | 参数类型不匹配 | — |
+| `RegexError` | 模式编译失败（如 `(unclosed`） | `.position` `.pattern` `.errorCode` |
+
+**修复要点**：
+- 模式编译失败**抛 `RegexError`**（不再静默返 `void`）
+- `re.match("", "hello")` 返 Match 对象，`m.group()` 返 `""`（修复 bug：原返 `void`）
+- 类型错误抛 `TypeError`（不再静默返 `void`）
+
+**用例**：
 ```al
 import re
 
-# 基本匹配
+# 用例 1：基础匹配
 m = re.match("hello", "hello world")
-if m != void {           # Match 对象不能直接作布尔判断，需与 void 比较
-  <: m.group()      # "hello"
+if m != void {
+  <: m.group()          # "hello"
 }
 
-# 捕获组
-m2 = re.search("(\\w+)@(\\w+)", "user@example")
-if m2 != void {
-  <: m2.group(1)    # "user"
-  <: m2.group(2)    # "example"
-  <: m2.groups()    # ["user", "example"]
+# 用例 2：fullMatch 整串匹配
+m = re.fullMatch("hello", "hello world")  # void（未匹配整串）
+m = re.fullMatch("hello", "hello")         # Match
+
+# 用例 3：search 任意位置
+m = re.search("world", "hello world")
+<: m.group()            # "world"
+
+# 用例 4：flags 生效
+m = re.search("hello", "HELLO WORLD", re.I)  # Match（忽略大小写）
+
+# 用例 5：编译错误抛 RegexError
+try {
+  re.match("(unclosed", "text")
+} catch e : RegexError {
+  <: "模式错误位置 " + e.position + ": " + e.message
 }
+```
 
-# 替换
-result = re.sub("world", "earth", "hello world")
-<: result           # "hello earth"
+##### `re.findAll(pattern, text[, flags])` / `re.findIter`
 
-# 分割
-parts = re.split("\\s+", "a b   c")
-<: parts.len        # 3
+**签名**：
+- `re.findAll(pattern: str, text: str, flags: int = 0) -> list` — 返回所有匹配字符串列表
+- `re.findIter(pattern: str, text: str, flags: int = 0) -> iterator` — 返回 Match 迭代器（**修复**：不再返 list）
+
+**返回值**：
+- `findAll` 无捕获组：`list[str]`（每项为全匹配字符串）
+- `findAll` 有捕获组：`list[list[str]]`（每项为组列表）
+- `findIter`：迭代器，每次 yield 一个 `Match` 对象
+
+**异常**：同 `re.match`
+
+**边界情形**：
+- 零长度匹配：自增偏移避免无限循环
+- 无匹配：`findAll` 返 `[]`；`findIter` 立即结束
+
+**用例**：
+```al
+import re
+
+# findAll 无组
+<: re.findAll("\\d+", "a1b2c3")  # ["1", "2", "3"]
+
+# findAll 有组
+<: re.findAll("(\\w+)=(\\d+)", "a=1 b=2")
+# [["a", "1"], ["b", "2"]]
+
+# findIter 迭代
+for m : re.findIter("\\d+", "a1b2c3") {
+  <: m.group()  # "1", "2", "3"
+}
+```
+
+##### `re.sub(pattern, repl, text[, flags])` / `re.subn`
+
+**签名**：
+- `re.sub(pattern: str, replacement: str, text: str, flags: int = 0) -> str` — 全局替换
+- `re.subn(pattern: str, replacement: str, text: str, flags: int = 0) -> [str, int]` — 返回 `[结果, 替换次数]`
+
+**参数**：
+
+| 参数 | 类型 | 必填 | 默认值 | 说明 |
+|---|---|---|---|---|
+| `pattern` | str | 是 | — | 正则模式 |
+| `replacement` | str | 是 | — | 替换字符串（支持 `$1`/`$2` 反向引用） |
+| `text` | str | 是 | — | 输入文本 |
+| `flags` | int | 否 | `0` | 标志组合 |
+
+**返回值**：
+- `sub`：替换后的 `str`；无匹配返原 `text`
+- `subn`：`[str, int]` 列表（替换后字符串 + 替换次数）
+
+**异常**：同 `re.match`
+
+**修复要点**：
+- **flags 参数真正生效**（修复 bug：原实现 `GetFlags` 误读 `args[2]`（即 `text`）导致 flags 永远为 0）
+- 模式编译失败抛 `RegexError`
+
+**反向引用**：`replacement` 支持 `$1`/`$2`/... 引用捕获组（PCRE2_SUBSTITUTE_EXTENDED）。
+
+**用例**：
+```al
+import re
+
+# 用例 1：基础替换
+<: re.sub("world", "earth", "hello world")  # "hello earth"
+
+# 用例 2：反向引用
+<: re.sub("(\\w+)", "[$1]", "a b c")  # "[a] [b] [c]"
+
+# 用例 3：flags 生效（修复 bug）
+<: re.sub("hello", "hi", "Hello HELLO hello", re.I)  # "hi hi hi" (3 replacements)
+
+# 用例 4：subn 返回替换次数
+result = re.subn("\\d", "X", "a1b2c3")
+<: result[0]           # "aXbXcX"
+<: result[1]           # 3
+```
+
+##### `re.split(pattern, text[, flags])`
+
+**签名**：`(pattern: str, text: str, flags: int = 0) -> list`
+
+**返回值**：`list[str]` — 分割后的片段列表
+
+**行为**：按模式分割文本；捕获组**包含**在结果中（Python 风格）；未匹配组跳过。
+
+**异常**：同 `re.match`
+
+**用例**：
+```al
+import re
+
+<: re.split("\\s+", "a b   c")         # ["a", "b", "c"]
+<: re.split("(,)", "a,b,c")            # ["a", ",", "b", ",", "c"] (含捕获组)
+<: re.split("x", "axbxc")              # ["a", "b", "c"]
+<: re.split("x", "abc")                # ["abc"] (无匹配)
+```
+
+##### `re.compile(pattern[, flags])`
+
+**签名**：`(pattern: str, flags: int = 0) -> RegexObject`
+
+**返回值**：`RegexObject` 对象，含与模块级对应的方法
+
+**修复要点**：
+- **flags 真正保留到 RegexObject**（修复 bug：原 `GetFlags` 误读参数位置导致 `__flags` 永远为 0；`re.compile("hello", re.I).match("HELLO")` 原返 void，现正确返 Match）
+- 编译失败抛 `RegexError`（不再返 void）
+
+**异常**：
+
+| 异常 | 触发条件 |
+|---|---|
+| `TypeError` | 参数类型不匹配 |
+| `RegexError` | 模式编译失败 |
+
+**用例**：
+```al
+import re
+
+r = re.compile("world", re.I)  # flags 保留
+m = r.search("HELLO WORLD")
+<: m.group()                   # "WORLD" (case-insensitive)
+
+<: r.pattern                   # "world" (新增属性)
+<: r.flags                     # 1 (re.I, 新增属性)
+```
+
+##### `re.escape(string)`
+
+**签名**：`(string: str) -> str`
+
+**返回值**：转义所有正则特殊字符后的字符串（可安全用作字面模式）
+
+**用例**：
+```al
+import re
+
+literal = re.escape("a.b*c+d")
+<: literal  # "a\\.b\\*c\\+d"
+
+# 用转义串作为字面模式
+parts = re.split(re.escape("."), "file.txt.tar.gz")
+<: parts  # ["file", "txt", "tar", "gz"]
+```
+
+##### `re.purge()`
+
+**签名**：`() -> void`
+
+**行为**：清空正则编译缓存（释放内存）
+
+---
+
+##### Match 对象方法
+
+`re.match`/`fullMatch`/`search`/`findIter` 返回的 Match 对象支持以下方法：
+
+| 方法 | 签名 | 状态 |
+|---|---|---|
+| `m.group([idx])` | `([int=0]) -> str\|void` | 已有，行为变更 |
+| `m.groups(default)` | `([any=void]) -> list` | 已有，行为变更 |
+| `m.start([idx])` | `([int=0]) -> int` | 已有 |
+| `m.end([idx])` | `([int=0]) -> int` | 已有 |
+| `m.span([idx])` | `([int=0]) -> [int, int]` | 已有 |
+| `m.groupDict()` | `() -> dict` | 新增 |
+| `m.re` | `RegexObject` | 新增（属性） |
+| `m.string` | `str` | 新增（属性） |
+
+##### `m.group([idx=0])`
+
+**签名**：`(idx: int = 0) -> str | void`
+
+**参数**：`idx` 捕获组编号，默认 `0`（全匹配）
+
+**返回值**：
+- 匹配的组：`str`
+- 空匹配（零长度）：`""`（修复 bug：原返 `void`）
+- 未匹配的可选组：`void`
+
+**用例**：
+```al
+import re
+
+m = re.match("hello", "hello world")
+<: m.group()            # "hello"
+<: m.group(0)           # "hello"
+
+# 空模式匹配
+m = re.match("", "abc")
+<: m.group()            # "" (fix bug, was void)
+
+# 可选未匹配组返 void
+m = re.search("(a)(b)?(c)", "ac")
+<: m.group(1)           # "a"
+<: m.group(2)           # void (optional unmatched)
+<: m.group(3)           # "c"
+```
+
+##### `m.groups(default=void)`
+
+**签名**：`(default: any = void) -> list`
+
+**返回值**：所有捕获组列表（不含 group 0），未匹配组返 `void`（修复 bug：原返 `""` 与 `group(idx)` 不一致）
+
+**用例**：
+```al
+import re
+m = re.search("(a)(b)?(c)", "ac")
+<: m.groups()           # ["a", void, "c"] (fix bug, was ["a", "", "c"])
+<: m.groups("default")  # ["a", "default", "c"] (使用 default 替换 void)
+```
+
+##### `m.start([idx])` / `m.end([idx])` / `m.span([idx])`
+
+**签名**：
+- `m.start(idx: int = 0) -> int` — 起始码点偏移
+- `m.end(idx: int = 0) -> int` — 结束码点偏移
+- `m.span(idx: int = 0) -> [int, int]` — `[start, end]`
+
+**返回值**：码点索引（非字节偏移）；未匹配组返 `-1`/`[-1, -1]`
+
+##### `m.groupDict()` / `m.re` / `m.string`（新增）
+
+**签名**：
+- `m.groupDict() -> dict` — 命名组字典（暂用数字键）
+- `m.re` 属性 — 返回编译此 Match 的 RegexObject
+- `m.string` 属性 — 返回被匹配的原字符串
+
+---
+
+##### RegexObject 方法
+
+`re.compile()` 返回的 RegexObject 支持与模块级函数对应的方法：
+
+| 方法 | 签名 | 说明 |
+|---|---|---|
+| `r.match(text)` | `(str) -> Match\|void` | 同 `re.match(r.pattern, text, r.flags)` |
+| `r.fullMatch(text)` | `(str) -> Match\|void` | 同 `re.fullMatch(...)` |
+| `r.search(text)` | `(str) -> Match\|void` | 同 `re.search(...)` |
+| `r.findAll(text)` | `(str) -> list` | 同 `re.findAll(...)` |
+| `r.findIter(text)` | `(str) -> iterator` | 同 `re.findIter(...)` |
+| `r.sub(replacement, text)` | `(str, str) -> str` | **注意参数顺序**：先 replacement 后 text |
+| `r.subn(replacement, text)` | `(str, str) -> [str, int]` | 同上 |
+| `r.split(text)` | `(str) -> list` | 同 `re.split(...)` |
+| `r.pattern` | 属性 | 模式字符串（新增） |
+| `r.flags` | 属性 | 编译时 flags（新增） |
+
+**用例**：
+```al
+import re
+
+r = re.compile("(\\w+)@(\\w+)", re.I)
+m = r.search("USER@EXAMPLE")
+<: m.group(1)           # "USER"
+<: m.group(2)           # "EXAMPLE"
+
+<: r.sub("[$1]", "a@b c@d")  # "[a] [c]"
+<: r.split(",")               # 按模式分割
+<: r.pattern                  # "(\\w+)@(\\w+)"
+<: r.flags                    # 1 (re.I)
 ```
 
 #### 12.3.2 socket 模块（TCP/UDP/DNS）
