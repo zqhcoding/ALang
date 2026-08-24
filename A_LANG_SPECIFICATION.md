@@ -5325,58 +5325,334 @@ result = (co function() {
 
 #### 12.3.4 math 模块（数学）
 
-`math` 模块提供数学函数和常量，底层使用 libm（C 标准数学库）。
+`math` 模块提供数学函数和常量，底层使用 libm（C 标准数学库）。所有函数接受 `int|float` 参数（自动转换为 `double`），返回 `float`（除 `min`/`max` 当两参皆 `int` 时返 `int`）。`bool` 参数**不**视作 `int`，传 `bool` 抛 `TypeError`。
 
 **导入方式：**
 ```al
 import math
 ```
 
-**常量：**
+##### 常量
 
-| 名称 | 说明 |
-|------|------|
-| `math.pi` | π ≈ 3.141592653589793 |
-| `math.e` | e ≈ 2.718281828459045 |
-| `math.inf` | 正无穷 |
-| `math.nan` | NaN（非数值） |
+| 常量 | 类型 | 值 | 说明 |
+|---|---|---|---|
+| `math.pi` | float | 3.141592653589793 | π |
+| `math.e` | float | 2.718281828459045 | 自然常数 e |
+| `math.inf` | float | +∞ | 正无穷 |
+| `math.nan` | float | NaN | 非数值（`nan != nan`） |
 
-**函数：**
+##### 函数总览
 
-| 函数 | 签名 | 说明 |
-|------|------|------|
-| `math.sqrt(x)` | `(int|float) -> float` | 平方根 |
-| `math.pow(x, y)` | `(int|float, int|float) -> float` | x 的 y 次方 |
-| `math.sin(x)` | `(int|float) -> float` | 正弦（弧度） |
-| `math.cos(x)` | `(int|float) -> float` | 余弦（弧度） |
-| `math.tan(x)` | `(int|float) -> float` | 正切（弧度） |
-| `math.asin(x)` | `(int|float) -> float` | 反正弦 |
-| `math.acos(x)` | `(int|float) -> float` | 反余弦 |
-| `math.atan(x)` | `(int|float) -> float` | 反正切 |
-| `math.atan2(y, x)` | `(int|float, int|float) -> float` | 二参数反正切 |
-| `math.exp(x)` | `(int|float) -> float` | e 的 x 次方 |
-| `math.log(x)` | `(int|float) -> float` | 自然对数 |
-| `math.log2(x)` | `(int|float) -> float` | 以 2 为底的对数 |
-| `math.log10(x)` | `(int|float) -> float` | 以 10 为底的对数 |
-| `math.ceil(x)` | `(int|float) -> float` | 向上取整 |
-| `math.floor(x)` | `(int|float) -> float` | 向下取整 |
-| `math.round(x)` | `(int|float) -> float` | 四舍五入 |
-| `math.trunc(x)` | `(int|float) -> float` | 截断小数部分 |
-| `math.fabs(x)` | `(int|float) -> float` | 绝对值（浮点） |
-| `math.random()` | `() -> float` | 返回 [0, 1) 随机浮点数 |
-| `math.min(a, b)` | `(int|float, int|float) -> float` | 两数最小值 |
-| `math.max(a, b)` | `(int|float, int|float) -> float` | 两数最大值 |
+| 分类 | 函数 | 状态 |
+|---|---|---|
+| 基础（21 个已有） | sqrt/pow/sin/cos/tan/asin/acos/atan/atan2/exp/log/log2/log10/ceil/floor/round/trunc/fabs/random/min/max | 已有 |
+| 分类检查 | isinf/isnan/isfinite | 新增 |
+| 双曲 | sinh/cosh/tanh/asinh/acosh/atanh | 新增 |
+| 工具 | hypot/copysign/fmod/gcd/lcm/degrees/radians/cbrt/sign/clamp | 新增 |
+| 统计 | sum/prod/mean/variance/stddev/median | 新增 |
+| 特殊 | ldexp/frexp/modf/erf/erfc/tgamma/lgamma | 新增 |
+| 随机 | seed | 新增 |
 
-**示例：**
+---
+
+##### 基础函数（已有 21 个，行为变更）
+
+**签名**与**返回值**：
+
+| 函数 | 签名 | 行为 |
+|---|---|---|
+| `math.sqrt(x)` | `(num) -> float` | 平方根；`sqrt(-1)` 抛 `DomainError`（不再返 nan） |
+| `math.pow(x, y)` | `(num, num) -> float` | `x^y`；`0^0=1`；负底数分数指数抛 `DomainError`；溢出抛 `OverflowError` |
+| `math.sin(x)` | `(num) -> float` | 正弦（弧度） |
+| `math.cos(x)` | `(num) -> float` | 余弦（弧度） |
+| `math.tan(x)` | `(num) -> float` | 正切（弧度）；接近 `pi/2` 时返大数 |
+| `math.asin(x)` | `(num) -> float` | 反正弦；域 `[-1, 1]`；越界抛 `DomainError` |
+| `math.acos(x)` | `(num) -> float` | 反余弦；域 `[-1, 1]`；越界抛 `DomainError` |
+| `math.atan(x)` | `(num) -> float` | 反正切 |
+| `math.atan2(y, x)` | `(num, num) -> float` | 二参数反正切（用象限） |
+| `math.exp(x)` | `(num) -> float` | `e^x`；溢出抛 `OverflowError` |
+| `math.log(x)` | `(num) -> float` | 自然对数；`log(0)` 返 `-inf`（不抛）；`log(-1)` 抛 `DomainError` |
+| `math.log2(x)` | `(num) -> float` | 以 2 为底；同 `log` 边界 |
+| `math.log10(x)` | `(num) -> float` | 以 10 为底；同 `log` 边界 |
+| `math.ceil(x)` | `(num) -> float` | 向上取整（返 float） |
+| `math.floor(x)` | `(num) -> float` | 向下取整（返 float） |
+| `math.round(x)` | `(num) -> float` | 四舍五入（**round half away from zero**，C `round()`，非 banker's） |
+| `math.trunc(x)` | `(num) -> float` | 截断小数部分（向零） |
+| `math.fabs(x)` | `(num) -> float` | 绝对值 |
+| `math.random()` | `() -> float` | `[0.0, 1.0)` 随机浮点 |
+| `math.min(a, b)` | `(num, num) -> int\|float` | 两参皆 `int` 返 `int`；混合或皆 `float` 返 `float` |
+| `math.max(a, b)` | `(num, num) -> int\|float` | 同 `min` |
+
+**通用异常**：
+
+| 异常 | 触发条件 |
+|---|---|
+| `TypeError` | 参数类型不匹配（含传 `bool`/`str`/`list` 等）或参数数量不匹配 |
+| `DomainError` | 数学域错误（`sqrt(-1)`、`log(-1)`、`asin(2)` 等；不再静默返 nan） |
+| `OverflowError` | 数值溢出（`pow` 溢出、`exp` 溢出等） |
+
+**修复要点**（相对当前实现）：
+- 类型错误抛 `TypeError`（不再静默将非数值作 `0.0`）
+- `sqrt(-1)`、`log(-1)`、`asin(2)` 等抛 `DomainError`（不再返 nan）
+- `log(0)` 仍返 `-inf`（业界惯例，不抛）
+- `pow` 溢出抛 `OverflowError`（不再返 inf）
+- `bool` 参数**不**视作 `int`（修复当前实现 bug，原 `bool` 被静默作 `0.0`）
+
+**用例**：
 ```al
 import math
 
-<: math.sqrt(16)        # 4.0
-<: math.pi              # 3.141592653589793
-<: math.ceil(3.2)       # 4.0
-<: math.floor(3.8)      # 3.0
-<: math.pow(2, 10)      # 1024.0
-r = math.random()       # 0.0 ~ 1.0 随机值
+# 基础运算
+<: math.sqrt(16)          # 4.0
+<: math.pow(2, 10)        # 1024.0
+<: math.pi                # 3.141592653589793
+<: math.ceil(3.2)         # 4.0
+<: math.floor(3.8)        # 3.0
+<: math.round(2.5)        # 3.0 (round half away from zero)
+<: math.round(-2.5)       # -3.0
+<: math.trunc(-3.8)       # -3.0
+<: math.fabs(-5)          # 5.0
+
+# 三角函数
+<: math.sin(0)            # 0.0
+<: math.cos(0)            # 1.0
+<: math.tan(math.pi / 4)  # ~1.0
+
+# 对数
+<: math.log(math.e)       # 1.0
+<: math.log2(8)           # 3.0
+<: math.log10(100)        # 2.0
+<: math.log(0)            # -inf (not throws)
+<: math.exp(1)            # 2.718281828459045
+
+# DomainError
+try {
+  math.sqrt(-1)
+} catch e : DomainError {
+  <: "负数不能开平方"
+}
+
+# TypeError (bool 不视作 int)
+try {
+  math.sqrt(true)
+} catch e : TypeError {
+  <: "参数必须是 num"
+}
+
+# 随机数
+r = math.random()
+assert(r >= 0.0 && r < 1.0)
+
+# min/max 类型保持
+<: math.min(3, 7)         # 3 (int)
+<: math.min(3.5, 7)       # 3.5 (float, 混合类型)
+<: math.max(3.0, 7.0)     # 7.0 (float)
+```
+
+##### 分类检查函数（新增）
+
+| 函数 | 签名 | 行为 |
+|---|---|---|
+| `math.isinf(x)` | `(num) -> bool` | 是否为正负无穷 |
+| `math.isnan(x)` | `(num) -> bool` | 是否为 NaN |
+| `math.isfinite(x)` | `(num) -> bool` | 是否为有限数（非 inf 且非 nan） |
+
+**用例**：
+```al
+import math
+
+assert(math.isinf(math.inf) == true)
+assert(math.isinf(1.0) == false)
+assert(math.isnan(math.nan) == true)
+assert(math.isnan(1.0) == false)
+assert(math.isfinite(1.0) == true)
+assert(math.isfinite(math.inf) == false)
+assert(math.isfinite(math.nan) == false)
+```
+
+##### 双曲函数（新增）
+
+| 函数 | 签名 | 说明 |
+|---|---|---|
+| `math.sinh(x)` | `(num) -> float` | 双曲正弦 |
+| `math.cosh(x)` | `(num) -> float` | 双曲余弦 |
+| `math.tanh(x)` | `(num) -> float` | 双曲正切 |
+| `math.asinh(x)` | `(num) -> float` | 反双曲正弦 |
+| `math.acosh(x)` | `(num) -> float` | 反双曲余弦；域 `[1, +∞)`，越界抛 `DomainError` |
+| `math.atanh(x)` | `(num) -> float` | 反双曲正切；域 `(-1, 1)`，越界抛 `DomainError` |
+
+**用例**：
+```al
+import math
+<: math.sinh(0)       # 0.0
+<: math.cosh(0)       # 1.0
+<: math.tanh(0)       # 0.0
+<: math.asinh(0)      # 0.0
+```
+
+##### 工具函数（新增）
+
+| 函数 | 签名 | 说明 |
+|---|---|---|
+| `math.hypot(*coords)` | `(...num) -> float` | 欧几里得范数 `sqrt(sum(x_i^2))` |
+| `math.copysign(x, y)` | `(num, num) -> float` | 取 `|x|` 与 `y` 的符号 |
+| `math.fmod(x, y)` | `(num, num) -> float` | 浮点取模（C `fmod`，结果与 `x` 同号） |
+| `math.gcd(*ints)` | `(...int) -> int` | 最大公约数 |
+| `math.lcm(*ints)` | `(...int) -> int` | 最小公倍数 |
+| `math.degrees(x)` | `(num) -> float` | 弧度 → 度（`x * 180 / pi`） |
+| `math.radians(x)` | `(num) -> float` | 度 → 弧度（`x * pi / 180`） |
+| `math.cbrt(x)` | `(num) -> float` | 立方根（接受负数，`cbrt(-8) = -2`） |
+| `math.sign(x)` | `(num) -> int` | 符号函数：`-1`/`0`/`1` |
+| `math.clamp(x, lo, hi)` | `(num, num, num) -> num` | 限制 `x` 在 `[lo, hi]` 范围内 |
+
+**异常**：
+
+| 异常 | 触发条件 |
+|---|---|
+| `TypeError` | 参数类型不匹配 |
+| `ValueError` | `gcd`/`lcm` 参数为 0；`clamp` 的 `lo > hi` |
+
+**用例**：
+```al
+import math
+
+# hypot: 计算二维距离
+<: math.hypot(3, 4)        # 5.0
+<: math.hypot(1, 1, 1)     # 1.7320508... (三维)
+
+# copysign
+<: math.copysign(3, -1)    # -3.0
+<: math.copysign(-3, 1)   # 3.0
+
+# fmod
+<: math.fmod(10.5, 3)     # 1.5 (与 10.5 同号)
+<: math.fmod(-10, 3)      # -1.0
+
+# gcd / lcm
+<: math.gcd(12, 18)        # 6
+<: math.gcd(12, 18, 24)   # 6 (变参)
+<: math.lcm(4, 6)          # 12
+
+# degrees / radians
+<: math.degrees(math.pi)   # 180.0
+<: math.radians(180)       # 3.141592653589793
+
+# cbrt
+<: math.cbrt(27)           # 3.0
+<: math.cbrt(-8)           # -2.0 (接受负数，与 sqrt 不同)
+
+# sign
+<: math.sign(-5)           # -1
+<: math.sign(0)            # 0
+<: math.sign(3.14)         # 1
+
+# clamp
+<: math.clamp(15, 0, 10)   # 10
+<: math.clamp(-5, 0, 10)   # 0
+<: math.clamp(5, 0, 10)    # 5
+```
+
+##### 统计函数（新增）
+
+| 函数 | 签名 | 说明 |
+|---|---|---|
+| `math.sum(arr)` | `(list[num]) -> num` | 求和；空 list 返 `0` |
+| `math.prod(arr)` | `(list[num]) -> num` | 连乘；空 list 返 `1` |
+| `math.mean(arr)` | `(list[num]) -> float` | 算术平均 |
+| `math.variance(arr)` | `(list[num]) -> float` | 总体方差 |
+| `math.stddev(arr)` | `(list[num]) -> float` | 总体标准差（`sqrt(variance)`） |
+| `math.median(arr)` | `(list[num]) -> float` | 中位数（排序后取中间） |
+
+**异常**：
+
+| 异常 | 触发条件 |
+|---|---|
+| `TypeError` | 参数不是 list 或元素非 num |
+| `ValueError` | `mean`/`variance`/`stddev`/`median` 的 list 为空 |
+
+**用例**：
+```al
+import math
+
+nums = [1, 2, 3, 4, 5]
+<: math.sum(nums)          # 15
+<: math.prod(nums)         # 120
+<: math.mean(nums)         # 3.0
+<: math.variance(nums)      # 2.0
+<: math.stddev(nums)        # 1.4142135...
+<: math.median(nums)       # 3.0
+<: math.median([1, 2, 3, 4])  # 2.5 (偶数个取中间两个的平均)
+
+<: math.sum([])             # 0
+<: math.prod([])            # 1
+```
+
+##### 特殊函数（新增）
+
+| 函数 | 签名 | 说明 |
+|---|---|---|
+| `math.ldexp(x, i)` | `(num, int) -> float` | `x * 2^i` |
+| `math.frexp(x)` | `(num) -> [float, int]` | 分解为 `[mantissa, exponent]`，`x = mantissa * 2^exponent`，`mantissa ∈ [0.5, 1)` |
+| `math.modf(x)` | `(num) -> [float, float]` | 分解为 `[小数部分, 整数部分]`（均带符号） |
+| `math.erf(x)` | `(num) -> float` | 误差函数 |
+| `math.erfc(x)` | `(num) -> float` | 互补误差函数（`1 - erf(x)`） |
+| `math.tgamma(x)` | `(num) -> float` | Gamma 函数 |
+| `math.lgamma(x)` | `(num) -> float` | Gamma 函数的自然对数 |
+
+**用例**：
+```al
+import math
+
+# ldexp / frexp
+<: math.ldexp(0.5, 3)       # 4.0 (0.5 * 2^3)
+parts = math.frexp(8.0)     # [0.5, 4] (8 = 0.5 * 2^4)
+<: parts[0]                  # 0.5
+<: parts[1]                  # 4
+
+# modf
+parts = math.modf(-3.7)     # [-0.7, -3.0]
+<: parts[0]                  # -0.7
+<: parts[1]                  # -3.0
+
+# erf / erfc
+<: math.erf(0)               # 0.0
+<: math.erf(math.inf)        # 1.0
+<: math.erfc(0)              # 1.0
+
+# tgamma / lgamma
+<: math.tgamma(5)            # 24.0 (4!)
+<: math.lgamma(5)            # ~3.178 (ln(24))
+```
+
+##### `math.seed(n)`
+
+**签名**：`(n: int) -> void`
+
+**参数**：
+
+| 参数 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `n` | int | 是 | 随机数种子 |
+
+**行为**：用 `n` 初始化 mt19937 随机数生成器，使后续 `math.random()` 序列确定可复现。
+
+**异常**：
+
+| 异常 | 触发条件 |
+|---|---|
+| `TypeError` | 参数非 int 或数量不匹配 |
+
+**用例**：
+```al
+import math
+
+math.seed(42)
+r1 = math.random()
+r2 = math.random()
+
+math.seed(42)  # 重置相同种子
+assert(math.random() == r1)
+assert(math.random() == r2)
 ```
 
 #### 12.3.5 array 模块（数组 / 矩阵）
