@@ -5671,98 +5671,277 @@ function RecvAll(conn) {
 
 #### 12.3.3 http 模块（HTTP 客户端/服务器）
 
-`http` 模块提供基于 libhv 的 HTTP 客户端和服务器功能，使用 `lang::EventLoop` 驱动事件循环。所有 HTTP 请求和服务器处理通过协程机制实现非阻塞。
+`http` 模块提供基于 libhv 的 HTTP 客户端和服务器功能，使用 `lang::EventLoop` 驱动事件循环。libhv 已启用 `WITH_OPENSSL=ON`，因此 `http://` 与 `https://` URL 均透明支持（含 TLS）。所有客户端请求与 handler 模式服务器**必须在 `co` 协程中使用**；静态/路由/默认服务器模式与 `http.close` 等同步函数可在主上下文调用。
 
 **导入方式：**
 ```al
 import http
 ```
 
-**HTTP 客户端：**
+##### 客户端函数总览
 
-| 函数 | 签名 | 说明 |
-|------|------|------|
-| `http.get(url[, timeout][, connectTimeout])` | `(str, num, num) -> str` | HTTP GET 请求，返回响应体字符串 |
-| `http.post(url, body[, headers[, chunkCb[, timeout[, connectTimeout]]]])` | `(str, str, dict, fn, num, num) -> str` | HTTP POST 请求；`headers` 为可选字典（字符串到字符串）；可选 `chunkCb(string)->bool` 回调启用流式响应（见下）；返回响应体字符串 |
-| `http.put(url, body[, headers[, timeout[, connectTimeout]]])` | `(str, str, dict, num, num) -> str` | HTTP PUT 请求；`headers` 为可选字典 |
-| `http.delete(url[, headers[, timeout[, connectTimeout]]])` | `(str, dict, num, num) -> str` | HTTP DELETE 请求；`headers` 为可选字典 |
-| `http.patch(url, body[, headers[, timeout[, connectTimeout]]])` | `(str, str, dict, num, num) -> str` | HTTP PATCH 请求；`headers` 为可选字典 |
-| `http.head(url[, headers[, timeout[, connectTimeout]]])` | `(str, dict, num, num) -> str` | HTTP HEAD 请求（HTTP 规范中 HEAD 响应不含 body，返回值可能为空） |
-| `http.options(url[, headers[, timeout[, connectTimeout]]])` | `(str, dict, num, num) -> str` | HTTP OPTIONS 请求；`headers` 为可选字典 |
+| 函数 | 签名 | 状态 |
+|---|---|---|
+| `http.get(url, timeout, connectTimeout, headers)` | `(str[, num[, num[, dict]]]) -> Response` | 已有，行为变更 |
+| `http.post(url, body, headers, chunkCb, timeout, connectTimeout)` | `(str, str[, dict[, fn[, num[, num]]]]) -> Response` | 已有，行为变更 |
+| `http.put(url, body, headers, timeout, connectTimeout)` | `(str, str[, dict[, num[, num]]]) -> Response` | 已有，行为变更 |
+| `http.delete(url, headers, timeout, connectTimeout)` | `(str[, dict[, num[, num]]]) -> Response` | 已有，行为变更 |
+| `http.patch(url, body, headers, timeout, connectTimeout)` | `(str, str[, dict[, num[, num]]]) -> Response` | 已有，行为变更 |
+| `http.head(url, headers, timeout, connectTimeout)` | `(str[, dict[, num[, num]]]) -> Response` | 已有，行为变更 |
+| `http.options(url, headers, timeout, connectTimeout)` | `(str[, dict[, num[, num]]]) -> Response` | 已有，行为变更 |
 
-**客户端参数（均为关键字参数，与位置参数等价）：**
+##### Response 对象（新增）
+
+所有客户端函数返回 `Response` 对象（不再返 `str` 或 `void`）：
+
+| 属性/方法 | 类型 | 说明 |
+|---|---|---|
+| `.body` | str | 响应体字符串 |
+| `.status` | int | HTTP 状态码（如 `200`、`404`、`500`） |
+| `.headers` | dict[str,str] | 响应头字典 |
+| `.contentType` | str | Content-Type 响应头 |
+| `.ok` | bool | 状态码在 200-299 范围 |
+| `.bytes()` | bytes | 二进制响应体（如需原始字节） |
+| `.json()` | any | 解析 `body` 为 JSON，失败抛 `JSONDecodeError` |
+
+---
+
+##### `http.get(url, timeout=5, connectTimeout=5, headers=void)`
+
+**签名**：`(url: str, timeout: num = 5, connectTimeout: num = 5, headers: dict = void) -> Response`
+
+**参数**（客户端函数通用，均为关键字参数，与位置参数等价）：
 
 | 参数 | 类型 | 默认值 | 说明 |
-|------|------|--------|------|
-| `url` | str | 必填 | 目标 URL |
+|---|---|---|---|
+| `url` | str | 必填 | 目标 URL（含 scheme） |
 | `body` | str | 必填（POST/PUT/PATCH） | 请求体 |
-| `headers` | dict | 无 | 请求头（字符串到字符串），省略时以 `void` 传入 |
-| `chunkCb` | fn | 无 | 流式回调 `chunkCb(string)->bool`；返回 `false` 提前终止流（仅 `http.post`） |
-| `timeout` | num（秒） | `5` | 总/读超时。非流式请求为整体超时；流式请求为两次收块之间的空闲超时。缺省值对齐 Python httpx 约定（5s），长时间请求（如 LLM 流式输出）应显式传入更大的值 |
-| `connectTimeout` | num（秒） | `5` | 建立 TCP 连接阶段的超时，超过 `timeout` 时以 `timeout` 为准 |
+| `headers` | dict | `void` | 请求头字典（str→str，其他类型条目被跳过） |
+| `chunkCb` | fn | `void` | 仅 `http.post`：流式回调 `chunkCb(chunk: str) -> bool`，返 `false` 中止流 |
+| `timeout` | num（秒） | `5` | 总/读超时；流式请求为两次收块间的空闲超时；LLM 流式应显式传大值如 `600` |
+| `connectTimeout` | num（秒） | `5` | TCP 连接阶段超时；超过 `timeout` 时以 `timeout` 为准 |
 
-客户端函数在请求失败或超时时返回 `void`（而非空字符串），调用方可用 `type(r).name == "void"` 判断失败。
+**返回值**：`Response` 对象（任何 HTTP 状态码都返 Response，包括 4xx/5xx）
 
-**HTTP 服务器：**
+**协程要求**：必须在 `co` 中调用
 
-| 函数 | 签名 | 说明 |
-|------|------|------|
-| `http.serve(host, port[, arg])` | `(str, int[, any]) -> ptr` | 启动 HTTP 服务（见下方 4 种模式）；返回服务器指针 |
-| `http.listenAndServe(host, port[, dir])` | `(str, int[, str]) -> void` | 启动静态文件服务，`dir` 默认 `"."`，阻塞直到服务关闭 |
-| `http.close(server)` | `(ptr) -> void` | 关闭 HTTP 服务 |
+**异常**：
 
-**serve() 模式说明：**
+| 异常 | 触发条件 | 附加字段 |
+|---|---|---|
+| `TypeError` | 参数类型不匹配 | — |
+| `DnsError` | URL 主机名解析失败 | — |
+| `ConnectionRefusedError` | 连接被拒绝 | `.peerHost` `.peerPort` |
+| `TimeoutError` | 请求超时 | `.timeoutSec` |
+| `OSError` | 其他网络错误（TLS 失败、协议错误等） | — |
 
-所有模式均支持 7 种 HTTP 方法：`GET`、`POST`、`PUT`、`DELETE`、`PATCH`、`HEAD`、`OPTIONS`。
-Handler 函数模式的 `req` 字典包含 `method` 字段，可根据方法执行不同逻辑。路由字典模式为读取类方法（GET/DELETE/HEAD/OPTIONS）返回配置的静态 body，为写入类方法（POST/PUT/PATCH）回显请求体。
+**修复要点**：
+- 返回 `Response` 对象（不再返 `str` 或 `void`，调用方可用 `.status`/`.ok`/`.body` 区分成功与失败）
+- 失败时抛对应异常（不再静默返 `void`）
+- 状态码非 200 不视为错误（4xx/5xx 仍返 Response，调用方检查 `.ok`）
 
-`http.serve()` 的行为取决于第三个参数 `arg` 的类型：
+**用例**：
+```al
+import http
 
-| 模式 | arg 类型 | 行为 |
-|------|----------|------|
-| **Handler 函数** | `function` | 阻塞调用：定义请求处理函数，接收请求字典，返回响应字符串/字典。**必须在 `co` 协程中使用**（见下方说明） |
-| **静态目录** | `str` | 非阻塞：将 `arg` 作为根目录提供静态文件服务，返回服务器指针 |
-| **路由字典** | `dict` | 非阻塞：将路径映射到响应文本：`{"/hello": "Hello!", "/api": "{...}"}`，返回服务器指针 |
-| **默认** | 无 | 非阻塞：所有路径返回默认 "Hello" 响应，返回服务器指针 |
+# 用例 1：基础 GET
+function Fetch(url) {
+  resp = http.get(url, timeout=10)
+  if resp.ok {
+    return resp.body
+  }
+  return "error " + resp.status
+}
 
-**请求字典结构（Handler 函数接收的 `req` 参数）：**
+c = co Fetch("https://example.com")
+<: c.result
+
+# 用例 2：异常分类捕获
+function SafeFetch(url) {
+  try {
+    return http.get(url)
+  } catch e : DnsError {
+    return "DNS 失败"
+  } catch e : ConnectionRefusedError {
+    return "连接拒绝"
+  } catch e : TimeoutError {
+    return "超时"
+  }
+}
+
+# 用例 3：响应 JSON 解析
+function GetJSON(url) {
+  resp = http.get(url)
+  return resp.json()  # 自动解析 body 为 dict/list
+}
+```
+
+##### `http.post(url, body, headers=void, chunkCb=void, timeout=5, connectTimeout=5)`
+
+**签名**：见客户端函数总览
+
+**`chunkCb` 流式约定**：
+- 签名：`chunkCb(chunk: str) -> bool`
+- 每次数据块到达时调用，可实时处理（如 LLM token 流）
+- 返 `true`：继续接收
+- 返 `false`：立即中止流，`http.post` 返 `Response`（`body` 为已接收的部分）
+- 抛异常：流被中止，异常向上传播
+- 流式 `timeout` 为两次收块间的空闲超时（非整体超时）
+
+**用例**：
+```al
+import http
+
+# 用例 1：基础 POST
+function PostData(url, payload) {
+  resp = http.post(url, payload, headers={"Content-Type": "application/json"})
+  return resp.body
+}
+
+# 用例 2：流式响应（LLM 场景）
+function StreamLLM(url) {
+  chunks = []
+  resp = http.post(url, body="", chunkCb=function(c) {
+    chunks.append(c)
+    return true
+  }, timeout=600)
+  return chunks
+}
+
+c = co StreamLLM("https://api.openai.com/v1/chat/completions")
+```
+
+##### `http.put` / `http.delete` / `http.patch` / `http.head` / `http.options`
+
+签名与 `http.get`/`http.post` 类似（依 HTTP 方法是否有 body 决定）：
+
+| 函数 | 必填参数 | 可选参数 |
+|---|---|---|
+| `http.put` | `url` `body` | `headers` `timeout` `connectTimeout` |
+| `http.patch` | `url` `body` | 同上 |
+| `http.delete` | `url` | `headers` `timeout` `connectTimeout` |
+| `http.head` | `url` | 同上（HTTP 规范中 HEAD 响应无 body，`.body` 通常为 `""`） |
+| `http.options` | `url` | 同上 |
+
+均返 `Response` 对象，异常同 `http.get`。
+
+---
+
+##### HTTP 服务器函数总览
+
+| 函数 | 签名 | 状态 |
+|---|---|---|
+| `http.serve(host, port[, arg])` | `(str, int[, any]) -> ptr` | 已有 |
+| `http.listenAndServe(host, port[, dir])` | `(str, int[, str]) -> void` | 已有，行为变更 |
+| `http.close(server)` | `(ptr) -> void` | 已有 |
+| `http.streamWrite(data)` | `(str) -> void` | 已有 |
+| `http.streamEnd()` | `() -> void` | 已有 |
+
+##### `http.serve(host, port[, arg])`
+
+**签名**：`(host: str, port: int, arg: function|str|dict|void = void) -> ptr`
+
+**参数**：
+
+| 参数 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `host` | str | 是 | 绑定地址 |
+| `port` | int | 是 | 绑定端口 |
+| `arg` | function \| str \| dict \| void | 否 | 决定服务器模式（见下表） |
+
+**4 种模式**：
+
+| 模式 | arg 类型 | 行为 | 协程要求 | 返回 |
+|---|---|---|---|---|
+| Handler 函数 | function | 阻塞调用：维护请求处理循环，调 handler 处理每个请求 | **必须**在 `co` 中 | 永不返回（直到关闭） |
+| 静态目录 | str | 提供静态文件服务 | 主上下文 | `ptr`（服务器句柄） |
+| 路由字典 | dict | 路径映射到响应文本 | 主上下文 | `ptr` |
+| 默认 | void | 所有路径返 `"Hello from A-Lang HTTP Server\n"` | 主上下文 | `ptr` |
+
+**返回值**：`ptr`（静态/路由/默认模式）；handler 模式永不返回
+
+**所有模式支持 7 种 HTTP 方法**：GET、POST、PUT、DELETE、PATCH、HEAD、OPTIONS。
+
+**异常**：
+
+| 异常 | 触发条件 | errno |
+|---|---|---|
+| `TypeError` | 参数类型不匹配 | — |
+| `OSError` | 端口已占用 | EADDRINUSE |
+
+##### `http.listenAndServe(host, port[, dir="."])`
+
+**签名**：`(host: str, port: int, dir: str = ".") -> void`
+
+**行为**：启动静态文件服务并阻塞调用协程（用 `CoroBlockWithCleanup`）。
+
+**协程要求**：必须在 `co` 中调用
+
+**异常**：
+
+| 异常 | 触发条件 |
+|---|---|
+| `TypeError` | 参数类型不匹配 |
+| `OSError` | 端口占用或目录不存在 |
+
+##### `http.close(server)`
+
+**签名**：`(server: ptr) -> void`
+
+**行为**：关闭 HTTP 服务，释放资源。仅用于静态/路由/默认模式返回的服务器；不用于 handler 模式（永不返回）。幂等。
+
+##### `http.streamWrite(data)` / `http.streamEnd()`
+
+**签名**：
+- `http.streamWrite(data: str) -> void` — 向当前 SSE 流写数据
+- `http.streamEnd() -> void` — 结束当前 SSE 流
+
+**全局单流限制**：同一时刻仅支持一个活跃 SSE 流（用全局 `g_currentStreamReq` 指针实现）。新流启动时自动结束前一个流。
+
+**异常**：无（无活跃流时静默 no-op）
+
+##### 请求字典结构（handler 模式）
+
+handler 函数接收的 `req` 字典：
 
 | 键 | 类型 | 说明 |
-|------|------|------|
-| `method` | `str` | HTTP 方法（如 `"GET"`、`"POST"`） |
-| `path` | `str` | 请求路径（如 `"/hello"`） |
-| `body` | `str` | 请求体 |
-| `headers` | `dict` | 请求头字典（字符串→字符串） |
+|---|---|---|
+| `method` | str | HTTP 方法（`"GET"`/`"POST"`/...） |
+| `path` | str | 请求路径（如 `"/hello"`） |
+| `body` | str | 请求体（无则 `""`） |
+| `headers` | dict[str,str] | 请求头字典 |
 
-**Handler 函数返回值：**
+##### Handler 返回值
 
 | 返回类型 | 效果 |
-|----------|------|
+|---|---|
 | `str` | 状态码 200，`Content-Type: text/plain`，返回字符串作为响应体 |
-| `dict` | 可包含 `body`（响应体字符串）、`status`（状态码 int，可选）、`contentType`（Content-Type 字符串，可选）等字段 |
+| `dict` | 可含 `body`/`status`/`contentType`/`stream` 字段 |
 | `void` | 状态码 204，无响应体 |
 
-**SSE 服务端推送：**
+**dict 字段**：
 
-当 handler 返回的字典包含 `{"stream": true}` 时，连接保持为 SSE（Server-Sent Events）流，可通过以下函数推送数据。同一时刻仅支持一个活跃的 SSE 流——建立新 SSE 流时会自动关闭前一个流。
+| 字段 | 类型 | 默认值 | 说明 |
+|---|---|---|---|
+| `body` | str | `""` | 响应体 |
+| `status` | int | `200` | 状态码 |
+| `contentType` | str | `"text/plain"` | Content-Type |
+| `stream` | bool \| int | `false` | `true` 启动 SSE 流 |
 
-| 函数 | 签名 | 说明 |
-|------|------|------|
-| `http.streamWrite(data)` | `(str) -> void` | 向当前 SSE 流写入数据 |
-| `http.streamEnd()` | `() -> void` | 结束当前 SSE 流 |
+---
 
-**示例：**
+##### 综合示例
 
 ```al
 import http
 import time
 
-# Handler 模式（阻塞调用，必须在 co 协程中使用）
+# 用例 1：Handler 模式（阻塞，必须在 co 中）
 function HandleRequest(req) {
-  if req["method"] == "GET" {
+  if req["method"] == "GET" && req["path"] == "/hello" {
     return "Hello from ALang!"
   }
-  return "Not Found"
+  return {"status": 404, "body": "Not Found"}
 }
 
 function ServeTask() {
@@ -5770,13 +5949,13 @@ function ServeTask() {
 }
 
 co ServeTask()
-time.sleep(2000)
+time.sleep(2000)  # 让服务器跑一会
 ```
 
 ```al
-# SSE 流式示例
+# 用例 2：SSE 流式
 function HandleSSE(req) {
-  return {"stream": true}  # 保持连接
+  return {"stream": true}
 }
 
 function Producer() {
@@ -5792,71 +5971,26 @@ function ServeSSETask() {
 }
 
 co ServeSSETask()
-c = co Producer()
+co Producer()
 ```
 
 ```al
-# 非阻塞模式（静态目录、路由字典、默认）— 返回服务器指针，可直接使用
+# 用例 3：非阻塞模式（静态/路由/默认）— 返回 ptr，可关闭
 srv = http.serve("127.0.0.1", 8082, {"/hello": "Hello!"})
 time.sleep(100)
-result = http.get("http://127.0.0.1:8082/hello")
+resp = (co function() {
+  return http.get("http://127.0.0.1:8082/hello")
+}).result
+assert(resp.body == "Hello!")
 http.close(srv)
 ```
 
 ```al
-# 静态文件服务（阻塞）
-http.listenAndServe("0.0.0.0", 3000, "/var/www")
-```
-
-**与协程集成：**
-
-所有网络 I/O 操作（`http.get`、`http.post` 等）会自动让出当前协程，在 I/O 完成后恢复执行。必须在 `co` 协程中使用。
-
-**Handler 模式注意事项：**
-
-`http.serve(host, port, handler)` 的 handler 函数模式是阻塞调用——它在内部维护一个请求处理循环，持续运行直到进程退出。因此：
-- **必须**在 `co` 协程中调用，否则会阻塞主线程
-- 该模式**不返回**服务器指针（函数永不返回），因此**不能**使用 `http.close()` 关闭
-- 如需停止 handler 模式服务器，终止进程即可
-- 静态目录、路由字典、默认模式为非阻塞调用，返回服务器指针，可使用 `http.close()` 关闭
-
-```al
-import http
-
-function FetchData(url) {
-  response = http.get(url)
-  return response
+# 用例 4：静态文件服务（阻塞）
+co function() {
+  http.listenAndServe("0.0.0.0", 3000, "/var/www")
 }
-
-c = co FetchData("http://example.com")
-result = c.result  # 等待协程完成
-<: result
 ```
-
-**`http.post` 流式响应（客户端）：**
-
-当 `http.post` 传入第 4 个可选参数 `chunkCb`（函数类型）时，响应体以分块形式实时交付，适用于流式端点（如 LLM 的 SSE/增量输出）：
-
-```al
-function OnChunk(chunk) {
-  <: chunk        # 每个数据块实时到达
-  return true     # 返回 bool false 可提前中止流
-}
-
-result = (co function() {
-  return http.post("http://example.com/stream", "", {}, chunkCb=OnChunk, timeout=60)
-}).result
-```
-
-约定：
-
-- `chunkCb` 签名：`chunkCb(chunk: str) -> bool`。每次调用可返回 `true`（继续）或 `false`（立即中止流）。
-- 返回 `false` 中止后，`http.post` 返回 `void`。
-- 请求失败（连接错误、超时等）时返回 `void`；成功时返回完整响应体字符串（与无回调时一致）。
-- `chunkCb` 亦可作为第 4 个位置参数传入：`http.post(url, "", {}, OnChunk)`。
-- 流式请求的 `timeout` 为两次收块之间的空闲超时，长时间间隔的流（如 LLM 逐 token 生成）应显式传入较大的 `timeout`（如 `600`）。
-- 底层使用真流式传输：支持分块传输编码与 `Content-Length` 响应，并支持 HTTPS（TLS）。
-- 支持并发调用（多个流式请求可同时进行），不受服务端 `streamWrite`/`streamEnd` 单流限制的影响。
 
 #### 12.3.4 math 模块（数学）
 
