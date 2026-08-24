@@ -5339,48 +5339,154 @@ m = r.search("USER@EXAMPLE")
 
 #### 12.3.2 socket 模块（TCP/UDP/DNS）
 
-`socket` 模块提供跨平台的协程异步 I/O 功能（Linux/macOS/Windows），底层使用 `lang::EventLoop`（epoll/kqueue/WSAPoll）。所有 I/O 操作通过 `WatchFd`/`CoroBlock` 机制实现非阻塞，需在 `co` 协程中使用。
+`socket` 模块提供跨平台的协程异步 I/O 功能（Linux/macOS/Windows），底层使用 `lang::EventLoop`（epoll/kqueue/WSAPoll）。所有阻塞型 I/O 操作通过 `WatchFd`/`CoroBlock` 机制实现非阻塞，**必须在 `co` 协程中使用**（在主上下文调用会立即返 `void` 永不恢复）。
 
 **导入方式：**
 ```al
 import socket
 ```
 
-**DNS 解析：**
+##### 函数总览
 
-| 函数 | 签名 | 说明 |
-|------|------|------|
-| `socket.dnsResolve(host)` | `(str) -> str` | 异步 DNS 解析（后台线程 + PostEventLoopCallback） |
+| 函数 | 签名 | 状态 |
+|---|---|---|
+| `socket.dnsResolve(host)` | `(str) -> str` | 已有，行为变更 |
+| `socket.tcpListen(host, port)` | `(str, int) -> ptr` | 已有，行为变更 |
+| `socket.tcpConnect(host, port[, timeout])` | `(str, int[, num]) -> obj` | 已有，扩展参数 |
+| `socket.tcpSend(conn, data)` | `(obj, str) -> int` | 已有，行为变更 |
+| `socket.tcpRecv(conn[, timeout])` | `(obj[, num]) -> str` | 已有，扩展参数 |
+| `socket.tcpClose(conn)` | `(obj) -> void` | 已有 |
+| `socket.udpBind(host, port)` | `(str, int) -> ptr` | 已有，行为变更 |
+| `socket.udpSendTo(handle, data, host, port)` | `(ptr, str, str, int) -> int` | 已有，行为变更 |
+| `socket.udpRecvFrom(handle[, timeout])` | `(ptr[, num]) -> dict` | 已有，行为变更 |
+| `socket.udpClose(handle)` | `(ptr) -> void` | 已有 |
+| `socket.setSockOpt(fd, level, opt, val)` | `(int, int, int, int) -> void` | 新增 |
+| `socket.getSockOpt(fd, level, opt)` | `(int, int, int) -> int` | 新增 |
 
-**TCP API：**
+---
 
-| 函数 | 签名 | 说明 |
-|------|------|------|
-| `socket.tcpListen(host, port)` | `(str, int) -> ptr` | 启动 TCP 服务，返回文件描述符句柄 |
-| `socket.tcpConnect(host, port)` | `(str, int) -> obj` | 连接 TCP 服务，返回连接对象 |
-| `socket.tcpSend(conn, data)` | `(obj, str) -> int` | 发送数据，返回实际发送字节数（出错返回 0） |
-| `socket.tcpRecv(conn)` | `(obj) -> str\|void` | 接收数据（协程等待直到数据到达）；对端关闭返回空字符串 `""`，出错返回 `void` |
-| `socket.tcpClose(conn)` | `(obj) -> void` | 关闭连接 |
+##### `socket.dnsResolve(host)`
 
-> **注意：** 连接关闭后再次调用 `tcpRecv` 会立即返回 `void`（不会挂起协程）。
+**签名**：`(host: str) -> str`
 
-**UDP API：**
+**参数**：
 
-| 函数 | 签名 | 说明 |
-|------|------|------|
-| `socket.udpBind(host, port)` | `(str, int) -> ptr` | 绑定 UDP 端口，返回句柄 |
-| `socket.udpSendTo(handle, data, host, port)` | `(ptr, str, str, int) -> int` | 发送数据报 |
-| `socket.udpRecvFrom(handle)` | `(ptr) -> str` | 接收数据报（协程等待） |
-| `socket.udpClose(handle)` | `(ptr) -> void` | 关闭 UDP 套接字 |
+| 参数 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `host` | str | 是 | 主机名或 IPv4 字面值 |
 
-**示例：**
+**返回值**：`str` — IPv4 点分十进制字符串
 
+**协程要求**：必须在 `co` 中调用
+
+**异常**：
+
+| 异常 | 触发条件 | 附加字段 |
+|---|---|---|
+| `TypeError` | 参数类型不匹配 | — |
+| `DnsError` | DNS 解析失败（host 不存在或无 A 记录） | — |
+
+**边界情形**：
+- IPv4 字面输入（如 `"127.0.0.1"`）：直接返回原值，不走 DNS 查询
+- IPv6 主机名：不支持（仅 AF_INET），抛 `DnsError`
+- 空字符串 host：抛 `DnsError`
+
+**用例**：
 ```al
 import socket
 
-# TCP 客户端
+# 协程内 DNS 解析
+function ResolveHost(name) {
+  ip = socket.dnsResolve(name)
+  return ip
+}
+
+c = co ResolveHost("example.com")
+<: c.result  # "93.184.216.34" (示例)
+
+# DNS 失败抛异常
+function BadResolve() {
+  try {
+    return socket.dnsResolve("nonexistent.invalid")
+  } catch e : DnsError {
+    return "DNS 失败"
+  }
+}
+
+c = co BadResolve()
+<: c.result  # "DNS 失败"
+```
+
+##### `socket.tcpListen(host, port)`
+
+**签名**：`(host: str, port: int) -> ptr`
+
+**参数**：
+
+| 参数 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `host` | str | 是 | 绑定地址（如 `"0.0.0.0"`/`"127.0.0.1"`）；解析失败回退 `INADDR_ANY` |
+| `port` | int | 是 | TCP 端口（1-65535） |
+
+**返回值**：`ptr` — 监听套接字句柄（含原始 fd）
+
+**协程要求**：同步函数，**可在主上下文调用**
+
+**异常**：
+
+| 异常 | 触发条件 | errno |
+|---|---|---|
+| `TypeError` | 参数类型不匹配 | — |
+| `OSError` | `bind` 失败（端口已占用） | EADDRINUSE |
+| `OSError` | `listen` 失败 | — |
+
+**行为**：
+- 设置 `SO_REUSEADDR`，允许快速重绑定
+- 套接字设为非阻塞，注册到事件循环 `LANG_EVENT_READ`
+- 内置**回显服务**：接受的客户端连接会原样回显收到的数据（hardcoded，无法覆盖）
+
+**用例**：
+```al
+import socket
+
+# 启动监听
+srv = socket.tcpListen("127.0.0.1", 8080)
+# ... 接受连接并回显 ...
+socket.udpClose(srv)  # 关闭（用 udpClose 不准确，应改为 tcpClose 但监听 fd 用 close）
+```
+
+##### `socket.tcpConnect(host, port[, timeout])`
+
+**签名**：`(host: str, port: int, timeout: num = void) -> obj`
+
+**参数**：
+
+| 参数 | 类型 | 必填 | 默认值 | 说明 |
+|---|---|---|---|---|
+| `host` | str | 是 | — | 远端主机名或 IPv4 |
+| `port` | int | 是 | — | 远端端口 |
+| `timeout` | num | 否 | `void`（系统默认） | 连接超时秒数 |
+
+**返回值**：`obj` — 连接对象（含 `__ctx__` 内部指针，不可直接访问；通过 `socket.tcpSend`/`tcpRecv` 等使用）
+
+**协程要求**：必须在 `co` 中调用
+
+**异常**：
+
+| 异常 | 触发条件 | 附加字段 |
+|---|---|---|
+| `TypeError` | 参数类型不匹配 | — |
+| `DnsError` | 主机名解析失败 | — |
+| `ConnectionRefusedError` | 连接被拒绝 | `.peerHost` `.peerPort` |
+| `TimeoutError` | 连接超时 | `.timeoutSec` |
+| `OSError` | 其他系统错误 | — |
+
+**用例**：
+```al
+import socket
+
 function HttpGet(host, port, path) {
-  conn = socket.tcpConnect(host, port)
+  conn = socket.tcpConnect(host, port, timeout=10)
   data = "GET " + path + " HTTP/1.0\r\nHost: " + host + "\r\n\r\n"
   socket.tcpSend(conn, data)
   response = socket.tcpRecv(conn)
@@ -5389,27 +5495,179 @@ function HttpGet(host, port, path) {
 }
 
 c = co HttpGet("example.com", 80, "/")
-result = c.result
-<: result
+<: c.result
+
+# 错误处理
+function SafeConnect(host, port) {
+  try {
+    return socket.tcpConnect(host, port)
+  } catch e : ConnectionRefusedError {
+    return "连接被拒绝"
+  } catch e : TimeoutError {
+    return "连接超时"
+  } catch e : DnsError {
+    return "DNS 失败"
+  }
+}
 ```
 
+##### `socket.tcpSend(conn, data)`
+
+**签名**：`(conn: obj, data: str) -> int`
+
+**参数**：
+
+| 参数 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `conn` | obj | 是 | `tcpConnect` 返回的连接对象 |
+| `data` | str | 是 | 待发送数据 |
+
+**返回值**：`int` — 实际发送字节数
+
+**协程要求**：同步函数
+
+**异常**：
+
+| 异常 | 触发条件 |
+|---|---|
+| `TypeError` | 参数类型不匹配（含 `data` 非 str） |
+| `BrokenPipeError` | 对端已关闭连接 |
+| `OSError` | 其他发送错误 |
+
+**边界情形**：
+- 空字符串：返 `0`
+- 部分发送：返实际字节数（不抛异常，调用方需重试剩余部分）
+- 修复：类型错误抛 `TypeError`（不再静默返 0）
+
+##### `socket.tcpRecv(conn[, timeout])`
+
+**签名**：`(conn: obj, timeout: num = void) -> str`
+
+**参数**：
+
+| 参数 | 类型 | 必填 | 默认值 | 说明 |
+|---|---|---|---|---|
+| `conn` | obj | 是 | — | 连接对象 |
+| `timeout` | num | 否 | `void`（无限等待） | 接收超时秒数 |
+
+**返回值**：`str`
+- 数据到达：返回接收到的字符串（每次最多 4096 字节，**部分读**，调用方需循环）
+- 对端正常关闭：返 `""`（空字符串）
+- 已 `tcpClose` 后再调用：返 `""`（不再挂起协程）
+
+**协程要求**：必须在 `co` 中调用
+
+**异常**：
+
+| 异常 | 触发条件 | 附加字段 |
+|---|---|---|
+| `TypeError` | 参数类型不匹配 | — |
+| `TimeoutError` | `timeout` 设置且超时 | `.timeoutSec` |
+| `ConnectionResetError` | 连接被对端重置 | — |
+| `OSError` | 其他接收错误 | — |
+
+**用例**：
 ```al
-# UDP 通信
 import socket
 
-function UdpEcho() {
-  # 服务器端
-  srv = socket.udpBind("127.0.0.1", 9999)
-  # 客户端发送
-  sent = socket.udpSendTo(srv, "hello", "127.0.0.1", 9999)
-  # 接收回显
-  data = socket.udpRecvFrom(srv)
-  socket.udpClose(srv)
-  return data
+# 完整接收循环
+function RecvAll(conn) {
+  result = ""
+  while true {
+  chunk = socket.tcpRecv(conn, timeout=5)
+    if chunk == "" {
+      break  # 对端关闭
+    }
+    result = result + chunk
+  }
+  return result
 }
-
-co UdpEcho()
 ```
+
+##### `socket.tcpClose(conn)`
+
+**签名**：`(conn: obj) -> void`
+
+**行为**：关闭连接 fd，释放 `SocketContext`，清除 `conn.__ctx__`。幂等。
+
+**协程要求**：同步函数
+
+##### `socket.udpBind(host, port)`
+
+**签名**：`(host: str, port: int) -> ptr`
+
+**返回值**：`ptr` — UDP 套接字句柄
+
+**协程要求**：同步函数
+
+**异常**：
+
+| 异常 | 触发条件 | errno |
+|---|---|---|
+| `TypeError` | 参数类型不匹配 | — |
+| `OSError` | `bind` 失败（端口占用） | EADDRINUSE |
+
+##### `socket.udpSendTo(handle, data, host, port)`
+
+**签名**：`(handle: ptr, data: str, host: str, port: int) -> int`
+
+**返回值**：`int` — 实际发送字节数
+
+**协程要求**：同步函数
+
+**异常**：
+
+| 异常 | 触发条件 |
+|---|---|
+| `TypeError` | 参数类型不匹配 |
+| `DnsError` | `host` 解析失败 |
+| `OSError` | 发送失败 |
+
+##### `socket.udpRecvFrom(handle[, timeout])`
+
+**签名**：`(handle: ptr, timeout: num = void) -> dict`
+
+**返回值**：`dict` — 含以下字段：
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `data` | str | 接收到的数据报 |
+| `host` | str | 发送方 IPv4 |
+| `port` | int | 发送方端口 |
+
+**协程要求**：必须在 `co` 中调用
+
+**异常**：
+
+| 异常 | 触发条件 |
+|---|---|
+| `TypeError` | 参数类型不匹配 |
+| `TimeoutError` | 超时 |
+
+**修复要点**：
+- 返回 `dict {data, host, port}`（修复 bug：原仅返 data 字符串，无法获取发送方地址）
+- 新增 `timeout` 参数
+
+##### `socket.udpClose(handle)`
+
+**签名**：`(handle: ptr) -> void`
+
+**行为**：关闭 UDP 套接字并释放资源。幂等。
+
+##### `socket.setSockOpt(fd, level, opt, val)` / `socket.getSockOpt(fd, level, opt)` — 新增
+
+**签名**：
+- `socket.setSockOpt(fd: int, level: int, opt: int, val: int) -> void`
+- `socket.getSockOpt(fd: int, level: int, opt: int) -> int`
+
+**参数**：标准 POSIX `setsockopt`/`getsockopt` 参数（`SOL_SOCKET`/`SO_REUSEADDR` 等常量值需用户自行传入）
+
+**异常**：
+
+| 异常 | 触发条件 |
+|---|---|
+| `TypeError` | 参数类型不匹配 |
+| `OSError` | 系统调用失败 |
 
 #### 12.3.3 http 模块（HTTP 客户端/服务器）
 
