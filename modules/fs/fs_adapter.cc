@@ -21,6 +21,7 @@ namespace fs = std::filesystem;
 #include <sys/stat.h>
 #define S_ISDIR(m) ((m) & _S_IFDIR)
 #define S_ISREG(m) ((m) & _S_IFREG)
+using lang::common::U8ToWide;
 #else
 #include <dirent.h>
 #include <sys/stat.h>
@@ -32,22 +33,6 @@ namespace fs = std::filesystem;
 // for HeapFrames abandoned in CORO_WAITING state, freeing the FsAsyncContext
 // that would otherwise leak at process exit.
 static void FsCoroContextCleanup(void *ctx) { FsAsyncContextFree(static_cast<FsAsyncContext *>(ctx)); }
-
-// Platform-specific helpers for wide char / large file support
-#ifdef _WIN32
-static std::wstring U8ToWide(const char *u8str) {
-  if (u8str == nullptr) {
-    return L"";
-  }
-  int len = MultiByteToWideChar(CP_UTF8, 0, u8str, -1, nullptr, 0);
-  if (len <= 0) {
-    return L"";
-  }
-  std::wstring wstr(static_cast<size_t>(len) - 1, L'\0');
-  MultiByteToWideChar(CP_UTF8, 0, u8str, -1, &wstr[0], len);
-  return wstr;
-}
-#endif
 
 static FILE *PlatformFopen(const char *path, const char *mode) {
 #ifdef _WIN32
@@ -181,11 +166,39 @@ static std::string ResolvePath(const char *path) {
   }
 
   // Step 2: Normalize ., .., symlinks, and relative paths
+  //
+  // On Windows the wide (UTF-16) path is used: std::filesystem::weakly_canonical
+  // converts a char path through the system ANSI code page when resolving, and
+  // throws std::system_error for characters with no ANSI mapping (e.g. CJK on
+  // a GBK-locale machine) even with the error_code overload. Operating on the
+  // wide path avoids that conversion entirely. The try/catch is a final guard so
+  // no C++ exception can escape the C API boundary regardless of STL behavior.
   std::error_code ec;
-  auto normalized = fs::weakly_canonical(result, ec);
-  if (!ec) {
-    result = normalized.string();
+#ifdef _WIN32
+  fs::path widePath(U8ToWide(result.c_str()));
+  try {
+    auto normalized = fs::weakly_canonical(widePath, ec);
+    if (!ec) {
+      std::wstring wnorm = normalized.wstring();
+      int len = WideCharToMultiByte(CP_UTF8, 0, wnorm.c_str(), -1, nullptr, 0, nullptr, nullptr);
+      if (len > 0) {
+        result.resize(static_cast<size_t>(len) - 1);
+        WideCharToMultiByte(CP_UTF8, 0, wnorm.c_str(), -1, &result[0], len, nullptr, nullptr);
+      }
+    }
+  } catch (...) {
+    // Unmappable/non-normalizable path: fall back to the original input.
   }
+#else
+  try {
+    auto normalized = fs::weakly_canonical(result, ec);
+    if (!ec) {
+      result = normalized.string();
+    }
+  } catch (...) {
+    // Fall back to the original input if canonicalization throws.
+  }
+#endif
 
   return result;
 }
@@ -842,7 +855,12 @@ LangSlot FsRmdir(LangModuleApi *api, LangSlot *args, int argc) {
     return api->MakeBool(0);
   }
   std::string resolvedPath = ResolvePath(args[0].value.strVal);
+#ifdef _WIN32
+  std::wstring wpath = U8ToWide(resolvedPath.c_str());
+  return api->MakeBool(_wrmdir(wpath.c_str()) == 0);
+#else
   return api->MakeBool(rmdir(resolvedPath.c_str()) == 0);
+#endif
 }
 
 LangSlot FsListdir(LangModuleApi *api, LangSlot *args, int argc) {
@@ -852,14 +870,13 @@ LangSlot FsListdir(LangModuleApi *api, LangSlot *args, int argc) {
   std::string resolvedPath = ResolvePath(args[0].value.strVal);
   LangSlot list = api->MakeList(api);
 #ifdef _WIN32
-  auto searchPath = std::filesystem::path(resolvedPath) / "*";
-  wchar_t widePath[MAX_PATH];
-  int wideLen = MultiByteToWideChar(CP_UTF8, 0, searchPath.string().c_str(), -1, widePath, MAX_PATH);
-  if (wideLen <= 0) {
-    return list;
-  }
+  // Build the search pattern from the UTF-8 path via the wide API. Constructing
+  // std::filesystem::path from a const char* would interpret it as ANSI codepage
+  // on Windows, so convert with U8ToWide first.
+  std::wstring wpath = U8ToWide(resolvedPath.c_str());
+  std::wstring searchPath = (std::filesystem::path(wpath) / L"*").wstring();
   WIN32_FIND_DATAW findData;
-  HANDLE hFind = FindFirstFileW(widePath, &findData);
+  HANDLE hFind = FindFirstFileW(searchPath.c_str(), &findData);
   if (hFind == INVALID_HANDLE_VALUE) {
     return list;
   }
@@ -867,10 +884,17 @@ LangSlot FsListdir(LangModuleApi *api, LangSlot *args, int argc) {
     if (wcscmp(findData.cFileName, L".") == 0 || wcscmp(findData.cFileName, L"..") == 0) {
       continue;
     }
-    char buf[MAX_PATH];
-    int len = WideCharToMultiByte(CP_UTF8, 0, findData.cFileName, -1, buf, sizeof(buf), nullptr, nullptr);
-    if (len > 0) {
-      api->ListAppend(api, &list, api->MakeString(buf));
+    // A wide file name can expand up to 4x when encoded as UTF-8 (e.g. CJK
+    // glyphs). Use a dynamic buffer sized for the worst case. Both the sizing
+    // call and the conversion count the terminating null, so a successful
+    // conversion returns len == bufLen; 0 signals failure.
+    int bufLen = WideCharToMultiByte(CP_UTF8, 0, findData.cFileName, -1, nullptr, 0, nullptr, nullptr);
+    if (bufLen > 0) {
+      std::string name(static_cast<size_t>(bufLen) - 1, '\0');
+      int len = WideCharToMultiByte(CP_UTF8, 0, findData.cFileName, -1, &name[0], bufLen, nullptr, nullptr);
+      if (len > 0) {
+        api->ListAppend(api, &list, api->MakeString(name.c_str()));
+      }
     }
   } while (FindNextFileW(hFind, &findData));
   FindClose(hFind);

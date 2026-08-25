@@ -11,11 +11,14 @@
 #include "pty_util.h"
 #include "blocking_queue.h"
 #include "coro_completion.h"
+#include "utf8_util.h"
 
 #include <cstdlib>
 #include <cstring>
 #include <string>
 #include <vector>
+
+using lang::common::U8ToWide;
 
 static LangSlot PtyFinalize(LangModuleApi *api, LangSlot *args, int argc);
 
@@ -158,7 +161,7 @@ LangSlot PtySpawn(LangModuleApi *api, LangSlot *args, int argc) {
 
   HANDLE inRead = nullptr, inWrite = nullptr, outRead = nullptr, outWrite = nullptr;
   HPCON hpc = nullptr;
-  STARTUPINFOEX si;
+  STARTUPINFOEXW si;
   PROCESS_INFORMATION pi;
   memset(&si, 0, sizeof(si));
   memset(&pi, 0, sizeof(pi));
@@ -232,8 +235,9 @@ LangSlot PtySpawn(LangModuleApi *api, LangSlot *args, int argc) {
     return api->MakeVoid();
   }
 
-  BOOL ok = CreateProcess(nullptr, const_cast<char *>(cmdline.c_str()), nullptr, nullptr, FALSE,
-                          EXTENDED_STARTUPINFO_PRESENT, nullptr, nullptr, &si.StartupInfo, &pi);
+  std::wstring wcmdline = U8ToWide(cmdline.c_str());
+  BOOL ok = CreateProcessW(nullptr, const_cast<wchar_t *>(wcmdline.c_str()), nullptr, nullptr, FALSE,
+                           EXTENDED_STARTUPINFO_PRESENT, nullptr, nullptr, &si.StartupInfo, &pi);
   if (!ok) {
     CloseHandle(inRead);
     CloseHandle(inWrite);

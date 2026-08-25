@@ -19,8 +19,32 @@
 
 #include <stddef.h>
 
+#ifdef _WIN32
+#include <windows.h>
+#include <string>
+#endif
+
 namespace lang {
 namespace common {
+
+#ifdef _WIN32
+// Convert a UTF-8 string to a UTF-16 wide string. A-Lang's native encoding is
+// UTF-8, but the Win32 wide API (CreateProcessW, FindFirstFileW, _wfopen, ...)
+// requires UTF-16. The ANSI variants reinterpret bytes with the system
+// codepage, garbling any non-ASCII path or argument on non-UTF-8 locales.
+inline std::wstring U8ToWide(const char *u8str) {
+  if (u8str == nullptr) {
+    return L"";
+  }
+  int len = MultiByteToWideChar(CP_UTF8, 0, u8str, -1, nullptr, 0);
+  if (len <= 0) {
+    return L"";
+  }
+  std::wstring wstr(static_cast<size_t>(len) - 1, L'\0');
+  MultiByteToWideChar(CP_UTF8, 0, u8str, -1, &wstr[0], len);
+  return wstr;
+}
+#endif
 
 // Strict UTF-8 validation (rejects overlong/surrogate/>U+10FFFF encodings).
 // Returns true if the buffer is valid UTF-8, false otherwise.
