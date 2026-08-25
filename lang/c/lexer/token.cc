@@ -62,11 +62,11 @@ std::string ToString(TokenConstPtr token) {
       break;
     }
     case TokenType_Identifier: {
-      ss << token->data.str;
+      ss << token->name;
       break;
     }
     case TokenType_Comment: {
-      ss << token->data.str;
+      ss << token->name;
       break;
     }
     case TokenType_End: {
