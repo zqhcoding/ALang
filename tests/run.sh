@@ -237,7 +237,7 @@ run_test_round() {
     if $RUN_SPEC; then
         echo "Running SPEC Validation Tests ..."
         echo "-----------------------------------------"
-        if bash "$SCRIPT_DIR/SPEC/run.sh" $all_opts; then
+        if timeout_run 600 bash "$SCRIPT_DIR/SPEC/run.sh" $all_opts; then
             echo "✓ SPEC Tests: PASS"
             passed_tests=$((passed_tests + 1))
         else

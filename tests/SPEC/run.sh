@@ -11,6 +11,35 @@ if [ -z "$ALANG_BIN" ]; then
     ALANG_BIN="$PROJECT_ROOT/output/bin/alang"
 fi
 
+# Per-test timeout helper (prevents a single hang from blocking the suite)
+if command -v gtimeout &>/dev/null; then
+    TIMEOUT_CMD="gtimeout"
+elif command -v timeout &>/dev/null; then
+    TIMEOUT_CMD="timeout"
+else
+    TIMEOUT_CMD=""
+fi
+SPEC_TEST_TIMEOUT="${SPEC_TEST_TIMEOUT:-30}"
+timeout_run() {
+    local sec="$1"
+    shift
+    if [ -n "$TIMEOUT_CMD" ]; then
+        $TIMEOUT_CMD "$sec" "$@"
+    elif command -v perl &>/dev/null; then
+        perl -e '
+            my ($sec, @cmd) = @ARGV;
+            my $pid = fork();
+            if ($pid == 0) { exec @cmd; exit 127; }
+            $SIG{ALRM} = sub { kill "TERM", $pid; exit 124; };
+            alarm $sec;
+            waitpid $pid, 0;
+            exit(($? >> 8) & 0xff);
+        ' "$sec" "$@"
+    else
+        "$@"
+    fi
+}
+
 # Build the native test module so native-module SPEC tests (e.g. keyword-arg
 # support in §6.3.5) can import testNativeMod, and expose its dir via ALANG_PATH.
 NATIVE_MOD_DIR="$PROJECT_ROOT/tests/native_module"
@@ -47,11 +76,16 @@ while IFS= read -r -d '' test_file; do
     test_name="${test_file#$SCRIPT_DIR/}"
     total_tests=$((total_tests + 1))
     echo -n "  Running: $test_name ... "
-    if "$ALANG_BIN" "$@" "$test_file" < /dev/null > /dev/null 2>&1; then
+    if timeout_run "$SPEC_TEST_TIMEOUT" "$ALANG_BIN" "$@" "$test_file" < /dev/null > /dev/null 2>&1; then
         echo "✓ PASS"
         passed_tests=$((passed_tests + 1))
     else
-        echo "✗ FAIL"
+        rc=$?
+        if [ "$rc" -eq 124 ]; then
+            echo "⏰ TIMEOUT"
+        else
+            echo "✗ FAIL"
+        fi
         failed_tests+=("$test_name")
     fi
 done < <(find "$SCRIPT_DIR" -name 'test_*.al' -type f -print0 | sort -z)
