@@ -91,6 +91,81 @@ function Get-CMakeCacheValue {
     return $null
 }
 
+# Convert a PE relative virtual address (RVA) to a file offset using the
+# section table. Returns -1 when the RVA falls outside every section.
+function Convert-RvaToOffset {
+    param([byte[]]$bytes, [int]$numSections, [int]$sectOff, [uint32]$rva)
+    for ($i = 0; $i -lt $numSections; $i++) {
+        $s = $sectOff + ($i * 40)
+        if (($s + 40) -gt $bytes.Length) { break }
+        $va     = [BitConverter]::ToUInt32($bytes, $s + 12)
+        $vsz    = [BitConverter]::ToUInt32($bytes, $s + 8)
+        $rawSz  = [BitConverter]::ToUInt32($bytes, $s + 16)
+        $rawPtr = [BitConverter]::ToUInt32($bytes, $s + 20)
+        $span   = [Math]::Max($vsz, $rawSz)
+        if ($rva -ge $va -and $rva -lt ($va + $span)) {
+            return $rawPtr + ($rva - $va)
+        }
+    }
+    return -1
+}
+
+# Extract the real import DLL names from a PE file by walking its Import
+# Directory Table. This is precise: unlike a raw byte scan it does NOT match
+# ".dll" substrings inside string literals / resources / error messages, which
+# used to cause spurious "unresolvable dependency" build failures.
+function Get-PeImports {
+    param([string]$path)
+    try {
+        $bytes = [IO.File]::ReadAllBytes($path)
+        if ($bytes.Length -lt 64) { return @() }
+        # DOS header: e_lfanew (PE header offset) lives at 0x3C.
+        $peOff = [BitConverter]::ToInt32($bytes, 0x3C)
+        if ($peOff -lt 0 -or ($peOff + 24 + 2) -gt $bytes.Length) { return @() }
+        if ([Text.Encoding]::ASCII.GetString($bytes, $peOff, 4) -ne "PE`0`0") { return @() }
+        # COFF header: NumberOfSections at peOff+6, SizeOfOptionalHeader at peOff+20.
+        $numSections = [BitConverter]::ToUInt16($bytes, $peOff + 6)
+        $optSize     = [BitConverter]::ToUInt16($bytes, $peOff + 20)
+        $optOff      = $peOff + 24
+        if (($optOff + $optSize) -gt $bytes.Length) { return @() }
+        # Optional header magic discriminates PE32 vs PE32+; the data directory
+        # table starts at different offsets for the two formats.
+        $magic = [BitConverter]::ToUInt16($bytes, $optOff)
+        if ($magic -eq 0x10B) { $dataDirOff = $optOff + 96 }      # PE32
+        elseif ($magic -eq 0x20B) { $dataDirOff = $optOff + 112 }  # PE32+
+        else { return @() }
+        # Data directory[1] = Import Table; its VirtualAddress is at +8.
+        $importRva = [BitConverter]::ToUInt32($bytes, $dataDirOff + 8)
+        if ($importRva -eq 0) { return @() }
+        # Section table immediately follows the optional header.
+        $sectOff = $optOff + $optSize
+        $impOff = Convert-RvaToOffset $bytes $numSections $sectOff $importRva
+        if ($impOff -lt 0) { return @() }
+        # Walk import descriptors (20 bytes each) until the Name RVA is zero.
+        $names = @{}
+        for ($d = 0; ; $d++) {
+            $descOff = $impOff + ($d * 20)
+            if (($descOff + 20) -gt $bytes.Length) { break }
+            $nameRva = [BitConverter]::ToUInt32($bytes, $descOff + 12)
+            if ($nameRva -eq 0) { break }
+            $nameOff = Convert-RvaToOffset $bytes $numSections $sectOff $nameRva
+            if ($nameOff -lt 0) { continue }
+            # Read the null-terminated ASCII DLL name.
+            $name = ""
+            $j = $nameOff
+            while ($j -lt $bytes.Length -and $bytes[$j] -ne 0) {
+                $name += [char]$bytes[$j]
+                $j++
+            }
+            if ($name -ne "") { $names[$name] = $true }
+        }
+        return @($names.Keys)
+    } catch {
+        Write-Warning "  Get-PeImports failed for $path : $($_.Exception.Message)"
+        return @()
+    }
+}
+
 if ($h) {
     usage
     exit 0
@@ -450,22 +525,29 @@ foreach ($targetDir in $targetDirs) {
     #   5. If a dependency is not found anywhere, fail the build immediately.
     # ==========================================================================
 
-    # -- Step 1: Extract import names from the freshly-built DLLs via byte scan --
-    # We scan the raw binary for patterns matching DLL names (ASCII, no nulls,
-    # typical Windows DLL naming).  This is deliberately imprecise: a name like
-    # "KERNEL32.dll" may appear as a string literal too, but filtering by the
-    # resolution check below makes false positives harmless (they just won't
-    # resolve to a non-system DLL and get skipped).
+    # -- Step 1: Extract import names from the freshly-built DLLs --
+    # Prefer the real PE import directory table (precise — no false positives
+    # from ".dll" strings in literals/resources).  Fall back to a byte scan
+    # only when the PE parse fails (non-standard binaries), since the byte
+    # scan is deliberately imprecise.
     $dllNamePattern = '[a-zA-Z0-9_\-.]+\.dll'
     $importNames = @{}
     foreach ($dll in @("$targetDir\lib\http.dll", "$targetDir\lib\hv.dll")) {
         if (-not (Test-Path $dll)) { continue }
-        $bytes = [IO.File]::ReadAllBytes($dll)
-        $text  = [Text.Encoding]::ASCII.GetString($bytes)
-        [regex]::Matches($text, $dllNamePattern) | ForEach-Object {
-            $name = $_.Value
-            if ($name -ne [IO.Path]::GetFileName($dll)) {
-                $importNames[$name] = $true
+        $selfName = [IO.Path]::GetFileName($dll)
+        $peImports = Get-PeImports $dll
+        if ($peImports.Count -gt 0) {
+            foreach ($name in $peImports) {
+                if ($name -ine $selfName) { $importNames[$name] = $true }
+            }
+        } else {
+            $bytes = [IO.File]::ReadAllBytes($dll)
+            $text  = [Text.Encoding]::ASCII.GetString($bytes)
+            [regex]::Matches($text, $dllNamePattern) | ForEach-Object {
+                $name = $_.Value
+                if ($name -ine $selfName) {
+                    $importNames[$name] = $true
+                }
             }
         }
     }
@@ -514,6 +596,10 @@ foreach ($targetDir in $targetDirs) {
         }
 
         if (-not $resolved) {
+            # api-ms-win-* are Windows API Set forwarders (UCRT) — always
+            # available on Windows 10+ but have no physical file in System32,
+            # so nothing to resolve or bundle.  Mirrors the audit skip below.
+            if ($depName -like "api-ms-win-*") { continue }
             # Not found anywhere — hard failure: unresolvable dependency
             throw "Dependency '$depName' (imported by http.dll/hv.dll) not found in target, OpenSSL root, or System32"
         }
@@ -569,11 +655,20 @@ foreach ($targetDir in $targetDirs) {
     $auditDlls = Get-ChildItem "$targetDir\lib\*.dll" -ErrorAction SilentlyContinue
     foreach ($dllFile in $auditDlls) {
         $dllName = $dllFile.Name
-        $bytes = [IO.File]::ReadAllBytes($dllFile.FullName)
-        $text  = [Text.Encoding]::ASCII.GetString($bytes)
-        $deps  = [regex]::Matches($text, $dllNamePattern) | ForEach-Object { $_.Value } | Sort-Object -Unique
+        # Use the precise PE import table; fall back to a byte scan only when
+        # the PE parse fails (see Step 1 for why the byte scan is imprecise).
+        $peImports = Get-PeImports $dllFile.FullName
+        if ($peImports.Count -gt 0) {
+            $deps = $peImports | Sort-Object -Unique
+        } else {
+            $bytes = [IO.File]::ReadAllBytes($dllFile.FullName)
+            $text  = [Text.Encoding]::ASCII.GetString($bytes)
+            $deps  = [regex]::Matches($text, $dllNamePattern) | ForEach-Object { $_.Value } | Sort-Object -Unique
+        }
         foreach ($dep in $deps) {
-            if ($dep -eq $dllName) { continue }
+            # Case-insensitive: the Windows loader matches DLL names without
+            # regard to case (hv.dll vs HV.DLL).
+            if ($dep -ieq $dllName) { continue }
             # Check target/lib first (bundled)
             if (Test-Path "$targetDir\lib\$dep") { continue }
             # api-ms-win-* are Windows API Set forwarders (UCRT), always available

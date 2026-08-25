@@ -332,12 +332,12 @@ collect_to_dir() {
 
   # -- Derive OpenSSL root from CMakeCache OPENSSL_INCLUDE_DIR --
   # This is the single source of truth for where CMake found OpenSSL.
-  # On all platforms OPENSSL_INCLUDE_DIR is reliably set by find_package.
+  # OPENSSL_INCLUDE_DIR is <root>/include, so one dirname level up is root.
   openssl_root=""
   if [ -f "${BUILD_DIR}/CMakeCache.txt" ]; then
     inc_dir=$(grep "^OPENSSL_INCLUDE_DIR:PATH=" "${BUILD_DIR}/CMakeCache.txt" 2>/dev/null | head -1 | cut -d= -f2-)
     if [ -n "$inc_dir" ]; then
-      openssl_root=$(dirname "$(dirname "$inc_dir")")
+      openssl_root=$(dirname "$inc_dir")
     fi
   fi
 
@@ -387,7 +387,8 @@ collect_to_dir() {
           [ -f "$target_dylib" ] || continue
           # Only rewrite if the original load command still references the
           # absolute path (no-op if already rewritten in a prior pass).
-          if otool -L "$target_dylib" 2>/dev/null | grep -q "$dep_path"; then
+          # -F: treat dep_path literally (Homebrew paths contain . / @ + etc.)
+          if otool -L "$target_dylib" 2>/dev/null | grep -Fq "$dep_path"; then
             install_name_tool -change "$dep_path" "@loader_path/${dep_name}" "$target_dylib" 2>/dev/null || true
           fi
         done
@@ -406,7 +407,9 @@ collect_to_dir() {
     ld_conflict=""
     non_self_deps=$(for so in "${target_dir}/lib/libhttp.so" "${target_dir}/lib/libhv.so"; do
       [ -f "$so" ] || continue
-      ldd "$so" 2>/dev/null | awk '/=>/ && !/ld-linux/ && !/libc\.so/ && !/libm\.so/ && !/libdl\.so/ && !/libpthread\.so/ && !/librt\.so/ && !/libgcc_s/ && !/libstdc\+\+/ && !/linux-vdso/ && !/libresolv/ && !/libnss_/ && !/libcrypt/ {print $1}'
+      # Exclude libcrypt.so (legacy libcrypt), NOT libcrypto.so (OpenSSL) —
+      # an unanchored /libcrypt/ pattern would wrongly drop libcrypto too.
+      ldd "$so" 2>/dev/null | awk '/=>/ && !/ld-linux/ && !/libc\.so/ && !/libm\.so/ && !/libdl\.so/ && !/libpthread\.so/ && !/librt\.so/ && !/libgcc_s/ && !/libstdc\+\+/ && !/linux-vdso/ && !/libresolv/ && !/libnss_/ && !/libcrypt\.so/ {print $1}'
     done | sort -u)
 
     if [ -z "$non_self_deps" ]; then
@@ -419,7 +422,7 @@ collect_to_dir() {
         [ -f "${target_dir}/lib/${dep_name}" ] && continue
 
         # Locate via ldconfig — works on any Linux distro regardless of arch
-        resolved=$(ldconfig -p 2>/dev/null | awk -v lib="$dep_name" '$0 ~ "^[[:space:]]+"lib[[:space:]]" {print $NF; exit}')
+        resolved=$(ldconfig -p 2>/dev/null | awk -v lib="$dep_name" '$0 ~ "^[[:space:]]+" lib "[[:space:]]" {print $NF; exit}')
 
         # Fallback: CMakeCache root (for locally-built OpenSSL)
         if [ -z "$resolved" ] && [ -n "$openssl_root" ]; then
@@ -460,7 +463,7 @@ collect_to_dir() {
           continue
         fi
         # Check system search path via ldconfig
-        if ldconfig -p 2>/dev/null | awk -v lib="$dep_name" '$0 ~ "^[[:space:]]+"lib[[:space:]]" {found=1} END{exit !found}'; then
+        if ldconfig -p 2>/dev/null | awk -v lib="$dep_name" '$0 ~ "^[[:space:]]+" lib "[[:space:]]" {found=1} END{exit !found}'; then
           continue
         fi
         ld_conflict="${ld_conflict} ${dep_name}"
