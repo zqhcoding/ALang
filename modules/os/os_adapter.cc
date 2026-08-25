@@ -4,6 +4,7 @@
 #include "coro_completion.h"
 #include "utf8_util.h"
 
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <string>
@@ -382,13 +383,22 @@ LangSlot OsUname(LangModuleApi *api, LangSlot *args, int argc) {
   wchar_t computerName[MAX_COMPUTERNAME_LENGTH + 1];
   DWORD size = MAX_COMPUTERNAME_LENGTH + 1;
   if (GetComputerNameW(computerName, &size)) {
-    char buf[MAX_COMPUTERNAME_LENGTH + 1];
-    int len = WideCharToMultiByte(CP_UTF8, 0, computerName, -1, buf, sizeof(buf), nullptr, nullptr);
-    if (len > 0) {
-      buf[len] = '\0';
+    // Worst case: MAX_COMPUTERNAME_LENGTH (15) wide chars, each expanding to
+    // 4 UTF-8 bytes, plus the null terminator WideCharToMultiByte writes. The
+    // old 16-byte buffer overflowed for 15-char ASCII hostnames (len includes
+    // the null, so buf[len] wrote 1 byte past the end) and for any non-ASCII
+    // hostname (UTF-8 expands 2-4x).
+    char buf[MAX_COMPUTERNAME_LENGTH * 4 + 1];
+    int len = WideCharToMultiByte(CP_UTF8, 0, computerName, -1, buf, static_cast<int>(sizeof(buf)), nullptr, nullptr);
+    if (len > 0 && len < static_cast<int>(sizeof(buf))) {
+      api->DictPut(api, &dict, api->MakeString("nodename"), api->MakeString(buf));
+    } else {
+      fprintf(stderr, "[OsUname] WideCharToMultiByte failed or truncated: len=%d bufSize=%d err=%lu\n", len,
+              static_cast<int>(sizeof(buf)), static_cast<unsigned long>(GetLastError()));
+      api->DictPut(api, &dict, api->MakeString("nodename"), api->MakeString(""));
     }
-    api->DictPut(api, &dict, api->MakeString("nodename"), api->MakeString(buf));
   } else {
+    fprintf(stderr, "[OsUname] GetComputerNameW failed: err=%lu\n", static_cast<unsigned long>(GetLastError()));
     api->DictPut(api, &dict, api->MakeString("nodename"), api->MakeString(""));
   }
   OSVERSIONINFOW osvi;
@@ -398,7 +408,9 @@ LangSlot OsUname(LangModuleApi *api, LangSlot *args, int argc) {
 #pragma warning(disable : 4996)
   if (GetVersionExW(&osvi)) {
 #pragma warning(pop)
-    char buf[64];
+    // Largest formatted value is "4294967295.4294967295" (21 chars) plus the
+    // null terminator snprintf writes, so 32 bytes is sufficient.
+    char buf[32];
     snprintf(buf, sizeof(buf), "%lu.%lu", osvi.dwMajorVersion, osvi.dwMinorVersion);
     api->DictPut(api, &dict, api->MakeString("release"), api->MakeString(buf));
     snprintf(buf, sizeof(buf), "%lu", osvi.dwBuildNumber);
