@@ -439,11 +439,14 @@ void RunEventLoop(EventLoop *loop) {
         loop->watchers.erase(std::remove_if(loop->watchers.begin(), loop->watchers.end(),
                                             [eventFd](const WatchEntry &w) { return w.fd == eventFd; }),
                              loop->watchers.end());
-        // Timer fired -> its callback typically CoroUnblock'ed a sleeper.
-        // Exit so the scheduler can run the newly READY coroutine and re-arm
-        // follow-up timers; lingering here starves it (no further events).
+        // Timer fired -> its callback typically CoroUnblock'ed a sleeper and
+        // called StopEventLoop (which sets stopped=true).  Mark the loop as
+        // stopped so the while() exits after draining the current event batch,
+        // but do NOT break — other timers may have fired in the same
+        // epoll_wait batch and their callbacks must run, otherwise the
+        // corresponding coroutines deadlock (especially on kqueue where
+        // EVFILT_TIMER events are one-shot and discarded if not processed).
         loop->stopped.store(true);
-        break;
       }
       WatchEntry *watcher = FindWatcher(loop, eventFd);
       if (watcher != nullptr && watcher->callback != nullptr) {
@@ -494,9 +497,13 @@ void RunEventLoop(EventLoop *loop) {
           }
           loop->timers.remove_if([ident](const TimerEntry &t) { return t.timerId == ident; });
         }
-        // Timer fired -> hand control back to the scheduler (see epoll branch).
+        // Timer fired -> callback typically CoroUnblock'ed a sleeper and
+        // called StopEventLoop.  Mark stopped so the while() exits after
+        // draining the current kevent batch, but do NOT break — kqueue
+        // EVFILT_TIMER events are one-shot; if multiple timers expire
+        // simultaneously, breaking here discards the remaining events and
+        // deadlocks the corresponding coroutines.
         loop->stopped.store(true);
-        break;
       }
 
       int fd = (int)ident;
