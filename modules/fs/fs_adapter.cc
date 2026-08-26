@@ -230,23 +230,40 @@ static LangSlot MakeFileObject(LangModuleApi *api, FsContext *ctx) {
 }
 
 LangSlot FsOpen(LangModuleApi *api, LangSlot *args, int argc) {
-  // NOTE: fopen is kept synchronous - it's fast (kernel metadata op) and
-  // glibc FILE* handles are tied to the thread that created them.
-  // Only read/write operations that may block are async.
   if (argc < 2 || args[0].type != LANG_SLOT_STRING || args[1].type != LANG_SLOT_STRING) {
+    api->ThrowTypedError(api, "TypeError", "open requires (path: str, mode: str)");
     return api->MakeVoid();
   }
   std::string resolvedPath = ResolvePath(args[0].value.strVal);
   const char *mode = args[1].value.strVal;
 
+  // Validate mode string
+  if (mode[0] != 'r' && mode[0] != 'w' && mode[0] != 'a' && mode[0] != 'x') {
+    api->ThrowTypedError(api, "ValueError", "open: invalid mode string");
+    return api->MakeVoid();
+  }
+
   FILE *fp = PlatformFopen(resolvedPath.c_str(), mode);
   if (fp == nullptr) {
+    // Determine error type from errno
+    if (errno == ENOENT) {
+      api->ThrowTypedError(api, "FileNotFoundError", "open: file not found");
+    } else if (errno == EACCES) {
+      api->ThrowTypedError(api, "PermissionError", "open: permission denied");
+    } else if (errno == EISDIR) {
+      api->ThrowTypedError(api, "IsADirectoryError", "open: path is a directory");
+    } else if (errno == EEXIST) {
+      api->ThrowTypedError(api, "FileExistsError", "open: file already exists (x mode)");
+    } else {
+      api->ThrowTypedError(api, "OSError", "open: failed to open file");
+    }
     return api->MakeVoid();
   }
 
   FsContext *ctx = FsContextNew(resolvedPath.c_str(), mode);
   if (ctx == nullptr) {
     fclose(fp);
+    api->ThrowTypedError(api, "OSError", "open: failed to allocate context");
     return api->MakeVoid();
   }
   ctx->fileHandle = fp;
@@ -428,6 +445,7 @@ LangSlot FsReadFile(LangModuleApi *api, LangSlot *args, int argc) {
   }
 
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
+    api->ThrowTypedError(api, "TypeError", "readFile requires a string path");
     return api->MakeString("");
   }
 
@@ -437,6 +455,15 @@ LangSlot FsReadFile(LangModuleApi *api, LangSlot *args, int argc) {
   if (api->heapFrame == nullptr) {
     FILE *fp = PlatformFopen(resolvedPath.c_str(), "rb");
     if (fp == nullptr) {
+      if (errno == ENOENT) {
+        api->ThrowTypedError(api, "FileNotFoundError", "readFile: file not found");
+      } else if (errno == EACCES) {
+        api->ThrowTypedError(api, "PermissionError", "readFile: permission denied");
+      } else if (errno == EISDIR) {
+        api->ThrowTypedError(api, "IsADirectoryError", "readFile: path is a directory");
+      } else {
+        api->ThrowTypedError(api, "OSError", "readFile: cannot open file");
+      }
       return api->MakeString("");
     }
     if (fseek(fp, 0, SEEK_END) != 0) {
