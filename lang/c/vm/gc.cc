@@ -37,10 +37,10 @@ void GcCollector::FreeObject(GcHeader *obj) {
       o->~Object();
       break;
     }
-    case GcType_Array: {
-      auto *a = reinterpret_cast<Array *>(obj);
-      size = sizeof(Array);
-      a->~Array();
+    case GcType_List: {
+      auto *a = reinterpret_cast<List *>(obj);
+      size = sizeof(List);
+      a->~List();
       break;
     }
     case GcType_Dict: {
@@ -106,24 +106,44 @@ void GcCollector::Collect() {
 #ifdef ALANG_GC_DEBUG
 void GcCollector::DumpDiagnostics() const {
   size_t live = 0;
-  size_t tObj = 0, tArr = 0, tDict = 0, tSet = 0, tStr = 0, tBytes = 0, tFrame = 0, tEx = 0, tOther = 0;
+  size_t tObj = 0, tList = 0, tDict = 0, tSet = 0, tStr = 0, tBytes = 0, tFrame = 0, tEx = 0, tOther = 0;
   for (GcHeader *c = sentinel_.next; c != &sentinel_; c = c->next) {
     ++live;
     switch (c->type) {
-      case GcType_Object: ++tObj; break;
-      case GcType_Array: ++tArr; break;
-      case GcType_Dict: ++tDict; break;
-      case GcType_Set: ++tSet; break;
-      case GcType_String: ++tStr; break;
-      case GcType_Bytes: ++tBytes; break;
-      case GcType_HeapFrame: ++tFrame; break;
-      case GcType_ExceptionInfo: ++tEx; break;
-      default: ++tOther; break;
+      case GcType_Object:
+        ++tObj;
+        break;
+      case GcType_List:
+        ++tList;
+        break;
+      case GcType_Dict:
+        ++tDict;
+        break;
+      case GcType_Set:
+        ++tSet;
+        break;
+      case GcType_String:
+        ++tStr;
+        break;
+      case GcType_Bytes:
+        ++tBytes;
+        break;
+      case GcType_HeapFrame:
+        ++tFrame;
+        break;
+      case GcType_ExceptionInfo:
+        ++tEx;
+        break;
+      default:
+        ++tOther;
+        break;
     }
   }
-  fprintf(stderr, "[GC-Diag] live=%zu (obj=%zu arr=%zu dict=%zu set=%zu str=%zu bytes=%zu frame=%zu ex=%zu other=%zu) slabPages=%zu mallocAllocBytes=%zu mallocFreeBytes=%zu (allocs=%zu frees=%zu)\n",
-          live, tObj, tArr, tDict, tSet, tStr, tBytes, tFrame, tEx, tOther, slab_.PageCount(), slab_.MallocAllocBytes(),
-          slab_.MallocFreeBytes(), slab_.MallocAllocs(), slab_.MallocFrees());
+  fprintf(stderr,
+          "[GC-Diag] live=%zu (obj=%zu list=%zu dict=%zu set=%zu str=%zu bytes=%zu frame=%zu ex=%zu other=%zu) "
+          "slabPages=%zu mallocAllocBytes=%zu mallocFreeBytes=%zu (allocs=%zu frees=%zu)\n",
+          live, tObj, tList, tDict, tSet, tStr, tBytes, tFrame, tEx, tOther, slab_.PageCount(),
+          slab_.MallocAllocBytes(), slab_.MallocFreeBytes(), slab_.MallocAllocs(), slab_.MallocFrees());
 }
 #endif  // ALANG_GC_DEBUG
 
@@ -220,8 +240,7 @@ void GcCollector::SweepPhase() {
   cur = sentinel_.next;
   while (cur != &sentinel_) {
     GcHeader *next = cur->next;
-    if ((cur->type == GcType_String || cur->type == GcType_Bytes) && !IsInterned(cur) &&
-        cur->refcount == 0) {
+    if ((cur->type == GcType_String || cur->type == GcType_Bytes) && !IsInterned(cur) && cur->refcount == 0) {
       cur->prev->next = cur->next;
       cur->next->prev = cur->prev;
       cur->prev = cur;
@@ -262,7 +281,7 @@ void GcCollector::TraceSlot(const Slot &slot) {
   // Closures are NOT GC-managed (refcounted), but their upvalues can reference
   // GC objects. GcMarkRoots only traces open upvalues on the VM's openUpvalues_
   // chain; once a capturing frame returns its upvalues close and leave that
-  // chain, so captured non-string objects (Dict/Array/Object) become invisible
+  // chain, so captured non-string objects (Dict/List/Object) become invisible
   // to marking and get swept while the closure still references them. That
   // dangling reference leads to a double-free and slab freelist corruption
   // (segfault in SlabAllocator::Alloc). Trace upvalue values here so the sweep
@@ -303,8 +322,8 @@ void GcCollector::TraceObject(GcHeader *obj) {
       for (auto &v : o->flatAttrs) {
         TraceSlot(v);
       }
-      if (o->arrayData != nullptr) {
-        TraceObject(&o->arrayData->header);
+      if (o->listData != nullptr) {
+        TraceObject(&o->listData->header);
       }
       if (o->dictData != nullptr) {
         TraceObject(&o->dictData->header);
@@ -314,8 +333,8 @@ void GcCollector::TraceObject(GcHeader *obj) {
       }
       break;
     }
-    case GcType_Array: {
-      for (auto &e : reinterpret_cast<Array *>(obj)->elements) {
+    case GcType_List: {
+      for (auto &e : reinterpret_cast<List *>(obj)->elements) {
         TraceSlot(e);
       }
       break;
@@ -434,19 +453,21 @@ void GcCollector::UnrefChildSlots(GcHeader *obj) {
       auto *o = reinterpret_cast<Object *>(obj);
       o->attrs.ForEach([](uint32_t key, Slot &val) {
         GcHeader *h = val.GcPtr();
-        if (h != nullptr && !IsInterned(h) && (h->type == GcType_String || h->type == GcType_Bytes) && h->refcount > 0) {
+        if (h != nullptr && !IsInterned(h) && (h->type == GcType_String || h->type == GcType_Bytes) &&
+            h->refcount > 0) {
           --h->refcount;
         }
         Slot::ReleaseAndClear(val);
       });
       for (auto &v : o->flatAttrs) {
         GcHeader *h = v.GcPtr();
-        if (h != nullptr && !IsInterned(h) && (h->type == GcType_String || h->type == GcType_Bytes) && h->refcount > 0) {
+        if (h != nullptr && !IsInterned(h) && (h->type == GcType_String || h->type == GcType_Bytes) &&
+            h->refcount > 0) {
           --h->refcount;
         }
         Slot::ReleaseAndClear(v);
       }
-      o->arrayData = nullptr;
+      o->listData = nullptr;
       o->dictData = nullptr;
       o->setData = nullptr;
       if (o->waitData != nullptr) {
@@ -455,10 +476,11 @@ void GcCollector::UnrefChildSlots(GcHeader *obj) {
       }
       break;
     }
-    case GcType_Array: {
-      for (auto &e : reinterpret_cast<Array *>(obj)->elements) {
+    case GcType_List: {
+      for (auto &e : reinterpret_cast<List *>(obj)->elements) {
         GcHeader *h = e.GcPtr();
-        if (h != nullptr && !IsInterned(h) && (h->type == GcType_String || h->type == GcType_Bytes) && h->refcount > 0) {
+        if (h != nullptr && !IsInterned(h) && (h->type == GcType_String || h->type == GcType_Bytes) &&
+            h->refcount > 0) {
           --h->refcount;
         }
         Slot::ReleaseAndClear(e);
@@ -470,10 +492,12 @@ void GcCollector::UnrefChildSlots(GcHeader *obj) {
       d->entries.ForEach([&](const Slot &key, Slot &value) {
         GcHeader *kh = const_cast<Slot &>(key).GcPtr();
         GcHeader *vh = value.GcPtr();
-        if (kh != nullptr && !IsInterned(kh) && (kh->type == GcType_String || kh->type == GcType_Bytes) && kh->refcount > 0) {
+        if (kh != nullptr && !IsInterned(kh) && (kh->type == GcType_String || kh->type == GcType_Bytes) &&
+            kh->refcount > 0) {
           --kh->refcount;
         }
-        if (vh != nullptr && !IsInterned(vh) && (vh->type == GcType_String || vh->type == GcType_Bytes) && vh->refcount > 0) {
+        if (vh != nullptr && !IsInterned(vh) && (vh->type == GcType_String || vh->type == GcType_Bytes) &&
+            vh->refcount > 0) {
           --vh->refcount;
         }
         Slot::ReleaseAndClear(const_cast<Slot &>(key));
@@ -485,7 +509,8 @@ void GcCollector::UnrefChildSlots(GcHeader *obj) {
       auto *s = reinterpret_cast<Set *>(obj);
       for (const Slot &m : s->members) {
         GcHeader *h = const_cast<Slot &>(m).GcPtr();
-        if (h != nullptr && !IsInterned(h) && (h->type == GcType_String || h->type == GcType_Bytes) && h->refcount > 0) {
+        if (h != nullptr && !IsInterned(h) && (h->type == GcType_String || h->type == GcType_Bytes) &&
+            h->refcount > 0) {
           --h->refcount;
         }
         Slot::ReleaseAndClear(const_cast<Slot &>(m));
@@ -503,14 +528,16 @@ void GcCollector::UnrefChildSlots(GcHeader *obj) {
       for (auto &f : hf->stack) {
         for (auto &s : f.slots) {
           GcHeader *h = s.GcPtr();
-          if (h != nullptr && !IsInterned(h) && (h->type == GcType_String || h->type == GcType_Bytes) && h->refcount > 0) {
+          if (h != nullptr && !IsInterned(h) && (h->type == GcType_String || h->type == GcType_Bytes) &&
+              h->refcount > 0) {
             --h->refcount;
           }
           Slot::ReleaseAndClear(s);
         }
         for (auto &s : f.vars) {
           GcHeader *h = s.GcPtr();
-          if (h != nullptr && !IsInterned(h) && (h->type == GcType_String || h->type == GcType_Bytes) && h->refcount > 0) {
+          if (h != nullptr && !IsInterned(h) && (h->type == GcType_String || h->type == GcType_Bytes) &&
+              h->refcount > 0) {
             --h->refcount;
           }
           Slot::ReleaseAndClear(s);
@@ -518,7 +545,8 @@ void GcCollector::UnrefChildSlots(GcHeader *obj) {
         if (f.names) {
           for (auto &[_, s] : *f.names) {
             GcHeader *h = s.GcPtr();
-            if (h != nullptr && !IsInterned(h) && (h->type == GcType_String || h->type == GcType_Bytes) && h->refcount > 0) {
+            if (h != nullptr && !IsInterned(h) && (h->type == GcType_String || h->type == GcType_Bytes) &&
+                h->refcount > 0) {
               --h->refcount;
             }
             Slot::ReleaseAndClear(const_cast<Slot &>(s));
@@ -527,7 +555,8 @@ void GcCollector::UnrefChildSlots(GcHeader *obj) {
         if (f.savedVars != nullptr) {
           for (auto &sv : *f.savedVars) {
             GcHeader *h = sv.GcPtr();
-            if (h != nullptr && !IsInterned(h) && (h->type == GcType_String || h->type == GcType_Bytes) && h->refcount > 0) {
+            if (h != nullptr && !IsInterned(h) && (h->type == GcType_String || h->type == GcType_Bytes) &&
+                h->refcount > 0) {
               --h->refcount;
             }
             Slot::ReleaseAndClear(sv);
@@ -536,14 +565,16 @@ void GcCollector::UnrefChildSlots(GcHeader *obj) {
       }
       {
         GcHeader *h = hf->result.GcPtr();
-        if (h != nullptr && !IsInterned(h) && (h->type == GcType_String || h->type == GcType_Bytes) && h->refcount > 0) {
+        if (h != nullptr && !IsInterned(h) && (h->type == GcType_String || h->type == GcType_Bytes) &&
+            h->refcount > 0) {
           --h->refcount;
         }
         Slot::ReleaseAndClear(hf->result);
       }
       {
         GcHeader *h = hf->thrownValue.GcPtr();
-        if (h != nullptr && !IsInterned(h) && (h->type == GcType_String || h->type == GcType_Bytes) && h->refcount > 0) {
+        if (h != nullptr && !IsInterned(h) && (h->type == GcType_String || h->type == GcType_Bytes) &&
+            h->refcount > 0) {
           --h->refcount;
         }
         Slot::ReleaseAndClear(hf->thrownValue);
@@ -562,8 +593,7 @@ void GcCollector::UnrefChildSlots(GcHeader *obj) {
 void GcCollector::DecRefChildStrings(GcHeader *obj) {
   auto decRef = [](const Slot &s) {
     GcHeader *h = const_cast<Slot &>(s).GcPtr();
-    if (h != nullptr && !IsInterned(h) && (h->type == GcType_String || h->type == GcType_Bytes) &&
-        h->refcount > 0) {
+    if (h != nullptr && !IsInterned(h) && (h->type == GcType_String || h->type == GcType_Bytes) && h->refcount > 0) {
       --h->refcount;
     }
   };
@@ -574,20 +604,22 @@ void GcCollector::DecRefChildStrings(GcHeader *obj) {
       for (auto &v : o->flatAttrs) {
         decRef(v);
       }
-      // Do NOT recurse into arrayData/dictData/setData: those containers are
+      // Do NOT recurse into listData/dictData/setData: those containers are
       // tracked as their own GC objects and are swept (and string-decremented)
       // independently in the same cycle when unreachable.
       break;
     }
-    case GcType_Array: {
-      for (auto &e : reinterpret_cast<Array *>(obj)->elements) {
+    case GcType_List: {
+      for (auto &e : reinterpret_cast<List *>(obj)->elements) {
         decRef(e);
       }
       break;
     }
     case GcType_Dict: {
-      reinterpret_cast<Dict *>(obj)->entries.ForEach(
-        [&](const Slot &key, Slot &value) { decRef(key); decRef(value); });
+      reinterpret_cast<Dict *>(obj)->entries.ForEach([&](const Slot &key, Slot &value) {
+        decRef(key);
+        decRef(value);
+      });
       break;
     }
     case GcType_Set: {
@@ -634,7 +666,7 @@ void GcCollector::ClearChildSlots(GcHeader *obj) {
       for (auto &v : o->flatAttrs) {
         Slot::ReleaseAndClear(v);
       }
-      o->arrayData = nullptr;
+      o->listData = nullptr;
       o->dictData = nullptr;
       o->setData = nullptr;
       if (o->waitData != nullptr) {
@@ -643,8 +675,8 @@ void GcCollector::ClearChildSlots(GcHeader *obj) {
       }
       break;
     }
-    case GcType_Array: {
-      for (auto &e : reinterpret_cast<Array *>(obj)->elements) {
+    case GcType_List: {
+      for (auto &e : reinterpret_cast<List *>(obj)->elements) {
         Slot::ReleaseAndClear(e);
       }
       break;

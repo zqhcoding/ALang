@@ -14,10 +14,11 @@ const JitObjectOffsets &GetJitObjectOffsets() {
   static JitObjectOffsets offsets = [] {
     JitObjectOffsets o;
     Object dummyObj;
-    Array dummyArr;
+    List dummyList;
     Slot dummySlot;
-    o.arrayDataOff = reinterpret_cast<const char *>(&dummyObj.arrayData) - reinterpret_cast<const char *>(&dummyObj);
-    o.elementsDataOff = reinterpret_cast<const char *>(&dummyArr.elements) - reinterpret_cast<const char *>(&dummyArr);
+    o.listDataOff = reinterpret_cast<const char *>(&dummyObj.listData) - reinterpret_cast<const char *>(&dummyObj);
+    o.elementsDataOff =
+      reinterpret_cast<const char *>(&dummyList.elements) - reinterpret_cast<const char *>(&dummyList);
     o.slotDataOff = 0;
     o.flatAttrsDataOff =
       reinterpret_cast<const char *>(&dummyObj.flatAttrs) - reinterpret_cast<const char *>(&dummyObj);
@@ -35,14 +36,14 @@ void JitSideExitHandler(size_t codeIndex, uint32_t pc, uint32_t exitId) {
 }
 
 int64_t JitLoadSubscriptInt(int64_t entityPtr, int64_t index, int32_t *status) {
-  using lang::vm::Array;
+  using lang::vm::List;
   using lang::vm::Object;
   Object *obj = reinterpret_cast<Object *>(entityPtr);
-  if (obj->arrayData == nullptr) {
+  if (obj->listData == nullptr) {
     *status = 1;
     return 0;
   }
-  Array *arr = obj->arrayData;
+  List *arr = obj->listData;
   if (index < 0 || static_cast<size_t>(index) >= arr->elements.size()) {
     *status = 2;
     return 0;
@@ -52,14 +53,14 @@ int64_t JitLoadSubscriptInt(int64_t entityPtr, int64_t index, int32_t *status) {
 }
 
 double JitLoadSubscriptFloat(int64_t entityPtr, int64_t index, int32_t *status) {
-  using lang::vm::Array;
+  using lang::vm::List;
   using lang::vm::Object;
   Object *obj = reinterpret_cast<Object *>(entityPtr);
-  if (obj->arrayData == nullptr) {
+  if (obj->listData == nullptr) {
     *status = 1;
     return 0.0;
   }
-  Array *arr = obj->arrayData;
+  List *arr = obj->listData;
   if (index < 0 || static_cast<size_t>(index) >= arr->elements.size()) {
     *status = 2;
     return 0.0;

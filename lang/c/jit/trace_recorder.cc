@@ -1707,14 +1707,14 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
         Abort();
         return false;
       }
-      using lang::vm::Array;
+      using lang::vm::List;
       using lang::vm::Object;
-      Object *arrayObj = entitySlot.GetObject();
-      if (arrayObj->arrayData == nullptr) {
+      Object *listObj = entitySlot.GetObject();
+      if (listObj->listData == nullptr) {
         Abort();
         return false;
       }
-      Array *arr = arrayObj->arrayData;
+      List *arr = listObj->listData;
       ssize_t idx = indexSlot.GetInt();
       if (idx < 0 || static_cast<size_t>(idx) >= arr->elements.size()) {
         Abort();

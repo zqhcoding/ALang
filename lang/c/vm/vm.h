@@ -879,7 +879,7 @@ struct SlotEqual {
   }
 };
 
-struct Array {
+struct List {
   GcHeader header;  // GC header (MUST be first field)
   std::vector<Slot, SlabAlloc<Slot>> elements;
   std::vector<int64_t, SlabAlloc<int64_t>> intElements;
@@ -925,7 +925,7 @@ struct Object {
   FlatHashMap<uint32_t, Slot, Uint32Hash, Uint32Equal, SlabAlloc>
     attrs;                           // Object attributes (interned name IDs, fast flat hash map)
   size_t classCodeIndex;             // Index to class definition in codes_
-  Array *arrayData{nullptr};         // Optional array data for list objects
+  List *listData{nullptr};           // Optional list data for list objects
   Dict *dictData{nullptr};           // Optional dict data for dict objects
   Set *setData{nullptr};             // Optional set data for set objects
   WaitGroupData *waitData{nullptr};  // Optional waitGroup data
@@ -1607,7 +1607,7 @@ inline SlotType GetSlotTypeFromName(const std::string &typeName) {
   } else if (typeName == "bytes") {
     return SlotBytes;
   } else if (typeName == "list") {
-    return SlotObject;  // list is stored as Object with arrayData
+    return SlotObject;  // list is stored as Object with listData
   } else if (typeName == "set") {
     return SlotObject;  // set is stored as Object with setData
   } else if (typeName == "dict") {
@@ -2098,7 +2098,7 @@ class VM {
   // time-gated PollStdinOnce while coroutine activity is continuous;
   // 0 = disarmed.
   uint64_t starvedStdinPollAtMs_{0};
-  HeapFrame *currentCoro_ = nullptr;            // Tracks executing coroutine during RunCoroSlice
+  HeapFrame *currentCoro_ = nullptr;  // Tracks executing coroutine during RunCoroSlice
 
   // Coroutine exception info — preserved across stack swap for diagnostic propagation
   std::string coroExceptionMsg_;
@@ -2335,7 +2335,7 @@ class VM {
   Slot HandleBytesMethod(GcBytes *gb, const std::string &method, const SlotArgsView &args);
 
   // Handle array/list method dispatch
-  Slot HandleArrayMethod(Object *arr, const std::string &method, const SlotArgsView &args);
+  Slot HandleListMethod(Object *arr, const std::string &method, const SlotArgsView &args);
 
   // Handle dict/map method dispatch
   Slot HandleDictMethod(Object *dict, const std::string &method, const SlotArgsView &args);

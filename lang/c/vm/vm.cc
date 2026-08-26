@@ -288,7 +288,7 @@ VM::~VM() {
   CleanupCoroNativeContexts();
   ClearCallResultRetainers();  // Clear thread-local retainer set before ReleaseAll
   // Release all remaining GC heap objects unconditionally. All roots above
-  // have been cleared, so this frees every Object/Array/Dict/GcString/HeapFrame
+  // have been cleared, so this frees every Object/List/Dict/GcString/HeapFrame
   // and their malloc-backed internal buffers (FlatHashMap buckets, std::vector
   // elements, std::string data) which ASAN tracks. __finalize is run on objects
   // with native resources. Must run before SetVM(nullptr) - CallFinalizer
@@ -836,10 +836,10 @@ void AppendSlotStrRecursive(const Slot &slot, std::string &result, int depth) {
         result += "null";
         break;
       }
-      if (obj->arrayData != nullptr) {
+      if (obj->listData != nullptr) {
         result += "[";
-        if (obj->arrayData->intMode) {
-          const auto &ints = obj->arrayData->intElements;
+        if (obj->listData->intMode) {
+          const auto &ints = obj->listData->intElements;
           for (size_t i = 0; i < ints.size(); ++i) {
             if (i > 0) {
               result += ", ";
@@ -847,7 +847,7 @@ void AppendSlotStrRecursive(const Slot &slot, std::string &result, int depth) {
             result += std::to_string(ints[i]);
           }
         } else {
-          const auto &elems = obj->arrayData->elements;
+          const auto &elems = obj->listData->elements;
           for (size_t i = 0; i < elems.size(); ++i) {
             if (i > 0) {
               result += ", ";
@@ -1686,8 +1686,8 @@ Slot VM::HandleStringMethod(GcString *gs, const std::string &method, const SlotA
     GcRef(reinterpret_cast<GcHeader *>(splitObj));
     splitObj->className = "list";
     splitObj->classCodeIndex = 0;
-    Array *splitData = GcNew<Array>();
-    splitObj->arrayData = splitData;
+    List *splitData = GcNew<List>();
+    splitObj->listData = splitData;
     splitData->intMode = false;
 
     if (delim.empty()) {
@@ -2114,16 +2114,16 @@ Slot VM::HandleBytesMethod(GcBytes *gb, const std::string &method, const SlotArg
   return result;
 }
 
-// Handle array/list method dispatch
-Slot VM::HandleArrayMethod(Object *arr, const std::string &method, const SlotArgsView &args) {
+// Handle list method dispatch
+Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgsView &args) {
   GcGuard _g;
-  auto &data = *arr->arrayData;
+  auto &data = *arr->listData;
   ssize_t listLen = static_cast<ssize_t>(data.Len());
   Slot result;
 
   if (method == "append" || method == "push") {
     if (args.empty()) {
-      throw RuntimeError("error: arr.append() requires an argument", GetCurrentFileName(), GetCurrentLineno(),
+      throw RuntimeError("error: list.append() requires an argument", GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
     }
     if (data.intMode) {
@@ -2140,7 +2140,7 @@ Slot VM::HandleArrayMethod(Object *arr, const std::string &method, const SlotArg
     return result;
   } else if (method == "pop") {
     if (listLen == 0) {
-      throw RuntimeError("error: arr.pop() on empty array", GetCurrentFileName(), GetCurrentLineno(),
+      throw RuntimeError("error: list.pop() on empty list", GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
     }
     if (data.intMode) {
@@ -2153,14 +2153,14 @@ Slot VM::HandleArrayMethod(Object *arr, const std::string &method, const SlotArg
           index += listLen;
         }
         if (index < 0 || index >= listLen) {
-          throw RuntimeError("error: arr.pop() index out of bounds: " + std::to_string(index), GetCurrentFileName(),
+          throw RuntimeError("error: list.pop() index out of bounds: " + std::to_string(index), GetCurrentFileName(),
                              GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
         }
         result = Slot::Int(data.intElements[static_cast<size_t>(index)]);
         data.intElements.erase(data.intElements.begin() + static_cast<ptrdiff_t>(index));
       } else {
-        throw RuntimeError("error: arr.pop() requires integer index argument", GetCurrentFileName(), GetCurrentLineno(),
-                           GetCurrentColStart(), GetCurrentColLen());
+        throw RuntimeError("error: list.pop() requires integer index argument", GetCurrentFileName(),
+                           GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
       }
     } else {
       if (args.empty()) {
@@ -2172,14 +2172,14 @@ Slot VM::HandleArrayMethod(Object *arr, const std::string &method, const SlotArg
           index += listLen;
         }
         if (index < 0 || index >= listLen) {
-          throw RuntimeError("error: arr.pop() index out of bounds: " + std::to_string(index), GetCurrentFileName(),
+          throw RuntimeError("error: list.pop() index out of bounds: " + std::to_string(index), GetCurrentFileName(),
                              GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
         }
         result = std::move(data.elements[static_cast<size_t>(index)]);
         data.elements.erase(data.elements.begin() + static_cast<ptrdiff_t>(index));
       } else {
-        throw RuntimeError("error: arr.pop() requires integer index argument", GetCurrentFileName(), GetCurrentLineno(),
-                           GetCurrentColStart(), GetCurrentColLen());
+        throw RuntimeError("error: list.pop() requires integer index argument", GetCurrentFileName(),
+                           GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
       }
     }
     return result;
@@ -2189,7 +2189,7 @@ Slot VM::HandleArrayMethod(Object *arr, const std::string &method, const SlotArg
   auto &elements = data.elements;
   if (method == "insert") {
     if (args.size() < 2 || args[0].Type() != SlotInt) {
-      throw RuntimeError("error: arr.insert() requires index and element arguments", GetCurrentFileName(),
+      throw RuntimeError("error: list.insert() requires index and element arguments", GetCurrentFileName(),
                          GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
     }
     ssize_t index = args[0].GetInt();
@@ -2206,7 +2206,7 @@ Slot VM::HandleArrayMethod(Object *arr, const std::string &method, const SlotArg
     result = Slot::MakeObject(arr);
   } else if (method == "remove") {
     if (args.empty()) {
-      throw RuntimeError("error: arr.remove() requires an argument", GetCurrentFileName(), GetCurrentLineno(),
+      throw RuntimeError("error: list.remove() requires an argument", GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
     }
     bool found = false;
@@ -2242,13 +2242,13 @@ Slot VM::HandleArrayMethod(Object *arr, const std::string &method, const SlotArg
       }
     }
     if (!found) {
-      throw RuntimeError("error: arr.remove() element not found", GetCurrentFileName(), GetCurrentLineno(),
+      throw RuntimeError("error: list.remove() element not found", GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
     }
     result = Slot::MakeObject(arr);
   } else if (method == "contains") {
     if (args.empty()) {
-      throw RuntimeError("error: arr.contains() requires an argument", GetCurrentFileName(), GetCurrentLineno(),
+      throw RuntimeError("error: list.contains() requires an argument", GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
     }
     bool found = false;
@@ -2284,7 +2284,7 @@ Slot VM::HandleArrayMethod(Object *arr, const std::string &method, const SlotArg
     result = Slot::Bool(found);
   } else if (method == "index") {
     if (args.empty()) {
-      throw RuntimeError("error: arr.index() requires an argument", GetCurrentFileName(), GetCurrentLineno(),
+      throw RuntimeError("error: list.index() requires an argument", GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
     }
     ssize_t foundIndex = -1;
@@ -2322,7 +2322,7 @@ Slot VM::HandleArrayMethod(Object *arr, const std::string &method, const SlotArg
     result = Slot::Int(foundIndex);
   } else if (method == "count") {
     if (args.empty()) {
-      throw RuntimeError("error: arr.count() requires an argument", GetCurrentFileName(), GetCurrentLineno(),
+      throw RuntimeError("error: list.count() requires an argument", GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
     }
     ssize_t cnt = 0;
@@ -2401,13 +2401,13 @@ Slot VM::HandleArrayMethod(Object *arr, const std::string &method, const SlotArg
     result = Slot::MakeObject(arr);
   } else if (method == "first") {
     if (elements.empty()) {
-      throw RuntimeError("error: arr.first() on empty array", GetCurrentFileName(), GetCurrentLineno(),
+      throw RuntimeError("error: list.first() on empty list", GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
     }
     result = elements.front();
   } else if (method == "last") {
     if (elements.empty()) {
-      throw RuntimeError("error: arr.last() on empty array", GetCurrentFileName(), GetCurrentLineno(),
+      throw RuntimeError("error: list.last() on empty list", GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
     }
     result = elements.back();
@@ -2416,7 +2416,7 @@ Slot VM::HandleArrayMethod(Object *arr, const std::string &method, const SlotArg
     result = Slot::Bool(elements.empty());
   } else if (method == "min") {
     if (elements.empty()) {
-      throw RuntimeError("error: arr.min() on empty array", GetCurrentFileName(), GetCurrentLineno(),
+      throw RuntimeError("error: list.min() on empty list", GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
     }
     auto it = std::min_element(elements.begin(), elements.end(), [](const Slot &a, const Slot &b) {
@@ -2440,7 +2440,7 @@ Slot VM::HandleArrayMethod(Object *arr, const std::string &method, const SlotArg
     result = *it;
   } else if (method == "max") {
     if (elements.empty()) {
-      throw RuntimeError("error: arr.max() on empty array", GetCurrentFileName(), GetCurrentLineno(),
+      throw RuntimeError("error: list.max() on empty list", GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
     }
     auto it = std::max_element(elements.begin(), elements.end(), [](const Slot &a, const Slot &b) {
@@ -2482,7 +2482,7 @@ Slot VM::HandleArrayMethod(Object *arr, const std::string &method, const SlotArg
     }
   } else if (method == "join") {
     if (args.empty() || args[0].Type() != SlotString) {
-      throw RuntimeError("error: arr.join() requires a string separator argument", GetCurrentFileName(),
+      throw RuntimeError("error: list.join() requires a string separator argument", GetCurrentFileName(),
                          GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
     }
     const std::string sep(args[0].GetString()->c_str() ? args[0].GetString()->c_str() : "");
@@ -2565,8 +2565,8 @@ Slot VM::HandleArrayMethod(Object *arr, const std::string &method, const SlotArg
     GcRef(reinterpret_cast<GcHeader *>(newObj));
     newObj->className = "list";
     newObj->classCodeIndex = 0;
-    Array *newData = GcNew<Array>();
-    newObj->arrayData = newData;
+    List *newData = GcNew<List>();
+    newObj->listData = newData;
     newData->intMode = false;
 
     if (step > 0 && start < end) {
@@ -2591,21 +2591,21 @@ Slot VM::HandleArrayMethod(Object *arr, const std::string &method, const SlotArg
     GcRef(reinterpret_cast<GcHeader *>(newObj));
     newObj->className = "list";
     newObj->classCodeIndex = 0;
-    Array *newData = GcNew<Array>();
-    newObj->arrayData = newData;
+    List *newData = GcNew<List>();
+    newObj->listData = newData;
     newData->intMode = false;
 
     for (auto &elem : elements) {
       if (elem.Type() == SlotObject) {
         Object *subObj = static_cast<Object *>(elem.GetPtr());
-        if (subObj->arrayData != nullptr) {
-          Array *subArr = subObj->arrayData;
-          if (subArr->intMode) {
-            for (auto &subVal : subArr->intElements) {
+        if (subObj->listData != nullptr) {
+          List *subList = subObj->listData;
+          if (subList->intMode) {
+            for (auto &subVal : subList->intElements) {
               newData->elements.emplace_back(Slot::Int(subVal));
             }
           } else {
-            for (auto &subElem : subArr->elements) {
+            for (auto &subElem : subList->elements) {
               newData->elements.emplace_back(subElem);
             }
           }
@@ -2631,8 +2631,8 @@ Slot VM::HandleArrayMethod(Object *arr, const std::string &method, const SlotArg
     GcRef(reinterpret_cast<GcHeader *>(newObj));
     newObj->className = "list";
     newObj->classCodeIndex = 0;
-    Array *newData = GcNew<Array>();
-    newObj->arrayData = newData;
+    List *newData = GcNew<List>();
+    newObj->listData = newData;
     newData->intMode = false;
 
     for (auto &elem : elements) {
@@ -2652,7 +2652,7 @@ Slot VM::HandleArrayMethod(Object *arr, const std::string &method, const SlotArg
     GcUnref(reinterpret_cast<GcHeader *>(newObj));
   } else if (method == "map") {
     if (args.empty() || args[0].Type() != SlotFunction) {
-      throw RuntimeError("error: arr.map() requires a function argument", GetCurrentFileName(), GetCurrentLineno(),
+      throw RuntimeError("error: list.map() requires a function argument", GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
     }
     size_t funcCodeIndex = args[0].GetCallable()->codeIndex;
@@ -2663,8 +2663,8 @@ Slot VM::HandleArrayMethod(Object *arr, const std::string &method, const SlotArg
     GcRef(reinterpret_cast<GcHeader *>(newObj));
     newObj->className = "list";
     newObj->classCodeIndex = 0;
-    Array *newData = GcNew<Array>();
-    newObj->arrayData = newData;
+    List *newData = GcNew<List>();
+    newObj->listData = newData;
     newData->intMode = false;
     // Temporarily root the container on the VM stack so GC can see it
     // during CallFunctionAndReturn (user code may trigger GC).
@@ -2686,7 +2686,7 @@ Slot VM::HandleArrayMethod(Object *arr, const std::string &method, const SlotArg
     GcUnref(reinterpret_cast<GcHeader *>(newObj));
   } else if (method == "filter") {
     if (args.empty() || args[0].Type() != SlotFunction) {
-      throw RuntimeError("error: arr.filter() requires a function argument", GetCurrentFileName(), GetCurrentLineno(),
+      throw RuntimeError("error: list.filter() requires a function argument", GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
     }
     size_t funcCodeIndex = args[0].GetCallable()->codeIndex;
@@ -2697,8 +2697,8 @@ Slot VM::HandleArrayMethod(Object *arr, const std::string &method, const SlotArg
     GcRef(reinterpret_cast<GcHeader *>(newObj));
     newObj->className = "list";
     newObj->classCodeIndex = 0;
-    Array *newData = GcNew<Array>();
-    newObj->arrayData = newData;
+    List *newData = GcNew<List>();
+    newObj->listData = newData;
     newData->intMode = false;
     CurrentStack().PushBack(Slot::MakeObject(newObj));
 
@@ -2720,7 +2720,7 @@ Slot VM::HandleArrayMethod(Object *arr, const std::string &method, const SlotArg
     GcUnref(reinterpret_cast<GcHeader *>(newObj));
   } else if (method == "reduce") {
     if (args.empty() || args[0].Type() != SlotFunction) {
-      throw RuntimeError("error: arr.reduce() requires a function argument", GetCurrentFileName(), GetCurrentLineno(),
+      throw RuntimeError("error: list.reduce() requires a function argument", GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
     }
     size_t funcCodeIndex = args[0].GetCallable()->codeIndex;
@@ -2732,7 +2732,7 @@ Slot VM::HandleArrayMethod(Object *arr, const std::string &method, const SlotArg
       if (args.size() >= 2) {
         result = args[1];
       } else {
-        throw RuntimeError("error: arr.reduce() on empty array with no initial value", GetCurrentFileName(),
+        throw RuntimeError("error: list.reduce() on empty list with no initial value", GetCurrentFileName(),
                            GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
       }
     } else {
@@ -2763,7 +2763,7 @@ Slot VM::HandleArrayMethod(Object *arr, const std::string &method, const SlotArg
       "error: '" + method + "' is a property, not a method -- use '." + method + "' without parentheses",
       GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   } else {
-    throw RuntimeError("error: unknown array method '" + method + "'", GetCurrentFileName(), GetCurrentLineno(),
+    throw RuntimeError("error: unknown list method '" + method + "'", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
   }
 
@@ -2850,11 +2850,11 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const Slot
     GcRef(reinterpret_cast<GcHeader *>(listObj));
     listObj->className = "list";
     listObj->classCodeIndex = 0;
-    Array *arrData = GcNew<Array>();
-    listObj->arrayData = arrData;
-    arrData->intMode = false;
-    arrData->elements.reserve(entries.Size());
-    entries.ForEach([&](const Slot &key, Slot &val) { arrData->elements.emplace_back(key); });
+    List *listData = GcNew<List>();
+    listObj->listData = listData;
+    listData->intMode = false;
+    listData->elements.reserve(entries.Size());
+    entries.ForEach([&](const Slot &key, Slot &val) { listData->elements.emplace_back(key); });
     result = Slot::MakeObject(listObj);
     GcUnref(reinterpret_cast<GcHeader *>(listObj));
   } else if (method == "values") {
@@ -2862,11 +2862,11 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const Slot
     GcRef(reinterpret_cast<GcHeader *>(listObj));
     listObj->className = "list";
     listObj->classCodeIndex = 0;
-    Array *arrData = GcNew<Array>();
-    listObj->arrayData = arrData;
-    arrData->intMode = false;
-    arrData->elements.reserve(entries.Size());
-    entries.ForEach([&](const Slot &key, Slot &val) { arrData->elements.emplace_back(val); });
+    List *listData = GcNew<List>();
+    listObj->listData = listData;
+    listData->intMode = false;
+    listData->elements.reserve(entries.Size());
+    entries.ForEach([&](const Slot &key, Slot &val) { listData->elements.emplace_back(val); });
     result = Slot::MakeObject(listObj);
     GcUnref(reinterpret_cast<GcHeader *>(listObj));
   } else if (method == "items") {
@@ -2874,23 +2874,23 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const Slot
     GcRef(reinterpret_cast<GcHeader *>(listObj));
     listObj->className = "list";
     listObj->classCodeIndex = 0;
-    Array *arrData = GcNew<Array>();
-    listObj->arrayData = arrData;
-    arrData->intMode = false;
-    arrData->elements.reserve(entries.Size());
+    List *listData = GcNew<List>();
+    listObj->listData = listData;
+    listData->intMode = false;
+    listData->elements.reserve(entries.Size());
     entries.ForEach([&](const Slot &key, Slot &val) {
       Object *pairObj = GcNew<Object>();
       GcRef(reinterpret_cast<GcHeader *>(pairObj));
       pairObj->className = "list";
       pairObj->classCodeIndex = 0;
-      Array *pairArr = GcNew<Array>();
-      pairObj->arrayData = pairArr;
-      pairArr->intMode = false;
-      pairArr->elements.emplace_back(key);
-      pairArr->elements.emplace_back(val);
+      List *pairList = GcNew<List>();
+      pairObj->listData = pairList;
+      pairList->intMode = false;
+      pairList->elements.emplace_back(key);
+      pairList->elements.emplace_back(val);
       Slot pairSlot = Slot::MakeObject(pairObj);
       GcUnref(reinterpret_cast<GcHeader *>(pairObj));
-      arrData->elements.emplace_back(std::move(pairSlot));
+      listData->elements.emplace_back(std::move(pairSlot));
     });
     result = Slot::MakeObject(listObj);
     GcUnref(reinterpret_cast<GcHeader *>(listObj));
@@ -3008,13 +3008,13 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const Slot
                          GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
     }
     Object *keysObj = static_cast<Object *>(args[0].GetPtr());
-    if (keysObj->arrayData == nullptr) {
+    if (keysObj->listData == nullptr) {
       throw RuntimeError("error: dict.slice() argument must be a list", GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
     }
-    Array *keysArr = keysObj->arrayData;
-    if (keysArr->intMode) {
-      keysArr->FlushIntElements();
+    List *keysList = keysObj->listData;
+    if (keysList->intMode) {
+      keysList->FlushIntElements();
     }
 
     Object *newObj = GcNew<Object>();
@@ -3024,7 +3024,7 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const Slot
     Dict *newDict = GcNew<Dict>();
     newObj->dictData = newDict;
 
-    for (auto &keySlot : keysArr->elements) {
+    for (auto &keySlot : keysList->elements) {
       Slot *found = entries.Find(keySlot);
       if (found != nullptr) {
         newDict->entries[keySlot] = *found;
@@ -3200,12 +3200,12 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const SlotAr
     GcRef(reinterpret_cast<GcHeader *>(listObj));
     listObj->className = "list";
     listObj->classCodeIndex = 0;
-    Array *arrData = GcNew<Array>();
-    listObj->arrayData = arrData;
-    arrData->intMode = false;
-    arrData->elements.reserve(members.Size());
+    List *listData = GcNew<List>();
+    listObj->listData = listData;
+    listData->intMode = false;
+    listData->elements.reserve(members.Size());
     for (const Slot &m : members) {
-      arrData->elements.emplace_back(m);
+      listData->elements.emplace_back(m);
     }
     result = Slot::MakeObject(listObj);
     GcUnref(reinterpret_cast<GcHeader *>(listObj));
@@ -3602,9 +3602,9 @@ void VM::InternDeep(Object *obj) {
       obj->dictData->entries[internedKey] = internedVal;
     });
   }
-  // Array elements
-  if (obj->arrayData != nullptr) {
-    for (auto &elem : obj->arrayData->elements) {
+  // List elements
+  if (obj->listData != nullptr) {
+    for (auto &elem : obj->listData->elements) {
       if (elem.Type() == SlotString && elem.GetString()->c_str() != nullptr) {
         elem = Slot::InternedString(stringPool_.Intern(elem.GetString()->c_str()));
       }
@@ -5534,7 +5534,7 @@ void VM::InstPopTop(ssize_t offset) {
   CurrentStack().PopBack();
 }
 
-// Custom InstBinaryAdd: extends the BINARY_OP macro pattern with array support
+// Custom InstBinaryAdd: extends the BINARY_OP macro pattern with list support
 void VM::InstBinaryAdd(ssize_t offset) {
   if (CurrentStack().Size() < 2) {
     throw RuntimeError("error: stack too small for binary + (Add)", GetCurrentFileName(), GetCurrentLineno(),
@@ -5571,30 +5571,30 @@ void VM::InstBinaryAdd(ssize_t offset) {
     Slot slot = Slot::Float(res);
     LOG_OUT << "result: " << ToString(lhs) << " + " << ToString(rhs) << " = " << ToString(slot);
     CurrentStack().Back() = std::move(slot);
-  } else if (lhs.IsObject() && lhs.GetPtr() != nullptr && static_cast<Object *>(lhs.GetPtr())->arrayData != nullptr) {
+  } else if (lhs.IsObject() && lhs.GetPtr() != nullptr && static_cast<Object *>(lhs.GetPtr())->listData != nullptr) {
     GcGuard _g;
     Object *srcObj = static_cast<Object *>(lhs.GetPtr());
-    Array *srcData = srcObj->arrayData;
+    List *srcData = srcObj->listData;
     Object *newObj = GcNew<Object>();
     GcRef(reinterpret_cast<GcHeader *>(newObj));
     newObj->className = "list";
     newObj->classCodeIndex = 0;
-    Array *newData = GcNew<Array>();
-    newObj->arrayData = newData;
+    List *newData = GcNew<List>();
+    newObj->listData = newData;
 
     // Concatenate into a freshly reserved buffer sized to the exact result so
     // the growing buffer never reallocates (avoids copy-then-grow churn that
     // otherwise doubles capacity and throws every freed buffer at the global
     // allocator, which ASan quarantines).
-    bool rhsIsArray =
-      rhs.IsObject() && rhs.GetPtr() != nullptr && static_cast<Object *>(rhs.GetPtr())->arrayData != nullptr;
-    Array *rhsData = rhsIsArray ? static_cast<Object *>(rhs.GetPtr())->arrayData : nullptr;
-    bool intModeResult = srcData->intMode && (!rhsIsArray ? rhs.IsInt() : rhsData->intMode);
+    bool rhsIsList =
+      rhs.IsObject() && rhs.GetPtr() != nullptr && static_cast<Object *>(rhs.GetPtr())->listData != nullptr;
+    List *rhsData = rhsIsList ? static_cast<Object *>(rhs.GetPtr())->listData : nullptr;
+    bool intModeResult = srcData->intMode && (!rhsIsList ? rhs.IsInt() : rhsData->intMode);
     if (intModeResult) {
-      size_t total = srcData->intElements.size() + (rhsIsArray ? rhsData->intElements.size() : 1);
+      size_t total = srcData->intElements.size() + (rhsIsList ? rhsData->intElements.size() : 1);
       newData->intElements.reserve(total);
       newData->intElements.insert(newData->intElements.end(), srcData->intElements.begin(), srcData->intElements.end());
-      if (rhsIsArray) {
+      if (rhsIsList) {
         newData->intElements.insert(newData->intElements.end(), rhsData->intElements.begin(),
                                     rhsData->intElements.end());
       } else {
@@ -5602,7 +5602,7 @@ void VM::InstBinaryAdd(ssize_t offset) {
       }
     } else {
       newData->intMode = false;
-      size_t total = srcData->Len() + (rhsIsArray ? rhsData->Len() : 1);
+      size_t total = srcData->Len() + (rhsIsList ? rhsData->Len() : 1);
       newData->elements.reserve(total);
       if (srcData->intMode) {
         for (int64_t v : srcData->intElements) {
@@ -5611,7 +5611,7 @@ void VM::InstBinaryAdd(ssize_t offset) {
       } else {
         newData->elements.insert(newData->elements.end(), srcData->elements.begin(), srcData->elements.end());
       }
-      if (rhsIsArray) {
+      if (rhsIsList) {
         if (rhsData->intMode) {
           for (int64_t v : rhsData->intElements) {
             newData->elements.emplace_back(Slot::Int(v));
@@ -5625,7 +5625,7 @@ void VM::InstBinaryAdd(ssize_t offset) {
     }
     Slot slot = Slot::MakeObject(newObj);
     GcUnref(reinterpret_cast<GcHeader *>(newObj));
-    LOG_OUT << "result: array + " << ToString(rhs) << " = array[" << newData->Len() << "]";
+    LOG_OUT << "result: list + " << ToString(rhs) << " = list[" << newData->Len() << "]";
     CurrentStack().Back() = std::move(slot);
   } else if (lhs.IsString() || rhs.IsString()) {
     GcGuard _g;
@@ -6387,9 +6387,9 @@ void VM::InstCallIntrin(ssize_t offset) {
     }
     case intrinsic::IntrinsicType_list: {
       // The listObj below is a C++ local (not yet on the operand stack)
-      // between GcNew<Object> and GcNew<Array>; a mark-clear-then-sweep cycle
+      // between GcNew<Object> and GcNew<List>; a mark-clear-then-sweep cycle
       // (GcMarkRoots clears marks) would free the unrooted listObj during the
-      // Array allocation and reuse its slot - a silent UAF. Instead of a
+      // List allocation and reuse its slot - a silent UAF. Instead of a
       // GcGuard (which defers GC for the whole intrinsic, starving the sweep
       // of chances to reclaim orphaned containers in list-heavy loops), root
       // listObj as a temporary root the moment it exists so GC may run freely.
@@ -6398,8 +6398,8 @@ void VM::InstCallIntrin(ssize_t offset) {
       GcCollector::TempRootGuard listGuard(reinterpret_cast<GcHeader *>(listObj));
       listObj->className = "list";
       listObj->classCodeIndex = 0;
-      Array *arrayData = GcNew<Array>();
-      listObj->arrayData = arrayData;
+      List *listData = GcNew<List>();
+      listObj->listData = listData;
 
       LOG_OUT << "Creating list, stack size: " << CurrentStack().Size() << ", argsSize: " << argsSize;
       if (argsSize > 0) {
@@ -6412,15 +6412,15 @@ void VM::InstCallIntrin(ssize_t offset) {
           }
         }
         if (allInt) {
-          arrayData->intElements.reserve(argsSize);
+          listData->intElements.reserve(argsSize);
           for (size_t i = 0; i < argsSize; ++i) {
-            arrayData->intElements.push_back(CurrentStack()[argStartIndex + i].GetInt());
+            listData->intElements.push_back(CurrentStack()[argStartIndex + i].GetInt());
           }
         } else {
-          arrayData->intMode = false;
-          arrayData->elements.reserve(argsSize);
+          listData->intMode = false;
+          listData->elements.reserve(argsSize);
           for (size_t i = 0; i < argsSize; ++i) {
-            arrayData->elements.emplace_back(CurrentStack()[argStartIndex + i]);
+            listData->elements.emplace_back(CurrentStack()[argStartIndex + i]);
           }
         }
       }
@@ -6734,7 +6734,7 @@ void VM::InstCallIntrin(ssize_t offset) {
           break;
         case SlotObject: {
           Object *obj = static_cast<Object *>(arg.GetPtr());
-          if (obj->arrayData) {
+          if (obj->listData) {
             resultSlot = Slot::MakeTypeType(CachedTypeName("list"));
           } else if (obj->setData) {
             resultSlot = Slot::MakeTypeType(CachedTypeName("set"));
@@ -6807,8 +6807,8 @@ void VM::InstCallIntrin(ssize_t offset) {
           break;
         case SlotObject: {
           Object *obj = static_cast<Object *>(arg.GetPtr());
-          if (obj->arrayData) {
-            resultSlot = Slot::Int(static_cast<ssize_t>(obj->arrayData->Len()));
+          if (obj->listData) {
+            resultSlot = Slot::Int(static_cast<ssize_t>(obj->listData->Len()));
           } else if (obj->dictData) {
             resultSlot = Slot::Int(static_cast<ssize_t>(obj->dictData->entries.Size()));
           } else if (obj->setData) {
@@ -6881,17 +6881,17 @@ void VM::InstCallIntrin(ssize_t offset) {
       gc.AddTempRoot(reinterpret_cast<GcHeader *>(listObj));
       listObj->className = "list";
       listObj->classCodeIndex = 0;
-      Array *arrayData = GcNew<Array>();
-      listObj->arrayData = arrayData;
+      List *listData = GcNew<List>();
+      listObj->listData = listData;
       if (step > 0 && start < end) {
-        arrayData->intElements.reserve(static_cast<size_t>((end - start + step - 1) / step));
+        listData->intElements.reserve(static_cast<size_t>((end - start + step - 1) / step));
         for (long i = start; i < end; i += step) {
-          arrayData->intElements.push_back(i);
+          listData->intElements.push_back(i);
         }
       } else if (step < 0 && start > end) {
-        arrayData->intElements.reserve(static_cast<size_t>((start - end + (-step) - 1) / (-step)));
+        listData->intElements.reserve(static_cast<size_t>((start - end + (-step) - 1) / (-step)));
         for (long i = start; i > end; i += step) {
-          arrayData->intElements.push_back(i);
+          listData->intElements.push_back(i);
         }
       }
       resultSlot = Slot::MakeObject(listObj);
@@ -8791,8 +8791,8 @@ void VM::InstLoadAttr(ssize_t offset) {
     }
     if (objSlot.IsObject() && objSlot.GetPtr() != nullptr) {
       Object *obj = static_cast<Object *>(objSlot.GetPtr());
-      if (obj->arrayData != nullptr) {
-        Slot lenSlot = Slot::Int(static_cast<ssize_t>(obj->arrayData->Len()));
+      if (obj->listData != nullptr) {
+        Slot lenSlot = Slot::Int(static_cast<ssize_t>(obj->listData->Len()));
         CurrentStack().Back() = lenSlot;
         return;
       }
@@ -8969,11 +8969,11 @@ void VM::InstLoadAttr(ssize_t offset) {
     CheckPrivateAccess(obj, attrName);
   }
 
-  // Handle array.len specially (array elements stored in arrayData)
-  if (attrId == lenNameId_ && obj->arrayData != nullptr) {
-    Slot lenSlot = Slot::Int(static_cast<ssize_t>(obj->arrayData->Len()));
+  // Handle list.len specially (list elements stored in listData)
+  if (attrId == lenNameId_ && obj->listData != nullptr) {
+    Slot lenSlot = Slot::Int(static_cast<ssize_t>(obj->listData->Len()));
     CurrentStack().Back() = lenSlot;
-    LOG_OUT << "Loaded array len: " << lenSlot.GetInt();
+    LOG_OUT << "Loaded list len: " << lenSlot.GetInt();
     return;
   }
 
@@ -9297,14 +9297,14 @@ void VM::InstStoreAttrImm(ssize_t offset) {
   CurrentStack().PopBack();  // pop value
 }
 
-// Load element from array/list (arr[index])
-// Stack order: [array, index] with index on top
+// Load element from list (arr[index])
+// Stack order: [list, index] with index on top
 void VM::InstLoadSubscript(ssize_t offset) {
   LOG_OUT << "offset: " << offset;
 
   if (CurrentStack().Size() < 2) {
     throw RuntimeError(
-      "error: need array and index for LoadSubscript. stack size: " + std::to_string(CurrentStack().Size()),
+      "error: need list and index for LoadSubscript. stack size: " + std::to_string(CurrentStack().Size()),
       GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 
@@ -9409,7 +9409,7 @@ void VM::InstLoadSubscript(ssize_t offset) {
   }
 
   if (entitySlot.GetPtr() == nullptr) {
-    throw RuntimeError("error: null object in array subscript", GetCurrentFileName(), GetCurrentLineno(),
+    throw RuntimeError("error: null object in list subscript", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
   }
 
@@ -9418,18 +9418,18 @@ void VM::InstLoadSubscript(ssize_t offset) {
                        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 
-  Object *arrayObj = static_cast<Object *>(entitySlot.GetPtr());
+  Object *listObj = static_cast<Object *>(entitySlot.GetPtr());
   ssize_t index = indexSlot.GetInt();
 
-  // Use optimized Array storage if available
-  if (arrayObj->arrayData != nullptr) {
-    Array *arr = arrayObj->arrayData;
+  // Use optimized List storage if available
+  if (listObj->listData != nullptr) {
+    List *arr = listObj->listData;
     ssize_t listLen = static_cast<ssize_t>(arr->Len());
     if (index < 0) {
       index += listLen;
     }
     if (index < 0 || index >= listLen) {
-      throw RuntimeError("error: array index out of bounds: " + std::to_string(index), GetCurrentFileName(),
+      throw RuntimeError("error: list index out of bounds: " + std::to_string(index), GetCurrentFileName(),
                          GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
     }
     CurrentStack().PopBack();  // pop index
@@ -9441,12 +9441,12 @@ void VM::InstLoadSubscript(ssize_t offset) {
     }
     LOG_OUT << "Loaded subscript: arr[" << index << "]";
   } else {
-    // Legacy: use attrs hash table for non-array objects
+    // Legacy: use attrs hash table for non-list objects
     std::string indexStr = std::to_string(index);
     uint32_t indexId = InternName(indexStr);
-    auto *elemFound = arrayObj->attrs.Find(indexId);
+    auto *elemFound = listObj->attrs.Find(indexId);
     if (elemFound == nullptr) {
-      throw RuntimeError("error: array index out of bounds: " + indexStr, GetCurrentFileName(), GetCurrentLineno(),
+      throw RuntimeError("error: list index out of bounds: " + indexStr, GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
     }
     CurrentStack().PopBack();
@@ -9456,41 +9456,41 @@ void VM::InstLoadSubscript(ssize_t offset) {
   }
 }
 
-// Store element to array/list: arr[index] = value
-// Stack order: [value, array, index] with index on top
+// Store element to list: arr[index] = value
+// Stack order: [value, list, index] with index on top
 void VM::InstStoreSubscript(ssize_t offset) {
   LOG_OUT << "offset: " << offset;
 
   if (CurrentStack().Size() < 3) {
     throw RuntimeError(
-      "error: need value, array and index for StoreSubscript. stack size: " + std::to_string(CurrentStack().Size()),
+      "error: need value, list and index for StoreSubscript. stack size: " + std::to_string(CurrentStack().Size()),
       GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 
-  // Stack: [value, array, index] with index on top
+  // Stack: [value, list, index] with index on top
   const auto &indexSlot = CurrentStack().Back();
-  const auto &arraySlot = *(CurrentStack().rbegin() + 1);
+  const auto &entitySlot = *(CurrentStack().rbegin() + 1);
   const auto &valueSlot = *(CurrentStack().rbegin() + 2);
 
-  if (!arraySlot.IsObject()) {
+  if (!entitySlot.IsObject()) {
     throw RuntimeError(
-      "error: expected object slot for array subscript, got: " + std::string(GetSlotTypeStr(arraySlot)),
+      "error: expected object slot for list subscript, got: " + std::string(GetSlotTypeStr(entitySlot)),
       GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 
-  if (arraySlot.GetPtr() == nullptr) {
-    throw RuntimeError("error: null object in array subscript store", GetCurrentFileName(), GetCurrentLineno(),
+  if (entitySlot.GetPtr() == nullptr) {
+    throw RuntimeError("error: null object in list subscript store", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
   }
 
-  Object *obj = static_cast<Object *>(arraySlot.GetPtr());
+  Object *obj = static_cast<Object *>(entitySlot.GetPtr());
 
   // Dict subscript store: d[key] = value
   if (obj->dictData != nullptr) {
     Dict *dict = obj->dictData;
     dict->entries[indexSlot] = valueSlot;
     CurrentStack().PopBack();  // pop index/key
-    CurrentStack().PopBack();  // pop array/dict entity
+    CurrentStack().PopBack();  // pop list/dict entity
     CurrentStack().PopBack();  // pop value
     LOG_OUT << "Stored dict subscript: d[" << ToString(indexSlot) << "] = " << ToString(valueSlot);
     return;
@@ -9501,12 +9501,12 @@ void VM::InstStoreSubscript(ssize_t offset) {
                        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 
-  Object *arrayObj = static_cast<Object *>(arraySlot.GetPtr());
+  Object *listObj = static_cast<Object *>(entitySlot.GetPtr());
   ssize_t index = indexSlot.GetInt();
 
-  // Use optimized Array storage if available
-  if (arrayObj->arrayData != nullptr) {
-    Array *arr = arrayObj->arrayData;
+  // Use optimized List storage if available
+  if (listObj->listData != nullptr) {
+    List *arr = listObj->listData;
     ssize_t listLen = static_cast<ssize_t>(arr->Len());
     if (index < 0) {
       index += listLen;
@@ -9529,12 +9529,12 @@ void VM::InstStoreSubscript(ssize_t offset) {
       arr->elements[index] = valueSlot;
     }
   } else {
-    // Legacy: use attrs hash table for non-array objects
+    // Legacy: use attrs hash table for non-list objects
     std::string indexStr = std::to_string(index);
     uint32_t indexId = InternName(indexStr);
-    arrayObj->attrs.Insert(indexId, valueSlot);
+    listObj->attrs.Insert(indexId, valueSlot);
 
-    auto *lenFound = arrayObj->attrs.Find(LenNameId());
+    auto *lenFound = listObj->attrs.Find(LenNameId());
     if (lenFound != nullptr && lenFound->Type() == SlotInt) {
       ssize_t currentLen = lenFound->GetInt();
       if (index >= currentLen) {
@@ -9543,15 +9543,15 @@ void VM::InstStoreSubscript(ssize_t offset) {
     }
   }
 
-  // Pop index, array, and value from stack
+  // Pop index, list, and value from stack
   CurrentStack().PopBack();  // pop index
-  CurrentStack().PopBack();  // pop array
+  CurrentStack().PopBack();  // pop list
   CurrentStack().PopBack();  // pop value
 
   LOG_OUT << "Stored subscript: arr[" << index << "] = " << ToString(valueSlot);
 }
 
-// Load slice from array/string (entity[start:end])
+// Load slice from list/string (entity[start:end])
 // Stack: [entity, start, end] with end on top
 void VM::InstLoadSlice(ssize_t offset) {
   LOG_OUT << "offset: " << offset;
@@ -9831,10 +9831,10 @@ void VM::InstLoadSlice(ssize_t offset) {
 
   if (entitySlot.Type() == SlotObject) {
     // List slicing with step
-    Object *arrayObj = static_cast<Object *>(entitySlot.GetPtr());
+    Object *listObj = static_cast<Object *>(entitySlot.GetPtr());
     ssize_t listLen = 0;
-    if (arrayObj->arrayData != nullptr) {
-      listLen = static_cast<ssize_t>(arrayObj->arrayData->Len());
+    if (listObj->listData != nullptr) {
+      listLen = static_cast<ssize_t>(listObj->listData->Len());
     }
 
     // Compute start with Python semantics
@@ -9896,12 +9896,12 @@ void VM::InstLoadSlice(ssize_t offset) {
     gc.AddTempRoot(reinterpret_cast<GcHeader *>(sliceObj));
     sliceObj->className = "list";
     sliceObj->classCodeIndex = 0;
-    Array *sliceData = GcNew<Array>();
-    sliceObj->arrayData = sliceData;
+    List *sliceData = GcNew<List>();
+    sliceObj->listData = sliceData;
 
-    if (arrayObj->arrayData != nullptr) {
-      if (arrayObj->arrayData->intMode) {
-        auto &src = arrayObj->arrayData->intElements;
+    if (listObj->listData != nullptr) {
+      if (listObj->listData->intMode) {
+        auto &src = listObj->listData->intElements;
         if (step == 1 && start < end) {
           sliceData->intElements.assign(src.begin() + start, src.begin() + end);
         } else if (step > 0 && start < end) {
@@ -9916,7 +9916,7 @@ void VM::InstLoadSlice(ssize_t offset) {
           }
         }
       } else {
-        auto &src = arrayObj->arrayData->elements;
+        auto &src = listObj->listData->elements;
         sliceData->intMode = false;
         if (step == 1 && start < end) {
           sliceData->elements.assign(src.begin() + start, src.begin() + end);
@@ -9947,11 +9947,11 @@ void VM::InstLoadSlice(ssize_t offset) {
     return;
   }
 
-  throw RuntimeError("error: expected string or array for LoadSlice, got: " + std::string(GetSlotTypeStr(entitySlot)),
+  throw RuntimeError("error: expected string or list for LoadSlice, got: " + std::string(GetSlotTypeStr(entitySlot)),
                      GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
 }
 
-// Store slice to array/list (arr[start:end] = val)
+// Store slice to list (arr[start:end] = val)
 void VM::InstStoreSlice(ssize_t offset) {
   LOG_OUT << "offset: " << offset;
 
@@ -10009,23 +10009,23 @@ void VM::InstCallMethod(ssize_t offset) {
     return;
   }
 
-  // Array method dispatch
+  // List method dispatch
   if (objSlot.Type() == SlotObject) {
     Object *obj = static_cast<Object *>(objSlot.GetPtr());
-    if (obj->arrayData != nullptr) {
+    if (obj->listData != nullptr) {
       const char *methodStr = methodNameSlot.GetString()->c_str();
       if (methodStr) {
         if (argsSize >= 1 && methodStr == CachedMethodName(0)) {
-          if (obj->arrayData->intMode) {
+          if (obj->listData->intMode) {
             Slot &arg = CurrentStack()[CurrentStack().Size() - argsSize];
             if (arg.IsInt()) {
-              obj->arrayData->intElements.push_back(arg.GetInt());
+              obj->listData->intElements.push_back(arg.GetInt());
             } else {
-              obj->arrayData->FlushIntElements();
-              obj->arrayData->elements.push_back(arg);
+              obj->listData->FlushIntElements();
+              obj->listData->elements.push_back(arg);
             }
           } else {
-            obj->arrayData->elements.push_back(CurrentStack()[CurrentStack().Size() - argsSize]);
+            obj->listData->elements.push_back(CurrentStack()[CurrentStack().Size() - argsSize]);
           }
           for (size_t i = 0; i < argsSize + 2; ++i) {
             CurrentStack().PopBack();
@@ -10034,10 +10034,10 @@ void VM::InstCallMethod(ssize_t offset) {
           return;
         }
         if (argsSize == 0 && methodStr == CachedMethodName(1)) {
-          Array *arr = obj->arrayData;
+          List *arr = obj->listData;
           if (arr->intMode) {
             if (arr->intElements.empty()) {
-              throw RuntimeError("error: arr.pop() on empty array", GetCurrentFileName(), GetCurrentLineno(),
+              throw RuntimeError("error: list.pop() on empty list", GetCurrentFileName(), GetCurrentLineno(),
                                  GetCurrentColStart(), GetCurrentColLen());
             }
             Slot result = Slot::Int(arr->intElements.back());
@@ -10048,9 +10048,9 @@ void VM::InstCallMethod(ssize_t offset) {
             CurrentStack().EmplaceBack(std::move(result));
             return;
           }
-          auto &elements = obj->arrayData->elements;
+          auto &elements = obj->listData->elements;
           if (elements.empty()) {
-            throw RuntimeError("error: arr.pop() on empty array", GetCurrentFileName(), GetCurrentLineno(),
+            throw RuntimeError("error: list.pop() on empty list", GetCurrentFileName(), GetCurrentLineno(),
                                GetCurrentColStart(), GetCurrentColLen());
           }
           Slot result = std::move(elements.back());
@@ -10065,7 +10065,7 @@ void VM::InstCallMethod(ssize_t offset) {
       const std::string &methodName = methodStr ? methodStr : "";
       const Slot *argsBase = argsSize > 0 ? (CurrentStack().Data() + CurrentStack().Size() - argsSize) : nullptr;
       SlotArgsView argsView(argsBase, argsSize);
-      Slot result = HandleArrayMethod(obj, methodName, argsView);
+      Slot result = HandleListMethod(obj, methodName, argsView);
       for (size_t i = 0; i < argsSize + 2; ++i) {
         CurrentStack().PopBack();
       }
@@ -10504,22 +10504,22 @@ void VM::InstCallMethodImm(ssize_t offset) {
     goto callmethodimm_fallback;
   }
 
-  // Array method dispatch (pointer-comparison fast paths)
+  // List method dispatch (pointer-comparison fast paths)
   if (objSlot.Type() == SlotObject) {
     Object *obj = static_cast<Object *>(objSlot.GetPtr());
-    if (obj->arrayData != nullptr) {
+    if (obj->listData != nullptr) {
       if (methodStr) {
         if (argsSize >= 1 && methodStr == CachedMethodName(0)) {
           Slot &arg = CurrentStack().Back();
-          if (obj->arrayData->intMode) {
+          if (obj->listData->intMode) {
             if (arg.IsInt()) {
-              obj->arrayData->intElements.push_back(arg.GetInt());
+              obj->listData->intElements.push_back(arg.GetInt());
             } else {
-              obj->arrayData->FlushIntElements();
-              obj->arrayData->elements.push_back(arg);
+              obj->listData->FlushIntElements();
+              obj->listData->elements.push_back(arg);
             }
           } else {
-            obj->arrayData->elements.push_back(arg);
+            obj->listData->elements.push_back(arg);
           }
           for (size_t i = 0; i < argsSize + 1; ++i) {
             CurrentStack().PopBack();
@@ -10528,10 +10528,10 @@ void VM::InstCallMethodImm(ssize_t offset) {
           return;
         }
         if (argsSize == 0 && methodStr == CachedMethodName(1)) {
-          auto *arr = obj->arrayData;
+          auto *arr = obj->listData;
           if (arr->intMode) {
             if (arr->intElements.empty()) {
-              throw RuntimeError("error: arr.pop() on empty array", GetCurrentFileName(), GetCurrentLineno(),
+              throw RuntimeError("error: list.pop() on empty list", GetCurrentFileName(), GetCurrentLineno(),
                                  GetCurrentColStart(), GetCurrentColLen());
             }
             int64_t val = arr->intElements.back();
@@ -10543,7 +10543,7 @@ void VM::InstCallMethodImm(ssize_t offset) {
             return;
           }
           if (arr->elements.empty()) {
-            throw RuntimeError("error: arr.pop() on empty array", GetCurrentFileName(), GetCurrentLineno(),
+            throw RuntimeError("error: list.pop() on empty list", GetCurrentFileName(), GetCurrentLineno(),
                                GetCurrentColStart(), GetCurrentColLen());
           }
           Slot result = std::move(arr->elements.back());
@@ -10558,7 +10558,7 @@ void VM::InstCallMethodImm(ssize_t offset) {
       const std::string &methodName = methodStr ? methodStr : "";
       const Slot *argsBase = argsSize > 0 ? (CurrentStack().Data() + CurrentStack().Size() - argsSize) : nullptr;
       SlotArgsView argsView(argsBase, argsSize);
-      Slot result = HandleArrayMethod(obj, methodName, argsView);
+      Slot result = HandleListMethod(obj, methodName, argsView);
       for (size_t i = 0; i < argsSize + 1; ++i) {
         CurrentStack().PopBack();
       }
@@ -10667,7 +10667,7 @@ callmethodimm_fallback:
     // Module function fast path: object is a module (CodeModule type), no GC data.
     // Cache interned method name ID to avoid repeated InternName calls.
     if (obj->classCodeIndex != 0 && obj->classCodeIndex < codes_.size() &&
-        codes_[obj->classCodeIndex].type == CodeModule && obj->arrayData == nullptr && obj->dictData == nullptr &&
+        codes_[obj->classCodeIndex].type == CodeModule && obj->listData == nullptr && obj->dictData == nullptr &&
         obj->setData == nullptr) {
       auto &callerCode = codes_[frame_->code];
       if (callerCode.constNameInternIds.size() < callerCode.constants.size()) {
@@ -10720,7 +10720,7 @@ callmethodimm_fallback:
         return;
       }
     }
-    if (obj->classCodeIndex != 0 && obj->arrayData == nullptr && obj->dictData == nullptr && obj->setData == nullptr) {
+    if (obj->classCodeIndex != 0 && obj->listData == nullptr && obj->dictData == nullptr && obj->setData == nullptr) {
       objClassCodeIndex = obj->classCodeIndex;
       objIsClassInstance = true;
       uint64_t cacheKey = (static_cast<uint64_t>(objClassCodeIndex) << 32) | static_cast<uint64_t>(methodNameIdx);
@@ -10834,21 +10834,21 @@ void VM::InstLoadLocalCallMethodImm(ssize_t offset) {
     Object *obj = static_cast<Object *>(objSlot.GetPtr());
 
     // Built-in container method dispatch (same fast paths as InstCallMethodImm)
-    if (obj->arrayData != nullptr) {
+    if (obj->listData != nullptr) {
       const char *methodStr = codes_[frame_->code].constants[methodNameIdx].value.str;
       // Fused append: args already on stack; objSlot stays in LocalVars.
       // Push the arr result back onto the stack (caller consumes it).
       if (methodStr != nullptr && argsSize >= 1 && methodStr == CachedMethodName(0)) {
         Slot &arg = CurrentStack().Back();
-        if (obj->arrayData->intMode) {
+        if (obj->listData->intMode) {
           if (arg.IsInt()) {
-            obj->arrayData->intElements.push_back(arg.GetInt());
+            obj->listData->intElements.push_back(arg.GetInt());
           } else {
-            obj->arrayData->FlushIntElements();
-            obj->arrayData->elements.push_back(arg);
+            obj->listData->FlushIntElements();
+            obj->listData->elements.push_back(arg);
           }
         } else {
-          obj->arrayData->elements.push_back(arg);
+          obj->listData->elements.push_back(arg);
         }
         CurrentStack().PopBack();  // pop arg
         CurrentStack().EmplaceBack(Slot(objSlot));
@@ -10856,10 +10856,10 @@ void VM::InstLoadLocalCallMethodImm(ssize_t offset) {
       }
       // Fused pop: result replaces obj on the stack, no obj copy needed.
       if (methodStr != nullptr && argsSize == 0 && methodStr == CachedMethodName(1)) {
-        auto *arr = obj->arrayData;
+        auto *arr = obj->listData;
         if (arr->intMode) {
           if (arr->intElements.empty()) {
-            throw RuntimeError("error: arr.pop() on empty array", GetCurrentFileName(), GetCurrentLineno(),
+            throw RuntimeError("error: list.pop() on empty list", GetCurrentFileName(), GetCurrentLineno(),
                                GetCurrentColStart(), GetCurrentColLen());
           }
           int64_t val = arr->intElements.back();
@@ -10868,7 +10868,7 @@ void VM::InstLoadLocalCallMethodImm(ssize_t offset) {
           return;
         }
         if (arr->elements.empty()) {
-          throw RuntimeError("error: arr.pop() on empty array", GetCurrentFileName(), GetCurrentLineno(),
+          throw RuntimeError("error: list.pop() on empty list", GetCurrentFileName(), GetCurrentLineno(),
                              GetCurrentColStart(), GetCurrentColLen());
         }
         Slot result = std::move(arr->elements.back());
@@ -10881,7 +10881,7 @@ void VM::InstLoadLocalCallMethodImm(ssize_t offset) {
         InstCallMethodImm(static_cast<ssize_t>((argsSize << 24) | methodNameIdx));
         return;
       }
-      // Fall through to class-method dispatch below for non-append/pop array methods.
+      // Fall through to class-method dispatch below for non-append/pop list methods.
       CurrentStack().Insert(CurrentStack().end() - static_cast<ssize_t>(argsSize), Slot(objSlot));
       InstCallMethodImm(static_cast<ssize_t>((argsSize << 24) | methodNameIdx));
       return;
@@ -11091,7 +11091,7 @@ void VM::InstCallMethodKw(ssize_t offset) {
   // This follows a similar pattern to InstCallMethod but with keyword arg resolution
   const std::string methodName = methodNameSlot.GetString()->c_str();
 
-  // For string/array/dict/set built-in methods, keyword args are not supported
+  // For string/list/dict/set built-in methods, keyword args are not supported
   if (objSlot.Type() == SlotString) {
     throw RuntimeError("error: string method '" + methodName + "' does not support keyword arguments",
                        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
@@ -11104,7 +11104,7 @@ void VM::InstCallMethodKw(ssize_t offset) {
   CHECK_IF_FAIL(obj != nullptr);
 
   // Check for built-in container methods
-  if (obj->arrayData != nullptr || obj->dictData != nullptr || obj->setData != nullptr || obj->waitData != nullptr) {
+  if (obj->listData != nullptr || obj->dictData != nullptr || obj->setData != nullptr || obj->waitData != nullptr) {
     // Push everything back and delegate to InstCallMethod (keyword args on built-in methods = positional)
     // But built-in methods don't have named params, so reject keyword args
     throw RuntimeError("error: built-in method '" + methodName + "' does not support keyword arguments",
@@ -11324,25 +11324,25 @@ void VM::InstCallBuiltinMethod(ssize_t offset) {
   switch (methodId) {
     case BUILTIN_APPEND: {
       if (objSlot.Type() != SlotObject || argsSize < 1) {
-        throw RuntimeError("error: arr.append() requires an array and an argument", GetCurrentFileName(),
+        throw RuntimeError("error: list.append() requires a list and an argument", GetCurrentFileName(),
                            GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
       }
       Object *obj = static_cast<Object *>(objSlot.GetPtr());
-      if (!obj->arrayData) {
-        throw RuntimeError("error: arr.append() called on non-array object", GetCurrentFileName(), GetCurrentLineno(),
+      if (!obj->listData) {
+        throw RuntimeError("error: list.append() called on non-list object", GetCurrentFileName(), GetCurrentLineno(),
                            GetCurrentColStart(), GetCurrentColLen());
       }
       {
         Slot &arg = CurrentStack().Back();
-        if (obj->arrayData->intMode) {
+        if (obj->listData->intMode) {
           if (arg.IsInt()) {
-            obj->arrayData->intElements.push_back(arg.GetInt());
+            obj->listData->intElements.push_back(arg.GetInt());
           } else {
-            obj->arrayData->FlushIntElements();
-            obj->arrayData->elements.push_back(arg);
+            obj->listData->FlushIntElements();
+            obj->listData->elements.push_back(arg);
           }
         } else {
-          obj->arrayData->elements.push_back(arg);
+          obj->listData->elements.push_back(arg);
         }
       }
       for (size_t i = 0; i < argsSize + 1; ++i) {
@@ -11353,21 +11353,21 @@ void VM::InstCallBuiltinMethod(ssize_t offset) {
     }
     case BUILTIN_POP: {
       if (!objSlot.IsObject()) {
-        throw RuntimeError("error: arr.pop() requires an array", GetCurrentFileName(), GetCurrentLineno(),
+        throw RuntimeError("error: list.pop() requires a list", GetCurrentFileName(), GetCurrentLineno(),
                            GetCurrentColStart(), GetCurrentColLen());
       }
       Object *obj = static_cast<Object *>(objSlot.GetPtr());
-      if (!obj->arrayData ||
-          (obj->arrayData->intMode ? obj->arrayData->intElements.empty() : obj->arrayData->elements.empty())) {
-        throw RuntimeError("error: arr.pop() on empty array", GetCurrentFileName(), GetCurrentLineno(),
+      if (!obj->listData ||
+          (obj->listData->intMode ? obj->listData->intElements.empty() : obj->listData->elements.empty())) {
+        throw RuntimeError("error: list.pop() on empty list", GetCurrentFileName(), GetCurrentLineno(),
                            GetCurrentColStart(), GetCurrentColLen());
       }
       Slot result;
-      if (obj->arrayData->intMode) {
-        result = Slot::Int(obj->arrayData->intElements.back());
-        obj->arrayData->intElements.pop_back();
+      if (obj->listData->intMode) {
+        result = Slot::Int(obj->listData->intElements.back());
+        obj->listData->intElements.pop_back();
       } else {
-        auto &elements = obj->arrayData->elements;
+        auto &elements = obj->listData->elements;
         result = std::move(elements.back());
         elements.pop_back();
       }
@@ -11465,8 +11465,8 @@ void VM::InstCallBuiltinMethod(ssize_t offset) {
       }
       Object *obj = static_cast<Object *>(objSlot.GetPtr());
       size_t len = 0;
-      if (obj->arrayData) {
-        len = obj->arrayData->Len();
+      if (obj->listData) {
+        len = obj->listData->Len();
       } else if (obj->dictData) {
         len = obj->dictData->entries.Size();
       } else if (obj->setData) {
@@ -11700,16 +11700,16 @@ void VM::InstUnaryTilde(ssize_t offset) {
     return;
   } else if (val.Type() == SlotObject && val.GetPtr() != nullptr) {
     Object *srcObj = static_cast<Object *>(val.GetPtr());
-    if (srcObj->arrayData != nullptr) {
-      Array *srcData = srcObj->arrayData;
+    if (srcObj->listData != nullptr) {
+      List *srcData = srcObj->listData;
       Object *newObj = GcNew<Object>();
       GcRef(reinterpret_cast<GcHeader *>(newObj));
       auto &gc = GcCollector::instance();
       gc.AddTempRoot(reinterpret_cast<GcHeader *>(newObj));
       newObj->className = "list";
       newObj->classCodeIndex = 0;
-      Array *newData = GcNew<Array>();
-      newObj->arrayData = newData;
+      List *newData = GcNew<List>();
+      newObj->listData = newData;
       if (srcData->intMode) {
         newData->intElements.reserve(srcData->intElements.size());
         for (auto it = srcData->intElements.rbegin(); it != srcData->intElements.rend(); ++it) {
@@ -11725,12 +11725,12 @@ void VM::InstUnaryTilde(ssize_t offset) {
       Slot result = Slot::MakeObject(newObj);
       gc.RemoveTempRoot(reinterpret_cast<GcHeader *>(newObj));
       GcUnref(reinterpret_cast<GcHeader *>(newObj));
-      LOG_OUT << "unary tilde: ~" << ToString(val) << " = reversed array[" << newData->Len() << "]";
+      LOG_OUT << "unary tilde: ~" << ToString(val) << " = reversed list[" << newData->Len() << "]";
       CurrentStack().Back() = std::move(result);
       return;
     }
   }
-  throw RuntimeError("error: unary tilde only supports int or array/list, got: " + ToString(val), GetCurrentFileName(),
+  throw RuntimeError("error: unary tilde only supports int or list, got: " + ToString(val), GetCurrentFileName(),
                      GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
 }
 
@@ -12308,7 +12308,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
             AppendSlotStr(rhs, result);
             lhs = Slot::String(stringPool_.StoreUnique(std::move(result)));
           } else if (lhs.IsObject() && lhs.GetPtr() != nullptr &&
-                     static_cast<Object *>(lhs.GetPtr())->arrayData != nullptr) {
+                     static_cast<Object *>(lhs.GetPtr())->listData != nullptr) {
             CurrentStack().EmplaceBack(std::move(lhs));
             CurrentStack().EmplaceBack(std::move(rhs));
             InstBinaryAdd(0);
@@ -12647,8 +12647,8 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
             CurrentStack().Back() = Slot::String(InternChar(gs->data.c_str()[static_cast<size_t>(index)]));
           } else if (entitySlot.IsObject() && entitySlot.GetPtr() != nullptr) {
             Object *obj = static_cast<Object *>(entitySlot.GetPtr());
-            if (obj->arrayData != nullptr && obj->arrayData->intMode && indexSlot.IsInt()) {
-              Array *arr = obj->arrayData;
+            if (obj->listData != nullptr && obj->listData->intMode && indexSlot.IsInt()) {
+              List *arr = obj->listData;
               ssize_t idx = indexSlot.GetInt();
               ssize_t listLen = static_cast<ssize_t>(arr->intElements.size());
               if (idx < 0) {
@@ -13200,16 +13200,16 @@ void __attribute__((always_inline)) VM::InstBinaryAddConst(ssize_t offset) {
     slot = Slot::Int(lhs.GetInt() + cons.value.int_);
     CurrentStack().EmplaceBack(std::move(slot));
   } else if (lhs.Type() == SlotObject && lhs.GetPtr() != nullptr &&
-             static_cast<Object *>(lhs.GetPtr())->arrayData != nullptr) {
-    // Array + const: create new array with appended element
+             static_cast<Object *>(lhs.GetPtr())->listData != nullptr) {
+    // List + const: create new list with appended element
     Object *srcObj = static_cast<Object *>(lhs.GetPtr());
-    Array *srcData = srcObj->arrayData;
+    List *srcData = srcObj->listData;
     Object *newObj = GcNew<Object>();
     GcRef(reinterpret_cast<GcHeader *>(newObj));
     newObj->className = "list";
     newObj->classCodeIndex = 0;
-    Array *newData = GcNew<Array>();
-    newObj->arrayData = newData;
+    List *newData = GcNew<List>();
+    newObj->listData = newData;
     if (srcData->intMode) {
       newData->intElements = srcData->intElements;
     } else {
@@ -13721,8 +13721,8 @@ void VM::InstIncLocal(ssize_t offset) {
                        GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
   const auto &cons = consts()[constIndex];
-  // Array append: arr += element → push arr, push element, BinaryAdd, pop result, store
-  if (lhs.Type() == SlotObject && static_cast<Object *>(lhs.GetPtr())->arrayData != nullptr) {
+  // List append: arr += element → push arr, push element, BinaryAdd, pop result, store
+  if (lhs.Type() == SlotObject && static_cast<Object *>(lhs.GetPtr())->listData != nullptr) {
     CurrentStack().PushBack(lhs);
     Slot rhs;
     rhs = Slot();
@@ -13737,7 +13737,7 @@ void VM::InstIncLocal(ssize_t offset) {
     } else if (cons.type == ConstType_list) {
       rhs = Slot::MakeObject(static_cast<Object *>(cons.value.addr));
     } else {
-      throw RuntimeError("error: unsupported constant type for array append.", GetCurrentFileName(), GetCurrentLineno(),
+      throw RuntimeError("error: unsupported constant type for list append.", GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
     }
     CurrentStack().PushBack(std::move(rhs));
@@ -13852,8 +13852,8 @@ void __attribute__((always_inline)) VM::InstArithAddLocal(ssize_t offset) {
     AppendSlotStr(rhs, result);
     lhs = Slot::String(stringPool_.StoreUnique(std::move(result)));
   } else if (lhs.Type() == SlotObject && lhs.GetPtr() != nullptr &&
-             static_cast<Object *>(lhs.GetPtr())->arrayData != nullptr) {
-    // Array + element/array: fall back to stack-based approach
+             static_cast<Object *>(lhs.GetPtr())->listData != nullptr) {
+    // List + element/list: fall back to stack-based approach
     CurrentStack().EmplaceBack(std::move(lhs));
     CurrentStack().EmplaceBack(std::move(rhs));
     InstBinaryAdd(0);

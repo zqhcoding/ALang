@@ -376,7 +376,7 @@ static LangSlot ApiMakeList(LangModuleApi *api) {
   auto *obj = GcNew<Object>();
   obj->className = "list";
   obj->classCodeIndex = 0;
-  obj->arrayData = GcNew<Array>();
+  obj->listData = GcNew<List>();
 
   LangSlot result;
   result.type = LANG_SLOT_OBJECT;
@@ -414,19 +414,19 @@ static LangSlot ApiMakeSet(LangModuleApi *api) {
 static void ApiListAppend(LangModuleApi *api, LangSlot *list, LangSlot elem) {
   auto *vm = static_cast<VM *>(api->vm);
   auto *obj = static_cast<Object *>(list->value.objVal);
-  if (obj == nullptr || obj->arrayData == nullptr) {
+  if (obj == nullptr || obj->listData == nullptr) {
     return;
   }
   Slot vmElem = ConvertLangSlotToVmSlot(vm, elem);
-  if (obj->arrayData->intMode) {
+  if (obj->listData->intMode) {
     if (vmElem.IsInt()) {
-      obj->arrayData->intElements.push_back(vmElem.GetInt());
+      obj->listData->intElements.push_back(vmElem.GetInt());
     } else {
-      obj->arrayData->FlushIntElements();
-      obj->arrayData->elements.emplace_back(std::move(vmElem));
+      obj->listData->FlushIntElements();
+      obj->listData->elements.emplace_back(std::move(vmElem));
     }
   } else {
-    obj->arrayData->elements.emplace_back(std::move(vmElem));
+    obj->listData->elements.emplace_back(std::move(vmElem));
   }
 }
 
@@ -616,12 +616,12 @@ static void ApiListIter(LangModuleApi *api, LangSlot *list,
     return;
   }
   auto *obj = static_cast<Object *>(list->value.objVal);
-  if (obj == nullptr || obj->arrayData == nullptr) {
+  if (obj == nullptr || obj->listData == nullptr) {
     return;
   }
   auto *vm = static_cast<VM *>(api->vm);
-  if (obj->arrayData->intMode) {
-    for (auto &elemVal : obj->arrayData->intElements) {
+  if (obj->listData->intMode) {
+    for (auto &elemVal : obj->listData->intElements) {
       Slot elem = Slot::Int(elemVal);
       LangSlot langElem = ConvertVmSlotToLangSlot(vm, elem);
       int cbRet = callback(api, &langElem, userCtx);
@@ -640,7 +640,7 @@ static void ApiListIter(LangModuleApi *api, LangSlot *list,
       }
     }
   } else {
-    for (auto &elem : obj->arrayData->elements) {
+    for (auto &elem : obj->listData->elements) {
       LangSlot langElem = ConvertVmSlotToLangSlot(vm, elem);
       int cbRet = callback(api, &langElem, userCtx);
       if (langElem.type == LANG_SLOT_STRING && langElem.value.strVal) {

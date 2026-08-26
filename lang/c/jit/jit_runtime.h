@@ -19,7 +19,7 @@ void JitStoreAttrInt(int64_t objPtr, int64_t flatIdx, int64_t value, int32_t *st
 void JitStoreAttrFloat(int64_t objPtr, int64_t flatIdx, double value, int32_t *status);
 
 struct JitObjectOffsets {
-  size_t arrayDataOff;
+  size_t listDataOff;
   size_t elementsDataOff;
   size_t elementsSizeOff;
   size_t slotDataOff;

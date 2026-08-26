@@ -15,7 +15,7 @@
  */
 
 GCTYPE(Object)
-GCTYPE(Array)
+GCTYPE(List)
 GCTYPE(Dict)
 GCTYPE(Set)
 GCTYPE(String)

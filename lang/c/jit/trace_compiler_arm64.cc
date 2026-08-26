@@ -19,9 +19,7 @@ namespace jit {
 static constexpr int32_t kSlotSize = sizeof(lang::vm::Slot);
 static constexpr int32_t kSlotDataOff = 0;
 
-static int32_t VarDataOffset(uint32_t varIndex) {
-  return static_cast<int32_t>(varIndex) * kSlotSize + kSlotDataOff;
-}
+static int32_t VarDataOffset(uint32_t varIndex) { return static_cast<int32_t>(varIndex) * kSlotSize + kSlotDataOff; }
 
 static uint64_t JitSlotTypeToNanTag(JitSlotType jt) {
   using namespace lang::vm;
@@ -47,17 +45,17 @@ static uint64_t JitSlotTypeToNanTag(JitSlotType jt) {
 // X19 = varsBase (dedicated), X20 = framePtr (dedicated).
 // X16/X17 reserved as emitter scratch (materializing large immediates).
 static const Arm64Emitter::Reg kGpRegPool[] = {
-    Arm64Emitter::X0,  Arm64Emitter::X1,  Arm64Emitter::X2,  Arm64Emitter::X3,  Arm64Emitter::X4,
-    Arm64Emitter::X5,  Arm64Emitter::X6,  Arm64Emitter::X7,  Arm64Emitter::X8,  Arm64Emitter::X9,
-    Arm64Emitter::X10, Arm64Emitter::X11, Arm64Emitter::X12, Arm64Emitter::X13, Arm64Emitter::X14,
-    Arm64Emitter::X15, Arm64Emitter::X18, Arm64Emitter::X21, Arm64Emitter::X22, Arm64Emitter::X23,
-    Arm64Emitter::X24, Arm64Emitter::X25, Arm64Emitter::X26, Arm64Emitter::X27, Arm64Emitter::X28,
+  Arm64Emitter::X0,  Arm64Emitter::X1,  Arm64Emitter::X2,  Arm64Emitter::X3,  Arm64Emitter::X4,
+  Arm64Emitter::X5,  Arm64Emitter::X6,  Arm64Emitter::X7,  Arm64Emitter::X8,  Arm64Emitter::X9,
+  Arm64Emitter::X10, Arm64Emitter::X11, Arm64Emitter::X12, Arm64Emitter::X13, Arm64Emitter::X14,
+  Arm64Emitter::X15, Arm64Emitter::X18, Arm64Emitter::X21, Arm64Emitter::X22, Arm64Emitter::X23,
+  Arm64Emitter::X24, Arm64Emitter::X25, Arm64Emitter::X26, Arm64Emitter::X27, Arm64Emitter::X28,
 };
 
 static const Arm64Emitter::DReg kDRegPool[] = {
-    Arm64Emitter::D0,  Arm64Emitter::D1,  Arm64Emitter::D2,  Arm64Emitter::D3,  Arm64Emitter::D4,  Arm64Emitter::D5,
-    Arm64Emitter::D6,  Arm64Emitter::D7,  Arm64Emitter::D8,  Arm64Emitter::D9,  Arm64Emitter::D10, Arm64Emitter::D11,
-    Arm64Emitter::D12, Arm64Emitter::D13, Arm64Emitter::D14, Arm64Emitter::D15,
+  Arm64Emitter::D0,  Arm64Emitter::D1,  Arm64Emitter::D2,  Arm64Emitter::D3,  Arm64Emitter::D4,  Arm64Emitter::D5,
+  Arm64Emitter::D6,  Arm64Emitter::D7,  Arm64Emitter::D8,  Arm64Emitter::D9,  Arm64Emitter::D10, Arm64Emitter::D11,
+  Arm64Emitter::D12, Arm64Emitter::D13, Arm64Emitter::D14, Arm64Emitter::D15,
 };
 
 TraceCompilerArm64::TraceCompilerArm64(Trace &trace, bool jitDump)
@@ -133,9 +131,7 @@ bool TraceCompilerArm64::IsCallerSavedGp(Arm64Emitter::Reg reg) {
   return reg <= Arm64Emitter::X15 || reg == Arm64Emitter::X18;
 }
 
-bool TraceCompilerArm64::IsCallerSavedD(Arm64Emitter::DReg reg) {
-  return reg <= Arm64Emitter::D7;
-}
+bool TraceCompilerArm64::IsCallerSavedD(Arm64Emitter::DReg reg) { return reg <= Arm64Emitter::D7; }
 
 int32_t TraceCompilerArm64::GpSpillOff(Arm64Emitter::Reg reg) {
   if (reg == Arm64Emitter::X18) {
@@ -144,9 +140,7 @@ int32_t TraceCompilerArm64::GpSpillOff(Arm64Emitter::Reg reg) {
   return static_cast<int32_t>(reg) * 8;
 }
 
-int32_t TraceCompilerArm64::DSpillOff(Arm64Emitter::DReg reg) {
-  return kDSpillBase + static_cast<int32_t>(reg) * 8;
-}
+int32_t TraceCompilerArm64::DSpillOff(Arm64Emitter::DReg reg) { return kDSpillBase + static_cast<int32_t>(reg) * 8; }
 
 void TraceCompilerArm64::EmitSaveCallerSavedRegs() {
   for (uint32_t i = 0; i < nextGpReg_; ++i) {
@@ -361,8 +355,8 @@ uint8_t *TraceCompilerArm64::Compile() {
 #elif defined(__APPLE__)
   // Apple Silicon W^X: PROT_WRITE|PROT_EXEC without MAP_JIT returns EACCES.
   // Use MAP_JIT + pthread_jit_write_protect_np() to toggle W/X states.
-  void *mem = mmap(nullptr, nativeCodeSize, PROT_READ | PROT_WRITE | PROT_EXEC,
-                   MAP_PRIVATE | MAP_ANON | MAP_JIT, -1, 0);
+  void *mem =
+    mmap(nullptr, nativeCodeSize, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANON | MAP_JIT, -1, 0);
   if (mem == MAP_FAILED) {
     return nullptr;
   }
@@ -972,13 +966,13 @@ void TraceCompilerArm64::CompileCallMethodRuntime(const IrNode &node, IrRef resu
   // Stage result (raw slot data in X0) to stack slot
   emitter_.EmitStrRegRegImm(Arm64Emitter::X0, Arm64Emitter::SP, kResultOff);
 
-   // Check runtime status; side-exit to the interpreter (loop head) on failure.
-   // Live caller-saved regs are still spilled in the frame (EmitRestoreCallerSavedRegs
-   // has not run yet), so the side-exit stub can tear the frame down directly.
-   // LDR W16 (32-bit) zero-extends to X16, avoiding stale high 32 bits from
-   // uninitialized stack garbage that would make CMP X16,#0 spuriously NE.
-   emitter_.EmitLdrWRegRegImm(Arm64Emitter::X16, Arm64Emitter::SP, kStatusOff);
-   emitter_.EmitCmpRegImm(Arm64Emitter::X16, 0);
+  // Check runtime status; side-exit to the interpreter (loop head) on failure.
+  // Live caller-saved regs are still spilled in the frame (EmitRestoreCallerSavedRegs
+  // has not run yet), so the side-exit stub can tear the frame down directly.
+  // LDR W16 (32-bit) zero-extends to X16, avoiding stale high 32 bits from
+  // uninitialized stack garbage that would make CMP X16,#0 spuriously NE.
+  emitter_.EmitLdrWRegRegImm(Arm64Emitter::X16, Arm64Emitter::SP, kStatusOff);
+  emitter_.EmitCmpRegImm(Arm64Emitter::X16, 0);
   size_t patchInsn = codeBuf_.size();
   emitter_.EmitBcond(Arm64Emitter::COND_NE, 0);
   guardPatches_.push_back({patchInsn, node.exitId});
@@ -1062,9 +1056,9 @@ void TraceCompilerArm64::CompileLoadSubscriptInt(const IrNode &node, IrRef resul
 
   const auto &offs = GetJitObjectOffsets();
 
-  // Load obj->arrayData
-  emitter_.EmitLdrRegRegImm(entityReg, entityReg, static_cast<int32_t>(offs.arrayDataOff));
-  // Guard: arrayData != null -> side exit if null (cbz)
+  // Load obj->listData
+  emitter_.EmitLdrRegRegImm(entityReg, entityReg, static_cast<int32_t>(offs.listDataOff));
+  // Guard: listData != null -> side exit if null (cbz)
   emitter_.EmitCmpRegImm(entityReg, 0);
   size_t patchInsn = codeBuf_.size();
   emitter_.EmitBcond(Arm64Emitter::COND_EQ, 0);
@@ -1073,7 +1067,7 @@ void TraceCompilerArm64::CompileLoadSubscriptInt(const IrNode &node, IrRef resul
     sideExitOffsets_.resize(node.exitId + 1, 0);
   }
 
-  // Load arrayData->elements.data() (vector data pointer)
+  // Load listData->elements.data() (vector data pointer)
   emitter_.EmitLdrRegRegImm(entityReg, entityReg, static_cast<int32_t>(offs.elementsDataOff));
 
   // Compute address: elements + index * sizeof(Slot) + slotDataOff
@@ -1096,7 +1090,7 @@ void TraceCompilerArm64::CompileLoadSubscriptFloat(const IrNode &node, IrRef res
 
   const auto &offs = GetJitObjectOffsets();
 
-  emitter_.EmitLdrRegRegImm(entityReg, entityReg, static_cast<int32_t>(offs.arrayDataOff));
+  emitter_.EmitLdrRegRegImm(entityReg, entityReg, static_cast<int32_t>(offs.listDataOff));
   emitter_.EmitCmpRegImm(entityReg, 0);
   size_t patchInsn = codeBuf_.size();
   emitter_.EmitBcond(Arm64Emitter::COND_EQ, 0);

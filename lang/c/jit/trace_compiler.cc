@@ -283,8 +283,8 @@ uint8_t *TraceCompiler::Compile() {
 #elif defined(__APPLE__)
   // Apple Silicon W^X: PROT_WRITE|PROT_EXEC without MAP_JIT returns EACCES.
   // Use MAP_JIT + pthread_jit_write_protect_np() to toggle W/X states.
-  void *mem = mmap(nullptr, nativeCodeSize, PROT_READ | PROT_WRITE | PROT_EXEC,
-                   MAP_PRIVATE | MAP_ANON | MAP_JIT, -1, 0);
+  void *mem =
+    mmap(nullptr, nativeCodeSize, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANON | MAP_JIT, -1, 0);
   if (mem == MAP_FAILED) {
     return nullptr;
   }
@@ -1387,9 +1387,9 @@ void TraceCompiler::CompileLoadSubscriptInt(const IrNode &node, IrRef result) {
 
   auto &offs = GetJitObjectOffsets();
 
-  // Load obj->arrayData
-  emitter_.EmitMovRegMem(entityReg, entityReg, static_cast<int32_t>(offs.arrayDataOff));
-  // Guard: arrayData != null (side exit if null)
+  // Load obj->listData
+  emitter_.EmitMovRegMem(entityReg, entityReg, static_cast<int32_t>(offs.listDataOff));
+  // Guard: listData != null (side exit if null)
   emitter_.EmitCmpRegImm32(entityReg, 0);
   size_t patchOffset = emitter_.CurrentOffset() + 2;
   emitter_.EmitJcc(0x04, 0);
@@ -1398,7 +1398,7 @@ void TraceCompiler::CompileLoadSubscriptInt(const IrNode &node, IrRef result) {
     sideExitOffsets_.resize(node.exitId + 1, 0);
   }
 
-  // Load arrayData->elements.data() (vector data pointer at offset elementsDataOff)
+  // Load listData->elements.data() (vector data pointer at offset elementsDataOff)
   emitter_.EmitMovRegMem(entityReg, entityReg, static_cast<int32_t>(offs.elementsDataOff));
 
   // Compute address: elements.data() + index * sizeof(Slot) + slotDataOff
@@ -1421,9 +1421,9 @@ void TraceCompiler::CompileLoadSubscriptFloat(const IrNode &node, IrRef result) 
 
   auto &offs = GetJitObjectOffsets();
 
-  // Load obj->arrayData
-  emitter_.EmitMovRegMem(entityReg, entityReg, static_cast<int32_t>(offs.arrayDataOff));
-  // Guard: arrayData != null
+  // Load obj->listData
+  emitter_.EmitMovRegMem(entityReg, entityReg, static_cast<int32_t>(offs.listDataOff));
+  // Guard: listData != null
   emitter_.EmitCmpRegImm32(entityReg, 0);
   size_t patchOffset2 = emitter_.CurrentOffset() + 2;
   emitter_.EmitJcc(0x04, 0);
@@ -1432,7 +1432,7 @@ void TraceCompiler::CompileLoadSubscriptFloat(const IrNode &node, IrRef result) 
     sideExitOffsets_.resize(node.exitId + 1, 0);
   }
 
-  // Load arrayData->elements.data()
+  // Load listData->elements.data()
   emitter_.EmitMovRegMem(entityReg, entityReg, static_cast<int32_t>(offs.elementsDataOff));
 
   // Compute address: use resultXmm's temp GP reg for address computation

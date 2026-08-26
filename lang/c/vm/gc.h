@@ -39,7 +39,7 @@ class VM;  // Forward declaration (defined in vm.h)
 
 struct Slot;  // Forward declaration (defined in vm.h)
 struct Object;
-struct Array;
+struct List;
 struct Dict;
 struct Set;
 struct GcString;
@@ -95,7 +95,7 @@ inline void GcUnref(GcHeader *h);
 //
 // Size classes (determined at compile time from sizeof(T)):
 //   0:  64 B  - GcString (64)
-//   1:  96 B  - Array (88), Dict (72), Set (72)
+//   1:  96 B  - List (88), Dict (72), Set (72)
 //   2: 128 B  - HeapFrame (128), ExceptionInfo (112)
 //   3: 176 B  - Object (168)
 // Larger sizes fall back to malloc/free.
@@ -684,8 +684,8 @@ struct GcTypeFor<struct lang::vm::Object> {
   static constexpr GcType value = GcType_Object;
 };
 template <>
-struct GcTypeFor<struct lang::vm::Array> {
-  static constexpr GcType value = GcType_Array;
+struct GcTypeFor<struct lang::vm::List> {
+  static constexpr GcType value = GcType_List;
 };
 template <>
 struct GcTypeFor<struct lang::vm::Dict> {
