@@ -23,7 +23,7 @@ assert(c >= 0)
 
 # time.sleep() — int = milliseconds, float = seconds
 t0 = time.time()
-time.sleep(100)    # 100ms
+time.sleep(0.1)    # 100ms
 t1 = time.time()
 d1 = t1 - t0
 assert(d1 >= 0.08)

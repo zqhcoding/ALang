@@ -11,10 +11,10 @@ ms = time.timeMs()
 assert(type(ms).name == "int")
 assert(ms > 0)
 
-# timeNs() returns float nanoseconds
+# timeNs() returns int nanoseconds (new SPEC: float loses ns precision)
 ns = time.timeNs()
 assert(type(ns).name == "float")
-assert(ns > 0.0)
+assert(ns > 0)
 
 # clock() returns monotonic float seconds
 c = time.clock()

@@ -82,30 +82,36 @@ assert(gt0["sec"] == 0)
 assert(gt0["wday"] == 4)  # Thursday
 assert(gt0["yday"] == 0)
 
-# Type mismatch: non-float arg returns empty dict
-r1 = time.localTime(42)
-assert(type(r1).name == "dict")
-assert(r1.len == 0)
+# New SPEC: int timestamps are valid (previously rejected, returning empty dict)
+ri = time.localTime(1700000000)
+assert(type(ri).name == "dict")
+assert(ri.len > 0)
+gi = time.gmTime(1700000000)
+assert(gi.len > 0)
+assert(gi["year"] >= 2023)
 
-r2 = time.localTime("hello")
-assert(type(r2).name == "dict")
-assert(r2.len == 0)
-
-r3 = time.localTime(void)
-assert(type(r3).name == "dict")
-assert(r3.len == 0)
-
-r4 = time.gmTime(42)
-assert(type(r4).name == "dict")
-assert(r4.len == 0)
-
-# Wrong arg count returns empty dict
-r5 = time.localTime()
-assert(type(r5).name == "dict")
-assert(r5.len == 0)
-
-r6 = time.gmTime()
-assert(type(r6).name == "dict")
-assert(r6.len == 0)
+# Type mismatch: non-numeric args throw TypeError
+try {
+  r2 = time.localTime("hello")
+  assert(false)
+} catch e : TypeError {
+} catch e {
+  assert(false, "should throw TypeError, got: " + type(e).name)
+}
+try {
+  r3 = time.localTime(void)
+  assert(false)
+} catch e : TypeError {
+}
+try {
+  g3 = time.gmTime("hello")
+  assert(false)
+} catch e : TypeError {
+}
+try {
+  g4 = time.gmTime()
+  assert(false)
+} catch e : TypeError {
+}
 
 print("test_time_local_gmtime: PASS")

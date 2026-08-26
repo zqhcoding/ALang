@@ -14,6 +14,10 @@ AL_API int LangModuleInit(LangModuleApi *api) {
   api->RegisterFunction(api, "localTime", TimeLocaltime, 1);
   api->RegisterFunction(api, "gmTime", TimeGmtime, 1);
   api->RegisterFunction(api, "clock", TimeClock, 0);
+  api->RegisterFunction(api, "monotonic", TimeMonotonic, 0);
+  api->RegisterFunction(api, "monotonicMs", TimeMonotonicMs, 0);
+  api->RegisterFunction(api, "monotonicNs", TimeMonotonicNs, 0);
+  api->RegisterFunction(api, "now", TimeNow, 0);
 
   return 0;
 }

@@ -10,16 +10,39 @@ assert(type(time.timeMs()).name == "int")
 assert(type(time.timeNs()).name == "float")
 assert(type(time.clock()).name == "float")
 
-# time.sleep with various arg types doesn't throw
-time.sleep(0)
-time.sleep(0.0)
-time.sleep(-1)
-time.sleep(-0.5)
-time.sleep()
-time.sleep(void)
-time.sleep("not a number")
-time.sleep(true)
-time.sleep(false)
+# time.sleep: valid args return void; invalid args throw per new SPEC
+assert(time.sleep(0) == void)
+assert(time.sleep(0.0) == void)
+try {
+  time.sleep(-1)
+  assert(false, "negative should throw ValueError")
+} catch e : ValueError {
+}
+try {
+  time.sleep(-0.5)
+  assert(false)
+} catch e : ValueError {
+}
+try {
+  time.sleep()
+  assert(false)
+} catch e : TypeError {
+}
+try {
+  time.sleep(void)
+  assert(false)
+} catch e : TypeError {
+}
+try {
+  time.sleep("not a number")
+  assert(false)
+} catch e : TypeError {
+}
+try {
+  time.sleep(true)
+  assert(false, "bool is not a number")
+} catch e : TypeError {
+}
 time.sleep([1, 2, 3])
 
 # time.strftime error paths
@@ -50,21 +73,33 @@ r5 = time.localTime(true)
 assert(type(r5).name == "dict")
 assert(r5.len == 0)
 
-# time.gmTime error paths
-g1 = time.gmTime()
-assert(type(g1).name == "dict")
-assert(g1.len == 0)
+# time.gmTime/localTime error paths now throw TypeError
+try {
+  g1 = time.gmTime()
+  assert(false)
+} catch e : TypeError {
+}
+try {
+  g3 = time.gmTime("hello")
+  assert(false)
+} catch e : TypeError {
+}
+try {
+  g4 = time.gmTime(void)
+  assert(false)
+} catch e : TypeError {
+}
 
-g2 = time.gmTime(42)
-assert(type(g2).name == "dict")
-assert(g2.len == 0)
+# sleep error paths
+try {
+  time.sleep(-1)
+  assert(false)
+} catch e : ValueError {
+}
 
-g3 = time.gmTime("hello")
-assert(type(g3).name == "dict")
-assert(g3.len == 0)
-
-g4 = time.gmTime(void)
-assert(type(g4).name == "dict")
-assert(g4.len == 0)
+# gmTime(42) is a VALID timestamp now (int accepted per SPEC)
+g42 = time.gmTime(42)
+assert(g42.len > 0)
+assert(g42["year"] == 1970)
 
 print("test_time_errors: PASS")

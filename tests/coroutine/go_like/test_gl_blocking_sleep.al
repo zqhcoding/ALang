@@ -4,5 +4,5 @@
 import time
 
 <: "Sleeping..."
-time.sleep(100)
+time.sleep(0.1)
 <: "Done"

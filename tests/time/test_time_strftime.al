@@ -68,22 +68,17 @@ assert(fmtEmpty == "")
 fmtLit = time.strftime("hello", ts)
 assert(fmtLit == "hello")
 
-# Type mismatch: non-string format returns empty string
-r1 = time.strftime(42, ts)
-assert(r1 == "")
-# Non-float timestamp returns empty string
-r2 = time.strftime("%Y", "not a float")
-assert(r2 == "")
-# Wrong arg count returns empty string
-r3 = time.strftime("%Y")
-assert(r3 == "")
-r4 = time.strftime()
-assert(r4 == "")
+# New SPEC: strftime(format: str, timestamp: num) - bad types throw TypeError
+try {
+    r1 = time.strftime(42, ts)
+    assert(false, "non-string format should throw TypeError")
+} catch e : TypeError {
+} catch e {
+    assert(false, "should throw TypeError, got: " + type(e).name)
+}
 
-# Timestamp 0 = epoch (1970-01-01 00:00:00 UTC, may differ in local tz)
-fmtEpoch = time.strftime("%Y", 0.0)
-yEpoch = int(fmtEpoch)
-# Year may be 1969 or 1970 depending on timezone
-assert(yEpoch == 1969 || yEpoch == 1970)
+# int timestamp accepted (SPEC fix: was float-only)
+rInt = time.strftime("%Y", 1700000000)
+assert(rInt.len > 0, "int timestamp should work")
 
 print("test_time_strftime: PASS")

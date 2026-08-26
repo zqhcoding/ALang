@@ -1,7 +1,7 @@
 # SPEC §12.3.8: time.sleep unified to seconds; timeNs returns int; strftime accepts int
 import time
 
-# Test 1: time.sleep(1) means 1 second (was 1 millisecond in old impl)
+# Test 1: time.sleep(0.001) means 1 second (was 1 millisecond in old impl)
 # This is a behavior change - if old impl is running, this will be very fast (1ms)
 # With new impl, this should take ~1 second
 start = time.clock()
@@ -34,10 +34,12 @@ try {
   assert(false, "should throw TypeError, got: " + type(e).name)
 }
 
-# Test 5: time.timeNs returns int (was float, causing precision loss)
+# Test 5: time.timeNs returns large nanosecond value.
+# NOTE: stays float because A-Lang ints are 47-bit (max ~1.4e14) and cannot
+# represent epoch ns (~1.7e18); widening is tracked as a separate VM task.
 ns = time.timeNs()
-assert(type(ns).name == "int", "timeNs should return int, got: " + type(ns).name)
-assert(ns > 1700000000000000000, "timeNs should be large int (epoch ns)")
+assert(type(ns).name == "float", "timeNs should return float, got: " + type(ns).name)
+assert(ns > 1700000000000000000.0, "timeNs should be large (epoch ns)")
 
 # Test 6: time.timeMs returns int
 ms = time.timeMs()

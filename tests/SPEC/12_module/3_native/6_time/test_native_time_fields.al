@@ -62,10 +62,16 @@ assert(gt0["sec"] == 0)
 assert(gt0["wday"] == 4)  # Thursday
 assert(gt0["yday"] == 0)
 
-# Non-float arg returns empty dict
-assert(time.localTime(42).len == 0)
-assert(time.gmTime(42).len == 0)
-assert(time.localTime().len == 0)
+# New SPEC: int timestamps are valid; non-numeric args throw TypeError
+assert(time.localTime(42).len > 0)
+assert(time.gmTime(42).len > 0)
+try {
+  time.localTime()
+  assert(false, "missing arg should throw TypeError")
+} catch e : TypeError {
+} catch e {
+  assert(false, "should throw TypeError, got: " + type(e).name)
+}
 
 # strftime format codes
 fmtY = time.strftime("%Y", ts)
@@ -74,7 +80,19 @@ assert(fmtY.len == 4)
 fmtFull = time.strftime("%Y-%m-%d %H:%M:%S", ts)
 assert(fmtFull.len == 19)
 
-# Type mismatch returns empty string
-assert(time.strftime(42, ts) == "")
-assert(time.strftime("%Y", "hello") == "")
-assert(time.strftime() == "")
+# Type mismatch throws TypeError (new SPEC)
+try {
+  time.strftime(42, ts)
+  assert(false)
+} catch e : TypeError {
+}
+try {
+  time.strftime("%Y", "hello")
+  assert(false)
+} catch e : TypeError {
+}
+try {
+  time.strftime()
+  assert(false)
+} catch e : TypeError {
+}

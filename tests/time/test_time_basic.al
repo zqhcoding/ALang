@@ -29,9 +29,9 @@ c = time.clock()
 assert(type(c).name == "float")
 assert(c >= 0)
 
-# ── sleep(int) — milliseconds ──
+# ── sleep(int) — SECONDS (new SPEC unification) ──
 t0 = time.time()
-time.sleep(100)
+time.sleep(0.1)
 t1 = time.time()
 d = t1 - t0
 assert(d >= 0.08)
@@ -80,13 +80,13 @@ assert(fmt.len == 10)
 
 # ── timeMs() monotonic check ──
 m0 = time.timeMs()
-time.sleep(50)
+time.sleep(0.05)
 m1 = time.timeMs()
 assert(m1 >= m0)
 
 # ── timeNs() monotonic check ──
 n0 = time.timeNs()
-time.sleep(50)
+time.sleep(0.05)
 n1 = time.timeNs()
 assert(n1 >= n0)
 
