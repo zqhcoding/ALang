@@ -18,7 +18,11 @@ AL_API int LangModuleInit(LangModuleApi *api) {
   api->RegisterFunction(api, "rename", FsRename, 2);
   api->RegisterFunction(api, "copyFile", FsCopy, 2);
   api->RegisterFunction(api, "copyTree", FsCopyTree, 2);
-  api->RegisterFunction(api, "mkDir", FsMkdir, -1);
+  // mkDir(path, recursive=false, existOk=false) -- keyword-arg enabled
+  {
+    static const char *names[] = {"path", "recursive", "existOk"};
+    api->RegisterFunctionN(api, "mkDir", FsMkdir, 3, names);
+  }
   api->RegisterFunction(api, "removeDir", FsRmdir, 1);
   api->RegisterFunction(api, "listDir", FsListdir, 1);
   api->RegisterFunction(api, "scandir", FsScandir, 1);

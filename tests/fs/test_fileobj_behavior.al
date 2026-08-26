@@ -1,4 +1,4 @@
-# SPEC §12.3.6: FileObj methods - read from current position, write accepts bytes, readLine keeps \n
+# SPEC sec.12.3.6: FileObj methods - read from current position, write accepts bytes, readLine keeps \n
 import fs
 
 # Test 1: f.read() without args reads from CURRENT position to EOF (fix bug: was resetting to 0)

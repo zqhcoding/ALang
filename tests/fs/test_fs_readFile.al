@@ -23,21 +23,25 @@ fs.writeFile(TMP, "line1\nline2\nline3")
 content = fs.readFile(TMP)
 assert(content == "line1\nline2\nline3")
 
-# Returns empty string when path is missing (impl behavior, does not throw)
-missing = fs.readFile("/tmp/alang_fs_does_not_exist_xyz_12345.txt")
-assert(missing == "")
+# Missing path throws FileNotFoundError (new SPEC)
+try {
+  fs.readFile("/tmp/alang_fs_does_not_exist_xyz_12345.txt")
+  assert(false, "readFile missing should throw")
+} catch e : FileNotFoundError {
+} catch e {
+  assert(false, "should throw FileNotFoundError, got: " + type(e).name)
+}
 
-# Returns empty string on non-string arg
-r1 = fs.readFile(42)
-assert(r1 == "")
-r2 = fs.readFile(void)
-assert(r2 == "")
+# Non-string arg throws TypeError
+try {
+  fs.readFile(42)
+  assert(false)
+} catch e : TypeError {
+} catch e {
+  assert(false, "should throw TypeError, got: " + type(e).name)
+}
 
-# Returns empty string when arg count is wrong (no args)
-r3 = fs.readFile()
-assert(r3 == "")
-
-# Write binary bytes that are NOT valid UTF-8; readFile must throw
+# Write binary bytes that are NOT valid UTF-8; readFile must throw ValueError
 b = b"\xFF\xFE"
 f = fs.open("/tmp/alang_fs_invalid_utf8.bin", "wb")
 f.write(b)
@@ -45,11 +49,12 @@ f.close()
 try {
     fs.readFile("/tmp/alang_fs_invalid_utf8.bin")
     assert(false, "readFile should throw on invalid UTF-8 bytes")
+} catch e : ValueError {
+    assert(e.position == 0, "position should point at first invalid byte")
 } catch e {
-    msg = str(e)
-    assert(msg.contains("UTF-8") || msg.contains("invalid"))
+    assert(false, "should throw ValueError, got: " + type(e).name)
 }
 
-fs.remove(TMP)
-fs.remove("/tmp/alang_fs_invalid_utf8.bin")
+fs.removeFile(TMP)
+fs.removeFile("/tmp/alang_fs_invalid_utf8.bin")
 print("test_fs_readFile: PASS")

@@ -1,8 +1,8 @@
-# SPEC §12.3.6: fs.mkDir with recursive and existOk params; fs.removeDir only empty dirs
+# SPEC sec.12.3.6: fs.mkDir with recursive and existOk params; fs.removeDir only empty dirs
 import fs
 
 # Test 1: mkDir with recursive=true creates intermediate dirs
-fs.removeTree("/tmp/test_mkdir_recursive")
+if fs.exists("/tmp/test_mkdir_recursive") { fs.removeTree("/tmp/test_mkdir_recursive") }
 fs.mkDir("/tmp/test_mkdir_recursive/a/b/c", recursive=true)
 assert(fs.exists("/tmp/test_mkdir_recursive/a/b/c") == true)
 fs.removeTree("/tmp/test_mkdir_recursive")

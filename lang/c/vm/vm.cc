@@ -3850,6 +3850,7 @@ Slot VM::EvalOrExec(const char *codeStr, Object *globalDict, Object *localDict, 
         info->lineno = ex.lineno();
         info->colStart = ex.colStart();
         info->colLen = ex.colLen();
+        info->extAttrs = ex.extAttrs();
         thrownValue_ = Slot::Exception(info);
       }
       if (handler.catchPc != 0 && frameDepth_ > 0) {
@@ -6777,6 +6778,11 @@ void VM::InstCallIntrin(ssize_t offset) {
         case SlotCoro:
           resultSlot = Slot::MakeTypeType(SlotTypeName(SlotCoro));
           break;
+        case SlotNativeFunc:
+          // Native module functions report the same type name as A-Lang
+          // functions - they are callable values of the same kind.
+          resultSlot = Slot::MakeTypeType(SlotTypeName(SlotFunction));
+          break;
         default:
           resultSlot = Slot::MakeTypeType(CachedTypeName("unknown"));
           break;
@@ -8837,19 +8843,36 @@ void VM::InstLoadAttr(ssize_t offset) {
       result = Slot::InternedString(stringPool_.Intern(ex->filename));
     } else if (attrId == linenoAttrId_) {
       result = Slot::Int(ex->lineno);
-      result = Slot::Int(ex->lineno);
     } else if (attrId == colStartAttrId_) {
       result = Slot::Int(ex->colStart);
-      result = Slot::Int(ex->colStart);
     } else if (attrId == colLenAttrId_) {
-      result = Slot::Int(ex->colLen);
       result = Slot::Int(ex->colLen);
     } else if (attrId == ClassNameAttrId()) {
       std::string cn = ex->className.empty() ? std::string("exception") : ex->className;
       result = Slot::InternedString(stringPool_.Intern(cn));
     } else {
-      throw RuntimeError("error: exception info has no attribute '" + attrName + "'", GetCurrentFileName(),
-                         GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+      // Extension attributes set by typed throws (.path, .errno, .position, ...)
+      auto it = ex->extAttrs.find(attrName);
+      if (it != ex->extAttrs.end()) {
+        const ExceptionAttrValue &v = it->second;
+        switch (v.kind) {
+          case ExceptionAttrValue::INT: {
+            result = Slot::Int(v.intVal);
+            break;
+          }
+          case ExceptionAttrValue::FLOAT: {
+            result = Slot::Float(v.floatVal);
+            break;
+          }
+          case ExceptionAttrValue::STR: {
+            result = Slot::InternedString(stringPool_.Intern(v.strVal));
+            break;
+          }
+        }
+      } else {
+        throw RuntimeError("error: exception info has no attribute '" + attrName + "'", GetCurrentFileName(),
+                           GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+      }
     }
     CurrentStack().Back() = std::move(result);
     return;
@@ -11097,6 +11120,11 @@ void VM::InstCallMethodKw(ssize_t offset) {
     // against the registered parameter names and invokes the native.
     auto *nativeFuncExt = foundAttr->GetNativeFunc();
     bool yielded = false;
+    // Set receiver so native methods can access their object state (__ctx
+    // etc.). heapFrame/resumeContext are set by CallNative (via CallNativeKw)
+    // - do NOT touch coroResumingNative here or resume would be lost.
+    auto *apiStructKw = static_cast<LangModuleApi *>(nativeFuncExt->api);
+    apiStructKw->namespaceObj = obj;
     Slot vmResult = CallNativeKw(nativeFuncExt, posArgs, kwPairs, posCount, &yielded);
     if (yielded) {
       // CallNative rewound PC; restore the original stack layout for
@@ -12729,6 +12757,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
               info->lineno = ex.lineno();
               info->colStart = ex.colStart();
               info->colLen = ex.colLen();
+              info->extAttrs = ex.extAttrs();
               thrownValue_ = Slot::Exception(info);
             }
             if (handler.catchPc != 0 && frameDepth_ > 0) {

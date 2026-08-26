@@ -371,6 +371,22 @@ struct LangModuleApi {
   // Appended at the struct tail so adding it does NOT shift the offset of any
   // existing member (keeps ABI compatibility with already-built modules).
   LangSlot (*MakeBytes)(LangModuleApi *api, const char *data, size_t len);
+
+  // Register a native function as a method on an arbitrary object, WITH
+  // parameter names (enables keyword arguments at call sites).
+  // Appended at the struct tail so adding it does NOT shift the offset of any
+  // existing member (keeps ABI compatibility with already-built modules).
+  void (*RegisterObjectMethodN)(LangModuleApi *api, void *obj, const char *name, LangNativeFunc func,
+                                 int argCount, const char *const *argNames);
+
+  // Report a typed error with extension attributes (e.g. OSError .path/.errno,
+  // JSONDecodeError .position/.line/.col). attrNames/attrValues are parallel
+  // arrays of length attrCount; each value's LangSlot type determines the
+  // exposed attribute type (INT -> int, FLOAT -> float, STRING -> str).
+  // Appended at the struct tail so adding it does NOT shift the offset of any
+  // existing member (keeps ABI compatibility with already-built modules).
+  void (*ThrowTypedErrorEx)(LangModuleApi *api, const char *typeName, const char *msg,
+                             const char *const *attrNames, const LangSlot *attrValues, int attrCount);
 };
 
 // ---------- Module entry point ----------

@@ -1,4 +1,4 @@
-# Test fs.readBytes — SPEC §12.3.6
+# Test fs.readBytes - SPEC sec.12.3.6
 import fs
 
 TMP = "/tmp/alang_fs_readbytes_test.txt"
@@ -36,14 +36,23 @@ b6 = fs.readBytes(TMP)
 # 'A' = 0x41, 'B' = 0x42
 assert(b6.hex() == "4142")
 
-# Missing path: impl returns empty bytes (len 0)
-b7 = fs.readBytes("/tmp/alang_fs_does_not_exist_xyz_12345.txt")
-assert(b7.len == 0)
+# Missing path throws FileNotFoundError (new SPEC)
+try {
+  fs.readBytes("/tmp/alang_fs_does_not_exist_xyz_12345.txt")
+  assert(false, "readBytes missing should throw")
+} catch e : FileNotFoundError {
+} catch e {
+  assert(false, "should throw FileNotFoundError, got: " + type(e).name)
+}
 
-# Non-string arg returns empty bytes
-assert(fs.readBytes(42).len == 0)
-assert(fs.readBytes(void).len == 0)
-assert(fs.readBytes().len == 0)
+# Non-string arg throws TypeError
+try {
+  fs.readBytes(42)
+  assert(false, "readBytes(42) should throw TypeError")
+} catch e : TypeError {
+} catch e {
+  assert(false, "should throw TypeError, got: " + type(e).name)
+}
 
-fs.remove(TMP)
+fs.removeFile(TMP)
 print("test_fs_readBytes: PASS")

@@ -1,82 +1,120 @@
-# Test fs.mkDir, fs.rmDir, fs.isDir, fs.isFile — SPEC §12.3.6
+# Test fs.mkDir, fs.removeDir, fs.isDir, fs.isFile - SPEC sec.12.3.6
+# Updated to new SPEC semantics: void returns, typed exceptions on error.
 import fs
 
 DIR = "/tmp/alang_fs_mkdir_test"
 SUBDIR = "/tmp/alang_fs_mkdir_test/sub"
 
-# Cleanup if exists from prior run (recursive)
+# Cleanup if exists from prior run
 if fs.exists(DIR) {
-    for name : fs.listDir(DIR) {
-        full = DIR + "/" + name
-        if fs.isDir(full) {
-            fs.rmDir(full)
-        } else {
-            fs.remove(full)
-        }
-    }
-    fs.rmDir(DIR)
+    fs.removeTree(DIR)
 }
 
-# mkDir happy path
-assert(fs.mkDir(DIR) == true)
+# mkDir happy path (returns void)
+fs.mkDir(DIR)
 assert(fs.isDir(DIR) == true)
 assert(fs.isFile(DIR) == false)
 
-# mkDir on existing dir returns false
-assert(fs.mkDir(DIR) == false)
+# mkDir on existing dir throws FileExistsError (existOk defaults false)
+try {
+  fs.mkDir(DIR)
+  assert(false, "mkDir existing should throw FileExistsError")
+} catch e : FileExistsError {
+} catch e {
+  assert(false, "should throw FileExistsError, got: " + type(e).name)
+}
+# existOk=true succeeds on existing dir
+fs.mkDir(DIR, existOk=true)
 
-# mkDir cannot create nested dir if parent missing (mkdir semantics, not mkdir -p)
+# mkDir cannot create nested dir if parent missing -> FileNotFoundError
 NESTED = "/tmp/alang_fs_mkdir_no_parent_xyz/child"
-ok = fs.mkDir(NESTED)
-assert(!ok)
+try {
+  fs.mkDir(NESTED)
+  assert(false, "mkDir nested without parent should throw")
+} catch e : FileNotFoundError {
+} catch e {
+  assert(false, "should throw FileNotFoundError, got: " + type(e).name)
+}
 assert(fs.exists(NESTED) == false)
 
-# But mkDir on sub-path of existing dir succeeds (parent exists, child does not)
-SUBDIR = "/tmp/alang_fs_mkdir_test/sub"
-ok2 = fs.mkDir(SUBDIR)
-assert(ok2)
+# But mkDir on sub-path of existing dir succeeds
+fs.mkDir(SUBDIR)
 assert(fs.isDir(SUBDIR) == true)
-fs.rmDir(SUBDIR)
+fs.removeDir(SUBDIR)
 
 # isDir/isFile on file
 F = "/tmp/alang_fs_mkdir_test/file.txt"
 fs.writeFile(F, "x")
 assert(fs.isFile(F) == true)
 assert(fs.isDir(F) == false)
-fs.remove(F)
+fs.removeFile(F)
 
-# rmDir happy path
-assert(fs.rmDir(DIR) == true)
+# removeDir happy path (returns void)
+fs.removeDir(DIR)
 assert(fs.exists(DIR) == false)
 
-# rmDir on non-existent returns false
-assert(fs.rmDir(DIR) == false)
+# rmDir on non-existent throws FileNotFoundError
+try {
+  fs.removeDir(DIR)
+  assert(false, "removeDir missing should throw")
+} catch e : FileNotFoundError {
+} catch e {
+  assert(false, "should throw FileNotFoundError, got: " + type(e).name)
+}
 
-# rmDir on non-empty dir returns false
+# removeDir on non-empty dir throws OSError
 fs.mkDir(DIR)
 fs.writeFile(DIR + "/file.txt", "x")
-assert(fs.rmDir(DIR) == false)
-fs.remove(DIR + "/file.txt")
-assert(fs.rmDir(DIR) == true)
+try {
+  fs.removeDir(DIR)
+  assert(false, "removeDir non-empty should throw OSError")
+} catch e : OSError {
+} catch e {
+  assert(false, "should throw OSError, got: " + type(e).name)
+}
+fs.removeFile(DIR + "/file.txt")
+fs.removeDir(DIR)
 
-# rmDir on file (not dir) returns false
+# removeDir on file (not dir) throws NotADirectoryError
 fs.writeFile("/tmp/alang_fs_rmdir_file.txt", "x")
-assert(fs.rmDir("/tmp/alang_fs_rmdir_file.txt") == false)
-fs.remove("/tmp/alang_fs_rmdir_file.txt")
+try {
+  fs.removeDir("/tmp/alang_fs_rmdir_file.txt")
+  assert(false, "removeDir on file should throw NotADirectoryError")
+} catch e : NotADirectoryError {
+} catch e {
+  assert(false, "should throw NotADirectoryError, got: " + type(e).name)
+}
+fs.removeFile("/tmp/alang_fs_rmdir_file.txt")
 
-# Type mismatch
-assert(fs.mkDir(42) == false)
-assert(fs.rmDir(42) == false)
-assert(fs.isDir(42) == false)
-assert(fs.isFile(42) == false)
-assert(fs.isDir(void) == false)
-assert(fs.isFile(void) == false)
-
-# Wrong arg count
-assert(fs.mkDir() == false)
-assert(fs.rmDir() == false)
-assert(fs.isDir() == false)
-assert(fs.isFile() == false)
+# Type mismatch throws TypeError
+try {
+  fs.mkDir(42)
+  assert(false)
+} catch e : TypeError {
+} catch e {
+  assert(false, "mkDir(42) should throw TypeError, got: " + type(e).name)
+}
+try {
+  fs.removeDir(42)
+  assert(false)
+} catch e : TypeError {
+} catch e {
+  assert(false, "removeDir(42) should throw TypeError, got: " + type(e).name)
+}
+try {
+  fs.isDir(42)
+  assert(false)
+} catch e : TypeError {
+} catch e {
+  assert(false, "isDir(42) should throw TypeError, got: " + type(e).name)
+}
+try {
+  fs.isFile(void)
+  assert(false)
+} catch e : TypeError {
+} catch e {
+  assert(false, "isFile(void) should throw TypeError, got: " + type(e).name)
+}
 
 # isDir/isFile on missing path return false
 assert(fs.isDir("/tmp/alang_fs_does_not_exist_xyz") == false)

@@ -1,4 +1,4 @@
-# SPEC §12.3.6: fs new interfaces - writeBytes, isLink, walk, stat, chmod, touch, FileObj new methods
+# SPEC sec.12.3.6: fs new interfaces - writeBytes, isLink, walk, stat, chmod, touch, FileObj new methods
 # TODO: impl pending - all tests RED until new interfaces are implemented
 import fs
 import path
@@ -12,7 +12,7 @@ assert(fs.isLink("/tmp/test_islink_file.txt") == false, "regular file is not a l
 assert(fs.isLink("/nonexistent_link_xyz") == false)
 
 # Test 3: fs.touch creates empty file or updates mtime
-fs.removeFile("/tmp/test_touch.txt")
+if fs.exists("/tmp/test_touch.txt") { fs.removeFile("/tmp/test_touch.txt") }
 fs.touch("/tmp/test_touch.txt")
 assert(fs.exists("/tmp/test_touch.txt") == true)
 assert(fs.size("/tmp/test_touch.txt") == 0)
@@ -44,12 +44,13 @@ assert(walkCount >= 3, "should visit at least 3 directories: /tmp/test_walk, /tm
 fs.removeTree("/tmp/test_walk")
 
 # Test 6: fs.chmod changes file permissions (POSIX)
+# NOTE: A-Lang has no 0o octal literals; use decimal (0o600=384, 0o644=420)
 fs.writeFile("/tmp/test_chmod.txt", "x")
-fs.chmod("/tmp/test_chmod.txt", 0o600)  # rw for owner only
+fs.chmod("/tmp/test_chmod.txt", 384)  # rw for owner only (0o600)
 info = fs.stat("/tmp/test_chmod.txt")
 # mode should reflect the new permissions (at least the permission bits)
 assert(info.mode > 0)
-fs.chmod("/tmp/test_chmod.txt", 0o644)  # restore
+fs.chmod("/tmp/test_chmod.txt", 420)  # restore (0o644)
 fs.removeFile("/tmp/test_chmod.txt")
 
 # Test 7: fs.stat returns dict with all expected fields

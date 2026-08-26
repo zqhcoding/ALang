@@ -1,4 +1,5 @@
-# Test fs.size and fs.realpath — SPEC §12.3.6
+# Test fs.size and fs.realpath - SPEC sec.12.3.6
+# Updated to new SPEC semantics: errors throw typed exceptions; realpath no ~ expansion.
 import fs
 
 TMP = "/tmp/alang_fs_size_test.txt"
@@ -15,19 +16,26 @@ assert(fs.size(TMP) == 6)
 fs.writeFile(TMP, "")
 assert(fs.size(TMP) == 0)
 
-# fs.size on missing path returns -1 (per impl)
-assert(fs.size("/tmp/alang_fs_does_not_exist_xyz_12345.txt") == -1)
+# fs.size on missing path throws FileNotFoundError (new SPEC)
+try {
+  fs.size("/tmp/alang_fs_does_not_exist_xyz_12345.txt")
+  assert(false, "size missing should throw")
+} catch e : FileNotFoundError {
+} catch e {
+  assert(false, "should throw FileNotFoundError, got: " + type(e).name)
+}
 
-# fs.size on directory returns non-negative (impl-defined, typically > 0)
-size_dir = fs.size("/tmp")
-assert(size_dir >= 0)
+# fs.size on directory returns -1 (impl-defined per SPEC)
+assert(fs.size("/tmp") == -1)
 
-# Type mismatch returns 0 (per impl)
-assert(fs.size(42) == 0)
-assert(fs.size(void) == 0)
-
-# Wrong arg count returns 0
-assert(fs.size() == 0)
+# Type mismatch throws TypeError
+try {
+  fs.size(42)
+  assert(false)
+} catch e : TypeError {
+} catch e {
+  assert(false, "should throw TypeError, got: " + type(e).name)
+}
 
 # ---- fs.realpath ----
 
@@ -35,31 +43,32 @@ assert(fs.size() == 0)
 fs.writeFile(TMP, "x")
 rp = fs.realpath(TMP)
 assert(type(rp).name == "str")
-assert(rp == "/tmp/alang_fs_size_test.txt" || rp.endsWith("alang_fs_size_test.txt"))
+assert(rp.endsWith("alang_fs_size_test.txt"))
 
-# realpath on ~ returns home directory (absolute path)
-home = fs.realpath("~")
-assert(type(home).name == "str")
-assert(home.len > 0)
-assert(home[0] == "/")  # starts with / on POSIX
+# realpath no longer expands ~ (SPEC change: path.expandUser handles that).
+# "~" resolves as a relative path component under cwd.
+rp2 = fs.realpath("~")
+assert(type(rp2).name == "str")
+assert(rp2.startsWith("/"), "realpath returns absolute path")
 
 # realpath on relative path returns absolute path
 cwd = fs.realpath(".")
 assert(cwd.len > 0)
 assert(cwd[0] == "/")
 
-# realpath on non-string arg throws RuntimeError (per impl)
+# realpath on non-string arg throws TypeError
 try {
     fs.realpath(42)
-    assert(false, "realpath should throw on non-string arg")
+    assert(false, "realpath should throw TypeError on non-string arg")
+} catch e : TypeError {
 } catch e {
-    assert(str(e).contains("string"))
+    assert(false, "should throw TypeError, got: " + type(e).name)
 }
 
-# realpath on missing path still returns resolved absolute path (impl just resolves, doesn't require existence)
+# realpath on missing path still returns resolved absolute path (no exception)
 resolved_missing = fs.realpath("/tmp/alang_fs_does_not_exist_xyz_12345")
 assert(type(resolved_missing).name == "str")
 assert(resolved_missing.len > 0)
 
-fs.remove(TMP)
+fs.removeFile(TMP)
 print("test_fs_size_realpath: PASS")

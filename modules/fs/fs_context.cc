@@ -39,5 +39,6 @@ void FsAsyncContextFree(FsAsyncContext *ctx) {
   free(ctx->destPath);
   free(ctx->content);
   free(ctx->errorMsg);
+  free(ctx->origPath);
   free(ctx);
 }

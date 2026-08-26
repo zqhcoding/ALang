@@ -1,4 +1,5 @@
-# Test fs.open + FileObj methods — SPEC §12.3.6
+# Test fs.open + FileObj methods - SPEC sec.12.3.6
+# Updated to new SPEC semantics: readLine keeps \n, EOF -> void, errors throw.
 import fs
 
 TMP = "/tmp/alang_fs_fileobj_test.txt"
@@ -8,50 +9,56 @@ fs.writeFile(TMP, "line1\nline2\nline3")
 f = fs.open(TMP, "r")
 assert(type(f).name == "object")
 
-# --- read all content (no size arg) ---
+# --- read all content (no size arg): from current position to EOF ---
 content = f.read()
 assert(content == "line1\nline2\nline3")
 
-# --- readLine after seeking to start ---
+# --- read at EOF returns "" ---
+assert(f.read() == "")
+
+# --- readLine after seeking to start keeps \n by default ---
 f.seek(0, 0)
 line = f.readLine()
-assert(line == "line1")
+assert(line == "line1\n", "readLine should keep \\n, got: [" + line + "]")
 
-# --- readLine next ---
 line2 = f.readLine()
-assert(line2 == "line2")
+assert(line2 == "line2\n")
 
-# --- readLine next ---
 line3 = f.readLine()
-assert(line3 == "line3")
+assert(line3 == "line3", "last line has no trailing newline")
 
-# --- readLine at EOF returns empty string ---
+# --- readLine at EOF returns void ---
 empty_line = f.readLine()
-assert(empty_line == "")
+assert(type(empty_line).name == "void", "readLine at EOF should be void")
 
 f.close()
 
-# --- readLines returns list of all lines ---
+# --- readLines returns list of all lines keeping \n ---
 f2 = fs.open(TMP, "r")
 lines = f2.readLines()
 assert(lines.len == 3)
-assert(lines[0] == "line1")
-assert(lines[1] == "line2")
+assert(lines[0] == "line1\n")
+assert(lines[1] == "line2\n")
 assert(lines[2] == "line3")
 f2.close()
 
 # --- read with size argument ---
 f3 = fs.open(TMP, "r")
-# Read first 5 bytes ("line1")
 part = f3.read(5)
 assert(part == "line1")
-# Tell should be at 5
 pos = f3.tell()
 assert(pos == 5)
-# Seek forward to byte 6 (skip \n) and read next 5 bytes ("line2")
 f3.seek(6, 0)
 part2 = f3.read(5)
 assert(part2 == "line2")
+# size <= 0 throws ValueError
+try {
+  f3.read(0)
+  assert(false, "read(0) should throw ValueError")
+} catch e : ValueError {
+} catch e {
+  assert(false, "read(0) should throw ValueError, got: " + type(e).name)
+}
 f3.close()
 
 # --- write mode (w) creates/truncates ---
@@ -70,49 +77,67 @@ f_a.close()
 a_content = fs.readFile(TMP)
 assert(a_content == "abcdefXYZ")
 
-# --- seek with whence=1 (current) and whence=2 (end) ---
+# --- seek with whence=1 (current) and whence=2 (end); seek returns new pos ---
 f4 = fs.open(TMP, "r")
-# Seek to end using SEEK_END (2)
-f4.seek(0, 2)
-# Tell should be at end position (9 bytes total)
-end_pos = f4.tell()
-assert(end_pos == 9)
-# Read at end returns empty
-assert(f4.read(1) == "")
-# Seek back using SEEK_CUR (1) negative offset
-f4.seek(-3, 1)
+end_pos = f4.seek(0, 2)
+assert(end_pos == 9, "seek(0,2) returns end position")
+assert(f4.read() == "")
+back_pos = f4.seek(-3, 1)
+assert(back_pos == 6)
 last3 = f4.read(3)
 assert(last3 == "XYZ")
+# invalid whence throws ValueError
+try {
+  f4.seek(0, 99)
+  assert(false, "seek bad whence should throw")
+} catch e : ValueError {
+} catch e {
+  assert(false, "seek bad whence should throw ValueError, got: " + type(e).name)
+}
 f4.close()
 
-# --- write returns 0 on type mismatch ---
+# --- write type mismatch throws TypeError ---
 f5 = fs.open(TMP, "w")
-assert(f5.write(42) == 0)
-assert(f5.write(void) == 0)
+try {
+  f5.write(42)
+  assert(false, "write(42) should throw TypeError")
+} catch e : TypeError {
+} catch e {
+  assert(false, "write(42) should throw TypeError, got: " + type(e).name)
+}
 f5.close()
 
-# --- open missing path returns void ---
-missing = fs.open("/tmp/alang_fs_does_not_exist_xyz_12345.txt", "r")
-assert(missing == void)
+# --- open missing path throws FileNotFoundError ---
+try {
+  fs.open("/tmp/alang_fs_does_not_exist_xyz_12345.txt", "r")
+  assert(false, "open missing should throw")
+} catch e : FileNotFoundError {
+} catch e {
+  assert(false, "open missing should throw FileNotFoundError, got: " + type(e).name)
+}
 
-# --- open with wrong arg count returns void ---
-assert(fs.open(TMP) == void)
-assert(fs.open() == void)
+# --- open with non-string arg throws TypeError ---
+try {
+  fs.open(42, "r")
+  assert(false, "open(42) should throw TypeError")
+} catch e : TypeError {
+} catch e {
+  assert(false, "open(42) should throw TypeError, got: " + type(e).name)
+}
 
-# --- open with non-string arg returns void ---
-assert(fs.open(42, "r") == void)
-assert(fs.open(TMP, 42) == void)
-
-# --- operations on closed file: read returns "", write returns 0, seek/tell return -1 ---
+# --- operations on closed file throw OSError ---
 f6 = fs.open(TMP, "r")
 f6.close()
-assert(f6.read() == "")
-assert(f6.read(10) == "")
-assert(f6.readLine() == "")
-assert(f6.readLines().len == 0)
-assert(f6.write("x") == 0)
-assert(f6.tell() == -1)
-assert(f6.seek(0, 0) == -1)
+try {
+  f6.read()
+  assert(false, "read after close should throw OSError")
+} catch e : OSError {
+} catch e {
+  assert(false, "read after close should throw OSError, got: " + type(e).name)
+}
+# close is idempotent
+f6.close()
+f6.close()
 
-fs.remove(TMP)
+fs.removeFile(TMP)
 print("test_fs_open_fileobj: PASS")

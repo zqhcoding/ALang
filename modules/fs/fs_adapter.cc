@@ -24,6 +24,7 @@ namespace fs = std::filesystem;
 using lang::common::U8ToWide;
 #else
 #include <dirent.h>
+#include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #include <pwd.h>
@@ -104,6 +105,78 @@ static FsContext *GetFileCtx(LangModuleApi *api) {
     return nullptr;
   }
   return (FsContext *)ctxSlot.value.ptrVal;
+}
+
+// Throw a typed filesystem error carrying .path (and optionally .errno)
+// extension attributes per SPEC sec.27.3.
+static void ThrowFsError(LangModuleApi *api, const char *typeName, const char *msg, const std::string &path) {
+  LangSlot pathVal = api->MakeString(path.c_str());
+  const char *names[] = {"path"};
+  api->ThrowTypedErrorEx(api, typeName, msg, names, &pathVal, 1);
+}
+
+static void ThrowFsErrnoError(LangModuleApi *api, const char *typeName, const char *msg, const std::string &path,
+                              int err) {
+  LangSlot pathVal = api->MakeString(path.c_str());
+  LangSlot errnoVal = api->MakeInt(err);
+  const char *names[] = {"path", "errno"};
+  LangSlot vals[] = {pathVal, errnoVal};
+  api->ThrowTypedErrorEx(api, typeName, msg, names, vals, 2);
+}
+
+// Throw a typed error on coroutine-resume from an async fs operation's
+// recorded error state (errorType/errnoVal/origPath). Frees the context
+// BEFORE throwing (the throw unwinds past any later cleanup).
+static void RethrowAsyncError(LangModuleApi *api, FsAsyncContext *ctx) {
+  const char *typeName = ctx->errorType != nullptr ? ctx->errorType : "OSError";
+  std::string msgCopy = ctx->errorMsg != nullptr ? ctx->errorMsg : "fs operation failed";
+  std::string pathCopy = ctx->origPath != nullptr ? ctx->origPath : "";
+  int errVal = ctx->errnoVal;
+  FsAsyncContextFree(ctx);
+  if (!pathCopy.empty()) {
+    ThrowFsErrnoError(api, typeName, msgCopy.c_str(), pathCopy, errVal);
+  } else {
+    api->ThrowTypedError(api, typeName, msgCopy.c_str());
+  }
+}
+
+// Throw ValueError for invalid UTF-8 content at a known byte offset,
+// carrying .position per SPEC sec.12.3.6.
+static void ThrowUtf8ValueErrorAt(LangModuleApi *api, const char *funcName, size_t pos) {
+  LangSlot posVal = api->MakeInt(static_cast<long>(pos));
+  std::string msg = std::string(funcName) + ": content contains invalid UTF-8 bytes";
+  const char *names[] = {"position"};
+  api->ThrowTypedErrorEx(api, "ValueError", msg.c_str(), names, &posVal, 1);
+}
+
+// Compute .position for invalid UTF-8 content, then invoke cleanup, then throw.
+// Callers pass a cleanup lambda because the throw never returns.
+template <typename Cleanup>
+static void ThrowUtf8ValueErrorCleanup(LangModuleApi *api, const char *funcName, const char *data, size_t len,
+                                       Cleanup cleanup) {
+  size_t pos = 0;
+  lang::common::FindInvalidUtf8(data, len, &pos);
+  cleanup();
+  ThrowUtf8ValueErrorAt(api, funcName, pos);
+}
+
+// Record an open() failure in the async context for typed rethrow on resume.
+static void RecordOpenFailure(FsAsyncContext *ac, const char *funcName, const char *origPath) {
+  ac->errnoVal = errno;
+  ac->origPath = origPath != nullptr ? strdup(origPath) : nullptr;
+  const char *type = "OSError";
+  if (errno == ENOENT) {
+    type = "FileNotFoundError";
+  } else if (errno == EACCES || errno == EPERM) {
+    type = "PermissionError";
+  } else if (errno == EISDIR) {
+    type = "IsADirectoryError";
+  } else if (errno == EEXIST) {
+    type = "FileExistsError";
+  }
+  std::string msg = std::string(funcName) + ": cannot open file";
+  ac->errorMsg = strdup(msg.c_str());
+  ac->errorType = type;
 }
 
 static LangSlot FsFileFinalize(LangModuleApi *api, LangSlot *args, int argc) {
@@ -214,19 +287,58 @@ static LangSlot MakeFileObject(LangModuleApi *api, FsContext *ctx) {
   ctxSlot.value.ptrVal = ctx;
   api->SetAttr(api, obj.value.objVal, "__ctx", ctxSlot);
 
-  api->RegisterObjectMethod(api, obj.value.objVal, "read", FsFileRead, -1);
+  // read: (size: int = void) -> str|bytes -- variadic with optional size
+  {
+    static const char *names[] = {"size"};
+    api->RegisterObjectMethodN(api, obj.value.objVal, "read", FsFileRead, 1, names);
+  }
+  // readBytes: (size: int = void) -> bytes -- variadic with optional size
+  {
+    static const char *names[] = {"size"};
+    api->RegisterObjectMethodN(api, obj.value.objVal, "readBytes", FsFileReadBytes, 1, names);
+  }
   api->RegisterObjectMethod(api, obj.value.objVal, "write", FsFileWrite, 1);
+  api->RegisterObjectMethod(api, obj.value.objVal, "writeBytes", FsFileWriteBytes, 1);
   api->RegisterObjectMethod(api, obj.value.objVal, "close", FsFileClose, 0);
-  api->RegisterObjectMethod(api, obj.value.objVal, "seek", FsFileSeek, -1);
+  // seek: (offset: int, whence: int = 0) -> int -- variadic
+  {
+    static const char *names[] = {"offset", "whence"};
+    api->RegisterObjectMethodN(api, obj.value.objVal, "seek", FsFileSeek, 2, names);
+  }
   api->RegisterObjectMethod(api, obj.value.objVal, "tell", FsFileTell, 0);
-  api->RegisterObjectMethod(api, obj.value.objVal, "readLine", FsFileReadline, -1);
-  api->RegisterObjectMethod(api, obj.value.objVal, "readLines", FsFileReadlines, -1);
+  // readLine: (keepNewline: bool = true) -> str|void -- variadic
+  {
+    static const char *names[] = {"keepNewline"};
+    api->RegisterObjectMethodN(api, obj.value.objVal, "readLine", FsFileReadline, 1, names);
+  }
+  // readLines: (keepNewline: bool = true) -> list[str] -- variadic
+  {
+    static const char *names[] = {"keepNewline"};
+    api->RegisterObjectMethodN(api, obj.value.objVal, "readLines", FsFileReadlines, 1, names);
+  }
   api->RegisterObjectMethod(api, obj.value.objVal, "flush", FsFileFlush, 0);
-  api->RegisterObjectMethod(api, obj.value.objVal, "truncate", FsFileTruncate, -1);
+  // truncate: (size: int = void) -> void -- variadic
+  {
+    static const char *names[] = {"size"};
+    api->RegisterObjectMethodN(api, obj.value.objVal, "truncate", FsFileTruncate, 1, names);
+  }
   api->RegisterObjectMethod(api, obj.value.objVal, "fileno", FsFileFileno, 0);
   api->RegisterObjectMethod(api, obj.value.objVal, "__finalize", FsFileFinalize, 0);
 
   return obj;
+}
+
+// Returns true if mode string contains 'b' (binary mode)
+static bool IsBinaryMode(const char *mode) {
+  if (mode == nullptr) {
+    return false;
+  }
+  for (const char *p = mode; *p != '\0'; ++p) {
+    if (*p == 'b') {
+      return true;
+    }
+  }
+  return false;
 }
 
 LangSlot FsOpen(LangModuleApi *api, LangSlot *args, int argc) {
@@ -235,6 +347,7 @@ LangSlot FsOpen(LangModuleApi *api, LangSlot *args, int argc) {
     return api->MakeVoid();
   }
   std::string resolvedPath = ResolvePath(args[0].value.strVal);
+  std::string origPath = args[0].value.strVal;
   const char *mode = args[1].value.strVal;
 
   // Validate mode string
@@ -243,19 +356,58 @@ LangSlot FsOpen(LangModuleApi *api, LangSlot *args, int argc) {
     return api->MakeVoid();
   }
 
-  FILE *fp = PlatformFopen(resolvedPath.c_str(), mode);
+  // Explicit directory check -- POSIX fopen("dir","r") succeeds, but SPEC
+  // requires IsADirectoryError regardless of fopen semantics.
+  {
+    struct stat st;
+    if (PlatformStat(resolvedPath.c_str(), &st) == 0 && S_ISDIR(st.st_mode)) {
+      ThrowFsError(api, "IsADirectoryError", "open: path is a directory", origPath);
+      return api->MakeVoid();
+    }
+  }
+
+  // Exclusive-create modes ("x", "x+", optionally with "b"): POSIX fopen has
+  // no portable "x"; use open(O_EXCL) + fdopen so FileExistsError is reliable.
+  bool exclusive = (mode[0] == 'x');
+  FILE *fp = nullptr;
+  if (exclusive) {
+#ifdef _WIN32
+    HANDLE h = CreateFileW(U8ToWide(resolvedPath.c_str()).c_str(), GENERIC_WRITE | GENERIC_READ, 0, nullptr,
+                           CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE) {
+      if (GetLastError() == ERROR_FILE_EXISTS) {
+        errno = EEXIST;
+      } else {
+        errno = EACCES;
+      }
+    } else {
+      int fd = _open_osfhandle(reinterpret_cast<intptr_t>(h), 0);
+      fp = (fd != -1) ? _fdopen(fd, IsBinaryMode(mode) ? "w+b" : "w+") : nullptr;
+    }
+#else
+    int fd = open(resolvedPath.c_str(), O_EXCL | O_CREAT | O_RDWR, 0644);
+    if (fd == -1) {
+      // errno is already set by open(2): EEXIST -> FileExistsError
+    } else {
+      fp = fdopen(fd, IsBinaryMode(mode) ? "w+b" : "w+");
+    }
+#endif
+  } else {
+    fp = PlatformFopen(resolvedPath.c_str(), mode);
+  }
   if (fp == nullptr) {
+    // .path carries the path as passed by the user (not resolved)
     // Determine error type from errno
     if (errno == ENOENT) {
-      api->ThrowTypedError(api, "FileNotFoundError", "open: file not found");
+      ThrowFsErrnoError(api, "FileNotFoundError", "open: file not found", origPath, errno);
     } else if (errno == EACCES) {
-      api->ThrowTypedError(api, "PermissionError", "open: permission denied");
+      ThrowFsErrnoError(api, "PermissionError", "open: permission denied", origPath, errno);
     } else if (errno == EISDIR) {
-      api->ThrowTypedError(api, "IsADirectoryError", "open: path is a directory");
+      ThrowFsErrnoError(api, "IsADirectoryError", "open: path is a directory", origPath, errno);
     } else if (errno == EEXIST) {
-      api->ThrowTypedError(api, "FileExistsError", "open: file already exists (x mode)");
+      ThrowFsErrnoError(api, "FileExistsError", "open: file already exists (x mode)", origPath, errno);
     } else {
-      api->ThrowTypedError(api, "OSError", "open: failed to open file");
+      ThrowFsErrnoError(api, "OSError", "open: failed to open file", origPath, errno);
     }
     return api->MakeVoid();
   }
@@ -288,99 +440,223 @@ LangSlot FsFileClose(LangModuleApi *api, LangSlot *args, int argc) {
   return api->MakeVoid();
 }
 
-LangSlot FsFileRead(LangModuleApi *api, LangSlot *args, int argc) {
-  // NOTE: Synchronous - FILE* is thread-local (glibc validates internal state).
-  // fread on small reads is fast; only large reads may block briefly.
-  // Convert to pread/fd-based async if profiling shows stalls.
+LangSlot FsFileReadBytes(LangModuleApi *api, LangSlot *args, int argc) {
   FsContext *ctx = GetFileCtx(api);
   if (ctx == nullptr || !ctx->isOpen) {
-    return api->MakeString("");
+    api->ThrowTypedError(api, "OSError", "file.readBytes: file is not open");
+    return api->MakeBytes(api, "", 0);
   }
 
   if (argc >= 1 && args[0].type == LANG_SLOT_INT) {
     int64_t count = args[0].value.intVal;
     if (count <= 0) {
-      return api->MakeString("");
+      api->ThrowTypedError(api, "ValueError", "file.readBytes: size must be positive");
+      return api->MakeBytes(api, "", 0);
     }
-    char *buf = (char *)malloc(static_cast<size_t>(count) + 1);
+    char *buf = (char *)malloc(static_cast<size_t>(count));
     if (buf == nullptr) {
-      return api->MakeString("");
+      api->ThrowTypedError(api, "OSError", "file.readBytes: out of memory");
+      return api->MakeBytes(api, "", 0);
     }
     size_t nRead = fread(buf, 1, static_cast<size_t>(count), ctx->fileHandle);
-    buf[nRead] = '\0';
-    if (!lang::common::IsValidUtf8(buf, nRead)) {
-      free(buf);
-      api->ThrowError(api, "file.read: content contains invalid UTF-8 bytes");
-      return api->MakeString("");
-    }
-    LangSlot result = api->MakeString(buf);
+    LangSlot result = api->MakeBytes(api, buf, nRead);
     free(buf);
     return result;
   }
 
-  // Read entire remaining content
+  // Read from current position to EOF
+  long long curPos = PlatformFileSize(ctx->fileHandle);
+  curPos = ftell(ctx->fileHandle);
   if (fseek(ctx->fileHandle, 0, SEEK_END) != 0) {
-    return api->MakeString("");
+    api->ThrowTypedError(api, "OSError", "file.readBytes: seek failed");
+    return api->MakeBytes(api, "", 0);
   }
-  long long fileSize = PlatformFileSize(ctx->fileHandle);
-  if (fileSize <= 0) {
-    fseek(ctx->fileHandle, 0, SEEK_SET);
-    return api->MakeString("");
+  long long endPos = PlatformFileSize(ctx->fileHandle);
+  long long remaining = endPos - curPos;
+  if (remaining <= 0) {
+    fseek(ctx->fileHandle, curPos, SEEK_SET);
+    return api->MakeBytes(api, "", 0);
   }
-  fseek(ctx->fileHandle, 0, SEEK_SET);
-  char *buf = (char *)malloc(static_cast<size_t>(fileSize) + 1);
+  fseek(ctx->fileHandle, curPos, SEEK_SET);
+  char *buf = (char *)malloc(static_cast<size_t>(remaining));
   if (buf == nullptr) {
-    return api->MakeString("");
+    api->ThrowTypedError(api, "OSError", "file.readBytes: out of memory");
+    return api->MakeBytes(api, "", 0);
   }
-  size_t nRead = fread(buf, 1, static_cast<size_t>(fileSize), ctx->fileHandle);
-  buf[nRead] = '\0';
-  if (!lang::common::IsValidUtf8(buf, nRead)) {
-    free(buf);
-    api->ThrowError(api, "file.read: content contains invalid UTF-8 bytes");
-    return api->MakeString("");
-  }
-  LangSlot result = api->MakeString(buf);
+  size_t nRead = fread(buf, 1, static_cast<size_t>(remaining), ctx->fileHandle);
+  LangSlot result = api->MakeBytes(api, buf, nRead);
   free(buf);
   return result;
+}
+
+LangSlot FsFileRead(LangModuleApi *api, LangSlot *args, int argc) {
+  // NOTE: Synchronous - FILE* is thread-local (glibc validates internal state).
+  FsContext *ctx = GetFileCtx(api);
+  if (ctx == nullptr || !ctx->isOpen) {
+    api->ThrowTypedError(api, "OSError", "file.read: file is not open");
+    return api->MakeString("");
+  }
+
+  bool binary = IsBinaryMode(ctx->mode);
+
+  // Helper to validate UTF-8 and return string, or bytes in binary mode
+  auto makeResult = [&](char *buf, size_t nRead) -> LangSlot {
+    if (binary) {
+      LangSlot result = api->MakeBytes(api, buf, nRead);
+      free(buf);
+      return result;
+    }
+    // Text mode: validate UTF-8
+    if (!lang::common::IsValidUtf8(buf, nRead)) {
+      ThrowUtf8ValueErrorCleanup(api, "file.read", buf, nRead, [buf]() { free(buf); });
+      return api->MakeString("");
+    }
+    buf[nRead] = '\0';
+    LangSlot result = api->MakeString(buf);
+    free(buf);
+    return result;
+  };
+
+  if (argc >= 1 && args[0].type == LANG_SLOT_INT) {
+    int64_t count = args[0].value.intVal;
+    if (count <= 0) {
+      api->ThrowTypedError(api, "ValueError", "file.read: size must be positive");
+      return api->MakeString("");
+    }
+    char *buf = (char *)malloc(static_cast<size_t>(count) + 1);
+    if (buf == nullptr) {
+      api->ThrowTypedError(api, "OSError", "file.read: out of memory");
+      return api->MakeString("");
+    }
+    size_t nRead = fread(buf, 1, static_cast<size_t>(count), ctx->fileHandle);
+    return makeResult(buf, nRead);
+  }
+
+  // Read from CURRENT position to EOF (fix bug: was resetting to 0)
+  long long curPos = ftell(ctx->fileHandle);
+  if (fseek(ctx->fileHandle, 0, SEEK_END) != 0) {
+    api->ThrowTypedError(api, "OSError", "file.read: seek failed");
+    return api->MakeString("");
+  }
+  long long endPos = PlatformFileSize(ctx->fileHandle);
+  long long remaining = endPos - curPos;
+  if (remaining <= 0) {
+    fseek(ctx->fileHandle, curPos, SEEK_SET);
+    return binary ? api->MakeBytes(api, "", 0) : api->MakeString("");
+  }
+  fseek(ctx->fileHandle, curPos, SEEK_SET);
+  char *buf = (char *)malloc(static_cast<size_t>(remaining) + 1);
+  if (buf == nullptr) {
+    api->ThrowTypedError(api, "OSError", "file.read: out of memory");
+    return api->MakeString("");
+  }
+  size_t nRead = fread(buf, 1, static_cast<size_t>(remaining), ctx->fileHandle);
+  return makeResult(buf, nRead);
+}
+
+LangSlot FsFileWriteBytes(LangModuleApi *api, LangSlot *args, int argc) {
+  FsContext *ctx = GetFileCtx(api);
+  if (ctx == nullptr || !ctx->isOpen) {
+    api->ThrowTypedError(api, "OSError", "file.writeBytes: file is not open");
+    return api->MakeInt(0);
+  }
+  if (argc < 1) {
+    api->ThrowTypedError(api, "TypeError", "file.writeBytes requires (data: bytes)");
+    return api->MakeInt(0);
+  }
+  const char *data = nullptr;
+  size_t dataLen = 0;
+  if (args[0].type == LANG_SLOT_BYTES) {
+    data = ((LangBytesBuffer *)args[0].value.ptrVal)->data;
+    dataLen = ((LangBytesBuffer *)args[0].value.ptrVal)->len;
+  } else if (args[0].type == LANG_SLOT_STRING) {
+    data = args[0].value.strVal;
+    dataLen = strlen(args[0].value.strVal);
+  } else {
+    api->ThrowTypedError(api, "TypeError", "file.writeBytes: data must be bytes or str");
+    return api->MakeInt(0);
+  }
+  size_t written = fwrite(data, 1, dataLen, ctx->fileHandle);
+  fflush(ctx->fileHandle);
+  return api->MakeInt(static_cast<long>(written));
 }
 
 LangSlot FsFileWrite(LangModuleApi *api, LangSlot *args, int argc) {
   // NOTE: Synchronous - FILE* is thread-local, fwrite is buffered and fast.
   FsContext *ctx = GetFileCtx(api);
-  if (ctx == nullptr || !ctx->isOpen || argc < 1) {
+  if (ctx == nullptr || !ctx->isOpen) {
+    api->ThrowTypedError(api, "OSError", "file.write: file is not open");
     return api->MakeInt(0);
   }
-  if (args[0].type != LANG_SLOT_STRING) {
+  if (argc < 1) {
+    api->ThrowTypedError(api, "TypeError", "file.write requires (data: str|bytes)");
     return api->MakeInt(0);
   }
-  size_t dataLen = strlen(args[0].value.strVal);
-  size_t written = fwrite(args[0].value.strVal, 1, dataLen, ctx->fileHandle);
+  bool binary = IsBinaryMode(ctx->mode);
+  const char *data = nullptr;
+  size_t dataLen = 0;
+  if (args[0].type == LANG_SLOT_STRING) {
+    data = args[0].value.strVal;
+    dataLen = strlen(args[0].value.strVal);
+  } else if (args[0].type == LANG_SLOT_BYTES) {
+    if (!binary) {
+      // SPEC: text mode write accepts str only; bytes require writeBytes
+      api->ThrowTypedError(api, "TypeError", "file.write: text mode does not accept bytes, use writeBytes");
+      return api->MakeInt(0);
+    }
+    data = ((LangBytesBuffer *)args[0].value.ptrVal)->data;
+    dataLen = ((LangBytesBuffer *)args[0].value.ptrVal)->len;
+  } else {
+    api->ThrowTypedError(api, "TypeError", "file.write: data must be str or bytes");
+    return api->MakeInt(0);
+  }
+  size_t written = fwrite(data, 1, dataLen, ctx->fileHandle);
   fflush(ctx->fileHandle);
-  return api->MakeInt(static_cast<long>(written == dataLen ? written : 0));
+  return api->MakeInt(static_cast<long>(written));
 }
 
 LangSlot FsFileSeek(LangModuleApi *api, LangSlot *args, int argc) {
   // NOTE: Synchronous - seek is fast (kernel metadata op). No async needed.
   FsContext *ctx = GetFileCtx(api);
-  if (ctx == nullptr || !ctx->isOpen || argc < 2) {
+  if (ctx == nullptr || !ctx->isOpen) {
+    api->ThrowTypedError(api, "OSError", "file.seek: file is not open");
     return api->MakeInt(-1);
   }
-  int64_t offset = 0;
+  if (argc < 1 || args[0].type != LANG_SLOT_INT) {
+    api->ThrowTypedError(api, "TypeError", "file.seek requires (offset: int[, whence: int])");
+    return api->MakeInt(-1);
+  }
+  int64_t offset = args[0].value.intVal;
   int whence = SEEK_SET;
-  if (args[0].type == LANG_SLOT_INT) {
-    offset = args[0].value.intVal;
-  }
-  if (args[1].type == LANG_SLOT_INT) {
+  if (argc >= 2) {
+    if (args[1].type != LANG_SLOT_INT) {
+      api->ThrowTypedError(api, "TypeError", "file.seek: whence must be int");
+      return api->MakeInt(-1);
+    }
     whence = static_cast<int>(args[1].value.intVal);
+    if (whence != 0 && whence != 1 && whence != 2) {
+      api->ThrowTypedError(api, "ValueError", "file.seek: whence must be 0 (SEEK_SET), 1 (SEEK_CUR), or 2 (SEEK_END)");
+      return api->MakeInt(-1);
+    }
   }
-  int result = fseek(ctx->fileHandle, static_cast<long>(offset), whence);
-  return api->MakeInt(static_cast<long>(result));
+  // Negative offset only valid for SEEK_CUR (1) and SEEK_END (2)
+  if (whence == SEEK_SET && offset < 0) {
+    api->ThrowTypedError(api, "ValueError", "file.seek: offset must be non-negative for SEEK_SET");
+    return api->MakeInt(-1);
+  }
+  if (fseek(ctx->fileHandle, static_cast<long>(offset), whence) != 0) {
+    api->ThrowTypedError(api, "OSError", "file.seek: seek failed");
+    return api->MakeInt(-1);
+  }
+  // Return new position (per SPEC: seek returns new position)
+  return api->MakeInt(ftell(ctx->fileHandle));
 }
 
 LangSlot FsFileTell(LangModuleApi *api, LangSlot *args, int argc) {
   // NOTE: Synchronous - tell is fast. No async needed.
   FsContext *ctx = GetFileCtx(api);
   if (ctx == nullptr || !ctx->isOpen) {
+    api->ThrowTypedError(api, "OSError", "file.tell: file is not open");
     return api->MakeInt(-1);
   }
   return api->MakeInt(ftell(ctx->fileHandle));
@@ -390,33 +666,122 @@ LangSlot FsFileReadline(LangModuleApi *api, LangSlot *args, int argc) {
   // NOTE: Synchronous - FILE* is thread-local, fgets is buffered.
   FsContext *ctx = GetFileCtx(api);
   if (ctx == nullptr || !ctx->isOpen) {
-    return api->MakeString("");
+    api->ThrowTypedError(api, "OSError", "file.readLine: file is not open");
+    return api->MakeVoid();
   }
+  bool keepNewline = true;
+  if (argc >= 1 && args[0].type == LANG_SLOT_BOOL) {
+    keepNewline = args[0].value.boolVal != 0;
+  }
+
+  // Read line into dynamically growing buffer (lines can exceed 4KB)
+  std::string line;
   char buf[4096];
-  if (fgets(buf, sizeof(buf), ctx->fileHandle) == nullptr) {
-    return api->MakeString("");
+  bool gotNewline = false;
+  while (!gotNewline) {
+    if (fgets(buf, sizeof(buf), ctx->fileHandle) == nullptr) {
+      // EOF or error
+      if (ferror(ctx->fileHandle)) {
+        api->ThrowTypedError(api, "OSError", "file.readLine: read error");
+        return api->MakeVoid();
+      }
+      // EOF: if we have partial data, return it; otherwise return void
+      if (line.empty()) {
+        return api->MakeVoid();
+      }
+      break;
+    }
+    size_t len = strlen(buf);
+    line.append(buf, len);
+    if (len > 0 && buf[len - 1] == '\n') {
+      gotNewline = true;
+    }
+    // If buffer not full, we reached EOF or newline
+    if (len < sizeof(buf) - 1) {
+      break;
+    }
   }
-  size_t len = strlen(buf);
-  if (len > 0 && buf[len - 1] == '\n') {
-    buf[len - 1] = '\0';
+
+  // Validate UTF-8
+  if (!lang::common::IsValidUtf8(line.data(), line.size())) {
+    api->ThrowTypedError(api, "ValueError", "file.readLine: line contains invalid UTF-8 bytes");
+    return api->MakeVoid();
   }
-  return api->MakeString(buf);
+
+  if (!keepNewline) {
+    // Strip trailing \n or \r\n
+    if (!line.empty()) {
+      if (line.back() == '\n') {
+        line.pop_back();
+        if (!line.empty() && line.back() == '\r') {
+          line.pop_back();
+        }
+      } else if (line.back() == '\r') {
+        line.pop_back();
+      }
+    }
+  }
+
+  return api->MakeString(line.c_str());
 }
 
 LangSlot FsFileReadlines(LangModuleApi *api, LangSlot *args, int argc) {
   // NOTE: Synchronous - FILE* is thread-local, fgets is buffered.
   FsContext *ctx = GetFileCtx(api);
   if (ctx == nullptr || !ctx->isOpen) {
+    api->ThrowTypedError(api, "OSError", "file.readLines: file is not open");
     return api->MakeList(api);
+  }
+  bool keepNewline = true;
+  if (argc >= 1 && args[0].type == LANG_SLOT_BOOL) {
+    keepNewline = args[0].value.boolVal != 0;
   }
   LangSlot list = api->MakeList(api);
   char buf[4096];
-  while (fgets(buf, sizeof(buf), ctx->fileHandle) != nullptr) {
-    size_t len = strlen(buf);
-    if (len > 0 && buf[len - 1] == '\n') {
-      buf[len - 1] = '\0';
+  std::string line;
+  while (true) {
+    if (fgets(buf, sizeof(buf), ctx->fileHandle) == nullptr) {
+      // Flush any remaining partial line (no trailing newline)
+      if (!line.empty()) {
+        if (!keepNewline && !line.empty()) {
+          if (line.back() == '\n') {
+            line.pop_back();
+            if (!line.empty() && line.back() == '\r') {
+              line.pop_back();
+            }
+          } else if (line.back() == '\r') {
+            line.pop_back();
+          }
+        }
+        if (!lang::common::IsValidUtf8(line.data(), line.size())) {
+          api->ThrowTypedError(api, "ValueError", "file.readLines: line contains invalid UTF-8 bytes");
+          return api->MakeList(api);
+        }
+        api->ListAppend(api, &list, api->MakeString(line.c_str()));
+      }
+      break;
     }
-    api->ListAppend(api, &list, api->MakeString(buf));
+    size_t len = strlen(buf);
+    line.append(buf, len);
+    if (len > 0 && buf[len - 1] == '\n') {
+      // Complete line
+      if (!keepNewline) {
+        if (line.back() == '\n') {
+          line.pop_back();
+          if (!line.empty() && line.back() == '\r') {
+            line.pop_back();
+          }
+        } else if (line.back() == '\r') {
+          line.pop_back();
+        }
+      }
+      if (!lang::common::IsValidUtf8(line.data(), line.size())) {
+        api->ThrowTypedError(api, "ValueError", "file.readLines: line contains invalid UTF-8 bytes");
+        return api->MakeList(api);
+      }
+      api->ListAppend(api, &list, api->MakeString(line.c_str()));
+      line.clear();
+    }
   }
   return list;
 }
@@ -426,14 +791,15 @@ LangSlot FsReadFile(LangModuleApi *api, LangSlot *args, int argc) {
   if (api->resumeContext != nullptr) {
     FsAsyncContext *ctx = (FsAsyncContext *)api->resumeContext;
     if (ctx->errorMsg != nullptr) {
-      FsAsyncContextFree(ctx);
+      RethrowAsyncError(api, ctx);  // frees ctx, then throws
       return api->MakeString("");
     }
     LangSlot result;
     if (ctx->content != nullptr) {
-      if (!lang::common::IsValidUtf8(ctx->content, strlen(ctx->content))) {
-        FsAsyncContextFree(ctx);
-        api->ThrowError(api, "readFile: file contains invalid UTF-8 bytes");
+      size_t contentLen = strlen(ctx->content);
+      if (!lang::common::IsValidUtf8(ctx->content, contentLen)) {
+        ThrowUtf8ValueErrorCleanup(api, "readFile", ctx->content, contentLen,
+                                   [ctx]() { FsAsyncContextFree(ctx); });
         return api->MakeString("");
       }
       result = api->MakeString(ctx->content);
@@ -453,16 +819,25 @@ LangSlot FsReadFile(LangModuleApi *api, LangSlot *args, int argc) {
 
   // Not in coroutine context - synchronous fallback
   if (api->heapFrame == nullptr) {
+    // Explicit directory check -- POSIX fopen("dir","rb") succeeds but reads fail
+    std::string origPath = args[0].value.strVal;
+    {
+      struct stat st;
+      if (PlatformStat(resolvedPath.c_str(), &st) == 0 && S_ISDIR(st.st_mode)) {
+        ThrowFsError(api, "IsADirectoryError", "readFile: path is a directory", origPath);
+        return api->MakeString("");
+      }
+    }
     FILE *fp = PlatformFopen(resolvedPath.c_str(), "rb");
     if (fp == nullptr) {
       if (errno == ENOENT) {
-        api->ThrowTypedError(api, "FileNotFoundError", "readFile: file not found");
+        ThrowFsErrnoError(api, "FileNotFoundError", "readFile: file not found", origPath, errno);
       } else if (errno == EACCES) {
-        api->ThrowTypedError(api, "PermissionError", "readFile: permission denied");
+        ThrowFsErrnoError(api, "PermissionError", "readFile: permission denied", origPath, errno);
       } else if (errno == EISDIR) {
-        api->ThrowTypedError(api, "IsADirectoryError", "readFile: path is a directory");
+        ThrowFsErrnoError(api, "IsADirectoryError", "readFile: path is a directory", origPath, errno);
       } else {
-        api->ThrowTypedError(api, "OSError", "readFile: cannot open file");
+        ThrowFsErrnoError(api, "OSError", "readFile: cannot open file", origPath, errno);
       }
       return api->MakeString("");
     }
@@ -485,8 +860,7 @@ LangSlot FsReadFile(LangModuleApi *api, LangSlot *args, int argc) {
     buf[nRead] = '\0';
     fclose(fp);
     if (!lang::common::IsValidUtf8(buf, nRead)) {
-      free(buf);
-      api->ThrowError(api, "readFile: file contains invalid UTF-8 bytes");
+      ThrowUtf8ValueErrorCleanup(api, "readFile", buf, nRead, [buf]() { free(buf); });
       return api->MakeString("");
     }
     LangSlot result = api->MakeString(buf);
@@ -499,6 +873,7 @@ LangSlot FsReadFile(LangModuleApi *api, LangSlot *args, int argc) {
   actx->langCoro = api->heapFrame;
   actx->langApi = api;
   actx->path = strdup(resolvedPath.c_str());
+  actx->origPath = strdup(args[0].value.strVal);
 
   FsInitCoro(api);
 
@@ -506,9 +881,16 @@ LangSlot FsReadFile(LangModuleApi *api, LangSlot *args, int argc) {
     .func =
       [](void *c) {
         auto *ac = (FsAsyncContext *)c;
+        // Explicit directory check -- POSIX fopen("dir","rb") succeeds
+        struct stat st;
+        if (PlatformStat(ac->path, &st) == 0 && S_ISDIR(st.st_mode)) {
+          ac->errorMsg = strdup("readFile: path is a directory");
+          ac->errorType = "IsADirectoryError";
+          return;
+        }
         FILE *fp = PlatformFopen(ac->path, "rb");
         if (fp == nullptr) {
-          ac->errorMsg = strdup("readFile: cannot open file");
+          RecordOpenFailure(ac, "readFile", ac->origPath);
           return;
         }
         if (fseek(fp, 0, SEEK_END) != 0) {
@@ -556,8 +938,8 @@ LangSlot FsReadBytes(LangModuleApi *api, LangSlot *args, int argc) {
   if (api->resumeContext != nullptr) {
     FsAsyncContext *ctx = (FsAsyncContext *)api->resumeContext;
     if (ctx->errorMsg != nullptr) {
-      FsAsyncContextFree(ctx);
-      return api->MakeString("");
+      RethrowAsyncError(api, ctx);  // frees ctx, then throws
+      return api->MakeBytes(api, "", 0);
     }
     LangSlot result;
     if (ctx->content != nullptr) {
@@ -570,6 +952,7 @@ LangSlot FsReadBytes(LangModuleApi *api, LangSlot *args, int argc) {
   }
 
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
+    api->ThrowTypedError(api, "TypeError", "readBytes requires a string path");
     return api->MakeBytes(api, "", 0);
   }
 
@@ -579,10 +962,20 @@ LangSlot FsReadBytes(LangModuleApi *api, LangSlot *args, int argc) {
   if (api->heapFrame == nullptr) {
     FILE *fp = PlatformFopen(resolvedPath.c_str(), "rb");
     if (fp == nullptr) {
+      if (errno == ENOENT) {
+        api->ThrowTypedError(api, "FileNotFoundError", "readBytes: file not found");
+      } else if (errno == EACCES) {
+        api->ThrowTypedError(api, "PermissionError", "readBytes: permission denied");
+      } else if (errno == EISDIR) {
+        api->ThrowTypedError(api, "IsADirectoryError", "readBytes: path is a directory");
+      } else {
+        api->ThrowTypedError(api, "OSError", "readBytes: cannot open file");
+      }
       return api->MakeBytes(api, "", 0);
     }
     if (fseek(fp, 0, SEEK_END) != 0) {
       fclose(fp);
+      api->ThrowTypedError(api, "OSError", "readBytes: seek failed");
       return api->MakeBytes(api, "", 0);
     }
     long long fileSize = PlatformFileSize(fp);
@@ -594,6 +987,7 @@ LangSlot FsReadBytes(LangModuleApi *api, LangSlot *args, int argc) {
     char *buf = (char *)malloc(static_cast<size_t>(fileSize));
     if (buf == nullptr) {
       fclose(fp);
+      api->ThrowTypedError(api, "OSError", "readBytes: out of memory");
       return api->MakeBytes(api, "", 0);
     }
     size_t nRead = fread(buf, 1, static_cast<size_t>(fileSize), fp);
@@ -608,6 +1002,7 @@ LangSlot FsReadBytes(LangModuleApi *api, LangSlot *args, int argc) {
   actx->langCoro = api->heapFrame;
   actx->langApi = api;
   actx->path = strdup(resolvedPath.c_str());
+  actx->origPath = strdup(args[0].value.strVal);
 
   FsInitCoro(api);
 
@@ -617,7 +1012,7 @@ LangSlot FsReadBytes(LangModuleApi *api, LangSlot *args, int argc) {
         auto *ac = (FsAsyncContext *)c;
         FILE *fp = PlatformFopen(ac->path, "rb");
         if (fp == nullptr) {
-          ac->errorMsg = strdup("readBytes: cannot open file");
+          RecordOpenFailure(ac, "readBytes", ac->origPath);
           return;
         }
         if (fseek(fp, 0, SEEK_END) != 0) {
@@ -657,38 +1052,68 @@ LangSlot FsReadBytes(LangModuleApi *api, LangSlot *args, int argc) {
   });
 
   api->CoroBlockWithCleanup(api, actx, FsCoroContextCleanup);
-  return api->MakeString("");
+  return api->MakeBytes(api, "", 0);
 }
 
 LangSlot FsWriteFile(LangModuleApi *api, LangSlot *args, int argc) {
-  // Resume: fwrite completed, return bool
+  // Resume: fwrite completed
   if (api->resumeContext != nullptr) {
     FsAsyncContext *ctx = (FsAsyncContext *)api->resumeContext;
     if (ctx->errorMsg != nullptr) {
-      FsAsyncContextFree(ctx);
-      return api->MakeBool(0);
+      RethrowAsyncError(api, ctx);  // frees ctx, then throws
+      return api->MakeVoid();
     }
-    LangSlot result = api->MakeBool(ctx->resultBool);
+    if (!ctx->resultBool && ctx->errorMsg == nullptr) {
+      api->ThrowTypedError(api, "OSError", "writeFile: partial write");
+    }
     FsAsyncContextFree(ctx);
-    return result;
+    return api->MakeVoid();
   }
 
-  if (argc < 2 || args[0].type != LANG_SLOT_STRING || args[1].type != LANG_SLOT_STRING) {
-    return api->MakeBool(0);
+  if (argc < 2 || args[0].type != LANG_SLOT_STRING) {
+    api->ThrowTypedError(api, "TypeError", "writeFile requires (path: str, content: str|bytes)");
+    return api->MakeVoid();
   }
 
   std::string resolvedPath = ResolvePath(args[0].value.strVal);
 
+  // Extract data from str or bytes
+  const char *data = nullptr;
+  size_t dataLen = 0;
+  if (args[1].type == LANG_SLOT_STRING) {
+    data = args[1].value.strVal;
+    dataLen = strlen(args[1].value.strVal);
+  } else if (args[1].type == LANG_SLOT_BYTES) {
+    data = ((LangBytesBuffer *)args[1].value.ptrVal)->data;
+    dataLen = ((LangBytesBuffer *)args[1].value.ptrVal)->len;
+  } else {
+    api->ThrowTypedError(api, "TypeError", "writeFile: content must be str or bytes");
+    return api->MakeVoid();
+  }
+
   // Not in coroutine context - synchronous fallback
   if (api->heapFrame == nullptr) {
-    FILE *fp = PlatformFopen(resolvedPath.c_str(), "w");
+    FILE *fp = PlatformFopen(resolvedPath.c_str(), "wb");
     if (fp == nullptr) {
-      return api->MakeBool(0);
+      std::string origPath = args[0].value.strVal;
+      if (errno == ENOENT) {
+        ThrowFsErrnoError(api, "FileNotFoundError", "writeFile: parent directory does not exist", origPath, errno);
+      } else if (errno == EACCES) {
+        ThrowFsErrnoError(api, "PermissionError", "writeFile: permission denied", origPath, errno);
+      } else if (errno == EISDIR) {
+        ThrowFsErrnoError(api, "IsADirectoryError", "writeFile: path is a directory", origPath, errno);
+      } else {
+        ThrowFsErrnoError(api, "OSError", "writeFile: cannot open file for writing", origPath, errno);
+      }
+      return api->MakeVoid();
     }
-    size_t dataLen = strlen(args[1].value.strVal);
-    size_t written = fwrite(args[1].value.strVal, 1, dataLen, fp);
+    size_t written = fwrite(data, 1, dataLen, fp);
     fclose(fp);
-    return api->MakeBool(written == dataLen ? 1 : 0);
+    if (written != dataLen) {
+      api->ThrowTypedError(api, "OSError", "writeFile: partial write");
+      return api->MakeVoid();
+    }
+    return api->MakeVoid();
   }
 
   // First call: dispatch writeFile to background thread, yield
@@ -696,8 +1121,15 @@ LangSlot FsWriteFile(LangModuleApi *api, LangSlot *args, int argc) {
   actx->langCoro = api->heapFrame;
   actx->langApi = api;
   actx->path = strdup(resolvedPath.c_str());
-  actx->content = strdup(args[1].value.strVal);
-  actx->contentLen = static_cast<long>(strlen(args[1].value.strVal));
+  actx->origPath = strdup(args[0].value.strVal);
+  actx->content = (char *)malloc(dataLen);
+  if (actx->content == nullptr) {
+    FsAsyncContextFree(actx);
+    api->ThrowTypedError(api, "OSError", "writeFile: out of memory");
+    return api->MakeVoid();
+  }
+  memcpy(actx->content, data, dataLen);
+  actx->contentLen = static_cast<long>(dataLen);
   actx->resultBool = 0;
 
   FsInitCoro(api);
@@ -706,9 +1138,9 @@ LangSlot FsWriteFile(LangModuleApi *api, LangSlot *args, int argc) {
     .func =
       [](void *c) {
         auto *ac = (FsAsyncContext *)c;
-        FILE *fp = PlatformFopen(ac->path, "w");
+        FILE *fp = PlatformFopen(ac->path, "wb");
         if (fp == nullptr) {
-          ac->errorMsg = strdup("writeFile: cannot open file");
+          RecordOpenFailure(ac, "writeFile", ac->origPath);
           return;
         }
         size_t written = fwrite(ac->content, 1, static_cast<size_t>(ac->contentLen), fp);
@@ -729,12 +1161,13 @@ LangSlot FsWriteFile(LangModuleApi *api, LangSlot *args, int argc) {
   });
 
   api->CoroBlockWithCleanup(api, actx, FsCoroContextCleanup);
-  return api->MakeBool(0);
+  return api->MakeVoid();
 }
 
 // NOTE: Synchronous - metadata ops are fast (< 1ms). Convert to async if profiling shows stalls.
 LangSlot FsExists(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
+    api->ThrowTypedError(api, "TypeError", "exists requires a string path");
     return api->MakeBool(0);
   }
   std::string resolvedPath = ResolvePath(args[0].value.strVal);
@@ -744,51 +1177,106 @@ LangSlot FsExists(LangModuleApi *api, LangSlot *args, int argc) {
 
 LangSlot FsRemove(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
-    return api->MakeBool(0);
+    api->ThrowTypedError(api, "TypeError", "removeFile requires a string path");
+    return api->MakeVoid();
   }
+  std::string origPath = args[0].value.strVal;
   std::string resolvedPath = ResolvePath(args[0].value.strVal);
-  return api->MakeBool(PlatformRemove(resolvedPath.c_str()) == 0);
+  // Check if path is a directory -- removeFile only removes files (SPEC fix)
+  struct stat st;
+  if (PlatformStat(resolvedPath.c_str(), &st) == 0 && S_ISDIR(st.st_mode)) {
+    ThrowFsError(api, "IsADirectoryError", "removeFile: path is a directory, use removeTree instead", origPath);
+    return api->MakeVoid();
+  }
+  if (PlatformRemove(resolvedPath.c_str()) != 0) {
+    if (errno == ENOENT) {
+      ThrowFsErrnoError(api, "FileNotFoundError", "removeFile: file does not exist", origPath, errno);
+    } else if (errno == EACCES) {
+      ThrowFsErrnoError(api, "PermissionError", "removeFile: permission denied", origPath, errno);
+    } else {
+      ThrowFsErrnoError(api, "OSError", "removeFile: failed to remove file", origPath, errno);
+    }
+    return api->MakeVoid();
+  }
+  return api->MakeVoid();
 }
 
 LangSlot FsRename(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 2 || args[0].type != LANG_SLOT_STRING || args[1].type != LANG_SLOT_STRING) {
-    return api->MakeBool(0);
+    api->ThrowTypedError(api, "TypeError", "rename requires (old: str, new: str)");
+    return api->MakeVoid();
   }
+  std::string origOld = args[0].value.strVal;
   std::string resolvedOld = ResolvePath(args[0].value.strVal);
   std::string resolvedNew = ResolvePath(args[1].value.strVal);
-  return api->MakeBool(PlatformRename(resolvedOld.c_str(), resolvedNew.c_str()) == 0);
+  if (PlatformRename(resolvedOld.c_str(), resolvedNew.c_str()) != 0) {
+    if (errno == ENOENT) {
+      ThrowFsErrnoError(api, "FileNotFoundError", "rename: source path does not exist", origOld, errno);
+    } else if (errno == EACCES) {
+      ThrowFsErrnoError(api, "PermissionError", "rename: permission denied", origOld, errno);
+    } else if (errno == EXDEV) {
+      ThrowFsErrnoError(api, "OSError", "rename: cross-device link (EXDEV), use copyFile + removeFile instead",
+                        origOld, errno);
+    } else {
+      ThrowFsErrnoError(api, "OSError", "rename: failed to rename", origOld, errno);
+    }
+    return api->MakeVoid();
+  }
+  return api->MakeVoid();
 }
 
 LangSlot FsCopy(LangModuleApi *api, LangSlot *args, int argc) {
-  // Resume: copy completed, return bool
+  // Resume: copy completed
   if (api->resumeContext != nullptr) {
     FsAsyncContext *ctx = (FsAsyncContext *)api->resumeContext;
     if (ctx->errorMsg != nullptr) {
-      FsAsyncContextFree(ctx);
-      return api->MakeBool(0);
+      RethrowAsyncError(api, ctx);  // frees ctx, then throws
+      return api->MakeVoid();
     }
-    LangSlot result = api->MakeBool(ctx->resultBool);
+    if (!ctx->resultBool && ctx->errorMsg == nullptr) {
+      api->ThrowTypedError(api, "OSError", "copyFile: I/O error during copy");
+    }
     FsAsyncContextFree(ctx);
-    return result;
+    return api->MakeVoid();
   }
 
   if (argc < 2 || args[0].type != LANG_SLOT_STRING || args[1].type != LANG_SLOT_STRING) {
-    return api->MakeBool(0);
+    api->ThrowTypedError(api, "TypeError", "copyFile requires (src: str, dst: str)");
+    return api->MakeVoid();
   }
 
   std::string resolvedSrc = ResolvePath(args[0].value.strVal);
   std::string resolvedDst = ResolvePath(args[1].value.strVal);
 
+  // Check if source is a directory -- copyFile only copies files (SPEC)
+  std::string origSrc = args[0].value.strVal;
+  struct stat srcStat;
+  if (PlatformStat(resolvedSrc.c_str(), &srcStat) != 0) {
+    ThrowFsErrnoError(api, "FileNotFoundError", "copyFile: source does not exist", origSrc, errno);
+    return api->MakeVoid();
+  }
+  if (S_ISDIR(srcStat.st_mode)) {
+    ThrowFsError(api, "IsADirectoryError", "copyFile: source is a directory, use copyTree instead", origSrc);
+    return api->MakeVoid();
+  }
+
   // Not in coroutine context - synchronous fallback
   if (api->heapFrame == nullptr) {
     FILE *src = PlatformFopen(resolvedSrc.c_str(), "rb");
     if (src == nullptr) {
-      return api->MakeBool(0);
+      ThrowFsErrnoError(api, "OSError", "copyFile: cannot open source file", origSrc, errno);
+      return api->MakeVoid();
     }
     FILE *dst = PlatformFopen(resolvedDst.c_str(), "wb");
     if (dst == nullptr) {
       fclose(src);
-      return api->MakeBool(0);
+      if (errno == EACCES) {
+        ThrowFsErrnoError(api, "PermissionError", "copyFile: cannot create destination file", args[1].value.strVal,
+                          errno);
+      } else {
+        ThrowFsErrnoError(api, "OSError", "copyFile: cannot create destination file", args[1].value.strVal, errno);
+      }
+      return api->MakeVoid();
     }
     bool ok = true;
     char buf[4096];
@@ -807,7 +1295,11 @@ LangSlot FsCopy(LangModuleApi *api, LangSlot *args, int argc) {
     }
     fclose(src);
     fclose(dst);
-    return api->MakeBool(ok ? 1 : 0);
+    if (!ok) {
+      api->ThrowTypedError(api, "OSError", "copyFile: I/O error during copy");
+      return api->MakeVoid();
+    }
+    return api->MakeVoid();
   }
 
   // First call: dispatch copy to background thread, yield
@@ -816,6 +1308,7 @@ LangSlot FsCopy(LangModuleApi *api, LangSlot *args, int argc) {
   actx->langApi = api;
   actx->path = strdup(resolvedSrc.c_str());
   actx->destPath = strdup(resolvedDst.c_str());
+  actx->origPath = strdup(args[0].value.strVal);
   actx->resultBool = 0;
 
   FsInitCoro(api);
@@ -826,13 +1319,13 @@ LangSlot FsCopy(LangModuleApi *api, LangSlot *args, int argc) {
         auto *ac = (FsAsyncContext *)c;
         FILE *src = PlatformFopen(ac->path, "rb");
         if (src == nullptr) {
-          ac->errorMsg = strdup("copy: cannot open source file");
+          RecordOpenFailure(ac, "copyFile", ac->origPath);
           return;
         }
         FILE *dst = PlatformFopen(ac->destPath, "wb");
         if (dst == nullptr) {
           fclose(src);
-          ac->errorMsg = strdup("copy: cannot open destination file");
+          RecordOpenFailure(ac, "copyFile", ac->destPath);
           return;
         }
         bool ok = true;
@@ -868,7 +1361,7 @@ LangSlot FsCopy(LangModuleApi *api, LangSlot *args, int argc) {
   });
 
   api->CoroBlockWithCleanup(api, actx, FsCoroContextCleanup);
-  return api->MakeBool(0);
+  return api->MakeVoid();
 }
 
 // NOTE: Synchronous - metadata ops are fast (< 1ms).
@@ -878,6 +1371,7 @@ LangSlot FsMkdir(LangModuleApi *api, LangSlot *args, int argc) {
     return api->MakeVoid();
   }
   std::string resolvedPath = ResolvePath(args[0].value.strVal);
+  std::string origPath = args[0].value.strVal;
   bool recursive = false;
   bool existOk = false;
   if (argc >= 2 && args[1].type == LANG_SLOT_BOOL) {
@@ -886,26 +1380,41 @@ LangSlot FsMkdir(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc >= 3 && args[2].type == LANG_SLOT_BOOL) {
     existOk = args[2].value.boolVal;
   }
-  std::error_code ec;
-  if (recursive) {
-    std::filesystem::create_directories(resolvedPath, ec);
-  } else {
-    std::filesystem::create_directory(resolvedPath, ec);
-  }
-  if (ec) {
-    if (ec == std::errc::file_exists && existOk) {
-      // OK — directory already exists and existOk=true
-    } else if (ec == std::errc::file_exists) {
-      api->ThrowTypedError(api, "FileExistsError", "mkDir: directory already exists");
-      return api->MakeVoid();
-    } else if (ec == std::errc::no_such_file_or_directory) {
-      api->ThrowTypedError(api, "FileNotFoundError", "mkDir: parent directory does not exist");
-      return api->MakeVoid();
-    } else {
-      api->ThrowTypedError(api, "OSError", "mkDir: failed to create directory");
+
+  // Pre-check: existing path. NOTE: std::filesystem::create_directory returns
+  // false WITHOUT setting ec when the directory already exists, so the
+  // FileExistsError decision must be made here.
+  {
+    struct stat st;
+    if (PlatformStat(resolvedPath.c_str(), &st) == 0) {
+      if (S_ISDIR(st.st_mode)) {
+        if (!existOk) {
+          ThrowFsError(api, "FileExistsError", "mkDir: directory already exists", origPath);
+        }
+        return api->MakeVoid();
+      }
+      // Path exists but is not a directory (a file) -- always an error
+      ThrowFsError(api, "FileExistsError", "mkDir: path exists and is not a directory", origPath);
       return api->MakeVoid();
     }
   }
+
+  std::error_code ec;
+  bool created = false;
+  if (recursive) {
+    created = std::filesystem::create_directories(resolvedPath, ec);
+  } else {
+    created = std::filesystem::create_directory(resolvedPath, ec);
+  }
+  if (ec) {
+    if (ec == std::errc::no_such_file_or_directory) {
+      ThrowFsError(api, "FileNotFoundError", "mkDir: parent directory does not exist", origPath);
+      return api->MakeVoid();
+    }
+    ThrowFsError(api, "OSError", "mkDir: failed to create directory", origPath);
+    return api->MakeVoid();
+  }
+  (void)created;
   return api->MakeVoid();
 }
 
@@ -914,6 +1423,7 @@ LangSlot FsRmdir(LangModuleApi *api, LangSlot *args, int argc) {
     api->ThrowTypedError(api, "TypeError", "removeDir requires a string path");
     return api->MakeVoid();
   }
+  std::string origPath = args[0].value.strVal;
   std::string resolvedPath = ResolvePath(args[0].value.strVal);
 #ifdef _WIN32
   std::wstring wpath = U8ToWide(resolvedPath.c_str());
@@ -923,13 +1433,15 @@ LangSlot FsRmdir(LangModuleApi *api, LangSlot *args, int argc) {
 #endif
   if (rmResult != 0) {
     if (errno == ENOENT) {
-      api->ThrowTypedError(api, "FileNotFoundError", "removeDir: directory does not exist");
+      ThrowFsErrnoError(api, "FileNotFoundError", "removeDir: directory does not exist", origPath, errno);
     } else if (errno == ENOTEMPTY || errno == EEXIST) {
-      api->ThrowTypedError(api, "OSError", "removeDir: directory not empty");
+      ThrowFsErrnoError(api, "OSError", "removeDir: directory not empty", origPath, errno);
     } else if (errno == ENOTDIR) {
-      api->ThrowTypedError(api, "NotADirectoryError", "removeDir: path is not a directory");
+      ThrowFsErrnoError(api, "NotADirectoryError", "removeDir: path is not a directory", origPath, errno);
+    } else if (errno == EACCES) {
+      ThrowFsErrnoError(api, "PermissionError", "removeDir: permission denied", origPath, errno);
     } else {
-      api->ThrowTypedError(api, "OSError", "removeDir: failed to remove directory");
+      ThrowFsErrnoError(api, "OSError", "removeDir: failed to remove directory", origPath, errno);
     }
     return api->MakeVoid();
   }
@@ -938,9 +1450,29 @@ LangSlot FsRmdir(LangModuleApi *api, LangSlot *args, int argc) {
 
 LangSlot FsListdir(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
+    api->ThrowTypedError(api, "TypeError", "listDir requires a string path");
     return api->MakeList(api);
   }
   std::string resolvedPath = ResolvePath(args[0].value.strVal);
+
+  // Check path type first
+  std::string origPath = args[0].value.strVal;
+  struct stat st;
+  if (PlatformStat(resolvedPath.c_str(), &st) != 0) {
+    if (errno == ENOENT) {
+      ThrowFsErrnoError(api, "FileNotFoundError", "listDir: directory does not exist", origPath, errno);
+    } else if (errno == EACCES) {
+      ThrowFsErrnoError(api, "PermissionError", "listDir: permission denied", origPath, errno);
+    } else {
+      ThrowFsErrnoError(api, "OSError", "listDir: cannot stat path", origPath, errno);
+    }
+    return api->MakeList(api);
+  }
+  if (!S_ISDIR(st.st_mode)) {
+    ThrowFsErrnoError(api, "NotADirectoryError", "listDir: path is not a directory", origPath, ENOTDIR);
+    return api->MakeList(api);
+  }
+
   LangSlot list = api->MakeList(api);
 #ifdef _WIN32
   // Build the search pattern from the UTF-8 path via the wide API. Constructing
@@ -951,6 +1483,7 @@ LangSlot FsListdir(LangModuleApi *api, LangSlot *args, int argc) {
   WIN32_FIND_DATAW findData;
   HANDLE hFind = FindFirstFileW(searchPath.c_str(), &findData);
   if (hFind == INVALID_HANDLE_VALUE) {
+    api->ThrowTypedError(api, "OSError", "listDir: FindFirstFileW failed");
     return list;
   }
   do {
@@ -974,6 +1507,11 @@ LangSlot FsListdir(LangModuleApi *api, LangSlot *args, int argc) {
 #else
   DIR *dir = opendir(resolvedPath.c_str());
   if (dir == nullptr) {
+    if (errno == EACCES) {
+      api->ThrowTypedError(api, "PermissionError", "listDir: permission denied");
+    } else {
+      api->ThrowTypedError(api, "OSError", "listDir: cannot open directory");
+    }
     return list;
   }
   struct dirent *entry;
@@ -990,6 +1528,7 @@ LangSlot FsListdir(LangModuleApi *api, LangSlot *args, int argc) {
 
 LangSlot FsIsdir(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
+    api->ThrowTypedError(api, "TypeError", "isDir requires a string path");
     return api->MakeBool(0);
   }
   std::string resolvedPath = ResolvePath(args[0].value.strVal);
@@ -1002,6 +1541,7 @@ LangSlot FsIsdir(LangModuleApi *api, LangSlot *args, int argc) {
 
 LangSlot FsIsfile(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
+    api->ThrowTypedError(api, "TypeError", "isFile requires a string path");
     return api->MakeBool(0);
   }
   std::string resolvedPath = ResolvePath(args[0].value.strVal);
@@ -1014,11 +1554,24 @@ LangSlot FsIsfile(LangModuleApi *api, LangSlot *args, int argc) {
 
 LangSlot FsSize(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
-    return api->MakeInt(0);
+    api->ThrowTypedError(api, "TypeError", "size requires a string path");
+    return api->MakeInt(-1);
   }
   std::string resolvedPath = ResolvePath(args[0].value.strVal);
+  std::string origPath = args[0].value.strVal;
   struct stat st;
   if (PlatformStat(resolvedPath.c_str(), &st) != 0) {
+    if (errno == ENOENT) {
+      ThrowFsErrnoError(api, "FileNotFoundError", "size: file does not exist", origPath, errno);
+    } else if (errno == EACCES) {
+      ThrowFsErrnoError(api, "PermissionError", "size: permission denied", origPath, errno);
+    } else {
+      ThrowFsErrnoError(api, "OSError", "size: cannot stat file", origPath, errno);
+    }
+    return api->MakeInt(-1);
+  }
+  // Directory returns -1 (impl-defined, per SPEC)
+  if (S_ISDIR(st.st_mode)) {
     return api->MakeInt(-1);
   }
   return api->MakeInt(static_cast<long>(st.st_size));
@@ -1026,11 +1579,20 @@ LangSlot FsSize(LangModuleApi *api, LangSlot *args, int argc) {
 
 LangSlot FsRealpath(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
-    api->ThrowError(api, "realpath requires a string argument");
+    api->ThrowTypedError(api, "TypeError", "realpath requires a string argument");
     return api->MakeVoid();
   }
-  std::string resolved = ResolvePath(args[0].value.strVal);
-  return api->MakeString(resolved.c_str());
+  // SPEC: realpath no longer expands ~ (path.expandUser handles that)
+  // Only do lexical normalization + symlink resolution
+  std::error_code ec;
+  auto normalized = fs::weakly_canonical(args[0].value.strVal, ec);
+  std::string result;
+  if (!ec) {
+    result = normalized.string();
+  } else {
+    result = args[0].value.strVal;
+  }
+  return api->MakeString(result.c_str());
 }
 
 // ========== New function implementations ==========
@@ -1040,10 +1602,15 @@ LangSlot FsWriteBytes(LangModuleApi *api, LangSlot *args, int argc) {
     api->ThrowTypedError(api, "TypeError", "writeBytes requires (path: str, data: bytes)");
     return api->MakeVoid();
   }
+  std::string origPath = args[0].value.strVal;
   std::string resolvedPath = ResolvePath(args[0].value.strVal);
   FILE *fp = PlatformFopen(resolvedPath.c_str(), "wb");
   if (fp == nullptr) {
-    api->ThrowTypedError(api, "OSError", "writeBytes: cannot open file for writing");
+    if (errno == ENOENT) {
+      ThrowFsErrnoError(api, "FileNotFoundError", "writeBytes: parent directory does not exist", origPath, errno);
+    } else {
+      ThrowFsErrnoError(api, "OSError", "writeBytes: cannot open file for writing", origPath, errno);
+    }
     return api->MakeVoid();
   }
   const char *data = nullptr;
@@ -1073,10 +1640,15 @@ LangSlot FsAppendFile(LangModuleApi *api, LangSlot *args, int argc) {
     api->ThrowTypedError(api, "TypeError", "appendFile requires (path: str, content: str|bytes)");
     return api->MakeVoid();
   }
+  std::string origPath = args[0].value.strVal;
   std::string resolvedPath = ResolvePath(args[0].value.strVal);
   FILE *fp = PlatformFopen(resolvedPath.c_str(), "a");
   if (fp == nullptr) {
-    api->ThrowTypedError(api, "OSError", "appendFile: cannot open file for appending");
+    if (errno == ENOENT) {
+      ThrowFsErrnoError(api, "FileNotFoundError", "appendFile: parent directory does not exist", origPath, errno);
+    } else {
+      ThrowFsErrnoError(api, "OSError", "appendFile: cannot open file for appending", origPath, errno);
+    }
     return api->MakeVoid();
   }
   const char *data = nullptr;
@@ -1095,7 +1667,7 @@ LangSlot FsAppendFile(LangModuleApi *api, LangSlot *args, int argc) {
   size_t written = fwrite(data, 1, dataLen, fp);
   fclose(fp);
   if (written != dataLen) {
-    api->ThrowTypedError(api, "OSError", "appendFile: partial write");
+    ThrowFsError(api, "OSError", "appendFile: partial write", origPath);
     return api->MakeVoid();
   }
   return api->MakeVoid();
@@ -1106,15 +1678,16 @@ LangSlot FsRemoveTree(LangModuleApi *api, LangSlot *args, int argc) {
     api->ThrowTypedError(api, "TypeError", "removeTree requires a string path");
     return api->MakeVoid();
   }
+  std::string origPath = args[0].value.strVal;
   std::string resolvedPath = ResolvePath(args[0].value.strVal);
   std::error_code ec;
   if (!std::filesystem::exists(resolvedPath, ec)) {
-    api->ThrowTypedError(api, "FileNotFoundError", "removeTree: path does not exist");
+    ThrowFsError(api, "FileNotFoundError", "removeTree: path does not exist", origPath);
     return api->MakeVoid();
   }
   std::filesystem::remove_all(resolvedPath, ec);
   if (ec) {
-    api->ThrowTypedError(api, "OSError", "removeTree: failed to remove path");
+    ThrowFsError(api, "OSError", "removeTree: failed to remove path", origPath);
     return api->MakeVoid();
   }
   return api->MakeVoid();
@@ -1127,18 +1700,19 @@ LangSlot FsCopyTree(LangModuleApi *api, LangSlot *args, int argc) {
   }
   std::string srcPath = ResolvePath(args[0].value.strVal);
   std::string dstPath = ResolvePath(args[1].value.strVal);
+  std::string origSrc = args[0].value.strVal;
   std::error_code ec;
   if (!std::filesystem::exists(srcPath, ec)) {
-    api->ThrowTypedError(api, "FileNotFoundError", "copyTree: source does not exist");
+    ThrowFsError(api, "FileNotFoundError", "copyTree: source does not exist", origSrc);
     return api->MakeVoid();
   }
   if (std::filesystem::exists(dstPath, ec) && !std::filesystem::is_empty(dstPath, ec)) {
-    api->ThrowTypedError(api, "FileExistsError", "copyTree: destination exists and is not empty");
+    ThrowFsError(api, "FileExistsError", "copyTree: destination exists and is not empty", args[1].value.strVal);
     return api->MakeVoid();
   }
   std::filesystem::copy(srcPath, dstPath, std::filesystem::copy_options::recursive, ec);
   if (ec) {
-    api->ThrowTypedError(api, "OSError", "copyTree: failed to copy");
+    ThrowFsError(api, "OSError", "copyTree: failed to copy", origSrc);
     return api->MakeVoid();
   }
   return api->MakeVoid();
@@ -1146,6 +1720,7 @@ LangSlot FsCopyTree(LangModuleApi *api, LangSlot *args, int argc) {
 
 LangSlot FsIslink(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
+    api->ThrowTypedError(api, "TypeError", "isLink requires a string path");
     return api->MakeBool(0);
   }
   std::string resolvedPath = ResolvePath(args[0].value.strVal);
@@ -1158,10 +1733,11 @@ LangSlot FsStat(LangModuleApi *api, LangSlot *args, int argc) {
     api->ThrowTypedError(api, "TypeError", "stat requires a string path");
     return api->MakeVoid();
   }
+  std::string origPath = args[0].value.strVal;
   std::string resolvedPath = ResolvePath(args[0].value.strVal);
   struct stat st;
   if (PlatformStat(resolvedPath.c_str(), &st) != 0) {
-    api->ThrowTypedError(api, "FileNotFoundError", "stat: path does not exist");
+    ThrowFsErrnoError(api, "FileNotFoundError", "stat: path does not exist", origPath, errno);
     return api->MakeVoid();
   }
   LangSlot result = api->MakeObject(api);
@@ -1181,9 +1757,10 @@ LangSlot FsChmod(LangModuleApi *api, LangSlot *args, int argc) {
     api->ThrowTypedError(api, "TypeError", "chmod requires (path: str, mode: int)");
     return api->MakeVoid();
   }
+  std::string origPath = args[0].value.strVal;
   std::string resolvedPath = ResolvePath(args[0].value.strVal);
   if (chmod(resolvedPath.c_str(), static_cast<mode_t>(args[1].value.intVal)) != 0) {
-    api->ThrowTypedError(api, "OSError", "chmod: failed to change permissions");
+    ThrowFsErrnoError(api, "OSError", "chmod: failed to change permissions", origPath, errno);
     return api->MakeVoid();
   }
   return api->MakeVoid();
@@ -1194,10 +1771,11 @@ LangSlot FsTouch(LangModuleApi *api, LangSlot *args, int argc) {
     api->ThrowTypedError(api, "TypeError", "touch requires a string path");
     return api->MakeVoid();
   }
+  std::string origPath = args[0].value.strVal;
   std::string resolvedPath = ResolvePath(args[0].value.strVal);
   FILE *fp = PlatformFopen(resolvedPath.c_str(), "a");
   if (fp == nullptr) {
-    api->ThrowTypedError(api, "OSError", "touch: cannot create or touch file");
+    ThrowFsErrnoError(api, "OSError", "touch: cannot create or touch file", origPath, errno);
     return api->MakeVoid();
   }
   fclose(fp);
@@ -1212,23 +1790,25 @@ LangSlot FsScandir(LangModuleApi *api, LangSlot *args, int argc) {
   std::string resolvedPath = ResolvePath(args[0].value.strVal);
   std::error_code ec;
   if (!std::filesystem::is_directory(resolvedPath, ec)) {
+    std::string origPath = args[0].value.strVal;
     if (!std::filesystem::exists(resolvedPath, ec)) {
-      api->ThrowTypedError(api, "FileNotFoundError", "scandir: directory does not exist");
+      ThrowFsError(api, "FileNotFoundError", "scandir: directory does not exist", origPath);
     } else {
-      api->ThrowTypedError(api, "NotADirectoryError", "scandir: path is not a directory");
+      ThrowFsError(api, "NotADirectoryError", "scandir: path is not a directory", origPath);
     }
     return api->MakeVoid();
   }
   LangSlot result = api->MakeList(api);
   for (auto &entry : std::filesystem::directory_iterator(resolvedPath, ec)) {
-    LangSlot item = api->MakeObject(api);
+    LangSlot item = api->MakeDict(api);
     std::string name = entry.path().filename().string();
-    api->SetAttr(api, item.value.objVal, "name", api->MakeString(name.c_str()));
-    api->SetAttr(api, item.value.objVal, "isDir", api->MakeBool(entry.is_directory(ec) ? 1 : 0));
-    api->SetAttr(api, item.value.objVal, "isFile", api->MakeBool(entry.is_regular_file(ec) ? 1 : 0));
-    api->SetAttr(api, item.value.objVal, "isLink", api->MakeBool(entry.is_symlink(ec) ? 1 : 0));
+    api->DictPut(api, &item, api->MakeString("name"), api->MakeString(name.c_str()));
+    api->DictPut(api, &item, api->MakeString("isDir"), api->MakeBool(entry.is_directory(ec) ? 1 : 0));
+    api->DictPut(api, &item, api->MakeString("isFile"), api->MakeBool(entry.is_regular_file(ec) ? 1 : 0));
+    api->DictPut(api, &item, api->MakeString("isLink"), api->MakeBool(entry.is_symlink(ec) ? 1 : 0));
     auto fsize = entry.file_size(ec);
-    api->SetAttr(api, item.value.objVal, "size", api->MakeInt(fsize != static_cast<uintmax_t>(-1) ? static_cast<long>(fsize) : -1));
+    api->DictPut(api, &item, api->MakeString("size"),
+                 api->MakeInt(fsize != static_cast<uintmax_t>(-1) ? static_cast<long>(fsize) : -1));
     api->ListAppend(api, &result, item);
   }
   return result;
@@ -1242,10 +1822,11 @@ LangSlot FsWalk(LangModuleApi *api, LangSlot *args, int argc) {
   std::string resolvedPath = ResolvePath(args[0].value.strVal);
   std::error_code ec;
   if (!std::filesystem::is_directory(resolvedPath, ec)) {
+    std::string origPath = args[0].value.strVal;
     if (!std::filesystem::exists(resolvedPath, ec)) {
-      api->ThrowTypedError(api, "FileNotFoundError", "walk: directory does not exist");
+      ThrowFsError(api, "FileNotFoundError", "walk: directory does not exist", origPath);
     } else {
-      api->ThrowTypedError(api, "NotADirectoryError", "walk: path is not a directory");
+      ThrowFsError(api, "NotADirectoryError", "walk: path is not a directory", origPath);
     }
     return api->MakeVoid();
   }

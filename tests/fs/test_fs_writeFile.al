@@ -1,54 +1,66 @@
 # Test fs.writeFile - SPEC 12.3.6
+# Updated to new SPEC semantics: void return, typed exceptions on error.
 import fs
 
 TMP = "/tmp/alang_fs_writefile_test.txt"
 
-# Happy path: new file
-ok = fs.writeFile(TMP, "hello")
-assert(ok)
+# Happy path: new file (returns void)
+fs.writeFile(TMP, "hello")
 content = fs.readFile(TMP)
 assert(content == "hello")
 
 # Overwrite existing file
-ok = fs.writeFile(TMP, "world")
-assert(ok)
+fs.writeFile(TMP, "world")
 content = fs.readFile(TMP)
 assert(content == "world")
 
 # UTF-8 content
-ok = fs.writeFile(TMP, "你好")
-assert(ok)
+fs.writeFile(TMP, "你好")
 content = fs.readFile(TMP)
 assert(content == "你好")
 
 # Empty content
-ok = fs.writeFile(TMP, "")
-assert(ok)
+fs.writeFile(TMP, "")
 content = fs.readFile(TMP)
 assert(content == "")
 assert(fs.size(TMP) == 0)
 
 # Multi-line content
-ok = fs.writeFile(TMP, "a\nb\nc")
-assert(ok)
+fs.writeFile(TMP, "a\nb\nc")
 content = fs.readFile(TMP)
 assert(content == "a\nb\nc")
 
-# Type mismatch: non-string path returns false
-r1 = fs.writeFile(42, "x")
-assert(!r1)
-# Non-string content returns false
-r2 = fs.writeFile(TMP, 42)
-assert(!r2)
-# Wrong arg count returns false
-r3 = fs.writeFile(TMP)
-assert(!r3)
-r4 = fs.writeFile()
-assert(!r4)
+# Type mismatch: non-string path throws TypeError
+try {
+  fs.writeFile(42, "x")
+  assert(false)
+} catch e : TypeError {
+} catch e {
+  assert(false, "should throw TypeError, got: " + type(e).name)
+}
+# Non-string content throws TypeError
+try {
+  fs.writeFile(TMP, 42)
+  assert(false)
+} catch e : TypeError {
+} catch e {
+  assert(false, "should throw TypeError, got: " + type(e).name)
+}
 
-# Invalid path (directory does not exist) returns false
-r5 = fs.writeFile("/tmp/alang_nonexistent_dir_xyz/test.txt", "x")
-assert(!r5)
+# Invalid path (parent dir does not exist) throws FileNotFoundError
+try {
+  fs.writeFile("/tmp/alang_nonexistent_dir_xyz/test.txt", "x")
+  assert(false, "writeFile missing parent should throw")
+} catch e : FileNotFoundError {
+} catch e {
+  assert(false, "should throw FileNotFoundError, got: " + type(e).name)
+}
 
-fs.remove(TMP)
+# writeFile accepts bytes
+fs.writeFile(TMP, b"\x01\x02\xFF")
+raw = fs.readBytes(TMP)
+assert(raw.len == 3)
+assert(raw[2] == 255)
+
+fs.removeFile(TMP)
 print("test_fs_writeFile: PASS")

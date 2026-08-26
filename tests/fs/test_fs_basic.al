@@ -27,6 +27,7 @@ fs.writeFile("/tmp/alang_test_fs.txt", content)
 <: "\n"
 
 # mkDir and isDir
+if fs.exists("/tmp/alang_test_dir") { fs.removeDir("/tmp/alang_test_dir") }
 fs.mkDir("/tmp/alang_test_dir")
 <: fs.isDir("/tmp/alang_test_dir")
 <: "\n"
@@ -36,7 +37,7 @@ fs.mkDir("/tmp/alang_test_dir")
 <: "\n"
 
 # cleanup
-fs.remove("/tmp/alang_test_fs.txt")
-fs.rmDir("/tmp/alang_test_dir")
+fs.removeFile("/tmp/alang_test_fs.txt")
+fs.removeDir("/tmp/alang_test_dir")
 <: fs.exists("/tmp/alang_test_fs.txt")
 <: "\n"

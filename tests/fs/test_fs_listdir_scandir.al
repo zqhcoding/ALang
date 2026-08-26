@@ -1,4 +1,4 @@
-# SPEC §12.3.6: fs.listDir throws on error (was returning []), fs.scandir new
+# SPEC sec.12.3.6: fs.listDir throws on error (was returning []), fs.scandir new
 import fs
 
 # Test 1: listDir on non-existent throws FileNotFoundError

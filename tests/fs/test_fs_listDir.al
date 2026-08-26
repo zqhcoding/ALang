@@ -1,19 +1,11 @@
-# Test fs.listDir — SPEC §12.3.6
+# Test fs.listDir - SPEC sec.12.3.6
+# Updated to new SPEC semantics: errors throw typed exceptions.
 import fs
 
 # Set up a known directory with known entries
 DIR = "/tmp/alang_fs_listdir_test"
 if fs.exists(DIR) {
-    # Clean prior contents
-    for name : fs.listDir(DIR) {
-        full = DIR + "/" + name
-        if fs.isDir(full) {
-            fs.rmDir(full)
-        } else {
-            fs.remove(full)
-        }
-    }
-    fs.rmDir(DIR)
+    fs.removeTree(DIR)
 }
 
 fs.mkDir(DIR)
@@ -41,27 +33,37 @@ assert(names["file_a.txt"])
 assert(names["file_b.txt"])
 assert(names["subdir"])
 
-# listDir on missing path returns empty list
-missing = fs.listDir("/tmp/alang_fs_does_not_exist_xyz_12345")
-assert(missing.len == 0)
+# listDir on missing path throws FileNotFoundError
+try {
+  fs.listDir("/tmp/alang_fs_does_not_exist_xyz_12345")
+  assert(false)
+} catch e : FileNotFoundError {
+} catch e {
+  assert(false, "should throw FileNotFoundError, got: " + type(e).name)
+}
 
-# listDir on file (not dir) returns empty list
+# listDir on file (not dir) throws NotADirectoryError
 F = "/tmp/alang_fs_listdir_file.txt"
 fs.writeFile(F, "x")
-assert(fs.listDir(F).len == 0)
-fs.remove(F)
+try {
+  fs.listDir(F)
+  assert(false)
+} catch e : NotADirectoryError {
+} catch e {
+  assert(false, "should throw NotADirectoryError, got: " + type(e).name)
+}
+fs.removeFile(F)
 
-# Type mismatch returns empty list
-assert(fs.listDir(42).len == 0)
-assert(fs.listDir(void).len == 0)
-
-# Wrong arg count returns empty list
-assert(fs.listDir().len == 0)
+# Type mismatch throws TypeError
+try {
+  fs.listDir(42)
+  assert(false)
+} catch e : TypeError {
+} catch e {
+  assert(false, "should throw TypeError, got: " + type(e).name)
+}
 
 # Cleanup
-fs.remove(DIR + "/file_a.txt")
-fs.remove(DIR + "/file_b.txt")
-fs.rmDir(DIR + "/subdir")
-fs.rmDir(DIR)
+fs.removeTree(DIR)
 
 print("test_fs_listDir: PASS")

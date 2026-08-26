@@ -718,6 +718,35 @@ enum CoroState {
   CORO_DONE        // Finished execution — result available, awaiting cleanup
 };
 
+// Typed value for exception extension attributes (.path, .errno, .position...).
+// Stores plain C++ values - NOT GC slots - so ExceptionInfo needs no child
+// tracing. Strings are owned by the map entry itself.
+struct ExceptionAttrValue {
+  enum Kind { INT, FLOAT, STR } kind = INT;
+  int64_t intVal = 0;
+  double floatVal = 0;
+  std::string strVal;
+
+  static ExceptionAttrValue FromInt(int64_t v) {
+    ExceptionAttrValue a;
+    a.kind = INT;
+    a.intVal = v;
+    return a;
+  }
+  static ExceptionAttrValue FromFloat(double v) {
+    ExceptionAttrValue a;
+    a.kind = FLOAT;
+    a.floatVal = v;
+    return a;
+  }
+  static ExceptionAttrValue FromStr(std::string v) {
+    ExceptionAttrValue a;
+    a.kind = STR;
+    a.strVal = std::move(v);
+    return a;
+  }
+};
+
 // Exception base class — used for user-thrown values (throw expr)
 class Exception : public std::exception {
   std::string message_;
@@ -727,6 +756,9 @@ class Exception : public std::exception {
   int colLen_;
   std::string filename_;
   std::string className_;  // Exception subclass name (empty = default)
+  // Extension attributes for typed errors (.path, .errno, .position, ...).
+  // Populated by ThrowTypedErrorEx; copied into ExceptionInfo when routed.
+  std::unordered_map<std::string, ExceptionAttrValue> extAttrs_;
 
  public:
   Exception(const std::string &msg, ssize_t lineno, int colStart = 0, int colLen = 1)
@@ -742,6 +774,8 @@ class Exception : public std::exception {
   void setFilename(const std::string &f) { filename_ = f; }
   const std::string &className() const noexcept { return className_; }
   void setClassName(const std::string &name) { className_ = name; }
+  const std::unordered_map<std::string, ExceptionAttrValue> &extAttrs() const noexcept { return extAttrs_; }
+  void setExtAttr(const std::string &name, ExceptionAttrValue val) { extAttrs_[name] = std::move(val); }
   virtual bool isRuntimeError() const noexcept { return false; }
 };
 
@@ -1402,6 +1436,9 @@ struct ExceptionInfo {
   ssize_t lineno;
   int colStart;
   int colLen;
+  // Extension attributes set by typed throws (e.g. OSError .path/.errno,
+  // JSONDecodeError .position/.line/.col/.doc). Exposed via e.<name>.
+  std::unordered_map<std::string, ExceptionAttrValue> extAttrs;
 };
 
 template <>

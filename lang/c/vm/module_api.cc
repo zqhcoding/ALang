@@ -548,6 +548,21 @@ static void ApiRegisterObjectMethod(LangModuleApi *api, void *objPtr, const char
   obj->attrs.Insert(vm->InternName(name), std::move(nativeSlot));
 }
 
+static void ApiRegisterObjectMethodN(LangModuleApi *api, void *objPtr, const char *name, LangNativeFunc func,
+                                     int argCount, const char *const *argNames) {
+  auto *obj = static_cast<Object *>(objPtr);
+  auto *vm = static_cast<VM *>(api->vm);
+  std::vector<std::string> names;
+  if (argNames != nullptr && argCount > 0) {
+    names.reserve(static_cast<size_t>(argCount));
+    for (int i = 0; i < argCount; ++i) {
+      names.emplace_back(argNames[i] != nullptr ? argNames[i] : "");
+    }
+  }
+  Slot nativeSlot = Slot::NativeFunc(reinterpret_cast<void *>(func), api, argCount, std::move(names));
+  obj->attrs.Insert(vm->InternName(name), std::move(nativeSlot));
+}
+
 static void ApiSetAttr(LangModuleApi *api, void *objPtr, const char *attrName, LangSlot val) {
   auto *vm = static_cast<VM *>(api->vm);
   auto *obj = static_cast<Object *>(objPtr);
@@ -882,6 +897,47 @@ static void ApiThrowTypedError(LangModuleApi *api, const char *typeName, const c
   throw err;
 }
 
+static void ApiThrowTypedErrorEx(LangModuleApi *api, const char *typeName, const char *msg,
+                                 const char *const *attrNames, const LangSlot *attrValues, int attrCount) {
+  auto *vm = static_cast<VM *>(api->vm);
+  std::string filename;
+  int lineno = 0;
+  int colStart = 0;
+  int colLen = 1;
+  if (vm != nullptr) {
+    filename = vm->GetCurrentFileName();
+    lineno = vm->GetCurrentLineno();
+    colStart = vm->GetCurrentColStart();
+    colLen = vm->GetCurrentColLen();
+  }
+  RuntimeError err(msg, filename, lineno, colStart, colLen);
+  err.setClassName(typeName);
+  for (int i = 0; i < attrCount; ++i) {
+    if (attrNames == nullptr || attrValues == nullptr || attrNames[i] == nullptr) {
+      continue;
+    }
+    const LangSlot &v = attrValues[i];
+    switch (v.type) {
+      case LANG_SLOT_INT: {
+        err.setExtAttr(attrNames[i], ExceptionAttrValue::FromInt(v.value.intVal));
+        break;
+      }
+      case LANG_SLOT_FLOAT: {
+        err.setExtAttr(attrNames[i], ExceptionAttrValue::FromFloat(v.value.floatVal));
+        break;
+      }
+      case LANG_SLOT_STRING: {
+        err.setExtAttr(attrNames[i], ExceptionAttrValue::FromStr(v.value.strVal != nullptr ? v.value.strVal : ""));
+        break;
+      }
+      default: {
+        break;
+      }
+    }
+  }
+  throw err;
+}
+
 // ========== lang::EventLoop API wrappers ==========
 
 static void *ApiGetEventLoop(void) { return lang::GetDefaultEventLoop(); }
@@ -1058,6 +1114,7 @@ void PopulateModuleApi(LangModuleApi *api, VM *vm, Object *namespaceObj) {
   api->GetAttr = ApiGetAttr;
   api->SetAttr = ApiSetAttr;
   api->RegisterObjectMethod = ApiRegisterObjectMethod;
+  api->RegisterObjectMethodN = ApiRegisterObjectMethodN;
   api->DictIter = ApiDictIter;
   api->ListIter = ApiListIter;
   api->SetIter = ApiSetIter;
@@ -1069,6 +1126,7 @@ void PopulateModuleApi(LangModuleApi *api, VM *vm, Object *namespaceObj) {
   api->FreeFunction = ApiFreeFunction;
   api->ThrowError = ApiThrowError;
   api->ThrowTypedError = ApiThrowTypedError;
+  api->ThrowTypedErrorEx = ApiThrowTypedErrorEx;
   api->RegisterCoroContextCleanup = ApiRegisterCoroContextCleanup;
   api->GetEventLoop = ApiGetEventLoop;
   api->PostEventLoopCallback = ApiPostEventLoopCallback;

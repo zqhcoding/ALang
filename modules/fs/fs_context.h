@@ -16,8 +16,8 @@ void FsContextFree(FsContext *ctx);
 
 // Async operation context for CoroBlock pattern
 typedef struct FsAsyncContext {
-  void *langCoro;  // HeapFrame* — coroutine to resume
-  void *langApi;   // LangModuleApi* — for CoroUnblock call
+  void *langCoro;  // HeapFrame* -- coroutine to resume
+  void *langApi;   // LangModuleApi* -- for CoroUnblock call
   // Operation parameters and results
   char *path;       // strdup'd path (for readFile/writeFile/copy/open)
   char *mode;       // strdup'd mode (for open)
@@ -27,6 +27,9 @@ typedef struct FsAsyncContext {
   long resultInt;   // integer result (bytes written, exit code)
   int resultBool;   // boolean result (writeFile/copy success)
   char *errorMsg;   // error message (nullptr if no error)
+  const char *errorType;  // typed error class name (e.g. "FileNotFoundError"), or nullptr for OSError
+  int errnoVal;     // POSIX errno captured when the error occurred (0 if none)
+  char *origPath;   // strdup'd user-passed path (for exception .path attribute)
   // File object operation fields
   FsContext *fsCtx;  // existing FsContext (for file object methods)
   long readCount;    // bytes to read (-1 = read all)

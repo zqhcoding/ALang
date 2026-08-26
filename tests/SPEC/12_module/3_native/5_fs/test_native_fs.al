@@ -6,12 +6,12 @@ assert(os.getCwd() != void)
 assert(fs.realpath("/tmp") != void)
 path = "/tmp/alang_spec_fs_test.txt"
 content = "hello spec"
-ok = fs.writeFile(path, content)
-assert(ok)
+# New SPEC: writeFile returns void, throws on error
+fs.writeFile(path, content)
 assert(fs.exists(path))
 readback = fs.readFile(path)
 assert(readback == content)
 assert(fs.isFile(path))
 assert(fs.size(path) == len(content))
-fs.remove(path)
+fs.removeFile(path)
 assert(!fs.exists(path))

@@ -1,4 +1,4 @@
-# SPEC §12.3.6: fs.open throws typed exceptions on failure (was returning void)
+# SPEC sec.12.3.6: fs.open throws typed exceptions on failure (was returning void)
 # This test is RED until impl is fixed to throw exceptions
 import fs
 
@@ -65,7 +65,7 @@ try {
 }
 
 # Test 7: x mode succeeds for non-existent file
-fs.removeFile("/tmp/test_open_new.txt")
+if fs.exists("/tmp/test_open_new.txt") { fs.removeFile("/tmp/test_open_new.txt") }
 f = fs.open("/tmp/test_open_new.txt", "x")
 f.close()
 assert(fs.exists("/tmp/test_open_new.txt") == true)

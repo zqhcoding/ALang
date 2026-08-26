@@ -1,4 +1,4 @@
-# SPEC §12.3.6: fs.readFile throws typed exceptions on failure (was returning "")
+# SPEC sec.12.3.6: fs.readFile throws typed exceptions on failure (was returning "")
 # This test is RED until impl is fixed to throw exceptions
 import fs
 

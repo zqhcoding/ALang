@@ -31,7 +31,9 @@ LangSlot FsTouch(LangModuleApi *api, LangSlot *args, int argc);
 
 // File object methods
 LangSlot FsFileRead(LangModuleApi *api, LangSlot *args, int argc);
+LangSlot FsFileReadBytes(LangModuleApi *api, LangSlot *args, int argc);
 LangSlot FsFileWrite(LangModuleApi *api, LangSlot *args, int argc);
+LangSlot FsFileWriteBytes(LangModuleApi *api, LangSlot *args, int argc);
 LangSlot FsFileClose(LangModuleApi *api, LangSlot *args, int argc);
 LangSlot FsFileSeek(LangModuleApi *api, LangSlot *args, int argc);
 LangSlot FsFileTell(LangModuleApi *api, LangSlot *args, int argc);

@@ -12,8 +12,9 @@ if sys.platform == "win32" {
 }
 
 function WriteWorker() {
-    result = fs.writeFile(FS_TMP + "co_test_write.txt", "hello_coroutine_write")
-    return result
+    # New SPEC: writeFile returns void, throws on error
+    fs.writeFile(FS_TMP + "co_test_write.txt", "hello_coroutine_write")
+    return "ok"
 }
 
 function Counter() {
@@ -25,7 +26,7 @@ function Counter() {
 # Coroutine test: writeFile yields, counter should progress
 c1 = co WriteWorker()
 c2 = co Counter()
-assert(c1.result)
+assert(c1.result == "ok", "writeFile coroutine should complete without throwing")
 assert(c2.result == 1000)
 
 # Verify file was actually written

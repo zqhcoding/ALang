@@ -1,4 +1,4 @@
-# SPEC §12.3.6: fs.removeFile only removes files, throws IsADirectoryError on dirs
+# SPEC sec.12.3.6: fs.removeFile only removes files, throws IsADirectoryError on dirs
 # (renamed from fs.remove; behavior change: was removing empty dirs via POSIX remove())
 import fs
 

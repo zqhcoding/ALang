@@ -1,91 +1,126 @@
-# Test fs error paths and type/arg-count mismatches — SPEC §12.3.6
+# Test fs error paths and type/arg mismatches - SPEC sec.12.3.6
+# Updated to new SPEC semantics: type/count mismatches throw TypeError.
 import fs
 
 TMP = "/tmp/alang_fs_errors_test.txt"
 fs.writeFile(TMP, "data")
 
-# --- Type mismatches return safe defaults (false / 0 / empty / void) ---
-
-# readFile with non-string returns ""
-assert(fs.readFile(42) == "")
-assert(fs.readFile(void) == "")
-assert(fs.readFile(true) == "")
-
-# readBytes with non-string returns empty bytes
-assert(fs.readBytes(42).len == 0)
-assert(fs.readBytes(void).len == 0)
-
-# writeFile returns false on bad types
-assert(fs.writeFile(42, "x") == false)
-assert(fs.writeFile(TMP, 42) == false)
-assert(fs.writeFile(void, "x") == false)
-
-# exists returns false on bad types
-assert(fs.exists(42) == false)
-assert(fs.exists(void) == false)
-assert(fs.exists(true) == false)
-
-# remove returns false on bad types
-assert(fs.remove(42) == false)
-assert(fs.remove(void) == false)
-
-# rename returns false on bad types
-assert(fs.rename(42, "x") == false)
-assert(fs.rename(TMP, 42) == false)
-
-# copy returns false on bad types
-assert(fs.copy(42, "x") == false)
-assert(fs.copy(TMP, 42) == false)
-
-# mkDir returns false on bad types
-assert(fs.mkDir(42) == false)
-assert(fs.mkDir(void) == false)
-
-# rmDir returns false on bad types
-assert(fs.rmDir(42) == false)
-assert(fs.rmDir(void) == false)
-
-# listDir returns empty list on bad types
-assert(fs.listDir(42).len == 0)
-assert(fs.listDir(void).len == 0)
-
-# isDir/isFile return false on bad types
-assert(fs.isDir(42) == false)
-assert(fs.isFile(42) == false)
-
-# size returns 0 (type mismatch) or -1 (missing)
-assert(fs.size(42) == 0)
-assert(fs.size(void) == 0)
-
-# --- realpath throws on non-string arg (per impl) ---
 try {
-    fs.realpath(42)
-    assert(false, "realpath should throw on non-string arg")
-} catch e {
-    assert(str(e).contains("string"))
+  fs.readFile(42)
+  assert(false)
+} catch e : TypeError {
+}
+try {
+  fs.readFile(void)
+  assert(false)
+} catch e : TypeError {
 }
 
+# readBytes with non-string throws TypeError
 try {
-    fs.realpath(void)
-    assert(false, "realpath should throw on non-string arg")
-} catch e {
-    assert(str(e).contains("string"))
+  fs.readBytes(42)
+  assert(false)
+} catch e : TypeError {
 }
 
-# --- Wrong arg counts return safe defaults ---
-assert(fs.readFile() == "")
-assert(fs.readBytes().len == 0)
-assert(fs.writeFile() == false)
-assert(fs.exists() == false)
-assert(fs.remove() == false)
-assert(fs.rename() == false)
-assert(fs.copy() == false)
-assert(fs.mkDir() == false)
-assert(fs.rmDir() == false)
-assert(fs.listDir().len == 0)
-assert(fs.isDir() == false)
-assert(fs.isFile() == false)
-assert(fs.size() == 0)
+# writeFile with bad types throws TypeError
+try {
+  fs.writeFile(42, "x")
+  assert(false)
+} catch e : TypeError {
+}
+try {
+  fs.writeFile(TMP, 42)
+  assert(false)
+} catch e : TypeError {
+}
 
-fs.remove(TMP)
+# exists with bad type throws TypeError
+try {
+  fs.exists(42)
+  assert(false)
+} catch e : TypeError {
+}
+
+# removeFile with bad type throws TypeError
+try {
+  fs.removeFile(42)
+  assert(false)
+} catch e : TypeError {
+}
+
+# rename with bad types throws TypeError
+try {
+  fs.rename(42, "x")
+  assert(false)
+} catch e : TypeError {
+}
+
+# copyFile with bad types throws TypeError
+try {
+  fs.copyFile(42, "x")
+  assert(false)
+} catch e : TypeError {
+}
+
+# mkDir with bad type throws TypeError
+try {
+  fs.mkDir(42)
+  assert(false)
+} catch e : TypeError {
+}
+
+# removeDir with bad type throws TypeError
+try {
+  fs.removeDir(42)
+  assert(false)
+} catch e : TypeError {
+}
+
+# listDir with bad type throws TypeError
+try {
+  fs.listDir(42)
+  assert(false)
+} catch e : TypeError {
+}
+
+# isDir/isFile with bad type throw TypeError
+try {
+  fs.isDir(42)
+  assert(false)
+} catch e : TypeError {
+}
+try {
+  fs.isFile(42)
+  assert(false)
+} catch e : TypeError {
+}
+
+# size with bad type throws TypeError
+try {
+  fs.size(42)
+  assert(false)
+} catch e : TypeError {
+}
+
+# --- realpath throws TypeError on non-string arg ---
+try {
+  fs.realpath(42)
+  assert(false, "realpath should throw on non-string arg")
+} catch e : TypeError {
+} catch e {
+  assert(false, "realpath should throw TypeError, got: " + type(e).name)
+}
+
+# --- size on missing path throws FileNotFoundError; dir returns -1 ---
+try {
+  fs.size("/tmp/alang_fs_does_not_exist_xyz_12345")
+  assert(false)
+} catch e : FileNotFoundError {
+} catch e {
+  assert(false, "size missing should throw FileNotFoundError, got: " + type(e).name)
+}
+assert(fs.size("/tmp") == -1)
+
+fs.removeFile(TMP)
 print("test_fs_errors: PASS")

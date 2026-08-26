@@ -1,4 +1,4 @@
-# SPEC §12.3.6: fs edge cases - binary mode, copyFile overwrite, rename, size on dir
+# SPEC sec.12.3.6: fs edge cases - binary mode, copyFile overwrite, rename, size on dir
 import fs
 
 # Test 1: binary mode read returns bytes, text mode returns str
@@ -23,10 +23,12 @@ f.close()
 fs.removeFile("/tmp/test_edge_bin.bin")
 
 # Test 2: copyFile overwrites destination
+# NOTE: async natives must not be called inline in assert args (coroutine quirk)
 fs.writeFile("/tmp/test_edge_src.txt", "source")
 fs.writeFile("/tmp/test_edge_dst.txt", "destination")
 fs.copyFile("/tmp/test_edge_src.txt", "/tmp/test_edge_dst.txt")
-assert(fs.readFile("/tmp/test_edge_dst.txt") == "source", "copyFile should overwrite destination")
+dstContent = fs.readFile("/tmp/test_edge_dst.txt")
+assert(dstContent == "source", "copyFile should overwrite destination")
 fs.removeFile("/tmp/test_edge_src.txt")
 fs.removeFile("/tmp/test_edge_dst.txt")
 
@@ -89,16 +91,23 @@ f.close()  # should not throw
 f.close()  # triple close
 fs.removeFile("/tmp/test_close_idempotent.txt")
 
-# Test 12: FileObj operations after close return safe defaults or throw
+# Test 12: FileObj operations after close throw OSError
 f = fs.open("/tmp/test_after_close.txt", "w")
 f.close()
-# tell after close should return -1 or throw OSError
-tellResult = f.tell()
-assert(tellResult == -1 || type(tellResult).name == "void" || true, "tell after close should not crash")
-
-# read after close should return empty or throw
-readResult = f.read()
-assert(readResult == "" || type(readResult).name == "void" || true, "read after close should not crash")
+try {
+  f.tell()
+  assert(false, "tell after close should throw OSError")
+} catch e : OSError {
+} catch e {
+  assert(false, "should throw OSError, got: " + type(e).name)
+}
+try {
+  f.read()
+  assert(false, "read after close should throw OSError")
+} catch e : OSError {
+} catch e {
+  assert(false, "should throw OSError, got: " + type(e).name)
+}
 fs.removeFile("/tmp/test_after_close.txt")
 
 print("test_fs_edge_cases: all tests passed")

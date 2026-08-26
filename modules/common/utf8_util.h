@@ -91,6 +91,57 @@ inline bool IsValidUtf8(const char *data, size_t len) {
   return true;
 }
 
+// Like IsValidUtf8 but reports the byte offset of the first invalid byte.
+// Returns true if valid; *outPosition receives the offset of the offending
+// byte (unchanged when valid).
+inline bool FindInvalidUtf8(const char *data, size_t len, size_t *outPosition) {
+  size_t i = 0;
+  while (i < len) {
+    unsigned char c = static_cast<unsigned char>(data[i]);
+    if (c < 0x80) {
+      ++i;
+      continue;
+    }
+    size_t seqLen = 0;
+    if (c >= 0xC2 && c <= 0xDF) {
+      seqLen = 2;
+    } else if (c >= 0xE0 && c <= 0xEF) {
+      seqLen = 3;
+    } else if (c >= 0xF0 && c <= 0xF4) {
+      seqLen = 4;
+    } else {
+      *outPosition = i;
+      return false;
+    }
+    if (i + seqLen > len) {
+      *outPosition = i;
+      return false;
+    }
+    for (size_t k = 1; k < seqLen; ++k) {
+      unsigned char cc = static_cast<unsigned char>(data[i + k]);
+      if (cc < 0x80 || cc > 0xBF) {
+        *outPosition = i + k;
+        return false;
+      }
+    }
+    if (seqLen == 3) {
+      unsigned char c1 = static_cast<unsigned char>(data[i + 1]);
+      if ((c == 0xE0 && c1 < 0xA0) || (c == 0xED && c1 > 0x9F)) {
+        *outPosition = i;
+        return false;
+      }
+    } else if (seqLen == 4) {
+      unsigned char c1 = static_cast<unsigned char>(data[i + 1]);
+      if ((c == 0xF0 && c1 < 0x90) || (c == 0xF4 && c1 > 0x8F)) {
+        *outPosition = i;
+        return false;
+      }
+    }
+    i += seqLen;
+  }
+  return true;
+}
+
 }  // namespace common
 }  // namespace lang
 
