@@ -10,17 +10,27 @@ AL_API int LangModuleInit(LangModuleApi *api) {
   api->RegisterFunction(api, "readFile", FsReadFile, 1);
   api->RegisterFunction(api, "readBytes", FsReadBytes, 1);
   api->RegisterFunction(api, "writeFile", FsWriteFile, 2);
+  api->RegisterFunction(api, "writeBytes", FsWriteBytes, 2);
+  api->RegisterFunction(api, "appendFile", FsAppendFile, 2);
   api->RegisterFunction(api, "exists", FsExists, 1);
-  api->RegisterFunction(api, "remove", FsRemove, 1);
+  api->RegisterFunction(api, "removeFile", FsRemove, 1);
+  api->RegisterFunction(api, "removeTree", FsRemoveTree, 1);
   api->RegisterFunction(api, "rename", FsRename, 2);
-  api->RegisterFunction(api, "copy", FsCopy, 2);
-  api->RegisterFunction(api, "mkDir", FsMkdir, 1);
-  api->RegisterFunction(api, "rmDir", FsRmdir, 1);
+  api->RegisterFunction(api, "copyFile", FsCopy, 2);
+  api->RegisterFunction(api, "copyTree", FsCopyTree, 2);
+  api->RegisterFunction(api, "mkDir", FsMkdir, -1);
+  api->RegisterFunction(api, "removeDir", FsRmdir, 1);
   api->RegisterFunction(api, "listDir", FsListdir, 1);
+  api->RegisterFunction(api, "scandir", FsScandir, 1);
+  api->RegisterFunction(api, "walk", FsWalk, 1);
   api->RegisterFunction(api, "isDir", FsIsdir, 1);
   api->RegisterFunction(api, "isFile", FsIsfile, 1);
+  api->RegisterFunction(api, "isLink", FsIslink, 1);
   api->RegisterFunction(api, "size", FsSize, 1);
+  api->RegisterFunction(api, "stat", FsStat, 1);
   api->RegisterFunction(api, "realpath", FsRealpath, 1);
+  api->RegisterFunction(api, "chmod", FsChmod, 2);
+  api->RegisterFunction(api, "touch", FsTouch, 1);
 
   return 0;
 }
