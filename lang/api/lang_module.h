@@ -387,6 +387,13 @@ struct LangModuleApi {
   // existing member (keeps ABI compatibility with already-built modules).
   void (*ThrowTypedErrorEx)(LangModuleApi *api, const char *typeName, const char *msg,
                              const char *const *attrNames, const LangSlot *attrValues, int attrCount);
+
+  // Introspect a plain object's container kind so native modules can tell an
+  // EMPTY list from an EMPTY dict/set (iteration callbacks report zero for all).
+  // Returns: 0 = plain object, 1 = array/list, 2 = dict, 3 = set.
+  // Appended at the struct tail so adding it does NOT shift the offset of any
+  // existing member (keeps ABI compatibility with already-built modules).
+  int (*GetContainerKind)(LangModuleApi *api, void *obj);
 };
 
 // ---------- Module entry point ----------

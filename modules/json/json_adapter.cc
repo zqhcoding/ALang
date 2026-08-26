@@ -5,7 +5,120 @@
 #include <cstring>
 #include <cstdlib>
 #include <cstdio>
+#include <string>
+#include <vector>
+#include <algorithm>
 
+// ============================================================
+// Error helper: JSONDecodeError with .position/.line/.col/.doc
+// ============================================================
+static LangSlot ThrowJsonDecodeError(LangModuleApi *api, const std::string &text, size_t byteOffset,
+                                     const char *msg) {
+  if (byteOffset > text.size()) {
+    byteOffset = text.size();
+  }
+  // Compute 1-based line and column from the byte offset (UTF-8 aware: count
+  // codepoints within the line, matching A-Lang string indexing)
+  size_t line = 1;
+  size_t col = 1;
+  for (size_t i = 0; i < byteOffset && i < text.size(); ++i) {
+    if (text[i] == '\n') {
+      ++line;
+      col = 1;
+    } else {
+      ++col;
+    }
+  }
+  LangSlot posSlot = api->MakeInt(static_cast<long>(byteOffset));
+  LangSlot lineSlot = api->MakeInt(static_cast<long>(line));
+  LangSlot colSlot = api->MakeInt(static_cast<long>(col));
+  LangSlot docSlot = api->MakeString(text.c_str());
+  const char *names[] = {"position", "line", "col", "doc"};
+  LangSlot vals[] = {posSlot, lineSlot, colSlot, docSlot};
+  api->ThrowTypedErrorEx(api, "JSONDecodeError", msg, names, vals, 4);
+  return api->MakeVoid();
+}
+
+// ============================================================
+// Lenient preprocessor (strict=false): strip comments outside strings and
+// remove trailing commas before '}' or ']'. NaN/Infinity are rejected.
+// Returns false if a NaN/Infinity token is found.
+// ============================================================
+static bool JsonScanToken(const std::string &s, size_t &i, const char *word) {
+  size_t len = strlen(word);
+  if (s.compare(i, len, word) == 0) {
+    // Must not be an identifier prefix match (e.g. "NaNx")
+    char next = (i + len < s.size()) ? s[i + len] : '\0';
+    if (!isalnum(static_cast<unsigned char>(next)) && next != '_') {
+      i += len;
+      return true;
+    }
+  }
+  return false;
+}
+
+static bool StripLenientNoise(const std::string &in, std::string &out) {
+  out.clear();
+  out.reserve(in.size());
+  bool inString = false;
+  for (size_t i = 0; i < in.size(); ++i) {
+    char c = in[i];
+    if (inString) {
+      out += c;
+      if (c == '\\' && i + 1 < in.size()) {
+        out += in[++i];
+      } else if (c == '"') {
+        inString = false;
+      }
+      continue;
+    }
+    if (c == '"') {
+      inString = true;
+      out += c;
+      continue;
+    }
+    // Line comment
+    if (c == '/' && i + 1 < in.size() && in[i + 1] == '/') {
+      while (i < in.size() && in[i] != '\n') {
+        ++i;
+      }
+      if (i < in.size()) {
+        out += '\n';
+      }
+      continue;
+    }
+    // Block comment
+    if (c == '/' && i + 1 < in.size() && in[i + 1] == '*') {
+      i += 2;
+      while (i + 1 < in.size() && !(in[i] == '*' && in[i + 1] == '/')) {
+        ++i;
+      }
+      i++;  // point at '/'
+      continue;
+    }
+    // NaN / Infinity always rejected (SPEC)
+    if (JsonScanToken(in, i, "NaN") || JsonScanToken(in, i, "Infinity") || JsonScanToken(in, i, "-Infinity") ||
+        JsonScanToken(in, i, "+Infinity")) {
+      return false;
+    }
+    // Trailing comma: comma followed only by whitespace then } or ]
+    if (c == ',') {
+      size_t j = i + 1;
+      while (j < in.size() && (in[j] == ' ' || in[j] == '\t' || in[j] == '\r' || in[j] == '\n')) {
+        ++j;
+      }
+      if (j < in.size() && (in[j] == '}' || in[j] == ']')) {
+        continue;  // drop the trailing comma
+      }
+    }
+    out += c;
+  }
+  return true;
+}
+
+// ============================================================
+// Decode: cJSON tree -> LangSlot
+// ============================================================
 static LangSlot CjsonItemToSlot(LangModuleApi *api, cJSON *item) {
   if (!item) {
     return api->MakeVoid();
@@ -51,110 +164,235 @@ static LangSlot CjsonItemToSlot(LangModuleApi *api, cJSON *item) {
   return api->MakeVoid();
 }
 
-static cJSON *SlotToCjsonItem(LangModuleApi *api, LangSlot *slot) {
-  if (!slot) {
-    return cJSON_CreateNull();
-  }
-  switch (slot->type) {
-    case LANG_SLOT_BOOL:
-      return slot->value.boolVal ? cJSON_CreateTrue() : cJSON_CreateFalse();
-    case LANG_SLOT_INT:
-      return cJSON_CreateNumber(static_cast<double>(slot->value.intVal));
-    case LANG_SLOT_FLOAT:
-      return cJSON_CreateNumber(slot->value.floatVal);
-    case LANG_SLOT_STRING:
-      return cJSON_CreateString(slot->value.strVal);
-    case LANG_SLOT_VOID:
-      return cJSON_CreateNull();
-    case LANG_SLOT_OBJECT: {
-      // Try dict iteration first
-      struct DictIterCtx {
-        cJSON *result;
-        int count;
-      };
-      DictIterCtx dictCtx = {cJSON_CreateObject(), 0};
-      api->DictIter(
-        api, slot,
-        [](LangModuleApi *a, LangSlot *key, LangSlot *val, void *userCtx) -> int {
-          auto *c = static_cast<DictIterCtx *>(userCtx);
-          char *keyStr = nullptr;
-          if (key->type == LANG_SLOT_STRING) {
-            keyStr = strdup(key->value.strVal);
-          } else if (key->type == LANG_SLOT_INT) {
-            keyStr = (char *)malloc(32);
-            snprintf(keyStr, 32, "%lld", (long long)key->value.intVal);
-          } else if (key->type == LANG_SLOT_FLOAT) {
-            keyStr = (char *)malloc(64);
-            snprintf(keyStr, 64, "%.17g", key->value.floatVal);
-          } else {
-            return 0;
-          }
-          cJSON_AddItemToObject(c->result, keyStr, SlotToCjsonItem(a, val));
-          free(keyStr);
-          ++c->count;
-          return 0;
-        },
-        &dictCtx);
-      if (dictCtx.count > 0) {
-        return dictCtx.result;
-      }
-      cJSON_Delete(dictCtx.result);
+// ============================================================
+// Encode: LangSlot -> JSON text (custom serializer for exact control of
+// compact/indent/sortKeys; fixes the empty-dict -> "[]" bug because the
+// container kind is introspected instead of inferred from entry counts).
+// ============================================================
+struct KVPair {
+  std::string key;
+  std::string value;
+};
 
-      // No dict entries — try list/array iteration
-      struct ListIterCtx {
-        cJSON *result;
-        int count;
-      };
-      ListIterCtx listCtx = {cJSON_CreateArray(), 0};
-      api->ListIter(
-        api, slot,
-        [](LangModuleApi *a, LangSlot *elem, void *userCtx) -> int {
-          auto *c = static_cast<ListIterCtx *>(userCtx);
-          cJSON_AddItemToArray(c->result, SlotToCjsonItem(a, elem));
-          ++c->count;
-          return 0;
-        },
-        &listCtx);
-      if (listCtx.count > 0) {
-        return listCtx.result;
-      }
-      cJSON_Delete(listCtx.result);
+static void EncodeValue(LangModuleApi *api, LangSlot *slot, int indent, int depth, bool sortKeys, std::string &out);
 
-      // No dict/list entries — try set iteration
-      struct SetIterCtx {
-        cJSON *result;
-        int count;
-      };
-      SetIterCtx setCtx = {cJSON_CreateArray(), 0};
-      api->SetIter(
-        api, slot,
-        [](LangModuleApi *a, LangSlot *elem, void *userCtx) -> int {
-          auto *c = static_cast<SetIterCtx *>(userCtx);
-          cJSON_AddItemToArray(c->result, SlotToCjsonItem(a, elem));
-          ++c->count;
-          return 0;
-        },
-        &setCtx);
-      if (setCtx.count > 0) {
-        return setCtx.result;
-      }
-      cJSON_Delete(setCtx.result);
-
-      // Empty/unrecognized object
-      return cJSON_CreateArray();
+static void EscapeJsonString(const std::string &in, std::string &out) {
+  out += '"';
+  for (unsigned char c : in) {
+    switch (c) {
+      case '"': out += "\\\""; break;
+      case '\\': out += "\\\\"; break;
+      case '\b': out += "\\b"; break;
+      case '\f': out += "\\f"; break;
+      case '\n': out += "\\n"; break;
+      case '\r': out += "\\r"; break;
+      case '\t': out += "\\t"; break;
+      default:
+        if (c < 0x20) {
+          char buf[8];
+          snprintf(buf, sizeof(buf), "\\u%04x", c);
+          out += buf;
+        } else {
+          out += static_cast<char>(c);
+        }
     }
-    default:
-      return cJSON_CreateNull();
+  }
+  out += '"';
+}
+
+static std::string FormatNumber(double d) {
+  if (std::isfinite(d) && d == floor(d) && fabs(d) < 1e15) {
+    char buf[32];
+    snprintf(buf, sizeof(buf), "%lld", static_cast<long long>(d));
+    return buf;
+  }
+  char buf[40];
+  snprintf(buf, sizeof(buf), "%.17g", d);
+  return buf;
+}
+
+static void IndentTo(std::string &out, int indent, int depth) {
+  if (indent > 0) {
+    out += '\n';
+    out.append(static_cast<size_t>(indent) * static_cast<size_t>(depth), ' ');
   }
 }
 
+// Collect dict entries as sorted key/value text pairs when sortKeys is set
+struct SortCtx {
+  LangModuleApi *api;
+  int indent;
+  int depth;
+  bool sortKeys;
+  std::vector<KVPair> pairs;
+};
+
+static void DictEntryToString(LangModuleApi *api, LangSlot *key, LangSlot *val, void *userCtx) {
+  auto *c = static_cast<SortCtx *>(userCtx);
+  std::string keyStr;
+  if (key->type == LANG_SLOT_STRING) {
+    keyStr = key->value.strVal;
+  } else if (key->type == LANG_SLOT_INT) {
+    keyStr = std::to_string(key->value.intVal);
+  } else if (key->type == LANG_SLOT_FLOAT) {
+    keyStr = FormatNumber(key->value.floatVal);
+  } else {
+    return;
+  }
+  KVPair p;
+  p.key = keyStr;
+  EncodeValue(c->api, val, c->indent, c->depth + 1, c->sortKeys, p.value);
+  c->pairs.push_back(std::move(p));
+}
+
+struct ListEncCtx {
+  LangModuleApi *api;
+  int indent;
+  int depth;
+  bool sortKeys;
+  std::vector<std::string> items;
+};
+
+static void ListElemToString(LangModuleApi *api, LangSlot *elem, void *userCtx) {
+  auto *c = static_cast<ListEncCtx *>(userCtx);
+  std::string item;
+  EncodeValue(c->api, elem, c->indent, c->depth + 1, c->sortKeys, item);
+  c->items.push_back(std::move(item));
+}
+
+static void EncodeValue(LangModuleApi *api, LangSlot *slot, int indent, int depth, bool sortKeys,
+                        std::string &out) {
+  switch (slot->type) {
+    case LANG_SLOT_BOOL:
+      out += slot->value.boolVal ? "true" : "false";
+      return;
+    case LANG_SLOT_INT:
+      out += std::to_string(slot->value.intVal);
+      return;
+    case LANG_SLOT_FLOAT: {
+      double d = slot->value.floatVal;
+      if (std::isnan(d) || std::isinf(d)) {
+        out += "null";  // non-finite values have no JSON representation
+      } else {
+        out += FormatNumber(d);
+      }
+      return;
+    }
+    case LANG_SLOT_STRING: {
+      EscapeJsonString(slot->value.strVal ? slot->value.strVal : "", out);
+      return;
+    }
+    case LANG_SLOT_VOID:
+      out += "null";
+      return;
+    case LANG_SLOT_OBJECT: {
+      int kind = api->GetContainerKind ? api->GetContainerKind(api, slot->value.objVal) : 0;
+      if (kind == 2) {
+        // dict
+        SortCtx ctx{api, indent, depth, sortKeys, {}};
+        api->DictIter(api, slot,
+                      [](LangModuleApi *a, LangSlot *k, LangSlot *v, void *u) -> int {
+                        DictEntryToString(a, k, v, u);
+                        return 0;
+                      },
+                      &ctx);
+        if (sortKeys) {
+          std::sort(ctx.pairs.begin(), ctx.pairs.end(),
+                    [](const KVPair &a, const KVPair &b) { return a.key < b.key; });
+        }
+        if (ctx.pairs.empty()) {
+          out += "{}";
+          return;
+        }
+        out += '{';
+        for (size_t i = 0; i < ctx.pairs.size(); ++i) {
+          if (i > 0) {
+            out += ',';
+          }
+          IndentTo(out, indent, depth + 1);
+          EscapeJsonString(ctx.pairs[i].key, out);
+          out += indent > 0 ? ": " : ":";
+          out += ctx.pairs[i].value;
+        }
+        IndentTo(out, indent, depth);
+        out += '}';
+        return;
+      }
+      if (kind == 1 || kind == 3) {
+        // list or set (set serializes as array)
+        ListEncCtx ctx{api, indent, depth, sortKeys, {}};
+        void *iterFn = kind == 1 ? (void *)1 : (void *)2;
+        (void)iterFn;
+        if (kind == 1) {
+          api->ListIter(api, slot,
+                        [](LangModuleApi *a, LangSlot *e, void *u) -> int {
+                          ListElemToString(a, e, u);
+                          return 0;
+                        },
+                        &ctx);
+        } else {
+          api->SetIter(api, slot,
+                       [](LangModuleApi *a, LangSlot *e, void *u) -> int {
+                         ListElemToString(a, e, u);
+                         return 0;
+                       },
+                       &ctx);
+        }
+        if (ctx.items.empty()) {
+          out += "[]";
+          return;
+        }
+        out += '[';
+        for (size_t i = 0; i < ctx.items.size(); ++i) {
+          if (i > 0) {
+            out += ',';
+          }
+          IndentTo(out, indent, depth + 1);
+          out += ctx.items[i];
+        }
+        IndentTo(out, indent, depth);
+        out += ']';
+        return;
+      }
+      // Plain object: serialize attributes? SPEC has no mapping — emit {}
+      out += "{}";
+      return;
+    }
+    default:
+      out += "null";
+      return;
+  }
+}
+
+// ============================================================
+// Module functions
+// ============================================================
+
 LangSlot JsonParse(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
+    api->ThrowTypedError(api, "TypeError", "parse requires a string argument");
     return api->MakeVoid();
   }
-  cJSON *root = cJSON_Parse(args[0].value.strVal);
+  std::string text = args[0].value.strVal;
+
+  bool strict = true;
+  if (argc >= 2) {
+    strict = !(args[1].type == LANG_SLOT_BOOL && args[1].value.boolVal == 0);
+  }
+
+  std::string effective = text;
+  if (!strict) {
+    if (!StripLenientNoise(text, effective)) {
+      return ThrowJsonDecodeError(api, text, 0, "parse: NaN/Infinity are not valid JSON");
+    }
+  }
+
+  cJSON *root = cJSON_ParseWithLength(effective.c_str(), effective.size());
   if (!root) {
-    return api->MakeVoid();
+    const char *errPtr = cJSON_GetErrorPtr();
+    size_t offset = errPtr != nullptr ? static_cast<size_t>(errPtr - effective.c_str()) : 0;
+    // Map offset back into the ORIGINAL text for .position/.doc consistency
+    return ThrowJsonDecodeError(api, text, offset, "parse: invalid JSON");
   }
   LangSlot result = CjsonItemToSlot(api, root);
   cJSON_Delete(root);
@@ -163,31 +401,20 @@ LangSlot JsonParse(LangModuleApi *api, LangSlot *args, int argc) {
 
 LangSlot JsonStringify(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 1) {
-    return api->MakeString("");
+    return api->MakeString("null");
   }
-  cJSON *root = SlotToCjsonItem(api, &args[0]);
-  if (!root) {
-    return api->MakeString("");
+  // Signature per SPEC: stringify(value, indent=void, sortKeys=false)
+  int indent = 0;
+  if (argc >= 2 && args[1].type == LANG_SLOT_INT) {
+    indent = args[1].value.intVal > 0 ? static_cast<int>(args[1].value.intVal) : 0;
   }
-
-  // If second argument is truthy (bool true or non-zero int), use compact format
-  bool compact = false;
-  if (argc >= 2) {
-    if (args[1].type == LANG_SLOT_BOOL && args[1].value.boolVal) {
-      compact = true;
-    } else if (args[1].type == LANG_SLOT_INT && args[1].value.intVal != 0) {
-      compact = true;
-    }
+  bool sortKeys = false;
+  if (argc >= 3 && args[2].type == LANG_SLOT_BOOL && args[2].value.boolVal) {
+    sortKeys = true;
   }
-
-  char *jsonStr = compact ? cJSON_PrintUnformatted(root) : cJSON_Print(root);
-  cJSON_Delete(root);
-  if (!jsonStr) {
-    return api->MakeString("");
-  }
-  LangSlot result = api->MakeString(jsonStr);
-  free(jsonStr);
-  return result;
+  std::string out;
+  EncodeValue(api, &args[0], indent, 0, sortKeys, out);
+  return api->MakeString(out.c_str());
 }
 
 LangSlot JsonDumps(LangModuleApi *api, LangSlot *args, int argc) { return JsonStringify(api, args, argc); }

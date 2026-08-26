@@ -75,37 +75,69 @@ assert(mixed[3])
 assert(!mixed[4])
 assert(mixed[5] == void)
 
-# Parse failure: empty string returns void
-r1 = json.parse("")
-assert(r1 == void)
+# New SPEC: parse failures throw JSONDecodeError; bad arg types throw TypeError
 
-# Parse failure: malformed JSON returns void (no throw)
-r2 = json.parse("not json")
-assert(r2 == void)
+# Parse failure: empty string throws JSONDecodeError
+try {
+  r1 = json.parse("")
+  assert(false, "empty input should throw")
+} catch e : JSONDecodeError {
+} catch e {
+  assert(false, "expected JSONDecodeError, got: " + type(e).name)
+}
 
-# Parse failure: unclosed object
-r3 = json.parse('{"x": 1')
-assert(r3 == void)
+# Parse failure: malformed JSON throws
+try {
+  r2 = json.parse("not json")
+  assert(false)
+} catch e : JSONDecodeError {
+}
 
-# Parse failure: unclosed array
-r4 = json.parse('[1, 2, 3')
-assert(r4 == void)
+# Parse failure: unclosed object throws
+try {
+  r3 = json.parse('{"x": 1')
+  assert(false)
+} catch e : JSONDecodeError {
+}
 
-# Parse failure: trailing comma (cJSON is lenient — may parse anyway, just verify no crash)
-r5 = json.parse('{"x": 1, "y": 2,}')
-# Either dict or void is acceptable (impl-dependent)
-assert(r5 == void || type(r5).name == "dict")
+# Parse failure: unclosed array throws
+try {
+  r4 = json.parse('[1, 2, 3')
+  assert(false)
+} catch e : JSONDecodeError {
+}
 
-# Type mismatch: non-string arg returns void
-r6 = json.parse(42)
-assert(r6 == void)
-r7 = json.parse(void)
-assert(r7 == void)
-r8 = json.parse(true)
-assert(r8 == void)
+# Trailing comma rejected in strict mode, accepted in lenient mode
+try {
+  r5 = json.parse('{"x": 1, "y": 2,}')
+  assert(false, "trailing comma should throw in strict mode")
+} catch e : JSONDecodeError {
+}
+r5b = json.parse('{"x": 1, "y": 2,}', strict=false)
+assert(type(r5b).name == "dict")
 
-# Wrong arg count returns void
-r9 = json.parse()
-assert(r9 == void)
+# Type mismatch: non-string arg throws TypeError
+try {
+  r6 = json.parse(42)
+  assert(false)
+} catch e : TypeError {
+}
+try {
+  r7 = json.parse(void)
+  assert(false)
+} catch e : TypeError {
+}
+try {
+  r8 = json.parse(true)
+  assert(false)
+} catch e : TypeError {
+}
+
+# Wrong arg count throws TypeError
+try {
+  r9 = json.parse()
+  assert(false)
+} catch e : TypeError {
+}
 
 print("test_json_parse: PASS")

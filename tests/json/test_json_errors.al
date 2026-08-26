@@ -1,63 +1,94 @@
-# Test json error paths - SPEC 12.3.9
+# Test json error paths - SPEC 12.3.9/12.3.10
+# Updated to new SPEC semantics: parse errors throw JSONDecodeError (with
+# .position/.line/.col/.doc); non-string args throw TypeError.
 import json
 
 # --- parse error paths ---
 
-# Non-string arg returns void
-assert(json.parse(42) == void)
-assert(json.parse(void) == void)
-assert(json.parse(true) == void)
-assert(json.parse([1, 2]) == void)
+# Non-string arg throws TypeError
+try {
+  json.parse(42)
+  assert(false)
+} catch e : TypeError {
+} catch e {
+  assert(false, "parse(42) should throw TypeError, got: " + type(e).name)
+}
+try {
+  json.parse(void)
+  assert(false)
+} catch e : TypeError {
+}
+try {
+  json.parse([1, 2])
+  assert(false)
+} catch e : TypeError {
+}
 
-# No args returns void
-assert(json.parse() == void)
+# No args throws TypeError
+try {
+  json.parse()
+  assert(false)
+} catch e : TypeError {
+}
 
-# Empty string returns void
-assert(json.parse("") == void)
+# Empty string throws JSONDecodeError
+try {
+  json.parse("")
+  assert(false, "empty input should throw")
+} catch e : JSONDecodeError {
+  assert(e.position == 0)
+  assert(e.doc == "")
+} catch e {
+  assert(false, "should throw JSONDecodeError, got: " + type(e).name)
+}
 
-# Malformed JSON returns void (no throw)
-assert(json.parse("not json") == void)
-assert(json.parse("{") == void)
-assert(json.parse("[") == void)
-assert(json.parse('{"x" 1}') == void)  # missing colon
-assert(json.parse('{"x": 1,}') == void || type(json.parse('{"x": 1,}')).name == "dict")  # trailing comma (cJSON lenient)
-assert(json.parse("[1, 2,]") == void || type(json.parse("[1, 2,]")).name == "list")  # trailing comma in array
+# Malformed JSON throws JSONDecodeError with position info
+try {
+  json.parse("not json")
+  assert(false)
+} catch e : JSONDecodeError {
+  assert(e.position >= 0)
+  assert(e.doc == "not json")
+} catch e {
+  assert(false)
+}
+try {
+  json.parse("{")
+  assert(false)
+} catch e : JSONDecodeError {
+}
 
-# Trailing data after valid JSON (cJSON may parse just the first item)
-r1 = json.parse('{"x": 1} extra')
-# Either void or dict (impl-defined)
-assert(r1 == void || type(r1).name == "dict")
+# NaN/Infinity always rejected
+try {
+  json.parse("NaN")
+  assert(false)
+} catch e : JSONDecodeError {
+}
+try {
+  json.parse("Infinity")
+  assert(false)
+} catch e : JSONDecodeError {
+}
 
-# --- stringify error paths ---
-
-# No args returns empty string
-assert(json.stringify() == "")
-
-# Single arg with various types (impl converts non-collections via SlotToCjsonItem)
-r2 = json.stringify(42, true)
-assert(type(r2).name == "str")
-assert(r2.len > 0)
-
-r3 = json.stringify("hello", true)
-assert(type(r3).name == "str")
-
-r4 = json.stringify(true, true)
-assert(type(r4).name == "str")
-
-r5 = json.stringify(void, true)
-assert(type(r5).name == "str")
-
-# --- dumps error paths (alias of stringify) ---
-
-assert(json.dumps() == "")
-assert(type(json.dumps(42, true)).name == "str")
+# --- stringify error-free basics ---
+assert(json.stringify(void) == "null")
+assert(json.stringify(true) == "true")
 
 # --- loads error paths (alias of parse) ---
-
-assert(json.loads(42) == void)
-assert(json.loads(void) == void)
-assert(json.loads() == void)
-assert(json.loads("") == void)
-assert(json.loads("not json") == void)
+try {
+  json.loads(42)
+  assert(false)
+} catch e : TypeError {
+}
+try {
+  json.loads("")
+  assert(false)
+} catch e : JSONDecodeError {
+}
+try {
+  json.loads("not json")
+  assert(false)
+} catch e : JSONDecodeError {
+}
 
 print("test_json_errors: PASS")

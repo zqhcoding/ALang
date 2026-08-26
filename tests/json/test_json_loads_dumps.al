@@ -44,15 +44,23 @@ assert(b2 == false || b2 == void)
 s2 = json.loads('"hello"')
 assert(s2 == "hello" || s2 == void)
 
-# loads returns void on parse failure
-r1 = json.loads("not json")
-assert(r1 == void)
-r2 = json.loads("")
-assert(r2 == void)
+# New SPEC: loads throws JSONDecodeError on parse failure
+try {
+  r1 = json.loads("not json")
+  assert(false)
+} catch e : JSONDecodeError {
+} catch e {
+  assert(false, "expected JSONDecodeError, got: " + type(e).name)
+}
+try {
+  r2 = json.loads("")
+  assert(false)
+} catch e : JSONDecodeError {
+}
 
-# dumps returns empty string on no args
+# dumps with no args returns "null"
 r3 = json.dumps()
-assert(r3 == "")
+assert(r3 == "null")
 
 # Round-trip: loads(dumps(x)) preserves data
 obj = {"a": 1, "b": [2, 3], "c": {"d": true}}

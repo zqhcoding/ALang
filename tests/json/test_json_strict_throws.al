@@ -48,7 +48,11 @@ assert(result == "{}", "empty dict should serialize to '{}', got: " + result)
 # Test 7: stringify with indent
 obj = {"x": 1, "y": 2}
 compact = json.stringify(obj)
-assert(compact == '{"x":1,"y":2}', "compact should be single line, got: " + compact)
+# Dict key order is unspecified; assert shape via round-trip and check the
+# sorted variant for the exact string.
+assert(json.parse(compact).x == 1)
+sortedCompact = json.stringify(obj, 0, true)
+assert(sortedCompact == '{"x":1,"y":2}', "sortKeys compact should be exact, got: " + sortedCompact)
 
 # Test 8: stringify with sortKeys
 data = {"b": 1, "a": 2, "c": 3}

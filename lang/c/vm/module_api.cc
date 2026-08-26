@@ -569,6 +569,25 @@ static void ApiSetAttr(LangModuleApi *api, void *objPtr, const char *attrName, L
   obj->attrs.Insert(vm->InternName(attrName), ConvertLangSlotToVmSlot(vm, val));
 }
 
+// Container-kind introspection: 0=plain, 1=list, 2=dict, 3=set
+static int ApiGetContainerKind(LangModuleApi *api, void *objPtr) {
+  (void)api;
+  auto *obj = static_cast<Object *>(objPtr);
+  if (obj == nullptr) {
+    return 0;
+  }
+  if (obj->listData != nullptr) {
+    return 1;
+  }
+  if (obj->dictData != nullptr) {
+    return 2;
+  }
+  if (obj->setData != nullptr) {
+    return 3;
+  }
+  return 0;
+}
+
 static void ApiDictIter(LangModuleApi *api, LangSlot *dict,
                         int (*callback)(LangModuleApi *api, LangSlot *key, LangSlot *val, void *userCtx),
                         void *userCtx) {
@@ -1127,6 +1146,7 @@ void PopulateModuleApi(LangModuleApi *api, VM *vm, Object *namespaceObj) {
   api->ThrowError = ApiThrowError;
   api->ThrowTypedError = ApiThrowTypedError;
   api->ThrowTypedErrorEx = ApiThrowTypedErrorEx;
+  api->GetContainerKind = ApiGetContainerKind;
   api->RegisterCoroContextCleanup = ApiRegisterCoroContextCleanup;
   api->GetEventLoop = ApiGetEventLoop;
   api->PostEventLoopCallback = ApiPostEventLoopCallback;

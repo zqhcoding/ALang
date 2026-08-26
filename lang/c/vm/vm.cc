@@ -9112,6 +9112,17 @@ void VM::InstLoadAttr(ssize_t offset) {
     return;
   }
 
+  // Dict convenience: d.key sugar for d["key"] (SPEC JSON examples such as
+  // restored.name / data.a rely on attribute-style access on parsed dicts).
+  if (obj->dictData != nullptr) {
+    Slot keySlot = Slot::InternedString(stringPool_.Intern(attrName));
+    Slot *found = obj->dictData->entries.Find(keySlot);
+    if (found != nullptr) {
+      CurrentStack().Back() = *found;
+      return;
+    }
+  }
+
   throw RuntimeError("error: object has no attribute '" + attrName + "'", GetCurrentFileName(), GetCurrentLineno(),
                      GetCurrentColStart(), GetCurrentColLen());
 }

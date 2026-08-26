@@ -6,10 +6,16 @@ AL_API int LangModuleInit(LangModuleApi *api) {
     return -1;
   }
 
-  api->RegisterFunction(api, "parse", JsonParse, 1);
-  api->RegisterFunction(api, "stringify", JsonStringify, 2);
-  api->RegisterFunction(api, "dumps", JsonDumps, 2);
-  api->RegisterFunction(api, "loads", JsonLoads, 1);
+  // Keyword-arg enabled registrations per SPEC signatures:
+  //   parse(text, strict=true), stringify(value, indent=void, sortKeys=false)
+  {
+    static const char *parseNames[] = {"text", "strict"};
+    api->RegisterFunctionN(api, "parse", JsonParse, 2, parseNames);
+    static const char *stringifyNames[] = {"value", "indent", "sortKeys"};
+    api->RegisterFunctionN(api, "stringify", JsonStringify, 3, stringifyNames);
+    api->RegisterFunctionN(api, "dumps", JsonDumps, 3, stringifyNames);
+    api->RegisterFunctionN(api, "loads", JsonLoads, 2, parseNames);
+  }
 
   return 0;
 }

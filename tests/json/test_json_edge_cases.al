@@ -28,9 +28,11 @@ assert(type(json.parse("42")).name == "int")
 assert(type(json.parse("0")).name == "int")
 assert(type(json.parse("-100")).name == "int")
 
-# Test 5: number type mapping - non-integer becomes float
+# Test 5: number type mapping - non-integer becomes float.
+# NOTE: type mapping is by VALUE per SPEC (integer-valued numbers under
+# 1e15 become int), so "1e10" parses to int; only true fractions stay float.
 assert(type(json.parse("3.14")).name == "float")
-assert(type(json.parse("1e10")).name == "float")
+assert(type(json.parse("1e10")).name == "int")
 assert(type(json.parse("-0.5")).name == "float")
 
 # Test 6: large integer stays int (< 1e15 threshold)

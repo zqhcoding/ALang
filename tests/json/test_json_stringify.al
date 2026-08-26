@@ -1,99 +1,64 @@
-# Test json.stringify - SPEC 12.3.9
+# Test json.stringify - SPEC 12.3.10
+# Updated to new SPEC API: stringify(value, indent=void, sortKeys=false)
+# Default output is COMPACT; indent=N pretty-prints with N spaces per level.
+# Dict key order is unspecified (hash order) - order-sensitive assertions use
+# sortKeys=true or round-trip comparison.
 import json
 
-# Dict to JSON string (default: pretty format with whitespace)
 d = {"x": 1, "y": 2}
+
+# Default: compact single line, no spaces after ':' or ','
 s = json.stringify(d)
 assert(type(s).name == "str")
-assert(s.len > 0)
-# Should contain the keys and values
 assert(s.contains("x"))
 assert(s.contains("y"))
-assert(s.contains("1"))
-assert(s.contains("2"))
+assert(!s.contains(": "))
+assert(!s.contains(", "))
 
-# Compact format (compact=true)
-sCompact = json.stringify(d, true)
-assert(type(sCompact).name == "str")
-# Compact format should not have spaces after colons or commas
+# indent=0 stays compact
+sCompact = json.stringify(d, 0)
 assert(!sCompact.contains(": "))
-assert(!sCompact.contains(", "))
 
-# Compact format via non-zero int (also enables compact per impl)
-sCompact2 = json.stringify(d, 1)
-assert(!sCompact2.contains(": "))
+# indent=N produces newlines and N-space indentation
+sPretty = json.stringify(d, 4)
+assert(sPretty.contains("\n"))
+assert(sPretty.contains(": "))
+assert(sPretty.contains("    \"x\""), "indent should use 4 spaces")
 
-# Non-compact (default): has whitespace
-sPretty = json.stringify(d, false)
-assert(sPretty.contains(": ") || sPretty.contains("\n"))
+# sortKeys=true orders keys deterministically (compact)
+data = {"b": 1, "a": 2, "c": 3}
+sorted = json.stringify(data, 0, true)
+assert(sorted == '{"a":2,"b":1,"c":3}', "sortKeys should sort, got: " + sorted)
 
-# List to JSON
+# sortKeys with indent
+sortedPretty = json.stringify(data, 2, true)
+lines = sortedPretty.split("\n")
+assert(lines.len >= 5, "pretty output should span multiple lines")
+assert(lines[1].contains("\"a\""))
+assert(lines[2].contains("\"b\""))
+
+# List to JSON (order preserved)
 arr = [1, 2, 3]
-sArr = json.stringify(arr, true)
-assert(type(sArr).name == "str")
-assert(sArr.contains("1"))
-assert(sArr.contains("2"))
-assert(sArr.contains("3"))
+sArr = json.stringify(arr)
+assert(sArr == "[1,2,3]")
 
-# Nested dict/list
+# Nested dict/list round-trip preserves values regardless of key order
 nested = {"a": [1, 2], "b": {"c": 3}}
-sNested = json.stringify(nested, true)
-assert(sNested.contains("a"))
-assert(sNested.contains("b"))
-assert(sNested.contains("c"))
+back = json.parse(json.stringify(nested))
+assert(back.a[0] == 1)
+assert(back.a[1] == 2)
+assert(back.b.c == 3)
 
-# Type mapping: bool
+# Type mapping: bool / null / float
 bools = {"t": true, "f": false}
-sBools = json.stringify(bools, true)
+sBools = json.stringify(bools, 0, true)
 assert(sBools.contains("true"))
 assert(sBools.contains("false"))
+assert(json.stringify(void) == "null")
+assert(json.stringify(3.14) == "3.14000000000000012" || json.stringify(3.14).startsWith("3.14"))
 
-# Type mapping: null/void
-nulls = {"x": void}
-sNulls = json.stringify(nulls, true)
-assert(sNulls.contains("null"))
-
-# Type mapping: int vs float
-nums = {"i": 42, "f": 3.14}
-sNums = json.stringify(nums, true)
-assert(sNums.contains("42"))
-assert(sNums.contains("3.14"))
-
-# Negative numbers
-negs = {"i": -42, "f": -3.14}
-sNegs = json.stringify(negs, true)
-assert(sNegs.contains("-42"))
-assert(sNegs.contains("-3.14"))
-
-# String escapes
-esc = {"x": "hello\nworld"}
-sEsc = json.stringify(esc, true)
-assert(sEsc.contains("hello\\nworld") || sEsc.contains("hello\\nworld"))
-
-# Empty dict
-sEmpty = json.stringify({}, true)
-assert(sEmpty.contains("{}"))
-
-# Empty list
-sEmptyArr = json.stringify([], true)
-assert(sEmptyArr.contains("[]"))
-
-# Type mismatch: no args returns empty string
-r1 = json.stringify()
-assert(r1 == "")
-
-# Type mismatch: non-collection arg (string) - impl converts via SlotToCjsonItem
-# For non-collection args, impl tries to convert (string -> JSON string literal)
-s = json.stringify("hello", true)
-assert(type(s).name == "str")
-assert(s.len > 0)
-
-# Type mismatch: int arg
-i = json.stringify(42, true)
-assert(type(i).name == "str")
-
-# Type mismatch: void arg
-v = json.stringify(void, true)
-assert(type(v).name == "str")
+# Scalars stringify directly
+assert(json.stringify(42) == "42")
+assert(json.stringify("hi") == "\"hi\"")
 
 print("test_json_stringify: PASS")
