@@ -220,7 +220,13 @@ struct Slot {
     kSubOps = 5,          // payload = ops::Op      in bits[7:0]
     kSubIntrinsic = 6,    // payload = IntrinsicType in bits[7:0]
     kSubNativeClass = 7,  // payload = class index   in bits[43:0]
+    kSubNegInf = 8,       // sentinel: IEEE -inf (its bits collide with kTagMisc/kSubInvalid)
   };
+
+  // Sentinel encoding for IEEE negative infinity, whose raw bits
+  // (0xFFF0000000000000) collide with kTagMisc/kSubInvalid/0. Stored as
+  // kTagMisc + kSubNegInf; IsDouble/GetFloat/Slot::Float translate it.
+  static constexpr uint64_t kNegInfSentinel = kTagMisc | (static_cast<uint64_t>(kSubNegInf) << kSubTagShift);
 
   // ──────────────────── constructors / lifecycle ───────────────────────
 
@@ -337,7 +343,9 @@ struct Slot {
   // ──────────── type classification (hot-path helpers) ─────────────────
 
   bool IsInt() const { return (data_ & kTopMask) == kTagInt; }
-  bool IsDouble() const { return !IsNanTagged(); }
+  // IEEE -inf's bit pattern (0xFFF0000000000000) falls inside the tag space;
+  // it is re-encoded as the kSubNegInf sentinel and counts as a double here.
+  bool IsDouble() const { return !IsNanTagged() || data_ == kNegInfSentinel; }
   bool IsFloat() const { return IsDouble() || IsInt(); }
   bool IsNanTagged() const { return (data_ & kTopMask) >= kTagHigh; }
   bool IsString() const { return Tag() == kTagString || Tag() == kTagInternedString; }
@@ -423,6 +431,9 @@ struct Slot {
 
   int64_t GetInt() const { return static_cast<int64_t>(data_ << 16) >> 16; }
   double GetFloat() const {
+    if (data_ == kNegInfSentinel) {
+      return -std::numeric_limits<double>::infinity();
+    }
     double v;
     memcpy(&v, &data_, sizeof(v));
     return v;
@@ -481,6 +492,11 @@ struct Slot {
   static Slot Float(double val) {
     Slot s;
     memcpy(&s.data_, &val, sizeof(double));
+    if (s.data_ == kTagMisc) {
+      // Raw -inf bits equal the kTagMisc/kSubInvalid/0 pattern; re-encode as
+      // the dedicated sentinel so it survives as a double value.
+      s.data_ = kNegInfSentinel;
+    }
     return s;
   }
   static Slot Bool(bool val) {
