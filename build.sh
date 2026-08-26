@@ -353,6 +353,11 @@ collect_to_dir() {
     done | sort -u)
 
     for dep_path in $dylib_deps; do
+      # Skip macOS system libraries/frameworks — always present at runtime,
+      # never bundle (they live under /usr/lib and /System/Library).
+      case "$dep_path" in
+        /usr/lib/*|/System/Library/*) continue ;;
+      esac
       dep_name=$(basename "$dep_path")
       [ "$dep_name" = "libhttp.dylib" ] || [ "$dep_name" = "libhv.dylib" ] && continue
       # Skip if already present in target
