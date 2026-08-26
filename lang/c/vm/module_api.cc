@@ -865,6 +865,23 @@ static void ApiThrowError(LangModuleApi *api, const char *msg) {
   throw RuntimeError(msg, filename, lineno, colStart, colLen);
 }
 
+static void ApiThrowTypedError(LangModuleApi *api, const char *typeName, const char *msg) {
+  auto *vm = static_cast<VM *>(api->vm);
+  std::string filename;
+  int lineno = 0;
+  int colStart = 0;
+  int colLen = 1;
+  if (vm != nullptr) {
+    filename = vm->GetCurrentFileName();
+    lineno = vm->GetCurrentLineno();
+    colStart = vm->GetCurrentColStart();
+    colLen = vm->GetCurrentColLen();
+  }
+  RuntimeError err(msg, filename, lineno, colStart, colLen);
+  err.setClassName(typeName);
+  throw err;
+}
+
 // ========== lang::EventLoop API wrappers ==========
 
 static void *ApiGetEventLoop(void) { return lang::GetDefaultEventLoop(); }
@@ -1051,6 +1068,7 @@ void PopulateModuleApi(LangModuleApi *api, VM *vm, Object *namespaceObj) {
   api->ReleaseObject = ApiReleaseObject;
   api->FreeFunction = ApiFreeFunction;
   api->ThrowError = ApiThrowError;
+  api->ThrowTypedError = ApiThrowTypedError;
   api->RegisterCoroContextCleanup = ApiRegisterCoroContextCleanup;
   api->GetEventLoop = ApiGetEventLoop;
   api->PostEventLoopCallback = ApiPostEventLoopCallback;

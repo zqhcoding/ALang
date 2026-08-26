@@ -52,7 +52,7 @@ try {
 
 # 8. Exception native class type
 e = Exception("msg")
-assert(type(e).name == "exception")
+assert(type(e).name == "Exception")
 assert(e.message == "msg")
 
 # 9. type() of RuntimeError caught value

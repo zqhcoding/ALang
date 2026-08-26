@@ -20,6 +20,7 @@ Slot CreateException(const std::vector<Slot> &args, const std::string &filename,
   auto *info = GcNew<ExceptionInfo>();
   info->filename = filename;
   info->message = std::move(msg);
+  info->className = "Exception";
   info->lineno = lineno;
   info->colStart = colStart;
   info->colLen = colLen;

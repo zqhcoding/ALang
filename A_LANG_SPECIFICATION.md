@@ -11707,13 +11707,13 @@ try {
 
 ##### exception 类型（RuntimeError 捕获后的异常对象）
 
-捕获 `RuntimeError` 时，`catch e` 获得的 `e` 数据类型为 **exception**（`type(e).name` 返回 `"exception"`），携带完整的错误元数据：
+捕获 `RuntimeError` 时，`catch e` 获得的 `e` 数据类型为 exception（`type(e).name` 返回 `"RuntimeError"`，见 §27 异常分类体系），携带完整的错误元数据：
 
 ```al
 try {
   x = 10 / 0
 } catch e {
-  <: type(e).name            # "exception"
+  <: type(e).name            # "RuntimeError"
 
   # 属性访问
   <: e.message               # 错误消息字符串，如 "error: division by zero"
@@ -11721,6 +11721,7 @@ try {
   <: e.lineno                # 行号（int）
   <: e.colStart              # 列起始（int）
   <: e.colLen                # 列长度（int）
+  <: e.className             # 异常类名（int），如 "RuntimeError"
 
   # <: 默认输出格式
   <: e                       # <filename:lineno:colno>: <message>
@@ -11743,7 +11744,7 @@ try {
 e = Exception("something went wrong")
 <: e                      # <filename:lineno:colno>: something went wrong
 <: e.message              # "something went wrong"
-<: type(e).name           # "exception"
+<: type(e).name           # "Exception"
 ```
 
 `Exception` 对象可以通过 `throw` 抛出，在 `catch` 中捕获后访问其 `.message` 属性：
@@ -11753,7 +11754,7 @@ try {
   throw Exception("custom error")
 } catch e {
   <: e.message            # "custom error"
-  <: type(e).name          # "exception"
+  <: type(e).name          # "Exception"
 }
 ```
 

@@ -29,7 +29,7 @@ try {
 try {
     throw Exception("custom error")
 } catch e {
-    assert(type(e).name == "exception")
+    assert(type(e).name == "Exception")
     assert(e.message == "custom error")
     assert(e.filename != "")
     assert(e.lineno > 0)

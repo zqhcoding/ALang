@@ -3846,6 +3846,7 @@ Slot VM::EvalOrExec(const char *codeStr, Object *globalDict, Object *localDict, 
         GcCollector::TempRootGuard infoGuard(reinterpret_cast<GcHeader *>(info));
         info->filename = stringPool_.Intern(filename())->data.c_str();
         info->message = stringPool_.Intern(ex.what())->data.c_str();
+        info->className = ex.className().empty() ? std::string("RuntimeError") : ex.className();
         info->lineno = ex.lineno();
         info->colStart = ex.colStart();
         info->colLen = ex.colLen();
@@ -6764,9 +6765,15 @@ void VM::InstCallIntrin(ssize_t offset) {
         case SlotTypeType:
           resultSlot = Slot::MakeTypeType(SlotTypeName(SlotTypeType));
           break;
-        case SlotException:
-          resultSlot = Slot::MakeTypeType(SlotTypeName(SlotException));
+        case SlotException: {
+          auto *info = static_cast<ExceptionInfo *>(arg.GetPtr());
+          if (info != nullptr && !info->className.empty()) {
+            resultSlot = Slot::MakeTypeType(CachedTypeName(info->className.c_str()));
+          } else {
+            resultSlot = Slot::MakeTypeType(CachedTypeName("exception"));
+          }
           break;
+        }
         case SlotCoro:
           resultSlot = Slot::MakeTypeType(SlotTypeName(SlotCoro));
           break;
@@ -8837,6 +8844,9 @@ void VM::InstLoadAttr(ssize_t offset) {
     } else if (attrId == colLenAttrId_) {
       result = Slot::Int(ex->colLen);
       result = Slot::Int(ex->colLen);
+    } else if (attrId == ClassNameAttrId()) {
+      std::string cn = ex->className.empty() ? std::string("exception") : ex->className;
+      result = Slot::InternedString(stringPool_.Intern(cn));
     } else {
       throw RuntimeError("error: exception info has no attribute '" + attrName + "'", GetCurrentFileName(),
                          GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
@@ -11750,19 +11760,33 @@ void VM::InstTypeCheck(ssize_t offset) {
   }
   auto val = std::move(CurrentStack().Back());
 
-  const std::string actualType = GetSlotTypeStr(val);
-
   // Get expected type name from constant pool
   std::string expectedType;
   if (offset >= 0 && static_cast<size_t>(offset) < consts().size() && consts()[offset].value.str != nullptr) {
     expectedType = consts()[offset].value.str;
   }
 
-  bool match = (actualType == expectedType);
+  bool match = false;
+  if (val.IsException()) {
+    // For SlotException, use MRO-based class hierarchy matching
+    auto *info = val.GetException();
+    std::string className = (info != nullptr && !info->className.empty()) ? info->className : std::string("exception");
+    // First try MRO matching (e.g. catch e : FileNotFoundError matches FileNotFoundError)
+    match = IsExceptionSubclassOf(className, expectedType);
+    // Also match lowercase "exception" for backward compat
+    if (!match && expectedType == "exception") {
+      match = true;
+    }
+  } else {
+    // For non-exception types, use exact string match on slot type name
+    const std::string actualType = GetSlotTypeStr(val);
+    match = (actualType == expectedType);
+  }
+
   Slot s_bool;
   s_bool = Slot::Bool(match);
   CurrentStack().Back() = std::move(s_bool);
-  LOG_OUT << "TypeCheck: actual=" << actualType << ", expected=" << expectedType << ", match=" << match;
+  LOG_OUT << "TypeCheck: match=" << match << ", expected=" << expectedType;
 }
 
 void VM::InstLoadUpvalue(ssize_t offset) {
@@ -12701,6 +12725,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
               GcCollector::TempRootGuard infoGuard(reinterpret_cast<GcHeader *>(info));
               info->filename = stringPool_.Intern(filename())->data.c_str();
               info->message = stringPool_.Intern(ex.what())->data.c_str();
+              info->className = ex.className().empty() ? std::string("RuntimeError") : ex.className();
               info->lineno = ex.lineno();
               info->colStart = ex.colStart();
               info->colLen = ex.colLen();

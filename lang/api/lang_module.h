@@ -242,6 +242,12 @@ struct LangModuleApi {
   // Throws a catchable RuntimeError with the current source location.
   void (*ThrowError)(LangModuleApi *api, const char *msg);
 
+  // Report a typed error from a native function.
+  // Throws a catchable exception with className set to typeName (e.g.
+  // "FileNotFoundError", "DnsError"), carrying the current source location.
+  // The exception supports MRO-based catch matching (catch e : FileNotFoundError).
+  void (*ThrowTypedError)(LangModuleApi *api, const char *typeName, const char *msg);
+
   // === lang::EventLoop integration (set by VM, always available) ===
   // Modules use these to post completions and add timers for CoroBlock resume.
   // No dlsym needed — the VM sets these during PopulateModuleApi.

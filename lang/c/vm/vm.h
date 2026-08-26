@@ -726,6 +726,7 @@ class Exception : public std::exception {
   int colStart_;
   int colLen_;
   std::string filename_;
+  std::string className_;  // Exception subclass name (empty = default)
 
  public:
   Exception(const std::string &msg, ssize_t lineno, int colStart = 0, int colLen = 1)
@@ -739,6 +740,8 @@ class Exception : public std::exception {
   int colLen() const noexcept { return colLen_; }
   const std::string &filename() const noexcept { return filename_; }
   void setFilename(const std::string &f) { filename_ = f; }
+  const std::string &className() const noexcept { return className_; }
+  void setClassName(const std::string &name) { className_ = name; }
   virtual bool isRuntimeError() const noexcept { return false; }
 };
 
@@ -747,6 +750,7 @@ class RuntimeError : public Exception {
  public:
   RuntimeError(const std::string &msg, const std::string &filename, ssize_t lineno, int colStart, int colLen)
       : Exception(msg, lineno, colStart, colLen) {
+    setClassName("RuntimeError");
     if (!filename.empty()) {
       setFilename(filename);
     }
@@ -1394,6 +1398,7 @@ struct ExceptionInfo {
   GcHeader header;
   std::string filename;
   std::string message;
+  std::string className;  // Exception subclass name (e.g. "FileNotFoundError"); empty = "Exception"
   ssize_t lineno;
   int colStart;
   int colLen;
@@ -1403,6 +1408,63 @@ template <>
 struct GcTypeFor<lang::vm::ExceptionInfo> {
   static constexpr GcType value = GcType_ExceptionInfo;
 };
+
+// Exception class hierarchy: maps subclass name -> parent class name.
+// Used by InstTypeCheck for MRO-based catch matching.
+// "Exception" is the root (parent = "").
+inline const char *ExceptionParent(const std::string &className) {
+  static const std::unordered_map<std::string, const char *> hierarchy = {
+    {"RuntimeError", "Exception"},
+    {"SystemExit", "Exception"},
+    {"StopIteration", "Exception"},
+    {"Error", "Exception"},
+    {"AssertionError", "Error"},
+    {"TypeError", "Error"},
+    {"ValueError", "Error"},
+    {"ArithmeticError", "Error"},
+    {"ZeroDivisionError", "ArithmeticError"},
+    {"OverflowError", "ArithmeticError"},
+    {"DomainError", "ArithmeticError"},
+    {"OSError", "Error"},
+    {"FileNotFoundError", "OSError"},
+    {"PermissionError", "OSError"},
+    {"FileExistsError", "OSError"},
+    {"IsADirectoryError", "OSError"},
+    {"NotADirectoryError", "OSError"},
+    {"TimeoutError", "OSError"},
+    {"ConnectionError", "OSError"},
+    {"ConnectionRefusedError", "ConnectionError"},
+    {"ConnectionResetError", "ConnectionError"},
+    {"BrokenPipeError", "ConnectionError"},
+    {"DnsError", "OSError"},
+    {"ProcessError", "OSError"},
+    {"ParseError", "Error"},
+    {"JSONDecodeError", "ParseError"},
+    {"RegexError", "ParseError"},
+    {"Exception", ""},
+  };
+  auto it = hierarchy.find(className);
+  if (it != hierarchy.end()) {
+    return it->second;
+  }
+  return nullptr;
+}
+
+// Check if className is a subclass of (or equal to) expectedType.
+inline bool IsExceptionSubclassOf(const std::string &className, const std::string &expectedType) {
+  std::string current = className.empty() ? std::string("Exception") : className;
+  for (int i = 0; i < 32 && !current.empty(); ++i) {  // depth limit to prevent cycles
+    if (current == expectedType) {
+      return true;
+    }
+    const char *parent = ExceptionParent(current);
+    if (parent == nullptr || parent[0] == '\0') {
+      return false;
+    }
+    current = parent;
+  }
+  return false;
+}
 
 inline const char *GetSlotTypeStr(const Slot &slot) {
   switch (slot.Type()) {
@@ -1464,6 +1526,10 @@ inline const char *GetSlotTypeStr(const Slot &slot) {
       return "native";
     }
     case SlotException: {
+      auto *info = reinterpret_cast<ExceptionInfo *>(slot.GetPtr());
+      if (info != nullptr && !info->className.empty()) {
+        return info->className.c_str();
+      }
       return "exception";
     }
     case SlotInvalid: {
@@ -1824,6 +1890,12 @@ class VM {
       colLenAttrId_ = nameIntern_.Intern("colLen");
     }
     return colLenAttrId_;
+  }
+  uint32_t ClassNameAttrId() {
+    if (classNameAttrId_ == 0) {
+      classNameAttrId_ = nameIntern_.Intern("className");
+    }
+    return classNameAttrId_;
   }
   uint32_t SymInternId(ssize_t offset) const { return SymInternId(frame_->code, offset); }
 
@@ -2350,6 +2422,7 @@ class VM {
   uint32_t linenoAttrId_{0};
   uint32_t colStartAttrId_{0};
   uint32_t colLenAttrId_{0};
+  uint32_t classNameAttrId_{0};
   const char *CachedMethodName(int id) {
     if (methodNameCache_[id] == nullptr) {
       GcString *gs = stringPool_.Intern(kBuiltinMethodNames_[id]);
