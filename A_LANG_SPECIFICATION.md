@@ -9840,6 +9840,11 @@ try {
 - 类型错误抛 `TypeError`（不再静默返 `void`）
 - 写入失败抛 `OSError`（不再抛字符串 RuntimeError）
 
+**边界情形**：
+- 长度按 **字节** 计算：`str` 以 UTF-8 编码后整体写入（如 `"中"` → 3 字节），多字节 UTF-8（含 CJK）逐字节写入不会丢失——已验证 `pty:write` 对整串与逐字符两种写法均按字节完整写入（见 `tests/pty/test_pty_cjk_write.al`）
+- `write()` 系统调用可能部分写入；内部循环直至全部字节发送完毕，写入失败或返回 0 抛 `OSError`
+- 空串写入为 no-op
+
 ##### `pty:read(timeoutMs=1000)` / `pty:readBytes(timeoutMs=1000)`
 
 **签名**：
