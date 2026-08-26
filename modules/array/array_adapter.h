@@ -11,6 +11,11 @@ LangSlot ArrayEye(LangModuleApi *api, LangSlot *args, int argc);
 LangSlot ArrayArange(LangModuleApi *api, LangSlot *args, int argc);
 LangSlot ArrayZerosLike(LangModuleApi *api, LangSlot *args, int argc);
 LangSlot ArrayOnesLike(LangModuleApi *api, LangSlot *args, int argc);
+LangSlot ArrayLinspace(LangModuleApi *api, LangSlot *args, int argc);
+LangSlot ArrayDiag(LangModuleApi *api, LangSlot *args, int argc);
+LangSlot ArrayFull(LangModuleApi *api, LangSlot *args, int argc);
+LangSlot ArrayIdentity(LangModuleApi *api, LangSlot *args, int argc);
+LangSlot ArrayFromBytes(LangModuleApi *api, LangSlot *args, int argc);
 
 // ndarray object methods
 LangSlot NdArrayToList(LangModuleApi *api, LangSlot *args, int argc);
@@ -30,6 +35,16 @@ LangSlot NdArrayMin(LangModuleApi *api, LangSlot *args, int argc);
 LangSlot NdArrayAbs(LangModuleApi *api, LangSlot *args, int argc);
 LangSlot NdArraySqrt(LangModuleApi *api, LangSlot *args, int argc);
 LangSlot NdArrayReshape(LangModuleApi *api, LangSlot *args, int argc);
+LangSlot NdArrayNorm(LangModuleApi *api, LangSlot *args, int argc);
+LangSlot NdArrayTrace(LangModuleApi *api, LangSlot *args, int argc);
+LangSlot NdArrayFill(LangModuleApi *api, LangSlot *args, int argc);
+LangSlot NdArrayFlatten(LangModuleApi *api, LangSlot *args, int argc);
+LangSlot NdArrayCopy(LangModuleApi *api, LangSlot *args, int argc);
+LangSlot NdArrayAt(LangModuleApi *api, LangSlot *args, int argc);
+LangSlot NdArraySet(LangModuleApi *api, LangSlot *args, int argc);
+LangSlot NdArrayRow(LangModuleApi *api, LangSlot *args, int argc);
+LangSlot NdArrayCol(LangModuleApi *api, LangSlot *args, int argc);
+LangSlot NdArrayApply(LangModuleApi *api, LangSlot *args, int argc);
 LangSlot NdArrayFinalize(LangModuleApi *api, LangSlot *args, int argc);
 
 #endif  // __ARRAY_ADAPTER_H__

@@ -96,8 +96,11 @@ assert(col1.toList()[0] == 2.0)
 assert(col1.toList()[1] == 5.0)
 
 # Test 15: apply (element-wise function)
+# NOTE: uses a named function - anonymous `function(x) {...}` expressions are
+# not yet supported by the parser (language gap, tracked separately)
+function Square(x) { return x * x }
 a = array.ndarray([1, 2, 3])
-squared = a.apply(function(x) { return x * x })
+squared = a.apply(Square)
 lst = squared.toList()
 assert(lst[0] == 1.0)
 assert(lst[1] == 4.0)

@@ -89,12 +89,10 @@ assert(r1.shape[1] == 3)
 assert(approx(r1.toList()[0][0], 0.0))
 assert(approx(r1.toList()[1][2], 5.0))
 
-# 2D -> 1D (reshape to (1, n) or similar)
-# Note: reshape to (n,) is 1D; reshape to (1, n) is 2D
+# 2D -> 1D (new SPEC: reshape with r==1 or c==1 returns 1D)
 r2 = array.arange(6).reshape(6, 1)
-assert(r2.ndim == 2)
+assert(r2.ndim == 1, "reshape(6,1) should be 1D per new SPEC")
 assert(r2.shape[0] == 6)
-assert(r2.shape[1] == 1)
 
 # Auto-infer rows
 r3 = array.arange(6).reshape(-1, 2)

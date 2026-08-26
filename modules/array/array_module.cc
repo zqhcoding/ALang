@@ -13,6 +13,11 @@ AL_API int LangModuleInit(LangModuleApi *api) {
   api->RegisterFunction(api, "arange", ArrayArange, -1);
   api->RegisterFunction(api, "zerosLike", ArrayZerosLike, 1);
   api->RegisterFunction(api, "onesLike", ArrayOnesLike, 1);
+  api->RegisterFunction(api, "linspace", ArrayLinspace, -1);
+  api->RegisterFunction(api, "diag", ArrayDiag, 1);
+  api->RegisterFunction(api, "full", ArrayFull, 2);
+  api->RegisterFunction(api, "identity", ArrayIdentity, 1);
+  api->RegisterFunction(api, "fromBytes", ArrayFromBytes, -1);
 
   return 0;
 }
