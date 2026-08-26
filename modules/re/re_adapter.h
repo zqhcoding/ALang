@@ -13,6 +13,8 @@ LangSlot ReSub(LangModuleApi *api, LangSlot *args, int argc);
 LangSlot ReSubN(LangModuleApi *api, LangSlot *args, int argc);
 LangSlot ReSplit(LangModuleApi *api, LangSlot *args, int argc);
 LangSlot ReCompile(LangModuleApi *api, LangSlot *args, int argc);
+LangSlot ReEscape(LangModuleApi *api, LangSlot *args, int argc);
+LangSlot RePurge(LangModuleApi *api, LangSlot *args, int argc);
 
 // Match object methods
 LangSlot ReMatchGroup(LangModuleApi *api, LangSlot *args, int argc);

@@ -7,6 +7,7 @@
 #define RE_M 2       // MULTILINE   -> PCRE2_MULTILINE
 #define RE_S 4       // DOTALL      -> PCRE2_DOTALL
 #define RE_A 8       // ASCII       -> (default, no PCRE2_UCP)
+#define RE_X 16      // VERBOSE     -> PCRE2_EXTENDED
 
 static void RegisterFlag(LangModuleApi *api, const char *name, long value) {
   LangSlot slot;
@@ -26,10 +27,14 @@ AL_API int LangModuleInit(LangModuleApi *api) {
   api->RegisterFunction(api, "search", ReSearch, 2);
   api->RegisterFunction(api, "findAll", ReFindAll, 2);
   api->RegisterFunction(api, "findIter", ReFindIter, 2);
-  api->RegisterFunction(api, "sub", ReSub, 3);
-  api->RegisterFunction(api, "subn", ReSubN, 3);
-  api->RegisterFunction(api, "split", ReSplit, 2);
-  api->RegisterFunction(api, "compile", ReCompile, 1);
+  // sub/subn take an optional 4th flags argument (SPEC fix: flags were
+  // previously read from the wrong argument index and silently ignored)
+  api->RegisterFunction(api, "sub", ReSub, -1);
+  api->RegisterFunction(api, "subn", ReSubN, -1);
+  api->RegisterFunction(api, "split", ReSplit, -1);
+  api->RegisterFunction(api, "compile", ReCompile, -1);
+  api->RegisterFunction(api, "escape", ReEscape, 1);
+  api->RegisterFunction(api, "purge", RePurge, 0);
 
   // Register flag constants
   RegisterFlag(api, "I", RE_I);
@@ -40,6 +45,8 @@ AL_API int LangModuleInit(LangModuleApi *api) {
   RegisterFlag(api, "DOTALL", RE_S);
   RegisterFlag(api, "A", RE_A);
   RegisterFlag(api, "ASCII", RE_A);
+  RegisterFlag(api, "X", RE_X);
+  RegisterFlag(api, "VERBOSE", RE_X);
 
   return 0;
 }

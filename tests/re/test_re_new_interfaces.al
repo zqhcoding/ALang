@@ -17,9 +17,11 @@ assert(parts[3] == "gz")
 # Test 3: re.purge clears cache (should not throw)
 re.purge()  # no-op if nothing cached; should not throw
 
-# Test 4: re.X (VERBOSE flag) allows comments and whitespace in pattern
-pattern = "hello  # this is a comment\n  world"
-m = re.search(pattern, "hello world", re.X)
+# Test 4: re.X (VERBOSE flag) allows comments and whitespace in pattern.
+# Python semantics: pattern whitespace/#-comments are stripped, so the
+# pattern "hello #comment\n world" matches literal text "helloworld".
+pattern = "hello  # this is a comment\n world"
+m = re.search(pattern, "helloworld", re.X)
 assert(m != void, "VERBOSE flag should allow comments and whitespace in pattern")
 
 # Test 5: m.re attribute returns the compiled RegexObject

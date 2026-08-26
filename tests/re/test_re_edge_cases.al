@@ -16,7 +16,7 @@ assert(result[1][0] == "b")
 assert(result[1][1] == "2")
 
 # Test 3: findAll with no match returns empty list
-result = re.findall("xyz", "abc")
+result = re.findAll("xyz", "abc")
 assert(result.len == 0)
 
 # Test 4: sub with backreferences ($1, $2)

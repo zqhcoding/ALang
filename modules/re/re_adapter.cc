@@ -13,10 +13,11 @@
 // ========== Internal helpers ==========
 
 // User-level flag definitions (matching Python re module)
-#define RE_FLAG_I 1  // IGNORECASE
-#define RE_FLAG_M 2  // MULTILINE
-#define RE_FLAG_S 4  // DOTALL
-#define RE_FLAG_A 8  // ASCII
+#define RE_FLAG_I 1   // IGNORECASE
+#define RE_FLAG_M 2   // MULTILINE
+#define RE_FLAG_S 4   // DOTALL
+#define RE_FLAG_A 8   // ASCII
+#define RE_FLAG_X 16  // VERBOSE
 
 static uint32_t MapToPcre2Flags(uint32_t userFlags) {
   uint32_t pcre2Flags = 0;
@@ -28,6 +29,9 @@ static uint32_t MapToPcre2Flags(uint32_t userFlags) {
   }
   if (userFlags & RE_FLAG_S) {
     pcre2Flags |= PCRE2_DOTALL;
+  }
+  if (userFlags & RE_FLAG_X) {
+    pcre2Flags |= PCRE2_EXTENDED;
   }
   (void)RE_FLAG_A;  // ASCII is the default (no PCRE2_UCP)
   return pcre2Flags;
@@ -87,6 +91,22 @@ static uint32_t GetFlags(LangSlot *args, int argc) {
   return 0;
 }
 
+// sub/subn signature is (pattern, replacement, text[, flags]) — flags at index 3
+static uint32_t GetSubFlags(LangSlot *args, int argc) {
+  if (argc >= 4 && args[3].type == LANG_SLOT_INT) {
+    return (uint32_t)args[3].value.intVal;
+  }
+  return 0;
+}
+
+// compile signature is (pattern[, flags]) — flags at index 1
+static uint32_t GetCompileFlags(LangSlot *args, int argc) {
+  if (argc >= 2 && args[1].type == LANG_SLOT_INT) {
+    return (uint32_t)args[1].value.intVal;
+  }
+  return 0;
+}
+
 static LangSlot MakeVoidResult() {
   LangSlot result;
   result.type = LANG_SLOT_VOID;
@@ -100,28 +120,39 @@ static LangSlot MakeIntResult(int64_t val) {
   return result;
 }
 
-static void CompileError(const char *pattern, int errcode, PCRE2_SIZE erroffset) {
+// Throw RegexError carrying .pattern/.position/.errorCode per SPEC 12.3.1.
+static void ThrowRegexError(LangModuleApi *api, const char *pattern, int errcode, PCRE2_SIZE erroffset) {
   PCRE2_UCHAR buffer[256];
   pcre2_get_error_message(errcode, buffer, sizeof(buffer));
-  fprintf(stderr, "re: pattern error at position %zu: %s\n", (size_t)erroffset, (const char *)buffer);
-  fprintf(stderr, "  pattern: %s\n", pattern);
+  LangSlot patternSlot = api->MakeString(pattern);
+  LangSlot posSlot = api->MakeInt(static_cast<long>(erroffset));
+  LangSlot codeSlot = api->MakeInt(errcode);
+  std::string msg = std::string("re: pattern error at position ") + std::to_string((size_t)erroffset) + ": " +
+                    (const char *)buffer;
+  const char *names[] = {"pattern", "position", "errorCode"};
+  LangSlot vals[] = {patternSlot, posSlot, codeSlot};
+  api->ThrowTypedErrorEx(api, "RegexError", msg.c_str(), names, vals, 3);
 }
 
-static pcre2_code *CompilePattern(const char *pattern, uint32_t userFlags) {
+static pcre2_code *CompilePattern(LangModuleApi *api, const char *pattern, uint32_t userFlags) {
   int errcode;
   PCRE2_SIZE erroffset;
   uint32_t pcre2Flags = MapToPcre2Flags(userFlags) | PCRE2_UTF;
-  pcre2_code *re = pcre2_compile((PCRE2_SPTR)pattern, PCRE2_ZERO_TERMINATED, pcre2Flags, &errcode, &erroffset, NULL);
+  pcre2_code *re =
+      pcre2_compile((PCRE2_SPTR)pattern, PCRE2_ZERO_TERMINATED, pcre2Flags, &errcode, &erroffset, NULL);
   if (re == nullptr) {
-    CompileError(pattern, errcode, erroffset);
+    ThrowRegexError(api, pattern, errcode, erroffset);
     return nullptr;
   }
   return re;
 }
 
+LangSlot ReMatchGroupDict(LangModuleApi *api, LangSlot *args, int argc);
+
 // Build a match object from pcre2 match data.
 // Stores text, group count, and start/end offsets for all groups.
-static LangSlot BuildMatchObject(LangModuleApi *api, const char *text, pcre2_match_data *md) {
+static LangSlot BuildMatchObject(LangModuleApi *api, const char *text, pcre2_match_data *md,
+                                 LangSlot srcRegex) {
   PCRE2_SIZE *ovector = pcre2_get_ovector_pointer(md);
   uint32_t ovectorCount = pcre2_get_ovector_count(md);
 
@@ -130,8 +161,13 @@ static LangSlot BuildMatchObject(LangModuleApi *api, const char *text, pcre2_mat
     return MakeVoidResult();
   }
 
-  // Store original text
+  // Store original text; expose it publicly as .string per SPEC (m.string)
   api->SetAttr(api, obj.value.objVal, "__text", api->MakeString(text));
+  api->SetAttr(api, obj.value.objVal, "string", api->MakeString(text));
+  // Source compiled RegexObject (.re); void when built by module-level functions
+  if (srcRegex.type == LANG_SLOT_OBJECT) {
+    api->SetAttr(api, obj.value.objVal, "re", srcRegex);
+  }
 
   // Store group count
   api->SetAttr(api, obj.value.objVal, "__gcount", MakeIntResult((long)ovectorCount));
@@ -152,40 +188,43 @@ static LangSlot BuildMatchObject(LangModuleApi *api, const char *text, pcre2_mat
   api->RegisterObjectMethod(api, obj.value.objVal, "start", ReMatchStart, 0);
   api->RegisterObjectMethod(api, obj.value.objVal, "end", ReMatchEnd, 0);
   api->RegisterObjectMethod(api, obj.value.objVal, "span", ReMatchSpan, 0);
+  api->RegisterObjectMethod(api, obj.value.objVal, "groupDict", ReMatchGroupDict, 0);
 
   return obj;
 }
 
-// Extract a group substring from a match object
-static std::string GetGroupString(LangModuleApi *api, void *matchObj, int groupIdx) {
-  LangSlot textSlot = api->GetAttr(api, matchObj, "__text");
-  if (textSlot.type != LANG_SLOT_STRING) {
-    return "";
-  }
-  const char *text = textSlot.value.strVal;
+// Group lookup result: matched (possibly empty string) or unmatched.
+struct GroupResult {
+  bool matched;
+  std::string str;
+};
 
+// Extract a group substring from a match object. An empty MATCH (start==end)
+// is valid and returns matched=true with ""; only PCRE2_UNSET offsets mean
+// the optional group did not participate in the match.
+static GroupResult GetGroupEx(LangModuleApi *api, void *matchObj, int groupIdx) {
+  LangSlot textSlot = api->GetAttr(api, matchObj, "__text");
   char keyBuf[32];
   snprintf(keyBuf, sizeof(keyBuf), "__g%d_start", groupIdx);
   LangSlot startSlot = api->GetAttr(api, matchObj, keyBuf);
   snprintf(keyBuf, sizeof(keyBuf), "__g%d_end", groupIdx);
   LangSlot endSlot = api->GetAttr(api, matchObj, keyBuf);
 
-  if (startSlot.type != LANG_SLOT_INT || endSlot.type != LANG_SLOT_INT) {
-    return "";
+  if (startSlot.type != LANG_SLOT_INT || endSlot.type != LANG_SLOT_INT || textSlot.type != LANG_SLOT_STRING) {
+    return {false, ""};
   }
-
   int64_t start = startSlot.value.intVal;
   int64_t end = endSlot.value.intVal;
-  if (start < 0 || end < 0 || start >= end) {
-    return "";
+  if (start < 0 || end < 0) {
+    return {false, ""};  // PCRE2_UNSET: optional group did not match
   }
-
-  return std::string(text + start, (size_t)(end - start));
+  const char *text = textSlot.value.strVal;
+  return {true, std::string(text + start, (size_t)(end - start))};
 }
 
 // Execute a single match (for match/search/finditer)
 static LangSlot ExecMatch(LangModuleApi *api, pcre2_code *re, const char *text, uint32_t options,
-                          PCRE2_SIZE startOffset) {
+                          PCRE2_SIZE startOffset, LangSlot srcRegex) {
   pcre2_match_data *md = pcre2_match_data_create_from_pattern(re, NULL);
   if (md == nullptr) {
     return MakeVoidResult();
@@ -198,34 +237,37 @@ static LangSlot ExecMatch(LangModuleApi *api, pcre2_code *re, const char *text, 
     return MakeVoidResult();
   }
 
-  LangSlot result = BuildMatchObject(api, text, md);
+  LangSlot result = BuildMatchObject(api, text, md, srcRegex);
   pcre2_match_data_free(md);
   return result;
 }
 
 // Shared core for module-level and compiled-regex search/match
-static LangSlot DoMatch(LangModuleApi *api, const char *pattern, const char *text, uint32_t flags) {
-  pcre2_code *re = CompilePattern(pattern, flags);
+static LangSlot DoMatch(LangModuleApi *api, const char *pattern, const char *text, uint32_t flags,
+                        LangSlot srcRegex) {
+  pcre2_code *re = CompilePattern(api, pattern, flags);
   if (re == nullptr) {
     return MakeVoidResult();
   }
-  LangSlot result = ExecMatch(api, re, text, PCRE2_ANCHORED, 0);
+  LangSlot result = ExecMatch(api, re, text, PCRE2_ANCHORED, 0, srcRegex);
   pcre2_code_free(re);
   return result;
 }
 
-static LangSlot DoSearch(LangModuleApi *api, const char *pattern, const char *text, uint32_t flags) {
-  pcre2_code *re = CompilePattern(pattern, flags);
+static LangSlot DoSearch(LangModuleApi *api, const char *pattern, const char *text, uint32_t flags,
+                         LangSlot srcRegex) {
+  pcre2_code *re = CompilePattern(api, pattern, flags);
   if (re == nullptr) {
     return MakeVoidResult();
   }
-  LangSlot result = ExecMatch(api, re, text, 0, 0);
+  LangSlot result = ExecMatch(api, re, text, 0, 0, srcRegex);
   pcre2_code_free(re);
   return result;
 }
 
-static LangSlot DoFullMatch(LangModuleApi *api, const char *pattern, const char *text, uint32_t flags) {
-  pcre2_code *re = CompilePattern(pattern, flags);
+static LangSlot DoFullMatch(LangModuleApi *api, const char *pattern, const char *text, uint32_t flags,
+                            LangSlot srcRegex) {
+  pcre2_code *re = CompilePattern(api, pattern, flags);
   if (re == nullptr) {
     return MakeVoidResult();
   }
@@ -253,7 +295,7 @@ static LangSlot DoFullMatch(LangModuleApi *api, const char *pattern, const char 
     return MakeVoidResult();
   }
 
-  LangSlot result = BuildMatchObject(api, text, md);
+  LangSlot result = BuildMatchObject(api, text, md, srcRegex);
   pcre2_match_data_free(md);
   pcre2_code_free(re);
   return result;
@@ -265,30 +307,39 @@ LangSlot ReMatch(LangModuleApi *api, LangSlot *args, int argc) {
   const char *pattern = GetStringArg(args, argc, 0);
   const char *text = GetStringArg(args, argc, 1);
   if (pattern == nullptr || text == nullptr) {
+    api->ThrowTypedError(api, "TypeError", "match requires (pattern: str, text: str[, flags: int])");
     return MakeVoidResult();
   }
   uint32_t flags = GetFlags(args, argc);
-  return DoMatch(api, pattern, text, flags);
+  LangSlot voidRegex;
+  voidRegex.type = LANG_SLOT_VOID;
+  return DoMatch(api, pattern, text, flags, voidRegex);
 }
 
 LangSlot ReFullMatch(LangModuleApi *api, LangSlot *args, int argc) {
   const char *pattern = GetStringArg(args, argc, 0);
   const char *text = GetStringArg(args, argc, 1);
   if (pattern == nullptr || text == nullptr) {
+    api->ThrowTypedError(api, "TypeError", "fullMatch requires (pattern: str, text: str[, flags: int])");
     return MakeVoidResult();
   }
   uint32_t flags = GetFlags(args, argc);
-  return DoFullMatch(api, pattern, text, flags);
+  LangSlot voidRegex;
+  voidRegex.type = LANG_SLOT_VOID;
+  return DoFullMatch(api, pattern, text, flags, voidRegex);
 }
 
 LangSlot ReSearch(LangModuleApi *api, LangSlot *args, int argc) {
   const char *pattern = GetStringArg(args, argc, 0);
   const char *text = GetStringArg(args, argc, 1);
   if (pattern == nullptr || text == nullptr) {
+    api->ThrowTypedError(api, "TypeError", "search requires (pattern: str, text: str[, flags: int])");
     return MakeVoidResult();
   }
   uint32_t flags = GetFlags(args, argc);
-  return DoSearch(api, pattern, text, flags);
+  LangSlot voidRegex;
+  voidRegex.type = LANG_SLOT_VOID;
+  return DoSearch(api, pattern, text, flags, voidRegex);
 }
 
 LangSlot ReFindAll(LangModuleApi *api, LangSlot *args, int argc) {
@@ -299,7 +350,7 @@ LangSlot ReFindAll(LangModuleApi *api, LangSlot *args, int argc) {
   }
   uint32_t flags = GetFlags(args, argc);
 
-  pcre2_code *re = CompilePattern(pattern, flags);
+  pcre2_code *re = CompilePattern(api, pattern, flags);
   if (re == nullptr) {
     return MakeVoidResult();
   }
@@ -363,7 +414,7 @@ LangSlot ReFindIter(LangModuleApi *api, LangSlot *args, int argc) {
   }
   uint32_t flags = GetFlags(args, argc);
 
-  pcre2_code *re = CompilePattern(pattern, flags);
+  pcre2_code *re = CompilePattern(api, pattern, flags);
   if (re == nullptr) {
     return MakeVoidResult();
   }
@@ -385,7 +436,9 @@ LangSlot ReFindIter(LangModuleApi *api, LangSlot *args, int argc) {
       break;
     }
 
-    LangSlot matchObj = BuildMatchObject(api, text, md);
+    LangSlot voidRegex;
+    voidRegex.type = LANG_SLOT_VOID;
+    LangSlot matchObj = BuildMatchObject(api, text, md, voidRegex);
     if (matchObj.type == LANG_SLOT_OBJECT) {
       api->ListAppend(api, &resultList, matchObj);
     }
@@ -413,9 +466,9 @@ LangSlot ReSub(LangModuleApi *api, LangSlot *args, int argc) {
   if (pattern == nullptr || replacement == nullptr || text == nullptr) {
     return MakeVoidResult();
   }
-  uint32_t flags = GetFlags(args, argc);
+  uint32_t flags = GetSubFlags(args, argc);
 
-  pcre2_code *re = CompilePattern(pattern, flags);
+  pcre2_code *re = CompilePattern(api, pattern, flags);
   if (re == nullptr) {
     return MakeVoidResult();
   }
@@ -453,9 +506,9 @@ LangSlot ReSubN(LangModuleApi *api, LangSlot *args, int argc) {
   if (pattern == nullptr || replacement == nullptr || text == nullptr) {
     return MakeVoidResult();
   }
-  uint32_t flags = GetFlags(args, argc);
+  uint32_t flags = GetSubFlags(args, argc);
 
-  pcre2_code *re = CompilePattern(pattern, flags);
+  pcre2_code *re = CompilePattern(api, pattern, flags);
   if (re == nullptr) {
     return MakeVoidResult();
   }
@@ -497,7 +550,7 @@ LangSlot ReSplit(LangModuleApi *api, LangSlot *args, int argc) {
   }
   uint32_t flags = GetFlags(args, argc);
 
-  pcre2_code *re = CompilePattern(pattern, flags);
+  pcre2_code *re = CompilePattern(api, pattern, flags);
   if (re == nullptr) {
     return MakeVoidResult();
   }
@@ -559,12 +612,13 @@ LangSlot ReSplit(LangModuleApi *api, LangSlot *args, int argc) {
 LangSlot ReCompile(LangModuleApi *api, LangSlot *args, int argc) {
   const char *pattern = GetStringArg(args, argc, 0);
   if (pattern == nullptr) {
+    api->ThrowTypedError(api, "TypeError", "compile requires (pattern: str[, flags: int])");
     return MakeVoidResult();
   }
-  uint32_t flags = GetFlags(args, argc);
+  uint32_t flags = GetCompileFlags(args, argc);
 
-  // Verify the pattern compiles
-  pcre2_code *test = CompilePattern(pattern, flags);
+  // Verify the pattern compiles; failure throws RegexError (SPEC fix)
+  pcre2_code *test = CompilePattern(api, pattern, flags);
   if (test == nullptr) {
     return MakeVoidResult();
   }
@@ -578,6 +632,11 @@ LangSlot ReCompile(LangModuleApi *api, LangSlot *args, int argc) {
 
   api->SetAttr(api, obj.value.objVal, "__pattern", api->MakeString(pattern));
   api->SetAttr(api, obj.value.objVal, "__flags", MakeIntResult((long)flags));
+  // Public attributes per SPEC (r.pattern / r.flags)
+  api->SetAttr(api, obj.value.objVal, "pattern", api->MakeString(pattern));
+  api->SetAttr(api, obj.value.objVal, "flags", MakeIntResult((long)flags));
+  // Self-reference so matches built by this object can expose .re
+  api->SetAttr(api, obj.value.objVal, "re", obj);
 
   // Register methods on the compiled regex object
   api->RegisterObjectMethod(api, obj.value.objVal, "search", ReRegexSearch, 1);
@@ -607,18 +666,20 @@ LangSlot ReMatchGroup(LangModuleApi *api, LangSlot *args, int argc) {
     groupIdx = (int)args[0].value.intVal;
   }
 
-  std::string result = GetGroupString(api, matchObj, groupIdx);
-  if (result.empty()) {
-    // Check if it's an unmatched group (negative offsets)
-    char keyBuf[32];
-    snprintf(keyBuf, sizeof(keyBuf), "__g%d_start", groupIdx);
-    LangSlot startSlot = api->GetAttr(api, matchObj, keyBuf);
-    if (startSlot.type == LANG_SLOT_INT && startSlot.value.intVal < 0) {
-      return MakeVoidResult();
-    }
+  // Out-of-range group index returns void
+  LangSlot countSlot = api->GetAttr(api, matchObj, "__gcount");
+  int64_t gcount = (countSlot.type == LANG_SLOT_INT) ? countSlot.value.intVal : 0;
+  if (groupIdx < 0 || groupIdx >= gcount) {
     return MakeVoidResult();
   }
-  return api->MakeString(result.c_str());
+
+  GroupResult gr = GetGroupEx(api, matchObj, groupIdx);
+  // SPEC fix: an empty MATCH returns ""; only an unmatched OPTIONAL group
+  // returns void.
+  if (!gr.matched) {
+    return MakeVoidResult();
+  }
+  return api->MakeString(gr.str.c_str());
 }
 
 LangSlot ReMatchGroups(LangModuleApi *api, LangSlot *args, int argc) {
@@ -630,14 +691,48 @@ LangSlot ReMatchGroups(LangModuleApi *api, LangSlot *args, int argc) {
   LangSlot countSlot = api->GetAttr(api, matchObj, "__gcount");
   int64_t gcount = (countSlot.type == LANG_SLOT_INT) ? countSlot.value.intVal : 0;
 
+  // Optional default for unmatched groups (SPEC: groups(default=void))
+  bool hasDefault = false;
+  LangSlot defaultSlot;
+  if (argc >= 1) {
+    defaultSlot = args[0];
+    hasDefault = defaultSlot.type != LANG_SLOT_VOID;
+  }
+
   LangSlot resultList = api->MakeList(api);
 
   for (long i = 1; i < gcount; ++i) {
-    std::string groupStr = GetGroupString(api, matchObj, (int)i);
-    api->ListAppend(api, &resultList, api->MakeString(groupStr.c_str()));
+    GroupResult gr = GetGroupEx(api, matchObj, (int)i);
+    if (gr.matched) {
+      api->ListAppend(api, &resultList, api->MakeString(gr.str.c_str()));
+    } else if (hasDefault) {
+      api->ListAppend(api, &resultList, defaultSlot);
+    } else {
+      api->ListAppend(api, &resultList, MakeVoidResult());
+    }
   }
 
   return resultList;
+}
+
+// groupDict() — dict of capture groups keyed by index (1-based ints).
+// Named-group support is pending; keys are numeric per SPEC note.
+LangSlot ReMatchGroupDict(LangModuleApi *api, LangSlot *args, int argc) {
+  void *matchObj = api->namespaceObj;
+  if (matchObj == nullptr) {
+    return MakeVoidResult();
+  }
+  LangSlot countSlot = api->GetAttr(api, matchObj, "__gcount");
+  int64_t gcount = (countSlot.type == LANG_SLOT_INT) ? countSlot.value.intVal : 0;
+
+  LangSlot dict = api->MakeDict(api);
+  for (long i = 1; i < gcount; ++i) {
+    GroupResult gr = GetGroupEx(api, matchObj, (int)i);
+    LangSlot key = api->MakeInt(i);
+    LangSlot val = gr.matched ? api->MakeString(gr.str.c_str()) : MakeVoidResult();
+    api->DictPut(api, &dict, key, val);
+  }
+  return dict;
 }
 
 LangSlot ReMatchStart(LangModuleApi *api, LangSlot *args, int argc) {
@@ -783,7 +878,10 @@ LangSlot ReRegexSearch(LangModuleApi *api, LangSlot *args, int argc) {
     return MakeVoidResult();
   }
 
-  return DoSearch(api, pattern, text, flags);
+  LangSlot selfSlot;
+  selfSlot.type = LANG_SLOT_OBJECT;
+  selfSlot.value.objVal = regexObj;
+  return DoSearch(api, pattern, text, flags, selfSlot);
 }
 
 LangSlot ReRegexMatch(LangModuleApi *api, LangSlot *args, int argc) {
@@ -801,7 +899,10 @@ LangSlot ReRegexMatch(LangModuleApi *api, LangSlot *args, int argc) {
     return MakeVoidResult();
   }
 
-  return DoMatch(api, pattern, text, flags);
+  LangSlot selfSlot;
+  selfSlot.type = LANG_SLOT_OBJECT;
+  selfSlot.value.objVal = regexObj;
+  return DoMatch(api, pattern, text, flags, selfSlot);
 }
 
 LangSlot ReRegexFullMatch(LangModuleApi *api, LangSlot *args, int argc) {
@@ -819,7 +920,10 @@ LangSlot ReRegexFullMatch(LangModuleApi *api, LangSlot *args, int argc) {
     return MakeVoidResult();
   }
 
-  return DoFullMatch(api, pattern, text, flags);
+  LangSlot selfSlot;
+  selfSlot.type = LANG_SLOT_OBJECT;
+  selfSlot.value.objVal = regexObj;
+  return DoFullMatch(api, pattern, text, flags, selfSlot);
 }
 
 LangSlot ReRegexFindAll(LangModuleApi *api, LangSlot *args, int argc) {
@@ -838,7 +942,7 @@ LangSlot ReRegexFindAll(LangModuleApi *api, LangSlot *args, int argc) {
   }
 
   // Re-implement findall with the extracted pattern/flags
-  pcre2_code *re = CompilePattern(pattern, flags);
+  pcre2_code *re = CompilePattern(api, pattern, flags);
   if (re == nullptr) {
     return MakeVoidResult();
   }
@@ -906,7 +1010,7 @@ LangSlot ReRegexFindIter(LangModuleApi *api, LangSlot *args, int argc) {
     return MakeVoidResult();
   }
 
-  pcre2_code *re = CompilePattern(pattern, flags);
+  pcre2_code *re = CompilePattern(api, pattern, flags);
   if (re == nullptr) {
     return MakeVoidResult();
   }
@@ -928,7 +1032,10 @@ LangSlot ReRegexFindIter(LangModuleApi *api, LangSlot *args, int argc) {
       break;
     }
 
-    LangSlot matchObj = BuildMatchObject(api, text, md);
+    LangSlot selfSlot;
+    selfSlot.type = LANG_SLOT_OBJECT;
+    selfSlot.value.objVal = regexObj;
+    LangSlot matchObj = BuildMatchObject(api, text, md, selfSlot);
     if (matchObj.type == LANG_SLOT_OBJECT) {
       api->ListAppend(api, &resultList, matchObj);
     }
@@ -965,7 +1072,7 @@ LangSlot ReRegexSub(LangModuleApi *api, LangSlot *args, int argc) {
     return MakeVoidResult();
   }
 
-  pcre2_code *re = CompilePattern(pattern, flags);
+  pcre2_code *re = CompilePattern(api, pattern, flags);
   if (re == nullptr) {
     return MakeVoidResult();
   }
@@ -1008,7 +1115,7 @@ LangSlot ReRegexSplit(LangModuleApi *api, LangSlot *args, int argc) {
     return MakeVoidResult();
   }
 
-  pcre2_code *re = CompilePattern(pattern, flags);
+  pcre2_code *re = CompilePattern(api, pattern, flags);
   if (re == nullptr) {
     return MakeVoidResult();
   }
@@ -1062,3 +1169,29 @@ LangSlot ReRegexSplit(LangModuleApi *api, LangSlot *args, int argc) {
   pcre2_code_free(re);
   return resultList;
 }
+
+// ========== New SPEC 12.3.1 functions ==========
+
+// re.escape(string) — backslash-escape every non-alphanumeric ASCII char so
+// the result matches the literal input (old-Python semantics).
+LangSlot ReEscape(LangModuleApi *api, LangSlot *args, int argc) {
+  const char *str = GetStringArg(args, argc, 0);
+  if (str == nullptr) {
+    api->ThrowTypedError(api, "TypeError", "escape requires a string argument");
+    return MakeVoidResult();
+  }
+  std::string out;
+  for (const char *p = str; *p != '\0'; ++p) {
+    unsigned char c = static_cast<unsigned char>(*p);
+    bool safe = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_';
+    if (!safe) {
+      out += '\\';
+    }
+    out += static_cast<char>(c);
+  }
+  return api->MakeString(out.c_str());
+}
+
+// re.purge() — clears the compiled-pattern cache. Patterns are compiled
+// per-call (no cache yet), so this is a no-op kept for API compatibility.
+LangSlot RePurge(LangModuleApi *api, LangSlot *args, int argc) { return api->MakeVoid(); }
