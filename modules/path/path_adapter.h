@@ -17,4 +17,8 @@ LangSlot PathToSlash(LangModuleApi *api, LangSlot *args, int argc);
 LangSlot PathFromSlash(LangModuleApi *api, LangSlot *args, int argc);
 LangSlot PathExpandUser(LangModuleApi *api, LangSlot *args, int argc);
 
+LangSlot PathCommonPath(LangModuleApi *api, LangSlot *args, int argc);
+LangSlot PathSameFile(LangModuleApi *api, LangSlot *args, int argc);
+LangSlot PathIsLink(LangModuleApi *api, LangSlot *args, int argc);
+
 #endif  // __PATH_ADAPTER_H__

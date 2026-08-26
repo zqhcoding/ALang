@@ -30,7 +30,10 @@ AL_API int LangModuleInit(LangModuleApi *api) {
   api->RegisterFunction(api, "isAbsolute", PathIsAbsolute, 1);
   api->RegisterFunction(api, "toSlash", PathToSlash, 1);
   api->RegisterFunction(api, "fromSlash", PathFromSlash, 1);
-  api->RegisterFunction(api, "expandUser", PathExpandUser, 1);
+  api->RegisterFunction(api, "expandUser", PathExpandUser, -1);
+  api->RegisterFunction(api, "commonPath", PathCommonPath, -1);
+  api->RegisterFunction(api, "sameFile", PathSameFile, 2);
+  api->RegisterFunction(api, "isLink", PathIsLink, 1);
 
   return 0;
 }

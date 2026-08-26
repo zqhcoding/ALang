@@ -272,3 +272,124 @@ LangSlot PathExpandUser(LangModuleApi *api, LangSlot *args, int argc) {
   }
   return api->MakeString(ToOS(result).c_str());
 }
+
+// ============================================================
+// New SPEC 12.3.7 functions
+// ============================================================
+
+// Split a path into segments (split on / and \), dropping empties.
+static std::vector<std::string> SplitSegments(const std::string &p) {
+  std::vector<std::string> segs;
+  std::string cur;
+  for (char c : p) {
+    if (c == '/' || c == '\\') {
+      if (!cur.empty()) {
+        segs.push_back(cur);
+        cur.clear();
+      }
+    } else {
+      cur += c;
+    }
+  }
+  if (!cur.empty()) {
+    segs.push_back(cur);
+  }
+  return segs;
+}
+
+// commonPath(...paths) — longest common directory prefix of all arguments.
+// Empty result when no segment sequence is shared. Trailing separator is
+// omitted so the value composes with path.join.
+LangSlot PathCommonPath(LangModuleApi *api, LangSlot *args, int argc) {
+  if (argc < 1) {
+    api->ThrowTypedError(api, "TypeError", "commonPath requires at least one path");
+    return api->MakeVoid();
+  }
+  std::vector<std::vector<std::string>> all;
+  for (int i = 0; i < argc; ++i) {
+    if (args[i].type != LANG_SLOT_STRING) {
+      api->ThrowTypedError(api, "TypeError", "commonPath requires string paths");
+      return api->MakeVoid();
+    }
+    all.push_back(SplitSegments(args[i].value.strVal));
+  }
+  std::vector<std::string> common = all[0];
+  for (size_t k = 1; k < all.size() && !common.empty(); ++k) {
+    size_t j = 0;
+    while (j < common.size() && j < all[k].size() && common[j] == all[k][j]) {
+      ++j;
+    }
+    common.resize(j);
+  }
+  if (common.empty()) {
+    // No shared segments -> empty string (even for absolute inputs)
+    return api->MakeString("");
+  }
+  std::string out;
+  // Preserve a leading separator when every input is an absolute path
+  bool allAbsolute = true;
+  for (int i = 0; i < argc; ++i) {
+    char c0 = args[i].value.strVal[0];
+    if (!(c0 == '/' || c0 == '\\')) {
+      allAbsolute = false;
+      break;
+    }
+  }
+  if (allAbsolute) {
+    out += '/';
+  }
+  for (const auto &seg : common) {
+    out += seg;
+    out += '/';
+  }
+  if (out.size() > 1 && out.back() == '/') {
+    out.pop_back();
+  } else if (!allAbsolute && !out.empty() && out.back() == '/') {
+    out.pop_back();
+  }
+#ifdef _WIN32
+  // Keep drive-root form like "C:/" intact (out ends with ':')
+  if (out.size() == 2 && out[1] == ':') {
+    out += '\\';
+  }
+#endif
+  return api->MakeString(out.c_str());
+}
+
+// sameFile(a, b) — lexical comparison after normalization (no fs access)
+LangSlot PathSameFile(LangModuleApi *api, LangSlot *args, int argc) {
+  if (argc < 2 || args[0].type != LANG_SLOT_STRING || args[1].type != LANG_SLOT_STRING) {
+    api->ThrowTypedError(api, "TypeError", "sameFile requires two string paths");
+    return api->MakeBool(0);
+  }
+  std::error_code ec;
+  auto ca = fs::weakly_canonical(fs::path(args[0].value.strVal), ec);
+  auto cb = fs::weakly_canonical(fs::path(args[1].value.strVal), ec);
+  if (ec) {
+    return api->MakeBool(0);
+  }
+  return api->MakeBool(ca == cb ? 1 : 0);
+}
+
+// isLink(p) — purely lexical check; POSIX has no lexical link indicator so it
+// always returns false there. Windows detects the ".lnk" extension.
+LangSlot PathIsLink(LangModuleApi *api, LangSlot *args, int argc) {
+  if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
+    api->ThrowTypedError(api, "TypeError", "isLink requires a string path");
+    return api->MakeBool(0);
+  }
+#ifdef _WIN32
+  std::string p = args[0].value.strVal;
+  size_t dot = p.rfind('.');
+  if (dot != std::string::npos) {
+    std::string ext = p.substr(dot);
+    for (auto &c : ext) {
+      c = static_cast<char>(tolower(static_cast<unsigned char>(c)));
+    }
+    return api->MakeBool(ext == ".lnk" ? 1 : 0);
+  }
+  return api->MakeBool(0);
+#else
+  return api->MakeBool(0);
+#endif
+}
