@@ -6,7 +6,10 @@ AL_API int LangModuleInit(LangModuleApi *api) {
     return -1;
   }
 
-  api->RegisterFunction(api, "getEnv", OsGetenv, 1);
+  {
+    static const char *names[] = {"name", "default"};
+    api->RegisterFunctionN(api, "getEnv", OsGetenv, 2, names);
+  }
   api->RegisterFunction(api, "setEnv", OsSetenv, 2);
   api->RegisterFunction(api, "unsetEnv", OsUnsetenv, 1);
   api->RegisterFunction(api, "system", OsSystem, 1);
@@ -18,6 +21,12 @@ AL_API int LangModuleInit(LangModuleApi *api) {
   api->RegisterFunction(api, "pid", OsPid, 0);
   api->RegisterFunction(api, "ppid", OsPpid, 0);
   api->RegisterFunction(api, "getTermSize", OsGetTermSize, 0);
+  api->RegisterFunction(api, "uid", OsUid, 0);
+  api->RegisterFunction(api, "gid", OsGid, 0);
+  api->RegisterFunction(api, "chmod", OsChmod, 2);
+  api->RegisterFunction(api, "kill", OsKill, -1);
+  api->RegisterFunction(api, "sleep", OsSleep, 1);
+  api->RegisterFunction(api, "hostname", OsHostname, 0);
 
   return 0;
 }

@@ -14,13 +14,17 @@ assert(code2 != 0)
 code3 = os.system("alang_nonexistent_cmd_xyz 2>/dev/null")
 assert(code3 != 0)
 
-# system type mismatch returns -1
-r1 = os.system(42)
-assert(r1 == -1)
-r2 = os.system(void)
-assert(r2 == -1)
-r3 = os.system()
-assert(r3 == -1)
+# system type mismatch throws TypeError (new SPEC)
+try {
+  r1 = os.system(42)
+  assert(false)
+} catch e : TypeError {
+}
+try {
+  r3 = os.system()
+  assert(false)
+} catch e : TypeError {
+}
 
 # popen() returns string output
 out = os.popen("echo hello", "r")
@@ -42,14 +46,16 @@ assert(out4.len > 0)
 assert(out4.contains("你好"))
 
 # popen type mismatch returns empty string
-r4 = os.popen(42, "r")
-assert(r4 == "")
-r5 = os.popen("echo", 42)
-assert(r5 == "")
-r6 = os.popen("echo")
-assert(r6 == "")
-r7 = os.popen()
-assert(r7 == "")
+try {
+  r4 = os.popen(42, "r")
+  assert(false)
+} catch e : TypeError {
+}
+try {
+  r5 = os.popen("echo", 42)
+  assert(false, "non-string mode should throw TypeError")
+} catch e : TypeError {
+}
 
 # popenBytes returns bytes
 b = os.popenBytes("echo hi", "r")
@@ -68,15 +74,27 @@ assert(b2[0] == 255)
 # popenBytes with invalid UTF-8 should NOT throw (returns raw bytes)
 # Already tested above with 0xFF
 
-# popenBytes type mismatch returns empty bytes
-r8 = os.popenBytes(42, "r")
-assert(r8.len == 0)
-r9 = os.popenBytes("echo", 42)
-assert(r9.len == 0)
-r10 = os.popenBytes("echo")
-assert(r10.len == 0)
-r11 = os.popenBytes()
-assert(r11.len == 0)
+# popenBytes type mismatch throws TypeError (new SPEC)
+try {
+  r8 = os.popenBytes(42, "r")
+  assert(false)
+} catch e : TypeError {
+}
+try {
+  r9 = os.popenBytes("echo", 42)
+  assert(false)
+} catch e : TypeError {
+}
+try {
+  r10 = os.popenBytes("echo")
+  assert(false)
+} catch e : TypeError {
+}
+try {
+  r11 = os.popenBytes()
+  assert(false)
+} catch e : TypeError {
+}
 
 # popen with binary output that is NOT valid UTF-8 must throw
 # Use printf with 0xFF byte

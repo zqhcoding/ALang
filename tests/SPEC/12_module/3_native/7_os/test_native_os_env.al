@@ -3,8 +3,7 @@
 import os
 
 # setEnv + getEnv round-trip
-ok = os.setEnv("ALANG_SPEC_TEST_VAR", "hello")
-assert(ok)
+os.setEnv("ALANG_SPEC_TEST_VAR", "hello")
 v = os.getEnv("ALANG_SPEC_TEST_VAR")
 assert(v == "hello")
 
@@ -17,29 +16,35 @@ os.setEnv("ALANG_SPEC_TEST_VAR", "world")
 assert(os.getEnv("ALANG_SPEC_TEST_VAR") == "world")
 
 # unsetEnv removes
-ok3 = os.unsetEnv("ALANG_SPEC_TEST_VAR")
-assert(ok3)
-assert(os.getEnv("ALANG_SPEC_TEST_VAR") == "")
+os.unsetEnv("ALANG_SPEC_TEST_VAR")
+# New SPEC: unset without default returns void (was "")
+assert(type(os.getEnv("ALANG_SPEC_TEST_VAR")).name == "void")
 
 # unsetEnv on missing returns true (POSIX semantics)
-assert(os.unsetEnv("ALANG_NONEXISTENT_VAR_XYZ_12345") == true)
+# New SPEC: unsetEnv returns void (success); failure would throw OSError
+os.unsetEnv("ALANG_NONEXISTENT_VAR_XYZ_12345")
 
 # PATH env var should exist
 assert(os.getEnv("PATH").len > 0)
 
-# Type mismatch: getEnv with non-string returns empty string
-assert(os.getEnv(42) == "")
-assert(os.getEnv(void) == "")
-
-# getEnv with no args returns empty string
-assert(os.getEnv() == "")
-
-# setEnv type mismatch returns false
-assert(os.setEnv(42, "x") == false)
-assert(os.setEnv("x", 42) == false)
-assert(os.setEnv("x") == false)
-assert(!os.setEnv())
-
-# unsetEnv type mismatch returns false
-assert(!os.unsetEnv(42))
-assert(!os.unsetEnv())
+# New SPEC: type mismatches throw TypeError
+try {
+  assert(os.getEnv(42))
+  assert(false)
+} catch e : TypeError {
+}
+try {
+  os.getEnv()
+  assert(false)
+} catch e : TypeError {
+}
+try {
+  os.setEnv(42, "x")
+  assert(false)
+} catch e : TypeError {
+}
+try {
+  os.unsetEnv(42)
+  assert(false)
+} catch e : TypeError {
+}

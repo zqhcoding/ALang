@@ -4,9 +4,11 @@ import os
 import sys
 
 # Test 1: os.sleep (alias for time.sleep, seconds unit)
-start = os.monotonicMs() if hasattr(os, "monotonicMs") else 0
-os.sleep(0.1)  # 100ms
-# Just verify it doesn't throw and takes some time
+import time
+t0 = time.clock()
+os.sleep(0.1)  # 100ms (seconds unit, alias of time.sleep)
+elapsed = time.clock() - t0
+assert(elapsed >= 0.05, "os.sleep(0.1) should take ~0.1s")
 
 # Test 2: os.hostname returns string
 name = os.hostname()
@@ -38,10 +40,10 @@ if platform == "linux" || platform == "darwin" {
 # Test 4: os.chmod (same as fs.chmod)
 import fs
 fs.writeFile("/tmp/test_os_chmod.txt", "x")
-os.chmod("/tmp/test_os_chmod.txt", 0o600)
+os.chmod("/tmp/test_os_chmod.txt", 384)
 info = fs.stat("/tmp/test_os_chmod.txt")
 assert(info.mode > 0)
-os.chmod("/tmp/test_os_chmod.txt", 0o644)
+os.chmod("/tmp/test_os_chmod.txt", 420)
 fs.removeFile("/tmp/test_os_chmod.txt")
 
 # Test 5: os.kill sends signal to process (POSIX)
@@ -68,7 +70,7 @@ if platform == "linux" || platform == "darwin" {
 
 # Test 6: os.chmod type mismatch throws TypeError
 try {
-  os.chmod(42, 0o644)
+  os.chmod(42, 420)
   assert(false, "chmod(42, ...) should throw TypeError")
 } catch e : TypeError {
   # expected

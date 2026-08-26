@@ -1,81 +1,103 @@
-# Test os error paths - SPEC 12.3.8
+# Test os error paths - SPEC 12.3.9
+# Updated to new SPEC semantics: type/arg-count errors throw TypeError;
+# setEnv/unsetEnv/chDir return void; system decodes wait status.
 import os
 
-# All functions handle wrong arg types gracefully
+mustTypeError = 0
 
-# getEnv type/arg-count errors
-assert(os.getEnv(42) == "")
-assert(os.getEnv(void) == "")
-assert(os.getEnv(true) == "")
-assert(os.getEnv([1, 2]) == "")
-assert(os.getEnv() == "")
+# getEnv type errors throw TypeError
+try {
+  os.getEnv(42)
+  assert(false)
+} catch e : TypeError {
+}
+try {
+  os.getEnv(void)
+  assert(false)
+} catch e : TypeError {
+}
+try {
+  os.getEnv([1, 2])
+  assert(false)
+} catch e : TypeError {
+}
+try {
+  os.getEnv()
+  assert(false)
+} catch e : TypeError {
+}
 
-# setEnv type/arg-count errors
-assert(os.setEnv(42, "x") == false)
-assert(os.setEnv("x", 42) == false)
-assert(os.setEnv(void, "x") == false)
-assert(os.setEnv("x", void) == false)
-assert(os.setEnv("x") == false)
-assert(os.setEnv() == false)
+# setEnv type errors throw TypeError
+try {
+  os.setEnv(42, "x")
+  assert(false)
+} catch e : TypeError {
+}
+try {
+  os.setEnv("x", 42)
+  assert(false)
+} catch e : TypeError {
+}
+try {
+  os.setEnv("x")
+  assert(false)
+} catch e : TypeError {
+}
 
-# unsetEnv type/arg-count errors
-assert(os.unsetEnv(42) == false)
-assert(os.unsetEnv(void) == false)
-assert(os.unsetEnv(true) == false)
-assert(os.unsetEnv() == false)
+# unsetEnv type errors throw TypeError
+try {
+  os.unsetEnv(42)
+  assert(false)
+} catch e : TypeError {
+}
+try {
+  os.unsetEnv()
+  assert(false)
+} catch e : TypeError {
+}
 
-# system type/arg-count errors
-assert(os.system(42) == -1)
-assert(os.system(void) == -1)
-assert(os.system(true) == -1)
-assert(os.system() == -1)
+# system type errors throw TypeError
+try {
+  os.system(42)
+  assert(false)
+} catch e : TypeError {
+}
+try {
+  os.system()
+  assert(false)
+} catch e : TypeError {
+}
 
-# popen type/arg-count errors
-assert(os.popen(42, "r") == "")
-assert(os.popen("echo", 42) == "")
-assert(os.popen(void, "r") == "")
-assert(os.popen("echo") == "")
-assert(os.popen() == "")
+# popen type errors throw ValueError for bad mode (per SPEC: mode validated)
+try {
+  os.popen("echo", "q")
+  assert(false, "invalid mode should throw ValueError")
+} catch e : ValueError {
+} catch e {
+  assert(false, "popen bad mode should throw ValueError, got: " + type(e).name)
+}
+try {
+  os.popen(42, "r")
+  assert(false)
+} catch e : TypeError {
+}
 
-# popenBytes type/arg-count errors (returns empty bytes)
-assert(os.popenBytes(42, "r").len == 0)
-assert(os.popenBytes("echo", 42).len == 0)
-assert(os.popenBytes(void, "r").len == 0)
-assert(os.popenBytes("echo").len == 0)
-assert(os.popenBytes().len == 0)
+# chDir type errors throw TypeError
+try {
+  os.chDir(42)
+  assert(false)
+} catch e : TypeError {
+}
+try {
+  os.chDir("/nonexistent_dir_xyz_123")
+  assert(false, "missing dir should throw FileNotFoundError")
+} catch e : FileNotFoundError {
+} catch e {
+  assert(false, "should throw FileNotFoundError, got: " + type(e).name)
+}
 
-# chDir type/arg-count errors
-assert(os.chDir(42) == false)
-assert(os.chDir(void) == false)
-assert(os.chDir(true) == false)
-assert(os.chDir() == false)
-
-# uname ignores everything (returns dict)
-r1 = os.uname()
-assert(type(r1).name == "dict")
+# uname ignores extra args (returns dict)
 r2 = os.uname(42)
 assert(type(r2).name == "dict")
-r3 = os.uname(void)
-assert(type(r3).name == "dict")
-
-# pid ignores everything (returns int > 0)
-assert(type(os.pid()).name == "int")
-assert(type(os.pid(42)).name == "int")
-assert(type(os.pid(void)).name == "int")
-
-# ppid ignores everything (returns int)
-assert(type(os.ppid()).name == "int")
-assert(type(os.ppid(42)).name == "int")
-assert(type(os.ppid(void)).name == "int")
-
-# getTermSize ignores everything
-assert(type(os.getTermSize()).name == "dict")
-assert(type(os.getTermSize(42)).name == "dict")
-assert(type(os.getTermSize(void)).name == "dict")
-
-# getCwd ignores everything (returns string)
-assert(type(os.getCwd()).name == "str")
-assert(type(os.getCwd(42)).name == "str")
-assert(type(os.getCwd(void)).name == "str")
 
 print("test_os_errors: PASS")

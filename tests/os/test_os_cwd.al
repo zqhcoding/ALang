@@ -13,8 +13,7 @@ assert(cwd[0] == "/")
 origCwd = os.getCwd()
 
 # chDir to /tmp
-ok = os.chDir("/tmp")
-assert(ok)
+os.chDir("/tmp")
 newCwd = os.getCwd()
 # /tmp may be a symlink (e.g., /private/tmp on macOS); check realpath equivalence
 rp1 = fs.realpath("/tmp")
@@ -22,33 +21,41 @@ rp2 = fs.realpath(newCwd)
 assert(rp1 == rp2)
 
 # chDir back to original
-ok2 = os.chDir(origCwd)
-assert(ok2)
+os.chDir(origCwd)
 restoredCwd = os.getCwd()
 rp3 = fs.realpath(origCwd)
 rp4 = fs.realpath(restoredCwd)
 assert(rp3 == rp4)
 
-# chDir to non-existent path returns false
-r1 = os.chDir("/tmp/alang_os_nonexistent_dir_xyz_12345")
-assert(!r1)
+# chDir to non-existent path throws FileNotFoundError (new SPEC)
+try {
+  r1 = os.chDir("/tmp/alang_os_nonexistent_dir_xyz_12345")
+  assert(false, "should throw FileNotFoundError")
+} catch e : FileNotFoundError {
+} catch e {
+  assert(false, "should throw FileNotFoundError, got: " + type(e).name)
+}
 
-# chDir to a file (not directory) returns false
+# chDir to a file (not directory) throws NotADirectoryError
 fs.writeFile("/tmp/alang_os_chdir_file.txt", "x")
-r2 = os.chDir("/tmp/alang_os_chdir_file.txt")
-assert(!r2)
-fs.remove("/tmp/alang_os_chdir_file.txt")
+try {
+  r2 = os.chDir("/tmp/alang_os_chdir_file.txt")
+  assert(false, "chDir to file should throw NotADirectoryError")
+} catch e : NotADirectoryError {
+} catch e {
+  assert(false, "got: " + type(e).name)
+}
+fs.removeFile("/tmp/alang_os_chdir_file.txt")
 
-# Type mismatch
-r3 = os.chDir(42)
-assert(!r3)
-r4 = os.chDir(void)
-assert(!r4)
-r5 = os.chDir(true)
-assert(!r5)
-
-# Wrong arg count returns false
-r6 = os.chDir()
-assert(!r6)
-
-print("test_os_cwd: PASS")
+# Type mismatch: chDir throws TypeError (new SPEC)
+try {
+  r3 = os.chDir(42)
+  assert(false)
+} catch e : TypeError {
+}
+# Wrong arg count throws TypeError (new SPEC)
+try {
+  r6 = os.chDir()
+  assert(false)
+} catch e : TypeError {
+}

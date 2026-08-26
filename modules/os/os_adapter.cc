@@ -4,11 +4,15 @@
 #include "coro_completion.h"
 #include "utf8_util.h"
 
+#include <cerrno>
 #include <cstdio>
+#include <sys/stat.h>
 #include <cstdlib>
 #include <cstring>
 #include <string>
 #include <mutex>
+#include <chrono>
+#include <thread>
 #ifdef _WIN32
 #include <windows.h>
 #include <direct.h>
@@ -18,6 +22,9 @@
 #include <unistd.h>
 #include <sys/utsname.h>
 #include <sys/ioctl.h>
+#include <sys/wait.h>
+#include <signal.h>
+#include <sys/time.h>
 #endif
 
 // Per-call cleanup passed to CoroBlockWithCleanup. VM shutdown invokes this
@@ -74,37 +81,62 @@ class ConsoleModeGuard {
 };
 #endif
 
+// Validate popen mode per SPEC: only "r"/"w"/"rb"/"wb"
+static bool IsValidPopenMode(const char *mode) {
+  if (mode == nullptr) {
+    return false;
+  }
+  return strcmp(mode, "r") == 0 || strcmp(mode, "w") == 0 || strcmp(mode, "rb") == 0 || strcmp(mode, "wb") == 0;
+}
+
 LangSlot OsGetenv(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
-    return api->MakeString("");
+    api->ThrowTypedError(api, "TypeError", "getEnv requires (name: str[, default: any])");
+    return api->MakeVoid();
   }
   const char *val = getenv(args[0].value.strVal);
   if (val == nullptr) {
-    return api->MakeString("");
+    // SPEC: return caller-provided default (void when omitted)
+    if (argc >= 2 && args[1].type != LANG_SLOT_VOID) {
+      return args[1];
+    }
+    return api->MakeVoid();
   }
   return api->MakeString(val);
 }
 
 LangSlot OsSetenv(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 2 || args[0].type != LANG_SLOT_STRING || args[1].type != LANG_SLOT_STRING) {
-    return api->MakeBool(0);
+    api->ThrowTypedError(api, "TypeError", "setEnv requires (name: str, value: str)");
+    return api->MakeVoid();
   }
 #ifdef _WIN32
-  return api->MakeBool(_putenv_s(args[0].value.strVal, args[1].value.strVal) == 0);
+  bool ok = _putenv_s(args[0].value.strVal, args[1].value.strVal) == 0;
 #else
-  return api->MakeBool(setenv(args[0].value.strVal, args[1].value.strVal, 1) == 0);
+  bool ok = setenv(args[0].value.strVal, args[1].value.strVal, 1) == 0;
 #endif
+  if (!ok) {
+    api->ThrowTypedError(api, "OSError", "setEnv: failed to set environment variable");
+    return api->MakeVoid();
+  }
+  return api->MakeVoid();
 }
 
 LangSlot OsUnsetenv(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
-    return api->MakeBool(0);
+    api->ThrowTypedError(api, "TypeError", "unsetEnv requires a string name");
+    return api->MakeVoid();
   }
 #ifdef _WIN32
-  return api->MakeBool(_putenv_s(args[0].value.strVal, "") == 0);
+  bool ok = _putenv_s(args[0].value.strVal, "") == 0;
 #else
-  return api->MakeBool(unsetenv(args[0].value.strVal) == 0);
+  bool ok = unsetenv(args[0].value.strVal) == 0;
 #endif
+  if (!ok) {
+    api->ThrowTypedError(api, "OSError", "unsetEnv: failed to remove environment variable");
+    return api->MakeVoid();
+  }
+  return api->MakeVoid();
 }
 
 LangSlot OsSystem(LangModuleApi *api, LangSlot *args, int argc) {
@@ -120,6 +152,7 @@ LangSlot OsSystem(LangModuleApi *api, LangSlot *args, int argc) {
   }
 
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
+    api->ThrowTypedError(api, "TypeError", "system requires a command string");
     return api->MakeInt(-1);
   }
 
@@ -128,8 +161,18 @@ LangSlot OsSystem(LangModuleApi *api, LangSlot *args, int argc) {
     int result;
 #ifdef _WIN32
     ConsoleModeGuard consoleModeGuard;
-#endif
     result = system(args[0].value.strVal);
+#else
+    result = system(args[0].value.strVal);
+    // Decode wait status per SPEC: exit code 0-255; signal death -> 128+sig
+    if (WIFEXITED(result)) {
+      result = WEXITSTATUS(result);
+    } else if (WIFSIGNALED(result)) {
+      result = 128 + WTERMSIG(result);
+    } else {
+      result = -1;
+    }
+#endif
     return api->MakeInt(static_cast<long>(result));
   }
 
@@ -148,8 +191,17 @@ LangSlot OsSystem(LangModuleApi *api, LangSlot *args, int argc) {
         auto *oc = (OsAsyncContext *)c;
 #ifdef _WIN32
         ConsoleModeGuard consoleModeGuard;
-#endif
         oc->resultInt = static_cast<long>(system(oc->cmd));
+#else
+        int raw = system(oc->cmd);
+        if (WIFEXITED(raw)) {
+          oc->resultInt = WEXITSTATUS(raw);
+        } else if (WIFSIGNALED(raw)) {
+          oc->resultInt = 128 + WTERMSIG(raw);
+        } else {
+          oc->resultInt = -1;
+        }
+#endif
       },
     .ctx = ctx,
     .onComplete =
@@ -193,6 +245,16 @@ LangSlot OsPopen(LangModuleApi *api, LangSlot *args, int argc) {
   }
 
   if (argc < 2 || args[0].type != LANG_SLOT_STRING || args[1].type != LANG_SLOT_STRING) {
+    api->ThrowTypedError(api, "TypeError", "popen requires (command: str, mode: str)");
+    return api->MakeString("");
+  }
+
+  if (argc < 2 || args[0].type != LANG_SLOT_STRING || args[1].type != LANG_SLOT_STRING) {
+    api->ThrowTypedError(api, "TypeError", "popen requires (command: str, mode: str)");
+    return api->MakeString("");
+  }
+  if (!IsValidPopenMode(args[1].value.strVal)) {
+    api->ThrowTypedError(api, "ValueError", "popen: mode must be one of \"r\", \"w\", \"rb\", \"wb\"");
     return api->MakeString("");
   }
 
@@ -203,6 +265,7 @@ LangSlot OsPopen(LangModuleApi *api, LangSlot *args, int argc) {
 #endif
     FILE *fp = popen(args[0].value.strVal, args[1].value.strVal);
     if (fp == nullptr) {
+      api->ThrowTypedError(api, "ProcessError", "popen: failed to spawn command");
       return api->MakeString("");
     }
     std::string output;
@@ -212,7 +275,7 @@ LangSlot OsPopen(LangModuleApi *api, LangSlot *args, int argc) {
     }
     pclose(fp);
     if (!lang::common::IsValidUtf8(output.data(), output.size())) {
-      api->ThrowError(api, "popen: command output contains invalid UTF-8 bytes");
+      api->ThrowTypedError(api, "ValueError", "popen: command output contains invalid UTF-8 bytes");
       return api->MakeString("");
     }
     return api->MakeString(output.c_str());
@@ -289,6 +352,7 @@ LangSlot OsPopenBytes(LangModuleApi *api, LangSlot *args, int argc) {
   }
 
   if (argc < 2 || args[0].type != LANG_SLOT_STRING || args[1].type != LANG_SLOT_STRING) {
+    api->ThrowTypedError(api, "TypeError", "popenBytes requires (command: str, mode: str)");
     return api->MakeBytes(api, "", 0);
   }
 
@@ -371,9 +435,22 @@ LangSlot OsGetcwd(LangModuleApi *api, LangSlot *args, int argc) {
 
 LangSlot OsChdir(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
-    return api->MakeBool(0);
+    api->ThrowTypedError(api, "TypeError", "chDir requires a string path");
+    return api->MakeVoid();
   }
-  return api->MakeBool(chdir(args[0].value.strVal) == 0);
+  if (chdir(args[0].value.strVal) != 0) {
+    if (errno == ENOENT) {
+      api->ThrowTypedError(api, "FileNotFoundError", "chDir: directory does not exist");
+    } else if (errno == EACCES) {
+      api->ThrowTypedError(api, "PermissionError", "chDir: permission denied");
+    } else if (errno == ENOTDIR) {
+      api->ThrowTypedError(api, "NotADirectoryError", "chDir: path is not a directory");
+    } else {
+      api->ThrowTypedError(api, "OSError", "chDir: failed to change directory");
+    }
+    return api->MakeVoid();
+  }
+  return api->MakeVoid();
 }
 
 LangSlot OsUname(LangModuleApi *api, LangSlot *args, int argc) {
@@ -486,4 +563,169 @@ LangSlot OsGetTermSize(LangModuleApi *api, LangSlot *args, int argc) {
   api->DictPut(api, &dict, api->MakeString("rows"), api->MakeInt(static_cast<long>(ws.ws_row)));
 #endif
   return dict;
+}
+
+// ============================================================
+// New SPEC 12.3.9 functions
+// ============================================================
+
+#ifdef _WIN32
+static LangSlot UnsupportedOnWindows(LangModuleApi *api, const char *fn) {
+  std::string msg = std::string(fn) + " is not supported on Windows";
+  api->ThrowTypedError(api, "OSError", msg.c_str());
+  return api->MakeVoid();
+}
+#endif
+
+// uid() — POSIX real user id; Windows throws OSError
+LangSlot OsUid(LangModuleApi *api, LangSlot *args, int argc) {
+#ifdef _WIN32
+  return UnsupportedOnWindows(api, "uid");
+#else
+  return api->MakeInt(static_cast<long>(getuid()));
+#endif
+}
+
+// gid() — POSIX real group id; Windows throws OSError
+LangSlot OsGid(LangModuleApi *api, LangSlot *args, int argc) {
+#ifdef _WIN32
+  return UnsupportedOnWindows(api, "gid");
+#else
+  return api->MakeInt(static_cast<long>(getgid()));
+#endif
+}
+
+// chmod(path, mode) — mode is a POSIX octal permission int (e.g. 420 = 0o644)
+LangSlot OsChmod(LangModuleApi *api, LangSlot *args, int argc) {
+  if (argc < 2 || args[0].type != LANG_SLOT_STRING || args[1].type != LANG_SLOT_INT) {
+    api->ThrowTypedError(api, "TypeError", "chmod requires (path: str, mode: int)");
+    return api->MakeVoid();
+  }
+#ifndef _WIN32
+  if (::chmod(args[0].value.strVal, static_cast<mode_t>(args[1].value.intVal)) != 0) {
+    if (errno == ENOENT) {
+      api->ThrowTypedError(api, "FileNotFoundError", "chmod: path does not exist");
+    } else if (errno == EACCES) {
+      api->ThrowTypedError(api, "PermissionError", "chmod: permission denied");
+    } else {
+      api->ThrowTypedError(api, "OSError", "chmod: failed to change permissions");
+    }
+    return api->MakeVoid();
+  }
+  return api->MakeVoid();
+#else
+  std::string msg = "chmod is not supported on Windows";
+  api->ThrowTypedError(api, "OSError", msg.c_str());
+  return api->MakeVoid();
+#endif
+}
+
+// kill(pid[, sig=15]) — send a signal; ESRCH -> FileNotFoundError
+LangSlot OsKill(LangModuleApi *api, LangSlot *args, int argc) {
+#ifdef _WIN32
+  return UnsupportedOnWindows(api, "kill");
+#else
+  if (argc < 1 || args[0].type != LANG_SLOT_INT ||
+      (argc >= 2 && args[1].type != LANG_SLOT_INT)) {
+    api->ThrowTypedError(api, "TypeError", "kill requires (pid: int[, signal: int])");
+    return api->MakeVoid();
+  }
+  int64_t pid = args[0].value.intVal;
+  int64_t sig = 15;
+  if (argc >= 2) {
+    sig = args[1].value.intVal;
+  }
+  if (kill(static_cast<pid_t>(pid), static_cast<int>(sig)) != 0) {
+    if (errno == ESRCH) {
+      api->ThrowTypedError(api, "FileNotFoundError", "kill: no such process");
+    } else if (errno == EPERM) {
+      api->ThrowTypedError(api, "PermissionError", "kill: operation not permitted");
+    } else {
+      api->ThrowTypedError(api, "OSError", "kill: failed to send signal");
+    }
+    return api->MakeVoid();
+  }
+  return api->MakeVoid();
+#endif
+}
+
+// sleep(seconds) — alias of time.sleep with unified seconds semantics.
+// Mirrors the time module's coroutine-aware implementation using the event
+// loop timer when available, thread sleep otherwise.
+LangSlot OsSleep(LangModuleApi *api, LangSlot *args, int argc) {
+  if (api->resumeContext != nullptr) {
+    OsAsyncContext *ctx = (OsAsyncContext *)api->resumeContext;
+    OsAsyncContextFree(ctx);
+    return api->MakeVoid();
+  }
+  if (argc < 1 || (args[0].type != LANG_SLOT_INT && args[0].type != LANG_SLOT_FLOAT)) {
+    api->ThrowTypedError(api, "TypeError", "sleep requires a number of seconds");
+    return api->MakeVoid();
+  }
+  double secs = args[0].type == LANG_SLOT_FLOAT ? args[0].value.floatVal
+                                                : static_cast<double>(args[0].value.intVal);
+  if (secs < 0) {
+    api->ThrowTypedError(api, "ValueError", "sleep: delay must not be negative");
+    return api->MakeVoid();
+  }
+
+  if (api->heapFrame == nullptr) {
+    std::this_thread::sleep_for(std::chrono::duration<double>(secs));
+    return api->MakeVoid();
+  }
+
+  uint32_t delayMs = (uint32_t)(secs * 1000.0);
+  OsAsyncContext *ctx = OsAsyncContextNew();
+  ctx->langCoro = api->heapFrame;
+  ctx->langApi = api;
+  ctx->resultInt = static_cast<long>(delayMs);  // ms delay for the thread-pool path
+
+  CoroCompletionHub::Instance().Initialize(api);
+
+  BlockingWorkQueue::Instance().Submit({
+    .func =
+      [](void *c) {
+        auto *oc = (OsAsyncContext *)c;
+        std::this_thread::sleep_for(std::chrono::milliseconds(oc->resultInt));
+      },
+    .ctx = ctx,
+    .onComplete =
+      [](void *c) {
+        CoroCompletionHub::Instance().PostCompletion(
+          [](void *c2) {
+            auto *oc = (OsAsyncContext *)c2;
+            auto *api = (LangModuleApi *)oc->langApi;
+            api->CoroUnblock(api, oc->langCoro, oc);
+          },
+          c);
+      },
+  });
+  api->CoroBlockWithCleanup(api, ctx, OsCoroContextCleanup);
+  return api->MakeVoid();
+}
+
+// hostname() — host name string
+LangSlot OsHostname(LangModuleApi *api, LangSlot *args, int argc) {
+#ifdef _WIN32
+  wchar_t name[MAX_COMPUTERNAME_LENGTH + 1];
+  DWORD size = MAX_COMPUTERNAME_LENGTH + 1;
+  if (!GetComputerNameW(name, &size)) {
+    api->ThrowTypedError(api, "OSError", "hostname: failed to query computer name");
+    return api->MakeVoid();
+  }
+  char buf[MAX_COMPUTERNAME_LENGTH * 4 + 1];
+  int len = WideCharToMultiByte(CP_UTF8, 0, name, -1, buf, static_cast<int>(sizeof(buf)), nullptr, nullptr);
+  if (len <= 0) {
+    api->ThrowTypedError(api, "OSError", "hostname: conversion failed");
+    return api->MakeVoid();
+  }
+  return api->MakeString(buf);
+#else
+  char buf[256];
+  if (gethostname(buf, sizeof(buf)) != 0) {
+    api->ThrowTypedError(api, "OSError", "hostname: failed to query host name");
+    return api->MakeVoid();
+  }
+  return api->MakeString(buf);
+#endif
 }

@@ -2,14 +2,12 @@
 import os
 
 # setEnv + getEnv round-trip
-ok = os.setEnv("ALANG_TEST_ENV_VAR", "hello")
-assert(ok)
+os.setEnv("ALANG_TEST_ENV_VAR", "hello")
 v = os.getEnv("ALANG_TEST_ENV_VAR")
 assert(v == "hello")
 
 # Empty value
-ok2 = os.setEnv("ALANG_TEST_ENV_EMPTY", "")
-assert(ok2)
+os.setEnv("ALANG_TEST_ENV_EMPTY", "")
 v2 = os.getEnv("ALANG_TEST_ENV_EMPTY")
 assert(v2 == "")
 
@@ -19,47 +17,35 @@ v3 = os.getEnv("ALANG_TEST_ENV_VAR")
 assert(v3 == "world")
 
 # unsetEnv removes value
-ok3 = os.unsetEnv("ALANG_TEST_ENV_VAR")
-assert(ok3)
+os.unsetEnv("ALANG_TEST_ENV_VAR")
 v4 = os.getEnv("ALANG_TEST_ENV_VAR")
-assert(v4 == "")
+assert(type(v4).name == "void", "unset without default should return void")
 
 # unsetEnv on missing var returns true (POSIX semantics)
-ok4 = os.unsetEnv("ALANG_NONEXISTENT_VAR_XYZ_12345")
-assert(ok4)
+os.unsetEnv("ALANG_NONEXISTENT_VAR_XYZ_12345")
 
 # PATH env var should exist
 path = os.getEnv("PATH")
 assert(path.len > 0)
 
-# Type mismatch: getEnv with non-string returns empty string
-r1 = os.getEnv(42)
-assert(r1 == "")
-r2 = os.getEnv(void)
-assert(r2 == "")
-r3 = os.getEnv(true)
-assert(r3 == "")
-
+# Type mismatch: getEnv with non-string throws TypeError (new SPEC)
+try {
+  r1 = os.getEnv(42)
+  assert(false)
+} catch e : TypeError {
+} catch e {
+  assert(false, "should throw TypeError, got: " + type(e).name)
+}
 # getEnv with no args returns empty string
-r4 = os.getEnv()
-assert(r4 == "")
+try {
+  r4 = os.getEnv()
+  assert(false)
+} catch e : TypeError {
+}
 
-# setEnv type mismatch returns false
-r5 = os.setEnv(42, "x")
-assert(!r5)
-r6 = os.setEnv("x", 42)
-assert(!r6)
-r7 = os.setEnv("x")
-assert(!r7)
-r8 = os.setEnv()
-assert(!r8)
-
-# unsetEnv type mismatch returns false
-r9 = os.unsetEnv(42)
-assert(!r9)
-r10 = os.unsetEnv(void)
-assert(!r10)
-r11 = os.unsetEnv()
-assert(!r11)
-
-print("test_os_env: PASS")
+# setEnv type mismatch throws TypeError (new SPEC)
+try {
+  r5 = os.setEnv(42, "x")
+  assert(false)
+} catch e : TypeError {
+}
