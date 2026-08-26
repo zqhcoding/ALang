@@ -10,9 +10,14 @@ assert(math.sqrt(2) > 1.4142)
 assert(math.sqrt(2) < 1.4143)
 assert(math.sqrt(100) == 10.0)
 
-# sqrt of negative returns nan (POSIX libm)
-sn = math.sqrt(-1.0)
-assert(sn != sn)  # nan != nan
+# sqrt of negative throws DomainError (new SPEC: no longer returns nan)
+try {
+  sn = math.sqrt(-1.0)
+  assert(false, "sqrt(-1) should throw DomainError")
+} catch e : DomainError {
+} catch e {
+  assert(false, "should throw DomainError, got: " + type(e).name)
+}
 
 # sqrt of small positive
 assert(math.sqrt(0.25) == 0.5)

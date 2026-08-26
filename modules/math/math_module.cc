@@ -34,8 +34,51 @@ AL_API int LangModuleInit(LangModuleApi *api) {
   api->RegisterFunction(api, "trunc", MathTrunc, 1);
   api->RegisterFunction(api, "fabs", MathFabs, 1);
   api->RegisterFunction(api, "random", MathRandom, 0);
+  api->RegisterFunction(api, "seed", MathSeed, 1);
   api->RegisterFunction(api, "min", MathMin, 2);
   api->RegisterFunction(api, "max", MathMax, 2);
+
+  // Classification
+  api->RegisterFunction(api, "isinf", MathIsinf, 1);
+  api->RegisterFunction(api, "isnan", MathIsnan, 1);
+  api->RegisterFunction(api, "isfinite", MathIsfinite, 1);
+
+  // Hyperbolic
+  api->RegisterFunction(api, "sinh", MathSinh, 1);
+  api->RegisterFunction(api, "cosh", MathCosh, 1);
+  api->RegisterFunction(api, "tanh", MathTanh, 1);
+  api->RegisterFunction(api, "asinh", MathAsinh, 1);
+  api->RegisterFunction(api, "acosh", MathAcosh, 1);
+  api->RegisterFunction(api, "atanh", MathAtanh, 1);
+
+  // Utility (hypot/gcd/lcm are variadic)
+  api->RegisterFunction(api, "hypot", MathHypot, -1);
+  api->RegisterFunction(api, "copysign", MathCopysign, 2);
+  api->RegisterFunction(api, "fmod", MathFmod, 2);
+  api->RegisterFunction(api, "gcd", MathGcd, -1);
+  api->RegisterFunction(api, "lcm", MathLcm, -1);
+  api->RegisterFunction(api, "degrees", MathDegrees, 1);
+  api->RegisterFunction(api, "radians", MathRadians, 1);
+  api->RegisterFunction(api, "cbrt", MathCbrt, 1);
+  api->RegisterFunction(api, "sign", MathSign, 1);
+  api->RegisterFunction(api, "clamp", MathClamp, 3);
+
+  // Statistics
+  api->RegisterFunction(api, "sum", MathSum, 1);
+  api->RegisterFunction(api, "prod", MathProd, 1);
+  api->RegisterFunction(api, "mean", MathMean, 1);
+  api->RegisterFunction(api, "variance", MathVariance, 1);
+  api->RegisterFunction(api, "stddev", MathStddev, 1);
+  api->RegisterFunction(api, "median", MathMedian, 1);
+
+  // Special
+  api->RegisterFunction(api, "ldexp", MathLdexp, 2);
+  api->RegisterFunction(api, "frexp", MathFrexp, 1);
+  api->RegisterFunction(api, "modf", MathModf, 1);
+  api->RegisterFunction(api, "erf", MathErf, 1);
+  api->RegisterFunction(api, "erfc", MathErfc, 1);
+  api->RegisterFunction(api, "tgamma", MathTgamma, 1);
+  api->RegisterFunction(api, "lgamma", MathLgamma, 1);
 
   RegisterConst(api, "pi", M_PI);
   RegisterConst(api, "e", M_E);

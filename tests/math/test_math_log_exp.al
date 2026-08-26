@@ -49,9 +49,14 @@ try {
     assert(true)
 }
 
-# log of negative returns nan
-ln = math.log(-1.0)
-assert(ln != ln)  # nan != nan
+# log of negative throws DomainError (new SPEC: no longer returns nan)
+try {
+    ln = math.log(-1.0)
+    assert(false, "log(-1) should throw DomainError")
+} catch e : DomainError {
+} catch e {
+    assert(false, "should throw DomainError, got: " + type(e).name)
+}
 
 # log2(0) returns -inf (same VM quirk — wrap in try/catch)
 try {
