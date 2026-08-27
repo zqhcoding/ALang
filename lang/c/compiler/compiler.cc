@@ -615,12 +615,31 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
       // accessible via this.attr, not as upvalues (init frame is temporary and destroyed).
       if (codes_[foundCodeIndex].type == CodeClass) {
         ssize_t thisIndex = FindSymbolIndex("this");
+        InstType thisLoadInst;
+        ssize_t thisLoadOffset;
         if (thisIndex != -1) {
+          thisLoadInst = Inst_LoadLocal;
+          thisLoadOffset = thisIndex;
+        } else {
+          // Nested function: 'this' is not a local symbol, capture it as an upvalue.
+          size_t thisCodeIndex;
+          int thisDepth;
+          auto thisScopeIndex = FindSymbolInScopeChain("this", thisCodeIndex, thisDepth);
+          if (thisScopeIndex != -1) {
+            thisLoadInst = Inst_LoadUpvalue;
+            thisLoadOffset = UpvalueIndexForName("this");
+            PropagateFreeVar("this", thisDepth);
+          } else {
+            thisLoadInst = Inst_End;
+            thisLoadOffset = -1;
+          }
+        }
+        if (thisLoadInst != Inst_End) {
           // Value is already on stack from CallExprHandler above.
           // Stack: [..., value]
           // Load 'this' object
-          InstCall loadThis = {.inst = Inst_LoadLocal,
-                               .offset = thisIndex,
+          InstCall loadThis = {.inst = thisLoadInst,
+                               .offset = thisLoadOffset,
                                .lineno = lineno,
                                .colStart = target->columnStart,
                                .colLen = targetColLen};
@@ -1615,14 +1634,15 @@ bool Compiler::CompileFunction(StmtConstPtr stmt) {
   const auto &funcStmt = stmt->stmt.Function;
   // Function name. Anonymous function literals (`function(x) {...}`) have a
   // null name and are assigned a synthetic internal name; no symbol is
-  // registered and no Store is emitted for them.
+  // registered and no Store is emitted for them. isAnonymous is the single
+  // source of truth (name == nullptr is an invariant of anonymous parsing).
   ExprConstPtr name = funcStmt.name;
-  const bool isAnonymous = (name == nullptr) || funcStmt.isAnonymous;
+  const bool isAnonymous = funcStmt.isAnonymous;
   std::string funcName;
   ssize_t funcSymIndex = -1;
-  ssize_t lineno;
-  int funcColStart;
-  int funcColEnd;
+  ssize_t lineno = 0;
+  int funcColStart = 0;
+  int funcColEnd = 0;
   if (!isAnonymous) {
     CHECK_IF_NULL(name);
     CHECK_IF_NULL(name->expr.Name.identifier);
@@ -1631,6 +1651,8 @@ bool Compiler::CompileFunction(StmtConstPtr stmt) {
     funcColStart = name->columnStart;
     funcColEnd = name->columnEnd;
   } else {
+    // Synthetic name: codes_.size() is monotonically increasing during
+    // compilation, so the name is unique across the module.
     funcName = "__anon_" + std::to_string(codes_.size());
     lineno = stmt->lineStart;
     funcColStart = stmt->columnStart;
@@ -1658,6 +1680,8 @@ bool Compiler::CompileFunction(StmtConstPtr stmt) {
         }
       }
       LOG_OUT << "funcName: " << funcName << ", index: " << funcSymIndex << ", nested: " << isNestedFunction;
+    } else {
+      LOG_OUT << "funcName: " << funcName << " (anonymous literal), nested: " << isNestedFunction;
     }
 
     int nameColLen = funcColEnd - funcColStart;
@@ -6869,7 +6893,46 @@ bool Compiler::CompileName(ExprConstPtr expr) {
   auto scopeIndex = FindSymbolInScopeChain(name, foundCodeIndex, depth);
 
   if (scopeIndex != -1 && depth > 0) {
-    // Found in parent function/class scope - use Inst_LoadUpvalue
+    // Class attributes live on the object instance (flatAttrs), not in a call
+    // frame slot. A nested function cannot capture them as upvalues from the
+    // temporary class init frame; instead it must capture 'this' and load the
+    // attribute through the object instance.
+    if (codes_[foundCodeIndex].type == CodeClass) {
+      size_t thisCodeIndex;
+      int thisDepth;
+      auto thisScopeIndex = FindSymbolInScopeChain("this", thisCodeIndex, thisDepth);
+      if (thisScopeIndex != -1) {
+        ssize_t thisUpvalIndex = UpvalueIndexForName("this");
+        PropagateFreeVar("this", thisDepth);
+
+        InstCall loadThis = {.inst = Inst_LoadUpvalue,
+                             .offset = thisUpvalIndex,
+                             .lineno = lineno,
+                             .colStart = expr->columnStart,
+                             .colLen = nameColLen};
+        AddInstruction(loadThis);
+
+        ssize_t attrIndex = AddSymbol(name);
+        {
+          auto _flatIter = codes_[foundCodeIndex].attrNameToFlatIndex.find(name);
+          if (_flatIter != codes_[foundCodeIndex].attrNameToFlatIndex.end()) {
+            codes_[CurrentCodeIndex()].symIdxToFlatAttrIndex.Insert(static_cast<uint32_t>(attrIndex),
+                                                                    _flatIter->second);
+          }
+        }
+        MarkClassAttrRef(name);
+        InstCall loadAttr = {.inst = Inst_LoadAttr,
+                             .offset = attrIndex,
+                             .lineno = lineno,
+                             .colStart = expr->columnStart,
+                             .colLen = nameColLen};
+        AddInstruction(loadAttr);
+        LOG_OUT << "name: " << name << ", class attr via this." << name << " (upvalue)";
+        return true;
+      }
+    }
+
+    // Found in parent function scope - use Inst_LoadUpvalue
     ssize_t upvalIndex = UpvalueIndexForName(name);
     PropagateFreeVar(name, depth);
 

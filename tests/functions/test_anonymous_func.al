@@ -95,9 +95,67 @@ innerFn = outerFn(3)
 assert(innerFn(5) == 35)
 <: "PASS: nested anonymous function\n"
 
-# 14. Anonymous function does not pollute scope (no name binding)
+# 14. Anonymous function does not pollute scope (no name binding):
+# the synthetic internal name must not be resolvable as a module symbol.
 anonTemp = function(x) { return x - 1 }
 assert(anonTemp(10) == 9)
+notLeaked = false
+try {
+  ghost = __anon_0
+} catch e {
+  notLeaked = true
+}
+assert(notLeaked)
 <: "PASS: no name binding side effects\n"
+
+# 15. Anonymous function inside a class method
+class Multiplier {
+  factor = 0
+  function init(f) {
+    factor = f
+  }
+  function Make() {
+    return function(x) { return x * factor }
+  }
+}
+m = Multiplier(7)
+scale7 = m.Make()
+assert(scale7(6) == 42)
+<: "PASS: anonymous function inside class method\n"
+
+# 16. Anonymous function inside a class method that WRITES a class attribute
+# (class attributes live on the instance, so a nested function must capture
+# 'this' and store through it, not capture the attribute as a free variable).
+class Accumulator {
+  total = 0
+  function init(v) {
+    total = v
+  }
+  function MakeStep() {
+    return function(delta) { total = total + delta return total }
+  }
+}
+accStep = Accumulator(100).MakeStep()
+assert(accStep(1) == 101)
+assert(accStep(20) == 121)
+
+# 17. Named nested function inside a class method reads a class attribute
+class BoxReader {
+  v = 3
+  function Get() {
+    function wrap() { return v }
+    return wrap()
+  }
+}
+assert(BoxReader().Get() == 3)
+<: "PASS: class attribute closure read + write\n"
+
+# 18. Anonymous function as dict value
+ops = {"double": function(x) { return x * 2 }, "negate": function(x) { return -x }}
+dbl = ops["double"]
+neg = ops["negate"]
+assert(dbl(21) == 42)
+assert(neg(5) == -5)
+<: "PASS: anonymous function as dict value\n"
 
 <: "\n=== All Anonymous Function Tests Completed ===\n"

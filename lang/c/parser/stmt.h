@@ -718,7 +718,8 @@ static inline StmtPtr MakeGraphStmt(ExprConstPtr id, const Stmts &args, const St
 }
 
 static inline StmtPtr MakeFunctionStmt(ExprConstPtr id, const Stmts &args, const Stmts &body,
-                                       ExprConstPtr returnType = nullptr, bool isAnonymous = false) {
+                                       ExprConstPtr returnType = nullptr, bool isAnonymous = false,
+                                       size_t kwLineno = 0, int kwColStart = 0, int kwColEnd = 0) {
   StmtPtr stmt = NewStmt();
   stmt->type = StmtType_Function;
   stmt->stmt.Function.name = id;
@@ -734,17 +735,19 @@ static inline StmtPtr MakeFunctionStmt(ExprConstPtr id, const Stmts &args, const
     stmt->stmt.Function.body[i] = body[i];
   }
   stmt->stmt.Function.returnType = returnType;
-  stmt->lineStart = id != nullptr ? id->lineStart : 0;
+  // Location: prefer the name expr; for anonymous literals fall back to the
+  // `function` keyword position so compiler diagnostics keep line/column.
+  stmt->lineStart = id != nullptr ? id->lineStart : kwLineno;
   if (!body.empty()) {
     stmt->lineEnd = body.back()->lineEnd;
   } else {
-    stmt->lineEnd = id != nullptr ? id->lineEnd : 0;
+    stmt->lineEnd = id != nullptr ? id->lineEnd : kwLineno;
   }
-  stmt->columnStart = id != nullptr ? id->columnStart : 0;
+  stmt->columnStart = id != nullptr ? id->columnStart : kwColStart;
   if (!body.empty()) {
     stmt->columnEnd = body.back()->columnEnd;
   } else {
-    stmt->columnEnd = id != nullptr ? id->columnEnd : 0;
+    stmt->columnEnd = id != nullptr ? id->columnEnd : kwColEnd;
   }
   RETURN_AND_TRACE_STMT_NODE(stmt);
 }

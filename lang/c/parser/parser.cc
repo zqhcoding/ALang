@@ -1224,6 +1224,9 @@ Stmts Parser::ParseFunctionArgs() {
 StmtPtr Parser::ParseFunctionDef() {
   // function
   if (StmtPattern::FunctionPattern::Match(CurrentToken())) {
+    const size_t kwLineno = CurrentToken()->lineStart;
+    const int kwColStart = CurrentToken()->columnStart;
+    const int kwColEnd = CurrentToken()->columnEnd;
     RemoveToken();  // function
     ExprConstPtr id = ParseIdentifier();
     if (id == nullptr) {
@@ -1233,7 +1236,7 @@ StmtPtr Parser::ParseFunctionDef() {
       ReportError(ss.str());
       exit(EXIT_FAILURE);
     }
-    return ParseFunctionTail(id);
+    return ParseFunctionTail(id, kwLineno, kwColStart, kwColEnd);
   }
   return nullptr;
 }
@@ -1243,19 +1246,21 @@ ExprPtr Parser::ParseFunctionLiteralExpr() {
   if (StmtPattern::FunctionPattern::Match(CurrentToken())) {
     // Do not consume statements that legitimately have a name — those are
     // handled by ParseFunctionDef. Look ahead: `function NAME(` is a def.
-    size_t savedPos = TokenPos();
+    const size_t kwLineno = CurrentToken()->lineStart;
+    const int kwColStart = CurrentToken()->columnStart;
+    const int kwColEnd = CurrentToken()->columnEnd;
     RemoveToken();  // function
     TokenConstPtr tok = CurrentToken();
     if (tok != nullptr && tok->type == TokenType_Identifier && TokenPos() + 1 < lexer_->Tokens().size() &&
         lexer_->Tokens()[TokenPos() + 1].type == TokenType_Separator &&
         lexer_->Tokens()[TokenPos() + 1].data.sp == SpId_LeftParenthesis) {
+      // Named def: rewind so ParseFunctionDef sees the `function` keyword.
+      size_t savedPos = TokenPos() - 1;
       SetTokenPos(savedPos);
       return nullptr;
     }
-    SetTokenPos(savedPos);
-    // Re-parse from the start, this time with no identifier.
-    RemoveToken();  // function
-    StmtPtr funcStmt = ParseFunctionTail(nullptr);
+    // Position now rests on `(`; parse the tail with no identifier.
+    StmtPtr funcStmt = ParseFunctionTail(nullptr, kwLineno, kwColStart, kwColEnd);
     if (funcStmt == nullptr) {
       return nullptr;
     }
@@ -1264,8 +1269,9 @@ ExprPtr Parser::ParseFunctionLiteralExpr() {
   return nullptr;
 }
 
-StmtPtr Parser::ParseFunctionTail(ExprConstPtr id) {
-  // id == nullptr for anonymous functions; otherwise a valid name expr.
+StmtPtr Parser::ParseFunctionTail(ExprConstPtr id, size_t kwLineno, int kwColStart, int kwColEnd) {
+  // id == nullptr for anonymous functions; kw* carry the `function` keyword
+  // position used as location fallback when id is absent.
   Stmts args = ParseFunctionArgs();
   // Optional return type annotation: : type
   ExprConstPtr returnType = nullptr;
@@ -1315,7 +1321,7 @@ StmtPtr Parser::ParseFunctionTail(ExprConstPtr id) {
     exit(EXIT_FAILURE);
   }
   RemoveToken();  // }
-  return MakeFunctionStmt(id, args, stmts, returnType, /*isAnonymous=*/id == nullptr);
+  return MakeFunctionStmt(id, args, stmts, returnType, /*isAnonymous=*/id == nullptr, kwLineno, kwColStart, kwColEnd);
 }
 
 StmtPtr Parser::ParseClassDef() {
