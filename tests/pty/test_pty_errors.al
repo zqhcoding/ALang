@@ -86,7 +86,7 @@ function spawnShell() {
 }
 
 sh = spawnShell()
-time.sleep(100)
+time.sleep(0.1)
 
 # write with non-string arg (impl-defined; may throw or return void)
 try {

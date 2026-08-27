@@ -65,7 +65,7 @@ function spawnShell() {
 }
 
 sh = spawnShell()
-time.sleep(200)
+time.sleep(0.2)
 
 # poll() returns true on running process
 assert(sh.poll())
@@ -109,12 +109,12 @@ sh.close()
 # --- kill() terminates ---
 
 sh2 = spawnShell()
-time.sleep(100)
+time.sleep(0.1)
 sh2.kill()
 # After kill, poll() should report exited (within timeout)
 deadline5 = time.timeMs() + 2000
 while time.timeMs() < deadline5 && sh2.poll() {
-    time.sleep(50)
+    time.sleep(0.05)
 }
 # wait() returns exit code (may be signal-terminated)
 code2 = sh2.wait()

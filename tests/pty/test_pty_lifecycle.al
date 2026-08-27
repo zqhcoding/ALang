@@ -17,7 +17,7 @@ function spawnShell() {
 # --- poll() returns true on running process ---
 
 sh = spawnShell()
-time.sleep(100)
+time.sleep(0.1)
 assert(sh.poll())  # process is alive
 
 # --- pid() returns positive int while running ---
@@ -32,7 +32,7 @@ sh.kill()
 # After kill, poll() should report process has exited
 deadline = time.timeMs() + 2000
 while time.timeMs() < deadline && sh.poll() {
-    time.sleep(50)
+    time.sleep(0.05)
 }
 # poll() returns false after kill (process has exited)
 assert(!sh.poll())

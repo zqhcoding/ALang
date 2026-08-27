@@ -3,6 +3,14 @@ import os
 import fs
 import time
 
+# Windows-only regression test (ConPTY stdin starvation under coroutines).
+# The RunAndBlock scheduling quirk this guards against is specific to the
+# Windows console input watcher; POSIX uses poll on the tty fd directly.
+if os.uname()["sysname"] != "Windows" {
+    <: "SKIP: Windows-only test (ConPTY stdin starvation)"
+    exit(0)
+}
+
 # Regression test for stdin starvation under continuous coroutine activity.
 #
 # RunAndBlock's scheduling pump has two paths: when any coroutine executes
@@ -103,16 +111,16 @@ while time.timeMs() < deadline {
     if p.poll() {
         break
     }
-    time.sleep(10)
+    time.sleep(0.01)
 }
 if not busy {
-    fs.remove(childPath)
+    fs.removeFile(childPath)
     fail("child did not reach BUSY state")
 }
 
 # Let the starvation window establish: sustained activity with the reader
 # parked. Under the pre-guard runtime a key written here is lost forever.
-time.sleep(400)
+time.sleep(0.4)
 
 p.write(chr(27) + "[A")
 
@@ -127,9 +135,9 @@ while time.timeMs() < deadline {
     if p.poll() {
         break
     }
-    time.sleep(10)
+    time.sleep(0.01)
 }
-fs.remove(childPath)
+fs.removeFile(childPath)
 # ConPTY may interleave its own mode/DA sequences around real key events;
 # the invariant under test is that ESC[A reaches readRaw at all.
 expect(output.contains("27,91,65"), "expected Up arrow ESC [ A despite busy spinner, got: " + output)

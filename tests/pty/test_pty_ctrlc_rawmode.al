@@ -71,10 +71,10 @@ while time.timeMs() < deadline {
     if p.poll() {
         break
     }
-    time.sleep(10)
+    time.sleep(0.01)
 }
 if not ready {
-    fs.remove(childPath)
+    fs.removeFile(childPath)
     fail("child did not signal READY (raw mode setup failed)")
 }
 
@@ -94,9 +94,9 @@ while time.timeMs() < deadline {
     if p.poll() {
         break
     }
-    time.sleep(10)
+    time.sleep(0.01)
 }
-fs.remove(childPath)
+fs.removeFile(childPath)
 expect(output.contains("GOT:3"), "expected readRaw to return chr(3) after Ctrl-C, got: " + output)
 expect(p.wait() == 0, "child should exit cleanly with code 0, got wait=" + str(p.wait()))
 <: "PASS: Ctrl-C delivered as 0x03 under raw mode (ISIG cleared)"

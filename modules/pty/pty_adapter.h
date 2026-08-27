@@ -14,4 +14,7 @@ LangSlot PtyClose(LangModuleApi *api, LangSlot *args, int argc);
 LangSlot PtySetSize(LangModuleApi *api, LangSlot *args, int argc);
 LangSlot PtyGetSize(LangModuleApi *api, LangSlot *args, int argc);
 
+LangSlot PtyReadBytes(LangModuleApi *api, LangSlot *args, int argc);
+LangSlot PtyFileno(LangModuleApi *api, LangSlot *args, int argc);
+
 #endif  // __PTY_ADAPTER_H__

@@ -52,7 +52,7 @@ CJK = "你好"
 
 # --- Form 1: whole-string write ---
 sh = spawnShell()
-time.sleep(200)
+time.sleep(0.2)
 if isWindows() {
     sh.write("echo " + CJK + "\r\n")
 } else {
@@ -67,10 +67,10 @@ if isWindows() {
 } else {
     sh.write("echo \n")
 }
-time.sleep(200)
+time.sleep(0.2)
 for i : range(CJK.len) {
     sh.write(CJK[i])
-    time.sleep(30)
+    time.sleep(0.03)
 }
 sh.write("\r")
 out2 = ReadUntil(sh, 5000, CJK)

@@ -1,6 +1,7 @@
 # SPEC §12.3.11: pty.write returns int; §12.3.12: sys.platform returns "darwin" on macOS
 import pty
 import sys
+import time
 
 # Test 1: sys.platform should be "linux", "darwin", or "win32"
 # SPEC says macOS returns "darwin" (fix bug: was returning "linux" on macOS)

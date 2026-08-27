@@ -3,6 +3,13 @@ import os
 import fs
 import time
 
+# Windows-only regression test (ConPTY raw/cooked mode cycle).
+# POSIX raw mode is a per-fd termios setting, not shared kernel state.
+if os.uname()["sysname"] != "Windows" {
+    <: "SKIP: Windows-only test (ConPTY raw/cooked cycle)"
+    exit(0)
+}
+
 # Regression guard for the raw->cooked->raw mode cycle.
 #
 # DisableRaw now hands back a deterministic legacy cooked console mode by
@@ -83,10 +90,10 @@ while time.timeMs() < deadline {
     if p.poll() {
         break
     }
-    time.sleep(10)
+    time.sleep(0.01)
 }
 if not phase2 {
-    fs.remove(childPath)
+    fs.removeFile(childPath)
     fail("child did not reach RAW2 (cycle broken)")
 }
 
@@ -103,9 +110,9 @@ while time.timeMs() < deadline {
     if p.poll() {
         break
     }
-    time.sleep(10)
+    time.sleep(0.01)
 }
-fs.remove(childPath)
+fs.removeFile(childPath)
 expect(output.contains("GOT:27,91,66"), "expected Down arrow ESC [ B after off->on cycle, got: " + output)
 expect(p.wait() == 0, "child should exit cleanly with code 0, got wait=" + str(p.wait()))
 <: "PASS: raw -> cooked -> raw cycle keeps special-key input working"

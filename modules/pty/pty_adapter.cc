@@ -105,7 +105,7 @@ static void TerminateChild(LangModuleApi *api, void *obj) {
 
 LangSlot PtySpawn(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 1 || args[0].type != LANG_SLOT_OBJECT) {
-    api->ThrowError(api, "pty.spawn: first argument must be an array of strings");
+    api->ThrowTypedError(api, "TypeError", "pty.spawn: first argument must be an array of strings");
     return api->MakeVoid();
   }
 
@@ -123,7 +123,7 @@ LangSlot PtySpawn(LangModuleApi *api, LangSlot *args, int argc) {
 
   std::vector<std::string> argv;
   if (BuildArgvFromList(api, &args[0], argv) != 0) {
-    api->ThrowError(api, "pty.spawn: argv must be a non-empty array of strings");
+    api->ThrowTypedError(api, "TypeError", "pty.spawn: argv must be a non-empty array of strings");
     return api->MakeVoid();
   }
 
@@ -136,7 +136,7 @@ LangSlot PtySpawn(LangModuleApi *api, LangSlot *args, int argc) {
   int masterFd;
   pid_t childPid = forkpty(&masterFd, nullptr, nullptr, &ws);
   if (childPid == -1) {
-    api->ThrowError(api, "pty.spawn: forkpty failed");
+    api->ThrowTypedError(api, "OSError", "pty.spawn: forkpty failed");
     return api->MakeVoid();
   }
 
@@ -173,6 +173,8 @@ LangSlot PtySpawn(LangModuleApi *api, LangSlot *args, int argc) {
   api->RegisterObjectMethod(api, obj.value.objVal, "close", PtyClose, 0);
   api->RegisterObjectMethod(api, obj.value.objVal, "setSize", PtySetSize, 2);
   api->RegisterObjectMethod(api, obj.value.objVal, "getSize", PtyGetSize, 0);
+  api->RegisterObjectMethod(api, obj.value.objVal, "readBytes", PtyReadBytes, -1);
+  api->RegisterObjectMethod(api, obj.value.objVal, "fileno", PtyFileno, 0);
   api->RegisterObjectMethod(api, obj.value.objVal, "__finalize", PtyFinalize, 0);
 
   return obj;
@@ -184,36 +186,43 @@ LangSlot PtyWrite(LangModuleApi *api, LangSlot *args, int argc) {
   void *obj = api->namespaceObj;
   int masterFd = GetMasterFd(api, obj);
   if (masterFd < 0) {
-    api->ThrowError(api, "pty.write: PTY is not open");
+    api->ThrowTypedError(api, "OSError", "pty: PTY is not open");
     return api->MakeVoid();
   }
 
-  if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
-    api->ThrowError(api, "pty.write: argument must be a string");
+  if (argc < 1 || (args[0].type != LANG_SLOT_STRING && args[0].type != LANG_SLOT_BYTES)) {
+    api->ThrowTypedError(api, "TypeError", "pty.write: argument must be str or bytes");
     return api->MakeVoid();
   }
 
-  const char *data = args[0].value.strVal;
-  size_t len = strlen(data);
+  const char *data = nullptr;
+  size_t len = 0;
+  if (args[0].type == LANG_SLOT_STRING) {
+    data = args[0].value.strVal;
+    len = strlen(data);
+  } else {
+    data = ((LangBytesBuffer *)args[0].value.ptrVal)->data;
+    len = ((LangBytesBuffer *)args[0].value.ptrVal)->len;
+  }
   if (len == 0) {
-    return api->MakeVoid();
+    return api->MakeInt(0);
   }
 
   size_t total = 0;
   while (total < len) {
     ssize_t written = write(masterFd, data + total, len - total);
     if (written < 0) {
-      api->ThrowError(api, "pty.write: write failed");
-      return api->MakeVoid();
+      api->ThrowTypedError(api, "OSError", "pty.write: write failed");
+      return api->MakeInt(0);
     }
     if (written == 0) {
-      api->ThrowError(api, "pty.write: write returned 0");
-      return api->MakeVoid();
+      api->ThrowTypedError(api, "OSError", "pty.write: write returned 0");
+      return api->MakeInt(0);
     }
     total += static_cast<size_t>(written);
   }
 
-  return api->MakeVoid();
+  return api->MakeInt(static_cast<long>(total));
 }
 
 // ========== PtyRead ==========
@@ -237,7 +246,7 @@ LangSlot PtyRead(LangModuleApi *api, LangSlot *args, int argc) {
   void *obj = api->namespaceObj;
   int masterFd = GetMasterFd(api, obj);
   if (masterFd < 0) {
-    api->ThrowError(api, "pty.read: PTY is not open");
+    api->ThrowTypedError(api, "OSError", "pty.read: PTY is not open");
     return api->MakeString("");
   }
 
@@ -359,8 +368,53 @@ LangSlot PtyWait(LangModuleApi *api, LangSlot *args, int argc) {
     return api->MakeInt(-1);
   }
 
-  int status;
-  if (waitpid(childPid, &status, 0) < 0) {
+  int status = 0;
+  // First try non-blocking reap. If the child already exited (common case when
+  // the user drained output and sent an exit command), this returns immediately.
+  pid_t r = waitpid(childPid, &status, WNOHANG);
+  if (r == 0) {
+    // Child still alive. On macOS, bash/dash/zsh started via forkpty often hang
+    // in their exit path because they try to flush stdout to the slave pty whose
+    // buffer is full (master not drained). Draining the master fd empties the
+    // slave's output buffer, the stuck write completes, and the child can finish
+    // exiting naturally.
+    int masterFd = GetMasterFd(api, obj);
+    if (masterFd >= 0) {
+      // Drain pending output for up to ~2 seconds (40 iterations * 50ms).
+      char buf[4096];
+      for (int i = 0; i < 40; ++i) {
+        struct pollfd pfd;
+        pfd.fd = masterFd;
+        pfd.events = POLLIN;
+        pfd.revents = 0;
+        if (poll(&pfd, 1, 50) > 0 && (pfd.revents & POLLIN)) {
+          while (poll(&pfd, 1, 0) > 0 && (pfd.revents & POLLIN)) {
+            ssize_t n = read(masterFd, buf, sizeof(buf));
+            if (n <= 0) {
+              break;
+            }
+          }
+        }
+        r = waitpid(childPid, &status, WNOHANG);
+        if (r != 0) {
+          break;
+        }
+      }
+      // If still alive after draining, the child is genuinely stuck. Close the
+      // master fd to force a hangup; the child sees EIO on its writes and can
+      // finish exiting.
+      if (r == 0) {
+        close(masterFd);
+        api->SetAttr(api, obj, "__masterFd", api->MakeInt(-1));
+        r = waitpid(childPid, &status, 0);
+      }
+    } else {
+      // No master fd to drain — just block.
+      r = waitpid(childPid, &status, 0);
+    }
+  }
+
+  if (r < 0) {
     return api->MakeInt(-1);
   }
   // Reap is one-shot: subsequent wait() returns -1, poll() returns false.
@@ -459,3 +513,48 @@ LangSlot PtyGetSize(LangModuleApi *api, LangSlot *args, int argc) {
 }
 
 #endif  // _WIN32
+
+// ========== PtyReadBytes (new: always returns bytes) ==========
+
+LangSlot PtyReadBytes(LangModuleApi *api, LangSlot *args, int argc) {
+  // Reuse PtyRead's logic but return bytes instead of str
+  void *obj = api->namespaceObj;
+  int masterFd = GetMasterFd(api, obj);
+  if (masterFd < 0) {
+    api->ThrowTypedError(api, "OSError", "pty.readBytes: PTY is not open");
+    return api->MakeBytes(api, "", 0);
+  }
+
+  int timeoutMs = 1000;
+  if (argc >= 1 && args[0].type == LANG_SLOT_INT) {
+    timeoutMs = static_cast<int>(args[0].value.intVal);
+    if (timeoutMs < 0) {
+      timeoutMs = -1;
+    }
+  }
+
+  char buf[kPtyBufSize];
+  struct pollfd pfd;
+  pfd.fd = masterFd;
+  pfd.events = POLLIN;
+  int ret = poll(&pfd, 1, timeoutMs);
+  if (ret > 0) {
+    ssize_t n = read(masterFd, buf, sizeof(buf));
+    if (n > 0) {
+      return api->MakeBytes(api, buf, static_cast<size_t>(n));
+    }
+  }
+  return api->MakeBytes(api, "", 0);
+}
+
+// ========== PtyFileno (new: return master fd) ==========
+
+LangSlot PtyFileno(LangModuleApi *api, LangSlot *args, int argc) {
+  void *obj = api->namespaceObj;
+  int masterFd = GetMasterFd(api, obj);
+  if (masterFd < 0) {
+    api->ThrowTypedError(api, "OSError", "pty.fileno: PTY is not open");
+    return api->MakeInt(-1);
+  }
+  return api->MakeInt(static_cast<long>(masterFd));
+}

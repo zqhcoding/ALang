@@ -17,7 +17,7 @@ function spawnShell() {
 # --- getSize returns dict with rows/cols ---
 
 sh = spawnShell()
-time.sleep(100)
+time.sleep(0.1)
 size = sh.getSize()
 assert(type(size).name == "dict")
 assert(size.contains("rows"))
@@ -78,7 +78,7 @@ try {
 # --- Type mismatch error paths ---
 
 sh3 = spawnShell()
-time.sleep(100)
+time.sleep(0.1)
 
 # setSize with non-int args
 try {

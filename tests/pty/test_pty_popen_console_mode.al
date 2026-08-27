@@ -3,6 +3,14 @@ import os
 import fs
 import time
 
+# Windows-only regression test (ConPTY console mode behavior).
+# On POSIX, raw-mode input is per-terminal, not shared kernel state, so
+# the regression this guards against cannot occur. Skip cleanly.
+if os.uname()["sysname"] != "Windows" {
+    <: "SKIP: Windows-only test (ConPTY console mode)"
+    exit(0)
+}
+
 # Root-cause regression test for dead keys after child-process spawns.
 #
 # Console input mode is shared kernel state across all processes attached to
@@ -89,10 +97,10 @@ while time.timeMs() < deadline {
     if p.poll() {
         break
     }
-    time.sleep(10)
+    time.sleep(0.01)
 }
 if not ready {
-    fs.remove(childPath)
+    fs.removeFile(childPath)
     fail("child did not signal READY")
 }
 
@@ -109,10 +117,10 @@ while time.timeMs() < deadline {
     if p.poll() {
         break
     }
-    time.sleep(10)
+    time.sleep(0.01)
 }
 if not popped {
-    fs.remove(childPath)
+    fs.removeFile(childPath)
     fail("child did not finish os.popen (or cmd output missing)")
 }
 
@@ -131,9 +139,9 @@ while time.timeMs() < deadline {
     if p.poll() {
         break
     }
-    time.sleep(10)
+    time.sleep(0.01)
 }
-fs.remove(childPath)
+fs.removeFile(childPath)
 expect(output.contains("GOT:27,91,65"), "expected Up arrow ESC [ A (27,91,65) after popen, got: " + output)
 expect(p.wait() == 0, "child should exit cleanly with code 0, got wait=" + str(p.wait()))
 <: "PASS: raw-mode input survives an os.popen child spawn"

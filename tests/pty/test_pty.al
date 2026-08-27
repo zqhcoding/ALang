@@ -71,7 +71,7 @@ expect(!p.poll(), "poll() should be false after close")
 
 # --- 2. interactive shell: write/read roundtrip, setSize/getSize, wait ---
 sh = spawnShell()
-time.sleep(200)
+time.sleep(0.2)
 sh.setSize(40, 120)
 size = sh.getSize()
 expect(size["rows"] == 40, "getSize rows != 40")
@@ -97,7 +97,7 @@ sh2.close()
 
 # --- 4. kill() ---
 sh3 = spawnShell()
-time.sleep(100)
+time.sleep(0.1)
 sh3.kill()
 expect(!sh3.poll(), "poll() should be false after kill")
 expect(sh3.wait() == -1, "wait() != -1 after kill")

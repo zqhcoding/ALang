@@ -17,7 +17,7 @@ function spawnShell() {
 # --- write + read round-trip ---
 
 sh = spawnShell()
-time.sleep(200)
+time.sleep(0.2)
 
 # Write a command
 if isWindows() {

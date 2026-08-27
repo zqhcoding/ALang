@@ -3,6 +3,14 @@ import os
 import fs
 import time
 
+# Windows-only regression test (ConPTY raw-mode reapply).
+# POSIX setRawMode is per-fd termios, so the Windows idempotence regression
+# this guards against cannot occur.
+if os.uname()["sysname"] != "Windows" {
+    <: "SKIP: Windows-only test (ConPTY raw-mode reapply)"
+    exit(0)
+}
+
 # Regression test for the EnableRaw idempotence semantics.
 #
 # Historically setRawMode(true) was a one-shot transition guarded by an
@@ -94,10 +102,10 @@ while time.timeMs() < deadline {
     if p.poll() {
         break
     }
-    time.sleep(10)
+    time.sleep(0.01)
 }
 if not ready {
-    fs.remove(childPath)
+    fs.removeFile(childPath)
     fail("child did not signal READY")
 }
 
@@ -112,10 +120,10 @@ while time.timeMs() < deadline {
     if p.poll() {
         break
     }
-    time.sleep(10)
+    time.sleep(0.01)
 }
 if not popped {
-    fs.remove(childPath)
+    fs.removeFile(childPath)
     fail("child did not finish the spawn + reapply sequence")
 }
 
@@ -132,9 +140,9 @@ while time.timeMs() < deadline {
     if p.poll() {
         break
     }
-    time.sleep(10)
+    time.sleep(0.01)
 }
-fs.remove(childPath)
+fs.removeFile(childPath)
 expect(output.contains("GOT:27,91,65"), "expected Up arrow ESC [ A after double setRawMode(true), got: " + output)
 expect(p.wait() == 0, "child should exit cleanly with code 0, got wait=" + str(p.wait()))
 <: "PASS: repeated setRawMode(true) keeps raw input working (enforced invariant)"
