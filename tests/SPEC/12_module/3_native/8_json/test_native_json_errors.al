@@ -90,9 +90,10 @@ try {
     assert(e.position >= 0)        # byte offset
     assert(e.line >= 1)            # 1-based
     assert(e.col >= 1)             # 1-based
-    # the error is on the line with the stray comma
+    # the error points at the stray comma itself (not the '}' after it)
     assert(e.line == 2)
-    assert(e.col >= 1)
+    assert(e.col == 9)
+    assert(e.position == 10)
 } catch e {
     <: "  FAIL  malformed parse threw wrong type: " + type(e).name
     assert(false)
@@ -108,6 +109,10 @@ try {
 } catch e : JSONDecodeError {
     _trailThrew = true
     assert(e.doc == "{\"x\": 1} extra")
+    # error points at the first non-whitespace char after the value ('e')
+    assert(e.position == 9)
+    assert(e.line == 1)
+    assert(e.col == 10)
 } catch e {
     assert(false)
 }
@@ -177,3 +182,86 @@ assert(_commentLoose["a"] == 1)
 _ws = json.parse("{\"x\": 1}  \n\t ")
 assert(type(_ws).name == "dict")
 assert(_ws["x"] == 1)
+
+# ------------------------------------------------------------------
+# 9. Trailing comma offset points at the comma itself (jsonc=false)
+#    Regression: cJSON reports the char after the trailing comma (the
+#    closing '}'/']'), which shifted .line to the next line. Offset must
+#    step back to the comma across intervening whitespace.
+# ------------------------------------------------------------------
+# single-line object trailing comma
+try {
+    json.parse('{"a": 1,}', jsonc=false)
+    assert(false)
+} catch e : JSONDecodeError {
+    # ',' is at index 7 (1-based line 1 col 8)
+    assert(e.position == 7)
+    assert(e.line == 1)
+    assert(e.col == 8)
+} catch e {
+    assert(false)
+}
+
+# single-line array trailing comma
+try {
+    json.parse('[1, 2,]', jsonc=false)
+    assert(false)
+} catch e : JSONDecodeError {
+    # ',' is at index 5 (1-based line 1 col 6)
+    assert(e.position == 5)
+    assert(e.line == 1)
+    assert(e.col == 6)
+} catch e {
+    assert(false)
+}
+
+# multi-line object trailing comma: comma on line 2, NOT the '}' on line 3
+try {
+    json.parse("{\n  \"x\": 1,\n}", jsonc=false)
+    assert(false)
+} catch e : JSONDecodeError {
+    assert(e.position == 10)
+    assert(e.line == 2)
+    assert(e.col == 9)
+} catch e {
+    assert(false)
+}
+
+# ------------------------------------------------------------------
+# 10. jsonc=false rejects trailing non-whitespace data at exact offset
+# ------------------------------------------------------------------
+# non-whitespace immediately after the value
+try {
+    json.parse('{"x": 1}x', jsonc=false)
+    assert(false)
+} catch e : JSONDecodeError {
+    assert(e.position == 8)  # 'x'
+    assert(e.line == 1)
+    assert(e.col == 9)
+} catch e {
+    assert(false)
+}
+
+# non-whitespace after intervening whitespace
+try {
+    json.parse('{"x": 1}   junk', jsonc=false)
+    assert(false)
+} catch e : JSONDecodeError {
+    assert(e.position == 11)  # 'j'
+    assert(e.line == 1)
+    assert(e.col == 12)
+} catch e {
+    assert(false)
+}
+
+# ------------------------------------------------------------------
+# 11. jsonc=true (default) tolerates trailing non-whitespace data
+# ------------------------------------------------------------------
+_r = json.parse('{"x": 1} extra')
+assert(type(_r).name == "dict")
+assert(_r["x"] == 1)
+_r2 = json.parse('[1, 2] trailing')
+assert(type(_r2).name == "list")
+assert(_r2.len == 2)
+assert(_r2[0] == 1)
+assert(_r2[1] == 2)

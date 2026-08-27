@@ -39,6 +39,30 @@ static LangSlot ThrowJsonDecodeError(LangModuleApi *api, const std::string &text
   return api->MakeVoid();
 }
 
+// cJSON reports the position of the character it was reading after a trailing
+// comma (the closing '}' or ']') rather than the comma itself. Step back over
+// intervening whitespace so .position/.line/.col point at the offending comma.
+static size_t AdjustTrailingCommaOffset(const std::string &s, size_t offset) {
+  if (offset == 0 || offset >= s.size()) {
+    return offset;
+  }
+  const char c = s[offset];
+  if (c != '}' && c != ']') {
+    return offset;
+  }
+  size_t j = offset;
+  while (j > 0) {
+    --j;
+    if (s[j] == ',') {
+      return j;
+    }
+    if (s[j] != ' ' && s[j] != '\t' && s[j] != '\r' && s[j] != '\n') {
+      break;
+    }
+  }
+  return offset;
+}
+
 // ============================================================
 // JSONC preprocessor (jsonc=true): strip comments outside strings and
 // remove trailing commas before '}' or ']'. NaN/Infinity are rejected.
@@ -387,11 +411,40 @@ LangSlot JsonParse(LangModuleApi *api, LangSlot *args, int argc) {
     }
   }
 
-  cJSON *root = cJSON_ParseWithLength(effective.c_str(), effective.size());
+  const char *parseEnd = nullptr;
+  cJSON *root = cJSON_ParseWithLengthOpts(effective.c_str(), effective.size(), &parseEnd, /*require_null_terminated=*/0);
+
+  // Strict mode (jsonc=false) rejects trailing non-whitespace data after a
+  // valid value. Detected manually so cJSON's offset semantics (and the
+  // trailing-comma adjustment below) stay identical across both modes.
+  size_t trailingOffset = 0;
+  if (root && !jsonc) {
+    const char *end = effective.c_str() + effective.size();
+    const char *p = parseEnd != nullptr ? parseEnd : end;
+    while (p < end && (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n')) {
+      ++p;
+    }
+    if (p < end) {
+      trailingOffset = static_cast<size_t>(p - effective.c_str());
+      cJSON_Delete(root);
+      root = nullptr;
+    }
+  }
+
   if (!root) {
-    const char *errPtr = cJSON_GetErrorPtr();
-    size_t offset = errPtr != nullptr ? static_cast<size_t>(errPtr - effective.c_str()) : 0;
-    // Map offset back into the ORIGINAL text for .position/.doc consistency
+    size_t offset;
+    if (!jsonc && trailingOffset != 0) {
+      offset = trailingOffset;
+    } else {
+      const char *errPtr = cJSON_GetErrorPtr();
+      offset = errPtr != nullptr ? static_cast<size_t>(errPtr - effective.c_str()) : 0;
+      // In strict mode effective == text, so the offset maps directly to the
+      // original text. Point it at the offending comma rather than cJSON's
+      // post-comma detection position.
+      if (effective == text) {
+        offset = AdjustTrailingCommaOffset(text, offset);
+      }
+    }
     return ThrowJsonDecodeError(api, text, offset, "parse: invalid JSON");
   }
   LangSlot result = CjsonItemToSlot(api, root);
