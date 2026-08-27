@@ -81,21 +81,22 @@ static int PlatformRename(const char *oldpath, const char *newpath) {
 #endif
 }
 
-__attribute__((unused)) static int PlatformMkdir(const char *path) {
-#ifdef _WIN32
-  std::wstring wpath = U8ToWide(path);
-  return _wmkdir(wpath.c_str());
-#else
-  return mkdir(path, 0755);
-#endif
-}
-
 // Returns file size or -1 on error. Uses 64-bit ftell on all platforms.
 static long long PlatformFileSize(FILE *fp) {
 #ifdef _WIN32
   return _ftelli64(fp);
 #else
   return ftello(fp);
+#endif
+}
+
+// 64-bit seek. MSVC's fseek takes a 32-bit long offset, which truncates file
+// positions past 2 GiB; _fseeki64/fseeko keep the full 64-bit range.
+static int PlatformSeek(FILE *fp, long long offset, int whence) {
+#ifdef _WIN32
+  return _fseeki64(fp, offset, whence);
+#else
+  return fseeko(fp, offset, whence);
 #endif
 }
 
@@ -372,8 +373,8 @@ LangSlot FsOpen(LangModuleApi *api, LangSlot *args, int argc) {
   FILE *fp = nullptr;
   if (exclusive) {
 #ifdef _WIN32
-    HANDLE h = CreateFileW(U8ToWide(resolvedPath.c_str()).c_str(), GENERIC_WRITE | GENERIC_READ, 0, nullptr,
-                           CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+    HANDLE h = CreateFileW(U8ToWide(resolvedPath.c_str()).c_str(), GENERIC_WRITE | GENERIC_READ, 0, nullptr, CREATE_NEW,
+                           FILE_ATTRIBUTE_NORMAL, nullptr);
     if (h == INVALID_HANDLE_VALUE) {
       if (GetLastError() == ERROR_FILE_EXISTS) {
         errno = EEXIST;
@@ -474,10 +475,10 @@ LangSlot FsFileReadBytes(LangModuleApi *api, LangSlot *args, int argc) {
   long long endPos = PlatformFileSize(ctx->fileHandle);
   long long remaining = endPos - curPos;
   if (remaining <= 0) {
-    fseek(ctx->fileHandle, curPos, SEEK_SET);
+    PlatformSeek(ctx->fileHandle, curPos, SEEK_SET);
     return api->MakeBytes(api, "", 0);
   }
-  fseek(ctx->fileHandle, curPos, SEEK_SET);
+  PlatformSeek(ctx->fileHandle, curPos, SEEK_SET);
   char *buf = (char *)malloc(static_cast<size_t>(remaining));
   if (buf == nullptr) {
     api->ThrowTypedError(api, "OSError", "file.readBytes: out of memory");
@@ -541,10 +542,10 @@ LangSlot FsFileRead(LangModuleApi *api, LangSlot *args, int argc) {
   long long endPos = PlatformFileSize(ctx->fileHandle);
   long long remaining = endPos - curPos;
   if (remaining <= 0) {
-    fseek(ctx->fileHandle, curPos, SEEK_SET);
+    PlatformSeek(ctx->fileHandle, curPos, SEEK_SET);
     return binary ? api->MakeBytes(api, "", 0) : api->MakeString("");
   }
-  fseek(ctx->fileHandle, curPos, SEEK_SET);
+  PlatformSeek(ctx->fileHandle, curPos, SEEK_SET);
   char *buf = (char *)malloc(static_cast<size_t>(remaining) + 1);
   if (buf == nullptr) {
     api->ThrowTypedError(api, "OSError", "file.read: out of memory");
@@ -644,12 +645,12 @@ LangSlot FsFileSeek(LangModuleApi *api, LangSlot *args, int argc) {
     api->ThrowTypedError(api, "ValueError", "file.seek: offset must be non-negative for SEEK_SET");
     return api->MakeInt(-1);
   }
-  if (fseek(ctx->fileHandle, static_cast<long>(offset), whence) != 0) {
+  if (PlatformSeek(ctx->fileHandle, offset, whence) != 0) {
     api->ThrowTypedError(api, "OSError", "file.seek: seek failed");
     return api->MakeInt(-1);
   }
   // Return new position (per SPEC: seek returns new position)
-  return api->MakeInt(ftell(ctx->fileHandle));
+  return api->MakeInt(PlatformFileSize(ctx->fileHandle));
 }
 
 LangSlot FsFileTell(LangModuleApi *api, LangSlot *args, int argc) {
@@ -659,7 +660,7 @@ LangSlot FsFileTell(LangModuleApi *api, LangSlot *args, int argc) {
     api->ThrowTypedError(api, "OSError", "file.tell: file is not open");
     return api->MakeInt(-1);
   }
-  return api->MakeInt(ftell(ctx->fileHandle));
+  return api->MakeInt(PlatformFileSize(ctx->fileHandle));
 }
 
 LangSlot FsFileReadline(LangModuleApi *api, LangSlot *args, int argc) {
@@ -798,8 +799,7 @@ LangSlot FsReadFile(LangModuleApi *api, LangSlot *args, int argc) {
     if (ctx->content != nullptr) {
       size_t contentLen = strlen(ctx->content);
       if (!lang::common::IsValidUtf8(ctx->content, contentLen)) {
-        ThrowUtf8ValueErrorCleanup(api, "readFile", ctx->content, contentLen,
-                                   [ctx]() { FsAsyncContextFree(ctx); });
+        ThrowUtf8ValueErrorCleanup(api, "readFile", ctx->content, contentLen, [ctx]() { FsAsyncContextFree(ctx); });
         return api->MakeString("");
       }
       result = api->MakeString(ctx->content);
@@ -1215,8 +1215,8 @@ LangSlot FsRename(LangModuleApi *api, LangSlot *args, int argc) {
     } else if (errno == EACCES) {
       ThrowFsErrnoError(api, "PermissionError", "rename: permission denied", origOld, errno);
     } else if (errno == EXDEV) {
-      ThrowFsErrnoError(api, "OSError", "rename: cross-device link (EXDEV), use copyFile + removeFile instead",
-                        origOld, errno);
+      ThrowFsErrnoError(api, "OSError", "rename: cross-device link (EXDEV), use copyFile + removeFile instead", origOld,
+                        errno);
     } else {
       ThrowFsErrnoError(api, "OSError", "rename: failed to rename", origOld, errno);
     }
@@ -1741,7 +1741,8 @@ LangSlot FsStat(LangModuleApi *api, LangSlot *args, int argc) {
     return api->MakeVoid();
   }
   LangSlot result = api->MakeObject(api);
-  api->SetAttr(api, result.value.objVal, "size", api->MakeInt(S_ISDIR(st.st_mode) ? -1 : static_cast<long>(st.st_size)));
+  api->SetAttr(api, result.value.objVal, "size",
+               api->MakeInt(S_ISDIR(st.st_mode) ? -1 : static_cast<long>(st.st_size)));
   api->SetAttr(api, result.value.objVal, "isDir", api->MakeBool(S_ISDIR(st.st_mode) ? 1 : 0));
   api->SetAttr(api, result.value.objVal, "isFile", api->MakeBool(S_ISREG(st.st_mode) ? 1 : 0));
   api->SetAttr(api, result.value.objVal, "isLink", api->MakeBool(0));
@@ -1759,11 +1760,16 @@ LangSlot FsChmod(LangModuleApi *api, LangSlot *args, int argc) {
   }
   std::string origPath = args[0].value.strVal;
   std::string resolvedPath = ResolvePath(args[0].value.strVal);
+#ifdef _WIN32
+  api->ThrowTypedError(api, "OSError", "chmod is not supported on Windows");
+  return api->MakeVoid();
+#else
   if (chmod(resolvedPath.c_str(), static_cast<mode_t>(args[1].value.intVal)) != 0) {
     ThrowFsErrnoError(api, "OSError", "chmod: failed to change permissions", origPath, errno);
     return api->MakeVoid();
   }
   return api->MakeVoid();
+#endif
 }
 
 LangSlot FsTouch(LangModuleApi *api, LangSlot *args, int argc) {

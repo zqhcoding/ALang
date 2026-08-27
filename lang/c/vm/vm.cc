@@ -6354,14 +6354,20 @@ static void LazyPopulateAttrs(struct Object *obj, const struct Code &classCode);
 
 std::string VM::ReprValue(const Slot &val) {
   switch (val.Type()) {
-    case SlotVoid: return "void";
-    case SlotBool: return val.GetBool() ? "true" : "false";
-    case SlotInt: return std::to_string(val.GetInt());
+    case SlotVoid:
+      return "void";
+    case SlotBool:
+      return val.GetBool() ? "true" : "false";
+    case SlotInt:
+      return std::to_string(val.GetInt());
     case SlotFloat: {
       double d = val.GetFloat();
-      if (d != d) return "nan";
-      if (d == 1.0 / 0.0) return "inf";
-      if (d == -1.0 / 0.0) return "-inf";
+      if (std::isnan(d)) {
+        return "nan";
+      }
+      if (std::isinf(d)) {
+        return std::signbit(d) ? "-inf" : "inf";
+      }
       std::string s = std::to_string(d);
       // Trim trailing zeros after decimal point
       if (s.find('.') != std::string::npos) {
@@ -6433,10 +6439,14 @@ std::string VM::ReprValue(const Slot &val) {
 
 bool VM::IsTruthy(const Slot &val) {
   switch (val.Type()) {
-    case SlotVoid: return false;
-    case SlotBool: return val.GetBool();
-    case SlotInt: return val.GetInt() != 0;
-    case SlotFloat: return val.GetFloat() != 0.0;
+    case SlotVoid:
+      return false;
+    case SlotBool:
+      return val.GetBool();
+    case SlotInt:
+      return val.GetInt() != 0;
+    case SlotFloat:
+      return val.GetFloat() != 0.0;
     case SlotString: {
       GcString *gs = val.GetString();
       return gs != nullptr && gs->ByteLen() > 0;
@@ -6445,8 +6455,10 @@ bool VM::IsTruthy(const Slot &val) {
       GcBytes *bb = val.GetBytes();
       return bb != nullptr && bb->ByteLen() > 0;
     }
-    case SlotPtr: return val.GetPtr() != nullptr;
-    default: return true;
+    case SlotPtr:
+      return val.GetPtr() != nullptr;
+    default:
+      return true;
   }
 }
 
@@ -6555,12 +6567,12 @@ Slot VM::CallSlotFunction(const Slot &funcSlot, const std::vector<Slot> &args) {
     NativeFuncExt *nf = funcSlot.GetNativeFunc();
     LangModuleApi *api = reinterpret_cast<LangModuleApi *>(nf->api);
     LangNativeFunc nativeFunc = reinterpret_cast<LangNativeFunc>(nf->func);
-    Slot result = CallNative(nativeFunc, api, langArgs.data(),
-                            static_cast<int>(langArgs.size()), &yielded);
+    Slot result = CallNative(nativeFunc, api, langArgs.data(), static_cast<int>(langArgs.size()), &yielded);
     return result;
   }
-  throw RuntimeError("error: map/filter only support builtin and native functions as callbacks (user functions not yet supported)",
-                     GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  throw RuntimeError(
+    "error: map/filter only support builtin and native functions as callbacks (user functions not yet supported)",
+    GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
 }
 
 // Call an intrinsic.
@@ -6655,18 +6667,18 @@ void VM::InstCallIntrin(ssize_t offset) {
                 break;
               }
             }
-          if (!validOctal) {
-            RuntimeError ex("error: invalid octal literal: '" + std::string(s) + "'",
-                            GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
-            ex.setClassName("ValueError");
-            throw ex;
-          }
+            if (!validOctal) {
+              RuntimeError ex("error: invalid octal literal: '" + std::string(s) + "'", GetCurrentFileName(),
+                              GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+              ex.setClassName("ValueError");
+              throw ex;
+            }
           }
           try {
             resultSlot = Slot::Int(std::stoll(s, nullptr, 0));
           } catch (...) {
-            RuntimeError ex("error: cannot convert string to int: '" + std::string(s) + "'",
-                            GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+            RuntimeError ex("error: cannot convert string to int: '" + std::string(s) + "'", GetCurrentFileName(),
+                            GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
             ex.setClassName("ValueError");
             throw ex;
           }
@@ -6923,9 +6935,15 @@ void VM::InstCallIntrin(ssize_t offset) {
       // (objects, arrays, exceptions) are considered true.
       bool isTrue = false;
       switch (condSlot.Type()) {
-        case SlotBool: isTrue = condSlot.GetBool(); break;
-        case SlotInt: isTrue = (condSlot.GetInt() != 0); break;
-        case SlotFloat: isTrue = (condSlot.GetFloat() != 0.0); break;
+        case SlotBool:
+          isTrue = condSlot.GetBool();
+          break;
+        case SlotInt:
+          isTrue = (condSlot.GetInt() != 0);
+          break;
+        case SlotFloat:
+          isTrue = (condSlot.GetFloat() != 0.0);
+          break;
         case SlotString: {
           const auto *gs = condSlot.GetString();
           isTrue = (gs != nullptr && gs->ByteLen() > 0);
@@ -6936,9 +6954,15 @@ void VM::InstCallIntrin(ssize_t offset) {
           isTrue = (bb != nullptr && bb->ByteLen() > 0);
           break;
         }
-        case SlotVoid: isTrue = false; break;
-        case SlotPtr: isTrue = (condSlot.GetPtr() != nullptr); break;
-        default: isTrue = true; break;
+        case SlotVoid:
+          isTrue = false;
+          break;
+        case SlotPtr:
+          isTrue = (condSlot.GetPtr() != nullptr);
+          break;
+        default:
+          isTrue = true;
+          break;
       }
       if (!isTrue) {
         std::string msg = "assertion failed, got " + ToString(condSlot);
@@ -7407,8 +7431,8 @@ void VM::InstCallIntrin(ssize_t offset) {
       // int+int -> int; any float involved -> float.
       const bool wantMin = intrinsicSlot.GetIntrinsic() == intrinsic::IntrinsicType_min;
       if (argsSize == 0) {
-        throw RuntimeError("error: min()/max() requires at least 1 argument", GetCurrentFileName(),
-                           GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+        throw RuntimeError("error: min()/max() requires at least 1 argument", GetCurrentFileName(), GetCurrentLineno(),
+                           GetCurrentColStart(), GetCurrentColLen());
       }
       bool have = false;
       bool allInt = true;
@@ -7444,8 +7468,7 @@ void VM::InstCallIntrin(ssize_t offset) {
           }
           if (allInt) {
             allInt = false;
-            bestFloat = wantMin ? std::min(static_cast<double>(bestInt), d)
-                                : std::max(static_cast<double>(bestInt), d);
+            bestFloat = wantMin ? std::min(static_cast<double>(bestInt), d) : std::max(static_cast<double>(bestInt), d);
           } else if (wantMin ? (d < bestFloat) : (d > bestFloat)) {
             bestFloat = d;
           }
@@ -7459,8 +7482,8 @@ void VM::InstCallIntrin(ssize_t offset) {
           firstArg.GetObject()->listData != nullptr) {
         List *arr = firstArg.GetObject()->listData;
         if (arr->Len() == 0) {
-          RuntimeError ex("error: min()/max() argument is an empty sequence", GetCurrentFileName(),
-                          GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+          RuntimeError ex("error: min()/max() argument is an empty sequence", GetCurrentFileName(), GetCurrentLineno(),
+                          GetCurrentColStart(), GetCurrentColLen());
           ex.setClassName("ValueError");
           throw ex;
         }
@@ -7769,18 +7792,42 @@ void VM::InstCallIntrin(ssize_t offset) {
         // Map intrinsic type enum to type name string
         intrinsic::IntrinsicType itype = typeSlot.GetIntrinsic();
         switch (itype) {
-          case intrinsic::IntrinsicType_bool: typeName = "bool"; break;
-          case intrinsic::IntrinsicType_int: typeName = "int"; break;
-          case intrinsic::IntrinsicType_float: typeName = "float"; break;
-          case intrinsic::IntrinsicType_str: typeName = "str"; break;
-          case intrinsic::IntrinsicType_bytes: typeName = "bytes"; break;
-          case intrinsic::IntrinsicType_list: typeName = "list"; break;
-          case intrinsic::IntrinsicType_set: typeName = "set"; break;
-          case intrinsic::IntrinsicType_dict: typeName = "dict"; break;
-          case intrinsic::IntrinsicType_tensor: typeName = "tensor"; break;
-          case intrinsic::IntrinsicType_void: typeName = "void"; break;
-          case intrinsic::IntrinsicType_type: typeName = "type"; break;
-          default: typeName = "intrinsic"; break;
+          case intrinsic::IntrinsicType_bool:
+            typeName = "bool";
+            break;
+          case intrinsic::IntrinsicType_int:
+            typeName = "int";
+            break;
+          case intrinsic::IntrinsicType_float:
+            typeName = "float";
+            break;
+          case intrinsic::IntrinsicType_str:
+            typeName = "str";
+            break;
+          case intrinsic::IntrinsicType_bytes:
+            typeName = "bytes";
+            break;
+          case intrinsic::IntrinsicType_list:
+            typeName = "list";
+            break;
+          case intrinsic::IntrinsicType_set:
+            typeName = "set";
+            break;
+          case intrinsic::IntrinsicType_dict:
+            typeName = "dict";
+            break;
+          case intrinsic::IntrinsicType_tensor:
+            typeName = "tensor";
+            break;
+          case intrinsic::IntrinsicType_void:
+            typeName = "void";
+            break;
+          case intrinsic::IntrinsicType_type:
+            typeName = "type";
+            break;
+          default:
+            typeName = "intrinsic";
+            break;
         }
       }
       if (!typeName.empty()) {
@@ -7844,8 +7891,8 @@ void VM::InstCallIntrin(ssize_t offset) {
         } else if (argsSize == 3) {
           resultSlot = CurrentStack()[CurrentStack().Size() - argsSize + 2];
         } else {
-          RuntimeError ex(std::string("error: object has no attribute '") + attrName + "'",
-                          GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+          RuntimeError ex(std::string("error: object has no attribute '") + attrName + "'", GetCurrentFileName(),
+                          GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
           ex.setClassName("AttributeError");
           throw ex;
         }
@@ -7905,8 +7952,8 @@ void VM::InstCallIntrin(ssize_t offset) {
       if (obj.Type() == SlotObject) {
         Object *o = obj.GetObject();
         if (!DelObjectAttr(o, attrName)) {
-          RuntimeError ex(std::string("error: object has no attribute '") + attrName + "'",
-                          GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+          RuntimeError ex(std::string("error: object has no attribute '") + attrName + "'", GetCurrentFileName(),
+                          GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
           ex.setClassName("AttributeError");
           throw ex;
         }
@@ -8358,8 +8405,8 @@ void VM::InstCallIntrin(ssize_t offset) {
         throw ex;
       }
       const auto &val = CurrentStack()[CurrentStack().Size() - 1];
-      bool isCallable = (val.Type() == SlotIntrinsic || val.Type() == SlotFunction ||
-                         val.Type() == SlotNativeFunc || val.Type() == SlotGraph || val.Type() == SlotClass);
+      bool isCallable = (val.Type() == SlotIntrinsic || val.Type() == SlotFunction || val.Type() == SlotNativeFunc ||
+                         val.Type() == SlotGraph || val.Type() == SlotClass);
       resultSlot = Slot::Bool(isCallable);
       break;
     }
@@ -8429,8 +8476,8 @@ void VM::InstCallIntrin(ssize_t offset) {
       break;
     }
     case intrinsic::IntrinsicType_open: {
-      RuntimeError ex("error: open() is not yet implemented - use fs.open() instead",
-                      GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+      RuntimeError ex("error: open() is not yet implemented - use fs.open() instead", GetCurrentFileName(),
+                      GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
       ex.setClassName("RuntimeError");
       throw ex;
     }
