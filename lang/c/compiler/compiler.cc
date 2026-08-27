@@ -1613,43 +1613,61 @@ bool Compiler::CompileFunction(StmtConstPtr stmt) {
   }
   lastInst_ = {};
   const auto &funcStmt = stmt->stmt.Function;
-  // Function name.
+  // Function name. Anonymous function literals (`function(x) {...}`) have a
+  // null name and are assigned a synthetic internal name; no symbol is
+  // registered and no Store is emitted for them.
   ExprConstPtr name = funcStmt.name;
-  CHECK_IF_NULL(name);
-  CHECK_IF_NULL(name->expr.Name.identifier);
-  const auto funcName = *(name->expr.Name.identifier);
-  const auto lineno = name->lineStart;
+  const bool isAnonymous = (name == nullptr) || funcStmt.isAnonymous;
+  std::string funcName;
   ssize_t funcSymIndex = -1;
+  ssize_t lineno;
+  int funcColStart;
+  int funcColEnd;
+  if (!isAnonymous) {
+    CHECK_IF_NULL(name);
+    CHECK_IF_NULL(name->expr.Name.identifier);
+    funcName = *(name->expr.Name.identifier);
+    lineno = name->lineStart;
+    funcColStart = name->columnStart;
+    funcColEnd = name->columnEnd;
+  } else {
+    funcName = "__anon_" + std::to_string(codes_.size());
+    lineno = stmt->lineStart;
+    funcColStart = stmt->columnStart;
+    funcColEnd = stmt->columnEnd;
+  }
 
   // Determine if this is a nested function (inside another function/class)
   bool isNestedFunction =
     !singleFunctionMode_ && (CurrentCode().type == CodeFunction || CurrentCode().type == CodeClass);
 
   if (!singleFunctionMode_) {
-    // Insert function name into the symbol table.
-    if (isNestedFunction) {
-      // Nested function: register in current scope's symbol pool
-      funcSymIndex = FindSymbolIndex(funcName);
-      if (funcSymIndex == -1) {
-        funcSymIndex = AddSymbol(funcName);
+    // Insert function name into the symbol table (named functions only).
+    if (!isAnonymous) {
+      if (isNestedFunction) {
+        // Nested function: register in current scope's symbol pool
+        funcSymIndex = FindSymbolIndex(funcName);
+        if (funcSymIndex == -1) {
+          funcSymIndex = AddSymbol(funcName);
+        }
+      } else {
+        // Top-level function: register in global symbol table
+        funcSymIndex = FindGlobalSymbolIndex(funcName);
+        if (funcSymIndex == -1) {  // Not used before.
+          funcSymIndex = AddGlobalSymbol(funcName);
+        }
       }
-    } else {
-      // Top-level function: register in global symbol table
-      funcSymIndex = FindGlobalSymbolIndex(funcName);
-      if (funcSymIndex == -1) {  // Not used before.
-        funcSymIndex = AddGlobalSymbol(funcName);
-      }
+      LOG_OUT << "funcName: " << funcName << ", index: " << funcSymIndex << ", nested: " << isNestedFunction;
     }
-    LOG_OUT << "funcName: " << funcName << ", index: " << funcSymIndex << ", nested: " << isNestedFunction;
 
-    int nameColLen = name->columnEnd - name->columnStart;
+    int nameColLen = funcColEnd - funcColStart;
     if (nameColLen < 1) {
       nameColLen = 1;
     }
     InstCall defineFunc = {.inst = Inst_DefineFunc,
                            .offset = static_cast<ssize_t>(codes().size()),
                            .lineno = lineno,
-                           .colStart = name->columnStart,
+                           .colStart = funcColStart,
                            .colLen = nameColLen};
     AddInstruction(defineFunc);
 
@@ -1662,7 +1680,7 @@ bool Compiler::CompileFunction(StmtConstPtr stmt) {
     classAttrRefs_.emplace_back();
     globalRefNames_.emplace_back();
     codes_.emplace_back(std::move(code));
-    if (!isNestedFunction) {
+    if (!isNestedFunction && !isAnonymous) {
       funcNameToCodeIndex_[funcName] = codes_.size() - 1;
     }
   }
@@ -1711,7 +1729,7 @@ bool Compiler::CompileFunction(StmtConstPtr stmt) {
       funcCode->argNames.emplace_back(argName);
       funcCode->argDefaults.emplace_back(defaultValue);
     } else {
-      ReportError(parser_->filename(), lineno, name->columnStart, "error: invalid function parameters.");
+      ReportError(parser_->filename(), lineno, funcColStart, "error: invalid function parameters.");
       exit(EXIT_FAILURE);
     }
     // Add function arguments name at the front of symbol pool.
@@ -1721,7 +1739,7 @@ bool Compiler::CompileFunction(StmtConstPtr stmt) {
       index = AddSymbol(argName);
     } else {
       ReportError(
-        parser_->filename(), lineno, name->columnStart,
+        parser_->filename(), lineno, funcColStart,
         "error: invalid function parameter[" + std::to_string(i) + "]: " + argName + ", already defined before.");
       exit(EXIT_FAILURE);
     }
@@ -1739,7 +1757,7 @@ bool Compiler::CompileFunction(StmtConstPtr stmt) {
       funcCode->returnType = *funcStmt.returnType->expr.TypeAnnotated.baseType->expr.Name.identifier;
       LOG_OUT << "return type (parameterized): " << funcCode->returnType;
     } else {
-      ReportError(parser_->filename(), lineno, name->columnStart, "error: invalid return type annotation.");
+      ReportError(parser_->filename(), lineno, funcColStart, "error: invalid return type annotation.");
       exit(EXIT_FAILURE);
     }
   }
@@ -1774,14 +1792,14 @@ bool Compiler::CompileFunction(StmtConstPtr stmt) {
   externDeclaredNames_ = std::move(savedExternDeclared);
   // Make extra return if no explicit return.
   if (!IsReturnLikeInst(lastInst_.inst)) {
-    int funcRetColLen = name->columnEnd - name->columnStart;
+    int funcRetColLen = funcColEnd - funcColStart;
     if (funcRetColLen < 1) {
       funcRetColLen = 1;
     }
     InstCall ret = {.inst = Inst_ReturnVal,
                     .offset = -1,  // offset is not 0, means return void.
                     .lineno = lineno,
-                    .colStart = name->columnStart,
+                    .colStart = funcColStart,
                     .colLen = funcRetColLen};
     AddInstruction(ret);
   }
@@ -1810,23 +1828,40 @@ bool Compiler::CompileFunction(StmtConstPtr stmt) {
       insts[insts.size() - 2] = defineInst;       // DefineFunc moves to inst[-2]
       insts.back() = returnInst;                  // ReturnVal(0) moves to inst[-1]
       // No Store needed -- the function value stays on stack for ReturnVal.
+    } else if (isAnonymous) {
+      // Anonymous function literal: the function value is a normal expression
+      // result and must stay on the stack (assignment, call, argument passing).
+      // No symbol was registered and no Store is emitted.
     } else {
       // Store the function with name.
       // For nested functions: StoreLocal (to parent scope)
       // For top-level functions: StoreGlobal (to module scope)
-      int funcStoreColLen = name->columnEnd - name->columnStart;
+      int funcStoreColLen = funcColEnd - funcColStart;
       if (funcStoreColLen < 1) {
         funcStoreColLen = 1;
       }
       InstCall storeFunc = {.inst = isNestedFunction ? Inst_StoreLocal : Inst_StoreGlobal,
                             .offset = funcSymIndex,
                             .lineno = lineno,
-                            .colStart = name->columnStart,
+                            .colStart = funcColStart,
                             .colLen = funcStoreColLen};
       AddInstruction(storeFunc);
     }
   }
   return true;
+}
+
+bool Compiler::CompileAnonFunc(ExprConstPtr expr) {
+  CHECK_IF_NULL(expr);
+  LOG_OUT << ToString(expr);
+  if (expr->type != ExprType_AnonFunc) {
+    return false;
+  }
+  StmtConstPtr funcStmt = expr->expr.AnonFunc.func;
+  CHECK_IF_NULL(funcStmt);
+  // Delegate to the function compiler; isAnonymous=true means the resulting
+  // function slot is left on the stack with no symbol registration / Store.
+  return CompileFunction(funcStmt);
 }
 
 bool Compiler::CompileClass(StmtConstPtr stmt) {

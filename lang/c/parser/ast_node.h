@@ -106,6 +106,7 @@ typedef struct StmtNode {
       size_t len{0};
       StmtConstPtr *body{nullptr};
       ExprConstPtr returnType{nullptr};  // Return type annotation (e.g., : int)
+      bool isAnonymous{false};           // true for `function(x) {...}` expression literals
     } Function;
     struct {
       ExprConstPtr name{nullptr};
@@ -186,6 +187,9 @@ enum ExprType {
 typedef struct ExprNode {
   ExprType type = ExprType_End;
   union {
+    struct {
+      StmtConstPtr func{nullptr};  // The underlying anonymous Function statement (name == nullptr)
+    } AnonFunc;
     struct {
       OpId op;
       ExprConstPtr left{nullptr};

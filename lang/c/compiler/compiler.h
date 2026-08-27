@@ -343,6 +343,7 @@ class Compiler {
                              const std::string &funcName, int lineno, int colStart, int colLen);
   bool CompileName(ExprConstPtr expr);
   bool CompileLiteral(ExprConstPtr expr);
+  bool CompileAnonFunc(ExprConstPtr expr);
   bool CompileTypeAnnotated(ExprConstPtr expr);
   bool CompileWildcard(ExprConstPtr expr);
   bool CompileCo(ExprConstPtr expr);

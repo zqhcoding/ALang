@@ -619,6 +619,17 @@ static inline ExprPtr MakeCoExpr(ExprConstPtr call) {
   expr->columnEnd = call->columnEnd;
   RETURN_AND_TRACE_EXPR_NODE(expr);
 }
+
+static inline ExprPtr MakeAnonFuncExpr(StmtConstPtr func) {
+  ExprPtr expr = NewExpr();
+  expr->type = ExprType_AnonFunc;
+  expr->expr.AnonFunc.func = func;
+  expr->lineStart = func->lineStart;
+  expr->lineEnd = func->lineEnd;
+  expr->columnStart = func->columnStart;
+  expr->columnEnd = func->columnEnd;
+  RETURN_AND_TRACE_EXPR_NODE(expr);
+}
 }  // namespace parser
 }  // namespace lang
 

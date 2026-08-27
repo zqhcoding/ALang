@@ -718,10 +718,11 @@ static inline StmtPtr MakeGraphStmt(ExprConstPtr id, const Stmts &args, const St
 }
 
 static inline StmtPtr MakeFunctionStmt(ExprConstPtr id, const Stmts &args, const Stmts &body,
-                                       ExprConstPtr returnType = nullptr) {
+                                       ExprConstPtr returnType = nullptr, bool isAnonymous = false) {
   StmtPtr stmt = NewStmt();
   stmt->type = StmtType_Function;
   stmt->stmt.Function.name = id;
+  stmt->stmt.Function.isAnonymous = isAnonymous;
   stmt->stmt.Function.argsLen = args.size();
   stmt->stmt.Function.args = args.size() > 0 ? (StmtConstPtr *)malloc(sizeof(StmtConstPtr) * args.size()) : nullptr;
   for (size_t i = 0; i < args.size(); ++i) {
@@ -733,13 +734,17 @@ static inline StmtPtr MakeFunctionStmt(ExprConstPtr id, const Stmts &args, const
     stmt->stmt.Function.body[i] = body[i];
   }
   stmt->stmt.Function.returnType = returnType;
-  stmt->lineStart = id->lineStart;
+  stmt->lineStart = id != nullptr ? id->lineStart : 0;
   if (!body.empty()) {
     stmt->lineEnd = body.back()->lineEnd;
+  } else {
+    stmt->lineEnd = id != nullptr ? id->lineEnd : 0;
   }
-  stmt->columnStart = id->columnStart;
+  stmt->columnStart = id != nullptr ? id->columnStart : 0;
   if (!body.empty()) {
     stmt->columnEnd = body.back()->columnEnd;
+  } else {
+    stmt->columnEnd = id != nullptr ? id->columnEnd : 0;
   }
   RETURN_AND_TRACE_STMT_NODE(stmt);
 }

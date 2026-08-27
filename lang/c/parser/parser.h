@@ -81,6 +81,8 @@ class Parser {
   StmtPtr ParseGraphDef();
   Stmts ParseFunctionArgs();
   StmtPtr ParseFunctionDef();
+  ExprPtr ParseFunctionLiteralExpr();
+  StmtPtr ParseFunctionTail(ExprConstPtr id);
   StmtPtr ParseClassDef();
   StmtPtr ParseStdCinCout();
   StmtPtr ParseIf(bool allowElif = false);

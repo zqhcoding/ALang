@@ -795,6 +795,11 @@ ExprPtr Parser::ParsePrimary() {
     if (expr != nullptr) {
       return expr;
     }
+    // Anonymous function literal: function(x) { ... } used as an expression.
+    expr = ParseFunctionLiteralExpr();
+    if (expr != nullptr) {
+      return expr;
+    }
     if (ExprPattern::PrimaryPattern::MatchKeyword(CurrentToken())) {
       return nullptr;
     }
@@ -1228,58 +1233,89 @@ StmtPtr Parser::ParseFunctionDef() {
       ReportError(ss.str());
       exit(EXIT_FAILURE);
     }
-    Stmts args = ParseFunctionArgs();
-    // Optional return type annotation: : type
-    ExprConstPtr returnType = nullptr;
-    if (CurrentToken() != nullptr && CurrentToken()->type == TokenType_Separator &&
-        CurrentToken()->data.sp == SpId_Colon) {
-      if (lexer_->supportIndent()) {
-        // With indent support, : might be a Python-style block start (def foo():).
-        // Try to parse as return type, but if next token is not { or :, restore.
-        size_t savedPos = tokenPos_;
-        RemoveToken();  // :
-        returnType = ParseTypeExpr();
-        if (returnType == nullptr || (!StmtPattern::FunctionPattern::MatchBodyStart(CurrentToken()) &&
-                                      !StmtPattern::FunctionPattern::MatchIndentBodyStart(CurrentToken()))) {
-          SetTokenPos(savedPos);
-          returnType = nullptr;
-        }
-      } else {
-        RemoveToken();  // :
-        returnType = ParseTypeExpr();
-        if (returnType == nullptr) {
-          std::stringstream ss;
-          ss << "warning: invalid return type annotation, expected type name: ";
-          ss << (Finish() ? ToString(PreviousToken()) : ToString(CurrentToken()));
-          ReportError(ss.str());
-          exit(EXIT_FAILURE);
-        }
-      }
-    }
-    // {
-    if (!StmtPattern::FunctionPattern::MatchBodyStart(CurrentToken()) &&
-        !(lexer_->supportIndent() && StmtPattern::FunctionPattern::MatchIndentBodyStart(CurrentToken()))) {
-      std::stringstream ss;
-      ss << "warning: invalid function definition, expected '{': ";
-      ss << (Finish() ? ToString(PreviousToken()) : ToString(CurrentToken()));
-      ReportError(ss.str());
-      exit(EXIT_FAILURE);
-    }
-    RemoveToken();  // {, or : if support indent.
-    Stmts stmts;
-    (void)ParseStmts(&stmts);  // Not check result.
-    // }
-    if (!StmtPattern::FunctionPattern::MatchBodyEnd(CurrentToken())) {
-      std::stringstream ss;
-      ss << "warning: invalid function definition, expected '}': ";
-      ss << (Finish() ? ToString(PreviousToken()) : ToString(CurrentToken()));
-      ReportError(ss.str());
-      exit(EXIT_FAILURE);
-    }
-    RemoveToken();  // }
-    return MakeFunctionStmt(id, args, stmts, returnType);
+    return ParseFunctionTail(id);
   }
   return nullptr;
+}
+
+ExprPtr Parser::ParseFunctionLiteralExpr() {
+  // Anonymous function expression literal: `function(x) { ... }`.
+  if (StmtPattern::FunctionPattern::Match(CurrentToken())) {
+    // Do not consume statements that legitimately have a name — those are
+    // handled by ParseFunctionDef. Look ahead: `function NAME(` is a def.
+    size_t savedPos = TokenPos();
+    RemoveToken();  // function
+    TokenConstPtr tok = CurrentToken();
+    if (tok != nullptr && tok->type == TokenType_Identifier && TokenPos() + 1 < lexer_->Tokens().size() &&
+        lexer_->Tokens()[TokenPos() + 1].type == TokenType_Separator &&
+        lexer_->Tokens()[TokenPos() + 1].data.sp == SpId_LeftParenthesis) {
+      SetTokenPos(savedPos);
+      return nullptr;
+    }
+    SetTokenPos(savedPos);
+    // Re-parse from the start, this time with no identifier.
+    RemoveToken();  // function
+    StmtPtr funcStmt = ParseFunctionTail(nullptr);
+    if (funcStmt == nullptr) {
+      return nullptr;
+    }
+    return MakeAnonFuncExpr(funcStmt);
+  }
+  return nullptr;
+}
+
+StmtPtr Parser::ParseFunctionTail(ExprConstPtr id) {
+  // id == nullptr for anonymous functions; otherwise a valid name expr.
+  Stmts args = ParseFunctionArgs();
+  // Optional return type annotation: : type
+  ExprConstPtr returnType = nullptr;
+  if (CurrentToken() != nullptr && CurrentToken()->type == TokenType_Separator &&
+      CurrentToken()->data.sp == SpId_Colon) {
+    if (lexer_->supportIndent()) {
+      // With indent support, : might be a Python-style block start (def foo():).
+      // Try to parse as return type, but if next token is not { or :, restore.
+      size_t savedPos = TokenPos();
+      RemoveToken();  // :
+      returnType = ParseTypeExpr();
+      if (returnType == nullptr || (!StmtPattern::FunctionPattern::MatchBodyStart(CurrentToken()) &&
+                                    !StmtPattern::FunctionPattern::MatchIndentBodyStart(CurrentToken()))) {
+        SetTokenPos(savedPos);
+        returnType = nullptr;
+      }
+    } else {
+      RemoveToken();  // :
+      returnType = ParseTypeExpr();
+      if (returnType == nullptr) {
+        std::stringstream ss;
+        ss << "warning: invalid return type annotation, expected type name: ";
+        ss << (Finish() ? ToString(PreviousToken()) : ToString(CurrentToken()));
+        ReportError(ss.str());
+        exit(EXIT_FAILURE);
+      }
+    }
+  }
+  // {
+  if (!StmtPattern::FunctionPattern::MatchBodyStart(CurrentToken()) &&
+      !(lexer_->supportIndent() && StmtPattern::FunctionPattern::MatchIndentBodyStart(CurrentToken()))) {
+    std::stringstream ss;
+    ss << "warning: invalid function definition, expected '{': ";
+    ss << (Finish() ? ToString(PreviousToken()) : ToString(CurrentToken()));
+    ReportError(ss.str());
+    exit(EXIT_FAILURE);
+  }
+  RemoveToken();  // {, or : if support indent.
+  Stmts stmts;
+  (void)ParseStmts(&stmts);  // Not check result.
+  // }
+  if (!StmtPattern::FunctionPattern::MatchBodyEnd(CurrentToken())) {
+    std::stringstream ss;
+    ss << "warning: invalid function definition, expected '}': ";
+    ss << (Finish() ? ToString(PreviousToken()) : ToString(CurrentToken()));
+    ReportError(ss.str());
+    exit(EXIT_FAILURE);
+  }
+  RemoveToken();  // }
+  return MakeFunctionStmt(id, args, stmts, returnType, /*isAnonymous=*/id == nullptr);
 }
 
 StmtPtr Parser::ParseClassDef() {

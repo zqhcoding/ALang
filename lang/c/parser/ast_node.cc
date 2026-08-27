@@ -426,6 +426,9 @@ const std::string ToString(ExprConstPtr expr) {
     case ExprType_Co: {
       return "Co";
     }
+    case ExprType_AnonFunc: {
+      return "AnonFunc";
+    }
     default:
       return "?";
   }

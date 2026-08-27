@@ -155,6 +155,10 @@ class NodeVisitor {
         LOG_ERROR << "Invalid expr node.";
         break;
       }
+      case ExprType_AnonFunc: {
+        Visit(expr->expr.AnonFunc.func);
+        break;
+      }
       case ExprType_Binary: {
         Visit(expr->expr.Binary.left);
         Visit(expr->expr.Binary.right);
