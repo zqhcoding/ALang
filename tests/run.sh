@@ -1,10 +1,10 @@
 #!/bin/bash
 # Run all tests in the tests directory
 # Usage: bash tests/run.sh [options]
-#   By default, runs 2 rounds to guard all paths, including SPEC validation tests:
+#   By default, runs a single round (default cache behavior).
+#   Use --double to run 2 rounds:
 #     Round 1: cache creation (compile from source and save .alc)
 #     Round 2: cache loading (load from .alc, skip compile)
-#   Use --single to run only one round (default cache behavior).
 #   Use --no-spec to skip SPEC validation tests.
 #   Other options are passed directly to alang.
 set -e
@@ -75,12 +75,14 @@ export ALANG_BIN
 # Exported so pty-based tests can spawn the same binary as a child process.
 
 # Parse our own flags, pass the rest to alang
-RUN_MODE="double"  # double: 2 rounds; single: 1 round
+RUN_MODE="single"  # single: 1 round (default); double: 2 rounds
 RUN_SPEC=true      # SPEC validation tests run by default; use --no-spec to skip
 ALANG_OPTS=""
 for arg in "$@"; do
     if [ "$arg" = "--single" ]; then
         RUN_MODE="single"
+    elif [ "$arg" = "--double" ]; then
+        RUN_MODE="double"
     elif [ "$arg" = "--spec" ]; then
         RUN_SPEC=true
     elif [ "$arg" = "--no-spec" ]; then

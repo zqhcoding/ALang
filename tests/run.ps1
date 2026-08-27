@@ -1,5 +1,6 @@
 param(
     [switch]$single,
+    [switch]$double,
     [switch]$spec,
     [switch]$noSpec,
     [Parameter(ValueFromRemainingArguments=$true)]
@@ -40,7 +41,7 @@ if (-not (Test-Path $env:ALANG_BIN)) {
 $prevEnc = [Console]::OutputEncoding
 [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 
-$runMode = if ($single) { "single" } else { "double" }
+$runMode = if ($double) { "double" } else { "single" }
 # SPEC validation tests run by default; use -noSpec to skip.
 # -spec is kept for explicitness (a no-op since default is already on).
 $runSpec = -not $noSpec
