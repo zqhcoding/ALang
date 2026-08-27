@@ -2073,6 +2073,10 @@ class VM {
   void InstDoCall(ssize_t offset);
   void InstCallIntrin(ssize_t offset);
   void InstCallOps(ssize_t offset);
+  // Advance an iterator one step, storing the yielded value in valueSlot.
+  // Throws StopIteration when the iterator is exhausted. Used by next() and by
+  // iterator-consuming intrinsics (list(x), enumerate, ...).
+  void AdvanceIterator(Iterator *it, Slot &valueSlot);
   void InstReturnVal(ssize_t offset);
   void InstDefineFunc(ssize_t offset);
   void InstDefineGraph(ssize_t offset);
