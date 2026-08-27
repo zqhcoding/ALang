@@ -1147,6 +1147,21 @@ void PopulateModuleApi(LangModuleApi *api, VM *vm, Object *namespaceObj) {
   api->ThrowTypedError = ApiThrowTypedError;
   api->ThrowTypedErrorEx = ApiThrowTypedErrorEx;
   api->GetContainerKind = ApiGetContainerKind;
+  api->GetLoadedModules = [](LangModuleApi *api) -> LangSlot {
+    auto *vm = static_cast<VM *>(api->vm);
+    LangSlot list = api->MakeList(api);
+    if (vm != nullptr) {
+      // A-Lang source modules
+      for (const auto &kv : vm->GetModuleRegistry()) {
+        api->ListAppend(api, &list, api->MakeString(kv.first.c_str()));
+      }
+      // Native .so modules
+      for (const auto &kv : vm->GetNativeModuleCache()) {
+        api->ListAppend(api, &list, api->MakeString(kv.first.c_str()));
+      }
+    }
+    return list;
+  };
   api->RegisterCoroContextCleanup = ApiRegisterCoroContextCleanup;
   api->GetEventLoop = ApiGetEventLoop;
   api->PostEventLoopCallback = ApiPostEventLoopCallback;

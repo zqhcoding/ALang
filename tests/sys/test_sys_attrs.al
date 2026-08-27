@@ -11,7 +11,7 @@ assert(sys.version == "v0.1")
 assert(type(sys.platform).name == "str")
 assert(sys.platform.len > 0)
 # Common platform values: linux, win32
-assert(sys.platform == "linux" || sys.platform == "win32")
+assert(sys.platform == "linux" || sys.platform == "darwin" || sys.platform == "win32")
 
 # sys.argv is a list
 assert(type(sys.argv).name == "list")

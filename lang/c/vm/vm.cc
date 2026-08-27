@@ -4764,6 +4764,17 @@ Result VM::Run(const std::vector<Argument> &args) {
   try {
     runResult = RunCoroUntilDone(mainCoro);
   } catch (Exception &ex) {
+    // SystemExit: throw from sys.exit()/exit() - exit with the requested code
+    // instead of reporting an error. The .code attribute defaults to 0.
+    if (ex.className() == "SystemExit") {
+      int code = 0;
+      auto it = ex.extAttrs().find("code");
+      if (it != ex.extAttrs().end() && it->second.kind == ExceptionAttrValue::INT) {
+        code = static_cast<int>(it->second.intVal);
+      }
+      EmergencyReleaseAll();
+      exit(code);
+    }
     // Strip "unhandled exception in coroutine: " prefix added by RunCoroSlice
     // for the main coroutine - main errors should use the original format.
     std::string msg = ex.what();

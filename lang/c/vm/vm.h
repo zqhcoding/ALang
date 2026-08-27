@@ -2189,6 +2189,12 @@ class VM {
   friend int64_t lang::jit::JitNewObject(int64_t, int64_t, int64_t, int32_t *);
   friend void lang::jit::JitSideExitHandler(size_t, uint32_t, uint32_t);
   const std::vector<std::string> &GetScriptOpts() const { return scriptOpts_; }
+  // Public read-only access to the module registry (for sys.modules())
+  const std::unordered_map<std::string, size_t> &GetModuleRegistry() const { return moduleRegistry_; }
+  // Public read-only access to native module cache (for sys.modules())
+  const std::unordered_map<std::string, NativeModuleEntry> &GetNativeModuleCache() const {
+    return nativeModuleCache_;
+  }
   const std::string &GetScriptFilename() const { return scriptFilename_; }
   void SetScriptOpts(const std::vector<std::string> &opts) { scriptOpts_ = opts; }
   void SetScriptFilename(const std::string &fn) { scriptFilename_ = fn; }
@@ -2503,6 +2509,7 @@ class VM {
   // Modules are loaded dynamically at runtime (like eval/exec), appended to codes_
   // with index remapping. Each module's .alc cache contains module-local indices only.
   std::unordered_map<std::string, size_t> moduleRegistry_;  // moduleName -> codeIndex of module entry code in codes_
+
   std::unordered_map<std::string, size_t>
     moduleSourcePathToIndex_;  // canonical .al path -> codeIndex (file-path dedup)
 

@@ -394,6 +394,10 @@ struct LangModuleApi {
   // Appended at the struct tail so adding it does NOT shift the offset of any
   // existing member (keeps ABI compatibility with already-built modules).
   int (*GetContainerKind)(LangModuleApi *api, void *obj);
+
+  // Return a list of loaded module names (for sys.modules()). Appended at
+  // the struct tail for ABI compatibility with already-built modules.
+  LangSlot (*GetLoadedModules)(LangModuleApi *api);
 };
 
 // ---------- Module entry point ----------

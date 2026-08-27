@@ -15,16 +15,22 @@ AL_API int LangModuleInit(LangModuleApi *api) {
 
   // Stack frame introspection
   api->RegisterFunction(api, "frame", SysFrame, 1);
+  api->RegisterFunction(api, "modules", SysModules, 0);
 
   // Attributes: sys.version and sys.platform are read as attributes (not function calls)
   api->SetAttr(api, api->namespaceObj, "version", api->MakeString("v0.1"));
 #ifdef _WIN32
   api->SetAttr(api, api->namespaceObj, "platform", api->MakeString("win32"));
+#elif defined(__APPLE__)
+  api->SetAttr(api, api->namespaceObj, "platform", api->MakeString("darwin"));
 #else
   api->SetAttr(api, api->namespaceObj, "platform", api->MakeString("linux"));
 #endif
   api->SetAttr(api, api->namespaceObj, "argv", api->GetScriptArgv(api));
   api->SetAttr(api, api->namespaceObj, "opts", api->GetScriptOpts(api));
+  // New SPEC attrs: executable path and module search path list
+  api->SetAttr(api, api->namespaceObj, "executable", SysExecutable(api, nullptr, 0));
+  api->SetAttr(api, api->namespaceObj, "path", SysPath(api, nullptr, 0));
 
   return 0;
 }
