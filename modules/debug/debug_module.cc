@@ -17,6 +17,8 @@ AL_API int LangModuleInit(LangModuleApi *api) {
   api->RegisterFunction(api, "printExpr", DebugPrintExpr, 1);
   api->RegisterFunction(api, "setHook", DebugSetHook, 1);
   api->RegisterFunction(api, "getHook", DebugGetHook, 0);
+  api->RegisterFunction(api, "locals", DebugLocals, -1);
+  api->RegisterFunction(api, "runUntilBreak", DebugRunUntilBreak, 0);
 
   return 0;
 }

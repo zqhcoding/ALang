@@ -5,7 +5,7 @@
 
 LangSlot DebugBreakPoint(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 2 || args[0].type != LANG_SLOT_STRING || args[1].type != LANG_SLOT_INT) {
-    api->ThrowError(api, "debug.breakPoint expects (filename, lineno)");
+    api->ThrowTypedError(api, "TypeError", "breakPoint requires (filename: str, lineno: int)");
     return api->MakeVoid();
   }
   // Store breakpoint via SetBreakPoint API
@@ -15,7 +15,7 @@ LangSlot DebugBreakPoint(LangModuleApi *api, LangSlot *args, int argc) {
 
 LangSlot DebugClearBreakPoint(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 2 || args[0].type != LANG_SLOT_STRING || args[1].type != LANG_SLOT_INT) {
-    api->ThrowError(api, "debug.clearBreakPoint expects (filename, lineno)");
+    api->ThrowTypedError(api, "TypeError", "clearBreakPoint requires (filename: str, lineno: int)");
     return api->MakeVoid();
   }
   api->ClearBreakPoint(api, args[0].value.strVal, static_cast<int>(args[1].value.intVal));
@@ -66,7 +66,11 @@ LangSlot DebugContinueExec(LangModuleApi *api, LangSlot *args, int argc) {
 
 LangSlot DebugPrintExpr(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
-    api->ThrowError(api, "debug.printExpr expects an expression string");
+    api->ThrowTypedError(api, "TypeError", "printExpr requires an expression string");
+    return api->MakeVoid();
+  }
+  // Empty expression returns void (per SPEC)
+  if (args[0].value.strVal[0] == '\0') {
     return api->MakeVoid();
   }
   // When paused in a debug callback, evaluate at the paused frame (excluding callback frames).
@@ -78,7 +82,7 @@ LangSlot DebugPrintExpr(LangModuleApi *api, LangSlot *args, int argc) {
 
 LangSlot DebugSetHook(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 1 || args[0].type != LANG_SLOT_FUNCTION) {
-    api->ThrowError(api, "debug.setHook expects a function argument");
+    api->ThrowTypedError(api, "TypeError", "setHook requires a function argument");
     return api->MakeVoid();
   }
   api->SetDebugCallback(api, args[0]);
@@ -87,4 +91,38 @@ LangSlot DebugSetHook(LangModuleApi *api, LangSlot *args, int argc) {
 
 LangSlot DebugGetHook(LangModuleApi *api, LangSlot *args, int argc) {
   return api->GetDebugCallback(api);
+}
+
+
+// debug.locals(frameDepth=0) — returns dict of local variables at the
+// specified call frame depth (0 = innermost user frame).
+LangSlot DebugLocals(LangModuleApi *api, LangSlot *args, int argc) {
+  int depth = 0;
+  if (argc >= 1 && args[0].type == LANG_SLOT_INT) {
+    depth = static_cast<int>(args[0].value.intVal);
+  }
+  // Use GetFrameInfo which returns a dict with a "locals" sub-dict
+  int totalDepth = api->GetFrameDepth(api);
+  if (totalDepth <= 0) {
+    return api->MakeDict(api);
+  }
+  int frameIndex = totalDepth - 1 - depth;
+  if (frameIndex < 0) {
+    frameIndex = 0;
+  }
+  LangSlot frameInfo = api->GetFrameInfo(api, frameIndex);
+  // GetFrameInfo returns a dict with "locals" key
+  if (frameInfo.type == LANG_SLOT_OBJECT) {
+    LangSlot locals = api->GetAttr(api, frameInfo.value.objVal, "locals");
+    if (locals.type == LANG_SLOT_OBJECT) {
+      return locals;
+    }
+  }
+  return api->MakeDict(api);
+}
+
+// debug.runUntilBreak() — continue execution until next breakpoint/step
+LangSlot DebugRunUntilBreak(LangModuleApi *api, LangSlot *args, int argc) {
+  api->SetDebugStepMode(api, 0);  // Continue: run until next breakpoint
+  return api->MakeVoid();
 }

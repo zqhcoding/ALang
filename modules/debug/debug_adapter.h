@@ -15,4 +15,7 @@ LangSlot DebugPrintExpr(LangModuleApi *api, LangSlot *args, int argc);
 LangSlot DebugSetHook(LangModuleApi *api, LangSlot *args, int argc);
 LangSlot DebugGetHook(LangModuleApi *api, LangSlot *args, int argc);
 
+LangSlot DebugLocals(LangModuleApi *api, LangSlot *args, int argc);
+LangSlot DebugRunUntilBreak(LangModuleApi *api, LangSlot *args, int argc);
+
 #endif  // __DEBUG_ADAPTER_H__
