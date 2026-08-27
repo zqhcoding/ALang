@@ -107,6 +107,9 @@ enum SlotType {
   // Native class (C++ registered).
   SlotNativeClass,
 
+  // Lazy iterator (iter/next protocol).
+  SlotIterator,
+
   SlotEnd
 };
 
@@ -207,7 +210,7 @@ struct Slot {
     kTagInt = 0xFFFCULL << 48,             // + Int47 (signed 47-bit)
     kTagInternedString = 0xFFFDULL << 48,  // + GcString* (borrowed ref, no GcRef/GcUnref)
     kTagBytes = 0xFFFEULL << 48,           // + GcBytes*
-    kTagSpare3 = 0xFFFFULL << 48,
+    kTagIterator = 0xFFFFULL << 48,        // + Iterator* (lazy iterator)
   };
 
   // Sub-tags for kTagMisc (bits[47:44])
@@ -260,6 +263,7 @@ struct Slot {
       case kTagObject:
       case kTagCoro:
       case kTagException:
+      case kTagIterator:
         return reinterpret_cast<GcHeader *>(raw & kPtrMask);
       case kTagString:
       case kTagTypeType:
@@ -351,6 +355,7 @@ struct Slot {
   bool IsString() const { return Tag() == kTagString || Tag() == kTagInternedString; }
   bool IsBytes() const { return Tag() == kTagBytes; }
   bool IsObject() const { return Tag() == kTagObject; }
+  bool IsIterator() const { return Tag() == kTagIterator; }
   bool IsBool() const { return Tag() == kTagMisc && SubTag() >= kSubBoolFalse && SubTag() <= kSubBoolTrue; }
   bool IsVoid() const { return Tag() == kTagMisc && SubTag() == kSubVoid; }
   bool IsFunction() const { return Tag() == kTagFunction; }
@@ -420,6 +425,8 @@ struct Slot {
           return SlotPtr;
         case kTagTensor:
           return SlotTensor;
+        case kTagIterator:
+          return SlotIterator;
         default:
           return SlotInvalid;
       }
@@ -443,6 +450,7 @@ struct Slot {
   Object *GetObject() const { return reinterpret_cast<Object *>(data_ & kPtrMask); }
   GcString *GetString() const { return reinterpret_cast<GcString *>(data_ & kPtrMask); }
   GcBytes *GetBytes() const { return reinterpret_cast<GcBytes *>(data_ & kPtrMask); }
+  struct Iterator *GetIterator() const { return reinterpret_cast<Iterator *>(data_ & kPtrMask); }
   CallableExt *GetCallable() const { return reinterpret_cast<CallableExt *>(data_ & kPtrMask); }
   NativeFuncExt *GetNativeFunc() const { return reinterpret_cast<NativeFuncExt *>(data_ & kPtrMask); }
   HeapFrame *GetCoro() const { return reinterpret_cast<HeapFrame *>(data_ & kPtrMask); }
@@ -461,6 +469,7 @@ struct Slot {
       case kTagObject:
       case kTagCoro:
       case kTagException:
+      case kTagIterator:
         return reinterpret_cast<GcHeader *>(data_ & kPtrMask);
       case kTagString:
       case kTagInternedString:
@@ -520,6 +529,14 @@ struct Slot {
     if (ptr) {
       s.data_ = kTagObject | (reinterpret_cast<uint64_t>(ptr) & kPtrMask);
       GcRef(reinterpret_cast<GcHeader *>(ptr));
+    }
+    return s;
+  }
+  static Slot MakeIterator(struct Iterator *it) {
+    Slot s;
+    if (it) {
+      s.data_ = kTagIterator | (reinterpret_cast<uint64_t>(it) & kPtrMask);
+      GcRef(reinterpret_cast<GcHeader *>(it));
     }
     return s;
   }
@@ -639,7 +656,8 @@ inline void Slot::SlotDestroySlow() {
     case kTagTypeType:
     case kTagCoro:
     case kTagException:
-    case kTagBytes: {
+    case kTagBytes:
+    case kTagIterator: {
       auto *h = reinterpret_cast<GcHeader *>(data & kPtrMask);
       if (h) {
         GcUnref(h);
@@ -676,7 +694,8 @@ inline void Slot::SlotCopySlow() {
     case kTagTypeType:
     case kTagCoro:
     case kTagException:
-    case kTagBytes: {
+    case kTagBytes:
+    case kTagIterator: {
       auto *h = reinterpret_cast<GcHeader *>(data & kPtrMask);
       if (h) {
         GcRef(h);
@@ -930,6 +949,47 @@ struct Object {
   Set *setData{nullptr};             // Optional set data for set objects
   WaitGroupData *waitData{nullptr};  // Optional waitGroup data
   std::vector<Slot, SlabAlloc<Slot>> flatAttrs;
+};
+
+// Lazy iterator kinds. Each maps to how `next()` advances the iterator.
+enum IteratorKind {
+  IteratorInvalid = 0,
+  IteratorList,      // forward over a List (index-based)
+  IteratorDict,      // forward over a Dict's keys (bucket-ordered)
+  IteratorSet,       // forward over a Set's members
+  IteratorStr,       // forward over a GcString (codepoint-based)
+  IteratorBytes,     // forward over a GcBytes (byte-based)
+  IteratorReversed,  // backward over a List
+  IteratorEnumerate, // wraps a source iterator, yields (index, value) pairs
+  IteratorZip,       // wraps N source iterators, yields lists of values
+  IteratorMap,       // wraps a function + N source iterators
+  IteratorFilter,    // wraps a predicate function + source iterator
+};
+
+// Iterator object: GC-managed lazy iterator backing the iter()/next() protocol.
+// `container` holds the underlying GC object (List/Dict/Set/GcString/GcBytes
+// or a source Iterator for Enumerate/Zip/Map/Filter). `slots` holds extra
+// GC slots (e.g. map/filter callables, zip sources) that must be traced.
+struct Iterator {
+  GcHeader header;  // GC header (MUST be first field)
+  IteratorKind kind{IteratorInvalid};
+  GcHeader *container{nullptr};  // GC object being iterated (GcRef'd)
+  int64_t index{0};              // current position
+  // Extra slots referenced by the iterator (callables for map/filter, source
+  // iterators for enumerate/zip). GcRef'd/GcUnref'd manually.
+  std::vector<Slot, SlabAlloc<Slot>> slots;
+
+  void Reset() {
+    index = 0;
+    slots.clear();
+    container = nullptr;
+    kind = IteratorInvalid;
+  }
+};
+
+template <>
+struct GcTypeFor<lang::vm::Iterator> {
+  static constexpr GcType value = GcType_Iterator;
 };
 
 using Argument = Slot;  // Argument is also a Slot.
@@ -1548,6 +1608,9 @@ inline const char *GetSlotTypeStr(const Slot &slot) {
     case SlotNativeClass: {
       return "class";
     }
+    case SlotIterator: {
+      return "iterator";
+    }
     case SlotModule: {
       return "module";
     }
@@ -1712,6 +1775,10 @@ inline void GetSlotStr(const Slot &slot, std::stringstream &ss) {
       }
       break;
     }
+    case SlotIterator: {
+      ss << "<iterator>";
+      break;
+    }
     case SlotInvalid: {
       ss << "<invalid>";
       break;
@@ -1753,6 +1820,8 @@ inline size_t GetSlotStrLen(const Slot &slot) {
       return 8;
     case SlotException:
       return 32;
+    case SlotIterator:
+      return 8;  // "<iterator>"
     default:
       return 16;
   }
@@ -1821,6 +1890,9 @@ inline void AppendSlotStr(const Slot &slot, std::basic_string<char, std::char_tr
       break;
     case SlotNativeFunc:
       result += "<native>";
+      break;
+    case SlotIterator:
+      result += "<iterator>";
       break;
     default:
       result += "<unknown>";

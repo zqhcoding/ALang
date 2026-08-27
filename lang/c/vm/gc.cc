@@ -79,6 +79,12 @@ void GcCollector::FreeObject(GcHeader *obj) {
       ex->~ExceptionInfo();
       break;
     }
+    case GcType_Iterator: {
+      auto *it = reinterpret_cast<Iterator *>(obj);
+      size = sizeof(Iterator);
+      it->~Iterator();
+      break;
+    }
     default: {
       return;
     }
@@ -395,6 +401,16 @@ void GcCollector::TraceObject(GcHeader *obj) {
     case GcType_ExceptionInfo: {
       break;  // No GC children to trace (message/filename are interned strings)
     }
+    case GcType_Iterator: {
+      auto *it = reinterpret_cast<Iterator *>(obj);
+      if (it->container != nullptr) {
+        TraceObject(it->container);
+      }
+      for (auto &s : it->slots) {
+        TraceSlot(s);
+      }
+      break;
+    }
     default: {
       break;
     }
@@ -517,6 +533,26 @@ void GcCollector::UnrefChildSlots(GcHeader *obj) {
       }
       break;
     }
+    case GcType_Iterator: {
+      auto *it = reinterpret_cast<Iterator *>(obj);
+      if (it->container != nullptr) {
+        GcHeader *h = it->container;
+        if (h != nullptr && !IsInterned(h) && (h->type == GcType_String || h->type == GcType_Bytes) &&
+            h->refcount > 0) {
+          --h->refcount;
+        }
+      }
+      for (auto &s : it->slots) {
+        GcHeader *h = s.GcPtr();
+        if (h != nullptr && !IsInterned(h) && (h->type == GcType_String || h->type == GcType_Bytes) &&
+            h->refcount > 0) {
+          --h->refcount;
+        }
+        Slot::ReleaseAndClear(s);
+      }
+      it->container = nullptr;
+      break;
+    }
     case GcType_String: {
       break;
     }
@@ -628,6 +664,20 @@ void GcCollector::DecRefChildStrings(GcHeader *obj) {
       }
       break;
     }
+    case GcType_Iterator: {
+      auto *it = reinterpret_cast<Iterator *>(obj);
+      if (it->container != nullptr) {
+        GcHeader *h = it->container;
+        if (h != nullptr && !IsInterned(h) && (h->type == GcType_String || h->type == GcType_Bytes) &&
+            h->refcount > 0) {
+          --h->refcount;
+        }
+      }
+      for (auto &s : it->slots) {
+        decRef(s);
+      }
+      break;
+    }
     case GcType_HeapFrame: {
       auto *hf = reinterpret_cast<HeapFrame *>(obj);
       for (auto &f : hf->stack) {
@@ -694,6 +744,15 @@ void GcCollector::ClearChildSlots(GcHeader *obj) {
       for (const Slot &m : s->members) {
         Slot::ReleaseAndClear(const_cast<Slot &>(m));
       }
+      break;
+    }
+    case GcType_Iterator: {
+      auto *it = reinterpret_cast<Iterator *>(obj);
+      for (auto &s : it->slots) {
+        Slot::ReleaseAndClear(s);
+      }
+      it->slots.clear();
+      it->container = nullptr;
       break;
     }
     case GcType_String: {

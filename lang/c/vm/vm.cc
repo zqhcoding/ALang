@@ -937,6 +937,10 @@ void AppendSlotStrRecursive(const Slot &slot, std::string &result, int depth) {
       }
       break;
     }
+    case SlotIterator: {
+      result += "<iterator>";
+      break;
+    }
     case SlotInvalid: {
       result += "<invalid>";
       break;
@@ -6575,6 +6579,25 @@ Slot VM::CallSlotFunction(const Slot &funcSlot, const std::vector<Slot> &args) {
     GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
 }
 
+// Allocate a GC-managed Iterator over `container` (a List/Dict/Set/GcString/
+// GcBytes). The container is NOT refcounted for List/Dict/Set (mirrors
+// Object.listData): it is kept alive while the iterator is live via GC tracing
+// (TraceObject -> container) and freed independently by the sweep when
+// unreachable. String/Bytes containers get a refcount hold because their
+// lifetime is refcount-managed. The caller must immediately GcRef the returned
+// iterator (matching the listObj pattern in the list()/set()/dict() intrinsics).
+Iterator *CreateIterator(IteratorKind kind, GcHeader *container) {
+  auto *it = GcNew<Iterator>();
+  it->kind = kind;
+  it->container = container;
+  it->index = 0;
+  if (container != nullptr &&
+      (container->type == GcType_String || container->type == GcType_Bytes)) {
+    GcRef(container);
+  }
+  return it;
+}
+
 // Call an intrinsic.
 void VM::InstCallIntrin(ssize_t offset) {
   if (CurrentStack().Size() < 1) {
@@ -8388,14 +8411,201 @@ void VM::InstCallIntrin(ssize_t offset) {
         ex.setClassName("TypeError");
         throw ex;
       }
-      resultSlot = CurrentStack()[CurrentStack().Size() - 1];
+      const auto &val = CurrentStack()[CurrentStack().Size() - 1];
+      // iter() on an existing iterator is the identity (Python semantics).
+      if (val.Type() == SlotIterator) {
+        resultSlot = val;
+        break;
+      }
+      IteratorKind kind = IteratorInvalid;
+      GcHeader *container = nullptr;
+      if (val.Type() == SlotObject) {
+        Object *o = val.GetObject();
+        if (o->listData != nullptr) {
+          kind = IteratorList;
+          container = reinterpret_cast<GcHeader *>(o->listData);
+        } else if (o->dictData != nullptr) {
+          kind = IteratorDict;
+          container = reinterpret_cast<GcHeader *>(o->dictData);
+        } else if (o->setData != nullptr) {
+          kind = IteratorSet;
+          container = reinterpret_cast<GcHeader *>(o->setData);
+        }
+      } else if (val.Type() == SlotString) {
+        kind = IteratorStr;
+        container = reinterpret_cast<GcHeader *>(val.GetString());
+      } else if (val.Type() == SlotBytes) {
+        kind = IteratorBytes;
+        container = reinterpret_cast<GcHeader *>(val.GetBytes());
+      }
+      if (kind == IteratorInvalid) {
+        RuntimeError ex("error: iter() argument must be a list, dict, set, str, bytes or iterator, got: " +
+                          std::string(GetSlotTypeStr(val)),
+                        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+        ex.setClassName("TypeError");
+        throw ex;
+      }
+      Iterator *it = CreateIterator(kind, container);
+      GcRef(reinterpret_cast<GcHeader *>(it));
+      resultSlot = Slot::MakeIterator(it);
+      GcUnref(reinterpret_cast<GcHeader *>(it));
       break;
     }
     case intrinsic::IntrinsicType_next: {
-      RuntimeError ex("error: next() is not yet implemented", GetCurrentFileName(), GetCurrentLineno(),
-                      GetCurrentColStart(), GetCurrentColLen());
-      ex.setClassName("RuntimeError");
-      throw ex;
+      if (argsSize != 1) {
+        RuntimeError ex("error: next() requires exactly 1 argument", GetCurrentFileName(), GetCurrentLineno(),
+                        GetCurrentColStart(), GetCurrentColLen());
+        ex.setClassName("TypeError");
+        throw ex;
+      }
+      const auto &val = CurrentStack()[CurrentStack().Size() - 1];
+      if (val.Type() != SlotIterator) {
+        RuntimeError ex("error: next() argument must be an iterator, got: " + std::string(GetSlotTypeStr(val)),
+                        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+        ex.setClassName("TypeError");
+        throw ex;
+      }
+      Iterator *it = val.GetIterator();
+      bool hasValue = false;
+      Slot valueSlot;
+      switch (it->kind) {
+        case IteratorList: {
+          List *lst = reinterpret_cast<List *>(it->container);
+          if (lst == nullptr) {
+            break;
+          }
+          lst->FlushIntElements();
+          size_t len = lst->Len();
+          if (it->index >= 0 && static_cast<size_t>(it->index) < len) {
+            valueSlot = lst->elements[static_cast<size_t>(it->index)];
+            ++it->index;
+            hasValue = true;
+          }
+          break;
+        }
+        case IteratorReversed: {
+          List *lst = reinterpret_cast<List *>(it->container);
+          if (lst == nullptr) {
+            break;
+          }
+          lst->FlushIntElements();
+          size_t len = lst->Len();
+          if (it->index >= 0 && static_cast<size_t>(it->index) < len) {
+            valueSlot = lst->elements[len - 1 - static_cast<size_t>(it->index)];
+            ++it->index;
+            hasValue = true;
+          }
+          break;
+        }
+        case IteratorDict: {
+          Dict *dict = reinterpret_cast<Dict *>(it->container);
+          if (dict == nullptr) {
+            break;
+          }
+          auto iter = dict->entries.begin();
+          for (int64_t i = 0; i < it->index; ++i) {
+            ++iter;
+          }
+          if (iter != dict->entries.end()) {
+            valueSlot = iter.Key();
+            ++it->index;
+            hasValue = true;
+          }
+          break;
+        }
+        case IteratorSet: {
+          Set *set = reinterpret_cast<Set *>(it->container);
+          if (set == nullptr) {
+            break;
+          }
+          auto iter = set->members.begin();
+          for (int64_t i = 0; i < it->index; ++i) {
+            ++iter;
+          }
+          if (iter != set->members.end()) {
+            valueSlot = *iter;
+            ++it->index;
+            hasValue = true;
+          }
+          break;
+        }
+        case IteratorStr: {
+          GcString *gs = reinterpret_cast<GcString *>(it->container);
+          if (gs == nullptr) {
+            break;
+          }
+          size_t cpCount = gs->CodepointCount();
+          if (it->index >= 0 && static_cast<size_t>(it->index) < cpCount) {
+            size_t bytePos = CodepointToByteIndex(gs->data, static_cast<size_t>(it->index));
+            size_t clen = Utf8CharByteLen(gs->data, bytePos);
+            if (clen == 0) {
+              clen = 1;
+            }
+            if (bytePos + clen > gs->data.size()) {
+              clen = gs->data.size() - bytePos;
+            }
+            valueSlot = Slot::String(stringPool_.StoreUnique(gs->data.substr(bytePos, clen)));
+            ++it->index;
+            hasValue = true;
+          }
+          break;
+        }
+        case IteratorBytes: {
+          GcBytes *gb = reinterpret_cast<GcBytes *>(it->container);
+          if (gb == nullptr) {
+            break;
+          }
+          size_t byteLen = gb->ByteLen();
+          if (it->index >= 0 && static_cast<size_t>(it->index) < byteLen) {
+            uint8_t byteVal = static_cast<uint8_t>(
+              static_cast<unsigned char>(gb->data[static_cast<size_t>(it->index)]));
+            valueSlot = Slot::Int(static_cast<int64_t>(byteVal));
+            ++it->index;
+            hasValue = true;
+          }
+          break;
+        }
+        case IteratorEnumerate: {
+          // slots[0] = source iterator, slots[1] = start index.
+          if (it->slots.size() >= 2) {
+            Slot &src = it->slots[0];
+            if (src.Type() == SlotIterator) {
+              // Recursively advance the wrapped iterator via next().
+              CurrentStack().EmplaceBack(src);
+              InstCallIntrin(1);  // next(sourceIt)
+              Slot inner = CurrentStack().Back();
+              CurrentStack().PopBack();
+              // If the source is exhausted, next() throws StopIteration, which
+              // propagates naturally (matching Python's enumerate).
+              int64_t startIdx = it->slots[1].Type() == SlotInt ? it->slots[1].GetInt() : 0;
+              Object *pairObj = GcNew<Object>();
+              GcRef(reinterpret_cast<GcHeader *>(pairObj));
+              pairObj->className = "list";
+              pairObj->classCodeIndex = 0;
+              List *pairData = GcNew<List>();
+              pairObj->listData = pairData;
+              pairData->intMode = false;
+              pairData->elements.emplace_back(Slot::Int(startIdx + it->index));
+              pairData->elements.emplace_back(std::move(inner));
+              ++it->index;
+              valueSlot = Slot::MakeObject(pairObj);
+              GcUnref(reinterpret_cast<GcHeader *>(pairObj));
+              hasValue = true;
+            }
+          }
+          break;
+        }
+        default:
+          break;
+      }
+      if (!hasValue) {
+        RuntimeError ex("error: StopIteration", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+                        GetCurrentColLen());
+        ex.setClassName("StopIteration");
+        throw ex;
+      }
+      resultSlot = std::move(valueSlot);
+      break;
     }
     case intrinsic::IntrinsicType_callable: {
       if (argsSize != 1) {
