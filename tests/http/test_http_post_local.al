@@ -33,7 +33,7 @@ fs.writeFile("/tmp/test_http_post_local_mock.txt", mockResp)
 
 # Start static file server (2-arg form: non-blocking, returns handle)
 srv = http.serve("127.0.0.1", 8440, "/tmp")
-time.sleep(500)
+time.sleep(0.5)
 
 URL = "http://127.0.0.1:8440/test_http_post_local_mock.txt"
 
