@@ -11965,6 +11965,14 @@ x : void = 5         # OK（void 注解无约束）
 | `void()` | `() -> void` | 返回 void（用于显式赋空、无约束类型注解） |
 | `fstr(...)` | `(...any) -> str` | 拼接所有参数的 `ToString()`（不做 `{...}` 插值；插值用 `%"..."` 字面量见 §2.4） |
 | `tensor(list)` | `(list) -> tensor` | 从 list 构造张量（修复 bug：原实现忽略参数） |
+| `tensor(a)` | `(ndarray) -> tensor` | 从 ndarray 构造张量（`a` 为 `array` 模块的 ndarray，见 §12.3.5） |
+
+**array ↔ list 互转**（`array` 为 `array` 模块的 ndarray，完整 API 见 §12.3.5）：
+
+| 函数/方法 | 签名 | 说明 |
+|---|---|---|
+| `array.ndarray(list)` | `(list) -> ndarray` | list → array（需 `import array`；元素转 `float64`） |
+| `a.toList()` | `() -> list` | array → list（返回嵌套 list，元素为 `float`） |
 
 **异常**：`TypeError`（参数类型/数量不匹配）；`ValueError`（`int`/`float` 字符串解析失败）
 

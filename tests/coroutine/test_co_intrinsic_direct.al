@@ -35,7 +35,7 @@ assert(type(c5).name == "coro")
 
 # Test 6: Direct co input() with feedInput
 c6 = co input()
-feedInput("\"input direct\"")
+feedInput("input direct")
 assert(c6.result == "input direct")
 
 # Test 7: Direct co readLine() inside a wrapper function

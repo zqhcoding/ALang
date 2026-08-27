@@ -2124,6 +2124,15 @@ class VM {
   std::string ReadInputLine();
   QueueLineResult ConsumeInputQueueLine(std::string &out);
 
+  // Builtin helpers for Phase 14 intrinsics
+  std::string ReprValue(const Slot &val);
+  bool IsTruthy(const Slot &val);
+  bool HasObjectAttr(Object *obj, const char *attrName);
+  bool FindObjectAttr(Object *obj, const char *attrName, Slot &out);
+  void SetObjectAttr(Object *obj, const char *attrName, const Slot &val);
+  bool DelObjectAttr(Object *obj, const char *attrName);
+  Slot CallSlotFunction(const Slot &funcSlot, const std::vector<Slot> &args);
+
   // === Optimized instructions (instruction_opt.list order) ===
   void InstBinaryAddConst(ssize_t offset) __attribute__((always_inline));
   void InstBinarySubConst(ssize_t offset);

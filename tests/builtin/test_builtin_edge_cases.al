@@ -57,7 +57,7 @@ assert(bool("x") == true)        # non-empty string
 assert(bool([]) == false)        # empty list
 assert(bool([1]) == true)        # non-empty list
 assert(bool({}) == false)        # empty dict
-assert(bool({a:1}) == true)      # non-empty dict
+assert(bool({"a":1}) == true)    # non-empty dict
 assert(bool(void) == false)      # void is false
 assert(bool(1) == true)
 assert(bool(1.0) == true)
@@ -70,7 +70,7 @@ assert(len("🀄") == 1, "len('🀄') should be 1 (1 codepoint), got: " + len("�
 # Test 11: len on various containers
 assert(len([1, 2, 3]) == 3)
 assert(len([]) == 0)
-assert(len({a:1, b:2}) == 2)
+assert(len({"a":1, "b":2}) == 2)
 assert(len(b"\x00\xFF\x42") == 3)  # bytes length
 
 # Test 12: chr/ord round-trip

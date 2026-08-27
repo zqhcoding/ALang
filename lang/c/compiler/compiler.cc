@@ -592,7 +592,6 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
     // Regular variable assignment: name = value
     const auto &targetName = *target->expr.Name.identifier;
 
-    // First try local symbol pool (current scope)
     // But exclude symbols from outer scopes that were added for closure access
     auto localIndex = FindSymbolIndex(targetName);
     if (localIndex != -1 && !IsOuterScopeSymbol(targetName)) {
@@ -6760,6 +6759,23 @@ bool Compiler::CompileName(ExprConstPtr expr) {
       }
     }
     if (!isClassAttr) {
+      // If this name resolves to a known intrinsic (e.g. int/str/bool) at the
+      // front of the MODULE symbol pool, emit LoadIntrin so the VM pushes the
+      // intrinsic type descriptor. Intrinsics only occupy the front of symbol
+      // pool 0, so this only applies when the current scope IS the module
+      // scope. In function scopes FindSymbolIndex searches the function's own
+      // pool, whose low indices hold params/locals (a param at index 0 must
+      // not be mistaken for the bool intrinsic).
+      if (CurrentCode().type == CodeModule && localIndex >= 0 && localIndex < intrinsicSize_) {
+        InstCall load = {.inst = Inst_LoadIntrin,
+                         .offset = localIndex,
+                         .lineno = lineno,
+                         .colStart = expr->columnStart,
+                         .colLen = nameColLen};
+        LOG_OUT << "name: " << name << ", intrinsic via local index: " << load.offset;
+        AddInstruction(load);
+        return true;
+      }
       // Use Inst_LoadLocal for normal local variables (fast direct vars access).
       // Forward-referenced variables added by CompileName's fallback also hit
       // this path on subsequent uses -- Inst_LoadLocal falls through to
@@ -6835,6 +6851,19 @@ bool Compiler::CompileName(ExprConstPtr expr) {
   // Then try global symbol pool (module level)
   auto globalIndex = FindGlobalSymbolIndex(name);
   if (globalIndex != -1) {
+    // If this name is a known intrinsic, emit LoadIntrin so bare references
+    // like isinstance(42, int) push the intrinsic type descriptor instead of
+    // loading an uninitialized global variable.
+    if (globalIndex >= 0 && globalIndex < intrinsicSize_) {
+      InstCall load = {.inst = Inst_LoadIntrin,
+                       .offset = globalIndex,
+                       .lineno = lineno,
+                       .colStart = expr->columnStart,
+                       .colLen = nameColLen};
+      LOG_OUT << "name: " << name << ", intrinsic index: " << load.offset;
+      AddInstruction(load);
+      return true;
+    }
     // Track this name as a global reference so CompileAssign knows to
     // use StoreGlobal instead of creating a new local variable.
     if (!globalRefNames_.empty()) {
@@ -7243,6 +7272,35 @@ void Compiler::InitIntrinsicSymbols() {
   AddGlobalSymbol("setRawMode");
   AddGlobalSymbol("readRaw");
   AddGlobalSymbol("waitGroup");
+  AddGlobalSymbol("println");
+  AddGlobalSymbol("eprint");
+  AddGlobalSymbol("repr");
+  AddGlobalSymbol("isinstance");
+  AddGlobalSymbol("hasattr");
+  AddGlobalSymbol("getattr");
+  AddGlobalSymbol("setattr");
+  AddGlobalSymbol("delattr");
+  AddGlobalSymbol("hash");
+  AddGlobalSymbol("id");
+  AddGlobalSymbol("hex");
+  AddGlobalSymbol("oct");
+  AddGlobalSymbol("bin");
+  AddGlobalSymbol("sorted");
+  AddGlobalSymbol("reversed");
+  AddGlobalSymbol("enumerate");
+  AddGlobalSymbol("zip");
+  AddGlobalSymbol("map");
+  AddGlobalSymbol("filter");
+  AddGlobalSymbol("sum");
+  AddGlobalSymbol("iter");
+  AddGlobalSymbol("next");
+  AddGlobalSymbol("callable");
+  AddGlobalSymbol("dir");
+  AddGlobalSymbol("vars");
+  AddGlobalSymbol("open");
+  AddGlobalSymbol("format");
+  AddGlobalSymbol("any");
+  AddGlobalSymbol("all");
   intrinsicSize_ = symbolPool(0).size();
 }
 

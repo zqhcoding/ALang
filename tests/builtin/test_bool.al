@@ -32,17 +32,17 @@ assert(bool(b"") == false)
 assert(bool(b"x") == true)
 assert(bool(b"\x00") == true)  # 1-byte bytes is non-empty
 
-# list to bool (per SPEC: only 0/empty-string/void are false; empty list is true)
-assert(bool([]) == true)
+# list to bool (SPEC §18.6: empty containers are falsy)
+assert(bool([]) == false)
 assert(bool([1]) == true)
 assert(bool([0]) == true)  # list with 0 element is non-empty
 
-# dict to bool (per SPEC: only 0/empty-string/void are false; empty dict is true)
-assert(bool({}) == true)
+# dict to bool (SPEC §18.6: empty containers are falsy)
+assert(bool({}) == false)
 assert(bool({"k": "v"}) == true)
 
-# set to bool (per SPEC: empty set is true)
-assert(bool(set()) == true)
+# set to bool (SPEC §18.6: empty containers are falsy)
+assert(bool(set()) == false)
 assert(bool(set(1)) == true)
 
 # Return type is always bool

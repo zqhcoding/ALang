@@ -3,12 +3,19 @@ x : int
 >: x
 assert(x == 42)
 
+# input() always returns str (Python-style)
 feedInput("3.14")
 y = input()
-assert(y == 3.14)
+assert(type(y).name == "str")
+assert(y == "3.14")
 
-feedInput("\"hello\"")
+feedInput("hello world")
 s = input()
-assert(s == "hello")
+assert(s == "hello world")
+
+# input(prompt) prints prompt then reads
+feedInput("prompted\n")
+r = input("enter: ")
+assert(r == "prompted")
 
 <: "PASS: §4.8.2 input operator\n"

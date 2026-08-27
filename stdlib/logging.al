@@ -243,7 +243,7 @@ class _RotatingFileHandler(_FileHandler) {
         if _backupCount > 0 {
             lastName = _filename + "." + _backupCount
             if fs.exists(lastName) {
-                fs.remove(lastName)
+                fs.removeFile(lastName)
             }
             i = _backupCount - 1
             while i >= 1 {

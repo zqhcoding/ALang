@@ -3836,7 +3836,13 @@ Slot VM::EvalOrExec(const char *codeStr, Object *globalDict, Object *localDict, 
         }
       }
       thrownValue_ = ex.value();
-      if (thrownValue_.Type() == SlotVoid && ex.isRuntimeError()) {
+      // Build an ExceptionInfo GC object so `catch e : Type` can match by
+      // className and the handler can read .message/.className/.extAttrs.
+      // Triggered whenever the thrown C++ Exception carries a className
+      // (RuntimeError, AssertionError, OSError, JSONDecodeError, ...) or is a
+      // RuntimeError (which always has className="RuntimeError"); user-thrown
+      // values (throw "str"/42) keep their original value slot.
+      if (thrownValue_.Type() == SlotVoid && (ex.isRuntimeError() || !ex.className().empty())) {
         auto *info = GcNew<ExceptionInfo>();
         // Root info before any allocation that may trigger Collect: SweepPhase
         // frees non-string/bytes objects regardless of refcount, so the GcRef
@@ -5517,6 +5523,122 @@ void VM::InstLoadIntrin(ssize_t offset) {
       intrinSlot = Slot::Intrinsic(intrinsic::IntrinsicType_waitGroup);
       break;
     }
+    case intrinsic::IntrinsicType_println: {
+      intrinSlot = Slot::Intrinsic(intrinsic::IntrinsicType_println);
+      break;
+    }
+    case intrinsic::IntrinsicType_eprint: {
+      intrinSlot = Slot::Intrinsic(intrinsic::IntrinsicType_eprint);
+      break;
+    }
+    case intrinsic::IntrinsicType_repr: {
+      intrinSlot = Slot::Intrinsic(intrinsic::IntrinsicType_repr);
+      break;
+    }
+    case intrinsic::IntrinsicType_isinstance: {
+      intrinSlot = Slot::Intrinsic(intrinsic::IntrinsicType_isinstance);
+      break;
+    }
+    case intrinsic::IntrinsicType_hasattr: {
+      intrinSlot = Slot::Intrinsic(intrinsic::IntrinsicType_hasattr);
+      break;
+    }
+    case intrinsic::IntrinsicType_getattr: {
+      intrinSlot = Slot::Intrinsic(intrinsic::IntrinsicType_getattr);
+      break;
+    }
+    case intrinsic::IntrinsicType_setattr: {
+      intrinSlot = Slot::Intrinsic(intrinsic::IntrinsicType_setattr);
+      break;
+    }
+    case intrinsic::IntrinsicType_delattr: {
+      intrinSlot = Slot::Intrinsic(intrinsic::IntrinsicType_delattr);
+      break;
+    }
+    case intrinsic::IntrinsicType_hash: {
+      intrinSlot = Slot::Intrinsic(intrinsic::IntrinsicType_hash);
+      break;
+    }
+    case intrinsic::IntrinsicType_id: {
+      intrinSlot = Slot::Intrinsic(intrinsic::IntrinsicType_id);
+      break;
+    }
+    case intrinsic::IntrinsicType_hex: {
+      intrinSlot = Slot::Intrinsic(intrinsic::IntrinsicType_hex);
+      break;
+    }
+    case intrinsic::IntrinsicType_oct: {
+      intrinSlot = Slot::Intrinsic(intrinsic::IntrinsicType_oct);
+      break;
+    }
+    case intrinsic::IntrinsicType_bin: {
+      intrinSlot = Slot::Intrinsic(intrinsic::IntrinsicType_bin);
+      break;
+    }
+    case intrinsic::IntrinsicType_sorted: {
+      intrinSlot = Slot::Intrinsic(intrinsic::IntrinsicType_sorted);
+      break;
+    }
+    case intrinsic::IntrinsicType_reversed: {
+      intrinSlot = Slot::Intrinsic(intrinsic::IntrinsicType_reversed);
+      break;
+    }
+    case intrinsic::IntrinsicType_enumerate: {
+      intrinSlot = Slot::Intrinsic(intrinsic::IntrinsicType_enumerate);
+      break;
+    }
+    case intrinsic::IntrinsicType_zip: {
+      intrinSlot = Slot::Intrinsic(intrinsic::IntrinsicType_zip);
+      break;
+    }
+    case intrinsic::IntrinsicType_map: {
+      intrinSlot = Slot::Intrinsic(intrinsic::IntrinsicType_map);
+      break;
+    }
+    case intrinsic::IntrinsicType_filter: {
+      intrinSlot = Slot::Intrinsic(intrinsic::IntrinsicType_filter);
+      break;
+    }
+    case intrinsic::IntrinsicType_sum: {
+      intrinSlot = Slot::Intrinsic(intrinsic::IntrinsicType_sum);
+      break;
+    }
+    case intrinsic::IntrinsicType_iter: {
+      intrinSlot = Slot::Intrinsic(intrinsic::IntrinsicType_iter);
+      break;
+    }
+    case intrinsic::IntrinsicType_next: {
+      intrinSlot = Slot::Intrinsic(intrinsic::IntrinsicType_next);
+      break;
+    }
+    case intrinsic::IntrinsicType_callable: {
+      intrinSlot = Slot::Intrinsic(intrinsic::IntrinsicType_callable);
+      break;
+    }
+    case intrinsic::IntrinsicType_dir: {
+      intrinSlot = Slot::Intrinsic(intrinsic::IntrinsicType_dir);
+      break;
+    }
+    case intrinsic::IntrinsicType_vars: {
+      intrinSlot = Slot::Intrinsic(intrinsic::IntrinsicType_vars);
+      break;
+    }
+    case intrinsic::IntrinsicType_open: {
+      intrinSlot = Slot::Intrinsic(intrinsic::IntrinsicType_open);
+      break;
+    }
+    case intrinsic::IntrinsicType_format: {
+      intrinSlot = Slot::Intrinsic(intrinsic::IntrinsicType_format);
+      break;
+    }
+    case intrinsic::IntrinsicType_any: {
+      intrinSlot = Slot::Intrinsic(intrinsic::IntrinsicType_any);
+      break;
+    }
+    case intrinsic::IntrinsicType_all: {
+      intrinSlot = Slot::Intrinsic(intrinsic::IntrinsicType_all);
+      break;
+    }
     default:
       break;
   }
@@ -6228,6 +6350,219 @@ void VM::InstDoCallKw(ssize_t offset) {
 // Forward declaration for LazyPopulateAttrs (defined later in the file but used by len() path).
 static void LazyPopulateAttrs(struct Object *obj, const struct Code &classCode);
 
+// === Builtin helper functions (Phase 14 intrinsics) ===
+
+std::string VM::ReprValue(const Slot &val) {
+  switch (val.Type()) {
+    case SlotVoid: return "void";
+    case SlotBool: return val.GetBool() ? "true" : "false";
+    case SlotInt: return std::to_string(val.GetInt());
+    case SlotFloat: {
+      double d = val.GetFloat();
+      if (d != d) return "nan";
+      if (d == 1.0 / 0.0) return "inf";
+      if (d == -1.0 / 0.0) return "-inf";
+      std::string s = std::to_string(d);
+      // Trim trailing zeros after decimal point
+      if (s.find('.') != std::string::npos) {
+        size_t last = s.find_last_not_of('0');
+        if (s[last] == '.') {
+          s.erase(last);
+        } else {
+          s.erase(last + 1);
+        }
+      }
+      return s;
+    }
+    case SlotString: {
+      std::string s = "'";
+      s += val.GetString()->c_str();
+      s += "'";
+      return s;
+    }
+    case SlotBytes: {
+      return "<bytes>";
+    }
+    case SlotObject: {
+      Object *o = val.GetObject();
+      if (o->listData != nullptr) {
+        std::string s = "[";
+        List *arr = o->listData;
+        arr->FlushIntElements();
+        for (size_t i = 0; i < arr->elements.size(); ++i) {
+          if (i > 0) s += ", ";
+          s += ReprValue(arr->elements[i]);
+        }
+        s += "]";
+        return s;
+      }
+      if (o->dictData != nullptr) {
+        std::string s = "{";
+        Dict *d = o->dictData;
+        size_t i = 0;
+        d->entries.ForEach([&](const Slot &key, Slot &val) {
+          if (i > 0) s += ", ";
+          s += ReprValue(key) + ": " + ReprValue(val);
+          ++i;
+        });
+        s += "}";
+        return s;
+      }
+      if (o->setData != nullptr) {
+        std::string s = "{";
+        Set *set = o->setData;
+        size_t i = 0;
+        set->members.ForEach([&](const Slot &elem) {
+          if (i > 0) s += ", ";
+          s += ReprValue(elem);
+          ++i;
+        });
+        s += "}";
+        return s;
+      }
+      return "<" + o->className + " object>";
+    }
+    case SlotException: {
+      ExceptionInfo *info = val.GetException();
+      return "<" + info->className + ">";
+    }
+    default:
+      return "<" + std::string(GetSlotTypeStr(val)) + ">";
+  }
+}
+
+bool VM::IsTruthy(const Slot &val) {
+  switch (val.Type()) {
+    case SlotVoid: return false;
+    case SlotBool: return val.GetBool();
+    case SlotInt: return val.GetInt() != 0;
+    case SlotFloat: return val.GetFloat() != 0.0;
+    case SlotString: {
+      GcString *gs = val.GetString();
+      return gs != nullptr && gs->ByteLen() > 0;
+    }
+    case SlotBytes: {
+      GcBytes *bb = val.GetBytes();
+      return bb != nullptr && bb->ByteLen() > 0;
+    }
+    case SlotPtr: return val.GetPtr() != nullptr;
+    default: return true;
+  }
+}
+
+bool VM::HasObjectAttr(Object *obj, const char *attrName) {
+  if (obj == nullptr) return false;
+  uint32_t attrId = nameIntern_.Intern(std::string(attrName));
+  auto *slot = obj->attrs.Find(attrId);
+  if (slot != nullptr && slot->Type() != SlotInvalid) return true;
+  // Also check flatAttrs via classCodeIndex
+  if (obj->classCodeIndex > 0 && obj->classCodeIndex < codes_.size() && !obj->flatAttrs.empty()) {
+    auto &classCode = codes_[obj->classCodeIndex];
+    for (size_t fi = 0; fi < classCode.symInternIds.size() && fi < obj->flatAttrs.size(); ++fi) {
+      if (classCode.symInternIds[fi] == attrId && obj->flatAttrs[fi].Type() != SlotInvalid &&
+          obj->flatAttrs[fi].Type() != SlotVoid) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+bool VM::FindObjectAttr(Object *obj, const char *attrName, Slot &out) {
+  if (obj == nullptr) return false;
+  std::string name(attrName);
+  uint32_t attrId = nameIntern_.Intern(name);
+  // Check flatAttrs via classCodeIndex first
+  if (obj->classCodeIndex > 0 && obj->classCodeIndex < codes_.size() && !obj->flatAttrs.empty()) {
+    auto &classCode = codes_[obj->classCodeIndex];
+    for (size_t fi = 0; fi < classCode.symInternIds.size() && fi < obj->flatAttrs.size(); ++fi) {
+      if (classCode.symInternIds[fi] == attrId && obj->flatAttrs[fi].Type() != SlotInvalid &&
+          obj->flatAttrs[fi].Type() != SlotVoid) {
+        out = obj->flatAttrs[fi];
+        return true;
+      }
+    }
+  }
+  auto *slot = obj->attrs.Find(attrId);
+  if (slot != nullptr && slot->Type() != SlotInvalid && slot->Type() != SlotVoid) {
+    out = *slot;
+    return true;
+  }
+  return false;
+}
+
+void VM::SetObjectAttr(Object *obj, const char *attrName, const Slot &val) {
+  if (obj == nullptr) return;
+  std::string name(attrName);
+  uint32_t attrId = nameIntern_.Intern(name);
+  // Try flatAttrs first
+  if (obj->classCodeIndex > 0 && obj->classCodeIndex < codes_.size() && !obj->flatAttrs.empty()) {
+    auto &classCode = codes_[obj->classCodeIndex];
+    for (size_t fi = 0; fi < classCode.symInternIds.size() && fi < obj->flatAttrs.size(); ++fi) {
+      if (classCode.symInternIds[fi] == attrId) {
+        obj->flatAttrs[fi] = val;
+        return;
+      }
+    }
+  }
+  obj->attrs.Insert(attrId, val);
+}
+
+bool VM::DelObjectAttr(Object *obj, const char *attrName) {
+  if (obj == nullptr) return false;
+  std::string name(attrName);
+  uint32_t attrId = nameIntern_.Intern(name);
+  // flatAttrs is the primary storage for class instances; remove there first.
+  if (obj->classCodeIndex > 0 && obj->classCodeIndex < codes_.size() && !obj->flatAttrs.empty()) {
+    auto &classCode = codes_[obj->classCodeIndex];
+    for (size_t fi = 0; fi < classCode.symInternIds.size() && fi < obj->flatAttrs.size(); ++fi) {
+      if (classCode.symInternIds[fi] == attrId) {
+        obj->flatAttrs[fi] = Slot();  // Default-constructed slot is SlotInvalid
+        auto *slot = obj->attrs.Find(attrId);
+        if (slot != nullptr) {
+          *slot = Slot();
+        }
+        return true;
+      }
+    }
+  }
+  auto *slot = obj->attrs.Find(attrId);
+  if (slot != nullptr) {
+    *slot = Slot();  // Default-constructed slot is SlotInvalid
+    return true;
+  }
+  return false;
+}
+
+Slot VM::CallSlotFunction(const Slot &funcSlot, const std::vector<Slot> &args) {
+  if (funcSlot.Type() == SlotIntrinsic) {
+    // InstCallIntrin expects the intrinsic slot pushed first, then the args
+    // on top (matching the compiler's LoadIntrin + arg pushes layout).
+    CurrentStack().EmplaceBack(funcSlot);
+    for (const auto &arg : args) {
+      CurrentStack().EmplaceBack(arg);
+    }
+    InstCallIntrin(static_cast<ssize_t>(args.size()));
+    Slot result = CurrentStack().Back();
+    CurrentStack().PopBack();
+    return result;
+  } else if (funcSlot.Type() == SlotNativeFunc) {
+    std::vector<LangSlot> langArgs(args.size());
+    for (size_t i = 0; i < args.size(); ++i) {
+      langArgs[i] = ConvertVmSlotToLangSlot(this, args[i]);
+    }
+    bool yielded = false;
+    NativeFuncExt *nf = funcSlot.GetNativeFunc();
+    LangModuleApi *api = reinterpret_cast<LangModuleApi *>(nf->api);
+    LangNativeFunc nativeFunc = reinterpret_cast<LangNativeFunc>(nf->func);
+    Slot result = CallNative(nativeFunc, api, langArgs.data(),
+                            static_cast<int>(langArgs.size()), &yielded);
+    return result;
+  }
+  throw RuntimeError("error: map/filter only support builtin and native functions as callbacks (user functions not yet supported)",
+                     GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+}
+
 // Call an intrinsic.
 void VM::InstCallIntrin(ssize_t offset) {
   if (CurrentStack().Size() < 1) {
@@ -6265,9 +6600,22 @@ void VM::InstCallIntrin(ssize_t offset) {
         case SlotVoid:
           resultSlot = Slot::Bool(false);
           break;
-        case SlotObject:
-          resultSlot = Slot::Bool((arg.GetPtr() != nullptr));
+        case SlotObject: {
+          // SPEC §18.6: empty containers are falsy; non-empty are truthy.
+          Object *o = arg.GetObject();
+          if (o == nullptr) {
+            resultSlot = Slot::Bool(false);
+          } else if (o->listData != nullptr) {
+            resultSlot = Slot::Bool(o->listData->Len() > 0);
+          } else if (o->dictData != nullptr) {
+            resultSlot = Slot::Bool(!o->dictData->entries.Empty());
+          } else if (o->setData != nullptr) {
+            resultSlot = Slot::Bool(!o->setData->members.Empty());
+          } else {
+            resultSlot = Slot::Bool(true);
+          }
           break;
+        }
         default:
           resultSlot = Slot::Bool(true);
           break;
@@ -6276,8 +6624,10 @@ void VM::InstCallIntrin(ssize_t offset) {
     }
     case intrinsic::IntrinsicType_int: {
       if (argsSize != 1) {
-        throw RuntimeError("error: int() requires exactly 1 argument", GetCurrentFileName(), GetCurrentLineno(),
-                           GetCurrentColStart(), GetCurrentColLen());
+        RuntimeError ex("error: int() requires exactly 1 argument", GetCurrentFileName(), GetCurrentLineno(),
+                        GetCurrentColStart(), GetCurrentColLen());
+        ex.setClassName("TypeError");
+        throw ex;
       }
       const auto &arg = CurrentStack()[CurrentStack().Size() - argsSize];
       switch (arg.Type()) {
@@ -6290,14 +6640,38 @@ void VM::InstCallIntrin(ssize_t offset) {
         case SlotBool:
           resultSlot = Slot::Int(arg.GetBool() ? 1 : 0);
           break;
-        case SlotString:
+        case SlotString: {
+          const char *s = arg.GetString()->c_str();
+          // SPEC §18.6: base-0 prefix with invalid octal digits (e.g. "08"/"09")
+          // must throw ValueError, not silently parse as decimal.
+          if (s[0] == '0' && (s[1] == 'x' || s[1] == 'X' || s[1] == 'b' || s[1] == 'B' || s[1] == 'o' || s[1] == 'O')) {
+            // Hex/binary/octal with explicit prefix: stoll handles validation
+          } else if (s[0] == '0' && s[1] >= '0' && s[1] <= '9') {
+            // Leading "0" prefix: should be octal. Validate all digits are 0-7.
+            bool validOctal = true;
+            for (const char *p = s + 1; *p; ++p) {
+              if (*p < '0' || *p > '7') {
+                validOctal = false;
+                break;
+              }
+            }
+          if (!validOctal) {
+            RuntimeError ex("error: invalid octal literal: '" + std::string(s) + "'",
+                            GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+            ex.setClassName("ValueError");
+            throw ex;
+          }
+          }
           try {
-            resultSlot = Slot::Int(std::stoll(arg.GetString()->c_str(), nullptr, 0));
+            resultSlot = Slot::Int(std::stoll(s, nullptr, 0));
           } catch (...) {
-            throw RuntimeError("error: cannot convert string to int: '" + std::string(arg.GetString()->c_str()) + "'",
-                               GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+            RuntimeError ex("error: cannot convert string to int: '" + std::string(s) + "'",
+                            GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+            ex.setClassName("ValueError");
+            throw ex;
           }
           break;
+        }
         default:
           throw RuntimeError(std::string("error: int() cannot convert type ") + GetSlotTypeStr(arg),
                              GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
@@ -6306,8 +6680,10 @@ void VM::InstCallIntrin(ssize_t offset) {
     }
     case intrinsic::IntrinsicType_float: {
       if (argsSize != 1) {
-        throw RuntimeError("error: float() requires exactly 1 argument", GetCurrentFileName(), GetCurrentLineno(),
-                           GetCurrentColStart(), GetCurrentColLen());
+        RuntimeError ex("error: float() requires exactly 1 argument", GetCurrentFileName(), GetCurrentLineno(),
+                        GetCurrentColStart(), GetCurrentColLen());
+        ex.setClassName("TypeError");
+        throw ex;
       }
       const auto &arg = CurrentStack()[CurrentStack().Size() - argsSize];
       switch (arg.Type()) {
@@ -6324,20 +6700,27 @@ void VM::InstCallIntrin(ssize_t offset) {
           try {
             resultSlot = Slot::Float(std::stod(arg.GetString()->c_str()));
           } catch (...) {
-            throw RuntimeError("error: cannot convert string to float: '" + std::string(arg.GetString()->c_str()) + "'",
-                               GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+            RuntimeError ex("error: cannot convert string to float: '" + std::string(arg.GetString()->c_str()) + "'",
+                            GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+            ex.setClassName("ValueError");
+            throw ex;
           }
           break;
-        default:
-          throw RuntimeError(std::string("error: float() cannot convert type ") + GetSlotTypeStr(arg),
-                             GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+        default: {
+          RuntimeError ex(std::string("error: float() cannot convert type ") + GetSlotTypeStr(arg),
+                          GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+          ex.setClassName("TypeError");
+          throw ex;
+        }
       }
       break;
     }
     case intrinsic::IntrinsicType_str: {
       if (argsSize != 1) {
-        throw RuntimeError("error: str() requires exactly 1 argument", GetCurrentFileName(), GetCurrentLineno(),
-                           GetCurrentColStart(), GetCurrentColLen());
+        RuntimeError ex("error: str() requires exactly 1 argument", GetCurrentFileName(), GetCurrentLineno(),
+                        GetCurrentColStart(), GetCurrentColLen());
+        ex.setClassName("TypeError");
+        throw ex;
       }
       const auto &arg = CurrentStack()[CurrentStack().Size() - argsSize];
       if (arg.Type() == SlotInt) {
@@ -6518,17 +6901,45 @@ void VM::InstCallIntrin(ssize_t offset) {
       break;
     }
     case intrinsic::IntrinsicType_print: {
-      // Print the value.
-      const auto &slot = CurrentStack().Back();
-      std::cout << ToString(slot) << std::flush;
+      // SPEC §18.6: print(...any) - variadic args, space-separated, no newline.
+      const size_t stackSize = CurrentStack().Size();
+      for (size_t i = 0; i < argsSize; ++i) {
+        if (i > 0) {
+          std::cout << ' ';
+        }
+        std::cout << ToString(CurrentStack()[stackSize - argsSize + i]);
+      }
+      std::cout << std::flush;
       break;
     }
     case intrinsic::IntrinsicType_assert: {
       // assert(cond) or assert(cond, message)
-      // First argument is the condition, second (optional) is the message string
+      // SPEC §18.6: accepts any truthy value (not just SlotBool); failure
+      // throws AssertionError (Error subclass), not RuntimeError.
       const size_t stackSize = CurrentStack().Size();
       const auto &condSlot = CurrentStack()[stackSize - argsSize];
-      const bool isTrue = (condSlot.Type() == SlotBool && condSlot.GetBool());
+      // Truthiness matches InstJumpTrue semantics (vm.cc:8027): bool/int/
+      // float/string/bytes/void/ptr have direct truthiness; other types
+      // (objects, arrays, exceptions) are considered true.
+      bool isTrue = false;
+      switch (condSlot.Type()) {
+        case SlotBool: isTrue = condSlot.GetBool(); break;
+        case SlotInt: isTrue = (condSlot.GetInt() != 0); break;
+        case SlotFloat: isTrue = (condSlot.GetFloat() != 0.0); break;
+        case SlotString: {
+          const auto *gs = condSlot.GetString();
+          isTrue = (gs != nullptr && gs->ByteLen() > 0);
+          break;
+        }
+        case SlotBytes: {
+          const auto *bb = condSlot.GetBytes();
+          isTrue = (bb != nullptr && bb->ByteLen() > 0);
+          break;
+        }
+        case SlotVoid: isTrue = false; break;
+        case SlotPtr: isTrue = (condSlot.GetPtr() != nullptr); break;
+        default: isTrue = true; break;
+      }
       if (!isTrue) {
         std::string msg = "assertion failed, got " + ToString(condSlot);
         if (argsSize >= 2) {
@@ -6537,8 +6948,10 @@ void VM::InstCallIntrin(ssize_t offset) {
             msg = msgSlot.GetString()->data;
           }
         }
-        throw RuntimeError("error: " + msg, GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
-                           GetCurrentColLen());
+        Exception ex("error: " + msg, GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+        ex.setClassName("AssertionError");
+        ex.setFilename(GetCurrentFileName());
+        throw ex;
       }
       break;
     }
@@ -6988,72 +7401,118 @@ void VM::InstCallIntrin(ssize_t offset) {
       }
       break;
     }
-    case intrinsic::IntrinsicType_min: {
-      if (argsSize != 2) {
-        throw RuntimeError("error: min() requires exactly 2 arguments", GetCurrentFileName(), GetCurrentLineno(),
-                           GetCurrentColStart(), GetCurrentColLen());
-      }
-      const auto &a = CurrentStack()[CurrentStack().Size() - argsSize];
-      const auto &b = CurrentStack()[CurrentStack().Size() - argsSize + 1];
-      if (a.Type() == SlotInt && b.Type() == SlotInt) {
-        resultSlot = Slot::Int(std::min(a.GetInt(), b.GetInt()));
-      } else if (a.Type() == SlotFloat && b.Type() == SlotFloat) {
-        resultSlot = Slot::Float(std::min(a.GetFloat(), b.GetFloat()));
-      } else if (a.Type() == SlotInt && b.Type() == SlotFloat) {
-        resultSlot = Slot::Float(std::min(static_cast<double>(a.GetInt()), b.GetFloat()));
-      } else if (a.Type() == SlotFloat && b.Type() == SlotInt) {
-        resultSlot = Slot::Float(std::min(a.GetFloat(), static_cast<double>(b.GetInt())));
-      } else {
-        throw RuntimeError("error: min() requires int or float arguments", GetCurrentFileName(), GetCurrentLineno(),
-                           GetCurrentColStart(), GetCurrentColLen());
-      }
-      break;
-    }
+    case intrinsic::IntrinsicType_min:
     case intrinsic::IntrinsicType_max: {
-      if (argsSize != 2) {
-        throw RuntimeError("error: max() requires exactly 2 arguments", GetCurrentFileName(), GetCurrentLineno(),
-                           GetCurrentColStart(), GetCurrentColLen());
+      // SPEC §18.6: min/max accept variadic numeric args or a single list.
+      // int+int -> int; any float involved -> float.
+      const bool wantMin = intrinsicSlot.GetIntrinsic() == intrinsic::IntrinsicType_min;
+      if (argsSize == 0) {
+        throw RuntimeError("error: min()/max() requires at least 1 argument", GetCurrentFileName(),
+                           GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
       }
-      const auto &a = CurrentStack()[CurrentStack().Size() - argsSize];
-      const auto &b = CurrentStack()[CurrentStack().Size() - argsSize + 1];
-      if (a.Type() == SlotInt && b.Type() == SlotInt) {
-        resultSlot = Slot::Int(std::max(a.GetInt(), b.GetInt()));
-      } else if (a.Type() == SlotFloat && b.Type() == SlotFloat) {
-        resultSlot = Slot::Float(std::max(a.GetFloat(), b.GetFloat()));
-      } else if (a.Type() == SlotInt && b.Type() == SlotFloat) {
-        resultSlot = Slot::Float(std::max(static_cast<double>(a.GetInt()), b.GetFloat()));
-      } else if (a.Type() == SlotFloat && b.Type() == SlotInt) {
-        resultSlot = Slot::Float(std::max(a.GetFloat(), static_cast<double>(b.GetInt())));
+      bool have = false;
+      bool allInt = true;
+      int64_t bestInt = 0;
+      double bestFloat = 0.0;
+      auto consider = [&](const Slot &s) {
+        if (s.Type() == SlotInt) {
+          int64_t v = s.GetInt();
+          if (!have) {
+            have = true;
+            allInt = true;
+            bestInt = v;
+            bestFloat = static_cast<double>(v);
+            return;
+          }
+          if (allInt) {
+            if (wantMin ? (v < bestInt) : (v > bestInt)) {
+              bestInt = v;
+            }
+          } else {
+            double d = static_cast<double>(v);
+            if (wantMin ? (d < bestFloat) : (d > bestFloat)) {
+              bestFloat = d;
+            }
+          }
+        } else if (s.Type() == SlotFloat) {
+          double d = s.GetFloat();
+          if (!have) {
+            have = true;
+            allInt = false;
+            bestFloat = d;
+            return;
+          }
+          if (allInt) {
+            allInt = false;
+            bestFloat = wantMin ? std::min(static_cast<double>(bestInt), d)
+                                : std::max(static_cast<double>(bestInt), d);
+          } else if (wantMin ? (d < bestFloat) : (d > bestFloat)) {
+            bestFloat = d;
+          }
+        } else {
+          throw RuntimeError("error: min()/max() requires int or float arguments", GetCurrentFileName(),
+                             GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+        }
+      };
+      const auto &firstArg = CurrentStack()[CurrentStack().Size() - argsSize];
+      if (argsSize == 1 && firstArg.Type() == SlotObject && firstArg.GetObject() != nullptr &&
+          firstArg.GetObject()->listData != nullptr) {
+        List *arr = firstArg.GetObject()->listData;
+        if (arr->Len() == 0) {
+          RuntimeError ex("error: min()/max() argument is an empty sequence", GetCurrentFileName(),
+                          GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+          ex.setClassName("ValueError");
+          throw ex;
+        }
+        arr->FlushIntElements();
+        for (const auto &elem : arr->elements) {
+          consider(elem);
+        }
       } else {
-        throw RuntimeError("error: max() requires int or float arguments", GetCurrentFileName(), GetCurrentLineno(),
-                           GetCurrentColStart(), GetCurrentColLen());
+        for (size_t i = 0; i < argsSize; ++i) {
+          consider(CurrentStack()[CurrentStack().Size() - argsSize + i]);
+        }
+      }
+      if (allInt) {
+        resultSlot = Slot::Int(bestInt);
+      } else {
+        resultSlot = Slot::Float(bestFloat);
       }
       break;
     }
     case intrinsic::IntrinsicType_exit: {
-      if (argsSize != 1) {
-        throw RuntimeError("error: exit() requires exactly 1 argument", GetCurrentFileName(), GetCurrentLineno(),
+      // SPEC §18.6: exit(code) throws SystemExit carrying .code (mirrors
+      // sys.exit). Uncaught SystemExit terminates the process with `code`.
+      if (argsSize > 1) {
+        throw RuntimeError("error: exit() takes at most 1 argument", GetCurrentFileName(), GetCurrentLineno(),
                            GetCurrentColStart(), GetCurrentColLen());
       }
-      const auto &arg = CurrentStack()[CurrentStack().Size() - argsSize];
       int code = 0;
-      if (arg.Type() == SlotInt) {
-        code = static_cast<int>(arg.GetInt());
-      } else if (arg.Type() == SlotFloat) {
-        code = static_cast<int>(arg.GetFloat());
+      if (argsSize == 1) {
+        const auto &arg = CurrentStack()[CurrentStack().Size() - argsSize];
+        if (arg.Type() == SlotInt) {
+          code = static_cast<int>(arg.GetInt());
+        } else if (arg.Type() == SlotFloat) {
+          code = static_cast<int>(arg.GetFloat());
+        }
       }
-      // std::exit skips stack unwinding, so ~VM() never runs. Call
-      // EmergencyReleaseAll() to free GC heap objects and manually-refcounted
-      // extensions, mirroring ~VM() cleanup. Without this, ASAN reports leaks
-      // for every program that calls exit() (common in test scripts).
-      EmergencyReleaseAll();
-      std::exit(code);
-      break;
+      RuntimeError err("SystemExit", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+                       GetCurrentColLen());
+      err.setClassName("SystemExit");
+      err.setExtAttr("code", ExceptionAttrValue::FromInt(code));
+      throw err;
     }
     case intrinsic::IntrinsicType_input: {
-      if (argsSize != 0) {
-        throw RuntimeError("error: input() requires 0 arguments", GetCurrentFileName(), GetCurrentLineno(),
+      // SPEC §18.6: input(prompt=void) -> str|void — Python-style: always
+      // returns the line as a string (no type inference); EOF returns void.
+      // Optional prompt string is printed to stdout before reading.
+      if (argsSize > 1) {
+        throw RuntimeError("error: input() takes at most 1 argument", GetCurrentFileName(), GetCurrentLineno(),
                            GetCurrentColStart(), GetCurrentColLen());
+      }
+      if (argsSize == 1) {
+        const auto &promptSlot = CurrentStack()[CurrentStack().Size() - argsSize];
+        std::cout << ToString(promptSlot) << std::flush;
       }
       // Coroutine context: no data available - CoroBlock regardless of epoll support
       if (inputQueue_.empty() && currentCoro_ != nullptr) {
@@ -7070,28 +7529,15 @@ void VM::InstCallIntrin(ssize_t offset) {
             struct stat st;
             if (::fstat(STDIN_FILENO, &st) == 0 && S_ISREG(st.st_mode)) {
               std::string str = ReadInputLine();
-              if ((str.front() == '\'' && str.back() == '\'') || (str.front() == '\"' && str.back() == '\"')) {
-                resultSlot = Slot::InternedString(stringPool_.Intern(str.substr(1, str.size() - 2)));
-              } else if (str.find('.') != std::string::npos) {
-                try {
-                  resultSlot = Slot::Float(std::stod(str));
-                } catch (std::invalid_argument &ex) {
-                  throw RuntimeError("error: invalid input for float type: " + str, GetCurrentFileName(),
-                                     GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
-                } catch (std::out_of_range &ex) {
-                  throw RuntimeError("error: out of range as float type: " + str, GetCurrentFileName(),
-                                     GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
-                }
+              // Strip trailing newline(s) — Python-style: input() returns the
+              // line content without the line terminator.
+              while (!str.empty() && (str.back() == '\n' || str.back() == '\r')) {
+                str.pop_back();
+              }
+              if (str.empty()) {
+                resultSlot = Slot::Void();
               } else {
-                try {
-                  resultSlot = Slot::Int(std::stoll(str, nullptr, 0));
-                } catch (std::invalid_argument &ex) {
-                  throw RuntimeError("error: invalid input for int type: " + str, GetCurrentFileName(),
-                                     GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
-                } catch (std::out_of_range &ex) {
-                  throw RuntimeError("error: out of range as int type: " + str, GetCurrentFileName(),
-                                     GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
-                }
+                resultSlot = Slot::InternedString(stringPool_.Intern(str));
               }
               break;
             }
@@ -7106,28 +7552,15 @@ void VM::InstCallIntrin(ssize_t offset) {
         break;
       }
       std::string str = ReadInputLine();
-      if ((str.front() == '\'' && str.back() == '\'') || (str.front() == '\"' && str.back() == '\"')) {
-        resultSlot = Slot::InternedString(stringPool_.Intern(str.substr(1, str.size() - 2)));
-      } else if (str.find('.') != std::string::npos) {
-        try {
-          resultSlot = Slot::Float(std::stod(str));
-        } catch (std::invalid_argument &ex) {
-          throw RuntimeError("error: invalid input for float type: " + str, GetCurrentFileName(), GetCurrentLineno(),
-                             GetCurrentColStart(), GetCurrentColLen());
-        } catch (std::out_of_range &ex) {
-          throw RuntimeError("error: out of range as float type: " + str, GetCurrentFileName(), GetCurrentLineno(),
-                             GetCurrentColStart(), GetCurrentColLen());
-        }
+      // Strip trailing newline(s) — Python-style: input() returns the
+      // line content without the line terminator.
+      while (!str.empty() && (str.back() == '\n' || str.back() == '\r')) {
+        str.pop_back();
+      }
+      if (str.empty()) {
+        resultSlot = Slot::Void();
       } else {
-        try {
-          resultSlot = Slot::Int(std::stoll(str, nullptr, 0));
-        } catch (std::invalid_argument &ex) {
-          throw RuntimeError("error: invalid input for int type: " + str, GetCurrentFileName(), GetCurrentLineno(),
-                             GetCurrentColStart(), GetCurrentColLen());
-        } catch (std::out_of_range &ex) {
-          throw RuntimeError("error: out of range as int type: " + str, GetCurrentFileName(), GetCurrentLineno(),
-                             GetCurrentColStart(), GetCurrentColLen());
-        }
+        resultSlot = Slot::InternedString(stringPool_.Intern(str));
       }
       break;
     }
@@ -7280,6 +7713,776 @@ void VM::InstCallIntrin(ssize_t offset) {
       wgObj->waitData = new WaitGroupData();
       resultSlot = Slot::MakeObject(wgObj);
       GcUnref(reinterpret_cast<GcHeader *>(wgObj));
+      break;
+    }
+    case intrinsic::IntrinsicType_println: {
+      // SPEC §18.6: println(...any) - variadic args, space-separated, with trailing newline.
+      const size_t stackSize = CurrentStack().Size();
+      for (size_t i = 0; i < argsSize; ++i) {
+        if (i > 0) {
+          std::cout << ' ';
+        }
+        std::cout << ToString(CurrentStack()[stackSize - argsSize + i]);
+      }
+      std::cout << '\n' << std::flush;
+      break;
+    }
+    case intrinsic::IntrinsicType_eprint: {
+      // SPEC §18.6: eprint(...any) - variadic args, space-separated, to stderr, no newline.
+      const size_t stackSize = CurrentStack().Size();
+      for (size_t i = 0; i < argsSize; ++i) {
+        if (i > 0) {
+          std::cerr << ' ';
+        }
+        std::cerr << ToString(CurrentStack()[stackSize - argsSize + i]);
+      }
+      std::cerr << std::flush;
+      break;
+    }
+    case intrinsic::IntrinsicType_repr: {
+      if (argsSize != 1) {
+        RuntimeError ex("error: repr() requires exactly 1 argument", GetCurrentFileName(), GetCurrentLineno(),
+                        GetCurrentColStart(), GetCurrentColLen());
+        ex.setClassName("TypeError");
+        throw ex;
+      }
+      resultSlot = Slot::InternedString(stringPool_.Intern(ReprValue(CurrentStack()[CurrentStack().Size() - 1])));
+      break;
+    }
+    case intrinsic::IntrinsicType_isinstance: {
+      if (argsSize != 2) {
+        RuntimeError ex("error: isinstance() requires exactly 2 arguments", GetCurrentFileName(), GetCurrentLineno(),
+                        GetCurrentColStart(), GetCurrentColLen());
+        ex.setClassName("TypeError");
+        throw ex;
+      }
+      const auto &obj = CurrentStack()[CurrentStack().Size() - argsSize];
+      const auto &typeSlot = CurrentStack()[CurrentStack().Size() - argsSize + 1];
+      const char *objType = GetSlotTypeStr(obj);
+      bool match = false;
+      std::string typeName;
+      if (typeSlot.Type() == SlotString) {
+        typeName = typeSlot.GetString()->c_str();
+      } else if (typeSlot.Type() == SlotTypeType) {
+        typeName = std::string(typeSlot.GetString()->c_str());
+      } else if (typeSlot.Type() == SlotIntrinsic) {
+        // Map intrinsic type enum to type name string
+        intrinsic::IntrinsicType itype = typeSlot.GetIntrinsic();
+        switch (itype) {
+          case intrinsic::IntrinsicType_bool: typeName = "bool"; break;
+          case intrinsic::IntrinsicType_int: typeName = "int"; break;
+          case intrinsic::IntrinsicType_float: typeName = "float"; break;
+          case intrinsic::IntrinsicType_str: typeName = "str"; break;
+          case intrinsic::IntrinsicType_bytes: typeName = "bytes"; break;
+          case intrinsic::IntrinsicType_list: typeName = "list"; break;
+          case intrinsic::IntrinsicType_set: typeName = "set"; break;
+          case intrinsic::IntrinsicType_dict: typeName = "dict"; break;
+          case intrinsic::IntrinsicType_tensor: typeName = "tensor"; break;
+          case intrinsic::IntrinsicType_void: typeName = "void"; break;
+          case intrinsic::IntrinsicType_type: typeName = "type"; break;
+          default: typeName = "intrinsic"; break;
+        }
+      }
+      if (!typeName.empty()) {
+        match = (strcmp(objType, typeName.c_str()) == 0);
+        if (!match && obj.Type() == SlotObject) {
+          match = (obj.GetObject()->className == typeName);
+        }
+        if (!match && obj.Type() == SlotException) {
+          match = IsExceptionSubclassOf(obj.GetException()->className, typeName);
+        }
+      }
+      resultSlot = Slot::Bool(match);
+      break;
+    }
+    case intrinsic::IntrinsicType_hasattr: {
+      if (argsSize != 2) {
+        RuntimeError ex("error: hasattr() requires exactly 2 arguments", GetCurrentFileName(), GetCurrentLineno(),
+                        GetCurrentColStart(), GetCurrentColLen());
+        ex.setClassName("TypeError");
+        throw ex;
+      }
+      const auto &obj = CurrentStack()[CurrentStack().Size() - argsSize];
+      const auto &nameSlot = CurrentStack()[CurrentStack().Size() - argsSize + 1];
+      if (nameSlot.Type() != SlotString) {
+        RuntimeError ex("error: hasattr() second argument must be a string", GetCurrentFileName(), GetCurrentLineno(),
+                        GetCurrentColStart(), GetCurrentColLen());
+        ex.setClassName("TypeError");
+        throw ex;
+      }
+      const char *attrName = nameSlot.GetString()->c_str();
+      bool found = false;
+      if (obj.Type() == SlotObject) {
+        Object *o = obj.GetObject();
+        found = HasObjectAttr(o, attrName);
+      }
+      resultSlot = Slot::Bool(found);
+      break;
+    }
+    case intrinsic::IntrinsicType_getattr: {
+      // getattr(obj, name [, default])
+      if (argsSize < 2 || argsSize > 3) {
+        RuntimeError ex("error: getattr() requires 2 or 3 arguments", GetCurrentFileName(), GetCurrentLineno(),
+                        GetCurrentColStart(), GetCurrentColLen());
+        ex.setClassName("TypeError");
+        throw ex;
+      }
+      const auto &obj = CurrentStack()[CurrentStack().Size() - argsSize];
+      const auto &nameSlot = CurrentStack()[CurrentStack().Size() - argsSize + 1];
+      if (nameSlot.Type() != SlotString) {
+        RuntimeError ex("error: getattr() second argument must be a string", GetCurrentFileName(), GetCurrentLineno(),
+                        GetCurrentColStart(), GetCurrentColLen());
+        ex.setClassName("TypeError");
+        throw ex;
+      }
+      const char *attrName = nameSlot.GetString()->c_str();
+      if (obj.Type() == SlotObject) {
+        Object *o = obj.GetObject();
+        Slot val;
+        if (FindObjectAttr(o, attrName, val)) {
+          resultSlot = val;
+        } else if (argsSize == 3) {
+          resultSlot = CurrentStack()[CurrentStack().Size() - argsSize + 2];
+        } else {
+          RuntimeError ex(std::string("error: object has no attribute '") + attrName + "'",
+                          GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+          ex.setClassName("AttributeError");
+          throw ex;
+        }
+      } else {
+        RuntimeError ex(std::string("error: getattr() not supported on type ") + GetSlotTypeStr(obj),
+                        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+        ex.setClassName("TypeError");
+        throw ex;
+      }
+      break;
+    }
+    case intrinsic::IntrinsicType_setattr: {
+      if (argsSize != 3) {
+        RuntimeError ex("error: setattr() requires exactly 3 arguments", GetCurrentFileName(), GetCurrentLineno(),
+                        GetCurrentColStart(), GetCurrentColLen());
+        ex.setClassName("TypeError");
+        throw ex;
+      }
+      const auto &obj = CurrentStack()[CurrentStack().Size() - argsSize];
+      const auto &nameSlot = CurrentStack()[CurrentStack().Size() - argsSize + 1];
+      const auto &valSlot = CurrentStack()[CurrentStack().Size() - argsSize + 2];
+      if (nameSlot.Type() != SlotString) {
+        RuntimeError ex("error: setattr() second argument must be a string", GetCurrentFileName(), GetCurrentLineno(),
+                        GetCurrentColStart(), GetCurrentColLen());
+        ex.setClassName("TypeError");
+        throw ex;
+      }
+      const char *attrName = nameSlot.GetString()->c_str();
+      if (obj.Type() == SlotObject) {
+        Object *o = obj.GetObject();
+        SetObjectAttr(o, attrName, valSlot);
+      } else {
+        RuntimeError ex(std::string("error: setattr() not supported on type ") + GetSlotTypeStr(obj),
+                        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+        ex.setClassName("TypeError");
+        throw ex;
+      }
+      resultSlot = Slot::Void();
+      break;
+    }
+    case intrinsic::IntrinsicType_delattr: {
+      if (argsSize != 2) {
+        RuntimeError ex("error: delattr() requires exactly 2 arguments", GetCurrentFileName(), GetCurrentLineno(),
+                        GetCurrentColStart(), GetCurrentColLen());
+        ex.setClassName("TypeError");
+        throw ex;
+      }
+      const auto &obj = CurrentStack()[CurrentStack().Size() - argsSize];
+      const auto &nameSlot = CurrentStack()[CurrentStack().Size() - argsSize + 1];
+      if (nameSlot.Type() != SlotString) {
+        RuntimeError ex("error: delattr() second argument must be a string", GetCurrentFileName(), GetCurrentLineno(),
+                        GetCurrentColStart(), GetCurrentColLen());
+        ex.setClassName("TypeError");
+        throw ex;
+      }
+      const char *attrName = nameSlot.GetString()->c_str();
+      if (obj.Type() == SlotObject) {
+        Object *o = obj.GetObject();
+        if (!DelObjectAttr(o, attrName)) {
+          RuntimeError ex(std::string("error: object has no attribute '") + attrName + "'",
+                          GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+          ex.setClassName("AttributeError");
+          throw ex;
+        }
+      } else {
+        RuntimeError ex(std::string("error: delattr() not supported on type ") + GetSlotTypeStr(obj),
+                        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+        ex.setClassName("TypeError");
+        throw ex;
+      }
+      resultSlot = Slot::Void();
+      break;
+    }
+    case intrinsic::IntrinsicType_hash: {
+      if (argsSize != 1) {
+        RuntimeError ex("error: hash() requires exactly 1 argument", GetCurrentFileName(), GetCurrentLineno(),
+                        GetCurrentColStart(), GetCurrentColLen());
+        ex.setClassName("TypeError");
+        throw ex;
+      }
+      const auto &val = CurrentStack()[CurrentStack().Size() - 1];
+      resultSlot = Slot::Int(static_cast<int64_t>(SlotHash()(val)));
+      break;
+    }
+    case intrinsic::IntrinsicType_id: {
+      if (argsSize != 1) {
+        RuntimeError ex("error: id() requires exactly 1 argument", GetCurrentFileName(), GetCurrentLineno(),
+                        GetCurrentColStart(), GetCurrentColLen());
+        ex.setClassName("TypeError");
+        throw ex;
+      }
+      const auto &val = CurrentStack()[CurrentStack().Size() - 1];
+      // For objects, use the pointer address; for other types, use a hash
+      if (val.Type() == SlotObject || val.Type() == SlotException) {
+        resultSlot = Slot::Int(reinterpret_cast<int64_t>(val.GetPtr()));
+      } else {
+        resultSlot = Slot::Int(static_cast<int64_t>(SlotHash()(val)));
+      }
+      break;
+    }
+    case intrinsic::IntrinsicType_hex: {
+      if (argsSize != 1) {
+        RuntimeError ex("error: hex() requires exactly 1 argument", GetCurrentFileName(), GetCurrentLineno(),
+                        GetCurrentColStart(), GetCurrentColLen());
+        ex.setClassName("TypeError");
+        throw ex;
+      }
+      const auto &val = CurrentStack()[CurrentStack().Size() - 1];
+      if (val.Type() != SlotInt) {
+        RuntimeError ex("error: hex() argument must be an integer", GetCurrentFileName(), GetCurrentLineno(),
+                        GetCurrentColStart(), GetCurrentColLen());
+        ex.setClassName("TypeError");
+        throw ex;
+      }
+      int64_t n = val.GetInt();
+      char buf[32];
+      snprintf(buf, sizeof(buf), "0x%lx", (unsigned long)n);
+      resultSlot = Slot::InternedString(stringPool_.Intern(std::string(buf)));
+      break;
+    }
+    case intrinsic::IntrinsicType_oct: {
+      if (argsSize != 1) {
+        RuntimeError ex("error: oct() requires exactly 1 argument", GetCurrentFileName(), GetCurrentLineno(),
+                        GetCurrentColStart(), GetCurrentColLen());
+        ex.setClassName("TypeError");
+        throw ex;
+      }
+      const auto &val = CurrentStack()[CurrentStack().Size() - 1];
+      if (val.Type() != SlotInt) {
+        RuntimeError ex("error: oct() argument must be an integer", GetCurrentFileName(), GetCurrentLineno(),
+                        GetCurrentColStart(), GetCurrentColLen());
+        ex.setClassName("TypeError");
+        throw ex;
+      }
+      int64_t n = val.GetInt();
+      char buf[32];
+      snprintf(buf, sizeof(buf), "0o%lo", (unsigned long)n);
+      resultSlot = Slot::InternedString(stringPool_.Intern(std::string(buf)));
+      break;
+    }
+    case intrinsic::IntrinsicType_bin: {
+      if (argsSize != 1) {
+        RuntimeError ex("error: bin() requires exactly 1 argument", GetCurrentFileName(), GetCurrentLineno(),
+                        GetCurrentColStart(), GetCurrentColLen());
+        ex.setClassName("TypeError");
+        throw ex;
+      }
+      const auto &val = CurrentStack()[CurrentStack().Size() - 1];
+      if (val.Type() != SlotInt) {
+        RuntimeError ex("error: bin() argument must be an integer", GetCurrentFileName(), GetCurrentLineno(),
+                        GetCurrentColStart(), GetCurrentColLen());
+        ex.setClassName("TypeError");
+        throw ex;
+      }
+      int64_t n = val.GetInt();
+      if (n == 0) {
+        resultSlot = Slot::InternedString(stringPool_.Intern(std::string("0b0")));
+      } else {
+        std::string s = "0b";
+        uint64_t un = static_cast<uint64_t>(n);
+        int highest = 63;
+        while (highest > 0 && !(un & (1ULL << highest))) {
+          --highest;
+        }
+        for (int i = highest; i >= 0; --i) {
+          s += (un & (1ULL << i)) ? '1' : '0';
+        }
+        resultSlot = Slot::InternedString(stringPool_.Intern(s));
+      }
+      break;
+    }
+    case intrinsic::IntrinsicType_sorted: {
+      if (argsSize != 1) {
+        RuntimeError ex("error: sorted() requires exactly 1 argument", GetCurrentFileName(), GetCurrentLineno(),
+                        GetCurrentColStart(), GetCurrentColLen());
+        ex.setClassName("TypeError");
+        throw ex;
+      }
+      const auto &val = CurrentStack()[CurrentStack().Size() - 1];
+      if (val.Type() != SlotObject || val.GetObject()->listData == nullptr) {
+        RuntimeError ex("error: sorted() argument must be a list", GetCurrentFileName(), GetCurrentLineno(),
+                        GetCurrentColStart(), GetCurrentColLen());
+        ex.setClassName("TypeError");
+        throw ex;
+      }
+      List *src = val.GetObject()->listData;
+      src->FlushIntElements();
+      Object *sortedObj = GcNew<Object>();
+      GcRef(reinterpret_cast<GcHeader *>(sortedObj));
+      sortedObj->className = "list";
+      sortedObj->classCodeIndex = 0;
+      List *sortedData = GcNew<List>();
+      sortedObj->listData = sortedData;
+      sortedData->intMode = false;
+      sortedData->elements.assign(src->elements.begin(), src->elements.end());
+      std::sort(sortedData->elements.begin(), sortedData->elements.end(), [](const Slot &a, const Slot &b) {
+        if (a.Type() == SlotInt && b.Type() == SlotInt) {
+          return a.GetInt() < b.GetInt();
+        }
+        if (a.Type() == SlotFloat && b.Type() == SlotFloat) {
+          return a.GetFloat() < b.GetFloat();
+        }
+        return ToString(a) < ToString(b);
+      });
+      resultSlot = Slot::MakeObject(sortedObj);
+      GcUnref(reinterpret_cast<GcHeader *>(sortedObj));
+      break;
+    }
+    case intrinsic::IntrinsicType_reversed: {
+      if (argsSize != 1) {
+        RuntimeError ex("error: reversed() requires exactly 1 argument", GetCurrentFileName(), GetCurrentLineno(),
+                        GetCurrentColStart(), GetCurrentColLen());
+        ex.setClassName("TypeError");
+        throw ex;
+      }
+      const auto &val = CurrentStack()[CurrentStack().Size() - 1];
+      if (val.Type() != SlotObject || val.GetObject()->listData == nullptr) {
+        RuntimeError ex("error: reversed() argument must be a list", GetCurrentFileName(), GetCurrentLineno(),
+                        GetCurrentColStart(), GetCurrentColLen());
+        ex.setClassName("TypeError");
+        throw ex;
+      }
+      List *src = val.GetObject()->listData;
+      src->FlushIntElements();
+      Object *revObj = GcNew<Object>();
+      GcRef(reinterpret_cast<GcHeader *>(revObj));
+      revObj->className = "list";
+      revObj->classCodeIndex = 0;
+      List *revData = GcNew<List>();
+      revObj->listData = revData;
+      revData->intMode = false;
+      revData->elements.assign(src->elements.rbegin(), src->elements.rend());
+      resultSlot = Slot::MakeObject(revObj);
+      GcUnref(reinterpret_cast<GcHeader *>(revObj));
+      break;
+    }
+    case intrinsic::IntrinsicType_enumerate: {
+      if (argsSize < 1 || argsSize > 2) {
+        RuntimeError ex("error: enumerate() requires 1 or 2 arguments", GetCurrentFileName(), GetCurrentLineno(),
+                        GetCurrentColStart(), GetCurrentColLen());
+        ex.setClassName("TypeError");
+        throw ex;
+      }
+      const auto &val = CurrentStack()[CurrentStack().Size() - argsSize];
+      if (val.Type() != SlotObject || val.GetObject()->listData == nullptr) {
+        RuntimeError ex("error: enumerate() first argument must be a list", GetCurrentFileName(), GetCurrentLineno(),
+                        GetCurrentColStart(), GetCurrentColLen());
+        ex.setClassName("TypeError");
+        throw ex;
+      }
+      int64_t start = 0;
+      if (argsSize == 2) {
+        const auto &startSlot = CurrentStack()[CurrentStack().Size() - 1];
+        if (startSlot.Type() == SlotInt) {
+          start = startSlot.GetInt();
+        }
+      }
+      List *src = val.GetObject()->listData;
+      src->FlushIntElements();
+      Object *resultObj = GcNew<Object>();
+      GcRef(reinterpret_cast<GcHeader *>(resultObj));
+      resultObj->className = "list";
+      resultObj->classCodeIndex = 0;
+      List *resultData = GcNew<List>();
+      resultObj->listData = resultData;
+      resultData->intMode = false;
+      for (size_t i = 0; i < src->elements.size(); ++i) {
+        Object *pairObj = GcNew<Object>();
+        GcRef(reinterpret_cast<GcHeader *>(pairObj));
+        pairObj->className = "list";
+        pairObj->classCodeIndex = 0;
+        List *pairData = GcNew<List>();
+        pairObj->listData = pairData;
+        pairData->intMode = false;
+        pairData->elements.push_back(Slot::Int(static_cast<int64_t>(start + i)));
+        pairData->elements.push_back(src->elements[i]);
+        resultData->elements.push_back(Slot::MakeObject(pairObj));
+        GcUnref(reinterpret_cast<GcHeader *>(pairObj));
+      }
+      resultSlot = Slot::MakeObject(resultObj);
+      GcUnref(reinterpret_cast<GcHeader *>(resultObj));
+      break;
+    }
+    case intrinsic::IntrinsicType_zip: {
+      if (argsSize < 2) {
+        RuntimeError ex("error: zip() requires at least 2 arguments", GetCurrentFileName(), GetCurrentLineno(),
+                        GetCurrentColStart(), GetCurrentColLen());
+        ex.setClassName("TypeError");
+        throw ex;
+      }
+      size_t minLen = SIZE_MAX;
+      for (size_t i = 0; i < argsSize; ++i) {
+        const auto &arg = CurrentStack()[CurrentStack().Size() - argsSize + i];
+        if (arg.Type() != SlotObject || arg.GetObject()->listData == nullptr) {
+          RuntimeError ex("error: zip() arguments must be lists", GetCurrentFileName(), GetCurrentLineno(),
+                          GetCurrentColStart(), GetCurrentColLen());
+          ex.setClassName("TypeError");
+          throw ex;
+        }
+        arg.GetObject()->listData->FlushIntElements();
+        size_t len = arg.GetObject()->listData->Len();
+        if (len < minLen) {
+          minLen = len;
+        }
+      }
+      Object *resultObj = GcNew<Object>();
+      GcRef(reinterpret_cast<GcHeader *>(resultObj));
+      resultObj->className = "list";
+      resultObj->classCodeIndex = 0;
+      List *resultData = GcNew<List>();
+      resultObj->listData = resultData;
+      resultData->intMode = false;
+      for (size_t i = 0; i < minLen; ++i) {
+        Object *tupleObj = GcNew<Object>();
+        GcRef(reinterpret_cast<GcHeader *>(tupleObj));
+        tupleObj->className = "list";
+        tupleObj->classCodeIndex = 0;
+        List *tupleData = GcNew<List>();
+        tupleObj->listData = tupleData;
+        tupleData->intMode = false;
+        for (size_t j = 0; j < argsSize; ++j) {
+          const auto &arg = CurrentStack()[CurrentStack().Size() - argsSize + j];
+          List *srcList = arg.GetObject()->listData;
+          tupleData->elements.push_back(srcList->elements[i]);
+        }
+        resultData->elements.push_back(Slot::MakeObject(tupleObj));
+        GcUnref(reinterpret_cast<GcHeader *>(tupleObj));
+      }
+      resultSlot = Slot::MakeObject(resultObj);
+      GcUnref(reinterpret_cast<GcHeader *>(resultObj));
+      break;
+    }
+    case intrinsic::IntrinsicType_map: {
+      if (argsSize != 2) {
+        RuntimeError ex("error: map() requires exactly 2 arguments", GetCurrentFileName(), GetCurrentLineno(),
+                        GetCurrentColStart(), GetCurrentColLen());
+        ex.setClassName("TypeError");
+        throw ex;
+      }
+      const auto &funcSlot = CurrentStack()[CurrentStack().Size() - 2];
+      const auto &listSlot = CurrentStack()[CurrentStack().Size() - 1];
+      if (listSlot.Type() != SlotObject || listSlot.GetObject()->listData == nullptr) {
+        RuntimeError ex("error: map() second argument must be a list", GetCurrentFileName(), GetCurrentLineno(),
+                        GetCurrentColStart(), GetCurrentColLen());
+        ex.setClassName("TypeError");
+        throw ex;
+      }
+      List *src = listSlot.GetObject()->listData;
+      src->FlushIntElements();
+      Object *resultObj = GcNew<Object>();
+      GcRef(reinterpret_cast<GcHeader *>(resultObj));
+      resultObj->className = "list";
+      resultObj->classCodeIndex = 0;
+      List *resultData = GcNew<List>();
+      resultObj->listData = resultData;
+      resultData->intMode = false;
+      for (size_t i = 0; i < src->elements.size(); ++i) {
+        std::vector<Slot> callArgs = {src->elements[i]};
+        Slot callResult = CallSlotFunction(funcSlot, callArgs);
+        resultData->elements.push_back(callResult);
+      }
+      resultSlot = Slot::MakeObject(resultObj);
+      GcUnref(reinterpret_cast<GcHeader *>(resultObj));
+      break;
+    }
+    case intrinsic::IntrinsicType_filter: {
+      if (argsSize != 2) {
+        RuntimeError ex("error: filter() requires exactly 2 arguments", GetCurrentFileName(), GetCurrentLineno(),
+                        GetCurrentColStart(), GetCurrentColLen());
+        ex.setClassName("TypeError");
+        throw ex;
+      }
+      const auto &funcSlot = CurrentStack()[CurrentStack().Size() - 2];
+      const auto &listSlot = CurrentStack()[CurrentStack().Size() - 1];
+      if (listSlot.Type() != SlotObject || listSlot.GetObject()->listData == nullptr) {
+        RuntimeError ex("error: filter() second argument must be a list", GetCurrentFileName(), GetCurrentLineno(),
+                        GetCurrentColStart(), GetCurrentColLen());
+        ex.setClassName("TypeError");
+        throw ex;
+      }
+      List *src = listSlot.GetObject()->listData;
+      src->FlushIntElements();
+      Object *resultObj = GcNew<Object>();
+      GcRef(reinterpret_cast<GcHeader *>(resultObj));
+      resultObj->className = "list";
+      resultObj->classCodeIndex = 0;
+      List *resultData = GcNew<List>();
+      resultObj->listData = resultData;
+      resultData->intMode = false;
+      for (size_t i = 0; i < src->elements.size(); ++i) {
+        std::vector<Slot> callArgs = {src->elements[i]};
+        Slot callResult = CallSlotFunction(funcSlot, callArgs);
+        if (IsTruthy(callResult)) {
+          resultData->elements.push_back(src->elements[i]);
+        }
+      }
+      resultSlot = Slot::MakeObject(resultObj);
+      GcUnref(reinterpret_cast<GcHeader *>(resultObj));
+      break;
+    }
+    case intrinsic::IntrinsicType_sum: {
+      if (argsSize != 1) {
+        RuntimeError ex("error: sum() requires exactly 1 argument", GetCurrentFileName(), GetCurrentLineno(),
+                        GetCurrentColStart(), GetCurrentColLen());
+        ex.setClassName("TypeError");
+        throw ex;
+      }
+      const auto &val = CurrentStack()[CurrentStack().Size() - 1];
+      if (val.Type() != SlotObject || val.GetObject()->listData == nullptr) {
+        RuntimeError ex("error: sum() argument must be a list", GetCurrentFileName(), GetCurrentLineno(),
+                        GetCurrentColStart(), GetCurrentColLen());
+        ex.setClassName("TypeError");
+        throw ex;
+      }
+      List *arr = val.GetObject()->listData;
+      arr->FlushIntElements();
+      bool allInt = true;
+      double floatSum = 0.0;
+      int64_t intSum = 0;
+      for (const auto &elem : arr->elements) {
+        if (elem.Type() == SlotInt) {
+          intSum += elem.GetInt();
+        } else if (elem.Type() == SlotFloat) {
+          allInt = false;
+          floatSum += elem.GetFloat();
+        } else {
+          RuntimeError ex("error: sum() list elements must be numbers", GetCurrentFileName(), GetCurrentLineno(),
+                          GetCurrentColStart(), GetCurrentColLen());
+          ex.setClassName("TypeError");
+          throw ex;
+        }
+      }
+      if (allInt) {
+        resultSlot = Slot::Int(intSum);
+      } else {
+        resultSlot = Slot::Float(floatSum + static_cast<double>(intSum));
+      }
+      break;
+    }
+    case intrinsic::IntrinsicType_any: {
+      if (argsSize != 1) {
+        RuntimeError ex("error: any() requires exactly 1 argument", GetCurrentFileName(), GetCurrentLineno(),
+                        GetCurrentColStart(), GetCurrentColLen());
+        ex.setClassName("TypeError");
+        throw ex;
+      }
+      const auto &val = CurrentStack()[CurrentStack().Size() - 1];
+      if (val.Type() == SlotObject && val.GetObject()->listData != nullptr) {
+        List *arr = val.GetObject()->listData;
+        arr->FlushIntElements();
+        for (const auto &elem : arr->elements) {
+          if (IsTruthy(elem)) {
+            resultSlot = Slot::Bool(true);
+            break;
+          }
+        }
+        if (resultSlot.Type() != SlotBool) {
+          resultSlot = Slot::Bool(false);
+        }
+      } else {
+        resultSlot = Slot::Bool(IsTruthy(val));
+      }
+      break;
+    }
+    case intrinsic::IntrinsicType_all: {
+      if (argsSize != 1) {
+        RuntimeError ex("error: all() requires exactly 1 argument", GetCurrentFileName(), GetCurrentLineno(),
+                        GetCurrentColStart(), GetCurrentColLen());
+        ex.setClassName("TypeError");
+        throw ex;
+      }
+      const auto &val = CurrentStack()[CurrentStack().Size() - 1];
+      if (val.Type() == SlotObject && val.GetObject()->listData != nullptr) {
+        List *arr = val.GetObject()->listData;
+        arr->FlushIntElements();
+        bool allTrue = true;
+        for (const auto &elem : arr->elements) {
+          if (!IsTruthy(elem)) {
+            allTrue = false;
+            break;
+          }
+        }
+        resultSlot = Slot::Bool(allTrue);
+      } else {
+        resultSlot = Slot::Bool(IsTruthy(val));
+      }
+      break;
+    }
+    case intrinsic::IntrinsicType_iter: {
+      if (argsSize != 1) {
+        RuntimeError ex("error: iter() requires exactly 1 argument", GetCurrentFileName(), GetCurrentLineno(),
+                        GetCurrentColStart(), GetCurrentColLen());
+        ex.setClassName("TypeError");
+        throw ex;
+      }
+      resultSlot = CurrentStack()[CurrentStack().Size() - 1];
+      break;
+    }
+    case intrinsic::IntrinsicType_next: {
+      RuntimeError ex("error: next() is not yet implemented", GetCurrentFileName(), GetCurrentLineno(),
+                      GetCurrentColStart(), GetCurrentColLen());
+      ex.setClassName("RuntimeError");
+      throw ex;
+    }
+    case intrinsic::IntrinsicType_callable: {
+      if (argsSize != 1) {
+        RuntimeError ex("error: callable() requires exactly 1 argument", GetCurrentFileName(), GetCurrentLineno(),
+                        GetCurrentColStart(), GetCurrentColLen());
+        ex.setClassName("TypeError");
+        throw ex;
+      }
+      const auto &val = CurrentStack()[CurrentStack().Size() - 1];
+      bool isCallable = (val.Type() == SlotIntrinsic || val.Type() == SlotFunction ||
+                         val.Type() == SlotNativeFunc || val.Type() == SlotGraph || val.Type() == SlotClass);
+      resultSlot = Slot::Bool(isCallable);
+      break;
+    }
+    case intrinsic::IntrinsicType_dir: {
+      if (argsSize != 1) {
+        RuntimeError ex("error: dir() requires exactly 1 argument", GetCurrentFileName(), GetCurrentLineno(),
+                        GetCurrentColStart(), GetCurrentColLen());
+        ex.setClassName("TypeError");
+        throw ex;
+      }
+      const auto &val = CurrentStack()[CurrentStack().Size() - 1];
+      Object *namesObj = GcNew<Object>();
+      GcRef(reinterpret_cast<GcHeader *>(namesObj));
+      namesObj->className = "list";
+      namesObj->classCodeIndex = 0;
+      List *namesData = GcNew<List>();
+      namesObj->listData = namesData;
+      namesData->intMode = false;
+      if (val.Type() == SlotObject) {
+        Object *o = val.GetObject();
+        if (o->classCodeIndex > 0 && o->classCodeIndex < codes_.size()) {
+          LazyPopulateAttrs(o, codes_[o->classCodeIndex]);
+        }
+        auto it = o->attrs.begin();
+        auto itEnd = o->attrs.end();
+        for (; it != itEnd; ++it) {
+          if (it.Value().Type() == SlotInvalid) {
+            continue;
+          }
+          namesData->elements.push_back(Slot::InternedString(stringPool_.Intern(NameFromId(it.Key()))));
+        }
+      }
+      resultSlot = Slot::MakeObject(namesObj);
+      GcUnref(reinterpret_cast<GcHeader *>(namesObj));
+      break;
+    }
+    case intrinsic::IntrinsicType_vars: {
+      if (argsSize != 1) {
+        RuntimeError ex("error: vars() requires exactly 1 argument", GetCurrentFileName(), GetCurrentLineno(),
+                        GetCurrentColStart(), GetCurrentColLen());
+        ex.setClassName("TypeError");
+        throw ex;
+      }
+      const auto &val = CurrentStack()[CurrentStack().Size() - 1];
+      Object *dictObj = GcNew<Object>();
+      GcRef(reinterpret_cast<GcHeader *>(dictObj));
+      dictObj->className = "dict";
+      dictObj->classCodeIndex = 0;
+      Dict *dictData = GcNew<Dict>();
+      dictObj->dictData = dictData;
+      if (val.Type() == SlotObject) {
+        Object *o = val.GetObject();
+        if (o->classCodeIndex > 0 && o->classCodeIndex < codes_.size()) {
+          LazyPopulateAttrs(o, codes_[o->classCodeIndex]);
+        }
+        auto it = o->attrs.begin();
+        auto itEnd = o->attrs.end();
+        for (; it != itEnd; ++it) {
+          if (it.Value().Type() == SlotInvalid) {
+            continue;
+          }
+          dictData->entries.Insert(Slot::InternedString(stringPool_.Intern(NameFromId(it.Key()))), it.Value());
+        }
+      }
+      resultSlot = Slot::MakeObject(dictObj);
+      GcUnref(reinterpret_cast<GcHeader *>(dictObj));
+      break;
+    }
+    case intrinsic::IntrinsicType_open: {
+      RuntimeError ex("error: open() is not yet implemented - use fs.open() instead",
+                      GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+      ex.setClassName("RuntimeError");
+      throw ex;
+    }
+    case intrinsic::IntrinsicType_format: {
+      if (argsSize < 1 || argsSize > 2) {
+        RuntimeError ex("error: format() requires 1 or 2 arguments", GetCurrentFileName(), GetCurrentLineno(),
+                        GetCurrentColStart(), GetCurrentColLen());
+        ex.setClassName("TypeError");
+        throw ex;
+      }
+      const auto &val = CurrentStack()[CurrentStack().Size() - argsSize];
+      if (argsSize == 2) {
+        const auto &spec = CurrentStack()[CurrentStack().Size() - 1];
+        if (spec.Type() != SlotString) {
+          RuntimeError ex("error: format() spec must be a string", GetCurrentFileName(), GetCurrentLineno(),
+                          GetCurrentColStart(), GetCurrentColLen());
+          ex.setClassName("TypeError");
+          throw ex;
+        }
+        const char *fmt = spec.GetString()->c_str();
+        if (val.Type() == SlotInt) {
+          int64_t n = val.GetInt();
+          if (strcmp(fmt, "x") == 0 || strcmp(fmt, "X") == 0) {
+            char buf[32];
+            snprintf(buf, sizeof(buf), fmt[0] == 'X' ? "%lX" : "%lx", (unsigned long)n);
+            resultSlot = Slot::InternedString(stringPool_.Intern(std::string(buf)));
+            break;
+          } else if (strcmp(fmt, "o") == 0) {
+            char buf[32];
+            snprintf(buf, sizeof(buf), "%lo", (unsigned long)n);
+            resultSlot = Slot::InternedString(stringPool_.Intern(std::string(buf)));
+            break;
+          } else if (strcmp(fmt, "b") == 0) {
+            if (n == 0) {
+              resultSlot = Slot::InternedString(stringPool_.Intern(std::string("0")));
+            } else {
+              std::string s;
+              uint64_t un = static_cast<uint64_t>(n);
+              int highest = 63;
+              while (highest > 0 && !(un & (1ULL << highest))) {
+                --highest;
+              }
+              for (int i = highest; i >= 0; --i) {
+                s += (un & (1ULL << i)) ? '1' : '0';
+              }
+              resultSlot = Slot::InternedString(stringPool_.Intern(s));
+            }
+            break;
+          }
+        }
+      }
+      resultSlot = Slot::InternedString(stringPool_.Intern(ToString(val)));
       break;
     }
     default:
@@ -12764,7 +13967,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
               }
             }
             thrownValue_ = ex.value();
-            if (thrownValue_.Type() == SlotVoid && ex.isRuntimeError()) {
+            if (thrownValue_.Type() == SlotVoid && (ex.isRuntimeError() || !ex.className().empty())) {
               auto *info = GcNew<ExceptionInfo>();
               // Root info before any allocation that may trigger Collect:
               // SweepPhase frees non-string/bytes objects regardless of
