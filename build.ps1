@@ -8,6 +8,13 @@ param(
     [switch]$h
 )
 
+# PowerShell does not expand combined switches like '-Ai' into '-A -i'.
+# Such tokens land in $args as unbound arguments and are silently ignored,
+# which would build the wrong configuration (e.g. -Ai -> Release). Fail fast.
+if ($args.Count -gt 0) {
+    throw "Unrecognized argument(s): $($args -join ' '). PowerShell does not expand combined switches; pass each switch separately (e.g. '-A -i')."
+}
+
 $VERSION = "v0.1"
 
 function usage {
@@ -600,6 +607,11 @@ foreach ($targetDir in $targetDirs) {
             # available on Windows 10+ but have no physical file in System32,
             # so nothing to resolve or bundle.  Mirrors the audit skip below.
             if ($depName -like "api-ms-win-*") { continue }
+            # clang_rt.asan* are the AddressSanitizer runtime DLLs shipped in
+            # the MSVC toolchain bin dir. For ASan builds that dir is already
+            # prepended to PATH (resolved by the loader), so they must NOT be
+            # bundled. Mirrors the audit skip below.
+            if ($depName -like "clang_rt.asan*") { continue }
             # Not found anywhere — hard failure: unresolvable dependency
             throw "Dependency '$depName' (imported by http.dll/hv.dll) not found in target, OpenSSL root, or System32"
         }
@@ -674,6 +686,9 @@ foreach ($targetDir in $targetDirs) {
             # api-ms-win-* are Windows API Set forwarders (UCRT), always available
             # on Windows 10+ but not present as regular files in System32.
             if ($dep -like "api-ms-win-*") { continue }
+            # clang_rt.asan* resolve via the MSVC toolchain bin dir on PATH for
+            # ASan builds (never bundled), same as api-ms-win-* API sets.
+            if ($dep -like "clang_rt.asan*") { continue }
             # Check System32 — must be a signed Windows component
             $sysDll = Join-Path "$env:SystemRoot\System32" $dep
             if (Test-Path $sysDll) {
