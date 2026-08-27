@@ -8304,24 +8304,21 @@ void VM::InstCallIntrin(ssize_t offset) {
         throw ex;
       }
       const auto &val = CurrentStack()[CurrentStack().Size() - 1];
-      if (val.Type() != SlotObject || val.GetObject()->listData == nullptr) {
+      if (val.Type() != SlotObject || val.GetObject() == nullptr || val.GetObject()->listData == nullptr) {
         RuntimeError ex("error: reversed() argument must be a list", GetCurrentFileName(), GetCurrentLineno(),
                         GetCurrentColStart(), GetCurrentColLen());
         ex.setClassName("TypeError");
         throw ex;
       }
+      // reversed() returns a lazy backward iterator (SPEC section 18.6). The
+      // source list is kept alive by GC tracing (Iterator.container), so no
+      // refcount hold is needed - matching the iter() intrinsic.
       List *src = val.GetObject()->listData;
       src->FlushIntElements();
-      Object *revObj = GcNew<Object>();
-      GcRef(reinterpret_cast<GcHeader *>(revObj));
-      revObj->className = "list";
-      revObj->classCodeIndex = 0;
-      List *revData = GcNew<List>();
-      revObj->listData = revData;
-      revData->intMode = false;
-      revData->elements.assign(src->elements.rbegin(), src->elements.rend());
-      resultSlot = Slot::MakeObject(revObj);
-      GcUnref(reinterpret_cast<GcHeader *>(revObj));
+      Iterator *it = CreateIterator(IteratorReversed, reinterpret_cast<GcHeader *>(src));
+      GcRef(reinterpret_cast<GcHeader *>(it));
+      resultSlot = Slot::MakeIterator(it);
+      GcUnref(reinterpret_cast<GcHeader *>(it));
       break;
     }
     case intrinsic::IntrinsicType_enumerate: {
