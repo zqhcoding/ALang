@@ -5,7 +5,7 @@ import time
 # Set up a route server
 routes = {"/resource": "static content"}
 srv = http.serve("127.0.0.1", 19120, routes)
-time.sleep(100)
+time.sleep(0.1)
 
 # --- HEAD request ---
 # Per HTTP spec, HEAD response should have no body (or empty body)
@@ -69,6 +69,6 @@ r9 = http.head("http://127.0.0.1:1/nonexistent")
 assert(r9 == void || type(r9).name == "str")
 
 http.close(srv)
-time.sleep(100)
+time.sleep(0.1)
 
 print("test_http_head_options: PASS")

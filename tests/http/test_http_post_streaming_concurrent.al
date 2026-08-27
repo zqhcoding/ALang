@@ -31,7 +31,7 @@ function ServeTaskB() {
 }
 co ServeTaskA()
 co ServeTaskB()
-time.sleep(300)
+time.sleep(0.3)
 
 function CbA(chunk) {
     chunksA.push(chunk)

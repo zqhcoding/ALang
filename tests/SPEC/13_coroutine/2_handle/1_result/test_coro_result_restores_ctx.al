@@ -18,11 +18,11 @@ function ServeTask() {
     http.serve("127.0.0.1", 19015, HandleRequest)
 }
 co ServeTask()
-time.sleep(300)
+time.sleep(0.3)
 
 # First call a coroutine and read its .result (nested RunCoroUntilDone).
 function Work() {
-    time.sleep(50)
+    time.sleep(0.05)
     return 42
 }
 cw = co Work()

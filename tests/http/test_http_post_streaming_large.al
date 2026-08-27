@@ -23,7 +23,7 @@ function ServeTask() {
     http.serve("127.0.0.1", 19008, HandleRequest)
 }
 co ServeTask()
-time.sleep(300)
+time.sleep(0.3)
 
 receivedChunks = 0
 receivedTotal = 0

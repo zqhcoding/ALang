@@ -116,7 +116,7 @@ function ServeTask() {
 }
 
 co ServeTask()
-time.sleep(100)
+time.sleep(0.1)
 
 t0 = time.timeMs()
 result = http.get("http://127.0.0.1:18998/style.css")

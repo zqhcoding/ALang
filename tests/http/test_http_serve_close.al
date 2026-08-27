@@ -8,11 +8,11 @@ import time
 
 srv1 = http.serve("127.0.0.1", 19130, {"/test": "ok"})
 assert(srv1 != void)
-time.sleep(100)
+time.sleep(0.1)
 result = http.get("http://127.0.0.1:19130/test")
 assert(result == "ok")
 http.close(srv1)
-time.sleep(100)
+time.sleep(0.1)
 
 # After close, requests should fail (return void)
 r1 = http.get("http://127.0.0.1:19130/test")
@@ -33,7 +33,7 @@ function ServeTask() {
 }
 
 co ServeTask()
-time.sleep(200)
+time.sleep(0.2)
 r2 = http.get("http://127.0.0.1:19131/hello")
 assert(r2 == "hello")
 
@@ -42,35 +42,35 @@ assert(r2 == "hello")
 # --- serve with no arg (default mode) ---
 
 srv3 = http.serve("127.0.0.1", 19132)
-time.sleep(100)
+time.sleep(0.1)
 r3 = http.get("http://127.0.0.1:19132/")
 # Default mode returns "Hello" or similar
 assert(r3 == void || type(r3).name == "str")
 http.close(srv3)
-time.sleep(100)
+time.sleep(0.1)
 
 # --- serve with string arg (static dir mode) ---
 
 srv4 = http.serve("127.0.0.1", 19133, "/tmp")
-time.sleep(100)
+time.sleep(0.1)
 # Request to /tmp dir (may return directory listing or 404)
 r4 = http.get("http://127.0.0.1:19133/")
 assert(r4 == void || type(r4).name == "str")
 http.close(srv4)
-time.sleep(100)
+time.sleep(0.1)
 
 # --- Multiple servers on different ports ---
 
 srv5 = http.serve("127.0.0.1", 19134, {"/a": "a"})
 srv6 = http.serve("127.0.0.1", 19135, {"/b": "b"})
-time.sleep(100)
+time.sleep(0.1)
 r5 = http.get("http://127.0.0.1:19134/a")
 r6 = http.get("http://127.0.0.1:19135/b")
 assert(r5 == "a")
 assert(r6 == "b")
 http.close(srv5)
 http.close(srv6)
-time.sleep(100)
+time.sleep(0.1)
 
 # --- serve on port 0 (OS-assigned) — impl-defined ---
 try {

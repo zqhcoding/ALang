@@ -26,7 +26,7 @@ function ServeTask() {
 co ServeTask()
 
 // Wait for server to start
-time.sleep(100)
+time.sleep(0.1)
 
 // Test GET /hello
 result1 = http.get("http://127.0.0.1:18999/hello")

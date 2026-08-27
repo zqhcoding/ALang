@@ -21,7 +21,7 @@ function ServeTask() {
 }
 
 co ServeTask()
-time.sleep(200)
+time.sleep(0.2)
 
 # Test 1: Normal response still works
 r1 = http.get("http://127.0.0.1:19103/normal")
@@ -32,11 +32,11 @@ function FetchStream1() {
     return http.get("http://127.0.0.1:19103/stream")
 }
 co1 = co FetchStream1()
-time.sleep(300)
+time.sleep(0.3)
 
 # Write to first stream
 http.streamWrite("stream1_data")
-time.sleep(50)
+time.sleep(0.05)
 
 # Now establish second SSE stream — this closes the first one
 # and replaces g_currentStreamReq
@@ -44,13 +44,13 @@ function FetchStream2() {
     return http.get("http://127.0.0.1:19103/stream")
 }
 co2 = co FetchStream2()
-time.sleep(300)
+time.sleep(0.3)
 
 # Write to second stream (should work on new connection)
 http.streamWrite("stream2_data")
-time.sleep(50)
+time.sleep(0.05)
 http.streamEnd()
-time.sleep(200)
+time.sleep(0.2)
 
 # Second stream should have received its data
 r2 = co2.result
@@ -58,7 +58,7 @@ assert(r2.contains("stream2_data"), "Stream2 contains 'stream2_data'")
 
 # Wait a bit more for co1 to finish (it should get a response
 # since the old writer is force-closed by stream replacement)
-time.sleep(200)
+time.sleep(0.2)
 
 # Normal response still works
 r3 = http.get("http://127.0.0.1:19103/normal")

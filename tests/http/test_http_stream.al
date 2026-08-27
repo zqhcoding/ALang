@@ -21,7 +21,7 @@ function ServeTask() {
 }
 
 co ServeTask()
-time.sleep(200)
+time.sleep(0.2)
 
 # Test 1: Normal response still works alongside stream support
 result1 = http.get("http://127.0.0.1:19002/normal")
@@ -36,17 +36,17 @@ function FetchStream() {
 coStream = co FetchStream()
 
 # Wait for server to process the request and enter stream mode
-time.sleep(500)
+time.sleep(0.5)
 
 # Write SSE events (SSEvent wraps as: event: message\ndata: <payload>\n\n)
 http.streamWrite("hello")
-time.sleep(50)
+time.sleep(0.05)
 http.streamWrite("world")
-time.sleep(50)
+time.sleep(0.05)
 http.streamEnd()
 
 # Wait for the fetch coroutine to complete
-time.sleep(300)
+time.sleep(0.3)
 result2 = coStream.result
 
 # Verify SSE events were received

@@ -16,14 +16,14 @@ srv1 = http.serve("127.0.0.1", 19104, routes)
 r1 = http.get("http://127.0.0.1:19104/hello")
 assert(r1 == "Hello World!", "Route server: '" + r1 + "'")
 http.close(srv1)
-time.sleep(100)
+time.sleep(0.1)
 
 # Test 2: Callback mode — serve and let coroutine run
 function ServeTask() {
     http.serve("127.0.0.1", 19105, HandleRequest)
 }
 srv_co = co ServeTask()
-time.sleep(200)
+time.sleep(0.2)
 
 r2 = http.get("http://127.0.0.1:19105/echo")
 assert(r2 == "ECHO: ", "Callback server GET: '" + r2 + "'")

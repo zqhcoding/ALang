@@ -15,7 +15,7 @@ function ServeTask() {
     http.serve("127.0.0.1", 19005, HandleRequest)
 }
 co ServeTask()
-time.sleep(300)
+time.sleep(0.3)
 
 # --- Test 1: abort contract ---
 # chunkCb returns false on the 2nd chunk -> stream aborted early
@@ -33,14 +33,14 @@ function FetchAbort() {
     return result
 }
 coAbort = co FetchAbort()
-time.sleep(300)
+time.sleep(0.3)
 
 http.streamWrite("aaa")
-time.sleep(50)
+time.sleep(0.05)
 http.streamWrite("bbb")
-time.sleep(50)
+time.sleep(0.05)
 http.streamWrite("ccc")
-time.sleep(50)
+time.sleep(0.05)
 http.streamEnd()
 
 r1 = coAbort.result
@@ -59,11 +59,11 @@ function FetchOk() {
     return result
 }
 coOk = co FetchOk()
-time.sleep(300)
+time.sleep(0.3)
 http.streamWrite("hello")
-time.sleep(50)
+time.sleep(0.05)
 http.streamWrite("world")
-time.sleep(50)
+time.sleep(0.05)
 http.streamEnd()
 r2 = coOk.result
 <: "ok test: chunks=" + str(received2.len) + " result=[" + str(r2) + "]"

@@ -6,7 +6,7 @@ import time
 # Set up a route server for testing
 routes = {"/get": "GET response", "/post": "POST echo"}
 srv = http.serve("127.0.0.1", 19200, routes)
-time.sleep(100)
+time.sleep(0.1)
 
 # GET
 r1 = http.get("http://127.0.0.1:19200/get")

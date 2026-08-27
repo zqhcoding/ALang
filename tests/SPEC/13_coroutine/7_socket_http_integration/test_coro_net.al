@@ -2,7 +2,7 @@
 # §13.7: Coroutine with time.sleep integration
 import time
 function F() {
-  time.sleep(5)
+  time.sleep(0.005)
   return 99
 }
 c = co F()

@@ -80,7 +80,7 @@ function ServeMock() {
 }
 
 co ServeMock()
-time.sleep(200)
+time.sleep(0.2)
 
 # --- Test 1: GET /v1/models (control) ---
 <: "=== Test 1: GET /v1/models ===\n"

@@ -22,7 +22,7 @@ function ServeTask() {
     http.serve("127.0.0.1", 19013, HandleRequest)
 }
 co ServeTask()
-time.sleep(300)
+time.sleep(0.3)
 
 # --- 1. Non-200 status: body still streamed and returned ---
 chunks500 = 0

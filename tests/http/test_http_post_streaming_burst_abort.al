@@ -17,7 +17,7 @@ function ServeTask() {
     http.serve("127.0.0.1", 19016, Handle)
 }
 co ServeTask()
-time.sleep(300)
+time.sleep(0.3)
 
 # Shared dict so the chunkCb (running inside the co Fetch() coroutine, where
 # module-level vars are COPIED) can mutate a value the main scope observes.
@@ -36,7 +36,7 @@ function Fetch() {
 # Start the fetch — server enters stream mode.
 fetchCo = co Fetch()
 # Wait for the server to process the request and enter stream mode.
-time.sleep(400)
+time.sleep(0.4)
 
 # Burst-write 4 chunks in immediate succession (no sleeps between) so they
 # are all queued before the VM's resume path drains them.
@@ -47,7 +47,7 @@ http.streamWrite("fourth\n")
 http.streamEnd()
 
 # Let the fetch coroutine finish (abort path returns void quickly).
-time.sleep(400)
+time.sleep(0.4)
 result = fetchCo.result
 
 callCount = _state["count"]

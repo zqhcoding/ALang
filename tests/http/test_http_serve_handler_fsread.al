@@ -30,7 +30,7 @@ function ServeTask() {
 }
 
 co ServeTask()
-time.sleep(300)
+time.sleep(0.3)
 
 function DoPost() {
     return http.post("http://127.0.0.1:19015/read", "x", {}, timeout=2)

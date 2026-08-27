@@ -5,7 +5,7 @@
 import time
 
 function Worker(id, wg) {
-  time.sleep(1)
+  time.sleep(0.001)
   wg.done()
 }
 

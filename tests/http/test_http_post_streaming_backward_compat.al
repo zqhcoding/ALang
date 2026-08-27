@@ -14,7 +14,7 @@ function ServeTask() {
     http.serve("127.0.0.1", 19014, HandleRequest)
 }
 co ServeTask()
-time.sleep(300)
+time.sleep(0.3)
 
 # --- 1. Plain 3-arg post ---
 r1 = http.post("http://127.0.0.1:19014/a", "req", {})

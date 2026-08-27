@@ -19,7 +19,7 @@ function ServeTask() {
 }
 
 co ServeTask()
-time.sleep(200)
+time.sleep(0.2)
 
 # Test 1: GET — verify existing
 r1 = http.get("http://127.0.0.1:19101/status")

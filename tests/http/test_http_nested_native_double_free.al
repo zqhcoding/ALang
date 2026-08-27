@@ -44,7 +44,7 @@ function ServeTask() {
 
 # Start server in coroutine
 co ServeTask()
-time.sleep(100)
+time.sleep(0.1)
 
 # Trigger the nested native call path: /json calls json.parse inside handler
 result1 = http.get("http://127.0.0.1:18998/json")
