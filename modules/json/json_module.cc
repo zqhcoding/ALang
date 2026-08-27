@@ -7,9 +7,9 @@ AL_API int LangModuleInit(LangModuleApi *api) {
   }
 
   // Keyword-arg enabled registrations per SPEC signatures:
-  //   parse(text, strict=true), stringify(value, indent=void, sortKeys=false)
+  //   parse(text, jsonc=true), stringify(value, indent=void, sortKeys=false)
   {
-    static const char *parseNames[] = {"text", "strict"};
+    static const char *parseNames[] = {"text", "jsonc"};
     api->RegisterFunctionN(api, "parse", JsonParse, 2, parseNames);
     static const char *stringifyNames[] = {"value", "indent", "sortKeys"};
     api->RegisterFunctionN(api, "stringify", JsonStringify, 3, stringifyNames);

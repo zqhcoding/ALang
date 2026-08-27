@@ -5,7 +5,7 @@
 #   json.parse must throw catchable typed exceptions instead of returning void:
 #     - non-string argument              -> TypeError
 #     - invalid JSON / empty string      -> JSONDecodeError
-#     - strict=true + trailing non-ws    -> JSONDecodeError
+#     - jsonc=false + trailing non-ws    -> JSONDecodeError
 #     - NaN / Infinity (both modes)      -> JSONDecodeError
 #   JSONDecodeError carries:
 #     .message (str, base Exception attr), .position (int byte offset),
@@ -79,7 +79,7 @@ assert(_emptyThrew)
 _doc = "{\n  \"x\": 1,\n}"
 _decThrew = false
 try {
-    json.parse(_doc)
+    json.parse(_doc, jsonc=false)
 } catch e : JSONDecodeError {
     _decThrew = true
     # base Exception attr
@@ -100,11 +100,11 @@ try {
 assert(_decThrew)
 
 # ------------------------------------------------------------------
-# 4. strict=true (default) rejects trailing non-whitespace data
+# 4. jsonc=false rejects trailing non-whitespace data
 # ------------------------------------------------------------------
 _trailThrew = false
 try {
-    json.parse("{\"x\": 1} extra")
+    json.parse("{\"x\": 1} extra", jsonc=false)
 } catch e : JSONDecodeError {
     _trailThrew = true
     assert(e.doc == "{\"x\": 1} extra")
@@ -114,11 +114,9 @@ try {
 assert(_trailThrew)
 
 # ------------------------------------------------------------------
-# 5. strict=false tolerates trailing non-whitespace data
-# TODO: mismatch — impl has no strict param yet (JsonParse argCount=1);
-#       loose mode must parse the leading value and ignore trailing data.
+# 5. default jsonc=true tolerates trailing non-whitespace data
 # ------------------------------------------------------------------
-_trailLoose = json.parse("{\"x\": 1} extra", strict=false)
+_trailLoose = json.parse("{\"x\": 1} extra")
 assert(type(_trailLoose).name == "dict")
 assert(_trailLoose["x"] == 1)
 
@@ -137,7 +135,7 @@ assert(_nanThrew)
 
 _nanLooseThrew = false
 try {
-    json.parse("NaN", strict=false)
+    json.parse("NaN", jsonc=true)
 } catch e : JSONDecodeError {
     _nanLooseThrew = true
 } catch e {
@@ -156,11 +154,11 @@ try {
 assert(_infThrew)
 
 # ------------------------------------------------------------------
-# 7. Strict mode rejects trailing comma / comments
+# 7. Strict mode (jsonc=false) rejects trailing comma / comments
 # ------------------------------------------------------------------
 _tcThrew = false
 try {
-    json.parse("{\"a\": 1,}")
+    json.parse("{\"a\": 1,}", jsonc=false)
 } catch e : JSONDecodeError {
     _tcThrew = true
 } catch e {
@@ -168,10 +166,8 @@ try {
 }
 assert(_tcThrew)
 
-# TODO: mismatch — vendored cJSON parser has no comment support (comment
-#       skipping only exists in cJSON_Minify); loose-mode comment tolerance
-#       is pending. Keep as desired behavior per §12.3.10.
-_commentLoose = json.parse("{\n  // comment\n  \"a\": 1,\n}", strict=false)
+# default jsonc=true tolerates comments
+_commentLoose = json.parse("{\n  // comment\n  \"a\": 1,\n}")
 assert(type(_commentLoose).name == "dict")
 assert(_commentLoose["a"] == 1)
 

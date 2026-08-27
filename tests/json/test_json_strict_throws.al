@@ -1,4 +1,4 @@
-# SPEC §12.3.10: json.parse throws JSONDecodeError; strict mode; stringify indent; empty dict fix
+# SPEC §12.3.10: json.parse throws JSONDecodeError; jsonc flag; stringify indent; empty dict fix
 import json
 
 # Test 1: parse invalid JSON throws JSONDecodeError (was returning void)
@@ -13,23 +13,33 @@ try {
   assert(false, "should throw JSONDecodeError, got: " + type(e).name)
 }
 
-# Test 2: parse trailing comma in strict mode throws
+# Test 2: parse trailing comma with jsonc=false throws
 try {
-  json.parse('{"a": 1,}')
-  assert(false, "strict mode should reject trailing comma")
+  json.parse('{"a": 1,}', jsonc=false)
+  assert(false, "jsonc=false should reject trailing comma")
 } catch e : JSONDecodeError {
   # expected
 } catch e {
   assert(false, "should throw JSONDecodeError, got: " + type(e).name)
 }
 
-# Test 3: parse trailing comma in lenient mode succeeds
-data = json.parse('{"a": 1,}', strict=false)
+# Test 3: parse trailing comma with default jsonc=true succeeds
+data = json.parse('{"a": 1,}')
 assert(data.a == 1)
 
-# Test 4: parse comments in lenient mode
-data = json.parse('// comment\n{"a": 1}', strict=false)
+# Test 4: parse comments with default jsonc=true
+data = json.parse('// comment\n{"a": 1}')
 assert(data.a == 1)
+
+# Test 4b: parse comments rejected when jsonc=false
+try {
+  json.parse('// comment\n{"a": 1}', jsonc=false)
+  assert(false, "jsonc=false should reject comments")
+} catch e : JSONDecodeError {
+  # expected
+} catch e {
+  assert(false, "should throw JSONDecodeError, got: " + type(e).name)
+}
 
 # Test 5: NaN always rejected
 try {

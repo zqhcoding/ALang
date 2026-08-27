@@ -107,13 +107,13 @@ try {
 } catch e : JSONDecodeError {
 }
 
-# Trailing comma rejected in strict mode, accepted in lenient mode
+# Trailing comma rejected when jsonc=false, accepted by default (jsonc=true)
 try {
-  r5 = json.parse('{"x": 1, "y": 2,}')
-  assert(false, "trailing comma should throw in strict mode")
+  r5 = json.parse('{"x": 1, "y": 2,}', jsonc=false)
+  assert(false, "trailing comma should throw when jsonc=false")
 } catch e : JSONDecodeError {
 }
-r5b = json.parse('{"x": 1, "y": 2,}', strict=false)
+r5b = json.parse('{"x": 1, "y": 2,}')
 assert(type(r5b).name == "dict")
 
 # Type mismatch: non-string arg throws TypeError

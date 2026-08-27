@@ -40,7 +40,7 @@ static LangSlot ThrowJsonDecodeError(LangModuleApi *api, const std::string &text
 }
 
 // ============================================================
-// Lenient preprocessor (strict=false): strip comments outside strings and
+// JSONC preprocessor (jsonc=true): strip comments outside strings and
 // remove trailing commas before '}' or ']'. NaN/Infinity are rejected.
 // Returns false if a NaN/Infinity token is found.
 // ============================================================
@@ -57,7 +57,7 @@ static bool JsonScanToken(const std::string &s, size_t &i, const char *word) {
   return false;
 }
 
-static bool StripLenientNoise(const std::string &in, std::string &out) {
+static bool StripJsoncNoise(const std::string &in, std::string &out) {
   out.clear();
   out.reserve(in.size());
   bool inString = false;
@@ -375,14 +375,14 @@ LangSlot JsonParse(LangModuleApi *api, LangSlot *args, int argc) {
   }
   std::string text = args[0].value.strVal;
 
-  bool strict = true;
+  bool jsonc = true;
   if (argc >= 2) {
-    strict = !(args[1].type == LANG_SLOT_BOOL && args[1].value.boolVal == 0);
+    jsonc = !(args[1].type == LANG_SLOT_BOOL && args[1].value.boolVal == 0);
   }
 
   std::string effective = text;
-  if (!strict) {
-    if (!StripLenientNoise(text, effective)) {
+  if (jsonc) {
+    if (!StripJsoncNoise(text, effective)) {
       return ThrowJsonDecodeError(api, text, 0, "parse: NaN/Infinity are not valid JSON");
     }
   }

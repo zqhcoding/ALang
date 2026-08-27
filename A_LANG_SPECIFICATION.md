@@ -9515,9 +9515,12 @@ import os
 <: os.hostname()  # "myserver" 或 "MacBook-Pro"
 ```
 
-#### 12.3.10 json 模块（JSON）
+#### 12.3.10 json 模块（JSON / JSONC）
 
 `json` 模块提供 JSON 解析和序列化功能，底层使用 cJSON v1.7.18。
+
+`parse` / `loads` 默认按 JSONC（JSON with Comments，VSCode/Microsoft 生态的事实标准）解析，
+即接受 `jsonc=true` 的输入；显式 `jsonc=false` 时退回标准 JSON。
 
 **导入方式：**
 ```al
@@ -9528,23 +9531,23 @@ import json
 
 | 函数 | 签名 | 状态 |
 |---|---|---|
-| `json.parse(text, strict)` | `(str[, bool=true]) -> any` | 已有，扩展参数 |
+| `json.parse(text, jsonc)` | `(str[, bool=true]) -> any` | 已有，扩展参数 |
 | `json.stringify(value, indent, sortKeys)` | `(any[, int\|void[, bool]]) -> str` | 已有，行为变更 |
 | `json.loads` | `(str[, bool=true]) -> any` | 已有（`parse` 别名） |
 | `json.dumps` | `(any[, int\|void[, bool]]) -> str` | 已有（`stringify` 别名） |
 
 ---
 
-##### `json.parse(text, strict=true)`
+##### `json.parse(text, jsonc=true)`
 
-**签名**：`(text: str, strict: bool = true) -> any`
+**签名**：`(text: str, jsonc: bool = true) -> any`
 
 **参数**：
 
 | 参数 | 类型 | 必填 | 默认值 | 说明 |
 |---|---|---|---|---|
-| `text` | str | 是 | — | JSON 文本 |
-| `strict` | bool | 否 | `true` | `true`：严格模式（标准 JSON）；`false`：宽松模式（容忍尾逗号、`//`/`/* */` 注释） |
+| `text` | str | 是 | — | JSON / JSONC 文本 |
+| `jsonc` | bool | 否 | `true` | `true`：按 JSONC 解析（含注释、尾逗号）；`false`：标准 JSON |
 
 **返回值**：`any` — 解析后的值，类型映射见下表：
 
@@ -9565,13 +9568,13 @@ import json
 | 异常 | 触发条件 | 附加字段 |
 |---|---|---|
 | `TypeError` | 参数类型不匹配 | — |
-| `JSONDecodeError` | `strict=true` 且文本非法 | `.position` `.line` `.col` `.doc` |
+| `JSONDecodeError` | `jsonc=false` 且文本非法 | `.position` `.line` `.col` `.doc` |
 | `JSONDecodeError` | `NaN`/`Infinity` 字面量（标准 JSON 禁止） | 同上 |
-| `JSONDecodeError` | `strict=false` 仍无法解析 | 同上 |
+| `JSONDecodeError` | `jsonc=true` 仍无法解析 | 同上 |
 
 **边界情形**：
-- 严格模式拒绝：尾逗号（`{"a":1,}`）、注释、`NaN`、`Infinity`、单引号字符串、**尾随非空白数据**（`{"x":1} extra` 抛 `JSONDecodeError`）
-- 宽松模式：容忍尾逗号、`//` 行注释、`/* */` 块注释、尾随非空白数据；仍拒绝 `NaN`/`Infinity`
+- `jsonc=false`（标准 JSON）：拒绝 尾逗号（`{"a":1,}`）、注释、`NaN`、`Infinity`、单引号字符串、**尾随非空白数据**（`{"x":1} extra` 抛 `JSONDecodeError`）
+- `jsonc=true`（默认，JSONC）：接受 `//` 行注释、`/* */` 块注释、尾逗号、尾随非空白数据；仍拒绝 `NaN`/`Infinity`、单引号字符串（JSONC 同 JSON，不允许单引号；单引号是 JSON5 的特性）
 - 顶层标量（`5`、`true`、`"hi"`、`null`）返对应标量类型
 - 空字符串抛 `JSONDecodeError`
 - 非字符串参数（`json.parse(42)`）抛 `TypeError`
@@ -9594,16 +9597,16 @@ data = json.parse("{\"name\": \"Alice\", \"age\": 30}")
 <: type(json.parse("[1,2]")).name    # "list"
 <: type(json.parse("{}")).name       # "dict"
 
-# 用例 3：严格模式拒绝尾逗号
+# 用例 3：标准 JSON 模式（jsonc=false）拒绝尾逗号
 try {
-  json.parse("{\"a\": 1,}")  # 严格模式抛 JSONDecodeError
+  json.parse("{\"a\": 1,}", jsonc=false)  # 抛 JSONDecodeError
 } catch e : JSONDecodeError {
   <: "位置 " + e.position + ": " + e.message
 }
 
-# 用例 4：宽松模式容忍尾逗号与注释
+# 用例 4：默认 JSONC 模式容忍尾逗号与注释
 text = "{\n  // comment\n  \"a\": 1, /* inline */\n  \"b\": 2,\n}"
-data = json.parse(text, strict=false)
+data = json.parse(text)
 assert(data.a == 1 && data.b == 2)
 
 # 用例 5：NaN/Infinity 始终拒绝
@@ -9694,7 +9697,7 @@ assert(restored.tags[0] == "a")
 
 ##### `json.loads` / `json.dumps`
 
-- `json.loads(text, strict=true)` — `parse` 的别名
+- `json.loads(text, jsonc=true)` — `parse` 的别名
 - `json.dumps(value, indent=void, sortKeys=false)` — `stringify` 的别名
 
 行为完全等同主函数，仅为兼容 Python 风格命名。
