@@ -29,24 +29,48 @@ assert(result2.contains("0") || result2.contains("1") || result2.contains("2") |
        result2.contains("4") || result2.contains("5") || result2.contains("6") || result2.contains("7") ||
        result2.contains("8") || result2.contains("9"))
 
-# Type mismatch returns void (sync, not in coroutine)
-r1 = socket.dnsResolve(42)
-assert(r1 == void)
+# Type mismatch throws TypeError (SPEC §12.3.2)
+try {
+    socket.dnsResolve(42)
+    assert(false, "dnsResolve(42) should throw TypeError")
+} catch e : TypeError {
+    # expected
+} catch e {
+    assert(false, "should throw TypeError, got: " + type(e).name)
+}
 
-r2 = socket.dnsResolve(void)
-assert(r2 == void)
+try {
+    socket.dnsResolve(void)
+    assert(false, "dnsResolve(void) should throw TypeError")
+} catch e : TypeError {
+    # expected
+} catch e {
+    assert(false, "should throw TypeError, got: " + type(e).name)
+}
 
-r3 = socket.dnsResolve()
-assert(r3 == void)
+try {
+    socket.dnsResolve()
+    assert(false, "dnsResolve() should throw TypeError")
+} catch e : TypeError {
+    # expected
+} catch e {
+    assert(false, "should throw TypeError, got: " + type(e).name)
+}
 
-# Non-existent host returns empty string (impl-defined) or void
+# Non-existent host throws DnsError (SPEC §12.3.2)
 function ResolveNonExistent() {
-    return socket.dnsResolve("this-host-does-not-exist-123456789.invalid")
+    try {
+        socket.dnsResolve("zzzz.invalid")
+        return "should_have_thrown"
+    } catch e : DnsError {
+        return "dns_error"
+    } catch e {
+        return "wrong_type:" + type(e).name
+    }
 }
 
 c3 = co ResolveNonExistent()
 result3 = c3.result
-# Impl-defined: may return empty string or void for unresolvable hosts
-assert(result3 == "" || result3 == void)
+assert(result3 == "dns_error", "unresolvable host should throw DnsError, got: " + result3)
 
 print("test_socket_dns: PASS")

@@ -5,7 +5,7 @@ import http
 # Test 1: dnsResolve failure throws DnsError (was returning "")
 function TryBadDns() {
   try {
-    socket.dnsResolve("nonexistent.invalid.domain.xyz")
+    socket.dnsResolve("zzzz.invalid")
     return "should_have_thrown"
   } catch e : DnsError {
     return "dns_error"

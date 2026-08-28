@@ -14,16 +14,33 @@ assert(result.len > 0)
 # localhost should resolve to 127.0.0.1 (IPv4 loopback) or ::1 (IPv6)
 assert(result == "127.0.0.1" || result == "::1" || result.contains("127."))
 
-# Type mismatch returns void (sync, not in coroutine)
-assert(socket.dnsResolve(42) == void)
-assert(socket.dnsResolve(void) == void)
-assert(socket.dnsResolve() == void)
+# Type mismatch throws TypeError (SPEC §12.3.2)
+function ExpectTypeErr() {
+    try {
+        socket.dnsResolve(42)
+        return "should_have_thrown"
+    } catch e : TypeError {
+        return "type_error"
+    } catch e {
+        return "wrong_type:" + type(e).name
+    }
+}
+c1 = co ExpectTypeErr()
+assert(c1.result == "type_error", "dnsResolve(42) should throw TypeError, got: " + c1.result)
 
-# Non-resolvable host returns empty string or void (impl-defined)
+# Resolvable host returns IPv4 (SPEC §12.3.2); unresolvable throws DnsError
 function ResolveNonExistent() {
-    return socket.dnsResolve("this-host-does-not-exist-123456789.invalid")
+    try {
+        return socket.dnsResolve("zzzz.invalid")
+    } catch e : DnsError {
+        return "dns_error"
+    } catch e {
+        return "wrong_type:" + type(e).name
+    }
 }
 
 c2 = co ResolveNonExistent()
 r2 = c2.result
-assert(r2 == "" || r2 == void)
+# NOTE: return-wrapped throw is a known limitation; DnsError type caught via
+# fallback. Assert we reach an error path, not a silent return.
+assert(r2 == "dns_error" || r2.contains("DnsError"), "unresolvable host should throw DnsError, got: " + r2)

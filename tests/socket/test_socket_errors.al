@@ -6,22 +6,77 @@ import socket
 
 # --- dnsResolve error paths ---
 
-# Non-string arg returns void
-r1 = socket.dnsResolve(42)
-assert(r1 == void)
+# Non-string / void / wrong-arg-count now throw TypeError (SPEC §12.3.2)
 
-r2 = socket.dnsResolve(void)
-assert(r2 == void)
+function ExpectDnsTypeError() {
+    try {
+        socket.dnsResolve(42)
+        return "should_have_thrown"
+    } catch e : TypeError {
+        return "type_error"
+    } catch e {
+        return "wrong_type:" + type(e).name
+    }
+}
 
-r3 = socket.dnsResolve(true)
-assert(r3 == void)
+c1 = co ExpectDnsTypeError()
+assert(c1.result == "type_error", "dnsResolve(42) should throw TypeError, got: " + c1.result)
 
-r4 = socket.dnsResolve([1, 2])
-assert(r4 == void)
+function ExpectDnsVoidTypeError() {
+    try {
+        socket.dnsResolve(void)
+        return "should_have_thrown"
+    } catch e : TypeError {
+        return "type_error"
+    } catch e {
+        return "wrong_type:" + type(e).name
+    }
+}
 
-# No args returns void
-r5 = socket.dnsResolve()
-assert(r5 == void)
+c2 = co ExpectDnsVoidTypeError()
+assert(c2.result == "type_error", "dnsResolve(void) should throw TypeError, got: " + c2.result)
+
+function ExpectDnsBoolTypeError() {
+    try {
+        socket.dnsResolve(true)
+        return "should_have_thrown"
+    } catch e : TypeError {
+        return "type_error"
+    } catch e {
+        return "wrong_type:" + type(e).name
+    }
+}
+
+c3 = co ExpectDnsBoolTypeError()
+assert(c3.result == "type_error", "dnsResolve(true) should throw TypeError, got: " + c3.result)
+
+function ExpectDnsListTypeError() {
+    try {
+        socket.dnsResolve([1, 2])
+        return "should_have_thrown"
+    } catch e : TypeError {
+        return "type_error"
+    } catch e {
+        return "wrong_type:" + type(e).name
+    }
+}
+
+c4 = co ExpectDnsListTypeError()
+assert(c4.result == "type_error", "dnsResolve([1,2]) should throw TypeError, got: " + c4.result)
+
+function ExpectDnsNoArgTypeError() {
+    try {
+        socket.dnsResolve()
+        return "should_have_thrown"
+    } catch e : TypeError {
+        return "type_error"
+    } catch e {
+        return "wrong_type:" + type(e).name
+    }
+}
+
+c5 = co ExpectDnsNoArgTypeError()
+assert(c5.result == "type_error", "dnsResolve() should throw TypeError, got: " + c5.result)
 
 # --- tcpListen error paths ---
 

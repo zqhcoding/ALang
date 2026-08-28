@@ -420,14 +420,26 @@ class _Logger {
     }
 
     method callHandlers(record) {
+        handled = callHandlersRec(record)
+        if !handled && lastResort != void {
+            if isEnabledFor(WARNING) {
+                lastResort.handle(record)
+            }
+        }
+    }
+
+    method callHandlersRec(record) {
+        hadHandler = _handlers.len > 0
         i = 0
         while i < _handlers.len {
             _handlers[i].handle(record)
             i = i + 1
         }
         if propagate && parent != void {
-            parent.callHandlers(record)
+            parentHandled = parent.callHandlersRec(record)
+            if parentHandled { hadHandler = true }
         }
+        return hadHandler
     }
 
     method makeRecord(level, msg) {
@@ -612,4 +624,34 @@ function critical(msg) {
 function levelName(level) { return getLevelName(level) }
 function formatMessage(name, level, message) {
     return "[" + name + "] " + getLevelName(level) + ": " + message
+}
+
+# ============================================================
+# shutdown and lastResort
+# ============================================================
+
+# Fallback handler used when a logger has no handlers configured.
+# Mirrors Python's logging.lastResort: a StreamHandler writing to stderr
+# at WARNING level.
+class _LastResort(_StreamHandler) {
+}
+
+lastResort = _LastResort()
+lastResort.setLevel(WARNING)
+
+# Close all handlers attached to all known loggers. Idempotent.
+# Iterates the logger registry and calls .close() on every handler; safe
+# to call multiple times (subsequent calls are no-ops on already-closed
+# handlers).
+function shutdown() {
+    for name : _loggers.keys() {
+        lg = _loggers[name]
+        if lg != void {
+            for h : lg.handlers() {
+                if h != void {
+                    h.close()
+                }
+            }
+        }
+    }
 }

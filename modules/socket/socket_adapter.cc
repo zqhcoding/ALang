@@ -558,10 +558,12 @@ LangSlot SocketDnsResolve(LangModuleApi *api, LangSlot *args, int argc) {
       return result;
     }
     SocketContextFree(ctx);
-    return api->MakeString("");
+    api->ThrowTypedError(api, "DnsError", "DNS resolution failed");
+    return api->MakeVoid();
   }
 
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
+    api->ThrowTypedError(api, "TypeError", "dnsResolve requires a hostname string");
     return api->MakeVoid();
   }
 

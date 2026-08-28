@@ -6854,7 +6854,7 @@ void VM::InstCallIntrin(ssize_t offset) {
           resultSlot = Slot::Bool(false);
           break;
         case SlotObject: {
-          // SPEC §18.6: empty containers are falsy; non-empty are truthy.
+          // empty containers are falsy; non-empty are truthy.
           Object *o = arg.GetObject();
           if (o == nullptr) {
             resultSlot = Slot::Bool(false);
@@ -6895,7 +6895,7 @@ void VM::InstCallIntrin(ssize_t offset) {
           break;
         case SlotString: {
           const char *s = arg.GetString()->c_str();
-          // SPEC §18.6: base-0 prefix with invalid octal digits (e.g. "08"/"09")
+          // base-0 prefix with invalid octal digits (e.g. "08"/"09")
           // must throw ValueError, not silently parse as decimal.
           if (s[0] == '0' && (s[1] == 'x' || s[1] == 'X' || s[1] == 'b' || s[1] == 'B' || s[1] == 'o' || s[1] == 'O')) {
             // Hex/binary/octal with explicit prefix: stoll handles validation
@@ -7181,7 +7181,7 @@ void VM::InstCallIntrin(ssize_t offset) {
       break;
     }
     case intrinsic::IntrinsicType_print: {
-      // SPEC §18.6: print(...any) - variadic args, space-separated, no newline.
+      // print(...any) - variadic args, space-separated, no newline.
       const size_t stackSize = CurrentStack().Size();
       for (size_t i = 0; i < argsSize; ++i) {
         if (i > 0) {
@@ -7194,7 +7194,7 @@ void VM::InstCallIntrin(ssize_t offset) {
     }
     case intrinsic::IntrinsicType_assert: {
       // assert(cond) or assert(cond, message)
-      // SPEC §18.6: accepts any truthy value (not just SlotBool); failure
+      // accepts any truthy value (not just SlotBool); failure
       // throws AssertionError (Error subclass), not RuntimeError.
       const size_t stackSize = CurrentStack().Size();
       const auto &condSlot = CurrentStack()[stackSize - argsSize];
@@ -7695,7 +7695,7 @@ void VM::InstCallIntrin(ssize_t offset) {
     }
     case intrinsic::IntrinsicType_min:
     case intrinsic::IntrinsicType_max: {
-      // SPEC §18.6: min/max accept variadic numeric args or a single list.
+      // min/max accept variadic numeric args or a single list.
       // int+int -> int; any float involved -> float.
       const bool wantMin = intrinsicSlot.GetIntrinsic() == intrinsic::IntrinsicType_min;
       if (argsSize == 0) {
@@ -7772,7 +7772,7 @@ void VM::InstCallIntrin(ssize_t offset) {
       break;
     }
     case intrinsic::IntrinsicType_exit: {
-      // SPEC §18.6: exit(code) throws SystemExit carrying .code (mirrors
+      // exit(code) throws SystemExit carrying .code (mirrors
       // sys.exit). Uncaught SystemExit terminates the process with `code`.
       if (argsSize > 1) {
         throw RuntimeError("error: exit() takes at most 1 argument", GetCurrentFileName(), GetCurrentLineno(),
@@ -7794,7 +7794,7 @@ void VM::InstCallIntrin(ssize_t offset) {
       throw err;
     }
     case intrinsic::IntrinsicType_input: {
-      // SPEC §18.6: input(prompt=void) -> str|void — Python-style: always
+      // input(prompt=void) -> str|void — Python-style: always
       // returns the line as a string (no type inference); EOF returns void.
       // Optional prompt string is printed to stdout before reading.
       if (argsSize > 1) {
@@ -8007,7 +8007,7 @@ void VM::InstCallIntrin(ssize_t offset) {
       break;
     }
     case intrinsic::IntrinsicType_println: {
-      // SPEC §18.6: println(...any) - variadic args, space-separated, with trailing newline.
+      // println(...any) - variadic args, space-separated, with trailing newline.
       const size_t stackSize = CurrentStack().Size();
       for (size_t i = 0; i < argsSize; ++i) {
         if (i > 0) {
@@ -8019,7 +8019,7 @@ void VM::InstCallIntrin(ssize_t offset) {
       break;
     }
     case intrinsic::IntrinsicType_eprint: {
-      // SPEC §18.6: eprint(...any) - variadic args, space-separated, to stderr, no newline.
+      // eprint(...any) - variadic args, space-separated, to stderr, no newline.
       const size_t stackSize = CurrentStack().Size();
       for (size_t i = 0; i < argsSize; ++i) {
         if (i > 0) {
