@@ -1162,6 +1162,36 @@ void PopulateModuleApi(LangModuleApi *api, VM *vm, Object *namespaceObj) {
     }
     return list;
   };
+  api->CallModuleFunction = [](LangModuleApi *api, const char *moduleName, const char *funcName,
+                               LangSlot *args, int argc) -> LangSlot {
+    auto *vm = static_cast<VM *>(api->vm);
+    if (vm == nullptr || moduleName == nullptr || funcName == nullptr) {
+      return api->MakeVoid();
+    }
+    auto &cache = vm->GetNativeModuleCache();
+    auto it = cache.find(moduleName);
+    if (it == cache.end()) {
+      return api->MakeVoid();
+    }
+    Object *ns = it->second.namespaceObj;
+    if (ns == nullptr) {
+      return api->MakeVoid();
+    }
+    uint32_t nameId = vm->FindNameId(funcName);
+    auto *slotPtr = ns->attrs.Find(nameId);
+    if (slotPtr == nullptr || slotPtr->Type() != SlotNativeFunc) {
+      return api->MakeVoid();
+    }
+    auto *nf = slotPtr->GetNativeFunc();
+    LangNativeFunc nativeFunc = reinterpret_cast<LangNativeFunc>(nf->func);
+    auto *apiStruct = static_cast<LangModuleApi *>(nf->api);
+    bool yielded = false;
+    Slot result = vm->CallNativePublic(nativeFunc, apiStruct, args, argc, &yielded);
+    if (yielded) {
+      return api->MakeVoid();
+    }
+    return vm::ConvertVmSlotToLangSlot(vm, result);
+  };
   api->RegisterCoroContextCleanup = ApiRegisterCoroContextCleanup;
   api->GetEventLoop = ApiGetEventLoop;
   api->PostEventLoopCallback = ApiPostEventLoopCallback;

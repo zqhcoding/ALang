@@ -14593,6 +14593,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
     caughtFilename = filename();
     e.setFilename(caughtFilename);
     coroExceptionMsg_ = e.what();
+    coroExceptionClassName_ = e.className();
     coroExceptionLineno_ = e.lineno();
     coroExceptionColStart_ = e.colStart();
     coroExceptionColLen_ = e.colLen();
@@ -14672,12 +14673,19 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
     // the main VM frame has been restored and GetCurrentXxx() would return main state.
     const std::string kCoroErrPrefix = "error: unhandled exception in coroutine: ";
     const std::string &msg = coroExceptionMsg_;
-    if (msg.size() >= kCoroErrPrefix.size() && msg.compare(0, kCoroErrPrefix.size(), kCoroErrPrefix) == 0) {
-      throw RuntimeError(msg, caughtFilename, coroExceptionLineno_, coroExceptionColStart_, coroExceptionColLen_);
-    } else {
-      throw RuntimeError(kCoroErrPrefix + msg, caughtFilename, coroExceptionLineno_, coroExceptionColStart_,
-                         coroExceptionColLen_);
+    std::string fullMsg = msg;
+    if (msg.size() < kCoroErrPrefix.size() || msg.compare(0, kCoroErrPrefix.size(), kCoroErrPrefix) != 0) {
+      fullMsg = kCoroErrPrefix + msg;
     }
+    RuntimeError rethrowed(fullMsg, caughtFilename, coroExceptionLineno_, coroExceptionColStart_,
+                            coroExceptionColLen_);
+    // Preserve the original Exception subclass name (e.g. SystemExit) so the
+    // outer Run() can detect it and convert to a process exit instead of an
+    // error report.
+    if (!coroExceptionClassName_.empty()) {
+      rethrowed.setClassName(coroExceptionClassName_);
+    }
+    throw rethrowed;
   }
 
   // Restore the caller's yield flag so sibling coroutine slices cannot leak

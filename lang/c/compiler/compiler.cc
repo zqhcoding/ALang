@@ -572,6 +572,18 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
     targetColLen = 1;
   }
 
+  // Pre-mark a module-scope intrinsic-named target as user-assigned BEFORE
+  // compiling the RHS so a forward-referenced RHS lookup (e.g. `sum = sum + n`)
+  // picks LoadLocal instead of LoadIntrin (which would push the builtin sum()
+  // intrinsic slot and break the binary op).
+  if (target->type == ExprType_Name && CurrentCode().type == CodeModule) {
+    const auto &tname = *target->expr.Name.identifier;
+    auto tindex = FindSymbolIndex(tname);
+    if (tindex >= 0 && tindex < intrinsicSize_) {
+      moduleScopeUserAssignedIntrinsics_.insert(tindex);
+    }
+  }
+
   // Handle value first (push to stack)
   CallExprHandler(stmt->stmt.Assign.value);
 
@@ -6834,7 +6846,13 @@ bool Compiler::CompileName(ExprConstPtr expr) {
       // scope. In function scopes FindSymbolIndex searches the function's own
       // pool, whose low indices hold params/locals (a param at index 0 must
       // not be mistaken for the bool intrinsic).
-      if (CurrentCode().type == CodeModule && localIndex >= 0 && localIndex < intrinsicSize_) {
+      //
+      // EXCEPTION: when the user has assigned to this name in module scope
+      // (e.g. `sum = sum + n` shadowing the builtin sum()), use LoadLocal so
+      // the user's variable value is loaded instead of the intrinsic slot.
+      if (CurrentCode().type == CodeModule && localIndex >= 0 && localIndex < intrinsicSize_ &&
+          moduleScopeUserAssignedIntrinsics_.find(localIndex) ==
+              moduleScopeUserAssignedIntrinsics_.end()) {
         InstCall load = {.inst = Inst_LoadIntrin,
                          .offset = localIndex,
                          .lineno = lineno,
@@ -6961,7 +6979,13 @@ bool Compiler::CompileName(ExprConstPtr expr) {
     // If this name is a known intrinsic, emit LoadIntrin so bare references
     // like isinstance(42, int) push the intrinsic type descriptor instead of
     // loading an uninitialized global variable.
-    if (globalIndex >= 0 && globalIndex < intrinsicSize_) {
+    //
+    // EXCEPTION: when the user has assigned to this name in module scope
+    // (e.g. `sum = sum + n` shadowing the builtin sum()), use LoadGlobal so
+    // the user's variable value is loaded instead of the intrinsic slot.
+    if (globalIndex >= 0 && globalIndex < intrinsicSize_ &&
+        moduleScopeUserAssignedIntrinsics_.find(globalIndex) ==
+            moduleScopeUserAssignedIntrinsics_.end()) {
       InstCall load = {.inst = Inst_LoadIntrin,
                        .offset = globalIndex,
                        .lineno = lineno,

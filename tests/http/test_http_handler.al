@@ -30,22 +30,22 @@ time.sleep(0.1)
 
 // Test GET /hello
 result1 = http.get("http://127.0.0.1:18999/hello")
-<: result1
-assert(result1 == "Hello World!")
+<: result1.body
+assert(result1.body == "Hello World!")
 
 // Test GET /other
 result2 = http.get("http://127.0.0.1:18999/other")
-<: result2
-assert(result2 == "OK: /other")
+<: result2.body
+assert(result2.body == "OK: /other")
 
 // Test POST /echo
 result3 = http.post("http://127.0.0.1:18999/echo", "test body")
-<: result3
-assert(result3 == "ECHO: test body")
+<: result3.body
+assert(result3.body == "ECHO: test body")
 
 // Test POST without matching path (falls through to "Not Found")
 result4 = http.post("http://127.0.0.1:18999/unknown", "")
-<: result4
-assert(result4 == "Not Found")
+<: result4.body
+assert(result4.body == "Not Found")
 
 <: "PASS"

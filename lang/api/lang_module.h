@@ -398,6 +398,14 @@ struct LangModuleApi {
   // Return a list of loaded module names (for sys.modules()). Appended at
   // the struct tail for ABI compatibility with already-built modules.
   LangSlot (*GetLoadedModules)(LangModuleApi *api);
+
+  // Look up `funcName` in module `moduleName`'s namespace and call it with
+  // the given positional args. Returns the result, or a void slot if the
+  // module/function is not found (callers that need a typed error should
+  // detect the void and throw via ThrowTypedError). Appended at the struct
+  // tail for ABI compatibility with already-built modules.
+  LangSlot (*CallModuleFunction)(LangModuleApi *api, const char *moduleName, const char *funcName,
+                                  LangSlot *args, int argc);
 };
 
 // ---------- Module entry point ----------

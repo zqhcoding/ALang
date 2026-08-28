@@ -22,7 +22,17 @@ struct HttpHvResult {
   int status;
   char *body;
   int bodyLen;
+  // Response headers as parallel arrays of NUL-terminated strings. numHeaders
+  // entries each. Owned by the result (HttpHvResultFree must free them).
+  char **headerNames;
+  char **headerValues;
+  int numHeaders;
 };
+
+// Free a HttpHvResult and its owned buffers (body + header arrays). Safe to
+// call with nullptr. The HttpOnResponse adapter steals result->body by
+// nulling it; this helper still frees the header arrays in that case.
+void HttpHvResultFree(HttpHvResult *result);
 
 typedef void (*HttpHvCallback)(void *ctx, HttpHvResult *result);
 

@@ -19,9 +19,9 @@ r2 = c2.result
 r3 = c3.result
 
 <: "all three concurrent requests completed"
-assert(type(r1) == type("hi"))
-assert(type(r2) == type("hi"))
-assert(type(r3) == type("hi"))
+assert(type(r1).name == "object")
+assert(type(r2).name == "object")
+assert(type(r3).name == "object")
 
 http.close(srv)
 <: "PASS"

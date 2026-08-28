@@ -57,14 +57,24 @@ static void HttpOnResponse(void *ctxPtr, HttpHvResult *result) {
     result->body = nullptr;
     ctx->resultInt = result->bodyLen;
     ctx->resultType = 3;
+    ctx->resultStatus = result->status;
+    // Steal the headers arrays; null out on the result so HttpHvResultFree
+    // does not double-free them.
+    ctx->resultHeaderNames = result->headerNames;
+    ctx->resultHeaderValues = result->headerValues;
+    ctx->resultNumHeaders = result->numHeaders;
+    result->headerNames = nullptr;
+    result->headerValues = nullptr;
+    result->numHeaders = 0;
 
-    hlogi("[HTTP] <<< status=%d bodyLen=%d", result->status, result->bodyLen);
+    hlogi("[HTTP] <<< status=%d bodyLen=%d headers=%d", result->status, result->bodyLen, ctx->resultNumHeaders);
     if (result->bodyLen == 0) {
       hlogw("[HTTP] Empty body! status=%d", result->status);
     }
   } else {
     ctx->resultStr = nullptr;
     ctx->resultType = 0;
+    ctx->resultStatus = 0;
 
     if (result != nullptr) {
       hloge("[HTTP] <<< status=%d (body is null)", result->status);
@@ -77,16 +87,142 @@ static void HttpOnResponse(void *ctxPtr, HttpHvResult *result) {
   HttpResumeCoro(api, ctx->langCoro, ctx);
 }
 
+// -----------------------------------------------------------------------------
+// Response object construction helpers (SPEC §12.3.3 http Response).
+// -----------------------------------------------------------------------------
+
+// Native side-context for a Response object. Holds the raw body bytes (so
+// .bytes() can return them) and the body as a UTF-8 string (for .json()).
+// Freed by HttpResponseFinalize when the object is GC'd.
+struct HttpResponseCtx {
+  char *bodyStr;     // NUL-terminated UTF-8 body (for .json/.body fallback)
+  size_t bodyLen;    // raw byte length (may differ from strlen if embedded NULs)
+};
+
+static void HttpResponseCtxFree(HttpResponseCtx *rc) {
+  if (rc == nullptr) {
+    return;
+  }
+  free(rc->bodyStr);
+  free(rc);
+}
+
+// Response.bytes() -> bytes
+static LangSlot HttpResponseBytes(LangModuleApi *api, LangSlot *args, int argc) {
+  LangSlot ctxSlot = api->GetAttr(api, api->namespaceObj, "__ctx");
+  if (ctxSlot.type != LANG_SLOT_PTR || ctxSlot.value.ptrVal == nullptr) {
+    return api->MakeBytes(api, "", 0);
+  }
+  auto *rc = static_cast<HttpResponseCtx *>(ctxSlot.value.ptrVal);
+  return api->MakeBytes(api, rc->bodyStr, rc->bodyLen);
+}
+
+// Response.json() -> any (parses body via the json module; throws on failure)
+static LangSlot HttpResponseJson(LangModuleApi *api, LangSlot *args, int argc) {
+  LangSlot ctxSlot = api->GetAttr(api, api->namespaceObj, "__ctx");
+  if (ctxSlot.type != LANG_SLOT_PTR || ctxSlot.value.ptrVal == nullptr) {
+    return api->MakeVoid();
+  }
+  auto *rc = static_cast<HttpResponseCtx *>(ctxSlot.value.ptrVal);
+  LangSlot bodyArg = api->MakeString(rc->bodyStr);
+  LangSlot parseResult = api->CallModuleFunction(api, "json", "parse", &bodyArg, 1);
+  return parseResult;
+}
+
+// Finalizer — free the HttpResponseCtx when the object is GC'd.
+static LangSlot HttpResponseFinalize(LangModuleApi *api, LangSlot *args, int argc) {
+  LangSlot ctxSlot = api->GetAttr(api, api->namespaceObj, "__ctx");
+  if (ctxSlot.type == LANG_SLOT_PTR && ctxSlot.value.ptrVal != nullptr) {
+    HttpResponseCtxFree(static_cast<HttpResponseCtx *>(ctxSlot.value.ptrVal));
+    LangSlot nullSlot = api->MakeVoid();
+    nullSlot.type = LANG_SLOT_PTR;
+    nullSlot.value.ptrVal = nullptr;
+    api->SetAttr(api, api->namespaceObj, "__ctx", nullSlot);
+  }
+  return api->MakeVoid();
+}
+
+// Build a Response object from a completed HttpContext. Takes ownership of
+// nothing — the body string is copied (deep) into the ResponseCtx so the
+// caller is free to release the HttpContext afterwards. Returns void when
+// the request failed entirely (no HTTP response received).
+static LangSlot HttpMakeResponseObject(LangModuleApi *api, HttpContext *ctx) {
+  // No body and no status means the request never produced an HTTP response
+  // (connection refused, DNS failure, timeout). Surface void so callers can
+  // distinguish a true failure from a successful empty-body response.
+  if (ctx == nullptr || (ctx->resultStr == nullptr && ctx->resultStatus == 0 &&
+                         ctx->resultType == 0)) {
+    return api->MakeVoid();
+  }
+  LangSlot obj = api->MakeObject(api);
+
+  // Body as string (UTF-8; NUL-terminated by adapter contract). Falls back
+  // to "" when the request produced no body (e.g. HEAD).
+  const char *bodyCStr = (ctx != nullptr && ctx->resultStr != nullptr) ? ctx->resultStr : "";
+  long bodyLen = (ctx != nullptr) ? static_cast<long>(ctx->resultInt) : 0;
+  int status = (ctx != nullptr) ? ctx->resultStatus : 0;
+
+  api->SetAttr(api, obj.value.objVal, "body", api->MakeString(bodyCStr));
+  api->SetAttr(api, obj.value.objVal, "status", api->MakeInt(static_cast<int64_t>(status)));
+  api->SetAttr(api, obj.value.objVal, "ok", api->MakeBool((status >= 200 && status <= 299) ? 1 : 0));
+
+  // contentType: scan headers for Content-Type (case-insensitive match).
+  const char *contentType = "";
+  if (ctx != nullptr && ctx->resultHeaderNames != nullptr) {
+    for (int i = 0; i < ctx->resultNumHeaders; ++i) {
+      const char *hn = ctx->resultHeaderNames[i];
+      if (hn == nullptr) {
+        continue;
+      }
+      // Case-insensitive compare against "content-type".
+      if (strcasecmp(hn, "content-type") == 0) {
+        contentType = ctx->resultHeaderValues[i] != nullptr ? ctx->resultHeaderValues[i] : "";
+        break;
+      }
+    }
+  }
+  api->SetAttr(api, obj.value.objVal, "contentType", api->MakeString(contentType));
+
+  // headers dict: copy each header (skip __ctx which we add below).
+  LangSlot headersDict = api->MakeDict(api);
+  if (ctx != nullptr && ctx->resultHeaderNames != nullptr) {
+    for (int i = 0; i < ctx->resultNumHeaders; ++i) {
+      const char *hn = ctx->resultHeaderNames[i];
+      const char *hv = ctx->resultHeaderValues[i];
+      if (hn == nullptr || hv == nullptr) {
+        continue;
+      }
+      api->DictPut(api, &headersDict, api->MakeString(hn), api->MakeString(hv));
+    }
+  }
+  api->SetAttr(api, obj.value.objVal, "headers", headersDict);
+
+  // Per-object side context holding the raw body bytes for .bytes()/.json().
+  auto *rc = static_cast<HttpResponseCtx *>(calloc(1, sizeof(HttpResponseCtx)));
+  rc->bodyLen = static_cast<size_t>(bodyLen > 0 ? bodyLen : 0);
+  rc->bodyStr = (char *)malloc(rc->bodyLen + 1);
+  if (rc->bodyStr != nullptr) {
+    memcpy(rc->bodyStr, bodyCStr, rc->bodyLen);
+    rc->bodyStr[rc->bodyLen] = '\0';
+  }
+  LangSlot ctxSlot;
+  ctxSlot.type = LANG_SLOT_PTR;
+  ctxSlot.value.ptrVal = rc;
+  api->SetAttr(api, obj.value.objVal, "__ctx", ctxSlot);
+
+  api->RegisterObjectMethod(api, obj.value.objVal, "bytes", HttpResponseBytes, 0);
+  api->RegisterObjectMethod(api, obj.value.objVal, "json", HttpResponseJson, 0);
+  api->RegisterObjectMethod(api, obj.value.objVal, "__finalize", HttpResponseFinalize, 0);
+
+  return obj;
+}
+
 LangSlot HttpGet(LangModuleApi *api, LangSlot *args, int argc) {
   HttpContext *ctx = (HttpContext *)api->resumeContext;
   if (ctx != nullptr) {
-    if (ctx->resultStr != nullptr) {
-      LangSlot result = api->MakeString(ctx->resultStr);
-      HttpContextFree(ctx);
-      return result;
-    }
+    LangSlot result = HttpMakeResponseObject(api, ctx);
     HttpContextFree(ctx);
-    return api->MakeVoid();
+    return result;
   }
 
   const char *url = nullptr;
@@ -207,7 +343,29 @@ LangSlot HttpPost(LangModuleApi *api, LangSlot *args, int argc) {
           return api->MakeVoid();
         }
         hlogi("[HTTP] <<< streaming done bodyLen=%d", (int)body.size());
-        return api->MakeString(body.c_str());
+        // Build a Response object with the streamed body so streaming and
+        // non-streaming POSTs return the same shape (SPEC §12.3.3).
+        LangSlot streamObj = api->MakeObject(api);
+        api->SetAttr(api, streamObj.value.objVal, "body", api->MakeString(body.c_str()));
+        api->SetAttr(api, streamObj.value.objVal, "status", api->MakeInt(200));
+        api->SetAttr(api, streamObj.value.objVal, "ok", api->MakeBool(1));
+        api->SetAttr(api, streamObj.value.objVal, "contentType", api->MakeString(""));
+        api->SetAttr(api, streamObj.value.objVal, "headers", api->MakeDict(api));
+        auto *rc = static_cast<HttpResponseCtx *>(calloc(1, sizeof(HttpResponseCtx)));
+        rc->bodyLen = body.size();
+        rc->bodyStr = (char *)malloc(rc->bodyLen + 1);
+        if (rc->bodyStr != nullptr) {
+          memcpy(rc->bodyStr, body.c_str(), rc->bodyLen);
+          rc->bodyStr[rc->bodyLen] = '\0';
+        }
+        LangSlot ctxSlot;
+        ctxSlot.type = LANG_SLOT_PTR;
+        ctxSlot.value.ptrVal = rc;
+        api->SetAttr(api, streamObj.value.objVal, "__ctx", ctxSlot);
+        api->RegisterObjectMethod(api, streamObj.value.objVal, "bytes", HttpResponseBytes, 0);
+        api->RegisterObjectMethod(api, streamObj.value.objVal, "json", HttpResponseJson, 0);
+        api->RegisterObjectMethod(api, streamObj.value.objVal, "__finalize", HttpResponseFinalize, 0);
+        return streamObj;
       }
 
       // Not finished yet — block again until the next chunk or completion.
@@ -215,13 +373,9 @@ LangSlot HttpPost(LangModuleApi *api, LangSlot *args, int argc) {
       return api->MakeVoid();
     }
 
-    if (ctx->resultStr != nullptr) {
-      LangSlot result = api->MakeString(ctx->resultStr);
-      HttpContextFree(ctx);
-      return result;
-    }
+    LangSlot result = HttpMakeResponseObject(api, ctx);
     HttpContextFree(ctx);
-    return api->MakeVoid();
+    return result;
   }
 
   const char *url = nullptr;
@@ -735,13 +889,9 @@ static bool ParseMethodArgs(LangModuleApi *api, LangSlot *args, int argc, HttpMe
 static LangSlot HttpDoMethod(LangModuleApi *api, LangSlot *args, int argc, const char *method, bool hasBody) {
   HttpContext *ctx = (HttpContext *)api->resumeContext;
   if (ctx != nullptr) {
-    if (ctx->resultStr != nullptr) {
-      LangSlot result = api->MakeString(ctx->resultStr);
-      HttpContextFree(ctx);
-      return result;
-    }
+    LangSlot result = HttpMakeResponseObject(api, ctx);
     HttpContextFree(ctx);
-    return api->MakeVoid();
+    return result;
   }
 
   HttpMethodCall call;

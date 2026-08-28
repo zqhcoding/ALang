@@ -25,7 +25,7 @@ time.sleep(0.2)
 
 # Test 1: Normal response still works alongside stream support
 result1 = http.get("http://127.0.0.1:19002/normal")
-assert(result1 == "Normal response", "Normal response: got '" + result1 + "'")
+assert(result1.body == "Normal response", "Normal response: got '" + result1.body + "'")
 
 # Test 2: Streaming (SSE) response
 # Handler returns {stream:true} → SSE mode. streamWrite sends events,
@@ -50,8 +50,8 @@ time.sleep(0.3)
 result2 = coStream.result
 
 # Verify SSE events were received
-assert(result2.len > 0, "Stream response length > 0: got " + str(result2.len))
-assert(result2.contains("hello"), "Stream contains 'hello'")
-assert(result2.contains("world"), "Stream contains 'world'")
+assert(result2.body.len > 0, "Stream response length > 0: got " + str(result2.body.len))
+assert(result2.body.contains("hello"), "Stream contains 'hello'")
+assert(result2.body.contains("world"), "Stream contains 'world'")
 
 <: "PASS"

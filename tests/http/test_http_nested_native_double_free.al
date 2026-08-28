@@ -48,19 +48,19 @@ time.sleep(0.1)
 
 # Trigger the nested native call path: /json calls json.parse inside handler
 result1 = http.get("http://127.0.0.1:18998/json")
-<: result1
-parsed = json.parse(result1)
+<: result1.body
+parsed = json.parse(result1.body)
 assert(parsed.get("status") == "ok")
 
 # Multiple requests to stress the allocator (reuse freed addresses)
 for i : range(5) {
     r = http.get("http://127.0.0.1:18998/echo")
-    assert(r == "")
+    assert(r.body == "")
 }
 
 # Verify dict.get with string key also works (another native method with string arg)
 result2 = http.get("http://127.0.0.1:18998/json")
-parsed2 = json.parse(result2)
+parsed2 = json.parse(result2.body)
 assert(parsed2.get("status") == "ok")
 
 http.close(void)

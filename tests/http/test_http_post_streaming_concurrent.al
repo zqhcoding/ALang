@@ -58,8 +58,8 @@ rB = coB.result
 <: "A chunks=" + str(chunksA.len) + " body=[" + str(rA) + "]"
 <: "B chunks=" + str(chunksB.len) + " body=[" + str(rB) + "]"
 
-assert(rA == "AAAAA", "A returned its own body, got '" + str(rA) + "'")
-assert(rB == "BBBBB", "B returned its own body, got '" + str(rB) + "'")
+assert(rA.body == "AAAAA", "A returned its own body, got '" + str(rA.body) + "'")
+assert(rB.body == "BBBBB", "B returned its own body, got '" + str(rB.body) + "'")
 assert(chunksA.len >= 1, "A delivered at least one chunk")
 assert(chunksB.len >= 1, "B delivered at least one chunk")
 for c : chunksA {

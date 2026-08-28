@@ -41,11 +41,11 @@ function Fetch() {
 coFetch = co Fetch()
 result = coFetch.result
 
-<: "expected len=" + str(bigBody.len) + " got len=" + str(result.len)
+<: "expected len=" + str(bigBody.len) + " got len=" + str(result.body.len)
 <: "chunks=" + str(receivedChunks) + " total delivered=" + str(receivedTotal)
 
-assert(result.len == bigBody.len, "full body length matches, got " + str(result.len))
-assert(result == bigBody, "full body content matches")
+assert(result.body.len == bigBody.len, "full body length matches, got " + str(result.body.len))
+assert(result.body == bigBody, "full body content matches")
 assert(receivedTotal == bigBody.len, "callback received the complete body")
 assert(receivedChunks >= 1, "received at least one chunk")
 

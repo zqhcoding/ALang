@@ -19,14 +19,14 @@ time.sleep(0.3)
 # --- 1. Plain 3-arg post ---
 r1 = http.post("http://127.0.0.1:19014/a", "req", {})
 <: "3-arg: [" + str(r1) + "]"
-assert(type(r1).name == "str" || type(r1).name == "string", "3-arg returns string")
-assert(r1 == "hello backward compat", "3-arg returns full body, got [" + str(r1) + "]")
+assert(type(r1).name == "object", "3-arg returns Response")
+assert(r1.body == "hello backward compat", "3-arg returns full body, got [" + str(r1.body) + "]")
 
 # --- 2. 4th arg not a function is ignored ---
 r2 = http.post("http://127.0.0.1:19014/b", "req", {}, "not-a-function")
 <: "4th-not-func: [" + str(r2) + "]"
-assert(type(r2).name == "str" || type(r2).name == "string", "non-function 4th arg returns string")
-assert(r2 == "hello backward compat", "non-function 4th arg returns full body")
+assert(type(r2).name == "object", "non-function 4th arg returns Response")
+assert(r2.body == "hello backward compat", "non-function 4th arg returns full body")
 
 # --- 3. 3-arg and streaming 4-arg return identical bodies ---
 chunks = 0
@@ -40,8 +40,8 @@ function FetchCb() {
 }
 r3 = (co FetchCb()).result
 <: "4-arg: [" + str(r3) + "] chunks=" + str(chunks)
-assert(type(r3).name == "str" || type(r3).name == "string", "4-arg returns string")
-assert(r3 == "hello backward compat", "4-arg returns full body")
+assert(type(r3).name == "object", "4-arg returns Response")
+assert(r3.body == "hello backward compat", "4-arg returns full body")
 assert(chunks >= 1, "4-arg delivered chunks")
 
 # Headers still work with the streaming overload.
@@ -50,6 +50,6 @@ function FetchHdr() {
     return http.post("http://127.0.0.1:19014/d", "req", headers, Cb)
 }
 r4 = (co FetchHdr()).result
-assert(r4 == "hello backward compat", "4-arg with headers returns full body")
+assert(r4.body == "hello backward compat", "4-arg with headers returns full body")
 
 <: "PASS"

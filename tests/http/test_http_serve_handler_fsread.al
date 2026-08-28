@@ -44,8 +44,8 @@ if r == void {
     exit(1)
 }
 
-if r != response {
-    <: "FAIL: POST returned unexpected body len=" + str(len(r))
+if r.body != response {
+    <: "FAIL: POST returned unexpected body len=" + str(len(r.body))
     exit(1)
 }
 

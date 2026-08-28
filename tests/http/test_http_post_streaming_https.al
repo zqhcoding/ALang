@@ -23,11 +23,11 @@ function Fetch() {
 coFetch = co Fetch()
 result = coFetch.result
 
-<: "HTTPS streaming result len=" + str(result.len) + " chunks=" + str(received.len)
+<: "HTTPS streaming result len=" + str(result.body.len) + " chunks=" + str(received.len)
 
-assert(type(result).name == "str" || type(result).name == "string", "HTTPS streaming returned a string, got " + type(result).name)
-assert(result.len > 100, "HTTPS body length > 100, got " + str(result.len))
-assert(result.contains("<html") || result.contains("Example Domain"), "HTTPS body looks like example.com")
+assert(type(result).name == "object", "HTTPS streaming returned a Response, got " + type(result).name)
+assert(result.body.len > 100, "HTTPS body length > 100, got " + str(result.body.len))
+assert(result.body.contains("<html") || result.body.contains("Example Domain"), "HTTPS body looks like example.com")
 assert(received.len >= 1, "HTTPS streaming delivered at least one chunk")
 
 # Full body must equal the concatenation of all delivered chunks.
@@ -35,6 +35,6 @@ full = ""
 for c : received {
     full = full + c
 }
-assert(full == result, "reassembled chunks equal the returned body")
+assert(full == result.body, "reassembled chunks equal the returned body")
 
 <: "PASS"

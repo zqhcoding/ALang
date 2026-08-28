@@ -122,6 +122,6 @@ t0 = time.timeMs()
 result = http.get("http://127.0.0.1:18998/style.css")
 elapsed = time.timeMs() - t0
 expected = MakeCss()
-assert(result == expected)
+assert(result.body == expected)
 assert(elapsed < 3000)
-<: "PASS: css handler returned in " + str(elapsed) + "ms len=" + str(result.len)
+<: "PASS: css handler returned in " + str(elapsed) + "ms len=" + str(result.body.len)

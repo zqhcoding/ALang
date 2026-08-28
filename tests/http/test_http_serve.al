@@ -8,9 +8,9 @@ function Fetch() {
 }
 c = co Fetch()
 s = c.result
-<: s
+<: s.body
 
-assert(type(s) == type("hi"))
+assert(type(s).name == "object")
 
 http.close(srv)
 <: "PASS"

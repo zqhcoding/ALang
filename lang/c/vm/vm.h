@@ -2178,6 +2178,7 @@ class VM {
 
   // Coroutine exception info — preserved across stack swap for diagnostic propagation
   std::string coroExceptionMsg_;
+  std::string coroExceptionClassName_;  // preserves original Exception subclass (e.g. SystemExit)
   ssize_t coroExceptionLineno_{0};
   int coroExceptionColStart_{0};
   int coroExceptionColLen_{1};
@@ -2279,6 +2280,12 @@ class VM {
   // Public read-only access to native module cache (for sys.modules())
   const std::unordered_map<std::string, NativeModuleEntry> &GetNativeModuleCache() const {
     return nativeModuleCache_;
+  }
+  // Public wrapper around the private CallNative for module-api helpers
+  // (e.g. CallModuleFunction bridges into another native module's function).
+  Slot CallNativePublic(LangNativeFunc nativeFunc, LangModuleApi *apiStruct, LangSlot *langArgs, int argc,
+                        bool *yielded) {
+    return CallNative(nativeFunc, apiStruct, langArgs, argc, yielded);
   }
   const std::string &GetScriptFilename() const { return scriptFilename_; }
   void SetScriptOpts(const std::vector<std::string> &opts) { scriptOpts_ = opts; }

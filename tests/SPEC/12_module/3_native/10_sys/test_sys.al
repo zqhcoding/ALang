@@ -4,8 +4,8 @@ import sys
 # Test sys.version attribute
 assert(sys.version == "v0.1")
 
-# Test sys.platform attribute
-assert(sys.platform == "linux")
+# Test sys.platform attribute (darwin on macOS, linux on Linux, win32 on Windows)
+assert(sys.platform == "linux" || sys.platform == "darwin" || sys.platform == "win32")
 
 # Test sys.setTrace and sys.clearTrace
 callCount = 0

@@ -14,7 +14,7 @@ function HandleRequest(req) {
 routes = {"/hello": "Hello World!"}
 srv1 = http.serve("127.0.0.1", 19104, routes)
 r1 = http.get("http://127.0.0.1:19104/hello")
-assert(r1 == "Hello World!", "Route server: '" + r1 + "'")
+assert(r1.body == "Hello World!", "Route server: '" + r1.body + "'")
 http.close(srv1)
 time.sleep(0.1)
 
@@ -26,10 +26,10 @@ srv_co = co ServeTask()
 time.sleep(0.2)
 
 r2 = http.get("http://127.0.0.1:19105/echo")
-assert(r2 == "ECHO: ", "Callback server GET: '" + r2 + "'")
+assert(r2.body == "ECHO: ", "Callback server GET: '" + r2.body + "'")
 
 r3 = http.post("http://127.0.0.1:19105/echo", "test_data")
-assert(r3 == "ECHO: test_data", "Callback server POST: '" + r3 + "'")
+assert(r3.body == "ECHO: test_data", "Callback server POST: '" + r3.body + "'")
 
 # Thread-safe test: fire multiple concurrent requests
 function Fetch(idx) {

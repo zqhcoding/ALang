@@ -33,7 +33,7 @@ assert(r == 42, "coroutine .result returned " + str(r))
 # Now a blocking native call must still block properly.
 r2 = http.get("http://127.0.0.1:19015/y")
 <: "local get=[" + str(r2) + "]"
-assert(type(r2).name == "str" || type(r2).name == "string", "http.get returned non-string after .result")
-assert(r2 == "restored-ctx", "http.get returned [" + str(r2) + "]")
+assert(type(r2).name == "object", "http.get returned non-Response after .result")
+assert(r2.body == "restored-ctx", "http.get returned [" + str(r2.body) + "]")
 
 <: "PASS"

@@ -40,7 +40,7 @@ function Fetch500() {
 r500 = (co Fetch500()).result
 <: "500: chunks=" + str(chunks500) + " result=[" + str(r500) + "]"
 assert(chunks500 >= 1, "500 error body delivered chunks")
-assert(r500 == "server oops", "500 full body returned, got [" + str(r500) + "]")
+assert(r500.body == "server oops", "500 full body returned, got [" + str(r500.body) + "]")
 assert(body500 == "server oops", "500 reassembled chunks equal body")
 
 # --- 2. Empty body: no chunks, empty string result ---
@@ -56,8 +56,8 @@ function FetchEmpty() {
 rEmpty = (co FetchEmpty()).result
 <: "empty: chunks=" + str(chunksEmpty) + " result=[" + str(rEmpty) + "]"
 assert(chunksEmpty == 0, "empty body delivered no chunks")
-assert(type(rEmpty).name == "str" || type(rEmpty).name == "string", "empty body returns a string")
-assert(rEmpty == "", "empty body returns empty string")
+assert(type(rEmpty).name == "object", "empty body returns a Response")
+assert(rEmpty.body == "", "empty body returns empty string")
 
 # --- 3. chunkCb raising: exception propagates to caller ---
 thrown = false

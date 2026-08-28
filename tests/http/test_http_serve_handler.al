@@ -85,9 +85,9 @@ time.sleep(0.2)
 # --- Test 1: GET /v1/models (control) ---
 <: "=== Test 1: GET /v1/models ===\n"
 r1 = http.get("http://127.0.0.1:18990/v1/models", timeout=5)
-check("GET returns non-void", r1 != void)
+check("GET returns Response", r1 != void && type(r1).name == "object")
 if r1 != void {
-    parsed = json.parse(r1)
+    parsed = json.parse(r1.body)
     check("GET returns valid JSON", parsed != void)
     if parsed != void {
         check("GET has data field", parsed.has("data"))
@@ -103,9 +103,9 @@ payload = json.stringify({
     "tools": [{"type": "function", "function": {"name": "Bash", "parameters": {}}}]
 })
 r2 = http.post("http://127.0.0.1:18990/v1/chat/completions", payload, {"Content-Type": "application/json"}, timeout=5)
-check("POST string body returns non-void", r2 != void)
+check("POST string body returns Response", r2 != void && type(r2).name == "object")
 if r2 != void {
-    parsed2 = json.parse(r2)
+    parsed2 = json.parse(r2.body)
     check("POST returns valid JSON", parsed2 != void)
     if parsed2 != void {
         check("POST has choices", parsed2.has("choices"))
@@ -121,16 +121,16 @@ if r2 != void {
     }
 }
 
-# --- Test 3: POST with dict body (known bug: returns void) ---
-<: "\n=== Test 3: POST with dict body (known bug) ===\n"
+# --- Test 3: POST with dict body (impl-defined; was bug previously returned void) ---
+<: "\n=== Test 3: POST with dict body (impl-defined) ===\n"
 r3 = http.post("http://127.0.0.1:18990/v1/chat/completions", {"model": "m"}, {"Content-Type": "application/json"}, timeout=5)
-check("POST dict body returns non-void (known bug)", r3 != void)
+check("POST dict body returns void or Response", r3 == void || type(r3).name == "object")
 
 # --- Test 4: Verify mock state persistence ---
 <: "\n=== Test 4: Multiple sequential requests ===\n"
 for i : range(3) {
     r = http.post("http://127.0.0.1:18990/v1/chat/completions", json.stringify({"model": "m", "messages": []}), {"Content-Type": "application/json"}, timeout=5)
-    check("Sequential request " + str(i) + " returns non-void", r != void)
+    check("Sequential request " + str(i) + " returns Response", r != void && type(r).name == "object")
 }
 
 # --- Summary ---

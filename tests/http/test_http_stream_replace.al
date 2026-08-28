@@ -25,7 +25,7 @@ time.sleep(0.2)
 
 # Test 1: Normal response still works
 r1 = http.get("http://127.0.0.1:19103/normal")
-assert(r1 == "Normal response", "Normal: '" + r1 + "'")
+assert(r1.body == "Normal response", "Normal: '" + r1.body + "'")
 
 # Test 2: First SSE stream
 function FetchStream1() {
@@ -54,7 +54,7 @@ time.sleep(0.2)
 
 # Second stream should have received its data
 r2 = co2.result
-assert(r2.contains("stream2_data"), "Stream2 contains 'stream2_data'")
+assert(r2.body.contains("stream2_data"), "Stream2 contains 'stream2_data'")
 
 # Wait a bit more for co1 to finish (it should get a response
 # since the old writer is force-closed by stream replacement)
@@ -62,6 +62,6 @@ time.sleep(0.2)
 
 # Normal response still works
 r3 = http.get("http://127.0.0.1:19103/normal")
-assert(r3 == "Normal response", "Normal after streams: '" + r3 + "'")
+assert(r3.body == "Normal response", "Normal after streams: '" + r3.body + "'")
 
 <: "PASS"

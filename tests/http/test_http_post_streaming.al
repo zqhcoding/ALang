@@ -68,10 +68,10 @@ http.streamEnd()
 r2 = coOk.result
 <: "ok test: chunks=" + str(received2.len) + " result=[" + str(r2) + "]"
 assert(received2.len >= 2, "ok: received chunks")
-assert(r2.contains("hello"), "ok: body contains hello")
-assert(r2.contains("world"), "ok: body contains world")
-isStr = (type(r2).name == "str") || (type(r2).name == "string")
-assert(isStr, "ok: returned a string, got " + type(r2).name)
+assert(r2.body.contains("hello"), "ok: body contains hello")
+assert(r2.body.contains("world"), "ok: body contains world")
+isObj = (type(r2).name == "object")
+assert(isObj, "ok: returned a Response, got " + type(r2).name)
 
 # --- Test 3: error case (connection refused) returns void ---
 function FetchErr() {

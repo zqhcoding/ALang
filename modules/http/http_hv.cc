@@ -31,10 +31,29 @@ static void HttpMarshalCallback(void *ctx) {
     m->userCb(m->userCtx, m->result);
   }
   if (m->result != nullptr) {
-    free(m->result->body);
-    free(m->result);
+    HttpHvResultFree(m->result);
   }
   delete m;
+}
+
+void HttpHvResultFree(HttpHvResult *result) {
+  if (result == nullptr) {
+    return;
+  }
+  free(result->body);
+  if (result->headerNames != nullptr) {
+    for (int i = 0; i < result->numHeaders; ++i) {
+      free(result->headerNames[i]);
+    }
+    free(result->headerNames);
+  }
+  if (result->headerValues != nullptr) {
+    for (int i = 0; i < result->numHeaders; ++i) {
+      free(result->headerValues[i]);
+    }
+    free(result->headerValues);
+  }
+  free(result);
 }
 
 struct HttpRequestTask {
@@ -82,6 +101,24 @@ static void HttpDoRequestSync(HttpRequestTask *task) {
     if (result->body != nullptr) {
       memcpy(result->body, bodyStr.c_str(), result->bodyLen);
       result->body[result->bodyLen] = '\0';
+    }
+    // Capture response headers (deep-copy into NUL-terminated strings so the
+    // caller does not need to keep the libhv response alive).
+    int hcount = static_cast<int>(resp->headers.size());
+    result->numHeaders = hcount;
+    if (hcount > 0) {
+      result->headerNames = (char **)calloc(static_cast<size_t>(hcount), sizeof(char *));
+      result->headerValues = (char **)calloc(static_cast<size_t>(hcount), sizeof(char *));
+      int idx = 0;
+      for (const auto &kv : resp->headers) {
+        if (idx >= hcount) {
+          break;
+        }
+        result->headerNames[idx] = strdup(kv.first.c_str());
+        result->headerValues[idx] = strdup(kv.second.c_str());
+        ++idx;
+      }
+      result->numHeaders = idx;
     }
   }
 

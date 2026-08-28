@@ -9,32 +9,32 @@ function PostWithHeaders() {
                         {"Content-Type": "text/plain", "X-Test": "hello_world"})
 }
 c1 = co PostWithHeaders()
-<: c1.result
-assert(c1.result == "my_body|X-Test:hello_world")
+<: c1.result.body
+assert(c1.result.body == "my_body|X-Test:hello_world")
 
 # Test 2: POST without X-Test header — only body echoed
 function PostWithoutXTest() {
     return http.post("http://127.0.0.1:18999/echo", "hello", {"Content-Type": "text/plain"})
 }
 c2 = co PostWithoutXTest()
-<: c2.result
-assert(c2.result == "hello")
+<: c2.result.body
+assert(c2.result.body == "hello")
 
 # Test 3: POST without headers dict — only body echoed
 function PostNoHeaders() {
     return http.post("http://127.0.0.1:18999/echo", "no_headers")
 }
 c3 = co PostNoHeaders()
-<: c3.result
-assert(c3.result == "no_headers")
+<: c3.result.body
+assert(c3.result.body == "no_headers")
 
 # Test 4: GET still works (no regression)
 function GetEcho() {
     return http.get("http://127.0.0.1:18999/echo")
 }
 c4 = co GetEcho()
-<: c4.result
-assert(c4.result == "Hello from GET")
+<: c4.result.body
+assert(c4.result.body == "Hello from GET")
 
 http.close(srv)
 <: "PASS"
