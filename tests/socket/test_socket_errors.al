@@ -105,19 +105,60 @@ try {
 
 # --- tcpConnect error paths ---
 
-# Non-string host returns void
-r10 = socket.tcpConnect(42, 8080)
-assert(r10 == void)
+# Non-string host throws TypeError
+function ExpectConnectNonStrTypeError() {
+    try {
+        socket.tcpConnect(42, 8080)
+        return "should_have_thrown"
+    } catch e : TypeError {
+        return "type_error"
+    } catch e {
+        return "wrong_type:" + type(e).name
+    }
+}
+c10 = co ExpectConnectNonStrTypeError()
+assert(c10.result == "type_error", "tcpConnect(42,8080) should throw TypeError, got: " + c10.result)
 
-# Non-int port returns void
-r11 = socket.tcpConnect("127.0.0.1", "8080")
-assert(r11 == void)
+# Non-int port throws TypeError
+function ExpectConnectNonIntPortTypeError() {
+    try {
+        socket.tcpConnect("127.0.0.1", "8080")
+        return "should_have_thrown"
+    } catch e : TypeError {
+        return "type_error"
+    } catch e {
+        return "wrong_type:" + type(e).name
+    }
+}
+c11 = co ExpectConnectNonIntPortTypeError()
+assert(c11.result == "type_error", "tcpConnect(host,\"8080\") should throw TypeError, got: " + c11.result)
 
-# Wrong arg count returns void
-r12 = socket.tcpConnect("127.0.0.1")
-assert(r12 == void)
-r13 = socket.tcpConnect()
-assert(r13 == void)
+# Wrong arg count throws TypeError
+function ExpectConnectNoArgTypeError() {
+    try {
+        socket.tcpConnect("127.0.0.1")
+        return "should_have_thrown"
+    } catch e : TypeError {
+        return "type_error"
+    } catch e {
+        return "wrong_type:" + type(e).name
+    }
+}
+c12 = co ExpectConnectNoArgTypeError()
+assert(c12.result == "type_error", "tcpConnect(host) should throw TypeError, got: " + c12.result)
+
+function ExpectConnectZeroArgTypeError() {
+    try {
+        socket.tcpConnect()
+        return "should_have_thrown"
+    } catch e : TypeError {
+        return "type_error"
+    } catch e {
+        return "wrong_type:" + type(e).name
+    }
+}
+c13 = co ExpectConnectZeroArgTypeError()
+assert(c13.result == "type_error", "tcpConnect() should throw TypeError, got: " + c13.result)
 
 # --- tcpSend error paths ---
 
@@ -137,13 +178,33 @@ assert(r17 == void)
 
 # --- tcpRecv error paths ---
 
-# Non-object conn returns void
-r18 = socket.tcpRecv(42)
-assert(r18 == void)
+# Non-object conn throws TypeError
+function ExpectRecvNonObjTypeError() {
+    try {
+        socket.tcpRecv(42)
+        return "should_have_thrown"
+    } catch e : TypeError {
+        return "type_error"
+    } catch e {
+        return "wrong_type:" + type(e).name
+    }
+}
+c18 = co ExpectRecvNonObjTypeError()
+assert(c18.result == "type_error", "tcpRecv(42) should throw TypeError, got: " + c18.result)
 
-# Wrong arg count returns void
-r19 = socket.tcpRecv()
-assert(r19 == void)
+# Wrong arg count throws TypeError
+function ExpectRecvNoArgTypeError() {
+    try {
+        socket.tcpRecv()
+        return "should_have_thrown"
+    } catch e : TypeError {
+        return "type_error"
+    } catch e {
+        return "wrong_type:" + type(e).name
+    }
+}
+c19 = co ExpectRecvNoArgTypeError()
+assert(c19.result == "type_error", "tcpRecv() should throw TypeError, got: " + c19.result)
 
 # --- tcpClose error paths ---
 

@@ -35,18 +35,28 @@ c = co ConnectAndClose()
 result = c.result
 assert(result == "ok")
 
-# --- tcpConnect to non-listening port returns void ---
+# --- tcpConnect to non-listening port throws ConnectionRefusedError ---
 
 function ConnectRefused() {
-    # Port 1 should not have anything listening
-    conn = socket.tcpConnect("127.0.0.1", 1)
-    return conn
+    conn = "not_reached"
+    try {
+        conn = socket.tcpConnect("127.0.0.1", 1)
+        return "grace:" + type(conn).name
+    } catch e : ConnectionRefusedError {
+        check = e.peerHost == "127.0.0.1" && e.peerPort == 1
+        if check {
+            return "refused"
+        }
+        return "refused_noattr"
+    } catch e {
+        return "wrong_type:" + type(e).name
+    }
 }
 
 c2 = co ConnectRefused()
 result2 = c2.result
-# Connection refused should return void
-assert(result2 == void || result2 == "")
+# Connection refused should throw ConnectionRefusedError
+assert(result2 == "refused" || result2 == "refused_noattr", "connection refused expected, got: " + result2)
 
 # --- tcpListen error paths ---
 

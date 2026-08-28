@@ -42,7 +42,7 @@ static void SocketCoroContextCleanup(void *ctx) { SocketContextFree(static_cast<
 // Forward declarations of static callbacks
 static void OnTcpConnectEvent(void *ctx, int fd, uint32_t events);
 static void OnTcpReadEvent(void *ctx, int fd, uint32_t events);
-static void OnTcpConnectReady(void *ctx, int fd);
+static void OnTcpConnectReady(void *ctx, int fd, int err);
 static void OnTcpAcceptEvent(void *ctx, int fd, uint32_t events);
 static void OnUdpReadEvent(void *ctx, int fd, uint32_t events);
 static void OnDnsResolved(void *ctx, const char *result);
@@ -68,14 +68,106 @@ static LangSlot SocketTcpFinalize(LangModuleApi *api, LangSlot *args, int argc) 
 
 // ========== TCP Connect ==========
 
+// Throw the typed connect/read error recorded on a coroutine-resumed ctx.
+// Chooses the exception subclass from the platform socket errno and attaches
+// the .peerHost/.peerPort (ConnectionError) or .timeoutSec (TimeoutError)
+// extension attributes per SPEC sec.27. ctx is freed BEFORE throwing (the
+// throw unwinds past any later cleanup).
+static void ThrowSocketCtxError(LangModuleApi *api, SocketContext *ctx) {
+  int err = ctx->connectError;
+  int soErr = ctx->firstErrcode;
+  const char *peerHost = ctx->peerHost != nullptr ? ctx->peerHost : "";
+  LangSlot peerHostVal = api->MakeString(peerHost);
+  LangSlot peerPortVal = api->MakeInt(ctx->resultPort);
+  LangSlot timeoutVal = api->MakeFloat(ctx->timeoutSec);
+  SocketContextFree(ctx);
+
+  if (err == SOCK_CONNECT_ERR_DNS) {
+    api->ThrowTypedError(api, "DnsError", "DNS resolution failed");
+    return;
+  }
+
+  // Map the platform SO_ERROR to the correct exception subclass.
+#ifdef _WIN32
+  const char *typeName = "ConnectionError";
+  if (soErr == WSAECONNREFUSED) {
+    typeName = "ConnectionRefusedError";
+  } else if (soErr == WSAETIMEDOUT) {
+    typeName = "TimeoutError";
+  } else if (soErr == WSAECONNRESET) {
+    typeName = "ConnectionResetError";
+  }
+#else
+  const char *typeName = "ConnectionError";
+  if (soErr == ECONNREFUSED) {
+    typeName = "ConnectionRefusedError";
+  } else if (soErr == ETIMEDOUT) {
+    typeName = "TimeoutError";
+  } else if (soErr == ECONNRESET) {
+    typeName = "ConnectionResetError";
+  }
+#endif
+
+  if (strcmp(typeName, "TimeoutError") == 0) {
+    const char *names[] = {"timeoutSec"};
+    api->ThrowTypedErrorEx(api, typeName, "socket operation timed out", names, &timeoutVal, 1);
+    return;
+  }
+
+  const char *names[] = {"peerHost", "peerPort"};
+  LangSlot vals[] = {peerHostVal, peerPortVal};
+  api->ThrowTypedErrorEx(api, typeName, "socket connection error", names, vals, 2);
+}
+
+// Fired by the event loop timer when a connect/recv timeout elapses.
+static void OnSocketTimeout(void *ctxVoid, int, uint32_t) {
+  SocketContext *ctx = static_cast<SocketContext *>(ctxVoid);
+  if (ctx == nullptr) {
+    return;
+  }
+  auto *api = static_cast<LangModuleApi *>(ctx->langApi);
+  ctx->connectError = SOCK_CONNECT_ERR_START;  // non-DNS marker; firstErrcode=ETIMEDOUT below
+#ifdef _WIN32
+  ctx->firstErrcode = WSAETIMEDOUT;
+#else
+  ctx->firstErrcode = ETIMEDOUT;
+#endif
+  ctx->timerHandle = nullptr;
+  if (ctx->op == 1 && ctx->handle != nullptr) {
+    // Connect timeout: close the pending connect socket.
+    int fd = static_cast<int>(reinterpret_cast<intptr_t>(ctx->handle));
+    api->UnwatchFd(api->GetEventLoop(), fd);
+    SOCK_CLOSE(fd);
+    ctx->handle = nullptr;
+  }
+  // For recv (op==2) the connection stays open; a later recv may still succeed.
+  api->CoroUnblock(api, ctx->langCoro, ctx);
+  api->StopEventLoop(api->GetEventLoop());
+}
+
+// Cancel the active timeout timer for a socket operation (if any). Call from
+// the VM thread on completion; OnSocketTimeout nulls timerHandle itself.
+static void CancelSocketTimer(LangModuleApi *api, SocketContext *ctx) {
+  if (ctx != nullptr && ctx->timerHandle != nullptr) {
+    api->DelEventLoopTimer(api->GetEventLoop(), ctx->timerHandle);
+    ctx->timerHandle = nullptr;
+  }
+}
+
 LangSlot SocketTcpConnect(LangModuleApi *api, LangSlot *args, int argc) {
   SocketContext *ctx = static_cast<SocketContext *>(api->resumeContext);
   if (ctx != nullptr) {
+    // Resume: connect completed, failed, or timed out.
+    if (ctx->handle == nullptr && (ctx->connectError != 0 || ctx->firstErrcode != 0)) {
+      // Connect failed (DNS, refused, timeout). Report as typed exception.
+      ThrowSocketCtxError(api, ctx);
+      return api->MakeVoid();
+    }
     if (ctx->handle == nullptr) {
       SocketContextFree(ctx);
       return api->MakeVoid();
     }
-    // Resume: connect completed, return connection dict
+    // Success: return connection dict
     LangSlot connObj = api->MakeDict(api);
     api->SetAttr(api, connObj.value.objVal, kCtxKey, api->MakePtr(ctx));
     api->RegisterObjectMethod(api, connObj.value.objVal, "__finalize", SocketTcpFinalize, 0);
@@ -83,18 +175,42 @@ LangSlot SocketTcpConnect(LangModuleApi *api, LangSlot *args, int argc) {
   }
 
   if (argc < 2 || args[0].type != LANG_SLOT_STRING || args[1].type != LANG_SLOT_INT) {
+    api->ThrowTypedError(api, "TypeError", "tcpConnect requires (host: str, port: int[, timeout: num])");
     return api->MakeVoid();
   }
 
   const char *host = args[0].value.strVal;
   int port = (int)args[1].value.intVal;
+  double timeoutSec = 0.0;
+  if (argc >= 3 && args[2].type != LANG_SLOT_VOID) {
+    if (args[2].type != LANG_SLOT_INT && args[2].type != LANG_SLOT_FLOAT) {
+      api->ThrowTypedError(api, "TypeError", "tcpConnect timeout must be a number");
+      return api->MakeVoid();
+    }
+    timeoutSec = args[2].type == LANG_SLOT_FLOAT ? args[2].value.floatVal
+                                                 : static_cast<double>(args[2].value.intVal);
+  }
 
   ctx = SocketContextNew();
   ctx->langCoro = api->heapFrame;
   ctx->langApi = api;
+  ctx->timeoutSec = timeoutSec;
+  ctx->resultPort = port;
+  ctx->peerHost = strdup(host);
+  ctx->op = 1;
 
   // Launch async DNS + connect in background thread
   SocketTcpConnectAsync(host, port, api, OnTcpConnectReady, ctx);
+
+  if (timeoutSec > 0.0) {
+    // Start a one-shot timeout on the event loop. delayMs is clamped to a
+    // minimum of 1 so a 0<timeout<1ms host still schedules a tick.
+    uint32_t delayMs = static_cast<uint32_t>(timeoutSec * 1000.0);
+    if (delayMs < 1) {
+      delayMs = 1;
+    }
+    ctx->timerHandle = api->AddEventLoopTimer(api->GetEventLoop(), delayMs, OnSocketTimeout, ctx);
+  }
 
   api->CoroBlockWithCleanup(api, ctx, SocketCoroContextCleanup);
   return api->MakeVoid();
@@ -114,15 +230,19 @@ static void OnTcpConnectEvent(void *ctxVoid, int fd, uint32_t events) {
   socklen_t errlen = sizeof(err);
   SOCK_GETSOCKOPT(fd, SOL_SOCKET, SO_ERROR, &err, &errlen);
   if (err != 0) {
+    CancelSocketTimer(api, ctx);
     api->UnwatchFd(api->GetEventLoop(), fd);
     SOCK_CLOSE(fd);
     ctx->handle = nullptr;
+    ctx->connectError = SOCK_CONNECT_ERR_START;
+    ctx->firstErrcode = err;
     api->CoroUnblock(api, ctx->langCoro, ctx);
     api->StopEventLoop(api->GetEventLoop());
     return;
   }
 
-  // Connected successfully — register for read events
+  // Connected successfully - cancel timeout and register for read events
+  CancelSocketTimer(api, ctx);
   api->WatchFd(api->GetEventLoop(), fd, LANG_EVENT_READ, OnTcpReadEvent, ctx);
 
   // Unblock the coroutine and stop event loop so scheduler can resume it
@@ -148,6 +268,7 @@ static void OnTcpReadEvent(void *ctxVoid, int fd, uint32_t events) {
         free((void *)ctx->resultStr);
         ctx->resultStr = nullptr;
       }
+      CancelSocketTimer(api, ctx);
       ctx->handle = nullptr;
       api->CoroUnblock(api, ctx->langCoro, ctx);
       api->StopEventLoop(api->GetEventLoop());
@@ -159,9 +280,11 @@ static void OnTcpReadEvent(void *ctxVoid, int fd, uint32_t events) {
     if (ctx->resultStr != nullptr) {
       free((void *)ctx->resultStr);
     }
+    CancelSocketTimer(api, ctx);
     ctx->resultStr = data;
     ctx->resultInt = n;
     ctx->resultType = 3;
+    ctx->resultStatus = 1;
     api->CoroUnblock(api, ctx->langCoro, ctx);
     api->StopEventLoop(api->GetEventLoop());
   } else if (n == 0) {
@@ -169,8 +292,10 @@ static void OnTcpReadEvent(void *ctxVoid, int fd, uint32_t events) {
     if (ctx->resultStr != nullptr) {
       free((void *)ctx->resultStr);
     }
+    CancelSocketTimer(api, ctx);
     ctx->resultStr = strdup("");
     ctx->resultInt = 0;
+    ctx->resultStatus = 1;
     api->UnwatchFd(api->GetEventLoop(), fd);
     SOCK_CLOSE(fd);
     ctx->handle = nullptr;
@@ -179,12 +304,18 @@ static void OnTcpReadEvent(void *ctxVoid, int fd, uint32_t events) {
   } else {
     // read() error
 #ifdef _WIN32
-    if (WSAGetLastError() == WSAEWOULDBLOCK) {
-#else
-    if (errno == EAGAIN || errno == EINTR) {
-#endif
+    int err = WSAGetLastError();
+    if (err == WSAEWOULDBLOCK) {
       return;  // Keep watching
     }
+    ctx->firstErrcode = err;
+#else
+    if (errno == EAGAIN || errno == EINTR) {
+      return;  // Keep watching
+    }
+    ctx->firstErrcode = errno;
+#endif
+    CancelSocketTimer(api, ctx);
     api->UnwatchFd(api->GetEventLoop(), fd);
     SOCK_CLOSE(fd);
     ctx->handle = nullptr;
@@ -194,12 +325,15 @@ static void OnTcpReadEvent(void *ctxVoid, int fd, uint32_t events) {
 }
 
 // Called on event loop thread after async DNS + connect completes
-static void OnTcpConnectReady(void *ctxVoid, int fd) {
+static void OnTcpConnectReady(void *ctxVoid, int fd, int err) {
   SocketContext *ctx = static_cast<SocketContext *>(ctxVoid);
   auto *api = static_cast<LangModuleApi *>(ctx->langApi);
 
   if (fd < 0) {
+    // Async connect failed before EPOLLOUT (DNS resolution or socket()).
+    CancelSocketTimer(api, ctx);
     ctx->handle = nullptr;
+    ctx->connectError = err != 0 ? err : SOCK_CONNECT_ERR_START;
     api->CoroUnblock(api, ctx->langCoro, ctx);
     api->StopEventLoop(api->GetEventLoop());
     return;
@@ -209,8 +343,10 @@ static void OnTcpConnectReady(void *ctxVoid, int fd) {
 
   int ret = api->WatchFd(api->GetEventLoop(), fd, LANG_EVENT_WRITE, OnTcpConnectEvent, ctx);
   if (ret != 0) {
+    CancelSocketTimer(api, ctx);
     SOCK_CLOSE(fd);
     ctx->handle = nullptr;
+    ctx->connectError = SOCK_CONNECT_ERR_START;
     api->CoroUnblock(api, ctx->langCoro, ctx);
     api->StopEventLoop(api->GetEventLoop());
     return;
@@ -252,6 +388,35 @@ LangSlot SocketTcpSend(LangModuleApi *api, LangSlot *args, int argc) {
 LangSlot SocketTcpRecv(LangModuleApi *api, LangSlot *args, int argc) {
   SocketContext *ctx = static_cast<SocketContext *>(api->resumeContext);
   if (ctx != nullptr) {
+    // Resume from CoroBlock: timed out or read a result.
+    if (ctx->firstErrcode != 0 && ctx->resultStatus == 0) {
+      // Timed out or connection reset (no data produced).
+      int soErr = ctx->firstErrcode;
+      double secs = ctx->timeoutSec;
+      ctx->firstErrcode = 0;
+      ctx->resultStatus = 0;
+      if (ctx->op == 2) {
+#ifdef _WIN32
+        bool isTimeout = (soErr == WSAETIMEDOUT);
+        bool isReset = (soErr == WSAECONNRESET);
+#else
+        bool isTimeout = (soErr == ETIMEDOUT);
+        bool isReset = (soErr == ECONNRESET);
+#endif
+        if (isTimeout) {
+          const char *names[] = {"timeoutSec"};
+          LangSlot tVal = api->MakeFloat(secs);
+          api->ThrowTypedErrorEx(api, "TimeoutError", "tcpRecv timed out", names, &tVal, 1);
+          return api->MakeVoid();
+        }
+        if (isReset) {
+          api->ThrowTypedError(api, "ConnectionResetError", "connection reset by peer");
+          return api->MakeVoid();
+        }
+        api->ThrowTypedError(api, "ConnectionError", "failed to receive data");
+        return api->MakeVoid();
+      }
+    }
     if (ctx->resultStr != nullptr) {
       LangSlot result = api->MakeString(ctx->resultStr);
       free((void *)ctx->resultStr);
@@ -262,23 +427,48 @@ LangSlot SocketTcpRecv(LangModuleApi *api, LangSlot *args, int argc) {
   }
 
   if (argc < 1 || args[0].type != LANG_SLOT_OBJECT) {
+    api->ThrowTypedError(api, "TypeError", "tcpRecv requires (conn: obj[, timeout: num])");
     return api->MakeVoid();
   }
 
   LangSlot ctxSlot = api->GetAttr(api, args[0].value.objVal, kCtxKey);
   if (ctxSlot.type != LANG_SLOT_PTR) {
+    api->ThrowTypedError(api, "TypeError", "tcpRecv requires a valid connection object");
     return api->MakeVoid();
   }
 
   ctx = static_cast<SocketContext *>(ctxSlot.value.ptrVal);
   if (ctx == nullptr || ctx->handle == nullptr) {
-    return api->MakeVoid();
+    return api->MakeString("");
+  }
+
+  double timeoutSec = 0.0;
+  if (argc >= 2 && args[1].type != LANG_SLOT_VOID) {
+    if (args[1].type != LANG_SLOT_INT && args[1].type != LANG_SLOT_FLOAT) {
+      api->ThrowTypedError(api, "TypeError", "tcpRecv timeout must be a number");
+      return api->MakeVoid();
+    }
+    timeoutSec = args[1].type == LANG_SLOT_FLOAT ? args[1].value.floatVal
+                                                 : static_cast<double>(args[1].value.intVal);
   }
 
   ctx->langCoro = api->heapFrame;
   ctx->langApi = api;
   ctx->resultStr = nullptr;
   ctx->resultInt = 0;
+  ctx->resultStatus = 0;
+  ctx->firstErrcode = 0;
+  ctx->timeoutSec = timeoutSec;
+  ctx->op = 2;
+  ctx->timerHandle = nullptr;
+
+  if (timeoutSec > 0.0) {
+    uint32_t delayMs = static_cast<uint32_t>(timeoutSec * 1000.0);
+    if (delayMs < 1) {
+      delayMs = 1;
+    }
+    ctx->timerHandle = api->AddEventLoopTimer(api->GetEventLoop(), delayMs, OnSocketTimeout, ctx);
+  }
 
   // NOTE: CoroBlock (no cleanup) is intentional here. ctx is borrowed from
   // the conn object whose __finalize (SocketTcpFinalize) already frees it;

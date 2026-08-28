@@ -53,12 +53,34 @@ assert(r4 == void)
 
 # --- tcpRecv error paths ---
 
-# Non-object conn returns void
-r5 = socket.tcpRecv(42)
-assert(r5 == void)
+# Non-object conn throws TypeError
+function ExpectRecvNonObjTypeError() {
+    try {
+        socket.tcpRecv(42)
+        return "should_have_thrown"
+    } catch e : TypeError {
+        return "type_error"
+    } catch e {
+        return "wrong_type:" + type(e).name
+    }
+}
+c5 = co ExpectRecvNonObjTypeError()
+r5 = c5.result
+assert(r5 == "type_error", "tcpRecv(42) should throw TypeError, got: " + r5)
 
-# Wrong arg count returns void
-r6 = socket.tcpRecv()
-assert(r6 == void)
+# Wrong arg count throws TypeError
+function ExpectRecvNoArgTypeError() {
+    try {
+        socket.tcpRecv()
+        return "should_have_thrown"
+    } catch e : TypeError {
+        return "type_error"
+    } catch e {
+        return "wrong_type:" + type(e).name
+    }
+}
+c6 = co ExpectRecvNoArgTypeError()
+r6 = c6.result
+assert(r6 == "type_error", "tcpRecv() should throw TypeError, got: " + r6)
 
 print("test_socket_tcp_send_recv: PASS")

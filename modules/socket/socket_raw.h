@@ -4,7 +4,18 @@
 #include "lang_module.h"
 #include <stdint.h>
 
+// Outcome codes for SocketTcpConnectEx; also the fd slot delivered to the
+// async connect callback.
+#define SOCK_CONNECT_OK 0        // fd delivered valid
+#define SOCK_CONNECT_ERR_DNS 1   // hostname could not be resolved
+#define SOCK_CONNECT_ERR_SOCKET 2 // socket() failed
+#define SOCK_CONNECT_ERR_START 3  // connect() failed immediately (non-EINPROGRESS)
+
 int SocketTcpConnect(const char *host, int port);
+// Starts a non-blocking connect, distinguishing failure causes.
+// On success returns a valid fd (>= 0). On failure returns -1 and writes one
+// of the SOCK_CONNECT_ERR_* codes to *err.
+int SocketTcpConnectEx(const char *host, int port, int *err);
 int SocketTcpWrite(int fd, const char *data, int len);
 void RawTcpClose(int fd);
 
@@ -21,8 +32,11 @@ void SocketDnsResolve(const char *hostname, LangModuleApi *api,
 
 // Async connect: resolves DNS + creates socket + starts non-blocking connect
 // in a background thread. Posts result back via event loop callback.
-// cb(ctx, fd) is called on the event loop thread; fd < 0 on failure.
+// cb(ctx, fd, err) is called on the event loop thread. On success fd >= 0 and
+// err == SOCK_CONNECT_OK. On failure fd < 0 and err is one of the
+// SOCK_CONNECT_ERR_* codes. The connect-refused/timeout outcome is determined
+// later at EPOLLOUT time (SO_ERROR), not reported through this callback.
 void SocketTcpConnectAsync(const char *host, int port, LangModuleApi *api,
-                            void (*cb)(void *ctx, int fd), void *userCtx);
+                            void (*cb)(void *ctx, int fd, int err), void *userCtx);
 
 #endif

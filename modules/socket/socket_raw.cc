@@ -201,22 +201,39 @@ static bool ResolveAddr(struct in_addr *dst, const char *host) {
 }
 
 int SocketTcpConnect(const char *host, int port) {
+  int err = 0;
+  return SocketTcpConnectEx(host, port, &err);
+}
+
+int SocketTcpConnectEx(const char *host, int port, int *err) {
   struct sockaddr_in addr;
   if (!ResolveHost(host, port, &addr)) {
+    if (err) {
+      *err = SOCK_CONNECT_ERR_DNS;
+    }
     return -1;
   }
 
   sock_t s = SocketCreateNonBlocking();
   if (!SOCK_VALID(s)) {
+    if (err) {
+      *err = SOCK_CONNECT_ERR_SOCKET;
+    }
     return -1;
   }
 
   int rc = connect(s, (struct sockaddr *)&addr, sizeof(addr));
   if (rc < 0 && !IS_EINPROGRESS(SOCK_ERRNO)) {
+    if (err) {
+      *err = SOCK_CONNECT_ERR_START;
+    }
     SOCK_CLOSE(s);
     return -1;
   }
 
+  if (err) {
+    *err = SOCK_CONNECT_OK;
+  }
   return FROM_SOCK(s);
 }
 
@@ -388,28 +405,30 @@ void SocketDnsResolve(const char *hostname, LangModuleApi *api, void (*cb)(void 
 
 struct TcpConnectTask {
   LangModuleApi *api;
-  void (*cb)(void *ctx, int fd);
+  void (*cb)(void *ctx, int fd, int err);
   void *userCtx;
   char *host;
   int port;
 };
 
 struct TcpConnectPostData {
-  void (*cb)(void *ctx, int fd);
+  void (*cb)(void *ctx, int fd, int err);
   void *userCtx;
   int fd;
+  int err;
 };
 
 static void TcpConnectPostedCallback(void *ptr) {
   auto *pd = (TcpConnectPostData *)ptr;
   if (pd->cb) {
-    pd->cb(pd->userCtx, pd->fd);
+    pd->cb(pd->userCtx, pd->fd, pd->err);
   }
   free(pd);
 }
 
 static void RunTcpConnectTask(TcpConnectTask *task) {
-  int fd = SocketTcpConnect(task->host, task->port);
+  int err = SOCK_CONNECT_OK;
+  int fd = SocketTcpConnectEx(task->host, task->port, &err);
 
   auto *pd = (TcpConnectPostData *)calloc(1, sizeof(TcpConnectPostData));
   if (pd == nullptr) {
@@ -423,6 +442,7 @@ static void RunTcpConnectTask(TcpConnectTask *task) {
   pd->cb = task->cb;
   pd->userCtx = task->userCtx;
   pd->fd = fd;
+  pd->err = err;
   free(task->host);
 
   LangModuleApi *api = task->api;
@@ -431,7 +451,7 @@ static void RunTcpConnectTask(TcpConnectTask *task) {
   api->PostEventLoopCallback(api->GetEventLoop(), TcpConnectPostedCallback, pd);
 }
 
-void SocketTcpConnectAsync(const char *host, int port, LangModuleApi *api, void (*cb)(void *ctx, int fd),
+void SocketTcpConnectAsync(const char *host, int port, LangModuleApi *api, void (*cb)(void *ctx, int fd, int err),
                            void *userCtx) {
   auto *task = (TcpConnectTask *)calloc(1, sizeof(TcpConnectTask));
   task->api = api;
