@@ -426,10 +426,10 @@ class Compiler {
   InstCall lastInst_;
   std::stack<size_t> codeStack_;
   ssize_t intrinsicSize_{0};
-  // Tracks user-assigned intrinsic-named slots in module scope so that
-  // CompileName does not emit LoadIntrin for a name the user is using as a
-  // regular variable (e.g. `sum = sum + 1` where `sum` shadows the builtin).
-  std::unordered_set<ssize_t> moduleScopeUserAssignedIntrinsics_;
+  // Tracks intrinsic-named slots bound in module scope (by assignment, e.g.
+  // `sum = sum + 1`, or by import, e.g. `import x/input`) so that CompileName
+  // does not emit LoadIntrin for a name the user is using as a module binding.
+  std::unordered_set<ssize_t> moduleScopeShadowedIntrinsics_;
   ModuleLoader *moduleLoader_{nullptr};    // Module loader for imports
   friend class BytecodeCache;              // Allow cache to stabilize string pools
   BytecodeCache *bytecodeCache_{nullptr};  // Bytecode cache for modules

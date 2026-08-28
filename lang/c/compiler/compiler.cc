@@ -580,7 +580,7 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
     const auto &tname = *target->expr.Name.identifier;
     auto tindex = FindSymbolIndex(tname);
     if (tindex >= 0 && tindex < intrinsicSize_) {
-      moduleScopeUserAssignedIntrinsics_.insert(tindex);
+      moduleScopeShadowedIntrinsics_.insert(tindex);
     }
   }
 
@@ -3760,6 +3760,13 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
                       .colStart = stmt->columnStart,
                       .colLen = importColLen};
     AddInstruction(store);
+    // A module import whose bound name collides with an intrinsic (e.g.
+    // `import x/input` binding the name `input`) shadows the intrinsic for
+    // the whole module, same as a module-level assignment would. Register the
+    // slot so CompileName emits LoadLocal/LoadGlobal instead of LoadIntrin.
+    if (CurrentCode().type == CodeModule && bindIndex >= 0 && bindIndex < intrinsicSize_) {
+      moduleScopeShadowedIntrinsics_.insert(bindIndex);
+    }
   };
 
   auto existingModuleIter = sharedModuleData_->infos.find(moduleName);
@@ -3793,6 +3800,9 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
                         .lineno = lineno,
                         .colStart = stmt->columnStart,
                         .colLen = importColLen});
+        if (CurrentCode().type == CodeModule && bindIndex >= 0 && bindIndex < intrinsicSize_) {
+          moduleScopeShadowedIntrinsics_.insert(bindIndex);
+        }
       };
       emitNativeImport();
       LOG_OUT << "Native module '" << moduleName << "' re-imported (cached at VM level)";
@@ -6847,12 +6857,13 @@ bool Compiler::CompileName(ExprConstPtr expr) {
       // pool, whose low indices hold params/locals (a param at index 0 must
       // not be mistaken for the bool intrinsic).
       //
-      // EXCEPTION: when the user has assigned to this name in module scope
-      // (e.g. `sum = sum + n` shadowing the builtin sum()), use LoadLocal so
-      // the user's variable value is loaded instead of the intrinsic slot.
+      // EXCEPTION: when the user has assigned or imported this name in module
+      // scope (e.g. `sum = sum + n` shadowing the builtin sum(), or `import
+      // x/input` binding the name `input`), use LoadLocal so the user's bound
+      // value is loaded instead of the intrinsic slot.
       if (CurrentCode().type == CodeModule && localIndex >= 0 && localIndex < intrinsicSize_ &&
-          moduleScopeUserAssignedIntrinsics_.find(localIndex) ==
-              moduleScopeUserAssignedIntrinsics_.end()) {
+          moduleScopeShadowedIntrinsics_.find(localIndex) ==
+              moduleScopeShadowedIntrinsics_.end()) {
         InstCall load = {.inst = Inst_LoadIntrin,
                          .offset = localIndex,
                          .lineno = lineno,
@@ -6980,12 +6991,13 @@ bool Compiler::CompileName(ExprConstPtr expr) {
     // like isinstance(42, int) push the intrinsic type descriptor instead of
     // loading an uninitialized global variable.
     //
-    // EXCEPTION: when the user has assigned to this name in module scope
-    // (e.g. `sum = sum + n` shadowing the builtin sum()), use LoadGlobal so
-    // the user's variable value is loaded instead of the intrinsic slot.
+    // EXCEPTION: when the user has assigned or imported this name in module
+    // scope (e.g. `sum = sum + n` shadowing the builtin sum(), or `import
+    // x/input` binding the name `input`), use LoadGlobal so the user's bound
+    // value is loaded instead of the intrinsic slot.
     if (globalIndex >= 0 && globalIndex < intrinsicSize_ &&
-        moduleScopeUserAssignedIntrinsics_.find(globalIndex) ==
-            moduleScopeUserAssignedIntrinsics_.end()) {
+        moduleScopeShadowedIntrinsics_.find(globalIndex) ==
+            moduleScopeShadowedIntrinsics_.end()) {
       InstCall load = {.inst = Inst_LoadIntrin,
                        .offset = globalIndex,
                        .lineno = lineno,
