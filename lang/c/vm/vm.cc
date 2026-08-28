@@ -192,6 +192,7 @@ void VM::EmergencyReleaseAll() {
     f.usedInitializerOverrides.reset();
     f.retainedCallable = Slot();
   }
+  moduleVarsMirror_.clear();
   moduleCache_.clear();
   openUpvalues_ = nullptr;
   exceptionHandlers_.clear();
@@ -214,6 +215,10 @@ void VM::EmergencyReleaseAll() {
   jitRecorder_ = nullptr;
   currentVmForJit_ = nullptr;
   GcCollector::instance().ReleaseAll();
+  // Release exit handlers after all GC objects are freed: registered handlers
+  // are function slots whose ~Slot releases CallableExts (and their upvalues),
+  // so the upvalue pool below must still be valid (mirrors debugCallback_ in ~VM).
+  exitHandlers_.clear();
   // Release upvalues after all GC objects are freed (mirrors ~VM at
   // vm.cc:281-287). GC-object slots hold closures whose ~CallableExt calls
   // release() on their upvalues; freeing upvalues first would leave those
@@ -278,6 +283,7 @@ VM::~VM() {
     f.usedInitializerOverrides.reset();
     f.retainedCallable = Slot();
   }
+  moduleVarsMirror_.clear();
   moduleCache_.clear();
   openUpvalues_ = nullptr;  // Upvalue objects are owned by upvaluePool_
   exceptionHandlers_.clear();
@@ -299,6 +305,9 @@ VM::~VM() {
   // before upvaluePool_.Clear(). The Slot destructor calls GcUnref on the
   // CallableExt's upvalues; those upvalues must still be valid (in the pool).
   debugCallback_ = Slot();
+  // Release exit handlers after ReleaseAll (function slots whose ~Slot releases
+  // CallableExts and their upvalues; same timing as debugCallback_ above).
+  exitHandlers_.clear();
   // Release upvalues after all GC objects are freed: closure upvalues are
   // referenced from both GC-object slots (released above) and upvalue
   // heapValues. Freeing upvalues first would leave GC-object slots referencing
@@ -3578,6 +3587,113 @@ Slot VM::RunFunctionToCompletion(size_t codeIndex, Object *moduleObject, Upvalue
   return rfcResult;
 }
 
+// Run all registered exit handlers (registerExitHandler) in LIFO order. Called
+// from VM::Run's exit paths (normal return, SystemExit, unhandled exception)
+// BEFORE EmergencyReleaseAll, so module objects are still alive and the main
+// module frame (pinned by mainCoroSlot_) still holds the global variables.
+// Handlers run as fresh child coroutines (like RunFunctionToCompletion) so they
+// may await on async I/O; their result is discarded. An exception in one
+// handler is reported to stderr and later handlers still run.
+void VM::RunExitHandlers() {
+  if (exitHandlers_.empty()) {
+    return;
+  }
+  auto &codesRef = codes();
+  // LIFO order: handlers exit in reverse registration order.
+  for (auto it = exitHandlers_.rbegin(); it != exitHandlers_.rend(); ++it) {
+    const Slot &handlerSlot = *it;
+    if (handlerSlot.Type() != SlotFunction) {
+      std::cerr << "error: exit handler is not a function, got: " << GetSlotTypeStr(handlerSlot) << std::endl;
+      continue;
+    }
+    CallableExt *callable = handlerSlot.GetCallable();
+    size_t codeIndex = callable->codeIndex;
+    if (codeIndex >= codesRef.size() || codesRef[codeIndex].type != CodeFunction) {
+      std::cerr << "error: exit handler has invalid code index" << std::endl;
+      continue;
+    }
+    const auto &callCode = codesRef[codeIndex];
+    Object *moduleObject = static_cast<Object *>(callable->module);
+    try {
+      HeapFrame *hf = GcNew<HeapFrame>();
+      // Held-during-run anchor; balanced by the GcUnref after RunCoroUntilDone
+      // (see RunFunctionToCompletion for the refcount analysis).
+      GcRef(reinterpret_cast<GcHeader *>(hf));
+
+      // Root frame: points to module code so GlobalVars()/GlobalSyms() resolve
+      // correctly inside the handler, and holds the module's global variables.
+      size_t moduleCodeIndex = 0;  // Default: top-level module code
+      if (moduleObject != nullptr) {
+        moduleCodeIndex = moduleObject->classCodeIndex;
+      }
+      if (moduleCodeIndex >= codesRef.size()) {
+        GcUnref(reinterpret_cast<GcHeader *>(hf));
+        std::cerr << "error: exit handler module code index out of range" << std::endl;
+        continue;
+      }
+      const auto &moduleCode = codesRef[moduleCodeIndex];
+      Frame root;
+      root.type = CodeModule;
+      root.code = moduleCodeIndex;
+      root.instsBase = moduleCode.insts.data();
+      root.instsCount = 0;  // Never executed - only provides global context
+      root.numVars = moduleCode.symbols.size();
+      root.numArgs = 0;
+      root.upvalues = nullptr;
+      root.moduleObject = moduleObject;
+      root.returnModuleToCaller = false;
+      root.cacheModule = false;
+      root.vars.assign(moduleCode.symbols.size(), Slot());
+      for (size_t i = 0; i < moduleCode.symbols.size(); ++i) {
+        root.SymbolIndex()[moduleCode.symbols[i]] = static_cast<ssize_t>(i);
+      }
+      // Copy global variable values from the main-module mirror so the handler can
+// access module-level variables after main completed. The real module frame is
+// cleared by RunCoroSlice's DONE path; the mirror is kept fresh by
+// MirrorMainModuleVar / InstStoreGlobal.
+      for (size_t i = 0; i < root.vars.size() && i < moduleVarsMirror_.size(); ++i) {
+        if (moduleVarsMirror_[i].Type() != SlotInvalid && moduleVarsMirror_[i].Type() != SlotEnd) {
+          root.vars[i] = moduleVarsMirror_[i];
+        }
+      }
+
+      // Function frame: no arguments for exit handlers.
+      Frame funcFrame;
+      funcFrame.type = CodeFunction;
+      funcFrame.code = codeIndex;
+      funcFrame.pc = 0;
+      funcFrame.instsBase = callCode.insts.data();
+      funcFrame.instsCount = callCode.insts.size();
+      funcFrame.numVars = callCode.symbols.size();
+      funcFrame.numArgs = callCode.argNames.size();
+      funcFrame.moduleObject = moduleObject;
+      funcFrame.upvalues = callable->upvalues;
+      funcFrame.vars.assign(callCode.symbols.size(), Slot());
+
+      hf->state = CORO_READY;
+      hf->stack.push_back(std::move(root));
+      hf->stack.push_back(std::move(funcFrame));
+      hf->stack.resize(32);
+      hf->stackDepth = 2;
+
+      // readyQueue_ ownership ref (RunCoroUntilDone's cleanup releases it).
+      GcRef(reinterpret_cast<GcHeader *>(hf));
+      readyQueue_.push_back(hf);
+
+      LOG_OUT << "RunExitHandlers: codeIndex=" << codeIndex << ", name=" << callCode.name;
+      RunCoroUntilDone(hf);
+      // Release the held-during-run anchor (RunCoroUntilDone's cleanup already
+      // released the readyQueue_ reference).
+      GcUnref(reinterpret_cast<GcHeader *>(hf));
+    } catch (Exception &ex) {
+      std::cerr << "error: exit handler '" << callCode.name << "' raised: " << ex.what() << std::endl;
+    } catch (...) {
+      std::cerr << "error: exit handler '" << callCode.name << "' raised an unknown exception" << std::endl;
+    }
+  }
+  exitHandlers_.clear();
+}
+
 // Dynamically compile and execute a code string at runtime.
 void VM::InternDeep(Object *obj) {
   if (obj == nullptr) {
@@ -4782,6 +4898,7 @@ Result VM::Run(const std::vector<Argument> &args) {
       if (it != ex.extAttrs().end() && it->second.kind == ExceptionAttrValue::INT) {
         code = static_cast<int>(it->second.intVal);
       }
+      RunExitHandlers();
       EmergencyReleaseAll();
       exit(code);
     }
@@ -4797,6 +4914,7 @@ Result VM::Run(const std::vector<Argument> &args) {
     ::ReportError(fn, line, ex.colStart(), ex.colLen(), msg);
     // Release GC heap before exit - exit() skips ~VM(), so without this all
     // GC objects and manually-refcounted extensions would leak (ASAN reports).
+    RunExitHandlers();
     EmergencyReleaseAll();
     exit(EXIT_FAILURE);
   }
@@ -4804,6 +4922,7 @@ Result VM::Run(const std::vector<Argument> &args) {
   // NOTE: RunCoroUntilDone's cleanup GcUnref's (and frees) mainCoro when it
   // finishes, so its result must come from the return value, never from
   // reading mainCoro->result after the call (use-after-free).
+  RunExitHandlers();
   if (runResult.Type() != SlotVoid) {
     return runResult;
   }
@@ -4991,6 +5110,17 @@ void VM::GcMarkRoots() {
 
   // 8. Debug callback function (debug module)
   gc.TraceSlot(debugCallback_);
+
+  // 8b. Exit handlers (registerExitHandler) and the main-module global-var
+  // mirror used by RunExitHandlers. Without these roots, a GC cycle triggered
+  // while an exit handler runs could sweep the registered functions
+  // (CallableExt upvalues) or the mirrored module values.
+  for (auto &h : exitHandlers_) {
+    gc.TraceSlot(h);
+  }
+  for (auto &v : moduleVarsMirror_) {
+    gc.TraceSlot(v);
+  }
 
   // 9. CallFunction auto-retainer objects (thread_local in module_api.cc)
   GcTraceCallResultRetainers(gc);
@@ -5212,6 +5342,22 @@ void __attribute__((always_inline)) VM::InstLoadLocal(ssize_t offset) {
 }
 #pragma GCC diagnostic pop
 
+// Mirror a store into the main module frame's global-var array (moduleVarsMirror_).
+// Only mirrors when the store targets the actual main module root frame
+// (frameStack_[0] with code index 0) - function-local stores use function-
+// symbol offsets and must NOT be mirrored. The mirror survives the main
+// coroutine's DONE cleanup (which clears the real module frame) so exit
+// handlers can read module globals after the program's main code has finished.
+void VM::MirrorMainModuleVar(ssize_t offset, const Slot &slot) {
+  if (frame_ == nullptr || &frameStack_[0] != frame_ || frame_->type != CodeModule || frame_->code != 0) {
+    return;
+  }
+  if (offset + 1 > static_cast<ssize_t>(moduleVarsMirror_.size())) {
+    moduleVarsMirror_.resize(offset + 1);
+  }
+  moduleVarsMirror_[offset] = slot;
+}
+
 // Store a slot by offset for latish load.
 void VM::InstStoreLocal(ssize_t offset) {
   if (CurrentStack().Empty()) {
@@ -5229,6 +5375,7 @@ void VM::InstStoreLocal(ssize_t offset) {
     }
     LocalVars()[offset] = slot;
     SyncModuleAttr(name, slot);
+    MirrorMainModuleVar(offset, slot);
 #ifdef DEBUG_LOG_OUT
     LOG_OUT << "offset: " << offset << ", name: " << name << ", store: " << ToString(slot);
 #endif
@@ -5248,10 +5395,12 @@ void VM::InstStoreLocal(ssize_t offset) {
     LOG_OUT << "offset: " << offset << ", name: " << name << ", store: " << ToString(slot);
 #endif
   } else {
-    // Regular function: fast path - just store directly, no function calls or lookups
+// Regular function: fast path - just store directly, no function calls or lookups
     LocalVars()[offset] = slot;
+    MirrorMainModuleVar(offset, slot);
+    MirrorMainModuleVar(offset, slot);
 #ifdef DEBUG_LOG_OUT
-    LOG_OUT << "offset: " << offset << ", store: " << ToString(slot);
+    LOG_OUT << "offset: " << offset << ", name: " << name << ", store: " << ToString(slot);
 #endif
   }
   CurrentStack().PopBack();
@@ -5395,6 +5544,17 @@ void VM::InstStoreGlobal(ssize_t offset) {
   }
   GlobalVars()[offset] = std::move(CurrentStack().Back());
   CurrentStack().PopBack();
+  // Mirror stores that target the main module frame (GlobalVars() of a code-0
+  // root) so exit handlers can still read module globals after the main
+  // coroutine is cleaned up. Guarded by frameStack_[0].code to avoid mirroring
+  // imported-module coroutine roots that use different symbol offsets.
+  if (!frameStack_.empty() && frameStack_[0].type == CodeModule && frameStack_[0].code == 0) {
+    const Slot &mirrorVal = GlobalVars()[offset];
+    if (offset + 1 > static_cast<ssize_t>(moduleVarsMirror_.size())) {
+      moduleVarsMirror_.resize(offset + 1);
+    }
+    moduleVarsMirror_[offset] = mirrorVal;
+  }
   // For module-level code in sub-frames (eval), sync to local vars too
   if (frameDepth_ > 1 && frame_->type == CodeModule && offset < static_cast<ssize_t>(LocalVars().size())) {
     LocalVars()[offset] = GlobalVars()[offset];
@@ -5505,6 +5665,10 @@ void VM::InstLoadIntrin(ssize_t offset) {
     }
     case intrinsic::IntrinsicType_exit: {
       intrinSlot = Slot::Intrinsic(intrinsic::IntrinsicType_exit);
+      break;
+    }
+    case intrinsic::IntrinsicType_registerExitHandler: {
+      intrinSlot = Slot::Intrinsic(intrinsic::IntrinsicType_registerExitHandler);
       break;
     }
     case intrinsic::IntrinsicType_input: {
@@ -7792,6 +7956,29 @@ void VM::InstCallIntrin(ssize_t offset) {
       err.setClassName("SystemExit");
       err.setExtAttr("code", ExceptionAttrValue::FromInt(code));
       throw err;
+    }
+    case intrinsic::IntrinsicType_registerExitHandler: {
+      // registerExitHandler(fn) registers a function to run at process exit
+      // (normal return, SystemExit from exit(), or unhandled exception), before
+      // GC release. Handlers run in LIFO order as fresh coroutines so they may
+      // await; the result is discarded and an exception in one handler does not
+      // prevent later handlers from running.
+      if (argsSize != 1) {
+        RuntimeError ex("error: registerExitHandler() takes exactly 1 argument", GetCurrentFileName(),
+                        GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+        ex.setClassName("TypeError");
+        throw ex;
+      }
+      const auto &arg = CurrentStack()[CurrentStack().Size() - argsSize];
+      if (arg.Type() != SlotFunction) {
+        RuntimeError ex("error: registerExitHandler() expects a function, got: " + std::string(GetSlotTypeStr(arg)),
+                        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+        ex.setClassName("TypeError");
+        throw ex;
+      }
+      exitHandlers_.push_back(arg);
+      resultSlot = Slot::Void();
+      break;
     }
     case intrinsic::IntrinsicType_input: {
       // input(prompt=void) -> str|void — Python-style: always
@@ -14594,6 +14781,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
     e.setFilename(caughtFilename);
     coroExceptionMsg_ = e.what();
     coroExceptionClassName_ = e.className();
+    coroExceptionExtAttrs_ = e.extAttrs();
     coroExceptionLineno_ = e.lineno();
     coroExceptionColStart_ = e.colStart();
     coroExceptionColLen_ = e.colLen();
@@ -14684,6 +14872,11 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
     // error report.
     if (!coroExceptionClassName_.empty()) {
       rethrowed.setClassName(coroExceptionClassName_);
+    }
+    // Preserve extended attributes (e.g. SystemExit .code) so the outer Run()
+    // can exit with the requested code instead of defaulting to 0.
+    for (const auto &kv : coroExceptionExtAttrs_) {
+      rethrowed.setExtAttr(kv.first, kv.second);
     }
     throw rethrowed;
   }

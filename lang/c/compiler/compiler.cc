@@ -7410,6 +7410,7 @@ void Compiler::InitIntrinsicSymbols() {
   AddGlobalSymbol("min");
   AddGlobalSymbol("max");
   AddGlobalSymbol("exit");
+  AddGlobalSymbol("registerExitHandler");
   AddGlobalSymbol("input");
   AddGlobalSymbol("feedInput");
   AddGlobalSymbol("setRawMode");

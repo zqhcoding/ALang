@@ -2162,6 +2162,12 @@ class VM {
   bool coroYieldRequested_{false};
   std::vector<HeapFrame *> readyQueue_;
 
+  // Exit handlers registered via the registerExitHandler(fn) intrinsic. Run in
+  // LIFO order by RunExitHandlers() from VM::Run's three exit paths (normal
+  // return, SystemExit, unhandled exception) before GC release.
+  void RunExitHandlers();
+  std::vector<Slot> exitHandlers_;
+
   // Event loop integration — nullptr unless registered by native module (e.g. net.so)
   void (*blockingPumpFunc_)(void *ctx) = nullptr;
   void *blockingPumpCtx_ = nullptr;
@@ -2179,6 +2185,7 @@ class VM {
   // Coroutine exception info — preserved across stack swap for diagnostic propagation
   std::string coroExceptionMsg_;
   std::string coroExceptionClassName_;  // preserves original Exception subclass (e.g. SystemExit)
+  std::unordered_map<std::string, ExceptionAttrValue> coroExceptionExtAttrs_;  // e.g. SystemExit .code
   ssize_t coroExceptionLineno_{0};
   int coroExceptionColStart_{0};
   int coroExceptionColLen_{1};
@@ -2620,6 +2627,14 @@ class VM {
   Slot traceHook_;           // The installed trace function (SlotFunction when active, SlotVoid when not)
   bool traceActive_{false};  // Quick check — zero-cost branch when false
   int lastTraceLineno_{0};   // Tracks line changes to suppress redundant "line" events
+
+// Mirror of the main module frame's global variables, kept fresh by
+// MirrorMainModuleVar (hooked into InstStoreLocal/InstStoreGlobal for stores
+// that target the main module frame). The real module frame is cleared when
+// the main coroutine finishes (RunCoroSlice's DONE path), so exit handlers
+// copy globals from here. GC-rooted in GcMarkRoots and cleared before ReleaseAll.
+std::vector<Slot> moduleVarsMirror_;
+void MirrorMainModuleVar(ssize_t offset, const Slot &slot);
 
   // === Debug module (breakpoint, stepping) ===
   struct BreakPoint {

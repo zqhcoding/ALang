@@ -12138,6 +12138,7 @@ f.close()
 | 函数 | 签名 | 状态 | 说明 |
 |---|---|---|---|
 | `exit(code)` | `(int=0) -> void` | 已有，行为变更 | **抛 `SystemExit`**（不再 `std::exit`）；未捕获则终止进程 |
+| `registerExitHandler(fn)` | `(function) -> void` | 新增 | 注册进程退出钩子：主模块正常返回、`exit()`/`sys.exit()`、未捕获异常三类退出路径都会先运行已注册钩子 |
 | `assert(cond, msg)` | `(bool[, str]) -> void` | 已有，行为变更 | **强求 `SlotBool`**（真布尔值）；非 bool 的 truthy 值（如 `1`/`"x"`）会失败；失败抛 `AssertionError`（含源位置 `^~~~` 跨度，可被 `try/catch` 捕获） |
 | `eval(code, globals, locals)` | `(str[, dict[, dict]]) -> any` | 已有 | 动态求值；`globals`/`locals` 是独立沙箱，修改不影响调用作用域 |
 | `exec(code, globals, locals)` | `(str[, dict[, dict]]) -> void` | 已有 | 动态执行；同 `eval` 沙箱语义 |
@@ -12149,13 +12150,14 @@ f.close()
 |---|---|
 | `SystemExit` | `exit` 调用 |
 | `AssertionError` | `assert` 失败（`cond` falsy） |
-| `TypeError` | 参数类型不匹配 |
+| `TypeError` | 参数类型不匹配（含 `registerExitHandler` 非函数参数） |
 | `RuntimeError` | `eval`/`exec` 编译错误 |
 
 **修复要点**：
 - `exit` 抛 `SystemExit`（不再 `std::exit`），允许 try/finally 清理
 - `assert` 接受任意值（不再强求 `SlotBool`，原 `assert(1)` 会失败）
 - `assert` 失败抛 `AssertionError`（不再用 RuntimeError）
+- `registerExitHandler(fn)`：`fn` 必须是函数，否则抛 `TypeError`
 
 **用例**：
 ```al
@@ -12169,6 +12171,28 @@ try {
   cleanup()
   throw  # 传播退出码
 }
+```
+
+##### 退出钩子（registerExitHandler）
+
+`registerExitHandler(fn)` 注册进程退出钩子，在以下三类退出路径上以**注册逆序（LIFO）**运行：
+
+1. 主模块正常返回（`Run()` 正常结束）
+2. `exit(code)` / `sys.exit(code)` 抛出且未捕获 `SystemExit`
+3. 主模块抛出的未捕获异常（等价于 exit code 1，如 `EXIT_FAILURE`）
+
+语义：
+
+- 每个钩子运行于**独立子协程**，故内部可以 `await` 协程/网络等（与主协程隔离）。
+- 钩子可读取**主模块全局变量**（运行于全局变量镜像上），文档/测试约定钩子不得再写全局。
+- 钩子返回值和抛出的异常均被吞掉（抛错打印 `error: exit handler '<name>' raised: <err>` 到 stderr 后继续运行后续钩子）。
+- 钩子注册过多或重复注册同一函数会按序多次运行。
+
+```al
+function FlushLogs() { log.flush() }
+function CloseHandles() { db.close() }
+registerExitHandler(FlushLogs)
+registerExitHandler(CloseHandles)   # 先跑 CloseHandles，再跑 FlushLogs
 ```
 
 ##### 字符函数
@@ -14046,7 +14070,7 @@ try {
 | 分类 | 约定 | 示例 |
 |------|------|------|
 | 内置类型构造函数 | 小写 | `int()`、`float()`、`str()`、`bool()`、`list()`、`set()`、`dict()`、`tensor()`、`bytes()`、`void()`、`fstr()` |
-| 内置全局函数 | 小写 | `len()`、`range()`、`type()`、`print()`、`assert()`、`eval()`、`exec()`、`chr()`、`ord()`、`abs()`、`min()`、`max()`、`exit()`、`input()`、`readLine()`、`readRaw()`、`setRawMode()`、`feedInput()`、`waitGroup()` |
+| 内置全局函数 | 小写 | `len()`、`range()`、`type()`、`print()`、`assert()`、`eval()`、`exec()`、`chr()`、`ord()`、`abs()`、`min()`、`max()`、`exit()`、`registerExitHandler()`、`input()`、`readLine()`、`readRaw()`、`setRawMode()`、`feedInput()`、`waitGroup()` |
 | 模块函数 | camelCase | `socket.tcpConnect`、`http.get`、`fs.readFile`、`time.timeNs`、`os.getEnv` |
 | 模块常量 | 小写 camelCase | `math.pi`、`math.e`、`logging.DEBUG`、`logging.INFO` |
 
