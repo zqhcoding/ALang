@@ -65,6 +65,62 @@ namespace {
 constexpr uint64_t kStarvedStdinPollIntervalMs = 50;
 }
 
+// Debug switch for coroutine/event-loop scheduling tracing. Kept ON by default
+// so the problematic HTTP streaming flow can be diagnosed; set to 0 to silence.
+#ifndef DEBUG_EVENT_LOOP
+#define DEBUG_EVENT_LOOP 1
+#endif
+
+// Stringify a macro value (for __LINE__) so it can be pasted into a literal.
+#define LANG_EL_STR2(x) #x
+#define LANG_EL_STR(x) LANG_EL_STR2(x)
+
+#if DEBUG_EVENT_LOOP
+// Portable across C++17 gcc/clang and MSVC's traditional preprocessor: callers
+// must always pass at least one extra argument (never an empty __VA_ARGS__),
+// so the trailing-comma form below never leaves a dangling comma. The format
+// string embeds the source file/line, which EventLoopDebugLog prepends a
+// timestamp to and writes to both stderr and the working-dir log file.
+#define ELOOP_DEBUG(fmt, ...) \
+  lang::EventLoopDebugLog("[EventLoop] <" __FILE__ ":" LANG_EL_STR(__LINE__) "> " fmt "\n", __VA_ARGS__)
+// Ultra-frequent per-scheduling-quantum logs (fire every 100 instructions on
+// CPU-bound coroutines) are gated behind AL_EV_LOOP_DBG_VERBOSE so they do
+// not drown out the event-flow trace in a default run.
+#define ELOOP_DEBUG_VERBOSE(fmt, ...)                                                                         \
+  do {                                                                                                        \
+    static const int g_alangEvLoopVerbose_ = (std::getenv("AL_EV_LOOP_DBG_VERBOSE") != nullptr);              \
+    if (g_alangEvLoopVerbose_) {                                                                              \
+      lang::EventLoopDebugLog("[EventLoop] <" __FILE__ ":" LANG_EL_STR(__LINE__) "> " fmt "\n", __VA_ARGS__); \
+    }                                                                                                         \
+  } while (0)
+static const char *CoroStateStr(lang::vm::CoroState s) {
+  switch (s) {
+    case lang::vm::CORO_READY:
+      return "READY";
+    case lang::vm::CORO_RUNNING:
+      return "RUNNING";
+    case lang::vm::CORO_SUSPENDED:
+      return "SUSPENDED";
+    case lang::vm::CORO_WAITING:
+      return "WAITING";
+    case lang::vm::CORO_DONE:
+      return "DONE";
+  }
+  return "?";
+}
+#else
+#define ELOOP_DEBUG(fmt, ...) \
+  do {                        \
+  } while (0)
+#define ELOOP_DEBUG_VERBOSE(fmt, ...) \
+  do {                                \
+  } while (0)
+[[maybe_unused]] static const char *CoroStateStr(lang::vm::CoroState s) {
+  (void)s;
+  return "?";
+}
+#endif
+
 namespace lang {
 namespace native {
 
@@ -3648,9 +3704,9 @@ void VM::RunExitHandlers() {
         root.SymbolIndex()[moduleCode.symbols[i]] = static_cast<ssize_t>(i);
       }
       // Copy global variable values from the main-module mirror so the handler can
-// access module-level variables after main completed. The real module frame is
-// cleared by RunCoroSlice's DONE path; the mirror is kept fresh by
-// MirrorMainModuleVar / InstStoreGlobal.
+      // access module-level variables after main completed. The real module frame is
+      // cleared by RunCoroSlice's DONE path; the mirror is kept fresh by
+      // MirrorMainModuleVar / InstStoreGlobal.
       for (size_t i = 0; i < root.vars.size() && i < moduleVarsMirror_.size(); ++i) {
         if (moduleVarsMirror_[i].Type() != SlotInvalid && moduleVarsMirror_[i].Type() != SlotEnd) {
           root.vars[i] = moduleVarsMirror_[i];
@@ -4945,6 +5001,8 @@ void VM::DumpStack() {
 }
 
 void VM::CoroUnblock(HeapFrame *hf, void *io_context) {
+  ELOOP_DEBUG("CoroUnblock: hf=%p state=%s -> READY (ioctx=%p) readyQueue=%d", (void *)hf, CoroStateStr(hf->state),
+              io_context, (int)readyQueue_.size());
   hf->state = CORO_READY;
   // If CoroBlock wrapped the original context in a CoroNativeContextEntry,
   // delete the wrapper (the raw io_context is now passed back to the native
@@ -4973,9 +5031,11 @@ void VM::InitEventLoop() {
 
 void VM::VMBlockingPump(void *ctx) {
   auto *vm = static_cast<VM *>(ctx);
+  ELOOP_DEBUG("VMBlockingPump: entering lang::RunEventLoop", 0);
   if (vm->eventLoop_ != nullptr) {
     lang::RunEventLoop(vm->eventLoop_);
   }
+  ELOOP_DEBUG("VMBlockingPump: returned from lang::RunEventLoop", 0);
 }
 
 void VM::GcMarkRoots() {
@@ -5395,7 +5455,7 @@ void VM::InstStoreLocal(ssize_t offset) {
     LOG_OUT << "offset: " << offset << ", name: " << name << ", store: " << ToString(slot);
 #endif
   } else {
-// Regular function: fast path - just store directly, no function calls or lookups
+    // Regular function: fast path - just store directly, no function calls or lookups
     LocalVars()[offset] = slot;
     MirrorMainModuleVar(offset, slot);
     MirrorMainModuleVar(offset, slot);
@@ -6740,13 +6800,12 @@ Slot VM::CallSlotFunction(const Slot &funcSlot, const std::vector<Slot> &args) {
     return result;
   } else if (funcSlot.Type() == SlotFunction) {
     CallableExt *callable = funcSlot.GetCallable();
-    if (callable == nullptr || callable->codeIndex < 0 ||
-        static_cast<size_t>(callable->codeIndex) >= codes_.size()) {
+    if (callable == nullptr || callable->codeIndex < 0 || static_cast<size_t>(callable->codeIndex) >= codes_.size()) {
       throw RuntimeError("error: invalid function callback", GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
     }
-    return CallFunctionAndReturn(static_cast<size_t>(callable->codeIndex),
-                                 static_cast<Object *>(callable->module), callable->upvalues, args);
+    return CallFunctionAndReturn(static_cast<size_t>(callable->codeIndex), static_cast<Object *>(callable->module),
+                                 callable->upvalues, args);
   }
   throw RuntimeError("error: map/filter callback must be a function", GetCurrentFileName(), GetCurrentLineno(),
                      GetCurrentColStart(), GetCurrentColLen());
@@ -6764,8 +6823,7 @@ Iterator *CreateIterator(IteratorKind kind, GcHeader *container) {
   it->kind = kind;
   it->container = container;
   it->index = 0;
-  if (container != nullptr &&
-      (container->type == GcType_String || container->type == GcType_Bytes)) {
+  if (container != nullptr && (container->type == GcType_String || container->type == GcType_Bytes)) {
     GcRef(container);
   }
   return it;
@@ -6864,8 +6922,7 @@ void VM::AdvanceIterator(Iterator *it, Slot &valueSlot) {
       }
       size_t byteLen = gb->ByteLen();
       if (it->index >= 0 && static_cast<size_t>(it->index) < byteLen) {
-        uint8_t byteVal =
-          static_cast<uint8_t>(static_cast<unsigned char>(gb->data[static_cast<size_t>(it->index)]));
+        uint8_t byteVal = static_cast<uint8_t>(static_cast<unsigned char>(gb->data[static_cast<size_t>(it->index)]));
         valueSlot = Slot::Int(static_cast<int64_t>(byteVal));
         ++it->index;
         hasValue = true;
@@ -8544,8 +8601,8 @@ void VM::InstCallIntrin(ssize_t offset) {
           } else if (kwName == "key") {
             keySlot = valSlot;
           } else {
-            RuntimeError ex("error: sorted() got an unexpected keyword argument '" + kwName + "'",
-                            GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+            RuntimeError ex("error: sorted() got an unexpected keyword argument '" + kwName + "'", GetCurrentFileName(),
+                            GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
             ex.setClassName("TypeError");
             throw ex;
           }
@@ -8622,16 +8679,15 @@ void VM::InstCallIntrin(ssize_t offset) {
         sortedData->elements = std::move(reordered);
       } else {
         if (reverseFlag) {
-          std::sort(sortedData->elements.begin(), sortedData->elements.end(),
-                    [](const Slot &a, const Slot &b) {
-                      if (a.Type() == SlotInt && b.Type() == SlotInt) {
-                        return a.GetInt() > b.GetInt();
-                      }
-                      if (a.Type() == SlotFloat && b.Type() == SlotFloat) {
-                        return a.GetFloat() > b.GetFloat();
-                      }
-                      return ToString(a) > ToString(b);
-                    });
+          std::sort(sortedData->elements.begin(), sortedData->elements.end(), [](const Slot &a, const Slot &b) {
+            if (a.Type() == SlotInt && b.Type() == SlotInt) {
+              return a.GetInt() > b.GetInt();
+            }
+            if (a.Type() == SlotFloat && b.Type() == SlotFloat) {
+              return a.GetFloat() > b.GetFloat();
+            }
+            return ToString(a) > ToString(b);
+          });
         } else {
           std::sort(sortedData->elements.begin(), sortedData->elements.end(), [](const Slot &a, const Slot &b) {
             if (a.Type() == SlotInt && b.Type() == SlotInt) {
@@ -8778,8 +8834,7 @@ void VM::InstCallIntrin(ssize_t offset) {
       }
       const auto &funcSlot = CurrentStack()[CurrentStack().Size() - 2];
       const auto &listSlot = CurrentStack()[CurrentStack().Size() - 1];
-      if (funcSlot.Type() != SlotIntrinsic && funcSlot.Type() != SlotNativeFunc &&
-          funcSlot.Type() != SlotFunction) {
+      if (funcSlot.Type() != SlotIntrinsic && funcSlot.Type() != SlotNativeFunc && funcSlot.Type() != SlotFunction) {
         RuntimeError ex("error: map() first argument must be a function", GetCurrentFileName(), GetCurrentLineno(),
                         GetCurrentColStart(), GetCurrentColLen());
         ex.setClassName("TypeError");
@@ -8818,8 +8873,7 @@ void VM::InstCallIntrin(ssize_t offset) {
       }
       const auto &funcSlot = CurrentStack()[CurrentStack().Size() - 2];
       const auto &listSlot = CurrentStack()[CurrentStack().Size() - 1];
-      if (funcSlot.Type() != SlotIntrinsic && funcSlot.Type() != SlotNativeFunc &&
-          funcSlot.Type() != SlotFunction) {
+      if (funcSlot.Type() != SlotIntrinsic && funcSlot.Type() != SlotNativeFunc && funcSlot.Type() != SlotFunction) {
         RuntimeError ex("error: filter() first argument must be a function", GetCurrentFileName(), GetCurrentLineno(),
                         GetCurrentColStart(), GetCurrentColLen());
         ex.setClassName("TypeError");
@@ -9124,8 +9178,8 @@ void VM::InstCallIntrin(ssize_t offset) {
       // Delegate to the fs native module (already loaded/cached via `import fs`).
       auto cachedIter = nativeModuleCache_.find("fs");
       if (cachedIter == nativeModuleCache_.end()) {
-        RuntimeError ex("error: open() requires the fs module to be imported", GetCurrentFileName(),
-                        GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+        RuntimeError ex("error: open() requires the fs module to be imported", GetCurrentFileName(), GetCurrentLineno(),
+                        GetCurrentColStart(), GetCurrentColLen());
         ex.setClassName("RuntimeError");
         throw ex;
       }
@@ -13999,6 +14053,8 @@ void VM::CoroBlock(HeapFrame *hf) {
   hf->retryPc = frame_->pc - 1;
   hf->state = CORO_WAITING;
   coroYieldRequested_ = true;
+  ELOOP_DEBUG("CoroBlock: hf=%p -> WAITING (retryPc=%lld, readyQueue=%d)", (void *)hf, (long long)hf->retryPc,
+              (int)readyQueue_.size());
 }
 
 int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
@@ -14014,6 +14070,8 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
 
   // Track current coroutine for native module CoroBlock support
   currentCoro_ = hf;
+  ELOOP_DEBUG_VERBOSE("RunCoroSlice: hf=%p running (state=%s maxInsts=%d)", (void *)hf, CoroStateStr(hf->state),
+                      maxInsts);
 
   // Save main VM state
   std::vector<Frame> savedStack;
@@ -14865,8 +14923,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
     if (msg.size() < kCoroErrPrefix.size() || msg.compare(0, kCoroErrPrefix.size(), kCoroErrPrefix) != 0) {
       fullMsg = kCoroErrPrefix + msg;
     }
-    RuntimeError rethrowed(fullMsg, caughtFilename, coroExceptionLineno_, coroExceptionColStart_,
-                            coroExceptionColLen_);
+    RuntimeError rethrowed(fullMsg, caughtFilename, coroExceptionLineno_, coroExceptionColStart_, coroExceptionColLen_);
     // Preserve the original Exception subclass name (e.g. SystemExit) so the
     // outer Run() can detect it and convert to a process exit instead of an
     // error report.
@@ -14902,6 +14959,8 @@ Slot VM::RunCoroUntilDone(HeapFrame *hf) {
   try {
     while (hf->state != CORO_DONE) {
       int totalInsts = 0;
+      ELOOP_DEBUG_VERBOSE("RunCoroUntilDone: loop top hf=%p state=%s readyQueue=%d", (void *)hf,
+                          CoroStateStr(hf->state), (int)readyQueue_.size());
       totalInsts += RunCoroSlice(hf, kCoroYieldInterval);
       if (hf->state == CORO_DONE) {
         // The result is already available - return it immediately instead of
@@ -14922,6 +14981,8 @@ Slot VM::RunCoroUntilDone(HeapFrame *hf) {
           continue;
         }
         if (other->state == CORO_READY || other->state == CORO_SUSPENDED) {
+          ELOOP_DEBUG_VERBOSE("RunCoroUntilDone: round-robin run other hf=%p (state=%s)", (void *)other,
+                              CoroStateStr(other->state));
           totalInsts += RunCoroSlice(other, kCoroYieldInterval);
           ++ri;
         } else if (other->state == CORO_DONE) {
@@ -14942,9 +15003,12 @@ Slot VM::RunCoroUntilDone(HeapFrame *hf) {
           break;
         }
       }
+      ELOOP_DEBUG_VERBOSE("RunCoroUntilDone: hf state=%s totalInsts=%d anyWaiting=%d", CoroStateStr(hf->state),
+                          totalInsts, (int)anyWaiting);
       if (anyWaiting) {
         // Net module's pump (if registered) - runs hloop_run for network I/O
         if (blockingPumpFunc_) {
+          ELOOP_DEBUG("RunCoroUntilDone: calling net blockingPumpFunc_", 0);
           blockingPumpFunc_(blockingPumpCtx_);
         }
         // lang::EventLoop pump - only if still needed after net pump
@@ -14958,6 +15022,7 @@ Slot VM::RunCoroUntilDone(HeapFrame *hf) {
             }
           }
         }
+        ELOOP_DEBUG("RunCoroUntilDone: after net pump stillWaiting=%d", (int)stillWaiting);
         // If any coroutine executed instructions this round (totalInsts > 0), there
         // is potential for progress from SUSPENDED coroutines (e.g. a spin loop before
         // calling feedInput). However, posted I/O completion callbacks from background
@@ -14968,6 +15033,7 @@ Slot VM::RunCoroUntilDone(HeapFrame *hf) {
         if (totalInsts > 0) {
           stallCount = 0;
           if (stillWaiting && eventLoop_ != nullptr) {
+            ELOOP_DEBUG("RunCoroUntilDone: non-blocking LangEventLoopProcessPosts+FireExpiredTimers", 0);
             LangEventLoopProcessPosts(eventLoop_);
             LangEventLoopFireExpiredTimers(eventLoop_);
             // Do NOT poll stdin unconditionally here. feedInput() wakes blocked
@@ -15007,9 +15073,11 @@ Slot VM::RunCoroUntilDone(HeapFrame *hf) {
           // I/O threads (BlockingWorkQueue + CoroCompletionHub), stdin watchers,
           // and timers. The internal postFd is always in the epoll set so
           // completions are always deliverable even without external watchers.
+          ELOOP_DEBUG("RunCoroUntilDone: blocking lang::RunEventLoop (totalInsts=%d)", totalInsts);
           lang::RunEventLoop(eventLoop_);
         } else if (stillWaiting && !blockingPumpFunc_ && eventLoop_ == nullptr) {
           ++stallCount;
+          ELOOP_DEBUG("RunCoroUntilDone: no pump available, stallCount=%d", stallCount);
           if (stallCount >= 100) {
             throw RuntimeError("error: coroutine stalled on I/O - no event loop available", GetCurrentFileName(),
                                GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
@@ -15024,6 +15092,8 @@ Slot VM::RunCoroUntilDone(HeapFrame *hf) {
     throw;
   }
   currentCoro_ = savedCoro;
+  ELOOP_DEBUG("RunCoroUntilDone: hf=%p finished (state=%s, readyQueue=%d)", (void *)hf, CoroStateStr(hf->state),
+              (int)readyQueue_.size());
   // Capture the result BEFORE cleanup - the cleanup below GcUnref's (and may
   // free) every DONE coroutine, including hf, so reading hf->result afterwards
   // would be use-after-free.

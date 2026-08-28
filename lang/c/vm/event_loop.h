@@ -36,6 +36,13 @@ using PostedCallback = void (*)(void *ctx);
 // Opaque event loop handle
 struct EventLoop;
 
+// Debug log sink for event-loop/coroutine scheduling tracing. Formats a line and
+// writes it to both stderr and a log file in the process working directory
+// (event_loop_debug.log), so the trace is still captured when stdout/stderr are
+// not visible (e.g. a REPL). Enabled via the DEBUG_EVENT_LOOP switch in the .cc
+// files; this function is a no-op when the switch is off.
+void EventLoopDebugLog(const char *fmt, ...);
+
 // --- Lifecycle ---
 EventLoop *NewEventLoop(void);
 void FreeEventLoop(EventLoop *loop);
