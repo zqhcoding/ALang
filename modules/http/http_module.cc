@@ -14,10 +14,10 @@ static const char *const kHttpNoBodyArgNames[] = {"url", "headers", "timeout", "
 
 AL_API int LangModuleInit(LangModuleApi *api) {
 #ifdef ENABLE_LIBHV_LOG
-  hlog_set_file("libhv");
-  const char *netLog = getenv("AL_NET_LOG");
-  if (netLog != nullptr && netLog[0] != '\0') {
-    int level = atoi(netLog);
+  hlog_set_file("libhttp");
+  const char *httpLog = getenv("AL_HTTP_LOG");
+  if (httpLog != nullptr && httpLog[0] != '\0') {
+    int level = atoi(httpLog);
     hlog_set_level(level);
   } else {
     hlog_disable();

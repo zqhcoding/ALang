@@ -5689,6 +5689,8 @@ function RecvAll(conn) {
 
 `http` 模块提供基于 libhv 的 HTTP 客户端和服务器功能，使用 `lang::EventLoop` 驱动事件循环。libhv 已启用 `WITH_OPENSSL=ON`，因此 `http://` 与 `https://` URL 均透明支持（含 TLS）。所有客户端请求与 handler 模式服务器**必须在 `co` 协程中使用**；静态/路由/默认服务器模式与 `http.close` 等同步函数可在主上下文调用。
 
+**日志开关**：`http` 模块的 libhv 日志由环境变量 `AL_HTTP_LOG` 控制（整数日志级别，`0`=VERBOSE…`5`=FATAL）。设置后启用并写入当前目录 `libhttp.YYYYMMDD.log`；未设置则默认禁用。详情见 §24.3。
+
 **导入方式：**
 ```al
 import http
@@ -13590,7 +13592,7 @@ ALang 运行时通过环境变量控制多种行为。所有环境变量均为**
 |----------|--------|------|
 | `DUMMY_RUN` | 未设置 | 设为 `"on"` 时启用 dummy-run 模式（graph 模式跳过实际执行，仅记录结构）。隐藏/调试用途。 |
 | `AL_INST_COUNT` | 未设置 | 设置后（任意非空值）并启用 `DEBUG_VM_TRACE` 编译时标志时，统计每条指令的分派次数，进程退出时输出 `AL_INSTS <opcode> <count>` 到 stderr。仅 debug 构建有效。 |
-| `AL_NET_LOG` | 未设置 | libhv 日志级别（整数，通过 `atoi` 解析）。设置后启用 http 模块的 libhv 日志；否则禁用。仅在 `ENABLE_LIBHV_LOG` 编译时启用。 |
+| `AL_HTTP_LOG` | 未设置 | 控制 http 模块的 libhv 日志。整数日志级别：`0`=VERBOSE，`1`=DEBUG，`2`=INFO，`3`=WARN，`4`=ERROR，`5`=FATAL（通过 `atoi` 解析）。设置后启用 http 模块的 libhv 日志并写入当前工作目录的 `libhttp.YYYYMMDD.log`；未设置或为空值则调用 `hlog_disable()` 完全禁用。仅在 `ENABLE_LIBHV_LOG` 编译时生效（构建脚本 `-L` 开关，默认 ON）。 |
 
 ### 24.4 系统环境变量
 
