@@ -10,6 +10,10 @@
 #include <vector>
 #include <memory>
 
+#ifdef _WIN32
+#define strcasecmp _stricmp
+#endif
+
 // Default overall/read timeout in seconds for HTTP client calls, aligned with
 // the httpx/requests convention. Callers override per-request via the
 // `timeout` / `connectTimeout` keyword arguments.
