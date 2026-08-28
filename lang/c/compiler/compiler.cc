@@ -5809,8 +5809,9 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
 
     const auto index = FindGlobalSymbolIndex(funcName);
     if (index != -1 && index < intrinsicSize_) {  // Call intrinsic.
-      // Intrinsics don't support keyword arguments
-      if (hasKeywordArgs) {
+      // Only a whitelist of intrinsics accept keyword arguments; the rest reject them.
+      bool intrinsicAllowsKw = (funcName == "sorted");
+      if (hasKeywordArgs && !intrinsicAllowsKw) {
         ReportError(parser_->filename(), lineno, funcNameExpr->columnStart,
                     "error: intrinsic function '" + funcName + "' does not support keyword arguments");
         exit(EXIT_FAILURE);
@@ -5827,10 +5828,15 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
       LOG_OUT << "intrinsic name: " << funcName << ", index: " << loadIntrinsic.offset << ", size: " << intrinsicSize_;
       AddInstruction(loadIntrinsic);
 
-      // Push arguments (iterate through list elements, not the list itself)
+      // Push arguments. Intrinsics that accept kwargs use the standard kwarg
+      // stack layout: posArgs, then kwNameStr+kwValue pairs.
       const auto &argsList = expr->expr.Call.list->expr.List;
-      for (size_t i = 0; i < argsList.len; ++i) {
-        CallExprHandler(argsList.values[i]);
+      if (hasKeywordArgs) {
+        EmitKeywordArgs(positionalArgs, keywordPairs, lineno, funcNameExpr->columnStart, callColLen);
+      } else {
+        for (size_t i = 0; i < argsList.len; ++i) {
+          CallExprHandler(argsList.values[i]);
+        }
       }
       int colStart, colLen;
       if (funcName == "assert") {
@@ -5849,7 +5855,10 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
         }
       }
       InstCall call = {.inst = Inst_CallIntrin,
-                       .offset = static_cast<ssize_t>(argsList.len),  // Set arguments size as offset.
+                       .offset = hasKeywordArgs
+                                   ? ((static_cast<ssize_t>(positionalArgs.size()) << 20) |
+                                      static_cast<ssize_t>(keywordPairs.size()))
+                                   : static_cast<ssize_t>(argsList.len),
                        .lineno = expr->lineStart,
                        .colStart = colStart,
                        .colLen = colLen};
