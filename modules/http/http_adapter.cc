@@ -41,7 +41,7 @@ static HttpQueueRequest *g_currentStreamReq{nullptr};
 // native contexts that would otherwise leak at process exit.
 static void HttpContextCleanup(void *ctx) { HttpContextFree(static_cast<HttpContext *>(ctx)); }
 
-// Forward declared — definition below where HttpHandlerCtx is in scope.
+// Forward declared -- definition below where HttpHandlerCtx is in scope.
 static void HttpHandlerCtxCleanup(void *ctx);
 
 static void HttpResumeCoro(void *api, void *hf, void *ioContext) {
@@ -71,9 +71,9 @@ static void HttpOnResponse(void *ctxPtr, HttpHvResult *result) {
     result->headerValues = nullptr;
     result->numHeaders = 0;
 
-    hlogi("[HTTP] <<< status=%d bodyLen=%d headers=%d", result->status, result->bodyLen, ctx->resultNumHeaders);
+    hlogi("[HttpAdapter] <<< status=%d bodyLen=%d headers=%d", result->status, result->bodyLen, ctx->resultNumHeaders);
     if (result->bodyLen == 0) {
-      hlogw("[HTTP] Empty body! status=%d", result->status);
+      hlogw("[HttpAdapter] empty body status=%d", result->status);
     }
   } else {
     ctx->resultStr = nullptr;
@@ -81,9 +81,9 @@ static void HttpOnResponse(void *ctxPtr, HttpHvResult *result) {
     ctx->resultStatus = 0;
 
     if (result != nullptr) {
-      hloge("[HTTP] <<< status=%d (body is null)", result->status);
+      hloge("[HttpAdapter] <<< status=%d (body is null)", result->status);
     } else {
-      hloge("[HTTP] <<< result is null (request failed or timed out)");
+      hloge("[HttpAdapter] <<< result is null (request failed or timed out)");
     }
   }
 
@@ -92,7 +92,7 @@ static void HttpOnResponse(void *ctxPtr, HttpHvResult *result) {
 }
 
 // -----------------------------------------------------------------------------
-// Response object construction helpers (SPEC §12.3.3 http Response).
+// Response object construction helpers (SPEC Sec.12.3.3 http Response).
 // -----------------------------------------------------------------------------
 
 // Native side-context for a Response object. Holds the raw body bytes (so
@@ -133,7 +133,7 @@ static LangSlot HttpResponseJson(LangModuleApi *api, LangSlot *args, int argc) {
   return parseResult;
 }
 
-// Finalizer — free the HttpResponseCtx when the object is GC'd.
+// Finalizer -- free the HttpResponseCtx when the object is GC'd.
 static LangSlot HttpResponseFinalize(LangModuleApi *api, LangSlot *args, int argc) {
   LangSlot ctxSlot = api->GetAttr(api, api->namespaceObj, "__ctx");
   if (ctxSlot.type == LANG_SLOT_PTR && ctxSlot.value.ptrVal != nullptr) {
@@ -147,7 +147,7 @@ static LangSlot HttpResponseFinalize(LangModuleApi *api, LangSlot *args, int arg
 }
 
 // Build a Response object from a completed HttpContext. Takes ownership of
-// nothing — the body string is copied (deep) into the ResponseCtx so the
+// nothing -- the body string is copied (deep) into the ResponseCtx so the
 // caller is free to release the HttpContext afterwards. Returns void when
 // the request failed entirely (no HTTP response received).
 static LangSlot HttpMakeResponseObject(LangModuleApi *api, HttpContext *ctx) {
@@ -156,6 +156,7 @@ static LangSlot HttpMakeResponseObject(LangModuleApi *api, HttpContext *ctx) {
   // distinguish a true failure from a successful empty-body response.
   if (ctx == nullptr || (ctx->resultStr == nullptr && ctx->resultStatus == 0 &&
                          ctx->resultType == 0)) {
+    hlogd("[HttpAdapter] making response: void (no HTTP response)");
     return api->MakeVoid();
   }
   LangSlot obj = api->MakeObject(api);
@@ -218,12 +219,14 @@ static LangSlot HttpMakeResponseObject(LangModuleApi *api, HttpContext *ctx) {
   api->RegisterObjectMethod(api, obj.value.objVal, "json", HttpResponseJson, 0);
   api->RegisterObjectMethod(api, obj.value.objVal, "__finalize", HttpResponseFinalize, 0);
 
+  hlogd("[HttpAdapter] making response: status=%d bodyLen=%ld contentType=%s", status, bodyLen, contentType);
   return obj;
 }
 
 LangSlot HttpGet(LangModuleApi *api, LangSlot *args, int argc) {
   HttpContext *ctx = (HttpContext *)api->resumeContext;
   if (ctx != nullptr) {
+    hlogd("[HttpAdapter] GET resume: status=%d bodyLen=%ld", ctx->resultStatus, ctx->resultInt);
     LangSlot result = HttpMakeResponseObject(api, ctx);
     HttpContextFree(ctx);
     return result;
@@ -242,8 +245,11 @@ LangSlot HttpGet(LangModuleApi *api, LangSlot *args, int argc) {
     connectTimeoutSec = HttpTimeoutSeconds(args[2]);
   }
   if (url == nullptr) {
+    hlogw("[HttpAdapter] GET: null url, returning void");
     return api->MakeVoid();
   }
+
+  hlogd("[HttpAdapter] GET %s timeout=%.1fs connectTimeout=%.1fs", url, timeoutSec, connectTimeoutSec);
 
   ctx = HttpContextNew();
   ctx->langCoro = api->heapFrame;
@@ -288,6 +294,7 @@ LangSlot HttpPost(LangModuleApi *api, LangSlot *args, int argc) {
             std::lock_guard<std::mutex> lock(s->mtx);
             s->abort = true;
             s->active = false;
+            hlogw("[HttpAdapter] POST stream: chunkCb requested abort");
             break;
           }
         }
@@ -295,6 +302,7 @@ LangSlot HttpPost(LangModuleApi *api, LangSlot *args, int argc) {
         // chunkCb threw: abandon the stream and re-raise to the VM. Mark the
         // stream inactive so pending wakeups no-op; the worker thread keeps the
         // state alive via its own shared_ptr copy.
+        hloge("[HttpAdapter] POST stream: chunkCb threw exception");
         {
           std::lock_guard<std::mutex> lock(s->mtx);
           s->active = false;
@@ -340,15 +348,15 @@ LangSlot HttpPost(LangModuleApi *api, LangSlot *args, int argc) {
         api->ProcessPosts(api->GetEventLoop());
         if (abort || !errorMsg.empty()) {
           if (abort) {
-            hlogw("[HTTP] streaming aborted");
+            hlogw("[HttpAdapter] streaming aborted");
           } else {
-            hloge("[HTTP] streaming failed: %s", errorMsg.c_str());
+            hloge("[HttpAdapter] streaming failed: %s", errorMsg.c_str());
           }
           return api->MakeVoid();
         }
-        hlogi("[HTTP] <<< streaming done bodyLen=%d", (int)body.size());
+        hlogi("[HttpAdapter] streaming POST done bodyLen=%d", (int)body.size());
         // Build a Response object with the streamed body so streaming and
-        // non-streaming POSTs return the same shape (SPEC §12.3.3).
+        // non-streaming POSTs return the same shape (SPEC Sec.12.3.3).
         LangSlot streamObj = api->MakeObject(api);
         api->SetAttr(api, streamObj.value.objVal, "body", api->MakeString(body.c_str()));
         api->SetAttr(api, streamObj.value.objVal, "status", api->MakeInt(200));
@@ -372,7 +380,7 @@ LangSlot HttpPost(LangModuleApi *api, LangSlot *args, int argc) {
         return streamObj;
       }
 
-      // Not finished yet — block again until the next chunk or completion.
+      // Not finished yet -- block again until the next chunk or completion.
       api->CoroBlockWithCleanup(api, ctx, HttpContextCleanup);
       return api->MakeVoid();
     }
@@ -401,6 +409,7 @@ LangSlot HttpPost(LangModuleApi *api, LangSlot *args, int argc) {
     connectTimeoutSec = HttpTimeoutSeconds(args[5]);
   }
   if (url == nullptr || postBody == nullptr) {
+    hlogw("[HttpAdapter] POST: null url or body, returning void");
     return api->MakeVoid();
   }
 
@@ -425,6 +434,7 @@ LangSlot HttpPost(LangModuleApi *api, LangSlot *args, int argc) {
 
   // ===== Streaming mode: http.post(url, body, headers, chunkCb) =====
   if (argc >= 4 && args[3].type == LANG_SLOT_FUNCTION) {
+    hlogd("[HttpAdapter] POST streaming %s bodyLen=%d headers=%d", url, postLen, (int)headers.size());
     auto *ssp = new std::shared_ptr<HttpStreamState>(std::make_shared<HttpStreamState>());
     HttpStreamState *s = ssp->get();
     s->api = api;
@@ -456,6 +466,7 @@ LangSlot HttpPost(LangModuleApi *api, LangSlot *args, int argc) {
   }
 
   // ===== Normal (non-streaming) mode =====
+  hlogd("[HttpAdapter] POST %s bodyLen=%d timeout=%.1fs headers=%d", url, postLen, timeoutSec, (int)headers.size());
   HttpHvPostAsync(url, postBody, postLen, headers.data(), (int)headers.size(), timeoutSec, connectTimeoutSec, api,
                   HttpOnResponse, ctx);
 
@@ -476,7 +487,7 @@ struct HttpHandlerWakeupCtx {
   void *handlerCtx;  // The context to pass as ioContext on resume
 };
 
-// Marshalled coroutine resume — posted to event loop to avoid
+// Marshalled coroutine resume -- posted to event loop to avoid
 // thread-safety issues with CoroUnblock modifying readyQueue_
 // from a libhv worker thread while the scheduler iterates it.
 struct HttpCoroResumeCtx {
@@ -509,6 +520,7 @@ static LangSlot HttpServeHandlerImpl(LangModuleApi *api, LangSlot *args, int arg
 
 LangSlot HttpServe(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 2 || args[0].type != LANG_SLOT_STRING || args[1].type != LANG_SLOT_INT) {
+    hlogw("[HttpAdapter] serve: invalid args (need host, port)");
     return api->MakeVoid();
   }
 
@@ -517,12 +529,15 @@ LangSlot HttpServe(LangModuleApi *api, LangSlot *args, int argc) {
 
   // If 3rd arg is a function, dispatch to callback serve mode (blocking)
   if (argc >= 3 && args[2].type == LANG_SLOT_FUNCTION) {
+    hlogi("[HttpAdapter] serve handler %s:%d", host, port);
     return HttpServeHandlerImpl(api, args, argc);
   }
 
   if (argc >= 3 && args[2].type == LANG_SLOT_STRING) {
+    hlogi("[HttpAdapter] serve dir %s:%d -> %s", host, port, args[2].value.strVal);
     void *server = HttpHvServeDir(host, port, args[2].value.strVal);
     if (server == nullptr) {
+      hloge("[HttpAdapter] serve dir failed %s:%d", host, port);
       return api->MakeVoid();
     }
     return api->MakePtr(server);
@@ -551,9 +566,11 @@ LangSlot HttpServe(LangModuleApi *api, LangSlot *args, int argc) {
   }
 
   if (server == nullptr) {
+    hloge("[HttpAdapter] serve routes failed %s:%d", host, port);
     return api->MakeVoid();
   }
 
+  hlogi("[HttpAdapter] serve routes %s:%d (%d routes)", host, port, (int)routes.size());
   return api->MakePtr(server);
 }
 
@@ -638,11 +655,13 @@ static LangSlot BuildRequestDict(LangModuleApi *api, HttpQueueRequest *req) {
 
 // Process a dequeued request: call handler, send response
 static void HandleOneRequest(LangModuleApi *api, HttpHandlerCtx *handlerCtx, HttpQueueRequest *req) {
+  hlogd("[HttpAdapter] handle: %s %s", HttpHvRequestMethod(req), HttpHvRequestPath(req));
+
   // Build request dict
   LangSlot reqDict = BuildRequestDict(api, req);
 
   // Call handler function. Use RunFunctionToCompletion so the handler may use
-  // async I/O (e.g. fs.readFile) that yields/resumes through the event loop —
+  // async I/O (e.g. fs.readFile) that yields/resumes through the event loop --
   // CallFunction runs on the caller's stack and cannot handle yields.
   // IMPORTANT: the result is a LangSlot whose underlying GC object may have
   // ref=0 (the VM's internal Slot destructor can free it). Retain the object
@@ -702,12 +721,14 @@ static void HandleOneRequest(LangModuleApi *api, HttpHandlerCtx *handlerCtx, Htt
     // The ctx_handler returns HTTP_STATUS_NEXT (0) so the HttpResponseWriter
     // stays active. Subsequent streamWrite calls use writer->SSEvent() to
     // write data directly to the socket in real time.
+    hlogd("[HttpAdapter] respond: status=%d bodyLen=%d contentType=%s stream=yes", statusCode, (int)strlen(responseBody), contentType);
     if (g_currentStreamReq != nullptr) {
       HttpHvStreamEnd(g_currentStreamReq);
     }
     g_currentStreamReq = req;
     HttpHvStreamStart(req, statusCode, contentType);
   } else {
+    hlogd("[HttpAdapter] respond: status=%d bodyLen=%d contentType=%s stream=no", statusCode, (int)strlen(responseBody), contentType);
     HttpHvRespondRequest(req, statusCode, responseBody, contentType);
   }
 }
@@ -726,6 +747,7 @@ static LangSlot HttpServeHandlerImpl(LangModuleApi *api, LangSlot *args, int arg
   if (handlerCtx == nullptr) {
     // ===== First call: initialize =====
     if (argc < 3) {
+      hlogw("[HttpAdapter] handler server: missing args (need host, port, handler)");
       return api->MakeVoid();
     }
     const char *host = args[0].value.strVal;
@@ -740,6 +762,7 @@ static LangSlot HttpServeHandlerImpl(LangModuleApi *api, LangSlot *args, int arg
     // Store handler function reference
     handlerCtx->handlerFunc = api->MakeFunction(api, handlerFunc);
     if (handlerCtx->handlerFunc.type != LANG_SLOT_FUNCTION) {
+      hloge("[HttpAdapter] handler server: invalid handler function");
       delete handlerCtx;
       return api->MakeVoid();
     }
@@ -753,17 +776,20 @@ static LangSlot HttpServeHandlerImpl(LangModuleApi *api, LangSlot *args, int arg
     // Start queue server
     handlerCtx->queueServer = HttpHvServeQueue(host, port, HttpHandlerDoWakeup, handlerCtx->wakeupCtx);
     if (handlerCtx->queueServer == nullptr) {
+      hloge("[HttpAdapter] handler server start failed %s:%d", host, port);
       delete handlerCtx->wakeupCtx;
       api->FreeFunction(api, handlerCtx->handlerFunc);
       delete handlerCtx;
       return api->MakeVoid();
     }
+    hlogi("[HttpAdapter] handler server starting %s:%d", host, port);
   }
 
   // ===== Process loop: handle all pending requests =====
   while (true) {
     HttpQueueRequest *req = HttpHvDequeueRequest(handlerCtx->queueServer);
     if (req == nullptr) {
+      hlogd("[HttpAdapter] handler dequeue: empty, yielding");
       api->CoroBlockWithCleanup(api, handlerCtx, HttpHandlerCtxCleanup);
       return api->MakeVoid();
     }
@@ -775,6 +801,7 @@ static LangSlot HttpServeHandlerImpl(LangModuleApi *api, LangSlot *args, int arg
 LangSlot HttpListenAndServe(LangModuleApi *api, LangSlot *args, int argc) {
   HttpContext *ctx = (HttpContext *)api->resumeContext;
   if (ctx != nullptr) {
+    hlogd("[HttpAdapter] listenAndServe closing");
     if (ctx->handle != nullptr) {
       HttpHvClose(ctx->handle);
       ctx->handle = nullptr;
@@ -799,9 +826,11 @@ LangSlot HttpListenAndServe(LangModuleApi *api, LangSlot *args, int argc) {
 
   void *server = HttpHvServeDir(host, port, dir);
   if (server == nullptr) {
+    hloge("[HttpAdapter] listenAndServe failed %s:%d", host, port);
     return api->MakeVoid();
   }
 
+  hlogi("[HttpAdapter] listenAndServe %s:%d dir=%s", host, port, dir);
   ctx = HttpContextNew();
   ctx->langCoro = api->heapFrame;
   ctx->langApi = api;
@@ -813,14 +842,17 @@ LangSlot HttpListenAndServe(LangModuleApi *api, LangSlot *args, int argc) {
 
 LangSlot HttpClose(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 1) {
+    hlogw("[HttpAdapter] close: missing server argument");
     return api->MakeVoid();
   }
 
   if (args[0].type != LANG_SLOT_PTR) {
+    hlogw("[HttpAdapter] close: argument must be a server pointer");
     return api->MakeVoid();
   }
   void *server = args[0].value.ptrVal;
 
+  hlogd("[HttpAdapter] close server %p", server);
   HttpHvClose(server);
   return api->MakeVoid();
 }
@@ -893,6 +925,7 @@ static bool ParseMethodArgs(LangModuleApi *api, LangSlot *args, int argc, HttpMe
 static LangSlot HttpDoMethod(LangModuleApi *api, LangSlot *args, int argc, const char *method, bool hasBody) {
   HttpContext *ctx = (HttpContext *)api->resumeContext;
   if (ctx != nullptr) {
+    hlogd("[HttpAdapter] %s resume: status=%d bodyLen=%ld", method, ctx->resultStatus, ctx->resultInt);
     LangSlot result = HttpMakeResponseObject(api, ctx);
     HttpContextFree(ctx);
     return result;
@@ -900,8 +933,11 @@ static LangSlot HttpDoMethod(LangModuleApi *api, LangSlot *args, int argc, const
 
   HttpMethodCall call;
   if (!ParseMethodArgs(api, args, argc, call, hasBody)) {
+    hlogw("[HttpAdapter] %s arg parse failed: missing url or body", method);
     return api->MakeVoid();
   }
+
+  hlogd("[HttpAdapter] %s %s timeout=%.1fs headers=%d", method, call.url, call.timeoutSec, (int)call.headers.size());
 
   ctx = HttpContextNew();
   ctx->langCoro = api->heapFrame;
@@ -939,16 +975,19 @@ LangSlot HttpOptions(LangModuleApi *api, LangSlot *args, int argc) {
 
 LangSlot HttpStreamWrite(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
+    hlogw("[HttpAdapter] streamWrite: invalid args");
     return api->MakeVoid();
   }
 
   if (g_currentStreamReq == nullptr) {
+    hlogw("[HttpAdapter] streamWrite: no active stream");
     return api->MakeVoid();
   }
 
   const char *data = args[0].value.strVal;
   int dataLen = (int)strlen(data);
 
+  hlogd("[HttpAdapter] streamWrite %d bytes", dataLen);
   HttpHvStreamWrite(g_currentStreamReq, data, dataLen);
   return api->MakeVoid();
 }
@@ -957,9 +996,11 @@ LangSlot HttpStreamEnd(LangModuleApi *api, LangSlot *args, int argc) {
   (void)argc;
 
   if (g_currentStreamReq == nullptr) {
+    hlogw("[HttpAdapter] streamEnd: no active stream");
     return api->MakeVoid();
   }
 
+  hlogi("[HttpAdapter] streamEnd");
   HttpHvStreamEnd(g_currentStreamReq);
   g_currentStreamReq = nullptr;
   return api->MakeVoid();

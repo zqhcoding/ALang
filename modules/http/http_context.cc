@@ -1,15 +1,21 @@
 #include "http_context.h"
 #include "http_hv.h"
 
+#include <hv/hlog.h>
 #include <cstdlib>
 #include <memory>
 
-HttpContext *HttpContextNew(void) { return (HttpContext *)calloc(1, sizeof(HttpContext)); }
+HttpContext *HttpContextNew(void) {
+  HttpContext *ctx = (HttpContext *)calloc(1, sizeof(HttpContext));
+  hlogd("[HttpContext] new %p", ctx);
+  return ctx;
+}
 
 void HttpContextFree(HttpContext *ctx) {
   if (ctx == nullptr) {
     return;
   }
+  hlogd("[HttpContext] free %p (stream=%s)", ctx, ctx->streamShared ? "yes" : "no");
   if (ctx->streamShared != nullptr) {
     auto *ssp = static_cast<std::shared_ptr<HttpStreamState> *>(ctx->streamShared);
     HttpStreamState *s = ssp->get();

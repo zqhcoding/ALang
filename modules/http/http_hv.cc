@@ -69,6 +69,9 @@ struct HttpRequestTask {
 };
 
 static void HttpDoRequestSync(HttpRequestTask *task) {
+  hlogd("[HttpHv] worker: %s %s timeout=%dms connectTimeout=%dms", task->method.c_str(), task->url.c_str(),
+        (int)(task->timeoutSec * 1000), (int)(task->connectTimeoutSec * 1000));
+
   auto *cli = http_client_new();
   auto req = std::make_shared<HttpRequest>();
   req->method = http_method_enum(task->method.c_str());
@@ -89,6 +92,13 @@ static void HttpDoRequestSync(HttpRequestTask *task) {
 
   auto resp = std::make_shared<HttpResponse>();
   int ret = http_client_send(cli, req.get(), resp.get());
+
+  if (ret != 0) {
+    hloge("[HttpHv] worker: send failed ret=%d url=%s", ret, task->url.c_str());
+  } else {
+    hlogd("[HttpHv] worker: status=%d bodyLen=%d headers=%d url=%s", resp->status_code, (int)resp->Body().size(),
+          (int)resp->headers.size(), task->url.c_str());
+  }
 
   auto *result = (HttpHvResult *)calloc(1, sizeof(HttpHvResult));
   // On send failure (connection error, timeout) leave the body null so the
@@ -123,6 +133,7 @@ static void HttpDoRequestSync(HttpRequestTask *task) {
   }
 
   auto *marshal = new HttpMarshalCtx{task->api, task->cb, task->ctx, result};
+  hlogd("[HttpHv] worker: posting result to event loop");
   task->api->PostEventLoopCallback(task->api->GetEventLoop(), HttpMarshalCallback, marshal);
 
   http_client_del(cli);
@@ -133,11 +144,12 @@ void HttpHvDoAsync(const char *method, const char *url, const char *body, int bo
                    int numHeaders, double timeoutSec, double connectTimeoutSec, LangModuleApi *api, HttpHvCallback cb,
                    void *ctx) {
   if (url == nullptr) {
+    hlogw("[HttpHv] async request: null url, invoking callback with null result");
     cb(ctx, nullptr);
     return;
   }
 
-  hlogi("[HTTP] >>> %s %s bodySize=%d headers=%d", method, url, bodyLen, numHeaders);
+  hlogi("[HttpHv] >>> %s %s bodySize=%d headers=%d", method, url, bodyLen, numHeaders);
 
   auto *task = new HttpRequestTask();
   task->method = method ? method : "GET";
@@ -180,7 +192,7 @@ void HttpHvPostAsync(const char *url, const char *body, int bodyLen, HttpHvHeade
 // framing already stripped by the parser). Each chunk is pushed to a
 // mutex-protected queue and the blocked coroutine is woken via a posted
 // event-loop callback, so the A-Lang chunk callback runs on the VM thread
-// between CoroBlock yields — giving true incremental delivery.
+// between CoroBlock yields -- giving true incremental delivery.
 
 struct HttpStreamTask {
   std::string url;
@@ -206,6 +218,7 @@ static void HttpStreamResumeCallback(void *ctx) {
     std::lock_guard<std::mutex> lock(state->mtx);
     active = state->active;
   }
+  hlogd("[HttpHv] stream wakeup: active=%d", active);
   if (active) {
     state->api->CoroUnblock(state->api, state->langCoro, state->httpCtx);
     state->api->StopEventLoop(state->api->GetEventLoop());
@@ -232,15 +245,18 @@ static void NotifyStreamWakeup(const std::shared_ptr<HttpStreamState> &state) {
 }
 
 static void HttpDoPostStreamSync(HttpStreamTask *task) {
+  hlogd("[HttpHv] stream worker: POST %s timeout=%dms connectTimeout=%dms", task->url.c_str(),
+        (int)(task->timeoutSec * 1000), (int)(task->connectTimeoutSec * 1000));
+
   auto &state = task->state;
   auto *cli = http_client_new();
   auto req = std::make_shared<HttpRequest>();
   req->method = http_method_enum("POST");
   req->url = task->url;
   // http_client_exec derives so_rcvtimeo from req->timeout on each recv call,
-  // so this is a per-recv idle timeout — callers pass a generous value for
+  // so this is a per-recv idle timeout -- callers pass a generous value for
   // long-spaced streaming chunks (e.g. LLM token generation). req->connect_timeout
-  // bounds the connect phase. Stock libhv API only — no custom recv-timeout
+  // bounds the connect phase. Stock libhv API only -- no custom recv-timeout
   // export needed.
   req->timeout = static_cast<uint16_t>(task->timeoutSec);
   req->connect_timeout = static_cast<uint16_t>(task->connectTimeoutSec);
@@ -259,6 +275,7 @@ static void HttpDoPostStreamSync(HttpStreamTask *task) {
   resp.http_cb = [state](HttpMessage *msg, http_parser_state st, const char *data, size_t size) {
     (void)msg;
     if (st == HP_BODY && data != nullptr && size > 0) {
+      hlogd("[HttpHv] stream worker: chunk %d bytes", (int)size);
       {
         std::lock_guard<std::mutex> lock(state->mtx);
         state->chunks.push_back(std::string(data, size));
@@ -270,11 +287,11 @@ static void HttpDoPostStreamSync(HttpStreamTask *task) {
 
   // Send request + receive response in one call. http_client_exec's recv loop
   // manages so_rcvtimeo (from req->timeout) and clean-EOF (IsEof) via the
-  // stock libhv code path — no need for the low-level split API
+  // stock libhv code path -- no need for the low-level split API
   // (send_header + recv_response) or a custom recv-timeout setter.
   int ret = http_client_send(cli, req.get(), &resp);
   if (ret != 0) {
-    hloge("[HTTP] streaming send/recv failed: %d %s", ret, http_client_strerror(ret));
+    hloge("[HttpHv] streaming send/recv failed: %d %s", ret, http_client_strerror(ret));
     {
       std::lock_guard<std::mutex> lock(state->mtx);
       state->errorMsg = std::string("send/recv failed: ") + http_client_strerror(ret);
@@ -285,6 +302,7 @@ static void HttpDoPostStreamSync(HttpStreamTask *task) {
     std::lock_guard<std::mutex> lock(state->mtx);
     state->streamDone = true;
   }
+  hlogd("[HttpHv] stream worker: complete");
   NotifyStreamWakeup(state);
 
   http_client_del(cli);
@@ -293,7 +311,7 @@ static void HttpDoPostStreamSync(HttpStreamTask *task) {
 
 void HttpHvPostStreamAsync(const char *url, const char *body, int bodyLen, HttpHvHeader *headers, int numHeaders,
                            double timeoutSec, double connectTimeoutSec, const std::shared_ptr<HttpStreamState> &state) {
-  hlogi("[HTTP] >>> streaming POST %s bodySize=%d headers=%d", url, bodyLen, numHeaders);
+  hlogi("[HttpHv] >>> streaming POST %s bodySize=%d headers=%d", url, bodyLen, numHeaders);
 
   auto *task = new HttpStreamTask();
   task->url = url ? url : "";
@@ -330,6 +348,8 @@ struct HttpServerWrapper : HttpServerBase {
 void *HttpHvServeDir(const char *host, int port, const char *dir) {
   (void)dir;
 
+  hlogd("[HttpHv] serveDir %s:%d dir=%s", host, port, dir);
+
   auto *service = new HttpService();
   service->Static("/", dir);
 
@@ -342,16 +362,20 @@ void *HttpHvServeDir(const char *host, int port, const char *dir) {
 
   int ret = wrapper->server->start();
   if (ret != 0) {
+    hloge("[HttpHv] serveDir start failed %s:%d ret=%d", host, port, ret);
     delete wrapper->server;
     delete service;
     delete wrapper;
     return nullptr;
   }
 
+  hlogi("[HttpHv] serveDir started %s:%d", host, port);
   return (void *)wrapper;
 }
 
 void *HttpHvServe(const char *host, int port, HttpHvRoute *routes, int numRoutes) {
+  hlogd("[HttpHv] serve %s:%d (%d routes)", host, port, numRoutes);
+
   auto *service = new HttpService();
 
   auto registerReadOnly = [&](const char *path, const std::string &body) {
@@ -429,12 +453,14 @@ void *HttpHvServe(const char *host, int port, HttpHvRoute *routes, int numRoutes
 
   int ret = wrapper->server->start();
   if (ret != 0) {
+    hloge("[HttpHv] serve start failed %s:%d ret=%d", host, port, ret);
     delete wrapper->server;
     delete service;
     delete wrapper;
     return nullptr;
   }
 
+  hlogi("[HttpHv] serve started %s:%d", host, port);
   return (void *)wrapper;
 }
 
@@ -472,6 +498,8 @@ struct HttpQueueServer : HttpServerBase {
 };
 
 void *HttpHvServeQueue(const char *host, int port, void (*wakeupCb)(void *ctx), void *wakeupCtx) {
+  hlogd("[HttpHv] serveQueue %s:%d", host, port);
+
   auto *qs = new HttpQueueServer();
   qs->wakeupCb = wakeupCb;
   qs->wakeupCtx = wakeupCtx;
@@ -481,9 +509,10 @@ void *HttpHvServeQueue(const char *host, int port, void (*wakeupCb)(void *ctx), 
   // Use http_ctx_handler to get access to HttpResponseWriterPtr for SSE streaming.
   // For non-streaming requests: block until response is ready, then End().
   // For streaming requests: store writer in req, return HTTP_STATUS_NEXT (0) so
-  // the handler is NOT finalized — subsequent SSEvent() calls write directly to socket.
+  // the handler is NOT finalized -- subsequent SSEvent() calls write directly to socket.
   auto ctxHandlerFactory = [qs](const HttpContextPtr &ctx) -> int {
     if (!qs->running) {
+      hlogw("[HttpHv] request rejected: server shutting down");
       return 503;
     }
 
@@ -509,6 +538,8 @@ void *HttpHvServeQueue(const char *host, int port, void (*wakeupCb)(void *ctx), 
       qs->pendingRequests.push(req);
     }
 
+    hlogd("[HttpHv] request queued: id=%d %s %s", req->id, req->method.c_str(), req->path.c_str());
+
     if (qs->wakeupCb != nullptr) {
       qs->wakeupCb(qs->wakeupCtx);
     }
@@ -533,7 +564,7 @@ void *HttpHvServeQueue(const char *host, int port, void (*wakeupCb)(void *ctx), 
     // and the connection stays open for subsequent writes.
     if (req->isStream) {
       // SSE headers are sent by writer->SSEvent() on first call (it calls EndHeaders).
-      // Return 0 (HTTP_STATUS_NEXT) — handler not finalized, writer remains active.
+      // Return 0 (HTTP_STATUS_NEXT) -- handler not finalized, writer remains active.
       return HTTP_STATUS_NEXT;
     }
 
@@ -575,12 +606,14 @@ void *HttpHvServeQueue(const char *host, int port, void (*wakeupCb)(void *ctx), 
 
   int ret = qs->server->start();
   if (ret != 0) {
+    hloge("[HttpHv] serveQueue start failed %s:%d ret=%d", host, port, ret);
     delete qs->server;
     delete qs->service;
     delete qs;
     return nullptr;
   }
 
+  hlogi("[HttpHv] serveQueue started %s:%d", host, port);
   return (void *)qs;
 }
 
@@ -591,10 +624,12 @@ HttpQueueRequest *HttpHvDequeueRequest(void *server) {
   auto *qs = static_cast<HttpQueueServer *>(server);
   std::lock_guard<std::mutex> lock(qs->mtx);
   if (qs->pendingRequests.empty()) {
+    hlogd("[HttpHv] dequeue: empty");
     return nullptr;
   }
   auto *req = qs->pendingRequests.front();
   qs->pendingRequests.pop();
+  hlogd("[HttpHv] dequeue: id=%d %s %s", req->id, req->method.c_str(), req->path.c_str());
   return req;
 }
 
@@ -647,6 +682,7 @@ const char *HttpHvRequestHeaderValue(HttpQueueRequest *req, int i) {
 }
 
 void HttpHvRespondRequest(HttpQueueRequest *req, int statusCode, const char *body, const char *contentType) {
+  hlogd("[HttpHv] respond: id=%d status=%d bodyLen=%d", req->id, statusCode, body ? (int)strlen(body) : 0);
   std::lock_guard<std::mutex> lock(req->mtx);
   req->statusCode = statusCode;
   if (body != nullptr) {
@@ -660,6 +696,7 @@ void HttpHvRespondRequest(HttpQueueRequest *req, int statusCode, const char *bod
 }
 
 void HttpHvStreamStart(HttpQueueRequest *req, int statusCode, const char *contentType) {
+  hlogd("[HttpHv] streamStart: id=%d status=%d contentType=%s", req->id, statusCode, contentType ? contentType : "");
   std::lock_guard<std::mutex> lock(req->mtx);
   req->statusCode = statusCode;
   if (contentType != nullptr) {
@@ -674,9 +711,11 @@ void HttpHvStreamStart(HttpQueueRequest *req, int statusCode, const char *conten
 
 void HttpHvStreamWrite(HttpQueueRequest *req, const char *data, int dataLen) {
   // Use HttpResponseWriter::SSEvent() for real-time SSE delivery.
-  // Each call writes data directly to the socket — no buffering.
+  // Each call writes data directly to the socket -- no buffering.
   if (req->writer != nullptr && data != nullptr) {
-    std::string payload(data, dataLen > 0 ? dataLen : strlen(data));
+    int len = dataLen > 0 ? dataLen : (int)strlen(data);
+    hlogd("[HttpHv] streamWrite: %d bytes", len);
+    std::string payload(data, len);
     req->writer->SSEvent(payload);
   }
 }
@@ -684,6 +723,7 @@ void HttpHvStreamWrite(HttpQueueRequest *req, const char *data, int dataLen) {
 void HttpHvStreamEnd(HttpQueueRequest *req) {
   // Finalize the SSE stream: close the writer connection.
   // SSE responses must close the connection to signal end of stream to the client.
+  hlogi("[HttpHv] streamEnd: closing connection");
   if (req->writer != nullptr) {
     req->writer->close(true);  // Force close the connection (not keepalive)
   }
@@ -697,17 +737,20 @@ void HttpHvClose(void *server) {
   int type = *static_cast<int *>(server);
 
   if (type == kServerTypeWrapper) {
+    hlogd("[HttpHv] close wrapper server %p", server);
     auto *w = static_cast<HttpServerWrapper *>(server);
     w->server->stop();
     delete w->server;
     delete w->service;
     delete w;
   } else if (type == kServerTypeQueue) {
+    hlogd("[HttpHv] close queue server %p", server);
     auto *q = static_cast<HttpQueueServer *>(server);
     q->running = false;
     {
       std::lock_guard<std::mutex> lock(q->mtx);
-      // Discard pending requests — they'll be freed when their handlers time out
+      // Discard pending requests -- they'll be freed when their handlers time out
+      hlogd("[HttpHv] close queue server: discarding %d pending requests", (int)q->pendingRequests.size());
       std::queue<HttpQueueRequest *> empty;
       std::swap(q->pendingRequests, empty);
     }
