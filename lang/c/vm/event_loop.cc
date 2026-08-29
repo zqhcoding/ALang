@@ -229,8 +229,11 @@ static void ProcessPostedCallbacks(EventLoop *loop) {
   }
 #elif defined(_WIN32)
   char buf[64];
-  socklen_t dummy = sizeof(buf);
-  recvfrom(loop->wakeupFd, buf, sizeof(buf), 0, nullptr, &dummy);
+  sockaddr_storage fromAddr;
+  socklen_t fromLen = sizeof(fromAddr);
+  int rr = recvfrom(loop->wakeupFd, buf, sizeof(buf), 0, (sockaddr *)&fromAddr, &fromLen);
+  ELOOP_DEBUG("ProcessPostedCallbacks: recvfrom wakeupFd returned %d err=%d", rr,
+              (rr < 0) ? (int)WSAGetLastError() : 0);
 #endif
 
   std::vector<PostedCallbackEntry> localQueue;
