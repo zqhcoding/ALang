@@ -6631,9 +6631,39 @@ std::string VM::ReprValue(const Slot &val) {
       return s;
     }
     case SlotString: {
-      // repr: strings are shown in double quotes.
+      // repr: strings are shown in double quotes, with embedded quotes and
+      // backslashes escaped so the output is a valid re-parseable literal
+      // (repr('a"b') -> "\"a\\\"b\"" which round-trips to 'a"b').
       std::string s = "\"";
-      s += val.GetString()->c_str();
+      for (const char *p = val.GetString()->c_str(); *p != '\0'; ++p) {
+        unsigned char ch = static_cast<unsigned char>(*p);
+        switch (ch) {
+          case '"':
+            s += "\\\"";
+            break;
+          case '\\':
+            s += "\\\\";
+            break;
+          case '\n':
+            s += "\\n";
+            break;
+          case '\t':
+            s += "\\t";
+            break;
+          case '\r':
+            s += "\\r";
+            break;
+          default:
+            if (ch < 0x20) {
+              char buf[8];
+              snprintf(buf, sizeof(buf), "\\x%02x", ch);
+              s += buf;
+            } else {
+              s += static_cast<char>(ch);
+            }
+            break;
+        }
+      }
       s += "\"";
       return s;
     }

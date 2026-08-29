@@ -39,6 +39,9 @@ assert(excErrCaught, "AttributeError should be catchable by : Exception (MRO par
 # Test 3: repr (unambiguous representation)
 assert(repr("hello") == '"hello"', "repr of string should include quotes, got: " + repr("hello"))
 assert(repr(42) == "42")
+assert(repr("a\"b") == "\"a\\\"b\"", "repr must escape embedded double quote")
+assert(repr("a\\b") == "\"a\\\\b\"", "repr must escape backslash")
+assert(repr("line\nbreak") == "\"line\\nbreak\"", "repr must escape newline")
 
 # Test 4: hash
 h = hash("hello")
