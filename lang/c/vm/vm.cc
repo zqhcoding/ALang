@@ -15,6 +15,7 @@
  */
 
 #include "vm/vm.h"
+#include "vm/event_loop_debug.h"
 
 #include <algorithm>
 #include <cctype>
@@ -65,34 +66,11 @@ namespace {
 constexpr uint64_t kStarvedStdinPollIntervalMs = 50;
 }
 
-// Debug switch for coroutine/event-loop scheduling tracing. Kept ON by default
-// so the problematic HTTP streaming flow can be diagnosed; set to 0 to silence.
-#ifndef DEBUG_EVENT_LOOP
-#define DEBUG_EVENT_LOOP 1
-#endif
-
-// Stringify a macro value (for __LINE__) so it can be pasted into a literal.
-#define LANG_EL_STR2(x) #x
-#define LANG_EL_STR(x) LANG_EL_STR2(x)
+// Debug switch for coroutine/event-loop scheduling tracing is defined in
+// vm/event_loop_debug.h together with the ELOOP_DEBUG/ELOOP_DEBUG_VERBOSE macros
+// (and the EventLoopDebugLog sink declaration).
 
 #if DEBUG_EVENT_LOOP
-// Portable across C++17 gcc/clang and MSVC's traditional preprocessor: callers
-// must always pass at least one extra argument (never an empty __VA_ARGS__),
-// so the trailing-comma form below never leaves a dangling comma. The format
-// string embeds the source file/line, which EventLoopDebugLog prepends a
-// timestamp to and writes to both stderr and the working-dir log file.
-#define ELOOP_DEBUG(fmt, ...) \
-  lang::EventLoopDebugLog("[EventLoop] <" __FILE__ ":" LANG_EL_STR(__LINE__) "> " fmt "\n", __VA_ARGS__)
-// Ultra-frequent per-scheduling-quantum logs (fire every 100 instructions on
-// CPU-bound coroutines) are gated behind AL_EV_LOOP_DBG_VERBOSE so they do
-// not drown out the event-flow trace in a default run.
-#define ELOOP_DEBUG_VERBOSE(fmt, ...)                                                                         \
-  do {                                                                                                        \
-    static const int g_alangEvLoopVerbose_ = (std::getenv("AL_EV_LOOP_DBG_VERBOSE") != nullptr);              \
-    if (g_alangEvLoopVerbose_) {                                                                              \
-      lang::EventLoopDebugLog("[EventLoop] <" __FILE__ ":" LANG_EL_STR(__LINE__) "> " fmt "\n", __VA_ARGS__); \
-    }                                                                                                         \
-  } while (0)
 static const char *CoroStateStr(lang::vm::CoroState s) {
   switch (s) {
     case lang::vm::CORO_READY:
@@ -109,12 +87,6 @@ static const char *CoroStateStr(lang::vm::CoroState s) {
   return "?";
 }
 #else
-#define ELOOP_DEBUG(fmt, ...) \
-  do {                        \
-  } while (0)
-#define ELOOP_DEBUG_VERBOSE(fmt, ...) \
-  do {                                \
-  } while (0)
 [[maybe_unused]] static const char *CoroStateStr(lang::vm::CoroState s) {
   (void)s;
   return "?";
@@ -751,6 +723,7 @@ void DisableRaw() {
 }
 
 int ReadByte() {
+  ELOOP_DEBUG_VERBOSE("ReadByte: enter (blocking std read)", 0);
   unsigned char c;
   int n = read(STDIN_FILENO, &c, 1);
   return n <= 0 ? -1 : static_cast<int>(c);
@@ -842,6 +815,7 @@ void DisableRaw() {
 }
 
 int ReadByte() {
+  ELOOP_DEBUG_VERBOSE("ReadByte: enter (blocking _getch)", 0);
   int c = _getch();
   return c;
 }
@@ -6285,9 +6259,11 @@ Slot VM::CallNative(LangNativeFunc nativeFunc, LangModuleApi *apiStruct, LangSlo
   // corrupts the freelist.
   GcGuard _g;
   LangSlot resultSlot;
+  ELOOP_DEBUG("NATIVE-CALL> CallNative native=%p argc=%d%s", (void *)nativeFunc, argc, CoroTag().c_str());
   try {
     resultSlot = nativeFunc(apiStruct, langArgs, argc);
   } catch (...) {
+    ELOOP_DEBUG("NATIVE-CALL< CallNative THREW native=%p%s", (void *)nativeFunc, CoroTag().c_str());
     // nativeFunc threw: langArgs' LangFuncRef / strdup'd strings and leftover
     // s_langSlotOwnedStrings were never consumed (cleanup below is bypassed).
     // Free them now, before ~LangSlotScopeGuard (in the caller) discards the
@@ -6295,6 +6271,8 @@ Slot VM::CallNative(LangNativeFunc nativeFunc, LangModuleApi *apiStruct, LangSlo
     CleanupUnconsumedArgs(langArgs, static_cast<size_t>(argc));
     throw;
   }
+
+  ELOOP_DEBUG("NATIVE-CALL< CallNative returned native=%p%s", (void *)nativeFunc, CoroTag().c_str());
 
   // If CoroBlock was called (yield), rewind PC so instruction is re-dispatched
   // on resume. The caller must leave the operand stack intact (func + args).
@@ -8200,6 +8178,7 @@ void VM::InstCallIntrin(ssize_t offset) {
             if (ret != 0) {
               struct stat st;
               if (::fstat(STDIN_FILENO, &st) == 0 && S_ISREG(st.st_mode)) {
+                ELOOP_DEBUG("readRaw: SYNC-FILE loop enter n=%d have=%d%s", n, (int)buf.size(), CoroTag().c_str());
                 while (static_cast<int>(buf.size()) < n) {
                   int c = ReadByte();
                   if (c == -1) {
@@ -8207,6 +8186,7 @@ void VM::InstCallIntrin(ssize_t offset) {
                   }
                   buf += static_cast<char>(c);
                 }
+                ELOOP_DEBUG("readRaw: SYNC-FILE loop exit n=%d have=%d%s", n, (int)buf.size(), CoroTag().c_str());
                 if (buf.empty()) {
                   resultSlot = Slot::Void();
                 } else {
@@ -8225,6 +8205,7 @@ void VM::InstCallIntrin(ssize_t offset) {
           break;
         }
         // Non-coroutine context: fall back to blocking read
+        ELOOP_DEBUG("readRaw: BLOCKING loop enter n=%d have=%d%s", n, (int)buf.size(), CoroTag().c_str());
         while (static_cast<int>(buf.size()) < n) {
           int c = ReadByte();
           if (c == -1) {
@@ -8232,6 +8213,7 @@ void VM::InstCallIntrin(ssize_t offset) {
           }
           buf += static_cast<char>(c);
         }
+        ELOOP_DEBUG("readRaw: BLOCKING loop exit n=%d have=%d%s", n, (int)buf.size(), CoroTag().c_str());
       }
       if (buf.empty()) {
         resultSlot = Slot::Void();
@@ -12307,9 +12289,12 @@ void VM::InstCallMethod(ssize_t offset) {
       // still in a local) from being swept - SweepPhase only sees VM roots.
       GcGuard _g;
       LangSlot resultSlot;
+      ELOOP_DEBUG("NATIVE-CALL> CallMethod name=%s native=%p argc=%zu%s", methodName.c_str(), (void *)nativeFunc,
+                  argsSize, CoroTag().c_str());
       try {
         resultSlot = nativeFunc(apiStruct, langArgs.data(), static_cast<int>(argsSize));
       } catch (...) {
+        ELOOP_DEBUG("NATIVE-CALL< CallMethod THREW name=%s%s", methodName.c_str(), CoroTag().c_str());
         // nativeFunc threw: langArgs' LangFuncRef / strdup'd strings and the
         // leftover s_langSlotOwnedStrings were never consumed (the cleanup
         // below is bypassed by unwinding). Free them now, while the tracking
@@ -12318,6 +12303,7 @@ void VM::InstCallMethod(ssize_t offset) {
         CleanupUnconsumedArgs(langArgs.data(), argsSize);
         throw;
       }
+      ELOOP_DEBUG("NATIVE-CALL< CallMethod returned name=%s%s", methodName.c_str(), CoroTag().c_str());
 
       // If CoroBlock was called (yield), rewind PC so instruction is re-dispatched on resume
       if (currentCoro_ != nullptr && currentCoro_->state == CORO_WAITING) {
@@ -14049,6 +14035,15 @@ void VM::InstCo(ssize_t offset) {
 
 void VM::InstYield(ssize_t offset) { coroYieldRequested_ = true; }
 
+std::string VM::CoroTag() const {
+  if (currentCoro_ == nullptr) {
+    return " coro=nil";
+  }
+  char buf[32];
+  std::snprintf(buf, sizeof(buf), "0x%p", (void *)currentCoro_);
+  return std::string(" coro=") + buf + "(" + CoroStateStr(currentCoro_->state) + ")";
+}
+
 void VM::CoroBlock(HeapFrame *hf) {
   hf->retryPc = frame_->pc - 1;
   hf->state = CORO_WAITING;
@@ -15008,8 +15003,9 @@ Slot VM::RunCoroUntilDone(HeapFrame *hf) {
       if (anyWaiting) {
         // Net module's pump (if registered) - runs hloop_run for network I/O
         if (blockingPumpFunc_) {
-          ELOOP_DEBUG("RunCoroUntilDone: calling net blockingPumpFunc_", 0);
+          ELOOP_DEBUG("RunCoroUntilDone: calling net blockingPumpFunc_%s", CoroTag().c_str());
           blockingPumpFunc_(blockingPumpCtx_);
+          ELOOP_DEBUG("RunCoroUntilDone: returned from net blockingPumpFunc_%s", CoroTag().c_str());
         }
         // lang::EventLoop pump - only if still needed after net pump
         // Net pump may have already unblocked all coroutines, so re-check

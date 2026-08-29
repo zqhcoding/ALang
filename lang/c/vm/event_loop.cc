@@ -1,4 +1,5 @@
 #include "event_loop.h"
+#include "event_loop_debug.h"
 
 #include <stdio.h>
 #include <errno.h>
@@ -29,6 +30,7 @@
 #include <vector>
 #include <list>
 #include <mutex>
+#include <thread>
 #include <algorithm>
 #include <chrono>
 #include <ctime>
@@ -38,33 +40,9 @@
 #include <cstdio>
 #include <cstring>
 
-// Debug switch for event-loop scheduling tracing. Kept ON by default so the
-// problematic HTTP streaming flow can be diagnosed; set to 0 to silence.
-#ifndef DEBUG_EVENT_LOOP
-#define DEBUG_EVENT_LOOP 1
-#endif
-
 #ifdef _WIN32
 static int g_wsaRefCount = 0;
 static std::mutex g_wsaMutex;
-#endif
-
-// Event-loop debug tracing (gated by DEBUG_EVENT_LOOP). Uses the same tag
-// style as the http module's [HttpHv] logs so the two can be correlated in a
-// single log stream. Writes go through EventLoopDebugLog (stderr + working-dir
-// log file), which prepends a timestamp.
-#if DEBUG_EVENT_LOOP
-// Portable across C++17 gcc/clang and MSVC's traditional preprocessor: callers
-// must always pass at least one extra argument (never an empty __VA_ARGS__),
-// so the trailing-comma form below never leaves a dangling comma.
-#define LANG_EL_STR2(x) #x
-#define LANG_EL_STR(x) LANG_EL_STR2(x)
-#define ELOOP_DEBUG(fmt, ...) \
-  lang::EventLoopDebugLog("[EventLoop] <" __FILE__ ":" LANG_EL_STR(__LINE__) "> " fmt "\n", __VA_ARGS__)
-#else
-#define ELOOP_DEBUG(fmt, ...) \
-  do {                        \
-  } while (0)
 #endif
 
 namespace lang {
@@ -170,8 +148,10 @@ void EventLoopDebugLog(const char *fmt, ...) {
   va_end(args);
   body[sizeof(body) - 1] = '\0';
 
-  // Build a wall-clock timestamp "[HH:MM:SS.mmm] " and prefixes the body.
-  char stamp[64];
+  // Build a wall-clock timestamp "[HH:MM:SS.mmm] " and prefixes the body. A
+  // thread tag is baked into the stamp so worker vs VM vs mouse/event threads
+  // can be told apart in a single log stream without touching call sites.
+  char stamp[96];
   {
     const auto now = std::chrono::system_clock::now();
     const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()) % 1000;
@@ -182,7 +162,9 @@ void EventLoopDebugLog(const char *fmt, ...) {
 #else
     localtime_r(&tt, &tmv);
 #endif
-    std::snprintf(stamp, sizeof(stamp), "[%02d:%02d:%02d.%03lld] ", tmv.tm_hour, tmv.tm_min, tmv.tm_sec,
+    const unsigned long long tid = static_cast<unsigned long long>(
+        std::hash<std::thread::id>{}(std::this_thread::get_id()));
+    std::snprintf(stamp, sizeof(stamp), "[T%llx %02d:%02d:%02d.%03lld] ", tid, tmv.tm_hour, tmv.tm_min, tmv.tm_sec,
                   (long long)ms.count());
   }
 
@@ -309,7 +291,8 @@ static int SetNonblockCloexec(int fd) {
 
 #if defined(_WIN32)
 static void WakeupEventLoop(EventLoop *loop) {
-  sendto(loop->wakeupFd, "", 1, 0, (struct sockaddr *)&loop->wakeupAddr, sizeof(loop->wakeupAddr));
+  int sr = sendto(loop->wakeupFd, "", 1, 0, (struct sockaddr *)&loop->wakeupAddr, sizeof(loop->wakeupAddr));
+  ELOOP_DEBUG_VERBOSE("WakeupEventLoop: sendto wakeupFd returned %d err=%d", sr, (sr < 0) ? (int)WSAGetLastError() : 0);
 }
 #endif
 
@@ -695,7 +678,9 @@ void RunEventLoop(EventLoop *loop) {
       timeoutMs = 50;
     }
 
+    ELOOP_DEBUG_VERBOSE("RunEventLoop: WSAPoll calling timeoutMs=%d nfds=%d", timeoutMs, nfds);
     int n = WSAPoll(pollfds.data(), (ULONG)nfds, timeoutMs);
+    ELOOP_DEBUG_VERBOSE("RunEventLoop: WSAPoll returned %d err=%d", n, (n < 0) ? (int)WSAGetLastError() : 0);
     if (n < 0) {
       int err = WSAGetLastError();
       if (err == WSAEINTR) {

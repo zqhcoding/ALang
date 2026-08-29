@@ -2158,6 +2158,9 @@ class VM {
   int RunCoroSlice(HeapFrame *hf, int maxInsts);
   Slot RunCoroUntilDone(HeapFrame *hf);
   void CoroBlock(HeapFrame *hf);
+  // Debug helper: short " coro=<ptr|nil>" tag describing currentCoro_, used to
+  // trace whether a blocking native call runs in (or outside) coroutine context.
+  std::string CoroTag() const;
   bool coroYieldRequested_{false};
   std::vector<HeapFrame *> readyQueue_;
 
