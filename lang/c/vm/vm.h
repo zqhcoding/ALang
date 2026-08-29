@@ -1540,6 +1540,7 @@ inline const char *ExceptionParent(const std::string &className) {
     {"StopIteration", "Exception"},
     {"Error", "Exception"},
     {"AssertionError", "Error"},
+    {"AttributeError", "Error"},
     {"TypeError", "Error"},
     {"ValueError", "Error"},
     {"ArithmeticError", "Error"},

@@ -20,6 +20,22 @@ assert(getattr(p, "z", "default") == "default")  # with default
 setattr(p, "x", 42)
 assert(p.x == 42)
 
+# Test 2b: AttributeError is catchable by : AttributeError and : Exception (MRO)
+attrErrCaught = false
+try {
+  v = getattr(p, "nonexistent")
+} catch e : AttributeError {
+  attrErrCaught = true
+}
+assert(attrErrCaught, "getattr on missing attr should raise AttributeError catchable by : AttributeError")
+excErrCaught = false
+try {
+  v = getattr(p, "still_missing")
+} catch e : Exception {
+  excErrCaught = true
+}
+assert(excErrCaught, "AttributeError should be catchable by : Exception (MRO parent)")
+
 # Test 3: repr (unambiguous representation)
 assert(repr("hello") == '"hello"', "repr of string should include quotes, got: " + repr("hello"))
 assert(repr(42) == "42")
