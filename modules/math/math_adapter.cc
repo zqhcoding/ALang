@@ -40,6 +40,33 @@ static void ThrowDomain(LangModuleApi *api, const char *msg) { api->ThrowTypedEr
 
 static void ThrowOverflow(LangModuleApi *api, const char *msg) { api->ThrowTypedError(api, "OverflowError", msg); }
 
+// Portable signed-integer overflow detection for int64 accumulators.
+static bool IntAddOverflow(int64_t a, int64_t b, int64_t *result) {
+#if defined(__GNUC__) || defined(__clang__)
+  return __builtin_add_overflow(a, b, result);
+#else
+  if (b > 0 && a > INT64_MAX - b) return true;
+  if (b < 0 && a < INT64_MIN - b) return true;
+  *result = a + b;
+  return false;
+#endif
+}
+
+static bool IntMulOverflow(int64_t a, int64_t b, int64_t *result) {
+#if defined(__GNUC__) || defined(__clang__)
+  return __builtin_mul_overflow(a, b, result);
+#else
+  if (a == 0 || b == 0) {
+    *result = 0;
+    return false;
+  }
+  double d = static_cast<double>(a) * static_cast<double>(b);
+  if (d > static_cast<double>(INT64_MAX) || d < static_cast<double>(INT64_MIN)) return true;
+  *result = a * b;
+  return false;
+#endif
+}
+
 // ---------- Basic functions (existing 21, new error semantics) ----------
 
 LangSlot MathSqrt(LangModuleApi *api, LangSlot *args, int argc) {
@@ -417,14 +444,15 @@ LangSlot MathFmod(LangModuleApi *api, LangSlot *args, int argc) {
 }
 
 static int64_t GcdPair(int64_t a, int64_t b) {
-  a = a < 0 ? -a : a;
-  b = b < 0 ? -b : b;
-  while (b != 0) {
-    int64_t t = a % b;
-    a = b;
-    b = t;
+  // Use unsigned absolute values to avoid UB negating INT64_MIN.
+  uint64_t ua = a < 0 ? ~static_cast<uint64_t>(a) + 1 : static_cast<uint64_t>(a);
+  uint64_t ub = b < 0 ? ~static_cast<uint64_t>(b) + 1 : static_cast<uint64_t>(b);
+  while (ub != 0) {
+    uint64_t t = ua % ub;
+    ua = ub;
+    ub = t;
   }
-  return a;
+  return static_cast<int64_t>(ua);
 }
 
 LangSlot MathGcd(LangModuleApi *api, LangSlot *args, int argc) {
@@ -437,6 +465,10 @@ LangSlot MathGcd(LangModuleApi *api, LangSlot *args, int argc) {
     int64_t v = GetIntArg(api, args, argc, i, "gcd requires int arguments");
     if (v == 0) {
       api->ThrowTypedError(api, "ValueError", "gcd: zero argument");
+      return api->MakeVoid();
+    }
+    if (v == INT64_MIN) {
+      api->ThrowTypedError(api, "ValueError", "gcd: argument out of range (INT64_MIN)");
       return api->MakeVoid();
     }
     g = GcdPair(g, v);
@@ -456,8 +488,16 @@ LangSlot MathLcm(LangModuleApi *api, LangSlot *args, int argc) {
       api->ThrowTypedError(api, "ValueError", "lcm: zero argument");
       return api->MakeVoid();
     }
+    if (v == INT64_MIN) {
+      api->ThrowTypedError(api, "ValueError", "lcm: argument out of range (INT64_MIN)");
+      return api->MakeVoid();
+    }
     int64_t vAbs = v < 0 ? -v : v;
-    l = l / GcdPair(l, vAbs) * vAbs;
+    int64_t g = GcdPair(l, vAbs);
+    if (g == 0) {
+      return api->MakeInt(l);
+    }
+    l = l / g * vAbs;
   }
   return api->MakeInt(l);
 }
@@ -587,7 +627,11 @@ LangSlot MathSum(LangModuleApi *api, LangSlot *args, int argc) {
   }
   int64_t s = 0;
   for (double x : v) {
-    s += static_cast<int64_t>(x);
+    int64_t xi = static_cast<int64_t>(x);
+    if (IntAddOverflow(s, xi, &s)) {
+      ThrowOverflow(api, "sum: integer overflow");
+      return api->MakeVoid();
+    }
   }
   return api->MakeInt(s);  // empty list returns 0 per SPEC
 }
@@ -604,7 +648,11 @@ LangSlot MathProd(LangModuleApi *api, LangSlot *args, int argc) {
   }
   int64_t p = 1;
   for (double x : v) {
-    p *= static_cast<int64_t>(x);
+    int64_t xi = static_cast<int64_t>(x);
+    if (IntMulOverflow(p, xi, &p)) {
+      ThrowOverflow(api, "prod: integer overflow");
+      return api->MakeVoid();
+    }
   }
   return api->MakeInt(p);  // empty list returns 1 per SPEC
 }
@@ -676,6 +724,10 @@ LangSlot MathLdexp(LangModuleApi *api, LangSlot *args, int argc) {
   }
   double x = GetNumArg(api, args, argc, 0, "ldexp");
   int64_t i = args[1].value.intVal;
+  if (i < INT_MIN || i > INT_MAX) {
+    ThrowOverflow(api, "ldexp: exponent out of range");
+    return api->MakeVoid();
+  }
   double r = ldexp(x, static_cast<int>(i));
   if (std::isinf(r)) {
     ThrowOverflow(api, "ldexp: result overflow");
