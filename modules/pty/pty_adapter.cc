@@ -245,6 +245,12 @@ LangSlot PtyRead(LangModuleApi *api, LangSlot *args, int argc) {
 
   void *obj = api->namespaceObj;
   int masterFd = GetMasterFd(api, obj);
+  // Return buffered output drained by a prior wait() before reading new data.
+  LangSlot drained = api->GetAttr(api, obj, "__drainedOutput");
+  if (drained.type == LANG_SLOT_STRING && drained.value.strVal != nullptr && drained.value.strVal[0] != '\0') {
+    api->SetAttr(api, obj, "__drainedOutput", api->MakeString(""));
+    return api->MakeString(drained.value.strVal);
+  }
   if (masterFd < 0) {
     api->ThrowTypedError(api, "OSError", "pty.read: PTY is not open");
     return api->MakeString("");
@@ -381,6 +387,9 @@ LangSlot PtyWait(LangModuleApi *api, LangSlot *args, int argc) {
     int masterFd = GetMasterFd(api, obj);
     if (masterFd >= 0) {
       // Drain pending output for up to ~2 seconds (40 iterations * 50ms).
+      // Buffer the drained data so a subsequent pty.read() can return it
+      // (previously discarded, which was a surprising side effect).
+      std::string drained;
       char buf[4096];
       for (int i = 0; i < 40; ++i) {
         struct pollfd pfd;
@@ -393,6 +402,7 @@ LangSlot PtyWait(LangModuleApi *api, LangSlot *args, int argc) {
             if (n <= 0) {
               break;
             }
+            drained.append(buf, static_cast<size_t>(n));
           }
         }
         r = waitpid(childPid, &status, WNOHANG);
@@ -400,21 +410,56 @@ LangSlot PtyWait(LangModuleApi *api, LangSlot *args, int argc) {
           break;
         }
       }
-      // If still alive after draining, the child is genuinely stuck. Close the
-      // master fd to force a hangup; the child sees EIO on its writes and can
-      // finish exiting.
+      // Save drained output for a subsequent pty.read().
+      if (!drained.empty()) {
+        api->SetAttr(api, obj, "__drainedOutput", api->MakeString(drained.c_str()));
+      }
+      // If still alive after draining, close the master fd to force a hangup;
+      // the child sees EIO on its writes and can finish exiting. This is a
+      // last resort — the drain above is the primary unblock path.
       if (r == 0) {
         close(masterFd);
         api->SetAttr(api, obj, "__masterFd", api->MakeInt(-1));
-        r = waitpid(childPid, &status, 0);
+        // Bounded wait: poll for up to 3 seconds instead of blocking forever
+        // (the child may ignore SIGHUP). Previously this was an unbounded
+        // waitpid(0) that could hang indefinitely.
+        for (int i = 0; i < 60; ++i) {
+          r = waitpid(childPid, &status, WNOHANG);
+          if (r != 0) {
+            break;
+          }
+          struct pollfd sleeper;
+          sleeper.fd = -1;
+          sleeper.events = 0;
+          poll(&sleeper, 0, 50);
+        }
+        if (r == 0) {
+          // Child still alive after SIGHUP + 3s — give up, don't hang.
+          api->SetAttr(api, obj, "__childPid", api->MakeInt(-1));
+          return api->MakeInt(-1);
+        }
       }
     } else {
-      // No master fd to drain — just block.
-      r = waitpid(childPid, &status, 0);
+      // No master fd to drain — bounded wait (3s).
+      for (int i = 0; i < 60; ++i) {
+        r = waitpid(childPid, &status, WNOHANG);
+        if (r != 0) {
+          break;
+        }
+        struct pollfd sleeper;
+        sleeper.fd = -1;
+        sleeper.events = 0;
+        poll(&sleeper, 0, 50);
+      }
+      if (r == 0) {
+        api->SetAttr(api, obj, "__childPid", api->MakeInt(-1));
+        return api->MakeInt(-1);
+      }
     }
   }
 
   if (r < 0) {
+    api->SetAttr(api, obj, "__childPid", api->MakeInt(-1));
     return api->MakeInt(-1);
   }
   // Reap is one-shot: subsequent wait() returns -1, poll() returns false.
