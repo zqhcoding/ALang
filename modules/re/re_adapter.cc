@@ -1181,13 +1181,34 @@ LangSlot ReEscape(LangModuleApi *api, LangSlot *args, int argc) {
     return MakeVoidResult();
   }
   std::string out;
-  for (const char *p = str; *p != '\0'; ++p) {
+  for (const char *p = str; *p != '\0';) {
     unsigned char c = static_cast<unsigned char>(*p);
-    bool safe = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_';
-    if (!safe) {
-      out += '\\';
+    if (c >= 0x80) {
+      // Multi-byte UTF-8 codepoint: output the full sequence without
+      // escaping. PCRE2 is compiled with PCRE2_UTF, which treats these as
+      // literal codepoints — backslash-escaping each byte (e.g. \xE4\xB8
+      // for 中) produces an invalid pattern that pcre2_compile rejects.
+      int seqLen = 0;
+      if ((c & 0xE0) == 0xC0) {
+        seqLen = 2;
+      } else if ((c & 0xF0) == 0xE0) {
+        seqLen = 3;
+      } else if ((c & 0xF8) == 0xF0) {
+        seqLen = 4;
+      } else {
+        seqLen = 1;  // invalid lead byte; output as-is
+      }
+      for (int i = 0; i < seqLen && *p != '\0'; ++i) {
+        out += *p++;
+      }
+    } else {
+      bool safe = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_';
+      if (!safe) {
+        out += '\\';
+      }
+      out += static_cast<char>(c);
+      ++p;
     }
-    out += static_cast<char>(c);
   }
   return api->MakeString(out.c_str());
 }
