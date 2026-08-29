@@ -109,6 +109,10 @@ assert(sum([1, 2, 3, 4, 5]) == 15)
 assert(sum([1.5, 2.5]) == 4.0)
 assert(sum([]) == 0)  # empty list returns 0
 assert(sum([1, 2, 3], 10) == 16)  # with start value
+assert(sum(iter([1, 2, 3])) == 6)  # lazy iterator sum
+assert(sum(map(function(x) { return x * x }, [1, 2, 3])) == 14)  # sum of map iterator
+assert(sum(range(5)) == 10)  # sum of range iterator
+assert(sum(reversed([1, 2, 3])) == 6)  # sum of reversed iterator
 
 # Test 16: iter and next
 it = iter([1, 2, 3])

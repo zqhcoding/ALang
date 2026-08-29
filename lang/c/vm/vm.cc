@@ -8957,14 +8957,21 @@ void VM::InstCallIntrin(ssize_t offset) {
         throw ex;
       }
       const auto &val = CurrentStack()[CurrentStack().Size() - argsSize];
-      if (val.Type() != SlotObject || val.GetObject()->listData == nullptr) {
-        RuntimeError ex("error: sum() argument must be a list", GetCurrentFileName(), GetCurrentLineno(),
+      List *arr = nullptr;
+      Iterator *iter = nullptr;
+      if (val.Type() == SlotObject && val.GetObject()->listData != nullptr) {
+        arr = val.GetObject()->listData;
+      } else if (val.Type() == SlotIterator) {
+        iter = val.GetIterator();
+      } else {
+        RuntimeError ex("error: sum() argument must be a list or iterator", GetCurrentFileName(), GetCurrentLineno(),
                         GetCurrentColStart(), GetCurrentColLen());
         ex.setClassName("TypeError");
         throw ex;
       }
-      List *arr = val.GetObject()->listData;
-      arr->FlushIntElements();
+      if (arr != nullptr) {
+        arr->FlushIntElements();
+      }
       bool allInt = true;
       double floatSum = 0.0;
       int64_t intSum = 0;
@@ -8983,17 +8990,36 @@ void VM::InstCallIntrin(ssize_t offset) {
           throw ex;
         }
       }
-      for (const auto &elem : arr->elements) {
+      // Accumulate over a concrete list OR a lazy iterator (map/filter/
+      // reversed/range/zip/enumerate...), matching Python's sum(iterable).
+      auto accumulate = [&](const Slot &elem) {
         if (elem.Type() == SlotInt) {
           intSum += elem.GetInt();
         } else if (elem.Type() == SlotFloat) {
           allInt = false;
           floatSum += elem.GetFloat();
         } else {
-          RuntimeError ex("error: sum() list elements must be numbers", GetCurrentFileName(), GetCurrentLineno(),
+          RuntimeError ex("error: sum() elements must be numbers", GetCurrentFileName(), GetCurrentLineno(),
                           GetCurrentColStart(), GetCurrentColLen());
           ex.setClassName("TypeError");
           throw ex;
+        }
+      };
+      if (arr != nullptr) {
+        for (const auto &elem : arr->elements) {
+          accumulate(elem);
+        }
+      } else {
+        try {
+          Slot value;
+          while (true) {
+            AdvanceIterator(iter, value);
+            accumulate(value);
+          }
+        } catch (Exception &ex) {
+          if (ex.className() != "StopIteration") {
+            throw;
+          }
         }
       }
       if (allInt) {
