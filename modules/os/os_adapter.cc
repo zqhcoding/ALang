@@ -249,10 +249,6 @@ LangSlot OsPopen(LangModuleApi *api, LangSlot *args, int argc) {
     return api->MakeString("");
   }
 
-  if (argc < 2 || args[0].type != LANG_SLOT_STRING || args[1].type != LANG_SLOT_STRING) {
-    api->ThrowTypedError(api, "TypeError", "popen requires (command: str, mode: str)");
-    return api->MakeString("");
-  }
   if (!IsValidPopenMode(args[1].value.strVal)) {
     api->ThrowTypedError(api, "ValueError", "popen: mode must be one of \"r\", \"w\", \"rb\", \"wb\"");
     return api->MakeString("");
@@ -353,6 +349,10 @@ LangSlot OsPopenBytes(LangModuleApi *api, LangSlot *args, int argc) {
 
   if (argc < 2 || args[0].type != LANG_SLOT_STRING || args[1].type != LANG_SLOT_STRING) {
     api->ThrowTypedError(api, "TypeError", "popenBytes requires (command: str, mode: str)");
+    return api->MakeBytes(api, "", 0);
+  }
+  if (!IsValidPopenMode(args[1].value.strVal)) {
+    api->ThrowTypedError(api, "ValueError", "popenBytes: mode must be one of \"r\", \"w\", \"rb\", \"wb\"");
     return api->MakeBytes(api, "", 0);
   }
 

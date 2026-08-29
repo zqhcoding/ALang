@@ -82,6 +82,20 @@ try {
 } catch e : TypeError {
 }
 
+# popenBytes also validates mode (SPEC: mode must be r/w/rb/wb)
+try {
+  os.popenBytes("echo", "q")
+  assert(false, "popenBytes invalid mode should throw ValueError")
+} catch e : ValueError {
+} catch e {
+  assert(false, "popenBytes bad mode should throw ValueError, got: " + type(e).name)
+}
+try {
+  os.popenBytes(42, "r")
+  assert(false)
+} catch e : TypeError {
+}
+
 # chDir type errors throw TypeError
 try {
   os.chDir(42)
