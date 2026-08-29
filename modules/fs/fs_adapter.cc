@@ -1723,9 +1723,11 @@ LangSlot FsIslink(LangModuleApi *api, LangSlot *args, int argc) {
     api->ThrowTypedError(api, "TypeError", "isLink requires a string path");
     return api->MakeBool(0);
   }
-  std::string resolvedPath = ResolvePath(args[0].value.strVal);
+  // Check the ORIGINAL path, not ResolvePath — ResolvePath uses
+  // weakly_canonical which follows symlinks, so is_symlink on the resolved
+  // (canonical) path always returns false for valid symlinks.
   std::error_code ec;
-  return api->MakeBool(std::filesystem::is_symlink(resolvedPath, ec) ? 1 : 0);
+  return api->MakeBool(std::filesystem::is_symlink(args[0].value.strVal, ec) ? 1 : 0);
 }
 
 LangSlot FsStat(LangModuleApi *api, LangSlot *args, int argc) {
@@ -1740,12 +1742,19 @@ LangSlot FsStat(LangModuleApi *api, LangSlot *args, int argc) {
     ThrowFsErrnoError(api, "FileNotFoundError", "stat: path does not exist", origPath, errno);
     return api->MakeVoid();
   }
+  // Determine whether the ORIGINAL path is a symlink (stat follows symlinks,
+  // so st_mode from PlatformStat reflects the target, not the link).
+  bool isLink = false;
+  {
+    std::error_code linkEc;
+    isLink = std::filesystem::is_symlink(origPath, linkEc);
+  }
   LangSlot result = api->MakeObject(api);
   api->SetAttr(api, result.value.objVal, "size",
                api->MakeInt(S_ISDIR(st.st_mode) ? -1 : static_cast<long>(st.st_size)));
   api->SetAttr(api, result.value.objVal, "isDir", api->MakeBool(S_ISDIR(st.st_mode) ? 1 : 0));
   api->SetAttr(api, result.value.objVal, "isFile", api->MakeBool(S_ISREG(st.st_mode) ? 1 : 0));
-  api->SetAttr(api, result.value.objVal, "isLink", api->MakeBool(0));
+  api->SetAttr(api, result.value.objVal, "isLink", api->MakeBool(isLink ? 1 : 0));
   api->SetAttr(api, result.value.objVal, "mode", api->MakeInt(static_cast<long>(st.st_mode)));
   api->SetAttr(api, result.value.objVal, "mtime", api->MakeFloat(static_cast<double>(st.st_mtime)));
   api->SetAttr(api, result.value.objVal, "ctime", api->MakeFloat(static_cast<double>(st.st_ctime)));
