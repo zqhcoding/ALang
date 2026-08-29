@@ -21,6 +21,8 @@ typedef struct SocketContext {
   int resultStatus;        // 0 = no result, 1 = success/result ready
   int op;                  // 0 = none, 1 = connect, 2 = recv
   void *timerHandle;       // active event-loop timer, or NULL; deleted on completion
+  int cancelled;           // 1 = operation cancelled (timeout/error on resume);
+                            // bg connect callback must check and free ctx itself
 } SocketContext;
 
 SocketContext *SocketContextNew(void);

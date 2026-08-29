@@ -80,7 +80,12 @@ static void ThrowSocketCtxError(LangModuleApi *api, SocketContext *ctx) {
   LangSlot peerHostVal = api->MakeString(peerHost);
   LangSlot peerPortVal = api->MakeInt(ctx->resultPort);
   LangSlot timeoutVal = api->MakeFloat(ctx->timeoutSec);
-  SocketContextFree(ctx);
+  // If cancelled (connect timeout while bg DNS in flight), the bg callback
+  // (OnTcpConnectReady) owns ctx cleanup — freeing here would UAF when the
+  // posted callback runs. Copy error info out first, then leave ctx alive.
+  if (!ctx->cancelled) {
+    SocketContextFree(ctx);
+  }
 
   if (err == SOCK_CONNECT_ERR_DNS) {
     api->ThrowTypedError(api, "DnsError", "DNS resolution failed");
@@ -134,11 +139,27 @@ static void OnSocketTimeout(void *ctxVoid, int, uint32_t) {
 #endif
   ctx->timerHandle = nullptr;
   if (ctx->op == 1 && ctx->handle != nullptr) {
-    // Connect timeout: close the pending connect socket.
+    // Connect timeout: close the pending connect socket. Mark cancelled so
+    // the bg connect callback (OnTcpConnectReady) frees ctx instead of the
+    // resume path — the bg thread may still post its callback after ctx is
+    // resumed, and freeing here would be a use-after-free.
+    ctx->cancelled = 1;
     int fd = static_cast<int>(reinterpret_cast<intptr_t>(ctx->handle));
     api->UnwatchFd(api->GetEventLoop(), fd);
     SOCK_CLOSE(fd);
     ctx->handle = nullptr;
+  } else if (ctx->op == 1) {
+    // Connect timeout while bg DNS still in flight (handle still null): mark
+    // cancelled so OnTcpConnectReady frees ctx when it finally runs.
+    ctx->cancelled = 1;
+  } else if (ctx->op == 2 && ctx->handle != nullptr) {
+    // Recv timeout: unwatch the fd so a late OnTcpReadEvent does not fire on
+    // a ctx that has already resumed (spurious CoroUnblock / state corruption).
+    // The fd stays open; the next tcpRecv re-watches it. Mark cancelled so a
+    // stale event already in the epoll/kqueue batch is ignored by OnTcpReadEvent.
+    ctx->cancelled = 1;
+    int fd = static_cast<int>(reinterpret_cast<intptr_t>(ctx->handle));
+    api->UnwatchFd(api->GetEventLoop(), fd);
   }
   // For recv (op==2) the connection stays open; a later recv may still succeed.
   api->CoroUnblock(api, ctx->langCoro, ctx);
@@ -164,7 +185,9 @@ LangSlot SocketTcpConnect(LangModuleApi *api, LangSlot *args, int argc) {
       return api->MakeVoid();
     }
     if (ctx->handle == nullptr) {
-      SocketContextFree(ctx);
+      if (!ctx->cancelled) {
+        SocketContextFree(ctx);
+      }
       return api->MakeVoid();
     }
     // Success: return connection dict
@@ -198,6 +221,7 @@ LangSlot SocketTcpConnect(LangModuleApi *api, LangSlot *args, int argc) {
   ctx->resultPort = port;
   ctx->peerHost = strdup(host);
   ctx->op = 1;
+  ctx->cancelled = 0;
 
   // Launch async DNS + connect in background thread
   SocketTcpConnectAsync(host, port, api, OnTcpConnectReady, ctx);
@@ -258,6 +282,12 @@ static void OnTcpReadEvent(void *ctxVoid, int fd, uint32_t events) {
   }
 
   auto *api = static_cast<LangModuleApi *>(ctx->langApi);
+
+  // If the recv was cancelled by timeout, ignore stale events that were
+  // already queued before UnwatchFd took effect.
+  if (ctx->cancelled) {
+    return;
+  }
 
   char buf[4096];
   int n = (int)SOCK_READ(fd, buf, sizeof(buf));
@@ -328,6 +358,17 @@ static void OnTcpReadEvent(void *ctxVoid, int fd, uint32_t events) {
 static void OnTcpConnectReady(void *ctxVoid, int fd, int err) {
   SocketContext *ctx = static_cast<SocketContext *>(ctxVoid);
   auto *api = static_cast<LangModuleApi *>(ctx->langApi);
+
+  if (ctx->cancelled) {
+    // Connect was cancelled by timeout/error on resume; ctx was not freed by
+    // the resume path (it deferred to us). Close the late-arriving fd and
+    // free ctx. Do not WatchFd/CoroUnblock — the coroutine already resumed.
+    if (fd >= 0) {
+      SOCK_CLOSE(fd);
+    }
+    SocketContextFree(ctx);
+    return;
+  }
 
   if (fd < 0) {
     // Async connect failed before EPOLLOUT (DNS resolution or socket()).
@@ -458,9 +499,17 @@ LangSlot SocketTcpRecv(LangModuleApi *api, LangSlot *args, int argc) {
   ctx->resultInt = 0;
   ctx->resultStatus = 0;
   ctx->firstErrcode = 0;
+  ctx->cancelled = 0;
   ctx->timeoutSec = timeoutSec;
   ctx->op = 2;
   ctx->timerHandle = nullptr;
+
+  // Re-watch the fd for read events. A previous recv timeout unwatches the
+  // fd to prevent spurious OnTcpReadEvent; re-arm it for this recv.
+  if (ctx->handle != nullptr) {
+    int fd = static_cast<int>(reinterpret_cast<intptr_t>(ctx->handle));
+    api->WatchFd(api->GetEventLoop(), fd, LANG_EVENT_READ, OnTcpReadEvent, ctx);
+  }
 
   if (timeoutSec > 0.0) {
     uint32_t delayMs = static_cast<uint32_t>(timeoutSec * 1000.0);
