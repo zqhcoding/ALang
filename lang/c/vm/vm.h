@@ -178,7 +178,7 @@ struct Slot {
   // NaN payloads.  The OS must NOT reset this register across context switches.
   // ──────────────────────────────────────────────────────────────────────
 
-  static constexpr uint64_t kIntTag = 1ULL;  // kept for backward compat checks, not used as bit test
+  static constexpr uint64_t kIntTag = 1ULL;  // reserved constant, not used as a bit test
   static constexpr uint64_t kExpMask = 0x7FF0000000000000ULL;
   static constexpr uint64_t kMantMask = 0x000FFFFFFFFFFFFFULL;
   static constexpr uint64_t kTopMask = 0xFFFF000000000000ULL;
@@ -371,7 +371,7 @@ struct Slot {
   uint64_t SubTag() const { return (data_ >> kSubTagShift) & 0xF; }
   uint64_t Payload48() const { return data_ & kPtrMask; }
 
-  // ── type query (compat, decodes from bits; use IsXxx when possible) ──
+  // ── type query (decodes from bits; use IsXxx when possible) ──
 
   SlotType Type() const {
     if (IsDouble()) return SlotFloat;
@@ -1900,8 +1900,7 @@ inline void AppendSlotStr(const Slot &slot, std::basic_string<char, std::char_tr
   }
 }
 
-// StringPool and ObjectPool are replaced by GcStringPool and GcNew/GcCollector
-// from gc.h
+// String pools live in gc.h (GcStringPool, GcNew/GcCollector).
 
 // Result of consuming a line from the VM's input queue. kLine: `out` holds a
 // complete line (possibly the "" EOF sentinel) ready for the caller. kBlock:

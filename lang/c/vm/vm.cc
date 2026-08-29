@@ -1554,9 +1554,9 @@ static size_t CharLen(std::string_view str, size_t pos) {
   return 1;
 }
 
-// AdjustToCharBoundary removed. Slicing now uses codepoint indices
-// directly, so there's no need to backtrack byte positions to char
-// boundaries. CodepointToByteIndex/Utf8CharByteLen (in gc.h) replace it.
+// Slicing uses codepoint indices directly, so there's no need to backtrack
+// byte positions to char boundaries. CodepointToByteIndex/Utf8CharByteLen
+// (in gc.h) serve this purpose.
 
 // Handle string method dispatch
 Slot VM::HandleStringMethod(GcString *gs, const std::string &method, const SlotArgsView &args) {
@@ -7472,7 +7472,7 @@ void VM::InstCallIntrin(ssize_t offset) {
       // Flush stdout before reading input to ensure prompt is visible
       std::cout << std::flush;
 
-      // Accept 0 or 1 int argument (maxDisplayWidth - kept for backward compat)
+      // Accept 0 or 1 int argument (maxDisplayWidth)
       if (argsSize >= 1) {
         const auto &arg = CurrentStack()[CurrentStack().Size() - argsSize];
         if (arg.Type() != SlotInt) {
@@ -13760,7 +13760,7 @@ void VM::InstTypeCheck(ssize_t offset) {
     std::string className = (info != nullptr && !info->className.empty()) ? info->className : std::string("exception");
     // First try MRO matching (e.g. catch e : FileNotFoundError matches FileNotFoundError)
     match = IsExceptionSubclassOf(className, expectedType);
-    // Also match lowercase "exception" for backward compat
+    // Also match lowercase "exception"
     if (!match && expectedType == "exception") {
       match = true;
     }

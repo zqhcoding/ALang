@@ -117,7 +117,7 @@ typedef LangSlot (*LangNativeFunc)(struct LangModuleApi *api, LangSlot *args, in
 typedef struct LangModuleApi LangModuleApi;
 
 struct LangModuleApi {
-  // API version for compatibility check
+  // API version, validated on module load
   int version;
 
   // Register a native function into the current module namespace.
@@ -338,16 +338,14 @@ struct LangModuleApi {
   // not retained (no-op if the object is not in the retainer set).
   void (*ReleaseObject)(LangModuleApi *api, void *objPtr);
 
-  // === Coroutine native-context cleanup (deprecated — use CoroBlockWithCleanup) ===
-  // Historical: registered a single per-VM cleanup for all abandoned
-  // coroNativeContext pointers. Now a no-op retained only for ABI
-  // compatibility with older .so modules. New modules should pass their
-  // per-call cleanup to CoroBlockWithCleanup instead.
+  // === Coroutine native-context cleanup ===
+  // No-op. Cleanup for a coroutine native context is supplied per-call to
+  // CoroBlockWithCleanup instead of being registered globally here.
   void (*RegisterCoroContextCleanup)(LangModuleApi *api, void (*cleanup)(void *ctx));
 
   // Process currently-posted event loop callbacks without blocking. Appended
-  // at the struct tail so adding it does NOT shift the offset of any existing
-  // member (keeps ABI compatibility with already-built .so modules).
+  // at the struct tail so it does not shift the offset of any existing member
+  // (keeps the module ABI stable).
   // Modules use this to collect orphaned wakeups after completing an async
   // operation (e.g. a stream whose final wakeup was posted around the same
   // time the completion resumed and stopped the loop).
@@ -362,20 +360,20 @@ struct LangModuleApi {
   // 'func' must be a LANG_SLOT_FUNCTION obtained from MakeFunction.
   // 'args' is an array of LangSlot arguments.
   // Must be called on the main VM thread (not from libhv worker threads).
-  // Appended at the struct tail so adding it does NOT shift the offset of any
-  // existing member (keeps ABI compatibility with already-built modules).
+  // Appended at the struct tail so it does not shift the offset of any
+  // existing member (keeps the module ABI stable).
   LangSlot (*RunFunctionToCompletion)(LangModuleApi *api, LangSlot func, LangSlot *args, int argc);
 
   // Create a bytes slot from raw data (may contain embedded NULs).
   // data is copied into a LangBytesBuffer; the VM frees it when converting.
-  // Appended at the struct tail so adding it does NOT shift the offset of any
-  // existing member (keeps ABI compatibility with already-built modules).
+  // Appended at the struct tail so it does not shift the offset of any
+  // existing member (keeps the module ABI stable).
   LangSlot (*MakeBytes)(LangModuleApi *api, const char *data, size_t len);
 
   // Register a native function as a method on an arbitrary object, WITH
   // parameter names (enables keyword arguments at call sites).
-  // Appended at the struct tail so adding it does NOT shift the offset of any
-  // existing member (keeps ABI compatibility with already-built modules).
+  // Appended at the struct tail so it does not shift the offset of any
+  // existing member (keeps the module ABI stable).
   void (*RegisterObjectMethodN)(LangModuleApi *api, void *obj, const char *name, LangNativeFunc func,
                                  int argCount, const char *const *argNames);
 
@@ -384,7 +382,7 @@ struct LangModuleApi {
   // arrays of length attrCount; each value's LangSlot type determines the
   // exposed attribute type (INT -> int, FLOAT -> float, STRING -> str).
   // Appended at the struct tail so adding it does NOT shift the offset of any
-  // existing member (keeps ABI compatibility with already-built modules).
+  // existing member (keeps the module ABI stable).
   void (*ThrowTypedErrorEx)(LangModuleApi *api, const char *typeName, const char *msg,
                              const char *const *attrNames, const LangSlot *attrValues, int attrCount);
 
@@ -392,18 +390,20 @@ struct LangModuleApi {
   // EMPTY list from an EMPTY dict/set (iteration callbacks report zero for all).
   // Returns: 0 = plain object, 1 = array/list, 2 = dict, 3 = set.
   // Appended at the struct tail so adding it does NOT shift the offset of any
-  // existing member (keeps ABI compatibility with already-built modules).
+  // existing member (keeps the module ABI stable).
   int (*GetContainerKind)(LangModuleApi *api, void *obj);
 
   // Return a list of loaded module names (for sys.modules()). Appended at
-  // the struct tail for ABI compatibility with already-built modules.
+  // the struct tail so it does not shift the offset of any existing member
+  // (keeps the module ABI stable).
   LangSlot (*GetLoadedModules)(LangModuleApi *api);
 
   // Look up `funcName` in module `moduleName`'s namespace and call it with
   // the given positional args. Returns the result, or a void slot if the
   // module/function is not found (callers that need a typed error should
   // detect the void and throw via ThrowTypedError). Appended at the struct
-  // tail for ABI compatibility with already-built modules.
+  // tail so it does not shift the offset of any existing member (keeps the
+  // module ABI stable).
   LangSlot (*CallModuleFunction)(LangModuleApi *api, const char *moduleName, const char *funcName,
                                   LangSlot *args, int argc);
 };

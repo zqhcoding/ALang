@@ -27,8 +27,7 @@ AL_API int LangModuleInit(LangModuleApi *api) {
   api->RegisterFunction(api, "search", ReSearch, 2);
   api->RegisterFunction(api, "findAll", ReFindAll, 2);
   api->RegisterFunction(api, "findIter", ReFindIter, 2);
-  // sub/subn take an optional 4th flags argument (SPEC fix: flags were
-  // previously read from the wrong argument index and silently ignored)
+  // sub/subn take an optional 4th flags argument
   api->RegisterFunction(api, "sub", ReSub, -1);
   api->RegisterFunction(api, "subn", ReSubN, -1);
   api->RegisterFunction(api, "split", ReSplit, -1);

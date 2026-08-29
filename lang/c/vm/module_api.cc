@@ -858,8 +858,7 @@ static void ApiReleaseObject(LangModuleApi *api, void *objPtr) {
 }
 
 static void ApiRegisterCoroContextCleanup(LangModuleApi *api, void (*cleanup)(void *ctx)) {
-  // Deprecated: per-VM global cleanup is replaced by CoroBlockWithCleanup's
-  // per-call cleanup. Kept as a no-op for ABI compatibility with older modules.
+  // No-op: per-call cleanup is supplied to CoroBlockWithCleanup.
   (void)api;
   (void)cleanup;
 }

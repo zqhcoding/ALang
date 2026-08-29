@@ -7796,7 +7796,7 @@ std::unordered_map<std::string, std::vector<Code>> Compiler::CollectTransitiveMo
     std::string modSourcePath;
     // Find the .al source file to derive the .alc path.
     // Entry-escaped modules (__alc_parent_dir__ ids) resolve via the entry
-    // anchor since the legacy name-based search cannot find them.
+    // anchor rather than the name-based search.
     auto modAlPath = moduleLoader_->FindAlModuleFile(modName, filename_);
     if (modAlPath.empty()) {
       modAlPath = ResolveEntryModuleFile(modName, rootEntryDirectory_);
