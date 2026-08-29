@@ -4,6 +4,7 @@
 #include "coro_completion.h"
 
 #include <chrono>
+#include <cstdint>
 #include <ctime>
 #include <cstring>
 #include <thread>
@@ -73,7 +74,20 @@ LangSlot TimeSleep(LangModuleApi *api, LangSlot *args, int argc) {
     return api->MakeVoid();
   }
 
-  uint32_t delayMs = (uint32_t)(secs * 1000.0);
+  // Coroutine timer path uses a uint32 millisecond timer. Compute in double
+  // first to detect overflow before narrowing.
+  double secsMs = secs * 1000.0;
+  if (secsMs > static_cast<double>(UINT32_MAX)) {
+    api->ThrowTypedError(api, "ValueError",
+                         "sleep: coroutine timer supports at most 4294967 seconds (~49.7 days)");
+    return api->MakeVoid();
+  }
+  // Preserve sub-millisecond sleeps: round instead of truncating so e.g.
+  // 0.5ms doesn't silently collapse to a 0ms immediate wakeup.
+  uint32_t delayMs = (uint32_t)(secsMs + 0.5);
+  if (secs > 0.0 && delayMs == 0) {
+    delayMs = 1;
+  }
 
   TimeAsyncContext *ctx = TimeAsyncContextNew();
   ctx->langCoro = api->heapFrame;

@@ -43,6 +43,14 @@ try {
   assert(false, "bool is not a number")
 } catch e : TypeError {
 }
+# Coroutine timer path: huge sleeps (> ~49.7 days) exceed uint32-ms timer
+try {
+  time.sleep(5000000.0)
+  assert(false, "huge sleep should throw ValueError")
+} catch e : ValueError {
+} catch e {
+  assert(false, "huge sleep should throw ValueError, got: " + type(e).name)
+}
 time.sleep([1, 2, 3])
 
 # time.strftime error paths
