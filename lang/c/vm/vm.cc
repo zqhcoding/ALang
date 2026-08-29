@@ -8651,6 +8651,7 @@ void VM::InstCallIntrin(ssize_t offset) {
       src->FlushIntElements();
       Object *sortedObj = GcNew<Object>();
       GcRef(reinterpret_cast<GcHeader *>(sortedObj));
+      GcCollector::TempRootGuard sortedGuard(reinterpret_cast<GcHeader *>(sortedObj));
       sortedObj->className = "list";
       sortedObj->classCodeIndex = 0;
       List *sortedData = GcNew<List>();
@@ -8666,16 +8667,21 @@ void VM::InstCallIntrin(ssize_t offset) {
           throw ex;
         }
         std::vector<Slot> keyCache;
+        std::vector<GcHeader *> keyRoots;
         keyCache.reserve(sortedData->elements.size());
         for (size_t i = 0; i < sortedData->elements.size(); ++i) {
           std::vector<Slot> keyArgs = {sortedData->elements[i]};
           keyCache.emplace_back(CallSlotFunction(keySlot, keyArgs));
+          if (auto *gc = keyCache.back().GcPtr(); gc != nullptr) {
+            GcCollector::instance().AddTempRoot(gc);
+            keyRoots.push_back(gc);
+          }
         }
         std::vector<size_t> order(sortedData->elements.size());
         for (size_t i = 0; i < order.size(); ++i) {
           order[i] = i;
         }
-        std::sort(order.begin(), order.end(), [&](size_t a, size_t b) {
+        std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) {
           const Slot &ka = keyCache[a];
           const Slot &kb = keyCache[b];
           if (ka.Type() == SlotInt && kb.Type() == SlotInt) {
@@ -8703,24 +8709,39 @@ void VM::InstCallIntrin(ssize_t offset) {
           reordered.emplace_back(std::move(sortedData->elements[idx]));
         }
         sortedData->elements = std::move(reordered);
+        for (auto *h : keyRoots) {
+          GcCollector::instance().RemoveTempRoot(h);
+        }
       } else {
         if (reverseFlag) {
-          std::sort(sortedData->elements.begin(), sortedData->elements.end(), [](const Slot &a, const Slot &b) {
+          std::stable_sort(sortedData->elements.begin(), sortedData->elements.end(), [](const Slot &a, const Slot &b) {
             if (a.Type() == SlotInt && b.Type() == SlotInt) {
               return a.GetInt() > b.GetInt();
             }
             if (a.Type() == SlotFloat && b.Type() == SlotFloat) {
               return a.GetFloat() > b.GetFloat();
             }
+            if (a.Type() == SlotInt && b.Type() == SlotFloat) {
+              return static_cast<double>(a.GetInt()) > b.GetFloat();
+            }
+            if (a.Type() == SlotFloat && b.Type() == SlotInt) {
+              return a.GetFloat() > static_cast<double>(b.GetInt());
+            }
             return ToString(a) > ToString(b);
           });
         } else {
-          std::sort(sortedData->elements.begin(), sortedData->elements.end(), [](const Slot &a, const Slot &b) {
+          std::stable_sort(sortedData->elements.begin(), sortedData->elements.end(), [](const Slot &a, const Slot &b) {
             if (a.Type() == SlotInt && b.Type() == SlotInt) {
               return a.GetInt() < b.GetInt();
             }
             if (a.Type() == SlotFloat && b.Type() == SlotFloat) {
               return a.GetFloat() < b.GetFloat();
+            }
+            if (a.Type() == SlotInt && b.Type() == SlotFloat) {
+              return static_cast<double>(a.GetInt()) < b.GetFloat();
+            }
+            if (a.Type() == SlotFloat && b.Type() == SlotInt) {
+              return a.GetFloat() < static_cast<double>(b.GetInt());
             }
             return ToString(a) < ToString(b);
           });
