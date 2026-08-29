@@ -357,40 +357,29 @@ LangSlot PathCommonPath(LangModuleApi *api, LangSlot *args, int argc) {
   return api->MakeString(out.c_str());
 }
 
-// sameFile(a, b) — lexical comparison after normalization (no fs access)
+// sameFile(a, b) — canonical comparison (resolves symlinks/relative paths)
 LangSlot PathSameFile(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 2 || args[0].type != LANG_SLOT_STRING || args[1].type != LANG_SLOT_STRING) {
     api->ThrowTypedError(api, "TypeError", "sameFile requires two string paths");
     return api->MakeBool(0);
   }
-  std::error_code ec;
-  auto ca = fs::weakly_canonical(fs::path(args[0].value.strVal), ec);
-  auto cb = fs::weakly_canonical(fs::path(args[1].value.strVal), ec);
-  if (ec) {
+  // Use separate error_code variables: a shared one would let cb's success
+  // clear ca's failure, then ca (in an unspecified state) would be compared.
+  std::error_code ecA, ecB;
+  auto ca = fs::weakly_canonical(fs::path(args[0].value.strVal), ecA);
+  auto cb = fs::weakly_canonical(fs::path(args[1].value.strVal), ecB);
+  if (ecA || ecB) {
     return api->MakeBool(0);
   }
   return api->MakeBool(ca == cb ? 1 : 0);
 }
 
-// isLink(p) — purely lexical check; POSIX has no lexical link indicator so it
-// always returns false there. Windows detects the ".lnk" extension.
+// isLink(p) — checks whether the path is a symbolic link (lstat-based).
 LangSlot PathIsLink(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
     api->ThrowTypedError(api, "TypeError", "isLink requires a string path");
     return api->MakeBool(0);
   }
-#ifdef _WIN32
-  std::string p = args[0].value.strVal;
-  size_t dot = p.rfind('.');
-  if (dot != std::string::npos) {
-    std::string ext = p.substr(dot);
-    for (auto &c : ext) {
-      c = static_cast<char>(tolower(static_cast<unsigned char>(c)));
-    }
-    return api->MakeBool(ext == ".lnk" ? 1 : 0);
-  }
-  return api->MakeBool(0);
-#else
-  return api->MakeBool(0);
-#endif
+  std::error_code ec;
+  return api->MakeBool(std::filesystem::is_symlink(args[0].value.strVal, ec) ? 1 : 0);
 }
