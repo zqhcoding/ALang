@@ -296,6 +296,15 @@ static void HttpDoPostStreamSync(HttpStreamTask *task) {
       std::lock_guard<std::mutex> lock(state->mtx);
       state->errorMsg = std::string("send/recv failed: ") + http_client_strerror(ret);
     }
+  } else {
+    // Capture the real HTTP response status and headers so the streaming
+    // resume path can build an accurate Response object (not hardcoded 200).
+    std::lock_guard<std::mutex> lock(state->mtx);
+    state->responseStatus = resp.status_code;
+    state->responseHeaders.clear();
+    for (const auto &kv : resp.headers) {
+      state->responseHeaders.emplace_back(kv.first, kv.second);
+    }
   }
 
   {

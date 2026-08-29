@@ -328,10 +328,16 @@ LangSlot HttpPost(LangModuleApi *api, LangSlot *args, int argc) {
 
       if (done || abort) {
         std::string body;
+        int streamStatus = 0;
+        std::vector<std::pair<std::string, std::string>> streamHeaders;
         {
           std::lock_guard<std::mutex> lock(s->mtx);
           body = s->fullBody;
           s->active = false;
+          // Capture real HTTP status + headers before freeing the shared
+          // state (s is invalid after delete ssp below).
+          streamStatus = s->responseStatus;
+          streamHeaders = s->responseHeaders;
         }
         if (s->chunkCb.type == LANG_SLOT_FUNCTION && s->chunkCb.value.ptrVal != nullptr) {
           api->FreeFunction(api, s->chunkCb);
@@ -354,15 +360,31 @@ LangSlot HttpPost(LangModuleApi *api, LangSlot *args, int argc) {
           }
           return api->MakeVoid();
         }
-        hlogi("[HttpAdapter] streaming POST done bodyLen=%d", (int)body.size());
-        // Build a Response object with the streamed body so streaming and
-        // non-streaming POSTs return the same shape (SPEC Sec.12.3.3).
+        hlogi("[HttpAdapter] streaming POST done bodyLen=%d status=%d", (int)body.size(), streamStatus);
+        // Build a Response object with the real streamed body + status +
+        // headers captured by the worker (SPEC Sec.12.3.3: any HTTP status
+        // code returns a Response, including 4xx/5xx).
+        if (streamStatus == 0) {
+          streamStatus = 200;  // fallback if worker didn't capture (shouldn't happen)
+        }
         LangSlot streamObj = api->MakeObject(api);
         api->SetAttr(api, streamObj.value.objVal, "body", api->MakeString(body.c_str()));
-        api->SetAttr(api, streamObj.value.objVal, "status", api->MakeInt(200));
-        api->SetAttr(api, streamObj.value.objVal, "ok", api->MakeBool(1));
-        api->SetAttr(api, streamObj.value.objVal, "contentType", api->MakeString(""));
-        api->SetAttr(api, streamObj.value.objVal, "headers", api->MakeDict(api));
+        api->SetAttr(api, streamObj.value.objVal, "status", api->MakeInt(streamStatus));
+        api->SetAttr(api, streamObj.value.objVal, "ok", api->MakeBool((streamStatus >= 200 && streamStatus <= 299) ? 1 : 0));
+        // contentType: scan response headers for Content-Type (case-insensitive).
+        const char *contentType = "";
+        for (const auto &kv : streamHeaders) {
+          if (strcasecmp(kv.first.c_str(), "Content-Type") == 0) {
+            contentType = kv.second.c_str();
+            break;
+          }
+        }
+        api->SetAttr(api, streamObj.value.objVal, "contentType", api->MakeString(contentType));
+        LangSlot headersDict = api->MakeDict(api);
+        for (const auto &kv : streamHeaders) {
+          api->DictPut(api, &headersDict, api->MakeString(kv.first.c_str()), api->MakeString(kv.second.c_str()));
+        }
+        api->SetAttr(api, streamObj.value.objVal, "headers", headersDict);
         auto *rc = static_cast<HttpResponseCtx *>(calloc(1, sizeof(HttpResponseCtx)));
         rc->bodyLen = body.size();
         rc->bodyStr = (char *)malloc(rc->bodyLen + 1);

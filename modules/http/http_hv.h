@@ -76,6 +76,8 @@ struct HttpStreamState {
   void *langCoro{nullptr};
   void *httpCtx{nullptr};  // the HttpContext to pass as resumeContext
   LangSlot chunkCb;        // A-Lang chunk callback (MakeFunction ref)
+  int responseStatus{0};   // HTTP status code captured by the worker
+  std::vector<std::pair<std::string, std::string>> responseHeaders;  // response headers
 };
 
 // Streaming POST: sends the request in a detached worker thread and delivers
