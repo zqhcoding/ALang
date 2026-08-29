@@ -501,7 +501,15 @@ struct Slot {
   static Slot Float(double val) {
     Slot s;
     memcpy(&s.data_, &val, sizeof(double));
-    if (s.data_ == kTagMisc) {
+    // Normalize any NaN (including -nan) to canonical +nan. A sign-set NaN
+    // (e.g. -nan = 0xFFF8...) collides with kTagException and would be
+    // misclassified as a tagged slot, dereferencing a null pointer in
+    // isinstance()/Type(). Canonical +nan (0x7FF8...) has top bits below
+    // kTagHigh so IsNanTagged() is false and it is treated as a real double.
+    if ((s.data_ & 0x7FF0000000000000ULL) == 0x7FF0000000000000ULL &&
+        (s.data_ & 0x000FFFFFFFFFFFFFULL) != 0) {
+      s.data_ = 0x7FF8000000000000ULL;
+    } else if (s.data_ == kTagMisc) {
       // Raw -inf bits equal the kTagMisc/kSubInvalid/0 pattern; re-encode as
       // the dedicated sentinel so it survives as a double value.
       s.data_ = kNegInfSentinel;
