@@ -421,19 +421,73 @@ static HANDLE GetConsoleInputSource() {
   return static_cast<HANDLE>(LangEventLoopGetConIn());
 }
 
-#if DEBUG_EVENT_LOOP
-// Runtime gate for the VT-stdin diagnostic probe. The probe is compiled in only
-// under DEBUG_EVENT_LOOP, and executed only when AL_EV_LOOP_DBG is set (the same
-// switch that gates EventLoopDebugLog), so it never adds overhead or alters
-// timing in a normal run. Read once per process.
-static bool StdinDiagProbeEnabled() {
-  static const bool sEnabled = [] {
-    const char *v = std::getenv("AL_EV_LOOP_DBG");
-    return v != nullptr && v[0] != '\0' && v[0] != '0';
-  }();
-  return sEnabled;
+// The VT escape sequence a given virtual key maps to in VT input mode (arrows,
+// Home/End, Delete/Insert, Tab...), or null when the key carries no VT
+// sequence. VT-convertible keys arrive as KEY_EVENT records with UnicodeChar==0
+// but still produce character bytes through the conversion path, so they count
+// as "character input" everywhere a character/no-character decision is made.
+static const char *VtKeySequence(DWORD vk) {
+  switch (vk) {
+    case VK_UP:
+      return "\x1b[A";
+    case VK_DOWN:
+      return "\x1b[B";
+    case VK_RIGHT:
+      return "\x1b[C";
+    case VK_LEFT:
+      return "\x1b[D";
+    case VK_HOME:
+      return "\x1b[H";
+    case VK_END:
+      return "\x1b[F";
+    case VK_PRIOR:
+      return "\x1b[5~";
+    case VK_NEXT:
+      return "\x1b[6~";
+    case VK_DELETE:
+      return "\x1b[3~";
+    case VK_INSERT:
+      return "\x1b[2~";
+    case VK_TAB:
+      // Shift+Tab carries no character and would otherwise be dropped; plain
+      // Tab normally arrives as a '\t' character event instead. The shift state
+      // is decided by the caller (DrainConsoleRecords), which only this
+      // sequence's BackTab/plain-Tab split depends on.
+      return "\t";
+    default:
+      return nullptr;
+  }
 }
-#endif  // DEBUG_EVENT_LOOP
+
+// True when a pending console record would yield character bytes for the VT
+// ReadFile path: a key-down with a character, or a VT-convertible special key.
+// Non-producing records (key-up, focus, window, mouse) that merely keep the
+// console signaled are drained so a later ReadFile cannot block behind them;
+// the producing record, if any, is left in the queue for the ReadFile to pick
+// up. Returns false when no producing record remains (ReadFile would block).
+static bool HasCharInputOnConsole(HANDLE hConsole) {
+  while (true) {
+    DWORD numEvents = 0;
+    if (!GetNumberOfConsoleInputEvents(hConsole, &numEvents) || numEvents == 0) {
+      return false;
+    }
+    INPUT_RECORD rec;
+    DWORD peeked = 0;
+    if (!PeekConsoleInput(hConsole, &rec, 1, &peeked) || peeked != 1) {
+      return false;
+    }
+    if (rec.EventType == KEY_EVENT && rec.Event.KeyEvent.bKeyDown) {
+      const KEY_EVENT_RECORD &k = rec.Event.KeyEvent;
+      if (k.uChar.UnicodeChar != 0 || VtKeySequence(k.wVirtualKeyCode) != nullptr) {
+        return true;
+      }
+    }
+    DWORD consumed = 0;
+    if (!ReadConsoleInput(hConsole, &rec, 1, &consumed) || consumed != 1) {
+      return false;
+    }
+  }
+}
 
 // Consume pending console input records and push character-bearing key-downs.
 // Non-character records (key-up, focus, mouse) are drained so the queue cannot
@@ -457,48 +511,12 @@ static void DrainConsoleRecords(VM *vm, HANDLE hConsole) {
     // events with no character; translate them to the same escape sequences a
     // real terminal emits so the language's _ReadKey handles them uniformly.
     if (rec.Event.KeyEvent.uChar.UnicodeChar == 0) {
-      const char *seq = nullptr;
-      switch (rec.Event.KeyEvent.wVirtualKeyCode) {
-        case VK_UP:
-          seq = "\x1b[A";
-          break;
-        case VK_DOWN:
-          seq = "\x1b[B";
-          break;
-        case VK_RIGHT:
-          seq = "\x1b[C";
-          break;
-        case VK_LEFT:
-          seq = "\x1b[D";
-          break;
-        case VK_HOME:
-          seq = "\x1b[H";
-          break;
-        case VK_END:
-          seq = "\x1b[F";
-          break;
-        case VK_PRIOR:
-          seq = "\x1b[5~";
-          break;
-        case VK_NEXT:
-          seq = "\x1b[6~";
-          break;
-        case VK_DELETE:
-          seq = "\x1b[3~";
-          break;
-        case VK_INSERT:
-          seq = "\x1b[2~";
-          break;
-        case VK_TAB:
-          // Shift+Tab carries no character and would otherwise be dropped,
-          // losing BackTab entirely on the records path (plain Tab normally
-          // arrives as a '\t' character event and never reaches this table).
-          seq = (rec.Event.KeyEvent.dwControlKeyState & SHIFT_PRESSED) ? "\x1b[Z" : "\t";
-          break;
-        default:
-          break;
-      }
+      const char *seq = VtKeySequence(rec.Event.KeyEvent.wVirtualKeyCode);
       if (seq != nullptr) {
+        if (rec.Event.KeyEvent.wVirtualKeyCode == VK_TAB &&
+            (rec.Event.KeyEvent.dwControlKeyState & SHIFT_PRESSED)) {
+          seq = "\x1b[Z";
+        }
         vm->PushInputQueue(std::string(seq));
       }
       continue;
@@ -561,50 +579,26 @@ static void StdinReadyCallback(void *vmCtx, int fd, uint32_t events) {
       // nothing - never fall back to the record drain, which would mix the two
       // paths.
       const bool signaled = (WaitForSingleObject(hStdin, 0) == WAIT_OBJECT_0);
-#if DEBUG_EVENT_LOOP
-      // Diagnostic: classify the pending console records and time the blocking
-      // ReadFile so a hang on signal-only (non-character) records can be pinned
-      // down. Compiled in only under DEBUG_EVENT_LOOP and executed only when
-      // AL_EV_LOOP_DBG is set, so the probe never runs in a normal build. The
-      // read below is the same single-shot path as without logging.
-      const bool probe = signaled && StdinDiagProbeEnabled();
-      DWORD getNr = 0;
-      DWORD peekNr = 0;
-      DWORD peekType = 0;
-      DWORD peekChar = 0;
-      DWORD peekVk = 0;
-      LARGE_INTEGER t0{}, t1{}, freq{};
-      if (probe) {
-        GetNumberOfConsoleInputEvents(hStdin, &getNr);
-        INPUT_RECORD pre;
-        if (PeekConsoleInput(hStdin, &pre, 1, &peekNr) && peekNr == 1) {
-          peekType = pre.EventType;
-          peekChar = pre.Event.KeyEvent.uChar.UnicodeChar;
-          peekVk = pre.Event.KeyEvent.wVirtualKeyCode;
-        }
-        QueryPerformanceFrequency(&freq);
-        QueryPerformanceCounter(&t0);
-      }
-#endif  // DEBUG_EVENT_LOOP
-      if (signaled) {
+      // Only read character bytes when a pending record actually yields them.
+      // WaitForSingleObject on a console handle signals on ANY pending record
+      // (key-up, focus, window, mouse...), while ReadFile in VT mode returns
+      // only character bytes; reading on a signal-only record would block the
+      // scheduler. HasCharInputOnConsole drains the non-producing records so
+      // ReadFile here sees only real character input.
+      if (signaled && HasCharInputOnConsole(hStdin)) {
         char buf[256];
         DWORD n = 0;
-        bool ok = ReadFile(hStdin, buf, sizeof(buf), &n, nullptr);
-#if DEBUG_EVENT_LOOP
-        if (probe) {
-          QueryPerformanceCounter(&t1);
-          double elapsedMs = (double)(t1.QuadPart - t0.QuadPart) * 1000.0 / (double)freq.QuadPart;
-          ELOOP_DEBUG("StdinReadyCallback: VT signaled=%d getNr=%lu peekNr=%lu peekType=%lu peekChar=%lu peekVk=%lu ok=%d n=%lu elapsedMs=%.3f",
-                      (int)signaled, (unsigned long)getNr, (unsigned long)peekNr, (unsigned long)peekType,
-                      (unsigned long)peekChar, (unsigned long)peekVk, (int)ok, (unsigned long)n, elapsedMs);
-        }
-#endif  // DEBUG_EVENT_LOOP
-        if (ok && n > 0) {
+        if (ReadFile(hStdin, buf, sizeof(buf), &n, nullptr) && n > 0) {
           std::string chunk(buf, static_cast<size_t>(n));
           StripStdinBom(chunk);
           vm->PushInputQueue(std::move(chunk));
         }
       }
+#if DEBUG_EVENT_LOOP
+      else {
+        ELOOP_DEBUG("StdinReadyCallback: VT skip read (signal=%d, no character record)", (int)signaled);
+      }
+#endif  // DEBUG_EVENT_LOOP
     } else {
       // Drain input records (never read(); read() blocks whenever only
       // non-character records are pending)
