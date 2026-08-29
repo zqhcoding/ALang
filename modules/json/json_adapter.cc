@@ -81,16 +81,22 @@ static bool JsonScanToken(const std::string &s, size_t &i, const char *word) {
   return false;
 }
 
-static bool StripJsoncNoise(const std::string &in, std::string &out) {
+static bool StripJsoncNoise(const std::string &in, std::string &out, std::vector<size_t> *mapOut = nullptr) {
   out.clear();
   out.reserve(in.size());
+  if (mapOut != nullptr) {
+    mapOut->clear();
+    mapOut->reserve(in.size());
+  }
   bool inString = false;
   for (size_t i = 0; i < in.size(); ++i) {
     char c = in[i];
     if (inString) {
       out += c;
+      if (mapOut != nullptr) mapOut->push_back(i);
       if (c == '\\' && i + 1 < in.size()) {
         out += in[++i];
+        if (mapOut != nullptr) mapOut->push_back(i);
       } else if (c == '"') {
         inString = false;
       }
@@ -99,6 +105,7 @@ static bool StripJsoncNoise(const std::string &in, std::string &out) {
     if (c == '"') {
       inString = true;
       out += c;
+      if (mapOut != nullptr) mapOut->push_back(i);
       continue;
     }
     // Line comment
@@ -108,6 +115,7 @@ static bool StripJsoncNoise(const std::string &in, std::string &out) {
       }
       if (i < in.size()) {
         out += '\n';
+        if (mapOut != nullptr) mapOut->push_back(i);
       }
       continue;
     }
@@ -136,6 +144,7 @@ static bool StripJsoncNoise(const std::string &in, std::string &out) {
       }
     }
     out += c;
+    if (mapOut != nullptr) mapOut->push_back(i);
   }
   return true;
 }
@@ -405,8 +414,9 @@ LangSlot JsonParse(LangModuleApi *api, LangSlot *args, int argc) {
   }
 
   std::string effective = text;
+  std::vector<size_t> effToText;
   if (jsonc) {
-    if (!StripJsoncNoise(text, effective)) {
+    if (!StripJsoncNoise(text, effective, &effToText)) {
       return ThrowJsonDecodeError(api, text, 0, "parse: NaN/Infinity are not valid JSON");
     }
   }
@@ -438,11 +448,18 @@ LangSlot JsonParse(LangModuleApi *api, LangSlot *args, int argc) {
     } else {
       const char *errPtr = cJSON_GetErrorPtr();
       offset = errPtr != nullptr ? static_cast<size_t>(errPtr - effective.c_str()) : 0;
-      // In strict mode effective == text, so the offset maps directly to the
-      // original text. Point it at the offending comma rather than cJSON's
-      // post-comma detection position.
-      if (effective == text) {
+      if (!jsonc) {
+        // Strict mode: effective == text, so the offset maps directly to the
+        // original text. Point it at the offending comma rather than cJSON's
+        // post-comma detection position.
         offset = AdjustTrailingCommaOffset(text, offset);
+      } else if (!effToText.empty()) {
+        // Lenient mode: effective has comments/commas stripped, so cJSON's
+        // offset is relative to effective, not text. Map it back to the
+        // original text offset so position report is consistent with .doc.
+        if (offset < effToText.size()) {
+          offset = effToText[offset];
+        }
       }
     }
     return ThrowJsonDecodeError(api, text, offset, "parse: invalid JSON");
