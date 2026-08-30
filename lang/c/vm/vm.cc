@@ -12441,6 +12441,16 @@ void VM::InstCallMethod(ssize_t offset) {
       const Slot *argsBase = argsSize > 0 ? (CurrentStack().Data() + CurrentStack().Size() - argsSize) : nullptr;
       SlotArgsView argsView(argsBase, argsSize);
       Slot result = HandleWaitGroupMethod(obj, methodName, argsView);
+      // CoroBlock was called (wg.wait() with a pending counter): rewind PC so
+      // the instruction re-dispatches on resume, and leave [obj, methodName,
+      // args...] untouched so the resume sees the correct layout. Mirrors the
+      // InstCallIntrin CoroBlock pattern.
+      if (currentCoro_ != nullptr && currentCoro_->state == CORO_WAITING) {
+        ip_ = frame_->instsBase + frame_->pc - 1;
+        frame_->pc = ip_ - frame_->instsBase;
+        coroYieldRequested_ = true;
+        return;
+      }
       for (size_t i = 0; i < argsSize + 2; ++i) {
         CurrentStack().PopBack();
       }
@@ -12936,6 +12946,16 @@ void VM::InstCallMethodImm(ssize_t offset) {
       const Slot *argsBase = argsSize > 0 ? (CurrentStack().Data() + CurrentStack().Size() - argsSize) : nullptr;
       SlotArgsView argsView(argsBase, argsSize);
       Slot result = HandleWaitGroupMethod(obj, methodName, argsView);
+      // CoroBlock was called (wg.wait() with a pending counter): rewind PC so
+      // the instruction re-dispatches on resume, and leave [obj, args...]
+      // untouched so the resume sees the correct layout (also keeps the fused
+      // LoadLocalCallMethodImm erase of its inserted obj copy correct).
+      if (currentCoro_ != nullptr && currentCoro_->state == CORO_WAITING) {
+        ip_ = frame_->instsBase + frame_->pc - 1;
+        frame_->pc = ip_ - frame_->instsBase;
+        coroYieldRequested_ = true;
+        return;
+      }
       for (size_t i = 0; i < argsSize + 1; ++i) {
         CurrentStack().PopBack();
       }
@@ -13108,12 +13128,25 @@ void VM::InstLoadLocalCallMethodImm(ssize_t offset) {
 
   Slot &objSlot = LocalVars()[localOffset];
 
+  // Local hooked to InstCallMethodImm. The fused instruction inserts a copy of
+  // objSlot onto the operand stack before delegating; if the call yields, that
+  // copy must be removed because the resume re-dispatches this whole instruction
+  // and re-inserts a fresh object copy (InstCallMethodImm only removes the method
+  // name it inserted). Leaking the object duplicate corrupts the operand stack
+  // layout of subsequent instructions.
+  auto callMethodImmFused = [&]() {
+    InstCallMethodImm(static_cast<ssize_t>((argsSize << 24) | methodNameIdx));
+    if (coroYieldRequested_) {
+      CurrentStack().Erase(CurrentStack().begin() + (CurrentStack().Size() - argsSize - 1));
+    }
+  };
+
   // String method dispatch
   if (objSlot.Type() == SlotString) {
     // Insert obj before args on stack (CallMethodImm expects [obj, args...])
     // Copy objSlot to stack (don't move - objSlot is a reference to LocalVars)
     CurrentStack().Insert(CurrentStack().end() - static_cast<ssize_t>(argsSize), Slot(objSlot));
-    InstCallMethodImm(static_cast<ssize_t>((argsSize << 24) | methodNameIdx));
+    callMethodImmFused();
     return;
   }
 
@@ -13165,17 +13198,17 @@ void VM::InstLoadLocalCallMethodImm(ssize_t offset) {
       }
       if (obj->dictData != nullptr || obj->setData != nullptr || obj->waitData != nullptr) {
         CurrentStack().Insert(CurrentStack().end() - static_cast<ssize_t>(argsSize), Slot(objSlot));
-        InstCallMethodImm(static_cast<ssize_t>((argsSize << 24) | methodNameIdx));
+        callMethodImmFused();
         return;
       }
       // Fall through to class-method dispatch below for non-append/pop list methods.
       CurrentStack().Insert(CurrentStack().end() - static_cast<ssize_t>(argsSize), Slot(objSlot));
-      InstCallMethodImm(static_cast<ssize_t>((argsSize << 24) | methodNameIdx));
+      callMethodImmFused();
       return;
     }
     if (obj->dictData != nullptr || obj->setData != nullptr || obj->waitData != nullptr) {
       CurrentStack().Insert(CurrentStack().end() - static_cast<ssize_t>(argsSize), Slot(objSlot));
-      InstCallMethodImm(static_cast<ssize_t>((argsSize << 24) | methodNameIdx));
+      callMethodImmFused();
       return;
     }
 
@@ -13234,7 +13267,7 @@ void VM::InstLoadLocalCallMethodImm(ssize_t offset) {
   // Fallback: insert obj before args on stack and delegate to InstCallMethodImm
   // Must copy (not move) - objSlot is a reference to LocalVars; moving would leave it invalid
   CurrentStack().Insert(CurrentStack().end() - static_cast<ssize_t>(argsSize), Slot(objSlot));
-  InstCallMethodImm(static_cast<ssize_t>((argsSize << 24) | methodNameIdx));
+  callMethodImmFused();
 }
 
 // LoadLocalAttrImm: fused LoadLocal + LoadAttrImm.
