@@ -432,6 +432,36 @@ function Empty() : void {
 
 运行时检查返回类型是否匹配，不匹配则报错。
 
+#### 3.3.6 调用参数后缀注解
+
+类型注解可出现在函数调用的实参位置，作为调用方的类型提示（hint），不影响实参的求值与传递：
+
+```al
+import time
+
+r = time.strftime("%Y-%m-%d", 1786929822.0 : float)
+#                          ^^^^^^^^^^^^^^^^ : float  —— 仅提示，传递实际值
+
+function Double(v) { return v * 2 }
+r2 = Double(21 : int)
+#         ^^ : int  —— 仅提示，传递 21
+
+class Box {
+  method Scale(v) { return v * 3 }
+}
+b = Box()
+r3 = b.Scale(7 : int)
+#           ^ : int  —— 仅提示，传递 7
+```
+
+关键字参数同样支持：
+
+```al
+foo(a = 5 : int, b = "hi" : str)
+```
+
+注解在调用处求值后被丢弃，编译器不生成运行时类型检查代码。
+
 ### 3.4 变量作用域
 
 **全局变量：**
@@ -13761,21 +13791,21 @@ try {
 
 ### 27.1 异常分类体系
 
-ALang 异常体系以 `Exception` 为顶层基类，包含 VM 内部错误、用户抛出值、模块错误三大分支。完整层次如下：
+ALang 异常体系以 `Exception` 为顶层基类，包含算术错误、VM 内部错误、用户抛出值、模块错误四大分支。完整层次如下：
 
 ```
 Exception                       # 顶层基类
-├── RuntimeError               # VM 内部运行时错误（如除零、类型不匹配、未定义变量）
+├── ArithmeticError             # 算术运算错误
+│   ├── ZeroDivisionError      # 除零、模零
+│   ├── OverflowError           # 数值溢出
+│   └── FloatingPointError      # 浮点运算错误
+├── RuntimeError               # VM 内部运行时错误（类型不匹配、未定义变量等）
 ├── SystemExit                 # sys.exit() / exit() 抛出（替代 std::exit）
 ├── StopIteration              # 迭代器耗尽（next() 越界）
 └── Error                      # 模块错误的根（所有原生模块函数错误）
     ├── AssertionError         # assert 失败
     ├── TypeError              # 参数类型或数量不匹配
     ├── ValueError             # 参数值非法（如 mode="q"、负数 size）
-    ├── ArithmeticError         # 算术错误（math 模块）
-    │   ├── ZeroDivisionError  # 除零、模零
-    │   ├── OverflowError       # 数值溢出
-    │   └── DomainError         # 数学域错误（sqrt(-1)、log(-1)）
     ├── OSError                # 操作系统/IO 错误（统一覆盖 fs/socket/http/pty/os 模块）
     │   ├── FileNotFoundError  # 路径不存在 (ENOENT)
     │   ├── PermissionError      # 权限不足 (EACCES)
@@ -13793,6 +13823,8 @@ Exception                       # 顶层基类
         ├── JSONDecodeError      # JSON 解析错误
         └── RegexError           # 正则编译/匹配错误
 ```
+
+继承链关系：每个异常子类的 `type().name` 返回其自身类名（如 `ZeroDivisionError`、`RuntimeError`）；`Exception` 基类的 `type().name` 返回 `"Exception"`。`catch e : Type` 类型过滤按继承链匹配——捕获 `ArithmeticError` 会同时捕获 `ZeroDivisionError`、`OverflowError`、`FloatingPointError`。
 
 ### 27.2 异常构造规则
 
@@ -13864,9 +13896,7 @@ throw                           # 裸 throw：在 catch 块内重新抛出当前
 
 VM 运行时错误均抛出 `RuntimeError`，可被 `try/catch` 捕获。常见消息（非穷举）：
 
-**算术错误**：
-- `error: division by zero` — 整数或浮点除零
-- `error: modulo by zero` — 整数取模零
+**算术错误**（除零/模零已归入 `ArithmeticError → ZeroDivisionError`，见 §27.5.7）：
 - `error: shift amount is negative` — 移位量为负
 
 **类型错误**：
@@ -13949,11 +13979,15 @@ range(0, 10, 0)              # 抛 ValueError（step 不能为 0）
 
 #### 27.5.7 ArithmeticError 层次
 
+`ArithmeticError` 直接继承 `Exception`，覆盖算术运算错误。除零、模零由 VM 在二元运算中抛出 `ZeroDivisionError`；其余子类由 `math` 模块触发。
+
 | 子类 | 触发场景 |
 |---|---|
-| `ZeroDivisionError` | 整数/浮点除零、模零 |
+| `ZeroDivisionError` | 整数/浮点除零、模零（VM 二元运算 `InstBinaryDiv`/`InstBinaryMod` 直接抛出） |
 | `OverflowError` | `math.pow` 溢出、数值转换溢出 |
-| `DomainError` | `math.sqrt(-1)`、`math.log(-1)`、`math.asin(2)`（域外） |
+| `FloatingPointError` | 浮点运算错误 |
+
+继承链：`Exception → ArithmeticError → ZeroDivisionError`。`type(e).name` 返回子类自身名（如 `"ZeroDivisionError"`）。
 
 #### 27.5.8 OSError 层次
 
