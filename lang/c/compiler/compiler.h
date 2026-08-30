@@ -430,6 +430,11 @@ class Compiler {
   // `sum = sum + 1`, or by import, e.g. `import x/input`) so that CompileName
   // does not emit LoadIntrin for a name the user is using as a module binding.
   std::unordered_set<ssize_t> moduleScopeShadowedIntrinsics_;
+  // Function-scope intrinsic names explicitly shadowed by import or
+  // assignment (e.g. `import mod.Add as sum`). Name-based because
+  // AddSymbol() for LoadAttr offsets (e.g. "len" in for-loops) pollutes
+  // the symbol pool but does NOT represent a real local binding.
+  std::unordered_set<std::string> functionShadowedIntrinsics_;
   ModuleLoader *moduleLoader_{nullptr};    // Module loader for imports
   friend class BytecodeCache;              // Allow cache to stabilize string pools
   BytecodeCache *bytecodeCache_{nullptr};  // Bytecode cache for modules

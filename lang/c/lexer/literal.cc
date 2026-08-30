@@ -162,17 +162,39 @@ const char *MatchFString(const char *start, char *startChar) {
   if ((c == '%' || c == 'f') && (start[pos + 1] == '\'' || start[pos + 1] == '\"')) {
     *startChar = start[pos + 1];
     pos += 2;  // Skip f and opening quote
-    while (start[pos] != '\0' && start[pos] != *startChar) {
+    int braceDepth = 0;
+    while (start[pos] != '\0') {
       // Handle escaped quotes - skip escaped character
       if (start[pos] == '\\' && start[pos + 1] == *startChar) {
         pos += 2;  // Skip \ and escaped quote
         continue;
       }
+      char ch = start[pos];
+      // Only a quote at brace depth 0 ends the f-string; inside an
+      // interpolation expression (depth > 0) quotes belong to the
+      // embedded expression (e.g. {"dim": true}).
+      if (braceDepth == 0 && ch == *startChar) {
+        return start + pos;
+      }
+      // Track brace nesting: {{ and }} are escaped literals (skip them).
+      if (ch == '{') {
+        if (start[pos + 1] == '{') {
+          pos += 2;
+          continue;
+        }
+        ++braceDepth;
+      } else if (ch == '}') {
+        if (start[pos + 1] == '}') {
+          pos += 2;
+          continue;
+        }
+        if (braceDepth > 0) {
+          --braceDepth;
+        }
+      }
       ++pos;
     }
-    if (start[pos] == *startChar) {  // Found a f-string.
-      return start + pos;
-    }
+    // Reached end of line without closing quote -> multi-line f-string
   }
   return nullptr;
 }

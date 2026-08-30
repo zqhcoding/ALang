@@ -116,7 +116,7 @@ while i < 100 {
   } catch e {
     # e is the VM-built ExceptionInfo. Verify it survived by inspecting
     # its attributes (which read directly from the GC object's memory).
-    if type(e).name != "exception" {
+    if type(e).name != "ZeroDivisionError" {
       ok = false
     }
     if ok {
@@ -146,7 +146,7 @@ while i < 50 {
     eval("1 / 0")
     ok = false
   } catch e {
-    if type(e).name != "exception" {
+    if type(e).name != "ZeroDivisionError" {
       ok = false
     }
     if ok {

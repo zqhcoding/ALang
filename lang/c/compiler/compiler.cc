@@ -582,6 +582,12 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
     if (tindex >= 0 && tindex < intrinsicSize_) {
       moduleScopeShadowedIntrinsics_.insert(tindex);
     }
+  } else if (target->type == ExprType_Name && CurrentCode().type != CodeModule) {
+    const auto &tname = *target->expr.Name.identifier;
+    auto gidx = FindGlobalSymbolIndex(tname);
+    if (gidx != -1 && gidx < intrinsicSize_) {
+      functionShadowedIntrinsics_.insert(tname);
+    }
   }
 
   // Handle value first (push to stack)
@@ -1716,6 +1722,7 @@ bool Compiler::CompileFunction(StmtConstPtr stmt) {
     classAttrRefs_.emplace_back();
     globalRefNames_.emplace_back();
     codes_.emplace_back(std::move(code));
+    functionShadowedIntrinsics_.clear();
     if (!isNestedFunction && !isAnonymous) {
       funcNameToCodeIndex_[funcName] = codes_.size() - 1;
     }
@@ -3767,6 +3774,15 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
     if (CurrentCode().type == CodeModule && bindIndex >= 0 && bindIndex < intrinsicSize_) {
       moduleScopeShadowedIntrinsics_.insert(bindIndex);
     }
+    // Function-scope import binding an intrinsic name (e.g. `import
+    // mod.Add as sum`): record the name so CompileCall skips the
+    // intrinsic fast-path and loads the imported local instead.
+    if (CurrentCode().type != CodeModule) {
+      auto gidx = FindGlobalSymbolIndex(bindName);
+      if (gidx != -1 && gidx < intrinsicSize_) {
+        functionShadowedIntrinsics_.insert(bindName);
+      }
+    }
   };
 
   auto existingModuleIter = sharedModuleData_->infos.find(moduleName);
@@ -3802,6 +3818,12 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
                         .colLen = importColLen});
         if (CurrentCode().type == CodeModule && bindIndex >= 0 && bindIndex < intrinsicSize_) {
           moduleScopeShadowedIntrinsics_.insert(bindIndex);
+        }
+        if (CurrentCode().type != CodeModule) {
+          auto gidx = FindGlobalSymbolIndex(bindName);
+          if (gidx != -1 && gidx < intrinsicSize_) {
+            functionShadowedIntrinsics_.insert(bindName);
+          }
         }
       };
       emitNativeImport();
@@ -5830,7 +5852,17 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
     }
 
     const auto index = FindGlobalSymbolIndex(funcName);
-    if (index != -1 && index < intrinsicSize_) {  // Call intrinsic.
+    // Skip the intrinsic fast-path when a local binding (function-scope
+    // import like `import mod.Add as sum`) or a module-scope shadowed
+    // intrinsic overrides the builtin. Fall through to the normal
+    // LoadLocal/LoadGlobal + DoCall path below.
+    const auto shadowLocalIdx = FindSymbolIndex(funcName);
+    const bool shadowedByLocal = (CurrentCode().type != CodeModule &&
+                                  functionShadowedIntrinsics_.count(funcName) > 0 &&
+                                  shadowLocalIdx != -1 && !IsOuterScopeSymbol(funcName));
+    const bool shadowedInModule =
+      (index != -1 && index < intrinsicSize_ && moduleScopeShadowedIntrinsics_.count(index) > 0);
+    if (index != -1 && index < intrinsicSize_ && !shadowedByLocal && !shadowedInModule) {  // Call intrinsic.
       // Only a whitelist of intrinsics accept keyword arguments; the rest reject them.
       bool intrinsicAllowsKw = (funcName == "sorted");
       if (hasKeywordArgs && !intrinsicAllowsKw) {

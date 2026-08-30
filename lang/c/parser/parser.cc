@@ -546,9 +546,16 @@ ExprPtr Parser::ParseCallArgs() {
           // Transform into ExprType_KwPair node (name=value keyword arg)
           ExprPtr pairExpr = MakeKwPairExpr(expr, valExpr);
           elements.emplace_back(pairExpr);
+          // Consume optional postfix type annotation on the kwarg value
+          // (e.g. foo(a = 5 : int)). The annotation is a no-op hint at
+          // the call site.
+          (void)ParseTypeAnnotation();
           seenKeyword = true;
         } else {
           elements.emplace_back(expr);
+          // Consume optional postfix type annotation on the positional
+          // argument (e.g. foo(5 : int)).
+          (void)ParseTypeAnnotation();
         }
 
         for (EVER) {
@@ -590,6 +597,7 @@ ExprPtr Parser::ParseCallArgs() {
               }
               ExprPtr pairExpr = MakeKwPairExpr(expr, valExpr);
               elements.emplace_back(pairExpr);
+              (void)ParseTypeAnnotation();  // optional annotation on kwarg value
             } else {
               // Positional arg after keyword arg is not allowed
               if (seenKeyword) {
@@ -599,6 +607,7 @@ ExprPtr Parser::ParseCallArgs() {
                 exit(EXIT_FAILURE);
               }
               elements.emplace_back(expr);
+              (void)ParseTypeAnnotation();  // optional annotation on positional arg
             }
           } else {
             std::stringstream ss;

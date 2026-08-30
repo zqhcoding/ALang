@@ -3,7 +3,7 @@
 # performs a mutating native call silently skipped elements.
 #
 #   for n : fs.listDir(dir) {        # iterator expression
-#     fs.remove(dir + "/" + n)       # native call in body -> skipped entries
+#     fs.removeFile(dir + "/" + n)    # native call in body -> skipped entries
 #   }
 #
 # Root cause (compiler, not GC): CompileFor inlined the iterator expression
@@ -35,7 +35,7 @@ if sys.platform == "win32" {
 DIR = TMP + "alang_for_iter_repro"
 
 function Setup(n) {
-  try { fs.rmDir(DIR) } catch e { }
+  try { fs.removeTree(DIR) } catch e { }
   fs.mkDir(DIR)
   i = 0
   while i < n {
@@ -48,9 +48,9 @@ function Cleanup() {
   try {
     lst = fs.listDir(DIR)
     for n : lst {
-      fs.remove(DIR + "/" + n)
+      fs.removeFile(DIR + "/" + n)
     }
-    fs.rmDir(DIR)
+    fs.removeDir(DIR)
   } catch e { }
 }
 
@@ -61,7 +61,7 @@ function T1() {
   count = 0
   for n : fs.listDir(DIR) {
     count = count + 1
-    fs.remove(DIR + "/" + n)
+    fs.removeFile(DIR + "/" + n)
   }
   remaining = fs.listDir(DIR).len
   if !(count == 10) {
@@ -82,7 +82,7 @@ function T2() {
   count = 0
   for n : lst {
     count = count + 1
-    fs.remove(DIR + "/" + n)
+    fs.removeFile(DIR + "/" + n)
   }
   if !(count == 10) {
     <: "FAIL: retained-list control visited " + str(count) + "/10\n"

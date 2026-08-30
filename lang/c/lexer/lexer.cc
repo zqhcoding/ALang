@@ -167,7 +167,25 @@ void Lexer::ExpandFString(const Token &fstrToken) {
       }
       // Start of interpolation expression.
       flushText();
-      size_t endBrace = content.find('}', pos + 1);
+      // Find matching } accounting for nested braces (e.g. dict/set
+      // literals inside the interpolation expression). A simple
+      // find('}') would stop at the first } which may belong to a
+      // nested literal like {"dim": true}.
+      size_t endBrace = std::string::npos;
+      {
+        int depth = 1;
+        for (size_t i = pos + 1; i < len; ++i) {
+          if (content[i] == '{') {
+            ++depth;
+          } else if (content[i] == '}') {
+            --depth;
+            if (depth == 0) {
+              endBrace = i;
+              break;
+            }
+          }
+        }
+      }
       if (endBrace == std::string::npos) {
         ReportError(filename_, fstrToken.lineStart, fstrToken.columnStart, "error: unmatched '{' in f-string");
         exit(EXIT_FAILURE);

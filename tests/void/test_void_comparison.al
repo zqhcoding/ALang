@@ -18,7 +18,7 @@ assert(x != 1.5)
 
 # void == anythingElse → false
 assert(not (x == 0))
-assert(!not (x))
+assert(not (x))
 assert(not (x == 1))
 assert(not (x == ""))
 
