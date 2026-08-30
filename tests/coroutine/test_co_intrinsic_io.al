@@ -65,7 +65,7 @@ assert(readLine() == "a line\n")
 feedInput("\"input1\"")
 assert(input() == "input1")
 feedInput("\"op1\"")
->:input
-assert(input == "op1")
+>:opVal
+assert(opVal == "op1")
 
 <: "all intrinsic coroutine tests passed\n"

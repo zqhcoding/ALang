@@ -6048,7 +6048,7 @@ void VM::InstBinaryMod(ssize_t offset) {
     auto lhsVal = lhs.GetInt();
     auto rhsVal = rhs.GetInt();
     if (rhsVal == 0) {
-      throw RuntimeError("error: modulo by zero", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+      throw ZeroDivisionError("error: modulo by zero", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
                          GetCurrentColLen());
     }
     slot = Slot::Int(lhsVal % rhsVal);
@@ -6056,7 +6056,7 @@ void VM::InstBinaryMod(ssize_t offset) {
     auto lhsVal = lhs.GetFloat();
     auto rhsVal = rhs.GetFloat();
     if (rhsVal == 0.0) {
-      throw RuntimeError("error: modulo by zero", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+      throw ZeroDivisionError("error: modulo by zero", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
                          GetCurrentColLen());
     }
     slot = Slot::Float(std::fmod(lhsVal, rhsVal));
@@ -6064,7 +6064,7 @@ void VM::InstBinaryMod(ssize_t offset) {
     auto lhsVal = lhs.GetInt();
     auto rhsVal = rhs.GetFloat();
     if (rhsVal == 0.0) {
-      throw RuntimeError("error: modulo by zero", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+      throw ZeroDivisionError("error: modulo by zero", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
                          GetCurrentColLen());
     }
     slot = Slot::Float(std::fmod((double)lhsVal, rhsVal));
@@ -6072,7 +6072,7 @@ void VM::InstBinaryMod(ssize_t offset) {
     auto lhsVal = lhs.GetFloat();
     auto rhsVal = rhs.GetInt();
     if (rhsVal == 0) {
-      throw RuntimeError("error: modulo by zero", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+      throw ZeroDivisionError("error: modulo by zero", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
                          GetCurrentColLen());
     }
     slot = Slot::Float(std::fmod(lhsVal, (double)rhsVal));
@@ -8090,17 +8090,67 @@ void VM::InstCallIntrin(ssize_t offset) {
       break;
     }
     case intrinsic::IntrinsicType_input: {
-      // input(prompt=void) -> str|void — Python-style: always
-      // returns the line as a string (no type inference); EOF returns void.
-      // Optional prompt string is printed to stdout before reading.
+      // input(prompt=void) -> int|float|str|void: reads a line and auto-infers
+      // type per SPEC 4.8.2/18.6: Quoted -> str, has '.' -> float, else int;
+      // non-numeric unquoted text stays str. EOF returns void. Optional prompt
+      // must be a string; it is printed to stdout before reading.
       if (argsSize > 1) {
-        throw RuntimeError("error: input() takes at most 1 argument", GetCurrentFileName(), GetCurrentLineno(),
-                           GetCurrentColStart(), GetCurrentColLen());
+        RuntimeError ex("error: input() takes at most 1 argument", GetCurrentFileName(), GetCurrentLineno(),
+                        GetCurrentColStart(), GetCurrentColLen());
+        ex.setClassName("TypeError");
+        throw ex;
       }
       if (argsSize == 1) {
         const auto &promptSlot = CurrentStack()[CurrentStack().Size() - argsSize];
-        std::cout << ToString(promptSlot) << std::flush;
+        if (promptSlot.Type() != SlotString) {
+          RuntimeError ex("error: input() prompt must be a string", GetCurrentFileName(), GetCurrentLineno(),
+                          GetCurrentColStart(), GetCurrentColLen());
+          ex.setClassName("TypeError");
+          throw ex;
+        }
+        std::cout << promptSlot.GetString()->c_str() << std::flush;
       }
+      // Auto-infer a Slot from a newline-stripped input line. Parsing helpers
+      // reuse the int()/float() semantics (base-0 via std::stoll/strtod), but
+      // a parse failure here degrades to a string, never throws.
+      auto inferInputType = [this](const std::string &line, Slot &out) -> bool {
+        if (line.empty()) {
+          out = Slot::Void();
+          return true;
+        }
+        // Quoted -> string (strip the surrounding quotes), including empty "".
+        size_t n = line.size();
+        if (n >= 2 && ((line[0] == '"' && line[n - 1] == '"') || (line[0] == '\'' && line[n - 1] == '\''))) {
+          out = Slot::InternedString(stringPool_.Intern(line.substr(1, n - 2)));
+          return true;
+        }
+        // Integer (with sign, no leading/trailing junk) -> int. A leading '0'
+        // followed by a digit would be read as octal by std::stoll(base 0); the
+        // common "0" case is fine, and bare "3.14" fails int, falling to float.
+        if (!line.empty()) {
+          char *end = nullptr;
+          errno = 0;
+          long long intVal = std::strtoll(line.c_str(), &end, 0);
+          if (errno != ERANGE && end != nullptr && *end == '\0') {
+            out = Slot::Int(static_cast<ssize_t>(intVal));
+            return true;
+          }
+        }
+        // Float (has a fraction or exponent) -> float.
+        if (line.find('.') != std::string::npos || line.find('e') != std::string::npos ||
+            line.find('E') != std::string::npos) {
+          char *fend = nullptr;
+          errno = 0;
+          double fVal = std::strtod(line.c_str(), &fend);
+          if (errno != ERANGE && fend != nullptr && *fend == '\0') {
+            out = Slot::Float(fVal);
+            return true;
+          }
+        }
+        // Fallback: keep as a string.
+        out = Slot::InternedString(stringPool_.Intern(line));
+        return true;
+      };
       // Coroutine context: no data available - CoroBlock regardless of epoll support
       if (inputQueue_.empty() && currentCoro_ != nullptr) {
         // Try to register stdin watcher on event loop for real stdin events
@@ -8116,16 +8166,12 @@ void VM::InstCallIntrin(ssize_t offset) {
             struct stat st;
             if (::fstat(STDIN_FILENO, &st) == 0 && S_ISREG(st.st_mode)) {
               std::string str = ReadInputLine();
-              // Strip trailing newline(s) — Python-style: input() returns the
-              // line content without the line terminator.
+              // Strip trailing newline(s) — input() returns the line content
+              // without the line terminator.
               while (!str.empty() && (str.back() == '\n' || str.back() == '\r')) {
                 str.pop_back();
               }
-              if (str.empty()) {
-                resultSlot = Slot::Void();
-              } else {
-                resultSlot = Slot::InternedString(stringPool_.Intern(str));
-              }
+              inferInputType(str, resultSlot);
               break;
             }
           }
@@ -8139,16 +8185,12 @@ void VM::InstCallIntrin(ssize_t offset) {
         break;
       }
       std::string str = ReadInputLine();
-      // Strip trailing newline(s) — Python-style: input() returns the
-      // line content without the line terminator.
+      // Strip trailing newline(s) — input() returns the line content
+      // without the line terminator.
       while (!str.empty() && (str.back() == '\n' || str.back() == '\r')) {
         str.pop_back();
       }
-      if (str.empty()) {
-        resultSlot = Slot::Void();
-      } else {
-        resultSlot = Slot::InternedString(stringPool_.Intern(str));
-      }
+      inferInputType(str, resultSlot);
       break;
     }
     case intrinsic::IntrinsicType_feedInput: {
@@ -15590,7 +15632,7 @@ void VM::InstBinaryModInt(ssize_t offset) {
   if (lhs.IsInt() && rhs.IsInt()) {
     if (rhs.GetInt() == 0) {
       CurrentStack().EmplaceBack(std::move(rhs));
-      throw RuntimeError("error: modulo by zero", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+      throw ZeroDivisionError("error: modulo by zero", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
                          GetCurrentColLen());
     }
     lhs.data_ = Slot::kTagInt | (static_cast<uint64_t>(lhs.GetInt() % rhs.GetInt()) & Slot::kPtrMask);
@@ -15624,7 +15666,7 @@ void VM::InstBinaryDivConstInt(ssize_t offset) {
   }
   if (CurrentStack().Back().IsInt() && cons.type == ConstType_int) {
     if (cons.value.int_ == 0) {
-      throw RuntimeError("error: division by zero", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+      throw ZeroDivisionError("error: division by zero", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
                          GetCurrentColLen());
     }
     double res = static_cast<double>(CurrentStack().Back().GetInt()) / static_cast<double>(cons.value.int_);
@@ -16109,7 +16151,7 @@ void VM::InstArithDivLocal(ssize_t offset) {
 
   if (lhs.Type() == SlotInt && rhs.Type() == SlotInt) {
     if (rhs.GetInt() == 0) {
-      throw RuntimeError("error: division by zero", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+      throw ZeroDivisionError("error: division by zero", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
                          GetCurrentColLen());
     }
     Slot result;
@@ -16118,19 +16160,19 @@ void VM::InstArithDivLocal(ssize_t offset) {
     lhs = std::move(result);
   } else if (lhs.Type() == SlotFloat && rhs.Type() == SlotFloat) {
     if (rhs.GetFloat() == 0.0) {
-      throw RuntimeError("error: division by zero", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+      throw ZeroDivisionError("error: division by zero", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
                          GetCurrentColLen());
     }
     lhs = Slot::Float(lhs.GetFloat() / rhs.GetFloat());
   } else if (lhs.Type() == SlotInt && rhs.Type() == SlotFloat) {
     if (rhs.GetFloat() == 0.0) {
-      throw RuntimeError("error: division by zero", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+      throw ZeroDivisionError("error: division by zero", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
                          GetCurrentColLen());
     }
     lhs = Slot::Float(static_cast<double>(lhs.GetInt()) / rhs.GetFloat());
   } else if (lhs.Type() == SlotFloat && rhs.Type() == SlotInt) {
     if (rhs.GetInt() == 0) {
-      throw RuntimeError("error: division by zero", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+      throw ZeroDivisionError("error: division by zero", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
                          GetCurrentColLen());
     }
     lhs = Slot::Float(lhs.GetFloat() / static_cast<double>(rhs.GetInt()));
@@ -16221,7 +16263,7 @@ void VM::InstDivLocalInt(ssize_t offset) {
   }
   const auto &cons = consts()[c];
   if (cons.value.int_ == 0) {
-    throw RuntimeError("error: division by zero", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+    throw ZeroDivisionError("error: division by zero", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
                        GetCurrentColLen());
   }
   Slot result;
@@ -16244,13 +16286,13 @@ void VM::InstDivLocalFloat(ssize_t offset) {
   double divisor;
   if (cons.type == ConstType_int) {
     if (cons.value.int_ == 0) {
-      throw RuntimeError("error: division by zero", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+      throw ZeroDivisionError("error: division by zero", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
                          GetCurrentColLen());
     }
     divisor = static_cast<double>(cons.value.int_);
   } else {
     if (cons.value.float_ == 0.0) {
-      throw RuntimeError("error: division by zero", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+      throw ZeroDivisionError("error: division by zero", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
                          GetCurrentColLen());
     }
     divisor = cons.value.float_;

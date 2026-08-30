@@ -835,6 +835,27 @@ class RuntimeError : public Exception {
   bool isRuntimeError() const noexcept override { return true; }
 };
 
+// ArithmeticError — base for numeric computation errors
+class ArithmeticError : public Exception {
+ public:
+  ArithmeticError(const std::string &msg, const std::string &filename, ssize_t lineno, int colStart, int colLen)
+      : Exception(msg, lineno, colStart, colLen) {
+    setClassName("ArithmeticError");
+    if (!filename.empty()) {
+      setFilename(filename);
+    }
+  }
+};
+
+// ZeroDivisionError — division or modulo by zero
+class ZeroDivisionError : public ArithmeticError {
+ public:
+  ZeroDivisionError(const std::string &msg, const std::string &filename, ssize_t lineno, int colStart, int colLen)
+      : ArithmeticError(msg, filename, lineno, colStart, colLen) {
+    setClassName("ZeroDivisionError");
+  }
+};
+
 struct ExceptionHandler {
   ssize_t catchPc;        // PC for catch/finally landing pad
   ssize_t catchVarIndex;  // Symbol index for catch variable (-1 = bare catch, -2 = finally handler)
@@ -2699,7 +2720,7 @@ void MirrorMainModuleVar(ssize_t offset, const Slot &slot);
       auto lhsVal = lhs.GetInt();                                                                                      \
       auto rhsVal = rhs.GetInt();                                                                                      \
       if (rhsVal == 0 && strcmp(#OpSymbol, "/") == 0) {                                                                \
-        throw RuntimeError("error: division by zero", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),  \
+        throw ZeroDivisionError("error: division by zero", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),  \
                            GetCurrentColLen());                                                                        \
       }                                                                                                                \
       if (strcmp(#OpSymbol, "/") == 0) {                                                                               \
@@ -2717,7 +2738,7 @@ void MirrorMainModuleVar(ssize_t offset, const Slot &slot);
       auto lhsVal = lhs.GetFloat();                                                                                    \
       auto rhsVal = rhs.GetFloat();                                                                                    \
       if (rhsVal == 0.0 && strcmp(#OpSymbol, "/") == 0) {                                                              \
-        throw RuntimeError("error: division by zero", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),  \
+        throw ZeroDivisionError("error: division by zero", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),  \
                            GetCurrentColLen());                                                                        \
       }                                                                                                                \
       auto res = lhsVal OpSymbol rhsVal;                                                                               \
@@ -2728,7 +2749,7 @@ void MirrorMainModuleVar(ssize_t offset, const Slot &slot);
       auto lhsVal = lhs.GetInt();                                                                                      \
       auto rhsVal = rhs.GetFloat();                                                                                    \
       if (rhsVal == 0.0 && strcmp(#OpSymbol, "/") == 0) {                                                              \
-        throw RuntimeError("error: division by zero", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),  \
+        throw ZeroDivisionError("error: division by zero", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),  \
                            GetCurrentColLen());                                                                        \
       }                                                                                                                \
       auto res = ((double)lhsVal)OpSymbol rhsVal;                                                                      \
@@ -2739,7 +2760,7 @@ void MirrorMainModuleVar(ssize_t offset, const Slot &slot);
       auto lhsVal = lhs.GetFloat();                                                                                    \
       auto rhsVal = rhs.GetInt();                                                                                      \
       if (rhsVal == 0 && strcmp(#OpSymbol, "/") == 0) {                                                                \
-        throw RuntimeError("error: division by zero", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),  \
+        throw ZeroDivisionError("error: division by zero", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),  \
                            GetCurrentColLen());                                                                        \
       }                                                                                                                \
       auto res = lhsVal OpSymbol((double)rhsVal);                                                                      \

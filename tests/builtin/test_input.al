@@ -43,9 +43,13 @@ r7 = input()
 # Empty line returns empty string per impl
 assert(r7 == "" || r7 == void)
 
-# input ignores args (no args expected)
+# input(non-string prompt) throws TypeError per SPEC
 feedInput("with_args\n")
-r8 = input(42)
-assert(type(r8).name == "str" || type(r8).name == "int" || type(r8).name == "float" || r8 == void)
+try {
+    r8 = input(42)
+    assert(false, "input() with non-string prompt should throw TypeError")
+} catch e {
+    assert(type(e).name == "TypeError", "input() non-string prompt must throw TypeError")
+}
 
 print("test_input: PASS")

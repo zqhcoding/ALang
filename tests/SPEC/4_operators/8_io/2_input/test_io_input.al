@@ -3,11 +3,11 @@ x : int
 >: x
 assert(x == 42)
 
-# input() always returns str (Python-style)
+# input() auto-infers type per SPEC 18.6: has . -> float
 feedInput("3.14")
 y = input()
-assert(type(y).name == "str")
-assert(y == "3.14")
+assert(type(y).name == "float")
+assert(y == 3.14)
 
 feedInput("hello world")
 s = input()

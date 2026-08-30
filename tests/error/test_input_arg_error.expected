@@ -1,2 +1,2 @@
 // EXIT_CODE=1
-input() requires 0 arguments
+input() prompt must be a string
