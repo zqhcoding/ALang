@@ -730,12 +730,37 @@ namespace {
 #if !defined(_WIN32)
 struct termios g_oldTio;
 bool g_rawMode = false;
+bool g_oldTioValid = false;
+
+// atexit restore so a crash or explicit exit() between setRawMode(true) and
+// setRawMode(false) does not leave the terminal permanently in raw mode.
+void AtExitRestoreTerm() {
+  if (g_rawMode && g_oldTioValid) {
+    tcsetattr(STDIN_FILENO, TCSAFLUSH, &g_oldTio);
+    g_rawMode = false;
+  }
+}
 
 void EnableRaw() {
+  // Skip on non-tty stdin (pipes, /dev/null, CI environments). tcgetattr
+  // fails on such fds; without this guard g_rawMode would be set true while
+  // no raw attributes were applied, and DisableRaw would tcsetattr with a
+  // zero-initialized g_oldTio — harmless on most systems but can trigger
+  // SIGTTOU or EINVAL on some platforms.
+  if (!isatty(STDIN_FILENO)) {
+    return;
+  }
   if (!g_rawMode) {
     // Cooked -> raw transition: capture the baseline exactly once so
-    // DisableRaw can always hand back the true pre-raw state.
-    tcgetattr(STDIN_FILENO, &g_oldTio);
+    // DisableRaw can always hand back the true pre-raw state. Register the
+    // atexit handler on the first successful capture so a crash or exit()
+    // between EnableRaw and DisableRaw still restores the terminal.
+    if (tcgetattr(STDIN_FILENO, &g_oldTio) == 0) {
+      g_oldTioValid = true;
+      std::atexit(AtExitRestoreTerm);
+    } else {
+      return;
+    }
   }
   // Re-apply the raw attributes on EVERY call. Termios is shared state other
   // processes may rewrite (shells / job control), so an "already raw" early
@@ -753,7 +778,11 @@ void EnableRaw() {
     raw.c_lflag &= ~(ICANON | ECHO | ISIG);
     raw.c_cc[VMIN] = 1;
     raw.c_cc[VTIME] = 0;
-    tcsetattr(STDIN_FILENO, TCSAFLUSH, &raw);
+    if (tcsetattr(STDIN_FILENO, TCSAFLUSH, &raw) != 0) {
+      return;
+    }
+  } else {
+    return;
   }
   g_rawMode = true;
 }
@@ -762,7 +791,9 @@ void DisableRaw() {
   if (!g_rawMode) {
     return;
   }
-  tcsetattr(STDIN_FILENO, TCSAFLUSH, &g_oldTio);
+  if (g_oldTioValid) {
+    tcsetattr(STDIN_FILENO, TCSAFLUSH, &g_oldTio);
+  }
   g_rawMode = false;
 }
 
@@ -780,6 +811,20 @@ int ReadByte() {
 static HANDLE g_hConsole = INVALID_HANDLE_VALUE;
 static DWORD g_oldConsoleMode = 0;
 bool g_rawMode = false;
+bool g_consoleModeValid = false;
+
+// Forward declaration: AtExitRestoreConsole references the handler.
+BOOL WINAPI RawConsoleCtrlHandler(DWORD ctrlType);
+
+// atexit restore so a crash or explicit exit() between setRawMode(true) and
+// setRawMode(false) does not leave the console permanently in raw mode.
+void AtExitRestoreConsole() {
+  if (g_rawMode && g_consoleModeValid && g_hConsole != INVALID_HANDLE_VALUE) {
+    SetConsoleMode(g_hConsole, g_oldConsoleMode & ~ENABLE_VIRTUAL_TERMINAL_INPUT);
+    g_rawMode = false;
+  }
+  SetConsoleCtrlHandler(RawConsoleCtrlHandler, FALSE);
+}
 
 // While raw mode is on, swallow console control events (a physical Ctrl+C /
 // Ctrl+Break keypress, an external GenerateConsoleCtrlEvent, or a ^C byte the
@@ -804,7 +849,11 @@ void EnableRaw() {
       g_hConsole = INVALID_HANDLE_VALUE;
     }
     if (g_hConsole != INVALID_HANDLE_VALUE) {
+      g_consoleModeValid = true;
       SetConsoleCtrlHandler(RawConsoleCtrlHandler, TRUE);
+      std::atexit(AtExitRestoreConsole);
+    } else {
+      return;
     }
   }
   // Re-apply the raw bits on EVERY call. The console input mode is shared
@@ -813,6 +862,7 @@ void EnableRaw() {
   // early-return would let external clobbers stick permanently. With this,
   // setRawMode(true) means "make/keep input raw" - an enforced invariant,
   // not a one-shot transition. Mirrors the POSIX build above.
+  bool applied = false;
   if (g_hConsole != INVALID_HANDLE_VALUE) {
     // Clear ENABLE_PROCESSED_INPUT along with line/echo/quick-edit so Ctrl+C
     // is delivered as byte 0x03 in the console input buffer instead of
@@ -826,28 +876,36 @@ void EnableRaw() {
     // Deliver special keys (arrows, Home/End, Delete...) as VT escape sequences
     // instead of 0xE0/0x00-prefixed scan-code pairs
     rawMode |= ENABLE_VIRTUAL_TERMINAL_INPUT;
-    if (!SetConsoleMode(g_hConsole, rawMode)) {
+    if (SetConsoleMode(g_hConsole, rawMode)) {
+      applied = true;
+    } else {
       // Legacy consoles may not support ENABLE_VIRTUAL_TERMINAL_INPUT - retry
       // without it so raw mode still applies
-      SetConsoleMode(g_hConsole, rawMode & ~ENABLE_VIRTUAL_TERMINAL_INPUT);
+      applied = SetConsoleMode(g_hConsole, rawMode & ~ENABLE_VIRTUAL_TERMINAL_INPUT) != 0;
     }
   }
-  HANDLE hOut = GetStdHandle(STD_OUTPUT_HANDLE);
-  if (hOut != INVALID_HANDLE_VALUE) {
-    DWORD outMode = 0;
-    if (GetConsoleMode(hOut, &outMode)) {
-      outMode |= ENABLE_VIRTUAL_TERMINAL_PROCESSING;
-      SetConsoleMode(hOut, outMode);
+  // Only set g_rawMode when the console was actually put into raw mode.
+  // Without this guard the flag lies about the real state, and
+  // RawConsoleCtrlHandler swallows Ctrl+C even though the console is
+  // still in cooked mode — leaving the user unable to interrupt.
+  if (applied) {
+    HANDLE hOut = GetStdHandle(STD_OUTPUT_HANDLE);
+    if (hOut != INVALID_HANDLE_VALUE) {
+      DWORD outMode = 0;
+      if (GetConsoleMode(hOut, &outMode)) {
+        outMode |= ENABLE_VIRTUAL_TERMINAL_PROCESSING;
+        SetConsoleMode(hOut, outMode);
+      }
     }
+    g_rawMode = true;
   }
-  g_rawMode = true;
 }
 
 void DisableRaw() {
   if (!g_rawMode) {
     return;
   }
-  if (g_hConsole != INVALID_HANDLE_VALUE) {
+  if (g_hConsole != INVALID_HANDLE_VALUE && g_consoleModeValid) {
     // Hand back a deterministic legacy cooked mode: ENABLE_VIRTUAL_TERMINAL_INPUT
     // is a raw-mode artifact (EnableRaw adds it), so strip it even if the
     // captured baseline somehow contained it - cooked line editing with the
