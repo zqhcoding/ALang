@@ -728,14 +728,38 @@ namespace {
 #endif
 
 #if !defined(_WIN32)
+#include <signal.h>
 struct termios g_oldTio;
 bool g_rawMode = false;
 bool g_oldTioValid = false;
+
+// Block SIGTTOU for the scope of a tcsetattr call. POSIX mandates that if
+// SIGTTOU is blocked (or ignored), tcsetattr proceeds normally even when
+// the calling process is in a background process group (e.g. under `timeout`
+// which puts the child in a new process group). Without this, tcsetattr
+// triggers SIGTTOU which stops the process — it appears to hang until the
+// timeout kills it. The RAII guard restores the original mask on destruction.
+class SigTtouBlock {
+ public:
+  SigTtouBlock() {
+    sigset_t mask;
+    sigemptyset(&mask);
+    sigaddset(&mask, SIGTTOU);
+    pthread_sigmask(SIG_BLOCK, &mask, &oldMask_);
+  }
+  ~SigTtouBlock() {
+    pthread_sigmask(SIG_SETMASK, &oldMask_, nullptr);
+  }
+
+ private:
+  sigset_t oldMask_{};
+};
 
 // atexit restore so a crash or explicit exit() between setRawMode(true) and
 // setRawMode(false) does not leave the terminal permanently in raw mode.
 void AtExitRestoreTerm() {
   if (g_rawMode && g_oldTioValid) {
+    SigTtouBlock block;
     tcsetattr(STDIN_FILENO, TCSAFLUSH, &g_oldTio);
     g_rawMode = false;
   }
@@ -750,6 +774,12 @@ void EnableRaw() {
   if (!isatty(STDIN_FILENO)) {
     return;
   }
+  // Block SIGTTOU so tcsetattr succeeds even from a background process group
+  // (e.g. when A-Lang is run under `timeout`, which creates a new process
+  // group, or from a test harness that backgrounded the child). Without this
+  // the kernel sends SIGTTOU which stops the process before the raw
+  // attributes are applied.
+  SigTtouBlock sigBlock;
   if (!g_rawMode) {
     // Cooked -> raw transition: capture the baseline exactly once so
     // DisableRaw can always hand back the true pre-raw state. Register the
@@ -792,6 +822,7 @@ void DisableRaw() {
     return;
   }
   if (g_oldTioValid) {
+    SigTtouBlock sigBlock;
     tcsetattr(STDIN_FILENO, TCSAFLUSH, &g_oldTio);
   }
   g_rawMode = false;

@@ -43,7 +43,13 @@ timeout_run() {
     local sec="$1"
     shift
     if [ -n "$TIMEOUT_CMD" ]; then
-        $TIMEOUT_CMD "$sec" "$@"
+        # --foreground: do NOT create a new process group. Without this the
+        # child is in a background process group relative to the terminal,
+        # and tcsetattr() (setRawMode, readLine raw path) triggers SIGTTOU
+        # which stops the process — it appears to hang until the timeout
+        # kills it. --foreground keeps the child in the foreground process
+        # group so terminal control calls work normally.
+        $TIMEOUT_CMD --foreground "$sec" "$@"
     elif command -v perl &>/dev/null; then
         # Perl fallback (e.g. macOS without coreutils' gtimeout): fork a child,
         # kill it and exit 124 if it exceeds the limit, otherwise propagate the
