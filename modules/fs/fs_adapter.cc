@@ -1443,6 +1443,14 @@ LangSlot FsRmdir(LangModuleApi *api, LangSlot *args, int argc) {
   std::string resolvedPath = ResolvePath(args[0].value.strVal);
 #ifdef _WIN32
   std::wstring wpath = U8ToWide(resolvedPath.c_str());
+  // Windows never reports ENOTDIR from _wrmdir (it returns EACCES for a file
+  // path), so detect the not-a-directory case explicitly to keep the SPEC
+  // NotADirectoryError semantic.
+  struct _stat64 st;
+  if (_wstat64(wpath.c_str(), &st) == 0 && (st.st_mode & _S_IFDIR) == 0) {
+    ThrowFsError(api, "NotADirectoryError", "removeDir: path is not a directory", origPath);
+    return api->MakeVoid();
+  }
   int rmResult = _wrmdir(wpath.c_str());
 #else
   int rmResult = rmdir(resolvedPath.c_str());
