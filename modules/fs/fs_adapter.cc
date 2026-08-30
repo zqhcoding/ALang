@@ -1606,15 +1606,38 @@ LangSlot FsRealpath(LangModuleApi *api, LangSlot *args, int argc) {
     api->ThrowTypedError(api, "TypeError", "realpath requires a string argument");
     return api->MakeVoid();
   }
-  // SPEC: realpath no longer expands ~ (path.expandUser handles that)
-  // Only do lexical normalization + symlink resolution
+  const std::string &input = args[0].value.strVal;
+  // SPEC: realpath no longer expands ~ (path.expandUser handles that).
+  // Do lexical normalization + symlink resolution and always return an absolute
+  // path; relative inputs resolve against the current directory. On Windows the
+  // wide path is used so CJK names survive the ANSI code page conversion the
+  // narrower overload would perform (see ResolvePath).
   std::error_code ec;
-  auto normalized = fs::weakly_canonical(args[0].value.strVal, ec);
+#ifdef _WIN32
+  fs::path abs(U8ToWide(input.c_str()));
+#else
+  fs::path abs(input);
+#endif
+  if (!abs.is_absolute()) {
+    abs = fs::current_path(ec) / abs;
+    if (ec) {
+      abs = fs::path(input);
+    }
+  }
+  abs = fs::weakly_canonical(abs, ec);
+#ifdef _WIN32
+  std::wstring wconv = (ec ? abs.lexically_normal() : abs).wstring();
+  int len = WideCharToMultiByte(CP_UTF8, 0, wconv.c_str(), -1, nullptr, 0, nullptr, nullptr);
   std::string result;
-  if (!ec) {
-    result = normalized.string();
-  } else {
-    result = args[0].value.strVal;
+  if (len > 0) {
+    result.resize(static_cast<size_t>(len) - 1);
+    WideCharToMultiByte(CP_UTF8, 0, wconv.c_str(), -1, &result[0], len, nullptr, nullptr);
+  }
+#else
+  std::string result = (ec ? abs.lexically_normal() : abs).string();
+#endif
+  if (result.empty()) {
+    result = input;
   }
   return api->MakeString(result.c_str());
 }
