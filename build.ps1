@@ -15,6 +15,12 @@ if ($args.Count -gt 0) {
     throw "Unrecognized argument(s): $($args -join ' '). PowerShell does not expand combined switches; pass each switch separately (e.g. '-A -i')."
 }
 
+# Force English messages from MSBuild/cl.exe (VSLANG=1033). Localized
+# (e.g. Chinese) tooling output is GBK/ANSI-encoded; when the bytes are decoded
+# as UTF-8 by the console they appear as garbled text (mojibake). English
+# output is pure ASCII and unaffected by the decoding path.
+$env:VSLANG = "1033"
+
 $VERSION = "v0.1"
 
 function usage {

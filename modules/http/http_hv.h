@@ -9,6 +9,8 @@
 #include <string>
 #include <deque>
 #include <mutex>
+#include <vector>
+#include <utility>
 
 #ifndef AL_API
 #ifdef _WIN32
