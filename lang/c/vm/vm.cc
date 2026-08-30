@@ -21,6 +21,7 @@
 #include <cctype>
 #include <chrono>
 #include <cstdlib>
+#include <atomic>
 #include <mutex>
 #include <cmath>
 #ifdef _WIN32
@@ -730,7 +731,7 @@ namespace {
 #if !defined(_WIN32)
 #include <signal.h>
 struct termios g_oldTio;
-bool g_rawMode = false;
+std::atomic<bool> g_rawMode{false};
 bool g_oldTioValid = false;
 
 // Block SIGTTOU for the scope of a tcsetattr call. POSIX mandates that if
@@ -841,7 +842,7 @@ int ReadByte() {
 
 static HANDLE g_hConsole = INVALID_HANDLE_VALUE;
 static DWORD g_oldConsoleMode = 0;
-bool g_rawMode = false;
+std::atomic<bool> g_rawMode{false};
 bool g_consoleModeValid = false;
 
 // Forward declaration: AtExitRestoreConsole references the handler.
