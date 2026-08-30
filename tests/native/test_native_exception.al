@@ -22,7 +22,7 @@ function TestExceptionTypeName() {
     <: "TestExceptionTypeName:\n"
     e = Exception("test")
     t = type(e)
-    assert(t.name == "exception")
+    assert(t.name == "Exception")
     <: "  PASS\n"
 }
 
