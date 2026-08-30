@@ -75,7 +75,23 @@ static int PlatformRename(const char *oldpath, const char *newpath) {
 #ifdef _WIN32
   std::wstring wold = U8ToWide(oldpath);
   std::wstring wnew = U8ToWide(newpath);
-  return _wrename(wold.c_str(), wnew.c_str());
+  // _wrename (CRT rename) fails with EACCES when the destination already
+  // exists, unlike POSIX rename which overwrites. MoveFileExW with
+  // MOVEFILE_REPLACE_EXISTING restores the POSIX overwrite semantic.
+  if (MoveFileExW(wold.c_str(), wnew.c_str(), MOVEFILE_REPLACE_EXISTING) != 0) {
+    return 0;
+  }
+  DWORD wErr = GetLastError();
+  if (wErr == ERROR_NOT_SAME_DEVICE) {
+    errno = EXDEV;
+  } else if (wErr == ERROR_FILE_NOT_FOUND || wErr == ERROR_PATH_NOT_FOUND || wErr == ERROR_INVALID_NAME) {
+    errno = ENOENT;
+  } else if (wErr == ERROR_ACCESS_DENIED || wErr == ERROR_ALREADY_EXISTS || wErr == ERROR_SHARING_VIOLATION) {
+    errno = EACCES;
+  } else {
+    errno = EIO;
+  }
+  return -1;
 #else
   return rename(oldpath, newpath);
 #endif
