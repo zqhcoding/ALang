@@ -170,7 +170,7 @@ static LangSlot CjsonItemToSlot(LangModuleApi *api, cJSON *item) {
   }
   if (cJSON_IsNumber(item)) {
     double d = item->valuedouble;
-    if (d == (double)(long)d && d >= -9223372036854775808.0 && d <= 9223372036854775807.0 &&
+    if (d == (double)(int64_t)d && d >= -9223372036854775808.0 && d <= 9223372036854775807.0 &&
         fabs(floor(d) - d) < 1e-10 && fabs(d) < 1e15) {
       return api->MakeInt(static_cast<int64_t>(d));
     }
