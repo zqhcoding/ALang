@@ -432,35 +432,7 @@ function Empty() : void {
 
 运行时检查返回类型是否匹配，不匹配则报错。
 
-#### 3.3.6 调用参数后缀注解
-
-类型注解可出现在函数调用的实参位置，作为调用方的类型提示（hint），不影响实参的求值与传递：
-
-```al
-import time
-
-r = time.strftime("%Y-%m-%d", 1786929822.0 : float)
-#                          ^^^^^^^^^^^^^^^^ : float  —— 仅提示，传递实际值
-
-function Double(v) { return v * 2 }
-r2 = Double(21 : int)
-#         ^^ : int  —— 仅提示，传递 21
-
-class Box {
-  method Scale(v) { return v * 3 }
-}
-b = Box()
-r3 = b.Scale(7 : int)
-#           ^ : int  —— 仅提示，传递 7
-```
-
-关键字参数同样支持：
-
-```al
-foo(a = 5 : int, b = "hi" : str)
-```
-
-注解在调用处求值后被丢弃，编译器不生成运行时类型检查代码。
+> **注意**：调用参数位置不支持后缀类型注解（如 `foo(5 : int)`）。需要类型转换时使用内置函数：`foo(int(x))`、`foo(float(x))`、`foo(str(x))`。
 
 ### 3.4 变量作用域
 

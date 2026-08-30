@@ -546,16 +546,11 @@ ExprPtr Parser::ParseCallArgs() {
           // Transform into ExprType_KwPair node (name=value keyword arg)
           ExprPtr pairExpr = MakeKwPairExpr(expr, valExpr);
           elements.emplace_back(pairExpr);
-          // Consume optional postfix type annotation on the kwarg value
-          // (e.g. foo(a = 5 : int)). The annotation is a no-op hint at
-          // the call site.
-          (void)ParseTypeAnnotation();
+          RejectCallArgAnnotation();
           seenKeyword = true;
         } else {
           elements.emplace_back(expr);
-          // Consume optional postfix type annotation on the positional
-          // argument (e.g. foo(5 : int)).
-          (void)ParseTypeAnnotation();
+          RejectCallArgAnnotation();
         }
 
         for (EVER) {
@@ -597,7 +592,7 @@ ExprPtr Parser::ParseCallArgs() {
               }
               ExprPtr pairExpr = MakeKwPairExpr(expr, valExpr);
               elements.emplace_back(pairExpr);
-              (void)ParseTypeAnnotation();  // optional annotation on kwarg value
+              RejectCallArgAnnotation();
             } else {
               // Positional arg after keyword arg is not allowed
               if (seenKeyword) {
@@ -607,7 +602,7 @@ ExprPtr Parser::ParseCallArgs() {
                 exit(EXIT_FAILURE);
               }
               elements.emplace_back(expr);
-              (void)ParseTypeAnnotation();  // optional annotation on positional arg
+              RejectCallArgAnnotation();
             }
           } else {
             std::stringstream ss;
@@ -1103,6 +1098,18 @@ ExprPtr Parser::ParseTypeExpr() {
   }
 
   return base;
+}
+
+void Parser::RejectCallArgAnnotation() {
+  SkipCommentTokens();
+  if (CurrentToken() == nullptr || CurrentToken()->type != TokenType_Separator ||
+      CurrentToken()->data.sp != SpId_Colon) {
+    return;
+  }
+  ReportError(CurrentToken(),
+              "error: type annotation in call arguments is not supported; "
+              "use type conversion instead: int(value), float(value), str(value)");
+  exit(EXIT_FAILURE);
 }
 
 ExprPtr Parser::ParseTypeAnnotation() {
