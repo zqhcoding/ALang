@@ -13617,6 +13617,100 @@ ALang 运行时通过环境变量控制多种行为。所有环境变量均为**
 | `DUMMY_RUN` | 未设置 | 设为 `"on"` 时启用 dummy-run 模式（graph 模式跳过实际执行，仅记录结构）。隐藏/调试用途。 |
 | `AL_INST_COUNT` | 未设置 | 设置后（任意非空值）并启用 `DEBUG_VM_TRACE` 编译时标志时，统计每条指令的分派次数，进程退出时输出 `AL_INSTS <opcode> <count>` 到 stderr。仅 debug 构建有效。 |
 | `AL_HTTP_LOG` | 未设置 | 控制 http 模块的 libhv 日志。整数日志级别：`0`=VERBOSE，`1`=DEBUG，`2`=INFO，`3`=WARN，`4`=ERROR，`5`=FATAL（通过 `atoi` 解析）。设置后启用 http 模块的 libhv 日志并写入当前工作目录的 `libhttp.YYYYMMDD.log`；未设置或为空值则调用 `hlog_disable()` 完全禁用。仅在 `ENABLE_LIBHV_LOG` 编译时生效（构建脚本 `-L` 开关，默认 ON）。 |
+| `AL_VM_WATCHDOG` | 未设置 | 设为 `"on"` 或 `"1"` 时启用看门狗卡死检测线程（**默认不开启**，零开销）。见 §24.3.1。 |
+| `AL_VM_WATCHDOG_TIMEOUT` | `30` | 看门狗超时阈值，单位为**秒**。仅在 `AL_VM_WATCHDOG=on` 时生效。设为 `0` 时回退到默认值 30。见 §24.3.1。 |
+
+#### 24.3.1 看门狗卡死检测（`AL_VM_WATCHDOG`）
+
+看门狗是一个**可选**的卡死检测机制，通过独立线程监控 VM 线程的心跳。当 VM 线程在事件循环回调（如 `StdinReadyCallback` 中的 `ReadFile`/`PeekNamedPipe`）或阻塞式 native 调用中卡住时，心跳停止更新，看门狗在超时后触发全量诊断转储并终止进程。
+
+**设计动机：** ALang 的事件循环是单线程的。当 `StdinReadyCallback` 在 `ReadFile` 中阻塞时（Windows ConPTY parser 处于 mid-conversion 状态、VT-input 模式下 signal-only 记录导致 `ReadFile` 阻塞等），`RunEventLoop` 永不返回，`ProcessPostedCallbacks` 永不执行，后台 I/O worker 线程投递的完成回调堆积在 `postedQueue` 中，所有协程永久停留在 `CORO_WAITING`。看门狗从独立线程检测此状态并暴露问题。
+
+**启用方式：**
+
+```bash
+# 启用看门狗，使用默认 30 秒超时
+AL_VM_WATCHDOG=on ./output/bin/al my_program.al
+
+# 启用看门狗，自定义 5 秒超时
+AL_VM_WATCHDOG=on AL_VM_WATCHDOG_TIMEOUT=5 ./output/bin/al my_program.al
+
+# 禁用（默认行为，零开销——不创建线程、不写原子变量）
+./output/bin/al my_program.al
+```
+
+**环境变量：**
+
+| 变量 | 值 | 说明 |
+|------|----|------|
+| `AL_VM_WATCHDOG` | `on` 或 `1` | 启用看门狗线程。未设置或任意其他值均不启动，运行时零开销（心跳调用点为单个 `bool` 分支预测命中，无原子操作）。 |
+| `AL_VM_WATCHDOG_TIMEOUT` | 正整数（秒） | 心跳超时阈值。默认 `30`。设为 `0` 时回退到 `30`。值过小可能导致正常 I/O 等待（如 `WSAPoll` 50ms 轮询、`time.sleep`）触发误报；建议测试场景使用 `1`-`5` 秒，生产场景使用默认 `30` 秒或更高。 |
+
+**工作机制：**
+
+1. VM 线程在 `RunCoroUntilDone` 的每次迭代顶部调用 `Watchdog::Heartbeat()`，更新 `std::atomic<uint64_t> lastProgressMs_`
+2. 看门狗线程每 `timeout/10` 毫秒唤醒一次，检查 `lastProgressMs_` 与当前时间的差值
+3. 若差值超过 `timeout * 1000` 毫秒，触发 `DumpAndAbort()`
+
+**触发后的行为：**
+
+1. 写入全量诊断转储到当前工作目录的 `al_watchdog_dump.log`
+2. 向 stderr 打印概要信息（卡死时长、dump 文件路径、core dump 提示）
+3. 向 stderr 打印完整 dump 内容
+4. 调用 `abort()` 终止进程（POSIX 生成 core dump，Windows 生成 WER crash dump）
+
+**转储内容：**
+
+转储文件 `al_watchdog_dump.log` 包含以下部分：
+
+```
+=== ALang Watchdog: Hang Detected ===
+No VM progress for 1 seconds (last heartbeat: 2354592 ms, now: 2355666 ms)
+
+=== Coroutine State ===
+  Coroutines in readyQueue_: 1
+
+Coroutine #0: 0x...
+  State: WAITING  retryPc: 0  coroNativeContext: 0x... (blocked in native module)
+  Call stack (1 frames):
+    [0] main  /path/program.al  pc=4  line=7
+
+=== Event Loop State ===
+  Watchers: 0
+  Timers: 1
+  Posted callbacks pending: 0
+
+=== VM Thread Native Stack ===
+  #0  NtWaitForSingleObject+0x14  [0x7ffb3fe20404]      ← Windows
+  #1  ...
+  （POSIX: backtrace_symbols 输出，含 RunEventLoop → kevent/epoll_wait）
+
+Aborting. Set AL_VM_WATCHDOG=off to disable.
+```
+
+| 部分 | 内容 |
+|------|------|
+| **Coroutine State** | `readyQueue_` 中所有协程的状态（READY/RUNNING/WAITING/SUSPENDED/DONE）、`retryPc`、完整调用栈（函数名、源文件、PC、行号）、`coroNativeContext`（非空表示在 native 模块中阻塞） |
+| **Stdin-Blocked Coroutines** | 因 stdin 读取而阻塞的协程列表 |
+| **Event Loop State** | 事件循环的 watchers 数量及 fd/events、timers 数量、posted callbacks 待处理数量（若持续增长说明后台 I/O 完成回调无法被调度） |
+| **VM Thread Native Stack** | VM 线程的 C++ 原生调用栈。POSIX 通过 `pthread_kill(SIGUSR1)` + `backtrace()` 捕获；Windows 通过 `SuspendThread` + `StackWalk64` + `SymFromAddr` 捕获。直接显示卡住的确切位置（如 `NtWaitForSingleObject` = `WSAPoll` 的底层等待、`kevent` = macOS kqueue 等待） |
+
+**典型场景：**
+
+| 场景 | 原生栈特征 | 根因 |
+|------|-----------|------|
+| ConPTY 管道 `ReadFile` 阻塞 | `NtWaitForSingleObject` (Windows) | ConPTY parser mid-conversion |
+| VT-input `ReadFile` 阻塞 | `NtWaitForSingleObject` (Windows) | signal-only 记录，无字符字节 |
+| `epoll_wait`/`kevent` 阻塞 | `epoll_wait` / `kevent` (POSIX) | 正常 I/O 等待（非卡死，看门狗的超时需设为大于最长正常等待时间） |
+| Native 模块阻塞 | `read`/`recv`/`connect` 等 | 未使用 `CoroBlock` 的阻塞式 native 调用 |
+
+**假阳性防护：**
+
+- 默认不开启——正常运行时零开销
+- 默认 30 秒超时——正常 I/O 等待（50ms WSAPoll 轮询、事件循环迭代）远短于此
+- 心跳在 `RunCoroUntilDone` 每次迭代更新——正常协程调度每毫秒更新心跳
+- 长时间 native 计算（如加密）可能触发——此类操作应使用 `CoroBlock` 异步化，或通过 `AL_VM_WATCHDOG_TIMEOUT` 提高超时
+- `time.sleep()` 会在事件循环中阻塞直到定时器到期——测试场景需确保 `AL_VM_WATCHDOG_TIMEOUT` 小于 `sleep` 时长才会触发
 
 ### 24.4 系统环境变量
 
