@@ -53,7 +53,7 @@ $categories = @(
     "fs", "time", "os", "json", "math", "sys", "debug", "path",
     "io", "exception", "graph", "error", "integration", "cache", "void", "builtin",
     "coroutine", "socket", "http", "pty", "gc", "re", "error_lineno", "jit", "native",
-    "native_module", "module_dedup", "go_like"
+    "native_module", "module_dedup", "go_like", "watchdog"
 )
 
 function Get-VsGeneratorArgs {
@@ -334,6 +334,10 @@ function RunTestRound {
             Remove-Item "$projectRoot\test_native_mod.obj" -Force -ErrorAction SilentlyContinue
             $nmBuildDir = Join-Path $scriptDir "native_module\build"
             if (Test-Path $nmBuildDir) { Remove-Item $nmBuildDir -Recurse -Force -ErrorAction SilentlyContinue }
+        }
+        # Clean up watchdog dump file created by hang tests
+        if ($category -eq "watchdog") {
+            Remove-Item "al_watchdog_dump.log" -Force -ErrorAction SilentlyContinue
         }
     }
 

@@ -271,6 +271,7 @@ void VM::EmergencyReleaseAll() {
 }
 
 VM::~VM() {
+  watchdog_.Stop();
   for (auto &code : codes_) {
     if (code.cachedPlainMethodClosure != nullptr) {
       static_cast<CallableExt *>(code.cachedPlainMethodClosure)->release();
@@ -5035,6 +5036,17 @@ Result VM::Run(const std::vector<Argument> &args) {
   // Go-like scheduler: main code runs as a HeapFrame (coroutine) via RunCoroUntilDone.
   // This replaces the old inline dispatch loop - the scheduler handles instruction dispatch,
   // I/O pumping, and cooperative multitasking among all ready coroutines.
+
+  // Start the watchdog if AL_VM_WATCHDOG=on. The heartbeat is updated at the
+  // top of every RunCoroUntilDone iteration. If StdinReadyCallback (or any
+  // other inline callback) blocks inside RunEventLoop, RunCoroUntilDone never
+  // iterates again, the heartbeat goes stale, and the watchdog dumps full
+  // state + aborts after the timeout.
+  if (WatchdogEnabled()) {
+    watchdogActive_ = true;
+    watchdog_.Start(WatchdogTimeoutSec() * 1000, this);
+  }
+
   HeapFrame *mainCoro = GcNew<HeapFrame>();
   mainCoro->state = CORO_READY;
   mainCoro->stack.reserve(32);
@@ -5054,6 +5066,8 @@ Result VM::Run(const std::vector<Argument> &args) {
   try {
     runResult = RunCoroUntilDone(mainCoro);
   } catch (Exception &ex) {
+    watchdog_.Stop();
+    watchdogActive_ = false;
     // SystemExit: throw from sys.exit()/exit() - exit with the requested code
     // instead of reporting an error. The .code attribute defaults to 0.
     if (ex.className() == "SystemExit") {
@@ -5086,6 +5100,8 @@ Result VM::Run(const std::vector<Argument> &args) {
   // NOTE: RunCoroUntilDone's cleanup GcUnref's (and frees) mainCoro when it
   // finishes, so its result must come from the return value, never from
   // reading mainCoro->result after the call (use-after-free).
+  watchdog_.Stop();
+  watchdogActive_ = false;
   RunExitHandlers();
   if (runResult.Type() != SlotVoid) {
     return runResult;
@@ -15206,6 +15222,9 @@ Slot VM::RunCoroUntilDone(HeapFrame *hf) {
   int stallCount = 0;
   try {
     while (hf->state != CORO_DONE) {
+      if (watchdogActive_) {
+        watchdog_.Heartbeat();
+      }
       int totalInsts = 0;
       ELOOP_DEBUG_VERBOSE("RunCoroUntilDone: loop top hf=%p state=%s readyQueue=%d", (void *)hf,
                           CoroStateStr(hf->state), (int)readyQueue_.size());

@@ -14,6 +14,7 @@
 #define __LANG_EVENT_LOOP_H__
 
 #include <stdint.h>
+#include <string>
 
 // Visibility macro: export symbol from .so with default visibility
 #if (defined(_WIN32) || defined(__WIN32__) || defined(WIN32) || defined(__CYGWIN__))
@@ -71,6 +72,10 @@ void DelTimer(EventLoop *loop, void *timerHandle);
 
 // --- Thread-safe Callback Posting ---
 void PostCallback(EventLoop *loop, PostedCallback callback, void *ctx);
+
+// Dump event loop state (watchers, timers, posted callbacks) to a string.
+// For watchdog hang diagnostics. Safe to call from any thread.
+std::string DumpEventLoopState(EventLoop *loop);
 
 // --- Default singleton ---
 EventLoop *GetDefaultEventLoop(void);

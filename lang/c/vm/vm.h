@@ -43,6 +43,7 @@
 
 #include "vm/gc.h"
 #include "vm/flat_hash_map.h"
+#include "vm/watchdog.h"
 #include "common/stable_vector.h"
 
 namespace lang {
@@ -62,6 +63,7 @@ struct Upvalue;
 class UpvaluePool;
 struct Frame;
 struct HeapFrame;
+class Watchdog;
 
 // Module API population (defined in module_api.cc)
 void PopulateModuleApi(LangModuleApi *api, VM *vm, Object *namespaceObj);
@@ -1941,6 +1943,7 @@ enum class QueueLineResult { kLine, kBlock };
 
 class VM {
   friend struct jit::TraceRecorder;
+  friend class Watchdog;
 
  public:
   // Accessors for StdinReadyCallback (static function needs public access)
@@ -2213,6 +2216,14 @@ class VM {
   // 0 = disarmed.
   uint64_t starvedStdinPollAtMs_{0};
   HeapFrame *currentCoro_ = nullptr;  // Tracks executing coroutine during RunCoroSlice
+
+  // Watchdog hang-detection — opt-in via AL_VM_WATCHDOG=on. When active,
+  // Heartbeat() is called at the top of every RunCoroUntilDone iteration.
+  // If the heartbeat goes stale, the watchdog thread dumps full state and
+  // aborts. watchdogActive_ is set once at Run() start and never changes,
+  // so the Heartbeat() call site is a single branch-prediction hit.
+  Watchdog watchdog_;
+  bool watchdogActive_{false};
 
   // Coroutine exception info — preserved across stack swap for diagnostic propagation
   std::string coroExceptionMsg_;

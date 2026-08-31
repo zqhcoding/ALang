@@ -1,0 +1,7 @@
+// EXIT_CODE=any
+ALang Watchdog: Hang Detected
+al_watchdog_dump.log
+=== Coroutine State ===
+=== Event Loop State ===
+=== VM Thread Native Stack ===
+Set AL_VM_WATCHDOG=off to disable

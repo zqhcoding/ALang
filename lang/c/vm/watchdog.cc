@@ -1,0 +1,415 @@
+/**
+ * Copyright 2024 ZQH
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+#include "watchdog.h"
+#include "vm.h"
+#include "event_loop.h"
+
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <chrono>
+#include <mutex>
+#include <sstream>
+
+#ifndef _WIN32
+#include <execinfo.h>
+#include <signal.h>
+#include <unistd.h>
+#else
+#include <windows.h>
+#include <dbghelp.h>
+#pragma comment(lib, "dbghelp.lib")
+#endif
+
+namespace lang {
+namespace vm {
+
+// --- POSIX SIGUSR1 handler for native stack capture ---
+#ifndef _WIN32
+struct CapturedStack {
+  static constexpr int kMaxFrames = 64;
+  void *frames[kMaxFrames];
+  int count{0};
+  std::atomic<bool> ready{false};
+};
+
+static CapturedStack g_capturedStack;
+static std::mutex g_stackMutex;
+
+static void WatchdogSignalHandler(int sig) {
+  (void)sig;
+  // backtrace() is listed as async-signal-safe by glibc; this is the standard
+  // pattern for capturing a thread's stack from a signal handler.
+  g_capturedStack.count = backtrace(g_capturedStack.frames, CapturedStack::kMaxFrames);
+  g_capturedStack.ready.store(true, std::memory_order_release);
+}
+#endif
+
+Watchdog::~Watchdog() { Stop(); }
+
+void Watchdog::Start(uint64_t timeoutMs, VM *vm) {
+  timeoutMs_ = timeoutMs;
+  vm_ = vm;
+
+#ifdef _WIN32
+  // Duplicate the current thread handle so the watchdog thread can suspend
+  // it for StackWalk64. The pseudo-handle from GetCurrentThread() is only
+  // valid in the calling thread.
+  HANDLE hSelf = GetCurrentThread();
+  DuplicateHandle(GetCurrentProcess(), hSelf, GetCurrentProcess(), &vmThreadHandle_,
+                   THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT, FALSE, 0);
+#else
+  vmThreadId_ = pthread_self();
+
+  // Install SIGUSR1 handler for native stack capture.
+  struct sigaction sa;
+  std::memset(&sa, 0, sizeof(sa));
+  sa.sa_handler = WatchdogSignalHandler;
+  sigemptyset(&sa.sa_mask);
+  sa.sa_flags = SA_RESTART;
+  sigaction(SIGUSR1, &sa, nullptr);
+#endif
+
+  auto now = static_cast<uint64_t>(
+      std::chrono::duration_cast<std::chrono::milliseconds>(
+          std::chrono::steady_clock::now().time_since_epoch())
+          .count());
+  lastProgressMs_.store(now, std::memory_order_relaxed);
+
+  running_.store(true, std::memory_order_relaxed);
+  active_.store(true, std::memory_order_relaxed);
+  thread_ = std::thread(&Watchdog::WatchdogLoop, this);
+}
+
+void Watchdog::Stop() {
+  running_.store(false, std::memory_order_relaxed);
+  if (thread_.joinable()) {
+    thread_.join();
+  }
+  active_.store(false, std::memory_order_relaxed);
+
+#ifdef _WIN32
+  if (vmThreadHandle_ != nullptr) {
+    CloseHandle(vmThreadHandle_);
+    vmThreadHandle_ = nullptr;
+  }
+#endif
+}
+
+void Watchdog::Heartbeat() {
+  if (!active_.load(std::memory_order_relaxed)) {
+    return;
+  }
+  auto now = static_cast<uint64_t>(
+      std::chrono::duration_cast<std::chrono::milliseconds>(
+          std::chrono::steady_clock::now().time_since_epoch())
+          .count());
+  lastProgressMs_.store(now, std::memory_order_relaxed);
+}
+
+void Watchdog::WatchdogLoop() {
+  while (running_.load(std::memory_order_relaxed)) {
+    // Sleep in small increments so Stop() is responsive.
+    for (int i = 0; i < 10 && running_.load(std::memory_order_relaxed); ++i) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(
+          static_cast<int>(timeoutMs_ / 10 > 0 ? timeoutMs_ / 10 : 1)));
+    }
+    if (!running_.load(std::memory_order_relaxed)) {
+      break;
+    }
+
+    auto now = static_cast<uint64_t>(
+        std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now().time_since_epoch())
+            .count());
+    uint64_t last = lastProgressMs_.load(std::memory_order_relaxed);
+
+    if (now > last && (now - last) > timeoutMs_) {
+      DumpAndAbort();
+      return;  // abort() should not return, but just in case
+    }
+  }
+}
+
+static const char *CoroStateStr(CoroState s) {
+  switch (s) {
+    case CORO_READY:
+      return "READY";
+    case CORO_RUNNING:
+      return "RUNNING";
+    case CORO_SUSPENDED:
+      return "SUSPENDED";
+    case CORO_WAITING:
+      return "WAITING";
+    case CORO_DONE:
+      return "DONE";
+  }
+  return "?";
+}
+
+void Watchdog::DumpCoroState(std::string &out) {
+  if (vm_ == nullptr) {
+    out += "  (VM not initialized)\n";
+    return;
+  }
+
+  const auto &readyQueue = vm_->readyQueue_;
+  out += "  Coroutines in readyQueue_: " + std::to_string(readyQueue.size()) + "\n\n";
+
+  for (size_t ci = 0; ci < readyQueue.size(); ++ci) {
+    HeapFrame *hf = readyQueue[ci];
+    char hdr[128];
+    std::snprintf(hdr, sizeof(hdr), "Coroutine #%zu: %p\n", ci, (void *)hf);
+    out += hdr;
+
+    char stateBuf[256];
+    std::snprintf(stateBuf, sizeof(stateBuf),
+                  "  State: %s  retryPc: %zu  coroNativeContext: %p%s\n",
+                  CoroStateStr(hf->state), hf->retryPc, hf->coroNativeContext,
+                  hf->coroNativeContext != nullptr ? " (blocked in native module)" : "");
+    out += stateBuf;
+
+    // Dump call stack
+    size_t depth = hf->stackDepth;
+    if (depth > hf->stack.size()) {
+      depth = hf->stack.size();
+    }
+    if (depth == 0) {
+      out += "  Call stack: (empty)\n";
+    } else {
+      out += "  Call stack (" + std::to_string(depth) + " frames):\n";
+      const auto &codes = vm_->codes_;
+      for (size_t fi = 0; fi < depth; ++fi) {
+        const Frame &frame = hf->stack[fi];
+        if (frame.code >= codes.size()) {
+          out += "    [" + std::to_string(fi) + "] (invalid code index)\n";
+          continue;
+        }
+        const Code &code = codes[frame.code];
+        int lineno = 0;
+        if (frame.pc > 0 && frame.pc <= code.insts.size()) {
+          lineno = static_cast<int>(code.insts[frame.pc - 1].lineno);
+        }
+        char fbuf[512];
+        std::snprintf(fbuf, sizeof(fbuf), "    [%zu] %s  %s  pc=%zu  line=%d\n", fi,
+                      code.name.c_str(), code.sourceFile.c_str(), frame.pc, lineno);
+        out += fbuf;
+      }
+    }
+    out += "\n";
+  }
+
+  // Dump stdin-blocked coroutines
+  const auto &stdinBlocked = vm_->stdinBlockedCoros_;
+  if (!stdinBlocked.empty()) {
+    out += "  Stdin-Blocked Coroutines: " + std::to_string(stdinBlocked.size()) + "\n";
+    for (size_t i = 0; i < stdinBlocked.size(); ++i) {
+      char buf[64];
+      std::snprintf(buf, sizeof(buf), "    %p\n", (void *)stdinBlocked[i]);
+      out += buf;
+    }
+    out += "\n";
+  }
+}
+
+void Watchdog::DumpEventLoopState(std::string &out) {
+  if (vm_ == nullptr) {
+    out += "  (VM not initialized)\n";
+    return;
+  }
+  out += lang::DumpEventLoopState(vm_->eventLoop_);
+}
+
+void Watchdog::DumpNativeStack(std::string &out) {
+  out += "=== VM Thread Native Stack ===\n";
+
+#ifndef _WIN32
+  // POSIX: send SIGUSR1 to the VM thread, handler captures backtrace.
+  g_capturedStack.ready.store(false, std::memory_order_release);
+  pthread_kill(vmThreadId_, SIGUSR1);
+
+  // Wait for the handler to complete (max 2 seconds).
+  for (int i = 0; i < 2000; ++i) {
+    if (g_capturedStack.ready.load(std::memory_order_acquire)) {
+      break;
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+
+  if (!g_capturedStack.ready.load(std::memory_order_acquire)) {
+    out += "  (signal handler did not fire — thread may be in uninterruptible state)\n";
+    return;
+  }
+
+  // Resolve symbols (NOT in signal handler context — safe to use backtrace_symbols).
+  char **symbols = backtrace_symbols(g_capturedStack.frames, g_capturedStack.count);
+  if (symbols != nullptr) {
+    for (int i = 0; i < g_capturedStack.count; ++i) {
+      out += "  ";
+      out += symbols[i];
+      out += "\n";
+    }
+    std::free(symbols);
+  } else {
+    for (int i = 0; i < g_capturedStack.count; ++i) {
+      char buf[64];
+      std::snprintf(buf, sizeof(buf), "  0x%lx\n", (unsigned long)g_capturedStack.frames[i]);
+      out += buf;
+    }
+  }
+#else
+  // Windows: suspend the VM thread, walk its stack with StackWalk64, resume.
+  if (vmThreadHandle_ == nullptr) {
+    out += "  (VM thread handle not available)\n";
+    return;
+  }
+
+  HANDLE hProc = GetCurrentProcess();
+  SymInitialize(hProc, nullptr, TRUE);
+
+  DWORD oldSuspend = SuspendThread(vmThreadHandle_);
+  if (oldSuspend == (DWORD)-1) {
+    out += "  (SuspendThread failed — error " + std::to_string(GetLastError()) + ")\n";
+    SymCleanup(hProc);
+    return;
+  }
+
+  CONTEXT ctx;
+  std::memset(&ctx, 0, sizeof(ctx));
+  ctx.ContextFlags = CONTEXT_FULL;
+  if (!GetThreadContext(vmThreadHandle_, &ctx)) {
+    out += "  (GetThreadContext failed — error " + std::to_string(GetLastError()) + ")\n";
+    ResumeThread(vmThreadHandle_);
+    SymCleanup(hProc);
+    return;
+  }
+
+  STACKFRAME64 sf;
+  std::memset(&sf, 0, sizeof(sf));
+  sf.AddrPC.Mode = sf.AddrStack.Mode = sf.AddrFrame.Mode = AddrModeFlat;
+
+#if defined(_M_X64) || defined(_M_AMD64) || defined(__x86_64__)
+  sf.AddrPC.Offset = ctx.Rip;
+  sf.AddrStack.Offset = ctx.Rsp;
+  sf.AddrFrame.Offset = ctx.Rbp;
+  DWORD machine = IMAGE_FILE_MACHINE_AMD64;
+#else
+  sf.AddrPC.Offset = ctx.Eip;
+  sf.AddrStack.Offset = ctx.Esp;
+  sf.AddrFrame.Offset = ctx.Ebp;
+  DWORD machine = IMAGE_FILE_MACHINE_I386;
+#endif
+
+  int frameCount = 0;
+  while (StackWalk64(machine, hProc, vmThreadHandle_, &sf, &ctx, nullptr,
+                     SymFunctionTableAccess64, SymGetModuleBase64, nullptr) &&
+         frameCount < 64) {
+    char symBuf[sizeof(SYMBOL_INFO) + 256];
+    PSYMBOL_INFO sym = reinterpret_cast<PSYMBOL_INFO>(symBuf);
+    sym->SizeOfStruct = sizeof(SYMBOL_INFO);
+    DWORD64 disp = 0;
+    if (SymFromAddr(hProc, sf.AddrPC.Offset, &disp, sym)) {
+      char line[512];
+      std::snprintf(line, sizeof(line), "  #%d  %s+0x%llx  [0x%llx]\n", frameCount,
+                    sym->Name, (unsigned long long)disp,
+                    (unsigned long long)sf.AddrPC.Offset);
+      out += line;
+    } else {
+      char line[128];
+      std::snprintf(line, sizeof(line), "  #%d  0x%llx\n", frameCount,
+                    (unsigned long long)sf.AddrPC.Offset);
+      out += line;
+    }
+    ++frameCount;
+  }
+
+  ResumeThread(vmThreadHandle_);
+  SymCleanup(hProc);
+#endif
+  out += "\n";
+}
+
+void Watchdog::DumpAndAbort() {
+  // Prevent double-dump from re-entry.
+  static std::atomic<bool> dumping{false};
+  if (dumping.exchange(true)) {
+    return;
+  }
+
+  auto now = static_cast<uint64_t>(
+      std::chrono::duration_cast<std::chrono::milliseconds>(
+          std::chrono::steady_clock::now().time_since_epoch())
+          .count());
+  uint64_t last = lastProgressMs_.load(std::memory_order_relaxed);
+  uint64_t stalledSec = (now - last) / 1000;
+
+  std::string dump;
+  dump += "=== ALang Watchdog: Hang Detected ===\n";
+
+  char hdr[256];
+  std::snprintf(hdr, sizeof(hdr),
+                "No VM progress for %llu seconds (last heartbeat: %llu ms, now: %llu ms)\n\n",
+                (unsigned long long)stalledSec, (unsigned long long)last,
+                (unsigned long long)now);
+  dump += hdr;
+
+  dump += "=== Coroutine State ===\n";
+  DumpCoroState(dump);
+  dump += "\n";
+
+  dump += "=== Event Loop State ===\n";
+  DumpEventLoopState(dump);
+  dump += "\n";
+
+  DumpNativeStack(dump);
+
+  dump += "Aborting. Set AL_VM_WATCHDOG=off to disable.\n";
+
+  // Write dump to file.
+  const char *logPath = "al_watchdog_dump.log";
+  FILE *f = std::fopen(logPath, "w");
+  if (f != nullptr) {
+    std::fputs(dump.c_str(), f);
+    std::fflush(f);
+    std::fclose(f);
+  }
+
+  // Print summary to stderr so it's visible in the terminal.
+  std::fprintf(stderr,
+               "\n=== ALang Watchdog: Hang Detected ===\n"
+               "No VM progress for %llu seconds.\n"
+               "Full diagnostic dump written to: %s\n"
+               "Core dump (if enabled) will follow abort().\n"
+               "Set AL_VM_WATCHDOG=off to disable the watchdog.\n\n",
+               (unsigned long long)stalledSec, logPath);
+
+  // Also print the full dump to stderr for immediate visibility.
+  std::fputs(dump.c_str(), stderr);
+  std::fflush(stderr);
+
+#ifdef _WIN32
+  // Suppress the Windows crash dialog (WER popup / "Debug, Abort, Retry") so
+  // the abort is silent in CI and test runners. The dump is already written.
+  // _set_error_mode(1) = _REPORT_TO_STDERR (avoids SDK macro name differences).
+  _set_error_mode(1);
+  SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
+#endif
+  std::abort();
+}
+
+}  // namespace vm
+}  // namespace lang

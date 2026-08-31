@@ -1245,3 +1245,26 @@ void LangEventLoopFireExpiredTimers(lang::EventLoop *loop) {
   }
 #endif
 }
+
+std::string lang::DumpEventLoopState(lang::EventLoop *loop) {
+  if (loop == nullptr) {
+    return "  (no event loop)\n";
+  }
+  std::string out;
+  out += "  Watchers: " + std::to_string(loop->watchers.size()) + "\n";
+  for (size_t i = 0; i < loop->watchers.size(); ++i) {
+    const auto &w = loop->watchers[i];
+    char buf[128];
+    std::snprintf(buf, sizeof(buf), "    [%zu] fd=%d events=0x%x\n", i, w.fd, w.events);
+    out += buf;
+  }
+  size_t postedCount = 0;
+  {
+    std::lock_guard<std::mutex> lock(loop->postedMutex);
+    postedCount = loop->postedQueue.size();
+  }
+  out += "  Timers: " + std::to_string(loop->timers.size()) + "\n";
+  out += "  Posted callbacks pending: " + std::to_string(postedCount) + "\n";
+  return out;
+}
+

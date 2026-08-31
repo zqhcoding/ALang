@@ -111,7 +111,7 @@ run_test_round() {
     local total_tests=0
     local passed_tests=0
 
-    for category in basic operators control_flow functions list array dict set string class class/cross_module_import logging module fs time os json math sys debug path io exception graph error integration cache void builtin coroutine socket http pty gc re error_lineno jit native native_module module_dedup go_like; do
+    for category in basic operators control_flow functions list array dict set string class class/cross_module_import logging module fs time os json math sys debug path io exception graph error integration cache void builtin coroutine socket http pty gc re error_lineno jit native native_module module_dedup go_like watchdog; do
         subdir="$SCRIPT_DIR/$category"
         if [ ! -d "$subdir" ] && [ -d "$SCRIPT_DIR/coroutine/$category" ]; then
             subdir="$SCRIPT_DIR/coroutine/$category"
@@ -231,6 +231,10 @@ run_test_round() {
                     fi
                 fi
             done
+            # Clean up watchdog dump file created by hang tests
+            if [ "$category" = "watchdog" ]; then
+                rm -f al_watchdog_dump.log
+            fi
             echo
         fi
     done
