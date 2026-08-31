@@ -610,26 +610,47 @@ static void StdinReadyCallback(void *vmCtx, int fd, uint32_t events) {
     // Piped stdin - either an ordinary redirect or a pseudo-console (ConPTY)
     // input pipe.
     //
-    // IMPORTANT ordering under a pseudo-console: PeekNamedPipe/ReadFile on the
-    // input pipe BLOCK while the parser is mid-conversion (an Enter/CR batch
-    // in particular leaves it waiting for the next input byte), so the pipe is
-    // read FIRST (into a temporary) and NEVER touched again after the console
-    // records are drained. The parser hands unrecognized VT sequences (\e[B
-    // etc.) through the pipe immediately, while characters are converted into
-    // console records with a delay; pushing the drained records before the
-    // piped bytes preserves input order (pipe bytes read here always follow
-    // the records drained here, or were consumed by an earlier callback).
+    // IMPORTANT ordering under a pseudo-console: ReadFile on the input pipe
+    // BLOCKS while the parser is mid-conversion (an Enter/CR batch in
+    // particular leaves it waiting for the next input byte). PeekNamedPipe
+    // with a zero buffer never blocks (it only queries the available count),
+    // so it is used first to detect the pipe and available bytes. Before
+    // calling ReadFile, CONIN$ is checked for pending console records: if
+    // records exist, the parser is mid-conversion and ReadFile would block.
+    // The records are drained first and the pipe read is skipped this
+    // iteration. The next poll will see the parser idle and safely read the
+    // pipe. The parser hands unrecognized VT sequences (\e[B etc.) through
+    // the pipe immediately, while characters are converted into console
+    // records with a delay; draining records before reading pipe bytes
+    // preserves input order ("hi" records before the Enter byte that submits
+    // them).
     bool stdinIsPipe = false;
     std::string pipeChunk;
+    bool coninDrained = false;
     if (hStdin != INVALID_HANDLE_VALUE && !recordsOnly) {
       DWORD avail = 0;
       if (PeekNamedPipe(hStdin, nullptr, 0, nullptr, &avail, nullptr)) {
         stdinIsPipe = true;
         if (avail > 0) {
-          char buf[256];
-          DWORD n = 0;
-          if (ReadFile(hStdin, buf, sizeof(buf), &n, nullptr) && n > 0) {
-            pipeChunk.assign(buf, static_cast<size_t>(n));
+          // Check CONIN$ for pending records before reading the pipe. If the
+          // ConPTY parser has pending records, it is mid-conversion and a
+          // ReadFile on the input pipe would block. Drain the records first
+          // and skip the pipe read — the next poll will safely read the pipe.
+          HANDLE hConIn = GetConsoleInputSource();
+          DWORD conMode = 0;
+          if (hConIn != INVALID_HANDLE_VALUE && GetConsoleMode(hConIn, &conMode) && hConIn != hStdin) {
+            DWORD pending = 0;
+            if (GetNumberOfConsoleInputEvents(hConIn, &pending) && pending > 0) {
+              DrainConsoleRecords(vm, hConIn);
+              coninDrained = true;
+            }
+          }
+          if (!coninDrained) {
+            char buf[256];
+            DWORD n = 0;
+            if (ReadFile(hStdin, buf, sizeof(buf), &n, nullptr) && n > 0) {
+              pipeChunk.assign(buf, static_cast<size_t>(n));
+            }
           }
         }
         // Never infer EOF from WaitForSingleObject: on a pseudo-console input
@@ -664,14 +685,12 @@ static void StdinReadyCallback(void *vmCtx, int fd, uint32_t events) {
         stdinIsPipe = true;
       }
     }
-    // Under a pseudo-console the character keys written to the pipe are parsed
-    // into console records while unrecognized bytes (VT sequences, a lone CR)
-    // are handed through the pipe itself. Draining the records BEFORE pushing
-    // the piped bytes preserves input order ("hi" records before the Enter
-    // byte that submits them). Drain only when stdin is a pipe (ConPTY): with
-    // a plain redirect (`prog < file`) CONIN$ is the real console and draining
-    // it would leak the user's keystrokes into the program's input.
-    if (stdinIsPipe && hStdin != INVALID_HANDLE_VALUE) {
+    // Drain CONIN$ records when stdin is a pipe (ConPTY) and we haven't
+    // already drained above. This covers the recordsOnly case and any
+    // records that arrived between the pipe read and now. Draining only
+    // when stdinIsPipe avoids leaking the user's keystrokes into the
+    // program's input with a plain redirect (`prog < file`).
+    if (stdinIsPipe && !coninDrained && hStdin != INVALID_HANDLE_VALUE) {
       HANDLE hConIn = GetConsoleInputSource();
       DWORD conMode = 0;
       if (hConIn != INVALID_HANDLE_VALUE && GetConsoleMode(hConIn, &conMode) && hConIn != hStdin) {
