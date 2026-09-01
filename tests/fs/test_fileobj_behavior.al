@@ -6,15 +6,13 @@ import os
 if sys.platform == "windows" {
   tmpBase = os.getEnv("TEMP")
   if tmpBase == "" { tmpBase = "C:\\Windows\\Temp" }
-  readMode = "rb"
 } else {
   tmpBase = "/tmp"
-  readMode = "r"
 }
 
 # Test 1: f.read() without args reads from CURRENT position to EOF (fix bug: was resetting to 0)
 fs.writeFile(tmpBase + "/test_fo_read.txt", "hello world")
-f = fs.open(tmpBase + "/test_fo_read.txt", readMode)
+f = fs.open(tmpBase + "/test_fo_read.txt", "r")
 chunk = f.read(5)        # read 5 bytes -> "hello"
 assert(chunk == "hello", "first read should be 'hello', got: " + chunk)
 assert(f.tell() == 5, "position should be 5 after read(5)")
@@ -28,12 +26,11 @@ fs.removeFile(tmpBase + "/test_fo_read.txt")
 
 # Test 2: f.read(0) throws ValueError (size <= 0)
 fs.writeFile(tmpBase + "/test_fo_read0.txt", "hello")
-f = fs.open(tmpBase + "/test_fo_read0.txt", readMode)
+f = fs.open(tmpBase + "/test_fo_read0.txt", "r")
 try {
   f.read(0)
   assert(false, "read(0) should throw ValueError")
 } catch e : ValueError {
-  # expected
 } catch e {
   assert(false, "should throw ValueError, got: " + type(e).name)
 }
@@ -42,12 +39,11 @@ fs.removeFile(tmpBase + "/test_fo_read0.txt")
 
 # Test 3: f.read(-1) throws ValueError (negative size)
 fs.writeFile(tmpBase + "/test_fo_readneg.txt", "hello")
-f = fs.open(tmpBase + "/test_fo_readneg.txt", readMode)
+f = fs.open(tmpBase + "/test_fo_readneg.txt", "r")
 try {
   f.read(-1)
   assert(false, "read(-1) should throw ValueError")
 } catch e : ValueError {
-  # expected
 } catch e {
   assert(false, "should throw ValueError, got: " + type(e).name)
 }
@@ -56,7 +52,7 @@ fs.removeFile(tmpBase + "/test_fo_readneg.txt")
 
 # Test 4: f.readLine() keeps trailing \n by default (fix bug: was stripping)
 fs.writeFile(tmpBase + "/test_fo_readline.txt", "line1\nline2\nline3")
-f = fs.open(tmpBase + "/test_fo_readline.txt", readMode)
+f = fs.open(tmpBase + "/test_fo_readline.txt", "r")
 line1 = f.readLine()
 assert(line1 == "line1\n", "readLine should keep \\n, got: " + line1)
 line2 = f.readLine()
@@ -70,7 +66,7 @@ fs.removeFile(tmpBase + "/test_fo_readline.txt")
 
 # Test 5: f.readLine(keepNewline=false) strips trailing \n
 fs.writeFile(tmpBase + "/test_fo_readline_strip.txt", "line1\nline2\n")
-f = fs.open(tmpBase + "/test_fo_readline_strip.txt", readMode)
+f = fs.open(tmpBase + "/test_fo_readline_strip.txt", "r")
 stripped = f.readLine(keepNewline=false)
 assert(stripped == "line1", "stripped line should not have \\n, got: " + stripped)
 f.close()
@@ -78,7 +74,7 @@ fs.removeFile(tmpBase + "/test_fo_readline_strip.txt")
 
 # Test 6: f.readLines() keeps \n by default
 fs.writeFile(tmpBase + "/test_fo_readlines.txt", "a\nb\nc\n")
-f = fs.open(tmpBase + "/test_fo_readlines.txt", readMode)
+f = fs.open(tmpBase + "/test_fo_readlines.txt", "r")
 lines = f.readLines()
 assert(lines.len == 3, "should have 3 lines")
 assert(lines[0] == "a\n", "first line should keep \\n, got: " + lines[0])
@@ -89,7 +85,7 @@ fs.removeFile(tmpBase + "/test_fo_readlines.txt")
 
 # Test 7: f.seek returns new position; bad whence throws ValueError
 fs.writeFile(tmpBase + "/test_fo_seek.txt", "0123456789")
-f = fs.open(tmpBase + "/test_fo_seek.txt", readMode)
+f = fs.open(tmpBase + "/test_fo_seek.txt", "r")
 pos = f.seek(5)
 assert(pos == 5, "seek should return new position")
 assert(f.tell() == 5)
@@ -101,7 +97,6 @@ try {
   f.seek(0, 99)  # invalid whence
   assert(false, "seek with bad whence should throw ValueError")
 } catch e : ValueError {
-  # expected
 } catch e {
   assert(false, "should throw ValueError, got: " + type(e).name)
 }

@@ -666,6 +666,17 @@ LangSlot FsFileSeek(LangModuleApi *api, LangSlot *args, int argc) {
     return api->MakeInt(-1);
   }
   // Return new position (per SPEC: seek returns new position)
+#ifdef _WIN32
+  // On Windows text mode, ftell after fseek is unreliable due to \r\n
+  // translation. Flush and use _lseeki64 for the true byte offset.
+  if (!IsBinaryMode(ctx->mode)) {
+    fflush(ctx->fileHandle);
+    long long pos = _lseeki64(_fileno(ctx->fileHandle), 0, SEEK_CUR);
+    if (pos >= 0) {
+      return api->MakeInt(pos);
+    }
+  }
+#endif
   return api->MakeInt(PlatformFileSize(ctx->fileHandle));
 }
 
@@ -677,16 +688,19 @@ LangSlot FsFileTell(LangModuleApi *api, LangSlot *args, int argc) {
     return api->MakeInt(-1);
   }
 #ifdef _WIN32
-  // On Windows, ftell in text mode returns unreliable positions due to \r\n
-  // translation. Use _lseeki64 on the fd for the true file offset.
-  long long pos = _lseeki64(_fileno(ctx->fileHandle), 0, SEEK_CUR);
-  if (pos < 0) {
-    return api->MakeInt(PlatformFileSize(ctx->fileHandle));
+  // On Windows, ftell in text mode returns unreliable positions because the
+  // C runtime adjusts for \r\n translation. For files written in binary mode
+  // (no \r\n), ftell still miscalculates. Fix: flush the FILE* buffer to sync
+  // the fd, then use _lseeki64 on the underlying fd for the true byte offset.
+  if (!IsBinaryMode(ctx->mode)) {
+    fflush(ctx->fileHandle);
+    long long pos = _lseeki64(_fileno(ctx->fileHandle), 0, SEEK_CUR);
+    if (pos >= 0) {
+      return api->MakeInt(pos);
+    }
   }
-  return api->MakeInt(pos);
-#else
-  return api->MakeInt(PlatformFileSize(ctx->fileHandle));
 #endif
+  return api->MakeInt(PlatformFileSize(ctx->fileHandle));
 }
 
 LangSlot FsFileReadline(LangModuleApi *api, LangSlot *args, int argc) {

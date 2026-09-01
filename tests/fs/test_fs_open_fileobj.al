@@ -51,16 +51,7 @@ assert(lines[2] == "line3")
 f2.close()
 
 # --- read with size argument ---
-# Use binary mode so tell()/seek() byte offsets are exact on all platforms
-# (Windows text-mode ftell is unreliable due to \r\n translation).
-if sys.platform == "windows" {
-  readMode = "rb"
-  writeMode = "wb"
-} else {
-  readMode = "r"
-  writeMode = "w"
-}
-f3 = fs.open(TMP, readMode)
+f3 = fs.open(TMP, "r")
 part = f3.read(5)
 assert(part == "line1")
 pos = f3.tell()
@@ -126,7 +117,7 @@ f5.close()
 
 # --- open missing path throws FileNotFoundError ---
 try {
-  fs.open("/tmp/alang_fs_does_not_exist_xyz_12345.txt", "r")
+  fs.open(tmpBase + "/alang_fs_does_not_exist_xyz_12345.txt", "r")
   assert(false, "open missing should throw")
 } catch e : FileNotFoundError {
 } catch e {
