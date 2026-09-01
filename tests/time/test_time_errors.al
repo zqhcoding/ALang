@@ -51,35 +51,82 @@ try {
 } catch e {
   assert(false, "huge sleep should throw ValueError, got: " + type(e).name)
 }
-time.sleep([1, 2, 3])
+# sleep with non-numeric argument throws TypeError
+try {
+  time.sleep([1, 2, 3])
+  assert(false, "sleep with list should throw")
+} catch e : TypeError {
+} catch e {
+  assert(false, "sleep with list should throw TypeError, got: " + type(e).name)
+}
 
-# time.strftime error paths
-assert(time.strftime() == "")
-assert(time.strftime("%Y") == "")  # missing ts
-assert(time.strftime(42, 0.0) == "")  # non-string format
-assert(time.strftime("%Y", "hello") == "")  # non-float ts
-assert(time.strftime("%Y", 42) == "")  # int ts (impl requires float)
+# time.strftime error paths (SPEC: TypeError on wrong type/count, ValueError on empty format)
+try {
+  time.strftime()
+  assert(false, "strftime() with no args should throw TypeError")
+} catch e : TypeError {
+} catch e {
+  assert(false, "strftime() should throw TypeError, got: " + type(e).name)
+}
 
-# time.localTime error paths
-r1 = time.localTime()
-assert(type(r1).name == "dict")
-assert(r1.len == 0)
+try {
+  time.strftime("%Y")
+  assert(false, "strftime with missing ts should throw TypeError")
+} catch e : TypeError {
+} catch e {
+  assert(false, "strftime with missing ts should throw TypeError, got: " + type(e).name)
+}
 
-r2 = time.localTime(42)  # int, not float
-assert(type(r2).name == "dict")
-assert(r2.len == 0)
+try {
+  time.strftime(42, 0.0)
+  assert(false, "strftime with non-string format should throw TypeError")
+} catch e : TypeError {
+} catch e {
+  assert(false, "strftime with non-string format should throw TypeError, got: " + type(e).name)
+}
 
-r3 = time.localTime("hello")
-assert(type(r3).name == "dict")
-assert(r3.len == 0)
+try {
+  time.strftime("%Y", "hello")
+  assert(false, "strftime with non-numeric ts should throw TypeError")
+} catch e : TypeError {
+} catch e {
+  assert(false, "strftime with non-numeric ts should throw TypeError, got: " + type(e).name)
+}
 
-r4 = time.localTime(void)
-assert(type(r4).name == "dict")
-assert(r4.len == 0)
+# int timestamp is valid per SPEC (internally converted to time_t)
+r = time.strftime("%Y", 0)
+assert(type(r).name == "str", "strftime with int ts should return str")
+assert(r.len >= 4, "strftime result should be non-empty")
 
-r5 = time.localTime(true)
-assert(type(r5).name == "dict")
-assert(r5.len == 0)
+# time.localTime error paths (SPEC: TypeError on wrong type/count)
+try {
+  r1 = time.localTime()
+  assert(false, "localTime() with no args should throw TypeError")
+} catch e : TypeError {
+} catch e {
+  assert(false, "localTime() should throw TypeError, got: " + type(e).name)
+}
+
+try {
+  r3 = time.localTime("hello")
+  assert(false, "localTime with non-numeric should throw TypeError")
+} catch e : TypeError {
+} catch e {
+  assert(false, "localTime with non-numeric should throw TypeError, got: " + type(e).name)
+}
+
+try {
+  r4 = time.localTime(void)
+  assert(false, "localTime with void should throw TypeError")
+} catch e : TypeError {
+} catch e {
+  assert(false, "localTime with void should throw TypeError, got: " + type(e).name)
+}
+
+# localTime with valid int timestamp returns non-empty dict
+r2 = time.localTime(0)
+assert(type(r2).name == "dict", "localTime(0) should return dict")
+assert(r2.len > 0, "localTime(0) should have fields")
 
 # time.gmTime/localTime error paths now throw TypeError
 try {

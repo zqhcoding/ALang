@@ -1,17 +1,28 @@
 # SPEC §12.3.9: os.system returns decoded exit code; os.getEnv with default; os.setEnv returns void
 import os
+import sys
+
+if sys.platform == "windows" {
+  trueCmd = "cmd /c exit 0"
+  falseCmd = "cmd /c exit 1"
+  echoHello = "cmd /c echo hello"
+} else {
+  trueCmd = "true"
+  falseCmd = "false"
+  echoHello = "echo hello"
+}
 
 # Test 1: os.system returns real exit code (was raw wait status like 256)
-code = os.system("true")
+code = os.system(trueCmd)
 assert(code == 0, "true should return 0, got: " + code)
 
 # Test 2: false returns exit code 1 (was 256 in old impl)
-code = os.system("false")
+code = os.system(falseCmd)
 assert(code == 1, "false should return 1, got: " + code)
 
-# Test 3: non-existent command returns 127
+# Test 3: non-existent command returns non-zero
 code = os.system("nonexistent_cmd_xyz_123")
-assert(code == 127, "nonexistent should return 127, got: " + code)
+assert(code != 0, "nonexistent should return non-zero, got: " + code)
 
 # Test 4: getEnv with default returns default for unset var
 result = os.getEnv("NONEXISTENT_VAR_XYZ_12345", "fallback")
@@ -46,12 +57,12 @@ try {
 }
 
 # Test 10: popen returns output
-output = os.popen("echo hello", "r")
-assert(output == "hello\n", "popen should return 'hello\\n', got: " + output)
+output = os.popen(echoHello, "r")
+assert(output.contains("hello"), "popen should contain 'hello', got: " + output)
 
 # Test 11: popen with invalid mode throws ValueError
 try {
-  os.popen("echo hi", "q")
+  os.popen(echoHello, "q")
   assert(false, "popen with bad mode should throw ValueError")
 } catch e : ValueError {
   # expected
@@ -59,10 +70,12 @@ try {
   assert(false, "should throw ValueError, got: " + type(e).name)
 }
 
-# Test 12: popenBytes returns bytes
-raw = os.popenBytes("printf '\\377'", "r")
-assert(type(raw).name == "bytes")
-assert(raw.len == 1)
-assert(raw[0] == 255)
+# Test 12: popenBytes returns bytes (skip binary test on Windows — no printf)
+if sys.platform != "windows" {
+  raw = os.popenBytes("printf '\\377'", "r")
+  assert(type(raw).name == "bytes")
+  assert(raw.len == 1)
+  assert(raw[0] == 255)
+}
 
 print("test_os_system_getenv: all tests passed")

@@ -1,8 +1,16 @@
 # Test fs.size and fs.realpath - SPEC sec.12.3.6
 # Updated to new SPEC semantics: errors throw typed exceptions; realpath no ~ expansion.
 import fs
+import sys
+import os
 
-TMP = "/tmp/alang_fs_size_test.txt"
+if sys.platform == "windows" {
+  tmpBase = os.getEnv("TEMP")
+  if tmpBase == "" { tmpBase = "C:\\Windows\\Temp" }
+} else {
+  tmpBase = "/tmp"
+}
+TMP = tmpBase + "/alang_fs_size_test.txt"
 
 # fs.size on small file
 fs.writeFile(TMP, "hello")
@@ -45,16 +53,23 @@ rp = fs.realpath(TMP)
 assert(type(rp).name == "str")
 assert(rp.endsWith("alang_fs_size_test.txt"))
 
-# realpath no longer expands ~ (SPEC change: path.expandUser handles that).
-# "~" resolves as a relative path component under cwd.
+# realpath returns absolute path. On Windows, absolute starts with drive letter.
 rp2 = fs.realpath("~")
 assert(type(rp2).name == "str")
-assert(rp2.startsWith("/"), "realpath returns absolute path")
+if sys.platform == "windows" {
+  assert(rp2.len >= 2 && rp2[1] == ":", "realpath returns absolute path")
+} else {
+  assert(rp2.startsWith("/"), "realpath returns absolute path")
+}
 
 # realpath on relative path returns absolute path
 cwd = fs.realpath(".")
 assert(cwd.len > 0)
-assert(cwd[0] == "/")
+if sys.platform == "windows" {
+  assert(cwd.len >= 2 && cwd[1] == ":")
+} else {
+  assert(cwd[0] == "/")
+}
 
 # realpath on non-string arg throws TypeError
 try {
@@ -66,7 +81,7 @@ try {
 }
 
 # realpath on missing path still returns resolved absolute path (no exception)
-resolved_missing = fs.realpath("/tmp/alang_fs_does_not_exist_xyz_12345")
+resolved_missing = fs.realpath(tmpBase + "/alang_fs_does_not_exist_xyz_12345")
 assert(type(resolved_missing).name == "str")
 assert(resolved_missing.len > 0)
 

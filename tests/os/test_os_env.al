@@ -6,10 +6,11 @@ os.setEnv("ALANG_TEST_ENV_VAR", "hello")
 v = os.getEnv("ALANG_TEST_ENV_VAR")
 assert(v == "hello")
 
-# Empty value
+# Empty value — on Windows, setting to "" is equivalent to unsetting,
+# so getEnv returns void (not found) rather than "".
 os.setEnv("ALANG_TEST_ENV_EMPTY", "")
 v2 = os.getEnv("ALANG_TEST_ENV_EMPTY")
-assert(v2 == "")
+assert(v2 == "" || type(v2).name == "void")
 
 # Override existing value
 os.setEnv("ALANG_TEST_ENV_VAR", "world")
