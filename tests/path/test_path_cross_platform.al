@@ -1,24 +1,38 @@
 #!al
 import path
 import os
+import sys
 
-# toSlash (on Linux, backslashes are literal - no conversion)
-assert(path.toSlash("C:\\Users\\test\\file.txt") == "C:\\Users\\test\\file.txt")
+# toSlash — converts \ to / on Windows, no-op on POSIX
+if sys.platform == "windows" {
+  assert(path.toSlash("C:\\Users\\test\\file.txt") == "C:/Users/test/file.txt")
+  assert(path.toSlash("C:\\Users/test\\file") == "C:/Users/test/file")
+} else {
+  assert(path.toSlash("C:\\Users\\test\\file.txt") == "C:\\Users\\test\\file.txt")
+  assert(path.toSlash("C:\\Users/test\\file") == "C:\\Users/test\\file")
+}
 assert(path.toSlash("/usr/local/bin") == "/usr/local/bin")
-assert(path.toSlash("C:\\Users/test\\file") == "C:\\Users/test\\file")
 
-# fromSlash (on Linux, forward slashes are native - no conversion)
-assert(path.fromSlash("C:/Users/test/file.txt") == "C:/Users/test/file.txt")
+# fromSlash — converts / to \ on Windows, no-op on POSIX
+if sys.platform == "windows" {
+  assert(path.fromSlash("C:/Users/test/file.txt") == "C:\\Users\\test\\file.txt")
+} else {
+  assert(path.fromSlash("C:/Users/test/file.txt") == "C:/Users/test/file.txt")
+}
 assert(path.fromSlash("/usr/local/bin") == "/usr/local/bin")
 
 # expandUser edge cases
 home = os.getEnv("HOME")
-assert(path.expandUser("~/file") == home + "/file")
-assert(path.expandUser("~/") == home + "/")
-assert(path.expandUser("~") == home)
+if home == "" && sys.platform == "windows" {
+  home = os.getEnv("USERPROFILE")
+}
+homeSlash = path.toSlash(home)
+assert(path.expandUser("~/file") == homeSlash + "/file")
+assert(path.expandUser("~/") == homeSlash + "/")
+assert(path.expandUser("~") == homeSlash)
 assert(path.expandUser("file.txt") == "file.txt")
 assert(path.expandUser("/usr/~/file") == "/usr/~/file")
-assert(path.expandUser("~/../other") == home + "/../other")
+assert(path.expandUser("~/../other") == homeSlash + "/../other")
 
 # baseName with ext edge cases
 assert(path.baseName("file.txt", ".txt") == "file")

@@ -8,23 +8,26 @@
 
 namespace fs = std::filesystem;
 
-// Helper: convert string to OS-native separators
-static std::string ToOS(const std::string &p) {
+// Helper: convert OS-native separators to forward slash. All path module
+// functions return forward-slash-normalized paths for cross-platform
+// consistency. Windows filesystem APIs accept both / and \, so / is safe.
+static std::string ToSlash(const std::string &p) {
+  std::string result = p;
+#ifdef _WIN32
+  std::replace(result.begin(), result.end(), '\\', '/');
+#endif
+  return result;
+}
+
+// Helper: convert forward slash to OS-native separator. Only used by
+// path.fromSlash() — the explicit "give me native separators" function.
+static std::string ToNative(const std::string &p) {
   std::string result = p;
 #ifdef _WIN32
   std::replace(result.begin(), result.end(), '/', '\\');
 #else
   // On POSIX, backslashes in paths are literal characters, not separators.
   // We leave them as-is to match Go's behavior.
-#endif
-  return result;
-}
-
-// Helper: convert OS-native separators to forward slash
-static std::string ToSlash(const std::string &p) {
-  std::string result = p;
-#ifdef _WIN32
-  std::replace(result.begin(), result.end(), '\\', '/');
 #endif
   return result;
 }
@@ -43,7 +46,7 @@ LangSlot PathJoin(LangModuleApi *api, LangSlot *args, int argc) {
     }
     result /= fs::path(args[i].value.strVal);
   }
-  return api->MakeString(ToOS(result.string()).c_str());
+  return api->MakeString(ToSlash(result.string()).c_str());
 }
 
 // path.normalize(p) — collapse . and .., normalize separators
@@ -53,7 +56,7 @@ LangSlot PathNormalize(LangModuleApi *api, LangSlot *args, int argc) {
     return api->MakeVoid();
   }
   std::string result = fs::path(args[0].value.strVal).lexically_normal().string();
-  return api->MakeString(ToOS(result).c_str());
+  return api->MakeString(ToSlash(result).c_str());
 }
 
 // path.resolve(...) — resolve to absolute path (lexical, prepends cwd if relative)
@@ -82,7 +85,7 @@ LangSlot PathResolve(LangModuleApi *api, LangSlot *args, int argc) {
       result = cwd / result;
     }
   }
-  std::string resultStr = ToOS(result.lexically_normal().string());
+  std::string resultStr = ToSlash(result.lexically_normal().string());
   // Strip trailing separator (lexically_normal adds one on some paths)
   if (resultStr.size() > 1 && (resultStr.back() == '/' || resultStr.back() == '\\')) {
     resultStr.pop_back();
@@ -99,7 +102,7 @@ LangSlot PathRelative(LangModuleApi *api, LangSlot *args, int argc) {
   fs::path from(args[0].value.strVal);
   fs::path to(args[1].value.strVal);
   fs::path result = to.lexically_relative(from);
-  return api->MakeString(ToOS(result.string()).c_str());
+  return api->MakeString(ToSlash(result.string()).c_str());
 }
 
 // path.dirname(p) — parent directory
@@ -109,7 +112,7 @@ LangSlot PathDirName(LangModuleApi *api, LangSlot *args, int argc) {
     return api->MakeVoid();
   }
   fs::path p(args[0].value.strVal);
-  return api->MakeString(ToOS(p.parent_path().string()).c_str());
+  return api->MakeString(ToSlash(p.parent_path().string()).c_str());
 }
 
 // path.basename(p[, ext]) — filename, optionally strip ext
@@ -150,9 +153,9 @@ LangSlot PathParse(LangModuleApi *api, LangSlot *args, int argc) {
 
   LangSlot dict = api->MakeDict(api);
   api->DictPut(api, &dict, api->MakeString("root"),
-               api->MakeString(ToOS(p.root_path().string()).c_str()));
+               api->MakeString(ToSlash(p.root_path().string()).c_str()));
   api->DictPut(api, &dict, api->MakeString("dir"),
-               api->MakeString(ToOS(p.parent_path().string()).c_str()));
+               api->MakeString(ToSlash(p.parent_path().string()).c_str()));
   api->DictPut(api, &dict, api->MakeString("base"),
                api->MakeString(p.filename().string().c_str()));
   api->DictPut(api, &dict, api->MakeString("name"),
@@ -178,7 +181,7 @@ LangSlot PathFormat(LangModuleApi *api, LangSlot *args, int argc) {
     LangSlot dirSlot = api->GetAttr(api, parts, "dir");
     if (dirSlot.type == LANG_SLOT_STRING && dirSlot.value.strVal[0] != '\0') {
       fs::path result = fs::path(dirSlot.value.strVal) / baseSlot.value.strVal;
-      return api->MakeString(ToOS(result.string()).c_str());
+      return api->MakeString(ToSlash(result.string()).c_str());
     }
     return api->MakeString(baseSlot.value.strVal);
   }
@@ -197,7 +200,7 @@ LangSlot PathFormat(LangModuleApi *api, LangSlot *args, int argc) {
   LangSlot dirSlot = api->GetAttr(api, parts, "dir");
   if (dirSlot.type == LANG_SLOT_STRING && dirSlot.value.strVal[0] != '\0') {
     fs::path result = fs::path(dirSlot.value.strVal) / filename;
-    return api->MakeString(ToOS(result.string()).c_str());
+    return api->MakeString(ToSlash(result.string()).c_str());
   }
   return api->MakeString(filename.c_str());
 }
@@ -227,7 +230,7 @@ LangSlot PathFromSlash(LangModuleApi *api, LangSlot *args, int argc) {
     api->ThrowError(api, "fromSlash requires a string argument");
     return api->MakeVoid();
   }
-  return api->MakeString(ToOS(args[0].value.strVal).c_str());
+  return api->MakeString(ToNative(args[0].value.strVal).c_str());
 }
 
 // path.expanduser(p) — expand ~ to home directory (pure getenv, no fs access)
@@ -271,7 +274,7 @@ LangSlot PathExpandUser(LangModuleApi *api, LangSlot *args, int argc) {
   if (!homeDir.empty()) {
     result = homeDir + (slashPos == std::string::npos ? "" : result.substr(slashPos));
   }
-  return api->MakeString(ToOS(result).c_str());
+  return api->MakeString(ToSlash(result).c_str());
 }
 
 // ============================================================
@@ -348,12 +351,10 @@ LangSlot PathCommonPath(LangModuleApi *api, LangSlot *args, int argc) {
   } else if (!allAbsolute && !out.empty() && out.back() == '/') {
     out.pop_back();
   }
-#ifdef _WIN32
   // Keep drive-root form like "C:/" intact (out ends with ':')
   if (out.size() == 2 && out[1] == ':') {
-    out += '\\';
+    out += '/';
   }
-#endif
   return api->MakeString(out.c_str());
 }
 

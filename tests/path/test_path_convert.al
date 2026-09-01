@@ -1,12 +1,22 @@
 # Test path.isAbsolute/toSlash/fromSlash/expandUser - SPEC 12.3.7
 import path
 import os
+import sys
 
 # --- isAbsolute ---
 
 # POSIX absolute path
-assert(path.isAbsolute("/usr/local") == true)
-assert(path.isAbsolute("/") == true)
+if sys.platform == "windows" {
+  # On Windows, /usr/local is root-relative (not absolute — needs drive letter)
+  assert(path.isAbsolute("/usr/local") == false)
+  assert(path.isAbsolute("/") == false)
+  # Drive-letter paths are absolute on Windows
+  assert(path.isAbsolute("C:\\Users") == true)
+  assert(path.isAbsolute("C:/Users") == true)
+} else {
+  assert(path.isAbsolute("/usr/local") == true)
+  assert(path.isAbsolute("/") == true)
+}
 
 # Relative paths
 assert(path.isAbsolute("relative/path") == false)
@@ -125,10 +135,13 @@ try {
 
 # ~ expands to $HOME
 home = os.getEnv("HOME")
+if home == "" && sys.platform == "windows" {
+  home = os.getEnv("USERPROFILE")
+}
 assert(home.len > 0)
 
 r7 = path.expandUser("~/file.txt")
-assert(r7 == home + "/file.txt")
+assert(r7 == path.toSlash(home) + "/file.txt")
 
 # ~ alone expands to home
 r8 = path.expandUser("~")

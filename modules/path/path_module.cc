@@ -6,12 +6,15 @@ AL_API int LangModuleInit(LangModuleApi *api) {
     return -1;
   }
 
-  // Register constants as module attributes
+  // Register constants as module attributes. path.sep is always "/" for
+  // cross-platform consistency — all path module functions return
+  // forward-slash-normalized paths. path.fromSlash() converts to native
+  // separators when needed. path.delimiter is platform-specific (used for
+  // PATH environment variable splitting, not path components).
+  LangSlot sepSlot = api->MakeString("/");
 #ifdef _WIN32
-  LangSlot sepSlot = api->MakeString("\\");
   LangSlot delimSlot = api->MakeString(";");
 #else
-  LangSlot sepSlot = api->MakeString("/");
   LangSlot delimSlot = api->MakeString(":");
 #endif
   api->SetAttr(api, api->namespaceObj, "sep", sepSlot);

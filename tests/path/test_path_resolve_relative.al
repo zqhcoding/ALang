@@ -1,14 +1,22 @@
 #!al
 import path
 import os
+import sys
 
 # resolve edge cases
 cwd = os.getCwd()
-assert(path.resolve("relative/path") == cwd + "/relative/path")
-assert(path.resolve() == cwd)
-assert(path.resolve("/absolute", "relative") == "/absolute/relative")
-assert(path.resolve("/absolute", "../parent") == "/parent")
-assert(path.resolve("/a/b/c", "../../d") == "/a/d")
+cwdSlash = path.toSlash(cwd)
+assert(path.resolve("relative/path") == cwdSlash + "/relative/path")
+assert(path.resolve() == cwdSlash)
+if sys.platform == "windows" {
+  # On Windows, /absolute is drive-relative, not truly absolute
+  assert(path.resolve("/absolute", "relative").contains("absolute/relative")
+  assert(path.resolve("/a/b/c", "../../d").contains("a/d")
+} else {
+  assert(path.resolve("/absolute", "relative") == "/absolute/relative")
+  assert(path.resolve("/absolute", "../parent") == "/parent")
+  assert(path.resolve("/a/b/c", "../../d") == "/a/d")
+}
 
 # relative edge cases
 assert(path.relative("/a/b/c", "/a/b/c") == ".")

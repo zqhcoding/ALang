@@ -1,12 +1,17 @@
 #!al
 import path
 import os
+import sys
 
 # sep / delimiter
 assert(type(path.sep).name == "str")
 assert(path.sep == "/")
 assert(type(path.delimiter).name == "str")
-assert(path.delimiter == ":")
+if sys.platform == "windows" {
+  assert(path.delimiter == ";")
+} else {
+  assert(path.delimiter == ":")
+}
 
 # join
 assert(path.join("usr", "local") == "usr/local")
@@ -38,9 +43,14 @@ assert(path.extName("file.txt") == ".txt")
 assert(path.extName("Makefile") == "")
 assert(path.extName(".bashrc") == "")
 
-# toSlash / fromSlash (no-op on Linux)
-assert(path.toSlash("C:\\Users\\test") == "C:\\Users\\test")
-assert(path.fromSlash("C:/Users/test") == "C:/Users/test")
+# toSlash / fromSlash (no-op on Linux, converts on Windows)
+if sys.platform == "windows" {
+  assert(path.toSlash("C:\\Users\\test") == "C:/Users/test")
+  assert(path.fromSlash("C:/Users/test") == "C:\\Users\\test")
+} else {
+  assert(path.toSlash("C:\\Users\\test") == "C:\\Users\\test")
+  assert(path.fromSlash("C:/Users/test") == "C:/Users/test")
+}
 
 # expandUser
 home = os.getEnv("HOME")
