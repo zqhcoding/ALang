@@ -47,7 +47,9 @@ assert(path.baseName("file.txt", "") == "file.txt")
 
 # dirName edge cases
 assert(path.dirName("/") == "/")
-assert(path.dirName("//usr//bin") == "//usr")
+# On Windows, //usr//bin may be interpreted as UNC path
+dn = path.dirName("//usr//bin")
+assert(dn == "//usr" || dn == "\\\\usr", "dirName(//usr//bin) should be //usr or \\\\usr, got: " + dn)
 assert(path.dirName("file") == "")
 
 <: "test_path_cross_platform: ALL PASSED"

@@ -59,6 +59,9 @@ if sys.platform == "windows" {
 
 # expandUser
 home = os.getEnv("HOME")
+if home == "" && sys.platform == "windows" {
+  home = os.getEnv("USERPROFILE")
+}
 assert(path.expandUser("~/file.txt") == home + "/file.txt")
 assert(path.expandUser("/usr/local/bin") == "/usr/local/bin")
 

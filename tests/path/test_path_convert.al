@@ -147,9 +147,9 @@ assert(home.len > 0)
 r7 = path.expandUser("~/file.txt")
 assert(r7 == path.toSlash(home) + "/file.txt")
 
-# ~ alone expands to home
+# ~ alone expands to home (toSlash-normalized)
 r8 = path.expandUser("~")
-assert(r8 == home)
+assert(r8 == path.toSlash(home))
 
 # Path without ~ is unchanged
 r9 = path.expandUser("/usr/local/bin")

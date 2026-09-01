@@ -676,7 +676,17 @@ LangSlot FsFileTell(LangModuleApi *api, LangSlot *args, int argc) {
     api->ThrowTypedError(api, "OSError", "file.tell: file is not open");
     return api->MakeInt(-1);
   }
+#ifdef _WIN32
+  // On Windows, ftell in text mode returns unreliable positions due to \r\n
+  // translation. Use _lseeki64 on the fd for the true file offset.
+  long long pos = _lseeki64(_fileno(ctx->fileHandle), 0, SEEK_CUR);
+  if (pos < 0) {
+    return api->MakeInt(PlatformFileSize(ctx->fileHandle));
+  }
+  return api->MakeInt(pos);
+#else
   return api->MakeInt(PlatformFileSize(ctx->fileHandle));
+#endif
 }
 
 LangSlot FsFileReadline(LangModuleApi *api, LangSlot *args, int argc) {
