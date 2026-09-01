@@ -438,7 +438,17 @@ LangSlot OsChdir(LangModuleApi *api, LangSlot *args, int argc) {
     api->ThrowTypedError(api, "TypeError", "chDir requires a string path");
     return api->MakeVoid();
   }
-  if (chdir(args[0].value.strVal) != 0) {
+  const char *path = args[0].value.strVal;
+#ifdef _WIN32
+  // On Windows, _chdir on a file sets errno to EINVAL or ENOENT, not ENOTDIR.
+  // Check with stat to give the correct NotADirectoryError.
+  struct _stat64 st;
+  if (_stat64(path, &st) == 0 && !(st.st_mode & _S_IFDIR)) {
+    api->ThrowTypedError(api, "NotADirectoryError", "chDir: path is not a directory");
+    return api->MakeVoid();
+  }
+#endif
+  if (chdir(path) != 0) {
     if (errno == ENOENT) {
       api->ThrowTypedError(api, "FileNotFoundError", "chDir: directory does not exist");
     } else if (errno == EACCES) {

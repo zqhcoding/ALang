@@ -2,6 +2,14 @@
 # TODO: impl pending - all tests RED until new interfaces are implemented
 import os
 import sys
+import fs
+
+if sys.platform == "windows" {
+  tmpBase = os.getEnv("TEMP")
+  if tmpBase == "" { tmpBase = "C:\\Windows\\Temp" }
+} else {
+  tmpBase = "/tmp"
+}
 
 # Test 1: os.sleep (alias for time.sleep, seconds unit)
 import time
@@ -37,14 +45,15 @@ if platform == "linux" || platform == "darwin" {
   }
 }
 
-# Test 4: os.chmod (same as fs.chmod)
-import fs
-fs.writeFile("/tmp/test_os_chmod.txt", "x")
-os.chmod("/tmp/test_os_chmod.txt", 384)
-info = fs.stat("/tmp/test_os_chmod.txt")
-assert(info.mode > 0)
-os.chmod("/tmp/test_os_chmod.txt", 420)
-fs.removeFile("/tmp/test_os_chmod.txt")
+# Test 4: os.chmod (same as fs.chmod, POSIX only)
+if sys.platform != "windows" {
+  fs.writeFile(tmpBase + "/test_os_chmod.txt", "x")
+  os.chmod(tmpBase + "/test_os_chmod.txt", 384)
+  info = fs.stat(tmpBase + "/test_os_chmod.txt")
+  assert(info.mode > 0)
+  os.chmod(tmpBase + "/test_os_chmod.txt", 420)
+  fs.removeFile(tmpBase + "/test_os_chmod.txt")
+}
 
 # Test 5: os.kill sends signal to process (POSIX)
 if platform == "linux" || platform == "darwin" {
