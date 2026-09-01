@@ -119,7 +119,8 @@ LangSlot SysPath(LangModuleApi *api, LangSlot *args, int argc) {
     LangSlot exe = SysExecutable(api, nullptr, 0);
     if (exe.type == LANG_SLOT_STRING && exe.value.strVal != nullptr) {
       std::string exeDir = std::string(exe.value.strVal);
-      size_t slash = exeDir.find_last_of('/');
+      // Find the last path separator (/ on POSIX, \ on Windows, or /)
+      size_t slash = exeDir.find_last_of("/\\");
       if (slash != std::string::npos) {
         exeDir = exeDir.substr(0, slash) + "/../lib";
         api->ListAppend(api, &list, api->MakeString(exeDir.c_str()));
