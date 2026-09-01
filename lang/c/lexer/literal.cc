@@ -77,16 +77,23 @@ LtId MatchLiteralType(const char *start, size_t *matchCount) {
 }
 
 int MatchBoolean(const char *start) {
-  int pos = 0;
-  const char *matchPos = strstr(start, "true");
-  if (matchPos == start) {
-    return 4;
+  // Match "true" or "false" as a complete word, not as a prefix of a longer
+  // identifier (e.g., "trueCmd" must NOT match the boolean literal "true").
+  if (strncmp(start, "true", 4) == 0) {
+    char nextChar = start[4];
+    if (!((nextChar >= 'a' && nextChar <= 'z') || (nextChar >= 'A' && nextChar <= 'Z') ||
+          (nextChar >= '0' && nextChar <= '9') || nextChar == '_')) {
+      return 4;
+    }
   }
-  matchPos = strstr(start, "false");
-  if (matchPos == start) {
-    return 5;
+  if (strncmp(start, "false", 5) == 0) {
+    char nextChar = start[5];
+    if (!((nextChar >= 'a' && nextChar <= 'z') || (nextChar >= 'A' && nextChar <= 'Z') ||
+          (nextChar >= '0' && nextChar <= '9') || nextChar == '_')) {
+      return 5;
+    }
   }
-  return pos;
+  return 0;
 }
 
 int MatchHex(const char *start) {
