@@ -1953,8 +1953,8 @@ LangSlot FsFileTruncate(LangModuleApi *api, LangSlot *args, int argc) {
     return api->MakeVoid();
   }
   long newSize = -1;
-  if (argc >= 2 && args[1].type == LANG_SLOT_INT) {
-    newSize = static_cast<long>(args[1].value.intVal);
+  if (argc >= 1 && args[0].type == LANG_SLOT_INT) {
+    newSize = static_cast<long>(args[0].value.intVal);
   } else {
     newSize = ftell(ctx->fileHandle);
   }
