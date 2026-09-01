@@ -7,8 +7,8 @@ import sys
 assert(type(sys.version).name == "str")
 assert(sys.version == "v0.1")
 
-# sys.platform is "linux", "darwin" or "win32"
-assert(sys.platform == "linux" || sys.platform == "darwin" || sys.platform == "win32")
+# sys.platform is "linux", "darwin" or "windows"
+assert(sys.platform == "linux" || sys.platform == "darwin" || sys.platform == "windows")
 
 # sys.argv is a list with at least the script filename
 assert(type(sys.argv).name == "list" || type(sys.argv).name == "object")

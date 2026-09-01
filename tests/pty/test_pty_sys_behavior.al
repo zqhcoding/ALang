@@ -3,11 +3,11 @@ import pty
 import sys
 import time
 
-# Test 1: sys.platform should be "linux", "darwin", or "win32"
+# Test 1: sys.platform should be "linux", "darwin", or "windows"
 # SPEC says macOS returns "darwin" (fix bug: was returning "linux" on macOS)
 platform = sys.platform
-assert(platform == "linux" || platform == "darwin" || platform == "win32",
-       "platform should be linux/darwin/win32, got: " + platform)
+assert(platform == "linux" || platform == "darwin" || platform == "windows",
+       "platform should be linux/darwin/windows, got: " + platform)
 
 # Test 2: sys.version is a non-empty string
 assert(type(sys.version).name == "str")

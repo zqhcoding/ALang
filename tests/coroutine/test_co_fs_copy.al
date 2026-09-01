@@ -6,7 +6,7 @@ import sys
 import os
 
 # Write a source file first
-if sys.platform == "win32" {
+if sys.platform == "windows" {
     FS_TMP = os.getEnv("TEMP") + "/"
 } else {
     FS_TMP = "/tmp/"

@@ -9948,7 +9948,7 @@ import sys
 | 属性 | 类型 | 说明 |
 | --- | --- | --- |
 | `sys.version` | str | 语言版本号（如 `"v0.1"`） |
-| `sys.platform` | str | 平台标识：POSIX Linux 返 `"linux"`；macOS 返 `"darwin"`；Windows 返 `"win32"` |
+| `sys.platform` | str | 平台标识：POSIX Linux 返 `"linux"`；macOS 返 `"darwin"`；Windows 返 `"windows"` |
 | `sys.argv` | list | 命令行参数原始列表（详见 §12.4） |
 | `sys.opts` | dict | 命令行命名选项字典（详见 §12.4） |
 | `sys.executable` | str | 解释器可执行文件绝对路径 |

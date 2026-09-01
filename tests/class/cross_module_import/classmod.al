@@ -8,7 +8,7 @@ import sys
 class MyClass {
     val = 0
     method Run() {
-        if sys.platform == "win32" {
+        if sys.platform == "windows" {
             home = os.getEnv("USERPROFILE")
         } else {
             home = os.getEnv("HOME")

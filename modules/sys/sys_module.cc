@@ -20,7 +20,7 @@ AL_API int LangModuleInit(LangModuleApi *api) {
   // Attributes: sys.version and sys.platform are read as attributes (not function calls)
   api->SetAttr(api, api->namespaceObj, "version", api->MakeString("v0.1"));
 #ifdef _WIN32
-  api->SetAttr(api, api->namespaceObj, "platform", api->MakeString("win32"));
+  api->SetAttr(api, api->namespaceObj, "platform", api->MakeString("windows"));
 #elif defined(__APPLE__)
   api->SetAttr(api, api->namespaceObj, "platform", api->MakeString("darwin"));
 #else

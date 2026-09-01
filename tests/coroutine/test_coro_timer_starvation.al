@@ -11,7 +11,7 @@
 # (HTTP chunk / keystroke) stopped the loop.
 #
 # Fix under test: RunEventLoop exits right after executing a timer
-# callback on all platforms (epoll / kqueue / win32), returning control to
+# callback on all platforms (epoll / kqueue / windows), returning control to
 # the round-robin scheduler - mirroring PostCompletion semantics.
 #
 # Portable by design: pure A-Lang using co / time.sleep / a shared dict,

@@ -9,7 +9,7 @@ import fs
 import sys
 import os
 
-if sys.platform == "win32" {
+if sys.platform == "windows" {
     FS_TMP = os.getEnv("TEMP") + "/"
 } else {
     FS_TMP = "/tmp/"

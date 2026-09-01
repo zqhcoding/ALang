@@ -27,7 +27,7 @@ import fs
 import os
 import sys
 
-if sys.platform == "win32" {
+if sys.platform == "windows" {
   TMP = os.getEnv("TEMP") + "/"
 } else {
   TMP = "/tmp/"
