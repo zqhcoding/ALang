@@ -368,6 +368,12 @@ function RunTestRound {
     foreach ($utDir in $utDirs) {
         $utName = $utDir.Name
 
+        # raw_mode uses POSIX-only APIs (termios.h, fork, etc.) — skip on Windows
+        if ($utName -eq "raw_mode") {
+            Write-Host "  SKIP (POSIX-only): $utName"
+            continue
+        }
+
         Write-Host "  Building $utName ..."
         $testSrcs = Get-ChildItem -Path $utDir.FullName -Filter "test_*.cc"
 

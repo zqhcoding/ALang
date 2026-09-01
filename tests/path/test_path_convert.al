@@ -96,9 +96,13 @@ try {
 
 # --- fromSlash ---
 
-# POSIX path with forward slashes (on POSIX: no-op, slashes stay as /)
+# POSIX path with forward slashes (on POSIX: no-op; on Windows: / becomes \)
 r4 = path.fromSlash("/usr/local/bin")
-assert(r4 == "/usr/local/bin")
+if sys.platform == "windows" {
+  assert(r4 == "\\usr\\local\\bin")
+} else {
+  assert(r4 == "/usr/local/bin")
+}
 
 # Windows-style path already with backslashes (on POSIX: no-op)
 r5 = path.fromSlash("C:\\Users\\test")

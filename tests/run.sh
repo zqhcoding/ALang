@@ -277,6 +277,11 @@ run_test_round() {
                 echo "    SKIP (Windows-only): $ut_name"
                 continue
             fi
+            # raw_mode uses POSIX-only APIs (termios.h, fork, etc.) — skip on Windows
+            if [ "$OS_TYPE" = "windows" ] && [ "$ut_name" = "raw_mode" ]; then
+                echo "    SKIP (POSIX-only): $ut_name"
+                continue
+            fi
             vm_dir="$PROJECT_ROOT/lang/c/vm"
             if ! c++ -std=c++17 -O2 -o "$ut_bin" $test_srcs "$vm_dir"/event_loop.cc -I "$vm_dir" -lpthread 2>&1; then
                 echo "    ⚡ Build failed for $ut_name"

@@ -19,7 +19,12 @@ if sys.platform == "windows" {
 } else {
   assert(path.fromSlash("C:/Users/test/file.txt") == "C:/Users/test/file.txt")
 }
-assert(path.fromSlash("/usr/local/bin") == "/usr/local/bin")
+# fromSlash on POSIX-only path (on Windows: / becomes \)
+if sys.platform == "windows" {
+  assert(path.fromSlash("/usr/local/bin") == "\\usr\\local\\bin")
+} else {
+  assert(path.fromSlash("/usr/local/bin") == "/usr/local/bin")
+}
 
 # expandUser edge cases
 home = os.getEnv("HOME")

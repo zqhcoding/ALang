@@ -24,7 +24,12 @@ assert(path.normalize("usr/lib/") == "usr/lib/")
 assert(path.normalize("usr//lib//bin") == "usr/lib/bin")
 
 # isAbsolute
-assert(path.isAbsolute("/usr") == true)
+if sys.platform == "windows" {
+  assert(path.isAbsolute("C:\\usr") == true)
+  assert(path.isAbsolute("C:/usr") == true)
+} else {
+  assert(path.isAbsolute("/usr") == true)
+}
 assert(path.isAbsolute("usr") == false)
 assert(path.isAbsolute("./relative") == false)
 
