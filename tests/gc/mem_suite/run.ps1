@@ -103,9 +103,15 @@ if ($failed -gt 0) {
 
 $plotScript = Join-Path $scriptDir "plot_mem.py"
 if (Test-Path $plotScript) {
-    Write-Host ""
-    Write-Host "Generating memory curves plot ..."
-    & python $plotScript $resultsDir (Join-Path $resultsDir "mem_curves.png")
+    $matplotlibOk = & python -c "import matplotlib" 2>$null
+    if ($LASTEXITCODE -eq 0) {
+        Write-Host ""
+        Write-Host "Generating memory curves plot ..."
+        & python $plotScript $resultsDir (Join-Path $resultsDir "mem_curves.png")
+    } else {
+        Write-Host ""
+        Write-Host "Skipping memory curves plot (matplotlib not installed)"
+    }
 }
 
 exit 0
