@@ -35,7 +35,7 @@ tests/SPEC/<chapter>_<name>/<section>_<name>/<subsection>_<name>/test_<purpose>.
 | 4 — 运算符 | 4_operators/ | 31 |
 | 5 — 控制流 | 5_control_flow/ | 17 |
 | 6 — 函数 | 6_functions/ | 17 |
-| 7 — 类 | 7_class/ | 30 |
+| 7 — 类 | 7_class/ | 29 |
 | 8 — 列表 | 8_list/ | 30 |
 | 9 — 字符串 | 9_string/ | 22 |
 | 10 — 字典/映射 | 10_dict/ | 20 |

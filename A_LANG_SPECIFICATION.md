@@ -2729,6 +2729,45 @@ class Example {
 }
 ```
 
+#### 7.5.8 内置符号遮蔽与类方法重名
+
+语言内置函数（intrinsics，见 §18.6）位于全局符号池的最前部，在名称解析中占据 **最高优先级**（§7.5.7 优先级 #1）。因此：
+
+- **类方法不会覆盖内置函数**：类方法名即使与内置函数重名（如 `format`），方法内部**裸调用**该名字仍解析到内置函数，而非方法表。只有显式 `this.`/`self.` 前缀才会调用类方法。
+- **模块级变量赋值与 `import` 绑定会覆盖内置函数**：在模块作用域对内置名字赋值（如 `format = "x"`）或 `import` 一个与内置同名的绑定，会使该名字在**整个模块**内指向自定义绑定，不再解析为内置函数。
+
+```al
+# 示例 1：类方法与内置 format 重名
+class Demo {
+  function format(x) {
+    return "class-format:" + str(x)
+  }
+
+  function Bare() {
+    return format("arg")       # 解析为全局 format(x, spec) 内置 → ToString("arg") = "arg"
+  }
+
+  function Explicit() {
+    return this.format("arg")  # 显式 this. → 调用类方法 → "class-format:arg"
+  }
+}
+
+d = Demo()
+<: d.Bare()      # "arg"（内置函数胜出）
+<: d.Explicit()  # "class-format:arg"（this. 调用类方法）
+```
+
+```al
+# 示例 2：模块级赋值覆盖内置
+format = "user-string"      # 模块级赋值使 format 在整个模块内指向字符串
+function GetFmt() {
+  extern format
+  return format             # "user-string"，不再是内置函数
+}
+```
+
+> **注意：** 标准库 `logging` 模块的 `_Handler.handle()` 正是依赖这一规则——它必须用 `this.format(record)` 调用自定义格式化逻辑；若写成裸 `format(record)` 会解析到 §18.6 的 `format(x, spec)` 内置函数，把整个 `record` 字典的 `ToString()` 表示当作格式化结果写入 `record["formatted"]`（历史回归的根因）。凡是类方法名与内置函数重名时，方法内部调用一律使用 `this.`/`self.` 前缀。
+
 ### 7.6 对象在列表中
 
 ```al
