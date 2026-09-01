@@ -20,9 +20,13 @@ assert(code == 0, "true should return 0, got: " + code)
 code = os.system(falseCmd)
 assert(code == 1, "false should return 1, got: " + code)
 
-# Test 3: non-existent command returns non-zero
+# Test 3: non-existent command — POSIX shell returns 127, Windows cmd.exe returns 1
 code = os.system("nonexistent_cmd_xyz_123")
-assert(code != 0, "nonexistent should return non-zero, got: " + code)
+if sys.platform == "windows" {
+  assert(code == 1, "nonexistent should return 1 on Windows, got: " + code)
+} else {
+  assert(code == 127, "nonexistent should return 127 on POSIX, got: " + code)
+}
 
 # Test 4: getEnv with default returns default for unset var
 result = os.getEnv("NONEXISTENT_VAR_XYZ_12345", "fallback")

@@ -4,6 +4,10 @@
 #include "coro_completion.h"
 #include "utf8_util.h"
 
+#ifdef _WIN32
+using lang::common::U8ToWide;
+#endif
+
 #include <cerrno>
 #include <cstdio>
 #include <sys/stat.h>
@@ -60,6 +64,10 @@ class ConsoleModeGuard {
       saved_ = mode;
       armed_ = true;
     }
+    // Set console output code page to UTF-8 so popen captures UTF-8 output
+    // from child processes (cmd.exe /c echo with non-ASCII chars).
+    savedOutputCp_ = GetConsoleOutputCP();
+    SetConsoleOutputCP(CP_UTF8);
   }
   ~ConsoleModeGuard() {
     if (armed_) {
@@ -67,6 +75,9 @@ class ConsoleModeGuard {
     }
     if (opened_) {
       CloseHandle(handle_);
+    }
+    if (savedOutputCp_ != 0) {
+      SetConsoleOutputCP(savedOutputCp_);
     }
   }
   ConsoleModeGuard(const ConsoleModeGuard &) = delete;
@@ -78,6 +89,7 @@ class ConsoleModeGuard {
   DWORD saved_ = 0;
   bool armed_ = false;
   bool opened_ = false;
+  UINT savedOutputCp_ = 0;
 };
 #endif
 
@@ -162,6 +174,10 @@ LangSlot OsSystem(LangModuleApi *api, LangSlot *args, int argc) {
 #ifdef _WIN32
     ConsoleModeGuard consoleModeGuard;
     result = system(args[0].value.strVal);
+    // SPEC: exit codes are 0-255. Windows cmd.exe can return arbitrary
+    // values (e.g., 9009 for "command not found"). Mask to 0-255 for
+    // cross-platform consistency.
+    result &= 0xFF;
 #else
     result = system(args[0].value.strVal);
     // Decode wait status per SPEC: exit code 0-255; signal death -> 128+sig
@@ -191,7 +207,7 @@ LangSlot OsSystem(LangModuleApi *api, LangSlot *args, int argc) {
         auto *oc = (OsAsyncContext *)c;
 #ifdef _WIN32
         ConsoleModeGuard consoleModeGuard;
-        oc->resultInt = static_cast<long>(system(oc->cmd));
+        oc->resultInt = static_cast<long>(system(oc->cmd) & 0xFF);
 #else
         int raw = system(oc->cmd);
         if (WIFEXITED(raw)) {
@@ -258,8 +274,17 @@ LangSlot OsPopen(LangModuleApi *api, LangSlot *args, int argc) {
   if (api->heapFrame == nullptr) {
 #ifdef _WIN32
     ConsoleModeGuard consoleModeGuard;
-#endif
+    // Convert UTF-8 command to system ANSI code page (CP_ACP). cmd.exe
+    // interprets command-line args in CP_ACP, so passing UTF-8 garbles
+    // non-ASCII chars (e.g., Chinese "你好" becomes "浣犲ソ"). Converting
+    // to CP_ACP lets cmd.exe read the command correctly. Pipe output is
+    // in CP_ACP, so we convert it back to UTF-8 after reading.
+    std::wstring wcmd = U8ToWide(args[0].value.strVal);
+    std::wstring wmode = U8ToWide(args[1].value.strVal);
+    FILE *fp = _wpopen(wcmd.c_str(), wmode.c_str());
+#else
     FILE *fp = popen(args[0].value.strVal, args[1].value.strVal);
+#endif
     if (fp == nullptr) {
       api->ThrowTypedError(api, "ProcessError", "popen: failed to spawn command");
       return api->MakeString("");
@@ -269,7 +294,25 @@ LangSlot OsPopen(LangModuleApi *api, LangSlot *args, int argc) {
     while (fgets(buf, sizeof(buf), fp) != nullptr) {
       output += buf;
     }
+#ifdef _WIN32
+    _pclose(fp);
+    // If output is not valid UTF-8, convert from system ANSI code page.
+    if (!lang::common::IsValidUtf8(output.data(), output.size())) {
+      int wlen = MultiByteToWideChar(CP_ACP, 0, output.data(), static_cast<int>(output.size()), nullptr, 0);
+      if (wlen > 0) {
+        std::wstring wbuf(static_cast<size_t>(wlen), L'\0');
+        MultiByteToWideChar(CP_ACP, 0, output.data(), static_cast<int>(output.size()), wbuf.data(), wlen);
+        int ulen = WideCharToMultiByte(CP_UTF8, 0, wbuf.data(), wlen, nullptr, 0, nullptr, nullptr);
+        if (ulen > 0) {
+          std::string utf8(static_cast<size_t>(ulen), '\0');
+          WideCharToMultiByte(CP_UTF8, 0, wbuf.data(), wlen, utf8.data(), ulen, nullptr, nullptr);
+          output = utf8;
+        }
+      }
+    }
+#else
     pclose(fp);
+#endif
     if (!lang::common::IsValidUtf8(output.data(), output.size())) {
       api->ThrowTypedError(api, "ValueError", "popen: command output contains invalid UTF-8 bytes");
       return api->MakeString("");
@@ -294,8 +337,10 @@ LangSlot OsPopen(LangModuleApi *api, LangSlot *args, int argc) {
         auto *oc = (OsAsyncContext *)c;
 #ifdef _WIN32
         ConsoleModeGuard consoleModeGuard;
-#endif
+        FILE *fp = _popen(oc->cmd, oc->mode);
+#else
         FILE *fp = popen(oc->cmd, oc->mode);
+#endif
         if (fp == nullptr) {
           oc->errorMsg = strdup("popen failed");
           return;
@@ -305,7 +350,11 @@ LangSlot OsPopen(LangModuleApi *api, LangSlot *args, int argc) {
         while (fgets(buf, sizeof(buf), fp) != nullptr) {
           output += buf;
         }
+#ifdef _WIN32
+        oc->resultInt = static_cast<long>(_pclose(fp));
+#else
         oc->resultInt = static_cast<long>(pclose(fp));
+#endif
         oc->resultStrLen = static_cast<int>(output.size());
         oc->resultStr = (char *)malloc(output.size() + 1);
         memcpy(oc->resultStr, output.c_str(), output.size());

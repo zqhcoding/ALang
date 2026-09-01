@@ -47,9 +47,7 @@ assert(path.baseName("file.txt", "") == "file.txt")
 
 # dirName edge cases
 assert(path.dirName("/") == "/")
-# On Windows, std::filesystem::path handles double-slashes differently
-dn = path.dirName("//usr//bin")
-assert(dn.contains("usr"), "dirName(//usr//bin) should contain 'usr', got: " + dn)
+assert(path.dirName("//usr//bin") == "//usr")
 assert(path.dirName("file") == "")
 
 <: "test_path_cross_platform: ALL PASSED"

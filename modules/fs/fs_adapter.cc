@@ -410,7 +410,20 @@ LangSlot FsOpen(LangModuleApi *api, LangSlot *args, int argc) {
     }
 #endif
   } else {
+#ifdef _WIN32
+    // On Windows, text mode (no 'b') causes ftell to return unreliable
+    // positions due to \r\n translation, even for files written in binary
+    // mode. Since fs.writeFile/writeBytes always use binary mode (no \r\n
+    // in files), open in binary mode internally. The original mode string
+    // is stored in FsContext for return type detection (str vs bytes).
+    std::string binMode(mode);
+    if (!IsBinaryMode(mode)) {
+      binMode += 'b';
+    }
+    fp = PlatformFopen(resolvedPath.c_str(), binMode.c_str());
+#else
     fp = PlatformFopen(resolvedPath.c_str(), mode);
+#endif
   }
   if (fp == nullptr) {
     // .path carries the path as passed by the user (not resolved)
@@ -666,17 +679,6 @@ LangSlot FsFileSeek(LangModuleApi *api, LangSlot *args, int argc) {
     return api->MakeInt(-1);
   }
   // Return new position (per SPEC: seek returns new position)
-#ifdef _WIN32
-  // On Windows text mode, ftell after fseek is unreliable due to \r\n
-  // translation. Flush and use _lseeki64 for the true byte offset.
-  if (!IsBinaryMode(ctx->mode)) {
-    fflush(ctx->fileHandle);
-    long long pos = _lseeki64(_fileno(ctx->fileHandle), 0, SEEK_CUR);
-    if (pos >= 0) {
-      return api->MakeInt(pos);
-    }
-  }
-#endif
   return api->MakeInt(PlatformFileSize(ctx->fileHandle));
 }
 
@@ -687,19 +689,6 @@ LangSlot FsFileTell(LangModuleApi *api, LangSlot *args, int argc) {
     api->ThrowTypedError(api, "OSError", "file.tell: file is not open");
     return api->MakeInt(-1);
   }
-#ifdef _WIN32
-  // On Windows, ftell in text mode returns unreliable positions because the
-  // C runtime adjusts for \r\n translation. For files written in binary mode
-  // (no \r\n), ftell still miscalculates. Fix: flush the FILE* buffer to sync
-  // the fd, then use _lseeki64 on the underlying fd for the true byte offset.
-  if (!IsBinaryMode(ctx->mode)) {
-    fflush(ctx->fileHandle);
-    long long pos = _lseeki64(_fileno(ctx->fileHandle), 0, SEEK_CUR);
-    if (pos >= 0) {
-      return api->MakeInt(pos);
-    }
-  }
-#endif
   return api->MakeInt(PlatformFileSize(ctx->fileHandle));
 }
 

@@ -112,7 +112,13 @@ LangSlot PathDirName(LangModuleApi *api, LangSlot *args, int argc) {
     return api->MakeVoid();
   }
   fs::path p(args[0].value.strVal);
-  return api->MakeString(ToSlash(p.parent_path().string()).c_str());
+  std::string result = ToSlash(p.parent_path().string());
+  // Strip trailing slashes (except for root "/") to match POSIX dirname semantics
+  // (Windows std::filesystem::path keeps trailing slashes in parent_path)
+  while (result.size() > 1 && result.back() == '/') {
+    result.pop_back();
+  }
+  return api->MakeString(result.c_str());
 }
 
 // path.basename(p[, ext]) — filename, optionally strip ext

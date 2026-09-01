@@ -9,6 +9,7 @@ typedef struct FsContext {
   char *path;
   char *mode;
   int isOpen;
+  long long position;  // Logical byte position (tracked manually for Windows text mode)
 } FsContext;
 
 FsContext *FsContextNew(const char *path, const char *mode);
