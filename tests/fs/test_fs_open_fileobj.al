@@ -1,8 +1,16 @@
 # Test fs.open + FileObj methods - SPEC sec.12.3.6
 # Updated to new SPEC semantics: readLine keeps \n, EOF -> void, errors throw.
 import fs
+import sys
+import os
 
-TMP = "/tmp/alang_fs_fileobj_test.txt"
+if sys.platform == "windows" {
+  tmpBase = os.getEnv("TEMP")
+  if tmpBase == "" { tmpBase = "C:\\Windows\\Temp" }
+} else {
+  tmpBase = "/tmp"
+}
+TMP = tmpBase + "/alang_fs_fileobj_test.txt"
 
 # --- open in write mode, write content ---
 fs.writeFile(TMP, "line1\nline2\nline3")

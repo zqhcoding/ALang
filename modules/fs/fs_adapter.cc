@@ -1689,7 +1689,7 @@ LangSlot FsAppendFile(LangModuleApi *api, LangSlot *args, int argc) {
   }
   std::string origPath = args[0].value.strVal;
   std::string resolvedPath = ResolvePath(args[0].value.strVal);
-  FILE *fp = PlatformFopen(resolvedPath.c_str(), "a");
+  FILE *fp = PlatformFopen(resolvedPath.c_str(), "ab");
   if (fp == nullptr) {
     if (errno == ENOENT) {
       ThrowFsErrnoError(api, "FileNotFoundError", "appendFile: parent directory does not exist", origPath, errno);
