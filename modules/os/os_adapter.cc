@@ -337,7 +337,12 @@ LangSlot OsPopen(LangModuleApi *api, LangSlot *args, int argc) {
         auto *oc = (OsAsyncContext *)c;
 #ifdef _WIN32
         ConsoleModeGuard consoleModeGuard;
-        FILE *fp = _popen(oc->cmd, oc->mode);
+        // _popen would reinterpret the UTF-8 command bytes with the ANSI
+        // codepage; convert to UTF-16 so cmd.exe receives non-ASCII chars
+        // verbatim, matching the synchronous path.
+        std::wstring wcmd = U8ToWide(oc->cmd);
+        std::wstring wmode = U8ToWide(oc->mode);
+        FILE *fp = _wpopen(wcmd.c_str(), wmode.c_str());
 #else
         FILE *fp = popen(oc->cmd, oc->mode);
 #endif
@@ -409,8 +414,15 @@ LangSlot OsPopenBytes(LangModuleApi *api, LangSlot *args, int argc) {
   if (api->heapFrame == nullptr) {
 #ifdef _WIN32
     ConsoleModeGuard consoleModeGuard;
-#endif
+    // Convert UTF-8 command to UTF-16 so cmd.exe receives the non-ASCII
+    // chars verbatim; _popen would reinterpret the UTF-8 bytes with the
+    // ANSI codepage (CP_ACP) and garble them.
+    std::wstring wcmd = U8ToWide(args[0].value.strVal);
+    std::wstring wmode = U8ToWide(args[1].value.strVal);
+    FILE *fp = _wpopen(wcmd.c_str(), wmode.c_str());
+#else
     FILE *fp = popen(args[0].value.strVal, args[1].value.strVal);
+#endif
     if (fp == nullptr) {
       return api->MakeBytes(api, "", 0);
     }
@@ -419,7 +431,11 @@ LangSlot OsPopenBytes(LangModuleApi *api, LangSlot *args, int argc) {
     while (fgets(buf, sizeof(buf), fp) != nullptr) {
       output += buf;
     }
+#ifdef _WIN32
+    _pclose(fp);
+#else
     pclose(fp);
+#endif
     return api->MakeBytes(api, output.data(), output.size());
   }
 
@@ -440,8 +456,14 @@ LangSlot OsPopenBytes(LangModuleApi *api, LangSlot *args, int argc) {
         auto *oc = (OsAsyncContext *)c;
 #ifdef _WIN32
         ConsoleModeGuard consoleModeGuard;
-#endif
+        // Convert UTF-8 command to UTF-16 so cmd.exe receives non-ASCII
+        // chars verbatim; _popen would garble them via the ANSI codepage.
+        std::wstring wcmd = U8ToWide(oc->cmd);
+        std::wstring wmode = U8ToWide(oc->mode);
+        FILE *fp = _wpopen(wcmd.c_str(), wmode.c_str());
+#else
         FILE *fp = popen(oc->cmd, oc->mode);
+#endif
         if (fp == nullptr) {
           oc->errorMsg = strdup("popen failed");
           return;
@@ -451,7 +473,11 @@ LangSlot OsPopenBytes(LangModuleApi *api, LangSlot *args, int argc) {
         while (fgets(buf, sizeof(buf), fp) != nullptr) {
           output += buf;
         }
+#ifdef _WIN32
+        oc->resultInt = static_cast<long>(_pclose(fp));
+#else
         oc->resultInt = static_cast<long>(pclose(fp));
+#endif
         oc->resultStrLen = static_cast<int>(output.size());
         oc->resultStr = (char *)malloc(output.size() + 1);
         memcpy(oc->resultStr, output.c_str(), output.size());
