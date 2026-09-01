@@ -166,7 +166,9 @@ class _Handler {
 
     method handle(record) {
         if record["level"] >= _level {
-            record["formatted"] = format(record)
+            # Use this.format explicitly: a bare format(record) would resolve to
+            # the global format(x, spec) intrinsic (SPEC 18.6), not this method.
+            record["formatted"] = this.format(record)
             emit(record)
         }
     }
