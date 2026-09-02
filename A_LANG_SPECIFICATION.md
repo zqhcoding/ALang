@@ -13757,14 +13757,165 @@ Aborting. Set AL_VM_WATCHDOG=off to disable.
 - 长时间 native 计算（如加密）可能触发——此类操作应使用 `CoroBlock` 异步化，或通过 `AL_VM_WATCHDOG_TIMEOUT` 提高超时
 - `time.sleep()` 会在事件循环中阻塞直到定时器到期——测试场景需确保 `AL_VM_WATCHDOG_TIMEOUT` 小于 `sleep` 时长才会触发
 
-### 24.4 系统环境变量
+### 24.4 日志配置（`AL_LOG_*`）
+
+C++ 实现层（词法/语法/编译/VM/运行时）使用一套统一的流式日志系统（`lang/common/logger.h`）。API 风格为 glog 式流式：
+
+```cpp
+LOG_D << "loading module " << name;   // debug
+LOG_I << "module " << name << " loaded";  // info
+LOG_E << "open failed: " << path;     // error
+```
+
+**设计原则：**
+
+- **默认零输出**：默认级别为 `info`，默认目的地为 `stderr`，正常脚本的 stdout 与诊断输出互不干扰；未配置任何 `AL_LOG_*` 变量时，调试级日志在禁用路径上只花一次原子读，流参数（如 `ToString(x)`）完全不求值。
+- **模块名 = 源文件父目录名**：`lang/c/vm/vm.cc` 的日志属于 `vm` 模块。编译期由 `__FILE__` 推导（`constexpr`），运行期无需注册。
+- **运行期配置**：全部通过环境变量控制，无编译期开关；进程启动时读取一次，测试与嵌入式场景可用编程 API（`Init(Config)`）覆盖。
+
+#### 24.4.1 环境变量总表
+
+| 变量 | 默认值 | 取值 | 说明 |
+|------|--------|------|------|
+| `AL_LOG_LEVEL` | `info` | verbose/debug/info/warning/error/fatal | 全局级别阈值（大小写不敏感，非法值回退默认） |
+| `AL_LOG_MODULES` | 未设置 | `模块:级别` 逗号列表 | 模块级覆盖，如 `lexer:debug,vm:off`；`off` 静音该模块；非法段忽略 |
+| `AL_LOG_OUTPUT` | `stderr` | stderr/stdout/split/none | 控制台输出目的地 |
+| `AL_LOG_FILE` | 未设置 | 路径 | 文件 sink 基路径；目录自动逐级创建；无扩展名自动补 `.log` |
+| `AL_LOG_ROTATE` | `size` | size/daily | 轮转模式 |
+| `AL_LOG_FILE_MAX` | `10485760` | 非负整数（字节） | size 模式单文件上限，`0` = 不限 |
+| `AL_LOG_FILE_COUNT` | `10` | ≥1 整数 | 轮转保留的旧文件数 |
+| `AL_LOG_KEEP_DAYS` | `0` | 非负整数（天） | 按 mtime 清理过期日志，`0` = 不清理 |
+| `AL_LOG_FORMAT` | `full` | full/brief/plain | 日志行格式 |
+| `AL_LOG_COLOR` | `auto` | auto/on/off | 控制台着色；auto 按 tty 检测 |
+| `AL_LOG_FLUSH` | `auto` | auto/always/never | 刷盘策略；auto = Warning 及以上每条 flush |
+| `AL_LOG_ASYNC` | `off` | on/off | 后台线程写文件 sink |
+| `AL_LOG_ASYNC_MAX` | `65536` | >0 整数 | 异步队列上限（满则丢弃并计数） |
+
+#### 24.4.2 变量详解
+
+**`AL_LOG_LEVEL`** — 全局阈值，只有级别 ≥ 阈值的日志才输出。七个级别从低到高为 verbose < debug < info < warning < error < fatal。何时调整：排查语言实现层问题时降到 `debug` 或 `verbose`；长跑/生产保持默认 `info`（此时 debug/verbose 全部静默，零 I/O）。非法值（如 `bogus`）回退为 `info`。
+
+**`AL_LOG_MODULES`** — 按模块精细控制，语法为逗号分隔的 `模块名:级别`（冒号两侧空白会被去除）。两条规则：(1) 模块覆盖**可以高于**全局阈值——`AL_LOG_LEVEL=error AL_LOG_MODULES=vm:debug` 时只有 vm 输出 debug；(2) `模块:off` 彻底静音该模块（即使全局为 verbose）。典型场景：全进程 info 级别下单独打开 vm 调度追踪，或静音吵闹的模块。无条目的模块回退全局阈值；没有冒号的段、级别名非法的段直接忽略。
+
+**`AL_LOG_OUTPUT`** — 控制**控制台输出目的地**（stderr/stdout/split/none）。日志默认走 stderr，与程序 stdout 天然隔离；`stdout` 把日志并入标准输出（适合 `2>/dev/null` 场景）；`split` 将 Info 及以下写 stdout、Warning 及以上写 stderr——脚本管道中最有用：`al prog.al | grep 结果` 时正常输出进管道、诊断/错误直接落到终端，互不污染；`none` 关闭控制台输出（配合 `AL_LOG_FILE` 只落文件）。
+
+**`AL_LOG_FILE`** — 启用文件 sink（叠加在控制台 sink 之上，不替代；只想落文件时配 `AL_LOG_OUTPUT=none`）。目录不存在会逐级自动创建；路径最后一段无 `.` 时自动补 `.log`。写入为追加模式，重启不覆盖旧文件。
+
+**`AL_LOG_ROTATE`** — `size`（默认）按字节数轮转；`daily` 按天轮转，文件名为 `基名.YYYYMMDD.log`，跨天首次写入自动切换。
+
+**`AL_LOG_FILE_MAX`** — size 模式下单文件上限（字节）。当前文件写入将超限时：关闭并平移 `基名.log → 基名.1.log → … → 基名.N.log`，新日志写入空的新基名文件。`0` 表示不限制。
+
+**`AL_LOG_FILE_COUNT`** — 轮转后保留的旧文件数量（`.1` 到 `.N`），更旧的在轮转时被覆盖/删除。
+
+**`AL_LOG_KEEP_DAYS`** — 按 mtime 的过期清理：文件 sink 每次重新打开时，删除基名匹配且 mtime 早于 `now - KEEP_DAYS 天` 的轮转日志。`0` = 不清理。用于长期运行机器上的日志卫生。
+
+**`AL_LOG_FORMAT`** — 三种行格式，见 §24.4.3。
+
+**`AL_LOG_COLOR`** — 仅控制台 sink：Warning 黄色、Error 红色、Fatal 亮红。`auto`（默认）在输出为 tty 时着色，重定向/管道自动关闭；`on`/`off` 强制。文件 sink 永不着色。
+
+**`AL_LOG_FLUSH`** — `auto`（默认）：Warning 及以上每条 flush，低级别由 `Flush()`/进程退出兜底；`always` 每条 flush（最安全，最慢）；`never` 从不主动 flush（最快，崩溃可能丢尾部）。
+
+**`AL_LOG_ASYNC`** — `on` 时由后台线程写文件 sink，把文件 I/O 移出 VM 线程（低延迟脚本/高频日志场景）。两个保证：(1) **Error 及以上走同步旁路**，绕过队列直接落盘，崩溃前最后一条错误不丢；(2) 队列满时**丢弃并计数、不阻塞**，队列恢复后补一条 `AL_LOG: dropped N async messages (queue full)`。关闭（默认或切回 off）时队列排空、线程 join。
+
+**`AL_LOG_ASYNC_MAX`** — 异步队列容量。调大降低丢日志概率，调小限制内存占用。
+
+#### 24.4.3 日志行格式
+
+`full`（默认）：
+
+```
+2026-09-02 19:10:30.192 P21027 T9fb9fdae C53003534344 DEBUG [vm.cc:15966 InstCompareLocalConstJumpFalse] CompareLocalConstJumpFalse: op=5, res=0, jumpTo=2
+```
+
+| 字段 | 含义 |
+|------|------|
+| `2026-09-02 19:10:30.192` | 本地时间戳，毫秒精度 |
+| `P21027` | 进程 ID（十进制） |
+| `T9fb9fdae` | 线程 ID（`std::hash<thread::id>` 低 32 位，8 位十六进制） |
+| `C53003534344` | 协程 ID（协程对象地址，十进制）；**不在协程中时整段省略** |
+| `DEBUG` | 级别名（VERBOSE/DEBUG/INFO/WARNING/ERROR/FATAL） |
+| `[vm.cc:15966 InstCompareLocalConstJumpFalse]` | 源文件基名:行号 函数名 |
+| 其余 | 日志消息本体 |
+
+`brief`（时间/级别/位置，适合人读）：
+
+```
+19:10:30.192 D [vm.cc:15966] CompareLocalConstJumpFalse: op=5, res=0, jumpTo=2
+```
+
+`plain`（仅消息本体，适合脚本再加工）：
+
+```
+CompareLocalConstJumpFalse: op=5, res=0, jumpTo=2
+```
+
+#### 24.4.4 模块名清单
+
+模块名 = 源文件父目录名。当前使用日志的模块：
+
+| 模块名 | 源码目录 | 内容 |
+|--------|----------|------|
+| `lexer` | `lang/c/lexer/` | 词法分析 |
+| `parser` | `lang/c/parser/` | 语法分析 |
+| `compiler` | `lang/c/compiler/` | 字节码编译 |
+| `cache` | `lang/c/compiler/cache/` | 字节码缓存 |
+| `vm` | `lang/c/vm/` | 虚拟机、协程调度、事件循环 |
+| `ops` | `lang/ir/ops/` | 张量算子 |
+| `pass` | `lang/ir/pass/` | IR 优化 pass |
+| `tensor` | `lang/ir/tensor/` | 张量表示 |
+| `runtime` | `lang/rt/runtime/` | 图执行器、kernel 库 |
+| `py` | `py/lang_py/` | Python 绑定 |
+| `common` | `lang/common/` | 日志核心自身 |
+| `api` / `cli` | `lang/api/`, `lang/cli/` | C API / 命令行入口 |
+
+同名目录（如两处 `pass`）共用同一模块开关。`modules/` 下的原生模块（独立 `.so`）不使用该日志系统。`lang/common/logger.h` 中无父目录的路径回退为 `core` 模块。
+
+#### 24.4.5 典型用例
+
+```bash
+# 1. 排查 VM/协程调度问题：只打开 vm 模块的 debug 追踪
+AL_LOG_MODULES=vm:debug ./output/bin/al lang/sample/fibonacci_20.al
+
+# 2. 带轮转的文件日志：单文件 10MB、保留 5 份、控制台保持静默
+AL_LOG_OUTPUT=none AL_LOG_FILE=/tmp/alang.log \
+AL_LOG_FILE_MAX=10485760 AL_LOG_FILE_COUNT=5 \
+./output/bin/al agent/lama/main.al
+
+# 3. 全进程 debug 但静音 vm（vm 的调度日志太吵时）
+AL_LOG_LEVEL=debug AL_LOG_MODULES=vm:off ./output/bin/al prog.al
+
+# 4. 默认即低开销长跑：不设任何变量（info 级别 + stderr，禁用路径一次原子读）
+./output/bin/al long_running.al
+```
+
+#### 24.4.6 轮转与清理规则
+
+- **size 模式**：写入将超过 `AL_LOG_FILE_MAX` 时触发平移 `基名.log → .1 → … → .N`（`AL_LOG_FILE_COUNT` 为 N）；产生 `.N+1` 溢出文件时在下次打开时删除。Windows 上 rename 前先删除目标（CRT rename 不覆盖）。
+- **daily 模式**：文件名 `基名.YYYYMMDD.log`，跨天首次写入切换新文件，旧文件保留（不自动删除）。
+- **KEEP_DAYS 清理**：文件 sink 每次打开（含 Init、轮转）时执行一次，删除 `基名*.log` 中 mtime 早于阈值的文件（POSIX `stat` / Windows `GetFileAttributesEx` 级语义），当前正在写的基名文件不受影响。
+
+#### 24.4.7 与其他诊断开关的关系
+
+- **`AL_HTTP_LOG`（http 模块）**：控制第三方 libhv 自带的日志器，写入独立文件 `libhttp.YYYYMMDD.log`，不在 `AL_LOG` 体系内（需 `ENABLE_LIBHV_LOG` 构建开关）。见 §24.3。
+- **`AL_VM_WATCHDOG`**：卡死诊断工具，触发时一次性转储 `al_watchdog_dump.log` 并 abort，不是日志流。见 §24.3.1。
+- **stdlib `logging` 模块**：A-Lang 脚本层的日志 API（`import logging`），输出到脚本 stdout，与本节 C++ 实现层日志互不影响。
+
+#### 24.4.8 性能特性
+
+- 禁用的日志点 = 一次 relaxed 原子读 + 一条高预测命中分支；流式参数（函数调用、字符串拼接）完全不求值。
+- 无模块覆盖时整条快速路径无锁；有覆盖时慢路径查一次互斥锁保护的表。
+- vm 热路径上的局部变量 trace（`InstLoadLocal`/`InstStoreLocal`/`InstDeclareVar`）额外做了**静态缓存门**：首次调用时缓存 `ShouldLog(Verbose)` 结果，之后每条指令只花一次普通内存读；因此这些 trace 为 verbose 级（`AL_LOG_MODULES=vm:debug` 下不出现在热路径，需 `vm:verbose`），且进程启动后修改级别不影响已缓存的门。
+- `AL_LOG_ASYNC=on` 时文件 I/O 在后台线程执行；Error+ 仍同步落盘。
+- 多 DSO 场景（`liblang` 与 Python 扩展 `_py`）各持一份日志单例（OBJECT 库对象复制），环境变量一致则行为一致。
+
+### 24.5 系统环境变量
 
 | 环境变量 | 说明 |
 |----------|------|
 | `HOME` | 用于 `fs` 模块中 `~` 路径展开 |
 | `USERPROFILE` | Windows 上 `HOME` 未设置时 `~` 路径展开的回退 |
 
-### 24.5 运行时访问
+### 24.6 运行时访问
 
 在 A-Lang 代码中通过 `os` 模块读写环境变量：
 
