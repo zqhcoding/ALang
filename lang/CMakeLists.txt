@@ -31,12 +31,13 @@ include_directories(${CMAKE_CURRENT_SOURCE_DIR}/ir)
 include_directories(${CMAKE_CURRENT_SOURCE_DIR}/rt)
 include_directories(${CMAKE_CURRENT_SOURCE_DIR}/api)
 
-# Add compiler, ir, and runtime directories
+# Add compiler, ir, runtime, and common directories
+add_subdirectory(common)
 add_subdirectory(c)
 add_subdirectory(ir)
 add_subdirectory(rt)
 
-set(ALANG_OBJ lexer_obj parser_obj pass_obj compiler_obj vm_obj tensor_obj runtime_obj ops_obj ir_pass_obj native_obj jit_obj)
+set(ALANG_OBJ common_obj lexer_obj parser_obj pass_obj compiler_obj vm_obj tensor_obj runtime_obj ops_obj ir_pass_obj native_obj jit_obj)
 if(NOT WIN32)
   list(APPEND ALANG_OBJ dl)
 endif()

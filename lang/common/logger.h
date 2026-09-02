@@ -14,67 +14,207 @@
  * limitations under the License.
  */
 
+// Unified logging core for the A-Lang C++ implementation (lang/, py/).
+//
+// Stream style (glog-like), type safe, no third-party dependencies:
+//
+//   LOG_D << "loading module " << name;            // debug
+//   LOG_I << "module " << name << " loaded";       // info
+//   LOG_E << "open failed: " << path;              // error
+//
+// Disabled log sites skip argument evaluation entirely (the glog
+// conditional-expression trick), so a filtered site costs one atomic load.
+//
+// Runtime configuration is environment driven (AL_LOG_* prefix), see
+// A_LANG_SPECIFICATION.md section 24 for the full reference:
+//
+//   AL_LOG_LEVEL    global threshold (default: info)
+//   AL_LOG_MODULES  per-module overrides, e.g. "lexer:debug,vm:off"
+//   AL_LOG_OUTPUT   console destination: stderr|stdout|split|none
+//   AL_LOG_FILE     file sink base path (enables file output)
+//   ...             rotation / cleanup / format / color / flush / async
+//
+// The module name is derived from __FILE__ (parent directory name) at
+// compile time; sources outside a named directory map to "core".
+
 #ifndef __COMMON_LOGGER_H__
 #define __COMMON_LOGGER_H__
 
-#include <string>
-#include <iomanip>
-#include <iostream>
+#include <atomic>
+#include <cstdint>
+#include <map>
 #include <sstream>
+#include <string>
+#include <string_view>
 
-class Cout {
- public:
-  Cout() = default;
-  ~Cout() { std::cout << std::endl; }
+namespace lang::log {
 
-  template <typename T>
-  Cout &operator<<(const T &val) noexcept {
-    std::cout << val;
-    return *this;
-  }
+enum class Level : int {
+  Off = -1,  // only used as a module override value (AL_LOG_MODULES=mod:off)
+  Verbose = 0,
+  Debug = 1,
+  Info = 2,
+  Warning = 3,
+  Error = 4,
+  Fatal = 5,
 };
 
-class Cerr {
- public:
-  Cerr() = default;
-  ~Cerr() { std::cerr << std::endl; }
+enum class Output : int { Stderr, Stdout, Split, None };
+enum class RotateMode : int { Size, Daily };
+enum class Format : int { Full, Brief, Plain };
+enum class ColorMode : int { Auto, On, Off };
+enum class FlushMode : int { Auto, Always, Never };
 
-  template <typename T>
-  Cerr &operator<<(const T &val) noexcept {
-    std::cerr << val;
-    return *this;
-  }
+struct Config {
+  Level level = Level::Info;
+  std::map<std::string, Level> moduleOverrides;
+  Output output = Output::Stderr;
+  std::string filePath;  // empty = file sink disabled
+  RotateMode rotate = RotateMode::Size;
+  size_t fileMaxBytes = 10u * 1024u * 1024u;  // 0 = unlimited
+  int fileCount = 10;                         // rotated files kept
+  int keepDays = 0;                           // 0 = no age-based cleanup
+  Format format = Format::Full;
+  ColorMode color = ColorMode::Auto;
+  FlushMode flush = FlushMode::Auto;  // auto: flush Warning and above
+  bool async = false;                 // background thread writes the file sink
+  size_t asyncMax = 65536;            // bounded queue capacity
 };
 
-static inline std::string GetTime() {
-  auto t = time(0);
-  tm lt;
-#ifdef _WIN32
-  localtime_s(&lt, &t);
+// Parses the AL_LOG_* environment variables; unknown or invalid values fall
+// back to defaults. Exposed for tests.
+Config ConfigFromEnv();
+
+// Programmatic initialization (tests / embedders). May be called instead of
+// the lazy environment-based init triggered by the first ShouldLog() call;
+// whichever runs first wins, later calls re-apply the given config.
+void Init(const Config &cfg);
+
+void SetLevel(Level level);
+
+// Fast gate used by the LOG_* macros. The disabled path is fully inline: one
+// relaxed atomic load and no module-name work (the module is only derived
+// from __FILE__ when module overrides are actually configured). Backing
+// state lives in logger.cc, is statically initialized to the default config
+// (threshold Info, no module overrides), and is re-applied from the
+// environment at static-init time.
+//
+// g_gate packing: bits [3:0] = global threshold + 2 (8 encodes Level::Off =
+// everything disabled), bit 4 = module overrides present.
+extern std::atomic<uint32_t> g_gate;
+
+bool ModuleOverrideAllows(Level level, std::string_view module);
+
+// Branch prediction hint: log sites are expected to be disabled (the default
+// config), so the compiler keeps the emission code out of the hot path.
+#if defined(__GNUC__) || defined(__clang__)
+#define LANG_LOG_EXPECT(expr, val) (__builtin_expect(!!(expr), (val)))
 #else
-  localtime_r(&t, &lt);
+#define LANG_LOG_EXPECT(expr, val) (expr)
 #endif
-  std::stringstream ss;
-  ss << (lt.tm_year + 1900) << '-' << (lt.tm_mon + 1) << '-' << std::setfill('0') << std::setw(2) << lt.tm_mday << ' '
-     << std::setw(2) << lt.tm_hour << ':' << std::setw(2) << lt.tm_min << ':' << std::setw(2) << lt.tm_sec;
-  return ss.str();
+
+// Returns the parent directory name of a source path ("lang/c/vm/vm.cc" ->
+// "vm"). Constexpr over the __FILE__ literal; handles both '/' and '\\'
+// separators. Paths without a parent directory map to "core".
+constexpr std::string_view ModuleName(const char *path) {
+  const char *last = nullptr;
+  const char *prev = nullptr;
+  for (const char *p = path; *p != '\0'; ++p) {
+    if (*p == '/' || *p == '\\') {
+      prev = last;
+      last = p;
+    }
+  }
+  if (last == nullptr) {
+    return std::string_view("core", 4);
+  }
+  if (prev == nullptr) {
+    return std::string_view(path, static_cast<size_t>(last - path));
+  }
+  return std::string_view(prev + 1, static_cast<size_t>(last - prev - 1));
 }
 
-#define LOG_OUT Cout() << GetTime() << " [" << __FILE__ << ':' << __LINE__ << ' ' << __FUNCTION__ << "] "
+inline bool ShouldLog(Level level, const char *file) {
+  const uint32_t gate = g_gate.load(std::memory_order_relaxed);
+  if (LANG_LOG_EXPECT((gate & 0x10u) == 0, 1)) {
+    // No module overrides: the threshold compare alone decides (Off = 8
+    // disables every level via the same unsigned compare).
+    return static_cast<uint32_t>(static_cast<int>(level) + 2) >= (gate & 0xFu);
+  }
+  // Overrides configured: the per-module table may raise a module above the
+  // global threshold, so every site defers to the slow path.
+  return ModuleOverrideAllows(level, ModuleName(file));
+}
 
-#define LOG_ERROR Cerr() << GetTime() << " [" << __FILE__ << ':' << __LINE__ << ' ' << __FUNCTION__ << "] error: "
+// Emits one already-formatted message (called by Sink's destructor).
+void Write(Level level, std::string_view module, const char *file, int line, const char *func, const std::string &msg);
 
-#define LOG_WARNING Cerr() << GetTime() << " [" << __FILE__ << ':' << __LINE__ << ' ' << __FUNCTION__ << "] warning: "
+void Flush();
+void Shutdown();
 
-#define NO_LOG_OUT \
-  while (false) Cout()
+// Coroutine tag for log lines; 0 means "not in a coroutine" (field omitted).
+void SetCoroutineId(uint64_t id);
+uint64_t GetCoroutineId();
 
-#define NO_LOG_ERROR \
-  while (false) Cerr()
+// Buffered stream collected by one log statement; the destructor forwards the
+// rendered line to Write(). Only constructed when the level check passed.
+//
+// The constructor is defined out-of-line in logger.cc on purpose: an inline
+// std::ostringstream construction would be expanded at every log site and
+// bloat hot instruction handlers by several KB each.
+class Sink {
+ public:
+  Sink(Level level, const char *file, int line, const char *func);
 
-#ifndef DEBUG_LOG_OUT
-#undef LOG_OUT
-#define LOG_OUT NO_LOG_OUT
-#endif
+  template <typename T>
+  Sink &operator<<(const T &val) {
+    buf_ << val;
+    return *this;
+  }
+  Sink &operator<<(std::ostream &(*manip)(std::ostream &)) {
+    buf_ << manip;
+    return *this;
+  }
+
+  ~Sink();
+
+ private:
+  Level level_;
+  const char *file_;
+  int line_;
+  const char *func_;
+  std::ostringstream buf_;
+
+  Sink(const Sink &) = delete;
+  Sink &operator=(const Sink &) = delete;
+};
+
+// Absorbs the fully rendered `Sink << ...` chain so both arms of the macro
+// conditional have type void (classic glog trick).
+struct Voidify {
+  void operator&(Sink &) const {}
+  void operator&(const Sink &) const {}
+};
+
+}  // namespace lang::log
+
+#define LOG_IMPL(level)                                            \
+  (!LANG_LOG_EXPECT(::lang::log::ShouldLog((level), __FILE__), 0)) \
+    ? (void)0                                                      \
+    : ::lang::log::Voidify() & ::lang::log::Sink((level), __FILE__, __LINE__, __func__)
+
+#define LOG_V LOG_IMPL(::lang::log::Level::Verbose)
+#define LOG_D LOG_IMPL(::lang::log::Level::Debug)
+#define LOG_I LOG_IMPL(::lang::log::Level::Info)
+#define LOG_W LOG_IMPL(::lang::log::Level::Warning)
+#define LOG_E LOG_IMPL(::lang::log::Level::Error)
+#define LOG_F LOG_IMPL(::lang::log::Level::Fatal)
+
+// Transitional shims so existing LOG_* call sites compile unchanged. They are
+// migrated to LOG_D/LOG_E/LOG_W in a follow-up commit and must not be used in
+// new code.
+#define LOG_OUT LOG_D
+#define LOG_ERROR LOG_E
+#define LOG_WARNING LOG_W
 
 #endif  // __COMMON_LOGGER_H__

@@ -68,9 +68,12 @@ if(MSVC)
     # C++ symbols (VM, ops, etc.) are embedded but not exported. To avoid
     # duplicate symbols between lang.dll and the static obj libs, compile
     # c_api.cc directly into _py and link the obj libs (same approach as al).
-    set(_ALANG_OBJ lexer_obj parser_obj pass_obj compiler_obj vm_obj tensor_obj runtime_obj ops_obj ir_pass_obj native_obj jit_obj)
+    set(_ALANG_OBJ common_obj lexer_obj parser_obj pass_obj compiler_obj vm_obj tensor_obj runtime_obj ops_obj ir_pass_obj native_obj jit_obj)
     target_sources(_py PRIVATE ${PROJECT_SOURCE_DIR}/lang/api/c_api.cc)
     target_link_libraries(_py PRIVATE ${_ALANG_OBJ})
 else()
     target_link_libraries(_py PUBLIC lang)
+    # logger.cc symbols (LOG_* macros in pybind11_api.cc) are hidden inside
+    # lang.so, so the object library must be linked into _py directly.
+    target_link_libraries(_py PRIVATE common_obj)
 endif()
