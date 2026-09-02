@@ -8,6 +8,7 @@
 
 #include <cstdlib>
 #include <cstring>
+#include <cmath>
 #include <queue>
 #include <mutex>
 #include <condition_variable>
@@ -79,8 +80,12 @@ static void HttpDoRequestSync(HttpRequestTask *task) {
     req->method = HTTP_GET;
   }
   req->url = task->url;
-  req->timeout = static_cast<uint16_t>(task->timeoutSec);
-  req->connect_timeout = static_cast<uint16_t>(task->connectTimeoutSec);
+  // libhv stores timeout/connect_timeout as uint16_t SECONDS; 0 means "not
+  // set" and falls back to libhv defaults (10s connect). Round fractional
+  // seconds UP so e.g. connectTimeout=0.001 becomes 1s instead of truncating
+  // to 0 and silently blocking for the 10s default on unroutable hosts.
+  req->timeout = static_cast<uint16_t>(std::ceil(task->timeoutSec));
+  req->connect_timeout = static_cast<uint16_t>(std::ceil(task->connectTimeoutSec));
 
   if (!task->body.empty()) {
     req->body = task->body;
@@ -257,9 +262,10 @@ static void HttpDoPostStreamSync(HttpStreamTask *task) {
   // so this is a per-recv idle timeout -- callers pass a generous value for
   // long-spaced streaming chunks (e.g. LLM token generation). req->connect_timeout
   // bounds the connect phase. Stock libhv API only -- no custom recv-timeout
-  // export needed.
-  req->timeout = static_cast<uint16_t>(task->timeoutSec);
-  req->connect_timeout = static_cast<uint16_t>(task->connectTimeoutSec);
+  // setter needed. Round fractional seconds UP (uint16_t seconds; 0 = unset
+  // falls back to libhv defaults).
+  req->timeout = static_cast<uint16_t>(std::ceil(task->timeoutSec));
+  req->connect_timeout = static_cast<uint16_t>(std::ceil(task->connectTimeoutSec));
 
   if (!task->body.empty()) {
     req->body = task->body;
