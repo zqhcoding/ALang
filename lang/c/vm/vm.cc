@@ -700,8 +700,14 @@ static void StdinReadyCallback(void *vmCtx, int fd, uint32_t events) {
         }
       }
     }
+    // Strip a leading UTF-8 BOM before deciding whether to push. A parent that
+    // pipes input through a UTF-8 StreamWriter (e.g. .NET's StandardInput,
+    // which emits a BOM preamble) may write only the 3-byte BOM before closing
+    // the pipe; treating that stripped-to-empty chunk as input would push a
+    // false "" EOF sentinel and wake feedInput-driven coroutines with void
+    // before the feeder runs. Only push when real bytes remain.
+    StripStdinBom(pipeChunk);
     if (!pipeChunk.empty()) {
-      StripStdinBom(pipeChunk);
       vm->PushInputQueue(std::move(pipeChunk));
     }
   }
