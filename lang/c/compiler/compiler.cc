@@ -4194,6 +4194,11 @@ bool Compiler::CompileTry(StmtConstPtr stmt) {
   }
   const size_t catchCount = tryStmt.catchCount;
   const bool hasFinally = (tryStmt.finallyLen > 0);
+  // Total number of exception handlers pushed onto the VM stack: one per catch
+  // clause plus one for the finally handler (if any). tryDepth_ must track this
+  // exact count so return/break/continue emit enough Inst_TryExit to avoid
+  // leaking handlers (which would otherwise corrupt later exception routing).
+  const size_t handlerCount = catchCount + (hasFinally ? 1 : 0);
 
   // Compute catch variable symbol indices upfront
   std::vector<ssize_t> catchVarIndices(catchCount, -1);
@@ -4232,14 +4237,14 @@ bool Compiler::CompileTry(StmtConstPtr stmt) {
   }
 
   // --- Compile try body ---
-  ++tryDepth_;
+  tryDepth_ += handlerCount;
   for (size_t i = 0; i < tryStmt.tryLen; ++i) {
     CallStmtHandler(tryStmt.tryBody[i]);
   }
-  --tryDepth_;
+  tryDepth_ -= handlerCount;
 
-  // --- Normal path: pop all catch handlers, inline finally, jump past ---
-  for (size_t i = catchCount; i > 0; --i) {
+  // --- Normal path: pop all catch handlers + finally handler, inline finally, jump past ---
+  for (size_t i = 0; i < handlerCount; ++i) {
     AddInstruction(
       {.inst = Inst_TryExit, .offset = 0, .lineno = tryLineno, .colStart = stmt->columnStart, .colLen = tryColLen});
   }
