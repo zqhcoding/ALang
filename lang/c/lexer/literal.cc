@@ -359,7 +359,7 @@ Token FindLiteral(const char *start) {
     return token;
   } else {
 #ifdef DEBUG
-    LOG_OUT << "match nothing, " << start;
+    LOG_D << "match nothing, " << start;
 #endif
   }
   return Token{.type = TokenType_End, .start = start, .len = 0};

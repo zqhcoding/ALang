@@ -46,7 +46,7 @@ std::string BundleCache::ReadString(std::istream &in) {
 bool BundleCache::SaveManifest(const std::string &manifestPath, const BundleManifest &manifest) {
   std::ofstream out(manifestPath, std::ios::binary);
   if (!out) {
-    LOG_ERROR << "Failed to open manifest for writing: " << manifestPath;
+    LOG_E << "Failed to open manifest for writing: " << manifestPath;
     return false;
   }
 
@@ -69,27 +69,27 @@ bool BundleCache::SaveManifest(const std::string &manifestPath, const BundleMani
   }
 
   out.close();
-  LOG_OUT << "Saved bundle manifest: " << manifestPath << " (" << manifest.modules.size() << " modules)";
+  LOG_D << "Saved bundle manifest: " << manifestPath << " (" << manifest.modules.size() << " modules)";
   return true;
 }
 
 bool BundleCache::LoadManifest(const std::string &manifestPath, BundleManifest &manifest) {
   std::ifstream in(manifestPath, std::ios::binary);
   if (!in) {
-    LOG_ERROR << "Failed to open manifest for reading: " << manifestPath;
+    LOG_E << "Failed to open manifest for reading: " << manifestPath;
     return false;
   }
 
   // Read header
   uint32_t magic = ReadU32(in);
   if (magic != kBundleMagic) {
-    LOG_ERROR << "Invalid bundle manifest magic number";
+    LOG_E << "Invalid bundle manifest magic number";
     return false;
   }
 
   uint32_t version = ReadU32(in);
   if (version != kBundleVersion) {
-    LOG_ERROR << "Bundle manifest version mismatch: expected " << kBundleVersion << ", got " << version;
+    LOG_E << "Bundle manifest version mismatch: expected " << kBundleVersion << ", got " << version;
     return false;
   }
 
@@ -110,7 +110,7 @@ bool BundleCache::LoadManifest(const std::string &manifestPath, BundleManifest &
   }
 
   in.close();
-  LOG_OUT << "Loaded bundle manifest: " << manifestPath << " (" << moduleCount << " modules)";
+  LOG_D << "Loaded bundle manifest: " << manifestPath << " (" << moduleCount << " modules)";
   return true;
 }
 

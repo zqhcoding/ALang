@@ -43,7 +43,7 @@ Parser::~Parser() {
     delete lexer_;
     lexer_ = nullptr;
   }
-  LOG_OUT << "Call ~Parser";
+  LOG_D << "Call ~Parser";
 }
 
 ExprPtr Parser::ParseExpr() {
@@ -288,7 +288,7 @@ ExprPtr Parser::ParseGroupedExpr() {
     }
 
     RemoveToken();  // consume )
-    LOG_OUT << "Parsed grouped expression: (expr)";
+    LOG_D << "Parsed grouped expression: (expr)";
     return expr;  // Return the inner expression directly (unwrap grouping)
   }
   return nullptr;
@@ -808,7 +808,7 @@ ExprPtr Parser::ParsePrimary() {
       return nullptr;
     }
   }
-  LOG_OUT << LineString() << ", not match nothing, token: " << ToString(CurrentToken());
+  LOG_D << LineString() << ", not match nothing, token: " << ToString(CurrentToken());
   return nullptr;
 }
 
@@ -1849,14 +1849,14 @@ StmtPtr Parser::ParseTry() {
 
   // Parse try body: { ... }
   if (!StmtPattern::GraphPattern::MatchBodyStart(CurrentToken())) {
-    LOG_ERROR << "expected { after try";
+    LOG_E << "expected { after try";
     return nullptr;
   }
   RemoveToken();  // {
   Stmts tryBody;
   ParseStmts(&tryBody);
   if (!StmtPattern::GraphPattern::MatchBodyEnd(CurrentToken())) {
-    LOG_ERROR << "expected } after try body";
+    LOG_E << "expected } after try body";
     return nullptr;
   }
   RemoveToken();  // }
@@ -1877,7 +1877,7 @@ StmtPtr Parser::ParseTry() {
       // Not bare: parse variable name
       auto varToken = CurrentToken();
       if (varToken == nullptr || varToken->type != TokenType_Identifier) {
-        LOG_ERROR << "expected variable name or { after catch";
+        LOG_E << "expected variable name or { after catch";
         return nullptr;
       }
       clause.catchVar = MakeNameExpr(varToken);
@@ -1890,7 +1890,7 @@ StmtPtr Parser::ParseTry() {
         // Parse type expression (type name, possibly parameterized)
         clause.typeName = ParseTypeExpr();
         if (clause.typeName == nullptr) {
-          LOG_ERROR << "expected type name after : in catch";
+          LOG_E << "expected type name after : in catch";
           return nullptr;
         }
       }
@@ -1899,16 +1899,16 @@ StmtPtr Parser::ParseTry() {
     // Parse catch body: { ... }
     if (!StmtPattern::GraphPattern::MatchBodyStart(CurrentToken())) {
       if (clause.catchVar != nullptr) {
-        LOG_ERROR << "expected { after catch variable";
+        LOG_E << "expected { after catch variable";
       } else {
-        LOG_ERROR << "expected { after catch";
+        LOG_E << "expected { after catch";
       }
       return nullptr;
     }
     RemoveToken();  // {
     ParseStmts(&clause.body);
     if (!StmtPattern::GraphPattern::MatchBodyEnd(CurrentToken())) {
-      LOG_ERROR << "expected } after catch body";
+      LOG_E << "expected } after catch body";
       return nullptr;
     }
     RemoveToken();  // }
@@ -1922,13 +1922,13 @@ StmtPtr Parser::ParseTry() {
     RemoveToken();  // finally
 
     if (!StmtPattern::GraphPattern::MatchBodyStart(CurrentToken())) {
-      LOG_ERROR << "expected { after finally";
+      LOG_E << "expected { after finally";
       return nullptr;
     }
     RemoveToken();  // {
     ParseStmts(&finallyBody);
     if (!StmtPattern::GraphPattern::MatchBodyEnd(CurrentToken())) {
-      LOG_ERROR << "expected } after finally body";
+      LOG_E << "expected } after finally body";
       return nullptr;
     }
     RemoveToken();  // }
@@ -2137,13 +2137,13 @@ bool Parser::ParseStmts(StmtsPtr stmts) {
     TokenConstPtr lastToken = CurrentToken();
     StmtPtr stmt = ParserCode();
     if (stmt != nullptr) {
-      LOG_OUT << "stmt: " << ToString(stmt);
+      LOG_D << "stmt: " << ToString(stmt);
       (void)stmts->emplace_back(std::move(stmt));
     } else if (lastToken == CurrentToken()) {  // Infinite loop, break.
       return false;
     } else {
       if (CurrentToken() != nullptr) {
-        LOG_OUT << "notice: handle partial tokens. last token: " << LineString(lastToken) << ": " << ToString(lastToken)
+        LOG_D << "notice: handle partial tokens. last token: " << LineString(lastToken) << ": " << ToString(lastToken)
                 << ", current token: " << LineString(CurrentToken()) << ": " << ToString(CurrentToken());
       }
     }

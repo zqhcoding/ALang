@@ -91,7 +91,7 @@ void ProcessTupleGetItem(ALTensor *tupleGetItemNode) {
   CHECK_IF_NULL(tupleGetItemNode)
   CHECK_IF_FAIL(tupleGetItemNode->input[kFirstInput]->type == tensor::Type_Tensor);
   auto index = static_cast<size_t>(GetValue<int64_t>(tupleGetItemNode->input[kSecondInput]));
-  LOG_OUT << "Run Op_tuple_getitem, tensor: " << tupleGetItemNode
+  LOG_D << "Run Op_tuple_getitem, tensor: " << tupleGetItemNode
           << ", input_tensor: " << tupleGetItemNode->input[kFirstInput]
           << ", index_tensor: " << tupleGetItemNode->input[kSecondInput] << ", index: " << index;
   CHECK_IF_FAIL(index < tupleGetItemNode->input[kFirstInput]->shape[0]);
@@ -137,7 +137,7 @@ GraphExecutor::~GraphExecutor() {
 
 // Start building graph.
 void GraphExecutor::BeginGraph(const std::string &name) {
-  LOG_OUT << "Begin graph building";
+  LOG_D << "Begin graph building";
   CHECK_IF_FAIL(graph_ == nullptr);
   CHECK_IF_NULL(context_);
   graph_ = tensor::NewALGraph(context_);
@@ -146,7 +146,7 @@ void GraphExecutor::BeginGraph(const std::string &name) {
 
 // Finish building graph.
 void GraphExecutor::EndGraph() {
-  LOG_OUT << "End graph building";
+  LOG_D << "End graph building";
   CHECK_IF_NULL(graph_);
   CHECK_IF_FAIL(graph_->nodeSize > 0);
   AddReturn();
@@ -154,7 +154,7 @@ void GraphExecutor::EndGraph() {
 
 // Finish building graph.
 void GraphExecutor::OptGraph() {
-  LOG_OUT << "Opt graph";
+  LOG_D << "Opt graph";
   CHECK_IF_NULL(graph_);
   ir::pass::TensorCreator tensorCreator =
     std::bind((ALTensor * (GraphExecutor::*)(ops::Op, ALTensor **, size_t)) & GraphExecutor::AddTensor, this,
@@ -186,13 +186,13 @@ void GraphExecutor::BuildKernels() {
 
 // Add a parameter for graph.
 void GraphExecutor::AddParameter(ALTensor *param) {
-  LOG_OUT << "Add parameter: " << param << " for graph: " << graph_;
+  LOG_D << "Add parameter: " << param << " for graph: " << graph_;
   tensor::AddParameter(graph_, param);
 }
 
 // Add parameters for graph.
 void GraphExecutor::AddParameters(const std::vector<ALTensor *> &params) {
-  LOG_OUT << "Add parameters[" << params.size() << "] for graph: " << graph_;
+  LOG_D << "Add parameters[" << params.size() << "] for graph: " << graph_;
   for (const auto &param : params) {
     tensor::AddParameter(graph_, param);
   }
@@ -200,7 +200,7 @@ void GraphExecutor::AddParameters(const std::vector<ALTensor *> &params) {
 
 // Add a const tensor.
 ALTensor *GraphExecutor::AddTensor(tensor::Type type, size_t dim, const tensor::ShapeArray &shape, void *data) {
-  LOG_OUT << "Add const tensor";
+  LOG_D << "Add const tensor";
   CHECK_IF_NULL(context_);
   auto *tensor = tensor::NewALTensor(context_, type, dim, shape, data);
   CHECK_IF_NULL(tensor);
@@ -212,7 +212,7 @@ ALTensor *GraphExecutor::AddTensor(tensor::Type type, size_t dim, const tensor::
 
 // Add tensor for graph
 void GraphExecutor::AddTensor(ALTensor *tensor) {
-  LOG_OUT << "Add const tensor";
+  LOG_D << "Add const tensor";
   CHECK_IF_NULL(context_);
   CHECK_IF_NULL(tensor);
   CHECK_IF_NULL(graph_);
@@ -221,9 +221,9 @@ void GraphExecutor::AddTensor(ALTensor *tensor) {
 
 // Add operation result tensor.
 ALTensor *GraphExecutor::AddTensor(ops::Op op, ALTensor **start, size_t size) {
-  LOG_OUT << "Add tensor";
+  LOG_D << "Add tensor";
   const auto tensorListSize = size;
-  LOG_OUT << "tensor input size: " << tensorListSize;
+  LOG_D << "tensor input size: " << tensorListSize;
   CHECK_IF_FAIL(tensorListSize <= DA_TENSOR_MAX_INPUT);
   CHECK_IF_NULL(context_);
   auto *tensor = tensor::NewALTensor(context_);
@@ -240,8 +240,8 @@ ALTensor *GraphExecutor::AddTensor(ops::Op op, ALTensor **start, size_t size) {
 
 // Add operation result tensor.
 ALTensor *GraphExecutor::AddTensor(ops::Op op, const std::vector<ALTensor *> &inputs) {
-  LOG_OUT << "Add tensor";
-  LOG_OUT << "tensor input size: " << inputs.size();
+  LOG_D << "Add tensor";
+  LOG_D << "tensor input size: " << inputs.size();
   CHECK_IF_FAIL(inputs.size() <= DA_TENSOR_MAX_INPUT);
   CHECK_IF_NULL(context_);
   auto *tensor = tensor::NewALTensor(context_);
@@ -258,7 +258,7 @@ ALTensor *GraphExecutor::AddTensor(ops::Op op, const std::vector<ALTensor *> &in
 
 // Add return node.
 ALTensor *GraphExecutor::AddReturn() {
-  LOG_OUT << "Add return";
+  LOG_D << "Add return";
   CHECK_IF_NULL(context_);
   auto *tensor = tensor::NewALTensor(context_);
   CHECK_IF_NULL(tensor);
@@ -273,7 +273,7 @@ ALTensor *GraphExecutor::AddReturn() {
 
 // Add tensor list to tensor.
 void GraphExecutor::CastToTensorList(ALTensor *tensor, size_t len) {
-  LOG_OUT << "Add tensor list";
+  LOG_D << "Add tensor list";
   CHECK_IF_NULL(context_);
   CHECK_IF_NULL(tensor);
   tensor->type = tensor::Type_Tensor;
@@ -338,7 +338,7 @@ void GraphExecutor::RecordTensorRefCount() {
 
 // Run the built graph.
 void GraphExecutor::RunGraph(bool isDynamic) {
-  LOG_OUT << "Run graph, isDynamic: " << isDynamic;
+  LOG_D << "Run graph, isDynamic: " << isDynamic;
   CHECK_IF_NULL(context_);
   CHECK_IF_NULL(graph_);
   CHECK_IF_NULL(recycler_);
@@ -348,7 +348,7 @@ void GraphExecutor::RunGraph(bool isDynamic) {
 
 #ifdef SERIAL
   for (size_t i = 0; i < graph_->nodeSize; ++i) {
-    LOG_OUT << "Run tensor, ops." << ops::ToStr(graph_->node[i]->op) << ", ALTensor: " << graph_->node[i]
+    LOG_D << "Run tensor, ops." << ops::ToStr(graph_->node[i]->op) << ", ALTensor: " << graph_->node[i]
             << ", index: " << i;
     RunTensor(graph_->node[i]);
   }
@@ -423,7 +423,7 @@ void GraphExecutor::RunGraph(bool isDynamic) {
 #ifdef DUMP
 // Run the built graph.
 void GraphExecutor::DumpGraph() {
-  LOG_OUT << "Run graph";
+  LOG_D << "Run graph";
   CHECK_IF_NULL(context_);
   CHECK_IF_NULL(graph_);
 
@@ -476,7 +476,7 @@ void GraphExecutor::DumpGraph() {
     }
 
     if (nodeNumMap_.count(tensorNode) == 0) {
-      LOG_ERROR << "Failed to find tensor number for " << tensorNode;
+      LOG_E << "Failed to find tensor number for " << tensorNode;
       exit(EXIT_FAILURE);
     }
     std::cout << "  %" << nodeNumMap_[tensorNode];

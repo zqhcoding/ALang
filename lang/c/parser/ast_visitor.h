@@ -28,12 +28,12 @@ class NodeVisitor {
  public:
   virtual void Visit(StmtConstPtr stmt) {
     if (stmt == nullptr) {
-      LOG_ERROR << "Null stmt node.";
+      LOG_E << "Null stmt node.";
       return;
     }
     switch (stmt->type) {
       case StmtType_End: {
-        LOG_ERROR << "Invalid stmt node.";
+        LOG_E << "Invalid stmt node.";
         break;
       }
       case StmtType_Return: {
@@ -146,13 +146,13 @@ class NodeVisitor {
 
   virtual void Visit(ExprConstPtr expr) {
     if (expr == nullptr) {
-      LOG_ERROR << "Null expr node.";
+      LOG_E << "Null expr node.";
       return;
     }
 
     switch (expr->type) {
       case ExprType_End: {
-        LOG_ERROR << "Invalid expr node.";
+        LOG_E << "Invalid expr node.";
         break;
       }
       case ExprType_AnonFunc: {

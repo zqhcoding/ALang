@@ -94,7 +94,7 @@ inline size_t DataTypeSize(lang::tensor::Type dtype) {
     case lang::tensor::Type_I64:
       return sizeof(int64_t);
     default:
-      LOG_ERROR << "Unknown data type: " << dtype;
+      LOG_E << "Unknown data type: " << dtype;
       exit(EXIT_FAILURE);
   }
 }

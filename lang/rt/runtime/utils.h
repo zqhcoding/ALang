@@ -34,12 +34,12 @@ extern const std::set<ops::Op> forceResizeOpsSet;
 template <typename T>
 const T GetValue(const ALTensor *tensor) {
   if (tensor->tensorType != tensor::HOST_TENSOR || tensor->dim != 0) {
-    LOG_ERROR << "Input ALTensor is not HOST_TENSOR or is not a scalar";
+    LOG_E << "Input ALTensor is not HOST_TENSOR or is not a scalar";
     exit(EXIT_FAILURE);
   }
 
   const T *dataPtr = reinterpret_cast<const T *>(tensor->data);
-  LOG_OUT << "GetValue for ALTensor: " << tensor << ", dataPtr: " << dataPtr;
+  LOG_D << "GetValue for ALTensor: " << tensor << ", dataPtr: " << dataPtr;
   CHECK_IF_NULL(dataPtr);
   return *dataPtr;
 }
@@ -69,7 +69,7 @@ inline size_t GetALTensorOuputFromInputIndex(ALTensor *node) {
   CHECK_IF_NULL(node);
   auto iter = opsOutputFromInputIndex.find(node->op);
   if (iter == opsOutputFromInputIndex.end()) {
-    LOG_ERROR << "Can not find ops." << ops::ToStr(node->op) << " in opsOutputFromInputIndex";
+    LOG_E << "Can not find ops." << ops::ToStr(node->op) << " in opsOutputFromInputIndex";
   }
   return iter->second;
 }

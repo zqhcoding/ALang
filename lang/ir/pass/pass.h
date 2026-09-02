@@ -55,14 +55,14 @@ class GraphPassManager {
 
   static GraphPassManager &Instance() {
     static GraphPassManager instance;
-    LOG_OUT << "GraphPassManager instance: '" << &instance << "'";
+    LOG_D << "GraphPassManager instance: '" << &instance << "'";
     return instance;
   }
 
   void Run(ALGraph *graph, const TensorCreator &creator);
 
   void AddPass(const std::string &name, const NodePass &pass) {
-    LOG_OUT << "Add pass '" << name << "'";
+    LOG_D << "Add pass '" << name << "'";
     (void)passes_.emplace_back(std::make_pair(name, const_cast<NodePass *>(&pass)));
   }
 
@@ -116,7 +116,7 @@ class GraphPassManager {
 class PassRegister {
  public:
   PassRegister(const std::string &name, const NodePass &pass) {
-    LOG_OUT << "Register pass '" << name;
+    LOG_D << "Register pass '" << name;
     GraphPassManager::Instance().AddPass(name, pass);
   }
 };

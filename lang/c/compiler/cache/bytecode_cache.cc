@@ -145,14 +145,14 @@ bool BytecodeCache::Save(const std::string &cachePath, const std::vector<Code> &
                          const std::string &sourceFile) {
   std::ofstream out(cachePath, std::ios::binary);
   if (!out) {
-    LOG_ERROR << "Failed to open cache file for writing: " << cachePath;
+    LOG_E << "Failed to open cache file for writing: " << cachePath;
     return false;
   }
 
   // Get source file metadata
   StatT sourceStat;
   if (StatFunc(sourceFile.c_str(), &sourceStat) != 0) {
-    LOG_ERROR << "Failed to stat source file: " << sourceFile;
+    LOG_E << "Failed to stat source file: " << sourceFile;
     return false;
   }
 
@@ -195,7 +195,7 @@ bool BytecodeCache::Save(const std::string &cachePath, const std::vector<Code> &
   }
 
   out.close();
-  LOG_OUT << "Saved bytecode cache: " << cachePath << " (" << codes.size() << " codes, " << stringPool.size()
+  LOG_D << "Saved bytecode cache: " << cachePath << " (" << codes.size() << " codes, " << stringPool.size()
           << " strings)";
   return true;
 }
@@ -203,20 +203,20 @@ bool BytecodeCache::Save(const std::string &cachePath, const std::vector<Code> &
 bool BytecodeCache::Load(const std::string &cachePath, std::vector<Code> &codes, CachedHeader &header) {
   std::ifstream in(cachePath, std::ios::binary);
   if (!in) {
-    LOG_ERROR << "Failed to open cache file for reading: " << cachePath;
+    LOG_E << "Failed to open cache file for reading: " << cachePath;
     return false;
   }
 
   // Read header
   uint32_t magic = ReadU32(in);
   if (magic != kCacheMagic) {
-    LOG_ERROR << "Invalid cache magic number";
+    LOG_E << "Invalid cache magic number";
     return false;
   }
 
   uint32_t version = ReadU32(in);
   if (version != kCacheVersion) {
-    LOG_ERROR << "Cache version mismatch: expected " << kCacheVersion << ", got " << version;
+    LOG_E << "Cache version mismatch: expected " << kCacheVersion << ", got " << version;
     return false;
   }
 
@@ -252,7 +252,7 @@ bool BytecodeCache::Load(const std::string &cachePath, std::vector<Code> &codes,
   Compiler::StabilizeModuleCodes(codes);
 
   in.close();
-  LOG_OUT << "Loaded bytecode cache: " << cachePath << " (" << codes.size() << " codes)";
+  LOG_D << "Loaded bytecode cache: " << cachePath << " (" << codes.size() << " codes)";
   return true;
 }
 
@@ -294,7 +294,7 @@ bool BytecodeCache::SaveStandalone(const std::string &cachePath, const std::vect
                                    const std::string &moduleName) {
   std::ofstream out(cachePath, std::ios::binary);
   if (!out) {
-    LOG_ERROR << "Failed to open cache file for writing: " << cachePath;
+    LOG_E << "Failed to open cache file for writing: " << cachePath;
     return false;
   }
 
@@ -334,7 +334,7 @@ bool BytecodeCache::SaveStandalone(const std::string &cachePath, const std::vect
   }
 
   out.close();
-  LOG_OUT << "Saved standalone bytecode cache: " << cachePath << " (" << codes.size() << " codes)";
+  LOG_D << "Saved standalone bytecode cache: " << cachePath << " (" << codes.size() << " codes)";
   return true;
 }
 
@@ -1020,7 +1020,7 @@ uint64_t BytecodeCache::ReadVarint(std::istream &in) {
   while (true) {
     char c;
     if (!in.get(c)) {
-      LOG_ERROR << "Failed to read varint";
+      LOG_E << "Failed to read varint";
       return 0;
     }
     uint8_t byte = static_cast<uint8_t>(c);
@@ -1030,7 +1030,7 @@ uint64_t BytecodeCache::ReadVarint(std::istream &in) {
     }
     shift += 7;
     if (shift >= 64) {
-      LOG_ERROR << "Varint too large";
+      LOG_E << "Varint too large";
       return 0;
     }
   }
@@ -1203,7 +1203,7 @@ uint32_t BytecodeCache::GetStringIndex(const std::unordered_map<std::string, uin
   if (it != index.end()) {
     return it->second;
   }
-  LOG_ERROR << "String not found in index: " << s;
+  LOG_E << "String not found in index: " << s;
   return 0;  // Should never happen
 }
 

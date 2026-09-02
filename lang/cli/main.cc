@@ -491,7 +491,7 @@ int main(int argc, char **argv) {
 #endif
   struct arguments args = GetOptions(argc, argv);
 
-  LOG_OUT << "scriptFile: " << args.scriptFile << ", " << args.lex << ", " << args.parse << ", " << args.compile << ", "
+  LOG_D << "scriptFile: " << args.scriptFile << ", " << args.lex << ", " << args.parse << ", " << args.compile << ", "
           << args.silent << ", " << args.interpret << ", " << args.output;
 
   // Phase 1: Scan native class plugins (compiler-agnostic metadata).
@@ -608,7 +608,7 @@ int main(int argc, char **argv) {
       if (mainCache.Load(cachePath, cachedCodes, cachedHeader)) {
         useMainCache = true;
         tCacheEnd = std::chrono::high_resolution_clock::now();
-        LOG_OUT << "Loaded main program from cache: " << cachePath;
+        LOG_D << "Loaded main program from cache: " << cachePath;
       }
     }
   }
@@ -658,7 +658,7 @@ int main(int argc, char **argv) {
       std::string entryDir = fs::path(filename).parent_path().string();
       std::string saveCachePath = mainCache.GetCachePath(mainModuleName, filename, entryDir);
       mainCache.Save(saveCachePath, compiler->codes(), mainModuleName, filename);
-      LOG_OUT << "Saved main program to cache: " << saveCachePath;
+      LOG_D << "Saved main program to cache: " << saveCachePath;
     }
   } else {
     // Using cache - dump cached bytecode if requested

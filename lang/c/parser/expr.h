@@ -400,7 +400,7 @@ static inline bool MatchComment(TokenConstPtr token) {
 
 #ifdef DEBUG
 #define RETURN_AND_TRACE_EXPR_NODE(expr)                                                                       \
-  LOG_OUT << "TRACE EXPR: " << ToString(expr) << ", lineno: [(" << expr->lineStart << ',' << expr->columnStart \
+  LOG_D << "TRACE EXPR: " << ToString(expr) << ", lineno: [(" << expr->lineStart << ',' << expr->columnStart \
           << ")~(" << expr->lineEnd << ',' << expr->columnEnd << "))";                                         \
   return expr
 #else

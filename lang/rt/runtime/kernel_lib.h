@@ -72,7 +72,7 @@ class AL_API KernelLibRegistry {
 
   void Register(const std::string &name, KernelLibCreator &&creator) {
     if (kernelLibCreators_.find(name) == kernelLibCreators_.end()) {
-      LOG_OUT << "KernelLibCreator for " << name << " registered.";
+      LOG_D << "KernelLibCreator for " << name << " registered.";
       (void)kernelLibCreators_.emplace(name, std::move(creator));
     }
   }
@@ -82,7 +82,7 @@ class AL_API KernelLibRegistry {
       return;
     }
 
-    LOG_OUT << "Load kernel lib path: " << path;
+    LOG_D << "Load kernel lib path: " << path;
     void *handle;
     std::string errMsg = "";
 #ifndef _WIN32
@@ -95,7 +95,7 @@ class AL_API KernelLibRegistry {
 #endif
 
     if (handle == nullptr) {
-      LOG_ERROR << "Load " + path + " failed, error: " + errMsg;
+      LOG_E << "Load " + path + " failed, error: " + errMsg;
       return;
     }
     (void)kernelLibHandles_.emplace(path, handle);
@@ -110,7 +110,7 @@ class AL_API KernelLibRegistry {
       kernelLibs_[name] = kernelLib;
       return kernelLib;
     }
-    LOG_ERROR << "KernelLib " << name << " is not exist.";
+    LOG_E << "KernelLib " << name << " is not exist.";
     return nullptr;
   }
 

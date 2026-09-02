@@ -70,7 +70,7 @@ py::object DALangPy::ConvertPyResult(const Result &res) {
 void DALangPy::Compile(const py::object &source, bool graph, bool dump) {
   // Check if the function or net is valid.
   if ((!py::isinstance<py::str>(source))) {
-    LOG_ERROR << "error: the source must be string.";
+    LOG_E << "error: the source must be string.";
     exit(EXIT_FAILURE);
   }
   const auto srcStr = py::cast<std::string>(source);
@@ -84,7 +84,7 @@ py::object DALangPy::Run(const py::tuple &args) {
   if (pyres.ptr() == nullptr) {
     return py::none();
   }
-  LOG_OUT << "res: " << lang::vm::ToString(res) << ", pyres: " << py::str(pyres).cast<std::string>();
+  LOG_D << "res: " << lang::vm::ToString(res) << ", pyres: " << py::str(pyres).cast<std::string>();
   return pyres;
 }
 

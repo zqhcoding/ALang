@@ -548,7 +548,7 @@ static inline bool Match(TokenConstPtr token) {
 
 #ifdef DEBUG
 #define RETURN_AND_TRACE_STMT_NODE(stmt)                                                                       \
-  LOG_OUT << "TRACE STMT: " << ToString(stmt) << ", lineno: [(" << stmt->lineStart << ',' << stmt->columnStart \
+  LOG_D << "TRACE STMT: " << ToString(stmt) << ", lineno: [(" << stmt->lineStart << ',' << stmt->columnStart \
           << ")~(" << stmt->lineEnd << ',' << stmt->columnEnd << "))";                                         \
   return stmt
 #else

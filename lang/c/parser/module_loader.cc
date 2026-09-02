@@ -118,7 +118,7 @@ void ModuleLoader::SetEntryDirectory(const std::string &entryDir) {
 
 std::string ModuleLoader::GetEntryDirectory() const { return entryDirectory_; }
 
-ModuleLoader::~ModuleLoader() { LOG_OUT << "Call ~ModuleLoader"; }
+ModuleLoader::~ModuleLoader() { LOG_D << "Call ~ModuleLoader"; }
 
 void ModuleLoader::AddImportPath(const std::string &path) { importPaths_.push_back(path); }
 
@@ -159,7 +159,7 @@ ModuleInfo *ModuleLoader::LoadModule(const std::string &moduleName, const std::s
     info->isNative = true;
     info->nativePath = filepath;
     loadedModules_[moduleName] = std::move(info);
-    LOG_OUT << "Loading native module: " << moduleName << " from " << filepath;
+    LOG_D << "Loading native module: " << moduleName << " from " << filepath;
     return loadedModules_[moduleName].get();
   }
 
@@ -172,7 +172,7 @@ ModuleInfo *ModuleLoader::LoadModule(const std::string &moduleName, const std::s
     info->isNative = false;  // .alc is bytecode, not native .so
     info->nativePath = filepath;
     loadedModules_[moduleName] = std::move(info);
-    LOG_OUT << "Loading pre-compiled .alc module: " << moduleName << " from " << filepath;
+    LOG_D << "Loading pre-compiled .alc module: " << moduleName << " from " << filepath;
     return loadedModules_[moduleName].get();
   }
 
@@ -311,7 +311,7 @@ std::string ModuleLoader::FindNativeModuleFile(const std::string &moduleName, co
 }
 
 ModuleInfo *ModuleLoader::ParseModuleFile(const std::string &filepath, const std::string &moduleName) {
-  LOG_OUT << "Loading module: " << moduleName << " from " << filepath;
+  LOG_D << "Loading module: " << moduleName << " from " << filepath;
 
   // Create Lexer and Parser for module file
   Lexer lexer(filepath);
@@ -353,7 +353,7 @@ ModuleInfo *ModuleLoader::ParseModuleFile(const std::string &filepath, const std
   // Cache the module
   loadedModules_[moduleName] = std::move(info);
 
-  LOG_OUT << "Module '" << moduleName << "' exports: " << loadedModules_[moduleName]->exportedVars.size() << " vars, "
+  LOG_D << "Module '" << moduleName << "' exports: " << loadedModules_[moduleName]->exportedVars.size() << " vars, "
           << loadedModules_[moduleName]->exportedFuncs.size() << " funcs, "
           << loadedModules_[moduleName]->exportedClasses.size() << " classes";
 

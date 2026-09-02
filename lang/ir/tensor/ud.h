@@ -45,10 +45,10 @@ class UserDef {
         // CHECK_IF_NULL(input);
         auto iter = users_.find(input);
         if (iter == users_.cend()) {
-          LOG_OUT << "Find " << ToString(input) << " first user " << ToString(tensor) << " at index " << j;
+          LOG_D << "Find " << ToString(input) << " first user " << ToString(tensor) << " at index " << j;
           (void)users_.emplace(input, UserList({std::make_pair(tensor, j)}));
         } else {
-          LOG_OUT << "Find " << ToString(input) << " user " << ToString(tensor) << " at index " << j;
+          LOG_D << "Find " << ToString(input) << " user " << ToString(tensor) << " at index " << j;
           (void)iter->second.emplace_back(std::make_pair(tensor, j));
         }
       }
@@ -85,7 +85,7 @@ class UserDef {
   bool DropNode(const ALTensor *owner, size_t index, const ALTensor *tensor) {
     auto iter = users_.find(tensor);
     if (iter == users_.cend()) {
-      LOG_ERROR << "'tensor' has no user.";
+      LOG_E << "'tensor' has no user.";
       return true;
     }
     (void)iter->second.remove(std::make_pair(owner, index));

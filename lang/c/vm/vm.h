@@ -2737,12 +2737,12 @@ void MirrorMainModuleVar(ssize_t offset, const Slot &slot);
       if (strcmp(#OpSymbol, "/") == 0) {                                                                               \
         auto res = (double)lhsVal / (double)rhsVal;                                                                    \
         Slot slot = Slot::Float(res);                                                                                  \
-        LOG_OUT << "result: " << ToString(lhs) << ' ' << #OpSymbol << ' ' << ToString(rhs) << " = " << ToString(slot); \
+        LOG_D << "result: " << ToString(lhs) << ' ' << #OpSymbol << ' ' << ToString(rhs) << " = " << ToString(slot); \
         CurrentStack().Back() = std::move(slot);                                                                       \
       } else {                                                                                                         \
         auto res = lhsVal OpSymbol rhsVal;                                                                             \
         Slot slot = Slot::Int(res);                                                                                    \
-        LOG_OUT << "result: " << ToString(lhs) << ' ' << #OpSymbol << ' ' << ToString(rhs) << " = " << ToString(slot); \
+        LOG_D << "result: " << ToString(lhs) << ' ' << #OpSymbol << ' ' << ToString(rhs) << " = " << ToString(slot); \
         CurrentStack().Back() = std::move(slot);                                                                       \
       }                                                                                                                \
     } else if (lhs.IsDouble() && rhs.IsDouble()) {                                                                     \
@@ -2754,7 +2754,7 @@ void MirrorMainModuleVar(ssize_t offset, const Slot &slot);
       }                                                                                                                \
       auto res = lhsVal OpSymbol rhsVal;                                                                               \
       Slot slot = Slot::Float(res);                                                                                    \
-      LOG_OUT << "result: " << ToString(lhs) << ' ' << #OpSymbol << ' ' << ToString(rhs) << " = " << ToString(slot);   \
+      LOG_D << "result: " << ToString(lhs) << ' ' << #OpSymbol << ' ' << ToString(rhs) << " = " << ToString(slot);   \
       CurrentStack().Back() = std::move(slot);                                                                         \
     } else if (lhs.IsInt() && rhs.IsDouble()) {                                                                        \
       auto lhsVal = lhs.GetInt();                                                                                      \
@@ -2765,7 +2765,7 @@ void MirrorMainModuleVar(ssize_t offset, const Slot &slot);
       }                                                                                                                \
       auto res = ((double)lhsVal)OpSymbol rhsVal;                                                                      \
       Slot slot = Slot::Float(res);                                                                                    \
-      LOG_OUT << "result: " << ToString(lhs) << ' ' << #OpSymbol << ' ' << ToString(rhs) << " = " << ToString(slot);   \
+      LOG_D << "result: " << ToString(lhs) << ' ' << #OpSymbol << ' ' << ToString(rhs) << " = " << ToString(slot);   \
       CurrentStack().Back() = std::move(slot);                                                                         \
     } else if (lhs.IsDouble() && rhs.IsInt()) {                                                                        \
       auto lhsVal = lhs.GetFloat();                                                                                    \
@@ -2776,7 +2776,7 @@ void MirrorMainModuleVar(ssize_t offset, const Slot &slot);
       }                                                                                                                \
       auto res = lhsVal OpSymbol((double)rhsVal);                                                                      \
       Slot slot = Slot::Float(res);                                                                                    \
-      LOG_OUT << "result: " << ToString(lhs) << ' ' << #OpSymbol << ' ' << ToString(rhs) << " = " << ToString(slot);   \
+      LOG_D << "result: " << ToString(lhs) << ' ' << #OpSymbol << ' ' << ToString(rhs) << " = " << ToString(slot);   \
       CurrentStack().Back() = std::move(slot);                                                                         \
     } else if (lhs.IsString() || rhs.IsString()) {                                                                     \
       if (strcmp(#OpSymbol, "+") != 0) {                                                                               \
@@ -2790,7 +2790,7 @@ void MirrorMainModuleVar(ssize_t offset, const Slot &slot);
       AppendSlotStr(rhs, result);                                                                                      \
       GcString *gs = stringPool_.StoreUnique(std::move(result));                                                       \
       Slot slot = Slot::String(gs);                                                                                    \
-      LOG_OUT << "result: " << ToString(lhs) << ' ' << #OpSymbol << ' ' << ToString(rhs) << " = " << ToString(slot);   \
+      LOG_D << "result: " << ToString(lhs) << ' ' << #OpSymbol << ' ' << ToString(rhs) << " = " << ToString(slot);   \
       CurrentStack().Back() = std::move(slot);                                                                         \
     } else {                                                                                                           \
       throw RuntimeError("error: unsupported types for binary operation[" #OpSymbol "]: {" + ToString(lhs) + ", " +    \
@@ -2816,7 +2816,7 @@ void MirrorMainModuleVar(ssize_t offset, const Slot &slot);
       throw RuntimeError("error: unary minus only supports int or float, got: " + ToString(val), GetCurrentFileName(), \
                          GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());                                \
     }                                                                                                                  \
-    LOG_OUT << "unary minus: -" << ToString(val) << " = " << ToString(result);                                         \
+    LOG_D << "unary minus: -" << ToString(val) << " = " << ToString(result);                                         \
     CurrentStack().Back() = std::move(result);                                                                         \
   }
 
@@ -2841,7 +2841,7 @@ void MirrorMainModuleVar(ssize_t offset, const Slot &slot);
       throw RuntimeError("error: unary not only supports bool, int or float, got: " + ToString(val),          \
                          GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen()); \
     }                                                                                                         \
-    LOG_OUT << "unary not: not " << ToString(val) << " = " << ToString(result);                               \
+    LOG_D << "unary not: not " << ToString(val) << " = " << ToString(result);                               \
     CurrentStack().Back() = std::move(result);                                                                \
   }
 
@@ -2851,28 +2851,28 @@ void MirrorMainModuleVar(ssize_t offset, const Slot &slot);
       auto lhsVal = lhs.GetInt();                                                                                      \
       auto rhsVal = rhs.GetInt();                                                                                      \
       auto res = lhsVal CompareOpSymbol rhsVal;                                                                        \
-      LOG_OUT << "compare II result: " << (res ? "true" : "false") << ", " << ToString(lhs) << ' ' << #CompareOpSymbol \
+      LOG_D << "compare II result: " << (res ? "true" : "false") << ", " << ToString(lhs) << ' ' << #CompareOpSymbol \
               << ' ' << ToString(rhs);                                                                                 \
       return res;                                                                                                      \
     } else if (lhs.IsDouble() && rhs.IsDouble()) {                                                                     \
       auto lhsVal = lhs.GetFloat();                                                                                    \
       auto rhsVal = rhs.GetFloat();                                                                                    \
       auto res = lhsVal CompareOpSymbol rhsVal;                                                                        \
-      LOG_OUT << "compare FF result: " << (res ? "true" : "false") << ", " << ToString(lhs) << ' ' << #CompareOpSymbol \
+      LOG_D << "compare FF result: " << (res ? "true" : "false") << ", " << ToString(lhs) << ' ' << #CompareOpSymbol \
               << ' ' << ToString(rhs);                                                                                 \
       return res;                                                                                                      \
     } else if (lhs.IsInt() && rhs.IsDouble()) {                                                                        \
       auto lhsVal = lhs.GetInt();                                                                                      \
       auto rhsVal = rhs.GetFloat();                                                                                    \
       auto res = ((double)lhsVal)CompareOpSymbol rhsVal;                                                               \
-      LOG_OUT << "compare IF result: " << (res ? "true" : "false") << ", " << ToString(lhs) << ' ' << #CompareOpSymbol \
+      LOG_D << "compare IF result: " << (res ? "true" : "false") << ", " << ToString(lhs) << ' ' << #CompareOpSymbol \
               << ' ' << ToString(rhs);                                                                                 \
       return res;                                                                                                      \
     } else if (lhs.IsDouble() && rhs.IsInt()) {                                                                        \
       auto lhsVal = lhs.GetFloat();                                                                                    \
       auto rhsVal = rhs.GetInt();                                                                                      \
       auto res = lhsVal CompareOpSymbol((double)rhsVal);                                                               \
-      LOG_OUT << "compare FI result: " << (res ? "true" : "false") << ", " << ToString(lhs) << ' ' << #CompareOpSymbol \
+      LOG_D << "compare FI result: " << (res ? "true" : "false") << ", " << ToString(lhs) << ' ' << #CompareOpSymbol \
               << ' ' << ToString(rhs);                                                                                 \
       return res;                                                                                                      \
     } else if (lhs.IsString() && rhs.IsString()) {                                                                     \
@@ -2883,24 +2883,24 @@ void MirrorMainModuleVar(ssize_t offset, const Slot &slot);
         cmp_res = strcmp(lhs.GetString()->c_str(), rhs.GetString()->c_str());                                          \
       }                                                                                                                \
       auto res = cmp_res CompareOpSymbol 0;                                                                            \
-      LOG_OUT << "compare STR result: " << (res ? "true" : "false") << ", " << ToString(lhs) << ' '                    \
+      LOG_D << "compare STR result: " << (res ? "true" : "false") << ", " << ToString(lhs) << ' '                    \
               << #CompareOpSymbol << ' ' << ToString(rhs);                                                             \
       return res;                                                                                                      \
     } else if (lhs.IsBool() && rhs.IsBool()) {                                                                         \
       auto lhsVal = lhs.GetBool();                                                                                     \
       auto rhsVal = rhs.GetBool();                                                                                     \
       auto res = lhsVal CompareOpSymbol rhsVal;                                                                        \
-      LOG_OUT << "compare BB result: " << (res ? "true" : "false") << ", " << ToString(lhs) << ' ' << #CompareOpSymbol \
+      LOG_D << "compare BB result: " << (res ? "true" : "false") << ", " << ToString(lhs) << ' ' << #CompareOpSymbol \
               << ' ' << ToString(rhs);                                                                                 \
       return res;                                                                                                      \
     } else if (lhs.IsTypeType() && rhs.IsTypeType()) {                                                                 \
       auto res = strcmp(lhs.GetString()->c_str(), rhs.GetString()->c_str()) CompareOpSymbol 0;                         \
-      LOG_OUT << "compare TT result: " << (res ? "true" : "false") << ", " << ToString(lhs) << ' ' << #CompareOpSymbol \
+      LOG_D << "compare TT result: " << (res ? "true" : "false") << ", " << ToString(lhs) << ' ' << #CompareOpSymbol \
               << ' ' << ToString(rhs);                                                                                 \
       return res;                                                                                                      \
     } else if (lhs.IsVoid() && rhs.IsVoid()) {                                                                         \
       bool res = (strcmp(#CompareOpSymbol, "==") == 0);                                                                \
-      LOG_OUT << "compare VV result: " << (res ? "true" : "false") << ", " << ToString(lhs) << ' ' << #CompareOpSymbol \
+      LOG_D << "compare VV result: " << (res ? "true" : "false") << ", " << ToString(lhs) << ' ' << #CompareOpSymbol \
               << ' ' << ToString(rhs);                                                                                 \
       return res;                                                                                                      \
     } else if (lhs.IsBytes() && rhs.IsBytes()) {                                                                       \
@@ -2919,37 +2919,37 @@ void MirrorMainModuleVar(ssize_t offset, const Slot &slot);
         }                                                                                                              \
       }                                                                                                                \
       bool res = (cmpRes CompareOpSymbol 0);                                                                           \
-      LOG_OUT << "compare BTS result: " << (res ? "true" : "false") << ", " << ToString(lhs) << ' '                    \
+      LOG_D << "compare BTS result: " << (res ? "true" : "false") << ", " << ToString(lhs) << ' '                    \
               << #CompareOpSymbol << ' ' << ToString(rhs);                                                             \
       return res;                                                                                                      \
     } else if (lhs.IsVoid() || rhs.IsVoid()) {                                                                         \
       bool res = (strcmp(#CompareOpSymbol, "!=") == 0);                                                                \
-      LOG_OUT << "compare VX result: " << (res ? "true" : "false") << ", " << ToString(lhs) << ' ' << #CompareOpSymbol \
+      LOG_D << "compare VX result: " << (res ? "true" : "false") << ", " << ToString(lhs) << ' ' << #CompareOpSymbol \
               << ' ' << ToString(rhs);                                                                                 \
       return res;                                                                                                      \
     } else if (lhs.IsException() && rhs.IsException()) {                                                               \
       bool res = (strcmp(#CompareOpSymbol, "==") == 0) ? (lhs.GetObject() == rhs.GetObject()) : true;                  \
       if (strcmp(#CompareOpSymbol, "!=") == 0) res = (lhs.GetObject() != rhs.GetObject());                             \
-      LOG_OUT << "compare EX result: " << (res ? "true" : "false") << ", " << ToString(lhs) << ' ' << #CompareOpSymbol \
+      LOG_D << "compare EX result: " << (res ? "true" : "false") << ", " << ToString(lhs) << ' ' << #CompareOpSymbol \
               << ' ' << ToString(rhs);                                                                                 \
       return res;                                                                                                      \
     } else if (lhs.IsPtr() && rhs.IsPtr()) {                                                                           \
       bool res = (strcmp(#CompareOpSymbol, "==") == 0) ? (lhs.GetObject() == rhs.GetObject()) : true;                  \
       if (strcmp(#CompareOpSymbol, "!=") == 0) res = (lhs.GetObject() != rhs.GetObject());                             \
-      LOG_OUT << "compare PP result: " << (res ? "true" : "false") << ", " << ToString(lhs) << ' ' << #CompareOpSymbol \
+      LOG_D << "compare PP result: " << (res ? "true" : "false") << ", " << ToString(lhs) << ' ' << #CompareOpSymbol \
               << ' ' << ToString(rhs);                                                                                 \
       return res;                                                                                                      \
     } else if (lhs.Tag() == rhs.Tag()) {                                                                               \
       /* Same unhandled type: compare by offset/addr */                                                                \
       bool res = (strcmp(#CompareOpSymbol, "==") == 0) ? (lhs.GetOffset() == rhs.GetOffset()) : true;                  \
       if (strcmp(#CompareOpSymbol, "!=") == 0) res = (lhs.GetOffset() != rhs.GetOffset());                             \
-      LOG_OUT << "compare TT result: " << (res ? "true" : "false") << ", " << ToString(lhs) << ' ' << #CompareOpSymbol \
+      LOG_D << "compare TT result: " << (res ? "true" : "false") << ", " << ToString(lhs) << ' ' << #CompareOpSymbol \
               << ' ' << ToString(rhs);                                                                                 \
       return res;                                                                                                      \
     } else {                                                                                                           \
       /* Different types: != is true, == is false, ordering is false */                                                \
       bool res = (strcmp(#CompareOpSymbol, "!=") == 0);                                                                \
-      LOG_OUT << "compare XX result: " << (res ? "true" : "false") << ", " << ToString(lhs) << ' ' << #CompareOpSymbol \
+      LOG_D << "compare XX result: " << (res ? "true" : "false") << ", " << ToString(lhs) << ' ' << #CompareOpSymbol \
               << ' ' << ToString(rhs);                                                                                 \
       return res;                                                                                                      \
     }                                                                                                                  \

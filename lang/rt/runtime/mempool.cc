@@ -93,7 +93,7 @@ void TensorDataRecycler::FreeUnusedNodes(ALTensor *node) {
 
 void TensorDataRecycler::IncreaseInner(ALTensor *tensor) {
   CHECK_IF_NULL(tensor);
-  LOG_OUT << "Increase refCount for ops." << ops::ToStr(tensor->op) << ", ALTensor: " << tensor;
+  LOG_D << "Increase refCount for ops." << ops::ToStr(tensor->op) << ", ALTensor: " << tensor;
   ++refCounts_[tensor];
 }
 
@@ -102,11 +102,11 @@ void TensorDataRecycler::DecreaseInner(ALTensor *tensor) {
   std::lock_guard<std::mutex> lock(runningRefCountsMutex_);
   CHECK_IF_FAIL(runningRefCounts_.count(tensor) != 0);
   CHECK_IF_FAIL(runningRefCounts_[tensor] > 0);
-  LOG_OUT << "Decrease refCount for ops." << ops::ToStr(tensor->op) << ", ALTensor: " << tensor;
+  LOG_D << "Decrease refCount for ops." << ops::ToStr(tensor->op) << ", ALTensor: " << tensor;
   --runningRefCounts_[tensor];
   if (runningRefCounts_[tensor] == 0) {
     CHECK_IF_NULL(memPool_);
-    LOG_OUT << "Free memory of ops." << ops::ToStr(tensor->op) << ", ALTensor: " << tensor
+    LOG_D << "Free memory of ops." << ops::ToStr(tensor->op) << ", ALTensor: " << tensor
             << ", is ALTensorList: " << (tensor->type == tensor::Type_Tensor);
     memPool_->Free(tensor);
   }
@@ -114,7 +114,7 @@ void TensorDataRecycler::DecreaseInner(ALTensor *tensor) {
 
 void TensorDataRecycler::PrintRunningRefCounts() const {
   for (auto refCount : runningRefCounts_) {
-    LOG_OUT << "ops." << ops::ToStr(refCount.first->op) << ", ALTensor: " << refCount.first
+    LOG_D << "ops." << ops::ToStr(refCount.first->op) << ", ALTensor: " << refCount.first
             << ", refCount: " << refCount.second;
   }
 }

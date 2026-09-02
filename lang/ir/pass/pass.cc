@@ -29,10 +29,10 @@ inline ALTensor *NodePass::NewTensor(ops::Op op, const std::vector<ALTensor *> &
 
 void GraphPassManager::Run(ALGraph *graph, const TensorCreator &creator) {
   if (passes_.empty() || graph->nodeSize == 0) {
-    LOG_OUT << "No pass or no node in graph. instance: " << this;
+    LOG_D << "No pass or no node in graph. instance: " << this;
     return;
   }
-  LOG_OUT << "Start running passes.";
+  LOG_D << "Start running passes.";
   tensorCreator_ = creator;
   // Initialize the tensor list and map (local variable).
   OrderedNodes orderedNodes(graph);
@@ -41,13 +41,13 @@ void GraphPassManager::Run(ALGraph *graph, const TensorCreator &creator) {
   // Do transform for each node.
   auto tensors = orderedNodes.tensorList();
   for (const ALTensor *node : tensors) {
-    LOG_OUT << "Handle node: " << ToString(node);
+    LOG_D << "Handle node: " << ToString(node);
     for (auto &pass : passes_) {
-      LOG_OUT << "Handle pass '" << pass.first << "'";
+      LOG_D << "Handle pass '" << pass.first << "'";
       if (!pass.second->Match(node)) {
         continue;
       }
-      LOG_OUT << "Matched pass '" << pass.first << "'";
+      LOG_D << "Matched pass '" << pass.first << "'";
       auto newNode = pass.second->Replacement();
       CHECK_IF_NULL(newNode);
       CHECK_IF_FAIL(Replace(orderedNodes, node, newNode));
@@ -59,14 +59,14 @@ void GraphPassManager::Run(ALGraph *graph, const TensorCreator &creator) {
 }
 
 bool GraphPassManager::Replace(OrderedNodes &orderedNodes, const ALTensor *oldNode, const ALTensor *newNode) {
-  LOG_OUT << "To replace " << ToString(oldNode) << " to " << ToString(newNode)
+  LOG_D << "To replace " << ToString(oldNode) << " to " << ToString(newNode)
           << ", nodes size: " << orderedNodes.tensorList().size();
   auto users = ud_.FindUsers(oldNode);
   if (users.empty()) {
-    LOG_ERROR << "No user for node: " << ToString(oldNode);
+    LOG_E << "No user for node: " << ToString(oldNode);
     return false;
   }
-  LOG_OUT << "users size: " << users.size();
+  LOG_D << "users size: " << users.size();
 
   // Replace old node with new node.
   // We add node firstly, then remove old node.
@@ -76,7 +76,7 @@ bool GraphPassManager::Replace(OrderedNodes &orderedNodes, const ALTensor *oldNo
     RemoveOrderedNodes(orderedNodes, owner, user.second, oldNode);
     owner->input[user.second] = const_cast<ALTensor *>(newNode);
   }
-  LOG_OUT << "Finish replace, nodes size: " << orderedNodes.tensorList().size();
+  LOG_D << "Finish replace, nodes size: " << orderedNodes.tensorList().size();
 
   // Since we run add&delete, now we can free unused tensor safely.
   for (auto &unused : unusedList_) {
@@ -89,11 +89,11 @@ bool GraphPassManager::Replace(OrderedNodes &orderedNodes, const ALTensor *oldNo
 void GraphPassManager::RemoveOrderedNodes(OrderedNodes &orderedNodes, const ALTensor *owner, size_t index,
                                           const ALTensor *node) {
   if (!ud_.DropNode(owner, index, node)) {  // 'node' has other users.
-    LOG_OUT << "Has other users, " << ToString(node);
+    LOG_D << "Has other users, " << ToString(node);
     return;
   }
   // 'node' has no user anymore.
-  LOG_OUT << "Run real remove, " << ToString(node);
+  LOG_D << "Run real remove, " << ToString(node);
   (void)unusedList_.emplace_back(node);
   if (!orderedNodes.Remove(node)) {
     return;
@@ -106,14 +106,14 @@ void GraphPassManager::RemoveOrderedNodes(OrderedNodes &orderedNodes, const ALTe
 void GraphPassManager::InsertOrderedNodes(OrderedNodes &orderedNodes, const ALTensor *owner, size_t index,
                                           const ALTensor *anchor, const ALTensor *node) {
   if (!ud_.AddNode(owner, index, node)) {  // 'node' is not first insertion.
-    LOG_OUT << "Has other users, " << ToString(node);
+    LOG_D << "Has other users, " << ToString(node);
     return;
   }
   if (!orderedNodes.Insert(anchor, node)) {
-    LOG_OUT << "Insert failed, " << ToString(node);
+    LOG_D << "Insert failed, " << ToString(node);
     return;
   }
-  LOG_OUT << "Insert for inputs, " << ToString(node);
+  LOG_D << "Insert for inputs, " << ToString(node);
   for (size_t i = 0; i < node->inputSize; ++i) {
     InsertOrderedNodes(orderedNodes, node, i, anchor, node->input[i]);
   }
@@ -178,7 +178,7 @@ class ManualSamplePass : public NodePass {
   // If node is matched.
   bool Match(const ALTensor *node) override {
     node_ = node;
-    LOG_OUT << "To match " << ToString(node);
+    LOG_D << "To match " << ToString(node);
     return node->op == ops::Op_add;
   };
 

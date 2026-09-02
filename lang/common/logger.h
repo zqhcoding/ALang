@@ -210,11 +210,4 @@ struct Voidify {
 #define LOG_E LOG_IMPL(::lang::log::Level::Error)
 #define LOG_F LOG_IMPL(::lang::log::Level::Fatal)
 
-// Transitional shims so existing LOG_* call sites compile unchanged. They are
-// migrated to LOG_D/LOG_E/LOG_W in a follow-up commit and must not be used in
-// new code.
-#define LOG_OUT LOG_D
-#define LOG_ERROR LOG_E
-#define LOG_WARNING LOG_W
-
 #endif  // __COMMON_LOGGER_H__

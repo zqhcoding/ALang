@@ -79,7 +79,7 @@ const char *ToStr(CodeType type) {
 
 const char *GetInstStr(Inst inst) {
   if (inst >= Inst_End) {
-    LOG_ERROR << "inst is abnormal, " << inst << ", " << Inst_End;
+    LOG_E << "inst is abnormal, " << inst << ", " << Inst_End;
   }
   return _insts[inst];
 }
@@ -128,13 +128,13 @@ Compiler::~Compiler() {
   delete walker_;
   delete moduleLoader_;
   delete bytecodeCache_;
-  LOG_OUT << "Call ~Compiler";
+  LOG_D << "Call ~Compiler";
 }
 
 void Compiler::Compile() {
   StmtPtr module = parser_->ParseCode();
   if (walker_ == nullptr) {
-    LOG_ERROR << "AST walker should not be null.";
+    LOG_E << "AST walker should not be null.";
     exit(EXIT_FAILURE);
   }
   walker_->Visit(module);
@@ -188,14 +188,14 @@ void Compiler::BuildDefaultPassPipeline(pass::PassManager *pm) {
 }
 
 bool Compiler::CompileModule(StmtConstPtr stmt) {
-  LOG_OUT << ToString(stmt);
+  LOG_D << ToString(stmt);
   return false;
 }
 
 bool Compiler::CompileExpr(StmtConstPtr stmt) {
   CHECK_IF_NULL(stmt);
   CHECK_IF_NULL(stmt->stmt.Expr.value);
-  LOG_OUT << ToString(stmt) << "/" << ToString(stmt->stmt.Expr.value);
+  LOG_D << ToString(stmt) << "/" << ToString(stmt->stmt.Expr.value);
   CallExprHandler(stmt->stmt.Expr.value);
   const auto lineno = stmt->lineStart;
   int popColLen = stmt->stmt.Expr.value->columnEnd - stmt->stmt.Expr.value->columnStart;
@@ -213,7 +213,7 @@ bool Compiler::CompileExpr(StmtConstPtr stmt) {
 
 bool Compiler::CompileTypeDecl(StmtConstPtr stmt) {
   CHECK_IF_NULL(stmt);
-  LOG_OUT << ToString(stmt);
+  LOG_D << ToString(stmt);
   if (stmt->type != StmtType_TypeDecl) {
     return false;
   }
@@ -225,7 +225,7 @@ bool Compiler::CompileTypeDecl(StmtConstPtr stmt) {
     exit(EXIT_FAILURE);
   }
   const auto &varName = *name->expr.Name.identifier;
-  LOG_OUT << "type declaration: " << varName;
+  LOG_D << "type declaration: " << varName;
   // Add to symbol pool (similar to assignment, but no value stored).
   const auto index = FindSymbolIndex(varName);
   if (index != -1) {
@@ -233,7 +233,7 @@ bool Compiler::CompileTypeDecl(StmtConstPtr stmt) {
     exit(EXIT_FAILURE);
   }
   const auto symIndex = AddSymbol(varName);
-  LOG_OUT << "symbol index: " << symIndex;
+  LOG_D << "symbol index: " << symIndex;
 
   // Extract type from annotation and store in varTypes + varAnnotations
   ConstType varType = End;
@@ -560,7 +560,7 @@ void Compiler::ValidateTypeAnnotation(const std::string &varName, size_t symInde
 
 bool Compiler::CompileAssign(StmtConstPtr stmt) {
   CHECK_IF_NULL(stmt);
-  LOG_OUT << ToString(stmt);
+  LOG_D << ToString(stmt);
   if (stmt->type != StmtType_Assign) {
     return false;
   }
@@ -601,7 +601,7 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
     // Check if value is a declared class name
     if (declaredClasses_.count(valueName) > 0) {
       aliasToClass_[targetName] = valueName;
-      LOG_OUT << "Track class alias: " << targetName << " -> " << valueName;
+      LOG_D << "Track class alias: " << targetName << " -> " << valueName;
     }
   }
 
@@ -618,7 +618,7 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
                        .lineno = lineno,
                        .colStart = target->columnStart,
                        .colLen = targetColLen};
-      LOG_OUT << "name: " << targetName << ", local store index: " << call.offset << (UseDictAccess() ? " (dict)" : "");
+      LOG_D << "name: " << targetName << ", local store index: " << call.offset << (UseDictAccess() ? " (dict)" : "");
       AddInstruction(call);
       return true;
     }
@@ -685,7 +685,7 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
                                 .colStart = target->columnStart,
                                 .colLen = targetColLen};
           AddInstruction(storeAttr);
-          LOG_OUT << "class attr assign via this." << targetName << " (depth " << depth << ")";
+          LOG_D << "class attr assign via this." << targetName << " (depth " << depth << ")";
           return true;
         }
       }
@@ -707,7 +707,7 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
                           .lineno = lineno,
                           .colStart = target->columnStart,
                           .colLen = targetColLen};
-        LOG_OUT << "extern assign (parent scope): " << targetName << ", depth: " << depth
+        LOG_D << "extern assign (parent scope): " << targetName << ", depth: " << depth
                 << ", upval index: " << store.offset;
         AddInstruction(store);
       } else {
@@ -721,7 +721,7 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
                           .lineno = lineno,
                           .colStart = target->columnStart,
                           .colLen = targetColLen};
-        LOG_OUT << "extern assign (global): " << targetName << ", index: " << store.offset;
+        LOG_D << "extern assign (global): " << targetName << ", index: " << store.offset;
         AddInstruction(store);
       }
       return true;
@@ -739,7 +739,7 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
                         .lineno = lineno,
                         .colStart = target->columnStart,
                         .colLen = targetColLen};
-      LOG_OUT << "name: " << targetName << ", global ref store index: " << store.offset;
+      LOG_D << "name: " << targetName << ", global ref store index: " << store.offset;
       AddInstruction(store);
       return true;
     }
@@ -833,7 +833,7 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
           }
         }
       }
-      LOG_OUT << "name: " << targetName << ", index: " << call.offset;
+      LOG_D << "name: " << targetName << ", index: " << call.offset;
       AddInstruction(call);
     }
     return true;
@@ -855,7 +855,7 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
                                .colStart = target->columnStart,
                                .colLen = targetColLen};
     AddInstruction(storeSubscript);
-    LOG_OUT << "Store subscript: arr[index] = value";
+    LOG_D << "Store subscript: arr[index] = value";
     return true;
   } else if (target->type == ExprType_Attribute) {
     // Attribute assignment: obj.attr = value or this.attr = value
@@ -984,7 +984,7 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
                               .colStart = target->columnStart,
                               .colLen = targetColLen};
         AddInstruction(storeAttr);
-        LOG_OUT << "Store " << entityName << "." << attrName;
+        LOG_D << "Store " << entityName << "." << attrName;
         return true;
       }
     } else {
@@ -1021,19 +1021,19 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
                               .colStart = target->columnStart,
                               .colLen = targetColLen};
         AddInstruction(storeAttr);
-        LOG_OUT << "Store nested attribute: " << attrName;
+        LOG_D << "Store nested attribute: " << attrName;
         return true;
       }
     }
   }
 
-  LOG_ERROR << "Not a Name, Attribute or Subscript, but " << ToString(target);
+  LOG_E << "Not a Name, Attribute or Subscript, but " << ToString(target);
   exit(EXIT_FAILURE);
 }
 
 bool Compiler::CompileMultiAssign(StmtConstPtr stmt) {
   CHECK_IF_NULL(stmt);
-  LOG_OUT << ToString(stmt);
+  LOG_D << ToString(stmt);
   if (stmt->type != StmtType_MultiAssign) {
     return false;
   }
@@ -1216,11 +1216,11 @@ bool Compiler::CompileMultiAssign(StmtConstPtr stmt) {
         AddInstruction(storeAttr);
         lastInst_ = storeAttr;
       } else {
-        LOG_ERROR << "Attribute name must be a Name expression in multi-assign";
+        LOG_E << "Attribute name must be a Name expression in multi-assign";
         exit(EXIT_FAILURE);
       }
     } else {
-      LOG_ERROR << "Invalid target type in multi-assign: " << ToString(target);
+      LOG_E << "Invalid target type in multi-assign: " << ToString(target);
       exit(EXIT_FAILURE);
     }
   }
@@ -1230,7 +1230,7 @@ bool Compiler::CompileMultiAssign(StmtConstPtr stmt) {
 
 bool Compiler::CompileAugAssign(StmtConstPtr stmt) {
   CHECK_IF_NULL(stmt);
-  LOG_OUT << ToString(stmt);
+  LOG_D << ToString(stmt);
   if (stmt->type != StmtType_AugAssign) {
     return false;
   }
@@ -1328,7 +1328,7 @@ bool Compiler::CompileAugAssign(StmtConstPtr stmt) {
       break;
     }
     default: {
-      LOG_ERROR << "Unsupported augmented assignment operator: " << op;
+      LOG_E << "Unsupported augmented assignment operator: " << op;
       return false;
     }
   }
@@ -1351,7 +1351,7 @@ bool Compiler::CompileAugAssign(StmtConstPtr stmt) {
                           .lineno = lineno,
                           .colStart = target->columnStart,
                           .colLen = targetColLen};
-        LOG_OUT << "extern augassign (parent scope): " << name << ", depth: " << depth
+        LOG_D << "extern augassign (parent scope): " << name << ", depth: " << depth
                 << ", upval index: " << store.offset;
         AddInstruction(store);
       } else {
@@ -1364,7 +1364,7 @@ bool Compiler::CompileAugAssign(StmtConstPtr stmt) {
                           .lineno = lineno,
                           .colStart = target->columnStart,
                           .colLen = targetColLen};
-        LOG_OUT << "extern augassign (global): " << name << ", index: " << store.offset;
+        LOG_D << "extern augassign (global): " << name << ", index: " << store.offset;
         AddInstruction(store);
       }
     } else {
@@ -1380,7 +1380,7 @@ bool Compiler::CompileAugAssign(StmtConstPtr stmt) {
                           .lineno = lineno,
                           .colStart = target->columnStart,
                           .colLen = targetColLen};
-        LOG_OUT << "augassign global ref: " << name << ", index: " << store.offset;
+        LOG_D << "augassign global ref: " << name << ", index: " << store.offset;
         AddInstruction(store);
       } else if (!classAttrRefs_.empty() && classAttrRefs_.back().count(name) > 0) {
         // Class attribute augmented assignment: this.attr op= val
@@ -1411,7 +1411,7 @@ bool Compiler::CompileAugAssign(StmtConstPtr stmt) {
                                 .colStart = target->columnStart,
                                 .colLen = targetColLen};
           AddInstruction(storeAttr);
-          LOG_OUT << "class attr augassign via this." << name;
+          LOG_D << "class attr augassign via this." << name;
         } else {
           // Fallback: no 'this' available -- treat as local
           auto index = FindSymbolIndex(name);
@@ -1443,7 +1443,7 @@ bool Compiler::CompileAugAssign(StmtConstPtr stmt) {
                                  .lineno = lineno,
                                  .colStart = target->columnStart,
                                  .colLen = targetColLen};
-          LOG_OUT << "augassign store (new local): " << name << ", index: " << storeLocal.offset
+          LOG_D << "augassign store (new local): " << name << ", index: " << storeLocal.offset
                   << (UseDictAccess() ? " (dict)" : "");
           AddInstruction(storeLocal);
         } else {
@@ -1452,7 +1452,7 @@ bool Compiler::CompileAugAssign(StmtConstPtr stmt) {
                                  .lineno = lineno,
                                  .colStart = target->columnStart,
                                  .colLen = targetColLen};
-          LOG_OUT << "augassign store: " << name << ", index: " << storeLocal.offset
+          LOG_D << "augassign store: " << name << ", index: " << storeLocal.offset
                   << (UseDictAccess() ? " (dict)" : "");
           AddInstruction(storeLocal);
         }
@@ -1487,7 +1487,7 @@ bool Compiler::CompileAugAssign(StmtConstPtr stmt) {
                             .colLen = targetColLen};
       AddInstruction(storeAttr);
     } else {
-      LOG_ERROR << "Attribute name must be a Name expression";
+      LOG_E << "Attribute name must be a Name expression";
       return false;
     }
   }
@@ -1497,7 +1497,7 @@ bool Compiler::CompileAugAssign(StmtConstPtr stmt) {
 
 bool Compiler::CompileReturn(StmtConstPtr stmt) {
   CHECK_IF_NULL(stmt);
-  LOG_OUT << ToString(stmt);
+  LOG_D << ToString(stmt);
   if (stmt->type != StmtType_Return) {
     return false;
   }
@@ -1536,7 +1536,7 @@ bool Compiler::CompileReturn(StmtConstPtr stmt) {
 
 bool Compiler::CompileGraph(StmtConstPtr stmt) {
   CHECK_IF_NULL(stmt);
-  LOG_OUT << ToString(stmt);
+  LOG_D << ToString(stmt);
   if (stmt->type != StmtType_Graph) {
     return false;
   }
@@ -1552,7 +1552,7 @@ bool Compiler::CompileGraph(StmtConstPtr stmt) {
   if (graphSymIndex == -1) {  // Not used before.
     graphSymIndex = AddGlobalSymbol(graphName);
   }
-  LOG_OUT << "graph name: " << graphName << ", index: " << graphSymIndex;
+  LOG_D << "graph name: " << graphName << ", index: " << graphSymIndex;
 
   int nameColLen = name->columnEnd - name->columnStart;
   if (nameColLen < 1) {
@@ -1571,14 +1571,14 @@ bool Compiler::CompileGraph(StmtConstPtr stmt) {
   codes_.emplace_back(std::move(code));
   Code *graphCode = &codes_.back();
   // Graph parameters.
-  LOG_OUT << "graph args len: " << graphStmt.argsLen;
+  LOG_D << "graph args len: " << graphStmt.argsLen;
   for (size_t i = 0; i < graphStmt.argsLen; ++i) {
     const auto &argStmt = graphStmt.args[i];
-    LOG_OUT << "graph args[" << i << "]: " << ToString(argStmt);
+    LOG_D << "graph args[" << i << "]: " << ToString(argStmt);
     std::string argName;
     if (argStmt->type == StmtType_Expr && argStmt->stmt.Expr.value->type == ExprType_Name) {
       argName = *argStmt->stmt.Expr.value->expr.Name.identifier;
-      LOG_OUT << "param: " << argName;
+      LOG_D << "param: " << argName;
       graphCode->argNames.emplace_back(argName);
       graphCode->argDefaults.emplace_back(Constant());
     } else if (argStmt->type == StmtType_Assign && argStmt->stmt.Assign.target->type == ExprType_Name &&
@@ -1586,7 +1586,7 @@ bool Compiler::CompileGraph(StmtConstPtr stmt) {
       argName = *argStmt->stmt.Assign.target->expr.Name.identifier;
       const auto &literal = argStmt->stmt.Assign.value->expr.Literal;
       const auto &defaultParam = *literal.value;
-      LOG_OUT << "default param: " << argName << ": " << defaultParam;
+      LOG_D << "default param: " << argName << ": " << defaultParam;
       graphCode->argNames.emplace_back(argName);
       graphCode->argDefaults.emplace_back(Constant());
     } else {
@@ -1596,7 +1596,7 @@ bool Compiler::CompileGraph(StmtConstPtr stmt) {
     // Add graph arguments name at the front of symbol pool.
     auto index = FindSymbolIndex(argName);
     if (index == -1) {  // Not used before.
-      LOG_OUT << "arg name: " << argName << ", offset: " << graphCode->symbols.size();
+      LOG_D << "arg name: " << argName << ", offset: " << graphCode->symbols.size();
       index = AddSymbol(argName);
     } else {
       ReportError(
@@ -1608,12 +1608,12 @@ bool Compiler::CompileGraph(StmtConstPtr stmt) {
   }
 
   // Graph body.
-  LOG_OUT << "graph body len: " << graphStmt.len;
+  LOG_D << "graph body len: " << graphStmt.len;
   lastInst_ = {.inst = Inst_End, .offset = 0, .lineno = 0, .colStart = 0, .colLen = 0};
   for (size_t i = 0; i < graphStmt.len; ++i) {
     const auto &stmt = graphStmt.body[i];
     CallStmtHandler(stmt);
-    LOG_OUT << "graph body[" << i << "]: " << ToString(stmt);
+    LOG_D << "graph body[" << i << "]: " << ToString(stmt);
   }
   // Make extra return if no explicit return.
   if (!IsReturnLikeInst(lastInst_.inst)) {
@@ -1638,7 +1638,7 @@ bool Compiler::CompileGraph(StmtConstPtr stmt) {
 
 void Compiler::CompileJitCallFunction(const std::string &funcName, ssize_t funcSymIndex, int lineno) {
   InstCall loadFunc = {.inst = Inst_LoadGlobal, .offset = funcSymIndex, .lineno = lineno};
-  LOG_OUT << "function name: " << funcName << ", index: " << loadFunc.offset;
+  LOG_D << "function name: " << funcName << ", index: " << loadFunc.offset;
   AddInstruction(loadFunc);
 
   // Add JIT arguments here.
@@ -1651,7 +1651,7 @@ void Compiler::CompileJitCallFunction(const std::string &funcName, ssize_t funcS
 
 bool Compiler::CompileFunction(StmtConstPtr stmt) {
   CHECK_IF_NULL(stmt);
-  LOG_OUT << ToString(stmt);
+  LOG_D << ToString(stmt);
   if (stmt->type != StmtType_Function) {
     return false;
   }
@@ -1704,9 +1704,9 @@ bool Compiler::CompileFunction(StmtConstPtr stmt) {
           funcSymIndex = AddGlobalSymbol(funcName);
         }
       }
-      LOG_OUT << "funcName: " << funcName << ", index: " << funcSymIndex << ", nested: " << isNestedFunction;
+      LOG_D << "funcName: " << funcName << ", index: " << funcSymIndex << ", nested: " << isNestedFunction;
     } else {
-      LOG_OUT << "funcName: " << funcName << " (anonymous literal), nested: " << isNestedFunction;
+      LOG_D << "funcName: " << funcName << " (anonymous literal), nested: " << isNestedFunction;
     }
 
     int nameColLen = funcColEnd - funcColStart;
@@ -1740,14 +1740,14 @@ bool Compiler::CompileFunction(StmtConstPtr stmt) {
     funcCode->name.append(funcName);
   }
   // Function parameters.
-  LOG_OUT << "func args len: " << funcStmt.argsLen;
+  LOG_D << "func args len: " << funcStmt.argsLen;
   for (size_t i = 0; i < funcStmt.argsLen; ++i) {
     const auto &argStmt = funcStmt.args[i];
-    LOG_OUT << "func args[" << i << "]: " << ToString(argStmt);
+    LOG_D << "func args[" << i << "]: " << ToString(argStmt);
     std::string argName;
     if (argStmt->type == StmtType_Expr && argStmt->stmt.Expr.value->type == ExprType_Name) {
       argName = *argStmt->stmt.Expr.value->expr.Name.identifier;
-      LOG_OUT << "param: " << argName;
+      LOG_D << "param: " << argName;
       funcCode->argNames.emplace_back(argName);
       funcCode->argDefaults.emplace_back(Constant());
     } else if (argStmt->type == StmtType_Assign && argStmt->stmt.Assign.target->type == ExprType_Name &&
@@ -1755,7 +1755,7 @@ bool Compiler::CompileFunction(StmtConstPtr stmt) {
       argName = *argStmt->stmt.Assign.target->expr.Name.identifier;
       const auto &literal = argStmt->stmt.Assign.value->expr.Literal;
       const auto &defaultParam = *literal.value;
-      LOG_OUT << "default param: " << argName << ": " << defaultParam;
+      LOG_D << "default param: " << argName << ": " << defaultParam;
       Constant defaultValue = {.type = static_cast<ConstType>(literal.kind)};
       // Pre-convert default value at compile time
       switch (literal.kind) {
@@ -1785,7 +1785,7 @@ bool Compiler::CompileFunction(StmtConstPtr stmt) {
     // Add function arguments name at the front of symbol pool.
     auto index = FindSymbolIndex(argName);
     if (index == -1) {  // Not used before.
-      LOG_OUT << "arg name: " << argName << ", offset: " << funcCode->symbols.size();
+      LOG_D << "arg name: " << argName << ", offset: " << funcCode->symbols.size();
       index = AddSymbol(argName);
     } else {
       ReportError(
@@ -1800,12 +1800,12 @@ bool Compiler::CompileFunction(StmtConstPtr stmt) {
   if (funcStmt.returnType != nullptr) {
     if (funcStmt.returnType->type == ExprType_Name && funcStmt.returnType->expr.Name.identifier != nullptr) {
       funcCode->returnType = *funcStmt.returnType->expr.Name.identifier;
-      LOG_OUT << "return type: " << funcCode->returnType;
+      LOG_D << "return type: " << funcCode->returnType;
     } else if (funcStmt.returnType->type == ExprType_TypeAnnotated &&
                funcStmt.returnType->expr.TypeAnnotated.baseType != nullptr &&
                funcStmt.returnType->expr.TypeAnnotated.baseType->type == ExprType_Name) {
       funcCode->returnType = *funcStmt.returnType->expr.TypeAnnotated.baseType->expr.Name.identifier;
-      LOG_OUT << "return type (parameterized): " << funcCode->returnType;
+      LOG_D << "return type (parameterized): " << funcCode->returnType;
     } else {
       ReportError(parser_->filename(), lineno, funcColStart, "error: invalid return type annotation.");
       exit(EXIT_FAILURE);
@@ -1822,7 +1822,7 @@ bool Compiler::CompileFunction(StmtConstPtr stmt) {
         ssize_t index = FindSymbolIndex(nestedName);
         if (index == -1) {
           index = AddSymbol(nestedName);
-          LOG_OUT << "Pre-declared nested function: " << nestedName << ", index: " << index;
+          LOG_D << "Pre-declared nested function: " << nestedName << ", index: " << index;
         }
       }
     }
@@ -1831,12 +1831,12 @@ bool Compiler::CompileFunction(StmtConstPtr stmt) {
   // Function body -- save and reset extern-declared names for this function scope
   std::unordered_set<std::string> savedExternDeclared = std::move(externDeclaredNames_);
   externDeclaredNames_.clear();
-  LOG_OUT << "func body len: " << funcStmt.len;
+  LOG_D << "func body len: " << funcStmt.len;
   lastInst_ = {.inst = Inst_End, .offset = 0, .lineno = 0, .colStart = 0, .colLen = 0};
   for (size_t i = 0; i < funcStmt.len; ++i) {
     const auto &stmt = funcStmt.body[i];
     CallStmtHandler(stmt);
-    LOG_OUT << "func body[" << i << "]: " << ToString(stmt);
+    LOG_D << "func body[" << i << "]: " << ToString(stmt);
   }
   // Restore outer scope's extern declarations
   externDeclaredNames_ = std::move(savedExternDeclared);
@@ -1903,7 +1903,7 @@ bool Compiler::CompileFunction(StmtConstPtr stmt) {
 
 bool Compiler::CompileAnonFunc(ExprConstPtr expr) {
   CHECK_IF_NULL(expr);
-  LOG_OUT << ToString(expr);
+  LOG_D << ToString(expr);
   if (expr->type != ExprType_AnonFunc) {
     return false;
   }
@@ -1916,7 +1916,7 @@ bool Compiler::CompileAnonFunc(ExprConstPtr expr) {
 
 bool Compiler::CompileClass(StmtConstPtr stmt) {
   CHECK_IF_NULL(stmt);
-  LOG_OUT << ToString(stmt);
+  LOG_D << ToString(stmt);
   if (stmt->type != StmtType_Class) {
     return false;
   }
@@ -1950,7 +1950,7 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
     }
   }
   declaredClasses_.insert(className);  // Track class definition
-  LOG_OUT << "className: " << className << ", index: " << classSymIndex << ", nested: " << isNestedClass;
+  LOG_D << "className: " << className << ", index: " << classSymIndex << ", nested: " << isNestedClass;
 
   // Create class code entry (stores method definitions)
   int nameColLen = name->columnEnd - name->columnStart;
@@ -1997,7 +1997,7 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
       ExprConstPtr baseExpr = baseList.values[i];
       if (baseExpr != nullptr && baseExpr->type == ExprType_Name) {
         classCode.baseClassNames.emplace_back(*baseExpr->expr.Name.identifier);
-        LOG_OUT << "Child class '" << className << "' inherits from '" << *baseExpr->expr.Name.identifier << "'";
+        LOG_D << "Child class '" << className << "' inherits from '" << *baseExpr->expr.Name.identifier << "'";
       }
     }
   }
@@ -2010,7 +2010,7 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
   codes_.emplace_back(std::move(classCode));
 
   // Process class body - methods and attributes
-  LOG_OUT << "class body len: " << classStmt.len;
+  LOG_D << "class body len: " << classStmt.len;
 
   // Collect class attributes (assignment statements like x = 0)
   std::vector<std::pair<std::string, ExprConstPtr>> classAttrs;
@@ -2025,7 +2025,7 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
       ExprConstPtr baseExpr = baseList.values[i];
       if (baseExpr != nullptr && baseExpr->type == ExprType_Name) {
         const auto &baseName = *baseExpr->expr.Name.identifier;
-        LOG_OUT << "Inheritance from: " << baseName;
+        LOG_D << "Inheritance from: " << baseName;
 
         // Check if base class was already compiled
         auto baseInfoIt = classInfos_.find(baseName);
@@ -2038,7 +2038,7 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
             const auto &attrDefault = baseInfo.attrDefaults[j];
             AddSymbolTo(classCodeIndex, attrName);
             classAttrs.emplace_back(attrName, attrDefault);
-            LOG_OUT << "Inherited attribute: " << attrName << " (with default: " << (attrDefault ? "yes" : "no") << ")";
+            LOG_D << "Inherited attribute: " << attrName << " (with default: " << (attrDefault ? "yes" : "no") << ")";
           }
 
           // Copy base class nested class names to derived class symbol pool
@@ -2049,7 +2049,7 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
               AddSymbolTo(classCodeIndex, nestedName);
               declaredClasses_.insert(nestedName);        // Track nested class as known
               nestedClassNames.emplace_back(nestedName);  // Add to nested class list for ClassInfo
-              LOG_OUT << "Inherited nested class: " << nestedName << " from " << baseName;
+              LOG_D << "Inherited nested class: " << nestedName << " from " << baseName;
             }
           }
 
@@ -2088,7 +2088,7 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
           if (modCodes[ci].type == CodeClass && modCodes[ci].name == baseName) {
             crossModuleBases.emplace_back(modName, ci);
             codes_[classCodeIndex].crossModuleBaseClasses.emplace_back(modName, ci);
-            LOG_OUT << "Cross-module inheritance: '" << className << "' inherits from '" << baseName << "' in module '"
+            LOG_D << "Cross-module inheritance: '" << className << "' inherits from '" << baseName << "' in module '"
                     << modName << "' (code index " << ci << ")";
             break;
           }
@@ -2114,7 +2114,7 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
       AddSymbolTo(classCodeIndex, sym);
       classAttrs.emplace_back(sym, nullptr);
       codes_[classCodeIndex].classAttrNames.insert(sym);
-      LOG_OUT << "Cross-module inherited attribute: " << sym << " from " << cmb.first << "." << parentClassName;
+      LOG_D << "Cross-module inherited attribute: " << sym << " from " << cmb.first << "." << parentClassName;
     }
   }
 
@@ -2134,7 +2134,7 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
     if (nestedSymIndex == -1) {
       AddSymbolTo(classCodeIndex, nestedName);
       declaredClasses_.insert(nestedName);  // Track nested class definition
-      LOG_OUT << "Pre-register nested class: " << nestedName << " in parent class symbols";
+      LOG_D << "Pre-register nested class: " << nestedName << " in parent class symbols";
     }
   }
 
@@ -2155,7 +2155,7 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
     if (child == nullptr) {
       continue;
     }
-    LOG_OUT << "class body[" << i << "]: " << ToString(child);
+    LOG_D << "class body[" << i << "]: " << ToString(child);
 
     // Skip nested classes (already compiled in second pass)
     if (child->type == StmtType_Class) {
@@ -2181,9 +2181,9 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
         // Add constant placeholder (empty if no default, actual value if has default)
         if (assignStmt.value != nullptr) {
           // Compile default value to constant later
-          LOG_OUT << "Class attribute: " << attrName << " with default value";
+          LOG_D << "Class attribute: " << attrName << " with default value";
         } else {
-          LOG_OUT << "Class attribute: " << attrName << " (no default, assign stmt)";
+          LOG_D << "Class attribute: " << attrName << " (no default, assign stmt)";
         }
       }
     } else if (child->type == StmtType_Expr) {
@@ -2198,7 +2198,7 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
         // No default value
         classAttrs.emplace_back(attrName, nullptr);
         codes_[classCodeIndex].classAttrNames.insert(attrName);
-        LOG_OUT << "Class attribute: " << attrName << " (no default, expr stmt)";
+        LOG_D << "Class attribute: " << attrName << " (no default, expr stmt)";
       }
     }
 
@@ -2343,7 +2343,7 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
       methodCodeMap[methodName] = methodCodeIdx;
       codes_[classCodeIndex].classMethodNames.insert(methodName);
       codes_[classCodeIndex].methodTable[methodName] = methodCodeIdx;
-      LOG_OUT << "Cross-module inherited method: " << methodName << " from " << cmb.first << "::" << parentCode.name;
+      LOG_D << "Cross-module inherited method: " << methodName << " from " << cmb.first << "::" << parentCode.name;
     }
   }
 
@@ -2384,7 +2384,7 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
         mCode->argIndexes.emplace_back(thisIndex);
 
         // Process method parameters
-        LOG_OUT << "method args len: " << methodStmt.argsLen;
+        LOG_D << "method args len: " << methodStmt.argsLen;
         for (size_t j = 0; j < methodStmt.argsLen; ++j) {
           const auto &argStmt = methodStmt.args[j];
           std::string argName;
@@ -2777,14 +2777,14 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
     codes_[classCodeIndex].attrNameToFlatIndex[codes_[classCodeIndex].symbols[_i]] = _i;
   }
 
-  LOG_OUT << "Class " << className << " compiled: " << classAttrs.size() << " attributes";
+  LOG_D << "Class " << className << " compiled: " << classAttrs.size() << " attributes";
 
   return true;
 }
 
 bool Compiler::CompileBlock(StmtConstPtr stmt) {
   CHECK_IF_NULL(stmt);
-  LOG_OUT << ToString(stmt);
+  LOG_D << ToString(stmt);
   if (stmt->type != StmtType_Block) {
     return false;
   }
@@ -2799,11 +2799,11 @@ bool Compiler::CompileBlock(StmtConstPtr stmt) {
 
   // Block body.
   const auto &blockStmt = stmt->stmt.Block;
-  LOG_OUT << "block body len: " << blockStmt.len;
+  LOG_D << "block body len: " << blockStmt.len;
   for (size_t i = 0; i < blockStmt.len; ++i) {
     const auto &stmt = blockStmt.body[i];
     CallStmtHandler(stmt);
-    LOG_OUT << "block body[" << i << "]: " << ToString(stmt);
+    LOG_D << "block body[" << i << "]: " << ToString(stmt);
   }
 
 #if 0
@@ -2827,7 +2827,7 @@ bool Compiler::CompileBlock(StmtConstPtr stmt) {
 
 bool Compiler::CompileIf(StmtConstPtr stmt) {
   CHECK_IF_NULL(stmt);
-  LOG_OUT << ToString(stmt);
+  LOG_D << ToString(stmt);
   if (stmt->type != StmtType_If) {
     return false;
   }
@@ -2888,7 +2888,7 @@ bool Compiler::CompileIf(StmtConstPtr stmt) {
 
 bool Compiler::CompileWhile(StmtConstPtr stmt) {
   CHECK_IF_NULL(stmt);
-  LOG_OUT << ToString(stmt);
+  LOG_D << ToString(stmt);
   if (stmt->type != StmtType_While) {
     return false;
   }
@@ -2957,7 +2957,7 @@ bool Compiler::CompileWhile(StmtConstPtr stmt) {
 
 bool Compiler::CompileFor(StmtConstPtr stmt) {
   CHECK_IF_NULL(stmt);
-  LOG_OUT << ToString(stmt);
+  LOG_D << ToString(stmt);
   if (stmt->type != StmtType_For) {
     return false;
   }
@@ -3570,7 +3570,7 @@ bool Compiler::CompileForRangeSingle(StmtConstPtr stmt, ExprConstPtr rangeArg, c
 
 bool Compiler::CompileBreak(StmtConstPtr stmt) {
   CHECK_IF_NULL(stmt);
-  LOG_OUT << ToString(stmt);
+  LOG_D << ToString(stmt);
   if (stmt->type != StmtType_Break) {
     return false;
   }
@@ -3604,7 +3604,7 @@ bool Compiler::CompileBreak(StmtConstPtr stmt) {
 
 bool Compiler::CompileContinue(StmtConstPtr stmt) {
   CHECK_IF_NULL(stmt);
-  LOG_OUT << ToString(stmt);
+  LOG_D << ToString(stmt);
   if (stmt->type != StmtType_Continue) {
     return false;
   }
@@ -3638,7 +3638,7 @@ bool Compiler::CompileContinue(StmtConstPtr stmt) {
 }
 
 bool Compiler::CompilePass(StmtConstPtr stmt) {
-  LOG_OUT << ToString(stmt);
+  LOG_D << ToString(stmt);
   // Pass is a no-op statement, no bytecode needed
   return true;
 }
@@ -3676,7 +3676,7 @@ void Compiler::StabilizeModuleCodes(std::vector<Code> &moduleCodes) {
 
 bool Compiler::CompileImport(StmtConstPtr stmt) {
   CHECK_IF_NULL(stmt);
-  LOG_OUT << ToString(stmt);
+  LOG_D << ToString(stmt);
   if (stmt->type != StmtType_Import) {
     return false;
   }
@@ -3856,7 +3856,7 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
         }
       };
       emitNativeImport();
-      LOG_OUT << "Native module '" << moduleName << "' re-imported (cached at VM level)";
+      LOG_D << "Native module '" << moduleName << "' re-imported (cached at VM level)";
       return true;
     }
     emitImport();
@@ -3867,13 +3867,13 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
         aliasToClass_[bindName] = *symbolName;
       }
     }
-    LOG_OUT << "Module '" << moduleName << "' imported from existing module code";
+    LOG_D << "Module '" << moduleName << "' imported from existing module code";
     return true;
   }
 
   std::string moduleFile = moduleLoader_->FindModuleFile(moduleName, filename_);
   if (moduleFile.empty()) {
-    LOG_ERROR << "Module '" << moduleName << "' not found";
+    LOG_E << "Module '" << moduleName << "' not found";
     ReportError(parser_->filename(), lineno, stmt->columnStart, "error: module '" + moduleName + "' not found");
     exit(EXIT_FAILURE);
   }
@@ -3889,7 +3889,7 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
   {
     auto dedupIter = moduleFilePathToName_->find(canonicalFile);
     if (dedupIter != moduleFilePathToName_->end() && dedupIter->second != moduleName) {
-      LOG_OUT << "Module '" << moduleName << "' reuses '" << dedupIter->second << "' (compiler file-path dedup)";
+      LOG_D << "Module '" << moduleName << "' reuses '" << dedupIter->second << "' (compiler file-path dedup)";
       moduleName = dedupIter->second;
       importedNamespaceToModule_[bindName] = moduleName;
       if (!isSingleSymbolImport) {
@@ -3995,14 +3995,14 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
     sharedModuleData_->infos[moduleName] = info;
 
     emitNativeImport();
-    LOG_OUT << "Native module '" << moduleName << "' import emitted";
+    LOG_D << "Native module '" << moduleName << "' import emitted";
     return true;
   }
 
   // Handle .alc stdlib modules: emit ImportModule without source compilation
   // The VM will dynamically load the .alc at runtime
   if (isAlcModule) {
-    LOG_OUT << "Detected .alc module: " << moduleFile;
+    LOG_D << "Detected .alc module: " << moduleFile;
     // Store module info (minimal -- no exported symbols known at compile time)
     {
       ModuleInfo info;
@@ -4013,7 +4013,7 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
     }
 
     emitImport();
-    LOG_OUT << "Pre-compiled .alc module '" << moduleName << "' import emitted";
+    LOG_D << "Pre-compiled .alc module '" << moduleName << "' import emitted";
     return true;
   }
 
@@ -4032,12 +4032,12 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
     chainMsg << " -> " << moduleName << " (circular)\n";
     chainMsg << "  Module '" << moduleName << "' is already being compiled, creating a circular dependency.";
 
-    LOG_ERROR << "Circular import detected: module '" << moduleName << "' creates circular dependency";
+    LOG_E << "Circular import detected: module '" << moduleName << "' creates circular dependency";
     ReportError(parser_->filename(), lineno, stmt->columnStart, chainMsg.str());
     exit(EXIT_FAILURE);
   }
 
-  LOG_OUT << "Loading module: " << moduleName << " from " << moduleFile;
+  LOG_D << "Loading module: " << moduleName << " from " << moduleFile;
 
   // Check bytecode cache before compiling
   std::vector<Code> cachedCodes;
@@ -4049,7 +4049,7 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
     if (bytecodeCache_->IsValid(cachePath, moduleFile)) {
       if (bytecodeCache_->Load(cachePath, cachedCodes, cachedHeader)) {
         useCache = true;
-        LOG_OUT << "Loaded module '" << moduleName << "' from bytecode cache: " << cachePath;
+        LOG_D << "Loaded module '" << moduleName << "' from bytecode cache: " << cachePath;
       }
     }
   }
@@ -4107,7 +4107,7 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
     if (bytecodeCache_ != nullptr && !moduleCompiler.codes().empty()) {
       std::string cachePath = bytecodeCache_->GetCachePath(moduleName, moduleFile, rootEntryDirectory_);
       bytecodeCache_->Save(cachePath, moduleCompiler.codes(), moduleName, moduleFile);
-      LOG_OUT << "Saved module '" << moduleName << "' to bytecode cache: " << cachePath;
+      LOG_D << "Saved module '" << moduleName << "' to bytecode cache: " << cachePath;
     }
 
     // Emit ImportModule -- VM will dynamically load this module at runtime
@@ -4120,7 +4120,7 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
       }
     }
 
-    LOG_OUT << "Module '" << moduleName << "' imported (non-cache path)";
+    LOG_D << "Module '" << moduleName << "' imported (non-cache path)";
     return true;
   }
 
@@ -4153,14 +4153,14 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
       aliasToClass_[bindName] = *symbolName;
     }
   }
-  LOG_OUT << "Module '" << moduleName << "' imported from cache";
+  LOG_D << "Module '" << moduleName << "' imported from cache";
 
   return true;
 }
 
 bool Compiler::CompileStdCin(StmtConstPtr stmt) {
   CHECK_IF_NULL(stmt);
-  LOG_OUT << ToString(stmt);
+  LOG_D << ToString(stmt);
   if (stmt->type != StmtType_StdCin) {
     return false;
   }
@@ -4190,7 +4190,7 @@ bool Compiler::CompileStdCin(StmtConstPtr stmt) {
 
 bool Compiler::CompileStdCout(StmtConstPtr stmt) {
   CHECK_IF_NULL(stmt);
-  LOG_OUT << ToString(stmt);
+  LOG_D << ToString(stmt);
   if (stmt->type != StmtType_StdCout) {
     return false;
   }
@@ -4211,7 +4211,7 @@ bool Compiler::CompileStdCout(StmtConstPtr stmt) {
 
 bool Compiler::CompileTry(StmtConstPtr stmt) {
   CHECK_IF_NULL(stmt);
-  LOG_OUT << ToString(stmt);
+  LOG_D << ToString(stmt);
   if (stmt->type != StmtType_Try) {
     return false;
   }
@@ -4379,7 +4379,7 @@ bool Compiler::CompileTry(StmtConstPtr stmt) {
 }
 bool Compiler::CompileThrow(StmtConstPtr stmt) {
   CHECK_IF_NULL(stmt);
-  LOG_OUT << ToString(stmt);
+  LOG_D << ToString(stmt);
   if (stmt->type != StmtType_Throw) {
     return false;
   }
@@ -4404,7 +4404,7 @@ bool Compiler::CompileThrow(StmtConstPtr stmt) {
 
 bool Compiler::CompileYield(StmtConstPtr stmt) {
   CHECK_IF_NULL(stmt);
-  LOG_OUT << ToString(stmt);
+  LOG_D << ToString(stmt);
   if (stmt->type != StmtType_Yield) {
     return false;
   }
@@ -4419,7 +4419,7 @@ bool Compiler::CompileYield(StmtConstPtr stmt) {
 
 bool Compiler::CompileExtern(StmtConstPtr stmt) {
   CHECK_IF_NULL(stmt);
-  LOG_OUT << ToString(stmt);
+  LOG_D << ToString(stmt);
   if (stmt->type != StmtType_Extern) {
     return false;
   }
@@ -4431,14 +4431,14 @@ bool Compiler::CompileExtern(StmtConstPtr stmt) {
     }
     const std::string &name = *nameExpr->expr.Name.identifier;
     externDeclaredNames_.insert(name);
-    LOG_OUT << "extern: " << name;
+    LOG_D << "extern: " << name;
   }
   return true;
 }
 
 bool Compiler::CompileBinary(ExprConstPtr expr) {
   CHECK_IF_NULL(expr);
-  LOG_OUT << ToString(expr);
+  LOG_D << ToString(expr);
   if (expr->type != ExprType_Binary) {
     return false;
   }
@@ -4492,7 +4492,7 @@ bool Compiler::CompileBinary(ExprConstPtr expr) {
       // Patch jumpEnd
       CurrentCode().insts[jumpEndIndex].offset = CurrentCode().insts.size();
 
-      LOG_OUT << "LogicalAnd compiled with short-circuit";
+      LOG_D << "LogicalAnd compiled with short-circuit";
       return true;
     }
     case OpId_LogicalOr: {
@@ -4542,7 +4542,7 @@ bool Compiler::CompileBinary(ExprConstPtr expr) {
       // Patch jumpEnd
       CurrentCode().insts[jumpEndIndex].offset = CurrentCode().insts.size();
 
-      LOG_OUT << "LogicalOr compiled with short-circuit";
+      LOG_D << "LogicalOr compiled with short-circuit";
       return true;
     }
     default:
@@ -4643,7 +4643,7 @@ bool Compiler::CompileBinary(ExprConstPtr expr) {
 
 bool Compiler::CompileUnary(ExprConstPtr expr) {
   CHECK_IF_NULL(expr);
-  LOG_OUT << ToString(expr);
+  LOG_D << ToString(expr);
   if (expr->type != ExprType_Unary) {
     return false;
   }
@@ -4684,7 +4684,7 @@ bool Compiler::CompileUnary(ExprConstPtr expr) {
       break;
     }
     default: {
-      LOG_ERROR << "Unsupported unary operator: " << op;
+      LOG_E << "Unsupported unary operator: " << op;
       return false;
     }
   }
@@ -4694,7 +4694,7 @@ bool Compiler::CompileUnary(ExprConstPtr expr) {
 
 bool Compiler::CompileAttribute(ExprConstPtr expr) {
   CHECK_IF_NULL(expr);
-  LOG_OUT << ToString(expr);
+  LOG_D << ToString(expr);
   if (expr->type != ExprType_Attribute) {
     return false;
   }
@@ -4738,7 +4738,7 @@ bool Compiler::CompileAttribute(ExprConstPtr expr) {
                                  .colStart = expr->columnStart,
                                  .colLen = attrColLen};
           AddInstruction(loadGlobal);
-          LOG_OUT << "Load namespace symbol: " << fullSymbolName << " [" << symIndex << "]";
+          LOG_D << "Load namespace symbol: " << fullSymbolName << " [" << symIndex << "]";
           return true;
         }
 
@@ -4762,7 +4762,7 @@ bool Compiler::CompileAttribute(ExprConstPtr expr) {
                                .colStart = expr->columnStart,
                                .colLen = attrColLen};
           AddInstruction(loadAttr);
-          LOG_OUT << "Load namespace object attr: " << entityName << "." << attrName;
+          LOG_D << "Load namespace object attr: " << entityName << "." << attrName;
           return true;
         }
 
@@ -4799,7 +4799,7 @@ bool Compiler::CompileAttribute(ExprConstPtr expr) {
                                    .colStart = expr->columnStart,
                                    .colLen = attrColLen};
               AddInstruction(loadAttr);
-              LOG_OUT << "Load class attr sub-attr: this." << entityName << "." << attrName;
+              LOG_D << "Load class attr sub-attr: this." << entityName << "." << attrName;
               return true;
             }
           }
@@ -4821,7 +4821,7 @@ bool Compiler::CompileAttribute(ExprConstPtr expr) {
                                .colStart = expr->columnStart,
                                .colLen = attrColLen};
           AddInstruction(loadAttr);
-          LOG_OUT << "Load namespace object attr from outer scope: " << entityName << "." << attrName << " depth "
+          LOG_D << "Load namespace object attr from outer scope: " << entityName << "." << attrName << " depth "
                   << depth;
           return true;
         }
@@ -4835,7 +4835,7 @@ bool Compiler::CompileAttribute(ExprConstPtr expr) {
     // Check for ops keyword (built-in tensor operations)
     if (entityName == lexer::ToStr(KwId_ops) && FindSymbolIndex(entityName) == -1 && attr->type == ExprType_Name) {
       const auto &attrName = *attr->expr.Name.identifier;
-      LOG_OUT << "Load ops." << attrName;
+      LOG_D << "Load ops." << attrName;
       const auto index = ops::MatchOp(attrName.c_str());
       InstCall loadOps = {
         .inst = Inst_LoadOps, .offset = index, .lineno = lineno, .colStart = expr->columnStart, .colLen = attrColLen};
@@ -4899,7 +4899,7 @@ bool Compiler::CompileAttribute(ExprConstPtr expr) {
                                .colLen = attrColLen};
           AddInstruction(loadAttr);
         }
-        LOG_OUT << "Load this." << attrName;
+        LOG_D << "Load this." << attrName;
         return true;
       }
     }
@@ -4917,7 +4917,7 @@ bool Compiler::CompileAttribute(ExprConstPtr expr) {
                          .colStart = expr->columnStart,
                          .colLen = attrColLen};
     AddInstruction(loadAttr);
-    LOG_OUT << "Load attribute: " << attrName;
+    LOG_D << "Load attribute: " << attrName;
     return true;
   }
 
@@ -4926,7 +4926,7 @@ bool Compiler::CompileAttribute(ExprConstPtr expr) {
 
 bool Compiler::CompileSubscript(ExprConstPtr expr) {
   CHECK_IF_NULL(expr);
-  LOG_OUT << ToString(expr);
+  LOG_D << ToString(expr);
   if (expr->type != ExprType_Subscript) {
     return false;
   }
@@ -4951,14 +4951,14 @@ bool Compiler::CompileSubscript(ExprConstPtr expr) {
   InstCall loadSubscript = {
     .inst = Inst_LoadSubscript, .offset = 0, .lineno = lineno, .colStart = colStart, .colLen = colLen};
   AddInstruction(loadSubscript);
-  LOG_OUT << "Load subscript: arr[index]";
+  LOG_D << "Load subscript: arr[index]";
 
   return true;
 }
 
 bool Compiler::CompileSlice(ExprConstPtr expr) {
   CHECK_IF_NULL(expr);
-  LOG_OUT << ToString(expr);
+  LOG_D << ToString(expr);
   if (expr->type != ExprType_Slice) {
     return false;
   }
@@ -5007,14 +5007,14 @@ bool Compiler::CompileSlice(ExprConstPtr expr) {
   InstCall loadSlice = {
     .inst = Inst_LoadSlice, .offset = 0, .lineno = lineno, .colStart = expr->columnStart, .colLen = sliceColLen};
   AddInstruction(loadSlice);
-  LOG_OUT << "Load slice: entity[start:end:step]";
+  LOG_D << "Load slice: entity[start:end:step]";
 
   return true;
 }
 
 bool Compiler::CompileList(ExprConstPtr expr) {
   CHECK_IF_NULL(expr);
-  LOG_OUT << ToString(expr);
+  LOG_D << ToString(expr);
   if (expr->type != ExprType_List) {
     return false;
   }
@@ -5030,7 +5030,7 @@ bool Compiler::CompileList(ExprConstPtr expr) {
     }
   }
   if (listIntrinIndex == -1) {
-    LOG_ERROR << "list intrinsic not found";
+    LOG_E << "list intrinsic not found";
     return false;
   }
   int listColLen = expr->columnEnd - expr->columnStart;
@@ -5056,14 +5056,14 @@ bool Compiler::CompileList(ExprConstPtr expr) {
                        .colStart = expr->columnStart,
                        .colLen = listColLen};
   AddInstruction(callList);
-  LOG_OUT << "Create list object with " << list.len << " elements";
+  LOG_D << "Create list object with " << list.len << " elements";
 
   return true;
 }
 
 bool Compiler::CompileDict(ExprConstPtr expr) {
   CHECK_IF_NULL(expr);
-  LOG_OUT << ToString(expr);
+  LOG_D << ToString(expr);
   if (expr->type != ExprType_Dict) {
     return false;
   }
@@ -5079,7 +5079,7 @@ bool Compiler::CompileDict(ExprConstPtr expr) {
     }
   }
   if (dictIntrinIndex == -1) {
-    LOG_ERROR << "dict intrinsic not found";
+    LOG_E << "dict intrinsic not found";
     return false;
   }
   int dictColLen = expr->columnEnd - expr->columnStart;
@@ -5107,14 +5107,14 @@ bool Compiler::CompileDict(ExprConstPtr expr) {
                        .colStart = expr->columnStart,
                        .colLen = dictColLen};
   AddInstruction(callDict);
-  LOG_OUT << "Create dict object with " << dict.len << " entries";
+  LOG_D << "Create dict object with " << dict.len << " entries";
 
   return true;
 }
 
 bool Compiler::CompileSet(ExprConstPtr expr) {
   CHECK_IF_NULL(expr);
-  LOG_OUT << ToString(expr);
+  LOG_D << ToString(expr);
   if (expr->type != ExprType_Set) {
     return false;
   }
@@ -5130,7 +5130,7 @@ bool Compiler::CompileSet(ExprConstPtr expr) {
     }
   }
   if (setIntrinIndex == -1) {
-    LOG_ERROR << "set intrinsic not found";
+    LOG_E << "set intrinsic not found";
     return false;
   }
   int setColLen = expr->columnEnd - expr->columnStart;
@@ -5156,7 +5156,7 @@ bool Compiler::CompileSet(ExprConstPtr expr) {
                       .colStart = expr->columnStart,
                       .colLen = setColLen};
   AddInstruction(callSet);
-  LOG_OUT << "Create set object with " << set.len << " elements";
+  LOG_D << "Create set object with " << set.len << " elements";
 
   return true;
 }
@@ -5275,7 +5275,7 @@ size_t Compiler::DeKwargsAndEmitArgs(size_t codeIndex, size_t thisSlotOffset,
 
 bool Compiler::CompileCall(ExprConstPtr expr) {
   CHECK_IF_NULL(expr);
-  LOG_OUT << ToString(expr);
+  LOG_D << ToString(expr);
   if (expr->type != ExprType_Call) {
     return false;
   }
@@ -5326,7 +5326,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
                       "error: ops functions do not support keyword arguments");
           exit(EXIT_FAILURE);
         }
-        LOG_OUT << "Call ops." << funcName;
+        LOG_D << "Call ops." << funcName;
         const auto index = ops::MatchOp(funcName.c_str());
         int callColLen = expr->columnEnd - expr->columnStart;
         if (callColLen < 1) {
@@ -5390,7 +5390,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
                            .colStart = expr->columnStart,
                            .colLen = callColLen};
           AddInstruction(call);
-          LOG_OUT << "Call namespace function: " << fullFuncName << " with " << argsList.len << " args";
+          LOG_D << "Call namespace function: " << fullFuncName << " with " << argsList.len << " args";
         } else {
           // Has keyword args - use DoCallKw (dynamic namespace function)
           EmitKeywordArgs(attrPosArgs, attrKwPairs, lineno, funcNameExpr->columnStart, callColLen);
@@ -5402,7 +5402,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
                            .colStart = expr->columnStart,
                            .colLen = callColLen};
           AddInstruction(call);
-          LOG_OUT << "Call namespace function (kw): " << fullFuncName << " with " << attrPosArgs.size() << " pos args, "
+          LOG_D << "Call namespace function (kw): " << fullFuncName << " with " << attrPosArgs.size() << " pos args, "
                   << attrKwPairs.size() << " kw args";
         }
         return true;
@@ -5457,7 +5457,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
                                  .colStart = expr->columnStart,
                                  .colLen = callColLen};
             AddInstruction(newObjKw);
-            LOG_OUT << "Cross-module class instantiation (kw): " << entityName << "." << funcName << " with "
+            LOG_D << "Cross-module class instantiation (kw): " << entityName << "." << funcName << " with "
                     << attrPosArgs.size() << " pos args, " << attrKwPairs.size() << " kw args";
           } else {
             // Push positional arguments
@@ -5472,7 +5472,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
                                .colStart = expr->columnStart,
                                .colLen = callColLen};
             AddInstruction(newObj);
-            LOG_OUT << "Cross-module class instantiation: " << entityName << "." << funcName << " with " << argsList.len
+            LOG_D << "Cross-module class instantiation: " << entityName << "." << funcName << " with " << argsList.len
                     << " args";
           }
           return true;
@@ -5536,7 +5536,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
                                            .colStart = expr->columnStart,
                                            .colLen = callColLen};
             AddInstruction(callMethodExplicit);
-            LOG_OUT << "Call parent class method: " << entityName << "." << funcName << " with implicit this";
+            LOG_D << "Call parent class method: " << entityName << "." << funcName << " with implicit this";
           } else {
             // Has keyword args - de-kwargs if method code index is known
             // Find parent class code index by searching backwards in codes_
@@ -5563,7 +5563,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
                                              .colStart = expr->columnStart,
                                              .colLen = callColLen};
               AddInstruction(callMethodExplicit);
-              LOG_OUT << "Call parent class method (de-kwargs): " << entityName << "." << funcName << " with "
+              LOG_D << "Call parent class method (de-kwargs): " << entityName << "." << funcName << " with "
                       << totalArgs << " reordered args";
             } else {
               // Unknown method - can't de-kwargs, report error
@@ -5617,7 +5617,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
                                  .colStart = expr->columnStart,
                                  .colLen = callColLen};
           AddInstruction(callMethod);
-          LOG_OUT << "Call method this." << funcName;
+          LOG_D << "Call method this." << funcName;
         } else {
           // Has keyword args - try de-kwargs via class methodTable
           size_t classIdx = CurrentCode().parentClassCodeIndex;
@@ -5631,7 +5631,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
                                    .colStart = expr->columnStart,
                                    .colLen = callColLen};
             AddInstruction(callMethod);
-            LOG_OUT << "Call method this." << funcName << " (de-kwargs) with " << totalArgs << " args";
+            LOG_D << "Call method this." << funcName << " (de-kwargs) with " << totalArgs << " args";
           } else {
             // Method code index not known - use CallMethodKw (needs method name on stack)
             InstCall loadMethodName = {.inst = Inst_LoadConst,
@@ -5649,7 +5649,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
                                    .colStart = expr->columnStart,
                                    .colLen = callColLen};
             AddInstruction(callMethod);
-            LOG_OUT << "Call method this." << funcName << " (kw) with " << attrPosArgs.size() << " pos args, "
+            LOG_D << "Call method this." << funcName << " (kw) with " << attrPosArgs.size() << " pos args, "
                     << attrKwPairs.size() << " kw args";
           }
         }
@@ -5710,7 +5710,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
                                        .colStart = funcNameExpr->columnStart,
                                        .colLen = callColLen};
                 AddInstruction(loadEntity);
-                LOG_OUT << "Load class attr for method call: this." << entityName;
+                LOG_D << "Load class attr for method call: this." << entityName;
               } else {
                 ReportError(parser_->filename(), lineno, funcNameExpr->columnStart,
                             "error: 'this' not found in class method");
@@ -5730,7 +5730,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
                                   .colStart = funcNameExpr->columnStart,
                                   .colLen = callColLen};
               AddInstruction(loadObj);
-              LOG_OUT << "Load object from outer scope: " << entityName << " depth " << depth;
+              LOG_D << "Load object from outer scope: " << entityName << " depth " << depth;
             }
           } else {
             ReportError(parser_->filename(), lineno, funcNameExpr->columnStart,
@@ -5785,7 +5785,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
                                .colStart = expr->columnStart,
                                .colLen = callColLen};
         AddInstruction(callMethod);
-        LOG_OUT << "Call method " << entityName << "." << funcName;
+        LOG_D << "Call method " << entityName << "." << funcName;
       } else {
         // Has keyword args - use CallMethodKw (dynamic target, object type unknown)
         InstCall loadMethodName = {.inst = Inst_LoadConst,
@@ -5803,7 +5803,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
                                .colStart = expr->columnStart,
                                .colLen = callColLen};
         AddInstruction(callMethod);
-        LOG_OUT << "Call method " << entityName << "." << funcName << " (kw) with " << attrPosArgs.size()
+        LOG_D << "Call method " << entityName << "." << funcName << " (kw) with " << attrPosArgs.size()
                 << " pos args, " << attrKwPairs.size() << " kw args";
       }
       return true;
@@ -5841,7 +5841,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
                              .colStart = expr->columnStart,
                              .colLen = callColLen};
       AddInstruction(callMethod);
-      LOG_OUT << "Call method: " << attrName << " with " << argsList.len << " args";
+      LOG_D << "Call method: " << attrName << " with " << argsList.len << " args";
     } else {
       // Has keyword args - use CallMethodKw (dynamic target)
       InstCall loadMethodName = {.inst = Inst_LoadConst,
@@ -5859,7 +5859,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
                              .colStart = expr->columnStart,
                              .colLen = callColLen};
       AddInstruction(callMethod);
-      LOG_OUT << "Call method: " << attrName << " (kw) with " << attrPosArgs.size() << " pos args, "
+      LOG_D << "Call method: " << attrName << " (kw) with " << attrPosArgs.size() << " pos args, "
               << attrKwPairs.size() << " kw args";
     }
     return true;
@@ -5913,7 +5913,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
                                 .lineno = lineno,
                                 .colStart = funcNameExpr->columnStart,
                                 .colLen = callColLen};
-      LOG_OUT << "intrinsic name: " << funcName << ", index: " << loadIntrinsic.offset << ", size: " << intrinsicSize_;
+      LOG_D << "intrinsic name: " << funcName << ", index: " << loadIntrinsic.offset << ", size: " << intrinsicSize_;
       AddInstruction(loadIntrinsic);
 
       // Push arguments. Intrinsics that accept kwargs use the standard kwarg
@@ -6054,7 +6054,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
                                .colStart = funcNameExpr->columnStart,
                                .colLen = callColLen};
           AddInstruction(loadAttr);
-          LOG_OUT << "Load nested class alias: " << funcName << " via this." << funcName;
+          LOG_D << "Load nested class alias: " << funcName << " via this." << funcName;
         } else {
           InstType loadInst =
             loadFromScopeChain ? Inst_LoadUpvalue : (globalIndex != -1 ? Inst_LoadGlobal : Inst_LoadLocal);
@@ -6065,7 +6065,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
                                 .colStart = funcNameExpr->columnStart,
                                 .colLen = callColLen};
           AddInstruction(loadClass);
-          LOG_OUT << "Load class alias: " << funcName << (loadFromScopeChain ? " (from upvalue)" : "");
+          LOG_D << "Load class alias: " << funcName << (loadFromScopeChain ? " (from upvalue)" : "");
         }
         return true;
       }
@@ -6093,7 +6093,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
                              .colStart = funcNameExpr->columnStart,
                              .colLen = callColLen};
         AddInstruction(loadAttr);
-        LOG_OUT << "Load nested class: " << funcName << " via this." << funcName;
+        LOG_D << "Load nested class: " << funcName << " via this." << funcName;
       } else {
         InstType loadInst =
           loadFromScopeChain ? Inst_LoadUpvalue : (globalIndex != -1 ? Inst_LoadGlobal : Inst_LoadLocal);
@@ -6176,7 +6176,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
                            .colStart = expr->columnStart,
                            .colLen = callColLen};
         AddInstruction(newObj);
-        LOG_OUT << "Named initializer: " << funcName << " (class " << actualClassName << ") with "
+        LOG_D << "Named initializer: " << funcName << " (class " << actualClassName << ") with "
                 << info.attrNames.size() << " attributes";
         return true;
       } else {
@@ -6196,7 +6196,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
                              .colStart = expr->columnStart,
                              .colLen = seqColLen};
           AddInstruction(newObj);
-          LOG_OUT << "Imported class sequential init: " << funcName << " with " << argsList.len << " args";
+          LOG_D << "Imported class sequential init: " << funcName << " with " << argsList.len << " args";
           return true;
         }
         // Check args count <= attr count (allow fewer, fill with defaults)
@@ -6416,7 +6416,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
                            .colStart = expr->columnStart,
                            .colLen = seqColLen};
         AddInstruction(newObj);
-        LOG_OUT << "Sequential initializer: " << funcName << " (class " << actualClassName << ") with " << argsList.len
+        LOG_D << "Sequential initializer: " << funcName << " (class " << actualClassName << ") with " << argsList.len
                 << " args, " << argsPushed << " total symbols";
         return true;
       }
@@ -6449,7 +6449,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
                          .colStart = expr->columnStart,
                          .colLen = callColLen};
         AddInstruction(call);
-        LOG_OUT << "Call local function: " << funcName << " with " << argsList.len << " args, inst: " << loadInst;
+        LOG_D << "Call local function: " << funcName << " with " << argsList.len << " args, inst: " << loadInst;
       } else {
         // Has keyword args - use DoCallKw (dynamic target, cannot de-kwargs at compile time)
         EmitKeywordArgs(positionalArgs, keywordPairs, lineno, funcNameExpr->columnStart, callColLen);
@@ -6461,7 +6461,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
                          .colStart = expr->columnStart,
                          .colLen = callColLen};
         AddInstruction(call);
-        LOG_OUT << "Call local function (kw): " << funcName << " with " << positionalArgs.size() << " pos args, "
+        LOG_D << "Call local function (kw): " << funcName << " with " << positionalArgs.size() << " pos args, "
                 << keywordPairs.size() << " kw args, inst: " << loadInst;
       }
       return true;
@@ -6508,7 +6508,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
                                    .colStart = expr->columnStart,
                                    .colLen = callColLen};
             AddInstruction(callMethod);
-            LOG_OUT << "Call method (implicit this): " << funcName << " with " << argsList.len << " args";
+            LOG_D << "Call method (implicit this): " << funcName << " with " << argsList.len << " args";
           } else {
             // Has keyword args - try de-kwargs if method code index is known
             auto methodIter = codes_[classIdx].methodTable.find(funcName);
@@ -6522,7 +6522,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
                                      .colStart = expr->columnStart,
                                      .colLen = callColLen};
               AddInstruction(callMethod);
-              LOG_OUT << "Call method (implicit this, de-kwargs): " << funcName << " with " << totalArgs
+              LOG_D << "Call method (implicit this, de-kwargs): " << funcName << " with " << totalArgs
                       << " reordered args";
             } else {
               // Method code index not known - use CallMethodKw for runtime resolution
@@ -6541,7 +6541,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
                                      .colStart = expr->columnStart,
                                      .colLen = callColLen};
               AddInstruction(callMethod);
-              LOG_OUT << "Call method (implicit this, kw): " << funcName << " with " << positionalArgs.size()
+              LOG_D << "Call method (implicit this, kw): " << funcName << " with " << positionalArgs.size()
                       << " pos args, " << keywordPairs.size() << " kw args";
             }
           }
@@ -6593,7 +6593,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
                              .colStart = funcNameExpr->columnStart,
                              .colLen = callColLen};
             AddInstruction(call);
-            LOG_OUT << "Call direct self function with local-const arg: " << funcName;
+            LOG_D << "Call direct self function with local-const arg: " << funcName;
             return true;
           }
         }
@@ -6612,7 +6612,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
                        .colStart = expr->columnStart,
                        .colLen = callColLen};
       AddInstruction(call);
-      LOG_OUT << "Call direct self function: " << funcName << " with " << argsList.len << " args";
+      LOG_D << "Call direct self function: " << funcName << " with " << argsList.len << " args";
       return true;
     }
 
@@ -6639,7 +6639,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
                            .colStart = expr->columnStart,
                            .colLen = callColLen};
           AddInstruction(call);
-          LOG_OUT << "Call direct function: " << funcName << " (code " << codeIndex << ") with " << argsList.len
+          LOG_D << "Call direct function: " << funcName << " (code " << codeIndex << ") with " << argsList.len
                   << " args";
         } else {
           // Has keyword args - de-kwargs: reorder to match target parameter order
@@ -6652,7 +6652,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
                            .colStart = expr->columnStart,
                            .colLen = callColLen};
           AddInstruction(call);
-          LOG_OUT << "Call direct function (de-kwargs): " << funcName << " (code " << codeIndex << ") with "
+          LOG_D << "Call direct function (de-kwargs): " << funcName << " (code " << codeIndex << ") with "
                   << totalArgs << " reordered args";
         }
       } else {
@@ -6678,7 +6678,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
                            .colStart = expr->columnStart,
                            .colLen = callColLen};
           AddInstruction(call);
-          LOG_OUT << "Call function: " << funcName << " with " << argsList.len << " args";
+          LOG_D << "Call function: " << funcName << " with " << argsList.len << " args";
         } else {
           // Has keyword args - use DoCallKw (dynamic target)
           EmitKeywordArgs(positionalArgs, keywordPairs, lineno, funcNameExpr->columnStart, callColLen);
@@ -6690,7 +6690,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
                            .colStart = expr->columnStart,
                            .colLen = callColLen};
           AddInstruction(call);
-          LOG_OUT << "Call function (kw): " << funcName << " with " << positionalArgs.size() << " pos args, "
+          LOG_D << "Call function (kw): " << funcName << " with " << positionalArgs.size() << " pos args, "
                   << keywordPairs.size() << " kw args";
         }
       }
@@ -6721,7 +6721,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
                          .colStart = expr->columnStart,
                          .colLen = callColLen};
         AddInstruction(call);
-        LOG_OUT << "Call function from outer scope: " << funcName << " with " << argsList.len << " args (depth "
+        LOG_D << "Call function from outer scope: " << funcName << " with " << argsList.len << " args (depth "
                 << depth << ")";
       } else {
         EmitKeywordArgs(positionalArgs, keywordPairs, lineno, funcNameExpr->columnStart, callColLen);
@@ -6733,7 +6733,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
                          .colStart = expr->columnStart,
                          .colLen = callColLen};
         AddInstruction(call);
-        LOG_OUT << "Call function from outer scope (kw): " << funcName << " with " << positionalArgs.size()
+        LOG_D << "Call function from outer scope (kw): " << funcName << " with " << positionalArgs.size()
                 << " pos args, " << keywordPairs.size() << " kw args (depth " << depth << ")";
       }
       return true;
@@ -6750,7 +6750,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
       if (index == -1) {  // Not used before.
         AddGlobalSymbol(funcName);
       }
-      LOG_OUT << "function name: " << funcName << ", index: " << loadFunc.offset;
+      LOG_D << "function name: " << funcName << ", index: " << loadFunc.offset;
       AddInstruction(loadFunc);
 
       if (hasKeywordArgs) {
@@ -6805,7 +6805,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
                      .colStart = expr->columnStart,
                      .colLen = callColLen};
     AddInstruction(call);
-    LOG_OUT << "Call callable expression (kw) with " << callablePosArgs.size() << " pos + " << callableKwPairs.size()
+    LOG_D << "Call callable expression (kw) with " << callablePosArgs.size() << " pos + " << callableKwPairs.size()
             << " kw pairs";
   } else {
     for (size_t i = 0; i < argsList.len; ++i) {
@@ -6817,14 +6817,14 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
                      .colStart = expr->columnStart,
                      .colLen = callColLen};
     AddInstruction(call);
-    LOG_OUT << "Call callable expression with " << argsList.len << " args";
+    LOG_D << "Call callable expression with " << argsList.len << " args";
   }
   return true;
 }
 
 bool Compiler::CompileName(ExprConstPtr expr) {
   CHECK_IF_NULL(expr);
-  LOG_OUT << ToString(expr);
+  LOG_D << ToString(expr);
   if (expr->type != ExprType_Name) {
     return false;
   }
@@ -6848,7 +6848,7 @@ bool Compiler::CompileName(ExprConstPtr expr) {
       constantPool(CurrentCodeIndex()).emplace_back(cons);
     }
     AddInstruction(load);
-    LOG_OUT << "void keyword: LoadConst void";
+    LOG_D << "void keyword: LoadConst void";
     return true;
   }
 
@@ -6868,7 +6868,7 @@ bool Compiler::CompileName(ExprConstPtr expr) {
                        .lineno = lineno,
                        .colStart = expr->columnStart,
                        .colLen = nameColLen};
-      LOG_OUT << "extern load (parent scope): " << name << ", depth: " << depth << ", upval index: " << load.offset;
+      LOG_D << "extern load (parent scope): " << name << ", depth: " << depth << ", upval index: " << load.offset;
       AddInstruction(load);
     } else {
       // Found in module scope or not found -- use global
@@ -6883,7 +6883,7 @@ bool Compiler::CompileName(ExprConstPtr expr) {
                        .lineno = lineno,
                        .colStart = expr->columnStart,
                        .colLen = nameColLen};
-      LOG_OUT << "extern load (global): " << name << ", index: " << load.offset;
+      LOG_D << "extern load (global): " << name << ", index: " << load.offset;
       AddInstruction(load);
     }
     return true;
@@ -6935,7 +6935,7 @@ bool Compiler::CompileName(ExprConstPtr expr) {
                          .lineno = lineno,
                          .colStart = expr->columnStart,
                          .colLen = nameColLen};
-        LOG_OUT << "name: " << name << ", intrinsic via local index: " << load.offset;
+        LOG_D << "name: " << name << ", intrinsic via local index: " << load.offset;
         AddInstruction(load);
         return true;
       }
@@ -6948,7 +6948,7 @@ bool Compiler::CompileName(ExprConstPtr expr) {
                        .lineno = lineno,
                        .colStart = expr->columnStart,
                        .colLen = nameColLen};
-      LOG_OUT << "name: " << name << ", local index: " << load.offset << (UseDictAccess() ? " (dict)" : "");
+      LOG_D << "name: " << name << ", local index: " << load.offset << (UseDictAccess() ? " (dict)" : "");
       AddInstruction(load);
       return true;
     }
@@ -6985,7 +6985,7 @@ bool Compiler::CompileName(ExprConstPtr expr) {
                              .colStart = expr->columnStart,
                              .colLen = nameColLen};
         AddInstruction(loadAttr);
-        LOG_OUT << "name: " << name << ", class member via this." << name;
+        LOG_D << "name: " << name << ", class member via this." << name;
         return true;
       }
     }
@@ -7031,7 +7031,7 @@ bool Compiler::CompileName(ExprConstPtr expr) {
                              .colStart = expr->columnStart,
                              .colLen = nameColLen};
         AddInstruction(loadAttr);
-        LOG_OUT << "name: " << name << ", class attr via this." << name << " (upvalue)";
+        LOG_D << "name: " << name << ", class attr via this." << name << " (upvalue)";
         return true;
       }
     }
@@ -7045,7 +7045,7 @@ bool Compiler::CompileName(ExprConstPtr expr) {
                      .lineno = lineno,
                      .colStart = expr->columnStart,
                      .colLen = nameColLen};
-    LOG_OUT << "name: " << name << ", scope chain depth: " << depth << ", upval index: " << load.offset;
+    LOG_D << "name: " << name << ", scope chain depth: " << depth << ", upval index: " << load.offset;
     AddInstruction(load);
     return true;
   }
@@ -7069,7 +7069,7 @@ bool Compiler::CompileName(ExprConstPtr expr) {
                        .lineno = lineno,
                        .colStart = expr->columnStart,
                        .colLen = nameColLen};
-      LOG_OUT << "name: " << name << ", intrinsic index: " << load.offset;
+      LOG_D << "name: " << name << ", intrinsic index: " << load.offset;
       AddInstruction(load);
       return true;
     }
@@ -7086,7 +7086,7 @@ bool Compiler::CompileName(ExprConstPtr expr) {
     Inst loadInst = UseDictAccess() ? Inst_LoadName : Inst_LoadGlobal;
     InstCall load = {
       .inst = loadInst, .offset = globalIndex, .lineno = lineno, .colStart = expr->columnStart, .colLen = nameColLen};
-    LOG_OUT << "name: " << name << ", global index: " << load.offset;
+    LOG_D << "name: " << name << ", global index: " << load.offset;
     AddInstruction(load);
     return true;
   }
@@ -7108,20 +7108,20 @@ bool Compiler::CompileName(ExprConstPtr expr) {
                    .lineno = lineno,
                    .colStart = expr->columnStart,
                    .colLen = nameColLen};
-  LOG_OUT << "name: " << name << ", dynamic index: " << load.offset;
+  LOG_D << "name: " << name << ", dynamic index: " << load.offset;
   AddInstruction(load);
   return true;
 }
 
 bool Compiler::CompileLiteral(ExprConstPtr expr) {
   CHECK_IF_NULL(expr);
-  LOG_OUT << ToString(expr);
+  LOG_D << ToString(expr);
   if (expr->type != ExprType_Literal) {
     return false;
   }
   auto kind = expr->expr.Literal.kind;
   const auto &value = *expr->expr.Literal.value;
-  LOG_OUT << "value: " << value;
+  LOG_D << "value: " << value;
   const auto lineno = expr->lineStart;
   int litColLen = expr->columnEnd - expr->columnStart;
   if (litColLen < 1) {
@@ -7218,7 +7218,7 @@ ssize_t Compiler::FindGlobalSymbolIndex(const std::string &name) {
   }
   ssize_t index = std::distance(globalSymbolPool.cbegin(), iter);
   if (index < 0) {
-    LOG_ERROR << "Not found symbol, index should not be negative " << index << ", name: " << name;
+    LOG_E << "Not found symbol, index should not be negative " << index << ", name: " << name;
     exit(EXIT_FAILURE);
   }
   return index;
@@ -7235,7 +7235,7 @@ ssize_t Compiler::FindSymbolInScopeChain(const std::string &name, size_t &foundC
   }
   // scopeChain[0] = innermost (current), scopeChain.back() = outermost (root)
 
-  LOG_OUT << "FindSymbolInScopeChain: searching '" << name << "' in " << scopeChain.size() << " scopes";
+  LOG_D << "FindSymbolInScopeChain: searching '" << name << "' in " << scopeChain.size() << " scopes";
 
   // Search from innermost parent outward (parent functions first, module last).
   // Skip scopeChain[0] (current scope) -- the caller already checked it via
@@ -7252,13 +7252,13 @@ ssize_t Compiler::FindSymbolInScopeChain(const std::string &name, size_t &foundC
 
     depth = static_cast<int>(scopeChain.size() - 1 - i);
 
-    LOG_OUT << "  scope[" << depth << "] (code " << codeIndex << ", type " << codes_[codeIndex].type << ", name '"
+    LOG_D << "  scope[" << depth << "] (code " << codeIndex << ", type " << codes_[codeIndex].type << ", name '"
             << codes_[codeIndex].name << "'): symbols=" << symbolPool(codeIndex).size();
 
     if (iter != indexMap.end()) {
       foundCodeIndex = codeIndex;
       ssize_t index = iter->second;
-      LOG_OUT << "  found '" << name << "' at index " << index << " in scope depth " << depth;
+      LOG_D << "  found '" << name << "' at index " << index << " in scope depth " << depth;
       return index;
     }
   }
@@ -7272,12 +7272,12 @@ ssize_t Compiler::FindSymbolInScopeChain(const std::string &name, size_t &foundC
       foundCodeIndex = codeIndex;
       ssize_t index = iter->second;
       depth = 0;
-      LOG_OUT << "  found '" << name << "' at index " << index << " in module scope (depth 0)";
+      LOG_D << "  found '" << name << "' at index " << index << " in module scope (depth 0)";
       return index;
     }
   }
 
-  LOG_OUT << "  '" << name << "' not found in scope chain";
+  LOG_D << "  '" << name << "' not found in scope chain";
   return -1;  // Not found
 }
 
@@ -7296,7 +7296,7 @@ ssize_t Compiler::FindNearestEnclosingSymbol(const std::string &name, size_t &fo
     tempStack.pop();
   }
 
-  LOG_OUT << "FindNearestEnclosingSymbol: searching '" << name << "' from parent scopes";
+  LOG_D << "FindNearestEnclosingSymbol: searching '" << name << "' from parent scopes";
 
   // scopeChain[0] = current, scopeChain[1] = parent, ..., scopeChain.back() = module
   // Search from parent (index 1) to module (back), return first match (nearest enclosing).
@@ -7306,7 +7306,7 @@ ssize_t Compiler::FindNearestEnclosingSymbol(const std::string &name, size_t &fo
     auto &indexMap = symbolIndexMap(codeIndex);
     auto iter = indexMap.find(name);
 
-    LOG_OUT << "  scope at code " << codeIndex << " (type " << codes_[codeIndex].type << ", name '"
+    LOG_D << "  scope at code " << codeIndex << " (type " << codes_[codeIndex].type << ", name '"
             << codes_[codeIndex].name << "'): symbols=" << symbolPool(codeIndex).size();
 
     if (iter != indexMap.end()) {
@@ -7317,12 +7317,12 @@ ssize_t Compiler::FindNearestEnclosingSymbol(const std::string &name, size_t &fo
         depth = static_cast<int>(si);  // parent function scope depth
       }
       ssize_t index = iter->second;
-      LOG_OUT << "  found '" << name << "' at index " << index << " at depth " << depth;
+      LOG_D << "  found '" << name << "' at index " << index << " at depth " << depth;
       return index;
     }
   }
 
-  LOG_OUT << "  '" << name << "' not found in any enclosing scope";
+  LOG_D << "  '" << name << "' not found in any enclosing scope";
   foundCodeIndex = static_cast<size_t>(-1);
   depth = -1;
   return -1;
@@ -7399,7 +7399,7 @@ ssize_t Compiler::FindConstantIndex(const std::string &str, int kind) {
   }
   ssize_t index = std::distance(currentConstantPool.cbegin(), iter);
   if (index < 0) {
-    LOG_ERROR << "Not found constant, index should not be negative " << index << ", str: " << str;
+    LOG_E << "Not found constant, index should not be negative " << index << ", str: " << str;
     exit(EXIT_FAILURE);
   }
   return index;
@@ -7516,7 +7516,7 @@ void Compiler::InitIntrinsicSymbols() {
 
 bool Compiler::CompileKwPair(ExprConstPtr expr) {
   CHECK_IF_NULL(expr);
-  LOG_OUT << ToString(expr);
+  LOG_D << ToString(expr);
   if (expr->type != ExprType_KwPair) {
     return false;
   }
@@ -7529,7 +7529,7 @@ bool Compiler::CompileKwPair(ExprConstPtr expr) {
 
 bool Compiler::CompileCo(ExprConstPtr expr) {
   CHECK_IF_NULL(expr);
-  LOG_OUT << ToString(expr);
+  LOG_D << ToString(expr);
   if (expr->type != ExprType_Co) {
     return false;
   }
@@ -7676,7 +7676,7 @@ bool Compiler::CompileCo(ExprConstPtr expr) {
       codes_.emplace_back(std::move(wrapperCode));
       funcNameToCodeIndex_[wrapperName] = codes_.size() - 1;
 
-      LOG_OUT << "Generated intrinsic coroutine wrapper: " << wrapperName;
+      LOG_D << "Generated intrinsic coroutine wrapper: " << wrapperName;
     }
   }
 
@@ -7788,7 +7788,7 @@ bool Compiler::CompileCo(ExprConstPtr expr) {
                      .colStart = callExpr->columnStart,
                      .colLen = colLen};
     AddInstruction(inst);
-    LOG_OUT << "bare-name method coroutine: this." << bareFuncName;
+    LOG_D << "bare-name method coroutine: this." << bareFuncName;
     return true;
   }
 

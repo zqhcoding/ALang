@@ -270,7 +270,7 @@ static error_t ParseOption(int key, char *arg, struct argp_state *state) {
     ++arg;
   }
   struct arguments *arguments = (struct arguments *)state->input;
-  LOG_OUT << "key: " << std::hex << key;
+  LOG_D << "key: " << std::hex << key;
   switch (key) {
     case 'v':
       arguments->lex = true;
@@ -341,7 +341,7 @@ static error_t ParseOption(int key, char *arg, struct argp_state *state) {
       break;
 
     case ARGP_KEY_ARG:
-      LOG_OUT << "state->arg_num: " << state->arg_num;
+      LOG_D << "state->arg_num: " << state->arg_num;
       if (state->arg_num >= 1) {
         argp_usage(state);
       }
@@ -357,7 +357,7 @@ static error_t ParseOption(int key, char *arg, struct argp_state *state) {
     default:
       return ARGP_ERR_UNKNOWN;
   }
-  LOG_OUT << "scriptFile: " << arguments->scriptFile << ", " << arguments->lex << ", " << arguments->parse << ", "
+  LOG_D << "scriptFile: " << arguments->scriptFile << ", " << arguments->lex << ", " << arguments->parse << ", "
           << arguments->compile << ", " << arguments->interpret << ", " << arguments->output;
   return 0;
 }

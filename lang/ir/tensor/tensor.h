@@ -172,7 +172,7 @@ TensorData *MakeTensorData(DAContext *ctx, Type dtype, Args &&...args) {
     default:
       break;
   }
-  LOG_OUT << "can not construct tensor data from unsupported dtype.";
+  LOG_D << "can not construct tensor data from unsupported dtype.";
   return nullptr;
 }
 }  // namespace tensor

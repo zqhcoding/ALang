@@ -662,7 +662,7 @@ inline ssize_t FindStringPoolIndex(std::vector<std::string> &stringPool, const s
   }
   auto index = std::distance(stringPool.cbegin(), iter);
   if (index < 0) {
-    LOG_ERROR << "Not found symbol, index should not be negative " << index << ", name: " << name;
+    LOG_E << "Not found symbol, index should not be negative " << index << ", name: " << name;
     exit(EXIT_FAILURE);
   }
   return index;

@@ -31,14 +31,14 @@ DAContext *NewDAContext(size_t deviceId, size_t memSize) {
       context.memSize = memSize;
       context.memPool = malloc(memSize);
       if (context.memPool == nullptr) {
-        LOG_ERROR << "Failed to allocate memory pool of size " << memSize;
+        LOG_E << "Failed to allocate memory pool of size " << memSize;
         return nullptr;
       }
-      LOG_OUT << "Create a new DAContext " << &context << ", pool size: " << memSize;
+      LOG_D << "Create a new DAContext " << &context << ", pool size: " << memSize;
       return &context;
     }
   }
-  LOG_ERROR << "Failed to create new DAContext";
+  LOG_E << "Failed to create new DAContext";
   return nullptr;
 }
 
@@ -48,9 +48,9 @@ void FreeDAContext(DAContext *context) {
     context->memSize = 0;
     free(context->memPool);
     context->memPool = nullptr;
-    LOG_OUT << "Free DAContext " << context;
+    LOG_D << "Free DAContext " << context;
   } else {
-    LOG_ERROR << "context is null or context.memPool is null";
+    LOG_E << "context is null or context.memPool is null";
     exit(EXIT_FAILURE);
   }
 }
@@ -67,7 +67,7 @@ ALGraph *NewALGraph(DAContext *context) {
   graph->nodeSize = 0;
   graph->paramSize = 0;
   context->memUsed = newSize;
-  LOG_OUT << "Create ALGraph " << graph << ", size: " << sizeof(ALGraph) << ", for DAContext " << context;
+  LOG_D << "Create ALGraph " << graph << ", size: " << sizeof(ALGraph) << ", for DAContext " << context;
 
   return graph;
 }
@@ -77,7 +77,7 @@ void AddParameter(ALGraph *graph, ALTensor *param) {
   CHECK_IF_FAIL(graph->paramSize < DA_GRAPH_MAX_PARAM);
   graph->param[graph->paramSize] = param;
   ++graph->paramSize;
-  LOG_OUT << "Add Parameter " << param << " for ALGraph " << graph;
+  LOG_D << "Add Parameter " << param << " for ALGraph " << graph;
 }
 
 void AddTensor(ALGraph *graph, ALTensor *tensor) {
@@ -86,7 +86,7 @@ void AddTensor(ALGraph *graph, ALTensor *tensor) {
   CHECK_IF_FAIL(graph->nodeSize < DA_GRAPH_MAX_NODE);
   graph->node[graph->nodeSize] = tensor;
   ++graph->nodeSize;
-  LOG_OUT << "Add Tensor " << tensor << " for ALGraph " << graph;
+  LOG_D << "Add Tensor " << tensor << " for ALGraph " << graph;
 }
 
 ALTensor *NewALTensor(DAContext *context) {
@@ -105,7 +105,7 @@ ALTensor *NewALTensor(DAContext *context) {
   tensor->op = ops::Op_End;
   tensor->inputSize = 0;
   context->memUsed = newSize;
-  LOG_OUT << "Create ALTensor " << tensor << ", size: " << sizeof(ALTensor) << ", for DAContext " << context;
+  LOG_D << "Create ALTensor " << tensor << ", size: " << sizeof(ALTensor) << ", for DAContext " << context;
   return tensor;
 }
 
@@ -123,7 +123,7 @@ ALTensor **NewALTensorList(DAContext *context, size_t len) {
   for (size_t i = 0; i < len; ++i) {
     tensorList[i] = NewALTensor(context);
   }
-  LOG_OUT << "Create ALTensorList " << tensorList << ", size: " << (len * sizeof(ALTensor *)) << ", for DAContext "
+  LOG_D << "Create ALTensorList " << tensorList << ", size: " << (len * sizeof(ALTensor *)) << ", for DAContext "
           << context;
   return tensorList;
 }
@@ -156,7 +156,7 @@ ALTensor *NewALTensor(DAContext *context, Type type, size_t dim, const ShapeArra
     tensor->input[i] = input[i];
   }
 
-  LOG_OUT << "Create ALTensor " << tensor << ", size: " << sizeof(ALTensor) << ", for DAContext " << context;
+  LOG_D << "Create ALTensor " << tensor << ", size: " << sizeof(ALTensor) << ", for DAContext " << context;
   return tensor;
 }
 }  // namespace tensor

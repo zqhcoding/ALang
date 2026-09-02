@@ -23,14 +23,14 @@ extern "C" {
 #endif
 Callable *LANG_API_Compile(const char *source, bool graph, bool dump) {
   if (source == nullptr) {
-    LOG_ERROR << "error: no source code.";
+    LOG_E << "error: no source code.";
     exit(EXIT_FAILURE);
   }
-  LOG_OUT << "source:\n" << source;
+  LOG_D << "source:\n" << source;
   constexpr auto pythonDef = "def";
   const char *functionStr = strstr(source, pythonDef);
   if (functionStr == nullptr) {
-    LOG_ERROR << "error: keyword 'def' not found.";
+    LOG_E << "error: keyword 'def' not found.";
     exit(EXIT_FAILURE);
   }
 
@@ -52,7 +52,7 @@ Callable *LANG_API_Compile(const char *source, bool graph, bool dump) {
   }
 
   auto vm = new lang::vm::VM(&compiler, true);
-  LOG_OUT << "Return callable: " << vm;
+  LOG_D << "Return callable: " << vm;
   return vm;
 }
 #ifdef __cplusplus
@@ -61,6 +61,6 @@ Callable *LANG_API_Compile(const char *source, bool graph, bool dump) {
 
 Result LANG_API_Run(Callable *callable, const std::vector<Argument> &args) {
   CHECK_IF_NULL(callable);
-  LOG_OUT << "Run callable: " << callable;
+  LOG_D << "Run callable: " << callable;
   return callable->Run(args);
 }

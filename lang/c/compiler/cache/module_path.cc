@@ -223,11 +223,11 @@ std::string ModuleCacheFilePath(const std::string &moduleId, const std::string &
   } catch (const std::exception &ex) {
     // A malformed module id must never take down the process: log it and report
     // no cache path so callers fall back to a fresh compile without caching.
-    LOG_WARNING << "failed to create cache dir for module '" << moduleId << "' (cache path '" << cachePath
+    LOG_W << "failed to create cache dir for module '" << moduleId << "' (cache path '" << cachePath
                 << "'): " << ex.what();
     return "";
   } catch (...) {
-    LOG_WARNING << "failed to create cache dir for module '" << moduleId << "' (cache path " << cachePath << ")";
+    LOG_W << "failed to create cache dir for module '" << moduleId << "' (cache path " << cachePath << ")";
     return "";
   }
   return cachePath;

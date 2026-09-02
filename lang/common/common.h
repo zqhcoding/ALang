@@ -47,14 +47,14 @@ typedef SSIZE_T ssize_t;
 #ifndef CHECK_IF_NULL
 #define CHECK_IF_NULL(a)                                        \
   if (a == nullptr) {                                           \
-    LOG_ERROR << '\'' << TO_STR(a) << "\' should not be null."; \
+    LOG_E << '\'' << TO_STR(a) << "\' should not be null."; \
     exit(EXIT_FAILURE);                                         \
   }
 #endif
 
 #define CHECK_IF_FAIL(a)                                             \
   if (!(a)) {                                                        \
-    LOG_ERROR << '\'' << TO_STR(a) << "\' is not true. check fail."; \
+    LOG_E << '\'' << TO_STR(a) << "\' is not true. check fail."; \
     exit(EXIT_FAILURE);                                              \
   }
 

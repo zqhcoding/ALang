@@ -41,20 +41,20 @@ std::string UnescapeFStringExpressionQuotes(const std::string &expr) {
 }  // namespace
 
 Lexer::Lexer(const std::string &filename) : filename_{filename}, sourceFileStream_{std::ifstream()} {
-  LOG_OUT << "filename: " << filename;
+  LOG_D << "filename: " << filename;
   OpenFile(filename);
 }
 
 Lexer::Lexer(const char *sourceLines, const std::string &name)
     : filename_{name}, sourceStringStream_{sourceLines} {
-  LOG_OUT << "sourceLines: " << sourceLines;
+  LOG_D << "sourceLines: " << sourceLines;
 }
 
 Lexer::~Lexer() {
   if (sourceFileStream_.is_open()) {
     sourceFileStream_.close();
   }
-  LOG_OUT << "Call ~Lexer";
+  LOG_D << "Call ~Lexer";
 }
 
 namespace {
@@ -63,7 +63,7 @@ const Token MakeIndentFinishToken() {
   auto tok = Token{.type = TokenType_Separator};
   tok.data.sp = SpId_RightBrace;
   tok.name = "}[PHONY]";
-  LOG_OUT << "Insert a phony } separator for indent decreasing";
+  LOG_D << "Insert a phony } separator for indent decreasing";
   return tok;
 }
 }  // namespace
@@ -78,7 +78,7 @@ const Token Lexer::NextToken() {
         return MakeIndentFinishToken();
       }
 
-      LOG_OUT << "No line any more";
+      LOG_D << "No line any more";
       return Token{.type = TokenType_End};
     }
     ReadLine();
@@ -98,7 +98,7 @@ const std::vector<Token> &Lexer::Tokens() {
   for (EVER) {
     auto token = NextToken();
     if (token.type == TokenType_End) {
-      LOG_OUT << "No token anymore";
+      LOG_D << "No token anymore";
       break;
     }
     if (token.IsSeparatorSpace()) {
@@ -108,7 +108,7 @@ const std::vector<Token> &Lexer::Tokens() {
     if (token.type == TokenType_Literal && token.data.lt == LiteralId_fstr) {
       ExpandFString(token);
     } else {
-      LOG_OUT << "# token: " << token.name << "\t\t\t[" << ToStr(&token) << "]";
+      LOG_D << "# token: " << token.name << "\t\t\t[" << ToStr(&token) << "]";
       tokens_.emplace_back(std::move(token));
     }
   }
@@ -234,11 +234,11 @@ bool Lexer::HandleNewLineIndent() {
   column_ += SkipWhiteSpace(line_.c_str() + column_);
   if (column_ == 0 && indents_.empty()) {  // No indent at all.
     // Ignore.
-    LOG_OUT << "No indent at all, column_: " << column_;
+    LOG_D << "No indent at all, column_: " << column_;
   } else if (column_ == 0 && !indents_.empty()) {  // No indent, but
                                                    // there're previous indents.
     indents_.clear();
-    LOG_OUT << "Block end, column_: " << column_;
+    LOG_D << "Block end, column_: " << column_;
     return true;
   } else if (column_ != 0 && indents_.empty()) {  // New indent, and no previous
                                                   // indent. Just record indent.
@@ -246,7 +246,7 @@ bool Lexer::HandleNewLineIndent() {
       const auto &currentTok = tokens_.back();
       if (currentTok.IsIndentBlockStart()) {
         std::string indent = std::string(line_, 0, column_);
-        LOG_OUT << "New block start, " << indent.size() << ", column_: " << column_;
+        LOG_D << "New block start, " << indent.size() << ", column_: " << column_;
         indents_.emplace_back(std::move(indent));
       }
     }
@@ -255,23 +255,23 @@ bool Lexer::HandleNewLineIndent() {
     std::string indent = std::string(line_, 0, column_);
     auto lastIndentLen = indents_.back().size();
     auto currentIndentLen = indent.size();
-    LOG_OUT << "lastIndentLen: " << lastIndentLen << ", currentIndentLen: " << currentIndentLen
+    LOG_D << "lastIndentLen: " << lastIndentLen << ", currentIndentLen: " << currentIndentLen
             << ", column_: " << column_;
     if (lastIndentLen > currentIndentLen) {  // Block end.
       indents_.pop_back();
-      LOG_OUT << "Block end, " << lastIndentLen << ", " << currentIndentLen << ", column_: " << column_;
+      LOG_D << "Block end, " << lastIndentLen << ", " << currentIndentLen << ", column_: " << column_;
       return true;
     } else if (lastIndentLen < currentIndentLen) {  // New block.
                                                     // Record the indent.
       if (!tokens_.empty()) {
         const auto &currentTok = tokens_.back();
         if (currentTok.IsIndentBlockStart()) {
-          LOG_OUT << "New block start, " << lastIndentLen << ", " << currentIndentLen << ", column_: " << column_;
+          LOG_D << "New block start, " << lastIndentLen << ", " << currentIndentLen << ", column_: " << column_;
           indents_.emplace_back(std::move(indent));
         }
       }
     } else {  // Same indent, ignore.
-      LOG_OUT << "Same indent: '" << indent << "', " << lastIndentLen << ", " << currentIndentLen
+      LOG_D << "Same indent: '" << indent << "', " << lastIndentLen << ", " << currentIndentLen
               << ", column_: " << column_;
     }
   }
@@ -364,9 +364,9 @@ void Lexer::ReadLine() {
   column_ = 0;
   if (!filename_.empty() && sourceFileStream_.is_open()) {
     std::getline(sourceFileStream_, line_);
-    LOG_OUT << "-------------line-------------: \"" << line_ << "\"";
+    LOG_D << "-------------line-------------: \"" << line_ << "\"";
     if ((sourceFileStream_.rdstate() & std::ifstream::eofbit) != 0) {
-      LOG_OUT << "Reach end of file for " << filename_;
+      LOG_D << "Reach end of file for " << filename_;
       eof_ = true;
     } else if ((sourceFileStream_.rdstate() & std::ifstream::failbit) != 0) {
       ReportError(filename_, lineno_, 0, "warning: fail to read line.");
@@ -374,9 +374,9 @@ void Lexer::ReadLine() {
     }
   } else {
     std::getline(sourceStringStream_, line_, '\n');
-    LOG_OUT << "-------------line-------------: \"" << line_ << "\"";
+    LOG_D << "-------------line-------------: \"" << line_ << "\"";
     if ((sourceStringStream_.rdstate() & std::ifstream::eofbit) != 0) {
-      LOG_OUT << "Reach end of string lines";
+      LOG_D << "Reach end of string lines";
       eof_ = true;
     } else if ((sourceStringStream_.rdstate() & std::ifstream::failbit) != 0) {
       ReportError(filename_, lineno_, 0, "warning: fail to read line.");
@@ -827,7 +827,7 @@ void Lexer::Dump() {
   std::cout << "------ token -------" << std::endl;
   for (const auto &token : Tokens()) {
     if (token.type == TokenType_End) {
-      LOG_OUT << "No token anymore";
+      LOG_D << "No token anymore";
       break;
     }
     if (token.IsSeparatorSpace()) {
