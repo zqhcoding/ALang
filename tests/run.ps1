@@ -138,7 +138,11 @@ function Invoke-Alang {
     # deadlock the synchronous ReadToEnd() below.
     $outTask = $p.StandardOutput.ReadToEndAsync()
     $errTask = $p.StandardError.ReadToEndAsync()
-    if (-not $p.WaitForExit(10000)) {
+    # 20s cap (POSIX run.sh uses 30s; tightened here). Network-error tests
+    # legitimately take longer on Windows: an OS-level loopback connect
+    # refusal alone can cost ~2s (WFP/AV filtering) and http error tests
+    # chain several such requests (~14s total on slow machines).
+    if (-not $p.WaitForExit(20000)) {
         $p.Kill()
         $p.WaitForExit()
     }
