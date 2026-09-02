@@ -5526,10 +5526,15 @@ void __attribute__((always_inline)) VM::InstLoadLocal(ssize_t offset) {
     throw RuntimeError("error: variable '" + name + "' used before initialization.", GetCurrentFileName(),
                        GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
-#ifdef DEBUG_LOG_OUT
-  const auto &dbgName = LocalSyms()[offset];
-  LOG_D << "offset: " << offset << ", name: " << dbgName << ", load: " << ToString(slot);
-#endif
+  // Hot-path trace gate: the decision is cached at first call so the disabled
+  // cost is one plain load + branch instead of the logger's atomic gate read
+  // on every instruction dispatch. These traces are Verbose-level so
+  // AL_LOG_MODULES=vm:debug stays readable (use vm:verbose for them).
+  static const bool sTraceLocals = ::lang::log::ShouldLog(::lang::log::Level::Verbose, __FILE__);
+  if (sTraceLocals) {
+    const auto &dbgName = LocalSyms()[offset];
+    LOG_V << "offset: " << offset << ", name: " << dbgName << ", load: " << ToString(slot);
+  }
   CurrentStack().EmplaceBack(slot);
 }
 #pragma GCC diagnostic pop
@@ -5552,6 +5557,8 @@ void VM::MirrorMainModuleVar(ssize_t offset, const Slot &slot) {
 
 // Store a slot by offset for latish load.
 void VM::InstStoreLocal(ssize_t offset) {
+  // Same cached hot-path trace gate as InstLoadLocal (see comment there).
+  static const bool sTraceLocals = ::lang::log::ShouldLog(::lang::log::Level::Verbose, __FILE__);
   if (CurrentStack().Empty()) {
     throw RuntimeError("error: stack is empty.\nfail to store local.", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
@@ -5568,9 +5575,9 @@ void VM::InstStoreLocal(ssize_t offset) {
     LocalVars()[offset] = slot;
     SyncModuleAttr(name, slot);
     MirrorMainModuleVar(offset, slot);
-#ifdef DEBUG_LOG_OUT
-    LOG_D << "offset: " << offset << ", name: " << name << ", store: " << ToString(slot);
-#endif
+    if (sTraceLocals) {
+      LOG_V << "offset: " << offset << ", name: " << name << ", store: " << ToString(slot);
+    }
   } else if (!LocalVars().empty() && LocalVars()[0].Type() == SlotObject) {
     if (offset >= static_cast<ssize_t>(LocalVars().size())) {
       LocalVars().resize(offset + 1);
@@ -5582,26 +5589,29 @@ void VM::InstStoreLocal(ssize_t offset) {
       obj->attrs.Insert(nameId, slot);
     }
     LocalVars()[offset] = slot;
-#ifdef DEBUG_LOG_OUT
-    const auto &name = LocalSyms()[offset];
-    LOG_D << "offset: " << offset << ", name: " << name << ", store: " << ToString(slot);
-#endif
+    if (sTraceLocals) {
+      const auto &name = LocalSyms()[offset];
+      LOG_V << "offset: " << offset << ", name: " << name << ", store: " << ToString(slot);
+    }
   } else {
     // Regular function: fast path - just store directly, no function calls or lookups
     LocalVars()[offset] = slot;
     MirrorMainModuleVar(offset, slot);
     MirrorMainModuleVar(offset, slot);
-#ifdef DEBUG_LOG_OUT
-    LOG_D << "offset: " << offset << ", name: " << name << ", store: " << ToString(slot);
-#endif
+    if (sTraceLocals) {
+      const auto &name = LocalSyms()[offset];
+      LOG_V << "offset: " << offset << ", name: " << name << ", store: " << ToString(slot);
+    }
   }
   CurrentStack().PopBack();
 }
 
 // Declare a variable without initialization.
 void VM::InstDeclareVar(ssize_t offset) {
-  const auto &name = LocalSyms()[offset];
-  LOG_D << "offset: " << offset << ", name: " << name;
+  static const bool sTraceLocals = ::lang::log::ShouldLog(::lang::log::Level::Verbose, __FILE__);
+  if (sTraceLocals) {
+    LOG_V << "offset: " << offset << ", name: " << LocalSyms()[offset];
+  }
   // Ensure the slot exists and mark as declared but uninitialized.
   if (offset >= static_cast<ssize_t>(LocalVars().size())) {
     LocalVars().resize(offset + 1);
