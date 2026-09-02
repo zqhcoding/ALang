@@ -18,7 +18,6 @@ else()
   set(CMAKE_CXX_FLAGS_RELEASE "$ENV{CXXFLAGS} /O2 /W3")
 endif()
 
-check_debug_log_out()
 
 # Include DALang headers - use CMAKE_CURRENT_SOURCE_DIR for relative paths
 include_directories(${CMAKE_CURRENT_SOURCE_DIR}/../lang)

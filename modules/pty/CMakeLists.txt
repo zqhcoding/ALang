@@ -20,7 +20,6 @@ else()
   set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fvisibility=hidden")
 endif()
 
-check_debug_log_out()
 
 include_directories(${PROJECT_SOURCE_DIR}/lang/api)
 include_directories(${CMAKE_CURRENT_SOURCE_DIR})

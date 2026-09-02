@@ -1,4 +1,3 @@
-check_debug_log_out()
 
 add_subdirectory(cache)
 add_subdirectory(pass)

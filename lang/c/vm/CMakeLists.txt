@@ -1,4 +1,3 @@
-check_debug_log_out()
 
 find_package(Threads REQUIRED)
 

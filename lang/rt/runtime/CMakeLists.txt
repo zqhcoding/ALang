@@ -1,4 +1,3 @@
-check_debug_log_out()
 
 if(NOT ENABLE_RUN_TENSOR)
     set(ENABLE_RUN_TENSOR "off")

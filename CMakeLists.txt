@@ -32,15 +32,6 @@ if(ENABLE_ASAN)
     endif()
 endif()
 
-function(check_debug_log_out)
-    get_filename_component(CURRENT_FOLDER ${CMAKE_CURRENT_SOURCE_DIR} NAME)
-    if("${DEBUG_LOG_OUT_${CURRENT_FOLDER}}" STREQUAL "on")
-        message("-- Enable log out for source in ${CMAKE_CURRENT_SOURCE_DIR}")
-        add_definitions(-DDEBUG_LOG_OUT)
-    endif()
-endfunction()
-
-
 add_subdirectory(${PROJECT_SOURCE_DIR}/lang)
 add_subdirectory(${PROJECT_SOURCE_DIR}/py)
 add_subdirectory(${PROJECT_SOURCE_DIR}/modules/common)

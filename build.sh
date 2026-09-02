@@ -35,11 +35,9 @@ fi
 usage()
 {
   echo "Usage:"
-  echo "bash build.sh [-D] [-d [lexer,parser,compiler,vm,tensor,ops,runtime,py]] [-i] [-h] [-L ON|OFF]"
+  echo "bash build.sh [-D] [-i] [-h] [-L ON|OFF]"
   echo ""
   echo "Options:"
-  echo "    -d Enable log print for specific modules, separated by comma(eg. -d parser,compiler),"
-  echo "       default off"
   echo "    -h Print usage"
   echo "    -i Enable increment building, default off"
   echo "    -D Debug version (O0 + debug symbols), default Release version (O3)"
@@ -67,22 +65,13 @@ default_options()
 
 process_options()
 {
-    while getopts 'Dd:hirL:A' OPT; do
+    while getopts 'DhirL:A' OPT; do
         case $OPT in
             D)
                 # Debug version or not.
                 # -D
                 export DEBUG="-DDEBUG=on"
                 export BUILD_TYPE="-DCMAKE_BUILD_TYPE=Debug";;
-            d)
-                # Enable log out for modules.
-                # -d lexer,parser,compiler,vm,ir,rt,py
-                OPTARGS=(${OPTARG//,/ })
-                for ARG in ${OPTARGS[@]}
-                do
-                    export DEBUG_LOG_OUT="$DEBUG_LOG_OUT -DDEBUG_LOG_OUT_$ARG=on"
-                done
-                ;;
             i) export INC_BUILD=1;;
             r) export RUN_TENSOR="-DENABLE_RUN_TENSOR=on";;
             L) export ENABLE_LIBHV_LOG="$OPTARG";;
@@ -105,12 +94,12 @@ process_options()
 
 default_options
 process_options $@
-LANG_CMAKE_ARGS="${LANG_CMAKE_ARGS} -DLANG_VERSION=${VERSION} $BUILD_TYPE $DEBUG $DEBUG_LOG_OUT $RUN_TENSOR $ASAN"
+LANG_CMAKE_ARGS="${LANG_CMAKE_ARGS} -DLANG_VERSION=${VERSION} $BUILD_TYPE $DEBUG $RUN_TENSOR $ASAN"
 # CMake 4.x removed compatibility with projects requiring CMake < 3.5.
 # Allow fetched subprojects (pcre2, cJSON, libhv) that declare old
 # minimum versions to still configure.
 LANG_CMAKE_ARGS="${LANG_CMAKE_ARGS} -DCMAKE_POLICY_VERSION_MINIMUM=3.5"
-PY_CMAKE_ARGS="${PY_CMAKE_ARGS} $BUILD_TYPE $DEBUG $DEBUG_LOG_OUT $RUN_TENSOR $ASAN"
+PY_CMAKE_ARGS="${PY_CMAKE_ARGS} $BUILD_TYPE $DEBUG $RUN_TENSOR $ASAN"
 # ENABLE_LIBHV_LOG env var is exported by -L flag; cmake reads it directly.
 
 # When PYTHON_BIN is set, build the _py extension for that exact interpreter

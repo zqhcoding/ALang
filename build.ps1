@@ -1,6 +1,5 @@
 param(
     [switch]$D,
-    [string]$log = "",
     [switch]$i,
     [switch]$r,
     [string]$L = "ON",
@@ -25,11 +24,10 @@ $VERSION = "v0.1"
 
 function usage {
     Write-Host "Usage:"
-    Write-Host "powershell build.ps1 [-D] [-log lexer,parser,compiler,vm,tensor,ops,runtime,py] [-i] [-h] [-L ON|OFF]"
+    Write-Host "powershell build.ps1 [-D] [-i] [-h] [-L ON|OFF]"
     Write-Host ""
     Write-Host "Options:"
     Write-Host "    -D Debug version (O0 + debug symbols), default Release version (O3)"
-    Write-Host "    -log Enable log print for specific modules, separated by comma (e.g. -log parser,compiler)"
     Write-Host "    -i Enable increment building, default off. Reuses the cached CMake"
     Write-Host "       configuration (build type / ASan / generator) from the last full build;"
     Write-Host "       -D/-A/-G options are ignored except for consistency warnings."
@@ -187,7 +185,6 @@ if ($h) {
 # Build configuration
 $buildType = "Release"
 $debugFlag = ""
-$debugLogOut = ""
 $runTensor = "-DENABLE_RUN_TENSOR=off"
 $asan = ""
 $incBuild = $false
@@ -195,13 +192,6 @@ $incBuild = $false
 if ($D) {
     $buildType = "Debug"
     $debugFlag = "-DDEBUG=on"
-}
-
-if ($log -ne "") {
-    $modules = $log.Split(',')
-    foreach ($m in $modules) {
-        $debugLogOut += " -DDEBUG_LOG_OUT_$m=on"
-    }
 }
 
 if ($r) {
@@ -264,8 +254,8 @@ if ($incBuild) {
     }
 }
 
-$langCmakeArgs = @("-DLANG_VERSION=$VERSION", "-DCMAKE_BUILD_TYPE=$buildType", $debugFlag, $debugLogOut, $runTensor, $asan) | Where-Object { $_ -ne "" }
-$pyCmakeArgs = @("-DCMAKE_BUILD_TYPE=$buildType", $debugFlag, $debugLogOut, $runTensor, $asan) | Where-Object { $_ -ne "" }
+$langCmakeArgs = @("-DLANG_VERSION=$VERSION", "-DCMAKE_BUILD_TYPE=$buildType", $debugFlag, $runTensor, $asan) | Where-Object { $_ -ne "" }
+$pyCmakeArgs = @("-DCMAKE_BUILD_TYPE=$buildType", $debugFlag, $runTensor, $asan) | Where-Object { $_ -ne "" }
 
 Write-Host "=== A-Lang Build Script (Windows) ==="
 Write-Host "Build type: $buildType"
