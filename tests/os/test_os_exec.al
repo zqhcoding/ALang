@@ -10,6 +10,7 @@ if sys.platform == "windows" {
   multiCmd = "cmd /c echo a&echo b&echo c"
   echoUnicode = "cmd /c echo 你好"
   printf377 = "cmd /c echo  &"
+  nullDev = "nul"
 } else {
   trueCmd = "true"
   falseCmd = "false"
@@ -17,6 +18,7 @@ if sys.platform == "windows" {
   multiCmd = "printf 'a\nb\nc\n'"
   echoUnicode = "echo 你好"
   printf377 = "printf '\\377'"
+  nullDev = "/dev/null"
 }
 
 # system() returns int exit code
@@ -28,7 +30,7 @@ code2 = os.system(falseCmd)
 assert(code2 != 0)
 
 # system with non-existent command returns non-zero
-code3 = os.system("alang_nonexistent_cmd_xyz 2>nul")
+code3 = os.system(%"alang_nonexistent_cmd_xyz 2>{nullDev}")
 assert(code3 != 0)
 
 # system type mismatch throws TypeError (new SPEC)
