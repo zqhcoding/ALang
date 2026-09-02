@@ -528,7 +528,21 @@ LangSlot MathCbrt(LangModuleApi *api, LangSlot *args, int argc) {
   }
   // cbrt accepts negative input (unlike sqrt)
   double x = GetNumArg(api, args, argc, 0, "cbrt requires a numeric argument");
-  return api->MakeFloat(cbrt(x));
+  double r = cbrt(x);
+  // glibc's runtime cbrt() is imprecise for perfect cubes (e.g. cbrt(27.0)
+  // returns 3.0000000000000004 instead of exactly 3.0; the compiler builtin
+  // folds to the exact value but the PLT-resolved libm symbol does not). Snap
+  // to the exact integer cube root when the input is a perfect cube so callers
+  // get mathematically exact results for integer inputs. The
+  // rounded*rounded*rounded product is exact for cubes that fit a double's
+  // 52-bit mantissa (cubes of integers up to ~2^17).
+  if (std::isfinite(r) && std::abs(r) < 1e15) {
+    double rounded = std::round(r);
+    if (std::abs(r - rounded) < 1e-9 && rounded * rounded * rounded == x) {
+      r = rounded;
+    }
+  }
+  return api->MakeFloat(r);
 }
 
 LangSlot MathSign(LangModuleApi *api, LangSlot *args, int argc) {
