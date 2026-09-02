@@ -2976,9 +2976,19 @@ bool Compiler::CompileFor(StmtConstPtr stmt) {
   const auto lineno = element->lineStart;
 
   ssize_t elemIndex = FindSymbolIndex(elemName);
+  // Whether this loop introduced a NEW local symbol for the element (vs
+  // reusing an existing local/param binding).
+  const bool elemSymbolIsNew = (elemIndex == -1);
   if (elemIndex == -1) {
     elemIndex = AddSymbol(elemName);
   }
+  // An imported module namespace (e.g. `path` from `import path`) must stay
+  // visible after the loop: the element binding is a temporary of the loop
+  // itself, so references following the loop must resolve to the module
+  // again. In-loop references still resolve to the element via the new local
+  // symbol (removed from the scope once the loop body is compiled).
+  const bool elemShadowsModuleNamespace =
+      elemSymbolIsNew && importedNamespaceToModule_.find(elemName) != importedNamespaceToModule_.end();
 
   // Detect reversed iteration sugar: for v : ~arr
   ExprConstPtr actualIterator = iterator;
@@ -2996,8 +3006,13 @@ bool Compiler::CompileFor(StmtConstPtr stmt) {
       *(actualIterator->expr.Call.function->expr.Name.identifier) == "range" &&
       actualIterator->expr.Call.list != nullptr && actualIterator->expr.Call.list->type == ExprType_List &&
       actualIterator->expr.Call.list->expr.List.len == 1) {
-    return CompileForRangeSingle(stmt, actualIterator->expr.Call.list->expr.List.values[0], elemName, elemIndex, lineno,
-                                 element, len, body);
+    bool rangeOk =
+        CompileForRangeSingle(stmt, actualIterator->expr.Call.list->expr.List.values[0], elemName, elemIndex, lineno,
+                              element, len, body);
+    if (elemShadowsModuleNamespace) {
+      symbolIndexMap(CurrentCodeIndex()).erase(elemName);
+    }
+    return rangeOk;
   }
 
   // Unique sequence number per for-loop instance: hidden variables are plain
@@ -3298,6 +3313,13 @@ bool Compiler::CompileFor(StmtConstPtr stmt) {
   }
   pendingBreakJumps_.pop_back();
   pendingContinueJumps_.pop_back();
+
+  // Restore an imported module namespace shadowed by the element name: drop
+  // the temporary element local so post-loop references resolve to the module
+  // again (the frame slot itself stays valid for in-loop upvalue captures).
+  if (elemShadowsModuleNamespace) {
+    symbolIndexMap(CurrentCodeIndex()).erase(elemName);
+  }
 
   return true;
 }
