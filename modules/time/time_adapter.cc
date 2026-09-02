@@ -68,6 +68,14 @@ LangSlot TimeSleep(LangModuleApi *api, LangSlot *args, int argc) {
     return api->MakeVoid();
   }
 
+  // SPEC §12.3.8: time.sleep(0) / time.sleep(0.0) return immediately WITHOUT
+  // yielding the coroutine. In the coroutine path a 0ms timer would otherwise
+  // block forever (AddTimer(0) never fires / event loop already stopped), so
+  // short-circuit before CoroBlock in both main and coroutine contexts.
+  if (secs == 0.0) {
+    return api->MakeVoid();
+  }
+
   // Not in coroutine context — synchronous fallback
   if (api->heapFrame == nullptr) {
     std::this_thread::sleep_for(std::chrono::duration<double>(secs));
