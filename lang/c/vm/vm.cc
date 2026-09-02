@@ -15,7 +15,7 @@
  */
 
 #include "vm/vm.h"
-#include "vm/event_loop_debug.h"
+#include "common/logger.h"
 
 #include <algorithm>
 #include <cctype>
@@ -67,11 +67,7 @@ namespace {
 constexpr uint64_t kStarvedStdinPollIntervalMs = 50;
 }
 
-// Debug switch for coroutine/event-loop scheduling tracing is defined in
-// vm/event_loop_debug.h together with the ELOOP_DEBUG/ELOOP_DEBUG_VERBOSE macros
-// (and the EventLoopDebugLog sink declaration).
-
-#if DEBUG_EVENT_LOOP
+// Coroutine state names used by the coroutine/event-loop scheduling traces.
 static const char *CoroStateStr(lang::vm::CoroState s) {
   switch (s) {
     case lang::vm::CORO_READY:
@@ -87,12 +83,6 @@ static const char *CoroStateStr(lang::vm::CoroState s) {
   }
   return "?";
 }
-#else
-[[maybe_unused]] static const char *CoroStateStr(lang::vm::CoroState s) {
-  (void)s;
-  return "?";
-}
-#endif
 
 namespace lang {
 namespace native {
@@ -515,8 +505,7 @@ static void DrainConsoleRecords(VM *vm, HANDLE hConsole) {
     if (rec.Event.KeyEvent.uChar.UnicodeChar == 0) {
       const char *seq = VtKeySequence(rec.Event.KeyEvent.wVirtualKeyCode);
       if (seq != nullptr) {
-        if (rec.Event.KeyEvent.wVirtualKeyCode == VK_TAB &&
-            (rec.Event.KeyEvent.dwControlKeyState & SHIFT_PRESSED)) {
+        if (rec.Event.KeyEvent.wVirtualKeyCode == VK_TAB && (rec.Event.KeyEvent.dwControlKeyState & SHIFT_PRESSED)) {
           seq = "\x1b[Z";
         }
         vm->PushInputQueue(std::string(seq));
@@ -595,12 +584,9 @@ static void StdinReadyCallback(void *vmCtx, int fd, uint32_t events) {
           StripStdinBom(chunk);
           vm->PushInputQueue(std::move(chunk));
         }
+      } else {
+        LOG_D << "StdinReadyCallback: VT skip read (signal=" << (int)signaled << ", no character record)";
       }
-#if DEBUG_EVENT_LOOP
-      else {
-        ELOOP_DEBUG("StdinReadyCallback: VT skip read (signal=%d, no character record)", (int)signaled);
-      }
-#endif  // DEBUG_EVENT_LOOP
     } else {
       // Drain input records (never read(); read() blocks whenever only
       // non-character records are pending)
@@ -774,9 +760,7 @@ class SigTtouBlock {
     sigaddset(&mask, SIGTTOU);
     pthread_sigmask(SIG_BLOCK, &mask, &oldMask_);
   }
-  ~SigTtouBlock() {
-    pthread_sigmask(SIG_SETMASK, &oldMask_, nullptr);
-  }
+  ~SigTtouBlock() { pthread_sigmask(SIG_SETMASK, &oldMask_, nullptr); }
 
  private:
   sigset_t oldMask_{};
@@ -856,7 +840,7 @@ void DisableRaw() {
 }
 
 int ReadByte() {
-  ELOOP_DEBUG_VERBOSE("ReadByte: enter (blocking std read)", 0);
+  LOG_V << "ReadByte: enter (blocking std read)";
   unsigned char c;
   int n = read(STDIN_FILENO, &c, 1);
   return n <= 0 ? -1 : static_cast<int>(c);
@@ -975,7 +959,7 @@ void DisableRaw() {
 }
 
 int ReadByte() {
-  ELOOP_DEBUG_VERBOSE("ReadByte: enter (blocking _getch)", 0);
+  LOG_V << "ReadByte: enter (blocking _getch)";
   int c = _getch();
   return c;
 }
@@ -1395,7 +1379,7 @@ bool VM::CallCode(size_t codeIndex, size_t argsSize, Object *moduleObject, Upval
       AddGraphParameter(callCode, arg);
 
       LOG_D << "vars offset: " << i << ", name: " << code().symbols[i] << ", arg: " << ToString(arg)
-              << ", the same as StoreLocal.";
+            << ", the same as StoreLocal.";
       frame_->vars[i] = std::move(arg);  // The argument name must be at the front.
     }
     callerStack.Resize(argStartIndex);
@@ -1410,8 +1394,7 @@ bool VM::CallCode(size_t codeIndex, size_t argsSize, Object *moduleObject, Upval
                          GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
     }
     frame_->vars[i] = ConvertConstType(defaultValue);
-    LOG_D << "default arg offset: " << i << ", name: " << callCode.symbols[i]
-            << ", arg: " << ToString(frame_->vars[i]);
+    LOG_D << "default arg offset: " << i << ", name: " << callCode.symbols[i] << ", arg: " << ToString(frame_->vars[i]);
   }
 
   AnchorIP();
@@ -1590,7 +1573,7 @@ COMPARE_OP(>)                            // NOLINT(whitespace/operators)
       frame_->pc = jumpTarget;                                                                                        \
       AnchorIP();                                                                                                     \
     }                                                                                                                 \
-    LOG_D << #InstName << ": op=" << compareOp << ", res=" << res << ", jumpTo=" << jumpTarget;                     \
+    LOG_D << #InstName << ": op=" << compareOp << ", res=" << res << ", jumpTo=" << jumpTarget;                       \
   }
 
 __attribute__((unused)) static bool CompareSlots(const Slot &lhs, const Slot &rhs, ssize_t compareOp) {
@@ -5150,8 +5133,8 @@ void VM::DumpStack() {
 }
 
 void VM::CoroUnblock(HeapFrame *hf, void *io_context) {
-  ELOOP_DEBUG("CoroUnblock: hf=%p state=%s -> READY (ioctx=%p) readyQueue=%d", (void *)hf, CoroStateStr(hf->state),
-              io_context, (int)readyQueue_.size());
+  LOG_D << "CoroUnblock: hf=" << (void *)hf << " state=" << CoroStateStr(hf->state) << " -> READY (ioctx=" << io_context
+        << ") readyQueue=" << (int)readyQueue_.size();
   hf->state = CORO_READY;
   // If CoroBlock wrapped the original context in a CoroNativeContextEntry,
   // delete the wrapper (the raw io_context is now passed back to the native
@@ -5180,11 +5163,11 @@ void VM::InitEventLoop() {
 
 void VM::VMBlockingPump(void *ctx) {
   auto *vm = static_cast<VM *>(ctx);
-  ELOOP_DEBUG("VMBlockingPump: entering lang::RunEventLoop", 0);
+  LOG_D << "VMBlockingPump: entering lang::RunEventLoop";
   if (vm->eventLoop_ != nullptr) {
     lang::RunEventLoop(vm->eventLoop_);
   }
-  ELOOP_DEBUG("VMBlockingPump: returned from lang::RunEventLoop", 0);
+  LOG_D << "VMBlockingPump: returned from lang::RunEventLoop";
 }
 
 void VM::GcMarkRoots() {
@@ -6035,8 +6018,8 @@ void VM::InstLoadOps(ssize_t offset) {
 // Just pop up the top slot.
 void VM::InstPopTop(ssize_t offset) {
   LOG_D << "offset: " << offset
-          << ", return value: " << (CurrentStack().Empty() ? "<null>" : ToString(CurrentStack().Back()))
-          << ", stack size: " << CurrentStack().Size();
+        << ", return value: " << (CurrentStack().Empty() ? "<null>" : ToString(CurrentStack().Back()))
+        << ", stack size: " << CurrentStack().Size();
   if (CurrentStack().Empty()) {
     throw RuntimeError("error: stack is empty.\nfail to pop top.", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
@@ -6180,7 +6163,7 @@ void VM::InstBinaryMod(ssize_t offset) {
     auto rhsVal = rhs.GetInt();
     if (rhsVal == 0) {
       throw ZeroDivisionError("error: modulo by zero", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
-                         GetCurrentColLen());
+                              GetCurrentColLen());
     }
     slot = Slot::Int(lhsVal % rhsVal);
   } else if (lhs.IsDouble() && rhs.IsDouble()) {
@@ -6188,7 +6171,7 @@ void VM::InstBinaryMod(ssize_t offset) {
     auto rhsVal = rhs.GetFloat();
     if (rhsVal == 0.0) {
       throw ZeroDivisionError("error: modulo by zero", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
-                         GetCurrentColLen());
+                              GetCurrentColLen());
     }
     slot = Slot::Float(std::fmod(lhsVal, rhsVal));
   } else if (lhs.IsInt() && rhs.IsDouble()) {
@@ -6196,7 +6179,7 @@ void VM::InstBinaryMod(ssize_t offset) {
     auto rhsVal = rhs.GetFloat();
     if (rhsVal == 0.0) {
       throw ZeroDivisionError("error: modulo by zero", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
-                         GetCurrentColLen());
+                              GetCurrentColLen());
     }
     slot = Slot::Float(std::fmod((double)lhsVal, rhsVal));
   } else if (lhs.IsDouble() && rhs.IsInt()) {
@@ -6204,7 +6187,7 @@ void VM::InstBinaryMod(ssize_t offset) {
     auto rhsVal = rhs.GetInt();
     if (rhsVal == 0) {
       throw ZeroDivisionError("error: modulo by zero", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
-                         GetCurrentColLen());
+                              GetCurrentColLen());
     }
     slot = Slot::Float(std::fmod(lhsVal, (double)rhsVal));
   } else {
@@ -6389,7 +6372,7 @@ void VM::InstDoCall(ssize_t offset) {
   const auto upvalues = funcNameSlot.GetCallable()->upvalues;
   const auto &callCode = codes()[codeIndex];
   LOG_D << "offset: " << offset << ", type: " << callCode.type << ", name: " << callCode.name
-          << ", id: " << frameStack_.size() << ", arg size: " << argsSize;
+        << ", id: " << frameStack_.size() << ", arg size: " << argsSize;
 
   if (argsSize == 1 && moduleObject == nullptr && upvalues == nullptr) {
     Slot result;
@@ -6434,11 +6417,11 @@ Slot VM::CallNative(LangNativeFunc nativeFunc, LangModuleApi *apiStruct, LangSlo
   // corrupts the freelist.
   GcGuard _g;
   LangSlot resultSlot;
-  ELOOP_DEBUG("NATIVE-CALL> CallNative native=%p argc=%d%s", (void *)nativeFunc, argc, CoroTag().c_str());
+  LOG_D << "NATIVE-CALL> CallNative native=" << (void *)nativeFunc << " argc=" << argc << CoroTag();
   try {
     resultSlot = nativeFunc(apiStruct, langArgs, argc);
   } catch (...) {
-    ELOOP_DEBUG("NATIVE-CALL< CallNative THREW native=%p%s", (void *)nativeFunc, CoroTag().c_str());
+    LOG_D << "NATIVE-CALL< CallNative THREW native=" << (void *)nativeFunc << CoroTag();
     // nativeFunc threw: langArgs' LangFuncRef / strdup'd strings and leftover
     // s_langSlotOwnedStrings were never consumed (cleanup below is bypassed).
     // Free them now, before ~LangSlotScopeGuard (in the caller) discards the
@@ -6447,7 +6430,7 @@ Slot VM::CallNative(LangNativeFunc nativeFunc, LangModuleApi *apiStruct, LangSlo
     throw;
   }
 
-  ELOOP_DEBUG("NATIVE-CALL< CallNative returned native=%p%s", (void *)nativeFunc, CoroTag().c_str());
+  LOG_D << "NATIVE-CALL< CallNative returned native=" << (void *)nativeFunc << CoroTag();
 
   // If CoroBlock was called (yield), rewind PC so instruction is re-dispatched
   // on resume. The caller must leave the operand stack intact (func + args).
@@ -8425,7 +8408,7 @@ void VM::InstCallIntrin(ssize_t offset) {
             if (ret != 0) {
               struct stat st;
               if (::fstat(STDIN_FILENO, &st) == 0 && S_ISREG(st.st_mode)) {
-                ELOOP_DEBUG("readRaw: SYNC-FILE loop enter n=%d have=%d%s", n, (int)buf.size(), CoroTag().c_str());
+                LOG_D << "readRaw: SYNC-FILE loop enter n=" << n << " have=" << (int)buf.size() << CoroTag();
                 while (static_cast<int>(buf.size()) < n) {
                   int c = ReadByte();
                   if (c == -1) {
@@ -8433,7 +8416,7 @@ void VM::InstCallIntrin(ssize_t offset) {
                   }
                   buf += static_cast<char>(c);
                 }
-                ELOOP_DEBUG("readRaw: SYNC-FILE loop exit n=%d have=%d%s", n, (int)buf.size(), CoroTag().c_str());
+                LOG_D << "readRaw: SYNC-FILE loop exit n=" << n << " have=" << (int)buf.size() << CoroTag();
                 if (buf.empty()) {
                   resultSlot = Slot::Void();
                 } else {
@@ -8452,7 +8435,7 @@ void VM::InstCallIntrin(ssize_t offset) {
           break;
         }
         // Non-coroutine context: fall back to blocking read
-        ELOOP_DEBUG("readRaw: BLOCKING loop enter n=%d have=%d%s", n, (int)buf.size(), CoroTag().c_str());
+        LOG_D << "readRaw: BLOCKING loop enter n=" << n << " have=" << (int)buf.size() << CoroTag();
         while (static_cast<int>(buf.size()) < n) {
           int c = ReadByte();
           if (c == -1) {
@@ -8460,7 +8443,7 @@ void VM::InstCallIntrin(ssize_t offset) {
           }
           buf += static_cast<char>(c);
         }
-        ELOOP_DEBUG("readRaw: BLOCKING loop exit n=%d have=%d%s", n, (int)buf.size(), CoroTag().c_str());
+        LOG_D << "readRaw: BLOCKING loop exit n=" << n << " have=" << (int)buf.size() << CoroTag();
       }
       if (buf.empty()) {
         resultSlot = Slot::Void();
@@ -9678,8 +9661,8 @@ void VM::InstReturnVal(ssize_t offset) {
     return;
   }
   LOG_D << "offset: " << offset << ", return from function, name: " << code().name << ", id: " << (frameDepth_ - 1)
-          << ", value: " << (CurrentStack().Empty() ? "<null>" : ToString(CurrentStack().Back()))
-          << ", stack size: " << CurrentStack().Size();
+        << ", value: " << (CurrentStack().Empty() ? "<null>" : ToString(CurrentStack().Back()))
+        << ", stack size: " << CurrentStack().Size();
 
   if (offset == 0) {
     // If explicit return value, move the value into previous frame stack.
@@ -9953,7 +9936,7 @@ void VM::InstImportModule(ssize_t offset) {
         moduleCodeIndex = pathIter->second;
         moduleRegistry_[moduleName] = moduleCodeIndex;
         LOG_D << "Module '" << moduleName << "' reuses already-loaded file '" << canonicalPath << "' at index "
-                << moduleCodeIndex;
+              << moduleCodeIndex;
       }
     }
     if (moduleCodeIndex != 0) {
@@ -10895,8 +10878,8 @@ void VM::InstStdCin(ssize_t offset) {
 // Output to standard output stream.
 void VM::InstStdCout(ssize_t offset) {
   LOG_D << "offset: " << offset
-          << ", std out value: " << (CurrentStack().Empty() ? "<null>" : ToString(CurrentStack().Back()))
-          << ", stack size: " << CurrentStack().Size();
+        << ", std out value: " << (CurrentStack().Empty() ? "<null>" : ToString(CurrentStack().Back()))
+        << ", stack size: " << CurrentStack().Size();
   if (CurrentStack().Size() < 1) {
     throw RuntimeError("error: no slot left, can not output by stdout.", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
@@ -12607,12 +12590,12 @@ void VM::InstCallMethod(ssize_t offset) {
       // still in a local) from being swept - SweepPhase only sees VM roots.
       GcGuard _g;
       LangSlot resultSlot;
-      ELOOP_DEBUG("NATIVE-CALL> CallMethod name=%s native=%p argc=%zu%s", methodName.c_str(), (void *)nativeFunc,
-                  argsSize, CoroTag().c_str());
+      LOG_D << "NATIVE-CALL> CallMethod name=" << methodName << " native=" << (void *)nativeFunc << " argc=" << argsSize
+            << CoroTag();
       try {
         resultSlot = nativeFunc(apiStruct, langArgs.data(), static_cast<int>(argsSize));
       } catch (...) {
-        ELOOP_DEBUG("NATIVE-CALL< CallMethod THREW name=%s%s", methodName.c_str(), CoroTag().c_str());
+        LOG_D << "NATIVE-CALL< CallMethod THREW name=" << methodName << CoroTag();
         // nativeFunc threw: langArgs' LangFuncRef / strdup'd strings and the
         // leftover s_langSlotOwnedStrings were never consumed (the cleanup
         // below is bypassed by unwinding). Free them now, while the tracking
@@ -12621,7 +12604,7 @@ void VM::InstCallMethod(ssize_t offset) {
         CleanupUnconsumedArgs(langArgs.data(), argsSize);
         throw;
       }
-      ELOOP_DEBUG("NATIVE-CALL< CallMethod returned name=%s%s", methodName.c_str(), CoroTag().c_str());
+      LOG_D << "NATIVE-CALL< CallMethod returned name=" << methodName << CoroTag();
 
       // If CoroBlock was called (yield), rewind PC so instruction is re-dispatched on resume
       if (currentCoro_ != nullptr && currentCoro_->state == CORO_WAITING) {
@@ -12746,7 +12729,7 @@ void VM::InstCallMethod(ssize_t offset) {
         frame_->Names()[symName] = cachedSlot;
       }
       LOG_D << "Restored closure from cache for " << parentClassCode.name << " with " << closureMap->size()
-              << " symbols";
+            << " symbols";
     } else {
       // Slow path: build closure from parent class symbols/constants, then cache it
       closureMap = new ClosureMap();
@@ -12784,7 +12767,7 @@ void VM::InstCallMethod(ssize_t offset) {
       }
       methodCodeMut.cachedClosure = closureMap;
       LOG_D << "Built and cached closure from parent class " << parentClassCode.name << " with " << closureMap->size()
-              << " symbols";
+            << " symbols";
     }
   }
 
@@ -14020,8 +14003,7 @@ void VM::InstCallMethodExplicit(ssize_t offset) {
 
   AnchorIP();
 
-  LOG_D << "Call method explicit: " << targetClassName << "." << methodName << " on object of class "
-          << obj->className;
+  LOG_D << "Call method explicit: " << targetClassName << "." << methodName << " on object of class " << obj->className;
 }
 
 // Unary tilde: bitwise NOT on int, list reverse (~arr)
@@ -14085,8 +14067,8 @@ void VM::InstTryEnter(ssize_t offset) {
   handler.frameDepth = frameDepth_;
   exceptionHandlers_.push_back(handler);
   LOG_D << "TryEnter: catchPc=" << catchPc << ", catchVarIndex=" << catchVarIndex
-          << ", stackDepth=" << handler.stackDepth << ", frameDepth=" << handler.frameDepth
-          << (handler.isFinally ? " (finally)" : "");
+        << ", stackDepth=" << handler.stackDepth << ", frameDepth=" << handler.frameDepth
+        << (handler.isFinally ? " (finally)" : "");
 }
 
 void VM::InstTryExit(ssize_t offset) {
@@ -14389,8 +14371,8 @@ void VM::CoroBlock(HeapFrame *hf) {
   hf->retryPc = frame_->pc - 1;
   hf->state = CORO_WAITING;
   coroYieldRequested_ = true;
-  ELOOP_DEBUG("CoroBlock: hf=%p -> WAITING (retryPc=%lld, readyQueue=%d)", (void *)hf, (long long)hf->retryPc,
-              (int)readyQueue_.size());
+  LOG_D << "CoroBlock: hf=" << (void *)hf << " -> WAITING (retryPc=" << (long long)hf->retryPc
+        << ", readyQueue=" << (int)readyQueue_.size() << ")";
 }
 
 int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
@@ -14406,8 +14388,8 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
 
   // Track current coroutine for native module CoroBlock support
   currentCoro_ = hf;
-  ELOOP_DEBUG_VERBOSE("RunCoroSlice: hf=%p running (state=%s maxInsts=%d)", (void *)hf, CoroStateStr(hf->state),
-                      maxInsts);
+  LOG_V << "RunCoroSlice: hf=" << (void *)hf << " running (state=" << CoroStateStr(hf->state)
+        << " maxInsts=" << maxInsts << ")";
 
   // Save main VM state
   std::vector<Frame> savedStack;
@@ -15298,8 +15280,8 @@ Slot VM::RunCoroUntilDone(HeapFrame *hf) {
         watchdog_.Heartbeat();
       }
       int totalInsts = 0;
-      ELOOP_DEBUG_VERBOSE("RunCoroUntilDone: loop top hf=%p state=%s readyQueue=%d", (void *)hf,
-                          CoroStateStr(hf->state), (int)readyQueue_.size());
+      LOG_V << "RunCoroUntilDone: loop top hf=" << (void *)hf << " state=" << CoroStateStr(hf->state)
+            << " readyQueue=" << (int)readyQueue_.size();
       totalInsts += RunCoroSlice(hf, kCoroYieldInterval);
       if (hf->state == CORO_DONE) {
         // The result is already available - return it immediately instead of
@@ -15320,8 +15302,8 @@ Slot VM::RunCoroUntilDone(HeapFrame *hf) {
           continue;
         }
         if (other->state == CORO_READY || other->state == CORO_SUSPENDED) {
-          ELOOP_DEBUG_VERBOSE("RunCoroUntilDone: round-robin run other hf=%p (state=%s)", (void *)other,
-                              CoroStateStr(other->state));
+          LOG_V << "RunCoroUntilDone: round-robin run other hf=" << (void *)other
+                << " (state=" << CoroStateStr(other->state) << ")";
           totalInsts += RunCoroSlice(other, kCoroYieldInterval);
           ++ri;
         } else if (other->state == CORO_DONE) {
@@ -15342,14 +15324,14 @@ Slot VM::RunCoroUntilDone(HeapFrame *hf) {
           break;
         }
       }
-      ELOOP_DEBUG_VERBOSE("RunCoroUntilDone: hf state=%s totalInsts=%d anyWaiting=%d", CoroStateStr(hf->state),
-                          totalInsts, (int)anyWaiting);
+      LOG_V << "RunCoroUntilDone: hf state=" << CoroStateStr(hf->state) << " totalInsts=" << totalInsts
+            << " anyWaiting=" << (int)anyWaiting;
       if (anyWaiting) {
         // Net module's pump (if registered) - runs hloop_run for network I/O
         if (blockingPumpFunc_) {
-          ELOOP_DEBUG("RunCoroUntilDone: calling net blockingPumpFunc_%s", CoroTag().c_str());
+          LOG_D << "RunCoroUntilDone: calling net blockingPumpFunc_" << CoroTag();
           blockingPumpFunc_(blockingPumpCtx_);
-          ELOOP_DEBUG("RunCoroUntilDone: returned from net blockingPumpFunc_%s", CoroTag().c_str());
+          LOG_D << "RunCoroUntilDone: returned from net blockingPumpFunc_" << CoroTag();
         }
         // lang::EventLoop pump - only if still needed after net pump
         // Net pump may have already unblocked all coroutines, so re-check
@@ -15362,7 +15344,7 @@ Slot VM::RunCoroUntilDone(HeapFrame *hf) {
             }
           }
         }
-        ELOOP_DEBUG("RunCoroUntilDone: after net pump stillWaiting=%d", (int)stillWaiting);
+        LOG_D << "RunCoroUntilDone: after net pump stillWaiting=" << (int)stillWaiting;
         // If any coroutine executed instructions this round (totalInsts > 0), there
         // is potential for progress from SUSPENDED coroutines (e.g. a spin loop before
         // calling feedInput). However, posted I/O completion callbacks from background
@@ -15373,7 +15355,7 @@ Slot VM::RunCoroUntilDone(HeapFrame *hf) {
         if (totalInsts > 0) {
           stallCount = 0;
           if (stillWaiting && eventLoop_ != nullptr) {
-            ELOOP_DEBUG("RunCoroUntilDone: non-blocking LangEventLoopProcessPosts+FireExpiredTimers", 0);
+            LOG_D << "RunCoroUntilDone: non-blocking LangEventLoopProcessPosts+FireExpiredTimers";
             LangEventLoopProcessPosts(eventLoop_);
             LangEventLoopFireExpiredTimers(eventLoop_);
             // Do NOT poll stdin unconditionally here. feedInput() wakes blocked
@@ -15413,11 +15395,11 @@ Slot VM::RunCoroUntilDone(HeapFrame *hf) {
           // I/O threads (BlockingWorkQueue + CoroCompletionHub), stdin watchers,
           // and timers. The internal postFd is always in the epoll set so
           // completions are always deliverable even without external watchers.
-          ELOOP_DEBUG("RunCoroUntilDone: blocking lang::RunEventLoop (totalInsts=%d)", totalInsts);
+          LOG_D << "RunCoroUntilDone: blocking lang::RunEventLoop (totalInsts=" << totalInsts << ")";
           lang::RunEventLoop(eventLoop_);
         } else if (stillWaiting && !blockingPumpFunc_ && eventLoop_ == nullptr) {
           ++stallCount;
-          ELOOP_DEBUG("RunCoroUntilDone: no pump available, stallCount=%d", stallCount);
+          LOG_D << "RunCoroUntilDone: no pump available, stallCount=" << stallCount;
           if (stallCount >= 100) {
             throw RuntimeError("error: coroutine stalled on I/O - no event loop available", GetCurrentFileName(),
                                GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
@@ -15432,8 +15414,8 @@ Slot VM::RunCoroUntilDone(HeapFrame *hf) {
     throw;
   }
   currentCoro_ = savedCoro;
-  ELOOP_DEBUG("RunCoroUntilDone: hf=%p finished (state=%s, readyQueue=%d)", (void *)hf, CoroStateStr(hf->state),
-              (int)readyQueue_.size());
+  LOG_D << "RunCoroUntilDone: hf=" << (void *)hf << " finished (state=" << CoroStateStr(hf->state)
+        << ", readyQueue=" << (int)readyQueue_.size() << ")";
   // Capture the result BEFORE cleanup - the cleanup below GcUnref's (and may
   // free) every DONE coroutine, including hf, so reading hf->result afterwards
   // would be use-after-free.
@@ -15814,7 +15796,7 @@ void VM::InstBinaryModInt(ssize_t offset) {
     if (rhs.GetInt() == 0) {
       CurrentStack().EmplaceBack(std::move(rhs));
       throw ZeroDivisionError("error: modulo by zero", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
-                         GetCurrentColLen());
+                              GetCurrentColLen());
     }
     lhs.data_ = Slot::kTagInt | (static_cast<uint64_t>(lhs.GetInt() % rhs.GetInt()) & Slot::kPtrMask);
     return;
@@ -15848,7 +15830,7 @@ void VM::InstBinaryDivConstInt(ssize_t offset) {
   if (CurrentStack().Back().IsInt() && cons.type == ConstType_int) {
     if (cons.value.int_ == 0) {
       throw ZeroDivisionError("error: division by zero", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
-                         GetCurrentColLen());
+                              GetCurrentColLen());
     }
     double res = static_cast<double>(CurrentStack().Back().GetInt()) / static_cast<double>(cons.value.int_);
     CurrentStack().Back() = Slot::Float(res);
@@ -16333,7 +16315,7 @@ void VM::InstArithDivLocal(ssize_t offset) {
   if (lhs.Type() == SlotInt && rhs.Type() == SlotInt) {
     if (rhs.GetInt() == 0) {
       throw ZeroDivisionError("error: division by zero", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
-                         GetCurrentColLen());
+                              GetCurrentColLen());
     }
     Slot result;
     result = Slot::Float(static_cast<double>(lhs.GetInt()) / static_cast<double>(rhs.GetInt()));
@@ -16342,19 +16324,19 @@ void VM::InstArithDivLocal(ssize_t offset) {
   } else if (lhs.Type() == SlotFloat && rhs.Type() == SlotFloat) {
     if (rhs.GetFloat() == 0.0) {
       throw ZeroDivisionError("error: division by zero", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
-                         GetCurrentColLen());
+                              GetCurrentColLen());
     }
     lhs = Slot::Float(lhs.GetFloat() / rhs.GetFloat());
   } else if (lhs.Type() == SlotInt && rhs.Type() == SlotFloat) {
     if (rhs.GetFloat() == 0.0) {
       throw ZeroDivisionError("error: division by zero", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
-                         GetCurrentColLen());
+                              GetCurrentColLen());
     }
     lhs = Slot::Float(static_cast<double>(lhs.GetInt()) / rhs.GetFloat());
   } else if (lhs.Type() == SlotFloat && rhs.Type() == SlotInt) {
     if (rhs.GetInt() == 0) {
       throw ZeroDivisionError("error: division by zero", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
-                         GetCurrentColLen());
+                              GetCurrentColLen());
     }
     lhs = Slot::Float(lhs.GetFloat() / static_cast<double>(rhs.GetInt()));
   } else {
@@ -16445,7 +16427,7 @@ void VM::InstDivLocalInt(ssize_t offset) {
   const auto &cons = consts()[c];
   if (cons.value.int_ == 0) {
     throw ZeroDivisionError("error: division by zero", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
-                       GetCurrentColLen());
+                            GetCurrentColLen());
   }
   Slot result;
   result = Slot::Float(static_cast<double>(lhs.GetInt()) / static_cast<double>(cons.value.int_));
@@ -16468,13 +16450,13 @@ void VM::InstDivLocalFloat(ssize_t offset) {
   if (cons.type == ConstType_int) {
     if (cons.value.int_ == 0) {
       throw ZeroDivisionError("error: division by zero", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
-                         GetCurrentColLen());
+                              GetCurrentColLen());
     }
     divisor = static_cast<double>(cons.value.int_);
   } else {
     if (cons.value.float_ == 0.0) {
       throw ZeroDivisionError("error: division by zero", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
-                         GetCurrentColLen());
+                              GetCurrentColLen());
     }
     divisor = cons.value.float_;
   }

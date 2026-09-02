@@ -1,5 +1,5 @@
 #include "event_loop.h"
-#include "event_loop_debug.h"
+#include "common/logger.h"
 
 #include <stdio.h>
 #include <errno.h>
@@ -104,81 +104,10 @@ struct EventLoop {
 EventLoop *EventLoop::defaultInstance = nullptr;
 std::mutex EventLoop::defaultMutex;
 
-#if DEBUG_EVENT_LOOP
 static int ELDLoopedPostedCount(EventLoop *loop) {
   std::lock_guard<std::mutex> lock(loop->postedMutex);
   return (int)loop->postedQueue.size();
 }
-
-void EventLoopDebugLog(const char *fmt, ...) {
-  // Gated by the AL_EV_LOOP_DBG environment variable ("1" enables, anything
-  // else disables). Default OFF so the debug instrumentation does not add
-  // overhead or alter timing/heap layout in normal runs. Read once per process.
-  static const bool sEnabled = [] {
-    const char *v = std::getenv("AL_EV_LOOP_DBG");
-    return v != nullptr && v[0] != '\0' && v[0] != '0';
-  }();
-  if (!sEnabled) {
-    return;
-  }
-
-  static std::mutex sLogMutex;
-  static FILE *sLogFile = nullptr;
-  static bool sInitDone = false;
-
-  std::lock_guard<std::mutex> lock(sLogMutex);
-  if (!sInitDone) {
-    sInitDone = true;
-    // Lazily open the working-directory log file. Uses append mode so the file
-    // survives across multiple runs and the earliest posted callbacks (which
-    // may arrive before VM init) are still captured.
-    sLogFile = fopen("event_loop_debug.log", "ab");
-    if (sLogFile != nullptr) {
-      // Line-buffered so each entry is flushed in full. Provide an explicit
-      // buffer (MSVC rejects setvbuf with a NULL buffer + size 0).
-      static char sLogBuf[256];
-      setvbuf(sLogFile, sLogBuf, _IOLBF, sizeof(sLogBuf));
-    }
-  }
-
-  char body[512];
-  va_list args;
-  va_start(args, fmt);
-  vsnprintf(body, sizeof(body), fmt, args);
-  va_end(args);
-  body[sizeof(body) - 1] = '\0';
-
-  // Build a wall-clock timestamp "[HH:MM:SS.mmm] " and prefixes the body. A
-  // thread tag is baked into the stamp so worker vs VM vs mouse/event threads
-  // can be told apart in a single log stream without touching call sites.
-  char stamp[96];
-  {
-    const auto now = std::chrono::system_clock::now();
-    const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()) % 1000;
-    const std::time_t tt = std::chrono::system_clock::to_time_t(now);
-    std::tm tmv;
-#if defined(_WIN32)
-    localtime_s(&tmv, &tt);
-#else
-    localtime_r(&tt, &tmv);
-#endif
-    const unsigned long long tid = static_cast<unsigned long long>(
-        std::hash<std::thread::id>{}(std::this_thread::get_id()));
-    std::snprintf(stamp, sizeof(stamp), "[T%llx %02d:%02d:%02d.%03lld] ", tid, tmv.tm_hour, tmv.tm_min, tmv.tm_sec,
-                  (long long)ms.count());
-  }
-
-  if (sLogFile != nullptr) {
-    fputs(stamp, sLogFile);
-    fputs(body, sLogFile);
-    fflush(sLogFile);
-  }
-  fputs(stamp, stderr);
-  fputs(body, stderr);
-}
-#else
-void EventLoopDebugLog(const char *fmt, ...) { (void)fmt; }
-#endif
 
 // --- Internal helpers ---
 
@@ -232,8 +161,8 @@ static void ProcessPostedCallbacks(EventLoop *loop) {
   sockaddr_storage fromAddr;
   socklen_t fromLen = sizeof(fromAddr);
   int rr = recvfrom(loop->wakeupFd, buf, sizeof(buf), 0, (sockaddr *)&fromAddr, &fromLen);
-  ELOOP_DEBUG("ProcessPostedCallbacks: recvfrom wakeupFd returned %d err=%d", rr,
-              (rr < 0) ? (int)WSAGetLastError() : 0);
+  LOG_D << "ProcessPostedCallbacks: recvfrom wakeupFd returned " << rr
+        << " err=" << ((rr < 0) ? (int)WSAGetLastError() : 0);
 #endif
 
   std::vector<PostedCallbackEntry> localQueue;
@@ -242,11 +171,11 @@ static void ProcessPostedCallbacks(EventLoop *loop) {
     localQueue.swap(loop->postedQueue);
   }
   loop->hasPendingPosts = false;
-  ELOOP_DEBUG("ProcessPostedCallbacks: draining %d posted callback(s); pending=%d", (int)localQueue.size(),
-              ELDLoopedPostedCount(loop));
+  LOG_D << "ProcessPostedCallbacks: draining " << (int)localQueue.size()
+        << " posted callback(s); pending=" << ELDLoopedPostedCount(loop);
   for (auto &entry : localQueue) {
     if (entry.callback != nullptr) {
-      ELOOP_DEBUG("  -> invoke cb=%p ctx=%p", (void *)entry.callback, entry.ctx);
+      LOG_D << "  -> invoke cb=" << (void *)entry.callback << " ctx=" << entry.ctx;
       entry.callback(entry.ctx);
     }
   }
@@ -295,7 +224,7 @@ static int SetNonblockCloexec(int fd) {
 #if defined(_WIN32)
 static void WakeupEventLoop(EventLoop *loop) {
   int sr = sendto(loop->wakeupFd, "", 1, 0, (struct sockaddr *)&loop->wakeupAddr, sizeof(loop->wakeupAddr));
-  ELOOP_DEBUG_VERBOSE("WakeupEventLoop: sendto wakeupFd returned %d err=%d", sr, (sr < 0) ? (int)WSAGetLastError() : 0);
+  LOG_V << "WakeupEventLoop: sendto wakeupFd returned " << sr << " err=" << ((sr < 0) ? (int)WSAGetLastError() : 0);
 }
 #endif
 
@@ -475,8 +404,8 @@ void RunEventLoop(EventLoop *loop) {
   }
   loop->running.store(true);
   loop->stopped.store(false);
-  ELOOP_DEBUG("RunEventLoop: enter (stopped reset, watchers=%d timers=%d pending=%d)", (int)loop->watchers.size(),
-              (int)loop->timers.size(), ELDLoopedPostedCount(loop));
+  LOG_D << "RunEventLoop: enter (stopped reset, watchers=" << (int)loop->watchers.size()
+        << " timers=" << (int)loop->timers.size() << " pending=" << ELDLoopedPostedCount(loop) << ")";
 
 #ifdef __linux__
   uint64_t stale;
@@ -623,8 +552,8 @@ void RunEventLoop(EventLoop *loop) {
 
 #elif defined(_WIN32)
   while (!loop->stopped.load()) {
-    ELOOP_DEBUG("RunEventLoop: WSAPoll iteration (stopped=%d pending=%d watchers=%d)", (int)loop->stopped.load(),
-                ELDLoopedPostedCount(loop), (int)loop->watchers.size());
+    LOG_D << "RunEventLoop: WSAPoll iteration (stopped=" << (int)loop->stopped.load()
+          << " pending=" << ELDLoopedPostedCount(loop) << " watchers=" << (int)loop->watchers.size() << ")";
     int timeoutMs = -1;
     uint64_t now = GetNowMs();
     for (auto &t : loop->timers) {
@@ -681,9 +610,9 @@ void RunEventLoop(EventLoop *loop) {
       timeoutMs = 50;
     }
 
-    ELOOP_DEBUG_VERBOSE("RunEventLoop: WSAPoll calling timeoutMs=%d nfds=%d", timeoutMs, nfds);
+    LOG_V << "RunEventLoop: WSAPoll calling timeoutMs=" << timeoutMs << " nfds=" << nfds;
     int n = WSAPoll(pollfds.data(), (ULONG)nfds, timeoutMs);
-    ELOOP_DEBUG_VERBOSE("RunEventLoop: WSAPoll returned %d err=%d", n, (n < 0) ? (int)WSAGetLastError() : 0);
+    LOG_V << "RunEventLoop: WSAPoll returned " << n << " err=" << ((n < 0) ? (int)WSAGetLastError() : 0);
     if (n < 0) {
       int err = WSAGetLastError();
       if (err == WSAEINTR) {
@@ -717,15 +646,15 @@ void RunEventLoop(EventLoop *loop) {
     }
 
     if (n > 0) {
-      ELOOP_DEBUG("RunEventLoop: WSAPoll returned %d ready fd(s)", n);
+      LOG_D << "RunEventLoop: WSAPoll returned " << n << " ready fd(s)";
       for (int i = 0; i < nfds; ++i) {
         if (pollfds[i].revents == 0) {
           continue;
         }
 
         if (pollfds[i].fd == loop->wakeupFd) {
-          ELOOP_DEBUG("RunEventLoop: wakeupFd fired -> ProcessPostedCallbacks (pending=%d)",
-                      ELDLoopedPostedCount(loop));
+          LOG_D << "RunEventLoop: wakeupFd fired -> ProcessPostedCallbacks (pending=" << ELDLoopedPostedCount(loop)
+                << ")";
           ProcessPostedCallbacks(loop);
           // Delivered wakeups may have made coroutines READY elsewhere;
           // hand control back to the scheduler (parity with epoll/kqueue).
@@ -764,7 +693,8 @@ void RunEventLoop(EventLoop *loop) {
   }
 #endif
 
-  ELOOP_DEBUG("RunEventLoop: exit (stopped=%d pending=%d left)", (int)loop->stopped.load(), ELDLoopedPostedCount(loop));
+  LOG_D << "RunEventLoop: exit (stopped=" << (int)loop->stopped.load() << " pending=" << ELDLoopedPostedCount(loop)
+        << " left)";
   loop->running.store(false);
 }
 
@@ -1064,8 +994,8 @@ bool HasWatchers(EventLoop *loop) {
     return false;
   }
   bool result = !loop->watchers.empty() || !loop->timers.empty() || loop->hasPendingPosts;
-  ELOOP_DEBUG("HasWatchers: watchers=%d timers=%d hasPendingPosts=%d -> %d", (int)loop->watchers.size(),
-              (int)loop->timers.size(), (int)loop->hasPendingPosts.load(), (int)result);
+  LOG_D << "HasWatchers: watchers=" << (int)loop->watchers.size() << " timers=" << (int)loop->timers.size()
+        << " hasPendingPosts=" << (int)loop->hasPendingPosts.load() << " -> " << (int)result;
   return result;
 }
 
@@ -1075,24 +1005,18 @@ void PostCallback(EventLoop *loop, PostedCallback callback, void *ctx) {
   if (loop == nullptr) {
     return;
   }
-#if DEBUG_EVENT_LOOP
   int queuedAfter = 0;
-#endif
   {
     std::lock_guard<std::mutex> lock(loop->postedMutex);
     loop->postedQueue.push_back({callback, ctx});
-#if DEBUG_EVENT_LOOP
     queuedAfter = (int)loop->postedQueue.size();
-#endif
   }
   loop->hasPendingPosts = true;
-#if DEBUG_EVENT_LOOP
 #ifdef _WIN32
-  ELOOP_DEBUG("PostCallback: queued cb=%p ctx=%p (queue now=%d, by tid=%lu)", (void *)callback, ctx, queuedAfter,
-              (unsigned long)GetCurrentThreadId());
+  LOG_D << "PostCallback: queued cb=" << (void *)callback << " ctx=" << ctx << " (queue now=" << queuedAfter
+        << ", by tid=" << (unsigned long)GetCurrentThreadId() << ")";
 #else
-  ELOOP_DEBUG("PostCallback: queued cb=%p ctx=%p (queue now=%d)", (void *)callback, ctx, queuedAfter);
-#endif
+  LOG_D << "PostCallback: queued cb=" << (void *)callback << " ctx=" << ctx << " (queue now=" << queuedAfter << ")";
 #endif
 #ifdef __linux__
   uint64_t val = 1;
@@ -1267,4 +1191,3 @@ std::string lang::DumpEventLoopState(lang::EventLoop *loop) {
   out += "  Posted callbacks pending: " + std::to_string(postedCount) + "\n";
   return out;
 }
-

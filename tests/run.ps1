@@ -391,7 +391,7 @@ function RunTestRound {
             $outBin = Join-Path $env:TEMP "alang_ut_$utName.exe"
 
             if ($clFound) {
-                $clCmd = "cl.exe /nologo /std:c++17 /O2 /Fe`"$outBin`" /I`"$vmDir`" `"$($srcFile.FullName)`" `"$vmDir\event_loop.cc`" /link ws2_32.lib"
+                $clCmd = "cl.exe /nologo /std:c++17 /O2 /Fe`"$outBin`" /I`"$vmDir`" /I`"$projectRoot\lang`" `"$($srcFile.FullName)`" `"$vmDir\event_loop.cc`" `"$projectRoot\lang\common\logger.cc`" /link ws2_32.lib"
                 if ($script:vcvarsBatch) {
                     $clCmd = "call `"$($script:vcvarsBatch)`" >nul 2>&1 && $clCmd"
                 }
