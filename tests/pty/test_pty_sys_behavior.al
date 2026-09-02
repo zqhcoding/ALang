@@ -1,7 +1,35 @@
 # SPEC §12.3.11: pty.write returns int; §12.3.12: sys.platform returns "darwin" on macOS
 import pty
+import os
 import sys
 import time
+
+function isWindows() {
+    return os.uname()["sysname"] == "Windows"
+}
+
+# A trivial command that exits 0 immediately and prints its argument:
+# POSIX has echo/true/bash; Windows has cmd.exe.
+function echoCmd(arg) {
+    if isWindows() {
+        return ["cmd.exe", "/c", "echo", arg]
+    }
+    return ["echo", arg]
+}
+
+function exitZeroCmd() {
+    if isWindows() {
+        return ["cmd.exe", "/c", "exit", "0"]
+    }
+    return ["true"]
+}
+
+function getSizeShell() {
+    if isWindows() {
+        return ["cmd.exe"]
+    }
+    return ["bash"]
+}
 
 # Test 1: sys.platform should be "linux", "darwin", or "windows"
 # SPEC says macOS returns "darwin" (fix bug: was returning "linux" on macOS)
@@ -41,7 +69,7 @@ try {
 }
 
 # Test 7: pty.write returns int (was returning void)
-p = pty.spawn(["echo", "hello"], 24, 80)
+p = pty.spawn(echoCmd("hello"), 24, 80)
 output = p.read(2000)
 assert(type(output).name == "str")
 code = p.wait()
@@ -49,13 +77,13 @@ assert(code == 0, "echo should exit 0, got: " + code)
 p.close()
 
 # Test 8: pty.close is idempotent
-p = pty.spawn(["true"], 24, 80)
+p = pty.spawn(exitZeroCmd(), 24, 80)
 p.wait()
 p.close()
 p.close()  # should not throw
 
 # Test 9: pty.poll returns bool
-p = pty.spawn(["true"], 24, 80)
+p = pty.spawn(exitZeroCmd(), 24, 80)
 time.sleep(0.5)  # give it time to exit
 polled = p.poll()
 assert(type(polled).name == "bool", "poll should return bool, got: " + type(polled).name)
@@ -63,7 +91,7 @@ p.wait()
 p.close()
 
 # Test 10: pty.getSize returns dict with rows and cols
-p = pty.spawn(["bash"], 30, 100)
+p = pty.spawn(getSizeShell(), 30, 100)
 size = p.getSize()
 assert(type(size).name == "dict")
 assert(size.rows == 30 || size.rows == 0, "rows should be 30 (or 0 on some platforms)")

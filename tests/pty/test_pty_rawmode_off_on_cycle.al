@@ -87,7 +87,7 @@ while time.timeMs() < deadline {
         phase2 = true
         break
     }
-    if p.poll() {
+    if not p.poll() {
         break
     }
     time.sleep(0.01)
@@ -107,7 +107,7 @@ while time.timeMs() < deadline {
     if output.contains("GOT:") {
         break
     }
-    if p.poll() {
+    if not p.poll() {
         break
     }
     time.sleep(0.01)

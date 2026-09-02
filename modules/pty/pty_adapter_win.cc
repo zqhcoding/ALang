@@ -136,7 +136,7 @@ static void TerminateChild(LangModuleApi *api, void *obj) {
 
 LangSlot PtySpawn(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 1 || args[0].type != LANG_SLOT_OBJECT) {
-    api->ThrowError(api, "pty.spawn: first argument must be an array of strings");
+    api->ThrowTypedError(api, "TypeError", "pty.spawn: first argument must be an array of strings");
     return api->MakeVoid();
   }
 
@@ -154,7 +154,7 @@ LangSlot PtySpawn(LangModuleApi *api, LangSlot *args, int argc) {
 
   std::vector<std::string> argv;
   if (BuildArgvFromList(api, &args[0], argv) != 0) {
-    api->ThrowError(api, "pty.spawn: argv must be a non-empty array of strings");
+    api->ThrowTypedError(api, "TypeError", "pty.spawn: argv must be a non-empty array of strings");
     return api->MakeVoid();
   }
   std::string cmdline = BuildCommandLine(argv);
