@@ -1501,16 +1501,23 @@ bool Compiler::CompileReturn(StmtConstPtr stmt) {
   if (stmt->type != StmtType_Return) {
     return false;
   }
-  // Pop any active exception handlers before returning
-  for (size_t i = 0; i < tryDepth_; ++i) {
-    AddInstruction(
-      {.inst = Inst_TryExit, .offset = 0, .lineno = stmt->lineStart, .colStart = stmt->columnStart, .colLen = 0});
-  }
-  // Handle return value.
+  // Handle return value. The expression is evaluated WHILE the enclosing try
+  // handlers are still active so that exceptions thrown by a yielding native
+  // call (e.g. `return socket.dnsResolve(bad_host)` whose resume throws
+  // DnsError) are caught by the surrounding try/catch. Popping handlers before
+  // the expression would leave the throw unhandled (regression surfaced when
+  // tryDepth_ was widened to handlerCount in commit ecc1c650).
   const auto &returnVal = stmt->stmt.Return.value;
   const auto lineno = stmt->lineStart;
   if (returnVal != nullptr) {
     CallExprHandler(returnVal);
+  }
+  // Pop any active exception handlers before returning (now that the
+  // expression — which may throw/yield — has been compiled and is covered by
+  // the handlers above).
+  for (size_t i = 0; i < tryDepth_; ++i) {
+    AddInstruction(
+      {.inst = Inst_TryExit, .offset = 0, .lineno = stmt->lineStart, .colStart = stmt->columnStart, .colLen = 0});
   }
   // Make return.
   int stmtColLen = stmt->columnEnd - stmt->columnStart;
