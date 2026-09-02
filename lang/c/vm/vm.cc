@@ -14388,6 +14388,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
 
   // Track current coroutine for native module CoroBlock support
   currentCoro_ = hf;
+  ::lang::log::SetCoroutineId(reinterpret_cast<uint64_t>(hf));
   LOG_V << "RunCoroSlice: hf=" << (void *)hf << " running (state=" << CoroStateStr(hf->state)
         << " maxInsts=" << maxInsts << ")";
 
@@ -15213,7 +15214,8 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
   }
 
   // Restore main VM
-  currentCoro_ = nullptr;     // Clear coroutine tracking
+  currentCoro_ = nullptr;  // Clear coroutine tracking
+  ::lang::log::SetCoroutineId(0);
   coroSavedStack_ = nullptr;  // Clear GC visibility pointer first
   frameStack_.swap(savedStack);
   frameDepth_ = savedDepth;
@@ -15411,9 +15413,11 @@ Slot VM::RunCoroUntilDone(HeapFrame *hf) {
     }
   } catch (...) {
     currentCoro_ = savedCoro;
+    ::lang::log::SetCoroutineId(reinterpret_cast<uint64_t>(savedCoro));
     throw;
   }
   currentCoro_ = savedCoro;
+  ::lang::log::SetCoroutineId(reinterpret_cast<uint64_t>(savedCoro));
   LOG_D << "RunCoroUntilDone: hf=" << (void *)hf << " finished (state=" << CoroStateStr(hf->state)
         << ", readyQueue=" << (int)readyQueue_.size() << ")";
   // Capture the result BEFORE cleanup - the cleanup below GcUnref's (and may
