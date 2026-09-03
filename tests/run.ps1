@@ -108,7 +108,7 @@ function Add-AsanRuntimeToPath {
 Add-AsanRuntimeToPath
 
 function Invoke-Alang {
-    param([string]$Exe, [string[]]$Arguments, [string]$InputText)
+    param([string]$Exe, [string[]]$Arguments, [string]$InputText, [string[]]$EnvLines)
 
     $psi = New-Object System.Diagnostics.ProcessStartInfo
     $psi.FileName = $Exe
@@ -118,6 +118,16 @@ function Invoke-Alang {
     $psi.RedirectStandardOutput = $true
     $psi.RedirectStandardError = $true
     $psi.StandardOutputEncoding = [System.Text.Encoding]::UTF8
+
+    # Per-test KEY=VAL env overrides (mirrors tests/run.sh .env handling).
+    if ($EnvLines) {
+        foreach ($line in $EnvLines) {
+            $eq = $line.IndexOf('=')
+            if ($eq -gt 0) {
+                $psi.EnvironmentVariables[$line.Substring(0, $eq)] = $line.Substring($eq + 1)
+            }
+        }
+    }
 
     $p = [System.Diagnostics.Process]::Start($psi)
     if ($InputText -ne $null) {
@@ -130,11 +140,11 @@ function Invoke-Alang {
     # deadlock the synchronous ReadToEnd() below.
     $outTask = $p.StandardOutput.ReadToEndAsync()
     $errTask = $p.StandardError.ReadToEndAsync()
-    # 20s cap (POSIX run.sh uses 30s; tightened here). Network-error tests
+    # 30s cap — kept identical to tests/run.sh. Network-error tests
     # legitimately take longer on Windows: an OS-level loopback connect
     # refusal alone can cost ~2s (WFP/AV filtering) and http error tests
     # chain several such requests (~14s total on slow machines).
-    if (-not $p.WaitForExit(20000)) {
+    if (-not $p.WaitForExit(30000)) {
         $p.Kill()
         $p.WaitForExit()
     }
@@ -229,10 +239,30 @@ function RunTestRound {
             $testName = $_.Name
             $totalTests++
 
+            # Cache-category tests self-guard both execution modes: run each
+            # twice even in single mode (fresh compile that creates the .alc
+            # cache, then a cache-hit reload).
+            $testExecCount = 1
+            if ($category -eq "cache") {
+                $testExecCount = 2
+            }
+
             Write-Host "  Running: $testName ... " -NoNewline
 
             $expectedFile = "$($_.DirectoryName)\$($_.BaseName).expected"
             $inputFile = "$($_.DirectoryName)\$($_.BaseName).al.input"
+            $envFile = "$($_.DirectoryName)\$($_.BaseName).env"
+            $envLines = @()
+            if (Test-Path $envFile) {
+                # Each non-empty, non-comment line is a KEY=VAL pair passed to
+                # the test process (mirrors tests/run.sh .env handling).
+                Get-Content $envFile | ForEach-Object {
+                    $line = $_.Trim()
+                    if ($line -ne "" -and -not $line.StartsWith("#")) {
+                        $envLines += $line
+                    }
+                }
+            }
             if (Test-Path $expectedFile) {
                 # Expected-output based verification using .NET Process
                 $inputText = $null
@@ -244,9 +274,16 @@ function RunTestRound {
                 if ($allOpts) { $alArgs += $allOpts.Split(' ') }
                 $alArgs += ,$testFile
 
-                $result = Invoke-Alang -Exe $env:ALANG_BIN -Arguments $alArgs -InputText $inputText
-                $output = $result.Output
-                $exitCode = $result.ExitCode
+                $combinedOut = ""
+                $exitCode = 0
+                for ($execI = 1; $execI -le $testExecCount; $execI++) {
+                    $result = Invoke-Alang -Exe $env:ALANG_BIN -Arguments $alArgs -InputText $inputText -EnvLines $envLines
+                    $combinedOut = "$combinedOut$($result.Output)`n"
+                    if ($result.ExitCode -ne 0 -and $exitCode -eq 0) {
+                        $exitCode = $result.ExitCode
+                    }
+                }
+                $output = $combinedOut
 
                 # Parse .expected file
                 $expExitCode = 1
@@ -300,10 +337,16 @@ function RunTestRound {
                 if ($allOpts) { $alArgs += $allOpts.Split(' ') }
                 $alArgs += $testFile
 
-                $result = Invoke-Alang -Exe $env:ALANG_BIN -Arguments $alArgs -InputText $inputText
-                $exitCode = $result.ExitCode
+                $execOk = $true
+                for ($execI = 1; $execI -le $testExecCount; $execI++) {
+                    $result = Invoke-Alang -Exe $env:ALANG_BIN -Arguments $alArgs -InputText $inputText -EnvLines $envLines
+                    if ($result.ExitCode -ne 0) {
+                        $execOk = $false
+                        break
+                    }
+                }
 
-                if ($exitCode -eq 0) {
+                if ($execOk) {
                     Write-Host "PASS"
                     $passedTests++
                 } else {
@@ -574,51 +617,43 @@ function RunTestRound {
     }
 }
 
-# Clean .alc caches
-$alcDirs = Get-ChildItem -Path $projectRoot -Directory -Filter ".alc" -Recurse -Force -ErrorAction SilentlyContinue
+# Mirror tests/run.sh: the tests-scope .alc clear happened at script start;
+# the project-root .alc entry cache is cleared before the round(s) in BOTH
+# modes. Caches are NOT cleared between rounds so Round 2 loads the caches
+# Round 1 created.
 $rootAlc = Join-Path $projectRoot ".alc"
 if (Test-Path $rootAlc) { Remove-Item $rootAlc -Recurse -Force -ErrorAction SilentlyContinue }
-$alcDirs | ForEach-Object { Remove-Item $_.FullName -Recurse -Force -ErrorAction SilentlyContinue }
 
-try {
-    if ($runMode -eq "double") {
-        $r1 = RunTestRound "Round 1: Cache Creation (compile from source, creates .alc)" ""
+if ($runMode -eq "double") {
+    $r1 = RunTestRound "Round 1: Cache Creation (compile from source, creates .alc)" ""
 
-        # Clean .alc to force fresh cache create in Round 2
-        $alcDirs = Get-ChildItem -Path $projectRoot -Directory -Filter ".alc" -Recurse -Force -ErrorAction SilentlyContinue
-        $rootAlc = Join-Path $projectRoot ".alc"
-        if (Test-Path $rootAlc) { Remove-Item $rootAlc -Recurse -Force -ErrorAction SilentlyContinue }
-        $alcDirs | ForEach-Object { Remove-Item $_.FullName -Recurse -Force -ErrorAction SilentlyContinue }
+    # Do NOT clear .alc between rounds: Round 2 must load the caches Round 1
+    # created (mirrors tests/run.sh).
+    $r2 = RunTestRound "Round 2: Cache Loading (load from .alc)" ""
 
-        $r2 = RunTestRound "Round 2: Cache Loading (load from .alc)" ""
+    Write-Host "========================================="
+    Write-Host "  Comparison"
+    Write-Host "========================================="
+    Write-Host "Round 1 (cache create): $($r1.Passed)/$($r1.Total) passed"
+    Write-Host "Round 2 (cache load):   $($r2.Passed)/$($r2.Total) passed"
 
-        Write-Host "========================================="
-        Write-Host "  Comparison"
-        Write-Host "========================================="
-        Write-Host "Round 1 (cache create): $($r1.Passed)/$($r1.Total) passed"
-        Write-Host "Round 2 (cache load):   $($r2.Passed)/$($r2.Total) passed"
+    if ($r1.Passed -ne $r2.Passed) {
+        Write-Host "PASS COUNT DIFFERS across rounds!"
+        Write-Host "  This may indicate a cache-related bug."
+        exit 1
+    }
 
-        if ($r1.Passed -ne $r2.Passed) {
-            Write-Host "PASS COUNT DIFFERS across rounds!"
-            Write-Host "  This may indicate a cache-related bug."
-            exit 1
-        }
-
-        if ($r1.Passed -eq $r1.Total) {
-            Write-Host "All tests passed in both rounds!"
-            exit 0
-        } else {
-            Write-Host "Some tests failed (same in both rounds, likely unimplemented features)"
-            exit 0
-        }
+    if ($r1.Passed -eq $r1.Total) {
+        Write-Host "All tests passed in both rounds!"
+        exit 0
     } else {
-        $result = RunTestRound "ALang Test Suite" ""
-        if ($result.Failed.Count -gt 0) {
-            exit 1
-        }
+        Write-Host "Some tests failed (same in both rounds, likely unimplemented features)"
         exit 0
     }
-} finally {
-    Get-ChildItem $projectRoot -Directory -Filter ".alc" -Recurse -Force -ErrorAction SilentlyContinue |
-        Remove-Item -Recurse -Force
+} else {
+    $result = RunTestRound "ALang Test Suite" ""
+    if ($result.Failed.Count -gt 0) {
+        exit 1
+    }
+    exit 0
 }

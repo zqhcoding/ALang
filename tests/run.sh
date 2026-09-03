@@ -141,6 +141,14 @@ run_test_round() {
                     test_name=$(basename "$test_file")
                     total_tests=$((total_tests + 1))
 
+                    # Cache-category tests self-guard both execution modes:
+                    # run each twice even in single mode (fresh compile that
+                    # creates the .alc cache, then a cache-hit reload).
+                    test_exec_count=1
+                    if [ "$category" = "cache" ]; then
+                        test_exec_count=2
+                    fi
+
                     echo -n "  Running: $test_name ... "
 
                     expected_file="${test_file%.al}.expected"
@@ -163,23 +171,32 @@ run_test_round() {
                         # Use timeout to prevent hanging on I/O-blocked coroutines.
                         # Temporarily disable set -e to safely capture exit code.
                         set +e
-                        if [ -f "$input_file" ]; then
-                            timeout_run 30 env $native_env$extra_env $ALANG_BIN $all_opts "$test_file" < "$input_file" > /tmp/al_test_out.$$ 2>&1
-                        else
-                            timeout_run 30 env $native_env$extra_env $ALANG_BIN $all_opts "$test_file" > /tmp/al_test_out.$$ 2>&1
-                        fi
-                        exit_code=$?
+                        combined_out=""
+                        exit_code=0
+                        for ((exec_i = 1; exec_i <= test_exec_count; ++exec_i)); do
+                            if [ -f "$input_file" ]; then
+                                timeout_run 30 env $native_env$extra_env $ALANG_BIN $all_opts "$test_file" < "$input_file" > /tmp/al_test_out.$$ 2>&1
+                            else
+                                timeout_run 30 env $native_env$extra_env $ALANG_BIN $all_opts "$test_file" > /tmp/al_test_out.$$ 2>&1
+                            fi
+                            exec_rc=$?
+                            combined_out="$combined_out$(cat /tmp/al_test_out.$$)"$'\n'
+                            rm -f /tmp/al_test_out.$$
+                            if [ $exec_rc -eq 124 ]; then
+                                exit_code=124
+                                break
+                            fi
+                            if [ $exec_rc -ne 0 ] && [ $exit_code -eq 0 ]; then
+                                exit_code=$exec_rc
+                            fi
+                        done
                         set -e
                         if [ $exit_code -eq 124 ]; then
                             echo "TIMEOUT"
                             failed_tests+=("$category/$test_name")
-                            rm -f /tmp/al_test_out.$$
                             continue
                         fi
-                        output=$(cat /tmp/al_test_out.$$; echo "EXITCODE=$exit_code")
-                        rm -f /tmp/al_test_out.$$
-                        exit_code="${output##*EXITCODE=}"
-                        output="${output%EXITCODE=*}"
+                        output="$combined_out"
 
                         # Parse .expected file
                         exp_exit_code=1
@@ -221,7 +238,14 @@ run_test_round() {
                         # Standard pass/fail test
                         # timeout prevents hanging on I/O-blocked coroutines
                         # No stdin redirect: test behavior matches standalone execution
-                        if timeout_run 30 env $native_env$extra_env $ALANG_BIN $all_opts "$test_file" > /dev/null 2>&1; then
+                        exec_ok=true
+                        for ((exec_i = 1; exec_i <= test_exec_count; ++exec_i)); do
+                            if ! timeout_run 30 env $native_env$extra_env $ALANG_BIN $all_opts "$test_file" > /dev/null 2>&1; then
+                                exec_ok=false
+                                break
+                            fi
+                        done
+                        if $exec_ok; then
                             echo "✓ PASS"
                             passed_tests=$((passed_tests + 1))
                         else
@@ -410,5 +434,9 @@ else
     # Single round mode (default cache behavior)
     rm -rf "$PROJECT_ROOT/.alc"
     run_test_round "ALang Test Suite" ""
+    # Mirror tests/run.ps1: exit non-zero when any test failed.
+    if [ -n "$ROUND_FAILED" ]; then
+        exit 1
+    fi
     exit 0
 fi
