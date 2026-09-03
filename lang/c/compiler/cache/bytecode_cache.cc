@@ -1508,7 +1508,11 @@ Constant BytecodeCache::DeserializeConstant(std::istream &in, std::deque<std::st
 
   switch (cons.type) {
     case ConstType_int:
-      cons.value.int_ = static_cast<int>(ReadVarintS64(in));
+      // Keep the full 64-bit value. An earlier static_cast<int> here
+      // truncated int64 constants to sign-extended int32 on every cache-hit
+      // run (e.g. 4000000000 -> -294967296); the zigzag varint round-trip
+      // itself is lossless for all int64 values.
+      cons.value.int_ = ReadVarintS64(in);
       break;
     case ConstType_float:
       // Restore float from int64 representation
