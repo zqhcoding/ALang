@@ -1007,6 +1007,27 @@ void SetCoroutineId(uint64_t id) { t_coroId = id; }
 
 uint64_t GetCoroutineId() { return t_coroId; }
 
+#ifdef _WIN32
+// Windows function gate (see logger.h): the inline fast path cannot read the
+// gate data cross-module, so these exported functions carry the state access.
+uint32_t LangLogGate() { return g_gate.load(std::memory_order_relaxed); }
+
+bool LangLogOverrideAllows(Level level, uint32_t moduleHash, const char *file) {
+  const uint32_t count = g_overrideCount.load(std::memory_order_acquire);
+  if (count <= kMaxPackedOverrides) {
+    for (uint32_t i = 0; i < count; ++i) {
+      const uint64_t slot = g_overrideSlots[i].load(std::memory_order_relaxed);
+      if (static_cast<uint32_t>(slot >> 8) == moduleHash) {
+        const uint32_t packed = static_cast<uint32_t>(slot & 0xFFu);
+        return packed > 1 && static_cast<uint32_t>(static_cast<int>(level) + 2) >= packed;
+      }
+    }
+    return ShouldLogFastGate(level, g_gate.load(std::memory_order_relaxed));
+  }
+  return ModuleOverrideAllows(level, ModuleName(file));
+}
+#endif
+
 Sink::Sink(Level level, const char *file, int line, const char *func)
     : level_(level), file_(file), line_(line), func_(func) {}
 

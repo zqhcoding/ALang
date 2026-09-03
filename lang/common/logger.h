@@ -53,8 +53,16 @@ namespace lang::log {
 // lang shared library must still export these symbols so every DSO in the
 // process (liblang, _py, ...) shares ONE logger instance: a second instance
 // would parse the environment twice and run two file sinks / async workers.
+//
+// On MSVC the macro expands to dllexport only while compiling the dedicated
+// logger object that goes into lang.dll (LANG_LOG_BUILDING). Every other
+// consumer compiles plain declarations: functions resolve against the
+// lang.dll import library without dllimport, and the gate state (data) is
+// never touched cross-module — see LangLogGate() below.
 #if defined(__GNUC__) || defined(__clang__)
 #define LANG_LOG_API __attribute__((visibility("default")))
+#elif defined(_WIN32) && defined(LANG_LOG_BUILDING)
+#define LANG_LOG_API __declspec(dllexport)
 #else
 #define LANG_LOG_API
 #endif
@@ -178,11 +186,28 @@ inline bool ShouldLogFastGate(Level level, const uint32_t gate) {
   return static_cast<uint32_t>(static_cast<int>(level) + 2) >= (gate & 0xFu);
 }
 
+#ifdef _WIN32
+// Windows: the gate state is data owned by lang.dll, and MSVC cannot
+// interpose data symbols (dllimport would be required on every referencing
+// TU, which the shared object libraries cannot provide). The gate is
+// therefore reached through these exported functions; one call replaces the
+// relaxed atomic load of the POSIX path.
+LANG_LOG_API uint32_t LangLogGate();
+
+// Lock-free packed-override check + global-threshold fallback; falls back to
+// the mutex-protected map when more than kMaxPackedOverrides are configured.
+LANG_LOG_API bool LangLogOverrideAllows(Level level, uint32_t moduleHash, const char *file);
+#endif
+
 // Runtime-string variant (tests, embedders): hashes the module at run time and
 // checks overrides via the mutex-protected map. LOG_* macros use the
 // compile-time-hashed template overload below instead.
 inline bool ShouldLog(Level level, const char *file) {
+#ifdef _WIN32
+  const uint32_t gate = LangLogGate();
+#else
   const uint32_t gate = g_gate.load(std::memory_order_relaxed);
+#endif
   if (LANG_LOG_EXPECT((gate & 0x10u) == 0, 1)) {
     return ShouldLogFastGate(level, gate);
   }
@@ -194,10 +219,14 @@ inline bool ShouldLog(Level level, const char *file) {
 // the packed table — no mutex, no allocation, no path scan.
 template <uint32_t kModuleHash>
 inline bool ShouldLog(Level level, const char *file) {
+#ifdef _WIN32
+  const uint32_t gate = LangLogGate();
+#else
   const uint32_t gate = g_gate.load(std::memory_order_relaxed);
-  if (LANG_LOG_EXPECT((gate & 0x10u) == 0, 1)) {
-    return ShouldLogFastGate(level, gate);
-  }
+#endif
+#ifdef _WIN32
+  return LangLogOverrideAllows(level, kModuleHash, file);
+#else
   const uint32_t count = g_overrideCount.load(std::memory_order_acquire);
   if (count <= kMaxPackedOverrides) {
     for (uint32_t i = 0; i < count; ++i) {
@@ -216,6 +245,7 @@ inline bool ShouldLog(Level level, const char *file) {
   }
   // More than kMaxPackedOverrides overrides: mutex-protected exact match.
   return ModuleOverrideAllows(level, ModuleName(file));
+#endif
 }
 
 // Emits one already-formatted message (called by Sink's destructor).

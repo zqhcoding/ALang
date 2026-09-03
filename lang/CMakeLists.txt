@@ -53,11 +53,17 @@ endif()
 
 # Create shared library. target_compile_options(lang PRIVATE -fPIC)
 add_library(lang SHARED api/c_api.cc)
-# PRIVATE on MSVC avoids LNK2005 (duplicate symbols in _py via lang.dll + obj libs);
-# default (PUBLIC) on Linux/macOS so _py transitively inherits ALANG_OBJ and resolves symbols
-# that lang.so doesn't export (hidden visibility).
 if(MSVC)
-  target_link_libraries(lang PRIVATE ${ALANG_OBJ})
+  # lang.dll must EXPORT the logger core: swap the plain common_obj copy for
+  # the LANG_LOG_BUILDING object so _py and other DLL consumers resolve their
+  # LOG_* references against this single instance.
+  set(ALANG_LANG_OBJ ${ALANG_OBJ})
+  list(REMOVE_ITEM ALANG_LANG_OBJ common_obj)
+  list(APPEND ALANG_LANG_OBJ logger_dll_obj)
+  target_link_libraries(lang PRIVATE ${ALANG_LANG_OBJ})
 else()
+  # PRIVATE on MSVC avoids LNK2005 (duplicate symbols in _py via lang.dll + obj libs);
+  # default (PUBLIC) on Linux/macOS so _py transitively inherits ALANG_OBJ and resolves symbols
+  # that lang.so doesn't export (hidden visibility).
   target_link_libraries(lang ${ALANG_OBJ})
 endif()

@@ -7,3 +7,15 @@ add_library(common_obj OBJECT logger.cc)
 target_link_libraries(common_obj PUBLIC Threads::Threads)
 
 target_include_directories(common_obj PUBLIC ${PROJECT_SOURCE_DIR}/lang)
+
+if(MSVC)
+  # dllexport copy of the logger linked ONLY into lang.dll, so the logging
+  # core is exported from the DLL and every other consumer (_py, ...) resolves
+  # against that single instance instead of embedding its own. common_obj
+  # (plain, statically linked into al.exe and the ut binaries) must NOT also
+  # go into lang.dll — that would duplicate the symbols (LNK2005).
+  add_library(logger_dll_obj OBJECT logger.cc)
+  target_compile_definitions(logger_dll_obj PRIVATE LANG_LOG_BUILDING)
+  target_link_libraries(logger_dll_obj PUBLIC Threads::Threads)
+  target_include_directories(logger_dll_obj PUBLIC ${PROJECT_SOURCE_DIR}/lang)
+endif()

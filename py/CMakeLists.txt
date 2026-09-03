@@ -63,22 +63,24 @@ endif()
 # Add pybind11 sub module
 pybind11_add_module(_py NO_EXTRAS lang_py/pybind11_api.cc)
 if(MSVC)
-    # On MSVC, lang.dll re-exports only c_api symbols via dllexport; internal
-    # C++ symbols (VM, ops, etc.) are embedded but not exported. To avoid
-    # duplicate symbols between lang.dll and the static obj libs, compile
-    # c_api.cc directly into _py and link the obj libs (same approach as al).
+    # On MSVC, internal C++ symbols (VM, ops, etc.) are embedded into _py from
+    # the obj libs (lang.dll does not export them), and c_api.cc is compiled
+    # directly into _py (same approach as al).
     #
-    # KNOWN LIMITATION: this embeds a second logger instance in _py.pyd
-    # alongside the one inside lang.dll (MSVC has no ELF-style symbol
-    # interposition, and MSVC data imports require dllimport on every
-    # referencing TU, which the shared obj libraries cannot provide). Both
-    # instances parse the same AL_LOG_* environment, so default behavior is
-    # identical; only AL_LOG_FILE + _py on Windows can show two sink writers
-    # for the same file. Unifying requires splitting the obj libs per
-    # consumer, which is tracked as a separate build-system task.
-    set(_ALANG_OBJ common_obj lexer_obj parser_obj pass_obj compiler_obj vm_obj tensor_obj runtime_obj ops_obj ir_pass_obj native_obj jit_obj)
+    # Single logger instance: the logger core is EXPORTED from lang.dll (see
+    # lang/common/CMakeLists.txt logger_dll_obj). common_obj must NOT be
+    # linked here — that would embed a second instance (own env parse, own
+    # file sink, own async worker). The LOG_* references inside pybind11_api.cc
+    # and the obj libs are plain extern functions, resolved against lang.dll's
+    # import library.
+    set(_ALANG_OBJ lexer_obj parser_obj pass_obj compiler_obj vm_obj tensor_obj runtime_obj ops_obj ir_pass_obj native_obj jit_obj)
     target_sources(_py PRIVATE ${PROJECT_SOURCE_DIR}/lang/api/c_api.cc)
     target_link_libraries(_py PRIVATE ${_ALANG_OBJ})
+    target_link_libraries(_py PRIVATE lang)
+    # _py.pyd now depends on lang.dll at load time; copy it next to the .pyd
+    # (Python's DLL loader searches the extension module's own directory).
+    add_custom_command(TARGET _py POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:lang> $<TARGET_FILE_DIR:_py>)
 else()
     target_link_libraries(_py PUBLIC lang)
     # lang.so exports the logger core (LANG_LOG_API default visibility), so

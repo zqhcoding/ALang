@@ -18,6 +18,7 @@
 
 #include <cassert>
 #include <fstream>
+#include <iomanip>
 #include <sstream>
 
 #include "common/common.h"

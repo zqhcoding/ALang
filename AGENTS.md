@@ -362,13 +362,13 @@ skipped via the glog conditional-expression trick). `FATAL` flushes and
 aborts. Module name = parent directory of the source file; per-module
 overrides may raise or silence a module via `AL_LOG_MODULES` (the override
 gate is a lock-free packed hash table — see below). Multi-DSO safe: the
-logger core is compiled once into `liblang` and exported via `LANG_LOG_API`
-(default visibility), so `_py` and other consumers resolve against the single
-instance instead of embedding their own. Known limitation: the MSVC `_py`
-build still embeds a second logger instance (no ELF-style interposition;
-dllimport data requires touching every shared obj TU) — both instances parse
-the same `AL_LOG_*` env so default behavior is identical; only `AL_LOG_FILE`
-+ `_py` on Windows can show two sink writers.
+logger core is compiled once into `liblang`/`lang.dll` and exported via
+`LANG_LOG_API` (default visibility on GCC/Clang; dllexport via the dedicated
+`logger_dll_obj` on MSVC), so `_py` and other consumers resolve against the
+single instance instead of embedding their own. On Windows the gate state is
+reached through exported functions (`LangLogGate`/`LangLogOverrideAllows`)
+instead of inline data loads — MSVC cannot interpose data symbols and
+dllimport would be required on every shared obj TU.
 
 ### For-Loop Iterator Evaluate-Once Semantics (fix)
 
