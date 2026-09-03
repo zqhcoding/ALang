@@ -49,7 +49,7 @@ namespace lang::log {
 
 // Backing state for the inline fast gate in logger.h. Statically initialized
 // to the default config so disabled log sites never wait for initialization.
-// Packing: bits [2:0] = threshold + 2 (0 = Off), bit 3 = overrides present.
+// Packing: bits [3:0] = threshold + 2 (8 encodes Level::Off), bit 4 = overrides present.
 std::atomic<uint32_t> g_gate{4u};  // Info (2) + 2
 
 namespace {
@@ -531,9 +531,17 @@ void WriteConsoleLine(Output output, ColorMode color, FlushMode flush, Level lev
     default:
       return;
   }
+  // One fprintf per line (color prefix + line + reset composed into a single
+  // buffer) so concurrent threads cannot interleave half a line or split the
+  // ANSI escape from its message.
   const char *c = ColorFor(level);
   if (*c != '\0' && ColorEnabled(out, color)) {
-    std::fprintf(out, "%s%s\x1b[0m", c, line.c_str());
+    std::string colored;
+    colored.reserve(line.size() + 12);
+    colored += c;
+    colored += line;
+    colored += "\x1b[0m";
+    std::fprintf(out, "%s", colored.c_str());
   } else {
     std::fprintf(out, "%s", line.c_str());
   }
@@ -573,9 +581,11 @@ void OpenFileLocked() {
     path = DailyName(s, s.lastDay);
   } else {
     path = s.fileBase;
-    std::string overflow = NumName(s, s.cfg.fileCount + 1);
-    if (FileExists(overflow)) {
-      RemovePath(overflow);
+    // Remove stale numbered files beyond the kept count (left over after
+    // AL_LOG_FILE_COUNT was lowered). Rotation keeps .1..N contiguous, so the
+    // scan stops at the first gap.
+    for (int n = s.cfg.fileCount + 1; FileExists(NumName(s, n)); ++n) {
+      RemovePath(NumName(s, n));
     }
   }
   CleanupStaleLogs(s.fileDir, s.fileStem, s.fileExt, s.cfg.keepDays);
@@ -667,9 +677,12 @@ void EnqueueLine(Level level, std::string line) {
       return;
     }
     if (s.queue.size() < s.cfg.asyncMax) {
-      if (s.dropped > 0) {
-        s.queue.push_back(
-          AsyncLine{Level::Info, "AL_LOG: dropped " + std::to_string(s.dropped) + " async messages (queue full)\n"});
+      // Summarize previously dropped lines once there is room for both the
+      // summary and the new line (the queue never exceeds asyncMax). Warning
+      // level so flush=auto persists it promptly.
+      if (s.dropped > 0 && s.queue.size() + 2 <= s.cfg.asyncMax) {
+        s.queue.push_back(AsyncLine{Level::Warning,
+                                    "AL_LOG: dropped " + std::to_string(s.dropped) + " async messages (queue full)\n"});
         s.dropped = 0;
       }
       s.queue.push_back(AsyncLine{level, std::move(line)});

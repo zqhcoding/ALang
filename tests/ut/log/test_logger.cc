@@ -496,6 +496,32 @@ static void TestSizeRotation(const std::string &dir) {
   assert(CountOccurrences(ReadFileOrEmpty(dir + "/rot.2.log"), line + "\n") == 4);
 }
 
+static void TestFileCountShrink(const std::string &dir) {
+  // Seed rotated files .1..5 (as if fileCount used to be 4), then reopen with
+  // fileCount=2: the stale .3..5 files must be removed on open.
+  std::string base = dir + "/shrink.log";
+  for (int i = 1; i <= 5; ++i) {
+    FILE *f = std::fopen((dir + "/shrink." + std::to_string(i) + ".log").c_str(), "wb");
+    assert(f != nullptr);
+    std::fputs("old\n", f);
+    std::fclose(f);
+  }
+
+  Config cfg = FileConfig(base, Level::Info);
+  cfg.format = Format::Plain;
+  cfg.fileCount = 2;
+  lang::log::Init(cfg);
+  lang::log::Write(Level::Info, "core", __FILE__, __LINE__, __func__, "shrink-msg");
+  lang::log::Flush();
+
+  assert(PathExists(dir + "/shrink.1.log"));  // within fileCount: kept
+  assert(PathExists(dir + "/shrink.2.log"));  // within fileCount: kept
+  assert(!PathExists(dir + "/shrink.3.log"));
+  assert(!PathExists(dir + "/shrink.4.log"));
+  assert(!PathExists(dir + "/shrink.5.log"));
+  assert(ReadFileOrEmpty(base).find("shrink-msg\n") != std::string::npos);
+}
+
 static void TestKeepDays(const std::string &dir) {
   // Seed a backdated rotated file and a fresh one, then force a file open:
   // the open runs the stale cleanup.
@@ -649,6 +675,7 @@ int main() {
   TestFormatPrefixes(dir);
   TestOutputIsolation(dir);
   TestSizeRotation(dir);
+  TestFileCountShrink(dir);
   TestKeepDays(dir);
   TestMultithreadedIntegrity(dir);
   TestAsyncAndErrorBypass(dir);

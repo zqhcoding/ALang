@@ -5597,7 +5597,6 @@ void VM::InstStoreLocal(ssize_t offset) {
     // Regular function: fast path - just store directly, no function calls or lookups
     LocalVars()[offset] = slot;
     MirrorMainModuleVar(offset, slot);
-    MirrorMainModuleVar(offset, slot);
     if (sTraceLocals) {
       const auto &name = LocalSyms()[offset];
       LOG_V << "offset: " << offset << ", name: " << name << ", store: " << ToString(slot);
