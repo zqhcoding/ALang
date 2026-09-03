@@ -51,10 +51,10 @@ ModuleLoader::ModuleLoader() {
     importPaths_.push_back(langPath);
   }
 
-  // Add path relative to the alang binary's directory
-  // Layout: bin/alang + lib/libsocket.so  → binary_dir/../lib/
-  // Works for both system install (/usr/local/bin/alang → /usr/local/lib/)
-  // and standalone (./output/bin/alang → ./output/lib/)
+  // Add path relative to the al binary's directory
+  // Layout: bin/al + lib/libsocket.so  → binary_dir/../lib/
+  // Works for both system install (/usr/local/bin/al → /usr/local/lib/)
+  // and standalone (./output/bin/al → ./output/lib/)
 #ifdef _WIN32
   char selfPath[MAX_PATH];
   DWORD len = GetModuleFileNameA(NULL, selfPath, sizeof(selfPath) - 1);

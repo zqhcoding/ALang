@@ -30,7 +30,7 @@ assert(testNativeMod.call_saved() == "captured-value")
 #   - ReleaseObject release the caller-owned ref
 # These tests verify both behaviors under GC pressure.
 
-# Helper: an A-Lang function returning an object with .value = 42.
+# Helper: an ALang function returning an object with .value = 42.
 function makeObj42() {
     return testNativeMod.make_obj_42()
 }

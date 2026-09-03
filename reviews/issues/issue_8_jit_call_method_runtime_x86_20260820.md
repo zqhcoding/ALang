@@ -94,7 +94,7 @@
 - Windows 11 ASan：`build.ps1 -A` 成功并收集到 `output/bin`；32 个 JIT 用例全部通过。
 - Windows dump 确认 `test_runtime_method_once.al` 包含 `CALL_METHOD_RUNTIME`；Linux dump 确认跨模块守卫包含
   `LOAD_GLOBAL res=ptr` 与 `CALL_METHOD_RUNTIME a=p(...)`。
-- `benchmark/run.sh --al-only --c-only` 完整通过，所有 A-Lang 输出与 C reference 一致；
+- `benchmark/run.sh --al-only --c-only` 完整通过，所有 ALang 输出与 C reference 一致；
   `module/import_cache_hit` 输出 `1999999000000`，`string/trim_count` 输出 `32000000`。
 - 状态更新为 resolved；蓝军三平台验收通过（2026-08-21）。
 

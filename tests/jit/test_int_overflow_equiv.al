@@ -1,6 +1,6 @@
 #!al
 # JIT: int arithmetic near the 47-bit NaN-boxing boundary must behave
-# IDENTICALLY with JIT on and off. A-Lang ints are signed 47-bit
+# IDENTICALLY with JIT on and off. ALang ints are signed 47-bit
 # (-2^46..2^46-1, ~7e13); beyond that Slot::Int truncates to the low 48
 # bits. Whether that truncation matches the interpreter is what matters for
 # JIT correctness here (the truncation policy itself is tracked separately

@@ -1,6 +1,6 @@
 #!al
 # String utility functions for the REPL
-# A-Lang has limited string operations (.len, +, ==, f-string)
+# ALang has limited string operations (.len, +, ==, f-string)
 # We provide what we can and acknowledge limitations
 
 function StringLength(s) {

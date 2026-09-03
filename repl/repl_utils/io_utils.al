@@ -1,6 +1,6 @@
 #!al
 # I/O utility functions for the REPL
-# Uses A-Lang's <: output operator and >:input for stdin reading
+# Uses ALang's <: output operator and >:input for stdin reading
 
 function ReadLine() {
     # Read a line from stdin

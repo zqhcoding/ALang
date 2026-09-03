@@ -100,7 +100,7 @@ c = co nativeInCoro()
 c.result  # Wait for completion
 
 # ============================================================
-# 10. Mixed scenario: A-Lang cycle with native-created objects
+# 10. Mixed scenario: ALang cycle with native-created objects
 # ============================================================
 class Wrapper {
     val = void
@@ -150,7 +150,7 @@ ret = coResult.result
 assert(ret.value == 42)
 
 # ============================================================
-# 13. CallFunction: native module calls an A-Lang function
+# 13. CallFunction: native module calls an ALang function
 # Tests the CallFunction API with a function that returns an object.
 # ============================================================
 function makeObj42() {

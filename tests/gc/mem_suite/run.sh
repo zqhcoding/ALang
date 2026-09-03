@@ -1,5 +1,5 @@
 #!/bin/bash
-# A-Lang GC Memory Verification Suite
+# ALang GC Memory Verification Suite
 # Runs each test pattern with Python monitor, measures VmRSS/VmData,
 # reports memory release verification for RC and GC.
 set -e
@@ -101,7 +101,7 @@ run_test() {
 }
 
 echo "================================================"
-echo "  A-Lang GC Memory Verification Suite"
+echo "  ALang GC Memory Verification Suite"
 echo "================================================"
 echo "Binary: $ALANG_BIN"
 echo "Monitor: $MONITOR"

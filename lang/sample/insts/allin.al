@@ -1,6 +1,6 @@
 #!al
 # allin.al — Master entry point that imports and exercises ALL language features.
-# Run with: alang -v lang/sample/insts/allin.al > allin.txt
+# Run with: al -v lang/sample/insts/allin.al > allin.txt
 # This file imports all sub-modules and native modules, then calls their functions.
 # The -v output will show ALL tokens, ALL AST node types, and ALL instruction types.
 

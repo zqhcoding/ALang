@@ -35,7 +35,7 @@ and used it for status read. `LDR Wt` zero-extends to `Xt`, so the existing 64-b
 | `test_jit_oop_multi_call.al` | PASS | exit=0, sum=4500 (was crashing, fixed) |
 | Full JIT suite | 33/33 | all pass |
 | Main suite | 436/437 | only mem_suite fluctuating (known) |
-| Benchmark correctness | all pass | all A-Lang outputs match C reference |
+| Benchmark correctness | all pass | all ALang outputs match C reference |
 
 ### Linux x86-64 (Deepin)
 

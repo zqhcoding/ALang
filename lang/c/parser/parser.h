@@ -61,7 +61,7 @@ class Parser {
   ExprPtr ParseCall(ExprPtr func);
   ExprPtr ParseCallArgs();
   // Reject postfix type annotation in call arguments (e.g. foo(5 : int)).
-  // A-Lang does not support this syntax; users should use explicit type
+  // ALang does not support this syntax; users should use explicit type
   // conversion builtins instead (int(x), float(x), str(x)).
   void RejectCallArgAnnotation();
   ExprPtr ParseGroupedExpr();  // Parse (expr) grouping

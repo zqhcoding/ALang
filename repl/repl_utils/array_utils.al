@@ -1,6 +1,6 @@
 #!al
 # Array utility functions for the REPL
-# A-Lang supports arrays with 0-based indexing, .len, for-in iteration
+# ALang supports arrays with 0-based indexing, .len, for-in iteration
 
 function ArrayLength(arr) {
     return arr.len
@@ -45,13 +45,13 @@ function ArrayGet(arr, idx) {
 
 function ArraySlice(arr, start, end) {
     # Slice array from start to end (exclusive)
-    # Since A-Lang has no array slice, we build a new array manually
+    # Since ALang has no array slice, we build a new array manually
     result = []
     idx = start
     while idx < end {
         if idx < arr.len {
             # We need to append to result array
-            # Since A-Lang has no push, we use concatenation workaround
+            # Since ALang has no push, we use concatenation workaround
             result = result + [arr[idx]]
         }
         idx += 1
@@ -61,7 +61,7 @@ function ArraySlice(arr, start, end) {
 
 function ArrayAppend(arr, value) {
     # Append a single value to an array
-    # Since A-Lang has no push/append, use array concatenation
+    # Since ALang has no push/append, use array concatenation
     return arr + [value]
 }
 

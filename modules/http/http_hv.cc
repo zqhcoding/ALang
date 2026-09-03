@@ -196,7 +196,7 @@ void HttpHvPostAsync(const char *url, const char *body, int bodyLen, HttpHvHeade
 // The response's http_cb fires per decoded body chunk (chunked/content-length
 // framing already stripped by the parser). Each chunk is pushed to a
 // mutex-protected queue and the blocked coroutine is woken via a posted
-// event-loop callback, so the A-Lang chunk callback runs on the VM thread
+// event-loop callback, so the ALang chunk callback runs on the VM thread
 // between CoroBlock yields -- giving true incremental delivery.
 
 struct HttpStreamTask {
@@ -454,7 +454,7 @@ void *HttpHvServe(const char *host, int port, HttpHvRoute *routes, int numRoutes
       registerEcho(path.c_str());
     }
   } else {
-    std::string defaultBody = "Hello from A-Lang HTTP Server\n";
+    std::string defaultBody = "Hello from ALang HTTP Server\n";
     registerReadOnly("/", defaultBody);
     registerEcho("/");
   }
@@ -559,7 +559,7 @@ void *HttpHvServeQueue(const char *host, int port, void (*wakeupCb)(void *ctx), 
       qs->wakeupCb(qs->wakeupCtx);
     }
 
-    // Wait for A-Lang handler to process the request and indicate
+    // Wait for ALang handler to process the request and indicate
     // whether it's a normal response or a streaming (SSE) response
     {
       std::unique_lock<std::mutex> lock(req->mtx);
@@ -574,7 +574,7 @@ void *HttpHvServeQueue(const char *host, int port, void (*wakeupCb)(void *ctx), 
     }
 
     // If streaming (SSE): the writer was stored in req->writer.
-    // A-Lang's streamWrite/streamEnd will use writer->SSEvent()/writer->End()
+    // ALang's streamWrite/streamEnd will use writer->SSEvent()/writer->End()
     // directly. We return HTTP_STATUS_NEXT (0) so the handler is NOT finalized
     // and the connection stays open for subsequent writes.
     if (req->isStream) {
@@ -598,7 +598,7 @@ void *HttpHvServeQueue(const char *host, int port, void (*wakeupCb)(void *ctx), 
   // Register catch-all routes. libhv wildcard "/*" matches multi-segment paths
   // like /events/live but NOT the root path "/" (wildcard requires at least one
   // char after the prefix). So we register both "/" and "/*" to cover all paths.
-  // Actual path dispatching is done by the A-Lang handler callback, not libhv routing.
+  // Actual path dispatching is done by the ALang handler callback, not libhv routing.
   qs->service->GET("/", ctxHandlerFactory);
   qs->service->GET("/*", ctxHandlerFactory);
   qs->service->POST("/", ctxHandlerFactory);

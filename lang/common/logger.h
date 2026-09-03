@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-// Unified logging core for the A-Lang C++ implementation (lang/, py/).
+// Unified logging core for the ALang C++ implementation (lang/, py/).
 //
 // Stream style (glog-like), type safe, no third-party dependencies:
 //

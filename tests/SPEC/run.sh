@@ -1,6 +1,6 @@
 #!/bin/bash
 # Run all SPEC validation tests
-# Usage: bash tests/SPEC/run.sh [alang options]
+# Usage: bash tests/SPEC/run.sh [al options]
 set -e
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -8,7 +8,7 @@ PROJECT_ROOT="$(dirname "$(dirname "$SCRIPT_DIR")")"
 
 # Default binary
 if [ -z "$ALANG_BIN" ]; then
-    ALANG_BIN="$PROJECT_ROOT/output/bin/alang"
+    ALANG_BIN="$PROJECT_ROOT/output/bin/al"
 fi
 
 # Per-test timeout helper (prevents a single hang from blocking the suite)

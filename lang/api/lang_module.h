@@ -88,8 +88,8 @@ typedef struct LangBytesBuffer {
 #pragma warning(pop)
 #endif
 
-// ---------- A-Lang function reference (opaque to native modules) ----------
-// Stores the info needed to call an A-Lang function from native code.
+// ---------- ALang function reference (opaque to native modules) ----------
+// Stores the info needed to call an ALang function from native code.
 typedef struct LangFuncRef {
   size_t codeIndex;
   void *moduleObj;
@@ -229,7 +229,7 @@ struct LangModuleApi {
   // The reference remains valid until freed.
   LangSlot (*MakeFunction)(LangModuleApi *api, LangSlot funcSlot);
 
-  // Call an A-Lang function and return its result.
+  // Call an ALang function and return its result.
   // 'func' must be a LANG_SLOT_FUNCTION obtained from MakeFunction.
   // 'args' is an array of LangSlot arguments.
   // Must be called on the main VM thread (not from libhv worker threads).
@@ -351,7 +351,7 @@ struct LangModuleApi {
   // time the completion resumed and stopped the loop).
   void (*ProcessPosts)(void *loop);
 
-  // Run an A-Lang function to completion as a fresh child coroutine and return
+  // Run an ALang function to completion as a fresh child coroutine and return
   // its result. Unlike CallFunction (which executes on the caller's stack with
   // a local dispatch loop and cannot handle coroutine yields), this spawns a
   // dedicated HeapFrame coroutine and drives it with RunCoroUntilDone, so the

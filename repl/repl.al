@@ -1,6 +1,6 @@
 #!al
-# A-Lang REPL - Main entry point
-# A Read-Eval-Print Loop for the A-Lang programming language
+# ALang REPL - Main entry point
+# A Read-Eval-Print Loop for the ALang programming language
 # Inspired by the mino Lisp interpreter REPL architecture
 
 # Import core module and run the REPL

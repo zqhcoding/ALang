@@ -1,5 +1,5 @@
 # probe_stdin.ps1
-# Diagnostic probe + mode switch for the A-Lang VM stdin console-branch decision.
+# Diagnostic probe + mode switch for the ALang VM stdin console-branch decision.
 #
 # The VM's stdin handling takes different code paths depending on the type of
 # the standard-input handle (fd 0):
@@ -131,7 +131,7 @@ if ($anyRequested -and $probeOk) {
 
 Write-Host ""
 Write-Host "============================================================"
-Write-Host " A-Lang VM stdin console-branch probe"
+Write-Host " ALang VM stdin console-branch probe"
 Write-Host "============================================================"
 Write-Host ""
 

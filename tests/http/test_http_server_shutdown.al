@@ -45,6 +45,6 @@ r6 = c3.result
 
 # Clean up (http.close not needed for callback mode — coroutine handles it)
 # The server coroutine will be cleaned up when the test script exits
-# (A-Lang runtime handles coroutine finalization on program exit)
+# (ALang runtime handles coroutine finalization on program exit)
 
 <: "PASS"

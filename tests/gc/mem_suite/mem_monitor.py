@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Memory monitor for A-Lang GC verification.
+Memory monitor for ALang GC verification.
 
 Spawns a subprocess, polls its memory usage at regular intervals,
 records RSS, computes statistics and verdict at exit.
@@ -303,7 +303,7 @@ def monitor(cmd, label='', interval=0.01, output=None):
 def main():
     import argparse
 
-    parser = argparse.ArgumentParser(description='A-Lang memory monitor')
+    parser = argparse.ArgumentParser(description='ALang memory monitor')
     parser.add_argument('--label', default='', help='Test label')
     parser.add_argument('--interval', type=float, default=0.01, help='Sampling interval (seconds)')
     parser.add_argument('--output', default='', help='Output JSON file (stdout if empty)')

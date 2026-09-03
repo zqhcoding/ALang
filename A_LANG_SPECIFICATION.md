@@ -1947,7 +1947,7 @@ g4 = Greet("Bob", greeting="Hey")  # "Hey, Bob!"
 
 **原生模块函数：**
 
-原生模块函数（`module.func(...)`）默认不支持关键字参数。若模块注册时通过 `RegisterFunctionN` 提供了参数名，则支持关键字参数调用，规则与 A-Lang 函数一致：
+原生模块函数（`module.func(...)`）默认不支持关键字参数。若模块注册时通过 `RegisterFunctionN` 提供了参数名，则支持关键字参数调用，规则与 ALang 函数一致：
 
 - 参数按名称重排，与声明顺序无关；可与位置参数混合（位置参数在前）
 - 未提供的参数对应参数槽以 `void` 传入，原生函数通过 `LANG_SLOT_VOID` 检测缺失
@@ -5723,7 +5723,7 @@ function RecvAll(conn) {
 
 **参数**：标准 POSIX `setsockopt`/`getsockopt` 参数
 
-> **已知设计限制**：A-Lang 未导出 `SOL_SOCKET`/`SO_REUSEADDR`/`SO_RCVBUF` 等套接字常量。用户须硬编码平台相关的 int 值（POSIX 与 Windows 值不同）。此函数为 POSIX-oriented，Windows 上部分选项不可用。
+> **已知设计限制**：ALang 未导出 `SOL_SOCKET`/`SO_REUSEADDR`/`SO_RCVBUF` 等套接字常量。用户须硬编码平台相关的 int 值（POSIX 与 Windows 值不同）。此函数为 POSIX-oriented，Windows 上部分选项不可用。
 
 **异常**：
 
@@ -5920,7 +5920,7 @@ c = co StreamLLM("https://api.openai.com/v1/chat/completions")
 | Handler 函数 | function | 阻塞调用：维护请求处理循环，调 handler 处理每个请求 | **必须**在 `co` 中 | 永不返回（直到关闭） |
 | 静态目录 | str | 提供静态文件服务 | 主上下文 | `ptr`（服务器句柄） |
 | 路由字典 | dict | 路径映射到响应文本 | 主上下文 | `ptr` |
-| 默认 | void | 所有路径返 `"Hello from A-Lang HTTP Server\n"` | 主上下文 | `ptr` |
+| 默认 | void | 所有路径返 `"Hello from ALang HTTP Server\n"` | 主上下文 | `ptr` |
 
 **返回值**：`ptr`（静态/路由/默认模式）；handler 模式永不返回
 
@@ -10560,7 +10560,7 @@ logging.warning("message")
 
 #### 12.4.1 logging 模块（日志输出）
 
-`logging` 模块是 A-Lang 的内置源码 stdlib 模块（用 `.al` 语言实现，编译为 `.alc` 字节码打包到 `output/lib/`），提供分级日志输出功能。支持 debug、info、warning、error、critical 五个级别，支持日志器层级命名、日志传播、多种输出目标（终端、文件、循环文件、网络等）。参照 Python 的 `logging` 模块设计，但简化部分 API。
+`logging` 模块是 ALang 的内置源码 stdlib 模块（用 `.al` 语言实现，编译为 `.alc` 字节码打包到 `output/lib/`），提供分级日志输出功能。支持 debug、info、warning、error、critical 五个级别，支持日志器层级命名、日志传播、多种输出目标（终端、文件、循环文件、网络等）。参照 Python 的 `logging` 模块设计，但简化部分 API。
 
 **导入方式：**
 ```al
@@ -10607,7 +10607,7 @@ import logging
 | `logging.HTTPHandler()` | `_HTTPHandler` | HTTP POST 处理器 |
 | `logging.SocketHandler()` | `_SocketHandler` | TCP socket 处理器 |
 
-> **内部类命名约定**：所有处理器与格式化器类以下划线 `_` 开头（如 `_StreamHandler`），表示**内部实现类**。但 A-Lang 无强制私有访问限制，用户可直接通过类型名引用。所有工厂函数返回的实例通过 `.config()`/`.set()` 方法配置。
+> **内部类命名约定**：所有处理器与格式化器类以下划线 `_` 开头（如 `_StreamHandler`），表示**内部实现类**。但 ALang 无强制私有访问限制，用户可直接通过类型名引用。所有工厂函数返回的实例通过 `.config()`/`.set()` 方法配置。
 
 ---
 
@@ -12592,7 +12592,7 @@ rm -f <入口目录>/.alc/**/*.alc
 
 ## 21. 原生模块（Native Module）
 
-原生模块是用 C/C++ 编写的动态链接库（`.so`），通过 `import` 语法加载到 A-Lang 中。原生模块可以提供高性能计算、系统调用、网络操作等能力。
+原生模块是用 C/C++ 编写的动态链接库（`.so`），通过 `import` 语法加载到 ALang 中。原生模块可以提供高性能计算、系统调用、网络操作等能力。
 
 ### 21.1 模块结构
 
@@ -12619,7 +12619,7 @@ LangSlot MyFunction(LangModuleApi *api, LangSlot *args, int argc);
 
 参数：
 - `api` — 模块 API 接口指针，用于创建值、操作容器、访问运行时功能
-- `args` — 参数数组，顺序与 A-Lang 调用侧一致
+- `args` — 参数数组，顺序与 ALang 调用侧一致
 - `argc` — 参数个数
 
 返回值：`LangSlot` 结构体，表示函数返回的值。
@@ -12651,7 +12651,7 @@ typedef struct {
 - `LANG_SLOT_PTR` — 不透明指针（`value.ptrVal`，不参与 GC）
 - `LANG_SLOT_OBJECT` — GC 管理对象（`value.objVal`，`Object*`）
 - `LANG_SLOT_VOID` — 空值
-- `LANG_SLOT_FUNCTION` — A-Lang 函数引用（`value.ptrVal`，`LangFuncRef*`）
+- `LANG_SLOT_FUNCTION` — ALang 函数引用（`value.ptrVal`，`LangFuncRef*`）
 
 ### 21.4 创建返回值：必须使用 Make* 函数
 
@@ -12817,11 +12817,11 @@ static LangSlot MakeIdSet(LangModuleApi *api, LangSlot *args, int argc) {
 
 ### 21.8 CallFunction 和 RetainObject/ReleaseObject
 
-模块可以通过 `api->CallFunction` 调用 A-Lang 函数：
+模块可以通过 `api->CallFunction` 调用 ALang 函数：
 
 ```cpp
 static LangSlot CallLangFunc(LangModuleApi *api, LangSlot *args, int argc) {
-  // args[0] 是一个 A-Lang 函数
+  // args[0] 是一个 ALang 函数
   LangSlot func = api->MakeFunction(api, args[0]);
   LangSlot callArgs[2] = { api->MakeInt(1), api->MakeInt(2) };
   LangSlot result = api->CallFunction(api, func, callArgs, 2);
@@ -12921,7 +12921,7 @@ static LangSlot SafeDivide(LangModuleApi *api, LangSlot *args, int argc) {
 }
 ```
 
-`ThrowError` 会抛出一个可在 A-Lang 侧通过 `try`/`catch` 捕获的异常。
+`ThrowError` 会抛出一个可在 ALang 侧通过 `try`/`catch` 捕获的异常。
 
 ### 21.11 完整示例
 
@@ -12960,7 +12960,7 @@ AL_API int LangModuleInit(LangModuleApi *api) {
 g++ -shared -fPIC -o libmy_module.so my_module.cc -I/path/to/lang/api
 ```
 
-在 A-Lang 中使用：
+在 ALang 中使用：
 ```
 import my_module
 
@@ -13209,9 +13209,9 @@ ALang 使用 **混合引用计数 + 标记-清除** GC 策略：
 
 **固定阈值模式**：设置 `ALANG_GC_THRESHOLD` 环境变量后，禁用自适应增长，使用固定阈值。适合需要可预测 GC 行为的场景（见 §24.2）。
 
-**延迟 GC**：`gcDisableCount_ > 0` 时 GC 被延迟（`gc.cc:221-230`）。仅在原生模块 API 中通过 `EnableGC`/`DisableGC` 控制，A-Lang 代码无法直接控制。延迟期间分配仍计 `allocCount_`，但 `Collect()` 不触发，直到 `gcDisableCount_` 归零后按需触发。
+**延迟 GC**：`gcDisableCount_ > 0` 时 GC 被延迟（`gc.cc:221-230`）。仅在原生模块 API 中通过 `EnableGC`/`DisableGC` 控制，ALang 代码无法直接控制。延迟期间分配仍计 `allocCount_`，但 `Collect()` 不触发，直到 `gcDisableCount_` 归零后按需触发。
 
-**无法从 A-Lang 强制 GC**：当前无 `gc.collect()` 内置函数或模块。GC 仅在分配达到阈值时自动触发。
+**无法从 ALang 强制 GC**：当前无 `gc.collect()` 内置函数或模块。GC 仅在分配达到阈值时自动触发。
 
 **GC 管理的对象类型：**
 
@@ -13577,7 +13577,7 @@ ALang 支持三种模块加载方式：
 | **对象属性** | `GetAttr` / `SetAttr` | 读写对象属性 |
 | **函数注册** | `RegisterFunction` | 在模块命名空间注册函数（含参数个数） |
 | **对象方法注册** | `RegisterObjectMethod` | 在对象上注册方法 |
-| **函数调用** | `CallFunction` | 调用 A-Lang 函数（同步，阻塞当前协程） |
+| **函数调用** | `CallFunction` | 调用 ALang 函数（同步，阻塞当前协程） |
 | **函数释放** | `FreeFunction` | 释放函数引用 |
 | **GC 引用计数** | `RetainObject` / `ReleaseObject` | 防止 GC 回收 / 释放保留对象 |
 | **协程** | `CoroBlock(api, ctx)` / `CoroUnblock(api, hf, ctx)` | 让出协程等 I/O / I/O 完成后恢复协程 |
@@ -13630,7 +13630,7 @@ ALang VM **主线程是单线程的**——字节码解释执行、JIT 编译、
 ## 23. 版本信息
 
 - **语言版本**: 1.0
-- **实现能力与限制**：支持 Trace-based JIT（x86-64 与 ARM64 双后端，含 Apple Silicon W^X、Windows Win64 ABI），覆盖整数/浮点算术、对象属性、方法内联、类初始化缓存等优化。支持 `co`/`yield`/`waitGroup` 协程与 socket/http/fs/os/time 等 I/O 集成。标准库提供 re/socket/http/math/array/fs/time/os/json/pty/sys/debug 模块（原生）与 logging 模块（A-Lang 源码）。限制：模块循环导入不支持；JIT 不支持字符串操作、异常处理、dict/set 操作、多重继承属性重映射等（详见 §22.6.8）。
+- **实现能力与限制**：支持 Trace-based JIT（x86-64 与 ARM64 双后端，含 Apple Silicon W^X、Windows Win64 ABI），覆盖整数/浮点算术、对象属性、方法内联、类初始化缓存等优化。支持 `co`/`yield`/`waitGroup` 协程与 socket/http/fs/os/time 等 I/O 集成。标准库提供 re/socket/http/math/array/fs/time/os/json/pty/sys/debug 模块（原生）与 logging 模块（ALang 源码）。限制：模块循环导入不支持；JIT 不支持字符串操作、异常处理、dict/set 操作、多重继承属性重映射等（详见 §22.6.8）。
 
 ---
 
@@ -13898,7 +13898,7 @@ AL_LOG_LEVEL=debug AL_LOG_MODULES=vm:off ./output/bin/al prog.al
 
 - **`AL_HTTP_LOG`（http 模块）**：控制第三方 libhv 自带的日志器，写入独立文件 `libhttp.YYYYMMDD.log`，不在 `AL_LOG` 体系内（需 `ENABLE_LIBHV_LOG` 构建开关）。见 §24.3。
 - **`AL_VM_WATCHDOG`**：卡死诊断工具，触发时一次性转储 `al_watchdog_dump.log` 并 abort，不是日志流。见 §24.3.1。
-- **stdlib `logging` 模块**：A-Lang 脚本层的日志 API（`import logging`），输出到脚本 stdout，与本节 C++ 实现层日志互不影响。
+- **stdlib `logging` 模块**：ALang 脚本层的日志 API（`import logging`），输出到脚本 stdout，与本节 C++ 实现层日志互不影响。
 
 #### 24.4.8 性能特性
 
@@ -13917,7 +13917,7 @@ AL_LOG_LEVEL=debug AL_LOG_MODULES=vm:off ./output/bin/al prog.al
 
 ### 24.6 运行时访问
 
-在 A-Lang 代码中通过 `os` 模块读写环境变量：
+在 ALang 代码中通过 `os` 模块读写环境变量：
 
 ```al
 import os
@@ -13930,7 +13930,7 @@ os.unsetEnv("MY_VAR")             # 删除环境变量
 
 ## 25. CLI 选项参考
 
-ALang 解释器 `al`（`output/bin/al` / `alang`）支持以下命令行选项：
+ALang 解释器 `al`（`output/bin/al`）支持以下命令行选项：
 
 ### 25.1 调用语法
 
@@ -13940,7 +13940,7 @@ al [解释器选项] --code "代码字符串" [脚本选项...]
 al --version
 ```
 
-`--` 分隔符将解释器选项与脚本选项分开。分隔符后的所有参数通过 `sys.argv` 和 `sys.opts` 暴露给 A-Lang 程序（见 §12.4）。
+`--` 分隔符将解释器选项与脚本选项分开。分隔符后的所有参数通过 `sys.argv` 和 `sys.opts` 暴露给 ALang 程序（见 §12.4）。
 
 ### 25.2 完整选项表
 

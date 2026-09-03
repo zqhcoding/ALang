@@ -1,13 +1,13 @@
 /**
  * Copyright 2024 ZQH
  *
- * lang::EventLoop — A minimal, self-hosted event loop for A-Lang.
+ * lang::EventLoop — A minimal, self-hosted event loop for ALang.
  * Uses epoll + timerfd + eventfd on Linux, kqueue on macOS, WSAPoll on Windows.
  * No third-party dependency.
  *
  * Provides: fd watching, one-shot timers, thread-safe callback posting,
  * and run/stop lifecycle. This is the unified I/O scheduling foundation
- * for both stdin and network CoroBlock in the A-Lang VM.
+ * for both stdin and network CoroBlock in the ALang VM.
  */
 
 #ifndef __LANG_EVENT_LOOP_H__

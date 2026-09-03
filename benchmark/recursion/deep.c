@@ -1,5 +1,5 @@
 // Benchmark: Comprehensive Recursion
-// Tests 4 recursion patterns against A-Lang benchmark
+// Tests 4 recursion patterns against ALang benchmark
 #include <stdio.h>
 
 int hanoi_moves(int n) {

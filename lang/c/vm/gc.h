@@ -505,7 +505,7 @@ using GcStrData = std::basic_string<char, std::char_traits<char>, SlabCharAlloc>
 // A "codepoint" here means one Unicode scalar value, encoded as 1-4 UTF-8
 // bytes. Continuation bytes (0x80-0xBF) do NOT start a new codepoint.
 //
-// A-Lang strings are sequences of
+// ALang strings are sequences of
 // codepoints, not bytes. s.len returns the codepoint count; s[i] returns
 // the i-th codepoint as a complete character. Byte-level access is via
 // s.byteLen / s.byte(i) / s.bytes(). These helpers convert between
@@ -597,7 +597,7 @@ struct GcString {
   GcHeader header;
   GcStrData data;
   // Cached count of UTF-8 codepoints in `data`. Computed once at
-  // construction; A-Lang strings are immutable, so this never needs
+  // construction; ALang strings are immutable, so this never needs
   // recomputation. Enables O(1) s.len (was O(n) byte count + O(n) char
   // count via repeated Utf8CharByteLen calls).
   size_t codepointCount;

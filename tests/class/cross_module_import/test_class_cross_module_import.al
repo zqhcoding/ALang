@@ -6,7 +6,7 @@
 # because `os` inside MyClass.Run() is resolved as the class instance
 # (this) instead of the imported os module.
 #
-# Root cause: A-Lang compiler/VM name resolution bug — when a class
+# Root cause: ALang compiler/VM name resolution bug — when a class
 # method is invoked through a cross-module import chain (extern _inst;
 # _inst.Run()), the imported module symbols inside the method body
 # (e.g., `os`) incorrectly resolve to the class instance scope instead

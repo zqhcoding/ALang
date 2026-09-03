@@ -2,7 +2,7 @@
 # Bug reproduction: module deduplication fails for class instances
 # when the same physical .al file is imported with "as" alias.
 #
-# A-Lang spec (12.1.7): "Module deduplication: same physical .al file
+# ALang spec (12.1.7): "Module deduplication: same physical .al file
 # imported under different path names creates ONE shared module instance
 # (file-path canonicalization)."
 #

@@ -40,7 +40,7 @@ struct InstCall;
 namespace lang {
 namespace compiler {
 
-// Cache file magic number: "ALC1" (A-Lang Cache version 1)
+// Cache file magic number: "ALC1" (ALang Cache version 1)
 constexpr uint32_t kCacheMagic = 0x31434C41;  // "ALC1" in little-endian
 constexpr uint32_t kCacheVersion = 1;
 

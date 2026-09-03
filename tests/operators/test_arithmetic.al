@@ -160,7 +160,7 @@ function TestMixedOperations() {
   <: %"  10 + 5 * 2 - 8 / 4 = {complex}\n"
 
   # Operator precedence handles grouping automatically
-  # Note: (expr) is a single-element array in A-Lang, not expression grouping
+  # Note: (expr) is a single-element array in ALang, not expression grouping
   # Use proper precedence instead: 10 + 5 * 2 is evaluated as 10 + (5 * 2)
   precTest = 10 + 5 * 2
   <: %"  10 + 5 * 2 = {precTest} (precedence: 10 + (5*2) = 20)\n"

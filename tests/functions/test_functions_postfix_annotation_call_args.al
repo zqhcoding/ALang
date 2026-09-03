@@ -1,6 +1,6 @@
 #!al
 # Negative test: postfix type annotation in call arguments is rejected.
-# A-Lang does not support foo(5 : int) syntax.
+# ALang does not support foo(5 : int) syntax.
 # Users should use type conversion builtins: foo(int(x)), foo(float(x)).
 #
 # Each case below must produce a compile error.

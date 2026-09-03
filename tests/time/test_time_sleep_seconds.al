@@ -35,7 +35,7 @@ try {
 }
 
 # Test 5: time.timeNs returns large nanosecond value.
-# NOTE: stays float because A-Lang ints are 47-bit (max ~1.4e14) and cannot
+# NOTE: stays float because ALang ints are 47-bit (max ~1.4e14) and cannot
 # represent epoch ns (~1.7e18); widening is tracked as a separate VM task.
 ns = time.timeNs()
 assert(type(ns).name == "float", "timeNs should return float, got: " + type(ns).name)

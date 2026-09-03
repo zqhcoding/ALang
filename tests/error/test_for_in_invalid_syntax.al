@@ -1,5 +1,5 @@
 #!al
-# Regression guard: `for i in <expr>` is INVALID alang syntax (the for-loop
+# Regression guard: `for i in <expr>` is INVALID ALang syntax (the for-loop
 # iterator separator is ':', e.g. `for x : arr`). It must fail gracefully with a
 # clear error and a non-zero exit code, NEVER an ACCESS_VIOLATION crash.
 #

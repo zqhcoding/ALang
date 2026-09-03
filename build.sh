@@ -198,7 +198,7 @@ make_sure_build_dir $BUILD_DIR
 
 
 ##################################################
-# Make alang & py execution and shared library
+# Make al & py execution and shared library
 ##################################################
 cd $BUILD_DIR
 if [[ $INC_BUILD != 1 ]]; then
@@ -275,9 +275,8 @@ collect_to_dir() {
 
   mkdir -p "${target_dir}/bin" "${target_dir}/lib"
 
-  # Copy al binary and create alang symlink
+  # Copy al binary
   cp "${BUILD_DIR}/lang/al" "${target_dir}/bin/al"
-  ln -sf "al" "${target_dir}/bin/alang"
 
   # Copy native modules + libhv dependency
   cp "${BUILD_DIR}/modules/socket/libsocket${SHARED_LIB_EXT}" "${target_dir}/lib/libsocket${SHARED_LIB_EXT}"
@@ -481,7 +480,7 @@ collect_to_dir() {
     fi
   fi
 
-  # Copy stdlib .alc modules (A-Lang source-based builtin modules)
+  # Copy stdlib .alc modules (ALang source-based builtin modules)
   if [ -d "${BUILD_DIR}/stdlib" ]; then
     for alc in "${BUILD_DIR}/stdlib/"*.alc; do
       [ -f "$alc" ] && cp "$alc" "${target_dir}/lib/"
@@ -492,7 +491,6 @@ collect_to_dir() {
   cp "${CURRENT_PATH}/A_LANG_SPECIFICATION.md" "${target_dir}/A_LANG_SPECIFICATION_${VERSION}.md"
 
   echo "  ${target_dir}/bin/al"
-  echo "  ${target_dir}/bin/alang -> al"
   echo "  ${target_dir}/A_LANG_SPECIFICATION_${VERSION}.md"
 }
 

@@ -13,7 +13,7 @@
 #   1. bare dict literal directly inside braces
 #   2. dict literal as a function-call argument inside braces
 #
-# This is an A-Lang compiler/lexer defect. Interpolating a dict VARIABLE
+# This is an ALang compiler/lexer defect. Interpolating a dict VARIABLE
 # already works, so only the inline literal form is broken.
 #
 # EXPECTED-FAIL until the parser handles nested { } inside interpolation

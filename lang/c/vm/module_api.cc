@@ -1150,7 +1150,7 @@ void PopulateModuleApi(LangModuleApi *api, VM *vm, Object *namespaceObj) {
     auto *vm = static_cast<VM *>(api->vm);
     LangSlot list = api->MakeList(api);
     if (vm != nullptr) {
-      // A-Lang source modules
+      // ALang source modules
       for (const auto &kv : vm->GetModuleRegistry()) {
         api->ListAppend(api, &list, api->MakeString(kv.first.c_str()));
       }

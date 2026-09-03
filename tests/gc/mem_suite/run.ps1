@@ -1,4 +1,4 @@
-# A-Lang GC Memory Verification Suite (PowerShell)
+# ALang GC Memory Verification Suite (PowerShell)
 # Runs each test pattern with Python monitor, reports memory release verification.
 
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -35,7 +35,7 @@ $tests = @(
 )
 
 Write-Host "================================================"
-Write-Host "  A-Lang GC Memory Verification Suite"
+Write-Host "  ALang GC Memory Verification Suite"
 Write-Host "================================================"
 Write-Host "Binary: $alangBin"
 Write-Host "Monitor: $monitor"

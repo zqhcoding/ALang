@@ -1,5 +1,5 @@
 #!/bin/bash
-# A-Lang CI Test Pipeline
+# ALang CI Test Pipeline
 # Run all tests for continuous integration
 
 set -e
@@ -35,7 +35,7 @@ BUILD_DIR="${PROJECT_DIR}/build"
 LOG_FILE="${PROJECT_DIR}/tests/test_results.log"
 
 echo "========================================"
-echo "A-Lang CI Test Pipeline"
+echo "ALang CI Test Pipeline"
 echo "Date: $(date)"
 echo "========================================"
 

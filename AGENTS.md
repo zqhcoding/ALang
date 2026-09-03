@@ -74,11 +74,11 @@ Windows:
 Linux & macOS:
 ```bash
 bash benchmark/run.sh                     # All languages
-bash benchmark/run.sh --al-only --c-only  # A-Lang + C only
-bash benchmark/run.sh --al-only           # A-Lang only
+bash benchmark/run.sh --al-only --c-only  # ALang + C only
+bash benchmark/run.sh --al-only           # ALang only
 ```
 
-Windows (A-Lang only, no C reference):
+Windows (ALang only, no C reference):
 ```powershell
 .\benchmark\run.ps1
 ```
@@ -86,16 +86,16 @@ Windows (A-Lang only, no C reference):
 ### Run the compiled executable
 ```bash
 ./output/bin/al lang/sample/fibonacci_20.al   # Linux/macOS
-./output/bin/alang lang/sample/llm_sample.al  # Linux (via symlink)
+./output/bin/al lang/sample/llm_sample.al     # Linux/macOS
 ```
 
 Windows:
 ```powershell
 .\output\bin\al.exe lang/sample/fibonacci_20.al
-.\output\bin\alang.exe lang/sample/llm_sample.al
+.\output\bin\al.exe lang/sample/llm_sample.al
 ```
 
-Always run A-Lang from `output/bin`, never from `build/`. Module loading depends on the executable-relative
+Always run ALang from `output/bin`, never from `build/`. Module loading depends on the executable-relative
 layout `bin/al` -> `../lib/<module>`, which the build directory does not provide reliably.
 
 ### Run Python tests
@@ -144,7 +144,7 @@ $env:PYTHONPATH="build\py;py\python"; python py/python/check_api.py  # Windows
 - Avoid `alang_` prefix; use `Lang` prefix for public API types (e.g., `LangSlot`, not `alang_slot_t`)
 - NO snake_case for identifiers (except macros and C stdlib names)
 
-### A-Lang Source Code (*.al files — the language itself)
+### ALang Source Code (*.al files — the language itself)
 
 - **PascalCase** for: function definitions and calls (e.g., `ParseAction`, `AgentTurn`, `WebSearch`, `TestLenProperty`)
 - **camelCase** for: local variables, parameters, class attributes (e.g., `actionPos`, `emptyCount`, `baseVal`)
@@ -198,7 +198,7 @@ When encountering crashes, segfaults, heap corruptions, or other serious runtime
 
 **Pre-work (before first subtask each session):**
 1. Run `bash tests/run.sh` to record baseline test pass rate — ensures new changes don't break existing functionality
-2. Run `bash benchmark/run.sh` (twice, take best A-Lang(ms) value) to record baseline performance — ensures no performance regression from new features
+2. Run `bash benchmark/run.sh` (twice, take best ALang(ms) value) to record baseline performance — ensures no performance regression from new features
 
 **Subtask completion workflow:**
 1. Complete subtask implementation/analysis (add corresponding test cases for new features)
@@ -274,7 +274,7 @@ The `tests/SPEC/` directory mirrors `A_LANG_SPECIFICATION.md` with validation te
 
 ## Architecture
 
-A-Lang is a programming language implementation, supporting both interpreted bytecode execution and tensor graph computation.
+ALang is a programming language implementation, supporting both interpreted bytecode execution and tensor graph computation.
 
 ### Core Components (lang/c/)
 
@@ -311,7 +311,7 @@ Entry point: `py/lang_py/pybind11_api.cc` provides `DALangPy_` class used by dec
 
 ### Output Artifacts
 
-- `build/lang/alang` - CLI executable for running `.al` source files
+- `build/lang/al` - CLI executable for running `.al` source files
 - `build/lang/liblang.so` - Shared library with C API
 - `build/py/_py.so` - Python bindings module
 
@@ -319,7 +319,7 @@ Entry point: `py/lang_py/pybind11_api.cc` provides `DALangPy_` class used by dec
 
 **Language specification:** See `A_LANG_SPECIFICATION.md` for complete syntax documentation.
 
-A-Lang uses `{ }` for code blocks (C-style, not Python-style indent) and `[ ]` for arrays:
+ALang uses `{ }` for code blocks (C-style, not Python-style indent) and `[ ]` for arrays:
 
 ```
 function fibonacci(n) {
@@ -651,7 +651,7 @@ The `.sh` scripts auto-detect macOS and adapt:
 Separate `.ps1` scripts are provided for native Windows builds using MSVC + cmake:
 - `build.ps1` — build with MSVC
 - `tests/run.ps1` — run test suite
-- `benchmark/run.ps1` — A-Lang only benchmarks
+- `benchmark/run.ps1` — ALang only benchmarks
 - `tests/native_module/build.ps1` — build native test module with MSVC/MinGW
 
 ## Test Execution Rules
@@ -679,7 +679,7 @@ All performance optimizations must follow these rules:
 
 1. **Perf-driven only**: Every optimization must be based on `perf record/report` data showing a specific hotspot. No guess-based or speculative changes. If perf data shows no measurable benefit, revert the change immediately.
 2. **No regression**: After each optimization, run `tests/run.sh` (pass rate must not decrease) and `benchmark/run.sh` (no benchmark may regress). If any regression is found, revert before proceeding.
-3. **Update AGENTS.md baseline**: After each verified optimization, refresh Machine 1 or Machine 2 benchmark data in AGENTS.md with the new `benchmark/run.sh` results (one run). Use `bash benchmark/run.sh --al-only --c-only` to run A-Lang and C only (fast, includes C reference time + AL/C ratio). The date must also be updated.
+3. **Update AGENTS.md baseline**: After each verified optimization, refresh Machine 1 or Machine 2 benchmark data in AGENTS.md with the new `benchmark/run.sh` results (one run). Use `bash benchmark/run.sh --al-only --c-only` to run ALang and C only (fast, includes C reference time + AL/C ratio). The date must also be updated.
 4. **One optimization per commit — code AND benchmark data TOGETHER**: Each optimization gets exactly ONE commit. That single commit MUST contain both the code changes AND the updated benchmark data (from `benchmark/run.sh --al-only --c-only`). **NEVER commit benchmark data as a separate commit.** **NEVER commit code changes without also including the benchmark data update.** The commit message should include key before/after numbers. Verify (tests + benchmark pass), then commit, then move to the next optimization.
 
 ### Benchmark Script Options (`benchmark/run.sh`)
@@ -688,14 +688,14 @@ The benchmark script supports **combinable flags** that independently control wh
 
 | Command | Languages Run | C Reference | Verification | Report Format |
 |---|---|---|---|---|
-| `bash benchmark/run.sh` | All (C, C++, Java, Go, Python, TS+Bun, A-Lang) | ✓ | All-vs-C | Full comparison table |
-| `bash benchmark/run.sh --al-only --c-only` | A-Lang + C | ✓ | A-Lang-vs-C | C(ms), AL(ms), AL/C ratio |
-| `bash benchmark/run.sh --al-only` | A-Lang only | ✗ | Skipped | AL(ms) only |
+| `bash benchmark/run.sh` | All (C, C++, Java, Go, Python, TS+Bun, ALang) | ✓ | All-vs-C | Full comparison table |
+| `bash benchmark/run.sh --al-only --c-only` | ALang + C | ✓ | ALang-vs-C | C(ms), AL(ms), AL/C ratio |
+| `bash benchmark/run.sh --al-only` | ALang only | ✗ | Skipped | AL(ms) only |
 | `bash benchmark/run.sh --c-only` | C only | — | Skipped | C(ms) only |
 
-- **`--al-only`**: Run only A-Lang benchmarks. Does NOT control C. No C reference, no verification, no ratio.
-- **`--c-only`**: Run only C benchmarks. Does NOT control A-Lang.
-- **Combination (`--al-only --c-only`)**: Run both A-Lang and C. Includes C reference time, correctness verification (A-Lang output vs C output), and AL/C ratio in the report. **This is the recommended mode for perf-driven optimization work** — fast (no Java/Go/Python/Bun), but provides C time and ratio for comparison.
+- **`--al-only`**: Run only ALang benchmarks. Does NOT control C. No C reference, no verification, no ratio.
+- **`--c-only`**: Run only C benchmarks. Does NOT control ALang.
+- **Combination (`--al-only --c-only`)**: Run both ALang and C. Includes C reference time, correctness verification (ALang output vs C output), and AL/C ratio in the report. **This is the recommended mode for perf-driven optimization work** — fast (no Java/Go/Python/Bun), but provides C time and ratio for comparison.
 - **No flags**: Full run with all languages. Slowest but most comprehensive.
 
 ## Performance Baseline
@@ -978,7 +978,7 @@ Rules:
 When tests fail (or behave inconsistently with latest source), first rule out
 staleness before debugging the code:
 
-- **Stale binary**: `output/bin/alang.exe` (or `build/lang/alang`) may predate
+- **Stale binary**: `output/bin/al.exe` (or `build/lang/al`) may predate
   recent C++ changes (vm/compiler/etc.). Rebuild via `powershell -ExecutionPolicy
   Bypass -File build.ps1` (Windows) or `bash build.sh` (POSIX), then re-run.
 - **Stale .alc bytecode cache**: compiled `.alc` cache files under `tests/**/.alc/`

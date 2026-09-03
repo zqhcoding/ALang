@@ -83,7 +83,7 @@ static std::string FindALangBin() {
   std::string exeDir = ExeDir();
   std::string root = FindRepoRoot(exeDir);
   const char *candidates[] = {
-      "output\\bin\\alang.exe", "output\\bin\\al.exe", "build\\lang\\Release\\al.exe",
+      "output\\bin\\al.exe", "build\\lang\\Release\\al.exe",
       "build\\lang\\Debug\\al.exe"};
   for (const char *c : candidates) {
     std::string path = PathJoin(root, c);

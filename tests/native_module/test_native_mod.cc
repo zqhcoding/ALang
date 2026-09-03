@@ -1,5 +1,5 @@
 /**
- * Test native module for A-Lang.
+ * Test native module for ALang.
  * Exports functions for basic testing and GC/native-API memory validation.
  */
 
@@ -258,7 +258,7 @@ static LangSlot NativeKwYield(LangModuleApi *api, LangSlot *args, int argc) {
   return api->MakeVoid();
 }
 
-// call_func(func, ...) — calls an A-Lang function (args[0]) with remaining
+// call_func(func, ...) — calls an ALang function (args[0]) with remaining
 // args. Tests the CallFunction API.
 static LangSlot NativeCallFunc(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 1 || args[0].type != LANG_SLOT_FUNCTION) {
@@ -366,7 +366,7 @@ static LangSlot NativeGetDebugCb(LangModuleApi *api, LangSlot *args, int argc) {
 // comes from ConvertVmSlotToLangSlot). This makes RetainObject a no-op
 // on CallFunction results and ReleaseObject release the caller-owned ref.
 
-// call_and_churn(func) — calls an A-Lang function returning an object,
+// call_and_churn(func) — calls an ALang function returning an object,
 // then churns GC by creating many temporary objects WITHOUT calling
 // RetainObject, then reads the result's "value" attribute. Verifies that
 // the retainer set's GC trace protection keeps the CallFunction result
@@ -400,7 +400,7 @@ static LangSlot NativeCallAndChurn(LangModuleApi *api, LangSlot *args, int argc)
   return api->MakeInt(-1);
 }
 
-// call_retain_release(func) — calls an A-Lang function returning an object,
+// call_retain_release(func) — calls an ALang function returning an object,
 // then exercises RetainObject (must be no-op for CallFunction results) and
 // ReleaseObject (must release the caller-owned ref from ConvertVmSlotToLangSlot).
 // Verifies the no-op + release pattern works without crash or leak.
@@ -420,7 +420,7 @@ static LangSlot NativeCallRetainRelease(LangModuleApi *api, LangSlot *args, int 
   return api->MakeInt(1);
 }
 
-// call_make_churn_release(func, churn_n) — calls an A-Lang function returning
+// call_make_churn_release(func, churn_n) — calls an ALang function returning
 // an object, churns GC churn_n times (triggering sweeps), then calls
 // RetainObject+ReleaseObject on the (now possibly-stale) result. Combines
 // both regression scenarios: retainer protection during churn (must survive)

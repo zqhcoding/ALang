@@ -1,4 +1,4 @@
-# A-Lang Performance Baseline and Optimization
+# ALang Performance Baseline and Optimization
 
 ## Test Date: 2026-05-20
 

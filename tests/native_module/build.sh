@@ -1,5 +1,5 @@
 #!/bin/bash
-# Build the test native module for A-Lang
+# Build the test native module for ALang
 # Usage: bash build.sh
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"

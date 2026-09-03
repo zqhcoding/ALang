@@ -18,7 +18,7 @@ static LangSlot ThrowJsonDecodeError(LangModuleApi *api, const std::string &text
     byteOffset = text.size();
   }
   // Compute 1-based line and column from the byte offset (UTF-8 aware: count
-  // codepoints within the line, matching A-Lang string indexing)
+  // codepoints within the line, matching ALang string indexing)
   size_t line = 1;
   size_t col = 1;
   for (size_t i = 0; i < byteOffset && i < text.size(); ++i) {

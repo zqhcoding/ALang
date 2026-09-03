@@ -32,7 +32,7 @@ using Tensor = lang::tensor::ALTensor;
 #ifdef __cplusplus
 extern "C" {
 #endif
-/// \brief Compile the source code with alang compiler, and return a callable.
+/// \brief Compile the source code with the ALang compiler, and return a callable.
 /// \param[in] source The source code string.
 /// \param[in] graph If force use graph mode.
 /// \param[in] dump If dump the compiler information.

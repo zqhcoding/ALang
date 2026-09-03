@@ -24,7 +24,7 @@
 namespace lang {
 namespace compiler {
 
-// Bundle file magic: "ALB1" (A-Lang Bundle version 1)
+// Bundle file magic: "ALB1" (ALang Bundle version 1)
 constexpr uint32_t kBundleMagic = 0x31424C41;
 constexpr uint32_t kBundleVersion = 1;
 

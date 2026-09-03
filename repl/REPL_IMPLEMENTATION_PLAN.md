@@ -1,8 +1,8 @@
-# A-Lang REPL Implementation Plan
+# ALang REPL Implementation Plan
 
 ## Overview
 
-This document outlines the plan for implementing a REPL (Read-Eval-Print Loop) program written in A-Lang itself. The REPL is inspired by the [mino](https://github.com/leifericf/mino) Lisp interpreter's REPL architecture and adapted to A-Lang's language capabilities and limitations.
+This document outlines the plan for implementing a REPL (Read-Eval-Print Loop) program written in ALang itself. The REPL is inspired by the [mino](https://github.com/leifericf/mino) Lisp interpreter's REPL architecture and adapted to ALang's language capabilities and limitations.
 
 ## Mino REPL Feature Analysis
 
@@ -16,14 +16,14 @@ This document outlines the plan for implementing a REPL (Read-Eval-Print Loop) p
 7. **Source tracking**: Accumulates input history for error diagnostics
 8. **Prompt display**: Different prompts for fresh input vs continuation lines
 
-### Mino Architecture (Adapted for A-Lang)
+### Mino Architecture (Adapted for ALang)
 ```
 Input -> Read/Parse -> Eval -> Print -> Loop
                                     |
                             Environment (persistent across iterations)
 ```
 
-## A-Lang Capability Assessment
+## ALang Capability Assessment
 
 ### Available Features (for REPL implementation)
 - `<:` output operator and `print()` for displaying results and prompts
@@ -40,16 +40,16 @@ Input -> Read/Parse -> Eval -> Print -> Loop
 - Comments (`#` and `//`) for documentation
 
 ### Critical Limitations (workarounds needed)
-- **No exception handling** — runtime errors `exit(EXIT_FAILURE)` and kill the process. Cannot catch errors in A-Lang code. Workaround: validate input before executing, or rely on the VM's error messages.
-- **No string methods** — no `split`, `trim`, `substr`, `find`, `replace`. Workaround: implement string utilities as A-Lang functions with character-by-character processing using arrays.
+- **No exception handling** — runtime errors `exit(EXIT_FAILURE)` and kill the process. Cannot catch errors in ALang code. Workaround: validate input before executing, or rely on the VM's error messages.
+- **No string methods** — no `split`, `trim`, `substr`, `find`, `replace`. Workaround: implement string utilities as ALang functions with character-by-character processing using arrays.
 - **No string subscript** — cannot access `str[i]`. Workaround: convert strings to arrays first.
 - **No array push/append** — cannot dynamically grow arrays. Workaround: pre-allocate arrays and track fill index, or concatenate with `+` if that works for arrays.
-- **No eval/parse function** — no way to dynamically evaluate a string as A-Lang code. This is a fundamental limitation: the REPL cannot "eval" user input from within A-Lang. Workaround: the REPL must be run through the `alang` interpreter which already provides evaluation. The REPL program reads input, preprocesses it, and uses `print()` / `<:` to display results. The actual "eval" happens because the entire REPL.al program is being executed by the A-Lang interpreter.
+- **No eval/parse function** — no way to dynamically evaluate a string as ALang code. This is a fundamental limitation: the REPL cannot "eval" user input from within ALang. Workaround: the REPL must be run through the `alang` interpreter which already provides evaluation. The REPL program reads input, preprocesses it, and uses `print()` / `<:` to display results. The actual "eval" happens because the entire REPL.al program is being executed by the ALang interpreter.
 - **No string-to-number conversion** — `>:input` auto-detects types but there are no explicit conversion functions. Workaround: rely on `>:input` type detection or implement via arithmetic tricks.
 
 ## Implementation Strategy
 
-Given that A-Lang lacks `try/catch` and `eval()`, the REPL works as follows:
+Given that ALang lacks `try/catch` and `eval()`, the REPL works as follows:
 - The REPL program itself runs inside the `alang` interpreter
 - It reads user input via `>:input`
 - It processes/displays input and maintains state
@@ -59,11 +59,11 @@ Given that A-Lang lacks `try/catch` and `eval()`, the REPL works as follows:
   3. For code expressions, outputs them and tracks them in history
   4. The actual execution happens because the user's expressions are part of the running program flow
 
-**Revised approach**: Since A-Lang has no `eval()`, the REPL serves as:
+**Revised approach**: Since ALang has no `eval()`, the REPL serves as:
 1. An interactive shell that reads, preprocesses, and displays input
 2. A command processor for REPL-specific commands (help, quit, history, clear, etc.)
 3. A session manager that tracks history and previous results
-4. The "eval" part is delegated to the VM — the REPL manages the interaction loop while the A-Lang interpreter handles execution
+4. The "eval" part is delegated to the VM — the REPL manages the interaction loop while the ALang interpreter handles execution
 
 ## Module Structure
 
@@ -90,7 +90,7 @@ repl/
 ## Subtask List
 
 ### Task 1: String Utilities Module (`repl/repl_utils/string_utils.al`)
-Implement basic string operations that A-Lang lacks:
+Implement basic string operations that ALang lacks:
 - `trim_left(s)` — remove leading whitespace
 - `trim_right(s)` — remove trailing whitespace
 - `trim(s)` — remove both leading and trailing whitespace
@@ -98,7 +98,7 @@ Implement basic string operations that A-Lang lacks:
 - `StringLength(s)` — get string length (use `.len` property)
 - `StringIsEmpty(s)` — check if string is empty
 
-**Note**: Since A-Lang has no string subscript or character access, some string operations will be limited. We'll use what's available (`.len`, concatenation, comparison) and work around limitations creatively.
+**Note**: Since ALang has no string subscript or character access, some string operations will be limited. We'll use what's available (`.len`, concatenation, comparison) and work around limitations creatively.
 
 ### Task 2: Array Utilities Module (`repl/repl_utils/array_utils.al`)
 Implement array operations for managing REPL state:
@@ -107,7 +107,7 @@ Implement array operations for managing REPL state:
 - `ArrayAppend(arr, value)` — append value to array (workaround for no `push`)
 - `ArraySlice(arr, start, end)` — slice array from start to end index
 
-**Note**: Since A-Lang has no `push/append` for arrays, we'll use concatenation or pre-allocated arrays with index tracking.
+**Note**: Since ALang has no `push/append` for arrays, we'll use concatenation or pre-allocated arrays with index tracking.
 
 ### Task 3: I/O Utilities Module (`repl/repl_utils/io_utils.al`)
 Implement I/O helper functions:
@@ -217,27 +217,27 @@ Tasks should be implemented in dependency order:
 
 ## Key Design Decisions
 
-1. **No eval capability**: Since A-Lang has no `eval()` function, the REPL cannot dynamically evaluate arbitrary user input. Instead, it serves as an interactive session manager that:
+1. **No eval capability**: Since ALang has no `eval()` function, the REPL cannot dynamically evaluate arbitrary user input. Instead, it serves as an interactive session manager that:
    - Reads and preprocesses input
    - Handles REPL-specific commands
    - Tracks history and results
    - Displays formatted output
-   The actual "evaluation" of A-Lang expressions happens at the interpreter level, not within the REPL program itself.
+   The actual "evaluation" of ALang expressions happens at the interpreter level, not within the REPL program itself.
 
 2. **Error handling**: Without `try/catch`, runtime errors in the REPL program itself will terminate the process. We mitigate this by:
    - Careful input validation before processing
    - Simple, robust code paths
    - Avoiding operations that could fail
 
-3. **Array growth workaround**: Pre-allocate arrays to a maximum size and track the fill index, since A-Lang arrays don't support `push/append`.
+3. **Array growth workaround**: Pre-allocate arrays to a maximum size and track the fill index, since ALang arrays don't support `push/append`.
 
-4. **String processing limitations**: We use only what A-Lang supports (`.len`, `+` concatenation, f-strings, comparison) and avoid operations requiring character-level access.
+4. **String processing limitations**: We use only what ALang supports (`.len`, `+` concatenation, f-strings, comparison) and avoid operations requiring character-level access.
 
-5. **Module organization**: Following A-Lang's module import conventions, each subdirectory is a module namespace accessible via `import repl_utils/string_utils`.
+5. **Module organization**: Following ALang's module import conventions, each subdirectory is a module namespace accessible via `import repl_utils/string_utils`.
 
 ## Testing Strategy
 
-Each module should be testable by running it through the A-Lang interpreter:
+Each module should be testable by running it through the ALang interpreter:
 ```bash
 ./build/lang/alang repl/repl.al
 ```

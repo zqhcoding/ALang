@@ -14,7 +14,7 @@ function TestUnaryMinus() {
     <: %"  FAIL: {y} != -10\n"
   }
 
-  # Note: A-Lang uses (expr) as list syntax, not grouping
+  # Note: ALang uses (expr) as list syntax, not grouping
   # Use variable for nested unary instead
   neg5 = -5
   z = -neg5

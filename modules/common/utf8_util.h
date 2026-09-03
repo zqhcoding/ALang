@@ -28,7 +28,7 @@ namespace lang {
 namespace common {
 
 #ifdef _WIN32
-// Convert a UTF-8 string to a UTF-16 wide string. A-Lang's native encoding is
+// Convert a UTF-8 string to a UTF-16 wide string. ALang's native encoding is
 // UTF-8, but the Win32 wide API (CreateProcessW, FindFirstFileW, _wfopen, ...)
 // requires UTF-16. The ANSI variants reinterpret bytes with the system
 // codepage, garbling any non-ASCII path or argument on non-UTF-8 locales.

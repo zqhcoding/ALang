@@ -33,9 +33,6 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(dirname "$(dirname "$SCRIPT_DIR")")"
 
 if [ -z "${ALANG_BIN:-}" ]; then
-    ALANG_BIN="$PROJECT_ROOT/output/bin/alang"
-fi
-if [ ! -x "$ALANG_BIN" ]; then
     ALANG_BIN="$PROJECT_ROOT/output/bin/al"
 fi
 if [ ! -x "$ALANG_BIN" ]; then

@@ -14,7 +14,7 @@
 # callback on all platforms (epoll / kqueue / windows), returning control to
 # the round-robin scheduler - mirroring PostCompletion semantics.
 #
-# Portable by design: pure A-Lang using co / time.sleep / a shared dict,
+# Portable by design: pure ALang using co / time.sleep / a shared dict,
 # so run.sh and run.ps1 execute the same coverage on every platform.
 
 import time

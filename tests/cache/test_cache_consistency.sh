@@ -22,7 +22,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(dirname "$(dirname "$SCRIPT_DIR")")"
 
 if [ -z "$ALANG_BIN" ]; then
-    ALANG_BIN="$PROJECT_ROOT/output/bin/alang"
+    ALANG_BIN="$PROJECT_ROOT/output/bin/al"
 fi
 
 if [ ! -x "$ALANG_BIN" ]; then
@@ -31,7 +31,7 @@ if [ ! -x "$ALANG_BIN" ]; then
 fi
 
 # Temp directory for test modules (isolated from real test files)
-# Module files must be in the same directory as the main file for alang's
+# Module files must be in the same directory as the main file for al's
 # module resolution (it searches for moduleName.al relative to the main file)
 TEST_DIR=$(mktemp -d)
 trap "rm -rf $TEST_DIR" EXIT

@@ -257,7 +257,7 @@ if ($incBuild) {
 $langCmakeArgs = @("-DLANG_VERSION=$VERSION", "-DCMAKE_BUILD_TYPE=$buildType", $debugFlag, $runTensor, $asan) | Where-Object { $_ -ne "" }
 $pyCmakeArgs = @("-DCMAKE_BUILD_TYPE=$buildType", $debugFlag, $runTensor, $asan) | Where-Object { $_ -ne "" }
 
-Write-Host "=== A-Lang Build Script (Windows) ==="
+Write-Host "=== ALang Build Script (Windows) ==="
 Write-Host "Build type: $buildType"
 Write-Host "Build directory: $buildDir"
 Write-Host "Output directory: $outputDir"
@@ -343,7 +343,7 @@ if (Test-Path $stdlibDir) {
     $stdlibBuildDir = Join-Path $buildDir "stdlib"
     New-Item -ItemType Directory -Path $stdlibBuildDir -Force | Out-Null
 
-    # Locate alang binary
+    # Locate al binary
     $alBin = Join-Path $buildDir "lang\$buildType\al.exe"
     if (-not (Test-Path $alBin)) {
         $alBin = Join-Path $buildDir "lang\al.exe"
@@ -467,8 +467,6 @@ foreach ($targetDir in $targetDirs) {
         throw "al.exe not found after build; artifact collection aborted"
     }
     Copy-Item $alExe "$targetDir\bin\al.exe"
-    # Create alang alias (copy or rename)
-    Copy-Item "$targetDir\bin\al.exe" "$targetDir\bin\alang.exe"
 
     # Copy native modules
     $modules = @("socket", "http", "re", "math", "array", "fs", "time", "os", "json", "pty", "sys", "debug", "path")
@@ -726,7 +724,6 @@ foreach ($targetDir in $targetDirs) {
     }
 
     Write-Host "  $targetDir\bin\al.exe"
-    Write-Host "  $targetDir\bin\alang.exe"
 }
 
 if ($libhvCopied) {

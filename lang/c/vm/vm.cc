@@ -786,7 +786,7 @@ void EnableRaw() {
     return;
   }
   // Block SIGTTOU so tcsetattr succeeds even from a background process group
-  // (e.g. when A-Lang is run under `timeout`, which creates a new process
+  // (e.g. when ALang is run under `timeout`, which creates a new process
   // group, or from a test harness that backgrounded the child). Without this
   // the kernel sends SIGTTOU which stops the process before the raw
   // attributes are applied.
@@ -813,7 +813,7 @@ void EnableRaw() {
     // as raw bytes (0x03/0x1a/0x1c) to readRaw instead of raising
     // SIGINT/SIGTSTP/SIGQUIT. Without this, Ctrl-C during an agent turn (raw
     // mode on, no SIGINT handler installed) terminates the process instead of
-    // letting interrupt.Request() cancel the turn; the A-Lang layer
+    // letting interrupt.Request() cancel the turn; the ALang layer
     // interprets 0x03 as a turn interrupt. Mirrors the Windows build below.
     termios raw = cur;
     raw.c_lflag &= ~(ICANON | ECHO | ISIG);
@@ -909,7 +909,7 @@ void EnableRaw() {
     // Clear ENABLE_PROCESSED_INPUT along with line/echo/quick-edit so Ctrl+C
     // is delivered as byte 0x03 in the console input buffer instead of
     // raising a CTRL_C_EVENT (which, with the default handler, terminates
-    // the process before the A-Lang layer can interrupt the turn and
+    // the process before the ALang layer can interrupt the turn and
     // restore the console). Mirrors the POSIX ISIG-clear above. RawConsole
     // CtrlHandler swallows any control event that still arrives (Ctrl+Break
     // or an external GenerateConsoleCtrlEvent) while raw mode is on.
@@ -3638,7 +3638,7 @@ Slot VM::CallFunctionAndReturn(size_t codeIndex, Object *moduleObject, Upvalue *
 // coroutine construction in InstCo (root module frame + function frame) but
 // synchronously drives the child to completion via RunCoroUntilDone, which
 // pumps the event loop whenever the function blocks on async I/O. This makes
-// A-Lang functions that use blocking natives (e.g. fs.readFile) callable from
+// ALang functions that use blocking natives (e.g. fs.readFile) callable from
 // native code without the re-entrant native frame problem caused by yielding
 // on the caller's own stack.
 Slot VM::RunFunctionToCompletion(size_t codeIndex, Object *moduleObject, Upvalue **upvalues,
@@ -7891,7 +7891,7 @@ void VM::InstCallIntrin(ssize_t offset) {
           resultSlot = Slot::MakeTypeType(SlotTypeName(SlotCoro));
           break;
         case SlotNativeFunc:
-          // Native module functions report the same type name as A-Lang
+          // Native module functions report the same type name as ALang
           // functions - they are callable values of the same kind.
           resultSlot = Slot::MakeTypeType(SlotTypeName(SlotFunction));
           break;

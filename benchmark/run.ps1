@@ -3,8 +3,8 @@ param(
     [switch]$cOnly
 )
 
-# A-Lang Performance Benchmark Suite (Windows)
-# Compares A-Lang performance against C and Python.
+# ALang Performance Benchmark Suite (Windows)
+# Compares ALang performance against C and Python.
 # Usage: powershell -File benchmark\run.ps1 [-alOnly] [-cOnly]
 
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -15,9 +15,6 @@ Get-ChildItem $env:TEMP -Filter "alang_*" -ErrorAction SilentlyContinue |
     Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
 
 $alangBin = Join-Path $projectRoot "output\bin\al.exe"
-if (-not (Test-Path $alangBin)) {
-    $alangBin = Join-Path $projectRoot "output\bin\alang.exe"
-}
 
 $warmup = 3
 $runs = 7
@@ -114,7 +111,7 @@ function Get-Cmd {
     switch ($lang) {
         "C"      { return @{prog="$buildTmp\${subdir}_${name}.exe"; args=@()} }
         "Python" { return @{prog="python"; args=@("$scriptDir\$subdir\${name}.py")} }
-        "A-Lang" { return @{prog=$alangBin; args=@("--bytecode-cache=disable", "$scriptDir\$subdir\${name}.al")} }
+        "ALang" { return @{prog=$alangBin; args=@("--bytecode-cache=disable", "$scriptDir\$subdir\${name}.al")} }
     }
 }
 
@@ -169,15 +166,15 @@ function Get-Timeout {
 }
 
 Write-Host "==============================================="
-Write-Host "  A-Lang Performance Benchmark Suite (Windows)"
+Write-Host "  ALang Performance Benchmark Suite (Windows)"
 Write-Host "==============================================="
 Write-Host "Date: $(Get-Date)"
-Write-Host "A-Lang binary: $alangBin"
+Write-Host "ALang binary: $alangBin"
 Write-Host "Warmup: $warmup runs, Measured: $runs runs (median reported)"
 Write-Host ""
 
 if (-not (Test-Path $alangBin)) {
-    Write-Host "ERROR: alang binary not found at $alangBin"
+    Write-Host "ERROR: al binary not found at $alangBin"
     Write-Host "Please run '.\build.ps1' first."
     exit 1
 }
@@ -209,7 +206,7 @@ if ($C_AVAILABLE -and ($RUN_ALL -or ($AL_ONLY -and $C_ONLY))) {
         $refCmd = Get-Cmd $bench "C"
         $ref = Run-Verify $refCmd $tout
         if ($ref -eq $null) { $ref = "" }
-        $alCmd = Get-Cmd $bench "A-Lang"
+        $alCmd = Get-Cmd $bench "ALang"
         $output = Run-Verify $alCmd $tout
         if ($output -eq $null) { $output = "" }
         if ([string]::IsNullOrEmpty($output)) {
@@ -251,12 +248,12 @@ Write-Host ""
 foreach ($bench in $allBenches) {
     $tout = Get-Timeout $bench
     if ($RUN_ALL) {
-        $langs = @("C", "Python", "A-Lang")
+        $langs = @("C", "Python", "ALang")
     } else {
         $langs = @()
         if ($C_ONLY -and $C_AVAILABLE) { $langs += "C" }
-        if ($AL_ONLY) { $langs += "A-Lang" }
-        if ($langs.Count -eq 0) { $langs = @("A-Lang") }
+        if ($AL_ONLY) { $langs += "ALang" }
+        if ($langs.Count -eq 0) { $langs = @("ALang") }
     }
     foreach ($lang in $langs) {
         Write-Host "  $bench/$lang... " -NoNewline
@@ -280,7 +277,7 @@ if ($RUN_ALL) {
     foreach ($bench in $allBenches) {
         $c_ms = $results["$bench,C"]
         $py_ms = $results["$bench,Python"]
-        $al_ms = $results["$bench,A-Lang"]
+        $al_ms = $results["$bench,ALang"]
 
         if ($c_ms -and $c_ms -gt 0 -and $al_ms -and $al_ms -gt 0) {
             $al_c = "{0:N2}x" -f ($al_ms / $c_ms)
@@ -297,17 +294,17 @@ if ($RUN_ALL) {
     Write-Host ("-" * 55)
     foreach ($bench in $allBenches) {
         $c_ms = $results["$bench,C"]
-        $al_ms = $results["$bench,A-Lang"]
+        $al_ms = $results["$bench,ALang"]
         if ($c_ms -and $c_ms -gt 0 -and $al_ms -and $al_ms -gt 0) {
             $al_c = "{0:N2}x" -f ($al_ms / $c_ms)
         } else { $al_c = "N/A" }
         Write-Host ("{0,-20} | {1,-10} | {2,-10} | {3,-10}" -f $bench, $c_ms, $al_ms, $al_c)
     }
 } else {
-    Write-Host "A-Lang Performance:"
+    Write-Host "ALang Performance:"
     Write-Host ""
     foreach ($bench in $allBenches) {
-        $al_ms = $results["$bench,A-Lang"]
+        $al_ms = $results["$bench,ALang"]
         Write-Host "  $bench : ${al_ms} ms"
     }
 }

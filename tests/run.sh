@@ -6,7 +6,7 @@
 #     Round 1: cache creation (compile from source and save .alc)
 #     Round 2: cache loading (load from .alc, skip compile)
 #   Use --no-spec to skip SPEC validation tests.
-#   Other options are passed directly to alang.
+#   Other options are passed directly to al.
 set -e
 
 # Platform detection
@@ -69,12 +69,12 @@ PROJECT_ROOT="$(dirname "$SCRIPT_DIR")"
 
 # Default binary path relative to project root
 if [ -z "$ALANG_BIN" ]; then
-    ALANG_BIN="$PROJECT_ROOT/output/bin/alang"
+    ALANG_BIN="$PROJECT_ROOT/output/bin/al"
 fi
 export ALANG_BIN
 # Exported so pty-based tests can spawn the same binary as a child process.
 
-# Parse our own flags, pass the rest to alang
+# Parse our own flags, pass the rest to al
 RUN_MODE="single"  # single: 1 round (default); double: 2 rounds
 RUN_SPEC=true      # SPEC validation tests run by default; use --no-spec to skip
 ALANG_OPTS=""
@@ -409,6 +409,6 @@ if [ "$RUN_MODE" = "double" ]; then
 else
     # Single round mode (default cache behavior)
     rm -rf "$PROJECT_ROOT/.alc"
-    run_test_round "A-Lang Test Suite" ""
+    run_test_round "ALang Test Suite" ""
     exit 0
 fi

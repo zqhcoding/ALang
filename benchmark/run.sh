@@ -1,13 +1,13 @@
 #!/bin/bash
-# A-Lang Performance Benchmark Suite
-# Compares A-Lang performance against Python, C, C++, Java, Go, and Bun/TS across multiple dimensions.
+# ALang Performance Benchmark Suite
+# Compares ALang performance against Python, C, C++, Java, Go, and Bun/TS across multiple dimensions.
 # Usage: bash benchmark/run.sh [--al-only] [--c-only]
-#   (no flags)         Run all languages (C, C++, Java, Go, Python, TS+Bun, A-Lang)
-#   --al-only       Only run A-Lang (combine with --c-only to also run C)
-#   --c-only           Only run C (combine with --al-only to also run A-Lang)
+#   (no flags)         Run all languages (C, C++, Java, Go, Python, TS+Bun, ALang)
+#   --al-only       Only run ALang (combine with --c-only to also run C)
+#   --c-only           Only run C (combine with --al-only to also run ALang)
 # Examples:
-#   bash benchmark/run.sh --al-only --c-only   # Run A-Lang + C only
-#   bash benchmark/run.sh --al-only            # Run A-Lang only
+#   bash benchmark/run.sh --al-only --c-only   # Run ALang + C only
+#   bash benchmark/run.sh --al-only            # Run ALang only
 #   bash benchmark/run.sh --c-only                # Run C only
 set -e
 
@@ -117,7 +117,7 @@ for arg in "$@"; do
   esac
 done
 
-# If neither flag is set, run all languages (including A-Lang and C)
+# If neither flag is set, run all languages (including ALang and C)
 if ! $AL_ONLY && ! $C_ONLY; then
   RUN_ALL=true
 else
@@ -216,7 +216,7 @@ get_cmd() {
         Go)      echo "$BUILD_TMPDIR/${subdir}_${name}_go" ;;
         Python)  echo "python3 $SCRIPT_DIR/$subdir/${name}.py" ;;
         TS+Bun)  echo "bun run $SCRIPT_DIR/$subdir/${name}.ts" ;;
-        A-Lang)  echo "$ALANG_BIN --bytecode-cache=disable $SCRIPT_DIR/$subdir/${name}.al" ;;
+        ALang)  echo "$ALANG_BIN --bytecode-cache=disable $SCRIPT_DIR/$subdir/${name}.al" ;;
         Java)    echo "java -cp $BUILD_TMPDIR $name" ;;
 
 
@@ -237,10 +237,10 @@ get_timeout() {
 }
 
 echo "==============================================="
-echo "  A-Lang Performance Benchmark Suite"
+echo "  ALang Performance Benchmark Suite"
 echo "==============================================="
 echo "Date: $(date)"
-echo "A-Lang binary: $ALANG_BIN"
+echo "ALang binary: $ALANG_BIN"
 echo "Warmup: $WARMUP runs, Measured: $RUNS runs (median reported)"
 echo "Pinning strategy: $PIN_CMD (override: PIN_CORE=N or NO_PIN=1)"
 echo ""
@@ -305,7 +305,7 @@ if $RUN_ALL; then
       ref=$( timeout_run $tout $PIN_CMD $ref_cmd 2>/dev/null )
       echo "  $bench (C reference): $ref"
 
-      for lang in "C++" "Java" "Go" "Python" "TS+Bun" "A-Lang"; do
+      for lang in "C++" "Java" "Go" "Python" "TS+Bun" "ALang"; do
           [ "$lang" = "Java" ] && [ "$JAVA_AVAILABLE" != "true" ] && continue
           [ "$lang" = "Go" ] && [ "$GO_AVAILABLE" != "true" ] && continue
           cmd=$( get_cmd "$bench" "$lang" )
@@ -346,8 +346,8 @@ if [ "$ALL_CORRECT" != "true" ]; then
 fi
 echo "✓ All outputs match reference."
 elif $AL_ONLY && $C_ONLY; then
-  # Combined mode: verify A-Lang against C reference
-  echo "  Verifying A-Lang against C reference..."
+  # Combined mode: verify ALang against C reference
+  echo "  Verifying ALang against C reference..."
   echo "---------------------------------------------"
   ALL_CORRECT=true
   for bench in "${ALL_BENCHES[@]}"; do
@@ -356,28 +356,28 @@ elif $AL_ONLY && $C_ONLY; then
       ref=$( timeout_run $tout $PIN_CMD $ref_cmd 2>/dev/null )
       echo "  $bench (C reference): $ref"
 
-      cmd=$( get_cmd "$bench" "A-Lang" )
+      cmd=$( get_cmd "$bench" "ALang" )
       output=$( timeout_run $tout $PIN_CMD $cmd 2>/dev/null )
 
       if [ -z "$output" ]; then
-          echo "    ✗ $bench/A-Lang: no output (timeout or execution error)"
+          echo "    ✗ $bench/ALang: no output (timeout or execution error)"
           ALL_CORRECT=false
           continue
       fi
 
       if [ "$bench" = "arithmetic/heavy" ] || [ "$bench" = "micro/binop_float" ]; then
           if float_eq "$output" "$ref"; then
-              echo "    ✓ $bench/A-Lang: matches C reference"
+              echo "    ✓ $bench/ALang: matches C reference"
           else
-              echo "    ✗ $bench/A-Lang: got $output, expected $ref"
+              echo "    ✗ $bench/ALang: got $output, expected $ref"
               ALL_CORRECT=false
           fi
       else
           if [ "$output" != "$ref" ]; then
-              echo "    ✗ $bench/A-Lang: got $output, expected $ref"
+              echo "    ✗ $bench/ALang: got $output, expected $ref"
               ALL_CORRECT=false
           else
-              echo "    ✓ $bench/A-Lang: matches C reference"
+              echo "    ✓ $bench/ALang: matches C reference"
           fi
       fi
   done
@@ -387,7 +387,7 @@ elif $AL_ONLY && $C_ONLY; then
       echo "✗ Some benchmarks produced incorrect output. Performance results would be meaningless."
       exit 1
   fi
-  echo "✓ All A-Lang outputs match C reference."
+  echo "✓ All ALang outputs match C reference."
 else
   echo "  (verification skipped in --al-only or --c-only mode; use both to verify against C)"
 fi
@@ -405,13 +405,13 @@ echo "Running benchmarks ($WARMUP warmup + $RUNS measured, reporting median)..."
 for bench in "${ALL_BENCHES[@]}"; do
     tout=$( get_timeout "$bench" )
     if $RUN_ALL; then
-        LANGS=("C" "C++" "Java" "Go" "Python" "TS+Bun" "A-Lang")
+        LANGS=("C" "C++" "Java" "Go" "Python" "TS+Bun" "ALang")
     else
         # Build list from individual flags
         LANGS=()
         $C_ONLY && LANGS+=("C")
-        $AL_ONLY && LANGS+=("A-Lang")
-        [ ${#LANGS[@]} -eq 0 ] && LANGS=("A-Lang")  # fallback
+        $AL_ONLY && LANGS+=("ALang")
+        [ ${#LANGS[@]} -eq 0 ] && LANGS=("ALang")  # fallback
     fi
     for lang in "${LANGS[@]}"; do
         [ "$lang" = "Java" ] && [ "$JAVA_AVAILABLE" != "true" ] && continue
@@ -431,7 +431,7 @@ echo "==============================================="
 echo ""
 
 printf "%-20s | %-12s | %-10s | %-10s | %-10s | %-10s | %-10s | %-12s | %-12s | %-12s | %-12s | %-12s\n" \
-    "Benchmark" "C/C++(ms)" "Java(ms)" "Go(ms)" "Python(ms)" "Bun(ms)" "A-Lang(ms)" "AL/C" "AL/Java" "AL/Go" "AL/Py" "AL/Bun"
+    "Benchmark" "C/C++(ms)" "Java(ms)" "Go(ms)" "Python(ms)" "Bun(ms)" "ALang(ms)" "AL/C" "AL/Java" "AL/Go" "AL/Py" "AL/Bun"
 echo "-------------------------------------------------------------------------------------------------------------------------------------------"
 
 for bench in "${ALL_BENCHES[@]}"; do
@@ -441,7 +441,7 @@ for bench in "${ALL_BENCHES[@]}"; do
     go_ms=${RESULTS["$bench,Go"]}
     py_ms=${RESULTS["$bench,Python"]}
     bun_ms=${RESULTS["$bench,TS+Bun"]}
-    al_ms=${RESULTS["$bench,A-Lang"]}
+    al_ms=${RESULTS["$bench,ALang"]}
 
     ratio_suffix() {
         local val="$1"
@@ -510,18 +510,18 @@ echo "  Analysis"
 echo "==============================================="
 echo ""
 echo "Ratio interpretation (using C as reference for AL/C):"
-echo "  AL/C ratio    = How many times slower A-Lang is than C"
-echo "  AL/Java ratio = How many times slower (or faster) A-Lang is than Java"
-echo "  AL/Go ratio   = How many times slower (or faster) A-Lang is than Go"
-echo "  AL/Py ratio   = How many times slower (or faster) A-Lang is than Python"
-echo "  AL/Bun ratio  = How many times slower (or faster) A-Lang is than Bun/TS"
-echo "  Ratio < 1.0x means A-Lang is FASTER"
-echo "  Ratio > 1.0x means A-Lang is SLOWER"
+echo "  AL/C ratio    = How many times slower ALang is than C"
+echo "  AL/Java ratio = How many times slower (or faster) ALang is than Java"
+echo "  AL/Go ratio   = How many times slower (or faster) ALang is than Go"
+echo "  AL/Py ratio   = How many times slower (or faster) ALang is than Python"
+echo "  AL/Bun ratio  = How many times slower (or faster) ALang is than Bun/TS"
+echo "  Ratio < 1.0x means ALang is FASTER"
+echo "  Ratio > 1.0x means ALang is SLOWER"
 echo ""
 
 echo "Summary:"
 for bench in "${ALL_BENCHES[@]}"; do
-    al_ms=${RESULTS["$bench,A-Lang"]}
+    al_ms=${RESULTS["$bench,ALang"]}
     py_ms=${RESULTS["$bench,Python"]}
     c_ms=${RESULTS["$bench,C"]}
     bun_ms=${RESULTS["$bench,TS+Bun"]}
@@ -541,7 +541,7 @@ for bench in "${ALL_BENCHES[@]}"; do
     vs_py=$( echo "scale=2; $al_ms / $py_ms" | bc )
     vs_c=$( echo "scale=2; $al_ms / $c_ms" | bc )
     vs_bun=$( echo "scale=2; $al_ms / $bun_ms" | bc )
-    summary="  $bench: A-Lang is ${vs_py}x Python, ${vs_bun}x Bun/TS, ${vs_c}x C"
+    summary="  $bench: ALang is ${vs_py}x Python, ${vs_bun}x Bun/TS, ${vs_c}x C"
     if [ -n "$java_ms" ] && [ "$java_ms" -ge 1 ]; then
         vs_java=$( echo "scale=2; $al_ms / $java_ms" | bc )
         summary="$summary, ${vs_java}x Java"
@@ -553,17 +553,17 @@ for bench in "${ALL_BENCHES[@]}"; do
     echo "$summary"
 done
 elif $AL_ONLY && $C_ONLY; then
-  # Combined mode: show C, A-Lang, and AL/C ratio
+  # Combined mode: show C, ALang, and AL/C ratio
   echo ""
   echo "==============================================="
-  echo "  A-Lang Performance Results (vs C)"
+  echo "  ALang Performance Results (vs C)"
   echo "==============================================="
   echo ""
   printf "%-30s | %-10s | %-10s | %-10s\n" "Benchmark" "C(ms)" "AL(ms)" "AL/C"
   echo "---------------------------------------------------------------"
   for bench in "${ALL_BENCHES[@]}"; do
     c_ms=${RESULTS["$bench,C"]}
-    al_ms=${RESULTS["$bench,A-Lang"]}
+    al_ms=${RESULTS["$bench,ALang"]}
     if [ -n "$c_ms" ] && [ "$c_ms" -gt 0 ] && [ -n "$al_ms" ] && [ "$al_ms" -gt 0 ]; then
         al_c_ratio=$( echo "scale=2; $al_ms / $c_ms" | bc )
     else
@@ -576,14 +576,14 @@ elif $AL_ONLY && $C_ONLY; then
     printf "%-30s | %-10s | %-10s | %-10s\n" "$bench" "$c_ms" "$al_ms" "$(ratio_suffix "$al_c_ratio")"
   done
 elif $AL_ONLY; then
-  # A-Lang only mode: no C reference available
+  # ALang only mode: no C reference available
   echo ""
   echo "==============================================="
-  echo "  A-Lang Performance Results"
+  echo "  ALang Performance Results"
   echo "==============================================="
   echo ""
   for bench in "${ALL_BENCHES[@]}"; do
-    al_ms=${RESULTS["$bench,A-Lang"]}
+    al_ms=${RESULTS["$bench,ALang"]}
     echo "  $bench: ${al_ms} ms"
   done
 elif $C_ONLY; then

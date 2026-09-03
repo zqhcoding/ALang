@@ -42,7 +42,7 @@ if(NOT WIN32)
   list(APPEND ALANG_OBJ dl)
 endif()
 
-# Create alang execution file
+# Create al execution file
 add_executable(al cli/main.cc cli/options.cc)
 target_link_libraries(al ${ALANG_OBJ})
 

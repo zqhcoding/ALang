@@ -1,5 +1,5 @@
 # Benchmark: Comprehensive Recursion
-# Tests 4 recursion patterns against A-Lang benchmark
+# Tests 4 recursion patterns against ALang benchmark
 
 def hanoi_moves(n):
     if n == 1:

@@ -1,6 +1,6 @@
 # Test: blocking wait via .result (Go-style: equivalent to <-ch)
 # In Go, reading from a channel blocks until goroutine completes.
-# In A-Lang, .result blocks until coroutine completes — same pattern.
+# In ALang, .result blocks until coroutine completes — same pattern.
 # No explicit 'await' keyword needed.
 
 function SlowTask(n) {

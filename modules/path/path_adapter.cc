@@ -172,7 +172,7 @@ LangSlot PathParse(LangModuleApi *api, LangSlot *args, int argc) {
 }
 
 // path.format(parts) — inverse of parse, reconstruct path from dict
-// Note: A-Lang dict literals arrive as LANG_SLOT_OBJECT; GetAttr reads keys.
+// Note: ALang dict literals arrive as LANG_SLOT_OBJECT; GetAttr reads keys.
 LangSlot PathFormat(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 1 || args[0].type != LANG_SLOT_OBJECT) {
     api->ThrowError(api, "format requires a dict argument");

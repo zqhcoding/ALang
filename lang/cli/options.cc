@@ -79,7 +79,7 @@ static int FindArgBoundary(int argc, char **argv) {
 #if defined(_WIN32) || defined(__APPLE__)
 
 static void PrintUsage() {
-  std::cerr << "Usage: alang [OPTIONS] [*.al or 'code string'] [-- script-options...]" << std::endl;
+  std::cerr << "Usage: al [OPTIONS] [*.al or 'code string'] [-- script-options...]" << std::endl;
   std::cerr << "  -v, --verbose     Print verbose output (tokens, AST, bytecode)" << std::endl;
   std::cerr << "  -s, --silent      Don't print compile output" << std::endl;
   std::cerr << "  -l, --lex         Print lexer tokens" << std::endl;

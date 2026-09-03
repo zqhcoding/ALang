@@ -1,4 +1,4 @@
-# Build the test native module (.dll) for A-Lang on Windows
+# Build the test native module (.dll) for ALang on Windows
 # Usage: .\build.ps1
 
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path

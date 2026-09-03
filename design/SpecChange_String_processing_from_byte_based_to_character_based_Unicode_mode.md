@@ -74,7 +74,7 @@ while i < text.len {
 | Go | UTF-8 字节 | 字节数 | 单字节 | 不可能（`range` 自动按 rune） | `for i, r := range s` | 无 |
 | JavaScript | UTF-16 单元 | UTF-16 单元数 | UTF-16 单元 | 返回半个代理项 | `Array.from(s)` / `[...s]` | 仅代理对（emoji） |
 
-**结论**：Python 3 通过把字符串默认定义为码点序列，从根本上消除此类 bug。A-Lang 应跟随此路线。
+**结论**：Python 3 通过把字符串默认定义为码点序列，从根本上消除此类 bug。ALang 应跟随此路线。
 
 ## 2. 目标设计（v0.2）
 
@@ -661,7 +661,7 @@ streamRowVisLen = style.StrDisplayWidth(ansi.StripAnsi(prefix))   # 显示宽度
 | `re` 模块 | PCRE2 启用 UTF 模式；match/replace 结果按**字符索引** |
 | `count("")` | 返回 `CodepointCount()+1`（修复当前返回字节数的缺陷） |
 | 规格文档清理 | `A_LANG_SPECIFICATION.md` 全文档删除「兼容」「向后兼容」「v0.2」表述（含 f-string `f"..."` 前缀别名描述） |
-| 提交策略 | A-Lang 实现**单独一次提交**（代码 + benchmark 数据同提交）；`agent/lama` 迁移**后续单独提交** |
+| 提交策略 | ALang 实现**单独一次提交**（代码 + benchmark 数据同提交）；`agent/lama` 迁移**后续单独提交** |
 | 测试 | 重写 `tests/string/test_string_unicode_codepoint.al` 匹配完整方案；新增 `tests/unicode/` 测试；全量回归 + SPEC 回归 + 基准对比 |
 
 ### 15.2 实施细则（架构映射）
@@ -722,5 +722,5 @@ streamRowVisLen = style.StrDisplayWidth(ansi.StripAnsi(prefix))   # 显示宽度
 
 1. `bash build.sh -i` 构建；`./output/bin/al` 跑新测试。
 2. 全量测试通过率 ≥ 基线；基准无回归。
-3. **单次提交** A-Lang 实现（含 benchmark 数据更新）。
+3. **单次提交** ALang 实现（含 benchmark 数据更新）。
 4. 之后单独进行 S8：`agent/lama` 迁移（`agent/utf8.al`、`agent/style.al`、`agent/tui/ansi.al`、`agent/tui/input.al`、`agent/tui/layout_mgr.al`、`tools/tools.al`、`agent/llm.al` 等），运行 `agent/lama/tests/run.sh` 验证。

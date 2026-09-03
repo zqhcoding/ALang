@@ -1,5 +1,5 @@
 // Benchmark: Comprehensive Recursion
-// Tests 4 recursion patterns against A-Lang benchmark
+// Tests 4 recursion patterns against ALang benchmark
 
 function hanoiMoves(n: number): number {
     if (n === 1) return 1;

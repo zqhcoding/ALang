@@ -1,6 +1,6 @@
 import http
 
-routes = {"/hello": "Hello World!", "/about": "About A-Lang"}
+routes = {"/hello": "Hello World!", "/about": "About ALang"}
 srv = http.serve("127.0.0.1", 18998, routes)
 
 function FetchHello() {
@@ -15,7 +15,7 @@ function FetchAbout() {
 }
 c2 = co FetchAbout()
 <: c2.result.body
-assert(c2.result.body == "About A-Lang")
+assert(c2.result.body == "About ALang")
 
 http.close(srv)
 <: "PASS"

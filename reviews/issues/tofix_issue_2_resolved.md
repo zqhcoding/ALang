@@ -8,7 +8,7 @@
 
 ## 复现情况（修复前验证）
 
-- 复现命令：`output/bin/alang.exe tests/exception/test_rethrow_loop.al`
+- 复现命令：`output/bin/al tests/exception/test_rethrow_loop.al`
 - 复现结果（修复前）：`RethrowInLoop passed` 后，`RethrowEveryIteration` 在
   `assert(type(e2).name == "str")` 处报 `error: variable 'e2' used before initialization`，
   与问题单描述完全一致（裸 rethrow 的值跨 slice 边界被覆盖为 SlotInvalid）。

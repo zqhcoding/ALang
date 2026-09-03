@@ -17,7 +17,7 @@ LangSlot HttpClose(LangModuleApi *api, LangSlot *args, int argc);
 LangSlot HttpStreamWrite(LangModuleApi *api, LangSlot *args, int argc);
 LangSlot HttpStreamEnd(LangModuleApi *api, LangSlot *args, int argc);
 
-// Handler callback serve (accepts A-Lang function as 3rd arg)
+// Handler callback serve (accepts ALang function as 3rd arg)
 LangSlot HttpServeHandler(LangModuleApi *api, LangSlot *args, int argc);
 
 #endif

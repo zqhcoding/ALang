@@ -22,15 +22,7 @@ Get-ChildItem -Path $scriptDir -Recurse -Directory -Filter ".alc" |
 
 # Default binary path
 if (-not $env:ALANG_BIN) {
-    $env:ALANG_BIN = Join-Path $projectRoot "output\bin\alang.exe"
-}
-
-if (-not (Test-Path $env:ALANG_BIN)) {
-    # Try al.exe instead
-    $alExe = Join-Path $projectRoot "output\bin\al.exe"
-    if (Test-Path $alExe) {
-        $env:ALANG_BIN = $alExe
-    }
+    $env:ALANG_BIN = Join-Path $projectRoot "output\bin\al.exe"
 }
 
 # Fix console output encoding to match al.exe's UTF-8 output (SetConsoleOutputCP(CP_UTF8)).
@@ -620,7 +612,7 @@ try {
             exit 0
         }
     } else {
-        $result = RunTestRound "A-Lang Test Suite" ""
+        $result = RunTestRound "ALang Test Suite" ""
         if ($result.Failed.Count -gt 0) {
             exit 1
         }

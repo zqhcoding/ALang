@@ -26,7 +26,7 @@ LangSlot TimeTimeMs(LangModuleApi *api, LangSlot *args, int argc) {
   return api->MakeInt(static_cast<long long>(ms));
 }
 
-// NOTE: SPEC says timeNs returns int, but A-Lang integers are 47-bit
+// NOTE: SPEC says timeNs returns int, but ALang integers are 47-bit
 // NaN-boxed (range about +/-1.4e14) - epoch nanoseconds (~1.7e18) cannot be
 // represented and would silently wrap. Return float until the VM gains
 // wider integer support; float keeps ~0.5us accuracy at current epochs.

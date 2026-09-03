@@ -1,8 +1,8 @@
 # Run all SPEC validation tests (Windows native PowerShell version)
-# Usage: .\tests\SPEC\run.ps1 [alang options]
+# Usage: .\tests\SPEC\run.ps1 [al options]
 #
 # Mirrors tests/SPEC/run.sh behavior: discovers all test_*.al files
-# under tests/SPEC/, runs each with the alang binary, and reports
+# under tests/SPEC/, runs each with the al binary, and reports
 # pass/fail counts. Only the exit code is checked (tests are expected
 # to use assert() internally for validation).
 param(
@@ -17,17 +17,11 @@ $projectRoot = Split-Path -Parent (Split-Path -Parent $scriptDir)
 
 # Default binary path
 if (-not $env:ALANG_BIN) {
-    $env:ALANG_BIN = Join-Path $projectRoot "output\bin\alang.exe"
-}
-if (-not (Test-Path $env:ALANG_BIN)) {
-    $alExe = Join-Path $projectRoot "output\bin\al.exe"
-    if (Test-Path $alExe) {
-        $env:ALANG_BIN = $alExe
-    }
+    $env:ALANG_BIN = Join-Path $projectRoot "output\bin\al.exe"
 }
 
 if (-not (Test-Path $env:ALANG_BIN)) {
-    Write-Host "error: alang binary not found at $env:ALANG_BIN" -ForegroundColor Red
+    Write-Host "error: al binary not found at $env:ALANG_BIN" -ForegroundColor Red
     Write-Host "Run .\build.ps1 first, or set ALANG_BIN env var to the binary path."
     exit 2
 }
@@ -35,13 +29,13 @@ if (-not (Test-Path $env:ALANG_BIN)) {
 # Fix console output encoding to match al.exe's UTF-8 output.
 [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 
-# Invoke alang with the given args; returns exit code (stdout/stderr discarded).
+# Invoke al with the given args; returns exit code (stdout/stderr discarded).
 function Invoke-SpecTest {
     param([string]$TestFile, [string[]]$Arguments)
 
     $psi = New-Object System.Diagnostics.ProcessStartInfo
     $psi.FileName = $env:ALANG_BIN
-    # Build argument list: alang opts + test file
+    # Build argument list: al opts + test file
     $allArgs = @($Arguments) + @($TestFile)
     $psi.Arguments = [string]::Join(" ", ($allArgs | ForEach-Object { "`"$_`"" }))
     $psi.UseShellExecute = $false

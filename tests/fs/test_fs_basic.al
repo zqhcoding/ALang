@@ -3,7 +3,7 @@ import fs
 import os
 
 # writeFile then readFile
-content = "Hello from A-Lang fs module!"
+content = "Hello from ALang fs module!"
 fs.writeFile("/tmp/alang_test_fs.txt", content)
 <: fs.readFile("/tmp/alang_test_fs.txt")
 <: "\n"

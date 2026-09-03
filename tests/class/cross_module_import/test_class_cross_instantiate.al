@@ -1,6 +1,6 @@
 # Bug reproduction: cross-module class instantiation fails.
 #
-# In A-Lang, defining and instantiating a class in the same module works:
+# In ALang, defining and instantiating a class in the same module works:
 #   class Foo { ... }
 #   obj = Foo()           # OK
 #

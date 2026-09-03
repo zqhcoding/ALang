@@ -1318,7 +1318,7 @@ LangSlot NdArrayCol(LangModuleApi *api, LangSlot *args, int argc) {
   return MakeNdArrayObject(api, out);
 }
 
-// apply(fn) — element-wise A-Lang function application
+// apply(fn) — element-wise ALang function application
 LangSlot NdArrayApply(LangModuleApi *api, LangSlot *args, int argc) {
   NdArray *self = GetSelf(api);
   if (self == nullptr || argc < 1 ||

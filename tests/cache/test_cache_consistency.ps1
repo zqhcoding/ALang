@@ -4,9 +4,9 @@
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $projectRoot = Split-Path -Parent (Split-Path -Parent $scriptDir)
 
-$alangBin = if ($env:ALANG_BIN) { $env:ALANG_BIN } else { Join-Path $projectRoot "build\Release\bin\lang.exe" }
+$alangBin = if ($env:ALANG_BIN) { $env:ALANG_BIN } else { Join-Path $projectRoot "output\bin\al.exe" }
 if (-not (Test-Path $alangBin)) {
-    Write-Host "error: alang binary not found at $alangBin"
+    Write-Host "error: al binary not found at $alangBin"
     exit 1
 }
 

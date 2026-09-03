@@ -23,7 +23,7 @@ function HandleAbout() {
 }
 
 function HandleVersion() {
-    <: %"A-Lang REPL v{cfg.REPL_VERSION}\n"
+    <: %"ALang REPL v{cfg.REPL_VERSION}\n"
 }
 
 function HandleCommand(cmd) {

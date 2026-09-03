@@ -12,7 +12,7 @@ c = co Fetch()
 resp = c.result
 <: resp.body
 assert(type(resp).name == "object")
-assert(resp.body == "Hello from A-Lang HTTP Server\n")
+assert(resp.body == "Hello from ALang HTTP Server\n")
 assert(resp.ok == true)
 assert(resp.status == 200)
 

@@ -77,7 +77,7 @@ struct HttpStreamState {
   LangModuleApi *api{nullptr};
   void *langCoro{nullptr};
   void *httpCtx{nullptr};  // the HttpContext to pass as resumeContext
-  LangSlot chunkCb;        // A-Lang chunk callback (MakeFunction ref)
+  LangSlot chunkCb;        // ALang chunk callback (MakeFunction ref)
   int responseStatus{0};   // HTTP status code captured by the worker
   std::vector<std::pair<std::string, std::string>> responseHeaders;  // response headers
 };

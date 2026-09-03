@@ -65,7 +65,7 @@ def plot_all(results_dir, output_path):
     fig, axes = plt.subplots(nrows, ncols, figsize=(14, 2.4 * nrows),
                              sharey=False, squeeze=False)
 
-    fig.suptitle("A-Lang RC/GC Memory Verification Suite\n"
+    fig.suptitle("ALang RC/GC Memory Verification Suite\n"
                  "VmRSS curves  |  Blue=RC  Orange=GC-cycle  Red=stress  Green=edge  Gray=control",
                  fontsize=13, fontweight='bold', y=1.00)
 
