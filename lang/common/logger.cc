@@ -252,7 +252,31 @@ void MakeDirs(const std::string &dir) {
   }
 }
 
-// Deletes rotated log files (stem*ext siblings in dir) older than keepDays.
+// Matches "stem.<digits>.ext" — only rotated (size or daily) log files owned
+// by this sink. Files that merely share the prefix ("stemfoo.ext") or lack a
+// numeric middle segment ("stem.ext") are never touched.
+bool IsManagedLogName(const std::string &name, const std::string &stem, const std::string &ext) {
+  const size_t minLen = stem.size() + ext.size() + 2;  // stem + '.' + digit + ext
+  if (name.size() < minLen) {
+    return false;
+  }
+  if (name.compare(0, stem.size(), stem) != 0 || name[stem.size()] != '.') {
+    return false;
+  }
+  if (name.compare(name.size() - ext.size(), ext.size(), ext) != 0) {
+    return false;
+  }
+  const size_t midStart = stem.size() + 1;
+  const size_t midEnd = name.size() - ext.size();  // exclusive
+  for (size_t i = midStart; i < midEnd; ++i) {
+    if (name[i] < '0' || name[i] > '9') {
+      return false;
+    }
+  }
+  return true;
+}
+
+// Deletes rotated log files (stem.<digits>ext siblings in dir) older than keepDays.
 void CleanupStaleLogs(const std::string &dir, const std::string &stem, const std::string &ext, int keepDays) {
   if (keepDays <= 0 || dir.empty()) {
     return;
@@ -266,8 +290,7 @@ void CleanupStaleLogs(const std::string &dir, const std::string &stem, const std
   }
   do {
     std::string name = fd.cFileName;
-    if (name.size() > stem.size() + ext.size() && name.compare(0, stem.size(), stem) == 0 &&
-        name.compare(name.size() - ext.size(), ext.size(), ext) == 0) {
+    if (IsManagedLogName(name, stem, ext)) {
       std::string full = dir + "\\" + name;
       if (FileMTime(full) < cutoff) {
         RemovePath(full);
@@ -283,8 +306,7 @@ void CleanupStaleLogs(const std::string &dir, const std::string &stem, const std
   struct dirent *ent;
   while ((ent = readdir(d)) != nullptr) {
     std::string name = ent->d_name;
-    if (name.size() > stem.size() + ext.size() && name.compare(0, stem.size(), stem) == 0 &&
-        name.compare(name.size() - ext.size(), ext.size(), ext) == 0) {
+    if (IsManagedLogName(name, stem, ext)) {
       std::string full = dir + "/" + name;
       if (FileMTime(full) < cutoff) {
         RemovePath(full);

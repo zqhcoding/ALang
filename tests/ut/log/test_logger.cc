@@ -508,7 +508,18 @@ static void TestKeepDays(const std::string &dir) {
   assert(f != nullptr);
   std::fputs("fresh\n", f);
   std::fclose(f);
+  // Unrelated files that merely share the prefix must never be touched.
+  f = std::fopen((dir + "/kdnotes.log").c_str(), "wb");  // non-numeric middle
+  assert(f != nullptr);
+  std::fputs("unrelated\n", f);
+  std::fclose(f);
+  f = std::fopen((dir + "/kdfoo.1.log").c_str(), "wb");  // different stem
+  assert(f != nullptr);
+  std::fputs("otherstem\n", f);
+  std::fclose(f);
   BackdateMTime(dir + "/kd.1.log", 3);
+  BackdateMTime(dir + "/kdnotes.log", 3);
+  BackdateMTime(dir + "/kdfoo.1.log", 3);
 
   Config cfg = FileConfig(base, Level::Info);
   cfg.keepDays = 1;
@@ -516,8 +527,11 @@ static void TestKeepDays(const std::string &dir) {
   lang::log::Write(Level::Info, "core", __FILE__, __LINE__, __func__, "keepdays-msg");
   lang::log::Flush();
 
-  assert(!PathExists(dir + "/kd.1.log"));  // older than keepDays: removed
-  assert(PathExists(dir + "/kd.2.log"));   // fresh: kept
+  assert(!PathExists(dir + "/kd.1.log"));    // older than keepDays: removed
+  assert(PathExists(dir + "/kd.2.log"));     // fresh: kept
+  assert(PathExists(dir + "/kdnotes.log"));  // prefix-only match: preserved
+  assert(PathExists(dir + "/kdfoo.1.log"));  // other stem: preserved
+  assert(ReadFileOrEmpty(dir + "/kdnotes.log") == "unrelated\n");
   assert(ReadFileOrEmpty(base).find("keepdays-msg\n") != std::string::npos);
 }
 

@@ -13807,7 +13807,7 @@ LOG_E << "open failed: " << path;     // error
 
 **`AL_LOG_FILE_COUNT`** — 轮转后保留的旧文件数量（`.1` 到 `.N`），更旧的在轮转时被覆盖/删除。
 
-**`AL_LOG_KEEP_DAYS`** — 按 mtime 的过期清理：文件 sink 每次重新打开时，删除基名匹配且 mtime 早于 `now - KEEP_DAYS 天` 的轮转日志。`0` = 不清理。用于长期运行机器上的日志卫生。
+**`AL_LOG_KEEP_DAYS`** — 按 mtime 的过期清理：文件 sink 每次重新打开时，仅删除 `基名.<数字>.扩展名` 形式（即本 sink 轮转产生的 `基名.1.log`、`基名.20260903.log` 等）且 mtime 早于 `now - KEEP_DAYS 天` 的文件；仅共享前缀的无关文件（如 `基名foo.log`）不受影响。`0` = 不清理。用于长期运行机器上的日志卫生。
 
 **`AL_LOG_FORMAT`** — 三种行格式，见 §24.4.3。
 
