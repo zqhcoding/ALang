@@ -49,6 +49,16 @@
 
 namespace lang::log {
 
+// Exported surface of the logging core. With -fvisibility=hidden builds the
+// lang shared library must still export these symbols so every DSO in the
+// process (liblang, _py, ...) shares ONE logger instance: a second instance
+// would parse the environment twice and run two file sinks / async workers.
+#if defined(__GNUC__) || defined(__clang__)
+#define LANG_LOG_API __attribute__((visibility("default")))
+#else
+#define LANG_LOG_API
+#endif
+
 enum class Level : int {
   Off = -1,  // only used as a module override value (AL_LOG_MODULES=mod:off)
   Verbose = 0,
@@ -83,14 +93,14 @@ struct Config {
 
 // Parses the AL_LOG_* environment variables; unknown or invalid values fall
 // back to defaults. Exposed for tests.
-Config ConfigFromEnv();
+LANG_LOG_API Config ConfigFromEnv();
 
 // Programmatic initialization (tests / embedders). May be called instead of
 // the lazy environment-based init triggered by the first ShouldLog() call;
 // whichever runs first wins, later calls re-apply the given config.
-void Init(const Config &cfg);
+LANG_LOG_API void Init(const Config &cfg);
 
-void SetLevel(Level level);
+LANG_LOG_API void SetLevel(Level level);
 
 // Fast gate used by the LOG_* macros. The disabled path is fully inline: one
 // relaxed atomic load and no module-name work. Backing state lives in
@@ -100,7 +110,7 @@ void SetLevel(Level level);
 //
 // g_gate packing: bits [3:0] = global threshold + 2 (8 encodes Level::Off =
 // everything disabled), bit 4 = module overrides present.
-extern std::atomic<uint32_t> g_gate;
+LANG_LOG_API extern std::atomic<uint32_t> g_gate;
 
 // Module-override table for the fast path: up to kMaxPackedOverrides entries,
 // each packed into one atomic slot as (hash32 << 8) | packedLevel, where
@@ -113,10 +123,10 @@ extern std::atomic<uint32_t> g_gate;
 // config for a few nanoseconds).
 constexpr uint32_t kMaxPackedOverrides = 8;
 constexpr uint32_t kOverrideSpill = 0xFFFFFFFFu;
-extern std::atomic<uint64_t> g_overrideSlots[kMaxPackedOverrides];
-extern std::atomic<uint32_t> g_overrideCount;
+LANG_LOG_API extern std::atomic<uint64_t> g_overrideSlots[kMaxPackedOverrides];
+LANG_LOG_API extern std::atomic<uint32_t> g_overrideCount;
 
-bool ModuleOverrideAllows(Level level, std::string_view module);
+LANG_LOG_API bool ModuleOverrideAllows(Level level, std::string_view module);
 
 // Branch prediction hint: log sites are expected to be disabled (the default
 // config), so the compiler keeps the emission code out of the hot path.
@@ -209,14 +219,14 @@ inline bool ShouldLog(Level level, const char *file) {
 }
 
 // Emits one already-formatted message (called by Sink's destructor).
-void Write(Level level, std::string_view module, const char *file, int line, const char *func, const std::string &msg);
+LANG_LOG_API void Write(Level level, std::string_view module, const char *file, int line, const char *func, const std::string &msg);
 
-void Flush();
-void Shutdown();
+LANG_LOG_API void Flush();
+LANG_LOG_API void Shutdown();
 
 // Coroutine tag for log lines; 0 means "not in a coroutine" (field omitted).
-void SetCoroutineId(uint64_t id);
-uint64_t GetCoroutineId();
+LANG_LOG_API void SetCoroutineId(uint64_t id);
+LANG_LOG_API uint64_t GetCoroutineId();
 
 // Buffered stream collected by one log statement; the destructor forwards the
 // rendered line to Write(). Only constructed when the level check passed.
@@ -224,7 +234,7 @@ uint64_t GetCoroutineId();
 // The constructor is defined out-of-line in logger.cc on purpose: an inline
 // std::ostringstream construction would be expanded at every log site and
 // bloat hot instruction handlers by several KB each.
-class Sink {
+class LANG_LOG_API Sink {
  public:
   Sink(Level level, const char *file, int line, const char *func);
 

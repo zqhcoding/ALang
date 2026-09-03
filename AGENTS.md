@@ -360,8 +360,15 @@ Key syntax features:
 a disabled log site costs one relaxed atomic load (argument evaluation is
 skipped via the glog conditional-expression trick). `FATAL` flushes and
 aborts. Module name = parent directory of the source file; per-module
-overrides may raise or silence a module via `AL_LOG_MODULES`. Multi-DSO safe:
-the logger core is compiled as a shared OBJECT library into `liblang`/`_py`.
+overrides may raise or silence a module via `AL_LOG_MODULES` (the override
+gate is a lock-free packed hash table — see below). Multi-DSO safe: the
+logger core is compiled once into `liblang` and exported via `LANG_LOG_API`
+(default visibility), so `_py` and other consumers resolve against the single
+instance instead of embedding their own. Known limitation: the MSVC `_py`
+build still embeds a second logger instance (no ELF-style interposition;
+dllimport data requires touching every shared obj TU) — both instances parse
+the same `AL_LOG_*` env so default behavior is identical; only `AL_LOG_FILE`
++ `_py` on Windows can show two sink writers.
 
 ### For-Loop Iterator Evaluate-Once Semantics (fix)
 
