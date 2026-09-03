@@ -365,7 +365,9 @@ void AppendTimestamp(std::string &out, bool withDate) {
   int ms =
     static_cast<int>(std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count() % 1000);
   std::tm tmv = LocalTime(t);
-  char buf[40];
+  // 96 bytes: the withDate format can emit up to ~77 bytes for pathological
+  // tm_year values, which GCC 12+ flags as -Wformat-truncation under -Werror.
+  char buf[96];
   if (withDate) {
     std::snprintf(buf, sizeof(buf), "%04d-%02d-%02d %02d:%02d:%02d.%03d", tmv.tm_year + 1900, tmv.tm_mon + 1,
                   tmv.tm_mday, tmv.tm_hour, tmv.tm_min, tmv.tm_sec, ms);
