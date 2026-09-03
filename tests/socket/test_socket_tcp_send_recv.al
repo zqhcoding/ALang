@@ -35,21 +35,30 @@ result = c.result
 # The result is impl-defined; just verify it doesn't crash.
 assert(type(result).name == "str" || result == void)
 
-# --- tcpSend error paths ---
+# --- tcpSend error paths (SPEC §12.3.2: TypeError) ---
 
-# Non-object conn returns void
-r1 = socket.tcpSend(42, "data")
-assert(r1 == void)
+function ExpectSendTypeError(callable) {
+    try {
+        callable()
+        return "should_have_thrown"
+    } catch e : TypeError {
+        return "type_error"
+    } catch e {
+        return "wrong_type:" + type(e).name
+    }
+}
 
-# Non-string data returns void (or 0)
-r2 = socket.tcpSend(void, "data")
-assert(r2 == void)
+c2 = co ExpectSendTypeError(function() { return socket.tcpSend(42, "data") })
+assert(c2.result == "type_error", "tcpSend(42,data) should throw TypeError, got: " + c2.result)
 
-# Wrong arg count returns void
-r3 = socket.tcpSend(void)
-assert(r3 == void)
-r4 = socket.tcpSend()
-assert(r4 == void)
+c3 = co ExpectSendTypeError(function() { return socket.tcpSend(void, "data") })
+assert(c3.result == "type_error", "tcpSend(void,data) should throw TypeError, got: " + c3.result)
+
+c4 = co ExpectSendTypeError(function() { return socket.tcpSend(void) })
+assert(c4.result == "type_error", "tcpSend(void) should throw TypeError, got: " + c4.result)
+
+c5 = co ExpectSendTypeError(function() { return socket.tcpSend() })
+assert(c5.result == "type_error", "tcpSend() should throw TypeError, got: " + c5.result)
 
 # --- tcpRecv error paths ---
 

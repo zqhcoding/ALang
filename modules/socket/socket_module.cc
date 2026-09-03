@@ -9,6 +9,7 @@
 // so callers can pass timeouts as keyword arguments (SPEC sec.12.3.2).
 static const char *const kSocketTcpConnectArgNames[] = {"host", "port", "timeout"};
 static const char *const kSocketTcpRecvArgNames[] = {"conn", "timeout"};
+static const char *const kSocketUdpRecvFromArgNames[] = {"handle", "timeout"};
 
 AL_API int LangModuleInit(LangModuleApi *api) {
 #ifdef _WIN32
@@ -28,7 +29,7 @@ AL_API int LangModuleInit(LangModuleApi *api) {
   api->RegisterFunction(api, "tcpClose", (LangNativeFunc)SocketTcpClose, 1);
   api->RegisterFunction(api, "udpBind", (LangNativeFunc)SocketUdpBind, 2);
   api->RegisterFunction(api, "udpSendTo", (LangNativeFunc)SocketUdpSendto, 4);
-  api->RegisterFunction(api, "udpRecvFrom", (LangNativeFunc)SocketUdpRecvfrom, 1);
+  api->RegisterFunctionN(api, "udpRecvFrom", (LangNativeFunc)SocketUdpRecvfrom, 2, kSocketUdpRecvFromArgNames);
   api->RegisterFunction(api, "udpClose", (LangNativeFunc)SocketUdpClose, 1);
 
   return 0;

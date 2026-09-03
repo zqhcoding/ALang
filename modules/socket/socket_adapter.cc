@@ -124,6 +124,26 @@ static void ThrowSocketCtxError(LangModuleApi *api, SocketContext *ctx) {
   api->ThrowTypedErrorEx(api, typeName, "socket connection error", names, vals, 2);
 }
 
+// Throw a typed socket error carrying .errno for a synchronous failure, per
+// SPEC sec.12.3.2. Maps the platform errno to the exception subclass the SPEC
+// promises (PermissionError for EACCES; everything else OSError — SPEC keeps
+// EADDRINUSE under OSError). Frees nothing; the caller owns its context.
+static void ThrowSockErrno(LangModuleApi *api, const char *msg, int err) {
+  const char *typeName = "OSError";
+#ifdef _WIN32
+  if (err == WSAEACCES) {
+    typeName = "PermissionError";
+  }
+#else
+  if (err == EACCES || err == EPERM) {
+    typeName = "PermissionError";
+  }
+#endif
+  LangSlot errnoVal = api->MakeInt(err);
+  const char *names[] = {"errno"};
+  api->ThrowTypedErrorEx(api, typeName, msg, names, &errnoVal, 1);
+}
+
 // Fired by the event loop timer when a connect/recv timeout elapses.
 static void OnSocketTimeout(void *ctxVoid, int, uint32_t) {
   SocketContext *ctx = static_cast<SocketContext *>(ctxVoid);
@@ -160,6 +180,14 @@ static void OnSocketTimeout(void *ctxVoid, int, uint32_t) {
     ctx->cancelled = 1;
     int fd = static_cast<int>(reinterpret_cast<intptr_t>(ctx->handle));
     api->UnwatchFd(api->GetEventLoop(), fd);
+  } else if (ctx->op == 3 && ctx->handle != nullptr) {
+    // UDP recvfrom timeout: same pattern as the tcp recv timeout — unwatch so
+    // a late datagram does not resume a ctx that already returned. The fd
+    // stays open; datagrams arriving between calls stay buffered, and the
+    // next udpRecvFrom re-watches.
+    ctx->cancelled = 1;
+    int fd = static_cast<int>(reinterpret_cast<intptr_t>(ctx->handle));
+    api->UnwatchFd(api->GetEventLoop(), fd);
   }
   // For recv (op==2) the connection stays open; a later recv may still succeed.
   api->CoroUnblock(api, ctx->langCoro, ctx);
@@ -185,9 +213,13 @@ LangSlot SocketTcpConnect(LangModuleApi *api, LangSlot *args, int argc) {
       return api->MakeVoid();
     }
     if (ctx->handle == nullptr) {
+      // Resume without a result or a recorded error: a spurious wakeup that
+      // should not happen. Report a typed failure instead of silently
+      // returning void (SPEC sec.12.3.2 forbids silent-failure returns).
       if (!ctx->cancelled) {
         SocketContextFree(ctx);
       }
+      api->ThrowTypedError(api, "OSError", "tcpConnect: connection did not complete");
       return api->MakeVoid();
     }
     // Success: return connection dict
@@ -398,20 +430,27 @@ static void OnTcpConnectReady(void *ctxVoid, int fd, int err) {
 // ========== TCP Send ==========
 
 LangSlot SocketTcpSend(LangModuleApi *api, LangSlot *args, int argc) {
-  if (argc < 2 || args[0].type != LANG_SLOT_OBJECT) {
+  if (argc < 2 || args[0].type != LANG_SLOT_OBJECT || args[1].type != LANG_SLOT_STRING) {
+    api->ThrowTypedError(api, "TypeError", "tcpSend requires (conn: obj, data: str)");
     return api->MakeVoid();
   }
 
   LangSlot ctxSlot = api->GetAttr(api, args[0].value.objVal, kCtxKey);
   if (ctxSlot.type != LANG_SLOT_PTR) {
+    // The object is alive but tcpClose cleared __ctx__ — the connection is
+    // closed. SPEC sec.12.3.2 maps a send on a dead peer to BrokenPipeError.
+    api->ThrowTypedError(api, "BrokenPipeError", "tcpSend: connection is closed");
     return api->MakeVoid();
   }
   SocketContext *ctx = static_cast<SocketContext *>(ctxSlot.value.ptrVal);
   if (ctx == nullptr || ctx->handle == nullptr) {
+    // Connection already closed: SPEC sec.12.3.2 maps a send on a dead peer
+    // to BrokenPipeError.
+    api->ThrowTypedError(api, "BrokenPipeError", "tcpSend: connection is closed");
     return api->MakeVoid();
   }
 
-  int len = (args[1].type == LANG_SLOT_STRING) ? (int)strlen(args[1].value.strVal) : 0;
+  int len = (int)strlen(args[1].value.strVal);
   if (len == 0) {
     return api->MakeInt(0);
   }
@@ -419,7 +458,31 @@ LangSlot SocketTcpSend(LangModuleApi *api, LangSlot *args, int argc) {
   int fd = static_cast<int>(reinterpret_cast<intptr_t>(ctx->handle));
   int sent = SocketTcpWrite(fd, args[1].value.strVal, len);
   if (sent < 0) {
-    sent = 0;
+#ifdef _WIN32
+    int err = WSAGetLastError();
+    if (err == WSAEWOULDBLOCK || err == WSAEINPROGRESS) {
+      // Non-blocking send with a full buffer: 0 bytes sent this call; the
+      // caller retries (SPEC partial-send semantics).
+      return api->MakeInt(0);
+    }
+    if (err == WSAECONNRESET || err == WSAESHUTDOWN || err == WSAECONNABORTED) {
+      api->ThrowTypedError(api, "BrokenPipeError", "tcpSend: connection reset by peer");
+      return api->MakeVoid();
+    }
+#else
+    int err = errno;
+    if (err == EAGAIN || err == EWOULDBLOCK || err == EINTR) {
+      // Non-blocking send with a full buffer: 0 bytes sent this call; the
+      // caller retries (SPEC partial-send semantics).
+      return api->MakeInt(0);
+    }
+    if (err == EPIPE || err == ECONNRESET) {
+      api->ThrowTypedError(api, "BrokenPipeError", "tcpSend: connection reset by peer");
+      return api->MakeVoid();
+    }
+#endif
+    ThrowSockErrno(api, "tcpSend: send failed", err);
+    return api->MakeVoid();
   }
   return api->MakeInt(sent);
 }
@@ -474,7 +537,8 @@ LangSlot SocketTcpRecv(LangModuleApi *api, LangSlot *args, int argc) {
 
   LangSlot ctxSlot = api->GetAttr(api, args[0].value.objVal, kCtxKey);
   if (ctxSlot.type != LANG_SLOT_PTR) {
-    api->ThrowTypedError(api, "TypeError", "tcpRecv requires a valid connection object");
+    // Already closed (a previous tcpClose cleared __ctx__): idempotent
+    // no-op per SPEC sec.12.3.2.
     return api->MakeVoid();
   }
 
@@ -530,6 +594,7 @@ LangSlot SocketTcpRecv(LangModuleApi *api, LangSlot *args, int argc) {
 
 LangSlot SocketTcpClose(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 1 || args[0].type != LANG_SLOT_OBJECT) {
+    api->ThrowTypedError(api, "TypeError", "tcpClose requires (conn: obj)");
     return api->MakeVoid();
   }
 
@@ -573,12 +638,16 @@ static void OnClientReadEvent(void *ctxVoid, int fd, uint32_t events) {
 
 static void OnTcpAcceptEvent(void *ctxVoid, int listenFd, uint32_t events) {
   (void)events;
+  SocketContext *ctx = static_cast<SocketContext *>(ctxVoid);
+  if (ctx == nullptr) {
+    return;
+  }
+  auto *api = static_cast<LangModuleApi *>(ctx->langApi);
   int clientFd = SocketTcpAccept(listenFd);
   if (clientFd < 0) {
     return;
   }
 
-  auto *api = static_cast<LangModuleApi *>(ctxVoid);
   int ret = api->WatchFd(api->GetEventLoop(), clientFd, LANG_EVENT_READ, OnClientReadEvent, nullptr);
   if (ret != 0) {
     SOCK_CLOSE(clientFd);
@@ -587,6 +656,7 @@ static void OnTcpAcceptEvent(void *ctxVoid, int listenFd, uint32_t events) {
 
 LangSlot SocketTcpListen(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 2 || args[0].type != LANG_SLOT_STRING || args[1].type != LANG_SLOT_INT) {
+    api->ThrowTypedError(api, "TypeError", "tcpListen requires (host: str, port: int)");
     return api->MakeVoid();
   }
 
@@ -595,16 +665,33 @@ LangSlot SocketTcpListen(LangModuleApi *api, LangSlot *args, int argc) {
 
   int fd = SocketTcpListen(host, port);
   if (fd < 0) {
+#ifdef _WIN32
+    ThrowSockErrno(api, "tcpListen: bind/listen failed", WSAGetLastError());
+#else
+    ThrowSockErrno(api, "tcpListen: bind/listen failed", errno);
+#endif
     return api->MakeVoid();
   }
 
-  int ret = api->WatchFd(api->GetEventLoop(), fd, LANG_EVENT_READ, OnTcpAcceptEvent, api);
+  // Wrap the listener fd in a SocketContext so udpClose(handle) can UnwatchFd
+  // + close + free it uniformly (the handle must NOT be a bare fd pointer:
+  // udpClose dereferences it as a SocketContext*).
+  SocketContext *ctx = SocketContextNew();
+  ctx->langCoro = nullptr;
+  ctx->langApi = api;
+  ctx->resultStr = nullptr;
+  ctx->peerHost = nullptr;
+  ctx->handle = reinterpret_cast<void *>(static_cast<intptr_t>(fd));
+
+  int ret = api->WatchFd(api->GetEventLoop(), fd, LANG_EVENT_READ, OnTcpAcceptEvent, ctx);
   if (ret != 0) {
     SOCK_CLOSE(fd);
+    SocketContextFree(ctx);
+    api->ThrowTypedError(api, "OSError", "tcpListen: failed to watch listener socket");
     return api->MakeVoid();
   }
 
-  return api->MakePtr(reinterpret_cast<void *>(static_cast<intptr_t>(fd)));
+  return api->MakePtr(ctx);
 }
 
 // ========== UDP ==========
@@ -618,26 +705,43 @@ static void OnUdpReadEvent(void *ctxVoid, int fd, uint32_t events) {
 
   auto *api = static_cast<LangModuleApi *>(ctx->langApi);
 
+  // Ignore stale events queued before a timeout unwatched this fd (the ctx
+  // already resumed; the next udpRecvFrom re-arms the watch).
+  if (ctx->cancelled) {
+    return;
+  }
+
   struct sockaddr_in peerAddr;
   socklen_t addrlen = sizeof(peerAddr);
   char buf[65535];
   int n = (int)SOCK_RECVFROM(fd, buf, sizeof(buf), 0, (struct sockaddr *)&peerAddr, &addrlen);
   if (n < 0) {
+#ifdef _WIN32
+    int err = WSAGetLastError();
+    if (err == WSAEWOULDBLOCK || err == WSAEINPROGRESS) {
+      return;  // Keep watching
+    }
+#else
+    int err = errno;
+    if (err == EAGAIN || err == EWOULDBLOCK || err == EINTR) {
+      return;  // Keep watching
+    }
+#endif
+    // Real recv error: surface it on resume instead of hanging forever.
+    ctx->firstErrcode = err;
+    CancelSocketTimer(api, ctx);
+    api->UnwatchFd(api->GetEventLoop(), fd);
+    api->CoroUnblock(api, ctx->langCoro, ctx);
+    api->StopEventLoop(api->GetEventLoop());
     return;
   }
 
   char *dataCopy = (char *)malloc((size_t)n + 1);
   if (dataCopy == nullptr) {
-    if (ctx->resultStr != nullptr) {
-      free((void *)ctx->resultStr);
-      ctx->resultStr = nullptr;
-    }
-    if (ctx->peerHost != nullptr) {
-      free((void *)ctx->peerHost);
-      ctx->peerHost = nullptr;
-    }
-    ctx->resultInt = 0;
-    ctx->resultPort = 0;
+    // Out of memory: surface as an error on resume instead of a silent void.
+    ctx->firstErrcode = ENOMEM;
+    CancelSocketTimer(api, ctx);
+    api->UnwatchFd(api->GetEventLoop(), fd);
     api->CoroUnblock(api, ctx->langCoro, ctx);
     api->StopEventLoop(api->GetEventLoop());
     return;
@@ -660,12 +764,15 @@ static void OnUdpReadEvent(void *ctxVoid, int fd, uint32_t events) {
   inet_ntop(AF_INET, &peerAddr.sin_addr, peerHost, sizeof(peerHost));
   ctx->peerHost = strdup(peerHost);
 
+  CancelSocketTimer(api, ctx);
+  api->UnwatchFd(api->GetEventLoop(), fd);
   api->CoroUnblock(api, ctx->langCoro, ctx);
   api->StopEventLoop(api->GetEventLoop());
 }
 
 LangSlot SocketUdpBind(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 2 || args[0].type != LANG_SLOT_STRING || args[1].type != LANG_SLOT_INT) {
+    api->ThrowTypedError(api, "TypeError", "udpBind requires (host: str, port: int)");
     return api->MakeVoid();
   }
 
@@ -681,30 +788,33 @@ LangSlot SocketUdpBind(LangModuleApi *api, LangSlot *args, int argc) {
   int fd = SocketUdpBind(host, port);
   if (fd < 0) {
     SocketContextFree(ctx);
+#ifdef _WIN32
+    ThrowSockErrno(api, "udpBind: bind failed", WSAGetLastError());
+#else
+    ThrowSockErrno(api, "udpBind: bind failed", errno);
+#endif
     return api->MakeVoid();
   }
 
   ctx->handle = reinterpret_cast<void *>(static_cast<intptr_t>(fd));
 
-  int ret = api->WatchFd(api->GetEventLoop(), fd, LANG_EVENT_READ, OnUdpReadEvent, ctx);
-  if (ret != 0) {
-    SOCK_CLOSE(fd);
-    SocketContextFree(ctx);
-    return api->MakeVoid();
-  }
-
+  // No persistent watch here: udpRecvFrom watches the fd for the duration of
+  // each call (same on-demand pattern as tcpRecv), so datagrams that arrive
+  // between calls stay buffered in the socket.
   return api->MakePtr(ctx);
 }
 
 LangSlot SocketUdpSendto(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 4 || args[0].type != LANG_SLOT_PTR || args[1].type != LANG_SLOT_STRING ||
       args[2].type != LANG_SLOT_STRING || args[3].type != LANG_SLOT_INT) {
+    api->ThrowTypedError(api, "TypeError", "udpSendTo requires (handle: ptr, data: str, host: str, port: int)");
     return api->MakeVoid();
   }
 
   SocketContext *ctx = static_cast<SocketContext *>(args[0].value.ptrVal);
   if (ctx == nullptr || ctx->handle == nullptr) {
-    return api->MakeInt(-1);
+    api->ThrowTypedError(api, "OSError", "udpSendTo: handle is closed");
+    return api->MakeVoid();
   }
 
   const char *data = args[1].value.strVal;
@@ -714,39 +824,119 @@ LangSlot SocketUdpSendto(LangModuleApi *api, LangSlot *args, int argc) {
 
   int fd = static_cast<int>(reinterpret_cast<intptr_t>(ctx->handle));
   int sent = SocketUdpSendto(fd, data, len, host, port);
+  if (sent == -2) {
+    // Name resolution failure, distinguished from a send() error by the raw
+    // layer (SPEC sec.12.3.2: DnsError).
+    api->ThrowTypedError(api, "DnsError", "udpSendTo: host resolution failed");
+    return api->MakeVoid();
+  }
+  if (sent < 0) {
+#ifdef _WIN32
+    ThrowSockErrno(api, "udpSendTo: send failed", WSAGetLastError());
+#else
+    ThrowSockErrno(api, "udpSendTo: send failed", errno);
+#endif
+    return api->MakeVoid();
+  }
   return api->MakeInt(sent);
 }
 
 LangSlot SocketUdpRecvfrom(LangModuleApi *api, LangSlot *args, int argc) {
   SocketContext *ctx = static_cast<SocketContext *>(api->resumeContext);
   if (ctx != nullptr) {
+    // Resume: datagram received, error, or timeout.
+    if (ctx->resultStr == nullptr && ctx->firstErrcode != 0) {
+      int err = ctx->firstErrcode;
+      double secs = ctx->timeoutSec;
+      ctx->firstErrcode = 0;
+#ifdef _WIN32
+      if (err == WSAETIMEDOUT) {
+#else
+      if (err == ETIMEDOUT) {
+#endif
+        const char *names[] = {"timeoutSec"};
+        LangSlot tVal = api->MakeFloat(secs);
+        api->ThrowTypedErrorEx(api, "TimeoutError", "udpRecvFrom timed out", names, &tVal, 1);
+        return api->MakeVoid();
+      }
+      ThrowSockErrno(api, "udpRecvFrom: receive failed", err);
+      return api->MakeVoid();
+    }
     if (ctx->resultStr != nullptr) {
-      LangSlot result = api->MakeString(ctx->resultStr);
+      // SPEC sec.12.3.2: dict {data, host, port}.
+      LangSlot dict = api->MakeDict(api);
+      api->DictPut(api, &dict, api->MakeString("data"), api->MakeString(ctx->resultStr));
+      api->DictPut(api, &dict, api->MakeString("host"),
+                   api->MakeString(ctx->peerHost != nullptr ? ctx->peerHost : ""));
+      api->DictPut(api, &dict, api->MakeString("port"), api->MakeInt(ctx->resultPort));
       free((void *)ctx->resultStr);
       ctx->resultStr = nullptr;
-      return result;
+      if (ctx->peerHost != nullptr) {
+        free((void *)ctx->peerHost);
+        ctx->peerHost = nullptr;
+      }
+      return dict;
     }
+    // No result and no error: a spurious resume that should not happen —
+    // report a typed failure instead of silently returning void.
+    api->ThrowTypedError(api, "OSError", "udpRecvFrom: no datagram received");
     return api->MakeVoid();
   }
 
   if (argc < 1 || args[0].type != LANG_SLOT_PTR) {
+    api->ThrowTypedError(api, "TypeError", "udpRecvFrom requires (handle: ptr[, timeout: num])");
     return api->MakeVoid();
   }
 
   ctx = static_cast<SocketContext *>(args[0].value.ptrVal);
   if (ctx == nullptr || ctx->handle == nullptr) {
+    api->ThrowTypedError(api, "TypeError", "udpRecvFrom requires a valid UDP handle");
     return api->MakeVoid();
+  }
+
+  double timeoutSec = 0.0;
+  if (argc >= 2 && args[1].type != LANG_SLOT_VOID) {
+    if (args[1].type != LANG_SLOT_INT && args[1].type != LANG_SLOT_FLOAT) {
+      api->ThrowTypedError(api, "TypeError", "udpRecvFrom timeout must be a number");
+      return api->MakeVoid();
+    }
+    timeoutSec = args[1].type == LANG_SLOT_FLOAT ? args[1].value.floatVal
+                                                 : static_cast<double>(args[1].value.intVal);
   }
 
   ctx->langCoro = api->heapFrame;
   ctx->langApi = api;
+  ctx->resultStr = nullptr;
+  ctx->resultInt = 0;
+  ctx->resultPort = 0;
+  ctx->firstErrcode = 0;
+  ctx->cancelled = 0;
+  ctx->timeoutSec = timeoutSec;
+  ctx->op = 3;
+  ctx->timerHandle = nullptr;
 
+  // Watch the fd for this call only; datagrams arriving between calls stay
+  // buffered in the socket (same on-demand pattern as tcpRecv).
+  int fd = static_cast<int>(reinterpret_cast<intptr_t>(ctx->handle));
+  api->WatchFd(api->GetEventLoop(), fd, LANG_EVENT_READ, OnUdpReadEvent, ctx);
+
+  if (timeoutSec > 0.0) {
+    uint32_t delayMs = static_cast<uint32_t>(timeoutSec * 1000.0);
+    if (delayMs < 1) {
+      delayMs = 1;
+    }
+    ctx->timerHandle = api->AddEventLoopTimer(api->GetEventLoop(), delayMs, OnSocketTimeout, ctx);
+  }
+
+  // CoroBlockWithCleanup (not CoroBlock): ctx is a user-held PTR freed by
+  // udpClose, and abandonment at VM shutdown must free it here.
   api->CoroBlockWithCleanup(api, ctx, SocketCoroContextCleanup);
   return api->MakeVoid();
 }
 
 LangSlot SocketUdpClose(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 1 || args[0].type != LANG_SLOT_PTR) {
+    api->ThrowTypedError(api, "TypeError", "udpClose requires (handle: ptr)");
     return api->MakeVoid();
   }
 

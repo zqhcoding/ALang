@@ -5489,7 +5489,7 @@ c = co BadResolve()
 | `host` | str | 是 | 绑定地址（如 `"0.0.0.0"`/`"127.0.0.1"`）；解析失败回退 `INADDR_ANY` |
 | `port` | int | 是 | TCP 端口（1-65535） |
 
-**返回值**：`ptr` — 监听套接字句柄（含原始 fd）
+**返回值**：`ptr` — 监听套接字句柄（含原始 fd）；关闭监听句柄使用 `socket.udpClose(handle)`（句柄为裸 ptr，非连接对象）
 
 **协程要求**：同步函数，**可在主上下文调用**
 
@@ -5500,11 +5500,14 @@ c = co BadResolve()
 | `TypeError` | 参数类型不匹配 | — |
 | `OSError` | `bind` 失败（端口已占用） | EADDRINUSE |
 | `OSError` | `listen` 失败 | — |
+| `PermissionError` | `bind` 到特权端口（<1024）且无权限 | EACCES |
 
 **行为**：
 - 设置 `SO_REUSEADDR`，允许快速重绑定
 - 套接字设为非阻塞，注册到事件循环 `LANG_EVENT_READ`
 - 内置**回显服务**：接受的客户端连接会原样回显收到的数据（hardcoded，无法覆盖）
+
+**平台差异**：Windows 的 `SO_REUSEADDR` 允许对同一端口重复绑定（语义较 POSIX 宽松），因此 `EADDRINUSE` 的 `OSError` 保证仅在 Linux/macOS 上成立；Windows 上端口被其它进程占用时可能成功返回，须以实际行为为准。
 
 **用例**：
 ```al
@@ -5592,12 +5595,13 @@ function SafeConnect(host, port) {
 | 异常 | 触发条件 |
 |---|---|
 | `TypeError` | 参数类型不匹配（含 `data` 非 str） |
-| `BrokenPipeError` | 对端已关闭连接 |
-| `OSError` | 其他发送错误 |
+| `BrokenPipeError` | 对端已关闭连接；或对 `tcpClose` 后的连接对象发送 |
+| `OSError` | 其他发送错误（附 `.errno`） |
 
 **边界情形**：
 - 空字符串：返 `0`
 - 部分发送：返实际字节数（不抛异常，调用方需重试剩余部分）
+- 非阻塞发送缓冲已满：返 `0`（本次发送 0 字节，调用方重试）
 - 类型错误抛 `TypeError`
 
 ##### `socket.tcpRecv(conn[, timeout])`
@@ -5653,6 +5657,12 @@ function RecvAll(conn) {
 
 **协程要求**：同步函数
 
+**异常**：
+
+| 异常 | 触发条件 |
+|---|---|
+| `TypeError` | 参数类型不匹配（§12.3.0 通用约定） |
+
 ##### `socket.udpBind(host, port)`
 
 **签名**：`(host: str, port: int) -> ptr`
@@ -5667,6 +5677,7 @@ function RecvAll(conn) {
 |---|---|---|
 | `TypeError` | 参数类型不匹配 | — |
 | `OSError` | `bind` 失败（端口占用） | EADDRINUSE |
+| `PermissionError` | `bind` 到特权端口且无权限 | EACCES |
 
 ##### `socket.udpSendTo(handle, data, host, port)`
 
@@ -5678,11 +5689,11 @@ function RecvAll(conn) {
 
 **异常**：
 
-| 异常 | 触发条件 |
-|---|---|
-| `TypeError` | 参数类型不匹配 |
-| `DnsError` | `host` 解析失败 |
-| `OSError` | 发送失败 |
+| 异常 | 触发条件 | 附加字段 |
+|---|---|---|
+| `TypeError` | 参数类型不匹配 | — |
+| `DnsError` | `host` 解析失败 | — |
+| `OSError` | 发送失败；或对已 `udpClose` 的句柄发送 | `.errno`（发送失败时） |
 
 ##### `socket.udpRecvFrom(handle[, timeout])`
 
@@ -5700,20 +5711,28 @@ function RecvAll(conn) {
 
 **异常**：
 
-| 异常 | 触发条件 |
-|---|---|
-| `TypeError` | 参数类型不匹配 |
-| `TimeoutError` | 超时 |
+| 异常 | 触发条件 | 附加字段 |
+|---|---|---|
+| `TypeError` | 参数类型不匹配 | — |
+| `TimeoutError` | `timeout` 设置且超时 | `.timeoutSec` |
+| `OSError` | 接收失败（附 `.errno`） | — |
 
 **行为**：
 - 返回 `dict {data, host, port}`（占用 `data` 字段及发送方 `host`/`port`）
-- 支持 `timeout` 参数
+- 支持 `timeout` 参数；`timeout` 缺省为 `void`（无限等待）
+- 套接字句柄长生命周期：两次 `udpRecvFrom` 之间到达的数据报停留在套接字缓冲区，下次调用读取
 
 ##### `socket.udpClose(handle)`
 
 **签名**：`(handle: ptr) -> void`
 
-**行为**：关闭 UDP 套接字并释放资源。幂等。
+**行为**：关闭 UDP 套接字（或 `tcpListen` 返回的监听句柄）并释放资源。句柄在关闭后**失效**，再次使用已关闭的句柄是未定义行为（裸 ptr 无法安全判空，不提供重复关闭保护）。
+
+**异常**：
+
+| 异常 | 触发条件 |
+|---|---|
+| `TypeError` | 参数类型不匹配（§12.3.0 通用约定） |
 
 ##### `socket.setSockOpt(fd, level, opt, val)` / `socket.getSockOpt(fd, level, opt)`
 

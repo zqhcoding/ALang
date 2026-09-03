@@ -58,20 +58,29 @@ result2 = c2.result
 # Connection refused should throw ConnectionRefusedError
 assert(result2 == "refused" || result2 == "refused_noattr", "connection refused expected, got: " + result2)
 
-# --- tcpListen error paths ---
+# --- tcpListen error paths (SPEC §12.3.2: TypeError on type/arg mismatch) ---
 
-# Non-string host returns void
-r1 = socket.tcpListen(42, 19996)
-assert(r1 == void)
+function ExpectListenTypeError(callable) {
+    try {
+        callable()
+        return "should_have_thrown"
+    } catch e : TypeError {
+        return "type_error"
+    } catch e {
+        return "wrong_type:" + type(e).name
+    }
+}
 
-# Non-int port returns void
-r2 = socket.tcpListen("127.0.0.1", "19996")
-assert(r2 == void)
+c5 = co ExpectListenTypeError(function() { return socket.tcpListen(42, 19996) })
+assert(c5.result == "type_error", "tcpListen(42,19996) should throw TypeError, got: " + c5.result)
 
-# Wrong arg count returns void
-r3 = socket.tcpListen("127.0.0.1")
-assert(r3 == void)
-r4 = socket.tcpListen()
-assert(r4 == void)
+c6 = co ExpectListenTypeError(function() { return socket.tcpListen("127.0.0.1", "19996") })
+assert(c6.result == "type_error", "tcpListen(host,\"19996\") should throw TypeError, got: " + c6.result)
+
+c7 = co ExpectListenTypeError(function() { return socket.tcpListen("127.0.0.1") })
+assert(c7.result == "type_error", "tcpListen(host) should throw TypeError, got: " + c7.result)
+
+c8 = co ExpectListenTypeError(function() { return socket.tcpListen() })
+assert(c8.result == "type_error", "tcpListen() should throw TypeError, got: " + c8.result)
 
 print("test_socket_tcp_listen_connect: PASS")

@@ -261,12 +261,28 @@ int SocketTcpListen(const char *host, int port) {
   ResolveAddr(&addr.sin_addr, host);
 
   if (bind(s, (struct sockaddr *)&addr, sizeof(addr)) < 0) {
+#ifdef _WIN32
+    int e = WSAGetLastError();
     SOCK_CLOSE(s);
+    WSASetLastError(e);
+#else
+    int e = errno;
+    SOCK_CLOSE(s);
+    errno = e;
+#endif
     return -1;
   }
 
   if (listen(s, SOMAXCONN) < 0) {
+#ifdef _WIN32
+    int e = WSAGetLastError();
     SOCK_CLOSE(s);
+    WSASetLastError(e);
+#else
+    int e = errno;
+    SOCK_CLOSE(s);
+    errno = e;
+#endif
     return -1;
   }
 
@@ -311,7 +327,15 @@ int SocketUdpBind(const char *host, int port) {
   ResolveAddr(&addr.sin_addr, host);
 
   if (bind(s, (struct sockaddr *)&addr, sizeof(addr)) < 0) {
+#ifdef _WIN32
+    int e = WSAGetLastError();
     SOCK_CLOSE(s);
+    WSASetLastError(e);
+#else
+    int e = errno;
+    SOCK_CLOSE(s);
+    errno = e;
+#endif
     return -1;
   }
 
@@ -324,7 +348,9 @@ int SocketUdpSendto(int fd, const char *data, int len, const char *host, int por
   addr.sin_family = AF_INET;
   addr.sin_port = htons(port);
   if (!ResolveAddr(&addr.sin_addr, host)) {
-    return -1;
+    // Distinguish DNS failure (-2) from a send() system error (-1) so the
+    // adapter can throw DnsError vs OSError (SPEC sec.12.3.2).
+    return -2;
   }
 
   return (int)sendto(TO_SOCK(fd), data, (size_t)len, 0, (struct sockaddr *)&addr, sizeof(addr));
