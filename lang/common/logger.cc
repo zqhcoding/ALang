@@ -52,6 +52,11 @@ namespace lang::log {
 // Packing: bits [3:0] = threshold + 2 (8 encodes Level::Off), bit 4 = overrides present.
 std::atomic<uint32_t> g_gate{4u};  // Info (2) + 2
 
+// Packed module-override table (see logger.h for the layout). Empty by
+// default; ApplyConfig republishes the whole table under the logger mutex.
+std::atomic<uint64_t> g_overrideSlots[lang::log::kMaxPackedOverrides] = {};
+std::atomic<uint32_t> g_overrideCount{0};
+
 namespace {
 
 // ---------------------------------------------------------------------------
@@ -703,15 +708,33 @@ void EnqueueLine(Level level, std::string line) {
 // Config application
 // ---------------------------------------------------------------------------
 
-// Publishes the packed fast-gate value consumed by the inline ShouldLog().
-// Release ordering: a reader that observes the overrides bit also observes
-// the overrides map written above (under the same mutex).
+// Publishes the packed fast-gate value consumed by the inline ShouldLog(),
+// plus the lock-free packed override table. Requires S().mu held.
+// Release ordering: a reader that observes the overrides bit / count also
+// observes the values written above (under the same mutex).
 void PublishGateLocked(const Config &cfg) {
   // Level::Off maps to 8 so "everything disabled" stays a single unsigned
   // compare in the inline fast path; the threshold field occupies gate
   // bits [3:0] and the overrides-present flag lives in bit 4.
   const uint32_t thresholdBits = cfg.level == Level::Off ? 8u : static_cast<uint32_t>(static_cast<int>(cfg.level) + 2);
   const uint32_t gate = thresholdBits | (cfg.moduleOverrides.empty() ? 0u : 0x10u);
+
+  // Republish the packed override table: slots first (relaxed), then the
+  // count (release) so lock-free readers never scan a half-written slot
+  // range for the new count.
+  if (cfg.moduleOverrides.size() <= kMaxPackedOverrides) {
+    uint32_t i = 0;
+    for (const auto &kv : cfg.moduleOverrides) {
+      const uint32_t packedLevel = kv.second == Level::Off ? 1u : static_cast<uint32_t>(static_cast<int>(kv.second) + 2);
+      g_overrideSlots[i].store((static_cast<uint64_t>(Fnv1a(kv.first)) << 8) | packedLevel,
+                               std::memory_order_relaxed);
+      ++i;
+    }
+    g_overrideCount.store(static_cast<uint32_t>(cfg.moduleOverrides.size()), std::memory_order_release);
+  } else {
+    g_overrideCount.store(kOverrideSpill, std::memory_order_release);
+  }
+
   g_gate.store(gate, std::memory_order_release);
 }
 
@@ -898,6 +921,9 @@ void SetLevel(Level level) {
   PublishGateLocked(S().cfg);
 }
 
+// Mutex-protected exact-match override lookup. Slow path used by the
+// string-based ShouldLog() and by the LOG_* fast path when more than
+// kMaxPackedOverrides overrides are configured (kOverrideSpill).
 bool ModuleOverrideAllows(Level level, std::string_view module) {
   State &s = S();
   std::lock_guard<std::mutex> lk(s.mu);

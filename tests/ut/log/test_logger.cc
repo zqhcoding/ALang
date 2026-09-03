@@ -260,6 +260,8 @@ static void TestModuleName() {
   static_assert(lang::log::ModuleName("a/b/c/parser.cc") == "c", "module from path");
   static_assert(lang::log::ModuleName("back\\slash\\file.cc") == "slash", "windows separator");
   static_assert(lang::log::ModuleName("bare.cc") == std::string_view("core"), "no directory");
+  // The site hash is a constexpr fold of the module name.
+  static_assert(lang::log::SiteModuleHash("lang/c/vm/vm.cc") == lang::log::Fnv1a("vm"), "site hash = hash of module");
   // Runtime sanity for the values used by the macros in this file.
   assert(lang::log::ModuleName(__FILE__) == "log");
 }
@@ -366,6 +368,14 @@ static void TestShouldLogFiltering() {
   assert(!lang::log::ShouldLog(Level::Debug, "x/lexer/lexer.cc"));
   assert(lang::log::ShouldLog(Level::Error, "x/lexer/lexer.cc"));
 
+  // The compile-time-hashed LOG_* fast path must agree with the string path.
+  constexpr uint32_t kVmHash = lang::log::SiteModuleHash("x/vm/vm.cc");
+  constexpr uint32_t kLexerHash = lang::log::SiteModuleHash("x/lexer/lexer.cc");
+  assert(lang::log::ShouldLog<kVmHash>(Level::Debug, "x/vm/vm.cc"));
+  assert(!lang::log::ShouldLog<kVmHash>(Level::Verbose, "x/vm/vm.cc"));
+  assert(!lang::log::ShouldLog<kLexerHash>(Level::Debug, "x/lexer/lexer.cc"));
+  assert(lang::log::ShouldLog<kLexerHash>(Level::Error, "x/lexer/lexer.cc"));
+
   // An Off override silences a module entirely; others keep logging.
   cfg.level = Level::Verbose;
   cfg.moduleOverrides.clear();
@@ -373,6 +383,23 @@ static void TestShouldLogFiltering() {
   lang::log::Init(cfg);
   assert(!lang::log::ShouldLog(Level::Fatal, "x/vm/vm.cc"));
   assert(lang::log::ShouldLog(Level::Fatal, "x/lexer/lexer.cc"));
+  assert(!lang::log::ShouldLog<kVmHash>(Level::Fatal, "x/vm/vm.cc"));
+  assert(lang::log::ShouldLog<kLexerHash>(Level::Fatal, "x/lexer/lexer.cc"));
+
+  // More than kMaxPackedOverrides entries spills to the mutex-protected map;
+  // both paths must agree.
+  cfg.level = Level::Error;
+  cfg.moduleOverrides.clear();
+  for (int m = 0; m < 12; ++m) {
+    cfg.moduleOverrides["mod" + std::to_string(m)] = Level::Debug;
+  }
+  cfg.moduleOverrides["vm"] = Level::Off;
+  lang::log::Init(cfg);
+  assert(cfg.moduleOverrides.size() > lang::log::kMaxPackedOverrides);
+  assert(!lang::log::ShouldLog(Level::Fatal, "x/vm/vm.cc"));
+  assert(lang::log::ShouldLog(Level::Fatal, "x/lexer/lexer.cc"));
+  assert(!lang::log::ShouldLog<kVmHash>(Level::Fatal, "x/vm/vm.cc"));
+  assert(lang::log::ShouldLog<kLexerHash>(Level::Fatal, "x/lexer/lexer.cc"));
 
   // Restore a permissive state for later sections.
   lang::log::Init(Config());
