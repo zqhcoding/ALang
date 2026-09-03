@@ -62,6 +62,8 @@ static void HttpOnResponse(void *ctxPtr, HttpHvResult *result) {
     ctx->resultInt = result->bodyLen;
     ctx->resultType = 3;
     ctx->resultStatus = result->status;
+    ctx->errcode = 0;
+    ctx->errClass = kHttpErrNone;
     // Steal the headers arrays; null out on the result so HttpHvResultFree
     // does not double-free them.
     ctx->resultHeaderNames = result->headerNames;
@@ -80,15 +82,64 @@ static void HttpOnResponse(void *ctxPtr, HttpHvResult *result) {
     ctx->resultType = 0;
     ctx->resultStatus = 0;
 
+    // Record the failure classification so the resume path can throw the
+    // typed exception SPEC sec.12.3.3 promises (DnsError, ConnectionRefused
+    //Error, TimeoutError, OSError) instead of silently returning void.
     if (result != nullptr) {
-      hloge("[HttpAdapter] <<< status=%d (body is null)", result->status);
+      ctx->errcode = result->errcode;
+      ctx->errClass = result->errClass;
+      ctx->errPort = result->errPort;
+      if (ctx->errHost != nullptr) {
+        free(ctx->errHost);
+      }
+      ctx->errHost = result->errHost != nullptr ? strdup(result->errHost) : nullptr;
+      result->errHost = nullptr;
+      hloge("[HttpAdapter] <<< request failed errcode=%d errClass=%d host=%s", ctx->errcode, ctx->errClass,
+            ctx->errHost != nullptr ? ctx->errHost : "");
     } else {
+      ctx->errcode = 1;
+      ctx->errClass = kHttpErrOther;
       hloge("[HttpAdapter] <<< result is null (request failed or timed out)");
     }
   }
 
   auto *api = (LangModuleApi *)ctx->langApi;
   HttpResumeCoro(api, ctx->langCoro, ctx);
+}
+
+// Throw the typed request failure recorded on a coroutine-resumed context,
+// per SPEC sec.12.3.3: TimeoutError(.timeoutSec), DnsError,
+// ConnectionRefusedError(.peerHost/.peerPort), OSError(.errno). Frees the
+// context BEFORE throwing (the throw unwinds past any later cleanup).
+static void ThrowHttpCtxError(LangModuleApi *api, HttpContext *ctx) {
+  int errClass = ctx->errClass;
+  int errcode = ctx->errcode;
+  double secs = ctx->timeoutSec;
+  std::string host = ctx->errHost != nullptr ? ctx->errHost : "";
+  int port = ctx->errPort;
+  HttpContextFree(ctx);
+
+  if (errClass == kHttpErrTimeout) {
+    const char *names[] = {"timeoutSec"};
+    LangSlot tVal = api->MakeFloat(secs);
+    api->ThrowTypedErrorEx(api, "TimeoutError", "http request timed out", names, &tVal, 1);
+    return;
+  }
+  if (errClass == kHttpErrDns) {
+    api->ThrowTypedError(api, "DnsError", "http request: host resolution failed");
+    return;
+  }
+  if (errClass == kHttpErrRefused) {
+    LangSlot hostVal = api->MakeString(host.c_str());
+    LangSlot portVal = api->MakeInt(port);
+    const char *names[] = {"peerHost", "peerPort"};
+    LangSlot vals[] = {hostVal, portVal};
+    api->ThrowTypedErrorEx(api, "ConnectionRefusedError", "http request: connection refused", names, vals, 2);
+    return;
+  }
+  LangSlot errnoVal = api->MakeInt(errcode);
+  const char *names[] = {"errno"};
+  api->ThrowTypedErrorEx(api, "OSError", "http request failed", names, &errnoVal, 1);
 }
 
 // -----------------------------------------------------------------------------
@@ -226,6 +277,12 @@ static LangSlot HttpMakeResponseObject(LangModuleApi *api, HttpContext *ctx) {
 LangSlot HttpGet(LangModuleApi *api, LangSlot *args, int argc) {
   HttpContext *ctx = (HttpContext *)api->resumeContext;
   if (ctx != nullptr) {
+    // Request failed before any HTTP response: throw the typed exception
+    // SPEC sec.12.3.3 promises instead of returning a null response.
+    if (ctx->errcode != 0) {
+      ThrowHttpCtxError(api, ctx);
+      return api->MakeVoid();
+    }
     hlogd("[HttpAdapter] GET resume: status=%d bodyLen=%ld", ctx->resultStatus, ctx->resultInt);
     LangSlot result = HttpMakeResponseObject(api, ctx);
     HttpContextFree(ctx);
@@ -245,7 +302,8 @@ LangSlot HttpGet(LangModuleApi *api, LangSlot *args, int argc) {
     connectTimeoutSec = HttpTimeoutSeconds(args[2]);
   }
   if (url == nullptr) {
-    hlogw("[HttpAdapter] GET: null url, returning void");
+    // SPEC sec.12.3.3: argument type mismatches throw TypeError.
+    api->ThrowTypedError(api, "TypeError", "http.get requires (url: str[, timeout: num[, connectTimeout: num]])");
     return api->MakeVoid();
   }
 
@@ -254,6 +312,7 @@ LangSlot HttpGet(LangModuleApi *api, LangSlot *args, int argc) {
   ctx = HttpContextNew();
   ctx->langCoro = api->heapFrame;
   ctx->langApi = api;
+  ctx->timeoutSec = timeoutSec;
 
   HttpHvGetAsync(url, timeoutSec, connectTimeoutSec, api, HttpOnResponse, ctx);
 
@@ -268,6 +327,14 @@ LangSlot HttpPost(LangModuleApi *api, LangSlot *args, int argc) {
   // chunks) actually yield instead of returning 1 (resume-no-op).
   api->resumeContext = nullptr;
   if (ctx != nullptr) {
+    // Request failed before any HTTP response: throw the typed exception
+    // SPEC sec.12.3.3 promises instead of returning a null response. This
+    // check runs before the streaming drain — a failure recorded here means
+    // no stream state was ever created.
+    if (ctx->errcode != 0) {
+      ThrowHttpCtxError(api, ctx);
+      return api->MakeVoid();
+    }
     // ===== Streaming resume: drain queued chunks, call chunkCb, maybe finish =====
     if (ctx->streamShared != nullptr) {
       auto *ssp = static_cast<std::shared_ptr<HttpStreamState> *>(ctx->streamShared);
@@ -431,7 +498,8 @@ LangSlot HttpPost(LangModuleApi *api, LangSlot *args, int argc) {
     connectTimeoutSec = HttpTimeoutSeconds(args[5]);
   }
   if (url == nullptr || postBody == nullptr) {
-    hlogw("[HttpAdapter] POST: null url or body, returning void");
+    // SPEC sec.12.3.3: argument type mismatches throw TypeError.
+    api->ThrowTypedError(api, "TypeError", "http.post requires (url: str, body: str[, headers: dict[, chunkCb: fn]])");
     return api->MakeVoid();
   }
 
@@ -453,6 +521,7 @@ LangSlot HttpPost(LangModuleApi *api, LangSlot *args, int argc) {
   ctx = HttpContextNew();
   ctx->langCoro = api->heapFrame;
   ctx->langApi = api;
+  ctx->timeoutSec = timeoutSec;
 
   // ===== Streaming mode: http.post(url, body, headers, chunkCb) =====
   if (argc >= 4 && args[3].type == LANG_SLOT_FUNCTION) {
@@ -542,7 +611,8 @@ static LangSlot HttpServeHandlerImpl(LangModuleApi *api, LangSlot *args, int arg
 
 LangSlot HttpServe(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 2 || args[0].type != LANG_SLOT_STRING || args[1].type != LANG_SLOT_INT) {
-    hlogw("[HttpAdapter] serve: invalid args (need host, port)");
+    // SPEC sec.12.3.3: argument type mismatches throw TypeError.
+    api->ThrowTypedError(api, "TypeError", "http.serve requires (host: str, port: int[, arg])");
     return api->MakeVoid();
   }
 
@@ -559,7 +629,8 @@ LangSlot HttpServe(LangModuleApi *api, LangSlot *args, int argc) {
     hlogi("[HttpAdapter] serve dir %s:%d -> %s", host, port, args[2].value.strVal);
     void *server = HttpHvServeDir(host, port, args[2].value.strVal);
     if (server == nullptr) {
-      hloge("[HttpAdapter] serve dir failed %s:%d", host, port);
+      // SPEC sec.12.3.3: port already in use (EADDRINUSE) → OSError.
+      api->ThrowTypedError(api, "OSError", "http.serve: failed to bind/listen (port in use?)");
       return api->MakeVoid();
     }
     return api->MakePtr(server);
@@ -588,7 +659,8 @@ LangSlot HttpServe(LangModuleApi *api, LangSlot *args, int argc) {
   }
 
   if (server == nullptr) {
-    hloge("[HttpAdapter] serve routes failed %s:%d", host, port);
+    // SPEC sec.12.3.3: port already in use (EADDRINUSE) → OSError.
+    api->ThrowTypedError(api, "OSError", "http.serve: failed to bind/listen (port in use?)");
     return api->MakeVoid();
   }
 
@@ -768,8 +840,10 @@ static LangSlot HttpServeHandlerImpl(LangModuleApi *api, LangSlot *args, int arg
 
   if (handlerCtx == nullptr) {
     // ===== First call: initialize =====
-    if (argc < 3) {
-      hlogw("[HttpAdapter] handler server: missing args (need host, port, handler)");
+    if (argc < 3 || args[0].type != LANG_SLOT_STRING || args[1].type != LANG_SLOT_INT ||
+        args[2].type != LANG_SLOT_FUNCTION) {
+      // SPEC sec.12.3.3: argument type mismatches throw TypeError.
+      api->ThrowTypedError(api, "TypeError", "http.serve handler mode requires (host: str, port: int, handler: fn)");
       return api->MakeVoid();
     }
     const char *host = args[0].value.strVal;
@@ -786,6 +860,7 @@ static LangSlot HttpServeHandlerImpl(LangModuleApi *api, LangSlot *args, int arg
     if (handlerCtx->handlerFunc.type != LANG_SLOT_FUNCTION) {
       hloge("[HttpAdapter] handler server: invalid handler function");
       delete handlerCtx;
+      api->ThrowTypedError(api, "TypeError", "http.serve: handler must be a function");
       return api->MakeVoid();
     }
 
@@ -798,10 +873,12 @@ static LangSlot HttpServeHandlerImpl(LangModuleApi *api, LangSlot *args, int arg
     // Start queue server
     handlerCtx->queueServer = HttpHvServeQueue(host, port, HttpHandlerDoWakeup, handlerCtx->wakeupCtx);
     if (handlerCtx->queueServer == nullptr) {
+      // SPEC sec.12.3.3: port already in use (EADDRINUSE) → OSError.
       hloge("[HttpAdapter] handler server start failed %s:%d", host, port);
       delete handlerCtx->wakeupCtx;
       api->FreeFunction(api, handlerCtx->handlerFunc);
       delete handlerCtx;
+      api->ThrowTypedError(api, "OSError", "http.serve: failed to bind/listen (port in use?)");
       return api->MakeVoid();
     }
     hlogi("[HttpAdapter] handler server starting %s:%d", host, port);
@@ -833,13 +910,17 @@ LangSlot HttpListenAndServe(LangModuleApi *api, LangSlot *args, int argc) {
   }
 
   if (argc < 2) {
-    api->ThrowError(api, "httpListenAndServe: expected at least 2 arguments (host, port)");
+    // SPEC sec.12.3.3: argument mismatches throw TypeError.
+    api->ThrowTypedError(api, "TypeError", "http.listenAndServe requires (host: str, port: int[, dir: str])");
+    return api->MakeVoid();
   }
   if (args[0].type != LANG_SLOT_STRING) {
-    api->ThrowError(api, "httpListenAndServe: argument 'host' must be a string");
+    api->ThrowTypedError(api, "TypeError", "http.listenAndServe: argument 'host' must be a string");
+    return api->MakeVoid();
   }
   if (args[1].type != LANG_SLOT_INT) {
-    api->ThrowError(api, "httpListenAndServe: argument 'port' must be an integer");
+    api->ThrowTypedError(api, "TypeError", "http.listenAndServe: argument 'port' must be an integer");
+    return api->MakeVoid();
   }
 
   const char *host = args[0].value.strVal;
@@ -848,7 +929,8 @@ LangSlot HttpListenAndServe(LangModuleApi *api, LangSlot *args, int argc) {
 
   void *server = HttpHvServeDir(host, port, dir);
   if (server == nullptr) {
-    hloge("[HttpAdapter] listenAndServe failed %s:%d", host, port);
+    // SPEC sec.12.3.3: port in use or directory missing → OSError.
+    api->ThrowTypedError(api, "OSError", "http.listenAndServe: failed to bind/listen (port in use? dir missing?)");
     return api->MakeVoid();
   }
 
@@ -863,13 +945,9 @@ LangSlot HttpListenAndServe(LangModuleApi *api, LangSlot *args, int argc) {
 }
 
 LangSlot HttpClose(LangModuleApi *api, LangSlot *args, int argc) {
-  if (argc < 1) {
-    hlogw("[HttpAdapter] close: missing server argument");
-    return api->MakeVoid();
-  }
-
-  if (args[0].type != LANG_SLOT_PTR) {
-    hlogw("[HttpAdapter] close: argument must be a server pointer");
+  if (argc < 1 || args[0].type != LANG_SLOT_PTR) {
+    // SPEC sec.12.3.3 + §12.3.0: argument type mismatches throw TypeError.
+    api->ThrowTypedError(api, "TypeError", "http.close requires (server: ptr)");
     return api->MakeVoid();
   }
   void *server = args[0].value.ptrVal;
@@ -947,6 +1025,12 @@ static bool ParseMethodArgs(LangModuleApi *api, LangSlot *args, int argc, HttpMe
 static LangSlot HttpDoMethod(LangModuleApi *api, LangSlot *args, int argc, const char *method, bool hasBody) {
   HttpContext *ctx = (HttpContext *)api->resumeContext;
   if (ctx != nullptr) {
+    // Request failed before any HTTP response: throw the typed exception
+    // SPEC sec.12.3.3 promises instead of returning a null response.
+    if (ctx->errcode != 0) {
+      ThrowHttpCtxError(api, ctx);
+      return api->MakeVoid();
+    }
     hlogd("[HttpAdapter] %s resume: status=%d bodyLen=%ld", method, ctx->resultStatus, ctx->resultInt);
     LangSlot result = HttpMakeResponseObject(api, ctx);
     HttpContextFree(ctx);
@@ -955,7 +1039,8 @@ static LangSlot HttpDoMethod(LangModuleApi *api, LangSlot *args, int argc, const
 
   HttpMethodCall call;
   if (!ParseMethodArgs(api, args, argc, call, hasBody)) {
-    hlogw("[HttpAdapter] %s arg parse failed: missing url or body", method);
+    // SPEC sec.12.3.3: argument type mismatches throw TypeError.
+    api->ThrowTypedError(api, "TypeError", "http request requires (url: str[, body: str][, headers: dict])");
     return api->MakeVoid();
   }
 
@@ -964,6 +1049,7 @@ static LangSlot HttpDoMethod(LangModuleApi *api, LangSlot *args, int argc, const
   ctx = HttpContextNew();
   ctx->langCoro = api->heapFrame;
   ctx->langApi = api;
+  ctx->timeoutSec = call.timeoutSec;
 
   HttpHvDoAsync(method, call.url, call.body, call.bodyLen, call.headers.data(), (int)call.headers.size(),
                 call.timeoutSec, call.connectTimeoutSec, api, HttpOnResponse, ctx);

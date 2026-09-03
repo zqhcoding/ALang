@@ -50,12 +50,16 @@ if r1 != void {
 r2 = http.post(URL, "raw string body", {"Content-Type": "text/plain"}, timeout=5)
 check("http.post string body returns Response", r2 != void && type(r2).name == "object")
 
-# --- Test 3: http.post with dict body (was bug: previously returned void) ---
-# Non-string body (dict/list) is impl-defined; SPEC recommends JSON-encoding
-# at call site with json.stringify. We accept void/Response here.
-<: "\n=== Test 3: http.post with dict body (impl-defined) ===\n"
-r3 = http.post(URL, {"model": "m", "msg": "hi"}, {"Content-Type": "application/json"}, timeout=5)
-check("http.post dict body returns void or Response", r3 == void || type(r3).name == "object")
+# --- Test 3: http.post with dict body (SPEC §12.3.3: body must be str) ---
+# Non-string body throws TypeError; JSON-encode at the call site with
+# json.stringify (see Test 4).
+<: "\n=== Test 3: http.post with dict body throws TypeError ===\n"
+try {
+    r3 = http.post(URL, {"model": "m", "msg": "hi"}, {"Content-Type": "application/json"}, timeout=5)
+    check("http.post dict body should throw TypeError", false)
+} catch e : TypeError {
+    check("http.post dict body throws TypeError", true)
+}
 
 # --- Test 4: http.post with json.stringify body (workaround) ---
 <: "\n=== Test 4: http.post with json.stringify body ===\n"

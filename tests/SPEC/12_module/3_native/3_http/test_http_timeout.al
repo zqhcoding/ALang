@@ -8,13 +8,21 @@ import http
 r = http.get("http://127.0.0.1:19199/delay/3", timeout=10, connectTimeout=5)
 assert(r.body == "ok-sleep-3.0", "timeout=10 应成功, got [" + str(r.body) + "]")
 
-# 2. 具名参数 timeout 小于服务端延迟 -> 失败（void）
-r = http.get("http://127.0.0.1:19199/delay/3", timeout=1, connectTimeout=1)
-assert(type(r).name == "void", "timeout=1 应失败返回 void, got " + type(r).name + "[" + str(r) + "]")
+# 2. 具名参数 timeout 小于服务端延迟 -> TimeoutError(.timeoutSec)
+try {
+  http.get("http://127.0.0.1:19199/delay/3", timeout=1, connectTimeout=1)
+  assert(false, "timeout=1 应抛 TimeoutError")
+} catch e : TimeoutError {
+  assert(e.timeoutSec != void, "TimeoutError 应携带 .timeoutSec")
+}
 
-# 3. 默认 timeout=5s：延迟 8s 端点 -> 失败（void）
-r = http.get("http://127.0.0.1:19199/delay/8")
-assert(type(r).name == "void", "默认 5s 应超时返回 void, got " + type(r).name)
+# 3. 默认 timeout=5s：延迟 8s 端点 -> TimeoutError
+try {
+  http.get("http://127.0.0.1:19199/delay/8")
+  assert(false, "默认 5s 超时应抛 TimeoutError")
+} catch e : TimeoutError {
+  assert(true)
+}
 
 # 4. 默认 timeout=5s：延迟 3s 端点 -> 成功
 r = http.get("http://127.0.0.1:19199/delay/3")

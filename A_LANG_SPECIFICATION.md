@@ -5817,7 +5817,7 @@ import http
 | `DnsError` | URL 主机名解析失败 | — |
 | `ConnectionRefusedError` | 连接被拒绝 | `.peerHost` `.peerPort` |
 | `TimeoutError` | 请求超时 | `.timeoutSec` |
-| `OSError` | 其他网络错误（TLS 失败、协议错误等） | — |
+| `OSError` | 其他网络错误（TLS 失败、协议错误、连接重置等） | `.errno` |
 
 - 返回 `Response` 对象，调用方用 `.status`/`.ok`/`.body` 区分成功与失败
 - 失败时抛对应异常
@@ -5972,6 +5972,12 @@ c = co StreamLLM("https://api.openai.com/v1/chat/completions")
 **签名**：`(server: ptr) -> void`
 
 **行为**：关闭 HTTP 服务，释放资源。仅用于静态/路由/默认模式返回的服务器；不用于 handler 模式（永不返回）。幂等。
+
+**异常**：
+
+| 异常 | 触发条件 |
+|---|---|
+| `TypeError` | 参数类型不匹配（§12.3.0 通用约定） |
 
 ##### `http.streamWrite(data)` / `http.streamEnd()`
 

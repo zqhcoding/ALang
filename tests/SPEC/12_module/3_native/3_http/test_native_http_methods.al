@@ -45,11 +45,20 @@ try {
   # handler we accept any exception type here.
 }
 
-# Non-string URL returns void (TypeError not yet implemented for http)
-r_bad = http.get(42)
-assert(r_bad == void)
+# 非字符串 URL 抛 TypeError（SPEC §12.3.0/§12.3.3：参数类型不匹配 → TypeError）
+try {
+  r_bad = http.get(42)
+  assert(false, "http.get(42) 应抛 TypeError")
+} catch e : TypeError {
+  assert(true)
+}
 
-# No args returns void
-assert(http.get() == void)
+# 无参数抛 TypeError
+try {
+  http.get()
+  assert(false, "http.get() 应抛 TypeError")
+} catch e : TypeError {
+  assert(true)
+}
 
 http.close(srv)

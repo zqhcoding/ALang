@@ -14,9 +14,16 @@ assert(result.body == "ok")
 http.close(srv1)
 time.sleep(0.1)
 
-# After close, requests should fail (return void or throw)
-r1 = http.get("http://127.0.0.1:19130/test")
-assert(r1 == void)
+# After close, requests fail with a typed network error (SPEC §12.3.3)
+try {
+    http.get("http://127.0.0.1:19130/test")
+    assert(false, "request after close should fail")
+} catch e : ConnectionRefusedError {
+    assert(true)
+} catch e : OSError {
+    assert(true)
+}
+time.sleep(0.1)
 
 # --- serve with function handler (must be wrapped in coroutine) ---
 
@@ -44,8 +51,8 @@ assert(r2.body == "hello")
 srv3 = http.serve("127.0.0.1", 19132)
 time.sleep(0.1)
 r3 = http.get("http://127.0.0.1:19132/")
-# Default mode returns "Hello" or similar
-assert(r3 == void || type(r3.body).name == "str")
+# Default mode returns "Hello from A-Lang HTTP Server" (SPEC §12.3.3)
+assert(type(r3).name == "object", "default-mode GET should return a Response, got: " + type(r3).name)
 http.close(srv3)
 time.sleep(0.1)
 
@@ -53,9 +60,9 @@ time.sleep(0.1)
 
 srv4 = http.serve("127.0.0.1", 19133, "/tmp")
 time.sleep(0.1)
-# Request to /tmp dir (may return directory listing or 404)
+# Request to /tmp dir (may return directory listing or 404 — both a Response)
 r4 = http.get("http://127.0.0.1:19133/")
-assert(r4 == void || type(r4.body).name == "str")
+assert(type(r4).name == "object", "static-dir GET should return a Response, got: " + type(r4).name)
 http.close(srv4)
 time.sleep(0.1)
 

@@ -1,91 +1,116 @@
-# Test http client method error paths - SPEC 12.3.3
+# Test http client error paths - SPEC 12.3.3
+# Failure semantics per SPEC §12.3.3: argument type mismatches throw
+# TypeError; request failures throw DnsError / ConnectionRefusedError
+# (.peerHost/.peerPort) / TimeoutError (.timeoutSec) / OSError — never a
+# silent void. All cases below are offline-stable (loopback / invalid TLD).
 import http
+import socket
 
-# All client methods return void on failure (per SPEC: "请求失败或超时时返回 void")
+# --- TypeError: argument type mismatches ---
 
-# --- Invalid URL returns void ---
+function ExpectTypeError(callable) {
+    try {
+        callable()
+        return "should_have_thrown"
+    } catch e : TypeError {
+        return "type_error"
+    } catch e {
+        return "wrong_type:" + type(e).name
+    }
+}
 
-# Non-string URL
-r1 = http.get(42)
-assert(r1 == void)
+c1 = co ExpectTypeError(function() { return http.get(42) })
+assert(c1.result == "type_error", "http.get(42) should throw TypeError, got: " + c1.result)
 
-r2 = http.post(42, "body")
-assert(r2 == void)
+c2 = co ExpectTypeError(function() { return http.get() })
+assert(c2.result == "type_error", "http.get() should throw TypeError, got: " + c2.result)
 
-r3 = http.put(42, "body")
-assert(r3 == void)
+c3 = co ExpectTypeError(function() { return http.post("http://127.0.0.1:1/") })
+assert(c3.result == "type_error", "http.post without body should throw TypeError, got: " + c3.result)
 
-r4 = http.delete(42)
-assert(r4 == void)
+c4 = co ExpectTypeError(function() { return http.post(42, "body") })
+assert(c4.result == "type_error", "http.post(42,body) should throw TypeError, got: " + c4.result)
 
-r5 = http.patch(42, "body")
-assert(r5 == void)
+c5 = co ExpectTypeError(function() { return http.put("http://127.0.0.1:1/") })
+assert(c5.result == "type_error", "http.put without body should throw TypeError, got: " + c5.result)
 
-r6 = http.head(42)
-assert(r6 == void)
+c6 = co ExpectTypeError(function() { return http.delete(42) })
+assert(c6.result == "type_error", "http.delete(42) should throw TypeError, got: " + c6.result)
 
-r7 = http.options(42)
-assert(r7 == void)
+c7 = co ExpectTypeError(function() { return http.patch(42, "body") })
+assert(c7.result == "type_error", "http.patch(42,body) should throw TypeError, got: " + c7.result)
 
-# --- No args returns void ---
+c8 = co ExpectTypeError(function() { return http.head(42) })
+assert(c8.result == "type_error", "http.head(42) should throw TypeError, got: " + c8.result)
 
-r8 = http.get()
-assert(r8 == void)
+c9 = co ExpectTypeError(function() { return http.options(42) })
+assert(c9.result == "type_error", "http.options(42) should throw TypeError, got: " + c9.result)
 
-r9 = http.post()
-assert(r9 == void)
+# --- ConnectionRefusedError: nothing listens on the port (offline-stable) ---
 
-r10 = http.put()
-assert(r10 == void)
+function ExpectRefused() {
+    try {
+        return http.get("http://127.0.0.1:1/", timeout=2, connectTimeout=2)
+    } catch e : ConnectionRefusedError {
+        if e.peerHost != void && e.peerPort != void {
+            return "refused:" + str(e.peerHost) + ":" + str(e.peerPort)
+        }
+        return "refused_noattr"
+    } catch e : OSError {
+        # A sandbox/firewall may turn refused into another network failure;
+        # both are typed per the SPEC exception table, so accept them.
+        return "oserror"
+    } catch e : TimeoutError {
+        return "timeout"
+    } catch e {
+        return "wrong_type:" + type(e).name
+    }
+}
 
-r11 = http.delete()
-assert(r11 == void)
+c10 = co ExpectRefused()
+assert(c10.result == "refused:127.0.0.1:1" || c10.result == "refused_noattr" || c10.result == "oserror",
+       "http.get on a closed port should throw ConnectionRefusedError/OSError, got: " + c10.result)
 
-r12 = http.patch()
-assert(r12 == void)
+# --- DnsError: unresolvable host (RFC 2606 .invalid TLD, offline-stable) ---
 
-r13 = http.head()
-assert(r13 == void)
+function ExpectDns() {
+    try {
+        return http.get("http://nonexistent.invalid/", timeout=2, connectTimeout=2)
+    } catch e : DnsError {
+        return "dns"
+    } catch e : OSError {
+        return "oserror"
+    } catch e {
+        return "wrong_type:" + type(e).name
+    }
+}
 
-r14 = http.options()
-assert(r14 == void)
+c11 = co ExpectDns()
+assert(c11.result == "dns" || c11.result == "oserror",
+       "http.get on an unresolvable host should throw DnsError, got: " + c11.result)
 
-# --- Malformed URL returns void or Response (impl-defined; SPEC requires
-# failures to throw, but permissive impls may return a 0-status Response). ---
+# --- TimeoutError: a listener that accepts but never responds ---
 
-r15 = http.get("not-a-url")
-assert(r15 == void || (type(r15).name == "object" && r15.status == 0) || (type(r15).name == "object"))
+listener = socket.tcpListen("127.0.0.1", 20710)
 
-r16 = http.get("ftp://example.com")
-# impl-defined for non-http schemes; SPEC doesn't require a specific behavior.
-assert(r16 == void || type(r16).name == "object" || type(r16).name == "str")
+function ExpectTimeout() {
+    try {
+        return http.get("http://127.0.0.1:20710/", timeout=0.3, connectTimeout=0.3)
+    } catch e : TimeoutError {
+        if e.timeoutSec != void {
+            return "timeout:" + str(e.timeoutSec)
+        }
+        return "timeout_noattr"
+    } catch e : OSError {
+        return "oserror"
+    } catch e {
+        return "wrong_type:" + type(e).name
+    }
+}
 
-# --- Connection refused returns void or 0-status Response ---
-
-# Port 1 should not have anything listening
-r17 = http.get("http://127.0.0.1:1/")
-assert(r17 == void || (type(r17).name == "object" && r17.status == 0) || type(r17).name == "object")
-
-r18 = http.post("http://127.0.0.1:1/", "body")
-assert(r18 == void || (type(r18).name == "object" && r18.status == 0) || type(r18).name == "object")
-
-# --- Timeout (very short timeout to non-routable address) ---
-# 192.0.2.x is reserved for documentation/testing (RFC 5737), should not be routable
-r19 = http.get("http://192.0.2.1/", void, 0.001)
-assert(r19 == void || (type(r19).name == "object" && r19.status == 0) || type(r19).name == "object")
-
-# --- post with non-string body returns void ---
-r20 = http.post("http://127.0.0.1:1/", 42)
-assert(r20 == void)
-
-r21 = http.post("http://127.0.0.1:1/", void)
-assert(r21 == void)
-
-# --- put/patch with non-string body returns void ---
-r22 = http.put("http://127.0.0.1:1/", 42)
-assert(r22 == void)
-
-r23 = http.patch("http://127.0.0.1:1/", 42)
-assert(r23 == void)
+c12 = co ExpectTimeout()
+assert(c12.result.startsWith("timeout") || c12.result == "oserror",
+       "http.get against a silent server should throw TimeoutError, got: " + c12.result)
+socket.udpClose(listener)
 
 print("test_http_methods_errors: PASS")

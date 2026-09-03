@@ -5,10 +5,19 @@
 #include <hv/HttpMessage.h>
 #include <hv/HttpServer.h>
 #include <hv/HttpContext.h>
+#include <hv/herr.h>
+#include <hv/hurl.h>
 
 #include <cstdlib>
 #include <cstring>
 #include <cmath>
+#include <cerrno>
+#ifdef _WIN32
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#else
+#include <netdb.h>
+#endif
 #include <queue>
 #include <mutex>
 #include <condition_variable>
@@ -42,6 +51,7 @@ void HttpHvResultFree(HttpHvResult *result) {
     return;
   }
   free(result->body);
+  free(result->errHost);
   if (result->headerNames != nullptr) {
     for (int i = 0; i < result->numHeaders; ++i) {
       free(result->headerNames[i]);
@@ -106,9 +116,39 @@ static void HttpDoRequestSync(HttpRequestTask *task) {
   }
 
   auto *result = (HttpHvResult *)calloc(1, sizeof(HttpHvResult));
-  // On send failure (connection error, timeout) leave the body null so the
-  // adapter surfaces void to the caller instead of an indistinguishable "".
-  if (ret == 0 && resp != nullptr) {
+  result->errcode = 0;
+  result->errClass = kHttpErrNone;
+  result->errHost = nullptr;
+  result->errPort = 0;
+  if (ret != 0) {
+    // Request failed before any HTTP response: classify the failure so the
+    // adapter can throw the typed exception SPEC sec.12.3.3 promises. The
+    // DNS pre-check runs only on the failure path (zero cost on success).
+    HUrl hurl;
+    hurl.parse(task->url);
+    result->errcode = ret;
+    result->errHost = strdup(hurl.host.c_str());
+    result->errPort = hurl.port;
+    if (ret == ERR_TASK_TIMEOUT) {
+      result->errClass = kHttpErrTimeout;
+    } else {
+      struct addrinfo hints = {};
+      hints.ai_family = AF_UNSPEC;
+      struct addrinfo *ais = nullptr;
+      int gai = getaddrinfo(hurl.host.c_str(), nullptr, &hints, &ais);
+      if (gai != 0) {
+        result->errClass = kHttpErrDns;
+      } else {
+        freeaddrinfo(ais);
+#ifdef _WIN32
+        result->errClass = (ret == -WSAECONNREFUSED) ? kHttpErrRefused : kHttpErrOther;
+#else
+        result->errClass = (ret == -ECONNREFUSED) ? kHttpErrRefused : kHttpErrOther;
+#endif
+      }
+    }
+    // Leave the body null so the adapter knows no HTTP response arrived.
+  } else if (resp != nullptr) {
     result->status = resp->status_code;
     const std::string &bodyStr = resp->Body();
     result->bodyLen = (int)bodyStr.size();
@@ -585,7 +625,15 @@ void *HttpHvServeQueue(const char *host, int port, void (*wakeupCb)(void *ctx), 
 
     // Non-streaming: build response and finalize
     writer->response->status_code = (http_status)req->statusCode;
-    writer->response->body = req->responseBody;
+    if (hvReq->method == HTTP_HEAD) {
+      // HTTP semantics: a HEAD response carries the headers only — never a
+      // body. Sending a body-less response with a non-zero Content-Length
+      // makes the client parser wait for bytes that never arrive, so the
+      // body is dropped and Content-Length reset to 0.
+      writer->response->body = "";
+    } else {
+      writer->response->body = req->responseBody;
+    }
     if (!req->contentType.empty()) {
       writer->response->SetContentType(req->contentType.c_str());
     }

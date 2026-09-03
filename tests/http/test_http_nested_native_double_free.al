@@ -63,5 +63,12 @@ result2 = http.get("http://127.0.0.1:18998/json")
 parsed2 = json.parse(result2.body)
 assert(parsed2.get("status") == "ok")
 
-http.close(void)
+# http.close with a non-ptr argument throws TypeError (SPEC §12.3.0/§12.3.3)
+try {
+    http.close(void)
+    assert(false, "http.close(void) should throw TypeError")
+} catch e : TypeError {
+    assert(true)
+}
+
 <: "PASS"

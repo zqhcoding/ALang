@@ -121,10 +121,14 @@ if r2 != void {
     }
 }
 
-# --- Test 3: POST with dict body (impl-defined; was bug previously returned void) ---
-<: "\n=== Test 3: POST with dict body (impl-defined) ===\n"
-r3 = http.post("http://127.0.0.1:18990/v1/chat/completions", {"model": "m"}, {"Content-Type": "application/json"}, timeout=5)
-check("POST dict body returns void or Response", r3 == void || type(r3).name == "object")
+# --- Test 3: POST with dict body (SPEC §12.3.3: body must be str → TypeError) ---
+<: "\n=== Test 3: POST with dict body throws TypeError ===\n"
+try {
+    r3 = http.post("http://127.0.0.1:18990/v1/chat/completions", {"model": "m"}, {"Content-Type": "application/json"}, timeout=5)
+    check("POST dict body should throw TypeError", false)
+} catch e : TypeError {
+    check("POST dict body throws TypeError", true)
+}
 
 # --- Test 4: Verify mock state persistence ---
 <: "\n=== Test 4: Multiple sequential requests ===\n"

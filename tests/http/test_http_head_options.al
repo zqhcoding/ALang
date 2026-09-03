@@ -28,39 +28,56 @@ assert(head_404 == void || type(head_404).name == "object")
 opts_404 = http.options("http://127.0.0.1:19120/nonexistent")
 assert(opts_404 == void || type(opts_404).name == "object")
 
-# --- Type mismatch: non-string URL ---
+# --- Type mismatch: non-string URL (SPEC §12.3.3: TypeError) ---
 
-# head with non-string URL returns void (impl-defined)
-r1 = http.head(42)
-assert(r1 == void || type(r1).name == "object")
+function ExpectHeadOptsTypeError(callable) {
+    try {
+        callable()
+        return "should_have_thrown"
+    } catch e : TypeError {
+        return "type_error"
+    } catch e {
+        return "wrong_type:" + type(e).name
+    }
+}
 
-r2 = http.options(42)
-assert(r2 == void || type(r2).name == "object")
+c1 = co ExpectHeadOptsTypeError(function() { return http.head(42) })
+assert(c1.result == "type_error", "http.head(42) should throw TypeError, got: " + c1.result)
 
-# --- head/options with no args returns void ---
-r3 = http.head()
-assert(r3 == void)
-r4 = http.options()
-assert(r4 == void)
+c2 = co ExpectHeadOptsTypeError(function() { return http.options(42) })
+assert(c2.result == "type_error", "http.options(42) should throw TypeError, got: " + c2.result)
+
+c3 = co ExpectHeadOptsTypeError(function() { return http.head() })
+assert(c3.result == "type_error", "http.head() should throw TypeError, got: " + c3.result)
+
+c4 = co ExpectHeadOptsTypeError(function() { return http.options() })
+assert(c4.result == "type_error", "http.options() should throw TypeError, got: " + c4.result)
 
 # --- head/options with custom headers ---
 headers = {"X-Custom": "test-value"}
 r5 = http.head("http://127.0.0.1:19120/resource", headers)
-assert(r5 == void || type(r5).name == "object")
+assert(type(r5).name == "object")
 
 r6 = http.options("http://127.0.0.1:19120/resource", headers)
-assert(r6 == void || type(r6).name == "object")
+assert(type(r6).name == "object")
 
 # --- head/options with timeout ---
 r7 = http.head("http://127.0.0.1:19120/resource", void, 5)
-assert(r7 == void || type(r7).name == "object")
+assert(type(r7).name == "object")
 
 r8 = http.options("http://127.0.0.1:19120/resource", void, 5)
-assert(r8 == void || type(r8).name == "object")
+assert(type(r8).name == "object")
 
-# --- head/options on connection refused returns void ---
-r9 = http.head("http://127.0.0.1:1/nonexistent")
-assert(r9 == void || type(r9).name == "object")
+# --- head/options on connection refused throws a typed network error ---
+try {
+    r9 = http.head("http://127.0.0.1:1/nonexistent")
+    # A sandbox may accept the connection; a Response with status 0 is fine.
+    assert(type(r9).name == "object" && r9.status == 0, "unexpected success on a closed port")
+} catch e : ConnectionRefusedError {
+    assert(true)
+} catch e : OSError {
+    assert(true)
+}
 
 http.close(srv)
 time.sleep(0.1)

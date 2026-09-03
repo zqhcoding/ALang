@@ -42,6 +42,10 @@ void HttpContextFree(HttpContext *ctx) {
   if (ctx->resultStr != nullptr) {
     free((void *)ctx->resultStr);
   }
+  if (ctx->errHost != nullptr) {
+    free(ctx->errHost);
+    ctx->errHost = nullptr;
+  }
   if (ctx->resultHeaderNames != nullptr) {
     for (int i = 0; i < ctx->resultNumHeaders; ++i) {
       free(ctx->resultHeaderNames[i]);

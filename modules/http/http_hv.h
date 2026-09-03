@@ -20,6 +20,16 @@
 #endif
 #endif
 
+// Request failure classification (result->errClass), per SPEC sec.12.3.3.
+// The adapter maps these to the typed exceptions the SPEC promises.
+enum HttpErrClass {
+  kHttpErrNone = 0,
+  kHttpErrTimeout = 1,     // request timed out (hv ERR_TASK_TIMEOUT)
+  kHttpErrDns = 2,         // URL host resolution failed
+  kHttpErrRefused = 3,     // connection refused (ECONNREFUSED)
+  kHttpErrOther = 4,       // any other failure (TLS, protocol, reset, ...)
+};
+
 struct HttpHvResult {
   int status;
   char *body;
@@ -29,11 +39,19 @@ struct HttpHvResult {
   char **headerNames;
   char **headerValues;
   int numHeaders;
+  // Failure info (all zero/null on success). errcode is the raw hv
+  // http_client_send return value (negative socket errno or ERR_TASK_TIMEOUT);
+  // errHost/errPort are the URL's host/port for .peerHost/.peerPort attrs.
+  int errcode;
+  int errClass;  // HttpErrClass
+  char *errHost;
+  int errPort;
 };
 
-// Free a HttpHvResult and its owned buffers (body + header arrays). Safe to
-// call with nullptr. The HttpOnResponse adapter steals result->body by
-// nulling it; this helper still frees the header arrays in that case.
+// Free a HttpHvResult and its owned buffers (body + header arrays + error
+// host). Safe to call with nullptr. The HttpOnResponse adapter steals
+// result->body by nulling it; this helper still frees the header arrays in
+// that case.
 void HttpHvResultFree(HttpHvResult *result);
 
 typedef void (*HttpHvCallback)(void *ctx, HttpHvResult *result);

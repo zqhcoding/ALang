@@ -17,6 +17,16 @@ typedef struct HttpContext {
   char **resultHeaderNames;
   char **resultHeaderValues;
   int resultNumHeaders;
+  // Request failure info (all zero/null on success). errClass is a
+  // HttpErrClass value (see http_hv.h); errcode the raw hv return value;
+  // errHost/errPort the URL host/port for the .peerHost/.peerPort attrs.
+  // errHost is heap-allocated (strdup) and freed in HttpContextFree.
+  int errcode;
+  int errClass;
+  char *errHost;
+  int errPort;
+  // Requested total timeout in seconds (for the TimeoutError .timeoutSec attr).
+  double timeoutSec;
   // Streaming POST state. Points to a heap-allocated
   // std::shared_ptr<HttpStreamState> (see http_hv.h). Non-null only while an
   // http.post(url, body, headers, chunkCb) streaming call is in flight.
