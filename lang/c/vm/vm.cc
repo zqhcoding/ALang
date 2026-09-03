@@ -9787,17 +9787,31 @@ void VM::InstDefineFunc(ssize_t offset) {
       bool resolved = false;
 
       // 1. Try current frame's vars (allow SlotInvalid for forward-referenced sibling symbols)
+      ssize_t localSlotIdx = -1;
       auto symIdxIter = codes_[frame_->code].symbolIndex.find(freeVarName);
       if (symIdxIter != codes_[frame_->code].symbolIndex.end()) {
-        auto idx = static_cast<size_t>(symIdxIter->second);
-        if (idx < LocalVars().size()) {
-          Upvalue *uv = FindOrCreateOpenUpvalue(&LocalVars()[idx]);
-          upvaluePtrs[i] = uv;
-          // Closure retains its own reference on the (possibly shared) upvalue.
-          // Balanced by ~CallableExt's release() when the closure is freed.
-          uv->retain();
-          resolved = true;
+        localSlotIdx = symIdxIter->second;
+      } else {
+        // A for-loop element that shadows an imported module namespace is
+        // erased from symbolIndex after the loop (compile-time restore of the
+        // module binding), but its slot stays alive in `symbols`. A closure
+        // created inside that loop must still capture the element slot, so
+        // scan the pool for names missing from the map.
+        const auto &poolSymbols = codes_[frame_->code].symbols;
+        for (size_t si = 0; si < poolSymbols.size(); ++si) {
+          if (poolSymbols[si] == freeVarName) {
+            localSlotIdx = static_cast<ssize_t>(si);
+            break;
+          }
         }
+      }
+      if (localSlotIdx >= 0 && static_cast<size_t>(localSlotIdx) < LocalVars().size()) {
+        Upvalue *uv = FindOrCreateOpenUpvalue(&LocalVars()[localSlotIdx]);
+        upvaluePtrs[i] = uv;
+        // Closure retains its own reference on the (possibly shared) upvalue.
+        // Balanced by ~CallableExt's release() when the closure is freed.
+        uv->retain();
+        resolved = true;
       }
 
       // 2. Check current frame's own upvalues (transitive free var - share parent's Upvalue)
