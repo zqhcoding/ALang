@@ -7104,6 +7104,21 @@ void VM::AdvanceIterator(Iterator *it, Slot &valueSlot) {
       }
       break;
     }
+    case IteratorNative: {
+      // Callback-driven generator (module_api MakeNativeIterator). The next
+      // callback fills a LangSlot; convert it to a VM slot. Returning false
+      // means exhausted.
+      if (it->nativeNext != nullptr) {
+        LangSlot out;
+        out.type = LANG_SLOT_VOID;
+        if (it->nativeNext(it->nativeCtx, &out)) {
+          valueSlot = ConvertLangSlotToVmSlot(this, out);
+          ++it->index;
+          hasValue = true;
+        }
+      }
+      break;
+    }
     case IteratorEnumerate: {
       // slots[0] = source iterator, slots[1] = start index.
       if (it->slots.size() >= 2) {
@@ -7201,6 +7216,27 @@ void VM::AdvanceIterator(Iterator *it, Slot &valueSlot) {
 }
 
 // Call an intrinsic.
+// Returns a GcRef'd source iterator over a List or an existing iterator.
+// Both shapes are accepted by the lazy pipeline builtins (map/filter/sum).
+// Returns nullptr for any other shape. The caller must GcUnref the result.
+static Iterator *SourceIteratorFromSlot(const Slot &slot) {
+  if (slot.Type() == SlotObject && slot.GetObject() != nullptr && slot.GetObject()->listData != nullptr) {
+    List *src = slot.GetObject()->listData;
+    src->FlushIntElements();
+    Iterator *srcIt = CreateIterator(IteratorList, reinterpret_cast<GcHeader *>(src));
+    GcRef(reinterpret_cast<GcHeader *>(srcIt));
+    return srcIt;
+  }
+  if (slot.Type() == SlotIterator) {
+    Iterator *it = slot.GetIterator();
+    if (it != nullptr) {
+      GcRef(reinterpret_cast<GcHeader *>(it));
+    }
+    return it;
+  }
+  return nullptr;
+}
+
 void VM::InstCallIntrin(ssize_t offset) {
   if (CurrentStack().Size() < 1) {
     throw RuntimeError("error: invalid intrinsic call. stack size: " + std::to_string(CurrentStack().Size()),
@@ -9082,19 +9118,17 @@ void VM::InstCallIntrin(ssize_t offset) {
         ex.setClassName("TypeError");
         throw ex;
       }
-      if (listSlot.Type() != SlotObject || listSlot.GetObject()->listData == nullptr) {
-        RuntimeError ex("error: map() second argument must be a list", GetCurrentFileName(), GetCurrentLineno(),
-                        GetCurrentColStart(), GetCurrentColLen());
+      // map() returns a lazy iterator (SPEC 18.6), not a materialized list.
+      // The callback is stored in slots[0] and the source iterator in slots[1];
+      // both are GC-traced via Iterator.slots. The source may be a List or an
+      // existing iterator (lazy pipelines compose).
+      Iterator *srcIt = SourceIteratorFromSlot(listSlot);
+      if (srcIt == nullptr) {
+        RuntimeError ex("error: map() second argument must be a list or iterator", GetCurrentFileName(),
+                        GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
         ex.setClassName("TypeError");
         throw ex;
       }
-      // map() returns a lazy iterator (SPEC 18.6), not a materialized list.
-      // The callback is stored in slots[0] and the source iterator in slots[1];
-      // both are GC-traced via Iterator.slots.
-      List *src = listSlot.GetObject()->listData;
-      src->FlushIntElements();
-      Iterator *srcIt = CreateIterator(IteratorList, reinterpret_cast<GcHeader *>(src));
-      GcRef(reinterpret_cast<GcHeader *>(srcIt));
       Iterator *it = GcNew<Iterator>();
       GcRef(reinterpret_cast<GcHeader *>(it));
       it->kind = IteratorMap;
@@ -9121,18 +9155,16 @@ void VM::InstCallIntrin(ssize_t offset) {
         ex.setClassName("TypeError");
         throw ex;
       }
-      if (listSlot.Type() != SlotObject || listSlot.GetObject()->listData == nullptr) {
-        RuntimeError ex("error: filter() second argument must be a list", GetCurrentFileName(), GetCurrentLineno(),
-                        GetCurrentColStart(), GetCurrentColLen());
+      // filter() returns a lazy iterator (SPEC 18.6). The predicate is stored
+      // in slots[0] and the source iterator in slots[1]. The source may be a
+      // List or an existing iterator (lazy pipelines compose).
+      Iterator *srcIt = SourceIteratorFromSlot(listSlot);
+      if (srcIt == nullptr) {
+        RuntimeError ex("error: filter() second argument must be a list or iterator", GetCurrentFileName(),
+                        GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
         ex.setClassName("TypeError");
         throw ex;
       }
-      // filter() returns a lazy iterator (SPEC 18.6). The predicate is stored
-      // in slots[0] and the source iterator in slots[1].
-      List *src = listSlot.GetObject()->listData;
-      src->FlushIntElements();
-      Iterator *srcIt = CreateIterator(IteratorList, reinterpret_cast<GcHeader *>(src));
-      GcRef(reinterpret_cast<GcHeader *>(srcIt));
       Iterator *it = GcNew<Iterator>();
       GcRef(reinterpret_cast<GcHeader *>(it));
       it->kind = IteratorFilter;
@@ -11749,6 +11781,123 @@ void VM::InstLoadSubscript(ssize_t offset) {
     CurrentStack().EmplaceBack(*elemFound);
     LOG_D << "Loaded subscript: arr[" << index << "] = " << ToString(*elemFound);
   }
+}
+
+// For-in loop head (SPEC iterator protocol + legacy container shapes).
+// Stack order: [iter, idx] with idx on top. Produces [elem, newIdx] when a
+// value is available, or jumps to offset (the loop exit) when exhausted.
+// - SlotIterator: AdvanceIterator drives the iterator (native generators via
+//   MakeNativeIterator, map/filter/enumerate/zip chains, range iterators);
+//   the cursor lives inside the Iterator object, so idx is passed through.
+// - List / String / Bytes: index-based element access identical to
+//   LoadSubscript semantics, with the cursor read from idx.
+// Dict/Set are intentionally NOT iterable here (matching the pre-existing
+// for-in behavior — iterate .keys()/.members() explicitly).
+void VM::InstForInAdvance(ssize_t jumpTarget) {
+  LOG_D << "ForInAdvance jumpTarget=" << jumpTarget;
+  if (CurrentStack().Size() < 2) {
+    throw RuntimeError("error: stack underflow for ForInAdvance", GetCurrentFileName(), GetCurrentLineno(),
+                       GetCurrentColStart(), GetCurrentColLen());
+  }
+  Slot idxSlot = CurrentStack().Back();
+  CurrentStack().PopBack();
+  Slot iterSlot = CurrentStack().Back();
+  CurrentStack().PopBack();
+
+  // --- SlotIterator protocol ---
+  if (iterSlot.Type() == SlotIterator) {
+    Iterator *it = iterSlot.GetIterator();
+    if (it == nullptr) {
+      throw RuntimeError("error: invalid iterator in for-in loop", GetCurrentFileName(), GetCurrentLineno(),
+                         GetCurrentColStart(), GetCurrentColLen());
+    }
+    Slot out;
+    try {
+      AdvanceIterator(it, out);
+    } catch (Exception &ex) {
+      if (ex.className() == "StopIteration") {
+        frame_->pc = jumpTarget;
+        AnchorIP();
+        return;
+      }
+      throw;
+    }
+    CurrentStack().EmplaceBack(std::move(out));
+    CurrentStack().EmplaceBack(idxSlot);  // cursor lives inside the iterator
+    return;
+  }
+
+  // --- List ---
+  if (iterSlot.IsObject() && iterSlot.GetPtr() != nullptr) {
+    Object *obj = static_cast<Object *>(iterSlot.GetPtr());
+    if (obj->listData != nullptr) {
+      obj->listData->FlushIntElements();
+      const size_t len = obj->listData->Len();
+      const ssize_t idx = idxSlot.IsInt() ? idxSlot.GetInt() : 0;
+      if (idx < 0 || static_cast<size_t>(idx) >= len) {
+        frame_->pc = jumpTarget;
+        AnchorIP();
+        return;
+      }
+      CurrentStack().EmplaceBack(obj->listData->elements[static_cast<size_t>(idx)]);
+      CurrentStack().EmplaceBack(Slot::Int(idx + 1));
+      return;
+    }
+  }
+
+  // --- String (codepoint-based, same as str[index]) ---
+  if (iterSlot.IsString()) {
+    GcString *gs = iterSlot.GetString();
+    if (gs == nullptr) {
+      frame_->pc = jumpTarget;
+      AnchorIP();
+      return;
+    }
+    std::string_view strView(gs->data.data(), gs->data.size());
+    const ssize_t strLen = static_cast<ssize_t>(gs->CodepointCount());
+    const ssize_t index = idxSlot.IsInt() ? idxSlot.GetInt() : 0;
+    if (index < 0 || index >= strLen) {
+      frame_->pc = jumpTarget;
+      AnchorIP();
+      return;
+    }
+    const size_t bytePos = CodepointToByteIndex(strView, static_cast<size_t>(index));
+    size_t charByteLen = Utf8CharByteLen(strView, bytePos);
+    if (charByteLen == 0) {
+      charByteLen = 1;
+    }
+    if (bytePos + charByteLen > gs->data.size()) {
+      charByteLen = gs->data.size() - bytePos;
+    }
+    Slot result = Slot::String(stringPool_.StoreUnique(gs->data.substr(bytePos, charByteLen)));
+    CurrentStack().EmplaceBack(std::move(result));
+    CurrentStack().EmplaceBack(Slot::Int(index + 1));
+    return;
+  }
+
+  // --- Bytes (byte-based, same as bytes[index]) ---
+  if (iterSlot.IsBytes()) {
+    GcBytes *gb = iterSlot.GetBytes();
+    if (gb == nullptr || gb->data.empty() || idxSlot.GetInt() >= static_cast<ssize_t>(gb->data.size())) {
+      frame_->pc = jumpTarget;
+      AnchorIP();
+      return;
+    }
+    const ssize_t index = idxSlot.IsInt() ? idxSlot.GetInt() : 0;
+    if (index < 0 || index >= static_cast<ssize_t>(gb->data.size())) {
+      frame_->pc = jumpTarget;
+      AnchorIP();
+      return;
+    }
+    const uint8_t byteVal = static_cast<uint8_t>(static_cast<unsigned char>(gb->data[static_cast<size_t>(index)]));
+    CurrentStack().EmplaceBack(Slot::Int(static_cast<int64_t>(byteVal)));
+    CurrentStack().EmplaceBack(Slot::Int(index + 1));
+    return;
+  }
+
+  throw RuntimeError(
+    "error: for-in requires a list, string, bytes, or iterator, got: " + std::string(GetSlotTypeStr(iterSlot)),
+    GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
 }
 
 // Store element to list: arr[index] = value

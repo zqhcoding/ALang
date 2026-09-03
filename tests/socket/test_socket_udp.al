@@ -50,9 +50,9 @@ assert(c2.result == "timeout" || c2.result == "timeout_noattr",
 
 # --- error paths: typed exceptions (SPEC §12.3.0/§12.3.2) ---
 
-function ExpectTypeError(callable) {
+function ExpectTypeError(thunk) {
     try {
-        callable()
+        thunk()
         return "should_have_thrown"
     } catch e : TypeError {
         return "type_error"

@@ -60,9 +60,9 @@ assert(result2 == "refused" || result2 == "refused_noattr", "connection refused 
 
 # --- tcpListen error paths (SPEC §12.3.2: TypeError on type/arg mismatch) ---
 
-function ExpectListenTypeError(callable) {
+function ExpectListenTypeError(thunk) {
     try {
-        callable()
+        thunk()
         return "should_have_thrown"
     } catch e : TypeError {
         return "type_error"

@@ -30,9 +30,9 @@ assert(opts_404 == void || type(opts_404).name == "object")
 
 # --- Type mismatch: non-string URL (SPEC §12.3.3: TypeError) ---
 
-function ExpectHeadOptsTypeError(callable) {
+function ExpectHeadOptsTypeError(thunk) {
     try {
-        callable()
+        thunk()
         return "should_have_thrown"
     } catch e : TypeError {
         return "type_error"

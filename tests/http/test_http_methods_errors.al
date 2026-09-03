@@ -8,9 +8,9 @@ import socket
 
 # --- TypeError: argument type mismatches ---
 
-function ExpectTypeError(callable) {
+function ExpectTypeError(thunk) {
     try {
-        callable()
+        thunk()
         return "should_have_thrown"
     } catch e : TypeError {
         return "type_error"

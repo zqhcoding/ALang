@@ -32,9 +32,9 @@ assert(result == "closed+brokepipe", "connect+close+send expected BrokenPipeErro
 
 # --- tcpClose type errors (SPEC §12.3.0: TypeError) ---
 
-function ExpectTcpCloseTypeError(callable) {
+function ExpectTcpCloseTypeError(thunk) {
     try {
-        callable()
+        thunk()
         return "should_have_thrown"
     } catch e : TypeError {
         return "type_error"

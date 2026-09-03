@@ -1347,6 +1347,46 @@ for a : arr1 {
 }
 ```
 
+**可迭代对象（for-in 的完整支持范围）：**
+
+`for x : expr` 的 `expr` 求值结果必须是以下四种形态之一，否则抛 `RuntimeError`
+（`for-in requires a list, string, bytes, or iterator`）：
+
+| 形态 | 元素 | 游标语义 |
+|---|---|---|
+| List | 列表元素（下标序） | 每轮实时读取 `.len`，循环体对列表的变异可见 |
+| String | UTF-8 码点字符（同 `str[i]` 下标语义） | 码点序 |
+| Bytes | 字节（同 `bytes[i]` 下标语义） | 字节序 |
+| iterator | 由迭代器产生（见下） | 游标位于迭代器对象内部 |
+
+**迭代器（iterator）与惰性求值：**
+
+部分函数返回**惰性迭代器**——元素在 for-in 每轮按需产生，而非预先物化：
+`range(...)`（数值序列）、`map(fn, list)` / `filter(fn, list)`（管道组合，
+SPEC §18.6）、`re.findIter(pattern, text)`（逐个匹配，SPEC §12.3.1），
+以及原生模块通过迭代器协议暴露的序列。
+
+迭代器语义（与 Python 生成器/迭代器一致）：
+- **单遍、单向**：元素只能消费一次；耗尽后再迭代得到空序列，不会重新开始。
+- **惰性**：元素在每次 for-in 推进时才计算，迭代器被提前放弃（`break`、
+  `continue` 后循环退出、迭代器被垃圾回收）时剩余元素永不计算。
+- **for-in 直接消费**：`for m : re.findIter(...) { ... }` 合法且为推荐用法。
+- `break` / `continue` 语义与列表迭代一致：`break` 跳出整个循环并放弃迭代器；
+  `continue` 前进到下一个元素。
+
+```al
+# 惰性管道：filter/map 不会物化中间列表
+s = 0
+for x : filter(function(n) { return n % 2 == 0 }, range(10)) {
+  s = s + x        # 累加 0..9 中的偶数
+}
+<: s                # 20
+```
+
+原生模块可按与上述一致的迭代器协议暴露惰性序列（元素逐个产生、单遍消费、
+提前放弃即不再计算）；迭代器对象被垃圾回收时其持有的原生资源由运行时
+保证释放。
+
 #### 5.2.3 数值范围循环 (for i : range(...))
 
 `for x : range(...)` 遍历整数序列，用于替代"初始化 + 条件 + 自增"的手写 `while` 计数循环。序号变量由 range 序列提供，循环体无需手动增量：
@@ -5653,7 +5693,7 @@ function RecvAll(conn) {
 
 **签名**：`(conn: obj) -> void`
 
-**行为**：关闭连接 fd，释放 `SocketContext`，清除 `conn.__ctx__`。幂等。
+**行为**：关闭连接 fd，释放 `SocketContext`，清除 `conn.__ctx__`。对已关闭的连接重复关闭为幂等空操作。
 
 **协程要求**：同步函数
 
@@ -5661,7 +5701,7 @@ function RecvAll(conn) {
 
 | 异常 | 触发条件 |
 |---|---|
-| `TypeError` | 参数类型不匹配（§12.3.0 通用约定） |
+| `TypeError` | 参数类型不匹配（§12.3.0 通用约定）；或 `conn` 不是 `tcpConnect` 返回的连接对象（如普通 dict——连接对象关闭后内部标记 `__closed__`，重复关闭走幂等路径） |
 
 ##### `socket.udpBind(host, port)`
 

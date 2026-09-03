@@ -59,6 +59,7 @@ typedef enum {
   LANG_SLOT_VOID = 7,
   LANG_SLOT_FUNCTION = 8,
   LANG_SLOT_BYTES = 9,
+  LANG_SLOT_ITERATOR = 10,
 } LangSlotType;
 
 // ---------- Slot value struct ----------
@@ -141,6 +142,17 @@ struct LangModuleApi {
   LangSlot (*MakeList)(LangModuleApi *api);
   LangSlot (*MakeDict)(LangModuleApi *api);
   LangSlot (*MakeSet)(LangModuleApi *api);
+
+  // Create a lazy, callback-driven iterator consumable by for-in (SPEC
+  // iterator semantics for fs.walk / re.findIter / file f.iter). The module
+  // owns nativeCtx; the VM invokes next once per element (out filled with the
+  // produced value; return false when exhausted) and invokes destroy exactly
+  // once when the iterator object is garbage collected. Contract: values
+  // produced by next must be freshly created GC objects or value slots —
+  // nativeCtx must NOT hold GC references (the VM does not trace through it).
+  LangSlot (*MakeNativeIterator)(LangModuleApi *api, void *nativeCtx,
+                                 bool (*next)(void *nativeCtx, LangSlot *out),
+                                 void (*destroy)(void *nativeCtx));
 
   // Container manipulation
   void (*ListAppend)(LangModuleApi *api, LangSlot *list, LangSlot elem);

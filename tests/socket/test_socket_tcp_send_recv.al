@@ -37,9 +37,9 @@ assert(type(result).name == "str" || result == void)
 
 # --- tcpSend error paths (SPEC §12.3.2: TypeError) ---
 
-function ExpectSendTypeError(callable) {
+function ExpectSendTypeError(thunk) {
     try {
-        callable()
+        thunk()
         return "should_have_thrown"
     } catch e : TypeError {
         return "type_error"

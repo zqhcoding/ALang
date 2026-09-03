@@ -57,6 +57,7 @@ INSTRUCTION(NewObject)   // Create a new object instance from class.
 INSTRUCTION(LoadAttr)    // Load attribute from object (obj.attr).
 INSTRUCTION(StoreAttr)   // Store attribute to object (obj.attr = val).
 INSTRUCTION(LoadSubscript) // Load element from array/list/string (arr[index] / str[index]).
+INSTRUCTION(ForInAdvance)  // for-in loop head: pop [iter, idx]; push [elem, newIdx] or jump (offset = exit target).
 INSTRUCTION(StoreSubscript) // Store element to array/list (arr[index] = val).
 INSTRUCTION(LoadSlice)    // Load slice from array/string (arr[start:end] / str[start:end]).
 INSTRUCTION(StoreSlice)   // Store slice to array/list (arr[start:end] = val).

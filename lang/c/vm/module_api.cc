@@ -244,6 +244,15 @@ Slot ConvertLangSlotToVmSlot(VM *vm, const LangSlot &aslot) {
       auto *obj = static_cast<Object *>(aslot.value.objVal);
       return Slot::MakeObject(obj);
     }
+    case LANG_SLOT_ITERATOR: {
+      auto *it = static_cast<Iterator *>(aslot.value.ptrVal);
+      if (it == nullptr) {
+        return Slot::Void();
+      }
+      // The slot hands its initial GC reference to the VM value (same
+      // lifetime pattern as LANG_SLOT_OBJECT).
+      return Slot::MakeIterator(it);
+    }
     case LANG_SLOT_FUNCTION: {
       auto *ref = static_cast<LangFuncRef *>(aslot.value.ptrVal);
       if (ref == nullptr) {
@@ -408,6 +417,26 @@ static LangSlot ApiMakeSet(LangModuleApi *api) {
   result.type = LANG_SLOT_OBJECT;
   result.value.objVal = obj;
   GcRef(reinterpret_cast<GcHeader *>(obj));
+  return result;
+}
+
+static LangSlot ApiMakeNativeIterator(LangModuleApi *api, void *nativeCtx,
+                                      bool (*next)(void *nativeCtx, LangSlot *out),
+                                      void (*destroy)(void *nativeCtx)) {
+  (void)api;
+  auto *it = GcNew<Iterator>();
+  it->kind = IteratorNative;
+  it->container = nullptr;
+  it->index = 0;
+  it->nativeCtx = nativeCtx;
+  it->nativeNext = next;
+  it->nativeDestroy = destroy;
+  // The returned slot holds the iterator's initial GC reference (matching the
+  // list()/set()/dict() pattern; for-in / slot lifetime manages the rest).
+  LangSlot result;
+  result.type = LANG_SLOT_ITERATOR;
+  result.value.ptrVal = it;
+  GcRef(reinterpret_cast<GcHeader *>(it));
   return result;
 }
 
@@ -1122,6 +1151,7 @@ void PopulateModuleApi(LangModuleApi *api, VM *vm, Object *namespaceObj) {
   api->MakeList = ApiMakeList;
   api->MakeDict = ApiMakeDict;
   api->MakeSet = ApiMakeSet;
+  api->MakeNativeIterator = ApiMakeNativeIterator;
   api->ListAppend = ApiListAppend;
   api->DictPut = ApiDictPut;
   api->SetAdd = ApiSetAdd;

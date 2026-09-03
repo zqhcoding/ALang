@@ -3169,89 +3169,108 @@ bool Compiler::CompileFor(StmtConstPtr stmt) {
   // Loop start position
   const auto loopStartIndex = CurrentCode().insts.size();
 
-  // Check loop condition
-  InstCall loadIdx = {.inst = Inst_LoadLocal,
-                      .offset = idxIndex,
-                      .lineno = lineno,
-                      .colStart = element->columnStart,
-                      .colLen = forColLen};
-  AddInstruction(loadIdx);
-  if (isReversed) {
-    // idx >= 0
-    InstCall loadZeroCheck = {.inst = Inst_LoadConst,
-                              .offset = static_cast<ssize_t>(constantPool(CurrentCodeIndex()).size()),
-                              .lineno = lineno,
-                              .colStart = element->columnStart,
-                              .colLen = forColLen};
-    Constant zeroConstCheck;
-    zeroConstCheck.type = ConstType_int;
-    zeroConstCheck.value.int_ = 0;
-    constantPool(CurrentCodeIndex()).emplace_back(zeroConstCheck);
-    AddInstruction(loadZeroCheck);
-    InstCall compare = {.inst = Inst_Compare,
-                        .offset = OpId_GreaterEqual,
-                        .lineno = lineno,
-                        .colStart = element->columnStart,
-                        .colLen = forColLen};
-    AddInstruction(compare);
-  } else if (lenHoisted) {
-    // T8: idx < __for_len_<elem>  (cheap LoadLocal instead of LoadAttr)
-    InstCall loadLen = {.inst = Inst_LoadLocal,
-                        .offset = lenIdx,
-                        .lineno = lineno,
-                        .colStart = element->columnStart,
-                        .colLen = forColLen};
-    AddInstruction(loadLen);
-    InstCall compare = {.inst = Inst_Compare,
-                        .offset = OpId_LessThan,
-                        .lineno = lineno,
-                        .colStart = element->columnStart,
-                        .colLen = forColLen};
-    AddInstruction(compare);
-  } else {
-    // idx < array.len
+  // T10: Unified for-in loop head for the generic (non-T8-hoisted, forward)
+  // path. The ForInAdvance instruction pops [iter, idx] and pushes
+  // [elem, newIdx], dispatching at runtime between the SlotIterator protocol
+  // (native generators, map/filter chains) and the legacy container shapes
+  // (List/String/Bytes, with LoadSubscript-identical element access). The
+  // cursor lives in the same hidden idx local, so continue lands on the loop
+  // head and break falls out of the exit jump patched below.
+  ssize_t pendingJumpFalseIndex = -1;     // legacy condition path
+  ssize_t pendingForInAdvanceIndex = -1;  // T10 unified path
+  if (!isReversed && !lenHoisted) {
     EmitIteratorLoad();
-    ssize_t lenSymIndex = FindSymbolIndex("len");
-    if (lenSymIndex == -1) {
-      lenSymIndex = AddSymbol("len");
+    InstCall loadIdx = {.inst = Inst_LoadLocal,
+                        .offset = idxIndex,
+                        .lineno = lineno,
+                        .colStart = element->columnStart,
+                        .colLen = forColLen};
+    AddInstruction(loadIdx);
+    InstCall forInAdvance = {.inst = Inst_ForInAdvance,
+                             .offset = 0,  // patched to the loop exit below
+                             .lineno = lineno,
+                             .colStart = element->columnStart,
+                             .colLen = forColLen};
+    AddInstruction(forInAdvance);
+    pendingForInAdvanceIndex = CurrentCode().insts.size() - 1;
+    InstCall storeIdxNew = {.inst = Inst_StoreLocal,
+                            .offset = idxIndex,
+                            .lineno = lineno,
+                            .colStart = element->columnStart,
+                            .colLen = forColLen};
+    AddInstruction(storeIdxNew);
+    InstCall storeElem = {.inst = Inst_StoreLocal,
+                          .offset = elemIndex,
+                          .lineno = lineno,
+                          .colStart = element->columnStart,
+                          .colLen = forColLen};
+    AddInstruction(storeElem);
+  } else {
+    // Legacy loop head: condition check
+    InstCall loadIdx = {.inst = Inst_LoadLocal,
+                        .offset = idxIndex,
+                        .lineno = lineno,
+                        .colStart = element->columnStart,
+                        .colLen = forColLen};
+    AddInstruction(loadIdx);
+    if (isReversed) {
+      // idx >= 0
+      InstCall loadZeroCheck = {.inst = Inst_LoadConst,
+                                .offset = static_cast<ssize_t>(constantPool(CurrentCodeIndex()).size()),
+                                .lineno = lineno,
+                                .colStart = element->columnStart,
+                                .colLen = forColLen};
+      Constant zeroConstCheck;
+      zeroConstCheck.type = ConstType_int;
+      zeroConstCheck.value.int_ = 0;
+      constantPool(CurrentCodeIndex()).emplace_back(zeroConstCheck);
+      AddInstruction(loadZeroCheck);
+      InstCall compare = {.inst = Inst_Compare,
+                          .offset = OpId_GreaterEqual,
+                          .lineno = lineno,
+                          .colStart = element->columnStart,
+                          .colLen = forColLen};
+      AddInstruction(compare);
+    } else {
+      // T8 hoisted: idx < __for_len_<elem>  (cheap LoadLocal instead of LoadAttr)
+      InstCall loadLen = {.inst = Inst_LoadLocal,
+                          .offset = lenIdx,
+                          .lineno = lineno,
+                          .colStart = element->columnStart,
+                          .colLen = forColLen};
+      AddInstruction(loadLen);
+      InstCall compare = {.inst = Inst_Compare,
+                          .offset = OpId_LessThan,
+                          .lineno = lineno,
+                          .colStart = element->columnStart,
+                          .colLen = forColLen};
+      AddInstruction(compare);
     }
-    InstCall loadAttr = {.inst = Inst_LoadAttr,
-                         .offset = lenSymIndex,
+
+    InstCall jumpFalseInst = {
+      .inst = Inst_JumpFalse, .offset = 0, .lineno = lineno, .colStart = element->columnStart, .colLen = forColLen};
+    AddInstruction(jumpFalseInst);
+    pendingJumpFalseIndex = CurrentCode().insts.size() - 1;
+
+    // Load array element: array[index]
+    EmitIteratorLoad();
+    InstCall loadIdx2 = {.inst = Inst_LoadLocal,
+                         .offset = idxIndex,
                          .lineno = lineno,
                          .colStart = element->columnStart,
                          .colLen = forColLen};
-    AddInstruction(loadAttr);
-    InstCall compare = {.inst = Inst_Compare,
-                        .offset = OpId_LessThan,
-                        .lineno = lineno,
-                        .colStart = element->columnStart,
-                        .colLen = forColLen};
-    AddInstruction(compare);
+    AddInstruction(loadIdx2);
+    InstCall loadSubscript = {
+      .inst = Inst_LoadSubscript, .offset = 0, .lineno = lineno, .colStart = element->columnStart, .colLen = forColLen};
+    AddInstruction(loadSubscript);
+
+    InstCall storeElem = {.inst = Inst_StoreLocal,
+                          .offset = elemIndex,
+                          .lineno = lineno,
+                          .colStart = element->columnStart,
+                          .colLen = forColLen};
+    AddInstruction(storeElem);
   }
-
-  InstCall jumpFalseInst = {
-    .inst = Inst_JumpFalse, .offset = 0, .lineno = lineno, .colStart = element->columnStart, .colLen = forColLen};
-  AddInstruction(jumpFalseInst);
-  const auto pendingJumpFalseIndex = CurrentCode().insts.size() - 1;
-
-  // Load array element: array[index]
-  EmitIteratorLoad();
-  InstCall loadIdx2 = {.inst = Inst_LoadLocal,
-                       .offset = idxIndex,
-                       .lineno = lineno,
-                       .colStart = element->columnStart,
-                       .colLen = forColLen};
-  AddInstruction(loadIdx2);
-  InstCall loadSubscript = {
-    .inst = Inst_LoadSubscript, .offset = 0, .lineno = lineno, .colStart = element->columnStart, .colLen = forColLen};
-  AddInstruction(loadSubscript);
-
-  InstCall storeElem = {.inst = Inst_StoreLocal,
-                        .offset = elemIndex,
-                        .lineno = lineno,
-                        .colStart = element->columnStart,
-                        .colLen = forColLen};
-  AddInstruction(storeElem);
 
   pendingBreakJumps_.emplace_back(std::vector<size_t>());
   pendingContinueJumps_.emplace_back(std::vector<size_t>());
@@ -3260,39 +3279,45 @@ bool Compiler::CompileFor(StmtConstPtr stmt) {
     CallStmtHandler(body[i]);
   }
 
-  // Update counter (this is where continue jumps to)
-  const auto incrementIndex = CurrentCode().insts.size();
-  InstCall loadIdx3 = {.inst = Inst_LoadLocal,
-                       .offset = idxIndex,
-                       .lineno = lineno,
-                       .colStart = element->columnStart,
-                       .colLen = forColLen};
-  AddInstruction(loadIdx3);
-  InstCall loadOneBC = {.inst = Inst_LoadConst,
-                        .offset = static_cast<ssize_t>(constantPool(CurrentCodeIndex()).size()),
-                        .lineno = lineno,
-                        .colStart = element->columnStart,
-                        .colLen = forColLen};
-  Constant oneConstBC;
-  oneConstBC.type = ConstType_int;
-  oneConstBC.value.int_ = 1;
-  constantPool(CurrentCodeIndex()).emplace_back(oneConstBC);
-  AddInstruction(loadOneBC);
-  if (isReversed) {
-    InstCall decOne = {
-      .inst = Inst_BinarySub, .offset = 0, .lineno = lineno, .colStart = element->columnStart, .colLen = forColLen};
-    AddInstruction(decOne);
-  } else {
-    InstCall incOne = {
-      .inst = Inst_BinaryAdd, .offset = 0, .lineno = lineno, .colStart = element->columnStart, .colLen = forColLen};
-    AddInstruction(incOne);
+  // Update counter (this is where continue jumps to on the legacy paths).
+  // The T10 unified path advances the cursor inside ForInAdvance, so continue
+  // lands directly on the loop head.
+  size_t continueTarget = loopStartIndex;
+  if (isReversed || lenHoisted) {
+    const auto incrementIndex = CurrentCode().insts.size();
+    continueTarget = incrementIndex;
+    InstCall loadIdx3 = {.inst = Inst_LoadLocal,
+                         .offset = idxIndex,
+                         .lineno = lineno,
+                         .colStart = element->columnStart,
+                         .colLen = forColLen};
+    AddInstruction(loadIdx3);
+    InstCall loadOneBC = {.inst = Inst_LoadConst,
+                          .offset = static_cast<ssize_t>(constantPool(CurrentCodeIndex()).size()),
+                          .lineno = lineno,
+                          .colStart = element->columnStart,
+                          .colLen = forColLen};
+    Constant oneConstBC;
+    oneConstBC.type = ConstType_int;
+    oneConstBC.value.int_ = 1;
+    constantPool(CurrentCodeIndex()).emplace_back(oneConstBC);
+    AddInstruction(loadOneBC);
+    if (isReversed) {
+      InstCall decOne = {
+        .inst = Inst_BinarySub, .offset = 0, .lineno = lineno, .colStart = element->columnStart, .colLen = forColLen};
+      AddInstruction(decOne);
+    } else {
+      InstCall incOne = {
+        .inst = Inst_BinaryAdd, .offset = 0, .lineno = lineno, .colStart = element->columnStart, .colLen = forColLen};
+      AddInstruction(incOne);
+    }
+    InstCall storeIdx2 = {.inst = Inst_StoreLocal,
+                          .offset = idxIndex,
+                          .lineno = lineno,
+                          .colStart = element->columnStart,
+                          .colLen = forColLen};
+    AddInstruction(storeIdx2);
   }
-  InstCall storeIdx2 = {.inst = Inst_StoreLocal,
-                        .offset = idxIndex,
-                        .lineno = lineno,
-                        .colStart = element->columnStart,
-                        .colLen = forColLen};
-  AddInstruction(storeIdx2);
 
   InstCall jumpBack = {.inst = Inst_Jump,
                        .offset = static_cast<ssize_t>(loopStartIndex),
@@ -3301,15 +3326,21 @@ bool Compiler::CompileFor(StmtConstPtr stmt) {
                        .colLen = forColLen};
   AddInstruction(jumpBack);
 
-  CurrentCode().insts[pendingJumpFalseIndex].offset = CurrentCode().insts.size();
+  const auto loopExitIndex = CurrentCode().insts.size();
+  if (pendingJumpFalseIndex >= 0) {
+    CurrentCode().insts[pendingJumpFalseIndex].offset = loopExitIndex;
+  }
+  if (pendingForInAdvanceIndex >= 0) {
+    CurrentCode().insts[pendingForInAdvanceIndex].offset = loopExitIndex;
+  }
 
   auto &breakJumps = pendingBreakJumps_.back();
   for (size_t jumpIdx : breakJumps) {
-    CurrentCode().insts[jumpIdx].offset = CurrentCode().insts.size();
+    CurrentCode().insts[jumpIdx].offset = loopExitIndex;
   }
   auto &continueJumps = pendingContinueJumps_.back();
   for (size_t jumpIdx : continueJumps) {
-    CurrentCode().insts[jumpIdx].offset = incrementIndex;
+    CurrentCode().insts[jumpIdx].offset = continueTarget;
   }
   pendingBreakJumps_.pop_back();
   pendingContinueJumps_.pop_back();

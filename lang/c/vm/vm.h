@@ -995,6 +995,7 @@ enum IteratorKind {
   IteratorZip,       // wraps N source iterators, yields lists of values
   IteratorMap,       // wraps a function + N source iterators
   IteratorFilter,    // wraps a predicate function + source iterator
+  IteratorNative,    // callback-driven generator created via module_api
 };
 
 // Iterator object: GC-managed lazy iterator backing the iter()/next() protocol.
@@ -1009,6 +1010,23 @@ struct Iterator {
   // Extra slots referenced by the iterator (callables for map/filter, source
   // iterators for enumerate/zip). GcRef'd/GcUnref'd manually.
   std::vector<Slot, SlabAlloc<Slot>> slots;
+  // Native generator source (IteratorNative only), created via the module_api
+  // MakeNativeIterator entry. The module owns nativeCtx; the VM invokes next
+  // on each advance and destroy exactly once when the iterator is collected.
+  // Contract: slots produced by next must be freshly created GC objects or
+  // value slots — the nativeCtx must NOT hold GC references (the VM does not
+  // trace through it).
+  void *nativeCtx{nullptr};
+  bool (*nativeNext)(void *nativeCtx, LangSlot *out){nullptr};
+  void (*nativeDestroy)(void *nativeCtx){nullptr};
+
+  ~Iterator() {
+    if (kind == IteratorNative && nativeDestroy != nullptr) {
+      void *ctx = nativeCtx;
+      nativeCtx = nullptr;
+      nativeDestroy(ctx);
+    }
+  }
 
   void Reset() {
     index = 0;
@@ -2136,6 +2154,7 @@ class VM {
   // method is not inherited or the layouts match at that index.
   size_t RemapAttrFlatIdx(size_t flatIdx, const Object *obj, size_t methodCodeIndex);
   void InstLoadSubscript(ssize_t offset);
+  void InstForInAdvance(ssize_t offset);
   void InstStoreSubscript(ssize_t offset);
   void InstLoadSlice(ssize_t offset);
   void InstStoreSlice(ssize_t offset);

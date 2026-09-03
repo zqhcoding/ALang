@@ -45,6 +45,62 @@ static LangSlot NativeMakeObject(LangModuleApi *api, LangSlot *args, int argc) {
   return obj;
 }
 
+// make_iter(n) — returns a lazy iterator yielding 0..n-1 via the
+// MakeNativeIterator module_api entry (callback-driven generator).
+struct NativeIterCtx {
+  int64_t cur;
+  int64_t end;
+};
+
+// Global counter of NativeIterCtx constructions and destroys: the .al test
+// asserts destroyed == created after GC churn, proving MakeNativeIterator's
+// destroy callback fires exactly once per iterator (no leak, no double-free).
+static int64_t g_iterCreated = 0;
+static int64_t g_iterDestroyed = 0;
+
+static bool NativeIterNext(void *userCtx, LangSlot *out) {
+  auto *c = static_cast<NativeIterCtx *>(userCtx);
+  if (c->cur >= c->end) {
+    return false;
+  }
+  out->type = LANG_SLOT_INT;
+  out->value.intVal = c->cur;
+  ++c->cur;
+  return true;
+}
+
+static void NativeIterDestroy(void *userCtx) {
+  free(static_cast<NativeIterCtx *>(userCtx));
+  ++g_iterDestroyed;
+}
+
+static LangSlot NativeMakeIter(LangModuleApi *api, LangSlot *args, int argc) {
+  if (argc < 1 || args[0].type != LANG_SLOT_INT) {
+    return api->MakeVoid();
+  }
+  auto *c = static_cast<NativeIterCtx *>(malloc(sizeof(NativeIterCtx)));
+  c->cur = 0;
+  c->end = args[0].value.intVal;
+  ++g_iterCreated;
+  return api->MakeNativeIterator(api, c, NativeIterNext, NativeIterDestroy);
+}
+
+// iter_created() / iter_destroyed() — expose the counters above so the .al
+// test can assert destroy ran exactly once per created iterator.
+static LangSlot NativeIterCreated(LangModuleApi *api, LangSlot *args, int argc) {
+  (void)api;
+  (void)args;
+  (void)argc;
+  return api->MakeInt(g_iterCreated);
+}
+
+static LangSlot NativeIterDestroyed(LangModuleApi *api, LangSlot *args, int argc) {
+  (void)api;
+  (void)args;
+  (void)argc;
+  return api->MakeInt(g_iterDestroyed);
+}
+
 // make_big_list(n) — creates a list with n elements (GC/memory test)
 static LangSlot NativeMakeBigList(LangModuleApi *api, LangSlot *args, int argc) {
   int64_t n = (argc > 0 && args[0].type == LANG_SLOT_INT) ? args[0].value.intVal : 10;
@@ -464,6 +520,9 @@ AL_API int LangModuleInit(LangModuleApi *api) {
   api->RegisterFunction(api, "MakeList", (LangNativeFunc)NativeMakeList, 0);
   // Extended GC test functions
   api->RegisterFunction(api, "make_object", (LangNativeFunc)NativeMakeObject, 0);
+  api->RegisterFunction(api, "make_iter", (LangNativeFunc)NativeMakeIter, 1);
+  api->RegisterFunction(api, "iter_created", (LangNativeFunc)NativeIterCreated, 0);
+  api->RegisterFunction(api, "iter_destroyed", (LangNativeFunc)NativeIterDestroyed, 0);
   api->RegisterFunction(api, "make_big_list", (LangNativeFunc)NativeMakeBigList, 1);
   api->RegisterFunction(api, "make_big_string", (LangNativeFunc)NativeMakeBigString, 1);
   api->RegisterFunction(api, "make_dict", (LangNativeFunc)NativeMakeDict, 1);

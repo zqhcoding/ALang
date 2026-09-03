@@ -72,6 +72,11 @@ static void RemapInstructionTargets(std::vector<InstCall> *insts, const std::vec
         inst.offset = RemapTarget(inst.offset, boundaryMap);
         break;
       }
+      case Inst_ForInAdvance: {
+        // offset is the loop-exit instruction index (jump target).
+        inst.offset = RemapTarget(inst.offset, boundaryMap);
+        break;
+      }
       case Inst_CompareJumpTrue:
       case Inst_CompareJumpFalse: {
         const auto packed = static_cast<uint64_t>(inst.offset);

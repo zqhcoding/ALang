@@ -8,9 +8,9 @@ import sys
 
 # --- dnsResolve error paths (SPEC §12.3.2: TypeError) ---
 
-function ExpectDnsTypeError(callable) {
+function ExpectDnsTypeError(thunk) {
     try {
-        callable()
+        thunk()
         return "should_have_thrown"
     } catch e : TypeError {
         return "type_error"
@@ -36,9 +36,9 @@ assert(c5.result == "type_error", "dnsResolve() should throw TypeError, got: " +
 
 # --- tcpListen error paths (SPEC §12.3.2: TypeError on type/arg mismatch) ---
 
-function ExpectListenTypeError(callable) {
+function ExpectListenTypeError(thunk) {
     try {
-        callable()
+        thunk()
         return "should_have_thrown"
     } catch e : TypeError {
         return "type_error"
@@ -61,9 +61,9 @@ assert(c9.result == "type_error", "tcpListen() should throw TypeError, got: " + 
 
 # --- tcpConnect error paths (SPEC §12.3.2: TypeError) ---
 
-function ExpectConnectTypeError(callable) {
+function ExpectConnectTypeError(thunk) {
     try {
-        callable()
+        thunk()
         return "should_have_thrown"
     } catch e : TypeError {
         return "type_error"
@@ -86,9 +86,9 @@ assert(c13.result == "type_error", "tcpConnect() should throw TypeError, got: " 
 
 # --- tcpSend error paths (SPEC §12.3.2: TypeError; BrokenPipeError on dead conn) ---
 
-function ExpectSendTypeError(callable) {
+function ExpectSendTypeError(thunk) {
     try {
-        callable()
+        thunk()
         return "should_have_thrown"
     } catch e : TypeError {
         return "type_error"
@@ -111,9 +111,9 @@ assert(c17.result == "type_error", "tcpSend() should throw TypeError, got: " + c
 
 # --- tcpRecv error paths (SPEC §12.3.2: TypeError) ---
 
-function ExpectRecvTypeError(callable) {
+function ExpectRecvTypeError(thunk) {
     try {
-        callable()
+        thunk()
         return "should_have_thrown"
     } catch e : TypeError {
         return "type_error"
@@ -130,9 +130,9 @@ assert(c19.result == "type_error", "tcpRecv() should throw TypeError, got: " + c
 
 # --- tcpClose error paths (SPEC §12.3.2 + §12.3.0: TypeError) ---
 
-function ExpectTcpCloseTypeError(callable) {
+function ExpectTcpCloseTypeError(thunk) {
     try {
-        callable()
+        thunk()
         return "should_have_thrown"
     } catch e : TypeError {
         return "type_error"
@@ -149,9 +149,9 @@ assert(c21.result == "type_error", "tcpClose() should throw TypeError, got: " + 
 
 # --- udpBind error paths (SPEC §12.3.2: TypeError) ---
 
-function ExpectUdpBindTypeError(callable) {
+function ExpectUdpBindTypeError(thunk) {
     try {
-        callable()
+        thunk()
         return "should_have_thrown"
     } catch e : TypeError {
         return "type_error"
@@ -174,9 +174,9 @@ assert(c25.result == "type_error", "udpBind() should throw TypeError, got: " + c
 
 # --- udpSendTo error paths (SPEC §12.3.2: TypeError; OSError on closed handle) ---
 
-function ExpectUdpSendTypeError(callable) {
+function ExpectUdpSendTypeError(thunk) {
     try {
-        callable()
+        thunk()
         return "should_have_thrown"
     } catch e : TypeError {
         return "type_error"
@@ -199,9 +199,9 @@ assert(c29.result == "type_error", "udpSendTo() should throw TypeError, got: " +
 
 # --- udpRecvFrom error paths (SPEC §12.3.2: TypeError) ---
 
-function ExpectUdpRecvTypeError(callable) {
+function ExpectUdpRecvTypeError(thunk) {
     try {
-        callable()
+        thunk()
         return "should_have_thrown"
     } catch e : TypeError {
         return "type_error"
@@ -221,9 +221,9 @@ assert(c31b.result == "type_error", "udpRecvFrom(void,timeout=1) should throw Ty
 
 # --- udpClose error paths (SPEC §12.3.2 + §12.3.0: TypeError) ---
 
-function ExpectUdpCloseTypeError(callable) {
+function ExpectUdpCloseTypeError(thunk) {
     try {
-        callable()
+        thunk()
         return "should_have_thrown"
     } catch e : TypeError {
         return "type_error"
