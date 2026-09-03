@@ -28,6 +28,7 @@ typedef int socklen_t;
 #endif
 
 static const char kCtxKey[] = "__ctx__";
+static const char kClosedKey[] = "__closed__";
 
 // Per-call cleanup passed to CoroBlockWithCleanup. VM shutdown invokes this
 // for HeapFrames abandoned in CORO_WAITING state, freeing the SocketContext
@@ -437,9 +438,14 @@ LangSlot SocketTcpSend(LangModuleApi *api, LangSlot *args, int argc) {
 
   LangSlot ctxSlot = api->GetAttr(api, args[0].value.objVal, kCtxKey);
   if (ctxSlot.type != LANG_SLOT_PTR) {
-    // The object is alive but tcpClose cleared __ctx__ — the connection is
-    // closed. SPEC sec.12.3.2 maps a send on a dead peer to BrokenPipeError.
-    api->ThrowTypedError(api, "BrokenPipeError", "tcpSend: connection is closed");
+    // Distinguish an already-closed connection (BrokenPipeError per SPEC
+    // §12.3.2) from an object that never was a connection (TypeError).
+    LangSlot closed = api->GetAttr(api, args[0].value.objVal, kClosedKey);
+    if (closed.type == LANG_SLOT_BOOL && closed.value.boolVal != 0) {
+      api->ThrowTypedError(api, "BrokenPipeError", "tcpSend: connection is closed");
+      return api->MakeVoid();
+    }
+    api->ThrowTypedError(api, "TypeError", "tcpSend requires a connection object (from tcpConnect)");
     return api->MakeVoid();
   }
   SocketContext *ctx = static_cast<SocketContext *>(ctxSlot.value.ptrVal);
@@ -600,21 +606,28 @@ LangSlot SocketTcpClose(LangModuleApi *api, LangSlot *args, int argc) {
 
   LangSlot ctxSlot = api->GetAttr(api, args[0].value.objVal, kCtxKey);
   if (ctxSlot.type != LANG_SLOT_PTR) {
+    // No live context: either an already-closed connection (tcpClose clears
+    // __ctx__ and sets __closed__ — idempotent no-op per SPEC) or an object
+    // that never was a connection (TypeError per SPEC §12.3.0).
+    LangSlot closed = api->GetAttr(api, args[0].value.objVal, kClosedKey);
+    if (closed.type == LANG_SLOT_BOOL && closed.value.boolVal != 0) {
+      return api->MakeVoid();
+    }
+    api->ThrowTypedError(api, "TypeError", "tcpClose requires a connection object (from tcpConnect)");
     return api->MakeVoid();
   }
   SocketContext *ctx = static_cast<SocketContext *>(ctxSlot.value.ptrVal);
-  if (ctx == nullptr) {
-    return api->MakeVoid();
+  if (ctx != nullptr) {
+    if (ctx->handle != nullptr) {
+      int fd = static_cast<int>(reinterpret_cast<intptr_t>(ctx->handle));
+      api->UnwatchFd(api->GetEventLoop(), fd);
+      RawTcpClose(fd);
+      ctx->handle = nullptr;
+    }
+    SocketContextFree(ctx);
   }
-
-  if (ctx->handle != nullptr) {
-    int fd = static_cast<int>(reinterpret_cast<intptr_t>(ctx->handle));
-    api->UnwatchFd(api->GetEventLoop(), fd);
-    RawTcpClose(fd);
-    ctx->handle = nullptr;
-  }
-  SocketContextFree(ctx);
   api->SetAttr(api, args[0].value.objVal, kCtxKey, api->MakeVoid());
+  api->SetAttr(api, args[0].value.objVal, kClosedKey, api->MakeBool(1));
 
   return api->MakeVoid();
 }
