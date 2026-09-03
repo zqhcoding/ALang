@@ -14397,7 +14397,13 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
 
   // Track current coroutine for native module CoroBlock support
   currentCoro_ = hf;
-  ::lang::log::SetCoroutineId(reinterpret_cast<uint64_t>(hf));
+  // Assign a stable monotonic id on first slice (GC may reuse a freed
+  // coroutine's address for a later coroutine, so the pointer is ambiguous
+  // in logs; the sequence number is not).
+  if (hf->logCoroId == 0) {
+    hf->logCoroId = ++coroLogIdSeq_;
+  }
+  ::lang::log::SetCoroutineId(hf->logCoroId);
   LOG_V << "RunCoroSlice: hf=" << (void *)hf << " running (state=" << CoroStateStr(hf->state)
         << " maxInsts=" << maxInsts << ")";
 
@@ -15422,11 +15428,11 @@ Slot VM::RunCoroUntilDone(HeapFrame *hf) {
     }
   } catch (...) {
     currentCoro_ = savedCoro;
-    ::lang::log::SetCoroutineId(reinterpret_cast<uint64_t>(savedCoro));
+    ::lang::log::SetCoroutineId(savedCoro != nullptr ? savedCoro->logCoroId : 0);
     throw;
   }
   currentCoro_ = savedCoro;
-  ::lang::log::SetCoroutineId(reinterpret_cast<uint64_t>(savedCoro));
+  ::lang::log::SetCoroutineId(savedCoro != nullptr ? savedCoro->logCoroId : 0);
   LOG_D << "RunCoroUntilDone: hf=" << (void *)hf << " finished (state=" << CoroStateStr(hf->state)
         << ", readyQueue=" << (int)readyQueue_.size() << ")";
   // Capture the result BEFORE cleanup - the cleanup below GcUnref's (and may

@@ -1525,6 +1525,10 @@ struct HeapFrame : public GcHeader {
   std::vector<ExceptionHandler> exceptionHandlers;  // Persisted across coroutine slices
   Slot thrownValue;                // Exception value persisted across coroutine slices (for bare rethrow)
   Upvalue *openUpvalues{nullptr};  // Open upvalue chain persisted across coroutine slices
+  // Monotonic id for log-line C<id> tagging; lazily assigned on the first
+  // RunCoroSlice entry. Stable per coroutine instance (unlike the object
+  // address, which the GC may reuse for a later coroutine).
+  uint64_t logCoroId{0};
   HeapFrame() { refcount = 0; }
   ~HeapFrame() = default;
 };
@@ -2216,6 +2220,9 @@ class VM {
   // 0 = disarmed.
   uint64_t starvedStdinPollAtMs_{0};
   HeapFrame *currentCoro_ = nullptr;  // Tracks executing coroutine during RunCoroSlice
+  // Monotonic generator for HeapFrame::logCoroId (log C<id> tag); only touched
+  // on the VM thread, like currentCoro_.
+  uint64_t coroLogIdSeq_{0};
 
   // Watchdog hang-detection — opt-in via AL_VM_WATCHDOG=on. When active,
   // Heartbeat() is called at the top of every RunCoroUntilDone iteration.
