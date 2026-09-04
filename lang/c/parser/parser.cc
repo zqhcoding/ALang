@@ -15,6 +15,7 @@
  */
 
 #include <iomanip>
+#include <stdexcept>
 
 #include "common/common.h"
 #include "parser/ast_node.h"
@@ -2163,7 +2164,10 @@ StmtPtr Parser::ParseModule() {
       ss << "warning: can not handle token: " << ToString(tok);
     }
     ReportError(ss.str());
-    exit(EXIT_FAILURE);
+    if (exitOnParseError_) {
+      exit(EXIT_FAILURE);
+    }
+    throw std::runtime_error(ss.str());
   }
   return MakeModuleStmt(stmts);
 }

@@ -49,14 +49,26 @@ function TestPrintExpr() {
 r = TestPrintExpr()
 assert(r == 100)
 
-# printExpr returns void for undefined variable (or throws — impl-defined)
-# Some impls return void for undefined; others throw
+# printExpr returns void for undefined variable (SPEC sec.12.3.13)
+undef = debug.printExpr("undefined_variable_xyz")
+assert(undef == void, "undefined variable should evaluate to void, got: " + type(undef).name)
+
+# printExpr syntax error -> ValueError (SPEC)
 try {
-    undef = debug.printExpr("undefined_variable_xyz")
-    assert(undef == void || undef != void)  # either is acceptable
+    bad = debug.printExpr("x +* 3)")
+    assert(false, "syntax error should throw ValueError")
+} catch e : ValueError {
 } catch e {
-    # Throwing is also acceptable per impl
-    assert(true)
+    assert(false, "expected ValueError, got: " + type(e).name)
+}
+
+# printExpr runtime error propagates (SPEC: 1/0, arr[99] not swallowed)
+try {
+    boom = debug.printExpr("1/0")
+    assert(false, "runtime error should propagate")
+} catch e : ArithmeticError {
+} catch e {
+    assert(false, "expected ArithmeticError, got: " + type(e).name)
 }
 
 # printExpr with empty string returns void (or some sentinel)

@@ -41,7 +41,15 @@ class Parser {
   // Skip pool clearing in destructor (used for imported modules)
   void SetSkipPoolClear(bool skip) { skipPoolClear_ = skip; }
 
+  // Parse-failure policy. The default (true) preserves the historical
+  // behaviour for whole-program compilation: report and exit(EXIT_FAILURE).
+  // Embedded evaluation contexts (debug.printExpr, eval, ...) set this to
+  // false so a malformed expression throws std::runtime_error instead of
+  // killing the whole VM.
+  void SetExitOnParseError(bool exitOnError) { exitOnParseError_ = exitOnError; }
+
  private:
+  bool exitOnParseError_ = true;
   // Parse expression.
   ExprPtr ParseExpr();
   ExprPtr ParseLogicalOr();

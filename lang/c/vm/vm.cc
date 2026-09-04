@@ -3998,10 +3998,20 @@ Slot VM::EvalOrExec(const char *codeStr, Object *globalDict, Object *localDict, 
   }
 
   if (!fromCache) {
-    // Step 1: Lex + Parse + Compile
+    // Step 1: Lex + Parse + Compile. A malformed string must throw a
+    // RuntimeError (survivable, catchable by the evaluator's caller), never
+    // exit() the whole VM.
     auto *evalLexer = new lexer::Lexer(codeStr, "<eval>");
     auto *evalParser = new parser::Parser(evalLexer);
-    evalParser->ParseCode();
+    evalParser->SetExitOnParseError(false);
+    try {
+      evalParser->ParseCode();
+    } catch (std::exception &ex) {
+      delete evalParser;
+      delete evalLexer;
+      throw RuntimeError(std::string("eval: syntax error: ") + ex.what(), filename(), GetCurrentLineno(),
+                         GetCurrentColStart(), GetCurrentColLen());
+    }
     auto *evalCompiler = new compiler::Compiler(evalParser);
     evalCompiler->ImportSymbols(codes_[0].symbols);
     evalCompiler->setUseDictAccess(true);
@@ -4841,12 +4851,40 @@ Slot VM::EvalInFrame(int depth, const std::string &expr) {
   }
 
   Object *globalObj = f.moduleObject;
+  // Isolate the evaluation from the caller's exception handlers: without
+  // this, an exception inside the evaluated expression is routed directly to
+  // the invoking frame's try/catch by EvalOrExec's own handler search,
+  // bypassing printExpr's error mapping entirely.
+  std::vector<ExceptionHandler> savedHandlers = std::move(exceptionHandlers_);
+  exceptionHandlers_.clear();
   Slot result;
   try {
     result = EvalOrExec(expr.c_str(), globalObj, localsObj, true);
+  } catch (RuntimeError &ex) {
+    exceptionHandlers_ = std::move(savedHandlers);
+    // SPEC sec.12.3.13 error mapping:
+    //  - syntax errors (parse failures) surface as ValueError
+    //  - undefined variables evaluate to void (ALang resolves symbols at
+    //    compile time, so an unknown name surfaces as a compile error)
+    //  - real runtime errors (1/0, arr[99], ...) propagate unchanged
+    const std::string what = ex.what();
+    if (what.find("eval: syntax error") != std::string::npos) {
+      RuntimeError err("error: printExpr: invalid expression: " + expr, filename(), GetCurrentLineno(),
+                       GetCurrentColStart(), GetCurrentColLen());
+      err.setClassName("ValueError");
+      throw err;
+    }
+    if (what.find("not defined symbol") != std::string::npos) {
+      Slot s;
+      s = Slot::Void();
+      return s;
+    }
+    throw;
   } catch (...) {
-    result = Slot::Void();
+    exceptionHandlers_ = std::move(savedHandlers);
+    throw;
   }
+  exceptionHandlers_ = std::move(savedHandlers);
   return result;
 }
 
