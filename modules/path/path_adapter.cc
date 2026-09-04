@@ -4,7 +4,12 @@
 #include <string>
 #include <vector>
 #include <algorithm>
+#include <cstdio>
 #include <cstdlib>
+#ifndef _WIN32
+#include <pwd.h>
+#include <sys/types.h>
+#endif
 
 namespace fs = std::filesystem;
 
@@ -35,13 +40,17 @@ static std::string ToNative(const std::string &p) {
 // path.join(a, b, ...) — join path components
 LangSlot PathJoin(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 1) {
-    api->ThrowError(api, "join requires at least one argument");
+    api->ThrowTypedError(api, "TypeError", "join requires at least one argument");
     return api->MakeVoid();
   }
   fs::path result;
   for (int i = 0; i < argc; ++i) {
     if (args[i].type != LANG_SLOT_STRING) {
-      api->ThrowError(api, "join arguments must be strings");
+      api->ThrowTypedError(api, "TypeError", "join arguments must be strings");
+      return api->MakeVoid();
+    }
+    if (args[i].value.strVal[0] == '\0') {
+      api->ThrowTypedError(api, "ValueError", "join: path components must not be empty");
       return api->MakeVoid();
     }
     result /= fs::path(args[i].value.strVal);
@@ -52,10 +61,18 @@ LangSlot PathJoin(LangModuleApi *api, LangSlot *args, int argc) {
 // path.normalize(p) — collapse . and .., normalize separators
 LangSlot PathNormalize(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
-    api->ThrowError(api, "normalize requires a string argument");
+    api->ThrowTypedError(api, "TypeError", "normalize requires a string argument");
     return api->MakeVoid();
   }
   std::string result = fs::path(args[0].value.strVal).lexically_normal().string();
+  // SPEC sec.12.3.7: empty input normalizes to "." (lexically_normal of an
+  // empty path is empty); strip a trailing separator except for the root.
+  if (result.empty()) {
+    result = ".";
+  }
+  if (result.size() > 1 && result.back() == '/') {
+    result.pop_back();
+  }
   return api->MakeString(ToSlash(result).c_str());
 }
 
@@ -65,7 +82,7 @@ LangSlot PathResolve(LangModuleApi *api, LangSlot *args, int argc) {
   bool foundAbsolute = false;
   for (int i = argc - 1; i >= 0; --i) {
     if (args[i].type != LANG_SLOT_STRING) {
-      api->ThrowError(api, "resolve arguments must be strings");
+      api->ThrowTypedError(api, "TypeError", "resolve arguments must be strings");
       return api->MakeVoid();
     }
     fs::path p(args[i].value.strVal);
@@ -96,7 +113,7 @@ LangSlot PathResolve(LangModuleApi *api, LangSlot *args, int argc) {
 // path.relative(from, to) — compute relative path
 LangSlot PathRelative(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 2 || args[0].type != LANG_SLOT_STRING || args[1].type != LANG_SLOT_STRING) {
-    api->ThrowError(api, "relative requires two string arguments");
+    api->ThrowTypedError(api, "TypeError", "relative requires two string arguments");
     return api->MakeVoid();
   }
   fs::path from(args[0].value.strVal);
@@ -108,7 +125,7 @@ LangSlot PathRelative(LangModuleApi *api, LangSlot *args, int argc) {
 // path.dirname(p) — parent directory
 LangSlot PathDirName(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
-    api->ThrowError(api, "dirname requires a string argument");
+    api->ThrowTypedError(api, "TypeError", "dirname requires a string argument");
     return api->MakeVoid();
   }
   fs::path p(args[0].value.strVal);
@@ -124,7 +141,7 @@ LangSlot PathDirName(LangModuleApi *api, LangSlot *args, int argc) {
 // path.basename(p[, ext]) — filename, optionally strip ext
 LangSlot PathBaseName(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
-    api->ThrowError(api, "basename requires a string argument");
+    api->ThrowTypedError(api, "TypeError", "basename requires a string argument");
     return api->MakeVoid();
   }
   fs::path p(args[0].value.strVal);
@@ -142,7 +159,7 @@ LangSlot PathBaseName(LangModuleApi *api, LangSlot *args, int argc) {
 // path.extname(p) — extension (with leading dot)
 LangSlot PathExtName(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
-    api->ThrowError(api, "extname requires a string argument");
+    api->ThrowTypedError(api, "TypeError", "extname requires a string argument");
     return api->MakeVoid();
   }
   fs::path p(args[0].value.strVal);
@@ -152,7 +169,7 @@ LangSlot PathExtName(LangModuleApi *api, LangSlot *args, int argc) {
 // path.parse(p) — return dict with {root, dir, base, name, ext}
 LangSlot PathParse(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
-    api->ThrowError(api, "parse requires a string argument");
+    api->ThrowTypedError(api, "TypeError", "parse requires a string argument");
     return api->MakeVoid();
   }
   fs::path p(args[0].value.strVal);
@@ -173,39 +190,70 @@ LangSlot PathParse(LangModuleApi *api, LangSlot *args, int argc) {
 
 // path.format(parts) — inverse of parse, reconstruct path from dict
 // Note: ALang dict literals arrive as LANG_SLOT_OBJECT; GetAttr reads keys.
+// Fetch a dict field as a string. Missing key -> absent (present=false);
+// present but non-string -> ValueError per SPEC sec.12.3.7.
+static bool GetFormatField(LangModuleApi *api, void *parts, const char *name, std::string &out, bool &present) {
+  LangSlot slot = api->GetAttr(api, parts, name);
+  if (slot.type == LANG_SLOT_VOID) {
+    present = false;
+    out.clear();
+    return true;
+  }
+  if (slot.type != LANG_SLOT_STRING) {
+    std::string msg = std::string("format: dict field '") + name + "' must be a string";
+    api->ThrowTypedError(api, "ValueError", msg.c_str());
+    return false;
+  }
+  present = true;
+  out = slot.value.strVal;
+  return true;
+}
+
+// path.format(parts) — inverse of parse, reconstruct path from dict.
+// Field values that are present but not strings raise ValueError; absent
+// fields are simply omitted from the reconstruction.
 LangSlot PathFormat(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 1 || args[0].type != LANG_SLOT_OBJECT) {
-    api->ThrowError(api, "format requires a dict argument");
+    api->ThrowTypedError(api, "TypeError", "format requires a dict argument");
     return api->MakeVoid();
   }
 
   void *parts = args[0].value.objVal;
 
-  // If 'base' is present, use it directly
-  LangSlot baseSlot = api->GetAttr(api, parts, "base");
-  if (baseSlot.type == LANG_SLOT_STRING && baseSlot.value.strVal[0] != '\0') {
-    LangSlot dirSlot = api->GetAttr(api, parts, "dir");
-    if (dirSlot.type == LANG_SLOT_STRING && dirSlot.value.strVal[0] != '\0') {
-      fs::path result = fs::path(dirSlot.value.strVal) / baseSlot.value.strVal;
+  std::string base, dir, name, ext;
+  bool hasBase = false, hasDir = false, hasName = false, hasExt = false;
+  if (!GetFormatField(api, parts, "base", base, hasBase)) {
+    return api->MakeVoid();
+  }
+  if (!GetFormatField(api, parts, "dir", dir, hasDir)) {
+    return api->MakeVoid();
+  }
+  if (!GetFormatField(api, parts, "name", name, hasName)) {
+    return api->MakeVoid();
+  }
+  if (!GetFormatField(api, parts, "ext", ext, hasExt)) {
+    return api->MakeVoid();
+  }
+
+  // If 'base' is present and non-empty, use it directly
+  if (hasBase && !base.empty()) {
+    if (hasDir && !dir.empty()) {
+      fs::path result = fs::path(dir) / base;
       return api->MakeString(ToSlash(result.string()).c_str());
     }
-    return api->MakeString(baseSlot.value.strVal);
+    return api->MakeString(base.c_str());
   }
 
   // Otherwise, reconstruct from name + ext
-  LangSlot nameSlot = api->GetAttr(api, parts, "name");
-  LangSlot extSlot = api->GetAttr(api, parts, "ext");
   std::string filename;
-  if (nameSlot.type == LANG_SLOT_STRING) {
-    filename = nameSlot.value.strVal;
+  if (hasName) {
+    filename = name;
   }
-  if (extSlot.type == LANG_SLOT_STRING) {
-    filename += extSlot.value.strVal;
+  if (hasExt) {
+    filename += ext;
   }
-
-  LangSlot dirSlot = api->GetAttr(api, parts, "dir");
-  if (dirSlot.type == LANG_SLOT_STRING && dirSlot.value.strVal[0] != '\0') {
-    fs::path result = fs::path(dirSlot.value.strVal) / filename;
+  if (hasDir && !dir.empty()) {
+    fs::path result = fs::path(dir) / filename;
     return api->MakeString(ToSlash(result.string()).c_str());
   }
   return api->MakeString(filename.c_str());
@@ -214,7 +262,7 @@ LangSlot PathFormat(LangModuleApi *api, LangSlot *args, int argc) {
 // path.isAbsolute(p) — check if path is absolute
 LangSlot PathIsAbsolute(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
-    api->ThrowError(api, "isAbsolute requires a string argument");
+    api->ThrowTypedError(api, "TypeError", "isAbsolute requires a string argument");
     return api->MakeVoid();
   }
   fs::path p(args[0].value.strVal);
@@ -224,7 +272,7 @@ LangSlot PathIsAbsolute(LangModuleApi *api, LangSlot *args, int argc) {
 // path.toSlash(p) — convert OS-native to forward slash
 LangSlot PathToSlash(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
-    api->ThrowError(api, "toSlash requires a string argument");
+    api->ThrowTypedError(api, "TypeError", "toSlash requires a string argument");
     return api->MakeVoid();
   }
   return api->MakeString(ToSlash(args[0].value.strVal).c_str());
@@ -233,7 +281,7 @@ LangSlot PathToSlash(LangModuleApi *api, LangSlot *args, int argc) {
 // path.fromSlash(p) — convert forward slash to OS-native
 LangSlot PathFromSlash(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
-    api->ThrowError(api, "fromSlash requires a string argument");
+    api->ThrowTypedError(api, "TypeError", "fromSlash requires a string argument");
     return api->MakeVoid();
   }
   return api->MakeString(ToNative(args[0].value.strVal).c_str());
@@ -242,7 +290,7 @@ LangSlot PathFromSlash(LangModuleApi *api, LangSlot *args, int argc) {
 // path.expanduser(p) — expand ~ to home directory (pure getenv, no fs access)
 LangSlot PathExpandUser(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
-    api->ThrowError(api, "expanduser requires a string argument");
+    api->ThrowTypedError(api, "TypeError", "expandUser requires a string argument");
     return api->MakeVoid();
   }
   const char *path = args[0].value.strVal;
@@ -270,16 +318,31 @@ LangSlot PathExpandUser(LangModuleApi *api, LangSlot *args, int argc) {
       home = getenv("USERPROFILE");
     }
 #endif
-    if (home != nullptr) {
-      homeDir = home;
+    if (home == nullptr) {
+      // SPEC sec.12.3.7: no silent passthrough when the home directory
+      // cannot be determined.
+      api->ThrowTypedError(api, "OSError", "expandUser: cannot determine home directory");
+      return api->MakeString("");
     }
+    homeDir = home;
+  } else {
+#ifdef _WIN32
+    // SPEC sec.12.3.7: ~user lookup requires the POSIX passwd database.
+    api->ThrowTypedError(api, "OSError", "expandUser: ~user expansion is not supported on Windows");
+    return api->MakeString("");
+#else
+    errno = 0;
+    struct passwd *pw = getpwnam(userPart.c_str());
+    if (pw == nullptr || pw->pw_dir == nullptr || pw->pw_dir[0] == '\0') {
+      std::string msg = "expandUser: unknown user '" + userPart + "'";
+      api->ThrowTypedError(api, "OSError", msg.c_str());
+      return api->MakeString("");
+    }
+    homeDir = pw->pw_dir;
+#endif
   }
-  // Note: ~user lookup requires passwd (POSIX only) — not implemented for purity.
-  // Users should use os.getCwd() + path.join() for ~user expansion.
 
-  if (!homeDir.empty()) {
-    result = homeDir + (slashPos == std::string::npos ? "" : result.substr(slashPos));
-  }
+  result = homeDir + (slashPos == std::string::npos ? "" : result.substr(slashPos));
   return api->MakeString(ToSlash(result).c_str());
 }
 
@@ -311,8 +374,8 @@ static std::vector<std::string> SplitSegments(const std::string &p) {
 // Empty result when no segment sequence is shared. Trailing separator is
 // omitted so the value composes with path.join.
 LangSlot PathCommonPath(LangModuleApi *api, LangSlot *args, int argc) {
-  if (argc < 1) {
-    api->ThrowTypedError(api, "TypeError", "commonPath requires at least one path");
+  if (argc < 2) {
+    api->ThrowTypedError(api, "TypeError", "commonPath requires at least two paths");
     return api->MakeVoid();
   }
   std::vector<std::vector<std::string>> all;

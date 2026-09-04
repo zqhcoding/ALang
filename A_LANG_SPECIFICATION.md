@@ -8753,9 +8753,9 @@ import path
 | `a` | str | 是 | 路径 1 |
 | `b` | str | 是 | 路径 2 |
 
-**返回值**：`bool` — 词法归一化后两路径是否相同（不访问 fs，不解析符号链接）
+**返回值**：`bool` — 两路径是否指向同一文件（基于 `weakly_canonical` 比较）
 
-**行为**：分别对两路径调用 `lexically_normal()` 后比较字符串相等。
+**行为**：分别对两路径调用 `std::filesystem::weakly_canonical()` 后比较结果相等。**访问文件系统**：规范化过程会解析路径中存在的符号链接部分；任一路径无法规范化（如父目录不存在）时返回 `false`，不抛异常。
 
 **异常**：`TypeError`（参数错误）
 
@@ -8771,24 +8771,23 @@ assert(path.sameFile("/usr/local/bin", "/usr/local/lib") == false)
 
 **签名**：`(p: str) -> bool`
 
-**返回值**：`bool` — 词法判断路径是否**像**符号链接（即 `baseName(p)` 是否以特定模式开头；不做 `lstat`，准确判断请用 `fs.isLink`）
+**返回值**：`bool` — 路径本身是否为符号链接（基于 `lstat`，不跟随）
 
-**行为**：检查路径词法特征（如 Windows `.lnk` 后缀）。**POSIX 上无词法标识，恒返 `false`**；准确判断符号链接请用 `fs.isLink`（基于 `lstat`）。
+**行为**：调用 `std::filesystem::is_symlink()`（等价 `lstat`）判断路径本身是否为符号链接。破损的符号链接同样返回 `true`；路径不存在返回 `false`，不抛异常。
 
-> **注意**：`path.isLink` 是**词法**判断，准确判断需用 `fs.isLink`（基于 `lstat`）。
+> **注意**：`path.isLink(p)` 与 `fs.isLink(p)` 语义一致（`lstat`，不跟随）；`fs.exists` 对破损符号链接返回 `false` 而 `isLink` 返回 `true`。
 
 **异常**：`TypeError`（参数错误）
 
 **用例**：
 ```al
 import path
-import fs
 
-# Windows .lnk 后缀
-<: path.isLink("shortcut.lnk")  # true (Windows), false (POSIX)
+# POSIX 符号链接判断（lstat，不跟随）
+<: path.isLink("/usr/local/symlink")
 
-# POSIX 准确判断用 fs.isLink
-<: fs.isLink("/usr/local/symlink")
+# 破损的符号链接（指向不存在的目标）同样返回 true
+<: path.isLink("/tmp/broken_link")
 ```
 
 ---

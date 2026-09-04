@@ -9,14 +9,17 @@ assert(r1 == "a/b")
 r2 = path.join("a", "b", "c", "d")
 assert(r2 == "a/b/c/d")
 
-# Join with empty string
-r3 = path.join("a", "", "b")
-# std::filesystem::path treats empty as no-op
-assert(r3 == "a/b" || r3 == "a//b")
-
-# Join all empty strings
-r4 = path.join("", "", "")
-assert(r4 == "" || r4 == "/")
+# Join with empty string throws ValueError (SPEC 12.3.7)
+try {
+  r3 = path.join("a", "", "b")
+  assert(false, "join with empty component should throw ValueError")
+} catch e : ValueError {
+}
+try {
+  r3b = path.join("")
+  assert(false, "join with only empty string should throw ValueError")
+} catch e : ValueError {
+}
 
 # Join single arg
 r5 = path.join("hello")

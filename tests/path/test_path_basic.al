@@ -18,10 +18,12 @@ assert(path.join("usr", "local") == "usr/local")
 assert(path.join("usr", "local", "bin") == "usr/local/bin")
 assert(path.join("usr//lib", "../bin") == "usr//lib/../bin")
 
-# normalize
+# normalize (SPEC: trailing separator removed except root; "" -> ".")
 assert(path.normalize("usr/lib/../bin") == "usr/bin")
-assert(path.normalize("usr/lib/") == "usr/lib/")
+assert(path.normalize("usr/lib/") == "usr/lib")
 assert(path.normalize("usr//lib//bin") == "usr/lib/bin")
+assert(path.normalize("") == ".")
+assert(path.normalize("/") == "/")
 
 # isAbsolute
 if sys.platform == "windows" {
