@@ -9976,6 +9976,22 @@ void VM::InstImportModule(ssize_t offset) {
     if (moduleFile.empty()) {
       moduleFile = nativeModuleLoader_.FindModuleFile(moduleName, currentSourcePath);
     }
+    // A native shared library must never reach the lexer below: bytecode from
+    // a mismatched compiler (e.g. a stale .alc with shifted opcode values)
+    // would feed the ELF/Mach-O bytes into the lexer and fail with a cryptic
+    // "unrecognized character". The compiler only emits ImportModule for .al
+    // sources, so reaching a native lib here means stale or drifted bytecode.
+    if (!moduleFile.empty()) {
+      static constexpr const char *kNativeLibExts[] = {".so", ".dylib", ".dll"};
+      for (const char *ext : kNativeLibExts) {
+        const size_t extLen = std::char_traits<char>::length(ext);
+        if (moduleFile.size() >= extLen && moduleFile.compare(moduleFile.size() - extLen, extLen, ext) == 0) {
+          throw RuntimeError("error: module '" + moduleName + "' resolved to native library '" + moduleFile +
+                               "' but was imported as bytecode module; stale .alc cache? Rebuild to regenerate it",
+                             GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+        }
+      }
+    }
     // Check if FindModuleFile returned a .alc file - load bytecode directly
     if (!moduleFile.empty() && moduleFile.size() >= 4 && moduleFile.substr(moduleFile.size() - 4) == ".alc") {
       moduleCodeIndex = LoadAlcBytecode(moduleFile, moduleName);
