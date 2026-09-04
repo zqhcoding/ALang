@@ -179,7 +179,7 @@ hex3 = 0Xff          # 大写 X、小写字母皆可
 hex4 = 0xDEADBEEF    # 3735928559
 ```
 
-> **⚠️ 整数范围限制：** `int` 类型使用 NaN-boxing 编码，有效位数为 **48 位有符号**，取值范围 **[-2^47, 2^47-1]**（约 **-1.4×10¹⁴ ~ +1.4×10¹⁴**）。超出此范围的大整数运算（如 `ms * 1000000` 计算纳秒）会截断为低 48 位，导致符号位翻转。如需更大范围请使用 `float`。
+> **整数范围：** `int` 类型使用 NaN-boxing 编码，采用 **Int47 内联 + 堆装箱双表示**：`[-2^47, 2^47-1]` 范围内的整数直接内联在 8 字节 Slot 中；超出该范围（直至完整 int64 范围 `[-2^63, 2^63-1]`）的整数自动以堆装箱（`kTagInt64Box`）表示，运算结果精确无截断。int64 算术按二补码环绕（如 `INT64_MAX + 1 == INT64_MIN`）。详见 §22.3。
 
 ### 2.2 浮点数字面量
 
@@ -8836,7 +8836,7 @@ import time
 | --- | --- |
 | `time.time()` | `() -> float` |
 | `time.timeMs()` | `() -> int` |
-| `time.timeNs()` | `() -> float` |
+| `time.timeNs()` | `() -> int` |
 | `time.sleep(delay)` | `(int\|float) -> void` |
 | `time.strftime(format, timestamp)` | `(str, int\|float) -> str` |
 | `time.localTime(timestamp)` | `(int\|float) -> dict` |
@@ -8844,7 +8844,7 @@ import time
 | `time.clock()` | `() -> float` |
 | `time.monotonic()` | `() -> float` |
 | `time.monotonicMs()` | `() -> int` |
-| `time.monotonicNs()` | `() -> float` |
+| `time.monotonicNs()` | `() -> int` |
 | `time.now()` | `() -> dict` |
 
 ---
@@ -8854,13 +8854,13 @@ import time
 **签名**：
 - `time.time() -> float` — Unix epoch 起的秒数（`system_clock`，浮点）
 - `time.timeMs() -> int` — Unix epoch 起的毫秒数（int64）
-- `time.timeNs() -> float` — Unix epoch 起的纳秒数（浮点）
+- `time.timeNs() -> int` — Unix epoch 起的纳秒数（int64）
 - `time.now() -> dict` — 返 `{"sec": int, "nsec": int}` 高精度墙钟
 
 **返回值**：
 - `time`：`float`（精度通常为纳秒，受 `system_clock` 分辨率限制）
 - `timeMs`：`int`（int64，约支持到 year 292 million）
-- `timeNs`：`float`（ALang 整数为 47-bit NaN-boxed，约 ±1.4e14，无法容纳 epoch 纳秒 ~1.7e18；浮点表示在当前纪元下精度约 0.5 微秒）
+- `timeNs`：`int`（int64，精确纳秒计数；超出内联 Int47 范围的部分由 VM 自动堆装箱，见 §22.3）
 - `now`：`dict`，`sec` 为 Unix 秒（int），`nsec` 为纳秒部分（int，0-999999999）
 
 **异常**：
@@ -8871,7 +8871,7 @@ import time
 
 **边界情形**：
 - 墙钟非单调：NTP 调整可能使 `time` 倒退；测量时间间隔请用 `clock`/`monotonic*`
-- `timeNs` 返 float：47-bit 整数上限导致 epoch 纳秒无法用 int 表示（若需纳秒拆分请用 `now`，`{"sec": int, "nsec": int}` 无精度损失）
+- `timeNs` 返 int：epoch 纳秒 ~1.7e18 超出内联 Int47 范围，但 VM 的堆装箱 int64 可精确表示（若需纳秒拆分请用 `now`，`{"sec": int, "nsec": int}`）
 - 三者一致：`timeMs ≈ time * 1000`，`timeNs ≈ timeMs * 1_000_000`
 
 **用例**：
@@ -8881,7 +8881,7 @@ import time
 ts = time.time()
 <: ts                       # 1700000000.0（示例）
 <: time.timeMs()            # 1700000000123
-<: time.timeNs()            # 1700000000123456789.0（float）
+<: time.timeNs()            # 1700000000123456789（int，精确）
 
 n = time.now()
 <: n.sec                    # 1700000000
@@ -9069,12 +9069,12 @@ utc = time.gmTime(ts)
 - `time.clock() -> float` — 单调时钟秒数（`steady_clock`，浮点）
 - `time.monotonic() -> float` — `clock` 别名
 - `time.monotonicMs() -> int` — 单调时钟毫秒（int64）
-- `time.monotonicNs() -> float` — 单调时钟纳秒（浮点）
+- `time.monotonicNs() -> int` — 单调时钟纳秒（int64）
 
 **返回值**：
 - `clock`/`monotonic`：`float`（秒，从系统启动或某个未指定起点；始终 ≥ 0，单调递增）
 - `monotonicMs`：`int`（毫秒）
-- `monotonicNs`：`float`（纳秒；47-bit 整数上限约 38 小时的纳秒数，epoch 后溢出，故用 float）
+- `monotonicNs`：`int`（int64 纳秒，精确计数；运行超过约 38 小时后超出内联 Int47 范围，由 VM 自动堆装箱，见 §22.3）
 
 **异常**：
 
@@ -13161,12 +13161,18 @@ ALang 的所有运行时值使用 **NaN-boxing** 编码，将类型标签嵌入 
 // 高 16 位（bits 48-63）= 类型标签
 // 低 48 位（bits 0-47）= 值数据（或指针）
 //
-// Int 编码（kTagInt = 0xFFFC << 48）:
+// Int 编码（内联，kTagInt = 0xFFFC << 48）:
 //   值 = 48 位有符号整数（补码），范围 [-2^47, 2^47-1] ≈ [-1.4e14, 1.4e14]
+//
+// Int 编码（堆装箱，kTagInt64Box = 0x7FFC << 48）:
+//   超出内联 Int47 范围的 int64 自动装箱：低 48 位 = GcBytes 指针 >> 3，
+//   GcBytes.data 中保存完整 8 字节 int64（范围 [-2^63, 2^63-1]）。
+//   装箱值由 GC 引用计数管理，参与普通的拷贝/析构生命周期。
 //
 // Double 编码:
 //   当值是一个规范 NaN（IEEE 754 NaN + 高 16 位为 kTagInt 等已知标签）时，
-//   解码为 Int/Object/等类型；否则直接按 IEEE 754 双精度浮点解释
+//   解码为 Int/Object/等类型；否则直接按 IEEE 754 双精度浮点解释。
+//   硬件生成的 NaN 一律规范化为 0x7FF8，保证 0x7FFC（kTagInt64Box）唯一。
 //
 // Object/Ptr 编码（kTagObject = 0xFFF1 << 48）:
 //   低 48 位 = 对齐的对象指针（实际地址 >> 3 后编码）
@@ -13185,19 +13191,36 @@ ALang 的所有运行时值使用 **NaN-boxing** 编码，将类型标签嵌入 
 **`kTagInt` = `0xFFFC << 48`** — 整数标签。值为 48 位有符号整数（补码编码）。
 **`kTagObject` = `0xFFF1 << 48`** — 对象指针。值为右移 3 位的对齐指针，解码时左移 3 位。
 
-**整数范围限制：**
+**整数范围（Int47 内联 + 堆装箱双表示）：**
 
-由于 NaN-boxing 中整数仅使用低 48 位编码（bit 47 为符号位），`int` 类型可表示的取值范围为：
+内联整数使用低 48 位编码（bit 47 为符号位），可直接表示：
 
 $$-2^{47} \leq n \leq 2^{47}-1 \quad (\approx -1.4 \times 10^{14} \text{ ~ } 1.4 \times 10^{14})$$
 
-超出此范围的大整数运算（如纳秒级时间戳、大规模乘法等）会截断为低 48 位，产生不可预期的符号位翻转。如需表示更大范围的整数，请使用 `float` 类型（IEEE 754 双精度，53 位有效数字）。
+超出该范围的整数**自动切换为堆装箱表示**（`kTagInt64Box`）：Slot 低 48 位指向一个
+GC 管理的 `GcBytes`，其中存放完整 8 字节 int64，因此 `int` 的完整值域为：
+
+$$-2^{63} \leq n \leq 2^{63}-1$$
+
+关键行为：
+
+- **透明性**：内联/装箱对语言层完全透明。赋值、传参、容器存取、相等比较（值相等，
+  与编码方式无关）均自动处理，`type()` 始终返回 `"int"`
+- **精确算术**：int64 加/减/乘按二补码环绕（`INT64_MAX + 1 == INT64_MIN`），除法与
+  求模遵循 C++ 语义（`INT64_MIN % -1 == 0`，避免硬件陷阱）
+- **GC 生命周期**：装箱值由引用计数 + mark-sweep 双重保护，在容器、全局变量、
+  栈帧中存活安全
+- **JIT 安全边界**：trace 编译时若算术/存储结果超出 Int47、或遇到装箱值，一律
+  side-exit 回退到解释器（x86 与 arm64 均有对应的 tag guard 与 shl/sar 范围检查），
+  不会截断
+- 字面量同样支持完整 int64 范围（含 `9223372036854775807` 与 `-9223372036854775808`）
 
 **类型标签表：**
 
 | 标签值 (bits 48-63) | Slot 类型 | 值域（bits 0-47） |
 |---------------------|-----------|-------------------|
-| `0xFFFC` | SlotInt | 48 位有符号整数 [-2^47, 2^47-1] |
+| `0xFFFC` | SlotInt（内联） | 48 位有符号整数 [-2^47, 2^47-1] |
+| `0x7FFC` | SlotInt（堆装箱） | GcBytes 指针 >> 3，box 内为完整 int64 |
 | `0xFFF1` | SlotObject (指针) | 对齐地址 >> 3 |
 | `0xFFF2` | SlotString | GcString 指针 >> 3 |
 | `0xFFF3` | SlotTypeType | Interned 类型名 >> 3 |
@@ -13210,8 +13233,8 @@ $$-2^{47} \leq n \leq 2^{47}-1 \quad (\approx -1.4 \times 10^{14} \text{ ~ } 1.4
 **设计要点：**
 
 - **NaN-boxing**：Slot 仅 8 字节，利用 IEEE 754 NaN 的尾数区编码非浮点类型。缓存效率高、值传递开销小
-- **整数范围 48-bit**：大部分场景（列表索引、计数器、常规数学运算）足够，极大值用 float 代替
-- **GC 引用计数**：Slot 的拷贝构造/析构函数自动调用 `GcRef`/`GcUnref` 管理 GC 对象的引用计数
+- **Int47 内联 + 堆装箱双表示**：常用范围（列表索引、计数器、常规数学运算）零堆分配内联；超出范围自动装箱为完整 int64，精度不降级（不转 float）
+- **GC 引用计数**：Slot 的拷贝构造/析构函数自动调用 `GcRef`/`GcUnref` 管理 GC 对象的引用计数（含 int64 堆装箱）
 - **公共 API**：外部 C API 使用 16 字节的 `LangSlot`（显式标签+联合体），与内部 8 字节 `Slot` 通过 `ConvertVmSlotToLangSlot`/`ConvertLangSlotToVmSlot` 双向转换
 
 **SlotType 枚举**（`vm.h:69-110`）：
@@ -13225,7 +13248,7 @@ $$-2^{47} \leq n \leq 2^{47}-1 \quad (\approx -1.4 \times 10^{14} \text{ ~ } 1.4
 | `SlotModule` | `"module"` | 已导入模块的命名空间对象 |
 | `SlotObject` | `"object"` | 对象实例（含可选 listData/dictData/setData） |
 | `SlotBool` | `"bool"` | 布尔值 |
-| `SlotInt` | `"int"` | 48 位有符号整数 |
+| `SlotInt` | `"int"` | 整数：Int47 内联或堆装箱 int64（双表示） |
 | `SlotFloat` | `"float"` | IEEE 754 双精度浮点 |
 | `SlotString` | `"str"` | GC 管理字符串（GcString 指针） |
 | `SlotPtr` | `"ptr"` | 原始 `void*` 指针（无 GC） |
@@ -13245,7 +13268,7 @@ $$-2^{47} \leq n \leq 2^{47}-1 \quad (\approx -1.4 \times 10^{14} \text{ ~ } 1.4
 
 | 项目 | 限制 | 说明 |
 |------|------|------|
-| int 范围 | -2^47 ~ 2^47-1 (≈ ±1.4×10^14) | NaN-boxing 48 位有符号整数；超出自动转 float |
+| int 范围 | -2^63 ~ 2^63-1（完整 int64） | Int47 内联 [-2^47, 2^47-1]，超出自动堆装箱（kTagInt64Box）；算术按二补码环绕 |
 | float 精度 | IEEE 754 double (53 位有效数字) | 范围 ±1.8×10^308；含 NaN/Inf |
 | 单行最大长度 | 4096 字符 | 词法分析器限制 |
 | 调用栈初始容量 | 64 帧 | `frameStack_` 初始 64，溢出翻倍扩容 |
@@ -13541,8 +13564,8 @@ VM 编译器产生的融合指令在 trace 录制时进一步融合为单个 IR 
 
 - **SHR 48 type-tag trick**：NaN-boxed Slot 的高 16 位为类型 tag，单条 `shr reg, 48` + `cmp` 替代 AND/TEST/Jcc/OR 序列
 - **LoadConstInt mov imm32**：32-bit 常量用 5-byte `mov r32, imm32` 替代 10-byte `mov r64, imm64`
-- **LoadLocal/LoadSubscriptInt shift decode**：NaN-boxed int 通过 `shl reg, 16` + `sar reg, 16` 符号扩展解码
-- **StoreLocal INT shift trick**：`shl rax, 16` + `shr rax, 16` 规范化后 OR tag
+- **LoadLocal/LoadSubscriptInt shift decode**：NaN-boxed int 通过 `shl reg, 16` + `sar reg, 16` 符号扩展解码；解码前先做 **Int tag guard**（`shr reg, 48` + `cmp 0xFFFC`，不匹配则 side-exit），防止堆装箱 int64（`kTagInt64Box`）被误解码
+- **StoreLocal INT shift trick**：`shl rax, 16` + `shr rax, 16` 规范化后 OR tag；打包前先做 **Int47 范围检查**（`shl 16` + `sar 16` 往返与原值比较，不等则 side-exit），防止超出内联范围的 int64 被静默截断（x86 与 arm64 同构实现；`CallMethodRuntime` 的 IR_INT 参数打包与返回值解码同样有 guard）
 - **Trace cache 数据结构**：`Uint64FlatMap<jit::Trace*>` 与 `Uint64FlatSet`（替换 `unordered_map`/`unordered_set`）减少哈希查找开销
 
 #### 22.6.6 Side Exit 与回退

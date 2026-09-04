@@ -27,3 +27,10 @@ assert(0Xff == 255)
 <: "PASS: hex 0Xff == 255\n"
 
 # TODO: octal (0o77) and binary (0b1010) not in spec §2.1 and not implemented
+
+# Large literals: full int64 range (Int47 inline + heap-boxed dual representation, §22.3)
+assert(140737488355327 == 140737488355327)              # 2^47-1 (largest inline)
+assert(140737488355328 == 140737488355328)              # 2^47   (heap-boxed)
+assert(9223372036854775807 == 9223372036854775807)      # INT64_MAX
+assert(-9223372036854775807 - 1 == -9223372036854775808)  # INT64_MIN
+<: "PASS: int64 range literals (Int47 boundary, INT64_MAX/MIN)\n"
