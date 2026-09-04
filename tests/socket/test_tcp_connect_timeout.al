@@ -23,6 +23,32 @@ c1 = co ConnectRefused()
 r1 = c1.result
 assert(r1 == "refused" || r1 == "refused_noattr", "expected ConnectionRefusedError, got: " + r1)
 
+# --- refused detection is reliable across repeated attempts (regression guard) ---
+# Windows used to misclassify some refused connects as SUCCESS: the libhv
+# select watcher reports a connecting socket as writable with SO_ERROR == 0
+# while the connection is still in progress (local RST can take ~2s via SYN
+# retransmission), so the first attempt(s) could return a dead connection.
+# Every attempt below must yield ConnectionRefusedError.
+function ConnectRefusedRepeated() {
+    refusedCount = 0
+    for i : range(3) {
+        try {
+            conn = socket.tcpConnect("127.0.0.1", 1)
+            socket.tcpClose(conn)
+            return "grace:attempt " + i
+        } catch e : ConnectionRefusedError {
+            refusedCount += 1
+        } catch e {
+            return "wrong_type:" + type(e).name
+        }
+    }
+    assert(refusedCount == 3)
+    return "refused_x3"
+}
+cRep = co ConnectRefusedRepeated()
+rRep = cRep.result
+assert(rRep == "refused_x3", "expected 3x ConnectionRefusedError, got: " + rRep)
+
 # --- tcpConnect timeout: connect to a port that accepts but never completes (delay server) ---
 # Use a listener that accepts then doesn't respond, and a tiny client timeout.
 srv = socket.tcpListen("127.0.0.1", 19997)

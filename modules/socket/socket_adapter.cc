@@ -257,7 +257,7 @@ LangSlot SocketTcpConnect(LangModuleApi *api, LangSlot *args, int argc) {
   ctx->cancelled = 0;
 
   // Launch async DNS + connect in background thread
-  SocketTcpConnectAsync(host, port, api, OnTcpConnectReady, ctx);
+  SocketTcpConnectAsync(host, port, api, OnTcpConnectReady, ctx, &ctx->cancelled);
 
   if (timeoutSec > 0.0) {
     // Start a one-shot timeout on the event loop. delayMs is clamped to a
@@ -404,10 +404,18 @@ static void OnTcpConnectReady(void *ctxVoid, int fd, int err) {
   }
 
   if (fd < 0) {
-    // Async connect failed before EPOLLOUT (DNS resolution or socket()).
+    // Async connect failed before the completion event (DNS resolution,
+    // socket(), or an immediate/real connect error). err carries either a
+    // SOCK_CONNECT_ERR_* marker or the platform error code, which the resume
+    // path maps to the SPEC exception subclass.
     CancelSocketTimer(api, ctx);
     ctx->handle = nullptr;
-    ctx->connectError = err != 0 ? err : SOCK_CONNECT_ERR_START;
+    if (err == SOCK_CONNECT_ERR_DNS) {
+      ctx->connectError = SOCK_CONNECT_ERR_DNS;
+    } else {
+      ctx->connectError = SOCK_CONNECT_ERR_START;
+      ctx->firstErrcode = err;
+    }
     api->CoroUnblock(api, ctx->langCoro, ctx);
     api->StopEventLoop(api->GetEventLoop());
     return;

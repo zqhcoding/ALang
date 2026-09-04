@@ -15,7 +15,13 @@ int SocketTcpConnect(const char *host, int port);
 // Starts a non-blocking connect, distinguishing failure causes.
 // On success returns a valid fd (>= 0). On failure returns -1 and writes one
 // of the SOCK_CONNECT_ERR_* codes to *err.
-int SocketTcpConnectEx(const char *host, int port, int *err);
+// cancelFlag: optional (may be null) pointer to a volatile int the caller
+// sets non-zero to abandon the pending connect (the timeout timer closes the
+// fd; the worker must not touch the fd afterwards). On Windows the worker
+// waits for FD_CONNECT here because the libhv select watcher reports a
+// connecting socket as writable with SO_ERROR == 0, which misclassifies
+// refused connections as successful.
+int SocketTcpConnectEx(const char *host, int port, int *err, const volatile int *cancelFlag);
 int SocketTcpWrite(int fd, const char *data, int len);
 void RawTcpClose(int fd);
 
@@ -37,6 +43,7 @@ void SocketDnsResolve(const char *hostname, LangModuleApi *api,
 // SOCK_CONNECT_ERR_* codes. The connect-refused/timeout outcome is determined
 // later at EPOLLOUT time (SO_ERROR), not reported through this callback.
 void SocketTcpConnectAsync(const char *host, int port, LangModuleApi *api,
-                            void (*cb)(void *ctx, int fd, int err), void *userCtx);
+                            void (*cb)(void *ctx, int fd, int err), void *userCtx,
+                            const volatile int *cancelFlag);
 
 #endif

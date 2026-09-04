@@ -64,16 +64,19 @@ LangSlot PathNormalize(LangModuleApi *api, LangSlot *args, int argc) {
     api->ThrowTypedError(api, "TypeError", "normalize requires a string argument");
     return api->MakeVoid();
   }
-  std::string result = fs::path(args[0].value.strVal).lexically_normal().string();
+  // Convert to forward slashes BEFORE trimming: on Windows lexically_normal
+  // emits backslash separators, so the trailing-separator strip below must
+  // run against the normalized forward-slash form.
+  std::string result = ToSlash(fs::path(args[0].value.strVal).lexically_normal().string());
   // SPEC sec.12.3.7: empty input normalizes to "." (lexically_normal of an
   // empty path is empty); strip a trailing separator except for the root.
   if (result.empty()) {
     result = ".";
   }
-  if (result.size() > 1 && result.back() == '/') {
+  while (result.size() > 1 && (result.back() == '/' || result.back() == '\\')) {
     result.pop_back();
   }
-  return api->MakeString(ToSlash(result).c_str());
+  return api->MakeString(result.c_str());
 }
 
 // path.resolve(...) — resolve to absolute path (lexical, prepends cwd if relative)

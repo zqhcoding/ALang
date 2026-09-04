@@ -10,6 +10,7 @@
 #include <string>
 #include <vector>
 #include <cstdint>
+#include <algorithm>
 #include <filesystem>
 #include <system_error>
 namespace fs = std::filesystem;
@@ -2103,7 +2104,13 @@ static void FsWalkBuildEntry(LangModuleApi *api, LangSlot *out, const std::files
     }
   }
 
-  api->ListAppend(api, &item, api->MakeString(dir.string().c_str()));
+  // SPEC sec.12.3.6: walk yields forward-slash paths on every platform so
+  // results compose with the path module (Windows std::filesystem emits '\').
+  std::string dirStr = dir.string();
+#ifdef _WIN32
+  std::replace(dirStr.begin(), dirStr.end(), '\\', '/');
+#endif
+  api->ListAppend(api, &item, api->MakeString(dirStr.c_str()));
   api->ListAppend(api, &item, dirs);
   api->ListAppend(api, &item, files);
   // dirs/files are now owned by item's element list.

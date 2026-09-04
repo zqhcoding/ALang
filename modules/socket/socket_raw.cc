@@ -202,10 +202,10 @@ static bool ResolveAddr(struct in_addr *dst, const char *host) {
 
 int SocketTcpConnect(const char *host, int port) {
   int err = 0;
-  return SocketTcpConnectEx(host, port, &err);
+  return SocketTcpConnectEx(host, port, &err, nullptr);
 }
 
-int SocketTcpConnectEx(const char *host, int port, int *err) {
+int SocketTcpConnectEx(const char *host, int port, int *err, const volatile int *cancelFlag) {
   struct sockaddr_in addr;
   if (!ResolveHost(host, port, &addr)) {
     if (err) {
@@ -224,12 +224,95 @@ int SocketTcpConnectEx(const char *host, int port, int *err) {
 
   int rc = connect(s, (struct sockaddr *)&addr, sizeof(addr));
   if (rc < 0 && !IS_EINPROGRESS(SOCK_ERRNO)) {
+    // Immediate failure: report the platform error code so the adapter can
+    // map it to the SPEC exception subclass (ConnectionRefusedError etc.).
     if (err) {
-      *err = SOCK_CONNECT_ERR_START;
+      *err = SOCK_ERRNO;
     }
     SOCK_CLOSE(s);
     return -1;
   }
+
+#ifdef _WIN32
+  // The libhv select watcher reports a connecting socket as writable with
+  // SO_ERROR == 0 (Windows misreports writability while the connection is
+  // still in progress and local RSTs can take ~2s via SYN retransmission).
+  // Waiting for FD_CONNECT here - on the worker thread that owns the wait -
+  // gives the reliable completion signal with the real error code.
+  WSAEVENT ev = WSACreateEvent();
+  if (ev == WSA_INVALID_EVENT) {
+    if (err) {
+      *err = WSA_NOT_ENOUGH_MEMORY;
+    }
+    SOCK_CLOSE(s);
+    return -1;
+  }
+  if (WSAEventSelect(s, ev, FD_CONNECT) != 0) {
+    int wsaErr = WSAGetLastError();
+    WSACloseEvent(ev);
+    if (err) {
+      *err = wsaErr;
+    }
+    SOCK_CLOSE(s);
+    return -1;
+  }
+  for (;;) {
+    DWORD w = WSAWaitForMultipleEvents(1, &ev, FALSE, 50, FALSE);
+    if (cancelFlag != nullptr && *cancelFlag != 0) {
+      // The timeout timer closed the fd; it owns cleanup. Just drop our
+      // event object without touching the socket.
+      WSACloseEvent(ev);
+      if (err) {
+        *err = SOCK_CONNECT_ERR_START;
+      }
+      return -1;
+    }
+    if (w == WSA_WAIT_EVENT_0) {
+      WSANETWORKEVENTS ne;
+      if (WSAEnumNetworkEvents(s, ev, &ne) != 0) {
+        int wsaErr = WSAGetLastError();
+        WSACloseEvent(ev);
+        if (err) {
+          *err = wsaErr;
+        }
+        SOCK_CLOSE(s);
+        return -1;
+      }
+      if (ne.lNetworkEvents & FD_CONNECT) {
+        int connErr = ne.iErrorCode[FD_CONNECT_BIT];
+        WSAEventSelect(s, nullptr, 0);  // detach events before returning
+        // Detaching can return the socket to blocking mode; the event loop
+        // below relies on non-blocking reads (WSAEWOULDBLOCK handling).
+        u_long nonBlocking = 1;
+        ioctlsocket(s, FIONBIO, &nonBlocking);
+        WSACloseEvent(ev);
+        if (connErr != 0) {
+          if (err) {
+            *err = connErr;
+          }
+          SOCK_CLOSE(s);
+          return -1;
+        }
+        if (err) {
+          *err = SOCK_CONNECT_OK;
+        }
+        return FROM_SOCK(s);
+      }
+      // Spurious wakeup without FD_CONNECT: keep waiting.
+      continue;
+    }
+    if (w == WSA_WAIT_FAILED) {
+      int wsaErr = WSAGetLastError();
+      WSACloseEvent(ev);
+      if (err) {
+        *err = wsaErr;
+      }
+      SOCK_CLOSE(s);
+      return -1;
+    }
+    // WSA_WAIT_TIMEOUT: loop to re-check the cancel flag.
+  }
+#endif
 
   if (err) {
     *err = SOCK_CONNECT_OK;
@@ -435,6 +518,7 @@ struct TcpConnectTask {
   void *userCtx;
   char *host;
   int port;
+  const volatile int *cancelFlag;
 };
 
 struct TcpConnectPostData {
@@ -454,7 +538,7 @@ static void TcpConnectPostedCallback(void *ptr) {
 
 static void RunTcpConnectTask(TcpConnectTask *task) {
   int err = SOCK_CONNECT_OK;
-  int fd = SocketTcpConnectEx(task->host, task->port, &err);
+  int fd = SocketTcpConnectEx(task->host, task->port, &err, task->cancelFlag);
 
   auto *pd = (TcpConnectPostData *)calloc(1, sizeof(TcpConnectPostData));
   if (pd == nullptr) {
@@ -478,13 +562,14 @@ static void RunTcpConnectTask(TcpConnectTask *task) {
 }
 
 void SocketTcpConnectAsync(const char *host, int port, LangModuleApi *api, void (*cb)(void *ctx, int fd, int err),
-                           void *userCtx) {
+                           void *userCtx, const volatile int *cancelFlag) {
   auto *task = (TcpConnectTask *)calloc(1, sizeof(TcpConnectTask));
   task->api = api;
   task->cb = cb;
   task->userCtx = userCtx;
   task->host = strdup(host);
   task->port = port;
+  task->cancelFlag = cancelFlag;
 
   std::thread(RunTcpConnectTask, task).detach();
 }
