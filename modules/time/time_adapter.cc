@@ -14,23 +14,43 @@
 // abandoned in CORO_WAITING state (otherwise leaked at process exit).
 static void TimeCoroContextCleanup(void *ctx) { TimeAsyncContextFree(static_cast<TimeAsyncContext *>(ctx)); }
 
+// SPEC sec.12.3.8 signatures take no parameters; extra arguments are a
+// TypeError so mistakes are not silently ignored.
+static bool CheckNoArgs(LangModuleApi *api, LangSlot *args, int argc, const char *fn) {
+  if (argc > 0) {
+    std::string msg = std::string(fn) + " takes no arguments";
+    api->ThrowTypedError(api, "TypeError", msg.c_str());
+    return false;
+  }
+  return true;
+}
+
 LangSlot TimeTime(LangModuleApi *api, LangSlot *args, int argc) {
+  if (!CheckNoArgs(api, args, argc, "time.time")) {
+    return api->MakeFloat(0);
+  }
   auto now = std::chrono::system_clock::now();
   double secs = std::chrono::duration<double>(now.time_since_epoch()).count();
   return api->MakeFloat(secs);
 }
 
 LangSlot TimeTimeMs(LangModuleApi *api, LangSlot *args, int argc) {
+  if (!CheckNoArgs(api, args, argc, "time.timeMs")) {
+    return api->MakeInt(0);
+  }
   auto now = std::chrono::system_clock::now();
   auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count();
   return api->MakeInt(static_cast<long long>(ms));
 }
 
-// NOTE: SPEC says timeNs returns int, but ALang integers are 47-bit
-// NaN-boxed (range about +/-1.4e14) - epoch nanoseconds (~1.7e18) cannot be
-// represented and would silently wrap. Return float until the VM gains
-// wider integer support; float keeps ~0.5us accuracy at current epochs.
+// NOTE: ALang integers are 47-bit NaN-boxed (range about +/-1.4e14) - epoch
+// nanoseconds (~1.7e18) cannot be represented and would silently wrap. SPEC
+// sec.12.3.8 therefore defines timeNs as float; float keeps ~0.5us accuracy
+// at current epochs until the VM gains wider integer support.
 LangSlot TimeTimeNs(LangModuleApi *api, LangSlot *args, int argc) {
+  if (!CheckNoArgs(api, args, argc, "time.timeNs")) {
+    return api->MakeFloat(0);
+  }
   auto now = std::chrono::system_clock::now();
   double ns =
       static_cast<double>(std::chrono::duration_cast<std::chrono::nanoseconds>(now.time_since_epoch()).count());
@@ -82,12 +102,35 @@ LangSlot TimeSleep(LangModuleApi *api, LangSlot *args, int argc) {
     return api->MakeVoid();
   }
 
-  // Coroutine timer path uses a uint32 millisecond timer. Compute in double
-  // first to detect overflow before narrowing.
+  // Coroutine timer path uses a uint32 millisecond timer. Sleeps longer than
+  // the timer range (~49.7 days, SPEC sec.12.3.8 "极大值在协程模式下自动用线
+  // 程池 fallback") fall back to the thread pool with a full double-precision
+  // sleep instead of erroring out.
   double secsMs = secs * 1000.0;
   if (secsMs > static_cast<double>(UINT32_MAX)) {
-    api->ThrowTypedError(api, "ValueError",
-                         "sleep: coroutine timer supports at most 4294967 seconds (~49.7 days)");
+    TimeAsyncContext *ctxLong = TimeAsyncContextNew();
+    ctxLong->langCoro = api->heapFrame;
+    ctxLong->langApi = api;
+    CoroCompletionHub::Instance().Initialize(api);
+    BlockingWorkQueue::Instance().Submit({
+      .func =
+        [](void *c) {
+          auto *tc = (TimeAsyncContext *)c;
+          std::this_thread::sleep_for(std::chrono::duration<double>(tc->longSecs));
+        },
+      .ctx = ctxLong,
+      .onComplete =
+        [](void *c) {
+          CoroCompletionHub::Instance().PostCompletion(
+            [](void *c2) {
+              auto *tc = (TimeAsyncContext *)c2;
+              auto *api2 = (LangModuleApi *)tc->langApi;
+              api2->CoroUnblock(api2, tc->langCoro, tc);
+            },
+            c);
+        },
+    });
+    api->CoroBlockWithCleanup(api, ctxLong, TimeCoroContextCleanup);
     return api->MakeVoid();
   }
   // Preserve sub-millisecond sleeps: round instead of truncating so e.g.
@@ -144,6 +187,32 @@ static double GetTimestampArg(LangModuleApi *api, LangSlot *args, int argc, int 
   return args[idx].type == LANG_SLOT_INT ? static_cast<double>(args[idx].value.intVal) : args[idx].value.floatVal;
 }
 
+// Convert an epoch timestamp to local time. Returns false (leaving *out
+// untouched) when the timestamp is out of range for the platform's time_t
+// conversion - never return an uninitialized tm filled with garbage.
+static bool ConvertLocaltime(time_t ts, tm *out) {
+#ifdef _WIN32
+  return localtime_s(out, &ts) == 0;
+#else
+  return localtime_r(&ts, out) != nullptr;
+#endif
+}
+
+// Convert an epoch timestamp to UTC. Same failure contract as ConvertLocaltime.
+static bool ConvertGmtime(time_t ts, tm *out) {
+#ifdef _WIN32
+  return gmtime_s(out, &ts) == 0;
+#else
+  return gmtime_r(&ts, out) != nullptr;
+#endif
+}
+
+// Common failure message for out-of-range timestamps.
+static void ThrowTimestampRange(LangModuleApi *api, const char *fn) {
+  std::string msg = std::string(fn) + ": timestamp out of range";
+  api->ThrowTypedError(api, "ValueError", msg.c_str());
+}
+
 LangSlot TimeStrftime(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 2 || args[0].type != LANG_SLOT_STRING) {
     api->ThrowTypedError(api, "TypeError", "strftime requires (format: str, timestamp: num)");
@@ -152,11 +221,10 @@ LangSlot TimeStrftime(LangModuleApi *api, LangSlot *args, int argc) {
   double tsd = GetTimestampArg(api, args, argc, 1, "strftime requires a numeric timestamp");
   time_t ts = static_cast<time_t>(tsd);
   tm lt;
-#ifdef _WIN32
-  localtime_s(&lt, &ts);
-#else
-  localtime_r(&ts, &lt);
-#endif
+  if (!ConvertLocaltime(ts, &lt)) {
+    ThrowTimestampRange(api, "strftime");
+    return api->MakeString("");
+  }
   char buf[256];
   strftime(buf, sizeof(buf), args[0].value.strVal, &lt);
   return api->MakeString(buf);
@@ -180,11 +248,10 @@ LangSlot TimeLocaltime(LangModuleApi *api, LangSlot *args, int argc) {
   double tsd = GetTimestampArg(api, args, argc, 0, "localTime requires a numeric timestamp");
   time_t ts = static_cast<time_t>(tsd);
   tm lt;
-#ifdef _WIN32
-  localtime_s(&lt, &ts);
-#else
-  localtime_r(&ts, &lt);
-#endif
+  if (!ConvertLocaltime(ts, &lt)) {
+    ThrowTimestampRange(api, "localTime");
+    return api->MakeDict(api);
+  }
   return MakeTimeDict(api, &lt);
 }
 
@@ -192,15 +259,17 @@ LangSlot TimeGmtime(LangModuleApi *api, LangSlot *args, int argc) {
   double tsd = GetTimestampArg(api, args, argc, 0, "gmTime requires a numeric timestamp");
   time_t ts = static_cast<time_t>(tsd);
   tm gt;
-#ifdef _WIN32
-  gmtime_s(&gt, &ts);
-#else
-  gmtime_r(&ts, &gt);
-#endif
+  if (!ConvertGmtime(ts, &gt)) {
+    ThrowTimestampRange(api, "gmTime");
+    return api->MakeDict(api);
+  }
   return MakeTimeDict(api, &gt);
 }
 
 LangSlot TimeClock(LangModuleApi *api, LangSlot *args, int argc) {
+  if (!CheckNoArgs(api, args, argc, "time.clock")) {
+    return api->MakeFloat(0);
+  }
   auto now = std::chrono::steady_clock::now();
   double secs = std::chrono::duration<double>(now.time_since_epoch()).count();
   return api->MakeFloat(secs);
@@ -215,6 +284,9 @@ LangSlot TimeMonotonic(LangModuleApi *api, LangSlot *args, int argc) { return Ti
 
 // monotonicMs() — steady clock milliseconds as int
 LangSlot TimeMonotonicMs(LangModuleApi *api, LangSlot *args, int argc) {
+  if (!CheckNoArgs(api, args, argc, "time.monotonicMs")) {
+    return api->MakeInt(0);
+  }
   auto now = std::chrono::steady_clock::now();
   auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count();
   return api->MakeInt(static_cast<long long>(ms));
@@ -223,6 +295,9 @@ LangSlot TimeMonotonicMs(LangModuleApi *api, LangSlot *args, int argc) {
 // monotonicNs() — steady clock nanoseconds as float (same 47-bit int limit;
 // uptime nanoseconds exceed +/-1.4e14 after ~38 hours)
 LangSlot TimeMonotonicNs(LangModuleApi *api, LangSlot *args, int argc) {
+  if (!CheckNoArgs(api, args, argc, "time.monotonicNs")) {
+    return api->MakeFloat(0);
+  }
   auto now = std::chrono::steady_clock::now();
   double ns = static_cast<double>(std::chrono::duration_cast<std::chrono::nanoseconds>(
                                       now.time_since_epoch()).count());
@@ -231,6 +306,9 @@ LangSlot TimeMonotonicNs(LangModuleApi *api, LangSlot *args, int argc) {
 
 // now() — wall-clock split into {sec: int, nsec: int}
 LangSlot TimeNow(LangModuleApi *api, LangSlot *args, int argc) {
+  if (!CheckNoArgs(api, args, argc, "time.now")) {
+    return api->MakeDict(api);
+  }
   auto now = std::chrono::system_clock::now().time_since_epoch();
   auto total = std::chrono::duration_cast<std::chrono::nanoseconds>(now).count();
   int64_t sec = total / 1000000000LL;

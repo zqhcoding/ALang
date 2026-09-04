@@ -1,4 +1,4 @@
-# SPEC §12.3.8: time.sleep unified to seconds; timeNs returns int; strftime accepts int
+# SPEC §12.3.8: time.sleep unified to seconds; timeNs returns float; strftime accepts int
 import time
 
 # Test 1: time.sleep(0.001) means 1 second (was 1 millisecond in old impl)

@@ -43,14 +43,10 @@ try {
   assert(false, "bool is not a number")
 } catch e : TypeError {
 }
-# Coroutine timer path: huge sleeps (> ~49.7 days) exceed uint32-ms timer
-try {
-  time.sleep(5000000.0)
-  assert(false, "huge sleep should throw ValueError")
-} catch e : ValueError {
-} catch e {
-  assert(false, "huge sleep should throw ValueError, got: " + type(e).name)
-}
+# Coroutine timer path: sleeps longer than the uint32-ms timer range
+# (~49.7 days) no longer throw - SPEC sec.12.3.8 says they fall back to the
+# thread pool. The real behavior cannot be exercised in a test (it would
+# actually sleep for months), so we only verify argument validation paths.
 # sleep with non-numeric argument throws TypeError
 try {
   time.sleep([1, 2, 3])

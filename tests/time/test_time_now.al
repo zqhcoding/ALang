@@ -11,7 +11,7 @@ ms = time.timeMs()
 assert(type(ms).name == "int")
 assert(ms > 0)
 
-# timeNs() returns int nanoseconds (new SPEC: float loses ns precision)
+# timeNs() returns float nanoseconds (47-bit int cannot hold epoch ns)
 ns = time.timeNs()
 assert(type(ns).name == "float")
 assert(ns > 0)
@@ -46,15 +46,31 @@ c1 = time.clock()
 c2 = time.clock()
 assert(c2 >= c1)
 
-# All functions accept no args (per impl: argc is not checked beyond registration)
-# Calling with extra args shouldn't crash (just ignored)
-r1 = time.time(42)
-assert(type(r1).name == "float")
-r2 = time.timeMs(42)
-assert(type(r2).name == "int")
-r3 = time.timeNs(42)
-assert(type(r3).name == "float")
-r4 = time.clock(42)
-assert(type(r4).name == "float")
+# Extra arguments throw TypeError (SPEC sec.12.3.8 signatures take no params)
+try {
+  r1 = time.time(42)
+  assert(false, "time.time with extra arg should throw TypeError")
+} catch e : TypeError {
+}
+try {
+  r2 = time.timeMs(42)
+  assert(false, "time.timeMs with extra arg should throw TypeError")
+} catch e : TypeError {
+}
+try {
+  r3 = time.timeNs(42)
+  assert(false, "time.timeNs with extra arg should throw TypeError")
+} catch e : TypeError {
+}
+try {
+  r4 = time.clock(42)
+  assert(false, "time.clock with extra arg should throw TypeError")
+} catch e : TypeError {
+}
+try {
+  r5 = time.now(42)
+  assert(false, "time.now with extra arg should throw TypeError")
+} catch e : TypeError {
+}
 
 print("test_time_now: PASS")

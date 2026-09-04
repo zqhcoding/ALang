@@ -8829,7 +8829,7 @@ import time
 | --- | --- |
 | `time.time()` | `() -> float` |
 | `time.timeMs()` | `() -> int` |
-| `time.timeNs()` | `() -> int` |
+| `time.timeNs()` | `() -> float` |
 | `time.sleep(delay)` | `(int\|float) -> void` |
 | `time.strftime(format, timestamp)` | `(str, int\|float) -> str` |
 | `time.localTime(timestamp)` | `(int\|float) -> dict` |
@@ -8837,7 +8837,7 @@ import time
 | `time.clock()` | `() -> float` |
 | `time.monotonic()` | `() -> float` |
 | `time.monotonicMs()` | `() -> int` |
-| `time.monotonicNs()` | `() -> int` |
+| `time.monotonicNs()` | `() -> float` |
 | `time.now()` | `() -> dict` |
 
 ---
@@ -8847,20 +8847,24 @@ import time
 **签名**：
 - `time.time() -> float` — Unix epoch 起的秒数（`system_clock`，浮点）
 - `time.timeMs() -> int` — Unix epoch 起的毫秒数（int64）
-- `time.timeNs() -> int` — Unix epoch 起的纳秒数（int64）
+- `time.timeNs() -> float` — Unix epoch 起的纳秒数（浮点）
 - `time.now() -> dict` — 返 `{"sec": int, "nsec": int}` 高精度墙钟
 
 **返回值**：
 - `time`：`float`（精度通常为纳秒，受 `system_clock` 分辨率限制）
 - `timeMs`：`int`（int64，约支持到 year 292 million）
-- `timeNs`：`int`（int64，约支持到 year 2262）
+- `timeNs`：`float`（ALang 整数为 47-bit NaN-boxed，约 ±1.4e14，无法容纳 epoch 纳秒 ~1.7e18；浮点表示在当前纪元下精度约 0.5 微秒）
 - `now`：`dict`，`sec` 为 Unix 秒（int），`nsec` 为纳秒部分（int，0-999999999）
 
-**异常**：无（始终成功）
+**异常**：
+
+| 异常 | 触发条件 |
+|---|---|
+| `TypeError` | 传入任何参数（签名无参数） |
 
 **边界情形**：
 - 墙钟非单调：NTP 调整可能使 `time` 倒退；测量时间间隔请用 `clock`/`monotonic*`
-- `timeNs` 返 int，避免 >2^52 精度损失
+- `timeNs` 返 float：47-bit 整数上限导致 epoch 纳秒无法用 int 表示（若需纳秒拆分请用 `now`，`{"sec": int, "nsec": int}` 无精度损失）
 - 三者一致：`timeMs ≈ time * 1000`，`timeNs ≈ timeMs * 1_000_000`
 
 **用例**：
@@ -8870,7 +8874,7 @@ import time
 ts = time.time()
 <: ts                       # 1700000000.0（示例）
 <: time.timeMs()            # 1700000000123
-<: time.timeNs()            # 1700000000123456789
+<: time.timeNs()            # 1700000000123456789.0（float）
 
 n = time.now()
 <: n.sec                    # 1700000000
@@ -8974,7 +8978,9 @@ try {
 | 异常 | 触发条件 |
 |---|---|
 | `TypeError` | 参数类型不匹配（如 `format` 非 str）或参数数量不匹配 |
-| `ValueError` | `format` 为空字符串（返 `""`，不抛异常） | — |
+| `ValueError` | `timestamp` 超出平台 `time_t`/`tm` 表示范围（转换失败时抛出，不返垃圾值） |
+
+空 `format` 合法，返回 `""`（不抛异常）。
 
 **边界情形**：
 - 输出超过 256 字节：静默截断（缓冲区上限）
@@ -9025,6 +9031,7 @@ ts = time.time()
 | 异常 | 触发条件 |
 |---|---|
 | `TypeError` | 参数类型不匹配或参数数量不匹配 |
+| `ValueError` | `timestamp` 超出平台 `time_t`/`tm` 表示范围（转换失败时抛出，不返垃圾值） |
 
 **边界情形**：
 - `time.gmTime(0.0)` 对应 `1970-01-01 00:00:00 UTC`（`wday=4` Thursday，`yday=0`）
@@ -9055,14 +9062,18 @@ utc = time.gmTime(ts)
 - `time.clock() -> float` — 单调时钟秒数（`steady_clock`，浮点）
 - `time.monotonic() -> float` — `clock` 别名
 - `time.monotonicMs() -> int` — 单调时钟毫秒（int64）
-- `time.monotonicNs() -> int` — 单调时钟纳秒（int64）
+- `time.monotonicNs() -> float` — 单调时钟纳秒（浮点）
 
 **返回值**：
 - `clock`/`monotonic`：`float`（秒，从系统启动或某个未指定起点；始终 ≥ 0，单调递增）
 - `monotonicMs`：`int`（毫秒）
-- `monotonicNs`：`int`（纳秒）
+- `monotonicNs`：`float`（纳秒；47-bit 整数上限约 38 小时的纳秒数，epoch 后溢出，故用 float）
 
-**异常**：无（始终成功）
+**异常**：
+
+| 异常 | 触发条件 |
+|---|---|
+| `TypeError` | 传入任何参数（签名无参数） |
 
 **边界情形**：
 - 单调时钟不受 NTP/系统时钟调整影响，适合测量时间间隔
