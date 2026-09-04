@@ -1488,6 +1488,25 @@ LangSlot FsCopy(LangModuleApi *api, LangSlot *args, int argc) {
 }
 
 // NOTE: Synchronous - metadata ops are fast (< 1ms).
+// Windows maps ERROR_PATH_NOT_FOUND (raised both when a component is missing
+// AND when a component is a file) to std::errc::no_such_file_or_directory,
+// while POSIX mkdir distinguishes ENOTDIR. SPEC sec.12.3.6 requires
+// NotADirectoryError when a path component is a file, so disambiguate by
+// walking up to the nearest existing ancestor of the (nonexistent) target.
+static bool NearestExistingAncestorIsFile(const std::string &path) {
+  std::filesystem::path p(path);
+  p = p.parent_path();  // the target itself is known not to exist
+  while (!p.empty() && p != p.root_path()) {
+    std::error_code existsEc;
+    if (std::filesystem::exists(p, existsEc)) {
+      std::error_code dirEc;
+      return !std::filesystem::is_directory(p, dirEc);
+    }
+    p = p.parent_path();
+  }
+  return false;
+}
+
 LangSlot FsMkdir(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
     api->ThrowTypedError(api, "TypeError", "mkDir requires a string path");
@@ -1541,6 +1560,13 @@ LangSlot FsMkdir(LangModuleApi *api, LangSlot *args, int argc) {
   if (ec) {
     // SPEC sec.12.3.6: full errno classification with .path/.errno attrs.
     if (ec == std::errc::no_such_file_or_directory) {
+      // Disambiguate Windows ERROR_PATH_NOT_FOUND: a component that exists as
+      // a file means the path traverses a file -> NotADirectoryError (SPEC).
+      if (NearestExistingAncestorIsFile(resolvedPath)) {
+        ThrowFsErrnoError(api, "NotADirectoryError", "mkDir: a path component is not a directory", origPath,
+                          ENOTDIR);
+        return api->MakeVoid();
+      }
       ThrowFsErrnoError(api, "FileNotFoundError", "mkDir: parent directory does not exist", origPath, ENOENT);
       return api->MakeVoid();
     }
