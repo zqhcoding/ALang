@@ -1831,6 +1831,14 @@ bool Compiler::CompileFunction(StmtConstPtr stmt) {
   // Function body -- save and reset extern-declared names for this function scope
   std::unordered_set<std::string> savedExternDeclared = std::move(externDeclaredNames_);
   externDeclaredNames_.clear();
+  // Function boundary for exception-handler bookkeeping: tryDepth_ counts
+  // handlers pushed by try blocks in the CURRENT frame. A nested/anonymous
+  // function compiled inside a try body must not inherit that count, or its
+  // `return` would emit TryExit instructions that pop the OUTER frame's
+  // handlers at runtime (silently disabling the surrounding try/catch after
+  // the first call, e.g. via map()/filter() or a native callback).
+  size_t savedTryDepth = tryDepth_;
+  tryDepth_ = 0;
   LOG_D << "func body len: " << funcStmt.len;
   lastInst_ = {.inst = Inst_End, .offset = 0, .lineno = 0, .colStart = 0, .colLen = 0};
   for (size_t i = 0; i < funcStmt.len; ++i) {
@@ -1838,8 +1846,9 @@ bool Compiler::CompileFunction(StmtConstPtr stmt) {
     CallStmtHandler(stmt);
     LOG_D << "func body[" << i << "]: " << ToString(stmt);
   }
-  // Restore outer scope's extern declarations
+  // Restore outer scope's extern declarations and try depth
   externDeclaredNames_ = std::move(savedExternDeclared);
+  tryDepth_ = savedTryDepth;
   // Make extra return if no explicit return.
   if (!IsReturnLikeInst(lastInst_.inst)) {
     int funcRetColLen = funcColEnd - funcColStart;

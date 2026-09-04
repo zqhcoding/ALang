@@ -23,6 +23,31 @@ struct NdArray {
   std::vector<double> data;  // row-major
 };
 
+// Strict getters (SPEC sec.12.3.5): a present-but-wrong-typed argument must
+// raise TypeError, never be silently truncated to a default value.
+// Returns false when the caller should throw TypeError; *out is untouched.
+static bool TryGetNum(LangSlot *args, int argc, int idx, double *out) {
+  if (args[idx].type == LANG_SLOT_FLOAT) {
+    *out = args[idx].value.floatVal;
+    return true;
+  }
+  if (args[idx].type == LANG_SLOT_INT) {
+    *out = static_cast<double>(args[idx].value.intVal);
+    return true;
+  }
+  return false;
+}
+
+static bool TryGetInt(LangSlot *args, int argc, int idx, int64_t *out) {
+  // Floats are rejected: narrowing to int would silently truncate.
+  if (args[idx].type == LANG_SLOT_INT) {
+    *out = args[idx].value.intVal;
+    return true;
+  }
+  return false;
+}
+
+// Lenient getters for call sites that pre-validate the slot type.
 static double GetNum(LangSlot *args, int argc, int idx, double def) {
   if (idx >= argc) {
     return def;
@@ -32,19 +57,6 @@ static double GetNum(LangSlot *args, int argc, int idx, double def) {
   }
   if (args[idx].type == LANG_SLOT_INT) {
     return static_cast<double>(args[idx].value.intVal);
-  }
-  return def;
-}
-
-static int64_t GetInt(LangSlot *args, int argc, int idx, int64_t def) {
-  if (idx >= argc) {
-    return def;
-  }
-  if (args[idx].type == LANG_SLOT_INT) {
-    return args[idx].value.intVal;
-  }
-  if (args[idx].type == LANG_SLOT_FLOAT) {
-    return static_cast<int64_t>(args[idx].value.floatVal);
   }
   return def;
 }
@@ -290,6 +302,12 @@ static NdArray *FromList(LangModuleApi *api, LangSlot *listSlot, std::string &er
     err = "array.ndarray: elements must be numbers";
     return nullptr;
   }
+  if (scan.rows == 0 || (scan.mode == 2 && scan.cols == 0)) {
+    // SPEC sec.12.3.5: empty input is rejected rather than producing an
+    // array with shape [0] or [n, 0].
+    err = "array.ndarray: empty list";
+    return nullptr;
+  }
 
   NdArray *out = new NdArray();
   if (scan.mode == 2) {
@@ -364,27 +382,42 @@ static LangSlot MakeFilled(LangModuleApi *api, int ndim, int64_t r, int64_t c, d
 
 LangSlot ArrayZeros(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 1) {
-    return FailValue(api, "array.zeros expects r [, c]");
+    return FailType(api, "array.zeros expects r [, c]");
   }
-  int64_t r = GetInt(args, argc, 0, 1);
-  int64_t c = argc >= 2 ? GetInt(args, argc, 1, 1) : -1;
-  return MakeFilled(api, (c < 0) ? 1 : 2, r, c, 0.0, 0);
+  int64_t r, c;
+  if (!TryGetInt(args, argc, 0, &r)) {
+    return FailType(api, "array.zeros: dimensions must be ints");
+  }
+  bool hasC = argc >= 2;
+  if (hasC && !TryGetInt(args, argc, 1, &c)) {
+    return FailType(api, "array.zeros: dimensions must be ints");
+  }
+  return MakeFilled(api, hasC ? 2 : 1, r, hasC ? c : -1, 0.0, 0);
 }
 
 LangSlot ArrayOnes(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 1) {
-    return FailValue(api, "array.ones expects r [, c]");
+    return FailType(api, "array.ones expects r [, c]");
   }
-  int64_t r = GetInt(args, argc, 0, 1);
-  int64_t c = argc >= 2 ? GetInt(args, argc, 1, 1) : -1;
-  return MakeFilled(api, (c < 0) ? 1 : 2, r, c, 1.0, 1);
+  int64_t r, c;
+  if (!TryGetInt(args, argc, 0, &r)) {
+    return FailType(api, "array.ones: dimensions must be ints");
+  }
+  bool hasC = argc >= 2;
+  if (hasC && !TryGetInt(args, argc, 1, &c)) {
+    return FailType(api, "array.ones: dimensions must be ints");
+  }
+  return MakeFilled(api, hasC ? 2 : 1, r, hasC ? c : -1, 1.0, 1);
 }
 
 LangSlot ArrayEye(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 1) {
     return FailValue(api, "array.eye expects n");
   }
-  int64_t n = GetInt(args, argc, 0, 0);
+  int64_t n;
+  if (!TryGetInt(args, argc, 0, &n)) {
+    return FailType(api, "array.eye: n must be an int");
+  }
   if (n <= 0) {
     return FailValue(api, "array.eye expects n > 0");
   }
@@ -405,15 +438,18 @@ LangSlot ArrayArange(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc == 0) {
     return FailValue(api, "array.arange expects stop | start, stop [, step]");
   }
-  if (argc >= 1) {
-    stop = GetNum(args, argc, 0, 0.0);
+  if (argc >= 1 && !TryGetNum(args, argc, 0, &stop)) {
+    return FailType(api, "array.arange: arguments must be numbers");
   }
   if (argc >= 2) {
-    start = GetNum(args, argc, 0, 0.0);
-    stop = GetNum(args, argc, 1, 0.0);
+    if (!TryGetNum(args, argc, 0, &start) || !TryGetNum(args, argc, 1, &stop)) {
+      return FailType(api, "array.arange: arguments must be numbers");
+    }
   }
   if (argc >= 3) {
-    step = GetNum(args, argc, 2, 1.0);
+    if (!TryGetNum(args, argc, 2, &step)) {
+      return FailType(api, "array.arange: arguments must be numbers");
+    }
   }
   if (step == 0.0) {
     return FailValue(api, "array.arange step cannot be 0");
@@ -458,7 +494,7 @@ static NdArray *Clone(const NdArray *src) {
 LangSlot ArrayZerosLike(LangModuleApi *api, LangSlot *args, int argc) {
   NdArray *a = argc >= 1 ? GetArrayArg(api, args[0]) : nullptr;
   if (a == nullptr) {
-    return FailValue(api, "array.zerosLike expects an ndarray");
+    return FailType(api, "array.zerosLike expects an ndarray");
   }
   NdArray *out = Clone(a);
   for (auto &v : out->data) {
@@ -470,7 +506,7 @@ LangSlot ArrayZerosLike(LangModuleApi *api, LangSlot *args, int argc) {
 LangSlot ArrayOnesLike(LangModuleApi *api, LangSlot *args, int argc) {
   NdArray *a = argc >= 1 ? GetArrayArg(api, args[0]) : nullptr;
   if (a == nullptr) {
-    return FailValue(api, "array.onesLike expects an ndarray");
+    return FailType(api, "array.onesLike expects an ndarray");
   }
   NdArray *out = Clone(a);
   for (auto &v : out->data) {
@@ -533,7 +569,10 @@ LangSlot ArrayDiag(LangModuleApi *api, LangSlot *args, int argc) {
   // Prefer the ndarray fast path; otherwise treat as plain numeric list.
   bool filled = false;
   NdArray *a = GetArrayArg(api, args[0]);
-  if (a != nullptr && a->ndim == 1) {
+  if (a != nullptr) {
+    if (a->ndim != 1) {
+      return FailValue(api, "diag expects a 1D numeric list or ndarray");
+    }
     vals = a->data;
     filled = true;
   }
@@ -806,8 +845,13 @@ LangSlot NdArrayReshape(LangModuleApi *api, LangSlot *args, int argc) {
   if (self == nullptr) {
     return FailType(api, "reshape called on invalid ndarray");
   }
-  int64_t r = GetInt(args, argc, 0, -1);
-  int64_t c = GetInt(args, argc, 1, -1);
+  int64_t r = -1, c = -1;
+  if (argc >= 1 && !TryGetInt(args, argc, 0, &r)) {
+    return FailType(api, "reshape: dimensions must be ints");
+  }
+  if (argc >= 2 && !TryGetInt(args, argc, 1, &c)) {
+    return FailType(api, "reshape: dimensions must be ints");
+  }
   size_t total = self->data.size();
   if (r == -1 && c == -1) {
     return FailValue(api, "reshape needs at most one of r/c to be -1");
@@ -1160,10 +1204,18 @@ LangSlot NdArrayNorm(LangModuleApi *api, LangSlot *args, int argc) {
   if (self == nullptr) {
     return FailType(api, "norm called on invalid ndarray");
   }
-  double p = (argc >= 1 && args[0].type == LANG_SLOT_INT) ? static_cast<double>(args[0].value.intVal)
-             : (argc >= 1 && args[0].type == LANG_SLOT_FLOAT) ? args[0].value.floatVal : 2.0;
-  if (p <= 0) {
-    return FailValue(api, "norm: p must be positive");
+  double p = 2.0;
+  if (argc >= 1) {
+    if (args[0].type == LANG_SLOT_INT) {
+      p = static_cast<double>(args[0].value.intVal);
+    } else if (args[0].type == LANG_SLOT_FLOAT) {
+      p = args[0].value.floatVal;
+    } else {
+      return FailType(api, "norm: p must be a number");
+    }
+  }
+  if (p < 1) {
+    return FailValue(api, "norm: p must be >= 1");
   }
   double acc = 0.0;
   for (double v : self->data) {
@@ -1337,7 +1389,7 @@ LangSlot NdArrayApply(LangModuleApi *api, LangSlot *args, int argc) {
     } else {
       api->FreeFunction(api, fn);
       delete out;
-      return FailValue(api, "apply: function must return a number");
+      return FailType(api, "apply: function must return a number");
     }
   }
   api->FreeFunction(api, fn);
