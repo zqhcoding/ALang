@@ -8,6 +8,7 @@ struct PtyAsyncContext {
   int timeoutMs;
   void *readHandle;  // Windows ConPTY: output read handle (unused on POSIX)
   char *resultStr;
+  int resultStrLen;  // byte length of resultStr (readBytes path)
   char *errorMsg;
 };
 

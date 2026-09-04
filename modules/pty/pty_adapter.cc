@@ -233,7 +233,7 @@ LangSlot PtyRead(LangModuleApi *api, LangSlot *args, int argc) {
     LangSlot result;
     if (ctx->errorMsg != nullptr) {
       result = api->MakeString("");
-      api->ThrowError(api, ctx->errorMsg);
+      api->ThrowTypedError(api, "OSError", ctx->errorMsg);
     } else if (ctx->resultStr != nullptr) {
       result = api->MakeString(ctx->resultStr);
     } else {
@@ -257,7 +257,11 @@ LangSlot PtyRead(LangModuleApi *api, LangSlot *args, int argc) {
   }
 
   int timeoutMs = 1000;
-  if (argc >= 1 && args[0].type == LANG_SLOT_INT) {
+  if (argc >= 1) {
+    if (args[0].type != LANG_SLOT_INT) {
+      api->ThrowTypedError(api, "TypeError", "pty.read: timeout must be an int");
+      return api->MakeString("");
+    }
     timeoutMs = static_cast<int>(args[0].value.intVal);
     if (timeoutMs < 0) {
       // Negative timeout: wait indefinitely for data.
@@ -271,8 +275,16 @@ LangSlot PtyRead(LangModuleApi *api, LangSlot *args, int argc) {
     pfd.fd = masterFd;
     pfd.events = POLLIN;
     int ret = poll(&pfd, 1, timeoutMs);
+    if (ret < 0) {
+      api->ThrowTypedError(api, "OSError", "pty.read: poll failed");
+      return api->MakeString("");
+    }
     if (ret > 0) {
       ssize_t n = read(masterFd, buf, sizeof(buf) - 1);
+      if (n < 0) {
+        api->ThrowTypedError(api, "OSError", "pty.read: read failed");
+        return api->MakeString("");
+      }
       if (n > 0) {
         buf[n] = '\0';
         return api->MakeString(buf);
@@ -285,7 +297,7 @@ LangSlot PtyRead(LangModuleApi *api, LangSlot *args, int argc) {
 
   PtyAsyncContext *ctx = static_cast<PtyAsyncContext *>(calloc(1, sizeof(PtyAsyncContext)));
   if (ctx == nullptr) {
-    api->ThrowError(api, "pty.read: allocation failed");
+    api->ThrowTypedError(api, "OSError", "pty.read: allocation failed");
     return api->MakeString("");
   }
   ctx->langCoro = api->heapFrame;
@@ -516,12 +528,12 @@ LangSlot PtySetSize(LangModuleApi *api, LangSlot *args, int argc) {
   void *obj = api->namespaceObj;
   int masterFd = GetMasterFd(api, obj);
   if (masterFd < 0) {
-    api->ThrowError(api, "pty.setSize: PTY is not open");
+    api->ThrowTypedError(api, "OSError", "pty.setSize: PTY is not open");
     return api->MakeVoid();
   }
 
   if (argc < 2 || args[0].type != LANG_SLOT_INT || args[1].type != LANG_SLOT_INT) {
-    api->ThrowError(api, "pty.setSize: arguments must be (rows, cols)");
+    api->ThrowTypedError(api, "TypeError", "pty.setSize: arguments must be (rows, cols)");
     return api->MakeVoid();
   }
 
@@ -531,7 +543,10 @@ LangSlot PtySetSize(LangModuleApi *api, LangSlot *args, int argc) {
   ws.ws_xpixel = 0;
   ws.ws_ypixel = 0;
 
-  ioctl(masterFd, TIOCSWINSZ, &ws);
+  if (ioctl(masterFd, TIOCSWINSZ, &ws) != 0) {
+    api->ThrowTypedError(api, "OSError", "pty.setSize: ioctl failed");
+    return api->MakeVoid();
+  }
   return api->MakeVoid();
 }
 
@@ -541,19 +556,20 @@ LangSlot PtyGetSize(LangModuleApi *api, LangSlot *args, int argc) {
   void *obj = api->namespaceObj;
   int masterFd = GetMasterFd(api, obj);
   if (masterFd < 0) {
-    api->ThrowError(api, "pty.getSize: PTY is not open");
-    return api->MakeVoid();
+    api->ThrowTypedError(api, "OSError", "pty.getSize: PTY is not open");
+    return api->MakeDict(api);
   }
 
   struct winsize ws;
-  LangSlot dict = api->MakeDict(api);
-  if (ioctl(masterFd, TIOCGWINSZ, &ws) == 0) {
-    api->DictPut(api, &dict, api->MakeString("cols"), api->MakeInt(static_cast<long>(ws.ws_col)));
-    api->DictPut(api, &dict, api->MakeString("rows"), api->MakeInt(static_cast<long>(ws.ws_row)));
-  } else {
-    api->DictPut(api, &dict, api->MakeString("cols"), api->MakeInt(kDefaultCols));
-    api->DictPut(api, &dict, api->MakeString("rows"), api->MakeInt(kDefaultRows));
+  if (ioctl(masterFd, TIOCGWINSZ, &ws) != 0) {
+    // SPEC sec.12.3.11: a failed size query is an error, never a fake
+    // default size.
+    api->ThrowTypedError(api, "OSError", "pty.getSize: ioctl failed");
+    return api->MakeDict(api);
   }
+  LangSlot dict = api->MakeDict(api);
+  api->DictPut(api, &dict, api->MakeString("cols"), api->MakeInt(static_cast<long>(ws.ws_col)));
+  api->DictPut(api, &dict, api->MakeString("rows"), api->MakeInt(static_cast<long>(ws.ws_row)));
   return dict;
 }
 
@@ -562,7 +578,22 @@ LangSlot PtyGetSize(LangModuleApi *api, LangSlot *args, int argc) {
 // ========== PtyReadBytes (new: always returns bytes) ==========
 
 LangSlot PtyReadBytes(LangModuleApi *api, LangSlot *args, int argc) {
-  // Reuse PtyRead's logic but return bytes instead of str
+  // Resume: extract result bytes and return (no decode)
+  if (api->resumeContext != nullptr) {
+    PtyAsyncContext *ctx = static_cast<PtyAsyncContext *>(api->resumeContext);
+    LangSlot result;
+    if (ctx->errorMsg != nullptr) {
+      result = api->MakeBytes(api, "", 0);
+      api->ThrowTypedError(api, "OSError", ctx->errorMsg);
+    } else if (ctx->resultStr != nullptr && ctx->resultStrLen > 0) {
+      result = api->MakeBytes(api, ctx->resultStr, static_cast<size_t>(ctx->resultStrLen));
+    } else {
+      result = api->MakeBytes(api, "", 0);
+    }
+    PtyAsyncContextFree(ctx);
+    return result;
+  }
+
   void *obj = api->namespaceObj;
   int masterFd = GetMasterFd(api, obj);
   if (masterFd < 0) {
@@ -571,11 +602,75 @@ LangSlot PtyReadBytes(LangModuleApi *api, LangSlot *args, int argc) {
   }
 
   int timeoutMs = 1000;
-  if (argc >= 1 && args[0].type == LANG_SLOT_INT) {
+  if (argc >= 1) {
+    if (args[0].type != LANG_SLOT_INT) {
+      api->ThrowTypedError(api, "TypeError", "pty.readBytes: timeout must be an int");
+      return api->MakeBytes(api, "", 0);
+    }
     timeoutMs = static_cast<int>(args[0].value.intVal);
     if (timeoutMs < 0) {
       timeoutMs = -1;
     }
+  }
+
+  // Coroutine context: dispatch the blocking poll+read to the worker pool so
+  // the event loop is not starved (parity with pty.read).
+  if (api->heapFrame != nullptr) {
+    CoroCompletionHub::Instance().Initialize(api);
+
+    PtyAsyncContext *ctx = static_cast<PtyAsyncContext *>(calloc(1, sizeof(PtyAsyncContext)));
+    if (ctx == nullptr) {
+      api->ThrowTypedError(api, "OSError", "pty.readBytes: allocation failed");
+      return api->MakeBytes(api, "", 0);
+    }
+    ctx->langCoro = api->heapFrame;
+    ctx->langApi = api;
+    ctx->masterFd = masterFd;
+    ctx->timeoutMs = timeoutMs;
+
+    BlockingWorkQueue::Instance().Submit({
+      .func =
+        [](void *c) {
+          auto *pc = static_cast<PtyAsyncContext *>(c);
+          char buf[kPtyBufSize];
+          struct pollfd pfd;
+          pfd.fd = pc->masterFd;
+          pfd.events = POLLIN;
+          int ret = poll(&pfd, 1, pc->timeoutMs);
+          if (ret < 0) {
+            pc->errorMsg = strdup("pty.readBytes: poll failed");
+            return;
+          }
+          if (ret > 0) {
+            ssize_t n = read(pc->masterFd, buf, sizeof(buf));
+            if (n < 0) {
+              pc->errorMsg = strdup("pty.readBytes: read failed");
+              return;
+            }
+            if (n > 0) {
+              pc->resultStr = static_cast<char *>(malloc(static_cast<size_t>(n)));
+              if (pc->resultStr != nullptr) {
+                memcpy(pc->resultStr, buf, static_cast<size_t>(n));
+                pc->resultStrLen = static_cast<int>(n);
+              }
+            }
+          }
+        },
+      .ctx = ctx,
+      .onComplete =
+        [](void *c) {
+          CoroCompletionHub::Instance().PostCompletion(
+            [](void *c2) {
+              auto *pc = static_cast<PtyAsyncContext *>(c2);
+              auto *api2 = static_cast<LangModuleApi *>(pc->langApi);
+              api2->CoroUnblock(api2, pc->langCoro, pc);
+            },
+            c);
+        },
+    });
+
+    api->CoroBlockWithCleanup(api, ctx, PtyCoroContextCleanup);
+    return api->MakeBytes(api, "", 0);
   }
 
   char buf[kPtyBufSize];
@@ -583,8 +678,16 @@ LangSlot PtyReadBytes(LangModuleApi *api, LangSlot *args, int argc) {
   pfd.fd = masterFd;
   pfd.events = POLLIN;
   int ret = poll(&pfd, 1, timeoutMs);
+  if (ret < 0) {
+    api->ThrowTypedError(api, "OSError", "pty.readBytes: poll failed");
+    return api->MakeBytes(api, "", 0);
+  }
   if (ret > 0) {
     ssize_t n = read(masterFd, buf, sizeof(buf));
+    if (n < 0) {
+      api->ThrowTypedError(api, "OSError", "pty.readBytes: read failed");
+      return api->MakeBytes(api, "", 0);
+    }
     if (n > 0) {
       return api->MakeBytes(api, buf, static_cast<size_t>(n));
     }
