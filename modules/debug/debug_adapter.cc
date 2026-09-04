@@ -98,7 +98,11 @@ LangSlot DebugGetHook(LangModuleApi *api, LangSlot *args, int argc) {
 // specified call frame depth (0 = innermost user frame).
 LangSlot DebugLocals(LangModuleApi *api, LangSlot *args, int argc) {
   int depth = 0;
-  if (argc >= 1 && args[0].type == LANG_SLOT_INT) {
+  if (argc >= 1) {
+    if (args[0].type != LANG_SLOT_INT) {
+      api->ThrowTypedError(api, "TypeError", "locals: frameDepth must be an int");
+      return api->MakeDict(api);
+    }
     depth = static_cast<int>(args[0].value.intVal);
   }
   // Use GetFrameInfo which returns a dict with a "locals" sub-dict
