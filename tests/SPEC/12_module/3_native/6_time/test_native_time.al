@@ -11,9 +11,9 @@ ms = time.timeMs()
 assert(type(ms).name == "int")
 assert(ms > 0)
 
-# time.timeNs() — returns float (nanosecond timestamps exceed 48-bit int range)
+# time.timeNs() — returns int (int64 epoch nanoseconds; heap-boxed beyond Int47)
 ns = time.timeNs()
-assert(type(ns).name == "float")
+assert(type(ns).name == "int")
 assert(ns > 0)
 
 # time.clock()

@@ -17,10 +17,10 @@ ms = time.monotonicMs()
 assert(type(ms).name == "int", "monotonicMs should return int, got: " + type(ms).name)
 assert(ms >= 0)
 
-# Test 4: time.monotonicNs returns float (47-bit int limit on ns magnitudes)
+# Test 4: time.monotonicNs returns int (int64; heap-boxed beyond Int47 range)
 ns = time.monotonicNs()
-assert(type(ns).name == "float", "monotonicNs should return float, got: " + type(ns).name)
-assert(ns >= 0.0)
+assert(type(ns).name == "int", "monotonicNs should return int, got: " + type(ns).name)
+assert(ns >= 0)
 
 # Test 5: time.now returns dict with sec and nsec
 n = time.now()

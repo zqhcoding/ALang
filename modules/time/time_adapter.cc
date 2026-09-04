@@ -43,18 +43,17 @@ LangSlot TimeTimeMs(LangModuleApi *api, LangSlot *args, int argc) {
   return api->MakeInt(static_cast<long long>(ms));
 }
 
-// NOTE: ALang integers are 47-bit NaN-boxed (range about +/-1.4e14) - epoch
-// nanoseconds (~1.7e18) cannot be represented and would silently wrap. SPEC
-// sec.12.3.8 therefore defines timeNs as float; float keeps ~0.5us accuracy
-// at current epochs until the VM gains wider integer support.
+// Epoch nanoseconds (~1.7e18) fit comfortably in a full int64. The VM now
+// represents out-of-Int47-range integers as heap-boxed int64 (kTagInt64Box),
+// so timeNs can return the exact integer count instead of a lossy float.
 LangSlot TimeTimeNs(LangModuleApi *api, LangSlot *args, int argc) {
   if (!CheckNoArgs(api, args, argc, "time.timeNs")) {
-    return api->MakeFloat(0);
+    return api->MakeInt(0);
   }
   auto now = std::chrono::system_clock::now();
-  double ns =
-      static_cast<double>(std::chrono::duration_cast<std::chrono::nanoseconds>(now.time_since_epoch()).count());
-  return api->MakeFloat(ns);
+  long long ns =
+      static_cast<long long>(std::chrono::duration_cast<std::chrono::nanoseconds>(now.time_since_epoch()).count());
+  return api->MakeInt(ns);
 }
 
 // Timer callback for lang::EventLoop mode — called when timer expires, resumes coroutine
@@ -292,16 +291,17 @@ LangSlot TimeMonotonicMs(LangModuleApi *api, LangSlot *args, int argc) {
   return api->MakeInt(static_cast<long long>(ms));
 }
 
-// monotonicNs() — steady clock nanoseconds as float (same 47-bit int limit;
-// uptime nanoseconds exceed +/-1.4e14 after ~38 hours)
+// monotonicNs() — steady clock nanoseconds as int64. Uptime nanoseconds
+// exceed the inline Int47 range after ~38 hours, but the VM now heap-boxes
+// wider int64 values, so the exact integer count is safe to return.
 LangSlot TimeMonotonicNs(LangModuleApi *api, LangSlot *args, int argc) {
   if (!CheckNoArgs(api, args, argc, "time.monotonicNs")) {
-    return api->MakeFloat(0);
+    return api->MakeInt(0);
   }
   auto now = std::chrono::steady_clock::now();
-  double ns = static_cast<double>(std::chrono::duration_cast<std::chrono::nanoseconds>(
-                                      now.time_since_epoch()).count());
-  return api->MakeFloat(ns);
+  long long ns = static_cast<long long>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                        now.time_since_epoch()).count());
+  return api->MakeInt(ns);
 }
 
 // now() — wall-clock split into {sec: int, nsec: int}

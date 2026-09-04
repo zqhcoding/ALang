@@ -16,9 +16,9 @@ assert(ms > 0)
 assert(ms > t * 1000 - 5000)
 assert(ms < t * 1000 + 5000)
 
-# ── timeNs() returns float, ~1000000x timeMs() ──
+# ── timeNs() returns int (int64, may exceed inline Int47 via heap boxing) ──
 ns = time.timeNs()
-assert(type(ns).name == "float")
+assert(type(ns).name == "int")
 assert(ns > 0)
 
 assert(ns > ms * 1000000.0 - 5000000000.0)
@@ -67,11 +67,12 @@ assert(type(gt).name == "dict")
 assert(gt.contains("year"))
 assert(gt.contains("month"))
 
-# localTime and gmTime may differ in hour (timezone offset)
-# but year/month/day should match
-assert(lt["year"] == gt["year"])
-assert(lt["month"] == gt["month"])
-assert(lt["day"] == gt["day"])
+# localTime and gmTime may differ by the timezone offset; when the offset
+# crosses a day/month/year boundary the calendar fields differ too, so only
+# range-check the gmTime fields here (localTime fields are checked above).
+assert(gt["year"] >= 2024)
+assert(gt["month"] >= 1 && gt["month"] <= 12)
+assert(gt["day"] >= 1 && gt["day"] <= 31)
 
 # ── strftime ──
 fmt = time.strftime("%Y-%m-%d", t)

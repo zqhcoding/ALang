@@ -7,7 +7,7 @@ import time
 # time.time() always works (no args needed)
 assert(type(time.time()).name == "float")
 assert(type(time.timeMs()).name == "int")
-assert(type(time.timeNs()).name == "float")
+assert(type(time.timeNs()).name == "int")
 assert(type(time.clock()).name == "float")
 
 # time.sleep: valid args return void; invalid args throw per new SPEC
