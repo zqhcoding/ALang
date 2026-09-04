@@ -42,5 +42,6 @@ LangSlot FsFileReadlines(LangModuleApi *api, LangSlot *args, int argc);
 LangSlot FsFileFlush(LangModuleApi *api, LangSlot *args, int argc);
 LangSlot FsFileTruncate(LangModuleApi *api, LangSlot *args, int argc);
 LangSlot FsFileFileno(LangModuleApi *api, LangSlot *args, int argc);
+LangSlot FsFileIter(LangModuleApi *api, LangSlot *args, int argc);
 
 #endif  // __FS_ADAPTER_H__

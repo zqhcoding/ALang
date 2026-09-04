@@ -7706,8 +7706,10 @@ files.sort()
 | `PermissionError` | 权限不足 | EACCES |
 
 **边界情形**：
-- 默认**自顶向下**遍历（top-down）：先 yield 父目录，再 yield 子目录
-- 迭代器协程感知：在 `co` 中自动让出
+- 默认**自顶向下**遍历（top-down）：先 yield 父目录（根目录恰好产出一次），再 yield 子目录
+- **惰性**：条目在 for-in 每轮推进时按需产生；`break` 后剩余目录永不遍历
+- **同步遍历**：不自动让出协程（与 Python `os.walk` 一致）；超大目录树建议在独立协程中使用或控制遍历规模
+- 不可读的子树被**跳过**（与 Python `os.walk(onerror=None)` 一致）；根目录不可读/不存在/是文件则按异常表抛出
 - 子目录的 `dirs` 列表为只读快照，**不可**通过修改该列表来控制遍历（如需过滤子目录，请在循环体内跳过）
 
 **用例**：
@@ -8220,11 +8222,12 @@ f.close()
 ##### `f.iter()` / `f.fileno()`
 
 **签名**：
-- `f.iter() -> iterator` — 返回行迭代器，支持 `for line in f { ... }`
+- `f.iter() -> iterator` — 返回行迭代器，支持 `for line : f.iter() { ... }`
 - `f.fileno() -> int` — 返回底层文件描述符（POSIX fd 或 Windows HANDLE 转换的 int）
 
 **返回值**：
-- `iter`：每次 yield 一行（`str`，含 `\n`）
+- `iter`：每次 yield 一行（`str`，含 `\n`）；**快照语义**——调用时从当前位置读取至 EOF 的全部行，
+  迭代期间对文件的后续写入不影响迭代内容；文件必须处于打开状态，否则抛 `OSError`
 - `fileno`：`int` 文件描述符
 
 **用例**：
@@ -8234,7 +8237,7 @@ import fs
 # 用例 1：行迭代
 fs.writeFile("/tmp/iter.txt", "a\nb\nc\n")
 f = fs.open("/tmp/iter.txt", "r")
-for line : f {
+for line : f.iter() {
   <: line.chomp()  # chomp 移除末尾 \n（如有）
 }
 f.close()
