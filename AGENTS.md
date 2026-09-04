@@ -151,7 +151,7 @@ $env:PYTHONPATH="build\py;py\python"; python py/python/check_api.py  # Windows
 - **PascalCase** for: class method definitions (e.g., `SetName`, `IsAlive`, `TakeDamage`)
 - **camelCase** for: built-in type methods (e.g., `.append()`, `.toString()`, `.startsWith()` — these are lowercase-starting because they're methods on built-in types, not user-defined functions)
 - **snake_case NOT allowed** for user-defined identifiers — use PascalCase/camelCase instead
-- **File and directory names**: snake_case is allowed (e.g., `test_array_methods.al`, `repl_utils/`, `lama)
+- **File and directory names**: snake_case is allowed (e.g., `test_array_methods.al`, `repl_utils/`, `freeloop)
 - String literals are NOT affected by naming conventions — preserve their original content
 
 ### Built-in Method / Intrinsic Names (user-facing API)
@@ -208,7 +208,7 @@ When encountering crashes, segfaults, heap corruptions, or other serious runtime
 5. Move to next subtask
 
 **.alc cache rule:** When modifying compiler or VM code paths (compiler.cc, vm.cc, instruction.list, etc.), stale `.alc` cache files may mask changes. To clear caches:
-  - Safe: delete only entry-directory caches — `rm -rf <entry_dir>/.alc` (e.g., `rm -rf agent/lama/.alc`)
+  - Safe: delete only entry-directory caches — `rm -rf <entry_dir>/.alc` (e.g., `rm -rf agent/freeloop/.alc`)
   - Safe: delete per-test caches — `rm -rf tests/<category>/.alc`
   - **NEVER** run `find . -name "*.alc" -type f -delete` — this destroys pre-compiled standard library modules (e.g., `stdlib/.alc/logging.alc`, `.al/lib/logging.alc`) that have no `.al` source equivalent.
   - Pre-compiled stdlib `.alc` files (under `stdlib/.alc/`, `.al/lib/`) must never be deleted.

@@ -13971,7 +13971,7 @@ AL_LOG_MODULES=vm:debug ./output/bin/al lang/sample/fibonacci_20.al
 # 2. 带轮转的文件日志：单文件 10MB、保留 5 份、控制台保持静默
 AL_LOG_OUTPUT=none AL_LOG_FILE=/tmp/alang.log \
 AL_LOG_FILE_MAX=10485760 AL_LOG_FILE_COUNT=5 \
-./output/bin/al agent/lama/main.al
+./output/bin/al agent/freeloop/repl.al
 
 # 3. 全进程 debug 但静音 vm（vm 的调度日志太吵时）
 AL_LOG_LEVEL=debug AL_LOG_MODULES=vm:off ./output/bin/al prog.al

@@ -60,6 +60,6 @@ tests/gc/mem_suite/results
 .alc/
 *.alc
 
-# Ignore agent/lama which is separate repo now
-agent/lama
+# Ignore agent/freeloop which is separate repo now
+agent/freeloop
 graphify*

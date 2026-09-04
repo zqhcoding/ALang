@@ -213,7 +213,7 @@ $currentPath = Get-Location
 $buildDir = Join-Path $currentPath "build"
 $outputDir = Join-Path $currentPath "output"
 $stdlibDir = Join-Path $currentPath "stdlib"
-$agentDir = Join-Path $currentPath "agent\lama\.al"
+$agentDir = Join-Path $currentPath "agent\freeloop\.al"
 
 # Incremental builds must reuse the CMakeCache.txt left by the last full
 # configure. Without this, -i silently falls back to Release defaults and

@@ -119,7 +119,7 @@ SCRIPT_PATH=$(cd "$(dirname "$0")" && pwd)
 LANG_PATH=$CURRENT_PATH
 BUILD_DIR=$CURRENT_PATH/build
 OUTPUT_DIR="${CURRENT_PATH}/output"
-AGENT_DIR="${CURRENT_PATH}/agent/lama/.al"
+AGENT_DIR="${CURRENT_PATH}/agent/freeloop/.al"
 
 # When ASAN is enabled, wrap al/python invocations with LD_PRELOAD (Linux) or
 # DYLD_INSERT_LIBRARIES (macOS) so the ASan runtime is loaded before any
@@ -501,7 +501,7 @@ echo "=============================="
 # Collect to output/
 collect_to_dir "${OUTPUT_DIR}" "yes"
 
-# Collect to agent/lama/.al/
+# Collect to agent/freeloop/.al/
 collect_to_dir "${AGENT_DIR}" "yes"
 
 if [ -f "${BUILD_DIR}/lib/libhv${SHARED_LIB_EXT}" ]; then
