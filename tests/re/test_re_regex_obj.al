@@ -56,12 +56,20 @@ assert(fa2.len == 0)
 fa3 = rg.findAll("user@example admin@test")
 assert(fa3.len == 2)
 
-# --- compiled findIter ---
+# --- compiled findIter (lazy iterator: for-in, no .len/indexing) ---
 
 fi1 = r.findIter("hello world hello")
-assert(fi1.len == 2)
-assert(fi1[0].group() == "hello")
-assert(fi1[1].group() == "hello")
+assert(type(fi1).name == "iterator")
+fi1Count = 0
+fi1First = ""
+for m : fi1 {
+  if fi1Count == 0 {
+    fi1First = m.group()
+  }
+  fi1Count += 1
+}
+assert(fi1Count == 2)
+assert(fi1First == "hello")
 
 # --- compiled sub ---
 

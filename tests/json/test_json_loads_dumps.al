@@ -7,8 +7,8 @@ assert(type(d).name == "dict")
 assert(d["name"] == "Alice")
 assert(d["age"] == 30)
 
-# dumps is alias of stringify
-s = json.dumps(d, true)
+# dumps is alias of stringify (indent defaults to compact)
+s = json.dumps(d)
 assert(type(s).name == "str")
 assert(s.contains("Alice"))
 assert(s.contains("30"))
@@ -19,7 +19,7 @@ assert(type(arr).name == "list")
 assert(arr.len == 3)
 
 # dumps handles lists
-sArr = json.dumps(arr, true)
+sArr = json.dumps(arr)
 assert(sArr.contains("1"))
 assert(sArr.contains("2"))
 assert(sArr.contains("3"))
@@ -58,13 +58,16 @@ try {
 } catch e : JSONDecodeError {
 }
 
-# dumps with no args returns "null"
-r3 = json.dumps()
-assert(r3 == "null")
+# dumps with no args throws TypeError (value is required)
+try {
+  r3 = json.dumps()
+  assert(false, "dumps with no args should throw TypeError")
+} catch e : TypeError {
+}
 
 # Round-trip: loads(dumps(x)) preserves data
 obj = {"a": 1, "b": [2, 3], "c": {"d": true}}
-s3 = json.dumps(obj, true)
+s3 = json.dumps(obj)
 parsed = json.loads(s3)
 assert(parsed["a"] == 1)
 assert(parsed["b"][0] == 2)

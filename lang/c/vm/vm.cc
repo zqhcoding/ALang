@@ -7931,6 +7931,9 @@ void VM::InstCallIntrin(ssize_t offset) {
           // functions - they are callable values of the same kind.
           resultSlot = Slot::MakeTypeType(SlotTypeName(SlotFunction));
           break;
+        case SlotIterator:
+          resultSlot = Slot::MakeTypeType(SlotTypeName(SlotIterator));
+          break;
         default:
           resultSlot = Slot::MakeTypeType(CachedTypeName("unknown"));
           break;
@@ -10202,6 +10205,7 @@ GcString *VM::SlotTypeName(SlotType t) {
       "invalid", "function",  "graph", "class", "module",      "object",    "bool",
       "int",     "float",     "str",   "bytes", "ptr",         "tensor",    "void",
       "ops",     "intrinsic", "type",  "coro",  "native_func", "exception", "native_class",
+      "iterator",
     };
     slotTypeNameCache_[t] = stringPool_.Intern(names[t]);
   }
@@ -11804,6 +11808,26 @@ void VM::InstForInAdvance(ssize_t jumpTarget) {
   Slot iterSlot = CurrentStack().Back();
   CurrentStack().PopBack();
 
+  // --- List (hottest for-in target: check first) ---
+  // The length is re-read every iteration: body mutations through aliases
+  // stay visible, matching the legacy per-iteration condition semantics.
+  if (iterSlot.IsObject() && iterSlot.GetPtr() != nullptr) {
+    Object *obj = static_cast<Object *>(iterSlot.GetPtr());
+    if (obj->listData != nullptr) {
+      obj->listData->FlushIntElements();
+      const ssize_t idx = idxSlot.IsInt() ? idxSlot.GetInt() : 0;
+      const size_t len = obj->listData->Len();
+      if (idx < 0 || static_cast<size_t>(idx) >= len) {
+        frame_->pc = jumpTarget;
+        AnchorIP();
+        return;
+      }
+      CurrentStack().EmplaceBack(obj->listData->elements[static_cast<size_t>(idx)]);
+      CurrentStack().EmplaceBack(Slot::Int(idx + 1));
+      return;
+    }
+  }
+
   // --- SlotIterator protocol ---
   if (iterSlot.Type() == SlotIterator) {
     Iterator *it = iterSlot.GetIterator();
@@ -11825,24 +11849,6 @@ void VM::InstForInAdvance(ssize_t jumpTarget) {
     CurrentStack().EmplaceBack(std::move(out));
     CurrentStack().EmplaceBack(idxSlot);  // cursor lives inside the iterator
     return;
-  }
-
-  // --- List ---
-  if (iterSlot.IsObject() && iterSlot.GetPtr() != nullptr) {
-    Object *obj = static_cast<Object *>(iterSlot.GetPtr());
-    if (obj->listData != nullptr) {
-      obj->listData->FlushIntElements();
-      const size_t len = obj->listData->Len();
-      const ssize_t idx = idxSlot.IsInt() ? idxSlot.GetInt() : 0;
-      if (idx < 0 || static_cast<size_t>(idx) >= len) {
-        frame_->pc = jumpTarget;
-        AnchorIP();
-        return;
-      }
-      CurrentStack().EmplaceBack(obj->listData->elements[static_cast<size_t>(idx)]);
-      CurrentStack().EmplaceBack(Slot::Int(idx + 1));
-      return;
-    }
   }
 
   // --- String (codepoint-based, same as str[index]) ---

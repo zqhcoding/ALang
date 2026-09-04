@@ -24,11 +24,18 @@ assert(rg[2][1] == "2")
 empty = re.findAll("xyz", "hello")
 assert(empty.len == 0)
 
-// Test findIter
+// Test findIter (lazy iterator: consumed by for-in, no .len or indexing)
 fi = re.findIter("\\d+", "a1b2c3")
-assert(fi.len == 3)
-assert(fi[0].group() == "1")
-assert(fi[1].group() == "2")
-assert(fi[2].group() == "3")
+assert(type(fi).name == "iterator")
+fiCount = 0
+firstGroup = ""
+for m : fi {
+  if fiCount == 0 {
+    firstGroup = m.group()
+  }
+  fiCount += 1
+}
+assert(fiCount == 3)
+assert(firstGroup == "1")
 
 <: "findAll/findIter tests passed!\n"

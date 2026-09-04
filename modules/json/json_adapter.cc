@@ -29,7 +29,31 @@ static LangSlot ThrowJsonDecodeError(LangModuleApi *api, const std::string &text
       ++col;
     }
   }
-  LangSlot posSlot = api->MakeInt(static_cast<long>(byteOffset));
+  // B8: .position is a codepoint index (like all ALang offsets), not a byte
+  // offset. The loop above already counted every codepoint in the text up to
+  // the error offset, so col-1 within the line plus the line's start is not
+  // needed - just count codepoints from the start of the document.
+  size_t cpIndex = 0;
+  {
+    size_t i = 0;
+    while (i < byteOffset && i < text.size()) {
+      unsigned char c = static_cast<unsigned char>(text[i]);
+      size_t seqLen = 1;
+      if (c >= 0xC2 && c <= 0xDF) {
+        seqLen = 2;
+      } else if (c >= 0xE0 && c <= 0xEF) {
+        seqLen = 3;
+      } else if (c >= 0xF0 && c <= 0xF4) {
+        seqLen = 4;
+      }
+      if (i + seqLen > byteOffset) {
+        break;  // sequence straddles the error offset
+      }
+      i += seqLen;
+      ++cpIndex;
+    }
+  }
+  LangSlot posSlot = api->MakeInt(static_cast<long>(cpIndex));
   LangSlot lineSlot = api->MakeInt(static_cast<long>(line));
   LangSlot colSlot = api->MakeInt(static_cast<long>(col));
   LangSlot docSlot = api->MakeString(text.c_str());
@@ -207,7 +231,13 @@ struct KVPair {
   std::string value;
 };
 
-static void EncodeValue(LangModuleApi *api, LangSlot *slot, int indent, int depth, bool sortKeys, std::string &out);
+static void EncodeValue(LangModuleApi *api, LangSlot *slot, int indent, int depth, bool sortKeys,
+                        std::vector<const void *> &seen, std::string &out);
+
+// Throw ValueError when a container re-entered itself during encoding.
+static void ThrowCircularRef(LangModuleApi *api) {
+  api->ThrowTypedError(api, "ValueError", "stringify: circular reference detected");
+}
 
 static void EscapeJsonString(const std::string &in, std::string &out) {
   out += '"';
@@ -257,6 +287,7 @@ struct SortCtx {
   int indent;
   int depth;
   bool sortKeys;
+  std::vector<const void *> &seen;
   std::vector<KVPair> pairs;
 };
 
@@ -274,7 +305,7 @@ static void DictEntryToString(LangModuleApi *api, LangSlot *key, LangSlot *val, 
   }
   KVPair p;
   p.key = keyStr;
-  EncodeValue(c->api, val, c->indent, c->depth + 1, c->sortKeys, p.value);
+  EncodeValue(c->api, val, c->indent, c->depth + 1, c->sortKeys, c->seen, p.value);
   c->pairs.push_back(std::move(p));
 }
 
@@ -283,18 +314,28 @@ struct ListEncCtx {
   int indent;
   int depth;
   bool sortKeys;
+  std::vector<const void *> &seen;
   std::vector<std::string> items;
 };
 
 static void ListElemToString(LangModuleApi *api, LangSlot *elem, void *userCtx) {
   auto *c = static_cast<ListEncCtx *>(userCtx);
   std::string item;
-  EncodeValue(c->api, elem, c->indent, c->depth + 1, c->sortKeys, item);
+  EncodeValue(c->api, elem, c->indent, c->depth + 1, c->sortKeys, c->seen, item);
   c->items.push_back(std::move(item));
 }
 
 static void EncodeValue(LangModuleApi *api, LangSlot *slot, int indent, int depth, bool sortKeys,
-                        std::string &out) {
+                        std::vector<const void *> &seen, std::string &out) {
+  // Cycle guard: a container that contains itself would recurse forever.
+  if (slot->type == LANG_SLOT_OBJECT && slot->value.objVal != nullptr) {
+    for (const void *p : seen) {
+      if (p == slot->value.objVal) {
+        ThrowCircularRef(api);
+        return;
+      }
+    }
+  }
   switch (slot->type) {
     case LANG_SLOT_BOOL:
       out += slot->value.boolVal ? "true" : "false";
@@ -322,7 +363,8 @@ static void EncodeValue(LangModuleApi *api, LangSlot *slot, int indent, int dept
       int kind = api->GetContainerKind ? api->GetContainerKind(api, slot->value.objVal) : 0;
       if (kind == 2) {
         // dict
-        SortCtx ctx{api, indent, depth, sortKeys, {}};
+        seen.push_back(slot->value.objVal);
+        SortCtx ctx{api, indent, depth, sortKeys, seen, {}};
         api->DictIter(api, slot,
                       [](LangModuleApi *a, LangSlot *k, LangSlot *v, void *u) -> int {
                         DictEntryToString(a, k, v, u);
@@ -335,6 +377,7 @@ static void EncodeValue(LangModuleApi *api, LangSlot *slot, int indent, int dept
         }
         if (ctx.pairs.empty()) {
           out += "{}";
+          seen.pop_back();
           return;
         }
         out += '{';
@@ -349,11 +392,13 @@ static void EncodeValue(LangModuleApi *api, LangSlot *slot, int indent, int dept
         }
         IndentTo(out, indent, depth);
         out += '}';
+        seen.pop_back();
         return;
       }
       if (kind == 1 || kind == 3) {
         // list or set (set serializes as array)
-        ListEncCtx ctx{api, indent, depth, sortKeys, {}};
+        seen.push_back(slot->value.objVal);
+        ListEncCtx ctx{api, indent, depth, sortKeys, seen, {}};
         void *iterFn = kind == 1 ? (void *)1 : (void *)2;
         (void)iterFn;
         if (kind == 1) {
@@ -373,6 +418,7 @@ static void EncodeValue(LangModuleApi *api, LangSlot *slot, int indent, int dept
         }
         if (ctx.items.empty()) {
           out += "[]";
+          seen.pop_back();
           return;
         }
         out += '[';
@@ -385,6 +431,7 @@ static void EncodeValue(LangModuleApi *api, LangSlot *slot, int indent, int dept
         }
         IndentTo(out, indent, depth);
         out += ']';
+        seen.pop_back();
         return;
       }
       // Plain object: serialize attributes? SPEC has no mapping — emit {}
@@ -409,8 +456,12 @@ LangSlot JsonParse(LangModuleApi *api, LangSlot *args, int argc) {
   std::string text = args[0].value.strVal;
 
   bool jsonc = true;
-  if (argc >= 2) {
-    jsonc = !(args[1].type == LANG_SLOT_BOOL && args[1].value.boolVal == 0);
+  if (argc >= 2 && args[1].type != LANG_SLOT_VOID) {
+    if (args[1].type != LANG_SLOT_BOOL) {
+      api->ThrowTypedError(api, "TypeError", "parse: jsonc must be a bool");
+      return api->MakeVoid();
+    }
+    jsonc = args[1].value.boolVal != 0;
   }
 
   std::string effective = text;
@@ -471,19 +522,29 @@ LangSlot JsonParse(LangModuleApi *api, LangSlot *args, int argc) {
 
 LangSlot JsonStringify(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 1) {
-    return api->MakeString("null");
+    api->ThrowTypedError(api, "TypeError", "stringify requires a value argument");
+    return api->MakeString("");
   }
   // Signature per SPEC: stringify(value, indent=void, sortKeys=false)
   int indent = 0;
-  if (argc >= 2 && args[1].type == LANG_SLOT_INT) {
+  if (argc >= 2 && args[1].type != LANG_SLOT_VOID) {
+    if (args[1].type != LANG_SLOT_INT) {
+      api->ThrowTypedError(api, "TypeError", "stringify: indent must be an int or void");
+      return api->MakeString("");
+    }
     indent = args[1].value.intVal > 0 ? static_cast<int>(args[1].value.intVal) : 0;
   }
   bool sortKeys = false;
-  if (argc >= 3 && args[2].type == LANG_SLOT_BOOL && args[2].value.boolVal) {
-    sortKeys = true;
+  if (argc >= 3 && args[2].type != LANG_SLOT_VOID) {
+    if (args[2].type != LANG_SLOT_BOOL) {
+      api->ThrowTypedError(api, "TypeError", "stringify: sortKeys must be a bool");
+      return api->MakeString("");
+    }
+    sortKeys = args[2].value.boolVal != 0;
   }
+  std::vector<const void *> seen;
   std::string out;
-  EncodeValue(api, &args[0], indent, 0, sortKeys, out);
+  EncodeValue(api, &args[0], indent, 0, sortKeys, seen, out);
   return api->MakeString(out.c_str());
 }
 

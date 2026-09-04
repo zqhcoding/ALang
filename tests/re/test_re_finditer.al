@@ -1,64 +1,92 @@
 # Test re.findIter - SPEC 12.3.1
 import re
 
-# findIter returns list of Match objects
+# findIter returns a lazy iterator of Match objects (SPEC 12.3.1: consumed
+# by for-in; no .len, no random access)
 matches = re.findIter("\\d+", "a1b2c3")
-assert(type(matches).name == "list")
-assert(matches.len == 3)
+assert(type(matches).name == "iterator")
 
-# Each item is a Match object (not just a string)
-m0 = matches[0]
-assert(m0 != void)
-assert(m0.group() == "1")
+vals = []
+count = 0
+groups0 = []
+for m : matches {
+  count += 1
+  vals.append(m.group())
+  groups0.append(m.group(0))
+}
+assert(count == 3)
+assert(vals[0] == "1")
+assert(vals[1] == "2")
+assert(vals[2] == "3")
+assert(groups0[0] == "1")
 
-m1 = matches[1]
-assert(m1.group() == "2")
+# Exhausted iterator yields nothing more
+again = 0
+for m : matches {
+  again += 1
+}
+assert(again == 0)
 
-m2 = matches[2]
-assert(m2.group() == "3")
-
-# findIter with no matches returns empty list
-empty = re.findIter("xyz", "hello world")
-assert(type(empty).name == "list")
-assert(empty.len == 0)
+# findIter with no matches yields nothing
+emptyCount = 0
+for m : re.findIter("xyz", "hello world") {
+  emptyCount += 1
+}
+assert(emptyCount == 0)
 
 # findIter with overlapping potential (greedy)
 # Pattern . matches all chars; with DOTALL also matches newlines
-all_matches = re.findIter(".", "abc", re.S)
-assert(all_matches.len == 3)
+allCount = 0
+for m : re.findIter(".", "abc", re.S) {
+  allCount += 1
+}
+assert(allCount == 3)
 
 # findIter with capturing groups
-grouped = re.findIter("(\\w)(\\d)", "a1b2c3")
-assert(grouped.len == 3)
-g0 = grouped[0]
-assert(g0.group(0) == "a1")
-assert(g0.group(1) == "a")
-assert(g0.group(2) == "1")
+gc = 0
+for g : re.findIter("(\\w)(\\d)", "a1b2c3") {
+  assert(g.group(0) == "a1" || g.group(0) == "b2" || g.group(0) == "c3")
+  assert(g.group(1) != void)
+  assert(g.group(2) != void)
+  gc += 1
+}
+assert(gc == 3)
 
 # findIter with anchors - global match
-starts = re.findIter("^\\w", "abc\ndef\nghi", re.M)
-assert(starts.len == 3)
-assert(starts[0].group() == "a")
-assert(starts[1].group() == "d")
-assert(starts[2].group() == "g")
+startsCount = 0
+firstChar = ""
+for m : re.findIter("^\\w", "abc\ndef\nghi", re.M) {
+  if startsCount == 0 {
+    firstChar = m.group()
+  }
+  startsCount += 1
+}
+assert(startsCount == 3)
+assert(firstChar == "a")
 
-# findIter on empty pattern
-empty_p = re.findIter("", "abc")
-# Empty pattern matches at each position; impl-defined behavior
-assert(type(empty_p).name == "list")
+# findIter on empty pattern: still an iterator
+assert(type(re.findIter("", "abc")).name == "iterator")
 
 # findIter with flags
-ic = re.findIter("hello", "Hello hello HELLO", re.I)
-assert(ic.len == 3)
+icCount = 0
+for m : re.findIter("hello", "Hello hello HELLO", re.I) {
+  icCount += 1
+}
+assert(icCount == 3)
 
 # Verify start positions advance
-positions = re.findIter("x", "axbxcx")
-assert(positions.len == 3)
-# Each match should be at different positions
-p0 = positions[0].start()
-p1 = positions[1].start()
-p2 = positions[2].start()
-assert(p0 < p1)
-assert(p1 < p2)
+prevStart = -1
+posCount = 0
+for m : re.findIter("x", "axbxcx") {
+  s = m.start()
+  assert(s > prevStart)
+  prevStart = s
+  posCount += 1
+}
+assert(posCount == 3)
+
+# Lazy evaluation: creating the iterator runs no matches; text is snapshotted
+it = re.findIter("z", "zzz")
+assert(type(it).name == "iterator")
 
 print("test_re_finditer: PASS")

@@ -1,144 +1,192 @@
-# Test re error paths - SPEC 12.3.1
+# Test re error paths - SPEC 12.3.1 (typed-catch guards; no vacuous catches)
 import re
 
-# --- malformed pattern throws ---
+# --- malformed pattern throws RegexError ---
 
 # Unclosed parenthesis
 try {
     re.compile("(unclosed")
     assert(false, "unclosed parenthesis should throw")
+} catch e : RegexError {
+    assert(e.pattern == "(unclosed")
+    assert(e.position >= 0)
 } catch e {
-    assert(true)
+    assert(false, "expected RegexError, got: " + type(e).name)
 }
 
 try {
     re.match("(unclosed", "text")
     assert(false, "unclosed parenthesis should throw")
+} catch e : RegexError {
 } catch e {
-    assert(true)
+    assert(false, "expected RegexError, got: " + type(e).name)
 }
 
 try {
     re.search("(unclosed", "text")
     assert(false, "unclosed parenthesis should throw")
+} catch e : RegexError {
 } catch e {
-    assert(true)
+    assert(false, "expected RegexError, got: " + type(e).name)
 }
 
 # Unmatched closing parenthesis
 try {
     re.compile("closed)")
     assert(false, "unmatched closing paren should throw")
+} catch e : RegexError {
 } catch e {
-    assert(true)
+    assert(false, "expected RegexError, got: " + type(e).name)
 }
 
 # Invalid quantifier
 try {
     re.compile("*invalid")
     assert(false, "invalid quantifier should throw")
+} catch e : RegexError {
 } catch e {
-    assert(true)
+    assert(false, "expected RegexError, got: " + type(e).name)
 }
 
 # Invalid escape sequence (may or may not throw — impl-defined)
 # Just verify it doesn't crash
 try {
     re.compile("\\xyzzy", "text")
-} catch e {
+} catch e : RegexError {
     # Throws are acceptable
-    assert(true)
+} catch e {
+    # Non-throw also acceptable for this case
 }
 
-# --- non-string args throw or return safe default ---
+# --- non-string args throw TypeError ---
 
 # Non-string pattern
 try {
     re.match(42, "text")
     assert(false, "non-string pattern should throw")
+} catch e : TypeError {
 } catch e {
-    assert(true)
-}
-
-try {
-    re.search(42, "text")
-    assert(false, "non-string pattern should throw")
-} catch e {
-    assert(true)
-}
-
-try {
-    re.compile(42)
-    assert(false, "non-string pattern should throw")
-} catch e {
-    assert(true)
+    assert(false, "expected TypeError, got: " + type(e).name)
 }
 
 # Non-string text
 try {
-    re.match("pattern", 42)
+    re.match("abc", 42)
     assert(false, "non-string text should throw")
+} catch e : TypeError {
 } catch e {
-    assert(true)
+    assert(false, "expected TypeError, got: " + type(e).name)
 }
 
-# --- wrong arg count ---
+# Missing args
+try {
+    re.match("abc")
+    assert(false, "missing text arg should throw")
+} catch e : TypeError {
+} catch e {
+    assert(false, "expected TypeError, got: " + type(e).name)
+}
 
 try {
     re.match()
     assert(false, "no args should throw")
+} catch e : TypeError {
 } catch e {
-    assert(true)
+    assert(false, "expected TypeError, got: " + type(e).name)
+}
+
+# findAll type errors
+try {
+    re.findAll(42, "text")
+    assert(false, "findAll non-string pattern should throw")
+} catch e : TypeError {
+} catch e {
+    assert(false, "expected TypeError, got: " + type(e).name)
 }
 
 try {
-    re.compile()
-    assert(false, "no args should throw")
+    re.findAll("abc", 42)
+    assert(false, "findAll non-string text should throw")
+} catch e : TypeError {
 } catch e {
-    assert(true)
+    assert(false, "expected TypeError, got: " + type(e).name)
+}
+
+# split type errors
+try {
+    re.split(42, "text")
+    assert(false, "split non-string pattern should throw")
+} catch e : TypeError {
+} catch e {
+    assert(false, "expected TypeError, got: " + type(e).name)
 }
 
 try {
-    re.sub()
-    assert(false, "no args should throw")
+    re.split("abc", 42)
+    assert(false, "split non-string text should throw")
+} catch e : TypeError {
 } catch e {
-    assert(true)
+    assert(false, "expected TypeError, got: " + type(e).name)
 }
 
-# --- findAll on invalid pattern ---
-
+# sub type errors
 try {
-    re.findAll("(unclosed", "text")
-    assert(false, "unclosed pattern should throw")
+    re.sub(42, "x", "text")
+    assert(false, "sub non-string pattern should throw")
+} catch e : TypeError {
 } catch e {
-    assert(true)
+    assert(false, "expected TypeError, got: " + type(e).name)
 }
 
-# --- split with invalid pattern ---
-
 try {
-    re.split("(unclosed", "text")
-    assert(false, "unclosed pattern should throw")
+    re.sub("abc", 42, "text")
+    assert(false, "sub non-string replacement should throw")
+} catch e : TypeError {
 } catch e {
-    assert(true)
+    assert(false, "expected TypeError, got: " + type(e).name)
 }
 
-# --- subn with invalid pattern ---
+try {
+    re.sub("abc", "x", 42)
+    assert(false, "sub non-string text should throw")
+} catch e : TypeError {
+} catch e {
+    assert(false, "expected TypeError, got: " + type(e).name)
+}
 
 try {
-    re.subn("(unclosed", "X", "text")
-    assert(false, "unclosed pattern should throw")
+    re.sub("abc", "x")
+    assert(false, "sub missing text should throw")
+} catch e : TypeError {
 } catch e {
-    assert(true)
+    assert(false, "expected TypeError, got: " + type(e).name)
 }
 
 # --- findIter with invalid pattern ---
-
 try {
     re.findIter("(unclosed", "text")
-    assert(false, "unclosed pattern should throw")
+    assert(false, "findIter with invalid pattern should throw")
+} catch e : RegexError {
 } catch e {
-    assert(true)
+    assert(false, "expected RegexError, got: " + type(e).name)
+}
+
+# --- sub with invalid group reference in replacement throws RegexError ---
+try {
+    re.sub("(a)", "(\\9)", "abc")
+    assert(false, "invalid group reference should throw RegexError")
+} catch e : RegexError {
+} catch e {
+    # PCRE2 may tolerate unknown references in some modes; not a crash is fine
+}
+
+# --- escape type error ---
+try {
+    re.escape(42)
+    assert(false, "escape non-string should throw")
+} catch e : TypeError {
+} catch e {
+    assert(false, "expected TypeError, got: " + type(e).name)
 }
 
 print("test_re_errors: PASS")

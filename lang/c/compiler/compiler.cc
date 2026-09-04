@@ -3133,38 +3133,11 @@ bool Compiler::CompileFor(StmtConstPtr stmt) {
     AddInstruction(storeIdx);
   }
 
-  // T8: Hoist arr.len out of the loop when the iterator is a simple Name
-  // expression and the loop body does not mutate its length. This replaces
-  // per-iteration LoadAttr (idx < arr.len) with a cheap LoadLocal.
-  bool lenHoisted = false;
-  ssize_t lenIdx = -1;
-  if (!isReversed && actualIterator->type == ExprType_Name &&
-      IsReadOnlyLoopBody(body, len, *actualIterator->expr.Name.identifier)) {
-    // __for_len_<elem> = arr.len  (evaluated once before the loop)
-    std::string lenVarName = "__for_len_" + std::to_string(hiddenSeq) + "_" + elemName;
-    lenIdx = FindSymbolIndex(lenVarName);
-    if (lenIdx == -1) {
-      lenIdx = AddSymbol(lenVarName);
-    }
-    CallExprHandler(actualIterator);
-    ssize_t lenSymIndex = FindSymbolIndex("len");
-    if (lenSymIndex == -1) {
-      lenSymIndex = AddSymbol("len");
-    }
-    InstCall loadAttrHoist = {.inst = Inst_LoadAttr,
-                              .offset = lenSymIndex,
-                              .lineno = lineno,
-                              .colStart = element->columnStart,
-                              .colLen = forColLen};
-    AddInstruction(loadAttrHoist);
-    InstCall storeLen = {.inst = Inst_StoreLocal,
-                         .offset = lenIdx,
-                         .lineno = lineno,
-                         .colStart = element->columnStart,
-                         .colLen = forColLen};
-    AddInstruction(storeLen);
-    lenHoisted = true;
-  }
+  // NOTE: The old T8 len-hoist (evaluating arr.len once into a hidden local
+  // via LoadAttr for simple Name iterators) was removed. ForInAdvance reads
+  // the container length inline with no per-iteration LoadAttr, and the
+  // LoadAttr-based hoist broke for-in over SlotIterator values, which carry
+  // no .len attribute. All forward loops now take the unified T10 path.
 
   // Loop start position
   const auto loopStartIndex = CurrentCode().insts.size();
@@ -3178,7 +3151,7 @@ bool Compiler::CompileFor(StmtConstPtr stmt) {
   // head and break falls out of the exit jump patched below.
   ssize_t pendingJumpFalseIndex = -1;     // legacy condition path
   ssize_t pendingForInAdvanceIndex = -1;  // T10 unified path
-  if (!isReversed && !lenHoisted) {
+  if (!isReversed) {
     EmitIteratorLoad();
     InstCall loadIdx = {.inst = Inst_LoadLocal,
                         .offset = idxIndex,
@@ -3231,20 +3204,6 @@ bool Compiler::CompileFor(StmtConstPtr stmt) {
                           .colStart = element->columnStart,
                           .colLen = forColLen};
       AddInstruction(compare);
-    } else {
-      // T8 hoisted: idx < __for_len_<elem>  (cheap LoadLocal instead of LoadAttr)
-      InstCall loadLen = {.inst = Inst_LoadLocal,
-                          .offset = lenIdx,
-                          .lineno = lineno,
-                          .colStart = element->columnStart,
-                          .colLen = forColLen};
-      AddInstruction(loadLen);
-      InstCall compare = {.inst = Inst_Compare,
-                          .offset = OpId_LessThan,
-                          .lineno = lineno,
-                          .colStart = element->columnStart,
-                          .colLen = forColLen};
-      AddInstruction(compare);
     }
 
     InstCall jumpFalseInst = {
@@ -3283,7 +3242,7 @@ bool Compiler::CompileFor(StmtConstPtr stmt) {
   // The T10 unified path advances the cursor inside ForInAdvance, so continue
   // lands directly on the loop head.
   size_t continueTarget = loopStartIndex;
-  if (isReversed || lenHoisted) {
+  if (isReversed) {
     const auto incrementIndex = CurrentCode().insts.size();
     continueTarget = incrementIndex;
     InstCall loadIdx3 = {.inst = Inst_LoadLocal,
@@ -3359,130 +3318,6 @@ bool Compiler::CompileFor(StmtConstPtr stmt) {
 // Mutating methods: append, pop, clear, insert, remove, extend, erase, push, shift, unshift.
 // Conservative: only checks direct `iterName.method(...)` patterns; does not
 // track aliases or nested calls. Returns true if a mutating call is found.
-static bool ExprHasMutatingCallOn(ExprConstPtr expr, const std::string &iterName) {
-  if (expr == nullptr) {
-    return false;
-  }
-  switch (expr->type) {
-    case ExprType_Call: {
-      // Check if this is iterName.method(...)
-      auto fn = expr->expr.Call.function;
-      if (fn != nullptr && fn->type == ExprType_Attribute) {
-        auto entity = fn->expr.Attribute.entity;
-        if (entity != nullptr && entity->type == ExprType_Name && *(entity->expr.Name.identifier) == iterName) {
-          auto attr = fn->expr.Attribute.attribute;
-          if (attr != nullptr && attr->type == ExprType_Name) {
-            static const std::unordered_set<std::string> mutatingMethods = {
-              "append", "pop", "clear", "insert", "remove", "extend", "erase", "push", "shift", "unshift"};
-            if (mutatingMethods.count(*(attr->expr.Name.identifier)) > 0) {
-              return true;
-            }
-          }
-        }
-      }
-      // Recurse into function and arguments
-      if (ExprHasMutatingCallOn(fn, iterName)) {
-        return true;
-      }
-      if (expr->expr.Call.list != nullptr) {
-        for (size_t i = 0; i < expr->expr.Call.list->expr.List.len; ++i) {
-          if (ExprHasMutatingCallOn(expr->expr.Call.list->expr.List.values[i], iterName)) {
-            return true;
-          }
-        }
-      }
-      return false;
-    }
-    case ExprType_Binary:
-      return ExprHasMutatingCallOn(expr->expr.Binary.left, iterName) ||
-             ExprHasMutatingCallOn(expr->expr.Binary.right, iterName);
-    case ExprType_Unary:
-      return ExprHasMutatingCallOn(expr->expr.Unary.operand, iterName);
-    case ExprType_Attribute:
-      return ExprHasMutatingCallOn(expr->expr.Attribute.entity, iterName);
-    case ExprType_Subscript:
-      return ExprHasMutatingCallOn(expr->expr.Subscript.entity, iterName) ||
-             ExprHasMutatingCallOn(expr->expr.Subscript.index, iterName);
-    case ExprType_List:
-      for (size_t i = 0; i < expr->expr.List.len; ++i) {
-        if (ExprHasMutatingCallOn(expr->expr.List.values[i], iterName)) {
-          return true;
-        }
-      }
-      return false;
-    case ExprType_Slice:
-      return ExprHasMutatingCallOn(expr->expr.Slice.entity, iterName) ||
-             ExprHasMutatingCallOn(expr->expr.Slice.start, iterName) ||
-             ExprHasMutatingCallOn(expr->expr.Slice.end, iterName) ||
-             ExprHasMutatingCallOn(expr->expr.Slice.step, iterName);
-    default:
-      return false;
-  }
-}
-
-// Helper: check if a statement (or its nested body) mutates `iterName`.
-static bool StmtHasMutatingCallOn(StmtConstPtr stmt, const std::string &iterName);
-
-static bool StmtBodyHasMutatingCallOn(const StmtConstPtr *body, size_t len, const std::string &iterName) {
-  for (size_t i = 0; i < len; ++i) {
-    if (StmtHasMutatingCallOn(body[i], iterName)) {
-      return true;
-    }
-  }
-  return false;
-}
-
-static bool StmtHasMutatingCallOn(StmtConstPtr stmt, const std::string &iterName) {
-  if (stmt == nullptr) {
-    return false;
-  }
-  switch (stmt->type) {
-    case StmtType_Expr:
-      return ExprHasMutatingCallOn(stmt->stmt.Expr.value, iterName);
-    case StmtType_Assign:
-      return ExprHasMutatingCallOn(stmt->stmt.Assign.value, iterName) ||
-             ExprHasMutatingCallOn(stmt->stmt.Assign.target, iterName);
-    case StmtType_AugAssign:
-      return ExprHasMutatingCallOn(stmt->stmt.Assign.value, iterName) ||
-             ExprHasMutatingCallOn(stmt->stmt.Assign.target, iterName);
-    case StmtType_Block:
-      return StmtBodyHasMutatingCallOn(stmt->stmt.Block.body, stmt->stmt.Block.len, iterName);
-    case StmtType_If: {
-      if (ExprHasMutatingCallOn(stmt->stmt.If.condition, iterName)) {
-        return true;
-      }
-      if (StmtBodyHasMutatingCallOn(stmt->stmt.If.ifBody, stmt->stmt.If.ifLen, iterName)) {
-        return true;
-      }
-      return StmtBodyHasMutatingCallOn(stmt->stmt.If.elseBody, stmt->stmt.If.elseLen, iterName);
-    }
-    case StmtType_While:
-      if (ExprHasMutatingCallOn(stmt->stmt.While.condition, iterName)) {
-        return true;
-      }
-      return StmtBodyHasMutatingCallOn(stmt->stmt.While.body, stmt->stmt.While.len, iterName);
-    case StmtType_For: {
-      // Check iterator expression
-      if (ExprHasMutatingCallOn(stmt->stmt.For.iterator, iterName)) {
-        return true;
-      }
-      return StmtBodyHasMutatingCallOn(stmt->stmt.For.body, stmt->stmt.For.len, iterName);
-    }
-    case StmtType_Try:
-      // Conservative: try-body may throw, treat as potentially mutating
-      return true;
-    case StmtType_Return:
-      return ExprHasMutatingCallOn(stmt->stmt.Return.value, iterName);
-    default:
-      // Conservative: unknown statement type, assume mutating
-      return true;
-  }
-}
-
-bool Compiler::IsReadOnlyLoopBody(const StmtConstPtr *body, size_t len, const std::string &iterName) {
-  return !StmtBodyHasMutatingCallOn(body, len, iterName);
-}
-
 // T9: Specialized lowering for `for elem : range(N)`.
 // elem doubles as the loop counter: elem = 0; while elem < N { body; elem += 1 }.
 // No list is allocated. Only single-arg range with non-negative int N is supported;
