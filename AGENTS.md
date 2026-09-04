@@ -249,6 +249,34 @@ When encountering crashes, segfaults, heap corruptions, or other serious runtime
 - Run benchmarks: `bash benchmark/run.sh`
 - **All test cases must use `assert()` to validate results** — NEVER rely on printing `FAIL`/`PASS` messages alone. Every `FAIL` print path must be accompanied by `assert(false)` (or equivalent) to terminate with non-zero exit code. Any new test that only prints `FAIL` without asserting will be rejected.
 
+## Test/Helper Scripts Must Be Written in ALang (Dogfooding)
+
+All test scripts and temporary helper code — mock servers, repro harnesses,
+throwaway/one-off tools (e.g. a mock HTTP endpoint, a fixture generator, a
+debug driver) — **must be written in ALang** (`.al`), not Python/C/shell.
+Run them with `output/bin/al <file>`.
+
+Only fall back to another language when ALang genuinely lacks the needed
+capability, and report the missing capability explicitly so it can be
+scheduled as a language/stdlib task.
+
+If you would normally reach for Python for a quick mock or helper, first
+check the ALang stdlib: `http.get`/`http.post`/`http.serve`, `socket.*`,
+`json`, `re`, `fs.*`, `array`, `os.*`, `time.*`, and `pty` for driving
+TTY programs/REPLs (see `tests/pty/`).
+
+Rationale: helpers written in ALang dogfood the language. Prefer keeping a
+script in ALang even when its gaps make the task awkward — hitting and
+working around those gaps in real code is how ALang's defects get **exposed**
+so they can be fixed; escaping to Python hides them. Do not "fix" an ALang
+shortcoming by switching languages; work around it locally and file/fix the
+gap in the runtime.
+
+Exception (mirrors `agent/lama/AGENTS.md`): build/benchmark infrastructure
+scripts (`build.sh`, `tests/run.sh`, `benchmark/run.sh`, etc.) are part of
+the build system itself and stay in shell/CMake — this rule does not apply
+to them.
+
 ## SPEC Test Maintenance
 
 The `tests/SPEC/` directory mirrors `A_LANG_SPECIFICATION.md` with validation tests for every testable section.
