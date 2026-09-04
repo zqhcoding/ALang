@@ -105,11 +105,9 @@ try {
   assert(false)
 } catch e : TypeError {
 }
-try {
-  r10 = os.popenBytes("echo")
-  assert(false)
-} catch e : TypeError {
-}
+# popenBytes with omitted mode defaults to "r" (new SPEC: mode optional)
+r10 = os.popenBytes("echo")
+assert(type(r10).name == "bytes")
 try {
   r11 = os.popenBytes()
   assert(false)

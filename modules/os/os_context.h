@@ -10,6 +10,8 @@ typedef struct OsAsyncContext {
   char *resultStr;   // popen output (malloc'd, freed on resume)
   int resultStrLen;  // length of resultStr
   char *errorMsg;    // error message (nullptr if no error)
+  char *errorType;   // exception class name for typed resume errors (nullptr = RuntimeError)
+  int errnoVal;      // errno carried for .errno extension attrs
 } OsAsyncContext;
 
 OsAsyncContext *OsAsyncContextNew(void);

@@ -68,11 +68,12 @@ deep = sys.frame(100)
 assert(type(deep).name == "dict")
 assert(deep.contains("filename"))
 
-# --- sys.frame with non-int arg defaults to depth=0 ---
-nonInt = sys.frame("hello")
-assert(type(nonInt).name == "dict")
-# Should not crash, returns some frame
-assert(nonInt.contains("filename"))
+# --- sys.frame with non-int arg throws TypeError (new SPEC) ---
+try {
+  nonInt = sys.frame("hello")
+  assert(false)
+} catch e : TypeError {
+}
 
 # --- sys.frame ignores extra args ---
 extra = sys.frame(0, 99)

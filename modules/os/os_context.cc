@@ -15,5 +15,6 @@ void OsAsyncContextFree(OsAsyncContext *ctx) {
   free(ctx->mode);
   free(ctx->resultStr);
   free(ctx->errorMsg);
+  free(ctx->errorType);
   free(ctx);
 }

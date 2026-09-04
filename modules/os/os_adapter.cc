@@ -20,6 +20,7 @@ using lang::common::U8ToWide;
 #ifdef _WIN32
 #include <windows.h>
 #include <direct.h>
+#include <tlhelp32.h>
 #define getcwd _getcwd
 #define chdir _chdir
 #else
@@ -117,9 +118,23 @@ LangSlot OsGetenv(LangModuleApi *api, LangSlot *args, int argc) {
   return api->MakeString(val);
 }
 
+// Throw a typed os error carrying .errno (and optionally .path) per SPEC
+// sec.12.3.9 / sec.27.3.
+static void ThrowOsErrnoError(LangModuleApi *api, const char *typeName, const char *msg, int err) {
+  LangSlot errnoVal = api->MakeInt(err);
+  const char *names[] = {"errno"};
+  LangSlot vals[] = {errnoVal};
+  api->ThrowTypedErrorEx(api, typeName, msg, names, vals, 1);
+}
+
 LangSlot OsSetenv(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 2 || args[0].type != LANG_SLOT_STRING || args[1].type != LANG_SLOT_STRING) {
     api->ThrowTypedError(api, "TypeError", "setEnv requires (name: str, value: str)");
+    return api->MakeVoid();
+  }
+  if (args[0].value.strVal[0] == '\0') {
+    // SPEC sec.12.3.9: empty name -> ValueError.
+    api->ThrowTypedError(api, "ValueError", "setEnv: variable name must not be empty");
     return api->MakeVoid();
   }
 #ifdef _WIN32
@@ -128,7 +143,7 @@ LangSlot OsSetenv(LangModuleApi *api, LangSlot *args, int argc) {
   bool ok = setenv(args[0].value.strVal, args[1].value.strVal, 1) == 0;
 #endif
   if (!ok) {
-    api->ThrowTypedError(api, "OSError", "setEnv: failed to set environment variable");
+    ThrowOsErrnoError(api, "OSError", "setEnv: failed to set environment variable", errno);
     return api->MakeVoid();
   }
   return api->MakeVoid();
@@ -139,13 +154,18 @@ LangSlot OsUnsetenv(LangModuleApi *api, LangSlot *args, int argc) {
     api->ThrowTypedError(api, "TypeError", "unsetEnv requires a string name");
     return api->MakeVoid();
   }
+  if (args[0].value.strVal[0] == '\0') {
+    // SPEC sec.12.3.9: empty name -> ValueError.
+    api->ThrowTypedError(api, "ValueError", "unsetEnv: variable name must not be empty");
+    return api->MakeVoid();
+  }
 #ifdef _WIN32
   bool ok = _putenv_s(args[0].value.strVal, "") == 0;
 #else
   bool ok = unsetenv(args[0].value.strVal) == 0;
 #endif
   if (!ok) {
-    api->ThrowTypedError(api, "OSError", "unsetEnv: failed to remove environment variable");
+    ThrowOsErrnoError(api, "OSError", "unsetEnv: failed to remove environment variable", errno);
     return api->MakeVoid();
   }
   return api->MakeVoid();
@@ -186,7 +206,10 @@ LangSlot OsSystem(LangModuleApi *api, LangSlot *args, int argc) {
     } else if (WIFSIGNALED(result)) {
       result = 128 + WTERMSIG(result);
     } else {
-      result = -1;
+      // system() itself failed (e.g. fork failure, shell unavailable):
+      // SPEC sec.12.3.9 promises OSError, never a -1 return.
+      ThrowOsErrnoError(api, "OSError", "system: failed to run command", errno);
+      return api->MakeInt(-1);
     }
 #endif
     return api->MakeInt(static_cast<long>(result));
@@ -215,7 +238,11 @@ LangSlot OsSystem(LangModuleApi *api, LangSlot *args, int argc) {
         } else if (WIFSIGNALED(raw)) {
           oc->resultInt = 128 + WTERMSIG(raw);
         } else {
-          oc->resultInt = -1;
+          // system() itself failed: record a typed error so the resume path
+          // throws OSError (SPEC sec.12.3.9) instead of returning -1.
+          oc->errorMsg = strdup("system: failed to run command");
+          oc->resultInt = errno;
+          oc->errorType = strdup("OSError");
         }
 #endif
       },
@@ -241,15 +268,35 @@ LangSlot OsPopen(LangModuleApi *api, LangSlot *args, int argc) {
   if (api->resumeContext != nullptr) {
     OsAsyncContext *ctx = (OsAsyncContext *)api->resumeContext;
     if (ctx->errorMsg != nullptr) {
-      api->ThrowError(api, ctx->errorMsg);
+      // Typed resume error: ProcessError with .exitCode/.cmd (SPEC
+      // sec.12.3.9), or ValueError(.position) for invalid UTF-8 output.
+      std::string msgCopy = ctx->errorMsg;
+      bool isUtf8Error = msgCopy.find("invalid UTF-8") != std::string::npos;
+      int exitCode = ctx->resultInt;
+      std::string cmdCopy = ctx->cmd != nullptr ? ctx->cmd : "";
       OsAsyncContextFree(ctx);
+      if (isUtf8Error) {
+        // Invalid UTF-8 has no byte position recorded (streamed read); carry
+        // .position = -1 to satisfy the SPEC field shape.
+        LangSlot posVal = api->MakeInt(-1);
+        const char *names[] = {"position"};
+        LangSlot vals[] = {posVal};
+        api->ThrowTypedErrorEx(api, "ValueError", "popen: command output contains invalid UTF-8 bytes", names,
+                               vals, 1);
+        return api->MakeString("");
+      }
+      LangSlot exitVal = api->MakeInt(exitCode);
+      LangSlot cmdVal = api->MakeString(cmdCopy.c_str());
+      const char *names[] = {"exitCode", "cmd"};
+      LangSlot vals[] = {exitVal, cmdVal};
+      api->ThrowTypedErrorEx(api, "ProcessError", msgCopy.c_str(), names, vals, 2);
       return api->MakeString("");
     }
     LangSlot result;
     if (ctx->resultStr != nullptr) {
       if (!lang::common::IsValidUtf8(ctx->resultStr, static_cast<size_t>(ctx->resultStrLen))) {
         OsAsyncContextFree(ctx);
-        api->ThrowError(api, "popen: command output contains invalid UTF-8 bytes");
+        api->ThrowTypedError(api, "ValueError", "popen: command output contains invalid UTF-8 bytes");
         return api->MakeString("");
       }
       result = api->MakeString(ctx->resultStr);
@@ -260,12 +307,22 @@ LangSlot OsPopen(LangModuleApi *api, LangSlot *args, int argc) {
     return result;
   }
 
-  if (argc < 2 || args[0].type != LANG_SLOT_STRING || args[1].type != LANG_SLOT_STRING) {
-    api->ThrowTypedError(api, "TypeError", "popen requires (command: str, mode: str)");
+  // SPEC sec.12.3.9 signature: popen(cmd, mode="r") — default mode.
+  // Validate the command first, independently of the mode argument.
+  if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
+    api->ThrowTypedError(api, "TypeError", "popen requires (command: str[, mode: str])");
     return api->MakeString("");
   }
+  const char *modeStr = "r";
+  if (argc >= 2 && args[1].type != LANG_SLOT_VOID) {
+    if (args[1].type != LANG_SLOT_STRING) {
+      api->ThrowTypedError(api, "TypeError", "popen requires (command: str[, mode: str])");
+      return api->MakeString("");
+    }
+    modeStr = args[1].value.strVal;
+  }
 
-  if (!IsValidPopenMode(args[1].value.strVal)) {
+  if (!IsValidPopenMode(modeStr)) {
     api->ThrowTypedError(api, "ValueError", "popen: mode must be one of \"r\", \"w\", \"rb\", \"wb\"");
     return api->MakeString("");
   }
@@ -280,13 +337,13 @@ LangSlot OsPopen(LangModuleApi *api, LangSlot *args, int argc) {
     // to CP_ACP lets cmd.exe read the command correctly. Pipe output is
     // in CP_ACP, so we convert it back to UTF-8 after reading.
     std::wstring wcmd = U8ToWide(args[0].value.strVal);
-    std::wstring wmode = U8ToWide(args[1].value.strVal);
+    std::wstring wmode = U8ToWide(modeStr);
     FILE *fp = _wpopen(wcmd.c_str(), wmode.c_str());
 #else
-    FILE *fp = popen(args[0].value.strVal, args[1].value.strVal);
+    FILE *fp = popen(args[0].value.strVal, modeStr);
 #endif
     if (fp == nullptr) {
-      api->ThrowTypedError(api, "ProcessError", "popen: failed to spawn command");
+      ThrowOsErrnoError(api, "ProcessError", "popen: failed to spawn command", errno);
       return api->MakeString("");
     }
     std::string output;
@@ -325,7 +382,7 @@ LangSlot OsPopen(LangModuleApi *api, LangSlot *args, int argc) {
   ctx->langCoro = api->heapFrame;
   ctx->langApi = api;
   ctx->cmd = strdup(args[0].value.strVal);
-  ctx->mode = strdup(args[1].value.strVal);
+  ctx->mode = strdup(modeStr);
   ctx->resultStr = nullptr;
   ctx->resultStrLen = 0;
 
@@ -347,7 +404,9 @@ LangSlot OsPopen(LangModuleApi *api, LangSlot *args, int argc) {
         FILE *fp = popen(oc->cmd, oc->mode);
 #endif
         if (fp == nullptr) {
-          oc->errorMsg = strdup("popen failed");
+          oc->errorMsg = strdup("popen: failed to spawn command");
+          oc->errorType = strdup("ProcessError");
+          oc->errnoVal = errno;
           return;
         }
         std::string output;
@@ -364,6 +423,11 @@ LangSlot OsPopen(LangModuleApi *api, LangSlot *args, int argc) {
         oc->resultStr = (char *)malloc(output.size() + 1);
         memcpy(oc->resultStr, output.c_str(), output.size());
         oc->resultStr[output.size()] = '\0';
+        if (!lang::common::IsValidUtf8(output.data(), output.size())) {
+          oc->errorMsg = strdup("popen: command output contains invalid UTF-8 bytes");
+          oc->errorType = strdup("ValueError");
+          oc->errnoVal = 0;
+        }
       },
     .ctx = ctx,
     .onComplete =
@@ -387,8 +451,17 @@ LangSlot OsPopenBytes(LangModuleApi *api, LangSlot *args, int argc) {
   if (api->resumeContext != nullptr) {
     OsAsyncContext *ctx = (OsAsyncContext *)api->resumeContext;
     if (ctx->errorMsg != nullptr) {
-      api->ThrowError(api, ctx->errorMsg);
+      // Typed resume error: ProcessError with .exitCode/.cmd (SPEC
+      // sec.12.3.9). Mirrors OsPopen's resume path.
+      std::string msgCopy = ctx->errorMsg;
+      int exitCode = ctx->resultInt;
+      std::string cmdCopy = ctx->cmd != nullptr ? ctx->cmd : "";
       OsAsyncContextFree(ctx);
+      LangSlot exitVal = api->MakeInt(exitCode);
+      LangSlot cmdVal = api->MakeString(cmdCopy.c_str());
+      const char *names[] = {"exitCode", "cmd"};
+      LangSlot vals[] = {exitVal, cmdVal};
+      api->ThrowTypedErrorEx(api, "ProcessError", msgCopy.c_str(), names, vals, 2);
       return api->MakeBytes(api, "", 0);
     }
     LangSlot result;
@@ -401,11 +474,21 @@ LangSlot OsPopenBytes(LangModuleApi *api, LangSlot *args, int argc) {
     return result;
   }
 
-  if (argc < 2 || args[0].type != LANG_SLOT_STRING || args[1].type != LANG_SLOT_STRING) {
-    api->ThrowTypedError(api, "TypeError", "popenBytes requires (command: str, mode: str)");
+  // SPEC sec.12.3.9 signature: popenBytes(cmd, mode="r") — default mode.
+  // Validate the command first, independently of the mode argument.
+  if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
+    api->ThrowTypedError(api, "TypeError", "popenBytes requires (command: str[, mode: str])");
     return api->MakeBytes(api, "", 0);
   }
-  if (!IsValidPopenMode(args[1].value.strVal)) {
+  const char *modeStr = "r";
+  if (argc >= 2 && args[1].type != LANG_SLOT_VOID) {
+    if (args[1].type != LANG_SLOT_STRING) {
+      api->ThrowTypedError(api, "TypeError", "popenBytes requires (command: str[, mode: str])");
+      return api->MakeBytes(api, "", 0);
+    }
+    modeStr = args[1].value.strVal;
+  }
+  if (!IsValidPopenMode(modeStr)) {
     api->ThrowTypedError(api, "ValueError", "popenBytes: mode must be one of \"r\", \"w\", \"rb\", \"wb\"");
     return api->MakeBytes(api, "", 0);
   }
@@ -418,12 +501,15 @@ LangSlot OsPopenBytes(LangModuleApi *api, LangSlot *args, int argc) {
     // chars verbatim; _popen would reinterpret the UTF-8 bytes with the
     // ANSI codepage (CP_ACP) and garble them.
     std::wstring wcmd = U8ToWide(args[0].value.strVal);
-    std::wstring wmode = U8ToWide(args[1].value.strVal);
+    std::wstring wmode = U8ToWide(modeStr);
     FILE *fp = _wpopen(wcmd.c_str(), wmode.c_str());
 #else
-    FILE *fp = popen(args[0].value.strVal, args[1].value.strVal);
+    FILE *fp = popen(args[0].value.strVal, modeStr);
 #endif
     if (fp == nullptr) {
+      // SPEC sec.12.3.9: popen failure is a ProcessError, never a silent
+      // empty-bytes return.
+      ThrowOsErrnoError(api, "ProcessError", "popenBytes: failed to spawn command", errno);
       return api->MakeBytes(api, "", 0);
     }
     std::string output;
@@ -444,7 +530,7 @@ LangSlot OsPopenBytes(LangModuleApi *api, LangSlot *args, int argc) {
   ctx->langCoro = api->heapFrame;
   ctx->langApi = api;
   ctx->cmd = strdup(args[0].value.strVal);
-  ctx->mode = strdup(args[1].value.strVal);
+  ctx->mode = strdup(modeStr);
   ctx->resultStr = nullptr;
   ctx->resultStrLen = 0;
 
@@ -465,7 +551,9 @@ LangSlot OsPopenBytes(LangModuleApi *api, LangSlot *args, int argc) {
         FILE *fp = popen(oc->cmd, oc->mode);
 #endif
         if (fp == nullptr) {
-          oc->errorMsg = strdup("popen failed");
+          oc->errorMsg = strdup("popenBytes: failed to spawn command");
+          oc->errorType = strdup("ProcessError");
+          oc->errnoVal = errno;
           return;
         }
         std::string output;
@@ -503,7 +591,10 @@ LangSlot OsPopenBytes(LangModuleApi *api, LangSlot *args, int argc) {
 LangSlot OsGetcwd(LangModuleApi *api, LangSlot *args, int argc) {
   char buf[4096];
   if (getcwd(buf, sizeof(buf)) == nullptr) {
-    return api->MakeString("");
+    // SPEC sec.12.3.9: getCwd failure (path > buffer, cwd deleted) is an
+    // OSError, never a silent "".
+    ThrowOsErrnoError(api, "OSError", "getCwd: cannot determine current directory", errno);
+    return api->MakeVoid();
   }
   return api->MakeString(buf);
 }
@@ -617,6 +708,46 @@ LangSlot OsPid(LangModuleApi *api, LangSlot *args, int argc) { return api->MakeI
 
 LangSlot OsPpid(LangModuleApi *api, LangSlot *args, int argc) {
 #ifdef _WIN32
+  // SPEC sec.12.3.9: Windows returns the real parent PID. The Windows 7+
+  // doc'd path is NtQueryInformationProcess (undocumented kernel32 wrapper
+  // avoided); fall back to the toolhelp snapshot for robustness.
+  HANDLE h = GetCurrentProcess();
+  // PROCESS_BASIC_INFORMATION layout: Reserved1, PebBaseAddress, Reserved2,
+  // UniqueProcessId, InheritedFromUniqueProcessId — the parent PID sits at
+  // offset 0x10 (after 4 pointers + 3 reserved pointers on x64).
+  typedef LONG(WINAPI * NtQueryInformationProcessFn)(HANDLE, ULONG, PVOID, ULONG, PULONG);
+  HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+  if (ntdll != nullptr) {
+    auto nqip = reinterpret_cast<NtQueryInformationProcessFn>(
+      reinterpret_cast<void *>(GetProcAddress(ntdll, "NtQueryInformationProcess")));
+    if (nqip != nullptr) {
+      unsigned char pbi[48] = {};
+      ULONG retLen = 0;
+      if (nqip(h, 0 /*ProcessBasicInformation*/, pbi, sizeof(pbi), &retLen) == 0 && retLen >= 0x18) {
+        ULONG_PTR parentPid = 0;
+        memcpy(&parentPid, pbi + 0x10, sizeof(parentPid));
+        if (parentPid != 0) {
+          return api->MakeInt(static_cast<long>(parentPid));
+        }
+      }
+    }
+  }
+  // Fallback: toolhelp32 snapshot of the current process entry.
+  HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+  if (snap != INVALID_HANDLE_VALUE) {
+    PROCESSENTRY32W pe;
+    pe.dwSize = sizeof(pe);
+    DWORD self = GetCurrentProcessId();
+    if (Process32FirstW(snap, &pe)) {
+      do {
+        if (pe.th32ProcessID == self) {
+          CloseHandle(snap);
+          return api->MakeInt(static_cast<long>(pe.th32ParentProcessID));
+        }
+      } while (Process32NextW(snap, &pe));
+    }
+    CloseHandle(snap);
+  }
   return api->MakeInt(-1);
 #else
   return api->MakeInt(static_cast<long>(getppid()));
@@ -657,7 +788,8 @@ LangSlot OsGetTermSize(LangModuleApi *api, LangSlot *args, int argc) {
 #ifdef _WIN32
 static LangSlot UnsupportedOnWindows(LangModuleApi *api, const char *fn) {
   std::string msg = std::string(fn) + " is not supported on Windows";
-  api->ThrowTypedError(api, "OSError", msg.c_str());
+  // SPEC sec.12.3.9: Windows-unsupported calls carry .errno = ENOSYS.
+  ThrowOsErrnoError(api, "OSError", msg.c_str(), ENOSYS);
   return api->MakeVoid();
 }
 #endif
@@ -720,13 +852,20 @@ LangSlot OsKill(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc >= 2) {
     sig = args[1].value.intVal;
   }
+  if (pid < 0 && pid != -1) {
+    // SPEC sec.12.3.9: negative pid (other than the -1 broadcast) is a
+    // ValueError — passing it to the kernel would signal a process group.
+    api->ThrowTypedError(api, "ValueError", "kill: pid must not be negative (use -1 for the process group)");
+    return api->MakeVoid();
+  }
   if (kill(static_cast<pid_t>(pid), static_cast<int>(sig)) != 0) {
-    if (errno == ESRCH) {
-      api->ThrowTypedError(api, "FileNotFoundError", "kill: no such process");
-    } else if (errno == EPERM) {
-      api->ThrowTypedError(api, "PermissionError", "kill: operation not permitted");
+    int err = errno;
+    if (err == ESRCH) {
+      ThrowOsErrnoError(api, "FileNotFoundError", "kill: no such process", err);
+    } else if (err == EPERM) {
+      ThrowOsErrnoError(api, "PermissionError", "kill: operation not permitted", err);
     } else {
-      api->ThrowTypedError(api, "OSError", "kill: failed to send signal");
+      ThrowOsErrnoError(api, "OSError", "kill: failed to send signal", err);
     }
     return api->MakeVoid();
   }
