@@ -5227,11 +5227,18 @@ for m : re.findIter("\\d+", "a1b2c3") {
 - `sub`：替换后的 `str`；无匹配返原 `text`
 - `subn`：`[str, int]` 列表（替换后字符串 + 替换次数）
 
-**异常**：同 `re.match`
+**异常**：
+
+| 异常 | 触发条件 | 附加字段 |
+|---|---|---|
+| `TypeError` | 参数类型不匹配 | — |
+| `RegexError` | 模式编译失败；替换字符串含非法反向引用（如 `(\9)` 无对应组） | `.position`（编译错为码点偏移，替换错为 `-1`） `.pattern` `.errorCode` |
 
 **行为**：
 - `flags` 参数生效（按标志组合解释模式与替换）
 - 模式编译失败抛 `RegexError`
+- 输出缓冲按需增长（两遍替换）：替换结果超出输入尺寸任意倍数都不会截断
+- 替换过程错误（非法反向引用等）抛 `RegexError`，不静默返回原文
 
 **反向引用**：`replacement` 支持 `$1`/`$2`/... 引用捕获组（PCRE2_SUBSTITUTE_EXTENDED）。
 
@@ -9451,14 +9458,18 @@ import os
 | `rows` | int | 终端行数 |
 
 **行为**：
-- POSIX：`ioctl(STDOUT_FILENO, TIOCGWINSZ)`；失败默认 `cols=80, rows=24`
-- Windows：`GetConsoleScreenBufferInfo`；失败默认 `cols=80, rows=24`
+- POSIX：`ioctl(STDOUT_FILENO, TIOCGWINSZ)`
+- Windows：`GetConsoleScreenBufferInfo`
 
-**异常**：无（始终返 dict，非 TTY 返默认 80×24）
+**异常**：
+
+| 异常 | 触发条件 |
+|---|---|
+| `OSError` | 尺寸查询失败（非 TTY、重定向到文件/管道、分离进程等） |
 
 **边界情形**：
-- 非 TTY（stdout 重定向到文件/管道）：返 80×24
-- 分离进程/服务：返 80×24
+- 非 TTY（stdout 重定向到文件/管道）：抛 `OSError`（不伪造默认尺寸）
+- 分离进程/服务：抛 `OSError`
 - 窗口尺寸变化后下次调用反映新值（POSIX 实时查询；Windows 返最近一次设置的尺寸）
 
 **用例**：
@@ -9775,11 +9786,14 @@ try {
 
 dict 键强制转 str：str 键原样，int 键按 `%lld` 格式化，float 按 `%.17g`，其他类型（bool/void/object）该条目**被跳过**。
 
+
+
 **异常**：
 
 | 异常 | 触发条件 |
 |---|---|
-| `TypeError` | 参数类型不匹配 |
+| `TypeError` | 参数类型不匹配；`indent` 非 `int`/`void`；`sortKeys` 非 `bool`；缺 `value` |
+| `ValueError` | 容器循环引用（自包含的 list/dict） |
 
 **边界情形**：
 - 空字典 `json.stringify({})` → `"{}"`
@@ -14207,11 +14221,11 @@ Exception                       # 顶层基类
 | `ProcessError` | `.exitCode` | `int` | 子进程退出码（成功为 0） |
 | `ProcessError` | `.cmd` | `str` | 触发错误的命令字符串 |
 | `ProcessError` | `.signal` | `int` | 仅信号终止时设置（POSIX：信号编号；非信号终止为 0） |
-| `JSONDecodeError` | `.position` | `int` | 解析失败的字节偏移 |
+| `JSONDecodeError` | `.position` | `int` | 解析失败的位置（码点索引，B8；`.line`/`.col` 同为码点计数） |
 | `JSONDecodeError` | `.line` | `int` | 行号（从 1 开始） |
 | `JSONDecodeError` | `.col` | `int` | 列号（从 1 开始） |
 | `JSONDecodeError` | `.doc` | `str` | 原始 JSON 文本 |
-| `RegexError` | `.position` | `int` | 模式中错误偏移 |
+| `RegexError` | `.position` | `int` | 模式中错误位置（码点索引；运行期替换错误为 `-1`） |
 | `RegexError` | `.pattern` | `str` | 出错的正则模式 |
 | `RegexError` | `.errorCode` | `int` | PCRE2 错误码 |
 | `SystemExit` | `.code` | `int` | 退出码 |

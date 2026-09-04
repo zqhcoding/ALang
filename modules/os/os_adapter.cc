@@ -755,24 +755,28 @@ LangSlot OsPpid(LangModuleApi *api, LangSlot *args, int argc) {
 }
 
 LangSlot OsGetTermSize(LangModuleApi *api, LangSlot *args, int argc) {
+  // SPEC sec.12.3.9: a failed terminal-size query is an error, never a fake
+  // default size (80x24 would silently corrupt any layout logic).
+  if (argc > 0) {
+    api->ThrowTypedError(api, "TypeError", "getTermSize takes no arguments");
+    return api->MakeDict(api);
+  }
   LangSlot dict = api->MakeDict(api);
 #ifdef _WIN32
   CONSOLE_SCREEN_BUFFER_INFO csbi;
   HANDLE hConsole = GetStdHandle(STD_OUTPUT_HANDLE);
-  if (hConsole != INVALID_HANDLE_VALUE && GetConsoleScreenBufferInfo(hConsole, &csbi)) {
-    api->DictPut(api, &dict, api->MakeString("cols"),
-                 api->MakeInt(static_cast<long>(csbi.srWindow.Right - csbi.srWindow.Left + 1)));
-    api->DictPut(api, &dict, api->MakeString("rows"),
-                 api->MakeInt(static_cast<long>(csbi.srWindow.Bottom - csbi.srWindow.Top + 1)));
-  } else {
-    api->DictPut(api, &dict, api->MakeString("cols"), api->MakeInt(80));
-    api->DictPut(api, &dict, api->MakeString("rows"), api->MakeInt(24));
+  if (hConsole == INVALID_HANDLE_VALUE || !GetConsoleScreenBufferInfo(hConsole, &csbi)) {
+    api->ThrowTypedError(api, "OSError", "getTermSize: cannot determine terminal size");
+    return dict;
   }
+  api->DictPut(api, &dict, api->MakeString("cols"),
+               api->MakeInt(static_cast<long>(csbi.srWindow.Right - csbi.srWindow.Left + 1)));
+  api->DictPut(api, &dict, api->MakeString("rows"),
+               api->MakeInt(static_cast<long>(csbi.srWindow.Bottom - csbi.srWindow.Top + 1)));
 #else
   struct winsize ws;
   if (ioctl(STDOUT_FILENO, TIOCGWINSZ, &ws) == -1) {
-    api->DictPut(api, &dict, api->MakeString("cols"), api->MakeInt(80));
-    api->DictPut(api, &dict, api->MakeString("rows"), api->MakeInt(24));
+    ThrowOsErrnoError(api, "OSError", "getTermSize: cannot determine terminal size", errno);
     return dict;
   }
   api->DictPut(api, &dict, api->MakeString("cols"), api->MakeInt(static_cast<long>(ws.ws_col)));
